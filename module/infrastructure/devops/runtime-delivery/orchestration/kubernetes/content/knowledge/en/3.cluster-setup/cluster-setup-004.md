@@ -1,135 +1,135 @@
-# Tổng quan tạo cụm bằng kubeadm và trách nhiệm vận hành đi kèm
+# Overview of Creating a Cluster with kubeadm and Accompanying Operational Responsibilities
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học tìm hiểu cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Ở chương **Thiết lập cụm**, bài này trả lời hai câu hỏi gắn liền nhau:
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners study Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling, while practicing deploying, updating, monitoring, and troubleshooting workloads using **desired state** and safe operational principles. In the **Cluster Setup** chapter, this lesson answers two closely connected questions:
 
-1. **`kubeadm` hỗ trợ tạo một cluster Kubernetes như thế nào?**
-2. **Sau lệnh khởi tạo thành công, ai phải duy trì cluster và duy trì những gì?**
+1. **How does `kubeadm` help create a Kubernetes cluster?**
+2. **After initialization succeeds, who must maintain the cluster and what must they maintain?**
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phạm vi của `kubeadm` với việc chuẩn bị máy chủ, container runtime, mạng, lưu trữ và các dịch vụ vận hành.
-- Giải thích trình tự khởi tạo control plane, kết nối worker node, cài Container Network Interface (CNI) và kiểm tra khả năng chạy workload.
-- Nhận diện các quyết định thiết kế trước khi tạo cụm: topology, endpoint API, Pod/Service CIDR, etcd, bảo mật và tính sẵn sàng cao.
-- Thực hiện một checklist kiểm tra ban đầu và chẩn đoán một số lỗi bootstrap thường gặp.
-- Lập danh sách trách nhiệm dài hạn về cập nhật phiên bản, chứng chỉ, backup, monitoring, quyền truy cập, phục hồi sự cố và năng lực hạ tầng.
+- Distinguish the scope of `kubeadm` from preparing servers, container runtime, networking, storage, and operational services.
+- Explain the sequence of initializing the control plane, joining worker nodes, installing a Container Network Interface (CNI), and verifying workload execution capability.
+- Identify design decisions before cluster creation: topology, API endpoint, Pod/Service CIDRs, etcd, security, and high availability.
+- Execute an initial verification checklist and diagnose several common bootstrap errors.
+- List long-term responsibilities for version updates, certificates, backups, monitoring, access permissions, incident recovery, and infrastructure capacity.
 
-> **Phạm vi thực hành:** Ví dụ dùng máy Linux trong môi trường lab với quyền quản trị phù hợp. Các lệnh khởi tạo, thay cấu hình hệ thống hoặc thêm node cần được thực hiện **chỉ trên các máy đã chọn làm lab**. Cách cài đặt runtime, kubelet, công cụ mạng và CNI phụ thuộc bản phân phối Linux, phiên bản Kubernetes và thiết kế cụm.
+> **Practice scope:** Examples use Linux machines in a lab environment with appropriate administrative privileges. Initialization, system configuration changes, or node join commands must be run **only on machines designated for the lab**. How the runtime, kubelet, network tools, and CNI are installed depends on the Linux distribution, Kubernetes version, and cluster design.
 
-## 1. kubeadm làm gì và không làm gì?
+## 1. What Does kubeadm Do and What Does It Not Do?
 
-`kubeadm` là công cụ **bootstrap** của Kubernetes. Nó chuẩn bị cấu hình và khởi tạo các thành phần thiết yếu để một cluster Kubernetes có thể hoạt động theo cách tương đối chuẩn hóa. Hai thao tác tiêu biểu là:
+`kubeadm` is Kubernetes' **bootstrap** tool. It prepares configuration and initializes essential components so a Kubernetes cluster can operate in a relatively standardized way. Two representative operations are:
 
-- `kubeadm init`: khởi tạo **control plane đầu tiên** của cluster.
-- `kubeadm join`: đưa một máy đã chuẩn bị vào cluster với vai trò **worker** hoặc, khi cấu hình phù hợp, **control-plane bổ sung**.
+- `kubeadm init`: initializes the **first control plane** of a cluster.
+- `kubeadm join`: brings a prepared machine into the cluster as a **worker** or, when appropriately configured, an **additional control-plane** node.
 
-`kubeadm` phối hợp với `kubelet` và container runtime thông qua CRI để triển khai các thành phần điều khiển; nó không tự biến một máy trống thành một nền tảng sản xuất hoàn chỉnh.
+`kubeadm` works alongside `kubelet` and the container runtime via CRI to deploy control components; it does not automatically turn a bare machine into a complete production platform.
 
-| Việc cần làm | kubeadm hỗ trợ đến đâu? | Trách nhiệm còn lại |
+| Task Needed | How Far Does kubeadm Help? | Remaining Responsibilities |
 | --- | --- | --- |
-| Tạo control plane | Sinh cấu hình, chứng chỉ và manifest cho các thành phần cốt lõi; khởi tạo cụm | Cấp máy, DNS/API endpoint, môi trường hệ điều hành và tài nguyên |
-| Thêm node | Hỗ trợ xác thực/bootstrap và cấu hình node tham gia | Cài kubelet/runtime, kết nối mạng, quản trị vòng đời node |
-| Chạy container | Cấu hình để kubelet phối hợp với runtime | Cài và duy trì containerd/CRI-O hoặc runtime tương thích CRI |
-| Mạng giữa Pod | Chuẩn bị cấu hình cần thiết của cluster | **Chọn, cài, cấu hình và nâng cấp CNI**; định tuyến, IPAM và NetworkPolicy tùy plugin |
-| Dịch vụ nội bộ | Thường triển khai CoreDNS và kube-proxy trong quy trình bootstrap tiêu chuẩn | Thiết kế DNS/Service networking, LoadBalancer, Ingress/Gateway và quan sát luồng mạng |
-| Lưu trữ ứng dụng | Cung cấp API và khả năng phối hợp volume | Cài CSI driver, StorageClass và chính sách backup/khôi phục dữ liệu |
-| Tính sẵn sàng cao | Hỗ trợ thêm control plane và topology etcd được chọn | Load balancer/API endpoint ổn định, số node/quorum, quản lý failure domain |
-| Vận hành lâu dài | Có lệnh hỗ trợ nâng cấp, kiểm tra/đổi chứng chỉ | Giám sát, vá lỗi, sao lưu, khôi phục, phân quyền, mở rộng và xử lý sự cố |
+| Creating the control plane | Generates configs, certificates, and manifests for core components; initializes the cluster | Provisioning machines, DNS/API endpoint, OS environment, and resources |
+| Adding nodes | Assists authentication/bootstrap and node join configuration | Installing kubelet/runtime, network connectivity, node lifecycle management |
+| Running containers | Configures kubelet to coordinate with the runtime | Installing and maintaining containerd/CRI-O or a CRI-compatible runtime |
+| Pod-to-Pod networking | Prepares necessary cluster configuration | **Choosing, installing, configuring, and upgrading CNI**; routing, IPAM, and NetworkPolicy depending on plugin |
+| Internal services | Typically deploys CoreDNS and kube-proxy in standard bootstrap | Designing DNS/Service networking, LoadBalancer, Ingress/Gateway, and traffic observability |
+| Application storage | Provides APIs and volume coordination | Installing CSI drivers, StorageClasses, and data backup/restore policies |
+| High availability | Supports adding control planes and chosen etcd topology | Stable load balancer/API endpoint, node count/quorum, failure domain management |
+| Long-term operations | Provides commands to assist upgrades and certificate checks/renewals | Monitoring, patching, backups, recovery, access control, scaling, and incident response |
 
-**Ghi nhớ:** “`kubeadm init` trả về thành công” chỉ có nghĩa là một phần quan trọng của **bootstrap** hoàn tất. Nó **không chứng minh** rằng cluster đã sẵn sàng chạy ứng dụng với khả năng phục hồi, bảo mật, lưu trữ và khả năng nâng cấp đáp ứng yêu cầu của tổ chức.
+**Remember:** "`kubeadm init` returned success" only means an important part of **bootstrapping** is done. It **does not prove** the cluster is ready to run applications with the resilience, security, storage, and upgradability required by your organization.
 
-### 1.1. Các thành phần tham gia
+### 1.1. Participating Components
 
-- **API server:** cổng giao tiếp với Kubernetes API, tiếp nhận và xác thực yêu cầu.
-- **etcd:** kho lưu trạng thái cluster; mất dữ liệu etcd có thể đồng nghĩa mất trạng thái điều khiển.
-- **Controller manager:** thực hiện các vòng điều khiển nhằm đưa trạng thái thực tế về gần trạng thái mong muốn.
-- **Scheduler:** lựa chọn node cho Pod cần được lập lịch.
-- **kubelet:** agent trên node, giám sát Pod đã được gán và phối hợp chạy container.
-- **Container runtime (CRI):** chạy container qua giao diện mà kubelet sử dụng.
-- **CNI plugin:** thiết lập mạng cho Pod theo mô hình mạng mà cluster lựa chọn.
-- **CoreDNS và kube-proxy hoặc phương án thay thế tương ứng:** phục vụ DNS và chuyển tiếp Service traffic; cách triển khai cụ thể tùy network stack.
+- **API server:** gateway to the Kubernetes API, receiving and authenticating requests.
+- **etcd:** cluster state store; losing etcd data can mean losing control-plane state.
+- **Controller manager:** runs control loops to bring actual state closer to desired state.
+- **Scheduler:** selects nodes for Pods needing scheduling.
+- **kubelet:** node agent, monitors assigned Pods and coordinates running containers.
+- **Container runtime (CRI):** runs containers through the interface used by kubelet.
+- **CNI plugin:** sets up Pod networking according to the cluster's chosen network model.
+- **CoreDNS and kube-proxy or equivalent alternatives:** serve DNS and forward Service traffic; exact implementation depends on the network stack.
 
-Theo cấu hình kubeadm phổ biến, các thành phần control plane chính chạy dưới dạng **static Pod** do kubelet trên control-plane node quản lý, có manifest trong `/etc/kubernetes/manifests`; etcd có thể dùng topology **stacked/local** hoặc **external**. Việc dùng Kubernetes API để khai báo Deployment ứng dụng là một tầng khác với các static Pod này.
+In common kubeadm setups, primary control-plane components run as **static Pods** managed by kubelet on the control-plane node with manifests in `/etc/kubernetes/manifests`; etcd can use **stacked/local** or **external** topology. Using the Kubernetes API to declare application Deployments operates at a different layer from these static Pods.
 
 ```mermaid
 flowchart TD
-    A["Chuẩn bị máy Linux, CRI, kubelet, mạng"] --> B["kubeadm init trên control plane đầu tiên"]
-    B --> C["Kubelet khởi chạy static Pods của control plane"]
-    C --> D["API server và etcd hoạt động"]
-    D --> E["Cài CNI phù hợp Pod CIDR/topology"]
-    E --> F["kubeadm join: worker/control plane bổ sung"]
-    F --> G["Kiểm tra node, DNS, Service, Pod networking"]
-    G --> H["Triển khai workload thử nghiệm"]
-    H --> I["Vận hành: backup, bảo mật, giám sát, nâng cấp"]
+    A["Prepare Linux machines, CRI, kubelet, networking"] --> B["kubeadm init on the first control plane"]
+    B --> C["Kubelet starts control-plane static Pods"]
+    C --> D["API server and etcd running"]
+    D --> E["Install CNI matching Pod CIDR/topology"]
+    E --> F["kubeadm join: workers / additional control planes"]
+    F --> G["Verify nodes, DNS, Services, Pod networking"]
+    G --> H["Deploy test workload"]
+    H --> I["Operations: backup, security, monitoring, upgrades"]
 ```
 
-Trong một số kế hoạch, lệnh `join` được chạy trước hoặc song song với việc cài CNI. Sơ đồ cho thấy **các điều kiện cần để sử dụng cluster**, không áp đặt thứ tự duy nhất cho mọi topology.
+In some plans, `join` is run before or alongside installing the CNI. The diagram shows **the necessary conditions to use the cluster**, not a single mandatory order for all topologies.
 
-## 2. Quyết định kiến trúc **trước** khi chạy kubeadm
+## 2. Architectural Decisions **Before** Running kubeadm
 
-Việc lựa chọn topology và dải mạng trước bootstrap giúp tránh phải xây lại cụm hoặc di chuyển dữ liệu khi hệ thống đã có workload.
+Choosing topology and network ranges prior to bootstrapping helps avoid rebuilding the cluster or migrating data once workloads are running.
 
-### 2.1. Một control plane hay high availability (HA)?
+### 2.1. Single Control Plane or High Availability (HA)?
 
-| Phương án | Phù hợp | Điều cần cân nhắc |
+| Option | Suitable For | Considerations |
 | --- | --- | --- |
-| **Một control plane** với local etcd | Lab, thử nghiệm, môi trường chấp nhận gián đoạn điều khiển | Máy control plane hỏng có thể khiến Kubernetes API không hoạt động; workload đang chạy có thể tiếp tục một thời gian nhưng khả năng điều khiển bị mất |
-| **Nhiều control plane, stacked etcd** | Cụm muốn HA với ít tầng hạ tầng hơn | Mỗi control-plane node thường đồng thời chạy etcd; cần đủ thành viên để duy trì **quorum** |
-| **Nhiều control plane, external etcd** | Có yêu cầu vận hành etcd riêng biệt | Cần vận hành một cụm etcd độc lập, backup/quorum và hạ tầng bổ sung |
+| **Single control plane** with local etcd | Labs, testing, environments tolerating control-plane downtime | Control-plane machine failure can make the Kubernetes API unavailable; running workloads may continue for a while, but control capability is lost |
+| **Multiple control planes, stacked etcd** | Clusters wanting HA with fewer infrastructure tiers | Each control-plane node typically also runs etcd; requires enough members to maintain **quorum** |
+| **Multiple control planes, external etcd** | Requirements to operate etcd independently | Requires operating a separate etcd cluster, backup/quorum, and additional infrastructure |
 
-Với etcd dùng thuật toán đồng thuận, **quorum là đa số thành viên có quyền bỏ phiếu**. Với 3 thành viên, cần 2 thành viên hoạt động để tiếp tục đạt quorum; với 5 thành viên, cần 3. Việc có nhiều máy nhưng phân bố cùng một miền lỗi vẫn có thể dẫn tới mất đồng thời nhiều thành viên.
+With etcd using a consensus algorithm, **quorum is a majority of voting members**. With 3 members, 2 must remain operational to keep quorum; with 5 members, 3 are needed. Having multiple machines placed in the same failure domain can still cause simultaneous loss of multiple members.
 
-Trong topology HA, nên chuẩn bị **control-plane endpoint ổn định**, thường là DNS trỏ tới load balancer có health check phù hợp, ví dụ `api.k8s.internal.example:6443`. API endpoint được chọn phải xuất hiện đúng trong thiết kế certificate SAN, kết nối của node và cơ chế chuyển lưu lượng khi control plane lỗi. `kubeadm` không tự cung cấp load balancer bên ngoài.
+In an HA topology, prepare a **stable control-plane endpoint**, usually DNS pointing to a load balancer with proper health checks, e.g., `api.k8s.internal.example:6443`. The chosen API endpoint must be properly reflected in certificate SAN design, node connectivity, and traffic failover mechanisms when a control plane fails. `kubeadm` does not provision an external load balancer itself.
 
-### 2.2. Kế hoạch mạng và địa chỉ
+### 2.2. Network and Addressing Plan
 
-Phân biệt ba loại địa chỉ:
+Distinguish three address categories:
 
-- **Node network:** địa chỉ máy thật/ảo để các node liên lạc với nhau và với API server.
-- **Pod network (Pod CIDR):** địa chỉ được CNI cấp cho Pod; yêu cầu kết nối giữa Pod theo mô hình mạng cluster.
-- **Service network (Service CIDR):** địa chỉ ClusterIP ảo cho các Service Kubernetes.
+- **Node network:** physical/virtual machine addresses for nodes to communicate with each other and the API server.
+- **Pod network (Pod CIDR):** addresses assigned to Pods by CNI; requires Pod-to-Pod connectivity according to the cluster network model.
+- **Service network (Service CIDR):** virtual ClusterIP addresses for Kubernetes Services.
 
-Các dải phải được chọn sao cho **không xung đột** với nhau và với mạng công ty/VPC/VPN mà Pod cần truy cập. Một số CNI cần Pod CIDR khai báo khi `kubeadm init`, một số dùng cơ chế cấp phát riêng: phải đọc yêu cầu của **CNI đã chọn** trước khi cố định CIDR.
+Ranges must be selected so they **do not conflict** with one another or with corporate/VPC/VPN networks that Pods need to reach. Some CNIs require Pod CIDR to be declared at `kubeadm init`, while others use their own allocation mechanisms: read the requirements of the **chosen CNI** before locking down CIDRs.
 
-Ví dụ để hình dung (không phải giá trị chung bắt buộc):
+Illustrative example (not mandatory universal values):
 
-| Loại mạng | Dải minh họa | Quy tắc |
+| Network Type | Illustrative Range | Rule |
 | --- | --- | --- |
-| Node network | `192.168.50.0/24` | IP được định tuyến giữa các node và API endpoint |
-| Pod CIDR | `10.244.0.0/16` | Chỉ dùng khi phù hợp với cấu hình CNI |
-| Service CIDR | `10.96.0.0/12` | Không chồng lấn lên Pod/network bên ngoài |
+| Node network | `192.168.50.0/24` | IPs routable between nodes and the API endpoint |
+| Pod CIDR | `10.244.0.0/16` | Use only when compatible with the CNI configuration |
+| Service CIDR | `10.96.0.0/12` | Must not overlap with Pod or external networks |
 
-Ngoài IP/CIDR, cần kiểm tra DNS, đồng bộ thời gian, giao thức/port giữa các node, khả năng truy cập registry, proxy/firewall, MTU và cách xử lý đa card mạng hoặc NAT. Các cổng cụ thể phụ thuộc cả vai trò node lẫn network plugin.
+Beyond IPs/CIDRs, verify DNS, time sync, protocols/ports between nodes, registry reachability, proxies/firewalls, MTU, and handling of multiple NICs or NAT. Exact ports depend on both node role and the network plugin.
 
-### 2.3. Thiết kế bảo mật và khả năng phục hồi
+### 2.3. Security and Resilience Design
 
-Trước khi khởi tạo, xác định:
+Before initializing, determine:
 
-1. Ai có quyền quản trị API và sẽ giữ `admin.conf` ở đâu?
-2. Chứng chỉ, khóa CA, bootstrap token và thông tin nhạy cảm sẽ được lưu, luân chuyển và bảo vệ ra sao?
-3. Backup etcd chạy ở đâu, có mã hóa hay không, ai được quyền phục hồi, và mục tiêu RPO/RTO là gì?
-4. CNI có thực thi NetworkPolicy không, và cần chính sách phân đoạn mạng nào?
-5. Cơ chế lưu trữ động nào được dùng (CSI/StorageClass), volume dữ liệu sẽ có chính sách phục hồi riêng ra sao?
-6. Cluster có yêu cầu HA, phân tán zone, giới hạn disruption khi nâng cấp hay không?
+1. Who holds API administrative access and where will `admin.conf` be stored?
+2. How will certificates, CA keys, bootstrap tokens, and sensitive data be stored, rotated, and protected?
+3. Where do etcd backups run, are they encrypted, who is authorized to restore, and what are the RPO/RTO targets?
+4. Does the CNI enforce NetworkPolicy, and what network segmentation policies are needed?
+5. Which dynamic storage mechanism is used (CSI/StorageClass), and what separate recovery policy applies to data volumes?
+6. Does the cluster require HA, zone distribution, or disruption limits during upgrades?
 
-## 3. Checklist máy chủ trước bootstrap
+## 3. Pre-Bootstrap Server Checklist
 
-Đây là những nhóm điều kiện nên được xác nhận **trên từng node**.
+These condition groups should be confirmed **on every node**.
 
-| Nhóm | Cần xác nhận | Nếu sai có thể thấy |
+| Category | What to Confirm | Symptoms If Wrong |
 | --- | --- | --- |
-| Hệ điều hành và tài nguyên | Linux được hỗ trợ; CPU/RAM/disk đủ cho vai trò node | Preflight báo thiếu tài nguyên, thành phần bị OOM hoặc đầy đĩa |
-| Danh tính node | Hostname duy nhất, IP đúng interface, DNS/route đúng | Node không join được hoặc kubelet công bố sai địa chỉ |
-| Container runtime | CRI runtime đang chạy; socket được cấu hình đúng | kubeadm không kết nối được runtime, Pod không tạo sandbox |
-| Cấu hình kubelet | Đã cài kubelet tương thích và cấu hình cgroup driver phù hợp runtime | kubelet lỗi hoặc node `NotReady` |
-| Kubernetes packages | Phiên bản kubeadm/kubelet/kubectl phù hợp chính sách version skew | Lỗi preflight hoặc hành vi không tương thích khi nâng cấp |
-| Kernel và mạng | Module/sysctl cần thiết theo CNI, firewall/ports, forwarding, MTU | Pod networking hoặc Service networking không hoạt động |
-| Swap | Cấu hình swap phải tương thích với phiên bản và cấu hình kubelet; lab thường tắt swap nếu chưa chủ động cấu hình hỗ trợ | Preflight/kubelet báo lỗi hoặc chính sách tài nguyên không như dự kiến |
-| Đồng bộ thời gian | NTP hoặc dịch vụ đồng bộ giờ hoạt động | Xác thực TLS/certificate, log và điều tra lỗi khó khăn |
-| Quản lý thay đổi | Quyền admin, phương án rollback, đường truy cập console | Mất truy cập khi đổi cấu hình mạng hoặc node |
+| OS and resources | Supported Linux; sufficient CPU/RAM/disk for node role | Preflight reports insufficient resources, components OOM, or disk fills up |
+| Node identity | Unique hostname, IP on right interface, valid DNS/routes | Node fails to join or kubelet advertises wrong address |
+| Container runtime | CRI runtime running; socket properly configured | kubeadm cannot connect to runtime, Pods cannot create sandboxes |
+| kubelet configuration | Compatible kubelet installed and cgroup driver matches runtime | kubelet fails or node stays `NotReady` |
+| Kubernetes packages | kubeadm/kubelet/kubectl versions satisfy version skew policy | Preflight errors or incompatible behavior during upgrades |
+| Kernel and networking | Modules/sysctls required by CNI, firewall/ports, forwarding, MTU | Pod networking or Service networking does not work |
+| Swap | Swap configuration must be compatible with kubelet version and configuration; labs often disable swap unless explicitly configured to support it | Preflight/kubelet errors or unexpected resource behavior |
+| Time sync | NTP or time synchronization service active | TLS/certificate validation, logs, and troubleshooting become difficult |
+| Change management | Admin rights, rollback plan, console access | Loss of access when modifying network or node configuration |
 
-### Các lệnh khảo sát cơ bản trên Linux
+### Basic Inspection Commands on Linux
 
 ```bash
 hostnamectl
@@ -141,19 +141,19 @@ systemctl status containerd --no-pager
 systemctl status kubelet --no-pager
 ```
 
-Ví dụ dùng `containerd` làm runtime; nếu cluster sử dụng CRI-O thì thay bằng dịch vụ tương ứng. `kubelet` có thể chưa ở trạng thái hoạt động đầy đủ **trước** khi `kubeadm init/join` tạo cấu hình bootstrap. Điều cần kiểm tra là runtime và kubelet đã được cài đặt, cấu hình đúng và không có lỗi môi trường không thể khắc phục.
+The example uses `containerd` as the runtime; if the cluster uses CRI-O, substitute the corresponding service. `kubelet` may not be in a fully active running state **before** `kubeadm init/join` generates bootstrap configs. What matters is checking that the runtime and kubelet are installed, configured properly, and free of unrecoverable environment errors.
 
-**Cgroup driver:** với môi trường sử dụng `systemd`, lựa chọn `systemd` cho cả kubelet và runtime thường là cấu hình phù hợp; sự bất đồng cgroup driver có thể làm kubelet/container runtime hoạt động không ổn định. Dùng tài liệu đúng phiên bản để xác định mặc định hiện tại và cách cấu hình, không dựa vào một file cấu hình sao chép từ phiên bản cũ.
+**Cgroup driver:** in environments using `systemd`, choosing `systemd` for both kubelet and the runtime is usually appropriate; a cgroup driver mismatch can make kubelet/container runtime unstable. Use documentation for your exact version to confirm current defaults and configuration keys rather than copying a config file from an older release.
 
-**Tương thích phiên bản:** cài từ nguồn package chính thức/phù hợp của phiên bản Kubernetes định sử dụng; đọc **version skew policy** và release notes khi chọn version. Không nên nâng toàn bộ kubelet trên worker vượt trước control plane một cách tùy ý.
+**Version compatibility:** install from official/appropriate package sources for the target Kubernetes version; read the **version skew policy** and release notes when picking versions. Never arbitrarily upgrade worker kubelets ahead of the control plane.
 
-## 4. Luồng khởi tạo một cluster lab bằng kubeadm
+## 4. Flow for Initializing a Lab Cluster with kubeadm
 
-Phần này minh họa **luồng triển khai**, không thay thế hướng dẫn cài package/CNI theo phiên bản thực tế. Giả sử một node control plane, một hoặc nhiều worker Linux đã chuẩn bị đủ tiền đề.
+This section illustrates the **deployment flow**, not replacing OS/version-specific package and CNI installation guides. Assume one control-plane node and one or more Linux workers prepared with all prerequisites.
 
-### Bước 1 — Khởi tạo control plane đầu tiên
+### Step 1 — Initialize the First Control Plane
 
-Trên **node control plane**, chọn IP reachable của node và Pod CIDR theo thiết kế CNI. Thay các chuỗi `REPLACE_...` bằng giá trị thật trước khi chạy:
+On the **control-plane node**, select a reachable node IP and a Pod CIDR matching the CNI design. Replace `REPLACE_...` strings with real values before running:
 
 ```bash
 API_IP="REPLACE_WITH_CONTROL_PLANE_NODE_IP"
@@ -164,22 +164,22 @@ sudo kubeadm init \
   --pod-network-cidr="$POD_CIDR"
 ```
 
-Nếu thiết kế **HA hoặc dự định HA**, cần lên kế hoạch `--control-plane-endpoint` dùng DNS/load balancer ổn định và cấu hình phù hợp thay cho lệnh lab tối giản. Với cluster cần tính lặp lại/kiểm soát thay đổi, nên lưu cấu hình kubeadm bằng **file cấu hình có API version đúng với phiên bản kubeadm** rồi dùng `kubeadm init --config <file>`. Không nên chọn endpoint, CIDR hoặc certificate SAN bằng cách thử ngẫu nhiên trên cluster đang chạy.
+If designing for **HA or planned HA**, plan `--control-plane-endpoint` using stable DNS/load balancer and appropriate configuration instead of the minimal lab command. For clusters needing reproducibility/change control, store kubeadm settings in a **configuration file with the API version matching your kubeadm version** and run `kubeadm init --config <file>`. Never guess endpoints, CIDRs, or certificate SANs randomly on a running cluster.
 
-Trong quá trình `init` tiêu chuẩn, kubeadm:
+During standard `init`, kubeadm:
 
-1. Kiểm tra điều kiện tiên quyết (preflight).
-2. Tạo hoặc dùng các chứng chỉ/khóa cần thiết và kubeconfig cho thành phần điều khiển.
-3. Ghi manifest static Pod của API server, controller manager, scheduler và local etcd nếu dùng topology này.
-4. Để kubelet khởi chạy các thành phần control plane qua container runtime.
-5. Thiết lập các bước bootstrap và addon cốt lõi tương ứng cấu hình, thường có CoreDNS và kube-proxy.
-6. Trả hướng dẫn cấu hình truy cập `kubectl` và lệnh `kubeadm join` cho node khác.
+1. Checks prerequisites (preflight).
+2. Generates or uses necessary certificates/keys and kubeconfigs for control components.
+3. Writes static Pod manifests for the API server, controller manager, scheduler, and local etcd if using that topology.
+4. Lets kubelet launch the control-plane components via the container runtime.
+5. Runs bootstrap steps and core addons matching configuration, typically CoreDNS and kube-proxy.
+6. Outputs instructions for configuring `kubectl` access and the `kubeadm join` command for other nodes.
 
-**Không đăng công khai output nhạy cảm** của bước bootstrap. Lệnh join có thể chứa token; quy trình thêm control plane có thể dùng khóa phân phối certificate tạm thời. Các giá trị này là thông tin xác thực, cần bảo quản và giới hạn thời gian sử dụng.
+**Do not publicly share sensitive output** from the bootstrap step. The join command can contain tokens; adding control planes can use a temporary certificate distribution key. These values are credentials that must be protected and time-limited.
 
-### Bước 2 — Cấu hình quyền truy cập cluster
+### Step 2 — Configure Cluster Access
 
-Trên control-plane node, file `/etc/kubernetes/admin.conf` thường chứa kubeconfig với quyền rất cao. Khi cần thao tác trực tiếp trên **máy lab tin cậy**, có thể cấu hình cho tài khoản hiện tại:
+On the control-plane node, `/etc/kubernetes/admin.conf` normally holds a highly privileged kubeconfig. When operating directly on a **trusted lab machine**, you can configure it for the current account:
 
 ```bash
 mkdir -p "$HOME/.kube"
@@ -191,15 +191,15 @@ kubectl cluster-info
 kubectl get nodes -o wide
 ```
 
-Lệnh `cp -i` yêu cầu xác nhận nếu `config` đã tồn tại, tránh ghi đè nhầm kubeconfig cá nhân. **Không dùng `admin.conf` như kubeconfig thông thường cho mọi developer, CI/CD hoặc máy không tin cậy.** Sau bootstrap, cấp danh tính và quyền RBAC tối thiểu cho từng nhóm/chức năng; bảo vệ và thu hồi thông tin truy cập khi cần.
+`cp -i` prompts for confirmation if `config` already exists, preventing accidental overwrite of a personal kubeconfig. **Do not use `admin.conf` as an everyday kubeconfig for all developers, CI/CD, or untrusted machines.** After bootstrapping, issue individual identities and least-privilege RBAC permissions per team/function; protect and revoke access credentials when needed.
 
-### Bước 3 — Cài CNI được chọn
+### Step 3 — Install the Chosen CNI
 
-`kubeadm` không tự cài CNI. Sau bootstrap, cần cài một CNI **tương thích phiên bản cluster, Pod CIDR, hệ điều hành và yêu cầu NetworkPolicy/topology**. Cách cài có thể là manifest YAML, Helm chart hoặc operator chính thức của plugin; dùng hướng dẫn dành cho phiên bản CNI đang triển khai.
+`kubeadm` does not install a CNI by itself. After bootstrapping, install a CNI **compatible with the cluster version, Pod CIDR, OS, and NetworkPolicy/topology requirements**. Installation may use YAML manifests, Helm charts, or the plugin's official operator; follow the guide for the exact CNI version being deployed.
 
-Trước khi CNI hoạt động, node có thể báo `NotReady` với dấu hiệu `NetworkPluginNotReady` hoặc `cni plugin not initialized`. CoreDNS cũng có thể ở `Pending` hoặc chưa hoạt động bình thường. Đây là tình trạng thường gặp của quá trình bootstrap dở dang, không đủ căn cứ kết luận API server hay scheduler hỏng.
+Before the CNI is active, nodes may report `NotReady` with indicators such as `NetworkPluginNotReady` or `cni plugin not initialized`. CoreDNS may also remain `Pending` or not function normally. This is a normal state during an incomplete bootstrap, not proof that the API server or scheduler is broken.
 
-Khi CNI đã sẵn sàng, quan sát:
+Once the CNI is ready, observe:
 
 ```bash
 kubectl get nodes -o wide
@@ -207,17 +207,17 @@ kubectl get pods -n kube-system -o wide
 kubectl get daemonsets -n kube-system
 ```
 
-**Kiểm tra NetworkPolicy riêng:** việc Kubernetes chấp nhận object `NetworkPolicy` không chứng minh chính sách được thực thi. Hãy kiểm tra khả năng enforcement của CNI và thử kết nối theo policy trong môi trường lab.
+**Verify NetworkPolicy separately:** Kubernetes accepting a `NetworkPolicy` object does not prove policies are enforced. Test the CNI's enforcement capability and test connections against policies in a lab environment.
 
-### Bước 4 — Cho worker tham gia cluster
+### Step 4 — Join Worker Nodes to the Cluster
 
-Trên control-plane node, kubeadm có thể in lại câu lệnh join khi cần:
+On the control-plane node, kubeadm can print the join command again when needed:
 
 ```bash
 kubeadm token create --print-join-command
 ```
 
-Kết quả có dạng (chỉ là **minh họa**, không phải thông tin xác thực dùng được):
+The output looks like (**illustrative only**, not usable credentials):
 
 ```bash
 sudo kubeadm join API_ENDPOINT:6443 \
@@ -225,13 +225,13 @@ sudo kubeadm join API_ENDPOINT:6443 \
   --discovery-token-ca-cert-hash sha256:CA_CERT_HASH
 ```
 
-Thực thi lệnh join **thực tế** trên worker đã chuẩn bị kubelet/runtime và truy cập API endpoint. Giá trị `--discovery-token-ca-cert-hash` giúp worker xác thực danh tính CA của cluster trong quá trình discovery; không nên bỏ qua kiểm tra này để “chữa nhanh” lỗi kết nối.
+Run the **actual** join command on a worker prepared with kubelet/runtime and connectivity to the API endpoint. `--discovery-token-ca-cert-hash` lets the worker verify the cluster CA's identity during discovery; do not skip this verification as a "quick fix" for connection errors.
 
-Để thêm **control plane** vào topology HA còn cần cấu hình `--control-plane`, chia sẻ/chuyển giao chứng chỉ theo cách được kubeadm hỗ trợ và bảo đảm endpoint/etcd đã sẵn sàng. Quy trình và thông tin nhạy cảm khác với join worker, vì thế **không dùng lệnh worker join để suy diễn quy trình HA**.
+Adding a **control plane** to an HA topology also requires `--control-plane`, sharing/transferring certificates in a kubeadm-supported manner, and ensuring the endpoint/etcd are ready. The workflow and sensitive data differ from joining a worker, so **do not use worker join commands to extrapolate the HA procedure**.
 
-### Bước 5 — Xác thực cluster bằng workload nhỏ
+### Step 5 — Validate the Cluster with a Small Workload
 
-Trước tiên xác nhận các node là `Ready`, các Pod hệ thống tương ứng đang khỏe và API server sẵn sàng:
+First confirm nodes are `Ready`, relevant system Pods are healthy, and the API server is ready:
 
 ```bash
 kubectl get nodes -o wide
@@ -240,7 +240,7 @@ kubectl get --raw='/readyz?verbose'
 kubectl get services -A
 ```
 
-Thực hành ứng dụng đơn giản trên cluster lab có node cho phép nhận workload:
+Test a simple application on a lab cluster with nodes eligible to receive workloads:
 
 ```bash
 kubectl create deployment kubeadm-smoke-test --image=nginx:1.27-alpine
@@ -249,120 +249,120 @@ kubectl get pods -l app=kubeadm-smoke-test -o wide
 kubectl delete deployment kubeadm-smoke-test
 ```
 
-Nếu lab chỉ có **một control-plane node**, kubeadm thường đặt taint `node-role.kubernetes.io/control-plane:NoSchedule` để tránh các Pod ứng dụng thông thường. Pod smoke test có thể chờ scheduling cho đến khi có worker; **không tùy tiện gỡ taint control plane ở môi trường có yêu cầu phân tách workload**.
+If the lab has only a **single control-plane node**, kubeadm typically sets the taint `node-role.kubernetes.io/control-plane:NoSchedule` to exclude normal application Pods. The smoke test Pod may wait for scheduling until a worker exists; **do not casually remove the control-plane taint in environments requiring workload separation**.
 
-Kiểm tra sâu hơn khi cần: tạo Pod dùng DNS nội bộ, truy cập Service ClusterIP, thử kết nối Pod-to-Pod giữa các node, kiểm tra egress/ingress, và thử một PVC nếu đã triển khai CSI. Các phép thử này xác nhận nhiều tầng hơn việc `kubectl get nodes` chỉ hiển thị `Ready`.
+Test deeper when needed: create a Pod using internal DNS, access a ClusterIP Service, test Pod-to-Pod connectivity across nodes, verify egress/ingress, and test a PVC if CSI is deployed. These checks verify far more layers than `kubectl get nodes` simply showing `Ready`.
 
-## 5. Khi nào được xem là cluster “sẵn sàng”?
+## 5. When Is a Cluster Considered "Ready"?
 
-Nên định nghĩa **điều kiện chấp nhận** thay vì dừng ở thông báo `Your Kubernetes control-plane has initialized successfully!`.
+Define **acceptance criteria** instead of stopping at the message `Your Kubernetes control-plane has initialized successfully!`.
 
-| Tiêu chí | Cách xác nhận | Ý nghĩa |
+| Criterion | How to Verify | Meaning |
 | --- | --- | --- |
-| API server | `kubectl cluster-info`, `/readyz` | Thành phần điều khiển tiếp nhận yêu cầu được |
-| Node | `kubectl get nodes -o wide`, trạng thái `Ready` | Kubelet và các điều kiện node cơ bản đáp ứng |
-| Hệ thống | `kubectl get pods -n kube-system -o wide` | CoreDNS, CNI, kube-proxy hoặc thành phần thay thế hoạt động theo thiết kế |
-| Scheduling | Pod test được gán node, có thể `Running` | Scheduler và kubelet phối hợp thành công |
-| DNS/Service | Pod phân giải được tên Service và gọi được ứng dụng đích | Luồng DNS và Service routing hoạt động |
-| Mạng Pod | Pod giao tiếp theo mô hình CNI, bao gồm khác node nếu có | CNI, route/overlay và firewall không chặn ngoài ý muốn |
-| Storage | Tạo PVC, gắn volume, đọc/ghi và thử phục hồi theo yêu cầu | CSI/StorageClass và hạ tầng volume đáp ứng |
-| Bảo mật | RBAC tối thiểu, audit và chính sách cần thiết có hiệu lực | Tránh giữ nguyên quyền bootstrap không kiểm soát |
-| Vận hành | Đã có cảnh báo, backup, quy trình nâng cấp/khôi phục | Cluster có thể tiếp tục vận hành sau ngày triển khai |
+| API server | `kubectl cluster-info`, `/readyz` | Control components accept requests |
+| Nodes | `kubectl get nodes -o wide`, `Ready` status | Kubelet and basic node conditions are met |
+| System | `kubectl get pods -n kube-system -o wide` | CoreDNS, CNI, kube-proxy or alternatives operate as designed |
+| Scheduling | Test Pod assigned to a node, becomes `Running` | Scheduler and kubelet coordinate successfully |
+| DNS/Service | Pod resolves Service name and reaches target app | DNS and Service routing flows work |
+| Pod networking | Pods communicate per CNI model, including across nodes if applicable | CNI, routes/overlay, and firewalls do not block unexpectedly |
+| Storage | Create PVC, attach/mount volume, read/write, and test recovery per requirements | CSI/StorageClass and volume infrastructure meet needs |
+| Security | Least-privilege RBAC, audit, and required policies active | Avoid leaving uncontrolled bootstrap privileges |
+| Operations | Alerts, backups, and upgrade/recovery runbooks in place | Cluster can continue operating after day one |
 
-`Ready` là tín hiệu **cần**, nhưng không đủ để kết luận mọi thành phần ứng dụng, mạng, dữ liệu và an toàn vận hành đều đã sẵn sàng.
+`Ready` is a **necessary** signal, not sufficient to conclude all application, networking, data, and operational safety components are ready.
 
-## 6. Trách nhiệm vận hành sau bootstrap
+## 6. Post-Bootstrap Operational Responsibilities
 
-### 6.1. Duy trì phiên bản, hệ điều hành và node
+### 6.1. Maintaining Versions, OS, and Nodes
 
-Vòng đời cluster bao gồm vá kernel/OS, container runtime, kubelet, kubeadm, CNI/CSI, các addon và thành phần control plane. Với kubeadm, nâng cấp phải đi theo **đường nâng cấp được Kubernetes hỗ trợ** và version skew policy của phiên bản mục tiêu.
+Cluster lifecycle includes patching kernel/OS, container runtime, kubelet, kubeadm, CNI/CSI, addons, and control-plane components. With kubeadm, upgrades must follow **Kubernetes-supported upgrade paths** and the target version's version skew policy.
 
-Luồng thay đổi có kiểm soát thường gồm:
+A controlled change flow typically includes:
 
-1. Xem release notes, matrix tương thích addon/CNI/CSI, thay đổi API bị loại bỏ và chính sách version skew.
-2. Kiểm tra sức khỏe cụm, capacity dự phòng và **backup etcd đã được kiểm thử** trước khi nâng cấp.
-3. Nâng cấp các thành phần control plane theo thứ tự được hướng dẫn cho topology đang dùng, bảo vệ quorum và API endpoint.
-4. Nâng từng worker có kế hoạch **cordon/drain** phù hợp, tuân thủ PodDisruptionBudget và điều kiện dữ liệu, cập nhật kubelet/runtime rồi đưa node trở lại phục vụ.
-5. Xác nhận API, system pods, ứng dụng, Service/DNS/networking, lưu trữ và cảnh báo sau mỗi đợt.
+1. Reviewing release notes, addon/CNI/CSI compatibility matrices, deprecated/removed APIs, and the version skew policy.
+2. Checking cluster health, spare capacity, and a **tested etcd backup** before upgrading.
+3. Upgrading control-plane components in the documented order for your topology, preserving quorum and the API endpoint.
+4. Upgrading workers one at a time with planned **cordon/drain**, respecting PodDisruptionBudgets and data constraints, updating kubelet/runtime, and bringing nodes back into service.
+5. Verifying API, system Pods, applications, Service/DNS/networking, storage, and alerts after each batch.
 
-`kubectl drain` có thể gây gián đoạn ứng dụng nếu thiếu replica, thiếu capacity hoặc cấu hình PodDisruptionBudget chưa phù hợp; cũng cần chú ý workload dùng local data, DaemonSet và Pod không do controller quản lý. Không coi `drain` hay `kubeadm upgrade` là thao tác vô hại có thể chạy hàng loạt mà không phân tích tác động.
+`kubectl drain` can disrupt applications if replicas, capacity, or PodDisruptionBudget configs are inadequate; also watch for workloads using local data, DaemonSets, and Pods not managed by controllers. Do not treat `drain` or `kubeadm upgrade` as harmless commands to run in bulk without impact analysis.
 
-### 6.2. etcd: sao lưu **trạng thái điều khiển**
+### 6.2. etcd: Backing Up **Control-Plane State**
 
-etcd lưu dữ liệu về object Kubernetes và các thông tin trạng thái trọng yếu. Với cluster dùng etcd, phải có lịch **snapshot**, chính sách giữ bản sao, mã hóa/quản lý quyền truy cập và quy trình **khôi phục đã diễn tập**. Cách snapshot/restore phụ thuộc topology và phiên bản công cụ etcd; với external etcd, phải sao lưu đúng cụm etcd bên ngoài.
+etcd stores Kubernetes object data and critical state information. For clusters using etcd, maintain a **snapshot** schedule, retention policy, encryption/access controls, and a **rehearsed restore** procedure. Snapshot/restore steps depend on topology and etcd tool version; with external etcd, back up the external etcd cluster properly.
 
-Đừng nhầm snapshot etcd với backup dữ liệu ứng dụng:
+Do not confuse an etcd snapshot with application data backups:
 
-- **etcd backup** giúp khôi phục trạng thái tài nguyên Kubernetes trong API.
-- **Backup volume/cơ sở dữ liệu ứng dụng** bảo vệ nội dung của hệ thống lưu trữ gắn cho Pod; dữ liệu này không tự xuất hiện trong snapshot etcd.
-- **Chứng chỉ/PKI, cấu hình kubeadm, cấu hình CNI/CSI và bí mật phục hồi** có thể cần được bảo quản riêng để phục hồi cluster đúng cách.
+- **etcd backup** restores Kubernetes resource state in the API.
+- **Volume/application database backup** protects the contents of storage attached to Pods; this data does not automatically appear inside an etcd snapshot.
+- **Certificates/PKI, kubeadm config, CNI/CSI configs, and recovery secrets** may need separate safekeeping to restore the cluster properly.
 
-Một kế hoạch disaster recovery tốt xác định **RPO** (mức mất dữ liệu tối đa chấp nhận) và **RTO** (thời gian phục hồi tối đa chấp nhận), thường xuyên thử khôi phục ở môi trường cô lập. Không nên chỉ kiểm tra “job backup đã chạy” mà bỏ qua khả năng **dùng được** bản backup.
+A solid disaster recovery plan defines **RPO** (maximum acceptable data loss) and **RTO** (maximum acceptable recovery time), and regularly tests restores in an isolated environment. Never verify only that "the backup job ran" while neglecting whether the backup is actually **usable**.
 
-### 6.3. Chứng chỉ, token và tài khoản
+### 6.3. Certificates, Tokens, and Accounts
 
-Cluster sử dụng nhiều chứng chỉ TLS để xác thực và mã hóa liên lạc giữa API server, kubelet, các thành phần control plane và etcd. Chứng chỉ có thời hạn; cần có cảnh báo trước khi hết hạn và quy trình gia hạn đúng phiên bản.
+Clusters use multiple TLS certificates to authenticate and encrypt communication among the API server, kubelet, control-plane components, and etcd. Certificates expire; configure alerts ahead of expiration and maintain a version-appropriate renewal procedure.
 
 ```bash
 sudo kubeadm certs check-expiration
 sudo kubeadm token list
 ```
 
-Các lệnh trên giúp **kiểm tra** tình trạng nhưng không thay thế việc thiết kế quy trình gia hạn. `kubeadm certs renew` chỉ là một phần của kế hoạch; tùy thành phần và cách bootstrap có thể cần cập nhật kubeconfig, khởi động lại static Pod/thành phần, hoặc xử lý certificate được quản lý bên ngoài. Tránh tự động đổi chứng chỉ trên production khi chưa hiểu cơ chế reload và ảnh hưởng tới HA.
+These commands **inspect** status but do not replace designing a renewal workflow. `kubeadm certs renew` is only part of the plan; depending on components and bootstrap method, you may also need to update kubeconfigs, restart static Pods/components, or handle externally managed certificates. Avoid rotating certificates automatically in production without understanding reload mechanisms and HA impact.
 
-Ngoài ra, cần:
+In addition, you must:
 
-- Cấp tài khoản riêng qua cơ chế xác thực được tổ chức hỗ trợ, giới hạn quyền theo **RBAC** và namespace/role thực tế.
-- Quản lý và luân chuyển bootstrap token; xóa token không còn cần thiết.
-- Bảo vệ `/etc/kubernetes/pki` và kubeconfig chứa certificate/key, đặc biệt là `admin.conf`.
-- Định nghĩa chính sách lưu trữ Kubernetes Secret và cân nhắc **encryption at rest**; nó không được bảo đảm chỉ bằng việc chạy `kubeadm init`.
-- Dùng admission policy/Pod Security Admission, audit log và NetworkPolicy phù hợp với security baseline đã chọn.
+- Provision individual accounts via an organization-supported authentication mechanism, scoping access with **RBAC** and real namespaces/roles.
+- Manage and rotate bootstrap tokens; remove tokens no longer needed.
+- Protect `/etc/kubernetes/pki` and kubeconfigs containing certificates/keys, especially `admin.conf`.
+- Define Kubernetes Secret storage policies and consider **encryption at rest**; this is not guaranteed merely by running `kubeadm init`.
+- Apply admission policies / Pod Security Admission, audit logging, and NetworkPolicies matching your chosen security baseline.
 
-### 6.4. Quan sát hệ thống và phản ứng sự cố
+### 6.4. System Observability and Incident Response
 
-Các mức cần quan sát:
+Layers to monitor:
 
-| Tầng | Tín hiệu nên theo dõi | Hệ quả nếu bỏ qua |
+| Layer | Signals to Track | Consequence If Ignored |
 | --- | --- | --- |
-| API/control plane | `/readyz`, lỗi request, độ trễ API, tình trạng scheduler/controller | Điều khiển và cập nhật workload bị đình trệ |
-| etcd | Quorum, latency, dung lượng DB, I/O và kết quả snapshot | Mất tính sẵn sàng hoặc dữ liệu trạng thái |
-| Node | `Ready`, CPU/memory/disk pressure, inode, kubelet/runtime | Pod bị evict, không khởi chạy hoặc Pending |
-| CNI/CoreDNS/Service | Lỗi DNS, mất gói, độ trễ, agent CNI và policy | Ứng dụng không giao tiếp được dù Pod đang Running |
-| Storage | PVC/PV, attach/mount failures, latency và dung lượng | Ứng dụng treo hoặc lỗi ghi dữ liệu |
-| Workload | Replica mong muốn/thực tế, restart, readiness, latency, error rate | Không đạt SLO của dịch vụ |
-| Bảo mật | Audit events, thay đổi RoleBinding/ClusterRoleBinding, chứng chỉ sắp hết hạn | Mất truy vết và gia tăng quyền ngoài dự kiến |
+| API/control plane | `/readyz`, request errors, API latency, scheduler/controller health | Workload orchestration and updates stall |
+| etcd | Quorum, latency, DB size, I/O, and snapshot results | Loss of availability or state data |
+| Node | `Ready`, CPU/memory/disk pressure, inodes, kubelet/runtime | Pods evicted, fail to start, or stay Pending |
+| CNI/CoreDNS/Service | DNS errors, packet loss, latency, CNI agents and policies | Apps cannot communicate even while Pods are Running |
+| Storage | PVC/PV, attach/mount failures, latency, and capacity | Apps hang or fail data writes |
+| Workload | Desired/actual replicas, restarts, readiness, latency, error rate | Service SLOs breached |
+| Security | Audit events, RoleBinding/ClusterRoleBinding changes, expiring certs | Loss of audit trail and unexpected privilege escalation |
 
-Hệ sinh thái quan sát có thể dùng metrics-server cho chỉ số tài nguyên cơ bản; hệ thống metrics, log và tracing tập trung dùng các công cụ được chọn theo hạ tầng. **metrics-server không thay thế hệ thống monitoring/alerting dài hạn**.
+Observability setups can use metrics-server for basic resource metrics; centralized metrics, logging, and tracing systems use tools selected for your infrastructure. **metrics-server does not replace long-term monitoring/alerting systems.**
 
-### 6.5. Mở rộng và quản lý năng lực
+### 6.5. Scaling and Capacity Management
 
-`kubeadm` giúp đưa node tham gia cluster nhưng **không tự tạo máy ảo**, không phải công cụ autoscaling node và không bảo đảm Pod luôn được lập lịch. Khi mở rộng, cần phối hợp:
+`kubeadm` joins nodes to a cluster but **does not create VMs**, is not a node autoscaling tool, and does not guarantee Pods will always be scheduled. Scaling requires coordinating:
 
-- **HPA** điều chỉnh replica mong muốn của ứng dụng dựa trên metric.
-- **Scheduler** gán từng Pod vào node thỏa resource requests và ràng buộc.
-- **Node autoscaler/provisioner** (nếu có) yêu cầu thêm hoặc giảm năng lực máy theo chính sách.
-- **Người vận hành** bảo đảm CPU/RAM, zone, quota, volume, networking và ngân sách đủ đáp ứng yêu cầu thực tế.
+- **HPA** adjusts application desired replicas based on metrics.
+- **Scheduler** assigns each Pod to a node meeting resource requests and constraints.
+- **Node autoscaler/provisioner** (if present) requests adding or removing machine capacity per policy.
+- **Operators** ensure CPU/RAM, zones, quotas, volumes, networking, and budget meet real demand.
 
-Nếu thêm máy bằng công cụ khác, worker vẫn cần được chuẩn bị kubelet/runtime và đăng ký vào cluster đúng cách. Nếu giảm máy, cần tính toán drain và tác động lên stateful workload trước khi loại node.
+If machines are added via another tool, workers still need kubelet/runtime prepared and proper cluster registration. When scaling down, calculate drain behavior and impact on stateful workloads before removing nodes.
 
-## 7. Phân chia trách nhiệm theo đối tượng vận hành
+## 7. Responsibility Matrix by Operational Role
 
-Đối với mô hình **kubeadm self-managed**, tổ chức sở hữu nhiều trách nhiệm mà ở Kubernetes managed service có thể thuộc nhà cung cấp. Bảng là **gợi ý phân vai**, không phải quy định cố định của Kubernetes.
+In a **kubeadm self-managed** model, the organization owns many responsibilities that in a managed Kubernetes service may belong to the provider. This table is a **suggested role split**, not a fixed Kubernetes rule.
 
-| Hạng mục | Nhóm platform/cluster cần chịu trách nhiệm | Nhóm ứng dụng cần phối hợp |
+| Area | Platform/Cluster Team Responsibilities | Application Team Collaboration |
 | --- | --- | --- |
-| Hạ tầng, node, OS, runtime | Provisioning, vá lỗi, cấu hình kubelet, capacity | Khai báo resource requests/limits và yêu cầu hiệu năng |
-| Control plane và etcd | Availability, certificate, backup/restore, upgrade | Kiểm tra ứng dụng sau nâng cấp; không phụ thuộc API deprecated |
-| Mạng và truy cập | CNI, DNS/Service, firewall, Ingress/LB, policy baseline | Khai báo Service/Ingress/Gateway và luồng mạng cần thiết |
-| Lưu trữ | CSI, StorageClass, volume lifecycle và giải pháp bảo vệ dữ liệu | Chọn chế độ ghi/đọc, kế hoạch backup dữ liệu ứng dụng |
-| Bảo mật | Authn/Authz nền tảng, RBAC, audit, admission và secrets policy | Quyền tối thiểu, image nguồn tin cậy, secret handling trong app |
-| SLO và sự cố | Sức khỏe cluster, tài nguyên, quá trình recovery | Readiness/liveness, replica, rollout, rollback và kiểm thử chức năng |
+| Infrastructure, nodes, OS, runtime | Provisioning, patching, kubelet config, capacity | Declaring resource requests/limits and performance needs |
+| Control plane and etcd | Availability, certificates, backup/restore, upgrades | Testing apps after upgrades; avoiding deprecated APIs |
+| Networking and access | CNI, DNS/Service, firewalls, Ingress/LB, baseline policies | Declaring Services/Ingress/Gateways and required network flows |
+| Storage | CSI, StorageClass, volume lifecycle, data protection solutions | Choosing read/write modes, planning application data backups |
+| Security | Platform Authn/Authz, RBAC, audit, admission, secrets policy | Least privilege, trusted image sources, secret handling in apps |
+| SLOs and incidents | Cluster health, resources, recovery processes | Readiness/liveness, replicas, rollouts, rollbacks, functional testing |
 
-Trách nhiệm có thể thuê ngoài một phần, nhưng phải **có chủ sở hữu rõ ràng**. Ví dụ nhà cung cấp hạ tầng chịu trách nhiệm VM nhưng tổ chức vẫn tự quản lý kubeadm control plane; hoặc nhóm platform quản lý CNI còn nhóm ứng dụng chịu trách nhiệm cấu hình NetworkPolicy riêng trong namespace.
+Responsibilities can be partially outsourced, but **ownership must be clear**. For instance, an infrastructure provider may manage VMs while the organization still manages the kubeadm control plane; or the platform team manages the CNI while application teams maintain namespace-specific NetworkPolicies.
 
-## 8. Những lỗi thường gặp khi tạo cụm bằng kubeadm
+## 8. Common Errors When Creating a Cluster with kubeadm
 
-Đọc thông báo lỗi **trước khi** thực hiện thay đổi. Nên ưu tiên lệnh kiểm tra, đặc biệt trong môi trường đã có workload:
+Read error messages **before** making changes. Favor inspection commands first, especially in environments already running workloads:
 
 ```bash
 kubectl get nodes -o wide
@@ -374,50 +374,50 @@ sudo journalctl -u kubelet -n 100 --no-pager
 sudo crictl ps -a
 ```
 
-`crictl` phải trỏ đúng runtime endpoint nếu máy có nhiều socket CRI. Lệnh `kubectl` chỉ hoạt động sau khi kubeconfig và API endpoint đã được cấu hình đúng; khi API server chưa lên, kiểm tra kubelet/static Pod và runtime trên control-plane node trước.
+`crictl` must point to the right runtime endpoint if a machine has multiple CRI sockets. `kubectl` only works after kubeconfig and the API endpoint are properly configured; when the API server is not up yet, inspect kubelet/static Pods and the runtime on the control-plane node first.
 
-| Triệu chứng | Giả thuyết đầu tiên | Hướng xác minh |
+| Symptom | First Hypothesis | Verification Path |
 | --- | --- | --- |
-| `kubeadm init` báo lỗi preflight | Runtime/CRI, port, swap, phiên bản, tài nguyên hoặc cấu hình host | Đọc toàn bộ preflight output; kiểm tra kubelet/runtime và cấu hình host |
-| API server không reachable | Endpoint/DNS/LB/route/firewall hoặc API server chưa chạy | Kết nối tới `:6443`, static Pod, log kubelet và runtime |
-| Worker `kubeadm join` thất bại | Token hết hạn, hash CA sai, kết nối API lỗi hoặc node đã có cấu hình cũ | Kiểm tra thời hạn token, CA pinning, DNS/IP, TLS và trạng thái máy |
-| Node `NotReady` sau `init/join` | CNI chưa sẵn sàng, kubelet/runtime lỗi, node pressure | `kubectl describe node`, kubelet logs, Pod CNI trong `kube-system` |
-| CoreDNS `Pending` | Thiếu CNI, không có node được phép nhận Pod hoặc thiếu capacity | `kubectl describe pod`, scheduling events, taints/resource requests |
-| Pod `ContainerCreating` kéo dài | CNI sandbox, image, mount volume, runtime | `kubectl describe pod` và log runtime/kubelet |
-| Pod `Pending` chưa có `spec.nodeName` | Scheduler chưa tìm được node thỏa affinity/taint/resources/topology | `FailedScheduling`, requests, labels, taints và storage topology |
-| Pod chạy nhưng không phân giải DNS | CoreDNS, `kube-dns` Service, kết nối Pod/Service, policy | Pod CoreDNS, endpoint và đường mạng đến DNS Service |
-| Service `LoadBalancer` ở `Pending` | Chưa có controller/provider thực hiện cấp external LB | Kiểm tra cloud-controller-manager hoặc triển khai LB cho bare metal |
-| PVC không bind được | Thiếu CSI/provisioner/StorageClass hoặc topology không phù hợp | `kubectl describe pvc`, event, CSI controller và storage backend |
-| Lỗi `x509: certificate has expired` | Chứng chỉ hết hạn hoặc đồng hồ sai | `kubeadm certs check-expiration`, đồng bộ thời gian, phạm vi cert bị ảnh hưởng |
+| `kubeadm init` fails preflight | Runtime/CRI, ports, swap, versions, resources, or host config | Read full preflight output; check kubelet/runtime and host config |
+| API server unreachable | Endpoint/DNS/LB/route/firewall or API server not running | Connectivity to `:6443`, static Pods, kubelet and runtime logs |
+| Worker `kubeadm join` fails | Expired token, wrong CA hash, API connectivity error, or stale node config | Check token expiry, CA pinning, DNS/IP, TLS, and machine state |
+| Node `NotReady` after `init/join` | CNI not ready, kubelet/runtime error, node pressure | `kubectl describe node`, kubelet logs, CNI Pods in `kube-system` |
+| CoreDNS `Pending` | Missing CNI, no schedulable nodes, or insufficient capacity | `kubectl describe pod`, scheduling events, taints/resource requests |
+| Pod stuck in `ContainerCreating` | CNI sandbox, image, volume mount, runtime | `kubectl describe pod` and runtime/kubelet logs |
+| Pod `Pending` with no `spec.nodeName` | Scheduler cannot find a node matching affinity/taints/resources/topology | `FailedScheduling`, requests, labels, taints, and storage topology |
+| Pod runs but cannot resolve DNS | CoreDNS, `kube-dns` Service, Pod/Service connectivity, policies | CoreDNS Pods, endpoints, and network path to DNS Service |
+| `LoadBalancer` Service stays `Pending` | No controller/provider provisioning external LBs | Check cloud-controller-manager or LB implementation for bare metal |
+| PVC fails to bind | Missing CSI/provisioner/StorageClass or incompatible topology | `kubectl describe pvc`, events, CSI controller, and storage backend |
+| `x509: certificate has expired` error | Expired certificate or clock skew | `kubeadm certs check-expiration`, time sync, affected cert scope |
 
-**Không nên dùng `kubeadm reset` như bước chẩn đoán đầu tiên.** Đây là thao tác có thể phá cấu hình kubeadm trên node, không tự dọn đầy đủ mọi thành phần CNI/firewall và có thể làm gián đoạn cụm. Việc reset hoặc thay node phải thuộc quy trình có sao lưu, hiểu rõ vai trò node và tình trạng etcd.
+**Do not use `kubeadm reset` as a first diagnostic step.** It can wipe kubeadm configuration on a node without cleanly removing all CNI/firewall rules and can disrupt the cluster. Resetting or replacing nodes must follow a procedure with backups, awareness of node roles, and etcd status.
 
-### Ví dụ phân tích lỗi: node Ready nhưng workload vẫn không chạy
+### Troubleshooting Example: Nodes Ready but Workloads Still Do Not Run
 
-Giả sử control plane báo Ready, CoreDNS hoạt động, nhưng Deployment đầu tiên vẫn `Pending`. Có thể:
+Suppose the control plane reports Ready and CoreDNS is running, yet the first Deployment stays `Pending`. Possible causes:
 
-1. Cluster chỉ có control-plane node với taint `NoSchedule`; workload thông thường không có toleration tương ứng.
-2. Worker chưa join thành công, chưa `Ready` hoặc không đủ tài nguyên được yêu cầu.
-3. Pod có `nodeSelector`/node affinity trỏ đến nhãn không có thật.
-4. PVC của Pod có ràng buộc storage topology mà các node sẵn có không đáp ứng.
+1. The cluster has only a control-plane node with the `NoSchedule` taint; normal workloads lack a matching toleration.
+2. Workers have not joined successfully, are not `Ready`, or lack requested resources.
+3. The Pod has a `nodeSelector`/node affinity pointing to a nonexistent label.
+4. The Pod's PVC has storage topology constraints that available nodes do not satisfy.
 
-Lúc này **không nên mặc định cài lại cluster**. Dùng `kubectl describe pod` để đọc `Events / FailedScheduling`, rồi điều chỉnh thành phần gây ra ràng buộc sai hoặc bổ sung worker/capacity hợp lệ.
+At this point **do not reinstall the cluster by default**. Run `kubectl describe pod` to read `Events / FailedScheduling`, then fix the component causing the invalid constraint or add eligible workers/capacity.
 
-## 9. Checklist bàn giao cluster sau khi tạo
+## 9. Cluster Handover Checklist After Creation
 
-Một cluster được coi là **đủ điều kiện bàn giao vận hành** khi có bằng chứng cho các mục sau (điều chỉnh theo quy mô và mức độ quan trọng):
+A cluster is considered **ready for operational handover** when evidence exists for the following items (tailored to scale and criticality):
 
-- [ ] Ghi nhận topology, phiên bản, API endpoint/DNS, Pod CIDR, Service CIDR, CNI, CSI và chính sách phân vùng node.
-- [ ] Kiểm tra health của API server, etcd/quorum, control plane, kubelet, hệ thống DNS và Pod/Service networking.
-- [ ] Có ít nhất một bài smoke test có thể tái chạy để xác nhận Pod, Service, DNS và (nếu dùng) volume.
-- [ ] Tài khoản, RBAC, kubeconfig, certificates, bootstrap token và secret được bàn giao an toàn, có chủ sở hữu rõ ràng.
-- [ ] Thiết lập monitoring/alerting, log/audit, tiêu chí SLO và đầu mối ứng cứu.
-- [ ] Có backup etcd và dữ liệu ứng dụng theo yêu cầu; đã thử restore và ghi nhận RPO/RTO.
-- [ ] Tài liệu hóa quy trình nâng cấp, rollback/thay node, xử lý chứng chỉ hết hạn và diễn tập sự cố.
-- [ ] Có capacity dự phòng, chính sách thay đổi, lịch bảo trì và trách nhiệm phân công cho platform/app.
+- [ ] Document topology, versions, API endpoint/DNS, Pod CIDR, Service CIDR, CNI, CSI, and node partitioning policies.
+- [ ] Verify health of API server, etcd/quorum, control plane, kubelet, DNS system, and Pod/Service networking.
+- [ ] Have at least one repeatable smoke test confirming Pods, Services, DNS, and (if used) volumes.
+- [ ] Accounts, RBAC, kubeconfigs, certificates, bootstrap tokens, and secrets are handed over securely with clear ownership.
+- [ ] Set up monitoring/alerting, logs/audit, SLO criteria, and on-call escalation points.
+- [ ] Configure etcd and application data backups as required; test restores and record RPO/RTO.
+- [ ] Document upgrade, node replacement/rollback, expired certificate handling, and incident drill procedures.
+- [ ] Maintain spare capacity, change policies, maintenance windows, and clear platform/app team responsibility splits.
 
-## Tổng kết
+## Summary
 
-`kubeadm` giúp **khởi tạo và kết nạp node** để Kubernetes có một control plane và các thành phần cốt lõi, nhưng hành trình vận hành bắt đầu ngay sau bootstrap. Để Pod, Deployment và Service hoạt động ổn định, cluster còn cần runtime, CNI, DNS, CSI, endpoint API, hạ tầng node, tài nguyên và cấu hình bảo mật phù hợp.
+`kubeadm` helps **initialize and join nodes** so Kubernetes has a control plane and core components, yet operational responsibility begins immediately after bootstrap. For Pods, Deployments, and Services to run reliably, a cluster also needs proper runtime, CNI, DNS, CSI, API endpoint, node infrastructure, resources, and security configuration.
 
-Chọn đúng topology, dải địa chỉ, endpoint và ranh giới trách nhiệm từ đầu giúp hệ thống dễ bảo trì hơn. Sau đó, **monitoring, backup/restore, quản lý chứng chỉ, nâng cấp có kiểm soát, phân quyền và thử nghiệm phục hồi** là công việc liên tục nhằm giữ cluster gần trạng thái mong muốn và giảm rủi ro khi triển khai hoặc khắc phục sự cố workload.
+Choosing the right topology, address ranges, endpoints, and responsibility boundaries upfront makes systems easier to maintain. Afterward, **monitoring, backup/restore, certificate management, controlled upgrades, access control, and recovery testing** are ongoing work to keep the cluster close to its desired state and reduce risk when deploying or troubleshooting workloads.

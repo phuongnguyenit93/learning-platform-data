@@ -1,14 +1,14 @@
-# Dùng tmpfs cho dữ liệu tạm và cân nhắc việc dùng bộ nhớ hoặc swap
+# Using tmpfs for Temporary Data and Weighing Memory and Swap Usage
 
-Trong chương **Lưu trữ dữ liệu với volume, bind mount và tmpfs**, tmpfs là một kiểu mount phù hợp để lưu dữ liệu tạm trong bộ nhớ của hệ thống Linux. Nó cho phép ứng dụng đọc và ghi file qua giao diện filesystem quen thuộc, nhưng dữ liệu không được giữ như named volume hoặc bind mount sau khi container dừng. Khi sử dụng tmpfs, cần đồng thời tính đến dung lượng mount, giới hạn memory của container và chính sách swap của host.
+In the chapter **Data Storage with Volumes, Bind Mounts, and tmpfs**, tmpfs is a mount type suitable for storing temporary data in the memory of a Linux system. It allows an application to read and write files through a familiar filesystem interface, yet data is not preserved like a named volume or bind mount after the container stops. When using tmpfs, you must simultaneously account for mount capacity, container memory limits, and the host's swap policy.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, việc chọn đúng nơi lưu dữ liệu giúp container có thể được thay thế mà không làm mất dữ liệu nghiệp vụ, đồng thời kiểm soát tài nguyên và bề mặt lưu trữ. tmpfs phù hợp với cache ngắn hạn, file trung gian, socket hoặc dữ liệu chỉ cần trong một phiên chạy. Tuy nhiên, tmpfs vẫn tiêu thụ bộ nhớ và trên Linux, các trang dữ liệu của nó có thể được chuyển sang swap nếu hệ thống cho phép. Vì vậy, không nên đồng nhất “tmpfs” với “dữ liệu chắc chắn chỉ nằm trong RAM vật lý”.
+In **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, choosing the right place to store data allows containers to be replaced without losing business data, while controlling resources and storage footprint. tmpfs fits short-lived caches, intermediate files, sockets, or data needed only within a single run. However, tmpfs still consumes memory and on Linux, its data pages can be paged out to swap if the system permits. Therefore, do not equate "tmpfs" with "data guaranteed to reside solely in physical RAM."
 
-## 1. tmpfs là gì?
+## 1. What is tmpfs?
 
-tmpfs là một filesystem tạm thời được Linux cung cấp và lưu nội dung trong bộ nhớ ảo của hệ thống. Ứng dụng thao tác với file trong tmpfs gần giống như với filesystem thông thường: tạo thư mục, ghi file, đọc nội dung, đổi tên hoặc xóa file.
+tmpfs is a temporary filesystem provided by Linux that stores contents in system virtual memory. Applications operate on files in tmpfs almost identically to a normal filesystem: creating directories, writing files, reading contents, renaming, or deleting files.
 
-Trong Docker, tmpfs được gắn vào một đường dẫn bên trong container. Ví dụ:
+In Docker, tmpfs is attached to a path inside the container. Example:
 
 ~~~bash
 docker run --rm \
@@ -17,75 +17,75 @@ docker run --rm \
   sh -c 'echo temporary > /run/app-tmp/state.txt; cat /run/app-tmp/state.txt'
 ~~~
 
-Đường dẫn /run/app-tmp là một mount riêng. File được tạo trong đó thuộc tmpfs, không nằm trong writable layer của container hoặc một named volume.
+The `/run/app-tmp` path is a separate mount. Files created there belong to tmpfs, not the container's writable layer or a named volume.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Nội dung được lưu trong bộ nhớ của môi trường Linux đang chạy container.
-- Dữ liệu tồn tại trong thời gian mount còn hoạt động.
-- Khi container dừng, tmpfs mount được tháo và nội dung của nó mất.
-- tmpfs không phải nơi lưu dữ liệu bền vững hoặc bản backup.
-- Dung lượng mount có thể được giới hạn.
-- Dữ liệu tmpfs tiêu thụ tài nguyên memory của hệ thống và container.
-- Trên Linux, các trang tmpfs có thể được swap ra thiết bị swap nếu chính sách hệ thống cho phép.
+- Contents are stored in memory of the Linux environment running the container.
+- Data exists while the mount remains active.
+- When the container stops, the tmpfs mount is unmounted and its contents are lost.
+- tmpfs is not persistent storage or a backup location.
+- Mount capacity can be capped.
+- tmpfs data consumes system and container memory resources.
+- On Linux, tmpfs pages can be swapped out to swap devices if system policy allows.
 
-Docker hỗ trợ tmpfs mount cho Linux container. Với Docker Desktop trên Windows hoặc macOS, Linux container chạy trong môi trường Linux do Docker Desktop quản lý; tmpfs sử dụng bộ nhớ của môi trường đó. Windows container không sử dụng tmpfs Linux theo cùng cơ chế.
+Docker supports tmpfs mounts for Linux containers. With Docker Desktop on Windows or macOS, Linux containers run inside a Linux environment managed by Docker Desktop; tmpfs uses that environment's memory. Windows containers do not use Linux tmpfs under the same mechanism.
 
-## 2. tmpfs khác writable layer, volume và bind mount như thế nào?
+## 2. How does tmpfs differ from the writable layer, volumes, and bind mounts?
 
-Các loại lưu trữ có vòng đời và cách tiêu thụ tài nguyên khác nhau.
+Storage types have different lifecycles and resource consumption profiles.
 
-| Loại lưu trữ | Nơi chứa dữ liệu | Khi container dừng | Khi xóa container | Phù hợp với |
+| Storage Type | Where Data Resides | When Container Stops | When Container Is Removed | Suitable For |
 |---|---|---|---|---|
-| Writable layer | Layer ghi riêng của container | Giữ lại nếu chỉ stop | Bị xóa | Thay đổi runtime có thể tạo lại |
-| Named volume | Volume do Docker quản lý | Giữ lại | Vẫn còn nếu không xóa volume | Database, dữ liệu ứng dụng bền vững |
-| Anonymous volume | Volume do Docker tạo với tên tự sinh | Giữ lại | Có thể còn hoặc bị xóa tùy thao tác | Dữ liệu cần tách khỏi writable layer nhưng ít thuận tiện quản lý |
-| Bind mount | Đường dẫn trên host | Giữ nguyên | Giữ nguyên trên host | Source, cấu hình hoặc dữ liệu do host quản lý |
-| tmpfs | Bộ nhớ của Linux environment | Mất khi container dừng | Mất | File tạm, cache ngắn hạn, dữ liệu trung gian |
+| Writable layer | Container-specific writable layer | Preserved if only stopped | Deleted | Runtime changes that can be regenerated |
+| Named volume | Docker-managed volume | Preserved | Retained unless the volume is removed | Databases, persistent application data |
+| Anonymous volume | Docker-created volume with auto-generated name | Preserved | May remain or be deleted depending on operation | Data needing separation from writable layer, though less convenient to manage |
+| Bind mount | Path on the host | Unchanged | Unchanged on the host | Source code, configuration, or host-managed data |
+| tmpfs | Memory of the Linux environment | Lost when container stops | Lost | Temporary files, short-lived cache, intermediate data |
 
-Ví dụ, ứng dụng có thể dùng:
+For example, an application might use:
 
-- Named volume cho database.
-- Bind mount chỉ đọc cho file cấu hình do host quản lý.
-- tmpfs cho file tạm khi xử lý request.
-- Writable layer cho các file runtime có thể tạo lại.
+- A named volume for the database.
+- A read-only bind mount for host-managed configuration files.
+- tmpfs for temporary files when processing requests.
+- The writable layer for regenerable runtime files.
 
-Không nên dùng tmpfs cho file upload, database hoặc dữ liệu cần giữ qua lần restart. Nếu dữ liệu cần tồn tại sau khi container dừng, hãy lưu nó vào named volume, bind mount hoặc một hệ thống lưu trữ bên ngoài có chính sách backup.
+Do not use tmpfs for uploaded files, databases, or data needing retention across restarts. If data must exist after the container stops, store it in a named volume, bind mount, or external storage system with a backup policy.
 
-## 3. Vòng đời dữ liệu trong tmpfs
+## 3. Data lifecycle in tmpfs
 
-tmpfs tồn tại cùng vòng đời của mount. Khi container đang chạy, ứng dụng có thể ghi và đọc dữ liệu. Khi container dừng, mount tmpfs bị tháo và nội dung tạm thời mất.
+tmpfs exists for the lifecycle of the mount. While the container is running, the application can write and read data. When the container stops, the tmpfs mount is unmounted and temporary contents are lost.
 
-Có thể mô tả:
+This can be illustrated as:
 
 ~~~text
-Tạo container
+Create container
      |
      v
-Gắn tmpfs vào /run/app-tmp
+Attach tmpfs at /run/app-tmp
      |
      v
-Ứng dụng ghi file tạm
+Application writes temporary files
      |
      v
-Đọc / sửa / xóa file trong lúc chạy
+Read / modify / delete files while running
      |
      v
-Container dừng
+Container stops
      |
      v
-tmpfs mount bị tháo, dữ liệu mất
+tmpfs mount is unmounted, data is lost
      |
      v
-Khởi động lại container
+Restart container
      |
      v
-tmpfs mount mới, ban đầu rỗng
+New tmpfs mount, initially empty
 ~~~
 
-Khác với writable layer, tmpfs không giữ nội dung sau khi container stop rồi start lại. Một container có thể vẫn tồn tại ở trạng thái exited, nhưng nội dung tmpfs của lần chạy trước không được khôi phục.
+Unlike the writable layer, tmpfs does not retain contents after stopping and starting the container again. A container may still exist in the exited state, yet tmpfs contents from the previous run are not restored.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -95,42 +95,42 @@ docker run -d \
   sh -c 'echo session-data > /run/cache/state.txt; sleep 3600'
 ~~~
 
-Kiểm tra file:
+Check the file:
 
 ~~~bash
 docker exec tmpfs-lifecycle cat /run/cache/state.txt
 ~~~
 
-Dừng và khởi động lại cùng container:
+Stop and restart the same container:
 
 ~~~bash
 docker stop tmpfs-lifecycle
 docker start tmpfs-lifecycle
 ~~~
 
-Lần khởi chạy mới tạo lại tmpfs mount. File state.txt không còn. Có thể xác minh:
+The new startup recreates the tmpfs mount. `state.txt` is gone. You can verify:
 
 ~~~bash
 docker exec tmpfs-lifecycle ls -la /run/cache
 ~~~
 
-Dọn container:
+Clean up the container:
 
 ~~~bash
 docker rm -f tmpfs-lifecycle
 ~~~
 
-Không cần xóa volume riêng vì tmpfs không tạo named volume tồn tại độc lập.
+No separate volume removal is needed because tmpfs does not create an independently persisting named volume.
 
-## 4. Khi nào nên dùng tmpfs?
+## 4. When should tmpfs be used?
 
-tmpfs phù hợp khi dữ liệu có vòng đời ngắn, cần thao tác như file và không cần giữ sau khi container dừng.
+tmpfs fits when data is short-lived, needs file-like operations, and does not need to be retained after the container stops.
 
-### 4.1. File tạm trong quá trình xử lý
+### 4.1. Temporary files during processing
 
-Ứng dụng có thể cần giải nén, chuyển đổi định dạng hoặc tạo file trung gian trước khi trả kết quả. Nếu file chỉ cần trong thời gian xử lý, tmpfs giúp tránh ghi chúng vào writable layer hoặc volume bền vững.
+An application may need to decompress, convert formats, or create intermediate files before returning results. If files are only needed during processing, tmpfs avoids writing them to the writable layer or persistent volumes.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -138,60 +138,60 @@ docker run --rm \
   example/image-processor:1.0
 ~~~
 
-Ứng dụng ghi file trung gian vào /work, sau đó xóa hoặc để dữ liệu mất khi container dừng. Nếu kết quả cần được giữ lại, ứng dụng phải ghi kết quả cuối sang volume, bind mount hoặc object storage.
+The application writes intermediate files to `/work`, then deletes them or lets them disappear when the container stops. If results must be kept, the application must write the final output to a volume, bind mount, or object storage.
 
-### 4.2. Cache ngắn hạn có thể tạo lại
+### 4.2. Regenerable short-lived caches
 
-Một service có thể lưu cache tạm trong /run/cache hoặc /tmp/cache. Khi container được thay thế, cache có thể được tạo lại từ nguồn chính.
+A service can store temporary caches in `/run/cache` or `/tmp/cache`. When the container is replaced, the cache can be rebuilt from the primary source.
 
-Không dùng tmpfs nếu cache quá lớn hoặc phải tồn tại lâu qua nhiều lần thay thế. Dữ liệu cache vẫn chiếm memory, có thể đẩy ứng dụng tới giới hạn cgroup và gây OOM.
+Do not use tmpfs if the cache is very large or must survive across multiple replacements. Cached data still occupies memory, which can push the application toward its cgroup limit and cause OOM.
 
-### 4.3. Socket và file runtime
+### 4.3. Sockets and runtime files
 
-Một số ứng dụng tạo PID file, Unix domain socket hoặc file trạng thái tạm trong /run. Nếu dữ liệu chỉ cần trong thời gian tiến trình hoạt động, tmpfs là lựa chọn phù hợp.
+Some applications create PID files, Unix domain sockets, or temporary state files in `/run`. If the data is only needed while the process is running, tmpfs is a suitable choice.
 
-Cần bảo đảm ứng dụng tạo lại thư mục và socket khi khởi động. Không để thành phần khác phụ thuộc vào file runtime cũ sau khi container được tạo lại.
+Ensure the application recreates directories and sockets on startup. Do not let other components depend on old runtime files after the container is recreated.
 
-### 4.4. Dữ liệu trung gian nhạy cảm
+### 4.4. Sensitive intermediate data
 
-tmpfs có thể giảm khả năng để lại file tạm trên filesystem bền vững, ví dụ file giải mã trung gian hoặc nội dung tạm trong quá trình xử lý. Tuy nhiên, tmpfs không tự bảo đảm bí mật tuyệt đối: dữ liệu vẫn tồn tại trong memory khi được sử dụng và có thể được swap nếu host cho phép.
+tmpfs can reduce the likelihood of leaving temporary files on persistent filesystems, such as intermediate decrypted files or temporary content during processing. However, tmpfs does not inherently guarantee absolute confidentiality: data still resides in memory while in use and can be swapped if the host permits.
 
-Nếu dữ liệu nhạy cảm, cần xem xét thêm:
+If data is sensitive, additionally consider:
 
-- Quyền truy cập file và user trong container.
-- Mount option noexec, nosuid và nodev khi phù hợp.
-- Chính sách swap và mã hóa swap của host.
-- Log, core dump và cơ chế debug.
-- Quyền truy cập của người có quyền inspect hoặc truy cập host.
-- Cách ứng dụng xóa dữ liệu sau khi hoàn thành.
+- File access permissions and the container user.
+- Mount options `noexec`, `nosuid`, and `nodev` when appropriate.
+- Host swap policy and swap encryption.
+- Logs, core dumps, and debugging mechanisms.
+- Access permissions of users authorized to inspect or access the host.
+- How the application erases data after completion.
 
-Không dùng tmpfs như một giải pháp thay thế secret manager hoặc cơ chế cấp phát secret an toàn.
+Do not use tmpfs as a substitute for a secret manager or secure secret delivery mechanism.
 
-## 5. Khi nào không nên dùng tmpfs?
+## 5. When should tmpfs NOT be used?
 
-tmpfs không phù hợp với dữ liệu cần lưu lâu dài hoặc có dung lượng khó dự đoán.
+tmpfs is unsuitable for data needing long-term storage or having unpredictable size.
 
-Không nên dùng làm nơi lưu:
+Do not use it to store:
 
-- Database data directory.
-- File upload cần tồn tại qua lần triển khai.
-- Log cần được giữ để điều tra.
-- Backup hoặc archive.
-- Artifact build cần chuyển sang stage khác hoặc lưu trong registry.
-- File người dùng cần tải lại sau khi container restart.
-- Cache lớn có thể được lưu bằng volume hoặc cache service riêng.
+- Database data directories.
+- Uploaded files needing persistence across deployments.
+- Logs that must be retained for investigation.
+- Backups or archives.
+- Build artifacts needing transfer to another stage or storage in a registry.
+- User files needing to be downloaded again after a container restart.
+- Large caches that can be stored in a volume or dedicated cache service.
 
-Nếu tmpfs đầy, thao tác ghi file có thể thất bại dù host vẫn còn dung lượng lưu trữ. Nếu container vượt giới hạn memory do tmpfs và các hoạt động khác, kernel có thể kích hoạt OOM handling và kết thúc tiến trình trong container.
+If tmpfs fills up, file write operations can fail even though the host still has storage space. If the container exceeds its memory limit due to tmpfs and other activities, the kernel may trigger OOM handling and terminate processes inside the container.
 
-Đối với dữ liệu lớn hoặc cần chia sẻ giữa nhiều replica, nên chọn volume, object storage, database hoặc cache service phù hợp thay vì tăng tmpfs đến mức chiếm phần lớn ngân sách memory.
+For large data or data shared across multiple replicas, choose volumes, object storage, databases, or an appropriate cache service instead of sizing tmpfs to consume most of the memory budget.
 
-## 6. Cấu hình tmpfs bằng Docker CLI
+## 6. Configuring tmpfs with the Docker CLI
 
-Docker cung cấp hai cách thường dùng để khai báo tmpfs mount: tùy chọn --tmpfs và cú pháp --mount type=tmpfs.
+Docker provides two common ways to declare a tmpfs mount: the `--tmpfs` option and the `--mount type=tmpfs` syntax.
 
-### 6.1. Dùng --mount
+### 6.1. Using --mount
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -200,18 +200,18 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Trong đó:
+Where:
 
-- type=tmpfs chọn loại mount.
-- dst=/run/app-tmp là đường dẫn bên trong container.
-- tmpfs-size=67108864 đặt giới hạn dung lượng 64 MiB.
-- tmpfs-mode=1770 đặt permission mode của mount.
+- `type=tmpfs` selects the mount type.
+- `dst=/run/app-tmp` is the path inside the container.
+- `tmpfs-size=67108864` sets a 64 MiB capacity limit.
+- `tmpfs-mode=1770` sets the mount's permission mode.
 
-tmpfs-size được tính bằng byte. tmpfs-mode là mode dạng số bát phân. Việc đặt mode phải phù hợp với user và group mà ứng dụng sử dụng.
+`tmpfs-size` is specified in bytes. `tmpfs-mode` is an octal mode. Mode settings must match the user and group used by the application.
 
-### 6.2. Dùng --tmpfs
+### 6.2. Using --tmpfs
 
-Cú pháp ngắn:
+Short syntax:
 
 ~~~bash
 docker run -d \
@@ -220,22 +220,22 @@ docker run -d \
   example/api:1.0
 ~~~
 
-Cách này cho phép truyền các mount option theo định dạng tmpfs của Linux. Ví dụ:
+This form allows passing Linux tmpfs mount options. For example:
 
-- rw: cho phép đọc và ghi.
-- noexec: không cho thực thi file từ mount.
-- nosuid: bỏ qua hiệu lực set-user-ID và set-group-ID trên file.
-- nodev: không cho dùng device node trên mount.
-- size=64m: giới hạn dung lượng.
-- mode=1770: đặt quyền truy cập thư mục gốc của mount.
+- `rw`: allows reading and writing.
+- `noexec`: disallows executing files from the mount.
+- `nosuid`: ignores set-user-ID and set-group-ID effects on files.
+- `nodev`: disallows device nodes on the mount.
+- `size=64m`: limits capacity.
+- `mode=1770`: sets permissions on the mount's root directory.
 
-Chỉ bật các option phù hợp với ứng dụng. Ví dụ noexec có thể làm ứng dụng thất bại nếu nó cần chạy script hoặc binary được tạo trong thư mục đó.
+Only enable options compatible with the application. For example, `noexec` can cause an application to fail if it needs to run scripts or binaries created in that directory.
 
-### 6.3. Chọn kích thước mount
+### 6.3. Choosing mount size
 
-Không nên để tmpfs có dung lượng không giới hạn theo nhu cầu ứng dụng. Hãy đặt size dựa trên kích thước dữ liệu tạm tối đa dự kiến và ngân sách memory của container.
+Do not leave tmpfs unbounded relative to application needs. Set `size` based on expected maximum temporary data size and the container's memory budget.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -244,67 +244,67 @@ docker run --rm \
   example/worker:1.0
 ~~~
 
-Mount có giới hạn 64 MiB, còn container có giới hạn memory 512 MiB. Đây là hai giới hạn khác nhau:
+The mount has a 64 MiB limit, while the container has a 512 MiB memory limit. These are two different limits:
 
-- tmpfs-size giới hạn dung lượng filesystem tạm.
-- --memory giới hạn memory của container theo cơ chế cgroup.
+- `tmpfs-size` limits the temporary filesystem capacity.
+- `--memory` limits container memory under the cgroup mechanism.
 
-Đặt tmpfs-size 256 MiB không có nghĩa Docker dành sẵn 256 MiB RAM cho mount. Dung lượng được sử dụng khi ứng dụng ghi dữ liệu. Ngược lại, container có thể chạm giới hạn memory trước khi tmpfs đạt hết dung lượng nếu tiến trình ứng dụng đã dùng phần lớn ngân sách.
+Setting `tmpfs-size` to 256 MiB does not mean Docker pre-allocates 256 MiB of RAM for the mount. Space is consumed as the application writes data. Conversely, the container can hit its memory limit before tmpfs reaches full capacity if the application process already uses most of the budget.
 
-### 6.4. Kiểm tra cấu hình mount
+### 6.4. Inspecting mount configuration
 
-Dùng inspect để xem mount:
+Use `inspect` to view mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api-tmp
 ~~~
 
-Bên trong container, có thể xem dung lượng và mức sử dụng:
+Inside the container, you can check capacity and usage:
 
 ~~~bash
 df -h /run/app-tmp
 du -sh /run/app-tmp
 ~~~
 
-df cho biết dung lượng filesystem và phần đã sử dụng; du ước lượng dung lượng file. Không phải image tối giản nào cũng có đầy đủ công cụ này. Có thể dùng container chẩn đoán tạm trong cùng môi trường hoặc công cụ tương đương.
+`df` reports filesystem capacity and used space; `du` estimates file space usage. Not every minimal image includes these tools. You can use a temporary diagnostic container in the same environment or equivalent tooling.
 
-## 7. tmpfs và bộ nhớ của container
+## 7. tmpfs and container memory
 
-tmpfs sử dụng memory của môi trường Linux. Khi ứng dụng ghi dữ liệu vào tmpfs, các trang dữ liệu đó được tính vào mức sử dụng memory của hệ thống và thường được tính vào memory cgroup của container đã tạo mount.
+tmpfs uses memory of the Linux environment. When the application writes data to tmpfs, those data pages count toward system memory usage and are normally charged to the memory cgroup of the container that created the mount.
 
-Do đó, tmpfs cạnh tranh memory với:
+Therefore, tmpfs competes for memory with:
 
-- Heap của runtime như JVM hoặc Node.js.
-- Stack của thread.
+- Runtime heaps such as JVM or Node.js.
+- Thread stacks.
 - Native memory.
-- Buffer và cache của ứng dụng.
-- Page cache và các vùng memory khác được tính vào cgroup.
-- Các tiến trình phụ trong cùng container.
+- Application buffers and caches.
+- Page cache and other memory regions charged to the cgroup.
+- Auxiliary processes in the same container.
 
-Một container có thể gặp OOM dù tmpfs chưa đầy, vì tổng memory usage đã chạm giới hạn cgroup.
+A container can hit OOM even if tmpfs is not full, because total memory usage has reached the cgroup limit.
 
-### 7.1. Phân biệt ba loại giới hạn
+### 7.1. Distinguishing three types of limits
 
-Cần phân biệt:
+Distinguish:
 
-1. **Dung lượng tmpfs:** giới hạn filesystem tạm có thể chứa bao nhiêu dữ liệu.
-2. **Memory limit của container:** giới hạn memory mà các tiến trình và phần memory được tính vào cgroup có thể sử dụng.
-3. **Swap limit:** giới hạn phần bộ nhớ có thể được chuyển sang swap theo cấu hình cgroup và host.
+1. **tmpfs capacity:** limits how much data the temporary filesystem can hold.
+2. **Container memory limit:** limits memory usable by processes and memory accounted to the cgroup.
+3. **Swap limit:** limits how much memory can be moved to swap per cgroup and host configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
 Container memory limit: 512 MiB
 tmpfs maximum size:     128 MiB
-Application memory:     biến động theo tải
-Swap allowance:         phụ thuộc memory-swap và host
+Application memory:     varies with load
+Swap allowance:         depends on memory-swap and host
 ~~~
 
-128 MiB là trần dung lượng của tmpfs, không phải lượng memory đã được cấp phát ngay khi container khởi động. Ứng dụng chỉ tiêu thụ memory cho tmpfs khi có dữ liệu được ghi vào.
+128 MiB is the capacity ceiling of tmpfs, not memory pre-allocated when the container starts. The application only consumes memory for tmpfs as data is written into it.
 
-### 7.2. Lập ngân sách memory
+### 7.2. Memory budgeting
 
-Khi chọn giới hạn tmpfs, cần dự trù tổng memory của workload ở mức tải cao:
+When choosing tmpfs limits, budget total workload memory at peak load:
 
 ~~~text
 Memory limit >= Application peak
@@ -313,80 +313,80 @@ Memory limit >= Application peak
               + safety headroom
 ~~~
 
-Đây là công thức ước lượng để lập ngân sách, không phải mô hình kế toán chính xác cho mọi kernel. Các loại memory được cgroup tính toán có thể gồm page cache, kernel memory và các khoản khác tùy phiên bản kernel.
+This is a budgeting estimation formula, not an exact accounting model across all kernels. Memory types counted by cgroups can include page cache, kernel memory, and other items depending on kernel version.
 
-Ví dụ một service có memory limit 512 MiB:
+Example of a service with a 512 MiB memory limit:
 
-| Thành phần | Ngân sách minh họa |
+| Component | Illustrative Budget |
 |---|---:|
-| Ứng dụng và runtime ở tải đỉnh | 280 MiB |
-| tmpfs sử dụng ở mức đỉnh | 48 MiB |
-| Các khoản memory khác | 64 MiB |
-| Headroom dự phòng | 120 MiB |
-| Tổng | 512 MiB |
+| Application and runtime at peak load | 280 MiB |
+| Peak tmpfs usage | 48 MiB |
+| Other memory items | 64 MiB |
+| Safety headroom | 120 MiB |
+| Total | 512 MiB |
 
-Nếu tmpfs tăng từ 48 MiB lên 120 MiB mà các thành phần khác không giảm, container có thể chạm giới hạn. Vì vậy, phải đo ở tải thực tế và đặt giới hạn tmpfs đủ nhỏ để bảo vệ phần memory dành cho ứng dụng.
+If tmpfs grows from 48 MiB to 120 MiB without other components shrinking, the container may hit its limit. Therefore, measure under real load and set tmpfs limits small enough to protect memory reserved for the application.
 
-### 7.3. Dung lượng tmpfs và ENOSPC
+### 7.3. tmpfs capacity and ENOSPC
 
-Nếu ứng dụng ghi vượt quá size đã cấu hình, thao tác ghi có thể thất bại với lỗi hết dung lượng filesystem, thường biểu hiện là No space left on device.
+If the application writes beyond the configured size, write operations can fail with an out-of-filesystem-space error, typically appearing as `No space left on device`.
 
-Điều này có thể xảy ra ngay cả khi host vẫn còn RAM hoặc swap. Ngược lại, tmpfs chưa đầy nhưng container vẫn có thể bị OOM do memory limit.
+This can occur even when the host still has free RAM or swap. Conversely, tmpfs may not be full yet the container can still suffer OOM due to the memory limit.
 
-Hai tình huống cần xử lý khác nhau:
+The two scenarios require different handling:
 
-- **tmpfs đầy:** kiểm tra kích thước file, vòng đời file tạm, cleanup và tmpfs-size.
-- **Container OOM:** kiểm tra memory tổng, heap, native memory, tmpfs usage và cgroup limit.
+- **tmpfs full:** check file sizes, temporary file lifecycles, cleanup, and `tmpfs-size`.
+- **Container OOM:** check total memory, heap, native memory, tmpfs usage, and cgroup limits.
 
-Không nên giải quyết mọi lỗi bằng cách tăng tmpfs-size. Tăng giới hạn filesystem mà không tăng ngân sách memory có thể khiến ứng dụng chiếm nhiều memory hơn và làm OOM xảy ra sớm hơn.
+Do not fix every error by raising `tmpfs-size`. Raising the filesystem limit without increasing the memory budget can let the application consume more memory and trigger OOM sooner.
 
-## 8. Swap là gì và liên quan thế nào tới tmpfs?
+## 8. What is swap and how does it relate to tmpfs?
 
-Swap là vùng lưu trữ mà hệ điều hành có thể dùng để chuyển một số trang memory ra khỏi RAM vật lý nhằm giải phóng RAM cho hoạt động khác. Trên Linux, swap có thể là partition hoặc file trên thiết bị lưu trữ.
+Swap is storage space the operating system can use to move certain memory pages out of physical RAM to free RAM for other activities. On Linux, swap can be a partition or a file on a storage device.
 
-tmpfs là filesystem dựa trên memory ảo. Các trang dữ liệu của tmpfs có thể được swap ra nếu kernel và chính sách memory cho phép. Vì vậy:
+tmpfs is a virtual-memory-backed filesystem. tmpfs data pages can be swapped out if the kernel and memory policy allow. Therefore:
 
-- tmpfs không giống bind mount hoặc named volume.
-- tmpfs không chủ động ghi file vào filesystem bền vững theo cách thông thường.
-- Nhưng dữ liệu tmpfs có thể được chuyển sang swap khi hệ thống chịu áp lực memory.
-- Nếu swap nằm trên thiết bị lưu trữ không được mã hóa, dữ liệu nhạy cảm có thể xuất hiện trên thiết bị đó.
+- tmpfs is not like a bind mount or named volume.
+- tmpfs does not actively write files to a persistent filesystem in the normal sense.
+- Yet tmpfs data can be moved to swap when the system experiences memory pressure.
+- If swap resides on an unencrypted storage device, sensitive data could appear on that device.
 
-Do đó, nếu mục tiêu chỉ là tránh tạo file tạm trong writable layer hoặc volume, tmpfs có thể phù hợp. Nếu yêu cầu là dữ liệu tuyệt đối không được ghi xuống thiết bị lưu trữ, cần đánh giá cả swap, dump, snapshot và chính sách bảo mật của host.
+Consequently, if the goal is simply to avoid creating temporary files in the writable layer or a volume, tmpfs may fit. If the requirement is that data must strictly never touch a storage device, evaluate swap, dumps, snapshots, and host security policies as well.
 
-### 8.1. Không nhầm tmpfs với ramfs
+### 8.1. Do not confuse tmpfs with ramfs
 
-Linux cũng có filesystem tên ramfs. Cả ramfs và tmpfs đều lưu nội dung trong memory, nhưng cách quản lý dung lượng khác nhau.
+Linux also has a filesystem named `ramfs`. Both `ramfs` and `tmpfs` store contents in memory, but they manage capacity differently.
 
-tmpfs có thể giới hạn size và có thể sử dụng swap. ramfs không có cơ chế giới hạn dung lượng theo cách tmpfs cung cấp, vì vậy ghi dữ liệu không kiểm soát có thể tiêu thụ memory của hệ thống. Với mục đích mount tạm trong container, tmpfs thường dễ quản lý hơn nhờ giới hạn dung lượng.
+tmpfs can enforce size limits and can use swap. `ramfs` lacks the size-limiting mechanism provided by tmpfs, so uncontrolled writes can exhaust system memory. For temporary container mounts, tmpfs is generally easier to manage thanks to capacity limits.
 
-### 8.2. Swap có thể giúp gì?
+### 8.2. How can swap help?
 
-Swap có thể cung cấp vùng đệm khi memory vật lý bị áp lực. Một số trang ít được truy cập có thể được chuyển ra swap, giúp hệ thống giữ các trang đang hoạt động trong RAM.
+Swap can provide a buffer when physical memory is under pressure. Less-frequently accessed pages can be moved to swap, helping the system keep active pages in RAM.
 
-Tuy nhiên, swap chậm hơn RAM đáng kể. Nếu workload liên tục đọc/ghi các trang đã bị swap, độ trễ có thể tăng mạnh. Một container xử lý file tạm lớn trên tmpfs trong khi host thiếu RAM có thể gặp hiệu năng không ổn định.
+However, swap is significantly slower than RAM. If a workload continuously reads/writes swapped pages, latency can spike sharply. A container processing large temporary files on tmpfs while the host lacks RAM can experience unstable performance.
 
-Không nên dùng swap như một cách thay thế cho việc đặt memory limit và sizing đúng. Swap không làm cho workload cần 1 GiB RAM trở thành workload phù hợp với giới hạn memory 256 MiB.
+Do not use swap as a substitute for proper memory limits and sizing. Swap does not make a workload needing 1 GiB of RAM fit comfortably inside a 256 MiB memory limit.
 
-### 8.3. Khi nào cần quan tâm swap?
+### 8.3. When should you care about swap?
 
-Cần đánh giá swap khi:
+Evaluate swap when:
 
-- Container chạy trên host có RAM hạn chế.
-- tmpfs chứa lượng dữ liệu lớn hoặc nhạy cảm.
-- Ứng dụng có memory spike.
-- Nhiều container cùng dùng chung memory của host.
-- Host sử dụng swap file hoặc swap partition.
-- Docker Desktop chạy Linux container trong VM có giới hạn memory/swap riêng.
+- Containers run on hosts with limited RAM.
+- tmpfs holds large or sensitive data.
+- Applications experience memory spikes.
+- Multiple containers share host memory.
+- The host uses a swap file or swap partition.
+- Docker Desktop runs Linux containers in a VM with its own memory/swap limits.
 
-Nếu host không có swap hoặc cgroup swap bị giới hạn về 0, các trang tmpfs không thể dựa vào swap để giảm áp lực RAM. Khi memory cgroup chạm giới hạn, container có thể gặp OOM sớm hơn.
+If the host has no swap or cgroup swap is limited to 0, tmpfs pages cannot rely on swap to relieve RAM pressure. When the memory cgroup hits its limit, the container may encounter OOM sooner.
 
-## 9. Cấu hình memory và swap cho container
+## 9. Configuring memory and swap for containers
 
-Docker CLI cung cấp các tùy chọn để giới hạn memory và swap. Cần hiểu ý nghĩa của từng giá trị để tránh đặt nhầm ngân sách.
+The Docker CLI provides options to limit memory and swap. Understand what each value means to avoid misconfiguring budgets.
 
 ### 9.1. --memory
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -395,15 +395,15 @@ docker run -d \
   example/worker:1.0
 ~~~
 
---memory đặt giới hạn memory cho container. Khi mức sử dụng chạm giới hạn, kernel có thể thu hồi memory có thể thu hồi hoặc kích hoạt OOM handling nếu không thể đáp ứng yêu cầu cấp phát.
+`--memory` sets the memory limit for the container. When usage reaches the limit, the kernel may reclaim reclaimable memory or trigger OOM handling if allocation requests cannot be satisfied.
 
-Giới hạn này áp dụng cho container theo cơ chế cgroup, không chỉ riêng heap của ứng dụng. Vì vậy, hãy đo tổng memory thay vì chỉ nhìn heap hoặc RSS của một tiến trình.
+This limit applies to the container via the cgroup mechanism, not just the application heap. Measure total memory rather than looking only at heap or a single process's RSS.
 
-### 9.2. --memory-swap là tổng memory và swap
+### 9.2. --memory-swap is total memory plus swap
 
-Đây là điểm dễ nhầm nhất: --memory-swap biểu thị tổng giới hạn memory cộng swap, không phải riêng lượng swap.
+This is the most common point of confusion: `--memory-swap` represents the combined limit of memory plus swap, not swap alone.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d \
@@ -413,50 +413,51 @@ docker run -d \
   example/worker:1.0
 ~~~
 
-Ý nghĩa:
+Meaning:
 
 - Memory limit: 512 MiB.
-- Tổng memory và swap tối đa: 768 MiB.
-- Phần chênh lệch có thể dùng cho swap: tối đa khoảng 256 MiB, nếu host và cgroup hỗ trợ.
+- Maximum total memory and swap: 768 MiB.
+- Difference available for swap: up to roughly 256 MiB, if host and cgroup support it.
 
-Nếu đặt:
+If set to:
 
 ~~~bash
 docker run -d \
+  --name memory-lab \
   --memory=512m \
   --memory-swap=512m \
   example/worker:1.0
 ~~~
 
-tổng memory và swap bằng giới hạn memory, do đó container không được cấp thêm swap theo cấu hình này.
+total memory and swap equals the memory limit, so the container is not granted additional swap under this configuration.
 
-Khả năng áp dụng thực tế còn phụ thuộc kernel, swap accounting, cgroup version và môi trường Docker. Trên Docker Desktop, giới hạn của Linux VM cũng ảnh hưởng tới khả năng sử dụng memory và swap.
+Actual enforcement depends on the kernel, swap accounting, cgroup version, and Docker environment. On Docker Desktop, limits of the Linux VM also affect memory and swap availability.
 
-### 9.3. Khi chỉ đặt --memory
+### 9.3. When setting only --memory
 
-Nếu đặt --memory mà không đặt --memory-swap, Docker có thể áp dụng mặc định tổng memory-swap bằng khoảng hai lần giới hạn memory khi host hỗ trợ swap. Hành vi cụ thể phụ thuộc nền tảng và cấu hình. Trong workload cần kiểm soát chặt, nên khai báo rõ cả hai giá trị và xác minh cấu hình thực tế.
+If `--memory` is set without `--memory-swap`, Docker may by default set total memory-swap to roughly twice the memory limit when the host supports swap. Exact behavior depends on platform and configuration. For tightly controlled workloads, explicitly declare both values and verify the actual configuration.
 
-### 9.4. Không xem swap allowance là RAM được cấp thêm
+### 9.4. Do not treat swap allowance as extra RAM
 
-Swap là vùng lưu trữ chậm hơn RAM. Nếu container được phép dùng thêm 256 MiB swap, điều đó không có nghĩa ứng dụng có thêm 256 MiB RAM tốc độ cao. Khi các trang đang hoạt động bị swap liên tục, độ trễ có thể tăng và throughput giảm.
+Swap is slower storage than RAM. Allowing a container an extra 256 MiB of swap does not mean the application has an extra 256 MiB of high-speed RAM. When active pages are continuously swapped, latency can increase and throughput drops.
 
-Với service yêu cầu latency thấp, có thể giới hạn hoặc không cho dùng swap để tránh tình trạng swap thrashing, nhưng cần sizing memory phù hợp và theo dõi OOM. Việc cấm swap không tự làm ứng dụng ổn định nếu memory limit vẫn quá thấp.
+For latency-sensitive services, you can limit or disallow swap to avoid swap thrashing, though you must size memory properly and monitor for OOM. Disabling swap alone does not stabilize an application if the memory limit remains too low.
 
-## 10. tmpfs và cgroup memory
+## 10. tmpfs and cgroup memory
 
-Docker sử dụng cgroup để giới hạn và theo dõi tài nguyên của container. Trên Linux hiện đại, cgroup v2 cung cấp các file thống kê và giới hạn memory.
+Docker uses cgroups to limit and track container resources. On modern Linux, cgroup v2 provides memory statistics and limit files.
 
-Một số file thường gặp:
+Common files:
 
-| File cgroup v2 | Ý nghĩa |
+| cgroup v2 File | Meaning |
 |---|---|
-| memory.current | Memory hiện đang được tính cho cgroup |
-| memory.max | Giới hạn memory tối đa |
-| memory.swap.current | Mức swap hiện đang được dùng |
-| memory.swap.max | Giới hạn swap |
-| memory.events | Bộ đếm sự kiện như high, max, oom và oom_kill |
+| `memory.current` | Memory currently charged to the cgroup |
+| `memory.max` | Maximum memory limit |
+| `memory.swap.current` | Swap currently in use |
+| `memory.swap.max` | Swap limit |
+| `memory.events` | Event counters such as `high`, `max`, `oom`, and `oom_kill` |
 
-Trong container có thể đọc một số thông tin nếu cgroup filesystem được mount và quyền cho phép:
+Inside the container, you can read some details if the cgroup filesystem is mounted and permissions allow:
 
 ~~~bash
 cat /sys/fs/cgroup/memory.current
@@ -466,69 +467,69 @@ cat /sys/fs/cgroup/memory.swap.max
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-Không phải image nào cũng có cat, và đường dẫn hoặc khả năng nhìn thấy cgroup có thể thay đổi theo cấu hình namespace và runtime. Trên cgroup v1, các file có tên và vị trí khác, chẳng hạn memory.usage_in_bytes, memory.limit_in_bytes và các file memsw nếu được bật.
+Not every image includes `cat`, and cgroup paths or visibility can change depending on namespace configuration and runtime. On cgroup v1, files have different names and paths, such as `memory.usage_in_bytes`, `memory.limit_in_bytes`, and `memsw` files if enabled.
 
-### 10.1. tmpfs được tính vào memory usage
+### 10.1. tmpfs counts toward memory usage
 
-Các trang dữ liệu tmpfs là memory được kernel quản lý. Khi ứng dụng ghi file, mức sử dụng memory của cgroup có thể tăng. Vì vậy, theo dõi memory của container cần bao gồm cả dữ liệu tạm trong tmpfs.
+tmpfs data pages are kernel-managed memory. When an application writes files, cgroup memory usage can increase. Therefore, container memory monitoring must include temporary data in tmpfs.
 
-Ví dụ một ứng dụng có heap 300 MiB và ghi 150 MiB vào tmpfs. Dù heap không tăng, tổng memory của container vẫn có thể tăng đáng kể. Nếu memory limit là 400 MiB, workload có thể chạm giới hạn và bị OOM.
+For example, an application has a 300 MiB heap and writes 150 MiB to tmpfs. Even if the heap does not grow, total container memory can rise significantly. If the memory limit is 400 MiB, the workload can hit the limit and be OOM-killed.
 
-Không nên chỉ nhìn process RSS rồi kết luận tmpfs không tiêu thụ memory. Dùng cgroup metrics và kiểm tra mount usage để hiểu tổng thể.
+Do not look solely at process RSS and conclude tmpfs consumes no memory. Use cgroup metrics and inspect mount usage to understand the full picture.
 
-### 10.2. Theo dõi memory và swap
+### 10.2. Monitoring memory and swap
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 docker stats memory-lab
 docker inspect --format '{{.HostConfig.Memory}} {{.HostConfig.MemorySwap}}' memory-lab
 ~~~
 
-docker stats cung cấp góc nhìn tổng quan về mức sử dụng tài nguyên của container. Để điều tra swap chi tiết, cần kiểm tra cgroup files trên host hoặc trong container nếu được phép.
+`docker stats` provides an overview of container resource usage. For detailed swap investigation, inspect cgroup files on the host or inside the container if permitted.
 
-Trên host Linux, có thể xem tổng quan:
+On a Linux host, view an overview:
 
 ~~~bash
 free -h
 swapon --show
 ~~~
 
-Các lệnh này phản ánh trạng thái toàn host, không chỉ riêng container. Khi nhiều workload cùng chạy, cần kết hợp host metrics với cgroup metrics để xác định container nào tiêu thụ memory hoặc swap.
+These commands reflect host-wide status, not just a single container. When multiple workloads run together, combine host metrics with cgroup metrics to identify which container consumes memory or swap.
 
-## 11. Quy hoạch tmpfs theo loại workload
+## 11. Sizing tmpfs by workload type
 
-Không có một kích thước tmpfs phù hợp cho mọi ứng dụng. Cần xác định dữ liệu tạm, số request đồng thời, kích thước mỗi file và thời gian giữ file.
+No single tmpfs size fits every application. Determine temporary data patterns, concurrent requests, per-file size, and file retention time.
 
-### 11.1. API xử lý file
+### 11.1. File-processing APIs
 
-Giả sử API xử lý tối đa 10 request đồng thời, mỗi request có thể tạo file trung gian 8 MiB. Mức sử dụng tiềm năng là khoảng:
+Suppose an API handles up to 10 concurrent requests, and each request can create an 8 MiB intermediate file. Potential usage is roughly:
 
 ~~~text
 10 x 8 MiB = 80 MiB
 ~~~
 
-Nếu chọn tmpfs-size 96 MiB, cần còn headroom cho file phụ, metadata và request tăng đột biến. Nhưng cũng cần giới hạn kích thước upload và số request đồng thời, vì tmpfs chỉ giới hạn filesystem chứ không kiểm soát logic nghiệp vụ.
+If choosing `tmpfs-size` of 96 MiB, leave headroom for auxiliary files, metadata, and request bursts. You also need to limit upload sizes and concurrent requests, because tmpfs only caps filesystem capacity rather than controlling business logic.
 
-### 11.2. Worker xử lý theo batch
+### 11.2. Batch-processing workers
 
-Worker có thể giải nén file vào tmpfs rồi xử lý. Cần đặt giới hạn batch size, số worker đồng thời và cleanup khi job thất bại. Nếu một job bị treo và file không được xóa, tmpfs có thể đầy.
+A worker may extract files into tmpfs for processing. Set limits on batch size, concurrent workers, and cleanup on job failure. If a job hangs and files are not deleted, tmpfs can fill up.
 
-### 11.3. Cache của service
+### 11.3. Service caches
 
-Nếu cache có thể tạo lại từ database hoặc object storage, tmpfs có thể phù hợp khi cache nhỏ và vòng đời gắn với instance. Nếu cache cần được chia sẻ giữa replica hoặc quá lớn, dùng cache service như Redis hoặc một storage chuyên dụng.
+If a cache can be regenerated from a database or object storage, tmpfs may fit when the cache is small and its lifecycle is tied to the instance. If the cache must be shared across replicas or is too large, use a cache service like Redis or dedicated storage.
 
-### 11.4. Ứng dụng Java hoặc Node.js
+### 11.4. Java or Node.js applications
 
-Với runtime quản lý heap, cần tính cả heap, native memory, thread stack, direct buffer và tmpfs. Ví dụ JVM có thể được giới hạn heap bằng tùy chọn runtime, nhưng container memory limit còn bao gồm nhiều khoản ngoài heap.
+For heap-managed runtimes, account for heap, native memory, thread stacks, direct buffers, and tmpfs. For example, the JVM heap can be capped via runtime flags, yet the container memory limit also covers many off-heap items.
 
-Nếu tmpfs được dùng để chứa file upload tạm, giới hạn upload và concurrency cần được thiết kế cùng heap. Nếu không, một request lớn có thể vừa tăng heap vừa tạo file tmpfs, làm memory usage tăng nhanh.
+If tmpfs is used for temporary upload files, upload limits and concurrency must be designed alongside heap sizing. Otherwise, a large request can both expand the heap and create tmpfs files, driving memory usage up rapidly.
 
-## 12. tmpfs trong Docker Compose
+## 12. tmpfs in Docker Compose
 
-Compose có thể khai báo tmpfs mount cho một service.
+Compose can declare tmpfs mounts for a service.
 
-Ví dụ dùng short syntax:
+Example using short syntax:
 
 ~~~yaml
 services:
@@ -540,9 +541,9 @@ services:
     memswap_limit: 768m
 ~~~
 
-Trong ví dụ, service có tmpfs tại /run/app-tmp, giới hạn filesystem 64 MiB, memory limit 512 MiB và tổng memory-swap limit 768 MiB. Các giới hạn memory/swap phải được hỗ trợ bởi Docker Engine và nền tảng đang chạy.
+In this example, the service has tmpfs at `/run/app-tmp`, a 64 MiB filesystem limit, a 512 MiB memory limit, and a 768 MiB combined memory-swap limit. Memory/swap limits must be supported by the Docker Engine and underlying platform.
 
-Có thể dùng long syntax trong khai báo volumes:
+You can use long syntax in the `volumes` declaration:
 
 ~~~yaml
 services:
@@ -556,23 +557,23 @@ services:
           mode: 1770
 ~~~
 
-Cú pháp và các thuộc tính hỗ trợ phụ thuộc phiên bản Compose. Hãy kiểm tra bằng:
+Supported syntax and attributes depend on the Compose version. Verify with:
 
 ~~~bash
 docker compose config
 ~~~
 
-Lệnh này giúp xác nhận Compose đã phân tích cấu hình. Nó không thay thế việc kiểm tra mount và giới hạn tài nguyên sau khi container được tạo.
+This command confirms Compose parsed the configuration. It does not replace verifying mounts and resource limits after the container is created.
 
-## 13. Bảo mật dữ liệu trong tmpfs
+## 13. Securing data in tmpfs
 
-tmpfs thường được chọn để giảm dữ liệu tạm tồn tại trên filesystem bền vững, nhưng cần áp dụng nhiều lớp kiểm soát.
+tmpfs is often chosen to reduce temporary data lingering on persistent filesystems, yet multiple layers of control are still required.
 
-### 13.1. Giới hạn quyền truy cập
+### 13.1. Restricting access permissions
 
-Đặt permission phù hợp cho thư mục tmpfs. Chỉ user hoặc group cần thiết mới được đọc và ghi file. Không mặc định cấp quyền rộng như 1777 cho dữ liệu nhạy cảm nếu không cần.
+Set appropriate permissions on the tmpfs directory. Only required users or groups should be allowed to read and write files. Do not default to broad permissions like `1777` for sensitive data unnecessarily.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -580,87 +581,87 @@ docker run --rm \
   example/app:1.0
 ~~~
 
-Mode 0700 chỉ cho owner truy cập. Cần bảo đảm owner là user chạy ứng dụng hoặc entrypoint thiết lập quyền trước khi hạ privilege.
+Mode `0700` restricts access to the owner only. Ensure the owner is the user running the application or that the entrypoint sets permissions before dropping privileges.
 
-### 13.2. Hiểu giới hạn của noexec, nosuid và nodev
+### 13.2. Understanding limits of noexec, nosuid, and nodev
 
-- noexec hạn chế thực thi file từ mount.
-- nosuid vô hiệu hóa tác động setuid/setgid.
-- nodev ngăn sử dụng device node trong mount.
+- `noexec` restricts executing files from the mount.
+- `nosuid` disables setuid/setgid effects.
+- `nodev` prevents using device nodes inside the mount.
 
-Các option này giảm một số rủi ro nhưng không thay thế quyền filesystem, user namespace, seccomp, capability dropping hoặc kiểm soát ứng dụng.
+These options reduce certain risks, but do not replace filesystem permissions, user namespaces, seccomp, capability dropping, or application controls.
 
-### 13.3. Đánh giá swap khi lưu dữ liệu nhạy cảm
+### 13.3. Evaluating swap when storing sensitive data
 
-Nếu dữ liệu tmpfs có thể bị swap, nội dung có thể được ghi ra thiết bị swap. Hãy kiểm tra:
+If tmpfs data can be swapped, contents can be written to a swap device. Check:
 
-- Host có bật swap hay không.
-- Swap file/partition có được mã hóa không.
-- Chính sách cgroup cho phép container dùng bao nhiêu swap.
-- Kernel và runtime có hỗ trợ mount option noswap hay không.
-- Có core dump, hibernation, VM snapshot hoặc cơ chế debug nào có thể lưu memory không.
+- Whether the host has swap enabled.
+- Whether the swap file/partition is encrypted.
+- How much swap cgroup policy permits the container to use.
+- Whether the kernel and runtime support the `noswap` mount option.
+- Whether core dumps, hibernation, VM snapshots, or debugging mechanisms could persist memory.
 
-Một số phiên bản Linux kernel hỗ trợ mount option noswap cho tmpfs. Khả năng sử dụng qua Docker phụ thuộc kernel và cách runtime truyền mount option. Không nên giả định option này có sẵn ở mọi máy; cần xác minh phiên bản và kiểm tra mount thực tế.
+Some Linux kernel versions support the `noswap` mount option for tmpfs. Availability through Docker depends on the kernel and how the runtime passes mount options. Do not assume this option is available on every machine; verify versions and test the actual mount.
 
-Nếu yêu cầu bảo mật nghiêm ngặt, phối hợp với quản trị host để thiết lập swap encryption hoặc chính sách không dùng swap cho workload phù hợp. Không chỉ dựa vào tmpfs để khẳng định dữ liệu không thể xuất hiện trên storage.
+If strict security is required, coordinate with host administrators to configure swap encryption or a no-swap policy for applicable workloads. Do not rely solely on tmpfs to claim data can never appear on storage.
 
-### 13.4. Xóa dữ liệu và giới hạn truy cập host
+### 13.4. Data erasure and host access restrictions
 
-Khi tmpfs mount bị tháo, nội dung không còn được truy cập qua mount đó. Tuy nhiên, không nên xem điều này là cam kết xóa mật mã hoặc bảo đảm forensic trên mọi thiết bị. Host có quyền quản trị vẫn có thể quan sát memory, swap hoặc snapshot theo cấu hình.
+When a tmpfs mount is unmounted, contents are no longer accessible through that mount. However, do not treat this as a cryptographic erasure guarantee or forensic assurance across all devices. Privileged host administrators can still inspect memory, swap, or snapshots depending on configuration.
 
-Không ghi nội dung file nhạy cảm vào log, stdout/stderr hoặc trace. Các dữ liệu này có thể được thu thập và lưu trữ ở nơi khác, làm mất mục tiêu giảm lưu trữ tạm của tmpfs.
+Do not write sensitive file contents to logs, stdout/stderr, or traces. That data can be collected and stored elsewhere, defeating the goal of minimizing temporary persistence via tmpfs.
 
-## 14. Quan sát và xử lý sự cố
+## 14. Observation and troubleshooting
 
-### 14.1. tmpfs đầy
+### 14.1. tmpfs full
 
-Kiểm tra:
+Check:
 
 ~~~bash
 df -h /run/app-tmp
 du -sh /run/app-tmp
 ~~~
 
-Tìm file lớn hoặc file cũ chưa được cleanup. Xác định ứng dụng có giữ file sau khi request hoàn thành hay không.
+Look for large files or stale files not yet cleaned up. Determine whether the application retains files after requests complete.
 
-Biện pháp:
+Remediation:
 
-- Giới hạn kích thước file đầu vào.
-- Giới hạn concurrency.
-- Xóa file ngay sau khi xử lý.
-- Đặt tmpfs-size phù hợp với workload.
-- Chuyển dữ liệu lớn sang volume hoặc object storage.
+- Limit input file sizes.
+- Limit concurrency.
+- Delete files immediately after processing.
+- Set `tmpfs-size` appropriate to the workload.
+- Move large data to volumes or object storage.
 
-### 14.2. Container bị OOM
+### 14.2. Container OOM
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' api-tmp
 docker stats api-tmp
 ~~~
 
-Sau đó xem memory cgroup, mức sử dụng tmpfs và memory của runtime. Nếu tmpfs chiếm phần lớn memory, giảm kích thước file, số request đồng thời hoặc dung lượng mount. Nếu heap/native memory là nguyên nhân, điều chỉnh ứng dụng và giới hạn container.
+Then inspect cgroup memory, tmpfs usage, and runtime memory. If tmpfs accounts for most memory, reduce file sizes, concurrent requests, or mount size. If heap/native memory is the cause, tune the application and container limits.
 
-Không chỉ tăng --memory mà không hiểu nguyên nhân. Tăng giới hạn có thể che giấu rò rỉ memory hoặc cleanup sai.
+Do not merely raise `--memory` without understanding the root cause. Raising limits can mask memory leaks or broken cleanup logic.
 
-### 14.3. Hiệu năng giảm khi host dùng swap
+### 14.3. Performance degradation when the host uses swap
 
-Kiểm tra free -h, swapon --show, host metrics và cgroup swap usage. Nếu workload liên tục swap, latency có thể tăng. Cân nhắc giảm memory pressure, giới hạn tmpfs, giảm concurrency, tăng RAM host hoặc thay đổi chính sách swap theo yêu cầu vận hành.
+Check `free -h`, `swapon --show`, host metrics, and cgroup swap usage. If the workload swaps continuously, latency can climb. Consider reducing memory pressure, capping tmpfs, lowering concurrency, adding host RAM, or adjusting swap policy per operational requirements.
 
-### 14.4. File biến mất sau restart
+### 14.4. Files disappear after restart
 
-Nếu file nằm trong tmpfs, việc mất sau stop/start là hành vi đúng. Nếu file cần tồn tại, chuyển nó sang named volume hoặc bind mount. Không cố phục hồi file tmpfs bằng cách giữ container object vì tmpfs mount được tạo lại khi container chạy lại.
+If files resided in tmpfs, losing them across stop/start is expected behavior. If files must persist, move them to a named volume or bind mount. Do not try to recover tmpfs files by keeping the container object around, because the tmpfs mount is recreated fresh when the container starts again.
 
 ### 14.5. Permission denied
 
-Kiểm tra user trong container, mode của mount và quyền thư mục. Nếu ứng dụng chạy non-root, mode 0700 thuộc root có thể khiến ứng dụng không truy cập được. Thiết lập owner/group và mode phù hợp trước khi chạy ứng dụng.
+Check the container user, mount mode, and directory permissions. If the application runs non-root, mode `0700` owned by root can block access. Set matching owner/group and mode before running the application.
 
-## 15. Bài thực hành: đo tmpfs và quan sát memory
+## 15. Hands-on lab: measuring tmpfs and observing memory
 
-Bài thực hành dùng Alpine để tạo tmpfs, ghi dữ liệu và quan sát mount. Cần có Docker Engine hoặc Docker Desktop đang chạy.
+This lab uses Alpine to create tmpfs, write data, and observe the mount. A running Docker Engine or Docker Desktop is required.
 
-### 15.1. Tạo container với giới hạn tài nguyên
+### 15.1. Create a container with resource limits
 
 ~~~bash
 docker run -d \
@@ -672,97 +673,97 @@ docker run -d \
   sh -c 'sleep 3600'
 ~~~
 
-Container có memory limit 256 MiB và tổng memory-swap limit 384 MiB. Nếu host hỗ trợ swap theo cấu hình cgroup, phần chênh lệch tối đa là 128 MiB. tmpfs có dung lượng tối đa 64 MiB.
+The container has a 256 MiB memory limit and a 384 MiB combined memory-swap limit. If the host supports swap under cgroup configuration, the maximum difference is 128 MiB. tmpfs has a maximum capacity of 64 MiB.
 
-### 15.2. Ghi dữ liệu tạm
+### 15.2. Write temporary data
 
 ~~~bash
 docker exec tmpfs-lab sh -c 'dd if=/dev/zero of=/run/lab/sample.bin bs=1M count=16'
 ~~~
 
-Kiểm tra dung lượng mount:
+Check mount capacity:
 
 ~~~bash
 docker exec tmpfs-lab df -h /run/lab
 docker exec tmpfs-lab du -sh /run/lab
 ~~~
 
-Theo dõi container:
+Monitor the container:
 
 ~~~bash
 docker stats tmpfs-lab
 ~~~
 
-Nếu cgroup v2 được hiển thị trong container, đọc thêm:
+If cgroup v2 is exposed inside the container, inspect further:
 
 ~~~bash
 docker exec tmpfs-lab sh -c 'cat /sys/fs/cgroup/memory.current; cat /sys/fs/cgroup/memory.max'
 docker exec tmpfs-lab sh -c 'cat /sys/fs/cgroup/memory.swap.current; cat /sys/fs/cgroup/memory.swap.max'
 ~~~
 
-Các file cgroup có thể không xuất hiện hoặc bị giới hạn quyền tùy cấu hình runtime. Khi đó, quan sát từ host bằng công cụ quản trị phù hợp.
+cgroup files may not appear or may be permission-restricted depending on runtime configuration. In that case, observe from the host using appropriate administrative tools.
 
-### 15.3. Kiểm tra vòng đời tmpfs
+### 15.3. Verify tmpfs lifecycle
 
-Dừng và khởi động lại container:
+Stop and start the container again:
 
 ~~~bash
 docker stop tmpfs-lab
 docker start tmpfs-lab
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker exec tmpfs-lab ls -la /run/lab
 ~~~
 
-File sample.bin không còn vì tmpfs mount đã được tạo lại rỗng.
+`sample.bin` is gone because the tmpfs mount was recreated empty.
 
-### 15.4. Dọn tài nguyên
+### 15.4. Clean up resources
 
 ~~~bash
 docker rm -f tmpfs-lab
 ~~~
 
-Không có named volume cần xóa. Nếu bài thực hành dùng thêm volume để so sánh, hãy xóa volume riêng sau khi xác nhận dữ liệu không còn cần thiết.
+No named volume needs removal. If the lab also used a volume for comparison, remove that volume separately after confirming the data is no longer needed.
 
-## 16. Quy trình chọn tmpfs và swap
+## 16. Workflow for choosing tmpfs and swap
 
-Khi thiết kế ứng dụng, thực hiện theo trình tự:
+When designing an application, proceed in order:
 
-1. Xác định file nào thực sự tạm thời và có thể mất khi container dừng.
-2. Xác định dung lượng tối đa, số file đồng thời và thời gian tồn tại.
-3. Chọn đường dẫn mount, user/group và permission.
-4. Đặt tmpfs-size rõ ràng, không dựa vào mặc định.
-5. Ước lượng memory peak của ứng dụng, tmpfs và các thành phần khác.
-6. Đặt memory limit đủ headroom cho tải đỉnh.
-7. Xác định chính sách swap của host và cgroup.
-8. Nếu dữ liệu nhạy cảm, đánh giá swap encryption hoặc khả năng dùng noswap.
-9. Thử nghiệm tmpfs đầy, memory pressure, OOM và restart.
-10. Theo dõi memory usage, swap usage và dung lượng mount trong vận hành.
+1. Identify which files are truly temporary and disposable when the container stops.
+2. Determine maximum capacity, concurrent file count, and file lifetime.
+3. Choose mount path, user/group, and permissions.
+4. Set `tmpfs-size` explicitly instead of relying on defaults.
+5. Estimate peak memory of the application, tmpfs, and other components.
+6. Set a memory limit with sufficient headroom for peak load.
+7. Determine the host and cgroup swap policy.
+8. If data is sensitive, evaluate swap encryption or `noswap` support.
+9. Test full tmpfs, memory pressure, OOM, and restarts.
+10. Monitor memory usage, swap usage, and mount capacity in operations.
 
-Một quyết định đúng phải cân bằng tốc độ truy cập, độ bền dữ liệu, dung lượng memory, khả năng phục hồi và yêu cầu bảo mật.
+A sound decision balances access speed, data durability, memory capacity, recovery capability, and security requirements.
 
-## 17. Checklist sử dụng tmpfs
+## 17. Checklist for using tmpfs
 
-- [ ] Dữ liệu được chọn là dữ liệu tạm và có thể mất khi container dừng.
-- [ ] Database, upload, log cần giữ và backup không nằm duy nhất trong tmpfs.
-- [ ] Đã chọn đường dẫn mount và permission phù hợp với user ứng dụng.
-- [ ] Đã đặt tmpfs-size tường minh.
-- [ ] Đã hiểu tmpfs-size là giới hạn dung lượng mount, không phải RAM được cấp trước.
-- [ ] Đã tính tmpfs usage vào memory budget của container.
-- [ ] Đã đặt memory limit và swap limit theo khả năng của host/runtime.
-- [ ] Đã hiểu --memory-swap là tổng memory cộng swap.
-- [ ] Đã kiểm tra host swap và chính sách mã hóa nếu dữ liệu nhạy cảm.
-- [ ] Đã cân nhắc noexec, nosuid, nodev khi phù hợp.
-- [ ] Có cơ chế cleanup file tạm và giới hạn concurrency.
-- [ ] Đã thử nghiệm mount đầy và tình huống container OOM.
-- [ ] Đã xác nhận dữ liệu tmpfs mất sau stop/start như thiết kế.
-- [ ] Có metric hoặc quy trình theo dõi memory, swap và tmpfs usage.
+- [ ] Selected data is temporary and safe to lose when the container stops.
+- [ ] Databases, uploads, logs requiring retention, and backups do not reside solely in tmpfs.
+- [ ] Mount path and permissions match the application user.
+- [ ] `tmpfs-size` is set explicitly.
+- [ ] Understood that `tmpfs-size` is a mount capacity limit, not pre-allocated RAM.
+- [ ] Accounted for tmpfs usage in the container's memory budget.
+- [ ] Configured memory and swap limits according to host/runtime capabilities.
+- [ ] Understood that `--memory-swap` is total memory plus swap.
+- [ ] Checked host swap and encryption policies if data is sensitive.
+- [ ] Considered `noexec`, `nosuid`, `nodev` where appropriate.
+- [ ] Cleanup mechanism for temporary files and concurrency limits exist.
+- [ ] Tested full mount and container OOM scenarios.
+- [ ] Confirmed tmpfs data is lost across stop/start as designed.
+- [ ] Metrics or procedures exist to monitor memory, swap, and tmpfs usage.
 
-## 18. Kết luận
+## 18. Conclusion
 
-tmpfs cung cấp filesystem tạm trong bộ nhớ, phù hợp với file trung gian, cache ngắn hạn, socket và dữ liệu chỉ cần trong thời gian container hoạt động. Nội dung tmpfs mất khi container dừng, vì vậy dữ liệu cần tồn tại qua lần thay thế phải được chuyển sang named volume, bind mount hoặc storage bên ngoài.
+tmpfs provides a temporary in-memory filesystem suited for intermediate files, short-lived caches, sockets, and data needed only while the container is active. tmpfs contents are lost when the container stops, so data needing to survive replacements must be placed in a named volume, bind mount, or external storage.
 
-Khi sử dụng tmpfs, cần phân biệt giới hạn dung lượng mount với memory limit và swap limit của container. Dữ liệu tmpfs tiêu thụ memory và có thể bị swap trên Linux nếu host cho phép. --memory-swap biểu thị tổng memory cộng swap, vì vậy phải đọc đúng ý nghĩa khi đặt ngân sách. Với dữ liệu nhạy cảm, đánh giá thêm swap encryption, mount option và quyền truy cập host. Đặt giới hạn rõ ràng, đo tải đỉnh và thử nghiệm OOM giúp tmpfs trở thành vùng lưu trữ tạm có kiểm soát thay vì nguồn gây cạn memory ngoài dự kiến.
+When using tmpfs, distinguish the mount capacity limit from the container's memory limit and swap limit. tmpfs data consumes memory and can be swapped on Linux if the host permits. `--memory-swap` denotes combined memory plus swap, so read its meaning carefully when budgeting. For sensitive data, evaluate swap encryption, mount options, and host access permissions as well. Setting explicit limits, measuring peak load, and testing OOM makes tmpfs a controlled temporary storage area rather than a source of unexpected memory exhaustion.

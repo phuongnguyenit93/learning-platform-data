@@ -1,23 +1,23 @@
-# Xác định điểm kiểm soát lưu lượng tại DNS, load balancer, gateway hoặc service mesh
+# Identifying Traffic Control Points at DNS, Load Balancer, Gateway, or Service Mesh
 
-Một request đi từ người dùng tới ứng dụng có thể đi qua nhiều lớp mạng và proxy: DNS phân giải tên miền, load balancer chọn máy chủ hoặc backend, gateway áp dụng chính sách HTTP/API, rồi service mesh điều phối giao tiếp giữa các service bên trong hệ thống. Mỗi lớp có khả năng quan sát và điều khiển khác nhau. Chọn đúng điểm kiểm soát giúp triển khai Blue-Green hoặc Canary có phạm vi rõ ràng, đồng thời tránh đặt cùng một quy tắc ở nhiều nơi khiến hành vi khó dự đoán.
+A request traveling from a user to an application can pass through multiple network and proxy layers: DNS resolves the domain name, a load balancer selects a server or backend, a gateway enforces HTTP/API policies, and a service mesh orchestrates service-to-service communication inside the system. Each layer has different visibility and control capabilities. Choosing the right control point gives Blue-Green or Canary deployments a clear scope while avoiding placing the same rule in multiple places, which causes unpredictable behavior.
 
-Điểm kiểm soát phù hợp phụ thuộc vào câu hỏi cần trả lời: muốn chuyển người dùng giữa các region, chọn một kết nối TCP, định tuyến một HTTP request theo header, hay điều phối lời gọi từ service này sang service khác? DNS phù hợp với quyết định ở mức tên miền và phân giải; load balancer xử lý phân phối kết nối/request ở biên; gateway hiểu ngữ nghĩa HTTP/API; service mesh điều khiển lưu lượng service-to-service. Các lớp có thể phối hợp, nhưng không thay thế hoàn toàn cho nhau.
+The appropriate control point depends on the question you need to answer: do you want to shift users across regions, select a TCP connection, route an HTTP request by header, or orchestrate calls from one service to another? DNS fits domain-name and resolution-level decisions; load balancers handle connection/request distribution at the edge; gateways understand HTTP/API semantics; service meshes control service-to-service traffic. These layers can work together, but they do not completely replace one another.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả vai trò và giới hạn của DNS, load balancer, gateway và service mesh.
-2. Phân biệt điều khiển traffic ở lớp DNS, L4, L7 và lớp giao tiếp nội bộ giữa service.
-3. Chọn điểm routing theo phạm vi ảnh hưởng, độ chi tiết của rule, nguồn identity và yêu cầu rollback.
-4. Theo dõi đường đi request trong Kubernetes từ DNS/Service đến Ingress/Gateway và mesh proxy.
-5. Xác minh traffic thực tế sau khi thay đổi selector, weight hoặc route.
-6. Phát hiện các lỗi thường gặp như DNS cache, connection reuse, health check sai, header giả mạo và nhiều lớp routing xung đột.
+1. Describe the roles and limitations of DNS, load balancers, gateways, and service meshes.
+2. Distinguish traffic control at the DNS, L4, L7, and internal service-to-service communication layers.
+3. Choose a routing point based on blast radius, rule granularity, identity source, and rollback requirements.
+4. Trace a request's path in Kubernetes from DNS/Service to Ingress/Gateway and mesh proxies.
+5. Verify actual traffic after changing a selector, weight, or route.
+6. Detect common issues such as DNS caching, connection reuse, misconfigured health checks, spoofed headers, and conflicting routing layers.
 
-## 1. Nhìn request theo từng lớp
+## 1. Viewing a Request Layer by Layer
 
-Một request từ trình duyệt đến ứng dụng có thể đi qua chuỗi sau:
+A request from a browser to an application may pass through the following chain:
 
 ```mermaid
 flowchart TD
@@ -27,32 +27,32 @@ flowchart TD
     L --> G[Ingress / API Gateway]
     G --> S[Kubernetes Service]
     S --> P[Pod / Application]
-    P --> M[Service mesh sidecar hoặc node proxy]
+    P --> M[Service mesh sidecar or node proxy]
     M --> N[Downstream Service]
 ```
 
-Sơ đồ là một luồng khái quát. Trong một hệ thống cụ thể, một số thành phần có thể gộp vào nhau: cloud load balancer có thể kết thúc TLS và thực hiện L7 routing; Gateway có thể được cài cùng service mesh; Kubernetes Service có thể được triển khai bằng kube-proxy, IPVS hoặc eBPF dataplane. Không phải request nào cũng đi qua tất cả các thành phần.
+The diagram is a generalized flow. In a specific system, several components may be combined: a cloud load balancer may terminate TLS and perform L7 routing; a Gateway may be installed alongside a service mesh; a Kubernetes Service may be implemented using kube-proxy, IPVS, or an eBPF dataplane. Not every request passes through every component.
 
-Hai hướng traffic thường được phân biệt:
+Two traffic directions are commonly distinguished:
 
-- **North-South traffic:** lưu lượng đi từ bên ngoài vào hệ thống hoặc từ hệ thống ra ngoài. DNS, edge load balancer, Ingress và API gateway thường tham gia.
-- **East-West traffic:** lưu lượng giữa các service hoặc workload bên trong hệ thống. Kubernetes Service và service mesh thường tham gia.
+- **North-South traffic:** traffic entering the system from outside or leaving the system to the outside. DNS, edge load balancers, Ingress, and API gateways typically participate.
+- **East-West traffic:** traffic between services or workloads inside the system. Kubernetes Services and service meshes typically participate.
 
-Điểm kiểm soát nên được chọn theo nơi có đủ ngữ cảnh để ra quyết định. Nếu muốn chọn region cho người dùng toàn cầu, DNS hoặc global traffic manager có thể phù hợp. Nếu muốn route theo HTTP header sau xác thực, gateway L7 là điểm tự nhiên hơn. Nếu muốn điều phối lời gọi từ `orders-api` tới `pricing-service`, service mesh có thể phù hợp.
+The control point should be chosen where there is sufficient context to make the decision. If you want to select a region for global users, DNS or a global traffic manager may be appropriate. If you want to route by an HTTP header after authentication, an L7 gateway is a more natural point. If you want to orchestrate calls from `orders-api` to `pricing-service`, a service mesh may be suitable.
 
-## 2. DNS: điều khiển ở mức tên miền và endpoint
+## 2. DNS: Control at the Domain Name and Endpoint Level
 
-### 2.1. DNS làm gì?
+### 2.1. What Does DNS Do?
 
-DNS phân giải tên như `api.example.com` thành địa chỉ IP hoặc một tên khác. Khi người dùng truy cập hostname, resolver hỏi DNS và nhận câu trả lời theo record đã cấu hình. Hệ thống có thể dùng DNS để:
+DNS resolves a name such as `api.example.com` into an IP address or another name. When a user accesses a hostname, the resolver queries DNS and receives an answer according to the configured records. A system can use DNS to:
 
-- Trỏ hostname tới một load balancer hoặc edge endpoint.
-- Phân phối câu trả lời giữa nhiều IP hoặc region.
-- Chọn endpoint theo vị trí địa lý, độ trễ hoặc health check nếu DNS provider hỗ trợ.
-- Thực hiện failover ở mức endpoint khi một region hoặc load balancer không khỏe.
-- Tách hostname cho môi trường production, preview hoặc disaster recovery.
+- Point a hostname to a load balancer or edge endpoint.
+- Distribute answers across multiple IPs or regions.
+- Select an endpoint by geographic location, latency, or health checks if the DNS provider supports them.
+- Perform endpoint-level failover when a region or load balancer becomes unhealthy.
+- Separate hostnames for production, preview, or disaster recovery environments.
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ```text
 api.example.com
@@ -62,100 +62,100 @@ api.example.com
        |
        +----> LB region-a (active)
        |
-       +----> LB region-b (standby hoặc active)
+       +----> LB region-b (standby or active)
 ```
 
-### 2.2. DNS không điều khiển từng HTTP request
+### 2.2. DNS Does Not Control Individual HTTP Requests
 
-DNS thường được hỏi khi client cần phân giải hostname hoặc khi cache hết hạn. Sau khi nhận IP, client có thể giữ kết quả và mở nhiều kết nối tới endpoint đó. Vì vậy:
+DNS is typically queried when a client needs to resolve a hostname or when its cache expires. After receiving an IP, the client may keep that result and open multiple connections to that endpoint. Therefore:
 
-- Thay DNS record không lập tức chuyển mọi client sang IP mới.
-- TTL là thời gian cache được khuyến nghị, nhưng resolver, hệ điều hành, browser và ứng dụng có thể cache khác nhau.
-- Một số client có thể tiếp tục dùng IP cũ sau khi TTL hết hoặc giữ kết nối TCP/TLS đang mở.
-- Weighted DNS thường phân phối câu trả lời DNS, không bảo đảm tỷ lệ HTTP request chính xác.
-- DNS health check không nhất thiết hiểu được trạng thái nghiệp vụ của từng request.
+- Changing a DNS record does not immediately move every client to the new IP.
+- TTL is a recommended cache duration, but resolvers, operating systems, browsers, and applications may cache differently.
+- Some clients may continue using the old IP after the TTL expires or keep existing TCP/TLS connections open.
+- Weighted DNS generally distributes DNS query responses, not exact HTTP request ratios.
+- DNS health checks do not necessarily understand the business state of individual requests.
 
-Do đó, DNS phù hợp để điều phối region, endpoint hoặc chuyển hướng ở mức coarse-grained. Nó không phải điểm tối ưu để đưa đúng 5% request HTTP vào Canary, chọn tenant theo JWT claim hoặc route một path cụ thể.
+As a result, DNS is suitable for coarse-grained coordination across regions, endpoints, or redirects. It is not the optimal point to send exactly 5% of HTTP requests to Canary, select a tenant by JWT claim, or route a specific path.
 
-### 2.3. Khi nào chọn DNS?
+### 2.3. When to Choose DNS?
 
-Chọn DNS hoặc global traffic manager khi cần:
+Choose DNS or a global traffic manager when you need to:
 
-- Chuyển người dùng giữa region hoặc cụm endpoint độc lập.
-- Chọn endpoint theo địa lý, latency hoặc health check của provider.
-- Dùng hostname riêng cho Blue/Green hoặc môi trường preview.
-- Failover giữa các load balancer khi một khu vực gặp sự cố.
+- Shift users between regions or independent endpoint clusters.
+- Select endpoints by geography, latency, or provider health checks.
+- Use dedicated hostnames for Blue/Green or preview environments.
+- Fail over between load balancers when a region experiences an outage.
 
-Không nên chỉ dựa vào DNS khi yêu cầu là rollback tức thời hoặc tỷ lệ traffic chính xác. Hãy tính TTL, cache thực tế, thời gian giữ kết nối và khả năng endpoint cũ vẫn nhận request. Với cutover Blue-Green, có thể dùng DNS để chuyển hostname giữa hai edge endpoint, nhưng cần giữ môi trường cũ đủ lâu và xác minh traffic thực tế đã rời endpoint cũ.
+Do not rely solely on DNS when the requirement is instant rollback or exact traffic percentages. Account for TTL, actual caching behavior, connection hold times, and the possibility that the old endpoint continues receiving requests. For a Blue-Green cutover, DNS can be used to switch a hostname between two edge endpoints, provided you keep the old environment running long enough and verify that actual traffic has left the old endpoint.
 
-## 3. Load balancer: phân phối kết nối và request tới backend
+## 3. Load Balancer: Distributing Connections and Requests to Backends
 
-### 3.1. Load balancer L4
+### 3.1. L4 Load Balancer
 
-Load balancer Layer 4 thường hoạt động ở mức TCP/UDP. Nó chọn backend dựa trên địa chỉ IP, port, giao thức, thuật toán cân bằng tải và trạng thái health check. L4 phù hợp khi:
+A Layer 4 load balancer typically operates at the TCP/UDP level. It selects a backend based on IP address, port, protocol, load balancing algorithm, and health check status. L4 is suitable when:
 
-- Phân phối kết nối TCP/UDP tới nhiều instance.
-- Cần throughput cao và xử lý giao thức không phải HTTP.
-- Muốn health check backend và loại endpoint không khỏe.
-- Ứng dụng tự xử lý TLS hoặc giao thức phía trên.
+- Distributing TCP/UDP connections across multiple instances.
+- High throughput and non-HTTP protocol handling are required.
+- You want to health-check backends and remove unhealthy endpoints.
+- The application handles TLS or upper-layer protocols itself.
 
-L4 thường không hiểu HTTP path, cookie, header hay JWT claim. Một kết nối TCP đã được gắn với backend không tự chuyển sang backend khác chỉ vì một request bên trong có header đặc biệt.
+L4 generally does not understand HTTP paths, cookies, headers, or JWT claims. A TCP connection already bound to a backend does not automatically switch to another backend just because a request inside it carries a special header.
 
-### 3.2. Load balancer L7
+### 3.2. L7 Load Balancer
 
-Load balancer Layer 7 hiểu giao thức ứng dụng như HTTP/HTTPS. Tùy sản phẩm, nó có thể:
+A Layer 7 load balancer understands application protocols such as HTTP/HTTPS. Depending on the product, it can:
 
-- Định tuyến theo hostname, path, method hoặc header.
-- Kết thúc TLS và chuyển tiếp HTTP tới backend.
-- Chọn target group theo rule.
-- Áp dụng weighted forwarding giữa nhiều backend.
-- Thực hiện health check HTTP và connection draining.
-- Hỗ trợ cookie affinity, retry hoặc timeout.
+- Route by hostname, path, method, or header.
+- Terminate TLS and forward HTTP to backends.
+- Select a target group based on rules.
+- Apply weighted forwarding across multiple backends.
+- Perform HTTP health checks and connection draining.
+- Support cookie affinity, retries, or timeouts.
 
-Ví dụ, `api.example.com/v1/orders/*` có thể đi tới backend Stable, còn hostname hoặc path preview được route tới backend mới. Với Canary, load balancer L7 có thể chia weight 95/5 nếu tính năng đó được hỗ trợ.
+For example, `api.example.com/v1/orders/*` can go to the Stable backend, while a preview hostname or path is routed to the new backend. For Canary, an L7 load balancer can split weights 95/5 if that feature is supported.
 
-### 3.3. Health check và connection draining
+### 3.3. Health Checks and Connection Draining
 
-Health check quyết định backend có được nhận kết nối/request mới hay không. Cần phân biệt:
+Health checks determine whether a backend can receive new connections or requests. Distinguish between:
 
-- **Liveness/process health:** tiến trình còn chạy hay không.
-- **Readiness/backend health:** instance có thể nhận request hay không.
-- **Application health:** các luồng nghiệp vụ quan trọng có thực sự hoạt động hay không.
+- **Liveness/process health:** whether the process is still running.
+- **Readiness/backend health:** whether the instance can accept requests.
+- **Application health:** whether critical business flows actually work.
 
-Một health endpoint trả `200 OK` chưa chắc chứng minh thanh toán, tạo đơn hoặc truy vấn dữ liệu hoạt động. Chọn health check phù hợp với mục tiêu của load balancer và bổ sung smoke test/metrics ở tầng ứng dụng.
+A health endpoint returning `200 OK` does not necessarily prove that payments, order creation, or database queries are working. Choose a health check suited to the load balancer's purpose and supplement it with application-level smoke tests and metrics.
 
-Khi loại backend khỏi pool, connection draining hoặc deregistration delay cho phép request đang xử lý hoàn tất trong giới hạn. Kết nối WebSocket, gRPC stream và request dài cần chính sách riêng; nếu đóng quá sớm có thể làm client lỗi, nếu giữ quá lâu có thể kéo dài thời gian cutover.
+When removing a backend from the pool, connection draining or deregistration delay allows in-flight requests to complete within a time limit. WebSocket connections, gRPC streams, and long-running requests require specific policies; closing them too early can cause client errors, while keeping them too long can extend cutover duration.
 
-### 3.4. Khi nào chọn load balancer?
+### 3.4. When to Choose a Load Balancer?
 
-Chọn L4/L7 load balancer khi cần điều khiển traffic ở biên cụm hoặc giữa các backend/target group. L4 phù hợp với kết nối và giao thức; L7 phù hợp khi cần routing theo HTTP, weight, health check hoặc draining. Nếu cần quyết định dựa trên identity hoặc chính sách API phức tạp, API gateway có thể là nơi phù hợp hơn.
+Choose an L4/L7 load balancer when you need to control traffic at the cluster edge or between backends/target groups. L4 suits connection- and protocol-level distribution; L7 suits HTTP routing, weights, health checks, or draining. If decisions must be based on identity or complex API policies, an API gateway may be a better fit.
 
-## 4. Gateway và API gateway: kiểm soát ở tầng HTTP/API
+## 4. Gateway and API Gateway: Control at the HTTP/API Layer
 
-### 4.1. Gateway có vai trò gì?
+### 4.1. What Is a Gateway's Role?
 
-Gateway là điểm vào có thể gom routing và các chính sách truy cập. API gateway thường cung cấp một số chức năng:
+A gateway is an entry point that can consolidate routing and access policies. An API gateway typically provides several capabilities:
 
-- Định tuyến theo hostname, path, method, header hoặc query.
-- Xác thực token, kiểm tra claim và áp dụng authorization policy.
-- Rate limiting, quota và kiểm soát lưu lượng theo client/tenant.
-- TLS termination, WAF hoặc tích hợp chính sách bảo mật.
-- Chuyển đổi request/response, thêm hoặc xóa header.
-- Ghi log, trace và metrics theo route hoặc consumer.
-- Weighted routing, canary hoặc traffic mirroring nếu sản phẩm hỗ trợ.
+- Routing by hostname, path, method, header, or query.
+- Token authentication, claim inspection, and authorization policy enforcement.
+- Rate limiting, quotas, and traffic control per client/tenant.
+- TLS termination, WAF, or security policy integration.
+- Request/response transformation and adding or removing headers.
+- Logging, tracing, and metrics per route or consumer.
+- Weighted routing, canary, or traffic mirroring if supported by the product.
 
-Gateway có ngữ cảnh HTTP/API nên có thể chọn backend dựa trên request đã xác thực. Ví dụ, tenant thuộc pilot list được route tới Canary, request thanh toán vẫn ở Stable, hoặc một phiên bản client cụ thể được chuyển tới API backend tương thích.
+Because a gateway has HTTP/API context, it can select a backend based on an authenticated request. For instance, tenants on a pilot list are routed to Canary, payment requests stay on Stable, or a specific client version is directed to a compatible API backend.
 
-### 4.2. Gateway API trong Kubernetes
+### 4.2. Gateway API in Kubernetes
 
-Kubernetes Gateway API tách cấu hình hạ tầng nhận traffic và cấu hình route:
+The Kubernetes Gateway API separates traffic-receiving infrastructure configuration from route configuration:
 
-- `GatewayClass` đại diện loại controller triển khai Gateway.
-- `Gateway` mô tả listener, hostname, port và TLS.
-- `HTTPRoute` mô tả rule match và backend cho HTTP.
-- Controller hiện thực các tài nguyên này bằng proxy/load balancer cụ thể.
+- `GatewayClass` represents the controller type implementing the Gateway.
+- `Gateway` describes listeners, hostnames, ports, and TLS.
+- `HTTPRoute` describes match rules and backends for HTTP.
+- A controller realizes these resources using a specific proxy or load balancer.
 
-Ví dụ HTTPRoute chia traffic 90/10 giữa hai Service:
+Example of an HTTPRoute splitting traffic 90/10 between two Services:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -182,11 +182,11 @@ spec:
           weight: 10
 ```
 
-Weight là tỷ lệ tương đối giữa các backend. Cần có Gateway API controller đang cài và hỗ trợ tính năng tương ứng; chỉ apply HTTPRoute không có nghĩa traffic tự động được route nếu `parentRefs`, listener, hostname hoặc controller chưa đúng. Kiểm tra trạng thái Accepted/ResolvedRefs và metrics của dataplane.
+Weights represent relative proportions among backends. A Gateway API controller supporting the corresponding feature must be installed; simply applying an HTTPRoute does not mean traffic is automatically routed if `parentRefs`, listener, hostname, or controller setup is incorrect. Check the Accepted/ResolvedRefs status conditions and dataplane metrics.
 
-### 4.3. Ví dụ route theo header
+### 4.3. Header-Based Routing Example
 
-HTTPRoute cũng có thể match header và gửi một nhóm request tới backend riêng, nếu controller hỗ trợ các tính năng cần thiết:
+An HTTPRoute can also match a header and send a subset of requests to a separate backend, provided the controller supports the required features:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -214,40 +214,40 @@ spec:
           weight: 100
 ```
 
-Header dùng cho cohort phải do gateway tin cậy tạo sau khi xác thực user/tenant. Gateway nên xóa header cùng tên do client Internet gửi vào, sau đó chèn giá trị nội bộ. Không dùng header tùy ý như một cơ chế xác thực hoặc cấp quyền.
+A header used for cohort routing must be generated by a trusted gateway after authenticating the user or tenant. The gateway should strip any header with the same name sent by an Internet client and then insert the internal value. Never use an arbitrary header as an authentication or authorization mechanism.
 
-### 4.4. Khi nào chọn gateway?
+### 4.4. When to Choose a Gateway?
 
-Gateway phù hợp khi cần:
+A gateway is suitable when you need:
 
-- Routing HTTP/API theo path, host, method, header hoặc identity đã xác thực.
-- Áp dụng chính sách chung cho nhiều API và consumer.
-- Chia Canary theo tenant/user hoặc theo nhóm request.
-- Kết hợp routing với rate limit, auth, quota và observability.
+- HTTP/API routing by path, host, method, header, or authenticated identity.
+- Shared policies applied across multiple APIs and consumers.
+- Canary splitting by tenant/user or by request group.
+- Combining routing with rate limiting, authentication, quotas, and observability.
 
-Không nên đặt mọi logic nghiệp vụ vào gateway. Nếu rule cần biết trạng thái giao dịch hoặc quyết định domain phức tạp, để ứng dụng hoặc policy service có trách nhiệm phù hợp hơn. Gateway nên thực thi chính sách rõ ràng, dễ kiểm tra và có fallback an toàn.
+Avoid putting all business logic into a gateway. If a rule depends on transaction state or complex domain decisions, the application or a dedicated policy service is a more appropriate place. A gateway should enforce clear, verifiable policies with a safe fallback.
 
-## 5. Service mesh: điều phối traffic giữa các service
+## 5. Service Mesh: Orchestrating Traffic Between Services
 
-### 5.1. Service mesh giải quyết vấn đề nào?
+### 5.1. What Problems Does a Service Mesh Solve?
 
-Service mesh quản lý giao tiếp service-to-service bên trong hệ thống. Tùy kiến trúc, dataplane có thể là sidecar proxy cạnh từng Pod, proxy ở node hoặc một mô hình khác. Control plane phân phối cấu hình tới dataplane.
+A service mesh manages service-to-service communication inside a system. Depending on the architecture, the dataplane may be a sidecar proxy next to each Pod, a node-level proxy, or another model. The control plane distributes configuration to the dataplane.
 
-Các khả năng thường gặp:
+Common capabilities include:
 
-- Định tuyến giữa phiên bản hoặc subset của một service.
-- Weighted traffic split cho Canary nội bộ.
-- mTLS và xác thực workload identity.
-- Retry, timeout, circuit breaking và outlier detection.
-- Locality-aware routing và failover.
-- Telemetry cho request giữa service.
-- Traffic mirroring hoặc fault injection nếu được hỗ trợ.
+- Routing between versions or subsets of a service.
+- Weighted traffic splitting for internal Canary rollouts.
+- mTLS and workload identity authentication.
+- Retries, timeouts, circuit breaking, and outlier detection.
+- Locality-aware routing and failover.
+- Telemetry for inter-service requests.
+- Traffic mirroring or fault injection when supported.
 
-Ví dụ, `checkout-service` có thể gửi 95% lời gọi tới `pricing-service` Stable và 5% tới Canary. Client bên ngoài vẫn đi qua gateway; service mesh điều khiển đoạn east-west bên trong cluster.
+For example, `checkout-service` can send 95% of calls to Stable `pricing-service` and 5% to Canary. External clients still enter through the gateway; the service mesh controls the east-west segment inside the cluster.
 
-### 5.2. Ví dụ Istio DestinationRule và VirtualService
+### 5.2. Istio DestinationRule and VirtualService Example
 
-Giả sử Service `pricing` chọn các Pod có label `app: pricing`. DestinationRule chia chúng thành hai subset:
+Suppose the `pricing` Service selects Pods labeled `app: pricing`. A DestinationRule divides them into two subsets:
 
 ```yaml
 apiVersion: networking.istio.io/v1beta1
@@ -266,7 +266,7 @@ spec:
         version: canary
 ```
 
-VirtualService chia traffic nội bộ:
+A VirtualService splits internal traffic:
 
 ```yaml
 apiVersion: networking.istio.io/v1beta1
@@ -289,96 +289,96 @@ spec:
           weight: 5
 ```
 
-Đây là ví dụ Istio; cần xác minh phiên bản API, namespace, labels, sidecar/ambient dataplane và traffic thực sự đi qua mesh. Nếu một workload bỏ qua proxy hoặc gọi trực tiếp Pod IP, policy mesh có thể không áp dụng như kỳ vọng.
+This is an Istio example; verify the API version, namespace, labels, sidecar/ambient dataplane, and whether traffic actually traverses the mesh. If a workload bypasses the proxy or calls a Pod IP directly, mesh policies may not apply as expected.
 
-### 5.3. Mesh không thay thế edge gateway
+### 5.3. A Mesh Does Not Replace an Edge Gateway
 
-Service mesh tập trung vào traffic giữa workload; nó không tự thay thế DNS public, WAF, API authentication hoặc global load balancing. Một request bên ngoài có thể đi qua DNS → load balancer → gateway rồi mới đi qua mesh tới service nội bộ.
+A service mesh focuses on traffic between workloads; it does not automatically replace public DNS, WAF, API authentication, or global load balancing. An external request may pass through DNS → load balancer → gateway before entering the mesh toward internal services.
 
-Nếu gateway và mesh cùng áp dụng retry, timeout hoặc traffic split, cần hiểu thứ tự và tổng số lần thử. Retry ở nhiều lớp có thể nhân số request, tạo retry storm và làm quá tải dependency. Hãy xác định lớp nào chịu trách nhiệm retry, lớp nào chỉ chuyển tiếp và cách telemetry phân biệt request gốc với retry.
+If both the gateway and the mesh apply retries, timeouts, or traffic splits, you must understand their order and total attempt count. Retries at multiple layers can multiply requests, trigger a retry storm, and overload dependencies. Define which layer owns retries, which layer simply forwards, and how telemetry distinguishes original requests from retries.
 
-### 5.4. Khi nào chọn service mesh?
+### 5.4. When to Choose a Service Mesh?
 
-Chọn mesh khi cần:
+Choose a mesh when you need:
 
-- Điều khiển routing giữa các service trong cluster hoặc giữa các workload có mesh identity.
-- Canary nội bộ theo service/subset, không chỉ traffic từ người dùng bên ngoài.
-- mTLS, telemetry và policy east-west nhất quán.
-- Timeout/retry/circuit breaking theo service và có khả năng quan sát.
+- Routing control between services inside a cluster or between workloads with mesh identities.
+- Internal Canary by service/subset, not only external user traffic.
+- Consistent east-west mTLS, telemetry, and policies.
+- Per-service timeouts, retries, and circuit breaking with observability.
 
-Mesh làm tăng độ phức tạp vận hành, tài nguyên proxy và số cấu hình cần quản lý. Không cần triển khai mesh chỉ để đổi một selector Kubernetes đơn giản nếu ứng dụng không cần các khả năng khác.
+A mesh increases operational complexity, proxy resource usage, and configuration overhead. Do not deploy a mesh just to change a simple Kubernetes selector if the application does not need the other capabilities.
 
-## 6. Kubernetes Service, Ingress và Gateway khác nhau ra sao?
+## 6. How Kubernetes Service, Ingress, and Gateway Differ
 
 ### 6.1. Service
 
-Kubernetes Service cung cấp endpoint ổn định cho một nhóm Pod được chọn bằng label selector. Service loại `ClusterIP` thường dùng cho giao tiếp nội bộ; `NodePort` và `LoadBalancer` có thể mở đường truy cập từ bên ngoài tùy cấu hình cluster/provider.
+A Kubernetes Service provides a stable endpoint for a group of Pods selected by a label selector. A `ClusterIP` Service is typically used for internal communication; `NodePort` and `LoadBalancer` can expose external access depending on cluster and provider configuration.
 
-Service thông thường không hiểu HTTP header/path và không cung cấp tỷ lệ Canary 95/5 ở mức request. Nó chọn endpoint phù hợp và dataplane phân phối kết nối/traffic theo cơ chế triển khai. Đổi selector có thể chuyển toàn bộ backend của Service từ Blue sang Green, nhưng không tạo routing rule phức tạp theo user/tenant.
+A standard Service does not understand HTTP headers or paths and does not provide 95/5 request-level Canary ratios. It selects matching endpoints, and the dataplane distributes connections/traffic according to its implementation mechanism. Changing a selector can switch a Service's entire backend from Blue to Green, but it cannot express complex per-user or per-tenant routing rules.
 
 ### 6.2. Ingress
 
-Ingress là API Kubernetes mô tả quy tắc HTTP(S) routing từ bên ngoài vào Service. Ingress cần một Ingress controller thực thi; tài nguyên Ingress đơn thuần không tạo proxy. Các controller khác nhau có annotation và khả năng khác nhau, ví dụ weighted routing, canary, header match hoặc rewrite có thể là tính năng riêng của controller.
+Ingress is a Kubernetes API describing HTTP(S) routing rules from outside the cluster to Services. Ingress requires an Ingress controller to execute; an Ingress resource alone does not create a proxy. Different controllers have different annotations and capabilities; for instance, weighted routing, canary, header matching, or rewrites may be controller-specific features.
 
-Khi chọn Ingress, cần xác minh controller, annotation, phiên bản, cách cập nhật config, TLS, health check và hành vi khi controller mất khả năng đồng bộ.
+When choosing Ingress, verify the controller, annotations, version, config reload behavior, TLS, health checks, and behavior if the controller loses sync capability.
 
 ### 6.3. Gateway API
 
-Gateway API cung cấp mô hình mở rộng hơn với GatewayClass, Gateway và các loại Route. HTTPRoute hỗ trợ match và backend references theo chuẩn API, nhưng tính năng cụ thể còn phụ thuộc implementation và conformance level của controller. Không giả định mọi Gateway controller hỗ trợ mọi extension hoặc policy.
+Gateway API provides a more extensible model with GatewayClass, Gateway, and various Route types. HTTPRoute supports matching and backend references through a standardized API, though specific features still depend on the controller's implementation and conformance level. Do not assume every Gateway controller supports every extension or policy.
 
-### 6.4. Chọn Service, Ingress hay Gateway
+### 6.4. Choosing Service, Ingress, or Gateway
 
-| Thành phần | Phạm vi | Routing điển hình | Điểm cần lưu ý |
+| Component | Scope | Typical Routing | Key Considerations |
 | --- | --- | --- | --- |
-| Service | Endpoint cho Pod | Label selector, port | Không có HTTP header/path weighting tiêu chuẩn |
-| Ingress | North-South HTTP(S) | Host/path, extension theo controller | Annotation và tính năng phụ thuộc controller |
-| Gateway API | North-South và các loại route mở rộng | HTTPRoute match, backendRefs, weight | Cần Gateway controller và kiểm tra trạng thái route |
-| Service mesh | East-West service-to-service | Service/subset, weight, policy | Cần dataplane được quản lý và quan sát cấu hình mesh |
+| Service | Endpoints for Pods | Label selector, port | No standard HTTP header/path weighting |
+| Ingress | North-South HTTP(S) | Host/path, controller extensions | Annotations and features depend on the controller |
+| Gateway API | North-South and extensible route types | HTTPRoute match, backendRefs, weight | Requires a Gateway controller and route status checks |
+| Service mesh | East-West service-to-service | Service/subset, weight, policy | Requires a managed dataplane and mesh config observability |
 
-## 7. Chọn điểm kiểm soát phù hợp
+## 7. Choosing the Right Control Point
 
-### 7.1. Ma trận quyết định
+### 7.1. Decision Matrix
 
-| Yêu cầu | Điểm kiểm soát ưu tiên | Vì sao |
+| Requirement | Preferred Control Point | Why |
 | --- | --- | --- |
-| Chuyển người dùng giữa region hoặc edge endpoint | DNS/global traffic manager | Có thể chọn endpoint theo địa lý, health hoặc latency |
-| Phân phối kết nối TCP/UDP tới backend | L4 load balancer | Làm việc ở mức transport, không cần hiểu HTTP |
-| Chia HTTP traffic giữa hai target group | L7 load balancer hoặc gateway | Hiểu HTTP và có thể hỗ trợ weighted backend |
-| Route theo host/path/method/header | Gateway hoặc L7 load balancer | Có ngữ cảnh request để match rule |
-| Route theo user/tenant đã xác thực | API gateway hoặc policy layer tin cậy | Có thể kiểm tra identity/claim và tạo cohort |
-| Chia traffic giữa hai phiên bản của một service nội bộ | Service mesh | Điều khiển east-west theo service/subset |
-| Chuyển toàn bộ backend của một Service Kubernetes | Kubernetes Service selector | Thao tác đơn giản, phạm vi endpoint rõ |
+| Shift users between regions or edge endpoints | DNS/global traffic manager | Can choose endpoints by geography, health, or latency |
+| Distribute TCP/UDP connections to backends | L4 load balancer | Operates at transport layer without needing to understand HTTP |
+| Split HTTP traffic between two target groups | L7 load balancer or gateway | Understands HTTP and can support weighted backends |
+| Route by host/path/method/header | Gateway or L7 load balancer | Has request context to match rules |
+| Route by authenticated user/tenant | API gateway or trusted policy layer | Can verify identity/claims and assign cohorts |
+| Split traffic between two versions of an internal service | Service mesh | Controls east-west traffic per service/subset |
+| Switch the entire backend of a Kubernetes Service | Kubernetes Service selector | Simple operation with a clear endpoint scope |
 
-### 7.2. Chọn lớp gần nhất có đủ ngữ cảnh
+### 7.2. Choose the Nearest Layer with Enough Context
 
-Một nguyên tắc thực dụng là đặt quyết định ở lớp gần nơi có đủ dữ liệu và trách nhiệm:
+A practical principle is to place decisions at the layer closest to where sufficient data and responsibility exist:
 
-- Nếu chỉ cần chọn region, không cần đưa logic đó xuống từng service.
-- Nếu cần match HTTP path/header, không cố dùng DNS.
-- Nếu cần identity đã xác thực, không tin header do client gửi hoặc chỉ dựa trên IP.
-- Nếu cần routing nội bộ theo service version, không nhất thiết đưa mọi rule ra edge gateway.
-- Nếu một policy phải nhất quán ở nhiều service, xác định một nơi quản lý và cách truyền context rõ ràng.
+- If you only need region selection, do not push that logic down into every service.
+- If you need HTTP path/header matching, do not try to force it through DNS.
+- If you need authenticated identity, do not trust client-supplied headers or rely solely on IP.
+- If you need internal routing by service version, you do not necessarily need every rule at the edge gateway.
+- If a policy must remain consistent across services, designate a single place to manage it and pass context explicitly.
 
-### 7.3. Tránh nhiều lớp cùng quyết định một việc
+### 7.3. Avoid Multiple Layers Making the Same Decision
 
-Một request có thể chịu nhiều rule: DNS chọn region A, load balancer chọn Gateway, Gateway chọn cluster, mesh chọn subset. Điều này hợp lý nếu mỗi lớp có một trách nhiệm khác nhau. Rủi ro xuất hiện khi cùng một quyết định Canary được cấu hình ở cả gateway và mesh mà không xác định thứ tự.
+A request may be subject to multiple rules: DNS picks region A, a load balancer picks a Gateway, the Gateway picks a cluster, and a mesh picks a subset. This makes sense when each layer has a distinct responsibility. Risk arises when the same Canary decision is configured at both the gateway and the mesh without defining precedence.
 
-Ví dụ, Gateway gửi 10% request tới cluster B, sau đó mesh trong cluster B lại gửi 20% tới Canary. Tỷ lệ Canary trên toàn bộ traffic khi đó xấp xỉ 2%, không phải 10%. Nếu mesh cũng có rule 10% độc lập, tỷ lệ toàn cục có thể khác kỳ vọng. Cần lập sơ đồ đường đi và tính tỷ lệ hợp thành qua từng lớp.
+For example, if the Gateway sends 10% of requests to cluster B, and the mesh in cluster B sends 20% to Canary, the overall Canary share across all traffic is roughly 2%, not 10%. If the mesh also has an independent 10% rule, the global ratio can deviate from expectations. Diagram the full path and compute the composite ratio across every layer.
 
-## 8. Xác minh traffic thực tế sau khi thay đổi
+## 8. Verifying Actual Traffic After a Change
 
-### 8.1. Kiểm tra từng chặng
+### 8.1. Check Every Hop
 
-Đừng chỉ kiểm tra cấu hình đã apply. Xác minh:
+Do not check only whether the configuration was applied. Verify:
 
-1. DNS trả về endpoint mong muốn và TTL/record đúng.
-2. Load balancer có target khỏe và đúng target group.
-3. Gateway route được chấp nhận, listener/hostname/TLS đúng.
-4. Kubernetes Service chọn đúng EndpointSlice.
-5. Mesh proxy nhận cấu hình route/subset và không có lỗi xDS/config sync.
-6. Application logs/traces cho thấy request tới đúng version.
+1. DNS returns the expected endpoint with the right TTL/records.
+2. The load balancer has healthy targets in the right target group.
+3. The Gateway route is accepted, and listener/hostname/TLS settings are correct.
+4. The Kubernetes Service selects the right EndpointSlice.
+5. Mesh proxies receive the route/subset config with no xDS/config sync errors.
+6. Application logs/traces show requests reaching the intended version.
 
-Lệnh tham khảo trong Kubernetes:
+Reference commands in Kubernetes:
 
 ```bash
 kubectl -n production get svc
@@ -388,114 +388,114 @@ kubectl -n production describe httproute catalog-route
 kubectl -n production get pods -o wide
 ```
 
-Các lệnh `get gateway,httproute` chỉ hoạt động khi CRD Gateway API tương ứng đã được cài. Nếu API resource không tồn tại, kiểm tra controller/CRD trước khi kết luận routing sai.
+The `get gateway,httproute` commands only work when the corresponding Gateway API CRDs are installed. If the API resource does not exist, check the controller/CRDs before concluding that routing is broken.
 
-Kiểm tra DNS:
+Check DNS:
 
 ```bash
 dig api.example.com
 dig +trace api.example.com
 ```
 
-Kiểm tra HTTP response và route:
+Check HTTP responses and routing:
 
 ```bash
 curl -sS -D - https://api.example.com/health
 curl -sS -H 'x-release-cohort: canary' https://api.example.com/version
 ```
 
-Lệnh `curl` với header chỉ dùng trong môi trường kiểm thử có gateway kiểm soát header; không dùng để chứng minh header từ client được tin cậy trong production. Endpoint `/version` là ví dụ cần ứng dụng cung cấp.
+Using `curl` with a header is only for test environments where the gateway controls headers; never use it to prove client-supplied headers are trusted in production. The `/version` endpoint is an example that the application must provide.
 
-### 8.2. Gắn version vào telemetry
+### 8.2. Attach Version to Telemetry
 
-Ứng dụng nên xuất version/build ID trong log hoặc trace để biết request đã tới backend nào. Metrics có thể phân nhóm theo `service`, `version`, `region`, `route` hoặc `cohort`. Tránh đưa user ID, token hoặc dữ liệu nhạy cảm vào label metrics.
+Applications should emit version or build IDs in logs or traces so you know which backend handled a request. Metrics can be grouped by `service`, `version`, `region`, `route`, or `cohort`. Avoid putting user IDs, tokens, or sensitive data into metric labels.
 
-Khi đánh giá Canary, so sánh Stable và Canary theo cùng loại request, region và thời gian. Nếu chỉ nhìn số lỗi tổng, lỗi ở Canary nhỏ có thể bị che bởi lưu lượng Stable lớn.
+When evaluating a Canary, compare Stable and Canary across the same request type, region, and time window. Looking only at aggregate error counts can allow small Canary errors to be masked by high Stable volume.
 
-### 8.3. Kiểm tra kết nối tồn tại và cache
+### 8.3. Check Existing Connections and Caches
 
-DNS, load balancer và proxy có thể giữ trạng thái khác nhau:
+DNS, load balancers, and proxies can hold different states:
 
-- Resolver cache DNS theo TTL hoặc chính sách riêng.
-- Browser/client giữ connection pool và TLS session.
-- Load balancer có thể bật sticky session.
-- Gateway/mesh giữ connection tới backend và cập nhật config theo chu kỳ.
-- WebSocket/gRPC stream tồn tại qua thời điểm cutover.
+- Resolvers cache DNS according to TTL or their own policies.
+- Browsers and clients maintain connection pools and TLS sessions.
+- Load balancers may have sticky sessions enabled.
+- Gateways and meshes keep connections to backends and refresh configs periodically.
+- WebSocket and gRPC streams persist across cutover points.
 
-Sau khi thay routing, kiểm tra cả request mới lẫn kết nối đang mở. Cần có drain timeout và quy trình client reconnect; không giả định mọi traffic chuyển ngay chỉ vì cấu hình control plane đã đổi.
+After changing routing, inspect both new requests and already-open connections. Have a drain timeout and client reconnect process; do not assume all traffic moves instantaneously just because control plane configuration changed.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng DNS weighted để kỳ vọng chính xác 5% HTTP request | Phân bố lệch do resolver cache và connection reuse | Dùng L7 router nếu cần tỷ lệ request |
-| Dùng L4 để route theo header | Không có ngữ cảnh HTTP để match | Chuyển quyết định lên L7 gateway/load balancer |
-| Nghĩ Kubernetes Service tự chia 95/5 | Service selector chỉ chọn endpoint, không cung cấp weighted request routing chuẩn | Dùng Gateway API, Ingress controller hỗ trợ hoặc mesh |
-| Apply HTTPRoute nhưng controller không hỗ trợ feature | Route không được thực thi như mong muốn | Kiểm tra GatewayClass/controller, Accepted và ResolvedRefs |
-| Client tự gửi header cohort | Có thể tự vào Canary hoặc bypass holdback | Xóa header ở trust boundary và tạo lại sau auth |
-| Gateway và mesh cùng retry | Retry storm và tăng tải downstream | Chỉ định lớp retry có trách nhiệm, đặt budget và timeout tổng |
-| Nhiều lớp cùng chia traffic mà không tính tỷ lệ hợp thành | Canary nhận tỷ lệ khác kế hoạch | Vẽ request path và tính weight qua từng lớp |
-| Chỉ nhìn cấu hình, không kiểm tra request thực tế | Control plane có thể chưa đồng bộ hoặc endpoint sai | Kiểm tra từng chặng, telemetry theo version và synthetic request |
+| Using weighted DNS and expecting exact 5% HTTP requests | Skewed distribution from resolver caching and connection reuse | Use an L7 router when exact request ratios are needed |
+| Using L4 to route by header | No HTTP context to match rules | Move the decision up to an L7 gateway or load balancer |
+| Assuming Kubernetes Service splits 95/5 by itself | Service selectors only pick endpoints and do not provide standard weighted request routing | Use Gateway API, a supported Ingress controller, or a mesh |
+| Applying HTTPRoute when the controller lacks the feature | Route is not enforced as intended | Check GatewayClass/controller, Accepted, and ResolvedRefs |
+| Letting clients send the cohort header directly | Clients can self-opt into Canary or bypass holdback | Strip the header at the trust boundary and re-set it after auth |
+| Gateway and mesh both retrying | Retry storm and downstream overload | Designate one responsible retry layer and set total budgets and timeouts |
+| Multiple layers splitting traffic without composite math | Canary receives a different percentage than planned | Diagram the request path and compute weights across layers |
+| Checking config only without checking live requests | Control plane may be out of sync or pointing to wrong endpoints | Verify every hop, versioned telemetry, and synthetic requests |
 
-## 10. Runbook chọn và thay đổi điểm routing
+## 10. Runbook for Selecting and Changing a Routing Point
 
-| Bước | Việc cần làm | Bằng chứng cần có |
+| Step | Action | Required Evidence |
 | --- | --- | --- |
-| 1. Xác định phạm vi | Region, connection, HTTP request hay service-to-service | Sơ đồ request path và blast radius |
-| 2. Chọn control point | DNS, L4/L7 LB, Gateway, Service hoặc mesh | Lý do chọn và giới hạn của thành phần |
-| 3. Thiết kế policy | Weight, match, identity, fallback, timeout và health check | Route/config đã review |
-| 4. Kiểm tra staging | Mô phỏng route, backend lỗi, cache, connection draining | Test result và metrics |
-| 5. Phê duyệt | Gắn thay đổi với artifact, môi trường, phạm vi và thời gian | Change ID và approval |
-| 6. Thực hiện | Apply config hoặc thay selector/record | Audit log, timestamp và người thực hiện |
-| 7. Xác minh | Kiểm tra từng chặng và traffic theo version | Endpoint, route status, logs, traces, metrics |
-| 8. Rollback nếu cần | Đưa route về backend an toàn và kiểm tra dữ liệu | Kết quả phục hồi và incident/change record |
+| 1. Define scope | Region, connection, HTTP request, or service-to-service | Request path diagram and blast radius |
+| 2. Choose control point | DNS, L4/L7 LB, Gateway, Service, or mesh | Rationale and component limitations |
+| 3. Design policy | Weight, match, identity, fallback, timeout, and health check | Reviewed route/config |
+| 4. Test in staging | Simulate route, failing backend, cache, and connection draining | Test results and metrics |
+| 5. Approve | Tie change to artifact, environment, scope, and schedule | Change ID and approval |
+| 6. Execute | Apply config or update selector/record | Audit log, timestamp, and operator |
+| 7. Verify | Check every hop and traffic by version | Endpoints, route status, logs, traces, metrics |
+| 8. Roll back if needed | Return route to a safe backend and verify data | Recovery results and incident/change record |
 
-Trước khi thay đổi, xác định rõ người có quyền chỉnh từng lớp. Ví dụ, đội network quản lý DNS và load balancer; đội platform quản lý Gateway/mesh; đội ứng dụng chịu trách nhiệm readiness và version telemetry. Quyền thay đổi phải được phân định để tránh hai nhóm cùng ghi đè cấu hình.
+Before making changes, clearly define who owns changes at each layer. For example, the network team manages DNS and load balancers; the platform team manages the Gateway/mesh; application teams own readiness and version telemetry. Change permissions must be separated so two teams do not overwrite each other's configuration.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1 — Chọn lớp cho từng yêu cầu
+### Exercise 1 — Choose a Layer for Each Requirement
 
-Xác định điểm kiểm soát phù hợp nhất:
+Identify the most appropriate control point:
 
-1. Chuyển người dùng châu Á sang region Singapore, người dùng châu Âu sang region Frankfurt.
-2. Chia 10% HTTP request `/catalog/*` sang phiên bản mới.
-3. Chọn backend TCP cho một dịch vụ không dùng HTTP.
-4. Chỉ đưa tenant pilot đã xác thực vào Canary.
-5. Chia traffic từ `checkout-service` tới `pricing-service` Stable/Canary.
+1. Direct Asian users to the Singapore region and European users to the Frankfurt region.
+2. Route 10% of `/catalog/*` HTTP requests to the new version.
+3. Select TCP backends for a non-HTTP service.
+4. Send only authenticated pilot tenants to Canary.
+5. Split traffic from `checkout-service` to Stable/Canary `pricing-service`.
 
-**Đáp án gợi ý:** 1–DNS/global traffic manager; 2–L7 load balancer hoặc Gateway; 3–L4 load balancer; 4–API gateway/policy layer tin cậy; 5–service mesh hoặc routing nội bộ tương đương.
+**Suggested answers:** 1–DNS/global traffic manager; 2–L7 load balancer or Gateway; 3–L4 load balancer; 4–API gateway/trusted policy layer; 5–service mesh or equivalent internal routing.
 
-### Bài tập 2 — Tính tỷ lệ nhiều lớp
+### Exercise 2 — Calculate Multi-Layer Ratios
 
-DNS gửi 50% traffic tới region A. Gateway trong region A gửi 10% request tới cluster Canary. Nếu tỷ lệ này áp dụng cho toàn bộ traffic region A, tỷ lệ traffic tổng thể vào Canary là bao nhiêu?
+DNS sends 50% of traffic to region A. The Gateway in region A sends 10% of requests to the Canary cluster. If that ratio applies to all traffic in region A, what percentage of overall traffic reaches Canary?
 
-**Gợi ý:** 50% × 10% = 5% tổng traffic. Đây là lý do cần tính trọng số hợp thành qua từng lớp.
+**Hint:** 50% × 10% = 5% of total traffic. This is why composite weights across layers must be calculated.
 
-### Bài tập 3 — Phát hiện vấn đề DNS cache
+### Exercise 3 — Diagnose a DNS Cache Issue
 
-DNS record đổi từ load balancer cũ sang mới với TTL 60 giây, nhưng sau 5 phút một số client vẫn gửi request tới endpoint cũ. Hãy liệt kê nguyên nhân và cách kiểm tra.
+A DNS record changed from the old load balancer to the new one with a 60-second TTL, yet after 5 minutes some clients still send requests to the old endpoint. List the causes and how to check them.
 
-**Gợi ý:** resolver/client cache vượt TTL, connection pool giữ kết nối, ứng dụng cache DNS, record CNAME chain có TTL khác hoặc client dùng IP tĩnh. Kiểm tra resolver, trace network, connection và log ở cả hai load balancer.
+**Hint:** resolvers or clients caching past TTL, connection pools holding open connections, application-level DNS caching, CNAME chains with different TTLs, or clients using static IPs. Inspect resolvers, network traces, open connections, and logs on both load balancers.
 
-### Bài tập 4 — Routing theo header an toàn
+### Exercise 4 — Secure Header-Based Routing
 
-Gateway route `x-cohort: canary` tới phiên bản mới. Client có thể tự gửi header này. Thiết kế cách sửa để chỉ user pilot được đưa vào Canary.
+A Gateway routes `x-cohort: canary` to the new version. Clients can send this header themselves. Design a fix so only pilot users enter Canary.
 
-**Gợi ý:** gateway xóa header đầu vào, xác thực token/session, đọc identity/claim đã xác minh, kiểm tra allowlist hoặc cohort mapping rồi tạo header nội bộ mới. Backend chỉ tin request từ proxy được xác thực.
+**Hint:** the gateway strips inbound headers, authenticates the token/session, reads verified identity/claims, checks an allowlist or cohort mapping, and inserts a new internal header. Backends only trust requests from an authenticated proxy.
 
-### Bài tập 5 — Chẩn đoán route chưa hoạt động
+### Exercise 5 — Diagnose an Inactive Route
 
-HTTPRoute đã apply thành công nhưng request vẫn tới Stable. Hãy nêu các bước kiểm tra theo thứ tự.
+An HTTPRoute was applied successfully, but requests still hit Stable. Outline the inspection steps in order.
 
-**Gợi ý:** kiểm tra `parentRefs`, Gateway listener/hostname, trạng thái Accepted/ResolvedRefs, backend Service/port/EndpointSlice, controller support và log dataplane. Sau đó gửi request có đặc điểm match và kiểm tra version trong trace/log.
+**Hint:** check `parentRefs`, Gateway listeners/hostnames, Accepted/ResolvedRefs conditions, backend Service/port/EndpointSlice, controller feature support, and dataplane logs. Then send a matching request and inspect the version in traces/logs.
 
-## Ghi nhớ
+## Key Takeaways
 
-- DNS điều khiển phân giải hostname và phù hợp với region/endpoint; cache và TTL khiến chuyển đổi không tức thời ở từng request.
-- Load balancer L4 phân phối kết nối TCP/UDP; L7 hiểu HTTP và có thể route theo host/path/header/weight.
-- Gateway/API gateway thực thi routing và policy HTTP/API, thường có identity, auth, rate limit và observability.
-- Service mesh tập trung vào traffic east-west giữa workload, có thể route theo service/subset và cung cấp mTLS, retry, timeout cùng telemetry.
-- Kubernetes Service selector chọn endpoint; muốn weighted HTTP routing hoặc match thuộc tính request cần controller/gateway/mesh phù hợp.
-- Chọn lớp gần nhất có đủ ngữ cảnh, phân định trách nhiệm và tránh nhiều lớp cùng quyết định một chính sách mà không tính tỷ lệ hợp thành.
-- Sau cutover phải xác minh DNS, backend, route, EndpointSlice, mesh và telemetry; cấu hình đã apply chưa đủ chứng minh traffic thực tế đã đổi.
+- DNS controls hostname resolution and suits region/endpoint routing; caching and TTL mean transitions are not instantaneous per request.
+- L4 load balancers distribute TCP/UDP connections; L7 understands HTTP and can route by host/path/header/weight.
+- Gateways and API gateways enforce HTTP/API routing and policies, typically alongside identity, auth, rate limiting, and observability.
+- Service meshes focus on east-west traffic between workloads, routing by service/subset while providing mTLS, retries, timeouts, and telemetry.
+- Kubernetes Service selectors choose endpoints; weighted HTTP routing or request-attribute matching requires a suitable controller, gateway, or mesh.
+- Pick the nearest layer with enough context, separate ownership, and avoid making the same decision across multiple layers without computing composite ratios.
+- After a cutover, verify DNS, backends, routes, EndpointSlices, mesh, and telemetry; an applied configuration alone does not prove actual traffic has shifted.

@@ -1,80 +1,80 @@
-# Phân biệt Java Stream với hệ thống xử lý luồng sự kiện
+# Distinguishing Java Stream from event stream processing systems
 
-> **Định hướng · DATA_PROCESSING** — Từ **stream** xuất hiện trong cả `java.util.stream.Stream` và các hệ thống xử lý sự kiện như Kafka Streams, Apache Flink hoặc Spark Structured Streaming. Chúng có thể cùng diễn đạt các phép **lọc, biến đổi, gom nhóm, join và tổng hợp**, nhưng khác nhau về nguồn dữ liệu, vòng đời xử lý, thời gian sự kiện, trạng thái, khả năng chịu lỗi và cách mở rộng. Hiểu đúng khác biệt này giúp chọn kiến trúc phù hợp trước khi thiết kế pipeline dữ liệu.
+> **Orientation · DATA_PROCESSING** — The word **stream** appears in both `java.util.stream.Stream` and event processing systems such as Kafka Streams, Apache Flink, or Spark Structured Streaming. They can express the same **filtering, transformation, grouping, joining, and aggregation** operations, yet differ in data sources, execution lifecycle, event time, state, fault tolerance, and scaling. Understanding this distinction helps you choose the right architecture before designing a data pipeline.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `Stream<T>` trong Java là gì, khi nào một pipeline được thực thi và vì sao `parallelStream()` không đồng nghĩa với hệ thống phân tán.
-2. Mô tả một hệ thống xử lý luồng sự kiện: nguồn sự kiện, phân vùng, xử lý liên tục, state, cửa sổ thời gian và nơi xuất kết quả.
-3. Áp dụng cùng logic nghiệp vụ **chuẩn hóa → lọc → biến đổi → gom nhóm/tổng hợp** lên một tập dữ liệu hữu hạn bằng Java Stream API, sau đó chỉ ra những thành phần cần bổ sung khi nguồn là luồng sự kiện liên tục.
-4. Phân biệt **event time**, **processing time**, dữ liệu đến muộn, trùng lặp, backpressure, replay và khôi phục sau lỗi.
-5. Chọn Java Stream API, batch hoặc streaming engine dựa trên nhu cầu độ trễ, kích thước dữ liệu và yêu cầu vận hành.
+1. Explain what `Stream<T>` in Java is, when a pipeline executes, and why `parallelStream()` is not synonymous with a distributed system.
+2. Describe an event stream processing system: event sources, partitioning, continuous execution, state, time windows, and output sinks.
+3. Apply the same **normalize → filter → transform → group/aggregate** business logic to a finite dataset using the Java Stream API, then identify the components that must be added when the source is an unbounded event stream.
+4. Distinguish **event time**, **processing time**, late-arriving data, duplicates, backpressure, replay, and failure recovery.
+5. Choose between the Java Stream API, batch, or a streaming engine based on latency needs, data size, and operational requirements.
 
-## 2. Cùng tên “Stream”, khác tầng trách nhiệm
+## 2. Same Name "Stream", Different Layers of Responsibility
 
-### 2.1. Java Stream API: cách viết phép biến đổi trên một nguồn phần tử
+### 2.1. Java Stream API: a way to write transformations over an element source
 
-`java.util.stream.Stream<T>` (có từ Java 8) là **API xử lý chuỗi phần tử** trong một chương trình Java. Nguồn có thể là `List`, mảng, tập kết quả, dữ liệu sinh theo yêu cầu hoặc một nguồn do lập trình viên cung cấp. Một pipeline thường gồm:
+`java.util.stream.Stream<T>` (introduced in Java 8) is an **API for processing a sequence of elements** inside a Java program. The source can be a `List`, array, result set, on-demand generator, or custom provider. A pipeline typically consists of:
 
 ```text
-Nguồn (source)
-  → map / filter / flatMap / distinct / sorted / ...  [trung gian]
-  → collect / reduce / count / forEach / ...          [kết thúc]
+Source
+  → map / filter / flatMap / distinct / sorted / ...  [intermediate]
+  → collect / reduce / count / forEach / ...          [terminal]
 ```
 
-Các thao tác trung gian như `filter` và `map` thường **lazy**: chúng mô tả phép tính, còn việc duyệt dữ liệu thực sự bắt đầu khi gọi thao tác kết thúc (*terminal operation*). Một đối tượng `Stream` chỉ dùng cho **một lượt thực thi**; muốn duyệt lại, cần tạo stream mới từ nguồn.
+Intermediate operations like `filter` and `map` are typically **lazy**: they describe the computation, while element traversal actually begins when a *terminal operation* is invoked. A `Stream` object can be used for **only a single execution**; to traverse again, create a new stream from the source.
 
-`Stream` không nhất thiết tải mọi phần tử vào RAM ngay lập tức: xử lý có thể theo từng phần tử, tùy nguồn và toán tử. Tuy nhiên, `sorted`, một số phép gom nhóm và các bước trung gian khác có thể cần giữ nhiều dữ liệu. Java Stream API **không tự cung cấp** message broker, lưu offset, checkpoint, cửa sổ theo event time hay khả năng khôi phục một pipeline phân tán.
+`Stream` does not necessarily load all elements into RAM at once: processing can proceed element-by-element depending on the source and operators. However, `sorted`, certain grouping collectors, and other intermediate steps may still need to buffer substantial data. The Java Stream API **does not on its own provide** a message broker, offset storage, checkpoints, event-time windows, or distributed pipeline recovery.
 
-Một stream Java thậm chí có thể là **vô hạn về mặt lý thuyết**, ví dụ `Stream.generate(...)`; nhưng để chương trình kết thúc, ta thường cần phép dừng như `limit(n)` hoặc một terminal operation có thể kết thúc sớm. Vì vậy, định nghĩa chính xác không phải “Java Stream chỉ xử lý dữ liệu hữu hạn”, mà là: **Java Stream là cơ chế duyệt và biến đổi phần tử trong một tiến trình, không phải một nền tảng vận hành luồng sự kiện liên tục**.
+A Java stream can even be **theoretically infinite**, such as `Stream.generate(...)`; however, for the program to terminate, you usually need a short-circuiting operation like `limit(n)` or a terminal operation that exits early. Therefore, the accurate definition is not "Java Stream only processes bounded data", but rather: **Java Stream is a mechanism for traversing and transforming elements within a process, not a platform for operating continuous event streams**.
 
-### 2.2. Hệ thống xử lý luồng sự kiện: một kiến trúc vận hành liên tục
+### 2.2. Event Stream Processing Systems: a continuous operational architecture
 
-Một ứng dụng xử lý sự kiện thường nhận dữ liệu mới từ topic/log, CDC, message queue hoặc nguồn thay đổi liên tục; áp dụng logic nghiệp vụ; cập nhật kết quả theo thời gian. Tùy nền tảng và cấu hình, hệ thống có thể có:
+An event processing application typically receives new data from topics/logs, CDC, message queues, or continuous change sources; applies business logic; and updates results over time. Depending on platform and configuration, the system may provide:
 
-- **Nguồn và vị trí đọc**: topic/partition, offset hoặc vị trí tiếp tục sau khi lỗi.
-- **Dữ liệu theo khóa**: `orderId`, `customerId`, `region` để phân phối công việc, join và lưu state.
-- **Khái niệm thời gian**: event time, processing time, cửa sổ, chính sách đối với sự kiện đến trễ.
-- **State lâu dài**: tổng theo khóa/cửa sổ, thông tin phục vụ join, dấu vết chống trùng; snapshot, checkpoint hoặc changelog tùy engine.
-- **Điều phối tải và lỗi**: xử lý chậm, retry, khôi phục tiến độ và đồng bộ với đầu ra.
-- **Đầu ra**: topic khác, database, dashboard hoặc bảng tổng hợp được cập nhật nhiều lần.
+- **Sources and read positions**: topics/partitions, offsets, or resume positions after failures.
+- **Keyed data**: `orderId`, `customerId`, `region` for distributing work, joining, and storing state.
+- **Time semantics**: event time, processing time, windows, late-event policies.
+- **Long-lived state**: per-key/window totals, join state, deduplication tracking; snapshots, checkpoints, or changelogs depending on the engine.
+- **Load and error coordination**: handling slow consumers, retries, progress recovery, and output synchronization.
+- **Sinks**: another topic, database, dashboard, or repeatedly updated summary table.
 
-Không phải tất cả nền tảng đều cung cấp mọi bảo đảm giống nhau; một số khả năng còn phụ thuộc connector và cấu hình. Điểm cốt lõi là hệ thống phải **tiếp tục hoạt động qua nhiều đợt dữ liệu đến**, chứ không chỉ chạy một phép `collect()` trên tập dữ liệu hiện có.
+Not every platform provides identical guarantees; some capabilities also depend on connectors and configuration. The core point is that the system must **keep operating across many arrivals of data**, rather than simply executing a single `collect()` over an existing collection.
 
-### 2.3. Bảng so sánh nhanh
+### 2.3. Quick Comparison Table
 
-| Tiêu chí | Java `Stream<T>` | Hệ thống xử lý luồng sự kiện |
+| Criterion | Java `Stream<T>` | Event stream processing system |
 |---|---|---|
-| **Bản chất** | API lập trình trong JVM | Engine/thư viện và kiến trúc xử lý sự kiện liên tục |
-| **Nguồn** | Collection, mảng, file, generator, nguồn do Java cung cấp | Topic/log sự kiện, CDC, queue, nguồn sự kiện hoặc bảng thay đổi |
-| **Điểm bắt đầu xử lý** | Terminal operation kích hoạt pipeline | Job/application đang chạy và nhận các sự kiện khi chúng xuất hiện |
-| **Vòng đời** | Thường kết thúc khi xử lý nguồn xong; có thể duyệt nguồn vô hạn | Thường chạy dài hạn, trạng thái được cập nhật theo sự kiện |
-| **Trạng thái** | Biến, `Map`, collector trong một tiến trình | State theo khóa/window, có thể được lưu và phục hồi |
-| **Thời gian sự kiện** | Tự lập trình theo các trường dữ liệu | Có thể hỗ trợ event time, watermark, window, late events |
-| **Lỗi / khôi phục** | Ứng dụng tự quản lý | Có thể có checkpoint, offset, replay, cơ chế chịu lỗi |
-| **Mở rộng** | Sequential hoặc parallel trong một JVM | Có thể phân vùng và mở rộng qua nhiều tiến trình/nút |
-| **Độ bền** | API không lưu kết quả hay nguồn một cách tự động | Có thể kết hợp log bền vững và state backend; tùy cấu hình |
-| **Đầu ra** | Một giá trị, collection hoặc tác động phụ sau khi duyệt | Cập nhật liên tục, nhiều lần phát kết quả, ghi vào sink |
+| **Nature** | Programming API inside the JVM | Engine/library and architecture for continuous event processing |
+| **Source** | Collections, arrays, files, generators, Java-provided sources | Event topics/logs, CDC, queues, event streams, or change tables |
+| **When execution starts** | Terminal operation triggers the pipeline | Running job/application receives events as they appear |
+| **Lifecycle** | Typically finishes when the source is exhausted; can traverse infinite sources | Typically long-running, state updated per event |
+| **State** | Variables, `Map`, collectors within a single process | Per-key/window state, persistable and recoverable |
+| **Event time** | Manually coded from data fields | May natively support event time, watermarks, windows, late events |
+| **Errors / recovery** | Application-managed | May include checkpoints, offsets, replay, fault-tolerance mechanisms |
+| **Scaling** | Sequential or parallel within one JVM | Can partition and scale across multiple processes/nodes |
+| **Durability** | API does not automatically persist results or sources | Can combine durable logs and state backends; configuration-dependent |
+| **Output** | A value, collection, or side effect after traversal | Continuous updates, multiple emissions, writes to sinks |
 
-**Không nên so sánh như hai sản phẩm thay thế hoàn toàn cho nhau.** Trong một streaming application viết bằng Java, ta vẫn có thể dùng Java Stream API để biến đổi một tập phần tử nhỏ đã nhận. Ngược lại, việc gọi `.stream()` trên danh sách dữ liệu từ Kafka hoặc JDBC **không tự biến ứng dụng thành hệ thống streaming chịu lỗi**.
+**Do not compare them as mutually exclusive alternatives.** Inside a Java streaming application, you can still use the Java Stream API to transform a small batch of received elements. Conversely, calling `.stream()` on a list of records fetched from Kafka or JDBC **does not turn the application into a fault-tolerant streaming system**.
 
-## 3. Ví dụ cùng bài toán: doanh thu theo khu vực trong cửa sổ năm phút
+## 3. Shared Problem Example: Revenue by Region in 5-Minute Windows
 
-Một nền tảng thương mại điện tử muốn theo dõi **số đơn và doanh thu đã thanh toán theo khu vực trong mỗi cửa sổ năm phút**. Mỗi sự kiện chứa:
+An e-commerce platform wants to track **paid order count and revenue by region in every 5-minute window**. Each event contains:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `eventId` | Định danh duy nhất của sự kiện để phát hiện bản gửi lặp |
-| `region` | Khu vực đã được chuẩn hóa, ví dụ `Bắc`, `Nam` |
-| `status` | Trạng thái nghiệp vụ: `PAID`, `CANCELLED`, ... |
-| `amount` | Số tiền `BigDecimal`, không dùng `double` cho tiền |
-| `occurredAt` | Thời điểm sự kiện xảy ra trong nghiệp vụ, lưu dưới dạng `Instant` |
+| `eventId` | Unique event identifier to detect duplicate deliveries |
+| `region` | Normalized region, e.g., `Bắc`, `Nam` |
+| `status` | Business status: `PAID`, `CANCELLED`, ... |
+| `amount` | `BigDecimal` monetary amount; never use `double` for money |
+| `occurredAt` | When the event occurred in business domain, stored as `Instant` |
 
-Giả sử tập dữ liệu dùng múi giờ nghiệp vụ `Asia/Ho_Chi_Minh`:
+Suppose the dataset uses business time zone `Asia/Ho_Chi_Minh`:
 
-| Thứ tự nhận | Sự kiện | Giờ xảy ra (+07:00) | Khu vực | Trạng thái | Tiền |
+| Arrival order | Event | Occurrence time (+07:00) | Region | Status | Amount |
 |---:|---|---|---|---|---:|
 | 1 | E01 | 09:00 | Bắc | PAID | 120000 |
 | 2 | E02 | 09:01 | Nam | PAID | 80000 |
@@ -83,11 +83,11 @@ Giả sử tập dữ liệu dùng múi giờ nghiệp vụ `Asia/Ho_Chi_Minh`:
 | 5 | E02 | 09:01 | Nam | PAID | 80000 |
 | 6 | E05 | 08:59 | Bắc | PAID | 20000 |
 
-Ở dòng 5, `E02` được gửi lặp; dòng 6 là **sự kiện xảy ra sớm nhưng đến muộn** so với các bản ghi khác. Quy tắc tính của ví dụ: chỉ nhận `PAID`, giữ một bản cho mỗi `eventId`, và gom theo **giờ xảy ra** của sự kiện chứ không theo thứ tự nhận.
+In row 5, `E02` is resent; row 6 is an **event that occurred early but arrived late** relative to the others. Example rules: accept only `PAID`, keep one copy per `eventId`, and group by the event's **occurrence time** rather than arrival order.
 
-### 3.1. Java 17: xử lý một tập sự kiện đã có sẵn
+### 3.1. Java 17: processing an already-available set of events
 
-Ví dụ dưới đây chạy độc lập với Java 17+. Sử dụng `List` làm nguồn, `filter` để loại trạng thái không hợp lệ, `toMap` để loại event trùng theo `eventId`, sau đó `groupingBy` và `reducing` để tổng hợp.
+The example below runs standalone on Java 17+. It uses a `List` as input, `filter` to drop non-eligible statuses, `toMap` to deduplicate by `eventId`, and `groupingBy` with `reducing` to aggregate.
 
 ```java
 import java.math.BigDecimal;
@@ -110,7 +110,7 @@ public class JavaStreamRevenueDemo {
             new BigDecimal(amount), Instant.parse(occurredAt));
     }
 
-    // Cửa sổ 5 phút, chia đều theo epoch. Mốc đầu cửa sổ là Instant UTC.
+    // 5-minute windows aligned to epoch. Window start is a UTC Instant.
     static Instant windowStart(Instant eventTime) {
         long sizeSeconds = 5 * 60;
         return Instant.ofEpochSecond(
@@ -131,7 +131,7 @@ public class JavaStreamRevenueDemo {
             .filter(e -> "PAID".equals(e.status()))
             .toList();
 
-        // Chính sách demo: lần xuất hiện đầu tiên của eventId được giữ lại.
+        // Demo policy: the first occurrence of eventId is kept.
         Map<String, PaymentEvent> unique = paid.stream().collect(
             Collectors.toMap(PaymentEvent::eventId, Function.identity(),
                 (first, duplicate) -> first, LinkedHashMap::new));
@@ -167,7 +167,7 @@ public class JavaStreamRevenueDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 input=6 paid=5 unique=4 windows=3
@@ -176,30 +176,30 @@ input=6 paid=5 unique=4 windows=3
 2026-11-01 09:00 +07:00 | Nam | 1 | 80000
 ```
 
-Giải thích phép kiểm chứng: **6 bản ghi vào − 1 bản CANCELLED − 1 sự kiện E02 lặp = 4 sự kiện tính doanh thu**. Tổng doanh thu của ba nhóm là `20000 + 150000 + 80000 = 250000`. Sự kiện `E05` đến cuối danh sách nhưng được xếp vào cửa sổ `08:55–09:00` vì `occurredAt = 08:59`.
+Verification explanation: **6 input records − 1 CANCELLED record − 1 duplicate E02 event = 4 revenue-counted events**. Total revenue across the three groups is `20000 + 150000 + 80000 = 250000`. Event `E05` arrived last in the list yet was placed into window `08:55–09:00` because `occurredAt = 08:59`.
 
-Các bước này chứng minh **Java Stream API hoàn toàn có thể tính kết quả trên dữ liệu có trường thời gian sự kiện**. Nhưng chương trình chỉ đưa ra báo cáo **sau khi đã có toàn bộ danh sách**, không tự theo dõi thông điệp mới; cũng chưa có offset, checkpoint, quy tắc phát kết quả tạm thời, hay cơ chế giữ state giữa các lần chạy. Nếu dữ liệu mới tiếp tục đến, người viết phải tự quyết định cách nhận, duy trì và cập nhật kết quả.
+These steps demonstrate that **Java Stream API can certainly compute results over data carrying event-time fields**. However, the program only outputs the report **after receiving the entire list**, does not watch for new messages, and has no offsets, checkpoints, provisional emission rules, or state persistence across runs. If new data continues to arrive, the author must implement ingestion, state maintenance, and result updates manually.
 
-> **Giới hạn của ví dụ:** Chỉ dùng chính sách “giữ bản ghi đầu tiên theo `eventId`” để minh họa chống trùng trong một tập hữu hạn. Nếu cùng `eventId` có hai phiên bản khác nhau hoặc một đơn được cập nhật/hủy, cần định nghĩa quy tắc phiên bản và điều chỉnh giá trị cũ; nếu nhiều `eventId` cùng thuộc một `orderId`, chỉ khử trùng theo `eventId` chưa ngăn việc đếm đơn nghiệp vụ hai lần. Trong streaming, danh sách ID đã thấy cũng cần giới hạn thời gian lưu hoặc cơ chế quản lý riêng.
+> **Limitation of the example:** Uses only the "keep first record per `eventId`" policy to illustrate deduplication in a bounded set. If the same `eventId` has two different versions or an order is updated/cancelled, versioning rules and retraction/adjustment of old values must be defined; if multiple `eventId`s belong to one `orderId`, deduplicating by `eventId` alone does not stop an order from being counted twice. In streaming, the seen-ID list also needs a retention bound or dedicated management mechanism.
 
-### 3.2. Nếu sự kiện đến từng giây, pipeline cần thêm những gì?
+### 3.2. If events arrive every second, what else does the pipeline need?
 
-Một hệ thống xử lý luồng sự kiện có thể tổ chức cùng bài toán như sau:
+An event stream processing system might organize the same problem like this:
 
 ```mermaid
 flowchart LR
-    P["Ứng dụng phát sự kiện thanh toán"] --> B[("Topic / log sự kiện")]
-    B --> R["Đọc sự kiện và tiến độ đọc"]
-    R --> V["Kiểm tra, chuẩn hóa, lọc PAID"]
-    V --> D["Chống trùng theo khóa nghiệp vụ"]
-    D --> K["Phân vùng theo region"]
-    K --> W["Gắn event time và cửa sổ 5 phút"]
-    W --> S[("State: số đơn và tổng tiền theo cửa sổ")]
-    S --> O["Công bố / cập nhật kết quả"]
-    O --> T[("Topic hoặc bảng báo cáo")]
+    P["App emitting payment events"] --> B[("Event topic / log")]
+    B --> R["Read events and track offsets"]
+    R --> V["Validate, normalize, filter PAID"]
+    V --> D["Deduplicate by business key"]
+    D --> K["Partition by region"]
+    K --> W["Assign event time and 5-min window"]
+    W --> S[("State: order count & sum by window")]
+    S --> O["Publish / update results"]
+    O --> T[("Topic or report table")]
 ```
 
-Một dạng **giả mã kiến trúc** (không phải API Java Stream, cũng không phải cú pháp chạy nguyên vẹn của một sản phẩm cụ thể):
+An **architectural pseudocode** representation (not Java Stream API and not runnable syntax of any single product):
 
 ```text
 source("payment-events")
@@ -213,138 +213,138 @@ source("payment-events")
   .sinkUpsert(key = (windowStart, region))
 ```
 
-Trong hệ thống thật, **lựa chọn và thứ tự** chống trùng, cập nhật trạng thái đơn, join, gán timestamp và xuất kết quả phải được làm rõ theo mô hình dữ liệu và khả năng của engine. Đoạn giả mã nhấn mạnh các thành phần vận hành mà ví dụ `List.stream()` trước đó chưa có.
+In real systems, the **choice and ordering** of deduplication, order state updates, joins, timestamp assignment, and sinks must be defined according to the data model and engine capabilities. The pseudocode highlights the operational pieces absent from the earlier `List.stream()` example.
 
-## 4. Thời gian sự kiện, cửa sổ và dữ liệu đến muộn
+## 4. Event Time, Windows, and Late-Arriving Data
 
-Phân biệt ba mốc thời gian:
+Distinguish three timestamps:
 
-| Khái niệm | Ý nghĩa | Ví dụ cho `E05` |
+| Concept | Meaning | Example for `E05` |
 |---|---|---|
-| **Event time** | Lúc sự kiện thật sự xảy ra theo nghiệp vụ | `08:59` |
-| **Ingestion time** | Lúc hệ thống tiếp nhận sự kiện | Có thể sau `09:03` |
-| **Processing time** | Lúc một operator thực sự xử lý sự kiện | Cũng có thể sau `09:03` |
+| **Event time** | When the event actually happened in the business domain | `08:59` |
+| **Ingestion time** | When the system received the event | Potentially after `09:03` |
+| **Processing time** | When an operator actually processed the event | Also potentially after `09:03` |
 
-Nếu nhóm theo **processing time**, `E05` có thể bị tính vào cửa sổ sau `09:00`. Nếu nhóm theo **event time**, nó thuộc cửa sổ `[08:55, 09:00)`. Dấu ngoặc `[a, b)` nghĩa là **bao gồm mốc đầu, không bao gồm mốc cuối**: sự kiện đúng `09:00:00` thuộc cửa sổ mới.
+If grouped by **processing time**, `E05` could fall into a window after `09:00`. If grouped by **event time**, it belongs to `[08:55, 09:00)`. Bracket notation `[a, b)` means **inclusive start, exclusive end**: an event at exactly `09:00:00` belongs to the new window.
 
 ```text
 Event time:
 08:55            09:00            09:05
   |----- E05 ------|-- E01 E02 E03 --|
-  |  cửa sổ A      |  cửa sổ B       |
+  |  window A      |  window B       |
 
-Thứ tự xử lý thực tế: E01 → E02 → E03 → E04 → E02(lặp) → E05(đến muộn)
+Actual processing order: E01 → E02 → E03 → E04 → E02(dup) → E05(late)
 ```
 
-Các hệ thống có thể dùng **watermark** để biểu diễn mức tiến triển của event time: về cơ bản, engine ước lượng mốc thời gian mà phần lớn sự kiện trước đó đã đến. Watermark **không phải bảo đảm tuyệt đối** rằng không còn sự kiện cũ; việc một bản ghi muộn được tính, cập nhật lại kết quả hay bỏ sang luồng lỗi phụ thuộc chính sách và engine. Đặc biệt, khi đã công bố doanh thu cửa sổ `08:55–09:00`, việc `E05` đến muộn có thể dẫn đến một bản **cập nhật/retraction** hoặc bị loại, tùy yêu cầu báo cáo và cấu hình.
+Systems can use a **watermark** to track event-time progression: essentially, the engine estimates the timestamp before which most events have already arrived. A watermark is **not an absolute guarantee** that no older events exist; whether a late record is counted, updates a previously emitted result, or goes to an error stream depends on policy and engine. In particular, once `08:55–09:00` revenue is published, `E05` arriving late can trigger an **update/retraction** or be dropped, depending on reporting requirements and configuration.
 
-**Window** có nhiều kiểu:
+**Windows** come in several types:
 
-- **Tumbling window:** chia thời gian thành các khoảng cố định không chồng nhau, ví dụ `[09:00,09:05)`, `[09:05,09:10)`.
-- **Sliding window:** các cửa sổ có thể chồng nhau, ví dụ cửa sổ dài 10 phút trượt mỗi phút; một sự kiện có thể tham gia nhiều cửa sổ.
-- **Session window:** gom các sự kiện gần nhau thành phiên, kết thúc khi không còn hoạt động trong một khoảng thời gian được quy định.
+- **Tumbling window:** divides time into fixed non-overlapping intervals, e.g., `[09:00,09:05)`, `[09:05,09:10)`.
+- **Sliding window:** windows may overlap, e.g., a 10-minute window sliding every minute; an event can participate in multiple windows.
+- **Session window:** groups nearby events into sessions, closing when no activity occurs for a specified gap duration.
 
-Java Stream API không có sẵn khái niệm watermark, chính sách late events hoặc state cửa sổ được checkpoint. Ta có thể tự cài các phép đó, nhưng từ thời điểm phải quản lý nhiều cửa sổ mở, tiến độ đọc và khôi phục trạng thái, thường cần cân nhắc streaming framework hoặc engine chuyên dụng.
+The Java Stream API does not include built-in watermarks, late-event policies, or checkpointed window state. You can code them yourself, yet once you must manage many open windows, read offsets, and state recovery, it is usually time to consider a dedicated streaming framework or engine.
 
-## 5. State là khác biệt cốt lõi khi chạy lâu dài
+## 5. State Is the Core Difference for Long-Running Execution
 
-Trong ví dụ Java Stream, `Map<WindowKey, Totals>` được tạo trong một lượt chạy. Khi chương trình kết thúc hoặc tiến trình mất, kết quả trong RAM sẽ biến mất nếu chưa được ghi ra nơi lưu trữ.
+In the Java Stream example, `Map<WindowKey, Totals>` is created in a single run. When the program exits or the process dies, in-RAM results vanish unless written to storage.
 
-Trong streaming, cần duy trì state qua nhiều sự kiện và thường cả qua lần khởi động lại. Các ví dụ về state:
+In streaming, state must persist across many events and usually across restarts. Examples of state:
 
-| State | Khóa | Giá trị | Rủi ro cần xử lý |
+| State | Key | Value | Risk to manage |
 |---|---|---|---|
-| Tổng theo cửa sổ | `(region, windowStart)` | `count`, `revenue` | Cửa sổ không được dọn, bộ nhớ tăng |
-| Chống trùng | `eventId` hoặc khóa nghiệp vụ | Dấu vết đã xử lý, phiên bản | State tăng vô hạn nếu không có retention/TTL |
-| Join sự kiện với hồ sơ | `customerId` | Bản ghi tham chiếu hiện hành | Cập nhật hồ sơ, thứ tự sự kiện, thời điểm hiệu lực |
-| Theo dõi tiến độ | Partition/offset hoặc checkpoint metadata | Vị trí có thể tiếp tục | Đọc thiếu/trùng khi lỗi và khởi động lại |
+| Window totals | `(region, windowStart)` | `count`, `revenue` | Uncleaned windows grow memory |
+| Deduplication | `eventId` or business key | Processed marker, version | Unbounded state growth without retention/TTL |
+| Stream–profile join | `customerId` | Current reference record | Profile updates, event ordering, effective timestamp |
+| Progress tracking | Partition/offset or checkpoint metadata | Resumable position | Missing or duplicate reads on crash/restart |
 
-Một số engine giữ state trong bộ nhớ, một số dùng state store cục bộ hoặc backend kết hợp RAM/đĩa; trạng thái được khôi phục qua checkpoint, snapshot hoặc changelog tùy nền tảng. Không nên suy diễn rằng “streaming” nghĩa là mọi dữ liệu đều nằm trong RAM. **Phân tán** cũng là một chiều khác: nhiều tiến trình/nút có thể chia dữ liệu và state theo khóa; điều này khác với `parallelStream()` dùng các thread trong một JVM.
+Some engines hold state in memory, others use local state stores or hybrid RAM/disk backends; state is recovered via checkpoints, snapshots, or changelogs depending on the platform. Do not assume "streaming" means all data resides in RAM. **Distribution** is another dimension: multiple processes/nodes can partition data and state by key; this differs from `parallelStream()` using threads inside one JVM.
 
-### Vì sao phân vùng theo khóa quan trọng?
+### Why Key Partitioning Matters
 
-Muốn cộng doanh thu của một khu vực nhất quán, các sự kiện cùng khóa tổng hợp cần được định tuyến sao cho trạng thái của khóa đó được cập nhật chính xác. Việc repartition/shuffle giúp đưa các bản ghi cùng khóa đến nơi tính tổng, nhưng có chi phí mạng. Khi một khu vực có lưu lượng quá lớn, khóa đó có thể tạo điểm nóng; cần thiết kế phân vùng, chia tổng từng phần hoặc thay đổi chiến lược tổng hợp tùy tính chất phép tính.
+To sum a region's revenue consistently, events sharing the aggregation key must be routed so that key's state is updated accurately. Repartitioning/shuffling brings records with the same key to the place computing the sum, at a network cost. When one region has massive traffic, that key can create a hot spot; you may need partition tuning, partial pre-aggregation, or a different aggregation strategy depending on the calculation.
 
-Để **join** giữa luồng thanh toán và thông tin khách hàng, engine có thể cần giữ dữ liệu tham chiếu hoặc trạng thái từ hai phía, xử lý sự kiện cập nhật và quyết định dùng bản ghi khách hàng tại thời điểm nào. Join luồng với bảng hay join hai luồng không nhất thiết có cùng ý nghĩa thời gian; đọc đúng tài liệu và khả năng cụ thể của engine trước khi triển khai.
+To **join** a payment stream with customer profiles, the engine may need to retain reference data or state from both sides, handle update events, and decide which customer record version applies at each point in time. Stream–table joins and stream–stream joins do not necessarily share the same time semantics; read the engine's exact documentation and capabilities before deploying.
 
-## 6. Lỗi, phát lại, chống trùng và bảo đảm xử lý
+## 6. Errors, Replays, Deduplication, and Processing Guarantees
 
-Xử lý sự kiện liên tục thường phải tính đến ba tình huống: bản ghi **đến trùng**, **đến sai thứ tự** hoặc **được phát lại sau sự cố**.
+Continuous event processing must account for three situations: records arriving **duplicated**, **out of order**, or **replayed after a failure**.
 
-| Mức bảo đảm | Ý nghĩa khái quát | Ảnh hưởng có thể gặp |
+| Guarantee level | General meaning | Potential impact |
 |---|---|---|
-| **At-most-once** | Một sự kiện có thể bị bỏ lỡ khi lỗi; hệ thống không cố phát lại theo mô hình này | Doanh thu có thể thiếu |
-| **At-least-once** | Sự kiện được xử lý ít nhất một lần khi tiến trình khôi phục thành công; có thể xử lý lại | Doanh thu có thể tăng nếu cộng trùng |
-| **Exactly-once** | Engine có cơ chế tránh tác động trùng trong một phạm vi nguồn, state và sink đã được hỗ trợ/cấu hình | Cần kiểm tra phạm vi bảo đảm, không suy ra mọi API bên ngoài cũng đúng một lần |
+| **At-most-once** | An event may be dropped on failure; the system does not attempt replay under this mode | Revenue may undercount |
+| **At-least-once** | Events are processed at least once upon successful recovery; may reprocess | Revenue may inflate if double-counted |
+| **Exactly-once** | Engine prevents duplicate effects across supported and configured sources, state, and sinks | Must verify scope of guarantee; do not assume every external API is once-only |
 
-Ví dụ: đã cộng `E02` vào state nhưng tiến trình chết trước khi ghi nhận tiến độ đọc. Khi chạy lại, `E02` có thể được nhận thêm lần nữa. Nếu tăng `count` và `revenue` vô điều kiện thì báo cáo sai. Cách khắc phục tùy hệ thống: khử trùng theo khóa nghiệp vụ có retention phù hợp, cập nhật state và offset một cách nhất quán, hoặc ghi đầu ra **idempotent** (ghi lại cùng khóa không tạo bản sao hay cộng thêm lần nữa).
+Example: `E02` was added to state, yet the process crashed before committing read progress. Upon restart, `E02` may be delivered again. Unconditionally incrementing `count` and `revenue` corrupts the report. Remedies depend on the system: deduplicating by business key with appropriate retention, atomically updating state and offsets, or **idempotent** sink writes (writing the same key again creates no duplicate rows or extra additions).
 
-**Checkpoint** và **replay** phục vụ các mục đích liên quan nhưng khác nhau: checkpoint ghi lại trạng thái tính toán tại một mốc, còn replay đọc lại các sự kiện từ nguồn có khả năng lưu lịch sử. Phải ghép đúng tiến độ nguồn với state và sink; chỉ lưu offset hoặc chỉ lưu `Map` là chưa đủ để khẳng định kết quả không trùng/thiếu.
+**Checkpointing** and **replay** serve related yet distinct roles: checkpoints save computation state at a point in time, while replay re-reads events from a history-retaining source. Source progress must align with state and sink; persisting only offsets or only an in-memory `Map` is insufficient to guarantee zero duplicates or zero loss.
 
-Nếu nguồn phát sự kiện thay đổi trạng thái từ `PAID` sang `REFUNDED`, bài toán **đơn đã thanh toán** cũng cần định nghĩa đó là dòng sự kiện mới hay bản sửa doanh thu. Một phép `filter(PAID)` rồi `SUM` không tự biết trừ đi số tiền đã cộng. Với dữ liệu có cập nhật/hủy, có thể cần upsert, retract hoặc mô hình ledger theo giao dịch; lựa chọn phụ thuộc định nghĩa doanh thu.
+If a source emits a status change from `PAID` to `REFUNDED`, a **paid orders** problem must define whether that is a new event stream or a revenue revision. A simple `filter(PAID)` followed by `SUM` does not automatically subtract previously added amounts. For data with updates/cancellations, you may need upserts, retractions, or a transaction ledger model, depending on revenue definitions.
 
-## 7. Điều tiết tải, độ trễ và tài nguyên
+## 7. Backpressure, Latency, and Resources
 
-Với Java Stream trên `List`, tốc độ xử lý chủ yếu phụ thuộc số phần tử, thuật toán, bộ nhớ và CPU; ứng dụng chủ động gọi terminal operation để xử lý tập dữ liệu. Với nguồn sự kiện liên tục, tốc độ đầu vào có thể **vượt khả năng của consumer** trong thời gian dài.
+With Java Stream over a `List`, processing speed primarily depends on element count, algorithm, memory, and CPU; the application actively calls a terminal operation to process the dataset. With continuous event sources, input rates can **exceed consumer capacity** for extended periods.
 
-- **Backpressure/flow control** là cơ chế hạn chế tốc độ cấp dữ liệu hoặc lượng dữ liệu đang xử lý khi phía sau chậm; cách hiện thực khác nhau giữa engine, broker, connector và thư viện reactive.
-- **Queue/consumer lag** cho biết sự kiện đang tồn đọng và hệ thống chậm hơn nguồn bao nhiêu. Cần phân biệt lag theo offset với độ trễ theo event time.
-- **State growth** xuất hiện khi số khóa/window tăng mà chưa được dọn hoặc khi điều kiện join cần giữ quá nhiều sự kiện.
-- **Checkpoint, disk I/O và network shuffle** có thể ảnh hưởng đến độ trễ; throughput cao không luôn đồng nghĩa độ trễ thấp.
+- **Backpressure/flow control** limits data delivery rates or in-flight volume when downstream slows down; implementations vary across engines, brokers, connectors, and reactive libraries.
+- **Queue/consumer lag** indicates how many events are queued and how far behind the source the system is. Distinguish offset lag from event-time lag.
+- **State growth** occurs when keys/windows accumulate without eviction or when join conditions hold too many buffered events.
+- **Checkpoints, disk I/O, and network shuffle** can impact latency; high throughput does not always imply low latency.
 
-Một chương trình Java có thể sử dụng `parallelStream()` để xử lý nhiều phần tử trên các thread trong cùng JVM. Điều đó **không** tạo checkpoint, không lưu offset, không cung cấp watermark, cũng không làm một máy tự trở thành cụm xử lý phân tán. Với pipeline có state dùng chung, side effect hoặc thao tác I/O, song song hóa còn có thể tạo race condition và vấn đề hiệu năng; nên ưu tiên các toán tử không có side effect và đo thực tế.
+A Java program can use `parallelStream()` to process elements across threads in the same JVM. That **does not** create checkpoints, persist offsets, provide watermarks, or turn one machine into a distributed cluster. For pipelines with shared state, side effects, or I/O, parallelizing can also introduce race conditions and performance issues; prefer side-effect-free operators and measure empirically.
 
-### Java `Flow` và Reactive Streams có khác gì?
+### How Do Java `Flow` and Reactive Streams Differ?
 
-Java 9 giới thiệu các giao diện `java.util.concurrent.Flow.Publisher`, `Subscriber`, `Subscription`, `Processor`. Chúng hỗ trợ mô hình phát/nhận bất đồng bộ và **demand-based backpressure** khi được hiện thực đúng. Các thư viện reactive có thể xây dựng pipeline trên cơ chế tương tự.
+Java 9 introduced `java.util.concurrent.Flow.Publisher`, `Subscriber`, `Subscription`, and `Processor`. They support asynchronous pub/sub and **demand-based backpressure** when properly implemented. Reactive libraries build pipelines on similar mechanics.
 
-Tuy vậy, **Flow/Reactive Streams khác `java.util.stream.Stream`** và tự thân những giao diện này không cung cấp durable broker, watermark hay checkpoint của một streaming engine. Có thể kết hợp các công nghệ, nhưng phải phân biệt rõ trách nhiệm của từng tầng. **Kafka Streams** tuy là thư viện chạy bên trong ứng dụng Java vẫn thuộc nhóm **xử lý luồng sự kiện**, vì dựa trên Kafka topics, tiến độ đọc và state stores để xử lý dữ liệu liên tục; tên có chữ “Streams” không làm nó trở thành Java Stream API.
+Even so, **Flow/Reactive Streams differ from `java.util.stream.Stream`**, and these interfaces by themselves do not provide durable brokers, watermarks, or checkpoints of a streaming engine. Technologies can be combined, while keeping each layer's responsibilities distinct. **Kafka Streams**, though a library running inside a Java application, belongs to **event stream processing** because it builds on Kafka topics, offset tracking, and state stores for continuous data; having "Streams" in its name does not make it the Java Stream API.
 
-## 8. Batch, streaming và xử lý phân tán có quan hệ thế nào?
+## 8. How Do Batch, Streaming, and Distributed Processing Relate?
 
-Ba khái niệm thường bị trộn lẫn:
+Three concepts are often mixed up:
 
-| Góc nhìn | Câu hỏi cần trả lời | Ví dụ |
+| Perspective | Question to answer | Example |
 |---|---|---|
-| **Batch** | Xử lý tập dữ liệu hữu hạn vào thời điểm nào? | Cuối ngày đọc file/SQL, dùng Java Stream tính doanh thu |
-| **Streaming** | Kết quả cần cập nhật thế nào khi sự kiện tiếp tục đến? | Mỗi phút cập nhật doanh thu theo event time/window |
-| **Phân tán** | Chia phép tính, dữ liệu và trạng thái qua bao nhiêu tiến trình/máy? | Nhiều nút xử lý theo các partition của topic |
+| **Batch** | When is a bounded dataset processed? | End-of-day read of file/SQL, using Java Stream to compute revenue |
+| **Streaming** | How should results update as events keep arriving? | Updating revenue every minute by event time/window |
+| **Distributed** | Across how many processes/machines are compute, data, and state split? | Multiple nodes processing topic partitions |
 
-Batch có thể chạy phân tán; streaming cũng có thể chạy trên một máy hoặc nhiều máy. Một ứng dụng có thể dùng **batch để đối soát** số liệu cuối ngày, còn streaming để theo dõi gần thời gian thực. Không có công nghệ nào loại bỏ nhu cầu định nghĩa dữ liệu đầu vào, xử lý lỗi và kiểm chứng kết quả.
+Batch can run distributed; streaming can run on one machine or many. An application can use **batch to reconcile** end-of-day figures while using streaming for near-real-time visibility. No technology removes the need to define input contracts, handle errors, and verify outputs.
 
-Với cùng phép chuẩn hóa, lọc, biến đổi, join và tổng hợp, cần xác định thêm **hợp đồng thời gian**: báo cáo cuối ngày có được sửa khi bản ghi đến muộn hay không; có cần kết quả sơ bộ trước khi cửa sổ đóng không; trạng thái `PAID` thay đổi sau đó phải được tính như thế nào. Các câu hỏi này thường quyết định kiến trúc nhiều hơn việc gọi API nào trong Java.
+With the same normalization, filtering, transformation, join, and aggregation operations, you also need a **time contract**: can end-of-day reports be amended when late records arrive; are provisional results needed before windows close; how must subsequent `PAID` status changes be accounted for? These questions shape architecture far more than which Java API you invoke.
 
-## 9. Chọn cách triển khai phù hợp
+## 9. Choosing the Right Implementation
 
-| Nhu cầu | Hướng thường phù hợp | Điều cần kiểm tra |
+| Need | Typically suitable direction | What to verify |
 |---|---|---|
-| Vài nghìn phần tử đã có trong RAM, cần lọc/map/group | Java Collections và Stream API | Tính đúng, bộ nhớ, tính ổn định của kết quả |
-| Tệp hoặc dữ liệu database lớn, chạy báo cáo cuối ngày | Batch đọc cuốn chiếu, SQL/engine batch, hoặc Java Stream khi tài nguyên đáp ứng | I/O, số nhóm, độ trễ hoàn thành và snapshot dữ liệu |
-| Sự kiện liên tục, cần tổng theo cửa sổ mỗi vài phút | Streaming engine hoặc ứng dụng xử lý luồng có quản lý state | Event time, late events, checkpoint, sink, replay |
-| Cần thông báo bất đồng bộ trong một tiến trình Java | `Flow`/reactive khi phù hợp | Cơ chế demand, hủy đăng ký, lỗi và độ bền cần thiết |
-| Dữ liệu phải xử lý vượt một máy, cần chia theo khóa | Engine phân tán phù hợp với batch/streaming | Partition, skew, shuffle, state, khôi phục |
+| A few thousand elements already in RAM needing filter/map/group | Java Collections and Stream API | Correctness, memory, deterministic output |
+| Large files or database tables, end-of-day reports | Streaming/chunked batch reads, SQL/batch engine, or Java Stream if resources fit | I/O, group count, completion latency, data snapshot |
+| Continuous events, windowed totals every few minutes | Streaming engine or stateful stream-processing app | Event time, late events, checkpoints, sink, replay |
+| Asynchronous notifications inside a single Java process | `Flow`/reactive where appropriate | Demand control, cancellation, errors, required durability |
+| Workload exceeds one machine, needs key partitioning | Distributed engine suited to batch/streaming | Partitions, skew, shuffle, state, recovery |
 
-Trước khi chọn công nghệ, nên trả lời theo thứ tự: **đầu vào là tập hữu hạn hay sự kiện không ngừng đến; độ trễ chấp nhận được là bao nhiêu; dùng event time hay processing time; có cần state/window và sửa kết quả không; khi crash có được mất/trùng sự kiện không; dữ liệu và số khóa lớn tới đâu?** Các câu trả lời tạo thành yêu cầu để lựa chọn giải pháp, thay vì suy luận từ chữ “Stream”.
+Before choosing a technology, answer in order: **is the input a bounded set or continuously arriving events; what latency is acceptable; event time or processing time; are state/windows and result revisions needed; can events be lost or duplicated on crash; how large are the data and key space?** The answers form the requirements for selecting a solution, rather than inferring from the word "Stream".
 
-## 10. Kiểm chứng đúng kết quả từ batch đến streaming
+## 10. Verifying Correctness from Batch to Streaming
 
-Cùng một công thức tổng hợp phải có **nghĩa nghiệp vụ nhất quán** khi đưa từ Java Stream sang một engine xử lý sự kiện. Có thể kiểm chứng theo các lớp:
+The same aggregation formula must retain **consistent business semantics** when moved from Java Stream to an event processing engine. Verify across layers:
 
-1. **Hợp đồng bản ghi**: `eventId`/`orderId`, `occurredAt`, vùng giờ, mã khu vực, trạng thái và tiền có kiểu, đơn vị và quy tắc chuẩn hóa rõ ràng.
-2. **Số lượng ở từng bước**: với dữ liệu ví dụ, `input=6`, `paid=5`, `unique=4`, `windows=3`.
-3. **Ranh giới cửa sổ**: thử bản ghi ngay `08:59:59` và `09:00:00` để chắc chắn chúng thuộc hai cửa sổ khác nhau.
-4. **Sự kiện trễ và sai thứ tự**: phát `E05` cuối cùng, đo và so sánh kết quả theo event time; kiểm tra chính sách late events trên engine thật.
-5. **Sự kiện trùng và cập nhật**: gửi lại `E02`; thử phiên bản thay đổi trạng thái hoặc số tiền, xác định cách bù trừ và thời gian giữ dấu vết chống trùng.
-6. **Khôi phục**: khởi động lại ngay trước/sau khi ghi sink và trước/sau checkpoint; kiểm tra cả state, offset, đầu ra và tính idempotent.
-7. **Tải và vận hành**: theo dõi throughput, consumer lag, độ trễ event time, watermark, kích thước state, checkpoint duration, retry, lỗi dữ liệu và số bản ghi vào luồng lỗi.
+1. **Record contract**: `eventId`/`orderId`, `occurredAt`, time zone, region codes, statuses, and money have clear types, units, and normalization rules.
+2. **Per-step counts**: for the sample dataset, `input=6`, `paid=5`, `unique=4`, `windows=3`.
+3. **Window boundaries**: test records right at `08:59:59` and `09:00:00` to ensure they land in different windows.
+4. **Late and out-of-order events**: emit `E05` last, measure and compare results by event time; verify late-event policy on the real engine.
+5. **Duplicates and updates**: replay `E02`; test status or amount revisions, verify compensating adjustments and deduplication retention duration.
+6. **Recovery**: restart right before/after sink writes and before/after checkpoints; verify state, offsets, outputs, and idempotency.
+7. **Load and operations**: monitor throughput, consumer lag, event-time lag, watermarks, state size, checkpoint duration, retries, data errors, and dead-letter counts.
 
-### Bài tập tư duy
+### Thought Exercises
 
-1. `Stream.generate(...).limit(100).count()` có phải là hệ thống streaming thời gian thực không? Vì sao?
-2. Bạn có `List<PaymentEvent>` và tính `groupingBy` rất nhanh. Vì sao vẫn không thể tuyên bố ứng dụng hỗ trợ replay và checkpoint?
-3. Sự kiện `E05` đến sau `09:03` nhưng xảy ra lúc `08:59`. Kết quả khác nhau thế nào nếu dùng processing time hoặc event time? Watermark ảnh hưởng thế nào?
-4. Nếu `E02` được phát lại sau crash, một `Map` lưu tổng trong RAM có đủ chống trùng không? Cần quản lý tiến độ đọc và đầu ra ra sao?
-5. Một ứng dụng dùng `parallelStream()` trên 16 core. Điều gì vẫn còn thiếu để xử lý phân tán qua nhiều máy?
-6. Trong trường hợp hệ thống chỉ cần báo cáo chính thức một lần mỗi ngày, có nhất thiết triển khai streaming engine không? Những tiêu chí nào giúp ra quyết định?
+1. Is `Stream.generate(...).limit(100).count()` a real-time streaming system? Why or why not?
+2. You have a `List<PaymentEvent>` and compute `groupingBy` very quickly. Why can you still not claim the application supports replay and checkpointing?
+3. Event `E05` arrives after `09:03` yet occurred at `08:59`. How do results differ between processing time and event time? How do watermarks affect this?
+4. If `E02` is replayed after a crash, is an in-RAM `Map` of totals enough to prevent duplicate counting? How must read progress and output writes be managed?
+5. An application uses `parallelStream()` on 16 cores. What is still missing for distributed processing across multiple machines?
+6. If a system only needs one official report per day, is deploying a streaming engine mandatory? Which criteria guide that decision?
 
-**Ghi nhớ:** Java Stream API giúp viết các phép biến đổi dữ liệu gọn, rõ trong một tiến trình Java; hệ thống xử lý luồng sự kiện đảm nhiệm việc duy trì xử lý khi sự kiện liên tục đến, với các yêu cầu bổ sung về **thời gian, state, cửa sổ, điều tiết tải, khả năng khôi phục và tính đúng của kết quả**. Khi cần batch, streaming hoặc xử lý phân tán, hãy chọn dựa trên hợp đồng dữ liệu và yêu cầu vận hành, rồi kiểm chứng cùng một nghiệp vụ ở mọi tầng.
+**Key takeaway:** The Java Stream API helps write concise, clear data transformations inside a single Java process; an event stream processing system sustains processing as events arrive continuously, with added requirements for **time, state, windows, backpressure, recoverability, and output correctness**. Whether building batch, streaming, or distributed pipelines, choose based on data contracts and operational requirements, and verify identical business logic at every layer.

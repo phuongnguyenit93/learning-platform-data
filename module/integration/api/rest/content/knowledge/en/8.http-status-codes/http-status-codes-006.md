@@ -1,12 +1,12 @@
-# 400, 415, 422 cho cú pháp, media type và nội dung không xử lý được
+# 400, 415, 422 for Syntax, Media Type, and Unprocessable Content
 
-## 1. Bài toán: cùng một API, ba loại yêu cầu sai khác nhau
+## 1. Problem: One API, Three Distinct Kinds of Invalid Requests
 
-Trong REST API, trả về mã HTTP chính xác giúp client biết **cần sửa điều gì**: sửa cấu trúc yêu cầu, đổi định dạng dữ liệu gửi lên hay điều chỉnh nội dung đã được phân tích cú pháp thành công. Nếu mọi lỗi đều trả `400 Bad Request`, client và đội vận hành phải đoán nguyên nhân. Ngược lại, nếu dùng `422` cho mọi lỗi validation mà bỏ qua `Content-Type`, hợp đồng HTTP trở nên thiếu nhất quán.
+In a REST API, returning the exact HTTP status code tells the client **what it needs to fix**: fix request structure, change the uploaded data format, or adjust content that was parsed successfully. If every error returns `400 Bad Request`, clients and operations teams must guess the cause. Conversely, using `422` for all validation errors while ignoring `Content-Type` makes the HTTP contract inconsistent.
 
-Bài này thuộc chương **Mã trạng thái** trong học phần `INTEGRATION_API_REST`. Người học đang thiết kế REST API theo resource, URI, HTTP method, mã trạng thái và hợp đồng dữ liệu; đồng thời thực hành phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Status Codes** chapter in the `INTEGRATION_API_REST` module. Learners design REST APIs around resources, URIs, HTTP methods, status codes, and data contracts while practicing pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent stacks.
 
-Xét endpoint tạo đơn hàng:
+Consider an order-creation endpoint:
 
 ```http
 POST /orders HTTP/1.1
@@ -21,32 +21,32 @@ Content-Type: application/json
 }
 ```
 
-Server có thể từ chối yêu cầu này vì ba lý do khác nhau:
+The server can reject this request for three different reasons:
 
-| Mã | Tên HTTP | Vấn đề cốt lõi | Ví dụ |
+| Code | HTTP Name | Core Issue | Example |
 | --- | --- | --- | --- |
-| **400** | Bad Request | Yêu cầu sai về cấu trúc/cú pháp hoặc không thể xử lý như một request hợp lệ | JSON bị thiếu dấu ngoặc, header hoặc tham số truy vấn sai định dạng |
-| **415** | Unsupported Media Type | Định dạng biểu diễn của nội dung yêu cầu hoặc cách mã hóa nội dung không được endpoint hỗ trợ | Gửi `Content-Type: application/xml` khi endpoint chỉ nhận JSON |
-| **422** | Unprocessable Content | Server hiểu media type và cú pháp nội dung đúng, nhưng không thể xử lý **chỉ dẫn/ngữ nghĩa** chứa trong nội dung | JSON hợp lệ nhưng `quantity = -2` vi phạm quy tắc tạo đơn |
+| **400** | Bad Request | Request is structurally/syntactically invalid or cannot be processed as a valid request | JSON missing a brace, malformed header or query parameter |
+| **415** | Unsupported Media Type | Representation format of the request content or content coding is unsupported by the endpoint | Sending `Content-Type: application/xml` when the endpoint only accepts JSON |
+| **422** | Unprocessable Content | Server understands the media type and syntax is valid, but cannot process the **instructions/semantics** inside the content | Valid JSON but `quantity = -2` violates order creation rules |
 
-Tên `422 Unprocessable Content` theo HTTP Semantics (RFC 9110). Tên cũ `422 Unprocessable Entity` còn xuất hiện trong thư viện, enum và tài liệu lịch sử. **Mã số 422 vẫn là cùng một status code**; không cần đổi API chỉ vì thư viện dùng tên cũ.
+The name `422 Unprocessable Content` comes from HTTP Semantics (RFC 9110). The older name `422 Unprocessable Entity` still appears in libraries, enums, and historical docs. **Code 422 is still the exact same status code**; there is no need to change your API just because a library uses the older name.
 
-Mục tiêu sau bài học là đọc được một request, phân loại đúng vấn đề, tạo response có hợp đồng rõ ràng và viết kiểm thử để khóa hành vi 400/415/422.
+The goal after this lesson is to inspect a request, classify the issue accurately, craft a clear contractual response, and write tests locking down 400/415/422 behavior.
 
-## 2. Ranh giới kỹ thuật giữa ba mã
+## 2. Technical Boundaries Between the Three Codes
 
-### 2.1. `400 Bad Request`: yêu cầu không hợp lệ ở lớp cú pháp/cấu trúc
+### 2.1. `400 Bad Request`: Invalid Request at the Syntax/Structure Layer
 
-`400` là mã rộng, diễn tả server không thể hoặc không muốn xử lý request vì một lỗi được coi là ở phía client. HTTP không giới hạn `400` chỉ cho JSON sai cú pháp: request framing sai, cú pháp thông điệp không hợp lệ, định tuyến yêu cầu không phù hợp hoặc tham số query/header sai định dạng cũng thường dùng `400`.
+`400` is a broad code indicating the server cannot or will not process the request due to an apparent client error. HTTP does not restrict `400` solely to malformed JSON: invalid request framing, invalid message syntax, improper request routing, or malformed query/header parameters also commonly use `400`.
 
-Trong **quy ước của bài học**:
+Under **this lesson's conventions**:
 
-- Body tuyên bố JSON nhưng **không parse được JSON**: `400`.
-- Giá trị query `?page=abc` khi hợp đồng yêu cầu số nguyên: `400`.
-- Header nghiệp vụ bắt buộc có định dạng sai, ví dụ ngày tháng không parse được: thường `400`.
-- Body rỗng khi endpoint yêu cầu có body: thường `400`, trừ khi hợp đồng áp dụng cách biểu diễn/kiểm tra khác.
+- Body claims to be JSON but **fails JSON parsing**: `400`.
+- Query value `?page=abc` when the contract expects an integer: `400`.
+- Required business header with invalid format, e.g., unparseable date: typically `400`.
+- Empty body when the endpoint requires a body: typically `400`, unless the contract applies a different representation/check.
 
-Ví dụ body không phải JSON hợp lệ:
+Example of invalid JSON body:
 
 ```http
 POST /orders HTTP/1.1
@@ -57,7 +57,7 @@ Content-Type: application/json
   {"sku": "BOOK-01", "quantity": 2}
 ```
 
-Thiếu dấu `]` và `}`, nên bộ phân tích JSON thất bại trước khi kiểm tra số lượng hàng hay customer ID:
+Missing `]` and `}`, so the JSON parser fails before checking item quantities or customer ID:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -65,20 +65,20 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/malformed-json",
-  "title": "Nội dung JSON không hợp lệ",
+  "title": "Invalid JSON content",
   "status": 400,
-  "detail": "Không thể phân tích cú pháp JSON trong request body.",
+  "detail": "Unable to parse JSON syntax in the request body.",
   "instance": "/orders"
 }
 ```
 
-**Lưu ý:** JSON hợp lệ nhưng thiếu một thuộc tính bắt buộc, ví dụ `{"items":[]}`, là một vấn đề khác với JSON thiếu dấu ngoặc. Quy ước của API có thể trả `422` cho validation về cấu trúc/ngữ nghĩa dữ liệu sau parse; nhiều framework mặc định trả `400`. Hãy chọn và công bố quy ước nhất quán, đồng thời không nhầm lỗi parsing với lỗi validation.
+**Note:** Valid JSON missing a required property, such as `{"items":[]}`, is a different issue from JSON missing a brace. An API convention may return `422` for post-parse structural/semantic validation; many frameworks default to `400`. Choose and publish a consistent convention, and do not confuse parsing errors with validation errors.
 
-### 2.2. `415 Unsupported Media Type`: biểu diễn gửi lên không được chấp nhận
+### 2.2. `415 Unsupported Media Type`: Uploaded Representation Not Accepted
 
-`415` xảy ra khi server từ chối xử lý vì **định dạng nội dung yêu cầu không được endpoint hỗ trợ**. Căn cứ có thể là `Content-Type`, `Content-Encoding` hoặc kiểm tra trực tiếp định dạng nội dung. `415` nói về *request content*, không nói về định dạng response mà client muốn nhận.
+`415` occurs when the server refuses to process the request because **the format of the request content is unsupported by the endpoint**. The basis may be `Content-Type`, `Content-Encoding`, or direct inspection of the content format. `415` is about *request content*, not the response format the client wants back.
 
-Ví dụ endpoint `POST /orders` chỉ nhận `application/json`:
+Example where `POST /orders` only accepts `application/json`:
 
 ```http
 POST /orders HTTP/1.1
@@ -88,7 +88,7 @@ Content-Type: application/xml
 <order><customerId>cus-128</customerId></order>
 ```
 
-Phản hồi:
+Response:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -96,28 +96,28 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/unsupported-media-type",
-  "title": "Định dạng nội dung không được hỗ trợ",
+  "title": "Unsupported content format",
   "status": 415,
-  "detail": "POST /orders chỉ hỗ trợ Content-Type: application/json.",
+  "detail": "POST /orders only supports Content-Type: application/json.",
   "instance": "/orders",
   "supportedMediaTypes": ["application/json"]
 }
 ```
 
-Điều cần phân biệt:
+Distinctions to keep clear:
 
-- `Content-Type` **mô tả loại dữ liệu client đang gửi lên**. `application/xml` bị từ chối nếu endpoint chỉ nhận JSON.
-- `Content-Encoding` mô tả cách mã hóa nội dung, ví dụ nén. Nếu request dùng content coding mà server không hỗ trợ, `415` cũng có thể phù hợp.
-- `Accept` **mô tả loại response client muốn nhận**. Nếu server không tạo được representation thuộc loại chấp nhận được, mã liên quan thường là `406 Not Acceptable`, **không phải 415**.
-- `application/problem+json` trong phản hồi mô tả **kiểu dữ liệu lỗi được trả về**, không có nghĩa endpoint chấp nhận `application/problem+json` làm body tạo đơn.
+- `Content-Type` **describes the type of data the client is sending**. `application/xml` is rejected if the endpoint only accepts JSON.
+- `Content-Encoding` describes how the content is encoded, such as compression. If the request uses a content coding the server does not support, `415` can also apply.
+- `Accept` **describes the response type the client wants to receive**. If the server cannot produce an acceptable representation, the relevant code is usually `406 Not Acceptable`, **not 415**.
+- `application/problem+json` in the response describes **the media type of the returned error**, not that the endpoint accepts `application/problem+json` as an order-creation body.
 
-Nếu request có body nhưng **không gửi `Content-Type`**, hành vi phụ thuộc hợp đồng và cách server xác định định dạng; endpoint yêu cầu khai báo rõ JSON có thể từ chối với `415`. Không có quy tắc HTTP bắt buộc mọi request thiếu `Content-Type` đều phải trả `415`. Các API cần mô tả và kiểm thử quyết định này.
+If a request carries a body **without sending `Content-Type`**, behavior depends on the contract and how the server determines format; an endpoint requiring explicit JSON declaration may reject with `415`. There is no HTTP rule forcing every missing-`Content-Type` request to return `415`. APIs must document and test this decision.
 
-### 2.3. `422 Unprocessable Content`: đã đọc hiểu biểu diễn nhưng không thực thi được
+### 2.3. `422 Unprocessable Content`: Representation Understood, Cannot Execute
 
-Theo ngữ nghĩa HTTP, `422` phù hợp khi server **hiểu content type** và **cú pháp nội dung đúng**, nhưng các chỉ dẫn chứa trong đó không thể được xử lý. Đối với JSON API, đây thường là lỗi validation về ý nghĩa dữ liệu.
+Under HTTP semantics, `422` fits when the server **understands the content type** and **content syntax is valid**, yet the instructions inside cannot be processed. For JSON APIs, these are typically semantic data validation errors.
 
-Ví dụ JSON đúng cú pháp, header đúng định dạng, nhưng số lượng âm:
+Example with syntactically valid JSON and properly formatted headers, but a negative quantity:
 
 ```http
 POST /orders HTTP/1.1
@@ -138,138 +138,138 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/validation-failed",
-  "title": "Dữ liệu không đáp ứng quy tắc tạo đơn",
+  "title": "Data does not meet order creation rules",
   "status": 422,
-  "detail": "Một hoặc nhiều trường không hợp lệ.",
+  "detail": "One or more fields are invalid.",
   "instance": "/orders",
   "errors": [
     {
       "pointer": "/items/0/quantity",
       "code": "must_be_positive",
-      "message": "Số lượng phải lớn hơn 0."
+      "message": "Quantity must be greater than 0."
     }
   ]
 }
 ```
 
-Các tình huống thường phù hợp với `422` theo **hợp đồng đã chọn**:
+Scenarios commonly fitting `422` under **the chosen contract**:
 
-- `quantity` âm hoặc bằng 0; `startDate` muộn hơn `endDate`.
-- Dữ liệu JSON hợp lệ nhưng `items` không được để rỗng theo business rule.
-- Giá trị thuộc tính hợp lệ về cú pháp nhưng vi phạm tổ hợp điều kiện nghiệp vụ, chẳng hạn mức giảm giá vượt giới hạn đơn hàng.
-- Một tài liệu JSON Patch hợp lệ về cú pháp và media type nhưng các thao tác trong đó không thể áp dụng theo ngữ nghĩa; lưu ý một số tình huống xung đột tài nguyên nên được phân loại `409` hoặc `412` theo hợp đồng.
+- Negative or zero `quantity`; `startDate` later than `endDate`.
+- Valid JSON where `items` cannot be empty under business rules.
+- Syntactically valid property values violating cross-field business rules, such as a discount exceeding order limits.
+- A JSON Patch document valid in syntax and media type whose operations cannot be applied semantically; note that certain resource conflicts should be classified as `409` or `412` per contract.
 
-**Không tự động trả 422 cho mọi lỗi phía client.** Nếu bản chất là xung đột với trạng thái hiện tại của resource, thiếu xác thực, không có quyền hoặc không tìm thấy resource, các status khác chính xác hơn.
+**Do not automatically return 422 for every client-side error.** If the root issue is a conflict with current resource state, missing authentication, lack of permission, or a missing resource, other statuses are more accurate.
 
-## 3. Quy trình ra quyết định 400 – 415 – 422
+## 3. Decision Flow for 400 – 415 – 422
 
 ```mermaid
 flowchart TD
-    A["Nhận request"] --> B{"Request-line / header / query<br/>có hợp lệ theo hợp đồng?"}
-    B -- "Không" --> C["400 Bad Request"]
-    B -- "Có" --> D{"Body có đúng media type<br/>và content coding hỗ trợ?"}
-    D -- "Không" --> E["415 Unsupported Media Type"]
-    D -- "Có" --> F{"Nội dung parse được<br/>theo cú pháp đã khai báo?"}
-    F -- "Không" --> C
-    F -- "Có" --> G{"Nội dung có thể xử lý<br/>theo quy tắc hợp đồng?"}
-    G -- "Không, vi phạm ngữ nghĩa" --> H["422 Unprocessable Content"]
-    G -- "Có" --> I["Tiếp tục xử lý nghiệp vụ"]
-    I --> J{"Có xung đột hoặc điều kiện<br/>HTTP khác?"}
-    J -- "Có" --> K["Xem 409 / 412 / 404 / ..."]
-    J -- "Không" --> L["200 / 201 / 202 / 204 ..."]
+    A["Receive request"] --> B{"Request-line / headers / query<br/>valid per contract?"}
+    B -- "No" --> C["400 Bad Request"]
+    B -- "Yes" --> D{"Body has supported media type<br/>and content coding?"}
+    D -- "No" --> E["415 Unsupported Media Type"]
+    D -- "Yes" --> F{"Content parseable<br/>per declared syntax?"}
+    F -- "No" --> C
+    F -- "Yes" --> G{"Content processable<br/>per contract rules?"}
+    G -- "No, semantic violation" --> H["422 Unprocessable Content"]
+    G -- "Yes" --> I["Continue business processing"]
+    I --> J{"Conflict or other HTTP<br/>precondition?"}
+    J -- "Yes" --> K["Check 409 / 412 / 404 / ..."]
+    J -- "No" --> L["200 / 201 / 202 / 204 ..."]
 ```
 
-Đây là **mô hình suy luận**, không bắt buộc thứ tự xử lý nội bộ của mọi framework. Authentication, authorization, routing, size limit và middleware có thể từ chối request sớm hơn bằng `401`, `403`, `404`, `413`, v.v. Mã cuối cùng phải phản ánh nguyên nhân có ý nghĩa ở giao diện HTTP và không làm lộ thông tin nhạy cảm.
+This is a **reasoning model**, not a mandated internal execution order for every framework. Authentication, authorization, routing, size limits, and middleware may reject requests earlier with `401`, `403`, `404`, `413`, etc. The final code must reflect the meaningful HTTP-interface cause without leaking sensitive data.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Request gửi đến API chỉ nhận JSON | Điểm sai | Mã gợi ý | Vì sao? |
+| Request Sent to a JSON-Only API | What Is Wrong | Suggested Code | Why? |
 | --- | --- | --- | --- |
-| `Content-Type: application/json`, body `{"a":}` | JSON sai cú pháp | **400** | Không parse thành dữ liệu được |
-| `Content-Type: text/plain`, body là chuỗi JSON | Media type sai | **415** | Header khai báo định dạng không được hỗ trợ |
-| `Content-Type: application/xml`, body XML hợp lệ | Media type sai | **415** | Endpoint không hỗ trợ XML |
-| `Content-Type: application/json`, body `{"quantity":-1}` | Quy tắc giá trị | **422** | Parse được JSON nhưng không thể chấp nhận số lượng |
-| `Content-Type: application/json`, body `{"quantity":1}` | Hợp lệ | **201** khi tạo thành công | Có thể tạo resource mới |
-| `?limit=abc` trong API đòi số nguyên | Tham số query sai định dạng | **400** | Lỗi cấu trúc/định dạng yêu cầu |
-| `Accept: application/xml`, server chỉ sinh JSON | Representation phản hồi không đáp ứng | **406** nếu áp dụng negotiation chặt | `Accept` không phải `Content-Type` |
-| Cùng resource đã tồn tại và quy tắc không cho tạo trùng | Xung đột trạng thái resource | **409** | Ngữ cảnh trạng thái hiện tại quan trọng |
-| `If-Match` không còn khớp phiên bản resource | Điều kiện HTTP không thỏa | **412** | Thể hiện thất bại của HTTP precondition |
-| Token không hợp lệ hoặc thiếu khi yêu cầu xác thực | Authentication | **401** | Không phải lỗi body |
+| `Content-Type: application/json`, body `{"a":}` | Malformed JSON syntax | **400** | Cannot be parsed into data |
+| `Content-Type: text/plain`, body is a JSON string | Wrong media type | **415** | Header declares an unsupported format |
+| `Content-Type: application/xml`, valid XML body | Wrong media type | **415** | Endpoint does not support XML |
+| `Content-Type: application/json`, body `{"quantity":-1}` | Value rule violation | **422** | JSON parses, but negative quantity cannot be accepted |
+| `Content-Type: application/json`, body `{"quantity":1}` | Valid | **201** on successful creation | Can create new resource |
+| `?limit=abc` on API requiring an integer | Malformed query parameter | **400** | Request structure/format error |
+| `Accept: application/xml`, server only emits JSON | Unsatisfiable response representation | **406** if strict negotiation applies | `Accept` is not `Content-Type` |
+| Resource already exists and rules forbid duplicates | Resource state conflict | **409** | Current state context matters |
+| `If-Match` no longer matches resource version | HTTP condition unmet | **412** | Expresses failed HTTP precondition |
+| Missing or invalid token when auth required | Authentication | **401** | Not a body error |
 
-## 4. Khi 400 và 422 cùng có vẻ hợp lý
+## 4. When Both 400 and 422 Seem Plausible
 
-### 4.1. Validation sau parse và quy ước API
+### 4.1. Post-Parse Validation and API Conventions
 
-Các framework thường gộp nhiều lỗi request validation vào `400`. Ví dụ Spring MVC mặc định trả `400` cho `MethodArgumentNotValidException` khi tham số `@RequestBody @Valid` không vượt qua Bean Validation. API vẫn có thể nhất quán với HTTP nếu mô tả rõ quy ước này.
+Frameworks often group many request validation errors under `400`. For instance, Spring MVC defaults to `400` for `MethodArgumentNotValidException` when a `@RequestBody @Valid` parameter fails Bean Validation. An API can still be HTTP-consistent if it clearly documents this convention.
 
-Một hợp đồng lựa chọn khác là:
+An alternative contract option is:
 
-| Lớp kiểm tra | Chính sách minh họa |
+| Validation Layer | Illustrative Policy |
 | --- | --- |
-| Lỗi cú pháp JSON, conversion trước khi có dữ liệu có cấu trúc | `400` |
-| Lỗi parse URL/query/header hoặc request framing | `400` |
-| Body đúng cú pháp JSON nhưng vi phạm schema/Bean Validation | `422` |
-| Body đúng schema nhưng không đáp ứng bất biến nghiệp vụ thuần thuộc nội dung | `422` |
-| Body hợp lệ nhưng xung đột trạng thái resource hiện tại | `409` hoặc `412` theo điều kiện |
+| JSON syntax errors, conversions prior to structured data | `400` |
+| URL/query/header parse errors or request framing | `400` |
+| Syntactically valid JSON violating schema/Bean Validation | `422` |
+| Schema-valid body violating pure content business invariants | `422` |
+| Valid body conflicting with current resource state | `409` or `412` depending on precondition |
 
-Với cùng một endpoint, **hãy ghi rõ chính sách thay vì mong client đoán**. Đặc biệt, một kiểu JSON hợp lệ nhưng sai shape:
+For the same endpoint, **document the policy explicitly rather than expecting clients to guess**. Specifically, consider syntactically valid JSON with the wrong shape:
 
 ```json
 {
   "customerId": "cus-128",
-  "items": "không phải danh sách"
+  "items": "not a list"
 }
 ```
 
-Không có kết luận phổ quát rằng đây phải là `400` hay `422`. Một thư viện binding có thể ném lỗi deserialize và trả `400`; một tầng validation schema sau khi parse JSON có thể trả `422`. Điều quan trọng là **phân loại theo giai đoạn xử lý có thật**, tài liệu hóa và kiểm thử tương thích.
+There is no universal mandate that this must be `400` or `422`. A binding library may throw a deserialization error and return `400`; a schema validation layer after JSON parsing may return `422`. What matters is **classifying by actual processing stage**, documenting it, and testing compatibility.
 
-### 4.2. 422 hay 409 với quy tắc nghiệp vụ?
+### 4.2. 422 vs. 409 for Business Rules?
 
-Phân biệt bằng câu hỏi: lỗi nằm **trong nội dung bản thân request**, hay request hợp lệ nhưng **mâu thuẫn với trạng thái hiện thời của hệ thống**?
+Distinguish by asking: does the error lie **within the request content itself**, or is the request valid yet **contradictory to the system's current state**?
 
-- `{"quantity":-2}`: không hợp lệ cho mọi đơn → `422` hợp lý.
-- `{"startDate":"2027-06-02","endDate":"2027-05-01"}`: khoảng thời gian ngược → `422`.
-- Đặt lại mã đơn đã được tạo và máy chủ không cho phép trùng → thường `409 Conflict`.
-- Cập nhật resource với `If-Match` chứa ETag đã cũ → `412 Precondition Failed`.
-- Yêu cầu số lượng hợp lệ nhưng kho hiện tại đã hết: tùy mô hình domain, `409` thường truyền đạt rõ xung đột trạng thái tồn kho; một API có thể chọn lỗi miền khác nhưng phải có hợp đồng nhất quán.
+- `{"quantity":-2}`: invalid for any order -> `422` fits well.
+- `{"startDate":"2027-06-02","endDate":"2027-05-01"}`: inverted date range -> `422`.
+- Submitting an already-created order code when the server forbids duplicates -> usually `409 Conflict`.
+- Updating a resource with `If-Match` carrying a stale ETag -> `412 Precondition Failed`.
+- Requesting a valid quantity when current inventory is exhausted: depending on the domain model, `409` usually conveys the inventory state conflict clearly; an API may choose another domain error as long as the contract is consistent.
 
-Quy tắc lựa chọn là phương tiện truyền thông về **khả năng phục hồi của client**. Client xử lý `422` thường yêu cầu người dùng sửa dữ liệu; với `409`, client thường cần đọc lại trạng thái tài nguyên trước khi quyết định tiếp.
+Selection rules communicate **client recoverability**. Clients handling `422` typically ask the user to fix input fields; with `409`, clients typically re-read resource state before deciding next steps.
 
-## 5. Những status khác cần tránh nhầm
+## 5. Other Statuses to Avoid Confusing
 
-| Mã | Ngữ nghĩa chính | So sánh với 400/415/422 |
+| Code | Core Semantics | Comparison with 400/415/422 |
 | --- | --- | --- |
-| **401 Unauthorized** | Yêu cầu thiếu thông tin xác thực hợp lệ | Không phân loại thành 422 vì token thiếu; với cơ chế challenge, phản hồi có `WWW-Authenticate` thích hợp |
-| **403 Forbidden** | Server hiểu request nhưng từ chối cấp quyền | Không nói dữ liệu body sai |
-| **404 Not Found** | Không có representation phù hợp cho tài nguyên đích hoặc không muốn tiết lộ sự tồn tại | Khác với một trường JSON không hợp lệ |
-| **405 Method Not Allowed** | Resource có nhưng không hỗ trợ HTTP method được gửi | Response cần có `Allow` |
-| **406 Not Acceptable** | Không thể cung cấp response đáp ứng `Accept` khi áp dụng negotiation | Liên quan response representation, không phải request body media type |
-| **409 Conflict** | Không thể hoàn thành do xung đột trạng thái hiện tại của resource | Cần xử lý trạng thái trước khi gửi lại |
-| **412 Precondition Failed** | Một điều kiện HTTP như `If-Match` không thỏa | Dùng cho conditional requests |
-| **413 Content Too Large** | Nội dung request lớn hơn giới hạn server chấp nhận | Không phải media type sai hay validation số lượng |
-| **428 Precondition Required** | Server yêu cầu client gửi conditional request | Dùng khi muốn ngăn lost update bằng precondition |
-| **429 Too Many Requests** | Vượt rate limit | Có thể kèm `Retry-After` nếu xác định được |
-| **500 Internal Server Error** | Lỗi server ngoài dự kiến | Không biến bug DB/code thành `422` vì payload hợp lệ |
-| **503 Service Unavailable** | Dịch vụ tạm không sẵn sàng | Không nên đổ cho client; có thể kèm `Retry-After` |
+| **401 Unauthorized** | Request lacks valid authentication credentials | Do not classify as 422 because a token is missing; for challenge schemes, response includes appropriate `WWW-Authenticate` |
+| **403 Forbidden** | Server understands request but refuses authorization | Does not mean the body data is invalid |
+| **404 Not Found** | No current representation for target resource or hiding existence | Distinct from an invalid JSON field |
+| **405 Method Not Allowed** | Resource exists but does not support the sent HTTP method | Response must include `Allow` |
+| **406 Not Acceptable** | Cannot supply a response satisfying `Accept` under strict negotiation | Relates to response representation, not request body media type |
+| **409 Conflict** | Cannot complete due to conflict with current resource state | Requires resolving state before resubmitting |
+| **412 Precondition Failed** | An HTTP precondition such as `If-Match` evaluated false | Used for conditional requests |
+| **413 Content Too Large** | Request content exceeds server's accepted limit | Not wrong media type or quantity validation |
+| **428 Precondition Required** | Server requires the client to send a conditional request | Used to prevent lost updates via preconditions |
+| **429 Too Many Requests** | Rate limit exceeded | May include `Retry-After` if determinable |
+| **500 Internal Server Error** | Unexpected server error | Never turn DB/code bugs into `422` when payload is valid |
+| **503 Service Unavailable** | Service temporarily unavailable | Do not blame client; may include `Retry-After` |
 
-Đừng dùng `422` cho lỗi database timeout, queue mất kết nối hoặc null pointer. Những sự cố này không chứng minh dữ liệu của client vô nghĩa.
+Never use `422` for database timeouts, lost queue connections, or null pointers. Those failures do not prove the client's data is nonsensical.
 
-## 6. Thiết kế lỗi thống nhất với Problem Details
+## 6. Designing Uniform Errors with Problem Details
 
-Một mã status chỉ là phần đầu của hợp đồng. Client cần thông tin **đủ ổn định để xử lý bằng mã**, và thông tin **đủ dễ hiểu để hiển thị**.
+A status code is only the first part of the contract. Clients need information **stable enough to handle programmatically** and **clear enough to display**.
 
-RFC 9457 định nghĩa định dạng *Problem Details for HTTP APIs*, thường gửi với `Content-Type: application/problem+json`. Các thành phần chính:
+RFC 9457 defines *Problem Details for HTTP APIs*, typically sent with `Content-Type: application/problem+json`. Main properties:
 
-| Thuộc tính | Vai trò | Quy ước nên dùng |
+| Property | Role | Recommended Convention |
 | --- | --- | --- |
-| `type` | URI nhận diện loại vấn đề; mặc định `about:blank` nếu bỏ qua | Ổn định theo thời gian, tài liệu giải thích |
-| `title` | Mô tả ngắn về loại vấn đề | Có thể bản địa hóa; không dùng để phân nhánh logic |
-| `status` | Mã HTTP của vấn đề | Khớp HTTP response status; client ưu tiên trạng thái thực trên wire |
-| `detail` | Giải thích cụ thể ở lần phát sinh này | Ngắn gọn, an toàn, không lộ thông tin nội bộ |
-| `instance` | URI nhận diện lần phát sinh/vị trí vấn đề | Có thể là URI request hoặc URI tương quan phù hợp |
-| Thuộc tính mở rộng | Thông tin bổ sung do API định nghĩa | Ví dụ `errors`, `traceId`, `supportedMediaTypes` |
+| `type` | URI identifying the problem type; defaults to `about:blank` if omitted | Stable over time, points to explanatory docs |
+| `title` | Short description of the problem type | Can be localized; do not branch logic on it |
+| `status` | HTTP code for the problem | Matches HTTP response status; clients prioritize actual wire status |
+| `detail` | Specific explanation for this occurrence | Concise, safe, exposes no internal details |
+| `instance` | URI identifying the specific occurrence/location | Can be the request URI or an appropriate correlation URI |
+| Extension properties | Extra API-defined information | E.g., `errors`, `traceId`, `supportedMediaTypes` |
 
-Ví dụ `422` có nhiều lỗi trường:
+Example `422` with multiple field errors:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -277,41 +277,41 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/validation-failed",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid data",
   "status": 422,
-  "detail": "Vui lòng kiểm tra các trường được đánh dấu.",
+  "detail": "Please check the highlighted fields.",
   "instance": "/orders",
   "traceId": "req-c8f1",
   "errors": [
     {
       "pointer": "/items/0/quantity",
       "code": "must_be_positive",
-      "message": "Số lượng phải lớn hơn 0."
+      "message": "Quantity must be greater than 0."
     },
     {
       "pointer": "/items/1/sku",
       "code": "required",
-      "message": "Mã hàng là bắt buộc."
+      "message": "Item SKU is required."
     }
   ]
 }
 ```
 
-Mảng `errors` và cách đặt `pointer` ở đây là **extension do API tự định nghĩa**, không phải thuộc tính chuẩn bắt buộc của RFC 9457. Khi dùng JSON Pointer, hãy thống nhất escape ký tự đặc biệt theo cú pháp JSON Pointer; nếu framework chỉ trả đường dẫn Bean Validation như `items[0].quantity`, cần ánh xạ cẩn thận hoặc tài liệu hóa định dạng đó.
+The `errors` array and `pointer` layout here are **API-defined extensions**, not mandatory RFC 9457 properties. When using JSON Pointer, consistently escape special characters per JSON Pointer syntax; if the framework only emits Bean Validation paths like `items[0].quantity`, map them carefully or document that format.
 
-Không đưa stack trace, câu SQL, password, token, dữ liệu thẻ thanh toán, thông tin tài khoản nội bộ hoặc exception class không cần thiết vào response. Có thể log chi tiết kỹ thuật phía server với kiểm soát truy cập và gắn `traceId` để điều tra.
+Never expose stack traces, SQL queries, passwords, tokens, payment card data, internal account info, or unnecessary exception class names in responses. Log technical details server-side under access controls and attach a `traceId` for investigation.
 
-### Nội dung phản hồi phải phù hợp ngữ cảnh
+### Response Content Must Fit the Context
 
-- `400`: nêu loại lỗi cú pháp/định dạng. Không cần trả lại toàn bộ body sai cú pháp.
-- `415`: chỉ ra loại media type được hỗ trợ. Với `PATCH`, header `Accept-Patch` có thể công bố patch document media types; với content coding không hỗ trợ có thể dùng tín hiệu thích hợp theo đặc tả liên quan.
-- `422`: chỉ ra trường nào hoặc quy tắc nào thất bại, dùng **mã lỗi ổn định** để client tạo UX tốt.
+- `400`: state the type of syntax/format error. No need to echo back the entire malformed body.
+- `415`: indicate which media types are supported. For `PATCH`, `Accept-Patch` can advertise patch document media types; for unsupported content coding, use appropriate signals per relevant specs.
+- `422`: identify which field or rule failed, using **stable error codes** so clients can build good UX.
 
-Đừng lạm dụng nhiều extension không có mô tả: một hợp đồng rõ ràng tốt hơn response chứa quá nhiều trường tùy hứng.
+Avoid overusing undocumented extensions: one clear contract beats responses packed with arbitrary fields.
 
-## 7. Thiết kế hợp đồng OpenAPI cho ba mã
+## 7. Designing the OpenAPI Contract for the Three Codes
 
-Ví dụ OpenAPI 3.0 mô tả endpoint `POST /orders` chỉ chấp nhận JSON, trả resource mới khi thành công, và trả Problem Details khi có lỗi:
+OpenAPI 3.0 example describing `POST /orders` accepting only JSON, returning the created resource on success, and returning Problem Details on errors:
 
 ```yaml
 openapi: 3.0.3
@@ -321,7 +321,7 @@ info:
 paths:
   /orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -330,10 +330,10 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn hàng đã được tạo
+          description: Order created
           headers:
             Location:
-              description: URI của đơn hàng mới
+              description: URI of the new order
               schema:
                 type: string
           content:
@@ -343,19 +343,19 @@ paths:
                 properties:
                   id: { type: string }
         '400':
-          description: Cú pháp hoặc cấu trúc request sai
+          description: Invalid request syntax or structure
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '415':
-          description: Content-Type hoặc Content-Encoding không hỗ trợ
+          description: Unsupported Content-Type or Content-Encoding
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Nội dung đúng cú pháp nhưng không thỏa quy tắc
+          description: Syntactically valid content that violates rules
           content:
             application/problem+json:
               schema:
@@ -389,7 +389,7 @@ components:
         instance: { type: string, format: uri-reference }
         errors:
           type: array
-          description: Extension riêng cho lỗi validation
+          description: Custom extension for validation errors
           items:
             type: object
             properties:
@@ -398,33 +398,33 @@ components:
               message: { type: string }
 ```
 
-Một số lưu ý khi đọc hợp đồng:
+Notes when reading the contract:
 
-1. `requestBody.content` công bố media type mà thao tác chấp nhận. Nếu endpoint hỗ trợ nhiều media type, phải mô tả và kiểm thử từng loại.
-2. OpenAPI schema giúp client hiểu dữ liệu hợp lệ, nhưng **không tự định nghĩa chính sách trả 400 hay 422**. Điều đó thể hiện qua mô tả response và behavior thực.
-3. Các response 4xx nên dùng schema chung, nhưng lỗi `415` có thể bổ sung `supportedMediaTypes`, lỗi `422` có `errors`.
-4. Nếu hỗ trợ `application/merge-patch+json`, `application/json-patch+json` hoặc vendor media type, hãy ghi media type chính xác; dấu `+json` không có nghĩa endpoint tự động hỗ trợ mọi kiểu có hậu tố đó.
-5. OpenAPI không thay thế kiểm thử. Hãy xác minh cả response status, `Content-Type`, body và những trường extension.
+1. `requestBody.content` advertises the media types the operation accepts. If an endpoint supports multiple media types, document and test each one.
+2. OpenAPI schemas help clients understand valid data, yet **do not themselves define the policy to return 400 or 422**. That is expressed via response descriptions and actual behavior.
+3. 4xx responses should share a common schema, while `415` can add `supportedMediaTypes` and `422` can include `errors`.
+4. If supporting `application/merge-patch+json`, `application/json-patch+json`, or a vendor media type, list the exact media type; the `+json` suffix does not mean an endpoint automatically accepts every suffixed type.
+5. OpenAPI does not replace testing. Verify response status, `Content-Type`, body, and extension fields.
 
-## 8. Thực hành triển khai với Java và Spring MVC
+## 8. Implementation Practice with Java and Spring MVC
 
-Trong Spring MVC, các điểm bắt lỗi thường gặp:
+In Spring MVC, common interception points:
 
-| Giai đoạn | Exception thường gặp | Status mặc định trong nhiều cấu hình Spring MVC | Chính sách bài học |
+| Stage | Common Exception | Default Status in Many Spring MVC Configs | Lesson Policy |
 | --- | --- | --- | --- |
-| Kiểm tra media type đầu vào của handler có `consumes` | `HttpMediaTypeNotSupportedException` | 415 | Giữ **415** |
-| Đọc/binding body JSON không thành công | `HttpMessageNotReadableException` | 400 | Giữ **400** |
-| `@Valid @RequestBody` không đạt Bean Validation | `MethodArgumentNotValidException` | 400 | **Tùy chỉnh 422** để phân biệt validation sau parse |
-| Query param không chuyển được sang kiểu mong muốn | `MethodArgumentTypeMismatchException` | 400 | Giữ **400** |
-| Bất biến nghiệp vụ không thỏa khi đã có dữ liệu hợp lệ | Exception miền do ứng dụng định nghĩa | Không có mặc định thống nhất | Ánh xạ **422** hoặc status khác đúng ngữ nghĩa |
+| Check input media type on handler with `consumes` | `HttpMediaTypeNotSupportedException` | 415 | Keep **415** |
+| JSON body read/binding fails | `HttpMessageNotReadableException` | 400 | Keep **400** |
+| `@Valid @RequestBody` fails Bean Validation | `MethodArgumentNotValidException` | 400 | **Customize 422** to distinguish post-parse validation |
+| Query param cannot convert to target type | `MethodArgumentTypeMismatchException` | 400 | Keep **400** |
+| Business invariant fails on valid data | App-defined domain exception | No uniform default | Map to **422** or other semantically accurate status |
 
-Các tên exception là ví dụ cho luồng xử lý MVC thông dụng; cách phát sinh cụ thể phụ thuộc message converter, kiểu dữ liệu, validator, cấu hình và phiên bản Spring. Không dùng một handler bắt `Exception` rồi ép tất cả thành `422`.
+Exception names are examples for common MVC flows; exact behavior depends on message converters, data types, validators, configuration, and Spring version. Never write one handler catching `Exception` and forcing everything into `422`.
 
-### 8.1. Controller mô tả media type và validation
+### 8.1. Controller Declaring Media Type and Validation
 
 ```java
-// Minh họa Spring MVC và Jakarta Bean Validation.
-// Các annotation/import, lớp OrderService/OrderCreated được rút gọn.
+// Illustrates Spring MVC and Jakarta Bean Validation.
+// Annotations/imports and OrderService/OrderCreated classes are condensed.
 
 record OrderLine(
     @NotBlank String sku,
@@ -460,12 +460,12 @@ class OrderController {
 }
 ```
 
-Thuộc tính `consumes` diễn tả request media type; `produces` diễn tả response thành công. Việc trả `application/problem+json` cho response lỗi có thể được Spring xử lý bằng `ProblemDetail` hoặc handler riêng. `@Valid` chỉ kích hoạt validation khi có validator phù hợp trong ứng dụng.
+The `consumes` attribute declares request media types; `produces` declares success responses. Returning `application/problem+json` on error responses can be handled by Spring via `ProblemDetail` or a custom handler. `@Valid` only triggers validation when an appropriate validator is present in the app.
 
-### 8.2. Ánh xạ exception thành Problem Details
+### 8.2. Mapping Exceptions to Problem Details
 
 ```java
-// Ví dụ Spring MVC (Spring Framework 6+), rút gọn import.
+// Spring MVC example (Spring Framework 6+), imports condensed.
 @RestControllerAdvice
 class ApiProblemHandler {
 
@@ -476,8 +476,8 @@ class ApiProblemHandler {
         return problem(
             HttpStatus.UNSUPPORTED_MEDIA_TYPE,
             "unsupported-media-type",
-            "Định dạng nội dung không được hỗ trợ",
-            "Hãy gửi Content-Type: application/json."
+            "Unsupported content format",
+            "Please send Content-Type: application/json."
         );
     }
 
@@ -488,8 +488,8 @@ class ApiProblemHandler {
         return problem(
             HttpStatus.BAD_REQUEST,
             "malformed-request",
-            "Nội dung yêu cầu không hợp lệ",
-            "Không thể đọc request body theo cú pháp được khai báo."
+            "Invalid request content",
+            "Unable to read request body with the declared syntax."
         );
     }
 
@@ -499,20 +499,20 @@ class ApiProblemHandler {
     ) {
         ProblemDetail body = ProblemDetail.forStatusAndDetail(
             HttpStatus.UNPROCESSABLE_ENTITY,
-            "Một hoặc nhiều trường không thỏa quy tắc."
+            "One or more fields failed validation rules."
         );
-        body.setTitle("Dữ liệu không hợp lệ");
+        body.setTitle("Invalid data");
         body.setType(URI.create(
             "https://api.example.test/problems/validation-failed"
         ));
 
-        // Extension "errors" do API định nghĩa.
+        // API-defined "errors" extension.
         body.setProperty("errors",
             ex.getBindingResult().getFieldErrors().stream()
                 .map(e -> Map.of(
                     "field", e.getField(),
                     "code", "invalid_value",
-                    "message", "Giá trị không hợp lệ"
+                    "message", "Invalid value"
                 ))
                 .toList()
         );
@@ -538,19 +538,19 @@ class ApiProblemHandler {
 }
 ```
 
-Đây là **mẫu kỹ thuật để học cơ chế ánh xạ**, chưa bao gồm toàn bộ import, xử lý exception nghiệp vụ, content negotiation, i18n, `instance`, logging và security. `Map.of` không chấp nhận giá trị null; ví dụ cố ý sử dụng chuỗi thông báo cố định để tránh trả về message/null bất ngờ hoặc dữ liệu người dùng nhạy cảm. Trong sản phẩm thực, xây dựng error code có nghĩa và mapping field path (kể cả phần tử danh sách) để client có thể xác định đúng trường.
+This is a **technical sample to learn the mapping mechanism**, omitting full imports, business exception handling, content negotiation, i18n, `instance`, logging, and security. `Map.of` rejects null values; the example deliberately uses fixed message strings to avoid unexpected null/internal messages or sensitive user data. In real products, emit meaningful error codes and mapped field paths (including list elements) so clients can pinpoint the right field.
 
-Spring thường phân loại lỗi JSON deserialize trước Bean Validation. Nếu API chọn `422` cho mọi lỗi JSON Schema sau parse, nhưng dùng DTO không deserialize được kiểu, bạn cần chiến lược validation phù hợp và kiểm thử từng trường hợp; **chỉ thêm một `@ExceptionHandler` không thể tự biến mọi lỗi shape thành 422**.
+Spring normally resolves JSON deserialization errors before Bean Validation. If an API picks `422` for all post-parse JSON Schema errors yet uses DTOs that fail deserializing mismatched types, you need an appropriate validation strategy and per-case tests; **merely adding an `@ExceptionHandler` cannot turn every shape error into 422**.
 
-### 8.3. Ánh xạ lỗi nghiệp vụ
+### 8.3. Mapping Business Errors
 
-Một ngoại lệ miền như `InvalidOrderPeriod` (ngày kết thúc sớm hơn ngày bắt đầu) có thể ánh xạ `422`. Còn `OrderAlreadyExists` hoặc cập nhật phiên bản stale nên cân nhắc `409`/`412`. Giữ exception miền tách khỏi HTTP ở tầng nghiệp vụ, rồi ánh xạ tại tầng API; tránh để logic domain ném `HttpMessageNotReadableException` hoặc phụ thuộc trực tiếp vào HTTP.
+A domain exception like `InvalidOrderPeriod` (end date earlier than start date) can map to `422`. Meanwhile, `OrderAlreadyExists` or stale-version updates should consider `409`/`412`. Keep domain exceptions decoupled from HTTP in the business layer, and map them at the API layer; avoid letting domain logic throw `HttpMessageNotReadableException` or depend directly on HTTP.
 
-## 9. Kiểm thử API bằng cURL
+## 9. Testing the API with cURL
 
-Các ví dụ dùng cùng endpoint, giả định server hỗ trợ JSON và áp dụng quy ước `422` cho Bean Validation. Thay `https://api.example.test` bằng địa chỉ môi trường thử nghiệm của bạn khi thực thi.
+Examples use the same endpoint, assuming the server supports JSON and applies the `422` policy for Bean Validation. Replace `https://api.example.test` with your test environment address when running.
 
-### Test A: JSON sai cú pháp → 400
+### Test A: Malformed JSON -> 400
 
 ```bash
 curl -i -X POST 'https://api.example.test/orders' \
@@ -558,9 +558,9 @@ curl -i -X POST 'https://api.example.test/orders' \
   --data-binary '{"customerId":"cus-128","items":['
 ```
 
-Kỳ vọng: HTTP **400**, `Content-Type: application/problem+json`, loại lỗi `malformed-request` hoặc `malformed-json` theo hợp đồng.
+Expected: HTTP **400**, `Content-Type: application/problem+json`, error type `malformed-request` or `malformed-json` per contract.
 
-### Test B: Media type không được hỗ trợ → 415
+### Test B: Unsupported Media Type -> 415
 
 ```bash
 curl -i -X POST 'https://api.example.test/orders' \
@@ -568,9 +568,9 @@ curl -i -X POST 'https://api.example.test/orders' \
   --data-binary '<order><customerId>cus-128</customerId></order>'
 ```
 
-Kỳ vọng: HTTP **415**, body nói rõ media type được chấp nhận. Đừng chỉ kiểm tra nội dung chữ trong `detail`; kiểm tra cả mã và `type`.
+Expected: HTTP **415**, body stating supported media types. Do not check only prose in `detail`; assert both code and `type`.
 
-### Test C: JSON hợp lệ, quantity âm → 422
+### Test C: Valid JSON, Negative Quantity -> 422
 
 ```bash
 curl -i -X POST 'https://api.example.test/orders' \
@@ -578,9 +578,9 @@ curl -i -X POST 'https://api.example.test/orders' \
   --data-binary '{"customerId":"cus-128","items":[{"sku":"BOOK-01","quantity":-2}]}'
 ```
 
-Kỳ vọng: HTTP **422**, có mã lỗi validation, chỉ ra trường `items[0].quantity` hoặc JSON Pointer tương ứng.
+Expected: HTTP **422**, validation error code, pointing to `items[0].quantity` or the matching JSON Pointer.
 
-### Test D: JSON hợp lệ → 201
+### Test D: Valid JSON -> 201
 
 ```bash
 curl -i -X POST 'https://api.example.test/orders' \
@@ -588,32 +588,32 @@ curl -i -X POST 'https://api.example.test/orders' \
   --data-binary '{"customerId":"cus-128","items":[{"sku":"BOOK-01","quantity":2}]}'
 ```
 
-Kỳ vọng: HTTP **201 Created** nếu nghiệp vụ tạo đơn hoàn tất đồng bộ, có `Location` trỏ tới resource đã tạo. Nếu API thiết kế xử lý bất đồng bộ, có thể trả `202 Accepted` với cơ chế kiểm tra trạng thái theo hợp đồng.
+Expected: HTTP **201 Created** if order creation completes synchronously, with `Location` pointing to the created resource. If designed asynchronously, `202 Accepted` with a status-checking mechanism per contract.
 
-### Kiểm thử tự động phải bao phủ ít nhất
+### Automated Tests Should Cover at Least
 
-| Kiểm thử | Nội dung đầu vào | Status cần xác nhận | Kiểm tra bổ sung |
+| Test | Input Content | Status to Assert | Additional Checks |
 | --- | --- | --- | --- |
-| Malformed JSON | Thiếu ngoặc / dấu phẩy sai | 400 | `type`, `status`, không lộ parser stack trace |
-| Unsupported body media type | `Content-Type: text/plain` | 415 | Tài liệu định dạng hỗ trợ |
-| Unsupported content coding | `Content-Encoding` không được hỗ trợ | 415 **nếu server từ chối vì coding** | Không nhầm lỗi giải nén hỏng với unsupported |
-| Semantic invalid body | `quantity=-1` | 422 | Đường dẫn trường và error code ổn định |
-| Invalid query param | `page=abc` | 400 | Lỗi gắn với query, không nói JSON sai |
-| Unsupported response type | `Accept` không thể đáp ứng | 406 nếu endpoint thực hiện strict negotiation | Không dùng 415 |
-| Resource state conflict | Đơn trùng/chuyển trạng thái trái phép | 409 theo hợp đồng | Client có hướng giải quyết |
-| Optimistic concurrency | `If-Match` không khớp | 412 | ETag/điều kiện chính xác |
-| Authentication/authorization | Không token / thiếu quyền | 401 / 403 | Không bị biến thành lỗi validation |
-| Valid create | JSON đúng và nghiệp vụ thành công | 201 hoặc 202 theo hợp đồng | Có identifier, `Location` hoặc URL theo dõi |
+| Malformed JSON | Missing brace / bad comma | 400 | `type`, `status`, no parser stack trace leaked |
+| Unsupported body media type | `Content-Type: text/plain` | 415 | Document supported formats |
+| Unsupported content coding | Unsupported `Content-Encoding` | 415 **if rejected due to coding** | Do not confuse corrupt decompression with unsupported |
+| Semantic invalid body | `quantity=-1` | 422 | Stable field path and error code |
+| Invalid query param | `page=abc` | 400 | Error tied to query, not claiming bad JSON |
+| Unsupported response type | Unsatisfiable `Accept` | 406 if endpoint enforces strict negotiation | Do not use 415 |
+| Resource state conflict | Duplicate order / illegal state transition | 409 per contract | Client has resolution guidance |
+| Optimistic concurrency | Stale `If-Match` | 412 | Accurate ETag/precondition |
+| Authentication/authorization | Missing token / insufficient rights | 401 / 403 | Not turned into validation error |
+| Valid create | Valid JSON and business success | 201 or 202 per contract | Has identifier, `Location`, or tracking URL |
 
-Một **contract test** tốt kiểm tra status, header, schema và mã lỗi ổn định. Tránh dùng message tiếng Việt/tiếng Anh làm khóa xử lý vì nội dung hiển thị có thể được bản địa hóa.
+A good **contract test** verifies status, headers, schema, and stable error codes. Avoid using localized prose messages as branching keys since display text can be localized.
 
-## 10. Media type trong PATCH, multipart và API phiên bản hóa
+## 10. Media Types in PATCH, Multipart, and Versioned APIs
 
-Các trường hợp nâng cao khiến `415` thường bị sử dụng sai:
+Advanced scenarios where `415` is often misused:
 
-### JSON Patch và Merge Patch
+### JSON Patch and Merge Patch
 
-Ví dụ một resource hỗ trợ `PATCH` với `application/json-patch+json`, nhưng client gửi:
+Suppose a resource supports `PATCH` with `application/json-patch+json`, yet the client sends:
 
 ```http
 PATCH /orders/ord-128 HTTP/1.1
@@ -623,39 +623,39 @@ Content-Type: application/merge-patch+json
 {"status":"CANCELLED"}
 ```
 
-Nếu endpoint **không hỗ trợ merge patch**, phản hồi hợp lý là `415`. Server có thể công bố `Accept-Patch: application/json-patch+json` theo giao thức PATCH. Nếu body dùng đúng media type và JSON hợp lệ, nhưng thao tác patch không thể áp dụng vào resource hiện tại, cần phân biệt `422` với `409`/`412` dựa trên nguyên nhân cụ thể và điều kiện HTTP.
+If the endpoint **does not support merge patch**, an appropriate response is `415`. The server can advertise `Accept-Patch: application/json-patch+json` per PATCH protocol. If the body uses the right media type and valid JSON, yet the patch operations cannot apply to the current resource, distinguish `422` from `409`/`412` based on the specific cause and HTTP preconditions.
 
-### Multipart và tải tệp
+### Multipart and File Uploads
 
-`multipart/form-data` chỉ được nhận nếu endpoint có hợp đồng hỗ trợ multipart. Tải file vào endpoint chỉ nhận JSON thường là `415`. Nếu media type đã đúng nhưng ảnh không đạt yêu cầu nghiệp vụ (ví dụ kích thước ảnh trong giới hạn byte nhưng tỉ lệ không được chấp nhận), `422` có thể phù hợp; nếu file vượt giới hạn request body do server đặt ra, cân nhắc `413`.
+`multipart/form-data` is accepted only if the endpoint contract supports multipart. Uploading a file to a JSON-only endpoint typically returns `415`. If the media type is right yet an image fails business rules (e.g., byte size within limit but unacceptable aspect ratio), `422` can fit; if the file exceeds the server's request body limit, consider `413`.
 
-### Vendor media type
+### Vendor Media Types
 
-`application/vnd.example.order.v2+json` là media type cụ thể. Một endpoint hỗ trợ `application/json` **không mặc nhiên** hỗ trợ mọi vendor media type có hậu tố `+json`. Hãy ghi rõ danh sách `consumes`, hành vi chuyển đổi version và lỗi `415`.
+`application/vnd.example.order.v2+json` is a specific media type. An endpoint supporting `application/json` **does not automatically** support every vendor media type ending in `+json`. Document the `consumes` list, version conversion behavior, and `415` errors explicitly.
 
-## 11. Idempotency, cache và khả năng retry sau lỗi
+## 11. Idempotency, Caching, and Retry Behavior After Errors
 
-Status 4xx giúp client nhận ra lỗi có thể sửa, nhưng client phải có chiến lược **retry có kiểm soát**:
+4xx statuses help clients spot fixable errors, yet clients still need a **controlled retry strategy**:
 
-| Trạng thái | Client thường nên làm gì? | Có nên retry nguyên request? |
+| Status | What Should the Client Usually Do? | Should It Retry the Exact Request? |
 | --- | --- | --- |
-| 400 | Sửa cấu trúc, cú pháp hoặc tham số | **Không**, nếu input không đổi |
-| 415 | Đổi `Content-Type`/`Content-Encoding` và serialization đúng hợp đồng | **Không**, khi gửi lại y hệt |
-| 422 | Yêu cầu người dùng sửa trường hoặc giải quyết rule bị vi phạm | **Không**, nếu nội dung không đổi |
-| 409 | Nạp trạng thái hiện tại hoặc theo hướng dẫn conflict handling | Chỉ khi đã giải quyết xung đột |
-| 429, 503 | Chờ theo chính sách, `Retry-After` nếu có, backoff với jitter | Có thể, khi an toàn và phù hợp hợp đồng |
+| 400 | Fix structure, syntax, or parameters | **No**, if input is unchanged |
+| 415 | Change `Content-Type`/`Content-Encoding` and serialization per contract | **No**, when resending identically |
+| 422 | Ask user to fix fields or resolve violated rules | **No**, if content is unchanged |
+| 409 | Fetch current state or follow conflict-handling instructions | Only once conflict is resolved |
+| 429, 503 | Wait per policy, `Retry-After` if present, backoff with jitter | Possibly, when safe and permitted by contract |
 
-`POST` có thể gây tác dụng phụ. Nếu client timeout sau khi gửi yêu cầu hợp lệ, **không biết chắc server đã tạo resource hay chưa**. Thiết kế idempotency key và chống trùng là bài toán riêng; việc trả `400`, `415`, `422` chính xác **không giải quyết** được giao dịch bị lặp khi kết nối mất sau commit.
+`POST` can cause side effects. If a client times out after sending a valid request, it **cannot be sure whether the server already created the resource**. Designing idempotency keys and deduplication is a separate problem; returning accurate `400`, `415`, and `422` responses **does not prevent** duplicate transactions when connectivity drops after commit.
 
-Đối với cache: theo mặc định, không nên cho rằng bất cứ response lỗi 4xx nào cũng có thể được shared cache lưu để phục vụ nhiều người dùng. Chính sách cache phụ thuộc status, header và ngữ cảnh; lỗi chứa thông tin riêng tư nên có điều khiển cache phù hợp, ví dụ `Cache-Control: no-store` khi cần. Đặc biệt không để cache chung lưu các chi tiết validation chứa dữ liệu người dùng.
+Regarding caching: by default, do not assume every 4xx error response can be stored by a shared cache for multiple users. Cacheability depends on status, headers, and context; errors containing private info should include proper cache controls, e.g., `Cache-Control: no-store` when needed. Never allow shared caches to store validation details containing user data.
 
-## 12. Bảo mật và khả năng quan sát khi xử lý lỗi
+## 12. Security and Observability in Error Handling
 
-**Bảo mật:** Mã status đúng không quan trọng bằng việc không rò rỉ thông tin. Với resource nhạy cảm, tầng xác thực/phân quyền có thể từ chối trước khi validate body. Không tiết lộ tồn tại của tài khoản, secret, cấu trúc DB, query SQL hoặc thông tin nội bộ chỉ để response 422 có “đủ detail”.
+**Security:** Returning the right status code matters less than avoiding data leaks. For sensitive resources, authentication/authorization layers may reject before body validation runs. Do not disclose account existence, secrets, DB schemas, SQL queries, or internal details just to give a 422 response "plenty of detail."
 
-**Khả năng quan sát:** ghi metrics theo `route`, `method`, `status` và `problem.type`; tránh dùng user ID, URI có giá trị biến động hoặc message tự do làm nhãn metrics vì số lượng giá trị có thể tăng rất lớn. Gắn request ID/trace ID để tìm log nhưng che hoặc loại bỏ payload nhạy cảm.
+**Observability:** record metrics by `route`, `method`, `status`, and `problem.type`; avoid using user IDs, dynamic URI values, or free-form messages as metric labels to prevent cardinality explosion. Attach request ID/trace ID for log lookup while masking or stripping sensitive payloads.
 
-Một ví dụ log ở phía server:
+Example server-side log entry:
 
 ```json
 {
@@ -669,77 +669,77 @@ Một ví dụ log ở phía server:
 }
 ```
 
-Tỷ lệ `400` tăng bất thường có thể do client deploy lỗi hoặc thay đổi parser. `415` tăng có thể là tín hiệu hợp đồng media type chưa được cập nhật cùng SDK/client. `422` tăng có thể liên quan UX, form validation hoặc quy tắc nghiệp vụ mới. Nhưng một làn sóng `422` cũng có thể do bug server vô tình ánh xạ tất cả exception thành 422: luôn phân tích theo nguyên nhân và request sample đã được ẩn dữ liệu.
+An unusual spike in `400` may indicate a buggy client deploy or parser change. Rising `415` can signal a media-type contract mismatch between SDK/client and server. Rising `422` may point to UX issues, form validation, or new business rules. Yet a wave of `422`s can also come from a server bug accidentally mapping all exceptions to 422: always inspect root causes and redacted request samples.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-1. **Trả 422 cho JSON sai cú pháp:** validation nghiệp vụ chưa thể chạy khi parser chưa tạo được dữ liệu. Dùng 400 cho lỗi cú pháp theo quy ước bài học.
-2. **Trả 400 khi không hỗ trợ Content-Type nhưng contract đã cam kết 415:** client không biết nên đổi cách serialize; sử dụng 415 khi lỗi thuộc media type.
-3. **Trả 415 vì client đặt `Accept` không đúng:** nhầm request representation với response negotiation; kiểm tra 406 nếu hợp đồng áp dụng.
-4. **Trả 422 cho DB outage hoặc timeout:** quy trách nhiệm cho client dù lỗi do server/phụ thuộc.
-5. **Gộp toàn bộ vi phạm quy tắc vào 422 mà không phân biệt conflict/precondition:** client không biết cần sửa body hay đọc lại trạng thái.
-6. **Spring tự động 400 cho `@Valid` dù OpenAPI ghi 422:** tài liệu và runtime không khớp; cần handler phù hợp hoặc sửa tài liệu.
-7. **Trả error message không ổn định:** client phải parse ngôn ngữ tự nhiên; cần `type` và `code` có nghĩa.
-8. **Trả lỗi trường nhưng không rõ đường dẫn:** khó hiển thị lỗi cho mảng item; dùng field path hoặc JSON Pointer có hợp đồng.
-9. **Trả toàn bộ exception hoặc body gốc:** làm lộ dữ liệu nhạy cảm, tăng nguy cơ bảo mật.
-10. **Không kiểm tra 4xx trong CI:** đổi framework/message converter làm status thay đổi mà client không được báo trước.
+1. **Returning 422 for malformed JSON:** business validation cannot run when the parser fails to build data. Use 400 for syntax errors under lesson conventions.
+2. **Returning 400 for unsupported Content-Type when the contract promised 415:** the client does not know to change serialization; use 415 for media-type errors.
+3. **Returning 415 because the client set the wrong `Accept`:** confuses request representation with response negotiation; check 406 if the contract enforces it.
+4. **Returning 422 for DB outages or timeouts:** blames the client for a server/dependency failure.
+5. **Lumping all rule violations into 422 without separating conflicts/preconditions:** clients cannot tell whether to edit the body or re-read state.
+6. **Spring defaulting to 400 for `@Valid` while OpenAPI says 422:** docs and runtime diverge; add an appropriate handler or update the docs.
+7. **Returning unstable error messages:** forces clients to parse natural language; provide meaningful `type` and `code`.
+8. **Returning field errors without clear paths:** hard to display errors for array items; use contractual field paths or JSON Pointers.
+9. **Returning full exceptions or raw request bodies:** exposes sensitive data and increases security risk.
+10. **Not testing 4xx in CI:** upgrading frameworks/message converters silently alters statuses without warning clients.
 
-## 14. Bài thực hành phân loại và thiết kế response
+## 14. Practice Exercise: Classifying and Designing Responses
 
-Bạn phụ trách `POST /orders`. Hợp đồng chỉ nhận `application/json`, các dòng hàng có `quantity >= 1`, `customerId` không được rỗng, không cho tạo lại đơn với `externalOrderId` đã tồn tại. Định nghĩa chính sách:
+You own `POST /orders`. The contract only accepts `application/json`, line items must have `quantity >= 1`, `customerId` cannot be blank, and duplicate orders with an existing `externalOrderId` are disallowed. Define the policy:
 
-- Dữ liệu không parse được hoặc tham số request sai định dạng: `400`.
-- Body media type không được hỗ trợ: `415`.
-- Dữ liệu body parse được nhưng vi phạm validation: `422`.
-- Trùng `externalOrderId` với đơn đang tồn tại: `409`.
-- Dữ liệu hợp lệ được tạo đồng bộ: `201`.
+- Unparseable data or malformed request parameters: `400`.
+- Unsupported body media type: `415`.
+- Parseable body failing validation: `422`.
+- Duplicate `externalOrderId` matching an existing order: `409`.
+- Valid data created synchronously: `201`.
 
-### Nhiệm vụ A: phân loại
+### Task A: Classification
 
-| # | Tình huống | Đáp án đề xuất | Giải thích |
+| # | Scenario | Suggested Answer | Explanation |
 | --- | --- | --- | --- |
-| 1 | `Content-Type: application/json`; body `{"items":[}` | **400** | JSON parse lỗi |
-| 2 | `Content-Type: text/plain`; body `{"items":[]}` | **415** | Media type không được hỗ trợ |
-| 3 | `Content-Type: application/json`; body `{"customerId":"c1","items":[]}` | **422** | JSON hợp lệ, vi phạm minItems |
-| 4 | `Content-Type: application/json`; `quantity:0` | **422** | Quy tắc số lượng |
-| 5 | `Content-Type: application/json`; thiếu dấu phẩy giữa hai trường | **400** | Cú pháp sai |
-| 6 | `Content-Type: application/xml`; body XML hợp lệ | **415** | Không chấp nhận XML |
-| 7 | `Accept: application/xml`; body JSON hợp lệ | **406** nếu không có response representation phù hợp và áp dụng strict negotiation | Đây là thương lượng response |
-| 8 | `externalOrderId` đã tồn tại | **409** | Xung đột tài nguyên |
-| 9 | Server không kết nối được DB | **5xx** thích hợp | Lỗi phía server, không phải payload |
-| 10 | `Content-Type: application/json`; dữ liệu hợp lệ và tạo xong | **201** | Resource mới được tạo |
+| 1 | `Content-Type: application/json`; body `{"items":[}` | **400** | JSON parse error |
+| 2 | `Content-Type: text/plain`; body `{"items":[]}` | **415** | Media type unsupported |
+| 3 | `Content-Type: application/json`; body `{"customerId":"c1","items":[]}` | **422** | Valid JSON, violates minItems |
+| 4 | `Content-Type: application/json`; `quantity:0` | **422** | Quantity rule |
+| 5 | `Content-Type: application/json`; missing comma between two fields | **400** | Syntax error |
+| 6 | `Content-Type: application/xml`; valid XML body | **415** | XML not accepted |
+| 7 | `Accept: application/xml`; valid JSON body | **406** if no matching response representation and strict negotiation applies | Response negotiation |
+| 8 | `externalOrderId` already exists | **409** | Resource conflict |
+| 9 | Server cannot connect to DB | Appropriate **5xx** | Server failure, not payload |
+| 10 | `Content-Type: application/json`; valid data and creation completed | **201** | New resource created |
 
-### Nhiệm vụ B: thiết kế hợp đồng lỗi
+### Task B: Error Contract Design
 
-Tạo ba Problem Details response cho tình huống 1, 2 và 3. Mỗi response phải có `type`, `title`, `status`, `detail` an toàn. Với 422, thêm mảng `errors` chỉ rõ `/items` và mã `min_items`. Với 415, thêm danh sách media type được hỗ trợ. Nêu rõ các thuộc tính bổ sung nào là extension riêng của API.
+Create three Problem Details responses for scenarios 1, 2, and 3. Each response must have `type`, `title`, `status`, and a safe `detail`. For 422, add an `errors` array pointing to `/items` and code `min_items`. For 415, add the list of supported media types. State which extra properties are custom API extensions.
 
-### Nhiệm vụ C: triển khai và kiểm thử Spring
+### Task C: Spring Implementation and Testing
 
-Tạo DTO `CreateOrderRequest` sử dụng Bean Validation và endpoint `@PostMapping(consumes = "application/json")`. Viết `@RestControllerAdvice` ánh xạ:
+Create DTO `CreateOrderRequest` using Bean Validation and an endpoint `@PostMapping(consumes = "application/json")`. Write `@RestControllerAdvice` mapping:
 
-- `HttpMessageNotReadableException` → `400`.
-- `HttpMediaTypeNotSupportedException` → `415`.
-- `MethodArgumentNotValidException` → `422` theo chính sách bài tập.
+- `HttpMessageNotReadableException` -> `400`.
+- `HttpMediaTypeNotSupportedException` -> `415`.
+- `MethodArgumentNotValidException` -> `422` per exercise policy.
 
-Viết ba kiểm thử HTTP gửi sai cú pháp, sai media type, sai `quantity` và kiểm tra cả `status`, `Content-Type`, `problem.type`, `problem.status`. Thêm một kiểm thử `Accept` không hỗ trợ response và một kiểm thử tạo đơn hợp lệ.
+Write three HTTP tests sending bad syntax, bad media type, and bad `quantity`, verifying `status`, `Content-Type`, `problem.type`, and `problem.status`. Add one test for unsupported response `Accept` and one test for valid order creation.
 
-### Nhiệm vụ D: review hợp đồng
+### Task D: Contract Review
 
-Kiểm tra OpenAPI đã công bố `requestBody.content` chính xác chưa, status code 400/415/422 có schema lỗi chung chưa, việc thực thi Java/Spring có khớp tài liệu không. Mô tả hành vi retry của client sau từng loại lỗi. Đưa ra ví dụ khiến bạn chọn 409 thay vì 422 và giải thích tại sao.
+Verify that OpenAPI publishes `requestBody.content` accurately, 400/415/422 statuses share a common error schema, and the Java/Spring implementation matches documentation. Describe client retry behavior after each error type. Give an example where you would pick 409 over 422 and explain why.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Hai request có cùng chuỗi JSON hợp lệ nhưng `Content-Type` khác nhau có thể trả 415 và 422 trong những điều kiện nào?
-2. JSON hợp lệ về cú pháp nhưng thiếu trường bắt buộc phải trả 422 trong mọi framework không? Bạn sẽ làm gì để thống nhất hợp đồng?
-3. Vì sao `Accept: application/xml` không phải lý do để trả 415?
-4. `Content-Encoding` có vai trò gì trong quyết định dùng 415?
-5. Khi nào `409 Conflict` truyền đạt đúng hơn `422 Unprocessable Content`?
-6. Tại sao lỗi không kết nối được PostgreSQL không nên bị ánh xạ thành 422?
-7. Spring MVC thường trả status nào khi `@RequestBody @Valid` không đạt validation? Cần thay đổi gì nếu muốn 422?
-8. `type` và `title` trong Problem Details khác nhau thế nào về độ ổn định cho client?
-9. Vì sao `errors` có JSON Pointer không tự trở thành thuộc tính chuẩn bắt buộc của RFC 9457?
-10. Với thao tác POST tạo đơn, vì sao retry sau timeout cần idempotency dù response 400/415/422 đã được thiết kế rõ?
-11. Bạn sẽ dùng những kiểm thử nào để chứng minh contract OpenAPI và code Java/Spring không lệch nhau?
-12. Một đợt tăng đột biến 415 sau triển khai mobile app gợi ý điều gì về phối hợp phiên bản client/server?
+1. Under what conditions can two requests with the exact same valid JSON string but different `Content-Type` headers return 415 and 422?
+2. Must syntactically valid JSON missing a required field return 422 in every framework? How would you align the contract?
+3. Why is `Accept: application/xml` not a reason to return 415?
+4. What role does `Content-Encoding` play in deciding to use 415?
+5. When does `409 Conflict` convey the issue more accurately than `422 Unprocessable Content`?
+6. Why should a failure to connect to PostgreSQL never be mapped to 422?
+7. Which status does Spring MVC normally return when `@RequestBody @Valid` fails validation? What must change if you want 422?
+8. How do `type` and `title` in Problem Details differ in stability for clients?
+9. Why does `errors` with JSON Pointer not automatically become a mandatory RFC 9457 standard property?
+10. For a POST order-creation operation, why do retries after timeouts still need idempotency even when 400/415/422 responses are clearly designed?
+11. Which tests would you use to prove the OpenAPI contract and Java/Spring code do not drift apart?
+12. What does a sudden spike in 415 after a mobile app rollout suggest about client/server version coordination?
 
-**Điểm cần ghi nhớ:** `400` nói request không được diễn giải như một yêu cầu hợp lệ ở cấp cú pháp/cấu trúc; `415` nói định dạng nội dung gửi lên không được hỗ trợ; `422` nói server đã hiểu biểu diễn và cú pháp nhưng không thể xử lý ngữ nghĩa nội dung. Trong các tình huống giáp ranh, hãy định nghĩa quy ước, tôn trọng mã HTTP có ý nghĩa riêng như 409/412/406, công bố response lỗi bằng Problem Details và dùng contract test để bảo đảm client có thể xử lý ổn định.
+**Key takeaway:** `400` means the request could not be interpreted as valid at the syntax/structure level; `415` means the uploaded content format is unsupported; `422` means the server understood the representation and syntax but cannot process its semantic content. In borderline cases, define conventions, respect HTTP codes with dedicated meanings like 409/412/406, publish error responses using Problem Details, and use contract tests to ensure clients handle them reliably.

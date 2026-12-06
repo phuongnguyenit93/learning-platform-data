@@ -1,68 +1,68 @@
-# Nạp tài nguyên flow cha khi kiểm tra inheritance
+# Loading Parent Flow Resources When Testing Inheritance
 
-Một flow đăng ký có thể kế thừa thao tác khởi tạo, transition hủy và cách xử lý lỗi từ một flow dùng chung. Khi chạy trong ứng dụng, các tài nguyên này đã được đăng ký nên flow hoạt động bình thường. Tuy nhiên, một bài kiểm thử chỉ nạp XML của flow đăng ký có thể thất bại ngay khi xây dựng định nghĩa, trước cả lúc xử lý event đầu tiên.
+A registration flow might inherit initialization actions, cancel transitions, and error handling from a shared flow. When running inside the application, those resources are already registered so the flow works normally. However, a test that only loads the registration flow's XML can fail immediately while building the definition, even before processing the first event.
 
-Trong chương **Kiểm thử flow** của module **SPRING_WEB_FLOW**, bài học này tập trung vào cách cung cấp tài nguyên flow cha cho `AbstractXmlFlowExecutionTests`. Mục tiêu là kiểm tra đúng cấu hình được kế thừa trong hành trình nhiều bước, đồng thời giữ điều hướng ở state và transition thay vì dựng lại hành vi bằng mã kiểm thử.
+In the **Flow Testing** chapter of the `SPRING_WEB_FLOW` module, this lesson focuses on supplying parent flow resources to `AbstractXmlFlowExecutionTests`. The goal is to properly test inherited configurations across multi-step journeys while keeping navigation in states and transitions rather than rebuilding behavior in test code.
 
-## 1. Vấn đề: có file trên classpath chưa đủ để tra cứu flow cha
+## 1. The Problem: Having a File on the Classpath Is Not Enough to Look Up the Parent Flow
 
-Giả sử XML của flow con có:
+Suppose the child flow's XML has:
 
 ```xml
 <flow parent="common-lifecycle" start-state="enterDetails">
-    <!-- Nội dung minh họa; namespace được khai báo trong ví dụ đầy đủ bên dưới. -->
+    <!-- Illustrative content; namespaces are declared in the full example below. -->
 </flow>
 ```
 
-Giá trị `common-lifecycle` là **ID của flow model cha**, không phải đường dẫn tương đối tới một file XML. Bộ dựng cần tìm được model có ID đó để kết hợp cấu hình cha và con.
+The value `common-lifecycle` is the **ID of the parent flow model**, not a relative path to an XML file. The builder needs to look up the model with that ID to merge parent and child configurations.
 
-Hai điều kiện khác nhau phải cùng được đáp ứng:
+Two distinct conditions must both be met:
 
-1. Tài nguyên XML của flow cha tồn tại và đọc được.
-2. Tài nguyên đó được đăng ký với đúng ID trong nơi tra cứu model mà bài kiểm thử sử dụng.
+1. The parent flow's XML resource exists and is readable.
+2. That resource is registered under the exact ID in the model lookup registry used by the test.
 
-Việc đặt `common-lifecycle.xml` cạnh XML flow con chỉ giúp tổ chức file. Nó không có nghĩa mọi tài nguyên trong thư mục sẽ tự được bài kiểm thử phát hiện.
+Placing `common-lifecycle.xml` next to the child flow XML only organizes files. It does not mean every resource in the directory is automatically discovered by the test.
 
-Trong `AbstractXmlFlowExecutionTests`, hai điểm khai báo cần phân biệt là:
+In `AbstractXmlFlowExecutionTests`, distinguish these extension points:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| `getResource(FlowDefinitionResourceFactory)` | Chọn tài nguyên flow chính đang được kiểm thử |
-| `getModelResources(FlowDefinitionResourceFactory)` | Cung cấp các tài nguyên model phụ thuộc để dựng flow chính, thường là flow cha |
-| `configureFlowBuilderContext(MockFlowBuilderContext)` | Đăng ký service stub/mock và phụ thuộc runtime phù hợp |
+| `getResource(FlowDefinitionResourceFactory)` | Selects the primary flow resource under test |
+| `getModelResources(FlowDefinitionResourceFactory)` | Supplies dependent model resources to build the primary flow, typically parent flows |
+| `configureFlowBuilderContext(MockFlowBuilderContext)` | Registers stub/mock services and appropriate runtime dependencies |
 
-`getModelResources(...)` mặc định trả `null`, với giả định không có inheritance. Bài kiểm thử có inheritance cần override phương thức này. Xem [API AbstractXmlFlowExecutionTests](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
+`getModelResources(...)` returns `null` by default, assuming no inheritance. Tests involving inheritance must override this method. See the [AbstractXmlFlowExecutionTests API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.html).
 
-## 2. Hiểu vị trí của inheritance trong quá trình dựng flow
+## 2. Understanding Where Inheritance Fits in Flow Building
 
-Inheritance được giải quyết khi xây dựng flow model và chuyển model thành định nghĩa có thể thực thi. Nó không phải một lần gọi flow cha khi người dùng bấm nút Next.
+Inheritance is resolved while constructing the flow model and converting that model into an executable definition. It is not a runtime call to a parent flow when the user clicks Next.
 
 ```mermaid
 flowchart TD
-    A[getResource: XML flow con] --> C[Đọc model flow con]
-    B[getModelResources: XML flow cha] --> D[Đăng ký model cha theo ID]
-    C --> E[Tra cứu parent và merge model]
+    A[getResource: Child flow XML] --> C[Read child flow model]
+    B[getModelResources: Parent flow XML] --> D[Register parent model by ID]
+    C --> E[Look up parent and merge models]
     D --> E
-    E --> F[Dựng định nghĩa flow con hoàn chỉnh]
+    E --> F[Build complete child flow definition]
     F --> G[startFlow]
-    G --> H[resumeFlow với event]
+    G --> H[resumeFlow with event]
     I[configureFlowBuilderContext: service stub] --> F
 ```
 
-`XmlFlowModelBuilder` nhận tài nguyên XML và có thể nhận một model locator để tìm các model cha. `FlowModelRegistry` giữ các model theo ID, thông qua các holder hỗ trợ việc dựng model khi cần. Xem [API XmlFlowModelBuilder](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/model/builder/xml/XmlFlowModelBuilder.html) và [API FlowModelRegistry](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/model/registry/FlowModelRegistry.html).
+`XmlFlowModelBuilder` takes an XML resource and can use a model locator to find parent models. `FlowModelRegistry` holds models by ID via holders that build models on demand. See [XmlFlowModelBuilder API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/model/builder/xml/XmlFlowModelBuilder.html) and [FlowModelRegistry API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/engine/model/registry/FlowModelRegistry.html).
 
-Từ cơ chế này, có thể rút ra cách bố trí kiểm thử:
+From this mechanism, we can derive a clear test setup strategy:
 
-- Chạy flow con sau khi đã cung cấp đủ model cha.
-- Giữ cấu hình cha thật nếu mục đích là kiểm tra inheritance.
-- Thay service bên ngoài bằng stub/mock để kiểm soát tác dụng phụ.
-- Khẳng định hành vi chỉ có trong cha, ngoài việc khẳng định flow con khởi động được.
+- Run the child flow after supplying all parent models.
+- Keep the real parent configuration if the goal is to test inheritance.
+- Replace external services with stubs/mocks to control side effects.
+- Assert behavior that only exists in the parent, in addition to asserting that the child flow starts.
 
-Đừng sao chép transition của cha vào XML flow con dành riêng cho test. Cách đó có thể tạo một bài kiểm thử xanh ngay cả khi việc tra cứu hoặc merge flow cha thực tế đã hỏng.
+Never copy parent transitions into a test-only child XML. That can produce a green test even when actual parent lookup or merging is broken.
 
-## 3. Ví dụ đầy đủ: flow đăng ký kế thừa vòng đời chung
+## 3. Complete Example: Registration Flow Inheriting a Common Lifecycle
 
-Các đường dẫn và file Java/XML dưới đây là cấu trúc ví dụ để người học áp dụng trong một dự án Spring Web Flow. Phần kiểm thử tập trung vào execution; chưa cần chạy servlet container hay render JSP thật.
+The paths and Java/XML files below represent an example layout for learners to apply in a Spring Web Flow project. Testing focuses on execution; no servlet container or real JSP rendering is needed yet.
 
 ```text
 src/main/resources/flows/
@@ -75,21 +75,21 @@ src/test/java/example/flow/
 └── RegistrationInheritanceTests.java
 ```
 
-Hành vi cần kiểm tra:
+Behavior to test:
 
 ```text
-Bắt đầu registration
-  -> action khởi tạo của cha
-  -> action khởi tạo của con
+Start registration
+  -> parent initialization action
+  -> child initialization action
   -> enterDetails --next--> review --submit--> done
 
-Từ enterDetails hoặc review:
-  cancel -> cancelled, nhờ global transition từ cha
+From enterDetails or review:
+  cancel -> cancelled, via global transition from parent
 ```
 
-### 3.1. Flow cha: khởi tạo và hủy dùng chung
+### 3.1. Parent Flow: Shared Initialization and Cancellation
 
-Nội dung `flows/common/common-lifecycle.xml`:
+Contents of `flows/common/common-lifecycle.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,11 +112,11 @@ Nội dung `flows/common/common-lifecycle.xml`:
 </flow>
 ```
 
-Flow cha này chỉ đóng vai trò cấu hình dùng chung. `abstract="true"` biểu thị nó không được thiết kế để khởi chạy trực tiếp. Tuy vậy, test của flow con vẫn cần đọc model của cha; abstract không có nghĩa là bỏ qua tài nguyên đó.
+This parent flow serves solely as shared configuration. `abstract="true"` indicates it is not meant to be launched directly. Even so, the child flow's test still needs to read the parent's model; abstract does not mean ignoring that resource.
 
-### 3.2. Flow con: giữ điều hướng riêng
+### 3.2. Child Flow: Keeping Its Own Navigation
 
-Nội dung `flows/registration/registration.xml`:
+Contents of `flows/registration/registration.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -146,15 +146,15 @@ Nội dung `flows/registration/registration.xml`:
 </flow>
 ```
 
-Flow con không khai báo lại `cancelled` hoặc transition `cancel`. Vì thế, các test hủy bên dưới sẽ kiểm chứng cấu hình được đưa vào từ cha.
+The child flow does not redeclare `cancelled` or the `cancel` transition. Therefore, the cancellation tests below verify configuration inherited from the parent.
 
-`start-state="enterDetails"` làm điểm bắt đầu rõ ràng dù model sau merge có thêm state. `startTrace` là dấu vết phục vụ ví dụ kiểm thử: sau khi bắt đầu, giá trị mong đợi là `parent,child`.
+`start-state="enterDetails"` establishes a clear entry point even after the merged model gains additional states. `startTrace` is a trace attribute for the test example: after startup, its expected value is `parent,child`.
 
-Kế thừa flow là merge cấu hình, không phải cơ chế override phương thức như trong Java. Các action khởi tạo của ví dụ được kết hợp để phần cha chạy trước phần con. Có thể đối chiếu cách kết hợp `onStartActions`, state và global transition trong [mã nguồn FlowModel](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/engine/model/FlowModel.java).
+Flow inheritance is configuration merging, not method overriding as in Java. The initialization actions in the example merge so the parent runs before the child. You can inspect how `onStartActions`, states, and global transitions merge in [FlowModel source](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/engine/model/FlowModel.java).
 
-## 4. Nạp flow cha bằng getModelResources
+## 4. Loading the Parent Flow with getModelResources
 
-Ví dụ Java dùng tài nguyên classpath và gán ID tường minh. Nhờ đó, tên file và cấu trúc thư mục không quyết định ngầm giá trị `parent`.
+The Java example uses classpath resources and assigns explicit IDs. This ensures filenames and directory layout do not implicitly dictate `parent` values.
 
 ```java
 package example.flow;
@@ -255,49 +255,49 @@ public class RegistrationInheritanceTests
 }
 ```
 
-Ba điểm nối quan trọng của ví dụ:
+Three key wiring points in the example:
 
-1. `getResource(...)` trả **flow con**, không trả flow cha.
-2. `getModelResources(...)` trả model cha có ID chính xác là `common-lifecycle`.
-3. `configureFlowBuilderContext(...)` đăng ký bean `auditService` mà action được kế thừa sẽ gọi.
+1. `getResource(...)` returns the **child flow**, not the parent flow.
+2. `getModelResources(...)` returns the parent model with the exact ID `common-lifecycle`.
+3. `configureFlowBuilderContext(...)` registers the `auditService` bean invoked by the inherited action.
 
-Overload `createResource(path, attributes, flowId)` cho phép chỉ định ID, trong đó `null` ở ví dụ nghĩa là không cung cấp metadata attributes bổ sung. Các lớp resource factory/resource nằm trong package `org.springframework.webflow.config`. Xem [API FlowDefinitionResourceFactory](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowDefinitionResourceFactory.html).
+The `createResource(path, attributes, flowId)` overload lets you specify an explicit ID, where `null` in the example means no extra metadata attributes are provided. The resource factory and resource classes live in package `org.springframework.webflow.config`. See the [FlowDefinitionResourceFactory API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/config/FlowDefinitionResourceFactory.html).
 
-`MockFlowBuilderContext.registerBean(...)` là điểm đăng ký stub/mock cho service được gọi từ flow, kể cả action vốn khai báo trong cha. Xem [API MockFlowBuilderContext](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockFlowBuilderContext.html).
+`MockFlowBuilderContext.registerBean(...)` is where you register stubs/mocks for services called by the flow, including actions declared in the parent. See the [MockFlowBuilderContext API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/test/MockFlowBuilderContext.html).
 
-Các phương thức `public void test...()` phù hợp với nền tảng `junit.framework.TestCase` của lớp kiểm thử này. Nếu dự án chạy trên JUnit Platform, cần runner/engine hỗ trợ loại test đó; chỉ có Jupiter không đồng nghĩa các phương thức này sẽ được phát hiện. Trước khi đánh giá kết quả, kiểm tra số test thực sự đã chạy.
+The `public void test...()` methods fit the `junit.framework.TestCase` foundation of this test class. If the project runs on JUnit Platform, provide a runner/engine supporting that test style; having Jupiter alone does not mean these methods will be discovered. Before evaluating results, verify the count of tests actually executed.
 
-## 5. ID tài nguyên phải khớp parent, không chỉ khớp tên file
+## 5. Resource IDs Must Match the Parent Reference, Not Just the Filename
 
-Một lỗi dễ gặp là production đăng ký flow cha bằng ID `common-lifecycle`, còn test nạp đúng XML nhưng để factory tự suy ID khác.
+A common mistake is registering the parent flow under ID `common-lifecycle` in production, while the test loads the right XML yet lets the factory derive a different ID.
 
-Với ví dụ đang dùng, hợp đồng ánh xạ là:
+For our example, the mapping contract is:
 
-| Thành phần | Giá trị |
+| Element | Value |
 | --- | --- |
-| Tài nguyên flow con | `classpath:/flows/registration/registration.xml` |
-| ID flow con trong test | `registration` |
-| Giá trị `parent` trong XML con | `common-lifecycle` |
-| Tài nguyên flow cha | `classpath:/flows/common/common-lifecycle.xml` |
-| ID model cha trong test | `common-lifecycle` |
+| Child flow resource | `classpath:/flows/registration/registration.xml` |
+| Child flow ID in test | `registration` |
+| `parent` value in child XML | `common-lifecycle` |
+| Parent flow resource | `classpath:/flows/common/common-lifecycle.xml` |
+| Parent model ID in test | `common-lifecycle` |
 
-Tên ID không bắt buộc giống tên file. Ví dụ file có thể đổi thành `lifecycle-template.xml` mà `parent="common-lifecycle"` vẫn hợp lệ, nếu test và cấu hình ứng dụng tiếp tục đăng ký ID đó đúng cách.
+The ID does not have to match the filename. For example, the file could be renamed to `lifecycle-template.xml` and `parent="common-lifecycle"` would still be valid, provided both the test and application configuration continue registering that ID properly.
 
-Khi dùng `createFileResource(...)` hoặc `createClassPathResource(...)`, factory có cơ chế xác định ID từ resource. Không nên đoán ID chỉ bằng tên file khi có base path hoặc quy ước đăng ký khác. Gán ID tường minh là lựa chọn rõ ràng cho bài kiểm thử cần mô phỏng đúng tên logic trong ứng dụng.
+When using `createFileResource(...)` or `createClassPathResource(...)`, the factory uses its own rules to derive an ID from the resource. Do not guess the ID from the filename alone when base paths or different registration conventions exist. Explicitly specifying the ID is a clear choice for tests that need to mirror logical names in the application.
 
-Nguồn [FlowDefinitionResourceFactory](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/config/FlowDefinitionResourceFactory.java) thể hiện sự tách biệt giữa việc tìm resource và việc xác định ID. Khi áp dụng, đối chiếu API với đúng phiên bản Web Flow của dự án.
+The [FlowDefinitionResourceFactory](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/config/FlowDefinitionResourceFactory.java) source shows the separation between locating a resource and determining its ID. When applying this, check the API for your project's exact Web Flow version.
 
-### Chọn classpath hay filesystem?
+### Choosing Classpath or Filesystem?
 
-- Dùng `classpath:/...` khi tài nguyên đã được đưa vào main/test runtime classpath. Cách này ít phụ thuộc working directory.
-- Dùng filesystem khi flow thực tế ở `src/main/webapp` và bài kiểm thử chủ ý đọc trực tiếp từ source tree.
-- Nếu dùng đường dẫn tương đối trên filesystem, xác định thư mục chạy test trong IDE và CI; chạy từ module gốc khác nhau có thể tạo kết quả khác nhau.
+- Use `classpath:/...` when resources are placed on the main/test runtime classpath. This is less sensitive to working directories.
+- Use the filesystem when flows live in `src/main/webapp` and the test intentionally reads directly from the source tree.
+- If using relative filesystem paths, verify the test working directory in both the IDE and CI; running from different module roots can yield different results.
 
-Đường dẫn trong ví dụ không phải đề nghị sao chép XML production sang `src/test/resources`. Nếu đã có XML thật dùng được trên classpath, nên nạp chính tài nguyên đó để tránh hai bản cấu hình dần khác nhau.
+The paths in the example are not a recommendation to copy production XML into `src/test/resources`. If real XML is already usable on the classpath, load that exact resource to prevent two configuration copies from drifting apart.
 
-## 6. State-level inheritance cũng cần tài nguyên model cha
+## 6. State-Level Inheritance Also Requires Parent Model Resources
 
-Không có `parent` trên phần tử `<flow>` chưa chắc flow không phụ thuộc model cha. Một state cũng có thể kế thừa state trong flow khác:
+The absence of `parent` on `<flow>` does not guarantee a flow has no parent model dependency. A state can also inherit from a state in another flow:
 
 ```xml
 <view-state id="review" parent="common-views#baseReview">
@@ -305,11 +305,11 @@ Không có `parent` trên phần tử `<flow>` chưa chắc flow không phụ th
 </view-state>
 ```
 
-Cú pháp `common-views#baseReview` gồm ID flow model và ID state. Hai state tham gia kế thừa phải cùng loại. State-level inheritance chỉ kết hợp cấu hình state được chỉ định, không tự đưa toàn bộ flow chứa state đó vào flow con. Xem phần [Flow Inheritance trong hướng dẫn Spring Web Flow](https://docs.spring.io/spring-webflow/docs/current/reference/index.html#flow-inheritance).
+The syntax `common-views#baseReview` consists of the flow model ID and the state ID. Both states participating in inheritance must be of the same type. State-level inheritance only merges the specified state's configuration; it does not import the entire flow containing that state into the child flow. See [Flow Inheritance in the Spring Web Flow guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html#flow-inheritance).
 
-### 6.1. Tài nguyên chứa state mẫu
+### 6.1. Resource Containing the Template State
 
-Thêm tài nguyên minh họa `flows/common/common-views.xml`:
+Add illustrative resource `flows/common/common-views.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -329,9 +329,9 @@ Thêm tài nguyên minh họa `flows/common/common-views.xml`:
 </flow>
 ```
 
-`enterDetails` là state đích sẽ tồn tại trong flow con sau khi dựng. Tài nguyên mẫu này được dùng như model để merge, không được chạy độc lập để kiểm tra hành trình đăng ký.
+`enterDetails` is a target state that will exist in the child flow after building. This template resource is used as a model for merging, not launched standalone to test the registration journey.
 
-Trong `registration.xml`, thay riêng state `review` bằng:
+In `registration.xml`, replace just the `review` state with:
 
 ```xml
 <view-state id="review"
@@ -341,11 +341,11 @@ Trong `registration.xml`, thay riêng state `review` bằng:
 </view-state>
 ```
 
-Flow con vẫn giữ `parent="common-lifecycle"` ở cấp flow. Như vậy, nó có hai nguồn cấu hình kế thừa: vòng đời từ `common-lifecycle` và state mẫu từ `common-views`.
+The child flow still keeps `parent="common-lifecycle"` at the flow level. Thus it has two inherited configuration sources: lifecycle from `common-lifecycle` and the template state from `common-views`.
 
-### 6.2. Nạp cả hai model
+### 6.2. Loading Both Models
 
-Thay phần thân `getModelResources(...)` trong test bằng:
+Replace the body of `getModelResources(...)` in the test with:
 
 ```java
 return new FlowDefinitionResource[] {
@@ -358,7 +358,7 @@ return new FlowDefinitionResource[] {
 };
 ```
 
-Thêm phương thức vào cùng lớp kiểm thử:
+Add this method to the same test class:
 
 ```java
 public void testReviewInheritsEntryActionAndBackTransition() {
@@ -374,13 +374,13 @@ public void testReviewInheritsEntryActionAndBackTransition() {
 }
 ```
 
-Assertion `reviewPolicy` chứng minh action của state cha đã được đưa vào. Event `back` chứng minh transition của state cha có hiệu lực. Kiểm tra chỉ `assertCurrentStateEquals("review")` sẽ yếu hơn vì flow con vốn đã có state này.
+The `reviewPolicy` assertion proves the parent state's action was merged in. The `back` event proves the parent state's transition took effect. Asserting only `assertCurrentStateEquals("review")` would be weaker because the child flow already had that state.
 
-Nếu state mẫu dựa vào bean, biến hoặc state đích khác, flow sau merge phải đáp ứng các phụ thuộc đó. Không giả định rằng các khai báo cấp flow của `common-views` đều được kế thừa chỉ vì một state tham chiếu tới `baseReview`.
+If the template state depends on beans, variables, or other target states, the merged flow must satisfy those dependencies. Do not assume flow-level declarations in `common-views` are inherited just because one state references `baseReview`.
 
-## 7. Phải nạp đủ chuỗi cha, không chỉ cha trực tiếp
+## 7. Load the Entire Parent Chain, Not Just the Immediate Parent
 
-Trong dự án lớn, flow cha cũng có thể kế thừa một flow khác:
+In large projects, a parent flow may itself inherit from another flow:
 
 ```text
 registration
@@ -389,7 +389,7 @@ registration
   └── review.parent: common-views#baseReview
 ```
 
-Với đồ thị trên, tài nguyên cần cung cấp cho `getModelResources(...)` gồm:
+With this graph, the resources required by `getModelResources(...)` include:
 
 ```java
 return new FlowDefinitionResource[] {
@@ -405,154 +405,154 @@ return new FlowDefinitionResource[] {
 };
 ```
 
-Đây là biến thể khi đã có `base-context.xml` và `common-lifecycle.xml` khai báo cha tương ứng; không cần thêm tài nguyên giả đó vào ví dụ cơ bản ở phần 3–4.
+This is a variant when `base-context.xml` exists and `common-lifecycle.xml` declares that parent; there is no need to add such a fictional resource to the basic example in sections 3–4.
 
-Nguyên tắc là lần theo tất cả tham chiếu `parent`, ở cả cấp flow và cấp state, cho tới khi không còn phụ thuộc model nào chưa được cung cấp. Việc sắp tài nguyên nền tảng trước giúp người đọc hiểu cấu trúc, nhưng không thay thế việc đăng ký đúng ID và đủ đồ thị.
+The principle is to follow every `parent` reference, at both flow and state levels, until no unprovided model dependencies remain. Placing foundational resources first helps readers understand the structure, though it does not substitute for registering the exact IDs and complete graph.
 
-Trong lớp test chuẩn, các model phụ thuộc được đăng ký vào registry trước khi dựng flow chính. Có thể đối chiếu cơ chế này ở [mã nguồn AbstractXmlFlowExecutionTests](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.java).
+In the standard test class, dependent models are registered into the registry before building the primary flow. You can inspect this mechanism in [AbstractXmlFlowExecutionTests source](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractXmlFlowExecutionTests.java).
 
-Các vấn đề cần phát hiện khi lập danh sách:
+Problems to watch for when assembling the list:
 
-- Thiếu một tổ tiên: tìm thấy cha trực tiếp nhưng không dựng được model của cha đó.
-- Trùng ID: hai resource khác nhau có cùng tên logic, khiến cấu hình được tra cứu không rõ ràng.
-- Kế thừa vòng: A phụ thuộc B, B lại phụ thuộc A; thêm resource không giải quyết được thiết kế này.
-- Quét quá rộng: vô tình nạp model không liên quan hoặc hai phiên bản của cùng một template.
+- Missing ancestor: the immediate parent is found, but that parent's own parent model cannot be built.
+- Duplicate IDs: two different resources share the same logical name, making lookup ambiguous.
+- Cyclic inheritance: A depends on B and B depends on A; adding more resources will not fix this design.
+- Overly broad scanning: accidentally loading unrelated models or two versions of the same template.
 
-Nếu flow có nhiều cha ở cấp flow, ví dụ `parent="common-lifecycle,common-errors"`, thứ tự merge do danh sách `parent` trong XML quyết định. Không dùng việc đảo thứ tự mảng `getModelResources(...)` để sửa hành vi merge của XML.
+If a flow has multiple flow-level parents, e.g., `parent="common-lifecycle,common-errors"`, merge order is determined by the `parent` list in XML. Never try to alter XML merge behavior by reordering the `getModelResources(...)` array.
 
-## 8. Tách ba nhóm phụ thuộc: model cha, service và subflow
+## 8. Separating Three Dependency Groups: Parent Models, Services, and Subflows
 
-Ba nhóm này có thể cùng xuất hiện nhưng được phục vụ ở những thời điểm khác nhau:
+These three groups may appear together yet are served at different points:
 
-| Phụ thuộc | Ví dụ | Cách cung cấp trong kiểm thử |
+| Dependency | Example | How supplied in tests |
 | --- | --- | --- |
-| Model cha cho inheritance | `parent="common-lifecycle"` | `getModelResources(...)` |
-| Model chứa state cha | `parent="common-views#baseReview"` | `getModelResources(...)` |
-| Service được expression gọi | `auditService.recordStart()` | `configureFlowBuilderContext(...)`, đăng ký stub/mock phù hợp |
-| Flow được gọi như subflow | `<subflow-state subflow="verifyIdentity">` | Đăng ký định nghĩa subflow thật hoặc stub trong flow definition registry/context |
+| Parent model for inheritance | `parent="common-lifecycle"` | `getModelResources(...)` |
+| Model holding parent state | `parent="common-views#baseReview"` | `getModelResources(...)` |
+| Service called by expression | `auditService.recordStart()` | `configureFlowBuilderContext(...)`, register matching stub/mock |
+| Flow called as subflow | `<subflow-state subflow="verifyIdentity">` | Register real or stub subflow definition in test flow definition registry/context |
 
-Đăng ký một service bean không làm model cha xuất hiện. Ngược lại, nạp XML cha không tự tạo service nằm ngoài XML đó.
+Registering a service bean does not make a parent model appear. Conversely, loading a parent XML does not automatically create external services referenced by that XML.
 
-Cũng không thể thay việc nạp model cha bằng cách đăng ký một `Flow` rỗng như khi mock subflow. Inheritance cần cấu hình model để merge trước khi execution chạy; subflow cần định nghĩa có thể được gọi trong quá trình thực thi.
+Nor can you substitute loading a parent model by registering an empty `Flow` as when mocking a subflow. Inheritance needs model configurations to merge before execution runs; subflows need callable definitions during execution.
 
-Nếu cha có `<bean-import>`, tài nguyên bean được import vẫn là một phụ thuộc riêng. Cần hiểu nó được nạp ở đâu và có định nghĩa nào trùng với stub của test hay không. `registerMockFlowBeans(...)` là một điểm mở rộng dành cho bean cục bộ của flow, nhưng chỉ dùng khi phù hợp với cách flow đang khai báo bean; không thay mọi lỗi thiếu bean bằng việc nạp toàn bộ application context.
+If the parent contains `<bean-import>`, the imported bean resource remains a separate dependency. Know where it is loaded and whether any definition conflicts with a test stub. `registerMockFlowBeans(...)` is an extension point for flow-local beans, but use it only when aligned with how the flow declares beans; do not mask every missing bean error by booting the entire application context.
 
-Ranh giới kiểm thử hữu ích là **XML con thật + model cha thật + service stub có hành vi được kiểm soát**. Nhờ vậy, test kiểm tra được cấu hình điều phối mà không cần gọi dịch vụ mạng hoặc database để chứng minh một transition được kế thừa.
+A useful testing boundary is **real child XML + real parent models + controlled service stubs**. That way, tests verify shared orchestration configuration without calling network services or databases just to prove a transition was inherited.
 
-## 9. Assertion phải chứng minh được hành vi từ cha
+## 9. Assertions Must Prove Inherited Behavior
 
-Một bài kiểm thử inheritance nên trả lời được câu hỏi: nếu cấu hình quan trọng ở cha bị bỏ đi hoặc thay đổi sai, assertion nào sẽ thất bại?
+An inheritance test should answer: if an important parent configuration were deleted or broken, which assertion would fail?
 
-| Hợp đồng được kế thừa | Assertion thích hợp |
+| Inherited contract | Appropriate assertion |
 | --- | --- |
-| Khởi tạo model/scope | Giá trị cần thiết có mặt sau `startFlow(...)` |
-| Action cha chạy trước action con | Dữ liệu hoặc dấu vết phản ánh thứ tự mong đợi |
-| Global transition hủy | Event từ các state liên quan đưa execution tới outcome mong đợi |
-| Action ở state cha | Tác dụng quan sát được sau khi thực sự đi vào state con |
-| Transition ở state cha | Event được khai báo riêng ở cha đưa tới đúng state đích |
-| Exception handler được kế thừa | Service stub ném lỗi xác định, flow đi vào nhánh phục hồi đúng |
-| Flow con còn điều hướng riêng | Các event cục bộ vẫn dẫn tới state/outcome đúng sau merge |
+| Model/scope initialization | Required value is present after `startFlow(...)` |
+| Parent action runs before child action | Data or trace reflects expected order |
+| Global cancel transition | Event from relevant states leads execution to expected outcome |
+| Parent state action | Observable effect after genuinely entering the child state |
+| Parent state transition | Event declared only in parent routes to exact target state |
+| Inherited exception handler | Service stub throws specific error, flow enters right recovery branch |
+| Child flow keeps its own navigation | Local events still route to expected states/outcomes after merge |
 
-### 9.1. Dùng startFlow khi kiểm tra khởi tạo
+### 9.1. Use startFlow When Testing Initialization
 
-`setCurrentState(...)` hữu ích khi muốn cô lập một transition, nhưng nó không thay thế việc chạy đầy đủ đường khởi tạo. Nếu hợp đồng cần kiểm tra là action `<on-start>` từ cha, hãy gọi `startFlow(...)` và assert kết quả sau đó.
+`setCurrentState(...)` is useful for isolating a single transition, yet it does not replace running the full startup path. If the contract under test is an `<on-start>` action from the parent, call `startFlow(...)` and assert the result afterward.
 
-Tương tự, muốn kiểm tra `<on-entry>` được kế thừa thì nên đi vào state bằng transition thực tế. Ép current state có thể bỏ qua chính chuỗi hành động mà test muốn chứng minh. Các API khởi động, tiếp tục execution và đặt state phục vụ các mục đích khác nhau, như mô tả trong [mã nguồn AbstractFlowExecutionTests](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.java).
+Similarly, to test an inherited `<on-entry>`, enter the state via a real transition. Forcing the current state can skip the very action sequence the test is meant to prove. Startup, resume, and state-forcing APIs serve distinct purposes, as seen in [AbstractFlowExecutionTests source](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.java).
 
-### 9.2. Kiểm tra trạng thái còn hoạt động và kết quả kết thúc đúng lúc
+### 9.2. Check Active State and End Results at the Right Time
 
-Khi flow đang ở view-state, kiểm tra current state và scope cần thiết. Khi flow đã kết thúc, kiểm tra `assertFlowExecutionEnded()` cùng outcome. Tránh tiếp tục đọc active flow scope như thể execution vẫn đang dừng tại một view-state sau end-state.
+While the flow is at a view-state, assert the current state and required scopes. Once the flow ends, check `assertFlowExecutionEnded()` and the outcome. Avoid reading active flow scope as if execution were still paused at a view-state after an end-state.
 
-Trong ví dụ, `auditService.startCalls` là dữ liệu của stub nằm ngoài execution nên vẫn có thể kiểm tra sau khi flow kết thúc. Scope của execution và dữ liệu quan sát của stub có vòng đời khác nhau.
+In the example, `auditService.startCalls` lives on the stub outside the execution, so it can still be inspected after the flow ends. Execution scopes and stub observation data have different lifecycles.
 
-### 9.3. Không dùng thành công khi dựng flow thay cho kiểm tra hành vi
+### 9.3. Do Not Mistake Successful Flow Building for Behavioral Verification
 
-Một test chỉ gọi `getFlowDefinition()` chứng minh được rằng tập resource hiện tại có thể tạo ra định nghĩa. Nó chưa chứng minh event `cancel` chọn đúng transition, action khởi tạo chỉ chạy một lần hoặc state con còn giữ nhánh `submit`.
+A test that only calls `getFlowDefinition()` proves the current set of resources can build a definition. It does not prove the `cancel` event selects the right transition, initialization actions run only once, or the child state still retains its `submit` branch.
 
-Có thể giữ một kiểm tra dựng flow để bắt lỗi cấu hình sớm, nhưng các hợp đồng inheritance quan trọng vẫn cần được thực thi bằng event và assertion có ý nghĩa.
+You can keep a build-check test to catch configuration errors early, but critical inheritance contracts still need execution with events and meaningful assertions.
 
-## 10. Chẩn đoán lỗi theo giai đoạn
+## 10. Diagnosing Errors by Phase
 
-Không nên gom mọi lỗi khi gọi `startFlow(...)` thành “inheritance bị sai”. Quá trình dựng và khởi chạy có nhiều giai đoạn; exception bên ngoài có thể bọc nguyên nhân sâu hơn.
+Do not lump every failure during `startFlow(...)` into "inheritance is broken." Building and starting have multiple stages; outer exceptions may wrap deeper root causes.
 
-| Biểu hiện | Khả năng cần kiểm tra | Cách xác minh |
+| Symptom | Likely cause to check | How to verify |
 | --- | --- | --- |
-| Không mở được XML cha | Sai path, resource chưa có trên classpath | Kiểm tra vị trí resource và cách đóng gói/chạy test |
-| Không tìm thấy model cha | Thiếu `getModelResources(...)` hoặc sai ID | Đối chiếu `parent` với ID truyền vào factory |
-| Cha trực tiếp có mặt nhưng vẫn lỗi model | Thiếu tổ tiên hoặc state cha khác | Lần theo toàn bộ đồ thị `parent` |
-| Không tìm thấy state trong parent reference | Sai phần sau dấu `#` | Đối chiếu ID state trong đúng model cha |
-| Lỗi kiểu state khi merge | State con và cha khác loại | Kiểm tra view/action/decision/end-state của hai bên |
-| Không tìm thấy bean khi chạy action | Expression từ cha có dependency chưa đăng ký | Đăng ký service stub đúng tên và chữ ký phương thức |
-| Không tìm thấy state đích | Transition kế thừa trỏ tới state chưa có trong flow con | Kiểm tra định nghĩa sau merge và phạm vi inheritance |
-| Dữ liệu khởi tạo khác mong đợi | Merge action hoặc thứ tự gây tác động khác | Assert dấu vết/giá trị cụ thể, xem action cha và con |
-| IDE chạy được, CI lỗi đường dẫn | Filesystem path phụ thuộc working directory | Chuẩn hóa đường dẫn hoặc dùng resource classpath |
-| Test xanh nhưng số test bằng không | Runner không phát hiện kiểu test | Kiểm tra test report và engine đang sử dụng |
+| Cannot open parent XML | Wrong path, resource missing from classpath | Check resource location and test packaging/execution |
+| Parent model not found | Missing `getModelResources(...)` or wrong ID | Match `parent` against ID passed to factory |
+| Immediate parent present yet model still fails | Missing ancestor or another parent state | Trace the full `parent` graph |
+| State not found in parent reference | Typo after `#` | Match state ID inside the exact parent model |
+| State type mismatch during merge | Child and parent states have different types | Check view/action/decision/end-state on both sides |
+| Bean not found when action runs | Parent expression has unregistered dependency | Register service stub with exact name and method signature |
+| Target state not found | Inherited transition points to state absent in child flow | Inspect merged definition and inheritance scope |
+| Initialization data differs from expected | Action merge or ordering caused unexpected side effect | Assert exact trace/values, inspect parent and child actions |
+| Works in IDE, fails on CI path | Filesystem path depends on working directory | Standardize paths or use classpath resources |
+| Build green yet zero tests run | Runner did not discover test style | Check test reports and active engine |
 
-Quy trình đọc lỗi:
+Diagnostic workflow:
 
-1. Đọc nguyên nhân sâu nhất có thông tin về resource, model ID, state ID hoặc bean.
-2. Xác định lỗi ở bước mở tài nguyên, tra model, merge, dựng định nghĩa hay thực thi action.
-3. Sửa đúng nhóm phụ thuộc trước khi thay assertion hoặc business logic.
-4. Giữ bài kiểm thử có khả năng thất bại khi phụ thuộc thật bị thiếu; không bắt exception rồi bỏ qua để test tiếp tục.
+1. Read the deepest root cause naming a resource, model ID, state ID, or bean.
+2. Identify whether the failure occurred during resource loading, model lookup, merging, definition building, or action execution.
+3. Fix the right dependency group before changing assertions or business logic.
+4. Keep tests capable of failing when real dependencies are missing; never catch and ignore exceptions just to let tests proceed.
 
-### Đường dẫn resource trong flow cha sau merge
+### Resource Paths in Parent Flows After Merging
 
-Một template có view hoặc bean import dùng đường dẫn tương đối có thể hoạt động khi nằm cạnh flow con nhưng hỏng khi được dùng từ thư mục khác. Sau merge, cách phân giải đường dẫn có thể dựa trên flow con. Hướng dẫn Web Flow khuyến nghị đường dẫn resource trong cha phải rõ ràng theo cơ chế phân giải được sử dụng.
+A view template or bean import using a relative path might work next to the child flow yet break when used from another directory. After merging, path resolution may be relative to the child flow. The Web Flow guide recommends making resource paths in parent flows explicit according to the resolution mechanism in use.
 
-Ví dụ đã dùng các view path bắt đầu bằng `/WEB-INF/...` để thể hiện vị trí trong ứng dụng web. Chúng không phải đường dẫn tuyệt đối trên hệ điều hành. Bài kiểm thử execution với mock view cũng chưa chứng minh JSP thật tồn tại hoặc render được; phần đó thuộc kiểm thử tích hợp MVC/view riêng.
+The example used view paths starting with `/WEB-INF/...` to represent locations inside a web application. They are not OS absolute paths. Execution tests using mock views also do not prove real JSPs exist or render; that belongs to separate MVC/view integration tests.
 
-## 11. Giữ test độc lập mà vẫn phản ánh cấu hình ứng dụng
+## 11. Keeping Tests Independent While Reflecting Application Configuration
 
-Một số cách làm khiến bài kiểm thử khó tin cậy dù vẫn chạy xanh:
+Certain habits make tests untrustworthy even while passing:
 
-- Tạo bản sao flow cha trong test nhưng quên cập nhật khi XML thật thay đổi.
-- Đưa transition kế thừa trực tiếp vào XML con chỉ để tránh lỗi lookup.
-- Dùng chung stub có bộ đếm hoặc trạng thái giữa các test mà không reset.
-- Bật cache định nghĩa trong khi từng test thay resource hoặc dependency, rồi vô tình kiểm tra cấu hình cũ.
-- Nạp toàn bộ tài nguyên bằng wildcard rộng khiến test phụ thuộc flow không liên quan.
-- Chỉ kiểm tra event của con, không có assertion nào quan sát được hành vi từ cha.
+- Creating a copy of the parent flow in tests and forgetting to update it when the real XML changes.
+- Copying inherited transitions directly into the child XML just to bypass lookup errors.
+- Sharing a stateful or counting stub across tests without resetting it.
+- Enabling definition caching while individual tests swap resources or dependencies, accidentally testing stale definitions.
+- Scanning all resources with a wide wildcard so tests depend on unrelated flows.
+- Testing only child events, with no assertions observing inherited parent behavior.
 
-Đối với ví dụ, mỗi test case có stub riêng và không bật cache định nghĩa. Khi cần tối ưu thời gian dựng trong suite lớn, chỉ dùng cache nếu cấu hình được cache ổn định và các mock/stub không mang trạng thái không mong muốn giữa các lần chạy.
+In our example, each test case gets its own stub and definition caching is off. When optimizing build times in large suites, enable caching only if cached definitions are stable and mocks/stubs carry no unwanted state across runs.
 
-`AbstractExternalizedFlowExecutionTests` có hỗ trợ cache định nghĩa và mặc định không bật. Xem [mã nguồn AbstractExternalizedFlowExecutionTests](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.java) trước khi thay cơ chế này trong một lớp test có nhiều biến thể resource.
+`AbstractExternalizedFlowExecutionTests` supports definition caching and disables it by default. Inspect [AbstractExternalizedFlowExecutionTests source](https://raw.githubusercontent.com/spring-projects/spring-webflow/main/spring-webflow/src/main/java/org/springframework/webflow/test/execution/AbstractExternalizedFlowExecutionTests.java) before altering this mechanism in a test class with multiple resource variants.
 
-Phạm vi được chứng minh cũng cần rõ ràng:
+Also keep the proven scope clear:
 
-| Bài kiểm thử này có thể chứng minh | Cần lớp kiểm thử bổ sung |
+| What this test can prove | Needs an additional test layer |
 | --- | --- |
-| Model cha được lookup và merge để dựng flow con | Registry production có đúng ID và tài nguyên đã đóng gói |
-| Event dẫn tới state/outcome được kế thừa | Nút giao diện gửi đúng request/event trong Spring MVC |
-| Action khởi tạo gọi đúng stub | Service thật làm việc đúng với database hoặc API ngoài |
-| Scope có dữ liệu sau action | Snapshot/session giữ dữ liệu đúng qua nhiều request thực tế |
-| Nhánh event đơn giản hoạt động | Binding, conversion và validation thật của form |
+| Parent model is looked up and merged to build child flow | Production registry has the right IDs and packaged resources |
+| Events route to inherited states/outcomes | UI buttons send the right request/event in Spring MVC |
+| Initialization action calls the right stub | Real service works with database or external APIs |
+| Scope holds data after actions | Snapshots/sessions preserve data across real HTTP requests |
+| Simple event branches work | Real form binding, conversion, and validation |
 
-Ví dụ không khai báo form model nên event `next` được phát trực tiếp. Khi thêm binding hoặc validation vào flow thật, cần chuẩn bị model, request parameters và service phụ thuộc tương ứng; đừng coi event được xử lý thành công trong ví dụ đơn giản là bằng chứng form đã được kiểm thử đầy đủ.
+The example declares no form model, so `next` is dispatched directly. When adding binding or validation to a real flow, prepare the corresponding model, request parameters, and dependent services; do not treat a passing event in a simplified example as proof that the form is fully tested.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Exercise and Completion Criteria
 
-### Bối cảnh
+### Context
 
-Một flow đăng ký dùng `common-lifecycle` để khởi tạo dữ liệu và hủy hành trình. State `review` kế thừa từ `common-views#baseReview`. Trong môi trường ứng dụng, flow hoạt động; test mới viết lại báo thiếu model cha.
+A registration flow uses `common-lifecycle` for data initialization and journey cancellation. State `review` inherits from `common-views#baseReview`. In the deployed application, the flow works; a newly written test reports a missing parent model.
 
-### Các bước thực hiện
+### Steps
 
-1. Liệt kê mọi tham chiếu `parent` của flow và state; xác định tài nguyên cùng ID logic tương ứng.
-2. Đặt flow đăng ký vào `getResource(...)`; đặt các model cha thật vào `getModelResources(...)`.
-3. Đăng ký `auditService` stub, không gọi hệ thống audit bên ngoài.
-4. Chạy đường khởi tạo và khẳng định `parent,child`, đồng thời kiểm tra action audit chỉ chạy một lần.
-5. Gửi `cancel` từ cả `enterDetails` và `review`; kiểm tra execution kết thúc với `cancelled`.
-6. Gửi `next` rồi `back`; kiểm tra action và transition của state cha được áp dụng.
-7. Gửi `next` rồi `submit`; kiểm tra nhánh cục bộ của flow con vẫn kết thúc với `done`.
-8. Trong một biến thể thử nghiệm có chủ đích, bỏ một model cha để xác nhận suite phát hiện lỗi dựng, rồi khôi phục cấu hình đúng.
+1. List every flow-level and state-level `parent` reference; identify the corresponding resource and logical ID.
+2. Put the registration flow in `getResource(...)`; put the real parent models in `getModelResources(...)`.
+3. Register an `auditService` stub without calling any external audit system.
+4. Run the startup path and assert `parent,child`, while verifying the audit action runs only once.
+5. Send `cancel` from both `enterDetails` and `review`; assert execution ends with `cancelled`.
+6. Send `next` then `back`; verify the parent state's entry action and transition apply.
+7. Send `next` then `submit`; verify the child flow's local branch still ends with `done`.
+8. In a deliberate experiment, remove one parent model to confirm the suite catches the build error, then restore the proper configuration.
 
-### Tiêu chí tự kiểm tra
+### Self-Check Criteria
 
-- ID model trong test khớp từng `parent`, kể cả phần flow ID trước dấu `#`.
-- Cha có tổ tiên thì toàn bộ chuỗi cần thiết đều có resource.
-- Các XML cha được dùng làm model để merge, không bị khởi chạy thay cho flow con.
-- Test có assertion thất bại nếu action hoặc transition quan trọng của cha biến mất.
-- Service mock/stub được tách khỏi việc cung cấp model cha.
-- Test runner thực sự chạy các phương thức test và báo số lượng mong đợi.
-- Phạm vi kết luận không bao gồm MVC, rendering, session hoặc database nếu chúng chưa được kiểm thử.
+- Model IDs in tests match every `parent`, including the flow ID before `#`.
+- If a parent has ancestors, the entire required chain has resources provided.
+- Parent XMLs are supplied as models to merge, not launched instead of the child flow.
+- Tests have assertions that fail if critical parent actions or transitions disappear.
+- Service mocks/stubs are kept separate from parent model loading.
+- The test runner actually executes the test methods and reports the expected count.
+- Proven conclusions exclude MVC, rendering, sessions, or databases unless those were tested.
 
-Điểm cốt lõi là cung cấp đúng **tài nguyên + ID + phụ thuộc** cho quá trình dựng flow, rồi kiểm tra hành vi kế thừa qua execution của flow con. Khi đó, bài kiểm thử bảo vệ được cấu hình điều phối dùng chung và phát hiện thay đổi làm hỏng hành trình nhiều bước.
+The core takeaway is supplying the right **resources + IDs + dependencies** to the flow-building process, then verifying inherited behavior through child flow execution. Doing so protects shared orchestration configuration and catches changes that break multi-step journeys.

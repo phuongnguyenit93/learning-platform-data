@@ -1,381 +1,381 @@
-# Chuyển giao người chỉ huy khi sự cố kéo dài
+# Incident Commander Handoff During Long-Running Incidents
 
-Một sự cố dịch vụ có thể kéo dài qua nhiều ca trực, múi giờ hoặc nhóm phụ trách. Trong những giờ đầu, Incident Commander (IC) thường nắm rõ quyết định và đầu mối. Nhưng sau nhiều checkpoint, lượng thông tin tăng, người chỉ huy cần nghỉ, có thêm dịch vụ bị ảnh hưởng hoặc sự cố được nâng cấp thành major incident. Khi đó, **chuyển giao người chỉ huy** (*Incident Command handoff / transfer of command*) là thao tác vận hành quan trọng, không đơn giản là mời người mới vào cuộc gọi.
+A service incident can stretch across multiple shifts, timezones, or owning teams. During the opening hours, the Incident Commander (IC) typically holds the full picture of decisions and contacts. Yet after many checkpoints, information grows, the commander needs rest, additional services become affected, or the incident escalates into a major incident. At that point, **command handoff** (*Incident Command handoff / transfer of command*) is a critical operational step—not merely inviting a newcomer onto the call.
 
-Mục tiêu của handoff là **đổi người chịu trách nhiệm điều phối mà không mất bức tranh tác động, lý do các quyết định, quyền đang áp dụng, thay đổi chưa hoàn tất và lời hứa với bên liên quan**. Handoff tốt giữ nguyên nguyên tắc **một IC đương nhiệm tại một thời điểm**, cho phép IC mới đưa ra quyết định dựa trên dữ kiện hiện tại, đồng thời giúp IC cũ nghỉ hoặc tiếp tục hỗ trợ trong vai khác được xác định.
+The goal of handoff is **transferring coordination accountability without losing the impact picture, rationale behind decisions, active permissions, incomplete changes, or stakeholder commitments**. A clean handoff preserves the rule of **one active IC at a time**, empowers the incoming IC to act on current facts, and lets the outgoing IC step away to rest or continue supporting in another defined role.
 
-Bài học thuộc chương **Tổ chức chỉ huy** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức ảnh hưởng, Incident Command, điều tra, giảm thiểu và xác nhận khôi phục đến truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Nội dung tập trung vào **chuẩn bị, thực hiện, xác nhận và kiểm chứng bàn giao quyền điều phối** khi sự cố kéo dài. Những ngưỡng, vai trò và giờ trong ví dụ chỉ mang tính tham khảo; thẩm quyền thực tế phải theo chính sách và ủy quyền của tổ chức.
+This lesson belongs to the **Incident Command** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact classification, Incident Command, investigation, mitigation, and recovery verification to emergency communications, blameless postmortems, runbook improvement, and drills. This lesson focuses on **preparing, executing, confirming, and verifying coordination transfer** during prolonged incidents. Thresholds, roles, and times in examples are illustrative; actual authority must follow organizational policy and formal delegation.
 
-> **Nguyên tắc cốt lõi:** Bàn giao chỉ hoàn tất khi **IC mới xác nhận đã nhận trách nhiệm, kênh chung được cập nhật và mọi người biết thời điểm chuyển quyền có hiệu lực**. Có mặt trong bridge không có nghĩa đã trở thành IC.
+> **Core principle:** Handoff is complete only when **the incoming IC confirms accepting accountability, the main channel is updated, and everyone knows when transfer takes effect**. Being present on the bridge does not make someone the IC.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt bàn giao **IC** với bàn giao Technical Lead, Operator, Communications Lead, Scribe hoặc toàn bộ ca trực.
-2. Nhận biết dấu hiệu cần thay IC chủ động và phương án dự phòng khi IC mất liên lạc.
-3. Chuẩn bị **handoff packet** chứa tác động, quyết định, ưu tiên, giả thuyết, bằng chứng, rủi ro, owner, blocker, change và mốc thời gian.
-4. Thực hiện vòng **chuẩn bị → briefing → readback → công bố → kiểm chứng sau chuyển**, duy trì một IC rõ ràng.
-5. Bàn giao an toàn khi rollback, failover, migration, thay đổi quyền hoặc thao tác không dễ hoàn tác vẫn đang chạy.
-6. Chuyển tiếp các cam kết truyền thông, giờ theo múi giờ, nghĩa vụ với khách hàng và điều kiện xác nhận recovered/resolved.
-7. Tái dựng handoff từ timeline và cải tiến runbook bằng diễn tập, hậu kiểm không đổ lỗi.
+1. Distinguish **IC handoff** from handoffs for Technical Lead, Operator, Communications Lead, Scribe, or an entire shift.
+2. Recognize triggers for proactive IC rotation and fallback plans when an IC loses connectivity.
+3. Prepare a **handoff packet** capturing impact, decisions, priorities, hypotheses, evidence, risks, owners, blockers, changes, and timestamps.
+4. Execute the **prepare → brief → readback → declare → monitor** loop while preserving one clear IC.
+5. Hand off safely when rollbacks, failovers, migrations, permission edits, or hard-to-reverse operations remain in flight.
+6. Carry forward communication commitments, timezone-aware schedules, customer obligations, and recovered/resolved criteria.
+7. Reconstruct handoffs from timelines and improve runbooks through drills and blameless postmortems.
 
-## 1. Chuyển giao IC là chuyển điều gì?
+## 1. What Does an IC Handoff Actually Transfer?
 
-IC chịu trách nhiệm **điều phối toàn cục**: mục tiêu, mức ưu tiên, phạm vi incident, phân vai, nhịp checkpoint, escalations, trạng thái ứng cứu và phối hợp stakeholder. Khi chuyển IC, trách nhiệm này **chuyển từ người cũ sang người mới** trong phạm vi quyền hạn được tổ chức trao.
+The IC owns **global coordination**: objectives, priority order, incident scope, role assignments, checkpoint cadence, escalations, response status, and stakeholder alignment. During an IC handoff, this accountability **transfers from outgoing to incoming responder** within organizationally granted authority.
 
-| Phần trách nhiệm | Nội dung phải chuyển | Dấu hiệu đã nhận đúng |
+| Responsibility area | Required content to transfer | Sign of clean uptake |
 | --- | --- | --- |
-| **Bức tranh tác động** | Dịch vụ, nhóm người dùng, vùng, SEV, trạng thái, mốc và độ tin cậy số liệu. | IC mới diễn giải được tác động hiện tại và điều chưa biết. |
-| **Mục tiêu và ưu tiên** | Việc cần đạt trước, giới hạn an toàn, quyết định đang chờ, đường găng. | IC mới chỉ ra được điều cần ưu tiên và vì sao. |
-| **Người và quyền** | TL, trưởng nhánh, Operator, Comms, Scribe, Support, approver, người dự phòng. | Các nhánh biết ai điều phối, ai vẫn giữ vai khác. |
-| **Cam kết thời gian** | Checkpoint, bản cập nhật khách hàng, hạn owner, escalation trigger. | Không có lời hứa nào mất khi đổi ca. |
-| **Hồ sơ và rủi ro** | Timeline, decision log, change-in-flight, blocker, fallback, rủi ro tồn đọng. | IC mới có nguồn chứng cứ để tiếp tục hoặc đổi hướng. |
+| **Impact picture** | Services, user cohorts, regions, SEV, status, timestamps, metric confidence. | Incoming IC can articulate current impact and unknowns. |
+| **Objectives and priorities** | Immediate target, safety limits, pending decisions, critical path. | Incoming IC identifies what takes priority and why. |
+| **People and authority** | TL, track leads, Operator, Comms, Scribe, Support, approvers, backups. | Tracks know who coordinates and who keeps other roles. |
+| **Time commitments** | Checkpoints, customer updates, owner deadlines, escalation triggers. | Zero promises dropped during shift change. |
+| **Records and risks** | Timeline, decision log, changes in flight, blockers, fallbacks, residual risks. | Incoming IC has sourced evidence to continue or pivot. |
 
-### Những quyền không tự chuyển theo IC
+### Authorities That Do Not Transfer Automatically with the IC
 
-- **Quyền chuyên môn:** TL, DBA, Security Lead, Service Owner vẫn chịu trách nhiệm về đánh giá kỹ thuật trong phạm vi của mình.
-- **Quyền thực thi:** IC mới không tự được cấp tài khoản production, quyền chạy lệnh hoặc sở hữu phiên terminal của Operator.
-- **Phê duyệt change và chấp nhận rủi ro:** emergency change approver, Data Owner, Business/Risk Owner vẫn quyết định trong quyền được ủy quyền.
-- **Quyền phát ngôn:** bản công khai nhạy cảm có thể cần Communications, Security, Privacy/Legal và người phát ngôn được chỉ định.
-- **Ownership sau sự cố:** giao dịch tồn, tài liệu runbook, action cải tiến vẫn thuộc owner được giao, không tự chuyển cho IC mới.
+- **Domain authority:** TL, DBA, Security Lead, and Service Owner keep accountability for technical judgments in their scopes.
+- **Execution authority:** incoming IC does not automatically gain production accounts, CLI privileges, or ownership of an Operator's terminal session.
+- **Change approval and risk acceptance:** emergency change approvers, Data Owners, and Business/Risk Owners still decide within delegated bounds.
+- **Disclosure authority:** sensitive public notices may require Communications, Security, Privacy/Legal, and designated spokespersons.
+- **Post-incident ownership:** backlogged transactions, runbook updates, and improvement actions remain with assigned owners rather than transferring to the incoming IC.
 
-Vì vậy, **handoff quyền chỉ huy** không phải “đổi toàn bộ đội” và cũng không trao một người quyền thay thế các chuyên gia. Nếu muốn thay TL, Operator hoặc Comms, mỗi thay đổi vai cần được công bố và bàn giao riêng.
+Therefore, **command handoff** does not mean "swapping the entire team" nor empowering one person to override specialists. To swap TL, Operator, or Comms, announce and hand off each role separately.
 
-## 2. Vì sao handoff trong sự cố kéo dài dễ thất bại?
+## 2. Why Do Handoffs Fail in Prolonged Incidents?
 
-Sau nhiều giờ, đội ứng cứu hình thành nhiều “tri thức truyền miệng”: tại sao rollback từng bị bác, người nào đang chờ approval, thay đổi nào có thể làm nhiễu kết quả đo, nhóm nào đang hẹn khách hàng giờ phản hồi. Khi IC đổi ca, phần chưa được ghi có nguy cơ biến mất.
+After several hours, responders build up tribal knowledge: why rollback was rejected earlier, who is awaiting approval, which change could skew measurements, and which customer was promised a reply time. On IC rotation, anything unrecorded risks vanishing.
 
-| Dấu hiệu | Hậu quả có thể xảy ra | Kiểm soát |
+| Symptom | Potential consequence | Control |
 | --- | --- | --- |
-| IC cũ rời call ngay khi người mới vào. | IC mới hỏi lại từ đầu, bỏ lỡ quyết định quan trọng. | Briefing có cấu trúc, readback và mốc hiệu lực. |
-| Hai IC cùng đưa chỉ thị sau chuyển. | Ưu tiên xung đột; nhóm kỹ thuật không biết nghe ai. | Một lời công bố tại kênh chính, xác định vai IC cũ sau chuyển. |
-| Người mới thấy dashboard xanh và đóng incident. | Backlog/giao dịch tồn vẫn lỗi. | Bàn giao tiêu chí phục hồi kỹ thuật và nghiệp vụ. |
-| Không ghi change đang chạy. | Lệnh bị lặp hoặc thao tác mới xung đột. | Register change-in-flight và xác nhận với Operator. |
-| Lời hẹn status page bị quên. | Khách hàng nhận tin cũ, hỗ trợ phải trả lời lại. | Bàn giao mốc Comms cùng owner. |
-| Phương án bị bác do nguy cơ dữ liệu không được nhắc. | IC mới lại yêu cầu thao tác nguy hiểm. | Decision log lưu bằng chứng và điều kiện thay đổi quyết định. |
-| IC mới chưa đúng mức ủy quyền. | Quyền chỉ huy chưa hợp lệ, chậm escalations. | Kiểm tra người kế nhiệm và policy trước bàn giao. |
+| Outgoing IC drops off the call the moment newcomer joins. | Incoming IC re-asks everything from scratch and misses key decisions. | Structured briefing, readback, and effective timestamp. |
+| Both ICs issue directives post-transfer. | Conflicting priorities; engineers do not know whom to follow. | Single declaration in main channel clarifying outgoing IC's new role. |
+| Incoming IC sees green dashboard and closes incident. | Backlogs or pending transactions remain broken. | Hand off both technical and business recovery criteria. |
+| In-flight changes go unrecorded. | Duplicate commands or colliding new actions. | Register changes in flight and confirm with Operator. |
+| Status page deadline forgotten. | Customers read stale info; Support gets swamped. | Hand off Comms milestones with named owners. |
+| Rejected option due to data risk goes unmentioned. | Incoming IC orders the dangerous operation again. | Decision log captures evidence and re-evaluation conditions. |
+| Incoming IC lacks delegation for current SEV. | Invalid command authority slows escalations. | Verify successor eligibility and policy prior to transfer. |
 
-Một handoff yếu có thể **tạo sự cố thứ hai** do hành động dựa trên bối cảnh sai.
+A weak handoff can **cause a second incident** by prompting actions on stale context.
 
-## 3. Khi nào cần thay IC?
+## 3. When Should You Rotate the IC?
 
-Đừng chờ người chỉ huy kiệt sức hoặc mất mạng. Ngay khi mở incident có khả năng kéo dài, nên xác định **IC dự phòng** và đường liên lạc.
+Do not wait until the commander is exhausted or drops offline. Right upon opening a potentially prolonged incident, identify a **backup IC** and contact path.
 
-### Bàn giao có kế hoạch
+### Planned Handoff
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Incident vượt ca trực hoặc thời lượng trực an toàn; IC cần nghỉ, ăn, hồi phục.
-- Nhóm vùng giờ khác sẽ tiếp nhận điều phối trong khung trực tiếp theo.
-- Sự cố mở rộng từ một dịch vụ sang nhiều hệ thống và cần Major Incident Commander.
-- IC hiện tại đang kiêm TL/Comms nên không còn giữ được bức tranh tổng thể.
-- Quy trình của tổ chức yêu cầu người có thẩm quyền khác khi SEV thay đổi.
-- Người có kinh nghiệm điều phối hơn đã sẵn sàng tiếp quản.
+- Incident outlasts the shift or safe on-call duration; IC needs rest, food, recovery.
+- Another timezone team takes over coordination for the next coverage window.
+- Incident expands from one service to many systems, requiring a Major Incident Commander.
+- Current IC has been dual-hatting TL/Comms and lost overall visibility.
+- Organizational policy requires higher-authorized commander when SEV increases.
+- A more experienced coordinator becomes available to assume command.
 
-Handoff có kế hoạch nên có **cửa sổ chồng lắp** để IC cũ và mới trao đổi, nhưng không có một số phút cố định phù hợp mọi sự cố.
+Planned handoffs need an **overlap window** for outgoing and incoming ICs to sync, though no single fixed minute count fits every incident.
 
-### Bàn giao bất ngờ
+### Unplanned Handoff
 
-Ví dụ: IC mất kết nối, gặp vấn đề sức khỏe hoặc buộc rời ca. Trong tình huống này không thể chờ người cũ readback. Cần kích hoạt **command succession** theo chính sách, thu thập dữ kiện từ Scribe, TL, Operator, Comms và record. IC mới ghi rõ dữ kiện nào chưa đủ nguồn; không giả vờ đã biết mọi điều.
+Example: IC loses connectivity, falls ill, or must leave abruptly. You cannot wait for the outgoing IC to read back. Trigger **command succession** per policy, gather facts from Scribe, TL, Operator, Comms, and the record. Incoming IC explicitly marks unverified gaps instead of pretending to know everything.
 
-### Khi nào nên hoãn chuyển theo kế hoạch?
+### When to Delay a Planned Handoff
 
-Nếu đang có migration/failover không thể dừng an toàn và người mới chưa hiểu rủi ro, IC cũ có thể duy trì điều phối tới mốc an toàn, hoặc chuyển IC với brief bắt buộc về thao tác. **Không tự ngắt thay đổi đang chạy chỉ để đổi ca**; TL và Operator phải xác định cửa sổ bàn giao phù hợp với runbook.
+If a migration or failover that cannot safely pause is mid-flight and the newcomer lacks risk context, the outgoing IC may hold command to a safe milestone—or hand off with a mandatory briefing on the operation. **Never abort an active change just for shift change**; TL and Operator establish a handoff window matching the runbook.
 
-## 4. Chuẩn bị từ lúc mở incident
+## 4. Preparing from Incident Opening
 
-Một handoff tốt phải dựa trên tài liệu sống, không chỉ trí nhớ.
+A reliable handoff relies on living documentation, not memory alone.
 
-1. **Role roster:** IC, IC dự phòng, TL, Operator, Communications Lead, Scribe/Timekeeper, Support, người duyệt change.
-2. **Incident record:** ID, SEV, trạng thái, tác động, kênh chỉ huy, link metric, timeline, decision log và task board.
-3. **Mục tiêu ưu tiên:** tác động cần giảm và các giới hạn dữ liệu/bảo mật không được vượt.
-4. **Workstream:** mỗi nhánh có owner, câu hỏi kiểm chứng, blocker và thời điểm báo kết quả.
-5. **Change-in-flight:** tài nguyên đang thay, operator, approval, bước hiện tại, điều kiện dừng và kết quả đo.
-6. **Lịch truyền thông:** bản đã gửi, nhóm nhận, giờ tiếp theo, approver và thông tin chưa được khẳng định.
-7. **Kế hoạch chuyển quyền:** ai có quyền kế nhiệm, cách công bố và khi nào cần gọi tăng viện.
+1. **Role roster:** IC, backup IC, TL, Operator, Communications Lead, Scribe/Timekeeper, Support, change approvers.
+2. **Incident record:** ID, SEV, status, impact, command channel, metric links, timeline, decision log, task board.
+3. **Priority objectives:** impact to reduce and non-negotiable data/security bounds.
+4. **Workstreams:** each track has owner, verification question, blockers, reporting time.
+5. **Changes in flight:** target resource, operator, approval, current step, abort criteria, measurements.
+6. **Communications schedule:** sent notices, audiences, next update time, approvers, unconfirmed claims.
+7. **Succession plan:** eligible successors, announcement format, reinforcement triggers.
 
-### Role roster minh họa
+### Illustrative Role Roster
 
 ~~~text
-INCIDENT: INC-2026-091 | SEV-2 tạm thời | Trạng thái: mitigating
-IC: A | IC dự phòng: D
-TL tổng hợp: B | Operator: C
+INCIDENT: INC-2026-091 | Provisional SEV-2 | Status: mitigating
+IC: A | Backup IC: D
+Synthesizing TL: B | Operator: C
 Communications Lead: E | Scribe/Timekeeper: F
-Payments Owner: G | Change approver: theo roster trực
-Kênh command: [link] | Record: [link]
-Checkpoint kỹ thuật: 14:30 ICT
-Cập nhật stakeholder: 14:40 ICT
-Đánh giá khả năng chuyển IC: trước cuối ca hoặc sớm hơn khi quá tải
+Payments Owner: G | Change approver: per on-call roster
+Command channel: [link] | Record: [link]
+Technical checkpoint: 14:30 ICT
+Stakeholder update: 14:40 ICT
+IC rotation review: before end of shift, or sooner if overloaded
 ~~~
 
-“Đánh giá khả năng chuyển IC” không có nghĩa ép đổi đúng một giờ bất chấp rủi ro. Nếu đang có thay đổi nhạy cảm, phải xác định cửa sổ an toàn.
+"IC rotation review" does not force swapping on a rigid clock regardless of risk. When sensitive changes are running, pick a safe transition window.
 
-## 5. Quy trình năm bước: prepare → brief → readback → declare → monitor
+## 5. Five-Step Process: Prepare → Brief → Readback → Declare → Monitor
 
 ~~~mermaid
 flowchart TD
-    A["Chọn IC kế nhiệm, kiểm tra quyền"] --> B["Prepare: snapshot + decision log + change-in-flight"]
-    B --> C["Brief: IC cũ, TL, Operator và Comms cập nhật"]
-    C --> D{"IC mới đã hiểu và chấp nhận?"}
-    D -- "Chưa" --> E["Làm rõ, tìm người có quyền hoặc hoãn có kiểm soát"]
+    A["Select successor IC, verify authority"] --> B["Prepare: snapshot + decision log + change-in-flight"]
+    B --> C["Brief: outgoing IC, TL, Operator, and Comms update"]
+    C --> D{"Incoming IC understands and accepts?"}
+    D -- "No" --> E["Clarify, locate eligible person, or delay safely"]
     E --> C
-    D -- "Rồi" --> F["Readback: ưu tiên, rủi ro, owner, giờ"]
-    F --> G["Declare: công bố IC mới, mốc hiệu lực"]
-    G --> H["Cập nhật roster, timeline, pager, kênh nhánh"]
-    H --> I["Monitor: checkpoint đầu sau chuyển"]
+    D -- "Yes" --> F["Readback: priorities, risks, owners, timestamps"]
+    F --> G["Declare: announce incoming IC and effective time"]
+    G --> H["Update roster, timeline, pager, track channels"]
+    H --> I["Monitor: first checkpoint post-transfer"]
 ~~~
 
-### Bước 1 — Prepare
+### Step 1 — Prepare
 
-IC cũ cùng Scribe chuẩn bị **snapshot tại mốc giờ cụ thể**, gồm điều đã biết, chưa biết, đang chờ quyết định và ai có chứng cứ. Snapshot là bản tóm tắt; liên kết tới nguồn chi tiết thay vì sao chép log nhạy cảm.
+Outgoing IC and Scribe assemble a **timestamped snapshot** covering knowns, unknowns, pending decisions, and evidence holders. The snapshot is a summary; link to detailed sources rather than pasting sensitive logs.
 
-### Bước 2 — Brief
+### Step 2 — Brief
 
-IC cũ trình bày tác động, ưu tiên, blocker và rủi ro. **TL** xác nhận kỹ thuật, **Operator** xác nhận trạng thái change, **Comms** xác nhận mốc thông báo, **Support/Business** nêu tác động người dùng quan trọng. Tránh để IC cũ kể lại bằng trí nhớ thay cho nguồn chuyên môn.
+Outgoing IC presents impact, priorities, blockers, and risks. **TL** confirms technical state, **Operator** confirms change status, **Comms** confirms update deadlines, **Support/Business** notes key user impact. Avoid having outgoing IC recount everything from memory instead of domain owners.
 
-### Bước 3 — Readback
+### Step 3 — Readback
 
-IC mới tự nói lại mục tiêu, ba rủi ro quan trọng, change chưa hoàn tất, ai chịu trách nhiệm và các mốc tiếp. Nếu có khoảng trống, nêu “chưa xác minh”, giao owner bổ sung. Người nhận không cần nhớ mọi chi tiết kỹ thuật; phải hiểu đủ để điều phối.
+Incoming IC states back the objective, top three risks, incomplete changes, role owners, and upcoming deadlines. For gaps, mark "unverified" and assign an owner to fill them. The recipient need not memorize every technical detail—only understand enough to coordinate.
 
-### Bước 4 — Declare
+### Step 4 — Declare
 
-Khi đúng policy và IC mới chấp nhận, **công bố rõ mốc hiệu lực** trên kênh command:
+Once policy-compliant and accepted by incoming IC, **announce the exact effective time** in the command channel:
 
-> “Từ 15:00 ICT, D nhận vai IC của INC-2026-091. A kết thúc vai IC và hỗ trợ trong phạm vi được giao. B vẫn là TL, C vẫn điều khiển CH-091, E vẫn giữ Comms. Checkpoint tiếp: 15:10 ICT.”
+> "Effective 15:00 ICT, D assumes the IC role for INC-2026-091. A steps down as IC and supports within assigned scope. B remains TL, C retains control of CH-091, E remains Comms. Next checkpoint: 15:10 ICT."
 
-Scribe ghi vào timeline và cập nhật roster. Từ thời điểm này **chỉ D là IC**.
+Scribe logs it to timeline and updates the roster. From this moment, **only D is IC**.
 
-### Bước 5 — Monitor
+### Step 5 — Monitor
 
-Ở checkpoint đầu, D xác nhận không nhánh nào còn chờ chỉ đạo A, không có thao tác production bị bỏ quên và lời hẹn thông tin vẫn có owner. A có thể hỗ trợ theo vai được giao nhưng không tiếp tục điều phối song song.
+At the first checkpoint, D confirms no track is waiting on A, no production action was forgotten, and communication promises retain owners. A may assist in an assigned role without running parallel coordination.
 
-## 6. Handoff packet: tài liệu tối thiểu để người mới làm việc
+## 6. Handoff Packet: Minimal Brief to Start Commanding
 
-| Nhóm thông tin | Bắt buộc ghi | Câu hỏi dành cho IC mới |
+| Info group | Mandatory content | Question for incoming IC |
 | --- | --- | --- |
-| Định danh | Incident ID, trạng thái, SEV, timestamp snapshot, múi giờ. | “Tôi đang nhận sự cố nào?” |
-| Tác động | Dịch vụ, vùng, khách hàng, xu hướng và giới hạn dữ liệu. | “Ai bị ảnh hưởng, điều nào chưa biết?” |
-| Timeline | Mốc phát hiện, mitigation, kiểm chứng, link bằng chứng. | “Điều gì đã thay đổi?” |
-| Decision log | Phương án chọn/loại, lý do, ai phê duyệt, khi nào xét lại. | “Có điều gì không được làm nếu thiếu chứng cứ mới?” |
-| Ưu tiên | Mục tiêu ngắn hạn, nguy cơ không thể chấp nhận, đường găng. | “Tôi cần quyết định việc gì trước?” |
-| Workstream | Owner, trạng thái, blocker, DoD, checkpoint. | “Ai làm gì, đang đợi ai?” |
-| Change-in-flight | Target, operator, approval, trạng thái, guardrail, fallback. | “Có lệnh nào không được chạy lặp hoặc đổi đích?” |
-| Escalations | Data/Security/Business/Legal/vendor cần gọi trong điều kiện nào. | “Có rủi ro cần nâng cấp ngay?” |
-| Communications | Bản đã gửi, người duyệt, thời điểm cập nhật kế tiếp. | “Lời hứa nào sắp tới hạn?” |
-| Recovery | Tiêu chí kỹ thuật và nghiệp vụ; tác động tồn, owner hậu xử lý. | “Khi nào có thể chuyển monitoring/resolved?” |
+| Identity | Incident ID, status, SEV, snapshot timestamp, timezone. | "Which incident am I assuming?" |
+| Impact | Service, region, customers, trend, data limits. | "Who is affected, and what is unknown?" |
+| Timeline | Detection, mitigation, verification marks, evidence links. | "What changed so far?" |
+| Decision log | Chosen/rejected options, rationale, approver, re-check triggers. | "What must NOT be done without new evidence?" |
+| Priorities | Near-term objective, unacceptable hazards, critical path. | "What decision comes first?" |
+| Workstreams | Owners, statuses, blockers, DoDs, checkpoints. | "Who is doing what, waiting on whom?" |
+| Changes in flight | Target, operator, approval, state, guardrails, fallback. | "Which command must not be retried or retargeted?" |
+| Escalations | Conditions to summon Data/Security/Business/Legal/vendor. | "Which hazard requires immediate escalation?" |
+| Communications | Sent notices, approvers, next update timestamp. | "Which commitment comes due next?" |
+| Recovery | Technical and business criteria; residual impact, follow-up owner. | "When can we move to monitoring/resolved?" |
 
-### Mẫu packet có thể sử dụng
+### Usable Packet Template
 
 ~~~text
 HANDOFF: INC-2026-091 | Snapshot: 2026-12-01T14:55:00+07:00
-IC cũ: A | IC mới dự kiến: D | Mốc nhận quyền: 15:00 ICT
-SEV/trạng thái: SEV-2 / mitigating
-Tác động: Checkout vùng A có giao dịch lỗi, 5xx đã giảm;
-          một số giao dịch cũ chưa rõ trạng thái.
-Chưa biết: Root cause; số người dùng duy nhất bị ảnh hưởng;
-           kết quả cuối của giao dịch chờ đối soát.
-Ưu tiên: Kiểm chứng checkout mới và tính đúng đắn giao dịch.
-Quyết định đã có:
-  DEC-11: Chưa rollback r42 do nguy cơ schema.
-  DEC-12: Flag F vùng A đã được duyệt và tắt theo CH-091.
-Change-in-flight:
-  Operator C; thao tác flag đã hoàn tất; verification pending.
-  Không mở rộng sang vùng B hoặc replay queue nếu thiếu quyết định mới.
-Workstream:
-  TL B kiểm tra transaction success và metric 15:05.
-  Payments G đối soát giao dịch tồn 15:15.
-  Platform Lead giám sát traffic 15:10.
-Rủi ro: Nếu thấy ghi trùng/mất dữ liệu -> báo IC và Data Owner ngay.
-Comms: E đã cập nhật 14:40, hẹn bản tiếp 15:10.
-Tiêu chí phục hồi: metric + giao dịch mới + backlog, có owner phần tồn.
-Nguồn: incident record / timeline / decision log / CH-091 / dashboard [link].
+Outgoing IC: A | Incoming IC nominee: D | Effective time: 15:00 ICT
+SEV/status: SEV-2 / mitigating
+Impact: Region A checkout had failing transactions; 5xx dropped;
+        some older transactions remain in unclear state.
+Unknowns: Root cause; unique affected user count;
+          final outcome of transactions awaiting reconciliation.
+Priority: Verify new checkouts and transaction correctness.
+Decisions made:
+  DEC-11: Holding rollback of r42 due to schema risk.
+  DEC-12: Flag F in region A approved and disabled under CH-091.
+Changes in flight:
+  Operator C; flag action finished; verification pending.
+  Do not expand to region B or replay queue without a new decision.
+Workstreams:
+  TL B checking transaction success and metrics at 15:05.
+  Payments G reconciling backlog at 15:15.
+  Platform Lead watching traffic at 15:10.
+Risks: If duplicate writes or data loss appear -> alert IC and Data Owner immediately.
+Comms: E updated at 14:40, next due 15:10.
+Recovery criteria: metrics + new transactions + backlog, with residual owners.
+Sources: incident record / timeline / decision log / CH-091 / dashboard [link].
 ~~~
 
-Nếu thông tin thiếu, ghi **“chưa xác minh + owner + mốc bổ sung”**, không tự tạo câu trả lời để packet trông đầy đủ.
+Where facts are missing, write **"unverified + owner + backfill deadline"**—never fabricate answers to make the packet look complete.
 
-## 7. Briefing ngắn và closed-loop readback
+## 7. Short Briefing and Closed-Loop Readback
 
-Một mẫu dễ nhớ cho briefing là **S-A-F-E-R** (*quy ước gợi nhớ của bài học*, không phải tiêu chuẩn bắt buộc):
+A helpful mnemonic for briefings is **S-A-F-E-R** (*lesson memory aid*, not a mandatory standard):
 
-- **S — Situation:** tác động, SEV, tình trạng và mức chắc chắn.
-- **A — Actions:** các quyết định, thay đổi đã/đang thực hiện.
-- **F — Foreseeable risks:** rủi ro, giả thuyết chưa chứng minh, điều cần tránh.
-- **E — Escalations and owners:** ai làm gì, blocker và approver.
-- **R — Rhythm and recovery:** checkpoint, lịch Comms, tiêu chí recovery.
+- **S — Situation:** impact, SEV, state, certainty.
+- **A — Actions:** decisions and changes executed or underway.
+- **F — Foreseeable risks:** hazards, unproven hypotheses, things to avoid.
+- **E — Escalations and owners:** who owns what, blockers, approvers.
+- **R — Rhythm and recovery:** checkpoints, Comms schedule, recovery criteria.
 
-### Ví dụ hội thoại
+### Sample Exchange
 
 ~~~text
-A (IC cũ): Checkout vùng A đã giảm 5xx, nhưng giao dịch cũ còn đối soát.
-          Chúng ta ưu tiên kiểm chứng transaction success và backlog.
-D (IC mới): Change nào còn chạy? Phương án nào đã bị loại?
-B (TL): CH-091 tắt flag F đã chạy xong, vẫn theo dõi tác động.
-        Chưa rollback r42 vì DBA chưa xác nhận schema tương thích.
-C (Operator): Không có lệnh còn chạy; thay đổi khác cần scope/approval mới.
-E (Comms): Bản cuối 14:40; status page hẹn cập nhật 15:10 ICT.
-G (Payments): Tôi phụ trách đối soát giao dịch tồn, cập nhật 15:15.
-D (readback): Ưu tiên giao dịch mới + backlog, chưa rollback.
-             B báo 15:05, E cập nhật 15:10, G đối soát 15:15.
-             Nghi trùng giao dịch phải báo IC/Data Owner ngay.
-A: Xác nhận. D nhận vai IC từ 15:00 ICT.
-Scribe: Đã ghi mốc, cập nhật roster và thông báo kênh command.
+A (Outgoing IC): Region A checkout 5xx dropped, though older orders need reconciliation.
+                 We prioritize verifying transaction success and backlog.
+D (Incoming IC): Any changes still running? Which options were ruled out?
+B (TL): CH-091 flag F shutoff finished running, still monitoring effect.
+        Holding r42 rollback until DBA confirms schema compatibility.
+C (Operator): No commands currently running; other changes need new scope/approval.
+E (Comms): Last notice 14:40; status page promised update at 15:10 ICT.
+G (Payments): I own backlog reconciliation, reporting at 15:15.
+D (readback): Priority is new transactions + backlog; no rollback.
+              B reports 15:05, E updates 15:10, G reconciles 15:15.
+              Suspected duplicates alert IC/Data Owner immediately.
+A: Confirmed. D assumes IC as of 15:00 ICT.
+Scribe: Logged timestamp, updated roster, notified command channel.
 ~~~
 
-Readback không nhằm bắt người mới “thi thuộc bài” mà để phát hiện **một giả định sai trước khi nó trở thành hành động**.
+Readback is not a pop quiz for the newcomer; it catches **false assumptions before they turn into actions**.
 
-## 8. Chống tình trạng hai IC cùng chỉ huy
+## 8. Preventing Dual Command
 
-**Trước mốc chuyển:** A vẫn giữ quyền điều phối, D tìm hiểu và chuẩn bị nhưng không tự đưa mệnh lệnh như IC đương nhiệm.
+**Before effective time:** A retains coordination authority; D learns and prepares without issuing active IC directives.
 
-**Đúng mốc hiệu lực:** một thông báo cho tất cả nhánh, update roster/timeline và người nhận trách nhiệm.
+**At effective time:** single announcement across all tracks; update roster/timeline and assignee records.
 
-**Sau mốc chuyển:** D điều phối; A chỉ hỗ trợ tư vấn hoặc vai khác được xác định. A có thể báo tín hiệu nguy cơ khẩn, nhưng không tự giao ưu tiên mới cho các nhóm.
+**After effective time:** D coordinates; A shifts strictly to advisory or another explicitly defined role. A may surface urgent hazard signals, yet never assigns new priorities to teams.
 
-**Khi có chỉ thị mâu thuẫn:** người nhận phải kiểm tra với IC đương nhiệm và approver chuyên môn; không chạy thay đổi rủi ro chỉ vì tin nhắn xuất phát từ IC cũ.
+**On conflicting directives:** recipients verify with the active IC and domain approver; never execute risky changes simply because a message came from the former IC.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> IC_A: A điều phối
-    IC_A --> Preparing: D được chọn kế nhiệm
-    Preparing --> Briefing: Packet và cập nhật đa vai
-    Briefing --> Readback: D xác nhận ưu tiên/rủi ro/mốc
-    Readback --> IC_D: Công bố D nhận quyền tại T
-    IC_D --> Verified: Checkpoint đầu sau chuyển
+    [*] --> IC_A: A commands
+    IC_A --> Preparing: D selected as successor
+    Preparing --> Briefing: Packet and multi-role updates
+    Briefing --> Readback: D confirms priorities/risks/milestones
+    Readback --> IC_D: Announce D assumes command at T
+    IC_D --> Verified: First post-transfer checkpoint
     Verified --> [*]
-    Preparing --> IC_A: Hoãn nếu không đủ điều kiện
-    Briefing --> IC_A: Chưa thể chấp nhận
+    Preparing --> IC_A: Delay if conditions unmet
+    Briefing --> IC_A: Unable to accept yet
 ~~~
 
-Sơ đồ áp dụng cho bàn giao có kế hoạch; handoff khẩn dùng cơ chế kế nhiệm riêng.
+This diagram covers planned handoffs; emergency handoffs use the succession mechanism.
 
-## 9. Bàn giao khi đang có rollback, failover hoặc migration
+## 9. Handing Off Mid-Rollback, Failover, or Migration
 
-Đây thường là tình huống rủi ro cao nhất. **Handoff IC không phải handoff Operator** và không cấp một phê duyệt change mới.
+This is typically the highest-risk scenario. **An IC handoff is not an Operator handoff** and does not grant a fresh change approval.
 
-### Change-in-flight register
+### Change-in-Flight Register
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Change ID / decision ID | Link ticket, căn cứ và loại thao tác. |
-| TL và Operator | Ai thiết kế phương án, ai điều khiển việc thực thi. |
-| Target | Môi trường, cluster, region, service, version, flag hoặc dữ liệu. |
-| Approval | Người duyệt, giới hạn phạm vi, điều kiện, thời điểm hiệu lực. |
-| Trạng thái bước | Chưa chạy/đang chạy/chờ bất đồng bộ/đã hoàn tất/chờ xác minh. |
-| Guardrail | Tín hiệu cần dừng mở rộng, yêu cầu gọi TL/IC hoặc fallback. |
-| Phụ thuộc | Nhánh khác đang giữ nguyên routing/schema hoặc đối soát. |
-| Checkpoint | Khi nào ai báo kết quả, DoD thao tác và recovery. |
+| Change ID / decision ID | Ticket link, rationale, operation type. |
+| TL and Operator | Who designed the plan, who controls execution. |
+| Target | Environment, cluster, region, service, version, flag, or data. |
+| Approval | Approver, scope limits, conditions, validity window. |
+| Step status | Not started / in flight / waiting async / completed / pending verification. |
+| Guardrails | Signals requiring halt, calling TL/IC, or fallback. |
+| Dependencies | Other tracks holding routing/schema steady or reconciling. |
+| Checkpoint | Who reports results when; execution DoD vs. recovery DoD. |
 
-Ba rủi ro cần tránh:
+Three traps to avoid:
 
-1. **Retry vì không thấy kết quả:** lệnh bất đồng bộ hoặc không idempotent có thể gây lỗi/trùng dữ liệu. Operator phải xác minh trạng thái trước khi chạy lại.
-2. **Ngắt nửa chừng để đổi ca:** migration/failover có thể không an toàn nếu dừng tùy tiện. TL/Operator quyết định cửa sổ và cách dừng theo runbook.
-3. **Suy rộng approval:** rollback vùng A được duyệt không có nghĩa chuyển traffic vùng B hoặc xóa queue cũng được duyệt.
+1. **Retrying because results aren't visible yet:** async or non-idempotent commands can corrupt or duplicate data. Operator must check actual state before retrying.
+2. **Interrupting mid-step for shift swap:** migrations or failovers may break consistency if aborted casually. TL/Operator set safe pause windows per runbook.
+3. **Extrapolating approval:** approved region A rollback does not authorize shifting region B traffic or purging queues.
 
-### Mẫu báo cáo khi rollback xong nhưng chưa recovered
+### Report Template When Rollback Finished Execution Yet Recovery Is Unconfirmed
 
 ~~~text
-Change CH-104: triển khai rollback đã hoàn tất theo công cụ lúc 16:12.
-Operator: C. Target: checkout vùng A. Approval: [link].
-Trạng thái hệ thống: đang kiểm chứng, KHÔNG phải resolved.
-B/TL kiểm tra 5xx, p95 và giao dịch mới trước 16:20.
-Payments G kiểm tra backlog và giao dịch cũ trước 16:30.
-Không chạy lại rollback hoặc replay queue nếu chưa xác minh trạng thái.
+Change CH-104: rollback deploy finished per tooling at 16:12.
+Operator: C. Target: region A checkout. Approval: [link].
+System status: verifying, NOT resolved.
+B/TL checking 5xx, p95, and new transactions before 16:20.
+Payments G checking backlog and older transactions before 16:30.
+Do not rerun rollback or replay queue until state is verified.
 ~~~
 
-Đây là thông tin thiết yếu khi IC mới có thể bị thuyết phục bởi một dashboard đang xanh.
+This prevents an incoming IC from being fooled by a newly green error dashboard.
 
-## 10. Chuyển tiếp các cam kết truyền thông
+## 10. Carrying Forward Communication Commitments
 
-Lời hứa cập nhật của ca trước **vẫn có hiệu lực** sau khi đổi IC. Một lần handoff không tự gia hạn ETA, SLA hay thời hạn thông báo.
+Update promises made by the prior shift **remain binding** after IC rotation. Handoff does not reset ETAs, SLAs, or notice deadlines.
 
-| Người nhận | Bản gần nhất | Hẹn tiếp | Owner |
+| Audience | Latest notice | Next promise | Owner |
 | --- | --- | --- | --- |
-| Kênh incident | 14:50 — đang kiểm chứng mitigation | Checkpoint 15:05 | IC mới/TL |
-| Status page | 14:40 — đang khôi phục | 15:10 ICT | Comms E |
-| Support | FAQ v3 14:45 | Rà soát 15:10 | Support Lead/Comms |
-| Khách hàng doanh nghiệp | Email theo hợp đồng | Theo lịch đã hứa | Account Owner và người duyệt |
-| Lãnh đạo | Báo cáo 14:30 | 15:15 | IC mới/Business |
+| Incident channel | 14:50 — verifying mitigation | 15:05 checkpoint | Incoming IC / TL |
+| Status page | 14:40 — recovering | 15:10 ICT | Comms E |
+| Support | FAQ v3 14:45 | Review 15:10 | Support Lead / Comms |
+| Enterprise customers | Contractual email | Per promised schedule | Account Owner & approver |
+| Leadership | Brief 14:30 | 15:15 | Incoming IC / Business |
 
-IC mới nên hỏi: **Ai đã nhận thông tin gì? Họ được hẹn lúc nào? Có điều nào không được khẳng định?**
+The incoming IC should ask: **Who received what info? When were they promised the next update? What must not be claimed?**
 
-Mốc cập nhật **khác ETA khôi phục**. Nếu chưa có thời gian phục hồi đáng tin cậy, Comms vẫn cập nhật trạng thái đã xác minh và lịch lần tiếp.
+Update times **differ from recovery ETAs**. If no reliable recovery time exists, Comms still publishes verified status and the next update schedule.
 
-### Thông báo thay IC trong kênh nội bộ
-
-~~~text
-INC-2026-091 | 15:00 ICT | CHUYỂN GIAO CHỈ HUY
-D là IC đương nhiệm từ 15:00 ICT, thay A.
-TL B, Operator C, Communications Lead E vẫn giữ vai.
-Mục tiêu: xác minh giao dịch mới và rủi ro dữ liệu tồn.
-CH-091 đã thực thi, còn kiểm chứng; không chạy lại khi chưa rõ điều kiện.
-Checkpoint kỹ thuật: 15:05; cập nhật stakeholder: 15:10.
-Nguồn trạng thái: [incident record].
-~~~
-
-Không cần công khai danh tính người chỉ huy trong status page nếu người dùng chỉ cần tình trạng dịch vụ. Thông báo ra bên ngoài phải theo quy trình duyệt phù hợp.
-
-## 11. Nếu SEV tăng hoặc cấu trúc Incident Command thay đổi
-
-Thay IC vì hết ca và **nâng SEV** là hai quyết định riêng. Khi sự cố mở rộng sang nhiều dịch vụ hoặc được nâng thành major incident:
-
-- Xác minh phạm vi mới và tiêu chí SEV theo policy, ghi riêng mốc tăng/giảm cấp.
-- Chọn IC mới **có quyền phù hợp** nếu cấp độ sự cố yêu cầu.
-- TL tổng hợp các nhánh App/DB/Platform/Security, mỗi nhánh có owner và checkpoint.
-- Xác định lại đường phê duyệt về dữ liệu, bảo mật, tài chính hoặc đối tác.
-- Giữ một kênh trạng thái chính, tránh các nhóm công bố root cause/ETA khác nhau.
-- Nếu có nhiều incident độc lập, mỗi incident có IC riêng và quan hệ báo cáo rõ; không để hai IC không phân ranh giới cùng chỉ huy một incident.
-
-Trong tình huống tăng cấp, IC mới có thể **đổi mục tiêu** dựa trên dữ kiện mới, nhưng cần ghi nguyên nhân, người chịu trách nhiệm và thông báo các nhánh liên quan.
-
-## 12. Khi IC cũ mất liên lạc
-
-*Đây là mô hình kế nhiệm an toàn mang tính tham khảo, không thay thế policy thực tế.*
-
-1. Người giữ liên lạc hoặc Scribe xác nhận IC cũ không thể phản hồi qua kênh dự phòng đã quy định.
-2. Kích hoạt **IC dự phòng được ủy quyền**, hoặc chuyển cấp nếu người dự phòng không đủ quyền.
-3. TL, Operator, Comms và Scribe cung cấp snapshot từ nhiều nguồn.
-4. Đánh dấu quyết định chưa xác minh, approval chưa rõ và change có trạng thái bất định.
-5. IC mới **công bố nhận quyền có timestamp và nguồn thẩm quyền**.
-6. Đặt checkpoint ngắn để xác minh an toàn thay đổi đang chạy và tác động người dùng.
-7. Khi IC cũ trở lại, **không tự động chuyển quyền về**; chỉ đổi lại theo handoff hoặc policy.
-
-### Thông báo kế nhiệm khẩn cấp
+### Internal IC Rotation Notice
 
 ~~~text
-INC-2026-091 | 15:03 ICT | KẾ NHIỆM CHỈ HUY
-IC A hiện chưa thể liên lạc qua các kênh đã kiểm tra.
-D nhận vai IC theo cơ chế kế nhiệm đã được chỉ định, hiệu lực 15:03.
-B/TL và C/Operator giữ vai; không có thay đổi quyền production.
-Ưu tiên ngay: xác minh CH-091, tác động checkout và blocker.
-Checkpoint khẩn: 15:08 ICT.
-Các thông tin chưa xác minh được Scribe ghi rõ trong incident record.
+INC-2026-091 | 15:00 ICT | COMMAND HANDOFF
+D is active IC effective 15:00 ICT, replacing A.
+TL B, Operator C, Communications Lead E retain their roles.
+Objective: verify new transactions and backlog data risk.
+CH-091 executed, still verifying; do not rerun without clearing conditions.
+Technical checkpoint: 15:05; stakeholder update: 15:10.
+Status source: [incident record].
 ~~~
 
-Không cần phổ biến nguyên nhân cá nhân khiến IC cũ vắng mặt cho những người không cần biết.
+There is rarely any need to name commanders on public status pages when users only need service status. External notices must follow proper approval workflows.
 
-## 13. Handoff qua múi giờ và nhiều ca liên tiếp
+## 11. When SEV Increases or Incident Command Structure Changes
 
-Sự cố dài ngày thường đi qua các nhóm ở nhiều khu vực. Rủi ro gồm **nhầm múi giờ, dữ liệu metric trễ và mất bối cảnh khi lặp nhiều lần**.
+Rotating IC for shift end and **upgrading SEV** are separate decisions. When an incident spreads across multiple services or escalates to major incident:
 
-- Dùng ISO 8601 có offset, ví dụ 2026-12-01T15:00:00+07:00, hoặc UTC thống nhất.
-- Tách **occurred_at** (sự kiện xảy ra), **recorded_at** (ghi vào tài liệu), **handoff_effective_at** (chuyển quyền).
-- Không ghi “10 giờ sáng” nếu người nhận ở nước khác mà thiếu múi giờ.
-- Nếu dashboard tổng hợp theo cửa sổ, ghi thời điểm ước lượng và nguồn, không bịa giây chính xác.
-- Mỗi ca cập nhật snapshot, decision log, cam kết Comms, workstream và change-in-flight.
-- Các rủi ro chưa giải quyết và “không được thực hiện cho đến khi…” phải nằm trong packet.
-- Người nhận cần đọc lại **mốc giờ theo múi giờ chung** trước khi tuyên bố nhận quyền.
+- Re-verify expanded scope and SEV criteria per policy; log upgrade/downgrade timestamps separately.
+- Select an incoming IC **holding proper authority** if the higher severity requires it.
+- Synthesizing TL organizes App/DB/Platform/Security tracks, each with owner and checkpoint.
+- Re-confirm approval paths for data, security, financial, or partner impact.
+- Maintain one central status hub so tracks never publish competing root causes/ETAs.
+- If splitting into separate incidents, each gets one dedicated IC and clear reporting lines; never leave two un-bounded ICs on one incident.
 
-Một khoảng chồng lắp giúp chất lượng handoff tốt hơn, nhưng **thành công được đo bằng độ rõ và khả năng tiếp tục ứng cứu**, không phải số phút có mặt cùng cuộc gọi.
+During escalation, the incoming IC may **revise objectives** based on new facts, recording rationale, decision maker, and notifying all tracks.
 
-## 14. Decision log và handoff log
+## 12. When the Outgoing IC Loses Connectivity
 
-Timeline ghi diễn biến; decision log ghi **vì sao chọn phương án**; handoff log ghi **ai giữ quyền điều phối ở thời điểm nào**. Cả ba cần liên kết.
+*This is an illustrative safe succession model, not a replacement for real organizational policy.*
 
-### Mẫu handoff record
+1. Liaison or Scribe confirms outgoing IC cannot be reached via designated backup channels.
+2. Activate **authorized backup IC**, or escalate if the backup lacks sufficient authority.
+3. TL, Operator, Comms, and Scribe assemble snapshot from multiple sources.
+4. Flag unverified decisions, unclear approvals, and indeterminate-state changes.
+5. Incoming IC **announces command takeover with timestamp and authority basis**.
+6. Set a short checkpoint to verify safety of in-flight changes and user impact.
+7. When outgoing IC returns, **they do not automatically reclaim command**; transfer back only via formal handoff or policy.
+
+### Emergency Succession Notice
+
+~~~text
+INC-2026-091 | 15:03 ICT | COMMAND SUCCESSION
+IC A is currently unreachable across checked channels.
+D assumes IC role under designated succession policy, effective 15:03.
+B/TL and C/Operator keep their roles; no production access changes.
+Immediate priority: verify CH-091, checkout impact, and blockers.
+Urgent checkpoint: 15:08 ICT.
+Unverified facts are explicitly marked by Scribe in the incident record.
+~~~
+
+Do not broadcast personal reasons for the former IC's absence to people who do not need to know.
+
+## 13. Handoffs Across Timezones and Multiple Consecutive Shifts
+
+Multi-day incidents often rotate across regional teams. Risks include **timezone confusion, delayed metric data, and context erosion across repeated hops**.
+
+- Use ISO 8601 with offset (e.g., `2026-12-01T15:00:00+07:00`) or consistent UTC.
+- Separate `occurred_at` (event occurred), `recorded_at` (entered in doc), and `handoff_effective_at` (authority transferred).
+- Never write "10 AM" without timezone when handing off internationally.
+- When dashboards aggregate in windows, log approximate timestamps and sources instead of inventing exact seconds.
+- Every shift refreshes snapshot, decision log, Comms commitments, workstreams, and changes in flight.
+- Unresolved risks and "do not do X until Y" rules must appear in the packet.
+- Incoming responder reads back **timestamps in the shared timezone** before confirming acceptance.
+
+Overlap windows improve handoff quality, yet **success is measured by clarity and uninterrupted safe response**, not how many minutes both sat on a call.
+
+## 14. Decision Log and Handoff Log
+
+The timeline logs events; the decision log logs **why options were chosen**; the handoff log records **who held command authority at which times**. All three must link together.
+
+### Sample Handoff Record
 
 ~~~yaml
-# Dữ liệu minh họa, không phải cấu hình sản xuất.
+# Illustrative data, not a production configuration.
 incident_id: "INC-2026-091"
 handoff_id: "HO-003"
 prepared_at: "2026-12-01T14:55:00+07:00"
@@ -383,23 +383,23 @@ effective_at: "2026-12-01T15:00:00+07:00"
 from_ic: "A"
 to_ic: "D"
 type: "planned"
-accepted: "D readback; A xác nhận; kênh command đã công bố"
+accepted: "D readback; A confirmed; command channel announced"
 state: "mitigating"
 severity: "SEV-2"
-priority: "Kiểm chứng checkout mới và bảo vệ dữ liệu"
+priority: "Verify new checkouts and protect data"
 change:
   id: "CH-091"
   operator: "C"
-  state: "đã thực thi, đang xác minh"
-  scope: "flag F vùng A"
-  guardrail: "không mở rộng vùng B khi chưa được đánh giá"
+  state: "executed, verifying"
+  scope: "region A flag F"
+  guardrail: "do not expand to region B without assessment"
 checkpoints:
   technical: "2026-12-01T15:05:00+07:00"
   stakeholder: "2026-12-01T15:10:00+07:00"
 risks:
-  - "Giao dịch cũ đang đối soát"
+  - "Older transactions under reconciliation"
 unknowns:
-  - "Nguyên nhân gốc chưa được xác nhận"
+  - "Root cause not yet confirmed"
 links:
   incident_record: "[link]"
   decision_log: "[link]"
@@ -407,245 +407,245 @@ links:
 scribe: "F"
 ~~~
 
-Không xóa hoặc ghi đè lịch sử quan trọng khi có đính chính. Nếu cần sửa timestamp, ghi nguồn xác minh mới, người sửa và thời điểm đính chính theo hệ thống audit.
+Never delete or silently overwrite history during corrections. If revising a timestamp, record new verification source, editor, and correction time per audit policy.
 
-### Ví dụ các mốc timeline
+### Example Timeline Entries
 
-| Giờ ICT | Loại | Bản ghi | Nguồn |
+| Time ICT | Type | Entry | Source |
 | --- | --- | --- | --- |
-| 14:55 | Prepare | HO-003: snapshot, ưu tiên, change, hẹn Comms 15:10. | A/F, incident record. |
-| 14:58 | Readback | D xác nhận guardrail, owner và checkpoint. | D/B/C/E. |
-| 15:00 | Transfer | D nhận IC, A kết thúc vai IC; TL/Operator/Comms giữ nguyên. | Kênh chỉ huy. |
-| 15:05 | Verify | D chủ trì checkpoint đầu, yêu cầu xác minh giao dịch. | D/B, dashboard. |
-| 15:10 | Communication | E cập nhật theo cam kết. | E, status page log. |
+| 14:55 | Prepare | HO-003: snapshot, priorities, change, Comms due 15:10. | A/F, incident record. |
+| 14:58 | Readback | D confirms guardrails, owners, checkpoints. | D/B/C/E. |
+| 15:00 | Transfer | D assumes IC, A exits IC role; TL/Operator/Comms unchanged. | Command channel. |
+| 15:05 | Verify | D runs first checkpoint, requests transaction verification. | D/B, dashboard. |
+| 15:10 | Communication | E updates per commitment. | E, status page log. |
 
-## 15. Khi handoff không thể hoàn tất theo kế hoạch
+## 15. When Handoff Cannot Complete as Planned
 
-| Trở ngại | Phản ứng phù hợp |
+| Obstacle | Appropriate response |
 | --- | --- |
-| IC mới không có thẩm quyền ở mức SEV hiện tại. | Gọi người được ủy quyền; không giả vờ chuyển. |
-| Thiếu trạng thái của change đang chạy. | TL/Operator xác minh trạng thái, điều kiện dừng và quyền; hoãn mốc chuyển nếu cần và có thể. |
-| Packet thiếu rủi ro dữ liệu. | Ghi “chưa xác minh”, gọi Data Owner, đặt checkpoint bổ sung. |
-| IC cũ phải rời ngay nhưng chưa có người đủ điều kiện. | Kích hoạt succession/escalation khẩn, không để sự cố vô chủ. |
-| Hai người đều tuyên bố mình là IC. | Tìm cấp có thẩm quyền phân xử, xác nhận một IC và công bố mốc. |
-| Status page đến hạn đúng lúc chuyển. | Comms giữ nhịp, dùng nội dung được duyệt; đừng bỏ cam kết. |
+| Incoming IC lacks authority for current SEV. | Locate an authorized person; never fake the transfer. |
+| In-flight change state is missing. | TL/Operator verify state, abort conditions, permissions; delay transfer if needed and feasible. |
+| Packet omits data risks. | Mark "unverified," page Data Owner, schedule extra checkpoint. |
+| Outgoing IC must drop immediately with no qualified replacement. | Trigger emergency succession/escalation; never leave incident unowned. |
+| Two people both claim to be IC. | Escalate to designated arbitrator, confirm single IC, announce timestamp. |
+| Status page due right during handoff. | Comms keeps cadence using approved copy; never drop commitments. |
 
-Nếu một dữ kiện còn trống, nói rõ **chưa biết + ai xác minh + khi nào có kết quả**. Không đánh dấu “đã xử lý” để hồ sơ trông đẹp hơn.
+If a fact is blank, state explicitly **unknown + who verifies + when expected**. Never mark items "handled" just to polish the record.
 
-## 16. Tình huống xuyên suốt: checkout kéo dài qua ba ca
+## 16. End-to-End Scenario: Three-Shift Checkout Incident
 
-*Tình huống giả định để luyện kỹ năng, không phải ngưỡng SEV hay quy trình production áp dụng máy móc.*
+*Hypothetical scenario for skill practice; not a rigid production SEV or workflow standard.*
 
-### Bối cảnh
+### Context
 
-Nền tảng thương mại điện tử có checkout-api, database đơn hàng, queue và nhà cung cấp thanh toán. Lúc **09:05 ICT**, lỗi checkout 5xx tăng từ 0,4% lên 23% tại vùng A. Một số khách hàng phản ánh bị trừ tiền nhưng chưa thấy đơn; chưa đủ bằng chứng khẳng định mất hoặc ghi trùng giao dịch.
+An e-commerce platform runs `checkout-api`, orders DB, queue, and payment provider. At **09:05 ICT**, checkout 5xx jumps from 0.4% to 23% in region A. Customers report charges without visible orders; insufficient proof to confirm lost or duplicate transactions.
 
-IC A được chỉ định lúc **09:10**, TL B điều tra, Operator C chuẩn bị change, Comms E quản lý thông báo. Release r42 xuất hiện gần thời điểm lỗi nhưng chưa có kết luận root cause.
+IC A is assigned at **09:10**, TL B investigates, Operator C prepares changes, Comms E manages updates. Release r42 deployed close to failure onset, though root cause remains unconfirmed.
 
-### Ca đầu — điều tra, giảm thiểu, chuẩn bị bàn giao
+### Shift 1 — Investigation, Mitigation, Handoff Prep
 
-| Giờ ICT | Diễn biến | Bằng chứng cần giữ cho ca sau |
+| Time ICT | Progression | Evidence preserved for next shift |
 | --- | --- | --- |
-| 09:10 | A tuyên bố SEV-2 tạm thời, ưu tiên checkout và tính toàn vẹn dữ liệu. | SEV, mục tiêu, vai trò. |
-| 09:25 | TL thấy lỗi tập trung ở r42; DBA nói rollback chưa rõ tương thích schema. | Giả thuyết và lý do chưa rollback. |
-| 09:40 | Approver cho phép tắt flag chỉ vùng A. | Ticket, người duyệt, phạm vi, guardrail. |
-| 09:45 | C thực thi change; 5xx giảm còn 1,1%. | Thao tác xong nhưng chưa recovered. |
-| 10:00 | E thông báo cải thiện, còn kiểm chứng. | Bản đã gửi và lịch cập nhật tiếp. |
-| 11:00 | Payments nhận owner đối soát giao dịch cũ. | Ticket, DoD, mốc và rủi ro chưa giải quyết. |
+| 09:10 | A declares provisional SEV-2, prioritizes checkout and data integrity. | SEV, objective, roles. |
+| 09:25 | TL sees errors clustered on r42; DBA warns rollback schema compatibility unclear. | Hypothesis and reason rollback held. |
+| 09:40 | Approver authorizes disabling flag strictly in region A. | Ticket, approver, scope, guardrails. |
+| 09:45 | C executes change; 5xx drops to 1.1%. | Executed, NOT yet recovered. |
+| 10:00 | E announces improvement, verification ongoing. | Sent copy and next update schedule. |
+| 11:00 | Payments takes reconciliation ownership for older transactions. | Ticket, DoD, deadlines, unresolved risks. |
 
-A chuẩn bị packet, không để những điều ca đầu đã biết chỉ nằm trong trí nhớ. Scribe ghi tại sao rollback bị hoãn và trạng thái change.
+A prepares the packet rather than keeping Shift 1 knowledge in memory. Scribe records why rollback stayed paused and change status.
 
-### Bàn giao A → D
+### Handoff A → D
 
-Tại **12:50**, A và D briefing. D readback:
+At **12:50**, A and D brief. D reads back:
 
-- Checkout mới cải thiện nhưng chưa đủ cơ sở nói đã phục hồi hoàn toàn.
-- Rủi ro schema khiến rollback chưa được chọn.
-- B là TL, C là Operator, E là Comms; Payments chịu đối soát.
-- Mốc tiếp gồm metric, thông báo stakeholder và xác minh giao dịch.
+- New checkouts improved, yet evidence is insufficient to claim full recovery.
+- Schema risk kept rollback unchosen.
+- B is TL, C is Operator, E is Comms; Payments owns reconciliation.
+- Next milestones include metrics, stakeholder updates, and transaction verification.
 
-A xác nhận và **13:00 ICT** công bố D nhận IC; A chuyển sang hỗ trợ nếu cần, sau đó nghỉ. Handoff log ghi HO-001 và cập nhật roster.
+A confirms and at **13:00 ICT** announces D assumes IC; A moves to support if needed, then rests. Handoff log records HO-001 and updates roster.
 
-### D ra quyết định dựa trên sự kiện mới
+### D Decides on New Developments
 
-Lúc **13:08**, Payments báo một nhóm giao dịch có nguy cơ xử lý trùng khi khách thử lại. D phải:
+At **13:08**, Payments reports a cohort of transactions risking duplicate processing if users retry. D must:
 
-1. Xác nhận dữ liệu và yêu cầu Data Owner/Payments đánh giá.
-2. Ưu tiên bảo vệ giao dịch, giao TL đánh giá biện pháp ít rủi ro.
-3. Không tự chỉ thị xóa/replay queue hoặc bỏ approval.
-4. Phối hợp Comms và Support về hướng dẫn đã xác minh.
-5. Ghi owner, checkpoint và thay đổi mức ảnh hưởng nếu có căn cứ.
+1. Verify facts and ask Data Owner/Payments to evaluate.
+2. Prioritize protecting transactions; ask TL for low-risk options.
+3. Never unilaterally order queue purge/replay or skip approvals.
+4. Align Comms and Support on verified user guidance.
+5. Log owners, checkpoints, and impact severity changes if evidenced.
 
-D **không cần IC A cũ phê duyệt điều phối** khi đã nhận quyền hợp lệ, nhưng vẫn phải tôn trọng quyền chuyên môn, dữ liệu và change.
+D **needs no coordination approval from former IC A** once validly in command, while still respecting domain, data, and change authorities.
 
-### Bàn giao D → H khi dịch vụ đã cải thiện
+### Handoff D → H as Service Stabilizes
 
-Đến **18:30 ICT**, giao dịch mới đã đạt một số tiêu chí ổn định, nhưng còn 60 ticket cần đối soát. D bàn giao H với trọng tâm:
+By **18:30 ICT**, new transactions pass stability criteria, yet 60 tickets await reconciliation. D hands off to H focusing on:
 
-- Phần dịch vụ đã phục hồi **khác** phần khách hàng tồn đọng.
-- Ai chịu trách nhiệm giải quyết 60 trường hợp và khi nào báo khách.
-- Feature flag tạm tắt khi nào có thể bật lại, ai duyệt.
-- Thời điểm cập nhật stakeholder và người chịu trách nhiệm.
-- Điều kiện resolved theo policy, không đánh đồng monitoring với hết việc.
+- Service recovery **differs from** clearing backlogged customer cases.
+- Who owns resolving the 60 cases and when customers receive updates.
+- When the temporarily disabled feature flag can re-enable and who approves.
+- Stakeholder update timestamps and accountable owners.
+- Policy resolved criteria—not equating monitoring with "all work done."
 
-H có thể xem xét resolved khi tiêu chí kỹ thuật/nghiệp vụ đạt, tác động tồn có owner và rủi ro được chấp nhận đúng quyền. Không có quy tắc chung buộc mọi ticket phải đóng trước; nhưng đóng incident **không xóa trách nhiệm hậu xử lý**.
+H may consider resolved once technical/business criteria pass and residual backlog has owners and authorized risk acceptance. No universal rule forces every ticket closed first; yet closing an incident **never erases aftermath accountability**.
 
-## 17. Tình huống rủi ro cao: handoff khi failover dữ liệu đang được xem xét
+## 17. High-Risk Scenario: Handing Off While Data Failover Is Considered
 
-Primary database không phản hồi; replica vùng B chậm khoảng **90 giây**. TL đề xuất failover; DBA cảnh báo mất dữ liệu hoặc split-brain nếu làm sai điều kiện. IC A đến hạn đổi ca, IC D đến nhận.
+Primary database is unresponsive; region B replica lags roughly **90 seconds**. TL proposes failover; DBA warns of data loss or split-brain if preconditions fail. IC A hits shift end; IC D arrives.
 
-IC mới phải hỏi:
+Incoming IC must ask:
 
-1. Replica lag đã được đo như thế nào, nguồn nào và ảnh hưởng tới giao dịch đã được xác nhận?
-2. Failover chỉ là phương án **đang đánh giá** hay đã được phê duyệt?
-3. Ai có quyền chấp nhận rủi ro dữ liệu, ai là Operator và điều kiện dừng?
-4. Có phương án tạm thời đã được cho phép như giới hạn ghi/read-only không?
-5. Thao tác nào đã bắt đầu, bước nào không được chạy lặp?
-6. Chỉ số và luồng nghiệp vụ nào xác nhận kết quả an toàn?
+1. How was replica lag measured, from which source, and how does it affect confirmed transactions?
+2. Is failover merely **under evaluation** or already approved?
+3. Who holds authority to accept data risk, who is Operator, and what are abort conditions?
+4. Are interim authorized options available such as write-throttling or read-only mode?
+5. Which commands already started, and which must not be retried?
+6. Which metrics and business flows prove safe recovery?
 
-Không được suy từ “A muốn failover” thành “D buộc phải failover”, hoặc từ chức danh IC thành quyền chấp nhận mất dữ liệu. Nếu failover đang chạy, **Operator vẫn điều khiển** theo runbook; handoff IC chỉ chuyển trách nhiệm điều phối.
+Never infer "A wanted failover" means "D must execute failover," nor infer data-loss acceptance from the IC title. If failover is mid-flight, **Operator retains execution control** per runbook; IC handoff transfers coordination only.
 
-## 18. Handoff khẩn: IC mất liên lạc trong sự cố nhiều nhánh
+## 18. Emergency Handoff: IC Drops Offline in Multi-Track Incident
 
-Một outage đăng nhập ảnh hưởng App, Identity Provider và Network. IC A đột ngột mất kết nối lúc **21:07 ICT**, TL B, Scribe F và Comms E còn trong bridge. D là IC dự phòng theo policy.
+A login outage hits App, Identity Provider, and Network. IC A abruptly disconnects at **21:07 ICT**; TL B, Scribe F, and Comms E remain on the bridge. D is designated backup IC per policy.
 
-1. F xác nhận sự vắng mặt qua kênh dự phòng và gọi D.
-2. D đọc snapshot, hỏi B về kỹ thuật, Operator về change, E về lịch thông báo.
-3. D ghi những quyết định chưa có bằng chứng và giới hạn approval.
-4. D công bố **21:12 ICT** nhận IC theo cơ chế kế nhiệm.
-5. D đặt checkpoint khẩn **21:17 ICT**, yêu cầu các nhánh xác minh tác động và blocker.
-6. Khi A trở lại **21:25 ICT**, A nghe cập nhật, không tự giành lại IC. Nếu cần đổi, làm handoff mới.
+1. F verifies absence via backup channels and pages D.
+2. D reads snapshot, queries B on technicals, Operator on changes, E on comms schedule.
+3. D flags unproven decisions and approval bounds.
+4. D announces assuming IC at **21:12 ICT** per succession policy.
+5. D sets an urgent **21:17 ICT** checkpoint asking tracks to verify impact and blockers.
+6. When A reconnects at **21:25 ICT**, A listens to updates and does not reclaim IC unilaterally. If swapping back, execute a fresh handoff.
 
-Chất lượng xử lý khẩn được đo bằng **duy trì một nguồn điều phối hợp lệ và trung thực về khoảng trống thông tin**, không phải giả vờ mọi thứ đã được A xác nhận.
+Emergency response quality is judged by **preserving one valid coordination source and honesty about info gaps**, not pretending everything had A's sign-off.
 
-## 19. Checklist theo vai
+## 19. Role-Based Checklists
 
-### IC cũ
+### Outgoing IC
 
-- [ ] Người kế nhiệm có quyền, sẵn sàng và có liên hệ dự phòng.
-- [ ] Packet có tác động, SEV, mục tiêu, quyết định, blocker, mốc và nguồn chứng cứ.
-- [ ] Phương án đã bác cùng lý do và điều kiện xem xét lại được ghi.
-- [ ] Change-in-flight có operator, target, approval, trạng thái, guardrail.
-- [ ] Cam kết truyền thông có owner, kênh và timestamp.
-- [ ] IC mới đã readback và xác nhận mốc hiệu lực.
-- [ ] Sau chuyển, tôi không tiếp tục chỉ huy song song.
+- [ ] Successor holds authority, is available, and has backup contact.
+- [ ] Packet covers impact, SEV, objectives, decisions, blockers, deadlines, evidence links.
+- [ ] Rejected options, rationale, and re-evaluation conditions are recorded.
+- [ ] Changes in flight record operator, target, approval, status, guardrails.
+- [ ] Communication commitments list owners, channels, and timestamps.
+- [ ] Incoming IC read back and confirmed effective time.
+- [ ] Post-transfer, I cease parallel command directives.
 
-### IC mới
+### Incoming IC
 
-- [ ] Tôi biết điều gì đã xác minh, chưa biết và mức ảnh hưởng hiện tại.
-- [ ] Tôi biết ưu tiên ngắn hạn, ba rủi ro lớn nhất và blocker đường găng.
-- [ ] Tôi biết TL, Operator, Comms, Scribe, approver, Business/Support và đường escalations.
-- [ ] Tôi hiểu change nào đang chạy, phạm vi và việc không được tự làm.
-- [ ] Tôi đọc lại checkpoint kỹ thuật, lịch stakeholder và mốc approval.
-- [ ] Tôi có thẩm quyền nhận vai ở mức SEV này và đã công bố hiệu lực.
-- [ ] Tôi kiểm tra vòng điều phối đầu sau chuyển để không bỏ lỡ tín hiệu mới.
+- [ ] I know what is verified, unknown, and current impact scope.
+- [ ] I know near-term priorities, top three risks, and critical-path blockers.
+- [ ] I know TL, Operator, Comms, Scribe, approvers, Business/Support, and escalation paths.
+- [ ] I understand active changes, bounds, and prohibited actions.
+- [ ] I read back technical checkpoints, stakeholder schedule, and approval deadlines.
+- [ ] I hold authority for this SEV and announced effective takeover time.
+- [ ] I audit the first coordination cycle post-transfer to catch emerging signals.
 
-### TL và Operator
+### TL and Operator
 
-- [ ] Bằng chứng, giả thuyết, rủi ro, phương án dự phòng và tiêu chí recovery đã được cập nhật.
-- [ ] Thao tác đang chạy có trạng thái thực, link change và operator duy nhất.
-- [ ] Approval không được suy rộng; các bước không idempotent được cảnh báo.
-- [ ] Điều kiện dừng/guardrail và giờ xác minh được đọc lại với IC mới.
+- [ ] Evidence, hypotheses, risks, fallback plans, and recovery criteria are current.
+- [ ] In-flight operations record real status, change links, and sole controlling operator.
+- [ ] Approvals are not extrapolated; non-idempotent commands are flagged.
+- [ ] Abort/guardrail conditions and verification times read back to incoming IC.
 
-### Comms và Scribe
+### Comms and Scribe
 
-- [ ] Role roster, timeline và handoff log có timestamp, người nhận và người bàn giao.
-- [ ] Lời hẹn stakeholder có owner và giờ chính xác theo múi giờ.
-- [ ] Trạng thái thông điệp đã duyệt/chưa duyệt rõ ràng.
-- [ ] Mọi đính chính hoặc dữ kiện chưa xác minh được gắn nhãn và lưu vết.
+- [ ] Role roster, timeline, and handoff log include timestamps, incoming and outgoing names.
+- [ ] Stakeholder promises include owners and timezone-explicit times.
+- [ ] Approved vs. unapproved messaging states are unmistakable.
+- [ ] All corrections or unverified facts are labeled and audited.
 
-## 20. Sai lầm thường gặp
+## 20. Common Pitfalls
 
-| Sai lầm | Rủi ro | Cách sửa |
+| Pitfall | Risk | Fix |
 | --- | --- | --- |
-| Coi “tham gia call” là “nhận vai IC”. | Mất hoặc trùng chỉ huy. | Readback và tuyên bố mốc hiệu lực. |
-| IC cũ vẫn giao chỉ thị sau chuyển. | Hai ưu tiên xung đột. | Chuyển IC cũ sang vai hỗ trợ rõ ràng. |
-| Không ghi lý do loại rollback. | Ca mới lặp biện pháp có rủi ro dữ liệu. | Decision log có căn cứ và giới hạn. |
-| Quên Operator/change đang chạy. | Retry sai, thay đổi trùng, mất audit. | Register change-in-flight. |
-| Xem handoff IC là chuyển quyền production. | Vượt quyền truy cập/change. | Tách IC, TL, approver và Operator. |
-| Quên giờ status page. | Trễ cam kết, thông tin cũ. | Handoff ma trận truyền thông. |
-| Nhầm mitigated với resolved. | Đóng sớm, khách vẫn lỗi. | Bàn giao tiêu chí và bằng chứng recovery. |
-| Handoff xuyên múi giờ không có offset. | Hẹn sai giờ và timeline mâu thuẫn. | ISO 8601 hoặc UTC nhất quán. |
-| Bịa xác nhận từ IC mất kết nối. | Hồ sơ sai, quyết định thiếu nguồn. | Ghi cơ chế kế nhiệm và khoảng trống cần kiểm chứng. |
-| Đổ lỗi cá nhân vì bàn giao thiếu dữ kiện. | Không sửa được công cụ, roster, quy trình. | Postmortem không đổ lỗi và hành động cụ thể. |
+| Treating "joined the call" as "assumed IC." | Lost or dual command. | Readback and announce effective timestamp. |
+| Outgoing IC still sends orders post-handoff. | Two conflicting priority streams. | Transition outgoing IC to explicit support role. |
+| Omitting why rollback was rejected. | Next shift repeats data-risky proposal. | Decision log records rationale and bounds. |
+| Forgetting Operator / in-flight changes. | Wrong retries, duplicate edits, lost audit trail. | Maintain change-in-flight register. |
+| Treating IC handoff as transferring production access. | Access and change policy breaches. | Keep IC, TL, approver, and Operator separate. |
+| Forgetting status page times. | Missed promises, stale info. | Hand off communications schedule matrix. |
+| Confusing mitigated with resolved. | Premature closure while customers still fail. | Hand off recovery criteria and evidence. |
+| Cross-timezone handoff lacking offsets. | Missed times and scrambled timelines. | Consistent ISO 8601 or UTC. |
+| Fabricating sign-offs from a disconnected IC. | Corrupted records and unsupported decisions. | Record succession trigger and verification gaps. |
+| Blaming individuals for thin handoffs. | Leaves tooling, rosters, and procedures broken. | Blameless postmortem with concrete actions. |
 
-## 21. Bài tập và diễn tập
+## 21. Exercises and Drills
 
-### Bài tập A — Viết packet 10 dòng
+### Exercise A — Writing a 10-Line Packet
 
-Checkout đã lỗi 5 giờ. 5xx giảm sau khi tắt flag; giao dịch cũ còn đối soát; status page hẹn 16:00. A sắp rời ca, D nhận. Viết packet ngắn chỉ ra **mục tiêu, rủi ro, owner, approval, change, checkpoint và lịch Comms**.
+Checkout has been degraded for 5 hours. 5xx dropped after toggling a flag; old transactions await reconciliation; status page promised 16:00. A goes off shift; D takes over. Write a brief packet covering **objectives, risks, owners, approvals, changes, checkpoints, and Comms schedule**.
 
-*Gợi ý:* Tách “dịch vụ giao dịch mới cải thiện” khỏi “giao dịch cũ chưa rõ”. Ghi điều kiện bật lại flag, owner Payments, thời gian cập nhật và điểm chưa được phép khẳng định.
+*Hint:* Separate "service for new transactions improved" from "legacy transactions unclear." Record flag re-enable criteria, Payments owner, update times, and claims still prohibited.
 
-### Bài tập B — Phát hiện chỉ huy kép
+### Exercise B — Detecting Dual Command
 
-D nhận IC từ 15:00, nhưng A vẫn gửi lệnh cho Platform chuyển traffic. Bạn là Scribe và Operator hỏi nghe ai.
+D took IC at 15:00, yet A messages Platform to shift traffic. You are Scribe, and Operator asks whom to obey.
 
-*Gợi ý:* Nhắc kênh chính D là IC đương nhiệm, báo D xác nhận ưu tiên, yêu cầu approval chuyên môn nếu có change. Ghi sự kiện vào timeline, không tự phê duyệt.
+*Hint:* Remind the main channel D is active IC, alert D to confirm priority, and require domain approval for any change. Log the event in timeline without self-approving.
 
-### Bài tập C — Failover chưa được duyệt
+### Exercise C — Unapproved Failover
 
-Replica DB trễ 90 giây. IC cũ muốn đánh giá failover, nhưng Data Owner chưa phê duyệt. IC mới có thể yêu cầu chạy ngay không?
+DB replica lags 90 seconds. Outgoing IC wanted failover evaluated, yet Data Owner never approved. Can incoming IC order immediate execution?
 
-*Gợi ý:* Không mặc nhiên. Cần hỏi RPO/lag, split-brain, điều kiện an toàn, scope approval, owner thực thi và phương án giảm thiểu ít rủi ro.
+*Hint:* Not unilaterally. Ask for RPO/lag, split-brain risk, safety conditions, approval scope, execution owner, and lower-risk mitigations.
 
-### Bài tập D — IC mất kết nối
+### Exercise D — Disconnected IC
 
-A mất mạng lúc 22:10, chưa rõ approval của một change. D là dự phòng. Thiết kế cách kích hoạt kế nhiệm, công bố mốc, xác minh change, xử lý dữ kiện chưa có nguồn và lịch status page.
+A loses internet at 22:10 with an unclear change approval. D is backup. Design succession activation, announcement timestamp, change verification, unsourced-fact handling, and status page schedule.
 
-*Gợi ý:* D dùng policy kế nhiệm, hỏi TL/Operator và ticket; không bịa A đã duyệt, không tự chạy change rủi ro nếu thiếu phê duyệt.
+*Hint:* D follows succession policy, checks TL/Operator and tickets; never fabricates A's approval, never runs risky changes lacking sign-off.
 
-### Bài tập E — Chuyển vùng giờ
+### Exercise E — Timezone Shift Transfer
 
-Ca ở Việt Nam bàn giao ca ở châu Âu. Handoff nói “cập nhật lúc 10:00” mà không có múi giờ. Hãy sửa hồ sơ, chỉ ra sự khác nhau giữa thời điểm sự kiện, thời điểm ghi và thời điểm nhận quyền.
+Vietnam team hands off to Europe team. Handoff says "update at 10:00" without timezone. Fix the record and distinguish event time, recording time, and command-transfer time.
 
-*Gợi ý:* Ghi ISO 8601/offset, nguồn giờ, nhóm người nhận, owner và kênh, không suy ra thời gian từ một lời nói mơ hồ.
+*Hint:* Record ISO 8601/offset, clock source, target audience, owner, and channel; never infer times from vague remarks.
 
-### Bài tập F — Game day 30 phút
+### Exercise F — 30-Minute Game Day
 
-Dùng các vai A/IC cũ, D/IC mới, B/TL, C/Operator, E/Comms, F/Scribe và G/Payments. Kịch bản:
+Use roles A/outgoing IC, D/incoming IC, B/TL, C/Operator, E/Comms, F/Scribe, and G/Payments. Script:
 
-1. Phút 0: checkout 5xx tăng, một số giao dịch mơ hồ.
-2. Phút 5: rollback bị bác vì schema.
-3. Phút 10: change đã duyệt, Operator thực hiện.
-4. Phút 13: IC cũ phải chuyển ca.
-5. Phút 15: IC mới readback, công bố nhận quyền.
-6. Phút 18: phát hiện change còn bất đồng bộ.
-7. Phút 21: Comms đến hạn update, chưa có recovery chắc chắn.
-8. Phút 25: Payments báo rủi ro giao dịch trùng.
-9. Phút 30: đánh giá chuyển monitoring và owner tồn đọng.
+1. Minute 0: checkout 5xx rises, ambiguous transactions appear.
+2. Minute 5: rollback rejected due to schema.
+3. Minute 10: approved change executed by Operator.
+4. Minute 13: outgoing IC must rotate off shift.
+5. Minute 15: incoming IC reads back and announces takeover.
+6. Minute 18: change discovered still running asynchronously.
+7. Minute 21: Comms hits update deadline without confirmed recovery.
+8. Minute 25: Payments reports duplicate-transaction risk.
+9. Minute 30: evaluate moving to monitoring and residual owners.
 
-Chấm theo: Có một IC tại mọi thời điểm? Packet chuyển đủ rủi ro, change, approval và giờ cập nhật? Có chạy trùng lệnh không? Chuyển cấp nguy cơ dữ liệu đúng người không? Việc sau sự cố có owner không?
+Score against: Was there one IC at every moment? Did packet transfer risks, changes, approvals, and update times? Were any commands duplicated? Were data risks escalated properly? Do post-incident tasks have owners?
 
-## 22. Postmortem không đổ lỗi và cải tiến runbook bàn giao
+## 22. Blameless Postmortem and Improving Handoff Runbooks
 
-Hậu kiểm không nên chỉ hỏi “mất mấy phút để chuyển IC”, mà cần xem **chất lượng quyết định và mức độ bảo toàn bối cảnh**.
+Post-incident reviews should not merely ask "how many minutes did IC transfer take?"—they must check **decision quality and context preservation**.
 
-Những câu hỏi có ích:
+Useful questions:
 
-- Có chọn IC dự phòng từ sớm không? Roster và quyền có cập nhật không?
-- Quyết định nào chỉ nằm trong trí nhớ người cũ, không có ở decision log?
-- Người mới có biết change đang chạy, điều kiện dừng và lệnh không được retry không?
-- Có giai đoạn hai IC cùng giao việc hoặc không ai nhận điều phối không?
-- Cam kết stakeholder có được chuyển cùng owner và giờ không?
-- Có nhầm command success, mitigation, recovery và resolved không?
-- Readback phát hiện được giả định sai nào? Điều gì khiến người nhận ngại hỏi?
-- Cơ chế succession có giúp khi IC cũ mất liên lạc không?
-- Nền tảng record và quyền truy cập có hoạt động khi đổi vùng giờ không?
-- IC cũ có thể nghỉ sau bàn giao, hay vẫn bị kéo lại vì tri thức chưa lưu?
+- Was a backup IC designated early? Were rosters and permissions current?
+- Which decisions lived only in the outgoing IC's head instead of the decision log?
+- Did the newcomer know in-flight changes, abort criteria, and commands safe vs. unsafe to retry?
+- Was there ever a period of dual command or zero command?
+- Were stakeholder commitments transferred with owners and timestamps?
+- Did anyone confuse command success, mitigation, recovery, and resolved?
+- Which wrong assumptions did readback catch? What discouraged newcomers from asking?
+- Did succession mechanics work when the outgoing IC dropped offline?
+- Did record platforms and access work across timezones?
+- Could the outgoing IC actually rest post-handoff, or did people keep pinging them for unwritten context?
 
-| Phát hiện | Hành động cải tiến | Kiểm chứng |
+| Finding | Improvement action | Verification |
 | --- | --- | --- |
-| IC mới không biết rollback đã bị bác vì sao. | Thêm “phương án không chọn + lý do” vào packet. | Game day có giả thuyết sai. |
-| Status page trễ khi đổi IC. | Thêm ma trận cam kết truyền thông. | Diễn tập chuyển trước giờ thông báo. |
-| Hai IC ra lệnh sau handoff. | Chuẩn hóa câu công bố và cập nhật roster. | Giả lập chỉ thị từ IC cũ. |
-| Change đang chạy bị lặp. | Bắt buộc readback trạng thái bất đồng bộ. | Diễn tập thao tác không idempotent. |
-| Không gọi được IC dự phòng. | Roster succession và kênh escalations có kiểm thử. | Game day IC mất liên lạc. |
-| Nhầm múi giờ trong packet. | Chuẩn hóa timestamp ISO 8601. | Diễn tập giữa hai vùng giờ. |
-| API xanh nhưng giao dịch tồn chưa xử lý. | Bàn giao DoD recovery kỹ thuật và nghiệp vụ. | Game day backlog còn cao. |
+| Incoming IC didn't know why rollback was rejected. | Add "rejected options + rationale" to handoff packet. | Game day with a disproven hypothesis. |
+| Status page slipped during IC swap. | Add communications commitment matrix. | Practice handoff right before an update deadline. |
+| Both ICs issued orders post-handoff. | Standardize announcement text and roster updates. | Inject rogue directive from former IC. |
+| In-flight change was duplicated. | Mandate async state readback. | Drill non-idempotent command rotation. |
+| Backup IC unreachable. | Tested succession roster and escalation channels. | Disconnected-IC game day. |
+| Timezones scrambled in packet. | Standardize ISO 8601 timestamps. | Cross-timezone handoff drill. |
+| API green while backlogged orders stayed broken. | Hand off both technical and business recovery DoDs. | Game day with high residual queue lag. |
 
-Mỗi cải tiến cần **một owner, thời hạn và tiêu chí hoàn thành**. Tránh kết luận “IC mới phải cẩn thận hơn” nếu vấn đề nằm ở thiếu record, thiếu người dự phòng hoặc quy trình bàn giao chưa được diễn tập.
+Every improvement needs **one owner, a due date, and completion criteria**. Avoid concluding "incoming IC must be more careful" when the flaw stems from missing records, missing backups, or unpracticed handoffs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chuyển giao IC là chuyển quyền điều phối có xác nhận, không phải chuyển mọi quyền chuyên môn và thực thi.** Handoff tốt bảo toàn **tác động, mục tiêu, quyết định, change-in-flight, owner, rủi ro, lịch truyền thông và tiêu chí recovery**. IC mới phải đọc lại điểm trọng yếu, nhận trách nhiệm và công bố thời điểm hiệu lực; sau đó chỉ một IC đương nhiệm tiếp tục điều phối. Với sự cố kéo dài, hãy chuẩn bị người kế nhiệm sớm, lưu bằng chứng có nguồn, quản lý thời gian theo múi giờ và diễn tập cả kịch bản IC mất liên lạc. Nhờ vậy ứng cứu được duy trì liên tục, an toàn và đủ dữ kiện để học từ sự cố qua **postmortem không đổ lỗi**.
+**An IC handoff is a confirmed transfer of coordination accountability, not a transfer of all domain and execution powers.** Strong handoffs preserve **impact, objectives, decisions, changes in flight, owners, risks, comms schedules, and recovery criteria**. The incoming IC reads back key points, accepts responsibility, and announces the effective timestamp; afterward, only one active IC coordinates. For prolonged incidents, appoint successors early, preserve sourced evidence, manage timezones explicitly, and drill lost-IC scenarios so response stays continuous, safe, and ready for learning through a **blameless postmortem**.

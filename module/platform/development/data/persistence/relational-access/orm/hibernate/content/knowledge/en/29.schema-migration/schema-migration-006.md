@@ -1,23 +1,23 @@
-# Naming strategy và tránh đổi tên ngoài dự kiến khi nâng cấp Hibernate
+# Naming Strategies and Avoiding Unexpected Renames When Upgrading Hibernate
 
-Một ứng dụng Hibernate có thể chạy ổn định nhiều năm với các bảng `purchase_order`, `order_item` và cột `customer_id`. Sau khi nâng Spring Boot, Hibernate ORM hoặc thay cấu hình naming strategy, ứng dụng bất ngờ sinh SQL tới `purchase_orders`, `order_item_id` hay `customerId`. Database vẫn giữ tên cũ; chỉ có **mô hình tên mà Hibernate kỳ vọng đã thay đổi**. Hậu quả là lỗi “relation/table/column does not exist”, schema validation thất bại, hoặc — nghiêm trọng hơn — công cụ schema update tự tạo object mới, khiến dữ liệu cũ dường như biến mất.
+A Hibernate application may run stably for years with tables `purchase_order`, `order_item`, and column `customer_id`. After upgrading Spring Boot, Hibernate ORM, or changing naming strategy configuration, the application suddenly generates SQL targeting `purchase_orders`, `order_item_id`, or `customerId`. The database still keeps the old names; only **the naming model Hibernate expects has changed**. The result is `"relation/table/column does not exist"` errors, failed schema validation, or—worse—the schema update tool creates new objects, making old data appear lost.
 
-Chủ đề này cần phân biệt:
+This topic requires distinguishing:
 
-1. **Logical name:** tên do mapping cung cấp hoặc Hibernate suy ra.
-2. **ImplicitNamingStrategy:** cách suy ra tên khi mapping không ghi tường minh.
-3. **PhysicalNamingStrategy:** cách chuyển logical identifiers sang tên vật lý.
-4. **Database identifier rules:** quoting, case folding, reserved words và giới hạn chiều dài.
-5. **Schema migration:** cách thay đổi cơ sở dữ liệu thật, không phải chỉ thay annotations.
-6. **Upgrade compatibility:** cách giữ tên bảng, cột, khóa ngoại, sequence và các object khác ổn định qua các phiên bản Hibernate/Spring Boot.
+1. **Logical name:** the name supplied by mapping or inferred by Hibernate.
+2. **ImplicitNamingStrategy:** how names are inferred when mappings do not declare them explicitly.
+3. **PhysicalNamingStrategy:** how logical identifiers are converted into physical names.
+4. **Database identifier rules:** quoting, case folding, reserved words, and length limits.
+5. **Schema migration:** how the actual database is altered, not merely changing annotations.
+6. **Upgrade compatibility:** how to keep table, column, foreign key, sequence, and other object names stable across Hibernate/Spring Boot versions.
 
-Nguyên tắc xuyên suốt: **tên object database là một phần của hợp đồng dữ liệu giữa ứng dụng và schema. Không để nâng cấp thư viện âm thầm thay đổi hợp đồng đó.**
+Overarching principle: **database object names are part of the data contract between the application and the schema. Never let a library upgrade silently alter that contract.**
 
-## 1. Vì sao Hibernate cần naming strategy?
+## 1. Why Does Hibernate Need a Naming Strategy?
 
-Java thường dùng PascalCase cho class và camelCase cho fields. Database nhiều dự án lại dùng lowercase snake_case.
+Java conventionally uses PascalCase for classes and camelCase for fields. Many database projects use lowercase snake_case.
 
-| Java | Database theo một convention phổ biến |
+| Java | Database Under a Common Convention |
 |---|---|
 | `PurchaseOrder` | `purchase_order` |
 | `createdAt` | `created_at` |
@@ -25,7 +25,7 @@ Java thường dùng PascalCase cho class và camelCase cho fields. Database nhi
 | `OrderLine` | `order_line` |
 | `billingAddress` | `billing_address` |
 
-Không phải mọi tên đều được ghi trong annotations:
+Not every name is written in annotations:
 
 ```java
 @Entity
@@ -41,11 +41,11 @@ public class PurchaseOrder {
 }
 ```
 
-Không thể kết luận chắc chắn table cuối cùng tên `PurchaseOrder`, `purchase_order` hay `purchase_orders` nếu chưa biết naming strategies và Hibernate bootstrap configuration. Tương tự, tên FK association phụ thuộc implicit naming cùng referenced PK column và physical transformation.
+You cannot definitively conclude whether the final table is named `PurchaseOrder`, `purchase_order`, or `purchase_orders` without knowing the naming strategies and Hibernate bootstrap configuration. Likewise, association FK names depend on implicit naming combined with the referenced PK column and physical transformation.
 
-Cần phân biệt tên Hibernate định dùng trong SQL với tên database thực đang có. **Đổi naming strategy không tự RENAME TABLE hoặc RENAME COLUMN ở database.**
+Distinguish the names Hibernate intends to use in SQL from the names actually existing in the database. **Changing a naming strategy does not automatically `RENAME TABLE` or `RENAME COLUMN` in the database.**
 
-## 2. Hai giai đoạn: logical rồi physical
+## 2. Two Stages: Logical Then Physical
 
 ```text
 Entity class / @Table / @Column / @JoinColumn ...
@@ -56,7 +56,7 @@ Entity class / @Table / @Column / @JoinColumn ...
                 |           |
     Explicit annotation     |
                   ImplicitNamingStrategy
-                  (chỉ khi thiếu tên)
+                  (only when name omitted)
                      |
                      v
              PhysicalNamingStrategy
@@ -65,15 +65,15 @@ Entity class / @Table / @Column / @JoinColumn ...
               Physical identifier
                      |
                      v
-          SQL do Dialect/database xử lý
+          SQL handled by Dialect/database
 ```
 
-- `ImplicitNamingStrategy` trả lời: **“Tên logical nên là gì nếu chưa khai báo?”**
-- `PhysicalNamingStrategy` trả lời: **“Logical identifier này thành identifier vật lý nào?”**
+- `ImplicitNamingStrategy` answers: **"What should the logical name be if undeclared?"**
+- `PhysicalNamingStrategy` answers: **"Which physical identifier does this logical identifier become?"**
 
-Một chiến lược không thể được thay bằng chiến lược kia. Đổi implicit strategy thường tác động nhiều nhất đến tên thiếu annotation; đổi physical strategy có thể tác động cả tên explicit.
+One strategy cannot substitute for the other. Changing the implicit strategy mostly impacts names lacking annotations; changing the physical strategy can affect even explicit names.
 
-## 3. Ví dụ suy ra tên khi không có annotations
+## 3. Example of Name Inference Without Annotations
 
 ```java
 @Entity
@@ -86,17 +86,17 @@ public class CustomerOrder {
 }
 ```
 
-Giả sử implicit naming chọn `CustomerOrder`, `orderId` và `submittedAt`; physical naming đổi camelCase/PascalCase thành lowercase snake_case:
+Assuming implicit naming picks `CustomerOrder`, `orderId`, and `submittedAt`, and physical naming converts camelCase/PascalCase to lowercase snake_case:
 
-| Java element | Logical identifier | Physical identifier |
+| Java Element | Logical Identifier | Physical Identifier |
 |---|---|---|
 | Class `CustomerOrder` | `CustomerOrder` | `customer_order` |
 | Property `orderId` | `orderId` | `order_id` |
 | Property `submittedAt` | `submittedAt` | `submitted_at` |
 
-Đây là **kết quả theo giả định cấu hình**. Hibernate core với standard physical strategy không mặc nhiên biến mọi PascalCase thành snake_case; còn Spring Boot có thể áp dụng strategy khác theo version.
+This is an **outcome under assumed configuration**. Hibernate core with the standard physical strategy does not by default turn every PascalCase name into snake_case, whereas Spring Boot may apply a different strategy depending on version.
 
-## 4. Explicit name không nhất thiết bỏ qua physical strategy
+## 4. Explicit Names Do Not Necessarily Bypass the Physical Strategy
 
 ```java
 @Entity
@@ -112,7 +112,7 @@ public class PurchaseOrder {
 }
 ```
 
-Annotation cung cấp tên logical, nhưng một physical strategy có thể chuyển:
+Annotations provide logical names, yet a physical strategy may convert:
 
 ```text
 @Table("OrderHeader")
@@ -124,13 +124,13 @@ Annotation cung cấp tên logical, nhưng một physical strategy có thể chu
      -> physical submitted_at
 ```
 
-`OrderID` có thể được chuyển thành `order_id` hoặc dạng khác tùy thuật toán xử lý acronym. Vì vậy, **đã có `@Column(name=...)` không đồng nghĩa chắc chắn identifier SQL bằng nguyên chuỗi đó**.
+`OrderID` may be converted to `order_id` or another form depending on acronym handling. Hence, **having `@Column(name=...)` does not guarantee the SQL identifier equals that exact literal string**.
 
-Nếu muốn giữ tên physical đúng từng ký tự, chọn physical strategy phù hợp và kiểm tra generated SQL. Quoted identifiers cũng có tác dụng riêng nhưng không phải cơ chế universal buộc mọi custom strategy bỏ qua biến đổi.
+If you want to preserve exact character-for-character physical names, choose an appropriate physical strategy and check generated SQL. Quoted identifiers also have specific effects, though they are not a universal mechanism forcing every custom strategy to skip transformation.
 
-## 5. Các API naming chính của Hibernate
+## 5. Key Hibernate Naming APIs
 
-Các interface/class quen thuộc trong `org.hibernate.boot.model.naming` gồm:
+Familiar interfaces/classes in `org.hibernate.boot.model.naming` include:
 
 ```java
 org.hibernate.boot.model.naming.ImplicitNamingStrategy
@@ -140,27 +140,27 @@ org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl
 org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
 ```
 
-Ngoài ra, tùy phiên bản có:
+In addition, depending on version there are:
 
 - `ImplicitNamingStrategyLegacyJpaImpl`.
 - `ImplicitNamingStrategyLegacyHbmImpl`.
 - `ImplicitNamingStrategyComponentPathImpl`.
 - `CamelCaseToUnderscoresNamingStrategy`.
 
-Không giả định mọi class tồn tại với cùng fully qualified name trong mọi Hibernate major version. Khi nâng cấp, đối chiếu dependency và Javadocs của phiên bản đích.
+Do not assume every class exists under the same fully qualified name across all Hibernate major versions. When upgrading, check the target version's dependencies and Javadocs.
 
-## 6. ImplicitNamingStrategy quyết định những gì?
+## 6. What Does `ImplicitNamingStrategy` Decide?
 
-Nó có thể suy ra logical identifiers cho:
+It can infer logical identifiers for:
 
-- Primary table của entity.
+- Entity primary tables.
 - Basic attribute columns.
-- Join columns của associations.
-- Join tables many-to-many.
-- Element collection tables và columns.
-- Các mapping paths và implicit constraint names theo API liên quan.
+- Association join columns.
+- Many-to-many join tables.
+- Element collection tables and columns.
+- Mapping paths and implicit constraint names per related APIs.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -180,15 +180,15 @@ public class PurchaseOrder {
 }
 ```
 
-Khi thiếu `@JoinColumn`, JPA naming conventions thường dựa trên association property `customer` và referenced identifier column `id`. Việc ghép tên có thể tạo logical identifier tương tự `customer_id`; physical strategy sau đó tiếp tục xử lý tên.
+Without `@JoinColumn`, JPA naming conventions typically combine the association property `customer` and the referenced identifier column `id`. Joining them can produce a logical identifier similar to `customer_id`; the physical strategy then transforms it further.
 
-Đổi tên PK của Customer hoặc đổi association property có thể khiến implicit join column đổi theo. Với composite keys, nhiều join columns và embedded attributes, ảnh hưởng càng khó thấy hơn.
+Renaming `Customer`'s PK or changing the association property can shift the implicit join column name. With composite keys, multiple join columns, and embedded attributes, the impact is even harder to spot.
 
-## 7. Legacy implicit naming và migration giữa các phiên bản
+## 7. Legacy Implicit Naming and Migration Across Versions
 
-Một dự án legacy có thể dùng `ImplicitNamingStrategyLegacyJpaImpl` hoặc `ImplicitNamingStrategyLegacyHbmImpl`, trong khi bản mới dùng chiến lược JPA compliant. Các quy tắc suy ra join table, foreign-key column hoặc collection names có thể khác.
+A legacy project might use `ImplicitNamingStrategyLegacyJpaImpl` or `ImplicitNamingStrategyLegacyHbmImpl`, whereas newer versions use a JPA-compliant strategy. Rules for inferring join tables, foreign-key columns, or collection names may differ.
 
-Ví dụ tình huống giả định:
+Hypothetical scenario:
 
 ```text
 Old implicit strategy:
@@ -198,43 +198,43 @@ New implicit strategy:
     customers_products
 
 Database:
-    chỉ có customer_products
+    only has customer_products
 ```
 
-Khi đó Hibernate mới có thể query tên join table không tồn tại. Đây là ví dụ của hiện tượng, **không phải bảng chuyển đổi default chính xác cho tất cả versions**.
+The new Hibernate version may query a nonexistent join table name. This illustrates the phenomenon, **not an exact default conversion table across all versions**.
 
-Giải pháp:
+Solution:
 
-1. Xác định effective implicit strategy trước upgrade.
-2. Kiểm kê mappings phụ thuộc implicit names.
-3. So sánh physical schema mappings cũ và mới.
-4. Muốn giữ schema: ghim strategy tương thích hoặc thêm explicit names.
-5. Muốn đổi schema: thực hiện migration có chủ đích và test.
+1. Identify the effective implicit strategy before upgrading.
+2. Inventory mappings relying on implicit names.
+3. Compare old and new physical schema mappings.
+4. To preserve the schema: pin a compatible strategy or add explicit names.
+5. To change the schema: execute an intentional migration and test.
 
-## 8. PhysicalNamingStrategyStandardImpl và case folding
+## 8. `PhysicalNamingStrategyStandardImpl` and Case Folding
 
-`PhysicalNamingStrategyStandardImpl` về cơ bản giữ logical identifiers như đã nhận, thay vì tự sinh snake_case.
+`PhysicalNamingStrategyStandardImpl` essentially preserves logical identifiers as received rather than generating snake_case.
 
-Nếu logical table là `CustomerOrder`, physical strategy standard thường giữ text `CustomerOrder`. Nhưng database còn có quy tắc parse unquoted names:
+If a logical table is `CustomerOrder`, the standard physical strategy typically keeps the text `CustomerOrder`. However, databases also apply unquoted name parsing rules:
 
-- PostgreSQL thường fold unquoted identifiers sang lowercase.
-- Oracle thường fold unquoted identifiers sang uppercase.
-- MySQL có behavior về table casing liên quan OS và `lower_case_table_names`.
-- SQL Server có behavior về case sensitivity theo collation/config.
+- PostgreSQL typically folds unquoted identifiers to lowercase.
+- Oracle typically folds unquoted identifiers to uppercase.
+- MySQL has table-casing behavior tied to OS and `lower_case_table_names`.
+- SQL Server has case-sensitivity behavior tied to collation/configuration.
 
-Vì vậy, **Hibernate giữ nguyên text** không nhất thiết đồng nghĩa **database catalog lưu đúng cùng case**. Để hiểu lỗi tên bảng, cần biết cả naming strategy lẫn quoting/case rules của DBMS.
+Therefore, **Hibernate preserving exact text** does not mean **the database catalog stores the exact same case**. Understanding table-not-found errors requires knowing both the naming strategy and the DBMS's quoting/case rules.
 
-## 9. CamelCaseToUnderscoresNamingStrategy và tên acronym
+## 9. `CamelCaseToUnderscoresNamingStrategy` and Acronyms
 
-Trong những Hibernate versions hỗ trợ, `CamelCaseToUnderscoresNamingStrategy` cung cấp kiểu chuyển đổi camelCase/PascalCase sang underscore convention.
+In supported Hibernate versions, `CamelCaseToUnderscoresNamingStrategy` provides camelCase/PascalCase-to-underscore conversion.
 
-Ví dụ property:
+Example property:
 
 ```properties
 hibernate.physical_naming_strategy=org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
 ```
 
-Nhưng không nên mặc định implementation này có ở Hibernate versions cũ. Cần kiểm tra thuật toán cụ thể cho các tên:
+However, do not assume this implementation exists in older Hibernate versions. Verify the exact algorithm on names such as:
 
 ```text
 firstName
@@ -245,26 +245,26 @@ already_snake_case
 XML2Parser
 ```
 
-Các chiến lược snake_case khác nhau có thể cho output khác nhau ở acronym, số, ký tự Unicode hoặc quoted names. Spring Boot và Hibernate core cũng có thể có implementations/defaults khác nhau.
+Different snake_case strategies can produce different outputs for acronyms, digits, Unicode characters, or quoted names. Spring Boot and Hibernate core may also use different implementations/defaults.
 
-**Test `firstName` → `first_name` là chưa đủ để kết luận strategy mới giống strategy cũ.**
+**Testing `firstName` → `first_name` is insufficient to conclude a new strategy matches an old one.**
 
-## 10. Spring Boot default khác Hibernate core default
+## 10. Spring Boot Defaults Differ from Hibernate Core Defaults
 
-Một ứng dụng bootstrap Hibernate trực tiếp có thể dùng physical strategy khác ứng dụng được Spring Boot auto-configure, dù entity classes giống hệt.
+An application bootstrapping Hibernate directly may use a different physical strategy from one auto-configured by Spring Boot, even with identical entity classes.
 
-Effective configuration còn chịu ảnh hưởng:
+Effective configuration is also shaped by:
 
-- Spring Boot và Hibernate major versions.
+- Spring Boot and Hibernate major versions.
 - `spring.jpa.hibernate.naming.*`.
 - `spring.jpa.properties.hibernate.*`.
 - `HibernatePropertiesCustomizer`.
 - JPA persistence-unit properties.
 - Profile-specific overrides.
-- Environment variables và deployment configuration.
+- Environment variables and deployment configuration.
 - Library auto-configuration.
 
-Trước nâng cấp, ghi rõ:
+Before upgrading, document clearly:
 
 ```text
 Spring Boot version:
@@ -277,44 +277,44 @@ Identifier quoting setting:
 ID generator / implicit sequence naming:
 ```
 
-Sau upgrade, kiểm tra **giá trị thực sự có hiệu lực** thay vì chỉ nhìn một file `application.yml`. Một environment variable hoặc customizer có thể thay thế cấu hình trong file.
+After upgrading, inspect **the actual effective values** instead of reading only one `application.yml` file. An environment variable or customizer can override file settings.
 
-## 11. Cấu hình Hibernate thuần
+## 11. Plain Hibernate Configuration
 
-Ví dụ nếu muốn dùng các strategies cụ thể:
+Example if pinning specific strategies:
 
 ```properties
 hibernate.implicit_naming_strategy=org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl
 hibernate.physical_naming_strategy=org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
 ```
 
-Cấu hình này giúp không phụ thuộc vào default bất chợt. Nhưng chỉ hợp lệ nếu class names/properties đúng với Hibernate version đang dùng.
+This avoids relying on shifting defaults. However, it is valid only if the class names/properties match the Hibernate version in use.
 
-Không đổi cả hai strategies cùng lúc trong production chỉ vì muốn sửa tên một column. Hãy tìm nguyên nhân mapping và chỉ thay phạm vi cần thiết.
+Never change both strategies simultaneously in production just to rename a single column. Find the mapping root cause and change only the necessary scope.
 
-## 12. Cấu hình Spring Boot
+## 12. Spring Boot Configuration
 
-Hai hướng cấu hình thường gặp:
+Two common configuration approaches:
 
 ```properties
 spring.jpa.hibernate.naming.implicit-strategy=org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl
 spring.jpa.hibernate.naming.physical-strategy=org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
 ```
 
-Hoặc chuyển trực tiếp Hibernate settings:
+Or passing Hibernate settings directly:
 
 ```properties
 spring.jpa.properties.hibernate.implicit_naming_strategy=org.hibernate.boot.model.naming.ImplicitNamingStrategyJpaCompliantImpl
 spring.jpa.properties.hibernate.physical_naming_strategy=org.hibernate.boot.model.naming.PhysicalNamingStrategyStandardImpl
 ```
 
-Chọn **một nơi authoritative** cho mỗi setting. Nếu cấu hình trùng với giá trị khác nhau, phải kiểm tra precedence trong Spring Boot version đang chạy.
+Choose **one authoritative location** per setting. If configured in both places with conflicting values, verify precedence in the running Spring Boot version.
 
-Hãy test cả profile dev, test, staging, production. Một H2 local database có khả năng chấp nhận identifier khác PostgreSQL production.
+Test all profiles: dev, test, staging, production. A local H2 database may accept identifiers differently from production PostgreSQL.
 
-## 13. Một custom PhysicalNamingStrategy
+## 13. A Custom `PhysicalNamingStrategy`
 
-Khi organization cần convention đặc thù, có thể implement interface. Ví dụ minh họa dùng snake_case cho unquoted identifiers và giữ quoted identifiers nguyên vẹn:
+When an organization needs a custom convention, it can implement the interface. Illustrative example using snake_case for unquoted identifiers while keeping quoted identifiers untouched:
 
 ```java
 import java.util.Locale;
@@ -369,101 +369,101 @@ public final class CompanyNamingStrategy
 }
 ```
 
-Đây là một **implementation minh họa**. Nó chưa xử lý va chạm tên, reserved words, độ dài identifiers, acronym convention riêng của tổ chức hoặc dialect-specific rules.
+This is an **illustrative implementation**. It does not handle name collisions, reserved words, identifier length limits, organization-specific acronym conventions, or dialect-specific rules.
 
-Khi xây custom strategy:
+When writing a custom strategy:
 
-- Nhận và trả `Identifier` thay vì làm mất flag `isQuoted()`.
-- Xử lý `null`.
-- Dùng `Locale.ROOT` thay default locale.
-- Không tự pluralize tên nếu không có contract.
-- Test acronym, lowercase/uppercase, Unicode, names có underscore sẵn.
-- Bảo đảm hai logical names khác nhau không trùng physical name ngoài ý muốn.
-- Chú ý các method schema/catalog để tránh vô tình chuyển namespace.
+- Accept and return `Identifier` without losing the `isQuoted()` flag.
+- Handle `null`.
+- Use `Locale.ROOT` instead of the default locale.
+- Do not auto-pluralize names without an explicit contract.
+- Test acronyms, lowercase/uppercase, Unicode, and names already containing underscores.
+- Ensure two distinct logical names do not collide on the same physical name unintentionally.
+- Watch schema/catalog methods so you do not inadvertently alter namespaces.
 
-Nếu strategy có dùng `JdbcEnvironment`, test phải cung cấp môi trường đúng; không giả định mọi implementation chấp nhận `null`.
+If the strategy uses `JdbcEnvironment`, tests must supply an appropriate environment; do not assume every implementation accepts `null`.
 
-## 14. Naming strategy phải ổn định qua build và môi trường
+## 14. Naming Strategies Must Be Deterministic Across Builds and Environments
 
-Physical naming tốt phải tạo cùng output cho cùng input bất kể:
+Good physical naming must produce identical output for identical input regardless of:
 
-- Máy developer hay CI.
-- Locale hệ điều hành.
+- Developer machine vs. CI.
+- OS locale.
 - Timezone.
-- Thứ tự class scanning.
-- Thứ tự các entity được khởi tạo.
-- Node A hoặc Node B trong cluster.
-- Build mới có cùng version đã ghim.
+- Class scanning order.
+- Entity initialization order.
+- Node A vs. Node B in a cluster.
+- New builds on the same pinned version.
 
-Tránh generator dựa vào runtime counters, môi trường ngẫu nhiên hoặc biến đổi case locale-dependent.
+Avoid generators relying on runtime counters, randomness, or locale-dependent casing.
 
-Một lỗi collision:
+A collision bug:
 
 ```java
 private String orderID;
 private String orderId;
 ```
 
-Hai property có thể cùng thành `order_id` tùy thuật toán snake_case. Hibernate mapping có thể thất bại hoặc hai fields nhắm cùng physical column.
+Both properties can collapse to `order_id` depending on the snake_case algorithm. Hibernate mapping may fail or two fields may target the same physical column.
 
-**Naming strategy là phép biến đổi tên, nhưng phải được thiết kế như một phần của schema contract có khả năng kiểm thử.**
+**A naming strategy is a name transformation, yet it must be engineered as a testable part of the schema contract.**
 
-## 15. Naming strategy không phải schema migration
+## 15. Naming Strategy Is Not a Schema Migration
 
-Đổi physical strategy từ standard sang snake_case:
+Switching the physical strategy from standard to snake_case:
 
 ```text
-Trước:
-  Hibernate dùng table PurchaseOrder
+Before:
+  Hibernate uses table PurchaseOrder
 
-Sau:
-  Hibernate dùng table purchase_order
+After:
+  Hibernate uses table purchase_order
 
 Database:
-  vẫn tồn tại PurchaseOrder, chưa RENAME
+  PurchaseOrder still exists, not RENAMED
 ```
 
-Nâng cấp này **không tự đổi tên database table**. Nếu bật Hibernate `hbm2ddl.auto=update`, Hibernate có thể coi table mới là object thiếu rồi cố tạo nó, để dữ liệu thật ở bảng cũ.
+This upgrade **does not automatically rename the database table**. If `hbm2ddl.auto=update` is enabled, Hibernate may treat the new table as a missing object and attempt to create it, leaving real data behind in the old table.
 
-Hậu quả:
+Consequences:
 
-- Bảng mới rỗng làm ứng dụng tưởng mất dữ liệu.
-- FK/indexes vẫn gắn với bảng cũ.
-- ETL hoặc báo cáo tiếp tục tham chiếu tên cũ.
-- Rollback Java binary không đảo ngược DDL đã chạy.
-- Dữ liệu dễ bị ghi sang hai bảng khác nhau.
+- An empty new table makes the app appear to have lost data.
+- FKs/indexes remain attached to the old table.
+- ETL or reports continue referencing the old name.
+- Rolling back the Java binary does not undo executed DDL.
+- Data easily splits across two different tables.
 
-Giải pháp phải là **giữ physical names cũ** hoặc **chủ động viết migration**. Không để auto-update quyết định tên mới.
+The solution must be **preserving old physical names** or **writing an intentional migration**. Never let auto-update decide new names.
 
-## 16. Hibernate schema management: validate, update, create
+## 16. Hibernate Schema Management: `validate`, `update`, `create`
 
-Các chế độ schema management quen thuộc:
+Familiar schema management modes:
 
-| Chế độ | Công dụng | Nhận xét khi upgrade |
+| Mode | Purpose | Notes During Upgrade |
 |---|---|---|
-| `none` | Không tác động schema | Cần migration/validation độc lập |
-| `validate` | Kiểm tra một số mapping/schema expectations | Hữu ích phát hiện tên thiếu |
-| `update` | Cố chỉnh schema theo metadata | Không an toàn để rename production |
-| `create` | Tạo schema từ mapping | Không dùng với dữ liệu production |
-| `create-drop` | Tạo và drop theo lifecycle | Chỉ phù hợp test/dev được kiểm soát |
+| `none` | Does not touch schema | Requires independent migration/validation |
+| `validate` | Checks some mapping/schema expectations | Useful for catching missing names |
+| `update` | Attempts to adjust schema per metadata | Unsafe for production renames |
+| `create` | Creates schema from mapping | Do not use with production data |
+| `create-drop` | Creates and drops per lifecycle | Suitable only for controlled test/dev |
 
-Cấu hình thường gặp:
+Common configuration:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Hoặc Hibernate thuần:
+Or plain Hibernate:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-`validate` không phải schema diff đầy đủ cho mọi indexes, unique constraints, FK names, triggers, procedures, grants hoặc sequence settings. Vì vậy **validate pass không có nghĩa mọi DDL object giống nhau hoàn toàn**.
+`validate` is not a complete schema diff across all indexes, unique constraints, FK names, triggers, procedures, grants, or sequence settings. Thus **passing `validate` does not mean every DDL object is identical**.
 
-Đối với production, dùng Flyway/Liquibase hoặc DB migration quy trình tương đương làm nguồn quản lý schema; Hibernate validate là lớp phát hiện mapping drift.
+For production, use Flyway/Liquibase or an equivalent DB migration process to manage schemas; Hibernate `validate` acts as a layer for catching mapping drift.
 
-## 17. Tác động tới join columns
+## 17. Impact on Join Columns
 
 ```java
 @Entity
@@ -477,9 +477,9 @@ public class OrderLine {
 }
 ```
 
-Không có `@JoinColumn`, tên FK column phụ thuộc implicit naming và referenced PK column. Đổi association name từ `purchaseOrder` sang `order` có thể đổi tên implicit column ngay cả khi database schema chưa được sửa.
+Without `@JoinColumn`, the FK column name depends on implicit naming and the referenced PK column. Renaming the association from `purchaseOrder` to `order` can change the implicit column name even if the database schema has not changed.
 
-Giữ tên physical bằng explicit mapping:
+Preserve the physical name via explicit mapping:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -491,11 +491,11 @@ Giữ tên physical bằng explicit mapping:
 private PurchaseOrder purchaseOrder;
 ```
 
-Vẫn phải xác minh physical strategy có biến đổi các tên literal hay không.
+You must still verify whether the physical strategy transforms these literal strings.
 
-Với composite primary keys, dùng `@JoinColumns` để xác định đầy đủ cặp columns. Một refactor tên field hoặc embedded ID có thể ảnh hưởng implicit column naming nhiều nơi.
+With composite primary keys, use `@JoinColumns` to declare all column pairs completely. Refactoring a field name or embedded ID can affect implicit column naming in multiple places.
 
-## 18. Join tables trong many-to-many
+## 18. Join Tables in Many-to-Many
 
 ```java
 @Entity
@@ -509,9 +509,9 @@ public class Student {
 }
 ```
 
-Hibernate cần suy ra tên join table và cả hai foreign-key columns. Nếu naming strategy đổi, không chỉ một table mà nhiều tên có thể đổi.
+Hibernate must infer both the join table name and both foreign-key columns. If the naming strategy changes, not just one table but multiple names can change.
 
-Một mapping rõ ràng:
+An explicit mapping:
 
 ```java
 @ManyToMany
@@ -529,11 +529,11 @@ Một mapping rõ ràng:
 private Set<Course> courses = new HashSet<>();
 ```
 
-Bên `mappedBy` không nên tự khai báo thêm một join table cạnh tranh. Owner association phải được xác định đúng để Hibernate không cố mapping nhầm relationship.
+The `mappedBy` side should not declare a competing join table. The owning side of the association must be clearly identified so Hibernate does not map the relationship incorrectly.
 
-Khi bảng join đã có dữ liệu, đổi tên bảng/cột là data migration thật, không phải chỉ đổi Java annotations.
+When the join table already holds data, renaming the table/columns is a real data migration, not merely editing Java annotations.
 
-## 19. ElementCollection và collection tables
+## 19. `ElementCollection` and Collection Tables
 
 ```java
 @Entity
@@ -547,7 +547,7 @@ public class Customer {
 }
 ```
 
-Nếu không có `@CollectionTable`/`@Column`, Hibernate suy ra table, owner join column và value column. Để giữ schema:
+Without `@CollectionTable`/`@Column`, Hibernate infers the table, owner join column, and value column. To lock down the schema:
 
 ```java
 @ElementCollection
@@ -559,11 +559,11 @@ Nếu không có `@CollectionTable`/`@Column`, Hibernate suy ra table, owner joi
 private Set<String> tags = new HashSet<>();
 ```
 
-Các annotations như `@OrderColumn` và `@MapKeyColumn` cũng có thể dùng implicit names. Nếu đã có column `position_index`, cần đặt `@OrderColumn(name="position_index")` nếu phù hợp.
+Annotations like `@OrderColumn` and `@MapKeyColumn` can also use implicit names. If column `position_index` already exists, specify `@OrderColumn(name="position_index")` where appropriate.
 
-## 20. Embeddables và AttributeOverride
+## 20. Embeddables and `AttributeOverride`
 
-Một embedded type có thể được dùng nhiều lần:
+An embedded type may be reused multiple times:
 
 ```java
 @Embeddable
@@ -586,9 +586,9 @@ public class Customer {
 }
 ```
 
-Cả hai embedded values có property `city` và `postalCode`. Nếu để implicit names, mapping có thể collision hoặc cần implicit naming strategy có component path. Trong những Hibernate versions phù hợp, `ImplicitNamingStrategyComponentPathImpl` là một lựa chọn, nhưng phải kiểm tra compatibility.
+Both embedded values have properties `city` and `postalCode`. Relying on implicit names may cause a mapping collision or require an implicit naming strategy using component paths. In suitable Hibernate versions, `ImplicitNamingStrategyComponentPathImpl` is an option, though compatibility must be verified.
 
-Mapping explicit:
+Explicit mapping:
 
 ```java
 @Embedded
@@ -618,20 +618,20 @@ private Address billingAddress;
 private Address shippingAddress;
 ```
 
-Với associations trong embeddables, `@AssociationOverride` có thể cần để kiểm soát join columns.
+For associations inside embeddables, `@AssociationOverride` may be needed to control join columns.
 
-## 21. Secondary tables và inheritance
+## 21. Secondary Tables and Inheritance
 
-Những mapping thường bị bỏ sót trong schema diff:
+Mappings frequently overlooked in schema diffs:
 
 - `@SecondaryTable`/`@SecondaryTables`.
 - `@PrimaryKeyJoinColumn`.
 - `@Inheritance(strategy = JOINED)`.
 - `@DiscriminatorColumn`.
 - `TABLE_PER_CLASS` entities.
-- Association/collection tables của subtypes.
+- Subtype association/collection tables.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -653,11 +653,11 @@ public class Employee {
 }
 ```
 
-Nếu physical strategy đổi, cả hai tables và primary-key join column đều cần kiểm tra. Với `JOINED` inheritance, sai tên subclass table có thể khiến một polymorphic query thất bại ở JOIN, khó phát hiện nếu chỉ test root entity có dữ liệu kiểu base.
+If the physical strategy changes, both tables and the primary-key join column must be verified. With `JOINED` inheritance, a wrong subclass table name can cause polymorphic queries to fail on `JOIN`, which is hard to catch if tests only cover root entities with base-type data.
 
-## 22. Index, unique và foreign-key constraint names
+## 22. Index, Unique, and Foreign-Key Constraint Names
 
-Các tên constraint/index là một phần schema:
+Constraint/index names are part of the schema:
 
 ```java
 @Entity
@@ -688,18 +688,18 @@ public class UserAccount {
 }
 ```
 
-`@UniqueConstraint(name=...)`, `@Index(name=...)` và `@ForeignKey(name=...)` cho phép chỉ định DDL names. Tuy nhiên, generated constraint naming, hashing, dialect quoting và database normalization khác nhau giữa phiên bản và provider.
+`@UniqueConstraint(name=...)`, `@Index(name=...)`, and `@ForeignKey(name=...)` allow specifying DDL names. However, generated constraint naming, hashing, dialect quoting, and database normalization vary across versions and providers.
 
-Một schema diff có thể đề xuất:
+A schema diff may propose:
 
 ```text
 DROP CONSTRAINT FK_OLD_HASH
 ADD CONSTRAINT fk_order_customer
 ```
 
-ngay cả khi định nghĩa FK tương đương. Trên bảng lớn, drop/recreate FK có thể khóa dữ liệu hoặc quét validation tốn kém. Cần phân biệt **rename cosmetic** với thay đổi referential semantics thật.
+even when the FK definition is equivalent. On large tables, dropping/recreating an FK can lock data or trigger expensive validation scans. Distinguish **cosmetic renames** from actual changes in referential semantics.
 
-## 23. @Index.columnList và physical names
+## 23. `@Index.columnList` and Physical Names
 
 ```java
 @Table(
@@ -711,50 +711,50 @@ ngay cả khi định nghĩa FK tương đương. Trên bảng lớn, drop/recre
 )
 ```
 
-Index phải trỏ đúng physical columns trong database. Nếu mapping và naming strategy đổi cột sang tên khác, annotation trên hoặc migration DDL có thể sai.
+Indexes must reference the actual physical columns in the database. If mappings and naming strategies alter a column to a different name, either the annotation above or migration DDL may break.
 
-Khi schema được quản lý bằng Flyway/Liquibase, indexes có thể được định nghĩa ở migration. Không nên để annotations và migration scripts mô tả hai schemas khác nhau rồi kỳ vọng Hibernate tự giải quyết.
+When schemas are managed by Flyway/Liquibase, indexes can be defined in migrations. Do not let annotations and migration scripts describe two different schemas and expect Hibernate to resolve them.
 
-## 24. Hibernate 5 → 6: thay đổi implicit sequence naming
+## 24. Hibernate 5 → 6: Implicit Sequence Naming Changes
 
-Một thay đổi đáng chú ý khi nâng Hibernate 5 lên Hibernate 6 là **tên implicit database sequence** trong một số generator configurations.
+A notable change when upgrading Hibernate 5 to Hibernate 6 is **implicit database sequence names** in certain generator configurations.
 
-Một số ứng dụng Hibernate 5 dùng `hibernate_sequence` mặc định cho nhiều entities khi sequence-based ID generation không khai báo rõ tên sequence. Trong Hibernate 6, quy tắc mặc định cho implicit database sequence có thể chuyển sang sequence theo từng entity hierarchy.
+Some Hibernate 5 applications defaulted to `hibernate_sequence` shared across many entities when sequence-based ID generation did not explicitly specify a sequence name. In Hibernate 6, the default rule for implicit database sequences can shift to per-entity-hierarchy sequences.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Cũ: hibernate_sequence
+Old: hibernate_sequence
 
-Mới:
+New:
   Product_SEQ
   Customer_SEQ
   PurchaseOrder_SEQ
 ```
 
-Tên chính xác phụ thuộc `@GeneratedValue`, Dialect, implicit database object naming strategy và physical naming. Không giả định mọi project đều gặp đúng tên trên.
+Exact names depend on `@GeneratedValue`, Dialect, implicit database object naming strategy, and physical naming. Do not assume every project sees those exact names.
 
-### Hậu quả
+### Consequences
 
-- INSERT báo “sequence does not exist”.
-- Startup schema validation thất bại.
-- Auto-update tạo thêm sequence mới.
-- ID allocation không tương thích với dữ liệu cũ.
-- Khi hai versions chạy song song, có nguy cơ các generators dùng các nguồn ID khác nhau.
+- `INSERT` fails with `"sequence does not exist"`.
+- Startup schema validation fails.
+- Auto-update creates new extra sequences.
+- ID allocation becomes incompatible with existing data.
+- When two versions run side by side, generators risk drawing from separate ID pools.
 
-### Cấu hình compatibility
+### Compatibility Configuration
 
-Một số Hibernate 6 versions hỗ trợ:
+Some Hibernate 6 versions support:
 
 ```properties
 hibernate.id.db_structure_naming_strategy=legacy
 ```
 
-Tùy version, có lựa chọn strategy khác. Hãy đọc migration guide của phiên bản đích, không coi `legacy` là giải pháp universal. **Sequence naming là một trục khác với entity/table physical naming.**
+Depending on version, other strategy options exist. Read the target version's migration guide rather than treating `legacy` as a universal fix. **Sequence naming is a separate axis from entity/table physical naming.**
 
-## 25. Explicit SequenceGenerator và database increment
+## 25. Explicit `SequenceGenerator` and Database Increment
 
-Một mapping ổn định:
+A stable mapping:
 
 ```java
 @Entity
@@ -774,33 +774,33 @@ public class Product {
 }
 ```
 
-Đối chiếu database:
+Verify against the database:
 
-- Sequence `product_id_seq` có tồn tại trong schema đúng không?
-- Hibernate allocation optimizer tương thích DB sequence increment không?
-- Current value/range có an toàn so với IDs đang tồn tại không?
-- External writers có dùng cùng sequence không?
-- Khi rolling deploy, hai versions có chia sẻ generator semantics không?
+- Does `product_id_seq` exist in the right schema?
+- Is the Hibernate allocation optimizer compatible with the DB sequence increment?
+- Is the current value/range safe relative to existing IDs?
+- Do external writers share the same sequence?
+- During rolling deploys, do both versions share generator semantics?
 
-**Không tự đặt sequence value bằng `MAX(id)+1` nếu chưa hiểu pooled allocation semantics.** Khi dùng pooled optimizer và nhiều app nodes, một chỉnh sửa naïve có thể tạo ID collisions hoặc gaps. Tên sequence explicit cũng có thể đi qua physical naming transformation tùy implementation.
+**Do not blindly set the sequence value to `MAX(id)+1` without understanding pooled allocation semantics.** With pooled optimizers and multiple app nodes, a naive adjustment can create ID collisions or gaps. Explicit sequence names may also pass through physical naming transformation depending on implementation.
 
-## 26. @GeneratedValue(AUTO) không có tên sequence cố định
+## 26. `@GeneratedValue(AUTO)` Lacks a Fixed Sequence Name
 
-`GenerationType.AUTO` để provider chọn cơ chế sinh identifier phù hợp. Hibernate có thể chọn sequence, identity hoặc cơ chế khác tùy DBMS, mapping và version.
+`GenerationType.AUTO` lets the provider pick an identifier generation mechanism. Hibernate may pick a sequence, identity, or another mechanism depending on DBMS, mapping, and version.
 
-Vì thế, khi nâng cấp:
+Therefore, when upgrading:
 
-- Kiểm tra generator strategy thực tế.
-- Kiểm tra SQL phát sinh ở INSERT.
-- Kiểm tra tên sequence/table generator nếu có.
-- So sánh behavior với dữ liệu hiện có.
-- Không mặc định mọi `AUTO` dùng cùng `hibernate_sequence`.
+- Check the actual generator strategy selected.
+- Inspect SQL emitted on `INSERT`.
+- Check sequence/table generator names if present.
+- Compare behavior against existing data.
+- Do not assume all `AUTO` usages share `hibernate_sequence`.
 
-Với ứng dụng lâu năm, nếu generator là một phần contract chia sẻ với jobs hoặc services khác, explicit `@SequenceGenerator`/`@TableGenerator` thường dễ kiểm soát hơn.
+For long-lived applications, if the generator is part of a contract shared with jobs or other services, explicit `@SequenceGenerator`/`@TableGenerator` is usually easier to control.
 
-## 27. Quoted identifiers và reserved words
+## 27. Quoted Identifiers and Reserved Words
 
-Tên như `order`, `user`, `group` có thể là reserved words hoặc keywords đặc thù trong DBMS.
+Names like `order`, `user`, or `group` can be reserved words or special keywords in DBMSs.
 
 Mapping:
 
@@ -813,9 +813,9 @@ public class PurchaseOrder {
 }
 ```
 
-có thể tạo SQL sai nếu không được quote.
+may produce invalid SQL if unquoted.
 
-Hibernate hỗ trợ cơ chế quote identifier trong mapping, ví dụ dùng backtick annotation theo Hibernate:
+Hibernate supports quoting identifiers in mappings, e.g., using Hibernate's backtick syntax:
 
 ```java
 @Entity
@@ -826,54 +826,54 @@ public class PurchaseOrder {
 }
 ```
 
-Dấu backtick trong annotation là cách đánh dấu quoted identifier của Hibernate, không có nghĩa SQL trên mọi DBMS dùng backticks. Dialect chọn quoting đúng cú pháp target database.
+Backticks in the annotation are Hibernate's marker for a quoted identifier—not meaning SQL on every DBMS uses backticks. The Dialect picks the right quoting syntax for the target database.
 
-### Quoted và unquoted khác nhau
+### Quoted vs. Unquoted Differ
 
-Với PostgreSQL:
+In PostgreSQL:
 
 ```sql
--- Unquoted identifier thường được lowercase:
+-- Unquoted identifiers are typically lowercased:
 select * from CustomerOrder;
 
--- Quoted identifier giữ đúng case:
+-- Quoted identifiers preserve exact case:
 select * from "CustomerOrder";
 ```
 
-Hai câu trên có thể tìm hai database objects khác nhau.
+These two queries can look up two different database objects.
 
-### Global quoting
+### Global Quoting
 
-Một setting Hibernate trong một số versions:
+A Hibernate setting in certain versions:
 
 ```properties
 hibernate.globally_quoted_identifiers=true
 ```
 
-Bật global quoting có thể làm Hibernate không tìm thấy các tables trước đây được tạo dưới unquoted lowercase names. Nó còn ảnh hưởng schema/catalog, column definitions và migration scripts. Đừng bật global quoting trên production chỉ để sửa một keyword.
+Enabling global quoting can prevent Hibernate from finding tables previously created with unquoted lowercase names. It also affects schemas/catalogs, column definitions, and migration scripts. Never turn on global quoting in production just to fix one keyword.
 
-## 28. Giới hạn độ dài tên và collisions
+## 28. Identifier Length Limits and Collisions
 
-DBMS giới hạn độ dài identifiers. PostgreSQL thông thường giới hạn 63 bytes cho identifiers ở cấu hình phổ biến; DBMS khác có quy định riêng theo version.
+DBMSs enforce identifier length limits. PostgreSQL commonly limits identifiers to 63 bytes in standard builds; other DBMSs have version-specific limits.
 
-Tên rất dài:
+Very long names:
 
 ```text
 foreign_key_purchase_order_line_product_catalog_variant_composite_identifier
 ```
 
-có thể bị DBMS truncate hoặc bị ORM/DDL generator xử lý theo quy tắc riêng. Nếu hai tên sau truncate trùng, constraint creation thất bại.
+may be truncated by the DBMS or handled specially by the ORM/DDL generator. If two names collide after truncation, constraint creation fails.
 
-Rủi ro khác:
+Other risks:
 
-- Tên Unicode có byte length khác character count.
-- Case folding làm hai identifiers trở thành cùng tên.
-- Snake_case converter làm `orderID` và `orderId` trùng.
-- FK/index names tự sinh bằng hash khác giữa tool versions.
+- Unicode names have byte lengths differing from character counts.
+- Case folding collapses two identifiers to the same name.
+- Snake_case converters collide `orderID` and `orderId`.
+- Auto-generated hashed FK/index names differ across tool versions.
 
-Thiết kế convention giới hạn tên, dùng explicit short names cho constraints quan trọng và xác nhận trong database catalog.
+Establish length-bounded naming conventions, use explicit short names for important constraints, and verify in the database catalog.
 
-## 29. Composite keys và @MapsId
+## 29. Composite Keys and `@MapsId`
 
 ```java
 @Embeddable
@@ -895,20 +895,20 @@ public class OrderLine {
 }
 ```
 
-Composite IDs khiến join/PK columns có quan hệ chặt chẽ. Đổi Java property hoặc implicit strategy có thể ảnh hưởng nhiều cột cùng lúc.
+Composite IDs tightly couple join and PK columns. Changing a Java property or implicit strategy can impact multiple columns simultaneously.
 
-Cần kiểm tra:
+Check:
 
-- Mọi thành phần composite PK.
-- Referenced PK columns của FK.
-- Order của join columns.
-- Indexes cho composite key.
-- Physical column names và constraints.
-- Không tạo hai cột khác nhau cho cùng physical key.
+- All components of the composite PK.
+- Referenced PK columns of FKs.
+- Join column ordering.
+- Indexes for composite keys.
+- Physical column names and constraints.
+- Never generating two separate columns for the same physical key.
 
-Đừng xem upgrade naming là thao tác cosmetic với composite-key mappings.
+Do not treat naming upgrades as cosmetic for composite-key mappings.
 
-## 30. Phân biệt Java type, JPQL entity name và database table
+## 30. Distinguishing Java Type, JPQL Entity Name, and Database Table
 
 ```java
 @Entity(name = "AccountUserEntity")
@@ -920,18 +920,18 @@ public class AccountUser {
 }
 ```
 
-Có ba tên:
+There are three names:
 
 - Java class: `AccountUser`.
 - JPQL entity name: `AccountUserEntity`.
-- Database table logical name: `users`, sau đó đi qua physical strategy.
+- Database table logical name: `users`, which then goes through the physical strategy.
 
-Đổi Java class name có thể tác động implicit table name. Đổi `@Entity(name=...)` tác động JPQL query names, **không phải cơ chế đặt database table**.
+Renaming the Java class can affect implicit table names. Changing `@Entity(name=...)` affects JPQL query names, **not the database table naming mechanism**.
 
-Đối với code refactor:
+For code refactoring:
 
 ```java
-// Tên Java đổi, physical schema vẫn cố định.
+// Java name changes, physical schema remains fixed.
 @Entity
 @Table(name = "users")
 public class AccountUser {
@@ -940,61 +940,61 @@ public class AccountUser {
 }
 ```
 
-Nếu giữ explicit table name, refactor Java có thể không cần migration. Ngược lại, bỏ annotation này trong một đợt cleanup có thể làm mapping trỏ sang tên khác.
+Keeping an explicit table name allows Java refactoring without a migration. Conversely, removing this annotation during cleanup can redirect the mapping to a different name.
 
-## 31. Đổi Java field không bắt buộc đổi column
+## 31. Renaming a Java Field Does Not Force Renaming the Column
 
-Trước refactor:
+Before refactoring:
 
 ```java
 @Column(name = "customer_id")
 private Long customerId;
 ```
 
-Sau:
+After:
 
 ```java
 @Column(name = "customer_id")
 private Long buyerId;
 ```
 
-DB column vẫn có thể giữ `customer_id`, tùy physical naming transformation. Đây là cách refactor domain naming mà không làm data migration.
+The DB column can remain `customer_id`, subject to physical naming transformation. This lets you refactor domain naming without a data migration.
 
-Nếu bỏ `@Column`:
+If `@Column` is removed:
 
 ```java
 private Long buyerId;
 ```
 
-Hibernate có thể dùng implicit name `buyerId` rồi physical name `buyer_id`. Việc xóa annotation đã trở thành schema-breaking change.
+Hibernate may use implicit name `buyerId` and physical name `buyer_id`. Deleting the annotation has become a schema-breaking change.
 
-**Đừng “dọn” explicit annotations khỏi entity chỉ vì thấy tên gần giống convention hiện tại.**
+**Never "clean up" explicit annotations from entities merely because they resemble the current naming convention.**
 
-## 32. Explicit names có phải luôn tốt hơn implicit không?
+## 32. Are Explicit Names Always Better Than Implicit Ones?
 
-Với greenfield project, một convention ổn định giúp giảm nhiều annotations. Nhưng với schema đã dùng chung, external consumers hoặc migration scripts, physical names là một public contract.
+In greenfield projects, a stable convention reduces annotation boilerplate. However, with shared schemas, external consumers, or migration scripts, physical names are a public contract.
 
-Nên explicit cho:
+Prefer explicit names for:
 
-- Bảng/column quan trọng có external SQL/reporting consumers.
-- Join tables và join columns.
+- Important tables/columns with external SQL/reporting consumers.
+- Join tables and join columns.
 - Collection/secondary tables.
-- Sequences và generators.
-- Constraints/indexes có tác động vận hành.
+- Sequences and generators.
+- Operationally significant constraints/indexes.
 - Inheritance mappings.
-- Columns có tên ngoại lệ hoặc cần quoting.
+- Columns with exceptional names or requiring quoting.
 
-Một hướng cân bằng:
+A balanced approach:
 
-1. Ghim naming strategies.
-2. Dùng convention cho objects mới.
-3. Dùng explicit names để bảo toàn legacy schema.
-4. Không thay physical identifiers khi chỉ refactor Java.
-5. Mọi đổi physical names phải có migration riêng.
+1. Pin naming strategies.
+2. Follow conventions for new objects.
+3. Use explicit names to preserve legacy schemas.
+4. Keep physical identifiers unchanged during Java-only refactors.
+5. Accompany every physical name change with a dedicated migration.
 
-## 33. Schema diff trước và sau upgrade
+## 33. Schema Diff Before and After Upgrade
 
-Có thể tổ chức so sánh:
+Organize a comparison:
 
 ```text
 OLD Hibernate + old config
@@ -1010,40 +1010,40 @@ NEW Hibernate + new config
      +--> export mapping/DDL snapshot
 ```
 
-Các objects cần so:
+Objects to compare:
 
 - Catalog/schema names.
-- Entity tables, columns, types và nullability.
+- Entity tables, columns, types, and nullability.
 - Join tables, collection tables, secondary tables.
 - Composite keys, PK/FK, unique constraints.
-- Index names và index columns.
-- Sequences và identifier generator assumptions.
-- Inheritance/discriminator mapping.
+- Index names and index columns.
+- Sequences and identifier generator assumptions.
+- Inheritance/discriminator mappings.
 - Quoted/unquoted behavior.
 - Default expressions/collations.
 
-Mục tiêu không phải generated DDL byte-identical. Dialect có thể đổi formatting. Mục tiêu là xác định **physical schema contract có tương thích với dữ liệu hiện hữu không**.
+The goal is not byte-identical generated DDL—Dialects can change formatting. The goal is verifying **the physical schema contract remains compatible with existing data**.
 
-## 34. Schema validation và integration tests
+## 34. Schema Validation and Integration Tests
 
-Trên một database test được tạo từ migrations production-equivalent:
+Against a test database built from production-equivalent migrations:
 
-1. Chạy tất cả Flyway/Liquibase migrations.
-2. Khởi tạo Hibernate candidate với `ddl-auto=validate`.
-3. Test persist/load entities có names explicit và implicit.
-4. Test many-to-one, many-to-many, element collections.
-5. Test composite keys và inheritance/secondary tables.
+1. Run all Flyway/Liquibase migrations.
+2. Start the candidate Hibernate setup with `ddl-auto=validate`.
+3. Test persisting/loading entities with explicit and implicit names.
+4. Test many-to-one, many-to-many, and element collections.
+5. Test composite keys and inheritance/secondary tables.
 6. Test `@GeneratedValue`/sequences.
-7. Capture SQL và quan sát physical identifiers.
-8. Xác minh Hibernate không âm thầm tạo bảng/cột mới.
-9. Đối chiếu database catalog với expected schema.
-10. Test chính profile/config dùng production.
+7. Capture SQL and inspect physical identifiers.
+8. Verify Hibernate does not silently create new tables/columns.
+9. Compare database catalog against expected schema.
+10. Test with the exact profile/configuration used in production.
 
-Nếu production là PostgreSQL, ưu tiên PostgreSQL trong integration test, chẳng hạn Testcontainers. H2 có thể không tái tạo được case folding/sequence/DDL behavior của engine production.
+If production uses PostgreSQL, prefer PostgreSQL in integration tests, e.g. Testcontainers. H2 may fail to reproduce the case folding, sequence, or DDL behavior of the production engine.
 
-## 35. Một unit test cho custom physical naming
+## 35. Unit Testing a Custom Physical Naming Strategy
 
-Với `CompanyNamingStrategy` ở trên:
+For `CompanyNamingStrategy` above:
 
 ```java
 @Test
@@ -1072,9 +1072,9 @@ void preservesQuotedName() {
 }
 ```
 
-`null` cho `JdbcEnvironment` chỉ có thể chấp nhận trong ví dụ vì implementation trên không dùng nó. Custom strategy thật có thể cần Dialect/JdbcEnvironment nên phải test với metadata tương ứng.
+Passing `null` for `JdbcEnvironment` is only acceptable in this example because the implementation above does not use it. Real custom strategies may require `Dialect`/`JdbcEnvironment`, so tests must supply matching metadata.
 
-Kiểm thử thêm:
+Also test:
 
 ```text
 firstName          -> first_name
@@ -1082,100 +1082,100 @@ URLValue           -> url_value
 already_snake_case -> already_snake_case
 OrderID            -> order_id
 quoted OrderID     -> OrderID
-orderID/orderId    -> phát hiện collision nếu cùng result
+orderID/orderId    -> detect collision if identical result
 ```
 
-Ngoài unit tests, integration tests mới chứng minh Hibernate metadata và DBMS xử lý kết quả đúng.
+Beyond unit tests, integration tests are needed to prove Hibernate metadata and the DBMS handle the results properly.
 
-## 36. Flyway/Liquibase phải là nguồn thay đổi schema rõ ràng
+## 36. Flyway/Liquibase Must Be the Explicit Source of Schema Changes
 
-Ví dụ migration rename trong PostgreSQL:
+Example rename migration in PostgreSQL:
 
 ```sql
--- Chỉ minh họa khi rename là quyết định có chủ đích.
+-- Illustrative only when rename is an intentional decision.
 alter table purchase_order rename to purchase_orders;
 alter table purchase_orders
     rename column created_at to submitted_at;
 ```
 
-Không copy vào production mà không kiểm tra tên object thực tế, FK/index/triggers, quotes, privileges và downstream consumers.
+Do not copy into production without checking real object names, FKs/indexes/triggers, quoting, privileges, and downstream consumers.
 
-Migration tốt cần:
+A good migration should:
 
-- Có version riêng và được review.
-- Test trên database clone với dữ liệu thực tế tương đương.
-- Kiểm tra thứ tự deploy app/migration.
-- Có rollback/roll-forward strategy.
-- Không làm mất dữ liệu khi Hibernate version cũ vẫn đang chạy.
-- Xem xét lock duration và table rewrite của DBMS.
-- Xác nhận external SQL callers còn tương thích hoặc đã được chuyển.
+- Have its own version and undergo review.
+- Be tested on a database clone with production-equivalent data.
+- Account for app/migration deployment order.
+- Have a rollback/roll-forward strategy.
+- Avoid losing data while older Hibernate versions still run.
+- Account for DBMS lock durations and table rewrites.
+- Confirm external SQL callers remain compatible or are migrated.
 
-Một annotation hoặc naming property **không thay thế migration script**.
+An annotation or naming property **does not replace a migration script**.
 
-## 37. Tách framework upgrade khỏi schema rename
+## 37. Separating Framework Upgrades from Schema Renames
 
-Nâng một lúc Hibernate, Spring Boot, mapping conventions và DB schema làm phạm vi thay đổi quá rộng.
+Upgrading Hibernate, Spring Boot, mapping conventions, and the DB schema all at once makes the change scope far too broad.
 
-### Phase A — Nâng framework, giữ schema
+### Phase A — Upgrade Framework, Keep Schema
 
-- Ghim implicit/physical naming strategies.
-- Giữ table/column names cũ qua explicit mappings khi cần.
-- Giữ sequence/generator semantics.
-- Chạy validate và integration tests.
-- Không thực hiện rename chỉ để code “đẹp hơn”.
+- Pin implicit/physical naming strategies.
+- Keep old table/column names via explicit mappings where needed.
+- Keep sequence/generator semantics.
+- Run `validate` and integration tests.
+- Do not perform renames solely to make code "prettier".
 
-### Phase B — Rename có chủ đích
+### Phase B — Intentional Rename
 
-- Định nghĩa target physical names.
-- Viết Flyway/Liquibase migration.
-- Tìm external consumers.
-- Xác định thời điểm chuyển application mappings.
-- Thiết kế zero-downtime/rollback khi cần.
-- Xác nhận permissions, indexes và dependencies.
+- Define target physical names.
+- Write Flyway/Liquibase migrations.
+- Identify external consumers.
+- Plan when to switch application mappings.
+- Design zero-downtime/rollback where needed.
+- Verify permissions, indexes, and dependencies.
 
-Không phải lúc nào hai phase phải là hai release, nhưng tách rõ hai concerns giúp tìm nguyên nhân và giảm rủi ro.
+The two phases do not always have to be separate releases, yet separating the two concerns aids root-cause analysis and reduces risk.
 
-## 38. Rolling deployment và expand-contract
+## 38. Rolling Deployment and Expand–Contract
 
-Giả sử muốn đổi column `customerCode` thành `customer_code` trong khi blue/green deploy yêu cầu old/new versions chạy đồng thời.
+Suppose you want to rename column `customerCode` to `customer_code` while blue/green deployment requires old/new versions to run concurrently.
 
-Một mô hình:
+One model:
 
 ```text
 1. EXPAND:
-   tạo cột mới, vẫn giữ cột cũ
+   create new column, keep old column
 
 2. TRANSITION:
-   backfill dữ liệu và đồng bộ writes hai cột
-   hoặc dùng DB view/trigger theo thiết kế đã kiểm chứng
+   backfill data and sync writes to both columns
+   or use a verified DB view/trigger design
 
 3. SWITCH:
-   app mới dùng customer_code
-   app cũ tiếp tục dùng customerCode
+   new app uses customer_code
+   old app continues using customerCode
 
 4. CONTRACT:
-   sau khi không còn app cũ, loại compatibility column
+   once no old app remains, remove compatibility column
 ```
 
-Expand-contract không phải lựa chọn bắt buộc cho mọi rename. Nếu có maintenance window và DBMS rename metadata nhanh, direct rename có thể đơn giản hơn. Nhưng **naming strategy không tự tạo khả năng backward compatibility khi hai application versions cùng dùng database**.
+Expand–contract is not mandatory for every rename. With a maintenance window and fast DBMS metadata renames, a direct rename can be simpler. However, **naming strategies do not automatically provide backward compatibility when two application versions share a database**.
 
-## 39. Rollback binary không rollback schema
+## 39. Binary Rollback Does Not Roll Back the Schema
 
-Một release mới đổi table name qua migration. Nếu Java version mới gặp lỗi, chỉ rollback binary cũ có thể làm app cũ tìm table đã bị rename.
+A new release renames a table via migration. If the new Java version hits a bug, simply rolling back the old binary can leave the old app looking for the renamed table.
 
-Vì vậy cần:
+Therefore you need:
 
-- Kế hoạch rollback DB hoặc roll-forward.
-- Test version cũ trên expanded schema nếu cần rolling deploy.
-- Backup/snapshot phù hợp chính sách.
-- Không drop old columns/tables trước khi hết consumers.
-- Không để `hbm2ddl.auto=update` tự thêm objects làm rollback khó đoán.
+- A DB rollback or roll-forward plan.
+- Testing the old version on the expanded schema if rolling deploys are required.
+- Backups/snapshots per policy.
+- Not dropping old columns/tables before consumers are gone.
+- Never letting `hbm2ddl.auto=update` add objects that make rollbacks unpredictable.
 
-Một database migration đã commit có thể khó hoặc không thể đảo ngược hoàn toàn nếu có data conversion.
+A committed database migration can be difficult or impossible to fully reverse if data conversions occurred.
 
-## 40. Case study: refactor association property
+## 40. Case Study: Refactoring an Association Property
 
-Ban đầu:
+Initially:
 
 ```java
 @Entity
@@ -1189,16 +1189,16 @@ public class Invoice {
 }
 ```
 
-Database hiện có column `owner_id` do mapping cũ. Developer đổi property thành `billingCustomer`:
+The database currently has column `owner_id` from the old mapping. A developer renames the property to `billingCustomer`:
 
 ```java
 @ManyToOne
 private Customer billingCustomer;
 ```
 
-Nếu không ghi `@JoinColumn`, Hibernate có thể kỳ vọng `billing_customer_id`. Refactor Java đã vô tình biến thành thay đổi DB.
+Without `@JoinColumn`, Hibernate may expect `billing_customer_id`. A Java refactor unintentionally turned into a DB change.
 
-Muốn giữ schema:
+To preserve the schema:
 
 ```java
 @ManyToOne
@@ -1206,16 +1206,16 @@ Muốn giữ schema:
 private Customer billingCustomer;
 ```
 
-Muốn đổi tên DB thật:
+To rename in the DB for real:
 
-- Viết migration `owner_id` → `billing_customer_id`.
-- Cập nhật FK/index/queries và external callers.
-- Cập nhật mapping theo deploy plan.
-- Dùng compatibility migration nếu old/new app versions chạy cùng lúc.
+- Write a migration from `owner_id` → `billing_customer_id`.
+- Update FKs/indexes/queries and external callers.
+- Update mappings per the deployment plan.
+- Use compatibility migrations if old/new app versions run concurrently.
 
-## 41. Case study: sau nâng cấp xuất hiện bảng rỗng
+## 41. Case Study: Empty Table Appears After Upgrade
 
-Giả sử:
+Suppose:
 
 ```text
 Old app:
@@ -1226,172 +1226,172 @@ New app:
   physical user_profile
 
 Database:
-  đã có bảng cũ UserProfile với dữ liệu
+  already has old table UserProfile with data
 ```
 
-Nếu auto-update schema được bật, Hibernate có thể cố tạo `user_profile` rỗng. Ứng dụng mới query bảng rỗng và người vận hành tưởng mất dữ liệu.
+If auto-update schema is enabled, Hibernate may create an empty `user_profile` table. The new app queries the empty table and operators think data was lost.
 
-Điều tra:
+Investigation:
 
-1. Tắt schema auto-update trong môi trường đang phân tích.
-2. Kiểm tra DB catalog: có hai tables khác nhau không?
-3. Xem naming strategies trước/sau upgrade.
-4. Xem generated SQL và DDL logs.
-5. Xác định nguồn dữ liệu authoritative.
-6. Khôi phục mapping tương thích hoặc triển khai migration an toàn.
+1. Disable schema auto-update in the environment under analysis.
+2. Inspect the DB catalog: do two distinct tables exist?
+3. Inspect naming strategies before/after upgrade.
+4. Inspect generated SQL and DDL logs.
+5. Identify the authoritative data source.
+6. Restore compatible mapping or execute a safe migration.
 
-Không vội copy hàng từ bảng cũ sang bảng mới khi chưa hiểu primary keys, foreign keys, sequences và đồng bộ writes.
+Do not rush to copy rows from the old table to the new table before understanding primary keys, foreign keys, sequences, and write synchronization.
 
-## 42. Case study: mất sequence sau Hibernate 6 upgrade
+## 42. Case Study: Missing Sequence After Hibernate 6 Upgrade
 
 ```text
-Database cũ:
+Old database:
   table orders
   sequence hibernate_sequence
 
 Mapping:
-  @GeneratedValue(strategy = SEQUENCE), không sequenceName
+  @GeneratedValue(strategy = SEQUENCE), no sequenceName
 
-Sau upgrade:
-  Hibernate kỳ vọng Order_SEQ hoặc tên mới tương đương
+After upgrade:
+  Hibernate expects Order_SEQ or equivalent new name
 ```
 
-Kết quả có thể là lỗi lúc insert hoặc schema update tạo sequence mới với giá trị bắt đầu không phù hợp. Nếu một ứng dụng cũ và mới cùng ghi, việc dùng hai generators khác nhau càng nguy hiểm.
+The outcome can be insert failures or schema update creating a new sequence with an unsuitable starting value. If old and new applications write simultaneously, using two different generators is even more dangerous.
 
-Cách xử lý:
+Resolution:
 
-- Ghim implicit generator naming strategy tương thích, hoặc explicit `sequenceName`.
-- Kiểm tra DB sequence increment, allocationSize, optimizer.
-- Căn sequence state theo semantics thực, không đoán.
-- Test insert trên database clone có dữ liệu hiện hữu.
-- Xác minh compatibility khi rolling deployment.
+- Pin a compatible implicit generator naming strategy, or specify explicit `sequenceName`.
+- Check DB sequence increment, `allocationSize`, and optimizer.
+- Align sequence state per actual semantics rather than guessing.
+- Test inserts on a database clone with existing data.
+- Verify compatibility during rolling deployment.
 
-Đây là ví dụ vì sao chỉ so sánh table/column names là chưa đủ.
+This illustrates why comparing only table/column names is insufficient.
 
-## 43. Các lỗi thường gặp
+## 43. Common Errors
 
-### “relation/table does not exist”
+### `"relation/table does not exist"`
 
-Kiểm tra physical table name, schema/search path, quoted/unquoted, Dialect, environment profile và database connection. Không kết luận dữ liệu đã bị xóa.
+Check physical table name, schema/search path, quoted/unquoted casing, Dialect, environment profile, and database connection. Do not assume data was deleted.
 
-### “column does not exist”
+### `"column does not exist"`
 
-Kiểm tra snake_case conversion, implicit FK naming, refactor Java field và quoted identifier case.
+Check snake_case conversion, implicit FK naming, Java field refactoring, and quoted identifier casing.
 
-### “Sequence does not exist”
+### `"Sequence does not exist"`
 
-Kiểm tra Hibernate 6 implicit sequence naming, `@SequenceGenerator`, schema/permissions và generator config.
+Check Hibernate 6 implicit sequence naming, `@SequenceGenerator`, schema/permissions, and generator configuration.
 
-### “Đã có @Column nhưng vẫn bị đổi”
+### `"@Column was specified yet still changed"`
 
-Explicit annotation tạo logical identifier; physical strategy vẫn có thể biến đổi tên đó.
+Explicit annotations supply the logical identifier; the physical strategy can still transform that name.
 
-### “Schema update tạo bảng/cột mới”
+### `"Schema update created new tables/columns"`
 
-Dừng auto-update, so sánh mapping với DB; xử lý bằng compatible mapping hoặc migration chủ đích.
+Disable auto-update, compare mappings against the DB, and resolve via compatible mappings or intentional migrations.
 
-### “Schema validate pass mà FK/index sai”
+### `"Schema validate passes yet FK/index is wrong"`
 
-Validation không đầy đủ cho mọi object. Dùng DB metadata và migration diff.
+Validation is incomplete for all objects. Use DB metadata and migration diffs.
 
-### “Dev pass nhưng production fail”
+### `"Dev passes yet production fails"`
 
-So sánh DBMS, identifier case sensitivity, configuration, migrations, schema, privileges và dialect.
+Compare DBMSs, identifier case sensitivity, configuration, migrations, schemas, privileges, and dialects.
 
-### “Hai Java properties map chung column”
+### `"Two Java properties map to the same column"`
 
-Custom snake_case conversion có thể collision; test naming strategy với acronym.
+Custom snake_case conversion can collide; test naming strategies with acronyms.
 
-### “Refactor class làm đổi tên bảng”
+### `"Class refactor changed table name"`
 
-Không có explicit `@Table` nên implicit table name phụ thuộc class name.
+Without explicit `@Table`, implicit table names depend on the class name.
 
-### “Foreign key bị drop/recreate dù semantics không đổi”
+### `"Foreign key dropped/recreated despite unchanged semantics"`
 
-Constraint naming drift; phân biệt đổi tên cosmetic với thay đổi định nghĩa, đừng DDL rủi ro không cần thiết.
+Constraint naming drift; distinguish cosmetic renames from definition changes and avoid unnecessary risky DDL.
 
-## 44. Checklist trước upgrade
+## 44. Pre-Upgrade Checklist
 
-| Nhóm | Cần kiểm tra |
+| Category | What to Check |
 |---|---|
 | Versions | Hibernate ORM, Spring Boot, JDBC driver, DBMS |
 | Effective config | Implicit strategy, physical strategy, Dialect, quoting |
-| Core mappings | Table/column names explicit và implicit |
+| Core mappings | Explicit and implicit table/column names |
 | Associations | Join columns, join tables, collection tables |
 | Complex mappings | Embeddables, composites, inheritance, secondary tables |
-| ID generators | Sequence names, allocationSize, increment/optimizer |
+| ID generators | Sequence names, `allocationSize`, increment/optimizer |
 | Constraints | Primary key, foreign key, unique, index names/definitions |
-| Case | Quoted/unquoted, DB case folding và filesystem rules |
-| Migration | Flyway/Liquibase source of truth và deployed versions |
-| DDL policy | Production không auto-create/update ngoài kiểm soát |
-| Validation | Candidate app boot với existing migrated schema |
-| Integration | CRUD, relationship và generator tests trên DBMS thật |
+| Case | Quoted/unquoted, DB case folding, and filesystem rules |
+| Migration | Flyway/Liquibase source of truth and deployed versions |
+| DDL policy | Production forbids uncontrolled auto-create/update |
+| Validation | Candidate app boots against existing migrated schema |
+| Integration | CRUD, relationship, and generator tests on real DBMS |
 | Rollout | Old/new app compatibility, blue/green, rolling upgrade |
 | Consumers | Reports, ETL, stored procedures, external services |
-| Recovery | Rollback/roll-forward plan, backups và monitoring |
+| Recovery | Rollback/roll-forward plan, backups, and monitoring |
 
-## 45. Sơ đồ quy trình quyết định
+## 45. Decision Workflow Diagram
 
 ```mermaid
 flowchart TD
-    A["Nâng Hibernate/Spring Boot"] --> B["Ghi lại naming + schema baseline"]
-    B --> C["Khởi tạo bản mới trên DB đã migrate"]
-    C --> D{"Physical identifiers có drift?"}
-    D -->|Không| E["Validate và integration tests"]
-    D -->|Có| F{"Rename có chủ đích?"}
-    F -->|Không| G["Ghim strategy/explicit names"]
+    A["Upgrade Hibernate/Spring Boot"] --> B["Record naming + schema baseline"]
+    B --> C["Boot new version on migrated DB"]
+    C --> D{"Any physical identifier drift?"}
+    D -->|No| E["Validate and integration tests"]
+    D -->|Yes| F{"Intentional rename?"}
+    F -->|No| G["Pin strategies/explicit names"]
     G --> C
-    F -->|Có| H["Viết migration và compatibility plan"]
-    H --> I{"Có rolling deployment?"}
-    I -->|Có| J["Expand/transition/contract"]
-    I -->|Không| K["Rename trong maintenance plan"]
+    F -->|Yes| H["Write migration and compatibility plan"]
+    H --> I{"Rolling deployment?"}
+    I -->|Yes| J["Expand/transition/contract"]
+    I -->|No| K["Rename during maintenance plan"]
     J --> E
     K --> E
-    E --> L["Deploy, quan sát và sẵn sàng rollback"]
+    E --> L["Deploy, monitor, and keep rollback ready"]
 ```
 
-Một difference trong generated DDL không tự chứng minh migration đó là cần thiết. Phải quyết định drift là lỗi tương thích hay thay đổi được yêu cầu.
+A difference in generated DDL does not by itself prove a migration is needed. You must decide whether drift is a compatibility bug or an intended change.
 
-## 46. Naming convention cho dự án mới
+## 46. Naming Conventions for New Projects
 
-Trước khi tạo schema mới, team nên thống nhất:
+Before creating a new schema, the team should agree on:
 
 - Table names: singular/plural, lowercase snake_case.
 - Column names: lowercase snake_case.
-- Primary key convention: `id` hoặc `<entity>_id`.
+- Primary key convention: `id` or `<entity>_id`.
 - Foreign key columns: `<relationship>_id`.
-- Join table naming: thứ tự owner/inverse ổn định.
-- Sequence names: `<entity>_id_seq` nếu DBMS hỗ trợ.
-- Prefix FK/unique/index: `fk_`, `uk_`, `ix_`.
-- Giới hạn identifier length theo DBMS.
-- Quy tắc xử lý acronym và collisions.
-- Không dùng reserved words hoặc unnecessary case-sensitive quoting.
-- Quyền sở hữu migration scripts và quy trình review.
+- Join table naming: stable owner/inverse order.
+- Sequence names: `<entity>_id_seq` if DBMS supports sequences.
+- FK/unique/index prefixes: `fk_`, `uk_`, `ix_`.
+- Identifier length limits per DBMS.
+- Rules for acronyms and collisions.
+- Avoiding reserved words or unnecessary case-sensitive quoting.
+- Migration script ownership and review workflows.
 
-Một convention không cần phải giống Hibernate default. Quan trọng là nó **ổn định, kiểm thử được và tương thích với schema đã triển khai**.
+A convention does not need to match Hibernate defaults. What matters is that it is **stable, testable, and compatible with deployed schemas**.
 
-## 47. Tổng kết: giữ schema contract ổn định
+## 47. Summary: Keep the Schema Contract Stable
 
-Trong Hibernate:
+In Hibernate:
 
-- **ImplicitNamingStrategy** quyết định logical names khi thiếu annotations tường minh.
-- **PhysicalNamingStrategy** biến logical names thành physical identifiers, có thể cả những tên khai báo explicit.
-- **Database/Dialect** tiếp tục áp dụng quoting, casing và giới hạn identifier riêng.
-- **Migration scripts** mới là nơi thay đổi schema thật một cách có chủ đích.
+- **`ImplicitNamingStrategy`** decides logical names when explicit annotations are omitted.
+- **`PhysicalNamingStrategy`** turns logical names into physical identifiers, potentially transforming even explicit names.
+- **Database/Dialect** further applies quoting, casing, and identifier limits.
+- **Migration scripts** are where actual schema changes belong intentionally.
 
-Những nguyên tắc quan trọng:
+Key principles:
 
-1. **Không dựa vào defaults không ghi nhận.** Hibernate core và Spring Boot có thể khác nhau qua versions.
-2. **Explicit `@Table`/`@Column` chưa chắc cố định SQL name** nếu physical strategy vẫn biến đổi.
-3. **Đổi Java class/property có thể làm đổi implicit schema** mà developer không chủ ý.
-4. **Đánh giá toàn bộ object names**, không chỉ tables/columns: joins, collections, indexes, constraints, sequences.
-5. **Nâng Hibernate 5→6 phải kiểm tra sequence naming và allocation semantics** khi dùng implicit generators.
-6. **Quoting và DB case folding là vấn đề riêng**, đặc biệt với PostgreSQL, Oracle, MySQL trên các OS khác nhau.
-7. **Không dùng `hbm2ddl.auto=update` làm công cụ rename production.**
-8. **Ghim naming strategies hoặc explicit mappings để giữ compatibility** khi mục tiêu chỉ là upgrade framework.
-9. **Khi thực sự đổi schema, dùng Flyway/Liquibase/DDL được review** cùng rollout/rollback plan.
-10. **Chạy schema validation và integration tests với DBMS thật**, không suy luận an toàn từ annotations.
-11. **Kiểm tra external consumers và rolling deployments** trước khi rename.
-12. **Ưu tiên bảo toàn dữ liệu hơn đồng bộ tên theo phong cách mới** nếu không có lợi ích nghiệp vụ đủ lớn.
+1. **Do not rely on undocumented defaults.** Hibernate core and Spring Boot can differ across versions.
+2. **Explicit `@Table`/`@Column` does not guarantee fixed SQL names** if a physical strategy transforms them.
+3. **Renaming Java classes/properties can alter implicit schemas** unintentionally.
+4. **Evaluate all object names**, not just tables/columns: joins, collections, indexes, constraints, sequences.
+5. **Upgrading Hibernate 5→6 requires checking sequence naming and allocation semantics** when using implicit generators.
+6. **Quoting and DB case folding are separate concerns**, especially across PostgreSQL, Oracle, and MySQL on different OSs.
+7. **Never use `hbm2ddl.auto=update` as a production rename tool.**
+8. **Pin naming strategies or explicit mappings to preserve compatibility** when the goal is purely a framework upgrade.
+9. **When genuinely changing the schema, use reviewed Flyway/Liquibase/DDL** with rollout/rollback plans.
+10. **Run schema validation and integration tests against a real DBMS**, rather than assuming safety from annotations.
+11. **Check external consumers and rolling deployments** before renaming.
+12. **Prefer preserving data over renaming to match a new style** unless there is substantial business benefit.
 
-Hãy xem naming strategy như một phần của hợp đồng giữa Java application và relational database. Khi nâng Hibernate hoặc Spring Boot, mục tiêu mặc định là **không đổi các physical identifiers đã tồn tại**. Nếu muốn đổi tên, hãy thực hiện như một migration database được kiểm soát — không để thay đổi cấu hình ORM quyết định thay bạn.
+Treat the naming strategy as part of the contract between the Java application and the relational database. When upgrading Hibernate or Spring Boot, the default goal is **not altering existing physical identifiers**. When you do want to rename, perform it as a controlled database migration—never let an ORM configuration change make that decision for you.

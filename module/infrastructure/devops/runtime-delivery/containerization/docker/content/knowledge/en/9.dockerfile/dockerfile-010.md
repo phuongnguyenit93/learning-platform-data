@@ -1,71 +1,71 @@
-# `VOLUME` và hệ quả khi image khai báo điểm lưu dữ liệu
+# `VOLUME` and the Consequences of Declaring Data Mount Points in an Image
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Dockerfile** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, chúng ta đã biết image là artifact dùng để tạo container. Một ứng dụng thực tế không chỉ có mã và thư viện: nó còn có database, upload, cache, log và các thư mục cần ghi lúc chạy. Chỉ thị `VOLUME` trong Dockerfile cho phép tác giả image **đánh dấu một hoặc nhiều đường dẫn bên trong container là điểm gắn volume**. Quyết định này tác động trực tiếp đến cách Docker tạo container, khởi tạo dữ liệu và dọn tài nguyên.
+In the **Dockerfile** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, we learned that an image is an artifact used to create containers. Real applications do not contain only code and libraries: they also have databases, uploads, caches, logs, and directories that must be writable at runtime. The `VOLUME` instruction in a Dockerfile lets the image author **mark one or more paths inside the container as volume mount points**. This decision directly affects how Docker creates containers, initializes data, and cleans up resources.
 
-Kiến thức này liên hệ với kiến trúc Docker Engine, image layers, copy-on-write, Dockerfile/BuildKit, Compose, kiểm soát tài nguyên và bảo mật chuỗi cung ứng. Quan trọng hơn, nó giúp tránh suy luận sai rằng có `VOLUME` thì dữ liệu đã được sao lưu, có tên cố định hoặc tự động xuất hiện lại sau mọi lần triển khai.
+This knowledge connects to Docker Engine architecture, image layers, copy-on-write, Dockerfile/BuildKit, Compose, resource controls, and supply chain security. More importantly, it prevents the false assumption that declaring `VOLUME` means data is backed up, has a fixed name, or automatically reappears after every deployment.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Viết đúng cú pháp `VOLUME`, đọc metadata `.Config.Volumes` và phân biệt **khai báo mount point ở image** với **chọn nguồn mount ở runtime**.
-2. Giải thích vì sao Docker tạo **anonymous volume** nếu image khai báo `VOLUME` mà container không được gắn nguồn dữ liệu cụ thể.
-3. Phân biệt writable layer, anonymous volume, named volume, bind mount và `tmpfs` về khởi tạo, chia sẻ, recreate và xóa.
-4. Giải thích cơ chế **copy dữ liệu khởi tạo** từ đường dẫn trong image sang một volume rỗng, hiện tượng mount che dữ liệu và tùy chọn `volume-nocopy`.
-5. Chọn cách quản lý storage bền vững bằng Docker CLI hoặc Compose, có kế hoạch quyền truy cập, sao lưu, khôi phục và dọn rác.
-6. Nhận diện rủi ro do `VOLUME` được kế thừa từ base image, và giới hạn khác nhau giữa BuildKit và builder cũ khi thay file sau chỉ thị này.
+1. Write valid `VOLUME` syntax, read `.Config.Volumes` metadata, and distinguish **declaring a mount point in an image** from **selecting a mount source at runtime**.
+2. Explain why Docker creates an **anonymous volume** when an image declares `VOLUME` and a container is started without an explicit data source mount.
+3. Distinguish writable layers, anonymous volumes, named volumes, bind mounts, and `tmpfs` regarding initialization, sharing, recreation, and removal.
+4. Explain **initial data seeding** from an image path into an empty volume, mount shadowing, and the `volume-nocopy` option.
+5. Choose how to manage persistent storage via Docker CLI or Compose with proper plans for permissions, backup, restore, and cleanup.
+6. Identify risks from `VOLUME` inherited from base images and differences between BuildKit and the legacy builder when modifying files after `VOLUME`.
 
-> **Thông điệp chính:** `VOLUME ["/data"]` chỉ đánh dấu **đường dẫn đích trong container**. Nó **không** đặt tên volume, không khai báo `/data` nằm trên host ở đâu, không cấu hình backup, cũng không cam kết dữ liệu sẽ tự tìm lại đúng volume sau khi container bị xóa và tạo mới.
+> **Key message:** `VOLUME ["/data"]` only marks a **target path inside the container**. It does **not** name the volume, specify where `/data` resides on the host, configure backups, or guarantee that data will automatically reattach to the same volume after a container is deleted and recreated.
 
-## 1. Vì sao cần tách dữ liệu khỏi lớp ghi của container?
+## 1. Why separate data from the container writable layer?
 
-Mỗi container thường có một **writable layer** nằm trên các image layers chỉ đọc. Khi tiến trình sửa file ở đường dẫn không được mount, thay đổi được lưu theo vòng đời của container. `docker restart` thường giữ writable layer; xóa container bằng `docker rm` sẽ loại bỏ nó.
+Each container normally has a **writable layer** stacked on top of read-only image layers. When a process modifies files at an unmounted path, changes live for that container's lifecycle. `docker restart` normally keeps the writable layer; removing the container with `docker rm` deletes it.
 
-Docker volume là một loại storage có vòng đời độc lập với writable layer. Khi được mount ở `/data`, thao tác đọc/ghi tại `/data` đi tới **volume** thay vì upper layer của filesystem hợp nhất. Dữ liệu volume có thể còn sau khi xóa container, nhưng còn hay không phụ thuộc loại volume và **lệnh dọn dẹp**.
+A Docker volume is storage whose lifecycle is independent of the writable layer. When mounted at `/data`, reads and writes under `/data` go to the **volume** rather than the union filesystem's upper layer. Volume data can survive container removal, though whether it persists depends on the volume type and **cleanup commands**.
 
 ```mermaid
 flowchart TB
-    SRC["Dockerfile và mã nguồn"] --> IMAGE["Image: layers chỉ đọc<br/>+ metadata VOLUME /data"]
+    SRC["Dockerfile and source code"] --> IMAGE["Image: read-only layers<br/>+ metadata VOLUME /data"]
     IMAGE --> CA["Container A"]
     IMAGE --> CB["Container B"]
     CA --> WA["Writable layer A"]
     CB --> WB["Writable layer B"]
-    CA --> MA["Mount tại /data"]
-    CB --> MB["Mount tại /data"]
-    MA --> VA["Volume có tên / anonymous<br/>hoặc bind mount"]
-    MB --> VB["Volume được cấu hình riêng<br/>hoặc cùng một volume khi chỉ định"]
+    CA --> MA["Mount at /data"]
+    CB --> MB["Mount at /data"]
+    MA --> VA["Named / anonymous volume<br/>or bind mount"]
+    MB --> VB["Separately configured volume<br/>or shared volume if specified"]
 ```
 
-Với `VOLUME`, điểm khác biệt là **image đã công bố đường dẫn dự kiến có storage ngoài writable layer**. Người tạo container vẫn phải quyết định volume nào, có dùng chung hay không và ai quản trị vòng đời dữ liệu.
+With `VOLUME`, the distinction is that **the image announces paths expected to use external storage outside the writable layer**. Whoever creates the container must still decide which volume to use, whether it is shared, and who manages the data lifecycle.
 
-| Nơi ghi dữ liệu | Nguồn đến từ đâu? | Hành vi khi xóa container |
+| Where data is written | Where does it come from? | Behavior on container deletion |
 | --- | --- | --- |
-| Writable layer | Docker tạo riêng cho container | Bị xóa theo container |
-| Anonymous volume | Docker tạo volume với tên ngẫu nhiên | Thường còn nếu xóa container bình thường; có thể bị xóa bằng `--rm`, `rm -v` hoặc lệnh dọn volume |
-| Named volume | Docker volume có tên được chỉ định | Thường còn đến khi xóa volume rõ ràng |
-| Bind mount | Đường dẫn trên host được chỉ định khi chạy | File host không bị xóa chỉ vì container bị xóa |
-| `tmpfs` | Filesystem tạm do kernel cung cấp | Không giữ dữ liệu sau khi mount/container kết thúc |
+| Writable layer | Created by Docker per container | Deleted with the container |
+| Anonymous volume | Docker creates a volume with a random name | Usually persists on normal container removal; removed with `--rm`, `rm -v`, or volume pruning |
+| Named volume | Docker volume with an explicitly given name | Usually persists until explicitly deleted |
+| Bind mount | Host path specified at runtime | Host files are not deleted just because the container is removed |
+| `tmpfs` | Temporary kernel-backed filesystem | Does not persist after mount/container ends |
 
-`VOLUME` **không đồng nghĩa** root filesystem đã thành read-only. Phần còn lại của filesystem container vẫn có thể ghi được nếu quyền runtime cho phép; `read_only: true` hoặc `docker run --read-only` là một cơ chế khác.
+`VOLUME` **does not turn the root filesystem read-only**. The rest of the container filesystem remains writable if runtime permissions allow; `read_only: true` or `docker run --read-only` is a separate mechanism.
 
-## 2. Cú pháp và ý nghĩa thật sự của `VOLUME`
+## 2. Syntax and true meaning of `VOLUME`
 
-Dockerfile hỗ trợ dạng JSON array và dạng chuỗi:
+Dockerfiles support JSON array form and string form:
 
 ```dockerfile
-# Nên dùng JSON array rõ ràng.
+# Prefer explicit JSON array form.
 VOLUME ["/data"]
 
-# Hoặc nhiều đường dẫn:
+# Or multiple paths:
 VOLUME ["/data", "/var/log/myapp"]
 
-# Dạng chuỗi cũng hợp lệ:
+# String form is also valid:
 VOLUME /data
 ```
 
-Chỉ đưa **một** dạng vào Dockerfile thật nếu không có chủ đích khai báo thêm mount point. Dạng JSON array dùng dấu nháy **kép** đúng cú pháp JSON: `VOLUME ['/data']` không hợp lệ theo dạng JSON.
+Include **only one** form in a real Dockerfile unless you genuinely intend to declare additional mount points. JSON array form requires **double quotes** per JSON rules: `VOLUME ['/data']` is invalid JSON syntax.
 
-Ví dụ image có dữ liệu khởi tạo:
+Example image with seed data:
 
 ```dockerfile
 FROM alpine:3.22
@@ -78,64 +78,64 @@ VOLUME ["/var/lib/demo-data"]
 CMD ["sleep", "600"]
 ```
 
-Giả sử image này được build thành `local/volume10:1.0`. Có thể kiểm tra metadata của image:
+Suppose this image is built as `local/volume10:1.0`. Inspect its metadata:
 
 ```bash
 docker image inspect local/volume10:1.0 \
   --format '{{json .Config.Volumes}}'
 ```
 
-Kết quả thường có dạng:
+Output typically looks like:
 
 ```json
 {"/var/lib/demo-data":{}}
 ```
 
-Đây là một **map các đường dẫn mount point**; không có trường nào trong đó nói rằng dữ liệu được lưu vào volume `mydata`, ổ `/dev/sdb` hay thư mục `/srv/data` trên host.
+This is a **map of mount point paths**; nothing in it says data goes to a volume named `mydata`, disk `/dev/sdb`, or host directory `/srv/data`.
 
-### 2.1. Phân biệt `VOLUME`, `RUN mkdir`, `COPY` và `--mount`
+### 2.1. Distinguishing `VOLUME`, `RUN mkdir`, `COPY`, and `--mount`
 
-| Cú pháp | Giai đoạn | Tác dụng |
+| Syntax | Phase | Effect |
 | --- | --- | --- |
-| `RUN mkdir -p /data` | Build image | Tạo thư mục trong filesystem của image; **không** khai báo volume |
-| `COPY seed.txt /data/` | Build image | Đưa file vào image layer, có thể làm dữ liệu khởi tạo cho volume mới |
-| `VOLUME ["/data"]` | Build image | Ghi metadata yêu cầu một điểm mount khi tạo container |
-| `docker run -v appdata:/data IMAGE` | Tạo container | Chọn **named volume** `appdata` làm nguồn |
-| `docker run --mount type=volume,target=/data IMAGE` | Tạo container | Yêu cầu anonymous volume ở `/data` |
-| `docker run --mount type=bind,source=/srv/data,target=/data IMAGE` | Tạo container | Chọn đường dẫn host `/srv/data` |
-| `docker run --tmpfs /data IMAGE` | Tạo container | Cấp vùng ghi tạm tại `/data`, không phải Docker volume bền vững |
+| `RUN mkdir -p /data` | Image build | Creates a directory in image filesystem; **does not** declare a volume |
+| `COPY seed.txt /data/` | Image build | Places files into an image layer, usable as seed data for a new volume |
+| `VOLUME ["/data"]` | Image build | Records metadata requiring a mount point when creating a container |
+| `docker run -v appdata:/data IMAGE` | Container creation | Selects **named volume** `appdata` as source |
+| `docker run --mount type=volume,target=/data IMAGE` | Container creation | Requests an anonymous volume at `/data` |
+| `docker run --mount type=bind,source=/srv/data,target=/data IMAGE` | Container creation | Selects host path `/srv/data` |
+| `docker run --tmpfs /data IMAGE` | Container creation | Provisions temporary storage at `/data`, not a persistent Docker volume |
 
-Không thể ghi `VOLUME /host/path:/container/path` theo ý nghĩa “map thư mục host như `-v`” trong Dockerfile. Điều đó đánh tráo hai giai đoạn: image phải dùng được trên nhiều host, trong khi đường dẫn host chỉ được quyết định **khi tạo container**.
+You cannot write `VOLUME /host/path:/container/path` to "map a host folder like `-v`" inside a Dockerfile. Doing so conflates two phases: an image must remain portable across hosts, whereas host paths are decided **at container creation time**.
 
-### 2.2. `VOLUME` là metadata image, không phải lệnh sao lưu
+### 2.2. `VOLUME` is image metadata, not a backup instruction
 
-Dockerfile chỉ quy định **đích mount**. Nó không thực hiện các chức năng sau:
+A Dockerfile specifies only the **mount target**. It does not perform any of the following:
 
-- Không tự tạo backup, snapshot, replication hoặc mã hóa.
-- Không xác định storage class, ổ đĩa, dung lượng, quota hay độ bền.
-- Không khai báo quyền người dùng tự động chính xác cho mọi storage backend.
-- Không tạo named volume có tên cố định cho tất cả lần `docker run`.
-- Không làm dữ liệu từ volume tự đóng gói vào image hoặc registry.
-- Không bảo đảm container chạy trên node khác thấy cùng dữ liệu.
+- Does not create backups, snapshots, replication, or encryption.
+- Does not specify storage classes, disks, capacity, quotas, or durability.
+- Does not automatically fix user permissions across every storage backend.
+- Does not create a fixed named volume across all `docker run` invocations.
+- Does not package volume data into the image or registry.
+- Does not ensure containers on different nodes see the same data.
 
-Để đảm bảo tính sẵn sàng, dữ liệu cần được thiết kế riêng với named volume, bind mount hoặc dịch vụ lưu trữ phù hợp; đo RPO/RTO và kiểm tra khôi phục thật.
+For availability, data storage must be designed explicitly with named volumes, bind mounts, or appropriate storage services; measure RPO/RTO and test actual restores.
 
-## 3. Khi không chỉ định nguồn mount: anonymous volume xuất hiện
+## 3. When no mount source is specified: anonymous volumes appear
 
-Giả sử image có `VOLUME ["/var/lib/demo-data"]`, còn lệnh chạy chỉ là:
+Suppose the image declares `VOLUME ["/var/lib/demo-data"]`, and the run command is simply:
 
 ```bash
 docker run -d --name volume10-anon local/volume10:1.0
 ```
 
-Docker Engine sẽ tạo một **anonymous volume** cho đường dẫn khai báo, trừ khi có mount khác được cấp tại cùng đích. Anonymous volume vẫn có thuộc tính `Name`, nhưng **tên do Docker tự sinh**, thường là chuỗi khó nhận biết; nó không phải tên ổn định được người vận hành thiết kế.
+Docker Engine creates an **anonymous volume** for the declared path, unless another mount is supplied for that same destination. An anonymous volume still has a `Name` attribute, yet **the name is auto-generated by Docker**, typically an unreadable hash string; it is not a stable name designed by an operator.
 
 ```bash
 docker inspect --format '{{json .Mounts}}' volume10-anon
 docker volume ls
 ```
 
-Đầu ra `.Mounts` có thể chứa một object tương tự:
+The `.Mounts` output may include an object similar to:
 
 ```json
 [
@@ -152,69 +152,69 @@ docker volume ls
 ]
 ```
 
-Đây chỉ là **mô tả rút gọn**. Đường dẫn `Source` thay đổi theo Engine, Docker Desktop, rootless mode và volume driver; đừng suy đoán tên/path và đừng chỉnh trực tiếp thư mục nội bộ của Docker.
+This is an **abbreviated example**. The `Source` path varies across Engines, Docker Desktop, rootless mode, and volume drivers; never guess names/paths or directly edit Docker's internal directories.
 
-### 3.1. Vì sao anonymous volume dễ gây bất ngờ?
+### 3.1. Why do anonymous volumes cause surprises?
 
-Nếu tạo hai container độc lập:
+If you start two independent containers:
 
 ```bash
 docker run -d --name volume10-a local/volume10:1.0
 docker run -d --name volume10-b local/volume10:1.0
 ```
 
-Docker thường tạo **hai anonymous volumes khác nhau** cho `/var/lib/demo-data`, không tự chia sẻ một volume chung chỉ vì hai container có cùng image. Ứng dụng ghi dữ liệu ở A không làm B tự thấy dữ liệu đó.
+Docker typically creates **two distinct anonymous volumes** for `/var/lib/demo-data`, rather than sharing one common volume just because both containers use the same image. Data written by A does not automatically appear in B.
 
-Một container mới được tạo lại sau khi xóa A cũng không tự biết tên volume ngẫu nhiên mà A từng gắn. Nếu không chủ động tái sử dụng theo tên thực hoặc cấu hình volume có tên, container mới có thể nhận một anonymous volume trống khác.
+A new container created after deleting A will not know the random volume name that A previously used either. Without explicitly reattaching that exact name or configuring a named volume, the new container gets a fresh empty anonymous volume.
 
-### 3.2. Xóa container không nhất thiết xóa anonymous volume
+### 3.2. Deleting a container does not necessarily delete its anonymous volume
 
-`docker stop` và `docker start` thường giữ mount của container hiện có. Khi `docker rm` xóa một container đã dừng, **anonymous volume thường được giữ lại** nếu không chỉ định xóa volume. Đây là lý do hệ thống có thể tích lũy nhiều volume ngẫu nhiên sau các đợt triển khai.
+`docker stop` and `docker start` normally preserve the existing container's mounts. When `docker rm` deletes a stopped container, **anonymous volumes are normally retained** unless explicitly deleted. This is why systems accumulate many orphaned random volumes over repeated deployments.
 
-Ngược lại:
+Conversely:
 
 ```bash
-# Cờ -v trong docker rm dọn anonymous volumes gắn với container.
+# The -v flag on docker rm removes anonymous volumes attached to the container.
 docker rm -v <stopped-container-id>
 ```
 
-Chỉ dùng sau khi đã kiểm tra dữ liệu của đúng container; `-v` không có nghĩa là xóa mọi named volume. Khi dùng `docker run --rm`, Docker tự xóa container **và anonymous volumes liên quan** sau khi tiến trình kết thúc. Vì vậy không nên chạy workload có dữ liệu cần giữ chỉ bằng image khai báo `VOLUME` và `docker run --rm` mà không cấp named volume/bind mount cụ thể.
+Use this only after inspecting the exact container's data; `-v` does not delete named volumes. With `docker run --rm`, Docker automatically deletes the container **and its associated anonymous volumes** when the process exits. Never run workloads with data you want to keep solely on an image declaring `VOLUME` plus `docker run --rm` without specifying a named volume or bind mount.
 
-> **Bẫy phổ biến:** Có `VOLUME` có thể khiến dữ liệu **còn trên host sau `docker rm`**, nhưng container mới **không tự nối lại đúng dữ liệu đó**. “Dữ liệu chưa bị xóa” khác với “ứng dụng đã được cấu hình để tìm lại dữ liệu”.
+> **Common trap:** Having `VOLUME` can leave data **sitting on the host after `docker rm`**, yet a new container **will not automatically reconnect to it**. "Data wasn't deleted" is different from "the app is configured to find that data again."
 
-## 4. Điều gì xảy ra với file đã có sẵn ở mount point?
+## 4. What happens to files already present at the mount point?
 
-Một cơ chế quan trọng của Docker volumes là **khởi tạo từ dữ liệu trong image**:
+An important Docker volume mechanism is **initialization from image contents**:
 
-1. Tác giả image tạo file `/var/lib/demo-data/seed.txt` **trước** khi khai báo `VOLUME`.
-2. Người dùng tạo container và gắn một **volume rỗng** vào đường dẫn đó.
-3. Theo hành vi Docker volume mặc định, các file đang có trong filesystem tại đường dẫn đích được sao chép sang volume rỗng.
-4. Container đọc dữ liệu từ volume đã mount, không phải sửa trực tiếp file ở lower image layer.
+1. The image author creates `/var/lib/demo-data/seed.txt` **before** declaring `VOLUME`.
+2. A user creates a container and attaches an **empty volume** to that path.
+3. Under default Docker volume behavior, files existing in the image filesystem at the target path are copied into the empty volume.
+4. The container reads data from the mounted volume rather than directly modifying lower image layers.
 
 ```mermaid
 flowchart LR
-    IMG["Image /data<br/>seed.txt: schema=1"] --> CHECK{"Mount vào /data"}
-    CHECK -->|"Volume rỗng, copy mặc định"| V1["Volume nhận seed.txt"]
-    CHECK -->|"Volume đã có dữ liệu"| V2["Dữ liệu có sẵn trong volume<br/>che dữ liệu image"]
-    CHECK -->|"Volume rỗng, volume-nocopy"| V3["Volume vẫn rỗng<br/>seed.txt không được copy"]
-    CHECK -->|"Bind mount từ host"| V4["Nội dung đường dẫn host<br/>che dữ liệu image"]
+    IMG["Image /data<br/>seed.txt: schema=1"] --> CHECK{"Mounted at /data"}
+    CHECK -->|"Empty volume, default copy"| V1["Volume receives seed.txt"]
+    CHECK -->|"Non-empty volume"| V2["Existing volume contents<br/>shadow image data"]
+    CHECK -->|"Empty volume, volume-nocopy"| V3["Volume stays empty<br/>seed.txt is not copied"]
+    CHECK -->|"Host bind mount"| V4["Host path contents<br/>shadow image data"]
 ```
 
-### 4.1. Volume rỗng được copy dữ liệu, không phải liên kết “đồng bộ”
+### 4.1. Empty volumes get seeded, not "synced"
 
-Quy trình copy dữ liệu khởi tạo là **một lần theo trạng thái volume rỗng**, không phải kênh đồng bộ hai chiều giữa image và volume. Sau này image cập nhật `seed.txt`, một named volume đã có nội dung sẽ **không tự bị ghi đè** bằng bản trong image mới.
+Seeding is a **one-time copy when the volume is empty**, not a two-way synchronization link between image and volume. When a newer image updates `seed.txt`, a pre-existing populated named volume will **not be overwritten** with the new image's version.
 
-Điều này rất quan trọng với image có database hoặc dữ liệu cấu hình mặc định: **thay image không phải lệnh migration database**. Ứng dụng phải có migration/versioning dữ liệu thích hợp và kế hoạch backup trước khi thay đổi schema.
+This is critical for images with databases or default config data: **swapping the image is not a database migration**. Applications need explicit data migration/versioning and backup plans before schema changes.
 
-### 4.2. Mount che file đã nằm trong image
+### 4.2. Mounts shadow files inside the image
 
-Nếu volume đã có dữ liệu được mount lên `/var/lib/demo-data`, nó che nội dung image ở đường dẫn đó trong góc nhìn container. Điều tương tự xảy ra với bind mount. File ở image không tự bị xóa vật lý, nhưng tiến trình không nhìn thấy nó ở mount point nữa.
+If a populated volume is mounted onto `/var/lib/demo-data`, it hides the image's contents at that path from the container's perspective. The same applies to bind mounts. Files in the image aren't physically deleted, yet processes no longer see them at the mount point.
 
-Đây là nguyên nhân phổ biến của lỗi “image có file config, nhưng vào container không thấy”: kiểm tra `.Mounts` trước khi sửa image hoặc cài lại package.
+This is a frequent cause of "the image has the config file, yet inside the container it's missing": inspect `.Mounts` before editing the image or reinstalling packages.
 
-### 4.3. Tùy chọn `volume-nocopy`
+### 4.3. The `volume-nocopy` option
 
-Để ngăn Docker sao chép nội dung từ image vào volume rỗng:
+To prevent Docker from copying image contents into an empty volume:
 
 ```bash
 docker run --rm \
@@ -223,17 +223,17 @@ docker run --rm \
   sh -c 'ls -la /var/lib/demo-data'
 ```
 
-`volume10-empty` phải là volume mới hoặc được bảo đảm rỗng khi chạy thí nghiệm. Tùy chọn `volume-nocopy` chỉ áp dụng cho **volume mount**, không phải yêu cầu Docker “xóa mọi dữ liệu có sẵn”. Nó không làm thay đổi file trong image và cũng không xóa file đang có trong volume không rỗng.
+`volume10-empty` must be a new or verified-empty volume when running this experiment. `volume-nocopy` applies only to **volume mounts** and does not tell Docker to "erase existing data." It alters neither files in the image nor files already inside a non-empty volume.
 
-Nếu không thật sự muốn bỏ dữ liệu seed, đừng bật `volume-nocopy` máy móc; nên lựa chọn dựa trên chức năng khởi tạo của image.
+Do not enable `volume-nocopy` blindly unless you intentionally want to skip seed data; decide based on the image's initialization behavior.
 
-## 5. Bài thực hành A: image khai báo `VOLUME` và tạo anonymous volume
+## 5. Lab A: image declaring `VOLUME` creating an anonymous volume
 
-**Điều kiện:** Docker Engine trên Linux, có quyền sử dụng Docker CLI, BuildKit thông thường và kết nối để tải `alpine:3.22` nếu image chưa có. Thực hành trong môi trường riêng; không chạy các lệnh xóa volume trên host production. Dùng prefix `volume10-` để dễ kiểm kê.
+**Prerequisites:** Docker Engine on Linux, permission to use Docker CLI, standard BuildKit, and connectivity to pull `alpine:3.22` if not present. Practice in an isolated environment; never run volume-deletion commands on production hosts. Use prefix `volume10-` for easy tracking.
 
-### Bước 1 — Tạo image thử nghiệm
+### Step 1 — Create test image
 
-Tạo thư mục `volume10-lab/`, bên trong có file `Dockerfile` với **đúng nội dung** sau:
+Create directory `volume10-lab/`, containing a `Dockerfile` with these **exact contents**:
 
 ```dockerfile
 FROM alpine:3.22
@@ -244,7 +244,7 @@ VOLUME ["/var/lib/demo-data"]
 CMD ["sleep", "600"]
 ```
 
-Ở thư mục **cha của** `volume10-lab/`, chạy:
+In the **parent directory** of `volume10-lab/`, run:
 
 ```bash
 docker build -t local/volume10:1.0 ./volume10-lab
@@ -253,9 +253,9 @@ docker image inspect local/volume10:1.0 \
 docker image history local/volume10:1.0
 ```
 
-Kỳ vọng metadata gồm đường dẫn `/var/lib/demo-data`. File `/opt/app/build.txt` vẫn là nội dung image thông thường, không có `VOLUME` ở `/opt/app`.
+Expected metadata includes `/var/lib/demo-data`. `/opt/app/build.txt` remains regular image content with no `VOLUME` on `/opt/app`.
 
-### Bước 2 — Chạy container không truyền `-v` hoặc `--mount`
+### Step 2 — Run container without `-v` or `--mount`
 
 ```bash
 docker run -d --name volume10-anon local/volume10:1.0
@@ -263,9 +263,9 @@ docker inspect --format '{{json .Mounts}}' volume10-anon
 docker exec volume10-anon cat /var/lib/demo-data/seed.txt
 ```
 
-Kỳ vọng `.Mounts` có một entry `Type=volume`, `Destination=/var/lib/demo-data`, tên tự sinh; `cat` in `schema=1` do copy nội dung khởi tạo sang volume rỗng.
+Expected `.Mounts` includes an entry `Type=volume`, `Destination=/var/lib/demo-data`, with an auto-generated name; `cat` prints `schema=1` due to seeding the empty volume.
 
-Để lưu lại tên volume trước khi xóa container, trên Bash:
+To record the volume name before removing the container, in Bash:
 
 ```bash
 anon_name="$(docker inspect \
@@ -274,9 +274,9 @@ printf 'Anonymous volume name: %s\n' "$anon_name"
 docker volume inspect "$anon_name"
 ```
 
-Trong bài lab này chỉ có **một mount** nên kết quả `range` là tên volume cần quan sát. Với container thật có nhiều mount, phải lọc theo `.Destination` thay vì ghép tất cả `.Name`.
+This lab has **only one mount**, so `range` yields the target volume name. For real containers with multiple mounts, filter by `.Destination` rather than concatenating every `.Name`.
 
-### Bước 3 — Ghi dữ liệu rồi dừng và xóa container
+### Step 3 — Write data, then stop and remove container
 
 ```bash
 docker exec volume10-anon sh -c \
@@ -288,11 +288,11 @@ docker exec volume10-anon cat /var/lib/demo-data/state.txt
 docker stop volume10-anon
 docker rm volume10-anon
 
-# Sau docker rm thông thường, volume vẫn có thể còn:
+# After normal docker rm, the volume can still exist:
 docker volume inspect "$anon_name"
 ```
 
-Nếu `docker volume inspect "$anon_name"` vẫn thành công, hãy dùng container thứ hai **gắn rõ volume theo tên đã ghi nhận**:
+If `docker volume inspect "$anon_name"` still succeeds, launch a second container **explicitly attaching the recorded volume name**:
 
 ```bash
 docker run --rm \
@@ -300,17 +300,17 @@ docker run --rm \
   alpine:3.22 cat /data/state.txt
 ```
 
-Kỳ vọng `saved-by-container`: dữ liệu không nằm trong writable layer cũ, nhưng container mới **chỉ tìm thấy nó khi chỉ định đúng volume**. Dù volume ban đầu là anonymous, trong lệnh cuối nó được tham chiếu tường minh bằng `source=<tên thực>`, nên Docker không coi mount này là một anonymous volume mới cần xóa cùng container chạy `--rm`.
+Expected output is `saved-by-container`: the data wasn't in the old writable layer, yet the new container **only finds it when specifying that exact volume**. Even though the volume started as anonymous, this final command references it explicitly with `source=<actual-name>`, so Docker does not treat this mount as a new anonymous volume to remove alongside `--rm`.
 
-Chỉ sau khi xác định chắc chắn đây là volume của bài tập và không còn container dùng nó:
+Only after confirming this volume belongs solely to this exercise and no container uses it:
 
 ```bash
 docker volume rm "$anon_name"
 ```
 
-**Cảnh báo:** `docker volume rm` xóa dữ liệu trong volume; không thực hiện nếu biến `anon_name` rỗng, chứa nhiều tên hoặc trỏ tới volume không phải của lab. Không cần thao tác này để hiểu hành vi của Docker; có thể ghi tên vào báo cáo lab và dọn theo quy trình riêng.
+**Warning:** `docker volume rm` permanently deletes data inside the volume; never run it if `anon_name` is empty, contains multiple names, or points to a non-lab volume. You do not even need to run this deletion to understand Docker's behavior; you can simply record the name in your lab report and clean up separately.
 
-### Bước 4 — Phân biệt `docker run --rm` với `docker rm`
+### Step 4 — Contrast `docker run --rm` with `docker rm`
 
 ```bash
 docker run -d --rm --name volume10-autorun local/volume10:1.0
@@ -319,46 +319,46 @@ auto_name="$(docker inspect \
 printf 'Auto-remove volume: %s\n' "$auto_name"
 docker volume inspect "$auto_name"
 
-# Dừng container; --rm yêu cầu Docker tự xóa cả anonymous volume.
+# Stop container; --rm asks Docker to auto-delete anonymous volumes too.
 docker stop volume10-autorun
 
-# Lệnh tiếp theo dự kiến báo không thấy volume nữa.
+# Next command is expected to report the volume no longer exists.
 docker volume inspect "$auto_name"
 ```
 
-Trái với `docker rm` thông thường, `docker run --rm` yêu cầu tự dọn **container và anonymous volumes gắn với nó** khi container kết thúc. Named volume được chỉ định bằng tên không bị xóa bởi chính cờ này. Đây là lý do `--rm` phù hợp job thử nghiệm ngắn, nhưng nguy hiểm nếu image đang ghi dữ liệu duy nhất vào anonymous volume.
+Unlike regular `docker rm`, `docker run --rm` automatically removes the **container and its attached anonymous volumes** when the container exits. Named volumes explicitly referenced by name are not deleted by this flag itself. That is why `--rm` suits short-lived test jobs, yet is dangerous if an image writes unique data into an anonymous volume.
 
-## 6. Bài thực hành B: dùng named volume để tạo lại container có kiểm soát
+## 6. Lab B: using a named volume for controlled container recreation
 
-Named volume có tên ổn định trong phạm vi Docker daemon đang sử dụng. Nó không đồng nghĩa volume có mặt trên tất cả host: nếu chuyển máy hoặc chạy nhiều node, cần chuẩn bị migration/restore hoặc storage driver phù hợp.
+Named volumes have a stable name scoped to the active Docker daemon. That does not mean the volume exists across all hosts: moving machines or running multi-node clusters requires migration/restore or an external storage driver.
 
 ```bash
-# Kiểm tra không có volume cùng tên trước khi học.
+# Confirm no conflicting volume name exists before starting.
 docker volume ls --filter name=volume10-persistent
 
-# Tạo volume dùng riêng cho lab.
+# Create a dedicated volume for the lab.
 docker volume create volume10-persistent
 
-# Image vẫn khai báo VOLUME tại /var/lib/demo-data,
-# nhưng source đã được chỉ định tường minh.
+# Image still declares VOLUME at /var/lib/demo-data,
+# yet source is now specified explicitly.
 docker run --rm \
   --mount type=volume,source=volume10-persistent,target=/var/lib/demo-data \
   local/volume10:1.0 \
   sh -c 'cat /var/lib/demo-data/seed.txt; echo hello > /var/lib/demo-data/user.txt'
 
-# Dữ liệu do container thứ nhất ghi được đọc bởi container thứ hai.
+# Data written by the first container is read by the second container.
 docker run --rm \
   --mount type=volume,source=volume10-persistent,target=/var/lib/demo-data,readonly \
   local/volume10:1.0 cat /var/lib/demo-data/user.txt
 ```
 
-Kết quả dự kiến: dòng `schema=1` được in lần đầu do volume trống nhận dữ liệu seed; container sau in `hello` vì đã được gắn **cùng named volume**. Không xảy ra việc tự tìm ra volume dựa trên tên image: chính `source=volume10-persistent` tạo sự liên kết ổn định.
+Expected result: `schema=1` prints on the first run because the empty volume receives seed data; the second container prints `hello` because it attaches the **same named volume**. Docker did not auto-discover the volume by image name: `source=volume10-persistent` created the stable link.
 
-### 6.1. Thử xem seed có tự cập nhật từ image không
+### 6.1. Checking whether seed data auto-updates from a new image
 
-Giả sử một image mới thay nội dung `/var/lib/demo-data/seed.txt` thành `schema=2`. Khi tiếp tục gắn `volume10-persistent` đã có dữ liệu, nội dung tại đường dẫn mount đến từ volume, không tự bị thay bằng seed mới của image. Không dựa vào `VOLUME` để cập nhật schema database hoặc thay file config đã được quản lý trong volume.
+Suppose a newer image changes `/var/lib/demo-data/seed.txt` to `schema=2`. When attaching the already-populated `volume10-persistent`, contents at the mount path come from the volume and are not overwritten by the new image's seed. Never rely on `VOLUME` to update database schemas or config files already managed inside a volume.
 
-Để kiểm tra đặc điểm che dữ liệu ngay với image hiện tại:
+Verify shadowing directly with the current image:
 
 ```bash
 docker run --rm \
@@ -371,9 +371,9 @@ docker run --rm \
   local/volume10:1.0 cat /var/lib/demo-data/seed.txt
 ```
 
-Kỳ vọng dòng `changed-by-volume`. File gốc `schema=1` trong image chưa bị sửa; volume đã che file của image tại đích mount.
+Expected output is `changed-by-volume`. The original `schema=1` file in the image remains untouched; the volume shadows the image file at the mount target.
 
-### 6.2. Kiểm chứng `volume-nocopy` với volume mới
+### 6.2. Verifying `volume-nocopy` with a new volume
 
 ```bash
 docker volume create volume10-nocopy
@@ -384,20 +384,20 @@ docker run --rm \
   sh -c 'if [ -e /var/lib/demo-data/seed.txt ]; then echo has-seed; else echo no-seed; fi'
 ```
 
-Kỳ vọng `no-seed`. Chỉ riêng `volume-nocopy` đã thay đổi cách khởi tạo; nó không thay đổi metadata `VOLUME` của image. Nếu volume đã có dữ liệu, `volume-nocopy` không xóa dữ liệu cũ.
+Expected output is `no-seed`. `volume-nocopy` altered only initialization; it did not modify the image's `VOLUME` metadata. If a volume already holds data, `volume-nocopy` does not delete existing data.
 
-Khi lab hoàn thành và chắc chắn hai volume này không được dịch vụ khác dùng:
+When the lab is finished and you are certain neither volume is used elsewhere:
 
 ```bash
 docker volume rm volume10-nocopy
 docker volume rm volume10-persistent
 ```
 
-Lệnh trên là thao tác xóa dữ liệu demo **có chủ đích**, không nên chạy nếu chưa đánh giá tên volume chính xác hoặc cần giữ kết quả.
+These commands are **intentional deletion of demo data**; never run them without verifying exact volume names or whether results are still needed.
 
-## 7. Bài thực hành C: thay source bằng bind mount
+## 7. Lab C: replacing the source with a bind mount
 
-Image khai báo `VOLUME` không bắt buộc người dùng phải dùng Docker-managed volume tại điểm đó. Người vận hành có thể chọn bind mount đường dẫn host:
+An image declaring `VOLUME` does not force operators to use a Docker-managed volume there. Operators can attach a host path via a bind mount:
 
 ```bash
 mkdir -p ./volume10-host
@@ -410,70 +410,70 @@ docker run --rm \
 cat ./volume10-host/result.txt
 ```
 
-Ví dụ dùng shell Bash trên host Linux, từ thư mục được phép tạo file, và yêu cầu `./volume10-host` không có dữ liệu quan trọng. Vì bind mount trỏ tới thư mục host đang rỗng, seed từ image bị **che khuất**; không có cơ chế tự sao chép seed tương tự một Docker volume mới. File `result.txt` còn trên host sau khi container `--rm` bị xóa.
+This example uses a Bash shell on a Linux host from a writable directory and assumes `./volume10-host` holds no critical data. Because the bind mount targets an empty host directory, image seed files are **shadowed**; there is no automatic seed-copy mechanism as with a fresh Docker volume. `result.txt` stays on the host after the `--rm` container exits.
 
-Cẩn trọng khi dùng bind mount:
+Exercise caution with bind mounts:
 
-- Mount sai đường dẫn có thể khiến ứng dụng không tìm thấy dữ liệu trong image.
-- Ghi trong container có thể thay đổi hoặc xóa **file thật của host**.
-- Quyền UID/GID, SELinux/AppArmor và user namespaces có thể ảnh hưởng khả năng truy cập.
-- Host khác không nhất thiết có cùng đường dẫn/thư mục dữ liệu.
-- Với `--mount type=bind`, nguồn host thường phải tồn tại; dạng `-v` có thể tự tạo đường dẫn thiếu, khiến lỗi đánh máy khó nhận ra hơn.
+- Mounting the wrong path can make the application miss files baked into the image.
+- Writes inside the container can modify or delete **real host files**.
+- UID/GID permissions, SELinux/AppArmor, and user namespaces can affect access.
+- Different hosts may lack identical directory structures.
+- With `--mount type=bind`, the host source must normally already exist; `-v` may silently create missing paths, masking typos.
 
-Bind mount không tự tốt hơn named volume; lựa chọn phụ thuộc yêu cầu quản lý dữ liệu, portability, quyền và khả năng sao lưu. Đối với config chỉ cần đọc, hãy dùng mount read-only nếu ứng dụng hỗ trợ.
+Bind mounts are not inherently superior to named volumes; choose based on data management, portability, permissions, and backup requirements. For read-only configuration, use read-only mounts whenever the app supports it.
 
-## 8. Cách đọc chính xác mounts và metadata
+## 8. Reading mounts and metadata accurately
 
-Hai nguồn cần xem là **image metadata** và **container mounts đang sử dụng**:
+Two sources to check are **image metadata** and **active container mounts**:
 
 ```bash
-# Tác giả image khai báo những điểm VOLUME nào?
+# Which VOLUME mount points did the image author declare?
 docker image inspect local/volume10:1.0 \
   --format '{{json .Config.Volumes}}'
 
-# Container thực tế đang mount những gì?
+# What is the container actually mounting?
 docker inspect --format '{{json .Mounts}}' <container-id>
 
-# Có những volume nào trên daemon?
+# Which volumes exist on the daemon?
 docker volume ls
 
-# Truy vết nguồn, driver và cấu hình của một volume cụ thể.
+# Trace source, driver, and configuration of a specific volume.
 docker volume inspect <volume-name>
 ```
 
-Đừng chỉ nhìn đường dẫn `/var/lib/demo-data` trong image rồi suy ra file đang nằm trên host tại `/var/lib/demo-data`. Phải nhìn `.Mounts[].Source` và `.Mounts[].Destination` của **container cụ thể** để biết dữ liệu thực sự nằm ở đâu. `.Mounts` có thể chứa thêm các mount không liên quan tới `VOLUME`, do Docker CLI/Compose hoặc hệ thống triển khai khai báo khi chạy.
+Never look only at `/var/lib/demo-data` inside an image and assume files live at `/var/lib/demo-data` on the host. Always inspect `.Mounts[].Source` and `.Mounts[].Destination` on the **specific container** to see where data actually resides. `.Mounts` can also contain mounts unrelated to `VOLUME`, configured via Docker CLI/Compose or the deployment platform.
 
-### 8.1. Cách diễn giải một entry mount
+### 8.1. Interpreting a mount entry
 
-| Trường | Câu hỏi giải đáp |
+| Field | Question answered |
 | --- | --- |
-| `Type` | Đây là `volume`, `bind` hay `tmpfs`? |
-| `Name` | Nếu là Docker volume, tên ổn định do user đặt hay tên tự sinh? |
-| `Source` | Đường dẫn host/storage source mà Docker đang quản lý? |
-| `Destination` | Ứng dụng trong container nhìn dữ liệu ở đường dẫn nào? |
-| `RW` | Mount có cho phép ghi hay không? |
-| `Driver` | Volume dùng driver nào, nếu là volume? |
+| `Type` | Is this `volume`, `bind`, or `tmpfs`? |
+| `Name` | If a Docker volume, is it a user-chosen stable name or an auto-generated name? |
+| `Source` | Which host path or Docker-managed storage location backs it? |
+| `Destination` | At which path does the container app see the data? |
+| `RW` | Is the mount writable? |
+| `Driver` | Which volume driver is used, if it is a volume? |
 
-Các trường này giúp xác minh hiện trạng, nhưng không chứng minh dữ liệu đã được backup, đồng bộ giữa host hoặc có khả năng khôi phục giao dịch.
+These fields verify the live attachment, yet do not prove data is backed up, replicated across hosts, or transactionally consistent.
 
-### 8.2. Khác nhau giữa copy-up và copy dữ liệu khởi tạo volume
+### 8.2. Difference between copy-up and volume seeding
 
-Đây là hai cơ chế **rất khác nhau**:
+These are two **very different** mechanisms:
 
-| Cơ chế | Xảy ra khi nào? | Đích ghi | Hệ quả |
+| Mechanism | When does it happen? | Write destination | Consequence |
 | --- | --- | --- | --- |
-| **OverlayFS copy-up** | Tiến trình sửa file vốn ở image lower layer và đường dẫn không mount riêng | Writable layer của container | Bản sửa thường mất khi xóa container |
-| **Volume population** | Gắn volume rỗng lên đường dẫn trong image có sẵn nội dung, trừ khi dùng `volume-nocopy` | Docker volume được mount | Nội dung ở volume có vòng đời riêng, không tự đồng bộ tiếp từ image |
+| **OverlayFS copy-up** | Process modifies a file from a lower image layer at an unmounted path | Container writable layer | Edits are normally lost when the container is removed |
+| **Volume population** | Empty volume mounted over an image directory containing files, unless `volume-nocopy` is used | Mounted Docker volume | Volume contents have an independent lifecycle and do not auto-sync future image updates |
 
-Nếu đường dẫn `/data` đã được volume mount, thao tác ghi `/data/file` không phải lúc nào cũng đi qua copy-up của image; ứng dụng đang viết lên volume được gắn. Nhầm hai cơ chế dẫn tới đánh giá sai dung lượng, hành vi recreate và nơi cần backup.
+If `/data` is volume-mounted, writing `/data/file` does not necessarily trigger image copy-up; the app writes to the mounted volume. Confusing the two mechanisms causes miscalculations of disk usage, recreate behavior, and backup targets.
 
-## 9. Khi dùng Docker Compose: khai báo volume tường minh
+## 9. When using Docker Compose: declare volumes explicitly
 
-Compose tạo và quản lý các service containers theo project. Dù image có `VOLUME`, ứng dụng lâu dài nên khai báo **nguồn dữ liệu rõ ràng** trong `compose.yaml` để đội vận hành biết volume nào cần backup và được gắn lại khi recreate.
+Compose creates and manages service containers per project. Even if an image has `VOLUME`, long-lived services should declare **explicit data sources** in `compose.yaml` so operators know which volumes need backups and reattach cleanly across recreations.
 
-### 9.1. Một mẫu Compose có named volume
+### 9.1. A Compose pattern with a named volume
 
-Ví dụ đặt `compose.yaml` trong dự án có image `local/volume10:1.0` đã build:
+Example `compose.yaml` in a project where `local/volume10:1.0` is built:
 
 ```yaml
 services:
@@ -488,7 +488,7 @@ volumes:
   demo_data: {}
 ```
 
-Kiểm tra cấu hình và chạy:
+Validate config and run:
 
 ```bash
 docker compose config
@@ -498,9 +498,9 @@ docker compose ps -q storage-demo
 docker volume ls
 ```
 
-Compose thường đặt **tên volume thực tế** theo dạng `<project>_demo_data`, trừ khi cấu hình rõ `name:` hoặc `external:`. Điều này có nghĩa đổi **tên project** có thể khiến Compose chọn volume khác, ngay cả khi các service có cùng tên và image không đổi.
+Compose normally names the **actual volume** `<project>_demo_data`, unless `name:` or `external:` is set explicitly. Changing the **project name** can therefore cause Compose to pick a different volume, even when service names and images stay identical.
 
-Ghi thử dữ liệu vào container đang chạy:
+Write test data into the running container:
 
 ```bash
 docker compose exec storage-demo sh -c \
@@ -508,56 +508,56 @@ docker compose exec storage-demo sh -c \
 docker compose exec storage-demo cat /var/lib/demo-data/compose.txt
 ```
 
-Sau đó thử recreate:
+Then test recreating:
 
 ```bash
 docker compose up -d --force-recreate
 docker compose exec storage-demo cat /var/lib/demo-data/compose.txt
 ```
 
-Do service đã gắn named volume rõ ràng, dữ liệu dự kiến vẫn là `compose-state`. Recreate thay container nhưng **không tự thay volume có tên**.
+Because the service attaches an explicit named volume, the output remains `compose-state`. Recreating replaces the container without **replacing the named volume**.
 
-### 9.2. Phân biệt `up --force-recreate`, `up -V`, `down` và `down -v`
+### 9.2. Comparing `up --force-recreate`, `up -V`, `down`, and `down -v`
 
-| Thao tác Compose V2 | Đối tượng container | Volume gắn với service |
+| Compose V2 operation | Container object | Volumes attached to service |
 | --- | --- | --- |
-| `docker compose restart` | Khởi động lại container hiện tại | Mount giữ như cũ |
-| `docker compose up -d` | Tạo hoặc recreate khi cần | Theo cấu hình service; thông thường giữ các mount đã có khi recreate |
-| `docker compose up -d --force-recreate` | Buộc tạo lại container | **Giữ mounted volumes theo quy tắc Compose**, kể cả anonymous volume từ container trước trong quá trình recreate |
-| `docker compose up -d -V` | Recreate anonymous volumes nếu cần | `-V`/`--renew-anon-volumes` yêu cầu dùng anonymous volume mới thay vì lấy lại dữ liệu cũ |
-| `docker compose down` | Dừng và xóa service containers cùng networks thuộc project | Named volumes giữ; anonymous volumes mặc định không bị xóa nhưng **không tự gắn lại ở lần `up` sau** |
-| `docker compose down -v` | Như `down` | Xóa named volumes khai báo trong top-level `volumes:` và anonymous volumes gắn với container; có nguy cơ mất dữ liệu |
+| `docker compose restart` | Restarts existing container | Mounts remain unchanged |
+| `docker compose up -d` | Creates or recreates when needed | Per service config; normally preserves existing mounted volumes across recreate |
+| `docker compose up -d --force-recreate` | Forces container recreation | **Preserves mounted volumes per Compose rules**, including previous anonymous volumes during recreate |
+| `docker compose up -d -V` | Recreates anonymous volumes if needed | `-V`/`--renew-anon-volumes` requests fresh anonymous volumes instead of reusing old data |
+| `docker compose down` | Stops and deletes project service containers and networks | Named volumes stay; anonymous volumes are not deleted by default yet **do not auto-reattach on the next `up`** |
+| `docker compose down -v` | Same as `down` | Deletes named volumes declared in top-level `volumes:` and attached anonymous volumes; risks data loss |
 
-**Điểm tinh tế:** Nói “Compose recreate luôn làm mất anonymous volume” là **quá tuyệt đối**. `docker compose up` khi recreate service có thể giữ các volume đã gắn với container trước; `--renew-anon-volumes` thay đổi hành vi đó. Nhưng khi đã `docker compose down`, các anonymous volumes không có tên ổn định trong cấu hình nên `up` sau đó không tự gắn lại chúng. Vì vậy **không dùng anonymous volume để thiết kế tính bền vững lâu dài**.
+**Subtle distinction:** Saying "Compose recreate always loses anonymous volumes" is **overstated**. During service recreation, `docker compose up` can retain volumes previously attached to the container; `--renew-anon-volumes` alters that behavior. Once you run `docker compose down`, however, anonymous volumes lack stable config names so a subsequent `up` cannot reattach them automatically. Therefore **never rely on anonymous volumes for durable persistence**.
 
-Các volumes được khai báo `external: true` không bị `docker compose down` xóa; điều đó không có nghĩa chúng tự có backup hoặc vẫn còn dữ liệu sau sự cố của hệ thống lưu trữ ngoài.
+Volumes marked `external: true` are not deleted by `docker compose down`; that does not mean they automatically have backups or survive external storage failures.
 
-Với mẫu Compose ở mục 9.1, chỉ chạy:
+With the section 9.1 Compose setup, run only:
 
 ```bash
 docker compose down
 ```
 
-Sau đó có thể `docker compose up -d` lại trong **cùng project** và đọc named volume. Khi chắc chắn toàn bộ dữ liệu là của bài lab và không còn cần:
+You can then run `docker compose up -d` again in the **same project** and read the named volume. Only when certain all data belongs to the lab and is no longer needed:
 
 ```bash
-# CẢNH BÁO: xóa cả named volume của project demo.
+# WARNING: deletes the demo project's named volume too.
 docker compose down -v
 ```
 
-Không dùng lệnh này cho project có database/upload thực tế nếu chưa có phê duyệt, backup và phương án khôi phục.
+Never run this on projects with real databases/uploads without approval, backups, and a tested restore plan.
 
-### 9.3. `VOLUME` trong image và `volumes:` của Compose không thay thế nhau
+### 9.3. Image `VOLUME` and Compose `volumes:` do not replace each other
 
-Image có thể khai báo `VOLUME` ngay cả khi `compose.yaml` không khai báo `volumes:`. Docker Engine vẫn có thể tạo anonymous volume khi tạo container dựa trên image đó. Ngược lại, **Compose có thể mount named volume hoặc bind mount cho image hoàn toàn không khai báo `VOLUME`**.
+An image can declare `VOLUME` even when `compose.yaml` omits `volumes:`. Docker Engine can still create anonymous volumes when creating containers from that image. Conversely, **Compose can attach named volumes or bind mounts to images that never declare `VOLUME`**.
 
-Vì vậy, để đọc một deployment đang chạy, phải xem **cả image metadata lẫn Compose config và `.Mounts` của container thực tế**; không chỉ dựa vào một file Dockerfile.
+To understand a running deployment, inspect **image metadata, Compose config, and the live container's `.Mounts`**—not just one Dockerfile.
 
-## 10. Những lưu ý về thứ tự chỉ thị trong Dockerfile
+## 10. Instruction ordering caveats in Dockerfiles
 
-### 10.1. Khởi tạo dữ liệu trước `VOLUME` là cách dễ hiểu nhất
+### 10.1. Initialize data before `VOLUME` for clarity
 
-Ưu tiên đặt các bước tạo thư mục, seed data, quyền file và nội dung khởi tạo **trước** `VOLUME`:
+Prefer placing directory creation, seed data, file permissions, and initialization steps **before** `VOLUME`:
 
 ```dockerfile
 FROM alpine:3.22
@@ -569,11 +569,11 @@ USER 10001:10001
 CMD ["sh", "-c", "cat /srv/state/version.txt && sleep 600"]
 ```
 
-Ví dụ cho thấy file seed có sẵn trong image trước khi Docker runtime tạo volume, đồng thời có ownership phù hợp với UID/GID dự kiến. Việc cấp quyền thành công trong container thật còn phụ thuộc filesystem, volume driver, rootless/user namespace và SELinux/AppArmor; phải kiểm tra trên môi trường đích.
+This ensures seed files exist in the image before Docker runtime initializes the volume, with ownership matching the target UID/GID. Whether permissions work cleanly in real containers also depends on filesystems, volume drivers, rootless/user namespaces, and SELinux/AppArmor; verify on the target environment.
 
-### 10.2. Nếu sửa file sau khi đã khai báo `VOLUME` thì sao?
+### 10.2. What if files are modified after `VOLUME` is declared?
 
-Một Dockerfile có thể có:
+A Dockerfile might have:
 
 ```dockerfile
 FROM alpine:3.22
@@ -582,18 +582,18 @@ VOLUME ["/data"]
 RUN echo after > /data/file.txt
 ```
 
-**Sự khác biệt giữa các builder:**
+**Builder differences:**
 
-- Với **legacy builder**, những thay đổi vào vùng `VOLUME` thực hiện trong các bước build sau khi khai báo có thể bị bỏ qua.
-- Với **BuildKit**, các thay đổi đó được giữ trong kết quả build.
+- With the **legacy builder**, build-step changes to a `VOLUME` path made after its declaration could be discarded.
+- With **BuildKit**, those changes are preserved in the build result.
 
-Do khác biệt lịch sử này, tránh xây dựng logic phụ thuộc vào việc sửa nội dung vùng volume sau khi khai báo khi bạn cần hỗ trợ nhiều môi trường builder. Để ý cả các thay đổi từ `RUN`, `COPY` hoặc thao tác khởi tạo dữ liệu sau `VOLUME`. Mẫu đơn giản, rõ ràng là **tạo seed, đặt quyền, rồi mới khai báo `VOLUME`**.
+Because of this historical difference, avoid writing logic that depends on modifying volume paths after `VOLUME` when supporting diverse builder environments. Watch for `RUN`, `COPY`, or initialization steps after `VOLUME` too. The clean, portable pattern is: **create seed data, set permissions, then declare `VOLUME`**.
 
-`VOLUME` là chỉ thị metadata, không phải một lệnh tự tạo backup hoặc một bước `RUN` ghi dữ liệu filesystem. Dùng `docker image inspect` để xem `.Config.Volumes`, thay vì đếm image layers rồi suy đoán.
+`VOLUME` is a metadata instruction, not a backup trigger or a `RUN` step writing filesystem data. Inspect `.Config.Volumes` via `docker image inspect` rather than counting image layers and guessing.
 
-### 10.3. `VOLUME` được kế thừa từ base image
+### 10.3. `VOLUME` is inherited from base images
 
-Nếu `FROM some-base-image` và base image đã khai báo `VOLUME /data`, image con thường kế thừa metadata volume đó. Có thể phát hiện bằng:
+If `FROM some-base-image` uses a base that already declared `VOLUME /data`, child images generally inherit that volume metadata. Detect this with:
 
 ```bash
 docker image inspect <base-image:tag> \
@@ -602,13 +602,13 @@ docker image inspect <child-image:tag> \
   --format '{{json .Config.Volumes}}'
 ```
 
-Đừng cho rằng chỉ vì Dockerfile hiện tại không có dòng `VOLUME`, image sẽ không tạo volume khi chạy. Cần kiểm tra **image cuối cùng**, bao gồm metadata kế thừa.
+Never assume an image creates no volumes at runtime simply because your Dockerfile lacks a `VOLUME` line. Always inspect the **final image**, including inherited metadata.
 
-Ở phiên bản tài liệu Dockerfile hiện hành, tính năng **`VOLUME --unset`** và `FROM --reset=volume` có thể dùng trong cú pháp frontend **thử nghiệm** `docker/dockerfile:1-labs` để gỡ metadata volumes được kế thừa. Đây **chưa phải cú pháp Dockerfile ổn định**; không đưa vào pipeline production mà chưa kiểm chứng mức hỗ trợ của BuildKit/frontend và rủi ro compatibility. Nếu không cần tính năng thử nghiệm, hãy chọn base image phù hợp hoặc thiết kế nguồn mount rõ ràng tại runtime.
+In current Dockerfile documentation, **experimental** syntax `docker/dockerfile:1-labs` offers `VOLUME --unset` and `FROM --reset=volume` to clear inherited volume metadata. These are **not stable Dockerfile syntax yet**; do not adopt them in production pipelines without checking BuildKit/frontend support and compatibility risks. When avoiding experimental features, pick a suitable base image or configure explicit runtime mounts.
 
-### 10.4. Không nhầm `VOLUME` với BuildKit cache mounts
+### 10.4. Do not confuse `VOLUME` with BuildKit cache mounts
 
-Ví dụ:
+Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -619,54 +619,54 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev
 ```
 
-Ví dụ giả định build context có `package.json` và `package-lock.json`. `RUN --mount=type=cache` là mount **chỉ trong một bước build**, giúp các lần cài dependency có thể tái sử dụng cache npm. Nó không tự thêm `VOLUME` vào metadata của image cuối và không khai báo data volume tại runtime. Cache build có vòng đời và chính sách dọn khác với named volume chứa dữ liệu ứng dụng.
+This assumes `package.json` and `package-lock.json` exist in the build context. `RUN --mount=type=cache` is a mount **scoped strictly to that build step**, allowing dependency installs to reuse the npm cache. It does not add `VOLUME` to final image metadata or declare a runtime data volume. Build caches have different lifecycles and pruning rules than named volumes holding app data.
 
-Các cú pháp mount của BuildKit, `VOLUME` trong image và `volumes:` trong Compose cần được phân biệt bởi **thời điểm hoạt động**: build, image metadata và container runtime.
+Distinguish BuildKit mounts, image `VOLUME`, and Compose `volumes:` by **when they operate**: build time, image metadata, and container runtime.
 
-## 11. Chọn dùng `VOLUME` hay để môi trường triển khai quyết định?
+## 11. Should you declare `VOLUME` or leave it to deployment config?
 
-Không phải image nào cũng cần chỉ thị `VOLUME`. Việc khai báo có ý nghĩa với image muốn công bố điểm lưu dữ liệu chuẩn cho ứng dụng; tuy vậy nó cũng tạo những side effect mà người dùng image phải hiểu.
+Not every image needs `VOLUME`. Declaring it makes sense for images advertising a standard storage point for the application; however, it introduces side effects users must understand.
 
-| Kịch bản | Có nên đưa `VOLUME` vào image? | Gợi ý |
+| Scenario | Include `VOLUME` in image? | Guidance |
 | --- | --- | --- |
-| Image database có data directory mặc định | Có thể hợp lý nếu muốn chỉ rõ điểm lưu dữ liệu | Người triển khai vẫn phải cung cấp named volume hoặc storage bền vững |
-| Image API stateless chỉ cần file tạm | Thường không cần | Dùng writable layer hoặc `tmpfs` được cấu hình khi chạy |
-| Công cụ CLI chạy một lần với `docker run --rm` | Cẩn trọng | Nếu image có `VOLUME`, anonymous volume có thể bị tự xóa khi job kết thúc |
-| Image đã đóng file cấu hình mặc định ở `/etc/app` | Thường không nên `VOLUME` chỉ để sửa config bằng tay | Quản lý config bằng image, env, Compose configs hoặc bind mount read-only |
-| Image thư viện được dùng bởi nhiều đội | Cân nhắc tác động kế thừa metadata | Ghi rõ mount paths, quyền, expected lifecycle trong tài liệu image |
-| Ứng dụng dùng cloud object store / database ngoài | Không cần VOLUME chỉ để biểu thị “có dữ liệu” | Cấu hình connection/secret và quản lý storage ngoài |
+| Database image with a default data directory | Can be reasonable to advertise the data path | Operators must still attach named volumes or durable storage |
+| Stateless API needing only temp scratch files | Usually unnecessary | Use writable layer or runtime-configured `tmpfs` |
+| One-shot CLI tool run with `docker run --rm` | Be cautious | If image has `VOLUME`, anonymous volumes may be created and wiped on exit |
+| Image shipping default configs in `/etc/app` | Usually avoid `VOLUME` just for manual config edits | Manage configs via images, env, Compose configs, or read-only bind mounts |
+| Shared library/base image used by many teams | Consider metadata inheritance impact | Document mount paths, permissions, and expected lifecycle |
+| App using external cloud object store / managed DB | Unnecessary just to signify "has data" | Configure connection/secrets and manage storage externally |
 
-**Nguyên tắc thiết kế:** Tác giả image quyết định **đường dẫn ứng dụng sử dụng**; nhà vận hành quyết định **loại storage, nguồn, quyền, sao lưu, khôi phục và vòng đời**. Mặc định nên mô tả storage ở Compose/orchestrator vì đó là nơi có đủ thông tin về từng môi trường.
+**Design principle:** The image author defines **which paths the application uses**; the operator decides **storage type, source, permissions, backups, restores, and lifecycle**. By default, define storage in Compose/orchestrators where full environment context is known.
 
-## 12. Những rủi ro vận hành và bảo mật cần thiết kế riêng
+## 12. Operational and security risks requiring explicit design
 
-### 12.1. Dữ liệu bền vững không đồng nghĩa dữ liệu an toàn
+### 12.1. Persistent data is not automatically safe data
 
-Khi named volume còn sau `docker rm`, điều đó chỉ nói rằng dữ liệu chưa bị lệnh này xóa. Volume local vẫn phụ thuộc vào ổ đĩa và host đang chứa nó; nếu host mất đĩa, filesystem hỏng, volume bị xóa hoặc dữ liệu bị ransomware sửa, việc giữ tên volume không cứu được dữ liệu.
+When a named volume survives `docker rm`, that only means `docker rm` did not delete it. Local volumes still depend on the underlying disk and host; if the disk fails, the filesystem corrupts, the volume is deleted, or ransomware encrypts it, keeping a volume name does not save the data.
 
-Trước khi triển khai workload có trạng thái, cần xác định:
+Before deploying stateful workloads, determine:
 
-1. **Dữ liệu quan trọng nào?** Database, uploads, files, session state, cache hay dữ liệu có thể tái tạo?
-2. **Nguồn lưu trữ nào?** Local volume, managed database, network storage, object storage hoặc volume driver bên ngoài?
-3. **RPO/RTO là bao nhiêu?** Chấp nhận mất dữ liệu bao lâu, cần khôi phục trong thời gian nào?
-4. **Backup có nhất quán không?** Với database, copy file thô khi DB đang ghi có thể không tạo bản backup dùng được; ưu tiên backup/snapshot theo cơ chế của engine cơ sở dữ liệu và chính sách application.
-5. **Khôi phục đã được thử chưa?** Có quyền truy cập, khóa mã hóa, phiên bản schema và khả năng khởi chạy ứng dụng với dữ liệu phục hồi?
-6. **Ai có quyền xóa?** Quy trình phê duyệt lệnh `docker volume rm`, `docker compose down -v`, retention và xóa dữ liệu có chủ đích?
+1. **Which data is critical?** Databases, uploads, files, session state, caches, or regenerable artifacts?
+2. **Which storage backend?** Local volumes, managed databases, network storage, object storage, or external volume drivers?
+3. **What are the RPO/RTO targets?** How much data loss is tolerable, and how fast must recovery complete?
+4. **Are backups consistent?** For databases, raw file copies during active writes can yield unusable backups; use database-native backup/snapshot workflows and application-consistent policies.
+5. **Have restores been tested?** Do you have access credentials, encryption keys, compatible schemas, and verified startup with restored data?
+6. **Who is authorized to delete?** Approval gates for `docker volume rm`, `docker compose down -v`, retention rules, and intentional deletion workflows?
 
-Volume không tự đồng bộ giữa hai máy chạy cùng image. Nếu muốn chuyển dịch vụ sang host mới, phải chuyển hoặc khôi phục dữ liệu vào storage mà host mới truy cập được.
+Volumes do not automatically replicate between two hosts running the same image. Moving a service to a new host requires migrating/restoring data to storage accessible by that new host.
 
-### 12.2. Khởi tạo ownership và user không đặc quyền
+### 12.2. Initializing ownership and non-root users
 
-Image có thể chạy bằng:
+An image may run with:
 
 ```dockerfile
 USER 10001:10001
 VOLUME ["/var/lib/demo-data"]
 ```
 
-Nhưng chỉ thị `VOLUME` **không tự chown** một named volume đã có dữ liệu thành `10001:10001`. Quyền file trên volume, bind mount và thư mục bên trong image phải phù hợp với UID/GID thực tế của ứng dụng. Khi sử dụng rootless Docker, user namespaces hoặc storage network, cách ánh xạ UID/GID còn chịu thêm ràng buộc của host và driver.
+Yet `VOLUME` **does not automatically chown** an existing populated named volume to `10001:10001`. Permissions on volumes, bind mounts, and image directories must align with the application's actual UID/GID. Under rootless Docker, user namespaces, or network storage, UID/GID mapping imposes additional host and driver constraints.
 
-Khi gặp lỗi `Permission denied`, kiểm tra user, quyền và mount:
+When encountering `Permission denied`, check user, permissions, and mounts:
 
 ```bash
 docker image inspect <image:tag> --format '{{.Config.User}}'
@@ -674,36 +674,36 @@ docker inspect --format '{{json .Mounts}}' <container-id>
 docker exec <running-container-id> id
 ```
 
-`docker exec` chỉ dùng khi container còn chạy và image có tiện ích `id`. Không chạy `chmod 777` hoặc `chown -R` trên mount production theo phản xạ: thao tác đó có thể thay đổi file thật trên host và tạo rủi ro cho ứng dụng khác.
+`docker exec` works only while the container is running and the image includes `id`. Never reflexively run `chmod 777` or `chown -R` on production mounts: doing so can alter real host files and expose other applications.
 
-### 12.3. `VOLUME` không bảo vệ secret khỏi image layers
+### 12.3. `VOLUME` does not shield secrets from image layers
 
-Không dùng một Dockerfile như sau với bí mật thật:
+Never write a Dockerfile like this with real credentials:
 
 ```dockerfile
-# KHÔNG khuyến nghị: credential có thể nằm trong image layer!
+# NOT recommended: credentials can persist inside image layers!
 FROM alpine:3.22
 COPY prod-password.txt /var/lib/demo-data/prod-password.txt
 VOLUME ["/var/lib/demo-data"]
 ```
 
-Việc Docker tạo volume lúc chạy không loại bí mật khỏi image đã build hoặc registry. Nếu credential đã được COPY vào layer, nó có thể bị trích xuất từ image; thậm chí xóa ở một layer sau chưa chắc loại bytes ở layer trước.
+Having Docker create a volume at runtime does not scrub secrets from the built image or registry. Once a credential is `COPY`ed into a layer, it can be extracted from the image; even deleting it in a later layer may not remove bytes from earlier layers.
 
-Thay vào đó, dùng BuildKit secret mounts **cho bí mật cần lúc build**, và secret manager/cơ chế runtime secrets **cho bí mật cần lúc chạy**. Kiểm tra quyền Docker socket, quyền truy cập volume và log chứa token. Không cho rằng việc dùng named volume làm dữ liệu được mã hóa hoặc chống đọc từ tài khoản root trên host.
+Instead, use BuildKit secret mounts **for build-time secrets**, and secret managers / runtime secret mechanisms **for runtime secrets**. Audit Docker socket access, volume permissions, and token logging. Never assume named volumes encrypt data or hide it from root users on the host.
 
-### 12.4. Root filesystem chỉ đọc và volume ghi được
+### 12.4. Read-only root filesystem and writable volumes
 
-`docker run --read-only` đặt root filesystem container ở chế độ chỉ đọc theo cơ chế Docker; nó **không nhất thiết làm mọi volume được mount trở thành read-only**.
+`docker run --read-only` sets the container's root filesystem to read-only via Docker; it **does not automatically turn mounted volumes read-only**.
 
 ```bash
-# Chỉ minh họa, image ứng dụng và volume phải có thật:
+# Illustrative only; target app image and volume must exist:
 docker run --rm --read-only \
   --mount type=volume,source=volume10-persistent,target=/var/lib/demo-data \
   local/volume10:1.0 \
   sh -c 'echo writable-volume > /var/lib/demo-data/test.txt'
 ```
 
-Ứng dụng vẫn có thể ghi ở volume được mount read-write, nếu UID/GID và policy cho phép. Để chỉ đọc nguồn dữ liệu:
+The app can still write to a read-write volume mount if UID/GID and policies allow. To make a data source read-only:
 
 ```bash
 docker run --rm --read-only \
@@ -712,49 +712,49 @@ docker run --rm --read-only \
   sh -c 'cat /var/lib/demo-data/seed.txt'
 ```
 
-`volume10-persistent` trong ví dụ là tên demo có thể đã được xóa khi dọn lab; muốn chạy thật cần tạo volume tương ứng. Tác giả image không thể dùng `VOLUME` để ấn định chính sách read-only, host path hoặc backup cho mọi người dùng image.
+`volume10-persistent` here is a demo name that may have been removed during lab cleanup; create a real volume to run it. Image authors cannot use `VOLUME` to enforce read-only policies, host paths, or backup rules for every user of the image.
 
-## 13. Chẩn đoán sự cố liên quan đến `VOLUME`
+## 13. Troubleshooting `VOLUME`-related issues
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| `docker run` không có `-v` mà `.Mounts` vẫn có volume | Image hoặc base image khai báo `VOLUME` | `docker image inspect ... .Config.Volumes` |
-| Tên volume dài, khó nhận biết | Anonymous volume do Docker tự sinh | `docker inspect ... .Mounts`; dùng named volume có quản lý cho dữ liệu quan trọng |
-| Recreate container rồi database “trống” | Container mới nhận volume khác hoặc storage không được tái sử dụng | Kiểm tra tên nguồn volume cũ/mới và project, **không vội ghi đè/xóa volume cũ** |
-| `docker compose up` recreate nhưng dữ liệu vẫn còn | Compose giữ mounted volumes khi recreate | Đọc `compose.yaml`, xem `.Mounts`, tùy chọn `-V` |
-| Sau `docker compose down` rồi `up` dữ liệu khác | Anonymous volume không có tên ổn định để tự gắn lại | Dùng named volume/bind mount và truy vết anonymous volume cũ |
-| `docker compose down -v` làm mất database | Named/anonymous volumes của project bị xóa theo phạm vi cờ | Khôi phục từ backup; bổ sung chính sách xác nhận và quyền |
-| File seed trong image không hiển thị | Mount chứa dữ liệu cũ che file image hoặc dùng `volume-nocopy` | Kiểm tra `.Mounts`, mount source, quy tắc khởi tạo |
-| Image cập nhật seed nhưng ứng dụng thấy phiên bản cũ | Named volume đã tồn tại và không tự copy lại seed | Migration có kiểm soát, không xóa volume để ép nhận seed |
-| Dữ liệu ghi trong container không thấy trong `docker diff` | Ghi qua volume/bind mount, ngoài writable layer | Kiểm tra `.Mounts`, vị trí lưu thật |
-| App không ghi được vào mount | UID/GID, mount readonly, SELinux/AppArmor, quyền host | Kiểm tra user, `RW`, quyền và policy; không cấp `--privileged` bừa bãi |
-| `docker volume rm` báo volume đang sử dụng | Vẫn có container tham chiếu, có thể đã dừng | `docker ps -a`, `docker inspect`, rà soát lifecycle trước khi dọn |
-| Host đầy đĩa dù đã xóa container | Anonymous/named volumes, build cache, image/log còn tồn tại | `docker system df -v`, `docker volume ls`, `df -h`, `df -i` |
-| Image con tạo volume dù Dockerfile không có `VOLUME` | Metadata kế thừa từ base image | Kiểm tra `.Config.Volumes` image base và image cuối |
-| Seed data khác giữa hai máy build | Builder/cache hoặc Dockerfile ghi sau `VOLUME` | Kiểm tra BuildKit/legacy, chuyển bước seed trước `VOLUME` |
+| `docker run` without `-v` still shows a volume in `.Mounts` | Image or base image declares `VOLUME` | Check `docker image inspect ... .Config.Volumes` |
+| Long, unrecognizable volume names | Auto-generated Docker anonymous volume | Inspect `.Mounts`; switch to managed named volumes for important data |
+| Container recreated and database looks "empty" | New container got a different volume or storage wasn't reused | Compare old/new volume source names and project; **do not hastily overwrite/delete old volumes** |
+| `docker compose up` recreates yet data persists | Compose preserves mounted volumes during recreate | Inspect `compose.yaml`, `.Mounts`, and `-V` usage |
+| After `docker compose down` then `up`, data changed | Anonymous volumes lack stable names to reattach automatically | Switch to named volumes/bind mounts and locate old anonymous volumes |
+| `docker compose down -v` wiped the database | Project named/anonymous volumes deleted per flag scope | Restore from backup; enforce confirmation policies and access controls |
+| Image seed file missing at runtime | Mount holds older data shadowing image file, or `volume-nocopy` used | Inspect `.Mounts`, mount source, and initialization rules |
+| Image updated seed file yet app sees old version | Existing named volume does not re-copy seed automatically | Perform controlled migration; never delete volumes just to force new seeds |
+| Writes inside container absent from `docker diff` | Writes go to volume/bind mount outside writable layer | Check `.Mounts` and actual storage location |
+| App cannot write to mount | UID/GID, readonly mount, SELinux/AppArmor, host permissions | Check user, `RW`, permissions, and policies; avoid casual `--privileged` |
+| `docker volume rm` says volume is in use | Container (possibly stopped) still references it | Check `docker ps -a`, `docker inspect`, review lifecycle before cleanup |
+| Host disk full despite removing containers | Anonymous/named volumes, build cache, or images/logs remain | Inspect `docker system df -v`, `docker volume ls`, `df -h`, `df -i` |
+| Child image creates volumes despite lacking `VOLUME` | Inherited metadata from base image | Inspect `.Config.Volumes` of base and final images |
+| Seed data differs between two build machines | Builder/cache or Dockerfile writing after `VOLUME` | Check BuildKit vs. legacy, move seed steps before `VOLUME` |
 
-### 13.1. Quy trình xác minh trước khi sửa hoặc xóa dữ liệu
+### 13.1. Verification workflow before modifying or deleting data
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng không thấy dữ liệu"] --> B["Xác nhận host/context và container ID"]
+    A["App cannot see expected data"] --> B["Verify host/context and container ID"]
     B --> C["docker image inspect .Config.Volumes"]
     C --> D["docker inspect .Mounts"]
-    D --> E{"Đường dẫn đang mount gì?"}
-    E -- "Anonymous volume" --> F["Ghi lại tên, so sánh volume cũ/mới"]
-    E -- "Named volume" --> G["So sánh tên và project Compose"]
-    E -- "Bind mount" --> H["Kiểm tra đường dẫn và quyền host"]
-    E -- "Không có mount" --> I["Kiểm tra writable layer, Dockerfile"]
-    F --> J["Backup/đánh giá dữ liệu trước thao tác"]
+    D --> E{"What is mounted at the path?"}
+    E -- "Anonymous volume" --> F["Record name, compare old vs. new volumes"]
+    E -- "Named volume" --> G["Compare volume name and Compose project"]
+    E -- "Bind mount" --> H["Check host path and permissions"]
+    E -- "No mount" --> I["Check writable layer and Dockerfile"]
+    F --> J["Back up / evaluate data before acting"]
     G --> J
     H --> J
     I --> J
-    J --> K["Sửa Compose/runtime config hoặc restore đúng nguồn"]
+    J --> K["Fix Compose/runtime config or restore right source"]
 ```
 
-Đặc biệt, **không chạy `docker volume prune` ngay khi thấy volume ngẫu nhiên**. Nó có thể dọn nhiều volume không còn được gắn với container nhưng vẫn chứa dữ liệu cần khôi phục. Hãy xác định chủ sở hữu, kiểm kê backup và dùng nhãn/quy trình retention khi dọn.
+Above all, **never run `docker volume prune` immediately upon seeing random volumes**. It can wipe unattached volumes that still contain recoverable data. Identify owners, inventory backups, and follow retention policies when cleaning up.
 
-### 13.2. Những lệnh đọc trạng thái nên dùng trước
+### 13.2. Status commands to run first
 
 ```bash
 docker context show
@@ -767,13 +767,13 @@ docker system df -v
 docker logs --tail=100 <container-id>
 ```
 
-`docker volume ls --filter dangling=true` giúp liệt kê volumes được Docker đánh giá là không còn được container tham chiếu, **không** chứng minh chúng vô giá trị về mặt nghiệp vụ. Không đọc/sửa trực tiếp thư mục nội bộ `/var/lib/docker/volumes/...` nếu đã có Docker API, công cụ backup và cơ chế dữ liệu thích hợp.
+`docker volume ls --filter dangling=true` lists volumes Docker considers unreferenced by containers; it **does not** prove they hold no business value. Never read/modify `/var/lib/docker/volumes/...` directly when Docker APIs, backup tools, and proper data workflows are available.
 
-## 14. Bài tập tổng hợp và tiêu chí hoàn thành
+## 14. Comprehensive exercises and completion criteria
 
-### Tình huống A — Image khai báo dữ liệu nhưng người vận hành không biết tên volume
+### Scenario A — Image declares data path, yet operator doesn't know volume name
 
-Một image chứa:
+An image contains:
 
 ```dockerfile
 FROM alpine:3.22
@@ -782,7 +782,7 @@ VOLUME ["/data"]
 CMD ["sleep", "600"]
 ```
 
-Sau đó:
+Then:
 
 ```bash
 docker run -d --name app-a local/app:1.0
@@ -792,19 +792,19 @@ docker rm app-a
 docker run -d --name app-b local/app:1.0
 ```
 
-Giả sử image `local/app:1.0` đã được build đúng từ Dockerfile trên. Hãy dự đoán:
+Assume `local/app:1.0` was built from the Dockerfile above. Predict:
 
-1. Khi tạo `app-a`, Docker cấp loại volume nào cho `/data`?
-2. Sau `docker rm app-a`, volume cũ có chắc chắn bị xóa không?
-3. `app-b` có tự nhận `order.txt` của A không?
-4. Nếu còn volume cũ, cần lấy bằng chứng nào và truyền tham số gì để đọc lại dữ liệu?
-5. Tại sao dùng named volume `app-data` trong `--mount` hoặc Compose tránh được vấn đề nhận diện này?
+1. When creating `app-a`, what kind of volume does Docker attach to `/data`?
+2. After `docker rm app-a`, is the old volume guaranteed to be deleted?
+3. Will `app-b` automatically see A's `order.txt`?
+4. If the old volume still exists, what evidence do you gather and what flags do you pass to read the data back?
+5. Why does using a named volume `app-data` in `--mount` or Compose avoid this discovery issue?
 
-**Gợi ý đáp án:** volume cấp mặc định là anonymous; `docker rm` thông thường không xóa anonymous volume; B thường nhận volume khác; phải biết **tên volume thực tế của A** và gắn rõ nguồn đó. Trong tình huống production, backup/migration và phân quyền luôn là yêu cầu riêng.
+**Answer guide:** default volume is anonymous; normal `docker rm` leaves anonymous volumes behind; B normally gets a new empty volume; you must look up **A's actual volume name** and mount that explicit source. In production, backup/migration and permissions are always separate requirements.
 
-### Tình huống B — Dùng Compose nhưng vô tình xóa dữ liệu
+### Scenario B — Using Compose yet accidentally wiping data
 
-Giả sử Compose có:
+Suppose Compose defines:
 
 ```yaml
 services:
@@ -817,61 +817,61 @@ volumes:
   dbdata: {}
 ```
 
-`example/database:1.0` chỉ là **image giả định**, không chạy nguyên mẫu này như database thật. Hãy đánh giá hậu quả của các lệnh sau:
+`example/database:1.0` is a **hypothetical image**; do not run this skeleton as a real database. Evaluate the impact of:
 
 - `docker compose restart db`
 - `docker compose up -d --force-recreate db`
 - `docker compose down`
 - `docker compose down -v`
 
-Phân biệt ID container và nội dung named volume, giải thích vì sao phải cấm thao tác `down -v` tự động trong pipeline khi database chứa dữ liệu nghiệp vụ.
+Distinguish container IDs from named volume contents, and explain why automated pipelines must forbid running `down -v` blindly when databases hold business data.
 
-### Tình huống C — File seed không đúng phiên bản
+### Scenario C — Outdated seed file version
 
-Image mới có `seed.txt = schema=2`, còn named volume đã có `seed.txt = schema=1`. Sau khi triển khai image mới, ứng dụng đọc `schema=1`.
+The new image has `seed.txt = schema=2`, while the existing named volume has `seed.txt = schema=1`. After deploying the new image, the app reads `schema=1`.
 
-Phân tích: đây có phải lỗi Docker không? `VOLUME` có tự đồng bộ file không? Vì sao xóa volume để “lấy seed mới” không phù hợp với database đã có dữ liệu? Hãy đề xuất migration theo phiên bản, backup trước thay đổi và thử restore.
+Analyze: is this a Docker bug? Does `VOLUME` sync files automatically? Why is deleting the volume to "get the new seed" inappropriate for populated databases? Propose versioned migrations, pre-change backups, and tested restores.
 
-### Bài thực hành kiểm chứng
+### Verification lab
 
-Sử dụng image `local/volume10:1.0` theo mục 5 và thực hiện:
+Using `local/volume10:1.0` from section 5:
 
-1. Chứng minh `.Config.Volumes` chỉ lưu đường dẫn, không có tên volume.
-2. Tạo anonymous volume qua `docker run` không truyền mount, lưu tên từ `.Mounts`.
-3. Chứng minh `docker rm` thường không tự xóa anonymous volume rồi đọc lại dữ liệu qua `source=<tên>`.
-4. So sánh với `docker run --rm`: anonymous volume được dọn khi container kết thúc.
-5. Gắn named volume ổn định vào đúng mount point, đọc dữ liệu qua container mới.
-6. Chạy `volume-nocopy` trên volume rỗng và giải thích vì sao seed không xuất hiện.
-7. Gắn bind mount tới thư mục host rỗng và chứng minh mount che seed của image.
-8. Thực hiện cleanup **chỉ** với tài nguyên demo đã ghi nhận, không dùng `prune` toàn hệ thống.
+1. Prove `.Config.Volumes` stores only paths, not volume names.
+2. Create an anonymous volume via `docker run` without mount flags, and save its name from `.Mounts`.
+3. Prove normal `docker rm` keeps the anonymous volume, then read the data via `source=<name>`.
+4. Contrast with `docker run --rm`: anonymous volumes are cleaned up when the container exits.
+5. Attach a stable named volume to the mount point and read the data from a new container.
+6. Run `volume-nocopy` on an empty volume and explain why seed data is absent.
+7. Attach a bind mount to an empty host folder and prove the mount shadows image seed data.
+8. Perform cleanup **only** on recorded demo resources without running system-wide `prune`.
 
-| Tiêu chí đánh giá | Bằng chứng mong đợi |
+| Evaluation criterion | Expected evidence |
 | --- | --- |
-| Hiểu `VOLUME` | Image inspect có `.Config.Volumes`, không nhầm với `.Mounts` |
-| Hiểu anonymous volume | Có tên tự sinh khi không cung cấp mount source |
-| Hiểu vòng đời | Phân biệt `docker rm`, `docker rm -v`, `docker run --rm` |
-| Hiểu seed | Volume rỗng nhận dữ liệu mặc định; `volume-nocopy` ngăn copy |
-| Hiểu nguồn dữ liệu | Named volume/bind mount che nội dung đường dẫn image khi cần |
-| Hiểu Compose | Phân biệt recreate, down, down -v và renew-anon-volumes |
-| An toàn vận hành | Có quy trình backup/restore, tránh xóa volume không rõ chủ |
-| Kiểm soát image | Biết tác động metadata kế thừa và builder sau `VOLUME` |
+| Understands `VOLUME` | `image inspect` shows `.Config.Volumes`, not confused with `.Mounts` |
+| Understands anonymous volumes | Auto-generated names appear when no mount source is supplied |
+| Understands lifecycles | Distinguishes `docker rm`, `docker rm -v`, and `docker run --rm` |
+| Understands seeding | Empty volumes receive defaults; `volume-nocopy` suppresses copying |
+| Understands data sources | Named volumes/bind mounts shadow image paths when attached |
+| Understands Compose | Distinguishes recreate, `down`, `down -v`, and `renew-anon-volumes` |
+| Operational safety | Uses backup/restore workflows, avoids deleting unverified volumes |
+| Image control | Understands inherited metadata and builder behavior after `VOLUME` |
 
-## 15. Kết luận
+## 15. Conclusion
 
-`VOLUME` là một **tuyên bố về điểm lưu dữ liệu trong image**, không phải một giải pháp storage hoàn chỉnh. Nó có thể khiến Docker tự tạo anonymous volume, tự copy dữ liệu seed khi volume rỗng và che nội dung image khi mount vào đường dẫn đó. Các hành vi này rất hữu ích nếu được hiểu đúng, nhưng có thể gây rủi ro khi người vận hành không lưu tên volume hoặc nhầm việc container bị recreate với việc dữ liệu luôn được gắn lại.
+`VOLUME` is a **declaration of a data storage point in an image**, not a complete storage solution. It can cause Docker to auto-create anonymous volumes, seed empty volumes from image paths, and let mounts shadow image contents. These behaviors are helpful when understood clearly, yet risky when operators omit volume names or mistake container recreation for automatic volume reattachment.
 
-Trong môi trường có yêu cầu độ bền, hãy **khai báo storage tường minh tại runtime**, ưu tiên named volume hoặc storage bên ngoài phù hợp, cùng backup/restore đã kiểm chứng. Tại tầng image, quản lý dữ liệu khởi tạo và quyền truy cập bằng Dockerfile/BuildKit, tránh đưa secret vào image layers. Tại tầng triển khai, dùng Compose/orchestrator và quan sát `.Mounts` để biết chính xác dữ liệu đang được đọc/ghi ở đâu.
+In environments requiring durability, **declare storage explicitly at runtime**, preferring named volumes or suitable external storage alongside verified backups/restores. At the image layer, manage seed data and permissions with Dockerfile/BuildKit while keeping secrets out of image layers. At deployment, use Compose/orchestrators and inspect `.Mounts` to know precisely where data is read and written.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Dockerfile `VOLUME`](https://docs.docker.com/reference/dockerfile/#volume): cú pháp JSON, metadata, khởi tạo dữ liệu, lưu ý khác biệt legacy builder/BuildKit và tùy chọn thử nghiệm `VOLUME --unset`.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, data propagation, `volume-nocopy`, vòng đời và backup.
-- [Docker Docs — `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/): `--mount`, `-v`, `--rm`, anonymous volumes và `--read-only`.
-- [Docker Docs — `docker container rm`](https://docs.docker.com/reference/cli/docker/container/rm/): `-v` và loại anonymous volume khi xóa container.
-- [Docker Docs — `docker image inspect`](https://docs.docker.com/reference/cli/docker/image/inspect/) và [`docker container inspect`](https://docs.docker.com/reference/cli/docker/container/inspect/): đọc metadata image và mount container.
-- [Docker Docs — `docker volume`](https://docs.docker.com/reference/cli/docker/volume/): tạo, xem, inspect và quản lý volume.
-- [Docker Docs — Compose `up`](https://docs.docker.com/reference/cli/docker/compose/up/): recreate, bảo toàn mount và `--renew-anon-volumes`.
-- [Docker Docs — Compose `down`](https://docs.docker.com/reference/cli/docker/compose/down/): phạm vi xóa service containers, networks, anonymous/named volumes và `-v`.
-- [Docker Docs — Compose `rm`](https://docs.docker.com/reference/cli/docker/compose/rm/): xóa service containers đã dừng và tùy chọn dọn anonymous volumes.
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): đường dẫn host, mount che dữ liệu và giới hạn portability.
-- [Docker Docs — BuildKit cache mounts](https://docs.docker.com/build/cache/optimize/) và [Build secrets](https://docs.docker.com/build/building/secrets/): phân biệt build-time mounts với runtime volumes, hạn chế lộ bí mật.
+- [Docker Docs — Dockerfile `VOLUME`](https://docs.docker.com/reference/dockerfile/#volume): JSON syntax, metadata, data initialization, legacy builder vs. BuildKit notes, and experimental `VOLUME --unset`.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): named/anonymous volumes, data propagation, `volume-nocopy`, lifecycle, and backups.
+- [Docker Docs — `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/): `--mount`, `-v`, `--rm`, anonymous volumes, and `--read-only`.
+- [Docker Docs — `docker container rm`](https://docs.docker.com/reference/cli/docker/container/rm/): `-v` and removing anonymous volumes when removing containers.
+- [Docker Docs — `docker image inspect`](https://docs.docker.com/reference/cli/docker/image/inspect/) and [`docker container inspect`](https://docs.docker.com/reference/cli/docker/container/inspect/): reading image metadata and container mounts.
+- [Docker Docs — `docker volume`](https://docs.docker.com/reference/cli/docker/volume/): creating, listing, inspecting, and managing volumes.
+- [Docker Docs — Compose `up`](https://docs.docker.com/reference/cli/docker/compose/up/): recreate, mount preservation, and `--renew-anon-volumes`.
+- [Docker Docs — Compose `down`](https://docs.docker.com/reference/cli/docker/compose/down/): removal scope for service containers, networks, anonymous/named volumes, and `-v`.
+- [Docker Docs — Compose `rm`](https://docs.docker.com/reference/cli/docker/compose/rm/): deleting stopped service containers and pruning anonymous volumes.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/): host paths, shadowing, and portability limits.
+- [Docker Docs — BuildKit cache mounts](https://docs.docker.com/build/cache/optimize/) and [Build secrets](https://docs.docker.com/build/building/secrets/): distinguishing build-time mounts from runtime volumes and preventing secret leaks.

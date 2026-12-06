@@ -1,42 +1,42 @@
-# Đặt tên Application duy nhất và gắn nhãn quản trị
+# Naming Applications Uniquely and Applying Governance Labels
 
-ApplicationSet có thể sinh hàng chục hoặc hàng nghìn Application từ cùng một template. Khi đó, tên phải vừa phân biệt được các đối tượng, vừa ổn định qua những thay đổi bình thường. Labels giúp tìm theo đội, môi trường hoặc miền triển khai mà không phải phân tích chuỗi tên bằng script.
+An ApplicationSet can generate tens or thousands of Applications from a single template. At that scale, names must both distinguish objects and remain stable across normal changes. Labels enable querying by team, environment, or deployment domain without parsing name strings with scripts.
 
-Hai mục tiêu này khác nhau: **name định danh đối tượng**, còn **labels phân loại để truy vấn và vận hành**. Một label không làm hai Application trùng tên trở thành hai đối tượng khác nhau; một tên dài chứa đủ mọi thông tin cũng không thay thế được bộ labels có quy ước.
+These two goals are distinct: **name identifies the object**, whereas **labels classify it for querying and operations**. A label does not turn two identically named Applications into two separate objects; a long name stuffed with every detail also does not replace a well-defined label schema.
 
-Bài này xây dựng quy ước đặt tên, xử lý normalize/collision, bố trí metadata đúng cấp của ApplicationSet và kiểm tra đầu ra trước khi apply.
+This lesson establishes naming conventions, handles normalization/collisions, places metadata at the right level of an ApplicationSet, and inspects outputs before applying.
 
-## 1. Tên phải duy nhất trong phạm vi nào?
+## 1. Within What Scope Must Names Be Unique?
 
-Application là một Kubernetes resource có namespace. Trong cùng Kubernetes cluster quản lý, hai Application cùng namespace và cùng name là cùng một danh tính API; khác AppProject không tạo ra namespace tên riêng.
+An Application is a namespaced Kubernetes resource. Within the same management Kubernetes cluster, two Applications in the same namespace with the same name share the same API identity; having a different AppProject does not create a separate naming namespace.
 
-| Tình huống | Có phân biệt được hai Application không? |
+| Scenario | Can two Applications be distinguished? |
 |---|---|
-| Cùng namespace `argocd`, cùng name `checkout`, khác project | Không tạo được hai đối tượng độc lập theo cách đó |
-| Cùng namespace, khác name | Có |
-| Khác namespace, cùng name | Có về danh tính Kubernetes; Argo CD phải hỗ trợ/theo dõi các namespace đó |
-| Khác instance trong hai cluster quản lý | Là các miền API khác nhau; vẫn cần quy ước khi quan sát tổng hợp |
-| Khác ApplicationSet, cùng namespace/name đầu ra | Vẫn có collision, không được coi mỗi set là một namespace tên |
+| Same namespace `argocd`, same name `checkout`, different project | Cannot create two independent objects that way |
+| Same namespace, different name | Yes |
+| Different namespace, same name | Yes in Kubernetes identity; Argo CD must support/watch those namespaces |
+| Different instances in two management clusters | Separate API domains; conventions still help in aggregated views |
+| Different ApplicationSets, same output namespace/name | Still collides; each set is not its own naming namespace |
 
-Kubernetes định danh đối tượng theo API group/resource, namespace và name; UID phân biệt các lần tồn tại khác nhau của đối tượng. [Kubernetes: Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
+Kubernetes identifies objects by API group/resource, namespace, and name; UID distinguishes different lifetimes of an object. [Kubernetes: Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
 
-Với Applications in any namespace, CLI/UI sử dụng tên có namespace và mô hình object RBAC cũng thay đổi tương ứng. Không chỉ nhìn phần name ngắn trong một báo cáo tổng hợp. [Argo CD: Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
+With Applications in any namespace, CLI/UI use namespaced names and the object RBAC model changes accordingly. Do not look only at the short name in an aggregated report. [Argo CD: Applications in any namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-any-namespace/).
 
-### Tên Application khác tên workload
+### Application Name Differs from Workload Name
 
-Application `checkout-prod-cluster-a` có thể triển khai Deployment tên `checkout` ở namespace `checkout-prod`. Không cần ép tên Application, namespace và mọi workload thành cùng một chuỗi.
+Application `checkout-prod-cluster-a` can deploy a Deployment named `checkout` in namespace `checkout-prod`. Do not force the Application name, namespace, and every workload to be the exact same string.
 
-Ngược lại, hai Application khác tên vẫn có thể cùng khai báo một ConfigMap cùng cluster/group/kind/namespace/name. Tên Application duy nhất không bảo đảm workload không bị quản lý chồng chéo. Cần kiểm tra cả danh tính đích của manifest.
+Conversely, two differently named Applications can still declare a ConfigMap with the same cluster/group/kind/namespace/name. A unique Application name does not guarantee workloads are not managed overlappingly. Check the target resource identities of manifests too.
 
-## 2. Chọn các thành phần định danh ổn định
+## 2. Choosing Stable Identity Components
 
-Một quy ước thường có các trục:
+A convention typically has these axes:
 
 ```text
-<phạm-vi-quy-ước>-<app-key>-<environment-key>-<cluster-key>
+<convention-scope>-<app-key>-<environment-key>-<cluster-key>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 names-checkout-dev-lab-a
@@ -44,109 +44,109 @@ names-checkout-prod-lab-a
 names-catalog-dev-lab-a
 ```
 
-| Thành phần | Nên biểu diễn | Không nên thay đổi theo |
+| Component | Should represent | Should not vary by |
 |---|---|---|
-| Prefix/phạm vi | Catalog hoặc quy ước tên cần phân biệt với các set khác | Số thứ tự generator hiện tại |
-| App key | Mã ứng dụng ổn định trong catalog | Tên hiển thị đội vừa đổi |
-| Environment key | Môi trường logic như dev/prod | Commit mới của workload |
-| Cluster key | Mã cluster/miền đích được quản trị ổn định | IP endpoint, URL hoặc tên marketing có thể đổi |
+| Prefix/scope | Catalog or naming convention distinguishing from other sets | Current generator index |
+| App key | Stable application code in catalog | Recently renamed team display name |
+| Environment key | Logical environment such as dev/prod | New workload commit |
+| Cluster key | Stably governed cluster/target domain code | Endpoint IP, URL, or marketing name that can change |
 
-Không đưa image tag, commit SHA, thời điểm hiện tại hoặc số ngẫu nhiên vào name cho một Application có vòng đời dài. Những giá trị đó thuộc revision hoặc annotations nếu cần quan sát. Nếu name đổi mỗi commit, ApplicationSet có thể xem đầu ra cũ không còn mong muốn và đầu ra mới cần tạo; vòng đời xóa/tạo có thể ảnh hưởng workload.
+Do not put image tags, commit SHAs, current timestamps, or random numbers into the name of a long-lived Application. Those values belong in revisions or annotations if needed for observation. If the name changes on every commit, ApplicationSet may see the old output as no longer desired and the new output as needing creation; the delete/create lifecycle can impact workloads.
 
-### Tên phải có tính quyết định
+### Names Must Be Deterministic
 
-Cùng một bộ đầu vào định danh phải tạo cùng một name. Không dựa vào thứ tự phần tử trong List, thứ tự thư mục Git hoặc thứ tự trả về từ API để đặt `app-1`, `app-2` nếu thứ tự không phải một định danh được cam kết.
+The same identifying input set must produce the same name. Do not rely on element order in a List, Git directory order, or API return order to assign `app-1`, `app-2` unless order is a committed identifier.
 
-Ví dụ, thêm một phần tử ở đầu danh sách không nên làm mọi Application còn lại đổi tên. Một key rõ trong dữ liệu generator giúp giữ điều kiện này tốt hơn index.
+For instance, inserting an element at the top of a list should not rename all remaining Applications. An explicit key in generator data satisfies this condition better than an index.
 
-### Ghép chuỗi cũng có thể mơ hồ
+### String Concatenation Can Still Be Ambiguous
 
-Nếu mọi thành phần đều được phép chứa dấu gạch ngang tùy ý, hai bộ tham số khác nhau vẫn có thể ghép thành cùng chuỗi:
+If every component is allowed to contain arbitrary hyphens, two different parameter sets can concatenate into the same string:
 
 ```text
 (appKey=foo-bar, envKey=dev)
 (appKey=foo, envKey=bar-dev)
 ```
 
-Cùng một separator không tự chứng minh hàm đặt tên là một-một. Dùng catalog keys có quy ước rõ, một application ID độc lập khi cần, và luôn kiểm tra uniqueness của toàn bộ đầu ra.
+Using a common separator does not by itself prove the naming function is one-to-one. Use catalog keys with clear rules, an independent application ID when needed, and always check uniqueness across the entire output.
 
-## 3. Hợp lệ về cú pháp chưa đủ duy nhất
+## 3. Syntactic Validity Is Not Uniqueness
 
-Tên Application phải đáp ứng quy tắc Kubernetes/API tương ứng. Dùng tên ngắn theo dạng lowercase chữ/số/gạch ngang là một quy ước dễ vận hành, rồi kiểm tra schema/version thực tế. Không áp giới hạn 63 ký tự của label value cho mọi resource name như thể chúng cùng một quy tắc.
+Application names must satisfy the corresponding Kubernetes/API rules. Using short lowercase alphanumeric-and-hyphen names is an easy-to-operate convention, then verify against the actual schema/version. Do not apply the 63-character label value limit to all resource names as if they shared the same rule.
 
-ApplicationSet Go Template có hàm `normalize` hỗ trợ chuẩn hóa tên theo giới hạn DNS subdomain được tài liệu mô tả, gồm giới hạn 253 ký tự và các ký tự phù hợp. [Argo CD: Go Template functions](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/#available-template-functions).
+ApplicationSet Go Template provides `normalize` to normalize names to the documented DNS subdomain limits, including the 253-character limit and allowed characters. [Argo CD: Go Template functions](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/GoTemplate/#available-template-functions).
 
-Ví dụ:
+Example:
 
 ```yaml
 name: '{{ printf "%s-%s-%s" .appKey .envKey .clusterKey | normalize }}'
 ```
 
-Đây là phép chuẩn hóa, không phải phép cấp một ID duy nhất toàn hệ thống.
+This is a normalization step, not a system-wide unique ID allocator.
 
-### Collision sau normalize
+### Collisions After Normalization
 
-Ví dụ nguồn có hai chuỗi:
+Suppose the source has two strings:
 
 ```text
 payment_api
 payment-api
 ```
 
-Nếu ký tự không hỗ trợ được thay thành dấu gạch ngang, chúng có thể tạo cùng giá trị tên đã chuẩn hóa. Tương tự, chuyển chữ hoa về chữ thường có thể làm hai tên chỉ khác hoa/thường nhập lại thành một.
+If unsupported characters are replaced with hyphens, they can produce the same normalized name. Similarly, lowercasing can collapse two names differing only in letter case into one.
 
-Git generator có `path.basename` và `path.basenameNormalized`. Basename chỉ là thành phần cuối đường dẫn, nên:
+The Git generator provides `path.basename` and `path.basenameNormalized`. Basename is only the final path segment, so:
 
 ```text
 teams/alpha/checkout
 teams/beta/checkout
 ```
 
-đều có basename `checkout`. Chỉ dùng basename làm name sẽ bỏ mất chiều phân biệt của thư mục cha. [Argo CD: Git Generator parameters](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+both have basename `checkout`. Using only basename as the name loses the distinguishing parent directory dimension. [Argo CD: Git Generator parameters](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-### Collision sau truncate
+### Collisions After Truncation
 
-Hai tên có cùng tiền tố rất dài nhưng khác hậu tố có thể mất phần phân biệt khi bị cắt. Cắt cả chuỗi cuối cùng để đạt độ dài mong muốn mà không tính đến identity là một cách dễ tạo collision.
+Two names with the same very long prefix but different suffixes can lose the distinguishing part when truncated. Blindly truncating the final concatenated string to fit a length limit without preserving identity easily causes collisions.
 
-Nếu phải rút gọn:
+If shortening is necessary:
 
-1. Xác định chuỗi identity ổn định trước khi normalize/cắt.
-2. Dùng phần đọc được có giới hạn cùng một định danh phụ ổn định khi phù hợp.
-3. Không cắt bỏ phần định danh phụ ở bước sau.
-4. Kiểm tra collision trên toàn tập đầu ra và inventory hiện có.
+1. Define a stable identity string before normalizing/truncating.
+2. Use a bounded human-readable part together with a stable secondary identifier where appropriate.
+3. Do not truncate away the secondary identifier in a later step.
+4. Check for collisions across the whole output set and existing inventory.
 
-Một hash ngắn giúp giảm xác suất trùng, nhưng không phải chứng minh toán học rằng không bao giờ có collision. Nó cũng không sửa được việc chọn sai đầu vào, chẳng hạn đưa commit SHA vào identity khiến tên đổi theo mỗi bản phát hành.
+A short hash reduces collision probability, though it is not a mathematical proof that collisions can never happen. Nor does it fix choosing the wrong inputs, such as putting a commit SHA into the identity so the name changes every release.
 
-### Ví dụ nâng cao: hậu tố từ identity
+### Advanced Example: Identity-Derived Suffix
 
-Với phiên bản hỗ trợ các hàm Sprig liên quan, có thể minh họa:
+On versions supporting the relevant Sprig functions, this can be illustrated as:
 
 ```yaml
 name: '{{ $id := printf "%s|%s|%s" .appKey .envKey .clusterKey }}{{ $prefix := printf "%s-%s" .appKey .envKey | normalize | trunc 40 | trimAll "-." }}{{ printf "%s-%s" $prefix ($id | sha256sum | trunc 10) }}'
 ```
 
-Các biến ở đây nằm trong cùng một string field; không dùng chúng như biến dùng chung sang field template khác. Cần kiểm tra prefix không rỗng, giới hạn đầu vào, hàm hỗ trợ đúng phiên bản và uniqueness đầu ra. Với catalog keys ngắn hợp lệ, cách ghép đơn giản thường dễ đọc hơn một biểu thức hash phức tạp.
+The variables here are scoped inside a single string field; do not treat them as shared variables across other template fields. Verify a non-empty prefix, input limits, version-supported functions, and output uniqueness. With short valid catalog keys, simple concatenation is usually easier to read than a complex hash expression.
 
-Không dùng `generateName` ngẫu nhiên làm cách tránh thiết kế tên cho ApplicationSet có đối tượng con ổn định. Generator/template cần biết rõ mỗi đối tượng mong muốn để đối soát được vòng đời.
+Do not use random `generateName` as a way to avoid designing names for an ApplicationSet with stable children. Generator/template must know each desired object explicitly to reconcile its lifecycle.
 
-## 4. Labels quản trị nên có schema nhỏ và rõ
+## 4. Governance Labels Should Have a Small, Clear Schema
 
-Labels phục vụ truy vấn theo các chiều hữu ích, không phải nơi nhét mọi dữ liệu nguồn. Kubernetes giới hạn giá trị label tối đa 63 ký tự và có quy tắc ký tự/key; dữ liệu dài hoặc không cần dùng selector thường phù hợp với annotations hơn. [Kubernetes: Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Labels serve querying along useful dimensions, not dumping all source data. Kubernetes caps label values at 63 characters and enforces character/key rules; longer data or values not needed in selectors usually fit annotations better. [Kubernetes: Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Ví dụ schema:
+Example schema:
 
-| Key minh họa | Giá trị | Mục đích |
+| Illustrative key | Value | Purpose |
 |---|---|---|
-| `governance.example.com/team` | `payments` | Tìm chủ quản vận hành |
-| `governance.example.com/environment` | `prod` | Phân nhóm môi trường |
-| `governance.example.com/cluster-key` | `lab-a` | Tìm theo miền đích |
-| `governance.example.com/app-key` | `checkout` | Liên kết catalog ứng dụng |
-| `governance.example.com/managed-by` | `applicationset` | Phân loại nguồn quản lý |
-| `governance.example.com/set-key` | `name-governance-lab` | Tập quản lý logic phục vụ truy vấn |
+| `governance.example.com/team` | `payments` | Find operational owner |
+| `governance.example.com/environment` | `prod` | Group by environment |
+| `governance.example.com/cluster-key` | `lab-a` | Query by target domain |
+| `governance.example.com/app-key` | `checkout` | Link to application catalog |
+| `governance.example.com/managed-by` | `applicationset` | Classify management source |
+| `governance.example.com/set-key` | `name-governance-lab` | Logical management set for queries |
 
-`example.com` là domain ví dụ; dùng prefix do tổ chức quản lý trong hệ thống thật. Tránh tự ghi keys thuộc namespace mà một controller hoặc nền tảng khác đang sở hữu nếu chưa có thỏa thuận.
+`example.com` is an example domain; use a prefix managed by your organization in real systems. Avoid writing keys in namespaces owned by another controller or platform without agreement.
 
-### Dữ liệu phù hợp annotations
+### Data Suitable for Annotations
 
 ```yaml
 annotations:
@@ -155,11 +155,11 @@ annotations:
   governance.example.com/description: "Application lab used to inspect generated names and management labels"
 ```
 
-Không đưa token, password, private key hoặc dữ liệu nhạy cảm vào labels/annotations. Metadata có thể xuất hiện ở UI, events, inventory hoặc log hỗ trợ.
+Do not put tokens, passwords, private keys, or sensitive data in labels or annotations. Metadata can appear in UIs, events, inventories, or support logs.
 
-Một bộ schema tốt nêu rõ ai được sửa giá trị, những giá trị hợp lệ và cách xử lý đổi đội/môi trường. Không để một nhóm ghi `production`, nhóm khác ghi `prod`, rồi dựa vào cùng selector mà không có chuẩn hóa dữ liệu.
+A good schema specifies who may edit values, what values are valid, and how team/environment changes are handled. Do not let one team write `production` and another write `prod` and then rely on the same selector without data normalization.
 
-## 5. Gắn metadata đúng cấp trong ApplicationSet
+## 5. Placing Metadata at the Right Level in ApplicationSet
 
 ```yaml
 metadata:
@@ -173,60 +173,60 @@ spec:
         governance.example.com/managed-by: applicationset
 ```
 
-Hai vị trí khác nhau:
+Two different locations:
 
-| Vị trí | Đối tượng được gắn metadata |
+| Location | Object receiving metadata |
 |---|---|
-| `ApplicationSet.metadata` | Chính ApplicationSet |
-| `ApplicationSet.spec.template.metadata` | Các Application được sinh |
-| Labels trong manifest source của Application | Tài nguyên workload được manifest đó tạo |
+| `ApplicationSet.metadata` | The ApplicationSet itself |
+| `ApplicationSet.spec.template.metadata` | Generated Applications |
+| Labels in Application's source manifests | Workload resources created by those manifests |
 
-Labels trên ApplicationSet không tự được sao chép toàn bộ xuống Applications. Labels trên Application không tự trở thành labels của mọi Deployment/Pod/ConfigMap. Nếu cần label workload, cấu hình ở manifest, chart hoặc Kustomize theo mục đích của workload.
+Labels on an ApplicationSet are not automatically copied down to all Applications. Labels on an Application do not automatically become labels on every Deployment/Pod/ConfigMap. If workload labels are needed, configure them in manifests, charts, or Kustomize per workload requirements.
 
-Không dùng `spec.template.spec.source.helm.values` để gắn label Application khi đó chỉ là đầu vào chart của workload. Cần biết metadata đang muốn áp lên tầng nào.
+Do not use `spec.template.spec.source.helm.values` to attach Application labels when that is only chart input for the workload. Know which layer you want metadata applied to.
 
-### Labels không thay tracking và owner references
+### Labels Do Not Replace Tracking and Owner References
 
-Application được sinh thường có owner reference về ApplicationSet. Quan hệ vòng đời đó khác label `set-key` phục vụ truy vấn. Tài nguyên workload có tracking metadata riêng để Argo CD liên hệ với Application. [Argo CD: ApplicationSet Application Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/), [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Generated Applications usually carry an owner reference to the ApplicationSet. That lifecycle relationship differs from a `set-key` label used for queries. Workload resources have their own tracking metadata so Argo CD associates them with an Application. [Argo CD: ApplicationSet Application Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/), [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Không tự sửa `argocd.argoproj.io/tracking-id` hoặc key instance tracking làm nhãn quản trị. Một label ghi `team=payments` cũng không tự cấp quyền sync hay đọc dữ liệu; RBAC/AppProject cần thực thi quyền riêng.
+Do not repurpose `argocd.argoproj.io/tracking-id` or instance tracking keys as governance labels. A label reading `team=payments` also does not grant sync or read permissions; RBAC/AppProject must enforce permissions separately.
 
-Nếu tooling dùng label để chọn batch sync/delete hoặc Progressive Syncs, label trở thành đầu vào vận hành có tác động thật. Thay một label khi đó cần xem selector nào đang dùng nó, không coi mọi đổi metadata đều vô hại.
+If tooling uses labels to select batch sync/delete or Progressive Syncs, labels become operational inputs with real impact. Changing a label then requires checking which selectors consume it, rather than treating all metadata changes as harmless.
 
-## 6. Preview phải kiểm tra cả tập sinh và đối tượng đã tồn tại
+## 6. Preview Must Check Both the Generated Set and Existing Objects
 
-Một ApplicationSet có đầu ra tên duy nhất trong chính nó vẫn có thể collision với:
+An ApplicationSet whose names are unique within itself can still collide with:
 
-- ApplicationSet khác trong cùng namespace quản lý.
-- Application standalone do người khác tạo.
-- Đối tượng cũ còn lại sau thay đổi policy hoặc bàn giao.
+- Another ApplicationSet in the same management namespace.
+- Standalone Applications created by others.
+- Stale objects left behind after policy changes or handovers.
 
-Trước apply, kiểm tra:
+Before applying, verify:
 
 ```text
-1. Số lượng đầu ra đúng kỳ vọng.
-2. Mỗi namespace/name chỉ có một đầu ra.
-3. Tên và labels hợp lệ, không thiếu trường định danh.
-4. Tên ổn định khi thứ tự generator đổi.
-5. Inventory hiện có không có đối tượng cùng identity thuộc nguồn khác.
-6. Danh tính workload đích cũng không chồng chéo ngoài ý định.
+1. Output count matches expectation.
+2. Each namespace/name has only one output.
+3. Names and labels are valid, with no missing identity fields.
+4. Names remain stable when generator order changes.
+5. Existing inventory has no object with the same identity from another source.
+6. Target workload identities also do not overlap unintentionally.
 ```
 
-`goTemplateOptions: ["missingkey=error"]` giúp báo tham số thiếu, nhưng không kiểm tra rằng hai bộ tham số khác nhau không cùng tạo một name. Nó cũng không chứng minh appKey/envKey/clusterKey đã tuân thủ catalog.
+`goTemplateOptions: ["missingkey=error"]` reports missing parameters, but does not check that two different parameter sets cannot produce the same name. Nor does it prove `appKey`/`envKey`/`clusterKey` conform to the catalog.
 
-Preview bằng `argocd appset generate` hoặc cơ chế dry-run được hỗ trợ đúng phiên bản. Đây là thao tác đánh giá template, không phải tạo workload; vẫn có thể cần quyền API và truy cập generator theo môi trường. [Argo CD CLI: appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/), [appset create --dry-run](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
+Preview using `argocd appset generate` or a version-appropriate dry-run mechanism. This is a template evaluation operation, not workload creation; it may still require API permissions and generator access depending on the environment. [Argo CD CLI: appset generate](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_generate/), [appset create --dry-run](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_appset_create/).
 
-Không dùng `--upsert` hoặc sửa owner references để vượt qua collision chưa hiểu. Cùng name ngoài ý định là một vấn đề identity/ownership cần điều tra, không phải một lỗi cú pháp nên bỏ qua.
+Do not use `--upsert` or edit owner references to push past an unexplained collision. An unintended shared name is an identity/ownership issue to investigate, not a syntax error to bypass.
 
-## 7. Thực hành ba Application có tên và labels ổn định
+## 7. Hands-On: Three Applications with Stable Names and Labels
 
-Lab dùng List generator để thấy đầu ra rõ ràng. Ba namespace đã tồn tại: `names-checkout-dev`, `names-checkout-prod`, `names-catalog-dev`. Tên `prod` chỉ là nhãn trong lab; không dùng namespace production thật.
+The lab uses the List generator so outputs are clearly visible. Three namespaces already exist: `names-checkout-dev`, `names-checkout-prod`, `names-catalog-dev`. The name `prod` is just a label in the lab; do not use a real production namespace.
 
-ApplicationSet và các Application nằm ở namespace quản lý `argocd`. Controller có policy cho phép create/update. Không có auto-sync, Progressive Syncs hoặc nguồn khác thay metadata trong bài. Nguồn workload chỉ chứa một ConfigMap không bí mật.
+The ApplicationSet and Applications live in the `argocd` management namespace. The controller has policy permitting create/update. There is no auto-sync, Progressive Syncs, or other source modifying metadata in this exercise. The workload source contains only a non-secret ConfigMap.
 
-### 7.1. Source workload
+### 7.1. Workload Source
 
-Trong repo lab, path `lab/appset-names` chứa:
+In the lab repo, path `lab/appset-names` contains:
 
 ```yaml
 apiVersion: v1
@@ -239,9 +239,9 @@ data:
   purpose: "Inspect Application names and labels independently from workload metadata"
 ```
 
-Không ghi namespace; mỗi Application sử dụng destination riêng. Labels workload này khác bộ labels quản trị Application để quan sát rõ không có sự kế thừa metadata tự động.
+Do not set namespace; each Application uses its own destination. These workload labels differ from the Application governance labels so you can clearly observe there is no automatic metadata inheritance.
 
-### 7.2. Project lab
+### 7.2. Lab Project
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -265,11 +265,11 @@ spec:
   clusterResourceWhitelist: []
 ```
 
-Thay URL theo repo được phép dùng và commit/push source trước. Lab dùng cluster chứa Argo CD làm destination; nếu dùng remote cluster, thay endpoint đăng ký và context đích nhất quán. `lab-a` trong dữ liệu dưới là key catalog do lab định nghĩa, không phải lệnh tự đăng ký cluster.
+Replace the URL with an allowed repo and commit/push the source first. The lab uses the cluster hosting Argo CD as the destination; if using a remote cluster, replace the registered endpoint and target context consistently. `lab-a` in the data below is a lab-defined catalog key, not an automatic cluster registration command.
 
 ### 7.3. ApplicationSet
 
-Lưu `bootstrap/appset-names.yaml` ngoài path workload:
+Save `bootstrap/appset-names.yaml` outside the workload path:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -327,19 +327,19 @@ spec:
       syncPolicy: {}
 ```
 
-Các key đầu vào ngắn, hợp lệ và được chọn không mơ hồ trong tập lab, nên không cần normalize để che dữ liệu không hợp lệ. Nếu dùng dữ liệu catalog rộng hơn, kiểm tra schema và uniqueness trước.
+The input keys are short, valid, and unambiguous within the lab set, so normalization is not needed to mask invalid data. With broader catalog data, validate schema and uniqueness beforehand.
 
-Danh sách mong đợi:
+Expected list:
 
-| Namespace Application | Name | Team | Environment |
+| Application Namespace | Name | Team | Environment |
 |---|---|---|---|
 | `argocd` | `names-checkout-dev-lab-a` | payments | dev |
 | `argocd` | `names-checkout-prod-lab-a` | payments | prod |
 | `argocd` | `names-catalog-dev-lab-a` | commerce | dev |
 
-### 7.4. Preview trước khi tạo
+### 7.4. Preview Before Creating
 
-Các lệnh dùng Bash, trong working copy lab:
+Commands use Bash, in the lab working copy:
 
 ```bash
 CONTROL_CONTEXT=training-control
@@ -352,9 +352,9 @@ argocd appset generate bootstrap/appset-names.yaml -o yaml \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đọc name, labels, source, project và destination của cả ba đầu ra. Kiểm tra metadata template không chứa credential hoặc giá trị quá dài.
+Read names, labels, sources, projects, and destinations of all three outputs. Verify template metadata contains no credentials or overly long values.
 
-Có thể kiểm tra danh sách identity từ dry-run JSON với CLI hỗ trợ. Dừng nếu lệnh preview thất bại, không dùng file rỗng làm bằng chứng không có collision:
+You can check the identity list from dry-run JSON with a supported CLI. Stop if the preview command fails; do not use an empty file as proof of no collisions:
 
 ```bash
 if ! argocd appset create bootstrap/appset-names.yaml --dry-run -o json \
@@ -368,20 +368,20 @@ jq '.status.resources | map([(.namespace // "argocd"), .name] | join("/")) as $i
   names-preview.json
 ```
 
-Theo output dry-run được tài liệu minh họa, đọc `status.resources` để xem danh sách tên. Kỳ vọng total bằng 3 và duplicates rỗng. Kiểm tra cấu trúc đầu ra đúng CLI/server đang dùng nếu khác phiên bản; không sửa jq để bỏ qua một lỗi schema/preview chưa hiểu.
+Following the documented dry-run output, read `status.resources` to inspect the name list. Expect total equal to 3 and duplicates empty. Check the output structure of your exact CLI/server if using a different version; do not modify `jq` to ignore an unexplained schema/preview error.
 
-Phép này chỉ xét đầu ra của set đang preview. Đọc inventory hiện có ở namespace quản lý:
+This check examines only the output of the previewed set. Read the existing inventory in the management namespace:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   get applications -o custom-columns=NAME:.metadata.name,PROJECT:.spec.project
 ```
 
-Nếu đã có một tên trong bảng, đọc owner references và nguồn quản lý của nó trước khi tiếp tục. Không lấy label giống tên set làm bằng chứng có thể chiếm quyền quản lý đối tượng đó.
+If a name already exists in the list, inspect its owner references and management source before proceeding. Do not treat a label matching the set name as proof you can take over management of that object.
 
-### 7.5. Tạo set và quan sát labels
+### 7.5. Create the Set and Observe Labels
 
-Sau khi project lab được người có quyền tạo, namespaces và source đã sẵn sàng, apply đúng ApplicationSet:
+After an authorized user creates the lab project and the namespaces and source are ready, apply the exact ApplicationSet:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -393,16 +393,16 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   -L governance.example.com/team,governance.example.com/environment,governance.example.com/cluster-key
 ```
 
-Kỳ vọng đúng ba Applications theo bảng, có labels tương ứng và owner reference về set. Đọc một đối tượng đầy đủ:
+Expect exactly three Applications matching the table, with the corresponding labels and owner references to the set. Inspect one full object:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   get application names-checkout-dev-lab-a -o yaml
 ```
 
-Tạo được Application không tự tạo ConfigMap vì template chưa bật auto-sync. Nếu chưa có output, đọc conditions/events set và policy controller; không sửa labels ở con để bù template chưa chạy.
+Creating the Applications does not automatically create ConfigMaps because the template has no auto-sync. If outputs are missing, read set conditions/events and controller policy; do not patch labels on children to compensate for an unexecuted template.
 
-### 7.6. Truy vấn theo nhiều chiều
+### 7.6. Multi-Dimensional Queries
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -410,7 +410,7 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   -l 'governance.example.com/team=payments,governance.example.com/environment=prod'
 ```
 
-Kỳ vọng chỉ checkout-prod của payments trong lab. Dấu phẩy giữa các điều kiện selector này là AND. Muốn chọn một trong nhiều giá trị, dùng set selector phù hợp:
+Expect only payments' `checkout-prod` in the lab. Commas between selector conditions represent AND. To select one of several values, use a set-based selector:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
@@ -418,21 +418,21 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   -l 'governance.example.com/team in (payments,commerce),governance.example.com/environment=dev'
 ```
 
-Kỳ vọng hai Applications dev. Labels cho phép truy vấn mà không phải tách tên theo số dấu gạch ngang.
+Expect the two dev Applications. Labels allow querying without splitting names by hyphen count.
 
-Chỉ dùng các truy vấn đọc trong bài. Trước một công cụ sync/delete theo selector, phải xem lại tập được chọn và quyền thao tác; một label bị sửa sai có thể đổi phạm vi batch action.
+Use only read queries in this exercise. Before running any selector-based sync/delete tool, review the selected set and operation permissions; a mis-edited label can alter the scope of a batch action.
 
-### 7.7. Đổi chủ quản, giữ identity
+### 7.7. Change Ownership Label, Preserve Identity
 
-Trong phần tử checkout dev, đổi `teamKey: payments` thành `teamKey: commerce`. Không đổi appKey/envKey/clusterKey, targetNamespace hoặc công thức name. Preview để xác nhận danh sách tên không đổi, rồi apply nguồn đã xem xét.
+In the `checkout dev` element, change `teamKey: payments` to `teamKey: commerce`. Do not change `appKey`, `envKey`, `clusterKey`, `targetNamespace`, or the name formula. Preview to confirm the name list is unchanged, then apply the reviewed source.
 
-Đọc lại Application và UID trước/sau. Kỳ vọng name và UID Application giữ nguyên, label team đổi sang commerce theo policy update của controller. Workload chưa có hoặc không bị đổi vì bước này chỉ thay metadata quản trị Application.
+Re-read the Application and its UID before/after. Expect the Application name and UID to stay the same while the `team` label updates to `commerce` per the controller's update policy. Workloads do not exist yet or remain unchanged because this step only updates Application governance metadata.
 
-Bài này minh họa vì sao không nên đưa tên đội dễ đổi vào identity nếu đó chỉ là thuộc tính quản trị. Nếu một label đang được dùng bởi strategy/selector vận hành, cần đánh giá tác động của việc đổi team như một thay đổi hành vi liên quan, không chỉ thay dòng chữ.
+This exercise illustrates why mutable team names should not be baked into identity when they are merely governance attributes. If a label is used by an operational strategy/selector, assess the impact of a team change as a behavioral change, not just a text edit.
 
-### 7.8. Labels Application không tự xuống workload
+### 7.8. Application Labels Do Not Cascade to Workloads
 
-Xem diff và sync riêng checkout dev:
+Check diff and sync only `checkout dev`:
 
 ```bash
 argocd app diff names-checkout-dev-lab-a \
@@ -445,51 +445,51 @@ kubectl --context "$TARGET_CONTEXT" -n names-checkout-dev \
   get configmap names-demo -o yaml
 ```
 
-Kỳ vọng ConfigMap có label lab từ manifest và tracking metadata phù hợp bản cài. Nó không tự nhận toàn bộ `governance.example.com/*` của Application. Nếu thấy metadata thêm từ admission/controller khác, đọc nguồn tạo thay vì coi đó là tính kế thừa mặc định.
+Expect the ConfigMap to have the lab label from the manifest and tracking metadata matching your installation. It does not automatically inherit all `governance.example.com/*` labels from the Application. If extra metadata appears from another admission/controller, trace its source rather than assuming default inheritance.
 
-`app diff` có thể trả exit code báo có khác biệt; đọc nội dung để phân biệt với lỗi render. Không cần prune/force/replace trong lab này.
+`app diff` may exit non-zero to indicate diffs exist; read the content to distinguish from render errors. Prune/force/replace are unnecessary in this lab.
 
-### 7.9. Ca collision chỉ preview
+### 7.9. Preview-Only Collision Case
 
-Tạo một bản sao file ApplicationSet trong thư mục lab cục bộ và cố ý bỏ envKey khỏi công thức name. Hai phần tử checkout dev/prod sẽ cùng sinh một name theo công thức đó.
+Create a copy of the ApplicationSet file in a local lab directory and intentionally remove `envKey` from the name formula. The two `checkout` dev/prod elements will produce the same name under that formula.
 
-Chỉ chạy generate/dry-run, **không apply bản sai**. Preview có thể bị server từ chối ngay vì đầu ra trùng hoặc cho thông tin để phát hiện collision tùy cơ chế/phiên bản. Trong mọi trường hợp, ca đạt là pipeline không cho bản có collision đi đến apply, không phải “Kubernetes cuối cùng sẽ báo lỗi hộ”.
+Run `generate`/dry-run only; **do not apply the broken copy**. Preview may be rejected immediately by the server for duplicate outputs or return info exposing the collision depending on the mechanism/version. Either way, the passing criterion is that the pipeline prevents a colliding manifest from reaching `apply`, not "Kubernetes will eventually error for us".
 
-Tương tự, thử trên bản preview hai app keys `payment_api` và `payment-api` khi công thức có normalize. So sánh tên cuối thay vì chỉ so dữ liệu đầu vào. Dọn các file preview sai sau bài để tránh dùng nhầm.
+Similarly, preview two app keys `payment_api` and `payment-api` when the formula uses `normalize`. Compare final rendered names rather than only comparing raw input data. Clean up broken preview files afterward to avoid accidental use.
 
-### 7.10. Kiểm tra ổn định khi đổi thứ tự
+### 7.10. Stability Check When Reordering
 
-Trên bản preview đúng, đổi thứ tự ba phần tử mà không sửa giá trị. Tập namespace/name và labels tương ứng phải giữ nguyên. So sánh như một tập, không coi thứ tự các hàng output là identity.
+On a valid preview copy, reorder the three elements without changing their values. The set of `namespace/name` identities and corresponding labels must remain identical. Compare as a set; do not treat output row order as identity.
 
-Nếu tên đổi theo vị trí, quy tắc đang phụ thuộc index hoặc dữ liệu được sinh chưa ổn định. Sửa thiết kế trước khi apply vào một tập Application đã quản lý workload.
+If names change based on position, the rule depends on an index or unstable generated data. Fix the design before applying to an Application set already managing workloads.
 
-## 8. Đổi tên Application là thay đổi vòng đời
+## 8. Renaming an Application Is a Lifecycle Change
 
-Kubernetes không cung cấp rename tại chỗ bằng cách sửa `metadata.name` của cùng đối tượng. Với ApplicationSet, đổi công thức tên có thể tạo danh tính mới và khiến danh tính cũ không còn trong desired set.
+Kubernetes does not offer an in-place rename by editing `metadata.name` on the same object. With ApplicationSet, changing the naming formula can create new identities and remove old identities from the desired set.
 
-Hệ quả phụ thuộc policy quản lý Applications, owner references/finalizers và trạng thái workload:
+Consequences depend on Application management policies, owner references/finalizers, and workload state:
 
-- Application mới có thể cùng khai báo tài nguyên mà Application cũ còn quản lý.
-- Application cũ có thể bị xóa và cascade dọn workload.
-- Policy giữ Application cũ có thể để lại hai nguồn quản lý nếu không xử lý bàn giao.
-- Tracking và lịch sử sync/quan sát gắn với Application cũ cần được xem xét.
+- The new Application may declare the same resources the old Application still manages.
+- The old Application may be deleted and cascade workload cleanup.
+- Policies preserving the old Application can leave two management sources if handover is not handled.
+- Tracking and sync/observation history tied to the old Application must be considered.
 
-Không đổi toàn bộ công thức tên trên production chỉ để tên đẹp hơn mà chưa có inventory/bàn giao. Một kế hoạch có thể dùng preview danh sách old/new, dừng nguồn ghi đúng phạm vi, giữ workload theo ý định rồi nhận quản lý có kiểm tra. Không sửa owner reference hoặc tracking annotation bằng tay để tuyên bố rename đã xong.
+Do not change an entire naming formula in production just for prettier names without an inventory and handover plan. A plan may involve previewing old/new lists, pausing writes within proper scope, preserving workloads intentionally, and taking over management with verification. Do not manually edit owner references or tracking annotations to declare a rename complete.
 
-`preserveResourcesOnDeletion` trong lab không có nghĩa mọi đường xóa đều giữ workload hoặc hai Application cùng quản lý sẽ an toàn. Phải đọc cấu hình live và chọn trình tự phù hợp mục tiêu. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
+`preserveResourcesOnDeletion` in the lab does not mean every deletion path preserves workloads or that having two Applications manage the same resources is safe. Read live configuration and choose a sequence matching your goal. [Argo CD: Application Pruning & Resource Deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/).
 
-## 9. Dọn lab tường minh
+## 9. Explicit Lab Cleanup
 
-Nếu giữ để học tiếp, ghi rõ trạng thái labels sau bước đổi đội. Nếu dọn, xác nhận set chỉ sinh ba Applications và mỗi app chỉ quản lý ConfigMap lab.
+If keeping the lab to study further, record the label state after the team-change step. If cleaning up, confirm the set only generated three Applications and each manages only the lab ConfigMap.
 
-Có thể giữ các Applications khi kết thúc set, rồi dọn từng app đã kiểm tra:
+You can preserve Applications when ending the set, and then clean up each verified app:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   delete applicationset name-governance-lab --cascade=orphan
 ```
 
-Đọc lại owner references và xác nhận set không còn tự tạo lại con. Sau đó xóa có cascade từng tên cụ thể:
+Re-read owner references and confirm the set can no longer recreate children. Then cascade-delete each specific name:
 
 ```bash
 argocd app delete names-checkout-dev-lab-a --cascade=true --wait \
@@ -502,60 +502,60 @@ argocd app delete names-catalog-dev-lab-a --cascade=true --wait \
   --app-namespace "$ARGO_NAMESPACE" --argocd-context "$ARGO_CONTEXT"
 ```
 
-Đọc prompt/phạm vi, kiểm tra ConfigMap ở các namespace đã mất nếu từng được sync. Không dùng selector rộng để dọn cho nhanh và không xóa namespace do quy trình khác chuẩn bị. Cập nhật nguồn bootstrap để lab không được tạo lại ngoài ý muốn.
+Read prompts/scope and verify ConfigMaps in those namespaces are gone if they had been synced. Do not use a broad selector to clean up quickly, and do not delete namespaces prepared by other processes. Update bootstrap sources so the lab is not recreated unintentionally.
 
-## 10. Checklist thiết kế và chẩn đoán
+## 10. Design and Diagnosis Checklist
 
-| Hiện tượng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Hai đầu vào khác nhau sinh cùng tên | Thành phần identity, normalize, truncation, delimiter và hash đầu vào |
-| Tên đổi mỗi commit | Có đưa revision/time/random/index vào identity không? |
-| Hai project có Application trùng tên | Có cùng namespace quản lý không? Project không tạo miền name riêng |
-| Label không xuất hiện trên Application con | Đặt ở top-level metadata hay template.metadata? |
-| Label có trên Application nhưng không có Pod | Workload manifest/chart có định nghĩa label đó không? |
-| Team label đổi rồi quay lại | Template/generator hoặc nguồn quản lý khác đang giữ desired value |
-| Tên hợp lệ nhưng tạo bị collision | Inventory Application standalone/set khác trong namespace |
-| App names khác nhưng workload shared warning | Tài nguyên đích có cùng cluster/group/kind/namespace/name không? |
-| Chuỗi label bị API từ chối | Độ dài 63, ký tự/key và dữ liệu phù hợp annotations hơn không? |
-| Batch action chọn nhầm app | Label schema, nguồn sửa metadata và selector hiện tại |
+| Two different inputs produce the same name | Identity components, normalization, truncation, delimiters, and hash inputs |
+| Name changes every commit | Are revision, timestamp, random values, or indices included in identity? |
+| Two projects have Applications with the same name | Are they in the same management namespace? Projects do not create separate name domains |
+| Label does not appear on child Applications | Is it placed in top-level metadata or `template.metadata`? |
+| Label is on Application but not on Pods | Does the workload manifest/chart define that label? |
+| Team label changes and reverts | Template/generator or another management source enforces the desired value |
+| Valid name fails creation with collision | Inventory of standalone Applications or other sets in the namespace |
+| Different app names but shared-resource warning | Do target resources share cluster/group/kind/namespace/name? |
+| Label string rejected by API | 63-char limit, character/key rules, and whether it fits annotations better |
+| Batch action selects wrong apps | Label schema, metadata edit sources, and active selectors |
 
-Bản kiểm tra trước thay đổi nên ghi:
+A pre-change checklist should record:
 
 ```text
-Namespace và cluster quản lý Application:
-Các trục identity và nguồn catalog keys:
-Công thức name, giới hạn độ dài và phiên bản quy ước:
-Tập tên preview và collision trong inventory:
-Schema labels/annotations, nguồn quản lý từng field:
-Selectors/automation đang sử dụng labels:
-Ảnh hưởng rename hoặc thay ownership nếu có:
-Ca kiểm tra ổn định khi reorder và đổi thuộc tính không định danh:
+Application management namespace and cluster:
+Identity axes and catalog key sources:
+Name formula, length limits, and convention version:
+Previewed name set and inventory collisions:
+Labels/annotations schema and managing source per field:
+Selectors/automation consuming labels:
+Rename or ownership impact if any:
+Stability test across reordering and non-identifying attribute edits:
 ```
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Check Your Understanding
 
-**1. Hai Application khác project nhưng cùng namespace/name có độc lập không?**
+**1. Are two Applications in different projects but the same namespace/name independent?**
 
-Không. Project không tạo miền tên Kubernetes riêng cho Application.
+No. A project does not create a separate Kubernetes naming domain for Applications.
 
-**2. normalize có bảo đảm duy nhất không?**
+**2. Does `normalize` guarantee uniqueness?**
 
-Không. Nó có thể làm các đầu vào khác nhau thành cùng chuỗi; truncation cũng có thể bỏ phần phân biệt.
+No. It can turn different inputs into the same string; truncation can also strip distinguishing parts.
 
-**3. Đội phụ trách đổi tên, có bắt buộc rename Application không?**
+**3. If the owning team is renamed, must the Application be renamed?**
 
-Không nếu đội chỉ là thuộc tính quản trị. Có thể đổi label theo policy và giữ identity ổn định, đồng thời kiểm tra selector liên quan.
+No, if team is only a governance attribute. You can change the label per policy and keep the identity stable, while checking relevant selectors.
 
-**4. Gắn label team lên ApplicationSet có tự gắn xuống workload không?**
+**4. Does putting a team label on an ApplicationSet automatically apply it to workloads?**
 
-Không. Metadata của set, template Application và manifest workload là ba tầng riêng.
+No. ApplicationSet metadata, Application template metadata, and workload manifests are three separate layers.
 
-**5. Một hash ngắn có bỏ được bước kiểm tra collision không?**
+**5. Does a short hash eliminate the collision check step?**
 
-Không. Còn xác suất trùng, đầu vào identity sai và đối tượng đã tồn tại từ nguồn khác.
+No. Collision probability, bad identity inputs, and existing objects from other sources still remain.
 
-**6. Vì sao rename phải xem finalizer và policy xóa?**
+**6. Why must a rename examine finalizers and deletion policy?**
 
-Vì đổi tên đầu ra có thể trở thành tạo Application mới và xóa Application cũ, kéo theo vòng đời workload.
+Because changing the output name can turn into creating a new Application and deleting the old Application, pulling in workload lifecycle effects.
 
-Tên duy nhất giúp controller quản lý đúng đối tượng; tên ổn định giữ vòng đời không đổi ngoài ý định; labels có schema giúp người vận hành truy vấn theo trách nhiệm và môi trường. Cần kiểm tra cả ba trên đầu ra template và inventory thực tế trước khi mở rộng ApplicationSet.
+Unique names let the controller manage the right objects; stable names prevent unintended lifecycle churn; schema-backed labels let operators query by responsibility and environment. All three must be verified against template outputs and actual inventory before scaling an ApplicationSet.

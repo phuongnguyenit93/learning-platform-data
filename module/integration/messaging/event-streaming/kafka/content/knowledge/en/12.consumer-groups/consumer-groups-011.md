@@ -1,32 +1,32 @@
-# Thay đổi số thành viên theo tải và tránh mở rộng vượt năng lực
+# Scaling Consumer Group Membership by Load and Avoiding Over-Scaling
 
-## Mục tiêu
+## Objectives
 
-Consumer group cho phép nhiều consumer cùng chia partition để xử lý luồng sự kiện song song. Khi lượng record tăng, thêm consumer có thể giúp giảm lag; khi tải giảm, bớt consumer giúp tiết kiệm CPU, memory và kết nối. Tuy nhiên, tăng số member không làm Kafka xử lý nhanh hơn vô hạn. Số partition, tốc độ xử lý của từng consumer, broker, network và hệ thống downstream đều đặt giới hạn cho khả năng mở rộng.
+A consumer group allows multiple consumers to share partitions and process an event stream in parallel. When record volume rises, adding consumers can help reduce lag; when load drops, removing consumers saves CPU, memory, and connections. However, adding members does not make Kafka process infinitely faster. Partition count, individual consumer processing speed, brokers, network, and downstream systems all impose limits on scalability.
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích cách Kafka phân partition cho member khi số consumer thay đổi.
-- Ước lượng số consumer hữu ích dựa trên partition count và năng lực xử lý.
-- Phân biệt scale-out consumer với việc tăng partition hoặc tạo consumer group mới.
-- Dùng consumer lag, tốc độ vào/ra và tài nguyên hệ thống để quyết định scale.
-- Thiết kế ngưỡng scale-out/scale-in có thời gian ổn định và cooldown để tránh dao động.
-- Nhận biết khi nào bottleneck nằm ở partition, broker, consumer hay downstream.
-- Mở rộng và thu hẹp Spring Kafka/Kubernetes một cách có kiểm soát.
+- Explain how Kafka distributes partitions to members when consumer counts change.
+- Estimate useful consumer counts based on partition count and processing capacity.
+- Distinguish scaling out consumers from increasing partitions or creating a new consumer group.
+- Use consumer lag, ingress/egress rates, and system resources to drive scaling decisions.
+- Design scale-out and scale-in thresholds with stabilization windows and cooldowns to avoid oscillation.
+- Identify when the bottleneck lies in partitions, brokers, consumers, or downstream systems.
+- Scale Spring Kafka and Kubernetes deployments up and down in a controlled way.
 
-## 1. Consumer group mở rộng bằng cách chia partition
+## 1. How a Consumer Group Scales by Sharing Partitions
 
-Kafka phân phối các partition của topic đã subscribe cho các member trong cùng một consumer group. Mỗi partition tại một thời điểm chỉ được giao cho tối đa một member trong group. Một member có thể nhận nhiều partition; nếu số member lớn hơn số partition được phân phối, một số member sẽ không có partition để xử lý.
+Kafka distributes subscribed topic partitions across members within the same consumer group. At any given time, each partition is assigned to at most one member in the group. A member can receive multiple partitions; if there are more members than assignable partitions, some members will have no partitions to process.
 
-Ví dụ topic `orders` có sáu partition:
+For example, topic `orders` has six partitions:
 
-| Số member | Phân phối minh họa | Kết quả |
+| Member count | Illustrative distribution | Outcome |
 |---:|---|---|
-| 1 | Member A nhận P0–P5 | Một consumer xử lý toàn bộ partition |
-| 2 | A nhận P0–P2, B nhận P3–P5 | Hai member chia tải |
-| 3 | Mỗi member nhận hai partition | Có thêm mức song song |
-| 6 | Mỗi member nhận một partition | Đạt tối đa sáu member có partition |
-| 8 | Sáu member có partition, hai member rảnh | Thêm hai member không tăng song song đọc topic này |
+| 1 | Member A receives P0–P5 | One consumer handles all partitions |
+| 2 | A receives P0–P2, B receives P3–P5 | Two members share the load |
+| 3 | Each member receives two partitions | Additional parallelism |
+| 6 | Each member receives one partition | Reaches maximum of six members with partitions |
+| 8 | Six members have partitions, two members idle | Adding two more members does not increase read parallelism for this topic |
 
 ```mermaid
 flowchart TB
@@ -48,199 +48,199 @@ flowchart TB
     T --> G8
 ```
 
-Với một topic có `P` partition và một group có `N` member, số member có thể nhận ít nhất một partition không vượt quá `min(N, P)`. Đây là giới hạn song song theo partition của topic đó, không phải lời khuyên luôn đặt `N=P`. Một consumer có thể xử lý nhiều partition; số member phù hợp còn tùy năng lực CPU, memory, I/O, thời gian xử lý và yêu cầu vận hành.
+For a topic with `P` partitions and a group with `N` members, the number of members that can receive at least one partition cannot exceed `min(N, P)`. This is the partition-level parallelism bound for that topic, not a recommendation to always set `N=P`. One consumer can process multiple partitions; the right member count also depends on CPU, memory, I/O, processing duration, and operational requirements.
 
-Nếu group subscribe nhiều topic, cần xét tổng số partition được subscribe và assignment thực tế trên tất cả topic. Một consumer không có partition của topic A vẫn có thể nhận partition của topic B.
+If a group subscribes to multiple topics, consider the total number of subscribed partitions and actual assignments across all topics. A consumer with no partitions from topic A may still receive partitions from topic B.
 
-## 2. Scale-out, scale-in và rebalance
+## 2. Scale-Out, Scale-In, and Rebalances
 
-Khi thêm member có cùng `group.id`, Kafka group coordinator đưa member mới vào group và thực hiện rebalance để phân phối lại partition. Khi member rời group, coordinator cũng phải phân phối lại partition của member đó cho các member còn lại.
+When a member with the same `group.id` is added, the Kafka group coordinator admits the new member and triggers a rebalance to redistribute partitions. When a member leaves the group, the coordinator must also reassign that member's partitions to remaining members.
 
 ```mermaid
 sequenceDiagram
     participant A as Consumer A
-    participant B as Consumer B mới
+    participant B as New Consumer B
     participant C as Group coordinator
     participant K as Kafka brokers
-    A->>C: Đang ở group orders-service
-    B->>C: Join group cùng group.id
-    C->>A: Bắt đầu rebalance
-    C->>B: Tham gia rebalance
-    A->>C: Sync assignment mới
-    B->>C: Sync assignment mới
-    C-->>A: Assignment mới
-    C-->>B: Assignment mới
-    A->>K: Tiếp tục poll partition được giao
-    B->>K: Bắt đầu poll partition mới
+    A->>C: In group orders-service
+    B->>C: Join group with same group.id
+    C->>A: Start rebalance
+    C->>B: Join rebalance
+    A->>C: Sync new assignment
+    B->>C: Sync new assignment
+    C-->>A: New assignment
+    C-->>B: New assignment
+    A->>K: Resume polling assigned partitions
+    B->>K: Begin polling newly assigned partitions
 ```
 
-Trong quá trình rebalance, một số partition có thể tạm dừng xử lý. Vì vậy scale-out không tạo thêm năng lực tức thời ngay khi tăng replica. Ứng dụng cần thời gian để thành viên gia nhập, hoàn tất assignment và bắt đầu tiêu thụ.
+During a rebalance, processing on some partitions may pause temporarily. Consequently, scaling out does not create instantaneous extra capacity the moment a replica starts. The application needs time for the member to join, finish assignment, and begin consuming.
 
-### 2.1. Scale-out
+### 2.1. Scale-Out
 
-Scale-out là tăng số consumer member trong cùng group. Tất cả instance cần dùng cùng `group.id` để chia nhau partition. Sau rebalance, các partition được phân phối lại theo assignor đã thương lượng.
+Scale-out means increasing the number of consumer members in the same group. All instances must share the same `group.id` to split partitions. After rebalancing, partitions are redistributed according to the negotiated assignor.
 
-Ví dụ topic có 12 partition, group có ba member. Tăng lên sáu member có thể giảm số partition mỗi member từ khoảng bốn xuống khoảng hai, giúp tăng song song nếu mỗi member trước đó đã gần chạm giới hạn xử lý.
+For example, a topic has 12 partitions and a group has three members. Scaling to six members reduces partitions per member from roughly four to roughly two, increasing parallelism if each member was previously near its processing limit.
 
-### 2.2. Scale-in
+### 2.2. Scale-In
 
-Scale-in là giảm số member. Member bị dừng cần rời group có kiểm soát để Kafka giao partition cho các member còn lại. Nếu process bị kill đột ngột, group phát hiện member mất kết nối theo cơ chế heartbeat/session và thực hiện rebalance sau đó.
+Scale-in means reducing the number of members. Stopped members should leave the group cleanly so Kafka hands partitions over to remaining members. If a process is killed abruptly, the group detects the lost member via heartbeats/session timeout and triggers a rebalance afterward.
 
-Trước khi dừng member, ứng dụng nên:
+Before stopping a member, the application should:
 
-1. Ngừng nhận công việc mới hoặc ngừng dispatch record mới theo lifecycle của ứng dụng.
-2. Hoàn tất hoặc xử lý an toàn các record đang chạy trong khoảng thời gian shutdown cho phép.
-3. Commit offset đã xử lý thành công theo chính sách của consumer.
-4. Đóng consumer để rời group sạch sẽ.
-5. Để member còn lại nhận partition được phân phối lại.
+1. Stop accepting new work or stop dispatching new records per the application lifecycle.
+2. Complete or safely wind down in-flight records within the allowed shutdown window.
+3. Commit successfully processed offsets according to the consumer's commit policy.
+4. Close the consumer to leave the group cleanly.
+5. Let remaining members take over the reassigned partitions.
 
-Nếu không kịp hoàn tất công việc trước khi shutdown, không commit offset của record chưa xử lý xong. Record có thể được đọc lại; consumer phải idempotent để tránh side effect trùng.
+If in-flight work cannot finish before shutdown, do not commit offsets for incomplete records. Those records may be re-read; consumers must be idempotent to prevent duplicate side effects.
 
-### 2.3. Rebalance có chi phí
+### 2.3. Rebalances Have a Cost
 
-Thay đổi số member thường làm group rebalance. Nếu scale lên xuống liên tục, hệ thống dành nhiều thời gian chuyển partition thay vì xử lý record. Với workload biến động nhanh, autoscaler cần ngưỡng ổn định, cửa sổ quan sát và cooldown để tránh thrashing.
+Changing the member count typically triggers a group rebalance. If scaling up and down continuously, the system spends significant time shifting partitions instead of processing records. For rapidly fluctuating workloads, an autoscaler needs stabilization thresholds, observation windows, and cooldowns to avoid thrashing.
 
-Cooperative assignment có thể giảm số partition phải thu hồi trong một lần rebalance so với eager assignment, nhưng không xóa bỏ mọi chi phí rebalance. Có thể cân nhắc `CooperativeStickyAssignor` nếu phiên bản Kafka client và toàn bộ member trong group hỗ trợ cấu hình tương thích.
+Cooperative assignment can reduce how many partitions must be revoked during a rebalance compared to eager assignment, yet it does not eliminate all rebalance overhead. Consider `CooperativeStickyAssignor` if your Kafka client version and all members in the group support compatible configurations.
 
-## 3. Giới hạn mở rộng do partition
+## 3. Scaling Limits Imposed by Partitions
 
-Partition là đơn vị song song cơ bản của consumer group. Nếu topic chỉ có bốn partition, tăng group lên mười consumer không tạo ra mười luồng đọc độc lập cho topic đó. Tối đa bốn member nhận partition; các member còn lại rảnh.
+Partitions are the fundamental unit of parallelism for a consumer group. If a topic only has four partitions, scaling a group to ten consumers does not create ten independent reading streams for that topic. At most four members receive partitions; the rest sit idle.
 
-| Tình huống | Có nên tăng consumer? | Hướng xử lý |
+| Scenario | Should you add consumers? | Action |
 |---|---|---|
-| 12 partition, 2 consumer đều CPU cao và lag tăng | Có thể | Scale-out từng bước, theo dõi throughput sau rebalance |
-| 6 partition, 6 consumer nhưng lag vẫn tăng | Thêm consumer thường không giúp | Kiểm tra xử lý mỗi partition, broker, key skew và downstream |
-| 6 partition, 10 consumer, 4 member idle | Không | Giảm member hoặc tăng partition nếu workload và ordering cho phép |
-| 1 partition có lag cao, các partition khác gần bằng 0 | Thêm member có thể không giúp | Tìm hot key/partition; xem lại key distribution và thiết kế partition |
-| Broker fetch/network đã bão hòa | Thêm consumer có thể làm tệ hơn | Tối ưu broker/network, batch, compression hoặc mở rộng cluster |
+| 12 partitions, 2 consumers both at high CPU with rising lag | Possibly | Scale out incrementally, monitor throughput after rebalance |
+| 6 partitions, 6 consumers yet lag keeps rising | Adding consumers usually does not help | Inspect per-partition processing, brokers, key skew, and downstream |
+| 6 partitions, 10 consumers, 4 idle members | No | Reduce members or expand partitions if workload and ordering allow |
+| 1 partition has high lag, others near 0 | Adding members probably will not help | Check for hot keys/partitions; review key distribution and partition design |
+| Broker fetch/network already saturated | Adding consumers can make it worse | Optimize brokers/network, batching, compression, or expand cluster |
 
-### 3.1. Khi nào cần tăng partition?
+### 3.1. When Do You Need to Increase Partitions?
 
-Nếu số partition hiện tại thấp hơn mức song song cần thiết, có thể cân nhắc tăng partition. Đây là thay đổi ở topic, khác với tăng số consumer. Việc tăng partition có các hệ quả:
+If the current partition count is lower than required parallelism, you can consider expanding partitions. This is a topic-level change, distinct from adding consumers. Increasing partitions has consequences:
 
-- Kafka không tự di chuyển record cũ sang partition mới; dữ liệu hiện tại vẫn nằm ở partition cũ.
-- Với partitioner theo key mặc định, thay đổi số partition có thể làm key mới được ánh xạ sang partition khác. Các event cùng key được ghi trước và sau thay đổi có thể nằm ở hai partition khác nhau, ảnh hưởng ordering theo aggregate.
-- Tăng partition làm tăng metadata, file log, replica traffic và chi phí broker.
-- Số partition nên được lập kế hoạch theo throughput, số consumer tối đa, retention, replication và giới hạn hạ tầng.
+- Kafka does not automatically move existing records to new partitions; existing data stays in the original partitions.
+- With the default key-based partitioner, changing partition count can map keys to different partitions. Events with the same key written before and after the change can end up in different partitions, affecting per-aggregate ordering.
+- Adding partitions increases metadata, log files, replica traffic, and broker overhead.
+- Partition counts should be planned around throughput, maximum consumer count, retention, replication, and infrastructure limits.
 
-Không tăng partition chỉ để giải quyết một consumer chậm do database hoặc HTTP service downstream. Hãy tìm bottleneck trước khi thay đổi topology topic.
+Do not expand partitions just to fix a consumer slowed down by a downstream database or HTTP service. Locate the bottleneck before changing topic topology.
 
-## 4. Không nhầm scale-out với tạo group mới
+## 4. Do Not Confuse Scaling Out with Creating a New Group
 
-Các instance cần cùng `group.id` để chia partition. Nếu mỗi replica của ứng dụng dùng một group ID khác nhau, Kafka xem chúng là các consumer group độc lập. Mỗi group sẽ nhận toàn bộ luồng topic theo assignment riêng.
+Instances must share the same `group.id` to split partitions. If each application replica uses a different group ID, Kafka treats them as independent consumer groups. Each group receives the entire topic stream under its own assignment.
 
-| Thay đổi | Hành vi Kafka | Mục đích thường dùng |
+| Change | Kafka behavior | Common purpose |
 |---|---|---|
-| Tăng số instance, giữ nguyên `group.id` | Các instance chia partition trong một group | Scale-out một ứng dụng xử lý |
-| Tăng số instance, mỗi instance có `group.id` khác | Mỗi group đọc toàn bộ topic độc lập | Nhiều ứng dụng/projection cần nhận toàn bộ event |
-| Tăng concurrency của listener nhưng giữ group ID | Tạo thêm consumer member trong group | Tăng song song trong một instance ứng dụng |
-| Tăng partition count | Tăng số đơn vị có thể phân phối | Tăng giới hạn song song của topic, kèm hệ quả ordering và vận hành |
+| Increase instances, keep same `group.id` | Instances split partitions within one group | Scaling out a single processing application |
+| Increase instances, each with different `group.id` | Each group reads the entire topic independently | Multiple applications/projections each needing all events |
+| Increase listener concurrency while keeping group ID | Creates additional consumer members in the group | Increasing parallelism inside a single application instance |
+| Increase partition count | Increases the number of distributable units | Raising the topic's parallelism limit, with ordering and operational effects |
 
-Ví dụ ba pod cùng dùng `group.id=orders-projection` sẽ chia partition. Nếu pod thứ nhất dùng `orders-projection-1`, pod thứ hai dùng `orders-projection-2`, pod thứ ba dùng `orders-projection-3`, mỗi pod nhận toàn bộ luồng và có thể tạo ba lần side effect. Đây thường là lỗi cấu hình khi mục tiêu là scale-out.
+For example, three pods using `group.id=orders-projection` share partitions. If pod 1 uses `orders-projection-1`, pod 2 uses `orders-projection-2`, and pod 3 uses `orders-projection-3`, each pod receives the entire stream and can produce triple side effects. This is usually a configuration mistake when the intent was to scale out.
 
-## 5. Đo tải trước khi quyết định số consumer
+## 5. Measure Load Before Deciding Consumer Count
 
-Không nên scale chỉ dựa trên CPU hoặc một giá trị lag tại một thời điểm. Hãy theo dõi đồng thời tốc độ record đi vào, tốc độ xử lý, lag theo partition, tuổi của record cũ nhất và năng lực các hệ thống phụ thuộc.
+Do not scale based solely on CPU or a single point-in-time lag figure. Monitor ingress record rate, processing rate, per-partition lag, oldest record age, and dependency capacity together.
 
-### 5.1. Các chỉ số quan trọng
+### 5.1. Key Metrics
 
-| Chỉ số | Ý nghĩa | Dùng để quyết định |
+| Metric | Meaning | Used to decide |
 |---|---|---|
-| Consumer lag theo partition | Khoảng cách giữa log end offset và committed offset | Xác định partition nào đang tụt lại |
-| Lag growth rate | Lag tăng hay giảm theo thời gian | Xác định consumer có theo kịp tốc độ producer không |
-| Oldest record age | Tuổi của record chưa xử lý lâu nhất | Đánh giá SLA độ trễ nghiệp vụ |
-| Records consumed rate | Tốc độ consumer nhận/xử lý record | So sánh năng lực với tốc độ đầu vào |
-| Processing latency | Thời gian xử lý một record/batch | Phát hiện consumer hoặc downstream chậm |
-| CPU và heap | Mức sử dụng tài nguyên consumer | Xem còn dư năng lực để scale trong instance không |
-| GC pause | Thời gian JVM dừng để garbage collection | Nhận biết memory pressure |
-| Fetch/request latency | Độ trễ lấy dữ liệu từ broker | Phân biệt bottleneck ở Kafka/network |
-| Rebalance count/duration | Tần suất và thời gian rebalance | Phát hiện scale dao động hoặc member không ổn định |
-| Downstream latency/error | Độ trễ và lỗi database/API đích | Tránh scale consumer làm quá tải dependency |
+| Consumer lag per partition | Distance between log end offset and committed offset | Identify which partitions are falling behind |
+| Lag growth rate | Whether lag is growing or shrinking over time | Determine whether consumers keep up with producer rate |
+| Oldest record age | Age of the oldest unprocessed record | Evaluate business latency SLA compliance |
+| Records consumed rate | Rate at which consumers receive/process records | Compare processing capacity against ingress rate |
+| Processing latency | Time to process a record/batch | Detect slow consumers or downstream bottlenecks |
+| CPU and heap | Consumer resource utilization | Check whether headroom remains for in-instance scaling |
+| GC pauses | JVM pause duration for garbage collection | Spot memory pressure |
+| Fetch/request latency | Latency fetching data from brokers | Isolate Kafka/network bottlenecks |
+| Rebalance count/duration | Frequency and duration of rebalances | Detect scaling oscillation or unstable members |
+| Downstream latency/errors | Latency and error rate of target databases/APIs | Avoid scaling consumers into an overloaded dependency |
 
-Lag nên được quan sát theo từng partition. Một tổng lag lớn có thể che giấu tình trạng một partition nóng trong khi các partition khác gần như rảnh. Ngược lại, lag tăng tạm thời trong lúc rebalance không nhất thiết có nghĩa cần scale ngay.
+Observe lag per partition. A large aggregate lag can hide a single hot partition while other partitions sit nearly empty. Conversely, a brief lag spike during a rebalance does not necessarily mean you should scale immediately.
 
-### 5.2. Đo năng lực xử lý của một consumer
+### 5.2. Measuring Single-Consumer Processing Capacity
 
-Đo trong điều kiện gần với production: cùng kích thước record, cùng xử lý nghiệp vụ, cùng số partition và cùng downstream. Gọi:
+Benchmark under production-like conditions: realistic record sizes, actual business logic, matching partition counts, and realistic downstream systems. Let:
 
-- \(\lambda\): tốc độ record đi vào group (record/giây).
-- \(\mu\): năng lực xử lý bền vững của một consumer member (record/giây) trong tải thử nghiệm.
-- \(\rho\): mức sử dụng mục tiêu, nhỏ hơn 1 để giữ headroom.
-- \(N\): số member cần thiết theo ước lượng tải.
+- \(\lambda\): incoming record rate to the group (records/second).
+- \(\mu\): sustainable processing capacity of one consumer member (records/second) under load testing.
+- \(\rho\): target utilization, less than 1 to preserve headroom.
+- \(N\): estimated number of required members based on load.
 
-Ước lượng ban đầu:
+Initial estimate:
 
 \[
 N_{required} = \left\lceil \frac{\lambda}{\rho \times \mu} \right\rceil
 \]
 
-Ví dụ hệ thống nhận 4.000 record/giây. Một member xử lý ổn định 1.000 record/giây. Chọn mức sử dụng mục tiêu 70%:
+For example, the system receives 4,000 records/second. One member sustainably processes 1,000 records/second. Choose a target utilization of 70%:
 
 \[
 N_{required} = \left\lceil \frac{4000}{0.7 \times 1000} \right\rceil = 6
 \]
 
-Nếu topic có 12 partition và downstream còn đủ năng lực, sáu member là một điểm bắt đầu để thử nghiệm. Nếu topic chỉ có bốn partition, thêm lên sáu member không thể tạo sáu member cùng nhận partition của topic đó; cần xem lại partitioning hoặc giảm tốc độ đầu vào.
+If the topic has 12 partitions and downstream systems have enough capacity, six members is a reasonable starting point to test. If the topic only has four partitions, scaling to six cannot give six members partitions of that topic; revisit partitioning or reduce ingress rate.
 
-Đây chỉ là mô hình xấp xỉ. Năng lực thực tế còn phụ thuộc phân phối partition, record size, batch, key skew, số worker nội bộ và tốc độ downstream. Khi một partition nóng, tổng năng lực của các member rảnh không nhất thiết bù được bottleneck của partition đó.
+This is only an approximate model. Actual capacity depends on partition distribution, record size, batching, key skew, internal worker counts, and downstream speed. When one partition is hot, idle capacity on other members does not automatically relieve that partition's bottleneck.
 
-### 5.3. Xác định bottleneck trước khi scale
+### 5.3. Identifying the Bottleneck Before Scaling
 
-| Dấu hiệu | Bottleneck có thể | Hành động phù hợp |
+| Signal | Likely bottleneck | Appropriate action |
 |---|---|---|
-| CPU consumer cao, processing latency cao, lag tăng trên nhiều partition | Xử lý ứng dụng | Scale-out trong giới hạn partition; tối ưu code và batch |
-| CPU thấp nhưng fetch latency cao, lag nhiều partition | Broker/network hoặc fetch config | Kiểm tra broker request queue, network, disk và replication |
-| Một partition lag rất cao, các partition khác rảnh | Hot partition/key skew | Kiểm tra key, phân phối dữ liệu và thiết kế partition |
-| Consumer nhanh nhưng database connection pool bão hòa | Downstream database | Tăng/điều chỉnh năng lực database hoặc giới hạn concurrency |
-| Lag tăng trong lúc rebalance liên tục | Group membership không ổn định | Sửa autoscaling threshold, shutdown và timeout |
-| Heap/GC tăng khi tăng member | Mỗi instance có footprint lớn hoặc batch quá lớn | Giảm batch/in-flight, tăng memory hợp lý, tối ưu payload |
+| High consumer CPU, high processing latency, lag rising across many partitions | Application processing | Scale out within partition limits; optimize code and batching |
+| Low CPU yet high fetch latency, lag across many partitions | Broker/network or fetch config | Check broker request queues, network, disk, and replication |
+| One partition has huge lag, others are idle | Hot partition/key skew | Inspect keys, data distribution, and partition design |
+| Fast consumer yet saturated database connection pool | Downstream database | Increase/tune database capacity or cap concurrency |
+| Lag rises during continuous rebalances | Unstable group membership | Fix autoscaling thresholds, shutdown handling, and timeouts |
+| Heap/GC spikes as members scale | Large per-instance footprint or oversized batches | Shrink batches/in-flight work, adjust memory sensibly, optimize payloads |
 
-Không scale-out khi database đã quá tải hoặc rate limit API đã chạm ngưỡng. Thêm consumer trong trường hợp đó chỉ tăng số request đồng thời, làm downstream chậm hơn và khiến lag tiếp tục tăng.
+Do not scale out when the database is already overloaded or API rate limits are hit. Adding consumers in that situation only increases concurrent requests, slows downstream further, and drives lag even higher.
 
-## 6. Chính sách autoscaling có hysteresis
+## 6. Autoscaling Policy with Hysteresis
 
-Autoscaler nên phản ứng với xu hướng tải trong một cửa sổ thời gian, không phản ứng với một mẫu đo đơn lẻ. Dùng ngưỡng scale-out và scale-in khác nhau để tránh dao động quanh cùng một điểm.
+An autoscaler should react to load trends over a time window, not a single metric sample. Use distinct scale-out and scale-in thresholds to prevent oscillating around the same point.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Lag tăng liên tục 5 phút và oldest record age vượt SLO; CPU consumer còn headroom; downstream khỏe | Tăng 1–2 member |
-| Lag ổn định hoặc giảm, processing latency trong SLO | Giữ nguyên số member |
-| Lag thấp liên tục 15 phút, CPU thấp và queue không tăng | Giảm 1 member |
-| Vừa scale xong | Chờ cooldown trước quyết định scale tiếp |
-| Số member đã đạt giới hạn partition hữu ích | Không tăng member; chẩn đoán partition/broker/downstream |
-| Downstream error/latency vượt ngưỡng | Dừng scale-out hoặc giảm concurrency để bảo vệ dependency |
+| Lag climbs steadily for 5 minutes and oldest record age breaches SLO; consumer CPU has headroom; downstream is healthy | Add 1–2 members |
+| Lag is stable or draining, processing latency within SLO | Hold current member count |
+| Lag stays low for 15 minutes, low CPU, and queues not growing | Remove 1 member |
+| Just completed a scaling action | Wait for cooldown before next scaling decision |
+| Member count reached useful partition limit | Do not add members; diagnose partitions/brokers/downstream |
+| Downstream errors/latency breach threshold | Halt scale-out or reduce concurrency to protect dependencies |
 
-Các khoảng 5/15 phút và số member là ví dụ. Hãy điều chỉnh theo tốc độ biến động tải và thời gian rebalance của cluster.
+The 5/15-minute windows and member steps are examples. Tune them to match your load volatility and cluster rebalance duration.
 
-### 6.1. Scale-out từng bước
+### 6.1. Incremental Scale-Out
 
-Tăng một lượng member vừa phải, chờ rebalance hoàn tất và đo lại throughput/lag. Nếu throughput không tăng tương ứng, dừng tăng và kiểm tra bottleneck. Tăng gấp nhiều lần có thể gây rebalance lớn, tạo nhiều kết nối cùng lúc và làm broker/downstream nhận burst tải.
+Add a modest number of members, wait for the rebalance to finish, and re-measure throughput/lag. If throughput does not rise correspondingly, stop scaling up and inspect bottlenecks. Multiplying replicas abruptly can cause large rebalances, burst connections, and overwhelm brokers or downstream services.
 
-### 6.2. Scale-in thận trọng
+### 6.2. Cautious Scale-In
 
-Scale-in chậm hơn scale-out để tránh member bị dừng trong khi partition đang xử lý batch dài. Xác nhận lag thấp, không có tác vụ quá hạn và các instance có thể shutdown graceful. Nếu workload có đợt tăng theo chu kỳ, đặt minimum replica đủ để hấp thụ burst và tránh cold start quá lâu.
+Scale in more slowly than scaling out to avoid stopping members mid-batch on long-running partitions. Verify low lag, no overdue tasks, and clean graceful shutdown. If the workload experiences periodic bursts, set minimum replicas high enough to absorb bursts and avoid slow cold starts.
 
-### 6.3. Giới hạn trên và dưới
+### 6.3. Upper and Lower Bounds
 
-Thiết lập:
+Configure:
 
-- Minimum member để duy trì mức xử lý nền và yêu cầu availability.
-- Maximum member không vượt nhu cầu partition hữu ích, đồng thời phù hợp CPU, memory, broker connection và downstream capacity.
-- Cooldown sau scale-out/scale-in.
-- Giới hạn tốc độ tăng/giảm member trong một khoảng thời gian.
-- Hành vi khi metric không có dữ liệu: giữ trạng thái an toàn hoặc dùng fallback đã kiểm thử, không mặc định scale vô hạn.
+- Minimum members to sustain baseline processing and availability requirements.
+- Maximum members not exceeding useful partition demand while fitting CPU, memory, broker connections, and downstream capacity.
+- Cooldown after scale-out/scale-in.
+- Rate limits on member additions/removals over a time window.
+- Missing-metrics behavior: hold a safe state or use a tested fallback; never default to scaling unboundedly.
 
-## 7. Spring Kafka: concurrency và số instance ứng dụng
+## 7. Spring Kafka: Concurrency and Application Instance Count
 
-Spring Kafka có thể tăng số consumer thông qua `concurrency` của listener container. Khi triển khai nhiều instance ứng dụng (ví dụ nhiều pod), tổng số consumer member là tích của số instance và concurrency trên mỗi instance, nếu mỗi listener container đều có cấu hình đó.
+Spring Kafka can increase consumers through listener container `concurrency`. When deploying multiple application instances (such as multiple pods), total consumer members equal the product of instance count and per-instance concurrency, assuming each listener container uses that configuration.
 
 \[
 N_{members} = N_{instances} \times concurrency
 \]
 
-Ví dụ ba pod, mỗi pod có `concurrency=2`, tạo tổng cộng sáu consumer member trong group.
+For example, three pods each with `concurrency=2` create six total consumer members in the group.
 
 ```yaml
 spring:
@@ -268,20 +268,20 @@ public void onOrder(ConsumerRecord<String, String> record) {
 }
 ```
 
-Nếu ứng dụng chạy ba pod và `app.kafka.listener-concurrency=2`, group có sáu member. Khi scale Kubernetes deployment lên năm pod, tổng member thành mười. Nếu topic chỉ có sáu partition, tối đa sáu member nhận partition; các member còn lại idle.
+If the application runs three pods and `app.kafka.listener-concurrency=2`, the group has six members. Scaling the Kubernetes deployment to five pods raises total members to ten. If the topic only has six partitions, at most six members receive partitions; the remaining members sit idle.
 
-Hãy chọn một trong hai trục scale hoặc phối hợp có chủ đích:
+Choose one scaling axis or coordinate both deliberately:
 
-- Tăng số pod để có thêm CPU/memory và failure isolation.
-- Tăng `concurrency` để tạo thêm consumer thread trong mỗi pod.
+- Increase pod count for extra CPU/memory and failure isolation.
+- Increase `concurrency` to create more consumer threads per pod.
 
-Tăng cả hai cùng lúc có thể nhân số member nhanh hơn dự kiến. Hãy tính tổng member trước khi thay đổi deployment.
+Raising both simultaneously can multiply member count faster than expected. Calculate total members before changing deployment settings.
 
-## 8. Kubernetes và graceful scale-in
+## 8. Kubernetes and Graceful Scale-In
 
-Khi autoscaler giảm số pod, Kubernetes gửi `SIGTERM` và chờ trong `terminationGracePeriodSeconds` trước khi force kill. Consumer cần thời gian dừng nhận công việc, hoàn tất record đang xử lý và đóng Kafka consumer.
+When the autoscaler scales pods down, Kubernetes sends `SIGTERM` and waits `terminationGracePeriodSeconds` before force-killing. Consumers need time to stop accepting new work, finish in-flight records, and close Kafka consumers.
 
-Ví dụ cấu hình deployment rút gọn:
+Abbreviated deployment configuration example:
 
 ```yaml
 spec:
@@ -299,198 +299,198 @@ spec:
               value: "2"
 ```
 
-`replicas=3` và concurrency bằng hai tạo sáu member. Thời gian grace 60 giây chỉ là ví dụ; phải đủ cho shutdown thực tế nhưng không giữ pod quá lâu.
+`replicas=3` and concurrency of two create six members. A 60-second grace period is an example; it must cover real shutdown needs without holding pods unnecessarily long.
 
-Với Spring Kafka, cấu hình container shutdown timeout và xử lý listener đang chạy cần phù hợp phiên bản. Ứng dụng phải đóng context đúng lifecycle để listener container dừng poll và commit theo AckMode. Không chỉ dựa vào Kubernetes để tự bảo đảm offset được commit.
+With Spring Kafka, configure container shutdown timeouts and in-flight listener handling appropriately for your version. The application must close its context cleanly along its lifecycle so the listener container stops polling and commits per `AckMode`. Do not rely on Kubernetes alone to ensure offsets are committed.
 
-### 8.1. Static membership có phù hợp autoscaling không?
+### 8.1. Does Static Membership Fit Autoscaling?
 
-`group.instance.id` cho phép consumer dùng static membership. Nếu một member tạm thời restart với cùng instance ID trong thời gian session phù hợp, Kafka có thể tránh rebalance không cần thiết. Tuy nhiên:
+`group.instance.id` enables static membership for consumers. If a member restarts briefly with the same instance ID within the session window, Kafka can avoid unnecessary rebalances. However:
 
-- Mỗi member phải có `group.instance.id` duy nhất trong group.
-- ID cần ổn định cho đúng logical instance; không dùng cùng một ID cho nhiều pod đồng thời.
-- Nếu pod autoscaling tạo instance mới với ID mới, đó vẫn là member mới và group cần rebalance.
-- Static membership có thể trì hoãn phát hiện member biến mất trong một số tình huống; cần cân nhắc session timeout và thời gian shutdown.
+- Each member must have a unique `group.instance.id` within the group.
+- IDs must stay stable for the same logical instance; never share one ID across multiple concurrent pods.
+- If pod autoscaling creates a new instance with a new ID, it is still a new member and the group must rebalance.
+- Static membership can delay detecting a disappeared member in some cases; weigh session timeout and shutdown duration.
 
-Không bật static membership bằng cách gán cùng một giá trị cố định cho mọi replica. Nếu dùng Kubernetes StatefulSet, ordinal có thể tạo ID ổn định cho từng pod, nhưng vẫn phải xử lý thay đổi số replica và vòng đời instance cẩn thận.
+Never enable static membership by assigning the same fixed value to every replica. With Kubernetes StatefulSets, ordinals can yield stable IDs per pod, yet replica count changes and instance lifecycles still require careful handling.
 
-## 9. Thực hành scale consumer theo tải
+## 9. Hands-On: Scaling Consumers by Load
 
-Phần lab dùng topic `orders` có sáu partition và một consumer group `orders-lab`. Có thể chạy consumer Java/Spring Boot trên máy local hoặc nhiều container. Mọi instance cần cùng `group.id`.
+This lab uses topic `orders` with six partitions and a consumer group `orders-lab`. You can run the Java/Spring Boot consumer locally or across multiple containers. Every instance must use the same `group.id`.
 
-### 9.1. Xác nhận partition count
+### 9.1. Verify Partition Count
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic orders
 ```
 
-Ghi lại số partition và broker leader. Với bài lab này giả sử topic có sáu partition.
+Record the partition count and broker leaders. For this lab, assume the topic has six partitions.
 
-### 9.2. Chạy một consumer member
+### 9.2. Run One Consumer Member
 
-Khởi động một instance ứng dụng với:
+Start one application instance with:
 
 ```properties
 spring.kafka.consumer.group-id=orders-lab
 spring.kafka.listener.concurrency=1
 ```
 
-Gửi record đều đặn vào topic và quan sát lag:
+Produce records steadily to the topic and inspect lag:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-lab
 ```
 
-Ghi lại records consumed rate, lag theo partition, CPU và thời gian xử lý.
+Record records consumed rate, per-partition lag, CPU, and processing duration.
 
-### 9.3. Tăng lên ba rồi sáu member
+### 9.3. Scale Up to Three, Then Six Members
 
-Khởi động thêm instance với cùng group ID, trước tiên tổng concurrency là ba, sau đó là sáu. Mỗi lần thay đổi:
+Start additional instances with the same group ID—first reaching total concurrency of three, then six. After each change:
 
-1. Chờ rebalance kết thúc.
-2. Xem assignment bằng lệnh:
+1. Wait for rebalancing to complete.
+2. Inspect assignments with:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-lab --members --verbose
 ```
 
-3. Ghi nhận số partition mỗi member, lag, throughput, processing latency và CPU.
-4. So sánh thời gian hệ thống cần để bắt kịp sau khi tải producer ổn định.
+3. Record partitions per member, lag, throughput, processing latency, and CPU.
+4. Compare how quickly the system catches up once producer load stabilizes.
 
-### 9.4. Tăng vượt sáu member
+### 9.4. Scale Past Six Members
 
-Tăng tổng số member lên tám. Quan sát rằng topic chỉ có sáu partition nên có tối đa sáu member nhận partition; hai member còn lại không có assignment từ topic này. Nếu group subscribe thêm topic khác, hãy xem assignment tổng thể trước khi kết luận member idle.
+Increase total members to eight. Observe that because the topic only has six partitions, at most six members receive partitions; the remaining two receive no assignment from this topic. If the group subscribes to additional topics, check overall assignments before concluding a member is idle.
 
-Giảm số member về ba hoặc một. Quan sát rebalance, lag tăng tạm thời và khả năng các member còn lại xử lý tải. Thử shutdown graceful và so sánh với việc dừng process đột ngột trong môi trường lab.
+Scale back down to three or one member. Observe the rebalance, temporary lag bump, and remaining members' ability to handle load. Test graceful shutdown and compare it against killing a process abruptly in the lab environment.
 
-### 9.5. Bảng kết quả
+### 9.5. Results Table
 
-| Tổng member | Active member dự kiến | Partition/member trung bình | Throughput | Lag sau ổn định | Ghi chú |
+| Total members | Expected active members | Avg partitions/member | Throughput | Stabilized lag | Notes |
 |---:|---:|---:|---:|---:|---|
-| 1 | 1 | 6 | Đo thực tế | Đo thực tế | Baseline |
-| 3 | 3 | 2 | Đo thực tế | Đo thực tế | Scale-out |
-| 6 | Tối đa 6 | 1 | Đo thực tế | Đo thực tế | Tối đa member có partition |
-| 8 | Tối đa 6 | Một số member idle | Đo thực tế | Đo thực tế | Kiểm tra overscaling |
+| 1 | 1 | 6 | Measure live | Measure live | Baseline |
+| 3 | 3 | 2 | Measure live | Measure live | Scale-out |
+| 6 | Up to 6 | 1 | Measure live | Measure live | Max members with partitions |
+| 8 | Up to 6 | Some members idle | Measure live | Measure live | Check overscaling |
 
-Không điền số throughput giả định. Mục tiêu là quan sát điểm mà tăng member không còn làm throughput tăng đáng kể, hoặc làm latency/lag xấu đi do broker/downstream bị quá tải.
+Do not fill in fabricated throughput numbers. The goal is observing the point where adding members no longer yields meaningful throughput gains, or degrades latency/lag due to broker/downstream overload.
 
-## 10. Theo dõi consumer group bằng CLI và metrics
+## 10. Monitoring Consumer Groups with CLI and Metrics
 
-Liệt kê group:
+List groups:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --list
 ```
 
-Xem trạng thái và lag:
+Inspect status and lag:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-projection
 ```
 
-Xem member và partition assignment:
+Inspect members and partition assignments:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-projection --members --verbose
 ```
 
-Xem group state:
+Inspect group state:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-projection --state
 ```
 
-Trong dashboard, nên có ít nhất:
+A dashboard should include at minimum:
 
-- Tổng lag và lag lớn nhất theo partition.
-- Oldest record age hoặc consumer processing delay.
-- Records consumed rate và producer incoming rate.
-- Số member, số partition được giao và member idle.
+- Total lag and max per-partition lag.
+- Oldest record age or consumer processing delay.
+- Records consumed rate and producer incoming rate.
+- Member count, assigned partition count, and idle members.
 - Rebalance count/duration.
-- CPU, memory, GC và queue depth trên từng instance.
-- Downstream request rate, latency, error rate và connection pool usage.
+- CPU, memory, GC, and queue depth per instance.
+- Downstream request rate, latency, error rate, and connection pool usage.
 
-Lag là một chỉ báo quan trọng nhưng không phải toàn bộ SLA. Nếu consumer commit offset trước khi side effect hoàn tất, Kafka lag có thể thấp trong khi nghiệp vụ vẫn còn việc tồn đọng. Với worker pool hoặc async processing, hãy theo dõi thêm số tác vụ in-flight và oldest pending task age.
+Lag is an important indicator, not the entire SLA. If a consumer commits offsets before side effects finish, Kafka lag may read low while business work remains backed up. With worker pools or async processing, also track in-flight tasks and oldest pending task age.
 
-## 11. Các lỗi mở rộng thường gặp
+## 11. Common Scaling Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Tăng consumer nhưng throughput không tăng | Đã chạm giới hạn partition hoặc bottleneck nằm ở downstream | Kiểm tra assignment, per-partition lag, processing latency và downstream |
-| Một số consumer idle | Member nhiều hơn số partition được subscribe | Giảm member hoặc lập kế hoạch tăng partition nếu phù hợp |
-| Lag tăng mạnh sau mỗi lần scale | Rebalance thường xuyên hoặc startup chậm | Tăng cooldown, scale từng bước, kiểm tra assignor và readiness |
-| Tạo nhiều group ID ngoài ý muốn | Mỗi pod có group ID riêng | Dùng một group ID ổn định cho các instance cùng ứng dụng |
-| Database quá tải sau scale-out | Tăng consumer làm tăng concurrency tới DB | Đặt giới hạn connection/concurrency, backpressure và scale downstream |
-| Một partition luôn lag cao | Hot key hoặc dữ liệu lệch | Phân tích key distribution, thiết kế lại partition strategy nếu cần |
-| Scale-in gây xử lý lặp | Pod dừng trước khi commit hoặc side effect không idempotent | Graceful shutdown, commit đúng và deduplicate |
-| Rebalance kéo dài | Nhiều member thay đổi, xử lý revoke chậm hoặc broker/network bất ổn | Kiểm tra rebalance logs, callback và cooperative assignor |
-| Autoscaler dao động liên tục | Dùng một ngưỡng, không có cửa sổ/cooldown | Thêm hysteresis, stabilization window và giới hạn tốc độ scale |
-| Tăng partition gây ordering thay đổi | Key được ánh xạ sang partition mới | Đánh giá ordering theo aggregate và có kế hoạch migration dữ liệu |
+| Adding consumers does not boost throughput | Hit partition limit or bottleneck is downstream | Check assignments, per-partition lag, processing latency, and downstream |
+| Some consumers remain idle | More members than subscribed partitions | Reduce members or plan partition expansion if appropriate |
+| Lag spikes sharply after every scale event | Frequent rebalances or slow startup | Increase cooldown, scale incrementally, check assignor and readiness |
+| Unintended creation of multiple group IDs | Each pod has a separate group ID | Use one stable group ID across instances of the same application |
+| Database overloaded after scale-out | More consumers raised DB concurrency | Cap connections/concurrency, apply backpressure, and scale downstream |
+| One partition stays permanently high-lag | Hot key or skewed data | Analyze key distribution and redesign partition strategy if needed |
+| Scale-in causes duplicate processing | Pod stopped before committing or non-idempotent side effects | Graceful shutdown, proper commits, and deduplication |
+| Prolonged rebalances | High member churn, slow revoke handling, or unstable broker/network | Inspect rebalance logs, callbacks, and cooperative assignors |
+| Autoscaler oscillates continuously | Single threshold without window/cooldown | Add hysteresis, stabilization windows, and scale rate limits |
+| Increasing partitions alters ordering | Keys map onto new partitions | Evaluate per-aggregate ordering and plan data migration |
 
-## 12. Checklist trước khi bật autoscaling
+## 12. Checklist Before Enabling Autoscaling
 
-- [ ] Các replica cùng một ứng dụng dùng chung `group.id`.
-- [ ] Đã biết số partition được subscribe và giới hạn member có ích.
-- [ ] Đã đo throughput bền vững của một consumer trong tải gần production.
-- [ ] Có lag theo partition, lag growth và oldest record age.
-- [ ] Có metric CPU, memory, GC, processing latency và downstream saturation.
-- [ ] Scale-out chỉ xảy ra khi lag tăng bền vững và downstream còn headroom.
-- [ ] Scale-in có ngưỡng thấp hơn scale-out, stabilization window và cooldown.
-- [ ] Maximum replicas không vượt giới hạn partition hữu ích hoặc năng lực downstream.
-- [ ] Shutdown graceful, commit offset an toàn và xử lý rebalance được kiểm thử.
-- [ ] `group.instance.id` chỉ dùng khi có định danh duy nhất, ổn định cho từng member.
-- [ ] Có giới hạn tốc độ thay đổi replica để tránh rebalance liên tục.
-- [ ] Đã kiểm tra hành vi khi metrics mất hoặc autoscaler không truy cập được Kafka.
+- [ ] Replicas of the same application share a common `group.id`.
+- [ ] Subscribed partition count and useful member cap are known.
+- [ ] Sustainable single-consumer throughput has been benchmarked under production-like load.
+- [ ] Per-partition lag, lag growth, and oldest record age are monitored.
+- [ ] CPU, memory, GC, processing latency, and downstream saturation metrics exist.
+- [ ] Scale-out triggers only on sustained lag growth while downstream has headroom.
+- [ ] Scale-in has a lower threshold than scale-out, a stabilization window, and a cooldown.
+- [ ] Maximum replicas never exceed useful partition limits or downstream capacity.
+- [ ] Graceful shutdown, safe offset commits, and rebalance handling are tested.
+- [ ] `group.instance.id` is used only when unique, stable per-member identifiers exist.
+- [ ] Replica change rate limits prevent continuous rebalancing.
+- [ ] Behavior when metrics are missing or the autoscaler cannot reach Kafka is tested.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao một topic có sáu partition không thể tận dụng mười consumer member trong cùng group để đọc mười luồng song song?
-2. Scale-out consumer khác tăng partition ở những điểm nào?
-3. Vì sao các replica cùng ứng dụng phải dùng chung `group.id`?
-4. Điều gì xảy ra khi mỗi pod tự tạo một group ID riêng?
-5. Những metric nào giúp phân biệt consumer thiếu năng lực với downstream đang quá tải?
-6. Vì sao lag tổng không đủ để phát hiện một hot partition?
-7. Hysteresis và cooldown giúp tránh vấn đề gì khi autoscaling?
-8. Với Spring Kafka có ba pod và concurrency bằng hai, tổng số consumer member là bao nhiêu?
-9. Vì sao tăng partition có thể ảnh hưởng ordering theo key?
-10. Khi scale-in, ứng dụng cần làm gì với record đang xử lý và committed offset?
+1. Why can a six-partition topic not leverage ten consumer members in the same group for ten parallel streams?
+2. How does scaling out consumers differ from increasing partitions?
+3. Why must replicas of the same application share the same `group.id`?
+4. What happens when each pod generates its own group ID?
+5. Which metrics help distinguish under-provisioned consumers from an overloaded downstream system?
+6. Why is aggregate lag insufficient to detect a single hot partition?
+7. What issues do hysteresis and cooldowns prevent during autoscaling?
+8. With Spring Kafka running three pods and concurrency of two, what is the total number of consumer members?
+9. Why can increasing partitions affect per-key ordering?
+10. During scale-in, what must the application do with in-flight records and committed offsets?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): group ID, partition assignment, poll và consumer settings.
-- [Apache Kafka — Consumer Group Protocol](https://kafka.apache.org/documentation/#intro_consumers): consumer group, member, partition assignment và rebalance.
-- [Apache Kafka — Monitoring](https://kafka.apache.org/documentation/#monitoring): broker và client metrics để theo dõi tải, request và consumer.
-- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): listener concurrency, container lifecycle và consumer management.
-- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): scale số pod theo metric và hành vi autoscaling.
+- [Apache Kafka — Consumer Configurations](https://kafka.apache.org/documentation/#consumerconfigs): group ID, partition assignment, polling, and consumer settings.
+- [Apache Kafka — Consumer Group Protocol](https://kafka.apache.org/documentation/#intro_consumers): consumer groups, members, partition assignment, and rebalancing.
+- [Apache Kafka — Monitoring](https://kafka.apache.org/documentation/#monitoring): broker and client metrics for tracking load, requests, and consumers.
+- [Spring for Apache Kafka — Message Listener Containers](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html): listener concurrency, container lifecycle, and consumer management.
+- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): scaling pod counts by metrics and autoscaling behavior.
 
-> Tăng consumer chỉ giúp khi còn partition để chia và các thành phần phía sau còn đủ năng lực. Hãy scale theo lag và năng lực xử lý đo được, giữ cùng `group.id`, đồng thời giới hạn tốc độ thay đổi member để rebalance không trở thành bottleneck.
-# Thay đổi số thành viên theo tải và tránh mở rộng vượt năng lực
+> Adding consumers only helps when partitions remain to distribute and downstream components have remaining capacity. Scale based on sustained lag and measured processing capacity, keep the same `group.id`, and rate-limit membership changes so rebalances do not become the bottleneck.
+# Scaling Consumer Group Membership by Load and Avoiding Over-Scaling
 
-Consumer group cho phép nhiều consumer chia nhau đọc các partition của topic. Khi tải tăng, có thể thêm consumer để tăng khả năng xử lý song song; khi tải giảm, có thể giảm số consumer để tiết kiệm tài nguyên. Tuy nhiên, thêm thành viên không phải lúc nào cũng làm hệ thống nhanh hơn.
+A consumer group lets multiple consumers split the work of reading topic partitions. When load rises, you can add consumers to increase parallel processing capacity; when load drops, you can reduce consumers to save resources. However, adding members does not always make the system faster.
 
-Trong một consumer group thông thường, mỗi partition chỉ được gán cho tối đa một consumer tại một thời điểm. Vì vậy, số partition là giới hạn trên của số consumer có thể thực sự xử lý dữ liệu song song. Mặt khác, database, API, thread pool, CPU và network phía sau cũng có giới hạn riêng. Nếu mở rộng consumer vượt quá các giới hạn đó, hệ thống có thể tăng rebalance, retry và lỗi downstream mà throughput không tăng.
+In a standard consumer group, each partition is assigned to at most one consumer at a time. Consequently, partition count sets an upper bound on how many consumers can genuinely process data in parallel. Meanwhile, downstream databases, APIs, thread pools, CPU, and networks impose their own limits. Scaling consumers past those limits can increase rebalances, retries, and downstream errors without raising throughput.
 
-Bài học này trình bày cách xác định số consumer phù hợp theo tải, đo năng lực thực tế, thiết kế autoscaling, giảm tác động rebalance và tránh mở rộng vượt số partition hoặc năng lực xử lý của toàn hệ thống.
+This lesson explains how to size consumer counts for load, measure real capacity, design autoscaling, reduce rebalance impact, and avoid scaling beyond partition counts or overall system processing capacity.
 
-## 1. Consumer group chia tải như thế nào?
+## 1. How Does a Consumer Group Share Load?
 
-Các consumer có cùng `group.id` thuộc một consumer group. Kafka phân công partition của các topic mà group đăng ký cho các consumer member. Trong một consumer group thông thường, một partition chỉ được một member sở hữu tại một thời điểm; nhiều consumer group khác nhau vẫn có thể đọc cùng partition độc lập.
+Consumers sharing the same `group.id` belong to one consumer group. Kafka assigns partitions of subscribed topics to consumer members. In a standard consumer group, a partition is owned by only one member at a time; multiple distinct consumer groups can still read the same partitions independently.
 
-Ví dụ topic `orders` có 6 partition và group `orders-processor` có 3 consumer:
+For example, topic `orders` has 6 partitions and group `orders-processor` has 3 consumers:
 
-| Consumer | Partition được gán |
+| Consumer | Assigned partitions |
 |---|---|
 | Consumer A | orders-0, orders-1 |
 | Consumer B | orders-2, orders-3 |
 | Consumer C | orders-4, orders-5 |
 
-Nếu tăng group lên 6 consumer, mỗi consumer có thể nhận một partition. Nếu tăng lên 8 consumer, ít nhất 2 consumer không có partition để đọc.
+If the group scales to 6 consumers, each consumer can receive one partition. If scaled to 8 consumers, at least 2 consumers have no partitions to read.
 
 ~~~mermaid
 flowchart TD
@@ -500,417 +500,417 @@ flowchart TD
     G --> C["Consumer C: P4, P5"]
 ~~~
 
-Kafka thực hiện phân công khi group join, leave hoặc khi số partition thay đổi. Quá trình phân công lại được gọi là **rebalance**.
+Kafka computes assignments on group joins, leaves, or partition count changes. Reassignment is called a **rebalance**.
 
-### 1.1. Giới hạn song song theo số partition
+### 1.1. Parallelism Limit Imposed by Partition Count
 
-Với một group chỉ đọc một topic có P partition:
+For a group reading a single topic with P partitions:
 
 \[
 N_{\text{active}} \leq \min(N_{\text{consumer}}, P)
 \]
 
-Với group đăng ký nhiều topic, giới hạn trên được tính theo tổng số partition mà group được phép đọc:
+For a group subscribed to multiple topics, the upper bound is based on the total partitions the group is eligible to read:
 
 \[
 N_{\text{active}} \leq \min(N_{\text{consumer}}, P_{\text{total}})
 \]
 
-Đây là giới hạn lý thuyết. Assignment strategy, subscription và cách phân bố partition có thể khiến số partition thực tế giữa các member không hoàn toàn bằng nhau.
+This is a theoretical upper bound. Assignment strategies, subscriptions, and partition distributions can result in unequal partition counts across members.
 
-Ví dụ:
+Example:
 
-| Số partition | Số consumer | Consumer có partition | Consumer rảnh |
+| Partition count | Consumer count | Consumers with partitions | Idle consumers |
 |---:|---:|---:|---:|
 | 6 | 2 | 2 | 0 |
 | 6 | 3 | 3 | 0 |
 | 6 | 6 | 6 | 0 |
-| 6 | 8 | Tối đa 6 | Tối thiểu 2 |
-| 6 | 12 | Tối đa 6 | Tối thiểu 6 |
+| 6 | 8 | Up to 6 | At least 2 |
+| 6 | 12 | Up to 6 | At least 6 |
 
-Tăng consumer từ 3 lên 6 có thể tăng mức song song. Tăng từ 6 lên 12 không tăng mức song song của topic này vì chỉ có 6 partition.
+Scaling consumers from 3 to 6 can boost parallelism. Scaling from 6 to 12 does not increase parallelism for this topic because only 6 partitions exist.
 
-Consumer dư thừa vẫn tham gia group membership và có thể làm tăng chi phí quản lý group. Không nên tạo nhiều member hơn số partition chỉ với kỳ vọng tăng throughput.
+Excess consumers still participate in group membership and can increase group management overhead. Do not create more members than partitions expecting higher throughput.
 
-### 1.2. Partition cũng giới hạn khả năng scale của một key
+### 1.2. Partitions Also Bound Scaling for a Single Key
 
-Nếu producer dùng key để giữ các event của cùng một thực thể trong cùng partition, những event đó được xử lý theo thứ tự trong partition. Kafka không chia một partition cho nhiều consumer trong cùng group chỉ để tăng tốc xử lý key đó.
+If a producer uses keys to keep events for the same entity in the same partition, those events are processed in order within that partition. Kafka does not split a single partition across multiple consumers in the same group just to speed up processing that key.
 
-Nếu một partition có lượng event lớn hơn hẳn các partition còn lại, một consumer có thể bị nóng trong khi các consumer khác rảnh. Thêm consumer không tự chia nhỏ partition nóng. Cần xem lại key, phân bố dữ liệu, xử lý nghiệp vụ hoặc thiết kế partition nếu yêu cầu ordering cho phép.
+If one partition receives far more events than others, one consumer can run hot while others sit idle. Adding consumers does not split a hot partition. Review your keys, data distribution, business logic, or partition design if ordering constraints allow.
 
-## 2. Xác định năng lực xử lý trước khi scale
+## 2. Sizing Processing Capacity Before Scaling
 
-Số consumer phù hợp phụ thuộc vào lượng event đến, năng lực xử lý của một consumer và giới hạn của dịch vụ downstream.
+The right consumer count depends on incoming event rate, single-consumer capacity, and downstream service limits.
 
-Gọi:
+Let:
 
-- \(\lambda\): tốc độ event đến, tính bằng record/giây.
-- \(\mu\): năng lực xử lý bền vững của một consumer, tính bằng record/giây.
-- \(P\): số partition mà group đọc.
-- \(U\): mức sử dụng mục tiêu của mỗi consumer, nhỏ hơn 1 để giữ headroom.
+- \(\lambda\): incoming event rate, in records/second.
+- \(\mu\): sustainable processing capacity of one consumer, in records/second.
+- \(P\): number of partitions read by the group.
+- \(U\): target utilization per consumer, less than 1 to preserve headroom.
 
-Ước lượng ban đầu:
+Initial estimate:
 
 \[
 N_{\text{need}} =
 \left\lceil \frac{\lambda}{\mu \times U} \right\rceil
 \]
 
-Số consumer có thể triển khai còn phải giới hạn theo partition và năng lực downstream:
+Deployable consumer count must also be capped by partition count and downstream capacity:
 
 \[
 N_{\text{target}} =
 \min(N_{\text{need}}, P, N_{\text{downstream-safe}})
 \]
 
-Các công thức này chỉ là ước lượng. Năng lực thực tế còn phụ thuộc kích thước record, độ lệch partition, batching, thời gian I/O, CPU, retry, commit và thời gian rebalance.
+These formulas are estimates only. Actual capacity depends on record sizes, partition skew, batching, I/O duration, CPU, retries, commits, and rebalance overhead.
 
-### 2.1. Ví dụ ước lượng
+### 2.1. Estimation Example
 
-Giả sử:
+Suppose:
 
-- Tốc độ đầu vào là 1.800 record/giây.
-- Một consumer xử lý ổn định 400 record/giây.
-- Mức sử dụng mục tiêu là 75%.
-- Topic có 12 partition.
-- Database chịu được tối đa 6 luồng xử lý đồng thời.
+- Ingress rate is 1,800 records/second.
+- One consumer sustainably processes 400 records/second.
+- Target utilization is 75%.
+- The topic has 12 partitions.
+- The database handles at most 6 concurrent writers.
 
-Năng lực mục tiêu mỗi consumer:
+Target capacity per consumer:
 
 \[
-400 \times 0.75 = 300 \text{ record/giây}
+400 \times 0.75 = 300 \text{ records/second}
 \]
 
-Số consumer cần theo tải:
+Consumers needed for load:
 
 \[
 \left\lceil \frac{1800}{300} \right\rceil = 6
 \]
 
-Giới hạn partition là 12 và giới hạn downstream là 6, do đó 6 consumer là điểm bắt đầu hợp lý để benchmark.
+The partition cap is 12 and the downstream cap is 6, so 6 consumers is a sensible starting point for benchmarking.
 
-Nếu thêm consumer thứ 7, số luồng ghi database có thể vượt năng lực đã kiểm chứng. Throughput không nhất thiết tăng; thay vào đó có thể tăng connection wait, lock contention và latency.
+Adding a 7th consumer can push concurrent database writers past the verified limit. Throughput does not necessarily rise; instead, connection wait times, lock contention, and latency can worsen.
 
-### 2.2. Đo năng lực trên tải thật
+### 2.2. Measuring Capacity Under Realistic Load
 
-Không lấy tốc độ trong một bài benchmark nhỏ làm năng lực production. Hãy đo với:
+Never treat a small microbenchmark as production capacity. Measure using:
 
-- Kích thước record và tỷ lệ record lớn gần với dữ liệu thật.
-- Số partition và key distribution giống môi trường triển khai.
-- Cùng serializer/deserializer, compression và logic nghiệp vụ.
-- Cùng database, HTTP service, cache và cấu hình connection pool.
-- Cùng mức retry, commit và acknowledgment.
-- Thời gian chạy đủ dài để quan sát GC, cache, connection pool và consumer lag.
+- Record sizes and large-record ratios close to real data.
+- Partition counts and key distributions matching deployment.
+- The same serializers/deserializers, compression, and business logic.
+- The same databases, HTTP services, caches, and connection pool settings.
+- The same retry, commit, and acknowledgment rates.
+- Long enough test runs to observe GC, caches, connection pools, and consumer lag.
 
-Đo cả throughput lẫn latency. Một cấu hình xử lý được nhiều record hơn nhưng làm p99 latency hoặc tỷ lệ lỗi tăng mạnh có thể không phải cấu hình tốt.
+Measure both throughput and latency. A configuration handling more records while spiking p99 latency or error rates may not be a healthy configuration.
 
-## 3. Khi nào nên tăng số consumer?
+## 3. When Should You Increase Consumer Count?
 
-Không nên scale chỉ vì CPU cao hoặc lag tăng trong một thời điểm ngắn. Cần xác định consumer group có thực sự thiếu năng lực xử lý hay đang bị chặn ở một thành phần khác.
+Do not scale solely on high CPU or a brief lag bump. Verify whether the consumer group actually lacks processing capacity or is blocked elsewhere.
 
-Các tín hiệu nên quan sát cùng nhau:
+Signals to observe together:
 
-| Tín hiệu | Dấu hiệu thiếu consumer | Điều cần loại trừ |
+| Signal | Sign of too few consumers | What to rule out |
 |---|---|---|
-| Consumer group lag | Lag tăng liên tục trong một khoảng thời gian | Producer đột ngột tăng tải hoặc consumer đang bị pause |
-| Lag theo partition | Nhiều partition cùng tăng | Một partition nóng hoặc key skew |
-| Processing rate | Tổng tốc độ xử lý thấp hơn tốc độ đến | Downstream chậm hoặc lỗi khiến retry |
-| CPU consumer | CPU cao và ổn định | GC, serialization hoặc code xử lý kém hiệu quả |
-| `poll-idle-ratio-avg` | Thấp, ứng dụng dành nhiều thời gian xử lý | Consumer có thể đang bị nghẽn CPU hoặc downstream |
-| Downstream latency | Database/API vẫn còn headroom | Connection pool, quota, lock hoặc rate limit |
-| Assigned partitions | Mỗi consumer đang có nhiều partition | Group đã đạt giới hạn partition |
+| Consumer group lag | Lag rises continuously over a sustained window | Sudden producer traffic spike or paused consumer |
+| Per-partition lag | Many partitions climbing together | Single hot partition or key skew |
+| Processing rate | Aggregate processing rate below ingress rate | Slow downstream or errors causing retries |
+| Consumer CPU | Consistently high CPU | GC pressure, serialization, or inefficient code |
+| `poll-idle-ratio-avg` | Low; app spends most time processing | Consumer may be CPU-bound or downstream-blocked |
+| Downstream latency | Database/API still has headroom | Connection pools, quotas, locks, or rate limits |
+| Assigned partitions | Each consumer holds multiple partitions | Group has already hit the partition limit |
 
-Nếu lag tăng nhưng consumer CPU thấp và database latency cao, thêm consumer có thể làm database quá tải hơn. Nếu lag tăng trên hầu hết partition, consumer đang bận và downstream còn headroom, tăng member có thể giúp.
+If lag climbs while consumer CPU is low and database latency is high, adding consumers can overload the database further. If lag climbs across most partitions, consumers are busy, and downstream still has headroom, adding members can help.
 
-### 3.1. Phân biệt lag tăng do tải với lag tăng do lỗi
+### 3.1. Distinguishing Load-Driven Lag from Failure-Driven Lag
 
-Một consumer có thể không xử lý được dữ liệu vì:
+A consumer can fall behind because:
 
-- Database mất kết nối.
-- HTTP service trả lỗi hoặc throttling.
-- Một loại record khiến xử lý mất thời gian bất thường.
-- Consumer liên tục retry cùng một record.
-- Consumer bị rebalance nhiều lần.
-- `max.poll.interval.ms` bị vượt quá.
-- Partition leader hoặc broker có vấn đề.
+- The database lost connectivity.
+- An HTTP service returns errors or throttles requests.
+- A specific record type takes unusually long to process.
+- The consumer retries the same record repeatedly.
+- The consumer rebalances repeatedly.
+- `max.poll.interval.ms` is exceeded.
+- Partition leaders or brokers have issues.
 
-Autoscaler chỉ nhìn lag có thể tăng số consumer trong khi nguyên nhân là dịch vụ downstream đang lỗi. Cần kết hợp lag, processing rate, error rate, retry rate, poll interval và sức khỏe downstream.
+An autoscaler watching only lag may add consumers when the root cause is a failing downstream service. Combine lag, processing rate, error rate, retry rate, poll intervals, and downstream health.
 
-## 4. Thiết kế autoscaling theo lag và năng lực
+## 4. Designing Lag- and Capacity-Driven Autoscaling
 
-Autoscaling consumer group thường dùng lag như tín hiệu chính, nhưng cần kết hợp với tốc độ tăng/giảm lag và mức sử dụng tài nguyên.
+Consumer group autoscaling commonly uses lag as a primary signal, combined with lag trend and resource utilization.
 
-### 4.1. Theo dõi cả mức lag và xu hướng lag
+### 4.1. Track Both Lag Level and Lag Trend
 
-Một giá trị lag lớn có thể là backlog cũ đang được xử lý nhanh dần. Ngược lại, lag hiện tại nhỏ nhưng tăng đều có thể báo hiệu sắp vượt SLA.
+A high lag value might be an old backlog draining quickly. Conversely, a small current lag climbing steadily can signal an impending SLA breach.
 
-Theo dõi:
+Track:
 
-- Tổng lag của group.
-- Lag lớn nhất theo partition.
-- Tốc độ tăng/giảm lag theo thời gian.
-- Tốc độ record được consume và xử lý thành công.
-- Tốc độ record producer đưa vào.
-- Thời gian ước tính để drain backlog.
-- Thời gian xử lý p95/p99 và lỗi downstream.
+- Total group lag.
+- Maximum per-partition lag.
+- Rate of lag growth/drain over time.
+- Rate of records consumed and successfully processed.
+- Rate of records produced into the topic.
+- Estimated time to drain the backlog.
+- Processing latency p95/p99 and downstream errors.
 
-Nếu tốc độ xử lý tổng là C và tốc độ record đến là \(\lambda\), khi \(C > \lambda\), thời gian ước tính để xử lý backlog L là:
+If total processing rate is C and incoming record rate is \(\lambda\), when \(C > \lambda\), estimated time to drain backlog L is:
 
 \[
 T_{\text{drain}} \approx \frac{L}{C - \lambda}
 \]
 
-Nếu \(C \leq \lambda\), backlog không thể giảm bền vững trong trạng thái hiện tại. Cần tăng năng lực, giảm tải hoặc xử lý nguyên nhân bottleneck.
+If \(C \leq \lambda\), the backlog cannot drain sustainably in the current state. You must add capacity, reduce ingress, or fix the bottleneck.
 
-### 4.2. Quy tắc scale up và scale down
+### 4.2. Scale-Up and Scale-Down Rules
 
-Một chính sách thực tế nên có:
+A practical policy should define:
 
-- **Minimum replicas:** số consumer tối thiểu để duy trì hoạt động và khả năng phục hồi.
-- **Maximum replicas:** không vượt số partition hữu ích và giới hạn downstream.
-- **Scale-up threshold:** lag hoặc lag growth vượt ngưỡng trong một cửa sổ thời gian.
-- **Scale-down threshold:** lag thấp, processing rate ổn định và tài nguyên còn dư trong thời gian đủ dài.
-- **Cooldown/stabilization window:** chờ rebalance và tải ổn định trước lần thay đổi tiếp theo.
-- **Scale step limit:** giới hạn số member tăng hoặc giảm trong một lần để tránh thay đổi assignment quá lớn.
+- **Minimum replicas:** minimum consumers to sustain baseline work and availability.
+- **Maximum replicas:** never exceed useful partitions and downstream limits.
+- **Scale-up threshold:** lag or lag growth exceeds threshold over a sustained window.
+- **Scale-down threshold:** low lag, steady processing rate, and spare capacity for a sufficiently long period.
+- **Cooldown/stabilization window:** wait for rebalances and load to settle before the next change.
+- **Scale step limit:** cap how many members are added or removed at once to avoid sweeping assignment churn.
 
-Ví dụ chính sách minh họa cho topic 12 partition:
+Illustrative policy example for a 12-partition topic:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Lag thấp, consumer xử lý dưới 50% năng lực trong 15 phút | Giảm 1 consumer nếu vẫn trên mức tối thiểu |
-| Lag tăng liên tục trong 5 phút, CPU cao và downstream còn headroom | Tăng 1 hoặc 2 consumer |
-| Lag tăng nhưng database latency/error tăng | Giữ số consumer, xử lý bottleneck downstream |
-| Consumer count đã bằng 12 | Không scale consumer vượt giới hạn partition |
-| Group đang rebalance | Chờ group ổn định trước khi đánh giá lần scale tiếp theo |
+| Low lag, consumers below 50% capacity for 15 minutes | Remove 1 consumer if still above minimum |
+| Lag rising steadily for 5 minutes, high CPU, and downstream has headroom | Add 1 or 2 consumers |
+| Lag rising while database latency/errors climb | Hold consumer count; resolve downstream bottleneck |
+| Consumer count already equals 12 | Do not scale consumers past partition limit |
+| Group is currently rebalancing | Wait for group to stabilize before evaluating next scale |
 
-Các ngưỡng trên chỉ là ví dụ. Hãy xác định threshold từ SLA, benchmark, kích thước backlog và thời gian phục hồi thực tế.
+These thresholds are examples only. Derive thresholds from SLAs, benchmarks, backlog sizes, and actual recovery times.
 
-### 4.3. Hysteresis tránh scale dao động
+### 4.3. Hysteresis to Prevent Scaling Oscillation
 
-Nếu scale up ở lag 10.000 và scale down ngay khi lag về 9.900, hệ thống có thể liên tục tăng giảm member. Mỗi lần thay đổi đều có thể gây rebalance và làm giảm throughput tạm thời.
+If you scale up at lag 10,000 and scale down immediately at lag 9,900, the system can oscillate continuously. Each change can trigger a rebalance and temporarily depress throughput.
 
-Dùng hai ngưỡng khác nhau:
+Use two separate thresholds:
 
-- Chỉ scale up khi lag vượt ngưỡng cao trong một khoảng thời gian.
-- Chỉ scale down khi lag xuống dưới ngưỡng thấp trong thời gian dài hơn.
-- Thêm cooldown sau mỗi lần thay đổi replicas.
-- Giữ mức tối thiểu để tránh tắt/mở consumer liên tục khi tải dao động.
+- Scale up only when lag exceeds a high threshold for a sustained window.
+- Scale down only when lag drops below a low threshold for a longer window.
+- Add a cooldown after every replica change.
+- Maintain a minimum floor to avoid flapping consumers during oscillating load.
 
 ~~~mermaid
 flowchart TD
-    A["Thu thập lag, processing rate, CPU và downstream health"] --> B{"Group đang rebalance?"}
-    B -->|Có| C["Chờ group ổn định"]
+    A["Collect lag, processing rate, CPU, and downstream health"] --> B{"Group rebalancing?"}
+    B -->|Yes| C["Wait for group to stabilize"]
     C --> A
-    B -->|Không| D{"Lag tăng bền vững và consumer bận?"}
-    D -->|Có| E{"Còn partition và downstream capacity?"}
-    E -->|Có| F["Scale up có giới hạn"]
-    E -->|Không| G["Tối ưu bottleneck hoặc tăng partition khi phù hợp"]
-    D -->|Không| H{"Lag thấp lâu dài và còn headroom?"}
-    H -->|Có| I["Scale down từng bước"]
-    H -->|Không| J["Giữ số member hiện tại"]
-    F --> K["Cooldown và đo lại"]
+    B -->|No| D{"Lag rising steadily and consumers busy?"}
+    D -->|Yes| E{"Partitions and downstream capacity available?"}
+    E -->|Yes| F["Bounded scale up"]
+    E -->|No| G["Optimize bottleneck or expand partitions if appropriate"]
+    D -->|No| H{"Lag persistently low with headroom?"}
+    H -->|Yes| I["Stepwise scale down"]
+    H -->|No| J["Keep current member count"]
+    F --> K["Cooldown and re-measure"]
     I --> K
     G --> K
     J --> K
     K --> A
 ~~~
 
-## 5. Vì sao scale consumer có thể gây rebalance?
+## 5. Why Can Scaling Consumers Cause Rebalances?
 
-Khi một consumer gia nhập hoặc rời group, Kafka cần phân công lại partition. Với protocol classic, quá trình rebalance truyền thống có thể tạo khoảng thời gian consumer dừng xử lý để hoàn tất việc phân công.
+When a consumer joins or leaves a group, Kafka must reassign partitions. Under the classic protocol, traditional rebalancing can create a pause while consumers stop processing to complete assignment.
 
-Một lần scale có thể gây:
+A scaling event can trigger:
 
-1. Consumer mới khởi động và tham gia group.
-2. Group coordinator phát hiện membership thay đổi.
-3. Các member phối hợp để tính assignment mới.
-4. Một số partition bị thu hồi và chuyển sang member khác.
-5. Consumer mới nhận partition và bắt đầu fetch.
-6. Consumer khôi phục state hoặc cache cần thiết rồi tiếp tục xử lý.
+1. A new consumer starts and joins the group.
+2. The group coordinator detects the membership change.
+3. Members coordinate to compute the new assignment.
+4. Some partitions are revoked and moved to other members.
+5. The new consumer receives partitions and begins fetching.
+6. The consumer warms required state or caches and resumes processing.
 
-Trong thời gian đó, throughput có thể giảm. Nếu autoscaler tăng/giảm member liên tục, chi phí rebalance có thể lớn hơn lợi ích của việc thêm consumer.
+During this transition, throughput may dip. If an autoscaler adds and removes members continuously, rebalance overhead can outweigh the benefit of extra consumers.
 
-### 5.1. Chọn assignment strategy
+### 5.1. Choosing an Assignment Strategy
 
-Với classic group protocol, Kafka 4.4 hỗ trợ các strategy phổ biến:
+Under the classic group protocol, Kafka 4.4 supports common strategies:
 
-| Strategy | Đặc điểm | Khi cân nhắc |
+| Strategy | Characteristics | When to consider |
 |---|---|---|
-| `RangeAssignor` | Chia partition theo từng topic và theo dải | Đơn giản; có thể tạo phân bố chưa đều giữa nhiều topic |
-| `RoundRobinAssignor` | Phân phối lần lượt trên các partition được đăng ký | Có thể phân bố đều hơn khi nhiều topic |
-| `StickyAssignor` | Cố giữ assignment cũ trong khi cân bằng lại | Hạn chế di chuyển partition không cần thiết |
-| `CooperativeStickyAssignor` | Sticky assignment với cooperative rebalance, thu hồi partition theo từng bước | Giảm thời gian dừng toàn group khi thay đổi membership |
+| `RangeAssignor` | Splits partitions per topic in contiguous ranges | Simple; can produce uneven totals across multiple topics |
+| `RoundRobinAssignor` | Distributes in round-robin across subscribed partitions | Can distribute more evenly across multiple topics |
+| `StickyAssignor` | Preserves prior assignments while rebalancing | Reduces unnecessary partition movement |
+| `CooperativeStickyAssignor` | Sticky assignment with cooperative rebalancing, revoking partitions incrementally | Reduces group-wide pauses during membership changes |
 
-Kafka 4.4 mặc định khai báo danh sách [`RangeAssignor`, `CooperativeStickyAssignor`]; `RangeAssignor` đứng trước nên được chọn trong cấu hình mặc định. Với classic protocol, có thể chuyển sang cooperative sticky bằng cách cấu hình strategy tương thích trên toàn bộ consumer member và thực hiện rollout theo hướng dẫn nâng cấp.
+Kafka 4.4 declares [`RangeAssignor`, `CooperativeStickyAssignor`] by default; `RangeAssignor` appears first, so it is chosen in the default setup. Under the classic protocol, you can move to cooperative sticky by configuring compatible strategies across all consumer members and following an upgrade rollout plan.
 
-Ví dụ:
+Example:
 
 ~~~properties
 partition.assignment.strategy=org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ~~~
 
-Không trộn các strategy không tương thích trong cùng một giai đoạn triển khai. Hãy kiểm thử assignment và rebalance trong môi trường staging trước khi rollout production.
+Never mix incompatible strategies in the same deployment step. Test assignments and rebalances in staging before rolling out to production.
 
-## 6. Consumer rebalance protocol mới trong Kafka 4.4
+## 6. The New Consumer Rebalance Protocol in Kafka 4.4
 
-Kafka 4.0 đưa Next Generation Consumer Rebalance Protocol (KIP-848) lên trạng thái GA. Protocol mới có thiết kế incremental, không cần một global synchronization barrier như classic protocol, giúp group lớn giảm thời gian rebalance.
+Kafka 4.0 promoted the Next Generation Consumer Rebalance Protocol (KIP-848) to GA. The new protocol is incremental by design and avoids a global synchronization barrier like the classic protocol, cutting rebalance duration for large groups.
 
-Tuy nhiên, trong Kafka 4.4, Java consumer vẫn mặc định dùng `group.protocol=classic`. Muốn sử dụng protocol mới, client phải bật rõ:
+However, in Kafka 4.4, the Java consumer still defaults to `group.protocol=classic`. To use the new protocol, clients must opt in explicitly:
 
 ~~~properties
 group.protocol=consumer
 ~~~
 
-Khi dùng `group.protocol=consumer`:
+When using `group.protocol=consumer`:
 
-- Assignment được điều phối ở phía broker.
-- Broker có các assignor mặc định như `uniform` và `range`; `uniform` là lựa chọn mặc định trong cấu hình broker mặc định.
-- Client có thể chọn server-side assignor qua `group.remote.assignor`.
-- Heartbeat interval và session timeout được quản lý ở broker bằng `group.consumer.heartbeat.interval.ms` và `group.consumer.session.timeout.ms`.
-- Các client config `heartbeat.interval.ms`, `session.timeout.ms` và `partition.assignment.strategy` không còn áp dụng.
-- Việc nâng cấp group cần kiểm tra tương thích broker/client và quy trình chuyển đổi protocol.
+- Assignment is coordinated on the broker side.
+- Brokers provide default assignors such as `uniform` and `range`; `uniform` is the default choice in standard broker configs.
+- Clients can select a server-side assignor via `group.remote.assignor`.
+- Heartbeat interval and session timeout are managed on the broker via `group.consumer.heartbeat.interval.ms` and `group.consumer.session.timeout.ms`.
+- Client settings `heartbeat.interval.ms`, `session.timeout.ms`, and `partition.assignment.strategy` no longer apply.
+- Group upgrades require checking broker/client compatibility and protocol migration steps.
 
-Ví dụ chọn server-side assignor:
+Example selecting a server-side assignor:
 
 ~~~properties
 group.protocol=consumer
 group.remote.assignor=uniform
 ~~~
 
-Protocol mới không làm biến mất giới hạn số partition, giới hạn downstream hoặc nhu cầu thiết kế autoscaling. Nó cải thiện quá trình phối hợp membership và assignment.
+The new protocol does not remove partition limits, downstream limits, or the need for sound autoscaling design. It improves membership coordination and assignment mechanics.
 
-Không bật protocol mới chỉ bằng cách sao chép cấu hình vào một ứng dụng cũ. Hãy xác nhận phiên bản broker, client, assignor và kế hoạch rolling upgrade trước khi chuyển đổi.
+Do not enable the new protocol simply by copying configs into an older application. Verify broker version, client version, assignors, and a rolling upgrade plan before switching.
 
-## 7. Static membership giảm rebalance khi restart ngắn
+## 7. Static Membership Reduces Rebalances on Short Restarts
 
-Mặc định, consumer tham gia group như dynamic member. Khi tiến trình dừng và khởi động lại, group có thể xem đó là member rời đi rồi member mới gia nhập, dẫn đến rebalance.
+By default, consumers join a group as dynamic members. When a process stops and restarts, the group may treat it as a member leaving and a new member joining, triggering a rebalance.
 
-Static membership dùng `group.instance.id` để định danh ổn định một consumer instance:
+Static membership uses `group.instance.id` to stably identify a consumer instance:
 
 ~~~properties
 group.id=orders-processor
 group.instance.id=orders-processor-0
 ~~~
 
-Kafka chỉ cho phép một member dùng cùng `group.instance.id` trong group tại một thời điểm. Có thể dùng static membership cùng session timeout lớn hơn để tránh rebalance khi một instance tạm thời restart hoặc mất kết nối ngắn.
+Kafka allows only one member with the same `group.instance.id` in a group at a time. You can pair static membership with a longer session timeout to avoid rebalances during brief restarts or short network blips.
 
-Lưu ý:
+Notes:
 
-- Mỗi instance phải có ID duy nhất và ổn định qua lần restart.
-- Không dùng cùng một ID cho hai replica chạy đồng thời.
-- Nếu ID được tạo ngẫu nhiên mỗi lần khởi động, static membership mất tác dụng.
-- Session timeout lớn có thể làm group phát hiện lỗi thật chậm hơn khi instance chết hẳn.
-- Static membership không giải quyết việc thêm/bớt số consumer thường xuyên do autoscaler.
+- Every instance must have a unique ID that stays stable across restarts.
+- Never share the same ID across two concurrently running replicas.
+- If an ID is generated randomly on every startup, static membership has no effect.
+- A long session timeout can delay detecting genuine failures when an instance truly dies.
+- Static membership does not address frequent member additions/removals driven by an autoscaler.
 
-Static membership phù hợp với workload có số replica tương đối ổn định và restart ngắn. Với autoscaling thay đổi số member thường xuyên, hãy cân nhắc chi phí và độ phức tạp trước khi bật.
+Static membership suits workloads with fairly stable replica counts and brief restarts. For autoscaling that changes member count frequently, weigh the cost and complexity before enabling it.
 
-## 8. Tránh mở rộng vượt năng lực downstream
+## 8. Avoiding Scaling Past Downstream Capacity
 
-Kafka có thể phân phối partition cho nhiều consumer, nhưng mỗi consumer thường gọi một hoặc nhiều dịch vụ phía sau:
+Kafka can distribute partitions across many consumers, yet each consumer typically calls one or more downstream services:
 
-- Database connection pool.
-- REST/gRPC service.
-- Cache hoặc search engine.
+- Database connection pools.
+- REST/gRPC services.
+- Caches or search engines.
 - Object storage.
-- Thread pool xử lý nghiệp vụ.
-- Hệ thống gửi email, thanh toán hoặc thông báo.
+- Business processing thread pools.
+- Email, payment, or notification systems.
 
-Nếu mỗi consumer mở 10 kết nối database và group có 20 consumer, ứng dụng có thể tạo tới 200 kết nối đồng thời. Nếu database chỉ chịu được 80 kết nối cho workload này, tăng consumer có thể làm hệ thống chậm hơn.
+If each consumer opens 10 database connections and the group has 20 consumers, the application can open up to 200 concurrent connections. If the database only supports 80 connections for this workload, adding consumers can make the system slower.
 
-### 8.1. Tính concurrency downstream
+### 8.1. Calculating Downstream Concurrency
 
-Giả sử:
+Suppose:
 
-- Database có 100 connection dành cho service.
-- 20 connection cần giữ cho tác vụ quản trị và workload khác.
-- Mỗi consumer sử dụng tối đa 4 connection đồng thời.
+- The database has 100 connections allocated to this service.
+- 20 connections must be reserved for administration and other workloads.
+- Each consumer uses at most 4 concurrent connections.
 
-Giới hạn consumer theo connection pool:
+Consumer limit from the connection pool:
 
 \[
 N_{\text{db}} =
 \left\lfloor \frac{100 - 20}{4} \right\rfloor = 20
 \]
 
-Nếu topic có 32 partition, giới hạn partition là 32 nhưng giới hạn database chỉ là 20. Không nên tăng consumer vượt 20 nếu mỗi consumer thực sự dùng đủ 4 connection.
+Even if the topic has 32 partitions, the partition cap is 32 yet the database cap is only 20. Do not scale consumers past 20 if each consumer genuinely uses up to 4 connections.
 
-Nếu consumer có thể mở nhiều request song song, cần tính tổng concurrency theo worker pool và số replica, không chỉ số consumer Kafka.
+If a consumer can issue multiple parallel requests, calculate total concurrency across worker pools and replicas, not just Kafka consumer count.
 
-### 8.2. Scale consumer không chữa được mọi bottleneck
+### 8.2. Scaling Consumers Cannot Fix Every Bottleneck
 
-| Bottleneck | Dấu hiệu | Hướng xử lý |
+| Bottleneck | Symptoms | Remediation |
 |---|---|---|
-| CPU consumer | CPU cao, processing time cao | Tối ưu code, serializer, batch và allocation; sau đó mới tăng consumer nếu còn partition |
-| Database | Connection wait, lock, query latency tăng | Tối ưu query/index, batch write, pool và giới hạn concurrency |
-| HTTP downstream | 429/5xx, latency và retry tăng | Rate limit, backoff, circuit breaker hoặc tăng năng lực dịch vụ |
-| Một partition nóng | Lag một partition cao hơn nhiều partition khác | Kiểm tra key skew, phân vùng dữ liệu và khả năng xử lý tuần tự |
-| Kafka broker/network | Fetch latency, throttle hoặc network cao | Kiểm tra broker, quota, network và phân bố leader |
-| Rebalance liên tục | Rebalance rate tăng, assigned partitions thay đổi thường xuyên | Giảm scale oscillation, xử lý poll chậm và chọn protocol/assignor phù hợp |
+| Consumer CPU | High CPU, high processing time | Optimize code, serializers, batching, and allocations; then add consumers if partitions remain |
+| Database | Connection waits, locks, rising query latency | Optimize queries/indexes, batch writes, tune pools, and cap concurrency |
+| HTTP downstream | 429/5xx responses, rising latency and retries | Rate limit, backoff, circuit breakers, or scale the downstream service |
+| Single hot partition | Lag on one partition far exceeds others | Inspect key skew, data partitioning, and sequential processing capacity |
+| Kafka broker/network | High fetch latency, throttling, or network saturation | Check brokers, quotas, network, and leader distribution |
+| Continuous rebalances | Climbing rebalance rate, assigned partitions shifting often | Reduce scale oscillation, fix slow polls, and pick an appropriate protocol/assignor |
 
-## 9. Điều chỉnh số record mỗi lần poll và thời gian xử lý
+## 9. Tuning Records per Poll and Processing Time
 
-Tăng consumer count không phải cách duy nhất để tăng throughput. Có thể điều chỉnh lượng record nhận trong một lần poll và cách xử lý trong ứng dụng.
+Increasing consumer count is not the only way to raise throughput. You can tune how many records each poll returns and how the application processes them.
 
-### 9.1. max.poll.records
+### 9.1. `max.poll.records`
 
-`max.poll.records` giới hạn số record tối đa mà một lần `poll()` trả về. Mặc định Kafka 4.4 là 500.
+`max.poll.records` caps the maximum number of records returned by a single `poll()` call. The Kafka 4.4 default is 500.
 
-Giảm giá trị này khi:
+Lower this value when:
 
-- Mỗi record xử lý lâu.
-- Batch quá lớn làm vượt `max.poll.interval.ms`.
-- Bộ nhớ hoặc thời gian xử lý tăng cao.
+- Each record takes a long time to process.
+- Large batches cause `max.poll.interval.ms` to be exceeded.
+- Memory consumption or processing latency spikes.
 
-Tăng giá trị này khi:
+Increase this value when:
 
-- Xử lý theo batch hiệu quả.
-- Consumer có đủ CPU/memory.
-- Thời gian xử lý cả batch vẫn nằm trong poll interval.
+- Batch processing is efficient.
+- Consumers have ample CPU and memory.
+- Full-batch processing stays safely within the poll interval.
 
-Cấu hình này không thay đổi số partition và không trực tiếp tăng số consumer song song. Nó điều chỉnh kích thước batch trả về cho ứng dụng.
+This setting does not change partition counts and does not directly add parallel consumers. It adjusts the batch size handed to the application.
 
-### 9.2. max.poll.interval.ms
+### 9.2. `max.poll.interval.ms`
 
-`max.poll.interval.ms` giới hạn khoảng thời gian giữa hai lần gọi `poll()` khi dùng consumer group management. Mặc định Kafka 4.4 là 300.000 ms.
+`max.poll.interval.ms` caps the interval between two `poll()` calls when using consumer group management. The Kafka 4.4 default is 300,000 ms.
 
-Nếu xử lý batch lâu hơn giới hạn, consumer có thể bị xem là không còn tiến triển và group sẽ phân công lại partition. Khi scale hoặc xử lý tải lớn, hãy tính:
+If batch processing exceeds this limit, the consumer can be considered stalled and the group reassigns its partitions. When scaling or handling heavy loads, account for:
 
-- Số record tối đa trong batch.
-- Thời gian xử lý p95/p99 mỗi record.
-- Thời gian gọi downstream.
-- Thời gian retry.
-- Thời gian commit và rebalance callback.
+- Maximum records per batch.
+- p95/p99 processing time per record.
+- Downstream call durations.
+- Retry durations.
+- Commit and rebalance callback durations.
 
-Không tăng `max.poll.interval.ms` tùy tiện để che giấu một consumer bị treo. Nếu xử lý lâu, hãy giảm batch size, dùng worker pool có giới hạn và tiếp tục poll theo thiết kế an toàn.
+Do not raise `max.poll.interval.ms` arbitrarily to hide a hung consumer. For long-running work, reduce batch sizes, use a bounded worker pool, and keep polling safely by design.
 
-## 10. Tăng partition khi số consumer đã đạt giới hạn
+## 10. Expanding Partitions When Consumers Hit the Limit
 
-Nếu group đã có một consumer cho mỗi partition mà lag vẫn tăng, thêm consumer không tạo thêm mức song song. Có thể cần tăng partition count, nhưng đây là quyết định kiến trúc chứ không phải thao tác autoscaling tức thời.
+If a group already has one consumer per partition and lag keeps rising, adding more consumers creates no additional parallelism. You may need to increase the partition count, which is an architectural decision rather than an instant autoscaling operation.
 
-Trước khi tăng partition, cân nhắc:
+Before expanding partitions, consider:
 
-- Tổng số partition và replica làm tăng metadata, file log và chi phí broker.
-- Partition mới có thể làm thay đổi cách hash key ánh xạ sang partition.
-- Event cũ và mới của cùng key có thể nằm ở partition khác nhau sau khi tăng partition count.
-- Kafka không bảo đảm ordering toàn cục giữa các partition.
-- Số partition cần phù hợp với throughput, retention, replication và năng lực broker.
-- Tăng partition không giúp nếu bottleneck là database hoặc API downstream.
+- Total partitions and replicas increase metadata, log files, and broker overhead.
+- New partitions can change how hashed keys map to partitions.
+- Older and newer events for the same key can land in different partitions after expansion.
+- Kafka does not guarantee global ordering across partitions.
+- Partition counts must match throughput, retention, replication, and broker capacity.
+- Expanding partitions will not help if the bottleneck is a downstream database or API.
 
-Nếu ordering theo key là yêu cầu nghiệp vụ, hãy kiểm tra tác động của partition expansion trước khi thay đổi. Có thể cần versioned routing, key design hoặc một kế hoạch migration riêng.
+If per-key ordering is a business requirement, evaluate the impact of partition expansion before making changes. You may need versioned routing, key redesign, or a dedicated migration plan.
 
-### 10.1. Cẩn thận với auto.offset.reset=latest
+### 10.1. Watch Out for `auto.offset.reset=latest`
 
-Khi tăng partition, consumer group có thể phát hiện partition mới sau một khoảng thời gian. Nếu `auto.offset.reset=latest`, consumer không có committed offset cho partition mới có thể bắt đầu ở log end và bỏ qua record đã được producer ghi vào trước khi consumer phát hiện partition đó.
+When expanding partitions, consumer groups may take a moment to discover new partitions. With `auto.offset.reset=latest`, consumers lacking committed offsets for a newly added partition may start at the log end and skip records produced before the consumer discovered that partition.
 
-Kafka 4.4 khuyến nghị cân nhắc `by_duration:<duration>` để bao phủ khoảng thời gian discovery. Với classic protocol, khoảng thời gian cần tính đến `metadata.max.age.ms` và thời gian rebalance; với consumer protocol mới, partition được đẩy trong heartbeat nên cửa sổ có thể ngắn hơn.
+Kafka 4.4 recommends considering `by_duration:<duration>` to cover the discovery window. Under the classic protocol, the window must account for `metadata.max.age.ms` and rebalance duration; under the new consumer protocol, partitions are pushed in heartbeats, so the window can be shorter.
 
-Không đổi `auto.offset.reset` cho các group đang có committed offset hợp lệ với kỳ vọng nó sẽ reset toàn bộ group. Chính sách này chỉ áp dụng khi offset chưa tồn tại hoặc không còn hợp lệ.
+Never change `auto.offset.reset` on groups that already have valid committed offsets expecting it to reset the whole group. This policy only applies when no offset exists or the offset is no longer valid.
 
-## 11. Spring Kafka: concurrency và số replica
+## 11. Spring Kafka: Concurrency and Replica Count
 
-Spring Kafka có thể tạo nhiều consumer con từ một listener container bằng concurrency.
+Spring Kafka can spawn multiple child consumers from a listener container via concurrency.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Bean
@@ -928,7 +928,7 @@ kafkaListenerContainerFactory(
 }
 ~~~
 
-Hoặc đặt concurrency trên listener:
+Or specify concurrency on the listener:
 
 ~~~java
 @KafkaListener(
@@ -941,18 +941,18 @@ public void consume(String payload) {
 }
 ~~~
 
-Nếu chạy 4 pod và mỗi pod có concurrency 3, group có tổng cộng 12 consumer member. Với topic 8 partition, tối đa 8 member có partition; 4 member còn lại không có việc đọc.
+If 4 pods run with concurrency 3 each, the group has 12 total consumer members. On an 8-partition topic, at most 8 members receive partitions; the remaining 4 have nothing to read.
 
-Khi autoscaling pod, cần tính tổng consumer:
+When autoscaling pods, calculate total consumers:
 
 \[
 N_{\text{group}} =
 N_{\text{pod}} \times N_{\text{concurrency per pod}}
 \]
 
-Ví dụ topic có 12 partition, mỗi pod concurrency 2:
+Example with a 12-partition topic and concurrency 2 per pod:
 
-| Số pod | Consumer trong group | Consumer tối đa có partition |
+| Pod count | Consumers in group | Max consumers with partitions |
 |---:|---:|---:|
 | 2 | 4 | 4 |
 | 3 | 6 | 6 |
@@ -960,30 +960,30 @@ Ví dụ topic có 12 partition, mỗi pod concurrency 2:
 | 6 | 12 | 12 |
 | 8 | 16 | 12 |
 
-Hãy cấu hình concurrency theo số partition và năng lực mỗi pod. Không nên đồng thời tăng pod replicas và concurrency mà không tính tổng member của group.
+Size concurrency to partition counts and per-pod capacity. Never raise pod replicas and concurrency simultaneously without calculating total group membership.
 
-Trong Spring Kafka, container quản lý lifecycle của consumer con và rebalance. Không tự tạo một `KafkaConsumer` khác bên trong listener để xử lý cùng group nếu chưa có thiết kế assignment rõ ràng.
+In Spring Kafka, the container manages child consumer lifecycles and rebalances. Do not manually instantiate another `KafkaConsumer` inside a listener for the same group without an explicit assignment design.
 
-## 12. Scale down an toàn
+## 12. Scaling Down Safely
 
-Scale down cũng tạo rebalance vì consumer rời group và partition được giao lại. Trước khi dừng instance:
+Scaling down also triggers a rebalance because consumers leave the group and partitions are reassigned. Before stopping an instance:
 
-1. Ngừng nhận thêm công việc mới nếu có thể.
-2. Chờ các record đang xử lý hoàn tất trong giới hạn shutdown.
-3. Commit offset an toàn theo tiến độ thực tế.
-4. Đóng consumer đúng cách để rời group.
-5. Cho member còn lại nhận partition được chuyển giao.
-6. Quan sát lag và rebalance sau khi group ổn định.
+1. Stop accepting new work if possible.
+2. Wait for in-flight records to finish within the shutdown timeout.
+3. Commit offsets safely based on actual progress.
+4. Close the consumer properly to leave the group.
+5. Let remaining members take over transferred partitions.
+6. Monitor lag and rebalances once the group stabilizes.
 
-Nếu kill process ngay lập tức, group phải chờ phát hiện member mất kết nối và thực hiện rebalance. Nếu ứng dụng xử lý record lâu, cần thiết kế graceful shutdown và giới hạn thời gian chờ để không treo deployment.
+Killing the process immediately forces the group to wait for disconnect detection and then rebalance. If the application processes long-running records, configure graceful shutdown with bounded wait times so deployments do not hang.
 
-Scale down từng bước thường dễ kiểm soát hơn giảm nhiều member cùng lúc. Sau mỗi lần giảm, đo lại throughput và lag trước lần tiếp theo.
+Stepwise scale-down is usually easier to control than removing many members at once. After each reduction, re-measure throughput and lag before the next step.
 
-## 13. Quan sát consumer group bằng công cụ và metrics
+## 13. Observing Consumer Groups with Tools and Metrics
 
-### 13.1. Xem member và partition assignment
+### 13.1. Viewing Members and Partition Assignments
 
-Dùng lệnh:
+Run:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -994,14 +994,14 @@ bin/kafka-consumer-groups.sh \
   --verbose
 ~~~
 
-Lệnh hiển thị member và partition assignment, giúp xác định:
+This displays members and partition assignments, helping verify:
 
-- Có consumer nào không được gán partition không.
-- Partition có bị tập trung vào một số member không.
-- Số member thực tế có khớp số pod/concurrency dự kiến không.
-- Assignment có thay đổi liên tục sau các lần scale không.
+- Whether any consumer has zero assigned partitions.
+- Whether partitions are concentrated on certain members.
+- Whether actual member count matches expected pod/concurrency count.
+- Whether assignments keep shifting after scaling actions.
 
-Xem lag theo partition:
+Inspect per-partition lag:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -1010,113 +1010,113 @@ bin/kafka-consumer-groups.sh \
   --describe
 ~~~
 
-### 13.2. Metrics cần theo dõi
+### 13.2. Metrics to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `assigned-partitions` | Số partition hiện đang được gán cho consumer |
-| `rebalance-total` | Tổng số lần consumer tham gia rebalance |
-| `rebalance-rate-per-hour` | Tần suất rebalance |
-| `rebalance-latency-avg` / `rebalance-latency-max` | Thời gian rebalance |
-| `records-consumed-rate` | Tốc độ record consumer đọc |
-| `records-lag-max` | Lag lớn nhất theo partition tại consumer |
-| `time-between-poll-max` | Khoảng cách lớn nhất giữa các lần poll |
-| `poll-idle-ratio-avg` | Tỷ lệ thời gian consumer poll idle thay vì xử lý record |
-| `fetch-latency-avg` | Độ trễ fetch request |
-| `commit-latency-avg` | Độ trễ commit offset |
+| `assigned-partitions` | Number of partitions currently assigned to the consumer |
+| `rebalance-total` | Total rebalances the consumer has participated in |
+| `rebalance-rate-per-hour` | Rebalance frequency |
+| `rebalance-latency-avg` / `rebalance-latency-max` | Rebalance duration |
+| `records-consumed-rate` | Rate of records consumed |
+| `records-lag-max` | Highest per-partition lag on the consumer |
+| `time-between-poll-max` | Maximum interval between poll calls |
+| `poll-idle-ratio-avg` | Fraction of time the consumer spends idling in poll rather than processing records |
+| `fetch-latency-avg` | Fetch request latency |
+| `commit-latency-avg` | Offset commit latency |
 
-Lưu ý: `records-lag-max` của Java consumer dựa trên current position, không phải committed offset. Khi autoscaling theo consumer group backlog, hãy dùng group lag từ công cụ quản lý group hoặc hệ thống exporter phù hợp; không coi một metric lag phía consumer là committed group lag.
+Note: the Java consumer's `records-lag-max` is based on current position, not committed offset. When autoscaling on consumer group backlog, use group lag from group management tools or an appropriate exporter; do not treat a client-side consumer lag metric as committed group lag.
 
-Theo dõi thêm CPU, memory, GC, network, thread pool, connection pool, database latency, HTTP error rate và downstream queue.
+Also monitor CPU, memory, GC, network, thread pools, connection pools, database latency, HTTP error rates, and downstream queues.
 
-### 13.3. Nhận biết scale không hiệu quả
+### 13.3. Recognizing Ineffective Scaling
 
-Nếu số consumer tăng nhưng:
+If consumer count increases yet:
 
-- `records-consumed-rate` gần như không đổi.
-- `assigned-partitions` không tăng hoặc có nhiều member bằng 0.
-- Lag vẫn tăng.
-- Rebalance rate và latency tăng.
-- Database/API latency hoặc error rate tăng.
+- `records-consumed-rate` stays nearly flat.
+- `assigned-partitions` does not rise or many members show 0.
+- Lag keeps climbing.
+- Rebalance rate and latency increase.
+- Database/API latency or error rates increase.
 
-thì cần dừng scale và tìm bottleneck. Không tiếp tục tăng replicas chỉ vì autoscaler còn có thể tăng.
+then stop scaling and locate the bottleneck. Never keep adding replicas merely because the autoscaler still has headroom to scale up.
 
-## 14. Ví dụ thiết kế chính sách cho topic orders
+## 14. Example Policy Design for the `orders` Topic
 
-Giả sử:
+Suppose:
 
-- Topic `orders` có 12 partition.
-- Consumer xử lý nghiệp vụ và ghi vào database.
-- Mỗi consumer xử lý bền vững khoảng 300 record/giây ở mức tải mục tiêu.
-- Database chịu được tối đa 8 consumer đồng thời.
-- Tốc độ đầu vào dao động từ 600 đến 1.800 record/giây.
+- Topic `orders` has 12 partitions.
+- Consumers run business logic and write to a database.
+- Each consumer sustainably handles about 300 records/second at target utilization.
+- The database supports at most 8 concurrent consumers.
+- Ingress rate fluctuates from 600 to 1,800 records/second.
 
-Một chính sách ban đầu:
+An initial policy:
 
-| Thuộc tính | Giá trị ví dụ |
+| Property | Example value |
 |---|---:|
-| Minimum consumer | 2 |
-| Maximum consumer | 8 |
+| Minimum consumers | 2 |
+| Maximum consumers | 8 |
 | Partition count | 12 |
 | Consumer target utilization | 70–75% |
-| Scale-up | Lag tăng bền vững và CPU/processing time cho thấy consumer bận |
-| Scale-down | Lag thấp ổn định, downstream còn headroom trong thời gian dài |
-| Scale step | Tăng/giảm 1–2 member mỗi lần |
-| Cooldown | Chờ group ổn định và quan sát sau mỗi lần thay đổi |
+| Scale-up | Sustained lag growth and CPU/processing time show busy consumers |
+| Scale-down | Lag stably low, downstream has sustained headroom |
+| Scale step | Add/remove 1–2 members per step |
+| Cooldown | Wait for group stabilization and observe after each change |
 
-Ở tốc độ 600 record/giây, hai consumer có thể đủ nếu mỗi consumer đạt 300 record/giây ở điều kiện thực tế. Khi tải tăng lên 1.800 record/giây, có thể cần 6–8 consumer tùy headroom và throughput đã đo.
+At 600 records/second, two consumers may suffice if each hits 300 records/second under real conditions. When load rises to 1,800 records/second, 6–8 consumers may be needed depending on headroom and measured throughput.
 
-Không scale lên 12 chỉ vì topic có 12 partition. Database hiện chỉ chịu được 8 consumer; 4 partition còn lại có thể vẫn chờ trong backlog, nhưng hệ thống không được phép làm database quá tải để cố tiêu thụ hết ngay lập tức.
+Do not scale to 12 simply because the topic has 12 partitions. The database currently supports only 8 consumers; the extra 4 partitions can queue temporarily in backlog, yet the system must not overload the database trying to drain everything instantly.
 
-Nếu tải tiếp tục tăng và 8 consumer đã bão hòa, cần benchmark lại database, tối ưu batch write hoặc tăng năng lực downstream trước khi tăng member vượt giới hạn đã xác minh.
+If load keeps growing and 8 consumers saturate, benchmark the database again, optimize batch writes, or scale downstream capacity before raising members past the verified limit.
 
-## 15. Các lỗi thường gặp khi scale consumer group
+## 15. Common Consumer Group Scaling Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Tăng consumer nhưng throughput không tăng | Consumer count đã bằng số partition | Tăng partition nếu kiến trúc cho phép hoặc tối ưu xử lý mỗi partition |
-| Nhiều consumer không có partition | Số member vượt tổng partition được assign | Giảm replicas hoặc điều chỉnh concurrency |
-| Lag tăng dù consumer count cao | Downstream bottleneck hoặc partition nóng | Kiểm tra DB/API, key skew và lag theo partition |
-| Rebalance liên tục khi autoscale | Scale threshold dao động hoặc member restart thường xuyên | Dùng hysteresis, cooldown và graceful shutdown |
-| Consumer mất assignment sau xử lý chậm | Vượt `max.poll.interval.ms` | Giảm batch, tối ưu xử lý hoặc tách worker/poll thread an toàn |
-| Một consumer quá tải, consumer khác rảnh | Assignment không cân bằng hoặc partition có tải lệch | Kiểm tra assignor, partition skew và key design |
-| Database connection exhaustion | Tổng concurrency vượt connection pool | Giới hạn consumer và worker theo năng lực database |
-| Scale down làm record bị xử lý lặp | Instance bị dừng trước khi commit an toàn | Graceful shutdown, commit checkpoint và idempotent handler |
-| Tăng partition làm mất record mới ở consumer | Partition mới không có committed offset và reset về latest | Dùng reset strategy phù hợp, ví dụ by_duration, và kiểm thử discovery window |
+| Adding consumers does not increase throughput | Consumer count already equals partition count | Expand partitions if architecture permits or optimize per-partition processing |
+| Many consumers receive no partitions | Member count exceeds total assignable partitions | Reduce replicas or adjust concurrency |
+| Lag climbs despite high consumer count | Downstream bottleneck or hot partition | Check DB/API, key skew, and per-partition lag |
+| Continuous rebalances during autoscaling | Oscillating scale thresholds or frequent member restarts | Use hysteresis, cooldowns, and graceful shutdown |
+| Consumers lose assignments after slow processing | Exceeded `max.poll.interval.ms` | Shrink batches, optimize processing, or decouple worker/poll threads safely |
+| One consumer overloaded while another sits idle | Unbalanced assignment or skewed partition traffic | Check assignor, partition skew, and key design |
+| Database connection exhaustion | Total concurrency exceeds connection pool | Cap consumers and workers to database capacity |
+| Scale-down causes duplicate record processing | Instance stopped before safe commit | Graceful shutdown, checkpoint commits, and idempotent handlers |
+| Expanding partitions drops new records at consumers | New partitions lack committed offsets and reset to latest | Use a suitable reset strategy such as by_duration and test the discovery window |
 
-## 16. Quy trình triển khai scaling
+## 16. Scaling Rollout Procedure
 
-1. **Đo tải đầu vào:** lấy record/giây, byte/giây, peak, p95/p99 và xu hướng backlog.
-2. **Đo năng lực consumer:** benchmark từng consumer với logic và downstream thật.
-3. **Đo giới hạn downstream:** connection pool, request quota, latency, throughput và error rate.
-4. **Kiểm tra partition count:** xác định mức song song tối đa và partition nóng.
-5. **Chọn assignment strategy:** cân nhắc Range, RoundRobin, Sticky hoặc CooperativeSticky cho classic protocol; xem xét consumer protocol mới khi broker/client hỗ trợ.
-6. **Đặt min/max replicas:** giới hạn theo partition và năng lực downstream.
-7. **Thiết kế autoscaling:** dùng lag, lag growth, processing rate, CPU và downstream health; đặt hysteresis, cooldown và scale step.
-8. **Kiểm thử scale up:** thêm một member, quan sát assignment, rebalance, throughput và lag.
-9. **Kiểm thử scale down:** dừng graceful, kiểm tra commit, duplicate và rebalance.
-10. **Kiểm thử sự cố:** kill một consumer, làm chậm database và tạo partition skew.
-11. **Theo dõi sau triển khai:** xác nhận throughput tăng mà latency, lỗi và rebalance vẫn nằm trong SLO.
-12. **Tài liệu hóa giới hạn:** ghi rõ số partition, max consumer, concurrency/pod và downstream capacity đã benchmark.
+1. **Measure ingress load:** capture records/second, bytes/second, peaks, p95/p99, and backlog trends.
+2. **Benchmark consumer capacity:** test individual consumers with real logic and downstream systems.
+3. **Measure downstream limits:** connection pools, request quotas, latency, throughput, and error rates.
+4. **Inspect partition count:** determine maximum parallelism and check for hot partitions.
+5. **Select assignment strategy:** evaluate Range, RoundRobin, Sticky, or CooperativeSticky for the classic protocol; evaluate the new consumer protocol where broker/client support exists.
+6. **Set min/max replicas:** bound by partitions and downstream capacity.
+7. **Design autoscaling:** use lag, lag growth, processing rate, CPU, and downstream health; configure hysteresis, cooldowns, and scale steps.
+8. **Test scale-up:** add one member and observe assignments, rebalances, throughput, and lag.
+9. **Test scale-down:** stop gracefully and verify commits, duplicates, and rebalances.
+10. **Test failure scenarios:** kill a consumer, slow down the database, and induce partition skew.
+11. **Monitor post-rollout:** verify throughput increases while latency, errors, and rebalances remain within SLOs.
+12. **Document limits:** record partition count, max consumers, concurrency/pod, and benchmarked downstream capacity.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Số consumer không vượt số partition hữu ích của group.
-- [ ] Đã benchmark throughput mỗi consumer với dữ liệu thật.
-- [ ] Đã đo giới hạn database/API và connection pool.
-- [ ] Autoscaler quan sát lag, lag growth và processing rate.
-- [ ] Có min/max replicas, hysteresis, cooldown và scale step limit.
-- [ ] Đã xác định assignment strategy và tác động rebalance.
-- [ ] Hiểu classic và consumer group protocol trong Kafka 4.4.
-- [ ] Nếu dùng static membership, `group.instance.id` duy nhất và ổn định.
-- [ ] `max.poll.records` và `max.poll.interval.ms` phù hợp thời gian xử lý.
-- [ ] Scale down có graceful shutdown và commit an toàn.
-- [ ] Đã kiểm thử partition skew và downstream throttling.
-- [ ] Đã đánh giá ordering và `auto.offset.reset` trước khi tăng partition.
-- [ ] Có metric cho assigned partitions, lag, processing rate và rebalance.
-- [ ] Đã xác định hành động khi consumer đã đạt maximum nhưng lag vẫn tăng.
+- [ ] Consumer count does not exceed useful group partitions.
+- [ ] Per-consumer throughput is benchmarked with realistic data.
+- [ ] Database/API limits and connection pools are measured.
+- [ ] Autoscaler monitors lag, lag growth, and processing rate.
+- [ ] Min/max replicas, hysteresis, cooldowns, and scale step limits are configured.
+- [ ] Assignment strategy and rebalance impact are verified.
+- [ ] Classic versus consumer group protocol behavior in Kafka 4.4 is understood.
+- [ ] If using static membership, `group.instance.id` is unique and stable.
+- [ ] `max.poll.records` and `max.poll.interval.ms` align with processing durations.
+- [ ] Scale-down uses graceful shutdown and safe offset commits.
+- [ ] Partition skew and downstream throttling have been tested.
+- [ ] Ordering and `auto.offset.reset` have been evaluated prior to partition expansion.
+- [ ] Metrics exist for assigned partitions, lag, processing rate, and rebalances.
+- [ ] Action plan is defined for when consumers hit maximum yet lag keeps rising.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Apache Kafka 4.4 – KafkaConsumer Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
 - [Apache Kafka 4.4 – Consumer and Share Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
@@ -1125,4 +1125,4 @@ Nếu tải tiếp tục tăng và 8 consumer đã bão hòa, cần benchmark l�
 - [Apache Kafka 4.4 – Monitoring](https://kafka.apache.org/44/operations/monitoring/)
 - [Spring Kafka – Listener Container Concurrency](https://docs.spring.io/spring-kafka/reference/kafka/receiving-messages/message-listener-container.html)
 
-Mở rộng consumer group hiệu quả đòi hỏi cân bằng số partition, năng lực consumer và khả năng tiếp nhận của downstream. Hãy scale dựa trên lag kéo dài cùng bằng chứng về thiếu năng lực xử lý, giới hạn số member theo partition và giữ ổn định group bằng assignment strategy, cooldown cùng quy trình dừng an toàn.
+Effective consumer group scaling requires balancing partition count, consumer capacity, and downstream headroom. Scale on sustained lag backed by evidence of processing saturation, cap members by partitions, and preserve group stability with the right assignment strategy, cooldowns, and graceful shutdown procedures.

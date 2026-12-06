@@ -1,83 +1,83 @@
-# Bù trừ tác động bên ngoài đã xảy ra trước khi lỗi
+# Compensating External Side Effects That Occurred Before Failure
 
-Trong chương **Ngoại lệ và phục hồi**, có những lỗi xuất hiện sau khi ứng dụng đã làm thay đổi một hệ thống bên ngoài. Ví dụ, dịch vụ kho đã giữ chỗ thành công nhưng cổng thanh toán từ chối giao dịch; hoặc thanh toán đã được xác nhận nhưng bước ghi nhận đơn hàng trong cơ sở dữ liệu thất bại. Rollback transaction cơ sở dữ liệu không thể tự hoàn tác những tác động đã xảy ra ở hệ thống khác.
+In the **Exceptions and Recovery** chapter, some errors arise after the application has already modified an external system. For example, the inventory service reserved a room successfully yet the payment gateway declined the transaction; or payment was confirmed yet recording the order in the database failed. Rolling back a database transaction cannot automatically undo side effects that already happened in other systems.
 
-Với **SPRING_WEB_FLOW**, flow có thể điều phối các bước của hành trình nhiều màn hình và hiển thị trạng thái phục hồi. Để xử lý tác động bên ngoài, ứng dụng cần các hành động bù trừ (compensation) và trạng thái nghiệp vụ đủ bền vững để tiếp tục phục hồi sau lỗi, timeout hoặc khởi động lại. Mẫu thiết kế thường dùng cho bài toán này là Saga.
+With **SPRING_WEB_FLOW**, a flow can orchestrate the steps of a multi-screen journey and display recovery states. To handle external side effects, the application needs compensating actions and business state durable enough to continue recovering after errors, timeouts, or restarts. A common design pattern for this problem is the Saga pattern.
 
-## 1. Vì sao rollback không đủ?
+## 1. Why Is Rollback Not Enough?
 
-Một transaction DB chỉ kiểm soát các tài nguyên tham gia transaction manager tương ứng. Nếu service gọi một API HTTP, cổng thanh toán, dịch vụ gửi email hoặc hệ thống kho độc lập, các thao tác đó không tự động trở thành một phần của transaction DB.
+A DB transaction only controls resources participating in its corresponding transaction manager. When a service calls an HTTP API, payment gateway, email service, or separate inventory system, those operations do not automatically join the DB transaction.
 
-Giả sử quy trình đặt phòng thực hiện lần lượt:
+Suppose a room booking workflow executes sequentially:
 
-1. Giữ một phòng ở hệ thống kho.
-2. Yêu cầu cổng thanh toán xác thực khoản tiền.
-3. Ghi nhận đặt phòng đã xác nhận trong DB.
+1. Reserve a room in the inventory system.
+2. Ask the payment gateway to authorize the amount.
+3. Record the confirmed booking in the DB.
 
-Nếu bước 1 và 2 thành công nhưng bước 3 thất bại, DB có thể rollback các thay đổi cục bộ, nhưng phòng vẫn đang được giữ và khoản thanh toán vẫn có thể đang được ủy quyền. Ứng dụng phải gọi các API khác để giải phóng phòng và hủy ủy quyền thanh toán.
+If steps 1 and 2 succeed yet step 3 fails, the DB can roll back local changes, yet the room remains reserved and the payment may remain authorized. The application must call other APIs to release the room and void the payment authorization.
 
-| Cơ chế | Phạm vi tác động | Điều có thể bảo đảm |
+| Mechanism | Scope of Effect | What It Can Guarantee |
 |---|---|---|
-| Rollback DB transaction | Các thay đổi trong transaction DB hiện tại. | Các thay đổi DB được rollback theo transaction manager. |
-| Compensation | Một tác động bên ngoài đã hoàn tất trước đó. | Gửi một thao tác nghiệp vụ mới để đưa hệ thống về trạng thái chấp nhận được. |
-| Retry | Một bước hoặc hành động bù chưa hoàn tất. | Thử lại thao tác nếu thao tác đó an toàn khi thực hiện nhiều lần. |
+| DB transaction rollback | Changes within the current DB transaction. | DB changes are rolled back by the transaction manager. |
+| Compensation | A previously completed external side effect. | Sends a new business operation to bring the system to an acceptable state. |
+| Retry | An incomplete step or compensating action. | Re-attempts the operation if it is safe to run multiple times. |
 
-Compensation không phải là rollback phân tán tức thời. Nó là một thao tác nghiệp vụ mới, có thể thất bại, mất thời gian hoặc chỉ khôi phục được trạng thái tương đương. Ví dụ, hoàn tiền không xóa được việc tiền từng bị thu; gửi email xin lỗi không thể thu hồi email đầu tiên.
+Compensation is not an instant distributed rollback. It is a new business operation that can fail, take time, or only restore an equivalent state. For instance, refunding money does not erase the fact that money was once charged; sending an apology email cannot recall the first email.
 
-## 2. Saga và thứ tự bù trừ
+## 2. Sagas and Compensation Order
 
-Saga chia một quy trình lớn thành các bước nghiệp vụ nhỏ. Mỗi bước thường có một thao tác chính và, nếu có thể, một thao tác bù tương ứng. Nếu bước sau thất bại, coordinator thực hiện các thao tác bù cho những bước trước đã thành công, thường theo thứ tự ngược lại.
+A saga breaks a large workflow into smaller business steps. Each step typically has a primary action and, when possible, a corresponding compensating action. If a later step fails, the coordinator executes compensating actions for earlier succeeded steps, usually in reverse order.
 
-Ví dụ đặt phòng:
+Room booking example:
 
-| Thứ tự | Thao tác chính | Hành động bù |
+| Order | Primary Action | Compensating Action |
 |---|---|---|
-| 1 | Giữ phòng trong hệ thống kho. | Giải phóng mã giữ phòng. |
-| 2 | Ủy quyền khoản thanh toán. | Hủy ủy quyền thanh toán. |
-| 3 | Xác nhận đặt phòng trong DB. | Nếu bước này đã commit, cần một nghiệp vụ hủy đặt phòng riêng; không thể chỉ rollback transaction cũ. |
+| 1 | Reserve room in inventory system. | Release the reservation hold ID. |
+| 2 | Authorize payment amount. | Void payment authorization. |
+| 3 | Confirm booking in DB. | If already committed, a separate booking cancellation operation is needed; you cannot merely roll back the old transaction. |
 
-Nếu bước 3 thất bại trước khi commit, coordinator bù bước 2 rồi bước 1: hủy ủy quyền thanh toán, sau đó giải phóng phòng. Nếu tiền đã được capture (thu thật) thay vì chỉ authorize (ủy quyền), hành động bù có thể là refund (hoàn tiền), thường bất đồng bộ và có trạng thái riêng.
+If step 3 fails prior to commit, the coordinator compensates step 2 then step 1: void payment authorization, then release the room. If funds were already captured rather than merely authorized, the compensating action may be a refund, which is often asynchronous and carries its own status.
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu saga đặt phòng] --> B[Giữ phòng]
-    B --> C{Giữ phòng thành công?}
-    C -->|Không| X[Trả lỗi hoặc thử lại]
-    C -->|Có| D[Ủy quyền thanh toán]
-    D --> E{Ủy quyền thành công?}
-    E -->|Không| R1[Giải phóng phòng]
-    E -->|Có| F[Ghi nhận đặt phòng trong DB]
-    F --> G{DB commit thành công?}
-    G -->|Có| H[Hoàn tất]
-    G -->|Không| R2[Hủy ủy quyền thanh toán]
+    A[Start booking saga] --> B[Reserve room]
+    B --> C{Room reserved?}
+    C -->|No| X[Return error or retry]
+    C -->|Yes| D[Authorize payment]
+    D --> E{Authorized?}
+    E -->|No| R1[Release room]
+    E -->|Yes| F[Record booking in DB]
+    F --> G{DB commit succeeded?}
+    G -->|Yes| H[Complete]
+    G -->|No| R2[Void payment authorization]
     R2 --> R1
-    R1 --> I[Đánh dấu đã bù hoặc cần retry]
+    R1 --> I[Mark compensated or needs retry]
 ```
 
-Thứ tự bù thường đi ngược thứ tự thực hiện để tháo các phụ thuộc gần nhất trước. Tuy nhiên, thứ tự cụ thể phải dựa vào quy tắc nghiệp vụ và yêu cầu của từng hệ thống; không phải mọi tác động đều có thể đảo ngược.
+Compensation order usually runs opposite to execution order to unwind the closest dependencies first. However, exact ordering must follow business rules and each system's requirements; not every side effect is reversible.
 
-## 3. Thiết kế thao tác bù có thể chạy lại an toàn
+## 3. Designing Safely Retriable Compensating Actions
 
-Mỗi thao tác chính và thao tác bù nên có một mã định danh ổn định, chẳng hạn `sagaId`, `stepId` và `idempotencyKey`. Khi timeout xảy ra, ứng dụng có thể không biết API đích đã xử lý request hay chưa. Nếu gửi lại request với cùng khóa idempotency, hệ thống đích có thể trả kết quả của lần xử lý trước thay vì tạo thêm một tác động.
+Every primary and compensating operation should carry a stable identifier, such as `sagaId`, `stepId`, and `idempotencyKey`. When a timeout occurs, the application may not know whether the target API processed the request. Resending the request with the same idempotency key lets the target system return the prior outcome instead of producing another side effect.
 
-Một bản ghi bước saga có thể lưu các trường sau:
+A saga step record can store these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `sagaId` | Định danh duy nhất của một hành trình nghiệp vụ. |
-| `stepName` | Tên bước, ví dụ `RESERVE_ROOM` hoặc `AUTHORIZE_PAYMENT`. |
-| `status` | `PENDING`, `SUCCEEDED`, `COMPENSATION_PENDING`, `COMPENSATED` hoặc `FAILED`. |
-| `requestKey` | Khóa idempotency dùng khi gọi hệ thống đích. |
-| `externalReference` | Mã giữ chỗ hoặc mã giao dịch do hệ thống bên ngoài trả về. |
-| `attemptCount` | Số lần đã thử thao tác chính hoặc bù. |
-| `lastError` | Mã lỗi và thông tin chẩn đoán đã được lọc an toàn. |
-| `updatedAt` | Thời điểm cập nhật gần nhất để phục vụ retry và giám sát. |
+| `sagaId` | Unique identifier for one business journey. |
+| `stepName` | Step name, e.g., `RESERVE_ROOM` or `AUTHORIZE_PAYMENT`. |
+| `status` | `PENDING`, `SUCCEEDED`, `COMPENSATION_PENDING`, `COMPENSATED`, or `FAILED`. |
+| `requestKey` | Idempotency key used when calling the target system. |
+| `externalReference` | Hold ID or transaction ID returned by the external system. |
+| `attemptCount` | Number of attempts for the primary or compensating action. |
+| `lastError` | Safely sanitized error code and diagnostic info. |
+| `updatedAt` | Last update timestamp for retries and monitoring. |
 
-Không chỉ lưu trạng thái trong `flowScope`. Flow scope hữu ích cho dữ liệu của một flow execution, nhưng không đủ làm nhật ký saga bền vững nếu người dùng đóng trình duyệt, HTTP session hết hạn hoặc ứng dụng khởi động lại. Trạng thái saga và các external reference quan trọng cần được lưu trong DB hoặc kho bền vững khác.
+Do not store state solely in `flowScope`. Flow scope is useful for data within a single flow execution, but it is insufficient as a durable saga log if the user closes the browser, the HTTP session expires, or the application restarts. Saga state and critical external references must live in a DB or other durable store.
 
-## 4. Ví dụ coordinator và hành động bù
+## 4. Coordinator and Compensating Action Example
 
-Ví dụ sau minh họa coordinator giữ mã tham chiếu của từng tác động. Các repository và client là các thành phần do ứng dụng triển khai; mã đã lược bỏ phần mapping lỗi, timeout và lưu trạng thái chi tiết để tập trung vào trình tự.
+The following example illustrates a coordinator keeping reference IDs of each side effect. Repositories and clients are application-implemented components; detailed error mapping, timeouts, and state persistence are omitted to focus on the sequence.
 
 ```java
 public SagaResult executeBooking(String bookingId, String sagaId) {
@@ -94,7 +94,7 @@ public SagaResult executeBooking(String bookingId, String sagaId) {
         sagaStore.markSucceeded(
                 sagaId, "AUTHORIZE_PAYMENT", paymentAuthorizationId);
 
-        // Cùng transaction DB: cập nhật booking và trạng thái saga hoàn tất.
+        // Same DB transaction: update booking and saga completion status.
         bookingCommandService.confirmAndCompleteSaga(bookingId, sagaId);
         return SagaResult.completed(bookingId);
 
@@ -137,28 +137,28 @@ public SagaResult executeBooking(String bookingId, String sagaId) {
 }
 ```
 
-Đây là khung minh họa, chưa phải coordinator production hoàn chỉnh. `confirmAndCompleteSaga` cần cập nhật đặt phòng và trạng thái saga hoàn tất trong cùng transaction DB; nếu chỉ một trong hai được commit, hệ thống có thể hiểu sai kết quả. Trong hệ thống thật, cần lưu trạng thái sau mỗi bước, phân biệt lỗi nghiệp vụ với lỗi hạ tầng, giới hạn thời gian gọi, xử lý kết quả không xác định và đưa từng thao tác bù chưa xong vào hàng đợi retry. Không nên chỉ dựa vào biến cục bộ `reservationId` hoặc `paymentAuthorizationId`, vì tiến trình có thể dừng giữa hai lệnh.
+This is an illustrative skeleton, not a complete production coordinator. `confirmAndCompleteSaga` must update the booking and saga completion status in the same DB transaction; if only one commits, the system can misinterpret the outcome. In a real system, persist state after each step, distinguish business errors from infrastructure failures, enforce call timeouts, handle indeterminate results, and enqueue incomplete compensating actions for retry. Never rely solely on local variables `reservationId` or `paymentAuthorizationId`, since the process can crash between two statements.
 
-Các API `voidAuthorization` và `release` cần hỗ trợ idempotency hoặc có thể tra cứu trạng thái trước khi thực hiện. Nếu hành động bù đã thành công nhưng response bị mất, lần retry tiếp theo phải nhận ra tài nguyên đã được giải phóng và không tạo ra lỗi thứ cấp.
+The `voidAuthorization` and `release` APIs must support idempotency or allow querying state before executing. If a compensating action succeeded yet the response dropped, the next retry must recognize the resource was already released without throwing a secondary error.
 
-## 5. Phân biệt authorize, capture, void và refund
+## 5. Distinguish Authorize, Capture, Void, and Refund
 
-Với thanh toán, lựa chọn thao tác bù phụ thuộc vào trạng thái giao dịch:
+For payments, the choice of compensating action depends on transaction state:
 
-| Trạng thái thanh toán | Hành động phù hợp khi cần hủy |
+| Payment State | Appropriate Action When Cancelling |
 |---|---|
-| Chưa gửi yêu cầu thanh toán | Không cần thao tác với cổng thanh toán. |
-| Đã authorize, chưa capture | Gửi yêu cầu void/cancel authorization nếu cổng thanh toán hỗ trợ. |
-| Đã capture | Tạo yêu cầu refund; việc hoàn tiền có thể cần thời gian xử lý và có thể thất bại. |
-| Không rõ kết quả do timeout | Tra cứu giao dịch bằng idempotency key hoặc external reference trước khi quyết định void, refund hay retry. |
+| Payment request not yet sent | No payment gateway action needed. |
+| Authorized, not yet captured | Send void/cancel authorization request if supported by gateway. |
+| Captured | Create a refund request; refunds may take time to process and can fail. |
+| Outcome unknown due to timeout | Query transaction by idempotency key or external reference before deciding void, refund, or retry. |
 
-Không gửi refund một cách mù quáng khi request authorize bị timeout. Cổng thanh toán có thể đã authorize hoặc thậm chí capture giao dịch dù client chưa nhận được response. Hãy truy vấn trạng thái từ hệ thống đích bằng mã yêu cầu duy nhất trước khi chọn hành động tiếp theo.
+Never blindly issue a refund when an authorize request timed out. The payment gateway may have authorized or even captured the transaction even though the client never got the response. Query status from the target system using the unique request key before choosing the next action.
 
-Với các tác động như gửi email hoặc SMS, thường không thể thu hồi nội dung đã gửi. Compensation có thể là gửi thông báo đính chính, mở yêu cầu hỗ trợ hoặc ghi nhận sự cố để nhân viên xử lý. Hãy thiết kế nghiệp vụ sao cho các tác động không thể đảo ngược được trì hoãn đến sau các bước có khả năng thất bại cao, nếu điều đó phù hợp với yêu cầu sản phẩm.
+For side effects like sending email or SMS, sent content usually cannot be recalled. Compensation might mean sending a correction notice, opening a support ticket, or logging an incident for staff handling. Design business workflows to defer irreversible actions until after high-failure steps, when consistent with product requirements.
 
-## 6. Phối hợp saga với Spring Web Flow
+## 6. Coordinating Sagas with Spring Web Flow
 
-Spring Web Flow quản lý trải nghiệm và điều hướng của người dùng. Coordinator/service quản lý các bước nghiệp vụ, trạng thái bền vững và hành động bù. Flow có thể hiển thị kết quả theo outcome của coordinator:
+Spring Web Flow manages user experience and navigation. The coordinator/service manages business steps, durable state, and compensating actions. The flow can display outcomes based on the coordinator's result:
 
 ```xml
 <view-state id="reviewBooking">
@@ -177,102 +177,102 @@ Spring Web Flow quản lý trải nghiệm và điều hướng của người d
 <view-state id="recoveryPending" />
 ```
 
-`bookingSagaAction` là action do ứng dụng đăng ký; nó gọi coordinator và phát event phù hợp với kết quả. Đoạn XML minh họa cách ánh xạ outcome sang state, cần được nối với bean/action và cơ chế xử lý exception cụ thể của ứng dụng.
+`bookingSagaAction` is an application-registered action; it invokes the coordinator and emits events matching the result. The XML snippet illustrates mapping outcomes to states and must be wired to your application's specific beans/actions and exception-handling mechanisms.
 
-Ba kết quả có ý nghĩa khác nhau:
+The three outcomes have distinct meanings:
 
-- `completed`: nghiệp vụ chính đã hoàn tất và trạng thái đã được commit.
-- `compensated`: thao tác chính thất bại, các tác động đã thực hiện được bù thành công.
-- `compensationPending`: ít nhất một hành động bù chưa hoàn tất; hệ thống cần tiếp tục retry hoặc chuyển sang xử lý thủ công.
+- `completed`: the primary workflow succeeded and state was committed.
+- `compensated`: the primary operation failed, and already executed side effects were successfully compensated.
+- `compensationPending`: at least one compensating action is incomplete; the system must keep retrying or escalate to manual handling.
 
-Không hiển thị cùng một thông báo cho `compensated` và `compensationPending`. Ở trường hợp đang chờ bù, cần thông báo trung thực rằng yêu cầu đang được xử lý, lưu mã tham chiếu hỗ trợ và cung cấp cách theo dõi kết quả. Tránh tuyên bố đã hủy hoàn toàn khi cổng thanh toán hoặc hệ thống kho chưa xác nhận.
+Do not display the same message for `compensated` and `compensationPending`. When compensation is pending, honestly inform the user that the request is being processed, show a support reference code, and provide a way to track status. Avoid claiming full cancellation before the payment gateway or inventory system confirms.
 
-## 7. Không giữ transaction DB trong lúc gọi hệ thống bên ngoài
+## 7. Do Not Hold a DB Transaction Open While Calling External Systems
 
-Một cách triển khai dễ gây sự cố là mở transaction DB, gọi nhiều API từ xa, đợi response rồi mới commit. Cách này giữ connection và có thể giữ lock trong suốt thời gian mạng chậm hoặc hệ thống bên ngoài không phản hồi.
+An error-prone implementation opens a DB transaction, calls multiple remote APIs, waits for responses, and only then commits. This holds database connections and potentially locks throughout slow network calls or unresponsive external systems.
 
-Thay vào đó, mỗi bước cục bộ nên dùng transaction ngắn để lưu trạng thái hoặc kết quả của bước. Các lệnh gọi mạng được thực hiện ngoài transaction dài; khi nhận response, service mở transaction ngắn để ghi trạng thái tiếp theo. Cần thiết kế để khôi phục được khoảng trống giữa external call và lần ghi trạng thái DB.
+Instead, each local step should use a short transaction to record the step's state or result. Network calls happen outside long transactions; upon receiving a response, the service opens a short transaction to write the next state. Design for recovering the gap between an external call and the DB state update.
 
-Một mẫu hữu ích là transactional outbox:
+A useful pattern is the transactional outbox:
 
-1. Trong một transaction DB, lưu trạng thái saga và một outbox command cần gửi.
-2. Sau commit, worker đọc command và gọi hệ thống bên ngoài.
-3. Khi nhận kết quả, worker ghi external reference và trạng thái bước trong transaction mới.
-4. Nếu worker dừng hoặc response bị mất, command có thể được gửi lại với cùng idempotency key.
+1. In one DB transaction, store saga state and an outbox command to send.
+2. After commit, a worker reads the command and calls the external system.
+3. Upon receiving the result, the worker writes the external reference and step status in a new transaction.
+4. If the worker crashes or the response drops, the command can be re-sent with the same idempotency key.
 
-Outbox giúp không mất ý định gọi dịch vụ ngoài khi DB đã commit, nhưng không tự tạo ra exactly-once delivery. Consumer và API đích vẫn cần idempotency để xử lý thông điệp lặp.
+An outbox prevents losing external call intents once the DB commits, but it does not create exactly-once delivery on its own. Consumers and target APIs still need idempotency to handle duplicate deliveries.
 
-## 8. Retry, timeout và kết quả không xác định
+## 8. Retries, Timeouts, and Indeterminate Outcomes
 
-Timeout không luôn có nghĩa thao tác thất bại. Có thể request chưa đến hệ thống đích, đã được xử lý nhưng response bị mất, hoặc vẫn đang xử lý. Hãy phân loại tình huống trước khi retry:
+A timeout does not always mean the operation failed. The request may never have reached the target system, may have been processed while the response was lost, or may still be running. Classify the situation before retrying:
 
-| Tình huống | Cách xử lý |
+| Situation | Handling Approach |
 |---|---|
-| Lỗi tạm thời và biết chắc chưa thực hiện | Retry có giới hạn, backoff và jitter. |
-| Đã thành công nhưng response bị mất | Tra cứu theo idempotency key; ghi nhận kết quả đã có. |
-| Đang xử lý | Poll trạng thái hoặc nhận callback/webhook; không tạo yêu cầu mới bằng khóa khác. |
-| Từ chối nghiệp vụ rõ ràng | Dừng retry thao tác chính và bắt đầu bù những bước đã thành công nếu cần. |
-| Hành động bù thất bại tạm thời | Đánh dấu `COMPENSATION_PENDING`, lên lịch retry. |
-| Hành động bù không thể tự phục hồi | Đưa vào hàng đợi xử lý thủ công và cảnh báo vận hành. |
+| Transient error and known not yet executed | Bounded retry with backoff and jitter. |
+| Succeeded yet response lost | Look up by idempotency key; record existing result. |
+| Still processing | Poll status or receive callback/webhook; never create a new request with a different key. |
+| Clear business rejection | Stop retrying the primary action and start compensating prior succeeded steps if needed. |
+| Compensating action temporarily failed | Mark `COMPENSATION_PENDING`, schedule retry. |
+| Compensating action cannot auto-recover | Route to manual-handling queue and alert operations. |
 
-Retry cần có giới hạn số lần, khoảng chờ tăng dần và cơ chế dead-letter hoặc hàng đợi lỗi để không lặp vô hạn. Không retry lỗi xác thực, dữ liệu không hợp lệ hoặc từ chối nghiệp vụ như thể đó là lỗi mạng.
+Retries must have attempt limits, increasing backoff intervals, and a dead-letter or error queue mechanism to avoid infinite loops. Never retry authentication errors, invalid data, or business rejections as if they were network glitches.
 
-## 9. Theo dõi và phục hồi sau khi ứng dụng khởi động lại
+## 9. Tracking and Recovering After Application Restart
 
-Một saga có thể kéo dài hơn một HTTP request hoặc một phiên người dùng. Vì vậy, trạng thái phục hồi phải tồn tại ngoài bộ nhớ của flow. Nên lưu:
+A saga can outlive a single HTTP request or user session. Thus recovery state must survive outside flow memory. Persist:
 
-- ID saga và ID nghiệp vụ gốc.
-- Trạng thái tổng thể: `RUNNING`, `COMPENSATING`, `COMPENSATION_PENDING`, `COMPENSATED`, `COMPLETED` hoặc `MANUAL_INTERVENTION`.
-- Trạng thái từng bước, external reference và idempotency key.
-- Số lần thử, thời điểm thử gần nhất, thời điểm thử tiếp theo và lỗi cuối.
-- Dấu vết correlation để nối log của Web Flow, service, worker và hệ thống đích.
+- Saga ID and root business ID.
+- Overall status: `RUNNING`, `COMPENSATING`, `COMPENSATION_PENDING`, `COMPENSATED`, `COMPLETED`, or `MANUAL_INTERVENTION`.
+- Per-step status, external reference, and idempotency key.
+- Attempt count, last attempt time, next retry time, and last error.
+- Correlation trace linking Web Flow, service, worker, and target system logs.
 
-Khi ứng dụng khởi động lại, worker có thể tìm các saga còn `RUNNING` hoặc `COMPENSATION_PENDING`, tra cứu trạng thái hệ thống ngoài rồi tiếp tục bước còn thiếu. Nếu flow execution của người dùng không còn, người dùng vẫn có thể mở trang trạng thái bằng mã tham chiếu và xem kết quả saga đã lưu.
+When the application restarts, a worker can find sagas still in `RUNNING` or `COMPENSATION_PENDING`, query external system status, and resume missing steps. If the user's flow execution no longer exists, the user can still open a status page using a reference code and see the persisted saga outcome.
 
-Không lưu thông tin thẻ, secret, token truy cập hoặc dữ liệu xác thực nhạy cảm trong flow scope, log hoặc saga record. Chỉ lưu external reference và dữ liệu tối thiểu cần để tra cứu/compensate; bảo vệ quyền truy cập vào trang trạng thái.
+Never store card details, secrets, access tokens, or sensitive auth data in flow scope, logs, or saga records. Store only external references and minimal data needed to look up/compensate; protect access to status pages.
 
-## 10. Kiểm thử hành động bù
+## 10. Testing Compensating Actions
 
-Kiểm thử phải bao gồm lỗi xảy ra sau mỗi bước đã tạo tác động bên ngoài, không chỉ kiểm tra happy path:
+Tests must cover failures after every step that created an external side effect, not just the happy path:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Giữ phòng thất bại | Không gọi thanh toán; flow đi đến nhánh lỗi. |
-| Giữ phòng thành công, authorize thất bại | Giải phóng phòng bằng đúng reservation reference. |
-| Giữ phòng và authorize thành công, DB commit thất bại | Void authorization rồi giải phóng phòng theo thứ tự bù. |
-| Void thất bại tạm thời | Saga ở `COMPENSATION_PENDING`; retry dùng cùng idempotency key. |
-| Timeout khi authorize | Tra cứu trạng thái trước khi gửi authorize lần nữa hoặc void. |
-| Response của lệnh bù bị mất | Retry không giải phóng hoặc hoàn tiền hai lần. |
-| Tiến trình dừng giữa các bước | Sau restart, worker đọc saga record và tiếp tục phục hồi. |
-| Email đã gửi trước khi lỗi | Không giả vờ thu hồi được email; ghi nhận tác động và gửi thông báo đính chính nếu nghiệp vụ yêu cầu. |
+| Room hold fails | Payment not called; flow goes to error branch. |
+| Room held, authorize fails | Room released using exact reservation reference. |
+| Room held and payment authorized, DB commit fails | Void authorization then release room in compensation order. |
+| Void temporarily fails | Saga enters `COMPENSATION_PENDING`; retry uses same idempotency key. |
+| Timeout during authorize | Status queried before resending authorize or voiding. |
+| Compensation response lost | Retry does not release or refund twice. |
+| Process stops mid-steps | After restart, worker reads saga record and resumes recovery. |
+| Email sent before error | Does not pretend email was recalled; records effect and sends correction notice if business requires. |
 
-Mock server hoặc fake client có thể mô phỏng timeout, response lỗi và response bị mất sau khi đã thực hiện tác động. Ngoài unit test cho coordinator, cần integration test xác nhận trạng thái saga được lưu bền vững và worker retry đúng bước.
+Mock servers or fake clients can simulate timeouts, error responses, and dropped responses after side effects occurred. Beyond coordinator unit tests, write integration tests verifying durable saga state persistence and accurate worker step retries.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 |---|---|
-| DB rollback nhưng phòng vẫn bị giữ | Chưa gọi compensation cho reservation đã thành công. |
-| Hoàn tiền hoặc giải phóng tài nguyên bị lặp | Hành động bù thiếu idempotency key hoặc không kiểm tra trạng thái đã bù. |
-| Saga bị kẹt sau khi ứng dụng restart | Trạng thái chỉ nằm trong flow scope hoặc biến bộ nhớ, không có saga log bền vững. |
-| Timeout khiến hệ thống tạo giao dịch thứ hai | Retry bằng khóa mới mà không tra cứu kết quả của request trước. |
-| Hiển thị “đã hủy” khi thao tác bù còn lỗi | Flow không phân biệt `COMPENSATED` với `COMPENSATION_PENDING`. |
-| Giữ connection DB trong thời gian gọi API lâu | Transaction bao trùm lời gọi mạng hoặc thời gian chờ người dùng. |
-| Email không thể thu hồi | Tác động không thể đảo ngược đã xảy ra; cần thông báo đính chính hoặc quy trình xử lý hỗ trợ. |
+| DB rolls back yet room remains held | Forgot to invoke compensation for succeeded reservation. |
+| Duplicate refunds or resource releases | Compensating action lacked an idempotency key or failed to check compensated status. |
+| Saga stuck after app restart | State lived only in flow scope or memory variables, with no durable saga log. |
+| Timeout caused system to create a second transaction | Retried with a new key without querying prior request outcome. |
+| Displays "cancelled" while compensation is still failing | Flow failed to distinguish `COMPENSATED` from `COMPENSATION_PENDING`. |
+| Holds DB connections during slow API calls | Transaction wrapped network calls or user wait time. |
+| Email cannot be recalled | Irreversible side effect happened; needs correction notice or support process. |
 
-Khi điều tra, hãy lập lại timeline của saga theo `sagaId`: bước nào đã bắt đầu, bước nào có xác nhận thành công, external reference nào đã được cấp, hành động bù nào đã chạy và response nào chưa rõ. Từ đó quyết định retry, tra cứu trạng thái hay chuyển xử lý thủ công.
+When investigating, reconstruct the saga timeline by `sagaId`: which steps started, which got success confirmations, which external references were issued, which compensating actions ran, and which responses remain unknown. From there decide whether to retry, query status, or escalate to manual resolution.
 
-## 12. Thực hành
+## 12. Practice Exercise
 
-Xây dựng saga cho quy trình đặt phòng có giữ phòng, ủy quyền thanh toán và ghi nhận đặt phòng.
+Build a saga for a room booking workflow with room reservation, payment authorization, and booking persistence.
 
-1. Tạo saga record bền vững với trạng thái tổng thể và trạng thái từng bước.
-2. Gọi inventory service để giữ phòng với idempotency key ổn định; lưu reservation reference sau khi xác nhận thành công.
-3. Gọi payment service để authorize; lưu authorization reference và trạng thái bước.
-4. Gọi service DB để xác nhận đặt phòng trong một transaction ngắn.
-5. Cố ý làm bước DB thất bại; kiểm tra coordinator void authorization trước rồi release reservation.
-6. Làm cho một lệnh bù timeout; xác nhận saga chuyển `COMPENSATION_PENDING` và worker retry an toàn.
-7. Mô phỏng ứng dụng dừng giữa quá trình bù; khởi động lại worker và phục hồi từ saga record.
-8. Cho Spring Web Flow hiển thị riêng kết quả hoàn tất, đã bù và đang chờ phục hồi.
+1. Create a durable saga record with overall status and per-step status.
+2. Call the inventory service to reserve a room with a stable idempotency key; store the reservation reference once confirmed.
+3. Call the payment service to authorize; store the authorization reference and step status.
+4. Call the DB service to confirm the booking in a short transaction.
+5. Intentionally fail the DB step; verify the coordinator voids authorization first and then releases the reservation.
+6. Force one compensating command to time out; verify the saga enters `COMPENSATION_PENDING` and the worker retries safely.
+7. Simulate process shutdown mid-compensation; restart the worker and recover from the saga record.
+8. Have Spring Web Flow display distinct outcomes for completed, compensated, and pending recovery.
 
-Bạn hoàn thành bài khi giải thích được vì sao rollback DB không thể đảo ngược API bên ngoài, thiết kế được compensation theo thứ tự phù hợp, và chứng minh hệ thống có thể retry/phục hồi mà không tạo tác động trùng.
+You finish the exercise when you can explain why DB rollback cannot reverse external APIs, design compensation in the proper order, and prove the system can retry/recover without creating duplicate side effects.

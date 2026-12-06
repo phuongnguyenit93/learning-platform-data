@@ -1,273 +1,273 @@
-# Theo dõi tần suất tái diễn và hiệu quả hành động sau sự cố
+# Tracking Recurrence Rate and Post-Incident Action Effectiveness
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Đo lường vận hành
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Operational Metrics
 
-Sau một incident, nhóm có thể hoàn thành nhiều action: bổ sung alert, thay đổi kiến trúc, cập nhật runbook, thêm guardrail, diễn tập hoặc cải thiện quy trình bàn giao. Tuy nhiên, việc action được đánh dấu hoàn tất chưa chứng minh rủi ro đã giảm. Nếu cùng failure mode tiếp tục xuất hiện, hoặc tác động vẫn nghiêm trọng dù tên incident khác đi, tổ chức cần xem lại cách phân loại sự cố, chất lượng hành động và cách đo hiệu quả.
+After an incident, a team may complete many actions: adding alerts, changing architecture, updating runbooks, adding guardrails, running drills, or improving handoff procedures. However, marking an action done does not prove risk has dropped. If the same failure mode keeps returning, or impact stays severe even under a different incident name, the organization must re-examine its incident classification, action quality, and effectiveness measurements.
 
-Theo dõi tần suất tái diễn giúp trả lời **sự cố tương tự có tiếp tục xảy ra không, ở đâu, với mức độ và xu hướng thế nào**. Đánh giá hiệu quả action giúp trả lời **thay đổi đã thực sự giảm khả năng xảy ra, rút ngắn thời gian phát hiện/phục hồi hoặc giới hạn tác động chưa**. Hai câu hỏi cần được phân tích cùng nhau, vì số incident được ghi nhận có thể tăng khi khả năng phát hiện tốt hơn, còn số incident giảm có thể do thiếu telemetry hoặc thay đổi cách phân loại.
+Tracking recurrence rate answers **whether similar incidents keep occurring, where, at what severity, and in what trend**. Evaluating action effectiveness answers **whether changes actually reduced likelihood, shortened detection/recovery time, or contained impact**. Both questions must be analyzed together, because recorded incident counts can climb when detection improves, while falling counts can stem from missing telemetry or changed classification rules.
 
-Bài học thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông, postmortem, cải tiến runbook và diễn tập. Các chỉ số vận hành cần giúp đội học từ dữ liệu, ưu tiên cải tiến và xác minh kết quả theo thời gian.
+This lesson belongs to service incident management capabilities: detection, impact severity classification, Incident Command organization, investigation, mitigation, recovery verification, communication, postmortems, runbook improvement, and drills. Operational metrics should help teams learn from data, prioritize improvements, and verify outcomes over time.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Định nghĩa thế nào là incident tái diễn và phân biệt cùng failure mode với sự cố chỉ giống triệu chứng.
-2. Xây dựng taxonomy và liên kết incident với service, dependency, contributing factor và action.
-3. Chọn mẫu số phù hợp để tính tần suất tái diễn, thay vì chỉ đếm số ticket.
-4. Theo dõi tần suất, thời gian tới lần tái diễn, mức độ nghiêm trọng và phạm vi ảnh hưởng.
-5. Đánh giá action bằng kết quả triển khai, mức độ áp dụng, hiệu quả kiểm soát và sự tái diễn sau hành động.
-6. So sánh trước/sau có xét tới lưu lượng, mùa vụ, thay đổi phát hiện và các yếu tố gây nhiễu.
-7. Diễn giải chỉ số với giới hạn dữ liệu, tránh kết luận nhân quả quá mức.
-8. Thiết lập dashboard, review cadence và ngưỡng escalates để biến số liệu thành quyết định cải tiến.
+1. Define what constitutes a recurring incident and distinguish the same failure mode from incidents sharing only symptoms.
+2. Build a taxonomy linking incidents with services, dependencies, contributing factors, and actions.
+3. Choose appropriate denominators for recurrence rate rather than counting raw tickets.
+4. Track frequency, time to recurrence, severity, and impact scope.
+5. Evaluate actions via deployment outcome, operational adoption, control effectiveness, and post-action recurrence.
+6. Compare before/after states while accounting for traffic, seasonality, detection changes, and confounding factors.
+7. Interpret metrics within data limitations without overstating causality.
+8. Establish dashboards, review cadences, and escalation thresholds that convert metrics into improvement decisions.
 
-## 2. Phân biệt tái diễn, incident tương tự và triệu chứng lặp lại
+## 2. Distinguishing Recurrence, Similar Incidents, and Repeated Symptoms
 
-Không phải hai incident có cùng mã lỗi hoặc cùng tên service đều có cùng nguyên nhân. Ngược lại, một failure mode có thể biểu hiện qua nhiều triệu chứng và nhiều service khác nhau.
+Two incidents with the same HTTP status code or service name do not always share a root cause. Conversely, one failure mode can surface across different symptoms and multiple services.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Same incident** | Các alert/ticket cùng thuộc một incident đang diễn ra | Alert 5xx và support ticket trong cùng outage |
-| **Recurrence** | Một failure mode hoặc điều kiện góp phần đã xuất hiện lại sau khi incident trước được xử lý | Connection pool lại cạn sau một lần đã có action cải tiến |
-| **Similar symptom** | Biểu hiện giống nhau nhưng cơ chế có thể khác | Hai lần đều thấy HTTP 502, một lần do gateway, lần khác do upstream |
-| **Related incident** | Có chung dependency, control gap hoặc contributing factor | Nhiều service lỗi do DNS nội bộ |
-| **Regression** | Một thay đổi làm tái xuất hiện lỗi đã được khắc phục trước đó | Release mới làm hỏng lại behavior đã sửa |
-| **Near miss** | Điều kiện có thể dẫn tới incident nhưng được phát hiện/chặn trước khi tạo tác động đáng kể | Canary chặn rollout khi error rate tăng |
+| **Same incident** | Alerts/tickets belonging to one ongoing incident | 5xx alerts and support tickets during the same outage |
+| **Recurrence** | A previously handled failure mode or contributing condition reappears | Connection pool exhausts again after a prior improvement action |
+| **Similar symptom** | Identical outward symptom with potentially different mechanisms | Two HTTP 502s: one from gateway, one from upstream |
+| **Related incident** | Shared dependency, control gap, or contributing factor | Multiple services fail due to internal DNS |
+| **Regression** | A change reintroduces a previously fixed defect | New release breaks a previously repaired behavior |
+| **Near miss** | Condition that could cause an incident, caught/blocked before major impact | Canary halts rollout as error rate climbs |
 
-### Định nghĩa recurrence cần được thống nhất
+### Recurrence Definitions Must Be Agreed Upon
 
-Trước khi tính metric, tổ chức cần quy định:
+Before calculating metrics, specify:
 
-- Incident nào được tính là một lần tái diễn.
-- Failure mode được xác định theo service, dependency, trigger, contributing factor hay cơ chế kỹ thuật.
-- Khoảng thời gian hoặc điều kiện phân biệt một incident mới với alert lặp trong cùng incident.
-- Cách xử lý incident có nhiều nguyên nhân hoặc nhiều service.
-- Cách xử lý incident được phát hiện muộn hoặc được phân loại lại sau postmortem.
-- Ai có quyền xác nhận liên kết recurrence và cách lưu evidence.
+- Which incidents count as a recurrence.
+- Whether failure modes are keyed by service, dependency, trigger, contributing factor, or technical mechanism.
+- The time window or criteria distinguishing a new incident from repeated alerts within the same incident.
+- How to handle multi-cause or multi-service incidents.
+- How to handle incidents discovered late or reclassified after postmortems.
+- Who holds authority to confirm recurrence links and how evidence is stored.
 
-Một incident mới chỉ nên được liên kết với incident cũ khi có căn cứ về failure mode hoặc điều kiện góp phần chung. Nếu chỉ giống triệu chứng, ghi là similar symptom hoặc related incident cho tới khi có bằng chứng tốt hơn.
+Only link a new incident as a recurrence when evidence supports a shared failure mode or contributing condition. When only symptoms match, classify as similar symptom or related incident until stronger proof emerges.
 
-## 3. Xây dựng taxonomy để nhận diện recurrence
+## 3. Building a Taxonomy to Spot Recurrence
 
-Taxonomy giúp nhóm sự cố có thể so sánh qua thời gian. Nó cần đủ ổn định để phân tích xu hướng nhưng vẫn cho phép cập nhật khi hiểu biết kỹ thuật thay đổi.
+A taxonomy enables consistent grouping across time. It must be stable enough for trend analysis while permitting updates as technical understanding matures.
 
-### Các chiều phân loại hữu ích
+### Useful Classification Dimensions
 
-| Chiều | Ví dụ |
+| Dimension | Example |
 |---|---|
 | Service / capability | checkout, identity, order processing |
 | Failure mode | connection exhaustion, timeout, queue backlog, config drift |
 | Trigger | traffic spike, deploy, certificate expiry, dependency outage |
-| Contributing factor | thiếu alert, retry không giới hạn, runbook không rõ |
+| Contributing factor | missing alert, unbounded retry, unclear runbook |
 | Dependency | database, message broker, DNS, payment provider |
 | Environment / region | production, region A, cluster B |
 | Impact | transaction failure, data inconsistency, latency degradation |
-| Detection gap | alert miss, telemetry stale, user report first |
+| Detection gap | alert miss, stale telemetry, user report first |
 | Mitigation | rollback, traffic shift, rate limit, restart |
 | Related action | postmortem action ID, control ID, change ID |
 
-Không dùng một trường tự do duy nhất như “root cause” để đại diện cho mọi thứ. Tách symptom, trigger, failure mode, contributing factor và root cause đã xác nhận. Một incident có thể có nhiều contributing factor, nhưng cần ghi rõ vai trò của từng yếu tố.
+Never cram everything into one free-text "root cause" field. Separate symptom, trigger, failure mode, contributing factor, and confirmed root cause. One incident can involve multiple contributing factors; document each factor's role.
 
-### Ví dụ taxonomy
+### Taxonomy Example
 
-| Incident | Symptom | Failure mode đã xác nhận | Contributing factor | Liên kết |
+| Incident | Symptom | Confirmed Failure Mode | Contributing Factor | Links |
 |---|---|---|---|---|
-| INC-101 | Checkout timeout | Connection pool exhaustion | Không có alert pool wait | INC-088, ACT-12 |
-| INC-124 | Order processing chậm | Consumer throughput thấp | Retry làm tăng backlog | INC-109, ACT-27 |
-| INC-139 | Checkout 502 | Upstream provider timeout | Dashboard chưa phân đoạn region | ACT-31 |
+| INC-101 | Checkout timeout | Connection pool exhaustion | Missing pool wait alert | INC-088, ACT-12 |
+| INC-124 | Order processing slow | Low consumer throughput | Retries amplify backlog | INC-109, ACT-27 |
+| INC-139 | Checkout 502 | Upstream provider timeout | Dashboard lacked regional breakdown | ACT-31 |
 
-Ví dụ chỉ minh họa. Nếu failure mode của INC-139 chưa được xác nhận, không gán vào cùng nhóm với INC-101 chỉ vì cùng ảnh hưởng checkout.
+This example is illustrative. If INC-139's failure mode is unconfirmed, never lump it into INC-101's group merely because both hit checkout.
 
-## 4. Chọn mẫu số phù hợp để đo tần suất tái diễn
+## 4. Choosing Appropriate Denominators for Recurrence Rate
 
-Đếm số incident là điểm bắt đầu, nhưng có thể gây hiểu lầm khi lưu lượng, thời gian hoạt động hoặc quy mô hệ thống thay đổi.
+Raw incident counts provide a starting point, yet mislead whenever traffic, runtime hours, or system scale shifts.
 
-### 4.1. Count trong một khoảng thời gian
+### 4.1. Count Over a Time Period
 
-Số incident theo failure mode trong tuần/tháng/quý giúp phát hiện xu hướng ban đầu. Tuy nhiên, count không điều chỉnh theo exposure. Một service có traffic tăng gấp đôi có thể có nhiều incident hơn dù tỷ lệ lỗi trên mỗi request giảm.
+Incident counts per failure mode per week/month/quarter reveal initial patterns. However, raw counts ignore exposure. A service whose traffic doubles may log more incidents even as its per-request failure rate falls.
 
-### 4.2. Rate theo exposure
+### 4.2. Exposure-Normalized Rate
 
-Chọn mẫu số phù hợp với cơ chế rủi ro:
+Choose a denominator aligned with the risk mechanism:
 
-| Mẫu số | Phù hợp khi | Ví dụ chỉ số |
+| Denominator | Appropriate When | Example Metric |
 |---|---|---|
-| Request volume | Lỗi liên quan request | Incident trên một triệu request |
-| Transaction volume | Rủi ro gắn với giao dịch nghiệp vụ | Incident trên 100.000 giao dịch |
-| Service-hours | Sự cố theo thời gian vận hành | Incident trên 1.000 service-hours |
-| Deployments | Lỗi liên quan thay đổi phát hành | Incident trên 100 lần deploy |
-| Jobs/messages processed | Lỗi trong xử lý batch hoặc queue | Incident trên một triệu message |
-| Customer/tenant exposure | Tác động theo nhóm khách hàng | Tỷ lệ tenant bị ảnh hưởng trong kỳ |
+| Request volume | Request-driven failures | Incidents per million requests |
+| Transaction volume | Business transaction risk | Incidents per 100,000 transactions |
+| Service-hours | Availability over operating time | Incidents per 1,000 service-hours |
+| Deployments | Release/change-driven failures | Incidents per 100 deployments |
+| Jobs/messages processed | Batch or queue processing failures | Incidents per million messages |
+| Customer/tenant exposure | Customer-group impact | Share of tenants affected in period |
 
-Không có mẫu số tốt cho mọi failure mode. Ví dụ, certificate expiry phù hợp hơn với số certificate-months hoặc số lần gia hạn, còn request timeout có thể phù hợp với request volume. Chọn mẫu số có quan hệ hợp lý với cơ hội xảy ra failure.
+No single denominator fits every failure mode. Certificate expiry aligns better with certificate-months or renewal counts, whereas request timeouts align with request volume. Pick a denominator logically tied to failure opportunity.
 
-### 4.3. Công thức rate
+### 4.3. Rate Formula
 
 \[
 \text{Recurrence rate} =
-\frac{\text{Số incident thuộc failure mode trong kỳ}}
-{\text{Tổng request trong kỳ}}
+\frac{\text{Incidents matching failure mode in period}}
+{\text{Total requests in period}}
 \times K
 \]
 
-Trong đó \(K\) là hệ số quy đổi, chẳng hạn một triệu request. Ghi rõ kỳ đo, đơn vị, cách deduplicate incident và failure mode được tính.
+Where \(K\) is a scaling factor such as one million requests. State the period, unit, deduplication rules, and included failure modes.
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Tháng A: 4 incident trên 20 triệu request.
-- Tháng B: 5 incident trên 50 triệu request.
+- Month A: 4 incidents across 20 million requests.
+- Month B: 5 incidents across 50 million requests.
 
-Count tăng từ 4 lên 5, nhưng rate giảm từ 0,20 xuống 0,10 incident trên một triệu request. Chỉ nhìn count có thể kết luận sai rằng rủi ro tăng.
+Count rose from 4 to 5, while rate dropped from 0.20 to 0.10 incidents per million requests. Watching raw counts alone falsely implies risk grew.
 
-Với số sự kiện ít, rate có thể dao động lớn. Luôn hiển thị count và denominator cùng nhau; không diễn giải một thay đổi nhỏ như bằng chứng chắc chắn về cải thiện.
+With small event counts, rates fluctuate sharply. Always display count and denominator together; never treat minor fluctuations as conclusive proof of improvement.
 
-## 5. Các chỉ số recurrence nên theo dõi
+## 5. Recurrence Metrics Worth Tracking
 
-| Metric | Cách tính / định nghĩa | Câu hỏi trả lời |
+| Metric | Calculation / Definition | Question Answered |
 |---|---|---|
-| **Recurrence count** | Số incident được liên kết cùng failure mode trong kỳ | Bao nhiêu lần xuất hiện lại? |
-| **Recurrence rate** | Count chia exposure phù hợp | Tần suất có thay đổi khi quy mô hoạt động thay đổi? |
-| **Time to recurrence** | Thời gian từ khi incident/action trước được xác nhận tới recurrence tiếp theo | Rủi ro quay lại nhanh hay chậm? |
-| **Repeat severity** | Severity của các lần tái diễn | Tác động có giảm hay tăng? |
-| **Affected exposure** | Request, transaction, tenant hoặc region bị ảnh hưởng | Phạm vi tác động thay đổi ra sao? |
-| **Recurring failure modes** | Nhóm failure mode có nhiều lần tái diễn | Rủi ro nào cần ưu tiên? |
-| **Recurrence after action** | Recurrence xảy ra sau action đã verified | Control có giữ hiệu quả theo thời gian? |
-| **Near-miss frequency** | Số lần control chặn được tình huống tương tự | Hệ thống có phát hiện sớm hơn không? |
-| **Detection source mix** | Tỷ lệ incident do alert, synthetic, support hoặc user report phát hiện | Khả năng phát hiện đang thay đổi thế nào? |
+| **Recurrence count** | Linked incidents sharing the failure mode in period | How many times did it recur? |
+| **Recurrence rate** | Count divided by relevant exposure | Did frequency shift when accounting for scale? |
+| **Time to recurrence** | Elapsed time from prior incident/action verification to next recurrence | How fast does the risk return? |
+| **Repeat severity** | Severity of recurring incidents | Is impact shrinking or growing? |
+| **Affected exposure** | Impacted requests, transactions, tenants, or regions | How did blast radius shift? |
+| **Recurring failure modes** | Failure modes with highest recurrence | Which risks demand top priority? |
+| **Recurrence after action** | Recurrences happening after an action was verified | Does the control hold up over time? |
+| **Near-miss frequency** | Times controls blocked a similar situation | Is the system catching threats earlier? |
+| **Detection source mix** | Share caught by alerts, synthetics, support, or user reports | How is detection capability shifting? |
 
-### Time to recurrence
+### Time to Recurrence
 
-Có thể tính từ thời điểm action được verified hoặc incident trước được đóng tới lần recurrence tiếp theo. Cần chọn một mốc nhất quán:
+Can measure from action verification or prior incident closure to the next recurrence. Pick one consistent starting anchor:
 
-- Từ incident resolved: đo khoảng thời gian giữa các lần sự cố.
-- Từ action verified: đo thời gian sau khi control được triển khai và xác minh.
-- Từ rollout control: đo khoảng thời gian sau khi thay đổi có hiệu lực.
+- From incident resolved: measures elapsed time between outages.
+- From action verified: measures survival time after the control was deployed and tested.
+- From control rollout: measures time since the change took effect.
 
-Không trộn các mốc này trong cùng một metric. Nếu failure mode không xuất hiện lại trong cửa sổ quan sát, ghi “chưa quan sát thấy recurrence trong X ngày/tháng”, không khẳng định rủi ro đã biến mất.
+Never mix anchors in the same metric. If a failure mode does not reappear during the observation window, state "no recurrence observed over X days/months"—never claim the risk is permanently gone.
 
-### Severity và impact của recurrence
+### Severity and Impact of Recurrences
 
-Một recurrence có severity thấp hơn không nhất thiết chứng minh action hiệu quả. Có thể lưu lượng thấp hoặc incident được phát hiện sớm. So sánh thêm request/transaction exposure, duration, số tenant, error budget burn và nhu cầu mitigation.
+A lower-severity recurrence does not automatically prove an action worked. Traffic may have been lighter or responders noticed sooner via an unrelated alert. Compare request/transaction exposure, duration, affected tenants, error budget burn, and mitigation effort.
 
-## 6. Đo hiệu quả action theo chuỗi kết quả
+## 6. Measuring Action Effectiveness Across an Outcome Chain
 
-Một action sau incident thường có nhiều lớp kết quả. Không nên gộp chúng thành một trường done.
+A post-incident action progresses through multiple outcome layers. Never collapse them into a single "Done" status.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Implemented** | Thay đổi đã được triển khai chưa? | Alert rule đã được deploy |
-| **Adopted** | Đội vận hành có sử dụng đúng không? | On-call đã nhận alert và dùng dashboard |
-| **Control effective** | Guardrail có hoạt động trong tình huống mục tiêu không? | Test alert được định tuyến đúng và phát hiện lỗi mô phỏng |
-| **Risk reduced** | Khả năng hoặc tác động của failure mode có giảm không? | Retry storm được giới hạn |
-| **Outcome sustained** | Hiệu quả có duy trì qua thời gian và thay đổi hệ thống không? | Không tái diễn trong nhiều chu kỳ exposure phù hợp |
+| **Implemented** | Was the change deployed? | Alert rule deployed |
+| **Adopted** | Does operations actually use it properly? | On-call receives alerts and uses the dashboard |
+| **Control effective** | Does the guardrail work in the target scenario? | Test alert routes properly and catches simulated fault |
+| **Risk reduced** | Did likelihood or impact of the failure mode drop? | Retry storm contained |
+| **Outcome sustained** | Does effectiveness hold across time and system changes? | Zero recurrences over representative exposure cycles |
 
-Một action có thể implemented nhưng chưa adopted, hoặc được sử dụng nhưng control không đủ hiệu quả. Cần xác định tiêu chí cho từng lớp ngay khi tạo action.
+An action can be implemented without being adopted, or adopted without sufficiently controlling the risk. Define criteria for each layer when creating the action.
 
-### Ví dụ
+### Example
 
-Action: “Thêm alert cho connection pool wait.”
+Action: "Add alert for connection pool wait."
 
-- Implemented: metric và alert rule đã được triển khai.
-- Adopted: alert được routing tới on-call và có owner xử lý.
-- Control effective: game day mô phỏng pool wait, alert firing đúng và cung cấp dashboard link.
-- Risk reduced: đội phát hiện sớm trước khi checkout timeout trên diện rộng.
-- Outcome sustained: theo dõi các chu kỳ traffic cao tiếp theo, kiểm tra alert coverage và recurrence.
+- Implemented: metric and alert rule deployed.
+- Adopted: alert routes to on-call with a designated owner.
+- Control effective: Game Day simulates pool pressure; alert fires reliably with dashboard link.
+- Risk reduced: team catches pressure early before widespread checkout timeouts occur.
+- Outcome sustained: track subsequent high-traffic cycles, alert coverage, and recurrences.
 
-Nếu chỉ kiểm tra rule đã merge, chưa thể kết luận action đã làm giảm rủi ro.
+Checking only that the rule PR merged cannot tell you whether risk dropped.
 
-## 7. Chỉ số đánh giá hiệu quả action
+## 7. Action Effectiveness Metric Categories
 
-Có thể kết hợp các nhóm chỉ số sau:
+Combine the following metric groups:
 
-| Nhóm | Metric | Ý nghĩa |
+| Category | Metric | Meaning |
 |---|---|---|
-| Delivery | Action implementation rate | Tỷ lệ action đã triển khai theo tiêu chí |
-| Verification | Verification completion rate | Tỷ lệ action có evidence kiểm chứng |
-| Adoption | Operational adoption | Mức độ quy trình/công cụ mới được sử dụng |
-| Detection | MTTD hoặc thời gian từ triệu chứng tới phát hiện | Khả năng nhận biết sớm |
-| Response | Time to mitigation / recovery | Tốc độ kiểm soát và phục hồi |
-| Recurrence | Failure-mode recurrence rate | Tần suất failure mode xuất hiện lại |
-| Impact | Error budget burn, affected transactions, duration | Mức thiệt hại/tác động |
-| Sustainability | Control regression / drift | Control có bị mất hiệu lực sau thay đổi không |
+| Delivery | Action implementation rate | Share of actions deployed per criteria |
+| Verification | Verification completion rate | Share of actions with test evidence |
+| Adoption | Operational adoption | Extent to which teams use the new workflow/tool |
+| Detection | MTTD or symptom-to-detection time | Early-recognition capability |
+| Response | Time to mitigation / recovery | Containment and restoration speed |
+| Recurrence | Failure-mode recurrence rate | Frequency of the failure mode returning |
+| Impact | Error budget burn, affected transactions, duration | Magnitude of harm/impact |
+| Sustainability | Control regression / drift | Whether controls degrade after later changes |
 
-MTTD và thời gian phục hồi cần định nghĩa mốc bắt đầu/kết thúc rõ. Ví dụ, MTTD có thể tính từ event start ước lượng tới alert acknowledged hoặc tới khi incident được nhận diện; hai cách đo trả lời câu hỏi khác nhau. Không so sánh số liệu giữa đội nếu cách định nghĩa khác nhau.
+MTTD and recovery time require explicit start/end boundaries. For instance, MTTD could measure from estimated event start to alert ack or to incident recognition; those answer different questions. Never compare numbers across teams using mismatched definitions.
 
-### Action effectiveness không phải một điểm số duy nhất
+### Action Effectiveness Is Not a Single Score
 
-Có thể dùng một đánh giá định tính:
+Use a qualitative assessment state:
 
-- **Effective:** control hoạt động trong tình huống mục tiêu, có evidence và kết quả rủi ro giảm phù hợp.
-- **Partially effective:** một phần mục tiêu đạt, nhưng còn phạm vi hoặc failure mode chưa được kiểm soát.
-- **Ineffective:** action không đạt mục tiêu hoặc failure mode vẫn xuất hiện với tác động tương đương.
-- **Not yet evaluated:** mới triển khai hoặc chưa đủ exposure để kết luận.
-- **Obsolete / superseded:** bối cảnh thay đổi; cần kiểm tra control thay thế và liên kết record.
+- **Effective:** control works in target scenarios with evidence and appropriate risk reduction.
+- **Partially effective:** partial goal met, yet gaps in scope or sub-modes remain.
+- **Ineffective:** action failed its goal or failure mode recurs with comparable impact.
+- **Not yet evaluated:** recently deployed or insufficient exposure to conclude.
+- **Obsolete / superseded:** context shifted; verify replacement controls and link records.
 
-Không gán Effective chỉ vì chưa có incident mới trong một khoảng ngắn. Cần xem exposure, cơ hội xảy ra failure, chất lượng detection và các điều kiện có thể làm control bị bypass.
+Never mark an action Effective simply because no incident happened over a brief window. Check exposure, failure opportunities, detection quality, and conditions that might bypass the control.
 
-## 8. So sánh trước và sau action
+## 8. Before-and-After Action Comparisons
 
-So sánh trước/sau là cách phổ biến nhưng dễ dẫn đến kết luận sai nếu hai giai đoạn khác nhau về traffic, mùa vụ, phiên bản, phạm vi khách hàng hoặc khả năng phát hiện.
+Before/after comparisons are common yet easily mislead when the two periods differ in traffic, seasonality, releases, customer mix, or detection capability.
 
-### 8.1. Xác định cửa sổ baseline và follow-up
+### 8.1. Define Baseline and Follow-Up Windows
 
-Chọn khoảng thời gian trước và sau đủ đại diện cho chu kỳ hoạt động. Ghi rõ:
+Select representative pre- and post-change operating cycles. Document:
 
 - Baseline window.
-- Ngày action có hiệu lực và ngày verified.
+- Date the action took effect and date verified.
 - Follow-up window.
-- Exposure trong từng cửa sổ.
-- Các thay đổi đồng thời.
-- Mức độ đầy đủ của telemetry.
-- Failure mode và phạm vi được theo dõi.
+- Exposure in each window.
+- Concurrent changes.
+- Telemetry completeness.
+- Tracked failure mode and scope.
 
-Không dùng thời gian action chưa triển khai hoặc chưa được xác minh làm giai đoạn “sau”.
+Never include the period before an action deployed or passed verification inside the "after" window.
 
-### 8.2. So sánh rate, không chỉ count
+### 8.2. Compare Rates, Not Just Counts
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Chỉ số | Trước action | Sau action |
+| Metric | Before Action | After Action |
 |---|---:|---:|
-| Incident cùng failure mode | 6 | 2 |
-| Request volume | 30 triệu | 25 triệu |
-| Rate trên một triệu request | 0,20 | 0,08 |
-| Tổng thời gian ảnh hưởng | 180 phút | 35 phút |
-| Affected transactions | 2.400 | 420 |
+| Incidents with same failure mode | 6 | 2 |
+| Request volume | 30 million | 25 million |
+| Rate per million requests | 0.20 | 0.08 |
+| Total impact duration | 180 minutes | 35 minutes |
+| Affected transactions | 2,400 | 420 |
 
-Dữ liệu gợi ý tần suất và tác động giảm, nhưng cần kiểm tra thời lượng cửa sổ, thay đổi detection và các yếu tố khác trước khi kết luận action gây ra mức giảm đó.
+Data suggests lower frequency and impact, yet you must check window length, detection shifts, and confounding changes before crediting the action alone.
 
-### 8.3. Xem xét yếu tố gây nhiễu
+### 8.3. Account for Confounding Factors
 
-- Traffic hoặc transaction mix thay đổi.
-- Deploy khác hoặc thay đổi kiến trúc diễn ra cùng lúc.
-- Alert coverage được cải thiện nên số incident được ghi nhận tăng.
-- Phân loại incident được chuẩn hóa, khiến các trường hợp trước đây không được tính nay được đưa vào.
-- Một failure mode bị đổi tên hoặc chia nhóm.
-- Mùa vụ, campaign hoặc tải đột biến làm thay đổi exposure.
-- Một dependency hoặc vendor thay đổi hành vi.
+- Traffic or transaction mix shifted.
+- Other deploys or architecture changes landed concurrently.
+- Better alert coverage raised recorded incident counts.
+- Standardized incident classification pulled previously uncounted events into scope.
+- A failure mode was renamed or split.
+- Seasonality, campaigns, or bursts altered exposure.
+- A dependency or vendor changed behavior.
 
-Nếu có thể, so sánh với service/cohort tương tự chưa áp dụng action, hoặc dùng rollout theo giai đoạn để đánh giá. Không trì hoãn một control an toàn cần thiết chỉ để tạo nhóm đối chứng. Trong nhiều trường hợp, bằng chứng thực tế chỉ hỗ trợ kết luận “có liên hệ với cải thiện”, không đủ chứng minh quan hệ nhân quả tuyệt đối.
+When possible, compare against a similar service/cohort without the action, or evaluate across phased rollouts. Never withhold a needed safety control merely to create a control group. Often real-world evidence supports "associated with improvement" rather than ironclad causal proof.
 
-## 9. Cohort và phạm vi đánh giá
+## 9. Cohorts and Evaluation Scope
 
-Để biết action có tác dụng ở đâu, cần theo dõi theo cohort:
+To see where an action works, track by cohort:
 
-- Service hoặc component đã nhận action.
-- Region/cluster đã rollout control.
-- Version hoặc release.
-- Tenant tier hoặc nhóm traffic.
-- Loại request/transaction.
-- Thời điểm action được triển khai và verified.
-- Nhóm incident có cùng failure mode.
+- Services or components that received the action.
+- Regions/clusters where the control rolled out.
+- Versions or releases.
+- Tenant tiers or traffic classes.
+- Request/transaction types.
+- Dates the action deployed and passed verification.
+- Incidents sharing the same failure mode.
 
-Ví dụ, alert mới chỉ được triển khai tại region A. Không nên gộp region B chưa có alert vào cùng cohort “sau action”. Nếu recurrence chỉ được phát hiện ở A do alert mới, số incident quan sát có thể tăng trong khi khả năng phát hiện được cải thiện.
+For instance, if a new alert deployed only to Region A, do not lump un-instrumented Region B into the "post-action" cohort. If recurrences appear only in A because of the new alert, observed counts may rise precisely because detection improved.
 
-Cần ghi rõ coverage: phần trăm service/region/traffic được bảo vệ. Action chưa phủ toàn bộ hệ thống không nên được đánh giá như thể đã triển khai toàn diện.
+Always report coverage: percentage of services/regions/traffic protected. Partially rolled-out actions must not be evaluated as globally deployed.
 
-## 10. Phân tích recurrence bằng SQL
+## 10. Analyzing Recurrence with SQL
 
-Ví dụ SQL sau minh họa cách đếm incident theo failure mode và tính rate trên request volume. Tên bảng và trường là giả định; cần thay bằng schema thực tế. Query chỉ đọc và nên chạy trên warehouse/analytics replica được phê duyệt.
+This SQL illustrates counting incidents by failure mode and computing rates per request volume. Table and column names are illustrative; adapt to your actual schema. Queries should be read-only on an approved analytics replica.
 
 ~~~sql
 WITH incidents_by_mode AS (
@@ -308,244 +308,244 @@ JOIN exposure_by_month e
 ORDER BY i.month, i.failure_mode_id;
 ~~~
 
-Lưu ý khi áp dụng:
+Notes when applying:
 
-- Xác minh recurrence_classification được gán theo quy trình thống nhất.
-- Đảm bảo incident count và request volume cùng service, region và thời gian.
-- Không dùng resolved_at nếu mục tiêu là đo thời điểm bắt đầu; chọn event time phù hợp.
-- Nếu một incident có nhiều failure mode, xác định rõ đếm một lần theo incident hay một lần cho mỗi mode.
-- Kiểm tra tháng có exposure bằng zero hoặc thiếu rollup.
-- Không dùng query này như bằng chứng nhân quả về action.
+- Verify `recurrence_classification` follows consistent rules.
+- Ensure incident count and request volume align on service, region, and time.
+- Avoid grouping by `resolved_at` when measuring onset timing; pick the matching event time.
+- When an incident involves multiple failure modes, define whether to count once per incident or once per mode.
+- Handle months with zero exposure or missing rollups.
+- Never treat this query alone as causal proof of action impact.
 
-### Đo recurrence sau khi action verified
+### Measuring Recurrence After Action Verification
 
-Có thể nối incident với action và thời điểm verified để xác định các incident mới sau mốc control có hiệu lực. Cần tránh tính incident xảy ra trước action nhưng được nhập vào hệ thống muộn là recurrence sau action. Dùng event start time và verified timestamp, đồng thời kiểm tra classification.
+Join incidents to actions and `verified_at` timestamps to isolate new incidents after a control took effect. Guard against misclassifying older pre-action incidents logged late as post-action recurrences. Compare event start time against verified timestamp and audit classifications.
 
-## 11. Theo dõi action effectiveness trong action register
+## 11. Tracking Action Effectiveness in the Action Register
 
-Action register nên bổ sung trường đo lường để mỗi action có thể được đánh giá sau triển khai.
+Your action register should include measurement fields so every action can be evaluated post-rollout.
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| **Failure mode addressed** | Nhóm rủi ro action muốn xử lý |
-| **Baseline metric** | Giá trị hoặc phạm vi trước action |
-| **Target outcome** | Kết quả mong muốn |
-| **Implementation date** | Ngày thay đổi có hiệu lực |
-| **Verification date** | Ngày control được kiểm tra |
-| **Coverage** | Service/region/traffic đã được bảo vệ |
-| **Verification method** | Test, exercise, telemetry hoặc audit |
-| **Follow-up window** | Khoảng thời gian đánh giá duy trì |
-| **Recurrence link** | Incident mới có liên quan |
+| **Failure mode addressed** | Risk family the action targets |
+| **Baseline metric** | Pre-action value or range |
+| **Target outcome** | Desired end state |
+| **Implementation date** | Date change took effect |
+| **Verification date** | Date control was tested |
+| **Coverage** | Services/regions/traffic protected |
+| **Verification method** | Test, exercise, telemetry, or audit |
+| **Follow-up window** | Period to evaluate sustained effect |
+| **Recurrence link** | Related new incidents |
 | **Effectiveness status** | Effective, partial, ineffective, pending |
-| **Residual risk** | Phần rủi ro còn lại |
-| **Review owner** | Người chịu trách nhiệm xem xét lại |
+| **Residual risk** | Remaining unmitigated risk |
+| **Review owner** | Person accountable for re-evaluation |
 
-### Mẫu action record
+### Sample Action Record
 
 ~~~yaml
 action_id: PIR-ACT-042
 source_incident: INC-EXAMPLE-001
 failure_mode_id: FM-CHECKOUT-POOL-01
-title: "Alert connection pool wait trước khi checkout timeout"
+title: "Alert on connection pool wait before checkout timeouts"
 owner: "Checkout SRE"
 status: verified
 implementation_date: "2026-11-20"
 verification_date: "2026-11-22"
 baseline:
   metric: "checkout_timeout_rate"
-  window: "28 ngày trước action"
-  value: "0.18 incident trên một triệu request"
+  window: "28 days prior to action"
+  value: "0.18 incidents per million requests"
 target_outcome:
-  description: "Phát hiện pool wait trước khi lỗi checkout lan rộng"
+  description: "Detect pool wait before checkout errors spread"
 verification:
-  method: "Game day mô phỏng pool pressure"
-  evidence: "Test record và alert event reference"
+  method: "Game Day simulating pool pressure"
+  evidence: "Test record and alert event reference"
 coverage:
   regions:
     - region-a
-  traffic_percent: "theo rollout record"
+  traffic_percent: "per rollout record"
 follow_up:
-  window: "Đánh giá sau các chu kỳ traffic đại diện"
+  window: "Evaluate after representative traffic cycles"
   recurrence_count: 0
   effectiveness: pending
 residual_risk:
-  description: "Các region chưa rollout chưa được đánh giá"
+  description: "Unrolled regions not yet evaluated"
 review_owner: "Reliability lead"
 ~~~
 
-recurrence_count: 0 trong ví dụ chỉ là quan sát tại thời điểm ghi; nó không đủ để tự kết luận action effective. Phải xét follow-up window, exposure, coverage và test evidence.
+`recurrence_count: 0` here is merely a point-in-time observation; it does not prove the action is effective. Evaluate follow-up window, exposure, coverage, and test evidence.
 
-## 12. Dashboard theo dõi recurrence và action effectiveness
+## 12. Dashboard for Recurrence and Action Effectiveness
 
-Dashboard nên phục vụ các câu hỏi quyết định, không chỉ trình bày nhiều biểu đồ.
+Dashboards should support decisions rather than displaying cluttered charts.
 
-### Bố cục gợi ý
+### Suggested Sections
 
-| Khu vực | Nội dung | Câu hỏi |
+| Area | Content | Question |
 |---|---|---|
-| **Recurrence overview** | Count/rate theo failure mode và thời gian | Nhóm lỗi nào đang tái diễn? |
-| **Impact trend** | Severity, affected transactions, duration, error budget | Tác động có giảm không? |
-| **Time to recurrence** | Phân bố thời gian giữa các lần xuất hiện | Control giữ được bao lâu? |
-| **Action status** | Open, overdue, blocked, verified, obsolete | Cải tiến nào chưa hoàn tất? |
-| **Action effectiveness** | Implemented, adopted, verified, effective | Action đã tạo kết quả chưa? |
-| **Coverage** | Service/region/traffic có control | Còn phạm vi nào chưa được bảo vệ? |
-| **Detection quality** | Alert, synthetic, support, user report mix | Khả năng phát hiện thay đổi ra sao? |
-| **Regression / drift** | Control failure, config drift, recurrence after change | Hiệu quả có bị suy giảm? |
+| **Recurrence overview** | Counts/rates by failure mode over time | Which failure families are recurring? |
+| **Impact trend** | Severity, affected transactions, duration, error budget | Is actual harm shrinking? |
+| **Time to recurrence** | Distribution of intervals between occurrences | How long do controls hold? |
+| **Action status** | Open, overdue, blocked, verified, obsolete | Which improvements are stalled? |
+| **Action effectiveness** | Implemented, adopted, verified, effective | Are actions delivering outcomes? |
+| **Coverage** | Services/regions/traffic with the control | Where are unprotected gaps? |
+| **Detection quality** | Alerts, synthetics, support, user report mix | How is detection shifting? |
+| **Regression / drift** | Control failures, config drift, post-change recurrences | Is effectiveness eroding? |
 
-### Bộ lọc cần có
+### Essential Filters
 
-- Service và service tier.
+- Service and service tier.
 - Failure mode / contributing factor.
-- Environment và region.
+- Environment and region.
 - Severity.
 - Incident start time.
-- Action ID và action verified date.
+- Action ID and action verified date.
 - Release/version.
 - Detection source.
 - Cohort/coverage.
 
-Không mặc định count toàn tổ chức là đủ. Cần cho phép xem chi tiết theo failure mode và mở evidence nguồn.
+Never assume org-wide totals suffice. Support drill-down by failure mode straight to source evidence.
 
-## 13. Đọc số liệu một cách thận trọng
+## 13. Reading Metrics with Caution
 
-### Số incident tăng có thể là tín hiệu tốt
+### Rising Incident Counts Can Be Good News
 
-Nếu tổ chức bổ sung alert, cải thiện reporting hoặc chuẩn hóa taxonomy, số incident được ghi nhận có thể tăng vì detection tốt hơn. Hãy xem detection source, near misses, thời gian phát hiện và tỷ lệ sự cố do người dùng báo trước.
+Adding alerts, improving reporting, or standardizing taxonomies often raises recorded incident counts because detection improved. Check detection sources, near misses, time to detect, and user-reported rates.
 
-### Không tái diễn chưa chắc đã giảm rủi ro
+### Zero Recurrence Does Not Automatically Mean Lower Risk
 
-Một failure mode hiếm có thể chưa xuất hiện lại trong cửa sổ ngắn. Nếu chỉ có ít deploy hoặc ít transaction, chưa có đủ exposure để đánh giá. Ghi “chưa quan sát thấy” cùng mẫu số và thời gian theo dõi.
+Rare failure modes may not resurface during a brief window. Low deployment or transaction counts provide insufficient exposure. Write "none observed" alongside the denominator and observation period.
 
-### Severity giảm có thể do nhiều yếu tố
+### Lower Severity Can Have Multiple Causes
 
-Action có thể giới hạn tác động, nhưng cũng có thể traffic thấp hoặc người trực phát hiện sớm do alert khác. So sánh thêm recurrence rate, impact per incident, duration và detection coverage.
+Actions may have contained impact—or traffic was light, or on-call spotted an unrelated alert early. Compare recurrence rate, impact per incident, duration, and detection coverage.
 
-### Tránh Simpson's paradox
+### Beware Simpson's Paradox
 
-Rate tổng thể có thể giảm trong khi rate của từng region tăng nếu tỷ trọng traffic chuyển sang region có rủi ro thấp. Khi có nhiều cohort, phân tích cả aggregate lẫn từng cohort để tránh kết luận sai.
+Overall rates can fall even while every region's rate climbs if traffic shifts toward a lower-risk region. Always inspect both aggregates and individual cohorts.
 
-### Không dùng metric để xếp hạng cá nhân
+### Never Rank Individuals with Recurrence Metrics
 
-Recurrence là tín hiệu về hệ thống, thiết kế, quy trình và điều kiện vận hành. Dùng số liệu để tìm cơ hội cải tiến, không dùng đơn lẻ để đánh giá hoặc trừng phạt người trực.
+Recurrence reflects system design, architecture, processes, and operating conditions. Use numbers to find improvement opportunities—never to judge or penalize responders.
 
-## 14. Quy trình review hiệu quả định kỳ
+## 14. Periodic Effectiveness Review Workflow
 
-Một vòng review có thể thực hiện như sau:
+A review cycle can follow these steps:
 
-1. Chốt dữ liệu incident và action trong kỳ; xác minh taxonomy, deduplication và exposure.
-2. Xác định failure mode có recurrence hoặc impact tăng.
-3. Liên kết incident mới với action đã triển khai/verified.
-4. Kiểm tra coverage và hiệu lực control ở từng cohort.
-5. So sánh baseline/follow-up, xem yếu tố gây nhiễu và độ đầy đủ telemetry.
-6. Phân loại action effective, partial, ineffective hoặc not yet evaluated.
-7. Xác định residual risk và action cần bổ sung.
-8. Giao owner, deadline và cách xác minh.
-9. Cập nhật dashboard, postmortem và runbook khi cần.
-10. Theo dõi kết quả trong kỳ tiếp theo.
+1. Lock incident and action data for the period; verify taxonomy, deduplication, and exposure.
+2. Identify failure modes with rising recurrence or impact.
+3. Link new incidents to implemented/verified actions.
+4. Check coverage and control effectiveness per cohort.
+5. Compare baseline vs. follow-up, accounting for confounders and telemetry completeness.
+6. Classify actions as effective, partial, ineffective, or not yet evaluated.
+7. Document residual risks and needed follow-up actions.
+8. Assign owners, deadlines, and verification methods.
+9. Update dashboards, postmortems, and runbooks as needed.
+10. Track outcomes in the next cycle.
 
-### Câu hỏi trong buổi operational review
+### Questions for Operational Reviews
 
-- Failure mode nào tái diễn nhiều nhất hoặc gây tác động lớn nhất?
-- Có action nào đã verified nhưng incident vẫn lặp lại?
-- Có action nào implemented nhưng coverage còn thấp?
-- Có sự thay đổi nào trong detection khiến số incident ghi nhận tăng?
-- Có action nào bị blocked hoặc quá hạn trong thời gian dài?
-- Control nào đang có dấu hiệu drift hoặc bị bypass?
-- Dữ liệu hiện có đủ để kết luận hiệu quả chưa?
-- Rủi ro nào cần được chấp nhận hoặc escalates bởi người có thẩm quyền?
+- Which failure modes recur most often or cause the largest impact?
+- Did any verified actions fail to stop recurrences?
+- Are implemented actions suffering from low rollout coverage?
+- Did detection changes inflate recorded incident counts?
+- Which actions have been blocked or overdue for too long?
+- Which controls show signs of drift or bypassing?
+- Is current data sufficient to judge effectiveness?
+- Which residual risks require formal acceptance or escalation?
 
-## 15. Ví dụ thực hành: đánh giá action giảm retry storm
+## 15. Practical Example: Evaluating a Retry-Storm Mitigation Action
 
-### Bối cảnh
+### Context
 
-Một dịch vụ xử lý đơn hàng nhiều lần bị backlog tăng do consumer retry liên tục khi downstream database chậm. Postmortem tạo action giới hạn retry, thêm exponential backoff và dashboard theo dõi oldest-message age.
+An order-processing service repeatedly suffered queue backlogs when consumers retried relentlessly during downstream database slowdowns. A postmortem created actions to cap retries, add exponential backoff, and build an oldest-message-age dashboard.
 
 ### Baseline
 
-Trong 60 ngày trước action:
+Over 60 days prior to the action:
 
-- 5 incident cùng failure mode được xác nhận.
-- Tổng exposure 12 triệu message.
-- 3 incident gây backlog vượt ngưỡng vận hành.
-- Median time to mitigation là 42 phút.
+- 5 confirmed incidents sharing the same failure mode.
+- Total exposure: 12 million messages.
+- 3 incidents breached operational backlog thresholds.
+- Median time to mitigation: 42 minutes.
 
-### Sau action
+### Post-Action
 
-Trong 60 ngày sau khi action được verified:
+Over 60 days after action verification:
 
-- 1 incident cùng failure mode được ghi nhận.
-- Exposure 15 triệu message.
-- Backlog không vượt ngưỡng nghiêm trọng.
-- Time to mitigation của incident đó là 11 phút.
-- Game day cho thấy retry budget và backoff hoạt động theo policy.
+- 1 incident recorded with the same failure mode.
+- Exposure: 15 million messages.
+- Backlog never breached critical thresholds.
+- Time to mitigation for that incident: 11 minutes.
+- Game Day confirmed retry budgets and backoff behave per policy.
 
-Rate minh họa:
+Illustrative rates:
 
-- Trước: \(5 / 12 = 0,417\) incident trên một triệu message.
-- Sau: \(1 / 15 = 0,067\) incident trên một triệu message.
+- Before: \(5 / 12 = 0.417\) incidents per million messages.
+- After: \(1 / 15 = 0.067\) incidents per million messages.
 
-Số liệu gợi ý recurrence giảm và tác động cũng thấp hơn. Tuy nhiên, cần kiểm tra taxonomy có nhất quán, traffic mix có thay đổi, detection coverage có khác và các thay đổi database có diễn ra cùng kỳ không. Game day chứng minh control hoạt động trong kịch bản mô phỏng; follow-up production mới cung cấp thêm bằng chứng về hiệu quả duy trì.
+Data points to lower recurrence and reduced impact. Still, verify taxonomy consistency, traffic mix stability, detection coverage, and concurrent database changes. Game Days prove the control works in simulation; production follow-up provides ongoing evidence of sustained effectiveness.
 
-### Kết luận phù hợp
+### Appropriate Conclusion
 
-Có thể ghi: “Action đã được triển khai và verified trong game day. Trong follow-up window 60 ngày, recurrence rate quan sát được thấp hơn baseline và không có incident vượt ngưỡng backlog nghiêm trọng. Kết quả ủng hộ hiệu quả của retry control; tiếp tục theo dõi thêm exposure và database latency để đánh giá độ bền.”
+Write: "The action was implemented and verified in a Game Day. Over the 60-day follow-up window, observed recurrence rate fell below baseline with zero critical backlog breaches. Results support the effectiveness of retry controls; continue tracking exposure and database latency to assess durability."
 
-Không nên ghi “action đã loại bỏ hoàn toàn retry storm” vì một cửa sổ 60 ngày chưa chứng minh rủi ro bằng zero.
+Never write "the action completely eliminated retry storms", because a 60-day window does not prove zero residual risk.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Đếm incident mà không có taxonomy | Gộp các failure mode khác nhau | Phân loại symptom, failure mode và contributing factor |
-| Chỉ nhìn count, không nhìn exposure | Kết luận sai khi traffic thay đổi | Tính rate với mẫu số phù hợp |
-| Gắn recurrence chỉ vì cùng HTTP status | Liên kết sai incident | Xác minh cơ chế hoặc ghi related/similar |
-| Đánh dấu action effective ngay khi merge | Không biết control có hoạt động không | Tách implementation, adoption, verification và outcome |
-| Dùng không tái diễn làm bằng chứng tuyệt đối | Bỏ qua cửa sổ ngắn hoặc exposure thấp | Ghi follow-up window và denominator |
-| Bỏ qua thay đổi detection | Hiểu nhầm số incident tăng là chất lượng giảm | Theo dõi detection source và coverage |
-| So sánh hai kỳ có traffic mix khác nhau | Bị nhiễu bởi cohort | Phân tích theo region, tenant, version và request type |
-| Đổi taxonomy giữa kỳ mà không backfill | Xu hướng không thể so sánh | Version taxonomy và ghi mapping |
-| Chỉ đo action đúng hạn | Khuyến khích đóng nhanh | Đo verification và effectiveness |
-| Xếp hạng đội theo recurrence đơn lẻ | Tạo động cơ che giấu incident | Dùng dữ liệu để học và cải tiến hệ thống |
+| Counting incidents without taxonomy | Mixes distinct failure modes | Classify symptom, failure mode, and contributing factor |
+| Watching counts without exposure | Wrong conclusions when traffic shifts | Compute rates with matching denominators |
+| Linking recurrence by HTTP status alone | Mislinks unrelated incidents | Verify mechanism or mark related/similar |
+| Marking actions effective on PR merge | Unknown whether control works | Separate implementation, adoption, verification, and outcome |
+| Treating zero recurrence as ironclad proof | Ignores short windows or low exposure | Report follow-up window and denominator |
+| Ignoring detection shifts | Mistakes better detection for worse quality | Track detection sources and coverage |
+| Comparing periods with shifted traffic mix | Cohort confounding | Segment by region, tenant, version, and request type |
+| Changing taxonomy mid-period unbackfilled | Incomparable trends | Version taxonomies and maintain mappings |
+| Measuring only on-time action closure | Encourages rubber-stamping | Measure verification and effectiveness |
+| Ranking teams by raw recurrence | Incentivizes hiding incidents | Use data to learn and improve systems |
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Số incident tăng từ 4 lên 6 sau khi bổ sung alert. Có thể kết luận reliability xấu đi không?
+**Question 1.** Incident count rose from 4 to 6 after adding alerts. Can we conclude reliability worsened?
 
-**Gợi ý:** Chưa. Kiểm tra detection coverage, nguồn phát hiện, taxonomy và exposure. Có thể tổ chức đang ghi nhận tốt hơn các sự cố trước đây bị bỏ sót.
+**Hint:** Not yet. Check detection coverage, detection sources, taxonomy, and exposure. The organization may simply be catching incidents previously missed.
 
-**Câu 2.** Hai incident đều có HTTP 502 ở checkout. Có nên gắn là recurrence không?
+**Question 2.** Two checkout incidents both produced HTTP 502. Should we link them as a recurrence?
 
-**Gợi ý:** Chỉ khi có bằng chứng failure mode hoặc contributing factor chung. Nếu chưa rõ, ghi similar symptom hoặc related incident và tiếp tục điều tra.
+**Hint:** Only with evidence of a shared failure mode or contributing factor. Otherwise mark similar symptom or related incident and investigate further.
 
-**Câu 3.** Action đã merge và deploy, nhưng chưa test alert routing. Trạng thái effectiveness nên là gì?
+**Question 3.** An action merged and deployed, yet alert routing was never tested. What should effectiveness status be?
 
-**Gợi ý:** Implementation complete, effectiveness chưa verified. Cần test routing và xác nhận người trực nhận được thông tin hành động được.
+**Hint:** Implementation complete, effectiveness not yet verified. Test routing and confirm responders receive actionable alerts.
 
-**Câu 4.** Không có recurrence trong 14 ngày sau action. Có thể đóng đánh giá là effective không?
+**Question 4.** Zero recurrences occurred in 14 days post-action. Can we close the evaluation as effective?
 
-**Gợi ý:** Chưa đủ nếu failure mode hiếm hoặc exposure thấp. Kiểm tra số request/transaction, chu kỳ tải, coverage và follow-up window phù hợp.
+**Hint:** Insufficient if the failure mode is rare or exposure was low. Inspect request/transaction counts, load cycles, coverage, and an adequate follow-up window.
 
-**Câu 5.** Recurrence rate toàn cầu giảm nhưng rate tại region A tăng. Nên báo cáo thế nào?
+**Question 5.** Global recurrence rate fell while Region A's rate rose. How should this be reported?
 
-**Gợi ý:** Báo cáo cả aggregate và cohort. Kiểm tra thay đổi traffic mix và coverage; không để kết quả tổng che khuất rủi ro theo region.
+**Hint:** Report both aggregate and cohort breakdowns. Check traffic mix shifts and coverage; never let global numbers mask regional risk.
 
-## 18. Checklist theo dõi recurrence và hiệu quả action
+## 18. Checklist for Tracking Recurrence and Action Effectiveness
 
-- [ ] Recurrence được định nghĩa rõ và phân biệt với similar symptom.
-- [ ] Taxonomy có service, failure mode, trigger và contributing factor.
-- [ ] Incident được deduplicate và liên kết bằng evidence.
-- [ ] Metric có count, denominator, kỳ đo và đơn vị.
-- [ ] Mẫu số phù hợp với cơ hội xảy ra failure.
-- [ ] Có theo dõi recurrence rate, time to recurrence, severity và impact.
-- [ ] Action có failure mode addressed, baseline và target outcome.
-- [ ] Implementation, adoption, verification và effectiveness được tách riêng.
-- [ ] Có follow-up window và exposure đủ đại diện.
-- [ ] So sánh trước/sau đã xem xét seasonality, traffic mix và detection changes.
-- [ ] Coverage theo service/region/traffic được ghi rõ.
-- [ ] Action chưa hiệu quả có residual risk và owner tiếp tục xử lý.
-- [ ] Dashboard cho phép xem aggregate và cohort.
-- [ ] Review cadence có owner, decision log và escalation path.
-- [ ] Không dùng recurrence metric để quy trách nhiệm cá nhân.
-- [ ] Kết luận nêu rõ giới hạn dữ liệu và mức độ chắc chắn.
+- [ ] Recurrence is explicitly defined and separated from similar symptoms.
+- [ ] Taxonomy captures service, failure mode, trigger, and contributing factors.
+- [ ] Incidents are deduplicated and linked with evidence.
+- [ ] Metrics specify count, denominator, measurement period, and unit.
+- [ ] Denominators match the opportunity for failure.
+- [ ] Recurrence rate, time to recurrence, severity, and impact are tracked.
+- [ ] Actions specify failure mode addressed, baseline, and target outcome.
+- [ ] Implementation, adoption, verification, and effectiveness are tracked separately.
+- [ ] Follow-up windows and exposures are sufficiently representative.
+- [ ] Before/after comparisons account for seasonality, traffic mix, and detection shifts.
+- [ ] Coverage by service/region/traffic is documented.
+- [ ] Ineffective actions retain residual risks and owners for follow-up.
+- [ ] Dashboards support both aggregate and cohort views.
+- [ ] Review cadences have owners, decision logs, and escalation paths.
+- [ ] Recurrence metrics are never used to blame individuals.
+- [ ] Conclusions state data limitations and confidence levels.
 
-**Đầu ra của việc đo lường tốt** là hiểu biết có căn cứ về việc failure mode có tái diễn hay không, action đã triển khai tới đâu và rủi ro thực tế đã giảm ở phạm vi nào. Khi count, exposure, impact, coverage và verification được xem cùng nhau, đội có thể ưu tiên đúng cải tiến và tránh nhầm một trạng thái “đã hoàn thành” với một hệ thống thực sự đáng tin cậy hơn.
+**The output of sound measurement** is evidence-based clarity on whether failure modes recur, how far actions rolled out, and where actual risk declined. Reviewing counts, exposure, impact, coverage, and verification together lets teams prioritize high-leverage improvements and avoid confusing a "Done" ticket with a genuinely more reliable system.

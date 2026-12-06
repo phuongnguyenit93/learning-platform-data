@@ -1,212 +1,212 @@
-# Docker context và cách xác định daemon đang nhận lệnh
+# Docker Context and Identifying Which Daemon Receives Commands
 
-Trong chương **Chuẩn bị môi trường và thao tác với container engine**, bài học này hướng dẫn cách Docker CLI chọn Docker daemon đích và cách xác minh daemon nào thực sự đang xử lý lệnh. Khi làm việc trên máy cá nhân, máy chủ kiểm thử, máy chủ sản xuất hoặc Docker Desktop, cùng một lệnh `docker ps` có thể truy vấn những môi trường hoàn toàn khác nhau. Docker context giúp lưu và chuyển đổi cấu hình kết nối; các biến môi trường và tùy chọn dòng lệnh có thể ghi đè context mặc định.
+In the **Preparing the Environment and Working with the Container Engine** chapter, this lesson explains how the Docker CLI chooses its target Docker daemon and how to verify which daemon is actually handling commands. When working across a personal laptop, staging server, production host, or Docker Desktop, the exact same `docker ps` command can query completely different environments. Docker context lets you store and switch connection configurations; environment variables and command-line options can override the default context.
 
-Đây là kỹ năng vận hành quan trọng trong module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS`. Người học cần hiểu container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời biết build, phân phối và chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai. Trước khi thực hiện những thao tác này, cần chắc chắn CLI đang kết nối đúng daemon để tránh thay đổi nhầm môi trường.
+This is a critical operational skill in the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module. Learners need to understand how containers package and isolate applications via images, layers, runtime, namespaces, and cgroups; distinguish containers from virtual machines; and know how to build, distribute, and run images, as well as manage networking, storage, resources, security, and deployment lifecycles. Before performing those operations, make sure the CLI is connected to the right daemon to avoid modifying the wrong environment.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích Docker context lưu thông tin kết nối đến Docker daemon như thế nào.
-- Phân biệt context mặc định, context đang được chọn, `DOCKER_HOST`, `DOCKER_CONTEXT` và tùy chọn `--context`.
-- Tạo, xem, kiểm tra, chuyển đổi và xóa Docker context.
-- Xác định endpoint và danh tính daemon đang nhận lệnh bằng `docker context inspect`, `docker version` và `docker info`.
-- Kết nối daemon từ xa qua SSH hoặc TCP có TLS và nhận diện rủi ro khi mở Docker API không bảo vệ.
-- Kiểm tra các tác động của daemon từ xa đối với port, volume, bind mount và dữ liệu.
+- Explain how a Docker context stores connection information to a Docker daemon.
+- Distinguish the default context, currently selected context, `DOCKER_HOST`, `DOCKER_CONTEXT`, and the `--context` flag.
+- Create, list, inspect, switch, and delete Docker contexts.
+- Identify the endpoint and identity of the daemon receiving commands using `docker context inspect`, `docker version`, and `docker info`.
+- Connect to remote daemons over SSH or TLS-protected TCP and recognize the risks of exposing an unprotected Docker API.
+- Understand how a remote daemon affects ports, volumes, bind mounts, and data.
 
-## 1. Docker CLI gửi lệnh đến một daemon cụ thể
+## 1. The Docker CLI Sends Commands to a Specific Daemon
 
-Docker CLI là chương trình người dùng gọi trong terminal. Với các lệnh cần thao tác trên container engine, CLI gửi yêu cầu qua Docker Engine API đến một Docker daemon (`dockerd`). Daemon tiếp nhận yêu cầu và quản lý container, image, network, volume cùng các tài nguyên liên quan trên máy chủ mà nó đang chạy.
+The Docker CLI is the program users invoke in the terminal. For commands that operate on the container engine, the CLI sends requests over the Docker Engine API to a Docker daemon (`dockerd`). The daemon receives requests and manages containers, images, networks, volumes, and related resources on the host where it runs.
 
-Endpoint kết nối xác định daemon đích. Tùy hệ điều hành và cách cài đặt, endpoint có thể là:
+The connection endpoint determines the target daemon. Depending on OS and installation, the endpoint can be:
 
-| Loại endpoint | Ví dụ | Ý nghĩa |
+| Endpoint type | Example | Meaning |
 |---|---|---|
-| Unix socket | `unix:///var/run/docker.sock` | Socket cục bộ phổ biến trên Linux |
-| Unix socket rootless | `unix:///run/user/1000/docker.sock` | Socket của daemon rootless, đường dẫn thay đổi theo user và cấu hình |
-| Windows named pipe | `npipe:////./pipe/docker_engine` | Kênh giao tiếp cục bộ phổ biến trên Windows |
-| TCP không mã hóa | `tcp://server.example.com:2375` | API qua TCP; không nên phơi ra mạng không tin cậy |
-| TCP có TLS | `tcp://server.example.com:2376` | API qua TCP được bảo vệ bằng TLS khi cấu hình xác thực đúng |
-| SSH | `ssh://deploy@server.example.com` | Docker CLI dùng SSH để truy cập daemon trên máy từ xa |
+| Unix socket | `unix:///var/run/docker.sock` | Common local socket on Linux |
+| Rootless Unix socket | `unix:///run/user/1000/docker.sock` | Rootless daemon socket; path varies by user and configuration |
+| Windows named pipe | `npipe:////./pipe/docker_engine` | Common local communication channel on Windows |
+| Unencrypted TCP | `tcp://server.example.com:2375` | API over TCP; should not be exposed to untrusted networks |
+| TCP with TLS | `tcp://server.example.com:2376` | API over TCP protected by TLS when authentication is configured properly |
+| SSH | `ssh://deploy@server.example.com` | Docker CLI uses SSH to access a daemon on a remote host |
 
-Khi dùng Docker Desktop trên macOS hoặc Windows, daemon Linux thường chạy trong môi trường Linux do Desktop quản lý. CLI trên máy người dùng kết nối đến môi trường đó thông qua context do Docker Desktop thiết lập. Vì vậy, việc terminal nằm trên máy Windows không có nghĩa container Linux chạy trực tiếp trên kernel Windows.
+When using Docker Desktop on macOS or Windows, the Linux daemon typically runs inside a Desktop-managed Linux environment. The CLI on the user's machine connects to that environment through a context configured by Docker Desktop. Thus, running a terminal on Windows does not mean Linux containers run directly on the Windows kernel.
 
-Nếu CLI trỏ nhầm endpoint, những lệnh quen thuộc vẫn có thể chạy thành công nhưng tác động lên một máy chủ khác. Chẳng hạn `docker rm`, `docker volume rm` hoặc `docker system prune` có thể xóa tài nguyên ở môi trường từ xa. Xác minh đích kết nối là bước đầu tiên trước thao tác thay đổi dữ liệu hoặc vòng đời container.
+If the CLI points to the wrong endpoint, familiar commands can still succeed while acting on a different server. For example, `docker rm`, `docker volume rm`, or `docker system prune` might delete resources in a remote environment. Verifying the connection target is the first step before any operation that modifies data or container lifecycles.
 
-## 2. Docker context là gì?
+## 2. What Is a Docker Context?
 
-Docker context là một cấu hình kết nối có tên, mô tả cách Docker CLI liên lạc với một Docker endpoint. Một context thường chứa endpoint của Docker daemon và thông tin TLS cần thiết nếu kết nối yêu cầu TLS. Docker CLI lưu các context trong vùng cấu hình của người dùng để có thể tái sử dụng.
+A Docker context is a named connection configuration describing how the Docker CLI communicates with a Docker endpoint. A context typically contains the Docker daemon's endpoint and any TLS information required if the connection uses TLS. The Docker CLI stores contexts in the user's configuration directory for reuse.
 
-Context không phải container, image, network hay môi trường ảo. Nó cũng không tạo daemon mới. Context chỉ cho CLI biết cần gửi yêu cầu đến endpoint nào và dùng thông tin kết nối nào.
+A context is not a container, image, network, or virtual environment. Nor does it create a new daemon. A context merely tells the CLI which endpoint to send requests to and which connection details to use.
 
-Docker thường có context `default`. Endpoint của context này phụ thuộc hệ điều hành và cách cài đặt. Trên Linux, nó thường trỏ đến Unix socket cục bộ; trên Windows có thể dùng named pipe. Docker Desktop có thể tạo thêm context như `desktop-linux` tùy phiên bản và nền tảng.
+Docker usually has a `default` context. Its endpoint depends on the operating system and installation. On Linux, it typically points to the local Unix socket; on Windows, it may use a named pipe. Docker Desktop may create an additional context such as `desktop-linux` depending on version and platform.
 
-Một context có thể đại diện cho:
+A context can represent:
 
-- Docker daemon cục bộ trên máy phát triển.
-- Docker daemon rootless thuộc tài khoản người dùng.
-- Docker daemon trên máy chủ staging hoặc production.
-- Docker daemon của Docker Desktop.
+- A local Docker daemon on a development machine.
+- A rootless Docker daemon belonging to a user account.
+- A Docker daemon on a staging or production server.
+- Docker Desktop's Docker daemon.
 
-Ví dụ, một nhóm có thể đặt tên context là `dev-local`, `staging` và `prod-asia`. Tên chỉ là nhãn do người vận hành chọn; endpoint bên trong mới xác định máy chủ đích.
+For example, a team might name contexts `dev-local`, `staging`, and `prod-asia`. The name is just a label chosen by the operator; the endpoint inside determines the target server.
 
-## 3. Cách Docker CLI chọn context và endpoint
+## 3. How the Docker CLI Selects Context and Endpoint
 
-Docker CLI có nhiều nguồn cấu hình kết nối. Cần kiểm tra tất cả nguồn có thể ghi đè vì context được chọn trong cấu hình không nhất thiết là endpoint cuối cùng mà lệnh đang dùng.
+The Docker CLI has multiple connection configuration sources. Check every source that could override another, because the context selected in configuration is not necessarily the final endpoint a command uses.
 
-Các nguồn quan trọng gồm:
+Key configuration sources include:
 
-| Nguồn cấu hình | Vai trò |
+| Configuration source | Role |
 |---|---|
-| Tùy chọn `docker --context NAME ...` | Chỉ định context tường minh cho lệnh đó; ghi đè context mặc định và `DOCKER_HOST` |
-| Biến `DOCKER_CONTEXT` | Chọn context qua môi trường; ghi đè `DOCKER_HOST` và context được đặt bằng `docker context use` |
-| Biến `DOCKER_HOST` | Chỉ định trực tiếp Docker daemon endpoint, chẳng hạn socket hoặc SSH/TCP endpoint |
-| Context được chọn bằng `docker context use` | Lựa chọn mặc định được lưu trong cấu hình Docker CLI khi không có cấu hình ưu tiên cao hơn |
-| Context `default` | Context mặc định ban đầu khi chưa chọn context khác hoặc chưa có override |
+| `docker --context NAME ...` flag | Explicitly specifies the context for that command; overrides the default context and `DOCKER_HOST` |
+| `DOCKER_CONTEXT` variable | Selects a context via the environment; overrides `DOCKER_HOST` and the context set by `docker context use` |
+| `DOCKER_HOST` variable | Directly specifies a Docker daemon endpoint, such as a socket or SSH/TCP endpoint |
+| Context selected by `docker context use` | Default choice saved in Docker CLI configuration when no higher-priority override is set |
+| `default` context | Initial default context when no other context is chosen and no override exists |
 
-Có thể ghi nhớ thứ tự ưu tiên thực tế theo hướng: tùy chọn `--context` tường minh, `DOCKER_CONTEXT`, `DOCKER_HOST`, rồi context mặc định đã lưu. Nếu sử dụng tùy chọn `--host` (`-H`) trực tiếp, hãy kiểm tra quy tắc của phiên bản CLI và tránh kết hợp các cơ chế chọn endpoint khiến cấu hình khó đọc.
+You can remember the practical precedence order as: explicit `--context` flag, `DOCKER_CONTEXT`, `DOCKER_HOST`, and then the saved default context. If using the `--host` (`-H`) flag directly, check the rules for your CLI version and avoid combining endpoint selection mechanisms in ways that obscure configuration.
 
-Ví dụ, nếu đã chạy `docker context use staging` nhưng terminal hiện tại có `DOCKER_HOST` trỏ đến một daemon khác, lệnh có thể đi đến endpoint từ biến môi trường. Nếu `DOCKER_CONTEXT` được đặt, context đó có thể ghi đè `DOCKER_HOST`. Tương tự, `docker --context prod-asia ps` chỉ định đích tường minh cho lần gọi đó.
+For example, if you ran `docker context use staging` but the current terminal has `DOCKER_HOST` pointing to a different daemon, commands may go to the endpoint from the environment variable. If `DOCKER_CONTEXT` is set, that context can override `DOCKER_HOST`. Similarly, `docker --context prod-asia ps` specifies an explicit target for that invocation.
 
-`docker context use` thay đổi context mặc định được lưu trong cấu hình Docker CLI. Nó không nhất thiết xóa hoặc vô hiệu hóa biến môi trường đang tồn tại trong terminal. Vì thế, khi thấy `docker context show` hiển thị một tên context nhưng kết quả lệnh có vẻ thuộc máy chủ khác, hãy kiểm tra các biến `DOCKER_*` và endpoint thực tế.
+`docker context use` updates the default context stored in the Docker CLI configuration. It does not clear or disable environment variables already active in the terminal. Therefore, if `docker context show` displays one context name while command output appears to come from a different server, inspect `DOCKER_*` environment variables and the effective endpoint.
 
-## 4. Liệt kê, xem và kiểm tra context
+## 4. Listing, Viewing, and Inspecting Contexts
 
-Các lệnh cơ bản:
+Basic commands:
 
 ```bash
-# Liệt kê context và context đang được chọn
+# List contexts and see which one is currently selected
 docker context ls
 
-# Hiển thị tên context hiện tại
+# Display the current context name
 docker context show
 
-# Xem cấu hình chi tiết của một context
+# Inspect detailed configuration of a context
 docker context inspect default
 
-# Kiểm tra endpoint của context staging
+# Inspect the endpoint of the staging context
 docker context inspect staging
 ```
 
-Trong kết quả `docker context ls`, dấu `*` thường đánh dấu context đang được chọn trong cấu hình CLI. Đây là tín hiệu hữu ích, nhưng không đủ để kết luận endpoint hiệu lực nếu terminal đang đặt `DOCKER_CONTEXT` hoặc `DOCKER_HOST`.
+In `docker context ls` output, an asterisk (`*`) typically marks the selected context in the CLI configuration. This is a useful indicator, but not sufficient to conclude the effective endpoint if `DOCKER_CONTEXT` or `DOCKER_HOST` is set in the terminal.
 
-`docker context inspect NAME` hiển thị metadata và endpoint. Với context Docker, hãy chú ý trường `Endpoints.Docker.Host`; giá trị có thể là Unix socket, named pipe, SSH hoặc TCP. Nếu endpoint dùng TLS, thông tin liên quan có thể được thể hiện qua các trường TLS và đường dẫn material của context.
+`docker context inspect NAME` displays metadata and endpoints. For a Docker context, look at `Endpoints.Docker.Host`; its value may be a Unix socket, named pipe, SSH, or TCP URL. If the endpoint uses TLS, related settings appear in the context's TLS fields and material paths.
 
-Để xem context hiện tại và endpoint của nó trong một lần kiểm tra trên Bash hoặc PowerShell, có thể chạy lần lượt:
+To view the current context and its endpoint in one check in Bash or PowerShell, you can run:
 
 ```bash
 docker context show
 docker context inspect "$(docker context show)"
 ```
 
-Ví dụ trên dùng cú pháp command substitution của Bash. Trong PowerShell, có thể dùng:
+The example above uses Bash command substitution syntax. In PowerShell, you can use:
 
 ```powershell
 $contextName = docker context show
 docker context inspect $contextName
 ```
 
-Nếu đang dùng `DOCKER_HOST` để trỏ thẳng đến endpoint, kết quả inspect của context đã lưu có thể không phản ánh endpoint do biến môi trường chọn. Hãy kiểm tra biến môi trường và xác minh daemon ở bước tiếp theo.
+If using `DOCKER_HOST` to point directly to an endpoint, inspecting the saved context may not reflect the endpoint selected by the environment variable. Check environment variables and verify the daemon in the next step.
 
-## 5. Xác định daemon thực sự đang nhận lệnh
+## 5. Identifying Which Daemon Actually Receives Commands
 
-Không nên dựa vào duy nhất tên context. Hãy kết hợp cấu hình phía client với thông tin do daemon trả về.
+Do not rely solely on the context name. Combine client-side configuration with information returned by the daemon.
 
-### Bước 1: kiểm tra các biến môi trường Docker
+### Step 1: Check Docker Environment Variables
 
-Trên Bash hoặc shell tương tự:
+On Bash or similar shells:
 
 ```bash
 env | grep '^DOCKER_'
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Get-ChildItem Env:DOCKER_*
 ```
 
-Chú ý các biến thường gặp:
+Watch for common variables:
 
-- `DOCKER_CONTEXT`: context được chọn qua môi trường.
-- `DOCKER_HOST`: endpoint được chỉ định trực tiếp.
-- `DOCKER_TLS_VERIFY`: bật xác minh TLS trong các cấu hình Docker CLI có sử dụng biến này.
-- `DOCKER_CERT_PATH`: vị trí chứng chỉ client trong cấu hình TLS truyền thống.
-- `DOCKER_CONFIG`: thư mục cấu hình Docker CLI thay cho thư mục mặc định.
+- `DOCKER_CONTEXT`: context selected via the environment.
+- `DOCKER_HOST`: endpoint specified directly.
+- `DOCKER_TLS_VERIFY`: enables TLS verification in Docker CLI configurations that use this variable.
+- `DOCKER_CERT_PATH`: client certificate location in legacy TLS configurations.
+- `DOCKER_CONFIG`: Docker CLI configuration directory replacing the default location.
 
-`DOCKER_CONFIG` có thể làm CLI đọc một tập context và credential khác với tài khoản hoặc terminal khác. Khi so sánh kết quả giữa hai cửa sổ terminal, cần kiểm tra biến này cùng các biến endpoint.
+`DOCKER_CONFIG` can make the CLI read a different set of contexts and credentials than another account or terminal. When comparing output between two terminal windows, check this variable alongside endpoint variables.
 
-### Bước 2: xem context mà CLI báo đang sử dụng
+### Step 2: View the Context Reported by the CLI
 
 ```bash
 docker context show
 docker context ls
 ```
 
-Lệnh này giúp nhận biết lựa chọn context đã lưu và context được CLI hiển thị. Tiếp tục kiểm tra endpoint vì biến môi trường có thể thay đổi đích kết nối.
+These commands show the saved context selection and the context reported by the CLI. Continue checking the endpoint because environment variables can alter the target connection.
 
-### Bước 3: xem endpoint cấu hình
+### Step 3: Check the Configured Endpoint
 
-Nếu context đang chọn là `staging`, chạy:
+If the selected context is `staging`, run:
 
 ```bash
 docker context inspect staging
 ```
 
-Tìm `Endpoints.Docker.Host`. Nếu có `DOCKER_HOST`, đối chiếu giá trị biến đó với endpoint vừa xem. Nếu có `DOCKER_CONTEXT`, xác định context mà biến này chỉ định. Khi cần chắc chắn tuyệt đối, dùng `--context NAME` tường minh trong các lệnh kiểm tra để loại bỏ sự mơ hồ từ context mặc định.
+Look for `Endpoints.Docker.Host`. If `DOCKER_HOST` is set, compare that variable's value with the inspected endpoint. If `DOCKER_CONTEXT` is set, check which context it names. When absolute certainty is required, pass `--context NAME` explicitly in verification commands to eliminate ambiguity from the default context.
 
-### Bước 4: hỏi daemon về danh tính và phiên bản
+### Step 4: Query the Daemon for Identity and Version
 
 ```bash
-# Hiển thị cả thông tin client và server
+# Display both client and server information
 docker version
 
-# Hiển thị thông tin daemon đang trả lời
+# Display details of the responding daemon
 docker info
 
-# Lấy một số trường nhận diện ngắn gọn
+# Retrieve concise identifying fields
 docker info --format '{{.Name}} | {{.ServerVersion}} | {{.DockerRootDir}}'
 ```
 
-`docker version` có phần Client và Server. Nếu CLI kết nối thành công, phần Server phản ánh phiên bản engine đang trả lời yêu cầu. `docker info` cung cấp các dữ kiện như tên máy, hệ điều hành, kernel, storage driver, thư mục dữ liệu Docker, số container và image. Kết hợp các trường này với endpoint giúp xác nhận daemon đích.
+`docker version` has Client and Server sections. When the CLI connects successfully, Server reflects the engine answering requests. `docker info` provides details such as machine name, OS, kernel, storage driver, Docker root directory, container count, and image count. Combining these fields with the endpoint confirms the target daemon.
 
-Khi kiểm tra một context cụ thể, dùng:
+When inspecting a specific context, use:
 
 ```bash
 docker --context staging version
 docker --context staging info
 ```
 
-Để xác minh bằng một thao tác chỉ đọc:
+To verify with a read-only operation:
 
 ```bash
 docker --context staging ps
 ```
 
-Nếu daemon không truy cập được, lệnh có thể báo lỗi kết nối hoặc lỗi xác thực. Lỗi này là tín hiệu về đường truyền, quyền truy cập hoặc trạng thái daemon; nó không chứng minh rằng context đã được cấu hình đúng.
+If the daemon is unreachable, the command may return a connection or authentication error. That error signals an issue with network path, permissions, or daemon state; it does not prove the context is configured properly.
 
-### Bước 5: đối chiếu với thông tin quản trị của môi trường
+### Step 5: Cross-Check with Environment Inventory
 
-Trong hệ thống có nhiều máy chủ, `Name` hoặc `Operating System` đôi khi không đủ duy nhất. Hãy đối chiếu endpoint, hostname, Docker Root Dir, Server Version và thông tin inventory hoặc cấu hình đã được nhóm quản trị xác nhận. Có thể tạo quy ước tên context dễ nhận diện, ví dụ `prod-sg-01`, thay vì tên chung như `remote`.
+In multi-server systems, `Name` or `Operating System` alone may not be unique enough. Cross-check endpoint, hostname, Docker Root Dir, Server Version, and inventory or configuration confirmed by the administration team. Adopt clear context naming conventions, such as `prod-sg-01`, rather than generic names like `remote`.
 
-Trước thao tác phá hủy hoặc thay đổi dữ liệu, hãy xác minh lại ngay trong cùng terminal và cùng lệnh sẽ được chạy. Một context có thể bị thay đổi bởi biến môi trường, script khởi tạo shell hoặc công cụ wrapper giữa hai lần thao tác.
+Before any destructive or data-modifying operation, re-verify in the exact terminal and command about to be executed. A context can be changed by environment variables, shell startup scripts, or wrapper tools between commands.
 
-## 6. Tạo và chuyển đổi Docker context
+## 6. Creating and Switching Docker Contexts
 
-### Tạo context cho daemon từ xa qua SSH
+### Creating a Context for a Remote Daemon via SSH
 
-SSH là lựa chọn thuận tiện để truy cập daemon từ xa mà không cần phơi Docker API trực tiếp ra TCP. Ví dụ:
+SSH is a convenient option for accessing a remote daemon without exposing the Docker API directly over TCP. Example:
 
 ```bash
 docker context create staging \
-  --description "Docker daemon tren staging" \
+  --description "Docker daemon on staging" \
   --docker "host=ssh://deploy@staging.example.com"
 ```
 
-Lệnh tạo context tên `staging` trỏ đến Docker daemon trên máy `staging.example.com` qua SSH bằng tài khoản `deploy`. Người dùng SSH từ máy client cần xác thực được với máy từ xa; tài khoản từ xa cũng phải có quyền truy cập Docker socket. Trên nhiều hệ thống, quyền truy cập Docker socket hoặc membership trong nhóm `docker` tương đương quyền quản trị cao trên host, vì vậy cần cấp quyền có kiểm soát.
+This creates a context named `staging` pointing to the Docker daemon on `staging.example.com` via SSH as the `deploy` account. The SSH user from the client machine must be able to authenticate to the remote host; the remote account must also have access to the Docker socket. On many systems, Docker socket access or `docker` group membership equates to high administrative privilege on the host, so grant permissions in a controlled manner.
 
-Sau khi tạo:
+After creation:
 
 ```bash
 docker context ls
@@ -214,7 +214,7 @@ docker context inspect staging
 docker --context staging info
 ```
 
-### Chuyển context mặc định
+### Switching the Default Context
 
 ```bash
 docker context use staging
@@ -222,15 +222,15 @@ docker context show
 docker ps
 ```
 
-Từ thời điểm đó, những lệnh Docker không có override khác sẽ dùng context mặc định `staging`. Để quay về context `default`:
+From that point on, Docker commands without another override will use the default context `staging`. To return to the `default` context:
 
 ```bash
 docker context use default
 ```
 
-### Chỉ định context cho một lệnh
+### Specifying a Context for a Single Command
 
-Khi chỉ cần chạy một lệnh trên daemon cụ thể, dùng `--context`:
+When you only need to run one command on a specific daemon, use `--context`:
 
 ```bash
 docker --context staging ps
@@ -238,120 +238,120 @@ docker --context prod-asia info
 docker --context dev-local images
 ```
 
-Cách này làm đích kết nối hiển thị ngay trong câu lệnh và hữu ích trong script có nhiều môi trường. Trong pipeline tự động, nên chỉ định context hoặc endpoint rõ ràng, tránh phụ thuộc context mặc định của tài khoản chạy pipeline.
+This makes the target connection explicit right in the command and is useful in scripts targeting multiple environments. In automated pipelines, specify the context or endpoint explicitly rather than relying on the pipeline account's default context.
 
-### Xóa context
+### Deleting a Context
 
 ```bash
 docker context rm staging
 ```
 
-Lệnh này xóa cấu hình context ở phía Docker CLI. Nó không xóa daemon, container, image hoặc volume trên máy chủ mà context từng trỏ đến. Không thể xóa context đang được chọn; hãy chuyển sang context khác trước. Cũng cần lưu ý các script hoặc người dùng khác có thể đang phụ thuộc vào context đó trong thư mục cấu hình dùng chung.
+This removes the context configuration on the Docker CLI side. It does not remove the daemon, containers, images, or volumes on the server that the context pointed to. You cannot remove the currently active context; switch to another context first. Also note whether other scripts or users rely on that context in a shared configuration directory.
 
-## 7. Kết nối từ xa: SSH và TCP có TLS
+## 7. Remote Connections: SSH and TCP with TLS
 
-### Kết nối qua SSH
+### Connecting via SSH
 
-Với SSH context, Docker CLI dùng SSH để thực hiện yêu cầu đến daemon trên host từ xa. Cách này tận dụng cơ chế xác thực và mã hóa của SSH. Người vận hành nên dùng SSH key hoặc phương thức xác thực theo chính sách tổ chức, xác minh host key và giới hạn tài khoản từ xa ở mức cần thiết.
+With an SSH context, the Docker CLI uses SSH to execute requests against the daemon on the remote host. This leverages SSH's authentication and encryption mechanisms. Operators should use SSH keys or organization-approved authentication methods, verify host keys, and limit remote account permissions as needed.
 
-SSH không loại bỏ yêu cầu phân quyền Docker ở máy chủ. Nếu tài khoản có thể điều khiển Docker daemon rootful, tài khoản đó thường có khả năng rất cao trên host. Hãy xem quyền truy cập socket là quyền nhạy cảm.
+SSH does not remove Docker authorization requirements on the server. If an account can control a rootful Docker daemon, that account generally holds very high capabilities on the host. Treat socket access as sensitive privilege.
 
-### Kết nối qua TCP có TLS
+### Connecting via TCP with TLS
 
-Một số môi trường cần Docker daemon lắng nghe trên TCP. Khi đó cần cấu hình TLS với xác thực client, chứng chỉ và CA phù hợp. Context có thể lưu endpoint TCP và thông tin TLS để CLI sử dụng.
+Some environments require the Docker daemon to listen on TCP. In that case, configure TLS with appropriate client authentication, certificates, and CA. A context can store the TCP endpoint and TLS details for the CLI to use.
 
-Không mở Docker API không xác thực hoặc không mã hóa ra mạng công cộng hay mạng dùng chung. Một endpoint TCP không bảo vệ có thể cho phép người có thể kết nối điều khiển daemon, tạo container đặc quyền, mount filesystem host và chiếm quyền máy chủ. Chỉ bật listener khi có nhu cầu rõ ràng, giới hạn địa chỉ mạng, firewall, TLS mutual authentication và giám sát truy cập.
+Never expose an unauthenticated or unencrypted Docker API to public or shared networks. An unprotected TCP endpoint can allow anyone able to reach it to control the daemon, create privileged containers, mount the host filesystem, and take over the host. Enable a listener only when clearly justified, and restrict it by network address, firewall, mutual TLS authentication, and access monitoring.
 
-## 8. Context ảnh hưởng đến tài nguyên nào?
+## 8. Which Resources Does a Context Affect?
 
-Khi context trỏ đến daemon từ xa, các thao tác quản lý Docker được thực hiện trên máy chủ từ xa. Điều này ảnh hưởng đến cách hiểu về filesystem, port và tài nguyên:
+When a context points to a remote daemon, Docker management operations execute on the remote server. This affects how you interpret filesystems, ports, and resources:
 
-| Thao tác | Điều cần nhớ khi daemon ở xa |
+| Operation | What to keep in mind when the daemon is remote |
 |---|---|
-| `docker ps`, `docker images` | Hiển thị container và image của daemon đích |
-| `docker pull` | Image được tải vào kho image của daemon đích |
-| `docker run -p 8080:80` | Cổng được công bố trên host chạy daemon; cần truy cập host đó hoặc đường mạng tương ứng |
-| `docker run -v /data:/data` | Đường dẫn bind mount được diễn giải trên host chạy daemon, không mặc nhiên là máy đang mở terminal |
-| `docker volume create` | Volume được tạo trong phạm vi storage của daemon đích |
-| `docker system prune` | Dọn tài nguyên của daemon đích và có thể gây mất dữ liệu nếu chọn sai môi trường |
-| `docker build` | Build được thực hiện bởi builder gắn với endpoint; build context từ client được gửi theo cơ chế của builder, còn cache và image đầu ra thuộc môi trường builder/daemon tương ứng |
+| `docker ps`, `docker images` | Displays containers and images on the target daemon |
+| `docker pull` | Pulls images into the target daemon's image store |
+| `docker run -p 8080:80` | Publishes the port on the host running the daemon; you must reach that host or corresponding network path |
+| `docker run -v /data:/data` | Bind mount paths are interpreted on the host running the daemon, not automatically on the machine running the terminal |
+| `docker volume create` | Creates the volume within the target daemon's storage scope |
+| `docker system prune` | Cleans up resources on the target daemon and can cause data loss if pointed at the wrong environment |
+| `docker build` | Build is executed by the builder attached to the endpoint; build context from client is sent per builder mechanism, while cache and output image belong to the corresponding builder/daemon environment |
 
-Ví dụ, nếu terminal trên laptop kết nối đến daemon `staging`, lệnh `docker run -v /home/user/data:/data ...` sẽ tìm `/home/user/data` trên host staging. Nó không tự động mount thư mục cùng tên trên laptop. Với bind mount từ máy client, hãy kiểm tra đường dẫn và khả năng truy cập trên daemon host trước khi chạy.
+For example, if a terminal on a laptop connects to the `staging` daemon, `docker run -v /home/user/data:/data ...` looks for `/home/user/data` on the staging host. It does not automatically mount the same-named directory on the laptop. For bind mounts from a client machine, verify paths and accessibility on the daemon host before running.
 
-Tương tự, nếu công bố `-p 8080:80`, dịch vụ lắng nghe trên host từ xa. Người dùng cần truy cập địa chỉ mạng của host đó, và firewall/security group phải cho phép lưu lượng phù hợp.
+Similarly, publishing `-p 8080:80` listens on the remote host. Users must reach that host's network address, and firewalls/security groups must permit the corresponding traffic.
 
-## 9. Docker context khác Kubernetes context
+## 9. Docker Context vs. Kubernetes Context
 
-Tên gọi “context” cũng xuất hiện trong Kubernetes, nhưng hai khái niệm thuộc hai công cụ và hai lớp quản lý khác nhau.
+The word "context" also appears in Kubernetes, but the two concepts belong to two different tools and two different management layers.
 
-| Khái niệm | Công cụ | Xác định đích nào? |
+| Concept | Tool | What target does it select? |
 |---|---|---|
-| Docker context | Docker CLI | Docker daemon endpoint để quản lý container, image, network và volume |
-| Kubernetes context | `kubectl` và kubeconfig | Cluster, user và namespace mặc định cho lệnh Kubernetes |
+| Docker context | Docker CLI | Docker daemon endpoint for managing containers, images, networks, and volumes |
+| Kubernetes context | `kubectl` and kubeconfig | Default cluster, user, and namespace for Kubernetes commands |
 
-`docker context show` không cho biết `kubectl` đang thao tác với cluster nào. Ngược lại, `kubectl config current-context` không xác định Docker daemon mà `docker run` sử dụng. Khi làm việc với cả hai hệ sinh thái, hãy kiểm tra riêng context của từng công cụ trước thao tác.
+`docker context show` does not tell you which cluster `kubectl` is operating on. Conversely, `kubectl config current-context` does not determine which Docker daemon `docker run` uses. When working with both ecosystems, check each tool's context separately before taking action.
 
-## 10. Cấu hình context được lưu ở đâu?
+## 10. Where Are Context Configurations Stored?
 
-Docker CLI lưu cấu hình người dùng trong thư mục cấu hình Docker. Mặc định trên Linux và macOS thường là `~/.docker`; trên Windows là thư mục `.docker` trong profile người dùng. Nếu `DOCKER_CONFIG` được đặt, CLI sử dụng thư mục được chỉ định thay cho vị trí mặc định.
+The Docker CLI stores user configuration in the Docker config directory. By default on Linux and macOS this is usually `~/.docker`; on Windows it is the `.docker` folder inside the user profile. If `DOCKER_CONFIG` is set, the CLI uses the specified directory instead of the default location.
 
-Metadata context thường được lưu dưới thư mục `contexts` trong Docker config, cùng thông tin endpoint và TLS material cần thiết. Người dùng thường không cần sửa trực tiếp các tệp này; hãy dùng các lệnh `docker context` để tạo và quản lý context nhằm tránh làm sai cấu trúc hoặc quyền truy cập.
+Context metadata is typically stored under the `contexts` directory within Docker config, along with endpoints and necessary TLS material. Users generally do not need to edit these files directly; use `docker context` commands to create and manage contexts to avoid corrupting structure or permissions.
 
-Có thể xuất và nhập context bằng các lệnh:
+You can export and import contexts with:
 
 ```bash
 docker context export staging --output staging.dockercontext
 docker context import staging-copy staging.dockercontext
 ```
 
-Tệp export có thể chứa cấu hình nhạy cảm hoặc material kết nối tùy context. Hãy bảo vệ file, giới hạn người nhận, không commit credential vào repository và tuân thủ quy trình phân phối secret của tổ chức.
+Exported files may contain sensitive configuration or connection material depending on the context. Protect the file, restrict recipients, do not commit credentials to repositories, and follow organizational secret distribution practices.
 
-## 11. Quy trình kiểm tra an toàn trước khi thao tác
+## 11. Safe Verification Procedure Before Operations
 
-Trước khi chạy lệnh có thể thay đổi trạng thái, thực hiện một quy trình ngắn:
+Before running state-changing commands, perform a brief verification:
 
-1. Xem biến môi trường `DOCKER_CONTEXT`, `DOCKER_HOST` và `DOCKER_CONFIG`.
-2. Chạy `docker context show` để xem lựa chọn context mà CLI báo.
-3. Kiểm tra endpoint bằng `docker context inspect NAME` và đối chiếu các override.
-4. Chạy `docker version` và `docker info` để nhận diện daemon đang phản hồi.
-5. Dùng `docker --context NAME ps` nếu muốn ghim rõ daemon cho lệnh kiểm tra hoặc thao tác.
-6. Chỉ tiếp tục khi hostname, endpoint và môi trường khớp với mục tiêu công việc.
+1. Check `DOCKER_CONTEXT`, `DOCKER_HOST`, and `DOCKER_CONFIG` environment variables.
+2. Run `docker context show` to see which context the CLI reports.
+3. Inspect the endpoint with `docker context inspect NAME` and check for overrides.
+4. Run `docker version` and `docker info` to identify the responding daemon.
+5. Use `docker --context NAME ps` if you want to pin the daemon explicitly for an inspection or command.
+6. Proceed only when hostname, endpoint, and environment match the intended target.
 
-Nếu đang xử lý sự cố, hãy ghi lại tên context, endpoint, Server Version và thông tin host liên quan cùng thời điểm kiểm tra. Những dữ kiện này giúp nhóm tái hiện đường kết nối và phát hiện trường hợp hai terminal đang dùng cấu hình khác nhau.
+When troubleshooting, record the context name, endpoint, Server Version, and related host information along with the timestamp. These facts help the team reproduce the connection path and spot cases where two terminals are using different configurations.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-### Context đang có dấu `*` chắc chắn là daemon được dùng
+### The context marked with `*` is definitely the daemon being used
 
-Dấu `*` thể hiện context được chọn trong danh sách, nhưng biến `DOCKER_CONTEXT`, `DOCKER_HOST` hoặc tùy chọn `--context` có thể làm thay đổi đích hiệu lực. Cần kiểm tra cả biến môi trường và thông tin daemon.
+The `*` indicates the selected context in the list, but `DOCKER_CONTEXT`, `DOCKER_HOST`, or `--context` can change the effective target. Always verify both environment variables and daemon information.
 
-### `docker context use` thay đổi daemon hoặc di chuyển container
+### `docker context use` changes the daemon or moves containers
 
-Lệnh này chỉ đổi cấu hình kết nối mặc định của CLI. Nó không di chuyển container, image, volume hoặc dữ liệu giữa các host. Mỗi daemon tiếp tục quản lý tài nguyên của chính nó.
+This command only changes the CLI's default connection configuration. It does not migrate containers, images, volumes, or data between hosts. Each daemon continues managing its own resources.
 
-### Docker context là một container hoặc namespace cô lập
+### A Docker context is a container or isolation namespace
 
-Context là cấu hình phía client để chọn endpoint. Cơ chế cô lập container vẫn do kernel, runtime và cấu hình daemon thực hiện.
+A context is a client-side configuration for selecting an endpoint. Container isolation is still enforced by the kernel, runtime, and daemon configuration.
 
-### Dùng context từ xa thì bind mount vẫn lấy file từ laptop
+### With a remote context, bind mounts still read files from the laptop
 
-Bind mount được thực hiện trên host chạy daemon. Đường dẫn nguồn phải tồn tại và có quyền phù hợp trên host đó. Cần phân biệt bind mount với build context được gửi từ client đến builder.
+Bind mounts are evaluated on the host running the daemon. The source path must exist with appropriate permissions on that host. Distinguish bind mounts from the build context sent from the client to the builder.
 
-### Docker context và Kubernetes context là một
+### Docker context and Kubernetes context are the same thing
 
-Hai khái niệm chọn đích cho hai CLI khác nhau. Docker context chọn daemon; Kubernetes context chọn cluster, user và namespace trong kubeconfig.
+The two concepts select targets for two different CLIs. Docker context selects a daemon; Kubernetes context selects a cluster, user, and namespace in kubeconfig.
 
-### Mở cổng TCP Docker là cách kết nối từ xa đơn giản và an toàn
+### Opening a Docker TCP port is a simple and safe remote connection method
 
-Docker API có quyền điều khiển host rất lớn. Listener TCP cần TLS client authentication, giới hạn mạng và kiểm soát quyền. Không để daemon API không xác thực lộ ra mạng.
+The Docker API holds extensive host-control privileges. TCP listeners require TLS client authentication, network restrictions, and access control. Never leave an unauthenticated daemon API exposed on a network.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Một terminal đã chạy `docker context use staging`, nhưng `DOCKER_HOST` đang trỏ đến endpoint khác. Cần kiểm tra những gì để biết lệnh sẽ đến daemon nào?
-2. Sự khác nhau giữa `docker context show`, `docker context inspect` và `docker info` là gì?
-3. Vì sao `docker run -v /data:/data` có thể thất bại khi CLI kết nối đến daemon từ xa dù thư mục `/data` tồn tại trên laptop?
-4. Khi nào nên dùng `docker --context staging ps` thay cho đổi context mặc định bằng `docker context use staging`?
-5. Vì sao Docker API qua TCP cần TLS và kiểm soát quyền truy cập nghiêm ngặt?
-6. Docker context và Kubernetes context chọn những đích quản lý nào?
+1. A terminal ran `docker context use staging`, yet `DOCKER_HOST` points to a different endpoint. What should you inspect to know which daemon commands will reach?
+2. What is the difference between `docker context show`, `docker context inspect`, and `docker info`?
+3. Why might `docker run -v /data:/data` fail when the CLI connects to a remote daemon even though `/data` exists on your laptop?
+4. When should you use `docker --context staging ps` instead of switching the default context with `docker context use staging`?
+5. Why does the Docker API over TCP require TLS and strict access control?
+6. Which management targets do Docker context and Kubernetes context each select?
 
-Khi có thể xác định nguồn cấu hình kết nối, kiểm tra endpoint và đối chiếu thông tin daemon, người học sẽ biết lệnh Docker đang tác động đến máy chủ nào. Đây là bước nền tảng để quản lý image, container, network, volume và vòng đời triển khai một cách có chủ đích.
+Being able to trace connection configuration sources, inspect endpoints, and verify daemon details ensures learners know exactly which server Docker commands affect. This is a foundational step for managing images, containers, networks, volumes, and deployment lifecycles intentionally.

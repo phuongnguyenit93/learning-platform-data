@@ -1,58 +1,58 @@
-# Sử dụng thư viện trong hoặc ngoài ApplicationContext
+# Using the Library Inside or Outside an ApplicationContext
 
-Trong chương **Cấu hình Java** của module **SPRING_VAULT**, một ứng dụng Java có thể kết nối HashiCorp Vault qua `VaultTemplate` để đọc KV secrets, gọi Transit encryption, thao tác PKI hoặc các API token. Câu hỏi quan trọng khi thiết kế là: **có nhất thiết phải khởi động Spring `ApplicationContext` để sử dụng Spring Vault không?**
+In the **Java Configuration** chapter of the **SPRING_VAULT** module, a Java application can connect to HashiCorp Vault through `VaultTemplate` to read KV secrets, invoke Transit encryption, perform PKI operations, or call token APIs. An important design question is: **do you have to start a Spring `ApplicationContext` to use Spring Vault?**
 
-**Không.** `spring-vault-core` cung cấp các lớp Java có thể khởi tạo và sử dụng trực tiếp trong chương trình không có Spring container. Tuy nhiên, khi các đối tượng này nằm trong một `ApplicationContext`, Spring quản lý dependency injection và các callback khởi tạo/hủy, thuận tiện cho những ứng dụng chạy lâu có token, session và secret lease cần được theo dõi.
+**No.** `spring-vault-core` provides Java classes that can be instantiated and used directly in programs without a Spring container. However, when those objects live inside an `ApplicationContext`, Spring manages dependency injection and initialization/destruction callbacks, which is convenient for long-running applications with tokens, sessions, and secret leases to track.
 
-Bài học này so sánh hai mô hình, minh họa **cùng một nghiệp vụ đọc KV v2** trong ứng dụng Spring Boot và trong chương trình Java standalone, rồi phân tích cách quản lý tài nguyên, xác thực theo workload, TLS, kiểm thử và xử lý lỗi. Những nguyên tắc tương tự áp dụng cho Transit encryption, PKI và các operations khác.
+This lesson compares both models, demonstrates the **exact same KV v2 reading logic** in a Spring Boot application and in a standalone Java program, and analyzes resource management, workload authentication, TLS, testing, and error handling. The same principles apply to Transit encryption, PKI, and other operations.
 
-**Kết quả cần đạt:**
+**Expected outcomes:**
 
-- Giải thích được `ApplicationContext` mang lại điều gì và điều gì không bắt buộc phải có nó.
-- Khởi tạo `VaultEndpoint`, `ClientAuthentication` và `VaultTemplate` ở cả hai môi trường.
-- Tách logic sử dụng `VaultOperations` khỏi cách tạo và quản lý client.
-- Hiểu trách nhiệm xử lý `InitializingBean`, `DisposableBean`, `SessionManager` và scheduler khi không có container.
-- Biết khi nào một script/batch có thể dùng client đơn giản và khi nào nên dùng Spring context hoặc một lifecycle manager riêng.
+- Explain what `ApplicationContext` provides and what does not strictly require it.
+- Instantiate `VaultEndpoint`, `ClientAuthentication`, and `VaultTemplate` in both environments.
+- Decouple business logic using `VaultOperations` from client creation and lifecycle management.
+- Understand responsibilities around `InitializingBean`, `DisposableBean`, `SessionManager`, and schedulers when no container is present.
+- Know when a script/batch job can use a simple client and when to use a Spring context or a dedicated lifecycle manager.
 
-## 1. Phân biệt thư viện Spring Vault và Spring ApplicationContext
+## 1. Distinguishing the Spring Vault Library from Spring ApplicationContext
 
-`VaultTemplate` là lớp chính trong `org.springframework.vault.core` và triển khai interface `VaultOperations`. Nó cung cấp những operation như `read`, `write`, `opsForKeyValue`, `opsForTransit` và `opsForPki`.
+`VaultTemplate` is the core class in `org.springframework.vault.core` and implements the `VaultOperations` interface. It provides operations such as `read`, `write`, `opsForKeyValue`, `opsForTransit`, and `opsForPki`.
 
-`ApplicationContext`, ngược lại, là **container IoC của Spring**. Nó tạo bean, resolve dependency, thực thi các callback vòng đời và đóng các bean khi context shutdown. `VaultTemplate` có thể được quản lý bởi container, nhưng bản thân một lời gọi Vault API **không yêu cầu** `ApplicationContext` tồn tại.
+`ApplicationContext`, by contrast, is **Spring's IoC container**. It creates beans, resolves dependencies, invokes lifecycle callbacks, and closes beans when the context shuts down. `VaultTemplate` can be managed by the container, yet making a Vault API call **does not require** an `ApplicationContext` to exist.
 
 ~~~mermaid
 flowchart TD
-    A["Nghiệp vụ Java<br/>VaultOperations"] --> B{"Có Spring ApplicationContext?"}
-    B -- "Có" --> C["Spring tạo bean<br/>VaultEndpoint/Auth/Session/Template"]
-    B -- "Không" --> D["Code Java tự tạo và giữ<br/>VaultEndpoint/Auth/Template"]
+    A["Java business logic<br/>VaultOperations"] --> B{"Spring ApplicationContext?"}
+    B -- "Yes" --> C["Spring creates beans<br/>VaultEndpoint/Auth/Session/Template"]
+    B -- "No" --> D["Java code creates and owns<br/>VaultEndpoint/Auth/Template"]
     C --> E["VaultTemplate"]
     D --> E
     E --> F["Vault HTTP API"]
     F --> G["KV / Transit / PKI"]
 ~~~
 
-| Khía cạnh | Trong `ApplicationContext` | Ngoài `ApplicationContext` |
+| Aspect | Inside `ApplicationContext` | Outside `ApplicationContext` |
 | --- | --- | --- |
-| Tạo đối tượng | `@Configuration`, `@Bean`, `AbstractVaultConfiguration` hoặc auto-configuration | `new VaultTemplate(...)` bằng code |
-| Cấp cấu hình | Spring `Environment`, `@Value`, `@ConfigurationProperties` | Biến môi trường, CLI args, file config do chương trình đọc |
-| Dependency injection | Spring inject `VaultOperations` vào service | Constructor Java thông thường |
-| Vòng đời bean | Spring gọi các callback phù hợp khi tạo/hủy bean | **Ứng dụng tự chịu trách nhiệm** với các callback và tài nguyên liên quan |
-| Session token | Có thể dùng `LifecycleAwareSessionManager` của cấu hình Spring | Phải chọn và quản lý manager nếu cần lifecycle nâng cao |
-| Scheduler/lease | Dễ đăng ký và đóng cùng context | Phải tự tạo, điều phối, dọn dẹp |
-| Kiểm thử | Test Spring context và integration test | Unit test POJO và integration test |
-| Cài đặt | Phù hợp service chạy lâu, Spring Boot | Phù hợp CLI, batch, migration tool, ứng dụng Java không dùng Spring |
+| Object creation | `@Configuration`, `@Bean`, `AbstractVaultConfiguration`, or auto-configuration | `new VaultTemplate(...)` directly in code |
+| Supplying config | Spring `Environment`, `@Value`, `@ConfigurationProperties` | Env vars, CLI args, config files read by the program |
+| Dependency injection | Spring injects `VaultOperations` into services | Plain Java constructor calls |
+| Bean lifecycle | Spring invokes appropriate callbacks on create/destroy | **Application is responsible** for callbacks and related resources |
+| Session token | Can use `LifecycleAwareSessionManager` from Spring config | Must choose and manage a manager if advanced lifecycle is needed |
+| Scheduler/leases | Easy to register and shut down with context | Must be created, coordinated, and cleaned up manually |
+| Testing | Spring context tests and integration tests | POJO unit tests and integration tests |
+| Usage fit | Long-running services, Spring Boot | CLIs, batch jobs, migration tools, non-Spring Java apps |
 
-**Một điểm dễ nhầm:** chỉ thêm dependency `spring-vault-core` **không tự tạo** `ApplicationContext`; ngược lại, có Spring Boot trong classpath cũng **không tự thiết lập endpoint và token Vault** nếu bạn chưa dùng cấu hình được hỗ trợ.
+**A common misconception:** adding the `spring-vault-core` dependency **does not automatically create** an `ApplicationContext`; conversely, having Spring Boot on the classpath **does not automatically set up Vault endpoints and tokens** unless you use a supported configuration mechanism.
 
-## 2. Ba khái niệm độc lập: endpoint, authentication và operations
+## 2. Three Independent Concepts: Endpoint, Authentication, and Operations
 
-Dù dùng container hay không, ứng dụng cần hiểu ba trách nhiệm:
+Whether using a container or not, the application must understand three responsibilities:
 
-1. `VaultEndpoint` xác định **đích kết nối**: scheme, host, port của Vault.
-2. `ClientAuthentication` cung cấp hoặc lấy **Vault token** đại diện cho workload.
-3. `VaultTemplate` sử dụng endpoint và nguồn token để thực hiện **Vault operations**.
+1. `VaultEndpoint` specifies the **connection target**: Vault's scheme, host, and port.
+2. `ClientAuthentication` supplies or fetches the **Vault token** representing the workload.
+3. `VaultTemplate` uses the endpoint and token source to execute **Vault operations**.
 
-Ví dụ:
+Example:
 
 ~~~java
 VaultEndpoint endpoint =
@@ -65,55 +65,55 @@ VaultTemplate template =
         new VaultTemplate(endpoint, authentication);
 ~~~
 
-Trong ví dụ Java này cần import `java.net.URI` và các class Spring Vault phù hợp. Nó chỉ minh họa đối tượng cốt lõi; **đừng hardcode token thật** trong source code.
+This Java example requires importing `java.net.URI` and the corresponding Spring Vault classes. It only illustrates the core objects; **never hardcode real tokens** in source code.
 
-Một số khái niệm khác cũng rất quan trọng:
+Several other concepts are also critical:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| `SessionManager` | Quyết định cách lấy, dùng lại, renew hoặc revoke token theo implementation |
-| `TaskScheduler` | Chạy tác vụ theo lịch như renew token hoặc lease khi được đăng ký |
-| `SecretLeaseContainer` | Theo dõi những secret động có lease mà ứng dụng yêu cầu quản lý |
-| Vault policy | Xác định quyền `read`, `create`, `update`, `delete`... của token trên các API path |
-| TLS/trust store | Bảo vệ kết nối từ client tới Vault |
-| KV mount/path | Chọn dữ liệu đích; độc lập với base URL |
+| `SessionManager` | Determines how tokens are obtained, reused, renewed, or revoked per implementation |
+| `TaskScheduler` | Runs scheduled tasks such as renewing tokens or leases when registered |
+| `SecretLeaseContainer` | Tracks dynamic secrets with leases that the application asks to manage |
+| Vault policy | Defines `read`, `create`, `update`, `delete`, etc. permissions for a token on API paths |
+| TLS/trust store | Protects the connection from client to Vault |
+| KV mount/path | Selects target data; independent of the base URL |
 
-**Không nên nhầm Spring bean lifecycle với Vault token TTL.** Callback `destroy()` của một object chỉ xử lý phần tài nguyên mà object đó sở hữu. Nó không bảo đảm mọi token hoặc secret động đã được thu hồi, nhất là khi token/lease được cấp và quản lý bên ngoài ứng dụng.
+**Do not confuse Spring bean lifecycle with Vault token TTL.** An object's `destroy()` callback only handles the resources that object owns. It does not guarantee every token or dynamic secret has been revoked, especially when tokens/leases are issued and managed outside the application.
 
-## 3. Khi nào nên dùng và không dùng ApplicationContext?
+## 3. When Should You Use vs. Skip ApplicationContext?
 
-### Nên dùng ApplicationContext khi
+### Use ApplicationContext When
 
-- Ứng dụng Spring Boot phục vụ HTTP/gRPC hoặc xử lý message liên tục.
-- Nhiều service cùng dùng một `VaultOperations` được cấu hình thống nhất.
-- Cần `Environment`, profiles, bean scopes, test configuration và dependency injection.
-- Token có TTL và muốn quản lý renewal/lifecycle qua hạ tầng Spring Vault.
-- Có secret động hoặc lease cần đăng ký theo dõi và dọn dẹp theo vòng đời context.
-- Cần nhiều Vault clients, chọn rõ từng bean bằng `@Qualifier`.
+- A Spring Boot application serves HTTP/gRPC traffic or continuously processes messages.
+- Multiple services share a uniformly configured `VaultOperations`.
+- You need `Environment`, profiles, bean scopes, test configuration, and dependency injection.
+- Tokens have TTLs and you want renewal/lifecycle managed via Spring Vault infrastructure.
+- Dynamic secrets or leases must be tracked and cleaned up with the context lifecycle.
+- Multiple Vault clients are needed, cleanly selected with `@Qualifier`.
 
-### Có thể dùng ngoài ApplicationContext khi
+### You Can Work Outside ApplicationContext When
 
-- Viết command-line tool đọc secret cho một lần chạy.
-- Chạy migration, batch job hoặc integration utility không dùng Spring Boot.
-- Có ứng dụng Java hiện hữu nhưng không muốn đưa một IoC container vào chỉ để gọi vài Vault API.
-- Cần kiểm soát chính xác lúc tạo, lúc thực thi và lúc đóng client.
+- Writing a command-line tool that reads secrets for a single run.
+- Running a migration, batch job, or integration utility without Spring Boot.
+- Working in an existing Java application where introducing an IoC container just to call a few Vault APIs is undesirable.
+- Needing exact control over when the client is created, executed, and closed.
 
-**Không phải cứ dùng Spring Vault bên ngoài container là thiếu an toàn.** Tính an toàn đến từ authentication theo workload, policy, HTTPS/TLS, thời gian sống credential và cách dọn dẹp tài nguyên. Tuy nhiên, trách nhiệm cấu hình đúng tất cả yếu tố này **thuộc về bạn nhiều hơn**.
+**Using Spring Vault outside a container is not inherently insecure.** Security comes from workload-based authentication, policies, HTTPS/TLS, credential lifetimes, and proper resource cleanup. However, **more of the responsibility** for configuring all of those properly rests on you.
 
-Bảng lựa chọn nhanh:
+Quick selection table:
 
-| Trường hợp | Gợi ý | Lý do |
+| Scenario | Suggestion | Reason |
 | --- | --- | --- |
-| Công cụ CLI chạy trong vài giây | Standalone `VaultTemplate` | Ít hạ tầng |
-| Spring Boot service chạy hàng ngày | `ApplicationContext` + bean quản lý | DI và lifecycle rõ ràng |
-| Java service không dùng Spring | Standalone + lifecycle manager thiết kế riêng | Không cần thêm container chỉ để đọc secret |
-| Nhiều secret động phải renew liên tục | Spring context hoặc bộ quản lý vòng đời tương đương | Scheduler và cleanup phức tạp |
-| Dùng Vault Agent/proxy thay ứng dụng xác thực | Xem xét constructor không có auth, theo kiến trúc agent | Không nên tự gửi token nếu agent đảm nhận |
-| Nhiều Vault server/danh tính | Có thể ở cả hai mô hình | Phải tách endpoint, identity, session cho từng client |
+| CLI tool running for a few seconds | Standalone `VaultTemplate` | Minimal infrastructure |
+| Spring Boot service running daily | `ApplicationContext` + managed beans | Clear DI and lifecycle |
+| Non-Spring Java service | Standalone + custom lifecycle manager | No need to add a container just to read secrets |
+| Many dynamic secrets requiring continuous renewal | Spring context or equivalent lifecycle manager | Scheduler and cleanup coordination are complex |
+| Using Vault Agent/proxy for auth on app's behalf | Consider authless constructor per agent architecture | App should not send tokens itself when the agent handles auth |
+| Multiple Vault servers/identities | Works in either model | Must isolate endpoint, identity, and session per client |
 
-## 4. Chuẩn bị môi trường thực hành dùng chung
+## 4. Preparing the Shared Practice Environment
 
-Bài này dùng Spring Vault và Java 17 trở lên, giả sử HashiCorp Vault CLI đã cài trên máy phát triển. Các ví dụ Java dùng dependency:
+This lesson uses Spring Vault and Java 17 or later, assuming the HashiCorp Vault CLI is installed on the developer machine. Java examples use the dependency:
 
 ~~~xml
 <dependency>
@@ -122,17 +122,17 @@ Bài này dùng Spring Vault và Java 17 trở lên, giả sử HashiCorp Vault 
 </dependency>
 ~~~
 
-Trong Maven project có dependency management/BOM tương thích, đoạn trên có thể để trống version. Nếu dự án không quản lý phiên bản, phải khai báo một version Spring Vault phù hợp Spring Framework và HTTP libraries. Với Spring Vault 4.1 có `VaultClient`; ở các nhánh 3.2/4.0 vẫn có constructor `VaultTemplate(VaultEndpoint, ClientAuthentication)` dùng trong bài.
+In a Maven project with compatible dependency management/BOM, the version can be omitted above. If your project does not manage versions, declare a Spring Vault version compatible with Spring Framework and your HTTP libraries. Spring Vault 4.1 adds `VaultClient`; 3.2/4.0 branches still include the `VaultTemplate(VaultEndpoint, ClientAuthentication)` constructor used here.
 
-### 4.1. Khởi động Vault dev
+### 4.1. Starting Local Dev Vault
 
-Terminal thứ nhất:
+First terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=dev-only-token
 ~~~
 
-Terminal thứ hai (Bash):
+Second terminal (Bash):
 
 ~~~bash
 export VAULT_ADDR=http://127.0.0.1:8200
@@ -142,7 +142,7 @@ vault kv put secret/demo/app username=demo-user
 vault kv get secret/demo/app
 ~~~
 
-Hoặc PowerShell:
+Or PowerShell:
 
 ~~~powershell
 $env:VAULT_ADDR = "http://127.0.0.1:8200"
@@ -152,23 +152,23 @@ vault kv put secret/demo/app username=demo-user
 vault kv get secret/demo/app
 ~~~
 
-Giả định dev server có KV v2 ở mount `secret`, như cấu hình dev phổ biến. Có thể kiểm tra bằng `vault secrets list -detailed`. **Dev root token và kết nối HTTP localhost chỉ dành cho lab**, không dùng cho staging hoặc production.
+Assumes the dev server has KV v2 at mount `secret`, as is standard in dev setups. Verify with `vault secrets list -detailed`. **Dev root tokens and localhost HTTP connections are strictly for labs**, never for staging or production.
 
-### 4.2. Khái niệm mount và secret path
+### 4.2. Mount and Secret Path Concepts
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example value | Role |
 | --- | --- | --- |
-| Vault base URL | `http://127.0.0.1:8200` | Tạo `VaultEndpoint` |
-| KV mount | `secret` | Engine KV |
-| Secret path | `demo/app` | Đường dẫn tương đối trong mount |
-| API KV v2 | `/v1/secret/data/demo/app` | HTTP path do client xây từ KV v2 operation |
-| Secret field | `username` | Trường đọc từ response KV |
+| Vault base URL | `http://127.0.0.1:8200` | Constructs `VaultEndpoint` |
+| KV mount | `secret` | KV engine |
+| Secret path | `demo/app` | Relative path inside the mount |
+| KV v2 API | `/v1/secret/data/demo/app` | HTTP path built by the client from KV v2 operations |
+| Secret field | `username` | Field read from the KV response |
 
-Không đưa `/v1/secret/data/demo/app` vào `VAULT_ADDR`; đó không phải base URL Vault.
+Do not include `/v1/secret/data/demo/app` in `VAULT_ADDR`; that is not the Vault base URL.
 
-## 5. Tách nghiệp vụ Java khỏi cách quản lý client
+## 5. Decoupling Java Business Logic from Client Management
 
-Đây là bước làm cho **cùng một logic** chạy trong và ngoài `ApplicationContext`. Tạo class Java thuần `DemoSecretReader.java`:
+This step lets the **exact same logic** run both inside and outside `ApplicationContext`. Create a plain Java class `DemoSecretReader.java`:
 
 ~~~java
 package com.example.vault;
@@ -203,21 +203,21 @@ public final class DemoSecretReader {
 }
 ~~~
 
-**Class này không có `@Service` hay `@Component`.** Nó chỉ nhận một `VaultOperations` qua constructor Java. Do đó:
+**This class has no `@Service` or `@Component`.** It simply takes a `VaultOperations` via a Java constructor. As a result:
 
-- Khi **có context**, ta tạo `@Bean DemoSecretReader` và để Spring inject `VaultOperations`.
-- Khi **không có context**, ta gọi `new DemoSecretReader(template)`.
-- Logic đọc `KV_2` giữ nguyên; không nhân đôi mã nghiệp vụ để phục vụ hai môi trường.
+- When **inside a context**, declare a `@Bean DemoSecretReader` and let Spring inject `VaultOperations`.
+- When **outside a context**, call `new DemoSecretReader(template)`.
+- The `KV_2` reading logic stays identical; no duplicated business code for the two environments.
 
-`VaultTemplate` triển khai `VaultOperations` và có thể được **dùng lại giữa nhiều luồng sau khi cấu hình đúng**. Tốt nhất không khởi tạo một template mới cho mỗi request hoặc mỗi lần đọc secret.
+`VaultTemplate` implements `VaultOperations` and can be **reused across multiple threads once properly configured**. Never instantiate a new template for every request or every secret read.
 
-## 6. Mô hình A: dùng Spring Vault trong ApplicationContext
+## 6. Model A: Using Spring Vault Inside an ApplicationContext
 
-Trong ứng dụng Spring Boot, Spring container có thể quản lý các bean Vault như những thành phần hạ tầng khác.
+In a Spring Boot application, the Spring container can manage Vault beans just like other infrastructure components.
 
-### 6.1. Tạo bean bằng @Configuration
+### 6.1. Defining Beans via @Configuration
 
-Tạo `VaultAppConfig.java`:
+Create `VaultAppConfig.java`:
 
 ~~~java
 package com.example.vault;
@@ -245,7 +245,7 @@ public class VaultAppConfig {
 
         if (token.isBlank()) {
             throw new IllegalArgumentException(
-                    "app.vault.token không được rỗng");
+                    "app.vault.token must not be blank");
         }
 
         VaultEndpoint endpoint =
@@ -264,7 +264,7 @@ public class VaultAppConfig {
 }
 ~~~
 
-Ứng dụng Spring Boot có thể khai báo properties:
+The Spring Boot application can declare properties:
 
 ~~~yaml
 # src/main/resources/application.yml
@@ -274,7 +274,7 @@ app:
     token: ${VAULT_TOKEN}
 ~~~
 
-Đối với local, có thể thêm `application-local.yml` với fallback URL (nhưng không fallback token):
+For local runs, add `application-local.yml` with a URL fallback (but no token fallback):
 
 ~~~yaml
 app:
@@ -282,13 +282,13 @@ app:
     uri: ${VAULT_ADDR:http://127.0.0.1:8200}
 ~~~
 
-Khi khởi động bằng `SPRING_PROFILES_ACTIVE=local` và `VAULT_TOKEN=dev-only-token`, Spring Boot nạp `Environment`, tạo `VaultTemplate` và inject nó dưới kiểu `VaultOperations` cho `DemoSecretReader`.
+When started with `SPRING_PROFILES_ACTIVE=local` and `VAULT_TOKEN=dev-only-token`, Spring Boot loads `Environment`, creates `VaultTemplate`, and injects it as `VaultOperations` into `DemoSecretReader`.
 
-**Lưu ý:** `app.vault.*` là tên property do ví dụ định nghĩa. Nếu dùng `EnvironmentVaultConfiguration` của Spring Vault, tên cấu hình lại là `vault.uri`/`vault.token`/`vault.authentication`. Nếu dùng Spring Cloud Vault, starter thường dùng `spring.cloud.vault.*`. Không trộn các nhóm property rồi chờ framework tự đoán cách dựng client.
+**Note:** `app.vault.*` are property names defined by this example. If using Spring Vault's `EnvironmentVaultConfiguration`, the expected keys are `vault.uri`/`vault.token`/`vault.authentication`. If using Spring Cloud Vault, the starter typically uses `spring.cloud.vault.*`. Do not mix property groups and expect the framework to guess how to wire the client.
 
-### 6.2. Lớp khởi động và phép kiểm tra
+### 6.2. Main Class and Verification Check
 
-Tạo `VaultSpringApplication.java`:
+Create `VaultSpringApplication.java`:
 
 ~~~java
 package com.example.vault;
@@ -310,23 +310,23 @@ public class VaultSpringApplication {
         return args -> {
             if (!reader.sampleUsernameExists()) {
                 throw new IllegalStateException(
-                        "KV v2 chưa có trường username hợp lệ");
+                        "KV v2 does not contain a valid username field");
             }
-            System.out.println("Spring context: đọc KV v2 thành công");
+            System.out.println("Spring context: KV v2 read succeeded");
         };
     }
 }
 ~~~
 
-Đây là ứng dụng Spring Boot hoàn chỉnh ở mức lớp chính, nhưng phụ thuộc việc đặt các lớp trong package được component scan và có dependency Spring Boot cần thiết của dự án.
+This is a complete Spring Boot application at the main-class level, assuming classes are placed in component-scanned packages and the project has the required Spring Boot dependencies.
 
-**Vì sao `CommandLineRunner` phù hợp?** Nó chạy sau khi context đã tạo các bean singleton thông thường. Nhờ đó, phép đọc kiểm tra đúng `VaultTemplate` đã được inject. Trong service production, việc chặn startup vì một secret tạm thời không truy cập được là **quyết định vận hành**, không phải mặc định bắt buộc.
+**Why is `CommandLineRunner` suitable?** It runs after the context has created regular singleton beans. Consequently, the read tests the exact `VaultTemplate` that was injected. In a production service, failing startup because a secret is temporarily unreachable is an **operational decision**, not a mandatory default.
 
-**Điều Spring làm thay bạn:** tạo bean, giải quyết dependency, gọi callback `InitializingBean` sau khi thuộc tính được thiết lập, và callback hủy tương ứng khi context đóng đúng quy trình. Nhưng Spring **không tự cấp policy, token production hay CA trust store** chỉ vì object là bean.
+**What Spring does for you:** creates beans, resolves dependencies, calls `InitializingBean` callbacks after properties are set, and calls destruction callbacks when the context shuts down cleanly. Yet Spring **does not automatically grant policies, production tokens, or CA trust stores** simply because an object is a bean.
 
-### 6.3. Tận dụng AbstractVaultConfiguration
+### 6.3. Leveraging AbstractVaultConfiguration
 
-Thay vì tự tạo bean `VaultTemplate` như mục 6.1, có thể chọn cách kế thừa `AbstractVaultConfiguration`:
+Instead of creating the `VaultTemplate` bean manually as in section 6.1, you can extend `AbstractVaultConfiguration`:
 
 ~~~java
 package com.example.vault;
@@ -362,22 +362,22 @@ public class VaultInfrastructureConfig
         String token =
                 environment.getRequiredProperty("app.vault.token");
         if (token.isBlank()) {
-            throw new IllegalArgumentException("Vault token rỗng");
+            throw new IllegalArgumentException("Vault token is blank");
         }
         return new TokenAuthentication(token);
     }
 }
 ~~~
 
-**Đây là cấu hình thay thế** cho `VaultAppConfig`, không phải lớp bổ sung tạo template thứ hai. Nếu áp dụng, để `AbstractVaultConfiguration` cung cấp `VaultTemplate`, `SessionManager` và scheduler; `DemoSecretReader` có thể được đăng ký bằng một bean trong lớp cấu hình khác hoặc bằng `@Service` nếu bạn quyết định sửa class POJO.
+**This is a replacement configuration** for `VaultAppConfig`, not an extra class creating a second template. If you use it, let `AbstractVaultConfiguration` provide `VaultTemplate`, `SessionManager`, and the scheduler; `DemoSecretReader` can be registered as a bean in another configuration class or annotated with `@Service` if you choose to modify the POJO class.
 
-Đặc biệt, `AbstractVaultConfiguration` mặc định tạo `LifecycleAwareSessionManager` và hạ tầng scheduler phục vụ token/secret lease theo điều kiện. Cách này phù hợp với service chạy lâu cần vòng đời credential hơn constructor đơn giản có `TokenAuthentication`.
+Notably, `AbstractVaultConfiguration` defaults to creating `LifecycleAwareSessionManager` and scheduler infrastructure to manage token/secret leases when eligible. This suits long-running services needing credential lifecycle management better than a simple constructor with `TokenAuthentication`.
 
-## 7. Mô hình B: dùng Spring Vault ngoài ApplicationContext
+## 7. Model B: Using Spring Vault Outside an ApplicationContext
 
-Chương trình standalone có thể tạo các đối tượng trực tiếp, **không gọi `SpringApplication.run(...)`**, không cần `@Bean` hoặc `@Configuration`.
+A standalone program can instantiate the objects directly—**without calling `SpringApplication.run(...)`** and without needing `@Bean` or `@Configuration`.
 
-Tạo `VaultStandaloneMain.java`:
+Create `VaultStandaloneMain.java`:
 
 ~~~java
 package com.example.vault;
@@ -405,7 +405,7 @@ public final class VaultStandaloneMain {
         VaultTemplate template =
                 new VaultTemplate(endpoint, authentication);
 
-        // Không có container: gọi callback khởi tạo một cách tường minh.
+        // No container: explicitly invoke the initialization callback.
         template.afterPropertiesSet();
 
         try {
@@ -414,12 +414,12 @@ public final class VaultStandaloneMain {
 
             if (!reader.sampleUsernameExists()) {
                 throw new IllegalStateException(
-                        "KV v2 chưa có trường username hợp lệ");
+                        "KV v2 does not contain a valid username field");
             }
             System.out.println(
-                    "Standalone Java: đọc KV v2 thành công");
+                    "Standalone Java: KV v2 read succeeded");
         } finally {
-            // Không có container gọi callback destroy giúp bạn.
+            // No container to call the destroy callback for you.
             template.destroy();
         }
     }
@@ -428,7 +428,7 @@ public final class VaultStandaloneMain {
         String value = System.getenv(name);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu biến môi trường bắt buộc: " + name);
+                    "Missing required environment variable: " + name);
         }
         return value.trim();
     }
@@ -445,33 +445,33 @@ public final class VaultStandaloneMain {
                     && !uri.getRawPath().isEmpty()
                     && !"/".equals(uri.getRawPath()))) {
             throw new IllegalArgumentException(
-                    "VAULT_ADDR phải là base URL http(s)://host[:port]");
+                    "VAULT_ADDR must be an http(s)://host[:port] base URL");
         }
     }
 }
 ~~~
 
-Đoạn này chạy khi classpath có dependency Spring Vault, Spring HTTP và các thư viện chuyển đổi dữ liệu tương thích theo dependency management, cùng class `DemoSecretReader` của mục 5. Nó **không khởi động Spring ApplicationContext**; việc dùng những class trong `org.springframework.*` không tự động tạo một container.
+This runs whenever the classpath includes Spring Vault, Spring HTTP, and compatible data-binding dependencies via dependency management, along with the `DemoSecretReader` class from section 5. It **does not start a Spring ApplicationContext**; importing classes from `org.springframework.*` does not automatically create a container.
 
-### Đọc kỹ phần vòng đời
+### Read the Lifecycle Details Carefully
 
-- `new VaultTemplate(endpoint, authentication)` tạo một template dùng cơ chế session đơn giản. Nó thích hợp cho demo hoặc batch ngắn, không tự quản lý renewal/rotation lâu dài.
-- `afterPropertiesSet()` và `destroy()` là các callback lifecycle mà Spring thường gọi cho bean được quản lý. Trong standalone, bạn có thể gọi chúng có chủ đích để giữ quy tắc khởi tạo/cleanup nhất quán.
-- `template.destroy()` **không phải lệnh “thu hồi mọi token”**. Với `TokenAuthentication`, token có sẵn thường do bên ngoài quản lý; đừng hứa callback này sẽ revoke root token hoặc làm mất hiệu lực secret trong Vault.
-- Nếu thêm `SessionManager` được tạo riêng, scheduler hoặc lease container, bạn còn phải xác định **ai sở hữu và đóng** từng đối tượng đó. Hủy template chưa chắc hủy một manager do caller truyền vào.
-- `System.getenv(...)` trong ví dụ chỉ đọc biến môi trường; nó không có profile override như Spring Boot. Nếu cần file config hoặc command-line options, chương trình standalone phải tự định nghĩa cơ chế ưu tiên và validation.
+- `new VaultTemplate(endpoint, authentication)` creates a template using a simple session mechanism. It suits demos or short batch jobs and does not manage long-term renewal/rotation.
+- `afterPropertiesSet()` and `destroy()` are lifecycle callbacks that Spring normally invokes on managed beans. In standalone mode, you can invoke them intentionally to keep initialization/cleanup consistent.
+- `template.destroy()` **is not a "revoke all tokens" command**. With `TokenAuthentication`, pre-supplied tokens are usually managed externally; do not promise this callback will revoke a root token or invalidate secrets in Vault.
+- If you add a separately created `SessionManager`, scheduler, or lease container, you must also define **who owns and closes** each of those objects. Destroying the template does not necessarily destroy a caller-supplied manager.
+- `System.getenv(...)` in the example only reads environment variables; it has no profile overrides like Spring Boot. If you need config files or CLI options, the standalone program must define its own precedence and validation.
 
-Một điểm kỹ thuật: gọi `afterPropertiesSet()` trên `VaultTemplate` **không nên được hiểu là kiểm tra Vault server đang chạy**. Với các phiên bản gần đây, callback chủ yếu xác nhận trạng thái khởi tạo nội bộ; request `KV_2.get(...)` mới là phép kiểm tra thực tế cho network, token, policy và secret path.
+One technical note: calling `afterPropertiesSet()` on `VaultTemplate` **should not be interpreted as checking that the Vault server is running**. In recent versions, that callback primarily validates internal initialization state; the `KV_2.get(...)` request is what actually checks the network, token, policy, and secret path.
 
-### Thêm yêu cầu production
+### Adding Production Requirements
 
-Code trên có kiểm tra cấu trúc URL nhưng **không giới hạn HTTP cho local**. Trong staging/production phải sử dụng HTTPS với certificate chain/trust store phù hợp, timeout và mạng được kiểm soát. Không dùng root token hoặc token dài hạn hardcode. Nếu script chạy trên Kubernetes/cloud, thay chiến lược authentication tĩnh bằng identity theo workload khi có cơ chế phù hợp.
+The code above validates URL structure yet **does not restrict HTTP to local environments**. In staging/production, enforce HTTPS with a proper certificate chain/trust store, timeouts, and controlled networking. Never use root tokens or hardcoded long-lived tokens. If the script runs on Kubernetes or cloud platforms, replace static token authentication with workload identity where supported.
 
-## 8. Có thể dùng ApplicationContext rất nhẹ mà không cần Spring Boot?
+## 8. Can You Use a Very Lightweight ApplicationContext Without Spring Boot?
 
-Có. `ApplicationContext` là khái niệm của Spring Framework, **không đồng nghĩa với Spring Boot**. Một utility Java có thể dùng `AnnotationConfigApplicationContext` để hưởng bean management và DI mà không chạy server HTTP hay Spring Boot.
+Yes. `ApplicationContext` is a Spring Framework concept, **not synonymous with Spring Boot**. A Java utility can use `AnnotationConfigApplicationContext` to benefit from bean management and DI without running an HTTP server or Spring Boot.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.vault;
@@ -492,10 +492,10 @@ public final class VaultPlainSpringMain {
         if (address == null || token == null
                 || address.isBlank() || token.isBlank()) {
             throw new IllegalStateException(
-                    "Thiếu VAULT_ADDR hoặc VAULT_TOKEN");
+                    "Missing VAULT_ADDR or VAULT_TOKEN");
         }
 
-        // Context Spring Framework được mở/đóng tường minh.
+        // Spring Framework context is opened and closed explicitly.
         try (AnnotationConfigApplicationContext context =
                 new AnnotationConfigApplicationContext()) {
 
@@ -515,79 +515,79 @@ public final class VaultPlainSpringMain {
 }
 ~~~
 
-Đây là lựa chọn **có Spring `ApplicationContext` nhưng không có Spring Boot**. `try-with-resources` đóng context, để Spring gọi callback hủy của bean `VaultTemplate`. Ví dụ chủ động đăng ký bean bằng supplier; bạn vẫn cần tự tạo connection parameters và validation cho URI/authentication.
+This option gives you a **Spring `ApplicationContext` without Spring Boot**. `try-with-resources` closes the context so Spring calls the `VaultTemplate` bean's destruction callback. The example explicitly registers the bean with a supplier; you still need to build connection parameters and validate URI/authentication yourself.
 
-Tuy nhiên, **đừng chỉ tạo `AnnotationConfigApplicationContext` rồi quên `refresh()` hoặc `close()`** nếu dùng constructor mặc định. Các phương thức này quyết định lúc bean được tạo và tài nguyên được giải phóng.
+However, **do not instantiate `AnnotationConfigApplicationContext` with the default constructor and forget `refresh()` or `close()`**. Those methods control when beans are created and when resources are released.
 
-Cách này hữu ích để thấy hai khái niệm “có Spring IoC container” và “có Spring Boot” là độc lập.
+This demonstrates clearly that "having a Spring IoC container" and "using Spring Boot" are independent choices.
 
-## 9. SessionManager, token TTL và trách nhiệm shutdown
+## 9. SessionManager, Token TTL, and Shutdown Responsibilities
 
-Đây là điểm tạo ra khác biệt vận hành lớn nhất giữa hai mô hình.
+This is what creates the largest operational difference between the two models.
 
-### 9.1. Hai cách quản lý token
+### 9.1. Two Ways to Manage Tokens
 
-`SessionManager` cung cấp token dùng cho request. Spring Vault có hai triển khai thường gặp:
+`SessionManager` supplies tokens for requests. Spring Vault provides two common implementations:
 
-| Implementation | Khả năng chính | Ghi chú |
+| Implementation | Primary capability | Notes |
 | --- | --- | --- |
-| `SimpleSessionManager` | Lấy token từ `ClientAuthentication` và dùng lại | Không tự lên lịch renew hoặc revoke |
-| `LifecycleAwareSessionManager` | Quản lý vòng đời token login, renew nếu token renewable và điều kiện cho phép | Cần scheduler và HTTP client phù hợp |
+| `SimpleSessionManager` | Obtains a token from `ClientAuthentication` and reuses it | Does not schedule renewals or revocations |
+| `LifecycleAwareSessionManager` | Manages login token lifecycle, renewing if renewable and eligible | Requires a scheduler and compatible HTTP client |
 
-`AbstractVaultConfiguration` mặc định sử dụng `LifecycleAwareSessionManager`. Còn constructor `VaultTemplate(VaultEndpoint, ClientAuthentication)` hoặc `VaultTemplate(VaultClient, ClientAuthentication)` thường xây manager đơn giản, nên **không được suy ra có auto-renew**.
+`AbstractVaultConfiguration` defaults to `LifecycleAwareSessionManager`. By contrast, `VaultTemplate(VaultEndpoint, ClientAuthentication)` or `VaultTemplate(VaultClient, ClientAuthentication)` typically creates a simple manager, so **you must not assume auto-renewal**.
 
-### 9.2. Ngữ cảnh chạy lâu và token không renewable
+### 9.2. Long-Running Contexts and Non-Renewable Tokens
 
-Nếu `TokenAuthentication` nhận một token tĩnh có TTL ngắn, nó không có credential nguồn để đăng nhập lại sau khi token bị revoke. Dù có scheduler, token không renewable vẫn không tự được “kéo dài mãi mãi”. Các lựa chọn đúng tùy platform gồm:
+If `TokenAuthentication` receives a static token with a short TTL, it has no source credential to re-login after revocation or expiration. Even with a scheduler, a non-renewable token cannot be "extended forever." Appropriate choices per platform include:
 
-- Kubernetes auth: workload dùng ServiceAccount JWT để login và nhận token có policy phù hợp.
-- AppRole: workload dùng RoleID/SecretID được cấp an toàn để login.
-- AWS/GCP/Azure identity: workload dùng danh tính cloud với Vault auth backend đã cấu hình.
-- Một cơ chế Vault Agent hoặc broker credential được vận hành riêng, nếu kiến trúc yêu cầu.
+- Kubernetes auth: workload uses its ServiceAccount JWT to log in and receive a policy-bound token.
+- AppRole: workload uses securely delivered RoleID/SecretID to log in.
+- AWS/GCP/Azure identity: workload uses cloud identity with a configured Vault auth backend.
+- A Vault Agent or credential broker managed separately, if required by the architecture.
 
-Không phải auth method nào cũng có thể renew token giống nhau. Quy tắc TTL, max TTL, revocation và login lại phụ thuộc Vault role, loại token, policy và cơ chế quản lý phiên.
+Not every auth method supports token renewal identically. TTL rules, max TTL, revocation, and re-login depend on the Vault role, token type, policies, and session management mechanism.
 
-### 9.3. Khi không có container, phải có ownership rõ ràng
+### 9.3. Without a Container, Ownership Must Be Explicit
 
-Giả sử một chương trình standalone dùng manager và scheduler riêng:
+Suppose a standalone program uses its own manager and scheduler:
 
 ~~~text
-StandaloneMain (chủ sở hữu)
+StandaloneMain (owner)
    |
    +-- HTTP client / connection pool
    +-- ClientAuthentication / login client
    +-- SessionManager
    |      |
-   |      +-- TaskScheduler (nếu có)
+   |      +-- TaskScheduler (if any)
    +-- VaultTemplate
-   +-- SecretLeaseContainer (nếu dùng secret động)
+   +-- SecretLeaseContainer (if using dynamic secrets)
 ~~~
 
-Ứng dụng phải định nghĩa thứ tự shutdown phù hợp: dừng các tác vụ mới, để các operation đang chạy kết thúc có giới hạn, dừng container theo dõi lease nếu có, dispose session manager do ứng dụng sở hữu, rồi đóng scheduler/HTTP resources. Không giả định `VaultTemplate.destroy()` sẽ tự đóng mọi dependency **được truyền từ bên ngoài**.
+The application must define a proper shutdown sequence: stop accepting new work, allow in-flight operations a bounded time to finish, stop any lease container, dispose application-owned session managers, and then shut down scheduler/HTTP resources. Do not assume `VaultTemplate.destroy()` closes every **externally passed** dependency.
 
-Nếu đối tượng triển khai `DisposableBean`, có thể gọi `destroy()` theo contract trong code quản lý lifecycle tương ứng. Nhưng **không tự gọi destroy nhiều lần** trên cùng một resource do các lớp cùng tham chiếu, và không hủy token được quản lý bởi một dịch vụ khác chỉ vì process này kết thúc.
+If an object implements `DisposableBean`, `destroy()` can be called per contract in your lifecycle management code. However, **never call destroy multiple times** on a shared resource referenced by multiple layers, and do not revoke a token managed by another service simply because this process exits.
 
-Trong Spring context, việc đăng ký đúng những đối tượng này dưới dạng bean giúp Spring điều phối cleanup; tuy nhiên, cấu hình tự tạo bean có thể vẫn phải chỉ rõ destroy method hoặc ownership đối với thư viện/HTTP resources không được Spring biết.
+Inside a Spring context, registering these objects properly as beans lets Spring coordinate cleanup; still, custom bean configurations may need explicit destroy methods or clear ownership for external HTTP libraries/resources unknown to Spring.
 
-## 10. Secret lease không phải lifecycle của VaultTemplate
+## 10. Secret Leases Are Not the Lifecycle of VaultTemplate
 
-Một token Vault dùng để đọc KV có TTL, nhưng việc đọc KV secret tĩnh **thường không cấp lease mới cho mỗi request**. Ngược lại, một database secrets engine có thể phát hành username/password động với `lease_id` và `lease_duration`, cần renew hoặc rotate/revoke.
+A Vault token used to read KV has a TTL, yet reading a static KV secret **normally does not issue a new lease on each request**. Conversely, a database secrets engine can issue dynamic username/password credentials with a `lease_id` and `lease_duration` that need renewal or rotation/revocation.
 
-| Khía cạnh | Token phiên làm việc | Lease của secret động | KV secret tĩnh |
+| Aspect | Session token | Dynamic secret lease | Static KV secret |
 | --- | --- | --- | --- |
-| Được tạo bởi | Vault auth method hoặc token API | Dynamic secrets engine | KV put/write trước đó |
-| Dùng để | Xác thực request Vault | Giới hạn hiệu lực credential/tài nguyên | Lưu cấu hình/secret ứng dụng |
-| Quản lý bởi | `SessionManager` hoặc agent/broker | `SecretLeaseContainer`/logic ứng dụng | `VaultKeyValueOperations` để đọc/ghi |
-| Cần renew? | Tùy token renewable/TTL | Tùy engine và lease | Không renew lease cho mỗi KV read |
-| Cần xử lý khi dừng? | Theo ownership và chính sách revoke | Theo lease/rotation policy | Không xóa KV chỉ vì app shutdown |
+| Created by | Vault auth method or token API | Dynamic secrets engine | Prior KV put/write |
+| Used to | Authenticate Vault requests | Bound validity of credentials/resources | Store application config/secrets |
+| Managed by | `SessionManager` or agent/broker | `SecretLeaseContainer` / app logic | `VaultKeyValueOperations` for read/write |
+| Needs renewal? | Depends on renewability/TTL | Depends on engine and lease | Does not renew a lease per KV read |
+| Handle on shutdown? | Per ownership and revocation policy | Per lease/rotation policy | Never delete KV just because app shuts down |
 
-Trong Spring context, `AbstractVaultConfiguration` có thể cung cấp `SecretLeaseContainer`. Nhưng **có bean không có nghĩa mọi secret đã được đăng ký theo dõi**. Ứng dụng/integration phải xác định những secret động cần lease tracking. Ngoài context, bạn phải xây và quản lý thêm thành phần theo dõi nếu use case yêu cầu.
+Inside a Spring context, `AbstractVaultConfiguration` may provide a `SecretLeaseContainer`. Yet **having the bean does not mean every secret is automatically registered for tracking**. Applications/integrations must specify which dynamic secrets require lease tracking. Outside a context, you must build and manage the tracking component yourself if your use case needs it.
 
-Với Transit encryption hoặc PKI, `VaultTemplate` cung cấp API cấp cao tương ứng, nhưng policy và vòng đời tài nguyên không giống một KV read. Ví dụ certificate PKI có thời gian hiệu lực riêng; không nên coi mọi certificate là một lease có thể gia hạn theo cùng thuật toán token.
+For Transit encryption or PKI, `VaultTemplate` provides corresponding high-level APIs, though policies and resource lifecycles differ from KV reads. For instance, PKI certificates have their own validity periods; do not treat every certificate as a lease that renews with the exact same algorithm as tokens.
 
-## 11. VaultTemplate và những API khác dùng lại ra sao?
+## 11. How Do VaultTemplate and Other APIs Reuse Business Logic?
 
-Mẫu thiết kế nên dùng là **dependency inversion**: class nghiệp vụ nhận interface `VaultOperations` chứ không tạo `VaultTemplate` bằng `new` bên trong.
+The recommended pattern is **dependency inversion**: business classes accept the `VaultOperations` interface rather than calling `new VaultTemplate(...)` internally.
 
 ~~~java
 public final class SecretStatusService {
@@ -607,65 +607,65 @@ public final class SecretStatusService {
 }
 ~~~
 
-Đoạn trên minh họa phần thân class; cần các import tương tự `DemoSecretReader` ở mục 5.
+This snippet shows the class body; it requires imports similar to `DemoSecretReader` in section 5.
 
-Ưu điểm:
-- Chạy được ở Spring Boot service, CLI và batch bằng cùng core logic.
-- Unit test có thể mock/fake `VaultOperations` mà không phải khởi chạy Vault.
-- Ở Spring, bean `VaultOperations` inject qua constructor; ngoài Spring, caller truyền `VaultTemplate`.
-- Có thể thay phương thức xác thực hoặc constructor client mà không sửa logic KV.
+Advantages:
+- Runs in Spring Boot services, CLIs, and batch jobs using the same core logic.
+- Unit tests can mock/fake `VaultOperations` without starting Vault.
+- Inside Spring, the `VaultOperations` bean is injected via constructor; outside Spring, the caller passes `VaultTemplate`.
+- You can swap authentication methods or client constructors without editing KV logic.
 
-**Không dùng trực tiếp `VaultTemplate.read("secret/data/demo/app")` thay cho `opsForKeyValue(..., KV_2)`** nếu bạn muốn Spring Vault xử lý cấu trúc response của KV v2. Direct HTTP/low-level read và KV-specific operations có envelope và cách giải mã khác nhau.
+**Do not call `VaultTemplate.read("secret/data/demo/app")` directly instead of `opsForKeyValue(..., KV_2)`** if you want Spring Vault to unwrap the KV v2 response structure. Direct HTTP/low-level reads and KV-specific operations have different envelopes and decoding behavior.
 
-## 12. Dùng Vault Agent khi không muốn Java quản lý login
+## 12. Using Vault Agent When You Do Not Want Java Managing Login
 
-Spring Vault cũng có constructor:
+Spring Vault also provides the constructor:
 
 ~~~java
 VaultTemplate template = new VaultTemplate(endpoint);
 ~~~
 
-Constructor **chỉ có `VaultEndpoint`** không tự thêm cơ chế `ClientAuthentication`. Nó dành cho tình huống Vault Agent/proxy được cấu hình để cung cấp authentication ngoài ứng dụng.
+A constructor with **only `VaultEndpoint`** does not add a `ClientAuthentication` mechanism. It is intended for scenarios where a Vault Agent/proxy is configured to handle authentication outside the application.
 
-Điều kiện để cách này hoạt động:
+Conditions required for this to work:
 
-1. Ứng dụng gửi request tới đúng listener/đích do Vault Agent/proxy phục vụ.
-2. Agent thực sự được cấu hình để xác thực và chèn/thực thi credential theo kiến trúc.
-3. Kênh kết nối app tới agent được bảo vệ, đặc biệt khi khác container/host.
-4. Vault policy của identity qua agent đủ quyền với path cần gọi.
-5. Ứng dụng có phương án khi agent unavailable hoặc credential phía agent hết hạn.
+1. The application sends requests to the exact listener/target served by the Vault Agent/proxy.
+2. The agent is actually configured to authenticate and inject/enforce credentials per your architecture.
+3. The connection between app and agent is protected, especially across different containers/hosts.
+4. The Vault policy for the agent's identity grants sufficient access to the target path.
+5. The application handles agent unavailability or expired agent-side credentials gracefully.
 
-**Không dùng `new VaultTemplate(endpoint)` trỏ thẳng tới một Vault server yêu cầu token** rồi cho rằng library sẽ tự đọc `VAULT_TOKEN` từ biến môi trường. Một constructor không có auth không được hiểu là cơ chế “auto-auth”.
+**Do not point `new VaultTemplate(endpoint)` straight at a token-requiring Vault server** and assume the library will read `VAULT_TOKEN` from environment variables automatically. An authless constructor is not an "auto-auth" feature.
 
-Cả mô hình trong và ngoài `ApplicationContext` đều có thể dùng Vault Agent nếu hạ tầng đáp ứng các giả định trên.
+Both `ApplicationContext` and standalone models can use Vault Agent as long as the infrastructure satisfies these assumptions.
 
-## 13. TLS, cấu hình bên ngoài và an toàn thông tin
+## 13. TLS, Externalized Config, and Information Security
 
-Dù Spring quản lý bean hay không, client vẫn cần được cấu hình an toàn:
+Whether Spring manages beans or not, the client still needs secure configuration:
 
-| Vấn đề | Khi có Spring context | Khi standalone |
+| Concern | With Spring context | Standalone |
 | --- | --- | --- |
-| Vault URL | `Environment`/profiles/`@Value` | `System.getenv`, CLI args, config của chương trình |
-| Token/AppRole/K8s JWT | Credential provider/bean từ runtime | Credential provider do chương trình tự tạo |
-| TLS CA/trust store | HTTP client/SSL configuration beans | JVM trust store hoặc HTTP client tự cấu hình |
-| Timeout và retry | Factory/client bean và framework chính sách | Programmatic HTTP client và logic retry |
-| Vault HA | Endpoint provider/DNS/LB được cấu hình | Cũng cần endpoint ổn định và failover |
-| Log/metric | Tích hợp Spring observability khi có | Tự tích hợp logging/metrics |
-| Resource cleanup | Spring bean destroy/lifecycle | `try/finally`, `close()`/`destroy()` đúng ownership |
+| Vault URL | `Environment`/profiles/`@Value` | `System.getenv`, CLI args, program config |
+| Token/AppRole/K8s JWT | Runtime credential provider/bean | Program-created credential provider |
+| TLS CA/trust store | HTTP client/SSL configuration beans | JVM trust store or manually configured HTTP client |
+| Timeouts and retries | Factory/client beans and policy framework | Programmatic HTTP client and retry logic |
+| Vault HA | Configured endpoint provider/DNS/LB | Also requires stable endpoint and failover |
+| Logs/metrics | Spring observability integration if present | Direct logging/metrics library integration |
+| Resource cleanup | Spring bean destroy/lifecycle | `try/finally`, `close()`/`destroy()` matching ownership |
 
-`VaultEndpoint` là base URL, không tự chứa CA, mTLS certificate, client private key hay timeout. Với Spring Vault 4.1+, có thể xây `VaultClient` để tùy chỉnh HTTP client và truyền vào `VaultTemplate`; ở phiên bản cũ có thể dùng constructor nhận `ClientHttpRequestFactory` và `SessionManager` thích hợp. **Đừng copy API 4.1 sang project Spring Vault 3.2/4.0**.
+`VaultEndpoint` is a base URL and does not itself hold CAs, mTLS certificates, client private keys, or timeouts. With Spring Vault 4.1+, build a `VaultClient` to customize the HTTP client and pass it to `VaultTemplate`; on older branches, use a constructor taking `ClientHttpRequestFactory` and `SessionManager`. **Do not copy 4.1 APIs into a Spring Vault 3.2/4.0 project.**
 
-Staging/production nên sử dụng HTTPS, xác thực hostname và CA đúng. **Không tắt TLS validation** để xử lý lỗi PKIX. Nếu ứng dụng chạy trong container, `127.0.0.1` thường chỉ container/pod, không đại diện cho một Vault server khác.
+Staging/production should use HTTPS with proper hostname verification and CA trust. **Never disable TLS validation** to bypass PKIX errors. If the application runs in a container, `127.0.0.1` usually refers to that container/pod, not another Vault server.
 
-### Không rò rỉ credential qua cấu hình/log
+### Never Leak Credentials via Config or Logs
 
-- Không commit Vault token, AppRole SecretID, Kubernetes JWT, private key hoặc database password.
-- Không log `VaultResponse` đầy đủ, không in `apiKey` hoặc `username` thật khi test.
-- Không truyền URL có userinfo/query chứa credential vào `VaultEndpoint`.
-- Không trả thông điệp lỗi chứa token/secret ra API response.
-- Dùng policy ít quyền nhất trên path cụ thể; không dùng root token ngoài lab.
+- Never commit Vault tokens, AppRole SecretIDs, Kubernetes JWTs, private keys, or database passwords.
+- Never log full `VaultResponse` objects, or print real `apiKey` or `username` values during tests.
+- Never pass URLs containing credential-bearing userinfo/query parameters into `VaultEndpoint`.
+- Never return error messages containing tokens or secrets in API responses.
+- Use least-privilege policies on specific paths; never use root tokens outside labs.
 
-Với KV v2 ở mount `secret` và path `demo/app`, policy chỉ đọc có thể là:
+For KV v2 at mount `secret` and path `demo/app`, a read-only policy can be:
 
 ~~~hcl
 path "secret/data/demo/app" {
@@ -673,35 +673,35 @@ path "secret/data/demo/app" {
 }
 ~~~
 
-Truy cập KV v2 đi qua `secret/data/...`, không phải `secret/demo/app` kiểu KV v1. Mã Java thành công khi sử dụng dev root token không chứng minh identity production sẽ đọc được secret.
+KV v2 access goes through `secret/data/...`, not KV v1's `secret/demo/app`. Java code succeeding with a dev root token does not prove the production identity can read the secret.
 
-## 14. Xử lý lỗi theo hai mô hình
+## 14. Error Handling Across Both Models
 
-| Triệu chứng | Khi có ApplicationContext | Khi standalone | Hướng xử lý |
+| Symptom | With ApplicationContext | Standalone | Resolution |
 | --- | --- | --- | --- |
-| Không tạo được bean `VaultTemplate` | Lỗi property/bean scan/cấu hình trùng | Không áp dụng | Kiểm tra `@Configuration`, `Environment`, số bean |
-| `NoSuchBeanDefinitionException` | `VaultOperations` chưa được đăng ký | Không áp dụng | Đăng ký bean hoặc import config đúng |
-| `NoUniqueBeanDefinitionException` | Có nhiều Vault bean cùng kiểu | Không áp dụng | Dùng `@Qualifier` và chọn đúng target |
-| Thiếu `VAULT_ADDR` | Placeholder/property chưa resolve | `requireEnv` ném lỗi | Cấp biến cho đúng process |
-| URI sai định dạng | Bean endpoint khởi tạo lỗi | `validateBaseUrl` ném lỗi | Dùng base URL `http(s)://host[:port]` |
-| `SSLHandshakeException`/PKIX | HTTP client hoặc trust store sai | JVM/HTTP client sai | Kiểm tra CA, hostname, mTLS |
-| Timeout, connection refused | Địa chỉ/DNS/network/Vault listener sai | Tương tự | Kiểm tra từ đúng process/container |
-| HTTP 401/403 | Token/role/policy không hợp lệ | Tương tự | Phân biệt authentication và quyền truy cập |
-| HTTP 404 hoặc response null | Sai KV mount/path/engine version | Tương tự | Kiểm tra `secret`, `demo/app`, KV v2 |
-| Lúc đầu thành công, sau TTL thì lỗi | Session/lifecycle chưa phù hợp | Token tĩnh hoặc manager không renew | Xem TTL, renewable, login lại |
-| Thread nền không dừng | Scheduler bean/lifecycle cấu hình sai | Caller quên shutdown scheduler | Xác định ownership và dọn dẹp |
-| Token không bị revoke khi đóng | Token do bên ngoài quản lý | Tương tự | Không hứa auto-revoke; thiết kế theo auth method |
-| Một context shutdown làm mất client của job khác | Shared resource ownership sai | Không áp dụng | Không chia sẻ manager/HTTP resource mà thiếu ownership |
+| Fails to create `VaultTemplate` bean | Property/bean scan/duplicate config error | N/A | Check `@Configuration`, `Environment`, bean count |
+| `NoSuchBeanDefinitionException` | `VaultOperations` not registered | N/A | Register bean or import proper config |
+| `NoUniqueBeanDefinitionException` | Multiple Vault beans of the same type | N/A | Use `@Qualifier` and select the right target |
+| Missing `VAULT_ADDR` | Unresolved placeholder/property | `requireEnv` throws | Supply env var to the exact process |
+| Malformed URI | Endpoint bean initialization fails | `validateBaseUrl` throws | Use base URL `http(s)://host[:port]` |
+| `SSLHandshakeException`/PKIX | Wrong HTTP client or trust store | Wrong JVM/HTTP client | Check CA, hostname, mTLS |
+| Timeout, connection refused | Wrong address/DNS/network/Vault listener | Same | Check from inside the exact process/container |
+| HTTP 401/403 | Invalid token/role/policy | Same | Distinguish authentication vs. authorization |
+| HTTP 404 or null response | Wrong KV mount/path/engine version | Same | Verify `secret`, `demo/app`, KV v2 |
+| Succeeds initially, fails after TTL | Unsuitable session/lifecycle | Static token or non-renewing manager | Check TTL, renewability, re-login |
+| Background threads never stop | Misconfigured scheduler bean/lifecycle | Caller forgot to shut down scheduler | Clarify ownership and clean up |
+| Token not revoked on exit | Externally managed token | Same | Do not promise auto-revoke; design per auth method |
+| One context shutdown breaks another job's client | Wrong shared resource ownership | N/A | Do not share managers/HTTP resources without clear ownership |
 
-**Chẩn đoán theo tầng**: cấu hình khởi tạo → kết nối/TLS → authentication/token → policy → mount/path/dữ liệu. Đừng sửa SessionManager để giải quyết DNS, hoặc tăng timeout để sửa lỗi `403 permission denied`.
+**Diagnose layer by layer**: initialization config → connectivity/TLS → authentication/token → policy → mount/path/data. Do not tweak `SessionManager` to solve a DNS issue, or raise timeouts to fix a `403 permission denied`.
 
-### Khi ứng dụng kết thúc bất ngờ
+### When the Application Terminates Unexpectedly
 
-Callback dọn dẹp chỉ chạy nếu tiến trình kết thúc có kiểm soát. `SIGKILL`, crash, mất nguồn hoặc sự cố hệ điều hành có thể khiến shutdown hook không chạy. Vì vậy, security không thể phụ thuộc hoàn toàn vào `destroy()`; cần TTL giới hạn, policy ít quyền, khả năng revoke/rotation phía Vault và quy trình ứng phó sự cố.
+Cleanup callbacks only run if the process exits gracefully. `SIGKILL`, crashes, power loss, or OS failures can prevent shutdown hooks from executing. Therefore, security cannot rely solely on `destroy()`; enforce bounded TTLs, least-privilege policies, Vault-side revocation/rotation capabilities, and incident response procedures.
 
-## 15. Kiểm thử ứng dụng trong ApplicationContext
+## 15. Testing the Application Inside ApplicationContext
 
-Khi dùng Spring Boot, có thể kiểm tra bean wiring mà không khởi động Vault thật bằng `ApplicationContextRunner`. Ví dụ nạp đúng `VaultAppConfig` và class nghiệp vụ `DemoSecretReader`:
+With Spring Boot, you can verify bean wiring without starting a real Vault using `ApplicationContextRunner`. Example loading `VaultAppConfig` and `DemoSecretReader`:
 
 ~~~java
 package com.example.vault;
@@ -749,85 +749,85 @@ class VaultAppConfigTest {
 }
 ~~~
 
-Dùng JUnit Jupiter, AssertJ và `spring-boot-test` phù hợp. Test này chứng minh Spring tạo/inject bean và báo lỗi property sớm, **không chứng minh kết nối Vault/TLS/policy thành công** vì chưa gửi HTTP request.
+Uses JUnit Jupiter, AssertJ, and `spring-boot-test`. This test proves Spring creates/injects beans and fails fast on missing properties; **it does not prove Vault connectivity, TLS, or policies succeed**, since no HTTP requests are sent.
 
-Với `AbstractVaultConfiguration`, test context có thể kiểm tra thêm `SessionManager` và scheduler do class cơ sở cung cấp. Đừng khai báo cả `VaultAppConfig` và `VaultInfrastructureConfig` trong cùng test nếu muốn chỉ có một `VaultTemplate`.
+With `AbstractVaultConfiguration`, context tests can also inspect the `SessionManager` and scheduler provided by the base class. Do not register both `VaultAppConfig` and `VaultInfrastructureConfig` in the same test if you want only one `VaultTemplate`.
 
-## 16. Kiểm thử standalone và tích hợp với Vault thật
+## 16. Standalone Testing and Integration Testing with a Real Vault
 
-### 16.1. Unit test không dùng Spring container
+### 16.1. Unit Testing Without a Spring Container
 
-Vì `DemoSecretReader` là POJO nhận `VaultOperations` qua constructor, bạn có thể dùng mock/fake trong JUnit để kiểm tra cách service diễn giải response. Không cần `SpringApplication` hoặc `ApplicationContext` cho unit test này.
+Because `DemoSecretReader` is a POJO taking `VaultOperations` in its constructor, you can pass a mock/fake in JUnit to verify how the service interprets responses. Neither `SpringApplication` nor `ApplicationContext` is needed for this unit test.
 
-Bài test unit cần xác minh:
-- Response `null` trả `false`, không gây `NullPointerException`.
-- Trường `username` vắng hoặc rỗng trả `false`.
-- Trường `username` hợp lệ trả `true`.
-- Code dùng đúng `KV_2` và path `demo/app`.
+Unit tests should verify:
+- A `null` response returns `false` without throwing `NullPointerException`.
+- A missing or blank `username` field returns `false`.
+- A valid `username` field returns `true`.
+- The code targets `KV_2` and path `demo/app`.
 
-Unit test trên không xác nhận endpoint, credential hoặc Vault HTTP API. Những yếu tố này thuộc **integration test**.
+Unit tests do not verify endpoints, credentials, or the Vault HTTP API. Those belong to **integration tests**.
 
-### 16.2. Integration test chung cho cả hai mô hình
+### 16.2. Integration Tests Applicable to Both Models
 
-Một thử nghiệm có giá trị nên chạy với Vault test instance, Vault dev server hoặc Testcontainers phù hợp:
+A meaningful integration test should run against a Vault test instance, Vault dev server, or appropriate Testcontainers setup:
 
-| Kịch bản | Với Spring context | Với standalone |
+| Scenario | With Spring context | Standalone |
 | --- | --- | --- |
-| Endpoint/token hợp lệ, policy `read` đúng | `DemoSecretReader` đọc KV v2 | Cùng class đọc KV v2 |
-| Token bị revoke | Request bị từ chối | Request bị từ chối |
-| Token thiếu `read` tại `secret/data/demo/app` | Không trả secret giả | Không trả secret giả |
-| Sai KV mount/path | 404/null hoặc lỗi phù hợp | Tương tự |
-| Vault chưa chạy | Startup/read có lỗi theo thiết kế | `main` báo lỗi và exit khác 0 |
-| Vault HTTPS có CA riêng | HTTP client bean cần trust đúng | JVM/client được cấu hình trust đúng |
-| TTL ngắn/renewable | Xác minh manager đã chọn | Chỉ xác minh renew nếu standalone có manager phù hợp |
-| Resource shutdown | Đóng context và kiểm tra cleanup | `finally` được thực thi, tài nguyên được giải phóng |
+| Valid endpoint/token, right `read` policy | `DemoSecretReader` reads KV v2 | Same class reads KV v2 |
+| Revoked token | Request rejected | Request rejected |
+| Token missing `read` on `secret/data/demo/app` | Does not return a fake secret | Does not return a fake secret |
+| Wrong KV mount/path | 404/null or matching error | Same |
+| Vault not running | Startup/read errors per design | `main` reports error and exits non-zero |
+| HTTPS Vault with custom CA | HTTP client bean trusts CA properly | JVM/client configured to trust CA properly |
+| Short TTL / renewable | Verify chosen manager behavior | Only verify renewal if standalone uses a suitable manager |
+| Resource shutdown | Close context and verify cleanup | `finally` executes and releases resources |
 
-Với test quyền, **không dùng root token** để thay thế token của workload. Nên tạo token có policy `read` giới hạn; đồng thời thử negative test với token thiếu quyền. Đối với Kubernetes auth hoặc AppRole, cần cấu hình backend và role thực, không chỉ mock `ClientAuthentication`.
+For permission tests, **never use a root token** as a stand-in for the workload's token. Create tokens with scoped `read` policies and run negative tests with under-privileged tokens. For Kubernetes auth or AppRole, configure real backends and roles instead of just mocking `ClientAuthentication`.
 
-### 16.3. Quan sát trong production
+### 16.3. Production Observability
 
-Những metric đáng theo dõi cho cả hai mô hình gồm:
-- Thời gian gọi Vault KV/Transit/PKI.
-- Lỗi kết nối/TLS/DNS và HTTP 4xx/5xx theo từng target.
-- Tỷ lệ login thành công, lỗi token renew, token hết TTL và revoke.
-- Event lease/rotation thất bại với secret động.
-- Thời gian startup và khả năng phục hồi khi Vault unavailable.
+Metrics worth tracking across both models include:
+- Vault call latency for KV/Transit/PKI.
+- Connection/TLS/DNS failures and HTTP 4xx/5xx rates per target.
+- Login success rates, token renewal errors, TTL expirations, and revocations.
+- Lease/rotation failure events for dynamic secrets.
+- Startup duration and recovery behavior when Vault is unavailable.
 
-Spring context có thể giúp tích hợp các công cụ observability đã có của ứng dụng, còn standalone có thể chủ động gắn logging/metric library. Dù cách nào, **không xuất token, SecretID, JWT, secret KV, private key PKI hoặc Transit key material** vào log, trace hay metric label.
+A Spring context helps hook into the application's existing observability stack, while standalone apps can attach logging/metrics libraries directly. Either way, **never expose tokens, SecretIDs, JWTs, KV secrets, PKI private keys, or Transit key material** in logs, traces, or metric labels.
 
-## 17. Checklist thiết kế và câu hỏi tự luyện
+## 17. Design Checklist and Practice Questions
 
-Trước khi chọn mô hình, trả lời các câu hỏi sau:
+Before picking a model, answer these questions:
 
-| Câu hỏi | Nếu “có” |
+| Question | If "yes" |
 | --- | --- |
-| Ứng dụng đã dùng Spring Boot để quản lý dependency? | Đăng ký Vault bean trong context thường đơn giản nhất |
-| Process chạy lâu và token có TTL? | Cần thiết kế session renewal/login lại và shutdown |
-| Chạy batch một lần rồi thoát? | Standalone `VaultTemplate` có thể phù hợp |
-| Nhiều dynamic secrets có lease? | Cần lease tracking/rotation theo từng engine |
-| Nhiều Vault server hoặc danh tính? | Cần client/session/credential tách biệt |
-| Yêu cầu TLS CA riêng, mTLS, proxy hoặc timeout? | Cần HTTP client phù hợp ở cả hai mô hình |
-| Có Vault Agent quản lý auto-auth? | Có thể xem xét constructor không có auth, nhưng kiểm chứng agent |
-| Có cần kiểm tra policy ít quyền? | Phải dùng identity thực tế và negative test, không chỉ root token |
+| Does the app already use Spring Boot for dependency management? | Registering Vault beans in the context is usually simplest |
+| Is the process long-running with TTL-bound tokens? | Design session renewal/re-login and clean shutdown |
+| Is it a one-shot batch job that exits right away? | Standalone `VaultTemplate` may fit well |
+| Are there many dynamic secrets with leases? | Needs per-engine lease tracking/rotation |
+| Are there multiple Vault servers or identities? | Requires isolated clients/sessions/credentials |
+| Do you need custom TLS CAs, mTLS, proxies, or timeouts? | Needs properly configured HTTP clients in both models |
+| Is Vault Agent handling auto-auth? | Consider the authless constructor, but verify the agent setup |
+| Do you need to verify least-privilege policies? | Use real identities and negative tests, not just root tokens |
 
-Tự luyện:
+Practice questions:
 
-1. Vì sao `VaultTemplate` có thể hoạt động không cần `ApplicationContext`?
-2. Sự khác nhau giữa `new VaultTemplate(...)` và một bean `@Bean VaultTemplate` về lifecycle là gì?
-3. Tại sao `DemoSecretReader` không có `@Service` vẫn sử dụng được cả hai mô hình?
-4. Khi không có Spring context, ai chịu trách nhiệm gọi `afterPropertiesSet()`, `destroy()` và đóng scheduler nếu có?
-5. Vì sao `template.destroy()` không bảo đảm một token tĩnh do bên ngoài cấp bị revoke?
-6. Khi chạy Spring Boot với `AbstractVaultConfiguration`, bạn phải cung cấp hai phương thức nào?
-7. Nếu `VaultTemplate(endpoint, authentication)` chạy được lúc đầu, điều đó có chứng minh nó sẽ tự renew mọi token không?
-8. `VaultTemplate(endpoint)` khác `VaultTemplate(endpoint, authentication)` ra sao khi dùng Vault Agent?
-9. Vì sao `ApplicationContextRunner` không thể thay thế phép thử đọc KV bằng policy thật?
-10. Nếu đọc secret KV v2 tại `secret/demo/app`, đường dẫn policy `read` cần là gì?
-11. Nếu một chương trình standalone bị `SIGKILL`, có thể dựa hoàn toàn vào `finally` để revoke token không?
-12. Đối với ứng dụng Java không dùng Spring nhưng chạy liên tục với nhiều dynamic leases, bạn cần thiết kế những thành phần bổ sung nào?
+1. Why can `VaultTemplate` operate without an `ApplicationContext`?
+2. What is the lifecycle difference between `new VaultTemplate(...)` and a `@Bean VaultTemplate`?
+3. Why can `DemoSecretReader` work in both models even without `@Service`?
+4. Without a Spring context, who is responsible for calling `afterPropertiesSet()`, `destroy()`, and shutting down any scheduler?
+5. Why does `template.destroy()` not guarantee an externally supplied static token is revoked?
+6. When running Spring Boot with `AbstractVaultConfiguration`, which two methods must you provide?
+7. If `VaultTemplate(endpoint, authentication)` works initially, does that prove it will auto-renew every token?
+8. How does `VaultTemplate(endpoint)` differ from `VaultTemplate(endpoint, authentication)` when using Vault Agent?
+9. Why can `ApplicationContextRunner` not replace a KV read test with real policies?
+10. When reading a KV v2 secret at `secret/demo/app`, what must the `read` policy path be?
+11. If a standalone program receives `SIGKILL`, can you rely solely on `finally` to revoke tokens?
+12. For a non-Spring Java application running continuously with many dynamic leases, what extra components must you design?
 
-**Tổng kết:** Spring Vault là **thư viện có thể dùng độc lập**, còn `ApplicationContext` là một cách quản lý dependency và vòng đời rất hữu ích. Ứng dụng ngắn hạn có thể khởi tạo `VaultTemplate` trực tiếp và chủ động cleanup; ứng dụng Spring Boot hoặc workload chạy lâu nên cân nhắc bean management, `SessionManager` và lease lifecycle. Cả hai cách phải giữ nguyên các nguyên tắc: endpoint/TLS đúng, xác thực theo workload, policy ít quyền nhất, không lộ secret và kiểm thử tích hợp bằng Vault thực.
+**Summary:** Spring Vault is a **library that can be used standalone**, while `ApplicationContext` is a very helpful way to manage dependencies and lifecycles. Short-lived tools can instantiate `VaultTemplate` directly and clean up explicitly; Spring Boot apps or long-running workloads should consider bean management, `SessionManager`, and lease lifecycles. Both models must uphold the same principles: valid endpoints/TLS, workload authentication, least-privilege policies, zero secret leaks, and integration testing against a real Vault.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Spring Vault Reference: Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault Javadoc: VaultTemplate](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html)
@@ -835,4 +835,3 @@ Tự luyện:
 - [Spring Vault Javadoc: AbstractVaultConfiguration](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractVaultConfiguration.html)
 - [Spring Framework Reference: Bean Lifecycle](https://docs.spring.io/spring-framework/reference/core/beans/factory-nature.html)
 - [HashiCorp Vault: KV Secrets Engine v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
-

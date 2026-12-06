@@ -1,92 +1,92 @@
-# Kiểm thử tài nguyên được đóng khi thành công, hủy và thất bại
+# Testing Resource Closure on Success, Cancellation, and Failure
 
-Jackson thường làm việc với các tài nguyên có vòng đời rõ ràng: InputStream, Reader, JsonParser, OutputStream, Writer, JsonGenerator, MappingIterator và SequenceWriter. Khi xử lý hoàn tất, dừng sớm hoặc phát sinh lỗi, các tài nguyên này cần được đóng đúng cách để giải phóng buffer, file handle, socket và các tài nguyên bên dưới.
+Jackson frequently interacts with resources that have explicit lifecycles: `InputStream`, `Reader`, `JsonParser`, `OutputStream`, `Writer`, `JsonGenerator`, `MappingIterator`, and `SequenceWriter`. When processing completes, stops early, or throws an error, these resources must be closed properly to release buffers, file handles, sockets, and underlying system resources.
 
-Một luồng đọc/ghi có thể chạy đúng trong happy path nhưng vẫn rò rỉ tài nguyên khi có exception hoặc cancellation. Ví dụ, một import lớn dừng ở record thứ mười vì người dùng hủy thao tác; nếu MappingIterator và parser không được đóng, file handle có thể còn mở. Tương tự, export bị lỗi giữa chừng có thể để lại generator và output stream chưa được giải phóng.
+A read/write flow can behave cleanly on the happy path yet leak resources on exceptions or cancellations. For instance, a large import stops at the tenth record because a user cancels the job; if `MappingIterator` and the parser are not closed, file handles remain open. Similarly, a mid-stream export failure can leave generators and output streams unreleased.
 
-Bài học này tập trung vào cách quản lý và kiểm thử vòng đời tài nguyên của Jackson trong ba tình huống: **thành công, hủy giữa chừng và thất bại**. Trọng tâm là xác định ai sở hữu stream, dùng try-with-resources đúng chỗ và viết test chứng minh các đường thoát đều đóng tài nguyên.
+This lesson focuses on managing and testing Jackson resource lifecycles across three outcomes: **success, mid-operation cancellation, and failure**. The emphasis is on identifying stream ownership, placing `try-with-resources` accurately, and writing tests proving every exit path closes resources.
 
-## 1. Vì sao phải kiểm thử vòng đời tài nguyên?
+## 1. Why Test Resource Lifecycles?
 
-Tài nguyên I/O không giống object Java thông thường. Chúng có thể giữ tài nguyên của hệ điều hành hoặc tài nguyên dùng chung bên ngoài heap:
+I/O resources differ from ordinary Java objects. They hold operating-system handles or shared off-heap resources:
 
-- File handle.
-- Socket và kết nối mạng.
-- Buffer nội bộ của parser/generator.
-- Reader/writer có bộ đệm.
-- Stream do framework HTTP hoặc thư viện khác quản lý.
-- Tài nguyên của parser không blocking hoặc async.
+- File handles.
+- Sockets and network connections.
+- Internal parser/generator buffers.
+- Buffered readers and writers.
+- Streams managed by HTTP frameworks or external libraries.
+- Resources held by non-blocking or async parsers.
 
-Nếu không đóng đúng cách, ứng dụng có thể gặp:
-- File không thể xóa hoặc ghi đè trên một số hệ điều hành.
-- Số lượng socket/file descriptor tăng dần.
-- Bộ nhớ bị giữ lâu hơn cần thiết.
-- Dữ liệu ghi chưa được flush.
-- Kết nối hoặc request bị treo.
-- Test chạy riêng thành công nhưng suite lớn thất bại do tài nguyên còn mở.
+Without proper closure, applications face:
+- Files unable to be deleted or overwritten on certain operating systems.
+- Gradually leaking socket/file descriptors.
+- Memory retained longer than necessary.
+- Unflushed buffered writes.
+- Hung connections or requests.
+- Tests passing in isolation while failing across full suites due to open handles.
 
-Một test chỉ kiểm tra object đã deserialize đúng chưa chưa đủ. Cần kiểm tra cả tài nguyên nguồn và đích đã được đóng theo chính sách ownership.
+A test asserting only that an object deserialized properly is insufficient. Tests must also verify source and target resources close according to ownership policy.
 
-## 2. Các tài nguyên Jackson thường gặp
+## 2. Common Jackson Resources
 
-| Thành phần | Vai trò | Cách quản lý thường dùng |
+| Component | Role | Typical lifecycle management |
 |---|---|---|
-| InputStream | Cung cấp bytes JSON/CSV/YAML | Đóng theo owner của stream |
-| Reader | Cung cấp ký tự cho parser | Đóng theo owner của reader |
-| JsonParser | Đọc token tuần tự | Đóng bằng try-with-resources |
-| MappingIterator | Đọc nhiều value/record tuần tự | Đóng khi hết dữ liệu hoặc dừng sớm |
-| OutputStream | Nhận bytes được serialize | Đóng theo owner của stream |
-| Writer | Nhận ký tự được serialize | Đóng theo owner của writer |
-| JsonGenerator | Ghi token JSON | Đóng bằng try-with-resources |
-| SequenceWriter | Ghi nhiều value tuần tự | Đóng sau khi hoàn tất hoặc dừng |
-| CsvMapper/YAML mapper | Data binding theo định dạng | Quản lý parser/generator và iterator tương ứng |
+| `InputStream` | Supplies JSON/CSV/YAML bytes | Closed by stream owner |
+| `Reader` | Supplies characters to parser | Closed by reader owner |
+| `JsonParser` | Reads tokens sequentially | Closed via `try-with-resources` |
+| `MappingIterator` | Reads multiple values/records sequentially | Closed at EOF or early stop |
+| `OutputStream` | Receives serialized bytes | Closed by stream owner |
+| `Writer` | Receives serialized characters | Closed by writer owner |
+| `JsonGenerator` | Writes JSON tokens | Closed via `try-with-resources` |
+| `SequenceWriter` | Writes multiple values sequentially | Closed after completion or stop |
+| `CsvMapper`/`YAMLMapper` | Format-specific data binding | Manages matching parsers/generators and iterators |
 
-Mapper thường là object cấu hình dùng lại lâu dài; không đóng ObjectMapper sau mỗi request. Parser, generator, iterator, reader/writer và stream mới là các tài nguyên có vòng đời gắn với một lần xử lý.
+A mapper is typically a long-lived configuration object reused across calls; never close or discard `ObjectMapper` after every request. Parsers, generators, iterators, readers/writers, and streams are the per-operation lifecycle resources.
 
-## 3. Phân biệt đóng parser với đóng stream nguồn
+## 3. Distinguishing Closing the Parser from Closing the Underlying Stream
 
-Khi tạo parser từ InputStream:
+When creating a parser from an `InputStream`:
 
 ~~~java
 JsonParser parser = mapper.getFactory().createParser(inputStream);
 ~~~
 
-Parser đọc dữ liệu từ stream. Khi parser được đóng, Jackson có thể đóng cả source stream tùy cấu hình AUTO_CLOSE_SOURCE.
+The parser reads bytes from the stream. When the parser closes, Jackson may also close the source stream depending on `AUTO_CLOSE_SOURCE`.
 
-Trong Jackson, JsonParser.Feature.AUTO_CLOSE_SOURCE (hoặc StreamReadFeature.AUTO_CLOSE_SOURCE trong API builder mới) thường được bật mặc định. Điều đó có nghĩa đóng parser sẽ đóng source mà parser đang đọc.
+In Jackson, `JsonParser.Feature.AUTO_CLOSE_SOURCE` (or `StreamReadFeature.AUTO_CLOSE_SOURCE` in modern builder APIs) is typically enabled by default. This means closing the parser automatically closes the underlying source.
 
-Tương tự, khi đóng JsonGenerator, Jackson có thể đóng output target nếu AUTO_CLOSE_TARGET được bật.
+Similarly, closing `JsonGenerator` closes the output target when `AUTO_CLOSE_TARGET` is enabled.
 
-Đây là điểm cần hiểu rõ: **đóng parser/generator và đóng stream bên dưới là hai hành vi có liên quan nhưng có thể cấu hình riêng**.
+This distinction is essential: **closing the parser/generator and closing the underlying stream are related yet independently configurable behaviors**.
 
-### 3.1. Ownership mặc định
+### 3.1. Default Ownership
 
-Với mapper/factory mặc định của Jackson, các feature auto-close thường được bật:
+With default Jackson mappers and factories, auto-close features are normally enabled:
 
-- AUTO_CLOSE_SOURCE: parser đóng source khi parser đóng.
-- AUTO_CLOSE_TARGET: generator đóng target khi generator đóng.
+- `AUTO_CLOSE_SOURCE`: parser closes the source when the parser closes.
+- `AUTO_CLOSE_TARGET`: generator closes the target when the generator closes.
 
-Do đó, một lời gọi như:
+Consequently, a direct call such as:
 
 ~~~java
 Order order = mapper.readValue(inputStream, Order.class);
 ~~~
 
-thường đóng parser nội bộ sau khi đọc xong; parser đóng source theo AUTO_CLOSE_SOURCE.
+closes the internal parser when done; the parser closes the source via `AUTO_CLOSE_SOURCE`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 mapper.writeValue(outputStream, order);
 ~~~
 
-mapper tạo generator, ghi dữ liệu rồi đóng generator; generator đóng target theo AUTO_CLOSE_TARGET.
+the mapper creates a generator, writes data, and closes the generator; the generator closes the target via `AUTO_CLOSE_TARGET`.
 
-Hành vi này thuận tiện khi mapper là owner thực tế của stream. Nhưng nếu stream do servlet container, HTTP client, framework hoặc một thành phần khác sở hữu, ứng dụng cần cân nhắc không để Jackson đóng tài nguyên của bên ngoài.
+This default is convenient when the mapper effectively owns the stream. However, when a stream is owned by a servlet container, HTTP client, framework, or caller, the application must consider preventing Jackson from closing external resources prematurely.
 
-### 3.2. Khi caller muốn giữ stream mở
+### 3.2. When Callers Want to Keep Streams Open
 
-Có thể cấu hình JsonFactory trước khi dùng:
+Configure `JsonFactory` prior to use:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -102,26 +102,26 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Khi đó:
-- Đóng parser không tự đóng source stream.
-- Đóng generator không tự đóng target stream.
-- Caller phải chịu trách nhiệm đóng stream theo vòng đời của nó.
+Then:
+- Closing the parser does not close the source stream.
+- Closing the generator does not close the target stream.
+- The caller retains responsibility for closing streams per their lifecycle.
 
-Các feature builder này có trong những phiên bản Jackson Core hiện đại. Với phiên bản cũ, có thể gặp cấu hình tương ứng qua JsonParser.Feature.AUTO_CLOSE_SOURCE và JsonGenerator.Feature.AUTO_CLOSE_TARGET. Hãy dùng API phù hợp với phiên bản dependency thực tế.
+These builder features exist in modern Jackson Core versions. In older versions, configure the equivalents via `JsonParser.Feature.AUTO_CLOSE_SOURCE` and `JsonGenerator.Feature.AUTO_CLOSE_TARGET`. Match APIs to your actual dependency version.
 
-### 3.3. Chỉ nên có một owner rõ ràng
+### 3.3. Maintain One Clear Owner
 
-Một quy tắc dễ áp dụng:
-- Nếu Jackson tạo và sở hữu stream/parser/generator cho một thao tác độc lập, để Jackson đóng theo mặc định.
-- Nếu framework hoặc caller sở hữu stream, cấu hình Jackson không đóng source/target và để owner bên ngoài đóng.
-- Nếu tự tạo parser/generator, dùng try-with-resources để đóng parser/generator.
-- Tránh để nhiều tầng cùng nghĩ mình là owner rồi đóng tài nguyên không theo hợp đồng.
+A simple rule of thumb:
+- When Jackson creates/owns the stream/parser/generator for a standalone operation, let Jackson close it by default.
+- When a framework or caller owns the stream, configure Jackson not to close source/target and let the external owner close it.
+- When you manually create a parser/generator, wrap it in `try-with-resources` so it closes cleanly.
+- Avoid multiple layers each assuming ownership and closing resources outside the contract.
 
-Đóng hai lần thường không gây lỗi với nhiều stream chuẩn của JDK, nhưng không nên dựa vào giả định đó. Custom stream, wrapper hoặc tài nguyên từ thư viện khác có thể có hành vi close riêng.
+Closing twice rarely errors on standard JDK streams, yet never rely on that assumption. Custom streams, wrappers, or external library resources may exhibit specific `close` behaviors.
 
-## 4. Dùng try-with-resources cho JsonParser
+## 4. Using `try-with-resources` for `JsonParser`
 
-Khi tự tạo parser, nên đặt parser trong try-with-resources:
+Whenever creating a parser manually, place it in `try-with-resources`:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
@@ -130,25 +130,25 @@ try (JsonParser parser = mapper.getFactory().createParser(inputStream)) {
     }
 
     while (parser.nextToken() != JsonToken.END_OBJECT) {
-        // Đọc field và value.
+        // Read fields and values.
     }
 }
 ~~~
 
-Khối try-with-resources đảm bảo parser.close() được gọi khi:
-- Đọc thành công.
-- Code chủ động ném exception.
-- Parser phát sinh IOException hoặc lỗi mapping.
-- Code return sớm.
-- Có break/throw ra khỏi khối.
+`try-with-resources` guarantees `parser.close()` runs when:
+- Reading finishes normally.
+- Application code throws an exception.
+- The parser throws `IOException` or a mapping error.
+- Execution returns early.
+- Control breaks or throws out of the block.
 
-Nếu AUTO_CLOSE_SOURCE bật, source stream cũng được đóng cùng parser. Nếu feature bị tắt, caller vẫn cần đóng InputStream riêng.
+If `AUTO_CLOSE_SOURCE` is enabled, the source stream closes alongside the parser. If disabled, the caller must still close the `InputStream` separately.
 
-### 4.1. Khi parser được tạo từ factory, ai đóng InputStream?
+### 4.1. When a Parser Comes from a Factory, Who Closes `InputStream`?
 
-Có hai mẫu hợp lệ, tùy ownership.
+There are two valid patterns depending on ownership.
 
-**Mẫu A — Parser sở hữu source theo cấu hình mặc định:**
+**Pattern A — Parser owns source under default configuration:**
 
 ~~~java
 JsonParser parser = mapper.getFactory().createParser(inputStream);
@@ -158,9 +158,9 @@ try (parser) {
 }
 ~~~
 
-Parser đóng source khi AUTO_CLOSE_SOURCE bật.
+The parser closes the source when `AUTO_CLOSE_SOURCE` is enabled.
 
-**Mẫu B — Caller sở hữu source:**
+**Pattern B — Caller owns source:**
 
 ~~~java
 try (InputStream input = Files.newInputStream(path);
@@ -170,35 +170,35 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-Nếu dùng mẫu này, có thể cấu hình AUTO_CLOSE_SOURCE tắt để parser không đóng source trước owner. Nếu không tắt, cả parser và khối ngoài có thể gọi close; với stream chuẩn điều đó thường idempotent, nhưng ownership không còn rõ ràng.
+With this pattern, consider disabling `AUTO_CLOSE_SOURCE` so the parser does not close the source ahead of its owner. Leaving it enabled causes both the parser and outer block to call `close`; while idempotent on standard streams, ownership becomes unclear.
 
-Không mở một stream trong một tầng rồi âm thầm để tầng khác đóng nó nếu hợp đồng tài nguyên không cho phép.
+Never open a stream in one layer and silently leave another layer to close it unless the resource contract permits it.
 
-## 5. ObjectMapper.readValue tự quản lý parser nội bộ
+## 5. `ObjectMapper.readValue` Manages Its Internal Parser
 
-Với lời gọi trực tiếp:
+With a direct call:
 
 ~~~java
 Order order = mapper.readValue(inputStream, Order.class);
 ~~~
 
-ObjectMapper tạo parser nội bộ, thực hiện data binding và đóng parser khi thao tác kết thúc. Nếu AUTO_CLOSE_SOURCE bật, InputStream cũng được đóng.
+`ObjectMapper` instantiates an internal parser, performs data binding, and closes the parser when finished. If `AUTO_CLOSE_SOURCE` is enabled, the `InputStream` closes as well.
 
-Vì vậy, khi dùng readValue(InputStream, Class), caller cần biết rằng stream có thể không còn dùng được sau lời gọi. Nếu muốn giữ stream mở để đọc tiếp hoặc để một framework khác quản lý, cấu hình source auto-close phù hợp hoặc dùng parser được quản lý theo ownership rõ ràng.
+Therefore, when using `readValue(InputStream, Class)`, callers must realize the stream may no longer be usable afterward. To keep the stream open for further reads or framework management, configure auto-close accordingly or manage the parser explicitly per ownership.
 
-Đọc từ String không có external stream để caller đóng:
+Reading from a `String` has no external stream for callers to close:
 
 ~~~java
 Order order = mapper.readValue(jsonText, Order.class);
 ~~~
 
-Tuy nhiên, String vẫn là một biểu diễn dữ liệu nằm trong heap; việc không có stream cần đóng không có nghĩa parse không cấp phát bộ nhớ.
+Still, `String` remains an in-heap data representation; having no stream to close does not mean parsing avoids memory allocation.
 
-## 6. MappingIterator: đóng khi đọc hết và khi dừng sớm
+## 6. `MappingIterator`: Closing on Completion and Early Stop
 
-Khi đọc nhiều JSON value hoặc CSV record, Jackson thường trả về MappingIterator<T>. Iterator này có thể giữ parser đang mở trong suốt quá trình duyệt.
+When reading multiple JSON values or CSV records, Jackson typically returns a `MappingIterator<T>`. This iterator holds an open parser throughout iteration.
 
-Ví dụ đọc nhiều root JSON object:
+Example reading multiple root JSON objects:
 
 ~~~java
 ObjectReader reader = mapper.readerFor(Event.class);
@@ -213,17 +213,17 @@ try (MappingIterator<Event> iterator =
 }
 ~~~
 
-MappingIterator triển khai Closeable, vì vậy có thể dùng trực tiếp trong try-with-resources.
+`MappingIterator` implements `Closeable`, so it works directly in `try-with-resources`.
 
-Khi đọc hết dữ liệu, iterator có thể tự nhận biết EOF và đóng parser theo hành vi của nó. Tuy nhiên, vẫn nên gọi close tường minh qua try-with-resources. Điều này bảo đảm tài nguyên được đóng cả khi:
-- Vòng lặp kết thúc sớm.
-- process() ném exception.
-- Người dùng hủy import.
-- Code return giữa chừng.
+Upon reaching the end of data, the iterator can detect EOF and close the parser automatically. Even so, always close it explicitly via `try-with-resources`. That guarantees closure even when:
+- The loop exits early.
+- `process()` throws an exception.
+- A user cancels the import.
+- Code returns mid-iteration.
 
-### 6.1. Hủy khi đang đọc
+### 6.1. Cancelling While Reading
 
-Ví dụ một tác vụ import có thể bị hủy:
+Example of a cancellable import job:
 
 ~~~java
 try (MappingIterator<Event> iterator =
@@ -240,13 +240,13 @@ try (MappingIterator<Event> iterator =
 }
 ~~~
 
-Khi break, khối try kết thúc và iterator được đóng. Việc đóng iterator đóng parser; source stream cũng được đóng nếu auto-close được bật.
+On `break`, the `try` block exits and closes the iterator. Closing the iterator closes the parser; the source stream also closes if auto-close is enabled.
 
-Nếu xử lý diễn ra trong một thread bị interrupt, không nên giả định interrupt luôn tự đóng InputStream hoặc dừng mọi thao tác I/O đang block. Cơ chế cancellation cần phối hợp với owner của stream: hủy tác vụ, đóng stream nếu phù hợp và để try-with-resources hoàn tất cleanup.
+If processing runs on an interrupted thread, do not assume thread interruption automatically closes `InputStream` or halts blocking I/O. Cancellation must coordinate with the stream owner: cancel the work, close the stream if appropriate, and allow `try-with-resources` to complete cleanup.
 
-### 6.2. Không return trước khi iterator được đóng
+### 6.2. Never Return Before Closing the Iterator
 
-Tránh:
+Avoid:
 
 ~~~java
 MappingIterator<Event> iterator =
@@ -261,11 +261,11 @@ while (iterator.hasNextValue()) {
 }
 ~~~
 
-Đường return làm bỏ qua việc đóng iterator. Dùng try-with-resources để mọi đường thoát đều thực hiện cleanup.
+Returning early bypasses iterator cleanup. Use `try-with-resources` so every exit path performs cleanup.
 
-## 7. SequenceWriter: đóng sau khi ghi xong hoặc dừng
+## 7. `SequenceWriter`: Closing After Completion or Stop
 
-Khi ghi nhiều object tuần tự, SequenceWriter giúp không phải gom toàn bộ dữ liệu thành một List hoặc String trước khi serialize.
+When writing multiple objects sequentially, `SequenceWriter` avoids accumulating all objects into a single `List` or `String` prior to serialization.
 
 ~~~java
 try (SequenceWriter writer = mapper
@@ -278,17 +278,17 @@ try (SequenceWriter writer = mapper
 }
 ~~~
 
-Đóng SequenceWriter hoàn tất writer và generator theo ownership được thiết lập khi writer được tạo. Việc generator có đóng OutputStream bên dưới hay không còn chịu ảnh hưởng của AUTO_CLOSE_TARGET.
+Closing `SequenceWriter` finalizes the writer and generator according to the ownership configured at creation. Whether the generator closes the underlying `OutputStream` depends on `AUTO_CLOSE_TARGET`.
 
-Hãy đóng writer khi:
-- Ghi xong tất cả record.
-- Chủ động hủy export.
-- Có lỗi khi serialize một record.
-- Có lỗi khi ghi ra stream.
+Ensure the writer closes when:
+- All records finish writing.
+- Export is cancelled explicitly.
+- Serializing a record throws an error.
+- Writing to the stream throws an I/O error.
 
-Không để SequenceWriter ở field dùng chung lâu dài nếu nó gắn với một output stream riêng của một tác vụ.
+Never store a `SequenceWriter` in a long-lived shared field if it is bound to a single task's output stream.
 
-### 7.1. Hủy export giữa chừng
+### 7.1. Cancelling an Export Mid-Stream
 
 ~~~java
 try (SequenceWriter writer = mapper
@@ -305,13 +305,13 @@ try (SequenceWriter writer = mapper
 }
 ~~~
 
-Khi break, writer được đóng. Việc đóng có thể flush phần dữ liệu đã ghi và đóng generator/target theo cấu hình. Vì vậy, một file output sau khi hủy có thể chứa một phần record đã được ghi. Đóng tài nguyên không đồng nghĩa rollback nội dung.
+On `break`, the writer closes. Closing can flush buffered writes and close the generator/target per configuration. Consequently, an output file after cancellation may contain partial records. Closing a resource does not roll back written content.
 
-Nếu không chấp nhận file một phần, hãy ghi vào file tạm và chỉ công bố file cuối sau khi toàn bộ thao tác thành công.
+If partial files are unacceptable, write to a temporary file and publish the final file only after the entire operation succeeds.
 
-## 8. JsonGenerator và OutputStream
+## 8. `JsonGenerator` and `OutputStream`
 
-Khi tự tạo generator:
+When creating a generator manually:
 
 ~~~java
 try (JsonGenerator generator =
@@ -323,21 +323,21 @@ try (JsonGenerator generator =
 }
 ~~~
 
-Khối try bảo đảm generator được đóng trong cả success và failure. Nếu AUTO_CLOSE_TARGET bật, generator đóng output stream.
+The `try` block ensures the generator closes on both success and failure. With `AUTO_CLOSE_TARGET` enabled, the generator closes the output stream.
 
-Nếu stream do caller/framework sở hữu, có thể tắt AUTO_CLOSE_TARGET và để owner ngoài đóng stream. Generator vẫn cần được đóng để giải phóng buffer và hoàn tất trạng thái ghi.
+If the caller or framework owns the stream, disable `AUTO_CLOSE_TARGET` and let the external owner close the stream. The generator itself still must be closed to flush buffers and finalize write state.
 
-### 8.1. ObjectMapper.writeValue cũng đóng generator nội bộ
+### 8.1. `ObjectMapper.writeValue` Also Closes Its Internal Generator
 
-Khi gọi:
+When calling:
 
 ~~~java
 mapper.writeValue(outputStream, value);
 ~~~
 
-ObjectMapper tạo generator, serialize value và đóng generator sau thao tác. Với cấu hình mặc định, output stream thường cũng được đóng do AUTO_CLOSE_TARGET.
+`ObjectMapper` creates a generator, serializes the value, and closes the generator afterward. Under default settings, the output stream closes as well due to `AUTO_CLOSE_TARGET`.
 
-Nếu muốn giữ stream mở:
+To keep the stream open:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -347,31 +347,31 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Sau đó caller vẫn phải flush/close stream theo ownership của mình.
+The caller must then flush/close the stream according to its ownership.
 
-### 8.2. Không nhầm flush với close
+### 8.2. Do Not Confuse `flush` with `close`
 
-- flush() đẩy dữ liệu đang buffer ra target.
-- close() hoàn tất generator, giải phóng tài nguyên và có thể đóng target.
-- close() thường thực hiện flush trước khi kết thúc, nhưng ứng dụng không nên dùng flush thay cho close.
+- `flush()` pushes buffered data to the target.
+- `close()` finalizes the generator, releases resources, and may close the target.
+- `close()` normally flushes before closing, yet applications should not use `flush` as a substitute for `close`.
 
-Gọi flush rồi bỏ quên generator vẫn có thể giữ tài nguyên. Hãy dùng try-with-resources để close.
+Calling `flush` and forgetting the generator can still leak resources. Always use `try-with-resources` to close.
 
-## 9. Close khi thành công, hủy và thất bại
+## 9. Closure Across Success, Cancellation, and Failure
 
-Ba tình huống cần kiểm thử riêng:
+Three scenarios must be tested separately:
 
-| Tình huống | Ví dụ | Điều cần chứng minh |
+| Scenario | Example | What must be proven |
 |---|---|---|
-| Thành công | Đọc hết file hoặc ghi hết object | Parser/iterator/generator/writer được đóng |
-| Hủy | Dừng sau vài record hoặc cancellation token được bật | Tài nguyên được đóng dù chưa đọc/ghi hết |
-| Thất bại | JSON sai, serializer ném lỗi, stream I/O lỗi | Tài nguyên được đóng và lỗi gốc không bị che |
+| Success | Entire file read or all objects written | Parser/iterator/generator/writer is closed |
+| Cancellation | Stopped after several records or cancellation token triggered | Resources close even though read/write ended early |
+| Failure | Invalid JSON, serializer error, stream I/O failure | Resources close and original exception is not masked |
 
-Một bài test chỉ chạy happy path sẽ không phát hiện rò rỉ trên đường exception hoặc cancellation. Các đường thoát này cần test độc lập.
+A test running only the happy path will not detect leaks on exception or cancellation paths. Test those exit paths independently.
 
-## 10. Tạo stream theo dõi close trong test
+## 10. Creating Close-Tracking Streams in Tests
 
-Để kiểm tra tài nguyên đã được đóng, có thể tạo test stream ghi nhận lời gọi close().
+To verify resources are closed, create test streams that record `close()` invocations.
 
 ~~~java
 final class TrackingInputStream extends FilterInputStream {
@@ -394,7 +394,7 @@ final class TrackingInputStream extends FilterInputStream {
 }
 ~~~
 
-Output stream tương tự:
+Corresponding output stream:
 
 ~~~java
 final class TrackingOutputStream extends FilterOutputStream {
@@ -427,13 +427,13 @@ final class TrackingOutputStream extends FilterOutputStream {
 }
 ~~~
 
-Các stream này cho phép test quan sát việc đóng mà không cần file thật hoặc socket thật. Chúng phù hợp để kiểm tra contract của code với Jackson.
+These streams let tests observe closure without real files or sockets. They fit verifying how your code interacts with Jackson.
 
-Một lưu ý: các wrapper trên chỉ ghi nhận lời gọi close. Chúng không mô phỏng mọi hành vi của file/socket thật, vì vậy test tích hợp vẫn có thể cần thiết ở những hệ thống có ownership phức tạp.
+One caveat: these wrappers only record `close` calls. They do not simulate all behaviors of real files or sockets, so integration tests may still be warranted where ownership is complex.
 
-## 11. Test đọc thành công có đóng source
+## 11. Testing That Successful Reads Close the Source
 
-Với ObjectMapper mặc định, parser nội bộ được đóng sau khi đọc xong; source thường cũng được đóng vì AUTO_CLOSE_SOURCE bật.
+With a default `ObjectMapper`, the internal parser closes after reading; the source normally closes too because `AUTO_CLOSE_SOURCE` is enabled.
 
 ~~~java
 @Test
@@ -451,13 +451,13 @@ void closesInputAfterSuccessfulRead() throws Exception {
 }
 ~~~
 
-Test này kiểm tra cả kết quả data binding và side effect đóng stream.
+This test verifies both data-binding results and the stream-closing side effect.
 
-Nếu mapper được cấu hình không auto-close source, assertion về isClosed() cần thay đổi theo ownership contract. Không nên viết test kỳ vọng stream luôn đóng bất kể cấu hình.
+If the mapper is configured not to auto-close sources, adjust the `isClosed()` assertion to match the ownership contract. Never write tests expecting streams to close unconditionally regardless of configuration.
 
-## 12. Test khi deserialize thất bại vẫn đóng source
+## 12. Testing That Failed Deserialization Still Closes the Source
 
-Dữ liệu sai kiểu hoặc JSON sai cú pháp cần làm thao tác thất bại, nhưng parser vẫn phải được cleanup.
+Mistyped data or malformed JSON must fail the operation, yet the parser must still clean up.
 
 ~~~java
 @Test
@@ -477,13 +477,13 @@ void closesInputWhenMappingFails() {
 }
 ~~~
 
-Test này xác nhận cleanup trong failure path. Nếu code tự tạo parser thay vì dùng readValue(InputStream, Type), hãy bảo đảm parser nằm trong try-with-resources.
+This test confirms cleanup on the failure path. If code creates a parser manually rather than calling `readValue(InputStream, Type)`, make sure the parser sits inside `try-with-resources`.
 
-Không bắt exception rồi trả object mặc định chỉ để test không thất bại. Exception mapping là kết quả đúng khi input không đáp ứng contract.
+Do not catch exceptions and return a default object simply to avoid test failure. A mapping exception is the right outcome when input violates the contract.
 
-## 13. Test cancellation khi đọc MappingIterator
+## 13. Testing Cancellation When Iterating with `MappingIterator`
 
-Đọc nhiều root JSON value, sau đó dừng sau record đầu tiên:
+Read multiple root JSON values, then stop after the first record:
 
 ~~~java
 @Test
@@ -507,20 +507,20 @@ void closesInputWhenIterationStopsEarly() throws Exception {
         Person first = iterator.nextValue();
         assertEquals(1L, first.getId());
 
-        // Mô phỏng người dùng hủy sau record đầu tiên.
+        // Simulate user cancellation after the first record.
     }
 
     assertTrue(input.isClosed());
 }
 ~~~
 
-Điểm cần kiểm tra là khối try kết thúc và iterator được đóng dù còn dữ liệu chưa đọc. Đây là test đại diện cho break, cancellation hoặc return sớm trong import.
+The key check is that exiting the `try` block closes the iterator even when unread data remains. This represents `break`, cancellation, or early returns during imports.
 
-Nếu hệ thống đọc một root JSON array duy nhất thay vì một sequence các root value, có thể dùng parser loop hoặc một kiểu wrapper phù hợp. Hãy viết test theo đúng framing mà ứng dụng thực sự nhận.
+If the system reads a single root JSON array instead of a sequence of root values, use a parser loop or suitable wrapper. Write tests matching the exact framing the application receives.
 
-## 14. Test khi một record giữa sequence bị lỗi
+## 14. Testing Mid-Sequence Record Failures
 
-Lỗi có thể xuất hiện sau khi một số record đã được xử lý:
+Errors can happen after several records have already been processed:
 
 ~~~java
 @Test
@@ -551,11 +551,11 @@ void closesInputWhenAnIteratedRecordFails() throws Exception {
 }
 ~~~
 
-Test này chứng minh rằng lỗi ở record thứ hai không làm parser còn mở sau khi exception thoát ra. Dùng try-with-resources ngay cả khi MappingIterator có cơ chế tự đóng ở EOF; lỗi không phải EOF và caller cần bảo đảm cleanup.
+This test proves a failure on the second record does not leave the parser open once the exception propagates. Always use `try-with-resources` even though `MappingIterator` auto-closes at EOF; errors are not EOF and callers must ensure cleanup.
 
-## 15. Test ghi thành công có đóng target
+## 15. Testing That Successful Writes Close the Target
 
-Với ObjectMapper mặc định, generator nội bộ được đóng sau khi serialize và target thường được đóng do AUTO_CLOSE_TARGET bật.
+With a default `ObjectMapper`, the internal generator closes after serialization and the target normally closes due to `AUTO_CLOSE_TARGET`.
 
 ~~~java
 @Test
@@ -577,11 +577,11 @@ void closesOutputAfterSuccessfulWrite() throws Exception {
 }
 ~~~
 
-Nếu stream được caller sở hữu và mapper đã tắt auto-close target, test nên xác nhận stream vẫn mở sau write và chỉ đóng khi caller đóng nó.
+If the caller owns the stream and the mapper disables auto-close target, tests should assert the stream stays open after writing and closes only when the caller closes it.
 
-## 16. Test lỗi khi ghi vẫn đóng target
+## 16. Testing That Failed Writes Still Close the Target
 
-Có thể tạo OutputStream cố ý ném IOException:
+You can create an `OutputStream` that intentionally throws `IOException`:
 
 ~~~java
 final class FailingOutputStream extends OutputStream {
@@ -623,13 +623,13 @@ void closesOutputWhenWriteFails() {
 }
 ~~~
 
-Tùy phiên bản và đường serialize, lỗi I/O có thể được bọc trong một exception Jackson là subclass của IOException. Vì vậy, test có thể bắt IOException hoặc kiểu exception cụ thể đã được xác nhận trên dependency của dự án.
+Depending on Jackson version and serialization path, I/O errors may be wrapped in a Jackson exception that subclasses `IOException`. Tests can assert `IOException` or the specific exception confirmed for the project's dependencies.
 
-Điều cần chứng minh là target được cleanup dù write không hoàn tất.
+The key point is proving the target cleans up even when writing fails partway through.
 
-## 17. Test giữ stream mở khi caller sở hữu
+## 17. Testing Caller-Owned Streams Stay Open
 
-Nếu stream được framework hoặc caller quản lý, hãy cấu hình Jackson không đóng source/target và kiểm tra contract đó.
+When a framework or caller manages streams, configure Jackson not to close source/target and test that contract.
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -640,7 +640,7 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper nonClosingMapper = new ObjectMapper(factory);
 ~~~
 
-Test đọc:
+Read test:
 
 ~~~java
 @Test
@@ -660,7 +660,7 @@ void doesNotCloseCallerOwnedInput() throws Exception {
 }
 ~~~
 
-Test ghi:
+Write test:
 
 ~~~java
 @Test
@@ -680,18 +680,18 @@ void doesNotCloseCallerOwnedOutput() throws Exception {
 }
 ~~~
 
-Hai test này kiểm tra rõ ownership:
-- Jackson hoàn tất parser/generator.
-- Caller vẫn giữ quyền sở hữu stream.
-- Caller đóng stream ở đúng ranh giới vòng đời của mình.
+These two tests explicitly verify ownership:
+- Jackson finishes the parser/generator.
+- The caller retains stream ownership.
+- The caller closes the stream at its own lifecycle boundary.
 
-Không nên dùng một mapper với cấu hình ownership không phù hợp cho mọi nguồn/đích. Nếu ứng dụng có nhiều loại stream owner, có thể tạo mapper/factory hoặc reader/writer riêng theo contract và cấu hình từ đầu.
+Do not use a mapper with the wrong ownership configuration across all sources/targets. If an application deals with multiple stream ownership models, build dedicated mappers/factories or readers/writers up front per contract.
 
-## 18. Try-with-resources giữ lỗi gốc khi close cũng thất bại
+## 18. `try-with-resources` Preserves the Primary Exception if `close()` Fails
 
-Giả sử phần xử lý trong try ném exception, và close() cũng ném IOException. Java try-with-resources giữ exception xảy ra trong body làm primary exception; lỗi khi close được thêm vào danh sách suppressed exceptions.
+Suppose processing inside `try` throws an exception, and `close()` also throws `IOException`. Java `try-with-resources` retains the body exception as the primary exception and attaches any `close()` failure to suppressed exceptions.
 
-Ví dụ:
+Example:
 
 ~~~java
 try (JsonParser parser = factory.createParser(inputStream)) {
@@ -710,30 +710,30 @@ try (JsonParser parser = factory.createParser(inputStream)) {
 }
 ~~~
 
-Trong production, cần kiểm soát message/stack trace theo chính sách log dữ liệu nhạy cảm. Ví dụ trên minh họa việc không làm mất thông tin cleanup failure.
+In production, filter logged messages/stack traces per sensitive-data logging policy. This example shows how cleanup failures are preserved without masking root errors.
 
-Đừng viết finally rồi vô tình thay thế exception gốc bằng exception từ close:
+Never write a manual `finally` block that accidentally replaces the original exception with a `close` exception:
 
 ~~~java
 JsonParser parser = factory.createParser(inputStream);
 try {
     readAndValidate(parser);
 } finally {
-    parser.close(); // Nếu close ném lỗi, có thể che lỗi trong body.
+    parser.close(); // If close throws, it can mask the body exception.
 }
 ~~~
 
-Nếu phải dùng try/finally thủ công, cần xử lý suppressed exception đúng cách. Với Java hiện đại, try-with-resources thường là lựa chọn rõ và an toàn hơn.
+If a manual `try/finally` is unavoidable, manage suppressed exceptions explicitly. In modern Java, `try-with-resources` is clearer and safer.
 
-## 19. Output một phần khi hủy hoặc thất bại
+## 19. Partial Outputs on Cancellation or Failure
 
-Đóng generator không thể hoàn tác những bytes đã ghi. Khi export lớn, nếu tác vụ bị hủy sau 500 record hoặc disk đầy ở record 501, output có thể chứa một file một phần.
+Closing a generator cannot undo bytes already written. During large exports, if a job cancels after 500 records or disk fills up at record 501, the output may hold a partial file.
 
-Đây là vấn đề về tính toàn vẹn của output, khác với vấn đề đóng tài nguyên.
+This is an output-integrity concern, separate from resource closure.
 
-### 19.1. Ghi file tạm rồi publish sau khi thành công
+### 19.1. Write to a Temporary File and Publish Only After Success
 
-Một chiến lược thường dùng:
+A common strategy:
 
 ~~~java
 Path temporary = target.resolveSibling(
@@ -757,28 +757,28 @@ try {
 }
 ~~~
 
-Trong hệ thống thực tế, cần xử lý trường hợp filesystem không hỗ trợ ATOMIC_MOVE, chính sách ghi đè file đích và cleanup khi process bị kill. Có thể cần đặt temp file trong cùng filesystem với target để atomic move có thể thực hiện.
+In production systems, handle filesystems that do not support `ATOMIC_MOVE`, destination overwrite rules, and orphan cleanup if a process is killed. Place temp files on the same filesystem as the target so atomic moves succeed.
 
-Với SequenceWriter, chỉ move file sau khi writer đã close thành công và toàn bộ record đã được ghi.
+With `SequenceWriter`, move the file only after `writer` closes cleanly and all records are written.
 
-### 19.2. HTTP response không dễ rollback
+### 19.2. HTTP Responses Cannot Easily Roll Back
 
-Khi bytes đã gửi đến client, server không thể thu hồi chúng. Nếu serialize response bị lỗi giữa chừng, kết nối có thể kết thúc với body không đầy đủ.
+Once bytes have been flushed to a client, the server cannot retract them. If response serialization fails mid-way, the connection may terminate with an incomplete body.
 
-Để giảm rủi ro:
-- Validate dữ liệu trước khi bắt đầu stream.
-- Không thực hiện các bước có thể thất bại muộn nếu có thể làm trước.
-- Dùng error handling phù hợp với protocol.
-- Không giả định có thể gửi JSON error body mới sau khi response đã commit.
-- Đảm bảo generator và stream được cleanup khi client disconnect.
+To minimize risk:
+- Validate data before beginning to stream.
+- Avoid late-failing steps once streaming starts if they can run beforehand.
+- Use protocol-appropriate error handling.
+- Never assume a fresh JSON error body can be written after the response commits.
+- Ensure generators and streams clean up if clients disconnect.
 
-## 20. Tài nguyên trong CSV và các định dạng Jackson khác
+## 20. Resources in CSV and Other Jackson Formats
 
-Nguyên tắc quản lý tài nguyên không chỉ áp dụng cho JSON.
+Resource management principles are not limited to JSON.
 
-CsvMapper và YAMLMapper cũng dùng mô hình parser/generator và data binding của Jackson. Các API đọc nhiều record có thể trả MappingIterator; API ghi nhiều value có thể dùng SequenceWriter.
+`CsvMapper` and `YAMLMapper` use the same Jackson parser/generator and data-binding model. Multi-record read APIs return `MappingIterator`; multi-value write APIs use `SequenceWriter`.
 
-Ví dụ CSV:
+CSV example:
 
 ~~~java
 CsvMapper csvMapper = new CsvMapper();
@@ -795,7 +795,7 @@ try (MappingIterator<Person> iterator = csvMapper
 }
 ~~~
 
-Ví dụ YAML:
+YAML example:
 
 ~~~java
 ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
@@ -807,124 +807,123 @@ try (JsonParser parser = yamlMapper.getFactory()
 }
 ~~~
 
-Ở ví dụ YAML, nếu đã tự tạo parser, hãy để một nơi rõ ràng chịu trách nhiệm đóng parser và source theo cấu hình. Tránh vừa đóng parser vừa đóng stream ở nhiều tầng mà không hiểu ownership.
+In the YAML example, if you create the parser manually, assign one clear place responsible for closing the parser and source per configuration. Avoid closing both parser and stream across multiple layers without clear ownership.
 
-Dù format là JSON, CSV hay YAML, vẫn cần test:
-- Đọc thành công.
-- Đọc hết hoặc dừng sớm.
-- Parser/deserializer ném lỗi.
-- Ghi thành công.
-- Generator/serializer hoặc output stream ném lỗi.
-- Caller-owned stream có được giữ mở theo contract hay không.
+Whether the format is JSON, CSV, or YAML, still test:
+- Successful reads.
+- Full reads and early stops.
+- Parser/deserializer failures.
+- Successful writes.
+- Generator/serializer or output stream failures.
+- Whether caller-owned streams remain open per contract.
 
-## 21. Async và non-blocking parser: cancellation phải đi cùng cleanup
+## 21. Async and Non-Blocking Parsers: Cancellation Must Trigger Cleanup
 
-Jackson Core có API non-blocking parser cho dữ liệu đến theo từng phần. Ở chế độ này, parser có thể yêu cầu thêm input qua feeder trước khi có thể phát token tiếp theo.
+Jackson Core provides non-blocking parser APIs for incrementally arriving data. In this mode, the parser asks for more input via a feeder before emitting subsequent tokens.
 
-Vòng đời phức tạp hơn parser blocking:
-- Ứng dụng hoặc framework quản lý input feeder.
-- Parser giữ buffer và trạng thái token.
-- Khi request bị hủy, cần dừng việc cấp thêm input.
-- Parser cần được đóng để giải phóng trạng thái và buffer.
-- Nguồn mạng/socket được owner tương ứng đóng hoặc cancel.
+The lifecycle is more complex than blocking parsers:
+- The application or framework manages the input feeder.
+- The parser maintains buffers and token state.
+- When a request cancels, feeding additional input must stop.
+- The parser must close to release state and buffers.
+- Underlying network sockets must be closed or cancelled by their owners.
 
-Không nên giả định Thread.interrupt() tự động đóng parser, feeder hoặc socket. Cancellation phải được nối với lifecycle của framework hoặc tác vụ async.
+Never assume `Thread.interrupt()` automatically closes parsers, feeders, or sockets. Wire cancellation into the framework or async task lifecycle.
 
-Một thiết kế an toàn cần có một đường cleanup duy nhất, thường qua finally, resource scope hoặc hook cancellation của framework. Test nên mô phỏng:
-- Cancel trước khi có token đầu tiên.
-- Cancel giữa một object.
-- Input kết thúc bất thường.
-- Parser phát lỗi.
-- Close được gọi đúng một lần theo contract.
+Safe designs provide a single cleanup path, usually via `finally`, resource scopes, or framework cancellation hooks. Tests should simulate:
+- Cancellation before the first token.
+- Cancellation mid-object.
+- Unexpected end of input.
+- Parser errors.
+- `close` invoked once per contract.
 
-API cụ thể phụ thuộc loại non-blocking parser và phiên bản Jackson Core; hãy kiểm tra API của phiên bản đang dùng thay vì áp dụng mẫu blocking trực tiếp.
+Exact APIs depend on the non-blocking parser kind and Jackson Core version; consult your version's APIs instead of applying blocking patterns blindly.
 
-## 22. Không đóng ObjectMapper sau mỗi thao tác
+## 22. Never Close `ObjectMapper` After Each Operation
 
-ObjectMapper không phải tài nguyên I/O gắn với một request. Mapper thường được cấu hình một lần và tái sử dụng.
+`ObjectMapper` is not a per-request I/O resource. Mappers are configured once and reused.
 
-Không nên tạo mapper mới rồi bỏ đi sau mỗi thao tác:
+Do not instantiate and discard a mapper per operation:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 return mapper.readValue(inputStream, Order.class);
 ~~~
 
-ObjectMapper không được dùng như một parser hoặc stream. Cấu hình mapper trước khi chia sẻ, sau đó tái sử dụng mapper, ObjectReader và ObjectWriter. Đóng parser/generator/iterator/stream theo từng thao tác.
+`ObjectMapper` should not be treated like a parser or stream. Configure the mapper before sharing, then reuse `mapper`, `ObjectReader`, and `ObjectWriter`. Close parsers, generators, iterators, and streams per operation.
 
-Tách rõ:
-- **Cấu hình dùng chung**: ObjectMapper, JsonFactory, module, reader/writer đã tạo.
-- **Tài nguyên theo thao tác**: parser, generator, iterator, sequence writer, stream và reader/writer I/O.
+Separate clearly:
+- **Shared configuration:** `ObjectMapper`, `JsonFactory`, modules, configured readers/writers.
+- **Per-operation resources:** parsers, generators, iterators, sequence writers, streams, and I/O readers/writers.
 
-## 23. Những lỗi quản lý tài nguyên thường gặp
+## 23. Common Resource Management Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | Resolution |
 |---|---|---|
-| Không đóng MappingIterator khi break | Parser và source có thể còn mở | Dùng try-with-resources |
-| Tạo JsonParser rồi return sớm | Bỏ qua cleanup | Đặt parser trong resource scope |
-| Chỉ đóng stream mà quên generator | Buffer và trạng thái generator chưa được hoàn tất | Đóng generator/writer |
-| Gọi flush rồi bỏ quên close | Tài nguyên vẫn còn mở | Dùng try-with-resources |
-| Giả định cancel tự đóng stream | Nhiều I/O blocking không phản ứng với interrupt | Nối cancellation với owner và đóng resource |
-| Để Jackson đóng stream do framework sở hữu | Có thể phá vòng đời của framework | Tắt AUTO_CLOSE_SOURCE/TARGET phù hợp |
-| Tắt auto-close nhưng không đóng ở caller | Rò rỉ stream | Ghi rõ owner và đóng ở tầng sở hữu |
-| Bắt exception rồi bỏ qua | Lỗi xử lý và cleanup bị che | Giữ exception gốc, xử lý suppressed |
-| Ghi output trực tiếp vào file đích rồi hủy | Để lại file một phần | Ghi temp và publish sau success |
-| Đóng stream ở nhiều tầng | Ownership mơ hồ, có thể double-close | Chọn một owner |
-| Đóng ObjectMapper sau mỗi request | Nhầm mapper với tài nguyên I/O | Tái sử dụng mapper; đóng resource theo thao tác |
+| Not closing `MappingIterator` on `break` | Parser and source may remain open | Use `try-with-resources` |
+| Creating `JsonParser` and returning early | Cleanup skipped | Place parser in a resource scope |
+| Closing only stream, forgetting generator | Buffers and generator state unfinalized | Close generator/writer |
+| Calling `flush` and forgetting `close` | Resources remain open | Use `try-with-resources` |
+| Assuming cancellation closes blocking streams | Blocking I/O often ignores interrupts | Wire cancellation to owner and close resource |
+| Letting Jackson close framework-owned streams | Breaks framework lifecycle | Disable `AUTO_CLOSE_SOURCE`/`TARGET` appropriately |
+| Disabling auto-close without closing in caller | Stream leak | Document owner and close in owning layer |
+| Swallowing exceptions | Processing and cleanup failures hidden | Preserve primary exception and suppressed list |
+| Writing directly to target file then cancelling | Leaves partial file behind | Write to temp file and publish after success |
+| Closing streams in multiple layers | Ambiguous ownership, potential double-close | Designate one owner |
+| Discarding `ObjectMapper` per request | Confusing mapper with I/O resources | Reuse mapper; close per-operation resources |
 
-## 24. Bộ test vòng đời nên có
+## 24. Recommended Lifecycle Test Suite
 
-Một test suite quản lý tài nguyên nên có ít nhất các nhóm sau:
+A resource-management test suite should include at least these categories:
 
-| Nhóm | Test cần có |
+| Group | Required tests |
 |---|---|
-| Read success | Đọc đúng object và xác nhận source được đóng/giữ mở theo cấu hình |
-| Read failure | JSON sai cú pháp hoặc sai kiểu, source vẫn được cleanup |
-| Read cancellation | Dừng MappingIterator sớm, parser/source được đóng |
-| Iterator failure | Record ở giữa sequence gây lỗi, iterator vẫn được đóng |
-| Write success | Ghi đúng output và target được xử lý theo ownership |
-| Write failure | OutputStream hoặc serializer ném lỗi, generator/target được cleanup |
-| Write cancellation | Dừng SequenceWriter, writer được đóng và output partial được xử lý |
-| Caller-owned stream | Jackson đóng parser/generator nhưng không đóng source/target bên ngoài |
-| Close failure | Lỗi close không che exception chính |
-| Async cancellation | Parser/feeder/stream được cleanup khi tác vụ bị hủy |
+| Read success | Reads object properly and confirms source closes/stays open per config |
+| Read failure | Invalid syntax or mistyped JSON still cleans up source |
+| Read cancellation | Stopping `MappingIterator` early closes parser and source |
+| Iterator failure | Mid-sequence record error still closes iterator |
+| Write success | Writes output properly and handles target per ownership |
+| Write failure | `OutputStream` or serializer error still cleans up generator/target |
+| Write cancellation | Stopping `SequenceWriter` closes writer and handles partial output |
+| Caller-owned stream | Jackson closes parser/generator without closing external source/target |
+| Close failure | `close` error does not mask primary exception |
+| Async cancellation | Parser/feeder/stream clean up when async task cancels |
 
-Không phải mọi project đều cần test cho tất cả loại stream và format. Hãy chọn các test tương ứng với cách ứng dụng thực sự sử dụng Jackson, đặc biệt các đường cancellation và failure đang tồn tại trong production.
+Not every project needs tests for every stream type and format. Select tests matching how the application uses Jackson, especially cancellation and failure paths active in production.
 
-## 25. Quy trình viết code và test an toàn
+## 25. Safe Coding and Testing Workflow
 
-Khi thêm một thao tác đọc/ghi Jackson:
+When adding a Jackson read/write operation:
 
-1. Xác định nguồn/đích là stream do ai tạo và ai sở hữu.
-2. Chọn overload trực tiếp phù hợp: InputStream, Reader, OutputStream hoặc Writer.
-3. Nếu tự tạo parser/generator, dùng try-with-resources.
-4. Nếu dùng MappingIterator/SequenceWriter, đóng chúng khi đọc/ghi xong hoặc dừng sớm.
-5. Kiểm tra AUTO_CLOSE_SOURCE và AUTO_CLOSE_TARGET theo ownership.
-6. Không giả định cancellation tự đóng tài nguyên blocking.
-7. Khi output cần atomic, ghi file tạm và publish sau khi thành công.
-8. Giữ exception gốc và kiểm tra suppressed exception khi close thất bại.
-9. Dùng stream theo dõi close trong test.
-10. Kiểm tra success, early stop/cancel và failure.
-11. Test cả trường hợp Jackson được phép đóng stream lẫn trường hợp caller sở hữu stream nếu ứng dụng dùng cả hai.
-12. Không tạo ObjectMapper mới cho từng thao tác chỉ để quản lý vòng đời.
+1. Identify who creates and owns the source/target stream.
+2. Choose the right direct overload: `InputStream`, `Reader`, `OutputStream`, or `Writer`.
+3. When creating parsers/generators manually, wrap in `try-with-resources`.
+4. When using `MappingIterator`/`SequenceWriter`, close them on completion or early exit.
+5. Configure `AUTO_CLOSE_SOURCE` and `AUTO_CLOSE_TARGET` to match ownership.
+6. Never assume cancellation automatically closes blocking resources.
+7. When output requires atomicity, write to a temp file and publish after success.
+8. Preserve primary exceptions and inspect suppressed exceptions when `close` fails.
+9. Use close-tracking streams in tests.
+10. Test success, early stop/cancellation, and failure.
+11. Test both Jackson-owned and caller-owned stream modes if the application uses both.
+12. Never instantiate a new `ObjectMapper` per operation just for lifecycle management.
 
-## 26. Những điểm cần nhớ
+## 26. Key Takeaways
 
-- Parser, generator, MappingIterator và SequenceWriter cần được đóng đúng vòng đời.
-- Mapper thường được cấu hình và tái sử dụng; không đóng ObjectMapper sau mỗi request.
-- AUTO_CLOSE_SOURCE quyết định parser có đóng source hay không.
-- AUTO_CLOSE_TARGET quyết định generator có đóng target hay không.
-- ObjectMapper.readValue(InputStream, Type) và writeValue(OutputStream, value) quản lý parser/generator nội bộ; stream có thể được đóng theo auto-close feature.
-- MappingIterator phải được đóng khi dừng sớm, hủy hoặc gặp lỗi.
-- SequenceWriter phải được đóng khi ghi xong, hủy hoặc gặp lỗi.
-- Try-with-resources bảo đảm cleanup trên success, exception, return và break.
-- Cancellation không đồng nghĩa rollback output; file export có thể chỉ chứa một phần dữ liệu.
-- Dùng file tạm nếu chỉ muốn công bố output hoàn chỉnh sau success.
-- Khi caller/framework sở hữu stream, tắt auto-close tương ứng và để owner đóng.
-- Try-with-resources giữ exception trong body làm lỗi chính và đưa lỗi close vào suppressed list.
-- Dùng test stream theo dõi close() để kiểm tra vòng đời thực tế.
-- Kiểm thử cả success, cancellation/early stop và failure.
-- Nguyên tắc tương tự áp dụng cho Jackson CSV/YAML và parser/generator non-blocking, nhưng lifecycle của async cần phối hợp với framework.
+- Parsers, generators, `MappingIterator`, and `SequenceWriter` must be closed according to lifecycle.
+- Mappers are configured and reused; never close or discard `ObjectMapper` per request.
+- `AUTO_CLOSE_SOURCE` controls whether parsers close their sources.
+- `AUTO_CLOSE_TARGET` controls whether generators close their targets.
+- `ObjectMapper.readValue(InputStream, Type)` and `writeValue(OutputStream, value)` manage internal parsers/generators; underlying streams may close per auto-close features.
+- `MappingIterator` must close on early exit, cancellation, or error.
+- `SequenceWriter` must close on completion, cancellation, or error.
+- `try-with-resources` guarantees cleanup on success, exception, `return`, and `break`.
+- Cancellation does not roll back written bytes; exported files can still contain partial data.
+- Write to temporary files when only complete outputs should be published after success.
+- When callers or frameworks own streams, disable the matching auto-close setting and let the owner close them.
+- `try-with-resources` retains the body exception as primary and records `close` errors as suppressed.
+- Use close-tracking test streams to verify real lifecycle behavior.
+- Test success, cancellation/early stop, and failure independently.
+- The same principles apply to Jackson CSV/YAML and non-blocking parsers/generators, though async lifecycles must coordinate with the host framework.
 
-Quản lý tài nguyên đúng không chỉ là gọi close() ở cuối happy path. Ứng dụng cần xác định owner của từng stream, đóng parser/iterator/generator/writer trên mọi đường thoát và kiểm thử cả khi thao tác bị hủy hoặc thất bại. Khi ownership được quy định rõ và cleanup được đặt trong try-with-resources hoặc lifecycle scope phù hợp, các luồng Jackson dễ dự đoán hơn, giảm nguy cơ rò rỉ file/socket và tránh để lại output dở dang mà hệ thống tưởng là hoàn chỉnh.
-
+Proper resource management is more than calling `close()` at the end of a happy path. Applications must establish clear stream ownership, close parsers/iterators/generators/writers on every exit path, and test both cancellation and failure modes. When ownership is explicit and cleanup sits in `try-with-resources` or matching lifecycle scopes, Jackson I/O flows become predictable, avoid file/socket leaks, and prevent partial outputs from being mistaken for complete results.

@@ -1,66 +1,66 @@
-# Khai báo hosts, gather_facts, become và thứ tự thực thi trong Ansible Playbook
+# Declaring `hosts`, `gather_facts`, `become`, and Execution Order in Ansible Playbooks
 
-## 1. Mục tiêu: hiểu chính xác Ansible sẽ tác động đến đâu và khi nào
+## 1. Goal: Knowing Exactly What Ansible Affects and When
 
-Trong Ansible, một **playbook** là tệp YAML chứa một danh sách **play**. Mỗi play chọn nhóm máy cần quản lý, quy định các bước thực thi và thiết lập ngữ cảnh như cách kết nối, thu thập thông tin máy đích và nâng quyền. Một playbook có thể cấu hình nhiều loại máy theo thứ tự, ví dụ cấu hình cơ sở dữ liệu, sau đó cấu hình web server và cuối cùng kiểm tra dịch vụ.
+In Ansible, a **playbook** is a YAML file containing a list of **plays**. Each play selects the machine group to manage, defines execution steps, and sets context such as connection settings, target information gathering, and privilege escalation. A single playbook can configure multiple machine types in sequence—for example, configuring databases first, then web servers, and finally verifying services.
 
-Ba khóa cơ bản của play là:
+Three fundamental play keys are:
 
-- `hosts`: xác định **máy đích nào** thuộc play.
-- `gather_facts`: xác định có **thu thập thông tin máy đích** trước các task thông thường hay không.
-- `become`: yêu cầu Ansible **nâng quyền khi thực thi** công việc được hỗ trợ, ví dụ chạy task với quyền `root` qua `sudo`.
+- `hosts`: determines **which target machines** belong to the play.
+- `gather_facts`: controls whether to **collect target machine information** before regular tasks.
+- `become`: instructs Ansible to **escalate privileges when executing** supported work, such as running tasks as `root` via `sudo`.
 
-Để dự đoán kết quả vận hành chính xác, còn phải biết **thứ tự thực thi** giữa các play, `pre_tasks`, roles, `tasks`, `post_tasks`, handlers và giữa các host. Cùng một playbook nhưng thay `serial`, `strategy` hoặc `--limit` có thể tạo ra lịch thực thi khác nhau.
+To accurately predict operational outcomes, you also need to understand **execution order** across plays, `pre_tasks`, roles, `tasks`, `post_tasks`, handlers, and across hosts. The exact same playbook with different `serial`, `strategy`, or `--limit` settings can produce different execution schedules.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Viết một play xác định đúng host pattern, facts gathering và đặc quyền.
-2. Giải thích cách Ansible xử lý một play từ chọn host đến callback/`PLAY RECAP`.
-3. Phân biệt **thứ tự giữa task** với **mức độ chạy song song giữa các host**.
-4. Dự đoán thời điểm handlers được chạy và ảnh hưởng của `serial`.
-5. Kiểm tra trước phạm vi và tác động của playbook bằng các tùy chọn phù hợp.
+1. Write a play that properly specifies host patterns, fact gathering, and privileges.
+2. Explain how Ansible processes a play from host selection to callbacks and `PLAY RECAP`.
+3. Distinguish **task order** from **parallelism across hosts**.
+4. Predict when handlers execute and how `serial` affects them.
+5. Inspect scope and impact beforehand using appropriate options.
 
-## 2. Cấu trúc cơ bản: playbook, play, task và handler
+## 2. Basic Structure: Playbook, Play, Task, and Handler
 
-Ví dụ một playbook ngắn:
+Example of a short playbook:
 
 ```yaml
 ---
-- name: Chuẩn bị các máy web
+- name: Prepare web servers
   hosts: web
   gather_facts: true
   become: true
 
   tasks:
-    - name: Bảo đảm Nginx đã cài
+    - name: Ensure Nginx is installed
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Bảo đảm dịch vụ Nginx đang chạy
+    - name: Ensure Nginx service is running
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 ```
 
-Các cấp cấu trúc cần phân biệt:
+Structural components to distinguish:
 
-| Thành phần | Ý nghĩa | Phạm vi |
+| Component | Meaning | Scope |
 | --- | --- | --- |
-| **Playbook** | Danh sách các play dưới dạng YAML | Toàn bộ lần gọi `ansible-playbook` |
-| **Play** | Chọn host và đặt ngữ cảnh thực thi cho các task | Các host khớp `hosts` trong play |
-| **Task** | Một hành động được triển khai bằng module hoặc action plugin | Theo từng host đang tham gia task, trừ trường hợp điều phối đặc biệt |
-| **Module** | Thực hiện hoặc kiểm tra thay đổi, ví dụ `apt`, `copy`, `service` | Trên máy hoặc môi trường phù hợp với module |
-| **Handler** | Task đặc biệt thường chạy khi được thông báo qua `notify` | Đối với host phát sinh thông báo, tại các điểm xử lý handler |
+| **Playbook** | List of plays in YAML format | Entire `ansible-playbook` invocation |
+| **Play** | Selects hosts and sets execution context for tasks | Hosts matching `hosts` in the play |
+| **Task** | An action implemented by a module or action plugin | Per host participating in the task, unless specially delegated/orchestrated |
+| **Module** | Performs or checks changes, e.g., `apt`, `copy`, `service` | On the machine or environment appropriate for the module |
+| **Handler** | Special task usually executed when notified via `notify` | For hosts that emitted a notification, at handler flush checkpoints |
 
-`name` của play/task dùng để trình bày trong log và xác định bước vận hành. `name` không quyết định host đích, quyền hay thứ tự. Một play có thể có `pre_tasks`, `roles`, `tasks`, `post_tasks` và `handlers`; các khóa này không có nghĩa là tất cả những task được định nghĩa bên dưới chúng sẽ chạy tại đúng vị trí chúng xuất hiện trong văn bản YAML. Ansible có quy tắc thực thi riêng.
+Play/task `name` values are for log presentation and step identification. `name` does not determine target hosts, privileges, or order. A play may have `pre_tasks`, `roles`, `tasks`, `post_tasks`, and `handlers`; these keys do not imply that tasks defined under them run solely in their YAML textual order—Ansible follows its own execution lifecycle rules.
 
-## 3. `hosts`: chọn tập máy của từng play
+## 3. `hosts`: Selecting Each Play's Host Set
 
-### 3.1. Host pattern xuất phát từ inventory
+### 3.1. Host Patterns Originate from Inventory
 
-Giả sử inventory là:
+Suppose the inventory is:
 
 ```ini
 [web]
@@ -77,12 +77,12 @@ web
 ansible_user=deployer
 ```
 
-Các địa chỉ `192.0.2.x` chỉ dùng để minh họa, cần thay bằng IP/DNS thật nếu thử nghiệm. Ở đây `web01`, `web02` và `db01` là **inventory hostname**, trong khi `ansible_host` là địa chỉ kết nối. Nếu play viết `hosts: web`, Ansible chọn `web01` và `web02`. Play viết `hosts: db` sẽ chọn `db01`.
+The `192.0.2.x` addresses are for illustration only; substitute real IPs/DNS names when testing. Here, `web01`, `web02`, and `db01` are **inventory hostnames**, whereas `ansible_host` is the connection address. If a play specifies `hosts: web`, Ansible selects `web01` and `web02`. A play specifying `hosts: db` selects `db01`.
 
-Ví dụ các cách chọn host:
+Examples of host selection patterns:
 
 ```yaml
-# Các ví dụ độc lập về giá trị hosts:
+# Independent examples of hosts values:
 hosts: web
 # hosts: all
 # hosts: web01
@@ -90,203 +90,203 @@ hosts: web
 # hosts: "web:!maintenance"
 ```
 
-Ký hiệu `web:&staging` là **giao** hai group; `web:!maintenance` chọn thành viên `web` và loại trừ những host thuộc `maintenance`. Các pattern phức tạp nên được viết trong dấu nháy và được kiểm tra bằng lệnh `--list-hosts`.
+The notation `web:&staging` is the **intersection** of two groups; `web:!maintenance` selects members of `web` excluding hosts in `maintenance`. Complex patterns should be quoted and verified with `--list-hosts`.
 
-**Quan trọng:** `hosts` nằm ở cấp **play**, không phải biến đặt tùy ý trong mỗi task. Một task có thể chuyển nơi thực thi bằng `delegate_to`, nhưng điều đó không tự thêm host vào tập host của play. Nếu một host không có trong inventory hoặc không khớp pattern, nó không được chọn chỉ vì playbook có nhắc tới tên của nó.
+**Important:** `hosts` is a **play-level** keyword, not an arbitrary variable set per task. A task can redirect execution using `delegate_to`, but that does not add hosts to the play's host list. If a host is absent from the inventory or does not match the pattern, it will not be selected merely because the playbook mentions its name.
 
-### 3.2. Kết hợp `hosts` với tùy chọn `--limit`
+### 3.2. Combining `hosts` with `--limit`
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ansible-playbook -i inventory.ini site.yml --limit web01 --list-hosts
 ```
 
-`--limit` thu hẹp phạm vi host của các play: tập host thực chạy phải **vừa khớp pattern của play vừa thuộc giới hạn CLI**. Nếu `site.yml` có một play cho `web` và một play cho `db` thì `--limit web01` có thể khiến play `db` không có host phù hợp. `--limit` không mở rộng play để chạy trên máy ngoài pattern được khai báo.
+`--limit` narrows the host scope of plays: the effective host set must **both match the play's pattern and fall within the CLI limit**. If `site.yml` has one play for `web` and one play for `db`, `--limit web01` can leave the `db` play with no matching hosts. `--limit` never expands a play to run on machines outside its declared pattern.
 
-Ở môi trường production, kiểm tra danh sách host cụ thể trước một lần chạy quan trọng là bước phòng ngừa tác động nhầm máy. `--list-hosts` chỉ liệt kê phạm vi lựa chọn, không mở kết nối và chưa chứng minh host có thể truy cập được.
+In production environments, checking the concrete host list before an important run prevents affecting unintended machines. `--list-hosts` only lists the selected scope; it does not open connections and does not prove hosts are reachable.
 
-## 4. `gather_facts`: thu thập thông tin máy đích vào lúc nào?
+## 4. `gather_facts`: When Is Target Information Collected?
 
-### 4.1. Tác dụng và thứ tự
+### 4.1. Effect and Timing
 
-Ở hầu hết play dành cho máy chủ Linux, `gather_facts: true` yêu cầu Ansible thu thập facts trước khi bắt đầu các `pre_tasks` hoặc `tasks` thông thường. Mặc định Ansible thường bật fact gathering nếu không có thiết lập ghi đè.
+In most plays targeting Linux servers, `gather_facts: true` tells Ansible to collect facts before starting `pre_tasks` or normal `tasks`. By default, Ansible enables fact gathering unless overridden.
 
 ```yaml
-- name: Thu thập facts trước khi kiểm tra hệ điều hành
+- name: Gather facts before checking OS
   hosts: web
   gather_facts: true
 
   tasks:
-    - name: In tên hệ điều hành được thu thập
+    - name: Print collected OS distribution name
       ansible.builtin.debug:
         msg: "Distribution={{ ansible_facts['distribution'] }}"
 ```
 
-Ansible thường gọi cơ chế fact gathering của hệ thống, ví dụ module `ansible.builtin.setup` trên Linux/Unix, để có những thuộc tính như hệ điều hành, CPU, địa chỉ mạng và trình thông dịch. Các facts thường được tham chiếu qua `ansible_facts[...]`. Tập facts sẵn có có thể khác nhau theo hệ điều hành, plugin, quyền và cấu hình fact gathering; không nên giả định mọi key đều tồn tại trên mọi managed node.
+Ansible typically invokes the system's fact-gathering mechanism, such as `ansible.builtin.setup` on Linux/Unix, to populate attributes like OS, CPU, network addresses, and interpreter paths. Facts are usually referenced via `ansible_facts[...]`. Available facts vary by OS, plugin, privileges, and fact-gathering configuration; never assume every key exists on every managed node.
 
-**Thứ tự với `gather_facts: true`:** chọn các host khớp play → chuẩn bị kết nối/ngữ cảnh → thu thập facts → chạy `pre_tasks` → những phần còn lại của play. Nếu fact gathering lỗi vì thiếu Python, sai kết nối hoặc nâng quyền, các task thông thường của host đó có thể không bắt đầu.
+**Order with `gather_facts: true`:** select matching hosts for the play → prepare connection/context → gather facts → run `pre_tasks` → remaining sections of the play. If fact gathering fails due to missing Python, connection issues, or privilege escalation errors, normal tasks for that host may not start.
 
-### 4.2. Khi nào dùng `gather_facts: false`?
+### 4.2. When to Use `gather_facts: false`
 
-Nếu play chỉ cần thao tác không phụ thuộc thông tin máy đích, tắt thu thập facts có thể giảm thời gian khởi động:
+If a play only performs operations independent of target system facts, disabling fact gathering reduces startup overhead:
 
 ```yaml
-- name: Kiểm tra đầu vào thuần Ansible
+- name: Pure Ansible input check
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: In tên host trong inventory
+    - name: Print inventory host name
       ansible.builtin.debug:
         msg: "Host={{ inventory_hostname }}"
 ```
 
-`inventory_hostname` đến từ inventory nên không cần `setup`. Ngược lại, biểu thức `ansible_facts['os_family']` có thể không tồn tại nếu chưa gather, chưa nạp từ fact cache và chưa được task khác cung cấp. Tắt `gather_facts` **không đồng nghĩa xóa facts cũ**: nếu môi trường đã nạp fact cache hoặc có dữ liệu từ một play trước, một số facts vẫn có thể truy cập được. Khi tính đúng đắn phụ thuộc trạng thái hiện tại, phải thu thập lại một cách có chủ đích.
+`inventory_hostname` comes from the inventory, so it does not require `setup`. Conversely, `ansible_facts['os_family']` may not exist if facts were never gathered, loaded from a fact cache, or populated by another task. Disabling `gather_facts` **does not clear existing facts**: if the environment uses a fact cache or holds data from an earlier play, some facts may still be accessible. When correctness depends on current host state, gather facts intentionally.
 
-Trong play đã tắt gather, có thể tự gọi:
+In a play with gathering disabled, you can invoke it manually:
 
 ```yaml
-- name: Chỉ thu thập facts cần thiết
+- name: Gather only required facts
   ansible.builtin.setup:
     gather_subset:
       - min
 ```
 
-Ví dụ này là một **task**, có thể đặt trước những task dùng facts. `gather_subset` cho phép yêu cầu tập thông tin hẹp hơn theo khả năng module và phiên bản đang dùng. Ngoài việc thay `gather_facts`, còn có các từ khóa như `gather_subset`, `gather_timeout` hoặc cấu hình facts phù hợp để tinh chỉnh khi cần.
+This example is a **task** that can be placed before tasks using facts. `gather_subset` requests a narrower set of information according to the module's capabilities and version. Beyond toggling `gather_facts`, keywords like `gather_subset`, `gather_timeout`, or fact configuration settings allow tuning when needed.
 
-### 4.3. Facts thuộc từng host
+### 4.3. Facts Are Scoped Per Host
 
-Trong play xử lý nhiều máy, facts được gắn với từng host. Cùng một task có thể thấy `ansible_facts['distribution']` khác nhau trên `web01` và `web02`. Dùng điều kiện theo facts giúp chỉ gọi module phù hợp với nền tảng:
+In a play processing multiple machines, facts are attached to each host individually. The same task may see different `ansible_facts['distribution']` values on `web01` and `web02`. Fact-based conditions ensure platform-specific modules run only where appropriate:
 
 ```yaml
-- name: Cài Nginx trên máy thuộc họ Debian
+- name: Install Nginx on Debian-family machines
   ansible.builtin.apt:
     name: nginx
     state: present
   when: ansible_facts['os_family'] == 'Debian'
 ```
 
-Điều kiện trên giả định facts đã được thu thập hoặc có nguồn dữ liệu đáng tin cậy. Đối với nhóm máy hỗn hợp, cần xử lý rõ trường hợp nền tảng khác, tránh để task bị skip làm người vận hành tưởng rằng cấu hình đã hoàn thành.
+This condition assumes facts were gathered or come from a reliable source. For heterogeneous host groups, explicitly handle other platforms so skipped tasks do not mislead operators into thinking configuration succeeded.
 
-## 5. `become`: quyền đăng nhập và quyền thực thi
+## 5. `become`: Login User vs. Execution Privilege
 
-### 5.1. Hai danh tính cần phân biệt
+### 5.1. Two Identities to Distinguish
 
-**Connection user** (ví dụ `ansible_user: deployer`) là tài khoản dùng để **đăng nhập**. **Become user** (ví dụ `root`) là tài khoản Ansible muốn **chạy task dưới quyền của tài khoản đó** sau khi kết nối.
+The **connection user** (e.g., `ansible_user: deployer`) is the account used to **log in**. The **become user** (e.g., `root`) is the account Ansible switches to in order to **execute tasks under that account's privileges** after connecting.
 
 ```yaml
-- name: Quản lý gói hệ thống
+- name: Manage system packages
   hosts: web
   become: true
   become_method: sudo
   become_user: root
 
   tasks:
-    - name: Bảo đảm gói Nginx đã được cài
+    - name: Ensure Nginx package is installed
       ansible.builtin.apt:
         name: nginx
         state: present
 ```
 
-Ở đây, Ansible kết nối bằng user khai báo trong inventory hoặc nguồn cấu hình tương ứng, sau đó yêu cầu `sudo` để chạy task cần quyền quản trị. `become: true` không tự cấp quyền sudo: tài khoản phải được phép nâng quyền trên máy đích và phải có thông tin xác thực nếu hệ thống yêu cầu.
+Here, Ansible connects using the user declared in the inventory or corresponding config source, then requests `sudo` to run tasks requiring administrative privileges. `become: true` does not grant sudo rights by itself: the account must be authorized to escalate privileges on the target host and have credentials available if prompted.
 
-Những nơi thường đặt thiết lập này:
+Common places where these settings are configured:
 
-| Vị trí | Ví dụ | Khi nào nên dùng |
+| Location | Example | When to Use |
 | --- | --- | --- |
-| Trong play | `become: true` | Phần lớn task của play cần quyền quản trị. |
-| Trong task | `become: false` hoặc `become: true` | Task cụ thể có yêu cầu khác với mặc định của play. |
-| Trong inventory | `ansible_become: true`, `ansible_become_user: root` | Chính sách nâng quyền khác nhau theo host hoặc group. |
-| Trên CLI | `--become` / `-b` và `--ask-become-pass` / `-K` | Chọn hoặc cung cấp quyền nâng cấp cho một lần chạy được cho phép. |
+| In play | `become: true` | Most tasks in the play require administrative privileges. |
+| In task | `become: false` or `become: true` | Specific task differs from the play's default. |
+| In inventory | `ansible_become: true`, `ansible_become_user: root` | Privilege escalation policy differs by host or group. |
+| On CLI | `--become` / `-b` and `--ask-become-pass` / `-K` | Enable or supply escalation credentials for an authorized run. |
 
-Biến `ansible_become` hoặc `ansible_become_user` có thể có độ ưu tiên cao hơn từ khóa playbook; khi thấy hành vi bất ngờ cần xem **variable precedence** và nguồn cấu hình đang áp dụng. Dùng lệnh CLI để hỏi mật khẩu khi cần, không truyền mật khẩu thô bằng `-e` hay hardcode vào repository. Có thể dùng Ansible Vault hoặc secret manager cho credential cần tự động hóa.
+Variables like `ansible_become` or `ansible_become_user` can take higher precedence than playbook keywords; when behavior seems unexpected, inspect **variable precedence** and active configuration sources. Use CLI prompts for passwords when required rather than passing plaintext passwords with `-e` or hardcoding them in repositories. Use Ansible Vault or a secrets manager for automated credentials.
 
-### 5.2. Ghi đè ở cấp task
+### 5.2. Task-Level Overrides
 
 ```yaml
-- name: Các tác vụ với quyền khác nhau
+- name: Tasks with different privileges
   hosts: web
   gather_facts: false
   become: true
 
   tasks:
-    - name: Đọc thông tin với user đăng nhập
+    - name: Read identity as login user
       ansible.builtin.command: id -un
       become: false
       changed_when: false
 
-    - name: Đọc user thực thi sau khi sudo
+    - name: Read execution user after sudo
       ansible.builtin.command: id -un
       changed_when: false
 ```
 
-Trong điều kiện quyền đã được cấp và không có biến cấu hình ưu tiên cao hơn, task đầu chạy bằng user kết nối, task thứ hai chạy với quyền trở thành `root`. `changed_when: false` giúp các lệnh chỉ đọc không báo thay đổi một cách giả tạo; riêng `command` không tự có cơ chế nhận biết mọi lệnh idempotent.
+Assuming permissions are granted and no higher-precedence config variables override them, the first task runs as the connection user and the second runs as `root`. `changed_when: false` keeps read-only commands from reporting artificial changes; `command` does not automatically detect idempotency for arbitrary commands.
 
-### 5.3. Những trường hợp cần cẩn trọng
+### 5.3. Cases Requiring Caution
 
-- Trên Linux, một số thao tác như sửa `/etc`, cài gói hoặc khởi động dịch vụ cần root; một số thao tác khác không cần nâng quyền.
-- `gather_facts` cũng có thể chịu ảnh hưởng của ngữ cảnh trở thành user: không nên bật `become` trên mọi host nếu tài khoản không có sudo cần thiết.
-- `become` không thay đổi **máy đích**. Muốn chuyển task sang máy khác, phải xem `delegate_to` hoặc connection plugin.
-- Những hệ thống như Windows và thiết bị mạng có mô hình tài khoản/đặc quyền riêng; lựa chọn `become_method` phải phù hợp với platform và connection plugin. `sudo` chỉ là ví dụ thông dụng trên Linux/Unix.
+- On Linux, operations such as editing `/etc`, installing packages, or starting services require root; others do not need privilege escalation.
+- `gather_facts` can also be affected by the `become` context: avoid enabling `become` globally across hosts whose accounts lack required sudo permissions.
+- `become` does not change the **target machine**. To run a task on a different host, look at `delegate_to` or connection plugins.
+- Systems like Windows and network devices have their own account/privilege models; `become_method` must match the platform and connection plugin. `sudo` is just a common Linux/Unix example.
 
-## 6. Thứ tự thực thi: play → facts → pre_tasks → roles → tasks → post_tasks
+## 6. Execution Order: Play → Facts → `pre_tasks` → `roles` → `tasks` → `post_tasks`
 
-### 6.1. Bức tranh theo từng play
+### 6.1. Play-by-Play Overview
 
 ```mermaid
 flowchart TD
-    A["ansible-playbook nạp playbook và inventory"]
-    B["Play 1: chọn hosts, áp dụng --limit"]
-    C["gather_facts nếu bật"]
+    A["ansible-playbook loads playbook and inventory"]
+    B["Play 1: select hosts, apply --limit"]
+    C["gather_facts if enabled"]
     D["pre_tasks"]
-    E["roles khai báo ở cấp play"]
+    E["roles declared at play level"]
     F["tasks"]
     G["post_tasks"]
-    H["Hoàn tất play 1, chuyển sang play 2"]
-    I["Play 2: chọn hosts và thiết lập ngữ cảnh riêng"]
-    J["PLAY RECAP khi hoàn thành các play"]
+    H["Finish Play 1, proceed to Play 2"]
+    I["Play 2: select hosts and set separate context"]
+    J["PLAY RECAP after all plays finish"]
     A --> B --> C --> D --> E --> F --> G --> H --> I --> J
 ```
 
-Sơ đồ biểu diễn **thứ tự các phần chính**, chưa hiện các lần xử lý handler. Trong cách chạy bình thường, Ansible xử lý các play **theo thứ tự chúng xuất hiện trong playbook**: play tiếp theo chỉ bắt đầu sau khi play trước đi qua các giai đoạn của nó. Nếu play trước thất bại trên một host, Ansible có thể loại host đó khỏi các task tiếp theo; hành vi tiếp tục trên host khác còn phụ thuộc lỗi, chiến lược và các thiết lập như `any_errors_fatal`, `max_fail_percentage`.
+The diagram illustrates the **main section ordering**, omitting handler flush points. Under normal execution, Ansible processes plays **in the order they appear in the playbook**: the next play starts only after the previous play completes its stages. If an earlier play fails on a host, Ansible may exclude that host from subsequent tasks; whether other hosts continue depends on the error, strategy, and settings like `any_errors_fatal` or `max_fail_percentage`.
 
-Trong một play thông thường:
+Within a typical play:
 
-1. **Chọn host:** giải quyết `hosts` và `--limit`, chia batch nếu có `serial`.
-2. **Gather facts:** bước đầu play nếu `gather_facts: true`.
-3. **`pre_tasks`:** những task kiểm tra hoặc chuẩn bị trước vai trò chính.
-4. **`roles` ở cấp play:** thực thi các role được khai báo tĩnh theo thứ tự trong danh sách, tuân theo điều kiện và chiến lược của Ansible.
-5. **`tasks`:** các task thường theo thứ tự đã khai báo; `import_tasks`, `include_tasks`, `import_role`, `include_role` có quy tắc mở rộng và chạy theo vị trí tương ứng.
-6. **`post_tasks`:** task kiểm chứng hoặc hoàn tất sau phần công việc chính.
-7. **Chuyển sang batch/play kế tiếp:** khi những phần đến hạn, bao gồm handlers liên quan, đã được xử lý.
+1. **Host selection:** resolves `hosts` and `--limit`, splitting into batches if `serial` is set.
+2. **Gather facts:** initial step of the play if `gather_facts: true`.
+3. **`pre_tasks`:** checks or preparation tasks run before main roles.
+4. **Play-level `roles`:** executes statically declared roles in list order, subject to conditions and Ansible's strategy.
+5. **`tasks`:** regular tasks in declared order; `import_tasks`, `include_tasks`, `import_role`, and `include_role` follow their respective expansion and execution rules.
+6. **`post_tasks`:** verification or wrap-up tasks after the main work.
+7. **Proceed to next batch/play:** once due sections, including notified handlers, have been processed.
 
-**Lưu ý về handlers:** Chúng không chỉ chạy đúng một lần ở cuối toàn bộ playbook. Ansible có các điểm xử lý handlers sau `pre_tasks`, sau `roles`/`tasks` và sau `post_tasks`; `ansible.builtin.meta: flush_handlers` cũng có thể yêu cầu xử lý sớm. Mỗi handler được thông báo bằng `notify` sau task báo `changed` và thông thường chỉ chạy một lần trong mỗi chu kỳ xử lý handler của host, ngay cả khi nhiều task cùng thông báo.
+**Note on handlers:** They do not simply run once at the very end of the entire playbook. Ansible has handler flush points after `pre_tasks`, after `roles`/`tasks`, and after `post_tasks`; `ansible.builtin.meta: flush_handlers` can also trigger early execution. Each handler notified via `notify` by a `changed` task normally runs once per handler cycle on that host, even if notified by multiple tasks.
 
-### 6.2. Task order khác với host order
+### 6.2. Task Order vs. Host Order
 
-Chiến lược mặc định `linear` thường điều phối **cùng một task** trên các host trong batch hiện tại, rồi mới chuyển sang task kế tiếp. Điều đó **không có nghĩa** task chạy tuần tự trên mọi host; các host có thể được xử lý song song trong giới hạn `forks`.
+The default `linear` strategy typically coordinates **the same task** across hosts in the current batch before advancing to the next task. This **does not mean** tasks run sequentially across hosts one by one; hosts can be processed in parallel up to the `forks` limit.
 
-Giả sử play có hai task A và B, chạy trên `web01` và `web02`:
+Suppose a play has tasks A and B running on `web01` and `web02`:
 
 ```text
-Chiến lược linear, không serial:
-  Task A: web01 và web02 (có thể chạy đồng thời)
-  Task B: web01 và web02 (sau khi A hoàn tất theo lịch điều phối)
+linear strategy, without serial:
+  Task A: web01 and web02 (can run concurrently)
+  Task B: web01 and web02 (after A finishes per scheduler)
 
 serial: 1:
-  Batch 1: web01 -> A -> B -> handlers đến hạn
-  Batch 2: web02 -> A -> B -> handlers đến hạn
+  Batch 1: web01 -> A -> B -> due handlers
+  Batch 2: web02 -> A -> B -> due handlers
 ```
 
-Ví dụ này dùng thứ tự host để dễ hình dung; khi vận hành không nên dựa vào một thứ tự host bất biến nếu chưa thiết kế rõ. `serial` điều khiển số host mỗi batch, có thể là số nguyên hoặc tỷ lệ; `forks` điều khiển số worker đồng thời; `strategy` thay đổi cách phân phối task (chẳng hạn `free` cho phép các host tiến qua task với tốc độ riêng). Khóa `order` có thể điều chỉnh thứ tự host được đưa vào play nhưng không có nghĩa mặc định mọi host luôn chạy đúng theo một thứ tự serial.
+This illustration uses a fixed host order for clarity; in operations, do not rely on an immutable host order unless explicitly designed. `serial` controls hosts per batch (an integer or percentage); `forks` controls concurrent workers; `strategy` alters task distribution (for instance, `free` lets hosts advance through tasks at their own pace). The `order` keyword can adjust the order in which hosts enter a play, though it does not automatically imply strict serial execution.
 
-**`run_once` cần chú ý với `serial`:** trong nhiều trường hợp task có `run_once: true` sẽ được thực thi một lần **trên mỗi batch**, chứ không nhất thiết một lần duy nhất cho toàn bộ playbook. Nếu cần hành động chỉ diễn ra một lần tổng thể, phải dùng điều kiện/điều phối rõ ràng.
+**Watch out for `run_once` with `serial`:** in many cases, a task with `run_once: true` runs once **per batch**, rather than necessarily once for the entire playbook. If an action must happen only once overall, use explicit conditions or orchestration logic.
 
-## 7. Ví dụ hoàn chỉnh: cấu hình web theo từng máy rồi kiểm tra
+## 7. Complete Example: Configuring Web Hosts One at a Time, Then Verifying
 
-Ví dụ dưới đây minh họa một playbook gồm **hai play**. Play đầu cài và cấu hình Nginx trên nhóm web với `gather_facts: true`, `become: true` và `serial: 1`; play thứ hai kiểm tra endpoint sau khi play đầu đã xử lý handlers.
+The example below demonstrates a playbook with **two plays**. The first play installs and configures Nginx on the `web` group using `gather_facts: true`, `become: true`, and `serial: 1`; the second play checks the endpoint after the first play has processed its handlers.
 
-Giả sử host là Debian/Ubuntu, account `deployer` có quyền SSH và sudo phù hợp, Python cho module cần thiết đã có, và control node đã cài Ansible. Các địa chỉ `192.0.2.x` là địa chỉ tài liệu, không dùng để kết nối thật.
+Assume hosts run Debian/Ubuntu, the `deployer` account has SSH and sudo privileges, required Python is present for modules, and the control node has Ansible installed. The `192.0.2.x` addresses are documentation IPs, not live endpoints.
 
 ### 7.1. Inventory
 
@@ -301,13 +301,13 @@ web02 ansible_host=192.0.2.12
 ansible_user=deployer
 ```
 
-### 7.2. Playbook gồm hai play
+### 7.2. Two-Play Playbook
 
 **`site.yml`**
 
 ```yaml
 ---
-- name: Play 1 - Cấu hình Nginx theo từng web server
+- name: Play 1 - Configure Nginx one web server at a time
   hosts: web
   gather_facts: true
   become: true
@@ -315,21 +315,21 @@ ansible_user=deployer
   serial: 1
 
   pre_tasks:
-    - name: Xác nhận máy thuộc họ Debian trước khi cài
+    - name: Confirm host belongs to Debian family before installing
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] == 'Debian'
-        fail_msg: "Ví dụ này dành cho Debian hoặc Ubuntu."
+        fail_msg: "This example targets Debian or Ubuntu."
 
   tasks:
-    - name: Bảo đảm Nginx có trên máy đích
+    - name: Ensure Nginx is present on target host
       ansible.builtin.apt:
         name: nginx
         state: present
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Ghi cấu hình health endpoint vào Nginx
+    - name: Write health endpoint configuration for Nginx
       ansible.builtin.copy:
         dest: /etc/nginx/conf.d/ansible-health.conf
         content: |
@@ -346,20 +346,20 @@ ansible_user=deployer
         mode: "0644"
       notify: Reload Nginx
 
-    - name: Bảo đảm Nginx chạy và được bật lúc khởi động
+    - name: Ensure Nginx is running and enabled on boot
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
-    - name: Kiểm tra cú pháp cấu hình Nginx trước khi reload
+    - name: Verify Nginx configuration syntax before reload
       ansible.builtin.command: nginx -t
       changed_when: false
 
   post_tasks:
-    - name: Thông báo đã hoàn tất phần cấu hình của host
+    - name: Report completion of host configuration
       ansible.builtin.debug:
-        msg: "Đã xử lý task và handler đến hạn trên {{ inventory_hostname }}"
+        msg: "Processed tasks and due handlers on {{ inventory_hostname }}"
 
   handlers:
     - name: Reload Nginx
@@ -367,126 +367,126 @@ ansible_user=deployer
         name: nginx
         state: reloaded
 
-- name: Play 2 - Kiểm tra endpoint sau khi cấu hình
+- name: Play 2 - Verify endpoint after configuration
   hosts: web
   gather_facts: false
   become: false
 
   tasks:
-    - name: Gọi health endpoint trên từng web server
+    - name: Call health endpoint on each web server
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         method: GET
         status_code: 200
 ```
 
-Play thứ nhất sử dụng `ansible.builtin.apt`, vì vậy chỉ phù hợp với máy sử dụng quản lý gói APT. Nếu cần triển khai trên Red Hat, Windows hoặc hệ điều hành khác, phải thay module và điều kiện tương ứng. Play thứ hai dùng `ansible.builtin.uri` chạy trên từng máy đích và gọi dịch vụ tại `127.0.0.1` của **chính máy đó**; vì vậy không yêu cầu mở cổng 8080 từ control node. Mặc định module `uri` cần Python phù hợp trên managed node.
+The first play uses `ansible.builtin.apt`, so it applies only to systems using the APT package manager. For Red Hat, Windows, or other OSes, substitute appropriate modules and conditions. The second play uses `ansible.builtin.uri`, running on each target machine to call the service on **its own** `127.0.0.1`; therefore port 8080 does not need to be exposed to the control node. By default, the `uri` module requires compatible Python on the managed node.
 
-### 7.3. Theo dõi trình tự thực thi
+### 7.3. Tracing the Execution Sequence
 
-| Thời điểm | `web01` trong batch 1 | `web02` trong batch 2 |
+| Stage | `web01` in Batch 1 | `web02` in Batch 2 |
 | --- | --- | --- |
-| Chọn host cho Play 1 | Thuộc `hosts: web` | Thuộc `hosts: web` nhưng chưa bắt đầu batch 2 |
-| `gather_facts` | Thu thập facts từ máy | Chờ đến batch 2 |
-| `pre_tasks` | Xác nhận hệ điều hành | Chờ |
-| `tasks` | Cài Nginx, ghi config, khởi động dịch vụ và kiểm tra `nginx -t` | Chờ |
-| Handler sau `tasks` | Nếu task `copy` báo `changed`, reload Nginx | Chờ |
-| `post_tasks` | Thông báo hoàn tất phần cấu hình của host | Chờ |
-| Batch 2 | Hoàn tất batch 1 | Thực hiện các bước tương tự |
-| Play 2 | Sau khi Play 1 hoàn tất trên cả hai host, kiểm tra HTTP | Được kiểm tra trong cùng play tiếp theo |
+| Select hosts for Play 1 | Matches `hosts: web` | Matches `hosts: web`, waiting for batch 2 |
+| `gather_facts` | Gathers facts from machine | Waiting for batch 2 |
+| `pre_tasks` | Verifies OS family | Waiting |
+| `tasks` | Installs Nginx, writes config, starts service, runs `nginx -t` | Waiting |
+| Handlers after `tasks` | If `copy` reported `changed`, reloads Nginx | Waiting |
+| `post_tasks` | Prints host configuration completion message | Waiting |
+| Batch 2 | Batch 1 complete | Runs the same steps |
+| Play 2 | After Play 1 finishes on both hosts, checks HTTP | Checked in the same subsequent play |
 
-Thứ tự host trong bảng là **minh họa**. Trong thực tế, playbook xử lý từng host theo lịch đã được Ansible xác định; với `serial: 1`, tại một thời điểm chỉ một host nằm trong batch của Play 1. Vì Play 2 không khai báo `serial`, hai host có thể được kiểm tra đồng thời.
+Host ordering in the table is **illustrative**. In practice, the playbook processes hosts according to Ansible's resolved schedule; with `serial: 1`, only one host is in a Play 1 batch at a time. Since Play 2 does not set `serial`, both hosts can be checked concurrently.
 
-Ở lần chạy đầu khi Nginx chưa có, task `apt` và `copy` có thể báo `changed`. Task `service` bảo đảm Nginx được khởi động; `copy` gửi thông báo tới handler `Reload Nginx` nếu nội dung tệp hoặc metadata cần quản lý thay đổi. Task `nginx -t` nằm **cuối phần `tasks`, trước checkpoint xử lý handler**, giúp phát hiện sai cú pháp trước khi reload trong luồng bình thường. Sau checkpoint đó, `post_tasks` mới hiển thị thông báo. Tuy nhiên, một task lỗi có thể để lại thay đổi đã áp dụng trên ổ đĩa; Ansible không tự rollback toàn bộ cấu hình.
+On the first run when Nginx is absent, `apt` and `copy` may report `changed`. The `service` task ensures Nginx is started; `copy` notifies the `Reload Nginx` handler if file content or managed metadata changed. The `nginx -t` task sits at the **end of `tasks`, before the handler flush checkpoint**, catching syntax errors before a reload in the normal flow. Only after that checkpoint does `post_tasks` display its message. Note that a failing task can leave earlier changes applied on disk; Ansible does not automatically roll back all configuration.
 
-Ở lần chạy sau, nếu các trạng thái đã khớp, các task quản lý gói, copy và service thường trả `ok`; khi `copy` không đổi thì handler không nhận thông báo reload mới. Đây là hành vi idempotent thường mong muốn, nhưng phụ thuộc module và điều kiện thực tế. Kết quả `PLAY RECAP` giúp quan sát số task `ok`, `changed`, `failed`, `unreachable` theo từng host.
+On subsequent runs, if state already matches, package, copy, and service tasks typically return `ok`; when `copy` makes no change, the handler receives no new reload notification. This is the usual desired idempotent behavior, though it depends on the module and actual conditions. `PLAY RECAP` shows counts of `ok`, `changed`, `failed`, and `unreachable` per host.
 
-### 7.4. Thử nghiệm phạm vi trước khi tác động
+### 7.4. Checking Scope Before Making Changes
 
 ```bash
-# Danh sách host của từng play
+# Host list for each play
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Các task mà Ansible có thể liệt kê tĩnh
+# Statically listable tasks
 ansible-playbook -i inventory.ini site.yml --list-tasks
 
-# Kiểm tra cú pháp playbook
+# Check playbook syntax
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Mô phỏng thay đổi trên duy nhất một host, xem diff nếu module hỗ trợ
+# Preview changes on a single host, showing diff if module supports it
 ansible-playbook -i inventory.ini site.yml --limit web01 --check --diff
 
-# Chạy thật sau khi có môi trường thực nghiệm phù hợp
+# Execute for real once a suitable test environment is ready
 ansible-playbook -i inventory.ini site.yml --limit web01
 ```
 
-`--syntax-check` không chứng minh máy đích có đủ quyền, Python hoặc gói cần thiết. `--check` chỉ mô phỏng ở những module có khả năng hỗ trợ; nếu task A giả lập cài gói mà task B cần tệp thực sự do gói đó tạo, check mode có thể không phản ánh lần chạy thật. `--diff` có thể hiện nội dung cấu hình, do đó cần tránh hiển thị dữ liệu bí mật trong log hoặc đánh dấu `diff: false` / `no_log: true` cho task nhạy cảm.
+`--syntax-check` does not prove target hosts have permissions, Python, or required packages. `--check` simulates only for modules that support check mode; if task A simulates installing a package and task B relies on files actually created by that package, check mode may not reflect a real run. `--diff` can display configuration contents, so avoid exposing sensitive data in logs or set `diff: false` / `no_log: true` on sensitive tasks.
 
-## 8. Những lựa chọn thực thi dễ bị hiểu sai
+## 8. Execution Options Commonly Misunderstood
 
-### 8.1. Task `when`, `tags` và `notify`
+### 8.1. Task `when`, `tags`, and `notify`
 
-- `when` là điều kiện của từng task (hoặc ngữ cảnh áp dụng) và được xét theo biến của host, giúp bỏ qua task không phù hợp. Không bảo đảm nội dung mà task phụ thuộc đã có nếu trước đó không chạy.
-- `tags` cho phép chọn phần công việc khi dùng `--tags` hoặc `--skip-tags`. Lọc task bằng tag có thể làm mất bước chuẩn bị bắt buộc; nên review luồng điều kiện và dependency khi chạy một phần playbook.
-- `notify` chỉ đánh dấu handler khi task **báo thay đổi**; đặt handler trong danh sách `handlers` không làm handler tự chạy. Có thể dùng `ansible.builtin.meta: flush_handlers` nếu cần tác động ngay trước các task sau đó, nhưng phải cân nhắc ảnh hưởng của việc reload/restart sớm.
+- `when` is a condition on an individual task (or enclosing context) evaluated against host variables, skipping tasks that do not apply. It does not guarantee dependent resources exist if earlier tasks did not run.
+- `tags` selects subsets of work via `--tags` or `--skip-tags`. Filtering tasks by tag can omit required preparation steps; review condition flows and dependencies when running partial playbooks.
+- `notify` marks a handler only when a task **reports a change**; placing a handler in `handlers` does not make it run automatically. You can use `ansible.builtin.meta: flush_handlers` if changes must take effect before later tasks, while weighing the impact of an early reload/restart.
 
-### 8.2. `roles` và các kiểu include/import
+### 8.2. `roles` and `include`/`import` Variants
 
-Nếu một play khai báo:
+If a play declares:
 
 ```yaml
-- name: Máy web có role trước các task trực tiếp
+- name: Web hosts with a role before direct tasks
   hosts: web
   gather_facts: true
   roles:
     - role: company.nginx
   tasks:
-    - name: Kiểm tra role đã hoàn tất
+    - name: Verify role completed
       ansible.builtin.debug:
-        msg: "Đã qua giai đoạn roles của play"
+        msg: "Passed play roles section"
 ```
 
-Các role ở khóa `roles` được xử lý trước danh sách `tasks` thông thường. Ngược lại, `ansible.builtin.include_role` trong `tasks` được đánh giá ở đúng vị trí task include xuất hiện, theo quy tắc include động; `import_role` mở rộng tĩnh và có đặc điểm khác về thời điểm phân tích/áp dụng tag. Trong thực tế cần hiểu loại import/include để dự đoán thứ tự và phạm vi tags/variables.
+Roles listed under `roles` execute before the regular `tasks` list. Conversely, `ansible.builtin.include_role` inside `tasks` is evaluated at the exact position the include task appears, following dynamic include rules; `import_role` expands statically and differs in parse timing and tag propagation. In practice, understand each import/include type to predict execution order, tags, and variable scope.
 
-### 8.3. Thay đổi host hoặc nơi chạy task
+### 8.3. Redirecting Hosts or Task Execution Location
 
-`hosts: web` chọn đối tượng play. Với `delegate_to: localhost` trong một task, Ansible có thể thực thi task đó trên control node trong khi ngữ cảnh task vẫn liên quan host thuộc play. `run_once` chỉ định task không chạy lặp trên mọi host của batch. Hai cơ chế này thường dùng cho load balancer hoặc thao tác API tập trung, nhưng cần thiết kế kỹ để tránh cập nhật quá sớm hoặc lặp khi dùng `serial`.
+`hosts: web` selects the play's target hosts. With `delegate_to: localhost` on a task, Ansible can execute that task on the control node while keeping the task's variable context tied to the play host. `run_once` specifies that a task should not repeat for every host in a batch. Both mechanisms are common for load balancers or centralized API calls, but require careful design to avoid premature updates or unintended repetition under `serial`.
 
-Khi có máy mới được tạo giữa play, Ansible không tự đưa máy đó vào tập host đang chạy. Có thể dùng `ansible.builtin.meta: refresh_inventory` để tải lại inventory, nhưng một **play tiếp theo** mới có thể chọn lại tập host theo pattern từ nguồn đã làm mới; refresh inventory không tự mở rộng tập host đã cố định của play hiện tại.
+When new machines are provisioned mid-play, Ansible does not automatically add them to the active host set. You can use `ansible.builtin.meta: refresh_inventory` to reload inventory, yet only a **subsequent play** can select hosts from the refreshed source using its pattern; refreshing inventory does not expand the fixed host set of the current play.
 
-## 9. Chẩn đoán theo giai đoạn thất bại
+## 9. Diagnosing Failures by Execution Stage
 
-| Dấu hiệu | Giai đoạn cần kiểm tra | Cách xác minh |
+| Symptom | Stage to Check | How to Verify |
 | --- | --- | --- |
-| `skipping: no hosts matched` | `hosts`, group và `--limit` | `ansible-inventory --graph`, `--list-hosts`, tên inventory đã chọn |
-| Host không kết nối được (`UNREACHABLE`) | Connection plugin, DNS/IP, port, account, key | `ansible_host`, `ansible_user`, SSH/WinRM, firewall và tuyến mạng |
-| Lỗi ngay lúc `Gathering Facts` | Python/interpreter, quyền hoặc fact gathering | `ansible_python_interpreter`, `become`, platform, kết nối |
-| `ansible_facts['os_family']` chưa xác định | `gather_facts: false`, facts chưa được thu thập | Bật gather phù hợp hoặc gọi `setup` trước |
-| `Missing sudo password` / `permission denied` | Nâng quyền | `become`, `become_method`, `ansible_become_user`, quyền sudo thực tế |
-| Task trên một host chạy trước host khác | `serial`, `forks`, `strategy` | Kiểm tra cấu hình song song và thứ tự batch |
-| Handler không chạy | Task không báo `changed`, handler không được notify hoặc host lỗi | Kiểm tra task result, tên `notify`, trạng thái host và điểm flush |
-| `post_tasks` lỗi dù task cấu hình đã chạy | Cấu hình tạo ra chưa hợp lệ hoặc điều kiện kiểm tra sai | Output `nginx -t`/log ứng dụng; sửa lỗi và chạy lại có kiểm soát |
-| Play 2 không chạy trên một host | Host thất bại/không thể truy cập trước đó hoặc khác pattern | Xem recap, host pattern và chiến lược xử lý lỗi |
+| `skipping: no hosts matched` | `hosts`, groups, and `--limit` | `ansible-inventory --graph`, `--list-hosts`, selected inventory file |
+| Host unreachable (`UNREACHABLE`) | Connection plugin, DNS/IP, port, account, key | `ansible_host`, `ansible_user`, SSH/WinRM, firewall, and network route |
+| Failure right at `Gathering Facts` | Python/interpreter, privileges, or fact gathering | `ansible_python_interpreter`, `become`, platform, connection |
+| `ansible_facts['os_family']` undefined | `gather_facts: false`, facts not collected | Enable gathering appropriately or call `setup` beforehand |
+| `Missing sudo password` / `permission denied` | Privilege escalation | `become`, `become_method`, `ansible_become_user`, actual sudo permissions |
+| Task on one host runs ahead of another | `serial`, `forks`, `strategy` | Inspect concurrency settings and batch order |
+| Handler did not run | Task did not report `changed`, handler not notified, or host failed | Check task result, `notify` name, host state, and flush points |
+| `post_tasks` fails even though config tasks ran | Generated configuration invalid or check condition wrong | Check `nginx -t`/app logs; fix errors and re-run with control |
+| Play 2 skips a host | Host failed/unreachable earlier or outside pattern | Inspect recap, host pattern, and error-handling strategy |
 
-Lệnh có thêm `-v` hoặc `-vv` có thể cho biết nhiều thông tin khi gỡ lỗi, nhưng output có thể chứa địa chỉ nội bộ hoặc dữ liệu nhạy cảm. Không tùy tiện bật logging chi tiết cho task chứa bí mật; sử dụng `no_log` ở nơi phù hợp và chỉ chia sẻ log đã được kiểm tra.
+Adding `-v` or `-vv` reveals more debugging details, though output may contain internal addresses or sensitive data. Do not casually turn on verbose logging for tasks handling secrets; use `no_log` where appropriate and share logs only after scrubbing.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1 — Chọn host.** Inventory có group `web = {web01, web02}` và `db = {db01}`. Play A dùng `hosts: web`, Play B dùng `hosts: db`. Nếu chạy với `--limit web01`, host nào nhận task ở hai play?
+**Question 1 — Selecting hosts.** Inventory has groups `web = {web01, web02}` and `db = {db01}`. Play A uses `hosts: web`, Play B uses `hosts: db`. If run with `--limit web01`, which hosts receive tasks in each play?
 
-**Câu 2 — Facts.** Một play có `gather_facts: false`, task đầu tiên đọc `ansible_facts['distribution']`. Điều gì có thể xảy ra? Viết cách bảo đảm task đó có dữ liệu phù hợp.
+**Question 2 — Facts.** A play has `gather_facts: false`, and its first task reads `ansible_facts['distribution']`. What can happen? Write how to ensure that task has the required data.
 
-**Câu 3 — Quyền.** `ansible_user` là `deployer`, play khai báo `become: true`, task riêng có `become: false`. Hai task này chạy dưới quyền nào nếu không có biến ưu tiên cao hơn? Khi nào sẽ gặp lỗi sudo?
+**Question 3 — Privileges.** `ansible_user` is `deployer`, the play declares `become: true`, and one task sets `become: false`. Under which user does each task run if no higher-precedence variable overrides it? When would sudo fail?
 
-**Câu 4 — Thứ tự.** Play có `pre_tasks` P, role R, `tasks` A và B, `post_tasks` Q. A báo `changed` và `notify` handler H. H sẽ được xét chạy ở giai đoạn nào nếu không có `flush_handlers` chủ động?
+**Question 4 — Order.** A play has `pre_tasks` P, role R, `tasks` A and B, and `post_tasks` Q. Task A reports `changed` and `notify`s handler H. At which stage will H be evaluated to run if no explicit `flush_handlers` is used?
 
-**Câu 5 — Song song.** Với 4 host, `serial: 2` và chiến lược mặc định `linear`, task A và B được điều phối thế nào? Vì sao không thể khẳng định một host nhất định luôn chạy trước host khác trong cùng batch?
+**Question 5 — Concurrency.** With 4 hosts, `serial: 2`, and the default `linear` strategy, how are tasks A and B scheduled? Why can you not guarantee a specific host always finishes ahead of another in the same batch?
 
-**Câu 6 — Vận hành an toàn.** Viết ba lệnh để (a) xem host mục tiêu, (b) kiểm tra cú pháp và (c) mô phỏng kèm diff cho duy nhất `web01`.
+**Question 6 — Safe operation.** Write three commands to (a) inspect target hosts, (b) check syntax, and (c) preview with diff for `web01` only.
 
-**Gợi ý đáp án:** (1) Play A chỉ chạy `web01`; Play B không có host phù hợp. (2) Có thể lỗi vì facts chưa được gather; bật `gather_facts: true` hoặc gọi `setup` trước khi đọc, không dựa ngầm vào cache. (3) Task được kế thừa become chạy dưới `root` theo cấu hình, task có `become: false` chạy bằng `deployer`; sudo lỗi khi account không có quyền hoặc thiếu credential cần thiết. (4) H được thông báo khi A đổi trạng thái và thông thường được xử lý tại checkpoint sau phần `roles`/`tasks`, trước `post_tasks`; sau `post_tasks` còn có checkpoint riêng nếu xuất hiện notify mới. (5) Hai batch, mỗi batch hai host; theo `linear` task A được điều phối trên các host của batch trước task B, với khả năng song song. (6) `ansible-playbook -i inventory.ini site.yml --list-hosts`; `ansible-playbook -i inventory.ini site.yml --syntax-check`; `ansible-playbook -i inventory.ini site.yml --limit web01 --check --diff`.
+**Suggested Answers:** (1) Play A runs only on `web01`; Play B has no matching hosts. (2) It may fail because facts were not gathered; enable `gather_facts: true` or call `setup` beforehand rather than relying implicitly on cache. (3) The task inheriting `become` runs as `root` per configuration, while the task with `become: false` runs as `deployer`; sudo fails if the account lacks permission or required credentials. (4) H is notified when A changes state and is normally processed at the checkpoint after `roles`/`tasks`, before `post_tasks`; after `post_tasks` there is another checkpoint if new notifications occur. (5) Two batches of two hosts each; under `linear`, task A is coordinated across hosts in the batch before task B, with parallel execution possible. (6) `ansible-playbook -i inventory.ini site.yml --list-hosts`; `ansible-playbook -i inventory.ini site.yml --syntax-check`; `ansible-playbook -i inventory.ini site.yml --limit web01 --check --diff`.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Playbooks introduction](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_intro.html)
 - [Ansible — Playbook keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html)

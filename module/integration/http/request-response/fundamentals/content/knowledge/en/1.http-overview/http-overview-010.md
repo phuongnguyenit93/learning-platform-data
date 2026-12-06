@@ -1,93 +1,93 @@
-# Khi phù hợp với yêu cầu–phản hồi và khi cần mô hình giao tiếp khác
+# When Request–Response Fits and When Another Communication Pattern Is Needed
 
-## 1. Bức tranh tổng thể: không phải mọi tác vụ đều nên chờ một HTTP response
+## 1. The Big Picture: Not Every Task Should Wait on One HTTP Response
 
-Giả sử một ứng dụng bán hàng có bốn chức năng:
+Suppose a retail application has four features:
 
-1. Khi mở trang sản phẩm, ứng dụng cần biết **giá và tồn kho hiện tại**.
-2. Khi nhấn “Đặt hàng”, khách cần biết **đơn đã tạo hay bị từ chối**.
-3. Khi yêu cầu xuất báo cáo tháng, công việc có thể chạy **vài phút**.
-4. Khi trạng thái thanh toán hoặc giao hàng đổi, nhiều hệ thống cần được **thông báo** và ứng dụng có thể cần cập nhật liên tục.
+1. When opening a product page, the app needs to know the **current price and stock**.
+2. When clicking "Place order", the customer needs to know **whether the order was created or rejected**.
+3. When requesting a monthly report export, the job may run for **several minutes**.
+4. When payment or delivery status changes, multiple systems need to be **notified** and the app may need continuous updates.
 
-Ở hai tình huống đầu, **HTTP request–response** thường phù hợp: client gửi request đến server và sử dụng response để quyết định bước tiếp theo. Nhưng với báo cáo chạy lâu, không nhất thiết bắt một request mở cho đến khi xuất xong file; với nhiều hệ thống cùng quan tâm một sự kiện, không nhất thiết yêu cầu bên phát sự kiện lần lượt gọi từng bên bằng một chuỗi HTTP request đồng bộ.
+In the first two situations, **HTTP request–response** usually fits well: the client sends a request to the server and uses the response to decide the next step. Yet for a long-running report, keeping one request open until the file finishes exporting is unnecessary; and when multiple systems care about one event, forcing the event producer to call each side sequentially with synchronous HTTP requests is unnecessary.
 
-**Câu hỏi quan trọng không phải “HTTP có làm được không?” mà là “mô hình nào diễn tả đúng phụ thuộc, thời gian và độ tin cậy của nghiệp vụ?”** HTTP vẫn có thể được dùng để khởi tạo tác vụ nền, polling, webhook, SSE và một số cơ chế streaming. Còn message queue hoặc publish–subscribe có thể dùng giao thức và hạ tầng khác.
+**The crucial question is not "Can HTTP do it?" but "Which model accurately expresses the dependencies, timing, and reliability of the business process?"** HTTP can still be used to initiate background jobs, polling, webhooks, SSE, and certain streaming mechanisms. Meanwhile, message queues or publish–subscribe may use other protocols and infrastructure.
 
-Trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, mục tiêu là hiểu hành trình HTTP qua URL, method, header, body, status, cache, redirect, phiên bản giao thức và kết nối, rồi biết **khi nào hành trình hỏi–đáp thông thường là đủ và khi nào cần bổ sung mô hình khác**.
+In the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module, the goal is to understand the HTTP journey through URL, method, headers, body, status, caching, redirects, protocol versions, and connections, and then know **when the ordinary Q&A journey suffices and when another pattern is needed**.
 
-### Thuật ngữ phải phân biệt
+### Terms to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Request–response** | Một lời yêu cầu được ghép với kết quả phản hồi thuộc lời yêu cầu ấy | `GET /v1/products/P-42` → `200 OK` |
-| **Phụ thuộc đồng bộ trong nghiệp vụ** | Bước tiếp theo cần biết kết quả bước trước | Chỉ xác nhận giỏ hàng sau khi server kiểm tra được giá |
-| **API bất đồng bộ trong chương trình** | Thread/event loop không cần bị chặn khi chờ I/O | Java `sendAsync()`, JavaScript `fetch()` |
-| **Xử lý nghiệp vụ nền** | Server nhận công việc rồi hoàn tất sau một hoặc nhiều lần tương tác | `POST /reports` → `202 Accepted` |
-| **Thông báo theo sự kiện** | Khi điều gì xảy ra, bên phát thông báo cho một hoặc nhiều bên quan tâm | `OrderPaid` đến dịch vụ hóa đơn và vận chuyển |
-| **Streaming** | Dữ liệu đến dần trong một luồng thay vì đợi toàn bộ nội dung mới dùng | SSE, video, response chia phần |
+| **Request–response** | One request paired with the response belonging to that request | `GET /v1/products/P-42` → `200 OK` |
+| **Business synchronous dependency** | The next step needs to know the previous step's result | Confirming cart only after server checks price |
+| **Programmatic asynchronous API** | Thread/event loop does not need to block while waiting on I/O | Java `sendAsync()`, JavaScript `fetch()` |
+| **Background business processing** | Server accepts work and finishes across one or more interactions | `POST /reports` → `202 Accepted` |
+| **Event-driven notification** | When something happens, the emitter notifies one or more interested parties | `OrderPaid` to billing and shipping services |
+| **Streaming** | Data arrives incrementally in a stream instead of waiting for all content before using | SSE, video, chunked responses |
 
-> **HTTP không bắt buộc mã client phải blocking.** Một request–response có thể được thực hiện bằng future/promise non-blocking; điều đó không tự biến nghiệp vụ thành một job nền. Ngược lại, client blocking vẫn có thể nhận `202` khi server mới chấp nhận một công việc dài.
+> **HTTP does not require client code to be blocking.** A request–response call can execute using non-blocking futures/promises; that does not automatically turn the business process into a background job. Conversely, a blocking client can still receive `202` when the server has merely accepted a long task.
 
-## 2. Trước khi chọn công nghệ, xác định loại quan hệ giữa hai bên
+## 2. Before Picking Technology, Identify the Relationship Between Both Sides
 
-Hãy trả lời sáu câu hỏi:
+Answer six questions:
 
-1. **Client có cần kết quả ngay để tiếp tục không?** Nếu thiếu kết quả thì không thể hoàn thành thao tác trên màn hình, hay có thể hiển thị “Đang xử lý”?
-2. **Thao tác dài bao lâu và biến động thế nào?** Vài chục mili giây, vài giây hay nhiều phút? Có nguy cơ vượt timeout của browser/gateway không?
-3. **Có bao nhiêu bên cần nhận kết quả?** Một client yêu cầu một server, hay nhiều dịch vụ độc lập cần cùng một sự kiện?
-4. **Bên nhận có phải online cùng thời điểm không?** Nếu bên nhận tạm dừng, thông điệp có cần được giữ để xử lý sau?
-5. **Cần loại bảo đảm nào?** Chỉ cần phản hồi nhanh, hay cần lưu bền, chống trùng, giữ thứ tự, theo dõi tiến độ và khả năng khôi phục?
-6. **Luồng dữ liệu theo hướng nào?** Client hỏi server, server đẩy cập nhật, hay hai bên trao đổi liên tục?
+1. **Does the client need the result immediately to continue?** Without the result, can the screen action not complete, or can it display "Processing"?
+2. **How long does the operation take and how variable is it?** Tens of milliseconds, a few seconds, or many minutes? Is there a risk of exceeding browser/gateway timeouts?
+3. **How many parties need the result?** One client asking one server, or multiple independent services needing the same event?
+4. **Must the receiver be online at the exact same moment?** If the receiver is temporarily down, must the message be retained for later processing?
+5. **What guarantees are needed?** Just a fast response, or durable persistence, deduplication, ordering, progress tracking, and recovery?
+6. **Which direction does data flow?** Client asking server, server pushing updates, or both sides exchanging continuously?
 
-Mỗi câu hỏi ảnh hưởng thiết kế. Ví dụ “xử lý rất nhanh” **không tự chứng minh** nên dùng request–response: nếu một sự kiện cần phát cho hàng chục dịch vụ độc lập, publish–subscribe vẫn có thể phù hợp. Tương tự, “công việc chạy lâu” không nhất thiết phải dùng một broker: một API `202` kết hợp job store và polling có thể đã đủ.
+Each question shapes design. For example, "very fast processing" **does not prove** request–response should be used: if an event needs broadcasting to dozens of independent services, publish–subscribe can still fit. Similarly, "long-running work" does not always require a broker: a `202` API combined with a job store and polling may suffice.
 
-### Ma trận lựa chọn ban đầu
+### Initial Selection Matrix
 
-| Nhu cầu nổi bật | Mô hình nên cân nhắc | Điểm phải kiểm tra |
+| Prominent need | Pattern to consider | What must be verified |
 |---|---|---|
-| Hỏi một thông tin cần ngay, xử lý nhanh | HTTP request–response `GET` | Timeout, cache, phân quyền, schema |
-| Gửi lệnh ngắn và cần kết quả xác nhận ngay | HTTP request–response `POST/PUT/PATCH` | Idempotency, nhất quán, lỗi nghiệp vụ |
-| Xử lý mất nhiều giây/phút, không thể giữ request lâu | HTTP `202` + job ID + polling/callback | Lưu trạng thái job, hết hạn, thất bại |
-| Gửi công việc cho worker có thể tạm offline | Durable queue + worker | Persist, ack, retry, dead-letter, khử trùng |
-| Một sự kiện cho nhiều hệ thống tiêu thụ | Publish–subscribe/event bus | Subscriber độc lập, version schema, ordering |
-| Bên thứ ba muốn được báo khi kết quả thay đổi | Webhook | Xác thực chữ ký, retry, duplicate, endpoint public |
-| Browser cần nhận cập nhật một chiều gần thời gian thực | SSE hoặc long polling | Kết nối lâu, reconnect, proxy/cache |
-| Hai phía trao đổi thường xuyên hai chiều | WebSocket | Session, heartbeat, authorization, delivery |
-| Tải dữ liệu liên tục, dung lượng lớn | HTTP streaming | Backpressure, memory, kết thúc giữa chừng |
+| Query info needed immediately, fast processing | HTTP request–response `GET` | Timeouts, caching, authorization, schema |
+| Send short command and need immediate confirmation | HTTP request–response `POST/PUT/PATCH` | Idempotency, consistency, business errors |
+| Processing takes many seconds/minutes, cannot hold request long | HTTP `202` + job ID + polling/callback | Job state persistence, expiration, failures |
+| Send work for a worker that may be temporarily offline | Durable queue + worker | Persistence, ack, retries, dead-letter, deduplication |
+| One event consumed by multiple systems | Publish–subscribe / event bus | Independent subscribers, schema versioning, ordering |
+| Third party wants notification when outcome changes | Webhook | Signature verification, retries, duplicates, public endpoint |
+| Browser needs near-real-time one-way updates | SSE or long polling | Long-lived connections, reconnects, proxies/caches |
+| Both sides exchange frequently bidirectionally | WebSocket | Sessions, heartbeats, authorization, delivery |
+| Continuous, high-volume data download | HTTP streaming | Backpressure, memory, mid-stream termination |
 
-Ma trận không thay thế thiết kế hợp đồng. Một sản phẩm có thể **kết hợp nhiều cơ chế**: HTTP để tạo đơn, queue để xử lý công việc nội bộ, webhook để nhận kết quả thanh toán và SSE để cập nhật màn hình.
+The matrix does not replace contract design. One product can **combine multiple mechanisms**: HTTP to create orders, queues for internal work, webhooks for payment results, and SSE to update the screen.
 
-## 3. Cây quyết định nhanh
+## 3. Quick Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Một thành phần cần tương tác với thành phần khác"] --> B{"Cần kết quả để tiếp tục ngay?"}
-    B -- "Có" --> C{"Thời gian xử lý phù hợp deadline HTTP?"}
-    C -- "Có" --> D["HTTP request–response"]
-    C -- "Không" --> E["202 + job resource + theo dõi kết quả"]
-    B -- "Không" --> F{"Cần giao công việc bền vững khi bên nhận offline?"}
-    F -- "Có" --> G["Durable queue / worker"]
-    F -- "Không" --> H{"Một sự kiện cho nhiều bên tiêu thụ?"}
-    H -- "Có" --> I["Publish–subscribe / event bus"]
-    H -- "Không" --> J{"Cần cập nhật đến client theo thời gian thực?"}
-    J -- "Một chiều" --> K["SSE / long polling / webhook tùy loại client"]
-    J -- "Hai chiều" --> L["WebSocket"]
-    J -- "Không" --> M["HTTP request–response hoặc xử lý nội bộ đơn giản"]
+    A["One component needs to interact with another"] --> B{"Need result immediately to continue?"}
+    B -- "Yes" --> C{"Processing time fits HTTP deadline?"}
+    C -- "Yes" --> D["HTTP request–response"]
+    C -- "No" --> E["202 + job resource + result tracking"]
+    B -- "No" --> F{"Need durable delivery while receiver offline?"}
+    F -- "Yes" --> G["Durable queue / worker"]
+    F -- "No" --> H{"One event consumed by multiple parties?"}
+    H -- "Yes" --> I["Publish–subscribe / event bus"]
+    H -- "No" --> J{"Need real-time updates pushed to client?"}
+    J -- "One-way" --> K["SSE / long polling / webhook depending on client type"]
+    J -- "Two-way" --> L["WebSocket"]
+    J -- "No" --> M["HTTP request–response or simple internal processing"]
 ```
 
-Cây trên nhằm **định hướng hỏi tiếp**, không phải thuật toán bắt buộc. Chẳng hạn công việc nền được kích hoạt bằng HTTP rồi đưa vào queue; kết quả của queue lại được đẩy ra SSE. Ngược lại, hệ thống nhỏ có thể triển khai ổn định bằng HTTP + database mà chưa cần broker.
+The tree is meant to **guide follow-up questions**, not serve as a rigid algorithm. For instance, background work can be triggered by HTTP and placed onto a queue; queue results are then pushed out over SSE. Conversely, a small system can run reliably on HTTP + database without needing a broker yet.
 
-## 4. Khi request–response là lựa chọn phù hợp
+## 4. When Request–Response Is the Right Fit
 
-Request–response đặc biệt hiệu quả khi:
+Request–response is particularly effective when:
 
-- Có **một bên chủ động yêu cầu** và một bên chịu trách nhiệm trả lời rõ ràng.
-- Thao tác có thể hoàn thành trong một **thời hạn chờ hợp lý**, đủ để người dùng hoặc dịch vụ gọi sử dụng kết quả.
-- Client cần status và representation **ngay trong cùng một lượt tương tác**.
-- Có hợp đồng URL, method, headers, body, schema và status code dễ mô tả, kiểm thử, ghi log.
-- Bên nhận có thể được gọi trực tiếp và hệ thống chấp nhận mức **phụ thuộc về khả dụng tại thời điểm gọi**.
+- There is **one active requester** and one clearly responsible responder.
+- The operation can finish within a **reasonable wait deadline**, fast enough for the user or calling service to use the result.
+- The client needs status and representation **within the same interaction turn**.
+- The URL, method, headers, body, schema, and status code contract is easy to describe, test, and log.
+- The receiver can be called directly and the system accepts **availability coupling at call time**.
 
-Ví dụ đọc sản phẩm:
+Product read example:
 
 ```http
 GET /v1/products/P-42?currency=VND HTTP/1.1
@@ -105,19 +105,19 @@ ETag: "p42-v4"
 {"id":"P-42","price":120000,"currency":"VND","available":3}
 ```
 
-Ở lượt gọi này, client cần dữ liệu để vẽ trang. `200 OK` là **kết quả HTTP**; `Content-Type` hướng dẫn cách đọc body; `Cache-Control` và `ETag` giúp quyết định tái sử dụng hay xác thực lại representation.
+In this call, the client needs data to render the page. `200 OK` is the **HTTP result**; `Content-Type` guides body reading; `Cache-Control` and `ETag` help decide whether to reuse or revalidate the representation.
 
-Một request tới URL có scheme `https` có thể đi qua DNS, kết nối/TLS, proxy hoặc gateway trước khi tới server. **Không phải mỗi request cần mở một kết nối mới**: HTTP/1.1 có thể tái sử dụng TCP, HTTP/2 multiplex nhiều stream qua TCP, còn HTTP/3 dùng QUIC/TLS 1.3 trên UDP. Khác biệt truyền tải không thay đổi ý định đọc dữ liệu của `GET`.
+A request to an `https` URL may traverse DNS, connection/TLS, proxy, or gateway before reaching the server. **Not every request needs a new connection**: HTTP/1.1 can reuse TCP, HTTP/2 multiplexes multiple streams over TCP, and HTTP/3 uses QUIC/TLS 1.3 over UDP. Transport differences do not alter `GET`'s data-reading intent.
 
-### Request–response không đồng nghĩa kết quả luôn thành công
+### Request–Response Does Not Mean Results Always Succeed
 
-Một API đọc sản phẩm có thể trả `404 Not Found` nếu ID không tồn tại, `401 Unauthorized` khi cần xác thực, `403 Forbidden` khi không được phép, `429 Too Many Requests` nếu vượt giới hạn, hoặc `503 Service Unavailable` nếu tạm không sẵn sàng. Đó vẫn là **response HTTP hợp lệ ở cấp giao thức** và client nên xử lý theo status cùng schema lỗi.
+A product-read API can return `404 Not Found` if the ID does not exist, `401 Unauthorized` when authentication is required, `403 Forbidden` when disallowed, `429 Too Many Requests` when rate limits are exceeded, or `503 Service Unavailable` when temporarily unavailable. Those are still **valid HTTP responses at the protocol level**, and the client should handle them according to status and error schema.
 
-Lỗi DNS, TLS handshake hoặc mất kết nối có thể xảy ra **trước khi có HTTP response**; khi đó client chỉ có exception/lỗi truyền tải, không có mã HTTP để đọc.
+DNS, TLS handshake, or connection drop errors can happen **before an HTTP response exists**; in that case the client only gets an exception/transport error, with no HTTP code to read.
 
-## 5. Khi thao tác ghi cần một câu trả lời xác nhận
+## 5. When a Write Operation Needs a Confirmation Answer
 
-Ví dụ khách đặt mua hai cuốn. Client gửi:
+For example, a customer orders two notebooks. The client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -129,7 +129,7 @@ Idempotency-Key: checkout-P42-501
 {"sku":"P-42","quantity":2}
 ```
 
-Server thực hiện kiểm tra quyền, xác thực payload, lấy giá và tồn kho **hiện tại**, rồi tạo đơn nếu hợp lệ. Khi tạo thành công:
+The server checks permissions, validates the payload, fetches **current** price and stock, and creates the order if valid. When creation succeeds:
 
 ```http
 HTTP/1.1 201 Created
@@ -140,29 +140,29 @@ Cache-Control: no-store
 {"id":"O-501","status":"pending_payment","total":240000,"currency":"VND"}
 ```
 
-Ở đây request–response phù hợp nếu nghiệp vụ tạo một đơn cơ bản **có thể hoàn tất nhanh trong deadline**. Client có thể lập tức xác nhận “Đơn `O-501` đã được tạo”. Tuy nhiên **`201 Created` không có nghĩa đã thanh toán hay đã giao hàng**; trường `pending_payment` diễn đạt trạng thái nghiệp vụ.
+Here request–response fits if basic order creation **can finish quickly within the deadline**. The client can immediately confirm "Order `O-501` has been created". However, **`201 Created` does not mean paid or delivered**; the `pending_payment` field expresses business state.
 
-Nếu không đủ hàng, API giả định có thể trả `409 Conflict` cùng thông tin lỗi. Nếu payload sai cấu trúc, `400 Bad Request` có thể phù hợp; `422 Unprocessable Content` thường dùng cho nội dung đúng cú pháp nhưng không xử lý được theo quy tắc đã công bố. Cách chọn cụ thể cần nhất quán trong hợp đồng.
+If stock is insufficient, the hypothetical API may return `409 Conflict` with error info. If the payload is structurally invalid, `400 Bad Request` may fit; `422 Unprocessable Content` is often used for syntactically valid content that cannot be processed per published rules. The exact choice must be consistent in the contract.
 
-**Header `Idempotency-Key` trong ví dụ không tự chống trùng.** Nó chỉ có tác dụng nếu API hỗ trợ cách lưu khóa, đối chiếu nội dung, phạm vi và thời hạn hiệu lực. Lý do cần cơ chế này không biến mất khi dùng giao tiếp bất đồng bộ.
+**The `Idempotency-Key` header in the example does not prevent duplicates on its own.** It works only if the API supports storing keys, matching contents, scope, and expiration windows. The need for this mechanism does not vanish when using asynchronous communication.
 
-## 6. Những dấu hiệu request–response trực tiếp bắt đầu trở nên kém phù hợp
+## 6. Signs Direct Request–Response Is Becoming a Poor Fit
 
-| Dấu hiệu | Rủi ro nếu cứ giữ một request chờ | Hướng cân nhắc |
+| Symptom | Risk of keeping a single request waiting | Direction to consider |
 |---|---|---|
-| Công việc kéo dài hơn timeout client/gateway | Client timeout dù server có thể vẫn xử lý | `202` + job ID, polling/webhook |
-| Bên nhận thường offline theo đợt | Lời gọi trực tiếp thất bại, phải gọi lại thủ công | Queue bền vững |
-| Nhiều dịch vụ phải nhận cùng sự kiện | Producer phụ thuộc vào thời gian phản hồi của từng subscriber | Pub-sub/event bus |
-| Mỗi thay đổi cần đẩy ngay lên trình duyệt | Polling ngắn tạo request lặp lại và overhead | SSE/WebSocket tùy chiều dữ liệu |
-| Luồng dữ liệu dài hoặc sinh ra liên tục | Chờ nhận toàn bộ body mới xử lý gây chậm và tốn bộ nhớ | Streaming/backpressure |
-| Chuỗi A → B → C → D kéo dài | Độ trễ cộng dồn, lỗi một dịch vụ lan sang toàn chuỗi | Tách bước, cache, queue, điều phối hoặc fallback |
-| Cần bảo đảm kết quả về sau dù caller rời đi | Kết nối HTTP ngắt làm client mất ngữ cảnh | Tài nguyên job, durable store, correlation ID |
+| Work exceeds client/gateway timeouts | Client times out even though server may still process | `202` + job ID, polling/webhook |
+| Receiver is frequently offline in batches | Direct calls fail, requiring manual retries | Durable queue |
+| Multiple services must receive the same event | Producer depends on each subscriber's response time | Pub-sub/event bus |
+| Every change must be pushed immediately to browsers | Short polling creates repeated requests and overhead | SSE/WebSocket depending on data direction |
+| Long or continuously generated data streams | Waiting for the entire body slows response and consumes memory | Streaming/backpressure |
+| Deep chain A → B → C → D | Latency adds up, one service's failure cascades across the chain | Split steps, cache, queue, orchestration, or fallback |
+| Need guaranteed eventual result even if caller leaves | Dropped HTTP connection makes client lose context | Job resource, durable store, correlation ID |
 
-Đừng mặc định dùng queue chỉ vì request chậm. Nếu lỗi do truy vấn chưa được tối ưu, thiếu index hoặc connection pool bị nghẽn, **đổi mô hình giao tiếp không làm tài nguyên server tự nhanh hơn**. Phải phân tích độ trễ và hợp đồng trước khi thay đổi kiến trúc.
+Do not switch to a queue by default simply because a request is slow. If the fault is an unoptimized query, missing index, or congested connection pool, **changing communication models will not make server resources faster on their own**. Analyze latency and contracts before changing architecture.
 
-## 7. Mô hình `202 Accepted` + job resource: tách việc chờ và việc xử lý
+## 7. The `202 Accepted` + Job Resource Pattern: Decoupling Waiting from Processing
 
-Khi tác vụ tạo báo cáo mất vài phút, một lượt request–response có thể **chỉ xác nhận server đã tiếp nhận**:
+When report generation takes several minutes, a single request–response exchange can **simply confirm the server accepted the request**:
 
 ```http
 POST /v1/reports HTTP/1.1
@@ -183,9 +183,9 @@ Cache-Control: no-store
 {"jobId":"J-42","status":"queued"}
 ```
 
-**`202 Accepted` không xác nhận báo cáo đã tạo xong.** API ví dụ chọn cách trả ID job và URI theo dõi, nhưng HTTP không bắt buộc mọi response `202` phải chứa cùng schema hoặc `Location`. Những quy tắc ấy phải nằm trong hợp đồng API.
+**`202 Accepted` does not confirm the report has finished generating.** The example API chooses to return a job ID and tracking URI, yet HTTP does not force every `202` response to contain the same schema or `Location`. Those rules must live in the API contract.
 
-Client tiếp tục hỏi:
+The client continues querying:
 
 ```http
 GET /v1/jobs/J-42 HTTP/1.1
@@ -202,7 +202,7 @@ Cache-Control: no-store
 {"jobId":"J-42","status":"running","progress":60}
 ```
 
-Khi hoàn thành, body có thể trở thành:
+Upon completion, the body can become:
 
 ```json
 {
@@ -212,7 +212,7 @@ Khi hoàn thành, body có thể trở thành:
 }
 ```
 
-### Chuỗi tương tác
+### Interaction Sequence
 
 ```mermaid
 sequenceDiagram
@@ -222,71 +222,71 @@ sequenceDiagram
     participant Q as Job store / queue
     participant W as Worker
     C->>A: POST /reports
-    A->>Q: Ghi nhận job J-42 bền vững
+    A->>Q: Persist job J-42 durably
     A-->>C: 202 Accepted + J-42
-    W->>Q: Lấy job
-    W->>W: Tạo báo cáo
+    W->>Q: Pick up job
+    W->>W: Generate report
     C->>A: GET /jobs/J-42
     A-->>C: 200 + running
-    W->>Q: Cập nhật completed và kết quả
+    W->>Q: Update completed and result
     C->>A: GET /jobs/J-42
     A-->>C: 200 + completed + resultUrl
 ```
 
-Phần quyết định của thiết kế là **lưu công việc đủ bền trước khi cam kết đã nhận**. Nếu API trả `202` khi chỉ đặt job trong RAM rồi process chết, người dùng có thể có ID nhưng công việc mất. Cần quy định trạng thái `queued`, `running`, `completed`, `failed`, `cancelled` (nếu có), thời hạn lưu kết quả, quyền truy cập và xử lý job bị kẹt.
+The decisive part of the design is **persisting the job durably before promising receipt**. If the API returns `202` after placing the job only in RAM and the process dies, the user has an ID while the work is lost. You must define states `queued`, `running`, `completed`, `failed`, `cancelled` (if any), result retention, access permissions, and stuck-job handling.
 
-### Khi polling là lựa chọn hợp lý
+### When Polling Is a Reasonable Choice
 
-Polling phù hợp khi client chủ động cần kiểm tra trạng thái, số tác vụ không quá lớn và chấp nhận phát hiện hoàn tất sau một khoảng trễ. Client nên:
+Polling works well when the client actively needs to check status, task volume is not excessive, and detecting completion after a slight delay is acceptable. The client should:
 
-1. Đọc trạng thái và ngừng ngay khi đạt trạng thái cuối.
-2. Chờ một khoảng đủ lớn giữa các lần hỏi; có thể tăng dần khi chưa xong.
-3. Đặt deadline tổng và giới hạn số lần hỏi.
-4. Tôn trọng `Retry-After` nếu API trả gợi ý thích hợp.
-5. Phân quyền truy cập tài nguyên job và không tiết lộ kết quả của người khác.
+1. Read the status and stop immediately upon reaching a terminal state.
+2. Wait a sufficiently long interval between polls; optionally back off gradually while unfinished.
+3. Set an overall deadline and maximum poll count.
+4. Respect `Retry-After` if the API returns an appropriate hint.
+5. Enforce authorization on the job resource and avoid leaking other users' results.
 
-## 8. Durable queue: khi cần nhận việc ngay cả lúc worker chưa sẵn sàng
+## 8. Durable Queues: Accepting Work Even When Workers Are Unavailable
 
-Một hệ thống xuất hóa đơn không nhất thiết bắt Order service gọi Billing service trực tiếp trong lúc tạo đơn. Order service có thể **ghi yêu cầu vào queue**, rồi worker xử lý khi đủ tài nguyên:
+An invoicing system does not need to force the Order service to call the Billing service directly during order creation. The Order service can **enqueue the request**, and a worker processes it when capacity is available:
 
 ```mermaid
 flowchart LR
     C["Client"] -->|HTTP POST /orders| O["Order API"]
-    O -->|"Ghi đơn + sự kiện/giao việc an toàn"| Q[("Durable queue")]
+    O -->|"Write order + safe event/task"| Q[("Durable queue")]
     Q --> W["Billing worker"]
     W --> B[("Billing DB")]
-    O -->|"201 Created hoặc 202 theo hợp đồng"| C
+    O -->|"201 Created or 202 per contract"| C
 ```
 
-Với queue bền vững, một worker tạm dừng không nhất thiết khiến producer phải đợi nó xử lý xong. **Nhưng việc API trả cho client phải diễn đạt đúng mức đã cam kết**:
+With a durable queue, a temporarily paused worker does not force the producer to wait for it to finish. **Yet what the API returns to the client must accurately express the level of commitment**:
 
-- `201 Created` có thể phù hợp nếu tài nguyên đơn đã thực sự được tạo, còn hóa đơn là bước sau.
-- `202 Accepted` phù hợp nếu API chỉ tiếp nhận một công việc tạo đơn mà kết quả tạo đơn còn chưa chắc hoàn tất.
-- Việc publisher được broker **ack đã nhận message** không đồng nghĩa **consumer đã hoàn thành nghiệp vụ**.
+- `201 Created` can fit if the order resource was genuinely created and invoicing is a downstream step.
+- `202 Accepted` fits if the API merely accepted an order-creation job whose order creation is not yet guaranteed complete.
+- Having a publisher receive a broker **ack confirming message receipt** does not mean **the consumer finished the business work**.
 
-### Queue giải quyết gì và không giải quyết gì?
+### What Do Queues Solve and What Do They Not?
 
-| Điểm mạnh | Chi phí/rủi ro phải quản lý |
+| Strengths | Costs/risks to manage |
 |---|---|
-| Tách producer khỏi việc worker đang online | Cần vận hành broker và theo dõi backlog |
-| Có thể lưu công việc khi worker tạm ngừng | Cần chính sách lưu giữ, dung lượng và thông điệp lỗi |
-| Điều tiết tốc độ xử lý ở consumer | Có thể tạo độ trễ và dữ liệu chưa nhất quán giữa dịch vụ |
-| Retry khi xử lý tạm thời lỗi | Consumer có thể nhận lại message → cần **idempotent handler** |
-| Mở rộng nhiều worker | Thứ tự xử lý và tranh chấp tài nguyên không tự bảo đảm |
+| Decouples producer from whether workers are online | Requires operating a broker and monitoring backlog |
+| Can buffer work while workers are temporarily down | Requires retention, capacity, and dead-letter policies |
+| Smooths processing pace at consumers | Can introduce latency and temporary inconsistency across services |
+| Retries on transient processing errors | Consumers can receive duplicate messages → need **idempotent handlers** |
+| Scales out multiple workers | Processing order and resource contention are not automatically guaranteed |
 
-Nhiều broker/kiểu subscription thường cung cấp **at-least-once delivery** theo cấu hình: một message có thể được gửi lại nếu ack bị mất hoặc consumer chết sau khi ghi dữ liệu nhưng trước khi ack. Consumer phải chấp nhận **duplicate**. “Exactly once” ở mức giao hàng hoặc xử lý toàn nghiệp vụ là bảo đảm phức tạp, không được tự suy ra chỉ từ việc dùng queue.
+Many brokers/subscription modes provide **at-least-once delivery** by configuration: a message can be redelivered if an ack is lost or a consumer dies after writing data yet before acking. Consumers must tolerate **duplicates**. "Exactly once" at delivery or full business level is a complex guarantee and must not be assumed merely from using a queue.
 
-### Transactional outbox
+### Transactional Outbox
 
-Nếu Order API ghi đơn vào database rồi phát message sang broker bằng hai thao tác riêng, có cửa sổ lỗi: **đơn đã ghi nhưng sự kiện chưa phát**, hoặc sự kiện đã phát nhưng transaction đơn bị rollback. Mẫu **transactional outbox** giải quyết bằng cách ghi cả dữ liệu nghiệp vụ và bản ghi sự kiện vào **cùng một transaction database**, sau đó một relay chuyển sự kiện sang broker và có thể thử lại.
+If the Order API writes the order to a database and publishes a message to a broker in two separate operations, a failure window exists: **the order was written but the event was not published**, or the event was published yet the order transaction rolled back. The **transactional outbox** pattern solves this by writing both the business data and the event record in **the same database transaction**, after which a relay forwards events to the broker and can retry.
 
-Relay vẫn có thể phát sự kiện trùng, nên consumer tiếp tục cần khử trùng lặp. Outbox tăng độ tin cậy việc phát sự kiện, nhưng không tạo một transaction nguyên tử xuyên mọi dịch vụ tiêu thụ.
+The relay can still emit duplicate events, so consumers still need deduplication. Outbox improves event-publishing reliability, yet does not create an atomic transaction across every consuming service.
 
-## 9. Publish–subscribe: một sự kiện cho nhiều bên quan tâm
+## 9. Publish–Subscribe: One Event for Multiple Interested Parties
 
-Khi đơn được thanh toán, nhiều dịch vụ có thể cần biết: giao hàng, hóa đơn, gửi email, analytics. Nếu Payment service gọi từng dịch vụ bằng HTTP theo thứ tự, nó trở thành nơi phụ thuộc trực tiếp vào từng bên.
+When an order is paid, multiple services may need to know: shipping, billing, email, analytics. If the Payment service calls each service sequentially over HTTP, it becomes directly coupled to every party.
 
-Với publish–subscribe, Payment service phát sự kiện `OrderPaid`:
+With publish–subscribe, the Payment service emits an `OrderPaid` event:
 
 ```mermaid
 flowchart LR
@@ -297,7 +297,7 @@ flowchart LR
     E --> A["Analytics consumer"]
 ```
 
-Những bên nhận có thể triển khai và mở rộng độc lập hơn, tùy loại broker. Nhưng một sự kiện có thể được nhận nhiều lần hoặc lệch thứ tự; producer và consumer phải có hợp đồng rõ:
+Subscribers can be deployed and scaled more independently, depending on the broker. However, an event may arrive multiple times or out of order; producers and consumers must have a clear contract:
 
 ```json
 {
@@ -310,39 +310,39 @@ Những bên nhận có thể triển khai và mở rộng độc lập hơn, t�
 }
 ```
 
-Đây là schema minh họa. Consumer cần phân biệt `eventId` (để tránh xử lý trùng) với `orderId` (định danh tài nguyên nghiệp vụ), xác thực nguồn, kiểm tra phiên bản schema và xử lý sự kiện đến trễ.
+This is an illustrative schema. Consumers need to distinguish `eventId` (to avoid duplicate processing) from `orderId` (the business resource identifier), verify the source, validate schema versions, and handle late-arriving events.
 
-**Queue và pub-sub có thể cùng xuất hiện:** một topic phát cho nhiều nhóm consumer; trong mỗi nhóm, một queue hoặc cơ chế consumer group phân phối tải. Cụ thể phụ thuộc broker. Không được coi mọi broker đều có cùng bảo đảm thứ tự, lưu giữ hoặc replay.
+**Queues and pub-sub can appear together:** a topic broadcasts to multiple consumer groups; within each group, a queue or consumer-group mechanism distributes load. Exact behavior depends on the broker. Never assume every broker offers identical ordering, retention, or replay guarantees.
 
-### Event hay command?
+### Event or Command?
 
-Đây là khác biệt cần biết khi thiết kế:
+This is a key distinction in design:
 
-- **Command:** “Hãy tạo hóa đơn cho đơn `O-501`”, thường có một bên chịu trách nhiệm thực hiện.
-- **Event:** “Đơn `O-501` đã được thanh toán”, mô tả **điều đã xảy ra** và có thể được nhiều bên tiêu thụ.
+- **Command:** "Create an invoice for order `O-501`", typically with one party responsible for executing it.
+- **Event:** "Order `O-501` was paid", describing **something that happened** and consumable by multiple parties.
 
-Đặt tên message theo sự kiện đã xảy ra giúp giảm phụ thuộc vào ý định nội bộ của subscriber. Một event không nên có nghĩa “bên nhận phải làm X ngay lập tức” trừ khi hợp đồng quy định rõ trách nhiệm đó.
+Naming messages after things that occurred reduces coupling to subscribers' internal intent. An event should not mean "the receiver must do X right away" unless the contract explicitly assigns that responsibility.
 
-## 10. Webhook: nhận thông báo từ hệ thống khác qua HTTP
+## 10. Webhooks: Receiving Notifications from Another System Over HTTP
 
-Webhook phù hợp với tích hợp **backend-to-backend** khi bên cung cấp dịch vụ chủ động gọi endpoint mà bên nhận đã đăng ký. Ví dụ cổng thanh toán gửi sự kiện kết quả về API của cửa hàng:
+Webhooks fit **backend-to-backend** integration when a service provider proactively calls an endpoint registered by the receiver. For example, a payment gateway sends outcome events to the store's API:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant S as Cổng thanh toán
-    participant W as Webhook endpoint cửa hàng
+    participant S as Payment gateway
+    participant W as Store webhook endpoint
     participant D as Database / queue
-    S->>W: POST /webhooks/payments + sự kiện
-    W->>W: Kiểm tra chữ ký, thời gian, eventId
-    W->>D: Ghi nhận sự kiện bền vững
+    S->>W: POST /webhooks/payments + event
+    W->>W: Verify signature, timestamp, eventId
+    W->>D: Record event durably
     W-->>S: 204 No Content
-    Note over D: Xử lý cập nhật đơn độc lập
+    Note over D: Process order update independently
 ```
 
-Webhook **vẫn là HTTP request–response**, chỉ khác bên nào đóng vai client trong lời gọi callback. Hệ thống thanh toán (sender) là client đối với URL webhook của cửa hàng (receiver); receiver trả status để sender biết **việc giao sự kiện** thành công theo hợp đồng.
+A webhook **is still HTTP request–response**, differing only in which side plays the client role in the callback call. The payment system (sender) is the client to the store's webhook URL (receiver); the receiver returns a status so the sender knows **event delivery** succeeded per contract.
 
-Một request mẫu:
+Sample request:
 
 ```http
 POST /webhooks/payments HTTP/1.1
@@ -355,48 +355,48 @@ X-Signature: <signature>
 {"eventId":"evt_501_paid","type":"OrderPaid","orderId":"O-501"}
 ```
 
-Những header `X-*` chỉ là **quy ước ví dụ**, không phải header HTTP chuẩn chung cho mọi nhà cung cấp. Mỗi dịch vụ thanh toán có cơ chế chữ ký và định dạng event riêng.
+Those `X-*` headers are strictly **example conventions**, not standard HTTP headers shared by every provider. Each payment provider has its own signature scheme and event format.
 
-### Nguyên tắc webhook an toàn
+### Safe Webhook Principles
 
-1. **Xác thực nguồn gửi:** kiểm tra chữ ký HMAC/chữ ký số theo tài liệu provider trên **raw body** và dữ liệu đã quy định; không tin header do bên ngoài tự khai.
-2. **Chống replay:** kiểm tra timestamp, cửa sổ hợp lệ và `eventId` duy nhất.
-3. **Chống xử lý trùng:** lưu sự kiện đã xử lý; provider có thể thử gửi lại cùng event khi không nhận ack.
-4. **Ack nhanh sau khi nhận bền vững:** trả mã `2xx` theo hợp đồng sau khi đã đủ tin cậy để không làm mất sự kiện; đẩy xử lý dài vào job/queue.
-5. **Dùng HTTPS và giới hạn dữ liệu:** không ghi secret vào log; kiểm tra kích thước và schema payload.
-6. **Đừng tin thứ tự:** cùng một đơn có thể có nhiều event đến không theo thứ tự phát; cần kiểm tra trạng thái và quy tắc chuyển trạng thái hợp lệ.
+1. **Authenticate the sender:** verify HMAC/digital signatures per provider docs over the **raw body** and specified fields; do not trust self-asserted external headers.
+2. **Prevent replay:** check timestamps, validity windows, and unique `eventId`.
+3. **Prevent duplicate processing:** store processed events; providers may resend the same event when they fail to receive an ack.
+4. **Ack quickly after durable receipt:** return `2xx` per contract once reliably persisted so events are not lost; offload heavy processing to a job/queue.
+5. **Use HTTPS and bound inputs:** do not log secrets; enforce payload size limits and schema validation.
+6. **Do not trust ordering:** a single order may receive multiple events out of emission order; check current state and valid state transitions.
 
-**Một response `204` từ webhook có thể chỉ xác nhận receiver đã ghi nhận sự kiện**, chứ không phải đã hoàn tất toàn bộ xử lý hóa đơn hoặc giao hàng. Sender và receiver phải thống nhất ý nghĩa mã `2xx` và retry khi nhận `5xx`/timeout.
+**A `204` response from a webhook may only confirm the receiver recorded the event**, not that all invoicing or shipping work is complete. Sender and receiver must agree on the meaning of `2xx` codes and retries upon `5xx`/timeouts.
 
-## 11. Polling và long polling: hai cách client hỏi cập nhật
+## 11. Polling and Long Polling: Two Ways Clients Ask for Updates
 
-**Polling thông thường:** client cứ một khoảng thời gian gửi `GET` hỏi trạng thái:
+**Standard polling:** the client sends `GET` at intervals to query status:
 
 ```text
 GET /v1/jobs/J-42 → 200 {"status":"running"}
-chờ
+wait
 GET /v1/jobs/J-42 → 200 {"status":"running"}
-chờ
+wait
 GET /v1/jobs/J-42 → 200 {"status":"completed"}
 ```
 
-Ưu điểm là đơn giản, dùng hạ tầng HTTP thông thường. Nhược điểm là nhiều request trả cùng một kết quả, đặc biệt khi polling rất ngắn hoặc có hàng nghìn client.
+Pros: simple, uses standard HTTP infrastructure. Cons: many requests return the same result, especially with tight intervals or thousands of clients.
 
-**Long polling:** client gửi request, server có thể giữ request mở trong một thời hạn để chờ thay đổi. Khi có thay đổi hoặc đến ngưỡng chờ, server trả response; client gửi request tiếp nếu vẫn muốn theo dõi. Nó vẫn dùng **các lượt request–response riêng**, nhưng giảm số lần gọi vô ích khi ít thay đổi.
+**Long polling:** the client sends a request, and the server may hold the request open up to a timeout waiting for a change. When a change occurs or the timeout expires, the server returns a response; the client sends another request if it still wants to listen. It still uses **separate request–response turns**, yet reduces useless calls when changes are infrequent.
 
-| Tiêu chí | Polling ngắn | Long polling |
+| Criterion | Short polling | Long polling |
 |---|---|---|
-| Số request khi ít cập nhật | Có thể nhiều | Thường ít hơn |
-| Độ trễ nhận thay đổi | Phụ thuộc chu kỳ | Có thể thấp hơn khi server trả ngay lúc đổi |
-| Server giữ request lâu | Không cần | Có, cần quản lý timeout và tài nguyên |
-| Triển khai client | Dễ | Cần điều khiển vòng request và reconnect |
-| Hạ tầng proxy | Thường đơn giản | Phải kiểm tra timeout và buffer ở proxy |
+| Request count when updates are sparse | Can be high | Usually lower |
+| Latency to detect changes | Depends on interval | Can be lower when server responds immediately on change |
+| Server holding requests open | Not needed | Yes, needs timeout and resource management |
+| Client implementation | Easy | Needs request loop and reconnect control |
+| Proxy infrastructure | Usually straightforward | Must check proxy timeouts and buffering |
 
-Trong cả hai cách, client cần giới hạn số request đồng thời, không để hai vòng polling cùng chạy sau một lần reconnect, và dừng khi người dùng rời màn hình hoặc công việc đạt trạng thái cuối.
+In both approaches, the client should limit concurrent requests, avoid two polling loops running after a reconnect, and stop when the user leaves the screen or the job reaches a terminal state.
 
-## 12. SSE: server gửi nhiều cập nhật trên một HTTP response
+## 12. SSE: Server Sends Multiple Updates Over One HTTP Response
 
-Với tiến độ báo cáo cần cập nhật lên browser, **Server-Sent Events (SSE)** cho phép server gửi các sự kiện theo luồng một chiều đến client:
+For report progress needing to update in a browser, **Server-Sent Events (SSE)** lets the server stream one-way events to the client:
 
 ```http
 GET /v1/jobs/J-42/events HTTP/1.1
@@ -405,7 +405,7 @@ Accept: text/event-stream
 
 ```
 
-Response rút gọn:
+Abbreviated response:
 
 ```http
 HTTP/1.1 200 OK
@@ -426,63 +426,63 @@ data: {"jobId":"J-42","resultUrl":"/v1/reports/R-42/download"}
 
 ```
 
-Trong SSE, body **không phải một JSON duy nhất**; nó là chuỗi record theo định dạng `text/event-stream`, mỗi record tách bằng dòng trống. Kết nối có thể tồn tại lâu, và client xử lý sự kiện theo thời gian mà không cần chờ response kết thúc.
+In SSE, the body **is not a single JSON**; it is a sequence of records in `text/event-stream` format, each record separated by a blank line. The connection can remain open for a long time, and the client processes events over time without waiting for the response to finish.
 
-Browser có API `EventSource`:
+Browsers provide the `EventSource` API:
 
 ```javascript
 const source = new EventSource("/v1/jobs/J-42/events");
 
 source.addEventListener("progress", event => {
   const data = JSON.parse(event.data);
-  console.log("Tiến độ:", data.progress);
+  console.log("Progress:", data.progress);
 });
 
 source.addEventListener("completed", event => {
   const data = JSON.parse(event.data);
-  console.log("Tải báo cáo tại:", data.resultUrl);
+  console.log("Download report at:", data.resultUrl);
   source.close();
 });
 
 source.onerror = () => {
-  console.log("Kết nối SSE gián đoạn; kiểm tra chính sách reconnect");
+  console.log("SSE connection interrupted; check reconnect policy");
 };
 ```
 
-**SSE phù hợp với luồng server → client** như tiến độ, giá thời gian thực hoặc thông báo. Với browser, `EventSource` có cơ chế reconnect theo quy định; server có thể dùng event ID và xử lý `Last-Event-ID` để hỗ trợ tiếp tục, nhưng **replay sự kiện cũ không tự tồn tại** nếu backend không lưu chúng. Cần xem xét xác thực/cookie, giới hạn kết nối, buffering ở proxy, heartbeat và chính sách hủy khi client rời trang.
+**SSE fits server → client streams** like progress, live prices, or notifications. In browsers, `EventSource` has built-in reconnect behavior per spec; the server can use event IDs and handle `Last-Event-ID` to support resumption, yet **replaying missed events does not happen automatically** unless the backend stores them. Consider authentication/cookies, connection limits, proxy buffering, heartbeats, and cleanup when the client leaves the page.
 
-SSE là ví dụ rõ nhất cho thấy **HTTP không chỉ dùng cho một response JSON ngắn**.
+SSE is the clearest example showing **HTTP is not limited to a single short JSON response**.
 
-## 13. WebSocket: khi hai chiều cần trao đổi thường xuyên
+## 13. WebSocket: When Both Sides Need Frequent Exchange
 
-Khi ứng dụng có chat, bảng điều khiển cộng tác hoặc trò chơi thời gian thực, cả client lẫn server có thể cần chủ động gửi thông điệp mà không tạo một HTTP request mới cho từng thay đổi. **WebSocket** cung cấp kênh truyền thông hai chiều sau khi kết nối được thiết lập bằng cơ chế thích hợp.
+When an app has chat, collaborative dashboards, or real-time games, both client and server may need to send messages proactively without creating a new HTTP request for each change. **WebSocket** provides a bidirectional communication channel once the connection is established using the proper handshake.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as Browser
     participant S as WebSocket server
-    C->>S: Thiết lập WebSocket qua HTTP handshake
-    S-->>C: Kết nối WebSocket được chấp nhận
+    C->>S: Establish WebSocket via HTTP handshake
+    S-->>C: WebSocket connection accepted
     C->>S: Message: subscribe order O-501
     S-->>C: Message: payment_pending
     S-->>C: Message: payment_completed
     C->>S: Message: acknowledge update
 ```
 
-| Tiêu chí | HTTP request–response thông thường | SSE | WebSocket |
+| Criterion | Standard HTTP request–response | SSE | WebSocket |
 |---|---|---|---|
-| Hướng giao tiếp chính | Client yêu cầu, server phản hồi | Server → client trên response streaming | Hai chiều |
-| Vòng đời | Thông thường từng exchange; có thể tái sử dụng kết nối | HTTP response mở lâu | Kênh hai chiều duy trì lâu |
-| Browser API thường gặp | `fetch` | `EventSource` | `WebSocket` |
-| Trường hợp phù hợp | Tra cứu, tạo tài nguyên, lệnh ngắn | Tiến độ, feed, thông báo | Chat, cộng tác, tương tác hai chiều tần suất cao |
-| Bảo đảm nhận đủ khi mất kết nối | Không tự có cho nghiệp vụ | Cần thiết kế replay nếu yêu cầu | Cần thiết kế ack/replay nếu yêu cầu |
+| Primary communication direction | Client requests, server responds | Server → client over streaming response | Bidirectional |
+| Lifecycle | Typically per exchange; connections can be reused | Long-lived open HTTP response | Long-lived two-way channel |
+| Common browser API | `fetch` | `EventSource` | `WebSocket` |
+| Suitable use cases | Lookups, resource creation, short commands | Progress, feeds, notifications | Chat, collaboration, high-frequency two-way interaction |
+| Guaranteed delivery across disconnects | Not built-in for business logic | Replay must be designed if required | Ack/replay must be designed if required |
 
-WebSocket **không mặc nhiên giải quyết lưu bền, thứ tự nghiệp vụ xuyên reconnect, bảo mật hay exactly-once**. Cần xác thực handshake, phân quyền từng loại thông điệp, quản lý kết nối, heartbeat, reconnect, giới hạn tốc độ và cách đồng bộ lại trạng thái khi client online trở lại.
+WebSocket **does not inherently solve durability, business ordering across reconnects, security, or exactly-once delivery**. You still need handshake authentication, per-message-type authorization, connection management, heartbeats, reconnects, rate limiting, and state resynchronization when clients come back online.
 
-## 14. HTTP streaming và các nội dung lớn
+## 14. HTTP Streaming and Large Payloads
 
-Không phải mọi luồng dữ liệu cần SSE hay WebSocket. Khi server xuất một tệp lớn, client có thể nhận **các phần body của một HTTP response** dần dần. Ví dụ tải báo cáo:
+Not every data stream needs SSE or WebSocket. When a server exports a large file, the client can receive **parts of a single HTTP response body** incrementally. Example report download:
 
 ```http
 GET /v1/reports/R-42/download HTTP/1.1
@@ -501,13 +501,13 @@ O-501,240000
 O-502,120000
 ```
 
-Đoạn trên biểu diễn nội dung minh họa, **không mô tả nguyên văn cơ chế truyền các chunk**. Với HTTP/1.1, đóng khung body có thể dùng content length hoặc chunked transfer encoding theo quy tắc; với HTTP/2 và HTTP/3 là các frame của stream. Một ứng dụng có thể đọc và xử lý dữ liệu tăng dần thay vì giữ toàn bộ tệp trong bộ nhớ.
+The snippet shows illustrative content, **not the literal chunk-transfer mechanism**. In HTTP/1.1, body framing can use content length or chunked transfer encoding per rules; in HTTP/2 and HTTP/3, it uses stream frames. An application can read and process data incrementally rather than buffering the entire file in memory.
 
-Streaming cần chú ý **backpressure**, bộ nhớ, timeout, hủy, lỗi giữa chừng, xác minh tính toàn vẹn và cách tiếp tục tải nếu giao thức/hợp đồng hỗ trợ. **Đọc dần body** không đồng nghĩa server đã tách xử lý thành job nền: một HTTP response có thể được stream ngay khi server đang tạo dữ liệu.
+Streaming requires attention to **backpressure**, memory, timeouts, cancellation, mid-stream failures, integrity verification, and resuming downloads if supported by the protocol/contract. **Reading the body incrementally** does not mean the server offloaded work to a background job: an HTTP response can be streamed while the server generates data on the fly.
 
-## 15. Thiết kế deadline, timeout và retry theo từng mắt xích
+## 15. Designing Deadlines, Timeouts, and Retries Across Each Link
 
-Chọn mô hình giao tiếp phải tính cả **thời gian chờ có thể chấp nhận**:
+Choosing a communication pattern must account for **acceptable wait times**:
 
 ```mermaid
 flowchart LR
@@ -516,47 +516,47 @@ flowchart LR
     A --> D["Database / downstream budget"]
 ```
 
-Trong một lời gọi đồng bộ, nếu gateway chỉ đợi một khoảng ngắn nhưng worker cần vài phút thì client có thể nhận `504 Gateway Timeout` trước khi server hoàn tất. Khi đó `202` + job resource thường rõ ràng hơn việc kéo dài timeout vô hạn.
+In a synchronous call, if the gateway waits only briefly while a worker needs minutes, the client may receive `504 Gateway Timeout` before the server finishes. In that case, `202` + a job resource is usually clearer than extending timeouts indefinitely.
 
-Một vài quy tắc thực hành:
+Practical rules:
 
-- **Timeout kết nối** và **timeout toàn request** không nhất thiết là một. Đặt deadline tổng và phân bổ budget cho downstream.
-- **Retry có điều kiện:** `GET` thường có tính idempotent; `POST` tạo đơn cần chống trùng hoặc tra cứu kết quả trước khi thử lại.
-- **Exponential backoff + jitter:** tránh nhiều client retry đồng loạt làm server quá tải.
-- **Circuit breaker/bulkhead** có thể giảm lan truyền lỗi trong chuỗi phụ thuộc trực tiếp; cấu hình phải dựa trên hành vi thực tế.
-- **Queue backlog và age** cũng là dạng độ trễ; tách xử lý không làm biến mất trách nhiệm đáp ứng SLA.
-- **Giới hạn concurrency** ở client, broker và worker để tránh đẩy quá nhiều yêu cầu vào downstream.
+- **Connection timeout** and **overall request timeout** are not necessarily the same. Set an overall deadline and allocate budgets for downstream calls.
+- **Conditional retries:** `GET` usually has idempotent semantics; order-creating `POST` requires deduplication or result lookup before retrying.
+- **Exponential backoff + jitter:** prevent many clients retrying simultaneously from overloading the server.
+- **Circuit breakers/bulkheads** can reduce failure propagation in direct dependency chains; tune them based on real behavior.
+- **Queue backlog and message age** are also forms of latency; decoupling processing does not eliminate SLA responsibility.
+- **Limit concurrency** at clients, brokers, and workers to avoid flooding downstream systems.
 
-### Phân biệt có response và không có response
+### Distinguishing With Response vs. Without Response
 
-| Quan sát | Điều biết chắc | Rủi ro |
+| Observation | What is known for sure | Risk |
 |---|---|---|
-| `200 OK` cho `GET` | Server/cache trả representation theo HTTP | Body vẫn cần kiểm tra schema và độ mới |
-| `201 Created` cho `POST` | Server báo tài nguyên đã được tạo | Bước nghiệp vụ sau có thể còn chờ |
-| `202 Accepted` | Server đã tiếp nhận yêu cầu xử lý | Công việc cuối cùng có thể thất bại |
-| `409 Conflict` | Server từ chối do xung đột trạng thái theo API | Cần làm mới dữ liệu/giải quyết xung đột |
-| `429 Too Many Requests` | Bị giới hạn tốc độ | Cần giảm tốc và cân nhắc `Retry-After` |
-| `503 Service Unavailable` | Có HTTP response báo dịch vụ tạm không sẵn sàng | Retry quá dồn có thể làm trầm trọng sự cố |
-| `504 Gateway Timeout` | Gateway đã gửi HTTP response vì chờ upstream quá lâu | Upstream có thể đã thực hiện một phần hoặc toàn bộ |
-| Client timeout, DNS/TLS lỗi | Có thể **không có HTTP status** | Không thể kết luận request đã đến server hoặc đã xử lý chưa |
-| Broker ack message | Broker đã chấp nhận message theo semantics của broker | Consumer chưa chắc hoàn tất |
+| `200 OK` for `GET` | Server/cache returned representation per HTTP | Body still needs schema and freshness validation |
+| `201 Created` for `POST` | Server reports resource was created | Downstream business step may still be pending |
+| `202 Accepted` | Server accepted request for processing | Final job may still fail |
+| `409 Conflict` | Server rejected due to state conflict per API | Need to refresh data / resolve conflict |
+| `429 Too Many Requests` | Rate limited | Must slow down and consider `Retry-After` |
+| `503 Service Unavailable` | HTTP response received reporting service temporarily unavailable | Aggressive retries can worsen the outage |
+| `504 Gateway Timeout` | Gateway sent HTTP response after waiting too long for upstream | Upstream may have executed partially or fully |
+| Client timeout, DNS/TLS error | Possibly **no HTTP status** | Cannot conclude whether request reached server or was processed |
+| Broker acked message | Broker accepted message per broker semantics | Consumer may not have finished yet |
 
-**HTTP không tự bảo đảm exactly-once** dù dùng request–response hay webhook. Broker cũng không tự làm nghiệp vụ exactly-once. Với lệnh quan trọng, cần thiết kế transaction, idempotency, khả năng tra cứu trạng thái và cơ chế đối soát phù hợp.
+**HTTP does not automatically guarantee exactly-once** whether using request–response or webhooks. Brokers do not automatically make business logic exactly-once either. For critical commands, design transactions, idempotency, status lookup capability, and reconciliation mechanisms.
 
-## 16. Cache, content negotiation và redirect vẫn ảnh hưởng việc lựa chọn
+## 16. Caching, Content Negotiation, and Redirects Still Influence the Choice
 
-Ba cơ chế HTTP thường khiến việc đo và hiểu một lời gọi bị sai:
+Three HTTP mechanisms often cause calls to be measured or understood incorrectly:
 
-### Cache có thể trả lời mà không gọi origin
+### Caching Can Respond Without Hitting Origin
 
-Response `GET` có:
+`GET` response has:
 
 ```http
 Cache-Control: private, max-age=30
 ETag: "p42-v4"
 ```
 
-Nếu bản cache đủ fresh, client có thể nhận representation từ cache. Khi cần xác thực lại:
+If the cached copy is fresh enough, the client can receive the representation from cache. When needing to revalidate:
 
 ```http
 GET /v1/products/P-42?currency=VND HTTP/1.1
@@ -566,62 +566,62 @@ If-None-Match: "p42-v4"
 
 ```
 
-Nếu bản tương ứng chưa đổi, server trả `304 Not Modified` **không có body** và cache dùng lại bản đã lưu. `no-cache` cho phép lưu nhưng phải xác thực trước khi dùng, khác `no-store` là không lưu. Cache thường phù hợp với các yêu cầu đọc, nhưng không được dùng thay thế kiểm tra tồn kho khi tạo đơn.
+If the corresponding copy has not changed, the server returns `304 Not Modified` **with no body** and the cache reuses the stored copy. `no-cache` allows storing yet requires revalidation before use, unlike `no-store`, which forbids storing. Caching usually suits reads, yet must not replace inventory checks during order creation.
 
-### Content negotiation thay đổi representation được nhận
+### Content Negotiation Alters the Received Representation
 
-Request `Accept: application/json` và `Accept-Language: vi` có thể nhận JSON tiếng Việt; một client khác chọn `text/html` nếu server hỗ trợ. Server khai báo `Content-Type` của nội dung thực trả và có thể dùng `Vary` để cache phân biệt biến thể. `406 Not Acceptable` và `415 Unsupported Media Type` giải quyết những vấn đề khác nhau: định dạng **response client muốn nhận** so với định dạng **request body server chấp nhận**.
+A request with `Accept: application/json` and `Accept-Language: vi` may receive Vietnamese JSON; another client picks `text/html` if supported by the server. The server declares the `Content-Type` of the actual returned content and can use `Vary` so caches distinguish variants. `406 Not Acceptable` and `415 Unsupported Media Type` solve different problems: the format of the **response the client wants** versus the format of the **request body the server accepts**.
 
-### Redirect có thể tạo thêm request
+### Redirects Can Generate Extra Requests
 
-Response `307 Temporary Redirect` cùng `Location` yêu cầu client giữ method/body nếu theo chuyển hướng; `308` tương tự nhưng là chuyển lâu dài. `303 See Other` thường dẫn tới một `GET`. Khi tự theo redirect, thư viện có thể phát nhiều request trước khi ứng dụng nhận kết quả cuối. Với `POST` hoặc credential, phải kiểm soát redirect và không chuyển token sang origin không đáng tin cậy.
+A `307 Temporary Redirect` response with `Location` requires the client to preserve method/body if following the redirect; `308` is similar but indicates a permanent move. `303 See Other` typically leads to a `GET`. When automatically following redirects, a library may issue multiple requests before the app sees the final result. With `POST` or credentials, control redirects and never forward tokens to an untrusted origin.
 
-**Không nên đổi sang queue chỉ vì nhìn thấy hai request trên Network tab:** một lượt gọi ở cấp ứng dụng có thể kèm redirect, CORS preflight hoặc cache revalidation. Cần phân tích bản chất các request đó trước.
+**Do not switch to a queue just because you saw two requests in the Network tab:** one application-level call can involve redirects, CORS preflights, or cache revalidations. Analyze the nature of those requests first.
 
-## 17. Một kiến trúc phối hợp: HTTP, queue, webhook và SSE
+## 17. A Combined Architecture: HTTP, Queues, Webhooks, and SSE
 
-Hãy tổng hợp thành quy trình đặt hàng, thanh toán và cập nhật trạng thái:
+Let's bring this together into an ordering, payment, and status-update workflow:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor U as Khách hàng
+    actor U as Customer
     participant C as Browser
     participant O as Order API
     participant Q as Event queue
     participant P as Payment provider
     participant W as Webhook receiver
-    U->>C: Nhấn đặt hàng
+    U->>C: Click place order
     C->>O: POST /v1/orders
     O-->>C: 201 + O-501 pending_payment
     O->>Q: OrderCreated
-    Note over Q: Worker xử lý bước tiếp theo
+    Note over Q: Worker processes next step
     P->>W: POST webhook OrderPaid
-    W->>Q: Ghi sự kiện thanh toán
-    W-->>P: 204 sau khi nhận bền vững
-    Q->>O: Consumer cập nhật trạng thái đơn
-    C->>O: GET /v1/orders/O-501 hoặc subscribe SSE
-    O-->>C: Trạng thái paid
-    C-->>U: Hiển thị thanh toán thành công
+    W->>Q: Record payment event
+    W-->>P: 204 after durable receipt
+    Q->>O: Consumer updates order status
+    C->>O: GET /v1/orders/O-501 or subscribe SSE
+    O-->>C: Status paid
+    C-->>U: Display payment successful
 ```
 
-Trong luồng này, mỗi mô hình có nhiệm vụ riêng:
+In this flow, each pattern has its own job:
 
-| Bước | Mô hình | Vì sao |
+| Step | Pattern | Why |
 |---|---|---|
-| Đọc và tạo đơn | HTTP request–response | Client cần ID và kết quả khởi tạo tài nguyên nhanh |
-| Xử lý công việc nội bộ sau tạo đơn | Queue/event | Tránh chờ tất cả dịch vụ phụ thuộc trong request tạo đơn |
-| Nhận kết quả từ cổng thanh toán | Webhook qua HTTPS | Provider chủ động thông báo cho backend cửa hàng |
-| Cập nhật ứng dụng đang mở | Polling hoặc SSE | Browser biết trạng thái cuối mà không tự đoán từ response tạo đơn |
-| Kiểm tra sau khi browser mất kết nối | `GET /v1/orders/O-501` | Truy vấn resource hiện tại là nguồn để đồng bộ lại |
+| Reading and creating order | HTTP request–response | Client needs ID and quick resource creation outcome |
+| Internal post-order work | Queue/event | Avoids waiting on all dependent services during order creation |
+| Receiving payment gateway outcome | Webhook over HTTPS | Provider proactively notifies the store's backend |
+| Updating open application | Polling or SSE | Browser learns final outcome instead of guessing from order-creation response |
+| Checking after browser disconnect | `GET /v1/orders/O-501` | Querying the current resource is the source of truth to resync |
 
-**Điểm then chốt:** muốn trả lời người dùng “đã thanh toán thành công”, ứng dụng cần một kết quả đáng tin cậy từ trạng thái thanh toán/đơn hàng. Không được suy diễn từ việc `POST /orders` đã trả `201` hay webhook gửi đi mà chưa được đối chiếu.
+**Key point:** to tell the user "payment successful", the app needs a reliable result from payment/order state. Never infer it from `POST /orders` having returned `201` or a webhook being sent without verification.
 
-Với sơ đồ hệ thống, cũng cần chốt ranh giới transaction, ai sở hữu trạng thái, phương án event trùng, hủy đơn, bồi hoàn và đối soát khi hai dịch vụ không đồng bộ.
+In system diagrams, also nail down transaction boundaries, state ownership, duplicate-event handling, cancellations, refunds, and reconciliation when two services are out of sync.
 
-## 18. Thực hành Java: nhận HTTP response nhanh, rồi theo dõi job
+## 18. Java Practice: Receiving an HTTP Response Quickly, Then Tracking the Job
 
-Ví dụ sau dùng Java 11+ `HttpClient` và giả sử API `POST /v1/reports` trả `202` với `Location` trỏ tới URI job. Code chỉ minh họa **đọc status và header đúng ngữ nghĩa**, không thực sự gọi được miền `api.shop.example`.
+The following example uses Java 11+ `HttpClient` and assumes API `POST /v1/reports` returns `202` with `Location` pointing to the job URI. The code only illustrates **reading status and headers semantically**, and cannot actually call `api.shop.example`.
 
 ```java
 import java.net.URI;
@@ -645,7 +645,7 @@ public class AsyncJobStarter {
                 "{\"month\":\"2026-11\",\"format\":\"csv\"}"))
             .build();
 
-        // Cách gọi blocking ở client vẫn có thể nhận job chạy nền ở server.
+        // A blocking call on the client can still start a background job on the server.
         HttpResponse<String> response =
             client.send(request, HttpResponse.BodyHandlers.ofString());
 
@@ -653,11 +653,11 @@ public class AsyncJobStarter {
             String location = response.headers()
                 .firstValue("Location")
                 .orElseThrow(() ->
-                    new IllegalStateException("API không trả URI job"));
+                    new IllegalStateException("API did not return job URI"));
 
             URI jobUri = endpoint.resolve(location);
-            System.out.println("Đã nhận job. URI theo dõi: " + jobUri);
-            // Lưu URI và dùng GET theo chu kỳ hợp lý; không polling vô hạn.
+            System.out.println("Job accepted. Tracking URI: " + jobUri);
+            // Save URI and use GET at a sensible interval; do not poll forever.
         } else {
             System.out.println("HTTP status: " + response.statusCode());
             System.out.println("Body: " + response.body());
@@ -666,27 +666,27 @@ public class AsyncJobStarter {
 }
 ```
 
-Trong Java:
+In Java:
 
-- `client.send()` **chặn thread gọi** cho đến khi lời gọi kết thúc, nhưng một response `202` cho phép nghiệp vụ phía server **tiếp tục chạy nền**.
-- `client.sendAsync()` trả `CompletableFuture` và cho phép chương trình tiếp tục làm việc trong lúc chờ response. Thay cách chờ không làm thay đổi ý nghĩa `202`.
-- Nếu server trả `404/409/503`, Java thông thường vẫn trả `HttpResponse` chứa status; với DNS/TLS/timeout, lời gọi có thể ném exception.
-- Khi resolve `Location` cho request theo dõi, ứng dụng thật phải kiểm tra đích, phân quyền và không gửi credential tới origin lạ.
+- `client.send()` **blocks the calling thread** until the call finishes, yet a `202` response allows server-side business processing to **continue in the background**.
+- `client.sendAsync()` returns a `CompletableFuture` and lets the program keep working while waiting for the response. Changing how the client waits does not change the meaning of `202`.
+- If the server returns `404/409/503`, Java normally still returns an `HttpResponse` containing the status; on DNS/TLS/timeout, the call may throw an exception.
+- When resolving `Location` for tracking requests, real apps must validate the destination, permissions, and avoid sending credentials to unfamiliar origins.
 
-Nếu request `POST` tạo job bị timeout **trước khi nhận `202`**, client cần cơ chế tra cứu bằng mã yêu cầu hoặc idempotency để tránh tạo hai job giống nhau. Không tự động gửi lại vô hạn.
+If the job-creation `POST` request times out **before receiving `202`**, the client needs a lookup mechanism by request ID or idempotency to avoid creating two identical jobs. Never automatically retry indefinitely.
 
-## 19. Thực hành bằng curl và Developer Tools
+## 19. Practice with curl and Developer Tools
 
-Các endpoint dưới đây **chỉ là ví dụ**, không phải hệ thống thật. Khi thực hành, thay bằng môi trường được phép sử dụng.
+The endpoints below are **examples only**, not live systems. When practicing, replace them with an authorized environment.
 
-**Tra cứu sản phẩm và xem status/header/body:**
+**Look up product and view status/headers/body:**
 
 ```bash
 curl -i 'https://api.shop.example/v1/products/P-42?currency=VND' \
   -H 'Accept: application/json'
 ```
 
-**Bắt đầu một job:**
+**Start a job:**
 
 ```bash
 curl -i 'https://api.shop.example/v1/reports' \
@@ -696,117 +696,117 @@ curl -i 'https://api.shop.example/v1/reports' \
   --data '{"month":"2026-11","format":"csv"}'
 ```
 
-**Hỏi trạng thái job theo URI đã nhận:**
+**Query job status at the received URI:**
 
 ```bash
 curl -i 'https://api.shop.example/v1/jobs/J-42' \
   -H 'Accept: application/json'
 ```
 
-`curl -i` hiển thị status và headers, bao gồm `Location`, `Retry-After` nếu có. `curl -v` hỗ trợ quan sát thêm việc kết nối, TLS, HTTP version và redirect; phải che token/cookie trước khi chia sẻ log.
+`curl -i` displays status and headers, including `Location` and `Retry-After` if present. `curl -v` helps observe connection setup, TLS, HTTP version, and redirects; mask tokens/cookies before sharing logs.
 
-Trong Network panel của browser, hãy xem một lượt thao tác thực sự tạo bao nhiêu request: khởi tạo công việc, polling, CORS preflight, redirect, tải representation hay kết nối SSE. Kiểm tra timing, status và Response/Preview để hiểu vì sao UI đang “Đang xử lý” dù request đầu đã trả `202`.
+In the browser's Network panel, inspect how many requests a single user action actually creates: job initiation, polling, CORS preflight, redirects, representation downloads, or SSE connections. Check timing, status, and Response/Preview to understand why the UI shows "Processing" even though the initial request returned `202`.
 
-### Ba chỉ số nên đo
+### Three Metrics to Measure
 
-| Chỉ số | Cho biết | Tại sao quan trọng |
+| Metric | What it tells | Why it matters |
 |---|---|---|
-| **HTTP response latency** | Thời gian từ request đến response của một lượt | Giúp thấy API hỏi–đáp có đáp ứng deadline không |
-| **End-to-end completion latency** | Thời gian từ lúc client yêu cầu tới khi nghiệp vụ thực sự hoàn thành | Với `202`/queue, có thể lớn hơn nhiều lần response latency |
-| **Queue depth / oldest message age** | Số công việc chờ và độ tuổi message cũ nhất | Giúp phát hiện backlog ngay cả khi API trả `202` rất nhanh |
+| **HTTP response latency** | Time from request to response for a single exchange | Shows whether Q&A APIs meet deadlines |
+| **End-to-end completion latency** | Time from client request until the business process truly completes | With `202`/queues, can be many times larger than response latency |
+| **Queue depth / oldest message age** | Number of queued jobs and age of the oldest message | Detects backlogs even when the API returns `202` very quickly |
 
-Đối với webhook/event, cũng nên theo dõi tỷ lệ xử lý trùng, retry, dead-letter và độ trễ từ khi sự kiện xảy ra đến khi consumer cập nhật trạng thái.
+For webhooks/events, also track duplicate-processing rate, retries, dead letters, and lag from when the event occurred until the consumer updated state.
 
-## 20. Lỗi kiến trúc thường gặp
+## 20. Common Architectural Mistakes
 
-| Cách hiểu hoặc lựa chọn sai | Vì sao gây vấn đề | Hướng sửa |
+| Misconception or wrong choice | Why it causes problems | How to fix |
 |---|---|---|
-| “Mọi tương tác đều phải dùng REST API và chờ kết quả cuối.” | Tác vụ dài giữ kết nối, dễ timeout | Chỉ giữ request cho phần cần phản hồi ngay; tách job nếu cần |
-| “Đã dùng `sendAsync()` thì server xử lý nền.” | Async ở client chỉ đổi cách chờ | Thiết kế `202`/queue/job ở server nếu thật sự cần |
-| “Trả `202` có nghĩa xong việc.” | `202` chỉ xác nhận đã tiếp nhận | Cung cấp job ID và trạng thái cuối |
-| “Queue bảo đảm chỉ xử lý một lần.” | Delivery/ack có thể gây duplicate | Idempotent consumer, transaction và đối soát |
-| “Webhook trả `204` nghĩa mọi downstream đã xử lý xong.” | Thường chỉ ack sự kiện đã được nhận | Định nghĩa rõ hợp đồng ack và xử lý nền |
-| “SSE/WebSocket luôn lưu lịch sử sự kiện.” | Kết nối sống không tự tạo log bền | Thiết kế event ID, replay/resync nếu cần |
-| “Polling 100 ms càng tốt.” | Tăng tải và request dư | Điều tiết chu kỳ/backoff, đo nhu cầu thực |
-| “Dùng streaming là khỏi cần timeout.” | Kết nối dài vẫn có thể ngắt | Heartbeat, reconnect, giới hạn tài nguyên |
-| “Client timeout tức là server chưa ghi dữ liệu.” | Response có thể mất sau commit | Truy vấn trạng thái/chống lặp |
-| “Đẩy qua queue là hệ thống chắc chắn nhanh hơn.” | Thời gian xử lý và backlog vẫn tồn tại | Đo latency end-to-end, công suất và SLA |
+| "Every interaction must use a REST API and wait for the final result." | Long tasks hold connections open and time out easily | Keep requests only for immediate responses; split out jobs if needed |
+| "Using `sendAsync()` means the server processes in the background." | Client-side async only changes how the client waits | Design `202`/queues/jobs on the server if truly needed |
+| "Returning `202` means the work is done." | `202` only confirms acceptance | Provide a job ID and terminal states |
+| "Queues guarantee processing exactly once." | Delivery/acks can cause duplicates | Idempotent consumers, transactions, and reconciliation |
+| "A webhook returning `204` means all downstream work is finished." | Usually only acks event receipt | Define clear ack and background processing contracts |
+| "SSE/WebSocket always retain event history." | Live connections do not automatically create durable logs | Design event IDs and replay/resync if required |
+| "Polling every 100 ms is better." | Increases load and redundant requests | Tune intervals/backoff and measure actual need |
+| "Using streaming means no timeouts are needed." | Long-lived connections can still drop | Heartbeats, reconnects, resource limits |
+| "Client timeout means the server did not write data." | Response could be lost after commit | Status lookup / deduplication |
+| "Pushing through a queue definitely makes the system faster." | Processing time and backlogs still exist | Measure end-to-end latency, capacity, and SLAs |
 
-## 21. Bài tập tình huống và gợi ý đáp án
+## 21. Scenario Exercises and Suggested Answers
 
-### Tình huống A — tra cứu tồn kho
+### Scenario A — Inventory Lookup
 
-Trang sản phẩm cần hiển thị giá và số lượng, server thường trả trong một khoảng ngắn. Nên bắt đầu với mô hình nào?
+A product page needs to display price and quantity, and the server usually responds within a short time. Which pattern should we start with?
 
-**Gợi ý:** HTTP `GET` request–response. Có thể cache theo chính sách, nhưng phải kiểm tra lại điều kiện tồn kho ở bước đặt hàng. Chọn timeout, xử lý `404/5xx` và schema.
+**Hint:** HTTP `GET` request–response. Can be cached per policy, yet stock conditions must be re-verified at the order-placement step. Choose timeouts, handle `404/5xx`, and validate schema.
 
-### Tình huống B — tạo báo cáo 10 phút
+### Scenario B — 10-Minute Report Generation
 
-Người dùng yêu cầu báo cáo, đóng trình duyệt rồi hôm sau quay lại tải. Có nên giữ một HTTP request mở 10 phút?
+A user requests a report, closes the browser, and comes back the next day to download it. Should we hold one HTTP request open for 10 minutes?
 
-**Gợi ý:** Thường nên dùng `202 Accepted` + job ID lưu bền + endpoint tra cứu kết quả; queue/worker nếu cần. Client đóng trình duyệt không làm mất job. Phải có trạng thái thất bại/hết hạn.
+**Hint:** Usually use `202 Accepted` + a durably stored job ID + a result-lookup endpoint; queue/worker if needed. Closing the browser does not lose the job. Include failed/expired states.
 
-### Tình huống C — một sự kiện cho bốn dịch vụ
+### Scenario C — One Event for Four Services
 
-Sau thanh toán, hệ thống cần thông báo Shipping, Billing, Email và Analytics; các dịch vụ có thể offline khác thời điểm.
+After payment, the system needs to notify Shipping, Billing, Email, and Analytics; services may be offline at different times.
 
-**Gợi ý:** Publish–subscribe/event bus có lưu giữ phù hợp hoặc cơ chế fan-out bền vững. Thiết kế version schema, idempotent consumer, retry và quan sát backlog.
+**Hint:** Publish–subscribe/event bus with appropriate retention or a durable fan-out mechanism. Design schema versioning, idempotent consumers, retries, and backlog observability.
 
-### Tình huống D — đối tác thanh toán báo kết quả
+### Scenario D — Payment Partner Reports Outcome
 
-Cổng thanh toán không biết khi nào khách còn mở browser; cửa hàng cần nhận kết quả thanh toán đáng tin cậy.
+The payment gateway does not know when the customer still has the browser open; the store needs to receive the payment outcome reliably.
 
-**Gợi ý:** Webhook HTTPS giữa hai backend có thể phù hợp. Xác minh chữ ký, chống replay/trùng, ghi nhận bền vững, ack nhanh rồi xử lý nền. Browser hỏi trạng thái đơn hoặc nhận SSE sau đó.
+**Hint:** An HTTPS webhook between the two backends can fit. Verify signatures, prevent replay/duplicates, persist durably, ack quickly, and process in the background. The browser queries order status or receives SSE afterward.
 
-### Tình huống E — cập nhật tiến độ trên browser
+### Scenario E — Progress Updates in the Browser
 
-Server chỉ cần đẩy thông báo tiến độ cho browser mỗi khi phần trăm thay đổi; browser không phải gửi dữ liệu hai chiều liên tục.
+The server only needs to push progress updates to the browser whenever the percentage changes; the browser does not need to send continuous two-way data.
 
-**Gợi ý:** SSE là một lựa chọn phù hợp. Polling vẫn có thể đủ nếu tần suất thấp; WebSocket không bắt buộc chỉ để nhận cập nhật một chiều.
+**Hint:** SSE is a fitting choice. Polling may still suffice if frequency is low; WebSocket is unnecessary solely for receiving one-way updates.
 
-### Tình huống F — chat hai chiều
+### Scenario F — Two-Way Chat
 
-Client cần gửi và nhận thông điệp liên tục với độ trễ thấp.
+Clients need to send and receive messages continuously with low latency.
 
-**Gợi ý:** WebSocket có thể thích hợp; nhưng cần thiết kế xác thực, ack, reconnect và đồng bộ lịch sử nếu nghiệp vụ đòi tin nhắn không mất.
+**Hint:** WebSocket can be appropriate; however, design authentication, acks, reconnects, and history synchronization if business rules require zero lost messages.
 
-### Tình huống G — timeout sau đặt hàng
+### Scenario G — Timeout After Placing an Order
 
-Client gọi `POST /orders`, server tạo đơn rồi response bị mất. Chuyển từ blocking sang `sendAsync()` có loại bỏ trùng đơn không?
+Client calls `POST /orders`, server creates the order, then the response is lost. Does switching from blocking to `sendAsync()` eliminate duplicate orders?
 
-**Gợi ý:** Không. Cách chờ ở client không thay đổi việc request có thể đã commit. Cần idempotency key được server hỗ trợ hoặc tra cứu trạng thái trước khi gửi lại.
+**Hint:** No. How the client waits does not change whether the request already committed. A server-supported idempotency key or status lookup before resending is required.
 
-### Tình huống H — webhook nhận trùng
+### Scenario H — Duplicate Webhook Delivery
 
-Receiver đã ghi sự kiện rồi crash trước khi trả `204`. Provider gửi lại cùng event.
+The receiver persisted the event and then crashed before returning `204`. The provider resends the same event.
 
-**Gợi ý:** Đây là hành vi có thể xảy ra trong cơ chế retry. Receiver cần lưu/deduplicate theo `eventId`, trả ack đúng hợp đồng và không thực hiện nghiệp vụ trùng.
+**Hint:** This is expected behavior under retry mechanisms. The receiver must store/deduplicate by `eventId`, return the ack per contract, and avoid executing business logic twice.
 
-### Tình huống I — `202` rất nhanh nhưng khách vẫn chờ lâu
+### Scenario I — Very Fast `202` Yet Customers Still Wait Long
 
-API khởi tạo job luôn trả trong 50 ms; báo cáo đôi lúc cần một giờ do backlog. API có đạt yêu cầu người dùng không?
+The job-initiation API always responds in 50 ms; reports sometimes take an hour due to backlog. Is the API meeting user expectations?
 
-**Gợi ý:** Không thể chỉ nhìn HTTP latency. Cần đo thời gian hoàn tất end-to-end, queue age, công suất worker và cam kết SLA.
+**Hint:** Cannot look solely at HTTP latency. Measure end-to-end completion time, queue age, worker capacity, and SLA commitments.
 
-### Tình huống J — một request cần hai dịch vụ
+### Scenario J — One Request Needing Two Services
 
-Để trả giá cuối, Order API phải hỏi khuyến mãi và kho. Khi một downstream gặp lỗi, có nên trả thành công giả?
+To return a final price, the Order API must query promotions and inventory. When a downstream fails, should it return a fake success?
 
-**Gợi ý:** Chỉ dùng fallback nếu nghiệp vụ cho phép và hợp đồng công bố. Nếu kết quả bắt buộc mà không thể xác minh, trả lỗi hoặc chấp nhận xử lý nền với trạng thái rõ ràng; không suy diễn “đã đặt hàng thành công”.
+**Hint:** Only use fallbacks if business rules allow and the contract publishes it. If the result is mandatory and cannot be verified, return an error or accept background processing with a clear status; never pretend "order placed successfully".
 
-## 22. Checklist chọn mô hình giao tiếp
+## 22. Checklist for Choosing a Communication Pattern
 
-1. **Kết quả tức thời:** client có cần biết thành công/thất bại ngay để đi tiếp không?
-2. **Deadline:** thời gian xử lý có ổn định trong ngân sách timeout của client, gateway và downstream không?
-3. **Khả dụng:** bên nhận có cần online khi request đến không, hay phải lưu việc để xử lý sau?
-4. **Số bên nhận:** một consumer hay nhiều subscriber độc lập?
-5. **Hướng dữ liệu:** hỏi–đáp, một chiều server → client, hai chiều liên tục hay thông báo backend-to-backend?
-6. **Độ bền:** công việc/sự kiện có cần persist, replay, retry, dead-letter và đối soát không?
-7. **Ngữ nghĩa kết quả:** `200/201/202`, job status, broker ack và webhook `2xx` đang xác nhận điều gì?
-8. **An toàn khi lặp:** có idempotency, deduplication, version schema và điều kiện chuyển trạng thái đúng không?
-9. **HTTP semantics:** URL, method, headers, body, content negotiation, cache, redirect và phân quyền đã đúng hợp đồng chưa?
-10. **Lỗi truyền tải:** có phân biệt HTTP response với DNS/TLS/timeout không có response; có phương án tra cứu trạng thái khi kết quả mơ hồ không?
-11. **Tải và vận hành:** có giới hạn concurrency, backlog, connection/stream, heartbeat, backpressure và log/trace không lộ bí mật không?
-12. **Quan sát nghiệp vụ:** có đo thời gian hoàn tất **end-to-end**, không chỉ thời gian trả HTTP response không?
+1. **Immediate outcome:** does the client need to know success/failure right away to proceed?
+2. **Deadlines:** does processing time fit reliably inside client, gateway, and downstream timeout budgets?
+3. **Availability:** must the receiver be online when the request arrives, or must work be stored for later processing?
+4. **Recipient count:** one consumer or multiple independent subscribers?
+5. **Data direction:** Q&A, one-way server → client, continuous two-way, or backend-to-backend notification?
+6. **Durability:** does the work/event need persistence, replay, retries, dead-lettering, and reconciliation?
+7. **Outcome semantics:** what do `200/201/202`, job status, broker ack, and webhook `2xx` actually confirm?
+8. **Repeat safety:** are idempotency, deduplication, schema versioning, and valid state-transition checks in place?
+9. **HTTP semantics:** do URL, method, headers, body, content negotiation, caching, redirects, and authorization match the contract?
+10. **Transport errors:** are HTTP responses separated from DNS/TLS/timeouts without a response; is there a status-lookup plan when outcomes are ambiguous?
+11. **Load and operations:** are concurrency limits, backlogs, connections/streams, heartbeats, backpressure, and secret-safe logs/traces in place?
+12. **Business observability:** is **end-to-end** completion time measured rather than just HTTP response time?
 
-**Điểm cần ghi nhớ:** dùng **HTTP request–response** khi một client cần kết quả rõ ràng từ một server trong thời hạn chờ hợp lý. Khi công việc dài, có thể **trả `202` rồi theo dõi job**; khi phải nhận việc bền vững hoặc phát sự kiện tới nhiều bên, cân nhắc **queue và publish–subscribe**; khi cần đẩy kết quả, cân nhắc **webhook, SSE hoặc WebSocket** theo hướng và kiểu client. Những mô hình này không loại trừ nhau. Điều quyết định là hợp đồng về **thời điểm nào đã nhận, thời điểm nào thực sự hoàn tất, cách xử lý lặp, và cách khôi phục khi mạng hoặc một dịch vụ thất bại**.
+**Key takeaway:** use **HTTP request–response** when one client needs a clear answer from one server within a reasonable wait time. When work is long-running, **return `202` and track a job**; when work must be accepted durably or events broadcast to multiple parties, consider **queues and publish–subscribe**; when outcomes must be pushed, consider **webhooks, SSE, or WebSockets** according to direction and client type. These models are not mutually exclusive. What decides is the contract around **when receipt occurred, when completion truly occurred, how duplicates are handled, and how to recover when the network or a service fails**.

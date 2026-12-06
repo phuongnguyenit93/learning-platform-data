@@ -1,87 +1,87 @@
-# Hoàn thiện bộ đặc tả, ví dụ và tiêu chí kiểm thử để bàn giao tích hợp
+# Finalizing Specifications, Examples, and Test Criteria for Integration Handoff
 
-Một API có thể chạy đúng trên môi trường phát triển nhưng vẫn thất bại khi kết nối với hệ thống khác: hai bên hiểu khác nhau về đơn vị tiền, một bên chờ `201 Created` trong khi bên kia trả `200 OK`, hoặc webhook được gửi lại nhưng phía nhận ghi nhận giao dịch hai lần. Để bàn giao tích hợp, cần biến những hiểu biết ngầm thành **hợp đồng có thể đọc, chạy thử và kiểm chứng**.
+An API can work cleanly in development and still fail when connected to another system: two teams assume different currency units, one waits for `201 Created` while the other returns `200 OK`, or a redelivered webhook causes the receiver to record a transaction twice. To hand off an integration, implicit assumptions must become **a contract that can be read, executed, and verified**.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS** về thiết kế API như hợp đồng giao tiếp giữa các hệ thống, bài học thuộc chương **Tình huống tổng hợp và rà soát hợp đồng API**. Ta kết hợp mô hình request–response, HTTP, định dạng dữ liệu, xử lý lỗi, phiên bản, tương thích, bảo mật, độ tin cậy và hiệu năng để hoàn thiện một **gói bàn giao tích hợp**. Kết quả mong muốn không chỉ là một file OpenAPI đẹp mà là việc cả bên cung cấp lẫn bên tiêu thụ có thể trả lời thống nhất: *gửi gì, nhận gì, khi nào xảy ra lỗi, xử lý lại ra sao và dựa vào bằng chứng nào để chấp nhận bàn giao?*
+Within the **INTEGRATION_API_FUNDAMENTALS** module on designing APIs as communication contracts between systems, this lesson belongs to the **Comprehensive Case Studies and API Contract Review** chapter. We combine request–response models, HTTP semantics, data formats, error handling, versioning, compatibility, security, reliability, and performance to assemble an **integration handoff package**. The desired outcome is not just a tidy OpenAPI file, but shared agreement between provider and consumer on: *what is sent, what is received, when errors occur, how retries work, and what evidence proves handoff acceptance?*
 
-## 1. Tình huống và phạm vi bàn giao
+## 1. Scenario and Handoff Scope
 
-Giả sử **Order Service** cung cấp API cho **hệ thống ERP của đối tác** để tạo đơn và tra cứu đơn. Khi trạng thái đơn hàng thay đổi, Order Service gửi webhook đến ERP. Đây là ví dụ giả định; các tên miền `example.com`, giá trị giới hạn và thời điểm chỉ để minh họa, phải thay bằng thông tin đã được phê duyệt ở dự án thực tế.
+Suppose **Order Service** exposes an API to a **partner's ERP system** to create and look up orders. When an order's status changes, Order Service sends a webhook to the ERP. This is a hypothetical scenario; `example.com` domains, limit values, and timestamps are illustrative only and must be replaced with project-approved values in real deployments.
 
-Phạm vi của gói bàn giao phiên bản `v1`:
+Scope of the `v1` handoff package:
 
-| Luồng nghiệp vụ | Hợp đồng | Bên khởi tạo | Mục đích |
+| Business flow | Contract | Initiator | Purpose |
 | --- | --- | --- | --- |
-| Tạo đơn hàng | `POST /v1/orders` | ERP → Order Service | Tạo đơn theo mã tham chiếu của ERP, tránh tạo trùng khi retry |
-| Tra cứu đơn | `GET /v1/orders/{orderId}` | ERP → Order Service | Lấy trạng thái và tổng tiền của một đơn |
-| Nhận trạng thái đơn | Webhook `order.status_changed` | Order Service → ERP | Thông báo trạng thái để ERP đồng bộ bất đồng bộ |
+| Create order | `POST /v1/orders` | ERP → Order Service | Create an order using ERP's reference ID without duplicating on retry |
+| Look up order | `GET /v1/orders/{orderId}` | ERP → Order Service | Retrieve status and total amount for one order |
+| Receive order status | Webhook `order.status_changed` | Order Service → ERP | Push status updates so ERP syncs asynchronously |
 
-Các quy tắc nghiệp vụ mẫu cần được hai bên xác nhận:
+Sample business rules requiring mutual confirmation:
 
-- Mỗi client có một `externalReference` duy nhất cho đơn hàng. Một mã tham chiếu không được vô tình tạo thành hai đơn khác nhau.
-- `currency` trong phạm vi ví dụ chỉ nhận `VND`. Mọi trường `*Minor` là **số nguyên ở đơn vị tiền nhỏ nhất**; với VND trong ví dụ, `150000` tương ứng 150.000 VND. Không truyền số thập phân qua kiểu `float` để tính tiền.
-- Một đơn gồm từ 1 đến 100 dòng hàng. Với ví dụ chưa xét chiết khấu/thuế/phí, `totalMinor = Σ(quantity × unitPriceMinor)`.
-- `status` chỉ gồm `CREATED`, `CONFIRMED`, `CANCELLED`. Trạng thái mới đòi hỏi rà soát tương thích enum của client.
-- Thời điểm truyền theo định dạng ISO 8601 có múi giờ, ví dụ `2026-11-27T08:00:00Z`.
-- Việc phân quyền dựa trên client/tenant; ERP của một tenant không được truy cập đơn của tenant khác.
+- Each client supplies a unique `externalReference` per order. One reference must never accidentally create two separate orders.
+- `currency` within this example accepts `VND` only. All `*Minor` fields are **integers in the smallest currency unit**; for VND here, `150000` represents 150,000 VND. Never pass `float` decimals for money calculations.
+- An order contains 1 to 100 line items. Ignoring discounts/taxes/fees in this example, `totalMinor = Σ(quantity × unitPriceMinor)`.
+- `status` uses only `CREATED`, `CONFIRMED`, `CANCELLED`. Adding new statuses requires reviewing client enum compatibility.
+- Timestamps use ISO 8601 with timezone offset, e.g., `2026-11-27T08:00:00Z`.
+- Authorization is scoped by client/tenant; one tenant's ERP must never access another tenant's orders.
 
-**Ngoài phạm vi ví dụ:** thanh toán, tồn kho, hoàn tiền, phân trang và cập nhật đơn qua `PATCH`. Nếu dự án thật có các luồng này thì phải thêm vào gói bàn giao trước khi nghiệm thu; không được suy diễn rằng chúng đã được bao phủ bởi đặc tả ở đây.
+**Out of scope for this example:** payments, inventory, refunds, pagination, and updates via `PATCH`. If a real project includes those flows, add them to the handoff package before acceptance; never assume they are implicitly covered by this spec.
 
-## 2. Cấu trúc của gói bàn giao
+## 2. Structure of the Handoff Package
 
-Gói bàn giao có ít nhất sáu thành phần liên kết với nhau qua phiên bản và mã trường hợp kiểm thử:
+A handoff package contains at least six components linked by contract version and test-case IDs:
 
-| Thành phần | Nội dung tối thiểu | Người sử dụng |
+| Component | Minimum content | Primary audience |
 | --- | --- | --- |
-| **Đặc tả máy đọc được** | OpenAPI, URI, HTTP method, bảo mật, schema, tham số, response, lỗi, webhook | Lập trình viên, CI, công cụ sinh client/mock |
-| **Quy ước nghiệp vụ** | Đơn vị tiền, trạng thái, tính duy nhất, idempotency, thời gian, quyền truy cập | Phân tích nghiệp vụ, backend, ERP |
-| **Ví dụ thực thi** | Request/response thành công, lỗi, retry, webhook và chữ ký | Nhà tích hợp, QA |
-| **Bộ kiểm thử nghiệm thu** | Mã test, điều kiện đầu vào, thao tác, kết quả mong đợi, bằng chứng | QA và đại diện cả hai hệ thống |
-| **Hướng dẫn môi trường và vận hành** | Sandbox, cấp token, test data, cấu hình endpoint, rate limit, timeout, logging, đầu mối sự cố | DevOps, bảo mật, vận hành |
-| **Biên bản quyết định/bàn giao** | Phiên bản tài liệu, thay đổi đã chốt, ngoại lệ, kết quả test, người ký xác nhận | Chủ API và chủ tích hợp |
+| **Machine-readable spec** | OpenAPI, URIs, HTTP methods, security, schemas, parameters, responses, errors, webhooks | Developers, CI, client/mock generators |
+| **Business conventions** | Currency units, statuses, uniqueness, idempotency, timestamps, access rights | Business analysts, backend, ERP teams |
+| **Executable examples** | Success, error, retry, webhook, and signature request/response samples | Integrators, QA |
+| **Acceptance test suite** | Test IDs, preconditions, actions, expected outcomes, evidence | QA and representatives of both systems |
+| **Environment & ops guide** | Sandbox, token issuance, test data, endpoint config, rate limits, timeouts, logging, incident contacts | DevOps, security, operations |
+| **Decision / sign-off record** | Spec version, agreed changes, exceptions, test results, approver signatures | API owner and integration owner |
 
-Đặc tả, ví dụ và bộ kiểm thử **phải nói cùng một ngôn ngữ**. Nếu OpenAPI khai báo `totalMinor` là số nguyên nhưng ví dụ trả chuỗi `"150000"` hoặc test mong đợi số thực `150000.0`, gói bàn giao chưa đạt.
+Specs, examples, and tests **must speak the same language**. If OpenAPI declares `totalMinor` as an integer while an example returns `"150000"` or a test expects `150000.0`, the handoff package fails review.
 
 ```mermaid
 flowchart LR
-    A["Quy tắc nghiệp vụ"] --> B["OpenAPI + hợp đồng webhook"]
-    B --> C["Mock / môi trường sandbox"]
-    B --> D["Ví dụ request-response"]
-    B --> E["Contract test"]
-    C --> F["Kiểm thử với ERP thật"]
+    A["Business rules"] --> B["OpenAPI + webhook contract"]
+    B --> C["Mock / sandbox environment"]
+    B --> D["Request-response examples"]
+    B --> E["Contract tests"]
+    C --> F["Testing with real ERP"]
     D --> F
-    E --> G["Biên bản nghiệm thu"]
+    E --> G["Acceptance sign-off record"]
     F --> G
-    G --> H["Phát hành có giám sát"]
+    G --> H["Monitored release"]
 ```
 
-## 3. Đặc tả OpenAPI có thể dùng làm nền bàn giao
+## 3. OpenAPI Specification as the Handoff Foundation
 
-Ví dụ dưới đây dùng **OpenAPI 3.1** để mô tả đồng nhất hai endpoint và một webhook. Đây là nội dung mẫu của file `openapi-orders-v1.yaml`; khi triển khai cần thay hostname, URL máy chủ xác thực và chính sách vận hành theo môi trường thực tế.
+The example below uses **OpenAPI 3.1** to describe two endpoints and one webhook consistently. This represents the contents of a sample `openapi-orders-v1.yaml` file; replace hostnames, auth server URLs, and operational policies for your real environment.
 
 ```yaml
 openapi: 3.1.0
 info:
   title: Order Integration API
   version: 1.0.0
-  description: API mẫu tạo và tra cứu đơn hàng để tích hợp ERP
+  description: Sample API to create and look up orders for ERP integration
 servers:
   - url: https://sandbox.api.example.com
-    description: Môi trường thử nghiệm
+    description: Sandbox environment
   - url: https://api.example.com
-    description: Môi trường chính thức
+    description: Production environment
 paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       security:
         - OrderOAuth: [orders:write]
       parameters:
         - name: Idempotency-Key
           in: header
           required: true
-          description: Khóa ổn định cho một ý định tạo đơn
+          description: Stable key for a single order-creation intent
           schema:
             type: string
             minLength: 1
@@ -108,14 +108,14 @@ paths:
                   unitPriceMinor: 75000
       responses:
         '201':
-          description: Đã tạo đơn; retry hợp lệ có thể trả cùng kết quả
+          description: Order created; valid retries may replay the same result
           headers:
             Location:
-              description: Địa chỉ tài nguyên vừa tạo
+              description: URI of the newly created resource
               schema:
                 type: string
             X-Correlation-Id:
-              description: Mã đối chiếu yêu cầu
+              description: Request correlation identifier
               schema:
                 type: string
           content:
@@ -152,7 +152,7 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Tra cứu đơn hàng theo ID
+      summary: Look up an order by ID
       security:
         - OrderOAuth: [orders:read]
       parameters:
@@ -172,10 +172,10 @@ paths:
             maxLength: 64
       responses:
         '200':
-          description: Thông tin đơn hàng
+          description: Order details
           headers:
             X-Correlation-Id:
-              description: Mã đối chiếu yêu cầu
+              description: Request correlation identifier
               schema:
                 type: string
           content:
@@ -200,7 +200,7 @@ webhooks:
   orderStatusChanged:
     post:
       operationId: receiveOrderStatusChanged
-      summary: Order Service gửi trạng thái đơn đến ERP
+      summary: Order Service pushes order status to ERP
       parameters:
         - name: X-Webhook-Timestamp
           in: header
@@ -220,11 +220,11 @@ webhooks:
               $ref: '#/components/schemas/OrderStatusEvent'
       responses:
         '204':
-          description: ERP đã chấp nhận sự kiện để xử lý
+          description: ERP accepted the event for processing
         '401':
-          description: Chữ ký webhook không hợp lệ
+          description: Invalid webhook signature
         '500':
-          description: ERP tạm thời không tiếp nhận được sự kiện
+          description: ERP temporarily unable to ingest event
 components:
   securitySchemes:
     OrderOAuth:
@@ -233,8 +233,8 @@ components:
         clientCredentials:
           tokenUrl: https://auth.example.com/oauth2/token
           scopes:
-            orders:read: Đọc đơn hàng được cấp quyền
-            orders:write: Tạo đơn hàng được cấp quyền
+            orders:read: Read authorized orders
+            orders:write: Create authorized orders
   schemas:
     CreateOrderRequest:
       type: object
@@ -347,30 +347,30 @@ components:
           type: string
   responses:
     Problem:
-      description: Lỗi theo cấu trúc application/problem+json
+      description: Error structured per application/problem+json
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
 ```
 
-Đây là một **bản đặc tả mẫu hoàn chỉnh trong phạm vi ba luồng đã xác định**, nhưng chưa thay thế những cấu hình triển khai cần chốt ngoài OpenAPI như thời hạn lưu idempotency key, lịch retry webhook, đầu mối cấp credentials và chỉ số vận hành. Các chính sách đó được xác định ở phần tiếp theo và phải liên kết tới cùng phiên bản hợp đồng.
+This is a **complete sample specification within the three defined flows**, yet does not replace deployment details agreed outside OpenAPI such as idempotency key retention, webhook retry schedules, credential contacts, and operational SLOs. Those policies are defined in the following sections and must tie to the same contract version.
 
-### Những quyết định cần chốt khi review schema
+### Decisions to lock during schema review
 
-- **Tên và kiểu:** Phân biệt `integer` với `string`, `required` với tùy chọn, trường không có với `null`. Không tự thêm `nullable: true` khi đã dùng OpenAPI 3.1; nếu một trường nhận `null`, mô tả bằng JSON Schema như `type: [string, 'null']`.
-- **Giá trị và giới hạn:** `items` nhận 1–100 phần tử; `quantity` từ 1 đến 10.000; `unitPriceMinor` không âm. Giới hạn payload thực tế và độ lớn `totalMinor` còn phải được kiểm tra để tránh tràn số trong các ngôn ngữ client.
-- **Trạng thái và trình tự:** Công bố tập enum được hỗ trợ và trạng thái nào có thể chuyển sang trạng thái nào, ví dụ `CREATED → CONFIRMED` hoặc `CREATED → CANCELLED`. Không tự ý thêm trạng thái mà không đánh giá các client đang dùng.
-- **Response mở rộng:** Client nên bỏ qua trường mới không ảnh hưởng ý nghĩa hiện tại; bên cung cấp vẫn phải đánh giá tác động tương thích trước khi thêm trường hoặc enum.
-- **Định danh:** `id` do Order Service sinh, `externalReference` do ERP cung cấp. Hai trường không thay thế được nhau.
-- **Phân quyền:** Các scope `orders:read` và `orders:write` được mô tả ở từng operation; ngoài scope còn phải kiểm tra quyền trên từng tenant/đơn hàng.
-- **Lỗi:** Cấu trúc `Problem` thống nhất, nhưng mã HTTP và `code` phải phản ánh đúng nguyên nhân. Không biến mọi lỗi thành HTTP `200` kèm `"success": false`.
+- **Names and types:** Distinguish `integer` vs. `string`, `required` vs. optional, omitted vs. `null`. Do not add `nullable: true` in OpenAPI 3.1; express nullability via JSON Schema such as `type: [string, 'null']`.
+- **Values and bounds:** `items` accepts 1–100 elements; `quantity` runs 1 to 10,000; `unitPriceMinor` is non-negative. Verify payload limits and max `totalMinor` to avoid integer overflow in client languages.
+- **Statuses and ordering:** Publish supported enums and valid transitions, e.g., `CREATED → CONFIRMED` or `CREATED → CANCELLED`. Never add statuses without evaluating active clients.
+- **Extensible responses:** Clients should ignore new fields that preserve existing semantics; providers still evaluate compatibility impact before adding fields or enums.
+- **Identifiers:** `id` is server-generated by Order Service; `externalReference` is ERP-supplied. The two never substitute for each other.
+- **Authorization:** `orders:read` and `orders:write` scopes are declared per operation; beyond scopes, enforce tenant/order-level authorization.
+- **Errors:** Unified `Problem` structure where HTTP status and `code` reflect the real cause. Never flatten every error into HTTP `200` with `"success": false`.
 
-## 4. Ví dụ request–response làm căn cứ đối chiếu
+## 4. Request–Response Examples as a Verification Reference
 
-Các ví dụ phải tương ứng với dữ liệu trong đặc tả; tên token và endpoint bên dưới là giả lập.
+Examples must match schema data exactly; tokens and endpoints below are simulated.
 
-### 4.1. Tạo đơn thành công
+### 4.1. Successful order creation
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -421,9 +421,9 @@ X-Correlation-Id: trace-6f5a
 }
 ```
 
-`Location` giúp client biết URI tra cứu đơn vừa tạo. Khi nhận được `201`, ERP nên lưu `id` đi kèm với `externalReference` để phục vụ đối soát và xử lý webhook.
+`Location` gives the client the lookup URI for the newly created order. Upon receiving `201`, ERP should persist `id` alongside `externalReference` for reconciliation and webhook handling.
 
-### 4.2. Tra cứu đơn
+### 4.2. Order lookup
 
 ```http
 GET /v1/orders/ord_1024 HTTP/1.1
@@ -433,11 +433,11 @@ Accept: application/json
 X-Correlation-Id: trace-6f5b
 ```
 
-Nếu tìm thấy đơn trong phạm vi quyền truy cập, server trả `200 OK` và `Order` đúng schema. Nếu không tồn tại hoặc không được phép tiết lộ sự tồn tại của đơn thuộc tenant khác, theo chính sách đã thống nhất trong ví dụ này server trả `404 Not Found`; client không được suy ra danh tính đơn từ sự khác nhau về lỗi.
+When found within authorized scope, the server returns `200 OK` and a schema-compliant `Order`. If missing or belonging to another tenant whose existence must not be disclosed, per this example's policy the server returns `404 Not Found`; clients must never infer order ownership from error differences.
 
-### 4.3. Lỗi nghiệp vụ có cấu trúc
+### 4.3. Structured business error
 
-Ví dụ ERP gửi SKU có định dạng hợp lệ nhưng SKU không còn được bán. Payload đúng JSON, song không thỏa điều kiện nghiệp vụ:
+Suppose ERP sends a validly formatted SKU that is no longer available for sale. The JSON is valid, yet violates business rules:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -457,44 +457,44 @@ X-Correlation-Id: trace-6f5c
 }
 ```
 
-ERP nên xử lý bằng **`status` HTTP và `code` ổn định**, không tự phân tích câu trong `detail`. `detail` dành cho chẩn đoán và có thể thay đổi cách diễn đạt. Phần mô tả lỗi không nên tiết lộ dữ liệu nội bộ hoặc thông tin của tenant khác.
+ERP must branch on **HTTP `status` and stable `code`**, never parsing `detail` prose. `detail` is diagnostic text subject to wording changes. Error details must never expose internal state or another tenant's data.
 
-### 4.4. Phân biệt các nhóm lỗi và hành động client
+### 4.4. Distinguishing error categories and client actions
 
-| HTTP | Khi nào dùng trong hợp đồng mẫu | Ứng xử kỳ vọng từ ERP |
+| HTTP | When used in the sample contract | Expected ERP behavior |
 | --- | --- | --- |
-| `400 Bad Request` | JSON sai cú pháp, thiếu trường bắt buộc, kiểu sai | Sửa payload, không retry nguyên xi |
-| `401 Unauthorized` | Không có token, token hết hạn/không hợp lệ | Lấy token hợp lệ rồi gửi lại theo chính sách xác thực |
-| `403 Forbidden` | Token hợp lệ nhưng thiếu scope/quyền | Dừng và yêu cầu cấp quyền đúng |
-| `404 Not Found` | Không có đơn hoặc đơn ngoài phạm vi được phép tiết lộ | Kiểm tra ID và quyền; không suy ra tài nguyên của tenant khác |
-| `409 Conflict` | Idempotency key bị tái sử dụng với payload khác, hoặc tham chiếu nghiệp vụ bị trùng | Đối soát ý định giao dịch, không tự tạo mã mới để retry mù |
-| `422 Unprocessable Content` | Payload hợp lệ về cấu trúc nhưng vi phạm quy tắc nghiệp vụ | Sửa dữ liệu/nghiệp vụ trước khi gửi lại |
-| `429 Too Many Requests` | Vượt hạn mức | Lùi thời gian gửi, tôn trọng `Retry-After` khi có |
-| `500 Internal Server Error` | Lỗi server ngoài dự kiến | Kiểm tra trạng thái giao dịch trước khi retry thao tác tạo đơn |
-| `503 Service Unavailable` | Phụ thuộc tạm thời không sẵn sàng | Retry có backoff, giới hạn lượt và idempotency |
+| `400 Bad Request` | Malformed JSON, missing required fields, wrong types | Fix payload; do not retry verbatim |
+| `401 Unauthorized` | Missing, expired, or invalid token | Obtain valid token then resend per auth policy |
+| `403 Forbidden` | Valid token lacking required scope/permission | Stop and request proper permissions |
+| `404 Not Found` | Order nonexistent or concealed outside authorized scope | Check ID and permissions; do not probe other tenants |
+| `409 Conflict` | Idempotency key reused with different payload, or duplicate business reference | Reconcile intent; never mint a new key to blind-retry |
+| `422 Unprocessable Content` | Structurally valid payload violating business rules | Fix data/business state before resending |
+| `429 Too Many Requests` | Rate limit exceeded | Slow down; honor `Retry-After` if present |
+| `500 Internal Server Error` | Unexpected server error | Check transaction status before retrying creation |
+| `503 Service Unavailable` | Dependency temporarily unavailable | Retry with backoff, attempt caps, and idempotency |
 
-Hợp đồng phải nêu hành vi của `Retry-After` đối với `429/503` khi được cung cấp; có thể là số giây hoặc thời điểm HTTP-date. Không hứa hẹn mọi lỗi tạm thời đều được sửa bằng retry ngay lập tức.
+The contract must clarify `Retry-After` behavior on `429/503` when supplied (either integer seconds or an HTTP-date). Never promise that every transient error heals on immediate retry.
 
-## 5. Hai điều khoản vận hành thường bị bỏ sót
+## 5. Two Operational Clauses Commonly Missed
 
-### 5.1. Idempotency khi tạo đơn
+### 5.1. Idempotency during order creation
 
-Trong phạm vi hợp đồng ví dụ, API áp dụng chính sách:
+Within the example contract, the API applies this policy:
 
-1. ERP tạo một `Idempotency-Key` cho **một ý định tạo đơn** và dùng lại cùng khóa khi retry, không sinh khóa mới sau mỗi timeout.
-2. Order Service ghi nhận khóa theo `(client_id, Idempotency-Key)` cùng dấu vết của request chuẩn hóa và kết quả đã xử lý, giữ **tối thiểu 72 giờ** theo thỏa thuận mẫu.
-3. Retry cùng khóa và cùng nội dung trong thời hạn hiệu lực trả lại **cùng đơn hàng và cùng kết quả `201 Created`**, không tạo bản ghi mới.
-4. Dùng lại cùng khóa với nội dung khác trả `409 Conflict`, mã lỗi ví dụ `IDEMPOTENCY_KEY_REUSED`.
-5. `externalReference` vẫn có ràng buộc duy nhất theo client. Một tham chiếu đã dùng với idempotency key khác không tạo đơn mới; hệ thống trả `409` để ERP đối soát.
-6. Sau thời hạn lưu khóa, ERP không được tự giả định retry là an toàn: trước tiên cần đối soát theo tham chiếu đã lưu hoặc quy trình hỗ trợ đã thỏa thuận.
+1. ERP generates one `Idempotency-Key` per **order-creation intent** and reuses that exact key on retries, never minting a new key after a timeout.
+2. Order Service stores `(client_id, Idempotency-Key)` alongside a normalized request fingerprint and outcome, retained for **at least 72 hours** per sample agreement.
+3. Retrying the same key and payload within retention returns **the same order and `201 Created` result** without creating a second record.
+4. Reusing the key with a different payload returns `409 Conflict` (example code `IDEMPOTENCY_KEY_REUSED`).
+5. `externalReference` still enforces per-client uniqueness. Reusing an existing reference under a different idempotency key creates no new order and returns `409` for ERP reconciliation.
+6. After key retention expires, ERP must never assume retries are safe: first reconcile via saved references or agreed support workflows.
 
-Giá trị “72 giờ” là **quyết định nghiệp vụ trong tình huống giả định**, không phải yêu cầu mặc định của HTTP hay OpenAPI. Dự án thật phải chọn thời hạn dựa trên khoảng lỗi mạng, lịch batch, quy trình khôi phục và chính sách lưu dữ liệu.
+"72 hours" is a **business decision in this hypothetical scenario**, not an HTTP or OpenAPI default. Real projects size retention around outage windows, batch schedules, recovery workflows, and data policies.
 
-Bài test quan trọng: gửi một lệnh tạo đơn, giả lập mất response, rồi gửi lại với cùng khóa. Kết quả hợp lệ là **một đơn hàng** với cùng ID, chứ không chỉ hai response thành công.
+Critical test: submit an order creation, simulate a dropped response, and resend with the exact same key. Pass requires **one order** with the exact same ID, not merely two `201` responses.
 
-### 5.2. Webhook bất đồng bộ
+### 5.2. Asynchronous webhooks
 
-Ví dụ webhook Order Service gửi đến endpoint do ERP đăng ký:
+Example webhook Order Service sends to ERP's registered endpoint:
 
 ```http
 POST /integrations/order-events HTTP/1.1
@@ -517,9 +517,9 @@ X-Webhook-Signature: sha256=<hex-hmac-sha256>
 }
 ```
 
-*Lưu ý:* `X-Webhook-Timestamp` phải là thời gian gửi tương ứng của lần giao webhook. Giá trị bên trên chỉ minh họa định dạng; khi triển khai, timestamp và chữ ký phải được tạo thực tế cho cùng lần gửi.
+*Note:* `X-Webhook-Timestamp` must match the send time of that specific webhook attempt. The value above illustrates format only; in implementation, timestamp and signature are generated together for each delivery.
 
-Quy ước bảo mật webhook cần được mô tả rõ, chẳng hạn:
+Webhook security rules must be explicit, e.g.:
 
 ```text
 signedPayload = UTF8(timestamp + "." + rawRequestBody)
@@ -527,102 +527,102 @@ signature = HMAC_SHA256(subscriptionSecret, signedPayload)
 header = "sha256=" + lowercaseHex(signature)
 ```
 
-ERP xác minh chữ ký trên **byte body gốc** trước khi parse hoặc biến đổi JSON, so sánh giá trị chữ ký theo cách tránh rò rỉ khác biệt thời gian, và từ chối timestamp nằm ngoài cửa sổ chống phát lại đã thỏa thuận (ví dụ ±5 phút, với đồng hồ được đồng bộ). Mỗi lần giao lại phải có timestamp và chữ ký mới phù hợp. Bí mật ký webhook được cấp theo từng subscription, có quy trình thay khóa và không xuất hiện trong log.
+ERP verifies signatures over **raw body bytes** prior to JSON parsing or transformation, compares digests using timing-safe comparison, and rejects timestamps outside the agreed anti-replay window (e.g., ±5 minutes with synchronized clocks). Every redelivery carries a fresh timestamp and matching signature. Signing secrets are scoped per subscription, rotated on schedule, and excluded from logs.
 
-Một chính sách giao nhận minh họa:
+Illustrative delivery policy:
 
-- ERP phản hồi `204 No Content` sau khi **lưu bền vững** sự kiện để xử lý; không cần chờ hoàn tất nghiệp vụ đồng bộ trong cùng kết nối HTTP.
-- Nếu timeout hoặc nhận response khác `2xx`, Order Service thử giao lại với backoff và giới hạn số lần/khoảng thời gian đã thỏa thuận. Ví dụ chính sách hỗ trợ retry trong vòng 24 giờ, sau đó đưa vào danh sách cần xử lý thủ công.
-- Cơ chế giao nhận có tính chất **at-least-once**: cùng `eventId` có thể đến nhiều lần. ERP phải khử trùng lặp theo `eventId`.
-- Không giả định webhook đến đúng thứ tự. Khi nhận sự kiện cũ sau sự kiện mới, ERP phải có quy tắc xử lý phiên bản/trạng thái hoặc chủ động GET trạng thái hiện tại.
-- Việc nhận `204` thể hiện đã nhận/lưu sự kiện, không đồng nghĩa chắc chắn hoàn thành toàn bộ nghiệp vụ phía ERP.
-- Cần đối soát sự kiện chưa giao được và có cơ chế phát lại an toàn.
+- ERP responds `204 No Content` after **durably persisting** the event for processing; it need not finish synchronous business updates inside the webhook HTTP connection.
+- On timeout or non-`2xx` responses, Order Service retries with backoff up to agreed attempt/time limits (e.g., 24 hours before moving to manual handling).
+- Delivery is **at-least-once**: the same `eventId` can arrive multiple times. ERP must deduplicate by `eventId`.
+- Never assume ordered arrival. When an older event arrives after a newer one, ERP applies version/state rules or `GET`s current state.
+- Receiving `204` confirms durable receipt/storage, not completion of all ERP workflows.
+- Reconcile undelivered events and provide a safe replay path.
 
-Thành công của `POST /v1/orders` và thành công của webhook là hai kết quả độc lập. Bàn giao phải có test mất webhook, giao trùng, đến sai thứ tự và chữ ký sai.
+`POST /v1/orders` success and webhook delivery are independent outcomes. Handoff requires testing dropped webhooks, duplicates, out-of-order arrivals, and bad signatures.
 
-## 6. Biến đặc tả thành tiêu chí kiểm thử đo được
+## 6. Turning Specifications Into Measurable Test Criteria
 
-Tiêu chí kiểm thử tốt có đủ **điều kiện đầu vào, thao tác, kết quả cụ thể và bằng chứng kiểm tra**. Câu “API hoạt động ổn định” chưa đủ để ký nghiệm thu; câu “gửi request hợp lệ trả `201` và đúng schema, sau retry cùng khóa chỉ có một đơn hàng” có thể kiểm chứng được.
+Good test criteria state **preconditions, actions, exact outcomes, and verification evidence**. "API is stable" cannot be signed off; "valid request returns `201` matching schema, and same-key retry leaves exactly one order" is verifiable.
 
-### Ma trận yêu cầu → kiểm thử → bằng chứng
+### Requirement → Test → Evidence Matrix
 
-| Mã | Yêu cầu hợp đồng | Thao tác kiểm thử | Điều kiện PASS |
+| ID | Contract requirement | Test action | PASS condition |
 | --- | --- | --- | --- |
-| `CT-01` | Tạo đơn hợp lệ | POST với token có `orders:write`, khóa mới và payload mẫu | `201`, có `Location`, `Order` đúng schema, `totalMinor = 150000` |
-| `CT-02` | Tra cứu đơn | GET ID trả từ `CT-01` với `orders:read` | `200`, ID và tham chiếu khớp, dữ liệu đúng schema |
-| `CT-03` | Idempotency cùng ý định | POST lại cùng key và payload của `CT-01` | Cùng ID và kết quả `201`; hệ thống chỉ có một đơn |
-| `CT-04` | Khóa trùng nhưng ý định khác | POST cùng key, thay `quantity` | `409` với mã lỗi ổn định; không tạo đơn mới |
-| `CT-05` | Tham chiếu nghiệp vụ duy nhất | POST với `externalReference` cũ và key mới | `409`; không phát sinh bản ghi thứ hai |
-| `CT-06` | Kiểm tra JSON/schema | Gửi JSON lỗi, thiếu `items`, hoặc `quantity` sai kiểu | `400`, `application/problem+json`, chỉ rõ lỗi phù hợp |
-| `CT-07` | Kiểm tra nghiệp vụ | Gửi SKU hợp lệ về định dạng nhưng không được bán | `422` và `code = SKU_UNAVAILABLE` |
-| `CT-08` | Xác thực | Gửi request thiếu hoặc có token không hợp lệ | `401`, không truy xuất/tạo tài nguyên |
-| `CT-09` | Phân quyền | Gửi token thiếu scope cần thiết | `403`; không vượt quyền |
-| `CT-10` | Cách ly tenant | GET ID đơn thuộc tenant khác | Theo quy ước ví dụ trả `404`; không lộ dữ liệu đơn |
-| `CT-11` | Webhook hợp lệ | Đổi trạng thái đơn, nhận sự kiện đã ký | Xác minh chữ ký, lưu event và trả `204` |
-| `CT-12` | Webhook gửi trùng | Giao cùng `eventId` hai lần | ERP chỉ áp dụng hiệu ứng nghiệp vụ một lần |
-| `CT-13` | Webhook giả mạo/phát lại | Chữ ký sai hoặc timestamp quá hạn | ERP từ chối, không lưu như sự kiện hợp lệ |
-| `CT-14` | Webhook trễ/sai thứ tự | Nhận thông báo trạng thái cũ sau trạng thái mới | ERP không ghi đè trạng thái mới thành cũ |
-| `CT-15` | Giới hạn lưu lượng | Gửi vượt ngưỡng đã thỏa thuận | Nhận `429`, xử lý `Retry-After`/backoff, không bão retry |
-| `CT-16` | Mất mạng giữa lúc tạo đơn | Server tạo đơn nhưng response không đến ERP | Retry cùng khóa không tạo trùng; đối soát xác định được một đơn |
-| `CT-17` | Tải và độ trễ | Chạy profile lưu lượng đã phê duyệt, cả đọc và ghi | Đạt SLO đã thỏa thuận, không suy giảm quá ngưỡng |
-| `CT-18` | Tương thích phiên bản | Chạy bộ contract test của client v1 trên bản phát hành mới | Các hành vi đã cam kết của v1 tiếp tục PASS |
+| `CT-01` | Valid order creation | POST with `orders:write` token, new key, sample payload | `201`, `Location` present, `Order` matches schema, `totalMinor = 150000` |
+| `CT-02` | Order lookup | GET ID returned from `CT-01` with `orders:read` | `200`, ID and reference match, schema-valid |
+| `CT-03` | Same-intent idempotency | Repeat `CT-01` POST with same key and payload | Same ID and `201` result; system holds only one order |
+| `CT-04` | Same key, different intent | POST same key with altered `quantity` | `409` with stable error code; no new order created |
+| `CT-05` | Unique business reference | POST existing `externalReference` with a new key | `409`; no duplicate record created |
+| `CT-06` | JSON/schema validation | Send malformed JSON, missing `items`, or wrong `quantity` type | `400`, `application/problem+json` identifying the issue |
+| `CT-07` | Business validation | Send format-valid SKU unavailable for sale | `422` and `code = SKU_UNAVAILABLE` |
+| `CT-08` | Authentication | Send request missing or using invalid token | `401`, no resource created/accessed |
+| `CT-09` | Authorization | Send token lacking required scope | `403`; no unauthorized access |
+| `CT-10` | Tenant isolation | GET an order ID belonging to another tenant | `404` per sample policy; zero order data leaked |
+| `CT-11` | Valid webhook | Transition order status; receive signed event | Signature verified, event stored, `204` returned |
+| `CT-12` | Duplicate webhook | Deliver same `eventId` twice | ERP applies business side effect once only |
+| `CT-13` | Forged / replayed webhook | Invalid signature or expired timestamp | ERP rejects; never stores as valid event |
+| `CT-14` | Late / out-of-order webhook | Deliver older status after newer status | ERP does not overwrite newer status with older one |
+| `CT-15` | Rate limiting | Exceed agreed request threshold | Receives `429`, honors `Retry-After`/backoff without retry storms |
+| `CT-16` | Network drop during create | Server creates order, response lost before reaching ERP | Same-key retry avoids duplicates; reconciliation confirms one order |
+| `CT-17` | Load and latency | Run approved read/write traffic profile | Meets agreed SLOs within degradation bounds |
+| `CT-18` | Version compatibility | Run v1 client contract tests against new release | All committed v1 behaviors continue passing |
 
-Mỗi test nên liên kết trực tiếp đến `operationId`, trường schema, quy tắc nghiệp vụ hoặc chính sách vận hành đã ghi. Ví dụ `CT-04` kiểm tra cả HTTP `409` và **không có đơn mới**; nếu chỉ kiểm tra HTTP thì chưa chứng minh được an toàn dữ liệu.
+Link every test directly to `operationId`, schema fields, business rules, or operational policies. For example, `CT-04` asserts both HTTP `409` and **zero new orders**; checking HTTP status alone never proves data safety.
 
-### Mẫu Given–When–Then
+### Given–When–Then template
 
 ```gherkin
-Feature: Tao don hang an toan khi retry
+Feature: Safe order creation on retry
 
-  Scenario: Retry cung khoa sau khi mat response
-    Given ERP co token voi quyen orders:write
-    And khong ton tai don co externalReference "ERP-2026-1042"
-    When ERP POST /v1/orders voi Idempotency-Key "order-erp-2026-1042"
-    And request duoc xu ly nhung response dau tien bi mat
-    And ERP POST lai request giong het voi cung Idempotency-Key
-    Then ERP nhan ket qua tao don 201 voi cung order id
-    And he thong chi co mot don cho externalReference "ERP-2026-1042"
+  Scenario: Retry same key after lost response
+    Given ERP holds a token with scope orders:write
+    And no order exists with externalReference "ERP-2026-1042"
+    When ERP POSTs /v1/orders with Idempotency-Key "order-erp-2026-1042"
+    And the request succeeds yet the first response is lost
+    And ERP POSTs the identical request with the same Idempotency-Key
+    Then ERP receives 201 with the exact same order id
+    And the system contains exactly one order for externalReference "ERP-2026-1042"
 ```
 
-Bộ kiểm thử tự động có thể dùng schema validation, contract testing phía consumer và test tích hợp môi trường sandbox. Nhưng **contract test không thay thế kiểm thử nghiệp vụ**: một response có schema hợp lệ vẫn có thể mang số tiền sai hoặc trạng thái không đúng thực tế.
+Automated suites combine schema checks, consumer contract tests, and sandbox integration runs. Still, **contract tests do not replace business testing**: a schema-valid response can carry wrong amounts or incorrect real-world statuses.
 
-### Mức độ kiểm thử và nơi thực hiện
+### Testing levels and ownership
 
-| Tầng kiểm thử | Trả lời câu hỏi | Thực hiện ở đâu |
+| Test layer | Question answered | Where executed |
 | --- | --- | --- |
-| Schema/lint OpenAPI | YAML hợp lệ? `$ref` đúng? Security, status, schema có đủ? | CI của bên cung cấp |
-| Provider contract test | Server thực tế trả đúng hợp đồng đã công bố? | CI và sandbox của Order Service |
-| Consumer contract test | Bản client ERP đang chạy có giải mã/xử lý đúng? | CI và môi trường kiểm thử ERP |
-| End-to-end nghiệp vụ | Tạo → GET → webhook → đồng bộ → đối soát đúng? | Sandbox kết nối hai bên |
-| Security/negative test | Sai token, thiếu quyền, chữ ký giả, ID tenant khác có bị chặn? | Sandbox với test data riêng |
-| Reliability/performance test | Retry, timeout, webhook lặp, tải cao ảnh hưởng ra sao? | Môi trường đủ gần cấu hình dự kiến |
-| Smoke test sau triển khai | Endpoint, token, webhook và metric có hoạt động đúng? | Môi trường chính thức với giao dịch thử được kiểm soát |
+| OpenAPI lint/schema | Valid YAML? Valid `$ref`s? Complete security/statuses/schemas? | Provider CI |
+| Provider contract test | Does the real server honor the published contract? | Order Service CI and sandbox |
+| Consumer contract test | Does the live ERP client decode and handle properly? | ERP CI and test environment |
+| Business E2E | Create → GET → webhook → sync → reconcile all work? | Connected two-system sandbox |
+| Security/negative test | Blocked on bad token, missing scope, forged sig, cross-tenant ID? | Sandbox with isolated test data |
+| Reliability/performance test | Behavior under retries, timeouts, duplicate webhooks, high load? | Staging matching expected scale |
+| Post-release smoke test | Endpoints, tokens, webhooks, and metrics live? | Production with controlled test transactions |
 
-Nếu bộ đặc tả thay đổi, chạy lại kiểm thử liên quan; nếu thay đổi có khả năng phá vỡ client, phải đánh giá phiên bản và lấy xác nhận của consumer trước khi phát hành.
+Whenever the spec changes, re-run affected tests; if a change can break clients, evaluate versioning and secure consumer sign-off before releasing.
 
-## 7. Cách xây dựng bộ ví dụ và dữ liệu thử
+## 7. Building Examples and Test Datasets
 
-Ví dụ nên có khả năng lặp lại và đối chiếu giữa tài liệu, mock, test script và log. Một bộ dữ liệu thử tối thiểu gồm:
+Examples should remain reproducible and aligned across docs, mocks, test scripts, and logs. Minimum test dataset:
 
-| Dữ liệu | Giá trị minh họa | Công dụng |
+| Data item | Sample value | Purpose |
 | --- | --- | --- |
-| Client hợp lệ | `erp_sandbox_a` | Tạo/đọc đơn thuộc tenant A |
-| Client khác tenant | `erp_sandbox_b` | Xác minh không đọc được đơn của A |
-| SKU còn bán | `SKU-A` | Test `201` và tính tổng tiền |
-| SKU ngừng bán | `SKU-DISCONTINUED` | Test lỗi nghiệp vụ `422` |
-| Tham chiếu mới | `ERP-2026-1042` | Test tạo mới, idempotency |
-| Tham chiếu đã tồn tại | `ERP-2026-EXISTING` | Test xung đột nghiệp vụ |
-| Subscription webhook | Endpoint sandbox ERP, secret riêng | Test chữ ký, replay, retry, trùng lặp |
+| Valid client | `erp_sandbox_a` | Create/read orders in tenant A |
+| Other-tenant client | `erp_sandbox_b` | Verify tenant A's orders stay unreadable |
+| Available SKU | `SKU-A` | Test `201` and total calculation |
+| Discontinued SKU | `SKU-DISCONTINUED` | Test `422` business error |
+| Fresh reference | `ERP-2026-1042` | Test creation and idempotency |
+| Existing reference | `ERP-2026-EXISTING` | Test business reference conflict |
+| Webhook subscription | ERP sandbox endpoint, dedicated secret | Test signatures, replays, retries, duplicates |
 
-Để test có thể chạy nhiều lần:
+To keep tests repeatable:
 
-1. Dùng **namespace dữ liệu theo run** hoặc reset sandbox có kiểm soát; `externalReference` không được vô tình trùng từ lần chạy trước.
-2. Cố định payload cần so sánh, nhưng không hard-code `id`, `createdAt`, token hoặc chữ ký nếu môi trường sinh động. So sánh các trường bất biến và lưu ID mới vào context test.
-3. Kiểm tra kết quả ở hệ thống nguồn hoặc qua API kiểm chứng; riêng test idempotency phải kiểm tra số đơn thực tế, không chỉ hai response.
-4. Tách credentials sandbox khỏi production. Không commit secret, access token hoặc thông tin cá nhân thật vào repository hay bộ log minh chứng.
-5. Gắn test run ID/correlation ID vào log hai hệ thống để có thể truy vết cùng giao dịch.
+1. Use **per-run data namespaces** or controlled sandbox resets so `externalReference` never collides across runs.
+2. Fix deterministic inputs, without hardcoding dynamic `id`, `createdAt`, tokens, or signatures. Assert invariant fields and capture generated IDs in test context.
+3. Verify outcomes in the source system or via verification APIs; idempotency tests must inspect persisted order counts, not just two HTTP responses.
+4. Isolate sandbox credentials from production. Never commit secrets, access tokens, or real personal data to repos or evidence logs.
+5. Tag logs in both systems with test run IDs / correlation IDs for cross-system tracing.
 
-Ví dụ kiểm tra bằng JavaScript/TypeScript ở mức ý tưởng:
+Conceptual JavaScript/TypeScript verification example:
 
 ```ts
 const response = await client.post("/v1/orders", requestBody, {
@@ -643,103 +643,103 @@ expect(response.data.totalMinor).toBe(
 expect(response.headers.location).toContain(response.data.id);
 ```
 
-Đây chỉ là một test minh họa; khi đưa vào CI cần thêm kiểm tra OpenAPI schema, các nhánh lỗi và các ràng buộc idempotency, quyền truy cập. Các thư viện sử dụng cũng phải được cấu hình để không hiển thị token trong output test thất bại.
+This illustrates one assertion pattern; CI suites also validate OpenAPI schemas, error branches, idempotency, and authorization. Configure test runners so failed test logs never print bearer tokens.
 
-## 8. Kiểm tra tính nhất quán trước khi gửi đối tác
+## 8. Consistency Check Before Sending to Partners
 
-Review chéo giữa đặc tả, tài liệu và bài test theo bảng sau:
+Cross-check specs, prose docs, and tests:
 
-| Câu hỏi review | Dấu hiệu chưa đạt | Cách khắc phục |
+| Review question | Red flag | Fix |
 | --- | --- | --- |
-| Operation nào cũng rõ method, path và quyền? | Tài liệu có endpoint nhưng OpenAPI thiếu `security` | Bổ sung scope, xác thực, trường hợp `401/403` |
-| Request và response có schema nhất quán? | Ví dụ dùng `total` trong khi schema dùng `totalMinor` | Cập nhật một nguồn chuẩn và đồng bộ ví dụ |
-| Trường thời gian, tiền và enum có ngữ nghĩa? | Chỉ ghi kiểu dữ liệu, không ghi đơn vị hoặc trạng thái | Thêm quy ước nghiệp vụ và test biên |
-| Có đầy đủ các nhánh lỗi quan trọng? | Ví dụ mọi lỗi đều trả `500` | Phân loại `400/401/403/404/409/422/429/5xx` |
-| Có quy tắc retry để tránh giao dịch lặp? | Client retry POST bằng khóa mới | Công bố idempotency và test mất response |
-| Webhook có tính tới giao trùng, trễ, giả mạo? | Chỉ có một ví dụ event thành công | Bổ sung chữ ký, replay window, dedup, retry, xử lý thứ tự |
-| Có test xuyên hai hệ thống? | Provider test pass nhưng ERP chưa chạy | Thực hiện E2E trong sandbox và lưu bằng chứng |
-| Có đầu mối vận hành và cơ chế xử lý sự cố? | Không biết ai chịu trách nhiệm khi timeout | Bổ sung runbook, escalation và tiêu chí khôi phục |
-| Có tài liệu tương thích/versioning? | Thay đổi enum hoặc đơn vị mà không thông báo | Đánh giá breaking change và lịch chuyển phiên bản |
+| Every operation defines method, path, and auth? | Doc lists an endpoint missing `security` in OpenAPI | Add scopes, auth schemes, and `401/403` cases |
+| Request/response schemas align? | Example shows `total` while schema defines `totalMinor` | Establish single source of truth and sync examples |
+| Time, money, and enum fields carry semantics? | Types given without units or status meanings | Add business conventions and boundary tests |
+| Key error branches covered? | Docs show all failures as `500` | Classify `400/401/403/404/409/422/429/5xx` |
+| Retry rules prevent duplicates? | Client retries POST with new keys | Publish idempotency and test lost responses |
+| Webhooks cover duplicates, lag, spoofing? | Only one happy-path event shown | Add signatures, replay windows, dedup, retries, ordering |
+| Cross-system tests executed? | Provider tests pass yet ERP hasn't run | Execute E2E in sandbox and archive evidence |
+| Ops ownership and incident handling clear? | Nobody knows who handles timeouts | Add runbooks, escalation paths, recovery criteria |
+| Compatibility/versioning documented? | Enums or units changed unannounced | Assess breaking changes and migration timelines |
 
-Tài liệu hỗ trợ đọc bằng mắt rất cần thiết, nhưng một **nguồn hợp đồng có version cố định** mới giúp phát hiện sai khác trong CI. Quy ước tốt là version file OpenAPI đi cùng mã commit/release, lưu changelog và giữ các bản đã công bố để chạy kiểm thử hồi quy.
+Human-readable guides are essential, yet a **versioned single-source contract** lets CI catch drift automatically. Tie OpenAPI versions to commits/releases, keep changelogs, and retain prior published specs for regression testing.
 
-## 9. Chuẩn bị môi trường bàn giao và hướng dẫn vận hành
+## 9. Preparing the Handoff Environment and Operations Guide
 
-Trước buổi nghiệm thu, chủ API cần cung cấp rõ:
+Before sign-off, the API owner must provide:
 
-**Thông tin kết nối:** URL sandbox và production; cách đăng ký `client_id`/credential; OAuth token endpoint; scope; điều kiện network/TLS/IP allowlist nếu có; callback/webhook subscription URL; cách đăng ký và đổi khóa ký webhook. Không gửi bí mật qua tài liệu chung.
+**Connectivity:** sandbox and production URLs; `client_id`/credential onboarding; OAuth token endpoint; scopes; network/TLS/IP allowlist requirements if any; webhook subscription registration; and key rotation procedures. Never transmit secrets in shared docs.
 
-**Quy ước gọi API:** timeout kết nối và timeout tổng, retryable status, backoff, tôn trọng `Retry-After`, idempotency retention, giới hạn request, quy tắc tính tổng tiền, định dạng ngày giờ và encoding UTF-8. Không có con số hiệu năng hay hạn mức nào được coi là cam kết nếu hai bên chưa chốt.
+**API calling conventions:** connect and total timeouts, retryable statuses, backoff, honoring `Retry-After`, idempotency retention, request limits, total calculation rules, timestamp formatting, and UTF-8 encoding. No latency or quota value is a commitment until both sides agree.
 
-**Quan sát và hỗ trợ:** tên môi trường, owner API, owner ERP, kênh báo sự cố, `X-Correlation-Id`, log và dashboard theo client/endpoint/status, cách đối soát đơn, cách xử lý webhook chưa giao thành công. Log cần loại bỏ token, secret và dữ liệu nhạy cảm.
+**Observability and support:** environment names, API owner, ERP owner, incident channel, `X-Correlation-Id`, per-client/endpoint/status dashboards and logs, order reconciliation steps, and failed-webhook handling. Scrub tokens, secrets, and sensitive data from logs.
 
-**Quản lý phiên bản:** nơi lấy đặc tả và changelog, chính sách bổ sung trường/enum, cách công bố thay đổi breaking, lịch hỗ trợ v1 và yêu cầu nâng cấp. Đường dẫn `/v1` là cam kết về hợp đồng được hỗ trợ, không phải bảo đảm rằng backend sẽ giữ nguyên cấu trúc mã nguồn.
+**Version management:** where specs and changelogs live, additive field/enum policies, breaking-change notices, v1 support schedule, and upgrade requirements. `/v1` commits to the public contract, not internal implementation layout.
 
-**Kế hoạch chạy thử:** khung giờ, test data, người trực hai bên, rollback cho cấu hình client, điều kiện dừng nếu phát hiện dữ liệu tiền sai, mất webhook hoặc tạo trùng đơn.
+**Pilot rollout plan:** schedule, test data, on-call contacts on both sides, client config rollback steps, and abort triggers if money discrepancies, dropped webhooks, or duplicate orders occur.
 
-Có thể phân rõ vai trò bằng bảng trách nhiệm:
+Clarify ownership with a responsibility matrix:
 
-| Việc | Order Service | ERP | QA/đại diện nghiệp vụ |
+| Task | Order Service | ERP | QA / Business |
 | --- | --- | --- | --- |
-| Công bố và cập nhật OpenAPI | Chủ trì | Review khả năng sử dụng | Xác nhận tính đầy đủ |
-| Cấp môi trường và token sandbox | Chủ trì | Tiếp nhận, cấu hình an toàn | Xác minh test chạy được |
-| Chuẩn bị consumer contract tests | Phối hợp | Chủ trì | Review kịch bản |
-| Test webhook, signature, retry | Tạo sự kiện và xử lý giao lại | Xác minh, dedup, ACK | Xem kết quả và bằng chứng |
-| Đối soát tiền, đơn và trạng thái | Xuất kết quả nguồn | Đối chiếu kết quả nhận | Ký xác nhận nghiệp vụ |
-| Theo dõi sự cố sau phát hành | Phụ trách API và delivery | Phụ trách client và đồng bộ | Quyết định mức độ ảnh hưởng |
+| Publish and maintain OpenAPI | Lead | Review usability | Confirm completeness |
+| Provision sandbox and tokens | Lead | Receive and configure securely | Verify tests execute |
+| Build consumer contract tests | Support | Lead | Review scenarios |
+| Test webhooks, signatures, retries | Emit events and redeliveries | Verify, dedup, ACK | Inspect results and evidence |
+| Reconcile money, orders, statuses | Export source data | Match received state | Business sign-off |
+| Post-launch incident monitoring | Own API & delivery | Own client & sync | Assess business impact |
 
-## 10. Tiêu chí ký nghiệm thu và bàn giao phát hành
+## 10. Acceptance Sign-Off and Release Handoff Criteria
 
-Một biên bản bàn giao nên ghi **phiên bản đặc tả**, **phiên bản triển khai**, **môi trường**, **người chịu trách nhiệm**, **kết quả test** và **các ngoại lệ chưa xử lý**. Đánh dấu “đã hoàn thành” khi tất cả tiêu chí bắt buộc sau có bằng chứng:
+Record **spec version**, **deployed build version**, **environment**, **owners**, **test outcomes**, and **open exceptions** in the handoff record. Mark "complete" only when every mandatory criterion has evidence:
 
-1. **Hợp đồng được duyệt:** OpenAPI phiên bản cuối hợp lệ, schema và ví dụ nhất quán, quy tắc nghiệp vụ/bảo mật/webhook được xác nhận bằng văn bản.
-2. **Tích hợp chạy thực tế:** ERP hoàn thành tối thiểu luồng tạo đơn → GET → nhận webhook → đối soát theo ID và tham chiếu nghiệp vụ.
-3. **Không tạo trùng/mất giao dịch:** Các test timeout, retry, idempotency, webhook lặp và sai thứ tự có kết quả đạt hoặc ngoại lệ được xử lý rõ ràng.
-4. **An toàn truy cập:** Token và scope đúng; truy cập khác tenant bị chặn; webhook giả mạo và replay không được chấp nhận.
-5. **Lỗi dễ chẩn đoán:** Có mã lỗi ổn định, correlation ID, log hai phía và đầu mối vận hành đã thực hành truy vết một test lỗi.
-6. **Hiệu năng/độ tin cậy đạt mục tiêu:** Các ngưỡng P95/P99, tỷ lệ lỗi, mức tải, thời gian retry, backlog webhook được đôi bên **chốt bằng số cụ thể** và kiểm thử trên môi trường phù hợp.
-7. **Sẵn sàng phát hành:** Có lịch triển khai, smoke test, người trực, cơ chế dừng/đảo cấu hình an toàn và cách thông báo/khôi phục nếu kết quả nghiệm thu bị vi phạm.
+1. **Contract approved:** final OpenAPI validates cleanly, schemas match examples, and business/security/webhook rules are signed off in writing.
+2. **Real integration verified:** ERP completes create → GET → webhook → reconcile by ID and business reference.
+3. **Zero duplicates or lost transactions:** timeout, retry, idempotency, duplicate-webhook, and out-of-order tests pass or have documented mitigations.
+4. **Access security verified:** tokens and scopes hold; cross-tenant reads fail; forged and replayed webhooks are rejected.
+5. **Diagnosable errors:** stable error codes, correlation IDs, two-sided logs, and an on-call drill tracing a test error succeed.
+6. **Performance/reliability targets met:** P95/P99 latencies, error rates, load profiles, retry timing, and webhook backlog limits are **agreed numerically** and tested in a suitable environment.
+7. **Release readiness:** deployment schedule, smoke tests, on-call roster, safe config rollback, and incident notification/recovery plans are ready.
 
-Mẫu bảng ghi kết quả:
+Sample sign-off table:
 
-| Test ID | Kết quả | Bằng chứng | Người xác nhận | Ghi chú/ngoại lệ |
+| Test ID | Outcome | Evidence | Verifier | Notes / exceptions |
 | --- | --- | --- | --- | --- |
-| `CT-01` | PASS / FAIL / BLOCKED | Run ID, link báo cáo, correlation ID | API owner + ERP owner | ... |
-| `CT-03` | PASS / FAIL / BLOCKED | ID đơn, số lượng bản ghi, log retry | QA + ERP owner | ... |
-| `CT-11` | PASS / FAIL / BLOCKED | Event ID, signature verification, ACK | API owner + ERP owner | ... |
-| `CT-17` | PASS / FAIL / BLOCKED | Báo cáo tải, biểu đồ latency và lỗi | SRE + ERP owner | ... |
+| `CT-01` | PASS / FAIL / BLOCKED | Run ID, report link, correlation ID | API owner + ERP owner | ... |
+| `CT-03` | PASS / FAIL / BLOCKED | Order ID, record count, retry logs | QA + ERP owner | ... |
+| `CT-11` | PASS / FAIL / BLOCKED | Event ID, signature check, ACK | API owner + ERP owner | ... |
+| `CT-17` | PASS / FAIL / BLOCKED | Load report, latency & error charts | SRE + ERP owner | ... |
 
-Một test ở trạng thái **BLOCKED** không được tự xem như **PASS**. Nếu có ngoại lệ được chấp nhận, cần ghi rõ ảnh hưởng, thời hạn xử lý, người phê duyệt và ràng buộc trước khi đưa vào production. Ký nghiệm thu là xác nhận dựa trên bằng chứng và phạm vi đã chốt, không phải bảo đảm mọi lỗi tương lai đều không xảy ra.
+A **BLOCKED** test never counts as **PASS**. Any waived exception must record impact, remediation deadline, approver, and production constraints. Acceptance sign-off certifies evidence within the agreed scope, not a magic promise that no future bug will ever happen.
 
-## 11. Bài tập áp dụng: phát hiện hợp đồng chưa sẵn sàng
+## 11. Applied Exercise: Spotting an Unready Contract
 
-Một nhóm gửi cho đối tác ba thứ: file OpenAPI chỉ mô tả `POST /v1/orders` và response `200`, một ảnh chụp JSON `{ "total": 150000.0 }`, và câu “nếu lỗi hãy gọi lại”. Trên production, API thực tế trả `201`, trường `totalMinor` và webhook có thể gửi lại ba lần.
+A team hands a partner three items: an OpenAPI file describing only `POST /v1/orders` with `200`, a JSON screenshot `{ "total": 150000.0 }`, and the note "call again if it errors." In production, the API actually returns `201` with `totalMinor`, and webhooks can redeliver three times.
 
-**Yêu cầu:** xác định ít nhất năm điểm chưa đủ để bàn giao và đề xuất bằng chứng kiểm thử cần bổ sung.
+**Task:** identify at least five gaps preventing handoff and propose required test evidence.
 
-**Gợi ý giải:**
+**Suggested solution:**
 
-- OpenAPI chưa khớp response thực tế: phải thống nhất `201 Created`, header `Location` và schema `Order`.
-- Ví dụ JSON khác tên/kiểu trường và chưa công bố đơn vị tiền; cần ví dụ có thể chạy cùng test tính tổng tiền bằng số nguyên.
-- Không có chính sách idempotency cho retry POST, dễ tạo đơn trùng; cần khóa ổn định và test mất response.
-- Không mô tả webhook, chữ ký, ACK, retry, duplicate hay thứ tự; cần đặc tả webhook cùng test giao lại và chống giả mạo.
-- Thiếu phân loại lỗi, `code` ổn định và trách nhiệm xử lý từng nhóm HTTP status.
-- Chưa công bố scope/token, phân quyền tenant, rate limit, timeout, môi trường sandbox, test data và đầu mối hỗ trợ.
-- Không có ma trận test, kết quả đối soát hay biên bản chấp nhận giữa provider và consumer.
+- OpenAPI mismatches runtime responses: align on `201 Created`, `Location` header, and `Order` schema.
+- JSON sample differs in field name/type and omits currency units; provide runnable examples and integer money tests.
+- Missing POST retry idempotency risks duplicate orders; define stable keys and lost-response tests.
+- Unspecified webhooks omit signatures, ACK, retries, duplicates, and ordering; add full webhook specs plus redelivery and spoofing tests.
+- Missing error taxonomy, stable `code`s, and per-status client actions.
+- Missing OAuth scopes/tokens, tenant isolation, rate limits, timeouts, sandbox access, test data, and support contacts.
+- Missing test matrix, reconciliation evidence, and formal acceptance record between provider and consumer.
 
-Nếu file OpenAPI, ví dụ, bài kiểm thử và hành vi runtime còn mâu thuẫn, chưa thể coi tích hợp là đã bàn giao dù endpoint có thể gọi thành công.
+While OpenAPI, examples, tests, and runtime behavior contradict each other, the integration is not ready for handoff even if a single call returns success.
 
-## 12. Bảng kiểm cuối cùng dành cho người bàn giao
+## 12. Final Checklist for Handoff Owners
 
-Trước khi chuyển bộ tài liệu cho đội triển khai hoặc đối tác, hãy tự trả lời:
+Before handing documentation to implementation or partner teams, ask yourself:
 
-- Người chưa tham gia dự án có hiểu mục đích, ranh giới và thứ tự các luồng tích hợp?
-- Mỗi endpoint có request, response, status, schema, quyền truy cập, ví dụ thành công và lỗi?
-- Các trường dữ liệu có kiểu, đơn vị, quy tắc mặc định, giới hạn và ý nghĩa nhất quán?
-- Idempotency, retry, timeout, webhook và đối soát đã có quy tắc rõ?
-- Test có `ID`, đầu vào, kết quả mong đợi, môi trường và bằng chứng?
-- Sandbox và hướng dẫn cấp quyền có đủ để phía nhận tự chạy thử an toàn?
-- Có owner, đầu mối hỗ trợ, phiên bản, changelog, phương án phát hành và xử lý sự cố?
-- Điều kiện ký nghiệm thu có thể kiểm chứng và được hai bên đồng thuận?
+- Can someone new to the project grasp the purpose, boundaries, and sequence of integration flows?
+- Does every endpoint define request, response, statuses, schemas, permissions, and success/error examples?
+- Are field types, units, defaults, limits, and semantics consistent everywhere?
+- Are idempotency, retries, timeouts, webhooks, and reconciliation specified clearly?
+- Do tests carry `ID`s, inputs, expected results, environments, and evidence?
+- Are sandbox access and credential instructions sufficient for the consumer to test safely?
+- Are owners, support contacts, versions, changelogs, rollout plans, and incident procedures defined?
+- Are acceptance sign-off criteria verifiable and agreed by both sides?
 
-**Sản phẩm bàn giao tốt là một hợp đồng có thể thực thi và kiểm chứng.** OpenAPI định nghĩa cấu trúc; ví dụ làm rõ cách dùng; quy tắc nghiệp vụ giải thích ý nghĩa; kiểm thử và bằng chứng xác nhận hai hệ thống hiểu giống nhau; runbook duy trì sự an toàn sau khi đưa vào vận hành. Khi các phần này đồng bộ, việc tích hợp API trở thành một công việc có tiêu chí chấp nhận rõ ràng, giảm đáng kể rủi ro hiểu sai hợp đồng trong quá trình phát triển và vận hành.
+**A good handoff deliverable is an executable, verifiable contract.** OpenAPI defines structure; examples clarify usage; business rules explain meaning; tests and evidence prove both systems share the same understanding; runbooks keep production safe. When all pieces align, API integration gains clear acceptance criteria, sharply reducing contract misunderstandings throughout development and operations.

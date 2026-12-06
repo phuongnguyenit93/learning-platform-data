@@ -1,100 +1,100 @@
-# Phân biệt cụm tự quản, Kubernetes được quản lý và mô hình control plane sẵn sàng cao
+# Distinguishing Self-Managed Clusters, Managed Kubernetes, and High-Availability Control Plane Models
 
-> **Ngữ cảnh mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` hướng đến việc nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; đồng thời thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload theo nguyên tắc trạng thái mong muốn và vận hành an toàn. Trong chương **Kiến trúc cụm**, bài này tập trung vào ranh giới trách nhiệm vận hành và khả năng chịu lỗi của *control plane*.
+> **Module Context:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` focuses on understanding Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling—while practicing safe workload deployment, updates, monitoring, and troubleshooting under desired-state principles. In the **Cluster Architecture** chapter, this lesson examines operational responsibility boundaries and *control plane* fault tolerance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **cụm tự quản** (*self-managed Kubernetes*) và **dịch vụ Kubernetes được quản lý** (*managed Kubernetes*).
-2. Phân biệt **mô hình vận hành** với **kiến trúc sẵn sàng cao (HA)**: một cụm tự quản vẫn có thể HA và một cụm được quản lý vẫn cần thiết kế HA cho workload.
-3. Mô tả vai trò của API server, etcd, scheduler, controller manager, load balancer; tính được số thành viên etcd cần có quorum.
-4. Phân tích các trường hợp hỏng một node, một vùng sẵn sàng (AZ), endpoint API hoặc kho lưu trữ trạng thái.
-5. Chọn phương án cụm phù hợp và đưa ra cách kiểm tra, vận hành, sao lưu, khôi phục an toàn.
+1. Explain the differences between **self-managed Kubernetes** and **managed Kubernetes services**.
+2. Distinguish the **operational model** from **high-availability (HA) architecture**: a self-managed cluster can be HA, and a managed cluster still requires HA design for workloads.
+3. Describe the roles of the API server, etcd, scheduler, controller manager, and load balancer; calculate etcd member counts needed for quorum.
+4. Analyze failure scenarios involving a node, an availability zone (AZ), the API endpoint, or the state store.
+5. Select an appropriate cluster model and outline safe verification, operations, backup, and restore practices.
 
-## 1. Hai trục quyết định độc lập
+## 1. Two independent decision axes
 
-Kubernetes gồm **control plane** (nhận yêu cầu qua API, lưu trạng thái, lập lịch và đối soát trạng thái mong muốn) và **worker nodes** (chạy Pod ứng dụng). Khi thiết kế cụm cần trả lời hai câu hỏi khác nhau:
+Kubernetes consists of a **control plane** (serving API requests, storing state, scheduling, and reconciling desired state) and **worker nodes** (running application Pods). Designing a cluster requires answering two separate questions:
 
-- **Ai chịu trách nhiệm vận hành?** Tổ chức tự triển khai, vá lỗi, nâng cấp control plane và etcd, hay nhà cung cấp dịch vụ quản lý phần đó?
-- **Cụm chịu được lỗi nào?** Một máy, một thành phần control plane, một AZ hay cả một vùng địa lý (*region*)?
+- **Who operates it?** Does your organization install, patch, and upgrade the control plane and etcd itself, or does a service provider manage that layer?
+- **What failures can the cluster tolerate?** One machine, one control plane component, an entire AZ, or an entire geographic *region*?
 
-| Cách vận hành | Control plane đơn lẻ | Control plane HA |
+| Operational model | Single control plane | HA control plane |
 |---|---|---|
-| **Tự quản** | Dễ dựng để học/thử nghiệm; API server hoặc etcd hỏng có thể làm mất khả năng quản lý cụm. | Tổ chức tự bố trí nhiều API server, etcd đạt quorum, endpoint cân bằng tải và quy trình khôi phục. |
-| **Được quản lý** | Mức HA và phạm vi triển khai control plane phụ thuộc dịch vụ/gói/địa điểm; khách hàng thường không điều khiển topology bên trong. | Nhà cung cấp chịu trách nhiệm phần HA của control plane theo cam kết dịch vụ; khách hàng vẫn chịu trách nhiệm tính sẵn sàng của node, ứng dụng và dữ liệu trong phạm vi đã chọn. |
+| **Self-managed** | Easy to stand up for learning/testing; an API server or etcd failure can break cluster management. | Organization arranges multiple API servers, etcd quorum, a load-balanced endpoint, and recovery procedures. |
+| **Managed** | Control plane HA level and deployment scope depend on provider/tier/region; customers usually do not control internal topology. | Provider maintains control plane HA under service terms; customers remain responsible for node, application, and data availability within their chosen scope. |
 
-**Điểm cần nhớ:** *managed* trả lời câu hỏi **ai vận hành**, còn *HA* trả lời câu hỏi **hệ thống chịu lỗi đến đâu**. Không dùng hai từ này thay thế cho nhau. Một control plane HA cũng **không tự động** làm cho ứng dụng HA.
+**Key takeaway:** *managed* answers **who operates it**, while *HA* answers **how much failure the system tolerates**. Never use the two terms interchangeably. An HA control plane also does **not automatically** make applications HA.
 
-## 2. Các thành phần phải hiểu trước khi so sánh
+## 2. Components you must understand before comparing
 
-| Thành phần | Vai trò | Khi thành phần gặp sự cố |
+| Component | Role | When it fails |
 |---|---|---|
-| `kube-apiserver` | Cổng truy cập API cho `kubectl`, kubelet, controller và hệ thống tích hợp. | Người dùng và controller có thể không đọc/ghi được trạng thái cụm; Pod đang chạy không tự nhiên biến mất. |
-| `etcd` | Kho key-value nhất quán lưu trạng thái Kubernetes. | Không đạt quorum thì control plane không thể tin cậy thực hiện phần lớn thao tác ghi trạng thái. |
-| `kube-scheduler` | Chọn node thích hợp cho Pod chưa được gán node. | Pod mới có thể ở trạng thái `Pending` dù Pod cũ còn chạy. |
-| `kube-controller-manager` | Chạy các vòng đối soát, ví dụ ReplicaSet và Node controller. | Việc khôi phục số replica, phản ứng với node lỗi hoặc thay đổi tài nguyên có thể bị chậm/ngừng. |
-| `kubelet` trên worker | Duy trì vòng đời container/Pod trên node, báo trạng thái lên API server. | Workload của node đó có thể bị gián đoạn; khả năng tái tạo trên node khác phụ thuộc control plane và năng lực cụm. |
-| CNI, cơ chế chuyển tiếp Service, DNS, CSI | Kết nối Pod/Service, phân giải tên và cấp lưu trữ. | Control plane khỏe vẫn không đảm bảo kết nối, DNS hoặc dữ liệu của ứng dụng khỏe. |
+| `kube-apiserver` | API gateway for `kubectl`, kubelets, controllers, and integrations. | Users and controllers may be unable to read/write cluster state; running Pods do not immediately vanish. |
+| `etcd` | Consistent key-value store persisting Kubernetes state. | Without quorum, the control plane cannot reliably commit most state writes. |
+| `kube-scheduler` | Picks eligible nodes for unassigned Pods. | New Pods can remain `Pending` even while existing Pods keep running. |
+| `kube-controller-manager` | Runs reconciliation loops, such as ReplicaSet and Node controllers. | Replica recovery, node-failure reaction, or resource reconciliation can stall or halt. |
+| `kubelet` on workers | Maintains Pod/container lifecycles on the node and reports status to the API server. | Workloads on that node may be disrupted; rescheduling onto other nodes depends on the control plane and cluster capacity. |
+| CNI, Service forwarding, DNS, CSI | Connects Pods/Services, resolves names, and provides storage. | A healthy control plane does not guarantee app networking, DNS, or data remain healthy. |
 
-Kubernetes vận hành theo **trạng thái mong muốn**: ta khai báo, controller quan sát và đưa trạng thái thực tế tiệm cận mong muốn. Nếu control plane tạm mất kết nối, các container đang chạy **thường** tiếp tục hoạt động trên worker còn khỏe; tuy nhiên lập lịch Pod mới, tự phục hồi trên node khác, thay đổi cấu hình và autoscaling phụ thuộc API/controller có thể gián đoạn. Vì thế không thể dùng mỗi chỉ số “Pod hiện còn phục vụ request” để kết luận control plane HA.
+Kubernetes operates on **desired state**: you declare, controllers observe, and actual state converges toward intent. If the control plane briefly loses connectivity, running containers **generally** keep executing on healthy workers; however, scheduling new Pods, cross-node self-healing, config changes, and autoscaling tied to the API/controllers can pause. Thus "Pods are still serving requests right now" is not proof of an HA control plane.
 
-## 3. Cụm Kubernetes tự quản (*self-managed*)
+## 3. Self-managed Kubernetes clusters
 
-Đội vận hành tự cài đặt và quản lý Kubernetes trên máy vật lý, máy ảo hoặc hạ tầng cloud. Có thể dùng `kubeadm` cùng công cụ tự động hóa, nhưng công cụ cài đặt **không** biến cụm thành dịch vụ được quản lý.
+Operations teams install and administer Kubernetes on bare metal, VMs, or cloud infrastructure. Tools like `kubeadm` and automation help deploy it, yet installation tooling does **not** turn a cluster into a managed service.
 
-Các trách nhiệm điển hình gồm:
+Typical responsibilities include:
 
-- Thiết kế hạ tầng, mạng, DNS, chứng chỉ TLS và endpoint API ổn định.
-- Cài và nâng cấp `kube-apiserver`, `etcd`, controller manager, scheduler, kubelet; theo dõi tương thích phiên bản.
-- Thiết lập và giám sát quorum của etcd; **sao lưu snapshot, bảo vệ khóa/chứng chỉ và diễn tập khôi phục**.
-- Bố trí load balancer và health check cho API server; tránh biến load balancer thành điểm lỗi đơn (*single point of failure*).
-- Cài, cấu hình và vá CNI, DNS, ingress, CSI, hệ thống giám sát, phân quyền RBAC và chính sách bảo mật.
-- Bảo đảm đủ worker nodes, tài nguyên dự phòng, phân tán workload, quy trình ứng cứu sự cố 24/7 nếu có yêu cầu sản xuất.
+- Designing infrastructure, networking, DNS, TLS certificates, and a stable API endpoint.
+- Installing and upgrading `kube-apiserver`, `etcd`, controller manager, scheduler, and kubelet; tracking version compatibility.
+- Establishing and monitoring etcd quorum; **taking snapshots, protecting keys/certificates, and rehearsing restores**.
+- Provisioning load balancers and health checks for API servers; avoiding making the load balancer a single point of failure.
+- Installing, configuring, and patching CNI, DNS, ingress, CSI, observability, RBAC, and security policies.
+- Ensuring adequate worker nodes, spare capacity, workload distribution, and 24/7 incident response where production requires it.
 
-**Điểm mạnh:** chủ động kiến trúc, phiên bản và các thành phần; phù hợp môi trường on-premises, edge, yêu cầu mạng/tuân thủ đặc thù hoặc cần tùy biến sâu. **Đánh đổi:** chi phí nhân sự, quy trình nâng cấp, sao lưu/khôi phục và trách nhiệm trực sự cố cao hơn. Việc tự quản chỉ hợp lý khi có năng lực vận hành tương ứng.
+**Strengths:** full control over architecture, versions, and components; suitable for on-premises, edge, strict networking/compliance, or deep customization needs. **Trade-offs:** higher staffing effort, upgrade discipline, backup/restore ownership, and on-call burden. Self-management only makes sense with matching operational capability.
 
-Một cụm một control-plane node có thể đủ để học tập hoặc thử nghiệm; không nên xem đó là thiết kế chịu lỗi cho hệ thống cần hoạt động liên tục.
+A single control-plane node cluster works well for learning or experimentation; never treat it as fault-tolerant for systems needing continuous availability.
 
-## 4. Kubernetes được quản lý (*managed Kubernetes*)
+## 4. Managed Kubernetes
 
-Ở các dịch vụ như **Amazon EKS**, **Google Kubernetes Engine (GKE)** và **Azure Kubernetes Service (AKS)**, nhà cung cấp vận hành một phần hạ tầng Kubernetes, điển hình là control plane và kho trạng thái phục vụ nó. Chi tiết về topology, phiên bản được hỗ trợ, thời điểm nâng cấp, mức HA, SLA, chi phí và quyền truy cập **khác nhau giữa các dịch vụ/gói/region**; phải đọc tài liệu chính thức của dịch vụ đang chọn.
+In services such as **Amazon EKS**, **Google Kubernetes Engine (GKE)**, and **Azure Kubernetes Service (AKS)**, the provider operates parts of Kubernetes infrastructure—typically the control plane and its backing state store. Exact details regarding topology, supported versions, upgrade schedules, HA guarantees, SLAs, pricing, and access controls **vary by service, tier, and region**; always read official documentation for the chosen offering.
 
-### Ranh giới trách nhiệm
+### Responsibility boundaries
 
-| Hạng mục | Cụm tự quản | Dịch vụ được quản lý (mô hình thường gặp) |
+| Area | Self-managed cluster | Managed service (typical model) |
 |---|---|---|
-| Control plane/API server | Đội vận hành cài đặt, nâng cấp, vá lỗi, giám sát HA. | Nhà cung cấp vận hành hạ tầng control plane; khách hàng cấu hình các tùy chọn được hỗ trợ, quyền truy cập và lịch nâng cấp trong phạm vi dịch vụ. |
-| etcd, quorum và hạ tầng lưu trạng thái của control plane | Đội vận hành chịu trách nhiệm HA, snapshot, mã hóa và khôi phục. | Nhà cung cấp vận hành nội bộ; cơ chế sao lưu/khôi phục và khả năng khách hàng truy cập khác nhau theo sản phẩm. |
-| Worker nodes và hệ điều hành | Đội vận hành quản lý. | Khách hàng vẫn có thể quản lý node pool/VM; chế độ node tự quản, node được quản lý hoặc serverless/autopilot chia trách nhiệm khác nhau. |
-| CNI, ingress, DNS, CSI, networking | Đội vận hành lựa chọn và tích hợp. | Có tích hợp mặc định hoặc add-on được hỗ trợ, nhưng khách hàng vẫn phải cấu hình mạng, kiểm soát truy cập, quota, lưu trữ và các add-on thuộc phần mình quản lý. |
-| RBAC, tài khoản dịch vụ, cấu hình ứng dụng và Secret | Đội vận hành/nhóm ứng dụng chịu trách nhiệm. | Đội vận hành/nhóm ứng dụng vẫn chịu trách nhiệm cấu hình và quyền trong cụm; nhà cung cấp chỉ đảm nhận lớp được nêu rõ trong mô hình chia sẻ trách nhiệm. |
-| Khả dụng của ứng dụng, dữ liệu nghiệp vụ, triển khai/rollback | Đội vận hành/nhóm ứng dụng chịu trách nhiệm. | Đội vận hành/nhóm ứng dụng **vẫn** chịu trách nhiệm. |
+| Control plane / API server | Operations team installs, upgrades, patches, monitors HA. | Provider runs control plane infrastructure; customer configures supported options, access control, and upgrade timing within service limits. |
+| etcd, quorum, and control plane state store | Operations team owns HA, snapshots, encryption, and recovery. | Provider manages internally; backup/restore mechanics and customer visibility vary by product. |
+| Worker nodes and OS | Operations team manages. | Customer may still manage node pools/VMs; self-managed nodes, managed nodes, or serverless/autopilot modes split duties differently. |
+| CNI, ingress, DNS, CSI, networking | Operations team chooses and integrates. | Defaults or supported add-ons exist, yet customers still configure networking, access control, quotas, storage, and customer-managed add-ons. |
+| RBAC, service accounts, app configs, Secrets | Operations/app teams own. | Operations/app teams remain responsible for in-cluster configs and permissions; provider covers only layers explicitly stated in the shared-responsibility model. |
+| Application availability, business data, deployments/rollbacks | Operations/app teams own. | Operations/app teams **still** own this. |
 
-Ví dụ, chọn một dịch vụ managed có control plane nhiều AZ **không** bảo đảm Deployment một replica sẽ tồn tại sau khi worker chứa replica đó hỏng. Nếu dùng PersistentVolume gắn với một AZ, cách phục hồi dữ liệu còn phụ thuộc loại lưu trữ và topology của CSI. Dịch vụ managed giúp giảm khối lượng vận hành control plane, không thay thế thiết kế chịu lỗi ở lớp ứng dụng.
+For example, picking a managed service with a multi-AZ control plane does **not** guarantee a single-replica Deployment survives when the worker node hosting it fails. If a PersistentVolume is pinned to one AZ, data recovery still depends on storage type and CSI topology. Managed services offload control plane operations; they do not replace application-layer fault-tolerant design.
 
-## 5. Control plane sẵn sàng cao hoạt động thế nào?
+## 5. How does a high-availability control plane work?
 
-Một kiến trúc HA loại bỏ các điểm lỗi đơn trong **đường đi nhận và lưu thay đổi trạng thái**. Thông thường cần:
+An HA architecture eliminates single points of failure along **the path accepting and persisting state changes**. Typically this requires:
 
-1. **Nhiều API server** chạy trên các node hoặc miền lỗi khác nhau. API server về bản chất có thể nhân bản phía sau một endpoint ổn định.
-2. **Load balancer/API endpoint** chuyển request đến API server còn khỏe; bản thân endpoint, DNS, mạng và load balancer cũng phải có phương án HA.
-3. **etcd có quorum**, lưu dữ liệu bền vững, trao đổi mạng ổn định và có kế hoạch snapshot/restore.
-4. **Scheduler và controller manager có cơ chế leader election** khi chạy nhiều bản, để khi bản đang lãnh đạo lỗi, một bản khác tiếp quản.
-5. **Các miền lỗi độc lập**, ví dụ nhiều AZ với nguồn điện, mạng hoặc node tách biệt; đồng thời dự trù tài nguyên để hệ thống còn hoạt động khi mất một miền lỗi.
+1. **Multiple API servers** running across distinct nodes or failure domains. API servers are inherently stateless enough to replicate behind a stable endpoint.
+2. **Load balancer / API endpoint** routing requests to healthy API servers; the endpoint, DNS, network, and load balancer themselves must also be HA.
+3. **etcd with quorum**, durable storage, reliable peer networking, and tested snapshot/restore plans.
+4. **Scheduler and controller manager with leader election** when running multiple replicas, so another replica takes over if the active leader fails.
+5. **Independent failure domains**, such as multiple AZs with isolated power, networking, and nodes, plus sufficient headroom to keep running after losing a domain.
 
-### 5.1 Hai topology phổ biến ở cụm tự quản
+### 5.1 Two common topologies in self-managed clusters
 
-| Mô hình | Bố trí | Ưu điểm | Đánh đổi |
+| Model | Layout | Advantages | Trade-offs |
 |---|---|---|---|
-| **Stacked etcd** | Mỗi control-plane node thường có một thành viên etcd cục bộ; API server và các thành phần control plane chạy cùng node. | Gọn, ít máy, thường là đường triển khai HA dễ bắt đầu với `kubeadm`. | Lỗi một control-plane node cũng làm mất đồng thời một API server **và** một thành viên etcd; CPU/I/O cùng chia tài nguyên. |
-| **External etcd** | Các thành viên etcd chạy trên nhóm máy riêng, tách khỏi những node chạy API server/scheduler/controller. | Tách vòng đời và tài nguyên của etcd; có thể đặt chính sách vận hành riêng cho kho trạng thái. | Nhiều máy, mạng, chứng chỉ và thành phần cần vận hành hơn; phải giữ HA cho **cả hai** nhóm. |
+| **Stacked etcd** | Each control-plane node typically hosts a local etcd member; API server and control plane components share the node. | Compact, fewer machines, usually the easiest HA layout to start with `kubeadm`. | Losing one control-plane node loses both an API server **and** an etcd member simultaneously; CPU/I/O contend on the same host. |
+| **External etcd** | etcd members run on dedicated machines separated from API server/scheduler/controller nodes. | Isolates etcd lifecycle and resources; lets you tailor operational policies for the state store. | More hosts, networking, certificates, and components to run; requires keeping **both** tiers HA. |
 
-Sơ đồ dưới là ví dụ **stacked etcd gồm ba control-plane node phân tán qua ba AZ**. Các đường giữa các thành viên etcd biểu diễn liên lạc đồng thuận; sơ đồ giản lược và không thể hiện worker nodes, scheduler, controller manager, TLS hoặc cơ chế HA bên trong load balancer.
+The diagram below illustrates **stacked etcd with three control-plane nodes spread across three AZs**. Links between etcd members denote consensus communication; the diagram is simplified and omits worker nodes, scheduler, controller manager, TLS, and internal load balancer HA mechanics.
 
 ```mermaid
 flowchart TB
-    Client["kubectl / controllers / kubelets"] --> LB["API endpoint + load balancer HA"]
+    Client["kubectl / controllers / kubelets"] --> LB["API endpoint + HA load balancer"]
     subgraph AZ1["AZ 1"]
         API1["API server 1"] --> E1[("etcd 1")]
     end
@@ -112,70 +112,70 @@ flowchart TB
     E1 <--> E3
 ```
 
-Trong topology external etcd, đặt `etcd 1/2/3` trên **ba máy riêng**; các API server truy cập cụm etcd qua các endpoint được cấu hình và bảo vệ TLS. Chỉ việc tạo ba API server chưa đủ nếu cả ba vẫn phụ thuộc vào **một** etcd, một load balancer hoặc một nguồn điện.
+In an external etcd topology, `etcd 1/2/3` sit on **three separate machines**; API servers reach the etcd cluster over configured, TLS-secured endpoints. Running three API servers alone is not HA if all three depend on **one** etcd instance, one load balancer, or one power feed.
 
-### 5.2 Quorum của etcd và giới hạn chịu lỗi
+### 5.2 etcd quorum and fault-tolerance limits
 
-etcd dùng đồng thuận Raft. Đa số thành viên bỏ phiếu (*voting members*) phải còn liên lạc để cụm tiếp tục cam kết thay đổi một cách nhất quán:
+etcd uses Raft consensus. A majority of *voting members* must remain reachable for the cluster to commit changes consistently:
 
 \[
 \operatorname{quorum}(n)=\left\lfloor\frac{n}{2}\right\rfloor+1
 \]
 
-| Số thành viên có quyền bỏ phiếu `n` | Quorum | Số thành viên có thể hỏng mà vẫn còn quorum |
+| Voting members `n` | Quorum | Members that can fail while retaining quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Vì vậy **ba thành viên** là lựa chọn phổ biến cho HA cơ bản. Tăng từ một lên **hai** thành viên etcd không tạo khả năng chịu mất một thành viên; tăng từ ba lên bốn cũng không tăng số lỗi chịu được. Năm thành viên có thể chịu hai lỗi nhưng tăng chi phí, độ phức tạp và lưu lượng đồng thuận. Không chọn số thành viên chỉ theo số API server; đó là hai nhóm năng lực khác nhau.
+Hence **three members** is the common baseline for basic HA. Growing from one to **two** etcd members yields zero fault tolerance against member loss; growing from three to four does not increase tolerated failures. Five members tolerate two failures at the cost of extra overhead, complexity, and consensus traffic. Never size etcd member counts simply to match API server counts; they address distinct needs.
 
-**Quorum phụ thuộc miền lỗi, không chỉ số máy.** Với ba thành viên nhưng hai thành viên cùng một AZ, khi AZ đó mất, chỉ còn `1/3`, không đạt quorum. Phân bố một thành viên mỗi AZ cho phép chịu mất một AZ nếu hai AZ còn lại kết nối được với nhau. Việc mất kết nối mạng chia cụm cũng có thể làm mất quorum ở một phía dù máy chưa hỏng.
+**Quorum depends on failure domains, not just machine count.** With three members where two sit in the same AZ, losing that AZ leaves only `1/3`, breaking quorum. Placing one member per AZ tolerates losing one AZ as long as the other two communicate. Network partitions splitting the cluster can also break quorum on one side even while machines stay powered on.
 
-**Quorum không phải bản sao lưu.** Nó giúp tiếp tục vận hành khi đủ thành viên khỏe; thao tác xóa dữ liệu nhầm, hỏng logic, lỗi bảo mật hoặc mất toàn bộ cụm vẫn đòi hỏi snapshot đáng tin cậy và kế hoạch khôi phục đã được kiểm thử.
+**Quorum is not a backup.** It preserves availability while enough healthy members remain; accidental deletions, logical corruption, security incidents, or total cluster loss still require reliable snapshots and tested restore procedures.
 
-### 5.3 Control plane HA khác với workload HA và DR
+### 5.3 Control plane HA vs. workload HA and DR
 
-| Mục tiêu | Cơ chế tiêu biểu | Điều cơ chế đó **chưa** giải quyết |
+| Goal | Typical mechanisms | What it does **not** solve yet |
 |---|---|---|
-| **Control plane HA** | API server nhân bản, endpoint cân bằng tải, etcd quorum, leader election, nhiều miền lỗi. | Pod một replica, thiếu năng lực worker, gián đoạn dữ liệu ứng dụng. |
-| **Workload HA** | Nhiều replica, trải node/AZ, Service/Ingress, readiness probe, PodDisruptionBudget, đủ tài nguyên thay thế. | Mất toàn bộ trạng thái etcd hoặc mất khả năng quản lý cụm lâu dài. |
-| **Data HA** | Lưu trữ có khả năng sao chép/khôi phục theo yêu cầu, bảo đảm tính nhất quán của dữ liệu và topology phù hợp. | Không nhất thiết có backup lịch sử, phục hồi sau xóa nhầm hoặc DR qua region. |
-| **Disaster recovery (DR)** | Backup ngoài miền lỗi, hạ tầng thay thế, kế hoạch phục hồi theo RPO/RTO và diễn tập định kỳ. | Không đồng nghĩa tự động chuyển đổi tức thời hoặc không mất dữ liệu. |
+| **Control plane HA** | Replicated API servers, load-balanced endpoint, etcd quorum, leader election, multi-domain placement. | Single-replica Pods, insufficient worker capacity, application data loss. |
+| **Workload HA** | Multiple replicas, cross-node/AZ spread, Service/Ingress, readiness probes, PodDisruptionBudget, headroom for replacements. | Total etcd state loss or prolonged loss of cluster management. |
+| **Data HA** | Storage with replication/recovery matching requirements, data consistency, and compatible topology. | Not necessarily historical backups, recovery from accidental deletion, or cross-region DR. |
+| **Disaster recovery (DR)** | Off-domain backups, standby infrastructure, recovery runbooks aligned to RPO/RTO, and periodic drills. | Does not equate to automatic instant failover or zero data loss. |
 
-**RPO** là mức dữ liệu có thể chấp nhận mất tính theo thời gian; **RTO** là thời gian mục tiêu để phục hồi dịch vụ. Một cụm trải nhiều AZ trong **cùng region** chưa tương đương kiến trúc DR nhiều region. Đặc biệt, PVC của ứng dụng cần được xét theo giới hạn vùng của storage class, cơ chế replica và khả năng attach lại volume.
+**RPO** is the acceptable data loss window measured in time; **RTO** is the target time to restore service. A cluster spanning multiple AZs within the **same region** is not equivalent to multi-region DR. In particular, application PVCs must be evaluated against StorageClass zone scope, replication mechanics, and volume re-attach behavior.
 
-## 6. Phân tích các kịch bản lỗi
+## 6. Failure scenario analysis
 
-Giả sử cụm tự quản dùng ba control-plane node, mỗi node có một thành viên etcd, ba node nằm ở ba AZ, endpoint API có HA và có worker nodes đủ dự phòng.
+Assume a self-managed cluster with three control-plane nodes, each hosting an etcd member across three AZs, an HA API endpoint, and worker nodes with sufficient spare capacity.
 
-| Sự kiện | Điều có thể xảy ra | Điều kiện để duy trì hoạt động |
+| Event | What can happen | Conditions to sustain operations |
 |---|---|---|
-| Một API server không còn đáp ứng nhưng etcd vẫn đủ quorum | Load balancer có thể chuyển kết nối đến API server khác. | Health check đúng, endpoint/LB khỏe, các API server khác hoạt động. |
-| Một control-plane node mất hoàn toàn | Mất một API server và một etcd member; hai etcd còn lại là `2/3` nên còn quorum. | Hai AZ còn lại kết nối được với nhau; cấu hình LB loại node lỗi. |
-| Mất một AZ với một etcd member | Còn hai thành viên etcd, vẫn có thể điều phối qua control plane còn lại. | Không đặt phụ thuộc chung trong AZ hỏng; còn tài nguyên và mạng ở hai AZ kia. |
-| Mất kết nối giữa các nhóm etcd | Nhóm không đạt đa số không thể cam kết ghi. | Phải phục hồi mạng/quorum theo quy trình; tránh “chữa” bằng cách khởi tạo một cụm etcd mới độc lập rồi gây phân nhánh dữ liệu. |
-| Load balancer/endpoint API duy nhất hỏng | Client không tới được API dù các control-plane node còn khỏe. | Endpoint/LB và DNS có HA, có giám sát độc lập. |
-| Một worker node hỏng | Pod trên node đó có thể gián đoạn; controller có thể tạo Pod thay thế. | Control plane hoạt động, còn node nhận được Pod, dữ liệu và chính sách scheduling cho phép. |
-| Tất cả worker trong một AZ hỏng | Ứng dụng có thể giảm công suất hoặc gián đoạn dù control plane còn tốt. | Replica trải AZ, dự phòng tài nguyên, định tuyến và storage hỗ trợ khôi phục. |
+| One API server becomes unresponsive while etcd retains quorum | Load balancer routes connections to healthy API servers. | Proper health checks, healthy endpoint/LB, remaining API servers healthy. |
+| Total loss of one control-plane node | Loses one API server and one etcd member; remaining `2/3` etcd members keep quorum. | Remaining two AZs can communicate; LB removes failed node. |
+| Loss of one AZ containing one etcd member | Two etcd members remain, control plane can still coordinate. | No shared dependencies trapped in failed AZ; capacity and networking remain in the other two AZs. |
+| Network partition among etcd members | Minority side cannot commit writes. | Restore network/quorum per runbook; never "fix" it by initializing an independent new etcd cluster and causing split-brain divergence. |
+| Single API load balancer/endpoint fails | Clients cannot reach the API even though control-plane nodes stay healthy. | Endpoint/LB and DNS must be HA with independent monitoring. |
+| One worker node fails | Pods on that node are disrupted; controllers can create replacement Pods. | Control plane operational, capacity available on other nodes, data and scheduling rules permit. |
+| All workers in one AZ fail | Applications may lose capacity or suffer outage despite healthy control plane. | Replicas spread across AZs, spare capacity, routing, and recoverable storage. |
 
-Đối với dịch vụ managed, khách hàng thường không thấy các Pod control plane hoặc trạng thái etcd nội bộ, nên phải dùng **chỉ số sức khỏe/độ khả dụng do nhà cung cấp công bố** thay cho giả định rằng có đúng ba master hay đúng ba etcd member.
+With managed services, customers typically cannot see control-plane Pods or internal etcd members, so rely on **provider-published health/availability metrics and SLAs** rather than assuming there are strictly three masters or three etcd members.
 
-## 7. Ví dụ quyết định kiến trúc
+## 7. Architectural decision examples
 
-### Tình huống A — Môi trường học, sandbox hoặc CI tạm thời
+### Scenario A — Learning environment, sandbox, or ephemeral CI
 
-Một nhóm cần triển khai Pod, Deployment, Service, thử scheduling và quan sát trạng thái mong muốn. Có thể chọn cụm tự quản nhỏ hoặc cụm cục bộ một control plane để hiểu cơ chế; chấp nhận gián đoạn và tái tạo lại dữ liệu môi trường thử nghiệm khi cần. Không dùng topology này làm bằng chứng sẵn sàng cao cho production.
+A team needs to deploy Pods, Deployments, and Services, experiment with scheduling, and observe desired state. A small self-managed cluster or single-control-plane local cluster suffices to understand mechanics; disruptions are acceptable and test data can be recreated. Never use this topology as proof of production high availability.
 
-### Tình huống B — Ứng dụng thương mại chạy trên cloud, đội vận hành gọn
+### Scenario B — Commercial cloud application with a lean operations team
 
-Yêu cầu là triển khai định kỳ, tự mở rộng worker/workload, có cơ chế cập nhật và khôi phục ứng dụng. Dịch vụ Kubernetes được quản lý thường là ứng viên phù hợp **nếu** phạm vi trách nhiệm, mức HA control plane, chi phí, giới hạn mạng, SLA và region đáp ứng yêu cầu. Thiết kế vẫn cần node pool nhiều AZ, nhiều replica, health probe, ngân sách dự phòng, chính sách gián đoạn, giám sát và phương án backup dữ liệu.
+Requirements include regular deployments, auto-scaling workers/workloads, updates, and application recovery. Managed Kubernetes is often a good fit **provided** shared responsibilities, control plane HA, pricing, network constraints, SLAs, and regions meet requirements. The design still requires multi-AZ node pools, multiple replicas, health probes, headroom, disruption budgets, monitoring, and data backups.
 
-Chẳng hạn, ứng dụng `checkout` có ba replica, phân tán qua các AZ sẵn có. Đoạn cấu hình **minh họa phần scheduling và gián đoạn của workload**, không cấu hình HA cho control plane và cần điều chỉnh theo label node, số AZ thực tế, tài nguyên và phiên bản cụm:
+For example, a `checkout` application runs three replicas spread across available AZs. The snippet **illustrates workload scheduling and disruption settings**—it does not configure control plane HA and must be adapted to real node labels, AZ counts, resources, and cluster versions:
 
 ```yaml
-# Trích đoạn spec.template.spec của một Deployment có label app: checkout
+# Excerpt from spec.template.spec of a Deployment labeled app: checkout
 topologySpreadConstraints:
   - maxSkew: 1
     topologyKey: topology.kubernetes.io/zone
@@ -185,7 +185,7 @@ topologySpreadConstraints:
         app: checkout
 
 ---
-# Tài nguyên PDB riêng cho Deployment checkout
+# Separate PDB resource for Deployment checkout
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -197,27 +197,27 @@ spec:
       app: checkout
 ```
 
-`topologySpreadConstraints` hướng scheduler cân bằng Pod giữa các miền có nhãn zone; nó không sinh thêm node hoặc AZ và không bảo đảm đủ ba miền nếu môi trường không có. `PodDisruptionBudget` giới hạn **gián đoạn tự nguyện** như drain node; nó **không ngăn** mất Pod do node/AZ hỏng đột ngột. Muốn mô hình này hiệu quả còn cần readiness probe, tài nguyên phù hợp và kiểm tra ứng dụng/volume có thể hoạt động sau khi mất một AZ.
+`topologySpreadConstraints` instructs the scheduler to balance Pods across zone-labeled domains; it does not create nodes or AZs and cannot ensure three domains if the environment lacks them. `PodDisruptionBudget` constrains **voluntary disruptions** like node drains; it **cannot prevent** Pod loss from sudden node or AZ failures. For this design to work, you also need readiness probes, adequate capacity, and verification that the app and volumes operate after losing one AZ.
 
-### Tình huống C — Nền tảng on-premises hoặc yêu cầu kiểm soát sâu
+### Scenario C — On-premises platform or deep control requirements
 
-Đội nền tảng có năng lực quản trị Linux, networking, chứng chỉ, etcd, backup/restore và trực sự cố. Có thể chọn self-managed HA, ví dụ **ba control-plane node trải qua ba miền lỗi**, stacked etcd và API load balancer có HA; cân nhắc external etcd khi có lý do rõ ràng về vận hành/tách tài nguyên. Kế hoạch triển khai phải tính cả tình huống mất quorum, khôi phục chứng chỉ và backup; chưa có những khả năng đó thì “ba control-plane node” vẫn chưa đủ để công bố mức sẵn sàng mong muốn.
+A platform team has strong expertise in Linux, networking, certificates, etcd, backup/restore, and on-call incident response. They may choose self-managed HA—for instance, **three control-plane nodes across three failure domains**, stacked etcd, and an HA API load balancer, or external etcd when justified by operational/resource isolation needs. The rollout plan must cover quorum loss, certificate recovery, and backup restoration; without those capabilities, "three control-plane nodes" is not enough to claim desired availability.
 
-### Bảng chọn nhanh theo ràng buộc
+### Quick selection matrix by constraints
 
-| Câu hỏi | Khi nghiêng về tự quản | Khi nghiêng về managed |
+| Question | Leans toward self-managed | Leans toward managed |
 |---|---|---|
-| Hạ tầng phải chạy ở đâu? | On-prem/edge hoặc nền tảng mà dịch vụ managed không đáp ứng. | Cloud/region có dịch vụ đáp ứng yêu cầu mạng và tuân thủ. |
-| Có đội chuyên trực control plane, etcd và nâng cấp? | Có năng lực, runbook và diễn tập. | Muốn giao phần vận hành control plane cho nhà cung cấp. |
-| Cần tùy chỉnh đến mức nào? | Phải kiểm soát sâu topology hoặc thành phần nội bộ. | Chấp nhận các API và tùy chọn nhà cung cấp hỗ trợ. |
-| Đánh đổi tổng chi phí? | Tính VM/máy, LB, storage, vận hành và trực sự cố. | Tính phí control plane, node, network, storage, add-on và phần trách nhiệm còn lại. |
-| Yêu cầu khôi phục và mức chịu lỗi? | Có thể thiết kế và tự chứng minh qua thử nghiệm. | Kiểm tra cụ thể SLA/HA của nhà cung cấp **và** tự kiểm chứng HA workload/dữ liệu. |
+| Where must infrastructure run? | On-prem/edge or platforms unsupported by managed offerings. | Cloud/regions where managed offerings meet network and compliance needs. |
+| Is there a dedicated team for control plane, etcd, and upgrades? | Has capability, runbooks, and drills. | Prefers delegating control plane operations to a provider. |
+| How much customization is needed? | Requires deep control over topology or internal flags/components. | Accepts provider-supported APIs and options. |
+| Total cost trade-offs? | Accounts for VMs/hardware, LB, storage, engineering time, and on-call. | Accounts for control plane fees, nodes, networking, storage, add-ons, and remaining responsibilities. |
+| Recovery and fault-tolerance requirements? | Can design and prove them directly through testing. | Reviews exact provider SLA/HA terms **and** tests workload/data HA independently. |
 
-Không thể kết luận “managed luôn rẻ hơn” hoặc “self-managed luôn mạnh hơn”: điều đó phụ thuộc quy mô, nhân sự, ràng buộc kiến trúc và mục tiêu RTO/RPO.
+Never conclude "managed is always cheaper" or "self-managed is always more capable": it depends on scale, staffing, architectural constraints, and RTO/RPO targets.
 
-## 8. Kiểm tra thực tế và vận hành an toàn
+## 8. Live inspection and safe operations
 
-Các lệnh dưới đây chỉ **đọc trạng thái**. Chạy bằng context có quyền phù hợp và kiểm tra `kubectl config current-context` trước khi thao tác trên môi trường quan trọng:
+The commands below only **read state**. Run with an appropriately scoped context and verify `kubectl config current-context` before interacting with important environments:
 
 ```bash
 kubectl config current-context
@@ -229,31 +229,31 @@ kubectl get pdb -A
 kubectl get storageclass
 ```
 
-Đọc kết quả đúng phạm vi:
+Interpret outputs accurately within scope:
 
-- `cluster-info` và `/readyz` giúp kiểm tra endpoint/API server **đang truy cập**, nhưng một kết quả thành công **không chứng minh** có nhiều API server hoặc load balancer HA.
-- `get nodes` cho biết các node Kubernetes hiển thị qua API; ở nhiều dịch vụ managed, máy control plane **không xuất hiện** trong danh sách này. Trên cụm tự quản, muốn xác minh topology còn phải kiểm tra hạ tầng LB, các node control plane và thành viên etcd bằng công cụ quản trị tương ứng.
-- `get pods -A` cho biết Pod đang được lập lịch ở đâu, nhưng muốn xác thực cân bằng theo AZ phải đối chiếu label zone của node, replica, yêu cầu scheduling và trạng thái của chính ứng dụng.
-- `get pdb -A` chỉ là một phần của kiểm soát gián đoạn tự nguyện; `get storageclass` chỉ cho thấy cấu hình lớp lưu trữ, không chứng minh dữ liệu đã được sao lưu hoặc có thể khôi phục liên AZ.
+- `cluster-info` and `/readyz` check the **currently reached** endpoint/API server, yet one passing response **does not prove** there are multiple API servers or an HA load balancer.
+- `get nodes` lists Kubernetes nodes exposed through the API; on many managed offerings, control-plane machines **do not appear** in this list. On self-managed clusters, confirming topology also requires checking LB infrastructure, control-plane hosts, and etcd members via administrative tools.
+- `get pods -A` shows where Pods were scheduled, yet verifying AZ balance requires comparing node zone labels, replicas, scheduling constraints, and actual application health.
+- `get pdb -A` reflects only one piece of voluntary-disruption control; `get storageclass` shows storage class settings without proving data is backed up or recoverable across AZs.
 
-**Checklist vận hành production:**
+**Production operations checklist:**
 
-1. **Khả dụng của đường API:** endpoint ổn định, TLS hợp lệ, health check và LB không có điểm lỗi đơn; giám sát lỗi, độ trễ và tỷ lệ request thành công.
-2. **Sức khỏe trạng thái:** ở self-managed, theo dõi etcd member, quorum, dung lượng, độ trễ đĩa và mạng; có snapshot bảo vệ ngoài miền lỗi, kiểm chứng phục hồi định kỳ. Với managed, đối chiếu cơ chế này theo tài liệu/metric nhà cung cấp.
-3. **Nâng cấp an toàn:** kiểm tra tương thích phiên bản, backup trước thay đổi lớn và nâng cấp tuần tự theo hướng dẫn; không đồng thời hạ đủ thành viên khiến etcd mất quorum.
-4. **Khả dụng của ứng dụng:** có replica trên nhiều node/AZ, readiness/liveness phù hợp, PDB cho bảo trì chủ động, tài nguyên dự phòng và kiểm chứng hành vi với PVC.
-5. **Khôi phục:** xác định RTO/RPO, người trực, điểm khôi phục dữ liệu và thực hành phương án mất node/AZ bằng môi trường kiểm thử được phép. Không thử phá quorum, tắt node hoặc xóa tài nguyên trên production chỉ để “xem có HA không”.
+1. **API path availability:** stable endpoint, valid TLS, health checks, and an LB without single points of failure; monitor errors, latency, and request success rates.
+2. **State health:** in self-managed clusters, monitor etcd members, quorum, size, disk latency, and networking; keep snapshots outside the failure domain and test restores periodically. For managed clusters, align with provider documentation and metrics.
+3. **Safe upgrades:** check version compatibility, back up before major changes, and upgrade sequentially per guidance; never take down enough members simultaneously to break etcd quorum.
+4. **Application availability:** run multiple replicas across nodes/AZs, configure proper readiness/liveness probes, PDBs for planned maintenance, spare capacity, and verified PVC failover behavior.
+5. **Recovery:** define RTO/RPO, on-call ownership, data recovery points, and practice node/AZ loss scenarios in authorized test environments. Never break quorum, power off nodes, or delete resources in production just to "test HA."
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-check questions
 
-1. Một cụm có **ba API server** cùng truy cập **một etcd đơn lẻ** có được coi là control plane HA hoàn chỉnh không? Vì sao?
-2. etcd có ba voting members trải trên ba AZ. Mất một AZ thì còn quorum bao nhiêu thành viên? Điều kiện nào khác vẫn có thể làm API không truy cập được?
-3. Vì sao một cụm managed có control plane khỏe vẫn có thể ngừng phục vụ ứng dụng khi một worker node hỏng?
-4. PDB giúp gì khi drain node? Nó có ngăn được việc AZ hỏng đột ngột không?
-5. Với yêu cầu tiếp tục phục vụ sau khi mất một AZ và giới hạn RPO/RTO cụ thể, ngoài control plane HA bạn phải kiểm tra thêm những phần nào?
+1. Does a cluster with **three API servers** all pointing to **a single etcd instance** count as a complete HA control plane? Why or why not?
+2. etcd has three voting members spread across three AZs. If one AZ fails, how many members remain for quorum? What else could still make the API unreachable?
+3. Why can a managed cluster with a healthy control plane still experience an application outage when one worker node fails?
+4. How does a PDB help during node drains? Does it protect against sudden AZ failure?
+5. With a requirement to survive losing an AZ while meeting strict RPO/RTO targets, what else beyond control plane HA must you verify?
 
-**Gợi ý đáp án:** (1) Chưa, etcd là điểm lỗi đơn. (2) Còn `2/3`, đủ quorum, nhưng endpoint/LB, mạng, tài nguyên có thể vẫn gây gián đoạn. (3) Ứng dụng có thể chỉ một replica, không còn node dự phòng hoặc volume không thể attach nơi khác. (4) Giới hạn gián đoạn *tự nguyện*, không bảo vệ trước lỗi đột ngột. (5) Worker capacity, trải replica/zone, networking/ingress, storage và backup, cơ chế chuyển đổi, thử nghiệm phục hồi, giám sát và vận hành.
+**Answer hints:** (1) No, etcd is a single point of failure. (2) `2/3` remain, preserving quorum, yet the endpoint/LB, network, or capacity can still cause disruption. (3) The app may have only one replica, lack spare worker capacity, or rely on a volume unable to re-attach elsewhere. (4) Constrains *voluntary* disruptions, not sudden hardware/AZ failures. (5) Worker capacity, replica/zone spread, networking/ingress, storage and backups, failover mechanics, restore testing, monitoring, and operations.
 
-## Kết luận
+## Conclusion
 
-Khi thiết kế kiến trúc cụm, hãy ghi rõ **mô hình trách nhiệm** (tự quản hay managed), **mức chịu lỗi của control plane** (API endpoint, API server, etcd quorum, miền lỗi), và **mức chịu lỗi của workload cùng dữ liệu** (replica, scheduling, networking, storage, backup/DR). Chỉ khi cả ba lớp được thiết kế và kiểm chứng phù hợp với RTO/RPO thì tuyên bố “Kubernetes sẵn sàng cao” mới có ý nghĩa đối với dịch vụ đang vận hành.
+When designing cluster architecture, explicitly document the **responsibility model** (self-managed vs. managed), **control plane fault tolerance** (API endpoint, API servers, etcd quorum, failure domains), and **workload plus data fault tolerance** (replicas, scheduling, networking, storage, backup/DR). Only when all three layers are designed and verified against your RTO/RPO does claiming "high-availability Kubernetes" have real operational meaning for the service you run.

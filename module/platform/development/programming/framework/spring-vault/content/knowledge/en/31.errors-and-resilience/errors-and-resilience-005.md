@@ -1,103 +1,103 @@
-# Máy chủ sealed, chưa khởi tạo hoặc đang chuyển vai trò
+# Sealed, Uninitialized, or Role-Changing Vault Servers
 
-## 1. Vấn đề thực tế khi Spring Vault phụ thuộc vào một cụm Vault
+## 1. Practical Challenges When Spring Vault Depends on a Vault Cluster
 
-Một ứng dụng Java dùng **Spring Vault** có thể đọc KV secrets bằng `VaultTemplate`/`VaultOperations`, nhận thông tin xác thực động, gọi Transit encryption hoặc yêu cầu PKI cấp chứng thư. Workload được Vault xác thực bằng Kubernetes auth, AppRole hay cơ chế phù hợp và chỉ được thao tác trên endpoint mà Vault policy cho phép. Tuy nhiên, **một token hợp lệ không giúp request thành công khi Vault chưa khởi tạo, đang sealed hoặc đang chuyển vai trò HA**.
+A Java application using **Spring Vault** may read KV secrets via `VaultTemplate`/`VaultOperations`, receive dynamic credentials, call Transit encryption, or request PKI certificate issuance. Workloads authenticate to Vault using Kubernetes auth, AppRole, or an appropriate mechanism and may operate only on endpoints allowed by Vault policies. However, **a valid token cannot make requests succeed when Vault is uninitialized, sealed, or undergoing HA role changes**.
 
-Hãy xét dịch vụ `orders-api` chạy trên nhiều pod. Nó đọc `secret/data/orders/payment` từ KV v2 lúc khởi động và tiếp tục gọi Transit khi xử lý đơn hàng. Trong một lần bảo trì, cluster Vault thay leader. Một số request đi qua node standby, vài request bị timeout, trong khi hệ thống giám sát vẫn thấy một node trả HTTP 200. Nếu ứng dụng chỉ “retry tất cả lỗi” hoặc “restart pod khi Vault tạm lỗi”, sự cố có thể lan rộng.
+Consider an `orders-api` service running across multiple pods. It reads `secret/data/orders/payment` from KV v2 at startup and continuously calls Transit while processing orders. During maintenance, the Vault cluster changes leaders. Some requests land on a standby node, some time out, while monitoring still shows one node returning HTTP 200. If the application simply "retries all errors" or "restarts pods when Vault temporarily fails", the incident can cascade.
 
-Bài học **“Máy chủ sealed, chưa khởi tạo hoặc đang chuyển vai trò”** trong chương **Lỗi và khả năng phục hồi** giải quyết ba mục tiêu:
+The lesson **"Sealed, Uninitialized, or Role-Changing Vault Servers"** in the **Errors and Resilience** chapter addresses three goals:
 
-1. **Nhận diện đúng trạng thái** bằng tín hiệu health/init/seal và bằng lỗi thực tế của lời gọi nghiệp vụ.
-2. **Phục hồi có giới hạn**: timeout, retry có điều kiện, backoff/jitter, circuit breaker, chọn endpoint HA và chính sách readiness.
-3. **Bảo toàn tính đúng đắn và bảo mật**: tránh khởi tạo/unseal từ code nghiệp vụ, tránh retry mù những API sinh secret, và không tiết lộ token/private key/plaintext khi ghi log.
+1. **Accurately identify state** using health/init/seal signals and actual errors from business calls.
+2. **Recover within bounds**: timeouts, conditional retries, backoff/jitter, circuit breakers, HA endpoint selection, and readiness policies.
+3. **Preserve correctness and security**: avoid initializing/unsealing from business code, avoid blind retries on secret-issuing APIs, and avoid leaking tokens/private keys/plaintext in logs.
 
-> **Thông điệp chính:** Mã trạng thái của `/sys/health` mô tả **node Vault**; lỗi của `VaultOperations.read/write` mô tả **một giao dịch cụ thể**. Hai nguồn tín hiệu hỗ trợ nhau nhưng không được xem là đồng nhất.
+> **Key takeaway:** `/sys/health` status codes describe the **Vault node**; errors from `VaultOperations.read/write` describe **a specific transaction**. Both signals complement each other, but must not be treated as identical.
 
-## 2. Phân biệt ba nhóm trạng thái trước khi quyết định xử lý
+## 2. Distinguish Three State Categories Before Choosing a Response
 
-### 2.1. Vault chưa initialized
+### 2.1. Uninitialized Vault
 
-Một Vault trên storage backend mới hoặc chưa được thiết lập có `initialized=false`. Lúc này, dữ liệu nền tảng và vật liệu khóa cần thiết chưa được khởi tạo. Endpoint `GET /v1/sys/init` cho biết trạng thái, còn `GET /v1/sys/health` thường trả **501** khi chưa initialized.
+A Vault running on a fresh or unconfigured storage backend has `initialized=false`. At this point, baseline data and required key material have not been initialized. `GET /v1/sys/init` reports this state, while `GET /v1/sys/health` typically returns **501** when uninitialized.
 
-**Không chạy `POST /sys/init` từ ứng dụng Spring Boot hay health check.** Initialize là thao tác quản trị rất nhạy cảm, phải được thực hiện một cách có kiểm soát trên storage chính xác và chỉ khi triển khai Vault lần đầu. Nếu production vốn hoạt động nhưng đột nhiên trả uninitialized, cần nghi ngờ cấu hình storage, namespace/đường đi, dữ liệu backend hoặc node/endpoint kết nối sai trước khi kết luận “cluster cần init lại”.
+**Do not execute `POST /sys/init` from a Spring Boot application or health check.** Initialization is a highly sensitive administrative operation that must be performed in a controlled way on the right storage and only during initial Vault deployment. If a previously working production cluster suddenly reports uninitialized, suspect storage configuration, namespace/path, backend data, or connecting to the wrong node/endpoint before concluding "the cluster needs to be re-initialized".
 
-### 2.2. Vault sealed
+### 2.2. Sealed Vault
 
-Vault có thể đã initialized nhưng đang `sealed=true`. Khi sealed, Vault chưa thể sử dụng khóa để truy cập dữ liệu được bảo vệ; phần lớn endpoint secrets và auth chưa phục vụ bình thường. `GET /v1/sys/seal-status` đọc trạng thái này; `GET /v1/sys/health` thường trả **503**.
+Vault may be initialized yet `sealed=true`. When sealed, Vault cannot use its keys to access protected data; most secrets and auth endpoints cannot serve normal requests. `GET /v1/sys/seal-status` reads this state; `GET /v1/sys/health` typically returns **503**.
 
-Nguyên nhân có thể gồm:
+Possible causes include:
 
-- Vault mới khởi động lại và đang chờ unseal với cơ chế Shamir.
-- Auto Unseal không thể liên lạc hoặc xác thực với KMS/HSM dùng làm seal backend.
-- Nhóm vận hành chủ động seal node.
-- Trục trặc ở tầng storage/seal hoặc đang chuyển đổi cơ chế seal.
+- Vault recently restarted and is awaiting Shamir unseal.
+- Auto Unseal cannot reach or authenticate with the KMS/HSM used as the seal backend.
+- Operations intentionally sealed the node.
+- Storage/seal layer malfunction or an ongoing seal migration.
 
-**Không gửi unseal key hay recovery key qua ứng dụng nghiệp vụ, metrics, log hoặc retry handler.** Recovery key trong một số triển khai Auto Unseal không tương đương Shamir unseal key. Việc unseal theo đúng quy trình và vai trò quản trị thuộc nhóm vận hành Vault; Java workload chỉ chẩn đoán và chọn hành vi an toàn.
+**Never pass unseal keys or recovery keys through business applications, metrics, logs, or retry handlers.** A recovery key in some Auto Unseal setups is not equivalent to a Shamir unseal key. Unsealing under proper procedures and administrative roles belongs to the Vault operations team; Java workloads only diagnose and choose safe behavior.
 
-### 2.3. Node đang standby hoặc thay đổi vai trò HA
+### 2.3. Standby Node or HA Role Transition
 
-Trong cụm Vault HA, các node có thể cùng `initialized=true` và `sealed=false`, nhưng có một node **active** và các node **standby**; với Vault Enterprise còn có performance standby hoặc DR secondary. Khi thay leader, một node có thể mất vai trò active, standby bắt đầu chuyển tiếp request hoặc client nhận lỗi/redirect trong một khoảng ngắn.
+In a Vault HA cluster, nodes may all have `initialized=true` and `sealed=false`, with one **active** node and **standby** nodes; Vault Enterprise may also include performance standbys or DR secondaries. During a leader change, a node may lose active status, standbys begin forwarding requests, or clients experience brief errors/redirects.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring Vault client
     participant LB as Vault load balancer
-    participant A as Node A (active cũ)
-    participant B as Node B (active mới)
+    participant A as Node A (old active)
+    participant B as Node B (new active)
     App->>LB: KV read / Transit request
-    LB->>A: Gửi request
-    Note over A,B: Leader thay đổi, vai trò HA chưa ổn định
-    A-->>LB: Timeout / 5xx / redirect (tùy thời điểm)
-    LB-->>App: Request lỗi hoặc không rõ đã xử lý
-    App->>App: Phân loại operation + lỗi, kiểm tra retry budget
-    App->>LB: Retry có giới hạn khi an toàn
-    LB->>B: Định tuyến tới active mới
-    B-->>App: Kết quả từ API
+    LB->>A: Send request
+    Note over A,B: Leader changing, HA roles not yet stabilized
+    A-->>LB: Timeout / 5xx / redirect (depending on timing)
+    LB-->>App: Request failed or outcome unknown
+    App->>App: Classify operation + error, check retry budget
+    App->>LB: Bounded retry when safe
+    LB->>B: Route to new active
+    B-->>App: API result
 ~~~
 
-Một node standby **không mặc nhiên là node hỏng**: Vault có khả năng request forwarding đến active, hoặc trong một số cấu hình trả redirect đến active. Đánh giá phải dựa trên topology, tình trạng forwarding, health policy và loại request. **DR secondary** là vai trò sao chép phục hồi thảm họa, không nên tự coi như active của primary để nhận traffic ghi.
+A standby node **is not automatically a broken node**: Vault supports request forwarding to the active node, or in some configurations returns a redirect to active. Evaluation depends on topology, forwarding health, health policy, and request type. A **DR secondary** is a disaster-recovery replication role and should not be treated as a primary active node for write traffic.
 
-## 3. Chẩn đoán theo tín hiệu: health, init, seal và lời gọi thật
+## 3. Diagnosing by Signal: Health, Init, Seal, and Actual Calls
 
-### 3.1. Các endpoint chỉ đọc cần biết
+### 3.1. Read-Only Endpoints to Know
 
-| API | Công dụng | Dữ liệu hoặc trạng thái quan trọng |
+| API | Purpose | Important Data or State |
 | --- | --- | --- |
-| `GET /v1/sys/health` | Phân loại health và vai trò node | HTTP code cùng các cờ `initialized`, `sealed`, `standby` nếu response có body |
-| `HEAD /v1/sys/health` | Probe chỉ cần status, không có body | Mã HTTP, phù hợp health check gọn |
-| `GET /v1/sys/init` | Kiểm tra initialized | `{"initialized": true/false}` |
-| `GET /v1/sys/seal-status` | Kiểm tra seal/unseal | `initialized`, `sealed`, `type`, `t`, `n`, `progress` và các trường khác tùy Vault |
-| API nghiệp vụ (KV/Transit/PKI/auth) | Kiểm tra khả năng phục vụ tác vụ cụ thể | HTTP status, loại lỗi, quyền ACL, schema, mount và thời gian phản hồi |
+| `GET /v1/sys/health` | Classify health and node role | HTTP code plus flags `initialized`, `sealed`, `standby` if response has a body |
+| `HEAD /v1/sys/health` | Status-only probe, no body | HTTP code, suited for lightweight health checks |
+| `GET /v1/sys/init` | Check initialized state | `{"initialized": true/false}` |
+| `GET /v1/sys/seal-status` | Check seal/unseal state | `initialized`, `sealed`, `type`, `t`, `n`, `progress`, and other fields depending on Vault |
+| Business APIs (KV/Transit/PKI/auth) | Check ability to serve a specific task | HTTP status, error type, ACL permissions, schema, mount, and latency |
 
-Các API đọc trạng thái hệ thống nói trên thường cho phép truy cập không cần Vault token; chính sách mạng/TLS vẫn phải bảo vệ chúng. `/sys/health` có thể không hoạt động đúng qua namespace hoặc reverse proxy cấu hình sai. Giữ endpoint theo node khi chẩn đoán; health qua load balancer chỉ cho biết **một đường đi** còn phục vụ được.
+The system-status read APIs above usually allow unauthenticated access without a Vault token; network/TLS policies must still protect them. `/sys/health` may not work as expected through namespaces or misconfigured reverse proxies. Keep per-node endpoints when diagnosing; health through a load balancer only shows that **one path** is currently serving.
 
-### 3.2. Mã mặc định của `/sys/health`
+### 3.2. Default Status Codes of `/sys/health`
 
-| HTTP code | Trạng thái health mặc định | Gợi ý vận hành |
+| HTTP Code | Default Health State | Operational Hint |
 | --- | --- | --- |
-| **200** | Active, initialized, unsealed | Có khả năng nhận request ở mức node; chưa chứng minh policy/secret engine hoạt động |
-| **429** | Standby | Không vội hiểu là rate limit; kiểm tra HA forwarding |
-| **472** | DR secondary | Chỉ dùng theo kiến trúc DR được phê duyệt |
-| **473** | Performance standby | Phù hợp cho một số luồng read tùy topology |
-| **474** | Standby không liên lạc được active | Cảnh báo sự cố HA; không giả định forwarding tốt |
-| **501** | Uninitialized | Kiểm tra provisioning/storage, không tự initialize |
-| **503** | Sealed | Xử lý theo runbook seal/Auto Unseal |
-| **530** | Removed node | Loại khỏi pool xử lý, kiểm tra trạng thái membership |
+| **200** | Active, initialized, unsealed | Capable of accepting requests at the node level; does not prove policies/secret engines work |
+| **429** | Standby | Do not immediately assume rate limiting; check HA forwarding |
+| **472** | DR secondary | Use only according to an approved DR architecture |
+| **473** | Performance standby | Suitable for select read flows depending on topology |
+| **474** | Standby unable to reach active | HA incident alert; do not assume healthy forwarding |
+| **501** | Uninitialized | Check provisioning/storage; do not auto-initialize |
+| **503** | Sealed | Follow seal/Auto Unseal runbook |
+| **530** | Removed node | Remove from serving pool; check membership state |
 
-Các mã này là **mặc định của health endpoint**. Tham số `standbyok=true`, `perfstandbyok=true` và `activecode`/`standbycode`/`sealedcode`... có thể **đổi mã mà endpoint trả**; chúng không đổi vai trò thực tế của node. Vì thế dashboard và load balancer phải biết chính xác URL probe đang dùng.
+These codes are the **health endpoint defaults**. Query parameters such as `standbyok=true`, `perfstandbyok=true`, and `activecode`/`standbycode`/`sealedcode`... can **change the status code the endpoint returns**; they do not change the node's actual role. Therefore, dashboards and load balancers must know the exact probe URL in use.
 
-**Không suy ra lỗi API nghiệp vụ từ health code:** `429` khi gọi `/sys/health` thường là standby, nhưng `429` của một API khác có thể liên quan quota/rate limiting. Tương tự, `503` trên `/sys/health` thường là sealed; một `503` từ proxy hay lệnh KV có thể có nguyên nhân khác. Để phân loại chắc chắn, kết hợp **endpoint + method + status + error type + node health**.
+**Do not infer business API errors from health codes:** `429` on `/sys/health` usually means standby, whereas `429` on another API can relate to quota/rate limiting. Similarly, `503` on `/sys/health` usually means sealed; a `503` from a proxy or a KV command can have other causes. To classify reliably, combine **endpoint + method + status + error type + node health**.
 
-### 3.3. Lệnh chẩn đoán không làm thay đổi dữ liệu
+### 3.3. Non-Mutating Diagnostic Commands
 
-Dùng địa chỉ Vault test hoặc endpoint được phép giám sát; CA TLS phải tin cậy:
+Use a test Vault address or an authorized monitoring endpoint; TLS CA must be trusted:
 
 ~~~bash
-# VAULT_ADDR đã được cấu hình tới URL HTTPS của node cần kiểm tra.
-# Không thêm -k hoặc --insecure để vượt lỗi TLS.
+# VAULT_ADDR is configured to the HTTPS URL of the node to inspect.
+# Never add -k or --insecure to bypass TLS errors.
 curl -sS -i "$VAULT_ADDR/v1/sys/health"
 
 curl -sS "$VAULT_ADDR/v1/sys/init" \
@@ -106,185 +106,185 @@ curl -sS "$VAULT_ADDR/v1/sys/init" \
 curl -sS "$VAULT_ADDR/v1/sys/seal-status" \
   | jq '{initialized, sealed, type, progress, storage_type}'
 
-# Health với mã mặc định (chỉ HTTP status), không nuốt non-2xx.
+# Health with default status codes (HTTP status only), without swallowing non-2xx.
 curl -sS -o /dev/null -w 'health_http=%{http_code}\n' \
   "$VAULT_ADDR/v1/sys/health"
 ~~~
 
-Không dùng `curl --fail` nếu cần đọc `429/501/503` cùng body khi điều tra; `curl -sS -i` cho thấy đầy đủ HTTP status. Một số môi trường dùng `VAULT_NAMESPACE` hay ingress đặc biệt: cần xác nhận client đang truy cập đúng node/cluster/root namespace. Nếu health trả 200 mà ứng dụng nhận 403 ở `secret/data/...`, hãy kiểm tra **token, Vault ACL, KV mount, namespace**; retry không sửa được lỗi quyền.
+Do not use `curl --fail` when you need to read `429/501/503` alongside the body during investigation; `curl -sS -i` shows the full HTTP status. Some environments use `VAULT_NAMESPACE` or special ingress: verify the client targets the right node/cluster/root namespace. If health returns 200 while the application receives 403 on `secret/data/...`, check **token, Vault ACL, KV mount, namespace**; retries cannot fix permission errors.
 
-### 3.4. Cây quyết định xử lý lỗi
+### 3.4. Error-Handling Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A[Lời gọi Spring Vault lỗi] --> B{Có HTTP response từ Vault?}
-    B -->|Không| C[Kiểm tra DNS, TLS, timeout, LB, network; trạng thái UNKNOWN]
-    B -->|Có| D{Lỗi cấu hình/quyền 400, 403, 404?}
-    D -->|Có| E[Kiểm tra token, policy, mount, request và schema; không retry mù]
-    D -->|Không| F[Đọc health/init/seal bằng kênh quan sát]
+    A[Spring Vault call fails] --> B{HTTP response from Vault?}
+    B -->|No| C[Check DNS, TLS, timeout, LB, network; state UNKNOWN]
+    B -->|Yes| D{Config/permission error 400, 403, 404?}
+    D -->|Yes| E[Check token, policy, mount, request, and schema; no blind retry]
+    D -->|No| F[Read health/init/seal via observability channel]
     F --> G{initialized=false?}
-    G -->|Có| H[Báo lỗi provisioning/storage; không gọi init]
-    G -->|Không| I{sealed=true?}
-    I -->|Có| J[Incident seal / Auto Unseal; fail closed hoặc degraded]
-    I -->|Không| K{Đang failover/HA degraded?}
-    K -->|Có| L[Chờ bounded backoff; chỉ retry tác vụ an toàn]
-    K -->|Không| M[Kiểm tra secret engine, quota, proxy và ứng dụng]
+    G -->|Yes| H[Report provisioning/storage error; do not call init]
+    G -->|No| I{sealed=true?}
+    I -->|Yes| J[Seal / Auto Unseal incident; fail closed or degraded]
+    I -->|No| K{Failover / HA degraded?}
+    K -->|Yes| L[Wait bounded backoff; retry only safe tasks]
+    K -->|No| M[Check secret engine, quota, proxy, and application]
 ~~~
 
-**UNKNOWN** là trạng thái hợp lệ: khi mất mạng hoặc TLS handshake thất bại, client **không có bằng chứng** Vault đã sealed hay uninitialized. Đừng chuyển mọi exception thành `initialized=false` hoặc tự thông báo “Vault is sealed”.
+**UNKNOWN** is a valid state: when network connectivity drops or TLS handshake fails, the client **has no evidence** whether Vault is sealed or uninitialized. Never turn every exception into `initialized=false` or fabricate a "Vault is sealed" message.
 
-## 4. Ứng xử của ứng dụng khi Vault sealed
+## 4. Application Behavior When Vault Is Sealed
 
-### 4.1. Lúc khởi động
+### 4.1. At Startup
 
-Nếu ứng dụng cần key/token/credential để phục vụ chức năng cốt lõi, thiếu secret vì Vault sealed nên khiến **readiness chưa đạt** hoặc startup kết thúc với lỗi được kiểm soát. Thiết kế nên:
+If the application needs keys/tokens/credentials to serve core functionality, missing secrets due to a sealed Vault should leave **readiness unmet** or terminate startup with a controlled error. The design should:
 
-1. Có `connect timeout`, `read timeout` và **deadline tổng** cho pha đọc secrets.
-2. Retry ngắn với backoff/jitter khi lỗi có thể tạm thời, nhưng không chờ vô hạn.
-3. Không nhận traffic phụ thuộc secret khi chưa nạp và kiểm tra giá trị bắt buộc.
-4. Báo vận hành tình trạng Vault sealed cùng thông tin endpoint/node và thời điểm, không đính kèm token/secret.
-5. Khi Vault được unseal và workload còn danh tính hợp lệ, thực hiện lại đọc secret theo lifecycle của ứng dụng.
+1. Enforce `connect timeout`, `read timeout`, and an **overall deadline** for the secret-loading phase.
+2. Perform short retries with backoff/jitter when errors may be transient, without waiting indefinitely.
+3. Refuse traffic depending on secrets until required values are loaded and validated.
+4. Alert operations about the sealed Vault state along with endpoint/node info and timestamp, without attaching tokens/secrets.
+5. Once Vault is unsealed and the workload still holds a valid identity, re-read secrets according to the application lifecycle.
 
-Ví dụ: nếu payment API cần khóa từ KV nhưng report job không cần, có thể để job report khởi động độc lập; không để lỗi Vault trên nhánh tùy chọn làm toàn bộ deployment liên tục restart.
+For example: if the payment API needs a key from KV while a reporting job does not, allow the reporting job to start independently; do not let a Vault failure on an optional branch crash-loop the entire deployment.
 
-### 4.2. Khi ứng dụng đang phục vụ
+### 4.2. While Serving Traffic
 
-Nếu một số KV secret đã tải và **vẫn có hiệu lực theo chính sách**, một request không cần Vault ngay lúc đó có thể tiếp tục chạy. Nhưng không mặc định dùng cache vô hạn:
+If certain KV secrets were already loaded and **remain valid under policy**, a request that does not need Vault at that moment can continue running. However, never default to infinite caching:
 
-- **KV tĩnh**: có thể cân nhắc stale-if-error trong giới hạn tuổi và chính sách rotation/revocation cho phép.
-- **Dynamic database credentials**: có `lease_duration`, có thể bị revoke; cache không kéo dài quyền đăng nhập của credential.
-- **Vault token**: token/session cần renew hoặc re-login độc lập; đã hết TTL không thể “gia hạn” bằng cache KV.
-- **Transit**: nếu thiết kế yêu cầu Vault xử lý encrypt/decrypt, khi Vault sealed thì không có phép toán mới; không tự xuất master key ra JVM để dự phòng.
-- **PKI/TLS**: certificate và private key đã cài có thể tiếp tục hoạt động đến thời điểm bị thu hồi/hết hạn tùy cơ chế kiểm tra, nhưng phải có khả năng cấp lại trước `notAfter`.
+- **Static KV**: you may consider stale-if-error within age bounds and allowed rotation/revocation policies.
+- **Dynamic database credentials**: have a `lease_duration` and can be revoked; caching cannot extend the credential's login validity.
+- **Vault token**: tokens/sessions require independent renewal or re-login; an expired TTL cannot be "extended" via KV cache.
+- **Transit**: if the design requires Vault for encrypt/decrypt, no new cryptographic operations are possible while Vault is sealed; never export master keys into the JVM as a fallback.
+- **PKI/TLS**: already-installed certificates and private keys can continue functioning until revoked/expired depending on validation mechanisms, but re-issuance must be possible before `notAfter`.
 
-Một ứng dụng có thể còn **liveness khỏe** trong khi tính năng phụ thuộc Vault mất **readiness** hoặc báo trạng thái degraded. Không gắn liveness trực tiếp vào một Vault request rồi restart hàng loạt pod trong mỗi sự cố seal.
+An application can remain **liveness-healthy** while Vault-dependent features lose **readiness** or report degraded status. Do not tie liveness directly to a Vault request and cause mass pod restarts during every seal incident.
 
-### 4.3. Điều không nên làm
+### 4.3. What Not to Do
 
-- Không tự gọi `POST /sys/unseal`/`PUT /sys/seal` từ tầng business.
-- Không ghi unseal key, recovery key, private key, dynamic password hay Vault session token vào log để “debug”.
-- Không tự chuyển sang một cụm Vault khác với dữ liệu/chính sách không tương đương nếu chưa có thiết kế DR/failover được phê duyệt.
-- Không cứ thấy 503 là khởi tạo Vault lại, xóa token hay xóa cache hợp lệ.
-- Không giữ network request mở vô hạn chờ một người quản trị unseal xong.
+- Never call `POST /sys/unseal`/`PUT /sys/seal` from the business layer.
+- Never log unseal keys, recovery keys, private keys, dynamic passwords, or Vault session tokens for "debugging".
+- Never switch automatically to another Vault cluster with non-equivalent data/policies without an approved DR/failover design.
+- Never treat 503 as a reason to re-initialize Vault, wipe tokens, or purge valid caches.
+- Never keep network requests hanging indefinitely waiting for an administrator to finish unsealing.
 
-## 5. Ứng xử khi Vault chưa khởi tạo
+## 5. Behavior When Vault Is Uninitialized
 
-### 5.1. Tại sao đây thường là sự cố provisioning?
+### 5.1. Why This Is Usually a Provisioning Incident
 
-`initialized=false` không phải một dạng “lỗi đăng nhập” thông thường. Nó gợi ý Vault chưa có dữ liệu khởi tạo trên backend mà node nhìn thấy. Với cụm production đã vận hành, cần xem các khả năng:
+`initialized=false` is not an ordinary "login failure". It indicates Vault finds no initialized data on the backend storage visible to that node. On a previously running production cluster, inspect these possibilities:
 
-| Dấu hiệu | Nguyên nhân đáng kiểm tra | Ai xử lý |
+| Symptom | Causes Worth Checking | Owner |
 | --- | --- | --- |
-| Node mới trả `initialized=false` | Trỏ nhầm storage backend, sai persistent volume/cluster | Platform/Vault admin |
-| Mọi node đều báo chưa initialized sau restart | Storage bị thay, cấu hình đường dữ liệu sai, sự cố backend | Platform/Vault admin |
-| Một endpoint báo 501, VIP báo 200 | LB định tuyến đến nhiều cụm/node khác nhau, sai route | Platform/network |
-| `sys/init` cho kết quả khác hẳn dashboard | Sai địa chỉ, namespace, reverse proxy, cache giám sát | Platform/observability |
-| 403 khi gọi secret nhưng init=true | Lỗi auth/ACL/mount, **không** liên quan initialize | Application/platform |
+| New node returns `initialized=false` | Pointing at wrong storage backend, wrong persistent volume/cluster | Platform/Vault admin |
+| All nodes report uninitialized after restart | Storage replaced, wrong data path config, backend incident | Platform/Vault admin |
+| One endpoint returns 501, VIP returns 200 | LB routing across different clusters/nodes, misconfigured route | Platform/network |
+| `sys/init` disagrees with dashboard | Wrong address, namespace, reverse proxy, monitoring cache | Platform/observability |
+| 403 on secret call while `init=true` | Auth/ACL/mount error, **unrelated** to initialization | Application/platform |
 
-**Không tự phục hồi bằng initialize** trên storage có thể nhầm: thao tác đó không khôi phục dữ liệu cũ, không sửa được sai endpoint và có thể tạo một Vault hoàn toàn khác gây nhầm lẫn. Nếu hệ thống mới cài đặt lần đầu, nhóm vận hành phải thực hiện provisioning, bảo vệ vật liệu khóa và quy trình bootstrap theo tài liệu Vault.
+**Do not self-recover by initializing** storage that may be wrong: doing so does not restore old data, does not fix a wrong endpoint, and can create a completely separate Vault causing confusion. For a brand-new installation, operations must perform provisioning, protect key material, and execute bootstrap steps per Vault documentation.
 
-### 5.2. Phản ứng của Java workload
+### 5.2. Java Workload Reaction
 
-Ứng dụng chỉ có hai trách nhiệm:
+The application has only two responsibilities:
 
-1. **Fail closed/không sẵn sàng** cho tính năng phụ thuộc secrets, với mã lỗi nghiệp vụ và tín hiệu giám sát rõ ràng.
-2. **Thử lại có giới hạn** nếu xác nhận đây là bước triển khai mới đang chờ một quy trình initialize do platform thực hiện; giới hạn thời gian trong deployment và không gọi initialize trực tiếp.
+1. **Fail closed / unready** for secret-dependent features, with clear domain error codes and monitoring signals.
+2. **Retry boundedly** only if confirmed to be a fresh deployment waiting for a platform-executed initialization workflow; bound deployment wait time and never invoke initialize directly.
 
-Với môi trường đã từng healthy, cảnh báo `initialized=false` cần ưu tiên cao hơn một lỗi timeout đơn lẻ vì nó có thể báo ứng dụng đang nhìn **sai Vault**. Phải đối chiếu hostname, cluster ID và storage ở kênh vận hành trước khi cấp quyền dữ liệu.
+In an environment that was previously healthy, an `initialized=false` alert should take higher priority than a single timeout because it may mean the application is pointing at the **wrong Vault**. Verify hostname, cluster ID, and storage via operations channels before granting data access.
 
-## 6. Ứng xử khi Vault HA đang thay leader
+## 6. Behavior During Vault HA Leader Change
 
-### 6.1. Điều gì có thể xảy ra trong quá trình chuyển vai trò?
+### 6.1. What Can Happen During Role Transitions?
 
-Các tình huống quan sát được tùy topology:
+Observable behaviors depend on topology:
 
-- Request đến standby được **forward** tới active; client có thể không biết request đang được xử lý ở node khác.
-- Node standby phản hồi redirect tới `api_addr` active; HTTP client cần xử lý đúng TLS/đích.
-- Active cũ rời cụm hoặc kết nối bị đứt khi request đang chạy; client nhận timeout/connection reset dù không biết request đã được thực thi chưa.
-- Health của node biến đổi nhanh giữa active, standby và HA degraded; có thể có `429`/`474` ở health endpoint, trong khi data API có mã khác.
-- Token login trước failover có thể vẫn hợp lệ sau failover nếu state backend nhất quán, nhưng một token gần hết TTL hoặc lease expired trong thời gian gián đoạn vẫn cần renew/re-auth/rotation.
+- Requests sent to a standby are **forwarded** to the active node; the client may be unaware another node handled it.
+- A standby node responds with a redirect to the active `api_addr`; the HTTP client must handle TLS and destination validation properly.
+- The old active leaves the cluster or drops connections mid-request; the client receives a timeout or connection reset without knowing whether the request executed.
+- Node health shifts rapidly between active, standby, and HA degraded; health endpoints may emit `429`/`474` while data APIs return different codes.
+- Tokens issued before failover can remain valid after failover if backend state is consistent, yet a token near TTL or a lease expired during the outage still requires renewal, re-auth, or rotation.
 
-**Không giả định leader switch đồng nghĩa token bị hủy**. Cũng không giả định mọi request thất bại nghĩa là server chưa xử lý: timeout xảy ra **sau khi** Vault đã tạo SecretID, certificate hoặc credential là một trường hợp điển hình.
+**Do not assume a leader switch invalidates tokens.** Nor assume every failed request means the server did not process it: timeouts occurring **after** Vault has already generated a SecretID, certificate, or credential are a classic case.
 
-### 6.2. Dùng endpoint HA phù hợp
+### 6.2. Using an Appropriate HA Endpoint
 
-Với Spring Vault, URL cấu hình cho client nên là một **endpoint được hỗ trợ HA**, ví dụ Vault load balancer/ingress nội bộ hoặc cơ chế kết nối nhiều node được thư viện và hệ thống vận hành hỗ trợ. Endpoint cần có:
+For Spring Vault, the configured client URL should be an **HA-supported endpoint**, such as an internal Vault load balancer/ingress or a multi-node connection mechanism supported by the library and operations. The endpoint needs:
 
-- TLS hợp lệ với tên máy chủ được cấu hình; client tin cậy CA phục vụ endpoint đó.
-- Health probe phản ánh chiến lược định tuyến: active-only, standby forwarding hoặc performance standby khi phù hợp.
-- Quy tắc timeout, connection draining và cập nhật leader; không giữ node removed trong pool.
-- Khả năng chuyển tới active mới khi failover, đồng thời không trỏ sang DR secondary khi chưa kích hoạt DR.
-- Namespace, mount, tenancy và domain an toàn nhất quán giữa các node.
-- Chính sách redirect rõ: chỉ theo `api_addr` **được phê duyệt**, không gửi `X-Vault-Token` sang host do phản hồi không tin cậy quyết định.
+- Valid TLS matching the configured hostname; the client trusts the CA serving that endpoint.
+- Health probes aligned with the routing strategy: active-only, standby forwarding, or performance standby where appropriate.
+- Clear timeout, connection draining, and leader-refresh rules; never keep `removed` nodes in the pool.
+- Ability to route to the new active during failover, while never routing to a DR secondary before DR activation.
+- Consistent namespaces, mounts, tenancy, and security domains across nodes.
+- Explicit redirect policy: follow only **approved** `api_addr` targets, never forward `X-Vault-Token` to hosts dictated by untrusted responses.
 
-Một node standby trả **429 ở `sys/health`** có thể hoàn toàn phù hợp cho pool được thiết kế forwarding; muốn trả 200 cho health có thể đặt `?standbyok=true`. Nhưng cờ này chỉ **đổi cách báo trạng thái probe**, không biến standby thành active hoặc tự sửa đường forwarding bị lỗi. Đối với performance standby, tham số tương ứng là `perfstandbyok=true` và cần biết loại request nó có thể phục vụ.
+A standby node returning **429 on `sys/health`** can be completely valid for a pool configured for forwarding; to return 200 on health, pass `?standbyok=true`. However, this flag only **changes how the probe reports status**—it does not make a standby active or fix broken forwarding. For performance standbys, the corresponding parameter is `perfstandbyok=true`, and you must know which request types it can serve.
 
-### 6.3. Hạn chế “retry storm”
+### 6.3. Preventing a "Retry Storm"
 
-Khi leader failover, hàng trăm pod cùng gặp lỗi và retry ngay có thể tạo đỉnh tải đúng lúc Vault đang phục hồi. Phối hợp:
+During leader failover, hundreds of pods failing simultaneously and retrying immediately can create a traffic spike right as Vault recovers. Combine:
 
-- **Exponential backoff + jitter** để các instance không retry cùng nhịp.
-- **Giới hạn số lần/độ dài tổng** của một request và giới hạn đồng thời.
-- **Circuit breaker** cho dịch vụ phụ thuộc Vault để ngừng đập vào endpoint lỗi liên tục; thử lại sau thời gian mở mạch có kiểm soát.
-- **Single-flight** cho cache refresh: nhiều request trong một pod dùng chung một lượt đọc khi cache hết hạn.
-- Giảm request khởi tạo bất đồng bộ, phân tán lịch job và dùng readiness để giảm lưu lượng khi chưa sẵn sàng.
-- Khi HTTP có `Retry-After` ở một số ngữ cảnh, chỉ áp dụng hợp lệ theo endpoint và policy, không thay thế deadline của hệ thống.
+- **Exponential backoff + jitter** so instances do not retry in lockstep.
+- **Attempt/total-duration caps** per request and concurrency limits.
+- **Circuit breakers** on Vault-dependent services to stop hammering a persistently failing endpoint, probing again after a controlled open interval.
+- **Single-flight** cache refreshes so concurrent requests inside a pod share one reload when cache expires.
+- Staggered async startup requests, spread-out job schedules, and readiness gating to shed traffic when unready.
+- Where HTTP `Retry-After` applies in specific contexts, honor it strictly per endpoint and policy without overriding overall system deadlines.
 
-Backoff là công cụ điều phối khi **lỗi có thể phục hồi**, không chữa được `403 permission denied`, `404 key không tồn tại` hoặc `400 request sai schema`.
+Backoff coordinates recovery for **recoverable errors**; it never fixes `403 permission denied`, `404 missing key`, or `400 invalid schema`.
 
-## 7. Bảng chính sách retry theo loại lỗi và loại thao tác
+## 7. Retry Policy Matrix by Error Type and Operation Type
 
-### 7.1. Trước hết phân loại lỗi
+### 7.1. Classify the Error First
 
-| Tín hiệu trên request thực tế | Cách hiểu thận trọng | Retry tự động? |
+| Signal on Actual Request | Conservative Interpretation | Automatic Retry? |
 | --- | --- | --- |
-| Lỗi DNS/connect timeout/connection reset | Sự cố mạng/LB hoặc failover; chưa biết server đã xử lý | **Có điều kiện** theo tính lặp lại của thao tác |
-| TLS handshake thất bại vì CA/hostname sai | Cấu hình tin cậy hoặc certificate không hợp lệ | **Không**; sửa TLS/endpoint |
-| HTTP 400 | Input/role/path/format không hợp lệ | **Không**, trừ lỗi có bằng chứng là tạm thời |
-| HTTP 401/403 | Token không hợp lệ/hết hạn hoặc ACL thiếu | **Không** với cùng credential; re-auth nếu token hết hạn và xác định được nguyên nhân |
-| HTTP 404 | Sai path/mount, KV entry hoặc version không tồn tại | **Không**; kiểm tra thực thể cần đọc |
-| HTTP 429 của **API nghiệp vụ** | Có thể bị quota/rate limit; endpoint health 429 lại có nghĩa standby | Chỉ retry bounded theo contract endpoint |
-| HTTP 500/502/503/504 từ API nghiệp vụ | Server/proxy tạm lỗi, sealed hoặc failover có thể xảy ra | Chỉ retry bounded nếu thao tác an toàn |
-| `/sys/health` 501 | Uninitialized | Không retry vòng vô hạn; báo provisioning |
-| `/sys/health` 503 | Sealed | Quan sát, đợi vận hành xử lý; chỉ thử lại có giới hạn |
-| `/sys/health` 474/530 | HA unhealthy/removed | Sửa route hoặc chờ cluster; không route node lỗi |
+| DNS error / connect timeout / connection reset | Network/LB glitch or failover; unknown whether server processed | **Conditional** on operation repeatability |
+| TLS handshake failure due to wrong CA/hostname | Invalid trust configuration or certificate | **No**; fix TLS/endpoint |
+| HTTP 400 | Invalid input/role/path/format | **No**, unless proven transient |
+| HTTP 401/403 | Invalid/expired token or missing ACL | **No** with the same credentials; re-auth only if token expired and cause confirmed |
+| HTTP 404 | Wrong path/mount, missing KV entry or version | **No**; inspect target entity |
+| HTTP 429 from a **business API** | May indicate quota/rate limit; health 429 means standby | Bounded retry only per endpoint contract |
+| HTTP 500/502/503/504 from a business API | Temporary server/proxy failure, sealed, or failover | Bounded retry only if operation is safe |
+| `/sys/health` 501 | Uninitialized | Do not infinite-loop retry; alert provisioning |
+| `/sys/health` 503 | Sealed | Observe, wait for operations remediation; bounded checks only |
+| `/sys/health` 474/530 | HA unhealthy/removed | Fix routing or wait for cluster; do not route to unhealthy node |
 
-Trong Spring Vault, một lỗi HTTP có thể được biểu diễn bằng exception do Spring Web hay Spring Vault ném ra, tùy phiên bản và lớp client. **Không hardcode suy luận chỉ từ tên exception**; khi cần phân loại HTTP code, truy xuất code từ cause chain, xem cấu hình error handler, và đối chiếu với health probe. Đừng parse chuỗi thông báo lỗi chứa dữ liệu nhạy cảm để đoán trạng thái Vault.
+In Spring Vault, an HTTP failure may be represented by exceptions from Spring Web or Spring Vault depending on version and client layer. **Do not hardcode assumptions from exception class names alone**; when classifying HTTP codes, walk the cause chain, inspect the error handler configuration, and correlate with health probes. Never parse error message strings containing sensitive data to guess Vault state.
 
-### 7.2. Thao tác có thể lặp lại và thao tác tạo trạng thái
+### 7.2. Repeatable Operations vs. State-Creating Operations
 
-Đây là phần quyết định quan trọng nhất khi request đã gửi nhưng client chưa nhận phản hồi:
+This is the most critical decision when a request was sent and the client never received a response:
 
-| API hoặc tác vụ | Hệ quả khi gọi lần nữa | Chính sách khi timeout/HA failover |
+| API or Task | Consequence of Calling Again | Policy on Timeout / HA Failover |
 | --- | --- | --- |
-| **KV v2 GET** `secret/data/...` | Đọc lại dữ liệu, không tạo secret mới | Có thể retry bounded, xem lại consistency/version khi cần |
-| **Transit decrypt** | Thường là phép toán đọc/giải mã; cùng ciphertext/context trả plaintext tương ứng | Có thể retry bounded, bảo vệ plaintext/log |
-| **Transit encrypt** | Có thể tạo ciphertext khác do IV/nonce mới dù cùng plaintext | Chỉ retry khi nghiệp vụ chưa commit và kiểm soát downstream idempotency |
-| **KV v2 write** | Ghi phiên bản mới, gây side effect | Không retry mù; có thể dùng **CAS** và đọc đối chiếu version/nội dung sau timeout |
-| **Database dynamic credentials** `database/creds/...` | Có thể tạo một account/lease mới mỗi lần | Tránh retry mù; có chính sách quota, audit và cleanup |
-| **PKI issue** `pki/issue/:role` | Có thể cấp certificate + private key mới với serial mới | Không retry mù; nếu mất response không suy ra private key có thể lấy lại |
-| **AppRole SecretID issue** | Có thể tạo SecretID mới | Không retry mù; dùng workflow cấp phát/thu hồi và đối chiếu audit |
-| **Token create** | Có thể tạo token mới | Không retry mù; theo dõi accessor/quy trình cấp phát |
-| **Lease renew/revoke** | Thay đổi vòng đời secret | Kiểm tra trạng thái hiện tại/TTL trước khi thử lại theo chính sách |
-| **Response wrapping unwrap** | Token dùng một lần; lần đầu có thể đã tiêu thụ | **Không retry mù** cùng token sau timeout; xác minh quy trình nhận/giao |
+| **KV v2 GET** `secret/data/...` | Re-reads data without creating new secrets | Bounded retry allowed; re-check consistency/version when needed |
+| **Transit decrypt** | Typically a read/decrypt operation; same ciphertext/context yields corresponding plaintext | Bounded retry allowed; protect plaintext/logs |
+| **Transit encrypt** | May produce different ciphertext due to fresh IV/nonce even for identical plaintext | Retry only if business transaction is uncommitted and downstream idempotency is controlled |
+| **KV v2 write** | Writes a new version, causing side effects | No blind retry; use **CAS** and read back version/content to reconcile after timeout |
+| **Database dynamic credentials** `database/creds/...` | May create a new account/lease each time | Avoid blind retries; enforce quotas, audits, and cleanup |
+| **PKI issue** `pki/issue/:role` | May issue a new certificate + private key with a new serial | No blind retry; if response was lost, do not assume the private key can be recovered |
+| **AppRole SecretID issue** | May create a new SecretID | No blind retry; use issuance/revocation workflows and audit reconciliation |
+| **Token create** | May create a new token | No blind retry; track accessor/issuance workflow |
+| **Lease renew/revoke** | Mutates secret lifecycle | Check current state/TTL before retrying per policy |
+| **Response wrapping unwrap** | Single-use token; first call may have consumed it | **No blind retry** with the same token after timeout; verify delivery workflow |
 
-**Idempotency** nghĩa là gọi lặp không tạo tác dụng ngoài dự kiến. Một HTTP method nhìn có vẻ “đọc” cũng có thể tạo trạng thái tại Vault: endpoint cấp dynamic credentials thường dùng HTTP GET, nhưng việc đọc **sinh ra credential và lease mới**. Vì vậy đừng suy ra “GET luôn retry an toàn” từ HTTP method.
+**Idempotency** means repeated calls cause no unintended effects. An HTTP method that looks "read-only" can still mutate state in Vault: dynamic credential endpoints often use HTTP GET, yet reading **creates a new credential and lease**. Never infer "GET is always safe to retry" from the HTTP method.
 
-### 7.3. Ví dụ: tại sao retry PKI có thể nguy hiểm?
+### 7.3. Example: Why Retrying PKI Issuance Can Be Dangerous
 
-1. `orders-api` yêu cầu `pki/issue/orders-role`.
-2. Vault đã tạo key pair, ký certificate số serial A và gửi response.
-3. Kết nối đứt trước khi client nhận private key.
-4. Client tự retry, Vault tạo certificate B, private key B và serial B.
-5. Bên ứng dụng chỉ có B; A vẫn có thể tồn tại ở hệ thống PKI và cần theo dõi/thu hồi tùy chính sách.
+1. `orders-api` requests `pki/issue/orders-role`.
+2. Vault generates a key pair, signs certificate serial A, and sends the response.
+3. The connection drops before the client receives the private key.
+4. The client auto-retries; Vault generates certificate B, private key B, and serial B.
+5. The application only has B; A may still exist in the PKI system and require tracking/revocation per policy.
 
-Nếu loại request này thực sự cần retry khi kết nối không rõ trạng thái, thiết kế **quy trình cấp phát có định danh nghiệp vụ**, audit, thời gian chờ, giới hạn số lần, cleanup và cơ chế xử lý cấp phát kép; đừng đặt retry interceptor toàn cục cho mọi `VaultOperations`.
+If such a request genuinely needs retry across ambiguous network failures, design an **issuance workflow with business identifiers**, auditing, timeouts, attempt caps, cleanup, and duplicate-issuance handling; never install a global retry interceptor over all `VaultOperations`.
 
-## 8. Mẫu Java: đọc KV v2 có retry bounded và phân loại lỗi
+## 8. Java Pattern: Reading KV v2 with Bounded Retries and Error Classification
 
-Ví dụ dùng **Java 17+, Spring Vault và Spring Web**; `VaultOperations` được cấu hình trước với TLS, workload authentication và timeout phù hợp. Chỉ đọc **KV v2** ở path đã allowlist. Mã giữ riêng logic retry cho thao tác an toàn, thay vì gắn một interceptor chung lên mọi endpoint.
+The example uses **Java 17+, Spring Vault, and Spring Web**; `VaultOperations` is preconfigured with TLS, workload authentication, and appropriate timeouts. It reads only **KV v2** at an allowlisted path. The code isolates retry logic to a safe operation instead of attaching a blanket interceptor to every endpoint.
 
-### 8.1. Reader dữ liệu nghiệp vụ với kiểm tra cấu trúc
+### 8.1. Business Data Reader with Structural Validation
 
 ~~~java
 import java.util.Map;
@@ -326,11 +326,11 @@ public final class OrdersConfigReader {
 }
 ~~~
 
-`VaultResponse.getData()` với đường dẫn `secret/data/...` thường chứa lớp map dữ liệu gồm `data` (các cặp key/value) và `metadata` (KV v2 version). Vì thế ứng dụng phải lấy thêm `.get("data")`. Ví dụ dùng `region` giả không nhạy cảm để dễ quan sát; nếu thực tế chứa password/API key, tránh lưu nó trong `toString()` của record, exception hoặc HTTP response.
+`VaultResponse.getData()` on `secret/data/...` typically contains a map holding `data` (the key/value pairs) and `metadata` (KV v2 version info), so the application must call `.get("data")`. The example uses a non-sensitive dummy `region` for readability; if real payloads include passwords/API keys, keep them out of record `toString()`, exceptions, and HTTP responses.
 
-**Thiếu path hoặc schema sai không phải transient failure.** Đoạn reader trên chủ động ném `IllegalStateException` để caller xem đây là lỗi dữ liệu/cấu hình, khác với lỗi mạng có thể retry.
+**A missing path or invalid schema is not a transient failure.** The reader throws `IllegalStateException` intentionally so callers treat it as a data/configuration error, separate from retryable network errors.
 
-### 8.2. Retry tối đa ba lần, chỉ với lỗi tạm thời đã xác định
+### 8.2. Retrying Up to Three Times, Only on Confirmed Transient Errors
 
 ~~~java
 import java.net.ConnectException;
@@ -377,7 +377,7 @@ public final class RetryingOrdersConfigReader {
     }
 
     private static boolean isRetryable(Throwable failure) {
-        // TLS identity/trust mismatch cần sửa cấu hình, không retry.
+        // TLS identity/trust mismatches require fixing config, not retrying.
         for (Throwable cause = failure;
              cause != null; cause = cause.getCause()) {
             if (cause instanceof SSLException) {
@@ -405,20 +405,20 @@ public final class RetryingOrdersConfigReader {
 }
 ~~~
 
-**Giới hạn chủ đích của ví dụ:**
+**Intentional limitations of this example:**
 
-- Retry tối đa **ba lần tổng cộng**, có backoff/jitter; chỉ bao quanh **KV read** đã xác định là an toàn để lặp. Không copy lớp này để gọi PKI issue, database credentials hoặc unwrap.
-- Phân loại HTTP `429/502/503/504` ở **API nghiệp vụ**, không gọi `/sys/health` rồi áp mã 429 như rate limit. Nếu chính sách quota giới hạn mạnh, cần xem `Retry-After` và budget thay vì retry ngay.
-- Tùy bản Spring Vault, lỗi HTTP có thể được gói trong `VaultException` hoặc lỗi khác mà không còn `RestClientResponseException` trong cause chain. Trường hợp không nhận diện được, ví dụ **không tự retry**; cần điều chỉnh classifier theo loại exception thực tế đã quan sát và kiểm thử.
-- Ví dụ dùng `Thread.sleep` để minh họa backoff cho luồng đồng bộ. Trên ứng dụng lưu lượng lớn, chọn thư viện resilience/scheduler phù hợp và **không block event-loop** của reactive stack.
-- Cần cấu hình **connect/read timeout trên HTTP client**; ba attempts tự thân không đặt được deadline tổng. Nếu một request chờ 30 giây, ba lần gọi có thể vượt SLO.
-- Đường dẫn Vault và danh tính được cấu hình cố định; không nhận path raw từ user. Không serialize exception có chứa request headers hoặc secret.
+- Retries at most **three total attempts** with backoff/jitter; wraps only a **KV read** confirmed safe to repeat. Never reuse this wrapper for PKI issuance, database credentials, or unwrap calls.
+- Classifies HTTP `429/502/503/504` on **business APIs**, rather than calling `/sys/health` and treating 429 as rate limiting. Under strict quota limits, inspect `Retry-After` and budgets instead of retrying immediately.
+- Depending on the Spring Vault version, HTTP errors may be wrapped in `VaultException` or another exception without preserving `RestClientResponseException` in the cause chain. Unrecognized errors are **not retried** in this example; tailor the classifier to the exact exception types observed and tested in your version.
+- The example uses `Thread.sleep` to illustrate backoff on a synchronous thread. For high-throughput applications, pick an appropriate resilience/scheduler library and **never block an event-loop** in a reactive stack.
+- You must configure **connect/read timeouts on the HTTP client**; three attempts alone do not enforce an overall deadline. If a single request waits 30 seconds, three attempts will blow past your SLO.
+- Vault paths and identities are statically configured; never accept raw paths from users. Never serialize exceptions containing request headers or secrets.
 
-Có thể dùng **Spring Retry**, **Resilience4j** hoặc cơ chế tương đương để triển khai policy retry và circuit breaker có metrics, nhưng điều kiện **API nào được retry** vẫn phải được gắn với thao tác cụ thể.
+You can use **Spring Retry**, **Resilience4j**, or an equivalent library to implement retry policies and circuit breakers with metrics, while still binding **which APIs may retry** to each specific operation.
 
-### 8.3. Tách lỗi Vault khỏi lỗi ứng dụng
+### 8.3. Separating Vault Errors from Application Errors
 
-Với API thanh toán phụ thuộc KV, lớp service có thể chuyển exception thành kết quả ứng dụng an toàn:
+For a payment API depending on KV, the service layer can map exceptions into a safe application outcome:
 
 ~~~java
 public enum SecretAvailability {
@@ -428,17 +428,17 @@ public enum SecretAvailability {
 }
 ~~~
 
-- `READY`: đã đọc và kiểm tra secret; consumer có thể dùng.
-- `TEMPORARILY_UNAVAILABLE`: lỗi mạng, 503, đang failover; tính năng phụ thuộc secret có thể trả mã lỗi tạm thời (ví dụ HTTP 503 ở API của ứng dụng) và metrics báo degraded.
-- `CONFIGURATION_ERROR`: 403, không thấy path, schema sai; yêu cầu khắc phục cấu hình/quyền, không retry vô hạn.
+- `READY`: secret read and validated; consumers may proceed.
+- `TEMPORARILY_UNAVAILABLE`: network error, 503, or failover in progress; secret-dependent features can return a temporary error (e.g., application HTTP 503) and emit degraded metrics.
+- `CONFIGURATION_ERROR`: 403, missing path, or invalid schema; requires config/permission remediation, no infinite retries.
 
-Đây là **kiểu enum minh họa cho ứng dụng**, không phải enum có sẵn trong Spring Vault. Với dữ liệu nhạy cảm, response cho người dùng chỉ nên nêu dịch vụ tạm không khả dụng và correlation ID an toàn; chi tiết token/policy/mount chỉ nằm trong hệ giám sát có phân quyền.
+This is an **illustrative application enum**, not a built-in Spring Vault type. For sensitive workloads, user-facing responses should state only that the service is temporarily unavailable along with a safe correlation ID; token/policy/mount details belong strictly in access-controlled monitoring systems.
 
-## 9. Probe trạng thái node bằng Java mà vẫn giữ HTTP non-2xx
+## 9. Probing Node State in Java While Preserving Non-2xx HTTP Codes
 
-Các method `VaultOperations.opsForSys().isInitialized()` và `getUnsealStatus()` hữu ích khi đọc thông tin initialized/sealed. `opsForSys().health()` cũng có thể trả `VaultHealth` ở trạng thái phù hợp. Tuy nhiên, nếu cần phân biệt **429/472/473/474/501/503/530**, một HTTP client có error handler biến non-2xx thành exception trước khi mapping JSON.
+`VaultOperations.opsForSys().isInitialized()` and `getUnsealStatus()` are useful for reading initialized/sealed information. `opsForSys().health()` can also return `VaultHealth` in appropriate states. However, when you need to distinguish **429/472/473/474/501/503/530**, an HTTP client with an error handler converts non-2xx responses into exceptions before JSON mapping.
 
-Một probe chỉ đọc dùng JDK HTTP client sẽ giữ nguyên status, không cần root token:
+A read-only probe using the JDK HTTP client preserves raw status codes and requires no root token:
 
 ~~~java
 import java.io.IOException;
@@ -455,7 +455,7 @@ public final class VaultNodeHealthProbe {
             .followRedirects(HttpClient.Redirect.NEVER)
             .build();
 
-    // nodeBaseUri cấu hình tĩnh/allowlist, dùng HTTPS CA hợp lệ.
+    // nodeBaseUri is statically configured/allowlisted, using a valid HTTPS CA.
     public ProbeResult probe(URI nodeBaseUri)
             throws IOException, InterruptedException {
 
@@ -493,186 +493,186 @@ public final class VaultNodeHealthProbe {
 }
 ~~~
 
-**Các điều kiện sử dụng:** 
+**Conditions of use:**
 
-- Probe trên **URL health mặc định**; nếu dùng `standbyok=true` hoặc override HTTP code thì phải sửa classifier hoặc phân tích JSON.
-- Địa chỉ `nodeBaseUri` phải do cấu hình đáng tin cậy cung cấp, tránh SSRF; hostname/TLS phải được xác minh. Với CA nội bộ, cấu hình Java truststore hoặc `SSLContext` đúng chính sách; không tắt xác minh certificate.
-- `HttpClient` chỉ quan sát trạng thái. Kể cả `ACTIVE`, lời gọi `VaultOperations.read()` vẫn có thể bị `403` hoặc timeout do token/policy/network.
-- Nếu request health **không thành công ở tầng TCP/TLS** và ném `IOException`, caller cần map sang **UNKNOWN** và ghi loại lỗi/latency, thay vì giả lập `SEALED`. Nếu bị interrupt, bảo toàn interrupt flag ở tầng điều phối.
-- Mã `200` từ load balancer có thể đến một node khác node mà ứng dụng đang lỗi. Muốn điều tra failover, probe **từng node** bằng địa chỉ nội bộ đã định danh.
-- `GET /sys/init` và `GET /sys/seal-status` giúp kiểm tra chéo hai trạng thái; dùng `VaultSysOperations` hoặc HTTP riêng để đọc JSON khi cần.
+- Probes the **default health URL**; if `standbyok=true` or HTTP code overrides are enabled, adjust the classifier or parse the JSON body.
+- `nodeBaseUri` must come from trusted configuration to prevent SSRF; hostname/TLS must be verified. For internal CAs, configure the Java truststore or `SSLContext` per policy; never disable certificate verification.
+- `HttpClient` only observes node status. Even when `ACTIVE`, a `VaultOperations.read()` call can still fail with `403` or a timeout due to tokens, policies, or networking.
+- If the health request **fails at the TCP/TLS layer** and throws `IOException`, callers must map it to **UNKNOWN** and record error type/latency rather than fabricating `SEALED`. If interrupted, preserve the interrupt flag in the orchestration layer.
+- A `200` from a load balancer may come from a different node than the one failing for the application. To investigate failover, probe **each node** via its named internal address.
+- `GET /sys/init` and `GET /sys/seal-status` cross-verify both states; use `VaultSysOperations` or dedicated HTTP calls to inspect JSON when needed.
 
-Probe này không thực hiện unseal, initialize, mount hay thay đổi policy.
+This probe does not unseal, initialize, mount engines, or alter policies.
 
-## 10. Readiness, liveness và circuit breaker khi Vault không sẵn sàng
+## 10. Readiness, Liveness, and Circuit Breakers When Vault Is Unavailable
 
-### 10.1. Phân lớp tín hiệu
+### 10.1. Layering Signals
 
-| Lớp | Trả lời câu hỏi | Chiến lược khuyến nghị |
+| Layer | Question Answered | Recommended Strategy |
 | --- | --- | --- |
-| **Vault node health** | Node sealed, uninitialized, active, standby hay HA degraded? | Probe từng node, giữ mã mặc định và route theo topology |
-| **Vault client reachability** | Endpoint mà ứng dụng dùng có thể kết nối được? | Theo dõi TLS, timeout, DNS, latency và HTTP codes |
-| **Application readiness** | Ứng dụng có đủ secrets/leases hiện hợp lệ để xử lý request? | Dựa trên **khả năng phục vụ tính năng thiết yếu** và chính sách cache hợp lệ |
-| **Application liveness** | JVM/process còn chạy bình thường? | Không restart JVM vì một lỗi Vault tạm thời |
-| **Business operation** | KV/Transit/PKI/DB credential đã thực hiện thành công? | Metrics riêng theo loại API và kết quả thực tế |
+| **Vault node health** | Is the node sealed, uninitialized, active, standby, or HA degraded? | Probe per node, preserve default codes, route by topology |
+| **Vault client reachability** | Can the application's configured endpoint be reached? | Track TLS, timeouts, DNS, latency, and HTTP codes |
+| **Application readiness** | Does the application hold valid secrets/leases to serve requests? | Base on **ability to serve critical features** and valid cache policies |
+| **Application liveness** | Is the JVM/process still running normally? | Do not restart the JVM over a transient Vault outage |
+| **Business operation** | Did KV/Transit/PKI/DB credential calls succeed? | Separate metrics per API type and actual outcome |
 
-Một service có thể **live nhưng chưa ready**: Vault sealed khiến nó không tải được khóa để phục vụ thanh toán. Nếu token/secret đã cache và vẫn hợp lệ theo policy, service có thể tiếp tục ready cho các request không cần tương tác Vault, nhưng không hứa hẹn Transit/PKI mới hoạt động.
+A service can be **live yet unready**: a sealed Vault prevents loading keys needed to serve payments. If tokens/secrets are cached and still valid per policy, the service may remain ready for requests that do not require Vault interaction, while not promising new Transit/PKI operations.
 
-### 10.2. Circuit breaker
+### 10.2. Circuit Breaker
 
-Circuit breaker giúp hạn chế gọi dồn vào Vault khi lỗi liên tục, ví dụ:
+A circuit breaker limits request pressure against Vault during sustained failures, for example:
 
 ~~~text
-CLOSED   -- lỗi liên tiếp vượt ngưỡng --> OPEN
-  ^                                     |
-  |                                     | sau thời gian mở mạch
-  +--- thành công từ HALF_OPEN <--- HALF_OPEN
+CLOSED   -- consecutive failures exceed threshold --> OPEN
+  ^                                                   |
+  |                                                   | after open wait interval
+  +--- success from HALF_OPEN <--- HALF_OPEN ---------+
                    |
-              lỗi tiếp tục --> OPEN
+         continued failure --> OPEN
 ~~~
 
-- **Closed**: request bình thường, thống kê lỗi thực.
-- **Open**: không gửi thêm những request dễ thất bại, trả lỗi tạm thời nhanh.
-- **Half-open**: chỉ cho một lượng nhỏ request kiểm tra xem backend đã phục hồi chưa.
+- **Closed**: normal requests, tracking real errors.
+- **Open**: fast-fail requests likely to fail with a temporary error instead of sending them.
+- **Half-open**: allow a small probe volume to check whether the backend has recovered.
 
-Cấu hình riêng cho KV read, Transit, issue certificate và lease operations vì retry/idempotency khác nhau. **Không dùng circuit breaker để giấu 403 hoặc KV path sai**: đây là lỗi cấu hình cần khắc phục. Không biến half-open probe thành hàng trăm lệnh cấp phát dynamic credentials.
+Configure separate circuit breakers for KV reads, Transit, certificate issuance, and lease operations because retry/idempotency rules differ. **Never use a circuit breaker to hide 403 or wrong KV paths**: those are configuration errors that must be fixed. Never turn half-open probes into hundreds of dynamic credential issuance calls.
 
-### 10.3. Xử lý sau khi Vault hồi phục
+### 10.3. Handling Vault Recovery
 
-Khi cluster trở lại active/unsealed:
+When the cluster returns to active/unsealed:
 
-1. Xác nhận endpoint thật và kết nối TLS/auth hoạt động.
-2. Kiểm tra session token còn hiệu lực; reauthenticate nếu cần, **không mặc định tất cả token cũ bị mất**.
-3. Với dynamic credentials, xem lease còn hạn hay cần renew/rotate; cập nhật connection pool trước khi phục vụ.
-4. Với KV, tải lại theo TTL/version/invalidation và kiểm tra schema; nếu cache stale đã vượt hạn cho phép thì không tiếp tục dùng.
-5. Với PKI, cấp lại identity nếu certificate hết hạn gần tới hoặc private key đã bị mất; kiểm tra đúng chuỗi CA.
-6. Với Transit, resume operations bình thường; không tự chuyển key material vào ứng dụng.
-7. Đóng circuit breaker theo kết quả thực, tăng traffic có kiểm soát, giảm số đồng thời khi backend vừa phục hồi.
+1. Confirm the actual endpoint, TLS connectivity, and auth work.
+2. Check whether session tokens remain valid; re-authenticate if needed, **without assuming all existing tokens were lost**.
+3. For dynamic credentials, check whether leases remain valid or need renewal/rotation; refresh connection pools before serving.
+4. For KV, reload per TTL/version/invalidation rules and validate schema; if stale cache exceeded its allowed window, stop using it.
+5. For PKI, re-issue identities if certificates are near expiration or private keys were lost; verify the full CA chain.
+6. For Transit, resume normal operations; never move key material into the application.
+7. Close the circuit breaker based on real outcomes, ramp traffic gradually, and cap concurrency right after backend recovery.
 
-Sự phục hồi của health endpoint **không tự chứng minh** lease/token/secret còn hợp lệ. Các consumer phải xác minh vòng đời riêng.
+Recovery of the health endpoint **does not automatically prove** leases, tokens, or secrets are still valid. Consumers must verify their own lifecycles.
 
-## 11. Giám sát, cảnh báo và runbook
+## 11. Monitoring, Alerting, and Runbook
 
-### 11.1. Metrics và log an toàn
+### 11.1. Safe Metrics and Logs
 
-| Tín hiệu | Mục đích | Lưu ý |
+| Signal | Purpose | Notes |
 | --- | --- | --- |
-| `vault_health_code{node}` | Phân loại active/standby/sealed/uninitialized/removed | Không nhãn hóa secret path hay token |
-| `vault_read_error_total{category}` | Phân biệt 403/404/timeout/5xx/TLS | Nhãn category có số giá trị hữu hạn |
-| `vault_request_duration_seconds` | Theo dõi latency khi failover và hồi phục | Không ghi payload/raw URL có PII |
-| `vault_retry_attempts_total{operation}` | Theo dõi retry storm và tỉ lệ thành công | Phân loại operation `kv_read`, `transit_encrypt`... |
-| `vault_circuit_breaker_state` | Biết ứng dụng đang chặn request do sự cố | Không chứa dữ liệu bí mật |
-| `vault_token_time_to_expiry` | Phát hiện session token gần hết hạn | Không xuất token |
-| `vault_lease_remaining_seconds` | Phát hiện dynamic credential cần renew/rotate | Không xuất username/password |
+| `vault_health_code{node}` | Classify active/standby/sealed/uninitialized/removed | Never label with secret paths or tokens |
+| `vault_read_error_total{category}` | Separate 403/404/timeout/5xx/TLS | Bounded-cardinality category labels |
+| `vault_request_duration_seconds` | Track latency across failover and recovery | Never log payloads or raw URLs containing PII |
+| `vault_retry_attempts_total{operation}` | Track retry storms and success rates | Classify by operation `kv_read`, `transit_encrypt`, etc. |
+| `vault_circuit_breaker_state` | Show when the app is shedding Vault calls | Contains no secret data |
+| `vault_token_time_to_expiry` | Detect session tokens nearing expiration | Never emit tokens |
+| `vault_lease_remaining_seconds` | Detect dynamic credentials needing renewal/rotation | Never emit usernames/passwords |
 
-Log chẩn đoán nên có **correlation ID**, tên hệ thống, vai trò node nếu đã biết, loại operation, HTTP code đã làm sạch, số attempts và thời gian. Không ghi `X-Vault-Token`, AppRole SecretID, response body chứa private key, plaintext Transit, database password hoặc unseal/recovery key.
+Diagnostic logs should include a **correlation ID**, system name, node role if known, operation type, sanitized HTTP code, attempt count, and duration. Never log `X-Vault-Token`, AppRole SecretID, response bodies containing private keys, Transit plaintext, database passwords, or unseal/recovery keys.
 
-Một cảnh báo nên phân biệt:
+Alerts should distinguish:
 
-- **Cluster-wide sealed/uninitialized**: ưu tiên xử lý hạ tầng và quy trình Vault.
-- **Một standby chuyển vai trò, request forwarding còn hoạt động**: có thể là biến động HA bình thường, theo dõi thêm.
-- **Node health 474 hoặc removed 530**: điều tra routing và khả năng liên lạc active.
-- **403 tăng mạnh**: kiểm tra auth/policy/token trước khi kết luận sealed.
-- **Retry attempts tăng, latency tăng, 5xx ngắn hạn**: có thể đang chuyển leader hoặc overload.
+- **Cluster-wide sealed/uninitialized**: prioritize infrastructure and Vault operational procedures.
+- **One standby transitioning roles while forwarding works**: may be normal HA churn; keep monitoring.
+- **Node health 474 or removed 530**: investigate routing and active reachability.
+- **Spike in 403s**: inspect auth/policy/tokens before concluding Vault is sealed.
+- **Rising retry attempts, rising latency, brief 5xx**: possible leader switch or overload.
 
-### 11.2. Runbook cho người trực vận hành và ứng dụng
+### 11.2. Runbook for On-Call Operations and Application Owners
 
 ~~~text
-SỰ CỐ: Vault API từ ứng dụng bị lỗi
-  1. Xác định Vault URL, namespace, node/LB, HTTP method và API gốc.
-  2. Kiểm tra TCP/TLS và quyền truy cập; loại lỗi transport -> UNKNOWN.
-  3. GET /sys/health của node + GET /sys/init + GET /sys/seal-status.
-  4. Uninitialized -> kiểm tra backend/config; không initialize tự động.
-  5. Sealed -> kiểm tra seal mechanism/KMS/HSM; thực hiện runbook admin.
-  6. Standby/HA unhealthy -> kiểm tra leader, forwarding, LB, routing.
-  7. Healthy nhưng API 403/404 -> kiểm tra workload auth, ACL, mount,
-     schema và dữ liệu secret.
-  8. Với mỗi operation bị lỗi, kiểm tra có được retry không.
-  9. Khi phục hồi, xác nhận token/lease/secret và bật traffic dần.
- 10. Đối chiếu metrics/audit, loại trừ dữ liệu bí mật khỏi báo cáo.
+INCIDENT: Vault API calls from the application are failing
+  1. Identify Vault URL, namespace, node/LB, HTTP method, and target API.
+  2. Check TCP/TLS and reachability; transport failures -> UNKNOWN.
+  3. GET /sys/health on the node + GET /sys/init + GET /sys/seal-status.
+  4. Uninitialized -> check backend/config; never auto-initialize.
+  5. Sealed -> check seal mechanism/KMS/HSM; execute admin runbook.
+  6. Standby/HA unhealthy -> check leader, forwarding, LB, routing.
+  7. Healthy yet API returns 403/404 -> check workload auth, ACL, mount,
+     schema, and secret data.
+  8. For each failed operation, verify whether retries are permitted.
+  9. On recovery, verify tokens/leases/secrets and ramp traffic gradually.
+ 10. Reconcile metrics/audits, stripping all secret data from reports.
 ~~~
 
-**Không chuyển status monitoring thành quyền vận hành:** người triển khai Spring Vault ứng dụng thông thường không cần quyền initialize, seal, unseal, rotate key hệ thống hay quản trị policy.
+**Do not turn status monitoring into operational privileges:** developers deploying ordinary Spring Vault applications do not need permissions to initialize, seal, unseal, rotate root keys, or administer policies.
 
-## 12. Kiểm thử tích hợp và mô phỏng sự cố
+## 12. Integration Testing and Fault Simulation
 
-Bài tập sử dụng Vault dev/test **cô lập**, không thao tác seal/unseal hay failover trên cluster dùng chung. Có thể dùng container Vault test và ứng dụng Java Spring Vault với token/policy giới hạn để quan sát hành vi thật.
+Exercises should use an **isolated** dev/test Vault; never trigger seal/unseal or failover on shared clusters. You can run a test Vault container alongside a Spring Vault Java app with restricted tokens/policies to observe real behavior.
 
-### 12.1. Tình huống khuyến nghị
+### 12.1. Recommended Scenarios
 
-| Tình huống | Môi trường/động tác | Kết quả cần xác nhận |
+| Scenario | Environment / Action | Verification Target |
 | --- | --- | --- |
-| Vault initialized, unsealed, active | Vault dev/test | Health 200; KV v2 read thành công khi có quyền |
-| Vault sealed | Instance thử nghiệm theo runbook admin | Health 503; ứng dụng phân loại sealed, không tự unseal |
-| Vault chưa initialized | Storage test mới | `/sys/init=false`, health 501; ứng dụng không tự initialize |
-| Lỗi network | Chặn mạng trong test container hoặc dùng endpoint test không reachable | UNKNOWN + retry bounded cho KV read; không đoán sealed |
-| TLS sai CA | Test với truststore không tin cậy | Fail TLS; **không retry** với cùng cấu hình, không dùng insecure |
-| Thiếu quyền KV | Token có policy không cấp `secret/data/...` | 403, không retry; thông báo lỗi đã làm sạch |
-| KV path không tồn tại | Gọi path có chủ đích không có dữ liệu | 404/null tùy API, không retry vô hạn |
-| HA leader change | Cụm HA test được cấu hình riêng | Endpoint LB chuyển vai trò, bounded retry KV read thành công khi phục hồi |
-| Standby health 429 | Gọi trực tiếp standby | Không map thành rate limiting của KV |
-| `standbyok=true` | Probe node standby | Mã probe thay đổi theo query, node không trở thành active |
-| Transit encrypt timeout | Mô phỏng mất response sau khi server xử lý | Thấy nguy cơ ciphertext khác; downstream không commit trùng |
-| PKI issue/SecretID issue timeout | Test role riêng, giới hạn phát hành | Không retry mù; ghi nhận dữ liệu phát hành mới qua audit |
-| Wrapping token unwrap lần hai | Test token ngắn hạn | Lần đầu thành công, lần hai bị từ chối; không retry tự động |
-| Dynamic credential lease hết hạn lúc Vault down | DB test và lease ngắn | Không dùng credential quá hạn; ứng dụng rotate/cấp lại khi khả dụng |
-| 50 pod/pipeline đồng thời phục hồi | Load test có giới hạn ở môi trường riêng | Retry có jitter, không tạo thác request vượt budget |
+| Vault initialized, unsealed, active | Dev/test Vault | Health 200; KV v2 read succeeds when authorized |
+| Vault sealed | Test instance via admin runbook | Health 503; app classifies sealed, never auto-unseals |
+| Vault uninitialized | Fresh test storage | `/sys/init=false`, health 501; app never auto-initializes |
+| Network outage | Block traffic in test container or use unreachable test endpoint | UNKNOWN + bounded retry for KV read; never guesses sealed |
+| TLS wrong CA | Test with untrusted truststore | TLS fails; **no retry** with same config, never uses insecure mode |
+| Missing KV permission | Token with policy omitting `secret/data/...` | 403, no retry; sanitized error message |
+| Nonexistent KV path | Intentionally read a path with no data | 404/null per API, no infinite retries |
+| HA leader change | Dedicated test HA cluster | LB endpoint switches active; bounded KV read retry succeeds on recovery |
+| Standby health 429 | Call standby directly | Not mapped to KV rate limiting |
+| `standbyok=true` | Probe standby node | Probe status changes per query, node does not become active |
+| Transit encrypt timeout | Simulate lost response after server processing | Observe risk of distinct ciphertext; downstream prevents duplicate commits |
+| PKI issue / SecretID issue timeout | Dedicated test role, issuance cap | No blind retry; newly issued artifacts tracked via audit |
+| Wrapping token second unwrap | Short-lived test token | First succeeds, second rejected; no automatic retry |
+| Dynamic credential lease expires while Vault is down | Test DB with short lease | Never reuse expired credentials; app rotates/re-acquires upon recovery |
+| 50 pods/pipelines recovering together | Bounded load test in isolated environment | Retries use jitter, avoiding request cascades exceeding budget |
 
-### 12.2. Unit test cho bộ phân loại và retry
+### 12.2. Unit Tests for Classifier and Retry Logic
 
-Tách `OrdersConfigReader` khỏi `RetryingOrdersConfigReader` để test dễ kiểm soát. Có thể đưa một interface `Supplier<OrdersConfig>` hoặc `Callable<OrdersConfig>` vào lớp retry; dùng fake clock/scheduler ở phiên bản production thay cho ngủ thật. Những assertion quan trọng:
+Decouple `OrdersConfigReader` from `RetryingOrdersConfigReader` for controllable unit testing. You can inject a `Supplier<OrdersConfig>` or `Callable<OrdersConfig>` into the retry wrapper, and use a fake clock/scheduler in production-grade versions instead of real sleeps. Key assertions:
 
-1. Đọc thành công lần đầu → **1** Vault call.
-2. Timeout kết nối hai lần rồi thành công → tối đa **3** Vault calls; không phát tán raw exception tới API ngoài.
-3. `403`, `404` hoặc sai schema → chỉ **1** lần, không tự retry.
-4. TLS trust failure → không retry, lỗi được phân loại an toàn.
-5. Retry 3 lần vẫn lỗi → trả lỗi tạm thời và mở metric/circuit breaker theo policy.
-6. Sau interrupt → bảo toàn trạng thái interrupted, không nuốt lỗi.
-7. Với operation cấp PKI/SecretID/credential động → wrapper retry của KV **không** được dùng.
-8. Với health 429 → classifier state là standby, không dùng policy rate limiting của các API khác.
+1. Succeeds on first read → **1** Vault call.
+2. Connect timeout twice then succeeds → at most **3** Vault calls; no raw exception leaked to external APIs.
+3. `403`, `404`, or invalid schema → only **1** call, no automatic retry.
+4. TLS trust failure → no retry, error classified safely.
+5. Fails after 3 retries → returns temporary error and updates metrics/circuit breaker per policy.
+6. Interrupted during backoff → preserves interrupted flag, never swallows error.
+7. Operations issuing PKI/SecretID/dynamic credentials → KV retry wrapper is **not** applied.
+8. Health 429 → classified as standby, does not trigger rate-limiting policy of business APIs.
 
-Một test chỉ “mock `VaultOperations.read` trả String” chưa đủ chứng minh ứng dụng chịu được failover. Integration test phải kiểm tra HTTP/TLS/error handler thực tế, request forwarding và cách Spring Vault ánh xạ exception. Không chạy vòng lặp retry dài hoặc tạo nhiều secret động trong test nếu không có cleanup.
+A test that merely "mocks `VaultOperations.read` returning a String" does not prove failover resilience. Integration tests must verify real HTTP/TLS/error handlers, request forwarding, and how Spring Vault maps exceptions. Avoid long retry loops or generating numerous dynamic secrets in tests without cleanup.
 
-## 13. Những hiểu lầm cần tránh
+## 13. Common Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Health 200 nghĩa là đọc secret nào cũng thành công.” | Health chỉ phản ánh trạng thái node; ACL, token, mount, lease vẫn có thể lỗi. |
-| “Health 429 nghĩa là Vault bị rate limit.” | Với `/sys/health` mặc định, 429 là **standby**; API khác có thể dùng 429 cho quota. |
-| “Node sealed thì ứng dụng nên gửi unseal key.” | Unseal thuộc quy trình quản trị Vault, không thuộc ứng dụng nghiệp vụ. |
-| “Vault uninitialized là chưa có AppRole; cứ init lại.” | Initialized là trạng thái storage nền tảng; init lại có thể tạo hệ dữ liệu khác. |
-| “Retry 3 lần luôn an toàn.” | Với PKI issue, dynamic creds, SecretID và unwrap, retry có thể tạo side effect/tiêu thụ token. |
-| “Đổi `standbyok=true` làm node thành active.” | Chỉ thay HTTP health status theo điều kiện, không thay role hoặc sửa request forwarding. |
-| “Timeout tức server chắc chắn chưa xử lý request.” | Timeout có thể xảy ra sau khi server hoàn thành, nhất là operation sinh secret. |
-| “Vault mở lại là lease và session token tự động hợp lệ.” | TTL/expiry/revocation vẫn có hiệu lực và phải được kiểm tra. |
-| “Restart pod liên tục giúp Vault hồi phục.” | Có thể làm tăng tải, tạo retry storm và phá tính sẵn sàng của ứng dụng. |
-| “Một URL VIP healthy chứng minh mọi node khỏe.” | VIP chỉ chứng minh đường được chọn; cần health theo từng node và chỉ số cụm. |
+| "Health 200 means any secret read will succeed." | Health reflects node status only; ACLs, tokens, mounts, and leases can still fail. |
+| "Health 429 means Vault is rate-limited." | On default `/sys/health`, 429 means **standby**; other APIs may use 429 for quotas. |
+| "When a node is sealed, the app should send unseal keys." | Unsealing belongs to Vault administration workflows, not business applications. |
+| "Vault uninitialized means AppRole is missing; just re-init." | Initialized describes underlying storage state; re-initializing can create a separate dataset. |
+| "Retrying 3 times is always safe." | For PKI issue, dynamic creds, SecretID, and unwrap, retries can cause side effects or consume tokens. |
+| "Setting `standbyok=true` turns a node into active." | It only adjusts the HTTP health status conditionally; it does not change roles or fix forwarding. |
+| "A timeout proves the server never processed the request." | Timeouts can occur after server completion, especially for secret-issuing operations. |
+| "Once Vault unseals, leases and session tokens are automatically valid." | TTL/expiration/revocation still apply and must be re-verified. |
+| "Restarting pods continuously helps Vault recover." | It increases load, triggers retry storms, and degrades application availability. |
+| "A healthy VIP URL proves every node is healthy." | A VIP only proves the selected path; per-node health and cluster metrics are needed. |
 
-## 14. Checklist khi đưa vào production
+## 14. Production Readiness Checklist
 
-- [ ] Client dùng Vault endpoint HA đã phê duyệt, TLS/CA hợp lệ, không chuyển token sang redirect host lạ.
-- [ ] Phân biệt lỗi mạng/TLS (UNKNOWN), lỗi ACL/schema, sealed, uninitialized và HA failover.
-- [ ] Biết các mã mặc định của `/sys/health`: 200/429/472/473/474/501/503/530.
-- [ ] Không nhầm health code với status của lệnh KV/Transit/PKI cụ thể.
-- [ ] Dùng `GET/HEAD` cho health, `GET` cho init/seal-status; ứng dụng không gọi initialize/seal/unseal.
-- [ ] KV read có connect/read timeout, retry bounded/backoff/jitter và deadline tổng.
-- [ ] Retry policy được gắn theo **operation**, không áp dụng toàn cục cho API cấp secret.
-- [ ] Có kế hoạch idempotency/đối chiếu khi timeout sau KV write, PKI issue, SecretID issue hoặc dynamic credentials.
-- [ ] Liveness của JVM không phụ thuộc một request Vault; readiness phản ánh khả năng phục vụ tính năng cốt lõi.
-- [ ] Circuit breaker và cache chỉ được cấu hình theo policy secret/lease/rotation đã phê duyệt.
-- [ ] Sau khi Vault phục hồi, ứng dụng đánh giá token, lease, cache và certificate trước khi mở lại traffic.
-- [ ] Giám sát health theo node và endpoint client; metric không chứa token, password, path tenant nhạy cảm.
-- [ ] Đã kiểm thử 403/404, TLS lỗi, sealed, uninitialized, failover, timeout và operation không idempotent.
-- [ ] Runbook phân quyền rõ giữa ứng dụng, platform operator, Vault administrator và nhóm bảo mật.
+- [ ] Client uses an approved HA Vault endpoint, valid TLS/CA, and never forwards tokens to untrusted redirect hosts.
+- [ ] Distinguishes network/TLS failures (UNKNOWN), ACL/schema errors, sealed, uninitialized, and HA failover.
+- [ ] Knows default `/sys/health` status codes: 200/429/472/473/474/501/503/530.
+- [ ] Does not confuse health codes with status codes of specific KV/Transit/PKI commands.
+- [ ] Uses `GET/HEAD` for health and `GET` for init/seal-status; application never calls initialize/seal/unseal.
+- [ ] KV reads enforce connect/read timeouts, bounded retry/backoff/jitter, and overall deadlines.
+- [ ] Retry policies are bound per **operation**, never applied globally to secret-issuing APIs.
+- [ ] Idempotency/reconciliation plan exists for timeouts after KV writes, PKI issue, SecretID issue, or dynamic credentials.
+- [ ] JVM liveness does not depend on a single Vault call; readiness reflects ability to serve core features.
+- [ ] Circuit breakers and caches follow approved secret/lease/rotation policies.
+- [ ] After Vault recovers, the app validates tokens, leases, caches, and certificates before reopening traffic.
+- [ ] Monitors per-node health and client endpoints; metrics never contain tokens, passwords, or sensitive tenant paths.
+- [ ] Tested 403/404, TLS failures, sealed, uninitialized, failover, timeouts, and non-idempotent operations.
+- [ ] Runbook defines clear boundaries among application owners, platform operators, Vault admins, and security teams.
 
-## Tài liệu tham khảo
+## References
 
-- HashiCorp, [System health API](https://developer.hashicorp.com/vault/api-docs/system/health) — trạng thái active/standby/DR, mã HTTP và query parameters.
-- HashiCorp, [Initialization status API](https://developer.hashicorp.com/vault/api-docs/system/init) — phân biệt kiểm tra trạng thái với thao tác initialize.
+- HashiCorp, [System health API](https://developer.hashicorp.com/vault/api-docs/system/health) — active/standby/DR states, HTTP codes, and query parameters.
+- HashiCorp, [Initialization status API](https://developer.hashicorp.com/vault/api-docs/system/init) — distinguishing status checks from initialization.
 - HashiCorp, [Seal status API](https://developer.hashicorp.com/vault/api-docs/system/seal-status) — `initialized`, `sealed`, `type`, `progress`.
-- HashiCorp, [Vault High Availability](https://developer.hashicorp.com/vault/docs/concepts/ha) và [Request Forwarding](https://developer.hashicorp.com/vault/docs/concepts/ha#request-forwarding) — leader/standby và điều hướng request.
-- HashiCorp, [Vault Seal/Unseal](https://developer.hashicorp.com/vault/docs/concepts/seal) — Shamir và Auto Unseal.
-- HashiCorp, [Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease) — vòng đời dynamic secret độc lập với health node.
-- Spring Vault, [`VaultOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html) và [`VaultTemplate` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) — Java client và lời gọi KV.
+- HashiCorp, [Vault High Availability](https://developer.hashicorp.com/vault/docs/concepts/ha) and [Request Forwarding](https://developer.hashicorp.com/vault/docs/concepts/ha#request-forwarding) — leader/standby roles and request routing.
+- HashiCorp, [Vault Seal/Unseal](https://developer.hashicorp.com/vault/docs/concepts/seal) — Shamir and Auto Unseal.
+- HashiCorp, [Lease, Renew and Revoke](https://developer.hashicorp.com/vault/docs/concepts/lease) — dynamic secret lifecycles independent of node health.
+- Spring Vault, [`VaultOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html) and [`VaultTemplate` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html) — Java client and KV calls.
 - Spring Vault, [`VaultSysOperations` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultSysOperations.html) — `health()`, `isInitialized()`, `getUnsealStatus()`.
-- Spring Vault, [`SecretLeaseContainer` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — quản lý lease và sự kiện credential.
+- Spring Vault, [`SecretLeaseContainer` API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/SecretLeaseContainer.html) — lease management and credential events.

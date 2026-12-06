@@ -1,48 +1,48 @@
-# Quét, xác minh và công bố cùng gói đã qua kiểm tra
+# Scanning, Verifying, and Publishing the Exact Tested Artifact
 
-Một pipeline CI/CD thường thực hiện các thao tác nghe rất hợp lý: build image, chạy test, quét lỗ hổng rồi push bản phát hành. Nhưng thứ tự và **đối tượng thực sự được kiểm tra** mới quyết định có thể tin bản phát hành hay không.
+A CI/CD pipeline often executes reasonable-sounding steps: build image, run tests, scan for vulnerabilities, then push the release. Yet execution order and **which exact object was inspected** determine whether the release can be trusted.
 
-Ví dụ một pipeline dễ mắc lỗi:
+Example of a flawed pipeline:
 
 ~~~text
-Build image :candidate          → test PASS
-                               → quét PASS
-Build image :production lần nữa → push :latest
+Build :candidate image           → tests PASS
+                                 → scan PASS
+Rebuild :production image again  → push :latest
 Deploy :latest
 ~~~
 
-Hai lần build có thể dùng **cùng commit** nhưng tạo **hai OCI artifacts khác nhau**: base image tag đã đổi, package repository cập nhật, timestamp/metadata khác, dependency không khóa, build arguments/cache khác hoặc registry exporter tạo manifest khác. Tag `:latest` cũng có thể được ghi đè sau khi kiểm tra.
+Two builds from the **same commit** can yield **two different OCI artifacts**: the base image tag changed, package repositories updated, timestamps/metadata differed, unpinned dependencies changed, build arguments/caches varied, or the registry exporter produced a different manifest. Meanwhile `:latest` can be overwritten between checks and deployment.
 
-**Bài toán cần giải quyết:** *Làm sao bảo đảm image được quét, chạy kiểm thử, ký/xác minh và công bố chính là cùng gói đã qua kiểm tra, không chỉ là image “được build từ cùng mã nguồn”?*
+**Problem to solve:** *How do you guarantee the image scanned, tested, signed/verified, and published is the exact same artifact that passed checks, rather than merely an image "built from the same source code"?*
 
-Nguyên tắc triển khai:
+Implementation principle:
 
-> **Build once → push candidate → lấy OCI digest → test và scan chính digest đó → đánh giá chính sách → ký và verify digest → chỉ công bố release tag trỏ đến digest đã duyệt → deploy bằng chính digest.**
+> **Build once → push candidate → capture OCI digest → test and scan that exact digest → evaluate policy → sign and verify digest → publish release tag pointing solely to approved digest → deploy by that exact digest.**
 
-Bài thuộc chương **Tích hợp CI/CD** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, kế thừa Docker Engine/image, Dockerfile/BuildKit, registry, Compose, giới hạn tài nguyên và bảo mật chuỗi cung ứng. Trọng tâm ở đây **không chỉ là chạy thêm scanner** mà là tạo một **chuỗi bằng chứng có thể kiểm tra** nối từ artifact được build tới artifact đang chạy ở production.
+This lesson belongs to the **CI/CD Integration** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, building on Docker Engine/images, Dockerfiles/BuildKit, registries, Compose, resource limits, and supply-chain security. The focus here is **not merely running one more scanner**, but establishing a **verifiable chain of evidence** linking the built artifact to what runs in production.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **source test**, **image smoke/integration test**, **image vulnerability scan**, **signature verification** và **deployment verification**.
-2. Giải thích tại sao `git commit SHA`, image tag, local image ID và OCI manifest/index digest **không phải cùng một định danh**.
-3. Xây dựng **single-artifact release pipeline**: một lần build, nhiều bước kiểm tra cùng digest.
-4. Tạo candidate image bằng `docker buildx build --push`, lấy `containerimage.digest` từ `--metadata-file` hoặc CI action output.
-5. Quét **`registry://image@sha256:...`** bằng Docker Scout hoặc scanner có hỗ trợ registry digest, không scan nhầm image local cùng tag.
-6. Đặt fail-closed policy gate cho vulnerabilities, source/build provenance, SBOM, test và signer identity.
-7. Test chính image digest đã push bằng `docker pull` và `docker run`, không rebuild một test image tương tự.
-8. Dùng Cosign ký và verify image digest với chính xác OIDC issuer + signer identity hoặc public key được duyệt.
-9. Gắn release tag lên **artifact đã kiểm tra** mà không build lại; đối chiếu digest sau promotion.
-10. Biết khi nào promotion/copy có thể **đổi digest hoặc làm rơi signatures/attestations**.
-11. Thiết kế pipeline GitHub Actions có thứ tự đúng, quyền token tối thiểu, image metadata và release audit.
-12. Triển khai/rollback theo digest với Docker Compose hoặc orchestrator, kiểm tra artifact thực tế sau deploy.
-13. Phân biệt kiểm tra một platform với kiểm tra toàn bộ **multi-platform OCI index**.
-14. Xử lý thất bại scanner, registry, signer, policy hoặc manifest digest một cách an toàn.
+1. Distinguish **source tests**, **image smoke/integration tests**, **image vulnerability scans**, **signature verification**, and **deployment verification**.
+2. Explain why `git commit SHA`, image tags, local image IDs, and OCI manifest/index digests **are not the same identifier**.
+3. Build a **single-artifact release pipeline**: one build, multiple checks on the same digest.
+4. Push a candidate image with `docker buildx build --push` and capture `containerimage.digest` from `--metadata-file` or CI action outputs.
+5. Scan **`registry://image@sha256:...`** with Docker Scout or a digest-capable scanner instead of accidentally scanning a same-tagged local image.
+6. Enforce fail-closed policy gates for vulnerabilities, source/build provenance, SBOMs, tests, and signer identities.
+7. Test the exact pushed digest via `docker pull` and `docker run` rather than rebuilding a similar test image.
+8. Use Cosign to sign and verify image digests against exact OIDC issuers + signer identities or approved public keys.
+9. Apply a release tag to the **verified artifact** without rebuilding, then verify the digest after promotion.
+10. Recognize when promotion/copying can **change digests or drop signatures/attestations**.
+11. Design a properly ordered GitHub Actions pipeline with least-privileged tokens, image metadata, and release auditing.
+12. Deploy and roll back by digest with Docker Compose or an orchestrator, verifying actual runtime artifacts post-deploy.
+13. Distinguish checking one platform from checking an entire **multi-platform OCI index**.
+14. Handle failures in scanners, registries, signers, policies, or manifest digests safely.
 
-**Phạm vi:** Docker Engine và Buildx, OCI registry, Linux containers; ví dụ GitHub Actions/GHCR minh họa. Tư duy áp dụng cho GitLab CI, Jenkins, Azure Pipelines hoặc các hệ thống CI khác, nhưng cú pháp/identity/token sẽ khác.
+**Scope:** Docker Engine and Buildx, OCI registries, Linux containers; illustrated with GitHub Actions/GHCR. The principles apply to GitLab CI, Jenkins, Azure Pipelines, and other CI systems, though syntax/identities/tokens differ.
 
-## 2. Nguyên tắc bất biến của một bản phát hành có kiểm chứng
+## 2. Invariant Principle of a Verified Release
 
 ~~~mermaid
 flowchart LR
@@ -55,8 +55,8 @@ flowchart LR
     TESTIMG --> GATE{"All required gates PASS?"}
     SCAN --> GATE
     EVID --> GATE
-    GATE -->|Không| REJECT["Reject; không ký release"]
-    GATE -->|Có| SIGN["Cosign sign image@D"]
+    GATE -->|No| REJECT["Reject; do not sign release"]
+    GATE -->|Yes| SIGN["Cosign sign image@D"]
     SIGN --> VERIFY["Verify digest D<br/>issuer + workflow identity"]
     VERIFY -->|Pass| TAG["Publish release tag → D<br/>no rebuild"]
     VERIFY -->|Fail| REJECT
@@ -64,57 +64,57 @@ flowchart LR
     CHECK --> DEPLOY["Deploy image@D<br/>monitor + rollback"]
 ~~~
 
-**Một OCI digest `D` đi xuyên suốt luồng.** Nếu một bước đang đọc `:candidate`, `:latest` hoặc `:release` thay vì `@sha256:D`, phải giải thích vì sao điều đó không tạo **time-of-check/time-of-use (TOCTOU)**: artifact được kiểm tra tại thời điểm A có thể không còn là artifact được dùng ở thời điểm B.
+**One OCI digest `D` flows end to end.** If any step reads `:candidate`, `:latest`, or `:release` instead of `@sha256:D`, you must explain how it avoids **time-of-check/time-of-use (TOCTOU)**: the artifact checked at time A may no longer be the artifact consumed at time B.
 
-### 2.1. Bốn câu hỏi phải trả lời bằng bằng chứng
+### 2.1. Four Questions Answered with Evidence
 
-| Câu hỏi | Bằng chứng | Sai lầm hay gặp |
+| Question | Evidence | Common Mistake |
 | --- | --- | --- |
-| **Gói nào được build?** | Registry OCI digest `D`, image index/manifest metadata | Lấy Git SHA làm thay thế cho artifact digest |
-| **Gói nào đã test/scan?** | Kết quả test/scan liên kết tới `image@D` và platform | Test `:candidate` rồi ký `:release` mới rebuild |
-| **Ai chứng thực gói đó?** | Signature + trusted issuer/identity hoặc khóa; provenance builder/source | Chấp nhận bất kỳ chữ ký nào |
-| **Gói nào được deploy?** | Deployment spec `image@D`, runtime image reference/digest | Deploy bằng `:latest` sau khi verify `@D` |
+| **Which artifact was built?** | Registry OCI digest `D`, image index/manifest metadata | Using Git SHA in place of artifact digest |
+| **Which artifact was tested/scanned?** | Test/scan results bound to `image@D` and platform | Testing `:candidate` then signing a freshly rebuilt `:release` |
+| **Who attested to it?** | Signature + trusted issuer/identity or key; builder/source provenance | Accepting any valid signature regardless of signer |
+| **Which artifact is deployed?** | Deployment spec `image@D`, runtime image reference/digest | Deploying `:latest` after verifying `@D` |
 
-**Chỉ “CI xanh” không đủ.** Cần lưu lại mối liên hệ giữa CI run, source commit, builder, digest, test report, scanner/policy result, chữ ký và deployment record.
+**"Green CI" alone is insufficient.** Persist links connecting CI run, source commit, builder, digest, test reports, scanner/policy verdict, signature, and deployment record.
 
-### 2.2. Định nghĩa “cùng gói”
+### 2.2. Defining "Same Artifact"
 
-Có ba cách hiểu cần phân biệt:
+Distinguish three interpretations:
 
-1. **Cùng tên/tag**: `team/api:1.2` trước và sau test. **Không đủ**, vì tag có thể đổi.
-2. **Cùng source revision**: cùng `git commit`. **Không đủ**, vì build không nhất thiết bit-for-bit reproducible.
-3. **Cùng content-addressed OCI artifact**: cùng manifest/index digest `sha256:...` theo định nghĩa OCI. Đây là **định danh nội dung của artifact được phát hành**, kết hợp verification/signature và policy.
+1. **Same name/tag**: `team/api:1.2` before and after tests. **Insufficient**, because tags can move.
+2. **Same source revision**: same `git commit`. **Insufficient**, because builds are rarely bit-for-bit reproducible.
+3. **Same content-addressed OCI artifact**: identical manifest/index digest `sha256:...` per OCI definition. This is the **released artifact's content identity**, paired with verification/signatures and policy.
 
-Một ký số SHA-256 không phải phép màu: digest không chứng minh ai đã build, có CVE hay không. Nó giúp **ràng buộc các bước vào đúng đối tượng**, còn trust phải được thiết lập bằng cryptographic verification và pipeline policy.
+A SHA-256 hash is not magic: a digest proves neither who built it nor CVE absence. It **pins every step to the exact same object**, while trust comes from cryptographic verification and pipeline policy.
 
-## 3. Tag, Git SHA, image ID và digest
+## 3. Tags, Git SHAs, Image IDs, and Digests
 
-Giả sử registry chứa:
+Suppose a registry contains:
 
 ~~~text
-ghcr.io/example-org/example-api:candidate-a17f...  # tag tạm
-ghcr.io/example-org/example-api:release-42          # tag phát hành
+ghcr.io/example-org/example-api:candidate-a17f...  # temporary tag
+ghcr.io/example-org/example-api:release-42          # release tag
 ghcr.io/example-org/example-api@sha256:...          # digest reference
 ~~~
 
-Các giá trị `example-org`, tag và digest đều **minh họa**, không phải tài nguyên bạn được phép push.
+`example-org`, tags, and digests are **illustrative**; you have no permission to push there.
 
-### 3.1. Định danh nào có thể thay đổi?
+### 3.1. Which Identifiers Can Change?
 
-| Loại | Ý nghĩa | Có phù hợp làm khóa kiểm tra/release? |
+| Type | Meaning | Suitable as Check/Release Lock? |
 | --- | --- | --- |
-| Git commit SHA | Phiên bản mã nguồn | Có ích để truy nguyên, **không định danh image đã build** |
-| Mutable tag `:latest` | Tên tham chiếu có thể bị ghi đè | Không dùng làm điểm tựa trust |
-| Commit-derived tag `:sha-<commit>` | Tag giúp con người tra cứu | Có thể bị overwrite nếu registry không enforce immutable tags |
-| Local `docker image inspect .Id` | Thường là image configuration digest | Không tự tương đương registry image manifest/index digest |
-| OCI **manifest digest** | Digest của một manifest cho một platform | Dùng được nếu đúng artifact được test/ký |
-| OCI **index digest** | Digest của multi-platform index (các platform manifests và descriptors) | Thường là release digest khi build multi-platform/attestations |
-| Signature | Cryptographic assertion liên kết signer với digest | Chỉ đáng tin khi **verify key/identity/issuer** |
-| Attestation | Lời xác nhận có cấu trúc về build/SBOM/test | Cần verify nguồn, subject digest, schema và policy |
+| Git commit SHA | Source code version | Useful for tracing, **does not identify built image** |
+| Mutable tag `:latest` | Overwritable reference name | Never rely on as trust anchor |
+| Commit-derived tag `:sha-<commit>` | Human-readable lookup tag | Still overwritable unless registry enforces immutable tags |
+| Local `docker image inspect .Id` | Usually image configuration digest | Not automatically equal to registry manifest/index digest |
+| OCI **manifest digest** | Digest of one platform manifest | Suitable when matching the exact tested/signed artifact |
+| OCI **index digest** | Digest of multi-platform index (platform manifests and descriptors) | Usually the release digest for multi-platform/attested builds |
+| Signature | Cryptographic assertion binding signer to digest | Trustworthy only after **verifying key/identity/issuer** |
+| Attestation | Structured claims on build/SBOM/tests | Must verify source, subject digest, schema, and policy |
 
-**Không cắt ngắn digest để thực hiện verify.** Có thể rút gọn hiển thị trong logs, nhưng API/policy phải dùng đầy đủ giá trị `sha256:` cộng 64 hex characters.
+**Never truncate digests for verification.** Logs may abbreviate for display, but APIs/policies must enforce full `sha256:` plus 64 hex characters.
 
-### 3.2. OCI index có thể chứa attestations
+### 3.2. An OCI Index Can Contain Attestations
 
 ~~~mermaid
 flowchart TD
@@ -122,18 +122,18 @@ flowchart TD
     IDX --> AMD["linux/amd64 manifest digest A"]
     IDX --> ARM["linux/arm64 manifest digest B"]
     IDX --> ATT["BuildKit provenance/SBOM<br/>attestation descriptors"]
-    AMD --> AL["Config + filesystem layers amd64"]
-    ARM --> RL["Config + filesystem layers arm64"]
+    AMD --> AL["amd64 config + filesystem layers"]
+    ARM --> RL["arm64 config + filesystem layers"]
 ~~~
 
-Nếu ký **index digest `D`**, chữ ký ràng buộc nội dung index tại thời điểm ký, bao gồm các descriptors của images và attestations được nhúng trong index. **Điều đó chưa đồng nghĩa mọi attestations đều là signed in-toto/DSSE riêng**; một admission policy có thể yêu cầu ký riêng predicate.
+Signing **index digest `D`** binds the index content at signing time, including descriptors for images and embedded attestations. **That does not mean every attestation is individually DSSE/in-toto signed**; an admission policy may require separately signed predicates.
 
-Nếu một công cụ promotion làm thay đổi annotations, manifest order, platform filters, media types hoặc nén/chuyển đổi blobs, **index/manifest digest có thể đổi**. Khi đó không được tuyên bố “gói y hệt” chỉ vì layers hoặc application behavior giống nhau.
+If a promotion tool alters annotations, manifest order, platform filters, media types, or blob compression, **the index/manifest digest can change**. Never claim "identical artifact" merely because layers or app behavior look similar.
 
-### 3.3. Đặt một invariant bắt buộc
+### 3.3. Enforcing a Mandatory Invariant
 
 ~~~text
-BUILT_DIGEST     = sha256:abc...  (đọc sau push)
+BUILT_DIGEST     = sha256:abc...  (captured post-push)
 TESTED_DIGEST    = BUILT_DIGEST
 SCANNED_DIGEST   = BUILT_DIGEST
 SIGNED_DIGEST    = BUILT_DIGEST
@@ -141,42 +141,42 @@ PUBLISHED_DIGEST = BUILT_DIGEST
 DEPLOYED_DIGEST  = BUILT_DIGEST
 ~~~
 
-Đây là **quan hệ cần kiểm chứng**, không phải output thực tế. Nếu `PUBLISHED_DIGEST != BUILT_DIGEST` thì **fail release** và điều tra exporter/promotion trước khi sửa tags hoặc tự động ký lại một object chưa được quét.
+This is an **invariant to verify**, not live output. If `PUBLISHED_DIGEST != BUILT_DIGEST`, **fail the release** and investigate exporter/promotion rather than fixing tags or automatically re-signing an unscanned object.
 
-## 4. Phân biệt kiểm tra mã nguồn và kiểm tra image đã dựng
+## 4. Source Checks vs. Built-Image Checks
 
-Nhiều pipeline có source tests tốt nhưng vẫn thiếu artifact-level tests:
+Many pipelines run strong source tests yet lack artifact-level checks:
 
-| Hoạt động | Đầu vào | Phát hiện điều gì? | Có chứng minh image đã push chạy được không? |
+| Activity | Input | What Does It Catch? | Proves Pushed Image Runs? |
 | --- | --- | --- | --- |
-| Unit tests | Mã nguồn, dependencies | Logic hàm/đơn vị | **Không** |
-| Lint/typecheck/SAST | Mã nguồn | Style/type và patterns rủi ro | **Không** |
-| Dependency audit source | Lockfile/SBOM source | CVE trong dependencies đã khai báo | **Không đầy đủ** |
-| Dockerfile checks | Dockerfile/build config | Unsafe instructions, secret misuse | **Không** |
-| Build | Source + base images + toolchain | Artifact có thể được tạo | **Không** |
-| **Container smoke test** | **`image@D` đã push** | Startup, entrypoint, health endpoint | **Có, trong phạm vi môi trường test** |
-| **Integration test** | **`image@D`** + DB/broker thử nghiệm | Kết nối, migration, API flows | **Có, trong phạm vi test** |
-| **Registry image scan** | **`registry://image@D`** | Package vulnerabilities theo advisory DB/scanner | **Quét đúng artifact**, không chứng minh mọi behavior |
-| SBOM/provenance validation | OCI attestations và policy | Materials/builder/source/subjects | Chỉ khi **issuer/builder/provenance** đáng tin |
-| Signature verification | `image@D` | Artifact được ký bởi signer tin cậy | **Không tự chứng minh tests/scans đã pass** |
-| Deployment verification | Release manifest + runtime state | Image đang chạy đúng digest và policy | **Chỉ xác minh runtime subject**, vẫn cần health/monitoring |
+| Unit tests | Source code, dependencies | Function/unit logic | **No** |
+| Lint/typecheck/SAST | Source code | Style/type issues and risky patterns | **No** |
+| Source dependency audit | Lockfile/source SBOM | CVEs in declared dependencies | **Incomplete** |
+| Dockerfile checks | Dockerfile/build config | Unsafe instructions, secret misuse | **No** |
+| Build | Source + base images + toolchain | Whether artifact builds | **No** |
+| **Container smoke test** | **Pushed `image@D`** | Startup, entrypoint, health endpoint | **Yes, within test env scope** |
+| **Integration test** | **`image@D`** + test DB/broker | Connectivity, migrations, API flows | **Yes, within test scope** |
+| **Registry image scan** | **`registry://image@D`** | Package CVEs per advisory DB/scanner | **Scans exact artifact**, does not prove runtime behavior |
+| SBOM/provenance validation | OCI attestations and policy | Materials/builder/source/subjects | Only when **issuer/builder/provenance** are trusted |
+| Signature verification | `image@D` | Signed by trusted signer | **Does not prove tests/scans passed** |
+| Deployment verification | Release manifest + runtime state | Running container uses right digest/policy | **Verifies runtime subject only**; health/monitoring still needed |
 
-**Phải chạy cả source-level và artifact-level checks** khi yêu cầu. Build lại một image test bằng lệnh khác sau khi candidate được push sẽ làm mất điều kiện “cùng artifact”.
+**Run both source-level and artifact-level checks** as required. Rebuilding a test image with another command after pushing the candidate breaks "same artifact".
 
-### 4.1. Một smoke test thành công chưa phải integration test
+### 4.1. A Passing Smoke Test Is Not an Integration Test
 
-Ví dụ image trả HTTP 200 tại `/health`, nhưng database credential/CA certificates/DB migration chưa được test. Một release gate có thể yêu cầu cả:
+For example, `/health` may return HTTP 200 while database credentials, CA certificates, or DB migrations were never exercised. A release gate may require:
 
-- **Smoke:** container có thể start dưới runtime non-root/entrypoint đúng.
-- **Integration:** request truy cập API thực kết nối service dependencies thử nghiệm.
+- **Smoke:** container starts with proper non-root user and entrypoint.
+- **Integration:** live API requests exercise test service dependencies.
 - **Security:** vulnerability/license/secrets policy.
 - **Operational:** resource limits, logs, healthchecks, graceful shutdown, rollout.
 
-Đừng ghi nhận “đã kiểm thử image” khi chỉ có `docker run image sh -c 'echo ok'`; lệnh đó có thể **override ENTRYPOINT**, không chạy ứng dụng phát hành.
+Never mark an image "tested" after `docker run image sh -c 'echo ok'`; that **overrides `ENTRYPOINT`** and never runs the released application.
 
-### 4.2. Kết quả test cần gắn với digest và platform
+### 4.2. Test Results Must Bind to Digest and Platform
 
-Một release evidence record có thể ghi:
+A release evidence record might capture:
 
 ~~~json
 {
@@ -193,31 +193,31 @@ Một release evidence record có thể ghi:
 }
 ~~~
 
-Đây chỉ là **mẫu dữ liệu quản trị**, không phải chứng cứ tự sinh/có chữ ký. Nếu bản release có `linux/arm64` nhưng `tested_platforms` chỉ ghi `amd64`, không được đánh dấu arm64 là đã kiểm tra.
+This is solely a **governance data template**, not self-generated or signed proof. If the release includes `linux/arm64` yet `tested_platforms` lists only `amd64`, never mark arm64 as tested.
 
-## 5. Candidate registry trước release: tại sao phải push sớm?
+## 5. Candidate Registry Before Release: Why Push Early?
 
-Nếu muốn dùng một digest phát hành **thực** rồi quét và test đúng artifact, thường phải **xuất image bằng registry exporter** và lấy digest sau push:
+To obtain a **real** release digest and then test and scan that exact artifact, you normally **export via registry exporter** and capture the post-push digest:
 
 ~~~text
 Buildx --push
-  → candidate tag trong registry
+  → candidate tag in registry
   → OCI manifest/index digest D
-  → mọi kiểm tra tiếp theo dùng registry://image@D
+  → all subsequent checks target registry://image@D
 ~~~
 
-Đẩy candidate **không đồng nghĩa công bố một bản production release**, nếu thiết kế quyền và điều kiện dùng artifact đúng:
+Pushing a candidate **does not mean publishing a production release**, provided permissions and consumption rules are designed properly:
 
-- Candidate tag chỉ dành cho CI/quarantine, không xuất hiện trong deploy manifests sản xuất.
-- Registry có thể giới hạn candidate repo/namespace bằng ACL.
-- Admission/deploy policy từ chối images chưa có signature/release approval đúng signer.
-- Chỉ sau test/scan/policy mới publish release tag hoặc release metadata.
-- Tách quyền push candidate khỏi quyền thay release tag khi CI platform hỗ trợ.
-- Không để production tự động deploy mọi image theo pattern `:candidate-*`.
+- Candidate tags exist strictly for CI/quarantine, never in production deploy manifests.
+- Registry ACLs can separate candidate repos/namespaces.
+- Admission/deploy policies reject images lacking valid release signatures/approvals from the right signer.
+- Release tags or release metadata are published only after tests/scans/policy pass.
+- Separate candidate push rights from release-tag mutation rights where CI supports it.
+- Never configure production to auto-deploy `:candidate-*` tags.
 
-**Điểm nguy hiểm:** nếu deployment platform chỉ pull `:latest` và không kiểm tra chữ ký/approval, một candidate vừa được push vào cùng repo có thể bị dùng sai. Hãy xây release gates **ở nơi triển khai**, không chỉ tin quy tắc đặt tên.
+**Hazard:** if deployment pulls `:latest` without checking signatures/approvals, pushing a candidate into the same repo can expose it prematurely. Enforce release gates **at deployment**, not solely by naming conventions.
 
-### 5.1. Kết quả build đầu ra mới là nguồn digest đáng tin
+### 5.1. Build Output Is the Authoritative Digest Source
 
 CLI:
 
@@ -232,7 +232,7 @@ docker buildx build \
   .
 ~~~
 
-Trường trong metadata file:
+Metadata file field:
 
 ~~~json
 {
@@ -240,17 +240,17 @@ Trường trong metadata file:
 }
 ~~~
 
-JSON minh họa; Buildx có thể thêm các trường khác. Trong GitHub Actions, `docker/build-push-action` có output `steps.build.outputs.digest`.
+Illustrative JSON; Buildx may include additional fields. In GitHub Actions, `docker/build-push-action` exposes `steps.build.outputs.digest`.
 
-**Không lấy digest bằng cách `docker image inspect .Id` rồi coi đó là registry index digest**. Cũng không lấy digest từ một tag bị resolve lại vài giờ sau nếu chưa xác minh nó trùng digest được tạo ở build step.
+**Never grab `docker image inspect .Id` and treat it as the registry index digest.** Nor re-resolve a tag hours later without verifying it matches the digest captured at build time.
 
-### 5.2. Kiểm tra định dạng digest
+### 5.2. Validate Digest Format
 
 ~~~bash
-# Bash, có jq: đọc digest từ build metadata
+# Bash with jq: read digest from build metadata
 DIGEST="$(jq -r '."containerimage.digest" // empty' candidate-metadata.json)"
 
-# Phải dừng nếu không phải đầy đủ SHA-256 digest
+# Fail unless full SHA-256 digest
 if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   echo "Build output has no valid OCI sha256 digest" >&2
   exit 1
@@ -260,16 +260,16 @@ REF="$IMAGE@$DIGEST"
 printf 'Validated candidate reference: %s\n' "$REF"
 ~~~
 
-Nếu `DIGEST` rỗng, lỗi không được xử lý bằng cách chuyển sang `:latest`. Phải điều tra exporter, registry auth, Buildx version và `--metadata-file`.
+If `DIGEST` is empty, never fall back to `:latest`. Investigate the exporter, registry auth, Buildx version, and `--metadata-file`.
 
-## 6. Quét đúng registry digest, không quét nhầm local image
+## 6. Scan the Exact Registry Digest, Never an Unintended Local Image
 
-Công cụ quét có thể hỗ trợ nhiều kiểu đầu vào: source directory, image local, image ở registry, OCI archive hoặc SBOM. Hãy chọn nguồn một cách **tường minh**.
+Scanners support multiple input modes: source directory, local image, registry image, OCI archive, or SBOM. Specify the source **explicitly**.
 
-Ví dụ Docker Scout:
+Docker Scout example:
 
 ~~~bash
-# REF = registry/image@sha256:... đã nhận từ build output
+# REF = registry/image@sha256:... obtained from build output
 docker scout cves \
   --only-severity critical,high \
   --only-fixed \
@@ -277,65 +277,65 @@ docker scout cves \
   "registry://$REF"
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `registry://` ép đọc artifact từ registry, tránh vô tình lấy image local cùng tên.
-- `$REF` là **image@digest**, không phải tag mutable.
-- `--only-severity critical,high` giới hạn kết quả tới hai mức độ.
-- `--only-fixed` chỉ tính những phát hiện có bản sửa được xác định bởi scanner, theo tiêu chí demo.
-- `--exit-code` làm command fail khi có findings trong phạm vi lọc, để CI gate dừng.
+- `registry://` forces reading the artifact from the registry, avoiding accidental local same-tag hits.
+- `$REF` is **`image@digest`**, never a mutable tag.
+- `--only-severity critical,high` filters results to those two severities.
+- `--only-fixed` counts only findings with a scanner-identified fix, as a demo criterion.
+- `--exit-code` fails the command when matching findings exist, stopping the CI gate.
 
-**Đây là một policy ví dụ, không phải tiêu chuẩn an toàn phổ quát.** Tổ chức có thể còn chặn CVE không có fix nhưng đã bị khai thác, kiểm tra EPSS/CISA KEV, license, base-image freshness, malware, secrets hoặc rủi ro ứng dụng. Không tắt `--exit-code` chỉ để pipeline xanh.
+**This is an example policy, not a universal security standard.** Organizations may also block unpatched CVEs already exploited, check EPSS/CISA KEV, licenses, base-image freshness, malware, secrets, or app-level risks. Never drop `--exit-code` just to turn CI green.
 
-### 6.1. Scan và policy evaluation là hai việc
+### 6.1. Scanning and Policy Evaluation Are Two Steps
 
 ~~~text
 Scan/report:
-  “Có 3 CVE high fixable và 1 CVE critical chưa có fix.”
+  "Found 3 fixable high CVEs and 1 unfixed critical CVE."
 
 Policy decision:
-  “Release blocked vì có critical exploitable và một high fixable,
-   trừ khi ngoại lệ được phê duyệt còn hiệu lực.”
+  "Release blocked due to exploitable critical and fixable high CVE,
+   unless an active approved exception applies."
 ~~~
 
-Một scanner có thể xuất báo cáo nhưng **trả exit code 0** dù có findings, nếu không bật chế độ fail phù hợp. CI gate phải dựa vào **cơ chế exit code hoặc policy API rõ ràng**, không grep log bằng chuỗi “0 vulnerabilities”.
+A scanner may emit a report and still **exit 0** on findings unless a failure flag or policy mode is enabled. CI gates must rely on **explicit exit codes or policy APIs**, never grepping logs for "0 vulnerabilities".
 
-### 6.2. Không bỏ qua lỗi scanner
+### 6.2. Never Ignore Scanner Errors
 
-Ba trạng thái khác nhau:
+Three distinct states:
 
-| Kết quả | Ý nghĩa | Hành vi release |
+| Result | Meaning | Release Behavior |
 | --- | --- | --- |
-| Scan PASS, policy PASS | Artifact được đánh giá, không có vi phạm trong phạm vi policy | Tiếp tục các gates khác |
-| Scan thành công nhưng policy FAIL | Có vi phạm đã xác định | **Chặn ký/phát hành** |
-| Scan ERROR/UNKNOWN | Registry inaccessible, scanner fail, advisory DB unavailable | **Fail closed**; retry có giới hạn hoặc điều tra |
+| Scan PASS, policy PASS | Artifact evaluated with no policy violations | Proceed to next gates |
+| Scan succeeded, policy FAIL | Confirmed violation | **Block signing/release** |
+| Scan ERROR/UNKNOWN | Registry unreachable, scanner failed, advisory DB unavailable | **Fail closed**; bounded retry or investigate |
 
-Không dùng `continue-on-error: true`, `|| true`, hoặc `exit 0` cho bước scanner **đang đóng vai trò release gate**. Nếu một scanner/plugin chỉ tạo report, phải có bước policy thực sự fail khi không đạt.
+Never set `continue-on-error: true`, `|| true`, or `exit 0` on a scanner step **acting as a release gate**. If a scanner/plugin only produces a report, add a dedicated policy-evaluation step that actually fails on violations.
 
-### 6.3. Scan theo platform và phạm vi package
+### 6.3. Per-Platform Scanning and Package Scope
 
-Một OCI index có thể chứa `linux/amd64`, `linux/arm64` và các attestations. Scanner có thể quét một biến thể hoặc tập hợp platforms tùy phiên bản/options.
+An OCI index can hold `linux/amd64`, `linux/arm64`, and attestations. Scanners may evaluate one variant or a set of platforms depending on version/flags.
 
-**Không giả định một báo cáo scan trên amd64 chứng minh arm64 sạch.** Với multi-platform release:
+**Never assume a clean scan on amd64 proves arm64 is clean.** For multi-platform releases:
 
-1. Liệt kê manifests bằng `docker buildx imagetools inspect "$REF"`.
-2. Xác nhận scanner có quét từng platform được hỗ trợ.
-3. Lưu coverage `platform → manifest digest → scan results`.
-4. Chỉ chấp nhận index release nếu **mọi platform bắt buộc** đạt policy.
-5. Không trộn phát hiện của build stages với final runtime packages mà không diễn giải rõ scope.
+1. List manifests with `docker buildx imagetools inspect "$REF"`.
+2. Verify the scanner inspects every supported platform.
+3. Record coverage `platform → manifest digest → scan results`.
+4. Approve the index release only when **every required platform** passes policy.
+5. Never mix build-stage findings with final runtime packages without clearly stating scope.
 
-### 6.4. Advisory DB thay đổi theo thời gian
+### 6.4. Advisory Databases Change Over Time
 
-Một digest **không đổi** vẫn có thể nhận CVE findings mới sau release. Vì vậy:
+An **unchanged** digest can accumulate new CVE findings post-release. Therefore:
 
-- Ghi scanner/version/policy rules/time/advisory snapshot nếu có.
-- Có chương trình rescanning images đã deploy theo advisory updates.
-- Liên kết SBOM với release digest để tìm impacted deployments nhanh.
-- Không coi scan PASS vào ngày phát hành là tuyên bố an toàn vĩnh viễn.
+- Record scanner version, policy rules, timestamp, and advisory snapshot where available.
+- Continuously rescan deployed images as advisories update.
+- Link SBOMs to release digests to locate impacted deployments rapidly.
+- Never treat a release-day passing scan as a permanent guarantee of safety.
 
-## 7. Xác minh provenance và SBOM cho cùng digest
+## 7. Verifying Provenance and SBOM for the Same Digest
 
-Buildx có thể tạo **provenance** và **SBOM** khi build image:
+Buildx can generate **provenance** and **SBOMs** at build time:
 
 ~~~bash
 docker buildx build \
@@ -346,7 +346,7 @@ docker buildx build \
   .
 ~~~
 
-Sau push, inspect **chính digest**:
+After pushing, inspect that **exact digest**:
 
 ~~~bash
 docker buildx imagetools inspect "$REF"
@@ -358,29 +358,29 @@ docker buildx imagetools inspect "$REF" \
   --format '{{ json .SBOM.SPDX }}'
 ~~~
 
-Output có thể phụ thuộc platform và Buildx/BuildKit version; với multi-platform phải đọc metadata cho từng platform. `imagetools inspect` **đọc dữ liệu từ registry**, không phải một cryptographic verification của origin.
+Output structure varies by platform and Buildx/BuildKit version; inspect metadata per platform for multi-platform builds. `imagetools inspect` **reads data from the registry**, which is not by itself cryptographic origin verification.
 
-### 7.1. Các trường cần quan sát
+### 7.1. Fields to Inspect
 
-| Bằng chứng | Kiểm tra | Nếu sai |
+| Evidence | Verify | If Wrong |
 | --- | --- | --- |
-| SLSA/in-toto `subject` | Có khớp artifact digest cần release? | Không chấp nhận attestation |
-| Source repository/revision | Có đúng commit, origin và branch/ref đã duyệt? | Block hoặc điều tra builder |
-| Builder identity/buildType | Có là CI builder được phép? | Không tin tự khai |
-| Materials | Base digest, lockfiles/dependencies có thể truy xuất? | Yêu cầu provenance đầy đủ hơn |
-| SBOM | Package names/versions/platform phù hợp runtime? | Scan lại hoặc sửa generation |
-| Signature/attestation identity | Signed bởi đúng issuer/workflow/key? | Verify fail |
-| Build arguments | Có rò rỉ token/password không? | Revoke/rotate secret, sửa build |
+| SLSA/in-toto `subject` | Matches target release artifact digest? | Reject attestation |
+| Source repository/revision | Matches approved commit, origin, and branch/ref? | Block or investigate builder |
+| Builder identity/buildType | Matches authorized CI builder? | Do not trust self-claims |
+| Materials | Base digest and lockfiles/dependencies traceable? | Require fuller provenance |
+| SBOM | Package names/versions/platform match runtime? | Rescan or fix generation |
+| Signature/attestation identity | Signed by expected issuer/workflow/key? | Fail verification |
+| Build arguments | Any leaked tokens/passwords? | Revoke/rotate secret, fix build |
 
-**Có JSON provenance/SBOM chưa đồng nghĩa có chữ ký độc lập.** BuildKit thường gắn attestations trong OCI index; nếu ký **đúng index digest cuối cùng** thì các descriptors nằm trong index được ràng buộc bởi chữ ký index, nhưng một admission controller có thể yêu cầu **Cosign-signed in-toto attestation riêng**.
+**Having provenance/SBOM JSON does not automatically mean an independent signature exists.** BuildKit commonly attaches attestations to the OCI index; signing the **final index digest** binds the embedded descriptors, yet an admission controller may require a **separately Cosign-signed in-toto attestation**.
 
-### 7.2. mode=min và mode=max
+### 7.2. `mode=min` vs. `mode=max`
 
-- `mode=min`: ít metadata hơn; phù hợp nhiều pipeline khi muốn giảm nguy cơ lộ chi tiết build.
-- `mode=max`: có thể bao gồm Dockerfile, source mappings và **giá trị build arguments**; hữu ích cho điều tra nhưng tăng disclosure risk.
-- **Không bao giờ truyền secret qua `ARG` hoặc `--build-arg`**. Dùng BuildKit `RUN --mount=type=secret` và CI secret manager phù hợp.
+- `mode=min`: less metadata; suits many pipelines aiming to limit build-detail exposure.
+- `mode=max`: can include the Dockerfile, source mappings, and **build argument values**; helpful for investigations yet raises disclosure risk.
+- **Never pass secrets via `ARG` or `--build-arg`**. Use BuildKit `RUN --mount=type=secret` and a proper CI secret manager.
 
-Ví dụ thiết kế đúng:
+Proper design example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -389,21 +389,21 @@ RUN --mount=type=secret,id=repo_token,required=true \
     test -s /run/secrets/repo_token
 ~~~
 
-Nếu cần token ở build stage:
+When a build stage needs a token:
 
 ~~~bash
-# BUILD_TOKEN lấy từ secret manager; không đưa literal vào source/console
+# BUILD_TOKEN comes from secret manager; never put literals in source/console
 docker buildx build \
   --secret id=repo_token,env=BUILD_TOKEN \
   --provenance=mode=max \
   .
 ~~~
 
-Secret mount chỉ hạn chế lộ bằng cơ chế BuildKit; chính script trong `RUN` vẫn có thể tự in/copy secret nếu viết sai. Và secret của **build time** không tự trở thành runtime secret của container.
+Secret mounts limit leakage via BuildKit mechanics; faulty scripts inside `RUN` can still print or copy secrets. And **build-time** secrets do not automatically become container runtime secrets.
 
-## 8. Ký và xác minh chính artifact đã vượt qua policy
+## 8. Signing and Verifying the Exact Policy-Passing Artifact
 
-Chỉ sau khi **source checks, image tests, vulnerability/policy và provenance gates PASS**, CI mới cấp chữ ký release cho artifact `image@D`.
+Only after **source checks, image tests, vulnerability/policy checks, and provenance gates PASS** does CI grant a release signature to `image@D`.
 
 ~~~text
 Candidate D:
@@ -420,36 +420,36 @@ Candidate D:
          publish release tag
 ~~~
 
-**Vì sao ký sau gate?** Nếu ký tất cả candidates ngay khi build xong rồi mới scan, một candidate chưa đạt chính sách vẫn có chữ ký của release workflow. Nếu admission policy của deployment chỉ kiểm tra chữ ký mà không kiểm tra policy verdict, nó có thể bị nhận nhầm là release đủ điều kiện.
+**Why sign after the gates?** Signing every candidate right after build before scanning gives failing candidates a signature from the release workflow. If a deployment admission policy checks only the signature without verifying the policy verdict, an unapproved image can slip into production.
 
-### 8.1. Keyless Cosign dùng danh tính CI
+### 8.1. Keyless Cosign Using CI Identity
 
-Trong GitHub Actions có quyền OIDC (`id-token: write`), với Cosign đã cài và quyền ghi registry:
+In GitHub Actions with OIDC (`id-token: write`), Cosign installed, and registry write access:
 
 ~~~bash
-# REF phải là registry/image@sha256:D thật
+# REF must be a real registry/image@sha256:D
 cosign sign --yes "$REF"
 ~~~
 
-Cosign keyless tạo ephemeral signing key, dùng OIDC identity của job để lấy chứng thư Fulcio và tạo bằng chứng transparency theo mô hình Sigstore. `--yes` chỉ chấp nhận bước xác nhận tương tác trong CI; **không phải bỏ kiểm tra chữ ký**.
+Keyless Cosign generates an ephemeral signing key, exchanges the job's OIDC identity for a Fulcio certificate, and records transparency evidence per Sigstore. `--yes` simply accepts interactive confirmation in CI; **it does not skip signature checks**.
 
-Một thao tác keyless signing cần kết nối, registry và danh tính OIDC hợp lệ. **Không coi việc chạy câu lệnh này trên laptop không có OIDC là luôn thành công**.
+Keyless signing requires network connectivity, registry access, and a valid OIDC identity. **Do not expect this command to succeed on a local laptop lacking OIDC.**
 
-### 8.2. Verify **đúng issuer + đúng workflow identity**
+### 8.2. Verify **Exact Issuer + Exact Workflow Identity**
 
-Ví dụ release workflow chỉ được phép chạy từ:
+Suppose the release workflow is permitted only from:
 
 ~~~text
 https://github.com/example-org/example-api/.github/workflows/release.yml@refs/heads/main
 ~~~
 
-với OIDC issuer:
+with OIDC issuer:
 
 ~~~text
 https://token.actions.githubusercontent.com
 ~~~
 
-Xác minh:
+Verify:
 
 ~~~bash
 EXPECTED_IDENTITY="https://github.com/example-org/example-api/.github/workflows/release.yml@refs/heads/main"
@@ -460,43 +460,43 @@ cosign verify "$REF" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER"
 ~~~
 
-Các giá trị `example-org/example-api` là **placeholder**. Cần thay bằng certificate identity thực tương ứng CI, có review policy. Nếu workflow nằm ở Git tag, reusable workflow, branch khác hoặc CI provider khác, identity có thể đổi. Không dùng wildcard `.*` làm quy tắc chấp nhận signer production.
+Values with `example-org/example-api` are **placeholders**. Replace with the real reviewed certificate identity matching your CI. If the workflow moves to a Git tag, reusable workflow, different branch, or another CI provider, the identity changes. Never use a wildcard `.*` to accept production signers.
 
-### 8.3. Key-based signing là phương án khác
+### 8.3. Key-Based Signing as an Alternative
 
-Với một managed signing key/KMS được tổ chức phê duyệt:
+With an organization-approved managed signing key/KMS:
 
 ~~~bash
 cosign sign --key KMS_OR_SECURE_KEY_REFERENCE "$REF"
 cosign verify --key TRUSTED_PUBLIC_KEY_REFERENCE "$REF"
 ~~~
 
-Placeholder không phải đường dẫn hợp lệ. Không lưu private signing key trong repository hoặc nhúng vào Docker image. Quản lý IAM, key rotation, KMS/HSM, audit và quy tắc signer authorization là phần bắt buộc của một pipeline có chữ ký đáng tin.
+Placeholders are not valid paths. Never store private signing keys in repositories or embed them in Docker images. Proper IAM, key rotation, KMS/HSM protection, auditing, and signer authorization rules are mandatory for trustworthy key-based signing.
 
-### 8.4. Image signature không tự ký các kết quả kiểm thử
+### 8.4. An Image Signature Does Not Sign Test Results by Itself
 
-Chữ ký Cosign cho `image@D` chứng minh cryptographic binding với signer đã được xác minh; nó **không tự chứng minh** scanner chạy, test PASS hoặc change request được phê duyệt.
+A Cosign signature on `image@D` proves a cryptographic binding to the verified signer; it **does not by itself prove** the scanner ran, tests passed, or change approvals exist.
 
-Một deploy gate muốn đòi test/policy evidence có thể dùng:
+A deploy gate needing test/policy proof can enforce:
 
-- CI job attestation/provenance có `subject` đúng digest.
-- Signed in-toto attestation cho test results hoặc SBOM nếu policy yêu cầu.
-- Deployment controller/OPA/Kyverno hoặc hệ thống policy kiểm tra issuer, predicate và source.
-- Hệ thống release metadata được ký hoặc quản trị chặt chẽ lưu test run ↔ digest.
+- CI job attestation/provenance whose `subject` matches the digest.
+- Signed in-toto attestations for test results or SBOMs where policy requires.
+- A deployment controller/OPA/Kyverno or policy engine verifying issuer, predicate, and source.
+- A tightly governed or signed release metadata store binding test runs ↔ digests.
 
-**Đừng coi “signature hợp lệ” là đồng nghĩa “tất cả tiêu chí phát hành đã đạt”**, trừ khi danh tính signer và quy trình phát hành có kiểm soát đúng ngữ nghĩa đó.
+**Never equate "valid signature" with "every release criterion passed"**, unless the signer identity and release workflow strictly enforce that invariant.
 
-### 8.5. Nếu policy cần SBOM được ký riêng
+### 8.5. When Policy Requires a Separately Signed SBOM
 
-BuildKit thường gắn provenance/SBOM vào OCI index. Một số hệ thống policy cần **Cosign-signed in-toto attestation riêng**.
+BuildKit normally attaches provenance/SBOMs inside the OCI index. Some policy engines require a **separately Cosign-signed in-toto attestation**.
 
-Sau khi xác minh rằng `imagetools inspect` lấy đúng SBOM của digest/platform:
+After verifying `imagetools inspect` extracts the right SBOM for the digest/platform:
 
 ~~~bash
 docker buildx imagetools inspect "$REF" \
   --format '{{ json .SBOM.SPDX }}' > sbom.spdx.json
 
-# Thực hiện bước kiểm tra schema/không rỗng/scope trước khi ký
+# Validate schema/non-empty/scope before signing
 test -s sbom.spdx.json
 
 cosign attest --yes \
@@ -505,7 +505,7 @@ cosign attest --yes \
   "$REF"
 ~~~
 
-Và bên nhận:
+And on the verifying side:
 
 ~~~bash
 cosign verify-attestation \
@@ -515,13 +515,13 @@ cosign verify-attestation \
   "$REF"
 ~~~
 
-Đây là luồng **có điều kiện**: cần Cosign/OIDC hoặc khóa ký, registry permissions, SPDX hợp lệ và policy hiểu nội dung predicate. `verify-attestation` phải kiểm tra thêm **subject digest và nội dung predicate**, không chỉ chữ ký. Một SBOM có chữ ký vẫn có thể thiếu package hoặc được tạo bởi scanner lỗi thời.
+This flow is **conditional**: it requires Cosign/OIDC or signing keys, registry permissions, valid SPDX, and a policy that inspects predicate content. `verify-attestation` must also verify the **subject digest and predicate content**, not merely the signature. A signed SBOM can still miss packages or come from an outdated scanner.
 
-## 9. Công bố không rebuild: promote/tag cùng digest
+## 9. Publishing Without Rebuilding: Promote/Tag the Same Digest
 
-Bước publish đúng là **thay tên tham chiếu tới một artifact đã được duyệt**, không build lại một artifact mới từ cùng commit.
+Proper publishing **creates a named reference pointing to an already-approved artifact**, never rebuilding a new artifact from the same commit.
 
-Giả sử:
+Suppose:
 
 ~~~bash
 IMAGE="ghcr.io/example-org/example-api"
@@ -530,9 +530,9 @@ REF="$IMAGE@$DIGEST"
 RELEASE_TAG="release-42"
 ~~~
 
-Tất cả giá trị trên là ví dụ; **chưa chạy khi chưa thay bằng repository và digest thật có quyền ghi**.
+All values are illustrative; **do not run until replaced with a real writable repository and digest**.
 
-### 9.1. Dùng imagetools create cho nguồn đã ở cùng registry
+### 9.1. Using `imagetools create` When Source Already Resides in the Same Registry
 
 ~~~bash
 docker buildx imagetools create \
@@ -542,17 +542,17 @@ docker buildx imagetools create \
   "$REF"
 ~~~
 
-Giải thích:
+Explanation:
 
-- Source `$REF` là image/index **đã có trong registry**, không đọc Dockerfile để rebuild.
-- Với một source **image index**, `imagetools create` có thể tạo **carbon copy**; digest được giữ nguyên nếu bytes/index không đổi.
-- Với một source **single-platform manifest**, tùy chọn `--prefer-index=false` tránh vô tình wrap nó thành image index mới trong tình huống hỗ trợ.
-- Không thêm annotations, không lọc platforms, không thay media type khi mục tiêu là **giữ nguyên artifact digest**.
-- `--metadata-file` ghi digest kết quả sau khi publish. **Phải đọc và so sánh** thay vì tin câu “retag luôn giữ digest”.
+- Source `$REF` is an image/index **already in the registry**; no Dockerfile is read or rebuilt.
+- For a source **image index**, `imagetools create` can produce a **carbon copy**; the digest stays identical if bytes/index are unchanged.
+- For a **single-platform manifest** source, `--prefer-index=false` avoids wrapping it into a new image index where supported.
+- Do not add annotations, filter platforms, or alter media types when the goal is **preserving the exact artifact digest**.
+- `--metadata-file` records the resulting digest after publishing. **Read and compare it** instead of blindly trusting "retagging always preserves digests".
 
-Docker Buildx có thể thay đổi behavior theo version/registry. Nếu `imagetools create` tạo index mới hoặc registry diễn giải lại manifest, digest đổi và cần **dừng release** để điều tra, không lặng lẽ ký/dán nhãn mới cho artifact chưa qua scan.
+Docker Buildx behavior can vary across versions/registries. If `imagetools create` constructs a new index or the registry converts the manifest, the digest changes—**halt the release** to investigate rather than silently re-signing an unscanned object.
 
-### 9.2. Kiểm tra digest sau promotion
+### 9.2. Verify Digest After Promotion
 
 ~~~bash
 PUBLISHED_DIGEST="$(
@@ -567,68 +567,68 @@ fi
 docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG"
 ~~~
 
-`jq` cần được cài; metadata file phải được tạo bởi bước trên. Với pipeline đủ nghiêm ngặt, kiểm tra thêm **digest trả về khi resolve tag từ registry** và fail nếu nó khác `D`. Kết quả metadata có thể được ghi nhầm do path/script, nên đối chiếu nguồn độc lập là hữu ích.
+`jq` must be installed and the metadata file created above. In strict pipelines, also verify **the digest returned when resolving the tag from the registry** and fail if it differs from `D`. Local metadata files can be miswritten by scripts, so independent registry verification adds safety.
 
-**Không dùng `docker build -t image:release .` tại bước publish.** Nó tạo một build khác và phá ý nghĩa “cùng artifact”, dù tình cờ có thể cho ra cùng digest.
+**Never run `docker build -t image:release .` at publish time.** That creates a new build and breaks the "same artifact" guarantee, even if it happens to yield the same digest occasionally.
 
-### 9.3. Nguy cơ concurrency và release tags trùng
+### 9.3. Concurrency Risks and Colliding Release Tags
 
-Hai workflow cùng chạy có thể đều pass rồi tranh ghi `:latest` hoặc `:production`. Một pipeline có thể verify digest `D1` nhưng workflow khác thay tag sang `D2` trước deploy.
+Two concurrent workflows may both pass and race to overwrite `:latest` or `:production`. One pipeline might verify `D1` while another updates the tag to `D2` before deploy.
 
-Kiểm soát:
+Controls:
 
-- Bật **immutable release tags** hoặc quy tắc không overwrite trên registry.
-- CI dùng concurrency groups/locks cho môi trường phát hành.
-- Có approval/protected environment và quyền ghi release tag riêng.
-- Deploy bằng **digest** từ bản ghi release đã duyệt, không pull `:latest`.
-- Sau publish, resolve tag và đối chiếu digest đã kiểm tra.
+- Enable **immutable release tags** or non-overwrite policies in the registry.
+- Use CI concurrency groups/locks per release environment.
+- Enforce approvals/protected environments and restricted release-tag write rights.
+- Deploy using the **digest** from the approved release record rather than pulling `:latest`.
+- After publishing, resolve the tag and compare against the tested digest.
 
-Tag có ích cho con người/automation discovery; **digest mới là source of truth của deployment**.
+Tags aid human/automation discovery; **the digest is the deployment source of truth**.
 
-## 10. Promotion qua registry hoặc repository khác: kiểm tra lại integrity
+## 10. Promoting Across Registries or Repositories: Re-Verify Integrity
 
-Một số tổ chức dùng:
+Some organizations use:
 
 ~~~text
 CI candidate registry/repo → staging registry/repo → production registry/repo
 ~~~
 
-Khi chuyển repository/registry, copy tool có thể:
+When copying across repositories/registries, copy tools can:
 
-- Chuyển media type Docker/OCI manifest.
-- Recompress filesystem layers và cập nhật descriptors.
-- Đổi annotations/index structure hoặc lọc platforms.
-- Không copy OCI referrers, legacy Cosign signatures, SBOM/provenance artifacts.
-- Chỉ copy platform image được chọn, làm rơi các platforms còn lại.
-- Đặt một tag mới nhưng không giữ subject/digest gốc.
+- Convert between Docker and OCI manifest media types.
+- Recompress filesystem layers and update descriptors.
+- Modify annotations/index layout or strip platforms.
+- Drop OCI referrers, legacy Cosign signatures, or SBOM/provenance artifacts.
+- Copy only one platform image, dropping the rest.
+- Apply a new tag without preserving the original subject/digest.
 
-**Vì vậy “copy thành công” không đủ để kết luận same artifact.**
+**Thus "copy succeeded" is insufficient to claim the same artifact.**
 
-### 10.1. Các trường hợp có thể xảy ra
+### 10.1. Possible Outcomes
 
-| Kết quả promotion | Có phải cùng artifact byte-identical không? | Chính sách |
+| Promotion Outcome | Same Byte-Identical Artifact? | Policy |
 | --- | --- | --- |
-| Manifest/index digest ở đích đúng bằng `D`, blobs đều sẵn có | Có với đối tượng OCI được hash | Verify signatures/attestations ở đích |
-| Digest khác dù layers ứng dụng giống | **Không** đối với OCI manifest/index identity | Không dùng test verdict cũ như bằng chứng cùng digest |
-| Digest giống nhưng signatures không được mirror | Artifact cùng nội dung nhưng trust proof ở registry mới thiếu | Copy/resolve chữ ký đúng và verify lại |
-| Chỉ có một platform trong index sau copy | Không còn cùng index multi-platform | Dừng nếu yêu cầu tất cả platforms |
-| Trích `docker save` rồi `docker load` và repush | Có thể đổi manifest/index metadata, rơi attestations | Không giả định giữ digest, cần chứng cứ sau push |
+| Destination manifest/index digest equals `D`, all blobs present | Yes for the hashed OCI object | Verify signatures/attestations at destination |
+| Digest differs despite identical app layers | **No** for OCI manifest/index identity | Never reuse old test verdict as proof of same digest |
+| Digest matches yet signatures were not mirrored | Same content, missing trust proof at destination | Copy/resolve signatures properly and re-verify |
+| Only one platform appears in index post-copy | No longer the same multi-platform index | Halt if all platforms are required |
+| Extracted via `docker save` → `docker load` → repush | Can change manifest/index metadata and drop attestations | Do not assume digest preservation; re-verify post-push |
 
-### 10.2. Quy trình promotion có điều kiện
+### 10.2. Conditional Promotion Procedure
 
-1. Ghi `source_ref=image@D` và image media type.
-2. Chọn tool copy hỗ trợ **preserve digest, full platform index và OCI referrers** theo registry/protocol.
-3. Copy image và metadata signatures/attestations đầy đủ.
-4. Kiểm tra `destination_digest == D`; nếu không, có thay đổi nội dung OCI cần đánh giá.
-5. `cosign verify` **tại destination reference** với trusted identity/key.
-6. Kiểm tra SBOM/provenance/policy still bound tới đúng subject; đối với attestation độc lập kiểm tra subject/name semantics.
-7. Chỉ sau khi đạt mới cập nhật release catalog/deploy manifest.
+1. Record `source_ref=image@D` and image media type.
+2. Pick a copy tool supporting **digest preservation, full platform indexes, and OCI referrers** per registry/protocol.
+3. Copy the image along with all signature/attestation metadata.
+4. Assert `destination_digest == D`; if not, an OCI content change occurred requiring evaluation.
+5. Run `cosign verify` **against the destination reference** with trusted identity/key.
+6. Confirm SBOM/provenance/policy still bind to the exact subject; for standalone attestations verify subject/name semantics.
+7. Only after passing, update the release catalog/deploy manifest.
 
-Một số cryptographic signatures chứa repository-specific claims hoặc signature storage khác nhau. **Đừng tự động tái ký image đã bị chuyển đổi** rồi khẳng định đó là “chính gói đã kiểm tra” khi digest không khớp. Nếu đích buộc chuyển đổi, cần **một quy trình đánh giá/phê duyệt mới cho artifact mới**.
+Some cryptographic signatures embed repository-specific claims or rely on differing signature storage. **Never auto-re-sign a converted image** claiming it is the "exact tested artifact" when digests differ. If conversion is unavoidable, treat it as **a new artifact needing fresh evaluation/approval**.
 
-## 11. Verify-before-deploy: không kiểm tra A rồi chạy B
+## 11. Verify-Before-Deploy: Never Check A and Run B
 
-Giả sử release catalog chỉ ra:
+Suppose the release catalog lists:
 
 ~~~text
 image: ghcr.io/example-org/example-api
@@ -636,17 +636,17 @@ digest: sha256:REPLACE_WITH_VERIFIED_REAL_64_HEX
 signer: https://github.com/example-org/example-api/.github/workflows/release.yml@refs/heads/main
 ~~~
 
-Bước triển khai nên:
+Deployment steps should:
 
-1. Lấy immutable image reference `$IMAGE@$DIGEST` từ **release record có kiểm soát**.
-2. Verify signature/attestations/policy với exact issuer/identity.
-3. Pull/chạy **cùng digest reference**, không resolve lại tag sau verify.
-4. Xác minh runtime deployment spec/release record vẫn trỏ tới digest đã duyệt.
-5. Quan sát health, readiness, logs, latency, CPU/memory, lỗi 5xx và rollback khi cần.
+1. Read the immutable reference `$IMAGE@$DIGEST` from a **controlled release record**.
+2. Verify signatures/attestations/policies against the exact issuer/identity.
+3. Pull and run **that exact digest reference**, never re-resolving a tag post-verification.
+4. Confirm the runtime deployment spec/release record still points to the approved digest.
+5. Monitor health, readiness, logs, latency, CPU/memory, 5xx errors, and roll back if needed.
 
-### 11.1. Docker Compose file
+### 11.1. Docker Compose File
 
-Ví dụ `compose.release.yaml`:
+Example `compose.release.yaml`:
 
 ~~~yaml
 name: verified-api-release
@@ -667,26 +667,26 @@ services:
     restart: unless-stopped
 ~~~
 
-`RELEASE_IMAGE` phải có dạng `registry/image@sha256:D`. Compose không tự verify Cosign signature; bước verify là **release script/policy gate bên ngoài Compose**.
+`RELEASE_IMAGE` must look like `registry/image@sha256:D`. Compose does not verify Cosign signatures automatically; verification is a **release script/policy gate external to Compose**.
 
-Trước khi triển khai:
+Before deploying:
 
 ~~~bash
-# REF đã xác định và có đầy đủ digest
+# REF is identified and contains full digest
 cosign verify "$REF" \
   --certificate-identity "$EXPECTED_IDENTITY" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER"
 
-# Chỉ tham chiếu exact REF đã verify
+# Reference only the exact verified REF
 RELEASE_IMAGE="$REF" docker compose -f compose.release.yaml config
 
-# Sau khi đủ quyền và đã phê duyệt deployment:
+# Only when authorized and deployment is approved:
 RELEASE_IMAGE="$REF" docker compose -f compose.release.yaml up -d --no-build
 ~~~
 
-Các lệnh có tác động tạo/recreate containers; chỉ chạy trên môi trường do bạn quản lý. Compose `config` kiểm tra model, **không chứng minh cryptographic trust hoặc service readiness**. Trong production còn cần healthchecks, resource limits, network policy và incident rollback.
+These commands create/recreate containers; run only in environments you manage. Compose `config` validates the model, **not cryptographic trust or service readiness**. Production also requires healthchecks, resource limits, network policies, and incident rollback plans.
 
-### 11.2. Xác nhận image của container đang chạy
+### 11.2. Confirm the Running Container's Image
 
 ~~~bash
 CID="$(RELEASE_IMAGE="$REF" docker compose -f compose.release.yaml ps -q web)"
@@ -698,29 +698,29 @@ docker image inspect "$REF" \
   --format 'RepoDigests={{json .RepoDigests}}'
 ~~~
 
-**Phân biệt:** `LocalImageID` thường là config digest, không phải registry index digest. Đối chiếu `.Config.Image` và deployment manifest với `REF` đã xác minh; kiểm tra image registry digest thông qua `imagetools inspect` khi cần. Nếu Compose được chạy trong một shell mới không có `RELEASE_IMAGE`, nó có thể báo biến thiếu; cung cấp cùng release record trong bước `ps`/config khi cần.
+**Distinction:** `LocalImageID` is usually the config digest, not the registry index digest. Compare `.Config.Image` and the deployment manifest against the verified `REF`; check the registry image digest with `imagetools inspect` when needed. If Compose runs in a new shell lacking `RELEASE_IMAGE`, it may complain about the missing variable; supply the same release record to `ps`/config as needed.
 
-### 11.3. Rollback theo digest
+### 11.3. Roll Back by Digest
 
-Rollback đúng:
+Proper rollback:
 
 ~~~text
-current D2 gặp lỗi production
-→ release catalog lấy last-known-good D1
-→ verify signature/policy D1
+current D2 fails in production
+→ fetch last-known-good D1 from release catalog
+→ verify D1 signature/policy
 → deploy image@D1
-→ kiểm tra health và dữ liệu
+→ verify health and data integrity
 ~~~
 
-Không dùng `:previous` mutable tag mà không resolve/verify digest. Nếu schema database được migration không tương thích ngược, rollback image cũ **không tự rollback dữ liệu**; cần kế hoạch DB migration/feature flags tương thích.
+Never rely on a mutable `:previous` tag without resolving/verifying its digest. If a database schema underwent a non-backward-compatible migration, rolling back the old image **does not automatically roll back data**; a compatible DB migration/feature-flag strategy is required.
 
-## 12. Một lab tối giản tạo image có endpoint kiểm tra
+## 12. Minimal Lab App Exposing a Test Endpoint
 
-Phần này định nghĩa source app chỉ để các ví dụ CI tiếp theo có thể chạy thành một luồng. Bạn có thể thay bằng ứng dụng thật của nhóm.
+This section defines a small source app so subsequent CI examples can run end to end. You can swap in your team's real application.
 
-**Điều kiện:** Docker Engine Linux, Docker Buildx, quyền pull `golang:1.25-alpine`, một repo GitHub/OCI repository **thuộc quyền bạn**, runner Linux amd64; tránh chạy trên daemon production. Port 18083 là ví dụ, phải không trùng service khác.
+**Prerequisites:** Linux Docker Engine, Docker Buildx, permission to pull `golang:1.25-alpine`, a GitHub/OCI repository **you own**, and a Linux amd64 runner; avoid production daemons. Port 18083 is an example and must not collide with other services.
 
-Cấu trúc project:
+Project layout:
 
 ~~~text
 same-artifact-demo/
@@ -734,7 +734,7 @@ same-artifact-demo/
         └── release.yml
 ~~~
 
-### 12.1. go.mod
+### 12.1. `go.mod`
 
 ~~~go
 module example.com/same-artifact-demo
@@ -742,7 +742,7 @@ module example.com/same-artifact-demo
 go 1.25
 ~~~
 
-### 12.2. main.go
+### 12.2. `main.go`
 
 ~~~go
 package main
@@ -774,9 +774,9 @@ func main() {
 }
 ~~~
 
-Đây là HTTP test app, không phải production-grade API: không có TLS termination, rate limiting hay authentication. `/health` trả `ok` để smoke-test artifact chính xác.
+This is an unauthenticated HTTP test app, **not a production-grade API**: no TLS termination, rate limiting, or auth. `/health` returns `ok` to smoke-test the exact artifact.
 
-### 12.3. main_test.go
+### 12.3. `main_test.go`
 
 ~~~go
 package main
@@ -801,9 +801,9 @@ func TestHealth(t *testing.T) {
 }
 ~~~
 
-`go test ./...` từ đây có ít nhất một phép kiểm tra thực tế cho HTTP health handler. Nó vẫn là **unit test trên source**, không thay smoke test của container `image@D` được xuất bản.
+`go test ./...` provides a real check on the HTTP health handler. Still, it is a **source unit test**, not a substitute for smoke-testing the published `image@D` container.
 
-### 12.4. Dockerfile multi-stage
+### 12.4. Multi-Stage Dockerfile
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -825,11 +825,11 @@ EXPOSE 8080
 ENTRYPOINT ["/server"]
 ~~~
 
-Với pure-Go standard library và `CGO_ENABLED=0`, binary thường không cần glibc/musl dynamic loader. `scratch` không có shell, CA certificates, timezone data hay package manager; app mẫu không cần chúng. Nếu thêm HTTPS calls hoặc những chức năng OS, đánh giá lại runtime files.
+With pure-Go standard library and `CGO_ENABLED=0`, the binary usually needs no glibc/musl dynamic loader. `scratch` has no shell, CA certificates, timezone data, or package manager; the sample app needs none of them. If adding HTTPS calls or OS-level features, re-evaluate runtime files.
 
-Trong production, pin base image digest, kiểm soát Go toolchain, bổ sung SBOM/provenance và quét theo mọi target platform. **Ứng dụng không được build hai lần tại release stage.**
+In production, pin the base image digest, control the Go toolchain, enable SBOM/provenance, and scan every target platform. **Never build the application twice at the release stage.**
 
-### 12.5. .dockerignore
+### 12.5. `.dockerignore`
 
 ~~~dockerignore
 .git
@@ -844,30 +844,30 @@ coverage/
 **/.DS_Store
 ~~~
 
-`.github` bị loại khỏi build context vì app không cần workflows ở runtime; điều này **không ngăn CI đọc workflow**. Không copy token hay SSH private key vào image. Với BuildKit provenance `mode=max`, tránh đưa secrets qua `--build-arg`.
+`.github` is excluded from the build context because the runtime app needs no workflow files; this **does not block CI from reading workflows**. Never copy tokens or SSH private keys into the image. With BuildKit provenance `mode=max`, keep secrets out of `--build-arg`.
 
-### 12.6. Local source test
+### 12.6. Local Source Tests
 
-Trong project, trước khi build:
+Inside the project before building:
 
 ~~~bash
-# Cần Go toolchain tương ứng khi chạy local
+# Requires matching Go toolchain locally
 go test ./...
 go vet ./...
 ~~~
 
-Source checks chỉ xác minh mã; **không chứng minh candidate image đã chạy được**. Phần sau build **một candidate** rồi pull đúng digest để chạy smoke test.
+Source checks verify code; **they do not prove the candidate image runs**. Next we build **one candidate** and pull its exact digest for smoke testing.
 
-## 13. Lab thủ công: một digest cho build, test, scan và promote
+## 13. Manual Lab: One Digest Across Build, Test, Scan, and Promote
 
-Lab yêu cầu một OCI registry repository bạn **sở hữu hoặc được cấp quyền ghi**, đã `docker login`, có `docker buildx`, `docker scout` và `cosign` nếu làm tới bước ký. Các lệnh giả định Bash, Linux `amd64`, `jq`, `curl`, `git`. Không dùng registry/tag thật của tổ chức khác; **không chạy lệnh ký/công bố khi chưa được phép**.
+This lab requires an OCI registry repository **you own or have write access to**, active `docker login`, `docker buildx`, `docker scout`, and `cosign` if completing the signing step. Commands assume Bash, Linux `amd64`, `jq`, `curl`, and `git`. Never use another organization's live registry/tags; **never run signing/publishing commands without authorization**.
 
-### 13.1. Chuẩn bị định danh candidate
+### 13.1. Prepare Candidate Identifiers
 
 ~~~bash
 set -euo pipefail
 
-# Thay bằng repository thực được quyền push
+# Replace with an actual repository you are authorized to push to
 IMAGE="ghcr.io/example-org/same-artifact-demo"
 SOURCE_SHA="$(git rev-parse HEAD)"
 CANDIDATE_TAG="candidate-$SOURCE_SHA"
@@ -877,9 +877,9 @@ printf 'Source commit: %s\n' "$SOURCE_SHA"
 printf 'Candidate ref: %s\n' "$IMAGE:$CANDIDATE_TAG"
 ~~~
 
-Tag theo Git SHA giúp truy vết, nhưng **vẫn là mutable reference** nếu registry cho phép overwrite. Không lấy Git SHA thay cho image digest.
+A Git-SHA tag aids tracing, yet **remains a mutable reference** if the registry allows overwrites. Never use a Git SHA in place of an image digest.
 
-### 13.2. Build đúng một candidate và push
+### 13.2. Build One Candidate and Push
 
 ~~~bash
 docker buildx build \
@@ -892,9 +892,9 @@ docker buildx build \
   .
 ~~~
 
-Chỉ chạy trên runner/host có quyền ghi registry và đã xét ảnh hưởng. Nếu thiếu registry auth/OCI support hoặc image build fail, **dừng**; đừng chuyển qua tạo release tag từ image cũ trong local cache.
+Run only on runners/hosts with registry write rights and reviewed impact. If registry auth/OCI support is missing or the build fails, **stop**; never fall back to creating a release tag from an old locally cached image.
 
-### 13.3. Ghi nhận digest
+### 13.3. Capture the Digest
 
 ~~~bash
 DIGEST="$(jq -r '."containerimage.digest" // empty' candidate-metadata.json)"
@@ -910,14 +910,14 @@ printf 'Candidate digest ref = %s\n' "$REF"
 docker buildx imagetools inspect "$REF"
 ~~~
 
-Trên nhiều bản BuildKit với attestations, manifest cấp cao là image index dù chỉ build một platform. Digest của index này là định danh cần dùng xuyên suốt.
+On many BuildKit setups with attestations, the top-level manifest is an image index even for a single platform. That index's digest is the identifier to carry end to end.
 
-### 13.4. Pull image theo digest và smoke test đúng artifact
+### 13.4. Pull by Digest and Smoke-Test the Exact Artifact
 
 ~~~bash
 docker pull "$REF"
 
-# Chạy chính image vừa pull, không docker build lại
+# Run the exact pulled image—never run docker build again
 docker run -d \
   --name same-artifact-lab-008 \
   --user 10001:10001 \
@@ -927,7 +927,7 @@ docker run -d \
   --publish 127.0.0.1:18083:8080 \
   "$REF"
 
-# Thử trong một khoảng ngắn; không có lệnh in secret
+# Poll briefly; no secret-printing commands
 for n in 1 2 3 4 5 6 7 8 9 10; do
   if curl -fsS --max-time 2 http://127.0.0.1:18083/health; then
     echo "Image smoke test PASS for $DIGEST"
@@ -937,9 +937,9 @@ for n in 1 2 3 4 5 6 7 8 9 10; do
 done
 ~~~
 
-**Quan trọng:** vòng `for` trên chỉ là phép thử thủ công để quan sát. Một CI gate thật **phải thất bại nếu hết thời hạn mà chưa thành công**. Ví dụ đầy đủ ở phần 14 dùng biến `PASS` và exit code để đảm bảo không phát hành nhầm khi service không ready.
+**Important:** the `for` loop above is only for manual observation. A real CI gate **must fail if the timeout expires without success**. The full workflow in Section 14 uses `PASS` and an explicit exit code so unready services never release.
 
-Đọc container config:
+Inspect container config:
 
 ~~~bash
 docker inspect same-artifact-lab-008 \
@@ -948,17 +948,17 @@ docker inspect same-artifact-lab-008 \
 docker logs --tail 30 same-artifact-lab-008
 ~~~
 
-`ConfiguredImage` cho biết tham chiếu image đã dùng khi create; `LocalImageID` thường là config digest **khác** registry index digest. Không đối chiếu hai mã hash này theo kiểu chuỗi bằng nhau.
+`ConfiguredImage` shows the image reference passed at creation; `LocalImageID` is usually the config digest, **different from** the registry index digest. Never compare those two hashes for string equality.
 
-Dọn đúng container lab:
+Clean up only the lab container:
 
 ~~~bash
 docker rm -f same-artifact-lab-008
 ~~~
 
-**Không dùng `docker system prune`**, không xóa repository/volume của người khác và không giả định command ví dụ chạy được trên máy chưa có app.
+**Never run `docker system prune`**, delete someone else's repository/volumes, or assume examples work without the app built.
 
-### 13.5. Scan chính registry digest
+### 13.5. Scan the Exact Registry Digest
 
 ~~~bash
 docker scout cves \
@@ -968,12 +968,12 @@ docker scout cves \
   "registry://$REF"
 ~~~
 
-Nếu scan trả lỗi/vulnerabilities theo policy: **dừng luồng**, sửa source/dependency, build **candidate mới có digest mới**, test/scan lại. Không thay artifact `D` ở phía registry rồi tiếp tục dùng báo cáo cũ.
+If the scan fails or reports policy-violating CVEs: **halt the flow**, fix source/dependencies, build a **new candidate with a new digest**, and retest/rescan. Never swap artifact `D` in the registry while reusing an old scan report.
 
-### 13.6. Sign/verify/publish chỉ khi đã pass mọi gate
+### 13.6. Sign, Verify, and Publish Only After All Gates Pass
 
 ~~~bash
-# Chỉ trong CI/đúng signing identity được cấp quyền
+# Only inside CI / an authorized signing identity
 cosign sign --yes "$REF"
 
 cosign verify "$REF" \
@@ -989,7 +989,7 @@ docker buildx imagetools create \
 NEW_DIGEST="$(jq -r '."containerimage.descriptor".digest // empty' promoted-metadata.json)"
 test "$NEW_DIGEST" = "$DIGEST"
 
-# Kiểm tra độc lập qua registry, không chỉ metadata file
+# Independent registry check, not just local metadata file
 REMOTE_DIGEST="$(
   docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG" \
     --format '{{ json .Manifest }}' | jq -r '.digest'
@@ -1001,36 +1001,36 @@ cosign verify "$IMAGE@$REMOTE_DIGEST" \
   --certificate-oidc-issuer "$EXPECTED_ISSUER"
 ~~~
 
-Tất cả lệnh trên là **có điều kiện**: cần exact signer identity/issuer, Sigstore access, quyền push/attach signatures và tiêu chí approval thật. `test` thất bại có exit code khác 0; khi dùng pipeline, **giữ `set -euo pipefail` và không bỏ qua lỗi**.
+All commands above are **conditional**: they require exact signer identity/issuer, Sigstore reachability, push/signature-attach rights, and real approval criteria. A failing `test` exits non-zero; in pipelines, **keep `set -euo pipefail` and never ignore errors**.
 
-**Đừng thực hiện sign/promotion trong một laptop shell không có OIDC rồi kết luận keyless signing bị hỏng.** Luồng ký keyless thuộc môi trường CI có danh tính workload tin cậy; dùng tổ chức secret/KMS hoặc runner OIDC theo thiết kế.
+**Do not run keyless signing/promotion in a laptop shell lacking OIDC and conclude keyless signing is broken.** Keyless signing belongs in CI environments with trusted workload identities; use organization secrets/KMS or runner OIDC as designed.
 
-## 14. GitHub Actions: một workflow build, test, scan, sign và publish cùng digest
+## 14. GitHub Actions: One Workflow to Build, Test, Scan, Sign, and Publish the Same Digest
 
-Workflow minh họa sau đây:
+This illustrative workflow:
 
-- Trigger trên `main` đã được bảo vệ và chấp thuận code review.
-- Build **một image** `linux/amd64`, push candidate tag **chưa phải release**.
-- Lấy digest từ `docker/build-push-action`; dùng chính digest cho smoke test và scan Docker Scout.
-- Kiểm tra metadata provenance/SBOM đã được tạo; test/scanner lỗi thì dừng trước chữ ký.
-- Dùng Cosign keyless với OIDC để ký và tự verify đúng workflow identity.
-- Dùng `imagetools create` để đặt release tag **không build lại**; so cả metadata digest và registry-resolved digest.
-- Xuất bản ghi `image@sha256:D` vào CI job summary để deploy có kiểm soát.
+- Triggers on `main` protected by code review.
+- Builds **one** `linux/amd64` image and pushes a candidate tag (**not yet a release**).
+- Captures the digest from `docker/build-push-action`; passes that exact digest to smoke testing and Docker Scout scanning.
+- Verifies provenance/SBOM metadata were created; stops before signing if tests/scanners fail.
+- Uses keyless Cosign with OIDC to sign and verify the exact workflow identity.
+- Uses `imagetools create` to apply the release tag **without rebuilding**, checking both metadata digest and registry-resolved digest.
+- Writes `image@sha256:D` to the CI job summary for controlled deployment.
 
-### 14.1. Điều kiện trước khi dùng
+### 14.1. Prerequisites Before Using
 
-**Bắt buộc thay:**
+**Must replace:**
 
-- Repository mẫu `example-org/same-artifact-demo` thành tên GitHub repository thật.
-- `IMAGE` thành `ghcr.io/<owner>/<image>` mà workflow có quyền ghi.
-- `EXPECTED_IDENTITY` thành **đường dẫn chính xác** đến workflow trong repository thật.
-- Phạm vi `packages: write`/GHCR permissions; bảo đảm `GITHUB_TOKEN` được phép push package.
-- Scanner/organization policy có thể yêu cầu Docker Scout activation/auth/plan phù hợp.
-- Tag names, release approvals và branch protection theo tổ chức.
+- Sample repo `example-org/same-artifact-demo` with your real GitHub repository name.
+- `IMAGE` with `ghcr.io/<owner>/<image>` writable by the workflow.
+- `EXPECTED_IDENTITY` with the **exact path** to the workflow in the real repository.
+- `packages: write`/GHCR permissions; verify `GITHUB_TOKEN` can push packages.
+- Scanner/org policies may require Docker Scout activation/auth/plan setup.
+- Tag naming, release approvals, and branch protections per organization policy.
 
-**Giới hạn của ví dụ:** scan gate bên dưới chặn **fixable critical/high CVEs** theo Docker Scout. Production thường cần chính sách mạnh hơn (KEV/EPSS, license, secrets, compliance, builder trust, provenance validation, per-platform matrix). Mọi GitHub Actions `uses: ...@vN` trong ví dụ nên được **pin bằng full commit SHA đã duyệt** trước khi áp vào production; version tags có thể di chuyển.
+**Example limitations:** the scan gate below blocks **fixable critical/high CVEs** via Docker Scout. Production usually demands stricter rules (KEV/EPSS, licenses, secrets, compliance, builder trust, provenance validation, per-platform matrices). Pin all `uses: ...@vN` GitHub Actions to **reviewed full commit SHAs** before production; version tags can move.
 
-### 14.2. Workflow .github/workflows/release.yml
+### 14.2. Workflow `.github/workflows/release.yml`
 
 ~~~yaml
 name: single-artifact-release
@@ -1040,8 +1040,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Một job cho dễ theo dõi, với permission có giới hạn rõ.
-# Production có thể tách các jobs để giới hạn id-token/push.
+# Single job for readability, with explicitly bounded permissions.
+# Production may split jobs to further isolate id-token/push rights.
 permissions:
   contents: read
   packages: write
@@ -1085,8 +1085,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # CHỈ MỘT build/push của release candidate.
-      # Chưa gắn release tag, chưa ký.
+      # ONLY ONE build/push of the release candidate.
+      # Not yet release-tagged or signed.
       - name: Build candidate once, attach SBOM and provenance
         id: build
         uses: docker/build-push-action@v7
@@ -1111,7 +1111,7 @@ jobs:
           echo "DIGEST=$DIGEST" >> "$GITHUB_ENV"
           echo "REF=$IMAGE@$DIGEST" >> "$GITHUB_ENV"
 
-      # Test runtime đúng OCI digest đã được push.
+      # Runtime-test the exact pushed OCI digest.
       - name: Smoke test the pushed image (not a rebuild)
         shell: bash
         run: |
@@ -1158,8 +1158,8 @@ jobs:
           jq -e 'type == "object" and length > 0' \
             sbom.spdx.json > /dev/null
 
-      # Scanner đọc chính registry digest, không dùng local:latest.
-      # Docker Scout policy có thể yêu cầu account/org setup bổ sung.
+      # Scanner reads exact registry digest, never local:latest.
+      # Docker Scout policy may require additional account/org setup.
       - name: Security gate - fixable critical/high CVEs
         uses: docker/scout-action@v1.26.0
         with:
@@ -1169,9 +1169,9 @@ jobs:
           only-fixed: true
           exit-code: true
 
-      # Các gate thêm của tổ chức: integration tests,
+      # Additional org gates: integration tests,
       # license/policy/VEX/provenance/trusted builder, approvals...
-      # Phải triển khai thật nếu được yêu cầu; comments không là gate.
+      # Must be genuinely implemented if required; comments are not gates.
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v4.1.2
@@ -1210,21 +1210,21 @@ jobs:
             --tag "$IMAGE:$RELEASE_TAG" \
             "$REF"
 
-          # Digest từ publish operation
+          # Digest from publish operation
           PROMOTED="$(
             jq -r '."containerimage.descriptor".digest // empty' \
               promoted-metadata.json
           )"
           test "$PROMOTED" = "$DIGEST"
 
-          # Digest thực được registry trả khi resolve release tag
+          # Actual digest returned by registry when resolving release tag
           RESOLVED="$(
             docker buildx imagetools inspect "$IMAGE:$RELEASE_TAG" \
               --format '{{ json .Manifest }}' | jq -r '.digest'
           )"
           test "$RESOLVED" = "$DIGEST"
 
-          # Chữ ký đã verify vẫn gắn đúng artifact đang release
+          # Verified signature remains bound to exact released artifact
           cosign verify "$IMAGE@$RESOLVED" \
             --certificate-identity "$EXPECTED_IDENTITY" \
             --certificate-oidc-issuer "$EXPECTED_ISSUER" > /dev/null
@@ -1238,264 +1238,264 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 ~~~
 
-### 14.3. Vì sao các gates theo đúng thứ tự này?
+### 14.3. Why This Exact Gate Ordering Matters
 
-| Bước | Điểm chặn | Nếu thất bại |
+| Step | Gate Point | On Failure |
 | --- | --- | --- |
-| Source test/vet | Trước build | Chưa tạo candidate |
-| Build + push | Tạo digest D | Không có artifact hợp lệ |
-| Validate digest | Định danh artifact | Không có `REF` để kiểm tra |
-| Smoke test image@D | Kiểm tra image **đã push** | Không ký hoặc công bố release |
-| Build evidence inspect | SBOM/provenance có tồn tại | Không tiếp tục đến sign |
-| Docker Scout gate | Fixable critical/high CVEs | Fail job, giữ candidate để điều tra |
-| Sign image@D | Cấp cryptographic release identity | Không được publish |
-| Verify exact CI identity | Chống ký nhầm workflow/ref | Không được publish |
-| Promote không rebuild | Release tag trỏ về D | Nếu digest đổi, fail release |
-| Registry resolve + signature verify | Kiểm tra kết quả công bố | Không dùng tag đó để deploy |
-| Runtime deploy image@D | Gói đang chạy đúng artifact | Health monitoring, rollback bằng digest |
+| Source test/vet | Pre-build | No candidate created |
+| Build + push | Produces digest D | No valid artifact |
+| Validate digest | Identifies artifact | No `REF` to inspect |
+| Smoke test `image@D` | Tests **pushed** image | Never sign or publish release |
+| Build evidence inspect | SBOM/provenance exist | Do not proceed to signing |
+| Docker Scout gate | Fixable critical/high CVEs | Fail job, keep candidate for triage |
+| Sign `image@D` | Grants cryptographic release identity | Do not publish |
+| Verify exact CI identity | Guards against signing from wrong workflow/ref | Do not publish |
+| Promote without rebuild | Release tag points to D | If digest changed, fail release |
+| Registry resolve + signature verify | Confirms published outcome | Never deploy that tag |
+| Runtime deploy `image@D` | Running workload matches exact artifact | Health monitoring, digest rollback |
 
-**Bước kiểm tra attestations trong workflow mới kiểm tra chúng tồn tại và có cấu trúc JSON object, chưa phải SLSA builder trust policy hoàn chỉnh.** Để đạt yêu cầu compliance, phải thêm **real policy validation** cho source commit, builder ID, SLSA predicate/subject, SBOM completeness và signed attestations khi cần. Không được quảng bá sample workflow như một chuỗi cung ứng production đã audit.
+**The workflow's attestation check verifies only JSON presence and object structure, not a full SLSA builder trust policy.** For compliance, add **real policy validation** checking source commit, builder ID, SLSA predicate/subject, SBOM completeness, and signed attestations where required. Never advertise the sample workflow as a fully audited production supply chain.
 
-### 14.4. Lý do dùng --push thay vì --load
+### 14.4. Why `--push` Instead of `--load`
 
-`--push` lưu OCI manifest/index và attestations tại registry, tạo digest mà các bước tiếp theo có thể đọc trên cùng artifact. Một image local được nạp qua `--load` vào classic image store có thể không giữ đầy đủ multi-platform index và attestations. `docker image inspect .Id` ở runner không phải giải pháp thay cho registry digest.
+`--push` stores the OCI manifest/index and attestations in the registry, yielding a digest downstream steps can read on the exact same artifact. A local image loaded via `--load` into a classic image store may not preserve multi-platform indexes and attestations. `docker image inspect .Id` on a runner does not substitute for the registry digest.
 
-### 14.5. Khi thêm kiểm thử tích hợp thực
+### 14.5. Adding Real Integration Tests
 
-Nếu có database và broker:
+With a database and broker:
 
-- Khởi động các dependencies trong **ephemeral test network/project**.
-- Dùng **`$REF` đã lấy từ build output**, không build lại trong Compose.
-- Cung cấp test credentials từ CI secret manager; không dùng production secrets.
-- Chạy migration/test suite và kiểm tra kết quả bằng exit code.
-- Cleanup containers/volumes chỉ trong namespace test, không `docker system prune` toàn host.
-- Bảo đảm artifact `D` đã qua integration test trước ký và publish.
+- Start dependencies inside an **ephemeral test network/project**.
+- Use **`$REF` captured from build output**—never rebuild inside Compose.
+- Supply test credentials from the CI secret manager; never use production secrets.
+- Run migrations/test suites and check exit codes.
+- Clean up containers/volumes strictly within the test namespace; never run host-wide `docker system prune`.
+- Ensure artifact `D` passes integration tests before signing and publishing.
 
-Ví dụ Compose integration test nên khai báo `image: ${CANDIDATE_IMAGE:?}` thay vì `build:`; CI truyền `CANDIDATE_IMAGE="$REF"`. `docker compose up --no-build` bảo đảm Compose không âm thầm rebuild service image, nhưng vẫn phải xem các services khác và runtime configuration.
+Compose integration files should declare `image: ${CANDIDATE_IMAGE:?}` instead of `build:`; CI passes `CANDIDATE_IMAGE="$REF"`. `docker compose up --no-build` prevents Compose from silently rebuilding the service image, though other services and runtime config must still be checked.
 
-### 14.6. Khi thêm multi-platform build
+### 14.6. Adding Multi-Platform Builds
 
-Đổi:
+Changing:
 
 ~~~yaml
 platforms: linux/amd64,linux/arm64
 ~~~
 
-**không đủ để gọi cả image đã được kiểm thử** nếu smoke test chỉ chạy amd64. Cần:
+**is not enough to call the whole image tested** if smoke tests ran only on amd64. You must:
 
-- Matrix test **per-platform** trên native runners hoặc các môi trường có khả năng phù hợp.
-- Mọi test job đều nhận **cùng index digest D**, chọn platform cụ thể khi pull/run.
-- Ghi nhận platform manifest digest `A`/`B` và test result theo `linux/amd64`/`linux/arm64`.
-- Scanner/policy quét mọi platform bắt buộc, kiểm tra index attestations.
-- Bước sign/publish chạy **sau khi tất cả matrix jobs pass**.
-- Nếu dùng distributed per-platform builds, merge index xong mới lấy **final index digest D**, rồi xác minh test coverage của từng manifest trong index đó.
+- Run a **per-platform** test matrix on native runners or capable environments.
+- Pass **the same index digest D** to every test job, pulling/running the specific platform.
+- Record platform manifest digests `A`/`B` and test verdicts per `linux/amd64`/`linux/arm64`.
+- Scan every required platform and inspect index attestations.
+- Run signing/publishing **only after all matrix jobs pass**.
+- If using distributed per-platform builds, merge the index first to get the **final index digest D**, then verify test coverage of every manifest inside that index.
 
-Một build thành công với QEMU không thay smoke/integration testing trên hardware ARM64 thật cho ứng dụng quan trọng.
+A green QEMU build does not replace real ARM64 hardware smoke/integration testing for critical workloads.
 
-## 15. Troubleshooting: vì sao “đã scan PASS” nhưng artifact phát hành khác?
+## 15. Troubleshooting: Why Did Scanning PASS Yet the Released Artifact Differ?
 
-| Triệu chứng | Nguyên nhân có thể | Cách chứng minh và khắc phục |
+| Symptom | Possible Cause | Proof and Fix |
 | --- | --- | --- |
-| Scanner PASS nhưng production có package khác | Test/scan A, deploy B bằng mutable tag | So digest từ build/test/scan với deployment |
-| CI test chạy đúng app nhưng release image bị lỗi | Pipeline rebuild image ở publish stage | Bỏ rebuild, promote original digest |
-| Hai build cùng commit có digest khác | Base tag/dependency/time/BuildKit settings/exporter khác | Pin inputs, lưu provenance; không giả định reproducible |
-| `docker image inspect .Id` không giống digest trong metadata | Config digest khác OCI manifest/index digest | Dùng build output/registry `imagetools inspect` |
-| Candidate tag bị ghi đè | Registry cho mutable tag và nhiều workflows | Ghi digest ngay sau build, dùng immutable commit/release refs |
-| Scanner chỉ quét cache local | Không ép registry hoặc dùng `:latest` | `registry://image@D`, log exact subject |
-| Scanner báo findings nhưng job vẫn xanh | Bước chỉ report, không bật exit-code | Dùng security gate thực, kiểm tra exit status |
-| Scanner timeout nhưng job vẫn ký | `continue-on-error`, `|| true` hoặc fallback | Fail closed nếu status ERROR/UNKNOWN |
-| Candidate quét PASS nhưng license policy FAIL | Không có license gate hoặc license exception thiếu | Tách report/vulnerability/license policy với approvals |
-| SBOM có nhưng package thật không được liệt kê | Scanner thiếu scope native deps/stage/platform | Kiểm tra SBOM completeness, runtime inventory |
-| `imagetools inspect` không thấy provenance | Store/exporter/attestation support, build flags | `--push`, Buildx version, OCI index/registry |
-| `provenance mode=max` có token | Secret truyền qua build args | Revoke/rotate, dùng BuildKit secret mounts |
-| `cosign verify` báo no signatures | Chưa ký, sai digest, registry không giữ referrers | Kiểm tra signing step và exact digest |
-| Signature hợp lệ nhưng workflow identity sai | CI path/ref/fork khác approved release | Xác minh certificate identity/issuer; không dùng wildcard |
-| Signature đúng nhưng scan gate chưa chạy | Sign step chạy trước gate/conditional sai | Đưa signing sau mọi required checks |
-| Release tag trỏ digest khác | `imagetools create` đổi index hoặc race | So metadata + registry-resolved digest, block |
-| Single-platform manifest biến thành index khi retag | `imagetools create` mặc định prefer index | Dùng `--prefer-index=false` khi phù hợp; verify digest |
-| Mirror image xong mất Cosign signature | Tool không copy OCI referrers/legacy signature | Copy signature metadata, verify tại đích |
-| Mirror image có digest khác | Media type/recompression/index transform | Treat as new artifact hoặc sửa copy process |
-| Một platform image không được test | CI chỉ smoke test amd64 | Per-platform matrix, gating final index digest |
-| `docker pull image@D` báo manifest unknown | Registry thiếu digest/GC/token sai | Kiểm tra registry retention/reference, IAM |
-| Release tag được tạo dù security policy fail | `always()`, điều kiện job sai hoặc manual tag | Bảo vệ promotion permission, branch/env approvals |
-| CI ký được nhưng deploy vẫn unsigned | Kubernetes/Compose không tự enforce signature | Admission/predeploy verify exact digest |
-| Compose vẫn chạy bản cũ | `image:` dùng tag hoặc chưa update env/recreate | Kiểm tra model và runtime `.Config.Image` |
-| Buildx `--load` không có SBOM/provenance | Classic Docker image store không giữ index như registry | Push OCI artifacts đến registry, inspect ở đó |
-| Runner amd64 test được nhưng ARM64 deploy lỗi | Khác CPU/ABI, ARM variant thiếu test | Smoke/integration native ARM64, kiểm tra ELF/platform |
-| Release CVE xuất hiện sau nhiều tuần | Advisory database thay đổi | Rescan deployed image digest, triage/patch/rebuild |
+| Scanner PASSes yet production has different packages | Tested/scanned A, deployed B via mutable tag | Compare build/test/scan digests against deployment |
+| CI tested right app yet release image fails | Pipeline rebuilt image in publish stage | Remove rebuild; promote original digest |
+| Two builds from same commit have different digests | Base tag/deps/time/BuildKit settings/exporter changed | Pin inputs, keep provenance; do not assume reproducibility |
+| `docker image inspect .Id` mismatches metadata digest | Config digest differs from OCI manifest/index digest | Use build output / registry `imagetools inspect` |
+| Candidate tag overwritten | Mutable registry tags + concurrent workflows | Capture digest right after build; use immutable commit/release refs |
+| Scanner checked only local cache | Did not enforce registry or used `:latest` | Use `registry://image@D` and log exact subject |
+| Scanner reported findings yet job stayed green | Step was report-only without exit-code enforcement | Enable real security gate and check exit code |
+| Scanner timed out yet job still signed | `continue-on-error`, `|| true`, or fallback | Fail closed on ERROR/UNKNOWN |
+| Candidate scan PASSed yet license policy FAILED | Missing license gate or expired waiver | Separate report, vulnerability, and license policy with approvals |
+| SBOM exists yet misses real packages | Scanner missed native deps/stage/platform scope | Check SBOM completeness and runtime inventory |
+| `imagetools inspect` shows no provenance | Store/exporter/attestation support or build flags | Use `--push`, check Buildx version and OCI index/registry |
+| `provenance mode=max` leaks token | Secret passed in build args | Revoke/rotate; switch to BuildKit secret mounts |
+| `cosign verify` reports no signatures | Unsigned, wrong digest, or registry dropped referrers | Check signing step and exact digest |
+| Valid signature yet wrong workflow identity | Different CI path/ref/fork than approved release | Verify certificate identity/issuer; ban wildcards |
+| Valid signature yet scan gate skipped | Signing ran before gate or wrong conditional | Move signing downstream of all mandatory checks |
+| Release tag points to different digest | `imagetools create` altered index or race | Compare metadata + registry-resolved digest; block |
+| Single-platform manifest turned into index on retag | `imagetools create` prefers index by default | Use `--prefer-index=false` where appropriate; verify digest |
+| Mirroring image dropped Cosign signature | Copy tool ignored OCI referrers/legacy signatures | Mirror signature metadata and re-verify at destination |
+| Mirrored image has different digest | Media type/recompression/index conversion | Treat as new artifact or fix copy tool |
+| One platform never tested | CI smoke-tested only amd64 | Run per-platform matrix gating final index digest |
+| `docker pull image@D` reports manifest unknown | Digest missing/GC'd in registry or wrong IAM | Check registry retention, reference, IAM |
+| Release tag created despite security policy failure | `always()`, broken job condition, or manual tagging | Lock promotion permissions, branch/env approvals |
+| CI signed image yet unsigned images deploy | Kubernetes/Compose does not enforce signatures by default | Add admission/pre-deploy digest + signature verification |
+| Compose still runs old version | `image:` used tag or env/recreate skipped | Inspect model and runtime `.Config.Image` |
+| Buildx `--load` lacks SBOM/provenance | Classic Docker image store does not store indexes like registries | Push OCI artifacts to registry and inspect there |
+| amd64 runner passes while ARM64 deploy fails | CPU/ABI mismatch; ARM variant untested | Run native ARM64 smoke/integration tests; inspect ELF/platform |
+| Release CVE appears weeks later | Advisory database updated | Rescan deployed image digests; triage/patch/rebuild |
 
-### 15.1. Điều tra bằng đúng ba mã digest
+### 15.1. Investigating with Three Exact Digests
 
-Một incident nên thu thập:
+During an incident, collect:
 
 ~~~text
-D_build     = digest đầu ra Buildx push
-D_release   = digest registry trả khi resolve release tag
-D_deployed  = digest đã ghi trong deployment release record
+D_build     = digest output by Buildx push
+D_release   = digest returned by registry when resolving the release tag
+D_deployed  = digest recorded in deployment release record
 ~~~
 
-Mục tiêu bình thường:
+Normal invariant:
 
 ~~~text
 D_build == D_release == D_deployed
 ~~~
 
-Nếu không, khoanh vùng:
+If violated, narrow down:
 
 - `D_build != D_release`: promotion/manifest rewrite/concurrency/mutable tag.
-- `D_release != D_deployed`: deployment đang dùng tag khác, release record cũ hoặc runtime không được cập nhật.
-- Các digest bằng nhau nhưng app lỗi: xem config, secrets, database, resources, platform, runtime health; **artifact đúng không đảm bảo môi trường đúng**.
+- `D_release != D_deployed`: deployment points to another tag, stale release record, or runtime failed to update.
+- All digests match yet app fails: inspect config, secrets, database, resources, platform, runtime health; **the right artifact does not guarantee a healthy environment**.
 
-**Không đổi release tag trên production trong lúc điều tra** nếu chưa có phê duyệt và phương án rollback. Hãy lưu immutable references và registry audit logs trước.
+**Never alter production release tags mid-investigation** without approvals and a rollback plan. Preserve immutable references and registry audit logs first.
 
-### 15.2. Chẩn đoán từng tầng
+### 15.2. Layered Diagnosis Flowchart
 
 ~~~mermaid
 flowchart TD
-    F["Release verification FAILED"] --> D{"Build/push digest hợp lệ?"}
-    D -->|Không| B["Buildx metadata/exporter/registry auth"]
-    D -->|Có| TEST{"Đúng image@D đã smoke/integration test?"}
-    TEST -->|Không| T["Thay tag/local build bằng digest D"]
-    TEST -->|Có| S{"Scan đúng registry://image@D?"}
-    S -->|Không| SC["Scan subject/error handling/policy"]
-    S -->|Có| E{"SBOM/provenance và policy đạt?"}
-    E -->|Không| P["Builder identity/schema/coverage"]
-    E -->|Có| SIGN{"Signature verify đúng identity?"}
-    SIGN -->|Không| SIG["Sign/trust roots/issuer/referrers"]
-    SIGN -->|Có| TAG{"Promoted digest có vẫn = D?"}
-    TAG -->|Không| COPY["Manifest conversion/race/copy metadata"]
-    TAG -->|Có| RUN{"Deploy image@D và health OK?"}
-    RUN -->|Không| RT["Runtime configs/platform/resources/rollback"]
-    RUN -->|Có| OK["Release PASS; lưu audit evidence"]
+    F["Release verification FAILED"] --> D{"Build/push digest valid?"}
+    D -->|No| B["Check Buildx metadata/exporter/registry auth"]
+    D -->|Yes| TEST{"Exact image@D smoke/integration tested?"}
+    TEST -->|No| T["Replace tag/local build with digest D"]
+    TEST -->|Yes| S{"Scanned exact registry://image@D?"}
+    S -->|No| SC["Fix scan subject/error handling/policy"]
+    S -->|Yes| E{"SBOM/provenance and policy passed?"}
+    E -->|No| P["Check builder identity/schema/coverage"]
+    E -->|Yes| SIGN{"Signature verified exact identity?"}
+    SIGN -->|No| SIG["Check sign/trust roots/issuer/referrers"]
+    SIGN -->|Yes| TAG{"Promoted digest still = D?"}
+    TAG -->|No| COPY["Check manifest conversion/race/copy metadata"]
+    TAG -->|Yes| RUN{"Deployed image@D and health OK?"}
+    RUN -->|No| RT["Check runtime configs/platform/resources/rollback"]
+    RUN -->|Yes| OK["Release PASS; save audit evidence"]
 ~~~
 
-**Đừng nới policy để giải quyết một lỗi kỹ thuật.** Nếu registry tạm unavailable, scanner không truy cập advisory DB hoặc cosign không verify được signer, đừng chọn “skip” như trạng thái thành công.
+**Never relax policy to work around a technical failure.** If a registry is temporarily unreachable, the scanner cannot reach the advisory DB, or Cosign cannot verify a signer, never treat "skip" as a pass.
 
-## 16. Ba tình huống TOCTOU thường gặp
+## 16. Three Common TOCTOU Scenarios
 
-### 16.1. Tag được thay giữa scan và deploy
+### 16.1. Tag Swapped Between Scan and Deploy
 
 ~~~text
-09:00  scanner đọc example/api:stable → digest A → PASS
-09:03  pipeline khác push stable → digest B
-09:05  deploy đọc example/api:stable → digest B
+09:00  scanner reads example/api:stable → digest A → PASS
+09:03  another pipeline pushes stable → digest B
+09:05  deploy pulls example/api:stable → digest B
 ~~~
 
-Không hề có scan của `B` trong pipeline vừa cho phép deploy. Biện pháp: **resolve và giữ `A` ngay đầu release**, dùng `@A` cho scan/sign/deploy; tag chỉ làm alias sau kiểm tra.
+No scan ever ran on `B` inside the pipeline that allowed deployment. Mitigation: **resolve and freeze `A` at the start of release**, using `@A` for scan/sign/deploy; use tags solely as post-verification aliases.
 
-### 16.2. Cùng commit nhưng pull base image khác
+### 16.2. Same Commit Yet Different Base Image Pulled
 
 ~~~text
-Job test:       FROM runtime:stable  → base digest X → image digest A
-Job publish:    FROM runtime:stable  → base digest Y → image digest B
-Git SHA:        không đổi
+Test job:     FROM runtime:stable  → base digest X → image digest A
+Publish job:  FROM runtime:stable  → base digest Y → image digest B
+Git SHA:      unchanged
 ~~~
 
-Về thực chất đã xuất bản một artifact khác. Giải pháp: **không rebuild tại publish**; pin base digest/lockfile để cải thiện reproducibility của các **build mới**, nhưng vẫn dùng một artifact khi release.
+This effectively shipped a different artifact. Mitigation: **never rebuild at publish**; pin base digests/lockfiles to improve reproducibility of **new builds**, while promoting one immutable artifact per release.
 
-### 16.3. Release tag gắn đúng digest nhưng scanner không có policy gate
+### 16.3. Release Tag Matches Digest Yet Scanner Lacks a Policy Gate
 
 ~~~text
 Build image D → scanner reports 3 critical CVEs (exit 0)
-             → sign D
-             → release D
+              → sign D
+              → release D
 ~~~
 
-Có thể mọi digest đều khớp nhưng quy trình **không đạt tiêu chí bảo mật**. Giải pháp: require scanner exit code/policy verdict và fail closed; một release đúng artifact chưa chắc được phép release.
+Every digest matches, yet the flow **violated security criteria**. Mitigation: enforce scanner exit codes/policy verdicts and fail closed; artifact consistency alone does not make an image releasable.
 
-## 17. CI authorization và bảo vệ chuỗi cung ứng của chính pipeline
+## 17. CI Authorization and Securing the Pipeline's Own Supply Chain
 
-### 17.1. Bảo vệ nguồn Git và workflows
+### 17.1. Protect Git Source and Workflows
 
-- Bảo vệ `main` bằng required code review, status checks và hạn chế direct pushes.
-- Hạn chế người có thể sửa `.github/workflows/release.yml` và policies.
-- Pin third-party Actions theo **full commit SHA**, không chỉ version tags.
-- Không cho forked PR untrusted có quyền push registry hoặc ký production image.
-- Dùng protected environments/approvals khi publish production release.
-- Giảm quyền token theo từng job; ở demo dùng `contents: read`, `packages: write`, `id-token: write` trong một job cho dễ học, production có thể tách build/quarantine và sign/publish.
+- Protect `main` with required code reviews, status checks, and restricted direct pushes.
+- Restrict who can edit `.github/workflows/release.yml` and policies.
+- Pin third-party Actions by **full commit SHA**, not just version tags.
+- Never allow untrusted fork PRs to push to release registries or sign production images.
+- Use protected environments/approvals when publishing production releases.
+- Scope token permissions per job; the demo combines `contents: read`, `packages: write`, and `id-token: write` in one job for readability, whereas production can split build/quarantine from sign/publish.
 
-### 17.2. Quyền ký không phải quyền build
+### 17.2. Signing Authority Is Not Build Authority
 
-Một CI runner có thể **build candidate** nhưng không được **ký release**. Việc tách vai trò giúp giảm thiểu tình huống mọi build thất bại/không phê duyệt vẫn mang signature của production signer.
+A CI runner may **build candidates** without holding permission to **sign releases**. Role separation limits the risk of failed or unapproved builds ever receiving a production signature.
 
-| Vai trò CI | Quyền cần | Không nên có |
+| CI Role | Needed Permissions | Should Never Hold |
 | --- | --- | --- |
 | Source test job | Read source, test dependencies | Registry release push, signing OIDC |
-| Candidate build job | Push candidate namespace, read base registry | Release tag write, production deployment |
-| Scan/policy job | Read candidate by digest, access scanner/policy | Không cần private signing key |
-| Signing job | OIDC/signing identity và registry signature write, **chỉ sau gates** | Không chạy mã untrusted input tùy ý |
-| Promotion job | Chỉ được đặt immutable release tag sau approval | Không rebuild hoặc sửa arbitrary image |
-| Deployment job | Pull approved image@digest, deploy permission | Không cần quyền push/overwrite registry |
+| Candidate build job | Push candidate namespace, read base registry | Release tag writes, production deployment |
+| Scan/policy job | Read candidate by digest, access scanner/policy | Private signing keys |
+| Signing job | OIDC/signing identity and signature write, **post-gates only** | Arbitrary untrusted input execution |
+| Promotion job | Set immutable release tag only after approval | Rebuild or mutate arbitrary images |
+| Deployment job | Pull approved `image@digest`, deploy permission | Registry push/overwrite rights |
 
-**Chú ý:** mô hình phân quyền này là định hướng kiến trúc. GitHub Actions/GHCR permissions có phạm vi riêng; không phải mọi tổ chức đều có thể đặt package-level permissions chi tiết theo cùng cách. Cần kiểm tra IAM/platform thực tế.
+**Note:** this permission split is an architectural guide. GitHub Actions/GHCR scoping has platform specifics; not every system configures per-package permissions identically. Verify actual IAM/platform behavior.
 
-### 17.3. Signer identity phải khớp release workflow
+### 17.3. Signer Identity Must Match the Release Workflow
 
-Với Sigstore keyless, certificate identity có thể chứa repo, workflow path và ref:
+With keyless Sigstore, certificate identity includes repo, workflow path, and ref:
 
 ~~~text
 https://github.com/example-org/same-artifact-demo/.github/workflows/release.yml@refs/heads/main
 ~~~
 
-Nếu release workflow đổi tên, chuyển branch hoặc repository, verification policy phải được cập nhật có review. Không đặt `--certificate-identity-regexp=.*` để vượt lỗi, vì điều đó chấp nhận signer không đáp ứng approved workflow policy.
+If the release workflow is renamed, moved across branches, or moved to another repository, update verification policies through review. Never set `--certificate-identity-regexp=.*` to bypass errors, as that accepts signers outside approved release workflows.
 
-### 17.4. Build arguments, secrets và publish metadata
+### 17.4. Build Arguments, Secrets, and Published Metadata
 
-- Không đưa token/password qua Dockerfile `ARG`/`ENV` hoặc command line.
-- Dùng BuildKit secrets và các secret management controls của CI.
-- Khi provenance `mode=max`, **review kỹ dữ liệu công bố** vì build arg values có thể xuất hiện trong metadata.
-- SBOM/provenance có thể chứa source paths, revision hoặc package inventory nhạy cảm; xác định công khai/private registry theo chính sách.
-- Không đưa credentials vào test failure screenshots/logs/exception text và pipeline summary.
+- Never pass tokens/passwords via Dockerfile `ARG`/`ENV` or CLI flags.
+- Use BuildKit secrets and CI secret management controls.
+- With provenance `mode=max`, **audit published metadata carefully** since build arg values may appear.
+- SBOMs/provenance can expose source paths, revisions, or private package inventories; align registry visibility with policy.
+- Never expose credentials in test failure screenshots, logs, exception messages, or pipeline summaries.
 
-### 17.5. Policy exceptions cũng phải có lifecycle
+### 17.5. Policy Exceptions Also Need a Lifecycle
 
-Một CVE ngoại lệ cần thông tin: owner, lý do, phạm vi artifact/version, mức rủi ro, thời hạn, compensating controls và người duyệt. Không dùng ignore rule toàn repo không thời hạn để làm scanner PASS.
+A CVE waiver needs: owner, rationale, artifact/version scope, risk rating, expiration date, compensating controls, and approver. Never add repo-wide permanent ignore rules just to turn a scanner green.
 
-Khi CVE severity/advisory hoặc exploitability thay đổi, exception cần được đánh giá lại. Tự tạo exemption trong CI khi scanner fail là phá security gate.
+When CVE severity, advisories, or exploitability shift, re-evaluate exceptions. Automatically granting waivers inside CI upon scanner failure subverts the security gate.
 
-## 18. Kiểm soát dependency, cache và reproducibility
+## 18. Controlling Dependencies, Cache, and Reproducibility
 
-**Build once** ngăn lỗi “test A nhưng publish B” trong một release run. Nó **không thay thế reproducible builds** và không đảm bảo source sạch.
+**Build once** prevents "test A, publish B" within a single release run. It **does not replace reproducible builds** and does not guarantee clean source.
 
-### 18.1. Những đầu vào có thể làm build khác
+### 18.1. Inputs That Can Vary Between Builds
 
-| Input | Rủi ro khi không cố định | Kiểm soát |
+| Input | Risk When Unpinned | Control |
 | --- | --- | --- |
-| `FROM image:latest` | Base image đổi giữa builds | Pin base image `@sha256:` theo platform policy |
-| OS package installation | Package repository có version mới | Package pinning/snapshot repository |
-| Go/npm/pip/Maven deps | Dependency resolution có thể thay | Lockfiles, checksum verification |
-| BuildKit/frontend version | Tạo output khác | Record toolchain/Buildx/BuildKit versions |
-| Compiler/linker flags | Thay binary/CPU compatibility | Controlled build parameters |
-| `SOURCE_DATE_EPOCH`/timestamps | Non-deterministic metadata | Reproducibility settings có chủ đích |
-| Build cache | Stale or different steps | Kiểm tra cache provenance, không dùng cache làm trust proof |
-| Architecture | amd64 và arm64 khác ELF/layers | Per-platform test và SBOM |
-| Secrets/CI env | Có thể thay build behavior | Secret mounts, avoid embedding into artifact |
+| `FROM image:latest` | Base image drifts across builds | Pin base image `@sha256:` per platform policy |
+| OS package installation | Package repo serves newer versions | Package pinning / snapshot repositories |
+| Go/npm/pip/Maven deps | Dependency resolution shifts | Lockfiles, checksum verification |
+| BuildKit/frontend version | Produces different output | Record toolchain/Buildx/BuildKit versions |
+| Compiler/linker flags | Alters binary/CPU compatibility | Controlled build parameters |
+| `SOURCE_DATE_EPOCH`/timestamps | Non-deterministic metadata | Intentional reproducibility settings |
+| Build cache | Stale or differing steps | Verify cache provenance; never treat cache as trust proof |
+| Architecture | amd64 and arm64 differ in ELF/layers | Per-platform testing and SBOM |
+| Secrets/CI env | Can alter build behavior | Secret mounts; avoid embedding in artifact |
 
-Cần phân biệt **digest reproducibility** và **release artifact identity**. Một artifact không reproducible hoàn toàn vẫn có thể được test/ký/deploy **nhất quán theo chính digest của nó**; ngược lại một reproducible build nhưng deployment dùng tag mutable vẫn có TOCTOU.
+Distinguish **digest reproducibility** from **release artifact identity**. Even a non-reproducible build can still be consistently tested, signed, and deployed **by its exact digest**; conversely, a reproducible build deployed via mutable tag still suffers TOCTOU.
 
-### 18.2. Cache không phải artifact release
+### 18.2. Cache Is Not a Release Artifact
 
-`docker buildx` hỗ trợ cache để tăng tốc build. Cache có thể chia sẻ giữa CI jobs theo policy, nhưng:
+`docker buildx` caches steps for speed. Cache can be shared across CI jobs per policy, yet:
 
-- Scan/test verdict áp cho **image digest**, không áp cho “cache key”.
-- BuildKit cache layer có thể được tái dùng dù workflow mới có input khác; phải kiểm tra build correctness.
-- Không dùng `docker buildx prune` để chữa một release digest mismatch.
-- Một local image `:candidate` còn trong runner không chứng minh registry `:candidate` vẫn trỏ tới nó.
+- Scan/test verdicts apply to an **image digest**, never a "cache key".
+- BuildKit cache layers may be reused even when new workflow inputs change; verify build correctness.
+- Never run `docker buildx prune` to solve a release digest mismatch.
+- A local `:candidate` image lingering on a runner does not prove registry `:candidate` still points to it.
 
-## 19. Runtime kiểm chứng và giám sát sau release
+## 19. Post-Release Runtime Verification and Monitoring
 
-Pipeline có thể chứng minh image **đã được test** trong môi trường CI, nhưng vẫn cần phát hiện lỗi ở production:
+Pipelines prove an image **passed tests** in CI, yet production monitoring remains vital to catch runtime faults:
 
-- Startup probe/readiness check theo ứng dụng.
-- HTTP 5xx, latency, throughput và worker queue lag.
-- CPU throttling, memory/OOM, disk và image pull failures.
-- TLS/certificates, secrets/config readiness.
-- Cấu hình database migration/connection pools.
-- Image drift: workload nào đã chạy một image digest ngoài allowlist.
-- Autoscaling, replica placement và rollout failures.
-- Bất thường về signatures/registry objects, tags bị overwrite.
+- Application startup probes and readiness checks.
+- HTTP 5xx rates, latency, throughput, and worker queue lag.
+- CPU throttling, memory/OOMs, disk pressure, and image pull failures.
+- TLS/certificates and secret/config readiness.
+- Database migration state and connection pools.
+- Image drift: detecting workloads running an unallowlisted image digest.
+- Autoscaling, replica placement, and rollout failures.
+- Anomalies in signatures, registry objects, or overwritten tags.
 
-### 19.1. Release ledger: record tối thiểu
+### 19.1. Release Ledger: Minimum Record
 
 ~~~yaml
 release_id: "rel-42"
@@ -1513,34 +1513,34 @@ promotion_digest_matches: true
 deployed_digest: "sha256:REAL_64_HEX_REQUIRED"
 ~~~
 
-Đây là **dữ liệu minh họa, không phải bằng chứng tự xác thực**. Trong thực tế, hệ thống release record cần có tamper-evident storage hoặc signed attestations, xác định ai được sửa verdict, giữ logs/artifacts và bảo vệ quyền thay deployment manifests.
+This is **illustrative data, not self-authenticating evidence**. Real release ledgers need tamper-evident storage or signed attestations, strict verdict edit controls, preserved logs/artifacts, and protected deployment manifests.
 
-### 19.2. Scanner PASS không vĩnh viễn
+### 19.2. A Passing Scan Is Not Permanent
 
-Một image digest D không đổi, nhưng advisory databases cập nhật. Chương trình vận hành nên **quét lại những digests đang triển khai**, mở incident/remediation theo mức độ rủi ro và rebuild phiên bản mới khi cần. Không tự đổi image D đã ký; tạo D2 rồi test/scan/sign/publish theo cùng quy trình.
+Digest D stays immutable while advisory databases evolve. Operations should **rescan currently deployed digests**, open incident/remediation tracking per risk level, and rebuild cleanly when needed. Never mutate a signed image D; produce D2 and send it through the same test/scan/sign/publish pipeline.
 
-## 20. Bài tập tư duy và lỗi cố ý
+## 20. Thought Exercises and Intentional Failure Cases
 
-### 20.1. Tình huống A: scanner và signer dùng hai tags
+### 20.1. Scenario A: Scanner and Signer Use Two Different Tags
 
 ~~~text
 scan ghcr.io/team/api:candidate-123
 sign ghcr.io/team/api:stable
 ~~~
 
-**Sai:** không có chứng cứ hai tags trỏ cùng digest tại đúng thời điểm. **Sửa:** lấy digest D từ build output rồi scan và sign `image@D` trực tiếp.
+**Flaw:** zero proof both tags point to the same digest at check time. **Fix:** capture digest D from build output, then scan and sign `image@D` directly.
 
-### 20.2. Tình huống B: source CI xanh nhưng binary chạy sai CPU
+### 20.2. Scenario B: Source CI Green Yet Binary Fails on Target CPU
 
 ~~~text
-go test ./... trên amd64 PASS
-image multi-platform gồm linux/amd64 + linux/arm64
-arm64 chạy lỗi exec format error
+go test ./... on amd64 PASSes
+multi-platform image includes linux/amd64 + linux/arm64
+arm64 fails with exec format error
 ~~~
 
-**Sai:** source tests không validate ARM64 image artifact. **Sửa:** per-platform smoke/integration tests cho image `@D` và kiểm tra ELF/manifest metadata.
+**Flaw:** source tests do not validate the ARM64 image artifact. **Fix:** per-platform smoke/integration tests on `image@D` and inspect ELF/manifest metadata.
 
-### 20.3. Tình huống C: scanner unavailable, workflow được cấu hình continue-on-error
+### 20.3. Scenario C: Scanner Unavailable with `continue-on-error` Set
 
 ~~~yaml
 - name: Security gate
@@ -1548,145 +1548,145 @@ arm64 chạy lỗi exec format error
   run: docker scout cves --exit-code "registry://$REF"
 ~~~
 
-**Sai:** scanner lỗi hoặc trả verdict fail mà pipeline vẫn có thể tiếp tục ký/publish. **Sửa:** bỏ `continue-on-error`, phân loại ERROR/UNKNOWN và fail closed.
+**Flaw:** scanner errors or failing verdicts still let the pipeline sign and publish. **Fix:** remove `continue-on-error`, classify ERROR/UNKNOWN, and fail closed.
 
-### 20.4. Tình huống D: digest đổi khi promote nhưng signature vẫn verify nguồn
+### 20.4. Scenario D: Digest Changes on Promotion While Signature Still Verifies Source
 
 ~~~text
 Source digest D1: cosign verify PASS
-Destination digest D2: khác D1
-Release tag trên destination: trỏ D2
+Destination digest D2: differs from D1
+Destination release tag: points to D2
 ~~~
 
-**Sai:** chữ ký cho D1 không tự chứng minh D2 đã được ký/test. **Sửa:** dùng copy giữ manifest/index content và ký/verify metadata đúng đích; nếu D2 thật sự khác, coi là artifact mới cần đánh giá mới.
+**Flaw:** a signature on D1 proves nothing about D2 being signed/tested. **Fix:** copy using tools preserving manifest/index bytes and sign/verify destination metadata; if D2 genuinely differs, treat it as a new artifact needing fresh evaluation.
 
-### 20.5. Tình huống E: candidate đã ký nhưng vulnerability gate FAIL
+### 20.5. Scenario E: Candidate Signed Before Vulnerability Gate Fails
 
-Nếu quy trình ký trước scanner, policy chỉ check chữ ký có thể vô tình chấp nhận candidate fail. **Sửa:** signer production chỉ hoạt động sau tất cả required gates, và deploy policy kiểm tra đúng identity/workflow/claims.
+Signing before scanning lets policies checking only signatures accept a failing candidate. **Fix:** run production signing strictly downstream of all mandatory gates, and enforce identity/workflow/claim checks in deploy policy.
 
-### 20.6. Tình huống F: release tag cố định nhưng hai workflows chạy song song
+### 20.6. Scenario F: Static Release Tag with Concurrent Workflows
 
-Hai builds D1/D2 đều pass, cùng đẩy tag `:production`. Kết quả tag phụ thuộc thứ tự push. **Sửa:** immutable versioned release tags, concurrency guard, release approvals, deploy `@D`; không để tag là nguồn duy nhất cho deploy.
+Two passing builds D1/D2 both push `:production`, making the active release depend on push timing. **Fix:** immutable versioned release tags, concurrency guards, release approvals, deploy `@D`; never make a mutable tag the sole deployment source.
 
-## 21. Checklist trước, trong và sau khi phát hành
+## 21. Pre-, Mid-, and Post-Release Checklists
 
-### 21.1. Trước build
+### 21.1. Pre-Build
 
-- [ ] Git branch/source commit đã review và được bảo vệ.
-- [ ] Workflow/third-party actions versions được pin và quản lý.
-- [ ] Không build với untrusted branch có quyền ký/push production.
-- [ ] Base image/dependencies đã pin, lockfile được kiểm soát.
-- [ ] CI test source, Dockerfile checks, secret exposure checks có chính sách rõ ràng.
-- [ ] Registry candidate/release IAM được phân tách khi có thể.
-- [ ] Đã xác định target OS/arch/platform coverage.
-- [ ] Build secrets đến từ secret manager; không qua ARG/ENV.
-- [ ] Đã chọn SBOM/provenance level phù hợp với privacy policy.
+- [ ] Git branch/source commit reviewed and protected.
+- [ ] Workflow/third-party action versions pinned and managed.
+- [ ] Untrusted branches never run with production push or signing rights.
+- [ ] Base image/dependencies pinned and lockfiles controlled.
+- [ ] Policies defined for CI source tests, Dockerfile checks, and secret exposure checks.
+- [ ] Candidate and release registry IAM separated where feasible.
+- [ ] Target OS/arch/platform coverage defined.
+- [ ] Build secrets come from a secret manager, never `ARG`/`ENV`.
+- [ ] SBOM/provenance detail level aligned with privacy policy.
 
-### 21.2. Sau build candidate
+### 21.2. Post-Candidate Build
 
-- [ ] **Một** build output được push thành candidate với digest D đầy đủ.
-- [ ] CI lưu D từ Buildx metadata/action output, không suy từ tag/Git SHA.
-- [ ] Registry có đúng OCI platform manifest/index.
-- [ ] Container smoke test dùng `image@D` **đã push**, không rebuild.
-- [ ] Integration tests nếu cần cũng dùng `image@D`.
-- [ ] Scanner đọc `registry://image@D`.
-- [ ] Scanner errors và policy failures đều **block release**.
-- [ ] SBOM/provenance gắn đúng artifact, builder và source metadata được đánh giá.
-- [ ] Per-platform tests/scans đạt policy cho mọi platform cần hỗ trợ.
-- [ ] License/secrets/compliance gates không bị bỏ qua vì demo chỉ quét CVE.
-- [ ] CI report lưu test results, scanner version/policy và digest.
+- [ ] **One** build output pushed as candidate with full digest D.
+- [ ] CI captures D from Buildx metadata/action output rather than inferring from tags/Git SHAs.
+- [ ] Registry contains expected OCI platform manifest/index.
+- [ ] Container smoke test runs against **pushed** `image@D` without rebuilding.
+- [ ] Integration tests (if needed) also run `image@D`.
+- [ ] Scanner reads `registry://image@D`.
+- [ ] Scanner errors and policy violations **block release**.
+- [ ] SBOM/provenance match the exact artifact, and builder/source metadata are evaluated.
+- [ ] Per-platform tests/scans pass policy for all supported platforms.
+- [ ] License/secret/compliance gates not omitted just because a demo checks CVEs.
+- [ ] CI records test results, scanner version/policy, and digest.
 
-### 21.3. Ký và công bố
+### 21.3. Signing and Publishing
 
-- [ ] Chỉ sign image D sau khi các required gates PASS.
-- [ ] Signer dùng OIDC/managed key theo chính sách, không lưu private key trong Git.
-- [ ] `cosign verify` xác minh exact issuer, identity/key và digest D.
-- [ ] Signed attestations riêng được tạo nếu admission policy yêu cầu.
-- [ ] Release tag chỉ được tạo từ **artifact D**, không rebuild.
-- [ ] Digest từ promotion metadata và registry tag **đều bằng D**.
-- [ ] Đồng bộ OCI signatures/referrers khi mirror/copy, verify lại destination.
-- [ ] Không dùng mutable `:latest` làm nguồn duy nhất cho release.
-- [ ] Có protected environment/approval và audit trail cho publish.
+- [ ] Sign image D only after all mandatory gates PASS.
+- [ ] Signer uses OIDC/managed keys per policy; no private keys in Git.
+- [ ] `cosign verify` confirms exact issuer, identity/key, and digest D.
+- [ ] Separate signed attestations created if admission policy demands them.
+- [ ] Release tag created solely from **artifact D**, without rebuilding.
+- [ ] Promotion metadata digest and registry-resolved tag digest **both equal D**.
+- [ ] OCI signatures/referrers synced during mirror/copy and re-verified at destination.
+- [ ] Mutable `:latest` never used as the sole release reference.
+- [ ] Protected environments/approvals and audit trails exist for publishing.
 
-### 21.4. Triển khai và vận hành
+### 21.4. Deployment and Operations
 
-- [ ] Deployment manifest dùng `image@sha256:D` đã xác minh.
-- [ ] Admission/predeploy policy fail closed với unsigned/wrong identity.
-- [ ] Runtime image reference được đối chiếu với release ledger.
-- [ ] Health/readiness/latency/logs/metrics được theo dõi.
-- [ ] Rollback dùng last-known-good digest và có DB/data migration plan.
-- [ ] Deployed digests được rescanned khi advisory mới xuất hiện.
-- [ ] Artifacts/reports/signatures/SBOM/provenance được lưu theo retention policy.
+- [ ] Deployment manifest specifies verified `image@sha256:D`.
+- [ ] Admission/pre-deploy policy fails closed on unsigned or wrong-identity images.
+- [ ] Runtime image reference reconciled against release ledger.
+- [ ] Health, readiness, latency, logs, and metrics monitored.
+- [ ] Rollback uses last-known-good digest alongside a DB/data migration plan.
+- [ ] Deployed digests rescanned when new advisories drop.
+- [ ] Artifacts, reports, signatures, SBOMs, and provenance retained per policy.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. **Vì sao cùng commit chưa chắc tạo cùng image?** Vì base image, packages, metadata, compiler, build args và thời điểm có thể đổi.
-2. **Tại sao cần một candidate push trước quét?** Để nhận OCI digest thật của artifact trong registry.
-3. **Nguồn đáng tin để lấy digest sau Buildx push là gì?** Build metadata `containerimage.digest` hoặc action output.
-4. **Digest và tag khác nhau thế nào?** Digest là content-addressed identity, tag là tên tham chiếu mutable.
-5. **Git SHA có là OCI digest không?** Không.
-6. **Local image ID có luôn bằng registry image digest không?** Không; thường là config digest.
-7. **Lý do dùng `image@sha256:D` xuyên suốt?** Ràng buộc mọi test/scan/sign/deploy vào đúng artifact.
-8. **Source unit tests có chứng minh image đã push chạy được không?** Không.
-9. **Thử `docker run image@D` có kiểm tra image cuối cùng không?** Có trong phạm vi runtime/test environment, nếu D là artifact đã push.
-10. **Cần kiểm tra test container entrypoint ở đâu?** Image config và runtime container; tránh override làm test khác app.
-11. **Scanner dùng `registry://` có tác dụng gì?** Đọc artifact từ registry, không ưu tiên local copy.
-12. **Scanner report khác release gate thế nào?** Gate phải trả fail theo policy chứ không chỉ xuất CVE list.
-13. **`--only-fixed` nghĩa gì trong Scout?** Chỉ lọc CVE có bản sửa được scanner xác định.
-14. **Một scan không thấy high CVEs có đủ để release không?** Không; còn test, trust, license, secrets, compliance và môi trường.
-15. **Scanner lỗi do timeout có coi là PASS không?** Không; fail closed.
-16. **Image có hai platforms, chỉ scan/test amd64 đã đủ chưa?** Chưa nếu arm64 cũng là target release.
-17. **BuildKit SBOM cung cấp gì?** Inventory thành phần phần mềm theo phạm vi scan.
-18. **Provenance mô tả gì?** Nguồn, vật liệu, builder và quá trình build theo schema.
-19. **Provenance JSON có tự được ký bởi signer tin cậy không?** Không nhất thiết.
-20. **Provenance `mode=max` có rủi ro gì?** Có thể đưa build-arg values/Dockerfile details vào metadata.
-21. **Credential trong build stage nên truyền như thế nào?** BuildKit secret mounts, không qua ARG.
-22. **Vì sao ký sau scanner/policy gates?** Không cấp release signature cho candidate chưa được duyệt.
-23. **Cosign verify keyless phải kiểm tra gì?** Exact digest, certificate identity, OIDC issuer và trust chain.
-24. **Một chữ ký hợp lệ có chứng minh image không có CVE không?** Không.
-25. **Signed SBOM attestation khác image signature ra sao?** Nó ký một predicate/statement riêng, ngoài chữ ký image.
-26. **`docker buildx imagetools create` giúp gì?** Gắn tag/manifest dựa trên artifact đã có, không chạy Dockerfile build lại.
-27. **Tại sao `--prefer-index=false` đôi khi quan trọng?** Tránh wrap single-platform manifest thành index mới có digest khác.
-28. **Có nên tự cho rằng promotion giữ digest không?** Không; phải kiểm tra metadata và registry-resolved digest.
-29. **Khi nào mirror có thể đổi digest?** Khi đổi media type/index/annotations hoặc recompress layers.
-30. **Chữ ký có tự đi theo copy image sang registry khác không?** Không được mặc định; cần copy/verify referrers.
-31. **Nếu digest ở destination khác source cần làm gì?** Block và đánh giá artifact mới hoặc sửa cách copy.
-32. **Release tag bất biến giúp gì?** Tránh bị ghi đè/nhầm gói; deploy vẫn nên pin digest.
-33. **TOCTOU là gì trong pipeline này?** Kiểm tra A rồi chạy B vì tag thay giữa hai thời điểm.
-34. **Compose có mặc định kiểm tra Cosign signatures không?** Không; cần gate ngoài Compose/admission.
-35. **`docker inspect .Image` của container là registry index digest không?** Thường không; đó là local image config ID.
-36. **Rollback nên dùng gì?** Last-known-good immutable digest cùng release evidence.
-37. **Test code và test image có thể chia jobs không?** Có, nhưng artifact tests phải dùng cùng digest đã build.
-38. **GitHub Actions cần `id-token: write` để làm gì?** Xin OIDC identity token cho keyless signing.
-39. **Vì sao không ký từ workflow fork/branch không được duyệt?** Signer identity/trust policy sẽ bị nới rộng.
-40. **Version tag của GitHub Action có đủ pin dependency không?** Production nên pin full commit SHA được review.
-41. **Vì sao đặt scanner trước signer/publish trong DAG?** Để gate fail ngăn artifact chưa đạt được ký/công bố.
-42. **Kết quả scan hôm nay có còn đúng sau CVE mới không?** Không; cần rescanning deployed artifacts.
-43. **Một index multi-platform được ký có nghĩa từng platform đã được test không?** Không.
-44. **Vì sao provenance subject phải khớp digest?** Tránh áp lời xác nhận của artifact khác.
-45. **Mô hình cần ghi nhớ là gì?** Build once, freeze digest, test/scan/verify same digest, sign, promote without rebuild, deploy by digest.
+1. **Why might the same commit produce different images?** Base images, packages, metadata, compilers, build args, and timing can change.
+2. **Why push a candidate before scanning?** To obtain the artifact's real OCI digest in the registry.
+3. **What is the trustworthy source for capturing a digest after Buildx push?** Build metadata `containerimage.digest` or action output.
+4. **How do digests and tags differ?** A digest is content-addressed identity; a tag is a mutable named pointer.
+5. **Is a Git SHA an OCI digest?** No.
+6. **Does a local image ID always equal the registry image digest?** No; it is usually the config digest.
+7. **Why carry `image@sha256:D` end to end?** To bind every test, scan, signature, and deploy to the exact same artifact.
+8. **Do source unit tests prove the pushed image runs?** No.
+9. **Does `docker run image@D` test the final image?** Yes within test/runtime scope, if D is the pushed artifact.
+10. **Where should you check the test container's entrypoint?** Image config and runtime container; avoid overrides that test something other than the app.
+11. **What does `registry://` do in the scanner?** Reads the artifact from the registry instead of preferring a local copy.
+12. **How does a scanner report differ from a release gate?** A gate must fail the pipeline per policy rather than merely printing a CVE list.
+13. **What does `--only-fixed` mean in Scout?** Filters strictly to CVEs with a scanner-identified fix.
+14. **Is a scan showing zero high CVEs sufficient to release?** No; tests, trust, licenses, secrets, compliance, and environment checks also apply.
+15. **Can a scanner timeout error count as PASS?** No; fail closed.
+16. **With a two-platform image, is scanning/testing amd64 alone enough?** Not if arm64 is also a release target.
+17. **What does a BuildKit SBOM provide?** Software component inventory within scan scope.
+18. **What does provenance describe?** Source, materials, builder, and build process per schema.
+19. **Is provenance JSON automatically signed by a trusted signer?** Not necessarily.
+20. **What risk does provenance `mode=max` carry?** It can expose build-arg values and Dockerfile details in metadata.
+21. **How should credentials be passed in a build stage?** BuildKit secret mounts, never `ARG`.
+22. **Why sign after scanner/policy gates?** Avoid issuing release signatures to unapproved candidates.
+23. **What must keyless `cosign verify` validate?** Exact digest, certificate identity, OIDC issuer, and trust chain.
+24. **Does a valid signature prove an image has no CVEs?** No.
+25. **How does a signed SBOM attestation differ from an image signature?** It signs a separate predicate/statement beyond the image signature.
+26. **What does `docker buildx imagetools create` do?** Creates tags/manifests from existing registry artifacts without running a Dockerfile rebuild.
+27. **Why can `--prefer-index=false` matter?** Prevents wrapping a single-platform manifest into a new index with a different digest.
+28. **Should promotion be assumed to preserve digests?** No; verify both metadata and registry-resolved digests.
+29. **When can mirroring change a digest?** When converting media types/indexes/annotations or recompressing layers.
+30. **Do signatures automatically follow an image copied to another registry?** Do not assume so; copy and re-verify referrers explicitly.
+31. **If destination digest differs from source digest, what should happen?** Block and evaluate the new artifact or fix the copy mechanism.
+32. **What do immutable release tags help prevent?** Overwrites/package mix-ups; deployments should still pin digests.
+33. **What is TOCTOU in this pipeline?** Checking A then running B because a tag moved between the two steps.
+34. **Does Compose verify Cosign signatures by default?** No; enforce via an external gate/admission check.
+35. **Is a container's `docker inspect .Image` the registry index digest?** Usually no; it is the local image config ID.
+36. **What should rollbacks use?** Last-known-good immutable digest along with release evidence.
+37. **Can source tests and image tests be split into separate jobs?** Yes, provided artifact tests consume the exact built digest.
+38. **Why does GitHub Actions need `id-token: write`?** To request an OIDC identity token for keyless signing.
+39. **Why prohibit signing from forks or unapproved branches?** It weakens signer identity/trust policy boundaries.
+40. **Is a GitHub Action version tag sufficient dependency pinning?** Production should pin reviewed full commit SHAs.
+41. **Why place the scanner upstream of signing/publishing in the DAG?** So gate failures stop unapproved artifacts from being signed or released.
+42. **Does today's clean scan stay valid after new CVEs emerge?** No; rescan deployed artifacts regularly.
+43. **Does a signed multi-platform index mean every platform was tested?** No.
+44. **Why must provenance `subject` match the digest?** Prevents applying another artifact's claims.
+45. **What pattern should you remember?** Build once, freeze digest, test/scan/verify same digest, sign, promote without rebuild, deploy by digest.
 
-## 23. Tài liệu tham khảo chính thức
+## 23. Official References
 
-- [Docker Docs – Docker Build GitHub Actions](https://docs.docker.com/build/ci/github-actions/): tổng quan build, push, tags, actions và workflow CI.
-- [Docker Learn – Build a trusted container delivery pipeline](https://docs.docker.com/learn/content/build-a-trusted-delivery-pipeline/): thứ tự candidate → policy → Cosign sign/verify → release tag theo digest (tài liệu cập nhật 2026).
-- [Docker Docs – Build with multiple platforms](https://docs.docker.com/build/building/multi-platform/): image index, QEMU/native/cross compilation.
-- [Docker Docs – Multi-platform GitHub Actions](https://docs.docker.com/build/ci/github-actions/multi-platform/): matrices/platform builds và manifest merge.
-- [Docker Docs – Test before push](https://docs.docker.com/build/ci/github-actions/test-before-push/): source/build test workflows; phân biệt với post-push image smoke test.
+- [Docker Docs – Docker Build GitHub Actions](https://docs.docker.com/build/ci/github-actions/): overview of build, push, tags, actions, and CI workflows.
+- [Docker Learn – Build a trusted container delivery pipeline](https://docs.docker.com/learn/content/build-a-trusted-delivery-pipeline/): candidate → policy → Cosign sign/verify → release tag by digest (2026 doc).
+- [Docker Docs – Build with multiple platforms](https://docs.docker.com/build/building/multi-platform/): image indexes, QEMU/native/cross-compilation.
+- [Docker Docs – Multi-platform GitHub Actions](https://docs.docker.com/build/ci/github-actions/multi-platform/): matrices/platform builds and manifest merging.
+- [Docker Docs – Test before push](https://docs.docker.com/build/ci/github-actions/test-before-push/): source/build test workflows vs. post-push image smoke tests.
 - [Docker Docs – docker buildx build](https://docs.docker.com/reference/cli/docker/buildx/build/): `--push`, `--metadata-file`, provenance/SBOM flags.
-- [Docker Docs – docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): manifest/index digest và provenance/SBOM templating.
-- [Docker Docs – docker buildx imagetools create](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/): carbon copy của index, `--prefer-index`, metadata output.
-- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): SLSA provenance, SBOM, image store/exporter.
-- [Docker Docs – Provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): `mode=min/max`, schema và metadata exposure.
-- [Docker Docs – SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): SPDX và phạm vi scan.
-- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): secret mounts thay cho ARG/ENV.
+- [Docker Docs – docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/): manifest/index digests and provenance/SBOM templating.
+- [Docker Docs – docker buildx imagetools create](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/): index carbon copies, `--prefer-index`, metadata output.
+- [Docker Docs – Build attestations](https://docs.docker.com/build/metadata/attestations/): SLSA provenance, SBOM, image store/exporters.
+- [Docker Docs – Provenance attestations](https://docs.docker.com/build/metadata/attestations/slsa-provenance/): `mode=min/max`, schemas, and metadata exposure.
+- [Docker Docs – SBOM attestations](https://docs.docker.com/build/metadata/attestations/sbom/): SPDX and scan scope.
+- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): secret mounts instead of `ARG`/`ENV`.
 - [Docker Docs – Docker Scout CVEs CLI](https://docs.docker.com/reference/cli/docker/scout/cves/): `registry://`, `--only-severity`, `--only-fixed`, `--exit-code`.
-- [Docker Docs – Docker Scout policy](https://docs.docker.com/reference/cli/docker/scout/policy/): đánh giá policy và exit codes.
-- [Docker Docs – Vulnerability analysis](https://docs.docker.com/scout/explore/analysis/): SBOM, CVE matching và cập nhật advisory.
-- [Sigstore – Cosign signing quickstart](https://docs.sigstore.dev/quickstart/quickstart-cosign/): ký container images theo digest.
+- [Docker Docs – Docker Scout policy](https://docs.docker.com/reference/cli/docker/scout/policy/): policy evaluation and exit codes.
+- [Docker Docs – Vulnerability analysis](https://docs.docker.com/scout/explore/analysis/): SBOM, CVE matching, and advisory updates.
+- [Sigstore – Cosign signing quickstart](https://docs.sigstore.dev/quickstart/quickstart-cosign/): signing container images by digest.
 - [Sigstore – Verify signatures](https://docs.sigstore.dev/cosign/verifying/verify/): issuer, certificate identity, payload digest.
 - [Sigstore – Verify attestations](https://docs.sigstore.dev/cosign/verifying/attestation/): signed predicates/in-toto.
-- [OCI – Image specification](https://github.com/opencontainers/image-spec): manifest/index/digest/content addressing.
-- [OCI – Distribution specification](https://github.com/opencontainers/distribution-spec): registry API, manifests và referrers.
+- [OCI – Image specification](https://github.com/opencontainers/image-spec): manifests/indexes/digests/content addressing.
+- [OCI – Distribution specification](https://github.com/opencontainers/distribution-spec): registry API, manifests, and referrers.
 
-**Mô hình ghi nhớ:** **Không phát hành “cùng commit” mà hãy phát hành “cùng OCI artifact digest”.** Pipeline chuẩn: **build một lần → push candidate → đóng băng digest D → test image@D → scan registry://image@D → verify SBOM/provenance và security policy → ký và verify image@D → gắn release tag không rebuild → kiểm tra promoted digest vẫn bằng D → deploy/rollback bằng image@D.** Tag chỉ là cách đặt tên; scanner PASS có giới hạn và có thể thay đổi theo thời gian; chữ ký không tự chứng minh tests PASS; còn digest là cầu nối để tất cả bằng chứng nói về **chính gói cuối cùng đã được kiểm tra**.
+**Model to remember:** **Never release "the same commit"—release "the same OCI artifact digest".** Standard pipeline: **build once → push candidate → freeze digest D → test `image@D` → scan `registry://image@D` → verify SBOM/provenance and security policy → sign and verify `image@D` → attach release tag without rebuilding → verify promoted digest still equals D → deploy and roll back by `image@D`.** Tags are merely names; passing scans have limits and age out; signatures alone do not prove tests passed; the digest is the bridge tying all evidence to **the exact final package verified**.

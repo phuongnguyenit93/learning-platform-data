@@ -1,83 +1,83 @@
-# Theo dõi dữ liệu đầu vào tạo nên từng kết quả (data lineage)
+# Tracking Input Data That Produces Each Output (Data Lineage)
 
-Một báo cáo trong pipeline **DATA_PROCESSING** hiển thị **doanh thu USD/PHONE = 1.400 cent**. Con số đúng về mặt số học vẫn chưa đủ để tin cậy nếu người quản trị không trả lời được: nó đến từ những sự kiện nào, được làm sạch theo quy tắc nào, đã join với phiên bản danh mục sản phẩm nào, bản ghi bị gửi lại đã được loại chưa, và snapshot nào đang được công bố? **Data lineage (truy vết nguồn gốc và đường biến đổi dữ liệu)** giúp trả lời chuỗi câu hỏi đó.
+A report in a **DATA_PROCESSING** pipeline displays **revenue USD/PHONE = 1,400 cents**. Being arithmetically correct is still not enough to inspire confidence if an administrator cannot answer: which events did it come from, what rules cleaned them, which product catalog version was joined, were redelivered records excluded, and which snapshot is currently published? **Data lineage (tracing the origin and transformation path of data)** answers that chain of questions.
 
-Trong một pipeline chuẩn hóa → lọc → biến đổi → khử trùng lặp → join → gom nhóm → tổng hợp, mỗi kết quả có thể phụ thuộc **nhiều nguồn và nhiều phép biến đổi**. Một `SUM` có hàng triệu bản ghi đóng góp; một phép join bổ sung thuộc tính từ bảng tham chiếu; một correction có thể làm giảm giá trị của một kết quả đã công bố. Nếu chỉ có log “job succeeded”, ta không biết *những* đầu vào nào đã tạo ra giá trị hiện tại. Nếu chỉ lưu tên file nguồn, ta cũng chưa thể truy ngược chính xác record nào đóng góp.
+In a normalize → filter → transform → deduplicate → join → group → aggregate pipeline, each output may depend on **multiple sources and multiple transformations**. A `SUM` has millions of contributing records; a join enriches attributes from a reference table; a correction can reduce the value of an already published output. With only a "job succeeded" log, you cannot know *which* inputs produced the current value. Storing only the source filename is also insufficient to trace back exactly which records contributed.
 
-Bài thuộc chương **Chất lượng và truy vết**, trong module **DATA_PROCESSING**. Mục tiêu là thiết kế lineage **vừa đủ để kiểm chứng**, xử lý khác biệt giữa batch, streaming và phân tán, đồng thời không làm nổ bộ nhớ, lộ dữ liệu nhạy cảm hoặc giả vờ có truy vết chính xác khi chỉ lưu thống kê tổng quát. Các ví dụ dùng Java 17, Collections và Stream API.
+This lesson belongs to the **Quality and Lineage** chapter in the **DATA_PROCESSING** module. Its goal is to design lineage that is **sufficient for verification**, handles differences across batch, streaming, and distributed execution, and avoids blowing up memory, leaking sensitive data, or claiming exact traceability when only high-level statistics are stored. Examples use Java 17, Collections, and the Stream API.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích lineage, provenance, business result, metadata vận hành, audit trail và log/trace; nhận ra chúng có thể liên kết nhưng không thay thế nhau.
-2. Phân biệt **dataset-level**, **column/field-level**, **record-level** và khi cần **cell-level lineage**.
-3. Thiết kế các danh tính bền vững: `sourceDataset`, `sourceSnapshot`, `partition/offset` hoặc file/row, `eventId`, `runId`, `logicVersion`, `referenceVersion`, `resultKey/revision`.
-4. Diễn giải quan hệ nhiều-nhiều giữa source events, records tham chiếu, phép join, group/window và output revisions.
-5. Xử lý lineage của `filter`, `dedup`, `map`, `join`, `groupBy`, `SUM/COUNT`, correction/retraction và dữ liệu đến muộn.
-6. Phân biệt **đóng góp trực tiếp (contributors)**, **phụ thuộc chỉ để tra cứu/kiểm soát (dependencies)** và **bản ghi bị loại**.
-7. Biết khi nào lưu exact contributor IDs, khi nào chỉ giữ manifest/range/checksum/lineage summary, và các giới hạn kiểm chứng của mỗi lựa chọn.
-8. Xây Java 17 demo giữ provenance qua các bước normalize, dedup, join, aggregate và truy ngược một result tới input records.
-9. Thiết kế bảng SQL, publication manifest, quality gate và audit để phục vụ truy vấn “vì sao có kết quả này?” hoặc “dữ liệu nguồn X ảnh hưởng kết quả nào?”.
-10. Đối soát lineage khi restart, retry, update reference, rescale worker, window revision và backfill.
-11. Bảo vệ dữ liệu nhạy cảm, kiểm soát cardinality, thời gian lưu và quyền truy cập cho lineage.
-12. Viết test chứng minh mỗi output có provenance đúng, không nhận duplicate effect và không công bố FINAL khi lineage/độ đầy đủ chưa hợp lệ.
+1. Explain lineage, provenance, business results, operational metadata, audit trails, and logs/traces; recognize that they link together without substituting for one another.
+2. Distinguish **dataset-level**, **column/field-level**, **record-level**, and when needed **cell-level lineage**.
+3. Design durable identities: `sourceDataset`, `sourceSnapshot`, `partition/offset` or file/row, `eventId`, `runId`, `logicVersion`, `referenceVersion`, `resultKey/revision`.
+4. Interpret many-to-many relationships across source events, reference records, joins, groups/windows, and output revisions.
+5. Handle lineage for `filter`, `dedup`, `map`, `join`, `groupBy`, `SUM/COUNT`, corrections/retractions, and late data.
+6. Distinguish **direct contributors**, **lookup/control dependencies**, and **excluded records**.
+7. Know when to store exact contributor IDs versus manifest/range/checksum/lineage summaries, and the verification limits of each choice.
+8. Build a Java 17 demo preserving provenance across normalize, dedup, join, and aggregate steps, and trace an output back to input records.
+9. Design SQL tables, publication manifests, quality gates, and audits to answer "why does this result exist?" or "which outputs are affected by source data X?".
+10. Reconcile lineage across restarts, retries, reference updates, worker rescaling, window revisions, and backfills.
+11. Protect sensitive data, control cardinality, manage retention, and enforce access control for lineage.
+12. Write tests proving each output has valid provenance, receives no duplicate effects, and never publishes FINAL when lineage/completeness is invalid.
 
-## 2. Lineage là gì, và nó khác audit/log/trace ra sao?
+## 2. What Is Lineage, and How Does It Differ from Audit/Log/Trace?
 
-**Data lineage** mô tả *dữ liệu nào đi qua bước biến đổi nào để tạo nên dữ liệu nào*. Có hai hướng truy vấn thường gặp:
+**Data lineage** describes *which data passed through which transformation steps to produce which outputs*. Two common query directions exist:
 
-- **Backward lineage / upstream tracing:** từ một result đi ngược về source datasets, records, versions và phép biến đổi.
-- **Forward lineage / impact analysis:** từ một source record hoặc rule version đi xuôi để xác định output, báo cáo, hệ thống nào bị ảnh hưởng.
+- **Backward lineage / upstream tracing:** starting from an output and tracing back to source datasets, records, versions, and transformations.
+- **Forward lineage / impact analysis:** starting from a source record or rule version and tracing forward to determine which outputs, reports, or systems are affected.
 
-**Provenance** thường nhấn mạnh bằng chứng về nguồn gốc/đóng góp của dữ liệu (record, artifact, version, derivation); trong thực tế hai thuật ngữ đôi khi được dùng gần nghĩa nhau. Bài này dùng *lineage* cho đồ thị quan hệ toàn pipeline và *provenance* cho dấu vết chứng minh nguồn/đóng góp của một output cụ thể.
+**Provenance** typically emphasizes evidence of data origin/contribution (records, artifacts, versions, derivation); in practice, the two terms are sometimes used nearly interchangeably. This lesson uses *lineage* for the pipeline-wide dependency graph and *provenance* for the evidence proving the origin/contributors of a specific output.
 
-| Thứ cần trả lời | Nguồn thông tin phù hợp | Không thể tự suy ra |
+| Question to Answer | Appropriate Information Source | Cannot Be Inferred Solely From |
 |---|---|---|
-| “PHONE hôm nay là 1.400 cent từ đâu?” | Result lineage theo group/window/revision | Chỉ từ CPU hoặc log level |
-| “Rule chuẩn hóa nào đã xử lý event E-03?” | Lineage + `logicVersion`/rule version | Chỉ từ `eventId` |
-| “P2 đã retry mấy lần?” | Attempt audit, structured log, metrics | Bao nhiêu business effect đã commit |
-| “Tại sao unit bị quarantine?” | Decision audit + source identity + reason code | Từ published SUM |
-| “Stage join mất 2 giây ở đâu?” | Trace, latency metrics, logs | Input records nào tạo output business |
-| “Nguồn X bị sửa thì cần rebuild cái gì?” | Forward lineage/impact index + dependency versions | Chỉ từ trace ID |
-| “Kết quả FINAL hiện hành là bản nào?” | Publication pointer/manifest có commit | Chỉ từ log “publish started” |
+| "Where did today's PHONE = 1,400 cents come from?" | Result lineage by group/window/revision | CPU metrics or log level |
+| "Which normalization rule processed event E-03?" | Lineage + `logicVersion`/rule version | `eventId` alone |
+| "How many times did P2 retry?" | Attempt audit, structured logs, metrics | How many business effects committed |
+| "Why was a unit quarantined?" | Decision audit + source identity + reason code | Published `SUM` |
+| "Where did the join stage spend 2 seconds?" | Traces, latency metrics, logs | Which input records produced business output |
+| "If source X is fixed, what needs rebuilding?" | Forward lineage/impact index + dependency versions | Trace ID alone |
+| "Which output is the current FINAL version?" | Committed publication pointer/manifest | A "publish started" log line |
 
-**Một log có correlation ID không tự trở thành record-level lineage.** Log có thể bị sample, lặp hoặc mất theo retry. Ngược lại, lineage cũng không thay trace: biết output đến từ file nào không cho biết HTTP call bị nghẽn ở đâu. Để phục vụ kiểm toán, có thể lưu lineage, audit và commit marker trong các hệ bền vững/được phân quyền riêng rồi nối chúng bằng ID.
+**A log with a correlation ID does not automatically become record-level lineage.** Logs can be sampled, duplicated, or lost across retries. Conversely, lineage does not replace traces: knowing which file produced an output does not reveal where an HTTP call stalled. For auditability, lineage, audits, and commit markers can live in separate durable, access-controlled stores and be linked by ID.
 
-## 3. Ví dụ xuyên suốt: doanh thu và danh mục sản phẩm
+## 3. Running Example: Revenue and Product Catalog
 
-Giả sử nguồn `sales-events` thuộc snapshot `S42`, còn bảng tham chiếu `product-catalog` thuộc snapshot `C7`. Chúng ta nhận:
+Suppose source `sales-events` belongs to snapshot `S42`, and reference table `product-catalog` belongs to snapshot `C7`. We receive:
 
-| Event ID | Nơi xuất hiện | SKU | Amount (cent) | Ý nghĩa |
+| Event ID | Physical Location | SKU | Amount (cents) | Meaning |
 |---|---|---|---:|---|
-| E-01 | P0:10 | P1 | +1.200 | SALE |
+| E-01 | P0:10 | P1 | +1,200 | SALE |
 | E-02 | P0:11 | B1 | +500 | SALE |
 | E-03 | P1:20 | P1 | +300 | SALE |
-| E-04 | P1:21 | L1 | +2.500 | SALE |
-| E-05 | P2:30 | P1 | -100 | CORRECTION hợp lệ |
+| E-04 | P1:21 | L1 | +2,500 | SALE |
+| E-05 | P2:30 | P1 | -100 | Valid CORRECTION |
 | E-06 | P2:31 | B1 | +200 | SALE |
-| E-03 | P1:22 | P1 | +300 | Bản gửi lại cùng ID và payload |
+| E-03 | P1:22 | P1 | +300 | Redelivery with same ID and payload |
 
-Snapshot danh mục `C7`:
+Catalog snapshot `C7`:
 
-| SKU | Category | Record nguồn tham chiếu |
+| SKU | Category | Reference Source Record |
 |---|---|---|
 | P1 | PHONE | C7/catalog:0 |
 | B1 | BOOK | C7/catalog:1 |
 | L1 | LAPTOP | C7/catalog:2 |
 
-Giả sử tất cả là USD, validation thành công và mỗi business event ID bất biến. Sau dedup và join:
+Assume all amounts are USD, validation succeeds, and every business event ID is immutable. After deduplication and join:
 
-| Output key | COUNT | SUM (cent) | Các event thật sự đóng góp |
+| Output Key | COUNT | SUM (cents) | Actually Contributing Events |
 |---|---:|---:|---|
-| USD/PHONE | 3 | 1.400 | E-01 (+1200), E-03 (+300), E-05 (-100) |
+| USD/PHONE | 3 | 1,400 | E-01 (+1200), E-03 (+300), E-05 (-100) |
 | USD/BOOK | 2 | 700 | E-02 (+500), E-06 (+200) |
-| USD/LAPTOP | 1 | 2.500 | E-04 (+2500) |
-| **Tổng USD** | **6** | **4.600** | Sáu event duy nhất |
+| USD/LAPTOP | 1 | 2,500 | E-04 (+2500) |
+| **Total USD** | **6** | **4,600** | Six unique events |
 
-Như vậy, truy ngược `USD/PHONE=1400` không chỉ cần ba `eventId`, mà còn cần biết chúng được join với record danh mục `P1` thuộc phiên bản `C7` và xử lý bằng logic/rule nào. Bản E-03 ở `P1:22` là **một physical source occurrence có thật**, nhưng không tạo business contribution mới; nó phải xuất hiện ở decision/dedup audit, **không** trong tập contributor đã commit hai lần.
+Thus, tracing `USD/PHONE=1400` backward requires not just the three `eventId` values, but also knowing they joined against catalog record `P1` from version `C7` and which logic/rule version processed them. The E-03 copy at `P1:22` is a **real physical source occurrence**, yet creates no new business contribution; it must appear in the decision/dedup audit, **not** in the contributor set committed twice.
 
-### 3.1. Đồ thị derivation của một output
+### 3.1. Derivation Graph of an Output
 
 ```mermaid
 flowchart LR
@@ -93,27 +93,27 @@ flowchart LR
     D -.-> U[Dedup/audit ledger]
 ```
 
-Nét liền thể hiện đường dẫn **dữ liệu đóng góp**; nhánh replay đi tới **audit của record bị loại**, không tăng tổng. Bước `Join` phụ thuộc vào catalog `C7`; chỉ thay catalog sang `C8` mà không tái tính/kiểm chứng có thể đổi category của P1 dù không có sale nào mới.
+Solid lines depict **contributing data paths**; the replay branch goes to the **excluded-record audit** without increasing the sum. The `Join` step depends on catalog `C7`; merely swapping the catalog to `C8` without recomputing/verifying could change P1's category even with zero new sales.
 
-### 3.2. Lineage có nhiều loại quan hệ
+### 3.2. Lineage Has Multiple Relationship Types
 
-Không phải mọi cạnh đều có nghĩa “cộng thêm một record”. Trong mô hình nên phân biệt:
+Not every edge means "added a record". The model should distinguish:
 
-- **DERIVED_FROM:** output fact tạo từ một input fact.
-- **CONTRIBUTED_TO:** event tạo một đóng góp `(+amount,+count)` vào aggregate.
-- **LOOKED_UP_IN:** join sử dụng reference record hoặc reference snapshot.
-- **FILTERED_OUT:** event không qua predicate theo rule có version.
-- **DEDUP_SKIPPED:** một occurrence bị bỏ vì đã có event identity tương đương.
-- **CORRECTED_BY / RETRACTED_BY:** revision/correction thay đổi hiệu lực trước.
-- **PUBLISHED_AS:** staging artifact được chọn trong output snapshot/revision.
+- **DERIVED_FROM:** an output fact created from an input fact.
+- **CONTRIBUTED_TO:** an event producing a `(+amount,+count)` contribution to an aggregate.
+- **LOOKED_UP_IN:** a join using a reference record or reference snapshot.
+- **FILTERED_OUT:** an event failing a versioned rule predicate.
+- **DEDUP_SKIPPED:** an occurrence skipped because an equivalent event identity already exists.
+- **CORRECTED_BY / RETRACTED_BY:** a revision/correction altering a prior effect.
+- **PUBLISHED_AS:** a staging artifact selected into an output snapshot/revision.
 
-Nếu chỉ dùng một cạnh `dependsOn` chung cho mọi trường hợp, người đọc có thể đếm nhầm reference record thành một giao dịch, hoặc cho rằng bản duplicate đã đóng góp vào doanh thu.
+Using a single generic `dependsOn` edge everywhere invites readers to miscount a reference record as a transaction, or assume a duplicate contributed to revenue.
 
-## 4. Các mức độ chi tiết của lineage
+## 4. Levels of Lineage Granularity
 
-### 4.1. Dataset-level lineage
+### 4.1. Dataset-Level Lineage
 
-Ví dụ:
+Example:
 
 ```text
 sales-events (S42) ─┐
@@ -121,13 +121,13 @@ sales-events (S42) ─┐
 product-catalog (C7) ─┘
 ```
 
-Cho biết **dataset và phiên bản** nào ảnh hưởng tới dataset kết quả. Hữu ích cho catalog, discovery, dependency và impact analysis quy mô lớn.
+Shows which **datasets and versions** affect the output dataset. Useful for cataloging, discovery, dependencies, and large-scale impact analysis.
 
-**Không chứng minh** cụ thể E-01 hoặc E-03 đã đóng góp vào `USD/PHONE`, bởi cạnh dataset-level chỉ nói hai dataset tham gia pipeline.
+It **does not prove** specifically that E-01 or E-03 contributed to `USD/PHONE`, because dataset-level edges only state that the two datasets participated in the pipeline.
 
-### 4.2. Column/field-level lineage
+### 4.2. Column/Field-Level Lineage
 
-Ví dụ:
+Example:
 
 ```text
 sales.amountCents  -> validation -> SUM -> result.totalCents
@@ -137,11 +137,11 @@ catalog.category   -> normalize            -> result.category
 sales.currency     -> normalize            -> result.currency
 ```
 
-Cho biết **trường đầu vào nào** quyết định từng trường đầu ra. Rất hữu ích khi schema drift, đổi cách làm tròn hoặc đổi mapping. Nhưng nó vẫn không xác định chính xác **record nào** đóng góp vào một output row.
+Shows **which input fields** determine each output field. Very helpful during schema drift, rounding changes, or mapping updates. Still, it does not identify **which exact records** contributed to a given output row.
 
-### 4.3. Record-level lineage
+### 4.3. Record-Level Lineage
 
-Với `USD/PHONE` revision R1:
+For `USD/PHONE` revision R1:
 
 ```text
 resultId = (daily-sales, run-42, R1, USD, PHONE)
@@ -155,44 +155,44 @@ lookup dependencies:
   catalog/C7/P1 -> category=PHONE
 ```
 
-Record-level lineage hỗ trợ các câu hỏi “bản ghi nguồn nào ảnh hưởng output cụ thể?”. Với join một-nhiều, cần ghi identity của **cặp match** hoặc quy tắc multiplicity thay vì chỉ danh sách input IDs rời rạc.
+Record-level lineage answers "which source records affected a specific output?". For one-to-many joins, record the identity of the **matched pair** or multiplicity rule rather than just an unstructured list of input IDs.
 
-### 4.4. Cell/value-level lineage
+### 4.4. Cell/Value-Level Lineage
 
-Thậm chí một output row có nhiều trường với nguồn khác nhau:
+Even within a single output row, different fields can come from different sources:
 
 ```text
-output.totalCents  <- SUM(amountCents của E-01,E-03,E-05)
+output.totalCents  <- SUM(amountCents of E-01,E-03,E-05)
 output.eventCount  <- COUNT(effective contributions)
 output.category    <- catalog C7/P1/category
 output.businessDay <- window assignment policy + eventTime
 ```
 
-Cell-level lineage giúp kiểm chứng chính xác từng giá trị nhưng **đắt** hơn dataset/record-level. Không phải mọi pipeline đều cần lưu vĩnh viễn các cạnh tới từng ô. Chọn mức chi tiết theo nhu cầu audit, correction, debugging và chi phí storage.
+Cell-level lineage verifies individual values precisely, yet is **more expensive** than dataset/record-level lineage. Not every pipeline needs to store per-cell edges permanently. Choose granularity based on audit, correction, debugging, and storage-cost requirements.
 
-### 4.5. Bảng chọn mức độ
+### 4.5. Granularity Selection Table
 
-| Câu hỏi | Mức tối thiểu thường cần |
+| Question | Minimum Level Usually Required |
 |---|---|
-| Dataset nào phụ thuộc file A? | Dataset-level + version |
-| Rule nào tạo trường `totalCents`? | Column-level + logicVersion |
-| Event E-03 đi vào nhóm nào? | Record-level + reverse index |
-| Vì sao result PHONE bằng 1400? | Record contributors + transformations |
-| Đổi catalog C7 sang C8 ảnh hưởng nhóm nào? | Reference dependency theo record/key hoặc conservative dataset-level |
-| Tỷ giá nào áp cho ô `totalVnd`? | Field/cell-level + reference rate version |
-| Có thể replay y nguyên không? | Source snapshots + versions + deterministic transforms + commit identity |
+| Which datasets depend on file A? | Dataset-level + version |
+| Which rule produces the `totalCents` field? | Column-level + `logicVersion` |
+| Which group did event E-03 enter? | Record-level + reverse index |
+| Why is the PHONE result equal to 1400? | Record contributors + transformations |
+| Which groups are affected by changing catalog C7 to C8? | Record/key-level reference dependency or conservative dataset-level |
+| Which FX rate applied to cell `totalVnd`? | Field/cell-level + reference rate version |
+| Can this run be replayed identically? | Source snapshots + versions + deterministic transforms + commit identity |
 
-Mức thấp hơn có thể dùng để đánh giá **vùng ảnh hưởng bảo thủ**, nhưng không được tuyên bố là truy vết chính xác từng event nếu thực tế chỉ lưu dataset name.
+Coarser levels can estimate a **conservative impact scope**, but you must never claim exact per-event traceability if only dataset names were stored.
 
-## 5. Danh tính lineage: không dùng một ID mơ hồ cho mọi việc
+## 5. Lineage Identity: Never Overload One Ambiguous ID for Everything
 
-Một record thực tế có **ít nhất ba lớp danh tính**:
+A real-world record has **at least three identity layers**:
 
-1. **Physical source occurrence:** lần xuất hiện tại file/row, topic/partition/offset hoặc object/version.
-2. **Logical business event:** `eventId` ổn định để dedup các lần giao lại cùng sự kiện.
-3. **Effect/output identity:** phép biến đổi, key nhóm, cửa sổ và revision nơi event tạo hiệu lực.
+1. **Physical source occurrence:** its appearance at a file/row, topic/partition/offset, or object/version.
+2. **Logical business event:** a stable `eventId` used to deduplicate redeliveries of the same event.
+3. **Effect/output identity:** the transform, group key, window, and revision where the event takes effect.
 
-Ví dụ:
+Example:
 
 ```text
 Physical reference:
@@ -215,50 +215,50 @@ Output:
   revision=1
 ```
 
-Nếu E-03 được redeliver ở `P1:22`, physical occurrence thay đổi nhưng logical event và effect không đổi. Nếu E-03 có payload khác, đó là **conflict**, không được lặng lẽ chọn bản bất kỳ. Nếu business muốn sửa một giao dịch, nên sử dụng **correction/revision có identity riêng và quan hệ với fact gốc**, không tái sử dụng event ID bất biến cho payload mới.
+If E-03 is redelivered at `P1:22`, the physical occurrence changes while the logical event and effect remain unchanged. If E-03 arrives with a different payload, that is a **conflict** and must not be resolved by arbitrarily picking one version. When the business needs to amend a transaction, use a **correction/revision with its own identity linked to the original fact**, rather than reusing an immutable event ID for a new payload.
 
-### 5.1. Source snapshot quan trọng hơn timestamp đọc
+### 5.1. Source Snapshots Matter More Than Read Timestamps
 
-Một filename có thể bị overwrite, một topic có retention, một bảng tham chiếu có thay đổi theo thời gian. Muốn truy vết/tái lập cần định danh **phiên bản nội dung**:
+A filename can be overwritten, a topic has retention, and a reference table changes over time. Traceability and reproducibility require **content version identity**:
 
-- File: URI/path + object version/generation hoặc immutable content digest + row range.
-- Kafka-like source: cluster/topic/partition/offset cùng danh tính topic/source snapshot/retention policy.
-- Database: table/schema + snapshot/transaction ID hoặc CDC log position + version rule.
-- Reference: catalog version, effective time range và bản ghi được join.
+- File: URI/path + object version/generation or immutable content digest + row range.
+- Kafka-like source: cluster/topic/partition/offset together with topic/source snapshot identity and retention policy.
+- Database: table/schema + snapshot/transaction ID or CDC log position + version rule.
+- Reference: catalog version, effective time range, and matched record.
 
-**Chỉ lưu `readAt=2026-11-29T...` không đủ** để chứng minh nội dung nguồn không đổi.
+**Storing only `readAt=2026-11-29T...` is not enough** to prove source contents did not change.
 
-### 5.2. Hàm biến đổi cũng là một phần lineage
+### 5.2. Transformation Functions Are Part of Lineage Too
 
-Nguồn giống nhau nhưng:
+With identical inputs:
 
 ```text
 logic-v1: category = raw category
 logic-v2: category = normalized catalog category
 ```
 
-có thể tạo output khác. Vì vậy cần `logicVersion`, schema version, config/filter policy, timezone, window definition, currency conversion rule, rounding mode và reference snapshot phù hợp. Khi cần tái lập chính xác, phải bảo đảm code/config/artifacts hoặc một cơ chế xác thực tương đương vẫn truy cập được.
+different outputs can result. Therefore, record `logicVersion`, schema version, config/filter policy, timezone, window definition, currency conversion rule, rounding mode, and reference snapshot as appropriate. When exact reproducibility is required, ensure the code/config/artifacts or an equivalent verified mechanism remains accessible.
 
-## 6. Lineage qua từng phép toán của pipeline
+## 6. Lineage Across Each Pipeline Operator
 
-| Phép toán | Output cần gắn lineage thế nào? | Rủi ro khi thiếu |
+| Operator | How Should Outputs Attach Lineage? | Risk If Missing |
 |---|---|---|
-| **Normalize** | Giữ source ref và rule/version đã áp dụng | Không giải thích vì sao key đổi |
-| **Filter** | Ghi decision + reason với source ref khi cần audit | “Biến mất” event, khó phân biệt lỗi với skip |
-| **Map/transform** | Liên hệ output field với input fields/rule | Không biết nơi tạo giá trị |
-| **Dedup** | Chọn một logical effect; ghi các physical occurrences bị loại | Đếm trùng hoặc không giải thích duplicate |
-| **Join** | Ghi hai/many source refs theo từng match và reference version | Không biết thuộc tính đến từ bảng nào |
-| **GroupBy** | Gắn group key với tập contributions | Không thể truy từ tổng về thành viên |
-| **SUM/COUNT** | Ghi đóng góp/multiplicity/delta theo contract | Sai khi replay/correction/window |
-| **Sort/top-k** | Ghi comparator/rule/tie-break khi quyết định thành viên | Khó tái lập thứ hạng |
-| **Window** | Ghi event-time, window bounds, watermark policy, revision | Không giải thích late update |
-| **Publish** | Gắn artifact/output revision với run/manifest/commit | Trộn snapshot hoặc truy vết bản chưa active |
+| **Normalize** | Keep source ref and applied rule/version | Cannot explain why a key changed |
+| **Filter** | Record decision + reason with source ref when audit is needed | Events "vanish"; hard to tell errors from skips |
+| **Map/transform** | Link output fields to input fields/rules | Unknown origin of computed values |
+| **Dedup** | Select one logical effect; log skipped physical occurrences | Double counting or unexplained duplicates |
+| **Join** | Record two/many source refs per match and reference version | Unknown which table supplied enriched attributes |
+| **GroupBy** | Associate group key with its contribution set | Cannot trace from aggregate back to members |
+| **SUM/COUNT** | Record contributions/multiplicity/deltas per contract | Errors during replay, corrections, or windows |
+| **Sort/top-k** | Record comparator/rule/tie-breaker determining membership | Hard to reproduce ranking |
+| **Window** | Record event-time, window bounds, watermark policy, revision | Cannot explain late updates |
+| **Publish** | Link artifact/output revision to run/manifest/commit | Mixing snapshots or tracing inactive builds |
 
-### 6.1. `filter`: không có output cũng phải có lý do khi cần
+### 6.1. `filter`: Missing Outputs Still Need Reasons When Required
 
-Một record có `kind=HEARTBEAT` được loại theo hợp đồng; record `amountCents` không parse được phải STOP hoặc QUARANTINE tùy policy. Nếu lưu chỉ output accepted, hai nguyên nhân đều trông như “record mất”.
+A record with `kind=HEARTBEAT` is dropped by contract; a record with an unparseable `amountCents` must STOP or QUARANTINE per policy. If only accepted outputs are stored, both cases look like "missing records".
 
-Một decision record có thể là:
+A decision record might look like:
 
 ```text
 sourceRef: sales-events/S42/P3:58
@@ -269,22 +269,22 @@ ruleVersion: validation-v4
 commitId: quarantine-334
 ```
 
-**Không lưu `filtered_out` như `contributed=0`** khi đó là lỗi nguồn và chưa có quyết định nghiệp vụ cho phép skip.
+**Do not record `filtered_out` as `contributed=0`** when it is a source error lacking a business decision allowing a skip.
 
-### 6.2. `dedup`: mọi occurrence khác tập contributor
+### 6.2. `dedup`: Physical Occurrences Differ from the Contributor Set
 
-Trong ví dụ, E-03 nhận hai lần. Có thể có:
+In the example, E-03 arrives twice. You can record:
 
 ```text
 APPLIED logical event E-03 from P1:20
 DEDUP_SKIPPED occurrence P1:22 -> references E-03/P1:20
 ```
 
-Lineage của `SUM` chỉ tính contribution E-03 **một lần**. Audit vẫn có thể ghi hai attempts/occurrences. Cần retention đủ dài để khử trùng lặp trong phạm vi retry/replay; một `HashSet` RAM không thay durable dedup ledger sau crash.
+The `SUM` lineage counts E-03's contribution **once**. Audits can still record both attempts/occurrences. Retention must span long enough to deduplicate across retries/replays; an in-memory `HashSet` cannot replace a durable dedup ledger across crashes.
 
-### 6.3. `join`: khóa nối chưa phải bằng chứng match
+### 6.3. `join`: Join Keys Alone Do Not Prove a Match
 
-Nếu `sales.sku=P1` join với `catalog.sku=P1` từ snapshot `C7`, mỗi enriched event có hai nguồn liên quan:
+If `sales.sku=P1` joins `catalog.sku=P1` from snapshot `C7`, each enriched event has two upstream sources:
 
 ```text
 enriched(E-03) depends_on:
@@ -292,11 +292,11 @@ enriched(E-03) depends_on:
   product record product-catalog/C7/catalog:0
 ```
 
-Nếu catalog có hai bản ghi P1 do chất lượng dữ liệu xấu, join có thể fan-out thành hai output. Lineage phải phản ánh **hai match thật hoặc chặn join sai**; không được giữ một P1 ngẫu nhiên rồi tuyên bố duy nhất. Với as-of/temporal join còn cần validFrom/validTo, event time, processing time và reference revision.
+If poor data quality leaves two P1 rows in the catalog, the join can fan out into two outputs. Lineage must reflect **both actual matches or block the invalid join**; never keep an arbitrary P1 row and claim uniqueness. For as-of/temporal joins, also record `validFrom`/`validTo`, event time, processing time, and reference revision.
 
-### 6.4. `groupBy/SUM`: tập contributor và phép cộng
+### 6.4. `groupBy/SUM`: Contributor Sets and Summation
 
-Với group PHONE:
+For group PHONE:
 
 ```text
 Contribution tuples:
@@ -308,11 +308,11 @@ count = 3
 sum   = +1200 + 300 - 100 = 1400
 ```
 
-Nếu lưu **set các nguồn tham chiếu độc nhất** thì chỉ thấy một catalog row `P1`; không có nghĩa aggregate chỉ có một contribution. Một source row có thể được tra nhiều lần; một contribution cần giữ cả **fact** lẫn **reference** và quan hệ match.
+Storing only a **set of unique reference sources** shows just one catalog row `P1`; that does not mean the aggregate had only one contribution. One reference row can be looked up many times; a contribution must link both **fact**, **reference**, and the match relationship.
 
-### 6.5. Correction/retraction: lineage cần chiều thời gian và phiên bản
+### 6.5. Correction/Retraction: Lineage Needs Time and Version Dimensions
 
-Một correction có thể được mô hình hóa bằng **delta riêng** (như E-05 = -100), hoặc **upsert/retraction** thay giá trị fact cũ. Hai hợp đồng khác nhau:
+A correction can be modeled as a **separate delta** (like E-05 = -100), or an **upsert/retraction** replacing an old fact value. The two contracts differ:
 
 ```text
 Delta model:
@@ -323,53 +323,53 @@ Replacement model:
   SUM += newContribution
 ```
 
-Trong replacement model, lineage nên chỉ ra output revision cũ, fact bị thay thế, contributor của bản mới và lý do correction. Không cộng toàn bộ giá trị các revision full-value để tính doanh thu; một revision mới **thay** bản trước chứ không phải event sale mới.
+In the replacement model, lineage should point to the old output revision, superseded fact, new contributors, and correction reason. Never sum full values across multiple revisions when computing revenue; a new revision **replaces** the prior one rather than representing a brand-new sale event.
 
-## 7. Chọn mô hình lưu: exact contributors, manifest hay lineage summary?
+## 7. Choosing a Storage Model: Exact Contributors, Manifests, or Summaries?
 
-Việc ghi một cạnh lineage cho mỗi đóng góp có thể rất tốn kém. Nếu một bảng kết quả có 100 nhóm nhưng được tính từ 500 triệu event, **exact record-level lineage** có thể cần tới hàng trăm triệu quan hệ đóng góp, chưa kể join fan-out, cửa sổ trượt và output revisions. Vì vậy cần chọn mức chi tiết với ngân sách rõ ràng.
+Recording a lineage edge for every single contribution can be very expensive. If an output table has 100 groups computed from 500 million events, **exact record-level lineage** may require hundreds of millions of contribution edges, not counting join fan-out, sliding windows, and output revisions. Therefore, choose granularity with an explicit budget.
 
-| Mô hình | Lưu gì? | Trả lời tốt | Không tự trả lời |
+| Model | What Is Stored? | Answers Well | Cannot Answer Alone |
 |---|---|---|---|
-| **Exact contributor edges** | Output ID → từng event/source ref + role/amount | Tại sao tổng này có từng đóng góp? | Cần storage/index lớn, retention |
-| **Lineage manifest theo unit** | Output/run → source snapshot, file/partition/offset ranges, checksum | Output dùng những unit nguồn nào? | Event cụ thể có qua filter/join không |
-| **Column-level graph** | Output field → input fields + rules | Rule/field thay đổi ảnh hưởng gì? | Danh sách từng event góp vào một row |
-| **Aggregate summary** | Count, sum, distinct hash/count, min/max source range | Đối soát độ đầy đủ ở mức thống kê | Tập contributor chính xác nếu không lưu ID |
-| **Compact membership index** | Sorted IDs, bitmap theo miền số, compressed sets | Kiểm tra membership/truy ngược theo ID | Cần đảm bảo miền identity, version, decoding |
-| **On-demand recomputation** | Manifest + immutable source + code/rules/reference version | Tính lại provenance khi truy vấn | Không thể nếu nguồn/logic đã mất |
-| **Sampled lineage** | Một phần edges đại diện | Điều tra xu hướng/đường đi ví dụ | Không chứng minh mọi contribution |
+| **Exact contributor edges** | Output ID → every event/source ref + role/amount | Why does this sum have each contribution? | Large storage/index cost, retention |
+| **Unit-level lineage manifest** | Output/run → source snapshots, file/partition/offset ranges, checksums | Which source units did the output use? | Whether a specific event passed filter/join |
+| **Column-level graph** | Output field → input fields + rules | What breaks when rules/fields change? | List of individual events contributing to a row |
+| **Aggregate summary** | Count, sum, distinct hash/count, min/max source ranges | Statistical completeness reconciliation | Exact contributor set without stored IDs |
+| **Compact membership index** | Sorted IDs, bitmaps over integer domains, compressed sets | Membership checks / ID lookups | Requires careful ID domain, version, decoding |
+| **On-demand recomputation** | Manifest + immutable sources + code/rules/reference versions | Reconstruct provenance at query time | Impossible if sources/logic were deleted |
+| **Sampled lineage** | A representative subset of edges | Investigating trends / example paths | Cannot prove every single contribution |
 
-**Đừng gọi manifest theo file là “exact record-level lineage”.** Một file có thể chứa 10.000 record, nhưng filter chỉ giữ 30; file có xuất hiện trong manifest **không** chứng minh cả 10.000 record đóng góp. Nếu audit yêu cầu chứng minh từng event, phải lưu đủ contributor edges hoặc có khả năng tái tạo chính xác từ immutable inputs.
+**Never call a file-level manifest "exact record-level lineage".** A file may hold 10,000 records while a filter keeps only 30; appearing in the manifest does **not** prove all 10,000 contributed. If audits require per-event proof, store full contributor edges or ensure exact deterministic replay from immutable inputs.
 
-### 7.1. Hai kiểu truy vấn khác nhau cần index khác nhau
+### 7.1. Different Query Directions Need Different Indexes
 
-- **Backward:** `outputId -> contributor source IDs`. Có thể index `(runId,resultKey,revision)`.
-- **Forward:** `sourceId/sourceRef -> affected output IDs`. Có thể index `(sourceDataset,sourceSnapshot,partition,offset)` hoặc `(logicalEventId,logicVersion)`.
+- **Backward:** `outputId -> contributor source IDs`. Can be indexed by `(runId,resultKey,revision)`.
+- **Forward:** `sourceId/sourceRef -> affected output IDs`. Can be indexed by `(sourceDataset,sourceSnapshot,partition,offset)` or `(logicalEventId,logicVersion)`.
 
-Nếu chỉ lưu JSON array danh sách 10 triệu ID trong một output row, truy vấn backward có thể đơn giản nhưng forward impact query rất khó và việc cập nhật/correction trở nên nặng. Bảng cạnh hoặc index đảo có thể hữu ích hơn, nhưng phải tính chi phí storage/index và quyền truy cập.
+Storing a JSON array of 10 million IDs inside one output row makes backward queries simple, yet forward impact queries become very hard and updates/corrections become heavy. Edge tables or inverted indexes work better, factoring in storage/index cost and access control.
 
-### 7.2. Một ID nguồn không đủ để tái lập giá trị
+### 7.2. One Source ID Alone Cannot Reconstruct Values
 
-Lineage edge `E-03 -> PHONE` nói E-03 có mặt. Để giải thích `SUM` cần biết:
+Lineage edge `E-03 -> PHONE` states E-03 was present. Explaining `SUM` also requires knowing:
 
-- Event E-03 được đọc từ **snapshot/version nào**;
-- Amount được chuẩn hóa ra bao nhiêu cent;
-- Currency và group key từ phiên bản catalog/rule nào;
-- Contribution sign/multiplicity (+300 hay -300);
-- Có correction/retraction nào thay thế;
-- Result revision nào có hiệu lực.
+- **Which snapshot/version** E-03 was read from;
+- How many normalized cents its amount became;
+- Which catalog/rule version produced the currency and group key;
+- Contribution sign/multiplicity (+300 or -300);
+- Whether any correction/retraction superseded it;
+- Which result revision is effective.
 
-Lưu `amount` ở lineage edge có thể giúp đối soát nhanh, nhưng nếu edge chứa giá trị nhạy cảm thì phải phân quyền; đồng thời **business result vẫn là nguồn sự thật của số liệu đã công bố**, không được cho phép edge audit tùy tiện sửa tổng sau commit.
+Storing `amount` on the lineage edge enables quick reconciliation, though sensitive edges must be access-controlled; meanwhile, **the business result remains the source of truth for published figures**, and audit edges must never silently alter committed totals.
 
-### 7.3. Hash/checksum là bằng chứng toàn vẹn, không tự tạo lineage
+### 7.3. Hashes/Checksums Prove Integrity, Not Lineage By Themselves
 
-Một SHA-256 digest của source file hoặc output manifest hữu ích để phát hiện content drift; nếu hash ổn định, có thể tăng độ tin cậy rằng artifact được tham chiếu không bị thay đổi. Nhưng **hash một danh sách input IDs không trả lại danh sách đó**. Hash cũng không chứng minh chính sách dedup/filter/join đã đúng khi thuật toán tạo hash sai.
+A SHA-256 digest of a source file or output manifest detects content drift; if the hash matches, it increases confidence that the referenced artifact is unchanged. Yet **hashing a list of input IDs cannot recover the list**. Neither does a hash prove dedup/filter/join policies were right if the hashing code itself was wrong.
 
-Nếu cần chứng minh tập contributor bằng Merkle tree hoặc proof, cần thiết kế canonical encoding, ordering, tree/version và giao thức xác minh. Không tự tuyên bố “đã có checksum, nên truy vết đầy đủ”.
+Proving contributor membership with Merkle trees or cryptographic proofs requires designing canonical encoding, ordering, tree/versioning, and verification protocols. Never claim "we have checksums, so traceability is complete".
 
-## 8. Mô hình đồ thị lineage và metadata tối thiểu
+## 8. Lineage Graph Model and Minimum Metadata
 
-Một mô hình tổng quát có **node** và **edge**:
+A general model has **nodes** and **edges**:
 
 ```text
 Node types:
@@ -388,9 +388,9 @@ Edge types:
   CORRECTED_BY, PUBLISHED_AS
 ```
 
-Một `OUTPUT_RECORD_VERSION` có thể nối đến 10.000 `SOURCE_RECORD`; một input record có thể nối đến nhiều output windows. **Đồ thị có thể là DAG** nếu mỗi node mang version/revision bất biến và cạnh được tạo theo hướng derivation; nếu dùng một node mutable “current value” cho mọi revision, bạn dễ tạo quan hệ mơ hồ hoặc cycle khi output mới ghi đè trạng thái cũ.
+One `OUTPUT_RECORD_VERSION` may link to 10,000 `SOURCE_RECORD` nodes; one input record may link to multiple output windows. **The graph remains a DAG** when every node carries immutable versions/revisions and edges follow derivation direction; using a single mutable "current value" node across revisions easily introduces ambiguity or cycles when newer outputs overwrite older states.
 
-### 8.1. Metadata nên được gắn sớm ở ingestion
+### 8.1. Attach Metadata Early at Ingestion
 
 ```text
 sourceDatasetId   : sales-events
@@ -400,14 +400,14 @@ physicalPosition  : offset 20
 recordId          : E-03
 schemaVersion     : sale-v2
 eventTime         : 2026-11-29T09:59:00Z
-payloadDigest     : digest nếu cần verify
+payloadDigest     : digest if verification needed
 ```
 
-Các thông tin như partition/offset có thể chỉ còn ở connector. Nếu mất trước khi normalize, việc “đoán lại” nguồn của một row sau join/groupBy có thể bất khả thi. Đặt provenance metadata trong một **envelope bất biến** hoặc sidecar có khóa ổn định, và bảo toàn qua transform.
+Details like partition/offset may only exist at the connector boundary. Losing them before normalization can make "guessing back" a row's origin after joins/groupBy impossible. Wrap provenance metadata in an **immutable envelope** or stable-keyed sidecar and preserve it across transforms.
 
-### 8.2. Chốt logic và reference version cho một run
+### 8.2. Pin Logic and Reference Versions for a Run
 
-Một run manifest tối thiểu:
+A minimal run manifest:
 
 ```yaml
 runId: run-42
@@ -427,13 +427,13 @@ resultRevision: 1
 visibility: STAGING
 ```
 
-Đây là ví dụ khái niệm; **không phải YAML metadata bài học đang giao**. Trong hệ thật cần biểu diễn source offsets/ranges, object versions, schema evolution, quality gates, commit markers và watermark policy phù hợp. Trạng thái `STAGING` không có nghĩa consumer được đọc như FINAL.
+This is a conceptual example; **not a metadata YAML file to be created by this lesson**. Real systems must model source offsets/ranges, object versions, schema evolution, quality gates, commit markers, and watermark policies appropriately. `STAGING` visibility means consumers must not read it as FINAL.
 
-### 8.3. Phân biệt “đã truy vết” với “đã commit”
+### 8.3. Distinguish "Traced" from "Committed"
 
-Một worker có thể ghi lineage edges vào staging trước khi output được commit. Nếu task lỗi, các cạnh ấy là **attempt provenance**, không phải lineage của published business result.
+A worker may write lineage edges to staging before the output commits. If the task fails, those edges are **attempt provenance**, not lineage of a published business result.
 
-Quy tắc nên là:
+The rule should be:
 
 ```text
 Published output revision
@@ -443,11 +443,11 @@ Published output revision
   -> immutable transform/config/reference versions
 ```
 
-Nếu không có accepted-attempt/commit boundary, hai attempts của cùng work unit có thể sinh hai tập edges và làm sai phép đếm contributor.
+Without an accepted-attempt/commit boundary, two attempts of the same work unit could produce two sets of edges and corrupt contributor counts.
 
-## 9. Lineage trong Java Collections và Stream API
+## 9. Lineage in Java Collections and the Stream API
 
-Với Java Stream, một pattern an toàn là đưa provenance đi cùng dữ liệu nghiệp vụ qua **immutable record**.
+In Java Streams, a safe pattern carries provenance alongside business values via **immutable records**.
 
 ```java
 record SourceRef(
@@ -465,9 +465,9 @@ record EnrichedSale(
 ) {}
 ```
 
-Sau đó `map` biến `RawSale` thành một giá trị mới **có mang nguồn**; `filter` có thể tạo decision audit riêng; `collect` xây aggregate và contributor index.
+Then `map` transforms `RawSale` into a new value **carrying its source**; `filter` can emit separate decision audits; `collect` builds aggregates and contributor indexes.
 
-### 9.1. Anti-pattern: chỉ giữ value, bỏ metadata quá sớm
+### 9.1. Anti-Pattern: Keeping Only Values and Dropping Metadata Too Soon
 
 ```java
 Map<String, Long> totals = rawEvents.stream()
@@ -477,11 +477,11 @@ Map<String, Long> totals = rawEvents.stream()
                 Collectors.summingLong(Sale::amountCents)));
 ```
 
-Đoạn này phù hợp nếu **chỉ cần** tổng và đã có lineage đáng tin ở hệ khác. Nhưng nếu mọi metadata bị loại sau `normalize`, không thể từ `Map<String,Long>` duy nhất biết contributor IDs. `Map` không tự ghi ai đã đóng góp từng lần `SUM`.
+This is fine if you **only** need totals and reliable lineage lives elsewhere. However, if all metadata is stripped after `normalize`, a `Map<String, Long>` alone cannot tell you contributor IDs. `Map` does not automatically remember who contributed to each `SUM`.
 
-### 9.2. Giữ provenance trong collector có hợp đồng
+### 9.2. Retaining Provenance Inside a Contract-Bound Collector
 
-Một accumulator theo group có thể giữ:
+A per-group accumulator can hold:
 
 ```java
 final class MutableAggregate {
@@ -503,19 +503,19 @@ final class MutableAggregate {
 }
 ```
 
-`Contribution` ở đây là cấu trúc ví dụ có các trường vừa nêu; mục 12 cung cấp code tự chứa hoàn chỉnh. Mutable accumulator cần **owner rõ**: nếu nhiều task chạy song song, không chia sẻ `ArrayList`/`HashMap` không đồng bộ. Có thể dùng partial accumulators riêng từng partition và merge, hoặc một custom Collector đúng `supplier/accumulator/combiner/finisher`.
+`Contribution` here is an illustrative type with the fields shown; Section 12 provides complete self-contained code. A mutable accumulator needs a **clear owner**: across parallel tasks, never share unsynchronized `ArrayList`/`HashMap` instances. Use partition-local partial accumulators and merge them, or implement a proper custom `Collector` (`supplier/accumulator/combiner/finisher`).
 
-### 9.3. Không dùng `peek` để lưu lineage bắt buộc
+### 9.3. Never Use `peek` to Persist Mandatory Lineage
 
 ```java
-// SAI nếu edge là bằng chứng nghiệp vụ bắt buộc:
+// WRONG if edges are mandatory business evidence:
 stream.peek(e -> lineageStore.saveEdge(e))
       .count();
 ```
 
-`peek` là intermediate operation có thể bị lược bỏ khi kết quả terminal không cần traversal. Ngay cả khi chạy, nó không gắn output commit với cạnh lineage trong cùng giao dịch. Đối với lineage quan trọng, hãy tạo **data structure có provenance** trong đường tính toán, rồi ghi result + edge + marker theo giao thức bền vững. Không dùng `logger.info` hoặc `peek` như một transaction log.
+`peek` is an intermediate operation that may be elided if a terminal operation does not require element traversal. Even when executed, it does not bind output commit and lineage edge persistence inside the same transaction. For critical lineage, build **provenance-carrying data structures** along the computation path, then persist outputs + edges + commit markers via a durable protocol. Never use `logger.info` or `peek` as a transaction log.
 
-### 9.4. Dedup trước aggregate
+### 9.4. Deduplicate Before Aggregating
 
 ```java
 Map<String, EnrichedSale> accepted = enriched.stream()
@@ -531,23 +531,23 @@ Map<String, EnrichedSale> accepted = enriched.stream()
                 LinkedHashMap::new));
 ```
 
-`sameBusinessPayload` là logic minh họa cần so các trường nghiệp vụ canonical, không so hai `SourceRef` vật lý khác nhau của cùng redelivery. Một collector như vậy giữ một accepted event per ID **trong phạm vi batch hiện tại**; production cần durable dedup khi replay xuyên process/checkpoint. Các physical occurrences bị loại vẫn cần audit riêng nếu yêu cầu giải thích.
+`sameBusinessPayload` is illustrative logic comparing canonical business fields rather than two differing physical `SourceRef` locations of a redelivery. Such a collector keeps one accepted event per ID **within the current batch**; production requires durable dedup across process restarts and checkpoints. Excluded physical occurrences still need separate audits if full explanation is required.
 
-### 9.5. Group key cần đủ các chiều
+### 9.5. Group Keys Must Include All Dimensions
 
 ```text
 GroupKey = (currency, category, businessDay,
             windowStart, windowEnd, logicVersion)
 ```
 
-Nếu nhóm theo category đơn lẻ, lineage có thể gắn USD và EUR vào cùng result sai. Nếu window chồng lấn, một event có thể hợp lệ đóng góp nhiều cửa sổ; lúc ấy một `eventId` có nhiều cạnh `CONTRIBUTED_TO` là **đúng**, không phải duplicate effect.
+Grouping by category alone can wrongly merge USD and EUR into the same result. With overlapping windows, one event may validly contribute to multiple windows; in that case, one `eventId` having multiple `CONTRIBUTED_TO` edges is **correct**, not a duplicate effect.
 
-## 10. Lưu lineage trong SQL: một mô hình tham khảo
+## 10. Storing Lineage in SQL: A Reference Model
 
-Các bảng sau minh họa một dataset tổng hợp theo `(runId,revision,currency,category)`, có contributors exact và quyết định đối với physical source occurrences. Cú pháp theo PostgreSQL, cần điều chỉnh theo schema và retention của hệ thật.
+The tables below illustrate a dataset aggregated by `(runId,revision,currency,category)` with exact contributors and decisions for physical source occurrences. Syntax follows PostgreSQL and must be adapted for real production schemas and retention policies.
 
 ```sql
--- Run có source/logic snapshot đã chốt.
+-- Run with pinned source/logic snapshots.
 CREATE TABLE lineage_runs (
     run_id             TEXT PRIMARY KEY,
     output_dataset     TEXT NOT NULL,
@@ -561,7 +561,7 @@ CREATE TABLE lineage_runs (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Một phiên bản output; immutable sau khi commit.
+-- One output version; immutable once committed.
 CREATE TABLE output_versions (
     run_id          TEXT NOT NULL REFERENCES lineage_runs(run_id),
     revision        BIGINT NOT NULL CHECK (revision > 0),
@@ -572,10 +572,9 @@ CREATE TABLE output_versions (
     PRIMARY KEY (run_id,revision,currency,category)
 );
 
--- Từng đóng góp đã CHẤP NHẬN vào output row.
--- Có thể nhiều output windows cho cùng eventId, nhưng một
--- event chỉ tạo tối đa một effect vào cùng output key/revision
--- trong hợp đồng ví dụ này.
+-- Each ACCEPTED contribution to an output row.
+-- An eventId may span multiple output windows, yet produces
+-- at most one effect per output key/revision in this example contract.
 CREATE TABLE output_contributors (
     run_id             TEXT NOT NULL,
     revision           BIGINT NOT NULL,
@@ -599,9 +598,9 @@ CREATE TABLE output_contributors (
         )
 );
 
--- Physical occurrences bị skip, quarantine hoặc applied.
--- Outcome theo chính occurrence; không dùng thay ledger
--- hiệu lực nghiệp vụ đã commit nếu giao thức khác.
+-- Physical occurrences that were skipped, quarantined, or applied.
+-- Outcome per occurrence; do not substitute for a committed
+-- business-effect ledger under a different protocol.
 CREATE TABLE processing_decisions (
     run_id           TEXT NOT NULL REFERENCES lineage_runs(run_id),
     source_dataset   TEXT NOT NULL,
@@ -620,7 +619,7 @@ CREATE TABLE processing_decisions (
     )
 );
 
--- Active pointer: consumer chỉ đọc committed publication.
+-- Active pointer: consumers read only committed publications.
 CREATE TABLE published_outputs (
     dataset_id        TEXT PRIMARY KEY,
     active_run_id     TEXT NOT NULL REFERENCES lineage_runs(run_id),
@@ -639,9 +638,9 @@ CREATE INDEX idx_contributor_event
     ON output_contributors (event_id);
 ```
 
-**Lưu ý thiết kế:** đây là mô hình **giáo dục**, không phải schema production hoàn chỉnh. Hệ thật cần bảo đảm publication pointer chỉ trỏ tới run/revision đã có đủ rows và quality gate, constraint kiểm tra scope/catalog snapshot, phân quyền, partition/index, tránh thay đổi rows sau publish và transaction hợp lệ. Nếu một event hợp lệ đóng góp nhiều lần vào cùng output key theo phép join có multiplicity, khóa contributor phải bao gồm `matchId/contributionId` thay vì `event_id` đơn lẻ.
+**Design note:** this is an **educational model**, not a complete production schema. Real systems must ensure publication pointers reference only runs/revisions with complete rows and passing quality gates, enforce scope/catalog snapshot constraints, apply access control, partition/index appropriately, prevent post-publish row mutation, and use proper transactions. If a single valid event contributes multiple times to the same output key via a join with multiplicity, the contributor primary key must include `matchId/contributionId` instead of `event_id` alone.
 
-### 10.1. Truy ngược một output
+### 10.1. Tracing an Output Backward
 
 ```sql
 SELECT
@@ -657,9 +656,9 @@ WHERE run_id = 'run-42'
 ORDER BY event_id;
 ```
 
-Kết quả dự kiến gồm E-01, E-03, E-05. Nếu muốn lấy **active** run, phải join `published_outputs` rồi dùng `active_run_id/active_revision` thay vì hardcode; tránh đọc output đang staging.
+Expected rows include E-01, E-03, and E-05. To query the **active** run, join `published_outputs` and use `active_run_id/active_revision` rather than hardcoding; avoid reading staging outputs.
 
-### 10.2. Truy xuôi từ một event
+### 10.2. Tracing Forward from an Event
 
 ```sql
 SELECT
@@ -669,9 +668,9 @@ WHERE event_id = 'E-03'
 ORDER BY run_id, revision, currency, category;
 ```
 
-Đây là impact index theo logical event ID. Nếu ID chỉ duy nhất trong **dataset/tenant/scope**, bổ sung các chiều đó vào khóa/truy vấn; không giả định mọi hệ sinh ID globally unique.
+This is an impact index by logical event ID. If IDs are unique only within a **dataset/tenant/scope**, include those dimensions in keys and queries; never assume every system generates globally unique IDs.
 
-### 10.3. Đối soát COUNT/SUM với contributor edges
+### 10.3. Reconciling COUNT/SUM Against Contributor Edges
 
 ```sql
 SELECT
@@ -692,24 +691,24 @@ GROUP BY
     o.event_count,o.total_cents;
 ```
 
-Trong ví dụ mỗi event unique góp một dòng vào một output key, kỳ vọng `event_count = contributors_count` và `total_cents = contributors_sum`. Với hệ thật, phép `SUM(BIGINT)` của PostgreSQL có semantics precision riêng; cần kiểm soát range/scale khi xuất ra Java hoặc API. Nếu dùng **sampled lineage**, hai đẳng thức này không được áp dụng; phải gắn `lineageCoverage=PARTIAL/SAMPLED`.
+In this example where each unique event contributes one row per output key, expect `event_count = contributors_count` and `total_cents = contributors_sum`. In real systems, PostgreSQL's `SUM(BIGINT)` has specific precision semantics; manage range/scale when exporting to Java or APIs. If using **sampled lineage**, these two equalities do not hold; label `lineageCoverage=PARTIAL/SAMPLED`.
 
-### 10.4. Transaction công bố và tính bất biến
+### 10.4. Publication Transactions and Immutability
 
-Một cách tổ chức là **ghi staging output/edges theo run và revision**, validate mọi unit, rồi trong transaction cập nhật run state và active pointer:
+One organization pattern is **writing staging outputs/edges by run and revision**, validating every unit, and then atomically updating run state and the active pointer inside a transaction:
 
 ```sql
 BEGIN;
 
--- Chỉ minh họa bước công bố sau khi tất cả artifact
--- và quality checks đã được xác minh ở ranh giới phù hợp.
+-- Illustrates only the publish step after all artifacts
+-- and quality checks have been verified at the proper boundaries.
 UPDATE lineage_runs
 SET run_state = 'PUBLISHED'
 WHERE run_id = 'run-42'
   AND run_state = 'VALIDATED';
 
--- Trong hệ thật phải kiểm tra UPDATE trên tác động đúng 1 row,
--- revision có đủ output, không có run bị thay bất hợp lệ.
+-- In a real system, verify the UPDATE affected exactly 1 row,
+-- the revision has complete outputs, and no invalid run swap occurred.
 INSERT INTO published_outputs (
     dataset_id, active_run_id, active_revision, visibility
 )
@@ -723,15 +722,15 @@ DO UPDATE SET
 COMMIT;
 ```
 
-**Không dùng snippet như giao thức production đầy đủ:** nếu câu `UPDATE` ảnh hưởng 0 rows, `INSERT` vẫn có thể chạy; ứng dụng/stored procedure cần kiểm tra và rollback. Hơn nữa, phải có cơ chế concurrent-writer fencing/CAS cho active pointer và kiểm chứng lineage/output rows thực sự đã commit. Với object store, manifest pointer không giống atomic rename chung của mọi storage; cần thiết kế theo đảm bảo của hệ.
+**Do not use this snippet as a full production protocol:** if the `UPDATE` affects 0 rows, the `INSERT` could still execute; the application or stored procedure must check row counts and roll back. Moreover, concurrent-writer fencing/CAS on the active pointer and verification that lineage/output rows actually committed are essential. On object stores, manifest pointers do not share the same atomic rename semantics across every storage engine; design according to the store's guarantees.
 
-### 10.5. Audit attempt khác lineage của accepted output
+### 10.5. Attempt Audits Differ from Accepted Output Lineage
 
-Trong bảng `processing_decisions` có thể có một occurrence `DEDUP_SKIPPED` ở P1:22. Nó không phải contributor của `USD/PHONE`. Nếu worker crash rồi thực thi lại, có thể phát sinh nhiều attempt histories nhưng final output vẫn dùng một accepted effect theo logical event ID. Việc lưu trace/log cho mỗi attempt hữu ích, **không** thay bảng lineage được commit.
+The `processing_decisions` table may contain a `DEDUP_SKIPPED` occurrence at P1:22. It is not a contributor to `USD/PHONE`. If a worker crashes and retries, multiple attempt histories may arise while the final output still reflects one accepted effect per logical event ID. Storing per-attempt traces/logs is helpful, yet **does not** replace the committed lineage table.
 
-## 11. Hợp đồng Java: giá trị nghiệp vụ đi cùng provenance
+## 11. Java Contracts: Business Values Carrying Provenance
 
-Trong Java, một cách đơn giản để tránh “rơi” metadata giữa các stage là tạo record chứa cả business value và provenance. Không cần bắt mọi phép toán mang một danh sách khổng lồ: có thể dùng **SourceRef/Contribution** hoặc một ID trỏ tới kho lineage riêng.
+In Java, a simple way to avoid "dropping" metadata between stages is to create records holding both business values and provenance. You do not need every operator to carry a huge list: use **`SourceRef`/`Contribution`** or an ID pointing to a separate lineage store.
 
 ```text
 RawSale
@@ -754,16 +753,16 @@ OutputRow
   { outputKey, count, sumCents, contributions }
 ```
 
-Lưu ý hai danh tính:
+Note the two identities:
 
-- `eventId` dành cho **logical dedup** của một business event bất biến.
-- `SourceRef` dành cho **physical occurrence** có thể khác giữa hai lần nhận lại.
+- `eventId` serves **logical dedup** of an immutable business event.
+- `SourceRef` tracks **physical occurrences**, which can differ across redeliveries.
 
-Nếu tạo `record Sale(SourceRef,... )` rồi so hai record bằng `equals` để dedup, hai lần nhận E-03 ở vị trí khác nhau sẽ **không bằng nhau** do `SourceRef` khác nhau. Cần so **canonical business payload** theo event ID, không coi physical location là nội dung nghiệp vụ.
+If you define `record Sale(SourceRef,... )` and compare two records with `equals` for deduplication, two deliveries of E-03 at different positions will **not be equal** because their `SourceRef` differs. Compare **canonical business payloads** keyed by event ID instead of treating physical location as business content.
 
-### 11.1. Một tác vụ nên trả gì?
+### 11.1. What Should a Task Return?
 
-Với batch nhỏ, có thể trả `List<EnrichedSale>`. Với batch lớn, task có thể ghi partial:
+For small batches, returning `List<EnrichedSale>` works. For large batches, a task can write partial outputs:
 
 ```text
 workUnitResult:
@@ -775,38 +774,38 @@ workUnitResult:
   logicVersion, referenceVersion
 ```
 
-Fan-in kiểm tra **cùng accepted attempt** cho stats và lineage. Không lấy stats của attempt A rồi lineage của attempt B nếu hai attempt có thể dùng reference snapshot khác nhau.
+Fan-in verifies the **same accepted attempt** for both stats and lineage. Never combine stats from attempt A with lineage from attempt B if the two attempts could have used different reference snapshots.
 
-### 11.2. Kết quả công bố nên bất biến
+### 11.2. Published Results Should Be Immutable
 
-`Map.copyOf` và `List.copyOf` bảo vệ cấu trúc collection qua API, nhưng chúng là **shallow copies**. Nếu map chứa `MutableAccumulator`, người đọc vẫn có thể sửa accumulator. Dùng immutable `record Stats`, `record Contribution`, `record OutputRow` và snapshot/commit rõ ràng.
+`Map.copyOf` and `List.copyOf` protect collection structure via the API, yet they are **shallow copies**. If a map holds a `MutableAccumulator`, callers can still mutate the accumulator. Use immutable `record Stats`, `record Contribution`, `record OutputRow`, and explicit snapshot/commit boundaries.
 
-### 11.3. Một event có thể tạo nhiều contributions
+### 11.3. One Event Can Produce Multiple Contributions
 
-Trường hợp join một-nhiều:
+Case of a one-to-many join:
 
 ```text
 sale E7 joins payment PA, PB
 => 2 matched output records
 ```
 
-Nếu hợp đồng muốn một output cho mỗi match, contribution identity cần `(saleEventId,paymentId)` hoặc một `matchId` ổn định. Đừng áp khóa `eventId` đơn lẻ rồi mất match hợp lệ. Nếu muốn **một sale một effect**, phải kiểm tra join cardinality và chọn quy tắc trước khi aggregate.
+If the contract expects one output per match, contribution identity needs `(saleEventId,paymentId)` or a stable `matchId`. Do not key solely on `eventId` and drop valid matches. If the contract expects **one effect per sale**, verify join cardinality and choose a rule before aggregating.
 
-## 12. Ví dụ Java 17 hoàn chỉnh: từ output truy ngược contributor events
+## 12. Complete Java 17 Example: Tracing Output Back to Contributor Events
 
-Ví dụ tự chứa này mô phỏng đúng dataset của mục 3 trong một JVM:
+This self-contained example simulates the exact dataset from Section 3 inside one JVM:
 
-1. Nhận bảy physical sale occurrences từ snapshot `S42`.
-2. Normalize fields sang dạng canonical bằng `Locale.ROOT`.
-3. Dedup theo logical `eventId` nhưng giữ physical occurrence của bản bị gửi lại.
-4. Join với immutable product catalog snapshot `C7`.
-5. Tạo group `(currency,category)`, đồng thời lưu mỗi `Contribution` gồm sale SourceRef, catalog SourceRef và amount.
-6. Đóng gói `OutputRow` có `Stats` và immutable contributor list.
-7. Kiểm tra số học và lineage; truy ngược E-03; từ chối catalog bị thiếu.
+1. Receives seven physical sale occurrences from snapshot `S42`.
+2. Normalizes fields to canonical form using `Locale.ROOT`.
+3. Deduplicates by logical `eventId` while keeping the physical occurrence of the redelivery.
+4. Joins against immutable product catalog snapshot `C7`.
+5. Builds `(currency,category)` groups while recording each `Contribution` with sale `SourceRef`, catalog `SourceRef`, and amount.
+6. Packages `OutputRow` with `Stats` and an immutable contributor list.
+7. Verifies arithmetic and lineage; traces E-03 backward; rejects a missing catalog entry.
 
-Chương trình **không** có database, Kafka checkpoint, transaction hay publication thật. `status=STAGING` được in rõ để không nhầm report trong RAM với FINAL đã commit.
+The program has **no** real database, Kafka checkpoint, transaction, or publication. `status=STAGING` is printed explicitly so an in-memory report is not mistaken for a committed FINAL publication.
 
-Lưu nguyên đoạn sau vào `RecordLineageDemo.java` và chạy với Java 17:
+Save the code below as `RecordLineageDemo.java` and run with Java 17:
 
 ```java
 import java.util.ArrayList;
@@ -874,7 +873,7 @@ public class RecordLineageDemo {
 
     record GroupKey(String currency, String category) {}
 
-    // Một đóng góp đã được chấp nhận: fact và lookup cùng hiện diện.
+    // An accepted contribution: both fact and lookup are present.
     record Contribution(
             String eventId,
             SourceRef saleSource,
@@ -951,8 +950,8 @@ public class RecordLineageDemo {
                 currency, raw.amountCents());
     }
 
-    // Physical SourceRef KHÔNG là thành phần của payload so sánh
-    // cho logical redelivery cùng event ID.
+    // Physical SourceRef is NOT part of payload comparison
+    // for logical redelivery of the same event ID.
     static boolean sameBusinessPayload(Sale a, Sale b) {
         return a.eventId().equals(b.eventId())
                 && a.kind().equals(b.kind())
@@ -1000,12 +999,12 @@ public class RecordLineageDemo {
             List<RawSale> physicalSource,
             Map<String, Product> products
     ) {
-        // Stage 1: Stream normalize, không sửa source.
+        // Stage 1: Stream normalize without mutating source.
         List<Sale> normalized = physicalSource.stream()
                 .map(RecordLineageDemo::normalize)
                 .toList();
 
-        // Stage 2: một logical event được APPLY một lần.
+        // Stage 2: each logical event is APPLIED once.
         Map<String, Sale> acceptedById = new LinkedHashMap<>();
         List<SourceRef> duplicates = new ArrayList<>();
         for (Sale sale : normalized) {
@@ -1020,7 +1019,7 @@ public class RecordLineageDemo {
             }
         }
 
-        // Stage 3: join với catalog đã pin version.
+        // Stage 3: join with pinned catalog version.
         Map<GroupKey, MutableAggregate> working =
                 new HashMap<>();
         for (Sale sale : acceptedById.values()) {
@@ -1044,12 +1043,12 @@ public class RecordLineageDemo {
             ).accept(sale, product);
         }
 
-        // Stage 4: đóng băng cả result và contributor edges.
+        // Stage 4: freeze both results and contributor edges.
         Map<GroupKey, OutputRow> rows = new HashMap<>();
         working.forEach((key, mutable) ->
                 rows.put(key, mutable.freeze(key)));
 
-        // Bất biến số học, trên ví dụ mỗi event tạo 1 contribution.
+        // Arithmetic invariant: in this example each event produces 1 contribution.
         long sumByGroup = rows.values().stream()
                 .mapToLong(r -> r.stats().sumCents())
                 .reduce(0L, Math::addExact);
@@ -1115,7 +1114,7 @@ public class RecordLineageDemo {
                         "USD", -100L),
                 new RawSale(saleRef("P2", 31L, "E-06"),
                         "E-06", "SALE", "B1", "USD", 200L),
-                // Lượt giao lại cùng payload, source position khác.
+                // Redelivery with same payload, different source position.
                 new RawSale(saleRef("P1", 22L, "E-03"),
                         "E-03", "SALE", "P1", "USD", 300L)
         );
@@ -1175,7 +1174,7 @@ public class RecordLineageDemo {
         System.out.println("dedup occurrence: "
                 + report.dedupSkippedOccurrences().get(0).path());
 
-        // Missing required reference chặn tạo kết quả.
+        // Missing required reference blocks result creation.
         Map<String, Product> brokenCatalog =
                 new HashMap<>(catalog);
         brokenCatalog.remove("P1");
@@ -1194,7 +1193,7 @@ public class RecordLineageDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 status=STAGING
@@ -1210,7 +1209,7 @@ dedup occurrence: sales-events/S42/P1:22
 missingDimensionBlocked=true
 ```
 
-### 12.1. Giải thích hai dòng quan trọng
+### 12.1. Explaining Two Key Output Lines
 
 ```text
 trace E-03: sales-events/S42/P1:20
@@ -1218,45 +1217,45 @@ trace E-03: sales-events/S42/P1:20
         -> USD/PHONE
 ```
 
-Đây là một truy vấn **backward lineage**. Ta biết E-03 nguồn ở P1:20 và thuộc PHONE do join record P1 từ catalog C7. Không cần tìm thông tin này từ log “normalized event” không đảm bảo retention.
+This is a **backward lineage** query. We know E-03 originated at P1:20 and belongs to PHONE by joining record P1 from catalog C7. No need to search a "normalized event" log with uncertain retention.
 
 ```text
 dedup occurrence: sales-events/S42/P1:22
 ```
 
-Đây là dấu vết một **physical redelivery**. Nó được giữ trong danh sách quyết định riêng; không có contributor edge thứ hai cho E-03, nên `SUM` không tăng từ 1400 lên 1700.
+This traces a **physical redelivery**. It stays in a separate decision list; no second contributor edge exists for E-03, so `SUM` does not rise from 1400 to 1700.
 
-### 12.2. Tại sao tạo `Contribution` theo từng event?
+### 12.2. Why Create a `Contribution` Per Event?
 
-Khi một `OutputRow` chứa `List<Contribution>`, ta có thể:
+When an `OutputRow` holds `List<Contribution>`, you can:
 
-- Đối soát `COUNT` với số đóng góp trong mô hình **một event một effect vào một group**.
-- Tính lại `SUM(amountCents)` trên các edges và so với `Stats.sumCents`.
-- Tìm sự kiện nào có amount âm, reference nào tạo category và source position nào cần kiểm tra.
-- Biết cùng một reference record có thể được nhiều events dùng mà không nhân count.
+- Reconcile `COUNT` against contributions under the **one event, one effect per group** model.
+- Recompute `SUM(amountCents)` across edges and compare with `Stats.sumCents`.
+- Find which event had a negative amount, which reference determined the category, and which source position needs inspection.
+- See that the same reference record can be used by many events without multiplying counts.
 
-Đổi lại, số cạnh tăng theo lượng event. Với dữ liệu lớn, ta không nên giữ tất cả cạnh trong heap của một worker; hãy ghi chúng theo chunk vào **durable lineage store** hoặc dùng manifest và on-demand reconstruction nếu hợp đồng cho phép.
+The trade-off is that edge count grows with event volume. At scale, do not hold all edges in a single worker's heap; stream them in chunks to a **durable lineage store**, or use manifests plus on-demand reconstruction when the contract permits.
 
-### 12.3. Giới hạn của code
+### 12.3. Code Limitations
 
-1. Mọi dữ liệu nằm trong RAM; không có Kafka, database commit, checkpoint, watermark, fencing hoặc publication pointer.
-2. `Report` ở trạng thái `STAGING`, không phải FINAL. Mã chỉ chứng minh các bất biến nội bộ trong một run nhỏ.
-3. Dedup state chỉ có trong `build`; restart có thể gặp lại event. Production cần durable ledger/state và commit protocol.
-4. Source ref `(dataset,snapshot,partition,position)` phải được connector cấp đúng; mã không tự kiểm chứng nội dung file/broker ngoài đời.
-5. `eventId` được giả định ổn định và cùng ID/payload canonical phải tương đương. Correction là event mới có ID riêng; ví dụ không kiểm chứng link tới đơn hàng gốc.
-6. Join lookup `P1/B1/L1` là **một-nhiều? Không:** demo cố tình dùng **một SKU -> một catalog record**, do hợp đồng category cần unique match. Với fan-out join phải mở rộng contribution identity.
-7. `Map.copyOf` là shallow copy; an toàn ở đây vì keys và values là records chứa các cấu phần bất biến.
-8. `String` normalized được tạo trong RAM; dữ liệu thực có thể cần chính sách canonicalization, dictionary IDs, privacy/PII và kiểm soát memory.
-9. Mọi số tiền là USD cent trong miền `long`; `Math.addExact` kiểm tra overflow nhưng không giải quyết trường hợp cần `BigInteger`/decimal tùy quy mô.
-10. `Set/Map` và `ArrayList` không được chia sẻ với nhiều thread trong demo; nếu parallelize phải có ownership/collector/merge an toàn.
-11. Không có schema evolution/effective-time temporal join; catalog được pin ở C7 như một ví dụ.
-12. Khi reference bị thiếu, code chặn toàn bộ run; sản phẩm khác có thể dùng QUARANTINE/PROVISIONAL khi đã có policy rõ.
-13. Khả năng truy ngược record cụ thể phụ thuộc vào việc **giữ input bytes/immutable source** đủ lâu; danh sách SourceRef không tái tạo được nguồn đã bị xóa.
-14. Chưa chạy benchmark hoặc compiler trong STEP 4; kiểm thử chạy mã và Content QA được dành cho quy trình kiểm tra tiếp theo.
+1. All data resides in RAM; there is no Kafka, database commit, checkpoint, watermark, fencing, or publication pointer.
+2. `Report` is in `STAGING` state, not FINAL. The code only proves internal invariants within a small run.
+3. Dedup state lives only inside `build`; restarts could encounter events again. Production requires a durable ledger/state and commit protocol.
+4. Source refs `(dataset,snapshot,partition,position)` must be accurately supplied by the connector; the code does not verify external file/broker contents.
+5. `eventId` is assumed stable and identical IDs with identical canonical payloads are treated as equivalent. Corrections are new events with separate IDs; the example does not verify links back to original orders.
+6. Is the `P1/B1/L1` lookup join **one-to-many? No:** the demo intentionally uses **one SKU -> one catalog record** because the category contract requires a unique match. Fan-out joins require extending contribution identity.
+7. `Map.copyOf` is a shallow copy; it is safe here because keys and values are records containing immutable components.
+8. Normalized `String` instances live in RAM; real data may need canonicalization policies, dictionary IDs, privacy/PII handling, and memory bounds.
+9. All amounts are USD cents in `long` range; `Math.addExact` checks overflow yet does not cover cases needing `BigInteger`/decimal at larger scales.
+10. `Set/Map` and `ArrayList` are not shared across threads in the demo; parallelizing requires thread-safe ownership/collectors/merges.
+11. There is no schema evolution or effective-time temporal join; the catalog is pinned to C7 as an example.
+12. When a reference is missing, the code blocks the entire run; other products may use QUARANTINE/PROVISIONAL when governed by an explicit policy.
+13. Tracing specific records depends on **retaining input bytes/immutable sources** long enough; a list of `SourceRef` entries cannot reconstruct deleted sources.
+14. No benchmarks or compiler checks were executed in STEP 4; code execution tests and Content QA are reserved for subsequent verification steps.
 
-## 13. Lineage trong batch processing
+## 13. Lineage in Batch Processing
 
-Một batch hữu hạn thường có **phạm vi nguồn có thể chốt trước**: danh sách file, checksum, partition hoặc snapshot database. Điều này cho phép thiết kế lineage theo **work unit**.
+A finite batch usually has a **pre-pinnable source scope**: file list, checksums, partitions, or database snapshot. This enables designing lineage per **work unit**.
 
 ```text
 Run R42 / source snapshot S42
@@ -1272,9 +1271,9 @@ fan-in:
   publish immutable version
 ```
 
-### 13.1. Source manifests và các ranh giới source
+### 13.1. Source Manifests and Source Boundaries
 
-Một manifest nguồn có thể giữ:
+A source manifest can hold:
 
 ```text
 sourceSnapshot = S42
@@ -1287,11 +1286,11 @@ sourceUnits = {
 requiredUnits = {F00,F01,F02}
 ```
 
-Như vậy, khi cần chạy lại, hệ biết **tập file nào** phải đọc và có thể kiểm tra drift. Tuy nhiên, rows count/checksum chỉ chứng minh scope/consistency ở mức unit; chưa chứng minh mỗi record đã thực sự qua filter, join và aggregate đúng. Phải có decision/contribution evidence hoặc deterministic replay đủ điều kiện.
+Thus, on rerun, the system knows **which exact files** must be read and can detect drift. However, row counts/checksums only prove unit-level scope/consistency; they do not prove each record passed filters, joins, and aggregations accurately. You still need decision/contribution evidence or eligible deterministic replay.
 
-### 13.2. Retry sau một unit đã ghi kết quả
+### 13.2. Retrying After a Unit Already Wrote Results
 
-Giả sử F01 đã ghi partial result và lineage rồi crash trước khi ACK. Coordinator có thể chạy F01 lần hai:
+Suppose F01 wrote partial results and lineage, then crashed before ACK. The coordinator may run F01 a second time:
 
 ```text
 F01 attempt A -> result S01-A, lineage L01-A
@@ -1300,11 +1299,11 @@ F01 attempt B -> result S01-B, lineage L01-B
 acceptedUnitAttempt[F01] = B
 ```
 
-Fan-in chỉ được dùng **cặp S01-B + L01-B**; không được cộng cả A+B và không được lấy result từ A cùng lineage B. Nếu các attempt dùng cùng source snapshot/logic version và deterministic processing, chúng có thể tạo artifact tương đương, nhưng cần **commit marker/attempt identity** để chọn một và dọn những artifact chưa được chấp nhận.
+Fan-in must use **only the pair S01-B + L01-B**; never sum A+B and never take results from A paired with lineage from B. Even if attempts sharing the same source snapshot, logic version, and deterministic processing produce equivalent artifacts, you still need a **commit marker/attempt identity** to pick one winner and clean up unaccepted artifacts.
 
-### 13.3. Backfill có làm lineage cũ biến mất không?
+### 13.3. Does Backfill Erase Old Lineage?
 
-Một đợt backfill có thể tạo `run-43` từ cùng source nhưng logic-v6 thay logic-v5. Nên giữ:
+A backfill can create `run-43` from the same source using logic-v6 instead of logic-v5. Retain:
 
 ```text
 run-42 / logic-v5 / result revision 1
@@ -1312,13 +1311,13 @@ run-43 / logic-v6 / result revision 2
 active pointer -> run-43
 ```
 
-Không sửa ngầm edges của run-42 thành edges mới. Nếu cần audit lịch sử “báo cáo đã hiển thị tại thời điểm X được tạo ra như thế nào?”, phải có cách truy ra **run và revision cũ** hoặc biết retention đã làm bằng chứng không còn đầy đủ.
+Do not silently overwrite run-42's edges with new edges. If historical audits ask "how was the report displayed at time X produced?", you must be able to trace the **old run and revision** or know where retention expired evidence.
 
-## 14. Lineage trong streaming: event time, watermark và state
+## 14. Lineage in Streaming: Event Time, Watermarks, and State
 
-Streaming không có một tập nguồn hữu hạn chốt sẵn theo kiểu batch. Với windowed aggregation, output có thể thay đổi theo event đến sớm/muộn, checkpoint và revision.
+Streaming lacks a fixed, pre-pinned finite input set like batch. With windowed aggregation, outputs can evolve across early/late events, checkpoints, and revisions.
 
-Ví dụ window `W=[10:00,10:05)`:
+Example window `W=[10:00,10:05)`:
 
 ```text
 revision 1 EARLY:
@@ -1334,16 +1333,16 @@ revision 3 FINAL:
   count=4, sum=500
 ```
 
-**Đây là ba phiên bản của cùng một result window**, không phải ba tập giao dịch mới cần cộng lại. Lineage cho revision 3 có thể được lưu:
+**These are three revisions of the same result window**, not three separate transaction sets to sum together. Lineage for revision 3 can be stored as:
 
-- **Full snapshot:** lưu toàn bộ contributors của revision 3.
-- **Incremental changelog:** lưu quan hệ revision 3 **bổ sung E4** so với revision 2 và một pointer tới base revision.
+- **Full snapshot:** store all contributors of revision 3.
+- **Incremental changelog:** record that revision 3 **added E4** relative to revision 2, plus a pointer to the base revision.
 
-Nếu dùng incremental lineage, cần replay/compact theo version để tái tạo đúng contributors. Không được xóa base revision khi còn consumer/audit cần pin vào nó.
+With incremental lineage, replay/compact across versions to reconstruct the exact contributor set. Never delete a base revision while consumers or audits still pin to it.
 
-### 14.1. Event time và processing time
+### 14.1. Event Time vs. Processing Time
 
-Một event có:
+An event has:
 
 ```text
 eventTime      = 10:03:57
@@ -1352,11 +1351,11 @@ window         = [10:00,10:05)
 sourcePosition = topic sales, partition 3, offset 904
 ```
 
-Để giải thích tại sao event làm thay đổi window đã công bố ON_TIME, lineage cần biết `eventTime` và window assignment policy, có thể cả allowed lateness/watermark trigger version. Chỉ lưu `ingestedAt` không giải thích chính xác window membership.
+To explain why an event updated an already-published ON_TIME window, lineage needs `eventTime` and the window assignment policy, along with allowed lateness/watermark trigger versions. Storing only `ingestedAt` cannot explain window membership accurately.
 
-### 14.2. Late data và retraction
+### 14.2. Late Data and Retraction
 
-Nếu event đến muộn được phép tạo correction:
+If a late event is allowed to trigger a correction:
 
 ```text
 Output W revision 4:
@@ -1366,28 +1365,28 @@ Output W revision 4:
   removedContributor=NONE
 ```
 
-Nếu một correction rút hiệu lực E2, lineage changelog có thể ghi `removedContributor=E2` và `addedContributor=E6`. Phải có **quan hệ giữa các revision** để tránh báo cáo E2 vẫn còn hiệu lực trong bản mới.
+If a correction retracts E2, the lineage changelog can record `removedContributor=E2` and `addedContributor=E6`. Maintain explicit **inter-revision links** so E2 is never reported as still active in the new version.
 
-### 14.3. Watermark không tự chứng minh hoàn chỉnh
+### 14.3. Watermarks Alone Do Not Prove Completeness
 
-Một watermark tiến qua cuối cửa sổ có thể đủ cho trigger theo runtime, nhưng muốn tuyên bố FINAL vẫn cần định nghĩa **partition idleness, allowed lateness, source progress, known missing partitions và correction policy**. Nếu một partition bị đánh idle sai, window có thể final sớm dù còn input hợp lệ chưa được nhìn thấy.
+A watermark advancing past a window's end may trigger runtime emission, yet declaring FINAL still requires defining **partition idleness, allowed lateness, source progress, known missing partitions, and correction policy**. If a partition is mistakenly marked idle, a window may finalize early even though valid unseen inputs remain.
 
-Lineage chỉ ghi những contributor đã xử lý không thể tự phát hiện record nguồn **chưa bao giờ đến**. Vì vậy completeness phải được đối soát với source offsets/manifests và quality gates, không chỉ nhìn danh sách contributor hiện có.
+Lineage recording only processed contributors cannot detect source records that **never arrived**. Completeness must therefore be reconciled against source offsets/manifests and quality gates, not solely by inspecting the current contributor list.
 
-### 14.4. State TTL và retention
+### 14.4. State TTL and Retention
 
-Với exact dedup/window lineage, state có thể tăng theo:
+For exact dedup/window lineage, state can grow proportionally to:
 
 ```text
 numberOfGroups × numberOfOpenWindows
     × contributionsPerGroupWindow
 ```
 
-Một event có thể thuộc nhiều sliding windows, tạo nhiều cạnh hợp lệ. Nếu dọn state trước allowed lateness hoặc khả năng replay/backfill yêu cầu, lineage có thể mất khả năng chứng minh revision và business aggregate có thể sai. Nếu giữ tất cả events vô hạn trong heap, pipeline sẽ không vận hành được. Cần TTL, external lineage store, snapshot compaction, watermark policy và retention được định nghĩa theo yêu cầu nghiệp vụ.
+One event may belong to multiple sliding windows, creating multiple valid edges. Evicting state earlier than allowed lateness or required replay/backfill horizons risks losing provenance and corrupting business aggregates. Retaining all events forever in heap makes the pipeline inoperable. Define TTLs, external lineage stores, snapshot compaction, watermark policies, and retention according to business requirements.
 
-## 15. Xử lý phân tán: lineage qua shuffle, reducer và speculative attempts
+## 15. Distributed Processing: Lineage Across Shuffles, Reducers, and Speculative Attempts
 
-Trong một pipeline có nhiều mapper và reducer:
+In a pipeline with multiple mappers and reducers:
 
 ```mermaid
 flowchart LR
@@ -1401,56 +1400,56 @@ flowchart LR
     C --> P[Published output revision]
 ```
 
-### 15.1. Không xem mọi network shuffle message là contributor duy nhất
+### 15.1. Do Not Treat Every Network Shuffle Message as a Single Contributor
 
-Một mapper có thể combine 1000 events thành một partial:
+A mapper may pre-combine 1,000 events into one partial:
 
 ```text
 partialStats=(count=1000,sum=420000)
 partialLineage=reference to exact event IDs or immutable range+proof
 ```
 
-Một shuffle message **không** đại diện một event. Nếu reducer chỉ giữ partial stats mà bỏ contributor identities và không còn source để replay, không thể trả lời record nào tạo result. Nếu cần exact lineage, partial cần mang pointer tới lineage artifact hoặc đủ identity/provenance để tái dựng.
+A shuffle message does **not** represent one event. If the reducer keeps only partial stats, discards contributor identities, and source data is no longer replayable, it cannot answer which records formed the output. When exact lineage is required, partials must carry pointers to lineage artifacts or enough identity/provenance to reconstruct them.
 
-### 15.2. Speculative execution và fencing
+### 15.2. Speculative Execution and Fencing
 
-Hai attempts của cùng map unit có thể cùng hoàn tất để giảm latency:
+Two attempts of the same map unit may finish simultaneously to reduce tail latency:
 
 ```text
 M0 attempt 7 -> partial sum 900, lineage artifact L7
 M0 attempt 8 -> partial sum 900, lineage artifact L8
 ```
 
-Chỉ một accepted attempt được dùng trong final fan-in, trừ khi giao thức có dedup chứng minh tương đương. Nếu cả hai partial được cộng, business SUM sai; nếu chỉ một sum được cộng nhưng cả L7 và L8 đều đưa vào lineage, contributor count cũng sai. Cần **commit/fencing đồng bộ ở cả data output và lineage**.
+Only one accepted attempt is used in final fan-in, unless the protocol provides deduplication proving equivalence. If both partials are summed, business `SUM` is wrong; if only one sum is added yet both L7 and L8 enter lineage, contributor counts are wrong. Enforce **synchronized commit/fencing across both data outputs and lineage**.
 
-### 15.3. Reference broadcast và version drift
+### 15.3. Reference Broadcasts and Version Drift
 
-Một join với bảng sản phẩm nhỏ có thể broadcast catalog tới 20 workers. Nếu 19 worker dùng C7 còn một worker dùng C8, result có thể trộn category dù mỗi worker “thành công”. Lineage phải giúp phát hiện **referenceVersion mismatch**, không chỉ báo “đã dùng product-catalog”.
+A join with a small product table may broadcast the catalog to 20 workers. If 19 workers use C7 while one uses C8, results can mix categories even though every worker "succeeded". Lineage must detect **referenceVersion mismatch**, rather than merely reporting "used product-catalog".
 
-Ví dụ quality gate:
+Example quality gate:
 
 ```text
 expectedCatalogVersion = C7
 usedVersions = {C7,C8}
-=> REJECT run; không publish FINAL
+=> REJECT run; do not publish FINAL
 ```
 
-### 15.4. Hot key làm bùng lineage
+### 15.4. Hot Keys Exploding Lineage
 
-Nếu 80% sự kiện rơi vào `USD/PHONE`, một reducer có thể nhận hàng chục triệu contributors. Không nên đặt một `ArrayList<Contribution>` vô hạn trong reducer chỉ để “giữ lineage”. Có thể:
+If 80% of events hit `USD/PHONE`, one reducer could receive tens of millions of contributors. Never keep an unbounded `ArrayList<Contribution>` inside the reducer just to "preserve lineage". Instead:
 
-- Ghi append-only lineage edges theo segment/chunk;
-- Lưu external object references hoặc compact index;
-- Partition lineage theo output key + segment number;
-- Tạo manifest/checksum cho từng segment;
-- Chỉ chuyển pointer sau khi segment và data result đều commit;
-- Giới hạn số byte trong RAM và in-flight network buffers.
+- Stream append-only lineage edges by segment/chunk;
+- Store external object references or compact indexes;
+- Partition lineage by output key + segment number;
+- Generate manifests/checksums per segment;
+- Promote pointers only after both segments and data results commit;
+- Bound in-memory bytes and in-flight network buffers.
 
-Điều này là **tối ưu storage/flow**, không cho phép bỏ provenance bắt buộc.
+These are **storage/flow optimizations**, not excuses to drop required provenance.
 
-## 16. Forward impact analysis: từ một thay đổi nguồn tới output cần sửa
+## 16. Forward Impact Analysis: From a Source Change to Affected Outputs
 
-Giả sử phát hiện record catalog `P1` ở snapshot C7 có category bị gán sai. Cần xác định những kết quả nào bị ảnh hưởng:
+Suppose catalog record `P1` in snapshot C7 is discovered to have the wrong category. You need to find all affected results:
 
 ```text
 catalog C7/P1
@@ -1460,16 +1459,16 @@ catalog C7/P1
  -> dashboard/partner export
 ```
 
-### 16.1. Hai loại ảnh hưởng
+### 16.1. Two Types of Impact
 
-1. **Direct impact:** output đã sử dụng record/reference cụ thể.
-2. **Potential impact:** output được tạo bởi dataset/rule có thể bị ảnh hưởng, nhưng thiếu exact dependency để xác định subset.
+1. **Direct impact:** outputs that specifically used the affected record/reference.
+2. **Potential impact:** outputs produced by a dataset/rule that might be affected, lacking exact dependencies to narrow down the subset.
 
-Nếu chỉ có dataset-level lineage, phải chọn **rebuild scope bảo thủ** như mọi run dùng C7, thay vì tuyên bố chỉ một output key bị ảnh hưởng. Nếu có record-level reference edges, có thể thu hẹp vào nhóm/partition liên quan.
+With only dataset-level lineage, take a **conservative rebuild scope** such as all runs using C7, rather than claiming only one output key is affected. With record-level reference edges, you can narrow down to the specific groups/partitions involved.
 
-### 16.2. Impact của thay đổi schema
+### 16.2. Impact of Schema Changes
 
-Ví dụ nguồn đổi tên `amountCents` thành `amountMinorUnit`:
+Suppose the source renames `amountCents` to `amountMinorUnit`:
 
 ```text
 sales.amountCents
@@ -1479,17 +1478,17 @@ sales.amountCents
   -> API response
 ```
 
-Column-level lineage giúp liệt kê stage và consumer cần cập nhật. Record-level lineage lại cần khi schema migration gây ra **một số record sai** và muốn truy từng output bị tác động.
+Column-level lineage lists all stages and consumers needing updates. Record-level lineage becomes necessary when schema migration corrupts **a subset of records** and you want to trace each affected output.
 
-### 16.3. Impact không tự đồng nghĩa mức thay đổi giá trị
+### 16.3. Impact Does Not Automatically Mean Value Change
 
-Một event có thể nằm trong tập đầu vào của phép `MAX` nhưng không phải giá trị max hiện tại. Thay event ấy một chút có thể không đổi output. Lineage `dependsOn` thường mô tả **phụ thuộc khả dĩ hoặc đóng góp đã tham gia tính toán**, không tự là chứng minh phản thực tế rằng xóa event chắc chắn đổi giá trị.
+An event may sit in the input set of a `MAX` operation without being the current maximum. Slightly changing that event may leave the output unchanged. A `dependsOn` lineage edge typically expresses **potential dependency or calculation participation**, not counterfactual proof that removing the event alters the result.
 
-Muốn xác định ảnh hưởng chính xác của một thay đổi, cần tính lại theo phép toán/rule hoặc có incremental maintenance thích hợp. Với `AVG`, `COUNT(DISTINCT)`, top-k và threshold filters, tác động phụ thuộc cả trạng thái các event khác.
+Determining the exact numeric impact of a change requires recomputing per the operator/rule or using appropriate incremental maintenance. For `AVG`, `COUNT(DISTINCT)`, top-k, and threshold filters, impact depends on the state of other events as well.
 
-### 16.4. Sửa lịch sử theo phiên bản
+### 16.4. Versioned Historical Corrections
 
-Quy trình sửa:
+Correction workflow:
 
 ```text
 Detect defect in source/reference/rule
@@ -1502,23 +1501,23 @@ Detect defect in source/reference/rule
  -> preserve link to superseded revision
 ```
 
-Không nên sửa trực tiếp bản FINAL đã công bố mà xóa dấu vết cũ. Một hệ có thể hỗ trợ legal redaction và retention theo policy, nhưng cần quản trị rõ việc bằng chứng lịch sử nào còn được lưu.
+Never edit a published FINAL version in place and erase old trails. Systems may support legal redaction and policy-driven retention, yet must explicitly govern what historical evidence remains stored.
 
-## 17. Quality gate: lineage phải giúp kiểm chứng chứ không chỉ để hiển thị đồ thị
+## 17. Quality Gates: Lineage Must Verify, Not Just Draw Graphs
 
-Một hệ lineage dễ rơi vào tình trạng “vẽ được sơ đồ rất đẹp” nhưng không đủ bằng chứng để đối soát. Quality gate của result và lineage phải kiểm tra **tính đầy đủ, đúng phạm vi, đúng đơn vị và đúng commit**.
+Lineage systems easily fall into "drawing pretty diagrams" without providing evidence for reconciliation. Quality gates over results and lineage must verify **completeness, correct scope, matching units, and valid commits**.
 
-### 17.1. Đối soát phạm vi nguồn
+### 17.1. Reconciling Source Scope
 
-Giả sử một run cần các phân vùng `P0,P1,P2`:
+Suppose a run expects partitions `P0,P1,P2`:
 
 ```text
 expectedPartitions = {P0,P1,P2}
 receivedPartitions = {P0,P1}
-lineageRecords = 100% những record đã thấy ở P0,P1
+lineageRecords = 100% of records seen in P0,P1
 ```
 
-Lineage có thể bao phủ **toàn bộ record đã nhận** nhưng run vẫn **thiếu P2**. Do đó:
+Lineage may cover **100% of received records** while the run is still **missing P2**. Thus:
 
 ```text
 completePublishedInputScope
@@ -1528,11 +1527,11 @@ completePublishedInputScope
   AND schema/referenceVersionsConsistent
 ```
 
-Không lấy `lineageCoverage=100%` của hai partition làm bằng chứng đã xử lý đủ ba partition. Coverage phải có **mẫu số**, scope và phương pháp tính rõ ràng.
+Never take `lineageCoverage=100%` across two partitions as proof that all three partitions were processed. Coverage must state an explicit **denominator**, scope, and calculation method.
 
-### 17.2. Các đẳng thức đối soát trong mô hình mỗi event một effect
+### 17.2. Reconciliation Equalities Under the One-Effect-Per-Event Model
 
-Trong ví dụ mục 12:
+In the Section 12 example:
 
 ```text
 PhysicalOccurrences = 7
@@ -1550,38 +1549,38 @@ SUM(acceptedEvent.amountCents)
   = 4600
 ```
 
-Các đẳng thức ấy chỉ đúng khi đã khẳng định:
+These equalities hold only when confirmed that:
 
-1. Mỗi logical event thuộc **một** output group/revision;
-2. Join không fan-out;
-3. Tất cả accepted events đã đi tới output;
-4. Không có correction/retraction đặc biệt ngoài delta được tính trong tập;
-5. Currency/đơn vị và scope được tách đúng;
-6. Không có số học overflow hoặc lost partial;
-7. Contributor edges là **EXACT**, không phải sampled.
+1. Every logical event belongs to **one** output group/revision;
+2. Joins do not fan out;
+3. All accepted events reached the output;
+4. No special corrections/retractions exist outside deltas included in the set;
+5. Currencies/units and scopes are cleanly separated;
+6. No arithmetic overflow or lost partials occurred;
+7. Contributor edges are **EXACT**, not sampled.
 
-Với sliding windows hoặc join một-nhiều, một event có thể đóng góp nhiều output rows; phải thay bất biến bằng phép đối soát dựa trên **contribution identity** và quy tắc membership, không ép `COUNT(edges) == COUNT(unique events)` toàn cục.
+With sliding windows or one-to-many joins, one event may contribute to multiple output rows; replace the invariant with reconciliation keyed by **contribution identity** and membership rules instead of forcing `COUNT(edges) == COUNT(unique events)` globally.
 
-### 17.3. Kiểm tra quan hệ giữa lineage và output
+### 17.3. Checks Linking Lineage and Output
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 |---|---|
-| Source snapshot valid | Source refs còn trỏ tới đúng nội dung version đã khai báo? |
-| Schema/logic version | Có unit dùng rule khác? |
-| Reference consistency | Tất cả join dùng catalog/FX version được chấp thuận? |
-| Dedup identity | Có logical event hiệu lực hai lần trong cùng projection? |
-| Join cardinality | Số match có đúng 1:1 hoặc 1:N đã định? |
-| Contributor completeness | Mọi accepted business effect có edge hoặc chỉ dẫn tái lập? |
-| Aggregate reconciliation | `SUM/COUNT` từ edges có khớp output? |
-| Quarantine completeness | Record lỗi được lưu bền vững trước ACK? |
-| Window validity | Event thuộc đúng cửa sổ theo event-time policy? |
-| Revision link | Bản mới thay bản cũ với correction reason hợp lệ? |
-| Accepted attempt | Stats và lineage đến từ cùng committed attempt? |
-| Publication | Active pointer chỉ trỏ tới output/lineage đã VALIDATED? |
+| Source snapshot valid | Do source refs still point to the exact declared content version? |
+| Schema/logic version | Did any unit run a different rule? |
+| Reference consistency | Did all joins use the approved catalog/FX version? |
+| Dedup identity | Did any logical event take effect twice in the same projection? |
+| Join cardinality | Did match counts obey the specified 1:1 or 1:N rule? |
+| Contributor completeness | Does every accepted business effect have an edge or reconstruction pointer? |
+| Aggregate reconciliation | Do `SUM/COUNT` from edges match outputs? |
+| Quarantine completeness | Were invalid records durably stored before ACK? |
+| Window validity | Do events belong to the right windows under event-time policy? |
+| Revision link | Does the new revision supersede the old one with a valid correction reason? |
+| Accepted attempt | Did stats and lineage come from the same committed attempt? |
+| Publication | Does the active pointer reference only VALIDATED outputs and lineage? |
 
-### 17.4. Lineage coverage cần định nghĩa
+### 17.4. Lineage Coverage Must Be Defined
 
-Một số chỉ tiêu có thể có:
+Useful indicators include:
 
 ```text
 acceptedLogicalEvents
@@ -1595,136 +1594,136 @@ sourceRefsExpiredCount
 stagingUncommittedEdges
 ```
 
-Ví dụ `eventsWithExactContributorEdges / acceptedLogicalEvents` có thể đo mức coverage trong một phạm vi rõ; nhưng nếu một event tạo nhiều contributions thì cần định nghĩa coverage theo event hay theo contribution. Hãy gọi `recordLineageMode=EXACT|MANIFEST|SAMPLED|UNKNOWN` để consumer biết giới hạn bằng chứng.
+For example, `eventsWithExactContributorEdges / acceptedLogicalEvents` measures coverage within a defined scope; however, if one event creates multiple contributions, specify whether coverage is per event or per contribution. Label `recordLineageMode=EXACT|MANIFEST|SAMPLED|UNKNOWN` so consumers understand evidence limits.
 
-## 18. Lineage và quyền riêng tư: truy vết không có nghĩa cho phép xem mọi payload
+## 18. Lineage and Privacy: Traceability Does Not Mean Unrestricted Payload Access
 
-Một đồ thị lineage có thể tiết lộ:
+A lineage graph can reveal:
 
 - Customer/order IDs;
-- Vị trí file hoặc topic chứa dữ liệu nhạy cảm;
-- Tên nguồn nội bộ, endpoint, tổ chức đối tác;
-- Dòng tiền, trạng thái correction, thời điểm giao dịch;
-- Quan hệ giữa những bản ghi vốn không được phép kết hợp;
-- Sự hiện diện của một cá nhân trong một nhóm nhỏ.
+- File paths or topics holding sensitive data;
+- Internal source names, endpoints, partner organizations;
+- Cash flows, correction statuses, transaction timestamps;
+- Links between records not permitted to be combined;
+- An individual's presence inside a small group.
 
-Vì vậy, lineage **cũng là dữ liệu cần quản trị**.
+Therefore, lineage **is also data requiring governance**.
 
-### 18.1. Hợp đồng truy cập theo lớp
+### 18.1. Layered Access Contracts
 
-| Người đọc | Có thể được cấp | Không mặc định được cấp |
+| Reader | May Be Granted | Not Granted By Default |
 |---|---|---|
-| Business consumer | Result published, version, tổng hợp và chất lượng | Raw event IDs/PII |
-| Data quality operator | Scope/record IDs được pseudonymize, rule failure, quality metadata | Payload đầy đủ, secret |
-| Data engineer | Metadata phiên bản, source locations, code/rule versions | Mọi dữ liệu cá nhân không giới hạn |
-| Audit/compliance role | Durable provenance theo mục đích được phép | Quyền thay đổi bản đã commit |
-| Infrastructure operator | Run/attempt/trace metrics | Dữ liệu tài chính thô nếu không cần |
+| Business consumer | Published results, versions, aggregates, quality status | Raw event IDs/PII |
+| Data quality operator | Pseudonymized scope/record IDs, rule failures, quality metadata | Full payloads, secrets |
+| Data engineer | Version metadata, source locations, code/rule versions | Unrestricted personal data |
+| Audit/compliance role | Durable provenance for authorized purposes | Ability to alter committed records |
+| Infrastructure operator | Run/attempt/trace metrics | Raw financial data unless required |
 
-Truy vấn backward/forward có thể cần **row-level/field-level access control**; không chỉ kiểm soát quyền đọc bảng `output_rows` mà bỏ trống bảng `output_contributors`. Trong multi-tenant hệ thống, tenant/scope phải là một phần của authorization và đôi khi identity/index key.
+Backward/forward queries may require **row-level/field-level access control**; do not protect `output_rows` while leaving `output_contributors` wide open. In multi-tenant systems, tenant/scope must be part of authorization and sometimes identity/index keys.
 
-### 18.2. Hash/pseudonymization có giới hạn
+### 18.2. Limits of Hashing/Pseudonymization
 
-Thay `customerId` bằng hash có thể giảm việc hiển thị trực tiếp danh tính, nhưng **hash không tự làm dữ liệu vô danh**: với miền ID nhỏ hoặc dữ liệu có thể liên kết, người khác có thể suy ngược hoặc đối chiếu. Khi cần pseudonymization, dùng kỹ thuật thích hợp như keyed HMAC/tokenization, quản lý khóa, phân quyền và retention theo yêu cầu.
+Replacing `customerId` with a hash reduces direct visibility of identities, yet **hashing does not automatically anonymize data**: on small ID domains or linkable datasets, parties can reverse-lookup or correlate records. When pseudonymization is required, use appropriate techniques such as keyed HMAC/tokenization, key management, access control, and compliant retention.
 
-Không dùng raw personal identifiers làm **metrics labels**, vì cardinality và rò rỉ. Lineage store có thể cần identity đủ chi tiết để điều tra, nhưng phải truy cập theo quyền và audit việc tra cứu.
+Never use raw personal identifiers as **metric labels** due to cardinality and leakage. Lineage stores may need granular identities for investigations, yet access must be authorized and queries audited.
 
-### 18.3. Retention của source và lineage phải đồng bộ theo khả năng truy chứng
+### 18.3. Source and Lineage Retention Must Align with Verifiability
 
-Nếu lineage edge trỏ tới file đã bị xóa, nó còn cho biết *tên file/ID từng được dùng*, nhưng không chứng minh được nội dung record nếu không có artifact/digest/proof hay bản lưu được phép. Nếu đã có nghĩa vụ xóa dữ liệu cá nhân, không được giữ một bản sao payload vô hạn “vì lineage”.
+If a lineage edge points to a deleted file, it still tells you *which filename/ID was used*, yet cannot prove record contents without retained artifacts, digests, proofs, or authorized archives. Conversely, when personal data deletion is legally mandated, never retain full payload copies indefinitely "for lineage".
 
-Nên quản lý:
+Govern:
 
-- Thời gian giữ source immutable/CDC logs;
-- Thời gian giữ lineage edges/manifest;
-- Thời gian giữ published output revisions;
-- Cơ chế legal hold/retention exemption khi hợp pháp và được phê duyệt;
-- Chính sách purge, redaction hoặc pseudonymization nhất quán;
-- Tuyên bố rõ **mức truy vết còn khả dụng** sau khi source/artifact hết hạn.
+- Retention of immutable sources/CDC logs;
+- Retention of lineage edges/manifests;
+- Retention of published output revisions;
+- Legal hold/retention exemption workflows when lawful and approved;
+- Consistent purge, redaction, or pseudonymization policies;
+- Clear disclosure of **what traceability remains available** once sources/artifacts expire.
 
-### 18.4. Lineage cũng phải có integrity và audit
+### 18.4. Lineage Also Needs Integrity and Auditing
 
-Nếu người dùng có thể chỉnh trực tiếp `output_contributors.amount_cents` sau khi result đã publish, mọi báo cáo truy vết mất giá trị. Cần giới hạn mutation, ghi revision mới khi correction, kiểm soát access, backup và audit changes. Một số hệ dùng append-only storage, checksums/signatures hoặc WORM retention khi yêu cầu; lựa chọn phụ thuộc vào compliance, threat model và chi phí.
+If users can directly edit `output_contributors.amount_cents` after results are published, all traceability reports lose credibility. Restrict mutations, create new revisions for corrections, enforce access control, maintain backups, and audit changes. Some systems use append-only storage, checksums/signatures, or WORM retention where required; the choice depends on compliance, threat model, and cost.
 
-## 19. Chi phí lưu lineage và chiến lược giảm tải
+## 19. Lineage Storage Costs and Reduction Strategies
 
-Giả sử:
+Suppose:
 
 ```text
-N = 10.000.000 accepted events/day
-W = số sliding windows mà một event tham gia
-J = trung bình số matches của phép join
+N = 10,000,000 accepted events/day
+W = number of sliding windows an event participates in
+J = average number of matches per join
 ```
 
-Số contribution edges có thể xấp xỉ:
+The number of contribution edges is roughly:
 
 ```text
 O(N × W × J)
 ```
 
-Đây là **ước lượng độ lớn**, không phải công thức chính xác cho mọi pipeline. Nếu output là aggregate không cần exact edges, chi phí có thể nhỏ hơn; nếu nhiều revisions cùng lưu full contributor sets, chi phí còn tăng theo số revision.
+This is an **order-of-magnitude estimate**, not an exact formula for every pipeline. If outputs are aggregates not needing exact edges, costs can be lower; if multiple revisions each store full contributor sets, costs scale with revision count as well.
 
-### 19.1. Không giữ toàn bộ danh sách IDs trong heap
+### 19.1. Do Not Keep Entire ID Lists in Heap
 
-Một `Map<GroupKey,List<Contribution>>` thuận tiện cho demo nhưng không hợp khi một hot key có hàng triệu events. Hướng thiết kế:
+A `Map<GroupKey,List<Contribution>>` is convenient for demos yet fails when a hot key receives millions of events. Better design approaches:
 
-1. Stream contributor edges sang storage append-only theo segment.
-2. Giữ `Map<GroupKey,PartialStats>` nhỏ trong RAM khi có thể.
-3. Ghi commit/checksum của từng segment và accepted-attempt ID.
-4. Fan-in bằng manifest references, không đọc tất cả payload một lúc.
-5. Dùng bounded queue/byte budget, backpressure và spill khi cần.
-6. Tạo index forward/backward có partitioning theo query pattern.
-7. Compaction/consolidation lineage changelogs theo retention/window policy.
+1. Stream contributor edges to append-only storage by segment.
+2. Keep a small `Map<GroupKey,PartialStats>` in RAM where feasible.
+3. Record commits/checksums per segment and accepted-attempt ID.
+4. Perform fan-in via manifest references without loading all payloads at once.
+5. Enforce bounded queues/byte budgets, backpressure, and spill-to-disk when needed.
+6. Partition forward/backward indexes according to query patterns.
+7. Compact/consolidate lineage changelogs under retention/window policies.
 
-### 19.2. Sampling và approximate lineage phải được ghi nhãn
+### 19.2. Sampled and Approximate Lineage Must Be Labeled
 
-Một pipeline quan sát có thể lưu 1% lineage để điều tra đường đi điển hình. Nếu thế, query “E-03 có đóng góp hay không?” trả về **UNKNOWN khi không thấy edge**, không thể trả **NO**. Không áp một tập sampled edges để chứng minh `COUNT/SUM` chính xác hoặc để loại bỏ giao dịch.
+An observability pipeline might store 1% lineage to inspect typical paths. In that case, asking "did E-03 contribute?" must return **UNKNOWN when no edge is found**, never **NO**. Never use sampled edges to prove exact `COUNT/SUM` or to exclude transactions.
 
-### 19.3. Không đánh đổi tính đúng để tiết kiệm
+### 19.3. Never Trade Correctness for Cost Savings
 
-Một số lựa chọn rủi ro:
+Risky choices to avoid:
 
-- Dùng Bloom filter false-positive làm nguồn duy nhất để skip event tài chính;
-- Cắt ngắn dedup TTL trước khả năng replay;
-- Dọn window lineage trước allowed lateness;
-- Ghi lineage edge best-effort nhưng báo coverage 100%;
-- Chỉ giữ active snapshot mà xóa bản cũ khi consumer vẫn pin revision;
-- Chuyển exact lineage thành sampled mà không đổi metadata.
+- Using a Bloom filter (with false positives) as the sole gate to skip financial events;
+- Shortening dedup TTL below the replay horizon;
+- Evicting window lineage before allowed lateness expires;
+- Writing lineage edges best-effort while reporting 100% coverage;
+- Keeping only the active snapshot while deleting prior ones consumers still pin;
+- Switching exact lineage to sampled without updating metadata.
 
-Nếu ngân sách không đủ, cần **giảm scope exact lineage theo hợp đồng** hoặc đưa ra hệ tái dựng từ immutable sources. Không khẳng định năng lực truy vết cao hơn bằng chứng thực tế.
+If budgets are tight, **narrow exact lineage scope by contract** or rely on deterministic reconstruction from immutable sources. Never claim stronger traceability than your actual evidence supports.
 
-## 20. Logging, metrics và tracing cho chính hệ lineage
+## 20. Logging, Metrics, and Tracing for the Lineage System Itself
 
-Lineage là **dữ liệu chứng cứ**; nhưng hệ thu lineage cũng cần quan sát vận hành:
+Lineage is **evidential data**, yet the lineage collection system also needs operational observability:
 
-| Metric/log | Mục đích | Không thể thay thế |
+| Metric/Log | Purpose | Cannot Replace |
 |---|---|---|
-| `lineage_edges_written_total` | Xu hướng số edge được thử/ghi theo định nghĩa | Chính xác edge nào đã commit |
-| `lineage_artifact_bytes` | Chi phí storage/output | Contributor identity |
-| `lineage_commit_failures_total` | Sự cố ghi lineage | Bằng chứng result đúng |
-| `lineage_coverage_ratio` | Theo dõi coverage theo scope | Chứng minh thiếu event không tới nguồn |
-| `lineage_lookup_latency_seconds` | Tốc độ backward/forward query | Nội dung lineage |
-| `source_ref_unresolved_total` | Phát hiện ref hết hạn/sai phiên bản | Tự khôi phục payload nguồn |
-| `lineage_gc_backlog` | Dữ liệu cũ chưa dọn | Tính đúng của revision đang active |
-| `runId,unitId,attemptId` trong logs | Điều tra lỗi/retry | Accepted-commit marker |
-| `traceId` qua stage | Theo dõi hiệu năng | Provenance chính xác |
+| `lineage_edges_written_total` | Trend of edges attempted/written by definition | Which exact edges committed |
+| `lineage_artifact_bytes` | Storage/output footprint | Contributor identities |
+| `lineage_commit_failures_total` | Lineage persistence failures | Proof that business results are right |
+| `lineage_coverage_ratio` | Track coverage within scope | Proving missing events never reached source |
+| `lineage_lookup_latency_seconds` | Backward/forward query speed | Lineage content |
+| `source_ref_unresolved_total` | Detect expired/mismatched refs | Recovering source payloads |
+| `lineage_gc_backlog` | Uncollected old data | Correctness of active revisions |
+| `runId,unitId,attemptId` in logs | Investigate errors/retries | Accepted-commit markers |
+| `traceId` across stages | Performance monitoring | Exact provenance |
 
-Một exporter metrics lỗi không được làm business result đổi; nhưng nếu **lineage bắt buộc cho commit** mà lineage sink lỗi, policy có thể phải **BLOCK** kết quả FINAL. Đó là quyết định theo ranh giới consistency của nghiệp vụ, không phải vì metrics exporter gặp lỗi.
+A failing metrics exporter must never alter business results; however, if **lineage is mandatory for commit** and the lineage sink fails, policy may require **BLOCKING** FINAL publication. That stems from business consistency boundaries, not from a metrics exporter error.
 
-### 20.1. Metric label cardinality
+### 20.1. Metric Label Cardinality
 
-Những nhãn `stage=normalize|join|aggregate`, `outcome=success|fail`, `reason=...` có cardinality tương đối kiểm soát được. Không dùng `eventId`, raw `sourcePosition` hoặc customer ID làm label của mọi metric; hãy đưa identity chi tiết vào durable lineage/audit store có quyền truy cập.
+Labels like `stage=normalize|join|aggregate`, `outcome=success|fail`, and `reason=...` have bounded cardinality. Never put `eventId`, raw `sourcePosition`, or customer IDs into metric labels; store granular identities in a durable, access-controlled lineage/audit store.
 
-### 20.2. Phân biệt lỗi ghi edge và lỗi transform
+### 20.2. Distinguish Edge-Write Failures from Transform Errors
 
-Một event đã normalize đúng nhưng ghi lineage store bị 503: không có lý do biến event thành “invalid business data”. Đây là **lỗi hạ tầng**. Nếu lineage bắt buộc, giữ source progress chưa commit hoặc chuyển vào retry/outbox; không quarantine record như thể tiền tệ sai.
+An event normalized cleanly, yet writing to the lineage store fails with HTTP 503: there is no reason to label that event "invalid business data". That is an **infrastructure error**. If lineage is mandatory, hold source progress uncommitted or route to retry/outbox; do not quarantine the record as though its currency were wrong.
 
-## 21. Kiểm thử lineage bằng bất biến, truy vấn ngược và fault injection
+## 21. Testing Lineage with Invariants, Backward Queries, and Fault Injection
 
-Một thiết kế lineage đáng tin cần kiểm tra **đồ thị + dữ liệu + commit** cùng nhau. Chỉ kiểm tra rằng `COUNT(edges) > 0` không đủ: edges có thể tới nhầm version hoặc từ task chưa được chấp nhận.
+Reliable lineage must be tested across **graph + data + commit** together. Simply asserting `COUNT(edges) > 0` is insufficient: edges might belong to the wrong version or an unaccepted task attempt.
 
-### 21.1. Tạo một ground truth nhỏ nhưng có đủ trường hợp
+### 21.1. Build a Small Ground Truth Covering Key Cases
 
-Bắt đầu với ví dụ:
+Start with the example:
 
 ```text
 Source S42:
@@ -1740,18 +1739,18 @@ Catalog C7:
   P1 -> PHONE, B1 -> BOOK, L1 -> LAPTOP
 ```
 
-Sau đó khẳng định:
+Then assert:
 
-- E-03 có **một** contributor edge hiệu lực và một occurrence bị dedup.
-- PHONE có đúng {E-01,E-03,E-05} với tổng 1400.
-- BOOK có {E-02,E-06} với tổng 700.
-- LAPTOP có {E-04} với tổng 2500.
-- Output chỉ phụ thuộc **catalog C7**, không trộn C8.
-- Tất cả edge trỏ tới snapshot S42 và SourceRefs có thể giải quyết.
-- Source input list không bị mutate.
-- Nếu thêm E-07 hợp lệ thì phải phát sinh contribution mới/revision theo contract.
+- E-03 has **one** effective contributor edge and one deduplicated occurrence.
+- PHONE has exactly `{E-01,E-03,E-05}` totaling 1400.
+- BOOK has `{E-02,E-06}` totaling 700.
+- LAPTOP has `{E-04}` totaling 2500.
+- Outputs depend solely on **catalog C7**, never mixing C8.
+- All edges point to snapshot S42 and resolvable `SourceRef` instances.
+- Source input lists remain unmutated.
+- Adding a valid E-07 produces a new contribution/revision per contract.
 
-### 21.2. Test truy vết hai chiều
+### 21.2. Bidirectional Traceability Tests
 
 **Backward query:**
 
@@ -1769,206 +1768,206 @@ SOURCE E-03/S42/P1:20
   -> output USD/PHONE/run-42/revision-1
 ```
 
-Nếu thêm một cửa sổ trượt hoặc báo cáo monthly, một source event có thể truy ra **nhiều outputs**; test phải cho phép fan-out đó khi hợp đồng đúng.
+If you add a sliding window or monthly report, one source event may trace forward to **multiple outputs**; tests should allow fan-out when valid under the contract.
 
-### 21.3. Test tính bất biến và uniqueness
+### 21.3. Invariant and Uniqueness Tests
 
-Tạo hai occurrence cùng eventId/canonical payload nhưng khác offset. Kỳ vọng **một accepted contribution** và một `DEDUP_SKIPPED` audit. Tạo hai occurrence cùng ID nhưng amount khác: phải **STOP/conflict** hoặc xử lý theo revision model đã định, không im lặng lấy bản đầu.
+Create two occurrences with identical `eventId`/canonical payload at different offsets. Expect **one accepted contribution** and one `DEDUP_SKIPPED` audit. Create two occurrences with identical ID yet differing amounts: expect **STOP/conflict** or handling per the revision model, never silently picking the first.
 
-Kiểm tra unique constraint hoặc ledger `(projectionId,eventId)` có tác dụng qua restart; một `HashMap` RAM của demo không đủ để chứng minh exactly-once ở production.
+Verify that unique constraints or ledgers `(projectionId,eventId)` hold across restarts; an in-memory `HashMap` in a demo does not prove production exactly-once behavior.
 
-### 21.4. Test source/checkpoint/commit boundaries
+### 21.4. Testing Source/Checkpoint/Commit Boundaries
 
-| Điểm gây lỗi | Lineage/result kỳ vọng |
+| Fault Injection Point | Expected Lineage/Result Behavior |
 |---|---|
-| Crash trước khi đọc nguồn | Không có accepted contribution mới |
-| Crash sau normalize, trước dedup | Retry có thể chạy lại; chỉ một effect sau commit |
-| Duplicate source delivery | Physical audit có thể tăng, business contribution không nhân |
-| Reference lookup thiếu | STOP/QUARANTINE theo policy; không tự tạo group UNKNOWN |
-| Schema drift | Không gắn source vào output với rule sai |
-| Join fanout bất thường | Chặn hoặc ghi đúng số match theo contract |
-| Task đã ghi result nhưng lineage chưa ghi | Không FINAL nếu lineage là gate bắt buộc |
-| Lineage đã ghi nhưng result rollback | Edges chưa committed không xuất hiện như active lineage |
-| Task commit rồi mất ACK | Replay nhận ra accepted attempt/ledger, không thêm effect |
-| Two speculative attempts | Chỉ một pair result+lineage được chọn |
-| Mapper dùng catalog C7, reducer nhận C8 | Reject version mismatch |
-| Watermark final sớm | Có cơ chế phát hiện/đánh dấu scope và correction policy |
-| Correction sau FINAL | New revision/supersedes edge, không sửa lịch sử âm thầm |
-| Publication pointer commit rồi notification mất | Active version vẫn đúng, notification có thể retry idempotent |
-| Source object bị overwrite | Digest/version check phát hiện; không tái dựng từ bytes khác |
-| Source hết retention | Nêu rõ unresolved lineage hoặc dùng retained proof đúng quyền |
-| Một worker mất metrics exporter | Output/lineage đã commit không tự thay đổi |
-| Quarantine sink lỗi | Không ACK record như xử lý xong |
-| User chỉ có quyền xem aggregate | Không trả raw source IDs trái quyền |
+| Crash before reading source | No new accepted contributions |
+| Crash after normalize, before dedup | Retry can rerun; only one effect after commit |
+| Duplicate source delivery | Physical audit may increment; business contribution does not double |
+| Missing reference lookup | STOP/QUARANTINE per policy; never invent group UNKNOWN |
+| Schema drift | Never link source to output under wrong rule |
+| Abnormal join fan-out | Block or record exact match count per contract |
+| Task wrote result, lineage not yet written | Not FINAL if lineage is a mandatory gate |
+| Lineage written, result rolled back | Uncommitted edges never appear as active lineage |
+| Task committed, ACK lost | Replay detects accepted attempt/ledger, adds no duplicate effect |
+| Two speculative attempts | Only one result+lineage pair selected |
+| Mapper used catalog C7, reducer got C8 | Reject version mismatch |
+| Premature FINAL watermark | Scope flagging/detection and correction policy exist |
+| Correction after FINAL | New revision/supersedes edge; never silently mutate history |
+| Publication pointer committed, notification lost | Active version stays correct; notification retries idempotently |
+| Source object overwritten | Digest/version check catches drift; never reconstruct from altered bytes |
+| Source past retention | Report unresolved lineage or use authorized retained proofs |
+| Worker loses metrics exporter | Committed outputs/lineage remain unaffected |
+| Quarantine sink fails | Do not ACK record as processed |
+| User authorized only for aggregates | Never leak unauthorized raw source IDs |
 
-### 21.5. Test theo property thay vì chỉ theo ví dụ
+### 21.5. Property-Based Testing Beyond Examples
 
-Một số property nên được sinh dữ liệu ngẫu nhiên có kiểm soát:
+Properties to verify with controlled random data generation:
 
-1. **Permutation invariance:** nếu phép tổng hợp không phụ thuộc thứ tự, đảo input không làm đổi `SUM/COUNT` hoặc *tập contributor IDs* (có thể thứ tự hiển thị khác).
-2. **Duplicate invariance:** thêm bản giao lại đúng payload/ID không làm đổi business output.
-3. **Partition invariance:** chia cùng tập input thành nhiều work units rồi merge accepted results đúng protocol sẽ cho cùng output.
-4. **Reference consistency:** thay catalog snapshot chỉ tạo output khác khi có một run/revision mới; không âm thầm đổi accepted run.
-5. **Window membership:** event được gắn đúng mỗi window mà policy định nghĩa.
-6. **Exact lineage reconciliation:** tổng contributions bằng aggregate trong scope mà mô hình mỗi event một effect cho phép.
-7. **Forward-backward reciprocity:** edge `A→B` tìm được từ cả truy vấn upstream của B lẫn downstream của A.
-8. **Commit visibility:** staging/unaccepted attempt edges không xuất hiện trong active lineage queries.
+1. **Permutation invariance:** when aggregation is order-independent, permuting inputs does not change `SUM/COUNT` or the *set of contributor IDs* (display order may differ).
+2. **Duplicate invariance:** adding redeliveries with identical payload/ID leaves business outputs unchanged.
+3. **Partition invariance:** splitting the same inputs into multiple work units and merging accepted results per protocol produces identical outputs.
+4. **Reference consistency:** changing catalog snapshot alters outputs only via a new run/revision; never silently mutates an accepted run.
+5. **Window membership:** events are assigned to every window defined by policy.
+6. **Exact lineage reconciliation:** sum of contributions equals aggregates within the scope permitted by the one-effect-per-event model.
+7. **Forward-backward reciprocity:** edge `A→B` is discoverable via both upstream queries from B and downstream queries from A.
+8. **Commit visibility:** staging/unaccepted attempt edges never surface in active lineage queries.
 
-Nếu gặp overflow `long`, property so với baseline cần xử lý exception hoặc dùng `BigInteger` làm oracle; không coi wrap-around âm là result đúng.
+When encountering `long` overflow, property checks against an oracle must handle exceptions or use `BigInteger` as the oracle; never treat negative wrap-around as valid.
 
-## 22. Một quy trình triển khai lineage có thể vận hành
+## 22. An Operational Lineage Implementation Process
 
-**Bước 1 — Chốt câu hỏi lineage.** Hệ chỉ cần “dataset nào ảnh hưởng dashboard?” hay phải chứng minh từng sale event tạo một output row? Chọn dataset/column/record/cell scope từ mục tiêu sử dụng và retention thực tế.
+**Step 1 — Pin the lineage questions.** Does the system only need "which datasets affect this dashboard?" or must it prove every individual sale event behind an output row? Choose dataset/column/record/cell scope based on usage goals and realistic retention.
 
-**Bước 2 — Định nghĩa identity.** Chọn nguồn và version immutable, source position, eventId, group/window key, runId/logicVersion/referenceVersion, attemptId và output revision. Làm rõ event ID có unique theo tenant/source hay toàn cục.
+**Step 2 — Define identities.** Choose immutable sources and versions, source positions, `eventId`, group/window keys, `runId`/`logicVersion`/`referenceVersion`, `attemptId`, and output revisions. Clarify whether event IDs are tenant/source-unique or globally unique.
 
-**Bước 3 — Gắn metadata ở ingestion.** Lưu source envelope trước khi normalize. Đối với lỗi parse không có event ID, dùng source physical identity để quarantine và tra lại.
+**Step 3 — Attach metadata at ingestion.** Capture source envelopes before normalization. For parse failures lacking an event ID, use physical source identity for quarantine and lookup.
 
-**Bước 4 — Chỉ định semantics cho từng transform.** Với `filter`, ghi decision; với `dedup`, phân biệt accepted và skipped; với join, ghi match identity/reference version; với aggregate, ghi contributor hoặc reconstruction pointer.
+**Step 4 — Specify semantics per transform.** For `filter`, record decisions; for `dedup`, separate accepted and skipped; for joins, record match identity/reference version; for aggregates, record contributors or reconstruction pointers.
 
-**Bước 5 — Chọn storage.** Exact edges, compressed index, manifest, external store hoặc on-demand replay. Tính capacity theo số contributors × window memberships × join fanout, cùng index và retention.
+**Step 5 — Choose storage.** Exact edges, compressed indexes, manifests, external stores, or on-demand replay. Estimate capacity as contributors × window memberships × join fan-out, plus indexes and retention.
 
-**Bước 6 — Gắn lineage với giao thức commit.** Result và lineage phải cùng accepted work unit/snapshot. Nếu khác hệ lưu trữ, dùng giao thức outbox/manifest/commit marker có thể khôi phục thay vì hai thao tác best-effort độc lập.
+**Step 6 — Bind lineage to the commit protocol.** Results and lineage must belong to the same accepted work unit/snapshot. Across separate stores, use an outbox, manifest, or recoverable commit marker rather than two independent best-effort writes.
 
-**Bước 7 — Xây backward/forward queries.** Truy result → source và source → affected outputs; kiểm tra pagination, phân quyền, query latency và khả năng resolution của source refs.
+**Step 7 — Build backward/forward queries.** Trace output → sources and source → affected outputs; verify pagination, authorization, query latency, and `SourceRef` resolvability.
 
-**Bước 8 — Xây quality gate.** Kiểm tra expected units, completeness, schema/version consistency, cardinality, COUNT/SUM reconciliation, source digest và lineageCoverage.
+**Step 8 — Build quality gates.** Check expected units, completeness, schema/version consistency, cardinality, `COUNT/SUM` reconciliation, source digests, and `lineageCoverage`.
 
-**Bước 9 — Fault injection và backfill.** Test retry, crash sau commit trước ACK, reference drift, late events, duplicate ID conflict và concurrent publication; đảm bảo revision cũ vẫn truy ra khi policy yêu cầu.
+**Step 9 — Fault injection and backfills.** Test retries, crashes after commit before ACK, reference drift, late events, duplicate ID conflicts, and concurrent publication; preserve traceability to old revisions where policy demands.
 
-**Bước 10 — Quan sát và vận hành.** Metrics về lineage write/lookup latency, coverage, storage bytes, unresolved refs, fail/retry, GC backlog và chi phí theo group; làm rõ trách nhiệm chủ sở hữu dữ liệu/chính sách retention.
+**Step 10 — Observe and operate.** Track metrics for lineage write/lookup latency, coverage, storage bytes, unresolved refs, failures/retries, GC backlogs, and per-group costs; clarify data ownership and retention policies.
 
-### 22.1. Đặt ranh giới trách nhiệm
+### 22.1. Setting Clear Responsibility Boundaries
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Source connector | Gắn source ref/version/offset ổn định, không tự đoán lại |
-| Parser/validator | Biến đổi theo schema/rule version, ghi decision lỗi |
-| Dedup stage | Xác định logical identity, reason và accepted state |
-| Join stage | Liên kết đúng source fact với reference version và match identity |
-| Aggregator | Giữ contribution semantics và tạo SUM/COUNT đúng |
-| Lineage writer | Lưu edges/manifests bền vững, có index/coverage |
-| Coordinator/commit layer | Chọn accepted attempts, quản lý atomic visibility |
-| Publisher | Chỉ công bố result/lineage cùng revision đã VALIDATED |
-| Data quality service | Đối soát completeness, uniqueness, schema và totals |
-| Governance/security | Phân quyền, retention, audit truy vấn, bảo vệ PII |
+| Source connector | Attach stable source ref/version/offset; never guess retroactively |
+| Parser/validator | Transform per schema/rule version; record failure decisions |
+| Dedup stage | Determine logical identity, reason, and accepted state |
+| Join stage | Link source facts to reference versions and match identities |
+| Aggregator | Maintain contribution semantics and produce exact `SUM/COUNT` |
+| Lineage writer | Durably store edges/manifests with indexes and coverage |
+| Coordinator/commit layer | Select accepted attempts; manage atomic visibility |
+| Publisher | Publish only VALIDATED result/lineage revisions together |
+| Data quality service | Reconcile completeness, uniqueness, schemas, and totals |
+| Governance/security | Access control, retention, query auditing, PII protection |
 
-### 22.2. Ba câu hỏi buộc phải trả lời trước khi nói “có lineage”
+### 22.2. Three Questions You Must Answer Before Claiming "We Have Lineage"
 
-1. **Lineage ở mức nào?** Dataset/field/record/cell, exact/sampled/on-demand?
-2. **Lineage thuộc phiên bản nào?** Source snapshots, code/config versions, output revision và accepted attempts?
-3. **Lineage đã commit và còn truy được không?** Gắn với active publication, retention, quyền và nguồn có thể resolve?
+1. **At what level?** Dataset/field/record/cell, and exact/sampled/on-demand?
+2. **For which versions?** Source snapshots, code/config versions, output revisions, and accepted attempts?
+3. **Is it committed and still resolvable?** Bound to active publications, retention, permissions, and resolvable sources?
 
-Nếu thiếu một trong ba, nên công bố mức độ sẵn có của lineage một cách rõ ràng thay vì tuyên bố mọi kết quả đều truy vết được tới từng record.
+If any of the three is missing, openly publish the actual lineage availability level instead of claiming every output traces back to individual records.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-1. **Đồng nhất data lineage với log/debug trace.** Log có thể mất hoặc lặp; trace thường dùng để đo hành trình thực thi, không giữ exact contributors.
-2. **Chỉ lưu tên dataset rồi tuyên bố truy vết từng record.** Dataset-level không xác định event nào thực sự qua filter/join.
-3. **Không chốt source snapshot.** Một file/DB table thay đổi sẽ khiến replay không tái lập.
-4. **Chỉ giữ `readAt` mà bỏ object version/offset.** Timestamp không đủ chứng minh nội dung nguồn.
-5. **Nhầm logical event ID với physical offset.** Redelivery cùng event ID có nhiều physical occurrences.
-6. **Cho cả hai occurrences của event gửi lại vào contributor list.** SUM/COUNT bị nhân đôi.
-7. **Dùng `orderId` để dedup mọi event.** Có thể bỏ correction hợp lệ mang event ID mới.
-8. **Cùng ID nhưng payload khác bị im lặng bỏ qua.** Che data corruption.
-9. **Bỏ SourceRef sau `normalize` rồi cố suy ngược từ aggregate.** Dữ liệu nguồn có thể không còn truy ra.
-10. **Chỉ ghi lineage trong `peek`.** Callback không bảo đảm được gọi đủ hoặc commit bền vững.
-11. **Ghi lineage nhưng không gắn output revision.** Không biết edge thuộc staging hay published version nào.
-12. **Lưu result và lineage từ hai attempts khác nhau.** Có thể không cùng source/logic/reference.
-13. **Coi completed task là committed output.** Task có thể xong nhưng sink lỗi.
-14. **Giữ cả speculative attempts khi merge.** Nhân partial SUM và edge count.
-15. **Join một-nhiều nhưng dùng `eventId` làm khóa contributor duy nhất.** Mất match hợp lệ hoặc đếm sai.
-16. **Lấy key danh mục từ catalog hiện tại thay catalog lúc tính.** Lineage quá khứ bị sai khi reference đổi.
-17. **Không lưu match identity/temporal join condition.** Không tái lập được fanout hoặc as-of join.
-18. **Cộng nhiều currency do GroupKey không có currency.** Số học đúng cú pháp nhưng sai nghiệp vụ.
-19. **Gộp mọi window revisions như dữ liệu mới.** Full-value updates bị nhân.
-20. **Dọn state quá sớm để giảm RAM.** Late event/replay còn hợp lệ có thể mất provenance.
-21. **Nhầm số physical rows với business contributors.** Filter/dedup/quarantine và join làm cardinality khác.
-22. **Tin lineage coverage 100% trong những partition đã thấy chứng minh đủ toàn bộ nguồn.** Còn missing partitions.
-23. **Dùng sampled edges để chứng minh exact sum.** Không có toàn bộ evidence.
-24. **Dùng hash của IDs như một danh sách IDs có thể truy xuất.** Hash không thể đảo về members.
-25. **Coi edge “dependsOn” là bằng chứng thay input chắc chắn đổi output.** Phụ thuộc không luôn đồng nghĩa nhạy cảm phản thực tế.
-26. **Không có forward index.** Truy xuôi từ lỗi nguồn sang output có thể cực tốn kém.
-27. **Đặt toàn bộ contributor list vào một row/heap object lớn vô hạn.** OOM hoặc query không quản lý nổi.
-28. **Không quản lý storage retention.** Lineage trỏ nguồn đã mất, không còn tái dựng được.
-29. **Giữ PII/raw payload vô hạn trong lineage.** Nguy cơ pháp lý/quyền riêng tư.
-30. **Dùng eventId hoặc customerId làm metric label.** Bùng cardinality và rò rỉ dữ liệu.
-31. **Cho business reader đọc source refs nhạy cảm.** Thiếu authorization ở lineage query.
-32. **Cho phép sửa contributor edge sau khi FINAL đã publish.** Mất bằng chứng lịch sử.
-33. **Coi `Map.copyOf` là deep copy.** Nested mutable objects vẫn có thể bị thay.
-34. **Chỉ đo throughput mà không kiểm tra COUNT/SUM và lineage edges.** Pipeline có thể nhanh nhưng sai.
-35. **Không thử lỗi sau commit trước ACK.** Replay có thể nhân cả result và provenance.
-36. **Không ghi logicVersion/normalization rule.** Replay cùng source tạo số khác mà không giải thích.
-37. **Tin watermark=FINAL luôn nghĩa không có late data.** Còn phụ thuộc policy và source completeness.
-38. **Dùng exact lineage bắt buộc cho mọi telemetry không xét chi phí.** Có thể làm nghẽn pipeline thay vì lựa chọn scope hợp lý.
+1. **Equating data lineage with debug logs/traces.** Logs can drop or repeat; traces measure execution paths rather than storing exact contributors.
+2. **Storing only dataset names and claiming record-level traceability.** Dataset-level cannot tell which events survived filters/joins.
+3. **Failing to pin source snapshots.** Overwritten files or mutating DB tables break replay reproducibility.
+4. **Keeping only `readAt` without object version/offset.** Timestamps do not prove unchanged source contents.
+5. **Confusing logical event IDs with physical offsets.** Redeliveries of the same event ID have distinct physical occurrences.
+6. **Adding both occurrences of a redelivered event to the contributor list.** Doubles `SUM/COUNT`.
+7. **Deduplicating all events by `orderId`.** Can silently drop valid corrections carrying new event IDs.
+8. **Silently dropping conflicting payloads with the same ID.** Hides data corruption.
+9. **Dropping `SourceRef` after `normalize` and trying to infer backward from aggregates.** Source origins may be unrecoverable.
+10. **Writing lineage inside `peek` only.** Callbacks are neither guaranteed to run completely nor bound to durable commits.
+11. **Writing lineage without linking output revisions.** Impossible to tell staging edges from published versions.
+12. **Storing results and lineage from different attempts.** They may differ in source/logic/reference versions.
+13. **Treating a completed task as committed output.** Tasks can finish while sink commits fail.
+14. **Merging both speculative attempts.** Multiplies partial sums and edge counts.
+15. **Using `eventId` alone as contributor key on one-to-many joins.** Drops valid matches or miscounts.
+16. **Reading category keys from the current catalog instead of the run-time catalog.** Historical lineage breaks when references change.
+17. **Omitting match identity/temporal join conditions.** Cannot reproduce fan-out or as-of joins.
+18. **Summing multiple currencies because `GroupKey` lacks currency.** Syntactically valid math that is semantically wrong.
+19. **Summing all window revisions as new events.** Full-value updates get multiplied.
+20. **Evicting state too early to save RAM.** Valid late events/replays lose provenance.
+21. **Confusing physical row counts with business contributors.** Filtering, dedup, quarantine, and joins alter cardinality.
+22. **Assuming 100% lineage coverage on seen partitions proves full source coverage.** Missing partitions may remain.
+23. **Using sampled edges to prove exact sums.** Lacks complete evidence.
+24. **Treating a hash of IDs as a queryable ID list.** Hashes cannot be inverted back to members.
+25. **Treating a `dependsOn` edge as proof that changing the input must change the output.** Dependency does not always imply counterfactual sensitivity.
+26. **Lacking a forward index.** Tracing forward from bad source records to outputs becomes prohibitively expensive.
+27. **Putting an unbounded contributor list in one row or heap object.** Causes OOM or unmanageable queries.
+28. **Ignoring storage retention alignment.** Lineage pointing to expired sources can no longer reconstruct records.
+29. **Retaining PII/raw payloads indefinitely in lineage.** Legal and privacy exposure.
+30. **Using `eventId` or `customerId` as metric labels.** Causes cardinality explosion and data leaks.
+31. **Letting business readers query sensitive source refs.** Missing authorization on lineage queries.
+32. **Allowing contributor edges to be edited after FINAL publication.** Destroys historical evidence.
+33. **Assuming `Map.copyOf` is a deep copy.** Nested mutable objects can still be altered.
+34. **Measuring throughput without checking `COUNT/SUM` and lineage edges.** Fast pipelines can still be wrong.
+35. **Skipping tests for crashes after commit before ACK.** Replays can duplicate both results and provenance.
+36. **Omitting `logicVersion`/normalization rules.** Replays on identical sources produce unexplained numeric differences.
+37. **Assuming `watermark=FINAL` always means zero late data.** Depends on policy and source completeness.
+38. **Enforcing exact lineage on every telemetry stream without cost analysis.** Bottlenecks pipelines instead of choosing appropriate scope.
 
-## 24. Bài tập vận dụng
+## 24. Applied Exercises
 
-**Bài 1 — Phân loại mức lineage.** Cho báo cáo `daily-sales` lấy từ `sales-events` và `product-catalog`. Viết một dataset-level lineage, một column-level lineage cho `totalCents` và một record-level lineage cho `USD/PHONE`.
+**Exercise 1 — Classifying lineage levels.** Given report `daily-sales` sourced from `sales-events` and `product-catalog`, write a dataset-level lineage, a column-level lineage for `totalCents`, and a record-level lineage for `USD/PHONE`.
 
-**Bài 2 — Backward query.** Từ `USD/PHONE=1400` ở ví dụ, liệt kê ba accepted events, source positions và catalog snapshot. Vì sao bản E-03 ở P1:22 không được tính thêm?
+**Exercise 2 — Backward query.** From `USD/PHONE=1400` in the example, list the three accepted events, source positions, and catalog snapshot. Why is the E-03 copy at P1:22 excluded?
 
-**Bài 3 — Forward query.** Nếu E-03 phát hiện sai amount, những group/revision nào cần kiểm tra? Mở rộng giả định E-03 cũng thuộc một sliding window khác.
+**Exercise 3 — Forward query.** If E-03 is found to have a wrong amount, which groups/revisions must be inspected? Extend this assuming E-03 also belongs to another sliding window.
 
-**Bài 4 — Physical vs logical identity.** E-03 có hai physical occurrences. Thiết kế `SourceRef` và `eventId` để vừa audit đầy đủ vừa dedup chính xác.
+**Exercise 4 — Physical vs. logical identity.** E-03 has two physical occurrences. Design `SourceRef` and `eventId` to support both complete auditing and accurate deduplication.
 
-**Bài 5 — Payload conflict.** Thay bản E-03 gửi lại thành +301 cent nhưng cùng `eventId`. Vì sao không được tự chọn bản đầu/cuối? Đề xuất correction model hợp lệ.
+**Exercise 5 — Payload conflict.** Change the redelivered E-03 amount to +301 cents with the same `eventId`. Why must you not arbitrarily pick the first or last one? Propose a valid correction model.
 
-**Bài 6 — Normalize.** Một input có `category=" Phone "`, reference có `category="PHONE"`. Làm sao gắn normalization version để replay tạo cùng key?
+**Exercise 6 — Normalize.** An input has `category=" Phone "`, while the reference has `category="PHONE"`. How do you attach normalization versions so replays produce identical keys?
 
-**Bài 7 — Column lineage.** Trường `totalVnd` được tính từ `amountUsd` × tỷ giá. Hãy ghi đủ dependency fields, FX snapshot/version, rounding mode và effective time.
+**Exercise 7 — Column lineage.** Field `totalVnd` is calculated as `amountUsd` × exchange rate. Document all dependency fields, FX snapshot/version, rounding mode, and effective time.
 
-**Bài 8 — Filter decision.** Một heartbeat bị skip, một sale thiếu amount bị quarantine. Phân biệt lineage và audit cho hai record; có được cho cả hai là giao dịch 0 đồng không?
+**Exercise 8 — Filter decisions.** A heartbeat is skipped and a sale missing an amount is quarantined. Contrast lineage and audits for both; may either be treated as a 0-amount transaction?
 
-**Bài 9 — Join một-nhiều.** Một sale match hai payment records. Thiết kế contribution identity `(saleId,paymentId)` và giải thích vì sao `eventId` đơn lẻ không đủ.
+**Exercise 9 — One-to-many join.** One sale matches two payment records. Design contribution identity `(saleId,paymentId)` and explain why `eventId` alone fails.
 
-**Bài 10 — Reference drift.** Một worker dùng catalog C7, worker khác dùng C8. Những quality gates nào cần chặn FINAL và metadata nào giúp phát hiện?
+**Exercise 10 — Reference drift.** One worker uses catalog C7 while another uses C8. Which quality gates must block FINAL and what metadata detects the drift?
 
-**Bài 11 — SQL backward.** Viết truy vấn lấy `event_id`, `sale_partition`, `sale_position` và `catalog_snapshot` từ `output_contributors` theo `run_id/revision/currency/category`.
+**Exercise 11 — SQL backward.** Write a query retrieving `event_id`, `sale_partition`, `sale_position`, and `catalog_snapshot` from `output_contributors` by `run_id/revision/currency/category`.
 
-**Bài 12 — SQL forward.** Viết truy vấn tìm mọi output revisions phụ thuộc event E-03. Khi ID chỉ unique trong tenant, cần thay đổi khóa/query ra sao?
+**Exercise 12 — SQL forward.** Write a query finding all output revisions depending on event E-03. If IDs are unique only per tenant, how must keys and queries change?
 
-**Bài 13 — Reconciliation.** Với sáu accepted events, tính số contributor edges, `COUNT/SUM` từng nhóm và tổng. Nêu những điều kiện làm `SUM(groupCount)==uniqueEventCount` không còn đúng.
+**Exercise 13 — Reconciliation.** For the six accepted events, compute contributor edge counts, per-group `COUNT/SUM`, and totals. State conditions where `SUM(groupCount)==uniqueEventCount` no longer holds.
 
-**Bài 14 — Code Java.** Chạy `RecordLineageDemo` trên Java 17. Xác minh `physicalOccurrences=7`, `uniqueBusinessEvents=6`, `dedupSkipped=1` và `totalCents=4600`.
+**Exercise 14 — Java code.** Run `RecordLineageDemo` on Java 17. Verify `physicalOccurrences=7`, `uniqueBusinessEvents=6`, `dedupSkipped=1`, and `totalCents=4600`.
 
-**Bài 15 — Source integrity.** Trong demo, sửa `SourceRef` của E-03 thành snapshot S41. Hệ nên phản ứng thế nào? Vì sao chỉ so event ID chưa đủ?
+**Exercise 15 — Source integrity.** In the demo, change E-03's `SourceRef` snapshot to S41. How should the system react? Why is checking `eventId` alone insufficient?
 
-**Bài 16 — Missing reference.** Xóa SKU P1 khỏi catalog và chạy demo. Vì sao không nên tự gắn category UNKNOWN rồi công bố FINAL nếu hợp đồng đòi join đầy đủ?
+**Exercise 16 — Missing reference.** Remove SKU P1 from the catalog and run the demo. Why must you not silently assign category UNKNOWN and publish FINAL when the contract requires full joins?
 
-**Bài 17 — Correction.** E-05=-100 là delta correction. Viết một mô hình thay thế `oldEffect/newEffect` và cách nối revision mới với revision cũ.
+**Exercise 17 — Correction.** E-05=-100 is a delta correction. Write an `oldEffect/newEffect` replacement model and show how to link the new revision to the old one.
 
-**Bài 18 — Batch retry.** F01 attempt A và B đều ghi partial result + lineage. Thiết kế accepted-attempt manifest, checksum và fencing sao cho chỉ một effect được merge.
+**Exercise 18 — Batch retry.** F01 attempts A and B both wrote partial results + lineage. Design an accepted-attempt manifest, checksums, and fencing so only one effect merges.
 
-**Bài 19 — Lineage granularity.** Hệ chỉ lưu file hashes và source ranges. Có thể khẳng định record E-03 đã đóng góp `USD/PHONE` không? Nếu không, cần gì thêm?
+**Exercise 19 — Lineage granularity.** The system stores only file hashes and source ranges. Can you prove record E-03 contributed to `USD/PHONE`? If not, what more is needed?
 
-**Bài 20 — Exact vs sampled.** Từ 10 triệu events, chỉ ghi 1% edges. Nếu một event không có edge, có thể kết luận “không đóng góp” không? Gắn metadata coverage nào?
+**Exercise 20 — Exact vs. sampled.** Out of 10 million events, only 1% of edges are recorded. If an event has no edge, can you conclude "did not contribute"? What coverage metadata should be attached?
 
-**Bài 21 — Bitmap.** Khi record IDs là số nguyên dày đặc từ 0 tới 1 triệu, so chi phí lưu `HashSet<Long>` với bitmap; vì sao bitmap không tự áp được cho UUID ngẫu nhiên?
+**Exercise 21 — Bitmaps.** When record IDs are dense integers from 0 to 1 million, compare storage costs of `HashSet<Long>` versus a bitmap; why do bitmaps fail for random UUIDs?
 
-**Bài 22 — Sliding windows.** Một event thuộc ba cửa sổ. Khi truy contributor count toàn bộ cửa sổ, vì sao event xuất hiện ba lần có thể hợp lệ? Làm sao tính unique toàn bộ khoảng?
+**Exercise 22 — Sliding windows.** One event belongs to three windows. When querying contributor counts across all windows, why can appearing three times be valid? How do you compute unique contributors across the full span?
 
-**Bài 23 — Watermark.** Một partition bị đánh idle sai, watermark cho FINAL nhưng event hợp lệ chưa đến. Vì sao exact lineage của những event đã xử lý không chứng minh completeness?
+**Exercise 23 — Watermarks.** A partition is falsely marked idle, finalizing the watermark before valid events arrive. Why does exact lineage of already-processed events fail to prove completeness?
 
-**Bài 24 — Incremental lineage.** Revision 1 có {E1,E2}, revision 2 thêm E3, revision 3 rút E2. Thiết kế changelog và cách tái dựng tập contributor của revision 3.
+**Exercise 24 — Incremental lineage.** Revision 1 has `{E1,E2}`, revision 2 adds E3, and revision 3 retracts E2. Design the changelog and show how to reconstruct revision 3's contributor set.
 
-**Bài 25 — Impact of catalog change.** Catalog C7/P1 bị sửa category từ PHONE sang ACCESSORY. Dùng forward lineage tìm các result cần rebuild; khi chỉ có dataset-level lineage phải làm gì?
+**Exercise 25 — Impact of catalog change.** Catalog C7/P1 changes category from PHONE to ACCESSORY. Use forward lineage to identify outputs needing rebuild; what must you do with only dataset-level lineage?
 
-**Bài 26 — Column dependency.** `COUNT(DISTINCT customerId)` phụ thuộc trường nào? Vì sao chỉ lưu `SUM(amount)` không đủ cho distinct hoặc median?
+**Exercise 26 — Column dependency.** Which fields does `COUNT(DISTINCT customerId)` depend on? Why is storing only `SUM(amount)` insufficient for distinct counts or medians?
 
-**Bài 27 — Storage planning.** Có 10 triệu event/ngày, mỗi event tham gia 4 sliding windows và 2 join matches trung bình. Ước lượng số contribution edges trong mô hình mỗi match mỗi window và đề xuất phân đoạn storage.
+**Exercise 27 — Storage planning.** With 10 million events/day, each joining 4 sliding windows and 2 matches on average, estimate daily contribution edges under a per-match-per-window model and propose storage partitioning.
 
-**Bài 28 — Security.** Một lineage edge chứa `customerId` và path file giao dịch. Phân biệt quyền truy cập của business viewer, engineer và auditor; đề xuất pseudonymization và audit query.
+**Exercise 28 — Security.** A lineage edge contains `customerId` and transaction file paths. Differentiate permissions for business viewers, engineers, and auditors; propose pseudonymization and query auditing.
 
-**Bài 29 — Retention.** Result giữ 7 năm, raw source giữ 90 ngày, exact lineage edge giữ 1 năm. Sau 18 tháng, hệ có thể chứng minh được gì? Cần thay đổi policy nếu audit yêu cầu replay chi tiết sau 5 năm?
+**Exercise 29 — Retention.** Results are kept 7 years, raw sources 90 days, and exact lineage edges 1 year. After 18 months, what can the system still prove? What policy changes are needed if audits require detailed replay after 5 years?
 
-**Bài 30 — Fault injection.** Tạo lỗi sau result commit nhưng trước lineage commit, rồi lỗi sau cả hai commit trước ACK. Thiết kế recovery để không tạo output không có lineage bắt buộc hoặc nhân contributor edges.
+**Exercise 30 — Fault injection.** Simulate a failure after result commit before lineage commit, then after both commits before ACK. Design recovery so neither outputs lacking mandatory lineage nor duplicated contributor edges occur.
 
-**Bài 31 — Concurrent publication.** Hai run cùng muốn chuyển active pointer. Vì sao cần compare-and-swap/fencing? Snapshot và lineage phải có identity chung thế nào?
+**Exercise 31 — Concurrent publication.** Two runs attempt to swap the active pointer simultaneously. Why is compare-and-swap/fencing needed? How must snapshots and lineage share identity?
 
-**Bài 32 — Thực hành tổng hợp.** Thiết kế pipeline nguồn order + payment + product reference, tính doanh thu mỗi ngày/currency/category; liệt kê required lineage edges, quality gates, retry semantics, window revision, báo cáo impact và bài test đối soát.
+**Exercise 32 — Capstone design.** Design a pipeline sourcing order + payment + product reference to compute daily revenue per currency/category; list required lineage edges, quality gates, retry semantics, window revisions, impact reports, and reconciliation tests.
 
-### Gợi ý bài 2
+### Hint for Exercise 2
 
 ```text
 USD/PHONE=1400
@@ -1976,11 +1975,11 @@ USD/PHONE=1400
   E-03 sales-events/S42/P1:20 +300,  catalog/C7/P1
   E-05 sales-events/S42/P2:30 -100,  catalog/C7/P1
 
-P1:22 là occurrence được giao lại của E-03,
-không tạo contribution thứ hai.
+P1:22 is a redelivered occurrence of E-03,
+producing no second contribution.
 ```
 
-### Gợi ý bài 24
+### Hint for Exercise 24
 
 ```text
 Revision 1 = {E1,E2}
@@ -1988,21 +1987,21 @@ Revision 2 = Revision 1 ∪ {E3} = {E1,E2,E3}
 Revision 3 = Revision 2 \ {E2} = {E1,E3}
 ```
 
-Đây là phép cập nhật tập contributor. Với các giá trị SUM/COUNT tương ứng, cần cập nhật effect/retraction theo amount của E2, không chỉ sửa danh sách ID mà để nguyên tổng cũ.
+This updates the contributor set. Corresponding `SUM/COUNT` values must also apply E2's effect/retraction rather than updating the ID list while leaving old totals intact.
 
-### Gợi ý bài 27
+### Hint for Exercise 27
 
 ```text
-10.000.000 events/day × 4 windows × 2 matches
-  = 80.000.000 potential contribution edges/day
+10,000,000 events/day × 4 windows × 2 matches
+  = 80,000,000 potential contribution edges/day
 ```
 
-Đây chỉ là estimate theo giả định mọi event tạo đúng hai match trong bốn windows và mỗi match cần một edge. Storage thực phụ thuộc filtering, dedup, compression, revision, index, record size và retention.
+This is an estimate assuming every event yields two matches across four windows with one edge per match. Actual storage depends on filtering, dedup, compression, revisions, indexes, record sizes, and retention.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**Data lineage trả lời “đầu vào nào và quy tắc nào tạo nên từng kết quả?”**, còn audit/log/trace/metrics trả lời những câu hỏi bổ trợ về quyết định, lượt thực thi hoặc vận hành. Truy vết hiệu quả phải xác định rõ **mức chi tiết** (dataset, field, record, cell), **mức chứng cứ** (exact, manifest, sampled hoặc on-demand) và **phiên bản** (source snapshot, logic/config/reference version, work-unit accepted attempt, output revision).
+**Data lineage answers "which inputs and rules produced each result?"**, while audits, logs, traces, and metrics answer complementary questions about decisions, execution attempts, and operations. Effective traceability must clearly state **granularity** (dataset, field, record, cell), **evidence mode** (exact, manifest, sampled, or on-demand), and **versions** (source snapshots, logic/config/reference versions, accepted work-unit attempts, output revisions).
 
-Trong **DATA_PROCESSING**, hãy giữ `SourceRef`/event identity qua normalize, filter, dedup, join và aggregation; lưu riêng những occurrence bị loại/quarantine, và gắn từng accepted contribution với kết quả theo khóa group/window. Với `SUM/COUNT`, đối soát contributors với output trong **phạm vi có giả định đúng**; với join fan-out, distinct, correction hoặc sliding window, dùng match/contribution identity và revision semantics phù hợp. **Không** tính replay hai lần, trộn reference versions, xem sampled edges như exact, hoặc dùng log/`peek` làm bằng chứng commit.
+In **DATA_PROCESSING**, preserve `SourceRef`/event identity across normalize, filter, dedup, join, and aggregation; log discarded/quarantined occurrences separately, and link each accepted contribution to outputs by group/window key. For `SUM/COUNT`, reconcile contributors with outputs **within scopes where assumptions hold**; for fan-out joins, distincts, corrections, or sliding windows, use proper match/contribution identities and revision semantics. **Never** double-count replays, mix reference versions, treat sampled edges as exact, or rely on logs/`peek` as commit evidence.
 
-Với batch, bảo đảm result và lineage của **cùng một accepted work-unit attempt**. Với streaming, gắn event-time/window/watermark/late policy và lưu cách diễn giải các revision. Với phân tán, cần manifest, fencing, source scope, checkpoint và atomic publication. Cuối cùng, kiểm soát RAM/storage, thời gian lưu, khả năng resolve source và quyền riêng tư. **Một kết quả đáng tin cậy không chỉ có giá trị đúng, mà còn có thể truy ngược tới những dữ liệu và phép biến đổi đã thực sự được chấp nhận để tạo ra phiên bản kết quả đang được công bố.**
+In batch, ensure results and lineage belong to the **same accepted work-unit attempt**. In streaming, bind event-time/window/watermark/late policies and define how revisions are interpreted. In distributed setups, enforce manifests, fencing, source scopes, checkpoints, and atomic publication. Finally, manage RAM/storage, retention horizons, source resolvability, and privacy. **A trustworthy result is not merely numerically accurate—it can be traced back to the exact accepted inputs and transformations that produced the published version.**

@@ -1,14 +1,14 @@
-# Mối quan hệ giữa cấu hình, trạng thái mong muốn, state và hạ tầng thực tế
+# The Relationship Between Configuration, Desired State, State, and Real Infrastructure
 
-Terraform quản lý hạ tầng bằng cách so sánh điều người vận hành khai báo với những gì Terraform đã ghi nhận và những gì đang tồn tại trên nền tảng đích. Để đọc đúng kết quả `plan`, xử lý thay đổi ngoài dự kiến và tránh làm mất quyền quản lý tài nguyên, cần phân biệt bốn khái niệm: **cấu hình**, **trạng thái mong muốn**, **state** và **hạ tầng thực tế**.
+Terraform manages infrastructure by comparing what operators declare against what Terraform has recorded and what currently exists on the target platform. To accurately read `plan` output, handle unexpected changes, and avoid losing management control over resources, it is necessary to distinguish four concepts: **configuration**, **desired state**, **state**, and **real infrastructure**.
 
-Đây là nền tảng cho quy trình quản lý hạ tầng bằng Terraform và HCL: cấu hình mô tả tài nguyên cần có; provider giao tiếp với API của nền tảng; state giữ ánh xạ giữa địa chỉ tài nguyên trong cấu hình và đối tượng từ xa; còn `plan` và `apply` giúp biến chênh lệch đã được xem xét thành thay đổi có kiểm soát.
+This is the foundation of the Terraform and HCL infrastructure management workflow: configuration describes the needed resources; providers communicate with platform APIs; state maintains mappings between resource addresses in configuration and remote objects; and `plan` and `apply` turn reviewed differences into controlled changes.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four Concepts to Distinguish
 
-### Cấu hình Terraform
+### Terraform Configuration
 
-Cấu hình là tập hợp các tệp `.tf` viết bằng HCL, mô tả tài nguyên, module, provider, biến đầu vào, output và các quan hệ phụ thuộc. Ví dụ, cấu hình có thể khai báo một máy ảo cần dùng image nào, loại máy nào, mạng nào và những thẻ định danh nào.
+Configuration is the collection of `.tf` files written in HCL describing resources, modules, providers, input variables, outputs, and dependency relationships. For example, a configuration can declare which image, machine type, network, and identification tags a virtual machine should use.
 
 ```hcl
 terraform {
@@ -25,7 +25,7 @@ provider "aws" {
 }
 
 resource "aws_instance" "web" {
-  ami           = "ami-0123456789abcdef0" # Ví dụ minh họa; cần thay bằng AMI hợp lệ.
+  ami           = "ami-0123456789abcdef0" # Illustrative example; replace with a valid AMI.
   instance_type = "t3.micro"
 
   tags = {
@@ -35,44 +35,44 @@ resource "aws_instance" "web" {
 }
 ```
 
-Trong ví dụ, `aws_instance.web` là địa chỉ logic của resource trong cấu hình. Các giá trị `ami`, `instance_type` và `tags` là những thuộc tính mà cấu hình yêu cầu Terraform quản lý. Cấu hình có thể được chia thành nhiều tệp `.tf`; Terraform ghép các tệp trong cùng một module trước khi đánh giá chúng.
+In this example, `aws_instance.web` is the logical address of the resource in configuration. The values `ami`, `instance_type`, and `tags` are the attributes that the configuration instructs Terraform to manage. Configuration can be split across multiple `.tf` files; Terraform merges files within the same module before evaluating them.
 
-Cấu hình không phải bản sao của máy chủ đang chạy. Nó là đầu vào khai báo cho Terraform. Một số giá trị có thể được tính từ biến, biểu thức, module hoặc data source; vì vậy trạng thái mong muốn mà Terraform đánh giá được có thể phụ thuộc vào đầu vào của lần chạy.
+Configuration is not a snapshot of a running server. It is the declarative input to Terraform. Some values can be computed from variables, expressions, modules, or data sources; therefore, the desired state Terraform evaluates may depend on the inputs of a given run.
 
-### Trạng thái mong muốn
+### Desired State
 
-Trạng thái mong muốn (*desired state*) là kết quả Terraform suy ra từ cấu hình cùng các biến, giá trị mặc định, biểu thức và dữ liệu cần thiết. Nó mô tả kết quả mà hệ thống cần đạt được sau khi áp dụng thay đổi.
+Desired state is the result Terraform derives from the configuration together with variables, default values, expressions, and required data. It describes the target outcome the system should reach after changes are applied.
 
-Ví dụ, cấu hình yêu cầu máy ảo `aws_instance.web` dùng loại `t3.micro`, gắn hai tag `Name=web-demo` và `Env=dev`. Với các đầu vào tương ứng, đó là những thuộc tính mong muốn. Nếu người vận hành đổi `instance_type` thành `t3.small`, trạng thái mong muốn thay đổi theo cấu hình mới, dù máy ảo trên AWS chưa được thay đổi.
+For example, the configuration asks for virtual machine `aws_instance.web` to use type `t3.micro` and attach two tags: `Name=web-demo` and `Env=dev`. Given the corresponding inputs, those are the desired attributes. If an operator changes `instance_type` to `t3.small`, the desired state changes to reflect the new configuration, even though the virtual machine on AWS has not yet been modified.
 
-Trạng thái mong muốn không phải một tệp state riêng. Nó được tính khi Terraform đọc và đánh giá cấu hình cho một lần chạy. Cần phân biệt trạng thái mong muốn với state: một bên mô tả đích cần đạt, bên kia ghi nhận ánh xạ và thông tin Terraform biết về các đối tượng đang quản lý.
+Desired state is not a separate state file. It is computed when Terraform reads and evaluates configuration for a run. Distinguish desired state from state: one describes the target to reach, while the other records mappings and information Terraform knows about managed objects.
 
-### State của Terraform
+### Terraform State
 
-State là dữ liệu Terraform dùng để ghi nhớ những tài nguyên mà cấu hình đang quản lý và liên kết chúng với đối tượng thực trên nền tảng. Với ví dụ trên, state có thể ghi nhận địa chỉ `aws_instance.web` tương ứng với ID máy ảo do AWS cấp, chẳng hạn `i-0abc123456789def0`, cùng các thuộc tính mà provider đọc hoặc Terraform cần lưu.
+State is the data Terraform uses to remember which resources the configuration manages and link them to real objects on the target platform. In the example above, state records that the address `aws_instance.web` corresponds to the virtual machine ID assigned by AWS, such as `i-0abc123456789def0`, along with attributes read by the provider or needed by Terraform.
 
-State thường chứa:
+State typically contains:
 
-- Ánh xạ từ địa chỉ resource hoặc module trong Terraform đến định danh đối tượng từ xa.
-- Các thuộc tính gần nhất mà Terraform đã ghi nhận từ provider, bao gồm một số giá trị do nền tảng tạo ra.
-- Thông tin cần thiết để Terraform tiếp tục quản lý tài nguyên, chẳng hạn metadata và quan hệ phụ thuộc.
-- Giá trị output và dữ liệu khác liên quan đến lần quản lý hiện tại.
+- Mappings from Terraform resource or module addresses to remote object identifiers.
+- The most recent attributes Terraform recorded from the provider, including some platform-generated values.
+- Information needed for Terraform to continue managing resources, such as metadata and dependency relationships.
+- Output values and other data relevant to the current management scope.
 
-State không phải cấu hình và cũng không phải bản sao đầy đủ, luôn cập nhật của toàn bộ hạ tầng. Nó không tự thay đổi ngay khi ai đó sửa tài nguyên trên giao diện cloud. Nó được cập nhật qua các thao tác Terraform như `apply`, chế độ refresh-only hoặc những thao tác quản lý state có chủ đích.
+State is neither configuration nor a complete, always-up-to-date replica of the entire infrastructure. It does not change immediately when someone modifies a resource in the cloud console. It is updated through Terraform operations such as `apply`, refresh-only mode, or intentional state management commands.
 
-State còn có thể chứa dữ liệu nhạy cảm do provider trả về. Đánh dấu một biến hoặc output là `sensitive` chủ yếu kiểm soát cách giá trị được hiển thị; điều đó không có nghĩa giá trị đã bị loại khỏi state hay được mã hóa tự động. Vì vậy cần giới hạn quyền truy cập state, bảo vệ bản sao lưu và chọn backend phù hợp.
+State can also contain sensitive data returned by providers. Marking a variable or output as `sensitive` primarily controls how values are displayed; it does not remove values from state or encrypt them automatically. Therefore, you must restrict access to state, protect backups, and choose an appropriate backend.
 
-### Hạ tầng thực tế
+### Real Infrastructure
 
-Hạ tầng thực tế là những đối tượng đang tồn tại trên nền tảng đích: máy ảo, mạng, subnet, bucket, cơ sở dữ liệu, chính sách truy cập và các thuộc tính hiện tại của chúng. Terraform truy vấn thông tin này thông qua provider và API của nền tảng.
+Real infrastructure consists of the objects currently existing on the target platform: virtual machines, networks, subnets, buckets, databases, access policies, and their current attributes. Terraform queries this information through providers and platform APIs.
 
-Hạ tầng thực tế có thể khác cấu hình vì cấu hình vừa được sửa nhưng chưa `apply`, có người thay đổi tài nguyên trực tiếp trên cloud, một thao tác triển khai bị gián đoạn hoặc tài nguyên bị xóa bên ngoài Terraform. Hạ tầng cũng có thể thay đổi bởi các hệ thống tự động khác.
+Real infrastructure can differ from configuration because configuration was just edited without running `apply`, someone modified a resource directly in the cloud console, a deployment operation was interrupted, or a resource was deleted outside Terraform. Infrastructure can also be modified by other automated systems.
 
-Terraform không liên tục theo dõi mọi thay đổi theo thời gian thực. Nó thường phát hiện khác biệt khi chạy một thao tác có refresh, chẳng hạn `terraform plan` hoặc `terraform apply` theo quy trình thông thường.
+Terraform does not continuously monitor every change in real time. It typically detects differences when running an operation that includes a refresh, such as `terraform plan` or `terraform apply` in the standard workflow.
 
-## 2. Các mối quan hệ giữa bốn khái niệm
+## 2. Relationships Among the Four Concepts
 
-Có thể hình dung luồng quản lý như sau:
+The management flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -86,37 +86,37 @@ flowchart TD
     G --> C
 ```
 
-Trong lần chạy thông thường, Terraform sử dụng cấu hình để xác định trạng thái mong muốn, dùng state để biết những đối tượng nào đang thuộc quyền quản lý và gọi provider để đọc trạng thái hiện tại của các đối tượng đó. Từ thông tin này, Terraform tạo kế hoạch thay đổi.
+During a normal run, Terraform uses configuration to determine the desired state, uses state to know which objects are under management, and calls providers to read the current status of those objects. From this information, Terraform generates a change plan.
 
-Ba phép so sánh thường gặp giúp giải thích kết quả:
+Three common comparisons help explain the result:
 
-1. **Cấu hình so với state:** xác định cấu hình đã thay đổi ra sao kể từ lần áp dụng trước, ví dụ resource được thêm, đổi thuộc tính hoặc bị xóa khỏi cấu hình.
-2. **State so với hạ tầng thực tế:** xác định thông tin đã lưu có còn khớp với đối tượng từ xa hay không. Bước đọc lại này thường được gọi là refresh.
-3. **Trạng thái mong muốn so với hạ tầng thực tế sau refresh:** xác định cần tạo, cập nhật, thay thế hay xóa tài nguyên để đạt mục tiêu.
+1. **Configuration vs. state:** determines how the configuration has changed since the last apply—for example, whether resources were added, had attributes changed, or were removed from configuration.
+2. **State vs. real infrastructure:** determines whether stored information still matches the remote objects. This re-reading step is commonly called a refresh.
+3. **Desired state vs. refreshed real infrastructure:** determines whether resources need to be created, updated, replaced, or deleted to reach the target.
 
-State là cầu nối nhận diện tài nguyên giữa cấu hình và nền tảng. Địa chỉ Terraform như `aws_instance.web` là tên logic trong cấu hình; ID như `i-0abc123456789def0` là định danh của đối tượng trên AWS. State giữ mối liên hệ giữa hai loại định danh này.
+State acts as the identification bridge between configuration and the platform. A Terraform address such as `aws_instance.web` is the logical name in configuration; an ID such as `i-0abc123456789def0` is the object's identifier on AWS. State maintains the link between these two kinds of identifiers.
 
-## 3. Terraform phát hiện và xử lý khác biệt như thế nào?
+## 3. How Does Terraform Detect and Handle Differences?
 
-Khi chạy `terraform plan`, Terraform mặc định đọc lại thông tin tài nguyên qua provider để làm mới dữ liệu trong bộ nhớ của lần lập kế hoạch. Sau đó Terraform so sánh thông tin đã đọc với cấu hình và state để đề xuất hành động. Kết quả `plan` là kế hoạch; nó chưa tự thay đổi hạ tầng.
+When running `terraform plan`, Terraform by default re-reads resource details through providers to refresh in-memory data for that planning run. Terraform then compares the retrieved data against configuration and state to propose actions. The `plan` output is a proposal; it does not alter infrastructure by itself.
 
-Các ký hiệu phổ biến trong kế hoạch gồm:
+Common symbols in a plan include:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 | --- | --- |
-| `+` | Tạo tài nguyên hoặc thuộc tính mới |
-| `~` | Cập nhật tài nguyên tại chỗ |
-| `-` | Xóa tài nguyên |
-| `-/+` | Xóa rồi tạo lại tài nguyên (thay thế) |
-| `+/-` | Tạo tài nguyên mới trước, sau đó xóa tài nguyên cũ khi thứ tự này được cấu hình và hỗ trợ |
+| `+` | Create a new resource or attribute |
+| `~` | Update a resource in place |
+| `-` | Delete a resource |
+| `-/+` | Destroy and then recreate a resource (replace) |
+| `+/-` | Create a new resource first, then destroy the old one when configured and supported |
 
-Khả năng cập nhật tại chỗ hay phải thay thế phụ thuộc vào schema và hành vi của provider đối với từng thuộc tính. Không nên suy luận rằng mọi thay đổi thuộc tính đều chỉ gây cập nhật tại chỗ. Hãy đọc kỹ phần kế hoạch, đặc biệt các dòng báo thuộc tính buộc phải thay thế.
+Whether an attribute can be updated in place or requires replacement depends on the provider's schema and behavior for that specific attribute. Do not assume that every attribute change only triggers an in-place update. Read the plan details carefully, especially lines indicating attributes that force replacement.
 
-Khi chạy `terraform apply`, Terraform thực hiện các hành động trong kế hoạch đã được chấp thuận. Sau khi thao tác thành công, state được cập nhật để phản ánh kết quả mà Terraform ghi nhận. Nếu thao tác thất bại giữa chừng, một phần hạ tầng có thể đã thay đổi; cần đọc thông báo lỗi, chạy lại `plan` để đánh giá tình trạng mới và xử lý theo kế hoạch tiếp theo.
+When running `terraform apply`, Terraform executes the actions in the approved plan. After the operation succeeds, state is updated to reflect the results Terraform recorded. If an operation fails midway, part of the infrastructure may have already changed; read the error messages, re-run `plan` to assess the new situation, and handle it according to the next plan.
 
-## 4. Ví dụ: cấu hình và hạ tầng lệch nhau
+## 4. Example: Configuration and Infrastructure Diverging
 
-Giả sử cấu hình đang yêu cầu:
+Suppose the configuration requires:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -130,49 +130,49 @@ resource "aws_instance" "web" {
 }
 ```
 
-State ghi nhận máy ảo `aws_instance.web` có ID `i-0abc123456789def0` và loại máy gần nhất là `t3.micro`. Sau đó một người vận hành đổi loại máy trực tiếp trên AWS thành `t3.small`.
+State records that virtual machine `aws_instance.web` has ID `i-0abc123456789def0` and last known instance type `t3.micro`. Later, an operator changes the machine type directly on AWS to `t3.small`.
 
-Trước khi refresh, state có thể vẫn ghi `t3.micro`. Khi chạy `terraform plan`, provider đọc lại và phát hiện loại máy thực tế là `t3.small`. Terraform nhận ra hạ tầng đang khác trạng thái mong muốn `t3.micro` và có thể đề xuất đưa loại máy về `t3.micro` theo hành vi của provider. Người vận hành cần xem kế hoạch và tác động trước khi áp dụng.
+Before a refresh, state may still record `t3.micro`. When `terraform plan` runs, the provider reads the resource again and discovers the actual machine type is `t3.small`. Terraform recognizes that the infrastructure differs from the desired state `t3.micro` and may propose changing the machine type back to `t3.micro` according to provider behavior. The operator must review the plan and its impact before applying.
 
-Ví dụ này thể hiện ba điều:
+This example illustrates three points:
 
-- Sửa cấu hình làm thay đổi trạng thái mong muốn, nhưng chưa thay đổi hạ tầng.
-- Sửa hạ tầng bên ngoài Terraform tạo ra drift; state có thể chưa phản ánh thay đổi đó cho đến lần refresh.
-- `plan` giúp nhìn thấy hành động Terraform dự định thực hiện trước khi `apply` thay đổi tài nguyên.
+- Editing configuration changes the desired state, but does not yet change infrastructure.
+- Modifying infrastructure outside Terraform creates drift; state may not reflect that change until a refresh occurs.
+- `plan` lets you see what actions Terraform intends to take before `apply` modifies resources.
 
-## 5. Drift và các tình huống thường gặp
+## 5. Drift and Common Scenarios
 
-*Drift* là sự khác biệt giữa thông tin Terraform mong đợi hoặc đã ghi nhận và trạng thái hiện tại của hạ tầng. Drift có thể phát sinh từ thao tác thủ công, công cụ tự động khác, thay đổi do nền tảng thực hiện hoặc việc tài nguyên bị xóa ngoài Terraform.
+*Drift* is the discrepancy between the information Terraform expects or has recorded and the current state of infrastructure. Drift can arise from manual operations, other automation tools, platform-initiated changes, or resources being deleted outside Terraform.
 
-| Tình huống | Terraform có thể phát hiện | Hướng xử lý thường dùng |
+| Scenario | What Terraform Can Detect | Common Handling Approach |
 | --- | --- | --- |
-| Người vận hành đổi tag trực tiếp trên cloud | Giá trị tag thực tế khác cấu hình sau refresh | Nếu Terraform cần quản lý tag đó, xem plan và apply để đưa tag về cấu hình |
-| Người vận hành đổi thuộc tính do Terraform quản lý | Provider đọc được giá trị mới và plan cho thấy chênh lệch | Cập nhật cấu hình nếu thay đổi là chủ đích; nếu không, xem xét áp dụng kế hoạch để khôi phục trạng thái mong muốn |
-| Tài nguyên bị xóa ngoài Terraform | Provider báo đối tượng không còn tồn tại | Nếu cấu hình vẫn khai báo resource, plan thường đề xuất tạo lại |
-| Tài nguyên được tạo thủ công nhưng chưa có trong state | Terraform chưa có ánh xạ để quản lý đối tượng đó | Khai báo resource tương ứng và import đối tượng vào state trước khi apply các thay đổi tiếp theo |
-| Resource được đổi tên trong cấu hình | Địa chỉ mới có thể bị xem là resource mới, địa chỉ cũ bị bỏ | Dùng `moved` block hoặc `terraform state mv` để thông báo việc đổi địa chỉ |
-| Thuộc tính thay đổi do nền tảng tự cấp | Provider có thể đọc giá trị mới; không phải giá trị nào cũng được cấu hình kiểm soát | Xác định đó là thuộc tính do provider quản lý hay thuộc tính cần đưa về cấu hình |
+| Operator modifies a tag directly in the cloud console | Actual tag value differs from configuration after refresh | If Terraform should manage that tag, review the plan and apply to restore the configured tag |
+| Operator modifies an attribute managed by Terraform | Provider reads the new value and plan shows the discrepancy | Update configuration if the change was intentional; otherwise, consider applying the plan to restore desired state |
+| Resource is deleted outside Terraform | Provider reports the object no longer exists | If configuration still declares the resource, plan typically proposes recreating it |
+| Resource was created manually and is not in state | Terraform lacks a mapping to manage that object | Declare the matching resource and import the object into state before applying further changes |
+| Resource is renamed in configuration | The new address may be treated as a new resource and the old address removed | Use a `moved` block or `terraform state mv` to inform Terraform of the address change |
+| Attribute changed automatically by the platform | Provider may read the new value; not every value is controlled by configuration | Determine whether it is a provider-managed attribute or one that needs to match configuration |
 
-Terraform chỉ phát hiện được những thay đổi mà provider có thể đọc và biểu diễn theo schema của nó. Một số thuộc tính được tính toán, bị ẩn hoặc không thể đọc lại đầy đủ; vì vậy một bản `plan` không phải bằng chứng rằng mọi chi tiết của nền tảng đều đã được kiểm tra.
+Terraform can only detect changes that the provider can read and represent in its schema. Some attributes are computed, hidden, or cannot be fully read back; therefore, a `plan` output is not proof that every platform detail has been checked.
 
-### Chấp nhận thay đổi bên ngoài bằng refresh-only
+### Accepting External Changes with refresh-only
 
-Không phải mọi drift đều cần hoàn tác. Có trường hợp thay đổi thủ công là chủ đích và cấu hình cần được cập nhật để phản ánh quyết định đó. Trước tiên, hãy xác định giá trị mới có nên trở thành trạng thái mong muốn lâu dài hay không.
+Not every drift needs to be reverted. In some cases, a manual change was intentional and the configuration needs to be updated to reflect that decision. First, determine whether the new value should become the long-term desired state.
 
-Chế độ refresh-only cho phép xem và ghi nhận thay đổi quan sát được vào state mà không yêu cầu Terraform thay đổi hạ tầng:
+Refresh-only mode allows reviewing and recording observed changes into state without asking Terraform to modify infrastructure:
 
 ```bash
 terraform plan -refresh-only
 terraform apply -refresh-only
 ```
 
-Lệnh đầu tạo kế hoạch cập nhật thông tin state theo những gì provider đọc được. Lệnh thứ hai thực hiện cập nhật state sau khi người vận hành xem xét. Nó không đưa tài nguyên về cấu hình và cũng không sửa cấu hình. Nếu thay đổi cần được duy trì, hãy cập nhật HCL tương ứng để các lần `plan` sau không tiếp tục đề xuất khôi phục giá trị cũ.
+The first command creates a plan to update state information based on what providers read. The second command performs the state update after operator review. It neither reverts the resource to the configuration nor edits the configuration itself. If the change should be retained, update the corresponding HCL so future `plan` runs do not keep proposing to restore the old value.
 
-Trong quy trình thông thường, không nên tắt refresh chỉ để làm kế hoạch ngắn hơn. Tùy chọn `-refresh=false` có thể khiến kế hoạch dựa trên thông tin cũ và bỏ sót drift; chỉ dùng khi đã hiểu rõ hệ quả và có lý do vận hành cụ thể.
+In standard workflows, do not disable refresh just to shorten the plan. The `-refresh=false` option can cause plans to rely on stale information and miss drift; use it only when you fully understand the consequences and have a specific operational reason.
 
-### Giới hạn một số thuộc tính bằng lifecycle
+### Limiting Selected Attributes with lifecycle
 
-Một số resource có thể dùng `lifecycle.ignore_changes` để Terraform bỏ qua thay đổi của các thuộc tính được chỉ định khi lập kế hoạch cập nhật. Ví dụ, hệ thống khác được giao quyền điều chỉnh một tag nhất định:
+Some resources can use `lifecycle.ignore_changes` so Terraform ignores changes to specified attributes during update planning. For example, if another system is authorized to adjust a specific tag:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -190,11 +190,11 @@ resource "aws_instance" "web" {
 }
 ```
 
-Đây là lựa chọn cần có ranh giới trách nhiệm rõ ràng. Khi bỏ qua một thuộc tính, Terraform sẽ không chủ động sửa drift của thuộc tính đó trong các kế hoạch cập nhật thông thường. Nếu dùng quá rộng, cấu hình và hạ tầng có thể lệch nhau lâu dài mà người vận hành không nhận được kế hoạch sửa chữa như mong đợi.
+This option requires clear boundaries of responsibility. When ignoring an attribute, Terraform will not proactively remediate drift on that attribute in standard update plans. If used too broadly, configuration and infrastructure can diverge long-term without operators receiving the expected corrective plan.
 
-## 6. Địa chỉ resource và ánh xạ trong state
+## 6. Resource Addresses and State Mappings
 
-Terraform xác định resource bằng địa chỉ logic, ví dụ:
+Terraform identifies resources by logical addresses, for example:
 
 ```text
 aws_instance.web
@@ -202,9 +202,9 @@ module.network.aws_subnet.private[0]
 aws_instance.worker["batch"]
 ```
 
-State dùng địa chỉ này để liên kết cấu hình với đối tượng từ xa. Vì thế, đổi tên resource có thể làm thay đổi ý nghĩa quản lý dù đối tượng cloud vẫn còn nguyên. Ví dụ, đổi `aws_instance.web` thành `aws_instance.frontend` mà không thông báo cho Terraform có thể khiến kế hoạch thể hiện một resource cần tạo và một resource cần xóa.
+State uses these addresses to link configuration to remote objects. Thus, renaming a resource can change management semantics even though the cloud object remains untouched. For example, renaming `aws_instance.web` to `aws_instance.frontend` without informing Terraform can cause the plan to show one resource to create and one resource to destroy.
 
-Với các phiên bản Terraform hỗ trợ `moved` block, có thể khai báo việc chuyển địa chỉ trong cấu hình:
+In Terraform versions supporting the `moved` block, you can declare address transitions in configuration:
 
 ```hcl
 moved {
@@ -218,77 +218,77 @@ resource "aws_instance" "frontend" {
 }
 ```
 
-Khi lập kế hoạch, Terraform hiểu rằng resource được chuyển từ địa chỉ cũ sang địa chỉ mới và có thể giữ nguyên đối tượng từ xa. Với thao tác di chuyển state một lần, `terraform state mv` cũng có thể được dùng, nhưng cần phối hợp thay đổi cấu hình và state cẩn thận. Trong nhóm làm việc, `moved` block thường dễ review và tái lập hơn vì thay đổi địa chỉ được ghi nhận trong mã nguồn.
+During planning, Terraform understands that the resource moved from the old address to the new address and can preserve the remote object. For one-time state moves, `terraform state mv` can also be used, but configuration and state changes must be coordinated carefully. In team workflows, `moved` blocks are typically easier to review and reproduce because address changes are recorded in source code.
 
-Nếu state bị mất ánh xạ tới một đối tượng vẫn đang tồn tại, Terraform có thể đề xuất tạo một đối tượng mới khi thấy resource trong cấu hình chưa được quản lý. Trước khi `apply`, cần khôi phục state từ bản sao lưu hoặc import đối tượng hiện có vào đúng địa chỉ. Import là bước gắn một đối tượng từ xa đã tồn tại với resource trong cấu hình; nó không tự viết đầy đủ cấu hình mong muốn cho người vận hành.
+If state loses the mapping to an object that still exists, Terraform may propose creating a new object when it sees an unmanaged resource in configuration. Before running `apply`, restore state from a backup or import the existing object into the right address. Importing attaches an existing remote object to a resource in configuration; it does not automatically write the full desired configuration for the operator.
 
-## 7. Quy trình kiểm tra từ cấu hình đến hạ tầng
+## 7. Verification Workflow from Configuration to Infrastructure
 
-Một quy trình cơ bản giúp giữ mối quan hệ giữa cấu hình, state và hạ tầng có thể thực hiện theo các bước sau:
+A basic workflow to keep configuration, state, and infrastructure aligned can be executed in the following steps:
 
 ```bash
-# Khởi tạo thư mục làm việc và backend/provider cần thiết
+# Initialize working directory and required backend/providers
 terraform init
 
-# Kiểm tra định dạng và tính hợp lệ của cấu hình
+# Check configuration formatting and validity
 terraform fmt -check
 terraform validate
 
-# Tạo kế hoạch và lưu thành tệp để review
+# Create a plan and save it to a file for review
 terraform plan -out=tfplan
 
-# Đọc lại kế hoạch đã lưu
+# Inspect the saved plan
 terraform show tfplan
 
-# Sau khi kế hoạch được chấp thuận, áp dụng đúng kế hoạch đó
+# After the plan is approved, apply that exact plan
 terraform apply tfplan
 
-# Kiểm tra xem còn thay đổi nào cần xử lý hay không
+# Verify whether any further changes remain to be handled
 terraform plan
 ```
 
-Khi review `plan`, cần kiểm tra resource nào được tạo, cập nhật, thay thế hoặc xóa; thuộc tính nào gây ra hành động; các giá trị nhạy cảm có bị hiển thị hay không; và thay đổi có ảnh hưởng tới tài nguyên dùng chung hay môi trường quan trọng không. Tệp kế hoạch đã lưu cũng có thể chứa dữ liệu nhạy cảm, nên cần bảo vệ nó như một artifact có quyền truy cập hạn chế.
+When reviewing `plan`, verify which resources are created, updated, replaced, or deleted; which attributes trigger the actions; whether sensitive values are exposed; and whether the changes affect shared resources or critical environments. Saved plan files can also contain sensitive data, so protect them as access-restricted artifacts.
 
-Trong CI/CD, pipeline có thể chạy kiểm tra cấu hình và tạo plan ở bước review. Sau khi người có thẩm quyền chấp thuận, pipeline apply chính kế hoạch đã được duyệt trong đúng môi trường và workspace. Cách làm này giúp kết quả review gắn với hành động triển khai cụ thể. Nếu state hoặc điều kiện nền tảng thay đổi khiến kế hoạch không còn hợp lệ, cần tạo và review kế hoạch mới.
+In CI/CD, a pipeline can run configuration checks and generate a plan during the review stage. Once an authorized approver signs off, the pipeline applies the exact approved plan in the right environment and workspace. This ties review results directly to specific deployment actions. If state or platform conditions change and invalidate the plan, generate and review a new plan.
 
-## 8. Bảo vệ state để duy trì ánh xạ chính xác
+## 8. Protecting State to Maintain Accurate Mappings
 
-Vì state chứa ánh xạ quan trọng giữa địa chỉ Terraform và tài nguyên thực tế, mất hoặc ghi đè state có thể khiến Terraform không còn nhận diện đúng những đối tượng đang tồn tại. Một số nguyên tắc vận hành cần được áp dụng:
+Because state holds critical mappings between Terraform addresses and real resources, losing or overwriting state can prevent Terraform from accurately recognizing existing objects. Several operational principles should be followed:
 
-- Với nhóm làm việc, ưu tiên backend từ xa phù hợp để nhiều người dùng cùng một state đã thống nhất. Backend cần có cơ chế lưu trữ và quyền truy cập được quản lý.
-- Bật và sử dụng khóa state nếu backend hỗ trợ. Khóa giúp ngăn nhiều thao tác ghi state đồng thời gây ghi đè hoặc làm sai lệch trạng thái.
-- Bảo đảm có versioning hoặc bản sao lưu có thể khôi phục; giới hạn quyền đọc và ghi state theo vai trò.
-- Không commit state hoặc tệp kế hoạch chứa dữ liệu nhạy cảm vào kho mã nguồn công khai. Không chia sẻ state qua kênh không được bảo vệ.
-- Không chỉnh sửa JSON state bằng tay trong quy trình thường ngày. Dùng các lệnh `terraform state` hoặc quy trình import/move được kiểm soát khi cần thay đổi ánh xạ.
+- For teams, prefer a suitable remote backend so multiple people share a unified state. The backend must provide managed storage and access controls.
+- Enable and use state locking if supported by the backend. Locking prevents concurrent state writes from overwriting or corrupting state.
+- Ensure versioning or recoverable backups exist; restrict state read and write permissions by role.
+- Never commit state or plan files containing sensitive data to public repositories. Do not share state over unsecured channels.
+- Do not manually edit state JSON in routine workflows. Use `terraform state` commands or controlled import/move workflows when mappings need adjustment.
 
-Để kiểm tra nội dung state trong phạm vi quyền được cấp, có thể dùng:
+To inspect state contents within granted permissions, you can run:
 
 ```bash
 terraform state list
 terraform state show aws_instance.web
 ```
 
-`state list` hiển thị các địa chỉ đang được state quản lý; `state show` hiển thị thông tin của một địa chỉ cụ thể. Kết quả có thể chứa giá trị nhạy cảm, vì vậy chỉ chạy và chia sẻ chúng trong môi trường phù hợp.
+`state list` displays the addresses currently managed in state; `state show` displays details for a specific address. The output may contain sensitive values, so only run and share them in appropriate environments.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-**“State là trạng thái mong muốn.”** Không đúng. Cấu hình và các đầu vào tạo ra trạng thái mong muốn; state ghi nhận ánh xạ và dữ liệu Terraform đã biết về tài nguyên.
+**"State is the desired state."** Incorrect. Configuration and inputs produce the desired state; state records mappings and data Terraform already knows about resources.
 
-**“State luôn phản ánh hạ tầng hiện tại.”** Không đúng. Thay đổi ngoài Terraform có thể chưa được state ghi nhận cho đến khi refresh. Provider cũng có giới hạn về dữ liệu có thể đọc.
+**"State always reflects current infrastructure."** Incorrect. Changes outside Terraform may not be recorded in state until a refresh occurs. Providers also have limits on what data they can read.
 
-**“Chạy `plan` sẽ sửa hạ tầng.”** Không đúng. `plan` tạo đề xuất. `apply` mới thực hiện thay đổi đã được chấp thuận; riêng `apply -refresh-only` cập nhật state theo thông tin quan sát được mà không sửa hạ tầng.
+**"Running `plan` modifies infrastructure."** Incorrect. `plan` generates a proposal. `apply` executes approved changes; specifically, `apply -refresh-only` updates state from observed data without modifying infrastructure.
 
-**“Tài nguyên đã tồn tại trên cloud thì Terraform tự quản lý.”** Không đúng. Terraform cần có ánh xạ trong state. Tài nguyên có sẵn thường phải được import vào địa chỉ resource tương ứng trước khi quản lý bằng cấu hình.
+**"Resources already existing in the cloud are automatically managed by Terraform."** Incorrect. Terraform needs a mapping in state. Existing resources typically must be imported into the corresponding resource address before being managed via configuration.
 
-**“Đổi tên block resource chỉ là đổi nhãn.”** Không đúng. Địa chỉ resource là một phần của danh tính quản lý trong state. Cần dùng cơ chế chuyển địa chỉ để tránh Terraform hiểu nhầm thành xóa và tạo mới.
+**"Renaming a resource block is just changing a label."** Incorrect. A resource address is part of its management identity in state. Use an address migration mechanism to prevent Terraform from interpreting it as destroy and recreate.
 
-## 10. Tự kiểm tra mức độ hiểu bài
+## 10. Self-Check Questions
 
-1. Một resource trong HCL yêu cầu `instance_type = "t3.micro"`, nhưng người vận hành đổi máy ảo trên cloud thành `t3.small`. Trước lần refresh tiếp theo, state có thể vẫn ghi giá trị nào? Vì sao?
-2. Khi `terraform plan` phát hiện drift, điều gì quyết định Terraform đề xuất khôi phục cấu hình, cập nhật state hay không tạo hành động nào?
-3. Một máy ảo đã tồn tại nhưng chưa được quản lý trong state. Cần thực hiện bước nào trước khi để Terraform quản lý máy ảo đó?
-4. Vì sao đổi tên `aws_instance.web` thành `aws_instance.frontend` cần được xử lý như một thay đổi địa chỉ resource?
-5. Khi nào `terraform plan -refresh-only` và `terraform apply -refresh-only` hữu ích? Hai lệnh này có thay đổi tài nguyên trên cloud không?
-6. Vì sao backend từ xa có khóa state và kiểm soát quyền truy cập lại quan trọng khi nhiều người cùng vận hành một module?
+1. A resource in HCL specifies `instance_type = "t3.micro"`, but an operator changes the virtual machine in the cloud console to `t3.small`. Before the next refresh, what value might state still hold? Why?
+2. When `terraform plan` detects drift, what determines whether Terraform proposes restoring the configuration, updating state, or taking no action?
+3. A virtual machine already exists but is not yet managed in state. What step must be taken before Terraform can manage that virtual machine?
+4. Why does renaming `aws_instance.web` to `aws_instance.frontend` need to be handled as a resource address change?
+5. When are `terraform plan -refresh-only` and `terraform apply -refresh-only` useful? Do these two commands modify resources in the cloud?
+6. Why are a remote backend with state locking and access control important when multiple people operate on the same module?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích vì sao Terraform cần cả cấu hình lẫn state, cách provider giúp đối chiếu với hạ tầng thực tế, và cách đọc kế hoạch để quyết định thay đổi nào nên được áp dụng.
+When you can answer these questions, you will be able to explain why Terraform requires both configuration and state, how providers help reconcile against real infrastructure, and how to read a plan to decide which changes should be applied.

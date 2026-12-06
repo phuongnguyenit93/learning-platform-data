@@ -1,23 +1,23 @@
-# Journal NIO, ASYNCIO và yêu cầu của môi trường chạy
+# NIO, ASYNCIO journals, and runtime environment requirements
 
-> **Chương:** Lưu trữ Artemis  
-> **Phạm vi:** Apache ActiveMQ **Artemis 2.57.x** với *file journal* dùng lưu message bền vững. Bài tập trung vào hai cơ chế I/O **NIO** và **ASYNCIO**, yêu cầu của Linux/`libaio`/filesystem/container, cách cấu hình, nhận biết fallback và kiểm chứng sau restart. Không nhầm với KahaDB của ActiveMQ Classic hoặc giao thức kết nối Java/JMS.
+> **Chapter:** Artemis Storage  
+> **Scope:** Apache ActiveMQ **Artemis 2.57.x** using the *file journal* for persistent message storage. This lesson focuses on the two I/O mechanisms **NIO** and **ASYNCIO**, requirements for Linux/`libaio`/filesystems/containers, how to configure them, detect fallbacks, and verify after restart. Do not confuse this with ActiveMQ Classic's KahaDB or Java/JMS connection protocols.
 
-## 1. Câu hỏi cần trả lời trước khi chọn journal type
+## 1. Questions to answer before choosing a journal type
 
-Trong một broker Artemis, ứng dụng gửi `DeliveryMode.PERSISTENT` không có nghĩa tất cả byte đã an toàn trước mọi sự cố. Cần biết broker đang ghi bằng cơ chế nào, xác nhận ghi ở mốc nào và thiết bị lưu trữ có thực sự đáp ứng lệnh đồng bộ dữ liệu hay không.
+In an Artemis broker, an application sending with `DeliveryMode.PERSISTENT` does not mean every byte is safe against every failure. You must know which mechanism the broker uses to write, at what milestone writes are confirmed, and whether the storage device actually honors data sync commands.
 
-Hãy tách ba quyết định:
+Separate three decisions:
 
-1. **Backend journal:** `NIO` hay `ASYNCIO` quyết định cơ chế I/O ghi file journal.
-2. **Chính sách đồng bộ:** `journal-sync-transactional`, `journal-sync-non-transactional` và `journal-datasync` quyết định mốc chờ ghi bền vững; không nên giảm để chỉ lấy throughput.
-3. **Điều kiện runtime:** kernel, thư viện native, filesystem, volume mount, quyền ghi, I/O quota và hành vi của ổ đĩa quyết định cơ chế đã chọn có chạy được và đáng tin cậy hay không.
+1. **Journal backend:** `NIO` or `ASYNCIO` determines the I/O mechanism for writing journal files.
+2. **Sync policy:** `journal-sync-transactional`, `journal-sync-non-transactional`, and `journal-datasync` determine the durability flush milestone; do not relax them solely for throughput.
+3. **Runtime conditions:** kernel, native libraries, filesystem, volume mounts, write permissions, I/O quotas, and disk behavior determine whether the chosen mechanism actually runs and is reliable.
 
-**Điểm mấu chốt:** `<journal-type>ASYNCIO</journal-type>` là **ý định cấu hình**, không phải bằng chứng broker thực sự dùng AIO. Nếu môi trường thiếu điều kiện, Artemis có thể **fallback sang NIO**. Phải xem **startup log**, không chỉ đọc `broker.xml`.
+**Key point:** `<journal-type>ASYNCIO</journal-type>` is a **configuration intent**, not proof that the broker actually uses AIO. If the environment lacks prerequisites, Artemis can **fall back to NIO**. You must inspect the **startup logs**, not just read `broker.xml`.
 
-## 2. Journal của Artemis ghi gì và không ghi gì?
+## 2. What does the Artemis journal write and not write?
 
-File journal của Artemis là cấu trúc **append-only**: broker bổ sung record cho việc thêm, cập nhật, acknowledge/xóa message và ranh giới transaction. File được chuẩn bị trước với kích thước cố định; record cũ không còn sống có thể được thu hồi hoặc compaction để tái sử dụng dung lượng.
+Artemis's file journal is an **append-only** structure: the broker appends records for message additions, updates, acknowledgments/deletions, and transaction boundaries. Files are pre-allocated at a fixed size; old records that are no longer live can be reclaimed or compacted to reuse space.
 
 ```text
 Producer/JMS                                 Artemis broker
@@ -37,34 +37,34 @@ Producer/JMS                                 Artemis broker
                                   └───────── disk/volume ─────────┘
 ```
 
-File journal **không đại diện cho toàn bộ dữ liệu Artemis**:
+The file journal **does not represent all Artemis data**:
 
-| Khu vực mặc định (tương đối từ broker instance) | Dữ liệu điển hình | Ảnh hưởng khi đánh giá NIO/ASYNCIO |
+| Default region (relative to broker instance) | Typical data | Impact when evaluating NIO/ASYNCIO |
 |---|---|---|
-| `data/journal` | Message records, ACK, transaction, duplicate-ID cache | **Trọng tâm** của `journal-type` |
-| `data/bindings` | Metadata address/queue, bindings | Journal khác; phải bảo toàn cùng dữ liệu broker khi backup/restore |
-| `data/paging` | Page files khi address chuyển sang paging | I/O paging có cơ chế và nút thắt riêng; không tự nhanh lên cùng tỷ lệ với AIO |
-| `data/largemessages` hoặc thư mục large-message tương ứng | Phần body của large message | Cần benchmark riêng; không nằm toàn bộ trong message journal |
+| `data/journal` | Message records, ACKs, transactions, duplicate-ID cache | **Primary focus** of `journal-type` |
+| `data/bindings` | Address/queue metadata, bindings | Separate journal; must be preserved alongside broker data on backup/restore |
+| `data/paging` | Page files when an address enters paging | Paging I/O has its own mechanisms and bottlenecks; does not automatically speed up proportionally with AIO |
+| `data/largemessages` or corresponding large-message dir | Bodies of large messages | Needs separate benchmarking; not stored wholly inside the message journal |
 
-Ngoài file journal còn có **JDBC store** như một phương án persistence khác; nếu dùng JDBC thì việc chỉnh `journal-type` **không** biến JDBC thành NIO/ASYNCIO. Bài này giả định cấu hình mặc định dựa trên file journal, `persistence-enabled=true`.
+Besides the file journal, there is also a **JDBC store** as an alternative persistence option; if using JDBC, changing `journal-type` **does not** turn JDBC into NIO/ASYNCIO. This lesson assumes the default file-journal configuration with `persistence-enabled=true`.
 
-## 3. NIO và ASYNCIO: cùng mục tiêu, khác cách hoàn tất ghi
+## 3. NIO and ASYNCIO: same goal, different write completion paths
 
-| Tiêu chí | `NIO` | `ASYNCIO` |
+| Criterion | `NIO` | `ASYNCIO` |
 |---|---|---|
-| Cơ chế | Java NIO truy cập filesystem, dùng đồng bộ khi yêu cầu durability | Native wrapper gọi **Linux asynchronous I/O (`libaio`)**, nhận completion khi I/O hoàn tất |
-| Phụ thuộc nền tảng | Chạy được trên các hệ điều hành mà Artemis/JVM hỗ trợ | Cần **Linux** và thư viện native/dependency tương thích |
-| I/O outstanding | `journal-max-io` nên là **1** | Cho phép nhiều write request pending; có giới hạn queue và giới hạn kernel |
-| Ưu điểm chính | Triển khai đơn giản, dễ tái lập, ít phụ thuộc native | Có thể tăng throughput/giảm chi phí chờ I/O khi storage và workload phù hợp |
-| Đánh đổi | Ghi đồng bộ chịu latency I/O; throughput có thể thấp hơn dưới tải cao | Phụ thuộc `libaio`, hỗ trợ filesystem/kernel, native ABI và giới hạn AIO của host |
-| Khi không hỗ trợ | Hoạt động theo Java NIO | Artemis có thể **tự chuyển sang NIO** |
-| Dùng khi | Lab đa hệ điều hành, Windows/macOS native, môi trường không có `libaio`, fallback an toàn | Linux host/container hỗ trợ AIO, có volume phù hợp và số đo thực tế cho thấy lợi ích |
+| Mechanism | Java NIO accessing the filesystem, using sync when durability is requested | Native wrapper calling **Linux asynchronous I/O (`libaio`)**, receiving completions when I/O finishes |
+| Platform dependency | Runs on operating systems supported by Artemis/JVM | Requires **Linux** and compatible native libraries/dependencies |
+| Outstanding I/O | `journal-max-io` should be **1** | Allows multiple pending write requests; subject to queue limits and kernel limits |
+| Main advantage | Simple deployment, easy to reproduce, few native dependencies | Can increase throughput / lower I/O wait overhead when storage and workload suit it |
+| Trade-off | Synchronous writes incur I/O latency; throughput may be lower under heavy load | Depends on `libaio`, filesystem/kernel support, native ABI, and host AIO limits |
+| When unsupported | Operates via Java NIO | Artemis may **automatically fall back to NIO** |
+| When to use | Cross-OS labs, native Windows/macOS, environments without `libaio`, safe fallback | Linux hosts/containers supporting AIO, suitable volumes, and actual measurements showing benefit |
 
-**ASYNCIO không đồng nghĩa “gửi không cần đợi xác nhận”**. Nó mô tả kỹ thuật I/O trong broker, khác với producer JMS async send hoặc `blockOnDurableSend` ở Core client. Với chính sách sync phù hợp, Artemis vẫn có thể **đợi completion của I/O bền vững** trước khi xác nhận send/commit.
+**ASYNCIO does not mean "send without waiting for confirmation".** It describes the broker's internal I/O technique, distinct from JMS producer async send or `blockOnDurableSend` on the Core client. With proper sync policies, Artemis can still **wait for durable I/O completion** before confirming a send/commit.
 
-### 3.1. Điều gì xảy ra với một message persistent?
+### 3.1. What happens to a persistent message?
 
-Ví dụ producer gửi persistent message **ngoài transaction**:
+Example: a producer sends a persistent message **outside a transaction**:
 
 ```text
 Producer           Broker/Journaling               Storage
@@ -76,85 +76,85 @@ Producer           Broker/Journaling               Storage
     | <---- confirmation -- |                          |
 ```
 
-Khi `journal-sync-non-transactional=true` và hành vi xác nhận của provider/transport được thiết lập để chờ broker, confirmation gắn với quy tắc đồng bộ journal. Với transaction, mốc quan trọng chuyển sang `commit()` và `journal-sync-transactional=true`.
+When `journal-sync-non-transactional=true` and provider/transport acknowledgment behavior is configured to wait for the broker, confirmation is tied to the journal sync rule. With transactions, the critical milestone shifts to `commit()` and `journal-sync-transactional=true`.
 
-**Ba giới hạn quan trọng:**
+**Three important limitations:**
 
-- `send()` return **không luôn** đồng nghĩa dữ liệu đã được đồng bộ, đặc biệt khi producer/core client bật chế độ gửi không chờ xác nhận hoặc transaction chưa commit.
-- `journal-type=ASYNCIO` không thể sửa độ bền nếu thiết bị/VM giả vờ flush thành công, volume bị mất, journal bị cấu hình không sync hoặc dữ liệu bị xóa ngoài broker.
-- Process restart, broker crash và **mất điện thật** là ba loại thử nghiệm khác nhau. `kill -9` vẫn để nguyên page cache của hệ điều hành; không thể từ đó chứng minh bảo toàn dữ liệu khi mất nguồn.
+- `send()` returning **does not always** mean data has been synced, especially if the producer/Core client enables non-blocking sends or the transaction has not committed yet.
+- `journal-type=ASYNCIO` cannot fix durability if the device/VM fakes flush success, the volume is lost, the journal is configured without sync, or data is deleted outside the broker.
+- Process restart, broker crash, and **real power loss** are three different test scenarios. `kill -9` leaves the OS page cache intact; you cannot use it to prove data preservation on power loss.
 
-## 4. Yêu cầu môi trường cho ASYNCIO
+## 4. Environment requirements for ASYNCIO
 
-Theo tài liệu Artemis, ASYNCIO dùng **Linux native AIO** và yêu cầu Linux kernel 2.6+ cùng `libaio`. Nó không phải cơ chế `io_uring` và không được kích hoạt chỉ vì Java đang chạy trên phiên bản JDK mới.
+According to Artemis documentation, ASYNCIO uses **Linux native AIO** and requires Linux kernel 2.6+ along with `libaio`. It is not `io_uring`, and it is not enabled simply because Java is running on a modern JDK version.
 
-### 4.1. Checklist nền tảng
+### 4.1. Platform checklist
 
-| Lớp | Phải kiểm tra | Lỗi thường gặp |
+| Layer | What to verify | Common mistakes |
 |---|---|---|
-| Hệ điều hành | Broker **thực sự chạy trên kernel Linux**; không chỉ máy phát triển dùng Windows/macOS | Chạy Artemis native trên Windows nhưng cấu hình `ASYNCIO`; rốt cuộc dùng NIO |
-| Thư viện | Runtime/container có `libaio` và native library tương thích với bản Artemis/JVM/kiến trúc CPU | Chỉ cài libaio trên host nhưng **không** nằm trong image container |
-| Kiến trúc và ABI | CPU architecture, distro, libc/native ABI phù hợp image và thư viện | Image slim/Alpine khác base image đã được kiểm thử |
-| Filesystem | Volume/data path có filesystem hỗ trợ AIO; tài liệu nêu ext2/ext3/ext4/JFS/XFS/NFSv4 | Overlay, filesystem mạng hoặc mount option không tương thích; I/O không đáp ứng kỳ vọng |
-| Quyền & dung lượng | UID chạy broker được phép tạo/ghi và lock file; đủ dung lượng và inode | Volume mount root-owned, mount read-only, quota cạn |
-| Kernel AIO resources | `fs.aio-max-nr`, `fs.aio-nr`, tổng số I/O outstanding của **mọi tiến trình** | Nhiều broker/ứng dụng dùng chung quota kernel khiến AIO không lấy đủ request slots |
-| Thiết bị & durability | SSD/NVMe/SAN, đồng bộ `fdatasync`, write cache, IOPS/latency thực | Storage latency cao, cache mất điện, mount volume tạm làm mất dữ liệu khi recreate pod |
+| Operating system | Broker **actually runs on a Linux kernel**; not just a dev machine on Windows/macOS | Running Artemis natively on Windows with `ASYNCIO` configured; ends up using NIO |
+| Libraries | Runtime/container has `libaio` and a native library compatible with the Artemis/JVM/CPU architecture | Installing `libaio` on the host only, **not** inside the container image |
+| Architecture and ABI | CPU architecture, distro, libc/native ABI match the image and library | Slim/Alpine images differing from tested base images |
+| Filesystem | Volume/data path uses a filesystem supporting AIO; docs list ext2/ext3/ext4/JFS/XFS/NFSv4 | Incompatible overlay, network filesystem, or mount options; I/O fails to meet expectations |
+| Permissions & capacity | Broker UID is permitted to create/write and lock files; sufficient space and inodes | Root-owned volume mounts, read-only mounts, exhausted quotas |
+| Kernel AIO resources | `fs.aio-max-nr`, `fs.aio-nr`, total outstanding I/O across **all processes** | Multiple brokers/apps sharing kernel quota, preventing AIO from acquiring enough request slots |
+| Device & durability | SSD/NVMe/SAN, `fdatasync` behavior, write cache, real IOPS/latency | High storage latency, volatile cache on power loss, ephemeral volumes losing data on pod recreate |
 
-Danh sách filesystem nói trên phản ánh phạm vi được tài liệu Artemis công bố, **không phải lời bảo đảm NFSv4/CSI/SAN nào cũng phù hợp**. Với storage mạng và container overlay filesystem phải thử trực tiếp trên đúng volume triển khai; kiểm tra cả tính ổn định của file locking và semantics ghi bền vững.
+The filesystem list above reflects the scope published in Artemis documentation, **not a blanket guarantee that every NFSv4/CSI/SAN setup is suitable**. Network storage and container overlay filesystems must be tested directly on the exact deployment volume; verify both file-locking stability and durable write semantics.
 
-### 4.2. Các lệnh kiểm tra *chỉ đọc* trên Linux/container
+### 4.2. *Read-only* inspection commands on Linux/containers
 
-Chạy **trong môi trường thực sự chạy broker** (nếu là container, dùng shell bên trong container để kiểm tra thư viện và user; với kernel/volume kiểm tra thêm tại host):
+Run **inside the environment actually running the broker** (if containerized, use a shell inside the container to check libraries and user; for kernel/volume, also inspect on the host):
 
 ```bash
-# Kernel và kiến trúc Linux.
+# Linux kernel and architecture.
 uname -srm
 
-# Số request AIO tối đa / đang dùng theo kernel.
+# Kernel maximum / currently used AIO requests.
 cat /proc/sys/fs/aio-max-nr
 cat /proc/sys/fs/aio-nr
 
-# Debian/Ubuntu/RHEL có ldconfig: thư viện native đã được loader thấy?
+# Debian/Ubuntu/RHEL with ldconfig: does the loader see the native library?
 ldconfig -p 2>/dev/null | grep -E 'libaio\.so' || true
 
-# Đúng path journal đang được cấu hình, ví dụ:
+# Exact configured journal path, for example:
 JOURNAL_DIR=/var/lib/artemis-instance/data/journal
 df -hT "$JOURNAL_DIR"
 findmnt -T "$JOURNAL_DIR" -o TARGET,SOURCE,FSTYPE,OPTIONS
 
-# Chạy bằng đúng UID broker, không dựa vào kết quả root.
+# Run as the exact broker UID, do not rely on root results.
 id
 test -w "$JOURNAL_DIR" && echo "journal writable" || echo "not writable"
 ```
 
-Với một số image tối giản, lệnh `ldconfig` hoặc `findmnt` có thể **không tồn tại**; khi đó cần công cụ tương đương ở host và kiểm tra package trong image. `ldconfig` chỉ cho biết loader thấy thư viện, **không** bảo đảm native journal khởi tạo thành công. Broker vẫn là nguồn xác nhận cuối cùng.
+On some minimal images, `ldconfig` or `findmnt` may **not exist**; in that case use equivalent host tools and check installed packages in the image. `ldconfig` only shows that the loader finds the library, **not** that the native journal initializes successfully. The broker remains the final source of truth.
 
-**Cài package đúng nơi:** với các distro Debian/Ubuntu, runtime package có thể là `libaio1` hoặc tên khác theo release; trên RHEL/Fedora thường là `libaio`. Không hardcode tên gói của một distro vào Dockerfile khác. Trên container cần **build image** kèm thư viện phù hợp và pin phiên bản image; cài trực tiếp vào container đang chạy sẽ mất sau khi recreate.
+**Install packages in the right place:** on Debian/Ubuntu distros, the runtime package may be `libaio1` or another name depending on release; on RHEL/Fedora it is typically `libaio`. Do not hardcode one distro's package name into another's Dockerfile. In containers, **build the image** with the appropriate library and pin the image version; installing directly into a running container will be lost upon recreation.
 
-### 4.3. Kernel quota và concurrency
+### 4.3. Kernel quota and concurrency
 
-`journal-max-io` giới hạn số write request mà Artemis xếp chờ/trình lên subsystem I/O; đối với ASYNCIO nó phải phù hợp quota Linux `/proc/sys/fs/aio-max-nr` **và nhu cầu của các tiến trình khác**.
+`journal-max-io` limits the number of write requests Artemis queues/submits to the I/O subsystem; for ASYNCIO it must fit within the Linux `/proc/sys/fs/aio-max-nr` quota **and the needs of other processes**.
 
-Ví dụ một máy có giới hạn `aio-max-nr=65536`, ba broker được cấu hình mỗi broker `journal-max-io=500`. Con số 1500 chỉ là tổng giới hạn **lý thuyết cho journal**; quota thực tế còn được dùng bởi các bộ phận khác, các tiến trình khác và cách Artemis quản lý hàng đợi. **Không** tự nâng giới hạn kernel hoặc set `journal-max-io=65536` cho mỗi broker; kiểm thử và điều chỉnh theo thống kê I/O, số broker và quyền quản trị OS.
+For example, on a machine with `aio-max-nr=65536`, three brokers configured with `journal-max-io=500` each: 1500 is only the **theoretical journal total**; actual quota is also consumed by other subsystems, other processes, and how Artemis manages queues. **Do not** arbitrarily raise kernel limits or set `journal-max-io=65536` per broker; test and tune based on I/O statistics, broker count, and OS administrative policies.
 
-Artemis 2.57 có tài liệu tham chiếu mà các mục `journal-max-io` công bố những giá trị mặc định AIO khác nhau. Để tránh phụ thuộc vào cách diễn giải default giữa release/tài liệu, ở bài thực hành này ta đặt **AIO `500`** và **NIO `1` tường minh**, rồi xác minh qua log và benchmark. Không copy tuning từ ví dụ sang production mà không thử.
+Artemis 2.57 reference documentation has sections for `journal-max-io` that publish different AIO default values. To avoid relying on default interpretations across releases/docs, in this lab we explicitly set **AIO to `500`** and **NIO to `1`**, then verify via logs and benchmarks. Do not copy example tuning into production without testing.
 
-### 4.4. Docker, Kubernetes và máy ảo
+### 4.4. Docker, Kubernetes, and virtual machines
 
-- Một container Linux **dùng kernel Linux của host/VM** nhưng có **filesystem và thư viện trong image** của riêng nó. `libaio` cài ở host không đồng nghĩa container load được.
-- Docker Desktop trên Windows/macOS dùng Linux VM cho Linux containers; ASYNCIO **có thể hoạt động** nếu image, kernel VM và volume đều hỗ trợ. Đừng quyết định chỉ theo OS của laptop.
-- Volume mount cần **lưu bền dữ liệu qua recreate**. Đường dẫn `data/journal` ở container trỏ vào writable layer sẽ biến mất nếu xóa container, dù journal đang ghi đồng bộ hoàn hảo.
-- Kubernetes PVC/CSI có các semantics đồng bộ và IOPS khác nhau; benchmark đúng storage class, cùng requests/limits, fsGroup/UID, số replica và topology. `emptyDir` là dữ liệu **ephemeral theo pod**.
-- Khi dùng shared-store HA, phải tuân thủ cơ chế lock/ownership của Artemis; không cho hai broker độc lập cùng ghi một journal. Đổi NIO/ASYNCIO không biến một volume thành distributed transactional store.
+- A Linux container **shares the host/VM Linux kernel** but has its own **filesystem and libraries inside the image**. Having `libaio` installed on the host does not mean the container can load it.
+- Docker Desktop on Windows/macOS uses a Linux VM for Linux containers; ASYNCIO **can work** if the image, VM kernel, and volume all support it. Do not decide based solely on the laptop's OS.
+- Volume mounts must **persist data across recreates**. A `data/journal` path pointing to a container's writable layer will vanish if the container is deleted, even if the journal writes synchronously.
+- Kubernetes PVC/CSI drivers vary in sync semantics and IOPS; benchmark on the exact storage class, with matching requests/limits, `fsGroup`/UID, replica count, and topology. `emptyDir` is **ephemeral per pod**.
+- When using shared-store HA, adhere to Artemis's locking/ownership mechanisms; never let two independent brokers write to the same journal. Switching between NIO and ASYNCIO does not turn a volume into a distributed transactional store.
 
-## 5. Cấu hình `broker.xml`: hai phương án có thể kiểm chứng
+## 5. Configuring `broker.xml`: two verifiable options
 
-Các fragment dưới đây **chỉ là các phần tử nằm trực tiếp trong `<core>`** của `etc/broker.xml`. Hãy sửa các phần tử tương ứng trong file broker hiện hữu; **không** chèn thêm `<core>` hay các cấu hình journal trùng nhau. Việc đổi journal type nên thực hiện trong maintenance window khi broker đã dừng và dữ liệu được sao lưu nhất quán.
+The fragments below are **only elements directly inside `<core>`** of `etc/broker.xml`. Edit the corresponding elements in your existing broker file; **do not** insert a second `<core>` or duplicate journal elements. Changing the journal type should be done in a maintenance window when the broker is stopped and data is backed up consistently.
 
-### 5.1. Phương án A: Linux + native libaio (ASYNCIO)
+### 5.1. Option A: Linux + native libaio (ASYNCIO)
 
 ```xml
-<!-- Chỉnh các phần tử bên trong <core> đã có. -->
+<!-- Edit existing elements inside <core>. -->
 <persistence-enabled>true</persistence-enabled>
 <journal-type>ASYNCIO</journal-type>
 <journal-directory>data/journal</journal-directory>
@@ -166,20 +166,20 @@ Các fragment dưới đây **chỉ là các phần tử nằm trực tiếp tro
 <journal-datasync>true</journal-datasync>
 ```
 
-Mục đích:
+Purpose:
 
-- `journal-type=ASYNCIO` yêu cầu Artemis thử dùng Linux AIO.
-- `journal-file-size=10485760` đặt kích thước từng journal file là **10 MiB**, không phải tổng giới hạn dung lượng journal.
-- `journal-min-files=4` pre-create ít nhất bốn file để hạn chế chi phí mở rộng ở runtime; chỉ là giá trị **lab**, không phải khuyến nghị cho mọi broker.
-- `journal-max-io=500` giới hạn outstanding AIO requests, phải phù hợp khả năng thiết bị và kernel.
-- Ba tùy chọn sync/datasync được để **true** nhằm bảo toàn chính sách durability.
+- `journal-type=ASYNCIO` instructs Artemis to attempt using Linux AIO.
+- `journal-file-size=10485760` sets each journal file's size to **10 MiB**, not a total journal capacity limit.
+- `journal-min-files=4` pre-creates at least four files to reduce runtime expansion overhead; this is a **lab** value, not a recommendation for every broker.
+- `journal-max-io=500` caps outstanding AIO requests and must match device and kernel capacity.
+- All three sync/datasync flags are kept **true** to preserve durability policy.
 
-Nếu broker log báo “Using NIO Journal”, cấu hình ASYNCIO **không có hiệu lực theo mong đợi**. Cần truy lại kernel, `libaio`, thư viện native, filesystem và startup warning; không tùy tiện giảm các flag sync chỉ để tăng tốc.
+If the broker logs "Using NIO Journal", the ASYNCIO configuration **did not take effect as intended**. Trace the kernel, `libaio`, native library, filesystem, and startup warnings; do not arbitrarily disable sync flags just for speed.
 
-### 5.2. Phương án B: NIO tương thích rộng
+### 5.2. Option B: broadly compatible NIO
 
 ```xml
-<!-- Thay thế các giá trị tương ứng của A, không bật song song. -->
+<!-- Replaces Option A values; do not enable both in parallel. -->
 <persistence-enabled>true</persistence-enabled>
 <journal-type>NIO</journal-type>
 <journal-directory>data/journal</journal-directory>
@@ -191,69 +191,69 @@ Nếu broker log báo “Using NIO Journal”, cấu hình ASYNCIO **không có 
 <journal-datasync>true</journal-datasync>
 ```
 
-Ở NIO, **`journal-max-io=1` là giá trị được tài liệu yêu cầu**; không dùng `500` của ASYNCIO với NIO rồi suy rằng đang có 500 tác vụ async. Về tính đúng đắn, NIO vẫn hỗ trợ transaction bền vững. Khác biệt chủ yếu nằm ở đường I/O và đặc tính hiệu năng.
+For NIO, **`journal-max-io=1` is the value required by documentation**; do not keep ASYNCIO's `500` with NIO and assume 500 async operations are happening. For correctness, NIO still supports durable transactions. The primary differences lie in the I/O path and performance characteristics.
 
-### 5.3. Những núm tuning không nên thay ngẫu nhiên
+### 5.3. Tuning knobs you should not change randomly
 
-| Thuộc tính | Đơn vị / tác động | Nguy cơ khi chỉnh sai |
+| Property | Unit / effect | Risk when misconfigured |
 |---|---|---|
-| `journal-buffer-timeout` | **Nanosecond**, timeout xả buffer khi chưa đầy | Tăng quá lớn làm tăng latency xác nhận; `0` tắt buffering |
-| `journal-buffer-size` | Kích thước timed buffer | Tăng bộ nhớ/buffering mà workload không được lợi |
-| `journal-file-size` | **Byte** cho mỗi file journal | File quá nhỏ dẫn đến luân chuyển/compaction nhiều; quá lớn tăng preallocation và dung lượng |
-| `journal-min-files` | Số file pre-create | Tạo nhiều file lớn khiến startup/preallocation tốn dung lượng; quá ít tăng cấp phát lúc cao tải |
-| `journal-max-io` | Số request I/O tối đa pending | NIO phải là 1; AIO quá cao có thể chạm giới hạn OS hoặc tăng latency |
-| `journal-sync-transactional` | Chờ flush các transaction (commit/prepare/rollback) | Tắt có thể giảm độ bền sau crash/mất điện |
-| `journal-sync-non-transactional` | Chờ flush cho send/ACK non-transacted | Tắt có thể biến ACK gửi thành công thành dữ liệu mất khi sự cố |
-| `journal-datasync` | Dùng cơ chế sync bền vững với journal writes, đặc biệt NIO/MAPPED | `false` làm yếu bảo đảm khi mất nguồn |
+| `journal-buffer-timeout` | **Nanoseconds**, timeout to flush buffer when not full | Too large increases acknowledgment latency; `0` disables buffering |
+| `journal-buffer-size` | Size of timed buffer | Increases memory/buffering without benefiting the workload |
+| `journal-file-size` | **Bytes** per journal file | Too small causes frequent rotation/compaction; too large increases preallocation and disk usage |
+| `journal-min-files` | Number of pre-created files | Creating many large files consumes startup/preallocation space; too few increases runtime allocations under peak load |
+| `journal-max-io` | Max pending I/O requests | NIO must be 1; AIO too high can hit OS limits or increase latency |
+| `journal-sync-transactional` | Waits for flush on transactions (commit/prepare/rollback) | Disabling can reduce durability across crashes/power loss |
+| `journal-sync-non-transactional` | Waits for flush on non-transacted sends/ACKs | Disabling can turn confirmed sends into lost data on failure |
+| `journal-datasync` | Uses durable sync mechanism for journal writes, especially NIO/MAPPED | `false` weakens guarantees on power loss |
 
-Theo tài liệu Artemis, timeout buffer chuẩn tham chiếu khoảng **3.333.333 ns cho NIO** và **500.000 ns cho ASYNCIO**. Đây là giá trị hệ thống tự điều chỉnh theo implementation; muốn thay phải đo p99 send/commit latency lẫn throughput trước và sau. Không cần chỉnh timeout để chứng minh NIO/ASYNCIO chạy được.
+Per Artemis documentation, reference standard buffer timeouts are around **3,333,333 ns for NIO** and **500,000 ns for ASYNCIO**. These are tuned by implementation; to change them, measure p99 send/commit latency as well as throughput before and after. You do not need to tweak timeouts to prove NIO/ASYNCIO works.
 
-## 6. Kiểm tra journal thực sự đang dùng
+## 6. Verifying which journal is actually in use
 
-**Nguồn xác thực quan trọng nhất là log lúc broker khởi động.** Artemis có các thông điệp:
+**The most authoritative source is the broker startup log.** Artemis logs messages such as:
 
 ```text
 AMQ221012: Using AIO Journal
 AMQ221013: Using NIO Journal
 ```
 
-Đây là **hai ví dụ thay thế**, không phải log của cùng một lần startup. Tìm trong log của **process và lần khởi động hiện tại**:
+These are **two mutually exclusive examples**, not logs from the same startup. Search in the logs of the **current process and current startup**:
 
 ```bash
-# Sửa thành đường dẫn log thực tế của instance/image bạn đang chạy.
+# Adjust to the actual log path of your running instance/image.
 grep -E 'AMQ221012|AMQ221013|Using (AIO|NIO) Journal' \
   /var/lib/artemis-instance/log/artemis.log
 ```
 
-Nếu log được ghi vào stdout của container, dùng công cụ tương ứng như `docker logs` hoặc `kubectl logs` và lọc **bản ghi startup đúng thời điểm**. NIO fallback có thể đi cùng warning native library; kiểm tra cả log lỗi load `libaio`, `UnsatisfiedLinkError`, I/O permission hoặc unsupported filesystem.
+If logs go to container stdout, use the appropriate tool such as `docker logs` or `kubectl logs` and filter for the **exact startup timestamp**. An NIO fallback may be accompanied by native library warnings; check for `libaio` load errors, `UnsatisfiedLinkError`, I/O permission errors, or unsupported filesystem messages.
 
-| Cấu hình mong muốn | Log startup | Kết luận |
+| Desired config | Startup log | Conclusion |
 |---|---|---|
-| `ASYNCIO` | `AMQ221012: Using AIO Journal` | AIO đã được chọn ở runtime |
-| `ASYNCIO` | `AMQ221013: Using NIO Journal` | **Fallback**, cần điều tra nếu AIO là yêu cầu bắt buộc |
-| `NIO` | `AMQ221013: Using NIO Journal` | Đúng kế hoạch NIO |
-| `NIO` | Không thấy log liên quan | Chưa đủ bằng chứng; xem đúng log, đúng process, đúng broker version |
+| `ASYNCIO` | `AMQ221012: Using AIO Journal` | AIO was selected at runtime |
+| `ASYNCIO` | `AMQ221013: Using NIO Journal` | **Fallback**, investigate if AIO is a mandatory requirement |
+| `NIO` | `AMQ221013: Using NIO Journal` | Matches NIO plan |
+| `NIO` | No matching log entry found | Insufficient evidence; check the right log, process, and broker version |
 
-**Cảnh báo:** `journal-type` đọc từ file chỉ là **cấu hình**, còn `AMQ221012`/`AMQ221013` mới xác nhận implementation thực tế. Các MBean và kết quả client send/receive cũng **không** phân biệt chắc hai implementation nếu thiếu log/config runtime.
+**Warning:** reading `journal-type` from the file only shows **configuration**, whereas `AMQ221012`/`AMQ221013` confirms the **actual runtime implementation**. MBeans and client send/receive results also **do not** reliably distinguish the two implementations without runtime logs/config.
 
-### Fallback là thay đổi hiệu năng hay thay đổi độ bền?
+### Is a fallback a performance change or a durability change?
 
-Trong một triển khai có cả hai sync flag được giữ true và storage tuân thủ lệnh đồng bộ, fallback AIO → NIO **thường thay đổi hiệu năng/latency hơn là mô hình đảm bảo giao dịch**. Tuy nhiên fallback không vô hại về SLO:
+In a deployment where both sync flags remain true and storage honors sync commands, an AIO → NIO fallback **typically changes performance/latency rather than the transactional guarantee model**. However, fallback is not harmless to SLOs:
 
-- Throughput có thể giảm; producer thấy latency tăng.
-- Broker có thể chuyển sang paging/backpressure sớm hơn dưới cùng tải.
-- Cần chỉnh `journal-max-io=1` cho NIO hoặc để Artemis áp dụng default theo implementation khi sử dụng fallback; không ép tuning AIO vào NIO.
-- Một fallback bất ngờ có thể phản ánh **thư viện/volume khác môi trường đã kiểm thử**. Hãy đánh dấu degraded và xử lý nguyên nhân trước khi chốt production.
+- Throughput may drop; producers may observe higher latency.
+- The broker may hit paging/backpressure sooner under the same load.
+- Set `journal-max-io=1` for NIO or let Artemis apply the implementation default when falling back; do not force AIO tuning onto NIO.
+- An unexpected fallback may reflect **libraries/volumes differing from the tested environment**. Mark it degraded and resolve the root cause before finalizing production.
 
-Không so sánh chỉ bằng thời gian startup. Phải đo trong tải persistent send/ack/commit tương ứng hệ thống.
+Do not compare based only on startup time. Measure under persistent send/ack/commit load matching your system.
 
-## 7. Java/JMS: kiểm chứng dữ liệu còn sau broker restart
+## 7. Java/JMS: verifying data survives a broker restart
 
-Đây là một **smoke test** về persistence, không phải benchmark NIO vs ASYNCIO. Nó cố tình không tạo consumer lúc gửi để message còn pending, sau đó dùng `QueueBrowser` đọc ID mà **không acknowledge** sau restart.
+This is a persistence **smoke test**, not an NIO vs. ASYNCIO benchmark. It intentionally creates no consumer during sending so messages remain pending, then uses a `QueueBrowser` to inspect IDs **without acknowledging** after restart.
 
-### 7.1. Điều kiện ban đầu
+### 7.1. Initial conditions
 
-Trên **broker lab**, bảo đảm queue durable đã được tạo. Ví dụ thêm đoạn dưới vào `<addresses>` trong `broker.xml`:
+On the **lab broker**, ensure the durable queue is created. For example, add the following inside `<addresses>` in `broker.xml`:
 
 ```xml
 <address name="lab.journal.survival">
@@ -263,7 +263,7 @@ Trên **broker lab**, bảo đảm queue durable đã được tạo. Ví dụ t
 </address>
 ```
 
-Chỉ dùng một broker, một queue mới và không có consumer khác. Broker phải có `persistence-enabled=true`, journal directory nằm trên **volume bền vững**. Lệnh `JMSContext.createQueue` tạo handle phía client; nó không tự bảo đảm queue broker đã tồn tại và durable.
+Use only one broker, one fresh queue, and no other consumers. The broker must have `persistence-enabled=true` and the journal directory on a **persistent volume**. `JMSContext.createQueue` only creates a client-side handle; it does not by itself guarantee the broker queue exists and is durable.
 
 **Maven dependency (Java 17, Artemis Jakarta Core):**
 
@@ -280,7 +280,7 @@ Chỉ dùng một broker, một queue mới và không có consumer khác. Broke
 </properties>
 ```
 
-Trong một `pom.xml` thực tế, `<properties>` phải đặt ở **cấp project**, không nằm trong `<dependencies>`. Ví dụ trên là các fragment để chèn vào cấu trúc Maven hợp lệ có sẵn, **không phải file pom.xml hoàn chỉnh**.
+In a real `pom.xml`, `<properties>` must be placed at the **project level**, not inside `<dependencies>`. The snippet above provides fragments to insert into a valid existing Maven structure, **not a complete pom.xml**.
 
 ### 7.2. `JournalSurvivalProbe.java`
 
@@ -364,88 +364,88 @@ public final class JournalSurvivalProbe {
 }
 ```
 
-**Tại sao ví dụ này kiểm tra đúng mục tiêu?**
+**Why does this example test the right target?**
 
-- `send` dùng transaction rồi gọi `commit()` rõ ràng; message `PERSISTENT`. Nếu commit trả lỗi do mạng, **không** coi dữ liệu chắc chắn đã mất: kiểm tra broker và retry có event ID ổn định.
-- `check` dùng `QueueBrowser`, không gọi `receive`/`acknowledge` nên dữ liệu lab vẫn ở queue. Browser không phải snapshot nhất quán trên hệ thống có consumer đồng thời; bài test được cô lập để tránh nhiễu.
-- Trước và sau khi restart, dùng **cùng broker instance/volume**. Nếu vô tình khởi tạo broker mới với data directory mới thì test không phản ánh độ bền của journal cũ.
+- `send` uses a transaction and calls `commit()` explicitly; the message is `PERSISTENT`. If `commit()` fails due to a network error, **do not** assume data was definitely lost: inspect the broker and retry with a stable event ID.
+- `check` uses `QueueBrowser` and does not call `receive`/`acknowledge`, so the lab data stays in the queue. A browser is not a consistent snapshot on a system with concurrent consumers; this test is isolated to avoid interference.
+- Before and after restart, use the **same broker instance/volume**. Accidentally initializing a new broker with a new data directory does not test the old journal's durability.
 
-### 7.3. Quy trình chạy và bằng chứng
+### 7.3. Execution procedure and evidence
 
-1. Chỉnh `journal-type=NIO`, giữ sync flag true, khởi động broker lab, chụp log `AMQ221013`.
-2. Chạy `JournalSurvivalProbe send nio-001`; xác nhận `COMMIT_CONFIRMED nio-001`.
-3. Dừng broker **gracefully**, khởi động lại với **cùng dữ liệu và cấu hình**.
-4. Chạy `JournalSurvivalProbe check nio-001`; xác nhận `FOUND` và message ID.
-5. Trên **một broker lab sạch/volume độc lập**, đổi sang `ASYNCIO`, kiểm tra `libaio`/filesystem, khởi động và chụp log `AMQ221012`; lặp lại send → restart → check với `aio-001`.
-6. Đo latency/throughput tương ứng workload thực sau khi cả hai chế độ đều pass smoke test. Không so sánh kết quả trên hai máy hoặc hai volume có tốc độ khác nhau rồi kết luận chỉ do journal type.
+1. Set `journal-type=NIO`, keep sync flags true, start the lab broker, and capture log `AMQ221013`.
+2. Run `JournalSurvivalProbe send nio-001`; verify `COMMIT_CONFIRMED nio-001`.
+3. Stop the broker **gracefully**, then restart it with the **same data and configuration**.
+4. Run `JournalSurvivalProbe check nio-001`; verify `FOUND` and the message ID.
+5. On a **clean lab broker / independent volume**, switch to `ASYNCIO`, verify `libaio`/filesystem, start and capture log `AMQ221012`; repeat send → restart → check with `aio-001`.
+6. Measure latency/throughput matching your real workload after both modes pass the smoke test. Do not compare results from two machines or volumes of different speeds and attribute the difference solely to journal type.
 
-**Bảng nghiệm thu:**
+**Acceptance table:**
 
-| Ca kiểm thử | NIO | ASYNCIO |
+| Test case | NIO | ASYNCIO |
 |---|---|---|
-| Broker startup trên volume đúng quyền | PASS khi log `AMQ221013` | PASS khi log `AMQ221012` |
-| Gửi persistent + commit được xác nhận | `COMMIT_CONFIRMED` | `COMMIT_CONFIRMED` |
-| Graceful restart không đổi volume | `FOUND runId=...` | `FOUND runId=...` |
-| Kill process rồi restart trên broker lab | Message còn nếu commit và storage đúng | Message còn nếu commit và storage đúng |
-| Mất điện/device failure | **Không** được khẳng định chỉ nhờ smoke test | **Không** được khẳng định chỉ nhờ smoke test |
+| Broker startup on volume with proper permissions | PASS when logging `AMQ221013` | PASS when logging `AMQ221012` |
+| Persistent send + confirmed commit | `COMMIT_CONFIRMED` | `COMMIT_CONFIRMED` |
+| Graceful restart without changing volume | `FOUND runId=...` | `FOUND runId=...` |
+| Process kill then restart on lab broker | Message preserved if committed and storage intact | Message preserved if committed and storage intact |
+| Power loss / device failure | **Not** proven by smoke test alone | **Not** proven by smoke test alone |
 
-**Thận trọng:** `kill -9` / `docker kill` là fault injection phá hủy tiến trình; chỉ dùng trên môi trường **được cô lập, có backup**, không trên broker production. Một process kill không xóa kernel page cache, nên không thể thay thế bài kiểm tra durability trước mất nguồn thực sự.
+**Caution:** `kill -9` / `docker kill` is destructive fault injection on the process; use only in an **isolated, backed-up** environment, never on production brokers. Killing a process does not flush away the kernel page cache, so it cannot replace real power-loss durability testing.
 
-## 8. Benchmark đúng cách, không đánh đồng NIO và ASYNCIO với tuning message
+## 8. Benchmarking properly without conflating NIO/ASYNCIO with message tuning
 
-Benchmark phải giữ mọi thứ khác bằng nhau:
+A benchmark must hold everything else equal:
 
-- Cùng máy/VM, CPU/RAM/JDK, storage class, volume IOPS/latency, bản Artemis và cấu hình broker.
-- Cùng kích thước message (ví dụ 1 KiB và 64 KiB), mức concurrency producer, tỷ lệ ACK, transaction batch size, số queue và consumer.
-- Cùng `PERSISTENT` và các cờ sync/datasync; nếu một bên tắt sync thì phép đo **không còn công bằng về durability**.
-- Cùng điều kiện journal đã warm-up và trạng thái backlog/compaction. Preallocation lần đầu có thể làm lệch số liệu.
+- Same machine/VM, CPU/RAM/JDK, storage class, volume IOPS/latency, Artemis version, and broker configuration.
+- Same message sizes (e.g., 1 KiB and 64 KiB), producer concurrency, ACK rate, transaction batch size, and queue/consumer counts.
+- Same `PERSISTENT` mode and sync/datasync flags; if one side disables sync, the comparison is **no longer fair on durability**.
+- Same warmed-up journal state and backlog/compaction state. Initial preallocation can skew measurements.
 
-**Chỉ số nên báo cáo:**
+**Metrics to report:**
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Producer publish throughput (msg/s) | Khả năng nhận message có xác nhận theo workload |
-| p50/p95/p99 latency của `send` / `commit` | Thời gian consumer/producer phải chờ durability |
-| Disk write throughput, IOPS, fsync/datasync latency | Bằng chứng nút thắt I/O thật |
-| CPU broker và iowait | Xác định chi phí xử lý so với chờ storage |
-| Queue depth/paging/blocked producer count | Phát hiện hệ thống không theo kịp tải |
-| Journal errors, AIO quota exhaustion, startup fallback | Phát hiện môi trường không tương thích hoặc degraded |
+| Producer publish throughput (msg/s) | Confirmed message ingestion rate under workload |
+| p50/p95/p99 latency of `send` / `commit` | How long producers/consumers wait for durability |
+| Disk write throughput, IOPS, fsync/datasync latency | Evidence of actual I/O bottlenecks |
+| Broker CPU and iowait | Distinguishes processing cost from storage wait |
+| Queue depth / paging / blocked producer count | Detects when the system falls behind load |
+| Journal errors, AIO quota exhaustion, startup fallback | Detects incompatible or degraded environments |
 
-**Không mặc định ASYNCIO luôn nhanh hơn**: trên SSD nhanh với batch nhỏ, tải thấp hoặc volume mạng, lợi ích có thể nhỏ hoặc biến động. Cần đo p99 latency, sức chịu tải và khả năng phục hồi, không chỉ đỉnh thông lượng. Nếu NIO đáp ứng SLA và vận hành đơn giản hơn, chọn NIO là quyết định hợp lệ.
+**Do not assume ASYNCIO is always faster:** on fast SSDs with small batches, low load, or network volumes, gains may be minor or variable. Measure p99 latency, sustained load, and recoverability—not just peak throughput. If NIO meets the SLA and is simpler to operate, choosing NIO is a valid decision.
 
-## 9. Sự cố điển hình và quy trình chẩn đoán
+## 9. Typical incidents and diagnostic workflow
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra đúng |
+| Symptom | Likely cause | Proper check |
 |---|---|---|
-| Cấu hình `ASYNCIO` nhưng log `Using NIO Journal` | Thiếu `libaio`/native library hoặc filesystem không hỗ trợ | Runtime/container OS, loader, startup warning, mount filesystem |
-| Log native `UnsatisfiedLinkError` | Thư viện không khớp CPU/ABI hoặc không có đường dẫn load | Kiến trúc image, thư viện native trong container |
-| `journal-max-io` quá lớn, AIO submission lỗi | Vượt `fs.aio-max-nr`/hàng đợi OS | `aio-nr`, `aio-max-nr` và số broker cùng host |
-| Broker không startup được, lỗi permission | UID broker không ghi/lock được data directory | `id`, `test -w`, volume ownership/mount options |
-| NIO chạy được nhưng latency sync rất cao | Storage/FS quá chậm hoặc noisy neighbors | I/O latency, quota, queue length, journal buffer |
-| Send thành công nhưng restart mất message | Dùng volume ephemeral, queue không durable, nonpersistent message hoặc sync bị giảm | Kiểm tra `persistence-enabled`, `DeliveryMode`, journal path/volume, sync |
-| Journal ổn nhưng broker vẫn paging chậm | Paging/large-message IO độc lập thành nút thắt | Đo thư mục paging/large messages và address settings |
-| Hai broker đụng journal lock | Cùng trỏ vào một path nhưng không có HA shared-store đúng | Kiểm tra topology, node manager, storage ownership |
+| Configured `ASYNCIO` but logs `Using NIO Journal` | Missing `libaio`/native library or unsupported filesystem | Runtime/container OS, loader, startup warnings, mount filesystem |
+| Native `UnsatisfiedLinkError` in logs | Library mismatches CPU/ABI or missing load path | Image architecture, native libraries in container |
+| `journal-max-io` too large, AIO submission errors | Exceeds `fs.aio-max-nr` / OS queue | `aio-nr`, `aio-max-nr`, and number of brokers on same host |
+| Broker fails to start, permission error | Broker UID cannot write/lock data directory | `id`, `test -w`, volume ownership/mount options |
+| NIO works but sync latency is very high | Storage/FS too slow or noisy neighbors | I/O latency, quota, queue length, journal buffer |
+| Send succeeds but restart loses messages | Ephemeral volume, non-durable queue, non-persistent message, or relaxed sync | Check `persistence-enabled`, `DeliveryMode`, journal path/volume, sync flags |
+| Journal healthy yet broker still pages slowly | Paging/large-message I/O is an independent bottleneck | Measure paging/large-messages directories and address settings |
+| Two brokers collide on journal lock | Pointing to same path without proper shared-store HA | Check topology, node manager, storage ownership |
 
-**Trình tự xử lý:** xác định **đúng broker/version và process** → xem log journal type → kiểm tra `broker.xml` hiện hành → kiểm tra kernel/library/filesystem/UID → đối chiếu sync settings → smoke test persistence → benchmark. Đừng xóa `data/journal` để khắc phục startup lỗi; thao tác đó có thể hủy message, transaction và duplicate-ID cache chưa được tiêu thụ.
+**Triage order:** identify the **exact broker/version and process** → inspect journal type log → check active `broker.xml` → verify kernel/library/filesystem/UID → compare sync settings → run persistence smoke test → benchmark. Never delete `data/journal` to work around a startup error; doing so can destroy unconsumed messages, transactions, and the duplicate-ID cache.
 
-## 10. Checklist chọn phương án và bàn giao
+## 10. Selection and handoff checklist
 
-- [ ] Đã xác định file journal (không phải JDBC), thư mục message journal và đường volume tương ứng.
-- [ ] Nếu chọn ASYNCIO: chạy trên Linux, có `libaio`/native dependency, filesystem hỗ trợ, kernel AIO quota đủ, kiểm tra từ **bên trong runtime broker**.
-- [ ] Startup log xác nhận **`AMQ221012` với ASYNCIO** hoặc **`AMQ221013` với NIO**; nếu không khớp thì đánh dấu fallback/degraded.
-- [ ] NIO để `journal-max-io=1`; AIO dùng mức outstanding phù hợp OS và số đo, không tăng tùy ý.
-- [ ] Giữ `journal-sync-transactional=true`, `journal-sync-non-transactional=true`, `journal-datasync=true` khi yêu cầu dữ liệu tồn tại qua crash/mất điện.
-- [ ] Queue durable, message persistent, commit/ACK được xác nhận; test khôi phục bằng cùng volume, không nhầm restart với recreate storage.
-- [ ] Có benchmark cùng điều kiện, gồm throughput, p99, journal errors và hành vi paging/compaction.
-- [ ] Đã có backup/restore và quy trình dừng broker an toàn; không sửa/xóa journal files khi broker đang chạy.
+- [ ] Confirmed file journal (not JDBC), message journal directory, and corresponding volume path.
+- [ ] If selecting ASYNCIO: running on Linux, `libaio`/native dependencies present, supported filesystem, sufficient kernel AIO quota, verified from **inside the broker runtime**.
+- [ ] Startup logs confirm **`AMQ221012` for ASYNCIO** or **`AMQ221013` for NIO**; if mismatched, flag as fallback/degraded.
+- [ ] NIO uses `journal-max-io=1`; AIO uses an outstanding count suited to OS limits and measurements, not raised arbitrarily.
+- [ ] Keep `journal-sync-transactional=true`, `journal-sync-non-transactional=true`, and `journal-datasync=true` when data must survive crashes/power loss.
+- [ ] Durable queues, persistent messages, and committed sends/ACKs verified; test recovery on the same volume, not confusing restart with storage recreation.
+- [ ] Benchmarked under identical conditions including throughput, p99, journal errors, and paging/compaction behavior.
+- [ ] Backup/restore and safe broker shutdown procedures exist; never modify/delete journal files while the broker is running.
 
-**Kết luận:** NIO và ASYNCIO là **hai implementation của journal filesystem**. NIO là đường Java tương thích rộng; ASYNCIO dùng Linux `libaio` để khai thác I/O bất đồng bộ khi môi trường thật sự hỗ trợ. Chọn ASYNCIO phải đi kèm kiểm tra **log runtime, thư viện, filesystem, kernel quota, storage durability và hiệu năng đo được**; lựa chọn kiểu journal **không thể thay thế** chính sách sync hoặc quy trình sao lưu/khôi phục dữ liệu.
+**Conclusion:** NIO and ASYNCIO are **two filesystem journal implementations**. NIO is the broadly compatible Java path; ASYNCIO uses Linux `libaio` to leverage asynchronous I/O when the environment genuinely supports it. Choosing ASYNCIO must be paired with verifying **runtime logs, libraries, filesystem, kernel quota, storage durability, and measured performance**; journal type selection **cannot substitute for** sync policies or backup/restore procedures.
 
-## Tài liệu chính thức
+## Official documentation
 
-1. [Apache Artemis 2.57.0 — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): file journal, NIO/ASYNCIO/MAPPED, fallback, Linux `libaio`, hệ thống tệp, `journal-max-io` và sync flags.
-2. [Apache Artemis 2.57.0 — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): các thuộc tính `journal-type`, `journal-sync-*`, `journal-datasync`, `journal-buffer-timeout` và thông số mặc định.
-3. [Apache Artemis — Examples](https://artemis.apache.org/components/artemis/documentation/latest/examples.html): log startup thực tế `AMQ221012: Using AIO Journal`.
-4. [Apache Artemis — Network Isolation](https://artemis.apache.org/components/artemis/documentation/latest/network-isolation.html): log `AMQ221013: Using NIO Journal` ở lần khởi động.
-5. [Apache Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): paging I/O là cơ chế khác message journal.
-6. [Apache Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): dữ liệu large message lưu ngoài message journal.
+1. [Apache Artemis 2.57.0 — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): file journal, NIO/ASYNCIO/MAPPED, fallback, Linux `libaio`, filesystems, `journal-max-io`, and sync flags.
+2. [Apache Artemis 2.57.0 — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): `journal-type`, `journal-sync-*`, `journal-datasync`, `journal-buffer-timeout` attributes, and defaults.
+3. [Apache Artemis — Examples](https://artemis.apache.org/components/artemis/documentation/latest/examples.html): actual startup log `AMQ221012: Using AIO Journal`.
+4. [Apache Artemis — Network Isolation](https://artemis.apache.org/components/artemis/documentation/latest/network-isolation.html): `AMQ221013: Using NIO Journal` log at startup.
+5. [Apache Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): paging I/O as a separate mechanism from the message journal.
+6. [Apache Artemis — Large Messages](https://artemis.apache.org/components/artemis/documentation/latest/large-messages.html): large message data stored outside the message journal.

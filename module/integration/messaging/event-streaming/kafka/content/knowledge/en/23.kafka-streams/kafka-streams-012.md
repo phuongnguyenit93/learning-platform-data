@@ -1,143 +1,143 @@
-# Processor API và trường hợp DSL chưa đáp ứng
+# Processor API and Cases Where the DSL Falls Short
 
-## Mục tiêu
+## Objectives
 
-Kafka Streams DSL cung cấp các phép biến đổi cấp cao như **map**, **filter**, **groupBy**, **aggregate**, **join**, **windowedBy** và **toTable**. Với phần lớn pipeline event streaming, DSL giúp code ngắn, dễ đọc và để framework quản lý topology, state store, repartition và task.
+The Kafka Streams DSL provides high-level transformations such as **map**, **filter**, **groupBy**, **aggregate**, **join**, **windowedBy**, and **toTable**. For most event streaming pipelines, the DSL keeps code concise and readable while letting the framework manage topologies, state stores, repartitions, and tasks.
 
-Tuy nhiên, một số xử lý cần điều khiển luồng record ở mức thấp: truy cập metadata của record, đọc/ghi state store theo logic riêng, phát record tới nhiều nhánh, lập lịch punctuation, hoặc triển khai state machine mà các phép DSL tiêu chuẩn không mô tả rõ. Khi đó Processor API cho phép viết logic tùy chỉnh và kết nối trực tiếp vào topology.
+However, some processing requires low-level control over record flow: accessing record metadata, reading/writing state stores with custom logic, forwarding records to multiple branches, scheduling punctuation, or implementing state machines that standard DSL operators cannot express cleanly. In those cases, the Processor API lets you write custom logic and wire it directly into the topology.
 
-Bài học này trình bày ranh giới giữa DSL và Processor API, cách xây dựng processor với API hiện đại, quản lý state store, forward record, lập lịch xử lý theo thời gian và kiểm thử topology.
+This lesson covers the boundary between the DSL and the Processor API, how to build processors with the modern API, manage state stores, forward records, schedule time-based processing, and test topologies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn DSL hay Processor API theo độ phức tạp của xử lý.
-- Phân biệt Processor API hiện đại với API cũ.
-- Xây dựng topology gồm source, processor, state store và sink.
-- Truy cập record key/value/timestamp/headers và forward record.
-- Dùng state store và punctuation cho xử lý stateful tùy chỉnh.
-- Kiểm thử processor bằng TopologyTestDriver.
-- Hiểu tác động của task, partition, changelog, rebalance và exactly-once.
+- Choose between the DSL and Processor API based on processing complexity.
+- Distinguish the modern Processor API from the legacy API.
+- Build a topology with sources, processors, state stores, and sinks.
+- Access record key/value/timestamp/headers and forward records.
+- Use state stores and punctuation for custom stateful processing.
+- Test processors using TopologyTestDriver.
+- Understand impacts of tasks, partitions, changelogs, rebalances, and exactly-once.
 
-## 1. DSL và Processor API giải quyết hai mức trừu tượng
+## 1. DSL and Processor API Address Two Abstraction Levels
 
-Kafka Streams DSL là API khai báo. Bạn mô tả phép biến đổi mong muốn; framework xây dựng processor topology bên dưới và quản lý phần lớn chi tiết thực thi.
+The Kafka Streams DSL is a declarative API. You describe the desired transformations; the framework builds the underlying processor topology and manages most execution details.
 
-Processor API là API cấp thấp hơn. Bạn định nghĩa processor node, đầu vào/đầu ra, state store và cách record được forward giữa các node. Nó cho phép kiểm soát chi tiết hơn nhưng cũng khiến ứng dụng chịu trách nhiệm nhiều hơn về luồng dữ liệu, state, ordering và lifecycle.
+The Processor API is a lower-level API. You define processor nodes, inputs/outputs, state stores, and how records forward between nodes. It provides finer control while placing more responsibility on the application for data flow, state, ordering, and lifecycle.
 
-| Tiêu chí | Streams DSL | Processor API |
+| Criterion | Streams DSL | Processor API |
 |---|---|---|
-| Mức trừu tượng | Phép biến đổi cấp cao | Node xử lý record cấp thấp |
-| Code | Thường ngắn và khai báo | Nhiều code lifecycle và wiring hơn |
-| Join/aggregate/window | Có operator chuyên biệt | Tự xây dựng state và logic nếu cần |
-| State | Framework quản lý qua table/aggregate API | Truy cập trực tiếp state store |
-| Forward/routing | Theo cấu trúc DSL như branch/merge | Chủ động forward từ processor tới node downstream |
-| Timestamp/punctuation | Dùng semantics của DSL/window | Có thể schedule callback theo stream time hoặc wall-clock |
-| Metadata record | Có thể cần API bổ sung hoặc custom processor | Truy cập trực tiếp Record và ProcessorContext |
-| Bảo trì | Dễ đọc với pipeline chuẩn | Linh hoạt nhưng dễ tạo logic khó hiểu nếu lạm dụng |
+| Abstraction level | High-level transformations | Low-level record processing nodes |
+| Code | Usually concise and declarative | More lifecycle and wiring boilerplate |
+| Join/aggregate/window | Dedicated built-in operators | Manually build state and logic if needed |
+| State | Managed via table/aggregate APIs | Direct access to state stores |
+| Forward/routing | Follows DSL constructs like branch/merge | Explicitly forward from processor to downstream nodes |
+| Timestamp/punctuation | Uses DSL/window semantics | Can schedule callbacks by stream time or wall-clock time |
+| Record metadata | May require extra APIs or custom processor | Direct access to Record and ProcessorContext |
+| Maintainability | Easy to read for standard pipelines | Flexible but easy to obscure if overused |
 
-Nguyên tắc thực tế: bắt đầu bằng DSL cho filter, map, join, aggregation và windowing phổ biến. Chỉ đưa Processor API vào nơi cần khả năng điều khiển cấp thấp; một topology có thể kết hợp DSL và processor tùy chỉnh.
+Practical rule: start with the DSL for standard filtering, mapping, joining, aggregating, and windowing. Introduce the Processor API only where low-level control is needed; a single topology can mix DSL and custom processors.
 
-## 2. Khi nào DSL chưa đáp ứng?
+## 2. When Does the DSL Fall Short?
 
-Một số trường hợp Processor API có thể phù hợp hơn:
+Cases where the Processor API can fit better:
 
-| Nhu cầu | Vì sao Processor API hữu ích |
+| Need | Why Processor API Helps |
 |---|---|
-| State machine nhiều trạng thái | Tự định nghĩa state transition, timeout và hành động khi nhận event |
-| Logic state store đặc thù | Truy cập trực tiếp key-value/window/session store và quản lý nhiều thao tác trong một lần xử lý |
-| Punctuation | Chạy logic định kỳ theo stream time hoặc wall-clock time |
-| Routing tùy chỉnh | Forward record theo điều kiện runtime tới các node downstream |
-| Record metadata | Đọc timestamp, headers và metadata nguồn trong cùng một processor |
-| Custom aggregation phức tạp | Cần cập nhật nhiều store hoặc nhiều loại state theo một event |
-| Protocol/envelope riêng | Kiểm tra header, version, event type và tự tạo output record |
-| Tích hợp processor hiện có | Đóng gói logic tùy chỉnh thành processor node để tái sử dụng |
+| Multi-state state machines | Explicitly define state transitions, timeouts, and actions on incoming events |
+| Specialized state store logic | Direct access to key-value/window/session stores and multi-step operations in one call |
+| Punctuation | Run periodic logic on stream time or wall-clock time |
+| Custom routing | Forward records conditionally at runtime to chosen downstream nodes |
+| Record metadata | Read timestamps, headers, and source metadata within the same processor |
+| Complex custom aggregations | Update multiple stores or multiple state types from a single event |
+| Custom protocols/envelopes | Inspect headers, versions, event types, and construct output records directly |
+| Wrapping existing processors | Package custom logic as reusable processor nodes |
 
-Không nên chuyển sang Processor API chỉ vì DSL có vẻ ít mạnh. DSL đã có nhiều operator tối ưu và biểu đạt tốt các tác vụ chuẩn. Nếu viết lại join/window/aggregation bằng state store thủ công, bạn phải tự xử lý semantics mà DSL đã giải quyết.
+Do not switch to the Processor API merely because the DSL looks less powerful. The DSL already provides optimized operators expressing standard tasks cleanly. If you re-implement joins/windows/aggregations using manual state stores, you must handle all edge semantics the DSL already solves.
 
-### 2.1. Ví dụ chọn API
+### 2.1. Example Choosing the API
 
-Với pipeline:
+For a pipeline that:
 
-1. Đọc topic orders.
-2. Bỏ record không hợp lệ.
-3. Chuẩn hóa currency.
-4. Tổng hợp doanh thu theo cửa sổ 5 phút.
-5. Ghi kết quả vào topic revenue-5m.
+1. Reads the orders topic.
+2. Drops invalid records.
+3. Normalizes currencies.
+4. Aggregates revenue over 5-minute windows.
+5. Writes results to the revenue-5m topic.
 
-DSL thường là lựa chọn tốt vì filter, map, groupBy, window và aggregate đều có operator rõ ràng.
+The DSL is usually the better choice because filter, map, groupBy, window, and aggregate map directly to clean operators.
 
-Nếu yêu cầu thêm:
+If requirements add:
 
-- Giữ state machine theo từng order.
-- Khi order không có event cập nhật trong 30 phút, phát timeout event.
-- Kiểm tra header eventType và schemaVersion.
-- Đọc state từ nhiều store và forward cùng record tới nhiều downstream node.
+- Maintaining a per-order state machine.
+- Emitting a timeout event when an order receives no update within 30 minutes.
+- Inspecting eventType and schemaVersion headers.
+- Reading state from multiple stores and forwarding the same record to multiple downstream nodes.
 
-Processor API có thể giúp diễn đạt logic rõ hơn, nhất là khi callback theo thời gian và state transition là trung tâm của nghiệp vụ.
+The Processor API can express this logic more clearly, especially when time-driven callbacks and state transitions sit at the center of the domain.
 
-## 3. Processor API hiện đại
+## 3. Modern Processor API
 
-Kafka Streams cung cấp Processor API hiện đại trong package **org.apache.kafka.streams.processor.api**. API này làm việc với **Record<K,V>** và các kiểu generic thể hiện key/value đầu vào, đầu ra.
+Kafka Streams provides the modern Processor API in package **org.apache.kafka.streams.processor.api**. This API works with **Record<K,V>** and generic types representing input and output keys/values.
 
-Các thành phần chính:
+Core components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Processor<KIn,VIn,KOut,VOut> | Interface triển khai logic xử lý record |
-| ProcessorSupplier<KIn,VIn,KOut,VOut> | Factory tạo processor instance cho task |
-| ProcessorContext<KOut,VOut> | Context để truy cập state store, forward record, schedule punctuation và metadata runtime |
-| Record<K,V> | Record gồm key, value, timestamp và headers |
-| StateStore | Nơi lưu state gắn với task/partition |
-| Topology | Đồ thị source, processor, state store và sink |
+| Processor<KIn,VIn,KOut,VOut> | Interface implementing record processing logic |
+| ProcessorSupplier<KIn,VIn,KOut,VOut> | Factory creating processor instances per task |
+| ProcessorContext<KOut,VOut> | Context for accessing state stores, forwarding records, scheduling punctuation, and runtime metadata |
+| Record<K,V> | Record containing key, value, timestamp, and headers |
+| StateStore | State storage bound to a task/partition |
+| Topology | Graph of sources, processors, state stores, and sinks |
 
-Với code mới, ưu tiên package **processor.api** và chữ ký API tương ứng với phiên bản Kafka Streams đang dùng. Các ví dụ cũ có thể dùng **org.apache.kafka.streams.processor.Processor**, **ProcessorContext** hoặc **transform()** với chữ ký khác; không trộn hai thế hệ API trong cùng một processor.
+For new code, prefer package **processor.api** and API signatures matching your Kafka Streams version. Older examples may use **org.apache.kafka.streams.processor.Processor**, **ProcessorContext**, or **transform()** with different signatures; do not mix the two API generations in the same processor.
 
-### 3.1. Vòng đời processor
+### 3.1. Processor Lifecycle
 
-Một processor thường có ba điểm chính:
+A processor typically has three lifecycle methods:
 
-- **init(context):** nhận context, lấy state store và đăng ký punctuation.
-- **process(record):** xử lý từng record được task chuyển tới.
-- **close():** giải phóng resource riêng do processor tạo ra.
+- **init(context):** receives context, retrieves state stores, and schedules punctuation.
+- **process(record):** processes each record delivered by the task.
+- **close():** releases custom resources created by the processor.
 
-Kafka Streams tạo processor instance theo task. **ProcessorSupplier** phải trả về instance mới; không dùng một processor object duy nhất cho nhiều task hoặc nhiều thread.
+Kafka Streams instantiates processors per task. **ProcessorSupplier** must return a fresh instance; never share a single processor object across multiple tasks or threads.
 
-Processor không nên giữ mutable state dùng chung static hoặc singleton. State cần phục hồi phải đặt trong state store do Kafka Streams quản lý.
+Processors must not retain shared static or singleton mutable state. Recoverable state belongs inside state stores managed by Kafka Streams.
 
-## 4. Record và ProcessorContext
+## 4. Record and ProcessorContext
 
-**Record<K,V>** mang các thành phần:
+**Record<K,V>** carries:
 
-- **key:** định danh dùng cho partitioning hoặc xử lý theo entity.
-- **value:** payload của event.
-- **timestamp:** timestamp được Kafka Streams dùng trong stream-time processing.
-- **headers:** metadata gắn với Kafka record.
+- **key:** identifier used for partitioning or per-entity processing.
+- **value:** event payload.
+- **timestamp:** timestamp used by Kafka Streams in stream-time processing.
+- **headers:** metadata attached to the Kafka record.
 
-Record trong API hiện đại là đối tượng bất biến: các phương thức như **withKey**, **withValue**, **withTimestamp** tạo record mới. Cách này giúp tránh thay đổi âm thầm record đầu vào.
+Records in the modern API are immutable objects: methods like **withKey**, **withValue**, and **withTimestamp** return a new record. This prevents silently mutating input records.
 
-Ví dụ tạo record output mới:
+Example creating a new output record:
 
 ~~~java
 Record<String, Long> output = input.withValue(input.value() * 2);
 context.forward(output);
 ~~~
 
-**ProcessorContext** cung cấp các khả năng:
+**ProcessorContext** provides:
 
-- **forward(record):** gửi record tới các child node downstream.
-- **getStateStore(name):** lấy state store đã gắn vào processor.
-- **schedule(...):** đăng ký punctuation theo stream time hoặc wall-clock time.
-- **taskId()** và **applicationId():** nhận diện task/application đang xử lý.
-- **currentStreamTimeMs()** và **currentSystemTimeMs():** đọc thời gian runtime tương ứng.
-- **recordMetadata():** đọc metadata của record hiện tại khi có sẵn.
+- **forward(record):** sends records to downstream child nodes.
+- **getStateStore(name):** retrieves a state store attached to the processor.
+- **schedule(...):** registers punctuation on stream time or wall-clock time.
+- **taskId()** and **applicationId():** identifies the running task/application.
+- **currentStreamTimeMs()** and **currentSystemTimeMs():** reads corresponding runtime clocks.
+- **recordMetadata():** reads metadata of the current record when available.
 
-Không giả định **recordMetadata()** luôn có giá trị trong mọi callback. Ví dụ, punctuation không gắn với một record đầu vào cụ thể nên metadata record hiện tại có thể không tồn tại.
+Do not assume **recordMetadata()** is always present in every callback. For example, punctuation is not tied to a specific input record, so current record metadata may be empty.
 
-## 5. Ví dụ: processor tính running total theo key
+## 5. Example: Processor Computing a Running Total per Key
 
-Giả sử topic orders chứa key là orderId, value là số tiền của một giao dịch. Processor cộng dồn giá trị theo key và phát tổng hiện tại sang topic order-totals.
+Suppose the orders topic has orderId as key and transaction amount as value. The processor accumulates totals per key and emits current totals to the order-totals topic.
 
-### 5.1. Tạo processor
+### 5.1. Writing the Processor
 
 ~~~java
 import org.apache.kafka.streams.processor.api.Processor;
@@ -172,25 +172,25 @@ public class RunningTotalProcessor
 
     @Override
     public void close() {
-        // Kafka Streams quản lý lifecycle của state store.
-        // Đóng tại đây chỉ những resource riêng do processor tạo ra.
+        // Kafka Streams manages the lifecycle of state stores.
+        // Close here only custom resources created by the processor.
     }
 }
 ~~~
 
-Processor lấy tổng cũ từ store, cộng giá trị mới, cập nhật store và forward record có value mới. Key, timestamp và headers được giữ từ record đầu vào nhờ **withValue**.
+The processor retrieves the previous total from the store, adds the new value, updates the store, and forwards a record with the new value. Key, timestamp, and headers are preserved from the input record via **withValue**.
 
-Ví dụ:
+Example:
 
-| Input key | Input value | Stored total trước đó | Output |
+| Input key | Input value | Previous stored total | Output |
 |---|---:|---:|---:|
 | order-1 | 100 | 0 | 100 |
 | order-2 | 50 | 0 | 50 |
 | order-1 | 25 | 100 | 125 |
 
-Đây chỉ là ví dụ minh họa state theo key. Nếu nghiệp vụ cần tổng doanh thu theo customer, key đầu vào phải là customer ID hoặc topology phải repartition theo customer trước khi xử lý. State store local của một task không tự tổng hợp cùng một key nếu các record của key đó nằm ở partition khác nhau.
+This only illustrates per-key state. If business logic needs total revenue per customer, the input key must be customer ID or the topology must repartition by customer beforehand. A task's local state store will not aggregate the same key if records for that key sit on different partitions.
 
-### 5.2. Khai báo topology
+### 5.2. Declaring the Topology
 
 ~~~java
 import org.apache.kafka.common.serialization.Serdes;
@@ -228,16 +228,16 @@ topology.addSink(
         "running-total");
 ~~~
 
-Topology gồm:
+Topology structure:
 
-1. **orders-source** đọc key/value từ topic orders.
-2. **running-total** xử lý record và truy cập state store.
-3. **running-total-store** giữ tổng theo key.
-4. **totals-sink** ghi output vào topic order-totals.
+1. **orders-source** reads keys/values from the orders topic.
+2. **running-total** processes records and accesses the state store.
+3. **running-total-store** stores totals per key.
+4. **totals-sink** writes outputs to the order-totals topic.
 
-State store được gắn vào processor bằng **addStateStore**. Tên store phải khớp với tên được lấy trong **context.getStateStore**.
+The state store is connected to the processor via **addStateStore**. The store name must match the name passed to **context.getStateStore**.
 
-### 5.3. Khởi chạy KafkaStreams
+### 5.3. Starting KafkaStreams
 
 ~~~java
 import java.util.Properties;
@@ -262,62 +262,62 @@ Runtime.getRuntime().addShutdownHook(
         new Thread(streams::close));
 ~~~
 
-Ví dụ dùng explicit serializers/deserializers trên source và sink nên default Serdes không quyết định các node đó; cấu hình vẫn hữu ích cho những operator hoặc store cần default Serdes trong topology mở rộng.
+This example uses explicit serializers/deserializers on the source and sink, so default Serdes do not govern those nodes; the defaults remain useful for operators or stores needing default Serdes in an expanded topology.
 
-Trong ứng dụng thực tế, cần đăng ký **setUncaughtExceptionHandler**, **setStateListener** và **setGlobalStateRestoreListener** nếu muốn quan sát lỗi runtime, trạng thái lifecycle và quá trình restore state. Chọn exception response phù hợp thay vì tự động bỏ qua mọi lỗi.
+In real applications, register **setUncaughtExceptionHandler**, **setStateListener**, and **setGlobalStateRestoreListener** to observe runtime failures, lifecycle states, and state restoration. Choose proper exception handling rather than blindly ignoring all errors.
 
-## 6. State store trong Processor API
+## 6. State Stores in the Processor API
 
-State store cho phép processor giữ trạng thái giữa các record. Các loại thường dùng:
+State stores let processors keep state across records. Common types:
 
-| Store | Công dụng |
+| Store | Purpose |
 |---|---|
-| Key-value store | Lưu giá trị hiện tại theo key |
-| Window store | Lưu dữ liệu theo key và time window |
-| Session store | Lưu session theo key và khoảng thời gian hoạt động |
-| Versioned key-value store | Lưu nhiều phiên bản theo timestamp để hỗ trợ truy vấn theo thời gian, tùy phiên bản và cấu hình |
+| Key-value store | Stores current value by key |
+| Window store | Stores data by key and time window |
+| Session store | Stores sessions by key and activity span |
+| Versioned key-value store | Stores multiple timestamped versions for time-based lookups, depending on version and configuration |
 
-Persistent store thường dùng RocksDB và được hỗ trợ bởi changelog topic để phục hồi sau khi task chuyển sang instance khác. In-memory store có thể nhanh hơn nhưng nếu không có cơ chế logging phù hợp thì state có thể mất khi process dừng.
+Persistent stores typically use RocksDB and are backed by changelog topics for recovery after tasks move to other instances. In-memory stores can be faster, though without proper logging state is lost when the process stops.
 
-### 6.1. Store gắn với task và partition
+### 6.1. Stores Are Bound to Tasks and Partitions
 
-Kafka Streams chia topology thành tasks dựa trên input partitions. Mỗi task xử lý một tập partition và có state store tương ứng. Vì vậy:
+Kafka Streams splits topologies into tasks based on input partitions. Each task processes a subset of partitions and owns matching state stores. Therefore:
 
-- State của một key được quản lý trong task nhận partition chứa key đó.
-- Cùng key phải được partitioner route nhất quán để state lookup đúng.
-- Tăng số partition có thể làm thay đổi mapping key-to-task.
-- Không chia sẻ một store instance thủ công giữa các processor/task.
+- State for a key is managed inside the task receiving the partition holding that key.
+- Identical keys must be consistently routed by partitioners for accurate state lookups.
+- Increasing partition counts can alter key-to-task mapping.
+- Never share a store instance manually across processors/tasks.
 
-Nếu processor cần tổng hợp theo một key khác với key của topic nguồn, cần repartition trước. Ví dụ nguồn partition theo orderId nhưng muốn tổng hợp theo customerId, phải đổi key/repartition theo customer ID trước khi cập nhật store để mọi event của cùng customer đi tới cùng task.
+If a processor must aggregate by a key different from the source topic's key, repartition first. For instance, if the source is partitioned by orderId yet you want to aggregate by customerId, re-key/repartition by customer ID before updating the store so all events for the same customer hit the same task.
 
-### 6.2. Changelog và phục hồi state
+### 6.2. Changelogs and State Restoration
 
-Với state store có logging, Kafka Streams ghi các thay đổi store vào changelog topic. Khi task được chuyển sang worker khác hoặc local state bị mất, framework có thể restore store từ changelog.
+With logging enabled on a state store, Kafka Streams writes store mutations to a changelog topic. When a task moves to another worker or local state is lost, the framework restores the store from the changelog.
 
-Các cấu hình liên quan:
+Related settings:
 
-- **num.standby.replicas:** số standby task replicas để giảm thời gian khôi phục state khi task được chuyển.
-- **state.dir:** thư mục local lưu state store.
-- **replication.factor:** replication factor cho internal topics như changelog/repartition, theo cấu hình ứng dụng và broker.
-- Cấu hình cache/state store tương ứng với phiên bản Streams đang dùng.
+- **num.standby.replicas:** number of standby task replicas to cut state restore time when tasks migrate.
+- **state.dir:** local directory storing state stores.
+- **replication.factor:** replication factor for internal topics like changelogs/repartitions, per app and broker config.
+- State store caching settings matching your Streams version.
 
-Không xóa changelog topic hoặc state directory khi ứng dụng đang chạy nếu chưa có kế hoạch reset/rebuild state. Mất changelog có thể khiến state không thể restore chính xác từ lịch sử đã lưu.
+Never delete changelog topics or state directories while the application is running unless executing a planned state reset/rebuild. Losing changelogs can prevent restoring accurate historical state.
 
-### 6.3. Logging và caching
+### 6.3. Logging and Caching
 
-State store builder có thể bật/tắt changelog logging và caching. Tắt logging làm giảm write traffic trong một số trường hợp nhưng loại bỏ cơ chế khôi phục state từ changelog; chỉ làm khi state có thể tái tạo an toàn từ nguồn và đã hiểu rõ hậu quả.
+State store builders can enable/disable changelog logging and caching. Disabling logging lowers write traffic in certain cases but removes changelog-based state recovery; only do this when state can be safely rebuilt from sources and consequences are understood.
 
-Caching có thể gom các cập nhật state/output trước khi flush, giảm write amplification và số record changelog. Đổi lại, thời điểm output xuất hiện có thể trễ hơn và không phải từng lần cập nhật store đều tạo record downstream ngay lập tức.
+Caching batches state/output updates before flushing, reducing write amplification and changelog record volume. In exchange, output emission timing may be delayed and not every store update immediately produces a downstream record.
 
-## 7. Forward record và routing
+## 7. Forwarding Records and Routing
 
-Trong Processor API, **context.forward(record)** chuyển record tới các child node được nối downstream trong topology. Nếu processor có nhiều child, record có thể được forward tới các nhánh đó theo cấu trúc topology.
+In the Processor API, **context.forward(record)** sends records to child nodes wired downstream in the topology. If a processor has multiple children, records can be forwarded to specific branches according to topology structure.
 
-Ví dụ, một processor phân loại sự kiện:
+Example of a processor classifying events:
 
 ~~~java
-// OrderResult là kiểu output chung có thể biểu diễn cả event hợp lệ
-// và diagnostic record; ProcessorContext được khai báo với output type này.
+// OrderResult is a common output type representing both valid events
+// and diagnostic records; ProcessorContext is declared with this output type.
 @Override
 public void process(Record<String, OrderEvent> record) {
     OrderEvent event = record.value();
@@ -344,33 +344,33 @@ public void process(Record<String, OrderEvent> record) {
 }
 ~~~
 
-Đây là đoạn minh họa; class processor cần implement output generic tương ứng, ví dụ Processor<String, OrderEvent, String, OrderResult>, và ProcessorContext<String, OrderResult>. Topology phải khai báo child có tên invalid-sink. Cả nhánh hợp lệ và không hợp lệ dùng chung output type OrderResult; mỗi sink có thể serialize envelope theo contract riêng.
+This snippet is illustrative; the processor class must implement matching output generics, such as Processor<String, OrderEvent, String, OrderResult>, and ProcessorContext<String, OrderResult>. The topology must declare a child node named invalid-sink. Both valid and invalid branches share the OrderResult output type; each sink can serialize the envelope per its own contract.
 
-Một topology có thể tạo hai sink node downstream với tên khác nhau, ví dụ valid-sink và invalid-sink, rồi processor định tuyến theo điều kiện. Cần đảm bảo mọi đường đi có thể forward đều được nối đúng; nếu không, record có thể không tới output mong muốn.
+A topology can wire two downstream sink nodes with different names, such as valid-sink and invalid-sink, letting the processor route conditionally. Ensure all possible forward targets are wired properly; otherwise records may not reach desired outputs.
 
-### 7.1. Giữ metadata khi tạo output
+### 7.1. Preserving Metadata on Output
 
-Khi thay payload, dùng **record.withValue(...)** để giữ key, timestamp và headers. Nếu cần thay key hoặc timestamp, dùng phương thức tạo record tương ứng thay vì tự tạo record mới rồi vô tình bỏ metadata.
+When replacing payloads, use **record.withValue(...)** to preserve key, timestamp, and headers. If keys or timestamps must change, use the corresponding `with...` methods instead of constructing a brand-new record and accidentally dropping metadata.
 
-Headers có thể mang correlation ID, trace context, content type hoặc schema metadata. Không xóa header gốc nếu consumer downstream cần nó. Cũng không đưa payload nhạy cảm hoặc stack trace lớn vào header.
+Headers can carry correlation IDs, trace contexts, content types, or schema metadata. Do not strip original headers if downstream consumers need them. Also avoid placing sensitive payloads or large stack traces inside headers.
 
-## 8. Punctuation: xử lý theo stream time và wall-clock time
+## 8. Punctuation: Stream-Time and Wall-Clock Time Processing
 
-Punctuation cho phép processor chạy callback theo thời gian mà không cần đợi một record cụ thể tới. Ví dụ:
+Punctuation lets a processor invoke a callback on a time schedule without waiting for a specific record to arrive. Examples:
 
-- Phát timeout event cho order đã chờ quá lâu.
-- Dọn state cũ theo retention nghiệp vụ.
-- Tạo snapshot hoặc heartbeat định kỳ.
-- Đóng cửa sổ xử lý tùy chỉnh khi thời gian tiến lên.
+- Emit timeout events for orders waiting too long.
+- Evict stale state per business retention rules.
+- Emit periodic snapshots or heartbeats.
+- Close custom processing windows as time advances.
 
-Có hai loại thời gian:
+There are two time types:
 
-| Loại | Ý nghĩa | Đặc điểm |
+| Type | Meaning | Characteristics |
 |---|---|---|
-| STREAM_TIME | Thời gian tiến theo timestamp record mà task quan sát | Chỉ tiến khi có record mới; phù hợp event-time logic |
-| WALL_CLOCK_TIME | Đồng hồ hệ thống của máy chạy task | Có thể chạy khi không có record; phụ thuộc scheduling và runtime |
+| STREAM_TIME | Time advancing by record timestamps observed by the task | Advances only when new records arrive; suits event-time logic |
+| WALL_CLOCK_TIME | System clock of the host running the task | Runs even without records; depends on scheduling and runtime |
 
-### 8.1. Schedule punctuation
+### 8.1. Scheduling Punctuation
 
 ~~~java
 import java.time.Duration;
@@ -400,19 +400,19 @@ private void emitPeriodicSnapshot(long timestamp) {
 }
 ~~~
 
-Ví dụ này minh họa cách đọc toàn bộ key-value store và forward snapshot record. Trong production, không nên scan một store lớn mỗi phút nếu chi phí vượt khả năng task; dùng index/state phù hợp, phân trang nếu có, hoặc phát snapshot theo batch có giới hạn.
+This example demonstrates scanning an entire key-value store and forwarding snapshot records. In production, avoid scanning large stores every minute if the cost exceeds task capacity; use appropriate indices/state, pagination if available, or emit snapshots in bounded batches.
 
-### 8.2. Chọn stream time hay wall-clock
+### 8.2. Choosing Stream Time vs. Wall-Clock Time
 
-**STREAM_TIME** phù hợp khi quyết định phụ thuộc event timestamp. Nếu partition không có record mới, stream time có thể không tiến và punctuation không chạy đúng lịch đồng hồ.
+**STREAM_TIME** fits when decisions depend on event timestamps. If a partition receives no new records, stream time does not advance and punctuation will not trigger by wall-clock schedule.
 
-**WALL_CLOCK_TIME** phù hợp với công việc định kỳ không phụ thuộc event-time, nhưng thời gian hệ thống có thể bị ảnh hưởng bởi pause, scheduling, clock skew hoặc restart. Không dùng wall-clock punctuation để suy ra event đã trễ nghiệp vụ nếu timestamp event và timezone chưa được chuẩn hóa.
+**WALL_CLOCK_TIME** fits periodic tasks independent of event time, yet system clocks can be affected by pauses, scheduling delays, clock skew, or restarts. Do not use wall-clock punctuation to conclude an event is business-late if event timestamps and timezones are not standardized.
 
-Punctuation không phải cron job chính xác theo từng giây. Kafka Streams gọi callback khi task có cơ hội xử lý theo lịch; thời điểm thực tế có thể trễ so với interval được yêu cầu.
+Punctuation is not a second-accurate cron job. Kafka Streams triggers callbacks when the task gets a scheduled processing turn; actual invocation times can lag behind the requested interval.
 
-## 9. Xử lý event-time và state machine
+## 9. Event-Time Processing and State Machines
 
-Processor API hữu ích khi mỗi aggregate có state transition riêng. Ví dụ order có trạng thái:
+The Processor API excels when each aggregate has explicit state transitions. For example, an order lifecycle:
 
 ~~~text
 CREATED -> PAID -> FULFILLED
@@ -420,9 +420,9 @@ CREATED -> PAID -> FULFILLED
     +-------> CANCELLED
 ~~~
 
-Processor có thể đọc trạng thái hiện tại từ store, xác thực transition, cập nhật version và forward event kết quả.
+The processor can read current state from the store, validate transitions, update versions, and forward output events.
 
-Ví dụ logic:
+Example logic:
 
 ~~~java
 OrderState current = stateStore.get(event.orderId());
@@ -440,28 +440,28 @@ if (current != null && event.version() == current.version() + 1) {
     return;
 }
 
-// Version bị lặp, bị thiếu hoặc transition không hợp lệ:
-// route sang nhánh xử lý lỗi/quarantine theo topology.
+// Duplicate version, missing version, or invalid transition:
+// route to error/quarantine branch per topology.
 ~~~
 
-Đây là pseudocode: enum, state transition và output type phải được định nghĩa theo domain. Trong production cần phân biệt duplicate event ID, event version cũ, version gap và transition nghiệp vụ không hợp lệ; không gom tất cả thành một lỗi chung.
+This is pseudocode: enums, state transitions, and output types must be defined per domain. In production, distinguish duplicate event IDs, stale versions, version gaps, and invalid business transitions; do not lump them all into one generic error.
 
-### 9.1. Event đến trễ
+### 9.1. Late Events
 
-Event-time processing phải xác định cách xử lý record có timestamp nhỏ hơn stream time hiện tại:
+Event-time processing must define how to handle records whose timestamps precede current stream time:
 
-- Chấp nhận và cập nhật state nếu nghiệp vụ cho phép.
-- Bỏ qua hoặc route sang late-event topic nếu đã quá giới hạn.
-- Lưu vào state để reconciliation nếu có thể tới muộn.
-- Dùng grace period nếu logic windowed cần chờ event trễ.
+- Accept and update state if business rules permit.
+- Drop or route to a late-event topic if past limits.
+- Store in state for reconciliation if late arrivals are expected.
+- Use grace periods if windowed logic needs to wait for late data.
 
-Processor API cho phép tự triển khai chính sách nhưng bạn phải chịu trách nhiệm về retention, state cleanup, ordering và replay. Nếu chỉ cần window aggregation có grace period chuẩn, DSL thường ít lỗi hơn.
+The Processor API lets you build custom policies, though you become responsible for retention, state cleanup, ordering, and replay. If standard windowed aggregations with grace periods suffice, the DSL is usually less error-prone.
 
-## 10. Tích hợp Processor API với DSL
+## 10. Integrating the Processor API with the DSL
 
-Không cần viết toàn bộ topology bằng Processor API nếu chỉ một bước cần logic đặc thù. Có thể xây dựng phần lớn pipeline bằng DSL rồi chèn custom processor ở ranh giới phù hợp.
+You do not have to write an entire topology using the Processor API when only one step needs custom logic. Most of the pipeline can use the DSL, inserting a custom processor at the exact boundary needed.
 
-Ví dụ kiến trúc:
+Architecture example:
 
 ~~~mermaid
 flowchart LR
@@ -472,26 +472,26 @@ flowchart LR
     D --> F[DSL downstream / sink]
 ~~~
 
-Các phiên bản Kafka Streams hiện đại cung cấp operator tích hợp Processor API vào DSL, chẳng hạn **process** và **processValues**. Processor API supplier dùng với process có thể định nghĩa kiểu key/value output; processValues dùng fixed-key processor để giữ nguyên key và xử lý value. Chữ ký generic, overload và cách operator kết nối output phụ thuộc Kafka Streams version, vì vậy hãy đối chiếu API reference đúng dependency trước khi triển khai.
+Modern Kafka Streams versions provide operators embedding the Processor API into the DSL, such as **process** and **processValues**. Processor API suppliers used with process can define output key/value types; processValues uses fixed-key processors that preserve keys while processing values. Generic signatures, overloads, and output wiring vary by Kafka Streams version, so verify the API reference for your exact dependency before implementing.
 
-Nếu cần wiring nhiều child node, source/sink tường minh hoặc kiểm soát topology hoàn toàn, dùng **Topology** trực tiếp như ví dụ ở phần trước. Không tạo hai topology độc lập cùng đọc một topic chỉ để kết hợp kết quả; hãy thiết kế ranh giới DSL/processor trong cùng application topology.
+If explicit multi-child wiring, explicit sources/sinks, or full topology control is required, use **Topology** directly as shown earlier. Do not create two independent topologies reading the same topic merely to combine outputs; design DSL/processor boundaries within one application topology.
 
-## 11. Topology, task và parallelism
+## 11. Topology, Tasks, and Parallelism
 
-Processor node không chạy như một thread toàn cục. Kafka Streams tạo tasks dựa trên partition của source topics và thực thi các node của topology trong từng task.
+A processor node does not run as a single global thread. Kafka Streams creates tasks from source topic partitions and executes topology nodes inside each task.
 
-Ví dụ:
+Example:
 
-- Topic input có 12 partitions.
-- Topology có một source và một processor stateful.
-- Application có 3 stream threads.
-- Tối đa 12 tasks có thể được tạo theo source partitions; các task được phân phối lên các thread/instance.
+- Input topic has 12 partitions.
+- Topology has one source and one stateful processor.
+- Application runs 3 stream threads.
+- Up to 12 tasks can be created from source partitions; tasks are distributed across threads/instances.
 
-Tăng **num.stream.threads** không tạo thêm input partition. Nếu số partition ít, số task song song bị giới hạn. Nếu có nhiều task hơn thread, một thread có thể chạy nhiều task.
+Raising **num.stream.threads** does not create extra input partitions. If partitions are few, parallel tasks remain bounded. If there are more tasks than threads, a thread executes multiple tasks.
 
-### 11.1. Không chia sẻ processor instance
+### 11.1. Never Share Processor Instances
 
-Đăng ký supplier:
+Register a supplier:
 
 ~~~java
 topology.addProcessor(
@@ -500,7 +500,7 @@ topology.addProcessor(
         "orders-source");
 ~~~
 
-Không viết:
+Do not write:
 
 ~~~java
 RunningTotalProcessor singleton = new RunningTotalProcessor();
@@ -510,17 +510,17 @@ topology.addProcessor(
         "orders-source");
 ~~~
 
-Singleton processor có thể bị nhiều task sử dụng, gây race condition, trộn context và state không đúng partition.
+A singleton processor can be invoked across multiple tasks, causing race conditions, mixed contexts, and cross-partition state corruption.
 
-### 11.2. Rebalance và state restoration
+### 11.2. Rebalances and State Restoration
 
-Khi instance rời application group hoặc partitions thay đổi assignment, task có thể được chuyển sang instance khác. Kafka Streams sẽ phục hồi state store từ local state/changelog theo cơ chế của framework.
+When an instance leaves the application group or partition assignments change, tasks can migrate to another instance. Kafka Streams restores state stores from local state/changelogs via its framework mechanism.
 
-Processor phải đặt state bền vững trong store, không giữ state nghiệp vụ chỉ trong field Java. Field processor có thể dùng để cache reference tới context/store, nhưng không phải nơi duy nhất giữ trạng thái cần sống qua rebalance.
+Processors must keep durable state in state stores, never solely in Java fields. Processor fields may cache references to the context/store, not act as the sole repository for state expected to survive rebalances.
 
-## 12. Exactly-once và side effect bên ngoài
+## 12. Exactly-Once and External Side Effects
 
-Kafka Streams có thể cấu hình processing guarantee:
+Kafka Streams can be configured with a processing guarantee:
 
 ~~~java
 props.put(
@@ -528,17 +528,17 @@ props.put(
         StreamsConfig.EXACTLY_ONCE_V2);
 ~~~
 
-Với exactly-once v2, Kafka Streams phối hợp output Kafka records, state-store changelog và input offsets trong transaction theo semantics của framework. Điều này giúp tránh output trùng hoặc state/offset lệch trong các trường hợp retry được hỗ trợ.
+With exactly-once v2, Kafka Streams coordinates output Kafka records, state-store changelogs, and input offsets inside transactions per framework semantics. This prevents duplicate outputs or state/offset skew across supported retry cases.
 
-Guarantee này áp dụng cho phạm vi xử lý Kafka Streams được quản lý. Nếu processor gọi trực tiếp database, REST API, gửi email hoặc tạo side effect ngoài Kafka, các thao tác đó không tự nằm trong Kafka transaction. Cần outbox/inbox, idempotency key hoặc một cơ chế transaction riêng ở hệ thống đích.
+This guarantee covers Kafka Streams-managed processing. If a processor directly calls databases, REST APIs, sends emails, or creates external side effects outside Kafka, those actions are not automatically wrapped in the Kafka transaction. Outbox/inbox patterns, idempotency keys, or separate transactional mechanisms are needed on the target system.
 
-Không gọi API ngoài đồng bộ trong process() nếu có thể tránh. Network call chậm sẽ chặn task thread, làm tăng processing latency và có thể gây rebalance khi timeout/processing interval liên quan bị vượt. Nếu bắt buộc tích hợp ngoài, thiết kế retry, timeout, concurrency, ordering và idempotency riêng.
+Avoid synchronous external API calls inside process() whenever possible. Slow network calls block task threads, raise processing latency, and can trigger rebalances when poll/processing timeouts expire. If external integration is unavoidable, design dedicated retries, timeouts, concurrency, ordering, and idempotency.
 
-## 13. Kiểm thử Processor API bằng TopologyTestDriver
+## 13. Testing Processor API with TopologyTestDriver
 
-**TopologyTestDriver** cho phép chạy topology trong test mà không cần broker thật. Nó phù hợp để kiểm tra logic processor, state store, routing và output record một cách xác định.
+**TopologyTestDriver** runs topologies in tests without a real broker. It is suited for deterministically testing processor logic, state stores, routing, and output records.
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -589,131 +589,131 @@ class RunningTotalProcessorTest {
 }
 ~~~
 
-Trong ví dụ, **buildTopology()** trả topology đã khai báo source, processor, store và sink như phần 5. Test dùng serializer/deserializer rõ ràng để tránh phụ thuộc default Serdes.
+In this example, **buildTopology()** returns the topology declaring source, processor, store, and sink as in Section 5. The test uses explicit serializers/deserializers to avoid relying on default Serdes.
 
-### 13.1. Test những tình huống nào?
+### 13.1. What Scenarios Should Be Tested?
 
-- Record hợp lệ cập nhật state và tạo output đúng.
-- Record null key/value được xử lý theo policy.
-- Nhiều key không làm lẫn state.
-- Event duplicate/version cũ không tạo side effect sai.
-- Header/timestamp được giữ hoặc thay đổi đúng.
-- Punctuation chạy đúng với stream time hoặc wall-clock test driver.
-- State store restore/reopen theo kịch bản test phù hợp.
-- Record đi đúng sink/branch.
+- Valid records update state and produce expected outputs.
+- Null key/value records are handled per policy.
+- Multiple keys do not cross-contaminate state.
+- Duplicate/stale-version events do not cause invalid side effects.
+- Headers/timestamps are preserved or modified properly.
+- Punctuation executes accurately with stream-time or wall-clock driver advancement.
+- State stores restore/reopen properly in test scenarios.
+- Records route to the right sinks/branches.
 
-TopologyTestDriver không mô phỏng đầy đủ broker replication, network failure, group rebalance, transaction coordinator hoặc database CDC. Cần integration test với Kafka thật/Testcontainers cho những hành vi đó.
+TopologyTestDriver does not simulate broker replication, network failures, group rebalances, transaction coordinators, or database CDC. Supplement with integration tests using real Kafka/Testcontainers for those behaviors.
 
-## 14. Quan sát và debug topology
+## 14. Observing and Debugging Topologies
 
-Có thể in mô tả topology:
+Print the topology description:
 
 ~~~java
 System.out.println(topology.describe());
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Source topic và deserializer.
-- Thứ tự processor nodes.
-- State store được gắn với processor nào.
-- Repartition topics có được tạo đúng không.
-- Sink topic và serializer.
-- Các nhánh có node downstream đúng không.
+- Source topics and deserializers.
+- Processor node ordering.
+- Which state stores attach to which processors.
+- Whether repartition topics are created as expected.
+- Sink topics and serializers.
+- Whether branches wire to the right downstream nodes.
 
-Monitoring nên bao gồm:
+Monitoring should include:
 
-| Nhóm | Chỉ số cần quan sát |
+| Group | Metrics to Watch |
 |---|---|
-| Stream threads | Thread state, uncaught exception, thread replacement |
-| Tasks | Active/standby tasks, task migration, restoration duration |
+| Stream threads | Thread state, uncaught exceptions, thread replacements |
+| Tasks | Active/standby tasks, task migrations, restoration duration |
 | Processing | Records consumed/produced, process latency, skipped records |
 | State stores | Restore rate, changelog lag, store size, cache hit/write behavior |
-| Punctuation | Callback duration, callback failures, thời gian trễ so với lịch |
+| Punctuation | Callback duration, callback failures, lag relative to schedule |
 | Kafka | Consumer lag, producer errors, repartition/changelog topic health |
-| Application | Business validation failures, late events, version gaps, duplicate count |
+| Application | Business validation failures, late events, version gaps, duplicate counts |
 
-Không chỉ nhìn consumer lag. Một processor có thể đọc record nhanh nhưng thực hiện CPU work lâu, giữ state tăng liên tục hoặc phát output chậm. Đo cả throughput, process latency và state restoration.
+Do not watch consumer lag alone. A processor can consume records quickly while performing heavy CPU work, growing state unboundedly, or emitting outputs slowly. Measure throughput, process latency, and state restoration together.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| getStateStore trả null hoặc lỗi | Store chưa được add hoặc tên không khớp | Gắn store bằng addStateStore và kiểm tra đúng tên |
-| State của key bị phân tán | Input chưa repartition theo key cần aggregate | selectKey/repartition trước processor hoặc thiết kế topic key phù hợp |
-| State mất sau restart | State chỉ lưu trong field Java hoặc changelog bị vô hiệu hóa/mất | Dùng state store có logging và bảo vệ changelog |
-| Task lỗi khi rebalance | Supplier trả singleton hoặc processor giữ mutable global state | Trả instance mới từ supplier; state nghiệp vụ đặt trong store |
-| Không thấy output | Chưa gọi forward, thiếu sink/child hoặc nhánh không được nối | Kiểm tra topology và routing |
-| Punctuation không chạy khi topic idle | Dùng STREAM_TIME nhưng stream time không tiến | Chọn wall-clock nếu nghiệp vụ thực sự dựa vào đồng hồ |
-| Punctuation trễ | Callback tốn thời gian hoặc task bận | Giảm batch, tối ưu store scan và callback |
-| Record output mất header/timestamp | Tạo Record mới mà không copy metadata | Dùng withValue hoặc truyền key/timestamp/headers có chủ đích |
-| Throughput không tăng khi thêm thread | Số input partitions/task không đủ hoặc connector/source bottleneck | Kiểm tra partition count, task count và bottleneck |
-| Test pass nhưng production lỗi | Chưa test broker/rebalance/transaction/network | Bổ sung integration và failure tests |
+| getStateStore returns null or throws error | Store not added or name mismatch | Attach store via addStateStore and verify exact name |
+| Key state fragmented | Input not repartitioned by aggregation key | selectKey/repartition before processor or align topic key |
+| State lost after restart | State kept only in Java fields or changelog disabled/lost | Use logged state stores and protect changelogs |
+| Task errors during rebalance | Supplier returns singleton or processor holds mutable global state | Return new instance from supplier; keep business state in stores |
+| No output observed | Missing forward call, missing sink/child, or unwired branch | Check topology and routing logic |
+| Punctuation never runs on idle topic | Using STREAM_TIME while stream time does not advance | Switch to wall-clock if logic truly relies on wall time |
+| Delayed punctuation | Expensive callbacks or busy task | Reduce batch work, optimize store scans and callbacks |
+| Output records lose headers/timestamps | Creating new Record without copying metadata | Use withValue or explicitly pass key/timestamp/headers |
+| Adding threads does not raise throughput | Too few input partitions/tasks or source/connector bottleneck | Inspect partition counts, task counts, and bottlenecks |
+| Tests pass but production fails | Missing broker/rebalance/transaction/network tests | Add integration and failure tests |
 
-## 16. Checklist chọn DSL hay Processor API
+## 16. Checklist: Choosing DSL vs. Processor API
 
-Trước khi chọn Processor API, trả lời:
+Before choosing the Processor API, answer:
 
-1. DSL có operator tiêu chuẩn diễn đạt được logic không?
-2. Có cần truy cập record metadata/headers hoặc forward tùy chỉnh không?
-3. Có state store đặc thù hoặc nhiều state transition không?
-4. Có cần punctuation theo stream time/wall-clock không?
-5. Có thể giữ ordering theo key và partition như thế nào?
-6. State có thể restore từ changelog sau rebalance không?
-7. Processor có side effect bên ngoài không; nếu có, idempotency ra sao?
-8. Có thể test logic bằng TopologyTestDriver và test failure bằng broker thật không?
+1. Can standard DSL operators express this logic?
+2. Is direct access to record metadata/headers or custom forwarding required?
+3. Are specialized state stores or multi-step state transitions needed?
+4. Is punctuation needed on stream time or wall-clock time?
+5. How will per-key and per-partition ordering be preserved?
+6. Can state restore from changelogs after a rebalance?
+7. Does the processor trigger external side effects; if so, how is idempotency handled?
+8. Can logic be tested via TopologyTestDriver and failures tested against real brokers?
 
-Chọn DSL nếu pipeline chủ yếu là phép biến đổi/aggregation/join chuẩn. Chọn Processor API nếu cần điều khiển record/state ở mức thấp. Kết hợp hai API nếu chỉ một vài bước đặc biệt cần custom processor.
+Choose the DSL when the pipeline mostly uses standard transformations/aggregations/joins. Choose the Processor API when low-level control over records/state is required. Combine both APIs when only specific steps need custom processors.
 
-## 17. Bài thực hành và tự kiểm tra
+## 17. Practice Exercises and Self-Check
 
-### Thực hành A — Xây dựng processor stateful
+### Practice A — Building a Stateful Processor
 
-1. Tạo topic orders có key customerId và value là số tiền.
-2. Xây dựng RunningTotalProcessor dùng KeyValueStore.
-3. Repartition theo customerId nếu input chưa có key này.
-4. Forward tổng hiện tại sang customer-totals.
-5. Gửi nhiều record của cùng customer và kiểm tra state được cộng dồn.
-6. Gửi record của customer khác và xác nhận state độc lập.
+1. Create an orders topic keyed by customerId with amount values.
+2. Build RunningTotalProcessor using a KeyValueStore.
+3. Repartition by customerId if the input lacks that key.
+4. Forward running totals to customer-totals.
+5. Send multiple records for the same customer and verify state accumulates.
+6. Send records for another customer and confirm independent state.
 
-### Thực hành B — Punctuation và timeout
+### Practice B — Punctuation and Timeouts
 
-1. Xây dựng store lưu thời điểm event cuối cùng theo order.
-2. Schedule punctuation bằng STREAM_TIME.
-3. Tạo order không có event tiếp theo và quan sát timeout behavior.
-4. Thử topic idle để xác nhận stream time không tiến.
-5. Chuyển sang WALL_CLOCK_TIME trong lab và so sánh.
-6. Định nghĩa chính sách late event và duplicate trước khi phát timeout event.
+1. Build a store saving the last event timestamp per order.
+2. Schedule punctuation using STREAM_TIME.
+3. Create an order with no further events and observe timeout behavior.
+4. Leave the topic idle to verify stream time stops advancing.
+5. Switch to WALL_CLOCK_TIME in the lab and compare.
+6. Define late-event and duplicate policies before emitting timeout events.
 
-### Thực hành C — Kiểm thử topology
+### Practice C — Testing Topologies
 
-1. Dùng TopologyTestDriver tạo input/output topics.
-2. Kiểm tra state update, output key/value và timestamp.
-3. Kiểm tra routing record hợp lệ và không hợp lệ.
-4. Kiểm tra punctuation và event-time edge cases.
-5. Chạy integration test với Kafka để xác minh state restoration, changelog và rebalance.
+1. Use TopologyTestDriver to create input/output topics.
+2. Verify state updates, output keys/values, and timestamps.
+3. Test routing of valid and invalid records.
+4. Test punctuation and event-time edge cases.
+5. Run integration tests with Kafka to verify state restoration, changelogs, and rebalances.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. DSL và Processor API khác nhau ở mức trừu tượng nào?
-2. Khi nào nên dùng DSL thay vì viết processor tùy chỉnh?
-3. ProcessorSupplier có vai trò gì?
-4. Vì sao không được dùng một processor singleton cho nhiều task?
-5. Record.withValue() giữ lại những metadata nào?
-6. ProcessorContext.forward() làm gì?
-7. State store gắn với task và partition như thế nào?
-8. Changelog topic giúp phục hồi state ra sao?
-9. STREAM_TIME khác WALL_CLOCK_TIME ở đâu?
-10. Vì sao stream-time punctuation có thể không chạy khi input partition idle?
-11. Vì sao đổi key hoặc tăng partition có thể ảnh hưởng ordering/state locality?
-12. Exactly-once v2 của Kafka Streams có bao gồm REST API hoặc database side effect không?
-13. TopologyTestDriver kiểm thử được gì và không thay thế loại test nào?
+1. How do the DSL and Processor API differ in abstraction level?
+2. When should you use the DSL instead of writing a custom processor?
+3. What role does ProcessorSupplier play?
+4. Why must you never share a singleton processor across multiple tasks?
+5. Which metadata does Record.withValue() preserve?
+6. What does ProcessorContext.forward() do?
+7. How are state stores bound to tasks and partitions?
+8. How do changelog topics support state recovery?
+9. How does STREAM_TIME differ from WALL_CLOCK_TIME?
+10. Why might stream-time punctuation fail to run when input partitions are idle?
+11. Why can changing keys or expanding partitions affect ordering/state locality?
+12. Does Kafka Streams exactly-once v2 cover REST API or database side effects?
+13. What can TopologyTestDriver test, and which test types can it not replace?
 
-## Kết luận
+## Conclusion
 
-Kafka Streams DSL nên là lựa chọn đầu tiên cho các phép filter, map, join, window và aggregation chuẩn. Processor API phù hợp khi cần điều khiển record, metadata, state store, routing hoặc punctuation ở mức thấp. Khi triển khai, dùng Processor API hiện đại, tạo processor instance riêng cho mỗi task, đặt state nghiệp vụ trong store có changelog, kiểm soát key/partition để giữ ordering và kiểm thử topology bằng TopologyTestDriver. Với side effect bên ngoài Kafka, vẫn cần transaction hoặc idempotency riêng; exactly-once của Kafka Streams không tự mở rộng sang database hay API ngoài.
+The Kafka Streams DSL should be the first choice for standard filters, maps, joins, windows, and aggregations. The Processor API fits when low-level control over records, metadata, state stores, routing, or punctuation is needed. When implementing it, use the modern Processor API, create separate processor instances per task, keep business state inside logged stores, control keys/partitions to preserve ordering, and test topologies with TopologyTestDriver. For side effects outside Kafka, separate transactions or idempotency mechanisms remain essential; Kafka Streams exactly-once does not automatically extend to external databases or APIs.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.1 — Processor API](https://kafka.apache.org/41/streams/developer-guide/processor-api/)
 - [Apache Kafka 4.1 — DSL API](https://kafka.apache.org/41/streams/developer-guide/dsl-api/)

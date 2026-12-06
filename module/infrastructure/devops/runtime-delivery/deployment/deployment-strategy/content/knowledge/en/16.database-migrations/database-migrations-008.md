@@ -1,199 +1,199 @@
-# Trì hoãn xóa schema cũ cho tới khi hết khoảng quay lui
+# Delaying Old Schema Removal Until After the Rollback Window
 
-> **Chương:** Di chuyển cơ sở dữ liệu  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Database Migrations  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary deployment strategies by downtime, resources, and risk level. Learners practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao không nên xóa cột, bảng, index, view hoặc format dữ liệu cũ ngay khi code mới đã được triển khai.
-2. Xác định **rollback window** dựa trên thời gian còn có thể quay lại phiên bản ứng dụng cũ và các consumer liên quan.
-3. Áp dụng quy trình **expand → migrate/backfill → switch → observe → contract** để thay đổi schema an toàn.
-4. Phân tích ma trận tương thích giữa ứng dụng cũ/mới và schema cũ/mới.
-5. Thiết kế migration có thể chạy lại, có checkpoint, giới hạn tải và kiểm soát dữ liệu ghi đồng thời.
-6. Đặt điều kiện rõ ràng trước khi xóa schema cũ, kể cả khi đã chuyển 100% traffic sang code mới.
-7. Lập kế hoạch rollback trước và sau bước contract, đồng thời nhận biết thời điểm cần forward fix hoặc phục hồi dữ liệu.
-8. Phối hợp migration với Rolling Update, Blue-Green, Canary, worker, queue và pipeline release.
+1. Explain why old columns, tables, indexes, views, or data formats should not be deleted immediately after new code is deployed.
+2. Determine the **rollback window** based on how long reverting to the old application version and related consumers remains viable.
+3. Apply the **expand → migrate/backfill → switch → observe → contract** workflow for safe schema changes.
+4. Analyze compatibility matrices between old/new applications and old/new schemas.
+5. Design migrations that are resumable, checkpointed, load-bounded, and safe against concurrent writes.
+6. Set explicit criteria before dropping old schemas, even after 100% of traffic has shifted to new code.
+7. Plan rollbacks before and after the contract step, and recognize when forward fixes or data recovery are required.
+8. Coordinate migrations with Rolling Update, Blue-Green, Canary, workers, queues, and release pipelines.
 
-## 1. Vì sao phải trì hoãn xóa schema cũ?
+## 1. Why Must Old Schema Removal Be Delayed?
 
-Một lần phát hành thường có thời gian mà nhiều phiên bản ứng dụng cùng tồn tại. Trong Rolling Update, Pod cũ và mới cùng phục vụ traffic trong lúc rollout. Trong Canary, stable và candidate tiếp tục chạy song song. Với Blue-Green, hai môi trường có thể cùng tồn tại để phục vụ chuyển đổi hoặc rollback.
+A release typically has a period where multiple application versions coexist. In Rolling Update, old and new Pods serve traffic simultaneously during rollout. In Canary, stable and candidate continue running in parallel. In Blue-Green, two environments may coexist for switching or rollback.
 
-Database thường là tài nguyên dùng chung. Vì vậy, thay đổi schema có thể ảnh hưởng đồng thời đến:
+The database is usually a shared resource. Thus, schema changes can simultaneously affect:
 
-- Phiên bản ứng dụng đang phục vụ production.
-- Phiên bản cũ mà nhóm vận hành có thể cần triển khai lại.
-- Worker xử lý message đã được phát từ trước.
-- Job batch chạy lâu hoặc lịch chạy định kỳ.
-- Consumer khác không nằm trong cùng pipeline phát hành.
-- Script vận hành, báo cáo, BI, ETL hoặc integration bên ngoài.
-- Read replica, CDC, logical replication và quy trình backup/restore.
+- Application versions currently serving production.
+- Old versions that operations may need to redeploy.
+- Workers processing previously emitted messages.
+- Long-running batch jobs or scheduled tasks.
+- Other consumers outside the same release pipeline.
+- Operational scripts, reports, BI, ETLs, or external integrations.
+- Read replicas, CDC, logical replication, and backup/restore workflows.
 
-Ví dụ, ứng dụng v1 đọc cột `full_name`. Ứng dụng v2 đã chuyển sang `display_name`. Nếu migration xóa `full_name` ngay sau khi phần lớn Pod chạy v2, một Pod v1 còn sót, một worker chưa được nâng cấp hoặc một đợt rollback có thể lỗi ngay khi truy vấn cột đã biến mất.
+For example, application v1 reads column `full_name`. Application v2 switches to `display_name`. If a migration drops `full_name` right after most Pods run v2, a remaining v1 Pod, an un-upgraded worker, or a rollback can immediately fail when querying the missing column.
 
-Một tình huống khác: v2 ghi dữ liệu vào cột mới nhưng v1 chỉ đọc cột cũ. Nếu rollback về v1 mà dữ liệu mới không được đồng bộ ngược, người dùng có thể thấy dữ liệu thiếu hoặc cũ dù database vẫn hoạt động.
+Another scenario: v2 writes data to the new column while v1 only reads the old column. If rolling back to v1 without reverse-syncing new data, users may see missing or stale data even though the database is healthy.
 
-**Nguyên tắc:** phát hành code mới và xóa schema cũ là hai thay đổi riêng biệt. Chuyển traffic thành công chưa đủ để chứng minh schema cũ không còn cần thiết. Chỉ contract schema khi mọi reader, writer, consumer và đường rollback cũ đã hết phụ thuộc, dữ liệu đã được đối soát và kế hoạch phục hồi đã được kiểm chứng.
+**Principle:** releasing new code and removing old schema are two separate changes. Successfully shifting traffic is insufficient proof that the old schema is no longer needed. Contract the schema only when all old readers, writers, consumers, and rollback paths no longer depend on it, data is reconciled, and recovery plans are verified.
 
-## 2. Khái niệm rollback window
+## 2. The Rollback Window Concept
 
-### 2.1. Rollback window là gì?
+### 2.1. What Is a Rollback Window?
 
-**Rollback window (khoảng quay lui)** là khoảng thời gian sau khi một release bắt đầu mà tổ chức vẫn cam kết có thể quay lại phiên bản ứng dụng hoặc tổ hợp release trước đó theo runbook đã định nghĩa.
+A **rollback window** is the duration after a release starts during which the organization still commits to reverting to the previous application version or release combination per a defined runbook.
 
-Khoảng này cần bao gồm thời gian để:
+This window must cover the time needed to:
 
-- Phát hiện lỗi sau khi mở rộng traffic.
-- Dừng promotion và quyết định rollback.
-- Đưa traffic về stable hoặc triển khai lại artifact cũ.
-- Khôi phục cấu hình, feature flag và worker tương thích.
-- Xử lý request/job đang chạy và message còn tồn.
-- Xác nhận dữ liệu mà code cũ cần vẫn còn và vẫn đọc được.
+- Detect failures after expanding traffic.
+- Halt promotion and decide to roll back.
+- Shift traffic back to stable or redeploy the old artifact.
+- Restore compatible configs, feature flags, and workers.
+- Drain in-flight requests/jobs and remaining messages.
+- Confirm data needed by old code still exists and remains readable.
 
-Rollback window không nhất thiết bằng thời gian quan sát Canary. Một Canary có thể ổn định trong 30 phút nhưng nhóm vận hành vẫn cần khả năng quay lui trong 24 giờ hoặc vài ngày nếu lỗi chỉ xuất hiện ở batch, đối soát hoặc chu kỳ nghiệp vụ muộn.
+The rollback window does not necessarily equal the Canary observation window. A Canary may appear stable for 30 minutes while operations still needs rollback capability for 24 hours or several days if bugs only surface in batch jobs, reconciliation, or late business cycles.
 
-### 2.2. Những yếu tố quyết định độ dài
+### 2.2. Factors Determining Window Length
 
-| Yếu tố | Câu hỏi cần trả lời | Ảnh hưởng đến rollback window |
+| Factor | Question to answer | Impact on rollback window |
 |---|---|---|
-| Thời gian phát hiện lỗi | Lỗi có thể xuất hiện sau bao lâu? | Lỗi trễ yêu cầu cửa sổ dài hơn |
-| Thời gian rollout | Bao lâu để phát hành hết các instance/ring? | Trong lúc rollout vẫn có version cũ |
-| Worker và batch | Job dài nhất chạy bao lâu? | Worker cũ có thể còn xử lý dữ liệu |
-| Queue retention | Message cũ còn được replay trong bao lâu? | Consumer cũ có thể cần đọc payload/schema cũ |
-| Client bên ngoài | Client cũ có thể gọi API trong bao lâu? | Contract cũ có thể còn được sử dụng |
-| Replication lag | Replica/CDC có trễ bao lâu? | Không thể kết luận dữ liệu mới đã lan đầy đủ |
-| Backup/restore | Cần bao lâu để phục hồi và xác minh? | Là yếu tố của kế hoạch khôi phục, không tự tạo khả năng rollback code |
-| Approval/change window | Ai có thể quyết định và trong thời gian nào? | Cần giữ khả năng quay lui khi chưa có quyết định cuối |
-| Chính sách artifact | Artifact cũ còn được phép triển khai lại bao lâu? | Không thể xóa schema cũ khi release cũ vẫn là phương án phục hồi |
+| Time to detect faults | How late can bugs surface? | Late bugs require a longer window |
+| Rollout duration | How long to roll out across all instances/rings? | Old versions remain active during rollout |
+| Workers and batches | How long does the longest job run? | Old workers may still process data |
+| Queue retention | How long can old messages still be replayed? | Old consumers may need old payloads/schemas |
+| External clients | How long can old clients call APIs? | Old contracts may remain in use |
+| Replication lag | How much delay can replicas/CDC incur? | Cannot conclude new data has fully propagated |
+| Backup/restore | How long to recover and verify? | Part of recovery planning; does not automatically enable code rollback |
+| Approval/change windows | Who decides and within what hours? | Must preserve rollback capability until final decision |
+| Artifact policy | How long are old artifacts allowed for redeployment? | Cannot drop old schema while old releases remain recovery targets |
 
-Không cộng máy móc mọi khoảng thời gian. Hãy lập timeline thực tế, xác định các phụ thuộc có thể xảy ra nối tiếp và thêm biên an toàn phù hợp với mức độ quan trọng của dữ liệu.
+Do not mechanically add every duration together. Build a realistic timeline, identify sequential dependencies, and add safety margin suited to data criticality.
 
-### 2.3. Phân biệt rollback window và retention
+### 2.3. Distinguishing Rollback Window and Retention
 
-- **Rollback window:** thời gian còn cam kết quay lại code/release cũ.
-- **Data retention:** thời gian dữ liệu phải được lưu vì yêu cầu nghiệp vụ, kiểm toán hoặc pháp lý.
-- **Cache TTL/queue retention:** thời gian entry/message có thể còn được đọc.
-- **Compatibility window:** thời gian code hoặc consumer phải hỗ trợ schema cũ và mới.
-- **Backup retention:** thời gian giữ bản sao lưu có thể phục hồi.
+- **Rollback window:** how long committing to revert to old code/releases remains valid.
+- **Data retention:** how long data must be kept for business, audit, or legal requirements.
+- **Cache TTL/queue retention:** how long entries/messages may still be read.
+- **Compatibility window:** how long code or consumers must support both old and new schemas.
+- **Backup retention:** how long recoverable backups are retained.
 
-Các khoảng này liên quan nhưng không đồng nhất. Schema cũ có thể hết cần cho rollback ứng dụng nhưng dữ liệu cũ vẫn phải được giữ để kiểm toán. Ngược lại, backup còn tồn tại không có nghĩa code cũ có thể chạy an toàn trên schema hiện tại.
+These windows relate but are not identical. Old schema may no longer be needed for app rollback while legacy data must still be retained for audits. Conversely, an existing backup does not mean old code can run safely on the current schema.
 
-### 2.4. Xác định điểm bắt đầu và kết thúc
+### 2.4. Defining Start and End Points
 
-Ghi rõ trong release plan:
+Document clearly in the release plan:
 
-- Mốc bắt đầu: khi migration expand hoặc release đầu tiên được áp dụng.
-- Mốc kết thúc dự kiến: khi đủ điều kiện đóng rollback window.
-- Phiên bản stable cuối cùng còn được phép triển khai.
-- Schema version hiện tại và schema version mà bản stable cần.
-- Owner có quyền đóng cửa sổ rollback.
-- Điều kiện gia hạn nếu có sự cố hoặc còn consumer cũ.
+- Start mark: when the Expand migration or first release is applied.
+- Planned end mark: when conditions to close the rollback window are met.
+- Last stable version still permitted for deployment.
+- Current schema version and schema version required by stable.
+- Owner authorized to close the rollback window.
+- Extension conditions if incidents arise or old consumers remain.
 
-Không đóng rollback window chỉ vì dashboard không báo lỗi. Cần bằng chứng về version inventory, message backlog, batch, dữ liệu và khả năng khôi phục.
+Do not close the rollback window merely because dashboards show no errors. Require evidence covering version inventory, message backlogs, batch jobs, data, and recoverability.
 
-## 3. Expand-contract: mô hình thay đổi schema an toàn
+## 3. Expand-Contract: A Safe Schema Evolution Pattern
 
-### 3.1. Năm giai đoạn
+### 3.1. Five Phases
 
-Một thay đổi schema có thể chia thành năm giai đoạn:
+A schema change can be divided into five phases:
 
-1. **Expand:** thêm cấu trúc mới theo cách code cũ vẫn hoạt động.
-2. **Migrate/backfill:** chuyển dữ liệu cũ sang cấu trúc mới, có checkpoint và đối soát.
-3. **Switch:** chuyển reader/writer sang cấu trúc mới sau khi xác minh.
-4. **Observe:** giữ schema cũ trong rollback window, theo dõi mọi phụ thuộc còn lại.
-5. **Contract:** xóa cấu trúc cũ sau khi đã chứng minh không còn cần cho runtime hoặc rollback.
+1. **Expand:** add new structures so old code keeps functioning.
+2. **Migrate/backfill:** migrate historical data to new structures with checkpoints and reconciliation.
+3. **Switch:** move readers/writers to new structures after verification.
+4. **Observe:** keep old structures throughout the rollback window, monitoring remaining dependencies.
+5. **Contract:** drop old structures after proving neither runtime nor rollback requires them.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A[Schema cũ + ứng dụng cũ] --> B[EXPAND: thêm cấu trúc mới]
-    B --> C[Deploy code tương thích cả hai]
-    C --> D[Backfill và đối soát]
-    D --> E[SWITCH: chuyển đọc/ghi sang mới]
-    E --> F[OBSERVE: giữ schema cũ trong rollback window]
-    F --> G{Đủ điều kiện contract?}
-    G -->|Chưa| H[Giữ schema cũ, tiếp tục quan sát]
+    A[Old schema + old app] --> B[EXPAND: add new structures]
+    B --> C[Deploy code compatible with both]
+    C --> D[Backfill and reconcile]
+    D --> E[SWITCH: move reads/writes to new]
+    E --> F[OBSERVE: keep old schema during rollback window]
+    F --> G{Contract conditions met?}
+    G -->|Not yet| H[Keep old schema, continue observing]
     H --> F
-    G -->|Đạt| I[CONTRACT: xóa schema cũ]
-    I --> J[Theo dõi hậu migration]
+    G -->|Passed| I[CONTRACT: drop old schema]
+    I --> J[Monitor post-migration]
 ```
 
-Các bước này thường nằm trong nhiều release hoặc migration riêng. Không gộp expand và contract vào cùng một lần deploy nếu cần hỗ trợ coexistence hoặc rollback.
+These steps typically span multiple releases or separate migrations. Never merge expand and contract into a single deploy when coexistence or rollback support is required.
 
-### 3.2. Vì sao cần code tương thích trung gian?
+### 3.2. Why Is Intermediate Compatible Code Needed?
 
-Code trung gian tạo cầu nối giữa schema cũ và mới. Nó có thể:
+Intermediate code bridges old and new schemas. It can:
 
-- Đọc được cả hai cột hoặc format.
-- Ghi đồng thời hai nơi trong thời gian chuyển đổi, nếu có consistency rule.
-- Đọc từ cột mới sau khi backfill hoàn tất.
-- Giữ cột cũ được cập nhật cho phiên bản stable còn khả năng rollback.
-- Tắt đường ghi cũ trước khi contract.
+- Read both columns or formats.
+- Write to both places during transition when consistency rules exist.
+- Read from the new column once backfill finishes.
+- Keep the old column updated for stable versions still eligible for rollback.
+- Disable the old write path prior to Contract.
 
-Code trung gian cần được kiểm thử với schema trước expand và schema sau expand. Nếu code chỉ chạy được khi cả hai cột đều có, nó không thể được triển khai trước migration expand.
+Intermediate code must be tested against both pre-expand and post-expand schemas. If the code only runs when both columns exist, it cannot deploy before the Expand migration.
 
-### 3.3. Không xóa schema trong migration expand
+### 3.3. Do Not Delete Schema in an Expand Migration
 
-Một migration expand nên chủ yếu thêm cấu trúc, không phá hợp đồng hiện tại:
+An Expand migration should primarily add structures without breaking existing contracts:
 
-- Thêm cột mới nullable hoặc có default phù hợp.
-- Thêm bảng mới.
-- Thêm index theo cách giảm lock nếu database hỗ trợ.
-- Thêm constraint ở trạng thái chưa validate nếu phù hợp với engine.
-- Thêm view/function mới trong khi giữ interface cũ.
-- Thêm metadata/schema version cần cho code mới.
+- Add new nullable columns or columns with suitable defaults.
+- Add new tables.
+- Add indexes using lock-minimizing methods if supported by the database.
+- Add constraints in an unvalidated state if appropriate for the engine.
+- Add new views/functions while preserving old interfaces.
+- Add metadata/schema versions required by new code.
 
-Tránh đổi tên hoặc drop cột cũ ngay khi thêm cột mới. Đổi tên trực tiếp thường phá code cũ đang chạy và làm rollback không còn đơn giản.
+Avoid renaming or dropping old columns when adding new columns. Direct renames immediately break running old code and complicate code rollbacks.
 
-## 4. Ma trận tương thích ứng dụng và schema
+## 4. Application and Schema Compatibility Matrix
 
-Trước khi rollout, phải biết mỗi phiên bản ứng dụng có thể hoạt động trên mỗi trạng thái schema nào.
+Before rollout, know which application version works on each schema state.
 
-### 4.1. Ma trận cơ bản
+### 4.1. Basic Matrix
 
-| Ứng dụng | Schema cũ | Schema đã expand | Schema sau contract |
+| Application | Old schema | Expanded schema | Post-contract schema |
 |---|---|---|---|
-| App v1 | Hoạt động | Phải giữ tương thích | Có thể lỗi nếu cột/bảng cũ đã bị xóa |
-| App bridge v1.5 | Hoạt động nếu code hỗ trợ | Đọc/ghi theo bridge logic | Phụ thuộc việc đã bỏ đường cũ |
-| App v2 | Có thể không biết cấu trúc mới | Hoạt động sau migration/backfill | Hoạt động theo schema mới |
-| Worker v1 | Có thể hoạt động | Phải kiểm tra message/schema và query | Có thể lỗi nếu còn dùng cấu trúc cũ |
-| Worker v2 | Có thể cần schema expand | Hoạt động sau kiểm thử | Hoạt động theo contract mới |
+| App v1 | Works | Must remain compatible | May error if old columns/tables dropped |
+| Bridge app v1.5 | Works if code supports | Reads/writes per bridge logic | Depends on whether old paths were removed |
+| App v2 | May not know new structures | Works post-migration/backfill | Works on new schema |
+| Worker v1 | Works | Must verify messages/schemas and queries | May error if still using old structures |
+| Worker v2 | May need expanded schema | Works after testing | Works on new contract |
 
-Điền ma trận theo code thật. Không mặc định ứng dụng v1 có thể chạy trên schema đã expand nếu migration thêm constraint, đổi default hoặc trigger làm thay đổi hành vi.
+Fill the matrix from actual code. Never assume app v1 runs on an expanded schema if the migration added constraints, altered defaults, or introduced triggers changing behavior.
 
-### 4.2. Trạng thái tương thích phải được ghi rõ
+### 4.2. Compatibility State Must Be Explicitly Documented
 
-Một release record nên trả lời:
+A release record should answer:
 
-- App v1 có chạy được sau migration expand không?
-- App bridge có thể rollback về app v1 không?
-- App v2 có thể chạy khi backfill chưa hoàn tất không?
-- Worker cũ có đọc được dữ liệu do app mới ghi không?
-- Sau khi contract, release nào còn có thể triển khai?
-- Có cần rollback schema hay chỉ rollback code/config?
+- Does App v1 still run after the Expand migration?
+- Can the bridge app roll back to App v1?
+- Can App v2 run before backfill completes?
+- Can old workers read data written by the new app?
+- After Contract, which releases remain deployable?
+- Is schema rollback required, or only code/config rollback?
 
-Nếu câu trả lời chưa rõ, chưa nên thực hiện bước contract.
+If answers are unclear, do not proceed with Contract.
 
-### 4.3. Tách code rollback khỏi schema rollback
+### 4.3. Separating Code Rollback from Schema Rollback
 
-Rollback code thường là triển khai lại image/config cũ. Rollback schema có thể yêu cầu biến đổi dữ liệu ngược, khôi phục backup hoặc chạy migration bù.
+Code rollback typically redeploys an old image/config. Schema rollback may require reverse data transforms, backup restores, or compensating migrations.
 
-Hai việc không tương đương:
+The two are not equivalent:
 
-- Rollback code không tự đưa database về schema cũ.
-- Rollback schema không tự khôi phục các giá trị đã bị xóa hoặc ghi đè.
-- Backup có thể phục hồi toàn bộ database về một thời điểm, nhưng có thể làm mất các giao dịch mới hơn nếu không có PITR/replay.
-- Một migration drop column có thể không thể đảo ngược nếu dữ liệu trong cột không còn.
+- Rolling back code does not automatically revert the database to the old schema.
+- Rolling back schema does not automatically restore deleted or overwritten values.
+- Backups can restore the entire database to a point in time, yet may lose newer transactions without PITR/replay.
+- A `DROP COLUMN` migration may be irreversible once column data is gone.
 
-Vì vậy, thiết kế tốt ưu tiên schema expand có tính tương thích để rollback code không cần rollback database ngay lập tức.
+Good design therefore prioritizes compatible schema expansion so code rollback does not require immediate database rollback.
 
-## 5. Ví dụ: đổi cột full_name thành display_name
+## 5. Example: Changing `full_name` to `display_name`
 
-### 5.1. Trạng thái ban đầu
+### 5.1. Initial State
 
-Bảng `customers` hiện có:
+Table `customers` currently has:
 
 ```sql
 CREATE TABLE customers (
@@ -203,38 +203,38 @@ CREATE TABLE customers (
 );
 ```
 
-Ứng dụng v1 đọc và ghi cột `full_name`. Mục tiêu là chuyển sang `display_name` để chuẩn hóa semantics và chuẩn bị hỗ trợ nhiều trường tên khác nhau.
+Application v1 reads and writes `full_name`. The goal is migrating to `display_name` to standardize semantics and support multiple name fields.
 
-Không nên thực hiện ngay:
+Do not immediately execute:
 
 ```sql
 ALTER TABLE customers RENAME COLUMN full_name TO display_name;
 ```
 
-Đổi tên trực tiếp có thể làm mọi Pod v1 lỗi khi query `full_name`. Một rollback code v1 cũng sẽ thất bại vì cột cũ không còn.
+Direct renaming breaks every v1 Pod querying `full_name`. Rolling back code to v1 will also fail because the old column is gone.
 
-### 5.2. Giai đoạn 1 — Expand
+### 5.2. Phase 1 — Expand
 
-Thêm cột mới, giữ cột cũ:
+Add the new column, keep the old column:
 
 ```sql
 ALTER TABLE customers
 ADD COLUMN display_name VARCHAR(200);
 ```
 
-Ở giai đoạn này:
+At this phase:
 
-- App v1 tiếp tục đọc/ghi `full_name`.
-- App bridge được chuẩn bị để hiểu cả hai cột.
-- Cột mới chưa được xem là đầy đủ dữ liệu.
-- Chưa xóa hoặc đổi tên cột cũ.
-- Kiểm tra lock, dung lượng và tác động của DDL trên database engine thực tế.
+- App v1 continues reading/writing `full_name`.
+- Bridge app is prepared to understand both columns.
+- The new column is not yet considered fully populated.
+- The old column is neither dropped nor renamed.
+- Check locks, disk space, and DDL impact on the actual database engine.
 
-Nếu cần index hoặc constraint cho cột mới, tạo riêng theo cách phù hợp với engine và workload. Không áp constraint bắt buộc trước khi backfill dữ liệu hiện hữu.
+If indexes or constraints are needed for the new column, add them separately using methods suited to the engine and workload. Do not enforce mandatory constraints before backfilling existing data.
 
-### 5.3. Giai đoạn 2 — Deploy bridge code
+### 5.3. Phase 2 — Deploy Bridge Code
 
-Bridge code có thể đọc cột mới nếu có, nếu chưa thì fallback sang cột cũ. Khi ghi, trong giai đoạn chuyển đổi có thể duy trì cả hai cột:
+Bridge code reads the new column if populated, falling back to the old column otherwise. On writes, during transition it can maintain both columns:
 
 ```sql
 UPDATE customers
@@ -243,13 +243,13 @@ SET full_name = :name,
 WHERE id = :id;
 ```
 
-Ví dụ trên chỉ minh họa một câu lệnh cùng transaction cho cùng database. Nếu dữ liệu được ghi qua nhiều hệ thống hoặc event, cần thiết kế outbox, retry, idempotency và reconciliation; hai thao tác ghi độc lập không tự động nguyên tử.
+This snippet illustrates a single statement inside one transaction on the same database. If data is written across multiple systems or events, design outboxes, retries, idempotency, and reconciliation; two separate writes are not automatically atomic.
 
-Bridge code phải được triển khai tới mọi instance có thể ghi dữ liệu trước khi bắt đầu backfill nếu cần bảo đảm các bản ghi mới không tạo ra khoảng trống.
+Bridge code must deploy to every instance able to write data before starting backfill if new records must not create gaps.
 
-### 5.4. Giai đoạn 3 — Backfill dữ liệu cũ
+### 5.4. Phase 3 — Backfill Historical Data
 
-Chuyển dữ liệu từ `full_name` sang `display_name` theo batch:
+Copy data from `full_name` to `display_name` in batches:
 
 ```sql
 UPDATE customers
@@ -257,9 +257,9 @@ SET display_name = full_name
 WHERE display_name IS NULL;
 ```
 
-Câu lệnh đơn giản này có thể cập nhật lượng dữ liệu lớn trong một transaction. Với bảng lớn, nên chia batch theo primary key hoặc range, commit từng phần và lưu checkpoint.
+This simple statement could update massive data in one transaction. For large tables, split into batches by primary key or range, commit incrementally, and save checkpoints.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```text
 last_id = checkpoint.load("customers_display_name")
@@ -284,21 +284,21 @@ while true:
     throttle_if_database_is_busy()
 ```
 
-Cần xử lý ghi đồng thời. Nếu một customer được cập nhật tên trong lúc backfill, không để job ghi đè giá trị mới bằng giá trị cũ đã đọc trước đó. Có thể dùng conditional update, row version, timestamp hoặc transaction phù hợp.
+Handle concurrent writes. If a customer's name is updated during backfill, prevent the job from overwriting the newer value with a stale value read earlier. Use conditional updates, row versions, timestamps, or appropriate transactions.
 
-### 5.5. Giai đoạn 4 — Đối soát
+### 5.5. Phase 4 — Reconciliation
 
-Sau backfill, xác nhận:
+After backfill, confirm:
 
-- Không còn bản ghi cần chuyển nhưng `display_name` vẫn null.
-- Giá trị hai cột khớp theo quy tắc chuyển đổi.
-- Các bản ghi mới được bridge code ghi đúng cả hai nơi.
-- Không có lỗi/timeout hoặc lock contention tăng bất thường.
-- Read replica và CDC đã bắt kịp.
-- Query thực tế có thể đọc cột mới.
-- Các consumer ngoài ứng dụng cũng đã được cập nhật.
+- No records requiring migration still have a null `display_name`.
+- Values across both columns match per conversion rules.
+- New records written by bridge code populate both places accurately.
+- No abnormal spikes in errors, timeouts, or lock contention.
+- Read replicas and CDC have caught up.
+- Live queries can read the new column.
+- External consumers outside the app are updated.
 
-Ví dụ truy vấn đếm dữ liệu còn thiếu:
+Example query counting missing values:
 
 ```sql
 SELECT COUNT(*) AS missing_display_name
@@ -306,7 +306,7 @@ FROM customers
 WHERE display_name IS NULL;
 ```
 
-Ví dụ so sánh dữ liệu, cần điều chỉnh biểu thức theo semantics thực tế:
+Example data comparison, adjusting the expression to real semantics:
 
 ```sql
 SELECT COUNT(*) AS mismatch_count
@@ -314,58 +314,58 @@ FROM customers
 WHERE display_name IS DISTINCT FROM full_name;
 ```
 
-Không dùng phép so sánh đơn giản nếu quá trình chuyển đổi có chuẩn hóa, trim, Unicode normalization hoặc quy tắc nghiệp vụ khác. Khi đó phải so sánh qua cùng một hàm chuyển đổi đã được kiểm thử.
+Do not use simple equality if conversion applies normalization, trimming, Unicode normalization, or other business rules. Compare through the same tested transformation function instead.
 
-### 5.6. Giai đoạn 5 — Switch reader và writer
+### 5.6. Phase 5 — Switch Readers and Writers
 
-Sau khi backfill và đối soát đạt:
+Once backfill and reconciliation pass:
 
-1. Chuyển reader sang `display_name`.
-2. Giữ fallback đọc `full_name` trong thời gian cần thiết nếu dữ liệu thiếu hoặc rollback vẫn yêu cầu.
-3. Tiếp tục dual-write có kiểm soát để app v1 còn có thể đọc khi rollback.
-4. Theo dõi query, error, null rate và business flow.
-5. Chỉ dừng ghi `full_name` sau khi không còn app/worker cũ cần nó và rollback window đã được quyết định đóng.
+1. Switch readers to `display_name`.
+2. Keep fallback reads on `full_name` as long as needed for missing data or rollback safety.
+3. Continue controlled dual-writes so app v1 can still read on rollback.
+4. Monitor queries, errors, null rates, and business flows.
+5. Stop writing `full_name` only after no old apps/workers need it and closing the rollback window is approved.
 
-### 5.7. Giai đoạn 6 — Contract
+### 5.7. Phase 6 — Contract
 
-Sau khi đủ điều kiện, phát hành migration riêng để xóa cột cũ:
+Once conditions pass, release a separate migration to drop the old column:
 
 ```sql
 ALTER TABLE customers
 DROP COLUMN full_name;
 ```
 
-Đây là thao tác phá hủy dữ liệu trong cột cũ. Trước khi chạy phải có phê duyệt, backup/restore strategy, xác nhận không còn reader/writer cũ và đánh giá lock/replication impact.
+This destroys data in the old column. Before running, obtain approval, confirm a backup/restore strategy, verify zero remaining old readers/writers, and assess lock/replication impact.
 
-Sau contract, app v1 không còn là phương án rollback hợp lệ nếu nó cần `full_name`. Muốn quay lại hành vi cũ có thể phải forward fix hoặc khôi phục dữ liệu/schema bằng một quy trình riêng.
+After Contract, app v1 is no longer a valid rollback target if it needs `full_name`. Reverting to old behavior may require forward fixes or data/schema restoration via a dedicated procedure.
 
-## 6. Thiết kế backfill an toàn
+## 6. Designing Safe Backfills
 
-### 6.1. Backfill phải idempotent
+### 6.1. Backfills Must Be Idempotent
 
-Job có thể bị dừng giữa chừng do deploy, node restart, timeout hoặc database failover. Khi chạy lại, nó không nên tạo dữ liệu sai hoặc ghi đè cập nhật mới.
+Jobs can stop midway due to deploys, node restarts, timeouts, or database failovers. Upon restart, they must not corrupt data or overwrite newer updates.
 
-Một job idempotent:
+An idempotent job:
 
-- Có thể chạy lại trên cùng batch mà không tạo duplicate.
-- Chỉ cập nhật bản ghi còn thiếu hoặc chưa đạt version mục tiêu.
-- Ghi checkpoint sau khi commit thành công.
-- Có thể tiếp tục từ checkpoint gần nhất.
-- Có thể xử lý một batch nhiều lần mà kết quả vẫn đúng.
-- Có thể phát hiện và sửa các bản ghi đã xử lý nhưng sau đó thay đổi.
+- Can rerun on the same batch without creating duplicates.
+- Updates only records still missing or below the target version.
+- Saves checkpoints after successful commits.
+- Can resume from the latest checkpoint.
+- Can process a batch multiple times with accurate final outcomes.
+- Can detect and fix records modified after initial processing.
 
-Không lưu checkpoint trước khi transaction batch commit. Nếu lưu checkpoint trước rồi process crash trước commit, lần chạy sau sẽ bỏ qua dữ liệu chưa cập nhật.
+Never save checkpoints before the batch transaction commits. If saved beforehand and the process crashes before commit, the next run will skip un-updated data.
 
-### 6.2. Không để backfill ghi đè cập nhật mới
+### 6.2. Preventing Backfills from Overwriting Newer Updates
 
-Ví dụ:
+Example:
 
-1. Backfill đọc `full_name = "An"`.
-2. Người dùng đổi tên thành "An Nguyen".
-3. Ứng dụng bridge ghi cả `full_name` và `display_name` thành "An Nguyen".
-4. Backfill cũ tiếp tục và ghi `display_name = "An"`.
+1. Backfill reads `full_name = "An"`.
+2. User changes name to "An Nguyen".
+3. Bridge app writes both `full_name` and `display_name` as "An Nguyen".
+4. Stale backfill proceeds and writes `display_name = "An"`.
 
-Để tránh lost update, hãy thực hiện cập nhật có điều kiện:
+To prevent lost updates, perform conditional updates:
 
 ```sql
 UPDATE customers
@@ -374,248 +374,248 @@ WHERE id = :id
   AND display_name IS NULL;
 ```
 
-Điều kiện cụ thể tùy mô hình. Có thể cần so sánh row version hoặc timestamp để chắc chắn nguồn chưa thay đổi kể từ lúc đọc.
+Exact conditions depend on the model. Comparing row versions or timestamps may be needed to ensure the source has not changed since reading.
 
-### 6.3. Batch size và throttling
+### 6.3. Batch Size and Throttling
 
-Không chọn batch size chỉ theo số hàng. Theo dõi:
+Do not choose batch sizes by row count alone. Monitor:
 
-- Lock duration và lock wait.
+- Lock duration and lock waits.
 - Transaction log/WAL/binlog growth.
 - Replication lag.
-- Database CPU, IOPS và buffer/cache pressure.
-- Query latency của ứng dụng.
-- Deadlock và retry.
-- Dung lượng disk tạm và backup.
-- Tác động lên CDC/downstream consumer.
+- Database CPU, IOPS, and buffer/cache pressure.
+- Application query latency.
+- Deadlocks and retries.
+- Temp disk and backup space.
+- Impact on CDC/downstream consumers.
 
-Có thể bắt đầu batch nhỏ, đo rồi tăng dần. Khi database có dấu hiệu quá tải, giảm tốc độ hoặc tạm dừng backfill.
+Start with small batches, measure, and scale up gradually. When the database shows overload signs, throttle down or pause backfill.
 
-### 6.4. Checkpoint và khả năng resume
+### 6.4. Checkpoints and Resumability
 
-Checkpoint nên ghi:
+Checkpoints should store:
 
 - Migration/job ID.
-- Schema target version.
-- Last processed key hoặc partition.
-- Số bản ghi thành công/thất bại.
-- Thời điểm commit cuối.
-- Batch size và throttling state.
-- Error sample có thể điều tra mà không lộ dữ liệu nhạy cảm.
+- Target schema version.
+- Last processed key or partition.
+- Succeeded/failed record counts.
+- Last commit timestamp.
+- Batch size and throttling state.
+- Investigable error samples without exposing sensitive data.
 
-Không dùng offset pagination trên bảng đang thay đổi nếu nó có thể bỏ sót hoặc xử lý lặp khó kiểm soát. Keyset pagination theo primary key ổn định thường dễ kiểm soát hơn.
+Avoid offset pagination on mutating tables if it risks skipping or duplicating rows unpredictably. Keyset pagination over a stable primary key is usually easier to control.
 
-### 6.5. Backfill và source of truth
+### 6.5. Backfill and Source of Truth
 
-Trước khi backfill, xác định cột/bảng nào là nguồn chân lý ở từng giai đoạn. Không backfill từ một replica có replication lag nếu có thể ghi dữ liệu cũ lên cấu trúc mới sau khi cập nhật mới hơn đã commit trên primary.
+Before backfilling, determine which column/table is the source of truth at each phase. Never backfill from a lagging replica if stale values could overwrite newer commits on the primary.
 
-Nếu nguồn dữ liệu có thể thay đổi liên tục, cần kết hợp:
+If source data mutates continuously, combine:
 
-- Snapshot ban đầu.
-- Change capture hoặc dual-write.
-- Reconciliation cuối.
-- Một điểm cutover rõ ràng để tránh khoảng trống giữa snapshot và thay đổi mới.
+- Initial snapshot.
+- Change capture or dual-write.
+- Final reconciliation.
+- An explicit cutover point to avoid gaps between snapshots and new mutations.
 
-## 7. DDL, lock và đặc thù database engine
+## 7. DDL, Locks, and Database Engine Specifics
 
-### 7.1. Migration nhỏ vẫn có thể gây lock lớn
+### 7.1. Small Migrations Can Still Cause Large Locks
 
-Một câu lệnh ALTER có thể cần metadata lock hoặc table lock tùy database engine, phiên bản và loại thao tác. Thời gian lock có thể tăng nếu:
+An `ALTER` statement may require metadata locks or table locks depending on database engine, version, and operation type. Lock duration can escalate if:
 
-- Transaction dài đang giữ lock.
-- Bảng lớn cần rewrite.
-- Index build không online/concurrently.
-- Có nhiều foreign key/constraint phụ thuộc.
-- Replica hoặc CDC đang chậm.
-- Workload production liên tục truy vấn bảng.
+- Long transactions hold locks.
+- Large tables require rewrites.
+- Index builds are not online/concurrent.
+- Many dependent foreign keys/constraints exist.
+- Replicas or CDC lag behind.
+- Production workloads continuously query the table.
 
-Không suy luận rằng câu lệnh ngắn sẽ chạy nhanh hoặc không gây gián đoạn. Hãy kiểm tra tài liệu engine/version và thử trên dữ liệu có quy mô tương tự.
+Never infer that a short statement runs fast or without disruption. Consult engine/version documentation and test on similarly scaled data.
 
-### 7.2. Thêm constraint sau backfill
+### 7.2. Adding Constraints After Backfill
 
-Một quy trình thường dùng là:
+A common workflow:
 
-1. Thêm cột nullable.
-2. Backfill dữ liệu.
-3. Kiểm tra không còn null hoặc dữ liệu vi phạm.
-4. Thêm constraint theo chế độ giảm tác động nếu engine hỗ trợ.
-5. Validate constraint.
-6. Chuyển code dựa trên constraint mới.
-7. Chỉ sau đó mới xem xét bỏ cột cũ.
+1. Add nullable column.
+2. Backfill data.
+3. Verify no nulls or violating records remain.
+4. Add constraints in low-impact mode if supported by the engine.
+5. Validate constraints.
+6. Switch code to rely on the new constraints.
+7. Only then consider dropping old columns.
 
-Cú pháp và mức lock khác nhau giữa PostgreSQL, MySQL, SQL Server và các dịch vụ managed. Ví dụ một số phiên bản PostgreSQL hỗ trợ thêm CHECK constraint ở trạng thái NOT VALID rồi VALIDATE riêng; điều này không đồng nghĩa mọi thao tác DDL đều không lock.
+Syntax and lock behavior differ across PostgreSQL, MySQL, SQL Server, and managed services. For instance, some PostgreSQL versions allow adding CHECK constraints as `NOT VALID` and running `VALIDATE` separately; this does not mean all DDL operations are lock-free.
 
-### 7.3. Index online/concurrently
+### 7.3. Online/Concurrent Indexing
 
-Tạo index có thể tiêu tốn I/O, CPU và ảnh hưởng replication. Một số engine hỗ trợ tạo index online hoặc concurrently với giới hạn riêng. Chú ý:
+Building indexes consumes I/O, CPU, and affects replication. Some engines support online or concurrent index creation with specific caveats. Watch out for:
 
-- Không phải mọi migration framework cho phép chạy lệnh concurrently trong transaction.
-- Index build có thể để lại index invalid khi thất bại.
-- Tên index và migration state phải được kiểm tra trước khi retry.
-- Query planner có thể chưa sử dụng index mới ngay như kỳ vọng.
-- Drop index cũng có thể cần lock hoặc ảnh hưởng query plan.
+- Not all migration frameworks allow concurrent commands inside transactions.
+- Index builds can leave invalid indexes upon failure.
+- Index names and migration state must be checked before retrying.
+- Query planners may not immediately pick up the new index as expected.
+- Dropping indexes can also require locks or alter query plans.
 
-### 7.4. Migration tool và transaction
+### 7.4. Migration Tools and Transactions
 
-Một số migration tool tự bọc mỗi migration trong transaction; một số DDL không được phép trong transaction hoặc có semantics khác. Tách migration theo mục đích:
+Some migration tools automatically wrap each migration in a transaction; certain DDLs are forbidden inside transactions or have different semantics. Split migrations by purpose:
 
 - Expand DDL.
-- Backfill job riêng.
+- Separate backfill job.
 - Constraint/index validation.
 - Switch application behavior.
 - Contract DDL.
 
-Không để một migration khổng lồ vừa thêm cột, backfill hàng triệu dòng, đổi code path và drop cột cũ. Tách bước giúp checkpoint, quan sát và rollback rõ hơn.
+Do not bundle adding a column, backfilling millions of rows, changing code paths, and dropping the old column into one giant migration. Splitting steps improves checkpointing, observability, and rollback clarity.
 
-## 8. Xác định khi nào rollback window thực sự kết thúc
+## 8. Determining When the Rollback Window Truly Ends
 
-### 8.1. Điều kiện về runtime
+### 8.1. Runtime Conditions
 
-- Không còn Pod/instance chạy app version cũ.
-- Không còn worker, cronjob, scheduled task hoặc batch cũ.
-- Không còn consumer group đọc schema cũ.
-- Không còn client nội bộ hoặc integration dùng query/contract cũ.
-- Không còn artifact cũ được phép triển khai theo rollback policy.
-- Release inventory và deployment controller xác nhận version set thực tế.
+- No Pods/instances running old app versions remain.
+- No old workers, cronjobs, scheduled tasks, or batch jobs remain.
+- No consumer groups reading old schemas remain.
+- No internal clients or integrations using old queries/contracts remain.
+- No old artifacts remain authorized for deployment under rollback policy.
+- Release inventory and deployment controllers confirm the live version set.
 
-### 8.2. Điều kiện về dữ liệu
+### 8.2. Data Conditions
 
-- Backfill hoàn tất và có checkpoint/report.
-- Null/mismatch/duplicate được xử lý.
-- Các writer mới cập nhật đúng cấu trúc mới.
-- Không còn ghi vào cột/bảng cũ trong khoảng quan sát đã định nghĩa.
-- Replication/CDC lag nằm trong ngưỡng.
-- Backup/PITR đã được xác minh theo yêu cầu.
-- Dữ liệu mới có thể được đọc bởi phiên bản stable cuối cùng.
+- Backfill completed with checkpoints/reports.
+- Nulls/mismatches/duplicates resolved.
+- New writers update new structures accurately.
+- Zero writes to old columns/tables during the defined observation window.
+- Replication/CDC lag within thresholds.
+- Backups/PITR verified per requirements.
+- New data is readable by the last stable version if still in scope.
 
-### 8.3. Điều kiện về thời gian và nghiệp vụ
+### 8.3. Timing and Business Conditions
 
-- Đã qua thời gian phát hiện lỗi trễ đã xác định.
-- Các batch/job dài nhất đã hoàn thành ít nhất một chu kỳ phù hợp.
-- Queue retention/replay không còn payload buộc phải dùng consumer cũ.
-- Đối soát nghiệp vụ đạt.
-- Chủ sở hữu dịch vụ và database phê duyệt đóng rollback window.
-- Runbook sau contract và phương án forward recovery đã sẵn sàng.
+- Defined late-fault detection window has passed.
+- Longest batch/jobs completed at least one relevant cycle.
+- Queue retention/replays hold no payloads forcing old consumers.
+- Business reconciliation passes.
+- Service and database owners approve closing the rollback window.
+- Post-contract runbooks and forward recovery plans are ready.
 
-### 8.4. Bằng chứng phải lưu
+### 8.4. Evidence to Retain
 
-Một checklist không đủ nếu chỉ đánh dấu "done". Hãy lưu:
+Checking boxes on a checklist is not enough. Retain:
 
-- Dashboard và truy vấn chứng minh không còn old read/write.
-- Release inventory theo image digest.
+- Dashboards and queries proving zero remaining old reads/writes.
+- Release inventory by image digest.
 - Worker/consumer inventory.
-- Backfill report và reconciliation result.
-- Migration ID, thời gian, người thực hiện và approval.
+- Backfill report and reconciliation results.
+- Migration ID, timestamps, executor, and approvals.
 - Backup/PITR verification.
-- DDL plan và kết quả thử trên môi trường tương đương.
-- Quyết định đóng rollback window, owner và thời điểm.
+- DDL plan and test results on an equivalent environment.
+- Decision closing the rollback window, owner, and timestamp.
 
-Không dựa vào một metric duy nhất như "traffic v1 = 0". Một job cũ có thể không nhận traffic HTTP nhưng vẫn đọc database theo lịch.
+Do not rely on a single metric like `v1 traffic = 0`. An old job may receive zero HTTP traffic while still querying the database on a schedule.
 
-## 9. Các loại thay đổi schema cần trì hoãn contract
+## 9. Schema Change Types Requiring Delayed Contract
 
-| Thay đổi | Expand | Giai đoạn tương thích | Contract chỉ khi |
+| Change | Expand | Compatibility phase | Contract only when |
 |---|---|---|---|
-| Rename column | Thêm cột mới | Dual-read/write hoặc bridge | Không còn reader/writer cột cũ |
-| Drop column | Đánh dấu deprecated, ngừng dùng | Giữ cột trong rollback window | Không còn query/consumer phụ thuộc |
-| Split table | Tạo bảng mới và quan hệ mới | Backfill, dual-write/reconcile | Tất cả code dùng bảng mới |
-| Merge table | Thêm cấu trúc đích | Copy và đối soát | Không còn reader cũ |
-| Change enum | Thêm giá trị tương thích hoặc version hóa | Reader cũ/new được kiểm chứng | Không còn consumer không hiểu giá trị cũ/mới |
-| Change data type | Thêm cột kiểu mới | Convert, validate và switch | Không còn code phụ thuộc kiểu cũ |
-| Drop index | Xác định query không còn dùng | Quan sát query plan và tải | Không còn query cần index |
-| Drop table | Chuyển read/write sang nơi mới | Giữ bảng cũ trong cửa sổ rollback | Không còn consumer, backup/retention đáp ứng |
-| Remove stored procedure/view | Tạo interface mới | Duy trì interface cũ song song | Không còn caller cũ |
+| Rename column | Add new column | Dual-read/write or bridge | No old column readers/writers remain |
+| Drop column | Mark deprecated, stop using | Keep column during rollback window | No dependent queries/consumers remain |
+| Split table | Create new tables and relations | Backfill, dual-write/reconcile | All code uses new tables |
+| Merge tables | Add target structure | Copy and reconcile | No old readers remain |
+| Change enum | Add compatible values or version | Old/new readers verified | No consumers fail on old/new values |
+| Change data type | Add column with new type | Convert, validate, and switch | No code depends on old type |
+| Drop index | Verify queries no longer use it | Observe query plans and load | No queries need the index |
+| Drop table | Move reads/writes to new target | Keep old table during rollback window | No consumers remain; backups/retention met |
+| Remove stored procedure/view | Create new interface | Maintain old interface in parallel | No old callers remain |
 
-Với các thao tác xóa dữ liệu hoặc cấu trúc không thể tái tạo, yêu cầu bằng chứng và phê duyệt cao hơn thay đổi chỉ mang tính additive.
+Operations deleting unrecoverable data or structures require stricter evidence and approvals than purely additive changes.
 
-## 10. Rollback trước và sau contract
+## 10. Rollback Before and After Contract
 
-### 10.1. Trước contract
+### 10.1. Before Contract
 
-Trước khi schema cũ bị xóa, rollback thường có thể là:
+Before old schemas are removed, rollback typically involves:
 
-1. Dừng promotion và traffic candidate.
-2. Đưa traffic về stable.
-3. Triển khai lại app image cũ.
-4. Khôi phục feature flag/config revision.
-5. Xác nhận app cũ đọc được schema hiện tại.
-6. Kiểm tra dữ liệu được ghi trong thời gian candidate hoạt động.
-7. Đối soát và phục hồi nếu có mismatch.
+1. Halting promotion and candidate traffic.
+2. Returning traffic to stable.
+3. Redeploying the old app image.
+4. Restoring feature flags/config revisions.
+5. Confirming old app reads the current schema.
+6. Inspecting data written while candidate was active.
+7. Reconciling and recovering any mismatches.
 
-Nếu expand migration chỉ thêm cột/bảng và giữ schema cũ, thường không cần chạy migration ngược để rollback code. Đây là một lợi ích lớn của expand-contract.
+If Expand migrations only added columns/tables and preserved old schemas, rolling back code usually needs no reverse migrations. This is a major advantage of expand-contract.
 
-### 10.2. Sau contract
+### 10.2. After Contract
 
-Sau khi drop schema cũ, không giả định có thể triển khai lại app cũ.
+After dropping the old schema, never assume the old app can be redeployed.
 
-Các lựa chọn:
+Options:
 
-- **Forward fix:** sửa code mới để hoạt động với schema hiện tại.
-- **Compatibility adapter:** tạo view/column/table tương thích nếu có thể khôi phục semantics.
-- **Restore/point-in-time recovery:** phục hồi dữ liệu hoặc schema từ backup/PITR, cân nhắc giao dịch phát sinh sau thời điểm backup.
-- **Rebuild dữ liệu:** tái tạo từ source of truth hoặc event log nếu đầy đủ.
-- **Compensation:** sửa trạng thái nghiệp vụ bằng giao dịch bù.
-- **Controlled maintenance:** dừng ghi, phục hồi và đối soát theo quy trình.
+- **Forward fix:** patch new code to work with the current schema.
+- **Compatibility adapter:** create compatible views/columns/tables if semantics can be restored.
+- **Restore/point-in-time recovery:** recover data or schema from backups/PITR, accounting for transactions after the backup timestamp.
+- **Data rebuild:** reconstruct from source of truth or event logs if complete.
+- **Compensation:** correct business state via compensating transactions.
+- **Controlled maintenance:** freeze writes, recover, and reconcile per procedure.
 
-Không dùng backup restore như một lệnh rollback nhanh nếu chưa biết sẽ mất giao dịch nào, ảnh hưởng replica/CDC ra sao và cần replay dữ liệu mới đến mức nào.
+Do not treat backup restore as a quick rollback command without knowing which transactions will be lost, how replicas/CDC are affected, and what replay is needed.
 
-### 10.3. Quyết định theo khả năng đảo ngược
+### 10.3. Decisions Based on Reversibility
 
-| Tình huống | Hành động ưu tiên |
+| Scenario | Preferred action |
 |---|---|
-| Code lỗi, schema cũ còn nguyên và tương thích | Rollback code |
-| Code mới lỗi nhưng đã ghi dữ liệu mới, schema cũ vẫn còn | Dừng writer, đối soát, xác định rollback có đọc được dữ liệu không |
-| Backfill chưa xong, dữ liệu cũ còn đầy đủ | Pause/resume hoặc rollback code bridge theo plan |
-| Đã drop cột cũ nhưng có thể tái tạo chính xác | Forward compatibility migration hoặc rebuild có kiểm soát |
-| Dữ liệu cũ đã mất và không tái tạo được | Incident/data recovery; không tuyên bố rollback schema đơn giản |
-| Migration có tác dụng phụ không đảo ngược | Forward fix hoặc compensation |
+| Code buggy, old schema intact and compatible | Code rollback |
+| New code buggy and wrote new data, old schema intact | Stop writers, reconcile, verify whether rollback reads data |
+| Backfill incomplete, old data intact | Pause/resume or roll back bridge code per plan |
+| Old column dropped but accurately reconstructible | Forward compatibility migration or controlled rebuild |
+| Old data lost and unreconstructible | Incident/data recovery; do not claim simple schema rollback |
+| Migration had irreversible side effects | Forward fix or compensation |
 
-## 11. Phối hợp với Rolling Update, Blue-Green và Canary
+## 11. Coordinating with Rolling Update, Blue-Green, and Canary
 
 ### 11.1. Rolling Update
 
-Trong Rolling Update, old và new Pod cùng tồn tại. Trình tự an toàn thường là:
+In Rolling Update, old and new Pods coexist. Safe sequence is typically:
 
-1. Expand schema để cả old/new code có thể chạy.
-2. Deploy bridge version tương thích.
-3. Backfill và xác minh.
-4. Chuyển reader/writer theo giai đoạn.
-5. Giữ schema cũ trong rollback window.
-6. Contract bằng một release/migration riêng.
+1. Expand schema so old/new code can run.
+2. Deploy compatible bridge version.
+3. Backfill and verify.
+4. Shift readers/writers incrementally.
+5. Retain old schema through the rollback window.
+6. Contract in a separate release/migration.
 
-Nếu drop cột trước khi old Pod bị rút hoàn toàn, request có thể lỗi trong chính quá trình rollout.
+Dropping columns before old Pods drain completely can fail live requests mid-rollout.
 
 ### 11.2. Blue-Green
 
-Blue và Green thường cùng kết nối tới database. Chuyển traffic sang Green không có nghĩa Blue không còn khả năng được dùng lại.
+Blue and Green commonly connect to a shared database. Shifting traffic to Green does not mean Blue will not be needed again.
 
-Cần:
+Requirements:
 
-- Schema expand trước khi Green phụ thuộc cấu trúc mới.
-- Xác nhận Blue vẫn chạy được trong thời gian rollback.
-- Kiểm tra dữ liệu do Green ghi có thể được Blue đọc không.
-- Giữ schema cũ cho tới khi quyết định không quay lại Blue.
-- Chỉ contract sau khi Blue bị loại khỏi phương án rollback và các consumer khác đã chuyển.
+- Expand schema before Green depends on new structures.
+- Verify Blue keeps running throughout the rollback window.
+- Verify data written by Green is readable by Blue.
+- Retain old schema until deciding not to revert to Blue.
+- Contract only after Blue is retired from rollback plans and other consumers have moved.
 
-Blue-Green ở tầng ứng dụng không tự tạo database Blue-Green. Database dùng chung cần compatibility riêng.
+Application-level Blue-Green does not automatically create Blue-Green databases. Shared databases require explicit compatibility.
 
 ### 11.3. Canary
 
-Canary có thể ghi dữ liệu mới vào database dùng chung dù chỉ nhận một tỷ lệ nhỏ traffic. Nếu schema mới không tương thích với stable, 1% traffic vẫn có thể tạo dữ liệu khiến 99% stable lỗi.
+Canary can write new data into a shared database even with a tiny traffic slice. If the new schema is incompatible with stable, 1% traffic can still produce records that break 99% stable traffic.
 
-Trước Canary:
+Before Canary:
 
 - Expand schema.
-- Đảm bảo stable có thể đọc dữ liệu candidate ghi hoặc candidate dùng namespace/cấu trúc riêng.
-- Theo dõi write path và data correctness theo version.
-- Có cách ngừng writer mới ngay khi pause/rollback.
-- Không drop schema cũ khi Canary vừa đạt 100%; chờ rollback window và điều kiện contract.
+- Ensure stable can read candidate-written data or isolate candidate to separate namespaces/structures.
+- Monitor write paths and data correctness per version.
+- Have a way to halt new writers immediately upon pause/rollback.
+- Do not drop old schemas when Canary hits 100%; wait for the rollback window and contract criteria.
 
-### 11.4. Database migration không nên bị buộc vào một bước traffic switch
+### 11.4. Database Migrations Must Not Be Tied to a Single Traffic Switch
 
-Traffic switch có thể đảo nhanh; dữ liệu thường không. Hãy tách migration có tính phá hủy khỏi thao tác chuyển traffic để có thể giữ code rollback mà không cần chạy DDL ngược trong lúc incident.
+Traffic switches reverse fast; data usually does not. Decouple destructive migrations from traffic switching so code rollback works without running reverse DDL during an incident.
 
-## 12. Ví dụ pipeline: giữ schema cũ qua rollback window
+## 12. Pipeline Example: Retaining Old Schema Past the Rollback Window
 
 Pseudocode:
 
@@ -650,11 +650,11 @@ else:
     block_contract()
 ```
 
-Đây là pseudocode diễn giải policy. Pipeline thật cần có state persistence, retry an toàn, approval cho bước phá hủy và kiểm tra live inventory trước khi chạy contract.
+This pseudocode expresses policy. Real pipelines require persistent state, safe retries, approvals for destructive steps, and live inventory checks before running Contract.
 
-### 12.1. Tách migration thành artifact riêng
+### 12.1. Separating Migrations into Independent Artifacts
 
-Một release manifest có thể ghi:
+A release manifest might declare:
 
 ```yaml
 release:
@@ -677,141 +677,140 @@ release:
     rollback_window_closed: false
 ```
 
-Các digest và trạng thái chỉ là minh họa. Manifest cần được sinh từ artifact và trạng thái thực tế, không hard-code kết quả kiểm tra. Trường `no_legacy_writes` và `rollback_window_closed` phải được xác minh bằng telemetry/inventory và approval tương ứng.
+Digests and states are illustrative. Manifests must be generated from real artifacts and live state, never hardcoded check results. `no_legacy_writes` and `rollback_window_closed` must be verified via telemetry/inventory and corresponding approvals.
 
-## 13. Monitoring và cảnh báo trong rollback window
+## 13. Monitoring and Alerting During the Rollback Window
 
-Theo dõi ở cả application và database:
+Monitor both application and database layers:
 
-| Tín hiệu | Vì sao cần |
+| Signal | Why it is needed |
 |---|---|
-| Query tới cột/bảng cũ | Phát hiện reader còn phụ thuộc |
-| Write vào cột/bảng cũ | Phát hiện writer chưa được chuyển |
-| Null rate ở cột mới | Phát hiện backfill hoặc dual-write thiếu |
-| Mismatch giữa cũ và mới | Xác nhận correctness |
-| Backfill progress/checkpoint | Biết job còn bao nhiêu dữ liệu |
-| Lock wait/deadlock | Phát hiện migration ảnh hưởng workload |
-| Replication/CDC lag | Biết dữ liệu đã lan tới consumer/replica chưa |
-| Consumer lag/DLQ | Phát hiện worker chưa hiểu schema/message |
-| App version inventory | Phát hiện instance cũ còn chạy |
-| Migration duration/error | Theo dõi DDL/backfill |
-| Restore/PITR readiness | Xác nhận có phương án phục hồi |
-| Business reconciliation | Xác nhận nghiệp vụ cuối cùng đúng |
+| Queries to old columns/tables | Detects still-dependent readers |
+| Writes to old columns/tables | Detects unmigrated writers |
+| Null rate on new column | Detects incomplete backfill or dual-write |
+| Mismatches between old and new | Confirms correctness |
+| Backfill progress/checkpoints | Tracks remaining data |
+| Lock waits/deadlocks | Detects migration impacting workload |
+| Replication/CDC lag | Confirms data reached consumers/replicas |
+| Consumer lag/DLQ | Detects workers failing on schema/messages |
+| App version inventory | Detects lingering old instances |
+| Migration duration/errors | Tracks DDL/backfill execution |
+| Restore/PITR readiness | Confirms recovery readiness |
+| Business reconciliation | Confirms final business accuracy |
 
-Một số database không cung cấp metric đơn giản để biết query nào đọc một cột cụ thể. Có thể cần query audit, application instrumentation, query logs, dependency scan hoặc thời gian quan sát sau khi đã deploy code không còn tham chiếu cột cũ.
+Some databases lack simple metrics showing which queries read a specific column. Query audits, app instrumentation, query logs, dependency scans, or observation windows after deploying code free of old-column references may be needed.
 
-Không xem "không thấy query trong 5 phút" là bằng chứng đủ nếu job chạy theo ngày hoặc tháng. Thời gian quan sát phải bao phủ chu kỳ sử dụng liên quan.
+Never treat "no queries seen for 5 minutes" as sufficient proof if jobs run daily or monthly. Observation must cover relevant usage cycles.
 
-## 14. Runbook đóng rollback window và thực hiện contract
+## 14. Runbook for Closing the Rollback Window and Executing Contract
 
-### Trước khi đóng rollback window
+### Before Closing the Rollback Window
 
-1. Xác nhận release stable cuối cùng và image digest.
-2. Kiểm tra mọi Deployment, StatefulSet, worker, CronJob và external consumer.
-3. Kiểm tra queue retention, replay policy và batch schedule.
-4. Xác nhận app/worker cũ không còn đọc hoặc ghi schema cũ.
-5. Xác nhận backfill hoàn tất và reconciliation đạt.
-6. Kiểm tra replication/CDC lag và trạng thái replica.
-7. Xác nhận dữ liệu mới có thể được stable version cuối cùng đọc.
-8. Kiểm tra backup/PITR và thử restore theo mức yêu cầu.
-9. Xác nhận không còn incident hoặc metric chưa giải thích.
-10. Nhận approval từ owner dịch vụ, database và release.
+1. Confirm the last stable release and image digest.
+2. Check all Deployments, StatefulSets, workers, CronJobs, and external consumers.
+3. Check queue retention, replay policies, and batch schedules.
+4. Confirm old apps/workers no longer read or write old schema.
+5. Confirm backfill finished and reconciliation passed.
+6. Check replication/CDC lag and replica status.
+7. Confirm new data can be read by the last stable version.
+8. Verify backups/PITR and test restores as required.
+9. Confirm zero open incidents or unexplained metrics.
+10. Obtain approvals from service, database, and release owners.
 
-### Khi chạy contract
+### During Contract Execution
 
-1. Dùng migration riêng có ID và checksum.
-2. Kiểm tra DDL plan, lock và timeout.
-3. Chạy trong change window phù hợp nếu cần.
-4. Theo dõi lock wait, query latency, replication và error.
-5. Dừng nếu vượt ngưỡng hoặc phát hiện consumer cũ.
-6. Ghi lại kết quả, thời gian, actor và schema version.
-7. Xác minh ứng dụng mới hoạt động sau khi schema cũ bị xóa.
+1. Use a separate migration with ID and checksum.
+2. Check DDL plan, locks, and timeouts.
+3. Run within an appropriate change window if needed.
+4. Monitor lock waits, query latency, replication, and errors.
+5. Stop if thresholds breach or old consumers appear.
+6. Record result, timestamp, actor, and schema version.
+7. Verify the new application operates cleanly after old schema removal.
 
-### Sau contract
+### After Contract
 
-- Cập nhật release inventory và schema version.
-- Đánh dấu artifact cũ không còn là rollback target.
-- Dọn code compatibility cũ trong release riêng nếu chưa được dọn.
-- Theo dõi query/error và business metrics.
-- Lưu bằng chứng migration, approval và backup.
-- Cập nhật runbook phục hồi theo schema mới.
+- Update release inventory and schema version.
+- Mark old artifacts as no longer valid rollback targets.
+- Remove old compatibility code in a separate release if not yet cleaned up.
+- Monitor queries/errors and business metrics.
+- Archive migration evidence, approvals, and backups.
+- Update recovery runbooks for the new schema.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-1. **Drop column ngay sau khi deploy code mới.** Old Pod/worker hoặc rollback vẫn có thể cần cột; trì hoãn contract.
-2. **Coi 100% traffic mới là hết rollback window.** Batch, queue, external client và lỗi trễ có thể còn phụ thuộc.
-3. **Rename column trực tiếp.** Code cũ lỗi ngay; dùng add-new/copy/switch/drop-later.
-4. **Backfill một transaction khổng lồ.** Tăng lock, WAL/binlog và replication lag; chia batch, checkpoint, throttle.
-5. **Backfill không idempotent.** Job retry tạo dữ liệu sai hoặc duplicate; thiết kế điều kiện cập nhật và resume.
-6. **Backfill ghi đè update mới.** Dữ liệu vừa cập nhật bị thay bằng snapshot cũ; dùng conditional update/version check.
-7. **Dual-write không có consistency strategy.** Một bên thành công, một bên thất bại; dùng transaction/outbox/reconciliation phù hợp.
-8. **Chỉ kiểm tra null count.** Giá trị có thể không null nhưng sai semantics; kiểm tra mismatch và business invariants.
-9. **Không tính worker/queue.** Message cũ có thể được replay sau khi contract; tính queue retention và consumer inventory.
-10. **Rollback code nhưng quên dữ liệu đã ghi.** App cũ có thể đọc schema nhưng hiểu sai nội dung; xác minh data compatibility.
-11. **Giả định backup đồng nghĩa rollback tức thời.** Restore có thể mất giao dịch mới và cần replay; diễn tập PITR.
-12. **Gộp expand và contract vào một migration.** Không có thời gian coexistence; tách migration.
-13. **Không đánh giá DDL lock.** ALTER/DROP có thể gây gián đoạn; kiểm tra engine/version và workload.
-14. **Không có owner phê duyệt contract.** Bước phá hủy chạy tự động khi điều kiện chưa đạt; yêu cầu approval và evidence.
-15. **Xóa code cũ trước khi đóng rollback window.** Có schema nhưng không còn code bridge để phục hồi; giữ artifact tương thích.
-16. **Không cập nhật runbook sau contract.** Đội trực vẫn triển khai image cũ và gây incident; cập nhật rollback target.
+1. **Dropping columns right after deploying new code.** Old Pods/workers or rollbacks may still need the column; delay Contract.
+2. **Treating 100% new traffic as the end of the rollback window.** Batches, queues, external clients, and late faults may still depend on it.
+3. **Renaming columns directly.** Old code breaks immediately; use add-new/copy/switch/drop-later.
+4. **Backfilling in one huge transaction.** Spikes locks, WAL/binlog, and replication lag; batch, checkpoint, and throttle.
+5. **Non-idempotent backfills.** Job retries corrupt data or create duplicates; design conditional updates and resume.
+6. **Backfill overwriting newer updates.** Freshly updated values get replaced by stale snapshots; use conditional updates/version checks.
+7. **Dual-write without a consistency strategy.** One side succeeds, the other fails; use appropriate transactions/outbox/reconciliation.
+8. **Checking null counts only.** Non-null values can still be semantically wrong; check mismatches and business invariants.
+9. **Ignoring workers/queues.** Old messages can replay post-Contract; account for queue retention and consumer inventory.
+10. **Rolling back code while forgetting written data.** Old apps may read the schema yet misinterpret content; verify data compatibility.
+11. **Assuming backups equal instant rollback.** Restores can lose newer transactions and need replay; rehearse PITR.
+12. **Merging expand and contract into one migration.** Leaves no coexistence period; split migrations.
+13. **Failing to evaluate DDL locks.** ALTER/DROP can cause outages; check engine/version and workload.
+14. **No owner approval for Contract.** Destructive steps auto-run prematurely; require approval and evidence.
+15. **Deleting old code before closing the rollback window.** Schema exists without bridge code to recover; keep compatible artifacts.
+16. **Not updating runbooks post-Contract.** On-call deploys old images and triggers incidents; update rollback targets.
 
-## 16. Checklist quyết định có thể xóa schema cũ hay chưa
+## 16. Checklist for Deciding Whether Old Schema Can Be Removed
 
-| Câu hỏi | Điều kiện đạt |
+| Question | Passing condition |
 |---|---|
-| Có còn instance chạy code cũ? | Không còn theo live inventory |
-| Có còn worker/CronJob cũ? | Không còn job hoặc consumer dùng schema cũ |
-| Có còn message cần consumer cũ? | Queue/replay window đã được xử lý |
-| Backfill đã xong? | Checkpoint hoàn tất, không có batch lỗi chưa xử lý |
-| Dữ liệu đã đối soát? | Null/mismatch/business invariants đạt |
-| Có còn old writer? | Không có write vào cấu trúc cũ trong chu kỳ đủ dài |
-| Có còn old reader? | Query/audit/instrumentation không còn phụ thuộc |
-| Stable rollback target có cần schema cũ? | Rollback window đã chính thức đóng |
-| Replica/CDC đã bắt kịp? | Lag nằm trong giới hạn và consumer tương thích |
-| Backup/PITR đã kiểm chứng? | Restore path và replay được xác nhận |
-| DDL đã đánh giá? | Lock, duration, replication và resource budget rõ |
-| Có approval? | Owner service/database/release đồng ý |
-| Có phương án sau contract? | Forward fix/restore/rebuild đã được xác định |
+| Are instances running old code still up? | None per live inventory |
+| Are old workers/CronJobs still running? | No jobs or consumers using old schema |
+| Are messages needing old consumers left? | Queue/replay windows cleared |
+| Is backfill complete? | Checkpoints finished, no unresolved failing batches |
+| Is data reconciled? | Nulls/mismatches/business invariants pass |
+| Are old writers still active? | Zero writes to old structures over a sufficient cycle |
+| Are old readers still active? | Queries/audits/instrumentation show no dependency |
+| Does the stable rollback target need old schema? | Rollback window officially closed |
+| Have replicas/CDC caught up? | Lag within bounds and consumers compatible |
+| Are backups/PITR verified? | Restore path and replay confirmed |
+| Has DDL been assessed? | Locks, duration, replication, and resource budgets clear |
+| Are approvals granted? | Service/database/release owners agree |
+| Does a post-contract plan exist? | Forward fix/restore/rebuild defined |
 
-Nếu bất kỳ điều kiện quan trọng nào chưa đạt hoặc chưa có bằng chứng, giữ schema cũ và tiếp tục quan sát. Chi phí giữ một cột thêm trong thời gian ngắn thường thấp hơn rủi ro mất khả năng rollback hoặc làm hỏng dữ liệu production.
+If any critical condition fails or lacks evidence, keep the old schema and continue observing. The short-term cost of keeping an extra column is usually far lower than losing rollback capability or corrupting production data.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Vì sao không nên xóa cột cũ ngay sau khi 100% traffic đã chuyển sang code mới?
+**Question 1.** Why shouldn't an old column be dropped immediately once 100% of traffic switches to new code?
 
-*Gợi ý trả lời:* Có thể còn worker, batch, client hoặc release cũ cần cột đó; lỗi trễ có thể xuất hiện sau traffic switch. Rollback window phải kết thúc và mọi dependency phải được xác minh trước contract.
+*Suggested answer:* Old workers, batches, clients, or rollback releases may still need that column; late bugs can appear after traffic switching. The rollback window must close and all dependencies must be verified before Contract.
 
-**Câu 2.** Expand-contract gồm những bước chính nào?
+**Question 2.** What are the main steps of expand-contract?
 
-*Gợi ý trả lời:* Expand cấu trúc mới; migrate/backfill; switch reader/writer; observe trong rollback window; contract xóa cấu trúc cũ khi đủ điều kiện.
+*Suggested answer:* Expand new structures; migrate/backfill; switch readers/writers; observe during the rollback window; contract to drop old structures once conditions pass.
 
-**Câu 3.** Vì sao rollback code không đồng nghĩa rollback database?
+**Question 3.** Why does code rollback not equal database rollback?
 
-*Gợi ý trả lời:* Code rollback chỉ đổi binary/config. Dữ liệu/schema có thể đã thay đổi hoặc mất; cần bảo đảm schema còn tương thích hoặc có kế hoạch phục hồi/forward fix.
+*Suggested answer:* Code rollback only changes binaries/config. Data/schema may have changed or been lost; you must ensure schema compatibility remains or have recovery/forward-fix plans.
 
-**Câu 4.** App mới đã đọc cột mới, nhưng app cũ vẫn có thể được triển khai lại. Có thể dừng ghi cột cũ không?
+**Question 4.** The new app reads the new column, yet the old app might still be redeployed. Can writes to the old column stop?
 
-*Gợi ý trả lời:* Chỉ khi đã quyết định không còn rollback về app cũ hoặc có cách tái tạo dữ liệu cũ chính xác. Nếu rollback target còn cần cột cũ, phải giữ dữ liệu tương thích.
+*Suggested answer:* Only after deciding never to roll back to the old app or having a way to accurately reconstruct old data. If rollback targets still need the old column, keep compatible data.
 
-**Câu 5.** Vì sao backfill cần checkpoint và idempotency?
+**Question 5.** Why do backfills need checkpoints and idempotency?
 
-*Gợi ý trả lời:* Job có thể dừng giữa chừng và cần chạy lại mà không bỏ sót, duplicate hoặc ghi đè dữ liệu mới. Checkpoint phải được lưu sau commit.
+*Suggested answer:* Jobs can stop midway and must rerun without skipping rows, duplicating records, or overwriting newer data. Checkpoints must save after commits.
 
-**Câu 6.** Có thể dùng thời gian không thấy old query trong vài phút làm điều kiện drop không?
+**Question 6.** Can a few minutes without seeing old queries justify dropping a column?
 
-*Gợi ý trả lời:* Không nếu còn batch/job định kỳ hoặc consumer ít hoạt động. Cửa sổ quan sát phải bao phủ chu kỳ sử dụng và có thêm inventory/telemetry.
+*Suggested answer:* No, if periodic batches/jobs or low-frequency consumers exist. Observation windows must span usage cycles alongside inventory and telemetry.
 
-**Câu 7.** Sau khi đã drop cột cũ, phát hiện code mới lỗi nghiêm trọng. Có nên triển khai ngay app cũ?
+**Question 7.** After dropping the old column, a severe bug is found in new code. Should the old app be deployed immediately?
 
-*Gợi ý trả lời:* Không nếu app cũ cần cột đã bị xóa. Cần forward fix, adapter, rebuild hoặc restore/PITR theo kế hoạch; đánh giá tác động giao dịch phát sinh sau backup.
+*Suggested answer:* No, if the old app requires the dropped column. Use forward fixes, adapters, rebuilds, or planned restore/PITR; evaluate transactions occurring after the backup.
 
-**Câu 8.** Canary chỉ nhận 1% traffic nhưng vẫn có thể gây lỗi cho toàn hệ thống database như thế nào?
+**Question 8.** How can a Canary receiving just 1% traffic still break the entire database system?
 
-*Gợi ý trả lời:* Canary có thể ghi schema/data không tương thích vào bảng dùng chung hoặc tạo lock/DDL/backfill tải lớn. Tỷ lệ traffic không giới hạn tác động của migration dùng chung.
+*Suggested answer:* Canary can write incompatible schema/data to shared tables or trigger heavy locks/DDL/backfills. Traffic percentage does not isolate shared migration impact.
 
-## Kết luận
+## Conclusion
 
-Trì hoãn xóa schema cũ là một phần thiết yếu của triển khai an toàn khi ứng dụng, worker và consumer có thể chạy lệch phiên bản. Hãy dùng **expand-contract**, giữ code tương thích trong thời gian chuyển đổi, backfill theo batch có checkpoint, đối soát dữ liệu và theo dõi mọi reader/writer còn dùng cấu trúc cũ.
+Delaying old schema removal is essential for safe deployments whenever applications, workers, and consumers can run skewed versions. Use **expand-contract**, keep compatible code during transition, run checkpointed batched backfills, reconcile data, and monitor all readers/writers still touching old structures.
 
-Chỉ thực hiện contract sau khi rollback window đã chính thức đóng, version inventory không còn phụ thuộc cũ, queue/batch đã qua chu kỳ cần thiết, dữ liệu mới đạt kiểm tra và phương án phục hồi đã được xác minh. Sau khi xóa schema cũ, hãy coi đó là một ranh giới thay đổi khả năng rollback: nếu code cũ không còn chạy được, phục hồi phải theo forward fix, adapter, rebuild hoặc restore có kiểm soát.
-
+Execute Contract only after the rollback window officially closes, version inventory shows no old dependencies, queues/batches complete necessary cycles, new data passes verification, and recovery plans are validated. Treat dropping the old schema as a boundary changing rollback capability: once old code can no longer run, recovery must follow forward fixes, adapters, rebuilds, or controlled restores.

@@ -1,90 +1,90 @@
-# Hành vi đóng kết nối khi giao dịch chưa kết thúc trong JDBC
+# Connection Closing Behavior When a Transaction Is Unfinished in JDBC
 
-## 1. Vì sao `Connection.close()` không phải là lệnh kết thúc giao dịch?
+## 1. Why Is `Connection.close()` Not a Command to End a Transaction?
 
-Trong chương **Vòng đời tài nguyên**, cần phân biệt hai thao tác thường xuất hiện cạnh nhau:
+In the **Resource Lifecycle** chapter, two operations that often appear side by side must be distinguished:
 
-- **Kết thúc giao dịch:** xác nhận thay đổi bằng `commit()` hoặc hoàn tác bằng `rollback()`.
-- **Kết thúc thời gian sử dụng kết nối:** gọi `close()` để giải phóng tài nguyên hoặc trả kết nối về pool.
+- **Ending a transaction:** confirming changes with `commit()` or undoing them with `rollback()`.
+- **Ending connection usage:** calling `close()` to release resources or return the connection to a pool.
 
-**JDBC (Java Database Connectivity)** là API của Java để làm việc với cơ sở dữ liệu quan hệ. Giao diện `java.sql.Connection` chứa cả các phương thức giao dịch lẫn phương thức quản lý tài nguyên, nhưng **đóng kết nối không đồng nghĩa với chủ động commit hay rollback**.
+**JDBC (Java Database Connectivity)** is Java's API for working with relational databases. The `java.sql.Connection` interface contains both transaction methods and resource management methods, yet **closing a connection does not mean proactively committing or rolling back**.
 
-Ví dụ, một ứng dụng chuyển tiền thực hiện hai câu SQL:
+For example, a money transfer application executes two SQL statements:
 
 ~~~sql
 UPDATE account SET balance = balance - 100 WHERE id = 1;
 UPDATE account SET balance = balance + 100 WHERE id = 2;
 ~~~
 
-Nếu ứng dụng chỉ thực thi câu lệnh thứ nhất rồi đóng kết nối khi giao dịch chưa kết thúc, số dư cuối cùng sẽ phụ thuộc vào cách driver, cơ sở dữ liệu và lớp quản lý kết nối xử lý giao dịch còn mở. Đây là lỗi có thể làm sai dữ liệu nghiệp vụ, đặc biệt khi thao tác ghi gồm nhiều bước.
+If the application executes only the first statement and then closes the connection while the transaction is unfinished, the final balances depend on how the driver, database, and connection management layer handle an open transaction. This is a bug that can corrupt business data, especially when a write operation has multiple steps.
 
-**Quy tắc cần nhớ:** với một **giao dịch JDBC cục bộ** do ứng dụng quản lý, hãy quyết định `commit()` hoặc `rollback()` một cách tường minh **trước** khi `close()`.
+**Rule to remember:** with an application-managed **local JDBC transaction**, explicitly decide `commit()` or `rollback()` **before** calling `close()`.
 
-## 2. Ngữ nghĩa `close()` khi còn giao dịch hoạt động
+## 2. `close()` Semantics While a Transaction Is Active
 
-Theo hợp đồng của `java.sql.Connection.close()`, ứng dụng được khuyến nghị mạnh mẽ thực hiện `commit` hoặc `rollback` trước khi đóng kết nối có giao dịch đang hoạt động. **Nếu gọi `close()` trong khi giao dịch chưa kết thúc, kết quả được xác định bởi cách triển khai** (*implementation-defined*), không có một quy tắc chung “JDBC luôn rollback”.
+According to the `java.sql.Connection.close()` contract, applications are strongly recommended to perform `commit` or `rollback` before closing a connection that has an active transaction. **If `close()` is called while a transaction is unfinished, the outcome is implementation-defined**—there is no universal rule saying "JDBC always rolls back."
 
-Điều này có những hệ quả trực tiếp:
+This has direct consequences:
 
-| Tình huống | Điều có thể khẳng định theo cách sử dụng JDBC đúng |
+| Situation | What can be asserted under proper JDBC usage |
 | --- | --- |
-| `autoCommit=false`, đã thực thi `UPDATE`, chưa `commit/rollback`, gọi `close()` | **Không được dựa vào một kết quả chung**; cần xem hợp đồng driver, DBMS và pool. |
-| `autoCommit=false`, gọi `commit()` thành công rồi `close()` | Giao dịch đã được yêu cầu xác nhận xong trước khi giải phóng kết nối. |
-| `autoCommit=false`, gọi `rollback()` thành công rồi `close()` | Các thay đổi chưa commit của giao dịch đã được yêu cầu hoàn tác trước khi giải phóng kết nối. |
-| `autoCommit=true`, câu lệnh đã hoàn tất và tự commit theo ngữ nghĩa JDBC | Không có giao dịch ghi thủ công còn mở chỉ vì ứng dụng chưa gọi `commit()`. |
-| `close()` trên handle của connection pool | Thường trả handle về pool; cách xử lý giao dịch chưa kết thúc phụ thuộc pool/driver. |
+| `autoCommit=false`, `UPDATE` executed, no `commit/rollback` yet, `close()` called | **Do not rely on a single universal outcome**; inspect the driver, DBMS, and pool contracts. |
+| `autoCommit=false`, `commit()` succeeds, then `close()` | The transaction was requested to confirm before releasing the connection. |
+| `autoCommit=false`, `rollback()` succeeds, then `close()` | Uncommitted changes in the transaction were requested to undo before releasing the connection. |
+| `autoCommit=true`, statement completed and auto-committed per JDBC semantics | There is no manual write transaction left open merely because the application did not call `commit()`. |
+| `close()` on a connection pool handle | Normally returns the handle to the pool; handling of unfinished transactions depends on the pool/driver. |
 
-Một số hệ thống sẽ rollback giao dịch còn mở khi phiên vật lý bị đóng; một số pool chủ động rollback trước khi trả kết nối cho lượt mượn tiếp theo; một số hoàn cảnh khác có thể gây lỗi hoặc có quy tắc riêng. **Không dùng các hành vi quan sát được ở một môi trường làm bảo đảm cho mọi JDBC driver.**
+Some systems roll back open transactions when the physical session is closed; some pools proactively roll back before lending the connection to the next borrower; other circumstances may throw errors or follow specific rules. **Do not treat behavior observed in one environment as a guarantee across all JDBC drivers.**
 
-### `isClosed()` không cho biết giao dịch đã commit hay chưa
+### `isClosed()` does not indicate whether the transaction committed
 
-Sau khi đóng thành công, `connection.isClosed()` thường trả `true` cho đối tượng kết nối đó. Giá trị này chỉ phản ánh **trạng thái đóng của handle JDBC**; nó không trả lời được số tiền đã được commit, rollback hay giao dịch trước đó có kết quả không xác định.
+After closing successfully, `connection.isClosed()` normally returns `true` for that connection object. This value reflects only **the closed state of the JDBC handle**; it cannot answer whether money was committed, rolled back, or whether the previous transaction had an undetermined outcome.
 
-Tương tự, `isValid(timeout)` dùng để xác minh kết nối hiện có khả năng sử dụng hay không, không phải cách xác nhận giao dịch đã commit.
+Similarly, `isValid(timeout)` verifies whether the connection is currently usable, not whether a transaction was committed.
 
-## 3. Hiểu ranh giới giao dịch qua `autoCommit`
+## 3. Understanding Transaction Boundaries via `autoCommit`
 
-Thông thường, một kết nối JDBC mới có `autoCommit=true`. Ở chế độ này, từng câu lệnh SQL được commit tự động khi **câu lệnh hoàn tất** theo quy tắc JDBC. Với truy vấn trả `ResultSet`, trạng thái hoàn tất có thể liên quan đến việc tiêu thụ hoặc đóng kết quả; không nên đồng nhất “đã gọi `executeQuery()`” với “mọi tài nguyên và giao dịch đã hoàn tất”.
+Typically, a new JDBC connection has `autoCommit=true`. In this mode, each SQL statement is committed automatically when **the statement completes** per JDBC rules. For queries returning a `ResultSet`, completion may involve consuming or closing the result; do not equate "called `executeQuery()`" with "all resources and the transaction have completed."
 
-Khi ứng dụng chuyển sang:
+When the application switches to:
 
 ~~~java
 connection.setAutoCommit(false);
 ~~~
 
-ứng dụng bắt đầu **tự điều khiển ranh giới giao dịch**: các câu lệnh tiếp theo trên cùng `Connection` thuộc giao dịch hiện tại cho đến khi có `commit()` hoặc `rollback()`. Sau khi một giao dịch kết thúc, câu lệnh tiếp theo trên kết nối đó có thể bắt đầu giao dịch mới.
+the application begins **controlling transaction boundaries itself**: subsequent statements on the same `Connection` belong to the current transaction until `commit()` or `rollback()` occurs. Once one transaction ends, the next statement on that connection can start a new transaction.
 
 ~~~mermaid
 flowchart TD
-    A["Lấy Connection đang rảnh"] --> B["setAutoCommit(false)"]
+    A["Obtain an idle Connection"] --> B["setAutoCommit(false)"]
     B --> C["UPDATE A"]
     C --> D["UPDATE B"]
-    D --> E{"Toàn bộ nghiệp vụ thành công?"}
-    E -->|Có| F["commit()"]
-    E -->|Không| G["rollback()"]
-    F --> H["Khôi phục trạng thái kết nối nếu cần"]
+    D --> E{"Did the whole business flow succeed?"}
+    E -->|Yes| F["commit()"]
+    E -->|No| G["rollback()"]
+    F --> H["Restore connection state if needed"]
     G --> H
-    H --> I["close() / trả kết nối về pool"]
+    H --> I["close() / return connection to pool"]
 ~~~
 
-Một nhầm lẫn nguy hiểm là nghĩ rằng có thể gọi `connection.setAutoCommit(true)` thay cho rollback. **Khi đổi chế độ auto-commit từ `false` sang `true`, JDBC quy định giao dịch hiện tại được commit.** Vì vậy:
+A dangerous misconception is thinking you can call `connection.setAutoCommit(true)` instead of rolling back. **When switching auto-commit mode from `false` to `true`, JDBC specifies that the current transaction is committed.** Therefore:
 
 ~~~java
 connection.setAutoCommit(false);
 updateAccount(connection);
 
-// Không làm điều này để "dọn trạng thái" khi chưa quyết định giao dịch:
-connection.setAutoCommit(true); // Có thể commit thay đổi đang chờ.
+// Do not do this to "clean state" without deciding the transaction:
+connection.setAutoCommit(true); // May commit pending changes.
 ~~~
 
-Nếu muốn hoàn tác, hãy gọi `rollback()` **trước** khi khôi phục `autoCommit=true`.
+If you want to undo changes, call `rollback()` **before** restoring `autoCommit=true`.
 
-## 4. Ví dụ sai: để `try-with-resources` tự quyết định hậu quả giao dịch
+## 4. Bad Example: Letting `try-with-resources` Decide Transaction Outcome
 
-`try-with-resources` của Java tự gọi `close()` khi rời khối, kể cả khi có ngoại lệ. Nó **không tự chèn lời gọi `rollback()` theo ý nghĩa nghiệp vụ**.
+Java's `try-with-resources` automatically calls `close()` when leaving the block, even when exceptions occur. It **does not automatically insert a `rollback()` call according to business intent**.
 
 ~~~java
-// Ví dụ cần tránh: SQL được thực thi nhưng không có commit/rollback rõ ràng.
+// Example to avoid: SQL is executed without explicit commit/rollback.
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
@@ -95,18 +95,18 @@ try (Connection connection = dataSource.getConnection()) {
         ps.executeUpdate();
     }
 
-    // Nếu phương thức kết thúc ở đây, try-with-resources gọi close().
-    // Giao dịch vẫn chưa được kết thúc bằng commit()/rollback().
+    // If the method ends here, try-with-resources calls close().
+    // The transaction has still not been ended via commit()/rollback().
 }
 ~~~
 
-Vấn đề không nằm ở `try-with-resources`: cơ chế này rất hữu ích để bảo đảm đóng tài nguyên. Vấn đề là **thiếu quyết định giao dịch trước khi đóng**. Nếu phần mềm chỉ chạy đúng ở môi trường mà pool tự rollback, lỗi có thể lộ ra khi đổi pool, driver hoặc cấu hình.
+The issue is not `try-with-resources`: that mechanism is very useful for ensuring resources are closed. The issue is **missing a transaction decision before closing**. If software only works in an environment where the pool automatically rolls back, bugs may surface when switching pools, drivers, or configuration.
 
-Một lỗi khác là nghĩ rằng đóng `PreparedStatement` cũng kết thúc giao dịch. `PreparedStatement.close()` chỉ giải phóng tài nguyên câu lệnh; nó **không thay thế** `Connection.commit()` hoặc `Connection.rollback()`.
+Another mistake is thinking closing `PreparedStatement` also ends the transaction. `PreparedStatement.close()` only releases statement resources; it **does not replace** `Connection.commit()` or `Connection.rollback()`.
 
-## 5. Ví dụ đúng: commit hoặc rollback trước khi đóng kết nối
+## 5. Good Example: Commit or Roll Back Before Closing the Connection
 
-Giả sử dùng một cơ sở dữ liệu quan hệ hỗ trợ giao dịch cho bảng `account`:
+Suppose you use a relational database supporting transactions for table `account`:
 
 ~~~sql
 CREATE TABLE account (
@@ -116,7 +116,7 @@ CREATE TABLE account (
 );
 ~~~
 
-Ví dụ Java sử dụng `DataSource` (được cấu hình từ trước) và một kết nối duy nhất để chuyển tiền. Hai DAO helper dùng **chính `Connection` của service**; chỉ service quyết định thời điểm kết thúc giao dịch.
+This Java example uses a pre-configured `DataSource` and a single connection to transfer money. Both DAO helpers use **the service's exact `Connection`**; only the service decides when the transaction ends.
 
 ~~~java
 import java.math.BigDecimal;
@@ -135,14 +135,14 @@ public final class TransferService {
     public void transfer(long fromId, long toId, BigDecimal amount)
             throws SQLException {
         if (amount == null || amount.signum() <= 0 || fromId == toId) {
-            throw new IllegalArgumentException("Thông tin chuyển tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer information");
         }
 
-        // Điều kiện của ví dụ: DataSource trả kết nối mới được mượn,
-        // không có giao dịch đang hoạt động và autoCommit=true.
+        // Example precondition: DataSource returns a newly borrowed connection
+        // with no active transaction and autoCommit=true.
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
-                throw new SQLException("Cần Connection đang bật autoCommit");
+                throw new SQLException("Requires Connection with autoCommit enabled");
             }
 
             connection.setAutoCommit(false);
@@ -163,13 +163,13 @@ public final class TransferService {
                 }
                 throw failure;
             } finally {
-                // Chỉ khôi phục khi commit/rollback đã kết thúc giao dịch.
-                // Nếu rollback thất bại, tránh đổi autoCommit gây commit ngầm.
+                // Only restore when commit/rollback has ended the transaction.
+                // If rollback failed, avoid toggling autoCommit which causes implicit commit.
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
                 }
             }
-        } // close() sau khi giao dịch đã được quyết định rõ ràng.
+        } // close() runs after the transaction has been explicitly decided.
     }
 
     private static void debit(Connection connection, long id,
@@ -182,7 +182,7 @@ public final class TransferService {
             ps.setBigDecimal(3, amount);
             if (ps.executeUpdate() != 1) {
                 throw new SQLException(
-                        "Tài khoản nguồn không tồn tại hoặc không đủ tiền");
+                        "Source account does not exist or insufficient funds");
             }
         }
     }
@@ -194,32 +194,32 @@ public final class TransferService {
             ps.setBigDecimal(1, amount);
             ps.setLong(2, id);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Tài khoản đích không tồn tại");
+                throw new SQLException("Destination account does not exist");
             }
         }
     }
 }
 ~~~
 
-### Đọc luồng thành công
+### Reading the success flow
 
-1. Service xác minh đầu vào, mượn một `Connection` đang rảnh.
-2. Gọi `setAutoCommit(false)` để tự quản lý giao dịch.
-3. Trừ tiền và cộng tiền bằng `PreparedStatement` tạo trên **cùng kết nối**.
-4. Chỉ khi cả hai câu SQL thành công, gọi `commit()`.
-5. Sau khi commit thành công, khôi phục `autoCommit=true` rồi đóng/trả kết nối.
+1. The service validates inputs and borrows an available `Connection`.
+2. Calls `setAutoCommit(false)` to manage the transaction manually.
+3. Debits and credits using `PreparedStatement`s created on **the same connection**.
+4. Only when both SQL statements succeed, calls `commit()`.
+5. After `commit()` succeeds, restores `autoCommit=true` and closes/returns the connection.
 
-### Đọc luồng thất bại
+### Reading the failure flow
 
-Giả sử đã trừ tiền khỏi A, nhưng bước cộng B phát hiện tài khoản đích không tồn tại. Phương thức helper ném `SQLException`, service cố gắng gọi `rollback()`; khi rollback thành công, các thay đổi chưa commit của giao dịch được hoàn tác. Sau đó mới khôi phục trạng thái kết nối và để `try-with-resources` gọi `close()`.
+Suppose A was debited, but crediting B discovers the destination account does not exist. The helper throws `SQLException`, and the service attempts `rollback()`; when rollback succeeds, uncommitted changes of the transaction are undone. Only then is the connection state restored and `try-with-resources` calls `close()`.
 
-Nếu rollback thất bại, **trạng thái giao dịch có thể không xác định**. Trong ví dụ, `transactionEnded` không được đặt thành `true` khi rollback thất bại, nên không bật `autoCommit=true` một cách mù quáng. `close()` vẫn diễn ra để giải phóng handle; với hệ thống thực tế, pool phải có chính sách loại bỏ hoặc xử lý kết nối không an toàn. Vì kết quả của việc đóng kết nối còn giao dịch lỗi là không portable, phải giữ và xử lý lỗi rollback, không tự tuyên bố đã hoàn tác thành công.
+If rollback fails, **the transaction state may be undetermined**. In the example, `transactionEnded` is not set to `true` when rollback fails, so it does not blindly enable `autoCommit=true`. `close()` still runs to release the handle; in real systems, the pool must have a policy to evict or handle unsafe connections. Because the outcome of closing a connection with a failed transaction is not portable, you must preserve and handle the rollback error rather than claiming the undo succeeded.
 
-**Giới hạn quan trọng:** nếu `commit()` báo lỗi do mất kết nối đúng thời điểm xác nhận, ứng dụng không phải lúc nào cũng biết DBMS đã commit hay chưa. Có thể thử rollback trong nhánh lỗi, nhưng rollback thất bại hoặc thành công về sau cũng không nhất thiết chứng minh giao dịch trước đó chưa từng được commit. Nghiệp vụ tiền tệ thực tế cần cơ chế đối soát, định danh yêu cầu và chống xử lý trùng khi retry.
+**Important limitation:** if `commit()` reports an error due to a connection drop right at confirmation time, the application cannot always tell whether the DBMS committed or not. You can attempt rollback in the error branch, yet a subsequent rollback failure or success does not necessarily prove the earlier transaction was never committed. Real financial operations require reconciliation, request identifiers, and duplicate-processing prevention on retries.
 
-## 6. Những trường hợp `close()` có thể xuất hiện bất ngờ
+## 6. Situations Where `close()` Can Appear Unexpectedly
 
-### 6.1. `return` hoặc ngoại lệ trong `try-with-resources`
+### 6.1. `return` or exception inside `try-with-resources`
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -227,87 +227,87 @@ try (Connection connection = dataSource.getConnection()) {
     executeUpdate(connection);
 
     if (someCondition) {
-        return; // Java vẫn gọi close() trước khi thoát phương thức.
+        return; // Java still calls close() before exiting the method.
     }
 
     connection.commit();
 }
 ~~~
 
-Nếu điều kiện đúng, phương thức trả về trước `commit()`; `close()` được gọi khi giao dịch còn mở. Hãy tổ chức mã để **mọi đường đi** (thành công, thất bại, `return` sớm) đều quyết định giao dịch trước khi rời phạm vi sở hữu kết nối.
+If the condition is true, the method returns before `commit()`; `close()` is called while the transaction is still open. Structure code so that **every path** (success, failure, early `return`) resolves the transaction before leaving connection ownership scope.
 
-Tương tự, nếu `executeUpdate()` ném ngoại lệ và ứng dụng chỉ dùng `try-with-resources` nhưng không có nhánh rollback, kết nối sẽ bị đóng trong trạng thái chưa được quyết định rõ ràng.
+Similarly, if `executeUpdate()` throws an exception and the application only uses `try-with-resources` without a rollback branch, the connection will be closed in an explicitly unresolved state.
 
-### 6.2. Ngoại lệ khi đóng tài nguyên
+### 6.2. Exceptions while closing resources
 
-`Connection.close()` có thể ném `SQLException`. Trong `try-with-resources`, nếu thân `try` đã ném một ngoại lệ và thao tác `close()` cũng ném lỗi, Java giữ ngoại lệ ban đầu làm lỗi chính và ghi lỗi đóng trong danh sách `getSuppressed()`:
+`Connection.close()` can throw `SQLException`. In `try-with-resources`, if the `try` body already threw an exception and `close()` also throws an error, Java keeps the initial exception as primary and records the close error in `getSuppressed()`:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
-    // Xử lý giao dịch có commit/rollback tường minh.
+    // Handle transaction with explicit commit/rollback.
 } catch (SQLException error) {
-    System.err.println("Lỗi chính: " + error.getMessage());
+    System.err.println("Primary error: " + error.getMessage());
     for (Throwable suppressed : error.getSuppressed()) {
-        System.err.println("Lỗi bổ sung: " + suppressed.getMessage());
+        System.err.println("Additional error: " + suppressed.getMessage());
     }
     throw error;
 }
 ~~~
 
-Cần phân biệt **lỗi rollback** do ứng dụng chủ động thêm bằng `addSuppressed()` với **lỗi đóng tài nguyên** được Java tự thêm. Cả hai đều có thể hữu ích khi truy tìm lý do kết nối hoặc giao dịch thất bại.
+Distinguish **rollback errors** intentionally added by the application via `addSuppressed()` from **resource-closing errors** automatically added by Java. Both can be helpful when tracing why a connection or transaction failed.
 
-### 6.3. DAO đóng nhầm kết nối do service quản lý
+### 6.3. DAO accidentally closing a service-managed connection
 
 ~~~java
 void updateBalance(Connection connection) throws SQLException {
-    // Sai khi caller đang sở hữu giao dịch:
+    // Wrong when the caller owns the transaction:
     try (Connection ignored = connection) {
-        // Chạy UPDATE...
-    } // Đóng luôn kết nối của caller.
+        // Run UPDATE...
+    } // Closes the caller's connection too.
 }
 ~~~
 
-Khi một service cần gọi nhiều DAO trong cùng giao dịch, **service hoặc transaction manager sở hữu kết nối**. DAO chỉ nên đóng `PreparedStatement`/`ResultSet` do mình tạo. Đóng `Connection` sớm có thể kết thúc phiên trước khi service kịp `commit()` hoặc `rollback()`.
+When a service must call multiple DAOs in the same transaction, **the service or transaction manager owns the connection**. A DAO should only close the `PreparedStatement`/`ResultSet` it created itself. Closing `Connection` early can terminate the session before the service has a chance to `commit()` or `rollback()`.
 
-### 6.4. Đóng kết nối có ResultSet hoặc Statement đang mở
+### 6.4. Closing a connection with open `ResultSet` or `Statement`
 
-Đóng kết nối thường kéo theo việc các tài nguyên gắn với nó không còn dùng được. Tuy nhiên, đóng `ResultSet` hay `Statement` **không phải** lệnh rollback cho giao dịch đang mở. Với truy vấn lớn, giữ cursor/statement mở cũng có thể giữ tài nguyên hoặc ảnh hưởng thời điểm câu lệnh được xem là hoàn tất tùy chế độ JDBC. Hãy đóng tài nguyên con đúng phạm vi, rồi kết thúc giao dịch, sau đó đóng kết nối.
+Closing a connection normally renders attached resources unusable. However, closing `ResultSet` or `Statement` is **not** a rollback command for an open transaction. For large queries, leaving cursors/statements open can also hold resources or affect when a statement is considered complete depending on JDBC mode. Close child resources in the proper scope, then finish the transaction, and then close the connection.
 
-## 7. Connection pool thay đổi ý nghĩa thao tác `close()` như thế nào?
+## 7. How Does a Connection Pool Change the Meaning of `close()`?
 
-Trong ứng dụng có pool (ví dụ sử dụng `DataSource` của thư viện quản lý kết nối), lời gọi `getConnection()` thường lấy **handle logic** đại diện cho một kết nối vật lý đang được pool quản lý.
+In applications with a pool (for instance using a connection management library's `DataSource`), calling `getConnection()` normally returns a **logical handle** representing a physical connection managed by the pool.
 
 ~~~mermaid
 flowchart LR
     A["Service"] -->|"getConnection()"| B["Connection handle"]
     B -->|"SQL / transaction"| D[("DBMS")]
     A -->|"handle.close()"| C["Connection pool"]
-    C -->|"kiểm tra / reset / cấp lại"| B
+    C -->|"validate / reset / re-issue"| B
 ~~~
 
-`Connection.close()` trên handle logic có thể trả kết nối vật lý về pool thay vì ngắt mạng. Nếu bỏ qua `commit/rollback`, một pool có thể cố gắng rollback hoặc reset trạng thái khi trả kết nối, nhưng **không nên coi hành vi này là cam kết của chuẩn JDBC cho mọi pool**.
+`Connection.close()` on a logical handle can return the physical connection to the pool rather than dropping the network socket. If `commit/rollback` is omitted, a pool may try to roll back or reset state when the connection is returned, yet **do not treat this behavior as a JDBC standard guarantee for every pool**.
 
-Một số điều cần lưu ý:
+Several things to note:
 
-| Hành vi | Ý nghĩa thực tế |
+| Behavior | Practical meaning |
 | --- | --- |
-| Đóng handle đã mượn | Kết thúc quyền sử dụng của lượt mượn hiện tại. |
-| Pool tiếp tục giữ kết nối vật lý | Tối ưu chi phí tạo kết nối mới; không có nghĩa handle cũ còn dùng được. |
-| Pool reset `autoCommit`, isolation, read-only… | Giúp lượt mượn tiếp theo có trạng thái kỳ vọng; cấu hình/cơ chế cụ thể phụ thuộc pool. |
-| Pool phát hiện giao dịch hoặc kết nối lỗi | Có thể rollback, đóng vật lý hoặc loại bỏ kết nối; cần theo dõi chính sách và metric pool. |
+| Closing the borrowed handle | Ends usage rights for the current borrow lease. |
+| Pool keeps the physical connection | Optimizes the cost of creating new connections; does not mean the old handle remains usable. |
+| Pool resets `autoCommit`, isolation, read-only... | Helps the next borrow start with expected state; exact config/mechanism depends on the pool. |
+| Pool detects faulty transaction or connection | May roll back, physically close, or evict the connection; monitor pool policies and metrics. |
 
-**Điểm đặc biệt nguy hiểm:** tự gọi `setAutoCommit(true)` để “reset” một kết nối trước khi rollback có thể **commit các thay đổi chưa hoàn tất**. Kể cả pool có chức năng tự reset trạng thái, ứng dụng vẫn phải kết thúc giao dịch chủ động.
+**Particularly dangerous pitfall:** calling `setAutoCommit(true)` yourself to "reset" a connection before rolling back can **commit unfinished changes**. Even if a pool has automatic state-reset features, the application must still finish transactions proactively.
 
-Nếu rollback thất bại vì sự cố mạng, một pool tốt cần nhận diện hoặc loại bỏ kết nối lỗi. Chi tiết API để loại bỏ kết nối (evict, invalidate, mark broken) tùy thư viện, nên không thể đưa ra một lời gọi chung cho mọi `DataSource`.
+If rollback fails due to a network failure, a good pool must detect or evict the broken connection. API details for discarding a connection (evict, invalidate, mark broken) vary by library, so no single universal call applies to every `DataSource`.
 
-## 8. Khi framework quản lý giao dịch
+## 8. When a Framework Manages Transactions
 
-Trong môi trường có transaction manager (ví dụ Spring `@Transactional`, JTA hoặc container quản lý giao dịch), **chủ sở hữu giao dịch có thể không phải phương thức DAO**. Framework thường chịu trách nhiệm nhận diện ranh giới giao dịch, xác nhận hoặc hoàn tác, rồi dọn các tài nguyên được quản lý.
+In environments with a transaction manager (such as Spring `@Transactional`, JTA, or a container-managed transaction), **the transaction owner may not be the DAO method**. The framework typically takes responsibility for identifying transaction boundaries, committing or rolling back, and then cleaning up managed resources.
 
-Ví dụ về **ý nghĩa kiến trúc**:
+Example of **architectural intent**:
 
 ~~~java
-// Mã khái niệm khi dùng transaction manager phù hợp.
+// Conceptual code when using an appropriate transaction manager.
 @Transactional
 public void changeBalances(long fromId, long toId, BigDecimal amount) {
     accountRepository.debit(fromId, amount);
@@ -315,43 +315,43 @@ public void changeBalances(long fromId, long toId, BigDecimal amount) {
 }
 ~~~
 
-Trong kiểu kiến trúc này, repository phải sử dụng cơ chế lấy kết nối **tham gia cùng transaction manager**. Nếu DAO tự tạo kết nối ngoài ngữ cảnh đó hoặc tự đóng/commit một kết nối do framework đang sở hữu, hoạt động có thể thoát khỏi giao dịch dự kiến.
+In this architecture, repositories must use a connection-acquisition mechanism **that participates in the same transaction manager**. If a DAO creates its own connection outside that context or closes/commits a framework-owned connection itself, operations may fall outside the intended transaction.
 
-Đừng áp dụng máy móc ví dụ `Connection.commit/rollback` thủ công cho kết nối mà JTA/container đang điều phối: một số thao tác giao dịch cục bộ trên kết nối được quản lý có thể không hợp lệ hoặc tạo xung đột. Hãy tuân theo hợp đồng của framework và API truy cập dữ liệu tương ứng.
+Do not mechanically apply manual `Connection.commit/rollback` examples to connections coordinated by JTA/container: some local transaction operations on a managed connection may be invalid or cause conflicts. Follow your framework's contract and its corresponding data-access APIs.
 
-## 9. Cách xử lý khi commit hoặc rollback gặp lỗi
+## 9. How to Handle Errors During Commit or Rollback
 
-Một nguyên tắc quan trọng là **phân biệt kết quả đã xác định và kết quả chưa xác định**:
+An important principle is to **distinguish determined outcomes from undetermined outcomes**:
 
-| Sự kiện | Điều ứng dụng có thể kết luận |
+| Event | What the application can conclude |
 | --- | --- |
-| `commit()` trả về bình thường | Driver báo giao dịch đã commit thành công. |
-| `rollback()` trả về bình thường trước khi có commit thành công | Driver báo giao dịch hiện tại đã rollback. |
-| `rollback()` ném `SQLException` | **Không được kết luận** các thay đổi đã được hoàn tác. |
-| `commit()` ném `SQLException` khi mất kết nối | Có thể không biết DBMS đã commit hay chưa; cần đối soát tùy nghiệp vụ. |
-| `close()` trả về bình thường sau giao dịch còn mở | Chỉ biết thao tác đóng hoàn tất theo driver/pool; không suy ra giao dịch đã rollback. |
+| `commit()` returns normally | Driver reports the transaction committed successfully. |
+| `rollback()` returns normally before a successful commit | Driver reports the current transaction rolled back. |
+| `rollback()` throws `SQLException` | **Cannot conclude** changes were undone. |
+| `commit()` throws `SQLException` on connection loss | May not know whether the DBMS committed or not; reconcile per business rules. |
+| `close()` returns normally after an open transaction | Only know close completed per driver/pool; do not deduce the transaction rolled back. |
 
-Không nên retry **mù quáng** một giao dịch ghi chỉ vì `commit()` báo lỗi. Ví dụ với thanh toán hoặc chuyển tiền, DBMS có thể đã commit nhưng phản hồi không tới được ứng dụng. Nếu gửi lại yêu cầu thiếu idempotency, hệ thống có thể ghi trùng.
+Do not **blindly** retry a write transaction simply because `commit()` reported an error. For example, in payments or money transfers, the DBMS may have committed while the response never reached the application. Resending a request without idempotency can cause duplicate writes.
 
-Đối với nhiều tình huống, hành vi xử lý hợp lý là:
+For many scenarios, reasonable handling is:
 
-1. Ghi log đủ `SQLState`, mã lỗi và chuỗi nguyên nhân, nhưng tránh ghi bí mật hoặc dữ liệu nhạy cảm.
-2. Giữ cả lỗi rollback và lỗi đóng kết nối bằng `addSuppressed()`/`getSuppressed()` hoặc cách xử lý ngoại lệ tương đương.
-3. Để pool/transaction manager xử lý việc loại bỏ kết nối không còn đáng tin cậy.
-4. Chỉ quyết định retry sau khi biết loại lỗi, tính lặp lại an toàn và cách xác minh trạng thái nghiệp vụ.
+1. Log sufficient `SQLState`, error codes, and cause chains, while avoiding logging secrets or sensitive data.
+2. Preserve both rollback errors and connection-close errors via `addSuppressed()`/`getSuppressed()` or equivalent exception handling.
+3. Let the pool/transaction manager handle evicting unreliable connections.
+4. Decide to retry only after knowing the error type, safe repeatability, and how to verify business state.
 
-## 10. Thực hành kiểm chứng với hệ quản trị đang dùng
+## 10. Hands-On Verification with Your DBMS
 
-Ví dụ minh họa dưới đây hữu ích để **quan sát** hành vi, nhưng không dùng làm cơ sở cho một thiết kế phụ thuộc vào rollback tự động:
+The following illustrative exercise is useful for **observing** behavior, not as the basis for a design depending on automatic rollback:
 
-1. Tạo bảng thử nghiệm và một bản ghi với số dư ban đầu xác định.
-2. Lấy `Connection` A, gọi `setAutoCommit(false)` rồi cập nhật bản ghi; chưa `commit()`.
-3. Dùng `Connection` B đọc dữ liệu và ghi nhận điều quan sát được (có thể bị chờ khóa, thấy giá trị cũ hoặc khác tùy isolation/DBMS).
-4. Thử gọi `A.rollback()` **rồi** `A.close()`. Kiểm tra kết quả sau khi hoàn tác.
-5. Làm lại trên dữ liệu thử nghiệm, nhưng lần này gọi `A.commit()` **rồi** `A.close()`. Kiểm tra kết quả đã lưu.
-6. Chỉ trong môi trường thử nghiệm cô lập, nếu muốn quan sát cách driver/pool xử lý giao dịch chưa kết thúc khi `close()`, dùng bảng dữ liệu không quan trọng và ghi rõ phiên bản driver, DBMS, pool. Kết quả này **không phải cam kết portable** cho môi trường khác.
+1. Create a test table and one record with a known initial balance.
+2. Acquire `Connection` A, call `setAutoCommit(false)`, and update the record; do not `commit()`.
+3. Use `Connection` B to read the data and note what is observed (may wait on a lock, see the old value, or differ depending on isolation/DBMS).
+4. Try calling `A.rollback()` **and then** `A.close()`. Check the result after undoing.
+5. Repeat on test data, this time calling `A.commit()` **and then** `A.close()`. Check the persisted result.
+6. Only in an isolated test environment, if you want to observe how your driver/pool handles an unfinished transaction on `close()`, use a non-critical table and note the exact driver, DBMS, and pool versions. This result is **not a portable guarantee** for other environments.
 
-Một bài tập lý thuyết:
+A theoretical exercise:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -361,18 +361,18 @@ updateB(connection);
 connection.close();
 ~~~
 
-**Hỏi:** sau `close()`, có thể chắc chắn `updateB` đã rollback không?
+**Question:** after `close()`, can you be certain `updateB` rolled back?
 
-**Trả lời:** Không. `updateA` đã thuộc giao dịch được commit; `updateB` thuộc một giao dịch mới, chưa có `commit/rollback` tường minh. Kết quả của giao dịch đó khi đóng kết nối phụ thuộc triển khai. Muốn hủy `updateB`, phải gọi `rollback()` trước `close()`.
+**Answer:** No. `updateA` belonged to the committed transaction; `updateB` belonged to a new transaction without an explicit `commit/rollback`. The outcome of that transaction upon closing the connection is implementation-dependent. To cancel `updateB`, you must call `rollback()` before `close()`.
 
-## 11. Checklist trước khi giải phóng `Connection`
+## 11. Checklist Before Releasing `Connection`
 
-- **Tính nguyên tử:** mọi thao tác SQL bắt buộc thành công cùng nhau có dùng cùng một `Connection` hoặc cùng ngữ cảnh transaction manager không?
-- **Kết thúc giao dịch:** mọi đường đi thành công đều gọi `commit()` đúng lúc; đường đi thất bại đều cố gắng `rollback()` và không che giấu lỗi?
-- **Thứ tự:** khi chuyển `autoCommit=false` về `true`, giao dịch đã được `commit/rollback` thành công chưa?
-- **Tài nguyên:** `ResultSet` và `PreparedStatement` do ai tạo, có được đóng đúng phạm vi không?
-- **Quyền sở hữu:** lớp đang gọi `close()` có thật sự là chủ sở hữu kết nối, hay kết nối do service/transaction manager khác quản lý?
-- **Pool:** có chính sách phát hiện và loại bỏ kết nối hỏng, khôi phục trạng thái, giới hạn thời gian mượn kết nối không?
-- **Lỗi bất thường:** nếu `commit/rollback` thất bại, ứng dụng có bảo toàn nguyên nhân, tránh kết luận sai và chống retry trùng không?
+- **Atomicity:** do all SQL operations that must succeed together use the same `Connection` or the same transaction manager context?
+- **Ending the transaction:** does every success path call `commit()` at the right time, and does every failure path attempt `rollback()` without masking errors?
+- **Order:** when switching `autoCommit=false` back to `true`, has the transaction already successfully committed/rolled back?
+- **Resources:** who creates `ResultSet` and `PreparedStatement`, and are they closed within the proper scope?
+- **Ownership:** is the class calling `close()` truly the owner of the connection, or is the connection managed by another service/transaction manager?
+- **Pool:** are there policies to detect and evict broken connections, restore state, and limit connection borrow duration?
+- **Abnormal errors:** if `commit/rollback` fails, does the application preserve the root cause, avoid false conclusions, and prevent duplicate retries?
 
-**Ghi nhớ:** `Connection.close()` giải phóng quyền sử dụng kết nối, **không phải** một cách portable để quyết định số phận giao dịch JDBC đang mở. Hãy `commit()` khi nghiệp vụ hoàn thành hoặc `rollback()` khi cần hủy, sau đó mới đóng hoặc trả kết nối về pool. `try-with-resources` đảm bảo dọn tài nguyên, còn **ứng dụng hoặc transaction manager** chịu trách nhiệm về ranh giới giao dịch.
+**Takeaway:** `Connection.close()` releases usage rights to the connection; it is **not** a portable way to decide the fate of an open JDBC transaction. Call `commit()` when business work completes or `rollback()` when cancellation is needed, and only then close or return the connection to the pool. `try-with-resources` guarantees resource cleanup, while **the application or transaction manager** is responsible for transaction boundaries.

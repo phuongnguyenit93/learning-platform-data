@@ -1,26 +1,26 @@
-# Frame EXT, cờ IGNORE và cách xử lý phần mở rộng chưa hỗ trợ
+# EXT Frame, IGNORE Flag, and Handling Unsupported Extensions
 
-RSocket định nghĩa các frame chuẩn để thiết lập kết nối, khởi tạo request, truyền payload, điều tiết luồng và báo lỗi. Khi một ứng dụng cần truyền thêm thông tin hoặc mở rộng hành vi giao thức, frame chuẩn có thể chưa đủ. **EXT (Extension) frame** cung cấp một điểm mở rộng có định danh để hai phía trao đổi dữ liệu theo một hợp đồng do extension quy định.
+RSocket defines standard frames for setting up connections, initiating requests, transferring payloads, throttling flow, and reporting errors. When an application needs to carry extra information or extend protocol behavior, standard frames may not suffice. The **EXT (Extension) frame** provides an identified extension point so both sides can exchange data under a contract defined by the extension.
 
-Điểm cần thiết kế cẩn thận là khả năng tương thích giữa các phiên bản. Một client mới có thể gửi extension mà server cũ chưa biết. Cờ **IGNORE** cho biết frame đó có thể được bỏ qua hay là yêu cầu mà bên nhận phải hiểu. Chọn đúng cờ giúp ứng dụng bổ sung tính năng mà không vô tình làm hỏng kết nối của các peer cũ.
+What requires careful design is compatibility across versions. A newer client may send an extension that an older server does not recognize. The **IGNORE** flag specifies whether that frame may be skipped or is required to be understood by the receiver. Choosing the right flag lets applications add capabilities without inadvertently breaking connections with older peers.
 
-## 1. EXT là gì và dùng khi nào?
+## 1. What Is EXT and When Is It Used?
 
-EXT là frame có mã loại `0x3F`. Nó mang một **Extended Type** để xác định ý nghĩa của phần mở rộng, cùng phần metadata và/hoặc data theo định dạng mà extension đó quy định.
+EXT is the frame with type code `0x3F`. It carries an **Extended Type** identifying the extension's meaning, along with metadata and/or data formatted per that extension's specification.
 
-EXT không phải mô hình tương tác thứ năm bên cạnh Request-Response, Fire-and-Forget, Request-Stream và Request-Channel. Nó là một loại frame ở tầng giao thức. Extension có thể gắn với toàn bộ kết nối hoặc với một stream, tùy theo Stream ID và hợp đồng của extension.
+EXT is not a fifth interaction model alongside Request-Response, Fire-and-Forget, Request-Stream, and Request-Channel. It is a protocol-layer frame type. An extension can apply to the entire connection or a specific stream, depending on Stream ID and the extension's contract.
 
-Một số trường hợp có thể cân nhắc extension:
+Cases where an extension might be considered:
 
-- Truyền một chỉ thị điều khiển riêng mà hai implementation đã thống nhất.
-- Bổ sung thông tin phục vụ một tính năng giao thức chưa có frame chuẩn tương ứng.
-- Truyền gợi ý tùy chọn để peer mới tận dụng, trong khi peer cũ vẫn có thể tiếp tục hoạt động.
+- Conveying a custom control directive agreed upon by both implementations.
+- Adding information for a protocol feature that has no matching standard frame.
+- Passing optional hints for newer peers to leverage while older peers continue operating normally.
 
-Không nên tạo EXT chỉ để thay thế metadata định tuyến, xác thực hoặc dữ liệu nghiệp vụ thông thường đã có cơ chế phù hợp. Hãy dùng extension khi cần một loại thông điệp ở tầng giao thức có định danh và ngữ nghĩa rõ ràng.
+Do not create EXT simply to replace routing metadata, authentication, or ordinary business data that already has proper mechanisms. Use an extension when you need a protocol-layer message type with an explicit identifier and clear semantics.
 
-## 2. Cấu trúc của EXT frame
+## 2. Structure of an EXT Frame
 
-Một EXT frame có cấu trúc tổng quát như sau:
+An EXT frame has the following general layout:
 
 ```text
   0                   1                   2                   3
@@ -32,78 +32,78 @@ Một EXT frame có cấu trúc tổng quát như sau:
  +-------------------------------+-------------------------------+
  |0|                     Extended Type                            |
  +---------------------------------------------------------------+
- |              Metadata Length (nếu có)                          |
+ |              Metadata Length (if present)                      |
  +---------------------------------------------------------------+
- |                 Metadata (nếu có)                              |
+ |                 Metadata (if present)                          |
  +---------------------------------------------------------------+
- |                 Data (nếu có)                                  |
+ |                 Data (if present)                              |
  +---------------------------------------------------------------+
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `Stream ID` | `0` chỉ phạm vi toàn kết nối; giá trị khác `0` gắn frame với một stream. |
-| `Frame Type` | Luôn là `0x3F` đối với EXT. |
-| `I` (Ignore) | Cho biết frame có thể được bỏ qua nếu bên nhận không hiểu hay không. |
-| `M` (Metadata) | Cho biết frame có metadata. |
-| `Extended Type` | Mã định danh extension, là số unsigned 31-bit và MUST lớn hơn `0`. |
-| `Metadata` | Phần metadata tùy chọn, được diễn giải theo hợp đồng của extension. |
-| `Data` | Phần dữ liệu tùy chọn, được diễn giải theo hợp đồng của extension. |
+| `Stream ID` | `0` indicates connection-wide scope; non-zero binds the frame to a stream. |
+| `Frame Type` | Always `0x3F` for EXT. |
+| `I` (Ignore) | Indicates whether the frame can be ignored if the receiver does not understand it. |
+| `M` (Metadata) | Indicates the frame contains metadata. |
+| `Extended Type` | Extension identifier, a 31-bit unsigned integer that MUST be greater than `0`. |
+| `Metadata` | Optional metadata section, interpreted according to the extension contract. |
+| `Data` | Optional data section, interpreted according to the extension contract. |
 
-Các trường số được mã hóa theo thứ tự byte big-endian. Bit cao nhất của trường Extended Type được dành riêng; giá trị định danh hợp lệ nằm trong phạm vi 31-bit và không được bằng `0`.
+Numeric fields are encoded in big-endian byte order. The highest bit of the Extended Type field is reserved; valid identifier values lie within the 31-bit range and must not be `0`.
 
-### 2.1. Stream ID xác định phạm vi
+### 2.1. Stream ID Determines Scope
 
-Stream ID bằng `0` biểu thị thao tác ở phạm vi kết nối. Ví dụ, extension có thể thông báo một khả năng hoặc trạng thái áp dụng cho toàn bộ phiên RSocket. Stream ID khác `0` gắn extension với một stream cụ thể, chẳng hạn bổ sung điều khiển hoặc thông tin cho phiên trao đổi dữ liệu đó.
+Stream ID `0` indicates connection-wide operation. For example, an extension might advertise a capability or state applying to the whole RSocket session. A non-zero Stream ID binds the extension to a specific stream, such as adding control signals or information for that data exchange.
 
-Hợp đồng của từng Extended Type phải quy định rõ frame được phép dùng ở phạm vi nào. Receiver cần kiểm tra Stream ID trước khi chuyển frame đến handler. Một extension dành cho kết nối không nên bị xử lý như một thông điệp nghiệp vụ của stream, và ngược lại.
+Each Extended Type's contract must specify which scopes are permitted. The receiver should validate Stream ID before dispatching the frame to a handler. A connection-level extension must not be processed as a stream business message, and vice versa.
 
-### 2.2. Metadata và Data
+### 2.2. Metadata and Data
 
-Cờ `M` chỉ nói rằng metadata có mặt; nó không mô tả ý nghĩa của metadata. Cách giải mã metadata và data thuộc về định dạng của extension cùng quy ước encoding hai bên đã thống nhất.
+The `M` flag only states that metadata is present; it does not describe what the metadata means. How metadata and data are decoded belongs to the extension's format and the encoding conventions agreed upon by both sides.
 
-Khi frame mang cả metadata và data, metadata được đặt trước data và có trường Metadata Length 24-bit để xác định ranh giới. Nếu frame chỉ mang metadata, không cần trường độ dài metadata riêng. Nếu `M` không được bật, receiver không được tự diễn giải phần data như metadata.
+When the frame carries both metadata and data, metadata precedes data and has a 24-bit Metadata Length field to mark the boundary. If the frame carries metadata only, no separate metadata length field is needed. If `M` is not set, the receiver must not interpret data bytes as metadata.
 
-Ví dụ, một extension có thể đặt phiên bản schema trong metadata và nội dung thông điệp trong data. Extension khác có thể chỉ dùng metadata. Những cách tổ chức này phải được ghi rõ trong đặc tả extension; không nên để mỗi implementation tự suy đoán.
+For instance, one extension might put a schema version in metadata and message content in data. Another extension might use metadata only. These layouts must be documented in the extension specification; never leave implementations to guess.
 
-## 3. Cờ IGNORE quyết định cách xử lý frame chưa biết
+## 3. The IGNORE Flag Governs Handling of Unknown Frames
 
-RSocket dành cờ `I` trong frame header cho khả năng mở rộng giao thức. Cờ này trả lời câu hỏi: *Nếu peer không hiểu frame này, peer có thể bỏ qua nó không?*
+RSocket dedicates the `I` flag in the frame header for protocol extensibility. This flag answers the question: *If the peer does not understand this frame, can it ignore it?*
 
-| Giá trị `I` | Ý nghĩa | Hành vi khi receiver không hiểu frame |
+| `I` value | Meaning | Behavior when receiver does not understand frame |
 |---|---|---|
-| `1` | Có thể bỏ qua (ignorable) | Receiver bỏ qua frame và tiếp tục xử lý các frame khác. |
-| `0` | Không thể bỏ qua (non-ignorable) | Receiver không thể tiếp tục như thể frame đã được xử lý. Implementation MAY gửi `ERROR[CONNECTION_ERROR]` và đóng kết nối transport. |
+| `1` | Ignorable | Receiver skips the frame and continues processing other frames. |
+| `0` | Non-ignorable | Receiver cannot proceed as if the frame were processed. Implementation MAY send `ERROR[CONNECTION_ERROR]` and close the transport connection. |
 
-Điểm khác biệt quan trọng là từ **MAY** trong đặc tả: với frame không hiểu và `I = 0`, implementation được phép gửi lỗi kết nối rồi đóng transport. Đây là hành vi xử lý lỗi được giao thức cho phép; không nên mô tả thành cam kết rằng mọi thư viện đều phải gửi đúng một phản hồi giống nhau trước khi đóng kết nối.
+An important distinction is the word **MAY** in the specification: for an unrecognized frame with `I = 0`, an implementation is permitted to send a connection error and close the transport. This is protocol-permitted error handling; do not describe it as a guarantee that every library sends the exact same response before closing the connection.
 
-`I = 1` không có nghĩa receiver phải hiểu hoặc xử lý frame. Ngược lại, nó cho phép receiver bỏ qua frame khi không hỗ trợ extension. Sender phải chấp nhận rằng một peer cũ có thể không thực hiện tác dụng tùy chọn đó.
+`I = 1` does not mean the receiver must understand or process the frame. On the contrary, it allows the receiver to ignore the frame when it lacks support for that extension. The sender must accept that an older peer may not apply that optional effect.
 
-### 3.1. Khi nào nên đặt `I = 1`?
+### 3.1. When Should `I = 1` Be Set?
 
-Đặt `I = 1` khi extension chỉ bổ sung hành vi có thể thiếu mà không làm sai kết quả nghiệp vụ cốt lõi. Ví dụ, một client mới gửi gợi ý hiển thị hoặc một thông tin tối ưu hóa cho server mới. Server cũ không hiểu extension vẫn có thể xử lý request chính theo cách thông thường.
+Set `I = 1` when the extension only adds behavior that can be omitted without breaking core business outcomes. For instance, a newer client sends a rendering hint or optimization info to a newer server. An older server that does not recognize the extension can still process the main request normally.
 
-Nếu receiver bỏ qua frame, sender không được giả định gợi ý đã được áp dụng. Nếu cần biết peer có hỗ trợ extension hay không, hãy trao đổi capability trước hoặc dùng một phản hồi ứng dụng riêng.
+If the receiver ignores the frame, the sender must not assume the hint was applied. If you need to know whether the peer supports the extension, exchange capabilities first or use a separate application-level reply.
 
-### 3.2. Khi nào nên đặt `I = 0`?
+### 3.2. When Should `I = 0` Be Set?
 
-Đặt `I = 0` khi extension mang ý nghĩa bắt buộc để tiếp tục xử lý đúng. Ví dụ, một extension định nghĩa chế độ xử lý mà nếu bỏ qua sẽ khiến hai bên hiểu khác nhau về trạng thái hoặc kết quả của thao tác.
+Set `I = 0` when the extension carries mandatory semantics needed to proceed correctly. For example, an extension defines a processing mode that, if skipped, would cause both sides to disagree on operation state or outcome.
 
-Trước khi gửi extension bắt buộc, ứng dụng nên xác nhận peer hỗ trợ Extended Type và phiên bản schema tương ứng. Nếu chưa có xác nhận, việc gửi frame `I = 0` có thể làm peer cũ phát sinh lỗi kết nối và đóng transport. Không dùng hành vi đóng kết nối như một cơ chế thương lượng tính năng thông thường.
+Before sending a mandatory extension, the application should confirm the peer supports that Extended Type and schema version. Without confirmation, sending an `I = 0` frame can cause an older peer to raise a connection error and close the transport. Do not use connection-closing behavior as a substitute for normal feature negotiation.
 
-## 4. Quy trình xử lý extension chưa hỗ trợ
+## 4. Processing Flow for Unsupported Extensions
 
-Một receiver nên xử lý EXT theo thứ tự rõ ràng:
+A receiver should process EXT in a clear order:
 
-1. **Đọc và kiểm tra frame header:** xác nhận loại frame là EXT, đọc Stream ID, cờ `I`, cờ `M` và Extended Type. Kiểm tra độ dài và cấu trúc frame theo quy tắc framing.
-2. **Tra cứu Extended Type:** tìm handler đã đăng ký cho mã extension. Không suy đoán handler từ tên class hoặc nội dung data.
-3. **Nếu có handler:** kiểm tra phạm vi Stream ID, phiên bản schema, metadata và quyền thực hiện; sau đó mới giải mã và xử lý data.
-4. **Nếu không có handler và `I = 1`:** bỏ qua toàn bộ extension frame. Có thể tăng metric hoặc ghi log ở mức phù hợp để theo dõi khả năng tương thích, nhưng không tạo tác dụng nghiệp vụ.
-5. **Nếu không có handler và `I = 0`:** xem đây là phần mở rộng bắt buộc mà receiver chưa hỗ trợ. Theo đặc tả, implementation MAY gửi `ERROR[CONNECTION_ERROR]` với Stream ID `0` và đóng transport connection.
+1. **Read and validate the frame header:** confirm frame type is EXT, read Stream ID, `I` flag, `M` flag, and Extended Type. Validate frame length and structure per framing rules.
+2. **Look up Extended Type:** find a registered handler for the extension code. Do not guess handlers from class names or data contents.
+3. **If a handler exists:** verify Stream ID scope, schema version, metadata, and execution permissions; only then decode and process data.
+4. **If no handler exists and `I = 1`:** skip the entire extension frame. You may increment a metric or log at an appropriate level to monitor compatibility, without creating business side effects.
+5. **If no handler exists and `I = 0`:** treat it as a mandatory extension unsupported by the receiver. Per the spec, the implementation MAY send `ERROR[CONNECTION_ERROR]` with Stream ID `0` and close the transport connection.
 
-Đoạn mã giả sau minh họa nhánh xử lý chính. Đây là ví dụ về cấu trúc dispatch, không phải API cụ thể của Spring Boot hay một thư viện RSocket:
+The following pseudocode illustrates the main dispatch branch. This is an example of dispatch structure, not a concrete API of Spring Boot or a specific RSocket library:
 
 ```java
 void handleExtension(ExtensionFrame frame) {
@@ -125,73 +125,73 @@ void handleExtension(ExtensionFrame frame) {
 }
 ```
 
-Trong implementation thật, bước kiểm tra cấu trúc frame phải diễn ra trước khi gọi handler. `sendConnectionError` và `closeTransport` là thao tác minh họa; cách gọi cụ thể phụ thuộc vào thư viện RSocket đang dùng. Receiver cũng cần tránh gọi handler trước khi xác thực xong phạm vi stream và quyền truy cập.
+In a real implementation, frame structural validation must happen before invoking a handler. `sendConnectionError` and `closeTransport` are illustrative operations; exact calls depend on the RSocket library in use. The receiver must also avoid invoking handlers before validating stream scope and access permissions.
 
-## 5. Thương lượng capability và thiết kế định danh extension
+## 5. Capability Negotiation and Extension Identifier Design
 
-EXT định nghĩa cách mang một Extended Type, nhưng không tự cung cấp một danh mục chung mô tả mọi extension của mọi ứng dụng. Hai peer phải chia sẻ hợp đồng cho từng mã định danh. RSocket SETUP có phần Setup Data để endpoint mô tả capability; ứng dụng cũng có thể thực hiện một bước trao đổi capability riêng sau khi kết nối được thiết lập.
+EXT defines how to carry an Extended Type, but does not itself provide a universal registry describing every extension across all applications. Both peers must share the contract for each identifier. RSocket SETUP includes Setup Data where endpoints can describe capabilities; applications can also run a dedicated capability-exchange step after the connection is established.
 
-Một hợp đồng extension nên xác định tối thiểu:
+An extension contract should specify at minimum:
 
-- **Mã Extended Type:** giá trị dương 31-bit, duy nhất trong phạm vi registry mà hai bên sử dụng.
-- **Phạm vi:** chỉ dùng với Stream ID `0`, chỉ dùng trên stream, hay được phép ở cả hai phạm vi.
-- **Ngữ nghĩa:** frame yêu cầu hành động gì, điều kiện nào làm frame hợp lệ và kết quả mong đợi là gì.
-- **Schema và encoding:** cấu trúc metadata/data, charset hoặc codec, giới hạn kích thước và cách xử lý field không nhận diện.
-- **Phiên bản:** cách nhận biết phiên bản schema, quy tắc tương thích ngược và cách nâng cấp.
-- **Chính sách IGNORE:** extension là tùy chọn hay bắt buộc đối với từng luồng nghiệp vụ.
-- **Bảo mật:** peer nào được phép gửi extension, quyền nào cần có và dữ liệu nào cần kiểm tra.
+- **Extended Type code:** positive 31-bit value, unique within the registry shared by both sides.
+- **Scope:** whether used only with Stream ID `0`, only on streams, or allowed in both scopes.
+- **Semantics:** what action the frame requests, what conditions make it valid, and what outcome is expected.
+- **Schema and encoding:** metadata/data structure, charset or codec, size limits, and handling of unrecognized fields.
+- **Versioning:** how schema versions are identified, backward-compatibility rules, and upgrade strategy.
+- **IGNORE policy:** whether the extension is optional or mandatory for each business flow.
+- **Security:** which peers are allowed to send the extension, required permissions, and what data must be validated.
 
-Không tái sử dụng một Extended Type cho một ý nghĩa không tương thích. Nếu thay đổi schema làm peer cũ hiểu sai nội dung, hãy cấp định danh mới hoặc thiết kế phiên bản schema có quy tắc tương thích rõ ràng. Việc chỉ tăng phiên bản trong data mà vẫn gửi `I = 1` không tự bảo đảm rằng peer cũ sẽ xử lý đúng.
+Never reuse an Extended Type for an incompatible meaning. If a schema change causes an older peer to misinterpret the payload, allocate a new identifier or design schema versioning with explicit compatibility rules. Merely bumping a version field inside data while sending `I = 1` does not guarantee an older peer will process it properly.
 
-Một cách tổ chức capability đơn giản là để client và server trao đổi danh sách mã extension cùng phiên bản được hỗ trợ trong bước handshake ở tầng ứng dụng. Trước khi gửi extension bắt buộc, sender kiểm tra danh sách đó. Extension tùy chọn vẫn có thể gửi với `I = 1` khi peer chưa hỗ trợ, nếu việc bỏ qua không làm sai nghiệp vụ.
+A straightforward capability-negotiation approach is having client and server exchange a list of supported extension codes and versions during an application-level handshake step. Before sending a mandatory extension, the sender checks that list. Optional extensions can still be sent with `I = 1` when the peer lacks support, provided ignoring them does not corrupt business logic.
 
-## 6. Ví dụ lựa chọn cờ trong hệ thống có hai phiên bản
+## 6. Example Choosing Flags in a Two-Version System
 
-Giả sử phiên bản mới của một dịch vụ muốn gửi thêm một extension chứa gợi ý ưu tiên xử lý. Phiên bản cũ không biết mã extension này, nhưng vẫn hiểu request chuẩn.
+Suppose a newer version of a service wants to send an extension carrying a processing-priority hint. The older version does not know this extension code, yet still understands standard requests.
 
-- Nếu gợi ý chỉ giúp tối ưu, sender đặt `I = 1`. Server cũ bỏ qua EXT và tiếp tục xử lý request chính. Server mới có thể đọc gợi ý và áp dụng nếu chính sách cho phép.
-- Nếu extension chứa thông tin bắt buộc để diễn giải request, sender đặt `I = 0`. Trước khi gửi, client cần xác nhận server hỗ trợ extension. Nếu không hỗ trợ, client phải dừng thao tác hoặc chọn một luồng tương thích đã được thiết kế.
+- If the hint only aids optimization, the sender sets `I = 1`. The older server skips EXT and proceeds to handle the core request. A newer server can read the hint and apply it if policy permits.
+- If the extension carries mandatory information needed to interpret the request, the sender sets `I = 0`. Before sending, the client confirms the server supports the extension. If unsupported, the client stops the operation or chooses a compatible fallback flow designed for older peers.
 
-| Tình huống | Cờ đề xuất | Kết quả khi gặp peer cũ |
-|---|---:|---|
-| Gợi ý tối ưu, có thể bỏ qua | `I = 1` | Peer bỏ qua extension và xử lý phần nghiệp vụ còn lại. |
-| Thông tin bắt buộc để hiểu thao tác | `I = 0` | Peer không hỗ trợ có thể trả lỗi kết nối và đóng transport. |
-| Chưa biết peer hỗ trợ hay không, nhưng tính năng là bắt buộc | Chưa gửi EXT bắt buộc | Trao đổi capability hoặc chọn phương án tương thích trước. |
+| Scenario | Recommended flag | Result with older peer |
+|---|---|---|
+| Optimization hint, safe to skip | `I = 1` | Peer skips extension and processes remaining business logic. |
+| Mandatory info needed to understand operation | `I = 0` | Unsupported peer may return a connection error and close the transport. |
+| Unknown whether peer supports it, but feature is mandatory | Do not send mandatory EXT yet | Exchange capabilities or choose a compatible path first. |
 
-Ví dụ này cho thấy `IGNORE` là một quyết định về tương thích, không phải lựa chọn tùy ý để giảm lỗi. Sender phải hiểu chính xác điều gì sẽ xảy ra nếu frame bị bỏ qua.
+This example shows that `IGNORE` is a compatibility decision, not an arbitrary knob to suppress errors. The sender must understand exactly what happens if the frame is skipped.
 
-## 7. Bảo mật và kiểm thử
+## 7. Security and Testing
 
-EXT có thể mang dữ liệu điều khiển nên cần được kiểm tra như các dữ liệu đầu vào khác của giao thức:
+EXT can carry control data and therefore must be validated like any other protocol input:
 
-- Xác thực peer và kiểm tra quyền gửi từng Extended Type. Một kết nối đã được xác thực không đồng nghĩa mọi extension đều được phép.
-- Giới hạn kích thước metadata/data, kiểm tra độ dài trước khi cấp phát bộ nhớ và từ chối cấu trúc sai.
-- Kiểm tra Stream ID, trạng thái stream và phiên bản schema trước khi thực thi hành động.
-- Không coi `I = 1` là cơ chế bảo mật. Cờ này chỉ quyết định cách xử lý frame chưa được hiểu.
-- Với extension có tác động thay đổi trạng thái, cân nhắc định danh chống lặp và kiểm soát replay theo yêu cầu nghiệp vụ.
+- Authenticate the peer and check permission to send each Extended Type. An authenticated connection does not mean every extension is permitted.
+- Bound metadata/data sizes, validate lengths before allocating memory, and reject malformed structures.
+- Verify Stream ID, stream state, and schema version before executing actions.
+- Do not treat `I = 1` as a security mechanism. That flag only controls how unrecognized frames are handled.
+- For extensions with state-mutating side effects, consider deduplication identifiers and replay protection per business requirements.
 
-Các ca kiểm thử quan trọng gồm:
+Key test cases include:
 
-1. EXT có Extended Type đã đăng ký được chuyển đến đúng handler.
-2. EXT có Extended Type chưa biết và `I = 1` được bỏ qua; kết nối và các stream khác vẫn tiếp tục.
-3. EXT có Extended Type chưa biết và `I = 0` đi vào nhánh lỗi kết nối; kiểm tra mã `CONNECTION_ERROR`, Stream ID `0` và hành vi đóng transport theo implementation.
-4. Extended Type bằng `0`, metadata length sai, frame bị cắt cụt hoặc payload vượt giới hạn bị phát hiện ở bước validation.
-5. Extension gửi trên sai phạm vi Stream ID hoặc với phiên bản schema không tương thích không được chuyển đến xử lý nghiệp vụ.
-6. Hai phiên bản client/server khác nhau có thể trao đổi capability và xử lý đúng cả extension tùy chọn lẫn extension bắt buộc.
+1. EXT with a registered Extended Type dispatches to the right handler.
+2. EXT with an unknown Extended Type and `I = 1` is ignored; the connection and other streams continue.
+3. EXT with an unknown Extended Type and `I = 0` enters the connection-error branch; verify `CONNECTION_ERROR`, Stream ID `0`, and transport closure behavior per implementation.
+4. Extended Type `0`, invalid metadata length, truncated frames, or oversized payloads are caught during validation.
+5. Extensions sent on the wrong Stream ID scope or with incompatible schema versions do not reach business processing.
+6. Different client/server versions can exchange capabilities and properly handle both optional and mandatory extensions.
 
-Nên có kiểm thử tương tác giữa các phiên bản implementation. Unit test cho registry không đủ để xác nhận rằng frame lỗi được mã hóa, gửi và xử lý đúng trên TCP hoặc WebSocket.
+Include interoperability tests across implementation versions. Unit tests for a registry alone are insufficient to verify that error frames are encoded, transmitted, and handled properly over TCP or WebSocket.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **Nhầm `I` với `M`:** `I` quyết định có thể bỏ qua frame chưa hiểu; `M` báo metadata có mặt.
-- **Cho rằng EXT tự định nghĩa schema:** EXT chỉ cung cấp mã Extended Type và cấu trúc frame chung. Schema và ý nghĩa data/metadata do extension quy định.
-- **Đặt `I = 1` cho một thao tác bắt buộc:** peer cũ có thể bỏ qua frame, khiến sender tưởng hành động đã xảy ra trong khi thực tế chưa được xử lý.
-- **Đặt `I = 0` mà không kiểm tra capability:** một frame bắt buộc chưa được hỗ trợ có thể khiến kết nối bị đóng.
-- **Dùng Extended Type trùng cho hai ý nghĩa khác nhau:** hai implementation có thể giải mã cùng một mã theo hai hợp đồng không tương thích.
-- **Coi IGNORE là xác nhận giao nhận:** receiver bỏ qua frame không gửi lại xác nhận rằng extension đã được hiểu hoặc thực thi.
+- **Confusing `I` with `M`:** `I` decides whether an unknown frame can be ignored; `M` indicates metadata is present.
+- **Thinking EXT defines a schema by itself:** EXT only provides an Extended Type code and general frame layout. Data/metadata schema and meaning are defined by the extension.
+- **Setting `I = 1` for a mandatory operation:** an older peer may skip the frame, leaving the sender assuming an action happened when it was never processed.
+- **Setting `I = 0` without checking capabilities:** an unsupported mandatory frame can cause the connection to close.
+- **Reusing the same Extended Type for two different meanings:** two implementations may decode the same code under incompatible contracts.
+- **Treating IGNORE as delivery acknowledgment:** a peer ignoring the frame does not send back confirmation that the extension was understood or executed.
 
-## 9. Kết luận
+## 9. Conclusion
 
-EXT cho phép RSocket mang các phần mở rộng được định danh bằng Extended Type. Stream ID xác định phạm vi kết nối hoặc stream; cờ `M` cho biết metadata có mặt; cờ `I` xác định receiver có thể bỏ qua frame chưa hiểu hay không. Hãy dùng `I = 1` cho phần mở rộng thực sự tùy chọn và `I = 0` cho phần mở rộng bắt buộc, đồng thời trao đổi capability, quản lý schema, kiểm tra quyền và kiểm thử tương thích giữa các phiên bản trước khi đưa extension vào vận hành.
+EXT allows RSocket to carry extensions identified by Extended Type. Stream ID defines connection or stream scope; `M` signals metadata presence; `I` determines whether the receiver can skip an unrecognized frame. Use `I = 1` for truly optional extensions and `I = 0` for mandatory ones, while exchanging capabilities, managing schemas, enforcing permissions, and testing cross-version compatibility before deploying extensions in production.
 
-Tài liệu tham khảo: [RSocket Protocol – EXT (Extension) Frame và Handling Ignore Flag](https://rsocket.io/about/protocol/).
+Reference: [RSocket Protocol – EXT (Extension) Frame and Handling Ignore Flag](https://rsocket.io/about/protocol/).

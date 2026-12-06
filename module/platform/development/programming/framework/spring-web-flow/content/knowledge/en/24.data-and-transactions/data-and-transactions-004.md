@@ -1,69 +1,69 @@
-# Khai báo persistence-context cho một flow trong Spring Web Flow
+# Declaring persistence-context for a Flow in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), người dùng thường đi qua nhiều màn hình trước khi xác nhận thay đổi dữ liệu: chọn đặt phòng, nhập thông tin khách, xem lại rồi bấm **Xác nhận**. Mỗi màn hình có thể thuộc một HTTP request khác nhau. Nếu ứng dụng dùng JPA/Hibernate, cần quyết định lúc nào đối tượng được tải từ cơ sở dữ liệu, các sửa đổi tạm thời được giữ ở đâu, và khi nào dữ liệu được ghi chính thức.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), users often step through multiple screens before confirming data changes: selecting a booking, entering guest information, reviewing, and then clicking **Confirm**. Each screen may correspond to a separate HTTP request. If the application uses JPA/Hibernate, you must decide when objects are loaded from the database, where temporary edits are held, and when data is officially persisted.
 
-Chương **Dữ liệu và giao dịch** giới thiệu cơ chế *flow-managed persistence*: khai báo **`<persistence-context/>`** trong định nghĩa flow để Spring Web Flow quản lý một persistence context theo vòng đời của lần chạy flow. Khi kết hợp listener JPA/Hibernate và một `end-state` đánh dấu commit, mô hình này cho phép chỉnh sửa entity qua nhiều bước rồi chỉ ghi kết quả ở bước kết thúc được chấp nhận.
+The **Data and Transactions** chapter introduces the *flow-managed persistence* mechanism: declaring **`<persistence-context/>`** in a flow definition so Spring Web Flow manages a persistence context across the lifecycle of a flow execution. Combined with a JPA/Hibernate listener and an `end-state` marked to commit, this model lets you edit entities across multiple steps and persist results only at an accepted terminal state.
 
-Bài học tập trung vào cách khai báo và vận hành cơ chế đó, cách tránh ghi database quá sớm, giới hạn khi session hết hạn, và cách kiểm thử hoạt động của một quy trình nhiều bước. Ví dụ dùng cú pháp XML của Spring Web Flow; tên artifact và phiên bản JPA phải được chọn theo dòng Spring Web Flow/Spring Framework thực tế của ứng dụng.
+This lesson focuses on declaring and operating that mechanism, avoiding premature database writes, session expiration limitations, and testing multi-step workflow behavior. Examples use Spring Web Flow XML syntax; artifact names and JPA versions must be chosen according to your application's Spring Web Flow/Spring Framework release line.
 
-## 1. Persistence context là gì và khác transaction thế nào?
+## 1. What is a persistence context and how does it differ from a transaction?
 
-Trong JPA, **persistence context** là tập hợp các entity đang được một `EntityManager` quản lý. Nó theo dõi danh tính và trạng thái các entity đã tải. Một entity đang được quản lý (*managed entity*) có thể bị thay đổi thuộc tính; khi persistence context được flush trong một transaction thích hợp, thay đổi đó có thể được đồng bộ vào database.
+In JPA, a **persistence context** is the set of entities currently managed by an `EntityManager`. It tracks the identity and state of loaded entities. A managed entity can have its properties modified; when the persistence context is flushed inside an appropriate transaction, those changes can be synchronized to the database.
 
-**Transaction** là phạm vi commit/rollback của các thao tác dữ liệu. Một persistence context có thể tồn tại lâu hơn một transaction, nhưng điều đó không có nghĩa database transaction được giữ mở suốt thời gian người dùng đọc và điền form.
+A **transaction** is the commit/rollback scope of data operations. A persistence context can outlive a single transaction, but that does not mean a database transaction is held open the entire time a user reads and fills out a form.
 
-| Khái niệm | Phạm vi | Trong hành trình đặt phòng |
+| Concept | Scope | In the booking journey |
 | --- | --- | --- |
-| `Flow execution` | Một lần chạy flow, gồm state, event và scope | Người dùng đang sửa một đặt phòng |
-| `flowScope` | Dữ liệu tồn tại qua các state trong execution | Entity đặt phòng đang được tham chiếu |
-| `PersistenceContext` / `EntityManager` | Theo dõi entity và thay đổi trong một unit-of-work | Entity `Booking` đã tải và được cập nhật tạm |
-| `Database transaction` | Ranh giới commit/rollback ở tầng database | Ghi những sửa đổi được xác nhận |
-| `FlowExecutionRepository` | Cơ chế lưu/khôi phục flow execution giữa các request | Cho phép tiếp tục flow theo execution key |
+| `Flow execution` | A single run of a flow, including states, events, and scopes | User is editing a booking |
+| `flowScope` | Data persisting across states within the execution | Referenced booking entity |
+| `PersistenceContext` / `EntityManager` | Tracks entities and changes within a unit of work | Loaded and temporarily updated `Booking` entity |
+| `Database transaction` | Commit/rollback boundary at the database layer | Persists confirmed edits |
+| `FlowExecutionRepository` | Mechanism to store/restore flow executions between requests | Allows resuming the flow by execution key |
 
-Trong **flow-managed persistence**, persistence context được gắn với flow; khi người dùng tạm dừng ở một `view-state`, listener xử lý việc gỡ context khỏi thread hiện tại và gắn lại khi execution được tiếp tục. Mô hình này không mở một database transaction kéo dài xuyên nhiều HTTP request.
+In **flow-managed persistence**, the persistence context is tied to the flow; when the user pauses at a `view-state`, the listener unbinds the context from the current thread and rebinds it when the execution resumes. This model does not keep a database transaction open across multiple HTTP requests.
 
-## 2. Khi nào nên dùng persistence context theo flow?
+## 2. When should you use a flow-scoped persistence context?
 
-Mẫu này phù hợp khi có những điều kiện sau:
+This pattern is suitable under the following conditions:
 
-- Người dùng cần **xem và chỉnh sửa cùng một entity** trong nhiều state.
-- Ứng dụng muốn giữ các thay đổi trung gian trước khi xác nhận cuối cùng.
-- Entity và các quan hệ của nó cần được thao tác trong một persistence context nhất quán.
-- Quy trình có đích **Xác nhận** và **Hủy** rõ ràng.
-- Tầng truy cập dữ liệu và hạ tầng session/repository tương thích với cơ chế listener của Web Flow.
+- The user needs to **view and edit the same entity** across multiple states.
+- The application wants to retain intermediate edits prior to final confirmation.
+- The entity and its associations need to be manipulated within a consistent persistence context.
+- The workflow has clear **Confirm** and **Cancel** outcomes.
+- The data access layer and session/repository infrastructure are compatible with Web Flow's listener mechanism.
 
-Ví dụ: flow `booking` có các state `editBooking → reviewBooking → bookingConfirmed`, cùng nhánh `bookingCancelled`. Người dùng chỉnh `guestName` ở màn hình đầu, kiểm tra lại, rồi quyết định xác nhận hoặc hủy.
+Example: a `booking` flow has states `editBooking → reviewBooking → bookingConfirmed`, along with a `bookingCancelled` branch. The user edits `guestName` on the first screen, reviews it, and decides whether to confirm or cancel.
 
 ```mermaid
 flowchart LR
-    A["Bắt đầu booking flow"] --> B["Tạo persistence context"]
-    B --> C["Tải Booking đang được quản lý"]
-    C --> D["editBooking: sửa guestName"]
+    A["Start booking flow"] --> B["Create persistence context"]
+    B --> C["Load managed Booking"]
+    C --> D["editBooking: edit guestName"]
     D -->|review| E["reviewBooking"]
     E -->|back| D
     E -->|confirm| F["bookingConfirmed (commit=true)"]
-    E -->|cancel| G["bookingCancelled (không commit)"]
-    F --> H["Flush/commit và đóng context"]
-    G --> I["Kết thúc và đóng context"]
+    E -->|cancel| G["bookingCancelled (no commit)"]
+    F --> H["Flush/commit and close context"]
+    G --> I["End and close context"]
 ```
 
-Đây là mô hình **flow-managed persistence context** (*FMPC*). Nếu ứng dụng chỉ nhận DTO từ form rồi gọi một service `@Transactional` duy nhất khi xác nhận, mô hình **service-layer transaction** có thể đơn giản hơn. Không cần khai báo persistence context theo flow cho mọi CRUD nhỏ hoặc mọi flow chỉ đọc.
+This is the **flow-managed persistence context** (*FMPC*) model. If the application simply collects a DTO from a form and calls a single `@Transactional` service on confirmation, the **service-layer transaction** model may be simpler. You do not need to declare a flow-scoped persistence context for every small CRUD flow or read-only flow.
 
-## 3. Cấu hình tối thiểu: ba mảnh phải đi cùng nhau
+## 3. Minimal configuration: three pieces that go together
 
-Để flow dùng JPA theo mô hình này, cần phân biệt rõ **định nghĩa flow**, **cấu hình executor/listener** và **đích commit**.
+For a flow to use JPA under this model, you must clearly connect the **flow definition**, the **executor/listener configuration**, and the **commit destination**.
 
-| Mảnh cấu hình | Nơi khai báo | Nhiệm vụ |
+| Configuration piece | Where it is declared | Responsibility |
 | --- | --- | --- |
-| `<persistence-context/>` | Bên trong XML của flow | Đánh dấu flow cần context theo vòng đời flow |
-| `JpaFlowExecutionListener` | Cấu hình Spring của `FlowExecutor` | Tạo, gắn/gỡ, commit và đóng `EntityManager` theo các sự kiện execution |
-| `<end-state ... commit="true"/>` | Một end-state trong flow | Chỉ ra đích kết thúc muốn ghi thay đổi |
+| `<persistence-context/>` | Inside the flow XML | Marks the flow as requiring a flow-scoped context |
+| `JpaFlowExecutionListener` | Spring configuration for `FlowExecutor` | Creates, binds/unbinds, commits, and closes the `EntityManager` on execution events |
+| `<end-state ... commit="true"/>` | An end-state in the flow | Indicates the terminal state intended to persist changes |
 
-**Chỉ đặt `<persistence-context/>` trong flow chưa phải toàn bộ cấu hình.** Nếu thiếu listener phù hợp, bạn không thể mặc định EntityManager sẽ được cấp phát và commit đúng ý định. Tương tự, listener đã được đăng ký nhưng flow không đánh dấu persistence context thì không nên giả định listener quản lý mọi flow.
+**Simply placing `<persistence-context/>` in the flow is not the whole configuration.** Without the corresponding listener, you cannot assume an `EntityManager` will be allocated and committed as intended. Likewise, if the listener is registered but the flow does not declare `<persistence-context/>`, do not assume the listener manages every flow.
 
-### 3.1. Đánh dấu flow bằng persistence-context
+### 3.1. Marking the flow with persistence-context
 
-Ví dụ đoạn đầu của `booking-flow.xml`:
+Example header of `booking-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -76,20 +76,20 @@ Ví dụ đoạn đầu của `booking-flow.xml`:
 
     <persistence-context />
 
-    <!-- input, on-start, các state và end-state ở bên dưới -->
+    <!-- input, on-start, states, and end-states below -->
 </flow>
 ```
 
-Phần tử `<persistence-context/>` là một phần tử trong **namespace của Spring Web Flow** (`http://www.springframework.org/schema/webflow`). Nó không phải Java annotation `@PersistenceContext`, cũng không phải một bean tên `persistenceContext` phải tự tạo.
+The `<persistence-context/>` element belongs to the **Spring Web Flow namespace** (`http://www.springframework.org/schema/webflow`). It is neither the Java `@PersistenceContext` annotation nor a bean named `persistenceContext` that you create yourself.
 
-Tùy phiên bản thư viện, đường dẫn XSD chuẩn có thể khác. Nên dùng schema được reference documentation của bản đang triển khai khuyến nghị và để Spring xử lý schema theo cơ chế của nó.
+Depending on the library version, the standard XSD path may differ. Use the schema recommended by the reference documentation of your deployed release and let Spring resolve schemas through its standard mechanism.
 
-### 3.2. Đăng ký JpaFlowExecutionListener với FlowExecutor
+### 3.2. Registering JpaFlowExecutionListener with FlowExecutor
 
-Một cấu hình Spring XML thông dụng cho JPA:
+A common Spring XML configuration for JPA:
 
 ```xml
-<!-- Đặt trong file Spring XML đã khai báo namespace webflow. -->
+<!-- Place in a Spring XML file declaring the webflow namespace. -->
 <webflow:flow-registry id="flowRegistry">
     <webflow:flow-location
         path="/WEB-INF/flows/booking/booking-flow.xml"
@@ -110,31 +110,31 @@ Một cấu hình Spring XML thông dụng cho JPA:
 </bean>
 ```
 
-Ví dụ giả định ứng dụng đã có hai bean:
+This example assumes the application already defines two beans:
 
-- `entityManagerFactory`: một JPA `EntityManagerFactory` được Spring cấu hình, biết persistence unit và entity mapping.
-- `transactionManager`: transaction manager **tương thích với factory đó**, thông thường là `JpaTransactionManager` đối với cấu hình JPA chuẩn.
+- `entityManagerFactory`: a Spring-configured JPA `EntityManagerFactory` aware of the persistence unit and entity mappings.
+- `transactionManager`: a transaction manager **compatible with that factory**, typically `JpaTransactionManager` in a standard JPA setup.
 
-Bản thân đoạn XML trên **không tạo database, không cấu hình datasource, không đăng ký toàn bộ JPA**, và cũng chưa cấu hình đầy đủ Spring MVC/`FlowHandlerAdapter`. Đây là phần cần bổ sung vào ứng dụng Web Flow đã được cấu hình những nền tảng đó.
+By itself, the XML snippet above **does not create a database, configure a datasource, register full JPA**, or completely configure Spring MVC/`FlowHandlerAdapter`. It is the piece added to a Web Flow application that already has those foundations configured.
 
-Nếu dự án dùng cấu hình Java/Boot thay vì XML, vẫn cần đăng ký đúng listener vào executor qua API cấu hình Web Flow phù hợp phiên bản. Không chuyển nguyên cú pháp XML trên thành Java tùy đoán.
+If the project uses Java/Boot configuration instead of XML, you still must register the proper listener on the executor via the Web Flow configuration API appropriate for your version. Do not mechanically guess a Java translation of the XML above.
 
-### 3.3. Chọn end-state thực sự được commit
+### 3.3. Choosing which end-state actually commits
 
-Trong flow:
+In the flow:
 
 ```xml
 <end-state id="bookingConfirmed" commit="true" />
 <end-state id="bookingCancelled" />
 ```
 
-`commit="true"` là dấu hiệu để listener thực hiện commit khi flow kết thúc ở `bookingConfirmed`. Nhánh `bookingCancelled` không được đánh dấu commit, nên với mô hình FMPC chuẩn các thay đổi tạm trong context sẽ không được commit bởi listener ở nhánh đó.
+`commit="true"` signals the listener to commit when the flow ends at `bookingConfirmed`. The `bookingCancelled` branch is not marked to commit, so under standard FMPC behavior, temporary edits in the context are not committed by the listener along that branch.
 
-**Điều kiện quan trọng:** không có đoạn xử lý trung gian nào đã chủ động flush/commit thay đổi vào database ngoài cơ chế dự kiến. Nếu một service thực hiện transaction ghi sớm, việc hủy flow về sau **không thể tự đảo ngược** những dữ liệu đã được commit trước đó.
+**Critical condition:** no intermediate processing has proactively flushed/committed changes to the database outside the expected mechanism. If a service runs an early write transaction, cancelling the flow later **cannot automatically undo** data already committed earlier.
 
-## 4. Flow XML minh họa: sửa đặt phòng qua hai màn hình
+## 4. Illustrative flow XML: editing a booking across two screens
 
-Ví dụ dưới đây kết hợp khai báo persistence context, đầu vào khi mở flow, load entity và nhánh commit/hủy:
+The example below combines the persistence context declaration, launch input, entity loading, and commit/cancel branches:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -177,107 +177,107 @@ Ví dụ dưới đây kết hợp khai báo persistence context, đầu vào kh
 </flow>
 ```
 
-Cách hiểu từng phần:
+How to read each part:
 
-1. Khi flow bắt đầu, `<persistence-context/>` cho listener biết cần quản lý persistence context cho flow này.
-2. `bookingId` là đầu vào được khai báo; ứng dụng phải chuyển nó vào flow input map phù hợp khi bắt đầu execution.
-3. `bookingService.findEditableBooking(bookingId)` phải tìm đúng entity **trong context mà listener quản lý** và kiểm tra quyền sửa của người dùng hiện tại.
-4. Kết quả được đặt ở `flowScope.booking`, là model của `editBooking`.
-5. `<binder>` chỉ cho phép form sửa `guestName`. Những field nhạy cảm như `price`, `ownerId`, `paid` không được bind từ client.
-6. Khi người dùng bấm `review`, dữ liệu được kiểm tra và màn hình `reviewBooking` hiển thị kết quả đang được giữ trong execution.
-7. Bấm `confirm` kết thúc ở end-state có `commit="true"`. Bấm `cancel` đi tới đích không commit.
+1. When the flow starts, `<persistence-context/>` tells the listener to manage a persistence context for this flow.
+2. `bookingId` is a declared input; the application must pass it into the appropriate flow input map when starting execution.
+3. `bookingService.findEditableBooking(bookingId)` must fetch the entity **inside the listener-managed context** and verify the current user's edit permission.
+4. The result is placed in `flowScope.booking`, which serves as the model for `editBooking`.
+5. `<binder>` lets the form edit only `guestName`. Sensitive fields like `price`, `ownerId`, or `paid` are not bound from the client.
+6. When the user clicks `review`, data is validated and `reviewBooking` displays the state currently held in the execution.
+7. Clicking `confirm` terminates at an end-state with `commit="true"`. Clicking `cancel` goes to a non-committing end-state.
 
-Ở bước `editBooking`, việc gán `guestName` vào entity thay đổi trạng thái **trong bộ nhớ của persistence context**. Nó không tự xác nhận giao dịch. Hành vi ghi vào database phụ thuộc flush/transaction và listener; cần kiểm thử để bảo đảm không có flush sớm.
+At `editBooking`, setting `guestName` on the entity updates state **in the persistence context's memory**. It does not confirm a transaction by itself. Database write behavior depends on flushes/transactions and the listener; test to ensure no premature flushes occur.
 
-Đây là ví dụ về *cách dựng flow*, chưa phải một ứng dụng có thể chạy riêng. Cần có entity `Booking`, bean `bookingService`, persistence provider, validation, JSP/Thymeleaf/JSF view tương ứng và security phù hợp.
+This is an example of *how to structure a flow*, not a standalone runnable app. You still need the `Booking` entity, `bookingService` bean, persistence provider, validation, corresponding JSP/Thymeleaf/JSF views, and appropriate security.
 
-## 5. Khi nào entity là managed và vì sao quan trọng?
+## 5. When is an entity managed and why does it matter?
 
-Trong JPA, object có thể ở các trạng thái thường gặp:
+In JPA, an object can be in one of the common states:
 
-| Trạng thái | Ý nghĩa | Tác động trong flow |
+| State | Meaning | Impact in the flow |
 | --- | --- | --- |
-| **New/transient** | Chưa được gắn vào context | Chưa tự động được insert vào DB |
-| **Managed** | `EntityManager` đang theo dõi entity | Thay đổi property có thể được flush vào DB khi transaction commit |
-| **Detached** | Entity không còn thuộc context đang dùng | Chỉnh thuộc tính chưa chắc được đồng bộ nếu không merge/load lại |
-| **Removed** | Entity được đánh dấu xóa trong context | Có thể được xóa khi flush/commit theo transaction |
+| **New/transient** | Not attached to a context | Not automatically inserted into the DB |
+| **Managed** | `EntityManager` tracks the entity | Property changes can be flushed to the DB on transaction commit |
+| **Detached** | Entity no longer belongs to the active context | Modifying properties will not sync unless merged/reloaded |
+| **Removed** | Entity marked for deletion in the context | Can be deleted on flush/commit within a transaction |
 
-Nếu `bookingService.findEditableBooking` dùng một `EntityManager` khác, trả DTO hoặc chủ động detach entity, thì `flowScope.booking` không mặc nhiên là một entity managed bởi flow context. Đoạn `<persistence-context/>` chỉ cung cấp hạ tầng; cách service lấy đối tượng quyết định các thay đổi được theo dõi hay không.
+If `bookingService.findEditableBooking` uses a different `EntityManager`, returns a DTO, or explicitly detaches the entity, `flowScope.booking` is not automatically managed by the flow context. `<persistence-context/>` only provides infrastructure; how the service obtains the object determines whether edits are tracked.
 
-Tài liệu Spring Web Flow mô tả rằng các data access object được Spring quản lý có thể dùng context đang được listener gắn với thread hiện tại. Vì vậy, phải cấu hình chúng cùng `EntityManagerFactory` và cơ chế transaction tương thích, đồng thời **xác minh bằng test đọc và ghi**, không dựa vào tên bean.
+The Spring Web Flow documentation explains that Spring-managed data access objects can participate in the context bound to the current thread by the listener. Therefore, configure them with the same `EntityManagerFactory` and a compatible transaction mechanism, and **verify with read and write tests** rather than relying on bean names.
 
-Có thể kiểm tra trong một đoạn service thích hợp bằng `EntityManager.contains(entity)` (khi đang ở đúng request và context được gắn). Kết quả `true` giúp xác nhận entity đang được quản lý; `false` cảnh báo cần kiểm tra cách tải, detach hoặc merge.
+You can check in an appropriate service method using `EntityManager.contains(entity)` (while inside the right request and bound context). Returning `true` confirms the entity is managed; `false` warns you to inspect loading, detaching, or merging.
 
-## 6. Tại sao không nên mở transaction ghi ở mỗi bước?
+## 6. Why not open a write transaction at every step?
 
-FMPC nhằm giữ **những thay đổi chưa xác nhận** xuyên các màn hình mà không bắt database giữ lock hoặc transaction lâu giữa các request.
+FMPC aims to hold **unconfirmed edits** across screens without forcing the database to hold locks or long transactions between requests.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant W as Web Flow
     participant L as JpaFlowExecutionListener
     participant D as Database
 
-    U->>W: Bắt đầu booking
-    W->>L: Flow bắt đầu
-    L-->>W: Tạo flow-scoped EntityManager
-    W->>D: Tải Booking (thông qua truy cập dữ liệu phù hợp)
-    D-->>W: Booking hiện tại
-    U->>W: Sửa guestName và bấm Review
-    W->>L: Flow tạm dừng
-    Note over L,D: Không giữ transaction ghi mở qua thời gian chờ
-    U->>W: Bấm Confirm
-    W->>L: Kết thúc tại commit end-state
-    L->>D: Flush/commit trong transaction
-    D-->>L: Thành công hoặc lỗi DB/optimistic lock
-    L-->>U: Kết quả
+    U->>W: Start booking
+    W->>L: Flow starts
+    L-->>W: Create flow-scoped EntityManager
+    W->>D: Load Booking (via appropriate data access)
+    D-->>W: Current Booking
+    U->>W: Edit guestName and click Review
+    W->>L: Flow pauses
+    Note over L,D: Do not keep write transaction open across wait time
+    U->>W: Click Confirm
+    W->>L: End at commit end-state
+    L->>D: Flush/commit inside transaction
+    D-->>L: Success or DB/optimistic lock error
+    L-->>U: Result
 ```
 
-Nếu service có `@Transactional` dạng **read-write** và thực hiện flush khi flow vẫn ở bước `reviewBooking`, database có thể nhận thay đổi quá sớm. Lúc người dùng chọn Hủy, nhánh không commit của Web Flow không thể hoàn tác transaction đã commit ngoài flow.
+If a service has a **read-write** `@Transactional` and flushes while the flow is still at `reviewBooking`, the database may receive changes prematurely. When the user selects Cancel, Web Flow's non-committing branch cannot undo a transaction already committed outside the flow.
 
-Thực hành an toàn cho mô hình này:
+Safe practices for this model:
 
-- Các thao tác lấy dữ liệu trung gian nên được thực hiện không có transaction ghi hoặc trong transaction **read-only** phù hợp cơ chế FMPC.
-- Chỉ ghi dữ liệu đã xác nhận ở end-state commit, hoặc theo một hợp đồng nghiệp vụ riêng được thiết kế rõ.
-- Tránh gọi `saveAndFlush()`, `flush()` hay service ghi riêng khi đang đi qua các bước nhập/xem lại, trừ khi dữ liệu đó được thiết kế để tồn tại độc lập với việc hoàn tất flow.
-- Nếu có side effect không thuộc JPA như gửi email, gọi thanh toán hoặc xuất message queue, `commit="true"` **không tự bảo đảm rollback** cho những tác động đó.
+- Perform intermediate data-retrieval operations without write transactions or in **read-only** transactions compatible with FMPC.
+- Persist confirmed data only at the commit end-state, or according to an explicitly designed separate business contract.
+- Avoid calling `saveAndFlush()`, `flush()`, or separate write services while stepping through input/review screens, unless that data is designed to exist independently of flow completion.
+- If there are non-JPA side effects such as sending emails, calling payment gateways, or publishing to message queues, `commit="true"` **does not automatically roll back** those actions.
 
-Nếu một nghiệp vụ cần nhiều lần commit độc lập hoặc có tác dụng bên ngoài phức tạp, cân nhắc cách triển khai qua service-layer transaction, outbox hoặc quy trình bù trừ (compensation), thay vì xem persistence context theo flow như một transaction toàn cục.
+If a business process needs multiple independent commits or involves complex external effects, consider implementing it via service-layer transactions, an outbox, or compensating steps, rather than treating the flow persistence context as a global transaction.
 
-## 7. Sử dụng biến persistenceContext đúng phạm vi
+## 7. Using the `persistenceContext` variable within the right scope
 
-Khi FMPC hoạt động, Web Flow cung cấp một persistence context trong phạm vi execution. Tài liệu Spring Web Flow dùng tên đặc biệt `persistenceContext` để truy cập context trong flow expression. Ở một số API description còn nhắc đến biến `entityManager`; tên truy cập khả dụng cần được xác minh với dòng Web Flow và cách listener triển khai đang dùng.
+When FMPC is active, Web Flow provides a persistence context scoped to the execution. The Spring Web Flow documentation uses the special variable name `persistenceContext` to access the context in flow expressions. Some API descriptions also mention an `entityManager` variable; verify the available variable name against your Web Flow release and listener implementation.
 
-Ví dụ mô tả ý tưởng truy cập context trong expression (chỉ dùng sau khi xác nhận API phiên bản):
+Illustrative expression accessing the context (use only after confirming the version's API):
 
 ```xml
 <evaluate expression="persistenceContext.contains(flowScope.booking)"
           result="flowScope.bookingIsManaged" />
 ```
 
-Với JPA, `contains(...)` trả `boolean` cho biết entity có nằm trong persistence context hiện tại hay không. Tuy nhiên, để giữ flow dễ kiểm thử và giảm phụ thuộc vào chi tiết hạ tầng, phần lớn logic nghiệp vụ nên đi qua **Spring-managed service/DAO** có hợp đồng rõ ràng.
+In JPA, `contains(...)` returns a `boolean` indicating whether the entity is in the current persistence context. However, to keep flows easy to test and reduce coupling to infrastructure details, most business logic should go through a **Spring-managed service/DAO** with a clear contract.
 
-Không đưa `EntityManager` trực tiếp lên UI hoặc serialize nó thủ công để truyền về trình duyệt. Cũng không cho client chọn hay sửa persistence context qua một request parameter.
+Never expose `EntityManager` directly to the UI or manually serialize it to send to the browser. Likewise, never let the client choose or alter the persistence context via a request parameter.
 
-### So sánh @PersistenceContext và <persistence-context/>
+### Comparing `@PersistenceContext` and `<persistence-context/>`
 
-Hai ký hiệu giống tên nhưng thuộc hai lớp hệ thống:
+The two share a similar name but belong to different layers:
 
-| Ký hiệu | Nơi dùng | Mục đích |
+| Symbol | Where used | Purpose |
 | --- | --- | --- |
-| `@PersistenceContext` | Trên field hoặc method injection của bean JPA | Yêu cầu inject EntityManager/proxy theo cơ chế JPA/Spring |
-| `<persistence-context/>` | Trong flow definition XML | Đánh dấu flow được listener cấp và quản lý context theo vòng đời execution |
-| `commit="true"` | End-state của Web Flow | Chỉ ra kết thúc flow có ý định commit context |
+| `@PersistenceContext` | On a field or method injection point of a JPA bean | Requests injection of an EntityManager/proxy per JPA/Spring rules |
+| `<persistence-context/>` | In flow definition XML | Marks the flow for listener-managed context allocation across execution lifecycle |
+| `commit="true"` | Web Flow end-state | Indicates a flow exit intending to commit the context |
 
-Ở ứng dụng thuộc dòng JPA cũ, annotation thường là `javax.persistence.PersistenceContext`; với hệ Jakarta Persistence, annotation tương ứng là `jakarta.persistence.PersistenceContext`. Hãy sử dụng đúng package theo phiên bản Spring/JPA thực tế. Tên phần tử XML `<persistence-context/>` không bị thay thành `<jakarta-persistence-context/>`.
+In older JPA applications, the annotation is usually `javax.persistence.PersistenceContext`; in Jakarta Persistence systems, it is `jakarta.persistence.PersistenceContext`. Use the exact package matching your Spring/JPA version. The XML element name `<persistence-context/>` does not become `<jakarta-persistence-context/>`.
 
-## 8. Subflow có được chia sẻ persistence context không?
+## 8. Do subflows share the persistence context?
 
-Giả sử flow đặt phòng gọi subflow `addGuest` để thêm khách cùng đặt phòng. Nếu flow cha quản lý persistence context, Web Flow hỗ trợ việc **truyền context đang dùng sang subflow** với điều kiện subflow cũng khai báo `<persistence-context/>`.
+Suppose the booking flow invokes an `addGuest` subflow to add another guest to the booking. If the parent flow manages a persistence context, Web Flow supports **passing the active context into the subflow** provided the subflow also declares `<persistence-context/>`.
 
 ```xml
-<!-- Trong flow con addGuest-flow.xml -->
+<!-- Inside addGuest-flow.xml -->
 <flow xmlns="http://www.springframework.org/schema/webflow"
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="
@@ -286,84 +286,84 @@ Giả sử flow đặt phòng gọi subflow `addGuest` để thêm khách cùng 
 
     <persistence-context />
 
-    <!-- Các input và state của addGuest đặt tại đây. -->
+    <!-- Inputs and states of addGuest go here. -->
 </flow>
 ```
 
-Đoạn trên chỉ minh họa phần đầu flow con. Khi context của cha được chia sẻ, **quyết định commit cuối cùng thuộc flow cha**; cờ commit của một end-state trong subflow không được dùng để buộc ghi sớm các sửa đổi của flow cha. Điều này cho phép người dùng thêm khách ở subflow rồi quay lại xác nhận toàn bộ đặt phòng trong flow gốc.
+The snippet above only shows the subflow header. When the parent's context is shared, **the final commit decision belongs to the parent flow**; a subflow end-state's commit flag must not force an early commit of the parent's edits. This allows the user to add guests in the subflow and return to confirm the entire booking in the parent flow.
 
-Cần kiểm tra rõ input/output của subflow, entity nào được quản lý, và liệu có service nào đã chạy transaction ghi riêng không. Không nên tạo một EntityManager mới cho subflow và giả định nó có cùng các managed entity với cha.
+Clearly inspect subflow inputs/outputs, which entities are managed, and whether any service runs its own write transaction. Do not create a new EntityManager for the subflow and assume it shares the parent's managed entities.
 
-## 9. Session, repository và rủi ro khi người dùng bỏ dở
+## 9. Sessions, repositories, and abandonment risks
 
-Persistence context theo flow được duy trì trong vòng đời flow execution. Nếu ứng dụng lưu execution trong HTTP session, người dùng tắt trình duyệt hoặc session hết hạn trước khi commit có thể khiến các thay đổi trong memory không còn được phục hồi.
+A flow-scoped persistence context is maintained for the lifetime of the flow execution. If the application stores executions in the HTTP session, closing the browser or letting the session expire before commit can leave in-memory changes unrecoverable.
 
-| Tình huống | Điều cần dự kiến |
+| Scenario | What to expect |
 | --- | --- |
-| Bấm Hủy đúng flow | Kết thúc không commit; thay đổi trung gian không được listener ghi |
-| Session timeout | Execution/context có thể bị mất; cần UX bắt đầu lại hoặc khôi phục draft |
-| Refresh hay Back | Có thể resume snapshot/URL cũ tùy repository và cấu hình history |
-| Hai tab độc lập | Cần xác minh mỗi execution có trạng thái riêng và tránh cập nhật chồng chéo |
-| Chạy nhiều node | Cần chiến lược session affinity/replication tương thích với cơ chế lưu execution và persistence context |
-| Restart/deploy phiên bản mới | Dữ liệu execution đang sống hoặc serialized session có thể không tương thích; không hứa khôi phục tự động |
+| Clicking Cancel normally | Exits without committing; intermediate changes are not written by the listener |
+| Session timeout | Execution/context may be lost; need UX to restart or recover a draft |
+| Refresh or Back | May resume an old snapshot/URL depending on repository and history config |
+| Two independent tabs | Verify each execution has isolated state and avoids overlapping updates |
+| Multi-node deployment | Need session affinity/replication compatible with execution storage and persistence context |
+| Restart/deploy new version | Live execution data or serialized sessions may become incompatible; do not promise auto-recovery |
 
-**FMPC không thay thế chức năng lưu bản nháp lâu dài.** Muốn người dùng lưu rồi trở lại sau nhiều ngày, thiết kế bảng draft hoặc cơ chế lưu bền vững riêng với transaction, quyền truy cập và version rõ ràng.
+**FMPC does not replace durable long-term draft saving.** If users need to save and return days later, design a dedicated draft table or durable storage mechanism with explicit transactions, access control, and versioning.
 
-Chỉ nên dựa vào việc lưu state/session của Web Flow khi đã kiểm tra khả năng lưu, khôi phục và serialization của những object thực tế với provider JPA, repository và môi trường triển khai đang sử dụng.
+Rely on Web Flow's state/session persistence only after verifying storage, recovery, and serialization of real objects with your JPA provider, repository, and deployment environment.
 
-## 10. Xung đột cập nhật và optimistic locking
+## 10. Update conflicts and optimistic locking
 
-Một persistence context sống qua nhiều bước có thể giữ entity trong khi người dùng khác cập nhật cùng bản ghi. Khi flow kết thúc, phiên bản trong database có thể đã khác phiên bản mà người dùng ban đầu tải.
+A persistence context spanning multiple steps can hold an entity while another user updates the same record. By the time the flow finishes, the version in the database may differ from the version the user originally loaded.
 
-Với JPA, một cách phổ biến để phát hiện xung đột là **optimistic locking** bằng trường `@Version`:
+In JPA, a common way to detect conflicts is **optimistic locking** via a `@Version` field:
 
 ```java
-// Import @Version từ javax.persistence hoặc jakarta.persistence
-// theo dòng JPA của ứng dụng.
+// Import @Version from javax.persistence or jakarta.persistence
+// matching your application's JPA line.
 @Version
 private Long version;
 ```
 
-Đoạn này là phần trích trong một JPA entity, không phải class độc lập. Cần mapping thật sự và test theo provider đang dùng.
+This snippet is an excerpt inside a JPA entity, not a standalone class. Real mappings and provider tests are required.
 
-Tình huống:
+Scenario:
 
-1. Người dùng A tải Booking phiên bản `5`, bắt đầu chỉnh sửa trong flow.
-2. Người dùng B cập nhật cùng Booking và commit thành phiên bản `6`.
-3. A bấm Xác nhận. Khi flush/commit, provider có thể phát hiện phiên bản không còn khớp và báo optimistic locking failure.
-4. Ứng dụng phải thông báo xung đột, đưa ra cách tải lại hoặc so sánh thay đổi; không tự ghi đè dữ liệu mới mà không có quyết định rõ.
+1. User A loads Booking version `5` and starts editing in the flow.
+2. User B updates the same Booking and commits version `6`.
+3. A clicks Confirm. On flush/commit, the provider detects the version mismatch and reports an optimistic locking failure.
+4. The application must report the conflict and offer a way to reload or compare changes; never silently overwrite newer data without an explicit decision.
 
-Không mặc định một exception từ commit sẽ tạo outcome `error` để tự chuyển sang một state trong flow. Cần xác định cách listener/exception handler phản hồi và thiết kế UX an toàn khi lỗi xuất hiện **ở thời điểm kết thúc**.
+Do not assume an exception from commit automatically produces an `error` outcome transitioning to another flow state. Define how the listener/exception handler responds and design safe UX when an error occurs **at completion time**.
 
-## 11. Bảo mật và kiểm tra dữ liệu trước commit
+## 11. Security and data verification before commit
 
-Dùng persistence context lâu hơn một request không giảm yêu cầu xác thực và phân quyền. Một request có thể tự sửa `bookingId`, gửi thêm field hoặc cố dùng execution key thuộc người khác.
+Using a persistence context across more than one request does not lessen authentication and authorization requirements. A request can tamper with `bookingId`, inject extra fields, or attempt to use another user's execution key.
 
-Trong ví dụ đặt phòng, ứng dụng cần:
+In the booking example, the application should:
 
-1. Xác thực người dùng và **kiểm tra quyền sửa Booking** khi bắt đầu flow; kiểm tra lại những quyền quan trọng khi xác nhận, vì quyền có thể thay đổi trong lúc người dùng điền form.
-2. Khai báo `<binder>` chỉ cho phép các property được sửa; không tự bind `ownerId`, `paid`, `totalPrice` hoặc `version` từ client.
-3. Validate dữ liệu ở state nhập và **kiểm tra bất biến nghiệp vụ** trước final commit, như năng lực phục vụ, trạng thái đặt phòng, giá và quyền truy cập.
-4. Bảo vệ request thay đổi trạng thái bằng CSRF token/cơ chế Spring Security tương ứng. Execution key chỉ định flow execution, không phải token chứng minh quyền.
-5. Đảm bảo công việc nghiệp vụ có tính idempotent hoặc chống lặp ở backend, nhất là nếu flow kết thúc bằng tạo đơn, gọi thanh toán hay gửi email.
+1. Authenticate the user and **verify edit permission on the Booking** when starting the flow; re-verify critical permissions on confirmation, because permissions can change while the user fills out the form.
+2. Declare `<binder>` to allow only editable properties; never bind `ownerId`, `paid`, `totalPrice`, or `version` from the client.
+3. Validate input at the entry state and **verify business invariants** prior to final commit, such as capacity, booking status, price, and access rights.
+4. Protect state-changing requests with CSRF tokens / matching Spring Security mechanisms. An execution key identifies a flow execution; it is not an authorization proof token.
+5. Ensure business work is idempotent or deduplicated on the backend, especially when flow completion creates orders, invokes payments, or sends emails.
 
-Đặc biệt, nếu flow đặt entity managed trực tiếp làm model của form, việc khai báo whitelist cho binder rất quan trọng. Trong dự án lớn, dùng **form DTO riêng** rồi áp dụng các trường được phép vào entity trong service còn giúp giảm nguy cơ mass assignment và làm rõ ranh giới nghiệp vụ.
+In particular, if a flow binds directly to a managed entity as the form model, declaring a binder allowlist is critical. In larger projects, using a **separate form DTO** and applying allowed fields to the entity in a service further reduces mass-assignment risks and clarifies business boundaries.
 
-## 12. Những lỗi cấu hình thường gặp
+## 12. Common configuration errors
 
-| Triệu chứng | Nơi nên kiểm tra | Hướng xử lý |
+| Symptom | Where to check | Resolution |
 | --- | --- | --- |
-| `<persistence-context/>` không được XML chấp nhận | Namespace/XSD/phiên bản Web Flow | Kiểm tra flow schema của đúng release |
-| Không thấy dữ liệu được commit sau Confirm | End-state chưa có `commit="true"` hoặc entity không managed | Kiểm tra đường transition, listener, transaction manager và context thực tế |
-| Hủy flow vẫn thấy dữ liệu bị đổi trong DB | Transaction ghi/flush được thực hiện trước khi tới end-state | Rà lại service `@Transactional`, `flush()`, `saveAndFlush()` hoặc side effect khác |
-| `BeanCreationException` khi khởi động executor | Thiếu listener, factory hoặc transaction manager | Lần theo `Caused by`, tên bean và dependency cần thiết |
-| `LazyInitializationException` | Entity/context không còn gắn hoặc thao tác xảy ra ngoài flow request | Kiểm tra nơi load, thread-bound context, scope và view rendering |
-| `OptimisticLockException` khi confirm | Dữ liệu cùng bản ghi đã bị thay đổi | Thiết kế xử lý xung đột và kiểm tra version |
-| Resume flow lỗi sau timeout | Session hoặc execution repository không còn context | Cung cấp UX khởi động lại, khôi phục từ draft đã lưu |
-| Bấm Back/Refresh gây lặp ghi | Hành động ghi được gọi trước commit end-state | Đưa commit về bước xác nhận và thêm bảo vệ idempotency |
-| Flow con có context khác cha | Thiếu `<persistence-context/>` ở subflow hoặc cấu hình không tương thích | Xác nhận cách truyền context và lifecycle subflow |
+| `<persistence-context/>` rejected by XML | Web Flow namespace/XSD/version | Verify the flow schema of the exact release |
+| Data not committed after Confirm | End-state lacks `commit="true"` or entity is not managed | Inspect transition target, listener, transaction manager, and active context |
+| Cancelled flow still modifies DB | Write transaction/flush occurred before reaching end-state | Audit `@Transactional` services, `flush()`, `saveAndFlush()`, or other side effects |
+| `BeanCreationException` starting executor | Missing listener, factory, or transaction manager | Trace `Caused by`, bean names, and required dependencies |
+| `LazyInitializationException` | Entity/context no longer bound or accessed outside flow request | Inspect load point, thread-bound context, scope, and view rendering |
+| `OptimisticLockException` on confirm | Same record was modified concurrently | Implement conflict handling and check `@Version` |
+| Resuming old flow fails after timeout | Session or execution repository lost the context | Provide restart UX or recovery from saved drafts |
+| Back/Refresh causes duplicate writes | Write operation invoked before commit end-state | Move commit to confirmation step and add idempotency protection |
+| Subflow has a different context from parent | Missing `<persistence-context/>` in subflow or incompatible config | Verify context propagation and subflow lifecycle |
 
-Để chẩn đoán, bật logger phù hợp với môi trường khi cần, ví dụ trong ứng dụng Spring Boot:
+To diagnose, enable environment-appropriate loggers when needed, for example in a Spring Boot app:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
@@ -371,48 +371,48 @@ logging.level.org.springframework.webflow.persistence=DEBUG
 logging.level.org.springframework.orm.jpa=DEBUG
 ```
 
-Tên logger và thông điệp thực tế thay đổi theo version. Nên đọc chuỗi `Caused by` và theo dõi flow ID/state/event, thời điểm commit, exception từ JPA/transaction manager và SQL trace cần thiết. Tránh ghi URL chứa execution key, PII hoặc toàn bộ entity vào log chia sẻ.
+Actual logger names and messages vary by version. Follow the `Caused by` chain and trace flow ID/state/event, commit timing, JPA/transaction manager exceptions, and necessary SQL logs. Avoid logging URLs containing execution keys, PII, or full entities into shared logs.
 
-## 13. Kiểm thử hành trình để xác nhận cấu hình đúng
+## 13. Testing the journey to verify configuration
 
-Chỉ thấy bean `JpaFlowExecutionListener` được tạo chưa chứng minh cơ chế hoạt động đúng. Tối thiểu cần các kịch bản sau:
+Simply seeing the `JpaFlowExecutionListener` bean created does not prove the mechanism works properly. At a minimum, include these scenarios:
 
-| Kịch bản | Các bước | Kết quả cần chứng minh |
+| Scenario | Steps | What must be proven |
 | --- | --- | --- |
-| Confirm hợp lệ | Mở booking → sửa guestName → Review → Confirm | DB chỉ phản ánh thay đổi sau kết thúc ở commit end-state |
-| Hủy | Mở booking → sửa → Cancel | DB giữ giá trị trước flow nếu không có transaction ghi trung gian |
-| Quay lại | Sửa → Review → Back → sửa lại → Confirm | Dữ liệu cuối cùng chính xác, không bị commit tạm |
-| Binding sai | Gửi input thiếu/sai hoặc trường ngoài whitelist | Không cập nhật entity nhạy cảm; validation chặn đường xác nhận |
-| Lỗi transaction | Cố tình mô phỏng lỗi DB/transaction ở bước commit | Không thông báo thành công giả; xử lý lỗi và log đầy đủ |
-| Concurrent update | Hai execution cùng sửa Booking có `@Version` | Một xung đột được phát hiện và xử lý theo chính sách |
-| Session timeout | Bắt đầu flow rồi chờ session hết hạn | Không âm thầm ghi dữ liệu; có đường bắt đầu lại |
-| Subflow | Từ flow cha sang addGuest rồi quay lại | Context được chia sẻ đúng; commit cuối do flow cha quyết định |
-| Multi-node | Mở/sửa/confirm khi request đi qua các node khác nhau | Hành vi khôi phục execution/context đúng thiết kế hoặc fallback hợp lệ |
+| Valid confirm | Open booking → edit guestName → Review → Confirm | DB reflects changes only after finishing at the commit end-state |
+| Cancel | Open booking → edit → Cancel | DB keeps pre-flow value if no intermediate write transaction ran |
+| Go back | Edit → Review → Back → edit again → Confirm | Final data is accurate, no premature intermediate commits |
+| Invalid binding | Submit missing/invalid input or fields outside allowlist | Sensitive entity fields unchanged; validation blocks confirmation |
+| Transaction failure | Deliberately simulate DB/transaction error at commit | No false success reported; error handled and logged properly |
+| Concurrent update | Two executions edit the same `@Version` Booking | Conflict detected and handled per policy |
+| Session timeout | Start flow and wait for session expiration | Does not silently write data; provides restart path |
+| Subflow | Parent transitions to addGuest and back | Context shared properly; final commit decided by parent |
+| Multi-node | Open/edit/confirm with requests hitting different nodes | Execution/context recovery matches design or fails over cleanly |
 
-Một integration test hữu ích kiểm tra giá trị database **trước** khi bấm Confirm, rồi kiểm tra **sau** khi kết thúc. Với Cancel, nên đọc lại bằng một EntityManager/transaction mới để tránh nhầm giá trị còn nằm trong cache của context đang được kiểm thử.
+A useful integration test checks the database value **before** clicking Confirm, then checks **after** completion. For Cancel, re-read using a fresh `EntityManager`/transaction to avoid mistaking a value cached in the tested context for committed data.
 
-Cũng cần xác minh transition tới đúng `end-state`: `commit="true"` không có tác dụng nếu người dùng thực tế đi vào nhánh kết thúc khác.
+Also verify transitions lead to the intended `end-state`: `commit="true"` has no effect if the user actually follows a different exit branch.
 
-## 14. Khi nào chọn service-layer persistence thay vì flow-managed persistence?
+## 14. When to choose service-layer persistence over flow-managed persistence?
 
-Hai phương án đều hợp lệ khi thiết kế đúng:
+Both approaches are valid when properly designed:
 
-| Tiêu chí | Flow-managed persistence | Persistence trong service |
+| Criterion | Flow-managed persistence | Service-layer persistence |
 | --- | --- | --- |
-| Vòng đời entity | Context có thể theo suốt flow execution | Entity thường được load/detach hoặc chuyển DTO theo transaction |
-| Thời điểm ghi | Listener commit khi flow tới commit end-state | Service `@Transactional` ghi ở bước nghiệp vụ đã chọn |
-| Độ phụ thuộc vào Web Flow | Cao hơn, cần listener và repository phù hợp | Thấp hơn; dễ dùng cùng REST/API/batch |
-| Form nhiều bước | Thuận tiện khi cập nhật entity managed qua state | Thu thập DTO rồi áp dụng thay đổi tại cuối |
-| Session dài/đa node | Cần kiểm thử vòng đời context, khôi phục và serialization | Có thể lưu draft và load lại entity trong transaction ngắn |
-| Điểm cần tránh | Flush trung gian, entity nặng, giữ context quá lâu | Detached entity/merge sai, dữ liệu cũ và kiểm soát version |
+| Entity lifecycle | Context can follow the entire flow execution | Entities typically loaded/detached or mapped to DTOs per transaction |
+| Write timing | Listener commits when reaching a commit end-state | `@Transactional` service writes at the chosen business step |
+| Coupling to Web Flow | Higher; requires matching listener and repository | Lower; easy to share with REST/API/batch |
+| Multi-step forms | Convenient when modifying managed entities across states | Collect DTOs then apply changes at the end |
+| Long sessions / multi-node | Must test context lifecycle, recovery, and serialization | Can persist drafts and reload entities in short transactions |
+| Pitfalls to avoid | Intermediate flushes, heavy entities, holding context too long | Misused detached entities/merge, stale data, and version control gaps |
 
-Nên chọn theo nhu cầu nghiệp vụ và kiến trúc đang dùng. Một ứng dụng thanh toán hoặc đặt hàng có workflow kéo dài nhiều giờ có thể phù hợp hơn với **draft được lưu bền vững** và một transaction service ngắn tại Confirm. Một ứng dụng chỉnh sửa entity qua vài bước trong session ngắn có thể tận dụng FMPC nếu provider/repository được kiểm chứng.
+Choose based on business needs and current architecture. A payment or checkout workflow spanning hours may fit **durably persisted drafts** plus a short service transaction on Confirm better. An app editing an entity across a few steps in a short session can leverage FMPC if the provider and repository are verified.
 
-Không nên kết hợp hai mô hình một cách tùy tiện, ví dụ giữ entity managed trong flow nhưng lại gọi transaction ghi riêng ở mỗi màn hình, vì ranh giới commit lúc đó không còn nhất quán.
+Do not mix the two models haphazardly—for instance, holding a managed entity in the flow while calling separate write transactions on every screen—as commit boundaries will no longer be consistent.
 
-## 15. Bài thực hành: xác định vì sao Cancel vẫn cập nhật DB
+## 15. Hands-on exercise: identify why Cancel still updates the DB
 
-Một flow có cấu hình:
+A flow has the following configuration:
 
 ```xml
 <persistence-context />
@@ -434,30 +434,30 @@ Một flow có cấu hình:
 <end-state id="bookingCancelled" />
 ```
 
-Giả sử `bookingService.saveAndFlush(booking)` chạy trong một transaction ghi độc lập. Người dùng sửa tên khách, bấm Next, rồi bấm Cancel. Khi kiểm tra lại database, tên khách đã thay đổi.
+Assume `bookingService.saveAndFlush(booking)` runs in an independent write transaction. A user edits the guest name, clicks Next, and then clicks Cancel. Upon inspecting the database, the guest name has changed.
 
-**Câu hỏi:**
+**Questions:**
 
-1. `<persistence-context/>` đã đảm bảo không có transaction trung gian hay chưa?
-2. Tại sao `bookingCancelled` không thể hoàn tác thay đổi đã ghi?
-3. Cần sửa thiết kế để dữ liệu chỉ được commit khi đến `bookingConfirmed` thế nào?
-4. Cách kiểm thử nào chứng minh việc sửa đã giải quyết đúng nguyên nhân?
-5. Khi hai người cùng sửa Booking, cần thêm cơ chế gì?
+1. Does `<persistence-context/>` guarantee there are no intermediate transactions?
+2. Why can `bookingCancelled` not undo the written change?
+3. How should the design be fixed so data commits only upon reaching `bookingConfirmed`?
+4. What test proves the fix addressed the root cause?
+5. When two people edit the same Booking concurrently, what mechanism must be added?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- `<persistence-context/>` tạo cơ sở để listener quản lý context theo flow, nhưng **không tự ngăn** service khác mở transaction ghi.
-- `saveAndFlush` đã có thể đồng bộ và commit thay đổi trong transaction độc lập. Việc hủy flow sau đó không phải lệnh rollback cho transaction đã hoàn tất.
-- Nếu chọn mô hình FMPC, bỏ hành động ghi trung gian, chỉ thay đổi entity managed trong context, kiểm tra validation/quyền đầy đủ, và để end-state `bookingConfirmed` với `commit="true"` quyết định ghi cuối. Đồng thời bảo đảm service/DAO dùng đúng context và không flush sớm.
-- Kiểm tra database từ transaction mới ở cả ba thời điểm: trước flow, sau Next nhưng trước Confirm, và sau Confirm/Cancel. Cancel phải giữ nguyên dữ liệu, Confirm mới ghi giá trị mong đợi.
-- Dùng optimistic locking (`@Version`) và thiết kế phản hồi khi xung đột.
+- `<persistence-context/>` sets up listener-managed flow context, but **does not prevent** other services from opening write transactions.
+- `saveAndFlush` already synchronized and committed changes in an independent transaction. Cancelling the flow afterward is not a rollback command for an already-completed transaction.
+- If choosing FMPC, remove the intermediate write action, modify only the managed entity inside the context, perform full validation/authorization, and let the `bookingConfirmed` end-state with `commit="true"` perform the final write. Ensure services/DAOs participate in the right context and do not flush early.
+- Inspect the database from a fresh transaction at all three points: before the flow, after Next but before Confirm, and after Confirm/Cancel. Cancel must keep the original data; Confirm writes the expected value.
+- Use optimistic locking (`@Version`) and design conflict-handling responses.
 
-**Ghi nhớ:** Đối với Spring Web Flow, để khai báo persistence context cho một flow cần kết hợp **`<persistence-context/>` trong flow definition**, **listener JPA/Hibernate của FlowExecutor** và **end-state có `commit="true"`**. Persistence context theo flow giúp theo dõi entity qua nhiều bước; ranh giới transaction, quyền truy cập, validation, session và lỗi đồng thời vẫn phải được thiết kế và kiểm thử riêng.
+**Key takeaway:** In Spring Web Flow, declaring a persistence context for a flow requires combining **`<persistence-context/>` in the flow definition**, **the FlowExecutor's JPA/Hibernate listener**, and **an end-state with `commit="true"`**. A flow-scoped persistence context helps track entities across steps; transaction boundaries, access control, validation, sessions, and concurrency errors still require dedicated design and testing.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Web Flow 2.5.x — Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/flow-managed-persistence.html)
 - [Spring Web Flow 3.0.0 — Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html)
 - [JpaFlowExecutionListener API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/persistence/JpaFlowExecutionListener.html)
 
-Khi áp dụng vào dự án, đọc tài liệu tương ứng **đúng dòng phiên bản**. Đặc biệt, Spring Web Flow 2.x và 3.x có thể đi với các thế hệ Spring/JPA khác nhau; cách cấu hình provider, package `javax.persistence` hoặc `jakarta.persistence` và khả năng phục hồi session phải được xác minh theo dependency đã chọn.
+When applying to a project, consult the documentation for your **exact version line**. In particular, Spring Web Flow 2.x and 3.x pair with different Spring/JPA generations; provider setup, `javax.persistence` vs. `jakarta.persistence` packages, and session recovery behavior must be verified against your chosen dependencies.

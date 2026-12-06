@@ -1,234 +1,234 @@
-# Tránh kiểm tra phụ thuộc quá sâu làm nhiều instance đồng thời mất sẵn sàng
+# Avoiding Overly Deep Dependency Checks That Simultaneously Take Many Instances Unready
 
-Health check giúp nền tảng biết một instance đã khởi động, có thể nhận traffic hay cần được khởi động lại. Tuy nhiên, nếu readiness probe kiểm tra sâu mọi dependency như database, cache, queue, identity provider và API bên ngoài, một sự cố ở dependency dùng chung có thể khiến tất cả instance đồng thời báo NotReady. Load balancer sau đó loại toàn bộ instance khỏi endpoint, dù một số request vẫn có thể được phục vụ, cache vẫn đọc được hoặc ứng dụng có thể trả degraded response an toàn. Nếu liveness cũng phụ thuộc vào các dịch vụ bên ngoài, kubelet còn có thể restart hàng loạt container trong lúc dependency đang phục hồi, tạo thêm tải và kéo dài outage.
+Health checks tell the platform whether an instance has started, can accept traffic, or needs to be restarted. However, if readiness probes deeply check every dependency—such as databases, caches, queues, identity providers, and external APIs—an outage in a shared dependency can cause every instance to report NotReady at once. Load balancers then remove all instances from endpoints, even when some requests could still be served, caches remain readable, or the application could safely return degraded responses. If liveness also depends on external services, kubelet may restart containers en masse while the dependency is recovering, adding extra load and prolonging the outage.
 
-Trong triển khai Recreate, Rolling Update, Blue-Green hoặc Canary, health check ảnh hưởng trực tiếp tới quyết định giữ Pod, đưa Pod vào Service và tiến độ rollout. Vì vậy, cần phân biệt **process còn sống**, **instance đã khởi tạo xong**, **instance có thể nhận traffic** và **dependency đang khỏe**. Mỗi tín hiệu có mục đích khác nhau; không nên gộp tất cả vào một endpoint probe duy nhất.
+During Recreate, Rolling Update, Blue-Green, or Canary deployments, health checks directly govern Pod retention, Service endpoint membership, and rollout progress. Therefore, you must distinguish **process alive**, **instance finished initializing**, **instance able to accept traffic**, and **dependency healthy**. Each signal has a distinct purpose; they should not all be collapsed into one probe endpoint.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt startup, liveness và readiness probe trong Kubernetes.
-2. Giải thích vì sao kiểm tra dependency quá sâu có thể tạo hiệu ứng nhiều instance cùng NotReady hoặc restart đồng loạt.
-3. Thiết kế health endpoint nhẹ, nhanh, có timeout và phản ánh đúng khả năng phục vụ của instance.
-4. Tách health của process, readiness cục bộ và tình trạng dependency thành các tín hiệu riêng.
-5. Dùng cache trạng thái, timeout, circuit breaker, hysteresis và failure threshold để tránh flapping.
-6. Kết hợp probe với Deployment rollout, `maxUnavailable`, `maxSurge`, `minReadySeconds` và PodDisruptionBudget đúng phạm vi.
-7. Kiểm thử hành vi khi database/cache/queue hoặc dịch vụ ngoài gặp sự cố mà không làm mất toàn bộ capacity.
+1. Distinguish startup, liveness, and readiness probes in Kubernetes.
+2. Explain why overly deep dependency checks can trigger simultaneous NotReady cascades or mass restarts.
+3. Design lightweight, fast health endpoints with timeouts that accurately reflect an instance's serving capability.
+4. Separate process health, local readiness, and dependency status into distinct signals.
+5. Use cached state, timeouts, circuit breakers, hysteresis, and failure thresholds to prevent flapping.
+6. Combine probes with Deployment rollouts, `maxUnavailable`, `maxSurge`, `minReadySeconds`, and properly scoped PodDisruptionBudgets.
+7. Test behavior when databases/caches/queues or external services fail without losing all capacity.
 
-## 1. Health check đang trả lời câu hỏi nào?
+## 1. What Question Does Each Health Check Answer?
 
-### 1.1. Ba trạng thái khác nhau
+### 1.1. Three Different States
 
-| Tín hiệu | Câu hỏi | Khi thất bại, Kubernetes làm gì? | Ví dụ |
+| Signal | Question | What Does Kubernetes Do on Failure? | Examples |
 | --- | --- | --- | --- |
-| **Startup probe** | Ứng dụng đã hoàn tất khởi tạo chưa? | Chưa đạt ngưỡng thì container bị restart; trong thời gian startup probe chưa thành công, liveness/readiness chưa được thực thi | Đợi load model, warm local cache, đọc config và mở listener |
-| **Liveness probe** | Process còn hoạt động và có thể tiếp tục chạy không? | Khi vượt `failureThreshold`, kubelet restart container | Event loop bị deadlock, process không phản hồi health endpoint |
-| **Readiness probe** | Instance hiện có thể nhận traffic mới không? | Khi thất bại, Pod bị đánh dấu không sẵn sàng và không được chọn làm endpoint Service thông thường | Instance đang drain, chưa nạp xong config bắt buộc hoặc chưa mở listener |
+| **Startup probe** | Has the application finished initializing? | Restarts container if not passed within threshold; while startup probe hasn't succeeded, liveness/readiness do not run | Waiting to load models, warm local cache, read config, and open listener |
+| **Liveness probe** | Is the process still working and able to continue running? | Once `failureThreshold` is exceeded, kubelet restarts the container | Deadlocked event loop, process unresponsive on health endpoint |
+| **Readiness probe** | Can the instance accept new traffic right now? | Pod is marked unready and not chosen as a normal Service endpoint | Instance draining, mandatory config not loaded yet, or listener not open |
 
-Readiness failure không tự restart container. Liveness failure có thể restart container. Startup probe bảo vệ ứng dụng khởi động chậm khỏi bị liveness kiểm tra quá sớm. Chọn sai loại probe có thể biến một lỗi dependency tạm thời thành restart loop hoặc làm mất toàn bộ endpoint.
+Readiness failure does not automatically restart a container. Liveness failure can restart a container. Startup probes shield slow-starting applications from being checked too early by liveness. Picking the wrong probe type can turn a temporary dependency error into a restart loop or wipe out all endpoints.
 
-### 1.2. Process sống không đồng nghĩa phục vụ được mọi chức năng
+### 1.2. Process Alive Does Not Mean Every Feature Works
 
-Một process có thể còn sống khi database đang lỗi. Ứng dụng có thể vẫn:
+A process can still be alive while the database is failing. The application may still:
 
-- Trả health/status và metadata từ local memory.
-- Phục vụ endpoint không cần database.
-- Trả dữ liệu cache đã có theo chính sách stale-while-revalidate.
-- Nhận request nhưng fail-fast có kiểm soát cho thao tác cần database.
-- Tiếp tục phục vụ route khác trong khi một dependency riêng lẻ bị suy giảm.
+- Return health/status and metadata from local memory.
+- Serve endpoints that do not require the database.
+- Serve existing cached data under a stale-while-revalidate policy.
+- Accept requests and fail-fast cleanly for operations needing the database.
+- Keep serving other routes while an individual dependency is degraded.
 
-Ngược lại, process vẫn chạy nhưng event loop bị kẹt, listener không nhận kết nối hoặc thread pool cạn thì instance có thể không còn phục vụ được. Vì vậy, liveness nên tập trung vào khả năng tiếp tục vận hành của process; readiness phản ánh khả năng nhận traffic theo hợp đồng dịch vụ.
+Conversely, if the process is running yet the event loop is stuck, the listener stops accepting connections, or the thread pool is exhausted, the instance may no longer be able to serve. Thus, liveness should focus on the process's ability to continue operating; readiness should reflect the ability to accept traffic per the service contract.
 
-### 1.3. Health check không phải bài kiểm tra tổng thể hệ thống
+### 1.3. Health Checks Are Not End-to-End System Tests
 
-Một endpoint `/health` gọi đồng thời database, cache, queue, DNS, identity provider và mọi API ngoài sẽ đo tình trạng của cả dependency graph. Nó có thể hữu ích cho trang chẩn đoán hoặc synthetic monitoring, nhưng không nhất thiết là tín hiệu phù hợp để quyết định một Pod có bị loại khỏi Service hay restart.
+A `/health` endpoint that simultaneously queries the database, cache, queue, DNS, identity provider, and all external APIs measures the entire dependency graph. It may be useful for a diagnostic page or synthetic monitoring, but it is rarely the right signal to decide whether a Pod is evicted from a Service or restarted.
 
-Probe được kubelet gọi thường xuyên trên từng Pod. Nếu mỗi lần probe tạo nhiều request downstream, chính health check có thể làm dependency quá tải khi đang gặp sự cố. Health endpoint phải có chi phí thấp, timeout ngắn và không tạo side effect.
+Probes are called frequently by kubelet on every Pod. If each probe triggers multiple downstream requests, health checks themselves can overload a struggling dependency. Health endpoints must be low-cost, have short timeouts, and produce no side effects.
 
-## 2. Vì sao kiểm tra dependency quá sâu gây mất sẵn sàng đồng loạt?
+## 2. Why Overly Deep Dependency Checks Cause Simultaneous Unavailability
 
-### 2.1. Hiệu ứng domino
+### 2.1. The Domino Effect
 
-Giả sử một dịch vụ có 20 Pod. Readiness endpoint của mỗi Pod thực hiện `SELECT 1` tới cùng database và yêu cầu truy vấn thành công trong 500 ms. Database bắt đầu quá tải, thời gian phản hồi tăng lên 2 giây. Cả 20 Pod đều fail readiness trong một vài chu kỳ. Service không còn endpoint sẵn sàng, request bị lỗi hoặc chuyển sang một cụm khác. Trong lúc đó, database vẫn có thể xử lý một phần truy vấn, cache vẫn hoạt động và ứng dụng vẫn có thể phục vụ một số route.
+Suppose a service has 20 Pods. Each Pod's readiness endpoint executes `SELECT 1` against the same database and requires the query to finish within 500 ms. The database begins overloading, and response time rises to 2 seconds. All 20 Pods fail readiness within a few cycles. The Service loses all ready endpoints, causing requests to fail or spill onto another cluster. Meanwhile, the database could still handle partial queries, caches remain operational, and the app could still serve some routes.
 
-Nếu liveness cũng gọi database, kubelet có thể restart nhiều Pod. Các Pod khởi động lại cùng lúc, mở connection pool mới và warm cache, làm database chịu thêm tải. Khi database phục hồi, các Pod lại có thể đồng loạt chuyển Ready, tạo một đợt traffic mới và tiếp tục gây quá tải.
+If liveness also calls the database, kubelet may restart many Pods. Pods start up simultaneously, open fresh connection pools, and warm caches, putting even more load on the database. Once the database recovers, Pods may flip Ready all at once, unleashing a wave of traffic that overloads it again.
 
 ```mermaid
 flowchart TD
-    A[Database dùng chung chậm] --> B[Readiness probe gọi DB ở mọi Pod]
-    B --> C[20 Pod cùng timeout]
-    C --> D[Tất cả Pod NotReady]
-    D --> E[Service mất endpoint]
-    A --> F[Nếu liveness cũng gọi DB]
-    F --> G[Container restart hàng loạt]
-    G --> H[Connection storm và cache warm-up]
+    A[Shared database slows down] --> B[Readiness probes query DB on all Pods]
+    B --> C[20 Pods time out together]
+    C --> D[All Pods become NotReady]
+    D --> E[Service loses endpoints]
+    A --> F[If liveness also queries DB]
+    F --> G[Mass container restarts]
+    G --> H[Connection storm and cache warm-up]
     H --> A
 ```
 
-### 2.2. Sự cố dependency bị khuếch đại thành sự cố ứng dụng
+### 2.2. Dependency Incidents Amplify into Application Outages
 
-Một dependency có thể chỉ suy giảm một phần, nhưng probe sâu áp cùng một tiêu chí cho mọi instance. Khi tất cả Pod phụ thuộc cùng database hoặc identity provider, kết quả probe có tương quan cao: chúng cùng thất bại gần như một lúc. Việc loại hết Pod khỏi Service không làm dependency khỏe hơn; nó chỉ loại bỏ các instance còn có thể xử lý một phần traffic.
+A dependency may only be partially degraded, yet deep probes apply the exact same pass/fail criteria to every instance. When all Pods depend on the same database or identity provider, probe outcomes become highly correlated: they fail nearly simultaneously. Pulling every Pod from the Service does not make the dependency healthier; it just removes instances that could still handle a subset of traffic.
 
-### 2.3. Health check có thể tạo tải đúng lúc hệ thống yếu nhất
+### 2.3. Health Checks Add Load When the System Is Weakest
 
-Nếu mỗi Pod có 4 dependency và probe chạy mỗi 5 giây, 100 Pod có thể tạo ra hàng chục request kiểm tra downstream mỗi giây. Khi dependency đang quá tải, probe tiếp tục tạo request, retry hoặc mở thêm connection. Nếu mỗi lần probe lại chạy query nặng hoặc kiểm tra cả cluster, tải phụ càng lớn.
+If each Pod has 4 dependencies and probes run every 5 seconds, 100 Pods generate dozens of downstream health requests per second. When a dependency is overloaded, probes keep issuing requests, retries, or new connections. If each probe runs heavy queries or checks the whole cluster, the extra load grows further.
 
-Không nên để health check:
+Health checks should not:
 
-- Chạy truy vấn scan bảng hoặc truy vấn nghiệp vụ nặng.
-- Gọi tuần tự nhiều API bên ngoài với timeout dài.
-- Retry nhiều lần trong một lần probe.
-- Tạo record, publish message hoặc gửi email để “thử” dependency.
-- Mở connection mới không giới hạn mỗi lần được gọi.
-- Trả NotReady chỉ vì một dependency optional không phản hồi.
+- Run table scans or heavy business queries.
+- Sequentially call multiple external APIs with long timeouts.
+- Perform multiple retries inside a single probe.
+- Create records, publish messages, or send emails to "test" a dependency.
+- Open unbounded new connections on every invocation.
+- Return NotReady solely because an optional dependency is unresponsive.
 
-## 3. Thiết kế từng loại probe
+## 3. Designing Each Probe Type
 
-### 3.1. Startup probe: bảo vệ giai đoạn khởi động
+### 3.1. Startup Probe: Protecting the Initialization Phase
 
-Startup probe phù hợp khi ứng dụng cần thời gian khởi tạo dài hoặc không ổn định theo kích thước dữ liệu/model. Trong khi startup probe chưa thành công, Kubernetes chưa chạy liveness và readiness probe cho container đó. Điều này giúp tránh liveness restart container chỉ vì ứng dụng chưa hoàn tất startup.
+Startup probes fit applications needing long or data/model-size-dependent initialization times. While the startup probe has not succeeded, Kubernetes does not run liveness or readiness probes for that container. This prevents liveness from restarting a container simply because it has not finished startup.
 
-Startup check nên xác minh những bước local cần thiết để process thực sự bắt đầu phục vụ, ví dụ:
+Startup checks should verify the local steps needed for the process to truly begin serving, such as:
 
-- Config bắt buộc đã parse và validate.
-- Listener đã bind thành công.
-- Các module bắt buộc đã khởi tạo.
-- Local state/model cần thiết đã load.
-- Worker đã kết nối broker nếu chức năng consumer là mục đích chính và policy yêu cầu kết nối đó trước khi nhận task.
+- Mandatory config parsed and validated.
+- Listener bound successfully.
+- Mandatory modules initialized.
+- Required local state/models loaded.
+- Workers connected to the broker if consuming is the primary purpose and policy requires connection before taking tasks.
 
-Không nhất thiết phải chờ mọi dịch vụ ngoài khỏe mới đánh dấu startup thành công. Nếu một API ngoài tạm thời lỗi nhưng ứng dụng vẫn khởi động và có thể fail-fast/degrade cho các request phụ thuộc API đó, startup không nên bị kéo dài vô hạn.
+You do not always need to wait for every external service to be healthy before marking startup successful. If an external API temporarily fails yet the app starts up and can fail-fast/degrade for requests using that API, startup should not hang indefinitely.
 
-### 3.2. Liveness: kiểm tra process có thể tiếp tục chạy
+### 3.2. Liveness: Checking That the Process Can Keep Running
 
-Liveness nên tập trung vào tình trạng nội bộ của process:
+Liveness should focus on internal process health:
 
-- Event loop hoặc main loop vẫn tiến triển.
-- Health handler phản hồi trong thời gian ngắn.
-- Process không ở trạng thái deadlock hoặc fatal internal failure.
-- Thành phần nội bộ thiết yếu chưa bị hỏng theo cách không thể tự phục hồi.
+- Event loop or main loop is still making progress.
+- Health handler responds quickly.
+- Process is not deadlocked or in a fatal internal failure state.
+- Essential internal components are not irreparably corrupted.
 
-Tránh kiểm tra database, Redis, queue, DNS hoặc API ngoài trong liveness. Nếu database mất kết nối, restart mọi Pod thường không sửa được database; nó chỉ tạo thêm connection và startup load. Nếu process vẫn sống nhưng một dependency lỗi, dùng timeout, circuit breaker và xử lý lỗi ở request path.
+Avoid checking databases, Redis, queues, DNS, or external APIs in liveness. If the database disconnects, restarting every Pod usually cannot fix the database; it only adds connection and startup load. If the process is alive while a dependency fails, handle it with timeouts, circuit breakers, and request-path error handling.
 
-Liveness endpoint không nên phụ thuộc vào thread pool đang xử lý request nghiệp vụ nếu thread pool đó có thể đầy do tải. Dành một execution path nhẹ cho health handler để probe có thể phân biệt process bị kẹt với process đang bận.
+The liveness endpoint should not rely on the business-request thread pool if that pool can fill up under load. Dedicate a lightweight execution path for the health handler so probes distinguish a stuck process from a busy one.
 
-### 3.3. Readiness: instance có nên nhận request mới không?
+### 3.3. Readiness: Should the Instance Accept New Requests?
 
-Readiness cần phản ánh khả năng phục vụ traffic mới của instance, không phải tình trạng hoàn hảo của toàn bộ hệ thống. Các điều kiện cục bộ thường phù hợp:
+Readiness should reflect the instance's capacity to serve new traffic, not the perfection of the entire ecosystem. Appropriate local conditions typically include:
 
-- Startup đã hoàn tất.
-- Listener và router nội bộ sẵn sàng.
-- Config bắt buộc hợp lệ.
-- Instance không ở trạng thái drain/termination.
-- Thread/connection pool thiết yếu chưa bị đóng hoặc hỏng không thể phục hồi.
-- Có đủ local state để thực hiện những request mà service cam kết nhận.
+- Startup has completed.
+- Listener and internal router are ready.
+- Mandatory config is valid.
+- Instance is not draining/terminating.
+- Essential thread/connection pools are not closed or irreparably broken.
+- Sufficient local state exists to fulfill requests the service commits to handle.
 
-Có thể cân nhắc một số dependency bắt buộc nếu thiếu chúng thì instance không thể xử lý bất kỳ request quan trọng nào một cách an toàn. Tuy nhiên, trước khi đưa dependency vào readiness, cần trả lời:
+You may consider certain mandatory dependencies if without them the instance cannot safely handle any critical request. Still, before putting a dependency into readiness, answer:
 
-1. Dependency này có thực sự cần cho phần lớn traffic của service không?
-2. Có thể phục vụ một phần request hoặc degraded mode khi dependency lỗi không?
-3. Tình trạng dependency được đo riêng và cache lại với timeout ngắn chưa?
-4. Nếu mọi Pod cùng NotReady, hậu quả có tệ hơn việc giữ endpoint và fail-fast từng request không?
-5. Có cách cô lập một nhóm instance hoặc route thay vì loại toàn bộ service không?
+1. Is this dependency truly required for most of the service's traffic?
+2. Can partial requests or degraded mode be served when it fails?
+3. Is dependency health measured separately and cached with a short timeout?
+4. If every Pod goes NotReady together, is the impact worse than keeping endpoints and failing fast per request?
+5. Is there a way to isolate a subset of instances or routes instead of removing the whole service?
 
-Nếu dependency là điều kiện cứng và service không thể phục vụ an toàn khi dependency không sẵn sàng, readiness có thể phản ánh điều đó. Nhưng cần tránh để probe tạo ra tải hoặc đồng loạt flapping; đặt ngưỡng, hysteresis và kế hoạch fallback rõ ràng.
+If a dependency is a hard prerequisite and the service cannot safely serve when it is unavailable, readiness can reflect that. Even then, prevent probes from generating load or synchronized flapping; set clear thresholds, hysteresis, and fallback plans.
 
-### 3.4. Dependency health: tín hiệu chẩn đoán riêng
+### 3.4. Dependency Health: A Separate Diagnostic Signal
 
-Tạo endpoint hoặc metric riêng để hiển thị trạng thái dependency, ví dụ `/internal/health/dependencies` hoặc dashboard:
+Create dedicated endpoints or metrics to display dependency status, such as `/internal/health/dependencies` or dashboards:
 
-| Dependency | Tín hiệu cần theo dõi | Có nên đưa thẳng vào liveness? | Readiness cần cân nhắc |
+| Dependency | Signals to Monitor | Put Directly in Liveness? | Readiness Considerations |
 | --- | --- | --- | --- |
-| Primary database | Connection pool, query latency, error rate, replication/write status | Không | Chỉ nếu service không thể phục vụ an toàn bất kỳ luồng quan trọng nào khi DB lỗi |
-| Cache | Hit rate, timeout, eviction, cluster state | Không | Thường không nếu có fallback DB hoặc stale cache; cân nhắc khi cache là nguồn dữ liệu bắt buộc |
-| Queue/broker | Connectivity, publish/consume lag, auth | Không | Với API producer, có thể vẫn nhận request nếu có outbox; với worker consumer, cần policy riêng |
-| Identity provider | Token validation dependency, JWKS freshness, auth latency | Không | Nếu đã cache key/token và có thể xác minh an toàn, không nhất thiết loại mọi Pod |
-| External API | Timeout, rate limit, circuit state | Không | Thường xử lý theo route/request, không loại toàn bộ instance |
-| Object storage | Read/write latency, permission, quota | Không | Chỉ ảnh hưởng chức năng cần object storage; có thể route/degrade theo chức năng |
+| Primary database | Connection pool, query latency, error rate, replication/write status | No | Only if the service cannot safely serve any critical flow when DB fails |
+| Cache | Hit rate, timeout, eviction, cluster state | No | Usually no if DB fallback or stale cache exists; consider when cache is a mandatory data source |
+| Queue/broker | Connectivity, publish/consume lag, auth | No | Producer APIs can keep taking requests with an outbox; consumer workers need a dedicated policy |
+| Identity provider | Token validation dependency, JWKS freshness, auth latency | No | With cached keys/tokens and safe verification, not necessary to pull all Pods |
+| External API | Timeout, rate limit, circuit state | No | Usually handled per route/request without removing the entire instance |
+| Object storage | Read/write latency, permissions, quota | No | Affects only features needing object storage; can route/degrade per feature |
 
-Endpoint dependency nên giới hạn quyền truy cập nội bộ, không tiết lộ host, credential, connection string hoặc chi tiết nhạy cảm cho người dùng bên ngoài. Có thể trả trạng thái tổng quát và mã lỗi an toàn.
+Dependency endpoints should restrict access internally and never expose hosts, credentials, connection strings, or sensitive details to external users. They can return high-level states and safe error codes.
 
-## 4. Tách probe khỏi dependency check sâu
+## 4. Decoupling Probes from Deep Dependency Checks
 
-### 4.1. Local readiness và cached dependency state
+### 4.1. Local Readiness and Cached Dependency State
 
-Thay vì mỗi lần kubelet gọi readiness lại truy vấn mọi dependency, ứng dụng có thể chạy một health observer nền với tần suất giới hạn. Observer dùng timeout ngắn, cập nhật snapshot trạng thái và readiness handler chỉ đọc snapshot cùng trạng thái nội bộ.
+Rather than querying every dependency each time kubelet calls readiness, the application can run a rate-limited background health observer. The observer uses short timeouts and updates a state snapshot, while the readiness handler reads only the snapshot plus internal state.
 
-Ví dụ:
+Example:
 
 ```text
-background observer (mỗi 10 giây, có jitter):
-    kiểm tra dependency quan trọng với timeout ngắn
-    cập nhật trạng thái gần nhất + timestamp
-    không retry nhiều lần trong một chu kỳ
+background observer (every 10s, with jitter):
+    check critical dependencies with short timeout
+    update latest status + timestamp
+    do not retry repeatedly within one cycle
 
 readiness endpoint:
-    nếu startup chưa xong hoặc đang draining: NOT_READY
-    nếu local server/pool thiết yếu bị lỗi: NOT_READY
-    nếu dependency snapshot quá cũ: áp dụng policy stale-state
-    nếu dependency lỗi nhưng service có degraded mode: READY_DEGRADED
-    nếu dependency lỗi và không thể phục vụ an toàn: NOT_READY theo ngưỡng
+    if startup incomplete or draining: NOT_READY
+    if essential local server/pool failed: NOT_READY
+    if dependency snapshot too old: apply stale-state policy
+    if dependency failed but degraded mode exists: READY_DEGRADED
+    if dependency failed and cannot serve safely: NOT_READY per threshold
 ```
 
-Đây là pseudocode, không phải cấu hình bắt buộc. Snapshot phải có timestamp và trạng thái stale; không được dùng mãi kết quả khỏe cũ khi observer đã chết. Dùng jitter để tránh mọi Pod gọi dependency cùng thời điểm và giới hạn tổng số probe theo cluster.
+This is pseudocode, not a mandatory configuration. Snapshots must include timestamps and staleness states; never treat stale healthy results as valid forever if the observer died. Use jitter to prevent all Pods from querying dependencies simultaneously and cap total cluster probe volume.
 
-### 4.2. Timeout ngắn và ngân sách thời gian
+### 4.2. Short Timeouts and Time Budgets
 
-Health endpoint cần trả lời nhanh hơn `timeoutSeconds` của probe. Nếu probe timeout sau 1 giây, không nên để readiness handler chờ database 5 giây. Dependency check nền phải có timeout riêng và tổng thời gian bị giới hạn.
+Health endpoints must respond faster than the probe's `timeoutSeconds`. If the probe times out after 1 second, the readiness handler must not wait 5 seconds on the database. Background dependency checks must have their own timeouts with bounded total duration.
 
-Tránh retry lồng nhau. Ví dụ health handler gọi SDK có 3 retry, mỗi lần timeout 2 giây, có thể mất nhiều giây và tạo thêm request. Dùng một lần kiểm tra ngắn, cache kết quả và để circuit breaker điều khiển retry ở request path.
+Avoid nested retries. For example, a health handler calling an SDK configured with 3 retries at 2 seconds each can stall for many seconds and generate extra requests. Run a single short check, cache the outcome, and let circuit breakers manage request-path retries.
 
-### 4.3. Hysteresis để tránh flapping
+### 4.3. Hysteresis to Prevent Flapping
 
-Hysteresis yêu cầu trạng thái lỗi hoặc khỏe duy trì qua một số lần quan sát trước khi đổi trạng thái. Ví dụ:
+Hysteresis requires healthy or unhealthy states to persist across several observations before flipping state. For example:
 
-- Chỉ chuyển NotReady nếu dependency bắt buộc thất bại 3 lần liên tiếp hoặc lỗi kéo dài hơn 15 giây.
-- Chỉ chuyển Ready lại sau 2 lần kiểm tra thành công và local pool đã ổn định.
-- Một sự kiện critical như xác thực dữ liệu sai hoặc mất quyền ghi có thể chuyển trạng thái ngay theo policy.
+- Transition to NotReady only if a mandatory dependency fails 3 consecutive checks or stays unhealthy longer than 15 seconds.
+- Transition back to Ready only after 2 successful checks and stable local pools.
+- Critical events like bad data validation or lost write permissions may transition immediately per policy.
 
-Các ngưỡng chỉ là ví dụ. Mục tiêu là bỏ qua nhiễu ngắn mà vẫn phản ứng đủ nhanh với sự cố kéo dài. Kubernetes `failureThreshold` và `successThreshold` cung cấp một phần hysteresis ở mức probe; ứng dụng có thể cần logic bổ sung cho trạng thái dependency.
+Thresholds are examples. The goal is ignoring brief noise while reacting promptly to sustained incidents. Kubernetes `failureThreshold` and `successThreshold` provide partial hysteresis at the probe level; applications may still need extra logic for dependency states.
 
-### 4.4. Stale state và fail-safe
+### 4.4. Stale State and Fail-Safe Behavior
 
-Nếu health observer không cập nhật được dependency state, cần định nghĩa hành vi:
+If the health observer fails to update dependency state, define behavior explicitly:
 
-- Với dependency optional, tiếp tục Ready nhưng cảnh báo và degrade route liên quan.
-- Với dependency quan trọng nhưng có last-known-good còn trong TTL, có thể tiếp tục Ready trong thời gian ngắn theo policy.
-- Khi snapshot quá cũ hoặc không thể xác minh điều kiện bảo mật, fail closed cho thao tác nhạy cảm; điều đó không nhất thiết yêu cầu restart process.
-- Nếu không thể phục vụ an toàn bất kỳ request nào, readiness có thể chuyển NotReady sau ngưỡng đã định.
+- For optional dependencies, remain Ready while alerting and degrading related routes.
+- For critical dependencies with a last-known-good still within TTL, optionally remain Ready briefly per policy.
+- When snapshots expire or security conditions cannot be verified, fail closed for sensitive operations; that still does not necessarily require restarting the process.
+- If no request can be served safely, readiness can flip NotReady after a defined threshold.
 
-Không dùng “last known healthy” vô thời hạn. Cũng không coi dependency check timeout là bằng chứng dependency chắc chắn đã chết; đó có thể là network jitter hoặc quá tải cục bộ.
+Never rely on "last known healthy" indefinitely. Also do not treat a single dependency check timeout as proof the dependency is dead; it may be network jitter or local overload.
 
-## 5. Xử lý dependency degradation ở request path
+## 5. Handling Dependency Degradation on the Request Path
 
-### 5.1. Fail fast thay vì giữ request chờ vô hạn
+### 5.1. Fail Fast Instead of Blocking Requests Indefinitely
 
-Khi dependency chậm, request mới cần timeout hữu hạn. Nếu không, thread, connection và memory có thể bị giữ cho tới khi cạn. Dùng:
+When dependencies slow down, new requests need finite timeouts. Otherwise, threads, connections, and memory get tied up until exhausted. Use:
 
-- Timeout theo dependency và theo request deadline.
-- Connection pool có giới hạn.
-- Circuit breaker để ngừng gọi dependency đang lỗi.
-- Bulkhead để cô lập pool/thread cho từng nhóm dependency.
-- Retry có giới hạn, exponential backoff và jitter.
-- Idempotency cho thao tác có side effect.
+- Per-dependency timeouts and overall request deadlines.
+- Bounded connection pools.
+- Circuit breakers to stop calling failing dependencies.
+- Bulkheads to isolate pools/threads per dependency group.
+- Bounded retries with exponential backoff and jitter.
+- Idempotency for operations with side effects.
 
-Health probe không nên tự triển khai một hệ retry độc lập. Probe chỉ báo tín hiệu; request path và resilience policy chịu trách nhiệm xử lý dependency lỗi.
+Health probes should not implement an independent retry subsystem. Probes emit signals; the request path and resilience policies handle dependency failures.
 
-### 5.2. Circuit breaker không đồng nghĩa Pod NotReady
+### 5.2. Circuit Breaker Open Does Not Mean Pod NotReady
 
-Circuit breaker mở có nghĩa request tới dependency đang bị ngăn tạm thời để tránh tiếp tục gây tải. Instance vẫn có thể phục vụ route không phụ thuộc dependency đó. Ví dụ, nếu dịch vụ recommendation lỗi, API sản phẩm có thể trả danh sách mặc định hoặc bỏ phần recommendation nhưng vẫn trả thông tin sản phẩm.
+An open circuit breaker means requests to that dependency are temporarily blocked to avoid adding load. The instance can still serve routes that do not rely on that dependency. For instance, if the recommendation service fails, the product API can return a default list or omit recommendations while still returning product details.
 
-Đối với dependency bắt buộc của mọi thao tác, service có thể trả 503 có kiểm soát cho route liên quan. Việc giữ Pod Ready hay không phụ thuộc hợp đồng traffic của service và khả năng xử lý các request khác; không nên tự động chuyển mọi circuit-open thành NotReady.
+For dependencies mandatory across all operations, the service can return controlled 503s for affected routes. Keeping Pods Ready or not depends on the service's traffic contract and ability to handle other requests; do not automatically turn every open circuit into NotReady.
 
-### 5.3. Degraded response và route-specific health
+### 5.3. Degraded Responses and Route-Specific Health
 
-Kubernetes readiness là trạng thái ở cấp Pod, không phải từng route. Nếu chỉ một chức năng bị lỗi, có thể giữ Pod Ready và để route đó trả lỗi phù hợp hoặc dùng fallback. Dashboard dependency health và SLO theo route sẽ cho biết chức năng nào bị ảnh hưởng.
+Kubernetes readiness is Pod-level, not per-route. If only one feature fails, keep the Pod Ready and let that route return an appropriate error or fallback. Dependency health dashboards and per-route SLOs indicate which capability is degraded.
 
-Nếu gateway có khả năng route theo service/endpoint riêng, có thể tách workload có dependency khác nhau thành Deployment/Service riêng. Không nên loại một instance phục vụ nhiều chức năng chỉ vì một chức năng phụ thuộc optional đang lỗi.
+If the gateway can route per individual service/endpoint, split workloads with disparate dependencies into separate Deployments/Services. Never pull a multi-function instance solely because an optional dependency failed.
 
-## 6. Cấu hình probe trên Kubernetes
+## 6. Configuring Probes in Kubernetes
 
-### 6.1. Ví dụ tách startup, liveness và readiness
+### 6.1. Example Separating Startup, Liveness, and Readiness
 
 ```yaml
 apiVersion: apps/v1
@@ -282,265 +282,265 @@ spec:
             failureThreshold: 3
 ```
 
-Trong ví dụ, startup có tối đa khoảng 150 giây cho các lần probe theo lịch (không tính thêm các yếu tố lập lịch/khởi động ngoài probe). Readiness cần 3 lần thất bại để đánh dấu không sẵn sàng và 2 lần thành công liên tiếp để trở lại Ready. Liveness cần 3 lần thất bại để kubelet restart container. Giá trị phải điều chỉnh theo startup time, SLO và khả năng chịu lỗi của ứng dụng.
+In this example, startup allows up to roughly 150 seconds for scheduled checks (excluding extra scheduling/startup factors outside probes). Readiness needs 3 failures to mark unready and 2 consecutive successes to return to Ready. Liveness needs 3 failures before kubelet restarts the container. Values must be tuned to startup time, SLOs, and fault tolerance.
 
-Endpoint `/health/live` chỉ kiểm tra trạng thái nội bộ của process; `/health/ready` kiểm tra startup hoàn tất, local listener/config/pool cần thiết và trạng thái drain. Dependency sâu được hiển thị qua dashboard hoặc endpoint chẩn đoán riêng, không tự động gắn vào liveness.
+`/health/live` checks only internal process state; `/health/ready` checks startup completion, required local listeners/config/pools, and drain state. Deep dependencies are exposed via dashboards or separate diagnostic endpoints rather than wired into liveness automatically.
 
-### 6.2. `failureThreshold`, `successThreshold` và `periodSeconds`
+### 6.2. `failureThreshold`, `successThreshold`, and `periodSeconds`
 
-- `periodSeconds`: khoảng thời gian giữa các lần probe.
-- `timeoutSeconds`: thời gian tối đa cho một lần probe.
-- `failureThreshold`: số lần thất bại liên tiếp trước khi probe được xem là thất bại.
-- `successThreshold`: số lần thành công liên tiếp cần có để phục hồi trạng thái; với liveness/startup phải là 1, readiness có thể lớn hơn 1.
-- `initialDelaySeconds`: thời gian chờ trước khi bắt đầu probe; khi có startup probe, thường dùng startup probe để quản lý thời gian khởi động thay vì kéo dài initial delay.
-- `terminationGracePeriodSeconds`: thời gian cho container kết thúc khi bị restart do liveness/startup hoặc khi Pod bị terminate, theo cấu hình hỗ trợ của Kubernetes.
+- `periodSeconds`: interval between probes.
+- `timeoutSeconds`: maximum time allowed for one probe.
+- `failureThreshold`: consecutive failures before the probe is considered failed.
+- `successThreshold`: consecutive successes needed to restore state; must be 1 for liveness/startup, may exceed 1 for readiness.
+- `initialDelaySeconds`: delay before starting probes; when using startup probes, let the startup probe manage startup time instead of stretching initial delay.
+- `terminationGracePeriodSeconds`: time allowed for container termination upon liveness/startup restart or Pod termination, per Kubernetes configuration behavior.
 
-Đừng đặt timeout quá ngắn khiến một chút CPU contention cũng tạo false negative. Cũng đừng đặt failure threshold quá cao tới mức instance thực sự hỏng vẫn nhận traffic quá lâu. Cần đo probe latency và lỗi trong điều kiện tải thật.
+Do not set timeouts so tight that minor CPU contention creates false negatives. Nor set failure thresholds so high that genuinely broken instances continue taking traffic too long. Measure probe latency and errors under real load.
 
-### 6.3. HTTP, TCP và exec probe
+### 6.3. HTTP, TCP, and Exec Probes
 
-| Loại probe | Phù hợp | Hạn chế |
+| Probe Type | Best Suited For | Limitations |
 | --- | --- | --- |
-| HTTP GET | Ứng dụng có health endpoint nhẹ và kiểm soát được semantics | Endpoint không được gọi dependency nặng hoặc chờ vô hạn |
-| TCP socket | Kiểm tra port có accept connection | Port mở không chứng minh application xử lý request đúng |
-| Exec | Kiểm tra trạng thái local qua command | Process con và command tốn tài nguyên; tránh shell/script nặng |
-| gRPC health probe | Service triển khai gRPC Health Checking Protocol | Cần cấu hình service name và semantics status đúng |
+| HTTP GET | Apps with lightweight health endpoints and controlled semantics | Endpoints must not call heavy dependencies or block indefinitely |
+| TCP socket | Checking whether a port accepts connections | An open port does not prove the app handles requests properly |
+| Exec | Checking local state via command | Spawning child processes/commands costs resources; avoid heavy shells/scripts |
+| gRPC health probe | Services implementing gRPC Health Checking Protocol | Requires accurate service name configuration and status semantics |
 
-Chọn loại probe phản ánh đúng câu hỏi. TCP connect thành công có thể phù hợp cho một số process, nhưng với HTTP service, endpoint health nội bộ thường cung cấp tín hiệu rõ hơn.
+Pick the probe type answering the right question. TCP connect can suit certain processes, yet for HTTP services, internal health endpoints usually give clearer signals.
 
-### 6.4. Readiness không phải dependency dashboard
+### 6.4. Readiness Is Not a Dependency Dashboard
 
-Không nên dùng một endpoint `/health` vừa trả thông tin dependency chi tiết vừa làm liveness/readiness mà không phân biệt caller và semantics. Tách endpoint hoặc mode:
+Do not use a single `/health` endpoint that both returns detailed dependency data and drives liveness/readiness without distinguishing callers and semantics. Separate endpoints or modes:
 
-- `/health/live`: process có thể tiếp tục chạy.
-- `/health/startup`: khởi tạo bắt buộc hoàn tất.
-- `/health/ready`: instance có thể nhận traffic mới.
-- `/internal/health/dependencies`: chẩn đoán database/cache/queue/API ngoài, có quyền truy cập nội bộ.
+- `/health/live`: process can keep running.
+- `/health/startup`: mandatory initialization completed.
+- `/health/ready`: instance can take new traffic.
+- `/internal/health/dependencies`: diagnostics for DB/cache/queue/external APIs, internally restricted.
 
-## 7. Ảnh hưởng tới Deployment rollout và availability
+## 7. Impact on Deployment Rollouts and Availability
 
-### 7.1. Readiness sâu có thể làm rollout bị kẹt
+### 7.1. Deep Readiness Can Stall Rollouts
 
-Khi Rolling Update tạo Pod mới, Deployment chỉ tính Pod đã Ready theo điều kiện rollout. Nếu readiness gọi database đang quá tải, Pod mới không bao giờ Ready; rollout bị kẹt và Pod cũ có thể tiếp tục tồn tại hoặc bị thay theo cấu hình controller. Nếu `maxSurge` cho phép thêm Pod, các Pod mới có thể làm tăng thêm connection và startup load vào dependency vốn đã yếu.
+When Rolling Update creates new Pods, the Deployment counts Pods Ready per rollout criteria. If readiness queries an overloaded database, new Pods never become Ready; the rollout stalls and old Pods linger or get replaced per controller configuration. If `maxSurge` spawns extra Pods, those new Pods can add even more connections and startup load to the already weak dependency.
 
-Đặt `maxUnavailable: 0` không sửa được readiness sai. Nó có thể giữ Pod cũ trong lúc Pod mới chưa Ready, nhưng nếu tất cả Pod cũ cũng chuyển NotReady vì cùng dependency thì Service vẫn mất endpoint. Cần probe đúng semantics và có capacity/dependency guardrail.
+Setting `maxUnavailable: 0` does not fix broken readiness. It keeps old Pods while new ones are not Ready, yet if all old Pods also go NotReady from the same dependency, the Service still loses endpoints. You need proper probe semantics plus capacity/dependency guardrails.
 
-### 7.2. `minReadySeconds` giúp chống Ready quá sớm
+### 7.2. `minReadySeconds` Prevents Premature Readiness
 
-`minReadySeconds` yêu cầu Pod duy trì trạng thái Ready trong khoảng thời gian cấu hình trước khi Deployment xem là available. Nó giúp tránh tính Pod vừa Ready trong chốc lát rồi lại NotReady là đã ổn định. Đây không phải hysteresis thay thế cho health observer và cũng không sửa probe quá sâu.
+`minReadySeconds` requires a Pod to stay Ready for a configured duration before the Deployment marks it available. It prevents counting a Pod that briefly flickers Ready and then NotReady as stable. It is not a hysteresis substitute for health observers and does not fix overly deep probes.
 
-### 7.3. PodDisruptionBudget có phạm vi riêng
+### 7.3. PodDisruptionBudget Has a Distinct Scope
 
-PodDisruptionBudget (PDB) giới hạn gián đoạn tự nguyện thông qua Eviction API, ví dụ khi drain node. PDB không phải cơ chế thay thế `maxUnavailable` của Deployment rollout; Deployment/StatefulSet điều khiển rolling update theo strategy của workload controller. PDB cũng không ngăn Pod bị mất do node failure hoặc readiness thất bại.
+PodDisruptionBudget (PDB) limits voluntary disruptions via the Eviction API, such as during node drains. PDB is not a replacement for Deployment rollout `maxUnavailable`; Deployment/StatefulSet controls rolling updates via workload controller strategies. PDB also does not prevent Pod loss from node failures or failing readiness.
 
-PDB có ích để bảo vệ capacity khi bảo trì node, nhưng không cứu được service nếu readiness probe đồng loạt đánh dấu tất cả Pod NotReady. Cần thiết kế số replica, topology spread, capacity dự phòng và health semantics riêng.
+PDB helps preserve capacity during node maintenance, yet cannot save a service if readiness probes mark every Pod NotReady simultaneously. You must design replica counts, topology spread, spare capacity, and health semantics separately.
 
-### 7.4. Blue-Green và Canary
+### 7.4. Blue-Green and Canary
 
-Trong Blue-Green, nếu readiness của Green phụ thuộc sâu vào database dùng chung, một sự cố DB có thể làm Green không bao giờ Ready dù code và process đã khởi động đúng. Nếu liveness gọi DB, cả Blue lẫn Green có thể restart cùng lúc. Trong Canary, readiness sai có thể khiến Canary bị loại liên tục hoặc toàn bộ Stable/Canary cùng NotReady do dependency chung.
+In Blue-Green, if Green's readiness deeply depends on a shared database, a DB incident can stop Green from ever turning Ready even though its code and processes started fine. If liveness queries the DB, both Blue and Green can restart together. In Canary, wrong readiness can cause Canary to drop out repeatedly or push both Stable and Canary NotReady over a shared dependency.
 
-Health check phải phản ánh tình trạng instance và khả năng phục vụ theo policy. Dependency health được theo dõi riêng để quyết định có nên mở rộng traffic, không nhất thiết dùng để restart mọi instance.
+Health checks must reflect instance state and serving capability per policy. Dependency health is tracked separately to decide whether to expand traffic, not automatically used to restart every instance.
 
-## 8. Ma trận quyết định: dependency nào ảnh hưởng readiness?
+## 8. Decision Matrix: Which Dependencies Affect Readiness?
 
-| Loại dependency | Có thể phục vụ khi dependency lỗi? | Readiness gợi ý | Hành vi request |
+| Dependency Type | Can Serve When Dependency Fails? | Suggested Readiness | Request Behavior |
 | --- | --- | --- | --- |
-| Database primary cho mọi thao tác ghi | Có thể đọc cache nhưng không thể ghi an toàn | Tùy service contract; nếu không thể nhận bất kỳ request quan trọng nào, có thể NotReady sau ngưỡng | Fail-fast thao tác ghi; đọc fallback nếu dữ liệu đủ mới |
-| Read replica cho báo cáo | API giao dịch vẫn hoạt động | Giữ Ready | Chỉ route/report endpoint bị ảnh hưởng trả degraded/503 |
-| Cache có DB fallback | Có | Giữ Ready nếu fallback đủ capacity | Bypass cache có giới hạn; tránh stampede |
-| Recommendation API optional | Có | Giữ Ready | Bỏ phần recommendation hoặc dùng kết quả mặc định |
-| Identity provider nhưng JWKS đã cache hợp lệ | Có thể xác minh token trong giới hạn cache policy | Không tự động NotReady chỉ vì provider timeout ngắn | Tuân thủ TTL/key rotation; fail closed khi không thể xác minh an toàn |
-| Queue cho event có transactional outbox | API vẫn có thể nhận request nếu outbox bền vững và đủ capacity | Thường giữ Ready trong giới hạn outbox | Lưu outbox, cảnh báo lag và áp dụng backpressure khi đầy |
-| Queue là mục đích chính của worker | Worker không thể nhận task nếu không kết nối broker | Readiness của worker có thể phụ thuộc khả năng consume sau ngưỡng | Pause fetch, không ack sai; xử lý reconnect/backoff |
-| External payment provider | Các route không thanh toán vẫn hoạt động | Giữ Ready nếu service có route khác; không gộp toàn bộ service | Circuit breaker, fail-fast payment và giữ idempotency |
+| Primary database for all writes | Can read cache but cannot write safely | Depends on service contract; if unable to accept any critical request, can go NotReady after threshold | Fail-fast writes; read fallback if data is fresh enough |
+| Read replica for reporting | Transactional APIs still work | Stay Ready | Only affected report routes/endpoints return degraded/503 |
+| Cache with DB fallback | Yes | Stay Ready if fallback has capacity | Bounded cache bypass; prevent stampedes |
+| Optional recommendation API | Yes | Stay Ready | Omit recommendations or return defaults |
+| Identity provider with valid cached JWKS | Can verify tokens within cache policy | Do not go NotReady automatically on brief provider timeout | Enforce TTL/key rotation; fail closed when unsafe to verify |
+| Event queue with transactional outbox | API can still accept requests if outbox is durable with capacity | Usually stay Ready within outbox bounds | Persist to outbox, alert on lag, apply backpressure when full |
+| Queue as primary worker purpose | Worker cannot receive tasks without broker connection | Worker readiness can depend on consume ability after threshold | Pause fetch, avoid false acks; handle reconnect/backoff |
+| External payment provider | Non-payment routes still operate | Stay Ready if service handles other routes; avoid bundling entire service | Circuit breaker, fail-fast payments, preserve idempotency |
 
-Không có một đáp án chung cho mọi dịch vụ. Readiness là quyết định dựa trên hợp đồng mà service cam kết. Điều quan trọng là không biến dependency optional hoặc lỗi thoáng qua thành lý do loại toàn bộ instance.
+There is no single answer for every service. Readiness is a decision grounded in the contract a service commits to. What matters is not letting optional dependencies or fleeting errors pull down every instance.
 
-## 9. Theo dõi dependency mà không tạo probe storm
+## 9. Monitoring Dependencies Without Creating Probe Storms
 
-### 9.1. Background health observer
+### 9.1. Background Health Observers
 
-Nếu cần đo dependency, thực hiện kiểm tra nền với:
+If you need to measure dependencies, perform background checks with:
 
-- Timeout ngắn, một lần thử trong mỗi chu kỳ.
-- Chu kỳ có jitter để tránh đồng bộ giữa Pod.
-- Connection pool hoặc client có giới hạn.
-- Cache trạng thái gần nhất kèm timestamp.
-- Circuit breaker để tránh gọi liên tục khi dependency lỗi.
-- Sampling/centralized synthetic check cho các dependency dùng chung.
+- Short timeouts, single attempt per cycle.
+- Jittered intervals to avoid Pod synchronization.
+- Bounded connection pools or clients.
+- Cached latest status with timestamps.
+- Circuit breakers to stop continuous calls during outages.
+- Sampling/centralized synthetic checks for shared dependencies.
 
-Với dependency dùng chung như database, có thể có một hệ thống synthetic monitoring kiểm tra từ bên ngoài cluster hoặc một số ít probe chuyên dụng. Không cần mọi Pod liên tục chạy cùng một query chỉ để xác nhận database còn sống.
+For shared dependencies like databases, an external synthetic monitoring system or a small set of dedicated probes can check from outside or selectively. Not every Pod needs to run identical queries continuously just to confirm the database is alive.
 
-### 9.2. Phân biệt instance health và dependency health
+### 9.2. Distinguishing Instance Health from Dependency Health
 
-Dashboard nên hiển thị riêng:
+Dashboards should display separately:
 
-- Số Pod Ready/NotReady và lý do.
-- Liveness restart, startup duration và probe failure.
-- Dependency error/latency theo loại và region.
-- Connection pool saturation và timeout.
-- Circuit breaker state.
-- Số request được degrade/fail-fast theo route.
-- Tỷ lệ request thành công tổng thể và SLO.
+- Ready/NotReady Pod counts and reasons.
+- Liveness restarts, startup duration, and probe failures.
+- Dependency errors/latency by type and region.
+- Connection pool saturation and timeouts.
+- Circuit breaker states.
+- Degraded/fail-fast request counts by route.
+- Overall request success rates and SLOs.
 
-Nếu dashboard chỉ có một đèn xanh/đỏ cho toàn bộ hệ thống, người vận hành khó biết lỗi nằm ở process, probe, dependency hay traffic routing.
+If a dashboard shows only one green/red light for the whole system, operators struggle to tell whether faults lie in processes, probes, dependencies, or traffic routing.
 
-### 9.3. Alert theo tác động người dùng
+### 9.3. Alert on User Impact
 
-Alert nên ưu tiên SLO, error rate, latency và số endpoint Ready thay vì chỉ cảnh báo mỗi lần dependency check thất bại. Một lần health observer timeout có thể là warning; tỷ lệ request thanh toán thất bại tăng hoặc toàn bộ Pod NotReady là tín hiệu nghiêm trọng hơn.
+Alerts should prioritize SLOs, error rates, latency, and Ready endpoint counts rather than firing on every failed dependency check. A single health observer timeout may warrant a warning; rising payment failure rates or all Pods going NotReady is a far more critical signal.
 
-## 10. Tình huống vận hành
+## 10. Operational Scenarios
 
-### Tình huống A — Database chậm làm toàn bộ Pod NotReady
+### Scenario A — Slow Database Causes All Pods to Go NotReady
 
-Readiness endpoint chạy `SELECT 1` tới database. Database có latency tăng, 30 Pod đều timeout và Service không còn endpoint.
+A readiness endpoint runs `SELECT 1` against the database. Database latency spikes, 30 Pods time out, and the Service loses all endpoints.
 
-**Cách xử lý:** bỏ truy vấn đồng bộ khỏi readiness; readiness chỉ kiểm tra local server/config/pool và trạng thái drain. Theo dõi DB qua background observer hoặc monitoring riêng; route ghi fail-fast theo circuit breaker. Chỉ đánh dấu NotReady nếu service thực sự không thể phục vụ an toàn theo contract.
+**Remediation:** remove synchronous queries from readiness; readiness should inspect only local server/config/pools and drain state. Monitor the DB via background observers or separate monitoring; fail-fast write routes with circuit breakers. Mark NotReady only if the service truly cannot serve safely under its contract.
 
-### Tình huống B — Liveness restart loop khi Redis mất kết nối
+### Scenario B — Liveness Restart Loop When Redis Disconnects
 
-Liveness endpoint ping Redis. Redis restart trong vài phút; tất cả API Pod liên tục bị restart và mở connection mới.
+A liveness endpoint pings Redis. Redis restarts for a few minutes; all API Pods repeatedly restart and open new connections.
 
-**Cách xử lý:** liveness chỉ kiểm tra process/event loop. Redis health là dependency signal; ứng dụng có thể bypass cache hoặc dùng fallback có giới hạn. Giới hạn reconnect và tránh cache stampede.
+**Remediation:** liveness checks only process/event loop. Redis health is a dependency signal; the app can bypass cache or use bounded fallbacks. Rate-limit reconnects and prevent cache stampedes.
 
-### Tình huống C — Rolling Update bị kẹt
+### Scenario C — Stalled Rolling Update
 
-Pod mới khởi động nhanh nhưng readiness chờ external identity provider. Provider bị rate limit, Pod mới không Ready và rollout không tiến triển.
+New Pods start quickly yet readiness waits on an external identity provider. The provider throttles requests, new Pods stay NotReady, and rollout stalls.
 
-**Cách xử lý:** startup kiểm tra config/local initialization; readiness không gọi provider đồng bộ. Dùng cached JWKS còn hiệu lực theo security policy, theo dõi provider health riêng và không mở request xác thực nếu không thể xác minh token an toàn.
+**Remediation:** startup checks config/local initialization; readiness does not call the provider synchronously. Use cached valid JWKS per security policy, monitor provider health separately, and reject authenticated requests rather than opening unverified access when tokens cannot be verified safely.
 
-### Tình huống D — Chỉ một route bị lỗi
+### Scenario D — Only One Route Fails
 
-Recommendation API lỗi nhưng service vẫn phục vụ catalog và search. Readiness kiểm tra recommendation nên toàn bộ Pod bị loại.
+The recommendation API fails while the service still serves catalog and search. Readiness checked recommendations, pulling every Pod.
 
-**Cách xử lý:** giữ readiness ở mức service; circuit breaker/fallback chỉ áp dụng route recommendation. Nếu cần tách capacity và lifecycle, triển khai recommendation thành service riêng.
+**Remediation:** keep readiness at the service level; apply circuit breakers/fallbacks strictly to the recommendation route. If independent capacity and lifecycle are needed, deploy recommendations as a separate service.
 
-### Tình huống E — Probe flapping do timeout quá ngắn
+### Scenario E — Probe Flapping Due to Short Timeout
 
-Readiness timeout là 100 ms. CPU contention khiến health handler đôi lúc phản hồi 150 ms; Pod liên tục chuyển Ready/NotReady.
+Readiness timeout is 100 ms. CPU contention occasionally delays health handler responses to 150 ms; Pods flap between Ready and NotReady.
 
-**Cách xử lý:** đo phân bố latency của health handler, dành execution path nhẹ, đặt timeout và failure threshold phù hợp, dùng success threshold để ổn định phục hồi. Không tăng timeout mù quáng nếu handler thực hiện công việc nặng; trước hết làm endpoint nhẹ hơn.
+**Remediation:** measure the health handler's latency distribution, dedicate a lightweight execution path, configure suitable timeouts and failure thresholds, and use success thresholds to stabilize recovery. Never raise timeouts blindly if the handler performs heavy work; lighten the endpoint first.
 
-### Tình huống F — Worker bị đánh dấu Ready dù broker không thể consume
+### Scenario F — Worker Marked Ready Even Though Broker Cannot Consume
 
-Một worker nền có readiness chỉ kiểm tra process. Broker credentials hết hạn, worker không thể nhận task nhưng vẫn được xem là Ready.
+A background worker's readiness checks only the process. Broker credentials expire; the worker cannot take tasks yet remains marked Ready.
 
-**Cách xử lý:** với worker có chức năng chính là consume, readiness có thể dùng trạng thái kết nối/consumer subscription được cập nhật nền, có timeout và hysteresis. Không cần ping broker trong mọi lần probe; khi mất quyền consume kéo dài, đánh dấu NotReady và cảnh báo. Liveness vẫn không phụ thuộc broker.
+**Remediation:** for a worker whose primary function is consuming, readiness can reflect background-updated connection/consumer subscription state with timeouts and hysteresis. No need to ping the broker on every probe; upon prolonged loss of consume capability, mark NotReady and alert. Liveness still remains independent of the broker.
 
-## 11. Runbook xử lý khi nhiều instance đồng thời NotReady
+## 11. Runbook When Multiple Instances Go NotReady Simultaneously
 
-| Bước | Hành động | Bằng chứng cần xem |
+| Step | Action | Evidence to Inspect |
 | --- | --- | --- |
-| 1. Xác định phạm vi | Kiểm tra Pod, Deployment, region và Service nào mất endpoint | Ready/NotReady count, EndpointSlice, event |
-| 2. Phân loại probe | Xem startup/readiness/liveness probe nào thất bại | Pod events, probe endpoint, restart count |
-| 3. Tìm dependency chung | Đối chiếu database/cache/queue/identity/API ngoài | Latency, timeout, connection, circuit state |
-| 4. Kiểm tra tải probe | Xác định probe có tạo query/request/retry đồng loạt không | Request rate từ Pod tới dependency |
-| 5. Bảo vệ capacity | Tránh rollout/restart hàng loạt; giữ instance có thể phục vụ an toàn | Rollout status, endpoint count, SLO |
-| 6. Giảm probe coupling | Dùng local readiness và dependency snapshot; tắt check sâu không phù hợp theo change đã kiểm soát | Probe config và app health semantics |
-| 7. Phục hồi dependency | Giảm tải, khôi phục pool, circuit và downstream theo runbook | Error/latency và recovery trend |
-| 8. Xác minh | Gửi request thử nghiệm theo route và kiểm tra endpoint distribution | Request success, latency, endpoint health |
-| 9. Ngăn tái diễn | Cập nhật timeout, threshold, observer, dashboard và test | Action item, owner và deadline |
+| 1. Identify scope | Check which Pods, Deployments, regions, and Services lost endpoints | Ready/NotReady counts, EndpointSlices, events |
+| 2. Classify probe | Check whether startup, readiness, or liveness probes failed | Pod events, probe endpoints, restart counts |
+| 3. Find shared dependency | Cross-check databases/caches/queues/identity/external APIs | Latency, timeouts, connections, circuit states |
+| 4. Check probe load | Determine if probes trigger concurrent queries/requests/retries | Request rate from Pods to dependencies |
+| 5. Protect capacity | Prevent mass rollouts/restarts; preserve instances able to serve safely | Rollout status, endpoint counts, SLOs |
+| 6. Reduce probe coupling | Switch to local readiness and dependency snapshots; disable inappropriate deep checks under controlled change | Probe configs and app health semantics |
+| 7. Recover dependency | Shed load, restore pools, circuits, and downstream per runbook | Error/latency and recovery trends |
+| 8. Verify | Send test requests per route and verify endpoint distribution | Request success, latency, endpoint health |
+| 9. Prevent recurrence | Update timeouts, thresholds, observers, dashboards, and tests | Action items, owners, and deadlines |
 
-Không sửa probe đồng loạt bằng cách đặt tất cả endpoint luôn trả 200. Health signal vẫn phải phát hiện process hỏng, startup chưa xong và instance đang drain. Mục tiêu là kiểm tra đúng điều kiện, không bỏ qua health.
+Never "fix" widespread probes by making every endpoint unconditionally return 200. Health signals must still detect broken processes, incomplete startups, and draining instances. The goal is checking the right conditions, not ignoring health.
 
-## 12. Kiểm thử probe và failure scenario
+## 12. Testing Probes and Failure Scenarios
 
-### 12.1. Kiểm thử từng loại probe
+### 12.1. Testing Each Probe Type
 
-- Làm chậm startup có kiểm soát để xác nhận startup probe không kích hoạt restart quá sớm.
-- Làm process/event loop không phản hồi trong môi trường test để xác nhận liveness phát hiện được.
-- Đặt instance ở trạng thái drain để readiness chuyển NotReady nhưng container không restart.
-- Tạm thời làm một dependency optional lỗi và xác minh Pod vẫn Ready nếu service có degraded mode.
-- Làm dependency bắt buộc lỗi kéo dài và xác minh policy readiness đúng như thiết kế.
+- Artificially slow startup in a controlled manner to confirm `startupProbe` prevents early restarts.
+- Freeze the process/event loop in a test environment to confirm liveness detects it.
+- Place an instance in drain state so readiness flips NotReady without container restart.
+- Temporarily fail an optional dependency and verify Pods stay Ready if degraded mode applies.
+- Fail a mandatory dependency persistently and verify readiness policy behaves as designed.
 
-### 12.2. Kiểm thử sự cố dependency dùng chung
+### 12.2. Testing Shared Dependency Outages
 
-Mô phỏng database hoặc cache chậm trong môi trường staging/chaos test có kiểm soát. Quan sát:
+Simulate slow databases or caches in controlled staging/chaos tests. Observe:
 
-- Bao nhiêu Pod chuyển NotReady và trong bao lâu.
-- Có liveness restart không.
-- Health probe có làm tăng request tới dependency không.
-- Service còn endpoint và còn phục vụ được route không phụ thuộc không.
-- Circuit breaker, timeout và fallback có hoạt động không.
-- Khi dependency phục hồi, Pod có Ready ổn định hay flapping.
+- How many Pods turn NotReady and how fast.
+- Whether liveness restarts occur.
+- Whether health probes increase request rates to the dependency.
+- Whether Services retain endpoints and still serve independent routes.
+- Whether circuit breakers, timeouts, and fallbacks engage.
+- Once the dependency recovers, whether Pods return to Ready stably or flap.
 
-### 12.3. Kiểm thử rollout
+### 12.3. Testing Rollouts
 
-Chạy Rolling Update hoặc Canary trong khi dependency bị suy giảm nhẹ. Xác nhận `maxUnavailable`, `maxSurge`, `minReadySeconds` và readiness cùng hoạt động như dự kiến. Không dùng PDB như bằng chứng Deployment rollout sẽ giữ nguyên số Pod; kiểm tra workload strategy và PDB theo đúng cơ chế của từng thao tác.
+Run a Rolling Update or Canary while a dependency is mildly degraded. Confirm `maxUnavailable`, `maxSurge`, `minReadySeconds`, and readiness work together as expected. Do not treat PDB as proof a Deployment rollout preserves Pod counts; test workload strategies and PDBs according to their respective mechanisms.
 
-### 12.4. Safety stop cho bài test
+### 12.4. Safety Stops for Tests
 
-Dừng thử nghiệm nếu error rate, latency hoặc số endpoint Ready vượt giới hạn; database/queue có nguy cơ quá tải; hoặc test ảnh hưởng tới tenant/dịch vụ ngoài phạm vi. Mọi chaos test cần có owner, phạm vi, thời gian và cách khôi phục rõ ràng.
+Abort tests if error rates, latency, or Ready endpoint counts exceed limits; databases/queues risk overload; or tests impact out-of-scope tenants/services. Every chaos test needs a clear owner, scope, duration, and recovery procedure.
 
-## 13. Checklist thiết kế health check
+## 13. Health Check Design Checklist
 
-### Trước khi cấu hình probe
+### Before Configuring Probes
 
-- [ ] Xác định startup, liveness và readiness đang trả lời câu hỏi nào.
-- [ ] Health endpoint nhẹ, nhanh, không side effect và không lộ dữ liệu nhạy cảm.
-- [ ] Liveness không phụ thuộc database/cache/queue/API bên ngoài.
-- [ ] Readiness tập trung vào khả năng nhận traffic của instance.
-- [ ] Dependency health được theo dõi riêng hoặc qua snapshot nền có TTL.
-- [ ] Có timeout, failure/success threshold và hysteresis phù hợp.
-- [ ] Probe không tạo retry storm hoặc đồng bộ request tới dependency.
+- [ ] Defined which questions startup, liveness, and readiness answer.
+- [ ] Health endpoints are lightweight, fast, side-effect-free, and expose no sensitive data.
+- [ ] Liveness does not depend on databases/caches/queues/external APIs.
+- [ ] Readiness focuses on the instance's ability to accept traffic.
+- [ ] Dependency health is tracked separately or via TTL-bounded background snapshots.
+- [ ] Appropriate timeouts, failure/success thresholds, and hysteresis are set.
+- [ ] Probes do not create retry storms or synchronized dependency requests.
 
-### Trước khi rollout
+### Before Rollout
 
-- [ ] Kiểm tra startup duration và `terminationGracePeriodSeconds`.
-- [ ] Kiểm tra `maxUnavailable`, `maxSurge` và `minReadySeconds`.
-- [ ] Hiểu PDB bảo vệ eviction tự nguyện, không thay thế rolling update strategy.
-- [ ] Có capacity dự phòng nếu Pod mới chưa Ready.
-- [ ] Kiểm thử dependency outage và probe behavior trong staging.
-- [ ] Có dashboard Pod health, dependency health và user-facing SLO.
+- [ ] Checked startup duration and `terminationGracePeriodSeconds`.
+- [ ] Checked `maxUnavailable`, `maxSurge`, and `minReadySeconds`.
+- [ ] Understood that PDB protects voluntary evictions and does not replace rolling update strategies.
+- [ ] Spare capacity exists if new Pods are not yet Ready.
+- [ ] Tested dependency outages and probe behavior in staging.
+- [ ] Dashboards cover Pod health, dependency health, and user-facing SLOs.
 
-### Khi vận hành
+### During Operations
 
-- [ ] Theo dõi tỷ lệ Pod Ready và lý do NotReady.
-- [ ] Theo dõi restart count, probe failure và rollout progress.
-- [ ] Đối chiếu dependency latency/error với endpoint availability.
-- [ ] Không restart hàng loạt chỉ vì dependency dùng chung đang chậm.
-- [ ] Chỉ chuyển NotReady khi instance không thể nhận traffic an toàn theo contract.
-- [ ] Sau sự cố, xác minh Ready ổn định và route quan trọng hoạt động.
+- [ ] Monitor Pod Ready percentages and NotReady reasons.
+- [ ] Monitor restart counts, probe failures, and rollout progress.
+- [ ] Correlate dependency latency/errors with endpoint availability.
+- [ ] Avoid mass restarts solely because a shared dependency is slow.
+- [ ] Flip NotReady only when instances cannot safely take traffic per contract.
+- [ ] After incidents, confirm stable Ready state and critical routes functioning.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — Chọn loại probe
+### Exercise 1 — Choosing Probe Types
 
-Một API mất 90 giây để load model local. Sau startup, database thỉnh thoảng timeout 2 giây nhưng API vẫn phục vụ catalog từ cache. Hãy xác định điều kiện cho startup, liveness và readiness.
+An API takes 90 seconds to load a local model. After startup, the database occasionally times out for 2 seconds, yet the API can still serve the catalog from cache. Define conditions for startup, liveness, and readiness.
 
-**Gợi ý:** startup cho đủ thời gian load model; liveness kiểm tra process/event loop; readiness kiểm tra model/listener/config và drain state. Database timeout nên được theo dõi riêng; nếu cache fallback đáp ứng hợp đồng thì không cần làm mọi Pod NotReady.
+**Hint:** give startup enough time for model loading; liveness checks process/event loop; readiness checks model/listener/config and drain state. Database timeouts should be tracked separately; if cache fallback satisfies the contract, you do not need to mark all Pods NotReady.
 
-### Bài tập 2 — Phân tích sự cố NotReady đồng loạt
+### Exercise 2 — Analyzing a Simultaneous NotReady Incident
 
-Có 40 Pod. Mỗi readiness probe gọi database mỗi 5 giây. Database latency tăng từ 50 ms lên 1,5 giây; timeout probe là 1 giây. Sau 15 giây, không còn endpoint Ready. Hãy giải thích chuỗi nguyên nhân và đề xuất thay đổi.
+There are 40 Pods. Each readiness probe queries the database every 5 seconds. Database latency jumps from 50 ms to 1.5 seconds; probe timeout is 1 second. After 15 seconds, zero Ready endpoints remain. Explain the causal chain and propose changes.
 
-**Gợi ý:** dependency dùng chung chậm làm mọi probe timeout, Pod bị loại đồng loạt, service mất endpoint; probe tạo thêm tải. Tách local readiness, health observer có timeout/jitter, circuit breaker và route-level degradation.
+**Hint:** the shared slow dependency times out all probes, Pods are evicted simultaneously, the service loses endpoints; probes add extra load. Separate local readiness, add a background health observer with timeouts/jitter, circuit breakers, and route-level degradation.
 
-### Bài tập 3 — Worker có readiness khác API
+### Exercise 3 — Workers Have Different Readiness Than APIs
 
-Một worker chỉ có nhiệm vụ consume queue. Process còn sống nhưng broker credentials hết hạn. Readiness có nên vẫn Ready không? Liveness nên kiểm tra gì?
+A worker's sole job is consuming a queue. The process is alive, yet broker credentials have expired. Should readiness stay Ready? What should liveness check?
 
-**Gợi ý:** readiness có thể phản ánh consumer subscription/khả năng nhận task sau một ngưỡng, dùng trạng thái cập nhật nền; liveness vẫn chỉ kiểm tra process. Không ping broker đồng bộ mỗi probe và không restart liên tục khi broker/credential service lỗi.
+**Hint:** readiness can reflect consumer subscription/ability to take tasks after a threshold using background-updated state; liveness still checks only the process. Do not synchronously ping the broker on every probe and do not restart continuously when the broker/credential service fails.
 
-### Bài tập 4 — Rolling Update bị kẹt
+### Exercise 4 — Stalled Rolling Update
 
-Deployment có `maxUnavailable: 0`, `maxSurge: 1`. Pod mới không Ready vì readiness chờ external payment API. Pod cũ vẫn phục vụ. Hãy giải thích vì sao rollout không tiến triển và cách xử lý.
+A Deployment has `maxUnavailable: 0` and `maxSurge: 1`. New Pods stay NotReady because readiness waits on an external payment API. Old Pods keep serving. Explain why the rollout stalls and how to fix it.
 
-**Gợi ý:** readiness đang coupling với dependency ngoài; Pod mới bị giữ khỏi Service dù process có thể sẵn sàng. Tách dependency health, dùng circuit breaker cho payment route, giữ readiness phản ánh service contract và theo dõi payment provider riêng. Không đặt readiness luôn thành 200.
+**Hint:** readiness is coupled to an external dependency; new Pods are kept out of the Service even though processes could serve. Decouple dependency health, apply a circuit breaker to the payment route, keep readiness aligned with the service contract, and monitor the payment provider separately. Never hardcode readiness to 200.
 
-### Bài tập 5 — Chọn ngưỡng chống flapping
+### Exercise 5 — Choosing Anti-Flapping Thresholds
 
-Một health observer kiểm tra dependency mỗi 5 giây. Dependency timeout một lần rồi phục hồi ngay. Hãy thiết kế cách chuyển trạng thái để tránh Pod chập chờn nhưng vẫn phát hiện outage kéo dài.
+A health observer checks a dependency every 5 seconds. The dependency times out once and recovers immediately. Design state transitions to prevent Pod flapping while still catching prolonged outages.
 
-**Gợi ý:** dùng timeout ngắn, jitter, failure threshold nhiều lần hoặc duration window, success threshold để phục hồi; critical security/data condition có thể dừng ngay. Định nghĩa stale-state TTL và alert riêng.
+**Hint:** use short timeouts, jitter, multi-failure thresholds or duration windows, and success thresholds for recovery; critical security/data conditions can halt immediately. Define stale-state TTLs and separate alerts.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Startup xác nhận khởi tạo xong; liveness xác nhận process có thể tiếp tục chạy; readiness quyết định instance có nhận traffic mới không.
-- Không đưa dependency dùng chung vào liveness; database hoặc API ngoài lỗi không phải lý do mặc định để restart mọi Pod.
-- Readiness nên phản ánh khả năng phục vụ theo hợp đồng, không phải trạng thái hoàn hảo của toàn bộ dependency graph.
-- Dependency health nên có tín hiệu chẩn đoán riêng; nếu cần dùng cho readiness, hãy cache snapshot, timeout ngắn, jitter và hysteresis.
-- Circuit breaker, timeout, bulkhead và degraded response xử lý lỗi ở request path; không phải mọi dependency lỗi đều cần loại toàn bộ Pod.
-- `failureThreshold`, `successThreshold`, `timeoutSeconds`, `minReadySeconds` và rollout strategy cần được chọn dựa trên hành vi đo được.
-- PDB bảo vệ eviction tự nguyện và không thay thế `maxUnavailable`/`maxSurge` của Deployment rollout.
-- Kiểm thử outage dependency dùng chung để xác minh health check không tự khuếch đại sự cố thành mất sẵn sàng toàn hệ thống.
+- Startup confirms initialization is done; liveness confirms the process can keep running; readiness decides whether the instance accepts new traffic.
+- Never place shared dependencies into liveness; database or external API outages are not a default reason to restart every Pod.
+- Readiness should reflect serving capability under the contract, not perfection across the entire dependency graph.
+- Dependency health deserves dedicated diagnostic signals; if used in readiness, rely on cached snapshots, short timeouts, jitter, and hysteresis.
+- Circuit breakers, timeouts, bulkheads, and degraded responses handle errors on the request path; not every dependency fault warrants pulling every Pod.
+- `failureThreshold`, `successThreshold`, `timeoutSeconds`, `minReadySeconds`, and rollout strategies should be chosen based on measured behavior.
+- PDB protects voluntary evictions and does not replace Deployment rollout `maxUnavailable`/`maxSurge`.
+- Test shared dependency outages to verify health checks do not amplify incidents into system-wide unavailability.

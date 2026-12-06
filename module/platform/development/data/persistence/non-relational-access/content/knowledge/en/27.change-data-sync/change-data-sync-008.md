@@ -1,51 +1,51 @@
-# Tạo chỉ mục tìm kiếm hoặc mô hình đọc từ nguồn lưu trữ chính
+# Building a Search Index or Read Model from the Primary Datastore
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — khảo sát cách ứng dụng Java truy cập các mô hình lưu trữ NoSQL gồm document, key-value, wide-column và graph; thực hành lựa chọn driver, thiết kế đọc/ghi với MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Thay đổi và đồng bộ. Bài này hướng dẫn xây dựng **search index** và **read model/projection** từ một **nguồn lưu trữ chính (source of truth)**: thiết kế dữ liệu đích, lấy snapshot ban đầu, theo dõi thay đổi bằng outbox/CDC, xử lý event trùng hoặc sai thứ tự, đồng bộ thao tác xóa, kiểm tra độ mới và phục hồi dữ liệu khi pipeline gặp sự cố.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — examines how Java applications access NoSQL storage models including document, key-value, wide-column, and graph; practices choosing drivers and designing reads/writes with MongoDB, Redis, Cassandra, and Neo4j while evaluating indexes, consistency, transactions, scaling, and error handling.  
+> **Chapter:** Change and Data Synchronization. This lesson guides building **search indexes** and **read models/projections** from a **primary datastore (source of truth)**: designing target data, taking initial snapshots, tracking changes via outbox/CDC, handling duplicate or out-of-order events, syncing deletions, verifying freshness, and recovering data when the pipeline fails.
 
-Ứng dụng thương mại điện tử Java lưu dữ liệu sản phẩm trong MongoDB. Người mua cần tìm kiếm toàn văn theo tên, lọc danh mục và xem danh sách sản phẩm nhanh; ứng dụng chọn Elasticsearch/OpenSearch làm search index, Redis giữ cache chi tiết, Cassandra làm bảng truy cập theo mẫu truy vấn khác và Neo4j mô tả quan hệ sản phẩm–danh mục. Khi người bán đổi tên hoặc thu hồi một sản phẩm, làm thế nào các bản sao dùng để đọc được cập nhật mà **không làm MongoDB và mọi kho đích trở thành một distributed transaction khó vận hành**?
+A Java e-commerce application stores product data in MongoDB. Shoppers need full-text search by name, category filtering, and fast product listings; the application picks Elasticsearch/OpenSearch as the search index, Redis to cache details, Cassandra for tables serving another access pattern, and Neo4j to model product–category relationships. When a seller renames or unpublishes a product, how are these read copies updated **without turning MongoDB and every destination store into an operational nightmare of a distributed transaction**?
 
-Nếu Java thực hiện tuần tự:
+If Java executes sequentially:
 
 ```text
-1. Ghi MongoDB -> thành công.
-2. Ghi Elasticsearch -> ứng dụng crash trước khi gọi.
-3. Redis vẫn trả giá/tên cũ, Neo4j vẫn có quan hệ cũ.
+1. Write MongoDB -> succeeds.
+2. Write Elasticsearch -> application crashes before calling.
+3. Redis still returns old price/name; Neo4j still holds old relationships.
 ```
 
-thì “ghi MongoDB thành công” chưa đồng nghĩa mọi hệ đọc đã đồng bộ. Ngược lại, nếu gọi search trước rồi mới ghi MongoDB, có thể xảy ra tình trạng search hiển thị sản phẩm mà nguồn chưa lưu thành công. Cần thiết kế **hợp đồng dữ liệu**, **cơ chế phát thay đổi có thể phục hồi**, **consumer idempotent** và **đối soát**.
+then "MongoDB write succeeded" does not mean all read systems are synced. Conversely, writing search first and MongoDB second can cause search to display products the source never committed. You must design **data contracts**, **recoverable change-emission mechanisms**, **idempotent consumers**, and **reconciliation**.
 
-**Nguyên tắc cốt lõi:** Search index hoặc read model là một **bản chiếu có thể tái dựng** từ nguồn dữ liệu chính, không phải nguồn quyết định tính đúng đắn của mọi nghiệp vụ. Phải phân biệt **source commit**, **event được ghi nhận**, **projection được ghi nhận** và **projection đã sẵn sàng cho truy vấn**. Tính nhất quán cuối cùng (eventual consistency) chỉ có ý nghĩa khi hệ thống có cách **bảo đảm tiến độ, phát hiện sai lệch và khôi phục**.
+**Core principle:** A search index or read model is a **rebuildable projection** derived from the primary datastore, not the authority deciding business correctness. Distinguish **source commit**, **event recorded**, **projection written**, and **projection query-visible**. Eventual consistency is meaningful only when the system can **guarantee progress, detect drift, and recover**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **source of truth**, **search index**, **materialized read model**, **cache** và **event log** theo trách nhiệm và tính nhất quán.
-2. Thiết kế một projection phục vụ truy vấn cụ thể, bao gồm document ID, tenant, quyền truy cập, version, schema, khóa và dữ liệu được phép sao chép.
-3. So sánh **dual write**, **transactional outbox**, **change data capture (CDC)**, polling và snapshot định kỳ; chỉ ra điều kiện nào giúp không bỏ sót sự kiện.
-4. Xây dựng pipeline `source → event/CDC → consumer/indexer → search/read model` có checkpoint và retry.
-5. Thực hiện **initial backfill** với event capture/catch-up để không có khoảng trống giữa snapshot và cập nhật trực tuyến.
-6. Xử lý **at-least-once delivery**, duplicate event, out-of-order event, timeout mất ACK và event version/tombstone.
-7. Dùng Java MongoDB driver trong một **MongoDB transaction** để cập nhật dữ liệu nguồn và ghi outbox cùng ranh giới atomic khi deployment hỗ trợ.
-8. Hiểu cách Java gửi bulk index, đọc per-item outcomes, giới hạn batch/concurrency và bảo vệ source version ở Elasticsearch/OpenSearch.
-9. Thiết kế mô hình đọc cho Redis, Cassandra, Neo4j hoặc vector index từ cùng nguồn với quyền truy cập và consistency boundary thích hợp.
-10. Định nghĩa độ trễ đồng bộ, SLO, reconciliation, rebuild/cutover và các bài kiểm thử failure/recovery đáng tin.
+1. Distinguish **source of truth**, **search index**, **materialized read model**, **cache**, and **event log** by responsibility and consistency.
+2. Design a projection serving a concrete query, including document ID, tenant, access rights, version, schema, keys, and copyable fields.
+3. Compare **dual write**, **transactional outbox**, **change data capture (CDC)**, polling, and periodic snapshots; pinpoint conditions preventing lost events.
+4. Build a `source → event/CDC → consumer/indexer → search/read model` pipeline with checkpoints and retries.
+5. Perform **initial backfill** with event capture/catch-up so no gap forms between snapshot and live updates.
+6. Handle **at-least-once delivery**, duplicate events, out-of-order events, timeouts losing ACKs, and event versions/tombstones.
+7. Use the Java MongoDB driver inside a **MongoDB transaction** to update source data and insert outbox records within one atomic boundary where supported.
+8. Understand how Java sends bulk indexing requests, reads per-item outcomes, bounds batches/concurrency, and protects source versions in Elasticsearch/OpenSearch.
+9. Design read models for Redis, Cassandra, Neo4j, or vector indexes from the same source with proper access controls and consistency boundaries.
+10. Define sync latency, SLOs, reconciliation, rebuild/cutover, and reliable failure/recovery tests.
 
-## 2. Mô hình tư duy: một nguồn ghi, nhiều đường đọc
+## 2. Mental Model: One Write Source, Many Read Paths
 
-Một hệ CQRS/read model đơn giản:
+A simple CQRS/read-model architecture:
 
 ```mermaid
 flowchart LR
-    U["Java command API"] --> M["MongoDB\nNguồn dữ liệu chính"]
-    M --> O["Outbox hoặc CDC"]
+    U["Java command API"] --> M["MongoDB\nPrimary datastore"]
+    M --> O["Outbox or CDC"]
     O --> T["Transport / durable queue"]
     T --> C["Java projection workers"]
     C --> S["Search index\nFull-text/filter"]
-    C --> R["Redis cache\nChi tiết nhanh"]
-    C --> K["Cassandra read model\nTheo access pattern"]
-    C --> N["Neo4j graph model\nQuan hệ"]
+    C --> R["Redis cache\nFast detail reads"]
+    C --> K["Cassandra read model\nPer access pattern"]
+    C --> N["Neo4j graph model\nRelationships"]
     Q["Java query API"] --> S
     Q --> R
     Q --> K
@@ -53,27 +53,27 @@ flowchart LR
     Q --> M
 ```
 
-**Command path** là nơi cập nhật trạng thái authoritative. **Query path** chọn read model theo mục tiêu truy vấn: toàn văn, danh sách theo key, quan hệ đồ thị hay tra cứu chính xác.
+The **command path** updates authoritative state. The **query path** picks a read model by query objective: full-text, keyed listing, graph traversal, or exact lookup.
 
-Không phải ứng dụng nào cũng cần bốn kho đích. Thêm một projection nghĩa là thêm **độ trễ, chi phí vận hành, chính sách truy cập, chiến lược rebuild và cơ chế phát hiện drift**. Chỉ nên tạo projection khi có bài toán query hoặc hiệu năng cụ thể.
+Not every app needs all four targets. Every added projection brings **latency, operational cost, access policies, rebuild strategies, and drift detection**. Create a projection only when a specific query or performance problem justifies it.
 
-### 2.1. Bảng phân vai
+### 2.1. Role Assignment Table
 
-| Thành phần | Vai trò chính | Có thể lỗi thời? | Có nên dùng để quyết định nghiệp vụ? |
+| Component | Primary Role | Can It Be Stale? | Should It Decide Business Rules? |
 | --- | --- | --- | --- |
-| MongoDB source | Product data có version/trạng thái authoritative | Phụ thuộc chính sách read concern và replica | Có, theo giao dịch/quy tắc nghiệp vụ |
-| Elasticsearch/OpenSearch | Full-text, ranking, filters, aggregations | Có: event lag + refresh lag | Không cho giá thanh toán, tồn kho hoặc authorization quan trọng |
-| Redis read cache | Đọc nhanh key/value hoặc danh sách ngắn | Có: TTL/invalidation lag | Không nếu cache không phải nguồn authoritative |
-| Cassandra projection | Đọc theo partition/clustering key | Có: CDC lag, consistency level | Tùy domain, nhưng phải nêu rõ source-of-truth boundary |
-| Neo4j graph projection | Traversal và liên kết đa hop | Có: thiếu cạnh/edge mới xóa | Không mặc định có transaction chung với MongoDB |
-| Outbox/CDC | Đường chứng minh thay đổi không bị bỏ sót | Có backlog và retention limits | Là evidence/event stream, không thay trạng thái nguồn |
-| Worker checkpoint | Tiến độ đã áp dụng cho target | Có thể tụt sau crash | Dùng cho recovery và đo độ trễ |
+| MongoDB source | Authoritative Product data with versions/status | Depends on read concern and replica policy | Yes, per transactions/business rules |
+| Elasticsearch/OpenSearch | Full-text, ranking, filters, aggregations | Yes: event lag + refresh lag | No for checkout pricing, stock, or critical authorization |
+| Redis read cache | Fast key/value or short list reads | Yes: TTL/invalidation lag | No unless cache is explicitly authoritative |
+| Cassandra projection | Reads by partition/clustering key | Yes: CDC lag, consistency level | Domain-dependent, but source-of-truth boundary must be explicit |
+| Neo4j graph projection | Traversals and multi-hop links | Yes: missing newly deleted edges | No default shared transaction with MongoDB |
+| Outbox/CDC | Proof no changes are dropped | Subject to backlogs and retention limits | Evidence/event stream; does not replace source state |
+| Worker checkpoint | Progress applied to target | Can lag behind after crashes | Used for recovery and measuring lag |
 
-“Read model có thể lỗi thời” **không có nghĩa được phép trả dữ liệu không có quyền**. Dữ liệu nhạy cảm cần kiểm tra authorization đáng tin theo chính sách của hệ, ngay cả khi search index còn tài liệu bị thu hồi.
+"Read models can be stale" **never excuses serving unauthorized data**. Sensitive data needs trusted authorization checks per policy even if the search index still holds a revoked document.
 
-## 3. Search index khác một bản sao MongoDB nguyên xi
+## 3. A Search Index Is Not a Verbatim Copy of MongoDB
 
-Một bản ghi nguồn:
+A source record:
 
 ```json
 {
@@ -93,7 +93,7 @@ Một bản ghi nguồn:
 }
 ```
 
-Search document có thể chỉ gồm:
+The search document may need only:
 
 ```json
 {
@@ -109,73 +109,73 @@ Search document có thể chỉ gồm:
 }
 ```
 
-Search index **không cần** chứa `internalSupplierCost` hoặc các bí mật vì chúng không thuộc hợp đồng tìm kiếm. `priceMinor` và `stock` có thể được hiển thị ở danh sách nếu sản phẩm chấp nhận sự cũ tạm thời, nhưng **checkout phải kiểm tra tại nguồn authoritative**. Đừng biến `_source` của search index thành nguồn quyết định tồn kho hoặc authorization.
+The search index **does not need** `internalSupplierCost` or secrets because they are outside the search contract. `priceMinor` and `stock` can be shown in listings if temporary staleness is acceptable, yet **checkout must verify against the authoritative source**. Never turn search's `_source` into the authority for inventory or access rights.
 
-### 3.1. Thiết kế theo truy vấn chứ không sao chép mù
+### 3.1. Design Around Queries Rather Than Copying Blindly
 
-Hỏi:
+Ask:
 
-- Query cần full-text trên `name/description`, filter `tenantId/published/categoryIds` hay sort theo gì?
-- Người dùng có thể nhìn field nào? Document thuộc tenant nào?
-- Có cần một search document trên **mỗi sản phẩm** hay trên **mỗi biến thể/chunk**?
-- Khi danh mục/tên chủng loại thay đổi, bao nhiêu products phải được reindex?
-- Có cần embedding/vector search? Vector có model version, dimension và pipeline riêng.
-- SLO về thời gian hiển thị thay đổi là bao lâu?
-- Có thể dựng lại toàn bộ projection bằng cách đọc lại source không?
+- Does the query need full-text on `name/description`, filters on `tenantId/published/categoryIds`, or sorting on something else?
+- Which fields may the user see? Which tenant owns the document?
+- Do we need one search document **per product** or **per variant/chunk**?
+- When a category/type name changes, how many products must reindex?
+- Is embedding/vector search needed? Vectors carry model versions, dimensions, and their own pipelines.
+- What is the SLO for changes becoming visible?
+- Can the entire projection be rebuilt by re-reading the source?
 
-**Read model là một hợp đồng truy vấn được version hóa**, không phải bảng dữ liệu thứ hai để nhận mọi write vô điều kiện.
+**A read model is a versioned query contract**, not a second database table accepting every write unconditionally.
 
-### 3.2. Khóa ổn định và ranh giới tenant
+### 3.2. Stable Keys and Tenant Boundaries
 
-Ví dụ document ID:
+Document ID example:
 
 ```text
 searchDocumentId = tenantId + "|" + productId
                   = tenant-a|SKU-42
 ```
 
-ID ổn định giúp replay cùng một entity không sinh duplicate. Nhưng ID ổn định **không đủ** để chống sự kiện cũ ghi đè bản mới; vẫn cần sourceVersion và cơ chế bảo vệ khi cập nhật.
+Stable IDs ensure replaying the same entity does not create duplicates. Yet stable IDs **alone are not enough** to prevent old events from overwriting newer versions; you still need `sourceVersion` and update guards.
 
-## 4. Search document và các mô hình đọc khác nhau
+## 4. Search Documents and Different Read Models
 
-Ví dụ một Product sinh ra ba projection:
+For instance, one Product spawns multiple projections:
 
-| Projection | Key/shape | Truy vấn nó tối ưu |
+| Projection | Key / Shape | Query It Optimizes |
 | --- | --- | --- |
-| `ProductSearch` | `tenantId + productId`, name text, tags, category filter | “Tìm bàn phím cơ, lọc theo nhãn” |
-| `ProductCardCache` | `product-card:{tenantId}:{productId}` → JSON nhỏ | “Vẽ thẻ sản phẩm vừa nhìn thấy” |
-| `ProductsByCategory` | Partition `(tenantId, categoryId)`, clustering theo rank/productId | “Liệt kê sản phẩm của danh mục” |
-| `CategoryGraph` | Node Product/Category, relationship `IN_CATEGORY` | “Sản phẩm gần các danh mục liên quan” |
+| `ProductSearch` | `tenantId + productId`, name text, tags, category filter | "Search mechanical keyboards, filter by label" |
+| `ProductCardCache` | `product-card:{tenantId}:{productId}` → small JSON | "Render recently viewed product card" |
+| `ProductsByCategory` | Partition `(tenantId, categoryId)`, clustered by rank/`productId` | "List products in a category" |
+| `CategoryGraph` | Product/Category nodes, `IN_CATEGORY` relationship | "Products near related categories" |
 
-Một thay đổi category có thể yêu cầu:
+A category change may require:
 
-- **Search:** cập nhật `categoryIds` trên document.
-- **Redis:** invalidation hoặc ghi lại cache card.
-- **Cassandra:** xóa dòng ở partition danh mục cũ và tạo dòng ở partition mới.
-- **Neo4j:** xóa quan hệ cũ và tạo quan hệ mới.
+- **Search:** update `categoryIds` on the document.
+- **Redis:** invalidate or rewrite the cached card.
+- **Cassandra:** delete row in old category partition and insert row in new partition.
+- **Neo4j:** delete old relationship and create new relationship.
 
-Các thao tác đó **không có ACID transaction tự động xuyên bốn stores**. Java cần định nghĩa source state version, sự kiện đủ thông tin hoặc cách tải state mới nhất, trình tự xử lý, idempotency và reconciliation cho từng projection.
+Those operations **have no automatic ACID transaction across all four stores**. Java must define source state versions, self-sufficient events or latest-state fetch paths, processing sequences, idempotency, and reconciliation per projection.
 
-### 4.1. Tránh cập nhật incremental khi không thể làm an toàn
+### 4.1. Avoid Incremental Updates When They Cannot Be Made Safe
 
-Với read model kiểu `categoryCount += 1`, xử lý duplicate event sẽ đếm hai lần, còn out-of-order delete/insert có thể đếm sai. Nếu domain không bắt buộc latency thấp, một phương án đơn giản hơn là **tính lại count từ source/authoritative snapshot**, hoặc duy trì ledger/transactional dedupe để mỗi event chỉ làm delta đúng một lần trong ranh giới store tương ứng.
+For a read model like `categoryCount += 1`, processing a duplicate event double-counts, while out-of-order delete/insert can miscount. Unless low latency strictly requires increments, a simpler option is **recomputing counts from the source/authoritative snapshot**, or maintaining a ledger/transactional dedup so each event applies its delta once within that store's boundary.
 
-“Ghi lại trạng thái mới nhất của Product” thường dễ idempotent hơn “cộng thêm 1 vào một counter” khi consumer có thể nhận event nhiều lần.
+"Write the latest state of the Product" is usually much easier to make idempotent than "add 1 to a counter" when consumers can receive events multiple times.
 
-## 5. Bốn cách ghi nguồn và cập nhật projection
+## 5. Four Ways to Write Source and Update Projections
 
-### 5.1. Dual write trực tiếp
+### 5.1. Direct Dual Write
 
 ```java
 productRepository.save(product);  // MongoDB
 searchClient.index(searchDoc);    // Elasticsearch
 ```
 
-Ưu điểm: đơn giản để demo hoặc công cụ nội bộ chấp nhận sửa thủ công. Nhược điểm: có cửa sổ crash/lỗi giữa hai calls, commit khác nhau, timeout không rõ outcome, và không có transaction chung. Đổi thứ tự hai lời gọi **không loại bỏ cửa sổ lỗi**.
+Pros: simple for demos or internal tools tolerating manual fixes. Cons: crash/failure window between the two calls, differing commits, unknown timeout outcomes, and no shared transaction. Swapping the two calls **does not eliminate the failure window**.
 
-### 5.2. Transactional outbox
+### 5.2. Transactional Outbox
 
-Trong **cùng transaction của nguồn dữ liệu**:
+Within **the same transaction of the primary datastore**:
 
 ```text
 BEGIN TRANSACTION
@@ -184,19 +184,19 @@ BEGIN TRANSACTION
 COMMIT
 ```
 
-Sau commit, worker chuyển outbox event sang search/read models. Nếu worker chết, event vẫn ở outbox để đọc lại. Nếu worker đã ghi search rồi chết trước ACK outbox, event có thể được xử lý lại: consumer phải idempotent.
+After commit, a worker relays outbox events to search/read models. If the worker dies, the event remains in the outbox for re-reading. If the worker wrote search and died before ACKing the outbox, the event will re-run: consumers must be idempotent.
 
-**Điều kiện cốt lõi:** Outbox và business write phải nằm trong **cùng atomic transaction thực sự được source store hỗ trợ**. MongoDB multi-document transactions đòi deployment/cấu hình transaction thích hợp; một Java method đặt `@Transactional` nhưng sử dụng hai nguồn session khác nhau không chứng minh hai writes atomic.
+**Core condition:** Outbox and business write must sit inside **the same true atomic transaction supported by the source store**. MongoDB multi-document transactions require appropriate deployment/transaction config; putting `@Transactional` on a Java method touching two independent sessions does not make two writes atomic.
 
-### 5.3. CDC/change streams
+### 5.3. CDC / Change Streams
 
-Một CDC connector hoặc Java client theo dõi change log của nguồn, chuyển insert/update/delete thành event. Với MongoDB có Change Streams trên topology hỗ trợ; việc resume phụ thuộc resume token/oplog history và sự kiện hệ thống. Với Cassandra/Redis/Neo4j, khả năng capture phụ thuộc tính năng và cấu hình/connector cụ thể, không coi mọi database có một CDC API đồng nhất.
+A CDC connector or Java client watches the source's change log and converts inserts/updates/deletes into events. MongoDB offers Change Streams on supported topologies; resume depends on resume tokens/oplog history and lifecycle events. For Cassandra/Redis/Neo4j, capture capabilities depend on specific features and configs/connectors—never assume all databases share one uniform CDC API.
 
-Ưu điểm: giảm nhu cầu sửa command path để viết explicit outbox. Nhược điểm: cần lưu position/resume token, có thể thiếu đủ **ngữ cảnh nghiệp vụ** (actor, reason, before-image), và phải xử lý retention/lỗi resume. Với document delete, dữ liệu đầy đủ thường không còn trong event nếu không có pre-image hoặc soft delete/tombstone đã thiết kế.
+Pros: avoids modifying command paths to write explicit outboxes. Cons: requires storing positions/resume tokens, may lack full **business context** (actor, reason, before-image), and must handle retention/resume errors. On document deletes, full data is usually absent unless pre-images or designed soft deletes/tombstones are enabled.
 
-### 5.4. Polling theo updatedAt hoặc rebuild định kỳ
+### 5.4. Polling `updatedAt` or Periodic Rebuilds
 
-Một worker có thể query:
+A worker can query:
 
 ```text
 WHERE updatedAt > lastSeen
@@ -204,25 +204,25 @@ ORDER BY updatedAt, _id
 LIMIT 1000
 ```
 
-Nhưng polling watermark như vậy **không an toàn tuyệt đối** nếu timestamp có độ chính xác không đủ, clock skew, update đến muộn, query phân trang không ổn định hoặc bản ghi **bị hard delete** trước khi được quét. Cần overlap window, tie-breaker, dedupe, tombstones và reconciliation; ngay cả như vậy phải chứng minh không bỏ sót theo write semantics.
+However, watermark polling like this is **not completely safe** if timestamp precision is coarse, clocks skew, late updates arrive, pagination queries shift, or records are **hard-deleted** before being scanned. You need overlap windows, tie-breakers, dedup, tombstones, and reconciliation—and even then must prove zero misses under write semantics.
 
-Snapshot/rebuild định kỳ có thể phù hợp với dữ liệu nhỏ, thay đổi ít hoặc khi không có CDC/outbox. Nó giảm độ mới và tăng chi phí quét nguồn; không phải thay thế mặc định cho change log khi cần đồng bộ liên tục.
+Periodic snapshots/rebuilds can fit small, slow-changing datasets or sources lacking CDC/outbox. They lower freshness and add source scan cost; they are not a default replacement for change logs when continuous sync is required.
 
-### 5.5. So sánh quyết định
+### 5.5. Decision Comparison
 
-| Cơ chế | Không bỏ sót khi crash? | Độ phức tạp | Phù hợp |
+| Mechanism | Lossless on Crash? | Complexity | Best Fit |
 | --- | --- | --- | --- |
-| Dual write không transaction | **Không bảo đảm** | Thấp ban đầu, cao khi phục hồi | Demo/projection có thể rebuild thủ công |
-| Transactional outbox | Có thể thiết kế đáng tin nếu source+outbox cùng transaction | Trung bình–cao | Domain events có ngữ cảnh, cần durability |
-| CDC/change stream | Có thể đáng tin với checkpoint, retention và recovery | Trung bình–cao | Đồng bộ biến đổi nguồn tự động |
-| Polling updatedAt | Cần chứng minh điều kiện không bỏ sót | Trung bình | Dữ liệu nhỏ, soft delete, mức tươi vừa phải |
-| Periodic full rebuild | Kết quả cuối có thể khớp tại một thời điểm nếu scan đầy đủ | Chi phí scan/cutover | Index dễ tái dựng, có maintenance window |
+| Non-transactional dual write | **Not guaranteed** | Low initially, high during recovery | Demos/manually rebuildable projections |
+| Transactional outbox | Reliable if source+outbox share transaction | Medium–high | Contextual domain events needing durability |
+| CDC/change stream | Reliable with checkpoints, retention, and recovery | Medium–high | Automatic sync of source mutations |
+| `updatedAt` polling | Must prove zero-miss preconditions | Medium | Small data, soft deletes, moderate freshness |
+| Periodic full rebuild | End state matches at point in time if full scan | Scan/cutover cost | Easily rebuilt indexes with maintenance windows |
 
-**Không có hàng nào tự cấp exactly-once xuyên nhiều hệ.** Thiết kế thực tế thường chấp nhận **at-least-once delivery + idempotent sink + reconciliation**.
+**No row grants cross-system exactly-once automatically.** Practical designs accept **at-least-once delivery + idempotent sinks + reconciliation**.
 
-## 6. Transactional outbox: hợp đồng event tối thiểu
+## 6. Transactional Outbox: Minimum Event Contract
 
-Một sự kiện nên có identity và version rõ:
+An event needs clear identity and version:
 
 ```json
 {
@@ -245,17 +245,17 @@ Một sự kiện nên có identity và version rõ:
 }
 ```
 
-Phân biệt:
+Distinguish:
 
-- `eventId`: định danh **một logical event**, giữ ổn định khi retry.
-- `aggregateId`: khóa Product cần ghi projection.
-- `aggregateVersion`: version tăng đơn điệu **trên cùng aggregate**, không phải thứ tự toàn cục giữa mọi Products.
-- `operation`: UPSERT/DELETE/UNPUBLISH hoặc sự kiện nghiệp vụ khác.
-- `occurredAt`: metadata quan sát; **không dùng thời gian đồng hồ làm CAS duy nhất**.
-- `schemaVersion`: version của định dạng event, khác với version của Product hay version embedding.
-- `payload`: có thể là **snapshot đầy đủ** hoặc **delta**; cần ghi rõ contract.
+- `eventId`: identifier of **one logical event**, stable across retries.
+- `aggregateId`: Product key for writing projections.
+- `aggregateVersion`: monotonically increasing version **on that same aggregate**, not a global order across all Products.
+- `operation`: `UPSERT`/`DELETE`/`UNPUBLISH` or another business event.
+- `occurredAt`: observation metadata; **never use clock time as the sole CAS**.
+- `schemaVersion`: version of the event format, distinct from Product version or embedding version.
+- `payload`: can be a **full snapshot** or **delta**; contract must state which.
 
-### 6.1. Event snapshot và event delta
+### 6.1. Snapshot Events vs. Delta Events
 
 **Snapshot event:**
 
@@ -263,7 +263,7 @@ Phân biệt:
 ProductChanged(version=18, completeSearchState={...})
 ```
 
-Nếu xử lý trùng V18, ghi lại cùng search document có thể an toàn khi có version guard và không tạo external side effect. Nếu V17 đến sau V18, sink có thể từ chối V17.
+On duplicate V18 delivery, re-writing the same search document can be safe with a version guard and no extra external side effects. If V17 arrives after V18, the sink can reject V17.
 
 **Delta event:**
 
@@ -271,22 +271,22 @@ Nếu xử lý trùng V18, ghi lại cùng search document có thể an toàn kh
 ProductPriceIncreasedBy(+10000, version=18)
 ```
 
-Không thể bỏ qua V17 chỉ vì đã thấy V18 nếu V18 là delta phụ thuộc vào trạng thái V17. Consumer cần **phát tuần tự**, lưu processed event IDs/ledger hoặc rebuild từ nguồn. Đừng dùng chung một policy “giữ mỗi version lớn nhất” cho cả snapshot và delta.
+You cannot skip V17 merely because V18 arrived if V18 is a delta depending on V17's state. Consumers must **process sequentially**, maintain processed event IDs/ledgers, or rebuild from source. Never share one "keep only highest version" policy for both snapshots and deltas.
 
-### 6.2. Event chỉ chứa ID + version
+### 6.2. Events Carrying Only ID + Version
 
-Một lựa chọn tối giản là `ProductInvalidated(productId, version)`. Worker đọc lại bản Product hiện tại từ source rồi dựng projection mới. Cách này phù hợp read model **chỉ cần trạng thái mới nhất**, nhưng:
+A minimal option is `ProductInvalidated(productId, version)`. The worker re-reads the current Product from the source and builds a new projection. This works for read models **needing only the latest state**, yet:
 
-- State đọc được có thể ở version **cao hơn** event.
-- Đọc lại source tạo thêm tải và có thể làm trễ pipeline.
-- Nếu Product đã hard delete, worker cần tombstone/ledger để biết trạng thái bị xóa.
-- Nếu projection cần audit lịch sử từng thay đổi, “chỉ đọc latest” **không** bảo đảm đủ mọi event.
+- The read state may already be at a **higher** version than the event.
+- Re-reading the source adds load and can delay the pipeline.
+- If the Product was hard-deleted, the worker needs tombstones/ledgers to know it was deleted.
+- If a projection needs an audit trail of every change, "read latest only" **does not** guarantee capturing every intermediate event.
 
-Phải quyết định projection cần **latest-state semantics** hay **event-by-event semantics** trước khi chọn event envelope.
+Decide whether a projection needs **latest-state semantics** or **event-by-event semantics** before choosing the event envelope.
 
-## 7. Java MongoDB: ghi Product và outbox trong một transaction
+## 7. Java MongoDB: Writing Product and Outbox in One Transaction
 
-Đây là ví dụ **MongoDB Java Sync Driver**, với `Product` được lưu ở collection `products` và event ở `product_outbox` trong **cùng MongoDB deployment có hỗ trợ multi-document transactions**. Java service dùng một session cho cả hai writes và chỉ xem thay đổi đã thành công khi transaction commit thành công theo contract.
+This example uses the **MongoDB Java Sync Driver**, with `Product` in collection `products` and events in `product_outbox` within **the same MongoDB deployment supporting multi-document transactions**. The Java service uses one session for both writes and considers the change successful only once the transaction commits per contract.
 
 ```java
 import com.mongodb.ReadConcern;
@@ -371,17 +371,17 @@ final class ProductCommandService {
 }
 ```
 
-**Quan trọng:**
+**Important:**
 
-1. `products` và `outbox` dùng **chính cùng ClientSession/transaction**, không phải hai calls độc lập.
-2. Product có `_id` định danh ổn định và `sourceVersion` để optimistic concurrency control.
-3. Outbox `_id=stableEventId` là unique; cùng logical request không được tạo event ID mới khi HTTP retry chưa biết outcome.
-4. `withTransaction` có thể retry transaction callback theo các transient error labels; **không gọi Elasticsearch, gửi email hoặc publish broker** bên trong callback, vì chúng không thuộc MongoDB transaction và có thể được gọi nhiều lần.
-5. Nếu callback ném lỗi version conflict, transaction không được xem là thành công. Caller phải phân loại conflict và đối soát khi kết quả commit chưa rõ; không retry vô điều kiện với `expectedVersion` cũ.
-6. `ReadConcern.SNAPSHOT` và `WriteConcern.MAJORITY` ở đây là lựa chọn có chủ đích trong điều kiện deployment hỗ trợ, **không** tự tạo bảo đảm end-to-end cho search index; read/write concern và topology phải được xác minh.
-7. Khi event chỉ lưu ID/version, worker cần đọc lại Product hoặc dựng projection từ một event payload đáng tin. Ví dụ ưu tiên sự đơn giản và durability của outbox, chưa bao gồm dispatcher, lease, idempotent delivery hoặc reconciliation.
+1. `products` and `outbox` share the **exact same `ClientSession`/transaction**, not two independent calls.
+2. Product uses a stable `_id` and `sourceVersion` for optimistic concurrency control.
+3. Outbox `_id=stableEventId` is unique; the same logical request must never generate a new event ID when an HTTP retry sees an unknown outcome.
+4. `withTransaction` can retry the transaction callback on transient error labels; **never call Elasticsearch, send emails, or publish to a broker** inside the callback, since they sit outside the MongoDB transaction and may execute repeatedly.
+5. If the callback throws a version conflict, the transaction did not succeed. Callers must classify conflicts and reconcile when commit outcomes are uncertain; never retry blindly with the stale `expectedVersion`.
+6. `ReadConcern.SNAPSHOT` and `WriteConcern.MAJORITY` here are deliberate choices under supporting deployments—they do **not** create end-to-end guarantees for the search index; read/write concerns and topology must be verified.
+7. When events store only ID/version, the worker must re-read the Product or build projections from a reliable event payload. This snippet prioritizes simplicity and outbox durability, omitting dispatchers, leases, idempotent delivery, and reconciliation.
 
-### 7.1. Tại sao commit nguồn + outbox là một điểm tựa?
+### 7.1. Why Source Commit + Outbox Forms an Anchor
 
 ```mermaid
 sequenceDiagram
@@ -391,28 +391,28 @@ sequenceDiagram
     participant S as Search index
     API->>M: Update Product V18 + Insert Event V18
     M-->>API: Commit acknowledged
-    Note over M,O: Event tồn tại bền vững nếu transaction commit
+    Note over M,O: Event exists durably once transaction commits
     O->>M: Claim/Read pending event
     O->>S: Index projected document V18
     S-->>O: Index ACK
     O->>M: Mark event processed / advance checkpoint
 ```
 
-Nếu worker crash trước khi index, event còn lại. Nếu worker crash **sau khi index nhưng trước khi mark processed**, event sẽ chạy lại. Đây là lý do projection writer phải idempotent/version-aware. Khi mark processed, cũng phải phân biệt **index ACK** với **search refresh visibility**.
+If the worker crashes before indexing, the event stays in the outbox. If the worker crashes **after indexing but before marking processed**, the event runs again. That is why projection writers must be idempotent/version-aware. When marking processed, also distinguish **index ACK** from **search refresh visibility**.
 
-## 8. Đưa outbox vào worker và chuyển event an toàn
+## 8. Moving Outbox Events to Workers and Safe Forwarding
 
-Một dispatcher đáng tin phải xử lý:
+A reliable dispatcher must handle:
 
-- **Claim/lease:** nhiều instances không cùng tự cho rằng mình sở hữu một event; dùng atomic claim hoặc broker group ownership.
-- **Lease timeout:** worker chết thì job được lấy lại.
-- **Retry attempts + nextAttemptAt:** lỗi transient thì backoff và jitter.
-- **Poison event:** lỗi schema/permission cần quarantine/DLQ có tracking, không chặn cả partition vô thời hạn.
-- **Per-aggregate ordering/version:** một event đến muộn không được ghi đè version mới.
-- **Checkpoint/ACK:** chỉ xác nhận theo hợp đồng sau khi target đã nhận write hoặc đã xử lý conflict/dedupe có bằng chứng.
-- **Capacity control:** batch size, bytes, queue depth, rate, in-flight và tenant fairness.
+- **Claim/lease:** prevent multiple instances from claiming ownership of the same event simultaneously; use atomic claims or broker group ownership.
+- **Lease timeouts:** reclaim work if a worker dies.
+- **Retry attempts + `nextAttemptAt`:** apply backoff and jitter on transient errors.
+- **Poison events:** schema/permission failures go to tracked quarantine/DLQ rather than blocking an entire partition forever.
+- **Per-aggregate ordering/versioning:** late events must never overwrite newer versions.
+- **Checkpoint/ACK:** confirm per contract only after target accepts the write or verified conflict/dedup proves safe.
+- **Capacity control:** batch sizes, bytes, queue depth, rates, in-flight limits, and tenant fairness.
 
-### 8.1. Sơ đồ trạng thái tối thiểu
+### 8.1. Minimal State Diagram
 
 ```text
 PENDING
@@ -424,9 +424,9 @@ PENDING
   -> PENDING after expired lease / recovery
 ```
 
-**Không** gọi `APPLIED` chỉ vì Java đã *gửi* HTTP request. Nếu source event cần tạo 3 projections và yêu cầu “đồng bộ đủ 3” thì theo dõi **outcome theo từng target** thay vì một Boolean chung.
+**Never** call `APPLIED` simply because Java *sent* an HTTP request. If a source event produces 3 projections and requires "all 3 synced", track **per-target outcomes** rather than one shared boolean.
 
-### 8.2. Một schema tiến độ cho nhiều đích
+### 8.2. Multi-Target Progress Schema
 
 ```json
 {
@@ -441,22 +441,22 @@ PENDING
 }
 ```
 
-Không nhất thiết lưu chính xác JSON này vào một DB. Nó là **hợp đồng tiến độ** giúp retry từng target, đo độ trễ và phát hiện sourceVersion bị tụt. Không bao giờ lấy “3/4 target xong” làm bằng chứng toàn workflow đã complete nếu business yêu cầu đủ bốn.
+You don't necessarily store this exact JSON in one DB. It is a **progress contract** allowing per-target retries, lag measurement, and catching `sourceVersion` regressions. Never treat "3/4 targets done" as workflow completion if business rules require all four.
 
-## 9. CDC: không bỏ sót position và không lấy latest state làm event lịch sử
+## 9. CDC: Never Drop Positions and Never Confuse Latest State with Historical Events
 
-Nếu dùng MongoDB Change Streams, cần hiểu:
+When using MongoDB Change Streams, remember:
 
-- Change stream theo dõi các thay đổi được ghi nhận trên topology hỗ trợ; bắt đầu/resume theo **resume token** hoặc cơ chế start position tương ứng với driver/server.
-- Lưu resume token/checkpoint vào một kho **bền vững** và gắn với target progress.
-- Một worker crash sau khi index nhưng trước checkpoint sẽ nhận lại event: sink phải idempotent.
-- Nếu checkpoint trước khi index thành công, worker crash sẽ làm **mất thay đổi**.
-- Resume token không tồn tại vô hạn; oplog history/retention có thể không đủ, trường hợp không resume được cần **rebuild/reconciliation**, không chỉ thử mãi.
-- Khi dùng chế độ `fullDocument: updateLookup`, document đầy đủ được tra cứu **tại thời điểm lookup**, có thể là trạng thái mới hơn event đang xử lý; không coi đó là before/after snapshot bất biến của thời điểm thay đổi.
-- Delete event thường có key mà không có body hiện tại; muốn xử lý xóa chính xác phải giữ identity/tombstone hoặc cơ chế pre-images nếu được hỗ trợ và retention phù hợp.
-- Change stream có thể bị invalidate do thay đổi collection/drop/rename tùy trường hợp; phải thiết kế path xử lý theo API/provider.
+- Change streams observe committed changes on supported topologies; start/resume via **resume tokens** or start positions matching driver/server support.
+- Save resume tokens/checkpoints to a **durable** store tied to target progress.
+- A worker crashing after indexing yet before checkpointing will re-receive the event: the sink must be idempotent.
+- Checkpointing before indexing succeeds causes crashes to **lose changes**.
+- Resume tokens do not last forever; oplog history/retention can run out, requiring **rebuild/reconciliation** when unresumable rather than retrying forever.
+- With `fullDocument: updateLookup`, the full document is looked up **at lookup time**, which may reflect a newer state than the event being processed; never treat it as an immutable point-in-change snapshot.
+- Delete events usually carry keys without current bodies; handle deletes cleanly using identities/tombstones or supported pre-images with proper retention.
+- Change streams can invalidate on collection drops/renames depending on scenario; design recovery paths per API/provider.
 
-### 9.1. Mẫu thuật toán CDC consumer
+### 9.1. CDC Consumer Algorithm Pattern
 
 ```text
 resumeToken = loadDurableCheckpoint()
@@ -475,27 +475,27 @@ on exception:
     if history lost: re-snapshot/reconcile, never silently skip gap
 ```
 
-Đây là **giả mã**, không phải quy trình đủ cho mọi MongoDB transaction/sharding/topology. Khi nhiều source partitions/shards hoặc nhiều target consumers, checkpoint phải phản ánh chính xác ordering/ownership tương ứng. Nếu cần atomicity checkpoint+sink nhưng hai hệ không có transaction chung, dùng **idempotent application** để chịu được replay.
+This is **pseudocode**, not sufficient on its own for every MongoDB transaction/sharding/topology setup. Across multiple source partitions/shards or multiple target consumers, checkpoints must reflect exact ordering/ownership. When checkpoint+sink cannot share one transaction across two stores, rely on **idempotent application** to survive replays.
 
-### 9.2. Event nguồn cần phân biệt “latest state” và “mỗi thay đổi”
+### 9.2. Source Events Must Distinguish "Latest State" from "Every Change"
 
-Một search index thường cần phiên bản Product **mới nhất**. Nếu nhận event V18 rồi đọc nguồn đã thành V21, index trực tiếp V21 có thể hợp lệ cho latest-state projection. Nhưng nếu một read model đếm số lần thay đổi trạng thái hoặc lưu chuỗi lịch sử, bỏ V19/V20 là sai. Không dùng chung pipeline bỏ qua intermediate events cho mọi đích.
+A search index usually needs the **latest** Product version. Receiving V18 and reading V21 from the source to index V21 directly can be valid for a latest-state projection. However, if a read model counts state transitions or records full history, skipping V19/V20 is wrong. Never use one event-skipping pipeline for every destination.
 
-## 10. Định nghĩa trạng thái đồng bộ và SLO trước khi triển khai
+## 10. Defining Sync States and SLOs Before Deployment
 
-Một thao tác đổi tên có thể đi qua:
+A rename operation may pass through:
 
 ```text
-t0  MongoDB source commit Product V18
-t1  Outbox/CDC event sẵn sàng cho consumer
-t2  Consumer nhận/claim event
-t3  Search index ACK ghi document V18
-t4  Search refresh làm V18 visible cho truy vấn
+t0  MongoDB source commits Product V18
+t1  Outbox/CDC event ready for consumer
+t2  Consumer receives/claims event
+t3  Search index ACKs writing document V18
+t4  Search refresh makes V18 visible to queries
 t5  Redis cache invalidated/refreshed
-t6  UI/browser không còn sử dụng kết quả cũ
+t6  UI/browser stops serving stale results
 ```
 
-Với search:
+For search:
 
 \[
 L_{\text{source-to-index}} = t_3-t_0
@@ -509,9 +509,9 @@ L_{\text{index-to-search-visible}} = t_4-t_3
 L_{\text{source-to-search-visible}} = t_4-t_0
 \]
 
-Mốc `t4` cần phép đo search thực tế theo document ID/version/query scope hoặc telemetry tương thích, không suy rằng nó bằng `t3` chỉ vì index ACK. Những timestamp được ghi trên nhiều máy cần xử lý **clock skew** khi tính độ trễ. SLO có thể là “99% product updates searchable trong 10 giây kể từ source commit”, nhưng con số chỉ là ví dụ và phải đánh giá với workload/thực tế.
+Milestone `t4` needs real search measurements by document ID/version/query scope or compatible telemetry—never assume `t4 == t3` just because the index ACKed. Timestamps collected across machines must handle **clock skew** when computing lag. An SLO might state "99% of product updates searchable within 10 seconds of source commit", though numbers are illustrative and must match real workloads.
 
-### 10.1. Hợp đồng API thân thiện với eventual consistency
+### 10.1. API Contracts Friendly to Eventual Consistency
 
 ```json
 {
@@ -522,105 +522,105 @@ Mốc `t4` cần phép đo search thực tế theo document ID/version/query sco
 }
 ```
 
-Đây là **API contract minh họa**, không phải response chuẩn MongoDB/Elasticsearch. Nếu client cần read-your-writes ngay sau save, có thể:
+This is an **illustrative API contract**, not a standard MongoDB/Elasticsearch response. If clients need immediate read-your-writes after save, you can:
 
-- Trả Product DTO mới ngay từ command response.
-- Đọc chi tiết từ source of truth theo consistency policy thích hợp.
-- Hiển thị trạng thái “đang cập nhật tìm kiếm”.
-- Dùng operation/version status để xác nhận projection đã bắt kịp.
-- Chỉ khi thật sự cần synchronous search visibility, cân nhắc barrier theo target/request với deadline và chi phí được chấp nhận.
+- Return the updated Product DTO directly in the command response.
+- Read details from the source of truth under fitting consistency policies.
+- Display a "search updating" status.
+- Use operation/version status to verify the projection caught up.
+- Only where synchronous search visibility is truly mandatory, consider a per-target/request barrier with acceptable deadlines and costs.
 
-Không biến mọi thao tác update thành **“đợi toàn bộ các projections của mọi store”** nếu UI không cần; điều đó mở rộng failure domain và làm latency command API phụ thuộc hệ tìm kiếm/cache.
+Never turn every update into **"wait for all projections across every store"** unless the UI demands it; that widens the failure domain and couples command API latency to search/cache health.
 
-## 11. Xây dựng initial backfill mà không làm mất thay đổi trực tuyến
+## 11. Building Initial Backfill Without Dropping Live Changes
 
-Thách thức lớn nhất không phải copy 100.000 documents; mà là **đảm bảo những documents thay đổi trong khi copy không bị ghi đè hoặc bỏ sót**.
+The hardest challenge is not copying 100,000 documents—it is **ensuring documents modified during copying are never overwritten or missed**.
 
-### 11.1. Cách sai: quét xong rồi mới mở CDC
+### 11.1. Wrong Way: Scan First, Turn On CDC Afterward
 
 ```text
-10:00:00 bắt đầu full scan MongoDB
-10:00:05 Product A được quét, version=8
-10:00:06 Product A update thành version=9
-10:05:00 full scan hoàn tất
-10:05:01 BẮT ĐẦU CDC từ đây
-=> Product A V9 có thể không bao giờ được index.
+10:00:00 start MongoDB full scan
+10:00:05 Product A scanned, version=8
+10:00:06 Product A updated to version=9
+10:05:00 full scan finishes
+10:05:01 START CDC from here
+=> Product A V9 may never be indexed.
 ```
 
-Khoảng giữa snapshot/scan và start CDC tạo **gap mất event**.
+The gap between snapshot/scan and CDC start creates a **lost-event gap**.
 
-### 11.2. Cách an toàn về ý tưởng: capture position trước, rồi snapshot và catch-up
+### 11.2. Conceptually Safe Way: Capture Position First, Then Snapshot and Catch Up
 
-Một quy trình:
+Procedure:
 
-1. **Thiết lập CDC position hợp lệ trước khi bắt đầu backfill**, hoặc bảo đảm event capture đã chạy và lưu position bền vững. Không chỉ nhớ timestamp trong RAM.
-2. Tạo index/read-model đích **mới**, chưa cutover vào đường đọc production.
-3. Quét source theo phân trang/partition có checkpoint; ghi projection snapshot với `sourceVersion` và ID ổn định.
-4. Trong suốt thời gian quét, giữ đủ change-log events **từ position đã chốt**, không để retention xóa khoảng cần replay.
-5. Replay/catch-up mọi events từ mốc đó, xử lý duplicate/out-of-order với version guard hoặc thứ tự nhất quán.
-6. Khi backlog giảm dưới ngưỡng và index/read model đã đạt mức completeness/freshness yêu cầu, thực hiện validation.
-7. **Cutover** query routing/alias có kiểm soát; tiếp tục consumer realtime và theo dõi lag.
-8. Giữ phương án rollback/rebuild nếu phát hiện sai lệch.
+1. **Establish a valid CDC position before starting backfill**, or confirm event capture is already running and persisting its position durably. Never just hold a timestamp in RAM.
+2. Create a **new** target index/read model without cutting over production reads yet.
+3. Scan the source via checkpointed pagination/partitions; write projection snapshots carrying `sourceVersion` and stable IDs.
+4. Throughout the scan, retain enough change-log events **from the locked position** without retention purging the replay window.
+5. Replay/catch up all events from that mark, handling duplicates/out-of-order via version guards or consistent ordering.
+6. Once backlog drops below threshold and the index/read model meets completeness/freshness targets, validate.
+7. Perform a controlled **cutover** of query routing/aliases; keep real-time consumers running and monitor lag.
+8. Keep rollback/rebuild options ready if discrepancies emerge.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu durable change capture\nlưu position P0"] --> B["Tạo index đích mới"]
+    A["Start durable change capture\nsave position P0"] --> B["Create new target index"]
     B --> C["Backfill source snapshots\nIDs + sourceVersion"]
-    A --> D["Thu thập events từ P0\nkhông để retention hết"]
+    A --> D["Collect events from P0\nprevent retention expiry"]
     C --> E["Replay / catch-up events\nidempotent & version-aware"]
     D --> E
     E --> F["Verify completeness,\nversion, tenant/ACL"]
-    F --> G{"Lag và sai lệch đạt SLO?"}
-    G -->|Có| H["Cutover read alias / routing"]
-    G -->|Không| I["Fix/replay/reconcile"]
+    F --> G{"Lag and drift meet SLO?"}
+    G -->|Yes| H["Cutover read alias / routing"]
+    G -->|No| I["Fix/replay/reconcile"]
     I --> E
-    H --> J["Continue live CDC\n+ alert + reconciliation"]
+    H --> J["Continue live CDC\n+ alerts + reconciliation"]
 ```
 
-**Điểm tinh tế:** Không phải mọi source cung cấp một **transactionally consistent snapshot + log position** mặc định. Khi scan đang chạy có thể đọc từng document ở thời điểm khác nhau. Vì vậy quy trình phải chứng minh khả năng catch-up bằng log trước snapshot, bảo vệ version khi ghi và điều kiện khi chuyển target. Với MongoDB, cần chọn chiến lược snapshot/read concern, stream position, topology và oplog retention theo API thực tế; không gắn nhãn “exact snapshot” chỉ vì đã gọi `find()` một lần.
+**Subtle point:** Not every source natively provides a **transactionally consistent snapshot + log position**. While a scan runs, documents can be read at different points in time. Thus the workflow must prove log catch-up starting prior to the snapshot, version protection on writes, and cutover gates. In MongoDB, pick snapshot/read concern strategies, stream positions, topologies, and oplog retention per real APIs; never label a single `find()` an "exact snapshot".
 
-### 11.3. Khi event V9 đến trước snapshot V8
+### 11.3. When Event V9 Arrives Before Snapshot V8
 
 ```text
-CDC worker index Product A V9.
-Backfill worker quét trễ và index Product A V8.
+CDC worker indexes Product A V9.
+Backfill worker scans slowly and indexes Product A V8.
 
-Nếu index writes unconditional:
-  source cuối V9, search cuối V8  -> SAI.
+If index writes are unconditional:
+  final source V9, final search V8 -> WRONG.
 ```
 
-Hai phương án:
+Two options:
 
-- Dùng **atomic version guard** tại target để V8 không thể ghi đè V9.
-- Hoặc thiết kế **phase barrier**: backfill hoàn tất trước khi replay V9, và không để live indexer cạnh tranh cùng document cho tới khi handoff an toàn. Vẫn cần chống replay duplicate/late events sau cutover.
+- Use an **atomic version guard** at the target so V8 cannot overwrite V9.
+- Or design a **phase barrier**: complete backfill before replaying V9, preventing snapshot writers from racing live indexers until handoff is safe. Duplicates/late events post-cutover still need protection.
 
-### 11.4. Hard delete trong khi backfill
+### 11.4. Hard Deletes During Backfill
 
 ```text
-Source có Product X ở lúc P0.
-X bị hard-delete lúc backfill đang quét.
-Scanner có thể từng ghi X vào index.
-Nếu không replay DELETE từ log P0:
-  index chứa phantom X mãi.
+Source has Product X at time P0.
+X is hard-deleted while backfill scans.
+Scanner may have already written X to the index.
+Without replaying DELETE from log P0:
+  index holds phantom X forever.
 ```
 
-Một source chỉ cung cấp updatedAt polling mà không có tombstone/change log có thể **không phát hiện hard deletes**. Cần soft delete, deletion journal hoặc reconciliation full-key diff theo chính sách phù hợp.
+A source relying purely on `updatedAt` polling without tombstones/change logs **cannot detect hard deletes**. You need soft deletes, deletion journals, or full-key diff reconciliation per policy.
 
-## 12. Version và thứ tự: bảo vệ read model trước event cũ
+## 12. Versions and Ordering: Protecting Read Models Against Stale Events
 
-Ví dụ event đến đích theo thứ tự:
+Suppose events arrive at the target in order:
 
 ```text
 Product A V20 UPSERT
 Product A V22 UPSERT
-Product A V21 UPSERT (đến muộn)
+Product A V21 UPSERT (arrives late)
 ```
 
-Nếu sink unconditional upsert, V21 có thể ghi đè V22. **At-least-once delivery** cũng có thể phát lại V20/22.
+If the sink blindly upserts, V21 overwrites V22. **At-least-once delivery** can also replay V20/V22.
 
-### 12.1. Version guard đúng là một phép cập nhật atomic
+### 12.1. A Proper Version Guard Is an Atomic Update
 
-Một policy cho **snapshot events**:
+A policy for **snapshot events**:
 
 ```text
 if incomingVersion > storedVersion:
@@ -631,7 +631,7 @@ else:
     ignore stale event / record observation
 ```
 
-Không an toàn nếu Java làm:
+Unsafe if Java runs:
 
 ```text
 GET currentVersion
@@ -639,28 +639,28 @@ if incomingVersion > currentVersion:
     unconditional PUT(newState)
 ```
 
-Hai workers có thể cùng đọc version cũ, worker version thấp PUT sau worker version cao. Cần **condition tại server**, **single-writer per key**, hoặc **transaction/lock** có phạm vi phù hợp.
+Two workers can both read the older version, and the lower-version worker `PUT`s after the higher-version worker. You need **server-side conditions**, **guaranteed single-writer per key**, or **transactions/locks** of fitting scope.
 
-### 12.2. Version theo aggregate, không phải clock toàn hệ
+### 12.2. Per-Aggregate Versions, Not a System-Wide Clock
 
-`aggregateVersion=21` của Product A không được so với version 21 của Product B như một total order. Nếu một read model ghép Product–Category, phải xác định version của **hai aggregate** và chính sách eventual merge/reconciliation. Không coi `occurredAt` của hai JVMs là nguồn thứ tự đủ tin cậy cho concurrent writes.
+`aggregateVersion=21` on Product A cannot be compared against version 21 on Product B as a total order. If a read model joins Product–Category, track versions of **both aggregates** with eventual merge/reconciliation policies. Never rely on `occurredAt` from two JVMs to order concurrent writes.
 
-### 12.3. DynamoDB/Cassandra/Redis/Neo4j có cơ chế khác nhau
+### 12.3. DynamoDB/Cassandra/Redis/Neo4j Have Different Mechanisms
 
-| Đích | Cơ chế bảo vệ phiên bản cần cân nhắc | Giới hạn |
+| Destination | Version Guard Mechanism to Consider | Limitation |
 | --- | --- | --- |
-| MongoDB read model | `updateOne` có filter version/atomic CAS theo document | Khi upsert thiếu item, cần thiết kế uniqueness/race |
-| DynamoDB | `ConditionExpression` trên `PutItem/UpdateItem` | `BatchWriteItem` không hỗ trợ per-item condition |
-| Redis | Lua/Functions hoặc thao tác atomic có kiểm tra version trong phạm vi key/shard | Không có atomic transaction xuyên các stores |
-| Cassandra | LWT conditional update nếu cần CAS | Cost/consistency/partition scope cần đánh giá |
-| Neo4j | Transaction+constraint và phiên bản node/quan hệ | Cần hiểu lock/transaction conflict/retry |
-| Elasticsearch/OpenSearch | External versioning hoặc `if_seq_no/if_primary_term` theo API/version | External version và hard-delete retention có nuance riêng |
+| MongoDB read model | `updateOne` with version filter/atomic CAS per document | When upserting missing items, design uniqueness/race handling |
+| DynamoDB | `ConditionExpression` on `PutItem/UpdateItem` | `BatchWriteItem` lacks per-item conditions |
+| Redis | Lua/Functions or atomic ops checking version within key/shard scope | No cross-store atomic transactions |
+| Cassandra | LWT conditional updates if CAS needed | Evaluate cost/consistency/partition scope |
+| Neo4j | Transactions+constraints and node/relationship versions | Understand lock/transaction conflicts/retries |
+| Elasticsearch/OpenSearch | External versioning or `if_seq_no/if_primary_term` per API/version | External versions and hard-delete retention have nuances |
 
-Đừng tự tạo một API `upsertIfNewer` giả định mọi store có semantics giống nhau. Adapter mỗi target phải tài liệu hóa điều kiện được áp và cách xử lý conflict/replay.
+Never build a single `upsertIfNewer` abstraction pretending every store shares identical semantics. Each target adapter must document its applied condition and conflict/replay handling.
 
-## 13. Elasticsearch/OpenSearch: projection phục vụ truy vấn
+## 13. Elasticsearch/OpenSearch: Query-Oriented Projections
 
-Một index mới có thể được tạo với mapping phù hợp:
+A new index can be created with an appropriate mapping:
 
 ```http
 PUT /products-v2
@@ -688,13 +688,13 @@ Content-Type: application/json
 }
 ```
 
-- `tenantId`, `sku`, `categoryIds` dùng exact filter nên kiểu `keyword` thường thích hợp; `name` và `description` dùng text analyzer.
-- `sourceVersion` là thông tin **theo Product**, giúp điều tra projection lag/order. Nó không tự tạo CAS nếu sink bỏ qua.
-- `deleted` hoặc `published` giúp loại Product khỏi search result, nhưng index có thể trễ; với quyền truy cập nghiêm ngặt, kiểm tra nguồn authoritative trước khi trả nội dung.
-- Tên index `products-v2` là ví dụ **versioned physical index**; query nên đi qua **read alias** được vận hành cẩn thận.
-- `refresh_interval=1s` chỉ là cấu hình minh họa, không bảo đảm mọi cập nhật visible sau đúng 1 giây.
+- `tenantId`, `sku`, and `categoryIds` serve exact filters, so `keyword` usually fits; `name` and `description` use text analyzers.
+- `sourceVersion` is **per-Product** info aiding lag/order investigations. It does not enforce CAS if the sink ignores it.
+- `deleted` or `published` excludes Products from search results, yet the index can lag; for strict access control, check the authoritative source before returning content.
+- Index name `products-v2` is an example **versioned physical index**; queries should route through a carefully managed **read alias**.
+- `refresh_interval=1s` is purely illustrative; it does not guarantee every update becomes visible in exactly 1 second.
 
-### 13.1. Query có filter tenant
+### 13.1. Tenant-Filtered Queries
 
 ```http
 POST /products-read/_search
@@ -717,25 +717,25 @@ Content-Type: application/json
 }
 ```
 
-Query minh họa được thực thi trên read alias `products-read` sau khi alias được cấu hình trỏ đúng physical index. Java không nhận `tenantId` từ body rồi tin ngay; lấy từ authenticated principal/trusted policy. Authorization nhạy cảm cần kiểm tra thêm ở nguồn/policy trong trường hợp projection chưa bắt kịp lệnh thu hồi.
+This illustrative query runs against read alias `products-read` once configured to point to the right physical index. Java must never accept `tenantId` from the request body on trust; derive it from the authenticated principal/trusted policy. Sensitive authorization needs extra checks against the source/policy in case the projection has not caught up to a revocation.
 
-### 13.2. Index ACK, refresh và search-visible là ba mốc khác
+### 13.2. Index ACK, Refresh, and Search-Visible Are Three Distinct Milestones
 
 ```text
-t0 MongoDB source commit V18
-t1 Search engine ACK index document V18
-t2 Refresh làm V18 visible cho _search
+t0 MongoDB source commits V18
+t1 Search engine ACKs indexing document V18
+t2 Refresh makes V18 visible to _search
 ```
 
-Với Elasticsearch/OpenSearch, response index thành công **không mặc định** có nghĩa mọi `_search` ngay sau đó đã nhìn thấy thay đổi nếu refresh chưa chạy. `GET _doc/id` có đường đọc realtime theo API, khác với search; nó không đo chính xác search visibility. Một số request hỗ trợ `refresh=wait_for` hoặc `refresh=true`; dùng có chủ đích vì ảnh hưởng latency/throughput, đặc biệt khi chạy bulk/rebuild.
+In Elasticsearch/OpenSearch, a successful index response **does not mean by default** that every immediate `_search` sees the change before refresh runs. `GET _doc/id` uses a real-time path per API, distinct from search; it does not measure search visibility. Some requests support `refresh=wait_for` or `refresh=true`; use sparingly due to latency/throughput impact, especially during bulk loads/rebuilds.
 
-### 13.3. Mapping/version thay đổi cần rebuild
+### 13.3. Mapping/Version Changes Require Rebuilding
 
-Đổi analyzer, field type hoặc embedding dimension có thể cần tạo index mới rồi reindex. Đừng sửa mapping bừa trên live index và coi một update `sourceVersion` sẽ khắc phục mọi khác biệt. Thiết kế schemaVersion của projection, chạy dual-read validation, rồi cutover alias khi target đạt tiêu chí.
+Changing analyzers, field types, or embedding dimensions generally requires creating a new index and reindexing. Never arbitrarily mutate live index mappings hoping a `sourceVersion` update will paper over differences. Version the projection `schemaVersion`, run dual-read validation, and switch aliases once the target meets criteria.
 
-## 14. Java: ghi search projection có version do nguồn cấp
+## 14. Java: Writing Search Projections with Source-Supplied Versions
 
-Ví dụ một **snapshot projection** dùng Elasticsearch Java API Client kiểu 8.x/9.x tương thích. Tên package/enum và request options cần pin theo client/server version được sử dụng. Mã minh họa việc **đưa phiên bản nguồn vào thao tác ghi**, thay vì đọc version rồi index unconditional.
+Example **snapshot projection** using an Elasticsearch Java API Client 8.x/9.x-compatible style. Pin exact package/enum names and request options to your client/server versions. The code illustrates **passing source version into the write operation**, rather than reading version first and indexing unconditionally.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -784,24 +784,24 @@ final class ProductProjectionWriter {
 }
 ```
 
-**Diễn giải:** Với external versioning kiểu `external`, một document write thường chỉ được chấp nhận khi phiên bản incoming **lớn hơn** version mà engine đang giữ cho ID ấy. Nếu V18 đã áp mà consumer replay V18, write có thể trả **version conflict** thay vì silent success. Nếu V17 đến sau V18, nó cũng có thể conflict. **Không xử lý mọi HTTP 409 là “đã xử lý thành công”**: phải đối soát ID/version/payload hoặc áp policy xác nhận có phiên bản bằng/cao hơn khi invariant cho phép.
+**Explanation:** Under external versioning (`external`), a document write is normally accepted only if the incoming version is **strictly greater** than the engine's stored version for that ID. If V18 already applied and the consumer replays V18, the write returns a **version conflict** instead of silent success. If V17 arrives after V18, it conflicts too. **Never treat every HTTP 409 as "applied successfully"**: reconcile ID/version/payload or apply policies confirming equal/higher versions where invariants allow.
 
-Các giới hạn:
+Limitations:
 
-- `sourceVersion` phải tăng đơn điệu trên **cùng document ID**, trong phạm vi số phiên bản mà engine hỗ trợ.
-- External versioning và `if_seq_no/if_primary_term` là **hai cơ chế khác nhau**; không trộn hoặc sử dụng số version của MongoDB làm seq_no Elasticsearch.
-- Để chống late upsert sau delete, nên giữ **logical tombstone document** với `deleted=true` và version mới hơn, ít nhất trong khoảng replay/rebuild policy. Hard delete có cơ chế version retention/garbage collection riêng, không bảo vệ mọi replay cũ vô thời hạn.
-- Một HTTP/network timeout có thể xảy ra **sau khi index thành công**; retry cùng version có thể conflict. Phải phân biệt conflict do duplicate với conflict thực sự cần điều tra.
-- Index write ACK không có nghĩa search visibility ngay; nếu cần xác nhận bằng query, dùng kiểm tra search-visible theo document ID/version và deadline.
-- Client OpenSearch dùng package/version API riêng; ví dụ này **không** phải lời hứa có thể thay Elasticsearch Client bằng OpenSearch Client mà không đổi code.
+- `sourceVersion` must increase monotonically for the **same document ID**, within the engine's supported version integer range.
+- External versioning and `if_seq_no/if_primary_term` are **two different mechanisms**; never mix them or feed MongoDB versions into Elasticsearch `seq_no`.
+- To prevent late upserts after deletes, keep a **logical tombstone document** with `deleted=true` and a higher version, at least across the replay/rebuild window. Hard deletes have separate version retention/GC behavior that does not guard old replays forever.
+- An HTTP/network timeout can occur **after indexing succeeded**; retrying the same version may conflict. Distinguish duplicate-caused conflicts from real conflicts needing investigation.
+- An index write ACK does not mean immediate search visibility; if query verification is needed, check search-visibility by document ID/version within a deadline.
+- OpenSearch clients use separate package/API versions; this example is **not** a promise you can swap Elasticsearch Client for OpenSearch Client without code changes.
 
-**Đối với sink không hỗ trợ version guard:** Có thể serialize writes theo ID bằng key-partitioned consumer, dùng transaction/conditional write của sink, hoặc giữ authoritative projection ledger. Nhưng “worker A đã đọc version mới rồi PUT” không an toàn nếu writer khác cũng có thể ghi cùng ID.
+**For sinks lacking version guards:** Serialize writes per ID using key-partitioned consumers, use sink transactions/conditional writes, or keep an authoritative projection ledger. "Worker A read the newer version and PUT it" is unsafe if another writer can write the same ID.
 
-## 15. Java bulk indexing: kiểm tra từng item, không chỉ HTTP response
+## 15. Java Bulk Indexing: Check Every Item, Not Just the HTTP Response
 
-Khi backfill hàng trăm nghìn Product, gửi từng document qua một HTTP request thường tốn nhiều round-trip. Bulk API gom nhiều actions và phù hợp với worker ingestion, nhưng có một bẫy: **HTTP 200 của bulk không đồng nghĩa mọi item thành công**.
+When backfilling hundreds of thousands of Products, sending one HTTP request per document wastes round-trips. The Bulk API batches actions and fits worker ingestion, yet holds a trap: **HTTP 200 on bulk does not mean every item succeeded**.
 
-Ví dụ payload rút gọn của Elasticsearch/OpenSearch:
+Abbreviated Elasticsearch/OpenSearch bulk payload:
 
 ```http
 POST /_bulk?refresh=false
@@ -813,11 +813,11 @@ Content-Type: application/x-ndjson
 {"tenantId":"tenant-a","sku":"SKU-43","name":"Chuột B","sourceVersion":7,"deleted":false}
 ```
 
-Body Bulk API là **NDJSON** (mỗi dòng một JSON object, có newline đúng quy tắc), không phải một mảng JSON. Một item có thể thành công, item khác có thể bị 429 do quá tải hoặc 400 do mapping/schema; Java phải kiểm tra từng kết quả.
+The Bulk API body is **NDJSON** (one JSON object per line, properly newline-terminated), not a JSON array. One item can succeed while another hits 429 due to throttling or 400 due to mapping/schema; Java must inspect each item outcome.
 
-### 15.1. Elasticsearch Java API Client: đối chiếu từng item
+### 15.1. Elasticsearch Java API Client: Checking Every Item
 
-Đoạn dưới dùng **Elasticsearch Java API Client**, *không* dùng AWS SDK DynamoDB hay MongoDB driver để gọi Bulk API. Mục tiêu là minh họa tương quan **input operation → response item**; tên types/options cần kiểm chứng theo phiên bản client đang dùng.
+This snippet uses the **Elasticsearch Java API Client**, *not* the AWS DynamoDB SDK or MongoDB driver for Bulk calls. It illustrates mapping **input operations → response items**; verify exact type/option names against your client version.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -872,19 +872,19 @@ static void sendBulk(
 }
 ```
 
-Trong ví dụ, `recordApplied`, `scheduleRetry`, `verifyCurrentVersionAndClassify` và `quarantine` là **các methods của worker cần triển khai**, có durable state theo operation ID. Chúng không phải methods của Elasticsearch SDK.
+In the example, `recordApplied`, `scheduleRetry`, `verifyCurrentVersionAndClassify`, and `quarantine` are **worker methods you must implement**, backed by durable per-operation state. They are not Elasticsearch SDK methods.
 
-**Những điều phải làm thêm trong production:**
+**Additional production requirements:**
 
-- Giới hạn số actions, kích thước bytes, in-flight bulk calls và deadline.
-- Nếu **cả bulk call mất response**, không có danh sách per-item outcomes đáng tin: đánh dấu `UNKNOWN` và đối soát hoặc replay theo contract version-safe.
-- Không retry mapping error, unauthorized error hay document vượt giới hạn như thể chúng là throttling.
-- Với version conflict 409, kiểm tra target đang ở version bằng/cao hơn hay có conflict thực sự. Không xem tất cả conflicts là success.
-- Lưu checkpoint chỉ sau khi item được xác nhận applied, được xác minh đã superseded an toàn, hoặc có durable recovery state.
-- Cần cân nhắc `refresh=false` cho ingestion throughput; index ACK và search-visible vẫn là hai mốc khác nhau.
-- Mã sử dụng API theo kiểu tham chiếu; không coi code là đã build/test trên dependency thực vì bài này không chạy build theo bước soạn nội dung.
+- Cap action counts, byte sizes, in-flight bulk requests, and deadlines.
+- If **the entire bulk call loses its response**, you have no reliable per-item outcome list: mark `UNKNOWN` and reconcile or replay per version-safe contract.
+- Never retry mapping errors, unauthorized errors, or oversized documents as if they were transient throttling.
+- On 409 version conflicts, verify whether the target holds an equal/higher version or a true conflict exists. Never treat all conflicts as success.
+- Persist checkpoints only after items are confirmed applied, verified safely superseded, or parked in durable recovery state.
+- Consider `refresh=false` for ingestion throughput; index ACK and search visibility remain separate steps.
+- Code is written for API reference; do not assume it was compiled/tested against real dependencies since no build runs during content authoring.
 
-### 15.2. Kết quả partial và retry tập con
+### 15.2. Partial Outcomes and Retrying a Subset
 
 ```text
 Bulk input:
@@ -897,23 +897,23 @@ Bulk response:
   D -> 409 external version conflict
 
 Next:
-  không gửi lại A
-  retry B có backoff
+  do not resend A
+  retry B with backoff
   C -> quarantine + alert
-  D -> verify target version / mark superseded nếu hợp lệ
+  D -> verify target version / mark superseded if valid
 ```
 
-Không tạo một vòng `retryAll(actions)` chỉ vì `response.errors()==true`. Ngoài chi phí, việc phát lại unconditional writes có thể làm đảo ngược phiên bản dữ liệu mới hơn.
+Never write a `retryAll(actions)` loop merely because `response.errors()==true`. Besides wasted cost, replaying unconditional writes can regress newer versions.
 
-### 15.3. Một index ACK không bảo đảm kết quả search xuất hiện ngay
+### 15.3. An Index ACK Does Not Guarantee Immediate Search Results
 
-Search engine thường gần thời gian thực: đã nhận và xử lý index request nhưng `_search` có thể chỉ nhìn thấy thay đổi sau một lần **refresh**. Với use case “vừa lưu và tìm thấy ngay” có thể cân nhắc `refresh=wait_for` trên đường ghi cần thiết, nhưng không đặt `refresh=true` lên **mọi bulk trong backfill** để khỏi làm giảm throughput và tăng segment overhead.
+Search engines are typically near-real-time: the index request was received and processed, yet `_search` sees the change only after a **refresh**. For "save and immediately find" flows, consider `refresh=wait_for` on critical write paths, never setting `refresh=true` on **every backfill bulk** where it crushes throughput and inflates segment overhead.
 
-## 16. Bản dịch nguồn → projection phải xác định và kiểm chứng được
+## 16. Source → Projection Translation Must Be Deterministic and Verifiable
 
-Một **projector** nhận Product/source event rồi tạo target document. Nếu cùng một `Product V18` được xử lý lại, nó nên tạo cùng một logical projection.
+A **projector** takes a Product/source event and builds a target document. Reprocessing the same `Product V18` should produce the exact same logical projection.
 
-Ví dụ Java mapping:
+Java mapping example:
 
 ```java
 record SourceProduct(
@@ -952,75 +952,75 @@ static SearchProduct toSearchProduct(SourceProduct source) {
 }
 ```
 
-**Properties quan trọng:**
+**Key properties:**
 
-- **Deterministic:** cùng source snapshot/version cho cùng giá trị projection theo schemaVersion.
-- **Pure mapping:** không gửi email/publish broker/ghi DB ngay trong mapper.
-- **Field allowlist:** chỉ copy field cần để search, không vô tình sao chép bí mật.
-- **Stable ID:** tenant + product ID; các retries không sinh duplicate.
-- **Version-aware:** không đọc event V17 nhưng gắn nguồn V18 vào document nửa cũ nửa mới.
-- **Schema migration:** có version hóa projector và khả năng rebuild khi mapping mới.
-- **Locale/normalization:** quy tắc chuẩn hóa tên/tags/ngôn ngữ nhất quán với analyzer/query.
+- **Deterministic:** identical source snapshot/version produces identical projection output per `schemaVersion`.
+- **Pure mapping:** never send emails, publish to brokers, or write to DBs inside the mapper.
+- **Field allowlist:** copy only fields needed for search; never accidentally leak secrets.
+- **Stable ID:** tenant + product ID; retries create zero duplicates.
+- **Version-aware:** never read event V17 and stamp `sourceVersion=18` onto a half-old, half-new document.
+- **Schema migration:** version the projector and support rebuilding when mappings change.
+- **Locale/normalization:** name/tag/language normalization rules must align with analyzers and queries.
 
-### 16.1. Phụ thuộc dữ liệu danh mục: join có thể làm projection không ổn định
+### 16.1. Depending on Category Data: Joins Make Projections Non-Deterministic
 
-Giả sử Product V18 có `categoryId=C`, còn tên Category cũng có version. Projector đọc Category.name từ một hệ khác để nhúng vào search document:
+Suppose Product V18 has `categoryId=C`, while Category names also have versions. The projector reads `Category.name` from another store to embed into the search document:
 
 ```text
 Product V18  -> Category C version 7, name="Keyboard"
 Product V18  -> Category C version 8, name="Mechanical keyboard"
 ```
 
-Hai lần replay Product V18 có thể tạo **hai projection khác nhau** nếu mapper fetch danh mục hiện hành. Muốn deterministic hơn, có thể:
+Replaying Product V18 twice yields **two different projections** if the mapper fetches live category state. To make this deterministic, you can:
 
-1. Chỉ index `categoryId`, đọc tên hiển thị qua source/read model riêng.
-2. Ghi thêm `categoryVersion` vào event hoặc snapshot dữ liệu phụ trợ theo source.
-3. Khi Category thay đổi, phát sự kiện **reproject affected products** có thể backfill/reconcile.
-4. Chấp nhận eventual consistency có chủ đích, nhưng định nghĩa cách phát hiện/ràng buộc freshness.
+1. Index only `categoryId` and read display names from a separate source/read model.
+2. Include `categoryVersion` in the event or snapshot auxiliary data at source time.
+3. When Category changes, emit events to **reproject affected products** with backfill/reconciliation.
+4. Accept eventual consistency intentionally, while defining freshness detection and bounds.
 
-Không gọi một phép join từ MongoDB sang Neo4j/Redis trong worker là “đọc nhất quán xuyên kho”; đó là một tập các reads theo consistency riêng.
+Never call a worker-side join from MongoDB to Neo4j/Redis a "consistent cross-store read"; it is a set of independent reads under separate consistency models.
 
-### 16.2. Một event thay đổi có thể ảnh hưởng nhiều documents
+### 16.2. One Change Event Can Affect Many Documents
 
-Nếu Category đổi tên và 20.000 Product search documents nhúng `categoryName`, chỉ reindex bản thân Category sẽ **không** làm các Product tự cập nhật. Event cần kích hoạt fan-out có giới hạn hoặc thiết kế index không denormalize field đó. Fan-out phải có queue/checkpoint, bounded concurrency và tránh hot partitions.
+If a Category renames and 20,000 Product search documents embed `categoryName`, reindexing only the Category itself **will not** update those Products. Events must trigger bounded fan-outs or avoid denormalizing that field into the index. Fan-outs need queues/checkpoints, bounded concurrency, and hot-partition protection.
 
-## 17. Redis read model: cập nhật cache không đồng nghĩa bảo vệ dữ liệu
+## 17. Redis Read Model: Cache Updates Do Not Replace Data Protection
 
-Redis có thể giữ `product-card:{tenant}:{sku}` cho chi tiết sản phẩm. Có hai chiến lược cơ bản:
+Redis can hold `product-card:{tenant}:{sku}` for product details. Two basic strategies exist:
 
-- **Invalidate:** Khi Product đổi, xóa cache key. Lần đọc tiếp theo load từ MongoDB authoritative rồi cache lại.
-- **Update projection:** Worker ghi `ProductCard V18` vào cache, giảm miss traffic nhưng cần version/ordering guard.
+- **Invalidate:** When Product changes, delete the cache key. The next read loads from authoritative MongoDB and refills the cache.
+- **Update projection:** Worker writes `ProductCard V18` into cache, cutting cache-miss traffic yet requiring version/ordering guards.
 
-### 17.1. Invalidate có thể đơn giản hơn ghi giá trị mới
+### 17.1. Invalidate Can Be Simpler Than Writing New Values
 
 ```text
-MongoDB Product V18 commit
+MongoDB Product V18 commits
 Outbox event V18
-Consumer DELETE product-card key
-Next read -> MongoDB V18 -> fill cache
+Consumer DELETEs product-card key
+Next read -> MongoDB V18 -> populates cache
 ```
 
-Nhưng race vẫn tồn tại:
+Yet a race still exists:
 
 ```text
-Reader bắt đầu đọc MongoDB V17
+Reader starts reading MongoDB V17
 Consumer invalidates cache
-Reader hoàn thành và SET cache V17
-=> cache lại stale sau invalidation
+Reader finishes and SETs cache V17
+=> cache turns stale right after invalidation
 ```
 
-Muốn loại rủi ro khi cần freshness nghiêm ngặt, dùng **versioned cache write** hoặc cache-aside protocol có kiểm tra sourceVersion; TTL một mình chỉ giới hạn thời gian stale chứ không ngăn race.
+To eliminate that risk when strict freshness is required, use **versioned cache writes** or a cache-aside protocol checking `sourceVersion`; TTL alone caps stale duration without preventing the race.
 
-### 17.2. Atomic version check theo một key
+### 17.2. Atomic Version Check on a Single Key
 
-Với Redis hash, có thể dùng Lua/Function thực hiện kiểm tra `sourceVersion` và ghi các fields trong **một thao tác atomic** trên key phù hợp:
+With a Redis hash, Lua/Functions can compare `sourceVersion` and write fields in **one atomic operation** on that key:
 
 ```lua
 -- KEYS[1]: product-card key
 -- ARGV[1]: incomingVersion; ARGV[2]: name
--- Ví dụ đào tạo: version trong phạm vi số nguyên
--- mà Lua number so sánh chính xác, không dùng cho
--- version vượt giới hạn biểu diễn số nguyên an toàn.
+-- Training example: version within integer range
+-- compared accurately by Lua numbers; do not use for
+-- versions exceeding safe integer representation limits.
 local existing = redis.call("HGET", KEYS[1], "sourceVersion")
 if existing and tonumber(existing) >= tonumber(ARGV[1]) then
   return 0
@@ -1033,15 +1033,15 @@ redis.call(
 return 1
 ```
 
-**Không** sao chép script này như lời giải hoàn chỉnh cho mọi model: cần xử lý TTL, các fields còn lại, schema, kiểm tra type, errors và Redis Cluster slot constraints. Khi key hết TTL, version guard cũng biến mất; một event cũ còn lưu trong queue có thể **tái tạo cache cũ** nếu consumer không có version ledger khác. Đặt chính sách retention/ordering và cân nhắc invalidate + refetch authoritative khi đơn giản hơn.
+**Do not** copy this script as a complete solution for every model: you must still handle TTLs, remaining fields, schemas, type checks, errors, and Redis Cluster slot constraints. When the key hits TTL, the version guard vanishes too; an older event sitting in a queue can **recreate stale cache** unless consumers check another version ledger. Set retention/ordering policies and consider invalidate + authoritative refetch when simpler.
 
-### 17.3. Cache stampede sau invalidate hàng loạt
+### 17.3. Cache Stampede After Mass Invalidation
 
-Nếu 100.000 Products bị invalidated cùng lúc, hàng nghìn requests có thể đồng thời đọc MongoDB để refill. Dùng request coalescing/single-flight, TTL jitter, bounded refresh concurrency và rate limiting; không chuyển quá tải từ Redis sang MongoDB.
+If 100,000 Products invalidate together, thousands of requests can hit MongoDB concurrently to refill. Use request coalescing/single-flight, TTL jitter, bounded refresh concurrency, and rate limiting; never shift overload from Redis onto MongoDB.
 
-## 18. Cassandra read model: một thay đổi có thể yêu cầu xóa dòng cũ và chèn dòng mới
+## 18. Cassandra Read Model: A Change May Require Deleting the Old Row and Inserting a New Row
 
-Với query “liệt kê Product theo Category”, bảng denormalized minh họa:
+For a "list Products by Category" query, an illustrative denormalized table:
 
 ```sql
 CREATE TABLE products_by_category (
@@ -1054,39 +1054,39 @@ CREATE TABLE products_by_category (
 );
 ```
 
-Một Product chuyển `categoryId=A → B`:
+A Product moving `categoryId=A → B`:
 
 ```text
 Old:
-  partition (tenant-a, A) có product X
+  partition (tenant-a, A) holds product X
 
 New:
-  partition (tenant-a, B) có product X
+  partition (tenant-a, B) holds product X
 
-Projection cần:
-  DELETE X ở partition A
-  INSERT/UPDATE X ở partition B
+Projection needs:
+  DELETE X in partition A
+  INSERT/UPDATE X in partition B
 ```
 
-Nếu event chỉ chứa category mới mà không có old category hoặc không đọc được state cũ an toàn, worker có thể **bỏ sót xóa dòng ở A**. Nếu duplicate/misordered events, product có thể còn ở cả A và B.
+If the event holds only the new category without the old category or a safe way to inspect old state, the worker can **miss deleting the row in A**. With duplicate/misordered events, the product can linger in both A and B.
 
-### 18.1. Những cách xử lý thay đổi khóa projection
+### 18.1. Handling Projection Key Changes
 
-- Event mang **before/after category IDs** hoặc một snapshot đầy đủ giúp worker biết dòng cần xóa.
-- Duy trì **projection ledger** cho mỗi Product để biết những partition rows đã tạo trước đó.
-- Dùng transaction/LWT trong phạm vi Cassandra hỗ trợ khi cần bảo vệ một điều kiện cụ thể; không giả định transaction ACID xuyên nhiều partitions như một RDBMS.
-- Nếu dùng tombstone/delete, đánh giá compaction và resurrection khi writes đến sai thứ tự.
-- Chạy reconciliation định kỳ để loại **orphan rows** và bổ sung rows còn thiếu.
+- Carry **before/after category IDs** or a complete snapshot in events so workers know which rows to delete.
+- Maintain a **projection ledger** per Product tracking previously written partition rows.
+- Use transactions/LWTs within Cassandra's supported scope when protecting specific conditions; never assume RDBMS-style multi-partition ACID transactions.
+- When deleting via tombstones, evaluate compaction and resurrection under out-of-order writes.
+- Run periodic reconciliation to purge **orphan rows** and insert missing ones.
 
-**Lưu ý:** CQL `BATCH` không phải công cụ tự động giúp batch cross-partition tăng throughput hoặc tạo distributed transaction xuyên MongoDB và Cassandra. Cần hiểu write timestamps, consistency level, TTL và idempotent statement behavior khi retry.
+**Note:** CQL `BATCH` does not automatically boost cross-partition batch throughput or create distributed transactions across MongoDB and Cassandra. Understand write timestamps, consistency levels, TTLs, and idempotent statement behavior on retries.
 
-### 18.2. Đồng bộ không biến bảng Cassandra thành full-text search
+### 18.2. Syncing Does Not Turn Cassandra Tables into Full-Text Search
 
-Cassandra projection tốt cho **query có partition key và clustering pattern rõ**. Nếu người dùng tìm một cụm từ tự nhiên trên toàn danh mục, cần search engine hoặc index thích hợp. Không thêm một bảng Cassandra denormalized mà hy vọng nó tự thay Elasticsearch.
+Cassandra projections excel at **queries with explicit partition keys and clustering patterns**. If users search natural phrases across all categories, use a search engine or proper index. Never add another denormalized Cassandra table expecting it to replace Elasticsearch.
 
-## 19. Neo4j graph projection: danh tính node và tính đúng đắn của cạnh
+## 19. Neo4j Graph Projection: Node Identity and Edge Accuracy
 
-Trong Neo4j, Product và Category có thể được biểu diễn:
+In Neo4j, Products and Categories can be modeled as:
 
 ```cypher
 MERGE (p:Product {tenantId: $tenantId, productId: $productId})
@@ -1097,30 +1097,30 @@ MERGE (c:Category {tenantId: $tenantId, categoryId: $categoryId})
 MERGE (p)-[:IN_CATEGORY]->(c)
 ```
 
-Đây chỉ là ví dụ **upsert cấu trúc**; nếu Product đã rời danh mục cũ, việc chỉ `MERGE` cạnh mới sẽ để lại **cạnh cũ**. Ngoài ra, nếu event cũ đến sau, `SET p.sourceVersion` unconditional có thể ghi ngược sourceVersion và thêm quan hệ cũ.
+This is only a **structural upsert** example; if a Product left its old category, merely `MERGE`ing the new edge leaves **stale edges** behind. Moreover, if an older event arrives late, unconditional `SET p.sourceVersion` regresses `sourceVersion` and re-adds old relationships.
 
-Một projection graph đúng cần:
+A correct graph projection needs:
 
-- Constraint/index cho khóa node và tính duy nhất phù hợp (ví dụ tenantId + productId).
-- Một **write transaction** cập nhật node cùng các cạnh liên quan ở phạm vi được hỗ trợ.
-- Version guard hoặc per-product sequencer, không chỉ câu lệnh `MERGE`.
-- Biết **tập category IDs mong muốn** để xóa những cạnh không còn hợp lệ một cách có chủ đích, tránh `DETACH DELETE` nhầm các quan hệ khác.
-- Quy tắc khi xóa Product, Category hoặc thay quyền truy cập.
-- Integration tests với duplicate và out-of-order event, cùng constraints để ngăn duplicated nodes/edges.
+- Constraints/indexes on node keys and proper uniqueness (e.g., `tenantId + productId`).
+- A **write transaction** updating the node and its related edges within supported scope.
+- Version guards or per-product sequencers—never `MERGE` alone.
+- Knowledge of the **desired set of category IDs** to remove obsolete edges deliberately, avoiding accidental `DETACH DELETE` of unrelated links.
+- Rules for deleting Products, Categories, or changing access rights.
+- Integration tests with duplicates and out-of-order events, plus constraints blocking duplicated nodes/edges.
 
-**Không suy ra** nếu MongoDB đã commit thì Neo4j transaction của projection đã commit. Mỗi đích có ACK/lag riêng.
+**Never infer** that because MongoDB committed, the Neo4j projection transaction committed too. Each target has its own ACK and lag.
 
-### 19.1. Quan hệ nhiều-bên khiến sourceVersion không đơn giản
+### 19.1. Multi-Party Relationships Complicate `sourceVersion`
 
-Một edge giữa Product và Category có thể do Product.categoryIds thay đổi, hoặc do Category bị xóa/ẩn. Worker cần xác định **nguồn quyết định của edge** và version của aggregate liên quan. Nếu hai nguồn thay đổi cùng lúc, không có một số Product.sourceVersion duy nhất đủ để diễn đạt toàn bộ trạng thái đồ thị mà chưa có thêm quy tắc hợp nhất.
+An edge between Product and Category can change because `Product.categoryIds` changed, or because the Category was deleted/hidden. Workers must define **the authoritative owner of the edge** and versions of relevant aggregates. If both sources mutate concurrently, a single `Product.sourceVersion` cannot represent the whole graph state without explicit merge rules.
 
-## 20. Delete, unpublish, TTL và quyền truy cập
+## 20. Deletes, Unpublishes, TTL, and Access Rights
 
-**Delete thường khó hơn insert/update** trong pipeline đồng bộ.
+**Deletes are usually harder than inserts/updates** in sync pipelines.
 
-### 20.1. Soft delete và logical tombstone
+### 20.1. Soft Deletes and Logical Tombstones
 
-Một lựa chọn:
+One option:
 
 ```json
 {
@@ -1132,216 +1132,216 @@ Một lựa chọn:
 }
 ```
 
-Worker gửi tombstone V23 vào search index để:
+The worker writes tombstone V23 into the search index so:
 
-- Truy vấn lọc `deleted=false` không trả Product.
-- Giữ version V23 ngăn event UPSERT V22 đến muộn tái tạo Product.
-- Dễ đối soát trạng thái nguồn với projection.
+- Queries filtering `deleted=false` omit the Product.
+- Keeping V23 prevents a late `UPSERT V22` from recreating the Product.
+- Source vs. projection reconciliation stays straightforward.
 
-Nhưng một tombstone cũng phải có retention/cleanup, index size và privacy policy. Nếu yêu cầu xóa dữ liệu nhạy cảm **ngay** khỏi search index, cần quy trình erasure riêng kèm chặn truy cập ở nguồn; không giữ dữ liệu nhạy cảm trong tombstone chỉ vì tiện versioning.
+Yet tombstones also need retention/cleanup, index-size management, and privacy policies. When sensitive data must be purged **immediately** from the search index, run a dedicated erasure path alongside source access blocks; never store sensitive fields inside tombstones merely for versioning convenience.
 
-### 20.2. Hard delete và cửa sổ replay
+### 20.2. Hard Deletes and the Replay Window
 
 ```text
 V22 UPSERT Product X
 V23 DELETE Product X
-V22 đến lại sau khi hard delete
+V22 re-arrives after hard delete
 ```
 
-Nếu target đã xóa hẳn và **không lưu version/tombstone**, V22 có thể được coi là insert hợp lệ. Khi dùng external versioning cùng hard delete, phải hiểu thời gian giữ thông tin phiên bản cho deleted document của engine; đó **không** là version ledger vô hạn.
+If the target wiped everything and **kept no version/tombstone**, V22 looks like a valid fresh insert. When pairing external versioning with hard deletes, understand how long the engine retains version metadata for deleted documents—it is **not** an infinite version ledger.
 
-Các lựa chọn: logical tombstone không chứa nội dung nhạy cảm, operation ledger được giữ đủ lâu, source authoritative check hoặc một quy trình rebuild có thể loại bỏ orphan.
+Options: non-sensitive logical tombstones, long-lived operation ledgers, authoritative source checks, or rebuild processes that clear orphans.
 
-### 20.3. Thu hồi quyền: độ trễ projection là vấn đề bảo mật
+### 20.3. Access Revocation: Projection Lag Is a Security Issue
 
-Nếu Product/tài liệu bị thu hồi quyền ở source V23 nhưng search vẫn giữ V22 trong vài giây, truy vấn search có thể còn trả ID/title/snippet cũ. Tùy tính nhạy cảm:
+If a Product/document loses access permissions at source V23 while search still holds V22 for a few seconds, search queries can still expose old IDs/titles/snippets. Depending on sensitivity:
 
-- Query API phải lọc tenant bằng danh tính đã xác minh, không dùng giá trị client nhập làm authority.
-- Với nội dung nhạy cảm, **kiểm tra ACL/visibility trên authoritative state** trước khi trả full content/snippet hoặc đưa vào LLM/reranker.
-- Nếu luật sản phẩm đòi thu hồi quyền gần tức thì, thiết kế denylist/cổng quyền độc lập với độ trễ search, hoặc thay đường phục vụ nội dung.
-- Tách lệnh “unpublish không xuất hiện ở catalog” khỏi lệnh “xóa/ẩn nội dung nhạy cảm” nếu SLO khác nhau.
-- Không log PII/ACL raw payload tại worker khi retry hoặc DLQ không có quyền truy cập phù hợp.
+- Query APIs must filter tenants from verified identity, never trusting client-supplied values as authority.
+- For sensitive content, **verify ACL/visibility at authoritative state** before returning full content/snippets or passing to LLMs/rerankers.
+- If product rules require near-instant revocation, build a denylist/permission gate independent of search lag, or alter content serving.
+- Separate "unpublish from catalog listings" from "delete/hide sensitive content" if their SLOs differ.
+- Never log raw PII/ACL payloads during worker retries or into DLQs lacking strict access control.
 
-“Eventual consistency” không phải lý do hợp lệ để bỏ qua quyền truy cập.
+"Eventual consistency" is never a valid excuse to bypass access control.
 
-## 21. Idempotency, at-least-once và kết quả ghi chưa rõ
+## 21. Idempotency, At-Least-Once, and Unknown Write Outcomes
 
-Một thực tế:
+A real scenario:
 
 ```text
-1. Consumer đọc event E18 từ queue.
-2. Search index nhận document V18 và ACK.
-3. Consumer crash trước khi ACK queue/checkpoint.
-4. Event E18 được nhận lại.
+1. Consumer reads event E18 from queue.
+2. Search index receives document V18 and ACKs.
+3. Consumer crashes before ACKing queue/checkpoint.
+4. Event E18 is redelivered.
 ```
 
-Nếu sink dùng ID ổn định và version gate, event E18 có thể được phân loại **đã áp/superseded** an toàn. Nhưng không nên khẳng định đã áp chỉ vì lần ghi thứ hai trả 409; cần bằng chứng target version, payload hoặc contract cho phép bỏ qua event cũ.
+If the sink uses stable IDs and version gates, E18 can safely be classified **already applied/superseded**. Yet never assume a second write returning 409 means it applied; verify target version, payload, or contract permits skipping older events.
 
-### 21.1. Ba trạng thái phải khác nhau
+### 21.1. Statuses That Must Differ
 
-| Trạng thái | Ý nghĩa | Điều kiện phục hồi |
+| Status | Meaning | Recovery Condition |
 | --- | --- | --- |
-| **PENDING** | Chưa gửi hoặc chưa được dịch vụ nhận xử lý | Có thể gửi với retry policy |
-| **PARTIAL** | Một nhóm actions có kết quả từng item rõ, còn tập chưa xong | Chỉ retry subset cần thiết |
-| **UNKNOWN** | Gửi rồi mất response, không biết server đã làm gì | Đối soát hoặc replay dựa trên idempotency/version |
-| **APPLIED** | Target đã xác nhận áp phiên bản phù hợp | Advance target checkpoint |
-| **SUPERSEDED** | Phiên bản mới hơn đã hiện diện và projection chỉ cần latest state | Có thể bỏ event cũ nếu policy cho phép |
-| **QUARANTINED** | Schema/logic conflict không thể tự xử lý | Alert và điều tra, không retry vô hạn |
+| **PENDING** | Not yet sent or accepted for processing | Eligible to send under retry policy |
+| **PARTIAL** | A batch has clear per-item results; subset unfinished | Retry only the needed subset |
+| **UNKNOWN** | Sent and lost response; server outcome uncertain | Reconcile or replay by idempotency/version |
+| **APPLIED** | Target confirmed applying appropriate version | Advance target checkpoint |
+| **SUPERSEDED** | Newer version exists and projection needs only latest state | Can drop stale event if policy permits |
+| **QUARANTINED** | Unresolvable schema/logic conflict | Alert and investigate; never retry forever |
 
-### 21.2. Không phải delta event nào cũng được bỏ nếu superseded
+### 21.2. Not Every Delta Event Can Be Skipped If Superseded
 
-Với **latest-state snapshot projection**, nếu Product V23 đã index thì Product V22 có thể được bỏ. Với **read model cộng tổng tiền/đếm sự kiện**, bỏ qua một delta có thể khiến kết quả sai; phải có processed-event ledger/atomic idempotency hoặc rebuild từ authoritative state.
+For a **latest-state snapshot projection**, if Product V23 is indexed then V22 can be skipped. For a **read model summing totals or counting events**, skipping a delta corrupts results; you need a processed-event ledger/atomic idempotency or rebuild from authoritative state.
 
-### 21.3. Broker exactly-once không biến multi-store writes thành transaction
+### 21.3. Broker Exactly-Once Does Not Turn Multi-Store Writes into One Transaction
 
-Một broker có thể cung cấp các tính năng exactly-once trong **phạm vi log/transaction của broker**, nhưng MongoDB, Elasticsearch, Redis, Cassandra và Neo4j không tự tham gia cùng một ACID transaction. Đầu ra “effectively once” thường đạt nhờ **operation ID + transactional local write/conditional version + at-least-once delivery + reconciliation**, với invariant được kiểm chứng cho từng target.
+A broker may offer exactly-once features within **the broker's own log/transaction scope**, yet MongoDB, Elasticsearch, Redis, Cassandra, and Neo4j do not join one ACID transaction. "Effectively once" outputs typically come from **operation IDs + local transactional/conditional version writes + at-least-once delivery + reconciliation**, with invariants verified per target.
 
-## 22. Retry, throttling và dead-letter khi tạo projection
+## 22. Retries, Throttling, and Dead Letters When Building Projections
 
-Khi nhiều projection consumers cùng bùng tải, chúng có thể làm quá tải MongoDB source hoặc Elasticsearch sink. Phải kiểm soát **offered load**, không chỉ số workers.
+When multiple projection consumers burst together, they can overload MongoDB source or Elasticsearch sink. Control **offered load**, not just worker count.
 
-Một policy:
+Example policy:
 
 ```text
-Batch size                 = 250 documents (ví dụ, còn giới hạn bytes)
-Max in-flight bulk calls  = 4 per worker
-Overall attempt budget    = 5 attempts
-Base backoff              = 100 ms
-Max backoff               = 2 s
-Jitter                    = full jitter
-Per-job deadline          = configurable
-DLQ                      = schema/permission/terminal errors
-Durable progress          = per event / per target
+Batch size                 = 250 documents (example; also cap bytes)
+Max in-flight bulk calls   = 4 per worker
+Overall attempt budget     = 5 attempts
+Base backoff               = 100 ms
+Max backoff                = 2 s
+Jitter                     = full jitter
+Per-job deadline           = configurable
+DLQ                        = schema/permission/terminal errors
+Durable progress           = per event / per target
 ```
 
-Các số chỉ để **thảo luận và benchmark**, không phải khuyến nghị áp thẳng cho mọi cluster.
+Numbers are for **discussion and benchmarking**, not blanket recommendations for every cluster.
 
-### 22.1. Lỗi retryable khác lỗi terminal
+### 22.1. Retryable vs. Terminal Errors
 
-| Lỗi | Ví dụ | Hành động |
+| Error | Example | Action |
 | --- | --- | --- |
-| Transient throttle | 429, queue/rejection/capacity tạm thời | Backoff+jitter, giảm concurrency/rate |
-| Transient network | Kết nối gián đoạn trước/sau request | Xác định outcome, retry idempotent |
-| Mapping/type error | `sourceVersion` là string thay vì long | Quarantine, sửa schema/rebuild |
-| Invalid document | Vi phạm dimension/required key | Quarantine/fix source data |
-| Version conflict | Incoming V22, target V23 | Phân loại stale/superseded theo contract |
-| Auth/permission | Worker thiếu quyền index | Fix credentials/policy, không retry mù |
-| CDC history loss | Resume token không còn hợp lệ | Re-snapshot/catch-up, không skip gap |
-| Source read overload | Worker đọc MongoDB quá nhanh | Throttle backfill, phân chia scan hợp lý |
+| Transient throttle | 429, temporary queue/rejection/capacity | Backoff+jitter, reduce concurrency/rate |
+| Transient network | Connection dropped before/after request | Determine outcome, idempotent retry |
+| Mapping/type error | `sourceVersion` is string instead of long | Quarantine, fix schema/rebuild |
+| Invalid document | Violates dimensions/required key | Quarantine/fix source data |
+| Version conflict | Incoming V22, target V23 | Classify stale/superseded per contract |
+| Auth/permission | Worker lacks index permissions | Fix credentials/policy; never retry blindly |
+| CDC history loss | Resume token no longer valid | Re-snapshot/catch-up; never skip gap |
+| Source read overload | Worker reads MongoDB too fast | Throttle backfill, partition scan sensibly |
 
-### 22.2. Retry budget tổng
+### 22.2. Total Retry Budget
 
-SDK có thể tự retry lỗi HTTP, ứng dụng retry bulk item, broker re-deliver event và outbox dispatcher retry. Nếu mỗi tầng thử nhiều lần, **số requests trên mạng** có thể tăng mạnh. Giới hạn attempts và deadline tổng, đo retry amplification và phân phối jitter ở nhiều workers.
+SDKs retry HTTP errors automatically, apps retry bulk items, brokers redeliver events, and outbox dispatchers retry. If every layer retries multiple times, **network request volume** explodes. Cap total attempts and deadlines, measure retry amplification, and spread jitter across workers.
 
-### 22.3. Backfill phải nhường tài nguyên cho giao dịch chính
+### 22.3. Backfill Must Yield Resources to Primary Traffic
 
-Khi chạy full scan trên MongoDB và index vào search, cần rate limiting ở cả **source reads** và **sink writes**. Không để backfill chiếm pool, hot partition hoặc shard capacity khiến command API của người dùng bị chậm. Dùng pause/resume/checkpoints và ưu tiên work tương tác khi thích hợp.
+When running a full MongoDB scan and indexing into search, rate-limit both **source reads** and **sink writes**. Never let backfill exhaust pools, hot partitions, or shard capacity and slow down user command APIs. Use pause/resume/checkpoints and prioritize interactive traffic appropriately.
 
-## 23. Reconciliation: bằng chứng rằng projection không drift
+## 23. Reconciliation: Proof That Projections Have Not Drifted
 
-Chỉ theo dõi “queue lag = 0” chưa đủ. Consumer có thể xử lý nhầm mapping, bỏ item do lỗi hoặc ghi vào sai alias. Cần **đối soát** giữa nguồn và đích.
+Monitoring "queue lag = 0" is insufficient. Consumers can mis-map fields, drop items on errors, or write into the wrong alias. **Reconciliation** between source and target is required.
 
-### 23.1. Các cấp độ kiểm tra
+### 23.1. Verification Levels
 
-1. **Count by scope:** Số Products đang published trong tenant/category tại nguồn và số documents trong read model. Count lệch báo hiệu vấn đề, count bằng nhau **không** chứng minh chính xác.
-2. **ID set diff:** Tìm missing/orphan document IDs ở source và target. Cần phân trang/bucket để không tải tất cả vào RAM.
-3. **Version comparison:** So `sourceVersion` của từng Product; target thấp hơn nghĩa là lag/drift, target cao bất thường có thể do query sai target hoặc dữ liệu lỗi.
-4. **Canonical checksum:** Hash trên một schema field allowlist đã chuẩn hóa deterministic (không chỉ hash JSON tùy thứ tự fields).
-5. **Semantic checks:** Search mapping/analyzer có đúng? Cassandra row có nằm đúng category? Neo4j edges có thừa/thiếu?
-6. **Permission tests:** Không lộ documents tenant khác; trạng thái thu hồi quyền được tôn trọng.
+1. **Count by scope:** Number of published Products in a tenant/category at source vs. documents in the read model. Differing counts flag issues; equal counts do **not** prove accuracy.
+2. **ID set diff:** Find missing/orphan document IDs across source and target. Paginate/bucket so not everything loads into RAM.
+3. **Version comparison:** Compare `sourceVersion` per Product; lower target means lag/drift, unusually higher target can mean querying the wrong target or corrupt data.
+4. **Canonical checksum:** Hash a deterministically normalized allowlist of schema fields (never raw JSON with arbitrary field order).
+5. **Semantic checks:** Are search mappings/analyzers right? Do Cassandra rows sit in the right categories? Are Neo4j edges missing or extra?
+6. **Permission tests:** Zero leaks across tenants; revocation status respected.
 
-### 23.2. Reconciliation cần snapshot/watermark có ý nghĩa
+### 23.2. Reconciliation Needs Meaningful Snapshots/Watermarks
 
-Nếu nguồn liên tục thay đổi, count ở thời điểm A so với index ở thời điểm B có thể lệch **do độ trễ hợp lệ**. Đối soát nên:
+If the source mutates continuously, counting source at time A against index at time B can diverge **due to normal lag**. Reconciliation should:
 
-- Ghi mốc snapshot/CDC watermark hoặc sourceVersion đang đánh giá.
-- Cho một cửa sổ catch-up theo SLO trước khi kết luận drift.
-- Đếm/so sánh theo stable identity và tenant.
-- Kiểm tra sai lệch lặp lại trước khi reindex một cách tốn kém.
-- Không chạy full scans vô hạn khiến source overload.
+- Record the snapshot/CDC watermark or `sourceVersion` being evaluated.
+- Allow an SLO catch-up grace window before concluding drift.
+- Count/compare by stable identity and tenant.
+- Re-verify repeated mismatches before triggering costly reindexes.
+- Avoid endless full scans that overload the source.
 
-### 23.3. Repair có điều kiện
+### 23.3. Conditional Repair
 
 ```text
 Source Product X V25
 Target Product X V23
 
 Repair:
-  đọc source V25
-  upsert target X V25 bằng version guard
-  đo lại search-visible status
+  read source V25
+  upsert target X V25 with version guard
+  re-measure search-visible status
 
-Target có orphan Product Y:
-  xác minh source đã xóa/chưa tồn tại
-  áp tombstone/delete theo deletion policy
+Target holds orphan Product Y:
+  verify source deleted/absent
+  apply tombstone/delete per deletion policy
 ```
 
-Repair worker cũng có thể race với live CDC worker; vì vậy **phải dùng cùng version/ordering contract**. Không dùng unconditional repair PUT khiến bản sửa nguồn mới hơn bị ghi đè.
+Repair workers can race live CDC workers too; hence they **must share the exact same version/ordering contract**. Never issue unconditional repair `PUT`s that overwrite newer source edits.
 
-## 24. Rebuild và chuyển alias không ngắt dịch vụ
+## 24. Zero-Downtime Rebuilds and Alias Cutovers
 
-Khi search mapping đổi, muốn xây lại index mà không chặn người dùng:
+When search mappings change, rebuild the index without blocking users:
 
 ```text
-products-v1  <- read alias products-read (đang phục vụ)
-products-v2  <- backfill target mới
+products-v1  <- read alias products-read (currently serving)
+products-v2  <- new backfill target
 ```
 
-Quy trình gợi ý:
+Recommended procedure:
 
-1. Định nghĩa target schema/mapping mới và query contract.
-2. Tạo physical index `products-v2`, chưa đưa vào read alias.
-3. Chốt CDC/outbox position P0 hợp lệ trước backfill.
-4. Chạy backfill vào v2 với stable IDs và sourceVersion; xử lý partial bulk errors.
-5. Catch-up events từ P0 đến gần live watermark; tránh event cũ ghi ngược.
-6. Kiểm tra count, ID set, version sample, tenant filters, query relevance và search visibility.
-7. Định nghĩa tiêu chí cutover: backlog/freshness, error rate, p95/p99, tính đầy đủ và nguồn quyền.
-8. Chuyển **read alias** từ v1 sang v2 bằng thao tác quản lý alias được engine hỗ trợ; chú ý write alias/indexer routing vẫn phải chỉ tới đúng target.
-9. Giám sát sau cutover; tiếp tục đồng bộ v2 và giữ phương án rollback/replay.
-10. Chỉ xóa v1 sau thời gian retention/rollback được chấp nhận.
+1. Define the new target schema/mapping and query contract.
+2. Create physical index `products-v2`, not yet in the read alias.
+3. Lock a valid CDC/outbox position `P0` before backfill.
+4. Run backfill into v2 with stable IDs and `sourceVersion`; handle partial bulk errors.
+5. Catch up events from `P0` close to the live watermark; prevent old events from regressing.
+6. Verify counts, ID sets, version samples, tenant filters, query relevance, and search visibility.
+7. Check cutover criteria: backlog/freshness, error rate, p95/p99, completeness, and authorization.
+8. Switch the **read alias** from v1 to v2 using engine-supported alias management; ensure write aliases/indexer routing point to the right target too.
+9. Monitor post-cutover; keep syncing v2 and hold rollback/replay plans ready.
+10. Delete v1 only after the accepted retention/rollback window passes.
 
-### 24.1. Alias atomic không tạo distributed transaction
+### 24.1. Atomic Aliases Do Not Create Distributed Transactions
 
-Một số search engines hỗ trợ cập nhật nhiều alias actions atomically trong cluster theo API, nhưng đó **không** phải distributed commit giữa MongoDB và search. Ngay sau alias switch, những source commits mới vẫn có thể đang trong queue; cần version/freshness contract, không hứa “v2 luôn bằng MongoDB đến từng mili giây”.
+Some search engines update multiple alias actions atomically within the cluster per API, yet that is **not** a distributed commit between MongoDB and search. Right after the alias switch, new source commits may still sit in queues; keep version/freshness contracts rather than promising "v2 matches MongoDB to the millisecond".
 
-### 24.2. Nếu worker vẫn ghi vào v1 sau cutover
+### 24.2. If Workers Still Write to v1 After Cutover
 
 ```text
-Search API đọc products-v2
-Indexer vẫn ghi products-v1
-=> v2 dần stale dù source liên tục thay đổi
+Search API reads products-v2
+Indexer still writes products-v1
+=> v2 gradually turns stale while source keeps changing
 ```
 
-Cần điều phối worker routing/version: **write alias** có thể được chuyển cùng kế hoạch, hoặc dual-index một thời gian với event offsets và checkpoints tách biệt. Không xem “backfill xong v2” là hoàn tất cho tới khi **live updates vẫn tiếp tục đến v2**.
+Coordinate worker routing/versions: switch the **write alias** along with the plan, or dual-index temporarily with separate event offsets and checkpoints. Never treat "v2 backfill done" as finished until **live updates keep landing on v2**.
 
-### 24.3. Rollback không chỉ là đổi alias ngược
+### 24.3. Rollback Is More Than Flipping the Alias Back
 
-Nếu v1 không còn cập nhật sau cutover, rollback về v1 sẽ làm read model lỗi thời. Muốn rollback an toàn, giữ v1 bắt kịp events trong window rollback hoặc có phương án replay từ nguồn; theo dõi offset và chặn dữ liệu stale nếu vượt SLO.
+If v1 stopped updating after cutover, rolling back to v1 serves stale data. For safe rollbacks, keep v1 catching up to events during the rollback window or keep a source replay path; monitor offsets and block stale reads if SLOs are breached.
 
-## 25. Đo độ mới, tiến độ và chi phí vận hành
+## 25. Measuring Freshness, Progress, and Operational Cost
 
-| Metric / tín hiệu | Nó nói gì? | Không tự chứng minh điều gì? |
+| Metric / Signal | What Does It Tell You? | What Does It NOT Prove Alone? |
 | --- | --- | --- |
-| `outbox_pending_count` | Số sự kiện đang chờ | Projection đã cập nhật đúng |
-| `outbox_oldest_age_s` | Event cũ nhất chưa xong | Search-visible latency |
-| `cdc_checkpoint_age_s` | Worker tụt bao xa theo thời gian | Có xử lý hết mọi item? |
-| `cdc_resume_failures_total` | Số lỗi resume | Data drift thực tế |
-| `projector_apply_latency_ms` | Thời gian xử lý từng event | Nguồn commit đến search-visible |
-| `projection_bulk_partial_errors` | Số item lỗi trong bulk | Số logic events bị mất |
-| `projection_conflicts_total` | Version conflicts | Tất cả conflicts đều hợp lệ |
-| `projection_unknown_outcomes` | Mất ACK/timeout chưa đối soát | Thao tác chắc chắn chưa ghi |
-| `projection_source_to_ack_ms` | Source commit → target ACK | Query có thấy document chưa |
-| `projection_source_to_visible_ms` | Source commit → query thấy version | Quyền nguồn đã được tôn trọng |
-| `projection_version_lag` | Source vs target version trên cùng ID | Các field mapping có chính xác |
-| `projection_reconciliation_mismatches` | Drift phát hiện qua đối soát | Nguyên nhân drift |
-| `projection_repair_success_total` | Repair có xác nhận | Repair không gây stale overwrite |
-| `projection_queue_depth` | Số messages đang chờ trong transport | End-to-end goodput |
-| `projection_target_throttle_ratio` | Sink báo overload | Source read còn headroom |
-| `projection_job_completion_p99` | Thời gian hoàn tất workflow theo contract | Tính nguyên tử xuyên stores |
+| `outbox_pending_count` | Pending event count | That projections updated accurately |
+| `outbox_oldest_age_s` | Oldest unfinished event age | Search-visible latency |
+| `cdc_checkpoint_age_s` | How far worker trails in time | That every item was processed |
+| `cdc_resume_failures_total` | Resume error count | Actual data drift |
+| `projector_apply_latency_ms` | Per-event processing time | Source commit to search-visible time |
+| `projection_bulk_partial_errors` | Failed item count in bulks | Number of logical events lost |
+| `projection_conflicts_total` | Version conflicts | That all conflicts are benign |
+| `projection_unknown_outcomes` | Unreconciled lost ACKs/timeouts | That writes definitely failed |
+| `projection_source_to_ack_ms` | Source commit → target ACK | Whether queries see the document |
+| `projection_source_to_visible_ms` | Source commit → query sees version | That source permissions were respected |
+| `projection_version_lag` | Source vs. target version for same ID | That field mappings are accurate |
+| `projection_reconciliation_mismatches` | Drift caught by reconciliation | Root cause of drift |
+| `projection_repair_success_total` | Confirmed repairs | That repairs avoided stale overwrites |
+| `projection_queue_depth` | Messages waiting in transport | End-to-end goodput |
+| `projection_target_throttle_ratio` | Sink signaling overload | Whether source reads still have headroom |
+| `projection_job_completion_p99` | Workflow completion time per contract | Cross-store atomicity |
 
-Tên trên là **metrics đề xuất tại tầng ứng dụng**, không khẳng định tất cả có sẵn trong MongoDB/Elasticsearch/Prometheus. Bên cạnh p50/p95/p99, nên quan sát **age của event cũ nhất**, error/DLQ và mức độ bao phủ (coverage), tránh bỏ các failed events ra khỏi mẫu đo làm đẹp SLO.
+These are **suggested application-tier metrics**, not claims that all exist natively in MongoDB/Elasticsearch/Prometheus. Alongside p50/p95/p99, observe **oldest event age**, errors/DLQ, and coverage, avoiding dropping failed events from samples to make SLOs look prettier.
 
-### 25.1. Log có đủ thông tin mà không lộ dữ liệu nhạy cảm
+### 25.1. Informative Logs Without Exposing Sensitive Data
 
 ```text
 eventId=evt-tenant-a-SKU-42-v18
@@ -1358,195 +1358,195 @@ attempt=2
 outcome=APPLIED
 ```
 
-Không đưa raw product description, customer PII, access tokens hoặc document chứa bí mật vào metrics labels hay logs chưa được kiểm soát. Log event IDs có thể là dữ liệu nhạy cảm tùy tổ chức; dùng hash/tracing ID và retention phù hợp.
+Never place raw product descriptions, customer PII, access tokens, or secret-bearing documents into metric labels or uncontrolled logs. Even event IDs may be sensitive depending on the organization; use hashes/tracing IDs and proper retention.
 
-## 26. Quy trình điều tra một tài liệu bị thiếu hoặc cũ
+## 26. Workflow for Investigating a Missing or Stale Document
 
-Giả sử user báo sản phẩm `SKU-42` đã sửa nhưng search vẫn hiển thị tên cũ:
+Suppose a user reports Product `SKU-42` was edited yet search still shows the old name:
 
-1. **Xác minh source:** MongoDB đã commit version mới chưa? Query theo đúng tenant/key/read concern.
-2. **Xác minh event:** Outbox/CDC có event version mới? Nó có schema hợp lệ không?
-3. **Xác minh vận chuyển:** Event đang trong queue, DLQ, lease timeout hay checkpoint nào?
-4. **Xác minh worker:** Đã claim/ACK chưa, retry bao nhiêu lần, có lỗi mapping/authorization không?
-5. **Xác minh target write:** Bulk per-item status, external version conflict, target concrete index và document ID.
-6. **Xác minh ordering:** Event cũ có ghi đè? Có duplicate/replay? Có hard delete/tombstone?
-7. **Xác minh search visibility:** GET realtime khác `_search`; refresh và index alias có đúng?
-8. **Xác minh query:** Tenant filter, published/deleted status, analyzer, keyword/text và pagination.
-9. **Xác minh cache/UI:** Redis/CDN/browser có giữ kết quả cũ không?
-10. **Khắc phục:** Replay chính event/snapshot còn thiếu theo version guard; sửa mapping/alias; reconciliation nếu có gap; chỉ tăng refresh khi đúng nguyên nhân.
+1. **Verify source:** did MongoDB commit the new version? Query with exact tenant/key/read concern.
+2. **Verify event:** does Outbox/CDC contain the new-version event? Is its schema valid?
+3. **Verify transport:** is the event in a queue, DLQ, lease timeout, or stuck at a checkpoint?
+4. **Verify worker:** was it claimed/ACKed, how many retries, any mapping/authorization errors?
+5. **Verify target write:** per-item bulk status, external version conflicts, concrete target index, and document ID.
+6. **Verify ordering:** did a stale event overwrite it? Duplicate/replay? Hard delete/tombstone?
+7. **Verify search visibility:** real-time `GET` differs from `_search`; are refresh and index aliases right?
+8. **Verify query:** tenant filter, published/deleted flags, analyzer, keyword/text matching, and pagination.
+9. **Verify caches/UI:** are Redis/CDN/browsers holding stale responses?
+10. **Remediate:** replay the missing event/snapshot under version guards; fix mappings/aliases; reconcile on gaps; tune refresh only when it is actually the cause.
 
-Nếu event đã **mất vì retention/oplog gap**, không được giả vờ rằng retry event ID cũ vẫn có thể đọc được. Bắt đầu một **rebuild/catch-up từ position hợp lệ** và ghi rõ phạm vi ảnh hưởng.
+If an event was **lost due to retention/oplog gaps**, never pretend retrying the old event ID can still read it. Initiate a **rebuild/catch-up from a valid position** and document affected scope.
 
-## 27. Kịch bản tổng hợp: chuyển danh mục khi đang rebuild search
+## 27. End-to-End Scenario: Changing Categories During a Search Rebuild
 
-**Bối cảnh:** MongoDB Product `SKU-42` từ category `A` sang `B`, version V18; hệ đang backfill index `products-v2` và cập nhật Cassandra `products_by_category`.
+**Context:** MongoDB Product `SKU-42` moves from category `A` to `B`, version V18; the system is simultaneously backfilling `products-v2` and updating Cassandra `products_by_category`.
 
 ```text
-10:00:00 CDC capture checkpoint P0 được lưu.
-10:00:01 Backfill đọc Product V17, category=A.
-10:00:02 MongoDB transaction commit Product V18, category=B
-         và outbox event V18.
-10:00:03 Live indexer gửi V18 vào search-v2.
-10:00:04 Backfill ghi V17 vào search-v2.
-10:00:05 Cassandra worker tạo row ở category=B.
-10:00:06 Cassandra worker phải xóa row cũ ở category=A.
+10:00:00 CDC capture checkpoint P0 is persisted.
+10:00:01 Backfill reads Product V17, category=A.
+10:00:02 MongoDB transaction commits Product V18, category=B
+         and outbox event V18.
+10:00:03 Live indexer sends V18 into search-v2.
+10:00:04 Backfill writes V17 into search-v2.
+10:00:05 Cassandra worker inserts row in category=B.
+10:00:06 Cassandra worker must delete old row in category=A.
 ```
 
-### 27.1. Sai lầm nếu không bảo vệ version
+### 27.1. Bugs Without Version Protection
 
-Nếu indexer/backfill đều unconditional, V17 ở 10:00:04 ghi đè V18. Nếu Cassandra worker chỉ INSERT vào B mà không DELETE ở A, một Product hiển thị ở hai danh mục. Nếu outbox event V18 bị đọc hai lần, một read model đếm danh mục bằng `count += 1` có thể sai.
+If indexer/backfill writes are unconditional, V17 at 10:00:04 overwrites V18. If the Cassandra worker only `INSERT`s into B without `DELETE`ing in A, one Product appears in both categories. If outbox event V18 is read twice, a read model counting category totals via `count += 1` miscounts.
 
-### 27.2. Hợp đồng xử lý đúng
+### 27.2. Proper Processing Contract
 
-- **Search:** stable ID + external sourceVersion hoặc serialization/barrier phù hợp; V17 không ghi đè V18.
-- **Cassandra:** event/snapshot đủ old/new category hoặc ledger để xác định row cũ; thao tác remove/upsert có idempotency/version policy.
-- **Outbox:** V18 tồn tại cùng source commit, không mất khi worker crash; event ID không đổi khi replay.
-- **Backfill:** đã capture từ P0 trước scan, catch-up V18 và những events khác trước cutover.
-- **Validation:** source V18/category B; search V18/category B; Cassandra có B và không có A; read alias trỏ v2 sau cutover.
-- **API:** người dùng có thể thấy category mới ở chi tiết trước khi danh sách search bắt kịp, theo SLO được công bố.
+- **Search:** stable ID + external `sourceVersion` or suitable serialization/barrier; V17 never overwrites V18.
+- **Cassandra:** event/snapshot supplies old/new categories or a ledger tracks prior rows; remove/upsert uses idempotency/version policies.
+- **Outbox:** V18 commits with source state, surviving worker crashes; event ID never changes across replays.
+- **Backfill:** capture started at `P0` before scanning; catches up V18 and other events before cutover.
+- **Validation:** source V18/category B; search V18/category B; Cassandra holds B and lacks A; read alias switches to v2 post-cutover.
+- **API:** users may see the new category in details before search listings catch up, per published SLOs.
 
-## 28. Kiểm thử tích hợp và fault injection
+## 28. Integration Testing and Fault Injection
 
-Unit test mapper không đủ; cần kiểm tra transaction, event delivery, sink version conflicts, refresh visibility và recovery trên môi trường phù hợp.
+Unit testing mappers is insufficient; test transactions, event delivery, sink version conflicts, refresh visibility, and recovery in suitable environments.
 
-| Kịch bản | Cách tạo tình huống | Kết quả mong đợi |
-| --- | --- | --- |
-| Source write + outbox commit | Cập nhật Product V18 trong transaction | Cả Product V18 và outbox V18 cùng commit |
-| Transaction abort | Ném lỗi giữa update và insert outbox | Không tồn tại Product V18/outbox V18 commit một nửa |
-| Version conflict | Hai writers cùng expectedVersion=17 | Một update thắng; conflict được phân loại |
-| Dispatcher crash trước index | Claim event rồi kill worker | Lease hết hạn, event được lấy lại |
-| Dispatcher crash sau index ACK | Kill trước checkpoint | Event replay an toàn, không duplicate document |
-| Bulk partial response | Một action 429, một mapping error | Retry đúng action 429, quarantine mapping |
-| Bulk timeout | Chặn response sau server xử lý | Outcome UNKNOWN, đối soát/replay version-safe |
-| Duplicate event | Phát lại V18 nhiều lần | Không tạo duplicate IDs/side effects |
-| Out-of-order event | Index V19 rồi V18 | V18 không ghi đè V19 |
-| Snapshot vs live event | Backfill V17 hoàn tất sau event V18 | Target cuối vẫn V18 |
-| Snapshot/CDC gap | Bắt CDC sau scan | Test phát hiện thiếu event, không xem là an toàn |
-| Resume token hết hạn | Cho log retention không đủ | Rebuild/reconcile, không bỏ qua khoảng mất |
-| Hard delete trong backfill | Xóa X sau P0, trước cuối scan | Target cuối không còn X |
-| Logical delete | UPSERT V22, tombstone V23, replay V22 | Không tái tạo dữ liệu đã xóa |
-| Category changed | Product chuyển A→B | Cassandra row A bị loại; row B tồn tại |
-| Graph relationship changed | Category cũ→mới | Neo4j không có edge mồ côi |
-| Redis invalidate race | Reader load V17, invalidate rồi SET V17 | Version guard/refetch ngăn stale cache theo policy |
-| ACL revocation | Source thu hồi quyền, search chưa cập nhật | API không trả nội dung trái quyền |
-| Wrong alias | Worker ghi products-v2, query products-v1 | Phát hiện target mismatch |
-| Refresh lag | Index ACK trước search visible | SLO đo đúng source→visible, không dựa GET |
-| Rebuild cutover | v2 bắt kịp P0+, validate, switch alias | Query đọc đúng index, live updates tiếp tục |
-| Reconcile drift | Cố ý xóa một target document | Repair có version guard và audit trail |
-| High CDC rate | Backfill và updates đồng thời | Không mất event, queue age trong SLO |
-| Per-tenant scoping | Product ID trùng giữa hai tenants | Không ghi đè/rò lẫn dữ liệu |
-| Event schema change | Consumer cũ nhận schema mới | Quarantine/compatibility rõ, không drop im lặng |
-| Full replay | Reprocess outbox từ checkpoint cũ | Projection vẫn đúng latest state |
-| Multi-target partial | Search ACK, Neo4j fail | Progress riêng từng target, không báo toàn bộ xong |
+| Scenario | How to Induce | Expected Outcome |
+|---|---|---|
+| Source write + outbox commit | Update Product V18 in transaction | Both Product V18 and outbox V18 commit together |
+| Transaction abort | Throw error between update and outbox insert | Neither half-commits |
+| Version conflict | Two writers share `expectedVersion=17` | One wins; conflict classified |
+| Dispatcher crash before index | Claim event then kill worker | Lease expires; event reclaimed |
+| Dispatcher crash after index ACK | Kill before checkpoint | Safe event replay; zero duplicate docs |
+| Bulk partial response | One 429 action, one mapping error | Retry only 429; quarantine mapping error |
+| Bulk timeout | Drop response after server processed | `UNKNOWN` outcome; version-safe reconcile/replay |
+| Duplicate event | Replay V18 multiple times | Zero duplicate IDs/side effects |
+| Out-of-order event | Index V19 then V18 | V18 does not overwrite V19 |
+| Snapshot vs. live event | Backfill V17 completes after event V18 | Final target stays V18 |
+| Snapshot/CDC gap | Start CDC after scan | Test exposes missed events; not treated as safe |
+| Expired resume token | Exhaust log retention | Rebuild/reconcile; never skip lost gap |
+| Hard delete during backfill | Delete X after `P0`, before scan ends | Final target lacks X |
+| Logical delete | `UPSERT V22`, tombstone `V23`, replay `V22` | Deleted data not resurrected |
+| Category changed | Product moves A→B | Cassandra row A removed; row B present |
+| Graph relationship changed | Old category→new category | Neo4j has zero orphan edges |
+| Redis invalidate race | Reader loads V17, invalidates, then `SET V17` | Version guard/refetch stops stale cache per policy |
+| ACL revocation | Source revokes access, search lags | API refuses unauthorized content |
+| Wrong alias | Worker writes `products-v2`, query hits `products-v1` | Target mismatch detected |
+| Refresh lag | Index ACK precedes search visibility | SLO measures source→visible accurately, not `GET` |
+| Rebuild cutover | v2 catches up `P0+`, validates, switches alias | Queries hit right index; live updates continue |
+| Reconcile drift | Deliberately delete a target document | Version-guarded repair with audit trail |
+| High CDC rate | Concurrent backfill and updates | Zero lost events; queue age within SLO |
+| Per-tenant scoping | Same Product ID across two tenants | Zero cross-tenant overwrites/leaks |
+| Event schema change | Old consumer receives new schema | Explicit quarantine/compatibility; never silently drop |
+| Full replay | Reprocess outbox from old checkpoint | Projection stays accurate at latest state |
+| Multi-target partial | Search ACKs, Neo4j fails | Per-target progress; never report whole event done |
 
-### 28.1. Test bắt buộc: không tạo gap khi backfill
+### 28.1. Mandatory Test: Zero Gaps During Backfill
 
 ```text
 Given:
-  CDC capture đã mở từ P0
-  Product X V5 tồn tại
+  CDC capture open from P0
+  Product X V5 exists
 
 When:
-  Backfill quét X V5
-  Source commit X V6 giữa scan
-  Event V6 được consumer nhận
-  Backfill V5 và event V6 cố tình đến sink ngược thứ tự
+  Backfill scans X V5
+  Source commits X V6 mid-scan
+  Consumer receives event V6
+  Backfill V5 and event V6 arrive at sink deliberately reversed
 
 Then:
-  Search projection cuối là X V6
-  Checkpoint vượt event V6 chỉ sau khi sink xử lý an toàn
-  Không báo cutover khi còn gap/mismatch
+  Final search projection is X V6
+  Checkpoint advances past V6 only after safe sink processing
+  Cutover blocked while gaps/mismatches remain
 ```
 
-### 28.2. Test bắt buộc: duplicate và delta
+### 28.2. Mandatory Test: Duplicates and Deltas
 
 ```text
 Given:
   CategoryCount read model = 10
-  Event "ProductAddedToCategory" E1 đến
+  Event "ProductAddedToCategory" E1 arrives
 
 When:
-  E1 được gửi lại hai lần do worker crash sau commit
+  E1 redelivered twice due to worker crash after commit
 
 Then:
-  CategoryCount tăng đúng một lần theo idempotency ledger,
-  hoặc read model được rebuild từ authoritative source
-  => không thành 12 chỉ vì redelivery.
+  CategoryCount increments once via idempotency ledger,
+  or read model rebuilds from authoritative source
+  => does not become 12 merely from redelivery.
 ```
 
-Không dùng `sourceVersion >= currentVersion` kiểu snapshot để kết luận đã xử lý mọi **delta events** nếu logic của từng delta ảnh hưởng kết quả tổng.
+Never use snapshot-style `sourceVersion >= currentVersion` to claim all **delta events** were handled if individual deltas affect totals.
 
-### 28.3. Test bắt buộc: source authorization trong cửa sổ lag
+### 28.3. Mandatory Test: Source Authorization During Lag Window
 
 ```text
 Given:
-  Product/document đang public V10 tại search
-  MongoDB thu hồi quyền ở V11
-  Outbox V11 chưa được index
+  Product/document currently public V10 in search
+  MongoDB revokes access at V11
+  Outbox V11 not yet indexed
 
 When:
-  User không còn được phép tải nội dung
+  User is no longer permitted to download content
 
 Then:
-  Search hit stale không làm lộ nội dung qua detail API/LLM
-  Authorization từ nguồn đáng tin chặn truy cập
-  Sau catch-up, search query cũng không còn trả item
+  Stale search hit never leaks content through detail API/LLM
+  Trusted-source authorization blocks access
+  After catch-up, search queries no longer return the item either
 ```
 
-## 29. Bài tập thực hành
+## 29. Practical Exercises
 
-**Bối cảnh:** Xây ứng dụng Java quản lý catalog. MongoDB giữ Product authoritative, Elasticsearch phục vụ tìm kiếm, Redis lưu ProductCard cache, Cassandra tối ưu danh sách theo Category, Neo4j phục vụ traversal Product–Category. Yêu cầu sản phẩm mới searchable trong vài giây, không rò giữa tenants, worker phải phục hồi khi mất kết nối và có kế hoạch rebuild index.
+**Context:** Build a Java catalog application. MongoDB holds authoritative Products, Elasticsearch serves search, Redis caches `ProductCard`s, Cassandra optimizes per-Category listings, and Neo4j serves Product–Category traversals. New products must become searchable within seconds, with zero cross-tenant leaks, automatic worker recovery on disconnects, and an index rebuild plan.
 
-### Bài tập A — Chọn kiến trúc truyền thay đổi
+### Exercise A — Choosing Change Propagation Architecture
 
-So sánh dual write, transactional outbox, MongoDB Change Streams và polling `updatedAt`. Với từng phương án, mô tả:
+Compare dual write, transactional outbox, MongoDB Change Streams, and `updatedAt` polling. For each, describe:
 
-1. Khoảnh khắc có thể mất event khi process crash.
-2. Cách lưu offset/checkpoint.
-3. Cách phát hiện hard delete.
-4. Độ phức tạp khi có multi-document source transaction.
-5. Điều kiện giúp rebuild không bỏ sót cập nhật trực tuyến.
+1. The exact moment an event can be lost on process crash.
+2. How offsets/checkpoints are persisted.
+3. How hard deletes are detected.
+4. Complexity under multi-document source transactions.
+5. Preconditions for rebuilding without dropping live updates.
 
-Nêu lý do chọn một phương án cho Product và một phương án dự phòng khi history CDC hết retention.
+Justify choosing one approach for Product and a fallback when CDC history exceeds retention.
 
-### Bài tập B — Cài đặt outbox bằng Java
+### Exercise B — Implementing Outbox in Java
 
-Dùng MongoDB Java driver hoặc Spring Data MongoDB:
+Using MongoDB Java driver or Spring Data MongoDB:
 
-- `renameProduct(expectedVersion, newName)` phải cập nhật Product và insert outbox trong cùng transaction.
-- Stable `eventId`, business key, aggregateVersion, schemaVersion, tenant.
-- Hai concurrent updates cùng expectedVersion chỉ một được chấp nhận.
-- Test abort transaction không để lại nửa kết quả.
-- Dispatcher có lease/retry/cancellation và durable checkpoint.
-- Không publish email/search/index bên trong callback transaction.
+- `renameProduct(expectedVersion, newName)` must update Product and insert outbox inside one transaction.
+- Stable `eventId`, business key, `aggregateVersion`, `schemaVersion`, tenant.
+- Out of two concurrent updates sharing `expectedVersion`, only one succeeds.
+- Test that transaction abort leaves no half-written state.
+- Dispatcher with leases/retries/cancellation and durable checkpoints.
+- Never publish emails/search/indexes inside the transaction callback.
 
-### Bài tập C — Xây initial index và catch-up
+### Exercise C — Building Initial Index and Catch-Up
 
-Corpus có 1.000.000 Products, updates chạy liên tục:
+Corpus of 1,000,000 Products under continuous updates:
 
 ```text
 P0: CDC capture begins
-Scan: 10 phút
-Events during scan: 80.000
+Scan: 10 minutes
+Events during scan: 80,000
 Cutover target: products-v2
 ```
 
-Hãy thiết kế các bước snapshot/backfill, chunking, checkpoint, replay, version guard, verification và switch read alias. Kiểm thử event V19 đến trước snapshot V18 và hard delete giữa scan. Nêu điều kiện retention/oplog khiến quy trình không thể hoàn thành như dự định.
+Design snapshot/backfill steps, chunking, checkpoints, replay, version guards, verification, and read-alias switching. Test event V19 arriving before snapshot V18 and hard deletes mid-scan. Identify retention/oplog conditions under which the workflow cannot complete as planned.
 
-### Bài tập D — Redis, Cassandra và Neo4j projections
+### Exercise D — Redis, Cassandra, and Neo4j Projections
 
-Product X chuyển `category A → B` và trở thành `published=false`. Mỗi kho cần:
+Product X moves `category A → B` and sets `published=false`. Each store needs:
 
-- Redis: cache invalidate/update không ghi ngược sau reader race.
-- Cassandra: xóa row A và tạo row B theo partition key.
-- Neo4j: cập nhật node/edge, không giữ cạnh cũ.
-- Search: cập nhật category, published/deleted, ngăn late event ghi đè.
+- Redis: cache invalidation/update resisting reader-race regression.
+- Cassandra: deleting row A and inserting row B by partition key.
+- Neo4j: updating nodes/edges without leaving stale edges behind.
+- Search: updating category, `published`/`deleted`, stopping late events from overwriting.
 
-Thiết kế event payload hoặc cách tải authoritative snapshot đủ cho mỗi target, cùng tiêu chí reconciliation.
+Design event payloads or authoritative snapshot fetches sufficient for each target, plus reconciliation criteria.
 
-### Bài tập E — Xử lý partial bulk và timeout
+### Exercise E — Handling Partial Bulks and Timeouts
 
-Bulk 4 actions:
+Bulk of 4 actions:
 
 ```text
 A -> success
@@ -1555,15 +1555,15 @@ C -> mapping error
 D -> version conflict 409
 ```
 
-Chỉ rõ operations nào retry, operations nào cần quarantine, operations nào phải đối soát. Sau đó cho **mất toàn bộ bulk response** và giải thích vì sao không thể dùng danh sách per-item ở lần đó; đề xuất replay/version-safe strategy.
+Specify which operations retry, which go to quarantine, and which require reconciliation. Next simulate **losing the entire bulk response**, explain why per-item lists are unavailable then, and propose a replay/version-safe strategy.
 
-### Bài tập F — Delete và thu hồi quyền
+### Exercise F — Deletes and Access Revocation
 
-V22 UPSERT, V23 DELETE/UNPUBLISH, rồi V22 đến muộn. Đề xuất logical tombstone, external version/ledger, thời gian giữ version và mô hình authorization ở source. Viết test để user không thể truy cập nội dung đã thu hồi ngay cả khi search index còn stale.
+V22 `UPSERT`, V23 `DELETE`/`UNPUBLISH`, then V22 arrives late. Propose logical tombstones, external versions/ledgers, version retention durations, and source authorization models. Write a test proving users cannot access revoked content even while search lags.
 
-### Bài tập G — SLO và reconciliation
+### Exercise G — SLOs and Reconciliation
 
-Định nghĩa ba metric:
+Define three metrics:
 
 ```text
 source_to_index_ack
@@ -1571,83 +1571,81 @@ source_to_search_visible
 reconciliation_mismatch_rate
 ```
 
-Tạo dashboard theo tenant/category với cardinality labels hợp lý, alert khi oldest outbox event vượt SLO, mapping errors tăng hoặc index version thấp hơn source kéo dài. Viết một job sửa missing/orphan documents có version guard, không phá dữ liệu mới hơn.
+Build a tenant/category dashboard with sensible label cardinality, alerting when oldest outbox events breach SLOs, mapping errors spike, or index versions lag source persistently. Write a job repairing missing/orphan documents with version guards without clobbering newer data.
 
-### Bài tập H — Tình huống phỏng vấn kiến trúc
+### Exercise H — Architecture Interview Scenario
 
-Trả lời: “Vì sao API không ghi Elasticsearch ngay sau MongoDB và coi cả hai đã được commit nếu không có exception?” Hãy mô tả ít nhất ba cửa sổ failure, phương án outbox/CDC, semantics at-least-once, chiến lược rebuild và trade-off với latency/complexity.
+Answer: "Why shouldn't the API write to Elasticsearch right after MongoDB and treat both as committed if no exception is thrown?" Describe at least three failure windows, the outbox/CDC alternative, at-least-once semantics, rebuild strategies, and latency/complexity trade-offs.
 
-**Tiêu chí chấm:** Bài làm cần bảo vệ được **không mất thay đổi**, **không ghi ngược phiên bản**, **xóa/thu hồi quyền đúng**, **rebuild không tạo gap**, **không báo success giả sau partial/unknown outcome** và có **bằng chứng đối soát** giữa source và projections.
+**Grading criteria:** Solutions must protect against **lost changes**, **version regressions**, **broken deletes/revocations**, **gaps during rebuilds**, **false success after partial/unknown outcomes**, and provide **reconciliation proof** between source and projections.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-1. **Dual write hai DB rồi gọi là transaction.** Không có atomic commit chung.
-2. **Ghi search trước, MongoDB sau để “an toàn”.** Chỉ đổi hướng cửa sổ lỗi.
-3. **Đánh dấu outbox processed ngay khi HTTP request được gửi.** Crash/mất ACK làm mất sự kiện.
-4. **Checkpoint CDC trước khi sink xử lý.** Có thể bỏ qua event sau crash.
-5. **Cho rằng CDC token luôn còn hợp lệ mãi.** History retention có hạn.
-6. **Dùng updateLookup như ảnh chụp bất biến tại thời điểm event.** Có thể đọc phiên bản mới hơn.
-7. **Quét toàn nguồn xong rồi mới mở CDC.** Tạo gap giữa scan và live updates.
-8. **Rebuild vào live index không version guard.** Snapshot cũ ghi đè event mới.
-9. **Chỉ xem số lượng documents bằng nhau.** Có thể thiếu và thừa cùng số lượng.
-10. **Không xử lý hard delete.** Orphan document còn trong index.
-11. **Hard delete search rồi replay UPSERT cũ.** Có thể resurrect khi version history không còn.
-12. **Dùng source timestamp làm thứ tự business duy nhất.** Clock skew và concurrent commits gây sai.
-13. **Lưu sourceVersion trong JSON nhưng ghi unconditional.** Không có CAS.
-14. **Coi mọi version conflict là thành công.** Có thể là lỗi khác hoặc dữ liệu hỏng.
-15. **Bỏ delta event vì đã thấy version mới hơn.** Làm mất count/ledger effects.
-16. **Bulk HTTP 200 là “mọi item đã index”.** Phải đọc per-item status.
-17. **Index ACK là search-visible ngay.** Refresh là ranh giới khác.
-18. **Bỏ qua tenant filter khi reindex/migrate.** Có thể lộ dữ liệu.
-19. **Dùng search làm source of truth cho tồn kho hoặc quyền truy cập.** Projection có thể stale.
-20. **Không quản lý schemaVersion.** Consumer có thể đọc sai event format.
-21. **Chỉ cập nhật category mới, không xóa danh mục cũ.** Cassandra/Neo4j còn dữ liệu mồ côi.
-22. **Redis invalidate xong chắc chắn không stale.** Reader có thể refill dữ liệu cũ sau invalidate.
-23. **Coi MongoDB change stream như event log vô hạn.** Oplog retention và invalidation phải xử lý.
-24. **Không giới hạn throughput khi backfill.** Source và sink bị quá tải.
-25. **Scale consumer theo backlog dù bottleneck là sink.** Retry storm và latency tăng.
-26. **Quarantine mapping error mà không có cảnh báo/repair.** Projection thiếu vĩnh viễn.
-27. **Không theo dõi progress riêng từng target.** Một projection lỗi nhưng job báo hoàn tất.
-28. **Đổi read alias mà quên write routing.** Index mới stale ngay sau cutover.
-29. **Rollback alias về index cũ không bắt kịp live events.** Trả dữ liệu đã lỗi thời.
-30. **Không có reconciliation vì tin at-least-once.** At-least-once không bảo đảm mapper và routing đúng.
-31. **Lưu cả secrets/PII trong search index cho tiện query.** Mở rộng bề mặt rò rỉ dữ liệu.
-32. **Không thử crash/timeout/out-of-order trong integration tests.** Happy path không chứng minh tính đúng đắn.
+1. **Dual-writing two DBs and calling it a transaction.** No shared atomic commit exists.
+2. **Writing search first, MongoDB second to "be safe".** Merely flips the failure window's direction.
+3. **Marking outbox processed right when the HTTP request sends.** Crashes/lost ACKs lose events.
+4. **Checkpointing CDC before sink processing.** Crashes can skip events.
+5. **Assuming CDC tokens remain valid forever.** History retention is finite.
+6. **Using `updateLookup` as an immutable snapshot at event time.** Can read a newer version.
+7. **Scanning the whole source before opening CDC.** Creates a gap between scan and live updates.
+8. **Rebuilding into a live index without version guards.** Old snapshots overwrite newer events.
+9. **Checking only equal document counts.** Missing and extra items can cancel out.
+10. **Ignoring hard deletes.** Orphan documents linger in the index.
+11. **Hard-deleting search then replaying an old `UPSERT`.** Can resurrect once version history expires.
+12. **Using source timestamps as sole business order.** Clock skew and concurrent commits break order.
+13. **Storing `sourceVersion` in JSON while writing unconditionally.** No CAS enforcement.
+14. **Treating every version conflict as success.** Can hide other bugs or corrupt data.
+15. **Dropping delta events because a higher version arrived.** Loses count/ledger effects.
+16. **Bulk HTTP 200 equals "all items indexed".** Must inspect per-item status.
+17. **Index ACK equals immediately search-visible.** Refresh is a separate boundary.
+18. **Omitting tenant filters during reindex/migration.** Can leak data across tenants.
+19. **Using search as source of truth for inventory or access rights.** Projections can be stale.
+20. **Neglecting `schemaVersion`.** Consumers misparse evolving event formats.
+21. **Updating new category only without deleting old category.** Cassandra/Neo4j retain orphan data.
+22. **Assuming Redis invalidation guarantees freshness.** Concurrent readers can refill stale data afterward.
+23. **Treating MongoDB change streams as infinite event logs.** Oplog retention and invalidation must be handled.
+24. **Unthrottled throughput during backfill.** Source and sink overload.
+25. **Scaling consumers on backlog when the sink is the bottleneck.** Causes retry storms and rising latency.
+26. **Quarantining mapping errors without alerts/repair.** Projections stay permanently incomplete.
+27. **Not tracking per-target progress.** One failing projection gets hidden by job-level "success".
+28. **Switching read aliases while forgetting write routing.** New index immediately goes stale post-cutover.
+29. **Rolling back aliases to old indexes without catching up live events.** Serves stale data.
+30. **Skipping reconciliation because of at-least-once.** At-least-once does not guarantee mappers and routing are bug-free.
+31. **Dumping secrets/PII into search indexes for query convenience.** Widens data-leak surface.
+32. **Omitting crashes/timeouts/out-of-order from integration tests.** Happy paths do not prove correctness.
 
-## 31. Checklist trước khi đưa search index hoặc read model vào production
+## 31. Pre-Production Checklist for Search Indexes or Read Models
 
-- [ ] Đã chỉ rõ nguồn authoritative cho từng business field và quyền truy cập.
-- [ ] Có query/access pattern thực sự cần projection thay vì dùng source trực tiếp.
-- [ ] Document/read-model ID ổn định, có tenant scope và không tạo duplicate do retry.
-- [ ] Mapping chỉ chứa fields cần thiết, không sao chép nhầm bí mật/PII.
-- [ ] Có `sourceVersion`, `schemaVersion` và event/operation ID theo contract.
-- [ ] Đã chọn outbox hoặc CDC có khả năng replay sau crash, không dựa vào dual write như transaction.
-- [ ] Outbox được commit **cùng** source mutation trong transaction được hỗ trợ.
-- [ ] CDC position/resume token được lưu bền vững và xử lý history retention/invalidation.
-- [ ] Checkpoint không advance trước khi sink xử lý hoặc có durable recovery phù hợp.
-- [ ] Có strategy bảo vệ duplicate, out-of-order và timeout không rõ outcome.
-- [ ] Target write dùng version guard/conditional update hoặc single-writer per key có bằng chứng.
-- [ ] Delta read model có dedupe ledger/atomic state hoặc nguồn rebuild đáng tin.
-- [ ] Mọi bulk response được kiểm tra từng item; retry đúng subset lỗi transient.
-- [ ] Mapping/schema errors không retry vô hạn và có quarantine/alert/owner.
-- [ ] Batch bytes, rate, in-flight, queue length và deadline được giới hạn.
-- [ ] Initial backfill bắt đầu từ CDC position hợp lệ và không tạo snapshot→stream gap.
-- [ ] Backfill và live CDC không để snapshot cũ ghi đè event mới.
-- [ ] Khi xóa/thu hồi quyền, có tombstone/ledger và source authorization policy.
-- [ ] Trường hợp hard delete được xử lý cả khi replay event cũ hoặc rebuild.
-- [ ] Cập nhật read models theo old/new key khi partition/category/relationship đổi.
-- [ ] Cache invalidation không để stale refill race gây sai dữ liệu lâu dài.
-- [ ] Phân biệt source commit, target index ACK và search refresh visibility.
-- [ ] Có freshness SLO theo p95/p99/oldest event age và tiêu chí query thực tế.
-- [ ] Có đối soát count/ID/version/hash có scope và watermark phù hợp.
-- [ ] Repair/replay dùng cùng version guard với live consumer.
-- [ ] Rebuild vào physical index mới, validate rồi cutover read alias có kế hoạch rollback.
-- [ ] Sau cutover, write routing và live consumer vẫn tiếp tục cập nhật index đang phục vụ.
-- [ ] Outbox/CDC, indexer và targets có metrics, tracing, DLQ và alert.
-- [ ] Có integration tests: transaction abort, duplicate, out-of-order, partial bulk, lost ACK, deletes, rebuild/cutover.
-- [ ] Có kiểm thử cách ly tenant và thu hồi quyền trong cửa sổ projection lag.
-- [ ] Chưa coi nội dung hoàn thành ở bước soạn này là đã qua kiểm định học thuật/production validation.
+- [ ] Identified authoritative source for every business field and access control.
+- [ ] Verified a real query/access need justifies a projection over querying the source directly.
+- [ ] Document/read-model IDs are stable, tenant-scoped, and never duplicate on retries.
+- [ ] Mapping contains only required fields, never copying secrets/PII unintentionally.
+- [ ] `sourceVersion`, `schemaVersion`, and event/operation IDs defined per contract.
+- [ ] Chose replay-capable outbox or CDC rather than relying on dual writes as transactions.
+- [ ] Outbox committed **together** with source mutations inside supported transactions.
+- [ ] CDC positions/resume tokens stored durably, handling history retention/invalidation.
+- [ ] Checkpoints never advance before sink processing or durable recovery handoff.
+- [ ] Strategies in place for duplicates, out-of-order events, and unknown-outcome timeouts.
+- [ ] Target writes use version guards/conditional updates or proven single-writer per key.
+- [ ] Delta read models have dedup ledgers/atomic state or reliable rebuild sources.
+- [ ] Every bulk response checked per item; only transient-error subsets retried.
+- [ ] Mapping/schema errors never retry endlessly and have quarantine/alerts/owners.
+- [ ] Batch bytes, rates, in-flight counts, queue lengths, and deadlines bounded.
+- [ ] Initial backfill starts from a valid CDC position without snapshot→stream gaps.
+- [ ] Backfill and live CDC prevent stale snapshots from overwriting newer events.
+- [ ] Deletes/revocations backed by tombstones/ledgers and source authorization policies.
+- [ ] Hard deletes handled across both late replays and rebuilds.
+- [ ] Read models updated for both old and new keys when partitions/categories/relationships change.
+- [ ] Cache invalidation guarded against stale-refill races causing persistent bad data.
+- [ ] Distinguished source commit, target index ACK, and search refresh visibility.
+- [ ] Freshness SLOs defined via p95/p99/oldest event age and real query criteria.
+- [ ] Reconciliation checks counts/IDs/versions/hashes with explicit scope and watermarks.
+- [ ] Repair/replay uses the exact same version guards as live consumers.
+- [ ] Rebuilds target a new physical index, validate, and cut over read aliases with rollback plans.
+- [ ] Post-cutover, write routing and live consumers continue updating the active index.
+- [ ] Outbox/CDC, indexers, and targets have metrics, tracing, DLQs, and alerts.
+- [ ] Integration tests cover transaction aborts, duplicates, out-of-order, partial bulks, lost ACKs, deletes, rebuild/cutover.
+- [ ] Tested tenant isolation and access revocation during projection lag windows.
+- [ ] Do not consider authoring-stage material already academically/production-validated.
 
-**Tiêu chí hoàn thành:** Khi được yêu cầu “tạo chỉ mục tìm kiếm hoặc mô hình đọc từ nguồn lưu trữ chính”, bạn phải giải thích được **(1)** vì sao cần source of truth và projection riêng, **(2)** cách bắt thay đổi bằng outbox/CDC mà không bỏ sót khi crash hoặc snapshot→live handoff, **(3)** cách Java xử lý duplicate/out-of-order/timeout bằng ID/version/conditional write, **(4)** cách đồng bộ insert/update/delete sang Elasticsearch, Redis, Cassandra hoặc Neo4j theo access pattern, và **(5)** cách đo freshness, đối soát và rebuild/cutover an toàn. Một search index được gọi là đáng tin cậy không phải vì mọi thao tác luôn đồng bộ tức thì, mà vì hệ thống có **hợp đồng nhất quán rõ ràng, tiến độ quan sát được và con đường phục hồi có thể chứng minh**.
-
-
+**Completion criteria:** When asked to "build a search index or read model from a primary datastore", you should be able to explain **(1)** why separate sources of truth and projections are needed, **(2)** how to capture changes via outbox/CDC without misses during crashes or snapshot→live handoffs, **(3)** how Java handles duplicates/out-of-order/timeouts via IDs/versions/conditional writes, **(4)** how to sync inserts/updates/deletes to Elasticsearch, Redis, Cassandra, or Neo4j per access pattern, and **(5)** how to measure freshness, reconcile, and rebuild/cut over safely. A search index is trustworthy not because every write is instantaneously synchronous, but because the system has **explicit consistency contracts, observable progress, and provable recovery paths**.

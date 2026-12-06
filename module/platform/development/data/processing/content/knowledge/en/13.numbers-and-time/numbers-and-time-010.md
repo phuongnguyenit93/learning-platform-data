@@ -1,86 +1,86 @@
-# Giữ quy tắc tính toán ổn định để đối soát kết quả
+# Keeping Calculation Rules Stable for Result Reconciliation
 
-> **Chương:** Số và thời gian  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán; quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Numbers and Time  
+> **Module:** `DATA_PROCESSING` — Designing pipelines for normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing; managing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Xác định thế nào là **kết quả tính toán ổn định** và **đối soát được** giữa các lần chạy, các phân vùng và các phiên bản pipeline.
-2. Khai báo hợp đồng cho số liệu: đơn vị, kiểu số, độ chính xác, scale, quy tắc làm tròn, tập bản ghi được tính và giá trị thiếu.
-3. Phân biệt ngày lịch, thời điểm tuyệt đối, offset và timezone; đặt quy tắc event time, ngày nghiệp vụ và cửa sổ thời gian một cách tường minh.
-4. Dùng Java `BigDecimal` và `java.time` để tính tổng, đếm, trung bình, nhóm theo ngày ổn định và hợp nhất kết quả từ nhiều phân vùng.
-5. Phát hiện các nguyên nhân sai lệch: số thực nhị phân, làm tròn sớm, dữ liệu trùng, timezone mặc định, sự kiện đến muộn, snapshot tham chiếu không nhất quán hoặc thứ tự xử lý thay đổi.
-6. Thiết kế phép đối soát đầu vào–đầu ra, bộ kiểm thử độc lập cách chia batch/partition và quy trình khôi phục khi retry/checkpoint.
+1. Define what **stable calculation results** and **reconcilability** mean across runs, partitions, and pipeline versions.
+2. Declare data contracts for numbers: units, numeric types, precision, scale, rounding rules, eligible records, and missing values.
+3. Distinguish calendar dates, absolute instants, offsets, and timezones; define event time, business date, and time window rules explicitly.
+4. Use Java `BigDecimal` and `java.time` to compute stable sums, counts, averages, and daily groupings, and merge results across partitions.
+5. Identify root causes of discrepancies: binary floating point, premature rounding, duplicates, default timezones, late events, inconsistent reference snapshots, or changing processing order.
+6. Design input–output reconciliation checks, partition-independent test suites, and recovery workflows across retries and checkpoints.
 
-## 2. “Ổn định” là một hợp đồng kết quả, không chỉ là code chạy không lỗi
+## 2. "Stability" Is an Output Contract, Not Just Code That Runs Without Errors
 
-Giả sử job tổng hợp doanh thu theo khách hàng và ngày. Hôm nay chạy với một file CSV, ngày mai chạy lại từ cùng snapshot, hoặc chia file thành bốn partition và chạy song song. Nếu điều kiện đầu vào tương đương, người dùng kỳ vọng cùng tổng tiền, cùng số giao dịch và cùng khóa ngày.
+Suppose a job aggregates revenue by customer and date. Today it processes one CSV file; tomorrow it reruns on the same snapshot, or splits the file into four partitions in parallel. Given equivalent inputs, consumers expect identical revenue sums, transaction counts, and date keys.
 
-**Tính ổn định cần mô tả rõ những gì phải giống nhau:**
+**Stability must define exactly what must remain identical:**
 
-- **Giá trị nghiệp vụ:** tổng, số lượng, trung bình và bản ghi được chọn.
-- **Khóa và phạm vi:** cùng khách hàng, currency, ngày nghiệp vụ, cửa sổ thời gian và trạng thái được phép.
-- **Độ chính xác:** quy tắc làm tròn, precision, scale, đơn vị đo, thứ tự tính.
-- **Tính đầy đủ:** không bỏ sót, nhân đôi hoặc gộp nhầm bản ghi.
-- **Khả năng tái lập:** cùng dữ liệu, cùng phiên bản quy tắc và cùng dữ liệu tham chiếu phải cho cùng kết quả.
-- **Tính quan sát:** kết quả có metadata và số liệu đối soát để điều tra khác biệt, không chỉ một dòng “SUCCESS”.
+- **Business values:** sums, counts, averages, and selected records.
+- **Keys and scope:** identical customer, currency, business date, time window, and allowed statuses.
+- **Precision:** rounding rules, precision, scale, measurement units, and calculation order.
+- **Completeness:** no dropped, duplicated, or misgrouped records.
+- **Reproducibility:** identical data, rule versions, and reference data yield identical results.
+- **Observability:** outputs carry metadata and reconciliation metrics to investigate discrepancies, not just a `"SUCCESS"` line.
 
-Trong một số hệ thống, đầu ra là **tập hợp** hoặc **bảng theo khóa**, nên thứ tự dòng khi xuất không phải một phần nghiệp vụ. Tuy vậy, để so file hoặc tạo checksum ổn định, ta vẫn cần một **thứ tự serialize chuẩn**. Nếu thứ tự bản ghi có ý nghĩa (ví dụ bảng xếp hạng), nó phải được ghi vào hợp đồng.
+In some systems, outputs are **sets** or **keyed tables**, so physical output row order is not a business concern. Even so, comparing files or computing stable checksums still requires a **canonical serialization order**. When row order carries business meaning (e.g., rankings), include it in the contract.
 
 ```mermaid
 flowchart LR
-    S[(Nguồn có version)] --> P["Parse / Validate"]
-    P --> N["Chuẩn hóa số và thời gian"]
-    N --> D["Dedup theo khóa nếu cần"]
-    D --> F["Filter nghiệp vụ"]
+    S[(Versioned source)] --> P["Parse / Validate"]
+    P --> N["Normalize numbers and time"]
+    N --> D["Deduplicate by key if needed"]
+    D --> F["Business filter"]
     F --> G["Group & aggregate"]
     G --> X["Finalize / rounding"]
-    X --> C["Canonical output + đối soát"]
+    X --> C["Canonical output + reconciliation"]
     C --> O[(Sink)]
-    P -->|Bản ghi sai| Q[(Quarantine)]
-    C --> M[(Metrics và audit)]
+    P -->|Malformed records| Q[(Quarantine)]
+    C --> M[(Metrics and audit)]
 ```
 
-Thay đổi vị trí một bước có thể làm thay đổi số liệu. Ví dụ, lọc trước khi xác thực mọi bản ghi làm mất một phần báo cáo lỗi; làm tròn trước khi cộng thay vì sau khi cộng làm đổi tổng; thay timezone trước khi xác định ngày có thể chuyển giao dịch sang nhóm khác.
+Moving a single stage can alter numbers. For instance, filtering before validating all records hides part of the error report; rounding before summing instead of after summing changes totals; shifting timezone before determining dates moves transactions across groups.
 
-## 3. Bảng hợp đồng tính toán cần chốt trước khi triển khai
+## 3. Calculation Contract Table to Lock Before Implementation
 
-Ví dụ một báo cáo doanh thu cho các khoản thanh toán có trạng thái `PAID`:
+Example revenue report for payments with status `PAID`:
 
-| Thuộc tính | Hợp đồng minh họa |
+| Property | Illustrative Contract |
 |---|---|
-| Đơn vị số tiền | Chỉ `USD`; không tự cộng các currency khác |
-| Dữ liệu thô | Chuỗi thập phân ASCII như `"100.10"`, **đúng hai chữ số sau dấu chấm** |
-| Kiểu Java | `BigDecimal`; tránh `double` cho phép cộng tiền cần chính xác |
-| Giới hạn | Không âm; tối đa 12 chữ số nguyên và hai chữ số thập phân; vi phạm thì reject |
-| Phần tử được tính | Một giao dịch `paymentId` hợp lệ, duy nhất và trạng thái `PAID` |
-| Ngày nghiệp vụ | `Instant` của sự kiện chuyển theo `Asia/Ho_Chi_Minh`, rồi lấy `LocalDate` |
-| Khóa nhóm | `(businessDay, customerId)`; nếu đa currency phải thêm currency |
-| Phép tổng | Cộng `BigDecimal` chính xác; không làm tròn trước mỗi lần cộng |
-| Số lượng | `long` với `Math.addExact`, hoặc kiểu số đếm lớn hơn khi cần |
-| Trung bình | `sum / count`, chỉ chia **sau khi hợp nhất**; scale 2, `HALF_UP` theo hợp đồng minh họa |
-| Thứ tự xuất | `businessDay ASC` rồi `customerId ASC` |
-| Bản ghi lỗi | Tách riêng theo mã lỗi; không âm thầm đổi giá trị lỗi thành 0 |
-| Replay/snapshot | Lưu phiên bản schema, rule, timezone, nguồn và checkpoint đã dùng |
+| Amount unit | `USD` only; never directly sum other currencies |
+| Raw format | ASCII decimal string such as `"100.10"`, **exact two digits after decimal point** |
+| Java type | `BigDecimal`; avoid `double` for exact monetary sums |
+| Bounds | Non-negative; up to 12 integer digits and two decimal digits; reject violations |
+| Eligible items | Valid, unique `paymentId` transactions with status `PAID` |
+| Business date | Event `Instant` converted to `Asia/Ho_Chi_Minh`, then extract `LocalDate` |
+| Group key | `(businessDay, customerId)`; add currency if multi-currency |
+| Summation | Exact `BigDecimal` addition; never round before each addition |
+| Count | `long` with `Math.addExact`, or wider counter type if required |
+| Average | `sum / count`, divide only **after merging**; scale 2, `HALF_UP` per illustrative contract |
+| Output order | `businessDay ASC` then `customerId ASC` |
+| Error records | Separated with error codes; never silently convert invalid values to 0 |
+| Replay/snapshot | Store schema, rule, timezone, source, and checkpoint versions used |
 
-Đây là hợp đồng của **bài học**, không phải tiêu chuẩn mặc định cho mọi dự án. Chẳng hạn sản phẩm khác có thể phải áp dụng `HALF_EVEN` theo quy định tài chính, số tiền VND nguyên đơn vị đồng, hoặc sử dụng ngày báo cáo tính theo UTC.
+This is this **lesson's** contract, not a universal default for every project. Other products may mandate `HALF_EVEN` for financial rules, whole-unit VND amounts, or UTC reporting dates.
 
-**Một điểm thường bỏ sót:** định dạng (`"100.10"`), giá trị số (`100.10`) và ý nghĩa nghiệp vụ (100,10 USD của một khoản thanh toán thực) là ba lớp khác nhau. Parse thành công vẫn chưa bảo đảm giao dịch đó được tính đúng một lần.
+**An often-overlooked point:** format (`"100.10"`), numeric value (`100.10`), and business meaning (100.10 USD from an actual payment) are three distinct layers. Successful parsing still does not guarantee a transaction was counted exactly once.
 
-## 4. Số thập phân: độ chính xác, scale và giới hạn miền giá trị
+## 4. Decimals: Precision, Scale, and Value Domain Bounds
 
-### `double` không phù hợp để đối soát tiền chính xác đến cent
+### `double` Is Unsuitable for Reconciling Money to the Cent
 
-`double` biểu diễn số theo dạng nhị phân dấu phẩy động. Nhiều số thập phân như `0.1` và `0.2` không thể biểu diễn chính xác tuyệt đối. Vì vậy:
+`double` represents numbers in binary floating point. Many decimal numbers like `0.1` and `0.2` cannot be represented with absolute precision. Thus:
 
 ```java
 System.out.println(0.1 + 0.2 == 0.3); // false
 System.out.println(0.1 + 0.2);        // 0.30000000000000004
 ```
 
-Điều này không có nghĩa `double` luôn sai: nó phù hợp cho nhiều phép đo, thống kê và tính toán khoa học khi đã xác định dung sai. Nhưng với số tiền có hợp đồng so sánh **chính xác**, nên dùng `BigDecimal` từ chuỗi thập phân đã kiểm chứng hoặc số nguyên theo đơn vị nhỏ nhất.
+This does not mean `double` is always wrong: it suits measurements, statistics, and scientific computations with defined tolerances. Yet for monetary amounts with **exact** reconciliation contracts, use `BigDecimal` parsed from verified decimal strings or integers in minor units.
 
 ```java
 import java.math.BigDecimal;
@@ -90,13 +90,13 @@ BigDecimal b = new BigDecimal("0.20");
 BigDecimal sum = a.add(b);
 System.out.println(sum.toPlainString()); // 0.30
 
-// Tránh tạo bằng new BigDecimal(0.1):
-// nó ghi lại giá trị nhị phân gần 0.1, không đúng 0.1 thập phân.
+// Avoid new BigDecimal(0.1):
+// it records the nearby binary value, not exact decimal 0.1.
 ```
 
-### `precision`, `scale` và `equals`
+### `precision`, `scale`, and `equals`
 
-`BigDecimal("1234.50")` có **precision = 6** và **scale = 2**. Hai giá trị `1.0` và `1.00` bằng nhau về số học (`compareTo == 0`) nhưng `equals` trả `false` vì scale khác nhau.
+`BigDecimal("1234.50")` has **precision = 6** and **scale = 2**. Two values `1.0` and `1.00` are numerically equal (`compareTo == 0`), yet `equals` returns `false` because their scales differ.
 
 ```java
 BigDecimal x = new BigDecimal("1.0");
@@ -105,11 +105,11 @@ System.out.println(x.compareTo(y) == 0); // true
 System.out.println(x.equals(y));         // false
 ```
 
-Nếu dùng `BigDecimal` làm khóa trong `HashMap` hoặc gọi `distinct()`, cần quyết định scale có thuộc ý nghĩa khóa hay không. Với một số tiền đã có đơn vị và scale cố định, nên **chuẩn hóa scale trước** rồi mới dùng trong các phép so khớp theo `equals`. Trong báo cáo tổng hợp, hãy quy định cả **giá trị số học** lẫn **biểu diễn khi xuất**.
+When using `BigDecimal` as keys in `HashMap` or calling `distinct()`, decide whether scale belongs to key identity. For money with a fixed unit and scale, **normalize scale upfront** before `equals`-based matching. In summary reports, specify both **numeric values** and **output formatting**.
 
-### Kiểm tra đầu vào trước khi tính
+### Validating Inputs Before Computing
 
-Với hợp đồng nguồn `0.00`, `12.30`, `1234.50`, một regex tường minh có thể là:
+For a source contract accepting `0.00`, `12.30`, `1234.50`, an explicit regex could be:
 
 ```java
 private static final Pattern MONEY =
@@ -123,23 +123,23 @@ static BigDecimal parseMoney(String text) {
 }
 ```
 
-Đoạn mã cần `import java.util.regex.Pattern;` và `import java.math.BigDecimal;`. Hợp đồng này từ chối `"1,000.00"`, `"1.2"`, `"001.00"`, `"-0.01"` và `null` thay vì tự đoán cách sửa. Khi nghiệp vụ có hoàn tiền âm, mở rộng quy tắc số **có chủ đích**, không chặn hoàn tiền bằng cách gán 0.
+This snippet requires `import java.util.regex.Pattern;` and `import java.math.BigDecimal;`. The contract rejects `"1,000.00"`, `"1.2"`, `"001.00"`, `"-0.01"`, and `null` instead of guessing how to fix them. When business rules include negative refunds, expand the numeric rule **intentionally** rather than turning refunds into 0.
 
-Với kho lưu trữ kiểu `DECIMAL(p,s)`, phải kiểm tra giá trị có vừa miền biểu diễn hay không. `BigDecimal` của Java có precision rất lớn về mặt thư viện, nhưng database và schema truyền tải có thể có giới hạn nhỏ hơn.
+For storage columns of type `DECIMAL(p,s)`, verify values fit within schema limits. Java's `BigDecimal` supports huge precision, yet databases and wire schemas impose narrower bounds.
 
-## 5. Làm tròn đúng thời điểm để tránh sai lệch âm thầm
+## 5. Rounding at the Right Moment to Prevent Silent Drift
 
-Hai pipeline có thể dùng cùng `RoundingMode` nhưng vẫn cho tổng **khác nhau** nếu làm tròn ở những công đoạn khác nhau.
+Two pipelines can use the exact same `RoundingMode` yet produce **different** totals if they round at different stages.
 
-Giả sử hợp đồng cho phép các giá trị nguồn có **ba chữ số thập phân**, nhưng báo cáo cuối chỉ xuất hai chữ số và dùng `HALF_UP`:
+Suppose a contract permits **three decimal digits** in source values while the final report outputs two decimal digits using `HALF_UP`:
 
-| Bước | Cách A: làm tròn từng dòng trước | Cách B: cộng chính xác rồi làm tròn |
-|---|---:|---:|
-| Dòng 1 | `0.005 → 0.01` | `0.005` |
-| Dòng 2 | `0.005 → 0.01` | `0.005` |
-| Tổng báo cáo | **`0.02`** | **`0.01`** |
+| Step | Approach A: Round Each Row First | Approach B: Sum Exact Then Round |
+|---|---|---|
+| Row 1 | `0.005 → 0.01` | `0.005` |
+| Row 2 | `0.005 → 0.01` | `0.005` |
+| Report Total | **`0.02`** | **`0.01`** |
 
-Hai kết quả phản ánh **hai quy tắc nghiệp vụ khác nhau**. Không thể tùy tiện đổi vị trí làm tròn chỉ để code dễ viết hoặc giảm dữ liệu trung gian.
+These two totals reflect **two distinct business rules**. You cannot casually move the rounding point just to simplify code or shrink intermediate state.
 
 ```java
 import java.math.RoundingMode;
@@ -156,33 +156,33 @@ System.out.println(roundEach);  // 0.02
 System.out.println(roundFinal); // 0.01
 ```
 
-**Trong ví dụ Java đầy đủ của bài**, nguồn chỉ cho phép **đúng hai chữ số thập phân**, nên không phát sinh trường hợp `0.005`. Bảng phía trên minh họa điều gì xảy ra **nếu hợp đồng khác cho phép độ chính xác lớn hơn**; không trộn hai hợp đồng.
+**In this lesson's full Java example**, inputs allow **exactly two decimal places**, so cases like `0.005` do not occur. The table above shows what happens **under a different contract permitting higher input precision**; do not mix the two contracts.
 
-Các quyết định phải ghi rõ:
+Document these decisions explicitly:
 
-- Làm tròn **trên từng giao dịch**, trên tổng nhóm hay trên giá trị trung bình cuối?
-- Scale đích là bao nhiêu? Với giá tiền, tiền thuế, tỷ lệ hoặc phần trăm có thể khác nhau.
-- Chế độ `HALF_UP`, `HALF_EVEN`, `DOWN`... nào được chấp thuận?
-- Số tiền âm/hoàn trả có sử dụng cùng quy tắc làm tròn không?
-- Có chấp nhận dữ liệu phải làm tròn ở bước parse không, hay `RoundingMode.UNNECESSARY` để từ chối?
+- Round **per transaction**, per group sum, or only on the final average?
+- What is the target scale? Prices, taxes, rates, or percentages may differ.
+- Which mode (`HALF_UP`, `HALF_EVEN`, `DOWN`, etc.) is approved?
+- Do negative amounts/refunds follow the same rounding rule?
+- Is rounding permitted during parsing, or does `RoundingMode.UNNECESSARY` reject excess precision?
 
-Nên đặt tên rõ cho các bước `parse → compute → finalize/round → serialize` để tránh vô tình làm tròn nhiều lần.
+Name stages clearly (`parse → compute → finalize/round → serialize`) to prevent accidental double rounding.
 
-## 6. Tính kết hợp và thứ tự khi cộng số
+## 6. Associativity and Ordering When Summing Numbers
 
-Tổng hợp từng phần chỉ độc lập với cách chia dữ liệu khi phép gộp **bảo toàn ngữ nghĩa**. Với số thập phân chính xác:
+Partial aggregation is independent of how data is partitioned only when the merge operator **preserves semantics**. With exact decimals:
 
 \[
 (a+b)+c=a+(b+c)
 \]
 
-và:
+and:
 
 \[
 a+b=b+a.
 \]
 
-Tuy nhiên, trên số dấu phẩy động nhị phân, tính kết hợp **không đúng tuyệt đối** do sai số làm tròn ở từng phép cộng:
+However, in binary floating-point arithmetic, associativity **does not hold strictly** due to rounding at each addition:
 
 ```java
 double a = 1e16;
@@ -193,29 +193,29 @@ System.out.println((a + b) + c); // 1.0
 System.out.println(a + (b + c)); // 0.0
 ```
 
-Nếu engine thay đổi thứ tự gom theo partition hoặc số worker, kết quả `double` có thể khác ở chữ số cuối. Có hai nhóm giải pháp:
+If an engine changes partition or worker merge order, `double` outputs can vary in trailing digits. Two families of solutions exist:
 
-1. **Yêu cầu kết quả chính xác:** dùng biểu diễn số thích hợp như `BigDecimal`, số nguyên minor units, phép cộng có kiểm soát tràn số và chính sách rounding cố định.
-2. **Cho phép sai số đo lường:** định nghĩa độ lệch tuyệt đối/tương đối, thuật toán cộng ổn định số (ví dụ compensated summation) và cách so sánh hợp lý. Dung sai chỉ có ý nghĩa nếu nghiệp vụ **cho phép**; không dùng nó để che chênh lệch doanh thu thực.
+1. **Exact results required:** use appropriate representations such as `BigDecimal`, integer minor units, overflow-checked addition, and fixed rounding policies.
+2. **Measurement error tolerated:** define absolute/relative tolerances, numerically stable summation (e.g., compensated summation), and valid comparison rules. Tolerance applies only when business rules **permit approximation**; never use it to mask real revenue discrepancies.
 
-Với số nguyên `int`/`long`, phép cộng có thể tràn; Java không tự báo lỗi cho phép cộng thông thường. Nếu muốn fail-fast khi tràn, dùng `Math.addExact` và quyết định kiểu lớn hơn khi quy mô thực tế vượt giới hạn.
+With `int`/`long` integers, ordinary addition can overflow silently without throwing. When fail-fast overflow detection is needed, use `Math.addExact` and switch to wider types if real volumes exceed bounds.
 
-## 7. Ngày lịch, thời điểm tuyệt đối, timezone và offset
+## 7. Calendar Dates, Absolute Instants, Timezones, and Offsets
 
-Java cung cấp những kiểu thời gian có ý nghĩa khác nhau:
+Java provides temporal types with distinct meanings:
 
-| Kiểu | Mang ý nghĩa | Thích hợp cho |
+| Type | Meaning | Appropriate For |
 |---|---|---|
-| `Instant` | Một thời điểm tuyệt đối trên timeline UTC | Thời gian sự kiện, checkpoint theo thời điểm, so thứ tự thời gian |
-| `LocalDate` | Một ngày lịch, không chứa timezone | Khóa ngày nghiệp vụ sau khi đã chọn zone |
-| `LocalDateTime` | Ngày và giờ tại địa phương, không có zone/offset | Dữ liệu giao diện hoặc thời gian địa phương cần thêm quy tắc |
-| `OffsetDateTime` | Ngày giờ kèm offset `+07:00`/`Z` | Parse timestamp có offset từ nguồn |
-| `ZonedDateTime` | Ngày giờ theo vùng có quy tắc timezone | Quy đổi ngày/giờ theo `ZoneId`, xét DST khi có |
-| `ZoneId` | Danh tính timezone và quy tắc chuyển đổi | `Asia/Ho_Chi_Minh`, `Europe/Berlin` |
+| `Instant` | Absolute instant on the UTC timeline | Event timestamps, instant-based checkpoints, chronological ordering |
+| `LocalDate` | Calendar date with no timezone | Business date keys after choosing a zone |
+| `LocalDateTime` | Local date and time with no zone/offset | UI inputs or local wall times needing explicit rules |
+| `OffsetDateTime` | Date-time with offset `+07:00`/`Z` | Parsing source timestamps carrying offsets |
+| `ZonedDateTime` | Date-time in a zone with timezone rules | Converting date/time via `ZoneId`, handling DST where present |
+| `ZoneId` | Timezone identity and conversion rules | `Asia/Ho_Chi_Minh`, `Europe/Berlin` |
 
-Một chuỗi `"2026-11-29T00:05:00"` không tự xác định thời điểm tuyệt đối vì thiếu offset và zone. Nếu gán UTC hoặc `Asia/Ho_Chi_Minh` sẽ cho **hai Instant khác nhau**. Vì vậy không lấy timezone mặc định của máy chạy để đoán.
+A string `"2026-11-29T00:05:00"` does not identify a unique instant because it lacks offset and zone. Interpreting it as UTC vs. `Asia/Ho_Chi_Minh` yields **two different `Instant`s**. Never fall back to the host machine's default timezone to guess.
 
-### Ví dụ đi qua ranh giới ngày ở Việt Nam
+### Example Crossing a Day Boundary in Vietnam
 
 ```java
 import java.time.Instant;
@@ -231,13 +231,13 @@ System.out.println(utcDay); // 2026-11-28
 System.out.println(vnDay);  // 2026-11-29
 ```
 
-Giao dịch **không thay đổi thời điểm**; chỉ thay đổi *cách ánh xạ thời điểm vào ngày lịch*. Nếu chạy báo cáo theo ngày Việt Nam mà dùng `UTC` ở một worker, dữ liệu gần nửa đêm sẽ bị gán sang ngày khác.
+The transaction **did not change instant**; only the *mapping from instant to calendar date* changed. If a Vietnam daily report runs on a worker using `UTC`, near-midnight transactions land on the wrong date.
 
-**Offset không thay thế hoàn toàn timezone:** `+07:00` chỉ là một độ lệch tại một thời điểm; `Asia/Ho_Chi_Minh` định danh vùng có bộ quy tắc theo lịch sử. Với các vùng có DST, cùng `LocalDateTime` có thể mơ hồ (giờ lặp) hoặc không tồn tại (giờ bị nhảy). Khi nguồn không chứa offset, chính sách giải quyết giờ mơ hồ cần được xác nhận chứ không mặc nhiên dùng quy tắc mặc định.
+**Offsets do not fully replace timezones:** `+07:00` is merely an offset at a moment in time; `Asia/Ho_Chi_Minh` identifies a region with historical rules. In DST zones, a `LocalDateTime` can be ambiguous (repeated hour) or nonexistent (skipped hour). When sources omit offsets, resolution rules for ambiguous times must be explicitly confirmed rather than left to defaults.
 
-## 8. Parse thời gian tường minh, không dùng ngày hiện tại để bù lỗi
+## 8. Explicit Time Parsing — Never Patch Errors with Current Time
 
-Khi nguồn có timestamp ISO 8601 kèm `Z` hoặc offset, nên parse thành `Instant` hoặc `OffsetDateTime` theo hợp đồng. Khi nguồn là ngày địa phương `dd/MM/uuuu`, dùng `DateTimeFormatter` với `ResolverStyle.STRICT` để từ chối ngày không có thật:
+When sources provide ISO-8601 timestamps with `Z` or offsets, parse to `Instant` or `OffsetDateTime` per contract. When sources provide local dates like `dd/MM/uuuu`, use `DateTimeFormatter` with `ResolverStyle.STRICT` to reject nonexistent dates:
 
 ```java
 import java.time.format.DateTimeFormatter;
@@ -251,55 +251,55 @@ DateTimeFormatter dateFormat = DateTimeFormatter.ofPattern(
 
 LocalDate valid = LocalDate.parse("29/02/2024", dateFormat);
 // LocalDate.parse("29/02/2025", dateFormat)
-// sẽ ném DateTimeParseException vì ngày không tồn tại.
+// throws DateTimeParseException because that date does not exist.
 ```
 
-Để bảo đảm có thể tính lại kết quả, cần quyết định:
+To guarantee reproducibility, decide:
 
-- Chuỗi không có offset bị từ chối hay gán một `ZoneId` công bố?
-- Nguồn dùng giây epoch (`Instant.ofEpochSecond`) hay mili giây (`ofEpochMilli`)?
-- Có giới hạn năm cho phép, độ chính xác nanosecond hay quy tắc truncate?
-- Event không parse được sẽ vào quarantine, retry hoặc dừng job?
-- Timezone và phiên bản dữ liệu quy tắc giờ (tzdb) thay đổi có làm thay đổi ngày lịch lịch sử không? Nếu cần đối soát qua nhiều năm, lưu thêm metadata phiên bản và/hoặc ngày nghiệp vụ đã xác định theo quy tắc lúc chạy.
+- Are offset-less strings rejected or assigned a published `ZoneId`?
+- Does the source use epoch seconds (`Instant.ofEpochSecond`) or milliseconds (`ofEpochMilli`)?
+- What are the allowed year bounds, nanosecond precision, or truncation rules?
+- Do unparseable events go to quarantine, trigger retries, or halt the job?
+- Could timezone/tzdb updates alter historical calendar dates? For multi-year reconciliation, store rule-version metadata and/or the resolved business date computed at run time.
 
-Không dùng `LocalDate.now()` hay `Instant.now()` để thay một timestamp lỗi trong số liệu cần đối soát: cùng bản ghi đọc lại ngày khác sẽ bị chuyển sang nhóm khác.
+Never substitute `LocalDate.now()` or `Instant.now()` for a malformed timestamp in reconcilable metrics: re-reading the same record on another day would move it into a different group.
 
-## 9. Cửa sổ thời gian và sự kiện đến muộn
+## 9. Time Windows and Late-Arriving Events
 
-Trong batch, thường có một phạm vi hữu hạn; khi đọc xong, ta tính báo cáo của kỳ đã chọn. Trong streaming, dữ liệu đến liên tục, nên cần định nghĩa **cửa sổ thời gian**:
+In batch, scope is typically bounded; once reading finishes, the period's report is computed. In streaming, data arrives continuously, requiring **time windows**:
 
-- **Tumbling window:** các cửa sổ cố định không chồng lên nhau, ví dụ mỗi 5 phút.
-- **Sliding window:** một event có thể thuộc nhiều cửa sổ, ví dụ cửa sổ 1 giờ trượt mỗi 5 phút.
-- **Session window:** nhóm các event theo khoảng ngắt hoạt động với chính sách riêng.
+- **Tumbling window:** fixed non-overlapping windows, e.g., every 5 minutes.
+- **Sliding window:** an event can belong to multiple windows, e.g., 1-hour windows sliding every 5 minutes.
+- **Session window:** groups events separated by inactivity gaps with dedicated rules.
 
-Để định nghĩa chính xác, dùng khoảng **nửa mở** `[start, end)`: chứa thời điểm ở `start` nhưng không chứa `end`. Với hai cửa sổ liên tiếp, một event đúng ranh giới chỉ thuộc một cửa sổ:
+To define boundaries accurately, use **half-open** intervals `[start, end)`: includes `start`, excludes `end`. Across consecutive windows, a boundary event belongs to exactly one window:
 
 ```text
-[10:00, 10:05) → chứa 10:00 và 10:04:59.999...
-[10:05, 10:10) → chứa 10:05, không chứa 10:10
+[10:00, 10:05) → contains 10:00 and 10:04:59.999...
+[10:05, 10:10) → contains 10:05, excludes 10:10
 ```
 
-**Event time** là thời gian sự kiện thực sự diễn ra; **processing time** là thời gian worker xử lý. Một event lúc 10:03 nhưng nhận vào lúc 10:08 phải đi vào cửa sổ nào phụ thuộc hợp đồng. Nếu báo cáo theo event time, nó vẫn thuộc `[10:00, 10:05)`; hệ thống phải quyết định có nhận event đến muộn hay không.
+**Event time** is when the event actually occurred; **processing time** is when a worker handles it. Which window an event at 10:03 arriving at 10:08 enters depends on the contract. Under event-time reporting, it still belongs to `[10:00, 10:05)`; the system must decide whether to accept late events.
 
 ```mermaid
 flowchart TD
-    A[(Event stream)] --> V["Parse thời điểm + kiểm tra trạng thái"]
-    V --> W["Gán window theo eventTime"]
-    W --> S["Cập nhật (sum, count) theo key/window"]
-    S --> K{"Đủ điều kiện phát kết quả?"}
-    K -->|Có| O[(Upsert snapshot / changelog)]
-    K -->|Chưa| B["Tiếp tục giữ state"]
-    V -->|Sai format| Q[(Quarantine)]
-    L["Watermark + chính sách lateness"] --> K
+    A[(Event stream)] --> V["Parse timestamp + validate status"]
+    V --> W["Assign window by eventTime"]
+    W --> S["Update (sum, count) per key/window"]
+    S --> K{"Ready to emit result?"}
+    K -->|Yes| O[(Upsert snapshot / changelog)]
+    K -->|No| B["Retain state"]
+    V -->|Bad format| Q[(Quarantine)]
+    L["Watermark + lateness policy"] --> K
 ```
 
-Watermark mô tả tiến độ event time theo ngữ nghĩa của engine; nó không biến mọi event đến sau thành không thể xử lý. Cần một chính sách cụ thể cho late events: bỏ có đo đếm, cập nhật lại cửa sổ đã phát, đưa vào sink đối soát, hoặc chờ thêm trước khi chốt.
+Watermarks track event-time progress per engine semantics; they do not make subsequent arrivals impossible. Define a concrete late-event policy: drop with counters, update emitted windows, route to a reconciliation sink, or wait longer before finalizing.
 
-Để tái lập kết quả, ghi rõ **cửa sổ được định nghĩa bằng zone nào**, điều kiện phát và cập nhật kết quả, ngưỡng trễ, TTL của state và khóa phiên bản sink.
+For reproducibility, document **which timezone defines windows**, trigger and update conditions, lateness thresholds, state TTL, and sink versioning keys.
 
-## 10. Tổng hợp từng phần: giữ trạng thái đủ thông tin để hợp nhất
+## 10. Partial Aggregation: Retain Sufficient State to Merge
 
-Một công đoạn tổng hợp theo khóa nên giữ **trạng thái** `Stats(sum, count)` thay vì chỉ giữ trung bình đã làm tròn:
+A keyed aggregation stage should maintain **`Stats(sum, count)` state** rather than storing only a rounded average:
 
 \[
 (\mathrm{sum}_1,\mathrm{count}_1)\oplus
@@ -308,36 +308,36 @@ Một công đoạn tổng hợp theo khóa nên giữ **trạng thái** `Stats(
 (\mathrm{sum}_1+\mathrm{sum}_2,\mathrm{count}_1+\mathrm{count}_2).
 \]
 
-Phần tử đơn vị `(0,0)` không làm đổi kết quả. Với số thập phân chính xác và count không tràn, phép merge kết hợp và giao hoán nên không phụ thuộc cách chia partition.
+The identity element `(0,0)` leaves results unchanged. With exact decimals and non-overflowing counts, merging is associative and commutative, independent of partitioning.
 
-**Không lấy trung bình của các trung bình cục bộ.** Ví dụ partition A có một giá trị 100; partition B có ba giá trị `20, 30, 40`. Trung bình A là 100, trung bình B là 30; lấy `(100+30)/2 = 65` là sai. Trung bình toàn bộ là:
+**Never average local averages.** Suppose partition A has one value 100 and partition B has three values `20, 30, 40`. Partition A's average is 100, partition B's is 30; taking `(100+30)/2 = 65` is wrong. The overall average is:
 
 \[
 \frac{100+20+30+40}{4}=47.5.
 \]
 
-Để tính đúng, giữ `sum` và `count` ở từng partition rồi cộng cả hai trước khi chia. Nếu làm tròn trung bình cục bộ trước khi merge, thông tin đã mất và không thể khôi phục chỉ từ giá trị trung bình.
+To compute accurately, keep `sum` and `count` per partition and add both before dividing. Rounding local averages before merging loses information that cannot be recovered from the averages alone.
 
-**Độ chính xác không giải quyết bản ghi trùng.** Với `SUM`, merge cùng một partial hai lần sẽ nhân đôi số liệu. Khi replay, cần nhận diện event, batch hoặc partial đã ghi; `BigDecimal` chỉ đảm bảo phép cộng chính xác trên **các đầu vào được cung cấp**, không bảo đảm tập đầu vào đúng.
+**Arithmetic accuracy does not solve duplicate records.** With `SUM`, merging the same partial twice doubles the numbers. On replay, track event, batch, or partial identities; `BigDecimal` guarantees exact addition over **provided inputs**, not that the input set itself is duplicate-free.
 
-## 11. Java 17 hoàn chỉnh: tính trực tiếp và tính theo hai partition phải trùng nhau
+## 11. Complete Java 17 Example: Direct vs. Two-Partition Computation Must Match
 
-Ví dụ dưới đây cho hai partition chứa một số giao dịch quanh mốc **17:00 UTC**, tức 00:00 ngày hôm sau theo `Asia/Ho_Chi_Minh` ở các ngày trong ví dụ. Chúng ta tính **tổng USD, count và average theo ngày Việt Nam và customerId**.
+The example below places transactions across two partitions around **17:00 UTC**, which is 00:00 the next day in `Asia/Ho_Chi_Minh` on those dates. We compute **USD sum, count, and average by Vietnam local date and customerId**.
 
-### Dữ liệu mẫu
+### Sample Data
 
-| Event | customerId | Status | Amount USD | eventTime UTC | Ngày Việt Nam | Tính vào báo cáo? |
+| Event | customerId | Status | Amount USD | eventTime UTC | Vietnam Date | Included in Report? |
 |---|---|---|---:|---|---|---|
-| `e-01` | `c-01` | PAID | 100.10 | `2026-11-28T16:55:00Z` | 28/11 | Có |
-| `e-02` | `c-01` | PAID | 0.20 | `2026-11-28T17:05:00Z` | 29/11 | Có |
-| `e-03` | `c-02` | PAID | 50.00 | `2026-11-28T18:00:00Z` | 29/11 | Có |
-| `e-04` | `c-01` | PAID | 0.30 | `2026-11-28T17:10:00Z` | 29/11 | Có |
-| `e-05` | `c-01` | PENDING | 999.99 | `2026-11-28T19:00:00Z` | 29/11 | Không |
-| `e-06` | `c-02` | PAID | 70.10 | `2026-11-29T16:59:00Z` | 29/11 | Có |
+| `e-01` | `c-01` | PAID | 100.10 | `2026-11-28T16:55:00Z` | Nov 28 | Yes |
+| `e-02` | `c-01` | PAID | 0.20 | `2026-11-28T17:05:00Z` | Nov 29 | Yes |
+| `e-03` | `c-02` | PAID | 50.00 | `2026-11-28T18:00:00Z` | Nov 29 | Yes |
+| `e-04` | `c-01` | PAID | 0.30 | `2026-11-28T17:10:00Z` | Nov 29 | Yes |
+| `e-05` | `c-01` | PENDING | 999.99 | `2026-11-28T19:00:00Z` | Nov 29 | No |
+| `e-06` | `c-02` | PAID | 70.10 | `2026-11-29T16:59:00Z` | Nov 29 | Yes |
 
-Hợp đồng ví dụ: mọi bản ghi đều được **validate trước khi lọc theo trạng thái**, `eventId` là duy nhất trên hai partition, cùng đơn vị USD, khóa `(day, customerId)` được tính từ `Instant` theo zone cố định. Khi đầu vào sai, ví dụ ném lỗi để dừng xử lý; sản phẩm thực có thể chuyển lỗi sang quarantine tùy chính sách.
+Example contract: every record is **validated before status filtering**, `eventId` is unique across both partitions, all amounts are USD, and key `(day, customerId)` is derived from `Instant` in a fixed zone. On bad input, the example throws to halt; production code may route errors to quarantine per policy.
 
-Lưu chương trình sau thành `StableNumbersAndTimeExample.java` và chạy bằng Java 17:
+Save as `StableNumbersAndTimeExample.java` and run on Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -406,7 +406,7 @@ public class StableNumbersAndTimeExample {
     private static final ZoneId BUSINESS_ZONE =
         ZoneId.of("Asia/Ho_Chi_Minh");
 
-    // Đúng hai chữ số thập phân, tối đa 12 chữ số nguyên, không âm.
+    // Exact two fractional digits, up to 12 integer digits, non-negative.
     private static final Pattern AMOUNT_FORMAT =
         Pattern.compile("(?:0|[1-9][0-9]{0,11})\\.[0-9]{2}");
 
@@ -451,9 +451,9 @@ public class StableNumbersAndTimeExample {
     static Map<Key, Stats> partial(List<RawEvent> source) {
         Map<Key, Stats> result = new HashMap<>();
         for (RawEvent raw : source) {
-            Event event = parse(raw); // Mọi dòng phải được kiểm tra.
+            Event event = parse(raw); // Every row must be validated.
             if (event.status() != Status.PAID) {
-                continue; // Không thuộc doanh thu PAID.
+                continue; // Excluded from PAID revenue.
             }
             LocalDate day = event.eventTime()
                 .atZone(BUSINESS_ZONE)
@@ -537,7 +537,7 @@ public class StableNumbersAndTimeExample {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 2026-11-28|c-01|100.10|1|100.10
@@ -546,217 +546,217 @@ public class StableNumbersAndTimeExample {
 Reconciled: true
 ```
 
-### Những điểm khiến ví dụ có thể đối soát
+### What Makes This Example Reconcilable
 
-1. `BigDecimal` được tạo từ chuỗi đã kiểm chứng **đúng hai chữ số thập phân**, không phụ thuộc locale của máy chạy.
-2. `Instant` và `ZoneId.of("Asia/Ho_Chi_Minh")` được dùng tường minh; ngày 29/11 nhận đúng giao dịch 17:05 UTC của ngày 28/11.
-3. `Status` được parse trước khi lọc `PAID`. Nếu một dòng `PENDING` có amount/time lỗi, ví dụ vẫn báo lỗi thay vì bỏ qua validation.
-4. `Stats(sum,count)` được hợp nhất theo khóa `(LocalDate, customerId)`; tính `AVG` và rounding **sau cùng**.
-5. `Math.addExact` tránh âm thầm tràn `long` của count.
-6. `TreeMap` tạo thứ tự hàng xác định; `toPlainString()` tạo biểu diễn số dạng thập phân thông thường không dùng ký pháp khoa học.
-7. Kết quả partial merge được so với cả **cách tính trực tiếp** và **ba dòng kết quả mong đợi độc lập**. Chỉ so hai phiên bản của cùng một đoạn code chưa đủ để phát hiện một quy tắc sai được cả hai bên dùng chung.
+1. `BigDecimal` is constructed from strings verified to have **exactly two decimal digits**, independent of host locale.
+2. `Instant` and `ZoneId.of("Asia/Ho_Chi_Minh")` are explicit; Nov 29 receives the Nov 28 17:05 UTC transaction accurately.
+3. `Status` is parsed before filtering `PAID`. If a `PENDING` row has bad amount/time, the code flags the error instead of skipping validation.
+4. `Stats(sum,count)` is merged by `(LocalDate, customerId)`; `AVG` and rounding happen **at the end**.
+5. `Math.addExact` prevents silent `long` count overflow.
+6. `TreeMap` gives deterministic row order; `toPlainString()` produces standard decimal strings without scientific notation.
+7. Partial-merge results are checked against both **direct computation** and **three independent expected lines**. Comparing only two implementations of the same shared bug would miss a common flawed rule.
 
-**Giới hạn có chủ đích:** demo giả định sáu `eventId` là duy nhất. Nó không triển khai dedup, checkpoint, xử lý lỗi từng bản ghi hay chính sách hồ sơ khách hàng thay đổi; pipeline thực cần thêm các công đoạn đó theo hợp đồng. Không lấy `Reconciled: true` của ví dụ nhỏ để khẳng định mọi partition hoặc nguồn production đã đúng.
+**Deliberate limitations:** the demo assumes six unique `eventId`s. It does not implement dedup, checkpoints, per-record error routing, or slowly changing customer profiles; real pipelines add those stages per contract. Never treat `Reconciled: true` on a small sample as proof that all production partitions or sources are correct.
 
-## 12. Đối soát số liệu theo từng ranh giới pipeline
+## 12. Reconciling Metrics Across Every Pipeline Boundary
 
-Để kiểm chứng đầy đủ, không chỉ so `SUM` cuối; cần đối soát cả **tập bản ghi đóng góp** và **khóa nhóm**.
+To verify thoroughly, compare more than the final `SUM`; reconcile **contributing record sets** and **group keys**.
 
-Một chuỗi metric có ý nghĩa:
+A meaningful metric chain:
 
-| Ranh giới | Metric hoặc phép đối soát |
+| Boundary | Metric or Reconciliation Check |
 |---|---|
-| Đọc nguồn | `recordsRead`, `bytesRead`, danh tính snapshot/file/offset |
-| Validate | `recordsRead = recordsAccepted + recordsRejected` |
-| Dedup nếu có | `recordsAccepted = recordsUnique + recordsDuplicate`, trong cùng phạm vi |
-| Lọc trạng thái | `recordsUnique = recordsPaid + recordsNotPaid` nếu phân loại đầy đủ |
-| Nhóm/sum | Tổng `count` qua các nhóm bằng `recordsPaid` khi mỗi payment thuộc đúng một nhóm |
-| Ngày/khóa | Tổng số bản ghi và sum cho mỗi `(businessDay, customerId)` |
-| Sink | Số bản ghi/changelog ghi thành công, version và checkpoint commit |
+| Source read | `recordsRead`, `bytesRead`, snapshot/file/offset identity |
+| Validation | `recordsRead = recordsAccepted + recordsRejected` |
+| Dedup (if applicable) | `recordsAccepted = recordsUnique + recordsDuplicate`, within same scope |
+| Status filter | `recordsUnique = recordsPaid + recordsNotPaid` when classification is exhaustive |
+| Group/sum | Sum of `count` across groups equals `recordsPaid` when each payment belongs to one group |
+| Date/key | Record count and sum for each `(businessDay, customerId)` |
+| Sink | Successfully written rows/changelogs, version, and checkpoint commit |
 
-Trong ví dụ mục 11 không có lỗi/dedup: `recordsRead=6`, `recordsPaid=5`, `recordsNotPaid=1`. Tổng `count` của ba nhóm là `1+2+2=5`. Tổng USD trên mọi nhóm là `100.10 + 0.50 + 120.10 = 220.70`; **không** cộng giao dịch `PENDING=999.99`.
+In the section 11 example (no errors/dedup): `recordsRead=6`, `recordsPaid=5`, `recordsNotPaid=1`. Sum of `count` across the three groups is `1+2+2=5`. Total USD across all groups is `100.10 + 0.50 + 120.10 = 220.70`; **excluding** `PENDING=999.99`.
 
-Nếu sau join một-nhiều, một payment có thể sinh nhiều hàng, không còn phép đối soát “mỗi record đầu vào tạo đúng một record đầu ra”. Khi đó phải đếm theo **đơn vị nghiệp vụ** (payment ID) và thiết kế lại công thức phù hợp cardinality.
+If a one-to-many join expands one payment into multiple rows, the "one input record yields one output record" check no longer applies. Count by **business entity unit** (payment ID) and adapt reconciliation equations to the join cardinality.
 
-### Đối soát theo khóa quan trọng hơn so tổng toàn cục
+### Per-Key Reconciliation Matters More Than Global Totals
 
-Hai nhóm có thể cùng bị sai theo chiều ngược nhau (một nhóm thừa 100, nhóm khác thiếu 100), trong khi tổng toàn bộ vẫn đúng. Do đó cần so `sum`, `count`, `currency`, `businessDay` và `customerId` của **từng nhóm**, ngoài tổng chung.
+Two groups can have offsetting errors (+100 in one, -100 in another) while the global total still looks right. Therefore, compare `sum`, `count`, `currency`, `businessDay`, and `customerId` **for every group**, in addition to the overall sum.
 
-### Canonical output và checksum
+### Canonical Output and Checksums
 
-Muốn đối chiếu hai file xuất, có thể chuẩn hóa:
+To compare two output files, standardize:
 
-1. Thứ tự khóa: `businessDay ASC, customerId ASC`.
-2. Ngày: ISO `yyyy-MM-dd`.
-3. Số: đúng scale, dấu chấm thập phân, không dấu nhóm nghìn; `BigDecimal.toPlainString()`.
-4. Encoding và newline: chẳng hạn UTF-8 với `\n`.
-5. Schema/rule version và cột tùy chọn: cố định đầy đủ, không dựa vào thứ tự `HashMap`.
+1. Key order: `businessDay ASC, customerId ASC`.
+2. Dates: ISO `yyyy-MM-dd`.
+3. Numbers: exact scale, decimal dot, no thousands separators; `BigDecimal.toPlainString()`.
+4. Encoding and newlines: e.g., UTF-8 with `\n`.
+5. Schema/rule version and optional columns: fully fixed, never relying on `HashMap` iteration order.
 
-Sau đó mới tính checksum (ví dụ SHA-256) trên **byte chuẩn** để phát hiện hai tệp có giống hệt hay không. Hash là một tín hiệu toàn vẹn tiện lợi, nhưng không thay thế phép so theo khóa để tìm nguyên nhân sai lệch và không tự chứng minh tính đúng nghiệp vụ.
+Only then compute a checksum (e.g., SHA-256) over **canonical bytes** to detect byte-level differences. A hash is a convenient integrity check, not a substitute for per-key comparison to diagnose discrepancies or proof of business correctness.
 
-## 13. Nguyên nhân làm hai lần chạy cùng dữ liệu cho kết quả khác nhau
+## 13. Why Two Runs on the Same Data Can Produce Different Results
 
-| Nguyên nhân | Sai lệch thường thấy | Cách phòng ngừa |
+| Root Cause | Typical Discrepancy | Prevention |
 |---|---|---|
-| Dùng `double` để cộng tiền | Chênh lệch chữ số cuối, phụ thuộc cách nhóm phép cộng | `BigDecimal`/minor units, kiểm soát rounding |
-| Làm tròn từng partial thay vì sau merge | Tổng hoặc average thay đổi theo số partition | Giữ trạng thái có đủ precision, finalize một lần |
-| Dùng locale mặc định để parse | `1.234,50` có thể được hiểu khác | Cố định định dạng và locale |
-| Dùng timezone mặc định | Bản ghi gần nửa đêm sang ngày khác | `ZoneId` và event time cố định |
-| Dùng `now()` cho dữ liệu lỗi | Replay ngày khác tạo khóa khác | Từ chối hoặc xử lý lỗi có chủ đích |
-| Dữ liệu trùng/retry | Tổng và count bị nhân đôi | Event ID, partial ID, idempotency/checkpoint |
-| Join với dữ liệu tham chiếu thay đổi | Khách hàng chuyển vùng/tier | Snapshot, as-of join, version |
-| Không xử lý bản ghi điều chỉnh | Tổng lịch sử khác snapshot hiện tại | Mô hình update/retraction và state |
-| So `BigDecimal.equals` khác scale | Cảnh báo chênh lệch giả | Chuẩn hóa scale hoặc so `compareTo` theo hợp đồng |
-| Không định nghĩa thứ tự file | Checksum khác dù tập hàng giống nhau | Canonical sort, encoding và newline |
-| Chạy song song mà collector/state không an toàn | Mất cập nhật hoặc race condition | Reduction đúng tính kết hợp và quản lý state an toàn |
-| Đọc snapshot khác nhau | Khác bộ giao dịch hoặc phiên bản | Ghi source snapshot/watermark/offset range |
+| Using `double` for money sums | Trailing-digit drift, depends on addition grouping | `BigDecimal`/minor units, controlled rounding |
+| Rounding partials instead of after merge | Total or average shifts with partition count | Keep full-precision state, finalize once |
+| Parsing with default locale | `1.234,50` interpreted differently | Lock format and locale |
+| Using default timezone | Near-midnight records shift days | Explicit `ZoneId` and event time |
+| Substituting `now()` on bad records | Replaying on another day changes keys | Reject or handle errors explicitly |
+| Duplicates/retries | Totals and counts doubled | Event IDs, partial IDs, idempotency/checkpoints |
+| Joining mutable reference data | Customers changed region/tier | Snapshots, as-of joins, versions |
+| Mishandling correction events | Historical sum diverges from current snapshot | Retraction/update state model |
+| Comparing `BigDecimal.equals` across scales | False mismatch alerts | Normalize scale or use `compareTo` per contract |
+| Undefined output row order | Checksums differ on identical row sets | Canonical sort, encoding, and newlines |
+| Unsafe parallel collector/state | Lost updates or race conditions | Associative reduction and thread-safe state |
+| Reading different snapshots | Different transaction sets or versions | Record source snapshot/watermark/offset range |
 
-Nếu thấy sai lệch, hãy kiểm tra từ **đầu vào, số bản ghi, khóa, time mapping, phép nhóm, phép cộng, rounding, serialization** theo thứ tự này trước khi chỉ sửa số cuối cho khớp.
+When investigating discrepancies, inspect **inputs, record counts, keys, time mappings, grouping, addition, rounding, and serialization** in that exact order before touching final numbers.
 
-## 14. Batch, streaming và phân tán: cùng một hợp đồng nhưng khác cách giữ trạng thái
+## 14. Batch, Streaming, and Distributed: Same Contract, Different State Management
 
-| Tiêu chí | Batch hữu hạn | Streaming | Phân tán |
+| Criterion | Bounded Batch | Streaming | Distributed |
 |---|---|---|---|
-| Phạm vi đầu vào | File/kỳ báo cáo/snapshot cố định | Offset liên tục, cửa sổ event time | Nhiều partition và worker |
-| Tính toán | Có thể kết thúc rồi finalize | Có thể phát kết quả tạm và cập nhật | Partial aggregation và merge |
-| Trạng thái | Map theo khóa, có thể spill | Keyed/window state, watermark và TTL | State theo partition, checkpoint, rescale |
-| Đối soát | So báo cáo kỳ trước/sau và nguồn gốc | So snapshot có version hoặc changelog theo watermark | So global result với oracle trên mẫu và đối soát từng partition |
-| Lỗi/replay | Chạy lại file/partition | Có thể phát lại cùng event | Task retry có thể gửi lại partial |
-| Rủi ro chính | Thay đổi đầu vào hoặc rule | Dữ liệu trễ, update/retract, sink append trùng | Double-count, thứ tự merge, skew, khác môi trường worker |
+| Input scope | Fixed file/period/snapshot | Continuous offsets, event-time windows | Multiple partitions and workers |
+| Computation | Finishes then finalizes | Emits provisional and updated results | Partial aggregation and merge |
+| State | Keyed maps, spillable | Keyed/window state, watermarks, TTL | Per-partition state, checkpoints, rescaling |
+| Reconciliation | Compare prior/next periods and raw source | Versioned snapshots or watermarked changelogs | Compare global output against sample oracle + per-partition checks |
+| Failures/replays | Rerun file/partition | Can redeliver same events | Task retries can resend partials |
+| Main risks | Changing inputs or rules | Late data, updates/retractions, append duplicates | Double-counting, merge order, skew, host env drift |
 
 ### Batch
 
-Lưu định danh snapshot và khoảng dữ liệu rõ ràng. Nếu chạy lại từ cùng file nhưng một bảng tra cứu bên ngoài đã cập nhật, kết quả không còn dựa trên cùng đầu vào logic. Cần lưu phiên bản dữ liệu tham chiếu hoặc dùng as-of join.
+Record snapshot IDs and data bounds explicitly. Rerunning the same file after an external lookup table changed no longer evaluates the same logical inputs. Store reference versions or use as-of joins.
 
 ### Streaming
 
-Phân biệt **snapshot cuối cho cửa sổ** với **kết quả trung gian đã phát**. Ví dụ trạng thái doanh thu ngày 29/11 có thể là 120 tại 10:00 rồi 150 tại 10:05 khi event trễ được chấp nhận. Một sink append từng bản snapshot mà consumer cộng tất cả các dòng lại sẽ đếm trùng. Thiết kế upsert theo `(customerId, day, version)`, changelog/retraction hoặc sink snapshot thay thế rõ ràng.
+Distinguish **final window snapshots** from **intermediate emissions**. For example, Nov 29 revenue might emit 120 at 10:00 and 150 at 10:05 when a late event is accepted. An append-only sink whose consumers sum all emitted rows will double-count. Design upserts by `(customerId, day, version)`, changelogs/retractions, or explicit snapshot replacement sinks.
 
-### Phân tán
+### Distributed
 
-Mọi worker cần cùng hợp đồng parse/normalize, cùng timezone và cùng phiên bản logic. Partial merge chỉ đúng nếu các phạm vi dữ liệu **không chồng lặp** hoặc có cơ chế chống double-count. Khi số worker thay đổi, thứ tự cộng trên `double` có thể đổi; với `BigDecimal` và count chính xác, kết quả số học ổn định hơn.
+Every worker must share identical parse/normalize contracts, timezones, and logic versions. Partial merging is accurate only when data partitions **do not overlap** or double-counting is prevented. Changing worker counts can alter `double` addition order; with `BigDecimal` and exact counts, numeric outcomes stay far more stable.
 
-**Backpressure:** việc tính đúng không có nghĩa hệ thống xử lý kịp. Giới hạn số bản ghi/chunk, queue, state windows và tốc độ ghi sink; theo dõi lag, watermark, GC, retry và lượng bản ghi lỗi. Không đánh đổi tính đúng bằng cách tự loại event trễ hoặc cắt bớt trạng thái mà không có chính sách dữ liệu.
+**Backpressure:** accurate math does not mean the system keeps up with load. Bound chunk sizes, queues, window state, and sink write rates; monitor lag, watermarks, GC, retries, and error volumes. Never trade away correctness by silently dropping late events or truncating state without a data policy.
 
-## 15. Idempotency, checkpoint và phép điều chỉnh
+## 15. Idempotency, Checkpoints, and Adjustments
 
-Một phép cộng trung gian thường **không idempotent**:
+Intermediate addition is generally **not idempotent**:
 
 \[
 S+P+P\neq S+P
 \]
 
-nếu `P` là một đóng góp khác 0. Khi worker ghi partial rồi gặp timeout trước khi checkpoint, retry có thể gửi cùng `P` lần nữa; nếu sink cộng mọi delta, tổng tăng sai.
+whenever `P` is a non-zero contribution. If a worker writes a partial and times out before checkpointing, a retry may resend `P`; if the sink blindly adds every delta, the total inflates.
 
-Các chiến lược cần cân nhắc:
+Strategies to consider:
 
-- Định danh mỗi event/partial bằng khóa ổn định (ví dụ `eventId` hoặc `(jobId,partitionId,batchId)`) để phát hiện replay.
-- Cùng một checkpoint phải phản ánh tương thích **tiến độ nguồn, trạng thái tích lũy và kết quả ghi sink**. Nếu framework hỗ trợ transaction/atomic commit, khai thác đúng khả năng đó.
-- Với bảng tổng có ý nghĩa **giá trị hiện tại**, dùng upsert theo khóa và version được kiểm soát; tránh phép cộng delta lặp không có idempotency key.
-- Khi có correction, xác định giá trị cũ và giá trị mới; dùng retraction hoặc tái tính dựa trên nguồn sự thật thay vì cộng đè bản mới.
-- Ghi phân biệt `eventTime`, `processedAt` và `calculatedAt`: thời gian xử lý lại không được tự biến thành ngày nghiệp vụ.
+- Identify every event/partial with a deterministic key (e.g., `eventId` or `(jobId,partitionId,batchId)`) to detect replays.
+- A checkpoint must consistently capture **source progress, accumulated state, and sink writes**. Leverage framework transactional/atomic commits where supported.
+- For summary tables representing **current state**, use keyed, version-controlled upserts; avoid unkeyed delta additions without idempotency keys.
+- For corrections, determine old and new values; use retractions or recompute from the source of truth rather than adding the new version on top.
+- Keep `eventTime`, `processedAt`, and `calculatedAt` separate: reprocessing time must never overwrite business date.
 
-Ví dụ một thanh toán `p-01` trước đây là `100.10`, sau đó được sửa thành `90.10`. Nếu state đã chứa đóng góp cũ và count của giao dịch không đổi, phép điều chỉnh cần là:
+Suppose payment `p-01` was `100.10` and is amended to `90.10`. If state holds the old contribution and transaction count stays unchanged, the adjustment must be:
 
 \[
 \mathrm{sum}_{new}=\mathrm{sum}_{old}-100.10+90.10
 \]
 
-chứ không phải cộng thêm `90.10`. Nếu bản ghi đổi ngày hoặc khách hàng, phải trừ khỏi **khóa nhóm cũ** rồi cộng vào **khóa nhóm mới**; chỉ cập nhật một nhóm là sai. Với `MIN/MAX` hoặc percentile, việc đảo một giá trị có thể cần lưu nhiều dữ liệu hơn trạng thái tối giản.
+not adding `90.10`. If the record changes date or customer, subtract from the **old group key** and add to the **new group key**; updating only one group is wrong. For `MIN/MAX` or percentiles, retracting a value may require retaining more history than minimal summary state.
 
-## 16. Kiểm chứng có hệ thống: oracle, tính chất và ca biên
+## 16. Systematic Verification: Oracles, Properties, and Edge Cases
 
-Không chỉ thử một dataset. Nên sử dụng ba tầng kiểm tra:
+Do not test only one dataset. Use three verification layers:
 
-1. **Ví dụ có đáp án độc lập:** tập nhỏ tính tay như mục 11, so đúng tổng, count và ngày nghiệp vụ.
-2. **So nhiều đường xử lý:** tính trực tiếp một lượt và partial+merge; thay đổi cách chia partition, thứ tự merge và số lô.
-3. **Thử tình huống bất thường:** trùng event, late event, thay đổi timezone, thay đổi schema, sai định dạng, update, retry và dữ liệu tham chiếu thay đổi.
+1. **Hand-verified oracle examples:** small datasets computed manually as in section 11, checking sums, counts, and business dates.
+2. **Differential processing paths:** compare single-pass direct calculation against partial+merge; vary partition splits, merge order, and batch sizes.
+3. **Fault and anomaly injection:** duplicates, late events, timezone shifts, schema evolution, bad formats, updates, retries, and changing reference tables.
 
-| Ca kiểm thử | Kỳ vọng |
+| Test Case | Expected Outcome |
 |---|---|
-| Nguồn rỗng | Không phát sinh nhóm giả; không chia cho 0 |
-| `0.10 + 0.20` | `BigDecimal` trả đúng `0.30` |
-| Scale khác nhau `1.0` và `1.00` | So giá trị theo chính sách chuẩn hóa, không báo sai giả |
-| Dữ liệu `0.005` cần scale 2 | Khác biệt round-each và round-final được kiểm chứng đúng theo hợp đồng |
-| Số rất lớn | Không vượt giới hạn schema; phát hiện overflow count |
-| 2026-11-28T16:59:59Z | Ngày Việt Nam 28/11 |
-| 2026-11-28T17:00:00Z | Ngày Việt Nam 29/11 |
-| Ngày 29/02 năm không nhuận | Từ chối |
-| Lọc `PENDING` | Không góp doanh thu; vẫn phải qua validation nếu hợp đồng yêu cầu |
-| Một `paymentId` xuất hiện hai lần | Không cộng hai lần nếu hợp đồng yêu cầu duy nhất |
-| Thay đổi cách chia 1, 2, nhiều partition | Kết quả sum/count/avg giống nhau theo khóa |
-| Partial bị gửi lại sau retry | Không double-count ở merge/sink |
-| Event đến muộn vào cửa sổ cũ | Theo chính sách lateness: cập nhật hoặc tách đối soát rõ |
-| Dữ liệu tham chiếu đổi vùng/tier | Sử dụng snapshot hoặc as-of join đã công bố |
-| HashMap duyệt khác thứ tự | Canonical output vẫn giống do sort khóa |
-| Worker khác locale/timezone mặc định | Không làm thay đổi parse/nhóm khi dùng hợp đồng tường minh |
+| Empty source | No fabricated groups; no division by 0 |
+| `0.10 + 0.20` | `BigDecimal` returns exact `0.30` |
+| Differing scales `1.0` and `1.00` | Compared per normalization policy, no false mismatch |
+| `0.005` needing scale 2 | Round-each vs. round-final difference verified per contract |
+| Very large values | Fit schema bounds; count overflow detected |
+| `2026-11-28T16:59:59Z` | Vietnam date Nov 28 |
+| `2026-11-28T17:00:00Z` | Vietnam date Nov 29 |
+| Feb 29 in non-leap year | Rejected |
+| Filter `PENDING` | Excluded from revenue; still validated if contract requires |
+| Same `paymentId` appears twice | Not double-counted if contract requires uniqueness |
+| Splitting across 1, 2, or many partitions | Identical sum/count/avg per key |
+| Partial resent after retry | Not double-counted at merge/sink |
+| Late event into older window | Handled per lateness policy: updated or separately reconciled |
+| Reference data changes region/tier | Uses published snapshot or as-of join |
+| Different `HashMap` iteration orders | Canonical output identical via key sorting |
+| Workers with different default locale/timezone | Parsing and grouping unaffected under explicit contracts |
 
-### Property-based testing và metamorphic testing
+### Property-Based and Metamorphic Testing
 
-Với tập bản ghi hợp lệ `R`, có thể kiểm tra:
+Given a valid record set `R`, verify:
 
 ```text
 direct(R) == merge(partial(R1), partial(R2), ..., partial(Rp))
 ```
 
-với nhiều cách chia `R = R1 ⊎ R2 ⊎ ... ⊎ Rp` **không chồng lặp**. Nếu phép merge được thiết kế giao hoán, đổi thứ tự các partial phải giữ kết quả. Một partial rỗng phải là phần tử đơn vị. Nếu đảo thứ tự các event hợp lệ không làm thay đổi ngữ nghĩa nghiệp vụ, tổng cuối theo khóa phải giữ nguyên.
+across many **non-overlapping** splits `R = R1 ⊎ R2 ⊎ ... ⊎ Rp`. When merge is commutative, permuting partials preserves the output. An empty partial acts as the identity element. If permuting valid events does not change business semantics, per-key final totals stay identical.
 
-Phải nêu ngoại lệ: **first wins**, chọn top K không có tie-break, làm tròn mỗi bước, window theo arrival order hoặc collector có side effects có thể phụ thuộc thứ tự. Khi đó không được tuyên bố tính bất biến mà không chứng minh.
+Note exceptions explicitly: **first-wins**, untied top-K, per-step rounding, arrival-order windows, or side-effecting collectors can depend on order. Never claim order invariance without proving it.
 
-### So sánh số liệu không nên dựa vào string trước khi chuẩn hóa
+### Do Not Compare Strings Before Normalizing Numbers
 
-`BigDecimal("1.0")` và `BigDecimal("1.00")` bằng nhau về giá trị số nhưng khác chuỗi và scale. Trước khi đối soát file, chuẩn hóa theo cùng quy tắc output. Nếu hệ thống cho phép sai số số thực, so bằng ngưỡng đã thống nhất, không dùng `==` cho mọi đại lượng; cũng không đặt một tolerance lớn tùy tiện để bỏ qua lệch nghiệp vụ.
+`BigDecimal("1.0")` and `BigDecimal("1.00")` have equal numeric value yet different strings and scales. Before comparing files, normalize to the same output rules. If floating-point tolerances apply, compare within agreed thresholds rather than `==` across all metrics; likewise never choose a huge arbitrary tolerance that hides business drift.
 
-## 17. Quản trị phiên bản quy tắc và dấu vết tính toán
+## 17. Rule Version Governance and Calculation Lineage
 
-Để tái lập số liệu sau vài tháng, mỗi kỳ báo cáo nên có đủ metadata:
+To reproduce figures months later, every report run should capture full metadata:
 
-| Metadata | Tác dụng |
+| Metadata | Purpose |
 |---|---|
-| `sourceSnapshotId`, file hash, offset range | Xác định chính xác tập đầu vào |
-| `schemaVersion` | Biết cách đọc/kiểm tra trường |
-| `calculationRuleVersion` | Biết công thức, filter, rounding và giới hạn |
-| `businessZoneId` và timezone rules version nếu cần | Biết cách xác định ngày/cửa sổ |
-| `referenceDataVersion` | Khóa snapshot hoặc as-of join với dữ liệu tham chiếu |
-| `currency`, `precision`, `scale`, `roundingMode` | Phân biệt các quy ước số học |
-| `jobId`, `partitionId`, `checkpointId` | Truy vết retry, hợp nhất partial và khôi phục |
-| `generatedAt` | Biết thời gian tạo báo cáo, **không dùng làm business date** |
-| `recordsRead`, `accepted`, `rejected`, `duplicates` | Đối soát số lượng |
-| Checksum và canonical schema của output | So tính toàn vẹn giữa các lần xuất |
+| `sourceSnapshotId`, file hash, offset range | Pinpoints exact input dataset |
+| `schemaVersion` | Documents field parsing and validation rules |
+| `calculationRuleVersion` | Documents formulas, filters, rounding, and bounds |
+| `businessZoneId` and timezone rules version if needed | Documents date/window resolution |
+| `referenceDataVersion` | Locks snapshot or as-of join reference data |
+| `currency`, `precision`, `scale`, `roundingMode` | Clarifies arithmetic conventions |
+| `jobId`, `partitionId`, `checkpointId` | Traces retries, partial merges, and recovery |
+| `generatedAt` | Records report generation time; **never used as business date** |
+| `recordsRead`, `accepted`, `rejected`, `duplicates` | Count reconciliation |
+| Output checksum and canonical schema | Integrity checks across exports |
 
-**Khi quy tắc thay đổi**, không chỉ sửa code rồi ghi đè báo cáo cũ: lưu phiên bản mới, quyết định có backfill hay không, và nêu rõ kết quả cũ được giữ theo quy tắc cũ hay được tính lại từ cùng nguồn. Nếu input, reference snapshot hoặc timezone rules khác, hai báo cáo có cùng tên kỳ chưa chắc có thể so trực tiếp.
+**When rules change**, never silently edit code and overwrite old reports: save a new version, decide whether to backfill, and state whether historical figures remain under old rules or are recomputed from raw sources. When inputs, reference snapshots, or timezone rules differ, two reports for the same period name may not be directly comparable.
 
-## 18. Quy trình điều tra sai lệch đối soát
+## 18. Discrepancy Investigation Workflow
 
-Khi hai pipeline cho kết quả khác nhau, có thể điều tra theo thứ tự sau:
+When two pipelines produce different numbers, investigate in this order:
 
-1. **Xác nhận phạm vi:** cùng kỳ, timezone, source snapshot, schema và reference version chưa?
-2. **Đối soát số lượng:** `recordsRead`, `rejected`, `duplicates`, `PAID` có khớp không?
-3. **Đối soát khóa:** cùng tập `(day, customerId, currency)` và count từng khóa chưa?
-4. **Đối soát số:** parse, đơn vị, precision/scale và thời điểm rounding có giống nhau không?
-5. **Kiểm tra thời gian:** event time, offset, zone, ranh giới nửa mở, watermark và late events có xử lý như nhau không?
-6. **Kiểm tra join/dedup:** có bản ghi nhân đôi, mất bản ghi, cập nhật cũ ghi đè mới hay khác snapshot không?
-7. **Kiểm tra merge/retry:** partial có bị áp dụng hai lần, state đã checkpoint có cùng với sink không?
-8. **So canonical output:** sắp khóa, chuẩn hóa số/chuỗi/encoding rồi đối chiếu chênh lệch tại từng khóa, không chỉ so tổng toàn bảng.
+1. **Confirm scope:** same period, timezone, source snapshot, schema, and reference version?
+2. **Reconcile counts:** do `recordsRead`, `rejected`, `duplicates`, and `PAID` counts match?
+3. **Reconcile keys:** same `(day, customerId, currency)` key set and per-key counts?
+4. **Reconcile arithmetic:** same parsing, units, precision/scale, and rounding point?
+5. **Inspect time:** same event time, offset, zone, half-open bounds, watermark, and late-event rules?
+6. **Inspect joins/dedup:** duplicated rows, dropped rows, stale overwrites, or snapshot mismatches?
+7. **Inspect merge/retry:** partials applied twice, or checkpointed state out of sync with sink?
+8. **Compare canonical output:** sort keys, normalize numbers/strings/encoding, and diff key by key rather than looking only at grand totals.
 
-Ghi lại **nguyên nhân gốc**, tập bản ghi ảnh hưởng, phiên bản rule và phương án sửa; tránh “điều chỉnh tay” số cuối để che lỗi parse hoặc replay. Trạng thái pipeline báo thành công không đủ chứng minh số liệu đúng.
+Document the **root cause**, affected records, rule version, and remediation plan; never "manually plug" final numbers to hide parse or replay bugs. A green pipeline status alone does not prove numbers are accurate.
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-**Bài 1 — Phân biệt các quy tắc rounding.** Cho ba giá trị `0.005`, `0.005` và `0.015`. Tính tổng khi dùng `HALF_UP` đến hai chữ số trên **từng giá trị trước khi cộng** và khi **cộng chính xác trước rồi mới làm tròn**. Giải thích vì sao hai kết quả không thể được thay thế cho nhau nếu hợp đồng đã chốt.
+**Exercise 1 — Distinguishing rounding rules.** Given three values `0.005`, `0.005`, and `0.015`, compute the sum using `HALF_UP` to two decimal places **per value before adding** versus **summing exact values first and rounding once**. Explain why one cannot replace the other once contracted.
 
-**Bài 2 — Ngày Việt Nam và UTC.** Với các timestamp `2026-11-28T16:59:59Z`, `2026-11-28T17:00:00Z` và `2026-11-28T17:05:00Z`, hãy xác định ngày nghiệp vụ theo `Asia/Ho_Chi_Minh`. Thiết kế phép thử ranh giới ngày và giải thích lỗi nếu một worker dùng timezone mặc định của máy.
+**Exercise 2 — Vietnam dates vs. UTC.** For timestamps `2026-11-28T16:59:59Z`, `2026-11-28T17:00:00Z`, and `2026-11-28T17:05:00Z`, determine business dates in `Asia/Ho_Chi_Minh`. Design boundary tests and explain what breaks if a worker uses the host's default timezone.
 
-**Bài 3 — Java 17 và kiểm chứng.** Mở rộng `StableNumbersAndTimeExample` để tạo một bộ test 1.000 giao dịch hợp lệ, chia thành 1, 2, 5 và 20 partition khác nhau. Đối chiếu theo `Key`, `Stats.sum`, `Stats.count` và `average()`, đồng thời xác nhận canonical output giống nhau.
+**Exercise 3 — Java 17 and verification.** Extend `StableNumbersAndTimeExample` to generate 1,000 valid transactions, split across 1, 2, 5, and 20 partitions. Compare `Key`, `Stats.sum`, `Stats.count`, and `average()`, confirming identical canonical output.
 
-**Bài 4 — Dedupe và retry.** Một `paymentId` xuất hiện ở hai partition; một worker gửi partial thành công rồi retry sau lỗi checkpoint. Hãy chỉ ra hai nguy cơ double-count khác nhau, đề xuất khóa event và partial ID, và xác định metric nào phát hiện chênh lệch.
+**Exercise 4 — Dedup and retries.** A `paymentId` appears in two partitions; one worker sends a partial successfully and retries after a checkpoint failure. Identify two distinct double-counting risks, propose event and partial ID keys, and name metrics that catch mismatches.
 
-**Bài 5 — Bản ghi sửa và cửa sổ thời gian.** Thanh toán 120 USD tại 23:55 ngày 28/11 giờ Việt Nam được sửa còn 100 USD sau khi báo cáo đã phát. Hãy thiết kế retraction, cập nhật count/sum và version sink. Nếu event bị sửa sang ngày 29/11, cần điều chỉnh những nhóm nào?
+**Exercise 5 — Amendments and time windows.** A 120 USD payment at 23:55 on Nov 28 Vietnam time is amended to 100 USD after the report published. Design the retraction, `count/sum` update, and sink version. If the event date changes to Nov 29, which groups must adjust?
 
-**Bài 6 — Truy vết khác biệt giữa batch và streaming.** Batch cuối ngày báo cáo 220.70 USD, stream tạm báo cáo 150.60 USD. Hãy lập kế hoạch đối soát nguồn, watermark, late events, duplicate, filter và trạng thái sink. Không kết luận lỗi chỉ từ chênh lệch tổng, vì stream có thể chưa hoàn tất phạm vi thời gian.
+**Exercise 6 — Tracing batch vs. streaming gaps.** End-of-day batch reports 220.70 USD while live streaming reports 150.60 USD. Build an investigation plan covering source coverage, watermarks, late events, duplicates, filters, and sink state. Do not assume a bug solely from the total gap, as streaming may not yet have completed the full time range.
 
-**Bài 7 — Thiết kế chuẩn đầu ra.** Định nghĩa schema một dòng `businessDay|customerId|currency|sum|count|avg`, thứ tự khóa, scale, encoding, newline và metadata rule version. Viết test tạo cùng kết quả từ hai `HashMap` có thứ tự chèn khác nhau nhưng xuất cùng canonical bytes.
+**Exercise 7 — Canonical output design.** Define a single-line schema `businessDay|customerId|currency|sum|count|avg`, key sort order, scale, encoding, newlines, and rule version metadata. Write a test verifying two `HashMap`s with different insertion orders emit identical canonical bytes.
 
-### Ghi nhớ
+### Key Takeaways
 
-**Đối soát được kết quả bắt đầu từ quy tắc tính toán ổn định, không phải từ thao tác so hai tổng cuối.** Cố định kiểu số, đơn vị, precision/scale, thời điểm làm tròn, timezone, khóa nhóm, phạm vi và phiên bản dữ liệu; dùng trạng thái `(sum,count)` đủ thông tin để merge. Kiểm tra cả bản ghi đóng góp, số lượng, nhóm, bản ghi lỗi và trạng thái replay để cùng đầu vào hợp lệ cho cùng kết quả trong batch, streaming và xử lý phân tán.
+**Reconcilable outputs start with stable calculation rules, not with comparing two grand totals at the end.** Lock numeric types, units, precision/scale, rounding points, timezones, group keys, scopes, and data versions; maintain `(sum,count)` state sufficient for merging. Verify contributing records, counts, groups, error records, and replay state so identical valid inputs yield identical results across batch, streaming, and distributed processing.

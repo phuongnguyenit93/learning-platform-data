@@ -1,74 +1,74 @@
-# Quản lý project-scoped repositories và clusters
+# Managing Project-Scoped Repositories and Clusters
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Khi nhiều nhóm dùng chung Argo CD, quản trị viên có thể muốn mỗi nhóm tự quản lý kết nối repository hoặc cluster trong phạm vi AppProject của mình. Project-scoped registration cung cấp khả năng đó thông qua field `project` của repository/cluster đã đăng ký.
+When multiple teams share Argo CD, administrators may want each team to self-manage repository or cluster connections within its own AppProject scope. Project-scoped registration provides this capability via the `project` field on registered repositories and clusters.
 
-Bài học thuộc chương AppProject của DEVOPS_ARGO_CD. Nội dung giúp bạn phân biệt ba lớp: ai được quản lý entry kết nối trong Argo CD, Application được sử dụng nguồn/đích nào, và credential thực tế có quyền gì ở Git hoặc Kubernetes. Bạn cũng sẽ kiểm tra quyền phát sinh ngầm từ scoped registration, thay vì chỉ đọc danh sách `sourceRepos` và `destinations` trong YAML.
+This lesson belongs to the AppProject chapter of DEVOPS_ARGO_CD. It helps you distinguish three layers: who can manage connection entries in Argo CD, which sources/destinations Applications can use, and what permissions the actual credentials hold in Git or Kubernetes. You will also inspect implicit permissions arising from scoped registrations, rather than only reading `sourceRepos` and `destinations` lists in YAML.
 
-Tình huống minh họa:
+Illustrative scenario:
 
 ~~~text
-Argo CD dùng chung
+Shared Argo CD
 ├── AppProject team-a
-│   ├── Repository A gắn project team-a
-│   └── Cluster entry A gắn project team-a
+│   ├── Repository A scoped to project team-a
+│   └── Cluster entry A scoped to project team-a
 └── AppProject team-b
-    ├── Repository B gắn project team-b
-    └── Quy tắc sử dụng destination riêng
+    ├── Repository B scoped to project team-b
+    └── Separate destination usage rules
 ~~~
 
-`team-a` là tên AppProject, không phải namespace cài Argo CD, Kubernetes context hay organization Git. Gắn một kết nối với project không tạo một Git server hoặc cluster vật lý mới.
+`team-a` is the AppProject name, not the Argo CD installation namespace, Kubernetes context, or Git organization. Attaching a connection to a project does not create a new Git server or physical cluster.
 
-## 1. Registration, policy và quyền backend là ba lớp
+## 1. Registration, policy, and backend permissions are three layers
 
-| Lớp | Ví dụ | Câu hỏi trả lời |
+| Layer | Examples | Question answered |
 | --- | --- | --- |
-| Entry kết nối trong Argo CD | Repository Secret, cluster Secret, field `project` | Kết nối nào thuộc phạm vi quản lý project? |
-| Policy sử dụng của Application | Project hiệu lực, source/destination/resource rules | Application thuộc project được lấy gì và triển khai đi đâu? |
-| Quyền ở hệ thống đích | Git token, SSH key, Kubernetes ServiceAccount/IAM | Khi gọi API, credential thực sự đọc/ghi được gì? |
+| Connection entry in Argo CD | Repository Secret, cluster Secret, `project` field | Which connections belong to the project's management scope? |
+| Application usage policy | Effective project, source/destination/resource rules | What can Applications in the project pull from and deploy to? |
+| Permissions at target system | Git token, SSH key, Kubernetes ServiceAccount/IAM | When calling APIs, what can the credentials actually read/write? |
 
-Ví dụ, người được phép cập nhật cluster entry của `team-a` có thể thay endpoint hoặc credential trong phạm vi RBAC được cấp. Quyền đó khác với quyền sync Application và khác quyền quản trị Kubernetes cluster.
+For example, someone allowed to update a `team-a` cluster entry can change the endpoint or credentials within their granted RBAC scope. That permission differs from syncing Applications and from administering the Kubernetes cluster.
 
-Tương tự, credential đọc Git chỉ đọc được tập repository mà Git provider cho phép. Field `project: team-a` không tự làm token Git mạnh lên hoặc giảm quyền token tại provider.
+Similarly, a Git read credential can read only the repositories the Git provider permits. Setting `project: team-a` does not make a Git token stronger or reduce its permissions at the provider.
 
-### 1.1. Entry không gắn project là unscoped
+### 1.1. Entries without a project are unscoped
 
-Ví dụ repository registration không có `project` là một entry dùng chung theo cơ chế Argo CD. Các Application/project còn phải thỏa policy liên quan mới dùng được; “unscoped” không có nghĩa mọi Application luôn được deploy từ nguồn đó.
+For example, a repository registration without `project` is a shared entry under Argo CD's model. Applications/projects must still satisfy relevant policies to use it; "unscoped" does not mean every Application can always deploy from that source.
 
-Entry gắn `project` được quản lý theo phạm vi project tương ứng. Tính năng này phục vụ self-service khi RBAC đã được cấu hình phù hợp. [Argo CD Project-scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
+Entries with `project` set are managed within the corresponding project scope. This feature supports self-service when RBAC is properly configured. [Argo CD Project-scoped Repositories and Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
 
-### 1.2. Có quyền nhìn entry không đồng nghĩa có quyền deploy
+### 1.2. Permission to view an entry does not mean permission to deploy
 
-Một người có thể được xem repository/cluster entry để chẩn đoán mà không có quyền tạo hoặc sync Application. Ngược lại, một tài khoản sync có thể không có quyền cập nhật credential.
+Someone may be allowed to view repository/cluster entries for diagnostics without having permission to create or sync Applications. Conversely, a sync account may lack permission to update credentials.
 
-Khi kiểm thử, dùng đúng danh tính của nhóm. Kết quả từ tài khoản admin không chứng minh rằng user project đã được giới hạn đúng.
+When testing, use the team's actual identity. Results from an admin account do not prove that project users are properly restricted.
 
-## 2. Khai báo project-scoped repository
+## 2. Declaring a project-scoped repository
 
-### 2.1. Qua CLI
+### 2.1. Via CLI
 
-Ví dụ đăng ký một repository Git:
+Example registering a Git repository:
 
 ~~~powershell
 argocd repo add https://git.example.com/team-a/deployments.git --type git --project team-a --argocd-context shared-cd
 ~~~
 
-Với repository private, bổ sung cơ chế xác thực phù hợp bằng quy trình credential của môi trường. Cờ `--project` xác định project của registration; `--name` chỉ là tên entry khi loại repository yêu cầu hoặc cho phép, không thay cho URL và project.
+For private repositories, add an appropriate authentication mechanism following your environment's credential workflow. The `--project` flag sets the registration's project; `--name` is only an entry name when required or allowed by the repository type, and does not replace URL and project.
 
-Ví dụ Helm repository:
+Example Helm repository:
 
 ~~~powershell
 argocd repo add https://charts.example.com/team-a --type helm --name team-a-charts --project team-a --argocd-context shared-cd
 ~~~
 
-CLI hỗ trợ `--project` cho repository; cách cấu hình Git/Helm/OCI và credential còn phụ thuộc loại nguồn. [Tham chiếu argocd repo add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_add/).
+The CLI supports `--project` for repositories; configuring Git/Helm/OCI and credentials also depends on the source type. [argocd repo add reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_repo_add/).
 
-Không dùng `--upsert` để ghi đè một entry đang phục vụ nhóm khác chỉ vì cùng URL hoặc tên hiển thị. Đọc scope và nguồn sở hữu trước khi cập nhật.
+Do not use `--upsert` to overwrite an entry serving another team just because it shares a URL or display name. Inspect the scope and owning source before updating.
 
-### 2.2. Qua Secret khai báo
+### 2.2. Via declarative Secret
 
-Mẫu cấu trúc Git repository registration:
+Sample Git repository registration structure:
 
 ~~~yaml
 apiVersion: v1
@@ -88,77 +88,77 @@ stringData:
   password: REPLACE_FROM_APPROVED_SECRET_SOURCE
 ~~~
 
-Các giá trị credential là placeholder. Nạp bí mật bằng cơ chế secret được môi trường sử dụng; không commit token rõ vào Git chỉ vì manifest mang `kind: Secret`.
+Credential values are placeholders. Inject secrets through the secret mechanism used in your environment; do not commit plaintext tokens to Git just because the manifest has `kind: Secret`.
 
-Những điểm cấu trúc cần kiểm tra:
+Structural points to verify:
 
-- Secret nằm trong namespace Argo CD quan sát cấu hình, thường là `argocd`.
-- Label phân loại là `argocd.argoproj.io/secret-type: repository`.
-- Field scope là `stringData.project` khi viết manifest; sau lưu, giá trị nằm ở `data.project` dưới dạng base64.
-- `metadata.namespace` của Secret không chọn AppProject.
-- `metadata.name` của Secret không phải URL source mà Application dùng.
+- The Secret sits in the namespace Argo CD watches for configuration, typically `argocd`.
+- The classification label is `argocd.argoproj.io/secret-type: repository`.
+- The scope field is `stringData.project` when authoring the manifest; once stored, the value is base64-encoded under `data.project`.
+- The Secret's `metadata.namespace` does not select the AppProject.
+- The Secret's `metadata.name` is not the source URL used by Applications.
 
-Repository có thể dùng SSH key hoặc cơ chế Git provider khác thay vì username/password. Không trộn nhiều cơ chế xác thực mà không biết credential nào đang được sử dụng.
+A repository may use an SSH key or another Git provider mechanism instead of username/password. Do not mix multiple authentication mechanisms without knowing which credential is being used.
 
-### 2.3. Registration scoped bổ sung source vào project hiệu lực
+### 2.3. Scoped registration adds the source to the effective project
 
-Một điểm quan trọng: repository gắn project không chỉ là credential có nhãn. Trong mã được đối chiếu, khi Argo CD lấy project hiệu lực, URL của repository scoped được ghép vào tập `sourceRepos` trước khi đánh giá.
+An important point: a repository attached to a project is not merely a labeled credential. In the inspected code, when Argo CD retrieves the effective project, URLs of scoped repositories are merged into the `sourceRepos` set before evaluation.
 
-Do đó:
+Therefore:
 
 ~~~yaml
 spec:
   sourceRepos: []
 ~~~
 
-trên AppProject không đủ chứng minh project không có nguồn nào nếu còn repository registration gắn project đó. Đây là cách hỗ trợ self-service: người được cấp quyền đăng ký repository có thể đưa nguồn vào phạm vi sử dụng project mà không trực tiếp sửa danh sách trong AppProject.
+on an AppProject does not prove the project has no sources if repository registrations attached to that project still exist. This is how self-service works: someone authorized to register repositories can bring a source into the project's usable scope without directly editing the list in the AppProject.
 
-Mã xử lý cũng ghép cluster scoped vào destination như phần tiếp theo. [Mã GetAppProjectByName](https://github.com/argoproj/argo-cd/blob/master/util/argo/argo.go).
+The processing code also merges scoped clusters into destinations as covered in the next section. [GetAppProjectByName source code](https://github.com/argoproj/argo-cd/blob/master/util/argo/argo.go).
 
-Hệ quả quản trị:
+Governance implications:
 
-- Quyền create/update repository registration có ảnh hưởng đến ranh giới nguồn.
-- Xóa URL khỏi YAML AppProject chưa chắc thu hồi nguồn nếu scoped registration còn.
-- Inventory phải gồm cả AppProject, scoped entries và cấu hình kế thừa.
-- Không dùng riêng màn hình danh sách source của project làm bằng chứng đầy đủ.
+- Permission to create/update repository registrations affects source boundaries.
+- Removing a URL from AppProject YAML may not revoke the source if a scoped registration remains.
+- Inventories must include AppProjects, scoped entries, and inherited configurations.
+- Do not rely solely on the project's source list view as complete evidence.
 
-Nếu tổ chức muốn chỉ quản trị viên chọn nguồn, không cấp self-service registration rộng rồi kỳ vọng `sourceRepos` trong file cục bộ vẫn là hàng rào độc lập.
+If the organization wants only administrators to choose sources, do not grant broad self-service registration and expect `sourceRepos` in the local file to remain an independent barrier.
 
-### 2.4. Scope của credential không là cấm truy cập mọi bản của URL
+### 2.4. Credential scope is not a global ban on accessing the same URL
 
-Với lookup repository, mã được đối chiếu ưu tiên entry có project phù hợp và có cơ chế fallback sang entry unscoped trong một số đường đọc. Credential template theo URL cũng là đầu vào cần kiểm kê. [Mã repository secret lookup](https://github.com/argoproj/argo-cd/blob/master/util/db/repository_secrets.go).
+During repository lookup, the inspected code prioritizes entries with a matching project and has a fallback mechanism to unscoped entries in certain read paths. URL-based credential templates are also inputs to inventory. [Repository secret lookup source code](https://github.com/argoproj/argo-cd/blob/master/util/db/repository_secrets.go).
 
-Vì vậy câu “repository A scoped cho team-a” cần hiểu đúng: registration đó có phạm vi project, không phải lệnh cấm toàn cục khiến team-b không bao giờ đọc được cùng URL bằng một đường khác.
+Therefore, "Repository A is scoped to team-a" must be understood accurately: that registration is project-scoped, not a global prohibition stopping `team-b` from ever reading the same URL via another path.
 
-Team-b vẫn có thể truy cập một repository public nếu policy cho phép, hoặc dùng credential riêng/unscoped phù hợp. Muốn đánh giá cách ly credential, phải xét toàn bộ registration, template và quyền tại Git provider.
+`team-b` can still access a public repository if its policy permits, or use its own/unscoped credentials if applicable. Evaluating credential isolation requires checking all registrations, templates, and permissions at the Git provider.
 
-Không tự thêm field `project` vào mọi `repo-creds` Secret rồi coi toàn bộ credential template đã trở thành project-scoped. Repository registration và credential template là hai loại cấu hình khác nhau.
+Do not arbitrarily add a `project` field to every `repo-creds` Secret and assume all credential templates have become project-scoped. Repository registrations and credential templates are two different configuration types.
 
-## 3. Khai báo project-scoped cluster
+## 3. Declaring a project-scoped cluster
 
-### 3.1. Qua CLI và quyền trên cluster đích
+### 3.1. Via CLI and permissions on the target cluster
 
-Ví dụ cú pháp:
+Syntax example:
 
 ~~~powershell
 argocd cluster add team-a-target-context --project team-a --name team-a-lab --namespace team-a-lab --service-account team-a-manager --system-namespace argocd-access --argocd-context shared-cd
 ~~~
 
-Lệnh dùng hai ngữ cảnh khác nhau:
+The command uses two different contexts:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `team-a-target-context` | Kubernetes context chọn cluster cần đăng ký |
-| `--argocd-context shared-cd` | Argo CD API server nhận registration |
-| `--project team-a` | AppProject của cluster entry |
-| `--namespace team-a-lab` | Namespace quản lý được khai báo cho entry |
-| `--service-account` / `--system-namespace` | Danh tính Kubernetes đã được chuẩn bị cho quản lý resource |
+| `team-a-target-context` | Kubernetes context selecting the cluster to register |
+| `--argocd-context shared-cd` | Argo CD API server receiving the registration |
+| `--project team-a` | AppProject of the cluster entry |
+| `--namespace team-a-lab` | Managed namespace declared for the entry |
+| `--service-account` / `--system-namespace` | Prepared Kubernetes identity for managing resources |
 
-Chỉ dùng ví dụ này khi ServiceAccount/quyền tương ứng đã được thiết lập và kiểm tra. Nếu không chỉ định ServiceAccount, CLI có thể tạo `argocd-manager` theo quy trình mặc định; không coi thêm `--project` là cách tự động làm quyền Kubernetes hẹp lại. [Tham chiếu argocd cluster add](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/).
+Use this example only when the corresponding ServiceAccount/permissions are already established and verified. If `--service-account` is omitted, the CLI may create `argocd-manager` via its default flow; do not treat adding `--project` as automatically narrowing Kubernetes permissions. [argocd cluster add reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_cluster_add/).
 
-Một người có quyền đăng ký cluster trong Argo CD vẫn cần credential hợp lệ để Argo CD kết nối cluster đó. Quyền Argo CD không tự cấp quyền tại Kubernetes đích.
+Someone authorized to register a cluster in Argo CD still needs valid credentials for Argo CD to connect to that cluster. Argo CD permissions do not automatically grant permissions on the target Kubernetes cluster.
 
-### 3.2. Qua Secret khai báo
+### 3.2. Via declarative Secret
 
 ~~~yaml
 apiVersion: v1
@@ -185,29 +185,29 @@ stringData:
     }
 ~~~
 
-Mẫu cần được điền bằng credential/trust hợp lệ trước khi sử dụng. `config` là JSON nằm trong một giá trị Secret; `namespaces` là chuỗi các namespace phân cách bằng dấu phẩy nếu có nhiều namespace.
+The template must be populated with valid credentials/trust before use. `config` is JSON inside a Secret string value; `namespaces` is a comma-separated string of namespaces when multiple namespaces are specified.
 
-`server` phải là endpoint Argo CD thực sự truy cập được. Kubernetes context là tên local trong kubeconfig của người đăng ký, không phải giá trị thay thế cho server URL trong Application.
+`server` must be an endpoint Argo CD can actually reach. A Kubernetes context is a local name in the registrant's kubeconfig, not a substitute for the server URL in Applications.
 
-Các field `namespaces`, `clusterResources` và `project` có vai trò riêng. Tài liệu declarative setup mô tả giới hạn namespace và việc bật resource cấp cluster khi namespace được giới hạn. [Declarative Cluster Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
+`namespaces`, `clusterResources`, and `project` each have distinct roles. The declarative setup documentation describes namespace restrictions and enabling cluster-scoped resources when namespaces are restricted. [Declarative Cluster Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#clusters).
 
-### 3.3. Destination ngầm: bỏ namespaces có thể mở rộng phạm vi
+### 3.3. Implicit destinations: omitting namespaces can widen the scope
 
-Project-scoped cluster bổ sung destination vào project khi đánh giá:
+A project-scoped cluster adds destinations to the project during evaluation:
 
-| Cluster registration | Destination bổ sung cần dự kiến |
+| Cluster registration | Implicit destination to expect |
 | --- | --- |
-| `project: team-a`, không giới hạn `namespaces` | Server của cluster với namespace `*` |
-| `project: team-a`, `namespaces: team-a-lab` | Server của cluster với namespace `team-a-lab` |
-| Không gắn project | Không được coi là scoped cluster của team-a chỉ vì có tên gần giống |
+| `project: team-a`, `namespaces` unrestricted | Cluster server with namespace `*` |
+| `project: team-a`, `namespaces: team-a-lab` | Cluster server with namespace `team-a-lab` |
+| No project attached | Not treated as a scoped cluster of `team-a` merely because of a similar name |
 
-Những destination ngầm không nhất thiết được ghi trở lại `AppProject.spec.destinations` hoặc hiển thị như entry khai báo trong UI. Vì vậy AppProject có `destinations: []` vẫn có thể cho Application của project triển khai vào cluster scoped.
+These implicit destinations are not necessarily written back to `AppProject.spec.destinations` or shown like explicitly declared entries in the UI. Thus an AppProject with `destinations: []` can still let its Applications deploy to a scoped cluster.
 
-Điều cần kiểm tra không chỉ là “field project đã điền chưa”, mà còn “entry này làm quyền destination hiệu lực rộng đến đâu”.
+What needs checking is not just "is the project field filled in", but also "how wide does this entry make effective destination permissions".
 
-### 3.4. permitOnlyProjectScopedClusters là điều kiện bổ sung
+### 3.4. permitOnlyProjectScopedClusters is an additional condition
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -225,53 +225,53 @@ spec:
       kind: ConfigMap
 ~~~
 
-`permitOnlyProjectScopedClusters: true` yêu cầu destination cluster thuộc tập cluster scoped của project, bên cạnh việc destination phù hợp policy. Nếu không bật, một destination được cho phép bằng cấu hình khác có thể trỏ đến cluster không thuộc project.
+`permitOnlyProjectScopedClusters: true` requires the destination cluster to belong to the project's scoped clusters, in addition to the destination matching policy. Without it enabled, a destination permitted by another configuration could point to a cluster outside the project.
 
-Tài liệu mô tả tùy chọn này như cách giới hạn Application chỉ sync lên cluster thuộc cùng project. [Permit Only Project-scoped Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
+The documentation describes this option as restricting Applications to sync only to clusters belonging to the same project. [Permit Only Project-scoped Clusters](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/#project-scoped-repositories-and-clusters).
 
-Nó không có nghĩa:
+It does not mean:
 
-- Project chỉ được dùng đúng một namespace.
-- Credential Kubernetes đã bị giảm quyền.
-- Resource cấp cluster được tự động cho phép.
-- Hai project có namespace trùng tên sẽ được cách ly ở hạ tầng.
+- The project can only use a single namespace.
+- Kubernetes credentials have had their permissions reduced.
+- Cluster-scoped resources are automatically allowed.
+- Two projects with identically named namespaces are isolated at the infrastructure layer.
 
-Nếu registration không giới hạn `namespaces`, bật `permitOnlyProjectScopedClusters` vẫn có thể cho project dùng nhiều namespace trên chính cluster scoped đó. Cần phối hợp cả scope, namespace, resource policy và quyền API.
+If the registration does not restrict `namespaces`, enabling `permitOnlyProjectScopedClusters` can still allow the project to use multiple namespaces on that scoped cluster. Scope, namespaces, resource policies, and API permissions must all work together.
 
-### 3.5. Không giả định mỗi project là một bản credential độc lập của cùng cluster
+### 3.5. Do not assume each project gets an independent credential copy for the same cluster
 
-Repository và cluster có các cơ chế tra cứu khác nhau. Mã cluster được đối chiếu tra cluster theo server URL; đây không phải cam kết mỗi project có một bản đăng ký/credential riêng cho cùng endpoint.
+Repositories and clusters have different lookup mechanisms. The inspected cluster code looks up clusters by server URL; this is not a guarantee that each project gets its own registration/credentials for the same endpoint.
 
-Đừng tự tạo nhiều cluster Secret cùng `server` cho nhiều project rồi coi đó là mô hình cách ly đã được hỗ trợ và chọn credential chắc chắn theo `Application.spec.project`. Phải kiểm tra khả năng và ràng buộc của phiên bản/cách triển khai. [Mã tra cứu cluster](https://github.com/argoproj/argo-cd/blob/master/util/db/cluster.go).
+Do not create multiple cluster Secrets with the same `server` for different projects and treat that as a supported isolation model that reliably selects credentials by `Application.spec.project`. Check the capabilities and constraints of your version/deployment. [Cluster lookup source code](https://github.com/argoproj/argo-cd/blob/master/util/db/cluster.go).
 
-Với cluster dùng chung, cần thiết kế quản trị registration và giới hạn namespace/credential rõ ràng. Chỉ đổi `name` của entry không tạo một cluster vật lý khác.
+For shared clusters, design registration governance and explicit namespace/credential boundaries. Changing only the entry's `name` does not create a different physical cluster.
 
-## 4. Cấp RBAC cho người quản lý kết nối
+## 4. Granting RBAC to connection maintainers
 
-### 4.1. Đối tượng RBAC khác tên hiển thị
+### 4.1. RBAC objects differ from display names
 
-| Loại entry | Đối tượng RBAC cần hiểu |
+| Entry type | RBAC object to understand |
 | --- | --- |
-| Repository scoped | `<project>/<repository-url>` |
-| Cluster scoped | `<project>/<server-url>` |
-| Cluster unscoped | Server URL, không có prefix project |
-| Application | Tập đối tượng theo cú pháp Application RBAC của môi trường |
+| Scoped repository | `<project>/<repository-url>` |
+| Scoped cluster | `<project>/<server-url>` |
+| Unscoped cluster | Server URL, without project prefix |
+| Application | Object set matching the environment's Application RBAC syntax |
 
-Với cluster:
+For a cluster:
 
 ~~~text
-Đúng loại định danh:
+Correct identifier form:
   team-a/https://api.team-a.example.com:6443
 
-Tên hiển thị không thay thế server URL:
+Display name does not replace server URL:
   team-a-lab
 ~~~
 
-RBAC `clusters` kiểm soát việc quản lý/list entry qua API/UI/CLI. Mã tạo object dùng project và server URL, không dùng logical cluster name. [RBAC clusters resource](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-clusters-resource).
+`clusters` RBAC controls managing/listing entries via API/UI/CLI. The object-building code uses the project and server URL, not the logical cluster name. [RBAC clusters resource](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#the-clusters-resource).
 
-### 4.2. Ví dụ role chỉ quản lý kết nối cần thiết
+### 4.2. Example role to manage only needed connections
 
-Phần role sau có thể hợp nhất vào AppProject `team-a` do quản trị viên quản lý:
+The following role section can be merged into AppProject `team-a` managed by an administrator:
 
 ~~~yaml
 spec:
@@ -288,73 +288,73 @@ spec:
         - p, proj:team-a:connections, clusters, update, team-a/https://api.team-a.example.com:6443, allow
 ~~~
 
-Đây là ví dụ quyền quản lý entry; không cấp quyền xóa hoặc sync Application trong cùng đoạn. Các quyền bổ sung cần được quyết định riêng theo vai trò.
+This is an example of entry management permissions; it does not grant delete or Application sync permissions in the same snippet. Additional permissions should be decided separately by role.
 
-Không thay cả `spec.roles` của project đang có bằng đoạn minh họa. Hợp nhất vào nguồn cấu hình quản trị và kiểm tra role/group thật.
+Do not overwrite an existing project's entire `spec.roles` with this illustrative snippet. Merge it into the managed config source and verify real roles/groups.
 
-Quyền create repository hoặc cluster scoped có thể mở rộng policy sử dụng hiệu lực. Do đó role này cần được xem là quyền quản trị kết nối có ảnh hưởng đến nguồn và đích của project, không chỉ quyền sửa một nhãn vô hại.
+Permission to create scoped repositories or clusters can widen effective usage policies. Therefore, this role should be treated as connection-administration privilege affecting the project's sources and targets, not merely permission to edit a harmless label.
 
-### 4.3. Argo CD RBAC không kiểm soát mọi đường sửa Kubernetes Secret
+### 4.3. Argo CD RBAC does not control every Kubernetes Secret edit path
 
-Nếu một người có quyền Kubernetes trực tiếp để tạo/patch Secret trong namespace cấu hình Argo CD, họ có thể đi vào đường khai báo ngoài API Argo CD. Chỉ kiểm thử CLI RBAC chưa đủ đánh giá quyền đó.
+If someone has direct Kubernetes permissions to create/patch Secrets in the Argo CD configuration namespace, they have a declarative path outside the Argo CD API. Testing CLI RBAC alone does not evaluate that permission.
 
-Cần xem quyền với:
+Check permissions on:
 
-- AppProject và Application CR.
-- Repository/cluster Secrets trong namespace control plane.
-- Nguồn Git/Helm/Kustomize quản lý các cấu hình trên.
-- SSO group, default role và các policy cấp rộng khác.
+- AppProject and Application CRs.
+- Repository/cluster Secrets in the control plane namespace.
+- Git/Helm/Kustomize sources managing the above configurations.
+- SSO groups, default roles, and other broad policies.
 
-Một danh tính có quyền rộng từ role khác có thể vẫn nhìn hoặc sửa entry ngoài project. Kiểm thử tổng quyền thực tế của tài khoản, không chỉ đọc một dòng policy vừa thêm.
+An identity holding broad permissions from another role may still view or edit entries outside the project. Test the account's total effective permissions, not just the single policy line you added.
 
-## 5. Credential, trust và nguồn kế thừa
+## 5. Credentials, trust, and inherited sources
 
-### 5.1. Repo scope không thay quyền Git provider
+### 5.1. Repo scope does not alter Git provider permissions
 
-Gắn repo vào team-a không thu hồi quyền token ở Git provider. Nếu token có thể đọc nhiều repository, phạm vi provider vẫn rộng như vậy. Để thu hẹp credential, phải cấu hình tại provider và kiểm chứng quyền tương ứng.
+Attaching a repo to `team-a` does not revoke token permissions at the Git provider. If the token can read multiple repositories, provider scope remains just as broad. To narrow credentials, configure them at the provider and verify corresponding permissions.
 
-Nếu repository là public, team-b có thể truy cập nội dung bằng cơ chế public nếu project hiệu lực của team-b cho phép. Đây không phải bằng chứng credential scoped của team-a bị dùng chéo.
+If a repository is public, `team-b` can access its content via public access if `team-b`'s effective policy permits it. That is not evidence that `team-a`'s scoped credentials leaked across projects.
 
-Credential template và entry unscoped có thể tạo đường truy cập khác. Tài liệu declarative setup mô tả template theo URL prefix và cách chọn prefix phù hợp, vì vậy cần kiểm kê cả template khi đánh giá. [Repository Credentials](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repository-credentials).
+Credential templates and unscoped entries can also create alternative access paths. Declarative setup documentation describes URL-prefix templates and how matching prefixes are chosen, so templates must also be inventoried during evaluation. [Repository Credentials](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#repository-credentials).
 
-### 5.2. Cluster scope không thay Kubernetes RBAC
+### 5.2. Cluster scope does not alter Kubernetes RBAC
 
-`namespaces` trong registration giới hạn cách Argo CD quản lý/quan sát theo cấu hình. Nó không sửa RoleBinding, ClusterRoleBinding hay IAM của credential tại cluster đích.
+`namespaces` in the registration limits how Argo CD manages/observes according to configuration. It does not edit RoleBindings, ClusterRoleBindings, or IAM of the credentials on the target cluster.
 
-Vì vậy cần hai bằng chứng riêng:
-
-~~~text
-Application bị policy Argo CD chặn ngoài phạm vi
-và
-Credential thực sự không được phép làm các hành động ngoài phạm vi đã thiết kế
-~~~
-
-Kiểm tra quyền API bằng danh tính triển khai được chuẩn bị phù hợp, không xuất token ra log. Quyền đọc discovery, list/watch và quyền tạo/sửa/xóa loại resource có thể cần được xem riêng.
-
-`clusterResources: "false"` khi dùng giới hạn namespaces không tự biến một token cluster-admin thành token namespace-only.
-
-### 5.3. Policy hiệu lực gồm nhiều nguồn
-
-Một bản kê đầy đủ có thể gồm:
+Two separate pieces of evidence are therefore required:
 
 ~~~text
-AppProject khai báo
-+ global project/kế thừa
-+ project-scoped repository registration
-+ project-scoped cluster registration
-+ các điều kiện resource/namespace/permitOnly
-+ RBAC và credential thật
+Applications are blocked by Argo CD policy outside scope
+and
+Credentials are genuinely not permitted to perform out-of-scope actions
 ~~~
 
-Đây không phải phép cộng quyền đơn giản cho mọi rule. Một số điều kiện vẫn có thể từ chối. Mục đích của danh sách là tránh bỏ sót nguồn cấu hình khi giải thích vì sao một Application được hoặc không được sử dụng kết nối.
+Verify API permissions using the prepared deployment identity without printing tokens to logs. Discovery read, list/watch, and create/update/delete permissions per resource type may need separate checks.
 
-## 6. Lưu ý với ApplicationSet
+Setting `clusterResources: "false"` alongside a namespaces restriction does not turn a `cluster-admin` token into a namespace-only token.
 
-Project-scoped repository không tự phù hợp cho mọi Git generator. Nếu ApplicationSet cố định project tương ứng, có thể thiết kế việc dùng registration trong phạm vi đó theo khả năng phiên bản.
+### 5.3. Effective policy comes from multiple sources
 
-Nếu Git generator dùng project được template hóa, tài liệu nêu giới hạn: trường hợp này chỉ dùng repository không scoped cho generator. Cần xác định project đủ sớm để chọn kết nối đúng; không thể coi field `project` luôn được suy ra sau khi đọc nguồn mà nguồn đó lại cần project để được truy cập.
+A complete inventory may consist of:
 
-Ví dụ cần được đánh giá cẩn thận:
+~~~text
+Declared AppProject
++ global project / inheritance
++ project-scoped repository registrations
++ project-scoped cluster registrations
++ resource/namespace/permitOnly conditions
++ RBAC and actual credentials
+~~~
+
+This is not simple permission addition across all rules; some conditions can still deny. The goal of this list is to avoid missing configuration sources when explaining why an Application is or is not permitted to use a connection.
+
+## 6. Notes for ApplicationSet
+
+Project-scoped repositories are not automatically suitable for every Git generator. If an ApplicationSet fixes the corresponding project, using registrations in that scope can be designed according to version capabilities.
+
+If a Git generator uses a templated project, the documentation states a limitation: that case only uses unscoped repositories for the generator. The project must be known early enough to choose the right connection; you cannot assume `project` is always inferred after reading a source that itself requires the project to be accessed.
+
+Example requiring careful evaluation:
 
 ~~~yaml
 spec:
@@ -363,29 +363,29 @@ spec:
       project: '{{.project}}'
 ~~~
 
-Không chuyển một credential nhạy cảm sang unscoped chỉ để làm lỗi generator biến mất mà chưa đánh giá phạm vi sử dụng.
+Do not switch a sensitive credential to unscoped just to make a generator error disappear without evaluating its usage scope.
 
-Với cluster generator, project scope của cluster entry, quyền controller đọc Secret và field được template vào Application là các vấn đề khác nhau. Luôn kiểm tra Application cuối cùng có `spec.project` và destination đúng; việc chọn được một entry không tự chứng minh Application sinh ra được phép sync.
+With cluster generators, a cluster entry's project scope, the controller's permission to read Secrets, and fields templated into Applications are separate issues. Always verify the resulting Application has the right `spec.project` and destination; selecting an entry does not prove the generated Application is allowed to sync.
 
-## 7. Thực hành kiểm tra scope và quyền sử dụng
+## 7. Lab: verifying scope and usage permissions
 
-### 7.1. Phạm vi lab
+### 7.1. Lab scope
 
-Lab giả định đã có:
+The lab assumes the following are ready:
 
-- Argo CD context `shared-cd`, namespace control plane `argocd`.
-- Kubernetes context quản trị control plane `management-lab`.
-- Một cluster đích lab có endpoint và credential đã được quản trị viên chuẩn bị.
-- Namespace đích `team-a-lab` tồn tại.
-- Repository A chứa ConfigMap thử, do bạn kiểm soát.
-- Tài khoản quản trị thiết lập và tài khoản nhóm để kiểm thử RBAC riêng.
-- Không có auto-sync, hook hoặc Force/Replace trong Application lab.
+- Argo CD context `shared-cd`, control plane namespace `argocd`.
+- Control plane administrative Kubernetes context `management-lab`.
+- A lab target cluster whose endpoint and credentials were prepared by an administrator.
+- Target namespace `team-a-lab` exists.
+- Repository A containing a test ConfigMap, under your control.
+- An admin setup account and a team account to test RBAC separately.
+- No auto-sync, hooks, or Force/Replace in lab Applications.
 
-Không cần tạo cluster vật lý mới để đọc bài. Phần đăng ký cần dùng một endpoint lab được phép và không ghi đè entry đang phục vụ môi trường khác.
+No new physical cluster needs to be created to follow this lesson. Registration must use an authorized lab endpoint and must not overwrite entries serving other environments.
 
-Tập thử chỉ dùng ConfigMap. Không dùng namespace chứa dữ liệu thật.
+Testing uses only a ConfigMap. Do not use namespaces holding real data.
 
-### 7.2. Tạo project A có danh sách cục bộ rỗng
+### 7.2. Create project A with empty local lists
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -403,11 +403,11 @@ spec:
       kind: ConfigMap
 ~~~
 
-Tạo file quản trị và apply vào control plane bằng đúng context. Nếu môi trường có global project áp vào project này, ghi lại và loại bỏ nhiễu trong thiết kế lab hoặc giải thích rõ policy kế thừa.
+Create the management file and apply it to the control plane with the right context. If the environment has a global project applying to this project, record it and remove noise in the lab design or explicitly account for inherited policies.
 
-### 7.3. Đăng ký repository và cluster scoped cho A
+### 7.3. Register scoped repository and cluster for A
 
-Repository registration cần có:
+The repository registration must contain:
 
 ~~~yaml
 stringData:
@@ -416,7 +416,7 @@ stringData:
   url: https://git.example.com/lab/scoped-a.git
 ~~~
 
-Cluster registration cần có:
+The cluster registration must contain:
 
 ~~~yaml
 stringData:
@@ -428,17 +428,17 @@ stringData:
   config: REPLACE_WITH_VALID_JSON_AUTH_AND_TLS_CONFIG
 ~~~
 
-Hai đoạn trên là phần dữ liệu minh họa, không phải Secret đầy đủ. Dùng cấu trúc đầy đủ ở phần 2/3 và nạp credential hợp lệ qua cơ chế quản trị của môi trường.
+The two snippets above show illustrative data fields, not complete Secrets. Use the full structures from sections 2/3 and populate valid credentials via your environment's management mechanism.
 
-Sau đăng ký, đọc metadata đã chọn của entry. Không in toàn bộ `Secret.data` vào báo cáo để chứng minh có project.
+After registering, read back selected metadata of the entries. Do not print the full `Secret.data` in reports just to prove `project` is set.
 
-### 7.4. Đọc inventory mà không in credential
+### 7.4. Read inventory without printing credentials
 
-Ví dụ PowerShell phía control plane:
+Control-plane PowerShell example:
 
 ~~~powershell
 $rawEntries = kubectl --context management-lab -n argocd get secrets -l 'argocd.argoproj.io/secret-type in (repository,cluster)' -o json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được connection entries' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read connection entries' }
 
 $entries = $rawEntries | ConvertFrom-Json
 
@@ -470,13 +470,13 @@ $entryInventory = @(
 $entryInventory | Format-Table -AutoSize
 ~~~
 
-Người chạy lệnh này cần quyền đọc Secret và phải được phép quản trị cấu hình. Output chỉ chọn field không phải credential; dữ liệu raw trong phiên vẫn cần được bảo vệ theo quy trình môi trường.
+Anyone running this command needs permission to read Secrets and must be authorized to administer configurations. The output selects only non-credential fields; raw data in the session must still be protected per environment procedures.
 
-Nếu không có quyền đọc Secret, dùng thông tin API/UI đã được cấp và nhờ người quản trị cung cấp inventory metadata phù hợp. Không tăng quyền của tài khoản nhóm chỉ để làm một lệnh chẩn đoán thuận tiện.
+If you lack permission to read Secrets, use authorized API/UI views and ask an administrator to provide appropriate inventory metadata. Do not elevate a team account just for a convenient diagnostic command.
 
-### 7.5. Chứng minh project A sử dụng kết nối của mình
+### 7.5. Prove project A uses its connections
 
-Repository A có `manifests/config.yaml`:
+Repository A has `manifests/config.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -487,7 +487,7 @@ data:
   owner: scoped-lab-a
 ~~~
 
-Không khai báo namespace trên ConfigMap để destination của Application quyết định namespace trong lab.
+Omit `namespace` on the ConfigMap so the Application destination determines the namespace in the lab.
 
 Application:
 
@@ -508,45 +508,45 @@ spec:
     namespace: team-a-lab
 ~~~
 
-Thay URL, SHA và server; apply file quản trị rồi:
+Replace URL, SHA, and server; apply the managed file, then:
 
 ~~~powershell
 argocd app get scoped-a-demo --argocd-context shared-cd --refresh
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Application A' }
+if ($LASTEXITCODE -ne 0) { throw 'Failed to read Application A' }
 
 argocd app sync scoped-a-demo --argocd-context shared-cd --prune=false --dry-run=false
-if ($LASTEXITCODE -ne 0) { throw 'Sync A thất bại; đọc condition theo lớp' }
+if ($LASTEXITCODE -ne 0) { throw 'Sync A failed; inspect condition by layer' }
 ~~~
 
-Đọc marker bằng Kubernetes context đích đã được xác định. Ghi lại:
+Inspect the marker using the designated target Kubernetes context. Record:
 
-- Project CR vẫn có sourceRepos/destinations cục bộ rỗng.
-- Repository và cluster entry đều có project `scoped-lab-a`.
-- Cluster entry chỉ định `team-a-lab`.
-- Application đúng project và sync được ConfigMap ở namespace đó.
+- The project CR still has empty local `sourceRepos`/`destinations`.
+- Both repository and cluster entries carry `project: scoped-lab-a`.
+- The cluster entry specifies `team-a-lab`.
+- The Application has the right project and syncs the ConfigMap into that namespace.
 
-Đây là bằng chứng các entry scoped tham gia policy hiệu lực. Đừng kết luận rằng danh sách rỗng trong CR tương đương khóa toàn bộ nguồn/đích.
+This is evidence that scoped entries participate in the effective policy. Do not conclude that empty lists in the CR equal locking down all sources/destinations.
 
-### 7.6. Thử namespace ngoài danh sách
+### 7.6. Test a namespace outside the list
 
-Tạo Application lab khác dùng cùng nguồn và cluster nhưng destination namespace `team-other-lab`. Không sửa cluster registration sang wildcard để phép thử chạy được.
+Create another lab Application using the same source and cluster, but destination namespace `team-other-lab`. Do not change the cluster registration to a wildcard to make the test pass.
 
-Sau refresh, kiểm tra điều kiện destination không được phép. Thử sync phải bị chặn vì đúng policy, không phải chỉ vì namespace chưa tồn tại hoặc credential không kết nối được.
+After refresh, inspect the condition stating the destination is not permitted. Sync attempts must be blocked for the right policy reason, not merely because the namespace does not exist or credentials cannot connect.
 
-Kiểm tra marker không xuất hiện tại namespace ngoài phạm vi nếu namespace đó được tạo sẵn cho phép thử. Không dùng resource của ứng dụng thật làm đối tượng kiểm tra.
+Verify the marker does not appear in the out-of-scope namespace if that namespace was pre-created for the test. Do not use a real application's resource as a test object.
 
-### 7.7. Thử project B không được dùng cluster của A khi permitOnly bật
+### 7.7. Test that project B cannot use A's cluster when permitOnly is enabled
 
-Để tách lỗi source và destination:
+To separate source and destination errors:
 
-1. Tạo `scoped-lab-b` với `permitOnlyProjectScopedClusters: true`.
-2. Chuẩn bị nguồn B mà project B được phép dùng và truy cập được.
-3. Đặt destination khai báo của B trỏ tới server A và namespace lab phù hợp để phép thử không chỉ thất bại vì thiếu một entry destination.
-4. Không đăng ký cluster A là scoped cluster của B.
-5. Tạo Application B dùng nguồn B và destination A.
-6. Refresh và kiểm tra lý do destination bị từ chối; thử sync không được áp dụng ConfigMap.
+1. Create `scoped-lab-b` with `permitOnlyProjectScopedClusters: true`.
+2. Prepare source B that project B is permitted to use and can access.
+3. Set B's declared destination to server A and an appropriate lab namespace so the test does not fail solely for lacking a destination entry.
+4. Do not register cluster A as a scoped cluster of B.
+5. Create Application B using source B and destination A.
+6. Refresh and inspect why the destination is rejected; sync attempts must not apply the ConfigMap.
 
-Ví dụ phần project B phục vụ kiểm thử:
+Example project B snippet for testing:
 
 ~~~yaml
 spec:
@@ -562,130 +562,130 @@ spec:
       kind: ConfigMap
 ~~~
 
-Điểm thử là destination khai báo có mặt nhưng cluster không thuộc tập scoped của B. Đừng dùng nguồn B không truy cập được rồi coi một lỗi authentication tổng quát là bằng chứng `permitOnlyProjectScopedClusters` hoạt động.
+The test point is that a declared destination exists, yet the cluster is not in B's scoped set. Do not use an unreachable source B and then treat a generic authentication error as proof `permitOnlyProjectScopedClusters` works.
 
-### 7.8. Thử quyền quản lý entry bằng tài khoản nhóm
+### 7.8. Test entry management permissions with a team account
 
-Dùng đúng tài khoản nhóm, kiểm tra:
+Using the team account, verify:
 
-| Thao tác | Kết quả mong muốn theo role đã thiết kế |
+| Action | Expected result under the designed role |
 | --- | --- |
-| Xem entry trong project được cấp | Thành công |
-| Tạo/update entry ở URL/server được cấp | Thành công trong lab |
-| Quản lý entry của project khác | Từ chối |
-| Tạo entry không có project bằng quyền scoped | Từ chối nếu không có quyền khác cấp thêm |
-| Tự sửa AppProject để mở wildcard | Từ chối nếu vai trò không được cấp |
-| Xóa entry khi role chỉ get/create/update | Từ chối |
-| Sync Application khi role chỉ quản lý kết nối | Không tự được cấp |
+| View entries in granted project | Succeeds |
+| Create/update entry at granted URL/server | Succeeds in lab |
+| Manage entries of another project | Denied |
+| Create entry without a project using scoped permissions | Denied if no other permission grants it |
+| Edit AppProject itself to open wildcards | Denied if the role is not granted it |
+| Delete entry when role has only get/create/update | Denied |
+| Sync Application when role only manages connections | Not automatically granted |
 
-Không dùng account admin để kết luận negative test đã đạt. Nếu có quyền từ default role hoặc group khác, ghi nhận tổng quyền đó trước khi diễn giải kết quả.
+Do not use an admin account to conclude negative tests passed. If permissions come from a default role or another group, record those total permissions before interpreting results.
 
-Khi gọi command thử, lưu `$LASTEXITCODE` ngay sau lệnh rồi đọc message để phân biệt RBAC denial với lỗi mạng, TLS hoặc credential.
+When running test commands, save `$LASTEXITCODE` immediately after the command and read the message to distinguish an RBAC denial from network, TLS, or credential errors.
 
-## 8. Vòng đời registration và credential
+## 8. Lifecycle of registrations and credentials
 
-### 8.1. Rotation phải giữ scope
+### 8.1. Rotation must preserve scope
 
-Khi đổi token, SSH key, chứng thư hoặc cơ chế IAM:
+When rotating tokens, SSH keys, certificates, or IAM mechanisms:
 
-1. Xác định entry, project, URL/server và các Application phụ thuộc.
-2. Chuẩn bị credential mới với phạm vi backend đúng.
-3. Cập nhật đúng Secret/API/source quản lý.
-4. Đọc lại metadata để bảo đảm field project/namespaces không mất.
-5. Kiểm tra kết nối, render và thao tác lab/canary phù hợp.
-6. Thu hồi credential cũ theo quy trình hệ thống cung cấp.
+1. Identify the entry, project, URL/server, and dependent Applications.
+2. Prepare new credentials with the right backend scope.
+3. Update the right Secret/API/owning source.
+4. Read back metadata to ensure `project`/`namespaces` fields were not lost.
+5. Verify connectivity, rendering, and suitable lab/canary operations.
+6. Revoke old credentials according to the provisioning system's workflow.
 
-Đừng tạo một entry unscoped tạm bằng credential mới rồi quên gỡ, vì nó có thể tạo fallback ngoài thiết kế.
+Do not create a temporary unscoped entry with the new credentials and forget to remove it, as it may create an unintended fallback.
 
-Token hết hạn và cơ chế cấp lại là vấn đề vận hành thực. Không sao chép một token thời hạn ngắn vào cluster Secret rồi coi registration đã sẵn sàng cho quản lý lâu dài.
+Token expiration and re-issuance are real operational concerns. Do not copy a short-lived token into a cluster Secret and treat the registration as ready for long-term management.
 
-### 8.2. Bỏ registration không đồng nghĩa thu hồi credential tại backend
+### 8.2. Removing a registration does not revoke backend credentials
 
-Xóa repository entry khỏi Argo CD không xóa Git repository và không tự thu hồi token ở Git provider.
+Deleting a repository entry from Argo CD does not delete the Git repository and does not revoke tokens at the Git provider.
 
-Xóa cluster entry không xóa cluster vật lý hoặc workload đã triển khai, cũng không chứng minh ServiceAccount/RoleBinding/credential tại cluster đích đã được gỡ. Nếu bỏ kết nối quá sớm, controller có thể không còn khả năng reconcile hoặc cleanup các Application liên quan.
+Deleting a cluster entry does not delete the physical cluster or deployed workloads, nor does it prove the ServiceAccount/RoleBinding/credentials on the target cluster were removed. If a connection is removed too early, the controller may lose the ability to reconcile or clean up related Applications.
 
-Trước decommission:
+Before decommissioning:
 
-- Kiểm kê Application, ApplicationSet và pipeline phụ thuộc.
-- Quyết định workload được giữ, bàn giao hay xóa.
-- Hoàn tất cleanup cần kết nối khi credential còn hoạt động.
-- Gỡ registration ở đúng scope và nguồn sở hữu.
-- Thu hồi credential/quyền backend theo trách nhiệm riêng.
-- Đối chiếu phần tài nguyên còn lại.
+- Inventory dependent Applications, ApplicationSets, and pipelines.
+- Decide whether workloads are kept, handed over, or deleted.
+- Complete cleanup requiring connectivity while credentials still work.
+- Remove the registration in the right scope and owning source.
+- Revoke backend credentials/permissions per separate responsibility.
+- Reconcile remaining resources.
 
-Không xóa cluster Secret để xử lý một Application đang kẹt finalizer. Việc mất thông tin đích có thể làm thay đổi đường cleanup và để resource ở lại; không phải bằng chứng xóa thành công.
+Do not delete a cluster Secret to deal with an Application stuck on a finalizer. Losing target information can alter the cleanup path and leave resources behind; it is not proof of successful deletion.
 
-### 8.3. Thay project là thay quyền hiệu lực
+### 8.3. Changing project changes effective permissions
 
-Đổi field `project` trên repository/cluster registration có thể ảnh hưởng project cũ, project mới và quyền quản lý entry. Đây không chỉ là đổi nhãn hiển thị.
+Changing the `project` field on a repository/cluster registration can affect the old project, the new project, and entry management permissions. This is not just changing a display label.
 
-Với cluster scoped, cần xét destination ngầm được thêm/bỏ. Với repository scoped, cần xét URL được ghép vào tập nguồn. Trong code API cluster, việc chuyển project còn kiểm tra quyền update ở project liên quan. [Mã quản lý cluster API](https://github.com/argoproj/argo-cd/blob/master/server/cluster/cluster.go).
+For scoped clusters, consider implicit destinations added/removed. For scoped repositories, consider URLs merged into the source set. In cluster API code, switching projects also checks update permissions on the relevant projects. [Cluster management API code](https://github.com/argoproj/argo-cd/blob/master/server/cluster/cluster.go).
 
-Không thực hiện “chuyển tạm sang project khác” để vượt lỗi RBAC mà chưa đánh giá các Application phụ thuộc.
+Do not "temporarily switch to another project" to bypass an RBAC error without evaluating dependent Applications.
 
-## 9. Chẩn đoán theo bằng chứng
+## 9. Evidence-based diagnostics
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Entry không xuất hiện với user nhóm | Argo CD RBAC get, object project/URL/server, default role và scope thực |
-| Admin thấy cluster nhưng Application bị chặn | Project hiệu lực, destination, permitOnly và resource rules |
-| Project YAML rỗng nhưng app vẫn sync được | Scoped registrations, global project và policy hiệu lực |
-| Cluster scoped deploy được namespace ngoài ý định | Field namespaces có thiếu/rỗng không, destination khác/kế thừa, phiên bản |
-| Repository scoped vẫn đọc được từ project khác | Nguồn public, entry/credential unscoped, template, credential riêng và policy nguồn |
-| Repo đã được đăng ký nhưng auth thất bại | Token/key/provider, URL chuẩn, trust và credential được chọn |
-| Cluster test kết nối được nhưng sync Forbidden | Kubernetes RBAC/IAM theo verb/resource/namespace |
-| RBAC dùng tên cluster nhưng không match | Đổi cách xác định object sang project/server URL đúng |
-| Git generator lỗi sau khi scope repository | Project cố định hay templated, giới hạn generator và credential scope |
-| Patch credential xong bị hoàn nguyên | Secret do GitOps/secret controller khác quản lý |
-| Hai Secret cùng server gây kết quả khó hiểu | Mô hình đăng ký trùng endpoint và tra cứu của phiên bản, không suy project tự chọn credential |
+| Entry does not appear for team user | Argo CD RBAC `get`, `project/URL/server` object, default role, and actual scope |
+| Admin sees cluster yet Application is blocked | Effective project, destination, `permitOnly`, and resource rules |
+| Project YAML is empty yet app still syncs | Scoped registrations, global project, and effective policy |
+| Scoped cluster deploys to unintended namespace | Is `namespaces` missing/empty, other/inherited destinations, version |
+| Scoped repository still readable from other project | Public source, unscoped entry/credentials, templates, separate credentials, and source policy |
+| Repo registered yet auth fails | Token/key/provider, canonical URL, trust, and selected credential |
+| Cluster connection test succeeds yet sync is Forbidden | Kubernetes RBAC/IAM by verb/resource/namespace |
+| RBAC uses cluster name and fails to match | Switch object identifier to the right `project/server URL` |
+| Git generator fails after scoping repository | Fixed vs templated project, generator limits, and credential scope |
+| Credential patch reverted | Secret managed by GitOps or another secret controller |
+| Two Secrets with same server behave confusingly | Duplicate endpoint registration model and version lookup; do not assume project auto-selects credentials |
 
-Khi báo lỗi, ghi tên entry, project, URL/server, Application và loại điều kiện. Không cần ghi token/password/config JSON đầy đủ.
+When reporting errors, record entry name, project, URL/server, Application, and condition type. Do not include full tokens/passwords/config JSON.
 
-Một trạng thái kết nối `Successful` chỉ cho biết phép kiểm tra kết nối tương ứng đã đạt. Nó không chứng minh toàn bộ quyền triển khai, giới hạn namespace và cleanup đã được kiểm chứng.
+A `Successful` connection status only indicates that the corresponding connectivity check passed. It does not prove all deployment permissions, namespace limits, and cleanup paths have been verified.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Thêm project vào repository Secret có phải chỉ đổi cách hiển thị không?**
+**Does adding `project` to a repository Secret only change display grouping?**
 
-Không. Registration có phạm vi project và còn có thể bổ sung source vào policy hiệu lực. Quyền quản lý registration cần được thiết kế tương ứng.
+No. The registration is project-scoped and can also add the source to effective policy. Registration management permissions must be designed accordingly.
 
-**AppProject có sourceRepos và destinations rỗng có chắc không dùng được gì không?**
+**If an AppProject has empty `sourceRepos` and `destinations`, is nothing usable?**
 
-Không nếu còn scoped registration hoặc cấu hình hiệu lực khác. Phải kiểm kê các nguồn policy.
+Not if scoped registrations or other effective configurations exist. Policy sources must be inventoried.
 
-**Cluster scoped cho team-a mà không có namespaces có mặc định chỉ deploy namespace team-a không?**
+**Does a cluster scoped to `team-a` without `namespaces` default to deploying only to namespace `team-a`?**
 
-Không. Destination ngầm có thể là namespace `*`. Tên project không tự tạo giới hạn namespace.
+No. The implicit destination can be namespace `*`. The project name does not create a namespace restriction on its own.
 
-**permitOnlyProjectScopedClusters có thay thế Kubernetes RBAC không?**
+**Does `permitOnlyProjectScopedClusters` replace Kubernetes RBAC?**
 
-Không. Nó thêm điều kiện lựa chọn destination trong Argo CD. Quyền thật của credential tại API server cần được giới hạn và kiểm tra riêng.
+No. It adds a destination selection condition in Argo CD. Actual credential permissions at the API server must be restricted and verified separately.
 
-**RBAC cluster nên dùng tên team-a-lab làm object không?**
+**Should cluster RBAC use the name `team-a-lab` as the object?**
 
-Không theo cơ chế được mô tả ở đây. Object dùng server URL, có prefix project nếu entry scoped.
+Not under the mechanism described here. The object uses the server URL, prefixed with the project if the entry is scoped.
 
-**Project khác đọc được repo public có chứng minh credential scoped bị rò không?**
+**If another project can read a public repo, does that prove scoped credentials leaked?**
 
-Không. Cần kiểm tra policy và đường truy cập thực tế, gồm public access, entry unscoped và credential khác.
+No. Check the policy and actual access paths, including public access, unscoped entries, and other credentials.
 
-**Xóa cluster entry có tự xóa workload rồi thu hồi ServiceAccount không?**
+**Does deleting a cluster entry automatically delete workloads and revoke the ServiceAccount?**
 
-Không. Registration, workload và credential backend có vòng đời riêng; cần kế hoạch decommission đủ các phần.
+No. Registrations, workloads, and backend credentials have separate lifecycles; a decommission plan covering all parts is needed.
 
-## 11. Tiêu chí hoàn thành
+## 11. Completion criteria
 
-Bạn hoàn thành bài khi có thể:
+You have completed this lesson when you can:
 
-- Khai báo đúng field project trên repository/cluster registration.
-- Phân biệt namespace control plane, AppProject, context và server URL.
-- Giải thích nguồn/destination ngầm được scoped registration bổ sung.
-- Đánh giá `namespaces` cùng `permitOnlyProjectScopedClusters` và quyền Kubernetes.
-- Thiết kế role quản lý entry theo project/URL/server đúng, không dựa tên hiển thị.
-- Chứng minh bằng lab một Application dùng được kết nối của project mình và bị chặn ở trường hợp ngoài phạm vi.
-- Kiểm thử quyền bằng danh tính nhóm thật, không chỉ tài khoản admin.
-- Rotation và gỡ registration mà vẫn giữ scope, ownership và kế hoạch backend rõ ràng.
-- Nhận diện giới hạn ApplicationSet và các đường credential fallback liên quan.
+- Correctly declare the `project` field on repository/cluster registrations.
+- Distinguish control plane namespace, AppProject, contexts, and server URLs.
+- Explain implicit sources/destinations added by scoped registrations.
+- Evaluate `namespaces` alongside `permitOnlyProjectScopedClusters` and Kubernetes permissions.
+- Design entry-management roles using the right `project/URL/server`, not display names.
+- Prove via lab that an Application can use its own project's connections and is blocked on out-of-scope cases.
+- Test permissions with a real team identity, not only an admin account.
+- Rotate and remove registrations while preserving scope, ownership, and backend plans.
+- Identify ApplicationSet limitations and related credential fallback paths.
 
-Project-scoped repositories và clusters hỗ trợ trao quyền quản lý kết nối cho từng nhóm. Để dùng cơ chế đó đúng, cần theo dõi cả entry đã đăng ký, policy hiệu lực và quyền tại backend; một field project hoặc một danh sách YAML riêng lẻ không đủ mô tả toàn bộ phạm vi phân phối GitOps.
+Project-scoped repositories and clusters help delegate connection management to individual teams. To use that mechanism properly, track registered entries, effective policies, and backend permissions together; a `project` field or a single YAML list alone does not describe the entire GitOps delivery scope.

@@ -1,83 +1,83 @@
-# Đo độ trễ toàn luồng và thời gian từng công đoạn
+# Measuring End-to-End Latency and Per-Stage Duration
 
-## 1. Tại sao phải đo cả toàn luồng lẫn từng công đoạn?
+## 1. Why measure both end-to-end and per-stage?
 
-Trong module **DATA_PROCESSING**, pipeline có thể đọc dữ liệu từ tệp, cơ sở dữ liệu hoặc broker; chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc hệ thống xử lý phân tán. Một pipeline trả kết quả đúng nhưng quá chậm vẫn có thể vi phạm cam kết phục vụ dữ liệu. Ngược lại, chỉ nhìn tổng thời gian chạy không cho biết chậm ở bước nào để tối ưu.
+In the **DATA_PROCESSING** module, a pipeline may read data from files, databases, or brokers; normalize, filter, transform, group, join, and aggregate using Java Collections, the Stream API, or a distributed processing system. A pipeline that returns correct results yet is too slow can still violate data-serving commitments. Conversely, looking only at total execution time does not reveal which step is slow so you know what to optimize.
 
-Ví dụ, cùng một batch mất 12 giây: bước `join` có thể chiếm 9 giây vì thiếu chỉ mục, hoặc riêng thời gian chờ dữ liệu từ một nguồn khác đã chiếm 9 giây. Cách khắc phục hoàn toàn khác nhau. Với streaming, bản ghi có thể mất 5 ms để biến đổi nhưng chờ 4 giây trong hàng đợi do backpressure. Chỉ đo thời gian chạy hàm biến đổi sẽ che giấu sự chậm trễ mà người tiêu thụ dữ liệu thực sự nhìn thấy.
+For example, the same batch may take 12 seconds: the `join` step might account for 9 seconds due to a missing index, or waiting for data from another source alone might take 9 seconds. The fixes are completely different. With streaming, a record might take 5 ms to transform yet wait 4 seconds in a queue due to backpressure. Measuring only the transformation function's runtime hides the delay that data consumers actually experience.
 
-Sau bài này, người học có thể xác định ranh giới đo, dùng đồng hồ phù hợp, thêm công cụ đo vào từng bước Java, phân tích phân bố độ trễ, liên hệ độ trễ với throughput và backlog, rồi kiểm chứng kết quả trên batch, streaming và luồng phân tán.
+After this lesson, learners will be able to define measurement boundaries, use the right clock, add instrumentation to individual Java steps, analyze latency distributions, relate latency to throughput and backlog, and verify results across batch, streaming, and distributed flows.
 
-## 2. Định nghĩa độ trễ theo ranh giới rõ ràng
+## 2. Defining latency with clear boundaries
 
-### 2.1. Các mốc thời gian
+### 2.1. Timestamps
 
-Xét một bản ghi đầu vào và kết quả đầu ra tương ứng:
+Consider an input record and its corresponding output result:
 
 ```mermaid
 flowchart LR
-    A["Nguồn phát sự kiện<br/>t0"] --> B["Broker / input queue<br/>t1"]
-    B --> C["Đọc vào pipeline<br/>t2"]
-    C --> D["Chuẩn hóa, lọc<br/>t3"]
-    D --> E["Biến đổi, join<br/>t4"]
-    E --> F["Gom nhóm, tổng hợp<br/>t5"]
+    A["Event source<br/>t0"] --> B["Broker / input queue<br/>t1"]
+    B --> C["Read into pipeline<br/>t2"]
+    C --> D["Normalize, filter<br/>t3"]
+    D --> E["Transform, join<br/>t4"]
+    E --> F["Group, aggregate<br/>t5"]
     F --> G["Output queue / sink<br/>t6"]
-    G --> H["Kết quả có thể đọc<br/>t7"]
+    G --> H["Readable result<br/>t7"]
 ```
 
-Tùy sản phẩm, có ít nhất ba chỉ số quan trọng:
+Depending on the product, there are at least three important metrics:
 
-| Chỉ số | Ranh giới đề xuất | Dùng để trả lời |
+| Metric | Recommended boundary | Used to answer |
 | --- | --- | --- |
-| **Độ trễ từ nguồn tới kết quả** (*source-to-visible*) | `t7 - t0` | Sự kiện được phát sinh đến khi kết quả có thể sử dụng mất bao lâu? |
-| **Độ trễ xử lý nội bộ** (*pipeline end-to-end*) | `t6 - t2` hoặc `t7 - t2` | Sau khi pipeline nhận việc, mất bao lâu đến khi xuất/commit kết quả? |
-| **Thời gian thực thi một công đoạn** (*stage service time*) | Thời gian thực sự xử lý trong một stage | Chuẩn hóa, lọc, join, aggregate hoặc ghi sink tốn bao nhiêu thời gian? |
-| **Thời gian chờ hàng đợi** (*queue wait*) | Lúc dequeue trừ lúc enqueue | Bản ghi bị kẹt bao lâu trước khi có worker xử lý? |
-| **Thời gian hoàn thành batch** (*job duration*) | Job bắt đầu đến lúc tất cả đầu ra/commit hoàn thành | Một đợt xử lý dữ liệu mất bao lâu? |
+| **Source-to-visible latency** (*source-to-visible*) | `t7 - t0` | How long does it take from when an event is emitted until the result is usable? |
+| **Internal processing latency** (*pipeline end-to-end*) | `t6 - t2` or `t7 - t2` | After the pipeline receives work, how long does it take to output/commit the result? |
+| **Stage execution time** (*stage service time*) | Actual processing time within a stage | How long do normalization, filtering, joining, aggregating, or writing to the sink take? |
+| **Queue wait time** (*queue wait*) | Dequeue time minus enqueue time | How long was a record stuck before a worker picked it up? |
+| **Batch completion time** (*job duration*) | Job start until all outputs/commits complete | How long does a data-processing run take? |
 
-**Phải thống nhất điểm kết thúc:** lời gọi gửi dữ liệu vào sink trả về chưa chắc đồng nghĩa dữ liệu đã durable, commit hoặc nhìn thấy từ phía người đọc. Nếu SLA yêu cầu “dữ liệu tra cứu được”, kết thúc đo phải gắn với điều kiện đó. Nếu một bản ghi bị filter hợp lệ và không tạo output, cần định nghĩa kết quả “đã xử lý/đã loại theo chính sách” thay vì ép nó có mốc `t7` không tồn tại.
+**The endpoint must be agreed upon:** a sink send call returning does not necessarily mean the data is durable, committed, or visible to readers. If the SLA requires "queryable data," the measurement endpoint must be tied to that condition. If a record is validly filtered out and produces no output, define a "processed/dropped by policy" outcome instead of forcing a nonexistent `t7` timestamp onto it.
 
-Với batch, mỗi job có một `job duration`; thời gian chờ trong lịch chạy và độ trễ tới từng bản ghi phải được tính riêng nếu nghiệp vụ quan tâm. Với streaming, một sự kiện có nhiều lần cập nhật output khi window còn mở; xác định đo lần cập nhật đầu, kết quả cuối đã đóng window, hay cả hai.
+For batch processing, each job has one `job duration`; schedule wait time and per-record latency must be calculated separately if the business cares about them. For streaming, a single event can trigger multiple output updates while a window remains open; decide whether to measure the first update, the final closed-window result, or both.
 
-### 2.2. Đơn vị và ví dụ
+### 2.2. Units and example
 
-Giả sử một bản ghi có thời gian:
+Suppose a record has the following durations:
 
-- Chờ input queue: 120 ms.
-- Chuẩn hóa: 15 ms; lọc: 5 ms.
-- Join: 80 ms; gom nhóm/tổng hợp: 30 ms.
-- Chờ output queue: 50 ms; ghi và xác nhận sink: 100 ms.
+- Input queue wait: 120 ms.
+- Normalization: 15 ms; filtering: 5 ms.
+- Join: 80 ms; grouping/aggregation: 30 ms.
+- Output queue wait: 50 ms; sink write and acknowledgment: 100 ms.
 
-Nếu chuỗi thao tác **tuần tự và không có khoảng thời gian khác**, tổng từ lúc enqueue vào input queue đến khi sink xác nhận là:
+If the sequence of operations is **sequential with no other intervals**, the total from enqueuing into the input queue until the sink acknowledges is:
 
 ```text
 120 + 15 + 5 + 80 + 30 + 50 + 100 = 400 ms
 ```
 
-Trong khi tổng thời gian CPU/đồng hồ mà các hàm xử lý được instrument chỉ là `15 + 5 + 80 + 30 = 130 ms`. Tối ưu hàm `filter` từ 5 ms xuống 2 ms không giúp nhiều nếu queue và sink đang chiếm phần lớn đường đi.
+Meanwhile, the total CPU/wall-clock time of the instrumented processing functions is only `15 + 5 + 80 + 30 = 130 ms`. Optimizing the `filter` function from 5 ms down to 2 ms will not help much if queues and the sink dominate the path.
 
-Đây là ví dụ cho **một bản ghi, một đường đi tuần tự**; không được lấy số trên để suy ra percentile của cả hệ thống.
+This example is for **one record on one sequential path**; do not extrapolate these numbers to system-wide percentiles.
 
-## 3. Phân biệt latency, throughput, lag và độ mới dữ liệu
+## 3. Distinguishing latency, throughput, lag, and data freshness
 
-| Khái niệm | Ý nghĩa | Đơn vị phổ biến |
+| Concept | Meaning | Common units |
 | --- | --- | --- |
-| Latency | Thời gian hoàn thành một lần xử lý/bản ghi theo ranh giới đã chọn | ms, s |
-| Throughput | Khối lượng xử lý thành công trên mỗi đơn vị thời gian | records/s, MB/s |
-| Queue depth/backlog | Số bản ghi đang chờ xử lý tại thời điểm đo | records |
-| Consumer lag | Mức consumer chưa theo kịp nguồn; tùy hệ thống có thể tính bằng số offset/bản ghi hoặc thời gian | records, s |
-| Data freshness/age | Tuổi dữ liệu so với thời điểm hiện tại hoặc thời điểm khả dụng của kết quả | s, phút |
-| Job completion time | Thời gian từ bắt đầu đến kết thúc batch | s, phút |
+| Latency | Time to complete one processing run/record under the chosen boundary | ms, s |
+| Throughput | Volume successfully processed per unit of time | records/s, MB/s |
+| Queue depth/backlog | Number of records waiting to be processed at measurement time | records |
+| Consumer lag | How far behind the source a consumer is; depending on the system, measured in offsets/records or time | records, s |
+| Data freshness/age | Age of data relative to the current time or when the result becomes available | s, minutes |
+| Job completion time | Time from batch start to batch end | s, minutes |
 
-Thông lượng cao không bảo đảm độ trễ thấp. Một batch gom 100.000 bản ghi có throughput tốt nhưng bản ghi đầu phải đợi cả batch hoàn thành. Ngược lại, xử lý từng bản ghi giúp giảm chờ nhưng có thể giảm throughput do overhead của I/O.
+High throughput does not guarantee low latency. A batch collecting 100,000 records has good throughput, yet the first record has to wait for the whole batch to finish. Conversely, record-by-record processing reduces waiting but can lower throughput due to I/O overhead.
 
-Theo **định luật Little**, trong hệ thống ổn định, `L = λ × W`, với `L` là số công việc trung bình trong hệ thống, `λ` là tốc độ đến trung bình và `W` là thời gian ở trong hệ thống trung bình. Quan hệ này hữu ích để phát hiện dấu hiệu queue tăng khi tốc độ đến lớn hơn khả năng xử lý, nhưng phải dùng cùng ranh giới và đơn vị; không áp cho một đợt tải tăng đột ngột, hệ thống không ổn định hoặc thay `W` bằng p95/p99.
+By **Little's Law**, in a stable system, `L = λ × W`, where `L` is the average number of items in the system, `λ` is the average arrival rate, and `W` is the average time spent in the system. This relationship is useful for spotting queue growth when arrival rate exceeds processing capacity, provided you use consistent boundaries and units; do not apply it to a sudden traffic spike, an unstable system, or by substituting p95/p99 for `W`.
 
-## 4. Chọn đồng hồ đúng cho từng loại đo
+## 4. Choosing the right clock for each measurement type
 
-### 4.1. Đo khoảng thời gian trong một JVM: `System.nanoTime()`
+### 4.1. Measuring elapsed intervals within one JVM: `System.nanoTime()`
 
-Trong Java, cách phổ biến để đo **elapsed time** của một đoạn code trong cùng process là:
+In Java, the standard way to measure **elapsed time** of a code block within the same process is:
 
 ```java
 long start = System.nanoTime();
@@ -85,31 +85,31 @@ try {
     doWork();
 } finally {
     long elapsedNanos = System.nanoTime() - start;
-    // Ghi lại thời gian, kể cả khi doWork() ném exception.
+    // Record the duration even if doWork() throws an exception.
 }
 ```
 
-`System.nanoTime()` cung cấp mốc đồng hồ đơn điệu phù hợp để lấy **hiệu** thời gian; giá trị tuyệt đối không phải thời điểm trên lịch và không dùng để so timestamp giữa hai máy/process khác nhau. Đơn vị nano-giây là **độ phân giải biểu diễn**, không khẳng định độ chính xác đến 1 ns.
+`System.nanoTime()` provides a monotonic clock source suitable for taking time **differences**; its absolute value is not a calendar time and must not be used to compare timestamps between two different machines or processes. The nanosecond unit is the **display resolution**, not a guarantee of 1 ns accuracy.
 
-Không dùng `System.currentTimeMillis()` để benchmark một đoạn xử lý ngắn vì đồng hồ ngày giờ có thể được hiệu chỉnh và độ phân giải không phù hợp. Ngược lại, để ghi “sự kiện xảy ra khi nào”, dùng `Instant.now()` hoặc timestamp có nguồn xác định.
+Do not use `System.currentTimeMillis()` to benchmark a short processing block because wall-clock time can be adjusted and its resolution is unsuitable. Conversely, to record "when an event occurred," use `Instant.now()` or a timestamp from a well-defined source.
 
-### 4.2. Thời gian đi qua nhiều dịch vụ: `Instant` và đồng bộ đồng hồ
+### 4.2. Time across multiple services: `Instant` and clock synchronization
 
-Khi event được tạo ở máy A và kết quả ở máy B, hiệu hai wall-clock timestamp chỉ đáng tin khi đồng hồ hai máy được đồng bộ tốt. Độ lệch clock, timezone, thời gian gán timestamp tại producer và độ trễ mạng có thể khiến tuổi sự kiện âm hoặc quá lớn.
+When an event is created on machine A and the result on machine B, the difference between two wall-clock timestamps is reliable only when both machines' clocks are well synchronized. Clock skew, timezones, producer timestamp assignment timing, and network latency can cause event age to appear negative or overly large.
 
-Các quy tắc cần giữ:
+Rules to follow:
 
-1. Mang `eventTime`/timestamp nguồn cùng dữ liệu hoặc trace context nếu đo từ nguồn.
-2. Ghi `ingestTime` tại ranh giới đầu vào; tài liệu hóa ai cấp thời gian này.
-3. Dùng đồng hồ đơn điệu cho các duration **trong cùng process**.
-4. Có giám sát độ lệch đồng hồ (clock skew) khi tính source-to-visible trên nhiều host.
-5. Không dùng `eventTime` như mốc bắt đầu của “thời gian CPU xử lý”; nó có thể đại diện một giao dịch lịch sử được backfill nhiều ngày trước.
+1. Carry `eventTime`/source timestamp with the data or trace context if measuring from the source.
+2. Record `ingestTime` at the ingress boundary; document who assigns this timestamp.
+3. Use a monotonic clock for **in-process** durations.
+4. Monitor clock skew when computing source-to-visible across multiple hosts.
+5. Do not use `eventTime` as the start of "CPU processing time"; it might represent a historical transaction backfilled days earlier.
 
-Trong event-time window, “tuổi sự kiện”, “sự kiện đến muộn” và “thời gian xử lý” là ba điều khác nhau. Sự kiện cũ 10 phút có thể được xử lý chỉ trong 3 ms; ngược lại, một sự kiện mới phát có thể chờ queue 10 giây.
+In event-time windows, "event age," "late event," and "processing time" are three different things. An event 10 minutes old might be processed in just 3 ms; conversely, a newly emitted event might sit in a queue for 10 seconds.
 
-## 5. Thiết kế sơ đồ đo từng công đoạn
+## 5. Designing a per-stage measurement diagram
 
-Một pipeline có các bước chuẩn hóa, lọc, biến đổi, join, group và tổng hợp nên tách:
+A pipeline with normalization, filtering, transformation, joining, grouping, and aggregation should separate:
 
 ```mermaid
 flowchart LR
@@ -124,21 +124,21 @@ flowchart LR
     O --> V["Visible result"]
 ```
 
-Mỗi ranh giới cần xác định:
+Each boundary should specify:
 
-- **Tên stage ổn định**: `read`, `normalize`, `filter`, `transform`, `join`, `aggregate`, `sink`, `queue_wait`.
-- **Bắt đầu và kết thúc**: trước/ sau toàn bộ thao tác vật lý nào; có tính serialization, network, retry, blocking I/O hay không.
-- **Khối lượng**: số bản ghi vào/ra, bytes, số khóa, partition, kích thước lô, số dòng join nở ra, bản ghi bị loại.
-- **Kết quả**: success, error, timeout, canceled, retry; không chỉ đo các lần chạy thành công.
-- **Dấu vết**: `jobId`, `traceId` hoặc `batchId` để nối các mốc khi điều tra một trường hợp cụ thể.
+- **Stable stage name**: `read`, `normalize`, `filter`, `transform`, `join`, `aggregate`, `sink`, `queue_wait`.
+- **Start and end**: before/after which physical operations; whether serialization, network, retries, or blocking I/O are included.
+- **Volume**: input/output record counts, bytes, key counts, partitions, batch size, join fan-out row count, dropped records.
+- **Outcome**: success, error, timeout, canceled, retry; do not measure only successful runs.
+- **Correlation**: `jobId`, `traceId`, or `batchId` to connect timestamps when investigating a specific case.
 
-Đừng bỏ qua queue, backpressure, checkpoint, chờ lock và commit sink. Với tác vụ async, thời gian đăng ký callback rất ngắn trong khi công việc thực tế chạy lâu hơn; phải đặt timer **bên trong công việc được thực thi** hoặc dùng span có thời điểm hoàn tất chính xác.
+Do not overlook queues, backpressure, checkpoints, lock contention, and sink commits. For async tasks, callback registration time is tiny while actual work runs longer; place timers **inside the executed work** or use spans with accurate completion times.
 
-## 6. Ví dụ Java 17: đo từng bước bằng Collections và Stream API
+## 6. Java 17 example: measuring each step with Collections and the Stream API
 
-Ví dụ dưới đây mô phỏng batch nhỏ: chuẩn hóa đơn hàng, lọc giá trị âm, join thông tin vùng khách hàng và gom tổng doanh thu theo vùng. Mỗi bước được **materialize** thành một collection hoặc map riêng để dễ đo; toàn pipeline cũng có timer bao quanh.
+The example below simulates a small batch: normalizing orders, filtering out negative amounts, joining customer region data, and summing revenue by region. Each step is **materialized** into a separate collection or map for easy measurement; the entire pipeline is also wrapped by a timer.
 
-Tạo file minh họa `LatencyPipelineDemo.java` trong dự án thực hành nếu cần chạy:
+Create the illustrative file `LatencyPipelineDemo.java` in a practice project if you want to run it:
 
 ```java
 import java.util.List;
@@ -153,7 +153,7 @@ public class LatencyPipelineDemo {
     record Order(String id, String customerId, long amountCents) {}
     record Enriched(String id, String region, long amountCents) {}
 
-    // Đo toàn bộ công việc bên trong Supplier, cả khi có exception.
+    // Measures all work inside the Supplier, even when an exception occurs.
     static <T> T timed(
             String stage,
             Supplier<T> work,
@@ -225,34 +225,34 @@ public class LatencyPipelineDemo {
 }
 ```
 
-Kết quả dữ liệu kỳ vọng là `{NORTH=2100, SOUTH=2400}` (đơn vị cent), vì đơn hàng âm bị loại. **Thời gian cụ thể không cố định**: phụ thuộc JVM, JIT, CPU, GC, hệ điều hành và tải. Đối chiếu đúng output trước khi phân tích hiệu năng; một pipeline bỏ bớt bản ghi để chạy nhanh hơn không phải tối ưu đúng.
+The expected data output is `{NORTH=2100, SOUTH=2400}` (in cents), because the negative order is filtered out. **Exact timings are not fixed**: they depend on the JVM, JIT, CPU, GC, OS, and load. Verify output correctness before analyzing performance; a pipeline that drops records to run faster is not a valid optimization.
 
-### Điều gì được đo trong ví dụ?
+### What is measured in the example?
 
-- `normalize`: tạo danh sách mới có khóa được `strip()`.
-- `filter`: tạo danh sách mới của các bản ghi hợp lệ.
-- `join`: tra cứu `Map` rồi tạo `Enriched`.
-- `aggregate`: gom nhóm và cộng tiền.
-- `pipelineNanos`: từ trước `normalize` đến sau `aggregate`; bao gồm cả overhead gọi hàm, cấp phát và ghi nhận timer.
+- `normalize`: creates a new list with `strip()` applied to keys.
+- `filter`: creates a new list of valid records.
+- `join`: performs a `Map` lookup and constructs `Enriched`.
+- `aggregate`: groups and sums amounts.
+- `pipelineNanos`: from before `normalize` until after `aggregate`; includes method-call overhead, allocation, and timer recording.
 
-Dữ liệu `input` đã có trong RAM, nên **không** gồm đọc file, kết nối JDBC/broker, xếp hàng, ghi output, lưu trữ bền vững hoặc hiển thị kết quả. Một benchmark E2E thực tế phải thêm những ranh giới cần đo theo SLA.
+The `input` data is already in RAM, so it **does not** include file reading, JDBC/broker connections, queuing, output writing, durable persistence, or result visibility. A realistic E2E benchmark must add the boundaries required by the SLA.
 
-Đo ở đây là **một mẫu thời gian cho mỗi stage của mỗi lần chạy batch**, không phải một mẫu cho từng record. Vì `Stream` thực thi lười (*lazy*), nếu chỉ đo thời gian tạo `stream.map(...)` mà chưa chạy terminal operation thì ta đo việc dựng pipeline, không đo phép biến đổi. `toList()` và `collect(...)` trong ví dụ buộc xử lý thật sự diễn ra.
+This measures **one duration sample per stage per batch run**, not one sample per record. Because `Stream` executes lazily (*lazy*), timing only `stream.map(...)` without executing a terminal operation measures pipeline construction, not transformation. `toList()` and `collect(...)` in the example force actual execution to happen.
 
-Materialize sau mỗi stage giúp hiểu bài nhưng tạo thêm collection và chi phí bộ nhớ; khi tối ưu code production có thể gộp các phép biến đổi trong một stream. Lúc đó thời gian per-stage nên được đo trong từng hàm xử lý phần tử, hoặc bằng tracing/profiling phù hợp, đồng thời cân nhắc overhead và khả năng xử lý song song.
+Materializing after each stage aids understanding but allocates extra collections and memory; when optimizing production code, you can fuse transformations into a single stream. In that case, per-stage time should be measured inside element-processing functions or via appropriate tracing/profiling, while weighing overhead and parallelizability.
 
-## 7. Đo thời gian chờ và thực thi ở pipeline bất đồng bộ
+## 7. Measuring wait time and execution in asynchronous pipelines
 
-Đối với worker có hàng đợi, **service time** là từ khi worker bắt đầu xử lý đến khi xong; **queue wait** là từ khi đưa vào queue đến khi worker lấy ra. Hai khoảng này phải được đo tách biệt. Một cách với queue nội bộ **trong cùng JVM**:
+For a worker with a queue, **service time** is from when the worker starts processing until it finishes; **queue wait** is from when an item is put into the queue until the worker pulls it out. These two intervals must be measured separately. One approach for an internal queue **within the same JVM**:
 
 ```java
 record Envelope<T>(T payload, long enqueuedAtNanos) {}
 
-// Producer: lưu mốc trước khi đưa vào queue.
+// Producer: capture timestamp before placing into the queue.
 Envelope<String> item = new Envelope<>("payload", System.nanoTime());
-queue.put(item); // queue là BlockingQueue<Envelope<String>>
+queue.put(item); // queue is BlockingQueue<Envelope<String>>
 
-// Consumer: khi đã lấy ra item.
+// Consumer: once the item is taken.
 Envelope<String> next = queue.take();
 long queueWaitNanos = System.nanoTime() - next.enqueuedAtNanos();
 long processStart = System.nanoTime();
@@ -265,11 +265,11 @@ try {
 }
 ```
 
-Các biến `queue`, `process` và hàm `record...` là thành phần ứng dụng giả định; đoạn này minh họa vị trí đặt timer, không phải chương trình độc lập. `queue.put` có thể **chờ vì queue đầy**; thời gian producer bị chặn đó cần đo riêng nếu nằm trong E2E. Nếu muốn phân biệt “đã enqueue thành công” và “đợi trong queue”, ghi timestamp tại thời điểm thực sự enqueue, không chỉ ngay trước lời gọi có thể bị block.
+`queue`, `process`, and the `record...` methods represent hypothetical application components; this snippet illustrates where to place timers, not a standalone program. `queue.put` may **block if the queue is full**; that producer blocking time must be measured separately if it falls within E2E. To distinguish "successfully enqueued" from "waiting to enqueue," record the timestamp at actual enqueue completion rather than only right before a potentially blocking call.
 
-Không gửi giá trị `System.nanoTime()` qua Kafka, database hay từ process khác rồi lấy hiệu để tính duration: hai process không chia sẻ mốc monotonic. Để đo queue wait xuyên service, dùng timestamp thời gian thực từ producer/consumer cùng giả định đồng bộ đồng hồ hoặc tracing có điều chỉnh sai lệch.
+Do not send `System.nanoTime()` values over Kafka, a database, or from another process and subtract them to compute duration: two processes do not share a monotonic origin. To measure cross-service queue wait, use wall-clock timestamps from producer/consumer under clock-synchronization assumptions or tracing with skew adjustment.
 
-Với `CompletableFuture`, hãy đặt timer **trong** callback và ghi thời điểm future hoàn thành:
+With `CompletableFuture`, place timers **inside** the callback and record when the future completes:
 
 ```java
 long registeredAt = System.nanoTime();
@@ -286,41 +286,41 @@ result.whenComplete((value, error) ->
         recordAsyncTotal(System.nanoTime() - registeredAt));
 ```
 
-`Result`, `performProcessing`, `recordStage`, `recordAsyncTotal` và `executor` biểu diễn API của ứng dụng. Thời gian `registeredAt` đến completion gồm xếp hàng executor và xử lý; `workStart` đến khi kết thúc phần chạy của supplier mới là service time. Trong pipeline có retry, test cả thời gian đợi giữa các lần retry.
+`Result`, `performProcessing`, `recordStage`, `recordAsyncTotal`, and `executor` represent application APIs. The interval from `registeredAt` to completion includes executor queuing and processing; `workStart` to the end of the supplier execution is the actual service time. In pipelines with retries, also measure wait times between retry attempts.
 
-## 8. Thống kê phân bố: trung bình là chưa đủ
+## 8. Distribution statistics: averages are not enough
 
-Dữ liệu xử lý thường có đuôi dài: đa số bản ghi nhanh nhưng một số bị chờ lock, đọc đĩa, GC hoặc remote join chậm. Cần giữ **histogram hoặc sketch** để quan sát phân bố thời gian theo cửa sổ xác định.
+Data processing often has a long tail: most records are fast, while a few hit lock contention, disk reads, GC pauses, or slow remote joins. Keep a **histogram or sketch** to observe latency distributions over a defined window.
 
-| Thống kê | Ý nghĩa | Khi hữu ích |
+| Statistic | Meaning | When useful |
 | --- | --- | --- |
-| Count | Số lần đo hợp lệ | Đánh giá độ tin cậy của mẫu và mức tải. |
-| Mean | Tổng thời gian / số mẫu | Dự toán tài nguyên, tính toán tổng chi phí xử lý. |
-| p50 | Khoảng 50% mẫu có latency nhỏ hơn hoặc bằng giá trị này | Trải nghiệm thông thường. |
-| p90/p95 | Khoảng 90%/95% mẫu nằm dưới ngưỡng tương ứng | Theo dõi chậm phổ biến và mục tiêu SLO. |
-| p99 | Khoảng 99% mẫu nằm dưới ngưỡng tương ứng | Phát hiện đuôi dài; nhạy với spike và số mẫu. |
-| Max | Lần đo lớn nhất trong cửa sổ | Điều tra trường hợp bất thường; dễ nhiễu. |
-| Error/timeout count | Số xử lý không thành công | Tránh biểu đồ “đẹp” do chỉ tính ca thành công. |
+| Count | Number of valid measurements | Assessing sample reliability and load level. |
+| Mean | Total duration / sample count | Resource estimation, computing total processing cost. |
+| p50 | About 50% of samples have latency less than or equal to this value | Typical experience. |
+| p90/p95 | About 90%/95% of samples fall below the respective threshold | Tracking common slowdowns and SLO targets. |
+| p99 | About 99% of samples fall below the threshold | Detecting long tails; sensitive to spikes and sample size. |
+| Max | Largest measurement in the window | Investigating outliers; noisy. |
+| Error/timeout count | Number of unsuccessful runs | Preventing artificially "good" charts caused by counting only successes. |
 
-Ví dụ 100 bản ghi, 99 bản mất 10 ms và một bản mất 2.000 ms. Trung bình là `(99 × 10 + 2000) / 100 = 29,9 ms`, nhưng người nhận bản chậm phải chờ 2 giây. Nên xem cả histogram, p95/p99 và số lượng timeout.
+For example, out of 100 records, 99 take 10 ms and one takes 2,000 ms. The mean is `(99 × 10 + 2000) / 100 = 29.9 ms`, yet the consumer receiving the slow record waited 2 seconds. Inspect histograms, p95/p99, and timeout counts together.
 
-**Cần nói rõ cách tính percentile:** Với tập 100 phần tử được sắp tăng và quy tắc nearest-rank, p99 là phần tử thứ 99, tức 10 ms trong ví dụ; phần tử chậm nhất chỉ thể hiện ở max/p100. Các thư viện khác có thể nội suy khác. Vì vậy, luôn đi kèm kích thước mẫu và định nghĩa histogram/quantile.
+**Clarify how percentiles are computed:** Given a sorted set of 100 elements in ascending order using the nearest-rank rule, p99 is the 99th element, which is 10 ms in the example; the slowest element only appears in max/p100. Other libraries may interpolate differently. Therefore, always accompany percentiles with sample size and histogram/quantile definitions.
 
-Lưu ý:
+Notes:
 
-- Không cộng các p95 của từng stage rồi coi là p95 E2E; từng stage có thể chậm trên các record khác nhau.
-- Không lấy p95 E2E trừ p95 của `join` để suy ra p95 của các công đoạn còn lại.
-- Không tính p99 từ vài mẫu hoặc thay đổi cấu hình histogram mà không ghi nhận.
-- Thống kê phải phân biệt những ranh giới khác nhau như `enqueue-to-commit` và `process-only`.
-- Nếu chỉ ghi nhận ca thành công, latency có thể giảm giả tạo khi nhiều ca chậm bị timeout hoặc hủy.
+- Do not sum per-stage p95 values and treat the sum as E2E p95; different stages can be slow on different records.
+- Do not subtract `join` p95 from E2E p95 to infer the p95 of the remaining stages.
+- Do not compute p99 from a handful of samples or change histogram configurations without noting it.
+- Statistics must distinguish different boundaries such as `enqueue-to-commit` vs `process-only`.
+- If only successes are recorded, latency can look artificially lower when slow requests time out or get canceled.
 
-Hệ thống có Prometheus, Micrometer, OpenTelemetry Metrics, HdrHistogram hoặc cơ chế tương đương có thể ghi histogram để tổng hợp theo thời gian. Cần chọn đơn vị và bucket/range phù hợp SLO; sử dụng định dạng và phiên bản thư viện thực tế khi triển khai.
+Systems using Prometheus, Micrometer, OpenTelemetry Metrics, HdrHistogram, or equivalents can record histograms for aggregation over time. Choose units and buckets/ranges appropriate for the SLO; use actual library formats and versions when implementing.
 
-## 9. Tên metric, nhãn và chi phí quan sát
+## 9. Metric names, labels, and observability overhead
 
-Một bộ metric tối thiểu hữu ích cho pipeline:
+A minimal useful metric set for a pipeline:
 
-| Metric gợi ý | Loại | Nhãn có giới hạn số giá trị |
+| Suggested metric | Type | Bounded-cardinality labels |
 | --- | --- | --- |
 | `pipeline_e2e_duration_seconds` | Histogram | pipeline, environment, result |
 | `pipeline_stage_duration_seconds` | Histogram | pipeline, stage, result |
@@ -331,19 +331,19 @@ Một bộ metric tối thiểu hữu ích cho pipeline:
 | `pipeline_batch_duration_seconds` | Histogram | pipeline, result |
 | `pipeline_checkpoint_failures_total` | Counter | pipeline, job |
 
-Đây là **tên minh họa**, phải căn chỉnh conventions và đơn vị của hệ thống metric hiện có. Kết hợp latency với `input_count`, `output_count`, error, queue depth, consumer lag và bytes để biết stage chậm vì khối lượng, I/O hay tắc nghẽn.
+These are **illustrative names** and should align with your existing metrics system's conventions and units. Combine latency with `input_count`, `output_count`, errors, queue depth, consumer lag, and bytes to see whether a stage is slow due to volume, I/O, or contention.
 
-Không dùng `eventId`, `orderId`, `userId`, timestamp chính xác hoặc trace ID làm **label của metric** vì tạo số chuỗi thời gian cực lớn; đặt chúng vào log/trace có giới hạn và chính sách bảo vệ dữ liệu. `stage` và `outcome` nên là tập giá trị hữu hạn. Nếu cần phân tích chi tiết một event, dùng trace có correlation ID và sampling thay vì bùng nổ nhãn histogram.
+Do not use `eventId`, `orderId`, `userId`, exact timestamps, or trace IDs as **metric labels** because they cause a massive explosion in time series; place those in logs/traces with retention limits and data-protection policies. `stage` and `outcome` should have finite value sets. When you need detailed analysis of a single event, use traces with correlation IDs and sampling instead of exploding histogram labels.
 
-Việc ghi từng phần tử ở mức nano-giây có thể tự gây overhead, cấp phát và contention; nhiều worker ghi chung một bộ đếm có thể tạo cổ chai mới. Với khối lượng lớn, ghi mẫu có kiểm soát, histogram hiệu quả, phân tách theo stage thật sự có giá trị và luôn đo **overhead của phép đo**.
+Recording every item at nanosecond granularity can itself introduce overhead, allocation, and contention; multiple workers updating a shared counter can create a new bottleneck. At high volume, use controlled sampling, efficient histograms, split only stages that add real diagnostic value, and always measure **instrumentation overhead**.
 
-## 10. Span, trace và critical path ở pipeline phân tán
+## 10. Spans, traces, and critical path in distributed pipelines
 
-Trong pipeline phân tán, một kết quả có thể phụ thuộc nhiều worker, database, RPC và sink. Có thể liên kết các sự kiện qua `traceId`/span context và dùng trace để biết đường đi thực tế.
+In distributed pipelines, a single result may depend on multiple workers, databases, RPCs, and sinks. Events can be linked via `traceId`/span context, using traces to reveal the actual execution path.
 
 ```mermaid
 flowchart TB
-    P["Trace: ingest → kết quả khả dụng"]
+    P["Trace: ingest → visible result"]
     P --> A["Read event"]
     P --> B["Join lookup"]
     P --> C["Aggregate"]
@@ -354,150 +354,150 @@ flowchart TB
     C --> C2["Worker partition 2"]
 ```
 
-Nếu hai truy vấn join A và B chạy đồng thời, stage join thường chờ kết quả **chậm nhất**. Nếu worker partition 1 và 2 xử lý song song, thời gian chờ hoàn thành toàn bộ aggregation bị chi phối bởi worker chậm hoặc bước đồng bộ cuối. **Tổng thời gian của tất cả span không bằng elapsed E2E**: các span lồng nhau và song song có thể chồng lấp.
+If two join queries A and B run concurrently, the join stage usually waits for the **slowest** result. If worker partitions 1 and 2 process in parallel, total aggregation completion time is governed by the slowest worker or the final synchronization step. **The sum of all span durations does not equal E2E elapsed time**: nested and parallel spans can overlap.
 
-Vì vậy:
+Therefore:
 
-1. Dùng parent/child span theo quan hệ nhân quả; mang context qua thread pool, message và RPC nơi framework cho phép.
-2. Đo thời gian các đoạn **chờ**, bao gồm queue, network, barrier, checkpoint, lock và retries.
-3. Phân biệt thời gian *inclusive* (gồm phần tử con) và *exclusive* (phần chỉ của stage); tránh đếm hai lần.
-4. Xác định **critical path**: chuỗi chờ và công việc quyết định mốc hoàn thành E2E, đặc biệt khi có fan-out/fan-in.
-5. Có chính sách tracing và sampling để không làm hệ thống chậm thêm và vẫn giữ các trace lỗi/chậm hữu ích.
+1. Use parent/child spans following causality; propagate context across thread pools, messages, and RPCs where the framework supports it.
+2. Measure **wait** segments, including queues, network, barriers, checkpoints, locks, and retries.
+3. Distinguish *inclusive* time (including children) from *exclusive* time (stage-only); avoid double counting.
+4. Identify the **critical path**: the chain of waits and work that determines E2E completion time, especially with fan-out/fan-in.
+5. Enforce tracing and sampling policies so observability does not slow down the system while still retaining useful error/slow traces.
 
-Trong các service khác host, duration nội bộ của mỗi span có thể đúng hơn hiệu timestamp giữa hai hệ thống bị lệch clock. Trace viewer có thể hỗ trợ hiệu chỉnh, nhưng không nên suy ra thứ tự chính xác từ wall clock chưa đồng bộ.
+Across services on different hosts, each span's internal duration can be more accurate than subtracting timestamps between two skewed-clock systems. A trace viewer can help adjust for skew, but exact ordering should not be inferred from unsynchronized wall clocks.
 
-## 11. Thiết lập latency budget có thể hành động
+## 11. Setting an actionable latency budget
 
-Giả sử mục tiêu sản phẩm đặt ra là **95% sự kiện có kết quả sẵn dùng trong tối đa 800 ms**, tính từ lúc producer phát sự kiện đến khi consumer có thể đọc kết quả. Đây là một **SLO giả định** dùng để học cách thiết kế budget.
+Suppose the product goal is **95% of events have usable results within at most 800 ms**, measured from when the producer emits the event to when the consumer can read the result. This is a **hypothetical SLO** used to practice designing a budget.
 
-Để điều tra, tách các thành phần trên đường tuần tự của một bản ghi mẫu:
+To investigate, break down components along the sequential path of a sample record:
 
-| Thành phần | Thời gian quan sát của bản ghi mẫu |
+| Component | Observed duration for sample record |
 | --- | ---: |
 | Input queue | 120 ms |
 | Normalize + filter | 30 ms |
 | Transform + join | 110 ms |
 | Aggregate | 70 ms |
 | Output queue | 80 ms |
-| Sink và commit | 160 ms |
-| Network/overhead khác | 60 ms |
-| **E2E bản ghi mẫu** | **630 ms** |
+| Sink and commit | 160 ms |
+| Other network/overhead | 60 ms |
+| **Sample record E2E** | **630 ms** |
 
-Trong mẫu đó còn 170 ms so với ngưỡng 800 ms. Nhưng **630 ms không phải p95** và tổng các p95 stage không tạo ra p95 E2E. Để đánh giá SLO, lấy **phân bố E2E thực tế** của các bản ghi theo ranh giới SLA, trong cùng khoảng thời gian và có lượng mẫu đủ lớn.
+In that sample, 170 ms remains under the 800 ms threshold. However, **630 ms is not the p95**, and summing stage p95s does not yield E2E p95. To evaluate the SLO, measure the **actual E2E distribution** of records under the SLA boundary, within the same time window and with a sufficiently large sample size.
 
-Một stage budget riêng có thể dùng để định tuyến cảnh báo và giao người phụ trách, nhưng cần kiểm tra lại ảnh hưởng của stage đó trên critical path, phân bố tải và các công đoạn chạy song song. Khi p95 E2E vi phạm, mở trace của các ca chậm, so queue wait, thời gian DB/sink, load, retry rồi mới chọn tối ưu.
+Individual stage budgets can be used to route alerts and assign ownership, but you must verify each stage's impact on the critical path, load distribution, and parallel steps. When E2E p95 breaches, open traces for slow cases, compare queue wait, DB/sink time, load, and retries before choosing optimizations.
 
-## 12. Đo riêng batch: thời gian job và độ trễ từng bản ghi
+## 12. Batch-specific measurements: job duration and per-record latency
 
-Batch thường có các mốc:
+Batches typically have these milestones:
 
 ```text
 scheduled → job_started → read_done → transform_done
           → join_done → aggregate_done → commit_done
 ```
 
-Thời gian `job_started → commit_done` là job duration. Nếu job được lên lịch lúc 01:00 nhưng thực tế 01:10 mới chạy, scheduler wait 10 phút cần đo riêng. Nếu một record đến hệ thống lúc 00:05 nhưng batch 01:00 mới xử lý, tuổi dữ liệu khi khả dụng lớn hơn job duration đáng kể.
+`job_started → commit_done` is the job duration. If a job is scheduled for 01:00 but actually starts at 01:10, the 10-minute scheduler wait must be measured separately. If a record enters the system at 00:05 and is only processed by the 01:00 batch, its data age upon visibility is significantly larger than the job duration.
 
-Các phép đo quan trọng:
+Key measurements:
 
-- Tổng thời gian mỗi job, stage và thời gian chờ slot/worker.
-- Số record/byte đọc, bị filter, join ra và ghi thành công.
-- Throughput theo stage, ví dụ records/s và MB/s, kèm kích thước dữ liệu.
-- Thời gian spill ra disk, đọc/ghi từ storage, sort/shuffle nếu dùng engine phân tán.
-- Phân bố độ trễ theo batch size và partition, không so trực tiếp job 1.000 record với job 100 triệu record.
+- Total time per job, per stage, and slot/worker wait time.
+- Record/byte counts read, filtered, joined, and successfully written.
+- Per-stage throughput, e.g., records/s and MB/s, alongside data size.
+- Time spent spilling to disk, reading/writing storage, and sorting/shuffling if using a distributed engine.
+- Latency breakdown by batch size and partition; do not directly compare a 1,000-record job to a 100-million-record job.
 
-Để benchmark hợp lý, dùng cùng input, cùng schema, cùng ranh giới đo và cấu hình môi trường; báo cáo cả độ lớn output. Một bước join có vẻ nhanh hơn chỉ vì mất khóa hoặc bỏ bản ghi phải bị phát hiện qua kiểm thử correctness.
+For fair benchmarks, use identical inputs, schema, measurement boundaries, and environment settings; also report output size. A join step that looks faster merely because it dropped keys or skipped records must be caught via correctness tests.
 
-## 13. Đo riêng streaming: queue, lag, window và backpressure
+## 13. Streaming-specific measurements: queues, lag, windows, and backpressure
 
-Streaming cần quan sát ba dòng thời gian khác nhau: thời điểm sự kiện ở nguồn, thời điểm pipeline tiếp nhận và thời điểm kết quả có thể dùng được.
+Streaming requires observing three different timelines: event time at the source, pipeline ingestion time, and result availability time.
 
-**Các trường hợp cần thử:**
+**Scenarios to test:**
 
-- **Tải ổn định**: đo p50/p95/p99 E2E và queue wait trên nhiều partition.
-- **Burst**: tăng đột ngột input rate, quan sát queue depth, in-flight, consumer lag và thời gian hồi phục.
-- **Backpressure**: sink chậm hoặc down khiến upstream phải chờ; xác định stage phát sinh thời gian chờ.
-- **Late event**: bản ghi có event time cũ đến sau watermark; xác định nó bị bỏ, side output hay cập nhật lại cửa sổ.
-- **Restart/checkpoint**: đo thời gian dừng, restore state, replay và bắt kịp backlog; tránh chỉ đo các bản ghi thành công trước crash.
-- **Skew**: một partition hoặc khóa nóng chậm hơn phần còn lại; percentile tổng thể có thể che khuất nhóm dữ liệu quan trọng.
+- **Steady load**: measure E2E p50/p95/p99 and queue wait across multiple partitions.
+- **Burst**: abruptly increase input rate; observe queue depth, in-flight count, consumer lag, and recovery time.
+- **Backpressure**: slow or downed sink forces upstream to wait; identify which stage accumulates wait time.
+- **Late events**: records with old event times arriving after the watermark; verify whether they are dropped, sent to side output, or update the window.
+- **Restart/checkpoint**: measure downtime, state restore, replay, and backlog catch-up; avoid measuring only successful pre-crash records.
+- **Skew**: one partition or hot key is slower than the rest; aggregate percentiles can mask important data subsets.
 
-Nếu aggregation theo cửa sổ chờ watermark trước khi phát **kết quả cuối**, độ trễ tới kết quả cuối có thể lớn hơn rất nhiều thời gian CPU của mỗi sự kiện. Cần phân biệt `first-result latency` với `final-window latency`, đặc biệt khi một window cho phép late updates.
+If a windowed aggregation waits for a watermark before emitting the **final result**, latency to the final result can be much larger than per-event CPU time. Distinguish `first-result latency` from `final-window latency`, especially when a window allows late updates.
 
-Nếu áp dụng sampling, chọn cách sao cho các bản ghi bị queue lâu, lỗi và timeout không biến mất khỏi phép đo. Có thể tính additional metric **freshness** cho latest successful output theo nghiệp vụ, không đánh đồng freshness với consumer lag dạng offset.
+If applying sampling, ensure heavily queued, failed, and timed-out records are not excluded from measurements. You can compute an additional business **freshness** metric for the latest successful output; do not equate freshness with offset-based consumer lag.
 
-## 14. Thu thập số liệu trong điều kiện có thể so sánh
+## 14. Collecting metrics under comparable conditions
 
-Một phép đo có ý nghĩa cần kiểm soát cả dữ liệu và môi trường:
+Meaningful measurements require controlling both data and environment:
 
-| Yếu tố | Điều cần ghi lại |
+| Factor | What to record |
 | --- | --- |
-| Dataset | Số record, bytes, tỷ lệ filter, độ dài chuỗi, số key, phân bố skew, cardinality join, tỷ lệ null |
-| Runtime | JDK, vendor, heap, GC, CPU, RAM, số thread và giới hạn container |
-| Build | Commit, cấu hình benchmark, version framework/connector, build tối ưu |
-| I/O | Local/remote storage, DB pool, latency network, cache warm/cold, batch size |
-| Tải | Input rate, đồng thời, số partition, kích cỡ queue, thời gian chạy |
-| Kết quả | Throughput, latency distribution, error/timeout, CPU, GC, allocation, bytes, backlog |
-| Quy trình | Thời gian warm-up, số lượt thử, cách reset dữ liệu và điều kiện chấp nhận |
+| Dataset | Record count, bytes, filter ratio, string lengths, key count, skew distribution, join cardinality, null ratio |
+| Runtime | JDK, vendor, heap, GC, CPU, RAM, thread count, and container limits |
+| Build | Commit, benchmark config, framework/connector versions, optimization build flags |
+| I/O | Local/remote storage, DB pool, network latency, warm/cold cache, batch size |
+| Load | Input rate, concurrency, partition count, queue size, run duration |
+| Results | Throughput, latency distribution, errors/timeouts, CPU, GC, allocation, bytes, backlog |
+| Procedure | Warm-up duration, number of trials, data reset method, and acceptance criteria |
 
-Java có JIT compilation, class loading và GC. Lần chạy đầu thường khác sau warm-up; chạy một vòng rồi chốt “mất 2 ms” dễ gây kết luận sai. Với microbenchmark thuần Java nên dùng công cụ chuyên dụng như JMH nếu phù hợp; đo end-to-end vẫn cần kiểm thử trên pipeline và hạ tầng gần môi trường thực.
+Java involves JIT compilation, class loading, and GC. The first run often differs from post-warm-up runs; running one iteration and concluding "it takes 2 ms" easily leads to false conclusions. For pure-Java microbenchmarks, use a dedicated tool like JMH when appropriate; end-to-end measurement still requires testing on pipelines and infrastructure representative of production.
 
-Phân biệt phép đo với **profiling**: timer cho biết stage nào lâu; CPU profiler, allocation profiler, GC log, thread dump, network/database tracing giúp biết *vì sao*. Tối ưu sau khi có giả thuyết và phép đo lặp lại được.
+Distinguish measurement from **profiling**: timers tell you *which* stage is slow; CPU profilers, allocation profilers, GC logs, thread dumps, and network/database tracing tell you *why*. Optimize only after forming a hypothesis and establishing repeatable measurements.
 
-## 15. Chẩn đoán các tình huống chậm điển hình
+## 15. Diagnosing typical slowdowns
 
-| Quan sát | Nguyên nhân có thể | Cách xác minh |
+| Observation | Possible cause | How to verify |
 | --- | --- | --- |
-| E2E tăng, service time từng stage ổn định | Queue/backpressure hoặc chờ external dependency | Xem queue wait, backlog, sink commit và input rate. |
-| `join` tăng khi key cardinality tăng | Lookup tốn kém, thiếu index, cache miss, join fan-out | Theo dõi lượt lookup, số hàng join, DB query và cache hit. |
-| p50 ổn định, p99 tăng mạnh | GC pause, lock contention, I/O chậm, partition skew | Đối chiếu trace ca chậm với GC, thread/DB/partition metrics. |
-| Batch duration giảm nhưng output count cũng giảm | Filter sai, mất record, lỗi parse bị bỏ qua | Chạy kiểm thử dữ liệu vàng và đối soát input/output. |
-| Throughput tăng nhưng freshness xấu | Tăng batch size hoặc window chờ lâu | Đo source-to-visible thay vì chỉ service time. |
-| CPU thấp nhưng latency cao | Chờ queue, lock, I/O, network hoặc external RPC | Đo blocked time và critical path. |
-| Tổng thời gian các stage lớn hơn E2E | Stage chồng lấp, async/song song, parent-child bị đếm lặp | Dùng trace timeline, xác định inclusive/exclusive duration. |
-| Metric latency tốt hơn khi error rate tăng | Đo thiếu timeout/cancel hoặc loại bỏ ca chậm | Thống kê cả success, failure, timeout và số input. |
+| E2E increases while per-stage service time is stable | Queue/backpressure or waiting on external dependency | Inspect queue wait, backlog, sink commits, and input rate. |
+| `join` increases as key cardinality grows | Expensive lookups, missing index, cache misses, join fan-out | Track lookup counts, joined row counts, DB queries, and cache hits. |
+| p50 stable while p99 spikes | GC pauses, lock contention, slow I/O, partition skew | Correlate slow traces with GC, thread/DB/partition metrics. |
+| Batch duration drops while output count also drops | Wrong filter, dropped records, swallowed parse errors | Run golden-dataset tests and reconcile input/output counts. |
+| Throughput increases while freshness worsens | Larger batch sizes or longer window waits | Measure source-to-visible instead of only service time. |
+| Low CPU yet high latency | Waiting on queues, locks, I/O, network, or external RPCs | Measure blocked time and critical path. |
+| Sum of stage times exceeds E2E | Overlapping stages, async/parallel execution, double-counted parent-child | Use a trace timeline and separate inclusive/exclusive durations. |
+| Latency metric improves while error rate rises | Missing timeout/cancel recording or dropping slow cases | Track all successes, failures, timeouts, and input counts. |
 
-Không thay đổi một lúc JDK, framework, số worker và schema rồi dùng một biểu đồ duy nhất để kết luận nguyên nhân. Ghi baseline, đổi có kiểm soát, đo lại trong cùng điều kiện, kiểm tra độ đúng dữ liệu và chỉ triển khai thay đổi đã được xác minh.
+Do not change JDK, framework, worker count, and schema all at once and rely on a single chart to claim root cause. Record a baseline, make controlled changes, re-measure under identical conditions, verify data correctness, and roll out only verified changes.
 
-## 16. Bài thực hành: tìm stage gây trễ
+## 16. Practice exercise: locating the latency-causing stage
 
-Một pipeline đọc đơn hàng, chuẩn hóa, lọc, join khách hàng, aggregate theo khu vực và ghi vào database. Dữ liệu theo cửa sổ tải 5 phút:
+A pipeline reads orders, normalizes, filters, joins customers, aggregates by region, and writes to a database. Data from a 5-minute load window:
 
-| Thành phần | p95 đo được |
+| Component | Measured p95 |
 | --- | ---: |
-| E2E từ enqueue input đến commit sink | 1.800 ms |
-| Service time normalize | 12 ms |
-| Service time filter | 3 ms |
-| Service time join | 150 ms |
-| Service time aggregate | 35 ms |
-| Service time sink | 200 ms |
-| Input queue wait | 1.100 ms |
+| E2E from input enqueue to sink commit | 1,800 ms |
+| Normalize service time | 12 ms |
+| Filter service time | 3 ms |
+| Join service time | 150 ms |
+| Aggregate service time | 35 ms |
+| Sink service time | 200 ms |
+| Input queue wait | 1,100 ms |
 | Output queue wait | 90 ms |
 
-Các câu hỏi cần giải:
+Questions to solve:
 
-1. Có thể kết luận `join` là nút thắt vì 150 ms lớn hơn normalize 12 ms không? Nêu thêm metric cần kiểm tra.
-2. Vì sao không cộng các p95 của từng stage để chứng minh p95 E2E bằng tổng đó?
-3. Nếu tăng worker giúp queue wait p95 giảm nhưng sink p99 tăng, cần đo thêm gì để quyết định có giữ thay đổi?
-4. Nếu `eventTime` của dữ liệu là ba giờ trước do backfill, có được coi đó là ba giờ “thời gian xử lý” không?
-5. Khi một record bị filter đúng nghiệp vụ, nên ghi nhận completion thế nào để không làm méo metric E2E?
+1. Can we conclude `join` is the bottleneck because 150 ms is larger than normalize's 12 ms? List additional metrics to check.
+2. Why shouldn't we sum the per-stage p95s to prove E2E p95 equals that sum?
+3. If increasing workers reduces queue wait p95 but increases sink p99, what else should we measure before deciding whether to keep the change?
+4. If a record's `eventTime` is three hours ago due to a backfill, should that count as three hours of "processing time"?
+5. When a record is filtered out according to valid business rules, how should completion be recorded so it does not skew E2E metrics?
 
-**Hướng giải:** Input queue wait 1.100 ms là tín hiệu đáng chú ý, nhưng chưa đủ kết luận: cần quan sát input rate, worker utilization, queue depth, partition skew và tốc độ sink theo thời gian. p95 của các stage không nhất thiết thuộc cùng một record, nên không thể cộng để tạo E2E p95. Tăng worker có thể đẩy tải sang sink và làm đuôi độ trễ xấu đi; cần nhìn trace, histogram E2E, error và throughput. Backfill phải phân biệt dữ liệu cũ với processing latency. Record bị filter cần có trạng thái đã xử lý theo policy và mốc kết thúc tương ứng.
+**Solution guide:** Input queue wait of 1,100 ms is a notable signal, though insufficient by itself: inspect input rate, worker utilization, queue depth, partition skew, and sink throughput over time. Stage p95s do not necessarily belong to the same record, so they cannot be summed to form E2E p95. Adding workers can push load onto the sink and worsen tail latency; inspect traces, E2E histograms, errors, and throughput. Backfills must separate data age from processing latency. Filtered records need a policy-processed status and a corresponding completion timestamp.
 
-## 17. Checklist đo và báo cáo hiệu năng
+## 17. Performance measurement and reporting checklist
 
-Trước khi công bố “pipeline đạt mục tiêu”, cần xác nhận:
+Before declaring a "pipeline meets target," confirm:
 
-1. **Ranh giới E2E** được mô tả rõ cho từng loại outcome: success, filtered, error, timeout, retry, window update.
-2. **Clock** phù hợp: monotonic trong process, wall clock giữa dịch vụ có đánh giá sai lệch.
-3. **Stage** có tên và ranh giới nhất quán; queue, I/O, checkpoint và commit được đo khi thuộc đường đi.
-4. **Phân bố latency** có count, p50, p95, p99, histogram và cửa sổ tính; đồng thời ghi error/timeout.
-5. **Hiệu năng kèm tính đúng**: số record, key, tổng hợp và invariants được đối soát với dữ liệu vàng.
-6. **Môi trường và workload** đủ thông tin để tái lập; có warm-up và phép thử đủ dài.
-7. **Mức tải thực** được kiểm chứng: burst, skew, backpressure, retries, restart và phục hồi.
-8. **Overhead của instrumentation** được đánh giá; nhãn metric có cardinality giới hạn.
-9. **Critical path** và điều kiện hoàn tất được xác định khi có async, song song hoặc phân tán.
-10. **SLO** được đánh giá bằng phân bố E2E thực tế trên đúng đối tượng, không suy luận từ tổng percentile stage.
+1. **E2E boundaries** are clearly documented for every outcome type: success, filtered, error, timeout, retry, window update.
+2. **Clocks** are appropriate: monotonic within a process, wall clocks across services evaluated for skew.
+3. **Stages** have consistent names and boundaries; queues, I/O, checkpoints, and commits are measured when on the path.
+4. **Latency distributions** include count, p50, p95, p99, histogram, and measurement window; errors/timeouts are also recorded.
+5. **Performance pairs with correctness**: record counts, keys, aggregations, and invariants are reconciled against golden data.
+6. **Environment and workload** provide enough detail for reproducibility; warm-up and test duration are sufficient.
+7. **Realistic load patterns** are verified: bursts, skew, backpressure, retries, restarts, and recovery.
+8. **Instrumentation overhead** is evaluated; metric labels have bounded cardinality.
+9. **Critical path** and completion criteria are defined when async, parallel, or distributed execution is involved.
+10. **SLOs** are evaluated using the actual E2E distribution on the proper subjects, never inferred by summing stage percentiles.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-Đo hiệu năng pipeline của **DATA_PROCESSING** cần hai góc nhìn bổ trợ: độ trễ **toàn luồng** cho biết người tiêu thụ dữ liệu phải chờ bao lâu; thời gian **từng công đoạn và hàng đợi** cho biết chỗ nào đang tiêu tốn hoặc chặn thời gian. Trong Java, dùng `System.nanoTime()` để đo duration trong cùng JVM, buộc Stream API thực thi thật trước khi kết luận, ghi histogram thay vì chỉ trung bình và đọc trace theo critical path khi có xử lý song song/phân tán. Bất kỳ cải thiện hiệu năng nào cũng phải đi cùng kiểm chứng kết quả dữ liệu và điều kiện đo có thể lặp lại.
+Measuring performance in **DATA_PROCESSING** pipelines requires two complementary views: **end-to-end** latency tells you how long data consumers wait; **per-stage and queue** durations tell you where time is spent or blocked. In Java, use `System.nanoTime()` for in-JVM durations, force the Stream API to actually execute before drawing conclusions, record histograms rather than just averages, and read traces along the critical path when parallel or distributed processing is involved. Every performance improvement must be accompanied by data-correctness verification and repeatable measurement conditions.

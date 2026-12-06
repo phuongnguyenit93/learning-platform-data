@@ -1,253 +1,253 @@
-# Xác định các thao tác nghiệp vụ và ranh giới dịch vụ
+# Identifying Business Operations and Service Boundaries
 
-## 1. Vì sao phải xác định ranh giới trước khi viết XSD/WSDL?
+## 1. Why Define Boundaries Before Writing XSD/WSDL?
 
-Trong tích hợp doanh nghiệp bằng SOAP, một câu hỏi dễ xuất hiện là: *“Hệ thống cần bao nhiêu operation trong WSDL?”* Nếu trả lời bằng cách liệt kê method Java, bảng dữ liệu hoặc API nội bộ, nhóm phát triển có thể tạo ra hợp đồng khó hiểu và buộc đối tác phụ thuộc vào chi tiết triển khai.
+In enterprise SOAP integration, an easy question to ask is: *"How many operations does the system need in the WSDL?"* If answered by listing Java methods, database tables, or internal APIs, the development team can produce a hard-to-understand contract and force partners to depend on implementation details.
 
-Ví dụ, một đối tác muốn đặt hàng vào hệ thống ERP. Để hoàn thành yêu cầu, hệ thống nội bộ có thể phải xác minh khách hàng, kiểm tra tồn kho, lưu đơn hàng, gửi yêu cầu thanh toán và chuyển thông tin cho kho. Nếu công bố lần lượt `checkCustomer`, `reserveInventory`, `insertOrder`, `updateStatus` và `createShipment` cho đối tác, đối tác phải tự phối hợp các bước và xử lý trường hợp một bước thất bại. Mọi thay đổi quy trình nội bộ đều có nguy cơ phá vỡ tích hợp.
+For example, a partner wants to place an order into an ERP system. To fulfill the request, the internal system may have to verify the customer, check inventory, save the order, send a payment request, and forward information to the warehouse. If you expose `checkCustomer`, `reserveInventory`, `insertOrder`, `updateStatus`, and `createShipment` one by one to the partner, the partner has to orchestrate the steps themselves and handle cases where a step fails. Every change in internal workflow risks breaking the integration.
 
-Thiết kế hợp đồng tốt thường bắt đầu từ **ý định và kết quả nghiệp vụ mà bên tiêu thụ cần**, sau đó mới xác định **ranh giới trách nhiệm**, **thao tác công khai**, **dữ liệu XML**, **lỗi** và **cách triển khai**.
+Good contract design usually starts with the **business intent and outcome the consumer needs**, and only then defines **responsibility boundaries**, **public operations**, **XML data**, **errors**, and **implementation**.
 
-Trong module **SPRING_WEB_SERVICES**, cách tiếp cận này là nền tảng của **contract-first**: thiết kế XSD/WSDL từ nhu cầu tương tác giữa các hệ thống, rồi dùng Spring Web Services để xây dựng SOAP endpoint, SOAP client và ánh xạ JAXB. Các yếu tố SOAP Fault, interceptor, WS-Security, chứng chỉ và kiểm thử liên thông phải được tính tới từ khi xác định hợp đồng, vì chúng ảnh hưởng trực tiếp đến lời hứa của dịch vụ với đối tác.
+In the **SPRING_WEB_SERVICES** module, this approach is the foundation of **contract-first**: designing XSD/WSDL from the interaction needs between systems, then using Spring Web Services to build SOAP endpoints, SOAP clients, and JAXB mappings. Concerns such as SOAP Faults, interceptors, WS-Security, certificates, and interoperability testing must be considered right when defining the contract, because they directly affect the service's promise to partners.
 
-**Sau bài học, người học có thể:**
+**After this lesson, you will be able to:**
 
-- Xác định năng lực nghiệp vụ mà một SOAP service cung cấp, cùng dữ liệu và hệ thống mà nó chịu trách nhiệm.
-- Chuyển một quy trình nghiệp vụ thành tập operation phù hợp cho WSDL, phân biệt command và query.
-- Đặc tả tiền điều kiện, hậu điều kiện, trạng thái kết quả, lỗi, tính idempotent và yêu cầu nhất quán của từng operation.
-- Ánh xạ mô hình operation sang XSD/WSDL và Spring-WS mà không lộ mô hình cơ sở dữ liệu hoặc method nội bộ.
-- Đánh giá các lựa chọn ranh giới qua ví dụ và bộ tiêu chí kiểm thử hợp đồng.
+- Identify the business capabilities a SOAP service provides, along with the data and systems it is responsible for.
+- Translate a business process into an appropriate set of WSDL operations, distinguishing commands from queries.
+- Specify preconditions, postconditions, outcome states, errors, idempotency, and consistency requirements for each operation.
+- Map the operation model to XSD/WSDL and Spring-WS without exposing database models or internal methods.
+- Evaluate boundary choices through examples and a contract testing criteria suite.
 
-## 2. Phân biệt năng lực nghiệp vụ, service boundary và SOAP operation
+## 2. Distinguishing Business Capability, Service Boundary, and SOAP Operation
 
-Ba lớp khái niệm sau liên hệ với nhau nhưng không đồng nghĩa:
+The following three layers of concepts are related, though not synonymous:
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Core Question | Example |
 |---|---|---|
-| **Năng lực nghiệp vụ (business capability)** | Hệ thống đảm nhiệm kết quả kinh doanh nào? | Tiếp nhận và theo dõi đơn hàng từ đối tác. |
-| **Ranh giới dịch vụ (service boundary)** | Phần nào thuộc trách nhiệm, quyền quyết định và dữ liệu của dịch vụ này? | Dịch vụ Đơn hàng quản lý vòng đời đơn; phối hợp nội bộ với kho và thanh toán. |
-| **Operation công khai** | Bên ngoài được phép yêu cầu hoặc tra cứu hành vi nào? | `SubmitOrder`, `GetOrderStatus`, `RequestOrderCancellation`. |
+| **Business capability** | What business outcome is the system responsible for? | Receiving and tracking orders from partners. |
+| **Service boundary** | Which part belongs to this service's responsibility, decision authority, and data? | Order Service manages the order lifecycle; coordinates internally with inventory and payment. |
+| **Public operation** | Which behaviors are external callers allowed to invoke or query? | `SubmitOrder`, `GetOrderStatus`, `RequestOrderCancellation`. |
 
-**Ranh giới dịch vụ** có thể được hiểu là phạm vi một dịch vụ hứa cung cấp kết quả và chịu trách nhiệm khi kết quả đó thay đổi hoặc thất bại. Ranh giới tốt giúp consumer sử dụng một “ngôn ngữ nghiệp vụ” ổn định ngay cả khi các ứng dụng hoặc bảng dữ liệu phía sau được thay thế.
+A **service boundary** can be understood as the scope within which a service promises to deliver an outcome and takes responsibility when that outcome changes or fails. A good boundary enables consumers to use a stable "business language" even when backing applications or database tables are replaced.
 
-**SOAP operation** là một thao tác được công bố trong WSDL; nó có tên, thông điệp đầu vào/đầu ra, binding và có thể có thông điệp fault. Một dịch vụ có thể công bố nhiều operation liên quan cùng năng lực; *không cần tạo một service/microservice cho mỗi operation*.
+A **SOAP operation** is an operation published in the WSDL; it has a name, input/output messages, a binding, and optionally fault messages. A single service can publish multiple operations related to the same capability; *there is no need to create one service/microservice per operation*.
 
-Trong WSDL 1.1, `portType` nhóm các operation ở mức giao diện logic; `binding` mô tả cách truyền/biểu diễn các operation đó bằng SOAP và giao thức vận chuyển; `service/port` công bố địa chỉ cụ thể. XSD mô tả cấu trúc, kiểu và namespace của XML payload. Những thành phần này mô tả **hợp đồng tích hợp**, không tự quyết định kiến trúc triển khai nội bộ.
+In WSDL 1.1, `portType` groups operations at the logical interface level; `binding` describes how those operations are transmitted/represented using SOAP and a transport protocol; `service/port` publishes the concrete endpoint address. XSD describes the structure, types, and namespace of the XML payload. These components describe the **integration contract**, and do not dictate the internal deployment architecture.
 
-## 3. Bài toán xuyên suốt: đối tác đặt hàng vào ERP
+## 3. Running Example: Partner Ordering into an ERP
 
-Giả sử công ty có:
+Suppose a company has:
 
-- **Đối tác B2B:** gửi yêu cầu đặt hàng, lấy trạng thái và đề nghị hủy đơn.
-- **Order Management:** sở hữu đơn hàng và trạng thái vòng đời.
-- **Inventory:** sở hữu thông tin tồn kho và khả năng giữ hàng.
-- **Payment:** xử lý xác nhận/thanh toán theo chính sách.
-- **Fulfillment:** điều phối đóng gói, giao hàng.
+- **B2B Partner:** submits order requests, retrieves status, and requests order cancellations.
+- **Order Management:** owns orders and their lifecycle states.
+- **Inventory:** owns stock availability data and stock reservation capability.
+- **Payment:** processes authorization/payment according to policy.
+- **Fulfillment:** coordinates packing and shipping.
 
-Đối tác chỉ quan tâm: “Tôi đã gửi được yêu cầu chưa?”, “Đơn đang ở trạng thái nào?”, “Tôi có thể yêu cầu hủy không?”. Đối tác không nên phải biết cơ sở dữ liệu nào đang lưu đơn, hệ thống kho có bao nhiêu bảng hay khi nào Order Management chuyển từ xử lý đồng bộ sang hàng đợi.
+The partner only cares about: "Was my request received?", "What state is the order in?", "Can I request a cancellation?". The partner should not have to know which database stores the order, how many tables the inventory system has, or when Order Management switches from synchronous processing to a message queue.
 
-### 3.1. Ranh giới nên hướng về kết quả nghiệp vụ
+### 3.1. Boundaries Should Orient Around Business Outcomes
 
 ```mermaid
 flowchart LR
-    P["Đối tác B2B"] -->|SOAP: SubmitOrder / GetOrderStatus / RequestOrderCancellation| S["PartnerOrderService<br/>Ranh giới tích hợp"]
-    S --> A["Order Management<br/>chủ sở hữu vòng đời đơn"]
-    A --> I["Inventory<br/>quản lý tồn kho"]
-    A --> T["Payment<br/>thanh toán"]
-    A --> F["Fulfillment<br/>xử lý giao hàng"]
+    P["B2B Partner"] -->|SOAP: SubmitOrder / GetOrderStatus / RequestOrderCancellation| S["PartnerOrderService<br/>Integration Boundary"]
+    S --> A["Order Management<br/>Owner of Order Lifecycle"]
+    A --> I["Inventory<br/>Stock Management"]
+    A --> T["Payment<br/>Payment"]
+    A --> F["Fulfillment<br/>Delivery Processing"]
 ```
 
-Trên hình, `PartnerOrderService` là **hợp đồng công khai**; bên trong có thể là một adapter Spring-WS, một ứng dụng orchestration hoặc lớp façade trước các hệ thống cũ. Sơ đồ không khẳng định mỗi ô phải là một microservice riêng.
+In the diagram, `PartnerOrderService` is the **public contract**; internally it can be a Spring-WS adapter, an orchestration application, or a façade layer in front of legacy systems. The diagram does not claim that each box must be a separate microservice.
 
-Một thiết kế khác để đối tác tự gọi tuần tự `ValidateCustomer` → `ReserveStock` → `AuthorizePayment` → `CreateOrder` sẽ khiến đối tác chịu rủi ro trung gian: giữ hàng thành công nhưng tạo đơn thất bại, hoặc tạo đơn xong nhưng response mất kết nối. Những rủi ro này nên được xử lý tại **ranh giới sở hữu quy trình**, bằng transaction nội bộ khi khả thi hoặc bằng workflow/compensation khi quy trình trải qua nhiều hệ thống.
+An alternative design that lets the partner call `ValidateCustomer` → `ReserveStock` → `AuthorizePayment` → `CreateOrder` sequentially forces the partner to absorb intermediate risks: stock is reserved successfully but order creation fails, or the order is created but the response connection drops. Those risks should be handled at the **boundary that owns the process**, via internal transactions when feasible or via workflow/compensation when the process spans multiple systems.
 
-### 3.2. Ranh giới phải chỉ ra hệ thống có quyền quyết định
+### 3.2. Boundaries Must Identify the System with Decision Authority
 
-Một adapter SOAP không tự nhiên trở thành chủ sở hữu mọi dữ liệu mà nó chuyển tiếp. Ví dụ:
+A SOAP adapter does not automatically become the owner of all the data it forwards. For example:
 
-| Dữ liệu/quyết định | Nguồn có thẩm quyền | Lời hứa của hợp đồng đối tác |
+| Data/Decision | Authoritative Source | Partner Contract Promise |
 |---|---|---|
-| Mã đơn và trạng thái đơn | Order Management | Cung cấp `orderId` và trạng thái ổn định theo quy tắc đã công bố. |
-| Số lượng tồn kho khả dụng | Inventory | Dịch vụ Đơn hàng xác nhận đơn theo chính sách; không tự công bố tồn kho nội bộ nếu không phải năng lực của nó. |
-| Trạng thái thanh toán | Payment | Nếu cần công bố, phải xác định rõ ý nghĩa nghiệp vụ của trạng thái và nguồn xác nhận. |
-| Quyền truy cập đơn theo đối tác | Chính sách truy cập của tổ chức và chủ dữ liệu | Không cho đọc/hủy đơn thuộc đối tác khác. |
-| Mã yêu cầu gửi lại (`clientRequestId`) | PartnerOrderService hoặc lớp xử lý idempotency được ủy quyền | Một yêu cầu được nhận diện ổn định khi client retry. |
+| Order ID and order state | Order Management | Provides `orderId` and stable states per published rules. |
+| Available inventory quantity | Inventory | Order Service confirms orders per policy; does not expose raw internal inventory if that is not its capability. |
+| Payment status | Payment | If exposed, must clearly define the business meaning of the status and the authoritative source. |
+| Order access rights per partner | Organizational access policy and data owner | Does not allow reading/canceling orders belonging to other partners. |
+| Resubmission request ID (`clientRequestId`) | PartnerOrderService or delegated idempotency handler | A request is identified consistently when the client retries. |
 
-Nếu một operation kết hợp dữ liệu từ nhiều hệ thống, cần ghi rõ **ai chịu trách nhiệm điều phối**, thời điểm dữ liệu được đọc và tính nhất quán được đảm bảo tới đâu. Đừng gọi dữ liệu “thời gian thực” khi kết quả có thể trễ do replication hoặc hàng đợi.
+If an operation combines data from multiple systems, it must state clearly **who is responsible for orchestration**, when data is read, and to what extent consistency is guaranteed. Do not label data "real-time" when results can lag due to replication or queues.
 
-## 4. Cách phát hiện các thao tác nghiệp vụ
+## 4. How to Discover Business Operations
 
-Không bắt đầu từ danh sách method trong code. Hãy đi từ yêu cầu của consumer:
+Do not start from a list of methods in code. Start from consumer needs:
 
-1. **Xác định actor và mục tiêu.** Ai gọi dịch vụ? Đối tác muốn đạt kết quả nào?
-2. **Liệt kê sự kiện và tình huống nghiệp vụ.** Gửi đơn mới, xem tiến độ, đề nghị hủy, nhận kết quả từ chối, gửi lại khi timeout.
-3. **Xác định lệnh thay đổi trạng thái và truy vấn chỉ đọc.** Những yêu cầu nào có side effect? Những yêu cầu nào chỉ trả thông tin?
-4. **Chọn ranh giới trách nhiệm.** Hệ thống nào có quyền quyết định kết quả và duy trì bất biến nghiệp vụ?
-5. **Gộp các bước kỹ thuật thành hành động nghiệp vụ.** Chẳng hạn `SubmitOrder` có thể bao gồm validate, lưu yêu cầu và khởi phát workflow nội bộ.
-6. **Xác định ngữ nghĩa thành công/thất bại trước khi thiết kế field.** Thành công nghĩa là đã nhận yêu cầu, đã xác nhận hàng hay đã giao xong?
-7. **Kiểm tra với người sử dụng hợp đồng.** Yêu cầu có diễn đạt đủ rõ để đội công nghệ khác viết client mà không hỏi chi tiết nội bộ không?
+1. **Identify actors and goals.** Who calls the service? What outcome does the partner want to achieve?
+2. **List business events and scenarios.** Submitting a new order, checking progress, requesting cancellation, receiving a rejection, retrying after a timeout.
+3. **Separate state-changing commands from read-only queries.** Which requests have side effects? Which requests only return information?
+4. **Choose responsibility boundaries.** Which system has decision authority for the outcome and maintains business invariants?
+5. **Group technical steps into business actions.** For example, `SubmitOrder` may include validation, persisting the request, and initiating an internal workflow.
+6. **Define success/failure semantics before designing fields.** Does success mean the request was received, stock was confirmed, or goods were delivered?
+7. **Review with contract consumers.** Is the request expressed clearly enough for another engineering team to write a client without asking about internal details?
 
-### 4.1. Từ user story đến operation
+### 4.1. From User Story to Operation
 
-| Nhu cầu của đối tác | Operation phù hợp | Vì sao |
+| Partner Need | Suitable Operation | Why |
 |---|---|---|
-| “Tôi muốn gửi đơn và nhận mã theo dõi.” | `SubmitOrder` | Một yêu cầu nghiệp vụ, che bớt các bước nội bộ. |
-| “Tôi muốn biết kết quả xử lý đơn đã gửi.” | `GetOrderStatus` | Truy vấn rõ mục đích, có thể gọi lại nhiều lần. |
-| “Tôi muốn đề nghị hủy đơn chưa giao.” | `RequestOrderCancellation` | Phản ánh ý định hủy; phản hồi phải phân biệt *đã nhận đề nghị* và *đã hủy thành công*. |
-| “Tôi muốn sửa trực tiếp cột `status` của đơn.” | Không nên công bố `UpdateOrderStatus` cho đối tác | Trạng thái thuộc bất biến nghiệp vụ của Order Management, không phải thuộc tính tự do để ghi. |
-| “Tôi muốn xóa mọi bản ghi đơn hàng cũ.” | Không tự động công bố `DeleteOrder` | Yêu cầu phải qua chính sách lưu trữ/tuân thủ; xóa DB không phải thao tác tích hợp tương đương hủy đơn. |
+| "I want to submit an order and get a tracking ID." | `SubmitOrder` | A single business request, hiding internal steps. |
+| "I want to know the processing outcome of a submitted order." | `GetOrderStatus` | Clear-purpose query, safe to call repeatedly. |
+| "I want to request cancellation of an unshipped order." | `RequestOrderCancellation` | Reflects cancellation intent; response must distinguish *request received* from *successfully canceled*. |
+| "I want to directly edit the order's `status` column." | Do not expose `UpdateOrderStatus` to partners | Status is a business invariant owned by Order Management, not an arbitrary writable attribute. |
+| "I want to delete all old order records." | Do not automatically expose `DeleteOrder` | Requests must go through retention/compliance policies; DB deletion is not an integration equivalent of order cancellation. |
 
-Tên operation nên là **động từ nghiệp vụ + đối tượng**: `SubmitOrder`, `ConfirmShipment`, `GetInvoiceStatus`. Một tên như `ExecuteProcess` hoặc `UpdateRecord` không cho client biết điều gì thực sự được cam kết.
+Operation names should follow **business verb + noun**: `SubmitOrder`, `ConfirmShipment`, `GetInvoiceStatus`. A name like `ExecuteProcess` or `UpdateRecord` does not tell the client what is actually committed.
 
-### 4.2. Operation theo command và query
+### 4.2. Operations as Commands vs. Queries
 
-**Command** yêu cầu hệ thống thực hiện thay đổi hoặc bắt đầu một quy trình có thể thay đổi trạng thái. `SubmitOrder` và `RequestOrderCancellation` là command.
+A **Command** asks the system to perform a change or start a process that may change state. `SubmitOrder` and `RequestOrderCancellation` are commands.
 
-**Query** đọc dữ liệu mà không cố ý thay đổi nghiệp vụ. `GetOrderStatus` là query. Việc truy vấn vẫn có thể phát sinh log/metric/cache nội bộ, nhưng không nên làm đổi trạng thái đơn hàng.
+A **Query** reads data without intentionally modifying business state. `GetOrderStatus` is a query. Querying may still produce internal logs, metrics, or cache entries, but should not alter order state.
 
-Phân biệt này giúp xác định chính sách retry, authorization, timeout và idempotency:
+This distinction helps determine retry, authorization, timeout, and idempotency policies:
 
-- Query thường có thể gọi lại sau lỗi truyền tải, nhưng vẫn phải giới hạn tải và phân quyền.
-- Command phải có quy tắc nhận diện yêu cầu lặp lại, vì client có thể không biết server đã thực thi hay chưa sau khi timeout.
-- Một command trả về trạng thái `RECEIVED` không đồng nghĩa toàn bộ quy trình hoàn thành đồng bộ.
+- Queries can usually be retried after transport errors, though load limits and authorization still apply.
+- Commands must have rules to detect duplicate requests, because the client cannot know whether the server executed them after a timeout.
+- A command returning `RECEIVED` does not mean the entire workflow completed synchronously.
 
-Không nên hiểu command/query như một yêu cầu phải triển khai CQRS bằng hai hệ thống hoặc hai database khác nhau. Đây trước hết là cách phân loại **ngữ nghĩa hợp đồng**.
+Do not interpret command/query as a requirement to implement CQRS with two separate systems or two databases. First and foremost, this is a way to classify **contract semantics**.
 
-## 5. Thiết lập danh mục operation trước khi viết schema
+## 5. Establishing an Operation Catalogue Before Writing Schemas
 
-Với `PartnerOrderService`, ta có thể chốt ba operation:
+For `PartnerOrderService`, we can finalize three operations:
 
-| Operation | Loại | Input nghiệp vụ chính | Output cam kết | Side effect | Idempotency/retry |
+| Operation | Kind | Key Business Input | Promised Output | Side Effects | Idempotency/Retry |
 |---|---|---|---|---|---|
-| `SubmitOrder` | Command | Mã yêu cầu duy nhất của đối tác, tham chiếu đơn, danh sách dòng hàng | Mã đơn và trạng thái tiếp nhận | Tạo hoặc tiếp nhận đơn; bắt đầu xử lý | Bắt buộc định nghĩa idempotency theo đối tác + mã yêu cầu. |
-| `GetOrderStatus` | Query | Mã đơn | Trạng thái hiện tại và thời điểm cập nhật | Không có thay đổi nghiệp vụ có chủ đích | Có thể retry có kiểm soát. |
-| `RequestOrderCancellation` | Command | Mã đơn, mã yêu cầu hủy, lý do tùy chọn | Trạng thái yêu cầu hủy | Khởi phát/ghi nhận quy trình hủy | Bắt buộc định nghĩa hành vi cho request trùng. |
+| `SubmitOrder` | Command | Partner's unique request ID, order reference, line items | Order ID and receipt status | Creates or accepts order; starts processing | Must define idempotency by partner + request ID. |
+| `GetOrderStatus` | Query | Order ID | Current status and update timestamp | No intentional business state change | Can be retried with rate/backoff control. |
+| `RequestOrderCancellation` | Command | Order ID, cancellation request ID, optional reason | Cancellation request status | Initiates/records cancellation process | Must define behavior for duplicate requests. |
 
-Đây là **danh mục hợp đồng sơ bộ**. Để chuyển thành XSD/WSDL đủ dùng, nhóm thiết kế cần viết ngữ nghĩa cụ thể cho từng operation, bao gồm tiền điều kiện, hậu điều kiện và lỗi.
+This is a **preliminary contract catalogue**. To turn it into a usable XSD/WSDL, the design team must write concrete semantics for each operation, including preconditions, postconditions, and errors.
 
-### 5.1. Mẫu mô tả một operation
+### 5.1. Operation Specification Template
 
-Mỗi operation nên có bản mô tả tối thiểu:
+Each operation should have a minimal specification:
 
-| Trường | Câu hỏi cần trả lời |
+| Field | Question to Answer |
 |---|---|
-| Business intent | Người gọi muốn đạt kết quả gì? |
-| Actor và quyền | Ai được phép gọi và trên phạm vi dữ liệu nào? |
-| Input và bất biến | Dữ liệu nào là bắt buộc; điều kiện nào phải đúng? |
-| Kết quả thành công | Response xác nhận điều gì, tại thời điểm nào? |
-| Side effect | Có tạo/sửa trạng thái hoặc gọi hệ thống khác không? |
-| Idempotency | Gửi lại cùng yêu cầu thì kết quả ra sao? |
-| Business outcome vs Fault | Điều kiện nào được trả như trạng thái và điều kiện nào là lỗi giao thức/nghiệp vụ? |
-| Consistency và thời gian xử lý | Trạng thái được đọc từ đâu, có thể trễ không? Có phản hồi ngay hay ghi nhận tác vụ? |
-| Version và giới hạn | Quy tắc tương thích, kích thước request, rate/timeout, SOAP version, security policy. |
+| Business intent | What outcome does the caller want to achieve? |
+| Actor and permissions | Who is allowed to call it and on which data scope? |
+| Input and invariants | Which fields are required; which conditions must hold? |
+| Success outcome | What does the response confirm, and as of what point in time? |
+| Side effects | Does it create/modify state or call other systems? |
+| Idempotency | What happens when the exact same request is sent again? |
+| Business outcome vs. Fault | Which conditions are returned as status values vs. protocol/business faults? |
+| Consistency and processing time | Where is status read from, and can it be stale? Immediate answer or accepted task? |
+| Versioning and limits | Compatibility rules, request size, rate/timeout, SOAP version, security policy. |
 
-Các câu hỏi này được giải quyết trước sẽ làm cho schema rõ nghĩa hơn nhiều so với việc tạo ngay `String status`, `String error` và `boolean success` mà chưa có quy tắc.
+Resolving these questions upfront makes the schema far clearer than immediately creating `String status`, `String error`, and `boolean success` without rules.
 
-## 6. Chốt ngữ nghĩa của ba operation
+## 6. Locking Down the Semantics of the Three Operations
 
-### 6.1. `SubmitOrder` — “nhận đơn” khác “hoàn tất đơn”
+### 6.1. `SubmitOrder` — "Receiving an Order" Is Not "Completing an Order"
 
-**Ý định:** đối tác gửi một đơn mới và nhận mã để tra cứu.
+**Intent:** the partner submits a new order and receives an ID for tracking.
 
-**Input:** `clientRequestId`, `externalOrderRef` và ít nhất một dòng hàng gồm SKU và số lượng dương.
+**Input:** `clientRequestId`, `externalOrderRef`, and at least one line item containing an SKU and a positive quantity.
 
-**Tiền điều kiện:** đối tác đã được xác thực/ủy quyền; payload đúng XSD; SKU và số lượng được xử lý theo quy tắc nghiệp vụ. Không sử dụng ID đối tác tự khai trong body làm bằng chứng duy nhất về danh tính.
+**Preconditions:** the partner is authenticated/authorized; the payload conforms to the XSD; SKU and quantity are evaluated according to business rules. Do not rely on a self-declared partner ID in the body as sole proof of identity.
 
-**Hậu điều kiện khi thành công:** hệ thống đã ghi nhận yêu cầu đủ bền vững theo cam kết tích hợp và trả `orderId` cùng trạng thái `RECEIVED`. Điều này **chưa hứa** tồn kho đã được giữ, thanh toán đã thành công hoặc hàng đã giao. Các bước sau có thể dẫn tới `CONFIRMED` hoặc `REJECTED`.
+**Postconditions on success:** the system has durably recorded the request per the integration commitment and returns `orderId` along with state `RECEIVED`. This **does not yet promise** that stock has been reserved, payment has succeeded, or goods have shipped. Subsequent steps may transition to `CONFIRMED` or `REJECTED`.
 
-**Quy tắc gửi lại:** khóa idempotency là cặp **danh tính đối tác đã xác thực + `clientRequestId`**. Khi nhận cùng khóa và cùng nội dung nghiệp vụ, service trả lại biên nhận của yêu cầu ban đầu; khi cùng khóa nhưng nội dung khác, trả lỗi hợp đồng ổn định như `REQUEST_ID_CONFLICT`. Hệ thống phải lưu đủ thông tin và giải quyết tranh chấp đồng thời để quy tắc này có hiệu lực.
+**Resubmission rules:** the idempotency key is the pair **authenticated partner identity + `clientRequestId`**. When receiving the same key with the same business content, the service returns the original request's receipt; when receiving the same key with different content, it returns a stable contract error such as `REQUEST_ID_CONFLICT`. The system must persist sufficient details and resolve concurrent race conditions for this rule to hold.
 
-**Lưu ý:** nếu lỗi xảy ra trước khi ghi nhận bền vững, có thể không có `orderId`. Nếu server đã ghi nhận nhưng response thất lạc, client retry phải có cách nhận lại cùng `orderId`, tránh tạo đơn kép.
+**Note:** if an error occurs before durable persistence, there may be no `orderId`. If the server persisted the request but the response was lost, a client retry must be able to retrieve the same `orderId`, avoiding duplicate orders.
 
-### 6.2. `GetOrderStatus` — truy vấn trạng thái có quyền và độ trễ
+### 6.2. `GetOrderStatus` — Status Query with Authorization and Staleness
 
-**Ý định:** xem trạng thái của đơn đã gửi bằng `orderId`.
+**Intent:** inspect the status of a submitted order using `orderId`.
 
-**Kết quả:** `orderId`, `state` và `updatedAt` để đối tác phân biệt trạng thái mới/cũ. Một hệ thống dùng read model hoặc cache cần nêu rõ dữ liệu có thể trễ; timestamp không tự chứng minh “mới nhất trên toàn hệ thống”.
+**Outcome:** `orderId`, `state`, and `updatedAt` so the partner can distinguish newer from older states. A system using a read model or cache must clearly state that data may lag; a timestamp alone does not prove "globally latest across the entire system."
 
-**Phân quyền:** chỉ đối tác sở hữu đơn hoặc actor được cấp quyền mới được đọc. Service cần quyết định liệu trường hợp không có quyền nên trả “không tìm thấy” để tránh lộ sự tồn tại của đơn hay trả lỗi truy cập; chính sách phải được áp dụng nhất quán.
+**Authorization:** only the partner who owns the order or an authorized actor may read it. The service must decide whether unauthorized access returns "not found" to avoid leaking order existence or returns an access error; the policy must be applied consistently.
 
-**Retry:** có thể gọi lại sau timeout nhưng nên có backoff và giới hạn polling. Nếu nhiều client liên tục hỏi mỗi vài mili-giây, cần cân nhắc công bố cơ chế callback/event ở hợp đồng khác thay vì làm quá tải ERP.
+**Retry:** safe to retry after a timeout, but should use backoff and polling limits. If many clients poll every few milliseconds, consider publishing a callback/event mechanism in another contract instead of overloading the ERP.
 
-### 6.3. `RequestOrderCancellation` — một yêu cầu có thể xử lý bất đồng bộ
+### 6.3. `RequestOrderCancellation` — A Request That May Be Processed Asynchronously
 
-**Ý định:** đề nghị hủy đơn, không trực tiếp sửa cột `status`.
+**Intent:** request order cancellation, rather than directly editing the `status` column.
 
-**Input:** `orderId`, `clientRequestId` riêng cho yêu cầu hủy và `reason` tùy chọn.
+**Input:** `orderId`, a dedicated `clientRequestId` for the cancellation request, and an optional `reason`.
 
-**Kết quả:** có thể là `CANCELLATION_REQUESTED` nếu yêu cầu đã được ghi nhận để xử lý tiếp; hoặc `CANCELLED` nếu thực sự đã hủy xong trước khi trả lời. Trường hợp đơn đã giao và không được hủy phải tuân theo chính sách rõ ràng, ví dụ Fault nghiệp vụ `ORDER_NOT_CANCELLABLE`.
+**Outcome:** may be `CANCELLATION_REQUESTED` if the request was recorded for further processing, or `CANCELLED` if cancellation actually completed before responding. Cases where the order has already shipped and cannot be canceled must follow a clear policy, such as a business Fault `ORDER_NOT_CANCELLABLE`.
 
-**Tính lặp lại:** gửi lại cùng mã yêu cầu hủy không nên tạo nhiều tác vụ hủy. Việc hủy khi đơn đã ở `CANCELLED` cũng cần quy tắc ổn định được thống nhất với client.
+**Repeatability:** resending the same cancellation request ID must not spawn multiple cancellation tasks. Requesting cancellation when the order is already `CANCELLED` also needs a stable rule agreed upon with the client.
 
-Ví dụ sơ đồ trạng thái giản lược:
+Example simplified state diagram:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVED: SubmitOrder
-    RECEIVED --> CONFIRMED: Kiểm tra thành công
-    RECEIVED --> REJECTED: Không thể tiếp nhận
-    CONFIRMED --> FULFILLED: Hoàn tất giao hàng
-    RECEIVED --> CANCELLATION_REQUESTED: Yêu cầu hủy
-    CONFIRMED --> CANCELLATION_REQUESTED: Yêu cầu hủy
-    CANCELLATION_REQUESTED --> CANCELLED: Hủy thành công
-    CANCELLATION_REQUESTED --> CONFIRMED: Không thể hủy, theo policy
+    RECEIVED --> CONFIRMED: Validation succeeded
+    RECEIVED --> REJECTED: Cannot accept
+    CONFIRMED --> FULFILLED: Fulfillment completed
+    RECEIVED --> CANCELLATION_REQUESTED: Request cancellation
+    CONFIRMED --> CANCELLATION_REQUESTED: Request cancellation
+    CANCELLATION_REQUESTED --> CANCELLED: Cancellation succeeded
+    CANCELLATION_REQUESTED --> CONFIRMED: Cannot cancel, per policy
     REJECTED --> [*]
     CANCELLED --> [*]
     FULFILLED --> [*]
 ```
 
-Đây chỉ là mô hình để thảo luận. Khi thiết kế thực tế, cần quyết định có cho hủy đơn ở `RECEIVED`, có trạng thái chờ/hoàn tiền, có retry sau khi hủy thất bại và có cho chuyển từ `CONFIRMED` sang `FULFILLED` khi đang chờ hủy hay không. Nếu việc hủy cuối cùng thất bại, client phải có cách quan sát kết quả đó; một response `CANCELLATION_REQUESTED` không phải xác nhận hủy thành công.
+This is only a model for discussion. In actual design, you must decide whether orders in `RECEIVED` can be canceled, whether there are pending/refund states, whether failed cancellations are retried, and whether transitioning from `CONFIRMED` to `FULFILLED` is allowed while a cancellation is pending. If cancellation ultimately fails, the client must have a way to observe that outcome; a `CANCELLATION_REQUESTED` response is not a confirmation that cancellation succeeded.
 
-## 7. Chọn mức độ chi tiết của operation: quá nhỏ hay quá lớn đều có vấn đề
+## 7. Choosing Operation Granularity: Too Fine or Too Coarse Both Cause Problems
 
-### 7.1. Tránh “chatty interface”
+### 7.1. Avoiding a "Chatty Interface"
 
-Một dịch vụ quá nhiều thao tác kỹ thuật bắt đối tác thực hiện chuỗi gọi dài:
+A service with too many technical operations forces partners into a long call sequence:
 
 ```text
 ValidateCustomer → CheckStock → ReserveStock → CreateOrder
 → AuthorizePayment → UpdateOrderStatus → SendConfirmation
 ```
 
-Những vấn đề phát sinh:
+Problems that arise:
 
-- Mỗi bước tăng số lần đi qua mạng, điểm lỗi và phụ thuộc thứ tự.
-- Consumer phải biết cách rollback/compensate nếu một bước thành công, bước sau thất bại.
-- Đổi luồng nội bộ buộc cập nhật nhiều client.
-- Thao tác như `UpdateOrderStatus` có thể phá vỡ bất biến trạng thái mà Order Management cần giữ.
+- Each step increases network round-trips, failure points, and ordering dependencies.
+- The consumer must know how to roll back/compensate if an earlier step succeeds and a later step fails.
+- Changing the internal flow forces updates across many clients.
+- Operations like `UpdateOrderStatus` can break state invariants that Order Management needs to preserve.
 
-Nếu những bước đó thuộc một năng lực “tiếp nhận đơn”, nên cân nhắc công bố một command `SubmitOrder` và để bên sở hữu năng lực thực hiện phối hợp nội bộ.
+If those steps belong to a single "accept order" capability, consider exposing a single `SubmitOrder` command and letting the capability owner perform internal orchestration.
 
-### 7.2. Tránh “God operation”
+### 7.2. Avoiding a "God Operation"
 
-Ngược lại, operation `ProcessAnything` nhận một XML khổng lồ có `actionCode` và hàng chục field tùy chọn cũng không thể hiện rõ hợp đồng. Nó làm validation, phân quyền, quản lý phiên bản và kiểm thử trở nên khó khăn.
+Conversely, a `ProcessAnything` operation accepting a giant XML payload with an `actionCode` and dozens of optional fields also fails to express a clear contract. It makes validation, authorization, versioning, and testing difficult.
 
-Operation nên được tách khi:
+Operations should be split when:
 
-- **Ý định nghiệp vụ khác hẳn:** gửi đơn, tra cứu đơn và đề nghị hủy có semantics và quyền khác nhau.
-- **Bất biến và phạm vi dữ liệu khác:** thao tác thanh toán có thể thuộc một domain với policy riêng.
-- **Nhịp phát triển/consumer khác nhau:** một hợp đồng “đối tác bán hàng” và một hợp đồng “nhà vận chuyển” có thể có nhu cầu độc lập.
-- **Mô hình nhất quán và rủi ro khác:** tra cứu có thể chịu độ trễ, còn cấp quyền chi tiền cần ràng buộc chặt chẽ.
+- **Business intent differs significantly:** submitting an order, querying an order, and requesting cancellation have different semantics and permissions.
+- **Invariants and data scopes differ:** payment operations may belong to a domain with separate policies.
+- **Evolution pace or consumers differ:** a "sales partner" contract and a "carrier" contract may have independent needs.
+- **Consistency models and risks differ:** lookups can tolerate staleness, while authorizing funds requires strict constraints.
 
-Không nên tách chỉ vì số method vượt một ngưỡng tùy ý. Dùng độ kết dính của nghiệp vụ, chủ sở hữu dữ liệu và trách nhiệm vận hành để đưa ra quyết định.
+Do not split solely because the method count crosses an arbitrary threshold. Base decisions on business cohesion, data ownership, and operational responsibility.
 
-### 7.3. Khi nào cần một service boundary khác?
+### 7.3. When Do You Need Another Service Boundary?
 
-Đặt câu hỏi:
+Ask:
 
-1. Operation mới có sử dụng cùng từ vựng nghiệp vụ và cùng chủ sở hữu không?
-2. Nó có chịu cùng chính sách phân quyền và mô hình dữ liệu có thẩm quyền không?
-3. Các thay đổi nghiệp vụ của operation này có thường kéo theo thay đổi những operation còn lại không?
-4. Có cần SLA, độ tin cậy hoặc vòng đời phiên bản khác biệt rõ không?
-5. Consumer có lý do chính đáng để sử dụng riêng nhóm operation này?
+1. Does the new operation share the same business vocabulary and the same owner?
+2. Is it governed by the same authorization policy and authoritative data model?
+3. Do business changes in this operation frequently trigger changes in the remaining operations?
+4. Does it require a distinctly different SLA, reliability target, or version lifecycle?
+5. Do consumers have a legitimate reason to adopt this group of operations independently?
 
-Ví dụ `SubmitOrder` và `GetOrderStatus` thường có thể thuộc `PartnerOrderService`. `AuthorizePayment` với chứng từ PCI, điều kiện bảo mật và quyền quyết định tài chính có thể là ranh giới khác; tuy nhiên cách chia ở mức code/deployment vẫn tùy kiến trúc, không suy ra từ tên operation.
+For example, `SubmitOrder` and `GetOrderStatus` can usually belong to `PartnerOrderService`. `AuthorizePayment`, with PCI compliance, security conditions, and financial decision authority, may warrant a separate boundary; however, how code and deployments are split still depends on architecture, not on operation names.
 
-## 8. Chuyển catalogue nghiệp vụ thành XSD contract-first
+## 8. Turning the Business Catalogue into a Contract-First XSD
 
-Sau khi đã thống nhất ý định, trạng thái và lỗi, mới thiết kế payload XML. Mỗi thao tác cần phần tử request/response toàn cục có **QName** rõ ràng. Ví dụ sử dụng namespace giả định `urn:example:partner-order:v1`.
+Only after agreeing on intent, states, and errors should you design XML payloads. Each operation needs global request/response elements with clear **QNames**. The example uses a hypothetical namespace `urn:example:partner-order:v1`.
 
-Ví dụ XSD rút gọn nhưng nhất quán cho ba operation (các quy tắc bổ sung như độ dài ID, mã tiền tệ, giới hạn dòng hàng và business fault sẽ được thiết kế riêng):
+A concise yet consistent XSD example for the three operations (additional rules such as ID lengths, currency codes, line-item limits, and business faults will be designed separately):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -333,20 +333,20 @@ Ví dụ XSD rút gọn nhưng nhất quán cho ba operation (các quy tắc b�
 </xs:schema>
 ```
 
-### 8.1. Các lựa chọn trong XSD biểu đạt nghiệp vụ
+### 8.1. XSD Choices Express Business Rules
 
-- `SubmitOrderRequest` mang **mã yêu cầu do client tạo** để hỗ trợ idempotency và **tham chiếu ngoài** để phục vụ đối soát. Hai trường có mục đích khác nhau, không nên gộp làm một nếu độ duy nhất/vòng đời khác nhau.
-- `line` phải xuất hiện ít nhất một lần; `quantity` là `xs:positiveInteger`. Tuy nhiên “SKU có bán được không” vẫn là kiểm tra nghiệp vụ.
-- `OrderState` là enumeration, giới hạn tập trạng thái công bố. Bổ sung một giá trị enumeration về sau có thể làm client JAXB hoặc validator cũ thất bại; cần quản lý phiên bản cẩn thận.
-- `updatedAt` là `xs:dateTime`, cần quy ước timezone/UTC và ý nghĩa “cập nhật trạng thái” trên tất cả môi trường.
-- `reason` tùy chọn, không có nghĩa được truyền giá trị nào cũng hợp lệ; validation nghiệp vụ vẫn có thể áp dụng độ dài/nội dung.
-- `elementFormDefault="qualified"` bảo đảm các phần tử con thuộc namespace hợp đồng, nên khi test phải so QName thay vì tiền tố XML.
+- `SubmitOrderRequest` carries a **client-generated request ID** for idempotency and an **external reference** for reconciliation. The two fields serve different purposes and should not be merged if their uniqueness or lifecycles differ.
+- `line` must appear at least once; `quantity` is `xs:positiveInteger`. However, "whether the SKU is sellable" remains a business check.
+- `OrderState` is an enumeration, constraining the published set of states. Adding an enum value later can break older JAXB clients or validators; version management must be handled carefully.
+- `updatedAt` is `xs:dateTime`, requiring timezone/UTC conventions and a clear meaning for "status updated" across all environments.
+- Making `reason` optional does not mean any arbitrary value is valid; business validation can still enforce length or content rules.
+- `elementFormDefault="qualified"` ensures child elements belong to the contract namespace, so tests should compare QNames rather than XML prefixes.
 
-**Điều quan trọng:** XSD mô tả cấu trúc và một phần ràng buộc kiểu dữ liệu; XSD không mô tả đầy đủ **idempotency**, quyền người gọi, tính nhất quán, timeout hoặc trạng thái “đã tiếp nhận nhưng chưa xử lý xong”. Những phần này phải có trong tài liệu hợp đồng đi kèm và kiểm thử hành vi.
+**Important:** XSD describes structure and part of data-type constraints; XSD does not fully describe **idempotency**, caller permissions, consistency, timeouts, or the meaning of "received but not yet completed." Those aspects must live in accompanying contract documentation and behavioral tests.
 
-### 8.2. Ví dụ SOAP request/response cho `SubmitOrder`
+### 8.2. Sample SOAP Request/Response for `SubmitOrder`
 
-Một SOAP 1.1 request theo XSD trên:
+A SOAP 1.1 request conforming to the XSD above:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -365,7 +365,7 @@ Một SOAP 1.1 request theo XSD trên:
 </soap:Envelope>
 ```
 
-Một response xác nhận **đã tiếp nhận**, chưa xác nhận hàng sẵn có:
+A response confirming **received**, not yet confirming stock availability:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -379,13 +379,13 @@ Một response xác nhận **đã tiếp nhận**, chưa xác nhận hàng sẵn
 </soap:Envelope>
 ```
 
-Nếu đối tác retry cùng `PARTNER-REQ-001`, đúng cùng business payload, dịch vụ cần trả lại cùng `ORD-2026-001` theo cam kết đã chốt. SOAP và XSD không tự cung cấp cơ chế này; ứng dụng phải triển khai nó.
+If the partner retries with the same `PARTNER-REQ-001` and exact same business payload, the service should return the same `ORD-2026-001` per the agreed commitment. SOAP and XSD do not provide this mechanism automatically; the application must implement it.
 
-## 9. WSDL công bố operation và binding như thế nào?
+## 9. How Does WSDL Publish Operations and Bindings?
 
-Ở WSDL 1.1, mỗi operation công bố cấu trúc message qua các `wsdl:message` và nhóm vào `wsdl:portType`. Bên cạnh đó, `wsdl:binding` gắn operation với SOAP, quy định style/use, SOAPAction khi có; `wsdl:service` cung cấp địa chỉ gọi thực tế.
+In WSDL 1.1, each operation declares its message structure via `wsdl:message` elements and groups them in `wsdl:portType`. Alongside that, `wsdl:binding` binds operations to SOAP, specifying style/use and `SOAPAction` when applicable; `wsdl:service` provides the actual endpoint address.
 
-Đoạn dưới chỉ **minh họa phần logic của WSDL** tương ứng với XSD ở trên; để tạo WSDL dùng được cần có phần `types`/tham chiếu schema, `binding` và `service` đầy đủ:
+The snippet below only **illustrates the logical part of the WSDL** corresponding to the XSD above; a usable WSDL requires a `types`/schema-reference section, `binding`, and `service` in full:
 
 ```xml
 <wsdl:definitions
@@ -433,36 +433,36 @@ Nếu đối tác retry cùng `PARTNER-REQ-001`, đúng cùng business payload, 
 </wsdl:definitions>
 ```
 
-Ở mức thiết kế, ta cần chốt:
+At design time, we need to finalize:
 
-| Thành phần hợp đồng | Câu hỏi review |
+| Contract Component | Review Question |
 |---|---|
-| XSD namespace | Đây là phiên bản hợp đồng nào? Client có dựa vào QName này không? |
-| Global request/response elements | Mỗi operation có payload rõ ràng và không trùng ngữ nghĩa không? |
-| WSDL operation | Operation có diễn đạt đúng business intent không? |
-| Binding | Dùng SOAP 1.1 hay SOAP 1.2? Document/literal? SOAPAction cần giá trị gì? |
-| Endpoint location | URL public sau reverse proxy/API gateway có đúng không? |
-| Fault và policy | Lỗi, xác thực, chữ ký và yêu cầu chứng chỉ được công bố/thống nhất ở đâu? |
+| XSD namespace | Which contract version is this? Do clients rely on this QName? |
+| Global request/response elements | Does each operation have a clear payload without overlapping semantics? |
+| WSDL operation | Does the operation express the right business intent? |
+| Binding | SOAP 1.1 or SOAP 1.2? Document/literal? What `SOAPAction` value is needed? |
+| Endpoint location | Is the public URL behind a reverse proxy/API gateway accurate? |
+| Faults and policy | Where are errors, authentication, signatures, and certificate requirements published/agreed? |
 
-**Spring-WS và WSDL generation:** `DefaultWsdl11Definition` có thể sinh WSDL 1.1 từ XSD dựa vào convention phần tử hậu tố `Request`/`Response`. Với ví dụ, tên `SubmitOrderRequest` và `SubmitOrderResponse` giúp suy ra operation `SubmitOrder`. Nhưng convention không thay thế việc quản lý hợp đồng: nếu hệ thống đối tác yêu cầu binding, SOAPAction, policy hoặc cấu trúc WSDL cụ thể, cần review WSDL cuối cùng hoặc dùng WSDL tĩnh được quản lý rõ ràng.
+**Spring-WS and WSDL generation:** `DefaultWsdl11Definition` can generate WSDL 1.1 from an XSD based on the `Request`/`Response` element suffix convention. In the example, `SubmitOrderRequest` and `SubmitOrderResponse` derive the `SubmitOrder` operation. However, convention does not replace contract governance: if partner systems require specific bindings, `SOAPAction` values, policies, or WSDL structure, review the final WSDL or use an explicitly managed static WSDL.
 
-### 9.1. Không thiết kế hợp đồng theo Java method
+### 9.1. Do Not Design Contracts Around Java Methods
 
-Ví dụ implementation có method `submit()` hôm nay và đổi thành `submitPartnerOrder()` ngày mai; contract có thể giữ nguyên operation `SubmitOrder` nếu QName payload, WSDL operation và các ngữ nghĩa đã công bố không đổi.
+Suppose the implementation has a `submit()` method today and renames it to `submitPartnerOrder()` tomorrow; the contract can keep the `SubmitOrder` operation unchanged if payload QNames, WSDL operations, and published semantics remain intact.
 
-Ngược lại, đổi global element từ `SubmitOrderRequest` sang `PlaceOrderRequest` hoặc đổi namespace từ `urn:example:partner-order:v1` sang `...:v2` là thay đổi công khai mà client có thể không hiểu. Vì vậy lấy WSDL/XSD làm chuẩn thiết kế, không coi method/class là nguồn chân lý của giao thức.
+Conversely, changing the global element from `SubmitOrderRequest` to `PlaceOrderRequest` or changing the namespace from `urn:example:partner-order:v1` to `...:v2` is a public change that clients may not understand. Therefore, treat WSDL/XSD as the design baseline, not Java methods/classes as the protocol source of truth.
 
-## 10. Ánh xạ operation vào Spring-WS mà giữ nguyên ranh giới
+## 10. Mapping Operations into Spring-WS While Preserving Boundaries
 
-Khi triển khai contract-first:
+When implementing contract-first:
 
-1. Viết và review XSD/WSDL.
-2. Sinh lớp JAXB từ schema bằng công cụ tương thích JDK/Spring-WS đang dùng.
-3. Khai báo Spring-WS endpoint với `@Endpoint` và `@PayloadRoot` theo QName request.
-4. Chuyển request JAXB sang **application command/query**, gọi logic nghiệp vụ, chuyển kết quả sang response JAXB.
-5. Dùng interceptor, validation, exception resolver và security configuration để thực thi các điều kiện của hợp đồng.
+1. Write and review the XSD/WSDL.
+2. Generate JAXB classes from the schema using tooling compatible with the JDK/Spring-WS version in use.
+3. Declare a Spring-WS endpoint with `@Endpoint` and `@PayloadRoot` matching the request QName.
+4. Map the JAXB request to an **application command/query**, invoke business logic, and map the result to a JAXB response.
+5. Use interceptors, validation, exception resolvers, and security configuration to enforce contract conditions.
 
-Ví dụ endpoint cho `SubmitOrder`:
+Example endpoint for `SubmitOrder`:
 
 ```java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -470,8 +470,8 @@ import org.springframework.ws.server.endpoint.annotation.PayloadRoot;
 import org.springframework.ws.server.endpoint.annotation.RequestPayload;
 import org.springframework.ws.server.endpoint.annotation.ResponsePayload;
 
-// SubmitOrderRequest/Response: lớp JAXB sinh từ XSD.
-// OrderApplicationService/OrderContractMapper: thành phần của ứng dụng.
+// SubmitOrderRequest/Response: JAXB classes generated from XSD.
+// OrderApplicationService/OrderContractMapper: application components.
 @Endpoint
 public class PartnerOrderEndpoint {
     private static final String NS = "urn:example:partner-order:v1";
@@ -491,8 +491,8 @@ public class PartnerOrderEndpoint {
     public SubmitOrderResponse submit(
             @RequestPayload SubmitOrderRequest request) {
 
-        // Mapper chuyển hợp đồng XML sang command nội bộ.
-        // Service áp dụng idempotency, phân quyền và nghiệp vụ.
+        // Mapper converts XML contract to internal command.
+        // Service enforces idempotency, authorization, and business logic.
         var command = mapper.toSubmitCommand(request);
         var receipt = service.submitOrder(command);
         return mapper.toSubmitResponse(receipt);
@@ -500,259 +500,259 @@ public class PartnerOrderEndpoint {
 }
 ```
 
-Đây là **khung tích hợp**, giả định các lớp application/mapper và JAXB đã tồn tại; không phải chương trình độc lập có thể chạy ngay. Thành phần lấy **danh tính đối tác đã xác thực** từ security context cần được thiết kế trong lớp bảo mật hoặc application service, không tin tưởng một trường đối tác do client tự gửi.
+This is an **integration skeleton**, assuming application/mapper and JAXB classes already exist; it is not a standalone runnable program. Extracting the **authenticated partner identity** from the security context must be designed in the security layer or application service, rather than trusting a self-reported partner field sent by the client.
 
-Tại sao cần mapper thay vì cho domain dùng trực tiếp `SubmitOrderRequest`?
+Why use a mapper instead of letting the domain use `SubmitOrderRequest` directly?
 
-- Model JAXB phản ánh cấu trúc XML công khai và có thể thay đổi theo version WSDL/XSD.
-- Domain model phản ánh bất biến và thuật ngữ nghiệp vụ nội bộ.
-- Mapper là chỗ chuyển đổi, validate bổ sung và tương thích qua nhiều phiên bản contract.
+- JAXB models reflect the public XML structure and can change across WSDL/XSD versions.
+- Domain models reflect internal invariants and business terminology.
+- The mapper is the place for conversion, additional validation, and compatibility across multiple contract versions.
 
-Nếu endpoint gọi trực tiếp repository, cho phép client cập nhật cột trạng thái hoặc tự điều phối nhiều domain service không qua application boundary, ta đã làm mờ ranh giới nghiệp vụ vừa thiết kế.
+If the endpoint calls repositories directly, lets clients update status columns, or orchestrates multiple domain services without an application boundary, we blur the very business boundary we just designed.
 
-### 10.1. Phía SOAP client cũng tuân theo hợp đồng
+### 10.1. The SOAP Client Also Follows the Contract
 
-Ứng dụng phía đối tác có thể dùng `WebServiceTemplate` với `Jaxb2Marshaller` để gửi `SubmitOrderRequest`. Client cần:
+The partner's application can use `WebServiceTemplate` with `Jaxb2Marshaller` to send `SubmitOrderRequest`. The client needs to:
 
-- Sử dụng schema và SOAP version được server công bố.
-- Sinh JAXB classes đúng version, dùng `JAXBElement` khi lớp sinh mã yêu cầu.
-- Cấu hình endpoint, SOAPAction theo binding, TLS/truststore và WS-Security nếu có.
-- Nhận biết Fault riêng với trạng thái nghiệp vụ; retry command theo `clientRequestId` đã gửi trước đó.
-- Không giả định HTTP timeout đồng nghĩa server chưa tiếp nhận request.
+- Use the schema and SOAP version published by the server.
+- Generate JAXB classes matching the version, using `JAXBElement` when generated classes require it.
+- Configure endpoint URL, `SOAPAction` per binding, TLS/truststore, and WS-Security if applicable.
+- Distinguish Faults from business statuses; retry commands with the previously sent `clientRequestId`.
+- Never assume an HTTP timeout means the server did not receive the request.
 
-Việc thiết kế operation nhất quán giúp cả server lẫn client cùng hiểu “lần gọi thành công” có ý nghĩa gì, nhất là trong trường hợp mạng thiếu ổn định.
+Consistent operation design helps both server and client share the same understanding of what a "successful call" means, especially under unstable network conditions.
 
-## 11. Thiết kế lỗi và kết quả: khi nào dùng SOAP Fault?
+## 11. Designing Errors and Outcomes: When to Use a SOAP Fault?
 
-Không phải mọi kết quả bất lợi đều là lỗi thực thi SOAP.
+Not every adverse outcome is a SOAP execution error.
 
-**Kết quả nghiệp vụ hợp lệ:** `SubmitOrder` trả `RECEIVED`, sau đó `GetOrderStatus` trả `REJECTED` vì hết hàng theo quy tắc xử lý bất đồng bộ. Đây là kết quả theo vòng đời đã công bố; không nhất thiết phát SOAP Fault cho mỗi trạng thái tiêu cực.
+**Valid business outcomes:** `SubmitOrder` returns `RECEIVED`, then `GetOrderStatus` returns `REJECTED` because of insufficient stock under asynchronous processing rules. This is a result within the published lifecycle; you do not necessarily raise a SOAP Fault for every negative state.
 
-**Lỗi invocation:** XML sai schema, thiếu quyền, `clientRequestId` tái sử dụng với nội dung khác, hoặc operation bị từ chối vì tiền điều kiện không thỏa. Những tình huống này có thể được biểu diễn bằng SOAP Fault và fault detail có mã nghiệp vụ ổn định, theo hợp đồng đã thống nhất.
+**Invocation errors:** invalid XML against the schema, missing permissions, `clientRequestId` reused with different content, or an operation rejected because preconditions are not met. These situations can be represented with a SOAP Fault and a fault detail carrying a stable business code, per the agreed contract.
 
-**Lỗi hạ tầng:** database, queue hoặc downstream mất kết nối. Server cần ánh xạ Fault phù hợp, không lộ stack trace và không cam kết chắc chắn yêu cầu chưa được xử lý nếu thông tin đó không xác định.
+**Infrastructure errors:** database, queue, or downstream disconnections. The server should map an appropriate Fault without leaking stack traces and without promising that the request was not processed when that fact is uncertain.
 
-Ví dụ bảng quy tắc:
+Example rule table:
 
-| Tình huống | Hành vi gợi ý | Lý do |
+| Scenario | Recommended Behavior | Reason |
 |---|---|---|
-| XML thiếu `clientRequestId` | Fault yêu cầu không hợp lệ | Không thỏa cấu trúc/hợp đồng request. |
-| Lần gửi lại cùng key, cùng payload | Trả cùng `orderId`/biên nhận | Bảo toàn idempotency. |
-| Cùng key, payload khác | Fault `REQUEST_ID_CONFLICT` | Không thể diễn giải thành cùng yêu cầu cũ. |
-| Đơn đang xử lý, kết quả cuối cùng chưa có | Response `RECEIVED` hoặc trạng thái trung gian | Tránh hứa đã hoàn tất nghiệp vụ. |
-| Kết quả xử lý cuối cùng là không đủ hàng | `GetOrderStatus` trả `REJECTED` | Kết quả thuộc vòng đời hợp lệ đã thiết kế. |
-| Đơn đã giao, yêu cầu hủy bị cấm | Fault `ORDER_NOT_CANCELLABLE` hoặc outcome tương đương theo policy | Phải thống nhất cách thể hiện trước khi triển khai. |
-| Đối tác không có quyền đọc đơn | Fault truy cập hoặc lỗi không tìm thấy theo chính sách | Không lộ dữ liệu qua thông điệp và thời gian phản hồi. |
-| Server lỗi sau khi nhận đơn nhưng trước khi trả lời | Fault/timeout; client dùng lại idempotency key để đối soát | Trạng thái xử lý có thể chưa rõ với client. |
+| XML missing `clientRequestId` | Invalid request Fault | Does not satisfy request structure/contract. |
+| Resubmission with same key, same payload | Return same `orderId`/receipt | Preserves idempotency. |
+| Same key, different payload | Fault `REQUEST_ID_CONFLICT` | Cannot be interpreted as the same prior request. |
+| Order still processing, final outcome unavailable | Response `RECEIVED` or intermediate state | Avoids promising business completion. |
+| Final processing outcome is out of stock | `GetOrderStatus` returns `REJECTED` | Valid outcome within the designed lifecycle. |
+| Order already shipped, cancellation forbidden | Fault `ORDER_NOT_CANCELLABLE` or equivalent outcome per policy | Representation must be agreed before implementation. |
+| Partner lacks permission to read order | Access Fault or not-found error per policy | Avoids leaking data via messages or timing. |
+| Server fails after accepting order but before responding | Fault/timeout; client reuses idempotency key to reconcile | Processing state may be unknown to the client. |
 
-Đối với SOAP 1.1, `Client` và `Server` là các mã fault thông dụng; SOAP 1.2 dùng cấu trúc và mã như `Sender` và `Receiver`. `SoapFaultMappingExceptionResolver` của Spring-WS hỗ trợ ánh xạ exception; lỗi có fault detail chuyên biệt cần thiết kế XSD/WSDL và cơ chế resolver phù hợp. **Không mặc định** một exception Java có tên đẹp là tự động trở thành fault detail có hợp đồng ổn định.
+For SOAP 1.1, `Client` and `Server` are common fault codes; SOAP 1.2 uses structures and codes such as `Sender` and `Receiver`. Spring-WS `SoapFaultMappingExceptionResolver` supports exception mapping; errors with specialized fault details require XSD/WSDL design and an appropriate resolver mechanism. **Do not assume** a nicely named Java exception automatically becomes a fault detail with a stable contract.
 
-Nếu đối tác cần sinh client từ WSDL và xử lý typed fault, phải công bố `wsdl:fault` cùng message/detail có kiểu theo cách binding hỗ trợ; thêm một `<faultstring>` tùy ý khi runtime không đủ thay thế cho typed fault contract.
+If partners need to generate clients from WSDL and handle typed faults, you must publish `wsdl:fault` along with typed message/detail elements supported by the binding; adding an arbitrary `<faultstring>` at runtime is not a substitute for a typed fault contract.
 
-## 12. Ranh giới giao dịch, tính nhất quán và retry
+## 12. Transaction Boundaries, Consistency, and Retries
 
-### 12.1. Không biến một cuộc gọi SOAP thành giao dịch phân tán ngầm
+### 12.1. Do Not Turn One SOAP Call into an Implicit Distributed Transaction
 
-Ví dụ `SubmitOrder` chạm tới Order, Inventory và Payment. Nếu các hệ thống này không nằm chung một giao dịch ACID, service không thể đơn giản bảo đảm “mọi thứ thành công đồng thời” bằng một lần gọi SOAP. Cần xác định rõ:
+For instance, `SubmitOrder` touches Order, Inventory, and Payment. If these systems do not share a single ACID transaction, the service cannot simply guarantee "everything succeeds atomically" in one SOAP call. You must clearly decide:
 
-- Kết quả nào phải được cam kết trước khi trả `SubmitOrderResponse`?
-- Nếu Inventory thất bại sau khi Order đã lưu, hệ thống chuyển đơn sang `REJECTED` hay thử lại?
-- Ai đảm nhiệm bù trừ khi Payment đã giữ tiền nhưng Inventory từ chối?
-- Client cần theo dõi trạng thái bằng query hay được thông báo callback?
+- Which outcomes must be committed before returning `SubmitOrderResponse`?
+- If Inventory fails after Order is saved, does the system transition the order to `REJECTED` or retry?
+- Who handles compensation when Payment authorized funds but Inventory rejects?
+- Does the client track status via query or receive callback notifications?
 
-Một lựa chọn phổ biến là **nhận yêu cầu bền vững → trả mã theo dõi → xử lý nghiệp vụ bên trong → công bố trạng thái**. Có thể dùng orchestration/saga/outbox tùy kiến trúc. Các kỹ thuật này giúp điều phối nhưng không tự động thay thế thiết kế ngữ nghĩa hợp đồng.
+A common option is **durably accept request → return tracking ID → process business workflow internally → publish status**. Orchestration/saga/outbox patterns can be used depending on the architecture. These techniques assist coordination, but do not automatically replace contract semantic design.
 
-### 12.2. Idempotency là lời hứa nghiệp vụ, không phải thuộc tính mặc định của SOAP
+### 12.2. Idempotency Is a Business Promise, Not a Default SOAP Property
 
-SOAP chạy qua HTTP không tự bảo đảm *exactly-once*. Khi một request timeout, client không phân biệt được server chưa nhận, đã nhận nhưng chưa xử lý, hay đã xử lý xong nhưng response bị mất.
+SOAP over HTTP does not guarantee *exactly-once* delivery on its own. When a request times out, the client cannot tell whether the server never received it, received it without processing it, or finished processing while the response was lost.
 
-Giải pháp trên boundary:
+Solution at the boundary:
 
-1. Client tạo `clientRequestId` đủ duy nhất trong phạm vi hợp đồng.
-2. Server định danh client bằng cơ chế xác thực thực tế, dùng cặp `partnerIdentity + clientRequestId` để kiểm tra trùng.
-3. Server ràng buộc key với payload hoặc dấu vân tay nghiệp vụ đã chuẩn hóa (không dùng cách so sánh XML byte thô nếu XML có thể thay đổi tiền tố/whitespace mà vẫn tương đương).
-4. Server xử lý cạnh tranh đồng thời và lưu kết quả/biên nhận đủ bền vững theo retention policy.
-5. Client retry bằng **cùng key**; không tạo key mới cho cùng ý định sau mỗi timeout.
+1. The client generates a `clientRequestId` sufficiently unique within the contract scope.
+2. The server identifies the client via actual authentication, using the pair `partnerIdentity + clientRequestId` for duplicate checks.
+3. The server binds the key to the payload or a canonicalized business fingerprint (do not compare raw XML bytes if equivalent XML can vary in prefixes or whitespace).
+4. The server handles concurrent contention and persists results/receipts durably according to a retention policy.
+5. The client retries with the **same key**; never generate a new key for the same intent after a timeout.
 
-Retention của key phải được công bố. Nếu xóa key quá sớm, một retry muộn có thể bị coi như yêu cầu mới. Với command không idempotent, việc tự động retry cần được hạn chế và có phương án đối soát riêng.
+Key retention must be published. If keys are purged too early, a late retry could be treated as a new request. For non-idempotent commands, automatic retries should be restricted and backed by a separate reconciliation plan.
 
-### 12.3. Sync hay async là quyết định nghiệp vụ
+### 12.3. Sync vs. Async Is a Business Decision
 
-| Quyết định | Đồng bộ | Tiếp nhận rồi xử lý bất đồng bộ |
+| Decision | Synchronous | Accept First, Process Asynchronously |
 |---|---|---|
-| Phù hợp khi | Có thể hoàn tất tác vụ trong thời gian đáp ứng đã cam kết; có câu trả lời dứt điểm | Quy trình qua nhiều hệ thống, chờ hàng đợi, SLA dài hoặc kết quả có độ trễ |
-| Response | Kết quả cuối cùng hoặc Fault | Biên nhận và trạng thái ban đầu, cùng mã tra cứu |
-| Hậu quả timeout | Cần làm rõ liệu side effect đã xảy ra | Cần cơ chế idempotency và tra cứu/callback để đối soát |
-| Vấn đề hợp đồng | Không hứa thời gian đáp ứng không thực tế | Phân biệt `ACCEPTED/RECEIVED` với `COMPLETED/CONFIRMED` |
+| Suitable when | Work can finish within the promised response time; a definitive answer is available | Process spans multiple systems, waits on queues, has long SLAs, or results have latency |
+| Response | Final outcome or Fault | Receipt and initial status, plus a tracking ID |
+| Timeout consequence | Must clarify whether side effects occurred | Requires idempotency and query/callback mechanisms to reconcile |
+| Contract pitfall | Avoid promising unrealistic response times | Distinguish `ACCEPTED/RECEIVED` from `COMPLETED/CONFIRMED` |
 
-SOAP có dạng message một chiều và các mô hình request-response, nhưng “SOAP one-way” không đồng nghĩa hệ thống tự có hàng đợi bền vững hoặc callback. Nếu thiết kế tác vụ kéo dài, phải quy định rõ **acknowledgement, correlation ID, timeout, trạng thái, retry và retention**.
+SOAP supports one-way message patterns and request-response patterns, yet "SOAP one-way" does not mean the system automatically provides durable queues or callbacks. When designing long-running tasks, explicitly specify **acknowledgement, correlation ID, timeout, states, retry, and retention**.
 
-## 13. Đưa bảo mật và vận hành vào đặc tả boundary
+## 13. Including Security and Operations in Boundary Specifications
 
-Một operation không thể xem là hoàn chỉnh nếu chưa xác định quyền truy cập và chính sách vận hành tương ứng.
+An operation cannot be considered complete without defining access permissions and corresponding operational policies.
 
-### 13.1. Security là một phần của hợp đồng tích hợp
+### 13.1. Security Is Part of the Integration Contract
 
-| Mối quan tâm | Quyết định thiết kế |
+| Concern | Design Decision |
 |---|---|
-| **TLS / mTLS** | Dịch vụ có yêu cầu xác thực bằng chứng chỉ ở lớp vận chuyển không? Ai quản lý CA, certificate rotation và truststore? |
-| **WS-Security** | Có cần UsernameToken, timestamp, chữ ký/mã hóa XML, X.509, phần tử phải ký và chống replay không? |
-| **Authorization** | Đối tác được tạo/đọc/hủy đơn nào? Quyền tính theo đối tác, tenant, vai trò hay hợp đồng? |
-| **XML security** | Parser có cấm external entity/DTD không? Có giới hạn kích thước/depth và nguồn XSD được tin cậy không? |
-| **Sensitive data** | Payload/Fault/log có chứa địa chỉ, số tiền, token hoặc dữ liệu cá nhân không? |
-| **Audit** | Có lưu được actor, operation, correlation ID, kết quả và dấu thời gian mà không tiết lộ bí mật không? |
+| **TLS / mTLS** | Does the service require transport-layer certificate authentication? Who manages CA, certificate rotation, and truststores? |
+| **WS-Security** | Are UsernameToken, timestamps, XML signatures/encryption, X.509, signed elements, and replay protection required? |
+| **Authorization** | Which orders may a partner create/read/cancel? Are permissions scoped by partner, tenant, role, or agreement? |
+| **XML security** | Does the parser forbid external entities/DTDs? Are size/depth limits and trusted XSD sources enforced? |
+| **Sensitive data** | Do payloads, Faults, or logs contain addresses, monetary amounts, tokens, or personal data? |
+| **Audit** | Can actor, operation, correlation ID, outcome, and timestamp be recorded without leaking secrets? |
 
-Trong Spring-WS, các chính sách này thường được thực thi qua transport configuration, `EndpointInterceptor`, tích hợp `Wss4jSecurityInterceptor` (khi dùng WS-Security), schema validation và lớp application authorization. Việc thêm interceptor không tự động thay thế quyết định “ai có quyền hủy đơn”.
+In Spring-WS, these policies are typically enforced through transport configuration, `EndpointInterceptor`, `Wss4jSecurityInterceptor` integration (when using WS-Security), schema validation, and the application authorization layer. Adding an interceptor does not automatically replace the decision of "who is permitted to cancel an order."
 
-**Phân biệt identity và dữ liệu:** trường `externalOrderRef` hoặc `partnerId` trong payload có thể phục vụ đối soát, nhưng không chứng minh ai đang gọi. Đối tượng quyền phải được suy ra từ kết quả xác thực được kiểm chứng, sau đó liên kết với yêu cầu.
+**Distinguish identity from data:** an `externalOrderRef` or `partnerId` field in the payload may help with reconciliation, but it does not prove who is calling. The authorization principal must be derived from verified authentication results and then associated with the request.
 
-### 13.2. Giới hạn phi chức năng cần viết rõ
+### 13.2. Non-Functional Limits Must Be Explicitly Stated
 
-Đối với mỗi operation, cần chỉ rõ hoặc thỏa thuận:
+For each operation, specify or agree upon:
 
-- Mức tải, kích thước request tối đa, số dòng hàng tối đa và giới hạn concurrency.
-- Timeout phía client, server và downstream; cách phân biệt lỗi tạm thời với lỗi không retry.
-- Tần suất polling cho query, backoff và xử lý trường hợp service quá tải.
-- Tính nhất quán của `GetOrderStatus` và ý nghĩa `updatedAt`.
-- Thời hạn giữ idempotency key, lịch sử trạng thái, log và audit.
-- Phiên bản TLS/SOAP, WSDL/XSD namespace, SOAPAction và cấu hình proxy.
-- Cơ chế hỗ trợ sự cố, correlation ID và đối soát khi response bị mất.
+- Expected load, maximum request size, maximum line items, and concurrency limits.
+- Client, server, and downstream timeouts; how to distinguish transient errors from non-retryable errors.
+- Polling frequency for queries, backoff, and handling when the service is overloaded.
+- Consistency model of `GetOrderStatus` and the exact meaning of `updatedAt`.
+- Retention periods for idempotency keys, status history, logs, and audit records.
+- TLS/SOAP versions, WSDL/XSD namespaces, `SOAPAction`, and proxy configuration.
+- Incident support mechanisms, correlation IDs, and reconciliation when responses are lost.
 
-Đây là những “lời hứa” ảnh hưởng đến client không kém kiểu dữ liệu. Không nên đưa các giá trị tùy ý vào hợp đồng nếu chưa có bằng chứng khả năng vận hành; hãy ghi yêu cầu và đo kiểm để xác định ngưỡng.
+These are "promises" that affect clients just as much as data types do. Do not put arbitrary numbers into the contract without operational evidence; document requirements and run benchmarks to establish thresholds.
 
-## 14. Quản lý phiên bản khi ranh giới hoặc operation thay đổi
+## 14. Version Management When Boundaries or Operations Change
 
-Một hợp đồng SOAP được client sinh code từ XSD/WSDL có thể khó thay đổi. Cần đánh giá các loại chỉnh sửa:
+A SOAP contract from which clients generate code via XSD/WSDL can be hard to change. Evaluate each category of modification:
 
-| Thay đổi | Tác động có thể có |
+| Change | Potential Impact |
 |---|---|
-| Đổi local name của request/response hoặc namespace | Thay QName; endpoint mapping, JAXB và client cũ có thể không nhận diện. |
-| Đổi operation trong `wsdl:portType` | Client generated stub/dispatch logic có thể bị ảnh hưởng. |
-| Thêm trường bắt buộc vào request | Client cũ gửi thiếu trường sẽ không còn hợp lệ theo XSD mới. |
-| Thêm trường tùy chọn vào response | Vẫn có thể phá tương thích nếu client cũ validate rất chặt hoặc parser không chấp nhận phần tử chưa biết. |
-| Thêm một giá trị `OrderState` | Client enum sinh từ schema cũ có thể không deserialize giá trị mới. |
-| Đổi `RECEIVED` từ “đã ghi nhận” thành “đã xử lý xong” | Thay đổi ngữ nghĩa nghiêm trọng dù XML vẫn giống. |
-| Đổi SOAP version, SOAPAction hoặc security policy | Có thể làm client cũ không gọi được dù XSD không đổi. |
+| Changing request/response local names or namespace | Changes the QName; endpoint mappings, JAXB, and older clients may fail to recognize it. |
+| Changing operations in `wsdl:portType` | Generated client stubs and dispatch logic may be affected. |
+| Adding a required field to a request | Older clients omitting the field become invalid under the new XSD. |
+| Adding an optional field to a response | Can still break compatibility if older clients validate strictly or parsers reject unknown elements. |
+| Adding an `OrderState` value | Enum classes generated from older schemas may fail to deserialize the new value. |
+| Changing `RECEIVED` from "recorded" to "completed" | Severe semantic breaking change even though the XML looks identical. |
+| Changing SOAP version, `SOAPAction`, or security policy | Can prevent older clients from calling even if the XSD is unchanged. |
 
-Nguyên tắc:
+Principles:
 
-1. Lưu XSD/WSDL cùng tài liệu semantics và sample messages trong version control.
-2. Coi schema và ngữ nghĩa operation đều là thành phần hợp đồng.
-3. Với thay đổi breaking, cân nhắc namespace/endpoint/portType phiên bản mới và thời gian duy trì phiên bản cũ.
-4. Test bằng generated client và XML mẫu thực tế của đối tác, không chỉ bằng unit test Java.
-5. Không suy luận “thêm field là an toàn” nếu chưa kiểm tra mức độ strict của consumer.
+1. Store XSD/WSDL alongside semantics documentation and sample messages in version control.
+2. Treat both schemas and operation semantics as part of the contract.
+3. For breaking changes, consider a new namespace/endpoint/portType version and a deprecation window for the old version.
+4. Test with generated clients and realistic partner XML samples, not only Java unit tests.
+5. Do not assume "adding a field is safe" without checking how strict consumers are.
 
-Nếu cần chia tách service boundary, có thể duy trì một façade SOAP ổn định trong giai đoạn chuyển đổi. Thay đổi cách triển khai nội bộ không nhất thiết phải làm thay đổi WSDL đối tác đang dùng.
+If a service boundary must be split, a stable SOAP façade can be maintained during the transition period. Changing internal implementation does not necessarily require changing the WSDL partners consume.
 
-## 15. Kiểm thử ranh giới và operation: test điều được cam kết
+## 15. Testing Boundaries and Operations: Test What Was Promised
 
-Trong Spring-WS, `spring-ws-test` cung cấp `MockWebServiceClient` để kiểm thử phía endpoint và `MockWebServiceServer` để kiểm thử phía SOAP client. Kết hợp với XSD validation và kiểm thử liên thông bằng client công nghệ khác, nhóm có thể xác nhận không chỉ code hoạt động mà **hợp đồng được tôn trọng**.
+In Spring-WS, `spring-ws-test` provides `MockWebServiceClient` for testing endpoints and `MockWebServiceServer` for testing SOAP clients. Combined with XSD validation and interoperability tests using clients from other tech stacks, teams can verify not just that code runs, but that **the contract is honored**.
 
-### 15.1. Bộ test contract cho `PartnerOrderService`
+### 15.1. Contract Test Suite for `PartnerOrderService`
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Submit hợp lệ | Response có `orderId` và trạng thái `RECEIVED`; request/response đúng QName và XSD. |
-| Retry cùng `clientRequestId`, cùng payload | Không tạo thêm đơn; trả cùng biên nhận theo chính sách idempotency. |
-| Trùng key, payload khác | Fault business `REQUEST_ID_CONFLICT` có mã ổn định. |
-| Submit thiếu `line` hoặc quantity bằng 0 | Không qua XSD validation hoặc trả lỗi validation theo hợp đồng. |
-| Query đơn thuộc đối tác khác | Không lộ trạng thái hoặc sự tồn tại ngoài chính sách authorization. |
-| Get status sau xử lý bất đồng bộ | Chuyển trạng thái hợp lệ; `updatedAt` và độ trễ có ý nghĩa nhất quán. |
-| Cancellation khi chưa giao | Trả `CANCELLATION_REQUESTED` hoặc `CANCELLED` đúng semantics; có thể tra cứu tiến độ. |
-| Cancellation sau khi đã giao | Được từ chối nhất quán theo policy, không tự sửa trạng thái. |
-| Response bị mất sau khi server đã commit | Client retry với cùng key và lấy lại được kết quả cũ. |
-| Lỗi schema/namespace/SOAP version | Endpoint không nhận nhầm operation; Fault/transport behavior đúng hợp đồng. |
-| Sai chữ ký hoặc chứng chỉ | Từ chối trước khi business side effect; log/audit không lộ khóa hay token. |
-| Đối tác dùng client .NET/Java khác | Đọc WSDL, sinh stub và trao đổi request/response/Fault theo cùng hợp đồng. |
+| Valid submit | Response has `orderId` and `RECEIVED` state; request/response match QName and XSD. |
+| Retry with same `clientRequestId`, same payload | Does not create an extra order; returns the same receipt per idempotency policy. |
+| Duplicate key, different payload | Business Fault `REQUEST_ID_CONFLICT` with a stable code. |
+| Submit missing `line` or quantity equals 0 | Fails XSD validation or returns validation error per contract. |
+| Query order owned by another partner | Does not leak state or existence outside authorization policy. |
+| Get status after async processing | Valid state transition; `updatedAt` and lag behave consistently. |
+| Cancellation before shipment | Returns `CANCELLATION_REQUESTED` or `CANCELLED` per semantics; progress is queryable. |
+| Cancellation after delivery | Rejected consistently per policy without arbitrarily mutating state. |
+| Response lost after server commit | Client retries with same key and retrieves previous result. |
+| Schema/namespace/SOAP version error | Endpoint does not misroute operation; Fault/transport behavior matches contract. |
+| Invalid signature or certificate | Rejected before business side effects; logs/audit do not expose keys or tokens. |
+| Partner using .NET/other Java client | Reads WSDL, generates stub, and exchanges requests/responses/Faults under the same contract. |
 
-### 15.2. Golden XML và contract review
+### 15.2. Golden XML and Contract Review
 
-Nên chuẩn bị bộ XML mẫu:
+Prepare a set of sample XML payloads:
 
-1. `SubmitOrderRequest` hợp lệ với nhiều dòng hàng.
-2. `SubmitOrderResponse` có trạng thái `RECEIVED`.
-3. `GetOrderStatusResponse` ở các trạng thái khác nhau.
-4. `RequestOrderCancellationResponse` cho cả chờ xử lý và hủy xong.
-5. SOAP Fault có mã định danh, fault detail khi hợp đồng yêu cầu.
+1. Valid `SubmitOrderRequest` with multiple line items.
+2. `SubmitOrderResponse` with `RECEIVED` state.
+3. `GetOrderStatusResponse` across different states.
+4. `RequestOrderCancellationResponse` for both pending and completed cancellations.
+5. SOAP Fault with an identifying code and fault detail when required by the contract.
 
-Với XML, so sánh đúng **namespace URI, local name, thứ tự phần tử theo XSD và giá trị**, không phụ thuộc tiền tố `p` hay `ns2`. Kiểm tra WSDL thực tế sau khi Spring-WS công bố qua reverse proxy, vì endpoint URL và SOAP binding có thể khác cấu hình phát triển nội bộ.
+For XML, compare **namespace URI, local name, XSD element order, and values**, without depending on prefixes like `p` or `ns2`. Inspect the actual WSDL published by Spring-WS behind a reverse proxy, because the endpoint URL and SOAP binding may differ from local development settings.
 
-## 16. Những cách thiết kế dễ gây vấn đề
+## 16. Problematic Design Patterns
 
-| Dấu hiệu | Hậu quả | Hướng cải thiện |
+| Smell | Consequence | Improvement |
 |---|---|---|
-| Operation phản ánh từng bảng DB: `InsertOrderRow`, `UpdateOrderRow` | Lộ mô hình lưu trữ, client có thể phá bất biến | Dùng thao tác nghiệp vụ như `SubmitOrder`, `RequestOrderCancellation`. |
-| Operation chung `Execute` + `actionCode` | Schema khó validate, authorization và versioning mơ hồ | Chia thành operation có ý định và request/response tường minh. |
-| Response `success=true` cho cả “đã nhận” và “đã hoàn thành” | Consumer không biết đã xử lý tới đâu | Định nghĩa outcome/trạng thái, mã theo dõi và thời điểm có hiệu lực. |
-| Thiếu idempotency cho command có side effect | Timeout và retry tạo tác vụ trùng | Client request ID và khóa idempotency theo actor. |
-| Client gọi nhiều operation nội bộ để tự làm workflow | Phụ thuộc liên hệ giữa các domain, lỗi từng phần | Đưa trách nhiệm orchestration về boundary sở hữu năng lực. |
-| Nhận `partnerId` từ XML rồi coi đó là xác thực | Rủi ro đọc/sửa đơn của đối tác khác | Xác thực từ TLS/WS-Security và enforce authorization server-side. |
-| Mỗi exception Java trả một `faultstring` khác nhau | Client khó tự động xử lý và lệ thuộc triển khai | Danh mục fault code và fault detail ổn định. |
-| Thay enum trạng thái mà không cập nhật client | JAXB/schema validation thất bại | Quản lý version, thử liên thông với consumer cũ. |
-| Không có chủ sở hữu ranh giới | Tranh cãi về dữ liệu đúng, quy tắc hủy, retry, SLA | Chốt ownership, invariants và quy trình xử lý lỗi. |
+| Operations mirroring DB tables: `InsertOrderRow`, `UpdateOrderRow` | Exposes storage model; clients can break invariants | Use business operations like `SubmitOrder`, `RequestOrderCancellation`. |
+| Generic `Execute` + `actionCode` operation | Hard to validate schema; ambiguous authorization and versioning | Split into operations with explicit intent and request/response types. |
+| Response `success=true` for both "received" and "completed" | Consumer cannot tell how far processing progressed | Define outcomes/states, tracking IDs, and effective timestamps. |
+| Missing idempotency for side-effecting commands | Timeouts and retries create duplicate work | Use client request IDs and actor-scoped idempotency keys. |
+| Client calls multiple internal operations to run its own workflow | Cross-domain coupling, partial failures | Move orchestration responsibility to the boundary that owns the capability. |
+| Accepting `partnerId` from XML and treating it as authentication | Risk of reading/modifying another partner's orders | Authenticate via TLS/WS-Security and enforce server-side authorization. |
+| Each Java exception returns a different `faultstring` | Hard for clients to automate handling; couples to implementation | Maintain a stable catalogue of fault codes and fault details. |
+| Changing state enums without updating clients | JAXB/schema validation failures | Manage versions and test interoperability with older consumers. |
+| No boundary owner | Disputes over authoritative data, cancellation rules, retries, SLAs | Assign ownership, invariants, and error-handling workflows. |
 
-## 17. Quy trình thiết kế hợp đồng có thể áp dụng ngay
+## 17. Practical Contract Design Workflow You Can Apply Right Away
 
-Với một yêu cầu tích hợp SOAP mới, nhóm phân tích nghiệp vụ, kiến trúc, server và client có thể làm theo thứ tự:
+For a new SOAP integration requirement, business analysts, architects, server, and client engineers can proceed in this order:
 
-1. **Viết mục tiêu của consumer bằng ngôn ngữ nghiệp vụ.** Ví dụ: “Đối tác gửi đơn và theo dõi cho tới khi hoàn tất”.
-2. **Vẽ bối cảnh hệ thống và owner của mỗi dữ liệu/quyết định.** Không để nhiều service công khai tự nhận là nguồn sự thật cho cùng trạng thái.
-3. **Liệt kê operation theo intent, chia command/query.** Gộp các bước kỹ thuật thuộc cùng một quy trình nghiệp vụ; tách những hành vi có policy thật sự khác.
-4. **Viết bảng semantics cho từng operation.** Actor, pre/postcondition, kết quả, trạng thái, lỗi, idempotency, consistency, authorization.
-5. **Chọn sync/async và cách đối soát sau timeout.** Mọi command có side effect cần một câu trả lời rõ về retry.
-6. **Thiết kế XSD và WSDL contract-first.** Chốt QName, tên request/response, binding, SOAP version, namespace và policy.
-7. **Sinh JAXB, triển khai Spring-WS endpoint/client.** Dùng mapper để bảo vệ domain model; áp dụng validation, interceptor, SOAP Fault mapping và security.
-8. **Review với consumer và kiểm thử liên thông.** Dùng golden XML, kiểm thử negative cases, idempotency, SOAP Fault, chứng chỉ và versioning.
-9. **Công bố tài liệu vận hành.** Timeout, giới hạn kích thước, retry/backoff, trạng thái, thời hạn giữ key, hỗ trợ đối soát.
+1. **Write the consumer's goal in business language.** Example: "Partner submits orders and tracks them until completion."
+2. **Draw the system context and owner for each piece of data/decision.** Do not let multiple public services claim to be the source of truth for the same state.
+3. **List operations by intent, separated into commands and queries.** Group technical steps belonging to one business process; split behaviors with genuinely different policies.
+4. **Write a semantics table for each operation.** Actor, pre/postconditions, outcome, states, errors, idempotency, consistency, authorization.
+5. **Choose sync/async and post-timeout reconciliation.** Every side-effecting command needs a clear answer on retries.
+6. **Design XSD and WSDL contract-first.** Lock down QNames, request/response names, binding, SOAP version, namespace, and policies.
+7. **Generate JAXB classes and implement Spring-WS endpoints/clients.** Use mappers to protect the domain model; apply validation, interceptors, SOAP Fault mapping, and security.
+8. **Review with consumers and run interoperability tests.** Use golden XML, negative cases, idempotency, SOAP Faults, certificates, and versioning checks.
+9. **Publish operational documentation.** Timeouts, size limits, retry/backoff, states, key retention, and reconciliation support.
 
-### Checklist review trước khi khóa WSDL
+### Pre-Freeze WSDL Review Checklist
 
-- [ ] Mỗi operation có **một business intent rõ ràng**, tên phản ánh outcome mong đợi.
-- [ ] Đã xác định **owner** của dữ liệu, trạng thái và các bất biến nghiệp vụ.
-- [ ] Đã phân biệt **accepted/received** với **completed/confirmed**.
-- [ ] Command có quy tắc **idempotency**, retry và xử lý trạng thái không xác định sau timeout.
-- [ ] Query có chính sách **authorization**, độ trễ dữ liệu và giới hạn polling.
-- [ ] XSD có namespace, phần tử toàn cục, kiểu và cardinality tương ứng với business rules.
-- [ ] WSDL mô tả operation, SOAP binding/version và endpoint public đúng yêu cầu.
-- [ ] Fault code/detail, bảo mật TLS/WS-Security và chứng chỉ được thống nhất.
-- [ ] Có test với generated client, SOAP Fault, XML sai và phiên bản contract cũ.
+- [ ] Each operation has **one clear business intent**, with a name reflecting the expected outcome.
+- [ ] **Owners** of data, states, and business invariants are identified.
+- [ ] **Accepted/received** is clearly distinguished from **completed/confirmed**.
+- [ ] Commands define **idempotency**, retry rules, and handling for unknown state after timeout.
+- [ ] Queries define **authorization**, data staleness, and polling limits.
+- [ ] XSD specifies namespaces, global elements, types, and cardinalities matching business rules.
+- [ ] WSDL accurately describes operations, SOAP binding/version, and public endpoint.
+- [ ] Fault codes/details, TLS/WS-Security, and certificate rules are agreed upon.
+- [ ] Tests cover generated clients, SOAP Faults, invalid XML, and older contract versions.
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài tập A — Chọn boundary
+### Exercise A — Choosing Boundaries
 
-Một đối tác logistics muốn “tra cứu kiện hàng, xác nhận đã nhận kiện, thay đổi địa chỉ giao, báo thất lạc và gửi phí vận chuyển”. Hãy:
+A logistics partner wants to "track shipments, confirm parcel receipt, change delivery address, report lost items, and submit shipping charges." Do the following:
 
-1. Xác định các năng lực nghiệp vụ: tracking, shipment execution, address modification, incident reporting, billing.
-2. Đề xuất nhóm operation SOAP và ai sở hữu quyết định của từng operation.
-3. Chỉ ra hành vi nào không thể cho đối tác trực tiếp sửa bản ghi DB.
-4. Giải thích có nên đưa tất cả operation vào một `portType` hay chia theo boundary/policy.
+1. Identify the business capabilities: tracking, shipment execution, address modification, incident reporting, billing.
+2. Propose SOAP operation groups and who owns the decision for each operation.
+3. Point out which actions must not allow partners to directly modify DB records.
+4. Explain whether all operations should live in one `portType` or be split by boundary/policy.
 
-Không có một sơ đồ microservice đúng cho mọi doanh nghiệp; đánh giá phải dựa trên chủ sở hữu dữ liệu, hành vi nghiệp vụ, phân quyền và nhu cầu consumer.
+There is no single microservice diagram right for every enterprise; evaluation must be based on data ownership, business behavior, authorization, and consumer needs.
 
-### Bài tập B — Viết đặc tả cho `SubmitOrder`
+### Exercise B — Writing a Specification for `SubmitOrder`
 
-Từ XSD ví dụ, viết một trang mô tả:
+From the sample XSD, write a one-page specification covering:
 
-- Quy tắc duy nhất của `clientRequestId` và thời hạn lưu idempotency.
-- Định nghĩa chính xác của trạng thái `RECEIVED`.
-- Trường hợp trùng key cùng payload và khác payload.
-- Mã lỗi khi XML sai, caller không có quyền và dịch vụ downstream bị lỗi.
-- Điều kiện để client retry, tra cứu lại và ngừng retry.
+- Uniqueness rules for `clientRequestId` and idempotency retention duration.
+- Exact definition of the `RECEIVED` state.
+- Duplicate key behavior with identical vs. different payloads.
+- Error codes for invalid XML, unauthorized caller, and downstream service failure.
+- Conditions for the client to retry, query status, and stop retrying.
 
-Sau đó viết hai SOAP request có cùng `clientRequestId`: một cặp payload giống nhau, một cặp khác nhau; dự đoán response/Fault kỳ vọng của từng trường hợp.
+Then write two SOAP requests sharing the same `clientRequestId`: one pair with identical payloads, one pair with different payloads; predict the expected response/Fault for each case.
 
-### Bài tập C — Contract-first với Spring-WS
+### Exercise C — Contract-First with Spring-WS
 
-Sinh lớp JAXB từ XSD đã thiết kế, tạo `@Endpoint` ánh xạ ba request QName, dùng application service giả lập xử lý trạng thái và kiểm thử:
+Generate JAXB classes from the designed XSD, create an `@Endpoint` mapping the three request QNames, use a mock application service to manage state transitions, and test:
 
-1. `SubmitOrder` lần đầu và gửi lại cùng request ID.
-2. `GetOrderStatus` cho đơn của đối tác đang gọi và đơn thuộc đối tác khác.
-3. `RequestOrderCancellation` khi đơn chưa giao và sau khi đã hoàn tất giao.
-4. Request sai namespace/schema, SOAP Fault có mã ổn định, WSDL có đúng ba operation.
+1. First `SubmitOrder` call and a retry with the same request ID.
+2. `GetOrderStatus` for an order belonging to the calling partner vs. another partner.
+3. `RequestOrderCancellation` before delivery and after delivery completion.
+4. Wrong namespace/schema requests, SOAP Faults with stable codes, and a WSDL containing the exact three operations.
 
-Trong phần kết quả, giải thích khi nào việc giữ một SOAP façade chung giúp client không phụ thuộc vào việc tổ chức thay thế hệ thống ERP hoặc tách service nội bộ.
+In your write-up, explain when keeping a unified SOAP façade prevents clients from depending on an organization replacing its ERP or splitting internal services.
 
 ---
 
-**Ghi nhớ:** Thiết kế contract-first bắt đầu bằng **năng lực nghiệp vụ và ranh giới trách nhiệm**, tiếp theo là **operation có ngữ nghĩa rõ ràng**, rồi mới tới **XSD/WSDL và code Spring-WS**. Một hợp đồng SOAP ổn định không chỉ xác định XML hợp lệ mà còn xác định ai có quyền gọi, lúc nào yêu cầu được coi là thành công, cách xử lý lỗi, retry, trạng thái và thay đổi phiên bản. Những cam kết này giúp endpoint, SOAP client và các hệ thống doanh nghiệp phối hợp bền vững dù triển khai bên trong thay đổi.
+**Key takeaway:** Contract-first design starts with **business capabilities and responsibility boundaries**, followed by **operations with clear semantics**, and only then **XSD/WSDL and Spring-WS code**. A stable SOAP contract defines not only valid XML, but also who may call it, when a request counts as successful, and how errors, retries, states, and version changes are handled. These commitments enable endpoints, SOAP clients, and enterprise systems to collaborate reliably even as internal implementations evolve.

@@ -1,24 +1,24 @@
-# Cú pháp block, argument, label, comment và biểu thức trong HCL
+# Syntax of Blocks, Arguments, Labels, Comments, and Expressions in HCL
 
-## 1. HCL trong cấu hình Terraform
+## 1. HCL in Terraform Configurations
 
-HCL (HashiCorp Configuration Language) là ngôn ngữ cấu hình mà Terraform sử dụng để mô tả hạ tầng. Thay vì viết một chuỗi lệnh yêu cầu nền tảng thực hiện từng thao tác, người vận hành khai báo các thành phần cần quản lý, thuộc tính của chúng và mối quan hệ giữa các thành phần đó. Terraform đọc cấu hình HCL, kết hợp với provider và state để lập kế hoạch thay đổi hạ tầng.
+HCL (HashiCorp Configuration Language) is the configuration language Terraform uses to describe infrastructure. Instead of writing a sequence of commands telling a platform to perform each step, operators declare the components to manage, their attributes, and the relationships among those components. Terraform reads the HCL configuration, combining it with providers and state to plan infrastructure changes.
 
-Một tệp Terraform thường có phần mở rộng `.tf` hoặc `.tf.json`. Định dạng HCL dạng văn bản với phần mở rộng `.tf` được dùng phổ biến vì dễ đọc và thuận tiện cho việc review. Trong cùng một thư mục, Terraform ghép các tệp cấu hình thành một module; cách chia nội dung thành `main.tf`, `variables.tf`, `outputs.tf` hay tên tệp khác chỉ nhằm tổ chức mã nguồn.
+A Terraform file typically has the `.tf` or `.tf.json` extension. The text-based HCL format with the `.tf` extension is commonly used because it is readable and convenient for code review. Within the same directory, Terraform merges configuration files into a single module; splitting content into `main.tf`, `variables.tf`, `outputs.tf`, or other filenames is solely for organizing source code.
 
-Để đọc và viết cấu hình hiệu quả, cần nhận biết năm thành phần cú pháp cơ bản:
+To read and write configurations effectively, you need to recognize five basic syntax elements:
 
-- **Block:** nhóm một phần cấu hình có cấu trúc, chẳng hạn `resource`, `provider`, `module` hoặc `variable`.
-- **Label:** tên định danh đặt sau loại block, dùng để xác định đối tượng hoặc vai trò của block theo quy ước của loại block đó.
-- **Argument:** thuộc tính được gán giá trị bên trong block bằng dấu `=`.
-- **Comment:** chú thích giúp người đọc hiểu mục đích và bối cảnh của cấu hình.
-- **Expression:** biểu thức tạo ra giá trị được gán cho argument hoặc dùng trong một cấu trúc HCL khác.
+- **Block:** groups a structured piece of configuration, such as `resource`, `provider`, `module`, or `variable`.
+- **Label:** an identifier placed after the block type, used to identify the object or role of the block according to that block type's conventions.
+- **Argument:** an attribute assigned a value inside a block using `=`.
+- **Comment:** an annotation that helps readers understand the purpose and context of the configuration.
+- **Expression:** an expression that produces a value assigned to an argument or used inside another HCL construct.
 
-Các thành phần này xuất hiện xuyên suốt khi khai báo provider, resource, module, biến, output và các thiết lập Terraform. Nắm được chúng giúp người học đọc cấu hình của dự án, hiểu dữ liệu được truyền giữa các thành phần và phát hiện lỗi cú pháp trước khi lập kế hoạch triển khai.
+These elements appear throughout provider, resource, module, variable, output, and Terraform settings declarations. Understanding them helps learners read project configurations, understand how data is passed between components, and catch syntax errors before planning a deployment.
 
-## 2. Cấu trúc block
+## 2. Block Structure
 
-Block là đơn vị cấu trúc dùng để nhóm các argument và block con có liên quan. Một block cơ bản có dạng:
+A block is a structural unit used to group related arguments and nested blocks. A basic block has the form:
 
 ```hcl
 block_type "label_1" "label_2" {
@@ -30,14 +30,14 @@ block_type "label_1" "label_2" {
 }
 ```
 
-Cấu trúc gồm:
+Its structure consists of:
 
-1. **Block type:** từ khóa đầu tiên xác định loại block, ví dụ `resource`, `data`, `provider`, `module`, `variable` hoặc `output`.
-2. **Labels:** không bắt buộc với mọi loại block; số lượng và ý nghĩa do schema của block quy định.
-3. **Dấu ngoặc nhọn:** `{` bắt đầu phần thân và `}` kết thúc block.
-4. **Body:** chứa các argument và có thể chứa các block lồng nhau.
+1. **Block type:** the first keyword specifying the kind of block, such as `resource`, `data`, `provider`, `module`, `variable`, or `output`.
+2. **Labels:** not required for every block type; the number and meaning are defined by the block's schema.
+3. **Curly braces:** `{` opens the body and `}` closes the block.
+4. **Body:** contains arguments and may contain nested blocks.
 
-Ví dụ khai báo một resource:
+Example of declaring a resource:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -51,9 +51,9 @@ resource "aws_instance" "web" {
 }
 ```
 
-Ở đây, `resource` là block type. Hai label là `"aws_instance"` và `"web"`. Phần body chứa các argument `ami`, `instance_type` và `tags`. Giá trị của `ami` và `Environment` là các expression tham chiếu biến; chuỗi `"t3.micro"` và `"web"` là giá trị literal.
+Here, `resource` is the block type. The two labels are `"aws_instance"` and `"web"`. The body contains the arguments `ami`, `instance_type`, and `tags`. The values of `ami` and `Environment` are expressions referencing variables; the strings `"t3.micro"` and `"web"` are literal values.
 
-Một block có thể chứa block con. Ví dụ, resource có thể chứa block `lifecycle` để mô tả một số quy tắc về vòng đời:
+A block can contain nested blocks. For example, a resource can contain a `lifecycle` block to describe certain lifecycle rules:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -66,30 +66,30 @@ resource "aws_instance" "web" {
 }
 ```
 
-Trong ví dụ này, `lifecycle` là block lồng trong resource. `create_before_destroy` là argument của block `lifecycle`, không phải argument trực tiếp của resource.
+In this example, `lifecycle` is a nested block inside the resource. `create_before_destroy` is an argument of the `lifecycle` block, not a direct argument of the resource.
 
-Không phải mọi tên nằm trong body đều là block. Một tên theo sau dấu `=` là tên argument; một tên mở đầu một cấu trúc có dấu ngoặc nhọn là block hoặc một biểu thức object tùy ngữ cảnh cú pháp. Cần đọc cả dấu phân cách và vị trí để phân biệt.
+Not every name inside a body is a block. A name followed by `=` is an argument name; a name opening a construct with curly braces is either a block or an object expression depending on syntactic context. You need to inspect both the separator and the position to tell them apart.
 
-### Một số block thường gặp trong Terraform
+### Common Blocks in Terraform
 
-| Block type | Mục đích | Số label thường dùng |
+| Block type | Purpose | Common label count |
 |---|---|---:|
-| `terraform` | Thiết lập yêu cầu và hành vi chung của Terraform | 0 |
-| `provider` | Cấu hình kết nối đến một nền tảng | 1 |
-| `resource` | Khai báo tài nguyên cần quản lý | 2 |
-| `data` | Đọc thông tin từ một nguồn dữ liệu | 2 |
-| `module` | Gọi một module khác | 1 |
-| `variable` | Khai báo đầu vào của module | 1 |
-| `output` | Công bố giá trị đầu ra của module | 1 |
-| `locals` | Gom các giá trị cục bộ để tái sử dụng | 0 |
+| `terraform` | Configures Terraform requirements and general behavior | 0 |
+| `provider` | Configures connection to a platform | 1 |
+| `resource` | Declares a resource to manage | 2 |
+| `data` | Reads information from a data source | 2 |
+| `module` | Calls another module | 1 |
+| `variable` | Declares a module input | 1 |
+| `output` | Exposes a module output value | 1 |
+| `locals` | Groups local values for reuse | 0 |
 
-Bảng này mô tả các dạng block phổ biến trong Terraform. Cú pháp và số label hợp lệ được xác định bởi loại block cụ thể; không thể tùy ý thêm hoặc bỏ label chỉ vì một block khác có cấu trúc tương tự.
+This table describes common block forms in Terraform. Valid syntax and label counts are determined by the specific block type; you cannot arbitrarily add or omit labels just because another block has a similar structure.
 
-## 3. Label: định danh của block
+## 3. Label: Block Identifier
 
-Label là chuỗi đặt sau block type và thường được viết trong dấu ngoặc kép. Label giúp Terraform hoặc người đọc phân biệt các block cùng loại và tham chiếu đến chúng trong expression.
+A label is a string placed after the block type and is typically written inside double quotes. Labels help Terraform or readers distinguish blocks of the same type and reference them in expressions.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -101,16 +101,16 @@ resource "aws_s3_bucket" "assets" {
 }
 ```
 
-Hai resource có cùng block type `resource` và cùng loại tài nguyên `aws_s3_bucket`, nhưng có label thứ hai khác nhau: `logs` và `assets`. Trong địa chỉ Terraform, hai resource được tham chiếu lần lượt bằng:
+Both resources have the same block type `resource` and the same resource type `aws_s3_bucket`, but different second labels: `logs` and `assets`. In Terraform addressing, the two resources are referenced respectively as:
 
 ```hcl
 aws_s3_bucket.logs.id
 aws_s3_bucket.assets.id
 ```
 
-Với block `resource`, label thứ nhất là loại resource do provider định nghĩa; label thứ hai là tên cục bộ trong module. Tên cục bộ không nhất thiết trùng với tên tài nguyên hiển thị trên nền tảng đám mây.
+For a `resource` block, the first label is the resource type defined by the provider; the second label is the local name within the module. The local name does not have to match the resource name displayed on the cloud platform.
 
-Một số block có cách dùng label khác:
+Some blocks use labels differently:
 
 ```hcl
 variable "region" {
@@ -127,19 +127,19 @@ module "network" {
 }
 ```
 
-Trong các ví dụ trên, `region`, `bucket_id` và `network` là label của các block tương ứng. Chúng trở thành tên dùng để tham chiếu biến, output hoặc lần gọi module trong cấu hình.
+In the examples above, `region`, `bucket_id`, and `network` are the labels of their respective blocks. They become the names used to reference the variable, output, or module call in the configuration.
 
-**Quy tắc quan trọng:** label không phải argument. Label nằm trên dòng khai báo block, trước dấu ngoặc nhọn; argument nằm trong body và được gán bằng dấu `=`. Label hợp lệ, số lượng label và cách Terraform diễn giải chúng phụ thuộc vào schema của từng loại block.
+**Important rule:** a label is not an argument. A label sits on the block declaration line before the opening curly brace; an argument sits inside the body and is assigned using `=`. Valid labels, label counts, and how Terraform interprets them depend on each block type's schema.
 
-## 4. Argument: thuộc tính được gán giá trị
+## 4. Argument: Assigned Attribute
 
-Argument là một cặp tên và giá trị được khai báo bên trong body của block. Cú pháp cơ bản:
+An argument is a name-and-value pair declared inside a block body. Basic syntax:
 
 ```hcl
 argument_name = expression
 ```
 
-Ví dụ:
+Example:
 
 ```hcl
 provider "aws" {
@@ -153,13 +153,13 @@ resource "aws_instance" "api" {
 }
 ```
 
-Các tên `region`, `ami`, `instance_type` và `monitoring` là argument. Phần bên phải dấu `=` là expression tạo ra giá trị cho argument đó.
+The names `region`, `ami`, `instance_type`, and `monitoring` are arguments. The part to the right of `=` is the expression that produces the value for that argument.
 
-Argument có thể nhận nhiều dạng giá trị: chuỗi, số, boolean, collection, object, tham chiếu, phép toán hoặc kết quả hàm. Giá trị phải phù hợp với kiểu và quy tắc mà block hoặc provider yêu cầu. Ví dụ, `monitoring` trong cấu hình trên cần giá trị boolean; gán chuỗi `"true"` sẽ không tương đương với giá trị boolean `true`.
+An argument can accept many kinds of values: strings, numbers, booleans, collections, objects, references, operations, or function results. The value must match the type and rules required by the block or provider. For example, `monitoring` in the configuration above expects a boolean value; assigning the string `"true"` is not equivalent to the boolean value `true`.
 
-### Argument và block lồng nhau khác nhau thế nào?
+### How do arguments and nested blocks differ?
 
-Xem ví dụ:
+Look at this example:
 
 ```hcl
 resource "aws_instance" "api" {
@@ -172,42 +172,42 @@ resource "aws_instance" "api" {
 }
 ```
 
-- `instance_type = "t3.small"` là argument trực tiếp của resource.
-- `root_block_device` là block lồng nhau.
-- `volume_size` và `volume_type` là argument bên trong block lồng nhau.
+- `instance_type = "t3.small"` is a direct argument of the resource.
+- `root_block_device` is a nested block.
+- `volume_size` and `volume_type` are arguments inside the nested block.
 
-Cấu trúc block lồng nhau được provider hoặc Terraform định nghĩa theo schema. Không thể tự tạo một block tùy ý bên trong resource nếu schema không hỗ trợ block đó.
+Nested block structures are defined by the provider or Terraform according to the schema. You cannot invent an arbitrary block inside a resource if the schema does not support it.
 
-## 5. Comment: chú thích trong HCL
+## 5. Comment: Annotations in HCL
 
-Comment giải thích lý do lựa chọn cấu hình, lưu ý vận hành hoặc bối cảnh của một giá trị. Comment không phải argument và không được Terraform dùng làm giá trị cấu hình.
+Comments explain the rationale behind configuration choices, operational notes, or the context of a value. Comments are not arguments and are not used by Terraform as configuration values.
 
-HCL hỗ trợ ba cách viết comment phổ biến:
+HCL supports three common ways to write comments:
 
-**Comment một dòng bằng dấu `#`:**
+**Single-line comment with `#`:**
 
 ```hcl
-# Khu vực triển khai của môi trường phát triển
+# Deployment region for the development environment
 provider "aws" {
   region = "ap-southeast-1"
 }
 ```
 
-**Comment một dòng bằng dấu `//`:**
+**Single-line comment with `//`:**
 
 ```hcl
 resource "aws_instance" "web" {
-  // Dùng loại máy nhỏ cho ví dụ học tập
+  // Use a small instance type for learning examples
   instance_type = "t3.micro"
 }
 ```
 
-**Comment nhiều dòng bằng `/* ... */`:**
+**Multi-line comment with `/* ... */`:**
 
 ```hcl
 /*
-  Các nhãn này giúp phân biệt tài nguyên giữa
-  môi trường phát triển và môi trường production.
+  These tags help distinguish resources between
+  the development environment and the production environment.
 */
 locals {
   common_tags = {
@@ -217,17 +217,17 @@ locals {
 }
 ```
 
-Nên viết comment để giải thích **vì sao** một lựa chọn được đưa ra, nhất là khi quyết định đó không thể hiện rõ qua tên biến hoặc giá trị. Tránh lặp lại nguyên văn cấu hình bằng comment, vì comment dễ trở nên lỗi thời khi mã thay đổi.
+Comments should explain **why** a choice was made, especially when that decision is not obvious from variable names or values. Avoid repeating the configuration verbatim in comments, as comments easily become outdated when code changes.
 
-Ví dụ, comment `# đặt instance_type thành t3.micro` ít hữu ích hơn `# Dùng loại máy nhỏ để giữ chi phí thấp trong môi trường thử nghiệm`. Comment tốt bổ sung bối cảnh mà bản thân expression không thể hiện.
+For example, the comment `# set instance_type to t3.micro` is less useful than `# Use a small instance type to keep costs low in the test environment`. Good comments add context that the expression itself cannot convey.
 
-## 6. Expression: cách HCL tạo ra giá trị
+## 6. Expression: How HCL Produces Values
 
-Expression là phần cú pháp biểu diễn một giá trị. Argument thường nhận expression ở bên phải dấu `=`. Expression có thể là giá trị cố định hoặc được tính từ biến, local, resource, module, hàm và các phép toán.
+An expression is a syntactic construct that represents a value. Arguments typically accept an expression on the right-hand side of `=`. An expression can be a fixed value or computed from variables, locals, resources, modules, functions, and operators.
 
-### Giá trị literal
+### Literal Values
 
-Một số giá trị cơ bản:
+Some basic values:
 
 ```hcl
 name        = "api-server"
@@ -236,14 +236,14 @@ enabled     = true
 description = null
 ```
 
-- Chuỗi được đặt trong dấu ngoặc kép.
-- Số có thể là số nguyên hoặc số thập phân.
-- Boolean là `true` hoặc `false`.
-- `null` biểu thị không có giá trị; ý nghĩa cụ thể phụ thuộc vào argument đang nhận nó.
+- Strings are enclosed in double quotes.
+- Numbers can be integers or decimals.
+- Booleans are `true` or `false`.
+- `null` represents the absence of a value; its exact effect depends on the argument receiving it.
 
-### Tham chiếu biến và local
+### Variable and Local References
 
-Terraform cho phép expression tham chiếu đến các giá trị đã khai báo ở nơi khác:
+Terraform allows expressions to reference values declared elsewhere:
 
 ```hcl
 variable "environment" {
@@ -265,19 +265,19 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Các tiền tố thường gặp gồm:
+Common prefixes include:
 
-- `var.<name>`: tham chiếu input variable.
-- `local.<name>`: tham chiếu giá trị trong block `locals`.
-- `module.<name>.<output>`: tham chiếu output của một lần gọi module.
-- `data.<type>.<name>.<attribute>`: tham chiếu thuộc tính của data source.
-- `<resource_type>.<resource_name>.<attribute>`: tham chiếu thuộc tính resource.
+- `var.<name>`: references an input variable.
+- `local.<name>`: references a value in a `locals` block.
+- `module.<name>.<output>`: references an output from a module call.
+- `data.<type>.<name>.<attribute>`: references an attribute of a data source.
+- `<resource_type>.<resource_name>.<attribute>`: references a resource attribute.
 
-Các tham chiếu này vừa cung cấp dữ liệu, vừa giúp Terraform suy ra quan hệ phụ thuộc giữa những thành phần liên quan.
+These references both supply data and allow Terraform to infer dependencies between related components.
 
-### Phép toán
+### Operations
 
-Expression có thể kết hợp giá trị bằng các toán tử. Ví dụ:
+Expressions can combine values using operators. Example:
 
 ```hcl
 locals {
@@ -287,26 +287,26 @@ locals {
 }
 ```
 
-Một số nhóm toán tử thường dùng:
+Some commonly used operator groups:
 
-| Nhóm | Toán tử | Ví dụ |
+| Group | Operators | Example |
 |---|---|---|
-| Số học | `+`, `-`, `*`, `/`, `%` | `var.disk_size + 10` |
-| So sánh | `==`, `!=`, `<`, `<=`, `>`, `>=` | `var.environment == "prod"` |
-| Logic | `&&`, `||`, `!` | `var.enabled && var.public` |
-| Điều kiện | `condition ? true_value : false_value` | `var.is_prod ? "large" : "small"` |
+| Arithmetic | `+`, `-`, `*`, `/`, `%` | `var.disk_size + 10` |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=` | `var.environment == "prod"` |
+| Logical | `&&`, `||`, `!` | `var.enabled && var.public` |
+| Conditional | `condition ? true_value : false_value` | `var.is_prod ? "large" : "small"` |
 
-Biểu thức điều kiện trả về một trong hai giá trị tùy kết quả của điều kiện. Ví dụ:
+A conditional expression returns one of two values depending on the condition's result. Example:
 
 ```hcl
 instance_type = var.environment == "prod" ? "t3.large" : "t3.small"
 ```
 
-Cả hai nhánh của biểu thức điều kiện cần có kiểu tương thích để Terraform xác định được kiểu kết quả.
+Both branches of a conditional expression must have compatible types so Terraform can determine the result type.
 
-### Gọi function
+### Function Calls
 
-Function nhận các đối số và trả về một giá trị. Ví dụ:
+Functions take arguments and return a value. Example:
 
 ```hcl
 locals {
@@ -316,17 +316,17 @@ locals {
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `lower` chuyển chuỗi thành chữ thường.
-- `join` ghép các phần tử chuỗi bằng dấu phân cách.
-- `concat` nối các collection tương thích.
+- `lower` converts a string to lowercase.
+- `join` concatenates string elements using a separator.
+- `concat` combines compatible collections.
 
-Terraform có nhiều function để xử lý chuỗi, số, collection, mã hóa, file và dữ liệu khác. Nên chọn function theo kiểu đầu vào và kiểu kết quả cần dùng; có thể kiểm tra nhanh một expression bằng lệnh `terraform console` trong thư mục cấu hình đã khởi tạo.
+Terraform provides many functions for handling strings, numbers, collections, encoding, files, and other data. Choose functions based on the input types and desired output type; you can quickly test an expression using `terraform console` inside an initialized configuration directory.
 
-### Collection và object expression
+### Collection and Object Expressions
 
-HCL hỗ trợ các biểu thức collection để nhóm nhiều giá trị:
+HCL supports collection expressions to group multiple values:
 
 ```hcl
 variable "availability_zones" {
@@ -343,9 +343,9 @@ locals {
 }
 ```
 
-Dấu ngoặc vuông `[ ]` tạo tuple/list expression; dấu ngoặc nhọn `{ }` trong ngữ cảnh object tạo object/map expression. Kiểu chính xác được Terraform suy luận hoặc kiểm tra theo type constraint của biến và schema của argument.
+Square brackets `[ ]` create a tuple/list expression; curly braces `{ }` in an expression context create an object/map expression. The exact type is inferred by Terraform or checked against variable type constraints and argument schemas.
 
-Có thể dùng `for` expression để biến đổi collection:
+You can use a `for` expression to transform a collection:
 
 ```hcl
 locals {
@@ -357,11 +357,11 @@ locals {
 }
 ```
 
-Expression đầu tiên tạo collection mới từ từng phần tử trong `availability_zones`. Expression thứ hai tạo object với các value đã chuyển thành chữ thường.
+The first expression builds a new collection from each element in `availability_zones`. The second expression builds an object whose values are converted to lowercase.
 
-### Template và nội suy chuỗi
+### Templates and String Interpolation
 
-Trong chuỗi HCL, cú pháp `${...}` nội suy kết quả của expression vào nội dung chuỗi:
+Inside an HCL string, `${...}` interpolates the result of an expression into the string content:
 
 ```hcl
 locals {
@@ -369,7 +369,7 @@ locals {
 }
 ```
 
-Có thể dùng template directive để tạo nội dung có điều kiện hoặc lặp:
+You can use template directives to generate conditional or repeated content:
 
 ```hcl
 locals {
@@ -384,20 +384,20 @@ locals {
 }
 ```
 
-Dấu `<<-EOT` mở một heredoc template và `EOT` kết thúc nó. Template hữu ích khi một argument cần nhận văn bản nhiều dòng, chẳng hạn nội dung script khởi tạo. Cần chú ý rằng expression nội suy và directive được xử lý trong chuỗi template; chúng không phải cú pháp argument hay label.
+`<<-EOT` opens a heredoc template and `EOT` closes it. Templates are useful when an argument requires multi-line text, such as an initialization script. Note that interpolation expressions and directives are processed inside template strings; they are not argument or label syntax.
 
-## 7. Kết hợp các thành phần trong một cấu hình thực tế
+## 7. Combining Elements in a Realistic Configuration
 
-Ví dụ sau kết hợp block, label, argument, comment và expression để khai báo một máy ảo. Ví dụ dùng biến đầu vào và local để tránh lặp lại giá trị:
+The following example combines blocks, labels, arguments, comments, and expressions to declare a virtual machine. It uses input variables and locals to avoid repeating values:
 
 ```hcl
 variable "ami_id" {
-  description = "AMI hợp lệ trong khu vực triển khai"
+  description = "Valid AMI in the deployment region"
   type        = string
 }
 
 variable "environment" {
-  description = "Tên môi trường"
+  description = "Environment name"
   type        = string
   default     = "dev"
 }
@@ -411,7 +411,7 @@ locals {
   }
 }
 
-# Máy chủ web của môi trường hiện tại
+# Web server for the current environment
 resource "aws_instance" "web" {
   ami           = var.ami_id
   instance_type = var.environment == "prod" ? "t3.large" : "t3.small"
@@ -421,75 +421,75 @@ resource "aws_instance" "web" {
   })
 
   lifecycle {
-    # Không xóa máy cũ trước khi máy thay thế sẵn sàng
+    # Do not destroy the old instance before the replacement is ready
     create_before_destroy = true
   }
 }
 
 output "web_instance_id" {
-  description = "ID máy chủ web"
+  description = "Web server ID"
   value       = aws_instance.web.id
 }
 ```
 
-Có thể đọc ví dụ theo thứ tự sau:
+You can read the example in this order:
 
-1. `variable`, `locals`, `resource` và `output` là các block.
-2. `ami_id`, `environment`, `web` và `web_instance_id` là label của những block có yêu cầu label.
-3. `description`, `type`, `default`, `ami`, `instance_type`, `tags`, `value` và `create_before_destroy` là argument.
-4. Các dòng bắt đầu bằng `#` là comment.
-5. `var.ami_id`, `var.environment == "prod" ? ... : ...`, `local.common_tags`, `merge(...)` và `aws_instance.web.id` là expression.
+1. `variable`, `locals`, `resource`, and `output` are blocks.
+2. `ami_id`, `environment`, `web`, and `web_instance_id` are labels on blocks that require labels.
+3. `description`, `type`, `default`, `ami`, `instance_type`, `tags`, `value`, and `create_before_destroy` are arguments.
+4. Lines starting with `#` are comments.
+5. `var.ami_id`, `var.environment == "prod" ? ... : ...`, `local.common_tags`, `merge(...)`, and `aws_instance.web.id` are expressions.
 
-Các tham chiếu trong expression cũng tạo ra quan hệ dữ liệu. Output `web_instance_id` đọc thuộc tính của resource `aws_instance.web`; Terraform biết output phụ thuộc vào resource đó.
+References inside expressions also establish data relationships. The `web_instance_id` output reads an attribute of `aws_instance.web`, so Terraform knows the output depends on that resource.
 
-Ví dụ chỉ minh họa cấu trúc HCL. Để triển khai thực tế cần cấu hình provider AWS, thông tin xác thực hợp lệ, AMI phù hợp với khu vực và các điều kiện mạng, quyền truy cập cần thiết. Hãy đọc kế hoạch trước khi áp dụng để biết Terraform dự kiến tạo hoặc thay đổi tài nguyên nào.
+This example only illustrates HCL structure. An actual deployment requires configuring the AWS provider, valid credentials, a region-appropriate AMI, and the necessary networking and access permissions. Review the plan before applying to see which resources Terraform intends to create or modify.
 
-## 8. Lỗi cú pháp và cách đọc thông báo lỗi
+## 8. Syntax Errors and How to Read Error Messages
 
-Một số lỗi thường gặp khi mới viết HCL:
+Some common mistakes when first writing HCL:
 
-| Lỗi | Ví dụ không hợp lệ | Cách sửa |
+| Error | Invalid example | Fix |
 |---|---|---|
-| Thiếu dấu `=` giữa argument và expression | `region "ap-southeast-1"` | `region = "ap-southeast-1"` |
-| Thiếu dấu ngoặc kép cho chuỗi | `instance_type = t3.micro` | `instance_type = "t3.micro"` |
-| Dùng sai tên argument | Gõ sai tên thuộc tính mà schema không hỗ trợ | Đối chiếu tài liệu của resource hoặc provider |
-| Thiếu hoặc thừa dấu ngoặc nhọn | Block không đóng đúng | Kiểm tra cặp `{` và `}` |
-| Sai số lượng label | Khai báo resource thiếu label tên cục bộ | Dùng đúng cấu trúc label của block |
-| Dùng sai kiểu dữ liệu | `monitoring = "true"` khi cần boolean | Dùng `monitoring = true` |
-| Tham chiếu sai tên | `var.enviroment` | Sửa thành đúng tên biến đã khai báo |
+| Missing `=` between argument and expression | `region "ap-southeast-1"` | `region = "ap-southeast-1"` |
+| Missing double quotes for string | `instance_type = t3.micro` | `instance_type = "t3.micro"` |
+| Wrong argument name | Misspelling an attribute name not supported by the schema | Check the resource or provider documentation |
+| Missing or extra curly braces | Block not closed properly | Check `{` and `}` pairs |
+| Wrong label count | Resource declaration missing the local name label | Follow the block's exact label structure |
+| Wrong data type | `monitoring = "true"` when a boolean is required | Use `monitoring = true` |
+| Wrong reference name | `var.enviroment` | Fix to match the declared variable name |
 
-Khi Terraform báo lỗi, hãy đọc vị trí file và số dòng trước, sau đó xác định block hoặc expression liên quan. Thông báo có thể chỉ ra token không hợp lệ, tên argument không được hỗ trợ, biến chưa khai báo hoặc kiểu dữ liệu không tương thích. Một lỗi ở dòng trước cũng có thể khiến parser hiểu sai cấu trúc của những dòng tiếp theo.
+When Terraform reports an error, check the file path and line number first, then identify the relevant block or expression. Messages may point to an invalid token, an unsupported argument name, an undeclared variable, or an incompatible data type. An error on an earlier line can also cause the parser to misinterpret the structure of subsequent lines.
 
-### Quy trình kiểm tra cấu hình
+### Configuration Verification Workflow
 
-Trong thư mục root module, có thể sử dụng các lệnh:
+Inside the root module directory, you can run these commands:
 
 ```bash
-# Chuẩn hóa định dạng các tệp Terraform
+# Standardize formatting of Terraform files
 terraform fmt -recursive
 
-# Kiểm tra cú pháp và cấu trúc cấu hình
+# Validate configuration syntax and structure
 terraform validate
 
-# Xem các thay đổi Terraform dự kiến
+# Preview planned Terraform changes
 terraform plan
 ```
 
-`terraform fmt` định dạng lại tệp theo quy tắc chuẩn của Terraform. `terraform validate` kiểm tra tính hợp lệ của cấu hình trong module sau khi môi trường làm việc đã được khởi tạo phù hợp. `terraform plan` đánh giá thay đổi dự kiến dựa trên cấu hình, state và thông tin từ provider. Các bước này phục vụ những mục đích khác nhau; định dạng thành công không chứng minh cấu hình đúng về logic hoặc an toàn để áp dụng.
+`terraform fmt` reformats files according to Terraform's standard style rules. `terraform validate` checks the validity of the configuration within the module after the working directory has been properly initialized. `terraform plan` evaluates planned changes based on configuration, state, and provider information. These steps serve different purposes; successful formatting does not prove the configuration is logically correct or safe to apply.
 
-## 9. Nguyên tắc viết HCL dễ đọc và dễ bảo trì
+## 9. Principles for Writing Readable and Maintainable HCL
 
-- **Dùng tên có ý nghĩa:** đặt label, argument, variable và local thể hiện đúng vai trò của chúng.
-- **Giữ một phong cách định dạng:** dùng `terraform fmt` để các thành viên làm việc trên cùng quy ước.
-- **Chia block theo trách nhiệm:** mỗi block nên mô tả một đối tượng hoặc một nhóm thiết lập có quan hệ rõ ràng.
-- **Tách giá trị cần tái sử dụng:** dùng variable cho đầu vào và local cho giá trị tính toán nội bộ.
-- **Viết comment có mục đích:** giải thích lý do, giới hạn hoặc quyết định vận hành quan trọng.
-- **Tránh expression quá phức tạp:** tách thành local có tên rõ ràng khi một biểu thức dài khó đọc hoặc khó kiểm tra.
-- **Dùng đúng kiểu dữ liệu:** phân biệt chuỗi với boolean, số, list và object; khai báo type constraint cho input variable khi phù hợp.
-- **Review kế hoạch:** cú pháp hợp lệ chưa đảm bảo thay đổi phù hợp với môi trường. Đọc kỹ `terraform plan` trước khi `apply`.
+- **Use meaningful names:** choose labels, arguments, variables, and locals that reflect their roles.
+- **Maintain a consistent formatting style:** use `terraform fmt` so team members follow the same conventions.
+- **Split blocks by responsibility:** each block should describe one object or a cohesive group of settings.
+- **Extract reusable values:** use variables for inputs and locals for internally computed values.
+- **Write purposeful comments:** explain rationale, constraints, or important operational decisions.
+- **Avoid overly complex expressions:** extract long, hard-to-read or hard-to-verify expressions into clearly named locals.
+- **Use appropriate data types:** distinguish strings from booleans, numbers, lists, and objects; declare type constraints on input variables where appropriate.
+- **Review the plan:** valid syntax does not guarantee changes are suitable for the environment. Inspect `terraform plan` carefully before running `apply`.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Block xác định một cấu trúc cấu hình; label định danh block theo quy tắc của loại block; argument gán giá trị cho thuộc tính bằng dấu `=`; comment bổ sung thông tin cho người đọc; expression tạo ra giá trị từ literal, tham chiếu, phép toán, function hoặc collection.
+Blocks define configuration constructs; labels identify blocks according to the block type's rules; arguments assign values to attributes using `=`; comments provide extra context for readers; expressions produce values from literals, references, operations, functions, or collections.
 
-Khi đọc một đoạn HCL, hãy xác định block type trước, xem các label để hiểu đối tượng đang được khai báo, sau đó đọc từng argument và expression bên trong body. Nhận diện được các thành phần này giúp người vận hành hiểu cấu hình provider, resource, module và các phần còn lại của Terraform, đồng thời dễ tìm nguyên nhân khi `terraform validate` hoặc `terraform plan` báo lỗi.
+When reading an HCL snippet, identify the block type first, inspect the labels to see what object is being declared, and then read each argument and expression inside the body. Recognizing these elements helps operators understand provider, resource, module, and other Terraform configurations, and makes it easier to pinpoint causes when `terraform validate` or `terraform plan` reports errors.

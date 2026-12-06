@@ -1,33 +1,33 @@
-# Khởi chạy RabbitMQ bằng Docker và Docker Compose
+# Running RabbitMQ with Docker and Docker Compose
 
-## 1. Mục tiêu và kết quả thực hành
+## 1. Objectives and Lab Outcomes
 
-RabbitMQ là message broker giúp các thành phần ứng dụng trao đổi thông điệp qua **exchange**, **queue** và **binding**. Trước khi lập trình publisher/consumer bằng Java hoặc Spring AMQP, cần một broker đang chạy ổn định và có thể quan sát được.
+RabbitMQ is a message broker that helps application components exchange messages via **exchanges**, **queues**, and **bindings**. Before writing publishers/consumers in Java or Spring AMQP, you need a broker running reliably that you can inspect.
 
-Trong bài thuộc chương **Môi trường thực hành**, chúng ta sẽ dựng một RabbitMQ cục bộ bằng **Docker**, kiểm tra giao diện quản trị, tự gửi và nhận một message, sau đó chuyển sang **Docker Compose** để có cấu hình có thể lưu lại và khởi chạy nhiều lần. Đây là nền tảng cho các bài về routing, publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+In this lesson in the **Lab Environment** chapter, we will spin up a local RabbitMQ instance using **Docker**, inspect the management UI, manually send and receive a message, and then switch to **Docker Compose** for a savable, repeatable configuration. This lays the groundwork for lessons on routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt cổng kết nối AMQP với cổng giao diện quản trị RabbitMQ.
-2. Khởi chạy và dừng RabbitMQ bằng một lệnh `docker run`.
-3. Khởi chạy RabbitMQ bằng `docker compose up -d` với named volume và healthcheck.
-4. Tạo queue và gửi/nhận message bằng Management UI.
-5. Xác minh broker bằng Docker CLI và `rabbitmq-diagnostics`.
-6. Kết nối ứng dụng Java/Spring AMQP từ máy host hoặc từ một container cùng mạng Compose.
-7. Phân tích các lỗi phổ biến về cổng, xác thực, volume, thời điểm broker sẵn sàng.
+1. Distinguish the AMQP connection port from the RabbitMQ Management UI port.
+2. Start and stop RabbitMQ using a single `docker run` command.
+3. Start RabbitMQ using `docker compose up -d` with a named volume and healthcheck.
+4. Create a queue and send/receive messages via the Management UI.
+5. Verify the broker using the Docker CLI and `rabbitmq-diagnostics`.
+6. Connect a Java/Spring AMQP application from the host machine or from a container on the same Compose network.
+7. Diagnose common errors involving ports, authentication, volumes, and broker readiness timing.
 
-> **Phạm vi:** Đây là môi trường học tập **một node**, dùng HTTP/AMQP không mã hóa và tài khoản mẫu trong máy cá nhân. Hướng dẫn này chưa dựng cluster, TLS hoặc triển khai production.
+> **Scope:** This is a **single-node** learning environment using unencrypted HTTP/AMQP and sample credentials on a personal machine. This guide does not set up clustering, TLS, or production deployment.
 
-## 2. Chuẩn bị môi trường
+## 2. Preparing the Environment
 
-### 2.1. Công cụ cần có
+### 2.1. Required Tools
 
-- **Docker Engine** đang hoạt động, ví dụ thông qua Docker Desktop trên Windows/macOS hoặc Docker Engine trên Linux.
-- **Docker Compose V2** tích hợp vào CLI, được gọi bằng `docker compose` (có dấu cách).
-- Terminal như PowerShell, Windows Terminal, Terminal trên macOS hoặc shell trên Linux.
-- Trình duyệt để truy cập Management UI.
+- A running **Docker Engine**, for example via Docker Desktop on Windows/macOS or Docker Engine on Linux.
+- **Docker Compose V2** integrated into the CLI, invoked as `docker compose` (with a space).
+- A terminal such as PowerShell, Windows Terminal, Terminal on macOS, or a Linux shell.
+- A web browser to access the Management UI.
 
-Mở terminal và kiểm tra:
+Open a terminal and verify:
 
 ~~~bash
 docker --version
@@ -36,68 +36,68 @@ docker compose version
 docker info
 ~~~
 
-Kỳ vọng:
+Expected results:
 
-- `docker --version` hiển thị phiên bản CLI.
-- `docker version` kết nối được đến Docker daemon và có thông tin **Client** lẫn **Server**.
-- `docker compose version` hiển thị Compose V2.
-- `docker info` không báo lỗi kết nối daemon.
+- `docker --version` displays the CLI version.
+- `docker version` connects to the Docker daemon and shows both **Client** and **Server** details.
+- `docker compose version` displays Compose V2.
+- `docker info` reports no daemon connection errors.
 
-Nếu `docker --version` chạy được nhưng `docker version` báo không kết nối được daemon, hãy khởi động Docker Desktop hoặc Docker Engine trước. Bạn không cần cài RabbitMQ và Erlang trực tiếp trên máy host.
+If `docker --version` succeeds but `docker version` reports that it cannot connect to the daemon, start Docker Desktop or Docker Engine first. You do not need to install RabbitMQ and Erlang directly on the host machine.
 
-### 2.2. Image và các cổng
+### 2.2. Image and Ports
 
-Bài này dùng image cộng đồng chính thức trên Docker Hub: **`rabbitmq:4-management`**. Tag `4-management` lấy phiên bản thuộc nhánh RabbitMQ 4.x và tích hợp sẵn **Management Plugin**. Tag này có thể thay đổi theo bản phát hành mới; để tái lập chính xác một môi trường lâu dài, hãy pin tag phiên bản cụ thể hoặc image digest sau khi kiểm tra khả năng tương thích.
+This lesson uses the official community image on Docker Hub: **`rabbitmq:4-management`**. The `4-management` tag pulls a version from the RabbitMQ 4.x branch with the **Management Plugin** pre-enabled. This tag may change as new releases arrive; to reproduce an environment accurately over the long term, pin a specific version tag or image digest after verifying compatibility.
 
-| Cổng trong container | Giao thức, mục đích | Ai sử dụng? |
+| Container Port | Protocol, Purpose | Who Uses It? |
 | --- | --- | --- |
-| `5672` | AMQP không có TLS | Publisher/consumer, ví dụ Spring AMQP |
-| `15672` | HTTP Management UI và HTTP API | Người học mở trình duyệt, công cụ quản trị |
-| `5671` | AMQP qua TLS khi cấu hình | Client AMQP bảo mật |
-| `15671` | HTTPS cho Management khi cấu hình | Trình duyệt/API qua TLS |
-| `4369`, `25672` | Giao tiếp Erlang/cluster | Các node RabbitMQ trong kịch bản cụm |
+| `5672` | AMQP without TLS | Publishers/consumers, e.g. Spring AMQP |
+| `15672` | HTTP Management UI and HTTP API | Learners opening a browser, admin tools |
+| `5671` | AMQP over TLS when configured | Secure AMQP clients |
+| `15671` | HTTPS for Management when configured | Browser/API over TLS |
+| `4369`, `25672` | Erlang/cluster communication | RabbitMQ nodes in clustering scenarios |
 
-Trong bài này chỉ publish hai cổng **5672 và 15672** ra máy host. **Không dùng `http://localhost:5672` để mở Management UI:** đây là cổng AMQP, không phải HTTP. Các cổng TLS/cluster chưa được cấu hình hay công bố ra host.
+In this lesson we only publish the two ports **5672 and 15672** to the host. **Do not use `http://localhost:5672` to open the Management UI:** that is the AMQP port, not HTTP. TLS/cluster ports are neither configured nor published to the host.
 
-### 2.3. Cách kết nối theo vị trí ứng dụng
+### 2.3. How to Connect Based on Application Location
 
-| Nơi chạy chương trình | Host AMQP | Port AMQP |
+| Where the Program Runs | AMQP Host | AMQP Port |
 | --- | --- | --- |
-| Java/Spring Boot trên máy host | `localhost` | `5672` |
-| Java/Spring Boot trong cùng mạng Docker Compose | `rabbitmq` (tên service Compose) | `5672` |
-| Trình duyệt trên máy host | `http://localhost:15672` | `15672` (HTTP) |
+| Java/Spring Boot on the host machine | `localhost` | `5672` |
+| Java/Spring Boot on the same Docker Compose network | `rabbitmq` (Compose service name) | `5672` |
+| Browser on the host machine | `http://localhost:15672` | `15672` (HTTP) |
 
-Một container khác thường không dùng được `localhost:5672` để kết nối RabbitMQ, bởi `localhost` khi đó trỏ về **chính container ứng dụng**. Tên `rabbitmq` chỉ được Docker phân giải như service name khi hai container nằm trong mạng Compose phù hợp.
+Another container generally cannot use `localhost:5672` to connect to RabbitMQ, because `localhost` inside that container points to **the application container itself**. The name `rabbitmq` is only resolved by Docker as a service name when both containers are on an appropriate Compose network.
 
-## 3. Cách 1 — khởi chạy nhanh bằng Docker
+## 3. Method 1 — Quick Start with Docker
 
-### 3.1. Tạo container và named volume
+### 3.1. Creating the Container and Named Volume
 
-Dùng **một dòng lệnh** dưới đây; cách viết này chạy được trong PowerShell, Bash và hầu hết terminal có Docker CLI:
+Run the **single-line command** below; this syntax works in PowerShell, Bash, and most terminals with the Docker CLI:
 
 ~~~bash
 docker run -d --name rabbitmq-lab --hostname rabbitmq-lab -p 127.0.0.1:5672:5672 -p 127.0.0.1:15672:15672 -e RABBITMQ_DEFAULT_USER=labuser -e RABBITMQ_DEFAULT_PASS=labpass-change-me -v rabbitmq-run-data:/var/lib/rabbitmq rabbitmq:4-management
 ~~~
 
-Ý nghĩa các tham số:
+Parameter breakdown:
 
-| Tham số | Tác dụng |
+| Parameter | Effect |
 | --- | --- |
-| `-d` | Chạy container nền (detached) |
-| `--name rabbitmq-lab` | Đặt tên container để dễ quản lý |
-| `--hostname rabbitmq-lab` | Giữ hostname ổn định, hữu ích cho định danh node và dữ liệu RabbitMQ |
-| `-p 127.0.0.1:5672:5672` | Chỉ cho máy host truy cập AMQP qua loopback |
-| `-p 127.0.0.1:15672:15672` | Chỉ cho máy host truy cập giao diện quản trị qua loopback |
-| `RABBITMQ_DEFAULT_USER` | Tạo tài khoản mặc định cho **database mới** |
-| `RABBITMQ_DEFAULT_PASS` | Đặt mật khẩu mẫu cho tài khoản vừa tạo |
-| `-v rabbitmq-run-data:/var/lib/rabbitmq` | Dùng Docker named volume để giữ trạng thái RabbitMQ |
-| `rabbitmq:4-management` | Image RabbitMQ 4.x có Management Plugin |
+| `-d` | Runs the container in the background (detached) |
+| `--name rabbitmq-lab` | Names the container for easier management |
+| `--hostname rabbitmq-lab` | Keeps the hostname stable, useful for RabbitMQ node identity and data |
+| `-p 127.0.0.1:5672:5672` | Allows host access to AMQP only via loopback |
+| `-p 127.0.0.1:15672:15672` | Allows host access to the management UI only via loopback |
+| `RABBITMQ_DEFAULT_USER` | Creates the default user for a **new database** |
+| `RABBITMQ_DEFAULT_PASS` | Sets the sample password for the newly created user |
+| `-v rabbitmq-run-data:/var/lib/rabbitmq` | Uses a Docker named volume to preserve RabbitMQ state |
+| `rabbitmq:4-management` | RabbitMQ 4.x image with the Management Plugin |
 
-**Tài khoản lab:** `labuser` / `labpass-change-me` chỉ để học trên máy cá nhân. Tránh dùng mật khẩu này ở môi trường có người khác truy cập; không commit thông tin xác thực thật vào mã nguồn.
+**Lab account:** `labuser` / `labpass-change-me` is strictly for learning on a personal machine. Avoid using this password in environments accessible to others; do not commit real credentials into source code.
 
-Việc dùng `127.0.0.1` ở phía host có ý nghĩa bảo vệ môi trường lab: cổng không mặc nhiên được mở trên mọi interface mạng. Với Docker Desktop và mạng đặc thù, vẫn cần kiểm tra firewall và chính sách hệ thống tương ứng.
+Using `127.0.0.1` on the host side protects the lab environment: ports are not exposed by default on all network interfaces. With Docker Desktop and specific networks, you should still check the firewall and relevant system policies.
 
-### 3.2. Xem container và log khởi động
+### 3.2. Inspecting the Container and Startup Logs
 
 ~~~bash
 docker ps
@@ -106,126 +106,126 @@ docker exec rabbitmq-lab rabbitmq-diagnostics -q ping
 docker exec rabbitmq-lab rabbitmq-diagnostics -q status
 ~~~
 
-Bạn cần thấy container **Up**, log không còn lỗi nghiêm trọng và lệnh `ping` kết thúc với mã thành công. `rabbitmq-diagnostics ping` xác minh CLI có thể giao tiếp với node; nó không thay thế mọi phép kiểm tra mức sẵn sàng và sức khỏe broker cho production.
+You should see the container **Up**, no critical errors remaining in the logs, and the `ping` command exiting with a success code. `rabbitmq-diagnostics ping` verifies the CLI can communicate with the node; it does not replace full production readiness and broker health checks.
 
-Nếu CLI trả lỗi vì RabbitMQ còn đang khởi tạo, xem lại log rồi chạy lệnh kiểm tra sau khi node bắt đầu hoạt động. Lần đầu Docker còn cần tải image nên thời gian khởi động có thể lâu hơn các lần sau.
+If the CLI returns an error because RabbitMQ is still initializing, check the logs again and re-run the check once the node starts operating. On the first run, Docker also needs to pull the image, so startup may take longer than subsequent runs.
 
-Lưu ý `docker ps` chỉ liệt kê container đang chạy; khi RabbitMQ thoát ngay sau khởi động, dùng `docker ps -a` để thấy trạng thái và tra cứu log:
+Note that `docker ps` only lists running containers; if RabbitMQ exits immediately after starting, use `docker ps -a` to inspect its status and check the logs:
 
 ~~~bash
 docker ps -a
 docker logs rabbitmq-lab
 ~~~
 
-### 3.3. Mở giao diện quản trị
+### 3.3. Opening the Management UI
 
-Truy cập:
+Navigate to:
 
 **http://localhost:15672**
 
-Đăng nhập bằng:
+Sign in with:
 
 - Username: `labuser`
 - Password: `labpass-change-me`
 
-Sau khi đăng nhập, các phần thường dùng gồm:
+After signing in, commonly used sections include:
 
-| Khu vực | Chức năng |
+| Area | Function |
 | --- | --- |
-| **Overview** | Tổng quan node, kết nối, kênh, tốc độ message |
-| **Connections** | Kết nối AMQP của các ứng dụng |
-| **Channels** | Kênh trong các connection |
-| **Exchanges** | Exchange và thông tin routing |
-| **Queues and Streams** | Tạo/quan sát queue, số message ready/unacked, consumer |
-| **Admin** | Users, virtual hosts, permissions (nếu có đủ quyền) |
+| **Overview** | Node overview, connections, channels, message rates |
+| **Connections** | AMQP connections from applications |
+| **Channels** | Channels inside connections |
+| **Exchanges** | Exchanges and routing information |
+| **Queues and Streams** | Create/inspect queues, ready/unacked counts, consumers |
+| **Admin** | Users, virtual hosts, permissions (if authorized) |
 
-Giao diện có thể thay đổi chút ít theo bản RabbitMQ. Với image `-management`, plugin quản trị đã được bật sẵn; không cần chạy thêm lệnh bật plugin cho trường hợp mặc định.
+The UI may vary slightly across RabbitMQ versions. With the `-management` image, the management plugin is already enabled; no extra command is needed to enable it in the default case.
 
-## 4. Smoke test — tạo queue, publish và consume một message
+## 4. Smoke Test — Create a Queue, Publish, and Consume a Message
 
-Phép thử này kiểm tra **đường đi thực tế của message** thay vì chỉ kiểm tra container đang chạy.
+This test verifies the **actual message path** rather than merely checking that the container is running.
 
-### 4.1. Tạo queue
+### 4.1. Create a Queue
 
-1. Vào **Queues and Streams**.
-2. Chọn mục tạo queue mới (thường là **Add a new queue**).
-3. Đặt tên: `lab.hello`.
-4. Chọn loại **Classic** để thử nghiệm cơ bản nếu UI yêu cầu chọn loại; chọn **Durable** = true.
-5. Giữ **Auto-delete** = false và các tùy chọn khác mặc định.
-6. Xác nhận tạo queue.
+1. Go to **Queues and Streams**.
+2. Select the option to create a new queue (usually **Add a new queue**).
+3. Set the name: `lab.hello`.
+4. Choose type **Classic** for basic testing if the UI asks for a type; set **Durable** = true.
+5. Keep **Auto-delete** = false and leave other options at defaults.
+6. Confirm queue creation.
 
-RabbitMQ có cả classic queue và quorum queue. Bài khởi động sử dụng classic queue để tập trung vào cơ chế gửi/nhận; các bài sau sẽ thực hành độ bền và cơ chế replication của quorum queue.
+RabbitMQ offers both classic queues and quorum queues. This starter lesson uses a classic queue to focus on send/receive mechanics; later lessons will practice quorum queue durability and replication.
 
-### 4.2. Publish qua default exchange
+### 4.2. Publish via the Default Exchange
 
-1. Mở tab **Exchanges** và chọn **(AMQP default)** (exchange mặc định, tên thực là chuỗi rỗng).
-2. Trong vùng **Publish message**, nhập **Routing key** = `lab.hello`.
+1. Open the **Exchanges** tab and select **(AMQP default)** (the default exchange, whose actual name is an empty string).
+2. In the **Publish message** area, enter **Routing key** = `lab.hello`.
 3. Payload: `Xin chao RabbitMQ tu Docker`.
-4. Nếu giao diện cho chọn delivery mode, chọn **persistent** (giá trị 2).
-5. Chọn **Publish message**.
+4. If the UI offers delivery mode selection, choose **persistent** (value 2).
+5. Click **Publish message**.
 
-Mỗi queue tự động có một binding từ default exchange theo **chính tên queue**. Vì vậy routing key `lab.hello` chuyển message đến queue cùng tên mà không cần tạo binding thủ công.
+Every queue automatically has a binding from the default exchange using **the queue's own name**. Therefore, routing key `lab.hello` routes the message to the queue of the same name without manually creating a binding.
 
-Trở lại **Queues and Streams** rồi chọn `lab.hello`. Khi chưa có consumer nào lấy message, bạn thường thấy **Ready = 1**.
+Return to **Queues and Streams** and select `lab.hello`. With no consumer retrieving the message yet, you will normally see **Ready = 1**.
 
-### 4.3. Consume thử qua Management UI
+### 4.3. Test Consuming via the Management UI
 
-1. Mở chi tiết queue `lab.hello`.
-2. Tìm vùng **Get messages**.
-3. Chọn hành vi acknowledgement phù hợp, chẳng hạn **Ack message** hoặc chế độ tương đương *ack/requeue false*.
-4. Đặt số message cần lấy là **1** và chọn **Get Message(s)**.
-5. Kiểm tra payload trả về là `Xin chao RabbitMQ tu Docker`.
+1. Open the `lab.hello` queue details.
+2. Locate the **Get messages** section.
+3. Choose the appropriate acknowledgement behavior, such as **Ack message** or the equivalent *ack/requeue false* mode.
+4. Set the number of messages to retrieve to **1** and click **Get Message(s)**.
+5. Verify the returned payload is `Xin chao RabbitMQ tu Docker`.
 
-Nếu chọn nhận message và **ack**, message được loại khỏi queue; tổng số message có thể trở về **0**. Nếu chọn **requeue**, message có thể quay lại queue và sẵn sàng được nhận tiếp. Management UI chỉ phù hợp để thử nghiệm/quan sát; trong ứng dụng thực tế, client AMQP sẽ consume và điều khiển consumer acknowledgement.
+If you retrieve the message and choose **ack**, it is removed from the queue; the total message count should return to **0**. If you choose **requeue**, the message returns to the queue and becomes available again. The Management UI is only suitable for testing and inspection; in real applications, AMQP clients consume messages and control consumer acknowledgements.
 
-### 4.4. Kiểm tra queue bằng CLI
+### 4.4. Inspecting the Queue via CLI
 
 ~~~bash
 docker exec rabbitmq-lab rabbitmqctl list_queues name messages messages_ready messages_unacknowledged consumers
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `messages_ready`: message đang chờ được giao.
-- `messages_unacknowledged`: đã giao đến consumer nhưng chưa được ack.
-- `messages`: tổng số message ready và unacknowledged theo trạng thái queue.
-- `consumers`: số consumer đăng ký trên queue.
+- `messages_ready`: messages waiting to be delivered.
+- `messages_unacknowledged`: delivered to a consumer but not yet acked.
+- `messages`: total ready and unacknowledged messages according to queue state.
+- `consumers`: number of consumers subscribed to the queue.
 
-Phép thử trên **không** đồng nghĩa đã thực hành publisher confirm. Confirm là giao thức xác nhận ở kênh publisher; thao tác publish qua giao diện quản trị chỉ nhằm chứng minh broker nhận, route và cung cấp message đến consumer.
+This test does **not** mean you have practiced publisher confirms. Confirms are a confirmation protocol on the publisher channel; publishing through the management UI only demonstrates that the broker receives, routes, and delivers a message to a consumer.
 
-## 5. Quản lý vòng đời container chạy bằng `docker run`
+## 5. Managing the Lifecycle of a `docker run` Container
 
-Sau khi thử nghiệm, dừng và xóa container để tránh **xung đột cổng** với cấu hình Compose sẽ dùng ở phần sau:
+After testing, stop and remove the container to avoid **port conflicts** with the Compose setup used in the next section:
 
 ~~~bash
 docker stop rabbitmq-lab
 docker rm rabbitmq-lab
 ~~~
 
-Hai lệnh này xóa container nhưng **không xóa named volume** `rabbitmq-run-data`. Nếu sau này tạo lại container với đúng tên volume và hostname phù hợp, trạng thái đã lưu có thể được sử dụng lại. Không dùng lại volume đang có cho những thử nghiệm yêu cầu khởi tạo sạch trừ khi bạn chủ động quản lý vòng đời dữ liệu.
+These two commands remove the container but **do not delete the named volume** `rabbitmq-run-data`. If you later recreate the container with the matching volume name and hostname, the saved state can be reused. Do not reuse an existing volume for tests that require a clean initialization unless you actively manage the data lifecycle.
 
-Kiểm tra volume còn tồn tại:
+Check that the volume still exists:
 
 ~~~bash
 docker volume ls
 docker volume inspect rabbitmq-run-data
 ~~~
 
-Chỉ khi **chắc chắn muốn xóa toàn bộ dữ liệu lab của cách chạy này**, bạn mới thực hiện:
+Only when you are **certain you want to delete all lab data from this run** should you execute:
 
 ~~~bash
 docker volume rm rabbitmq-run-data
 ~~~
 
-Xóa volume có thể làm mất queue definitions, user, message còn lưu và dữ liệu khác trong broker. Trong bài này, việc xóa volume là **tùy chọn**, không phải bước bắt buộc.
+Deleting a volume can destroy queue definitions, users, stored messages, and other broker data. In this lesson, deleting the volume is **optional**, not mandatory.
 
-## 6. Cách 2 — khởi chạy bằng Docker Compose
+## 6. Method 2 — Running with Docker Compose
 
-`docker run` phù hợp để thử nhanh một container. Với Compose, cấu hình gồm image, ports, credentials, volume và healthcheck được mô tả trong một file và có thể đưa vào quy trình lab lặp lại.
+`docker run` is good for quickly trying a single container. With Compose, the configuration—including image, ports, credentials, volume, and healthcheck—is declared in a file and can be integrated into a repeatable lab workflow.
 
-### 6.1. Tạo thư mục lab và file `compose.yaml`
+### 6.1. Create a Lab Directory and `compose.yaml`
 
-Tạo một thư mục riêng trên máy của bạn, ví dụ `rabbitmq-lab`, rồi tạo file `compose.yaml` với nội dung:
+Create a dedicated directory on your machine, such as `rabbitmq-lab`, and create `compose.yaml` with the following contents:
 
 ~~~yaml
 services:
@@ -252,27 +252,27 @@ volumes:
   rabbitmq-compose-data:
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration breakdown:**
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `services.rabbitmq` | Tên service, đồng thời là DNS name cho container cùng mạng Compose |
-| `image` | Dùng RabbitMQ có Management Plugin |
-| `hostname` | Giữ định danh hostname node RabbitMQ ổn định khi container được tạo lại |
-| `ports` | Publish AMQP và Management UI ra loopback của host |
-| `environment` | Khởi tạo user/password mặc định khi broker có dữ liệu mới |
-| `volumes` | Duy trì dữ liệu broker sau khi container bị dừng và tạo lại |
-| `healthcheck` | Cho Docker biết node đã phản hồi phép kiểm tra cơ bản |
-| `restart: unless-stopped` | Tự khởi động lại sau một số tình huống thoát/khởi động Docker, trừ khi đã chủ động dừng |
-| `volumes.rabbitmq-compose-data` | Khai báo named volume do Compose quản lý |
+| `services.rabbitmq` | Service name, which also acts as the DNS name for containers on the same Compose network |
+| `image` | Uses RabbitMQ with the Management Plugin |
+| `hostname` | Keeps the RabbitMQ node hostname stable when the container is recreated |
+| `ports` | Publishes AMQP and Management UI to the host's loopback |
+| `environment` | Initializes the default user/password when the broker starts with fresh data |
+| `volumes` | Preserves broker data after the container is stopped and recreated |
+| `healthcheck` | Tells Docker when the node responds to a basic check |
+| `restart: unless-stopped` | Automatically restarts after certain exits or Docker restarts, unless explicitly stopped |
+| `volumes.rabbitmq-compose-data` | Declares a Compose-managed named volume |
 
-Compose V2 **không yêu cầu** trường `version:` ở đầu file. Định dạng cổng `127.0.0.1:5672:5672` có dạng `HOST_IP:HOST_PORT:CONTAINER_PORT`.
+Compose V2 **does not require** a top-level `version:` field. The port format `127.0.0.1:5672:5672` follows `HOST_IP:HOST_PORT:CONTAINER_PORT`.
 
-> **Lưu ý về mật khẩu:** Việc để password ngay trong `compose.yaml` chỉ nhằm giúp người học chạy lab dễ dàng. Khi làm dự án thật, dùng biến môi trường được quản lý an toàn hoặc secret store; tránh đưa bí mật vào Git, log hay tài liệu công khai.
+> **Note on passwords:** Putting the password directly in `compose.yaml` is only meant to make running the lab easy for learners. In real projects, use securely managed environment variables or a secret store; avoid putting secrets in Git, logs, or public docs.
 
-### 6.2. Kiểm tra cấu hình và khởi chạy
+### 6.2. Validate Configuration and Start Up
 
-Mở terminal **tại thư mục có `compose.yaml`**, sau đó chạy:
+Open a terminal **in the directory containing `compose.yaml`**, then run:
 
 ~~~bash
 docker compose config
@@ -280,15 +280,15 @@ docker compose up -d
 docker compose ps
 ~~~
 
-- `docker compose config` kiểm tra và hiển thị cấu hình Compose sau khi xử lý.
-- `docker compose up -d` tạo network, volume và khởi chạy service.
-- `docker compose ps` hiển thị container, trạng thái và health.
+- `docker compose config` validates and displays the resolved Compose configuration.
+- `docker compose up -d` creates the network, volume, and starts the service.
+- `docker compose ps` displays the container, status, and health.
 
-**Cảnh báo nhỏ:** `docker compose config` có thể in giá trị biến môi trường, bao gồm password, ra terminal hoặc log. Trong ví dụ local đây là tài khoản thử nghiệm; với thông tin thật cần chú ý nơi lưu đầu ra.
+**Minor warning:** `docker compose config` may print environment variable values, including passwords, to the terminal or logs. In this local example it is a test account; for real credentials, be careful where output is stored.
 
-Lần đầu chạy có thể thấy trạng thái `health: starting`. Khi RabbitMQ phản hồi `rabbitmq-diagnostics -q ping`, healthcheck chuyển sang `healthy`. Healthcheck này là tín hiệu **sức khỏe cơ bản của node**; các bài production cần kiểm tra cả alarms, dung lượng lưu trữ, connection và khả năng nhận message.
+On the first run you may see `health: starting`. Once RabbitMQ responds to `rabbitmq-diagnostics -q ping`, the healthcheck transitions to `healthy`. This healthcheck is a **basic node health** signal; production setups also need checks for alarms, storage capacity, connections, and message acceptance.
 
-### 6.3. Đọc log và kiểm tra từ trong container
+### 6.3. Reading Logs and Inspecting Inside the Container
 
 ~~~bash
 docker compose logs --tail=100 rabbitmq
@@ -297,51 +297,51 @@ docker compose exec rabbitmq rabbitmq-diagnostics -q status
 docker compose exec rabbitmq rabbitmqctl list_queues name messages consumers
 ~~~
 
-Để theo dõi log liên tục:
+To follow logs continuously:
 
 ~~~bash
 docker compose logs -f rabbitmq
 ~~~
 
-Dừng xem log bằng **Ctrl+C** chỉ thoát thao tác theo dõi; không dừng service RabbitMQ.
+Stopping log viewing with **Ctrl+C** only exits the log stream; it does not stop the RabbitMQ service.
 
-Giao diện quản trị vẫn ở **http://localhost:15672**, với username `labuser` và password `labpass-change-me`. Hãy lặp lại phép thử tạo queue `lab.hello`, publish rồi get message ở phần 4 để xác nhận cấu hình Compose hoạt động đúng.
+The Management UI remains at **http://localhost:15672**, with username `labuser` and password `labpass-change-me`. Repeat the test from section 4—creating `lab.hello`, publishing, and getting a message—to confirm the Compose configuration works properly.
 
-### 6.4. Phân biệt container, service, image và volume
+### 6.4. Distinguishing Container, Service, Image, and Volume
 
 ~~~mermaid
 flowchart LR
-    A["Java / Spring AMQP<br/>trên host"] -->|"localhost:5672"| P["Port mapping AMQP"]
-    B["Trình duyệt trên host"] -->|"localhost:15672"| U["Port mapping UI"]
-    P --> S["Service rabbitmq<br/>Container RabbitMQ 4.x"]
+    A["Java / Spring AMQP<br/>on host"] -->|"localhost:5672"| P["AMQP port mapping"]
+    B["Browser on host"] -->|"localhost:15672"| U["UI port mapping"]
+    P --> S["Service rabbitmq<br/>RabbitMQ 4.x container"]
     U --> S
-    C["Ứng dụng trong cùng mạng Compose"] -->|"rabbitmq:5672"| S
+    C["App on same Compose network"] -->|"rabbitmq:5672"| S
     S <--> V[("Named volume<br/>rabbitmq-compose-data")]
 ~~~
 
-- **Image**: mẫu hệ thống file và runtime RabbitMQ.
-- **Container**: một tiến trình RabbitMQ chạy từ image.
-- **Service Compose**: cấu hình để Docker tạo/quản lý container.
-- **Named volume**: lưu trữ dữ liệu bên ngoài vòng đời của container.
+- **Image**: template of the filesystem and RabbitMQ runtime.
+- **Container**: a running RabbitMQ process instantiated from an image.
+- **Compose Service**: configuration telling Docker how to create/manage the container.
+- **Named volume**: data storage persisting outside the container lifecycle.
 
-Compose thường tự tạo tên tài nguyên có **tiền tố project**. Vì vậy volume thực tế có thể có tên như `rabbitmq-lab_rabbitmq-compose-data` thay vì chỉ `rabbitmq-compose-data`. Kiểm tra bằng `docker volume ls` hoặc `docker compose config`; không đoán tên khi định xóa volume.
+Compose typically prefixes resource names with the **project name**. Thus the actual volume may be named something like `rabbitmq-lab_rabbitmq-compose-data` rather than just `rabbitmq-compose-data`. Check with `docker volume ls` or `docker compose config`; never guess names when intending to delete a volume.
 
-## 7. Kiểm tra khả năng giữ dữ liệu sau khi tạo lại container
+## 7. Verifying Data Persistence Across Container Recreation
 
-Mục tiêu của phần này là chứng minh **named volume** có tác dụng, đồng thời hiểu điều kiện để dữ liệu của queue/message được lưu.
+The goal of this section is to demonstrate that the **named volume** works while understanding the conditions required for queue/message data to be preserved.
 
-### 7.1. Chuẩn bị dữ liệu kiểm chứng
+### 7.1. Prepare Verification Data
 
-Trong RabbitMQ chạy bằng Compose:
+In RabbitMQ running via Compose:
 
-1. Tạo queue `lab.persist` với **Durable = true**.
-2. Publish message `Message can luu lai` vào default exchange với routing key `lab.persist`.
-3. Chọn **persistent delivery mode** cho message, nếu UI có trường này.
-4. Không consume message; kiểm tra queue đang có một message ở trạng thái **Ready**.
+1. Create queue `lab.persist` with **Durable = true**.
+2. Publish message `Message can luu lai` to the default exchange with routing key `lab.persist`.
+3. Select **persistent delivery mode** for the message if the UI provides that field.
+4. Do not consume the message; verify the queue shows one message in the **Ready** state.
 
-Cần **cả queue durable và message persistent** để thử độ bền của message qua restart theo cơ chế RabbitMQ; named volume đảm bảo vùng dữ liệu không bị xóa cùng container. Đây là bài kiểm chứng thực hành, chưa thay thế bảo đảm bền vững đầy đủ cho từng kiểu queue và tình huống crash.
+You need **both a durable queue and a persistent message** to test message survival across restarts under RabbitMQ's mechanics; the named volume ensures the data directory is not deleted along with the container. This is a hands-on verification exercise and does not replace full durability guarantees across all queue types and crash scenarios.
 
-### 7.2. Dừng rồi chạy lại
+### 7.2. Stop and Start Again
 
 ~~~bash
 docker compose down
@@ -349,42 +349,42 @@ docker compose up -d
 docker compose ps
 ~~~
 
-`docker compose down` dừng và xóa container/network do Compose tạo, nhưng **mặc định giữ named volume**. `up -d` tạo container mới, gắn lại volume cũ.
+`docker compose down` stops and removes containers/networks created by Compose, but **preserves named volumes by default**. `up -d` creates a new container and reattaches the old volume.
 
-Trở lại Management UI:
+Return to the Management UI:
 
-- Queue `lab.persist` vẫn tồn tại.
-- Message chưa được consume thường vẫn còn ở trạng thái **Ready**.
-- Các tài khoản/vhost/queue definitions đã lưu cũng có thể được giữ lại trong volume.
+- Queue `lab.persist` still exists.
+- The unconsumed message typically remains in the **Ready** state.
+- Saved accounts/vhosts/queue definitions can also be preserved in the volume.
 
-Quan sát từ terminal:
+Inspect from the terminal:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_queues name durable messages
 ~~~
 
-Nếu dữ liệu không còn, kiểm tra có vô tình dùng `down -v`, đổi tên project/volume/hostname, thay đổi cấu hình lưu trữ hoặc publish message không bền vững hay không.
+If data is missing, check whether you accidentally ran `down -v`, changed the project/volume/hostname, altered storage settings, or published a non-persistent message.
 
-### 7.3. Dừng, khởi động lại và xóa dữ liệu
+### 7.3. Stopping, Restarting, and Deleting Data
 
-| Lệnh | Kết quả | Giữ named volume? |
+| Command | Result | Keeps Named Volume? |
 | --- | --- | --- |
-| `docker compose stop` | Dừng service, giữ container | Có |
-| `docker compose start` | Chạy lại container đã dừng | Có |
-| `docker compose restart` | Khởi động lại service | Có |
-| `docker compose down` | Xóa container/network của project | **Có**, mặc định |
-| `docker compose down -v` | Xóa container/network và named volume của project | **Không** — mất dữ liệu lab |
-| `docker compose up -d --force-recreate` | Tạo lại container từ cấu hình hiện hành | Có, nếu volume mapping giữ nguyên |
+| `docker compose stop` | Stops service, keeps container | Yes |
+| `docker compose start` | Starts stopped container | Yes |
+| `docker compose restart` | Restarts service | Yes |
+| `docker compose down` | Removes project containers/networks | **Yes**, by default |
+| `docker compose down -v` | Removes project containers/networks and named volumes | **No** — lab data is lost |
+| `docker compose up -d --force-recreate` | Recreates container from current config | Yes, if volume mapping stays the same |
 
-Không chạy `docker compose down -v` khi bạn cần giữ message, queue, user hoặc dữ liệu cấu hình. Không nên xem named volume là backup: khi xóa nhầm, hỏng ổ đĩa hoặc cấu hình broker sai, vẫn có thể mất dữ liệu.
+Do not run `docker compose down -v` when you need to preserve messages, queues, users, or configuration data. Do not treat a named volume as a backup: accidental deletion, disk failure, or broker misconfiguration can still result in data loss.
 
-## 8. Kết nối thử từ Java/Spring AMQP
+## 8. Testing Connection from Java/Spring AMQP
 
-Sau khi RabbitMQ hoạt động, ứng dụng Java có thể giao tiếp qua **AMQP 0-9-1** ở cổng `5672`. Ví dụ sau giả định bạn đã có dự án Spring Boot dùng dependency `spring-boot-starter-amqp`.
+Once RabbitMQ is running, Java applications can communicate over **AMQP 0-9-1** on port `5672`. The following example assumes you already have a Spring Boot project with the `spring-boot-starter-amqp` dependency.
 
-### 8.1. Dependency Maven
+### 8.1. Maven Dependency
 
-Trong `pom.xml` của dự án Spring Boot hiện có, thêm dependency nếu chưa khai báo:
+In `pom.xml` of an existing Spring Boot project, add the dependency if not already declared:
 
 ~~~xml
 <dependency>
@@ -393,11 +393,11 @@ Trong `pom.xml` của dự án Spring Boot hiện có, thêm dependency nếu ch
 </dependency>
 ~~~
 
-Spring Boot quản lý phiên bản dependency khi dự án dùng parent hoặc BOM tương thích; không cần tự chọn số phiên bản chỉ riêng dependency này trong ví dụ.
+Spring Boot manages the dependency version when the project uses a compatible parent or BOM; you do not need to manually specify a version for this dependency alone in the example.
 
-### 8.2. Cấu hình kết nối khi chạy ứng dụng trên host
+### 8.2. Connection Configuration When Running on the Host
 
-Trong `application.yml`:
+In `application.yml`:
 
 ~~~yaml
 spring:
@@ -409,9 +409,9 @@ spring:
     virtual-host: /
 ~~~
 
-Nếu ứng dụng chạy dưới dạng **một service khác trong cùng Docker Compose network**, sửa `host` thành `rabbitmq`. Không dùng `localhost` trong container ứng dụng để trỏ đến broker ở container khác.
+If the application runs as **another service on the same Docker Compose network**, change `host` to `rabbitmq`. Do not use `localhost` inside an application container to point to a broker in another container.
 
-### 8.3. Khai báo queue, publisher và consumer đơn giản
+### 8.3. Declaring a Queue, Simple Publisher, and Consumer
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -451,22 +451,22 @@ class RabbitLabConsumer {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `QueueBuilder.durable("lab.spring")` khai báo queue durable khi ứng dụng khởi động.
-2. `RabbitTemplate.convertAndSend("", "lab.spring", ...)` publish vào **default exchange** (tên chuỗi rỗng) và định tuyến theo tên queue.
-3. `@RabbitListener(queues = "lab.spring")` đăng ký consumer đọc queue.
-4. Khi handler chạy thành công và listener container dùng acknowledgement mode `AUTO` của Spring, framework xử lý consumer acknowledgement theo cấu hình container.
+1. `QueueBuilder.durable("lab.spring")` declares a durable queue when the application starts.
+2. `RabbitTemplate.convertAndSend("", "lab.spring", ...)` publishes to the **default exchange** (empty string name) and routes by queue name.
+3. `@RabbitListener(queues = "lab.spring")` registers a consumer reading from the queue.
+4. When the handler completes successfully and the listener container uses Spring's `AUTO` acknowledgement mode, the framework handles consumer acknowledgement according to container settings.
 
-Khi khởi chạy ứng dụng, bạn kỳ vọng thấy log `Da nhan message: Xin chao tu Spring AMQP`. Nếu không thấy ngay, kiểm tra kết nối, listener và queue trong Management UI. Vì consumer lấy message rất nhanh, số message trong queue có thể trở lại **0** trước khi bạn kịp nhìn trên trang quản trị.
+Upon starting the application, you expect to see the log `Da nhan message: Xin chao tu Spring AMQP`. If you do not see it right away, inspect the connection, listener, and queue in the Management UI. Because the consumer picks up messages very quickly, the queue count may return to **0** before you notice it in the web UI.
 
-**Đây là ví dụ gửi/nhận tối thiểu**, chưa bao gồm publisher confirms, retry, dead-letter, idempotency hoặc phân quyền riêng cho service. Phần xử lý lỗi và cấu hình production cần được bổ sung ở các bài chuyên sâu.
+**This is a minimal send/receive example** and does not yet include publisher confirms, retries, dead-lettering, idempotency, or dedicated service permissions. Error handling and production configurations must be added in dedicated advanced lessons.
 
-## 9. Xử lý sự cố thường gặp
+## 9. Common Troubleshooting
 
-### 9.1. Truy cập `localhost:15672` không được
+### 9.1. Cannot Access `localhost:15672`
 
-Kiểm tra theo thứ tự:
+Check in order:
 
 ~~~bash
 docker compose ps
@@ -474,125 +474,125 @@ docker compose logs --tail=100 rabbitmq
 docker compose exec rabbitmq rabbitmq-diagnostics -q ping
 ~~~
 
-Nguyên nhân và cách nhận diện:
+Causes and symptoms:
 
-- Container chưa chạy hoặc restart liên tục: xem log.
-- Broker vẫn trong quá trình khởi động: health có thể đang `starting`.
-- Port mapping chưa đúng: kiểm tra `ports` và `docker compose ps`.
-- Một container/service khác đã chiếm cổng 15672: Compose có thể báo `port is already allocated` hoặc `bind: address already in use`.
-- Đang thử truy cập cổng `5672` bằng trình duyệt: đổi sang **15672**.
+- Container is not running or is restarting continuously: inspect logs.
+- Broker is still starting up: health may still be `starting`.
+- Port mapping is incorrect: check `ports` and `docker compose ps`.
+- Another container/service already occupies port 15672: Compose may report `port is already allocated` or `bind: address already in use`.
+- Trying to access port `5672` from a browser: switch to **15672**.
 
-Nếu hệ thống đang có RabbitMQ khác chiếm 5672 hoặc 15672, có thể thay đổi **cổng phía host**, ví dụ `127.0.0.1:5673:5672` và `127.0.0.1:15673:15672`. Khi đó app chạy trên host phải dùng AMQP port **5673** và UI sẽ ở **http://localhost:15673**; port **trong container** vẫn là 5672/15672.
+If another RabbitMQ instance on the system already uses 5672 or 15672, you can change the **host-side ports**, for example `127.0.0.1:5673:5672` and `127.0.0.1:15673:15672`. In that case, apps running on the host must use AMQP port **5673** and the UI will be at **http://localhost:15673**; the ports **inside the container** remain 5672/15672.
 
-### 9.2. Đăng nhập sai dù đã sửa mật khẩu trong Compose
+### 9.2. Login Fails Even After Changing Password in Compose
 
-`RABBITMQ_DEFAULT_USER` và `RABBITMQ_DEFAULT_PASS` được dùng để **khởi tạo** trạng thái broker. Nếu volume đã có dữ liệu, đổi hai biến này **không đồng nghĩa** với đổi password của user đang tồn tại.
+`RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` are used to **initialize** broker state. If the volume already contains data, changing these two variables **does not** change the password of the existing user.
 
-Để xem user:
+To list users:
 
 ~~~bash
 docker compose exec rabbitmq rabbitmqctl list_users
 ~~~
 
-Với lab hiện có dữ liệu, thay đổi mật khẩu theo cơ chế quản trị user của RabbitMQ (UI/Admin hoặc CLI với quyền phù hợp). Chỉ khi bạn **chủ động muốn reset lab và chấp nhận mất dữ liệu**, `docker compose down -v` mới đưa dữ liệu về trạng thái mới trên lần tạo tiếp theo.
+For an existing lab with data, change the password using RabbitMQ user administration tools (UI/Admin or CLI with appropriate permissions). Only when you **intentionally want to reset the lab and accept data loss** will `docker compose down -v` reset data to a fresh state on the next startup.
 
-### 9.3. Java báo `Connection refused`
+### 9.3. Java Reports `Connection refused`
 
-Phân biệt ba trường hợp:
+Distinguish three cases:
 
-| Biểu hiện | Cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Ứng dụng trên host kết nối tới `localhost:5672` thất bại | Container, port mapping, firewall, log RabbitMQ |
-| Ứng dụng trong container kết nối tới `localhost:5672` thất bại | Sửa host thành `rabbitmq` khi cùng mạng Compose |
-| Đúng host/port nhưng báo `ACCESS_REFUSED` / authentication failure | User/password, vhost, permissions |
+| App on host fails connecting to `localhost:5672` | Container, port mapping, firewall, RabbitMQ logs |
+| App in container fails connecting to `localhost:5672` | Change host to `rabbitmq` when on the same Compose network |
+| Right host/port, but reports `ACCESS_REFUSED` / authentication failure | User/password, vhost, permissions |
 
-`rabbitmq` là DNS name nội bộ của Compose; ứng dụng chạy trực tiếp trên host thường kết nối qua `localhost` với host port đã publish.
+`rabbitmq` is Compose's internal DNS name; apps running directly on the host normally connect via `localhost` using the published host port.
 
-### 9.4. Message không đến queue
+### 9.4. Message Does Not Reach the Queue
 
-Kiểm tra:
+Check:
 
-1. Publisher có dùng đúng **exchange** không?
-2. Routing key có khớp **binding** không? Với default exchange, routing key thường chính là tên queue.
-3. Queue có tồn tại trong **đúng virtual host** không?
-4. Message đã được một consumer khác lấy nhanh hay chưa?
-5. Có nhầm giữa **Ready** và **Unacked** không?
+1. Did the publisher use the right **exchange**?
+2. Does the routing key match a **binding**? With the default exchange, the routing key is typically the queue name itself.
+3. Does the queue exist in the **right virtual host**?
+4. Did another consumer already consume the message quickly?
+5. Are you confusing **Ready** and **Unacked**?
 
-Khi sau này dùng direct/topic exchange, cần tự tạo binding phù hợp. Message publish vào exchange nhưng không có tuyến đến queue có thể không vào queue nào; việc publish thành công ở cấp API không chứng minh đã có consumer xử lý. Phần publisher confirms và mandatory returns giúp nghiên cứu sâu hơn về tình huống này.
+Later when using direct/topic exchanges, you will need to create explicit bindings. A message published to an exchange with no route to any queue may end up in no queue; API-level publish success does not prove a consumer processed it. The lessons on publisher confirms and mandatory returns examine this scenario in depth.
 
-### 9.5. Container báo lỗi tài nguyên hoặc không khởi động
+### 9.5. Container Reports Resource Errors or Fails to Start
 
-- Kiểm tra dung lượng ổ đĩa khả dụng cho Docker volume.
-- Kiểm tra memory của Docker Desktop/host.
-- Xem log với `docker compose logs rabbitmq`.
-- Xem trạng thái node, listener và alarms bằng `rabbitmq-diagnostics` khi broker còn hoạt động.
-- Nếu dùng lại dữ liệu volume từ một phiên bản RabbitMQ cũ, tìm hiểu **quy tắc nâng cấp phiên bản** trước khi đổi image tag.
+- Check available disk space for Docker volumes.
+- Check Docker Desktop/host memory.
+- Inspect logs with `docker compose logs rabbitmq`.
+- Check node status, listeners, and alarms using `rabbitmq-diagnostics` while the broker is running.
+- If reusing volume data from an older RabbitMQ version, review **version upgrade rules** before changing the image tag.
 
-Không nên giải quyết sự cố bằng cách xóa volume trước khi xác định dữ liệu có cần giữ hay không.
+Do not resolve issues by deleting volumes before verifying whether any data needs to be kept.
 
-## 10. Những lưu ý vận hành và bảo mật sau khi lab chạy thành công
+## 10. Operational and Security Notes After the Lab Succeeds
 
-Mặc dù chỉ mới khởi chạy broker, các khía cạnh sau sẽ ảnh hưởng trực tiếp đến các bài học RabbitMQ nâng cao:
+Even though you have only started the broker, the following aspects directly affect upcoming advanced RabbitMQ lessons:
 
-### 10.1. Độ bền dữ liệu
+### 10.1. Data Durability
 
-- Named volume giúp dữ liệu tồn tại sau khi container được tạo lại.
-- Queue durable và persistent message liên quan đến khả năng giữ message qua restart, nhưng **không tự bảo đảm đúng một lần xử lý nghiệp vụ**.
-- Publisher confirms cho publisher biết broker xác nhận publish theo cơ chế tương ứng.
-- Consumer acknowledgement xác nhận xử lý lượt giao message ở phía consumer; cần kiểm soát redelivery và idempotency.
+- Named volumes help data survive container recreation.
+- Durable queues and persistent messages relate to keeping messages across restarts, but **do not by themselves guarantee exactly-once business processing**.
+- Publisher confirms tell the publisher the broker has confirmed the publish under the corresponding mechanism.
+- Consumer acknowledgements confirm delivery processing on the consumer side; you must account for redelivery and idempotency.
 
-### 10.2. Retry, dead-letter và tránh xử lý lặp
+### 10.2. Retries, Dead-Lettering, and Avoiding Processing Loops
 
-Từ lab nền, có thể mở rộng bằng cách tạo exchange/queue, thêm dead-letter exchange (DLX), cấu hình retry có delay và thử nack/requeue. Tránh requeue vô hạn khi lỗi không thể tự phục hồi vì có thể tạo vòng lặp tiêu thụ CPU và bão message.
+From the base lab, you can expand by creating exchanges/queues, adding a dead-letter exchange (DLX), configuring delayed retries, and testing nack/requeue. Avoid infinite requeue on unrecoverable errors, as it can cause CPU spin loops and message storms.
 
-### 10.3. Quorum queue và cluster
+### 10.3. Quorum Queues and Clustering
 
-Một node RabbitMQ chạy trong Docker **không phải cluster có tính sẵn sàng cao**. Quorum queue được thiết kế để lưu trữ có nhân bản theo mô hình đồng thuận khi có đủ các node; việc tạo quorum queue trên một node không tự tạo khả năng chịu lỗi node. Các bài về cluster cần xem xét định danh node, cookie, network, số node và quorum thực tế.
+A single RabbitMQ node running in Docker **is not a high-availability cluster**. Quorum queues are designed for consensus-based replicated storage when enough nodes exist; creating a quorum queue on a single node does not automatically provide node fault tolerance. Clustering lessons need to consider node identity, cookies, networking, node count, and actual quorum.
 
-### 10.4. Giới hạn tải
+### 10.4. Load Limiting
 
-Theo dõi `messages_ready`, `messages_unacknowledged`, consumer count và tốc độ publish/deliver/ack. Khi kết nối client thực, dùng **prefetch** và concurrency phù hợp để tránh dồn công việc quá mức lên consumer, cơ sở dữ liệu hoặc API downstream.
+Monitor `messages_ready`, `messages_unacknowledged`, consumer count, and publish/deliver/ack rates. When connecting real clients, use appropriate **prefetch** and concurrency values to avoid overwhelming consumers, databases, or downstream APIs.
 
-### 10.5. Bảo mật
+### 10.5. Security
 
-- Ví dụ chỉ mở cổng trên `127.0.0.1`; **không mở 15672 ra Internet**.
-- Tài khoản `labuser` chỉ mang ý nghĩa thực hành. Trong môi trường thật, dùng user riêng, vhost riêng và quyền tối thiểu.
-- Bật TLS cho kết nối cần bảo mật; HTTP và AMQP không TLS trong bài không phù hợp để truyền secret qua mạng không tin cậy.
-- Không đặt mật khẩu thật trực tiếp trong file Compose được commit.
-- Theo dõi disk/memory alarms và có kế hoạch backup/recovery; volume không thay thế backup.
+- The examples bind ports only to `127.0.0.1`; **do not expose 15672 to the Internet**.
+- The `labuser` account is strictly for practice. In real environments, use dedicated users, separate vhosts, and least privilege.
+- Enable TLS for connections requiring security; unencrypted HTTP and AMQP in this lesson are unsuitable for transmitting secrets over untrusted networks.
+- Do not place real passwords directly inside committed Compose files.
+- Monitor disk/memory alarms and maintain a backup/recovery plan; a volume is not a substitute for backups.
 
-## 11. Checklist hoàn thành bài
+## 11. Lesson Completion Checklist
 
-Tự kiểm tra các tiêu chí sau:
+Verify the following criteria:
 
-- [ ] `docker version` kết nối được Docker daemon.
-- [ ] `docker compose version` hiển thị Compose V2.
-- [ ] `docker run` khởi chạy RabbitMQ và `rabbitmq-diagnostics -q ping` thành công.
-- [ ] Mở được **http://localhost:15672** và đăng nhập bằng tài khoản lab.
-- [ ] Tạo queue `lab.hello`, publish message qua default exchange và get message thành công.
-- [ ] Dừng/xóa container của `docker run` để giải phóng cổng.
-- [ ] `docker compose up -d` khởi chạy service và healthcheck đạt trạng thái khỏe.
-- [ ] Tạo queue durable `lab.persist`, publish persistent message, sau đó `down`/`up -d` mà vẫn thấy dữ liệu.
-- [ ] Giải thích được khác biệt `localhost:5672` với `rabbitmq:5672` khi kết nối từ host và container.
-- [ ] Có thể chạy ví dụ Spring AMQP và quan sát consumer nhận message.
+- [ ] `docker version` connects to the Docker daemon.
+- [ ] `docker compose version` displays Compose V2.
+- [ ] `docker run` starts RabbitMQ and `rabbitmq-diagnostics -q ping` succeeds.
+- [ ] Opened **http://localhost:15672** and signed in with the lab account.
+- [ ] Created queue `lab.hello`, published a message via the default exchange, and retrieved it successfully.
+- [ ] Stopped/removed the `docker run` container to free up the ports.
+- [ ] `docker compose up -d` started the service and the healthcheck reached healthy status.
+- [ ] Created durable queue `lab.persist`, published a persistent message, then ran `down`/`up -d` and confirmed data remained.
+- [ ] Able to explain the difference between `localhost:5672` and `rabbitmq:5672` when connecting from host vs. container.
+- [ ] Able to run the Spring AMQP example and observe the consumer receiving the message.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao `docker ps` báo container đang chạy chưa đủ chứng minh publisher/consumer có thể trao đổi message?
-2. Tại sao Management UI dùng cổng 15672 nhưng Spring AMQP thường dùng cổng 5672?
-3. Vì sao có hai service cùng network Compose thì chúng nên dùng hostname `rabbitmq`?
-4. Điều gì xảy ra với dữ liệu khi chạy `docker compose down`, và khác gì với `docker compose down -v`?
-5. Vì sao sửa `RABBITMQ_DEFAULT_PASS` không nhất thiết đổi mật khẩu của tài khoản đã được tạo trong volume?
-6. Queue durable và message persistent có thay thế publisher confirms và consumer acknowledgements không?
-7. Nếu publish một message nhưng `messages_ready` luôn là 0, bạn sẽ kiểm tra điều gì trước khi kết luận message bị mất?
+1. Why is `docker ps` reporting a running container insufficient to prove publishers/consumers can exchange messages?
+2. Why does the Management UI use port 15672 while Spring AMQP typically uses port 5672?
+3. Why should two services on the same Compose network use the hostname `rabbitmq`?
+4. What happens to data when running `docker compose down`, and how does that differ from `docker compose down -v`?
+5. Why does editing `RABBITMQ_DEFAULT_PASS` not necessarily change the password of an account already created in a volume?
+6. Do durable queues and persistent messages replace publisher confirms and consumer acknowledgements?
+7. If you publish a message and `messages_ready` stays at 0, what should you check before concluding the message was lost?
 
-## 12. Tóm lược
+## 12. Summary
 
-Bạn đã có hai cách dựng broker RabbitMQ 4.x trên máy cục bộ: `docker run` phù hợp để thử nhanh; `docker compose` giúp lưu cấu hình khởi chạy, cổng, user, volume và healthcheck. Việc **đăng nhập Management UI, tạo queue, publish rồi consume message** mới xác minh luồng AMQP căn bản; nhìn container ở trạng thái chạy là chưa đủ.
+You now have two ways to spin up a RabbitMQ 4.x broker locally: `docker run` suits quick tests; `docker compose` saves startup configuration, ports, users, volumes, and healthchecks. **Signing into the Management UI, creating a queue, publishing, and consuming a message** verifies the fundamental AMQP flow; merely seeing a container in the running state is not enough.
 
-Với nền tảng này, bạn có thể tiếp tục viết Java/Spring AMQP publisher và consumer, xây dựng exchange–queue–binding, rồi thực hành publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và triển khai nhiều node.
+With this foundation, you can move on to writing Java/Spring AMQP publishers and consumers, building exchanges–queues–bindings, and practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and multi-node deployments.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [RabbitMQ — Installing RabbitMQ (Docker)](https://www.rabbitmq.com/docs/download)
 - [Docker Hub — RabbitMQ Official Image](https://hub.docker.com/_/rabbitmq)

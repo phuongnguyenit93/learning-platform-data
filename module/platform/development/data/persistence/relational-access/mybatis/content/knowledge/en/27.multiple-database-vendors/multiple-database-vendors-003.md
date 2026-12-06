@@ -1,23 +1,23 @@
-# Dùng _databaseId trong SQL động
+# Using _databaseId in Dynamic SQL
 
-`_databaseId` là một biến ngữ cảnh mà MyBatis cung cấp cho SQL động khi cấu hình đã xác định được database ID. Nó cho phép một mapped statement chọn các đoạn SQL khác nhau theo hệ quản trị, chẳng hạn `LIMIT` cho một dialect và `FETCH` cho dialect khác.
+`_databaseId` is a context variable MyBatis supplies to dynamic SQL once the configuration has determined a database ID. It lets a single mapped statement choose different SQL segments by database management system, such as `LIMIT` for one dialect and `FETCH` for another.
 
-Biến này không tự phát hiện cơ sở dữ liệu ở mỗi lời gọi mapper. Giá trị thông thường được thiết lập cho `Configuration` của `SqlSessionFactory` khi factory được tạo, thông qua `DatabaseIdProvider`. Muốn dùng đúng, cần hiểu cả bước nhận diện hệ quản trị và bước đánh giá SQL động.
+This variable does not auto-detect the database on every mapper call. The value is typically set on `SqlSessionFactory`'s `Configuration` when the factory is created, via `DatabaseIdProvider`. To use it properly, you need to understand both the engine-detection step and the dynamic SQL evaluation step.
 
-## 1. Nguồn giá trị của _databaseId
+## 1. Source of the _databaseId Value
 
 ```mermaid
 flowchart LR
     DS[DataSource] --> Meta[DatabaseMetaData]
     Meta --> P[DatabaseIdProvider]
     P --> ID[Configuration.databaseId]
-    ID --> D[Ngữ cảnh SQL động: _databaseId]
-    D --> C[if hoặc choose chọn nhánh SQL]
+    ID --> D[Dynamic SQL Context: _databaseId]
+    D --> C[if or choose selects SQL branch]
 ```
 
-Một provider thông dụng là `VendorDatabaseIdProvider`. Nó dùng tên sản phẩm cơ sở dữ liệu từ JDBC metadata rồi có thể ánh xạ tên đó sang một ID ngắn do ứng dụng chọn.
+A common provider is `VendorDatabaseIdProvider`. It uses the database product name from JDBC metadata and can map that name to a short ID chosen by the application.
 
-Ví dụ:
+Example:
 
 ```text
 PostgreSQL            -> postgres
@@ -26,11 +26,11 @@ Oracle                -> oracle
 Microsoft SQL Server  -> sqlserver
 ```
 
-Các chuỗi bên phải là quy ước của ứng dụng, không phải bộ ID bắt buộc của MyBatis. Nếu provider trả `postgres`, điều kiện `_databaseId == 'postgresql'` sẽ không khớp chỉ vì người viết nghĩ đó là cùng một tên vendor.
+The strings on the right are application conventions, not mandatory MyBatis IDs. If the provider returns `postgres`, the condition `_databaseId == 'postgresql'` will not match simply because the author thinks they refer to the same vendor.
 
-## 2. Cấu hình DatabaseIdProvider trong Spring Boot
+## 2. Configuring DatabaseIdProvider in Spring Boot
 
-Với starter áp dụng provider bean vào factory tự cấu hình, có thể khai báo:
+With a starter that applies a provider bean to the auto-configured factory, you can declare:
 
 ```java
 @org.springframework.context.annotation.Configuration
@@ -50,17 +50,17 @@ public class DatabaseVendorConfig {
 }
 ```
 
-Tên vendor thực tế đến từ driver. Cần đối chiếu trên datasource mục tiêu, không chỉ nhìn tên driver hoặc URL JDBC.
+The actual vendor name comes from the driver. Cross-check against the target data source rather than just looking at the driver name or JDBC URL.
 
-Khi có bảng ánh xạ, vendor không khớp có thể dẫn đến ID null. Nếu không cung cấp bảng ánh xạ, provider có thể trả tên sản phẩm DB thay vì các ID ngắn ở ví dụ. Vì vậy, không dùng lẫn hai chế độ mà vẫn giữ nguyên điều kiện SQL.
+When a mapping table is provided, an unmatched vendor can result in a null ID. If no mapping table is provided, the provider can return the DB product name instead of the short IDs in the example. Therefore, do not mix the two modes while keeping the same SQL conditions.
 
-Tránh các khóa mapping chồng nhau quá tổng quát. Một quy tắc kiểu tên vendor ngắn và một quy tắc cụ thể cùng khớp có thể làm cấu hình khó dự đoán theo cách provider duyệt properties.
+Avoid overly broad overlapping mapping keys. A short vendor-name rule and a specific rule matching together can make configuration unpredictable depending on how the provider iterates properties.
 
-Provider có thể cần mở connection để lấy metadata trong quá trình tạo factory. Nếu datasource chưa truy cập được, lỗi có thể xuất hiện ngay ở bước khởi tạo hạ tầng.
+The provider may need to open a connection to obtain metadata during factory creation. If the data source is not reachable yet, errors can appear right at the infrastructure initialization step.
 
-## 3. Cấu hình bằng MyBatis XML
+## 3. Configuring via MyBatis XML
 
-Khi sử dụng MyBatis config XML phù hợp, có thể khai báo:
+When using an appropriate MyBatis config XML, you can declare:
 
 ```xml
 <databaseIdProvider type="DB_VENDOR">
@@ -71,15 +71,15 @@ Khi sử dụng MyBatis config XML phù hợp, có thể khai báo:
 </databaseIdProvider>
 ```
 
-Đây là phần nằm trong cấu trúc `<configuration>` theo thứ tự phần tử mà MyBatis config yêu cầu, không phải phần đặt bên trong `<mapper>`.
+This belongs inside the `<configuration>` structure in the element order required by MyBatis config, not inside `<mapper>`.
 
-Ứng dụng Spring Boot dùng `config-location` và ứng dụng tự tạo factory cần có một nguồn cấu hình rõ ràng. Nếu tự tạo `SqlSessionFactoryBean`, phải áp dụng provider cho factory đó, chẳng hạn qua `setDatabaseIdProvider(...)`; không mặc định mọi bean factory tự viết đều nhận provider bean tự động.
+Spring Boot applications using `config-location` and applications manually building factories must have one clear configuration source. If you create `SqlSessionFactoryBean` manually, you must apply the provider to that factory, such as via `setDatabaseIdProvider(...)`; do not assume every custom factory bean receives a provider bean automatically.
 
-Không đặt một biến `databaseId` tùy ý vào `configuration-properties` rồi kỳ vọng nó thay thế cơ chế này. Biến `_databaseId` của SQL động xuất phát từ database ID trong `Configuration`.
+Do not place an arbitrary `databaseId` variable in `configuration-properties` expecting it to replace this mechanism. Dynamic SQL's `_databaseId` variable originates from the database ID in `Configuration`.
 
-## 4. Dùng choose để chọn một nhánh dialect
+## 4. Using choose to Select One Dialect Branch
 
-Ví dụ một phương thức lấy sản phẩm mới nhất:
+Example method retrieving the most recent products:
 
 ```java
 public interface ProductMapper {
@@ -113,17 +113,17 @@ XML:
 </mapper>
 ```
 
-Ví dụ giả định các phiên bản DB/driver được dự án hỗ trợ có cú pháp tương ứng và cho phép bind giới hạn như trên. Database ID xác định vendor, không xác nhận mọi tính năng của mọi phiên bản vendor đó.
+The example assumes the project's supported DB/driver versions support the respective syntax and allow binding the limit as shown. The database ID identifies the vendor; it does not confirm every feature of every version of that vendor.
 
-`ProductRow` cần ánh xạ được các cột trả về; có thể dùng result map tường minh hoặc cấu hình auto-mapping đã kiểm chứng. Service vẫn phải kiểm tra `limit` dương và có mức tối đa hợp lý.
+`ProductRow` needs to map the returned columns; you can use an explicit result map or verified auto-mapping settings. The service still must validate that `limit` is positive and has a reasonable upper bound.
 
-`<choose>` phù hợp hơn nhiều `<if>` độc lập khi chỉ được chọn đúng một phần kết thúc truy vấn.
+`<choose>` fits better than multiple independent `<if>` tags when exactly one query-ending clause must be selected.
 
-## 5. Không để vendor chưa hỗ trợ làm mất giới hạn một cách im lặng
+## 5. Do Not Let Unsupported Vendors Silently Drop Limits
 
-Ví dụ trên không có `<otherwise>`. Nếu `_databaseId` null hoặc một ID chưa được xử lý, phần phân trang có thể không xuất hiện, khiến SQL trả toàn bộ kết quả.
+The example above has no `<otherwise>`. If `_databaseId` is null or an unhandled ID, the pagination clause may be omitted, causing the SQL to return the entire result set.
 
-Vì vậy, với cách tổ chức này cần kiểm tra ID được hỗ trợ lúc khởi tạo, ví dụ cho ứng dụng chỉ có một factory:
+Therefore, with this organization, validate the supported ID at startup, for example for a single-factory application:
 
 ```java
 @org.springframework.stereotype.Component
@@ -137,20 +137,20 @@ public class SupportedDatabaseValidation {
         String id = factory.getConfiguration().getDatabaseId();
         if (id == null || !SUPPORTED.contains(id)) {
             throw new IllegalStateException(
-                "Database ID chưa được cấu hình hoặc chưa được hỗ trợ: " + id
+                "Database ID is not configured or not supported: " + id
             );
         }
     }
 }
 ```
 
-Nếu có nhiều factory, kiểm tra từng factory bằng bean reference/qualifier phù hợp. Danh sách hỗ trợ cũng phải phản ánh các nhánh và tính năng mà ứng dụng thực sự kiểm chứng.
+If there are multiple factories, check each factory using appropriate bean references/qualifiers. The supported list must also reflect the branches and features the application actually verifies.
 
-Một `<otherwise>` chỉ nên là fallback có ngữ nghĩa đã được chấp nhận. Không mặc định một cú pháp “gần chuẩn” sẽ chạy trên mọi DB chưa biết. Đặc biệt, bỏ hẳn giới hạn hoặc điều kiện nghiệp vụ trong fallback có thể làm thay đổi hợp đồng truy vấn.
+An `<otherwise>` should only be a fallback with accepted semantics. Do not assume a "near-standard" syntax will run on every unknown DB. In particular, dropping a limit or business condition altogether in a fallback can alter the query contract.
 
-## 6. Dùng if cho khác biệt nhỏ có thể kết hợp
+## 6. Using if for Small Composable Differences
 
-Với một đoạn SQL thật sự có tính bổ sung độc lập, có thể dùng `<if>`:
+For an SQL snippet that is genuinely independently additive, you can use `<if>`:
 
 ```xml
 <select id="findById" resultType="com.example.catalog.ProductRow">
@@ -163,15 +163,15 @@ Với một đoạn SQL thật sự có tính bổ sung độc lập, có thể 
 </select>
 ```
 
-Đoạn trên chỉ minh họa cách đánh giá điều kiện, không phải một mapper khóa đa DB hoàn chỉnh. Nếu hợp đồng phương thức yêu cầu khóa trên mọi DB, việc chỉ thêm khóa cho PostgreSQL còn các DB khác đọc thường là sai thiết kế.
+The snippet above only illustrates condition evaluation, not a complete multi-DB locking mapper. If the method contract requires locking on every DB, adding locking only for PostgreSQL while other DBs perform plain reads is a design flaw.
 
-Với khác biệt ảnh hưởng tính đúng đắn, cần có nhánh tương đương cho mỗi DB hỗ trợ hoặc tách phương thức theo hợp đồng. Cú pháp SQL hợp lệ chưa đủ nếu các nhánh cung cấp semantics khác nhau.
+For differences affecting correctness, provide an equivalent branch for each supported DB or split methods by contract. Valid SQL syntax is not enough if branches deliver different semantics.
 
-Các locking read còn cần transaction còn sống và cấu hình cache phù hợp để SQL thực sự xuống DB. `_databaseId` không tự cung cấp những điều kiện đó.
+Locking reads also require an active transaction and appropriate cache settings so SQL actually reaches the DB. `_databaseId` does not provide those conditions by itself.
 
-## 7. Cú pháp điều kiện là OGNL, không phải Java trực tiếp
+## 7. Condition Syntax Is OGNL, Not Direct Java
 
-Trong XML động:
+In dynamic XML:
 
 ```xml
 <when test="_databaseId == 'postgres'">
@@ -179,22 +179,22 @@ Trong XML động:
 </when>
 ```
 
-`test` là biểu thức do MyBatis xử lý theo cơ chế SQL động. Tên `_databaseId` được lấy từ ngữ cảnh đã cung cấp.
+`test` is an expression evaluated by MyBatis according to its dynamic SQL engine. The name `_databaseId` is taken from the supplied context.
 
-Một số nguyên tắc dễ đọc:
+Some readability guidelines:
 
-- Dùng các ID ngắn và nhất quán.
-- Viết rõ điều kiện kết hợp, như `or` hoặc `and` khi cần.
-- Xử lý null hoặc từ chối cấu hình chưa hỗ trợ trước khi dùng.
-- Không dùng tên vendor có nhiều biến thể tùy ý trong từng mapper.
+- Use short and consistent IDs.
+- Write combined conditions clearly, such as `or` or `and` when needed.
+- Handle null or reject unsupported configurations before use.
+- Do not use vendor names with arbitrary variations across different mappers.
 
-Đừng khai báo tham số mapper hoặc biến nghiệp vụ tên `_databaseId` để tự điều khiển nhánh theo request. Đây là tên ngữ cảnh dành cho cơ chế nhận diện DB; điều kiện nghiệp vụ nên dùng một tên khác và một hợp đồng riêng.
+Do not declare a mapper parameter or business variable named `_databaseId` to drive branches per request. This is a context name reserved for the DB-identification mechanism; business conditions should use a different name and a separate contract.
 
-## 8. _databaseId khác thuộc tính databaseId trên statement
+## 8. _databaseId Differs from the databaseId Attribute on a Statement
 
-Hai cách sau phục vụ các mức tách SQL khác nhau.
+The following two approaches serve different levels of SQL separation.
 
-Một statement chung có nhánh động:
+One generic statement with dynamic branches:
 
 ```xml
 <select id="findRecent" resultType="com.example.catalog.ProductRow">
@@ -209,7 +209,7 @@ Một statement chung có nhánh động:
 </select>
 ```
 
-Hoặc hai định nghĩa theo vendor:
+Or two vendor-specific definitions:
 
 ```xml
 <select id="findRecent"
@@ -226,32 +226,32 @@ Hoặc hai định nghĩa theo vendor:
 </select>
 ```
 
-| Cơ chế | Thời điểm/vai trò chính |
+| Mechanism | Primary Timing / Role |
 |---|---|
-| `databaseId` trên mapped statement | Chọn định nghĩa phù hợp khi MyBatis nạp cấu hình |
-| `_databaseId` trong SQL động | Chọn đoạn SQL khi tạo BoundSql cho statement đã nạp |
+| `databaseId` on mapped statement | Selects the matching definition when MyBatis loads configuration |
+| `_databaseId` in dynamic SQL | Selects an SQL fragment when building BoundSql for the loaded statement |
 
-Dù SQL động được đánh giá theo từng lần gọi, giá trị database ID của factory thông thường vẫn cố định. Không hiểu bảng này thành MyBatis tự mở connection để nhận diện lại vendor ở mỗi request.
+Even though dynamic SQL is evaluated per call, the factory's database ID normally remains fixed. Do not read this table as MyBatis opening a connection to re-detect the vendor on every request.
 
-Nếu có cả statement chung và statement đặc thù cùng ID, quy tắc lựa chọn khi nạp có thể làm định nghĩa đặc thù được dùng thay cho bản chung. Nhánh `_databaseId` trong một bản chung không được chọn sẽ không có tác dụng ở factory đó.
+If both a generic statement and a specific statement share the same ID, loading selection rules can cause the specific definition to be used instead of the generic one. `_databaseId` branches inside an unselected generic version will have no effect in that factory.
 
-## 9. Chọn mức tách SQL theo độ khác biệt
+## 9. Choosing SQL Separation Granularity by Degree of Difference
 
-| Tình huống | Cách tổ chức cần xem xét |
+| Scenario | Organizational Approach to Consider |
 |---|---|
-| Một đoạn nhỏ như suffix phân trang | `_databaseId` trong `<choose>` có thể gọn |
-| Cấu trúc truy vấn khác biệt lớn | Các statement có `databaseId` riêng thường dễ đọc hơn |
-| Một tính năng chỉ có ở một vendor | Hợp đồng hỗ trợ rõ ràng, không giả vờ có fallback tương đương |
-| Nhiều mapper lặp cùng đoạn dialect | Fragment SQL hoặc tổ chức chung có kiểm soát |
-| Nhiều vendor cùng tồn tại trong một ứng dụng | Nhiều factory/wiring rõ ràng, không đổi ID của factory theo request |
+| A small fragment like a pagination suffix | `_databaseId` inside `<choose>` can be concise |
+| Major differences in query structure | Statements with separate `databaseId` attributes are usually easier to read |
+| A feature available on only one vendor | Clear support contract; do not pretend an equivalent fallback exists |
+| Multiple mappers repeating the same dialect snippet | SQL fragments or controlled shared organization |
+| Multiple vendors coexisting in one application | Multiple factories / clear wiring; do not change a factory's ID per request |
 
-Một mapped statement có quá nhiều nhánh vendor, phiên bản và nghiệp vụ sẽ khó kiểm chứng. Có thể tách SQL để mỗi bản có cấu trúc hoàn chỉnh và dễ xem kế hoạch.
+A mapped statement with too many vendor, version, and business branches becomes hard to verify. You can split SQL so each version has a complete structure and is easy to inspect for execution plans.
 
-Ngược lại, sao chép toàn bộ SQL chỉ vì khác một suffix cũng dễ làm các bộ lọc bị lệch. Chọn mức tách sao cho phần chung và phần khác đều nhìn rõ.
+Conversely, duplicating the entire SQL just because one suffix differs easily causes filters to drift out of sync. Choose separation granularity so both shared parts and differences stay clear.
 
-## 10. Fragment SQL có thể chứa nhánh động
+## 10. SQL Fragments Can Contain Dynamic Branches
 
-Ví dụ một fragment suffix cho các DB đã được kiểm tra hỗ trợ:
+Example suffix fragment for verified supported DBs:
 
 ```xml
 <sql id="firstPageLimit">
@@ -269,7 +269,7 @@ Ví dụ một fragment suffix cho các DB đã được kiểm tra hỗ trợ:
 </sql>
 ```
 
-Statement dùng:
+Statement usage:
 
 ```xml
 <select id="findRecent" resultType="com.example.catalog.ProductRow">
@@ -280,56 +280,56 @@ Statement dùng:
 </select>
 ```
 
-Đoạn động bên trong fragment được đưa vào statement và xử lý theo cơ chế SQL động. Tuy nhiên, không mặc định có thể dùng `${_databaseId}` trong thuộc tính `refid` để chọn fragment ở thời gian chạy: việc xử lý include và biến cấu hình ở các thuộc tính XML diễn ra ở giai đoạn khác với ngữ cảnh SQL động.
+The dynamic section inside the fragment is included into the statement and processed by the dynamic SQL engine. However, do not assume you can use `${_databaseId}` inside the `refid` attribute to select a fragment at runtime: processing includes and configuration variables in XML attributes happens at a different stage from dynamic SQL context.
 
-Nếu cần chọn fragment theo vendor, đặt `<choose>` ở nơi thích hợp hoặc tách định nghĩa rõ ràng. Không trộn cơ chế thay biến cấu hình với biến runtime chỉ vì cùng có ký hiệu `${...}` ở một số vị trí.
+If you need to select fragments by vendor, place `<choose>` in an appropriate spot or separate definitions clearly. Do not mix configuration variable substitution with runtime variables just because both use `${...}` notation in some places.
 
-## 11. Không dùng nội suy chuỗi thay cho chọn nhánh
+## 11. Do Not Use String Interpolation Instead of Branch Selection
 
-Không cần viết SQL kiểu:
+Do not write SQL like:
 
 ```xml
 ${_databaseId}
 ```
 
-rồi hy vọng chuỗi vendor tự tạo cú pháp phù hợp. `_databaseId` là thông tin để ra quyết định, không phải một đoạn SQL đã hợp lệ.
+hoping a vendor string will magically produce valid syntax. `_databaseId` is information for decision-making, not a valid SQL snippet.
 
-Tương tự, không nhận một “dialect” hoặc tên SQL tùy ý từ request để chèn vào câu lệnh. Chọn các nhánh SQL đã viết sẵn từ tập vendor hỗ trợ, còn dữ liệu nghiệp vụ như ID, tên tìm kiếm và giới hạn được bind bằng `#{...}` khi dialect cho phép.
+Similarly, do not accept an arbitrary "dialect" or SQL name from a request to inject into a statement. Choose pre-written SQL branches from the supported vendor set, while business data such as IDs, search terms, and limits are bound via `#{...}` where the dialect allows.
 
-Tên bảng/cột hoặc tên sequence nếu cần thay đổi theo vendor phải được kiểm soát như cấu trúc SQL, không coi chúng là tham số giá trị JDBC thông thường.
+Table/column names or sequence names that must vary by vendor must be controlled as SQL structure, not treated as ordinary JDBC value parameters.
 
-## 12. Database ID không phải phát hiện phiên bản/tính năng
+## 12. Database ID Is Not Version/Feature Detection
 
-Hai database cùng vendor có thể khác phiên bản hoặc cấu hình tính năng. `oracle` hay `postgres` không tự chứng minh một cú pháp cụ thể có sẵn ở mọi môi trường.
+Two databases from the same vendor can differ in version or feature configuration. `oracle` or `postgres` does not prove a specific syntax is available in every environment.
 
-Ứng dụng cần định nghĩa một phạm vi phiên bản được hỗ trợ và kiểm thử theo phạm vi đó. Nếu khác biệt tính năng thực sự cần thêm thông tin, hãy thiết kế một cơ chế xác định capability có chủ đích hoặc tách cấu hình/factory phù hợp.
+The application needs to define a supported version range and test within that range. If feature differences genuinely require additional information, design an intentional capability-detection mechanism or split configurations/factories appropriately.
 
-Không tự gán nhiều ý nghĩa không được kiểm chứng vào một ID như `vendor-fast-mode` chỉ để làm nhánh chạy được. ID và điều kiện cần có hợp đồng dễ giải thích cho người bảo trì.
+Do not arbitrarily pack unverified meanings into an ID like `vendor-fast-mode` just to make a branch run. IDs and conditions must have a contract that maintainers can easily explain.
 
-## 13. Giới hạn với datasource routing
+## 13. Limitations with DataSource Routing
 
-Một `SqlSessionFactory` dùng datasource routing có thể lấy các connection khác nhau theo ngữ cảnh request. Nhưng database ID thông thường được xác định khi factory khởi tạo, có thể dựa vào route mặc định lúc đó.
+A `SqlSessionFactory` using a routing data source can obtain different connections based on request context. However, the database ID is normally determined when the factory initializes, possibly based on the default route at that time.
 
-Nếu các route thuộc nhiều vendor, `_databaseId` không tự đổi theo connection được chọn sau này. Factory có thể tiếp tục tạo SQL cho vendor ban đầu dù request đang đi đến DB khác.
+If routes belong to multiple vendors, `_databaseId` does not automatically change with connections selected later. The factory may continue generating SQL for the initial vendor even when a request goes to a different DB.
 
-Không gọi `configuration.setDatabaseId(...)` theo từng request trên một factory dùng chung. Cấu hình được chia sẻ giữa các luồng, và các statement theo thuộc tính `databaseId` đã được chọn từ lúc nạp; đổi giá trị sau đó không tái xây dựng một cấu hình an toàn cho từng request.
+Do not call `configuration.setDatabaseId(...)` per request on a shared factory. Configuration is shared across threads, and statements using the `databaseId` attribute were already chosen at load time; changing the value afterward does not safely rebuild configuration per request.
 
-Với các vendor khác nhau, thường cần factory/template và mapper wiring tách biệt theo thiết kế, rồi định tuyến nghiệp vụ đến đúng bộ hạ tầng. Cùng một vendor nhưng nhiều tenant/schema vẫn cần kiểm tra các khác biệt khác; `_databaseId` không giải quyết mọi dạng routing.
+With different vendors, separate factories/templates and mapper wiring are usually needed by design, with business logic routing to the right infrastructure stack. Even with the same vendor across multiple tenants/schemas, other differences must still be checked; `_databaseId` does not solve every form of routing.
 
-## 14. Kiểm thử các nhánh và provider riêng biệt
+## 14. Testing Branches and the Provider Separately
 
-Có hai mức kiểm tra:
+There are two levels of checks:
 
-1. **Kiểm tra SQL động:** với từng database ID hỗ trợ trong cấu hình test độc lập, xác nhận SQL được tạo có đúng nhánh và tham số.
-2. **Kiểm thử tích hợp vendor:** dùng datasource/driver thật của vendor mục tiêu để kiểm tra metadata mapping, cú pháp và kết quả.
+1. **Dynamic SQL check:** for each supported database ID in an isolated test configuration, verify the generated SQL has the expected branch and parameters.
+2. **Vendor integration testing:** use the target vendor's real data source/driver to verify metadata mapping, syntax, and results.
 
-Có thể quan sát ID thực tế:
+You can observe the actual ID:
 
 ```java
 String actualId = sqlSessionFactory.getConfiguration().getDatabaseId();
 ```
 
-Và BoundSql của một statement đã nạp:
+And the BoundSql of a loaded statement:
 
 ```java
 var statement = sqlSessionFactory.getConfiguration().getMappedStatement(
@@ -339,20 +339,20 @@ var boundSql = statement.getBoundSql(java.util.Map.of("limit", 20));
 String sql = boundSql.getSql();
 ```
 
-Kiểm tra chuỗi SQL giúp phát hiện nhánh thiếu hoặc còn placeholder sai, nhưng không chứng minh DB sẽ chấp nhận SQL. Cần chạy truy vấn thật trên từng môi trường hỗ trợ.
+Checking the SQL string helps detect missing branches or leftover invalid placeholders, but it does not prove the DB will accept the SQL. Real queries must be run against each supported environment.
 
-Không thay database ID trên cùng singleton factory giữa các test chạy song song. Tạo cấu hình/factory test độc lập để tránh ảnh hưởng lẫn nhau.
+Do not mutate the database ID on the same singleton factory across parallel tests. Create isolated test configurations/factories to avoid cross-test interference.
 
-## 15. Chẩn đoán lỗi theo nguồn
+## 15. Diagnosing Issues by Source
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| `_databaseId` null | Provider có được áp dụng, mapping có khớp product name không? |
-| Nhánh mong muốn không chạy | ID thực tế khác chữ/giá trị điều kiện, hoặc statement khác đã được chọn khi nạp |
-| SQL mất LIMIT | Không có nhánh khớp và không có kiểm tra vendor bắt buộc |
-| Một vendor chạy được, vendor khác lỗi | Cú pháp, version hỗ trợ, quoting hoặc binding khác nhau |
-| Bean provider có nhưng factory riêng không nhận | Code tạo factory chưa áp dụng provider |
-| Routing sang DB khác nhưng SQL không đổi | ID gắn với factory, không tự nhận diện lại theo từng connection |
-| Fragment động hoạt động khác mong muốn | Nhầm giai đoạn xử lý include/configuration properties với SQL động |
+| `_databaseId` is null | Is the provider applied, and does the mapping match the product name? |
+| Expected branch does not run | Actual ID differs in text/value from condition, or another statement was chosen at load time |
+| SQL drops LIMIT | No matching branch and no mandatory vendor validation |
+| Works on one vendor, fails on another | Syntax, version support, quoting, or binding differs |
+| Provider bean exists but custom factory misses it | Factory creation code did not apply the provider |
+| Routed to another DB but SQL stays unchanged | ID is tied to the factory, not re-detected per connection |
+| Dynamic fragment behaves unexpectedly | Confused include/configuration-property processing phase with dynamic SQL |
 
-Dùng `_databaseId` hiệu quả là giữ khác biệt dialect ở những nhánh SQL rõ ràng, nhận diện vendor nhất quán và kiểm thử từng bộ DB/driver được hỗ trợ. Biến này giúp tổ chức SQL, nhưng không thay thế việc xác định semantics, phiên bản tính năng hoặc ranh giới factory của ứng dụng.
+Using `_databaseId` effectively means keeping dialect differences in clear SQL branches, identifying vendors consistently, and testing every supported DB/driver combination. This variable helps organize SQL, but it does not replace defining semantics, feature versions, or factory boundaries for the application.

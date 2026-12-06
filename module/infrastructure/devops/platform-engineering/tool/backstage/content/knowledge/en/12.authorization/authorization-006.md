@@ -1,35 +1,35 @@
-# Đánh giá lựa chọn RBAC, ABAC hoặc hệ thống policy bên ngoài
+# Evaluating RBAC, ABAC, or External Policy Systems
 
-## 1. Bài toán phân quyền trong developer portal
+## 1. The Authorization Problem in a Developer Portal
 
-Một developer portal cần quyết định ai được xem, tạo, thay đổi hoặc xóa tài nguyên nào. Ví dụ, mọi developer có thể đọc Software Catalog; chỉ owner được cập nhật metadata của Component; Platform Team được chạy template tạo service; một nhóm vận hành được triển khai vào production; còn thao tác xóa namespace hoặc secret cần quyền đặc biệt.
+A developer portal needs to decide who can view, create, modify, or delete which resources. For example, all developers might read the Software Catalog; only owners can update Component metadata; the Platform Team can run templates to create services; an operations group can deploy to production; and deleting namespaces or secrets requires special privileges.
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết nối Software Catalog, metadata sở hữu, Software Templates, TechDocs và các tích hợp DevOps. Những chức năng này có mức độ nhạy cảm khác nhau. Nếu chỉ kiểm tra người dùng đã đăng nhập, portal có thể vô tình cho phép mọi tài khoản thực hiện hành động vượt quyền. Cần có mô hình authorization xác định quyền theo người dùng, nhóm, hành động và tài nguyên.
+In the **DEVOPS_BACKSTAGE** module, Backstage connects the Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps integrations. These capabilities carry varying sensitivity levels. Checking only whether a user is signed in can inadvertently allow any account to perform over-privileged actions. An authorization model is needed to determine access by user, group, action, and resource.
 
-Ba hướng thường được cân nhắc:
+Three approaches are commonly considered:
 
-- **RBAC (Role-Based Access Control):** cấp quyền thông qua vai trò; người dùng hoặc nhóm được gán vào role, role chứa tập quyền.
-- **ABAC (Attribute-Based Access Control):** quyết định dựa trên thuộc tính của subject, resource, action và context, ví dụ user thuộc Platform Team, Component thuộc System được quản lý, hành động là deploy và môi trường là staging.
-- **External policy system:** dùng một hệ thống policy bên ngoài để quản lý hoặc ra quyết định tập trung, sau đó tích hợp với Backstage Permission Framework.
+- **RBAC (Role-Based Access Control):** grants permissions through roles; users or groups are assigned to roles, and roles contain sets of permissions.
+- **ABAC (Attribute-Based Access Control):** decides based on attributes of the subject, resource, action, and context—for example, user belongs to Platform Team, Component belongs to a managed System, action is deploy, and environment is staging.
+- **External policy system:** uses an external policy system to manage or evaluate decisions centrally, then integrates with the Backstage Permission Framework.
 
-Đây không phải ba cơ chế loại trừ nhau. RBAC có thể là nền tảng cho quyền phổ thông; ABAC bổ sung điều kiện theo owner, system hoặc environment; external policy engine có thể thực thi kết hợp nhiều mô hình. Câu hỏi thiết kế là mô hình nào phù hợp với độ phức tạp, phạm vi quản trị, khả năng vận hành và mức độ rủi ro của tổ chức.
+These are not mutually exclusive mechanisms. RBAC can serve as the baseline for general permissions; ABAC can add conditions for owner, system, or environment; an external policy engine can enforce combinations across multiple models. The design question is which model fits the organization's complexity, governance scope, operational capacity, and risk profile.
 
-## 2. Backstage Permission Framework không áp đặt một mô hình duy nhất
+## 2. Backstage Permission Framework Does Not Mandate a Single Model
 
-Backstage cung cấp **Permission Framework** để các plugin khai báo permission và enforce quyết định; policy do đơn vị triển khai (integrator) lựa chọn. Framework không bắt buộc mọi tổ chức phải dùng RBAC hoặc ABAC.
+Backstage provides the **Permission Framework** so plugins can declare permissions and enforce decisions; the policy is chosen by the deployer (integrator). The framework does not require every organization to use RBAC or ABAC.
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Permission | Định danh một hành động cần được bảo vệ, ví dụ `catalog.entity.read` hoặc permission tạo template |
-| Permission policy | Nhận permission request và danh tính Backstage, trả quyết định authorization |
-| Resource | Đối tượng mà hành động tác động tới, ví dụ Catalog entity |
-| Rule | Điều kiện do plugin sở hữu để đánh giá trên resource, ví dụ entity có owner thuộc danh sách claims |
-| Conditional decision | Quyết định có điều kiện để plugin kiểm tra trên từng resource hoặc chuyển thành truy vấn hiệu quả |
-| Enforcement point | Thường là backend plugin; chịu trách nhiệm thực thi quyết định và không trả dữ liệu nếu không được phép |
+| Permission | Identifies an action needing protection, e.g., `catalog.entity.read` or template creation permission |
+| Permission policy | Receives permission requests and Backstage identity, returns authorization decisions |
+| Resource | The object the action operates on, e.g., a Catalog entity |
+| Rule | A plugin-owned condition evaluated on a resource, e.g., entity owner belongs to a list of claims |
+| Conditional decision | A conditional decision allowing the plugin to check each resource or translate into an efficient query |
+| Enforcement point | Usually the backend plugin; responsible for enforcing decisions and withholding unauthorized data |
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart LR
@@ -42,56 +42,56 @@ flowchart LR
     PEP --> RESP[Response]
 ```
 
-**Policy quyết định; plugin enforce.** Một policy đúng nhưng plugin không gọi permission service hoặc không áp dụng conditional filter thì dữ liệu vẫn có thể bị lộ. Ẩn nút trên frontend chỉ cải thiện giao diện; backend endpoint vẫn phải kiểm tra quyền vì request có thể được gọi trực tiếp.
+**Policy decides; plugin enforces.** A correct policy without the plugin calling the permission service or applying conditional filters can still leak data. Hiding buttons on the frontend only improves UI; backend endpoints must still check permissions because requests can be made directly.
 
-Theo tài liệu Backstage, permission framework cho phép policy được viết bằng code, dùng phương pháp như RBAC/ABAC hoặc tích hợp authorization provider bên ngoài. Xem [Permissions Overview](https://backstage.io/docs/permissions/overview/) và [Permission Concepts](https://backstage.io/docs/permissions/concepts/).
+Per Backstage documentation, the permission framework lets policies be written in code, use approaches like RBAC/ABAC, or integrate external authorization providers. See [Permissions Overview](https://backstage.io/docs/permissions/overview/) and [Permission Concepts](https://backstage.io/docs/permissions/concepts/).
 
-## 3. Những loại permission cần phân biệt
+## 3. Types of Permissions to Distinguish
 
-Trước khi chọn mô hình, cần phân loại hành động:
+Before selecting a model, classify the actions:
 
 ### Basic permission
 
-Basic permission không phụ thuộc một resource cụ thể. Ví dụ:
+Basic permissions do not depend on a specific resource. For example:
 
-- Cho phép mở một trang quản trị.
-- Cho phép khởi tạo một loại Software Template.
-- Cho phép đọc danh sách trạng thái deployment tổng hợp.
+- Allowing access to an administration page.
+- Allowing initiation of a type of Software Template.
+- Allowing reading an aggregated deployment status list.
 
-Policy thường trả kết quả dứt khoát `ALLOW` hoặc `DENY`.
+Policies usually return a definitive `ALLOW` or `DENY`.
 
 ### Resource permission
 
-Resource permission gắn với một resource cụ thể. Ví dụ:
+Resource permissions are tied to a specific resource. For example:
 
-- Đọc `component:default/payments-api`.
-- Xóa một Catalog entity.
-- Xem thông tin chi tiết của một deployment.
+- Reading `component:default/payments-api`.
+- Deleting a Catalog entity.
+- Viewing details of a specific deployment.
 
-Quyết định có thể phụ thuộc thuộc tính resource, ví dụ chỉ owner của Component được thay đổi metadata. Plugin có thể định nghĩa rules và trả conditional decision để backend áp dụng điều kiện trên resource.
+Decisions can depend on resource attributes—for instance, only a Component's owner can edit its metadata. Plugins can define rules and return conditional decisions so the backend applies conditions to resources.
 
-### Action và resource không phải lúc nào cũng cùng một permission
+### Actions and Resources Do Not Always Map One-to-One to a Single Permission
 
-Một quy trình như chạy Software Template có thể cần nhiều permission ở các bước khác nhau: tạo tác vụ, đọc template, publish repository và đăng ký entity. Chỉ kiểm tra một permission ở nút “Create” không đảm bảo mọi hành động backend sau đó đã được bảo vệ.
+A workflow such as running a Software Template may require different permissions across steps: creating a task, reading the template, publishing a repository, and registering an entity. Checking only a permission on the “Create” button does not guarantee all subsequent backend actions are protected.
 
-Khi thiết kế policy, hãy lập danh sách hành động thực tế và các endpoint thực thi. Không suy luận quyền từ tên trang UI hoặc chỉ từ route frontend.
+When designing a policy, list actual actions and executing endpoints. Do not infer permissions from UI page names or frontend routes alone.
 
-## 4. RBAC: phân quyền theo vai trò
+## 4. RBAC: Role-Based Access Control
 
-RBAC gom các permission thành **role**. User hoặc Group được gán role; người có role nhận các quyền mà role đó quy định.
+RBAC groups permissions into **roles**. Users or Groups are assigned roles; holders receive the permissions defined by those roles.
 
-Ví dụ mô hình role cho Backstage:
+Example role model for Backstage:
 
-| Role | Quyền tiêu biểu | Nhóm/người dùng được gán |
+| Role | Typical permissions | Assigned group/users |
 | --- | --- | --- |
-| `developer` | Đọc Catalog, xem TechDocs, tạo service theo template chuẩn | Developer |
-| `service-owner` | Đọc và cập nhật metadata của Component mình sở hữu | Owner của service |
-| `platform-engineer` | Quản lý template, tích hợp và cấu hình portal | Platform Team |
-| `release-manager` | Chạy release workflow hoặc promote staging theo chính sách | Release Team |
-| `security-auditor` | Đọc báo cáo tuân thủ và audit metadata | Security Team |
-| `portal-admin` | Quản trị policy và cấu hình đặc quyền | Nhóm quản trị được chỉ định |
+| `developer` | Read Catalog, view TechDocs, create services from approved templates | Developers |
+| `service-owner` | Read and update metadata for owned Components | Service owners |
+| `platform-engineer` | Manage templates, integrations, and portal configurations | Platform Team |
+| `release-manager` | Run release workflows or promote staging per policy | Release Team |
+| `security-auditor` | Read compliance reports and audit metadata | Security Team |
+| `portal-admin` | Administer policies and privileged configurations | Designated admin group |
 
-Ví dụ một quan hệ role đơn giản:
+Example simple role mapping:
 
 ```text
 user:default/alice  -> role:default/developer
@@ -107,42 +107,42 @@ role:default/platform-engineer:
   - scaffolder.template.parameter.read
 ```
 
-Đây là mô hình minh họa, không phải cú pháp cấu hình RBAC mặc định của Backstage core. Schema role, mapping permission và cách gán Group phụ thuộc plugin RBAC hoặc hệ thống role management được chọn.
+This is an illustrative model, not the default RBAC configuration syntax of Backstage core. Role schemas, permission mappings, and Group assignment methods depend on the chosen RBAC plugin or role management system.
 
-### RBAC phù hợp khi nào?
+### When Is RBAC Suitable?
 
-- Tổ chức có nhóm chức năng tương đối ổn định.
-- Phần lớn quyền có thể mô tả bằng một số role dễ hiểu.
-- Cần quy trình cấp/thu hồi quyền có thể kiểm toán.
-- Người quản trị muốn thay đổi quyền mà không sửa logic policy cho từng endpoint.
+- The organization has relatively stable functional teams.
+- Most permissions can be described with a small set of understandable roles.
+- Auditable grant/revoke processes are needed.
+- Administrators want to adjust permissions without modifying policy code per endpoint.
 
-### Ưu điểm
+### Advantages
 
-- Dễ giải thích cho người dùng và quản trị viên.
-- Dễ review role và mapping user/group.
-- Có thể áp dụng nguyên tắc least privilege qua role nhỏ, tách nhiệm vụ.
-- Phù hợp khi quyền chủ yếu gắn với chức năng công việc.
+- Easy to explain to users and administrators.
+- Easy to review roles and user/group mappings.
+- Can enforce least privilege via small, duty-separated roles.
+- Fits well when permissions align primarily with job functions.
 
-### Hạn chế
+### Limitations
 
-- Role explosion: số lượng role tăng mạnh khi phải biểu diễn mọi tổ hợp owner, project, environment và action.
-- User có nhiều role có thể nhận quyền rộng ngoài dự kiến nếu cách hợp nhất role không được định nghĩa rõ.
-- Quyền theo từng resource như “chỉ sửa Component do team sở hữu” thường cần condition hoặc ABAC bổ sung.
-- Membership sai hoặc cũ trong Identity Provider/Catalog có thể cấp quyền sai cho cả nhóm.
+- Role explosion: the number of roles grows rapidly when representing every combination of owner, project, environment, and action.
+- Users holding multiple roles may receive unexpectedly broad permissions if role-merging semantics are not clearly defined.
+- Per-resource permissions like “edit only Components owned by my team” typically require conditions or supplementary ABAC.
+- Inaccurate or stale membership in the Identity Provider/Catalog can misgrant permissions to an entire group.
 
-## 5. RBAC trong hệ sinh thái Backstage
+## 5. RBAC in the Backstage Ecosystem
 
-Backstage Permission Framework là framework policy-agnostic. Để quản lý role bằng giao diện và cấu hình, có thể xem xét plugin cộng đồng **RBAC** trong Backstage Community Plugins.
+The Backstage Permission Framework is policy-agnostic. To manage roles via UI and configuration, consider the community **RBAC** plugin in Backstage Community Plugins.
 
-Package backend hiện được duy trì trong community plugins workspace:
+The backend package is currently maintained in the community plugins workspace:
 
 ```text
 @backstage-community/plugin-rbac-backend
 ```
 
-RBAC plugin tích hợp với Permission Framework và hỗ trợ quản lý role, policy mapping và conditional permission theo khả năng của plugin. Nó không phải một RBAC engine được bật tự động trong mọi Backstage installation. Cần cài package, đăng ký backend module, cấu hình policy administrators và xác định permission nào được plugin mục tiêu hỗ trợ.
+The RBAC plugin integrates with the Permission Framework and supports role management, policy mapping, and conditional permissions according to the plugin's capabilities. It is not an RBAC engine automatically enabled in every Backstage installation. You must install the package, register the backend module, configure policy administrators, and verify which permissions are supported by target plugins.
 
-Ví dụ new backend system, đăng ký RBAC backend:
+New backend system example registering the RBAC backend:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -155,26 +155,26 @@ backend.add(import('@backstage-community/plugin-rbac-backend'));
 backend.start();
 ```
 
-Khi dùng RBAC plugin, không đăng ký đồng thời allow-all policy module làm policy thực thi cuối cùng nếu mục tiêu là để RBAC kiểm soát quyết định. Hãy làm theo hướng dẫn cài đặt của đúng phiên bản community plugin.
+When using the RBAC plugin, do not simultaneously register the allow-all policy module as the active policy if the goal is for RBAC to control decisions. Follow the installation instructions for your exact version of the community plugin.
 
-RBAC plugin không tự làm cho mọi plugin bên thứ ba có authorization đầy đủ. Plugin cần khai báo permission và enforce chúng. Trước khi áp dụng, kiểm tra danh sách permission được plugin hỗ trợ, cách role được gán cho user/group và semantics khi một người có nhiều role.
+The RBAC plugin does not automatically make every third-party plugin fully authorized. Plugins must declare and enforce permissions. Before adopting it, check the list of permissions supported by plugins, how roles are assigned to users/groups, and semantics when one person holds multiple roles.
 
-Tham khảo [Backstage Community Plugins — RBAC](https://github.com/backstage/community-plugins/tree/main/workspaces/rbac).
+Reference [Backstage Community Plugins — RBAC](https://github.com/backstage/community-plugins/tree/main/workspaces/rbac).
 
-## 6. ABAC: phân quyền theo thuộc tính
+## 6. ABAC: Attribute-Based Access Control
 
-ABAC đánh giá quyết định dựa trên các thuộc tính liên quan tới request:
+ABAC evaluates decisions based on attributes associated with a request:
 
-- **Subject attributes:** user identity, Group membership, department, clearance hoặc employment status.
-- **Resource attributes:** owner, System, Domain, lifecycle, classification hoặc environment của resource.
-- **Action attributes:** read, update, delete, publish, deploy hoặc approve.
-- **Context attributes:** thời gian, network zone, mức độ rủi ro, ticket/change approval hoặc trạng thái hệ thống.
+- **Subject attributes:** user identity, Group membership, department, clearance, or employment status.
+- **Resource attributes:** owner, System, Domain, lifecycle, classification, or resource environment.
+- **Action attributes:** read, update, delete, publish, deploy, or approve.
+- **Context attributes:** time, network zone, risk level, ticket/change approval, or system state.
 
-Ví dụ chính sách:
+Example policy:
 
-> Developer được đọc Component trong Catalog. Chỉ thành viên Group sở hữu Component mới được sửa metadata. Chỉ Release Manager được triển khai vào production, và chỉ khi có change approval hợp lệ.
+> Developers may read Components in the Catalog. Only members of a Component's owning Group may edit metadata. Only Release Managers may deploy to production, and only with a valid change approval.
 
-Một biểu diễn logic đơn giản:
+Simple logical representation:
 
 ```text
 ALLOW update(component)
@@ -190,34 +190,34 @@ WHEN user.roles CONTAINS "release-manager"
  AND change.approval == "approved"
 ```
 
-Đây là pseudocode để giải thích thuộc tính; không phải policy language chạy trực tiếp trong Backstage.
+This is pseudocode to explain attributes; it is not an executable policy language inside Backstage.
 
-### ABAC phù hợp khi nào?
+### When Is ABAC Suitable?
 
-- Quyền phụ thuộc owner, namespace, System, environment hoặc classification.
-- Người dùng thuộc nhiều nhóm và resource có nhiều thuộc tính cần kết hợp.
-- Cần policy chi tiết mà không muốn tạo role cho mọi tổ hợp thuộc tính.
-- Quyết định phụ thuộc context hoặc trạng thái thay đổi theo thời gian.
+- Access depends on owner, namespace, System, environment, or classification.
+- Users belong to multiple groups and resources have multiple attributes to combine.
+- Fine-grained policies are needed without creating roles for every attribute combination.
+- Decisions depend on context or state that changes over time.
 
-### Ưu điểm
+### Advantages
 
-- Biểu diễn được quyền theo ngữ cảnh và resource cụ thể.
-- Giảm nhu cầu tạo hàng loạt role cho từng project/team/environment.
-- Phù hợp với ownership trong Software Catalog và quyền theo vòng đời service.
-- Có thể kết hợp thuộc tính từ nhiều nguồn như Catalog, identity directory và change management.
+- Expresses contextual and resource-specific permissions.
+- Reduces the need to proliferate roles per project/team/environment.
+- Aligns naturally with Software Catalog ownership and service lifecycle permissions.
+- Can combine attributes from multiple sources such as Catalog, identity directory, and change management.
 
-### Hạn chế
+### Limitations
 
-- Policy phức tạp khó giải thích và kiểm thử hơn RBAC.
-- Kết quả phụ thuộc chất lượng và độ mới của thuộc tính.
-- Cần xác định nguồn tin cậy cho owner, Group membership, environment và approval.
-- Có thể gây tải lớn nếu policy phải gọi nhiều hệ thống hoặc tải toàn bộ resource để đánh giá.
+- Complex policies are harder to explain and test than RBAC.
+- Outcomes depend on attribute quality and freshness.
+- Requires authoritative sources for owner, Group membership, environment, and approvals.
+- Can add heavy overhead if the policy must call many systems or load all resources to evaluate.
 
-## 7. Áp dụng ABAC bằng rules và conditional decisions trong Backstage
+## 7. Applying ABAC with Rules and Conditional Decisions in Backstage
 
-Backstage Permission Framework hỗ trợ resource rules và conditional decisions. Plugin sở hữu resource định nghĩa rule vì plugin hiểu schema và cách truy vấn dữ liệu của nó. Policy có thể kết hợp rule đó với thuộc tính của user để tạo điều kiện.
+Backstage Permission Framework supports resource rules and conditional decisions. The plugin owning a resource defines rules because it understands its schema and how to query its data. The policy can combine those rules with user attributes to construct conditions.
 
-Ví dụ: chỉ owner được đọc một Catalog entity. Catalog backend cung cấp condition liên quan tới ownership; policy lấy `ownershipEntityRefs` của user và trả conditional decision.
+For example, only owners may read a Catalog entity. The Catalog backend provides ownership-related conditions; the policy retrieves the user's `ownershipEntityRefs` and returns a conditional decision.
 
 ```ts
 import {
@@ -258,26 +258,26 @@ export class OwnershipPolicy implements PermissionPolicy {
 }
 ```
 
-Đây là ví dụ tập trung vào cách biểu đạt ownership; cần hoàn thiện policy cho từng permission khác, inject `UserInfoService` theo backend module tương ứng và kiểm tra API `alpha` đúng phiên bản Backstage đang dùng. Không dùng đoạn code này như policy production hoàn chỉnh nếu chưa có các nhánh allow/deny cho toàn bộ permission của ứng dụng.
+This example focuses on expressing ownership; a complete policy must handle other permissions, inject `UserInfoService` via the corresponding backend module, and verify `alpha` APIs against your Backstage version. Do not use this snippet as a complete production policy without adding allow/deny branches for all application permissions.
 
-### Vì sao conditional decision quan trọng?
+### Why Do Conditional Decisions Matter?
 
-Giả sử Catalog có hàng chục nghìn entity. Nếu policy phải tải tất cả entity về memory để tìm những entity có owner là user hiện tại, chi phí và nguy cơ rò rỉ tăng cao. Conditional decision cho phép policy trả điều kiện theo rule của Catalog; Catalog backend hiểu schema của entity và có thể chuyển condition thành truy vấn/filter phù hợp.
+Suppose the Catalog has tens of thousands of entities. If the policy had to load every entity into memory to find those owned by the current user, cost and leak risk would soar. Conditional decisions allow the policy to return conditions using Catalog rules; the Catalog backend knows the entity schema and can translate conditions into suitable queries/filters.
 
-Policy chỉ đưa ra điều kiện; plugin vẫn phải áp dụng condition đúng cách trước khi trả dữ liệu. Với plugin tự phát triển, cần định nghĩa resource reference, rule, condition exports và enforcement logic. Không tự coi mọi plugin đều hỗ trợ owner-based ABAC chỉ vì Catalog hỗ trợ.
+The policy only specifies conditions; the plugin must still apply conditions properly before returning data. For custom-built plugins, define resource references, rules, condition exports, and enforcement logic. Never assume every plugin supports owner-based ABAC just because Catalog does.
 
-## 8. External policy system: dùng policy engine tập trung
+## 8. External Policy System: Using a Centralized Policy Engine
 
-Khi tổ chức đã có một hệ thống policy tập trung hoặc yêu cầu quản trị vượt phạm vi Backstage, có thể tích hợp một **external Policy Decision Point (PDP)**. Backstage permission backend hoặc policy module đóng vai trò adapter/Policy Enforcement Point (PEP), gửi authorization request tới engine và chuyển kết quả về định dạng Permission Framework.
+When an organization already operates a centralized policy system or has governance requirements extending beyond Backstage, an **external Policy Decision Point (PDP)** can be integrated. The Backstage permission backend or policy module acts as an adapter / Policy Enforcement Point (PEP), sending authorization requests to the engine and translating results back into Permission Framework format.
 
-Một external policy system có thể là:
+An external policy system might be:
 
-- OPA (Open Policy Agent) với policy Rego.
-- Cedar hoặc một policy service dựa trên Cedar.
-- Hệ thống authorization doanh nghiệp do tổ chức tự vận hành.
-- Dịch vụ policy gắn với IAM, governance hoặc entitlement management.
+- OPA (Open Policy Agent) with Rego policies.
+- Cedar or a Cedar-based policy service.
+- An enterprise authorization system operated internally by the organization.
+- A policy service tied to IAM, governance, or entitlement management.
 
-Backstage core không tự cài sẵn một kết nối OPA/Cedar chung cho mọi tổ chức. Cần viết hoặc cài adapter phù hợp, ánh xạ identity, permission, resource attributes và decision format. Không chỉ khai báo URL engine là Backstage tự động chuyển sang dùng nó.
+Backstage core does not bundle a universal pre-built OPA/Cedar connector for every organization. You must write or install an appropriate adapter mapping identity, permissions, resource attributes, and decision formats. Simply configuring an engine URL does not automatically switch Backstage over to using it.
 
 ```mermaid
 flowchart LR
@@ -291,46 +291,46 @@ flowchart LR
     PL --> DATA[(Resource data)]
 ```
 
-### Ưu điểm
+### Advantages
 
-- Chính sách có thể được dùng chung giữa Backstage, API gateway, CI/CD và các ứng dụng khác.
-- Có thể tận dụng policy language, tooling, test, audit và governance đã được tổ chức chuẩn hóa.
-- Tách vòng đời policy khỏi vòng đời triển khai Backstage.
-- Phù hợp môi trường có nhiều ứng dụng cần quyết định quyền thống nhất.
+- Policies can be shared across Backstage, API gateways, CI/CD, and other applications.
+- Organizations can reuse standardized policy languages, tooling, tests, audits, and governance.
+- Decouples policy lifecycle from Backstage deployment lifecycle.
+- Suits environments with many applications needing unified access decisions.
 
-### Hạn chế
+### Limitations
 
-- Tăng thêm thành phần vận hành: availability, network, latency, scaling và version compatibility.
-- Cần adapter ánh xạ identity/attributes/permissions giữa hai hệ thống.
-- External engine có thể trả policy result mà Backstage plugin không thể enforce trực tiếp, đặc biệt khi cần filter resource list.
-- Phải định nghĩa hành vi khi engine timeout, unavailable hoặc trả response không hợp lệ.
-- Policy debugging phân tán giữa Backstage, adapter và engine.
+- Adds operational components: availability, network, latency, scaling, and version compatibility.
+- Requires an adapter mapping identity/attributes/permissions between the two systems.
+- The external engine may return policy results that Backstage plugins cannot enforce directly, especially when filtering resource lists.
+- Must define behavior when the engine times out, is unavailable, or returns an invalid response.
+- Policy debugging becomes distributed across Backstage, the adapter, and the engine.
 
-## 9. So sánh RBAC, ABAC và external policy system
+## 9. Comparing RBAC, ABAC, and External Policy Systems
 
-| Tiêu chí | RBAC | ABAC | External policy system |
+| Criterion | RBAC | ABAC | External policy system |
 | --- | --- | --- | --- |
-| Đơn vị quyết định | Role và permission mapping | Thuộc tính subject/resource/action/context | Policy được quản lý ngoài Backstage |
-| Độ dễ hiểu | Cao khi số role nhỏ | Trung bình đến thấp nếu rule phức tạp | Phụ thuộc policy language và tooling |
-| Quyền theo owner/resource | Cần condition hoặc role theo phạm vi | Tự nhiên, phù hợp | Có thể biểu diễn nếu engine nhận đủ attributes |
-| Quyền theo environment/context | Có thể làm role riêng nhưng dễ tăng số role | Phù hợp | Phù hợp nếu external engine hỗ trợ |
-| Quản trị | Role admin và membership | Data/policy owner và attribute governance | Policy platform team và engine operations |
-| Hiệu năng | Thường dễ cache theo role/mapping | Phụ thuộc số thuộc tính và cách đánh giá | Thêm network hop và latency |
-| Audit | Dễ audit gán role | Cần giải thích rule/attribute dẫn tới quyết định | Có thể tập trung audit nếu engine hỗ trợ |
-| Rủi ro nổi bật | Role explosion, stale membership | Attribute sai/cũ, policy khó kiểm thử | Engine outage, mapping lỗi, adapter/enforcement sai |
-| Phù hợp | Tổ chức vừa, quyền theo chức năng | Ownership/resource/context-driven access | Tổ chức có authorization platform dùng chung |
+| Decision unit | Roles and permission mappings | Subject/resource/action/context attributes | Policies managed outside Backstage |
+| Understandability | High when role count is small | Medium to low if rules grow complex | Depends on policy language and tooling |
+| Owner/resource permissions | Needs conditions or scoped roles | Natural, well-suited | Expressible if engine receives sufficient attributes |
+| Environment/context permissions | Possible via separate roles, but increases role count | Well-suited | Well-suited if external engine supports it |
+| Governance | Role admins and memberships | Data/policy owners and attribute governance | Policy platform team and engine operations |
+| Performance | Usually easy to cache by role/mapping | Depends on attribute count and evaluation strategy | Adds network hop and latency |
+| Auditability | Easy to audit role assignments | Requires explaining rules/attributes leading to decision | Centralizable audit if engine supports it |
+| Key risks | Role explosion, stale membership | Wrong/stale attributes, harder-to-test policies | Engine outage, mapping bugs, adapter/enforcement mismatch |
+| Best fit | Mid-sized orgs, function-based access | Ownership/resource/context-driven access | Orgs with a shared authorization platform |
 
-Không có lựa chọn thắng trong mọi tình huống. Một tổ chức nhỏ có thể bắt đầu với RBAC đơn giản và một số ownership conditions; một tổ chức có nhiều ứng dụng và yêu cầu audit tập trung có thể cần external PDP; một portal với quyền chủ yếu theo Catalog ownership có thể dùng ABAC/conditional rules trong Backstage mà không cần thêm engine ngoài.
+There is no single winner for every situation. A small organization may start with simple RBAC plus a few ownership conditions; an organization with many applications and centralized audit requirements may need an external PDP; a portal whose access centers on Catalog ownership can use ABAC/conditional rules inside Backstage without adding an external engine.
 
-## 10. Mô hình kết hợp: RBAC làm nền, ABAC làm điều kiện
+## 10. Hybrid Model: RBAC as Foundation, ABAC for Conditions
 
-Trong nhiều developer portal, mô hình kết hợp dễ quản trị hơn việc cố dùng một cơ chế cho mọi quyền:
+In many developer portals, a hybrid model is easier to govern than forcing one mechanism for every permission:
 
-- RBAC quyết định **nhóm chức năng nào được thực hiện loại hành động nào**.
-- ABAC/conditions quyết định **hành động đó được thực hiện trên resource cụ thể nào**.
-- External policy engine được dùng khi cần chia sẻ quyết định giữa nhiều ứng dụng hoặc enforce governance ở cấp doanh nghiệp.
+- RBAC determines **which functional group can perform which type of action**.
+- ABAC/conditions determine **on which specific resource that action can be performed**.
+- An external policy engine is used when sharing decisions across multiple apps or enforcing enterprise-wide governance.
 
-Ví dụ quyền sửa Component:
+Example Component edit permission:
 
 ```text
 Step 1 — RBAC:
@@ -346,7 +346,7 @@ Result:
   ALLOW only when all required conditions pass
 ```
 
-Ví dụ quyền deploy:
+Example deploy permission:
 
 ```text
 RBAC:
@@ -360,45 +360,45 @@ External policy (optional):
   change ticket is approved and deployment window is open
 ```
 
-Trong thiết kế thật, hãy xác định rõ semantics kết hợp điều kiện là **AND** hay **OR**. Ví dụ, nếu user thuộc hai role và mỗi role mang một condition, RBAC plugin có thể hợp nhất điều kiện theo semantics riêng của plugin; không giả định các điều kiện luôn được nối AND. Kiểm tra tài liệu và test của plugin đang dùng.
+In real designs, explicitly define whether condition combination semantics are **AND** or **OR**. For example, if a user belongs to two roles and each role carries a condition, an RBAC plugin may merge conditions using plugin-specific semantics; do not assume conditions are always ANDed. Verify documentation and tests of the plugin in use.
 
-## 11. Quyết định dùng policy engine bên ngoài hay policy nội bộ
+## 11. Deciding Between an External Policy Engine and an Internal Policy
 
-External policy engine phù hợp khi có ít nhất một nhu cầu rõ ràng:
+An external policy engine makes sense when at least one clear need exists:
 
-- Nhiều ứng dụng ngoài Backstage cần cùng một bộ policy.
-- Chính sách do một nhóm governance/security quản lý độc lập với nhóm portal.
-- Có yêu cầu audit, versioning, approval, policy test và rollout tập trung.
-- Cần kết hợp thuộc tính từ IAM, CMDB, ticket/change management hoặc risk engine.
-- Tổ chức đã có nền tảng policy được vận hành ổn định.
+- Multiple applications outside Backstage need the same policy set.
+- Policies are managed by a governance/security team independent of the portal team.
+- Centralized auditing, versioning, approvals, policy testing, and rollout are required.
+- Attributes must be combined from IAM, CMDB, ticket/change management, or risk engines.
+- The organization already operates a mature policy platform.
 
-Nếu chỉ cần kiểm soát vài hành động trong Catalog và Scaffolder, custom `PermissionPolicy` hoặc RBAC plugin có thể đơn giản hơn. Một engine mới tạo thêm dependency vận hành; nếu không có nhu cầu chia sẻ hoặc governance cụ thể, chi phí đó có thể lớn hơn lợi ích.
+If you only need to control a few actions in Catalog and Scaffolder, a custom `PermissionPolicy` or the RBAC plugin can be simpler. A new engine introduces operational dependencies; without clear sharing or governance needs, that cost may outweigh the benefits.
 
-### Các câu hỏi kiến trúc
+### Architecture Questions
 
-| Câu hỏi | Tác động tới quyết định |
+| Question | Impact on decision |
 | --- | --- |
-| Có bao nhiêu ứng dụng cần cùng policy? | Một app có thể dùng policy nội bộ; nhiều app nghiêng về external PDP |
-| Quyền có phụ thuộc owner và metadata resource? | Cần ABAC/conditional rules hoặc external engine nhận resource attributes |
-| Ai là người thay đổi policy? | Platform team, security team hay delegated role admins |
-| Policy cần hoạt động khi engine ngoài unavailable? | Phải định nghĩa fail-closed và khả năng degraded mode |
-| Có cần explain/audit lý do deny? | Chọn engine/adapter có decision trace an toàn |
-| Plugin đã hỗ trợ permission chưa? | Nếu chưa, phải tích hợp enforcement trước khi policy có hiệu lực |
-| Có thể đồng bộ Group/attributes đáng tin cậy không? | Attribute quality quyết định chất lượng ABAC/RBAC |
+| How many apps need the same policy? | One app can use an internal policy; many apps favor an external PDP |
+| Do permissions depend on owner and resource metadata? | Requires ABAC/conditional rules or an external engine receiving resource attributes |
+| Who changes policies? | Platform team, security team, or delegated role admins |
+| How should policies behave when the external engine is unavailable? | Must define fail-closed and degraded-mode behavior |
+| Is explain/audit for deny reasons required? | Choose an engine/adapter with safe decision tracing |
+| Do plugins already support permissions? | If not, enforcement must be integrated before policies take effect |
+| Can Groups/attributes be synced reliably? | Attribute quality determines ABAC/RBAC quality |
 
-## 12. Thiết kế adapter cho external PDP
+## 12. Designing an Adapter for an External PDP
 
-Khi tích hợp OPA hoặc engine khác, adapter của Backstage nên thực hiện các bước:
+When integrating OPA or another engine, the Backstage adapter should perform these steps:
 
-1. Nhận `PolicyQuery` và user identity từ Permission Framework.
-2. Chuẩn hóa subject thành entity reference và các ownership/group attributes đã được xác minh.
-3. Ánh xạ permission thành action ổn định, ví dụ `catalog.entity.read`, `scaffolder.task.create`.
-4. Lấy resource attributes cần thiết từ plugin/resource API theo nguyên tắc tối thiểu.
-5. Gửi request có xác thực tới PDP qua network nội bộ/TLS.
-6. Chuyển `permit` thành `ALLOW`, `deny` thành `DENY`, và kết quả điều kiện thành conditional decision tương thích với rule của plugin.
-7. Ghi decision metadata an toàn để audit, không ghi token hoặc dữ liệu nhạy cảm.
+1. Receive `PolicyQuery` and user identity from the Permission Framework.
+2. Normalize the subject into a verified entity reference and verified ownership/group attributes.
+3. Map permissions to stable actions, e.g., `catalog.entity.read`, `scaffolder.task.create`.
+4. Fetch needed resource attributes from plugin/resource APIs following least-privilege principles.
+5. Send authenticated requests to the PDP over internal network/TLS.
+6. Translate `permit` to `ALLOW`, `deny` to `DENY`, and conditional results into conditional decisions compatible with the plugin's rules.
+7. Log safe decision metadata for auditing without logging tokens or sensitive data.
 
-Pseudocode adapter:
+Adapter pseudocode:
 
 ```ts
 class ExternalPdpPolicy implements PermissionPolicy {
@@ -424,106 +424,106 @@ class ExternalPdpPolicy implements PermissionPolicy {
 }
 ```
 
-Đây là pseudocode minh họa, không phải implementation có thể biên dịch trực tiếp: `resolveVerifiedSubject`, `mapResourceAttributes` và `PolicyDecisionClient` cần được triển khai theo engine, plugin và schema thực tế. Ví dụ chỉ ánh xạ permit/deny; nếu cần ABAC filter trên danh sách resource, adapter phải chuyển kết quả sang condition/rule tương thích hoặc thiết kế API truy vấn từng resource. Không thể trả một chuỗi điều kiện tùy ý rồi giả định plugin Backstage tự hiểu.
+This is illustrative pseudocode, not directly compilable implementation: `resolveVerifiedSubject`, `mapResourceAttributes`, and `PolicyDecisionClient` must be implemented for your actual engine, plugins, and schemas. The example only maps permit/deny; if ABAC filtering on resource lists is needed, the adapter must translate results into compatible conditions/rules or design per-resource query APIs. You cannot return an arbitrary condition string and assume Backstage plugins will understand it.
 
-### Fail-closed và availability
+### Fail-Closed and Availability
 
-Nếu PDP không phản hồi, timeout hoặc trả payload không hợp lệ, hành vi an toàn mặc định cho thao tác nhạy cảm là **deny**. Không chuyển sang allow-all để giữ portal hoạt động. Có thể phân loại endpoint đọc công khai với thao tác ghi/triển khai, nhưng mọi ngoại lệ cần được thiết kế và kiểm thử rõ.
+If the PDP fails to respond, times out, or returns an invalid payload, the safe default behavior for sensitive operations is **deny**. Never fail open to allow-all just to keep the portal running. Public read endpoints can be classified separately from write/deployment operations, but every exception must be explicitly designed and tested.
 
-Giảm rủi ro vận hành bằng:
+Reduce operational risk by:
 
-- Timeout ngắn và retry có giới hạn; tránh retry vô hạn trong request người dùng.
-- Circuit breaker và health monitoring cho PDP.
-- Cache decision chỉ khi hiểu rõ TTL, policy version, identity changes và resource changes.
-- Không cache kết quả allow lâu hơn vòng đời quyền hoặc thay đổi owner.
-- Log decision ID, policy version, subject reference đã chuẩn hóa và permission name; hạn chế lưu attributes nhạy cảm.
-- Đảm bảo PDP không thể bị gọi với URL tùy ý hoặc credential do user kiểm soát.
+- Short timeouts and bounded retries; avoid unbounded retries inside user requests.
+- Circuit breakers and health monitoring for the PDP.
+- Caching decisions only when TTL, policy versions, identity changes, and resource changes are well understood.
+- Never caching `allow` results longer than permission lifecycles or ownership changes.
+- Logging decision ID, policy version, normalized subject reference, and permission name; avoid storing sensitive attributes.
+- Ensuring the PDP cannot be invoked with arbitrary URLs or user-controlled credentials.
 
-## 13. Identity và dữ liệu thuộc tính quyết định chất lượng policy
+## 13. Identity and Attribute Data Determine Policy Quality
 
-RBAC và ABAC đều phụ thuộc identity. Nếu sign-in resolver ánh xạ user sai hoặc Group membership cũ, policy có thể cấp quyền sai dù logic code đúng.
+Both RBAC and ABAC depend on identity. If the sign-in resolver maps users incorrectly or Group memberships are stale, policies can grant wrong access even when code logic is flawless.
 
-Backstage identity có thể cung cấp:
+Backstage identity can provide:
 
-- `userEntityRef`: entity reference của người dùng đã đăng nhập.
-- `ownershipEntityRefs`: User và các Group mà user thuộc về theo identity resolver.
+- `userEntityRef`: entity reference of the signed-in user.
+- `ownershipEntityRefs`: the User and Groups the user belongs to per the identity resolver.
 
-Resource attributes có thể lấy từ Catalog, chẳng hạn `spec.owner`, `spec.system`, `metadata.namespace`, `metadata.tags` hoặc lifecycle. Context có thể đến từ deployment target, change ticket hoặc thông tin môi trường được backend xác minh.
+Resource attributes can come from the Catalog, such as `spec.owner`, `spec.system`, `metadata.namespace`, `metadata.tags`, or lifecycle. Context can come from deployment targets, change tickets, or backend-verified environment details.
 
-Các nguyên tắc:
+Principles:
 
-- Chọn nguồn chuẩn cho User/Group và đồng bộ membership theo SLA.
-- Không tin thuộc tính do frontend gửi lên nếu backend có thể tra cứu từ nguồn đáng tin cậy.
-- Không dùng display name làm khóa; dùng entity reference ổn định.
-- Kiểm tra owner reference có thể phân giải tới Group/User thật.
-- Khi user rời nhóm hoặc service đổi owner, cập nhật dữ liệu và invalidation/cache theo thời gian phù hợp.
-- Không dùng `metadata.tags` do người dùng tự sửa làm thuộc tính bảo mật nếu không có governance/review.
+- Choose a canonical source for Users/Groups and sync membership within SLA.
+- Never trust attributes sent from the frontend when the backend can look them up from a trusted source.
+- Never use display names as keys; use stable entity references.
+- Verify owner references resolve to real Groups/Users.
+- When a user leaves a group or a service changes owner, update data and invalidate caches promptly.
+- Do not use user-editable `metadata.tags` as security attributes without governance/review.
 
-## 14. Kiểm thử và quản trị policy
+## 14. Testing and Governing Policies
 
-Một policy tốt cần được kiểm thử như code nghiệp vụ quan trọng. Bộ test tối thiểu nên có:
+A good policy must be tested like critical business code. Minimum test suite should cover:
 
-| Trường hợp | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| User có role và resource đúng owner | Allow |
-| User có role nhưng không phải owner | Deny hoặc conditional filter loại resource |
-| User không có role | Deny |
-| Group membership bị thiếu/cũ | Không cấp quyền dựa trên membership không xác minh |
-| Resource không có owner | Deny hoặc xử lý theo ngoại lệ được phê duyệt |
-| Policy engine timeout | Fail closed cho thao tác nhạy cảm |
-| Permission không được policy nhận diện | Deny mặc định hoặc hành vi đã định nghĩa rõ |
-| User có nhiều role | Kết quả hợp nhất đúng semantics và không vượt quyền |
-| Owner thay đổi | Quyền cũ bị thu hồi theo SLA |
-| Direct backend API request | Enforcement giống như khi gọi từ UI |
+| User has role and resource has matching owner | Allow |
+| User has role but is not the owner | Deny or conditional filter excludes resource |
+| User lacks role | Deny |
+| Group membership is missing/stale | Do not grant access based on unverified membership |
+| Resource has no owner | Deny or handle via approved exception |
+| Policy engine timeout | Fail closed for sensitive operations |
+| Permission unrecognized by policy | Default deny or explicitly defined behavior |
+| User holds multiple roles | Merged result respects semantics without privilege escalation |
+| Owner changes | Old permissions revoked within SLA |
+| Direct backend API request | Enforcement identical to UI calls |
 
-Ngoài unit test policy, cần integration test cho permission backend và plugin enforcement. Kiểm tra cả basic permission lẫn resource permission/conditional decision. Frontend `RequirePermission` hoặc UI hiding không thay thế backend test.
+Beyond policy unit tests, write integration tests covering the permission backend and plugin enforcement. Test both basic permissions and resource permissions / conditional decisions. Frontend `RequirePermission` or UI hiding does not replace backend tests.
 
-### Quản trị thay đổi
+### Change Governance
 
-- Policy thay đổi cần review bởi data owner/security/platform theo phạm vi tác động.
-- Lưu version policy, test result và lý do thay đổi.
-- Có quy trình rollback và khôi phục quyền khi cấu hình sai.
-- Định kỳ rà soát role không còn dùng, thành viên không còn thuộc nhóm và quyền đặc biệt.
-- Theo dõi tỷ lệ deny, policy evaluation latency, PDP error và các request bị từ chối bất thường.
-- Không log access token, private data hoặc toàn bộ resource payload để giải thích quyết định.
+- Policy changes require review by data owners/security/platform according to blast radius.
+- Record policy versions, test results, and change rationale.
+- Maintain rollback procedures to restore permissions after misconfiguration.
+- Periodically review unused roles, departed group members, and privileged grants.
+- Monitor deny rates, policy evaluation latency, PDP errors, and unusual rejected requests.
+- Never log access tokens, private data, or full resource payloads to explain decisions.
 
-## 15. Lộ trình triển khai theo mức độ trưởng thành
+## 15. Maturity-Based Rollout Roadmap
 
-Một lộ trình thực tế có thể đi từ đơn giản tới phức tạp:
+A practical rollout can progress from simple to advanced:
 
-**Giai đoạn 1 — Permission inventory:** liệt kê hành động, resource, endpoint và plugin; bật Permission Framework và đảm bảo plugin thực thi permission. Không mặc định mọi backend endpoint đã được bảo vệ.
+**Phase 1 — Permission inventory:** list actions, resources, endpoints, and plugins; enable the Permission Framework and ensure plugins enforce permissions. Never assume all backend endpoints are already protected.
 
-**Giai đoạn 2 — RBAC nền tảng:** tạo một số role chức năng nhỏ như developer, service-owner, platform-engineer và portal-admin. Đồng bộ membership từ Group đáng tin cậy, kiểm tra role assignment và audit.
+**Phase 2 — Baseline RBAC:** create a small set of functional roles such as `developer`, `service-owner`, `platform-engineer`, and `portal-admin`. Sync membership from trusted Groups, test role assignments, and audit.
 
-**Giai đoạn 3 — ABAC theo resource:** bổ sung conditions cho owner, System, lifecycle và environment. Dùng conditional decisions/rules do plugin sở hữu để lọc resource hiệu quả.
+**Phase 3 — Resource-based ABAC:** add conditions for owner, System, lifecycle, and environment. Use plugin-owned conditional decisions/rules to filter resources efficiently.
 
-**Giai đoạn 4 — External PDP khi có nhu cầu:** tích hợp engine tập trung nếu nhiều ứng dụng cần cùng policy hoặc governance đòi hỏi. Xây adapter, timeout/fail-closed, decision audit và test đồng bộ.
+**Phase 4 — External PDP when needed:** integrate a centralized engine if multiple applications need shared policies or governance requires it. Build the adapter, timeouts/fail-closed behavior, decision auditing, and sync tests.
 
-**Giai đoạn 5 — Continuous governance:** rà soát quyền định kỳ, đo policy quality, xử lý stale attributes, kiểm tra thay đổi owner và kiểm toán quyền đặc biệt.
+**Phase 5 — Continuous governance:** review access periodically, measure policy quality, handle stale attributes, verify ownership changes, and audit privileged permissions.
 
-Không cần triển khai external policy engine ngay từ đầu. Hãy chỉ thêm thành phần khi có yêu cầu vận hành hoặc governance đủ rõ để biện minh cho chi phí.
+Do not deploy an external policy engine from day one. Add components only when operational or governance requirements clearly justify the cost.
 
-## 16. Checklist và tiêu chí hoàn thành
+## 16. Checklist and Completion Criteria
 
-Trước khi chọn và triển khai authorization model cho Backstage, hãy xác nhận:
+Before selecting and deploying an authorization model for Backstage, confirm:
 
-- [ ] Đã lập danh sách permission theo hành động và resource, bao gồm các endpoint backend.
-- [ ] Plugin thực sự enforce permission; không chỉ ẩn nút trên frontend.
-- [ ] RBAC role được định nghĩa theo chức năng, có owner, quy trình cấp/thu hồi và review định kỳ.
-- [ ] Đã đánh giá nguy cơ role explosion và semantics khi user có nhiều role.
-- [ ] ABAC chỉ sử dụng attributes từ nguồn đáng tin cậy, có schema và freshness rõ ràng.
-- [ ] Resource rules/conditional decisions được plugin hỗ trợ và áp dụng hiệu quả trên dữ liệu.
-- [ ] Đã xác định source of truth cho User, Group, owner, System và environment.
-- [ ] External PDP chỉ được chọn khi có nhu cầu policy dùng chung hoặc governance tập trung rõ ràng.
-- [ ] Adapter external engine ánh xạ subject/action/resource chính xác và xử lý permit/deny/conditional tương thích.
-- [ ] PDP timeout/unavailable/invalid response có fail-closed behavior cho thao tác nhạy cảm.
-- [ ] Có unit/integration tests cho allow, deny, conditional, stale attributes, multiple roles và direct API access.
-- [ ] Có audit, policy versioning, monitoring, rollback và quy trình review.
-- [ ] Đã kiểm tra quyền nhạy cảm của Catalog, Scaffolder, SCM, CI/CD và cloud integrations.
+- [ ] Permissions are inventoried by action and resource, including backend endpoints.
+- [ ] Plugins actually enforce permissions; buttons are not merely hidden on the frontend.
+- [ ] RBAC roles are defined by function, with owners, grant/revoke processes, and periodic reviews.
+- [ ] Risks of role explosion and multi-role combination semantics are evaluated.
+- [ ] ABAC uses only attributes from trusted sources with clear schemas and freshness.
+- [ ] Resource rules/conditional decisions are supported by plugins and applied efficiently to data.
+- [ ] Sources of truth for User, Group, owner, System, and environment are established.
+- [ ] An external PDP is chosen only when shared policies or centralized governance are clearly needed.
+- [ ] External engine adapters map subject/action/resource accurately and handle permit/deny/conditional compatibly.
+- [ ] PDP timeout/unavailable/invalid responses fail closed for sensitive operations.
+- [ ] Unit/integration tests cover allow, deny, conditional, stale attributes, multiple roles, and direct API access.
+- [ ] Auditing, policy versioning, monitoring, rollback, and review processes are in place.
+- [ ] Sensitive permissions across Catalog, Scaffolder, SCM, CI/CD, and cloud integrations are verified.
 
-Người học hoàn thành chủ đề **Phân quyền — Đánh giá lựa chọn RBAC, ABAC hoặc hệ thống policy bên ngoài** khi có thể giải thích Permission Framework của Backstage, so sánh ưu/nhược điểm của ba lựa chọn, thiết kế mô hình kết hợp RBAC và ABAC theo ownership/resource, và xác định khi nào cần external PDP. Mục tiêu là bảo vệ các luồng tự phục vụ của **DEVOPS_BACKSTAGE** theo nguyên tắc least privilege, có thể kiểm thử và kiểm toán.
+Learners complete the topic **Authorization — Evaluating RBAC, ABAC, or External Policy Systems** when they can explain Backstage's Permission Framework, compare the pros and cons of the three options, design a combined RBAC and ABAC model based on ownership/resources, and determine when an external PDP is warranted. The goal is protecting **DEVOPS_BACKSTAGE** self-service flows under the principle of least privilege, in a testable and auditable way.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage Permissions — Overview](https://backstage.io/docs/permissions/overview/)
 - [Backstage Permissions — Concepts](https://backstage.io/docs/permissions/concepts/)

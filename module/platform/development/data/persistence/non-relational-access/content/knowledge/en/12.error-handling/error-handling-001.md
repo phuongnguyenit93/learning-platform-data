@@ -1,122 +1,122 @@
-# Phân loại lỗi xác thực, cấu hình, kết nối, timeout và dữ liệu không hợp lệ
+# Classifying Authentication, Configuration, Connectivity, Timeout, and Invalid Data Errors
 
-Ứng dụng Java gọi một lệnh đọc MongoDB và nhận exception. Nếu thông báo là “không kết nối được”, nhóm phát triển có thể vội thêm retry; nhưng nguyên nhân thật có thể là mật khẩu sai, chứng chỉ TLS không được tin cậy, hostname không định tuyến tới replica, pool kết nối đã cạn hoặc dữ liệu BSON không giải mã được. Mỗi trường hợp có **chủ sở hữu xử lý, biện pháp khắc phục và mức an toàn khi thử lại khác nhau**.
+A Java application issues a MongoDB read command and receives an exception. If the message says "cannot connect," the development team might rush to add retries; however, the actual root cause could be a wrong password, an untrusted TLS certificate, a hostname that does not route to a replica, an exhausted connection pool, or BSON data that cannot be decoded. Each case has **a different owner, remediation, and retry safety level**.
 
-Bài học thuộc chương **Xử lý lỗi** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, nơi ứng dụng Java truy cập các mô hình NoSQL document (MongoDB), key–value (Redis), wide-column (Cassandra) và graph (Neo4j). Mục tiêu là xây dựng cách **phân loại nguyên nhân**, không chỉ bắt ngoại lệ, để hệ thống có thể khôi phục hợp lý, giữ tính đúng đắn khi ghi và cung cấp tín hiệu vận hành hữu ích.
+This lesson belongs to the **Error Handling** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, where Java applications access NoSQL document (MongoDB), key–value (Redis), wide-column (Cassandra), and graph (Neo4j) models. The goal is to build a **root-cause classification** approach—rather than merely catching exceptions—so the system can recover appropriately, preserve write correctness, and emit useful operational signals.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt lỗi **xác thực**, **phân quyền**, **cấu hình**, **kết nối**, **timeout** và **dữ liệu không hợp lệ**, kể cả khi nhiều nhóm dùng chung một exception bề ngoài.
-- Xác định một lỗi xảy ra ở bước nạp cấu hình, khởi tạo driver, thiết lập đường truyền, xác thực, thực thi truy vấn hay giải mã kết quả.
-- Thiết kế lớp lỗi trung gian trong Java mà không làm rò exception/secret của driver sang domain và API.
-- Phân biệt **lệnh ghi bị từ chối**, **điều kiện nghiệp vụ không đạt** và **kết quả ghi không xác định**; đặt retry theo deadline và idempotency.
-- Xây dựng log/metric, checklist chẩn đoán và integration test cho cả bốn hệ NoSQL.
+- Distinguish **authentication**, **authorization**, **configuration**, **connectivity**, **timeout**, and **invalid data** errors, even when multiple categories share a surface-level exception.
+- Identify whether an error occurred during configuration loading, driver initialization, transport establishment, authentication, query execution, or result decoding.
+- Design an intermediate error layer in Java without leaking driver exceptions or secrets into the domain and API.
+- Distinguish **rejected write commands**, **unmet business preconditions**, and **unknown write outcomes**; configure retries according to deadlines and idempotency.
+- Build logs/metrics, diagnostic checklists, and integration tests across all four NoSQL systems.
 
-## 1. Taxonomy lỗi: nhóm theo nguyên nhân và hành động
+## 1. Error Taxonomy: Grouping by Cause and Action
 
-| Nhóm | Dấu hiệu thường gặp | Bản chất | Nên xử lý |
+| Category | Common Symptoms | Nature | Recommended Handling |
 | --- | --- | --- | --- |
-| **Authentication** (xác thực kết nối) | Credential sai/hết hạn, cơ chế auth không tương thích | Driver không chứng minh được danh tính với database | Kiểm tra secret, auth mechanism, credential rotation; **không retry vô hạn** |
-| **Authorization** (phân quyền database) | Tài khoản đăng nhập được nhưng bị từ chối đọc/ghi/DDL | Danh tính hợp lệ nhưng thiếu quyền cho tài nguyên/thao tác | Kiểm tra role, database/keyspace/collection và quyền tối thiểu |
-| **Configuration** (cấu hình) | Thiếu URI, sai port, sai local DC, database chưa chọn, thông số không hợp lệ | Ứng dụng/hạ tầng được cấu hình không đúng hợp đồng | Fail fast, validate trước khi nhận tải, sửa deployment/config |
-| **Connectivity** (kết nối/định tuyến) | DNS không phân giải, connection refused/reset, không đến được node | Chưa thiết lập hoặc đã mất kênh giao tiếp phù hợp | Kiểm tra DNS, network policy, TLS, routing, node health, pool |
-| **Timeout** (quá hạn chờ) | Hết hạn chọn server, lấy connection, thực thi hoặc chờ response | Một bước không hoàn thành trong deadline quan sát được | Xác định **pha timeout**, tải và khả năng lệnh đã được áp dụng |
-| **Invalid input/data** (dữ liệu không hợp lệ) | Sai kiểu, thiếu field bắt buộc, enum lạ, vi phạm schema, codec không đọc được | Dữ liệu yêu cầu hoặc dữ liệu đã lưu không đáp ứng hợp đồng | Validation, migration/repair, kiểm tra serialization, không retry như lỗi mạng |
-| **Business precondition/conflict** | `matchedCount=0`, LWT `[applied]=false`, version mismatch | Database thực thi điều kiện nhưng **không áp dụng cập nhật** | Trả kết quả nghiệp vụ, đọc lại khi cần, không báo outage |
-| **Unknown write outcome** | Timeout/reset sau khi gửi request ghi, commit response bị mất | Client chưa biết lệnh đã commit chưa | Tra cứu operation ID/trạng thái nguồn, retry idempotent, đối soát |
+| **Authentication** (connection auth) | Wrong/expired credentials, incompatible auth mechanism | Driver cannot prove its identity to the database | Check secrets, auth mechanism, credential rotation; **do not retry infinitely** |
+| **Authorization** (database permissions) | Account logs in successfully but is denied read/write/DDL | Valid identity lacking permissions for the resource/operation | Check roles, database/keyspace/collection, and least-privilege permissions |
+| **Configuration** | Missing URI, wrong port, wrong local DC, unselected database, invalid parameters | Application/infrastructure configured against the wrong contract | Fail fast, validate before serving traffic, fix deployment/config |
+| **Connectivity** (connection/routing) | Unresolved DNS, connection refused/reset, node unreachable | Suitable communication channel not established or lost | Check DNS, network policy, TLS, routing, node health, pool |
+| **Timeout** | Expired wait for server selection, connection acquisition, execution, or response | A step did not complete within the observable deadline | Identify the **timeout phase**, load, and whether the command may have been applied |
+| **Invalid input/data** | Wrong type, missing required field, unknown enum, schema violation, unreadable codec | Request data or stored data violates the contract | Validation, migration/repair, serialization check; do not retry like network errors |
+| **Business precondition/conflict** | `matchedCount=0`, LWT `[applied]=false`, version mismatch | Database evaluated the condition and **did not apply the update** | Return business result, re-read if needed; do not report an outage |
+| **Unknown write outcome** | Timeout/reset after sending write request, lost commit response | Client does not know whether the command committed | Look up operation ID/source state, idempotent retry, reconcile |
 
-**Chú ý:** một triệu chứng có thể nằm ở nhiều nhóm. Ví dụ TLS handshake thất bại là vấn đề **kết nối bảo mật hoặc cấu hình chứng chỉ**, không nhất thiết là sai password. “No host available” trong Cassandra có thể là lỗi discovery, TLS, auth hoặc node không phục vụ. Phân loại cần dựa trên **chuỗi nguyên nhân và ngữ cảnh thao tác**, không chỉ một câu trong message.
+**Note:** A single symptom can span multiple categories. For example, a failed TLS handshake is a **secure connectivity or certificate configuration** issue, not necessarily a wrong password. "No host available" in Cassandra may be caused by discovery, TLS, auth, or an unavailable node. Classification must rely on **the causal chain and operation context**, not a single phrase in an exception message.
 
-### Năm câu hỏi phải trả lời khi xảy ra lỗi
+### Five Questions to Answer When an Error Occurs
 
-1. **Thao tác nào?** Đọc một key, ghi có điều kiện, quét partition, mở transaction hay giải mã DTO?
-2. **Lỗi ở pha nào?** Startup/config, DNS/connect, authentication, pool wait, server execution hay response decoding?
-3. **Request đã đến server chưa?** Nếu không biết mà đang ghi, outcome có thể mơ hồ.
-4. **Có thể retry an toàn không?** Đọc thuần túy thường dễ retry hơn `INCR`, thanh toán hoặc side effect ngoài database.
-5. **Ai có thể khắc phục?** Người dùng sửa input, nhóm phát triển sửa mapping, vận hành sửa secret/network hay hệ thống tự phục hồi nhờ failover?
+1. **Which operation?** Reading a key, conditional write, partition scan, opening a transaction, or decoding a DTO?
+2. **At which phase did it fail?** Startup/config, DNS/connect, authentication, pool wait, server execution, or response decoding?
+3. **Did the request reach the server?** If unknown during a write, the outcome may be ambiguous.
+4. **Can it be safely retried?** Pure reads are typically easier to retry than `INCR`, payments, or external side effects outside the database.
+5. **Who can fix it?** The user fixing input, developers fixing mapping, operations fixing secrets/networking, or the system self-healing via failover?
 
-Nhờ phân loại đúng, telemetry có thể phân biệt “người dùng gửi dữ liệu sai” với “database đang không sẵn sàng”, tránh tăng retry làm tệ hơn một cluster quá tải.
+Proper classification allows telemetry to separate "users sending bad data" from "the database is unavailable," avoiding extra retries that worsen an overloaded cluster.
 
-## 2. Xác định lỗi theo từng pha truy cập dữ liệu
+## 2. Identifying Errors Across Data Access Phases
 
-Một truy vấn Java thường đi qua nhiều ranh giới:
+A Java query typically crosses multiple boundaries:
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Validate input và quyền ứng dụng]
-    B --> C[Nạp cấu hình database]
-    C --> D[Khởi tạo client và chọn endpoint]
-    D --> E[DNS / TCP / TLS / xác thực]
-    E --> F[Chờ pool / session / route]
-    F --> G[Gửi command hoặc query]
-    G --> H[Server xử lý / replicate / commit]
-    H --> I[Nhận response]
-    I --> J[Decode và map dữ liệu]
-    J --> K[Trả kết quả nghiệp vụ]
+    A[Receive request] --> B[Validate input and application permissions]
+    B --> C[Load database configuration]
+    C --> D[Initialize client and select endpoint]
+    D --> E[DNS / TCP / TLS / authentication]
+    E --> F[Wait for pool / session / route]
+    F --> G[Send command or query]
+    G --> H[Server processing / replication / commit]
+    H --> I[Receive response]
+    I --> J[Decode and map data]
+    J --> K[Return business result]
 ```
 
-| Pha | Một lỗi có thể xảy ra | Cách phân biệt |
+| Phase | Possible Errors | How to Distinguish |
 | --- | --- | --- |
-| Validate application | ID sai định dạng, giá trị âm, chưa đủ quyền dùng API | Trả lỗi yêu cầu; **chưa cần gọi database** |
-| Nạp config | Thiếu biến môi trường, local datacenter rỗng, URI parse thất bại | Lỗi cấu hình khởi động hoặc triển khai |
-| Resolve/connect | DNS fail, TCP refused, firewall chặn, TLS CA sai | Connection/TLS error; server có thể chưa thấy query |
-| Authenticate/authorize | Credential không hợp lệ, tài khoản không có quyền | AuthN/AuthZ, có thể phụ thuộc database đích |
-| Acquire/route | Pool cạn, không chọn được node phù hợp | Resource saturation, topology/routing, timeout riêng |
-| Execute/commit | Query không hợp lệ, conflict, node overloaded, leader đổi | Kiểm tra response/error code của engine |
-| Receive | Kết nối reset hoặc timeout sau khi gửi lệnh | **Không được suy luận chắc chắn chưa commit** |
-| Decode/map | BSON/CQL/Cypher/JSON có kiểu không phù hợp hoặc schema cũ | Invalid stored data, codec/converter issue |
+| Validate application | Malformed ID, negative value, insufficient API permissions | Return request error; **no database call needed** |
+| Load config | Missing environment variable, empty local datacenter, URI parse failure | Startup or deployment configuration error |
+| Resolve/connect | DNS fail, TCP refused, firewall block, wrong TLS CA | Connection/TLS error; server likely never saw the query |
+| Authenticate/authorize | Invalid credentials, account lacks permissions | AuthN/AuthZ, may depend on target database |
+| Acquire/route | Pool exhausted, no suitable node selected | Resource saturation, topology/routing, distinct timeout |
+| Execute/commit | Invalid query, conflict, node overloaded, leader changed | Inspect engine response/error code |
+| Receive | Connection reset or timeout after sending command | **Must not assume it definitely did not commit** |
+| Decode/map | BSON/CQL/Cypher/JSON has incompatible type or legacy schema | Invalid stored data, codec/converter issue |
 
-Ví dụ `ReadTimeout` ở tầng driver Cassandra không cùng ý nghĩa với `java.net.SocketTimeoutException` ở một tầng khác; error category cần gắn **tên operation, deadline, tầng phát sinh và thông tin topology**, thay vì ghi duy nhất “timeout”.
+For instance, a Cassandra driver-layer `ReadTimeout` does not carry the same meaning as a `java.net.SocketTimeoutException` at another layer; the error category should include the **operation name, deadline, originating layer, and topology info**, rather than logging only "timeout."
 
-Phân biệt thêm **lỗi ở client trước khi gửi lệnh** và **lỗi khi yêu cầu đang bay**. Đây là ranh giới quan trọng nhất để quyết định retry một lệnh có tác dụng phụ.
+Further distinguish **client errors before sending a command** from **errors while a request is in flight**. This is the most critical boundary when deciding whether to retry a command with side effects.
 
-## 3. Authentication và authorization: đừng trả 401 sai chỗ
+## 3. Authentication and Authorization: Do Not Return 401 in the Wrong Place
 
-**Authentication (AuthN)** là database xác định tài khoản/client nào đang kết nối. **Authorization (AuthZ)** là tài khoản đó có được thực hiện thao tác cụ thể hay không.
+**Authentication (AuthN)** is the database verifying which account/client is connecting. **Authorization (AuthZ)** is whether that account is permitted to perform a specific operation.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Password/token sai, secret cũ sau xoay vòng, user bị vô hiệu hóa.
-- Sai auth database hoặc auth mechanism, định danh client certificate không đúng.
-- Workload identity không được cấp vai trò cần thiết hoặc token đã hết hạn.
-- Đăng nhập thành công nhưng không có quyền trên collection, keyspace, graph database, key prefix hoặc command dự kiến.
-- Môi trường staging/prod có chính sách auth khác dev, gây lỗi chỉ khi triển khai.
+- Wrong password/token, stale secret after rotation, disabled user.
+- Wrong auth database or auth mechanism, incorrect client certificate identity.
+- Workload identity missing required role or expired token.
+- Login succeeds, but account lacks permissions on the target collection, keyspace, graph database, key prefix, or command.
+- Staging/prod environments have stricter auth policies than dev, causing failures only upon deployment.
 
-### Không nhầm với authentication của người dùng API
+### Do Not Confuse with API User Authentication
 
-Ứng dụng Java có thể xác thực người dùng HTTP thành công nhưng **database credential của ứng dụng** bị từ chối. Đây là lỗi **hạ tầng**, thường tương ứng phản hồi 5xx thích hợp, **không phải** tự trả `401 Unauthorized` cho người dùng và yêu cầu họ đăng nhập lại.
+A Java application may authenticate the HTTP user successfully, yet **the application's database credentials** are rejected. This is an **infrastructure** error, typically corresponding to an appropriate 5xx response—**not** returning `401 Unauthorized` to the end user and asking them to log in again.
 
-| Tình huống | Người có thể xử lý | Phản hồi API thường hợp lý |
+| Situation | Who Can Fix It | Typical Appropriate API Response |
 | --- | --- | --- |
-| Người gọi API không đăng nhập | Client/người dùng | `401` theo chuẩn API |
-| Người gọi không có quyền với đối tượng | Client/người dùng | `403` hoặc `404` theo chính sách che giấu |
-| MongoDB user của service sai mật khẩu | DevOps/secret manager | Lỗi dịch vụ 5xx, cảnh báo vận hành |
-| Cassandra account thiếu quyền SELECT | Vận hành/DBA/IAM | Lỗi dịch vụ 5xx, sửa quyền tối thiểu |
-| Neo4j role không cho cập nhật node | Vận hành/quyền dữ liệu | Lỗi dịch vụ 5xx; không tự nâng quyền bằng user admin |
+| API caller is not logged in | Client/user | `401` per API standard |
+| Caller lacks permission on the resource | Client/user | `403` or `404` per concealment policy |
+| Service's MongoDB user has wrong password | DevOps/secret manager | 5xx service error, operational alert |
+| Cassandra account lacks SELECT permission | Ops/DBA/IAM | 5xx service error, fix least-privilege grants |
+| Neo4j role disallows node updates | Ops/data permissions | 5xx service error; do not escalate to admin user |
 
-Khi sửa sự cố, không in credential, URI chứa password, access token, private key hoặc chi tiết nhạy cảm trong log, trace, HTTP body hay ticket. Nếu cần xác minh, log **nguồn cấu hình và danh tính không nhạy cảm** (tên secret reference, profile, database đích đã làm sạch), không log secret value.
+When troubleshooting, never print credentials, URIs containing passwords, access tokens, private keys, or sensitive details in logs, traces, HTTP bodies, or tickets. When verification is needed, log the **configuration source and sanitized non-sensitive identity** (secret reference name, profile, sanitized target database), never the secret value.
 
-### Khi nào retry được?
+### When Can You Retry?
 
-Đa số lỗi sai credential, auth mechanism hoặc thiếu quyền sẽ không tự hết qua retry nhanh. Đặt chúng vào nhóm **non-retryable cho đến khi cấu hình hoặc credential thay đổi**. Khi có cơ chế xoay vòng secret, driver có thể cần tạo lại connection hoặc pool; cần kế hoạch refresh an toàn và kiểm tra credential mới trên staging.
+Most wrong-credential, auth-mechanism, or missing-permission errors will not resolve through rapid retries. Classify them as **non-retryable until configuration or credentials change**. When secret rotation is used, the driver may need to recreate connections or pools; maintain a safe refresh plan and validate new credentials on staging.
 
-Một số lỗi nhìn như auth nhưng gốc là **TLS hoặc kết nối**: certificate hết hạn, hostname mismatch, chain CA không được tin. Dù xác thực chứng chỉ cũng là một dạng xác thực danh tính, thao tác sửa khác với “đổi mật khẩu database”.
+Some errors look like auth failures at first glance but stem from **TLS or connectivity**: expired certificates, hostname mismatch, untrusted CA chain. Although certificate verification is a form of identity verification, the fix differs from "changing the database password."
 
-## 4. Configuration error: kiểm tra trước khi chạm vào mạng
+## 4. Configuration Errors: Validate Before Touching the Network
 
-Cấu hình nên được kiểm tra **fail fast** lúc startup, trước khi mở readiness và nhận lưu lượng. Đừng để request đầu tiên sau triển khai mới phát hiện thiếu biến môi trường.
+Configuration should be validated **fail-fast** at startup, before marking readiness and accepting traffic. Never wait until the first post-deployment request to discover a missing environment variable.
 
-| Giá trị | Rủi ro nếu cấu hình sai | Kiểm tra tối thiểu |
+| Setting | Risk If Misconfigured | Minimum Validation |
 | --- | --- | --- |
-| MongoDB URI/database/authSource | Kết nối sai database, sai auth database, replica routing lỗi | URI hợp lệ, database bắt buộc, TLS policy |
-| Redis URI/cluster mode/key prefix | Gọi client standalone vào Redis Cluster, ghi đè key môi trường khác | Scheme `redis://`/`rediss://`, topology, namespace |
-| Cassandra contact points/local DC/keyspace | Không tìm node hoặc chọn nhầm datacenter, query sai keyspace | Host, DC bắt buộc, keyspace, TLS/auth |
-| Neo4j URI/database/routing | Kết nối direct/routing sai, query sai database | URI scheme, database và TLS tương ứng |
-| Timeout/deadline | Quá ngắn dẫn đến timeout giả; quá dài treo request | Số dương, mối quan hệ với SLO và retry |
-| Pool/queue size | Cạn pool, tạo bão kết nối hoặc queue không giới hạn | Range hợp lý và giới hạn tài nguyên |
-| Credentials | Secret tham chiếu sai, không được mount | Đường cấp secret, quyền đọc của workload, không log giá trị |
+| MongoDB URI/database/authSource | Connecting to wrong database, wrong auth database, replica routing failure | Valid URI, required database, TLS policy |
+| Redis URI/cluster mode/key prefix | Standalone client hitting Redis Cluster, overwriting another environment's keys | Scheme `redis://`/`rediss://`, topology, namespace |
+| Cassandra contact points/local DC/keyspace | Failing to find nodes or picking wrong datacenter, querying wrong keyspace | Host, required DC, keyspace, TLS/auth |
+| Neo4j URI/database/routing | Direct/routing mismatch, querying wrong database | Matching URI scheme, database, and TLS |
+| Timeout/deadline | Too short causes false timeouts; too long hangs requests | Positive duration, aligned with SLO and retries |
+| Pool/queue size | Pool exhaustion, connection storms, or unbounded queues | Reasonable bounds and resource limits |
+| Credentials | Wrong secret reference, unmounted secret | Secret provisioning path, workload read access, never log values |
 
-### Ví dụ Java validation có kiểu
+### Typed Java Validation Example
 
 ```java
 import java.time.Duration;
@@ -164,115 +164,115 @@ public record DatabaseSettings(
 }
 ```
 
-Đây là ví dụ một hợp đồng cấu hình chung, **không phải** danh sách thuộc tính mà bốn driver đều hiểu trực tiếp. Trong adapter thực, hãy ánh xạ đúng sang timeout/pool của driver cụ thể và kiểm tra các tùy chọn như local DC của Cassandra hoặc URI routing của Neo4j. Giới hạn `1000` trong ví dụ là guardrail của ứng dụng minh họa, không phải khuyến nghị pool 1000 kết nối.
+This illustrates a shared configuration contract, **not** a list of properties understood directly by all four drivers. In a real adapter, map settings accurately to the specific driver's timeout/pool options and validate driver-specific fields such as Cassandra's local DC or Neo4j's routing URI. The `1000` cap in the example is an illustrative application guardrail, not a recommendation to run a 1000-connection pool.
 
-**Tách ba kiểu lỗi:** cấu hình thiếu/sai định dạng là lỗi startup; cấu hình đúng cú pháp nhưng route không đến server là lỗi connectivity; cấu hình đến đúng server nhưng account thiếu quyền là lỗi AuthZ. Cách phân biệt này giúp biết phải sửa nơi nào.
+**Separate three error types:** missing/malformed config is a startup error; syntactically valid config that cannot route to the server is a connectivity error; reaching the right server with an under-privileged account is an AuthZ error. This distinction clarifies where to fix the issue.
 
-## 5. Connectivity: DNS, TCP, TLS, topology và connection pool
+## 5. Connectivity: DNS, TCP, TLS, Topology, and Connection Pool
 
-Kết nối thành công đòi hỏi **đúng endpoint và đúng đường đi**, không chỉ đúng hostname/port trên giấy.
+Successful connectivity requires the **right endpoint and the right network path**, not just a matching hostname/port on paper.
 
-### Checklist chẩn đoán theo thứ tự
+### Ordered Diagnostic Checklist
 
-1. **Ngữ cảnh chạy:** ứng dụng chạy từ IDE, container, CI hay pod? `localhost` của container là chính container đó, không phải service database bên cạnh.
-2. **DNS và dịch vụ:** tên máy chủ có phân giải tới IP phù hợp không? Service discovery có trả các node/seed đúng?
-3. **Network policy:** cổng có reachable, có firewall, private network, proxy hoặc allowlist chặn không?
-4. **TLS:** client tin CA nào, hostname có khớp certificate, giao thức được hai phía hỗ trợ không?
-5. **Authentication/authorization:** đã bắt tay đúng server nhưng credential hoặc role có được chấp nhận không?
-6. **Topology:** replica set, shard, cluster, local DC, routing table, địa chỉ node quảng bá có thể truy cập từ client không?
-7. **Pool và tài nguyên:** client chờ cấp connection quá lâu, server đạt giới hạn kết nối, thread/event loop bị block hoặc query đang giữ connection dài?
+1. **Execution context:** Is the app running from an IDE, container, CI, or pod? `localhost` inside a container refers to that container itself, not an adjacent database service.
+2. **DNS and service discovery:** Does the hostname resolve to the expected IP? Does service discovery return the right nodes/seeds?
+3. **Network policy:** Is the port reachable, or blocked by a firewall, private network, proxy, or allowlist?
+4. **TLS:** Which CAs does the client trust, does the hostname match the certificate, and do both sides support the protocol?
+5. **Authentication/authorization:** Once the handshake reaches the right server, are the credentials and roles accepted?
+6. **Topology:** Are replica sets, shards, clusters, local DC, routing tables, and advertised node addresses reachable from the client?
+7. **Pool and resources:** Are clients waiting too long to acquire a connection, has the server hit max connections, is a thread/event loop blocked, or are long queries holding connections?
 
-Một lệnh `ping` thành công từ host **không chứng minh** ứng dụng đang dùng đúng secret, URI, TLS hoặc đọc/ghi được database đích. Kiểm tra từ **cùng network context và cùng đường driver** với application.
+A successful `ping` from the host **does not prove** the application uses the right secret, URI, TLS settings, or can read/write the target database. Verify from the **same network context and driver path** as the application.
 
-### Các lỗi dễ nhầm
+### Easily Confused Errors
 
-| Triệu chứng | Có thể do | Điều cần kiểm chứng |
+| Symptom | Possible Cause | What to Verify |
 | --- | --- | --- |
-| `Connection refused` | Service chưa chạy, port sai, endpoint trỏ nhầm | Network path và listen address |
-| DNS lookup fail | DNS, tên service, namespace cluster, network nội bộ | Resolver trong container/pod |
-| TLS handshake fail | CA, certificate hết hạn, hostname mismatch, TLS mode | Truststore, endpoint name, certificate chain |
-| Pool acquisition timeout | Connection leak, query chậm, pool quá nhỏ hoặc DB quá tải | Active/idle/waiting, timeouts, query latency |
-| MongoDB server selection timeout | Replica set chưa discover, TLS/network sai, không node phù hợp | Driver topology, primary/secondary, seed URI |
-| Redis redirect/topology error | Standalone client trên Cluster, chuyển shard, route sai | `MOVED`/`ASK`, cluster-aware client |
-| Cassandra all nodes failed | Contact point, local DC, auth, network hoặc bootstrap | Root cause **theo từng node** |
-| Neo4j routing failure | URI direct/routing không hợp topology, database sai hoặc không có writer | Driver routing table, leader, DNS |
+| `Connection refused` | Service not running, wrong port, mispointed endpoint | Network path and listen address |
+| DNS lookup fail | DNS, service name, cluster namespace, internal network | Resolver inside the container/pod |
+| TLS handshake fail | CA, expired certificate, hostname mismatch, TLS mode | Truststore, endpoint name, certificate chain |
+| Pool acquisition timeout | Connection leak, slow query, undersized pool, or DB overload | Active/idle/waiting counts, timeouts, query latency |
+| MongoDB server selection timeout | Replica set undiscovered, bad TLS/network, no matching node | Driver topology, primary/secondary state, seed URI |
+| Redis redirect/topology error | Standalone client hitting Cluster, shard migration, wrong route | `MOVED`/`ASK`, cluster-aware client |
+| Cassandra all nodes failed | Contact point, local DC, auth, network, or bootstrap | Root cause **per node** |
+| Neo4j routing failure | Direct/routing URI mismatched with topology, wrong database, or no writer | Driver routing table, leader, DNS |
 
-Đừng phản ứng bằng cách **tăng pool ngay** khi gặp timeout: nếu query chậm khiến connection bị giữ lâu, tăng pool có thể làm server ngập nhiều request hơn và kéo P99 đi lên. Trước tiên đo thời gian chờ pool so với thời gian query và sức khỏe server.
+Do not react by **immediately increasing pool size** when timeouts appear: if slow queries hold connections longer, a larger pool can flood the server with more concurrent work and drive P99 latency higher. First measure pool wait time alongside query duration and server health.
 
-### Readiness và liveness
+### Readiness and Liveness
 
-- **Liveness** nên phản ánh process còn có thể hoạt động; không nhất thiết restart app hàng loạt chỉ vì database mất kết nối tạm thời.
-- **Readiness** phản ánh instance có thể nhận lưu lượng dự kiến; cần tính cả dependency bắt buộc và đường fallback hợp lệ.
-- **Startup check** cần timeout, thông báo lý do an toàn và kiểm tra đúng database/role; không chạy migration nặng trong mọi health probe.
+- **Liveness** should reflect whether the process is still capable of operating; do not restart apps en masse just because the database had a brief disconnect.
+- **Readiness** reflects whether an instance can serve expected traffic; account for required dependencies and valid fallback paths.
+- **Startup checks** need timeouts, safe failure reasons, and checks against the intended database/role; do not run heavy migrations inside every health probe.
 
-Với ứng dụng chỉ dùng Redis như cache có fallback, Redis không sẵn sàng có thể là degradation chứ không nhất thiết readiness DOWN. Với ứng dụng chỉ ghi vào Cassandra mà không có queue bền thay thế, Cassandra unreachable có thể khiến nó không thể phục vụ request.
+For an app using Redis strictly as a cache with a fallback, Redis unavailability may be a degradation rather than readiness DOWN. For an app that writes solely to Cassandra with no durable alternative queue, an unreachable Cassandra cluster may prevent it from serving requests.
 
-## 6. Timeout: timeout ở đâu và kết quả ghi có xác định không?
+## 6. Timeout: Where Did It Time Out and Is the Write Outcome Known?
 
-Từ “timeout” mô tả **điều client quan sát được**, không trực tiếp nói nguyên nhân. Cần phân biệt:
+The word "timeout" describes **what the client observed**, not directly the underlying cause. Distinguish:
 
-| Timeout | Đang chờ gì? | Khả năng server đã thực hiện ghi? |
+| Timeout | What Is Being Waited On? | Likelihood Server Performed the Write? |
 | --- | --- | --- |
-| DNS/connect timeout | Chưa thiết lập connection mới đến endpoint | Nếu thực sự chưa gửi request, chưa thực hiện lần gửi này |
-| TLS/authentication timeout | Đang bắt tay hoặc xác thực connection | Lệnh nghiệp vụ chưa gửi trên connection đó; có thể có lệnh khác trước đó |
-| Server selection / topology timeout | Chưa chọn được node phù hợp | Thường chưa gửi thao tác hiện tại; cần xác nhận ngữ cảnh driver |
-| Pool acquisition timeout | Chưa lấy được connection | Thường chưa gửi thao tác mới; tránh suy diễn nếu tầng trên có retry |
-| Request/read/socket timeout | Đã hoặc đang gửi và chờ phản hồi server | **Có thể đã thực hiện hoặc commit** |
-| Transaction commit timeout | Không nhận được xác nhận commit đầy đủ | Kết quả có thể chưa xác định; cần tra cứu/reconcile |
+| DNS/connect timeout | Establishing a new connection to the endpoint | If the request truly was never sent, this attempt did not execute |
+| TLS/authentication timeout | Handshaking or authenticating the connection | The business command was not sent on that connection; earlier commands may exist |
+| Server selection / topology timeout | Selecting a suitable node | Usually has not sent the current operation; confirm driver context |
+| Pool acquisition timeout | Acquiring a connection from the pool | Usually has not sent the new operation; avoid guessing if upper layers retry |
+| Request/read/socket timeout | Sent or sending and waiting for server response | **May have executed or committed** |
+| Transaction commit timeout | Did not receive full commit confirmation | Outcome may be unknown; requires lookup/reconciliation |
 
-Ví dụ một request chuyển trạng thái:
+Consider a state-transition request:
 
 ```text
-T0  Client Java gửi conditional update version=7 -> 8
-T1  Server áp dụng và lưu kết quả
-T2  Mạng mất gói phản hồi
-T3  Client nhận timeout
-T4  Client retry cùng version=7
-T5  Server báo điều kiện không khớp vì version hiện là 8
+T0  Java client sends conditional update version=7 -> 8
+T1  Server applies and persists the result
+T2  Network drops the response packet
+T3  Client receives a timeout
+T4  Client retries with the same version=7
+T5  Server reports condition not met because current version is 8
 ```
 
-Nếu đổi kết quả lần retry `condition not met` thành “thao tác của người dùng đã thất bại”, API sẽ sai: chính yêu cầu ban đầu có thể đã thành công. Đối với `INCR` Redis hoặc counter Cassandra, retry không kiểm soát còn có thể tạo **tác dụng phụ lặp**.
+If the retry's `condition not met` result is translated into "the user's action failed," the API is wrong: the original request may already have succeeded. For Redis `INCR` or Cassandra counters, uncontrolled retries can also produce **duplicate side effects**.
 
-### Retry matrix thực dụng
+### Practical Retry Matrix
 
-| Loại thao tác | Nếu lỗi trước khi gửi | Nếu lỗi sau khi có thể đã gửi |
+| Operation Type | If Error Occurs Before Sending | If Error Occurs After It May Have Been Sent |
 | --- | --- | --- |
-| GET/read thuần túy | Có thể retry có giới hạn | Thường retry được nếu chấp nhận consistency/read routing tương ứng |
-| Upsert theo business key ổn định | Có thể retry | Chỉ retry khi semantics idempotent, kiểm tra write concern và side effect |
-| Conditional update theo version | Có thể retry | Tra cứu operation ID hoặc đọc lại; conflict khi retry chưa chứng minh lần đầu không commit |
-| Redis `INCR` / Cassandra counter | Có thể retry nếu chắc chắn chưa gửi | Không retry mù; cần dedup hoặc đối soát |
-| Transaction có callback | Theo driver/retry policy | Callback có thể được gọi lại, nên không thực hiện side effect ngoài DB không-idempotent |
-| Gọi payment gateway từ use case | Theo hợp đồng provider | Cần idempotency key riêng của payment operation |
+| Pure GET/read | Can retry with limits | Usually retryable if corresponding consistency/read routing is acceptable |
+| Upsert by stable business key | Can retry | Retry only if semantics are idempotent; verify write concern and side effects |
+| Version-based conditional update | Can retry | Look up operation ID or re-read; a conflict on retry does not prove the first attempt failed to commit |
+| Redis `INCR` / Cassandra counter | Can retry if definitely unsent | Do not retry blindly; requires dedup or reconciliation |
+| Transaction with callback | Per driver/retry policy | Callback may re-run, so do not perform non-idempotent external side effects inside |
+| Calling a payment gateway from a use case | Per provider contract | Requires a dedicated idempotency key for the payment operation |
 
-### Deadline, backoff và giới hạn số lần thử
+### Deadline, Backoff, and Attempt Limits
 
-Giả sử API có deadline 800 ms, một lời gọi database timeout ở 1.500 ms rồi retry ba lần sẽ vượt ngân sách từ lâu. Thiết kế đúng cần:
+Suppose an API has an 800 ms deadline; a database call that times out at 1,500 ms and retries three times will blow past its budget long before finishing. Proper design requires:
 
-- Deadline tổng ở application, phân bổ timeout cho pool, connect, server selection và query.
-- Retry có số lần giới hạn, exponential backoff với jitter nếu phù hợp, và **không retry mọi exception**.
-- Circuit breaker/backpressure để tránh tạo bão request khi cluster đang quá tải.
-- Giữ `operationId` ổn định qua các lần thử.
-- Có cách phản hồi **unknown outcome** hoặc trạng thái đang xử lý nếu chưa đối soát xong, thay vì tuyên bố thành công/thất bại không đủ bằng chứng.
+- An overall application deadline, allocating timeout budgets across pool, connect, server selection, and query phases.
+- Bounded retries, exponential backoff with jitter where appropriate, and **never retrying every exception**.
+- Circuit breakers/backpressure to avoid request storms when a cluster is overloaded.
+- Keeping `operationId` stable across attempts.
+- Returning an **unknown outcome** or in-progress status when reconciliation is incomplete, rather than claiming success or failure without evidence.
 
-Không thể đặt một giá trị timeout chung áp dụng máy móc cho cả MongoDB, Redis, Cassandra và Neo4j: mỗi driver có pha chờ và chính sách retry riêng.
+You cannot apply a single hardcoded timeout value mechanically across MongoDB, Redis, Cassandra, and Neo4j: each driver has distinct wait phases and retry policies.
 
-## 7. Dữ liệu không hợp lệ: phải biết nguồn của dữ liệu sai
+## 7. Invalid Data: Know Where the Bad Data Originated
 
-“Invalid data” không đồng nghĩa tất cả đều là lỗi HTTP 400. Cần phân loại dữ liệu lỗi ở đâu.
+"Invalid data" does not automatically mean HTTP 400. Identify where the data failed validation:
 
-| Nguồn lỗi | Ví dụ | Xử lý đúng hướng |
+| Error Source | Example | Proper Handling |
 | --- | --- | --- |
-| **Input từ client** | ID không đúng định dạng, số lượng âm, JSON sai cú pháp | Validation ở ranh giới API, trả 4xx phù hợp |
-| **Điều kiện nghiệp vụ** | Trạng thái `CANCELLED` không thể thanh toán | Domain error/conflict, không phải lỗi codec |
-| **Query/schema sai do lập trình** | Sai tên cột CQL, sai Cypher syntax, dùng API codec với kiểu không hỗ trợ | Lỗi triển khai, sửa query/migration; không tự retry |
-| **Dữ liệu đã lưu không khớp model** | Field bắt buộc thiếu, enum lạ, kiểu JSON bị đổi | Schema migration/quarantine, metric về dữ liệu hỏng |
-| **Serialized payload lỗi** | Redis JSON bị cắt, bytes không đúng charset, double JSON encoding | Kiểm tra serializer/codec, version, dọn cache có kiểm soát |
-| **Ràng buộc của database** | Duplicate key, constraint violation | Chỉ chuyển thành business conflict nếu ràng buộc tương ứng với hợp đồng |
-| **Dữ liệu không còn phù hợp phiên bản** | Dữ liệu v1 đọc bằng converter chỉ hiểu v2 | Backward reader, migration có version, canary |
+| **Client input** | Malformed ID, negative quantity, invalid JSON syntax | Validate at the API boundary, return appropriate 4xx |
+| **Business rule/state** | `CANCELLED` status cannot be paid | Domain error/conflict, not a codec error |
+| **Developer query/schema mistake** | Wrong CQL column name, invalid Cypher syntax, unsupported codec type | Implementation bug, fix query/migration; do not auto-retry |
+| **Stored data mismatches model** | Missing required field, unknown enum, changed JSON type | Schema migration/quarantine, corrupted-data metrics |
+| **Corrupted serialized payload** | Truncated Redis JSON, wrong charset bytes, double JSON encoding | Inspect serializer/codec, versioning, controlled cache eviction |
+| **Database constraint** | Duplicate key, constraint violation | Convert to business conflict only when the constraint matches the domain contract |
+| **Outdated data version** | v1 data read by a converter that only understands v2 | Backward reader, versioned migration, canary |
 
-### Ví dụ: sai kiểu dữ liệu BSON
+### Example: BSON Data Type Mismatch
 
-Giả sử MongoDB lưu:
+Suppose MongoDB stores:
 
 ```json
 {
@@ -283,15 +283,15 @@ Giả sử MongoDB lưu:
 }
 ```
 
-Nhưng model mới kỳ vọng `totalMinor` là số nguyên. Ép kiểu trực tiếp:
+However, the new model expects `totalMinor` to be an integer. Casting directly:
 
 ```java
 Number total = (Number) document.get("totalMinor");
 ```
 
-sẽ gây `ClassCastException` nếu field đang là `String`. Đây là **lỗi giải mã/mapping dữ liệu đã lưu**, không phải MongoDB mất kết nối.
+will throw `ClassCastException` if the field is stored as a `String`. This is a **stored data decoding/mapping error**, not MongoDB losing connectivity.
 
-Một mapper có thể xử lý có chủ đích:
+A mapper can handle this intentionally:
 
 ```java
 import org.bson.Document;
@@ -302,8 +302,8 @@ public final class OrderDataMapper {
         if (raw instanceof Long value) return value;
         if (raw instanceof Integer value) return value.longValue();
 
-        // Chỉ cho phép dữ liệu legacy string khi schemaVersion xác định rõ;
-        // không mặc định chuyển mọi String để che corruption.
+        // Allow legacy string data only when schemaVersion is explicitly verified;
+        // do not blindly parse every String and mask corruption.
         Object schemaVersion = stored.get("schemaVersion");
         if (Integer.valueOf(1).equals(schemaVersion)
                 && raw instanceof String value) {
@@ -330,36 +330,36 @@ public final class OrderDataMapper {
 }
 ```
 
-Ví dụ này giả định `schemaVersion=1` là phiên bản dùng chuỗi tiền, còn bản mới dùng số. Trong hệ thực, cần đảm bảo số tiền không tràn kiểu, đơn vị tiền và precision ổn định; có quy trình migrate dữ liệu cũ, kiểm tra cả null/missing và enum lạ. Nếu converter gặp dữ liệu không hợp lệ, hãy ghi lỗi có **ID đã làm sạch, field, schemaVersion và correlation ID**; không log nguyên document có thể chứa dữ liệu nhạy cảm.
+This example assumes `schemaVersion=1` stored monetary amounts as strings, while newer versions use numbers. In a real system, guard against numeric overflow, maintain consistent currency units and precision, run legacy data migrations, and check for null/missing fields and unknown enums. When a converter encounters invalid data, log the **sanitized ID, field name, schemaVersion, and correlation ID**; do not log the full document, which may contain sensitive data.
 
-### Phân biệt lỗi dữ liệu nguồn và dữ liệu cache
+### Distinguishing Source Data Errors from Cache Data Errors
 
-Nếu Redis chỉ là cache có thể tái tạo, payload JSON hỏng có thể được **invalidate key** rồi đọc lại nguồn chuẩn, kèm metric/cảnh báo. Không nên xử lý mọi lỗi parse bằng cách trả giá trị mặc định `0` hoặc “đơn chưa thanh toán”, vì điều đó thay đổi nghĩa nghiệp vụ.
+If Redis is strictly a rebuildable cache, a corrupted JSON payload can be handled by **invalidating the key** and re-reading from the authoritative source, accompanied by metrics/alerts. Do not mask parse errors by defaulting to `0` or "unpaid order," as that alters business meaning.
 
-Nếu dữ liệu nguồn bền (MongoDB document, Cassandra row, Neo4j properties) bị lỗi, tự xóa record để “sửa” có thể phá hỏng bằng chứng và tính toàn vẹn. Cần chiến lược migration, quarantine/dead-letter (nếu qua pipeline), repair có kiểm soát và kiểm tra dữ liệu gốc.
+If durable source data (a MongoDB document, Cassandra row, or Neo4j properties) is invalid, automatically deleting the record to "fix" it destroys evidence and breaks integrity. Use migration strategies, quarantine/dead-letter handling (if ingested via pipeline), controlled repair, and root data inspection.
 
-## 8. Nhận diện tín hiệu trong MongoDB, Redis, Cassandra và Neo4j
+## 8. Recognizing Signals in MongoDB, Redis, Cassandra, and Neo4j
 
-Tên exception thay đổi theo phiên bản thư viện; cần đối chiếu driver thực tế. Bảng dưới là **gợi ý điểm bắt đầu**, không phải bộ quy tắc phân loại tuyệt đối.
+Exception names vary across library versions; verify against the actual driver in use. The table below is a **starting point**, not an absolute classification ruleset.
 
-| Hệ | Dấu hiệu/API thường gặp | Cần phân biệt |
+| System | Common Signals/APIs | What to Distinguish |
 | --- | --- | --- |
-| **MongoDB Java Driver** | `MongoSecurityException`, `MongoSocketException`, `MongoTimeoutException`, `MongoCommandException`, `MongoWriteException` | AuthN, transport, server selection, command/permission, duplicate key hoặc write concern |
-| **Lettuce/Redis** | `RedisConnectionException`, `RedisCommandTimeoutException`, `RedisCommandExecutionException`; lỗi script hoặc lệnh từ server | Không kết nối, command quá hạn, AUTH/ACL, sai type/lệnh, cluster topology |
-| **Cassandra Java Driver 4.x** | `AllNodesFailedException`, `DriverTimeoutException`, exception về authentication/query/server; LWT `[applied]` | Mỗi node có nguyên nhân riêng; timeout của driver vs server; điều kiện false không phải exception |
-| **Neo4j Java Driver** | `AuthenticationException`, `ServiceUnavailableException`, `SessionExpiredException`, `ClientException`, `TransientException` | Auth, route/leader/session, câu Cypher/constraint, lỗi tạm thời có thể retry |
+| **MongoDB Java Driver** | `MongoSecurityException`, `MongoSocketException`, `MongoTimeoutException`, `MongoCommandException`, `MongoWriteException` | AuthN, transport, server selection, command/permission, duplicate key, or write concern |
+| **Lettuce/Redis** | `RedisConnectionException`, `RedisCommandTimeoutException`, `RedisCommandExecutionException`; server or script errors | Disconnected, command timeout, AUTH/ACL, wrong type/command, cluster topology |
+| **Cassandra Java Driver 4.x** | `AllNodesFailedException`, `DriverTimeoutException`, authentication/query/server exceptions; LWT `[applied]` | Per-node causes; driver vs server timeout; condition false is not an exception |
+| **Neo4j Java Driver** | `AuthenticationException`, `ServiceUnavailableException`, `SessionExpiredException`, `ClientException`, `TransientException` | Auth, routing/leader/session, Cypher/constraint error, retryable transient error |
 
-Không phân loại chỉ bằng `exception.getMessage().contains("timeout")`: message có thể thay đổi, bị wrap, được bản địa hóa hoặc chứa dữ liệu nhạy cảm. Nên kiểm tra **subtype, error code do engine phát hành, nested causes và pha gọi**.
+Never classify solely via `exception.getMessage().contains("timeout")`: messages can change, get wrapped, be localized, or contain sensitive data. Inspect **subtypes, engine-issued error codes, nested causes, and the invocation phase**.
 
-### 8.1. MongoDB: lỗi chọn server khác lỗi write condition
+### 8.1. MongoDB: Server Selection Errors Differ from Write Condition Failures
 
-- `MongoTimeoutException` có thể bao gồm việc không chọn được server đúng tiêu chí; đây chưa đủ chứng minh lệnh đã được gửi.
-- `MongoSocketException` phản ánh lỗi giao tiếp; nếu xảy ra khi đang ghi, outcome có thể chưa xác định.
-- `MongoSecurityException` thường gợi ý authentication/credential. TLS handshake cũng có thể biểu hiện dưới nhóm socket/connect; xem cause.
-- `MongoWriteException` hoặc server command error có thể mang code về duplicate key, permission hoặc validation; ánh xạ theo **constraint và operation**.
-- `UpdateResult.getMatchedCount() == 0` từ response thành công là **điều kiện không đạt**, không phải ngoại lệ.
+- `MongoTimeoutException` can cover failure to select a server matching criteria; this alone does not prove the command was sent.
+- `MongoSocketException` reflects a communication failure; if it occurs during a write, the outcome may be unknown.
+- `MongoSecurityException` typically indicates authentication/credential issues. TLS handshake failures can also surface under socket/connect categories; inspect the cause chain.
+- `MongoWriteException` or server command errors can carry codes for duplicate keys, permissions, or validation; map by **constraint and operation**.
+- `UpdateResult.getMatchedCount() == 0` from a successful response indicates an **unmet condition**, not an exception.
 
-Ví dụ khởi tạo một bộ phân loại lỗi MongoDB ở ranh giới adapter:
+Example of initializing a MongoDB error classifier at the adapter boundary:
 
 ```java
 import com.mongodb.MongoException;
@@ -385,13 +385,13 @@ final class MongoFailureClassifier {
             return new FailureInfo(FailureKind.AUTHENTICATION, false);
         }
         if (error instanceof MongoSocketException) {
-            // Một ghi đang bay có thể đã được server áp dụng.
+            // An in-flight write may already have been applied by the server.
             return phase == AccessPhase.WRITE
                 ? new FailureInfo(FailureKind.UNKNOWN_WRITE_OUTCOME, false)
                 : new FailureInfo(FailureKind.CONNECTION, true);
         }
         if (error instanceof MongoTimeoutException) {
-            // Không biết từ subtype tổng quát liệu đã gửi command chưa.
+            // Cannot tell from the broad subtype alone whether the command was sent.
             return phase == AccessPhase.WRITE
                 ? new FailureInfo(FailureKind.UNKNOWN_WRITE_OUTCOME, false)
                 : new FailureInfo(FailureKind.TIMEOUT, true);
@@ -401,42 +401,42 @@ final class MongoFailureClassifier {
 }
 ```
 
-Đây là **mẫu bảo thủ** để tránh retry một write có outcome mơ hồ, không phải classifier hoàn chỉnh cho mọi mã lỗi MongoDB. Với log driver đủ tin cậy cho thấy chưa gửi request, application có thể phân loại lại; với retryable writes được driver hỗ trợ, cần biết semantics của thao tác và quyết định không chồng thêm retry bừa bãi. Lỗi authorization, schema validation, write concern và duplicate key phải được bổ sung theo trường hợp thực tế.
+This is a **conservative pattern** to avoid retrying a write with an ambiguous outcome—not a complete classifier for all MongoDB error codes. When reliable driver logs confirm the request was never sent, the application may reclassify; when driver-level retryable writes are enabled, understand the operation semantics and avoid blindly stacking another retry loop on top. Authorization, schema validation, write concern, and duplicate key errors must be added per real-world cases.
 
-### 8.2. Redis: command failure không nhất thiết là connection failure
+### 8.2. Redis: A Command Failure Is Not Necessarily a Connection Failure
 
-- Kết nối Redis thành công nhưng gọi sai kiểu dữ liệu (ví dụ `HGET` trên string key) thường là **lỗi command/data model**, không phải mất mạng.
-- `NOAUTH`/`NOPERM` phản ánh authentication/authorization, nhưng tùy client/version chúng có thể được bọc thành command execution error. Cần xem server error code/response an toàn.
-- Với Redis Cluster, `MOVED`/`ASK` và thay đổi topology cần client hỗ trợ cluster/routing; không phải sai business key.
-- Timeout sau `SET`, `INCR` hoặc Lua script có thể có kết quả mơ hồ; Redis replication/failover còn tác động độ bền.
+- Connecting to Redis successfully and calling an operation for the wrong data type (e.g., `HGET` on a string key) is a **command/data model error**, not a network outage.
+- `NOAUTH`/`NOPERM` reflect authentication/authorization, though depending on the client/version they may be wrapped as command execution errors. Inspect safe server error codes/responses.
+- In Redis Cluster, `MOVED`/`ASK` and topology shifts require a cluster/routing-aware client; they do not mean the business key is invalid.
+- A timeout after `SET`, `INCR`, or a Lua script can leave an ambiguous outcome; Redis replication/failover also affects durability.
 
-Không dùng `catch (RedisCommandTimeoutException) { redis.incr(key); }` cho nghiệp vụ tính tiền mà thiếu bảo vệ idempotency. Nếu Redis chỉ là cache, có thể degrade/fallback về nguồn chuẩn, nhưng cần chính sách dữ liệu stale và telemetry.
+Never write `catch (RedisCommandTimeoutException) { redis.incr(key); }` for billing logic without idempotency protection. If Redis is strictly a cache, you can degrade/fallback to the authoritative source, provided stale-data policies and telemetry are in place.
 
-### 8.3. Cassandra: kiểm tra lỗi từng node và từng mức nhất quán
+### 8.3. Cassandra: Inspect Per-Node Errors and Consistency Levels
 
-- `AllNodesFailedException` thường chứa nguyên nhân trên từng node; một số node có thể timeout, một số auth/TLS hoặc unreachable. Không gộp toàn bộ thành “database offline” khi root cause chưa rõ.
-- Driver-side timeout khác với server-side read/write timeout hay unavailable; mức consistency và replica placement ảnh hưởng cách phản hồi.
-- `InvalidQueryException` hoặc lỗi type/schema thường là lỗi câu CQL/migration, không retry như network.
-- LWT `[applied]=false` là kết quả có điều kiện; nếu timeout không nhận được LWT response, **không thể tự coi applied=false**.
-- Counter update không idempotent; retry hoặc replay có thể làm tăng trùng.
+- `AllNodesFailedException` usually contains per-node causes; some nodes may have timed out while others failed auth/TLS or were unreachable. Do not lump everything into "database offline" before checking root causes.
+- Driver-side timeouts differ from server-side read/write timeouts or `Unavailable` errors; consistency level and replica placement shape how the cluster responds.
+- `InvalidQueryException` or type/schema errors are typically CQL/migration bugs—do not retry them like network glitches.
+- LWT `[applied]=false` is a conditional result; if a timeout occurs and no LWT response arrives, **never assume `applied=false`**.
+- Counter updates are not idempotent; retries or replays can double-increment.
 
-Kiểm tra contact points, `localDatacenter`, keyspace, authentication, TLS và regular/serial consistency level được dùng bởi **đúng statement**. Một query có thể chạy ổn tại `LOCAL_ONE` nhưng timeout ở `LOCAL_QUORUM` khi replica gặp sự cố; cần ghi cấu hình trong log và test.
+Verify contact points, `localDatacenter`, keyspace, authentication, TLS, and regular/serial consistency levels used by the **exact statement**. A query may succeed at `LOCAL_ONE` yet time out at `LOCAL_QUORUM` when a replica has issues; capture the configuration in logs and tests.
 
-### 8.4. Neo4j: Cypher no-match khác transaction error
+### 8.4. Neo4j: Cypher No-Match Differs from a Transaction Error
 
-- `MATCH ... WHERE` không tìm thấy node có thể trả **không có record** một cách hợp lệ; không phải network failure.
-- `ClientException` có thể gợi ý lỗi query/constraint hoặc yêu cầu không hợp lệ đối với database, tùy error code.
-- `TransientException` có thể báo một số tình huống server cho phép retry; cần xét transaction function và side effects.
-- `SessionExpiredException`/`ServiceUnavailableException` gợi ý topology/connection/session; khi commit không rõ, phải xác minh.
-- Authentication/authorization phải phân biệt với việc graph database không tồn tại hoặc route sai.
+- `MATCH ... WHERE` finding no nodes validly returns **zero records**; this is not a network failure.
+- `ClientException` may indicate a query/constraint error or invalid request to the database, depending on the error code.
+- `TransientException` may signal a server condition eligible for retry; evaluate the transaction function and side effects.
+- `SessionExpiredException`/`ServiceUnavailableException` point to topology/connection/session issues; if commit state is unclear, verify.
+- Authentication/authorization errors must be separated from a nonexistent graph database or bad routing.
 
-Neo4j Java Driver có các transaction function như `executeRead`/`executeWrite` với cơ chế retry cho lỗi transient theo cấu hình. Đừng gửi email hoặc gọi thanh toán không-idempotent **bên trong callback có thể chạy lại**.
+Neo4j Java Driver provides transaction functions like `executeRead`/`executeWrite` with configurable retry behavior for transient errors. Do not send emails or invoke non-idempotent payment calls **inside a callback that may be re-executed**.
 
-## 9. Ranh giới lỗi trong Java: kết quả nghiệp vụ và lỗi hạ tầng
+## 9. Error Boundaries in Java: Business Outcomes vs. Infrastructure Errors
 
-Một repository nên **trả outcome nghiệp vụ khi database đã xác nhận điều kiện không đạt** và **phát tín hiệu kỹ thuật khi không thực hiện được truy vấn**. Không nên dùng chung `Optional.empty()` cho “không có row” và “mất kết nối”.
+A repository should **return a business outcome when the database confirms a condition was not met** and **raise a technical signal when the query could not be executed**. Never overload `Optional.empty()` for both "no row found" and "connection lost."
 
-Ví dụ các loại kết quả:
+Example result types:
 
 ```java
 public sealed interface WriteOutcome
@@ -458,16 +458,16 @@ public interface OrderRepository {
 }
 ```
 
-Contract có thể bổ sung các lỗi cấu hình/xác thực bằng exception hạ tầng riêng hoặc một kiểu failure result, nhưng phải thống nhất:
+The contract can complement this with dedicated infrastructure exceptions or a failure result variant for config/auth issues, as long as it remains consistent:
 
-- `Applied`: database đã **xác nhận** thao tác theo write semantics được chọn.
-- `ConditionNotMet`: đã nhận response xác minh điều kiện không match; lý do cụ thể có thể cần đọc lại.
-- `Unknown`: sau khi gửi ghi không đủ bằng chứng commit/rollback; caller dùng `operationId` để tra cứu.
-- Lỗi xác thực, cấu hình, kết nối không phục hồi hoặc dữ liệu hỏng phải giữ **error category** và thông tin an toàn để xử lý/quan sát.
+- `Applied`: the database **confirmed** the operation under the chosen write semantics.
+- `ConditionNotMet`: a response confirmed the condition did not match; re-reading may be needed for the exact reason.
+- `Unknown`: after sending a write, evidence of commit/rollback is insufficient; caller uses `operationId` to reconcile.
+- Authentication, configuration, unrecoverable connectivity, or corrupted-data errors must preserve their **error category** and safe diagnostic details for handling and observability.
 
-### Chống chuyển sai exception thành lỗi nghiệp vụ
+### Preventing Misguided Exception-to-Business-Error Conversion
 
-**Sai:**
+**Wrong:**
 
 ```java
 try {
@@ -477,48 +477,48 @@ try {
 }
 ```
 
-Nhánh này che giấu mọi lỗi: database mất mạng cũng thành “trạng thái đơn sai”, request có thể đã commit nhưng client bị thông báo nhầm.
+This branch hides every failure: even a database network outage becomes "invalid order state," and the request might actually have committed while the client is told otherwise.
 
-**Hướng đúng về trách nhiệm:**
+**Proper responsibility flow:**
 
 ```text
 Application:
   authorize + validate input
-  -> gọi repository
-     -> Applied: xử lý thành công theo hợp đồng
-     -> ConditionNotMet: đọc/đánh giá trạng thái nếu cần, trả conflict/not found
-     -> Unknown: tra cứu operationId hoặc trả trạng thái không xác định
-     -> Technical failure: dùng category để quyết định retry/fail fast/alert
+  -> call repository
+     -> Applied: handle success per contract
+     -> ConditionNotMet: read/evaluate state if needed, return conflict/not found
+     -> Unknown: look up operationId or return indeterminate status
+     -> Technical failure: use category to decide retry/fail fast/alert
 
 Adapter:
-  driver response hợp lệ -> domain-aware result
-  driver exception -> phân loại theo phase/cause/code
-  invalid stored data -> báo integrity/migration error riêng
+  valid driver response -> domain-aware result
+  driver exception -> classify by phase/cause/code
+  invalid stored data -> raise dedicated integrity/migration error
 ```
 
-Một read-only query timeout có thể retry có giới hạn; một write timeout thì **không** tự động replay nếu ứng dụng chưa bảo đảm idempotency. Trong nhiều hệ, driver đã có retry mặc định và có thể điều chỉnh transaction semantics, nên tầng application cần hiểu trước khi bổ sung cơ chế retry khác.
+A read-only query timeout may allow bounded retries; a write timeout must **not** be replayed automatically unless the application guarantees idempotency. In many stacks, the driver already performs default retries and may manage transaction semantics, so the application layer must understand driver behavior before adding another retry layer.
 
-## 10. HTTP, log và metrics phải phản ánh đúng đối tượng bị lỗi
+## 10. HTTP, Logs, and Metrics Must Reflect the True Fault
 
-Một số ánh xạ gợi ý cho dịch vụ Java:
+Suggested mappings for Java services:
 
-| Nguyên nhân đã xác minh | HTTP gợi ý | Cần lưu ý |
+| Verified Root Cause | Suggested HTTP Status | Notes |
 | --- | --- | --- |
-| Input của người dùng sai cấu trúc/kiểu | `400 Bad Request` | Không đẩy dữ liệu chưa validate xuống DB |
-| Không có xác thực của người gọi | `401 Unauthorized` | Khác database credential sai |
-| Người gọi không có quyền trên resource | `403 Forbidden` hoặc `404 Not Found` | Theo chính sách bảo mật |
-| Không tìm thấy đối tượng theo đường đọc hợp lệ | `404 Not Found` | Không đồng nghĩa query bị timeout |
-| Business state không cho phép | `409 Conflict` | Điều kiện thực sự không đạt |
-| `If-Match`/ETag không khớp | `412 Precondition Failed` | Chỉ khi xác định precondition failure |
-| Driver kết nối tạm thời mất, service chưa phục vụ | `503 Service Unavailable` | Có thể kèm `Retry-After` nếu hợp lý |
-| Lỗi triển khai, auth database, schema không tương thích | `500` hoặc `503` tùy ngữ nghĩa availability | Alert nội bộ; không đổ lỗi người dùng |
-| Write outcome chưa xác định | Phản hồi theo hợp đồng có mã tra cứu | Không trả success/conflict theo suy đoán |
+| User input has invalid structure/type | `400 Bad Request` | Do not push unvalidated data to the DB |
+| Caller authentication missing | `401 Unauthorized` | Distinct from invalid database credentials |
+| Caller lacks permission on resource | `403 Forbidden` or `404 Not Found` | Per security concealment policy |
+| Resource not found via valid read path | `404 Not Found` | Not equivalent to a timed-out query |
+| Business state disallows operation | `409 Conflict` | Condition genuinely not met |
+| `If-Match`/ETag mismatch | `412 Precondition Failed` | Only when precondition failure is confirmed |
+| Driver temporarily disconnected, service unavailable | `503 Service Unavailable` | May include `Retry-After` if justified |
+| Deployment error, DB auth failure, incompatible schema | `500` or `503` depending on availability semantics | Internal alert; never blame the user |
+| Write outcome unknown | Contract-defined response with lookup key | Do not guess success or conflict |
 
-`202 Accepted` chỉ phù hợp nếu server **đã chấp nhận công việc có trạng thái theo dõi được hoặc được duy trì bền**. Một kết nối bị timeout không tự chứng minh công việc đã được nhận; nếu không có idempotency/status endpoint, phải thành thật về việc chưa biết kết quả.
+`202 Accepted` is appropriate only if the server **has accepted work with trackable or durably persisted state**. A timed-out connection does not prove the work was received; without an idempotency/status endpoint, be transparent that the outcome is unknown.
 
-### Log hữu ích mà không lộ secret
+### Useful Logs Without Leaking Secrets
 
-Một event kỹ thuật có thể ghi:
+A technical event can record:
 
 ```json
 {
@@ -534,76 +534,76 @@ Một event kỹ thuật có thể ghi:
 }
 ```
 
-Trong log thật, có thể thêm **tên cấu hình/profile, loại exception và code do server trả** đã được làm sạch, node/DC và transaction/operation ID nếu cần. Không ghi thẳng toàn bộ URL kết nối, secret, payload chứa PII hoặc trường nhạy cảm. Trace ID/operation ID có thể nằm ở log phục vụ điều tra nhưng không nên gắn làm metric label có cardinality vô hạn.
+In real logs, you can add the **config/profile name, sanitized exception class and server error code**, node/DC, and transaction/operation ID when needed. Never log full connection URLs, secrets, payloads containing PII, or sensitive fields. Trace IDs and operation IDs belong in investigative logs rather than unbounded-cardinality metric labels.
 
-Metrics gợi ý:
+Suggested metrics:
 
-- `data_access_failures_total{engine,category,operation}` với tập nhãn được kiểm soát.
-- `data_access_duration_seconds`, `data_access_pool_wait_seconds` và phân phối P95/P99.
+- `data_access_failures_total{engine,category,operation}` with a controlled label set.
+- `data_access_duration_seconds`, `data_access_pool_wait_seconds`, and P95/P99 distributions.
 - `data_access_timeouts_total{phase}`, `data_access_retry_total{reason}`.
 - `unknown_write_outcomes_total`, `idempotency_reconciliations_total`.
-- `stored_data_decode_failures_total{schema_version}`, không đưa giá trị ID cá nhân làm nhãn.
+- `stored_data_decode_failures_total{schema_version}`, without personal IDs as labels.
 
-Không gộp số lượng `ConditionNotMet` vào lỗi hạ tầng: một cuộc tranh chấp optimistic lock có thể là diễn biến nghiệp vụ bình thường, còn timeout liên tục đòi hỏi xử lý vận hành.
+Do not lump `ConditionNotMet` counts into infrastructure errors: optimistic lock contention can be normal business traffic, whereas persistent timeouts require operational intervention.
 
-## 11. Runbook xử lý sự cố theo triệu chứng
+## 11. Symptom-Based Incident Runbooks
 
-### Khi mọi request cùng lỗi xác thực
+### When All Requests Fail Authentication
 
-1. Kiểm tra thời điểm deploy/rotation secret và mapping secret reference tới workload.
-2. Xác minh tài khoản tồn tại, auth source/mechanism, quyền tối thiểu trên database thực.
-3. Phân biệt password sai với TLS CA/certificate hoặc hostname mismatch.
-4. Kiểm tra cách pool tái tạo connection khi credential thay đổi; không xuất secret ra log.
-5. Sau khi sửa, thử **một lệnh đọc/ghi giới hạn** theo đúng quyền của service và quan sát tỉ lệ lỗi.
+1. Check recent deployments/secret rotations and secret-reference-to-workload mappings.
+2. Verify account existence, auth source/mechanism, and least-privilege grants on the actual database.
+3. Distinguish a wrong password from TLS CA/certificate or hostname mismatch issues.
+4. Check how the connection pool recreates connections when credentials rotate; never expose secrets in logs.
+5. After fixing, run **one scoped read/write check** using the service's real permissions and watch error rates.
 
-### Khi request timeout tăng đột ngột
+### When Request Timeouts Spike Suddenly
 
-1. Phân chia timeout theo connect, server selection, pool wait, query/response và commit.
-2. So sánh P95/P99 và số connection chờ với tải/CPU/IO của database.
-3. Kiểm tra election, replica lag, cluster routing, network drops và giới hạn node.
-4. Xác nhận retry count ở driver, adapter và API gateway; ngăn retry storm.
-5. Với các write đã timeout, theo dõi operation ID và đọc lại/truy nguyên outcome trước khi replay.
+1. Break down timeouts by connect, server selection, pool wait, query/response, and commit phases.
+2. Compare P95/P99 and waiting connections against database load/CPU/IO.
+3. Check elections, replica lag, cluster routing, network drops, and node limits.
+4. Verify retry counts across driver, adapter, and API gateway; prevent retry storms.
+5. For timed-out writes, track operation IDs and re-read/reconcile outcomes before replaying.
 
-### Khi chỉ một nhóm bản ghi không đọc được
+### When Only a Subset of Records Fails to Read
 
-1. Xác định bản ghi thuộc schemaVersion nào, dùng codec/serializer/converter nào.
-2. Kiểm tra field thiếu, kiểu sai, null, enum lạ, datetime precision, số tiền/overflow.
-3. So sánh với các phiên bản ứng dụng đã ghi dữ liệu; kiểm tra rollout/migration.
-4. Với cache, thử invalidation có kiểm soát và refetch từ nguồn; với dữ liệu bền, không tự xóa.
-5. Ghi lại tỉ lệ lỗi và lập kế hoạch read-compatible migration, xử lý quarantine/repair.
+1. Identify which `schemaVersion` and which codec/serializer/converter the records use.
+2. Check missing fields, wrong types, nulls, unknown enums, datetime precision, and currency/overflow issues.
+3. Compare against application versions that wrote the data; check rollouts and migrations.
+4. For caches, perform controlled invalidation and refetch from source; for durable data, do not auto-delete.
+5. Record the failure rate and plan a read-compatible migration, quarantine, or repair.
 
-### Khi ứng dụng không vào trạng thái ready sau deploy
+### When the Application Fails to Become Ready After Deploy
 
-1. Kiểm tra cấu hình thiếu hoặc không hợp lệ trước khi kết luận server hỏng.
-2. Xác minh endpoint theo network context của pod/container, không dùng `localhost` sai chỗ.
-3. Kiểm tra xác thực, quyền và TLS bằng chính driver/identity của ứng dụng.
-4. Xem dependency nào thực sự là bắt buộc; có đường fallback nào không.
-5. Phân biệt startup lâu với liveness thất bại; tránh restart loop vô hạn.
+1. Check for missing or invalid configuration before concluding the server is down.
+2. Verify endpoints from the pod/container network context; avoid misusing `localhost`.
+3. Test authentication, permissions, and TLS using the application's actual driver and identity.
+4. Determine which dependencies are truly required and whether fallback paths exist.
+5. Distinguish slow startup from liveness failure; avoid infinite restart loops.
 
-Runbook nên được gắn với **error category có mã ổn định**; tài liệu hóa ai chịu trách nhiệm và hành động an toàn, không chỉ một stack trace dài.
+Runbooks should map to **stable error category codes**; document clear owners and safe actions rather than leaving a giant stack trace.
 
-## 12. Kiểm thử lỗi: unit, integration và failure injection
+## 12. Testing Errors: Unit, Integration, and Failure Injection
 
-Một bộ kiểm thử đáng tin phải tạo ra **đúng loại lỗi** và kiểm tra cách hệ thống phản ứng, không chỉ assert “có exception”.
+A reliable test suite must produce the **exact failure type** and verify how the system responds, not merely assert "an exception was thrown."
 
-| Kịch bản | Cách tạo tình huống ở môi trường test | Kỳ vọng |
+| Scenario | How to Reproduce in Test Environment | Expected Outcome |
 | --- | --- | --- |
-| Config thiếu URI | Không cấp biến bắt buộc | Fail fast trước khi nhận tải, message không lộ secret |
-| Credential sai | Tài khoản test với password sai | AuthN error, không retry vô hạn |
-| Account thiếu quyền | Tài khoản chỉ đọc thực hiện thao tác ghi | AuthZ riêng, không biến thành business conflict |
-| DNS/port sai | Endpoint không tồn tại hoặc port đóng | Connectivity, retry giới hạn nếu phù hợp |
-| TLS CA không được tin | Dùng chứng chỉ test không khớp truststore | Lỗi TLS được chẩn đoán, không tự bật `trustAll` |
-| Pool cạn | Giữ connection bằng request test giới hạn | Pool wait/timeout; không tăng pool mù |
-| Drop response sau khi server xử lý write | Proxy test chặn response | Unknown outcome; idempotency/reconciliation |
-| Dữ liệu legacy | Ghi document/value schema cũ | Converter xử lý theo version, không default sai |
-| Payload bị hỏng | Lưu Redis JSON sai format | Cache invalidation có kiểm soát hoặc lỗi decode rõ |
-| CAS không match | Hai writer dùng cùng version | Trả conflict/condition, không báo DB outage |
-| Cassandra LWT false | Dùng `IF version` cũ | `[applied]=false` là kết quả hợp lệ |
-| Neo4j MATCH không có record | Query sai ID hợp lệ | Empty result, không phải network error |
-| Retry Redis INCR sau timeout | Gây mất phản hồi, gửi lại cùng operation | Không double-count nếu business cần exactness |
-| Redis/Neo4j/Mongo/Cassandra failover | Cluster test có replica/leader phù hợp | Xác định visibility, availability và outcome theo cấu hình |
+| Config missing URI | Omit required variable | Fail fast before serving traffic; message hides secrets |
+| Wrong credentials | Test account with wrong password | AuthN error; no infinite retries |
+| Under-privileged account | Read-only account attempting write | Dedicated AuthZ error; not turned into business conflict |
+| Wrong DNS/port | Nonexistent endpoint or closed port | Connectivity error; bounded retries if appropriate |
+| Untrusted TLS CA | Test certificate outside truststore | Diagnosable TLS error; never auto-enable `trustAll` |
+| Pool exhausted | Hold connections with bounded test requests | Pool wait/timeout; do not blindly increase pool size |
+| Drop response after server processes write | Test proxy drops response | Unknown outcome; idempotency/reconciliation |
+| Legacy data | Write old-schema document/value | Versioned converter handles cleanly; no wrong defaults |
+| Corrupted payload | Store malformed JSON in Redis | Controlled cache invalidation or explicit decode error |
+| CAS mismatch | Two writers using same version | Return conflict/condition failure; do not report DB outage |
+| Cassandra LWT false | Use stale `IF version` | `[applied]=false` treated as valid outcome |
+| Neo4j MATCH returns no record | Query with valid but absent ID | Empty result, not a network error |
+| Retry Redis `INCR` after timeout | Drop response, resend same operation | No double-counting if business requires exactness |
+| Redis/Neo4j/Mongo/Cassandra failover | Cluster test with appropriate replicas/leaders | Verify visibility, availability, and outcome per config |
 
-### Mẫu test cho ranh giới cấu hình
+### Configuration Boundary Test Sample
 
 ```java
 import java.util.Map;
@@ -638,43 +638,42 @@ final class DatabaseSettingsTest {
 }
 ```
 
-Đây là **unit test cấu hình**; nó không chứng minh lỗi driver đã được map đúng. Đối với lỗi kết nối và timeout, hãy chạy integration test với MongoDB/Redis/Cassandra/Neo4j thật hoặc Testcontainers tùy khả năng; các ca failover đòi hỏi topology tương ứng, không thể tái tạo hoàn toàn bằng một mock client standalone.
+This is a **configuration unit test**; it does not prove driver errors are mapped properly. For connectivity and timeout errors, run integration tests against real MongoDB/Redis/Cassandra/Neo4j instances or Testcontainers where feasible; failover cases require realistic topologies and cannot be fully reproduced with a standalone mock client.
 
-### Kiểm tra kết quả theo oracle
+### Verifying Outcomes Against an Oracle
 
-Với write timeout, ghi `operationId`, trạng thái nguồn trước/sau, thời điểm gửi và phản hồi, lỗi của driver và các lần retry. Phân loại kết quả kiểm thử:
+For write timeouts, record `operationId`, source state before/after, send and response timestamps, driver errors, and retry attempts. Classify test outcomes as:
 
-- **PASS:** hệ thống phân loại đúng, không làm hỏng invariant và có đủ bằng chứng.
-- **FAIL:** lỗi rõ ràng, như retry `INCR` tạo hai lần tăng trái hợp đồng.
-- **INCONCLUSIVE:** thiếu dữ kiện để kết luận server đã commit hay chưa; cần thêm log/op ID/fault injection.
+- **PASS:** the system classifies accurately, preserves invariants, and produces sufficient evidence.
+- **FAIL:** a clear violation occurs, such as `INCR` retries causing double increments contrary to the contract.
+- **INCONCLUSIVE:** insufficient evidence to prove whether the server committed; add logging, operation IDs, or fault injection.
 
-Đừng biến một test timeout không quan sát được commit thành khẳng định “server không ghi”. Ngược lại, không bắt mọi lỗi timeout phải hoàn thành thành công ngay; hệ thống phải biết xử lý và truyền đạt trạng thái mơ hồ.
+Never turn a timeout test where commit wasn't observed into an assertion that "the server did not write." Conversely, do not require every timeout test to finish successfully right away; the system must handle and communicate ambiguous states properly.
 
-## 13. Bài tập tình huống: API đơn hàng có hai kho NoSQL
+## 13. Case Study: Order API Backed by Two NoSQL Stores
 
-Ứng dụng Java dùng MongoDB lưu đơn hàng và Redis cache tóm tắt; đồng thời đang cân nhắc Cassandra để giữ lịch sử sự kiện và Neo4j để duyệt quan hệ khách hàng–sản phẩm. Một API `POST /orders/O-17/pay` có `expectedVersion=7` và `operationId=pay-88`.
+A Java application uses MongoDB for orders and Redis for summary caching, while also considering Cassandra for event history and Neo4j for customer–product relationships. A `POST /orders/O-17/pay` API carries `expectedVersion=7` and `operationId=pay-88`.
 
-Trong một đợt triển khai, có các sự cố:
+During a rollout, several incidents occur:
 
-1. Một instance không khởi động vì thiếu `APP_MONGO_URI`.
-2. Một instance kết nối MongoDB được nhưng bị từ chối ghi vì tài khoản không có quyền.
-3. Sau khi xoay secret Redis, một nhóm request lỗi authentication.
-4. Một số request MongoDB timeout sau khi gửi cập nhật trạng thái.
-5. Cache Redis chứa JSON version 1 với `totalMinor` là chuỗi, nhưng ứng dụng mới chỉ đọc số.
-6. Hai client cùng thanh toán theo `expectedVersion=7`; chỉ một lệnh conditional write match.
-7. Consumer Cassandra lưu event sau retry, sau đó duplicate count xuất hiện trong dashboard.
-8. Neo4j client đọc graph từ cluster nhưng dùng URI routing và database không đúng cấu hình.
+1. An instance fails to start because `APP_MONGO_URI` is missing.
+2. An instance connects to MongoDB but write operations are rejected due to insufficient account permissions.
+3. After rotating the Redis secret, a batch of requests fails authentication.
+4. Several MongoDB requests time out after sending the status update.
+5. Redis cache contains version 1 JSON with `totalMinor` as a string, while the new app only reads numbers.
+6. Two clients attempt payment with `expectedVersion=7`; only one conditional write matches.
+7. A Cassandra consumer persists events after retry, and duplicate counts appear in a dashboard.
+8. A Neo4j client reads the graph from a cluster using misconfigured routing URI and database name.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Lập bảng phân loại từng tình huống theo `category`, `phase`, `retrySafety`, `owner`, `API behavior` và `metric/log`.
-- Giải thích vì sao MongoDB `matchedCount=0` khác với timeout, và khi nào không thể suy ra operation chưa commit.
-- Đề xuất guardrail cấu hình và kế hoạch secret/TLS có thể kiểm chứng trên CI/staging.
-- Viết ý tưởng cho mapper Redis legacy JSON, tránh mặc định số tiền bằng 0 khi dữ liệu không hợp lệ.
-- Thiết kế idempotency theo `operationId` để request lặp không tạo lần thanh toán thứ hai.
-- Đề xuất tối thiểu sáu integration test gồm auth, connectivity, timeout, invalid stored data, conditional conflict và failover.
+- Classify each incident in a table by `category`, `phase`, `retrySafety`, `owner`, `API behavior`, and `metric/log`.
+- Explain why MongoDB `matchedCount=0` differs from a timeout, and when you cannot conclude an operation did not commit.
+- Propose configuration guardrails and a verifiable secret/TLS plan for CI/staging.
+- Outline a Redis legacy JSON mapper that avoids defaulting invalid amounts to 0.
+- Design idempotency around `operationId` so duplicate requests do not trigger a second payment.
+- Propose at least six integration tests covering auth, connectivity, timeout, invalid stored data, conditional conflict, and failover.
 
-**Gợi ý lời giải:** sự cố (1) thuộc configuration; (2) là authorization database; (3) là authentication hoặc vấn đề refresh credential; (4) phải phân loại timeout với **unknown write outcome** nếu chưa có chứng cứ; (5) là data compatibility/serializer; (6) là conditional business conflict đối với writer thua cuộc; (7) là retry/idempotency và xử lý dữ liệu dẫn xuất, không đơn thuần “Cassandra lỗi”; (8) thường là configuration/routing/connectivity tùy phản hồi thực. Application dùng source of truth, operation ID và cơ chế đọc lại để đối soát; adapter báo lỗi theo pha/cause, không đổi timeout thành 409. Redis cache có thể invalidate rồi đọc lại nguồn MongoDB khi payload hỏng, nhưng API không được tự suy diễn trạng thái thanh toán hay số tiền mặc định.
+**Solution hints:** Incident (1) is configuration; (2) is database authorization; (3) is authentication or credential refresh; (4) must classify timeouts as **unknown write outcome** without contrary proof; (5) is data compatibility/serializer; (6) is a conditional business conflict for the losing writer; (7) is retry/idempotency and derived-data handling, not simply "Cassandra failed"; (8) is typically configuration/routing/connectivity depending on the actual response. The application relies on the source of truth, operation IDs, and re-reads to reconcile; the adapter reports errors by phase/cause without turning timeouts into 409. Redis cache can be invalidated and re-read from MongoDB when payloads are corrupted, while the API must never guess payment status or default monetary amounts.
 
-**Điểm cần nhớ:** muốn xử lý lỗi đúng trên NoSQL, trước hết hãy xác định **ai đã từ chối, ở pha nào, vì nguyên nhân gì và liệu lệnh đã có hiệu lực chưa**. Authentication, authorization, configuration, connectivity, timeout, invalid data và business conflict là những nhóm khác nhau. Phân loại có ngữ cảnh, retry có giới hạn, idempotency và quan sát được là nền tảng để ứng dụng Java vận hành an toàn khi hệ lưu trữ phân tán gặp sự cố.
-
+**Key takeaway:** To handle NoSQL errors properly, first determine **who rejected the request, at which phase, for what reason, and whether the command may have taken effect**. Authentication, authorization, configuration, connectivity, timeout, invalid data, and business conflicts are distinct categories. Context-aware classification, bounded retries, idempotency, and observability form the foundation for running Java applications safely when distributed stores experience faults.

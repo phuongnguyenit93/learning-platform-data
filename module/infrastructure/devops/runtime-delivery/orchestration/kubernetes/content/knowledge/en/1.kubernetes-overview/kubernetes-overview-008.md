@@ -1,66 +1,66 @@
-# Ranh giới trách nhiệm giữa Kubernetes, ứng dụng và các thành phần bổ trợ
+# Responsibility Boundaries Between Kubernetes, Applications, and Supporting Components
 
-> **Chương:** Tổng quan Kubernetes  
-> **Phạm vi bài học:** Khi triển khai workload, Kubernetes chịu trách nhiệm điều phối tài nguyên và duy trì trạng thái khai báo; **ứng dụng** chịu trách nhiệm hành vi nghiệp vụ và khả năng vận hành đúng; **các thành phần bổ trợ** cung cấp năng lực kết nối mạng, lưu trữ, quan sát, mở rộng và tự động hóa tùy cách cài đặt. Phân biệt ba nhóm này là điều kiện để thiết kế, cập nhật, giám sát và khắc phục sự cố cluster hiệu quả, an toàn.
+> **Chapter:** Kubernetes Overview  
+> **Lesson Scope:** When deploying workloads, Kubernetes is responsible for orchestrating resources and maintaining declared state; the **application** is responsible for business behavior and correct operation; **supporting components (add-ons)** provide networking, storage, observability, scaling, and automation capabilities depending on how they are installed. Separating these three groups is essential for designing, updating, monitoring, and troubleshooting clusters effectively and safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích **ranh giới trách nhiệm kỹ thuật** giữa Kubernetes core, các add-on/controller, hạ tầng và đội phát triển ứng dụng.
-2. Phân biệt **Kubernetes quản lý đối tượng và vòng đời Pod** với **ứng dụng cung cấp chức năng thực sự cho người dùng**.
-3. Nhận biết năng lực nào cần cài đặt/tích hợp thêm: CNI, DNS, Ingress/Gateway controller, CSI, Metrics Server, HPA, node autoscaling, monitoring, cert-manager, backup, GitOps.
-4. Giải thích ai chịu trách nhiệm với availability, networking, storage, security, scheduling, scaling, rollout và observability trong một hệ thống thực tế.
-5. Sử dụng manifest, lệnh `kubectl` và dấu hiệu sự cố để xác định vấn đề thuộc ranh giới nào trước khi can thiệp.
-6. Lập bảng phân công trách nhiệm rõ ràng giữa đội nền tảng và đội ứng dụng, tránh kỳ vọng sai rằng “Kubernetes sẽ tự xử lý mọi thứ”.
+1. Explain the **technical responsibility boundaries** among Kubernetes core, add-ons/controllers, infrastructure, and application engineering teams.
+2. Distinguish **Kubernetes managing Pod objects and lifecycles** from the **application delivering real user-facing functionality**.
+3. Recognize which capabilities must be installed/integrated additionally: CNI, DNS, Ingress/Gateway controller, CSI, Metrics Server, HPA, node autoscaling, monitoring, cert-manager, backups, and GitOps.
+4. Explain who owns availability, networking, storage, security, scheduling, scaling, rollouts, and observability in a real system.
+5. Use manifests, `kubectl` commands, and incident symptoms to identify which boundary owns a failure before taking action.
+6. Draft a clear responsibility matrix between platform and application teams, avoiding the false expectation that “Kubernetes handles everything automatically.”
 
 ---
 
-## 1. Kubernetes điều phối ứng dụng nhưng không hiểu nghiệp vụ của ứng dụng
+## 1. Kubernetes Orchestrates Applications Without Understanding Business Logic
 
-Kubernetes là nền tảng điều phối container dựa trên mô hình **trạng thái mong muốn** (*desired state*). Người vận hành khai báo ý định qua các đối tượng API như Deployment, Pod, Service, StatefulSet, PersistentVolumeClaim (PVC) hay HorizontalPodAutoscaler (HPA). Các controller, scheduler và kubelet phối hợp để đưa trạng thái thực tế về gần trạng thái mong muốn.
+Kubernetes is a container orchestration platform built on the **desired state** model. Operators declare intent through API objects such as Deployment, Pod, Service, StatefulSet, PersistentVolumeClaim (PVC), or HorizontalPodAutoscaler (HPA). Controllers, the scheduler, and kubelet coordinate to drive actual state toward desired state.
 
-Ví dụ, bạn khai báo:
+For example, when you declare:
 
 ```yaml
 spec:
   replicas: 3
 ```
 
-với một Deployment, Kubernetes sẽ cố duy trì ba bản sao Pod phù hợp. Kubernetes **không biết** ba bản sao đó có thực sự tính đúng đơn hàng, cập nhật tiền thành công, gửi email một lần duy nhất hoặc phản hồi người dùng dưới 200 ms hay không. Các yêu cầu này thuộc logic và hợp đồng vận hành của ứng dụng.
+on a Deployment, Kubernetes works to maintain three matching Pod replicas. Kubernetes **does not know** whether those three replicas calculate orders accurately, update balances successfully, send an email exactly once, or respond to users in under 200 ms. Those requirements belong to the application's logic and operational contract.
 
-Hãy tách ba câu hỏi:
+Separate three questions:
 
-| Câu hỏi | Bên chịu trách nhiệm chính | Ví dụ |
+| Question | Primary responsible party | Example |
 | --- | --- | --- |
-| **Có bao nhiêu Pod cần tồn tại và chạy ở đâu?** | Kubernetes core và cấu hình workload do đội ứng dụng cung cấp | Deployment yêu cầu 3 replica; scheduler chọn node |
-| **Container bên trong Pod phải làm gì để phục vụ nghiệp vụ?** | Đội phát triển/vận hành ứng dụng | API xử lý đơn hàng, transaction, retry, xác thực người dùng |
-| **Mạng, bộ nhớ bền vững, certificate, metrics và các đường truy cập được triển khai bằng gì?** | Hạ tầng và thành phần bổ trợ; chủ sở hữu phụ thuộc môi trường | CNI, CSI, Ingress controller, external load balancer, Prometheus |
+| **How many Pods must exist and where do they run?** | Kubernetes core and workload config supplied by the app team | Deployment requests 3 replicas; scheduler picks nodes |
+| **What must containers inside Pods do to serve business needs?** | Application engineering / ops team | Order-processing API, transactions, retries, user authentication |
+| **What implements networking, persistent storage, certs, metrics, and ingress paths?** | Infrastructure and supporting components; owner depends on environment | CNI, CSI, Ingress controller, external load balancer, Prometheus |
 
-**Quy tắc quan trọng:** Kubernetes mang đến *cơ chế*; người xây dựng hệ thống phải chọn **chính sách, cấu hình, các bộ điều khiển bổ trợ và cách phối hợp**. Tính sẵn sàng, bảo mật và hiệu năng là kết quả thiết kế toàn hệ thống chứ không phải thuộc tính tự động của việc “đưa container lên Kubernetes”.
+**Golden rule:** Kubernetes supplies *mechanisms*; system builders must choose **policies, configurations, supporting controllers, and integration patterns**. Availability, security, and performance result from end-to-end system design—not automatically from “putting containers on Kubernetes.”
 
-### 1.1. Sơ đồ lớp trách nhiệm
+### 1.1. Responsibility layers diagram
 
 ```mermaid
 flowchart TB
-    U["Người dùng / hệ thống bên ngoài"] --> E
-    subgraph ADDON["Lớp kết nối và dịch vụ bổ trợ"]
-        E["DNS ngoài / Load balancer / Ingress hoặc Gateway"]
-        NET["CNI / Service dataplane / DNS cluster"]
+    U["Users / external systems"] --> E
+    subgraph ADDON["Connectivity and supporting services layer"]
+        E["External DNS / Load balancer / Ingress or Gateway"]
+        NET["CNI / Service dataplane / cluster DNS"]
         STORE["CSI / storage backend"]
         OBS["Metrics / logging / tracing / alerting"]
     end
     subgraph CORE["Kubernetes core"]
         API["API server / RBAC / admission"]
-        CTR["Controllers và scheduler"]
-        K["kubelet / container runtime trên node"]
+        CTR["Controllers and scheduler"]
+        K["kubelet / container runtime on nodes"]
         API <--> CTR
         CTR --> K
     end
-    subgraph APP["Lớp ứng dụng"]
-        W["Pod và container của ứng dụng"]
+    subgraph APP["Application layer"]
+        W["Application Pods and containers"]
         LOGIC["HTTP API / business logic / health endpoints"]
-        DATA["Database, cache, broker và dữ liệu nghiệp vụ"]
+        DATA["Database, cache, broker, and business data"]
         W --> LOGIC
         LOGIC --> DATA
     end
@@ -71,140 +71,140 @@ flowchart TB
     W -. telemetry .-> OBS
 ```
 
-Sơ đồ thể hiện **trách nhiệm lô-gic**, không phải đường truyền gói tin hay thứ tự khởi động chính xác. Ví dụ, database có thể chạy trong hoặc ngoài cluster; load balancer có thể do cloud provider cung cấp; một số add-on được triển khai dưới dạng Pod ngay trong Kubernetes.
+The diagram shows **logical responsibilities**, not exact packet flows or startup ordering. For example, databases can run inside or outside the cluster; load balancers may be cloud-managed; several add-ons themselves run as Pods inside Kubernetes.
 
-### 1.2. Phân biệt tài nguyên API, controller và phần mềm chạy thực tế
+### 1.2. Distinguishing API resources, controllers, and runtime software
 
-- **Đối tượng API** là khai báo/trạng thái: `Deployment`, `Service`, `Ingress`, `PVC`, `NetworkPolicy`, `Role`...
-- **Controller** quan sát API và hành động theo khai báo: Deployment controller, HPA controller, Ingress controller, CSI external provisioner...
-- **Thành phần thực thi/data plane** chuyển quyết định thành hoạt động: `kubelet`, container runtime, CNI plugin, kube-proxy hoặc eBPF-based dataplane, load balancer...
-- **Ứng dụng** là process thực thi mã nghiệp vụ bên trong container, sử dụng mạng, storage, biến môi trường và các dịch vụ phụ thuộc.
+- **API objects** represent declarations/state: `Deployment`, `Service`, `Ingress`, `PVC`, `NetworkPolicy`, `Role`...
+- **Controllers** watch the API and act on declarations: Deployment controller, HPA controller, Ingress controller, CSI external provisioner...
+- **Execution / data plane components** turn decisions into runtime behavior: `kubelet`, container runtime, CNI plugin, kube-proxy or eBPF-based dataplane, load balancers...
+- **Applications** are processes executing business code inside containers, consuming networking, storage, environment variables, and dependencies.
 
-Do đó, **tạo một tài nguyên API không đảm bảo chức năng bên dưới đã được hiện thực**. Ví dụ, tạo `Ingress` không đủ để tiếp nhận HTTP nếu cluster không có Ingress controller tương ứng; tạo PVC không bảo đảm có volume nếu thiếu StorageClass/provisioner phù hợp; tạo HPA không bảo đảm nhận được CPU metrics.
+Therefore, **creating an API resource does not guarantee the underlying capability is implemented**. Creating an `Ingress` will not accept HTTP traffic if the cluster lacks an Ingress controller; creating a PVC yields no volume without a matching StorageClass/provisioner; creating an HPA guarantees no CPU metrics without a metrics pipeline.
 
 ---
 
-## 2. Kubernetes core cam kết cơ chế gì, và không cam kết điều gì?
+## 2. What Kubernetes Core Guarantees vs. What It Does Not
 
-### 2.1. Các trách nhiệm của Kubernetes core
+### 2.1. Responsibilities of Kubernetes core
 
-| Cơ chế | Kubernetes thực hiện | Giới hạn cần hiểu |
+| Mechanism | What Kubernetes does | Limits to understand |
 | --- | --- | --- |
-| **API và trạng thái khai báo** | Tiếp nhận tài nguyên hợp lệ, cho phép đọc/watch, lưu trạng thái cluster và cung cấp điểm giao tiếp chung | Không kiểm chứng đúng/sai logic nghiệp vụ trong image |
-| **Reconciliation** | Các controller đối chiếu `spec` với trạng thái quan sát được và liên tục điều chỉnh | Hội tụ bất đồng bộ; tài nguyên thiếu hoặc cấu hình lỗi có thể ngăn đạt mục tiêu |
-| **Scheduling** | Chọn node phù hợp cho Pod dựa trên requests và các ràng buộc | Không tự sinh thêm node trong mọi cluster; không dự đoán chính xác mức tải tương lai |
-| **Vòng đời Pod/container** | Kubelet và runtime tạo, chạy, giám sát và xử lý restart container theo khai báo | Không tự sửa lỗi code, deadlock hay phụ thuộc database |
-| **Workload controllers** | Deployment/ReplicaSet, StatefulSet, DaemonSet, Job... duy trì kiểu workload tương ứng | Không thay thế thiết kế stateless/stateful đúng của ứng dụng |
-| **Service API** | Định nghĩa nhóm backend/địa chỉ truy cập logic và thông tin endpoint | Chuyển tiếp thật phụ thuộc dataplane; Service không bảo đảm ứng dụng phản hồi thành công |
-| **Volume API** | Khai báo và điều phối vòng đời, gắn/mount volume phù hợp thông qua các cơ chế tích hợp | Không tự bảo đảm backup, replication, tính nhất quán dữ liệu nghiệp vụ |
-| **RBAC cho Kubernetes API** | Cho phép hoặc từ chối thao tác trên tài nguyên Kubernetes | Không phải hệ thống xác thực người dùng cuối của ứng dụng |
-| **Probe** | Kubelet gọi endpoint hoặc cơ chế kiểm tra được cấu hình và phản ứng theo kết quả | Probe chỉ đo tín hiệu do ứng dụng định nghĩa; không tự biết tình trạng nghiệp vụ |
+| **API and declarative state** | Accepts valid resources, supports read/watch, persists cluster state, provides shared control plane | Does not validate business logic correctness inside images |
+| **Reconciliation** | Controllers compare `spec` with observed state and continuously adjust | Converges asynchronously; resource shortages or bad configs can block convergence |
+| **Scheduling** | Picks suitable nodes for Pods based on requests and constraints | Does not automatically provision nodes in every cluster; cannot forecast future load |
+| **Pod/container lifecycle** | Kubelet and runtime create, run, monitor, and restart containers per spec | Cannot fix code bugs, deadlocks, or database failures |
+| **Workload controllers** | Deployment/ReplicaSet, StatefulSet, DaemonSet, Job... maintain their workload models | Do not replace sound stateless/stateful application design |
+| **Service API** | Defines backend groups, logical access addresses, and endpoint records | Actual forwarding relies on dataplane; Service does not verify successful app responses |
+| **Volume API** | Declares and orchestrates volume lifecycle, attachment/mounting via integrations | Does not automatically ensure backups, replication, or business data consistency |
+| **RBAC for Kubernetes API** | Permits or denies operations against Kubernetes API resources | Not an end-user authentication system for your application |
+| **Probes** | Kubelet invokes configured endpoints/checks and reacts to results | Probes measure only signals defined by the app; cannot detect silent business corruption |
 
-**Phạm vi của desired state:** `spec` là **yêu cầu**, `status` phản ánh **quan sát**, `conditions` và `events` hỗ trợ giải thích vì sao hai trạng thái chưa khớp. Kubernetes cố gắng hội tụ trong những điều kiện hệ thống cho phép, không bảo đảm tức thời.
+**Scope of desired state:** `spec` represents **requests**, `status` reflects **observations**, and `conditions`/`events` help explain why the two do not yet match. Kubernetes strives to converge within system constraints, without instant guarantees.
 
-### 2.2. Những kỳ vọng thường vượt quá ranh giới Kubernetes
+### 2.2. Expectations that exceed Kubernetes' boundaries
 
-| Kỳ vọng sai | Ranh giới thực tế |
+| False expectation | Actual boundary |
 | --- | --- |
-| “Có Deployment 3 replicas thì ứng dụng luôn sẵn sàng.” | Pod có thể `Pending`, chưa `Ready`, thiếu node/volume hoặc đang crash; ứng dụng cần thiết kế HA và kiểm tra end-to-end |
-| “Có Service thì tự public lên Internet.” | `ClusterIP` mặc định là dịch vụ nội bộ; truy cập ngoài cần gateway/ingress/load balancer/networking phù hợp |
-| “Có HPA là cluster tự có node mới.” | HPA điều chỉnh replicas; node autoscaler/cơ chế provisioning là năng lực riêng khi được cài và cấu hình |
-| “Gắn PVC là dữ liệu đã được backup an toàn.” | PVC cung cấp abstraction lưu trữ; backup/restore, khả năng phục hồi và tính nhất quán thuộc thiết kế storage/ứng dụng |
-| “RBAC đã bảo vệ endpoint đăng nhập người dùng.” | RBAC áp dụng cho Kubernetes API; API của ứng dụng cần authentication/authorization riêng |
-| “Pod `Running` tức là hệ thống nghiệp vụ khỏe.” | `Running` là pha Pod; readiness, logic và dependency có thể vẫn lỗi |
-| “Kubernetes tự phát hiện bug và rollback.” | Rollout có thể phát hiện một số tình trạng không đạt tiến độ; rollback thường cần người vận hành hoặc controller bổ trợ đã cấu hình |
-| “Có Kubernetes là có logs, traces và cảnh báo tập trung.” | Metrics/log collection, lưu giữ dữ liệu, alerting, tracing cần stack và quy trình riêng |
+| “A Deployment with 3 replicas means the app is always available.” | Pods can be `Pending`, unready, missing nodes/volumes, or crashing; apps need HA design and end-to-end checks |
+| “Creating a Service automatically exposes it to the Internet.” | `ClusterIP` defaults to internal cluster access; external reachability requires gateway/ingress/load balancer/networking |
+| “Adding HPA automatically creates new cluster nodes.” | HPA scales replicas; node autoscalers/provisioning are separate capabilities requiring installation and config |
+| “Attaching a PVC means data is safely backed up.” | PVC provides a storage abstraction; backup/restore, resilience, and consistency belong to storage/app design |
+| “RBAC protects user login endpoints.” | RBAC governs Kubernetes API access; application APIs need their own authentication/authorization |
+| “Pod `Running` means business features are healthy.” | `Running` is a Pod phase; readiness, business logic, and dependencies may still be broken |
+| “Kubernetes detects bugs automatically and rolls back.” | Rollouts detect some progress stalls; rollbacks usually require operators or explicitly configured controllers |
+| “Running Kubernetes gives centralized logs, traces, and alerts.” | Metrics/log collection, retention, alerting, and tracing require dedicated stacks and processes |
 
-Tư duy đúng là đặt câu hỏi: **API nào đang khai báo mong muốn; controller nào hiện thực; thành phần nào thực thi; ứng dụng có cung cấp tín hiệu và hành vi cần thiết không?**
+The right mindset is asking: **Which API declares intent; which controller implements it; which component executes it; and does the application emit the required signals and behavior?**
 
 ---
 
-## 3. Trách nhiệm của ứng dụng: Kubernetes không thể viết thay logic nghiệp vụ
+## 3. Application Responsibilities: Kubernetes Cannot Write Business Logic
 
-Kubernetes có thể khởi chạy container và thay thế Pod lỗi, nhưng không thể quyết định kết quả thanh toán có đúng, dữ liệu có nhất quán, API có tuân thủ hợp đồng hay không.
+Kubernetes can start containers and replace failed Pods, yet it cannot verify whether payment calculations are accurate, data stays consistent, or APIs honor contracts.
 
-### 3.1. Xây dựng image và cấu hình phiên bản
+### 3.1. Image builds and version control
 
-Đội ứng dụng cần bảo đảm:
+The application team must ensure:
 
-- Mã nguồn được build/test đúng; image có thể chạy trong môi trường container và chứa dependencies cần thiết.
-- Image có phiên bản rõ ràng; trong production nên cân nhắc **pin bằng digest** để tránh tag trỏ đến nội dung khác.
-- Ứng dụng xử lý tín hiệu dừng (`SIGTERM`), đóng kết nối và hoàn tất/từ chối công việc đang xử lý an toàn.
-- Không ghi dữ liệu nghiệp vụ quan trọng vào filesystem tạm của container nếu dữ liệu cần sống sót sau khi Pod bị thay thế.
-- Sử dụng ConfigMap, Secret và cấu hình môi trường có kiểm soát; không nhúng credential thật vào image hoặc repository.
+- Source code is built and tested properly; images execute cleanly in containers and include needed dependencies.
+- Images carry clear versioning; in production consider **pinning by digest** so tags cannot silently shift content.
+- Applications handle shutdown signals (`SIGTERM`), close connections cleanly, and finish or safely reject in-flight work.
+- Critical business data is never stored on container ephemeral filesystems if it must survive Pod replacement.
+- ConfigMaps, Secrets, and environment configs are managed cleanly; real credentials are never baked into images or repositories.
 
-Kubernetes đưa biến môi trường, volume, lệnh khởi chạy đến container theo khai báo. **Chính ứng dụng** phải đọc cấu hình đúng và kiểm tra tính hợp lệ của nó.
+Kubernetes injects environment variables, volumes, and startup commands into containers per declaration. **The application itself** must parse and validate configuration properly.
 
-### 3.2. Định nghĩa tín hiệu sức khỏe có ý nghĩa
+### 3.2. Defining meaningful health signals
 
-Kubelet cung cấp ba loại probe thường dùng:
+Kubelet supports three common probe types:
 
-| Probe | Câu hỏi được kiểm tra | Phản ứng của Kubernetes |
+| Probe | Question checked | Kubernetes reaction |
 | --- | --- | --- |
-| `startupProbe` | Ứng dụng đã hoàn tất giai đoạn khởi động chưa? | Khi còn thất bại, trì hoãn liveness/readiness; quá ngưỡng có thể restart container |
-| `readinessProbe` | Pod hiện có thể nhận lưu lượng qua cơ chế Service bình thường chưa? | Ghi trạng thái `Ready`, từ đó ảnh hưởng khả năng endpoint được sử dụng |
-| `livenessProbe` | Container còn đủ khỏe để tiếp tục chạy mà không cần restart? | Khi vượt ngưỡng thất bại, kubelet restart container theo quy tắc vòng đời |
+| `startupProbe` | Has the application finished startup initialization? | While failing, delays liveness/readiness; exceeding threshold can restart container |
+| `readinessProbe` | Can the Pod currently accept normal Service traffic? | Updates `Ready` status, controlling whether endpoints receive traffic |
+| `livenessProbe` | Is the container healthy enough to keep running without a restart? | Exceeding failure threshold causes kubelet to restart the container per lifecycle policy |
 
-Kubernetes **chỉ thực hiện phép đo bạn mô tả**. Một endpoint `/healthz` trả HTTP 200 dù ứng dụng đang không xử lý được yêu cầu vẫn có thể khiến probe thành công sai. Ngược lại, biến liveness thành kiểm tra quá nhiều dependency có thể kích hoạt restart hàng loạt khi database gián đoạn ngắn.
+Kubernetes **only executes the exact check you specify**. A `/healthz` endpoint returning HTTP 200 even when the app cannot process requests will falsely pass probes. Conversely, overloading liveness checks with external dependencies can trigger cascading restarts during brief database blips.
 
-Ví dụ phân tầng probe cho API:
+Example layered probe design for an API:
 
 ```text
-/startup   → cấu hình và máy chủ đã khởi động xong
-/live      → tiến trình và luồng xử lý chính còn hoạt động
-/ready     → API có thể nhận request mới một cách hợp lý
-/checkout  → hành vi nghiệp vụ; cần kiểm tra tổng hợp riêng qua SLI/SLO
+/startup   → configuration and server finished initializing
+/live      → main process and event/worker loop are responsive
+/ready     → API can reasonably accept new requests
+/checkout  → business transaction behavior; monitor separately via SLI/SLO
 ```
 
-Đây là **thiết kế minh họa**; mỗi ứng dụng phải quyết định tiêu chí `/ready` phù hợp. Readiness có thể cần xét một số phụ thuộc quan trọng, nhưng nên tránh gây hiệu ứng dây chuyền do kiểm tra quá nhạy.
+This is an **illustrative design**; each application must define appropriate `/ready` criteria. Readiness may need to check critical dependencies, while avoiding hair-trigger cascading outages.
 
-### 3.3. Kiến trúc stateless, stateful và khả năng phục hồi
+### 3.3. Stateless/stateful architecture and resilience
 
-- **Stateless:** phiên làm việc, file upload hoặc dữ liệu phiên cần nằm ở kho dùng chung hoặc cơ chế thích hợp; nếu dữ liệu chỉ nằm trên Pod, Pod thay thế có thể làm mất trạng thái.
-- **Stateful:** ứng dụng/database phải tự có chiến lược tính nhất quán, replication, leadership/failover, migration và phục hồi. StatefulSet cho danh tính Pod ổn định và hỗ trợ volume phù hợp; nó **không tự thực hiện replication dữ liệu của database**.
-- **Retry/idempotency:** client hoặc worker phải dùng timeout, retry có backoff và tính idempotent để tránh tính tiền/gửi thông báo nhiều lần. Kubernetes không biết yêu cầu nào an toàn để chạy lại.
-- **Shutdown:** trong rolling update hoặc scale down, ứng dụng cần dừng nhận request mới, hoàn thành công việc đang xử lý trong thời gian hợp lý và giải phóng tài nguyên. Kubernetes có `terminationGracePeriodSeconds`; ứng dụng phải thực sự phối hợp.
+- **Stateless:** sessions, uploads, or per-user state belong in shared stores or stateless mechanisms; keeping them on a single Pod loses state upon Pod replacement.
+- **Stateful:** applications/databases must design consistency, replication, leadership/failover, migrations, and recovery. StatefulSet provides stable Pod identity and dedicated volume plumbing; it **does not perform database replication**.
+- **Retries/idempotency:** clients or workers must use timeouts, backoff retries, and idempotency to avoid double-charging or duplicate notifications. Kubernetes does not know which requests are safe to replay.
+- **Shutdown:** during rolling updates or scale-downs, apps must stop accepting new requests, drain active work promptly, and release resources. Kubernetes supplies `terminationGracePeriodSeconds`; the app must actively cooperate.
 
-Ví dụ, nếu một worker xử lý message từ queue bị dừng giữa chừng, khả năng xử lý lại hoặc tránh xử lý trùng thuộc **thiết kế consumer, message broker và giao thức xác nhận**, không phải tự động do Deployment giải quyết.
+For instance, if a queue-processing worker terminates mid-message, safe reprocessing or duplicate prevention relies on **consumer, broker, and acknowledgment design**—not Deployment automation.
 
-### 3.4. Sizing và chỉ tiêu chất lượng
+### 3.4. Sizing and quality indicators
 
-Đội ứng dụng cần đo CPU/RAM thực tế để chọn `resources.requests` và `resources.limits` hợp lý. Scheduler dùng **requests** khi xét sức chứa node; giới hạn CPU có thể gây throttling, vượt giới hạn bộ nhớ có thể dẫn đến `OOMKilled`. Số replica phải dựa trên năng lực phục vụ thực tế, mục tiêu độ trễ, peak load và các giới hạn dependency.
+Application teams must measure actual CPU/RAM usage to choose sensible `resources.requests` and `resources.limits`. The scheduler uses **requests** when fitting Pods onto nodes; CPU limits can trigger throttling, and exceeding memory limits can trigger `OOMKilled`. Replica counts should reflect real throughput capacity, latency targets, peak traffic, and dependency limits.
 
-Tương tự, Kubernetes không tự định nghĩa:
+Similarly, Kubernetes does not automatically define:
 
-- **SLI:** tỷ lệ request thành công, p95/p99 latency, backlog của queue.
-- **SLO:** ngưỡng dịch vụ cam kết và cửa sổ tính.
-- **Business metrics:** đơn hàng hợp lệ, thanh toán trùng, giao dịch lỗi.
-- **Dữ liệu và khả năng khôi phục:** RPO/RTO, retention, tính nhất quán khi backup.
+- **SLIs:** request success rate, p95/p99 latency, queue backlog.
+- **SLOs:** committed service thresholds and evaluation windows.
+- **Business metrics:** valid orders, duplicate payments, failed transactions.
+- **Data and recoverability:** RPO/RTO, retention, backup consistency.
 
-Platform có thể cung cấp công cụ quan sát chung, nhưng đội sở hữu ứng dụng phải quyết định **tín hiệu nào phản ánh trải nghiệm người dùng**.
+The platform can provide shared observability tools, yet the application-owning team must decide **which signals represent real user experience**.
 
 ---
 
-## 4. Thành phần bổ trợ: nơi Kubernetes cần sự hiện thực từ hệ sinh thái
+## 4. Supporting Components: Where Kubernetes Relies on Ecosystem Implementations
 
-Các add-on thường dùng Kubernetes API, chạy thành Pod/DaemonSet hoặc làm việc với hệ thống ngoài cluster. **Không phải mọi cluster đều cài mọi add-on**, và triển khai managed có thể che giấu một phần chi tiết.
+Add-ons typically integrate with the Kubernetes API, run as Pods/DaemonSets, or connect to external cluster infrastructure. **Not every cluster installs every add-on**, and managed offerings may hide some implementation details.
 
-| Thành phần | Giải quyết vấn đề | Không tự bảo đảm |
+| Component | Problem solved | What it does not guarantee |
 | --- | --- | --- |
-| **CNI/network plugin** | Cấp kết nối mạng Pod, routing/overlay và đôi khi NetworkPolicy | Ứng dụng mở đúng cổng, DNS ngoài đúng, mọi plugin đều hỗ trợ policy |
-| **Service dataplane** (`kube-proxy` hoặc giải pháp thay thế) | Chuyển lưu lượng của Service đến backend | HTTP/TLS, logic nghiệp vụ, xác thực API |
-| **CoreDNS hoặc DNS tương đương** | Phân giải tên Service/Pod theo DNS cluster | Endpoint đích có thể truy cập và ứng dụng đang khỏe |
-| **Ingress/Gateway controller** | Biến khai báo routing HTTP/TCP theo API được hỗ trợ thành cấu hình proxy/gateway | Controller có sẵn, DNS public, certificate hợp lệ nếu chưa được tích hợp |
-| **External Load Balancer / cloud controller / MetalLB** | Cấp đường vào từ bên ngoài tùy hạ tầng | WAF, rate limiting, domain ownership hay bảo mật ứng dụng |
-| **CSI driver / provisioner / snapshotter** | Cấp phát, gắn, mount, snapshot volume tùy storage hỗ trợ | Consistent application backup, phục hồi đã được kiểm thử |
-| **Metrics Server / metrics adapter** | Cung cấp resource hoặc custom metrics cho các cơ chế thích hợp | APM, long-term metrics, log aggregation, business SLO |
-| **Prometheus / log stack / tracing** | Thu thập, lưu, truy vấn tín hiệu hệ thống và ứng dụng | Tự biết alert nào phản ánh lỗi nghiệp vụ, không cần instrumentation |
-| **Cluster Autoscaler / node provisioning** | Điều chỉnh năng lực node khi tích hợp phù hợp | Vô hạn capacity, không phụ thuộc quota/giá/instance availability |
-| **cert-manager / external secrets integration** | Tự động hóa vòng đời certificate hoặc lấy secret từ nơi quản lý ngoài | Tự thiết kế xác thực API, cấp quyền đúng, kiểm thử xoay vòng |
-| **GitOps controller / CI-CD** | Đưa manifest từ nguồn được quản lý vào Kubernetes | Chất lượng artifact, migration an toàn, rollout thành công về nghiệp vụ |
-| **Policy engine / admission webhook** | Áp dụng chính sách kiểm soát tài nguyên | Thay thế code review, kiểm thử hoặc bảo mật toàn diện của ứng dụng |
-| **Service mesh (nếu dùng)** | Một số cơ chế quản lý giao tiếp giữa dịch vụ như mTLS/traffic policy | Tự động sửa bug API, chính xác dữ liệu hoặc mọi loại lưu lượng ngoài mesh |
+| **CNI / network plugin** | Provides Pod networking, routing/overlay, and sometimes NetworkPolicy | Apps listening on correct ports, external DNS correctness, or universal policy support across plugins |
+| **Service dataplane** (`kube-proxy` or alternative) | Forwards Service traffic to backends | HTTP/TLS handling, business logic, API auth |
+| **CoreDNS or equivalent DNS** | Resolves Service/Pod names inside cluster DNS | Reachability of target endpoints or application health |
+| **Ingress/Gateway controller** | Translates supported HTTP/TCP routing specs into proxy/gateway config | Controller presence, public DNS, or valid certificates if unconfigured |
+| **External Load Balancer / cloud controller / MetalLB** | Exposes external ingress paths depending on infrastructure | WAF, rate limiting, domain ownership, or app security |
+| **CSI driver / provisioner / snapshotter** | Provisions, attaches, mounts, snapshots volumes per storage capabilities | Application-consistent backups or tested restores |
+| **Metrics Server / metrics adapter** | Supplies resource or custom metrics to consumers like HPA | APM, long-term metrics retention, log aggregation, business SLOs |
+| **Prometheus / log stack / tracing** | Collects, stores, and queries system/app telemetry | Knowing which alerts reflect business errors without instrumentation |
+| **Cluster Autoscaler / node provisioning** | Adjusts node capacity when integrated properly | Infinite capacity independent of quotas, cost, or instance availability |
+| **cert-manager / external secrets integration** | Automates certificate lifecycles or syncs external secrets | Designing API auth, right-sized permissions, or testing secret rotation |
+| **GitOps controller / CI-CD** | Applies managed manifests from source repositories into Kubernetes | Artifact quality, safe migrations, or business success of rollouts |
+| **Policy engine / admission webhook** | Enforces resource governance policies | Replacing code reviews, testing, or full app security |
+| **Service mesh (if used)** | Provides inter-service traffic controls like mTLS/traffic policies | Fixing API bugs, data accuracy, or traffic outside the mesh |
 
-### 4.1. Ranh giới mạng: Service, Ingress và DNS
+### 4.1. Network boundaries: Service, Ingress, and DNS
 
-Giả sử nhóm ứng dụng tạo:
+Suppose an application team creates:
 
 ```yaml
 apiVersion: v1
@@ -220,22 +220,22 @@ spec:
       targetPort: 8080
 ```
 
-Trách nhiệm theo từng bước:
+Step-by-step responsibilities:
 
-1. **Đội ứng dụng** khai báo đúng selector và đảm bảo container thực sự lắng nghe cổng `8080`.
-2. **Kubernetes** lưu đối tượng Service, controller cập nhật EndpointSlice theo các backend phù hợp và trạng thái endpoint.
-3. **Dataplane** của cluster chuyển tiếp đến địa chỉ Pod phù hợp.
-4. **DNS cluster** thường cho phép client tìm Service bằng tên.
-5. **Ingress/Gateway controller và hạ tầng ngoài**, nếu cấu hình, tạo đường truy cập HTTP từ bên ngoài cluster.
-6. **Ứng dụng** xác thực người dùng, thực thi nghiệp vụ và gửi HTTP response đúng.
+1. **Application team** sets matching selectors and ensures containers actually listen on port `8080`.
+2. **Kubernetes** persists the Service object, and controllers update EndpointSlices with matching ready backends.
+3. **Cluster dataplane** forwards traffic to eligible Pod IPs.
+4. **Cluster DNS** lets in-cluster clients resolve the Service by name.
+5. **Ingress/Gateway controller and external infra**, if configured, provide external HTTP ingress paths.
+6. **Application** authenticates callers, executes business logic, and returns proper HTTP responses.
 
-`Service.type: LoadBalancer` thể hiện yêu cầu có cân bằng tải bên ngoài, **không có nghĩa mọi môi trường đều cấp được địa chỉ public**. Trong cluster bare-metal thường phải có cơ chế tích hợp bổ sung; trong cloud thì kết quả phụ thuộc provider, quyền, quota và cấu hình.
+`Service.type: LoadBalancer` expresses a request for an external load balancer, **not a guarantee every environment can allocate a public IP**. Bare-metal clusters usually need extra integration; cloud clusters depend on provider support, permissions, quotas, and configuration.
 
-Tương tự, đối tượng `NetworkPolicy` chỉ có hiệu lực nếu **network plugin thực thi chính sách đó**. Một manifest policy hợp lệ nhưng CNI không hỗ trợ có thể tạo cảm giác an toàn sai.
+Likewise, a `NetworkPolicy` object takes effect only if **the network plugin enforces it**. A valid policy manifest on an unsupported CNI can create a false sense of security.
 
-### 4.2. Ranh giới storage: PVC là yêu cầu tài nguyên, không phải bản sao lưu
+### 4.2. Storage boundaries: PVC is a resource request, not a backup
 
-Xét manifest:
+Consider the manifest:
 
 ```yaml
 apiVersion: v1
@@ -248,192 +248,192 @@ spec:
   resources:
     requests:
       storage: 10Gi
-  # storageClassName: <ten-storage-class-co-san>
+  # storageClassName: <available-storage-class>
 ```
 
-- **Ứng dụng/workload** yêu cầu volume, mount đúng đường dẫn, biết định dạng dữ liệu và xử lý lỗi I/O.
-- **Kubernetes và CSI/storage controller** ghép hoặc cấp phát PV nếu có StorageClass và provisioner phù hợp.
-- **Hạ tầng lưu trữ** chịu trách nhiệm hiện thực dữ liệu bền vững theo đặc tính dịch vụ: availability zone, throughput, failure domain và chính sách xóa.
-- **Đội dữ liệu/ứng dụng** thiết kế backup, restore, transaction log, RPO/RTO và kiểm tra bản phục hồi.
+- **Application/workload** requests the volume, mounts the expected path, understands data format, and handles I/O errors.
+- **Kubernetes and CSI/storage controllers** bind or provision a PV if an eligible StorageClass and provisioner exist.
+- **Storage infrastructure** delivers persistence per service guarantees: availability zones, throughput, failure domains, and reclaim policies.
+- **Data/app teams** design backups, restores, transaction logs, RPO/RTO, and restore verification.
 
-`ReadWriteOnce` mô tả kiểu truy cập được hỗ trợ của volume theo node, **không đồng nghĩa volume chỉ có một Pod sử dụng trong mọi tình huống**. Khả năng mount thực tế còn tùy driver, topology và cấu hình. Kể cả CSI có `VolumeSnapshot`, snapshot ở tầng lưu trữ cũng không đương nhiên là bản backup nhất quán với transaction ứng dụng.
+`ReadWriteOnce` describes node-level volume access capability, **not necessarily single-Pod exclusivity in every situation**. Actual mounting behavior depends on driver, topology, and config. Even with CSI `VolumeSnapshot`, storage-level snapshots are not automatically transaction-consistent application backups.
 
-### 4.3. Ranh giới scaling: HPA, scheduler và node autoscaler
+### 4.3. Scaling boundaries: HPA, scheduler, and node autoscaler
 
 ```mermaid
 flowchart LR
-    M["Metrics hợp lệ"] --> H["HPA controller"]
-    H --> D["Cập nhật replicas của Deployment"]
-    D --> R["ReplicaSet tạo Pod"]
-    R --> S["Scheduler tìm node phù hợp"]
-    S -->|Đủ tài nguyên| K["Kubelet chạy Pod"]
-    S -->|Thiếu capacity| P["Pod Pending"]
-    P -. "Nếu đã cài và hỗ trợ" .-> N["Node autoscaler"]
-    N -. "Cấp thêm node khi có thể" .-> S
-    K --> A["Ứng dụng phục vụ traffic nếu Ready"]
+    M["Valid metrics"] --> H["HPA controller"]
+    H --> D["Updates Deployment replicas"]
+    D --> R["ReplicaSet creates Pods"]
+    R --> S["Scheduler finds eligible node"]
+    S -->|Resources available| K["Kubelet runs Pod"]
+    S -->|Insufficient capacity| P["Pod Pending"]
+    P -. "If installed and supported" .-> N["Node autoscaler"]
+    N -. "Provisions node when possible" .-> S
+    K --> A["App serves traffic if Ready"]
 ```
 
-Ở đây có **ba loại quyết định riêng**:
+There are **three separate decisions** here:
 
-1. **Có cần thêm Pod?** HPA hoặc người vận hành đưa ra replica mục tiêu. HPA cần nguồn metrics phù hợp; CPU-based HPA thường cần `requests.cpu` có ý nghĩa.
-2. **Pod sẽ nằm ở node nào?** Scheduler chọn trong số node đủ điều kiện.
-3. **Có đủ node và đủ năng lực backend chưa?** Node provisioning nếu có xử lý phần capacity; ứng dụng/backend chịu trách nhiệm throughput, connection limits và giới hạn downstream.
+1. **Do we need more Pods?** HPA or an operator sets target replicas. HPA needs a valid metrics source; CPU-based HPA normally needs meaningful `requests.cpu`.
+2. **Which node hosts each Pod?** The scheduler picks from eligible nodes.
+3. **Are there enough nodes and downstream capacity?** Node provisioning (if configured) handles compute capacity; the app and backends handle throughput, connection pools, and downstream limits.
 
-Ví dụ HPA yêu cầu từ 2 lên 10 replica không bảo đảm 10 Pod đồng thời `Ready`. Nếu cluster chỉ còn chỗ cho 4 Pod, các Pod khác có thể `Pending`; nếu database chỉ chịu được 100 kết nối, nhiều replica cũng có thể làm database nghẽn.
+For example, HPA scaling from 2 to 10 replicas does not guarantee 10 simultaneous `Ready` Pods. If the cluster only has room for 4 Pods, others remain `Pending`; if the database maxes out at 100 connections, extra replicas may simply overwhelm the database.
 
 ---
 
-## 5. Trách nhiệm bảo mật được chia theo tầng
+## 5. Security Responsibilities Divided Across Layers
 
-Nói “Kubernetes đã có RBAC và Secret” là **chưa đủ** để xác định hệ thống an toàn.
+Saying “Kubernetes has RBAC and Secrets” is **not enough** to claim a system is secure.
 
-| Tầng | Kiểm soát ví dụ | Bên thường chịu trách nhiệm |
+| Layer | Example controls | Typical responsible party |
 | --- | --- | --- |
-| **Hạ tầng/node** | Vá OS và runtime, bảo vệ mạng quản trị, phân đoạn node, mã hóa đĩa | Đội platform/hạ tầng hoặc nhà cung cấp managed theo hợp đồng |
-| **Kubernetes API** | Xác thực, RBAC, admission, audit, cấu hình control plane, quyền ServiceAccount | Đội platform; đội ứng dụng đề xuất quyền cần dùng |
-| **Workload/Pod** | Non-root, capabilities, seccomp, read-only root filesystem nếu phù hợp, image provenance | Đội ứng dụng phối hợp với policy của platform |
-| **Mạng Pod** | NetworkPolicy/mesh policy, ingress, egress, TLS giữa dịch vụ theo thiết kế | Platform cung cấp cơ chế; ứng dụng xác định luồng cần thiết |
-| **Thông tin bí mật** | Secret access, encryption at rest, external secret store, rotation, không log credential | Trách nhiệm chung; ứng dụng biết cách sử dụng và xoay vòng |
-| **Giao diện nghiệp vụ** | User auth, session, token, authorization theo tài nguyên, rate limiting, validation | Đội ứng dụng |
-| **Dữ liệu nghiệp vụ** | Quyền truy cập database, bảo vệ PII, backup/restore, retention | Đội ứng dụng, database/data platform và security |
+| **Infrastructure / node** | OS and runtime patching, management network protection, node segmentation, disk encryption | Platform/infra team or managed provider per contract |
+| **Kubernetes API** | Authentication, RBAC, admission, audit logging, control plane hardening, ServiceAccount permissions | Platform team; app team proposes needed permissions |
+| **Workload / Pod** | Non-root user, capabilities, seccomp, read-only root filesystem where viable, image provenance | App team aligned with platform policies |
+| **Pod network** | NetworkPolicy/mesh policy, ingress, egress, mTLS between services by design | Platform provides enforcement; app defines required flows |
+| **Secrets** | Secret access control, encryption at rest, external secret stores, rotation, avoiding credential logs | Shared responsibility; app knows how to consume and rotate |
+| **Business interface** | User auth, sessions, tokens, per-resource authorization, rate limiting, input validation | Application team |
+| **Business data** | Database access permissions, PII protection, backup/restore, retention | Application, database/data platform, and security teams |
 
-### 5.1. RBAC chỉ bảo vệ thao tác trên Kubernetes API
+### 5.1. RBAC protects only Kubernetes API operations
 
-Một quyền như:
+A permission check like:
 
 ```bash
 kubectl auth can-i get secrets -n payments
 ```
 
-kiểm tra chủ thể hiện tại có quyền gọi Kubernetes API để đọc Secret trong namespace đó hay không. Nó **không** kiểm tra người dùng cuối có được hoàn tiền hay xem thông tin khách hàng qua `POST /refunds` hay không. Các quyền nghiệp vụ đó phải được ứng dụng kiểm tra.
+checks whether the current identity can call the Kubernetes API to read Secrets in that namespace. It **does not** verify whether an end user is allowed to issue refunds or view customer data via `POST /refunds`. Business-level authorization must be enforced by the application.
 
-Một ServiceAccount cấp quyền quá rộng hoặc token bị lộ có thể giúp kẻ tấn công gọi API ngoài ý muốn. Áp dụng đặc quyền tối thiểu cho workload là trách nhiệm thiết kế cả của ứng dụng lẫn platform.
+An overly privileged ServiceAccount or leaked token can let attackers call APIs unexpectedly. Applying least privilege for workloads is a joint design duty of both app and platform teams.
 
-### 5.2. Secret là đối tượng cấu hình nhạy cảm, không phải kho bí mật tự hoàn chỉnh
+### 5.2. Secret is a sensitive config object, not a complete vault
 
-Kubernetes Secret giúp phân phối dữ liệu nhạy cảm đến Pod với cơ chế kiểm soát qua API. Dữ liệu trong manifest dạng Base64 **không phải được mã hóa chỉ vì có Base64**. Phải xem xét:
+Kubernetes Secrets distribute sensitive values to Pods with API access controls. Base64-encoded values inside YAML manifests **are not encrypted simply because they are Base64**. You must consider:
 
-- Quyền đọc Secret của user và ServiceAccount.
-- Encryption at rest của etcd theo cấu hình cluster.
-- Quy trình quản lý Secret từ bên ngoài, rotation, audit và thu hồi.
-- Ứng dụng có đọc lại Secret đã thay đổi hay cần rollout/restart; biến môi trường từ Secret thường không tự cập nhật trong tiến trình đang chạy.
+- Which users and ServiceAccounts have RBAC rights to read Secrets.
+- Encryption at rest in `etcd` per cluster configuration.
+- External secret management, rotation, auditing, and revocation workflows.
+- Whether the app reloads updated Secrets or needs a rollout/restart; environment variables populated from Secrets generally do not update live inside running processes.
 
-Không đưa token/mật khẩu thật vào bài thực hành hoặc vào log. Kiểm tra hoạt động đổi khóa trong ứng dụng vì Kubernetes không thể bảo đảm một tiến trình đang chạy tự thay credential.
+Never put real tokens or passwords in labs or logs. Test key rotation inside your application because Kubernetes cannot force a running process to reload credentials.
 
-### 5.3. NetworkPolicy không thay thế xác thực ứng dụng
+### 5.3. NetworkPolicy does not replace application authentication
 
-NetworkPolicy có thể giới hạn luồng TCP/UDP giữa Pod hoặc ra/vào cluster theo khả năng của plugin. Nó giúp thu hẹp phạm vi giao tiếp, nhưng không biết nội dung yêu cầu HTTP là hợp lệ hay người dùng có quyền thao tác. TLS, JWT/OIDC, kiểm tra permission và chống lạm dụng API vẫn cần đặt ở các lớp phù hợp.
+NetworkPolicy can restrict TCP/UDP traffic between Pods or entering/leaving the cluster when supported by the CNI. It narrows network reachability, yet does not inspect whether HTTP payloads are valid or users are authorized. TLS, JWT/OIDC, permission checks, and API abuse protection remain necessary at upper layers.
 
-Một ứng dụng có NetworkPolicy chặt chẽ nhưng endpoint `DELETE /users/:id` thiếu kiểm tra quyền vẫn là lỗ hổng nghiệp vụ.
+An application protected by strict NetworkPolicies whose `DELETE /users/:id` endpoint lacks authorization checks is still a critical security vulnerability.
 
 ---
 
-## 6. Trách nhiệm vận hành khi dùng managed Kubernetes và self-managed Kubernetes
+## 6. Operational Responsibilities: Managed vs. Self-Managed Kubernetes
 
-**Kubernetes core, ứng dụng và add-on** là ranh giới kỹ thuật; **ai vận hành từng lớp** lại phụ thuộc mô hình tổ chức và dịch vụ đang sử dụng.
+**Kubernetes core, applications, and add-ons** define technical boundaries; **who operates each layer** depends on organizational structure and service offerings.
 
-### 6.1. So sánh cách phân chia thường gặp
+### 6.1. Common division of duties
 
-| Hạng mục | Cluster tự quản lý | Managed Kubernetes | Đội ứng dụng vẫn cần làm |
+| Area | Self-managed cluster | Managed Kubernetes | What the app team still must do |
 | --- | --- | --- | --- |
-| Control plane và `etcd` | Đội platform cài đặt, nâng cấp, sao lưu và bảo vệ | Nhà cung cấp thường vận hành một phần lớn; phạm vi SLA khác nhau | Dùng API đúng, quản lý manifest và hiểu hạn chế |
-| Worker node và runtime | Đội platform quản lý | Có thể do người dùng, node pool quản lý hoặc chế độ serverless tùy dịch vụ | Cấp requests/limits phù hợp, tránh giả định về node |
-| CNI, DNS và routing Service | Platform chọn/cài/duy trì | Provider có thể cung cấp một phần hoặc cần cài thêm | Khai báo Service/NetworkPolicy đúng và test connectivity |
-| Ingress, certificate, WAF | Platform triển khai theo kiến trúc | Có thể tích hợp cloud LB hoặc cần controller riêng | Chọn host/path, TLS requirements, API auth và test |
-| CSI, StorageClass, backup | Platform/storage team | Provider có thể cung cấp CSI/storage service | Hiểu access mode, durability, backup/restore ứng dụng |
-| Quan sát và cảnh báo | Platform dựng stack chung | Provider có dịch vụ tùy chọn hoặc trả phí | Instrumentation, dashboard nghiệp vụ, SLI/SLO, alert đúng |
-| Build, release, migration | Platform có thể cung cấp pipeline | Managed cluster không thay thế pipeline ứng dụng | Kiểm thử, xác thực artifact, rollout và database migration |
+| Control plane and `etcd` | Platform team installs, upgrades, backs up, and secures | Provider typically operates a large share; SLA scope varies | Use APIs properly, manage manifests, understand constraints |
+| Worker nodes and runtime | Platform team manages | Customer-managed, managed node pools, or serverless depending on service | Provide accurate requests/limits, avoid node assumptions |
+| CNI, DNS, Service routing | Platform selects/installs/maintains | Provider may supply partially or require add-on setup | Declare Services/NetworkPolicies cleanly and test connectivity |
+| Ingress, certificates, WAF | Platform deploys per architecture | May integrate cloud LBs or need custom controllers | Specify hosts/paths, TLS requirements, API auth, and test |
+| CSI, StorageClass, backups | Platform/storage team | Provider may supply CSI/storage services | Understand access modes, durability, app backup/restore |
+| Observability and alerting | Platform builds shared stack | Provider offers optional or paid services | Instrument code, business dashboards, SLI/SLO, meaningful alerts |
+| Build, release, migrations | Platform may provide pipelines | Managed cluster does not replace app pipelines | Test, verify artifacts, run rollouts and database migrations |
 
-**Không mặc định** managed Kubernetes có tính năng X chỉ vì tên dịch vụ có từ “managed”. Kiểm tra tài liệu và cấu hình thực tế: control plane, worker, version policy, load balancer, network policy, storage, addon, backup và giới hạn quota có thể thuộc những gói trách nhiệm khác nhau.
+**Never assume** a managed Kubernetes service includes feature X simply because its name contains “managed.” Check actual documentation and settings: control plane, workers, upgrade policies, load balancers, network policies, storage, add-ons, backups, and quotas vary across providers and tiers.
 
-### 6.2. Bảng phân công trách nhiệm mẫu giữa các nhóm
+### 6.2. Sample cross-team responsibility matrix
 
-Để tránh sự cố bị chuyển qua lại giữa các nhóm, hãy định nghĩa ai là **chủ trì** và ai **phối hợp**, sau đó điều chỉnh cho môi trường thực tế.
+To avoid incident ping-pong across teams, clarify who is **Owner (Lead)** and who **Collaborates**, then tailor to your organization.
 
-| Công việc | Platform/SRE | Đội ứng dụng | Đội dữ liệu/bảo mật (nếu có) |
+| Task | Platform / SRE | Application team | Data / Security team (if separate) |
 | --- | --- | --- | --- |
-| Nâng cấp control plane, CNI, node pool | Chủ trì | Kiểm thử tương thích workload | Tư vấn thay đổi có rủi ro |
-| Tạo Deployment, Service, probe và resources | Cung cấp template/policy | **Chủ trì** | Tư vấn hạn mức, kiểm soát |
-| Cấu hình Ingress controller, DNS nền tảng | **Chủ trì** | Chỉ định domain, route, test API | Tham gia TLS/security |
-| Thiết kế retry, timeout, idempotency | Tư vấn tiêu chuẩn | **Chủ trì** | Tham gia khi xử lý transaction |
-| Sizing HPA và capacity | Cung cấp metrics/node autoscaling | **Chủ trì thông số ứng dụng** | Tư vấn chi phí và giới hạn |
-| Backup database và khôi phục nghiệp vụ | Cung cấp công cụ/infrastructure | Phối hợp kiểm thử khôi phục | **Chủ trì** nếu có data team sở hữu DB |
-| Incident giao dịch sai hoặc lỗi nghiệp vụ | Hỗ trợ hạ tầng/log/trace | **Chủ trì** | Phối hợp dữ liệu và bảo mật |
-| Incident cluster API/worker/CNI hỏng | **Chủ trì** | Xác định ảnh hưởng người dùng | Hỗ trợ khi cần |
+| Upgrade control plane, CNI, node pools | **Lead** | Test workload compatibility | Advise on high-risk changes |
+| Author Deployments, Services, probes, resources | Provide templates/policies | **Lead** | Advise on quotas and controls |
+| Configure Ingress controller, base DNS | **Lead** | Specify domains, routes, test APIs | Participate in TLS/security |
+| Design retries, timeouts, idempotency | Advise on standards | **Lead** | Advise on transactional integrity |
+| Size HPA and capacity | Provide metrics / node autoscaling | **Lead on app parameters** | Advise on cost and limits |
+| Database backups and business recovery | Provide tooling/infra | Co-test restores | **Lead** if a data team owns DBs |
+| Incident: wrong transactions or business bugs | Assist with infra/logs/traces | **Lead** | Coordinate data and security checks |
+| Incident: cluster API / worker / CNI outage | **Lead** | Assess user impact | Support as needed |
 
-Trong tổ chức nhỏ, một người hoặc một đội có thể sở hữu nhiều cột. Điều quan trọng là có **đầu mối rõ ràng, tín hiệu phát hiện và quyền thực hiện** chứ không phải số lượng nhóm.
-
----
-
-## 7. Ranh giới trách nhiệm trong các tình huống khó
-
-### 7.1. Availability: nhiều replica chưa đủ để có dịch vụ khả dụng
-
-Giả sử Deployment có `replicas: 3`. Kubernetes sẽ cố tạo/duy trì ba Pod. Nhưng ba Pod có thể:
-
-- Bị đặt trên cùng node hoặc cùng failure domain nếu không có chính sách phân bố.
-- `Running` nhưng chưa `Ready`.
-- Đều phụ thuộc vào cùng database single point of failure.
-- Cùng lỗi vì image hoặc cấu hình vừa phát hành.
-- Đang thiếu tài nguyên hoặc bị giới hạn upstream.
-
-Đội ứng dụng/platform phối hợp cần thiết kế topology spread/affinity, readiness, disruption budget, rolling update, capacity và dependency HA. **PodDisruptionBudget (PDB)** giúp giới hạn gián đoạn chủ động qua Eviction API theo điều kiện của nó; PDB **không ngăn** mọi lỗi node hoặc bảo đảm tránh downtime trong mọi tình huống.
-
-**Ví dụ:** ba replica của API đều gọi cùng database đang unavailable. Kubernetes có thể thấy cả ba Pod `Ready` nếu readiness không kiểm tra phụ thuộc; dịch vụ vẫn trả lỗi 500. Đây là lỗi thuộc dependency hoặc hành vi ứng dụng, không phải controller “quên tạo Pod”.
-
-### 7.2. Rollout: Kubernetes thay Pod, ứng dụng phải tương thích phiên bản
-
-Khi thay image của Deployment:
-
-1. Deployment controller điều phối ReplicaSet và tiến độ rolling update theo strategy.
-2. Scheduler/kubelet khởi chạy Pod mới; readiness quyết định khi nào endpoint sẵn sàng.
-3. Service và dataplane điều hướng traffic đến backend phù hợp.
-4. Ứng dụng phải bảo đảm API contract, session, schema database, consumer và giao thức giữa bản cũ/bản mới tương thích trong thời gian chuyển tiếp.
-5. CI/CD, GitOps hoặc người vận hành phải xác nhận chất lượng phát hành và quyết định rollback khi cần.
-
-`kubectl rollout status` giúp theo dõi tiến độ Deployment theo điều kiện rollout; **không phải test end-to-end** cho tác vụ thanh toán/đặt hàng. Một phiên bản vẫn có thể pass probe nhưng gây lỗi nghiệp vụ.
-
-Thiết kế migration an toàn thường dùng chiến lược **expand → migrate → contract** cho database: đưa schema tương thích trước, chạy phiên bản mới, di chuyển dữ liệu rồi mới loại bỏ schema cũ khi chắc chắn không còn client sử dụng.
-
-### 7.3. Scheduling: khả năng có tài nguyên khác với ứng dụng có nhu cầu phù hợp
-
-Ví dụ Pod `Pending` kèm `Insufficient cpu`:
-
-- Kubernetes scheduler thông báo **không thể đặt Pod** dựa trên requests và ràng buộc hiện có.
-- Platform xem node allocatable, quotas, khả năng thêm node và policy.
-- Đội ứng dụng kiểm tra requests có hợp lý không, có thay đổi node affinity/taint/toleration hay tách workload được không.
-
-Nếu bạn chỉnh requests quá thấp để Pod được schedule, ứng dụng có thể thiếu CPU/RAM khi chịu tải. Cần cân bằng dữ liệu đo thực tế và capacity, không chỉ làm Pod hết `Pending`.
-
-### 7.4. Storage: mount thành công không đồng nghĩa dữ liệu an toàn
-
-Ví dụ StatefulSet có PVC `Bound` và Pod `Running`, nhưng database bị hỏng sau power loss.
-
-- Kubernetes/CSI thực hiện volume lifecycle theo đặc tính storage.
-- Hệ thống storage chịu trách nhiệm durability đã cam kết.
-- Database quản lý WAL, transaction, crash recovery và replication.
-- Đội vận hành dữ liệu thiết kế backup, xác thực restore, kiểm tra RPO/RTO.
-
-Việc PV tồn tại không phải bằng chứng rằng bản backup có thể phục hồi hoặc dữ liệu trước khi lỗi đều nhất quán.
-
-### 7.5. Observability: hệ thống có metric chưa chắc đã có cảnh báo đúng
-
-- Kubernetes cung cấp status, Events và một số endpoint metrics; `kubectl logs` có thể đọc log container qua node theo cơ chế cluster.
-- Metrics Server, Prometheus, OpenTelemetry Collector, Loki/Elastic và các dịch vụ tương tự phải được cài đặt, cấu hình và vận hành nếu cần.
-- Đội ứng dụng phải phát metrics/traces có ngữ nghĩa, correlation ID, log không lộ dữ liệu nhạy cảm; thiết kế alert dựa trên lỗi người dùng.
-- SRE xác định dashboard, SLO, triage và runbook phù hợp với rủi ro sản phẩm.
-
-Một alert `CPU > 80%` có thể chỉ báo tải cao, nhưng chưa đủ kết luận request người dùng lỗi. Ngược lại, tỷ lệ thanh toán thất bại tăng có thể xảy ra dù CPU/RAM toàn cluster bình thường.
+In smaller organizations, one person or team may cover multiple columns. What matters is having **clear ownership, detection signals, and authority to act** rather than team count.
 
 ---
 
-## 8. Thực hành: kiểm chứng ranh giới trong một hệ thống nhỏ
+## 7. Responsibility Boundaries in Tricky Scenarios
 
-Bài thực hành sử dụng **namespace riêng trên cluster thử nghiệm**. Bạn cần quyền tạo Namespace, Deployment, Service và Pod thử nghiệm. Ví dụ NGINX chỉ minh họa ranh giới điều phối và truy cập; NGINX trả trang mặc định **không chứng minh** tính đúng của một ứng dụng nghiệp vụ.
+### 7.1. Availability: multiple replicas are not enough for service uptime
 
-### 8.1. Tạo manifest
+Suppose a Deployment has `replicas: 3`. Kubernetes works to create/maintain three Pods. Yet all three Pods could:
 
-Lưu thành `boundary-demo.yaml`:
+- Land on the same node or failure domain without spread policies.
+- Stay `Running` while failing `Ready`.
+- Depend on a single-point-of-failure database.
+- Crash together due to a bad image or config just released.
+- Starve for resources or hit upstream limits.
+
+App and platform teams must jointly design topology spread/affinity, readiness, disruption budgets, rolling updates, capacity, and dependency HA. **PodDisruptionBudget (PDB)** limits voluntary disruptions through the Eviction API per its spec; PDBs **do not prevent** unexpected node failures or guarantee zero downtime in all scenarios.
+
+**Example:** three API replicas all call the same unavailable database. Kubernetes may view all three Pods as `Ready` if readiness ignores dependencies; users still receive HTTP 500s. This is a dependency or app-behavior issue, not a controller “forgetting to create Pods.”
+
+### 7.2. Rollouts: Kubernetes swaps Pods; the app must handle version compatibility
+
+When updating a Deployment image:
+
+1. Deployment controller coordinates ReplicaSets and rolling-update pace per strategy.
+2. Scheduler/kubelet launch new Pods; readiness controls when endpoints become eligible.
+3. Service and dataplane route traffic to matching backends.
+4. The application must ensure API contracts, sessions, database schemas, consumers, and protocols remain compatible between old and new versions during transition.
+5. CI/CD, GitOps, or operators must validate release quality and trigger rollbacks when needed.
+
+`kubectl rollout status` tracks Deployment progress against rollout conditions; it **is not an end-to-end test** for checkout or payment flows. A release can pass probes while still breaking business logic.
+
+Safe database migrations often use **expand → migrate → contract**: introduce backward-compatible schema changes first, roll out new code, migrate data, and remove legacy columns only once no clients depend on them.
+
+### 7.3. Scheduling: having raw cluster capacity differs from fitting workload demands
+
+Example: Pod `Pending` with `Insufficient cpu`:
+
+- Kubernetes scheduler reports it **cannot place the Pod** given current requests and constraints.
+- Platform checks node allocatable capacity, quotas, node scaling options, and policies.
+- App team evaluates whether requests are realistic, whether node affinity/taints/tolerations need changes, or whether workloads can be split.
+
+Lowering requests artificially just to force scheduling can starve the app under load. Balance real measurements with capacity rather than merely chasing away `Pending`.
+
+### 7.4. Storage: successful mounts do not guarantee safe data
+
+Example: a StatefulSet has a `Bound` PVC and `Running` Pod, yet the database corrupts after power loss.
+
+- Kubernetes/CSI manages volume lifecycle according to storage driver specs.
+- The storage system delivers its promised durability guarantees.
+- The database manages WAL, transactions, crash recovery, and replication.
+- Data operations designs backups, validates restores, and verifies RPO/RTO.
+
+Having an existing PV proves neither that backups can restore cleanly nor that pre-crash writes remained consistent.
+
+### 7.5. Observability: having metrics does not ensure actionable alerts
+
+- Kubernetes provides status, Events, and built-in metrics endpoints; `kubectl logs` fetches container logs via nodes according to cluster setup.
+- Metrics Server, Prometheus, OpenTelemetry Collector, Loki/Elastic, and similar systems must be deployed, configured, and operated if needed.
+- Application teams must emit meaningful metrics/traces, correlation IDs, and redacted logs, and design alerts tied to user-visible errors.
+- SRE defines dashboards, SLOs, triage workflows, and runbooks matched to product risk.
+
+An alert like `CPU > 80%` may indicate load without proving users see errors. Conversely, payment failures can spike while cluster CPU/RAM look completely normal.
+
+---
+
+## 8. Hands-On: Verifying Boundaries in a Small System
+
+This lab uses an **isolated namespace on a test cluster**. You need permissions to create Namespaces, Deployments, Services, and test Pods. The NGINX example illustrates orchestration and access boundaries only; NGINX serving its default page **does not prove** business application correctness.
+
+### 8.1. Create the manifest
+
+Save as `boundary-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -505,25 +505,25 @@ spec:
       targetPort: http
 ```
 
-**Ai sở hữu phần nào trong manifest?**
+**Who owns each part of the manifest?**
 
-| Trường | Vì sao tồn tại | Ranh giới |
+| Field | Why it exists | Boundary |
 | --- | --- | --- |
-| `replicas: 2` | Yêu cầu hai bản sao | Ứng dụng chọn số replica, controller duy trì |
-| `selector`, labels | Liên kết Deployment/Pod và Service/backend | Ứng dụng khai báo, Kubernetes/controller quan sát |
-| `resources.requests` | Cung cấp dữ liệu để scheduler chọn node | Ứng dụng ước tính; scheduler dùng |
-| `resources.limits` | Cấu hình giới hạn runtime | Ứng dụng chọn, kubelet/runtime/OS thực thi |
-| `readinessProbe` | Xác định khả năng nhận traffic | Ứng dụng cung cấp tín hiệu; kubelet kiểm tra |
-| `livenessProbe` | Phát hiện tình huống cần restart | Ứng dụng chọn điều kiện; kubelet phản ứng |
-| `Service.type: ClusterIP` | Đường truy cập nội bộ ổn định | Kubernetes API, EndpointSlice controller và dataplane |
-| `image` | Chỉ định phần mềm chạy trong container | Ứng dụng cung cấp image; kubelet/runtime kéo và chạy |
+| `replicas: 2` | Requests two replicas | App chooses replica count; controller maintains it |
+| `selector`, labels | Links Deployment/Pods and Service/backends | App declares; Kubernetes/controllers watch |
+| `resources.requests` | Guides scheduler node selection | App estimates; scheduler evaluates |
+| `resources.limits` | Sets runtime resource caps | App specifies; kubelet/runtime/OS enforce |
+| `readinessProbe` | Determines readiness for traffic | App exposes signal; kubelet checks |
+| `livenessProbe` | Detects restart-worthy failures | App picks check criteria; kubelet acts |
+| `Service.type: ClusterIP` | Stable internal access path | Kubernetes API, EndpointSlice controller, and dataplane |
+| `image` | Identifies container software | App provides image; kubelet/runtime pulls and runs |
 
-Trong ví dụ này, `nginx:stable-alpine` là tag có thể thay đổi theo thời gian. Khi triển khai thực tế, thay bằng bản build được kiểm thử và pin bằng digest phù hợp quy trình phát hành của hệ thống.
+Here, `nginx:stable-alpine` is a tag whose content can change over time. For real deployments, substitute tested builds and pin by digest per your release pipeline.
 
-### 8.2. Triển khai và quan sát ai đang làm gì
+### 8.2. Deploy and observe who is doing what
 
 ```bash
-# Kiểm tra cluster/context trước khi thao tác
+# Verify cluster/context before acting
 kubectl config current-context
 
 kubectl apply -f boundary-demo.yaml
@@ -534,18 +534,18 @@ kubectl -n boundary-demo get endpointslices \
   -l kubernetes.io/service-name=frontend
 ```
 
-Diễn giải kết quả:
+Interpreting results:
 
-1. **Deployment controller và ReplicaSet controller** tạo Pod để đáp ứng hai replica.
-2. **Scheduler** ghi node đã chọn vào đối tượng Pod; quan sát cột `NODE`.
-3. **Kubelet/runtime** tạo container NGINX và báo trạng thái.
-4. **Probe** khiến Pod chuyển `Ready` khi kiểm tra thành công.
-5. **EndpointSlice controller** duy trì các endpoint liên quan đến Service.
-6. **Dataplane và CNI/DNS** phối hợp để client nội bộ gọi được Service khi mạng vận hành đúng.
+1. **Deployment and ReplicaSet controllers** create Pods to meet two replicas.
+2. **Scheduler** records the chosen node onto Pod objects; check the `NODE` column.
+3. **Kubelet/runtime** launches NGINX containers and reports status.
+4. **Probes** flip Pods to `Ready` once checks succeed.
+5. **EndpointSlice controller** updates Service-associated endpoints.
+6. **Dataplane and CNI/DNS** coordinate so internal clients reach the Service when networking is healthy.
 
-Đường đi này là bất đồng bộ. Nếu thiếu capacity hoặc có lỗi image/network, Kubernetes ghi nhận trạng thái và Events; không thể giả định tất cả bước hoàn tất ngay khi `kubectl apply` trả thành công.
+This pipeline is asynchronous. If capacity is missing or image/network errors occur, Kubernetes records status and Events; never assume all steps finished merely because `kubectl apply` returned success.
 
-### 8.3. Kiểm tra Service trong cluster
+### 8.3. Test the Service inside the cluster
 
 ```bash
 kubectl -n boundary-demo run http-check \
@@ -554,17 +554,17 @@ kubectl -n boundary-demo run http-check \
   curl -fsS http://frontend
 ```
 
-Nếu không dùng được Pod tương tác trong môi trường, có thể thử qua port-forward từ máy có quyền:
+If interactive Pods are restricted in your environment, test via port-forward from an authorized machine:
 
 ```bash
 kubectl -n boundary-demo port-forward service/frontend 8080:80
-# Trên terminal khác:
+# In another terminal:
 curl -fsS http://localhost:8080/
 ```
 
-Kết quả HTTP 200 trang NGINX cho thấy **đường giao tiếp cơ bản** hoạt động. Nó chưa chứng minh Ingress public, TLS, autoscaling, database, bảo mật người dùng hay nghiệp vụ của ứng dụng thực tế.
+An HTTP 200 NGINX page proves **basic internal connectivity** works. It does not prove public Ingress, TLS, autoscaling, databases, user security, or real business logic.
 
-### 8.4. Quan sát một thay đổi mong muốn
+### 8.4. Observe a desired-state change
 
 ```bash
 kubectl -n boundary-demo scale deployment/frontend --replicas=3
@@ -573,7 +573,7 @@ kubectl -n boundary-demo get pods -o wide
 kubectl -n boundary-demo describe deployment frontend
 ```
 
-Bây giờ Kubernetes cố tạo thêm Pod. Nếu một Pod `Pending`, dùng:
+Kubernetes now attempts to create an additional Pod. If a Pod stays `Pending`, run:
 
 ```bash
 kubectl -n boundary-demo get pods
@@ -581,35 +581,35 @@ kubectl -n boundary-demo get events --sort-by=.lastTimestamp
 kubectl get nodes
 ```
 
-Kết luận chỉ sau khi xem thông báo cụ thể: có thể thiếu tài nguyên, quota, node không thỏa ràng buộc hoặc vấn đề khác. **Tăng replicas** không tự làm node có thêm CPU hoặc memory.
+Conclude only after reading specific messages: it could be resource shortages, quotas, unsatisfied node constraints, or another issue. **Increasing replicas** never adds CPU or memory to nodes.
 
-### 8.5. Kiểm tra add-on có tồn tại trước khi dựa vào nó
+### 8.5. Verify add-ons exist before depending on them
 
-Các lệnh sau chủ yếu là **đọc**, nhưng tùy quyền RBAC:
+These commands are primarily **read-only**, subject to RBAC permissions:
 
 ```bash
-# Lớp ingress/gateway và storage (nếu có)
+# Ingress/gateway and storage classes (if present)
 kubectl get ingressclass
 kubectl get storageclass
 
-# Dấu hiệu có metrics API cho HPA CPU/memory
+# Sign of metrics API for CPU/memory HPA
 kubectl get apiservices v1beta1.metrics.k8s.io
 
-# Xem các tài nguyên mạng và chính sách đã khai báo
+# Inspect declared network resources and policies
 kubectl -n boundary-demo get service,endpointslice,networkpolicy
 
-# Xem quyền của chủ thể hiện tại
+# Check current identity permissions
 kubectl auth can-i create deployments -n boundary-demo
 ```
 
-- Có `IngressClass` chưa đủ kết luận controller, DNS và TLS đang hoạt động đúng.
-- Có `StorageClass` chưa đủ kết luận PVC chắc chắn được provision; cần kiểm tra storage driver và volume thực tế.
-- Có APIService metrics chưa đủ chứng minh metrics đã khả dụng; cần kiểm tra trạng thái và dữ liệu trả về.
-- Không có `NetworkPolicy` trong namespace chưa chứng minh toàn bộ luồng mạng không bị hạn chế bởi các tầng khác.
+- Having an `IngressClass` does not prove its controller, DNS, and TLS are working.
+- Having a `StorageClass` does not guarantee PVCs will provision; check storage drivers and real volumes.
+- Having the metrics APIService does not prove metrics are flowing; verify status and returned values.
+- Having no `NetworkPolicy` in a namespace does not guarantee other network layers aren't filtering traffic.
 
-### 8.6. Một ví dụ khai báo cần controller bổ trợ
+### 8.6. Example declaration needing a supporting controller
 
-**Ví dụ minh họa, không áp dụng nguyên xi** nếu cluster chưa có Ingress controller:
+**Illustrative example; do not apply verbatim** if the cluster lacks an Ingress controller:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -632,221 +632,221 @@ spec:
                   number: 80
 ```
 
-Đối tượng Ingress chỉ mô tả mong muốn định tuyến. Để request từ máy người dùng đến được ứng dụng cần: Ingress controller hỗ trợ class `nginx`, endpoint/load balancer tiếp nhận traffic, DNS phân giải `demo.example.test` đến địa chỉ phù hợp, mạng/firewall cho phép và các yêu cầu TLS nếu hệ thống cần HTTPS. Đây là ranh giới rõ ràng giữa **Kubernetes API** và **năng lực hạ tầng/add-on**.
+The Ingress object only declares routing intent. For external user requests to reach the app, you need: an Ingress controller supporting class `nginx`, an endpoint/load balancer accepting traffic, DNS resolving `demo.example.test` to the right address, permissive network/firewalls, and TLS setup if HTTPS is required. That draws a crisp boundary between the **Kubernetes API** and **infrastructure/add-on capabilities**.
 
-### 8.7. Dọn tài nguyên thử nghiệm
+### 8.7. Clean up test resources
 
-Sau khi xác nhận context và namespace `boundary-demo` chỉ chứa tài nguyên của bài thực hành:
+After verifying the context and that `boundary-demo` holds only this lab's resources:
 
 ```bash
 kubectl delete namespace boundary-demo
 ```
 
-Xóa namespace sẽ xóa các tài nguyên trong namespace. Không dùng lệnh này trên namespace chung hoặc namespace chứa dữ liệu cần giữ lại.
+Deleting a namespace deletes all resources inside it. Never run this on a shared namespace or one holding data you need to keep.
 
 ---
 
-## 9. Chẩn đoán sự cố theo ranh giới trách nhiệm
+## 9. Troubleshooting Incidents Along Responsibility Boundaries
 
-Quy trình xử lý nên đi **từ tín hiệu cụ thể tới thành phần sở hữu**. Một lỗi trải nghiệm người dùng có thể đi qua nhiều lớp, nhưng bắt đầu đúng điểm sẽ tránh sửa nhầm controller, Pod hoặc cấu hình mạng.
+Investigation should move **from concrete symptoms to the owning component**. A user-facing outage may span several layers, yet starting at the right layer avoids editing the wrong controller, Pod, or network config.
 
-| Triệu chứng | Đầu mối chính cần kiểm tra | Đối tượng/lệnh gợi ý | Nhầm lẫn cần tránh |
+| Symptom | Primary lead to inspect | Suggested objects/commands | Misconception to avoid |
 | --- | --- | --- | --- |
-| `kubectl apply` trả `Forbidden` | Kubernetes API, RBAC và quyền hiện tại | `kubectl auth can-i`, thông báo API | Sửa code ứng dụng không giải quyết lỗi RBAC |
-| Deployment tồn tại nhưng replica chưa đủ | Controller, quota, scheduler, node capacity | `get deploy,rs,pod`, `describe`, Events | Không kết luận ứng dụng có bug trước khi thấy Pod chạy |
-| Pod `Pending`, `FailedScheduling` | Scheduler, requests, taints/affinity, capacity | `describe pod`, `get nodes` | Service không quyết định Pod đặt ở đâu |
-| `ImagePullBackOff` | Image, registry, credential, runtime/network node | Pod Events, image reference | Không phải lỗi DNS Service của ứng dụng trong mọi trường hợp |
-| `CrashLoopBackOff` | Ứng dụng, config, probe, runtime | `logs --previous`, Events, exit code | Restart nhiều lần không tự sửa bug |
-| Pod `Running` nhưng chưa `Ready` | Readiness probe, cổng/health endpoint, dependency | `describe pod`, logs | Không mặc định NetworkPolicy là nguyên nhân |
-| Service có selector nhưng không có endpoint dùng được | Label, readiness, EndpointSlice controller | `get svc,pod,endpointslice` | Service không tự tạo Pod |
-| Có endpoint nhưng client timeout | CNI/dataplane/NetworkPolicy/cổng ứng dụng | DNS test, connectivity test, policy | RBAC Kubernetes không lọc request TCP/HTTP app |
-| Ingress không truy cập được qua domain | Controller, LB, DNS, TLS, route, app | `get ingress`, logs controller, DNS | Object Ingress tồn tại không đủ chứng minh đường public |
-| PVC `Pending` hoặc mount lỗi | StorageClass, CSI, topology, quota, node | `get pvc,pv,sc`, Pod Events | Không thể buộc database hoạt động chỉ bằng restart Pod |
-| HPA tăng replicas, Pod mới vẫn `Pending` | Scheduler và capacity/node provisioning | `describe hpa`, `describe pod` | HPA không tự cấp thêm worker node |
-| HPA báo thiếu metrics | Metrics Server/adapter, API metrics, requests | `describe hpa`, APIService, metrics | Không nhất thiết là lỗi mã ứng dụng |
-| HTTP 200 nhưng nghiệp vụ sai | Ứng dụng, database, message broker, dependency | Traces, business logs/metrics, synthetic test | Probe thành công không bảo đảm logic đúng |
-| Sau rollout mất dữ liệu hoặc giao dịch trùng | Ứng dụng, state management, migrations, retry | Logs, DB audit, queue offsets, release history | Kubernetes không hiểu giao dịch kinh doanh |
+| `kubectl apply` returns `Forbidden` | Kubernetes API, RBAC, and current identity | `kubectl auth can-i`, API message | Fixing app code won't solve RBAC rejections |
+| Deployment exists yet lacks replicas | Controller, quotas, scheduler, node capacity | `get deploy,rs,pod`, `describe`, Events | Don't blame app bugs before Pods even launch |
+| Pod `Pending`, `FailedScheduling` | Scheduler, requests, taints/affinity, capacity | `describe pod`, `get nodes` | Services don't decide Pod placement |
+| `ImagePullBackOff` | Image, registry, credentials, node runtime/network | Pod Events, image reference | Not always an app Service DNS bug |
+| `CrashLoopBackOff` | App, config, probes, runtime | `logs --previous`, Events, exit code | Repeated restarts won't fix code bugs |
+| Pod `Running` yet not `Ready` | Readiness probe, port/health endpoint, dependencies | `describe pod`, logs | Don't assume NetworkPolicy is the culprit |
+| Service has selector yet no usable endpoints | Labels, readiness, EndpointSlice controller | `get svc,pod,endpointslice` | Services don't create Pods |
+| Endpoints exist yet client times out | CNI/dataplane/NetworkPolicy/app port | DNS test, connectivity test, policies | Kubernetes RBAC doesn't filter app TCP/HTTP requests |
+| Ingress unreachable via domain | Controller, LB, DNS, TLS, route, app | `get ingress`, controller logs, DNS | Having an Ingress object doesn't prove public ingress works |
+| PVC `Pending` or mount error | StorageClass, CSI, topology, quotas, node | `get pvc,pv,sc`, Pod Events | Restarting Pods won't force storage to bind |
+| HPA scales replicas, new Pods stay `Pending` | Scheduler and capacity/node provisioning | `describe hpa`, `describe pod` | HPA doesn't add worker nodes |
+| HPA reports missing metrics | Metrics Server/adapter, metrics API, requests | `describe hpa`, APIService, metrics | Not necessarily an app code bug |
+| HTTP 200 yet wrong business outcome | App, database, message broker, dependencies | Traces, business logs/metrics, synthetic tests | Passing probes doesn't guarantee valid logic |
+| Lost data or duplicate transactions after rollout | App, state management, migrations, retries | Logs, DB audit, queue offsets, release history | Kubernetes doesn't understand business transactions |
 
-### 9.1. Bộ lệnh quan sát nền tảng
+### 9.1. Core observation command set
 
 ```bash
-# Đối tượng Kubernetes và tiến độ controller
+# Kubernetes objects and controller progress
 kubectl -n <namespace> get deployments,replicasets,pods,services
 kubectl -n <namespace> describe deployment <deployment-name>
 kubectl -n <namespace> describe pod <pod-name>
 kubectl -n <namespace> get events --sort-by=.lastTimestamp
 
-# Log container (dữ liệu --previous chỉ có khi có container trước đó)
+# Container logs (--previous data exists only if a prior container ran)
 kubectl -n <namespace> logs <pod-name> -c <container-name> --tail=100
 kubectl -n <namespace> logs <pod-name> -c <container-name> --previous --tail=100
 
-# Đường dẫn Service và storage
+# Service paths and storage
 kubectl -n <namespace> get endpointslices
 kubectl -n <namespace> get pvc
 
-# Node và tài nguyên (cần quyền tương ứng)
+# Nodes and resource usage (requires appropriate permissions)
 kubectl get nodes -o wide
 kubectl top nodes
 kubectl top pods -n <namespace>
 ```
 
-`kubectl top` cần Metrics API khả dụng. Một số Events có thời hạn lưu giữ ngắn, và quyền truy cập logs/metrics khác nhau giữa cluster; hãy kết hợp dấu vết ứng dụng, metrics bên ngoài và thông báo API khi cần.
+`kubectl top` requires an active Metrics API. Events have finite retention, and log/metric permissions vary across clusters; correlate with application traces, external metrics, and API errors when needed.
 
-### 9.2. Cách đọc sự cố theo chuỗi phụ thuộc
+### 9.2. Isolating failures along the dependency chain
 
 ```mermaid
 flowchart TD
-    S["Người dùng báo lỗi"] --> A{"Request đến endpoint/app chưa?"}
-    A -->|Chưa| N["DNS ngoài, LB, ingress, CNI, Service, NetworkPolicy"]
-    A -->|Rồi| B{"Pod đã Ready?"}
-    B -->|Chưa| P["Deployment, scheduler, kubelet, image, probes, volumes"]
-    B -->|Rồi| C{"Ứng dụng trả lỗi hay chậm?"}
-    C -->|Có| D["App logs, traces, database, cache, broker, SLO"]
-    C -->|Không| E["Kiểm tra đường đi client, auth và dữ liệu nghiệp vụ"]
+    S["User reports error"] --> A{"Did the request reach the endpoint/app?"}
+    A -->|No| N["External DNS, LB, ingress, CNI, Service, NetworkPolicy"]
+    A -->|Yes| B{"Is the Pod Ready?"}
+    B -->|No| P["Deployment, scheduler, kubelet, image, probes, volumes"]
+    B -->|Yes| C{"Is the app returning errors or slow?"}
+    C -->|Yes| D["App logs, traces, database, cache, broker, SLOs"]
+    C -->|No| E["Inspect client path, auth, and business data"]
 ```
 
-Sơ đồ là **thứ tự khoanh vùng**, không phải kết luận lỗi cố định. Một lỗi network vẫn có thể khiến readiness fail; một lỗi ứng dụng vẫn có thể hiển thị là HTTP timeout. Dữ liệu thực tế quyết định bước tiếp theo.
+This diagram shows an **isolation order**, not a rigid fault mapping. A network issue can still break readiness checks; an application bug can still manifest as an HTTP timeout. Real evidence guides each next step.
 
 ---
 
-## 10. Tình huống tổng hợp: triển khai hệ thống đặt hàng
+## 10. End-to-End Scenario: Deploying an Ordering System
 
-Giả sử sản phẩm cần một API `orders` và một worker xử lý giao dịch qua message queue. Dự kiến có ba replica API, worker có thể scale theo backlog, dữ liệu đơn hàng lưu tại database.
+Suppose a product needs an `orders` API and a transaction worker consuming from a message queue. Plan for three API replicas, a worker scaling with backlog, and order records persisted in a database.
 
-### 10.1. Phân chia công việc trước khi release
+### 10.1. Splitting tasks before release
 
-**Đội ứng dụng** phải:
+**Application team** must:
 
-1. Thiết kế endpoint, authentication, authorization, validation và hợp đồng lỗi.
-2. Build image đã kiểm thử; quyết định phiên bản và rollback/migration tương thích.
-3. Cấu hình readiness/liveness/startup, `requests`/`limits`, graceful shutdown và idempotency cho worker.
-4. Instrument metrics như tỷ lệ đơn hàng thành công, thời gian hoàn tất đơn hàng và backlog queue.
-5. Định nghĩa timeout, retry/backoff, cơ chế tránh trùng giao dịch, giới hạn kết nối database.
-6. Kiểm thử phục hồi sau khi Pod bị thay thế và khi một dependency tạm thời mất kết nối.
+1. Design endpoints, authentication, authorization, validation, and error contracts.
+2. Build tested images; manage versioning and backward-compatible rollbacks/migrations.
+3. Configure readiness/liveness/startup probes, `requests`/`limits`, graceful shutdown, and worker idempotency.
+4. Instrument metrics such as order success rate, order completion latency, and queue backlog.
+5. Define timeouts, retries/backoff, duplicate-transaction protection, and database connection limits.
+6. Test recovery after Pod replacement and temporary dependency disconnects.
 
-**Đội platform** cần:
+**Platform team** must:
 
-1. Cung cấp cluster, node pool, CNI, DNS, dataplane, API/RBAC và chính sách vận hành.
-2. Cài đặt/tích hợp Ingress/Gateway, TLS, certificate, external DNS/LB theo thiết kế; bảo đảm routing và network policy phù hợp.
-3. Cung cấp storage hoặc kết nối database managed theo hợp đồng, metrics/logging/tracing, quy tắc cảnh báo chung.
-4. Cung cấp cơ chế autoscaling node nếu cần, quota/capacity và runbook nâng cấp/khôi phục cluster.
-5. Cấp quyền và Secret theo cách phù hợp, tránh cấp toàn quyền cluster cho service account của ứng dụng.
+1. Provide clusters, node pools, CNI, DNS, dataplane, API/RBAC, and operational policies.
+2. Deploy/integrate Ingress/Gateway, TLS, certificates, and external DNS/LB as designed; ensure proper routing and network policies.
+3. Provide storage or managed database connectivity per agreement, plus metrics/logging/tracing and baseline alerts.
+4. Provide node autoscaling if needed, quotas/capacity, and cluster upgrade/recovery runbooks.
+5. Provision permissions and Secrets safely, avoiding cluster-wide admin rights on application service accounts.
 
-**Đội dữ liệu/bảo mật** (nếu tách riêng) cần xác nhận chính sách backup/restore, data retention, access controls và kiểm thử khôi phục giao dịch.
+**Data/security team** (if separate) verifies backup/restore policies, data retention, access controls, and transaction recovery drills.
 
-### 10.2. Bốn sự cố minh họa
+### 10.2. Four illustrative incidents
 
-**Sự cố A — API tăng từ 3 lên 8 Pod nhưng vẫn latency cao.**  
-HPA hoặc người vận hành đã thay đổi replica, controller tạo Pod, scheduler/kubelet thực thi. Nếu database đang chạm giới hạn connection pool, thêm Pod có thể khiến database nặng hơn. Cần đo bottleneck và giới hạn downstream; không quy toàn bộ trách nhiệm cho autoscaler.
+**Incident A — API scales from 3 to 8 Pods yet latency stays high.**  
+HPA or an operator changed replicas, controllers created Pods, and scheduler/kubelet ran them. If the database is hitting connection pool limits, adding Pods worsens database contention. Measure the bottleneck and downstream caps; do not blame the autoscaler wholesale.
 
-**Sự cố B — Deploy thành công, người dùng vẫn nhận 500.**  
-Rollout có thể đã hoàn thành theo readiness probe. Nhưng phiên bản API mới gửi truy vấn không tương thích với schema database hoặc sai logic nghiệp vụ. Đội ứng dụng phải điều tra traces, logs và kiểm thử end-to-end; rollback/migration phải xem xét khả năng tương thích dữ liệu.
+**Incident B — Deploy succeeds, users still see HTTP 500s.**  
+The rollout may have passed readiness probes, yet the new API version issues queries incompatible with the database schema or has flawed business logic. The app team must investigate traces, logs, and end-to-end tests; rollback/migration decisions must verify data compatibility.
 
-**Sự cố C — Node hỏng, worker xử lý lại một message và tạo hai giao dịch.**  
-Kubernetes có thể tạo Pod mới theo controller; thông điệp được broker gửi lại theo cơ chế tiêu thụ. Việc xử lý lại an toàn phụ thuộc idempotency key, transaction và ack semantics của worker/broker. **Tự phục hồi Pod không tương đương exactly-once processing.**
+**Incident C — Node fails; worker reprocesses a message and creates two transactions.**  
+Kubernetes can create a replacement Pod via controllers; the broker redelivers unacknowledged messages per consumer semantics. Safe reprocessing depends on idempotency keys, transactions, and broker ack semantics. **Pod self-healing does not equal exactly-once processing.**
 
-**Sự cố D — Kubernetes báo Pod `Ready`, nhưng khách hàng không vào được domain.**  
-Điều tra theo đường request: DNS ngoài, Load Balancer, Ingress/Gateway controller, TLS, NetworkPolicy, Service, endpoint và container. `Ready` chỉ chứng minh điều kiện health được khai báo, không chứng minh toàn bộ đường truy cập bên ngoài hoạt động.
+**Incident D — Kubernetes reports Pods `Ready`, yet customers cannot reach the domain.**  
+Trace along the request path: external DNS, Load Balancer, Ingress/Gateway controller, TLS, NetworkPolicy, Service, endpoints, and containers. `Ready` proves only the declared health condition, not the entire external ingress chain.
 
-### 10.3. “Definition of Ready” trước khi vận hành production
+### 10.3. “Definition of Ready” before production operations
 
-Danh sách kiểm tra hữu ích cho hai đội:
+Useful joint checklist for both teams:
 
-- **Workload:** image có nguồn và phiên bản kiểm soát; probe phản ánh trạng thái thực; requests/limits đo từ tải; graceful shutdown; rollout có khả năng kiểm soát.
-- **Capacity và HA:** replica phù hợp với failure domain, scheduling/topology; capacity và autoscaler hoạt động trong giới hạn quota, có phương án khi hết tài nguyên.
-- **Networking:** Service selector, ports, DNS, TLS, ingress/egress và policy được kiểm thử từ đúng vị trí client.
-- **Security:** quyền ServiceAccount tối thiểu, ứng dụng kiểm tra quyền người dùng cuối, credential được quản lý/rotation, container security context phù hợp.
-- **Storage/dữ liệu:** StorageClass/CSI đã xác nhận, backup & restore được kiểm thử, RPO/RTO đã thỏa thuận, migration an toàn.
-- **Observability:** dashboard, SLI/SLO, tracing/log có correlation ID, cảnh báo có người nhận, runbook có thao tác kiểm tra.
-- **Release:** smoke test sau rollout, tiêu chí rollback, tương thích schema/protocol, hạn chế rủi ro mất hoặc xử lý trùng dữ liệu.
+- **Workload:** controlled image source/version; probes reflecting real readiness; load-tested requests/limits; graceful shutdown; controlled rollouts.
+- **Capacity and HA:** replicas aligned with failure domains, scheduling/topology; capacity and autoscalers operating inside quotas with exhaustion plans.
+- **Networking:** Service selectors, ports, DNS, TLS, ingress/egress, and policies tested from realistic client locations.
+- **Security:** least-privilege ServiceAccount, app-enforced end-user authorization, managed/rotated credentials, appropriate container security context.
+- **Storage/data:** verified StorageClass/CSI, tested backups & restores, agreed RPO/RTO, safe migrations.
+- **Observability:** dashboards, SLIs/SLOs, correlated traces/logs, routed alerts, actionable runbooks.
+- **Release:** post-rollout smoke tests, rollback criteria, schema/protocol compatibility, safeguards against data loss or duplication.
 
-Đây là bản phân công công việc chung; mỗi tổ chức cần điều chỉnh theo rủi ro sản phẩm, compliance và năng lực platform.
-
----
-
-## 11. Những nhầm lẫn cần sửa ngay
-
-**“Kubernetes có health check nên ứng dụng không cần giám sát.”**  
-Probe chỉ cung cấp tín hiệu để kubelet và Service phản ứng. User-facing latency, error budget, business KPIs và các tình trạng dữ liệu sai cần telemetry riêng.
-
-**“Kubernetes có restart, ứng dụng không cần retry.”**  
-Restart không xử lý kết nối đã lỗi hoặc request đang dang dở. Timeout, retry hợp lý, backoff, circuit breaker và idempotency phải được thiết kế ở các bên tham gia giao tiếp.
-
-**“Có StatefulSet là database đã HA.”**  
-StatefulSet giúp danh tính, thứ tự và volume được quản lý theo kiểu stateful. Replication, leader election, failover và tính nhất quán của database phụ thuộc phần mềm database/operator cùng cấu hình đúng.
-
-**“Có Secret nghĩa là thông tin nhạy cảm luôn được mã hóa và xoay vòng.”**  
-Secret là đối tượng Kubernetes có quyền truy cập; encryption at rest, external secret manager, rotation và cách ứng dụng nạp credential là các trách nhiệm bổ sung.
-
-**“Kubernetes tự chọn nơi đặt Pod tối ưu cho business latency.”**  
-Scheduler xét ràng buộc và tài nguyên mà bạn khai báo, cùng các chính sách đã cấu hình. Nó không tự biết người dùng ở đâu, data locality hay chi phí truy vấn database nếu không có thông tin/ràng buộc tương ứng.
-
-**“Có Ingress manifest thì mọi mạng đều truy cập được.”**  
-Cần controller hỗ trợ, endpoint thực, DNS, TLS, routing, firewall và ứng dụng nghe đúng cổng. Ingress API là khai báo, controller và hạ tầng mới hiện thực.
-
-**“NetworkPolicy đã khóa mạng nên app không cần authorization.”**  
-Policy điều tiết kết nối ở lớp mạng theo CNI; app authorization quyết định ai được thực hiện hành động nghiệp vụ. Hai tầng bổ trợ nhau.
-
-**“Sao lưu PVC là đủ để khôi phục hệ thống.”**  
-Ứng dụng có thể cần transaction-consistent backup, logs, khóa mã hóa, schema, cấu hình và quy trình restore đã kiểm chứng. Mục tiêu là phục hồi dịch vụ và dữ liệu theo RPO/RTO thực tế.
+This is a baseline checklist; every organization must tailor it to product risk, compliance, and platform maturity.
 
 ---
 
-## 12. Câu hỏi tự đánh giá và đáp án định hướng
+## 11. Misconceptions to Correct Immediately
 
-**1. Nếu một Deployment yêu cầu 3 replica, nhưng cả ba Pod đều báo `Ready` và người dùng vẫn không thể thanh toán, trách nhiệm nằm ở đâu?**
+**“Kubernetes has health checks, so the app needs no monitoring.”**  
+Probes only give signals for kubelet and Services to react. User-facing latency, error budgets, business KPIs, and silent data corruption require dedicated telemetry.
 
-`Ready` chỉ phản ánh probe; cần tìm nguyên nhân ở đường truy cập hoặc logic nghiệp vụ, database, payment gateway và phụ thuộc khác. Dùng HTTP metrics, traces, business logs và thử nghiệm end-to-end để xác định; đừng mặc định lỗi control plane.
+**“Kubernetes restarts containers, so apps don't need retries.”**  
+Restarts do not rescue dropped connections or in-flight requests. Timeouts, sensible retries, backoff, circuit breakers, and idempotency must be built into communicating services.
 
-**2. Vì sao cài HPA chưa đủ để autoscale khi traffic tăng?**
+**“Using StatefulSet makes a database highly available.”**  
+StatefulSet manages stateful identities, ordering, and volumes. Database replication, leader election, failover, and consistency rely on the database software/operator and sound configuration.
 
-HPA cần metrics hợp lệ và giới hạn min/max hợp lý. Deployment/ReplicaSet tạo Pod, scheduler cần node đủ capacity; nếu không có node autoscaling hoặc bị quota chặn, Pod có thể `Pending`. Ứng dụng và backend cũng phải chịu được tải.
+**“Using Secrets means sensitive data is always encrypted and rotated.”**  
+Secrets are Kubernetes objects with access controls; encryption at rest, external secret managers, rotation, and credential reloading in apps are additional responsibilities.
 
-**3. Khi tạo một Ingress hợp lệ nhưng domain không truy cập được, cần kiểm tra gì?**
+**“Kubernetes automatically places Pods optimally for business latency.”**  
+The scheduler evaluates declared constraints, resources, and configured policies. It does not inherently know user locations, data locality, or database query costs without explicit constraints.
 
-Kiểm tra có controller hỗ trợ class, route/Service/backend đúng, DNS trỏ đúng, load balancer/network được mở và TLS/certificate đúng; sau đó kiểm tra app response.
+**“Creating an Ingress manifest opens access to all networks.”**  
+You need a supporting controller, healthy endpoints, DNS, TLS, routing, firewalls, and containers listening on the right ports. The Ingress API declares intent; controllers and infrastructure realize it.
 
-**4. Một PVC đã `Bound` có thể coi là chiến lược backup của database không?**
+**“NetworkPolicy locks down the network, so the app needs no authorization.”**  
+Policies govern network-layer connections via the CNI; app authorization determines which user can invoke business actions. Both layers complement each other.
 
-Không. PVC/PV cung cấp volume theo cơ chế storage; backup, restore, consistency, RPO/RTO và kiểm thử phục hồi cần được thiết kế riêng.
-
-**5. RBAC và quyền nghiệp vụ của người dùng cuối khác nhau thế nào?**
-
-RBAC quyết định chủ thể được gọi Kubernetes API để thao tác tài nguyên nào. Ứng dụng phải tự kiểm tra quyền người dùng đối với tài nguyên và hành động nghiệp vụ qua API của mình.
-
-**6. Tại sao probe thành công vẫn có thể gây sự cố khi phát hành phiên bản mới?**
-
-Probe chỉ kiểm tra điều kiện cấu hình. Nó có thể không bao phủ contract, schema migration, performance, request path quan trọng hoặc hành vi phụ thuộc. Cần thêm smoke test và metrics nghiệp vụ sau release.
-
-**7. Pod có thể được Kubernetes tạo lại, vậy worker xử lý queue có cần idempotency không?**
-
-Có. Việc Pod bị thay thế và broker gửi lại message là những sự kiện có thể dẫn đến xử lý trùng. Worker phải xác định cách xác nhận và xử lý trùng an toàn bằng transaction/idempotency.
+**“Backing up a PVC is enough to restore a system.”**  
+Apps may require transaction-consistent backups, logs, encryption keys, schemas, configuration, and tested restore procedures. The goal is restoring services and data within real RPO/RTO targets.
 
 ---
 
-## 13. Ghi nhớ mô hình phân định trách nhiệm
+## 12. Self-Assessment Questions and Suggested Answers
 
-| Khi hỏi “ai chịu trách nhiệm?” | Câu trả lời ngắn |
+**1. If a Deployment targets 3 replicas, all three Pods report `Ready`, yet users still cannot complete payments, where does responsibility lie?**
+
+`Ready` only reflects probe checks; investigate the ingress path or business logic, database, payment gateway, and other dependencies. Use HTTP metrics, traces, business logs, and end-to-end tests to pinpoint the cause rather than blaming the control plane by default.
+
+**2. Why is installing HPA alone insufficient to autoscale when traffic spikes?**
+
+HPA needs valid metrics and sensible min/max bounds. Deployment/ReplicaSet create Pods, and the scheduler needs nodes with capacity; without node autoscaling or when blocked by quotas, Pods stay `Pending`. The app and backends must also withstand higher load.
+
+**3. When a valid Ingress is created yet its domain is unreachable, what should you inspect?**
+
+Verify a controller handles that `ingressClassName`, routes/Services/backends match, DNS resolves properly, load balancers/firewalls allow traffic, TLS/certificates are valid, and finally check application responses.
+
+**4. Can a `Bound` PVC count as a database backup strategy?**
+
+No. PVC/PV supplies storage volumes; backups, restores, consistency, RPO/RTO, and recovery testing must be engineered separately.
+
+**5. How do RBAC and end-user business authorization differ?**
+
+RBAC determines which identity can call Kubernetes APIs to act on cluster resources. Applications must independently check user permissions against business resources and actions on their own APIs.
+
+**6. Why can passing probes still coincide with a broken release?**
+
+Probes only check configured conditions. They may miss API contracts, schema migrations, performance regressions, critical request paths, or dependency failures. Add post-release smoke tests and business metrics.
+
+**7. Since Kubernetes can recreate Pods, does a queue-processing worker still need idempotency?**
+
+Yes. Pod replacement and broker message redelivery can both trigger duplicate processing. Workers must handle acknowledgments and duplicate protection safely using transactions/idempotency.
+
+---
+
+## 13. Summary of the Responsibility Assignment Model
+
+| When asking “who is responsible?” | Short answer |
 | --- | --- |
-| **Ai duy trì số Pod và điều phối chúng?** | Các controller, scheduler, kubelet và runtime của Kubernetes, dựa trên khai báo |
-| **Ai xác định Pod có đủ khả năng phục vụ nghiệp vụ?** | Đội ứng dụng định nghĩa health semantics, instrumentation và kiểm thử; Kubernetes sử dụng probe |
-| **Ai đưa lưu lượng tới Service?** | Kubernetes API/EndpointSlice cùng CNI, DNS, dataplane và add-on mạng |
-| **Ai cung cấp HTTPS từ Internet?** | Ingress/Gateway controller, certificate/DNS/LB và hạ tầng đã tích hợp; ứng dụng chịu trách nhiệm route và bảo mật nghiệp vụ |
-| **Ai mở rộng khi quá tải?** | Metrics/HPA quyết định replica; scheduler và node autoscaler/hạ tầng cung cấp capacity; app và backend thực sự xử lý tải |
-| **Ai bảo đảm dữ liệu không bị mất hoặc sai?** | Ứng dụng/database/storage/backup cùng quy trình phục hồi đã kiểm thử |
-| **Ai xác thực và phân quyền thao tác trên API ứng dụng?** | Bản thân ứng dụng hoặc hệ thống identity/gateway được tích hợp theo kiến trúc |
-| **Ai chịu trách nhiệm khi incident đi qua nhiều tầng?** | Nhóm vận hành được phân công chủ trì, phối hợp với nhóm sở hữu từng lớp và dùng bằng chứng để khoanh vùng |
+| **Who maintains Pod counts and orchestrates them?** | Kubernetes controllers, scheduler, kubelet, and runtime, based on declarations |
+| **Who defines whether a Pod can serve business traffic?** | App team defines health semantics, instrumentation, and tests; Kubernetes executes probes |
+| **Who delivers traffic to a Service?** | Kubernetes API/EndpointSlice with CNI, DNS, dataplane, and networking add-ons |
+| **Who provides HTTPS from the Internet?** | Ingress/Gateway controller, certificates/DNS/LB, and integrated infra; app owns routes and business security |
+| **Who scales under heavy load?** | Metrics/HPA decide replicas; scheduler and node autoscaler/infra supply capacity; app and backends process load |
+| **Who ensures data is neither lost nor corrupted?** | App/database/storage/backups together with tested recovery procedures |
+| **Who authenticates and authorizes app API calls?** | The application itself or an integrated identity/gateway layer |
+| **Who leads when an incident spans multiple layers?** | Designated incident lead, collaborating with each layer's owners using evidence to isolate faults |
 
-**Nguyên tắc cốt lõi:** Kubernetes quản lý **nơi và cách workload được điều phối** theo khai báo; ứng dụng quản lý **hành vi đúng, dữ liệu và trải nghiệm người dùng**; thành phần bổ trợ và hạ tầng hiện thực **những năng lực vận hành mà Kubernetes core không tự cung cấp trọn vẹn**. Thiết kế production tốt cần kiểm tra hợp đồng giữa các lớp, có người sở hữu rõ ràng và xác minh từng mắt xích bằng tín hiệu thực tế.
+**Core principle:** Kubernetes manages **where and how workloads are orchestrated** per declaration; the application manages **correct behavior, data, and user experience**; supporting components and infrastructure deliver **operational capabilities Kubernetes core does not provide completely by itself**. Strong production design verifies contracts between layers, establishes clear ownership, and validates every link using real telemetry.
 
-### Tài liệu tham khảo
+### References
 
-- [Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/) — Vai trò các thành phần cluster và add-on.
-- [Kubernetes Controllers](https://kubernetes.io/docs/concepts/architecture/controller/) — Vòng reconciliation và trạng thái mong muốn.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Quản lý rollout và replica.
-- [Service](https://kubernetes.io/docs/concepts/services-networking/service/) — Service API, endpoint và các kiểu truy cập.
-- [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) — Khai báo đường vào và yêu cầu có controller.
-- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PV/PVC và abstraction storage.
-- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — Scaling workload theo metrics.
-- [Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Startup, liveness và readiness.
-- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Phân quyền trên Kubernetes API.
+- [Kubernetes Components](https://kubernetes.io/docs/concepts/overview/components/) — Roles of cluster components and add-ons.
+- [Kubernetes Controllers](https://kubernetes.io/docs/concepts/architecture/controller/) — Reconciliation loops and desired state.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Managing rollouts and replicas.
+- [Service](https://kubernetes.io/docs/concepts/services-networking/service/) — Service API, endpoints, and access types.
+- [Ingress](https://kubernetes.io/docs/concepts/services-networking/ingress/) — Declaring inbound routing and controller requirements.
+- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/) — PV/PVC and storage abstractions.
+- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/) — Scaling workloads via metrics.
+- [Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Startup, liveness, and readiness probes.
+- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Permissions on the Kubernetes API.

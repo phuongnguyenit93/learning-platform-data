@@ -1,10 +1,10 @@
-# Transfer-Encoding: chunked trong HTTP/1.1
+# Transfer-Encoding: chunked in HTTP/1.1
 
-## 1. Bài toán: chưa biết tổng độ dài body thì làm sao kết thúc một HTTP message?
+## 1. The problem: how to end an HTTP message when the total body length is unknown?
 
-Giả sử server đang tạo báo cáo CSV từ hàng nghìn bản ghi. Ngay khi có dòng đầu tiên, server muốn gửi cho client thay vì chờ tạo xong toàn bộ tệp. Nhưng HTTP client cần biết **body của response kết thúc tại đâu**, để không nhầm byte của response sau với nội dung hiện tại.
+Suppose the server is generating a CSV report from thousands of records. As soon as the first row is ready, the server wants to send it to the client instead of waiting to generate the entire file. Yet the HTTP client needs to know **where the response body ends**, so it does not mistake bytes of a subsequent response for the current content.
 
-Nếu server đã biết chính xác số byte content, nó có thể dùng `Content-Length` trong HTTP/1.1. Khi chưa biết tổng độ dài và vẫn muốn giữ kết nối có thể tái sử dụng, một lựa chọn quan trọng là:
+If the server already knows the exact number of content bytes, it can use `Content-Length` in HTTP/1.1. When the total length is not yet known and it still wants to keep the connection reusable, an important option is:
 
 ```http
 HTTP/1.1 200 OK
@@ -19,69 +19,69 @@ hello
 
 ```
 
-Body mà ứng dụng nhận được sau khi **giải mã chunked** là `hello world`, không phải chuỗi chứa `5`, `6` và `0`. Những con số này là **framing metadata**: chúng cho bên nhận biết kích thước từng phần và lúc nào thông điệp kết thúc.
+The body the application receives after **chunked decoding** is `hello world`, not a string containing `5`, `6`, and `0`. Those numbers are **framing metadata**: they tell the receiver the size of each part and when the message ends.
 
-> **Định nghĩa trọng tâm:** `Transfer-Encoding: chunked` là một **transfer coding của HTTP/1.1**, trong đó content được truyền thành chuỗi các chunk có kích thước khai báo riêng; **zero-sized last chunk** cùng phần kết thúc trailer đánh dấu điểm hết thông điệp. Nó không phải kiểu dữ liệu JSON, không phải nén gzip và không phải cơ chế chia TCP packet.
+> **Core definition:** `Transfer-Encoding: chunked` is an **HTTP/1.1 transfer coding**, in which content is transmitted as a sequence of chunks each declaring its own size; a **zero-sized last chunk** together with trailer termination marks the end of the message. It is not a JSON data type, not gzip compression, and not a TCP packet-splitting mechanism.
 
-Bài thuộc chương **Truyền nội dung** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`, nhằm giúp người học hiểu hành trình HTTP request–response qua URL, method, status, header, body, phiên bản giao thức và kết nối; từ đó phân tích được cache, redirect, content negotiation và lỗi truyền tải một cách đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module, helping learners understand the HTTP request–response journey across URLs, methods, statuses, headers, bodies, protocol versions, and connections; from there analyzing caching, redirects, content negotiation, and transport errors semantically.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích lý do HTTP/1.1 cần message framing trên kết nối TCP giữ lâu.
-2. Đọc đúng **chunk size hệ 16**, byte data, dấu CRLF, **last chunk** và **trailers**.
-3. Tính được số byte content và số byte phát trên dây khi dùng chunked.
-4. Phân biệt `Transfer-Encoding` với `Content-Encoding`, `Content-Type` và `Content-Length`.
-5. Nhận diện framing sai, message bị cắt cụt, request smuggling và lỗi ở proxy.
-6. Biết khi nào không được dùng chunked, nhất là với HTTP/2 và HTTP/3.
-7. Quan sát HTTP/1.1 streaming bằng Java và `curl` mà không phải tự viết parser trong production.
+1. Explain why HTTP/1.1 needs message framing on long-lived TCP connections.
+2. Correctly read **hexadecimal chunk sizes**, data bytes, CRLFs, **last chunk**, and **trailers**.
+3. Calculate content bytes and wire-transmitted bytes when using chunked.
+4. Distinguish `Transfer-Encoding` from `Content-Encoding`, `Content-Type`, and `Content-Length`.
+5. Recognize invalid framing, truncated messages, request smuggling, and proxy errors.
+6. Know when chunked must not be used, especially with HTTP/2 and HTTP/3.
+7. Observe HTTP/1.1 streaming with Java and `curl` without writing a production parser yourself.
 
-Các ví dụ dùng domain `api.shop.example` và dữ liệu giả định; phần thực hành server nội bộ sẽ dùng `127.0.0.1` để có thể thử trên máy của mình.
+Examples use the domain `api.shop.example` and fictitious data; the local server practice will use `127.0.0.1` so you can test on your own machine.
 
-## 2. Từ luồng TCP đến một thông điệp HTTP có ranh giới rõ ràng
+## 2. From a TCP stream to a clearly delimited HTTP message
 
-TCP cung cấp **luồng byte có thứ tự**. Nó không bảo đảm một lần ghi ở bên gửi tương ứng một lần đọc ở bên nhận, cũng không đánh dấu “đây là hết một HTTP response”.
+TCP provides an **ordered byte stream**. It does not guarantee one write by the sender equals one read by the receiver, nor does it mark "this is the end of an HTTP response."
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng tạo body dần dần"] --> B["HTTP/1.1 sender đóng khung content"]
-    B --> C["TCP byte stream: có thể bị chia/gộp ở mọi lần đọc"]
-    C --> D["HTTP/1.1 receiver đọc chunk sizes và data"]
-    D --> E{"Đã gặp last chunk và kết thúc trailer?"}
-    E -- "Chưa" --> D
-    E -- "Rồi" --> F["Body hoàn tất, có thể xử lý byte tiếp theo"]
+    A["Application produces body incrementally"] --> B["HTTP/1.1 sender frames content"]
+    B --> C["TCP byte stream: may be split/coalesced on any read"]
+    C --> D["HTTP/1.1 receiver reads chunk sizes and data"]
+    D --> E{"Encountered last chunk and trailer termination?"}
+    E -- "No" --> D
+    E -- "Yes" --> F["Body complete; can process subsequent bytes"]
 ```
 
-Trong HTTP/1.1, một TCP connection có thể được **tái sử dụng** cho nhiều lượt request–response. Nếu phía nhận chỉ dựa vào việc đóng socket, server sẽ phải kết thúc connection sau mỗi response không có độ dài rõ ràng. Chunked giải quyết bài toán **kết thúc body mà không cần đóng connection**.
+In HTTP/1.1, a TCP connection can be **reused** for multiple request–response turns. If the receiver only relied on socket closure, the server would have to terminate the connection after every response without an explicit length. Chunked solves the problem of **ending a body without closing the connection**.
 
-Ba lựa chọn framing thường thấy trong HTTP/1.1:
+Three common framing choices in HTTP/1.1:
 
-| Trường hợp | Bên nhận biết body kết thúc nhờ đâu? | Hệ quả |
+| Case | How does the receiver know the body ended? | Consequence |
 |---|---|---|
-| Có `Content-Length: N` hợp lệ và áp dụng | Đọc đúng **N byte** | Cần biết số byte trước khi gửi headers |
-| Có `Transfer-Encoding: chunked` hợp lệ | Đọc đến **last chunk 0**, trailer section và dòng trống cuối | Có thể tạo content dần mà không biết tổng trước |
-| Một số response close-delimited | Server **đóng connection** | Khó phân biệt kết thúc đúng với kết nối bị ngắt khi content chưa đủ |
+| Valid and applicable `Content-Length: N` | Read exact **N bytes** | Must know byte count before sending headers |
+| Valid `Transfer-Encoding: chunked` | Read up to **last chunk 0**, trailer section, and final empty line | Can generate content incrementally without knowing total upfront |
+| Certain close-delimited responses | Server **closes connection** | Hard to distinguish normal completion from connection drop when content is incomplete |
 
-**Đừng nhầm:** chunked không phải “giao thức gửi nhiều HTTP response trong một response”. Nó là cách truyền **một message body** thành nhiều phần có độ dài rõ ràng.
+**Do not confuse:** chunked is not "a protocol for sending multiple HTTP responses inside one response." It is a way to transmit **one message body** in multiple parts of explicit length.
 
-## 3. Cấu trúc chính xác của chunked message body
+## 3. Exact structure of a chunked message body
 
-Một chunk thông thường gồm:
+A normal chunk consists of:
 
 ```text
 chunk-size [;chunk-extension...] CRLF
 chunk-data                 CRLF
 ```
 
-Trong đó:
+Where:
 
-- **`chunk-size`** là số nguyên **hệ thập lục phân (hexadecimal)**, cho biết số byte của `chunk-data` ngay sau dòng kích thước.
-- **`CRLF`** là hai byte `\r\n`: carriage return và line feed.
-- **`chunk-data`** là đúng số octet đã khai báo; nó có thể chứa ký tự xuống dòng, byte nhị phân hoặc các byte trông giống HTTP header.
-- Sau `chunk-data` phải có **CRLF** xác nhận phần data của chunk đã kết thúc.
+- **`chunk-size`** is a **hexadecimal** integer indicating the number of bytes in `chunk-data` immediately following the size line.
+- **`CRLF`** is the two bytes `\r\n`: carriage return and line feed.
+- **`chunk-data`** is the exact number of octets declared; it can contain newline characters, binary bytes, or bytes that look like HTTP headers.
+- After `chunk-data`, there must be a **CRLF** confirming the chunk's data portion has ended.
 
-Sau các chunk thông thường có **last chunk** kích thước 0 và **trailer section** có thể rỗng:
+Following the ordinary chunks are the zero-sized **last chunk** and an optionally empty **trailer section**:
 
 ```text
 chunk-size CRLF
@@ -94,22 +94,22 @@ chunk-data CRLF
 CRLF
 ```
 
-**Đoạn `0 CRLF ... CRLF` không phải dữ liệu ứng dụng.** Nó là tín hiệu kết thúc framing.
+**The `0 CRLF ... CRLF` sequence is not application data.** It is the framing termination signal.
 
-### Các bước bộ nhận phải làm
+### Steps the receiver must perform
 
-1. Parse request/status line và headers đến dòng trống.
-2. Nếu theo quy tắc framing phải dùng chunked, đọc **dòng chunk-size**.
-3. Chuyển số hex thành một số byte `N` không âm hợp lệ.
-4. Nếu `N > 0`, đọc **chính xác N byte data**, rồi kiểm tra CRLF; lặp lại.
-5. Nếu `N = 0`, đọc **trailer fields nếu có** đến dòng trống kết thúc.
-6. Đánh dấu message body hoàn chỉnh; byte sau đó không còn thuộc body vừa đọc.
+1. Parse the request/status line and headers up to the empty line.
+2. If framing rules dictate chunked, read the **chunk-size line**.
+3. Convert the hex number into a valid non-negative byte count `N`.
+4. If `N > 0`, read **exact N bytes of data**, then verify CRLF; repeat.
+5. If `N = 0`, read **trailer fields if present** up to the terminating empty line.
+6. Mark the message body complete; subsequent bytes no longer belong to the body just read.
 
-Đây là **mô hình học thuật**, không phải parser production; parser thực cần giới hạn kích thước, chống tràn số, kiểm tra field grammar và quy tắc HTTP/1.1 đầy đủ.
+This is an **educational model**, not a production parser; a real parser needs size limits, integer-overflow protection, field-grammar checks, and full HTTP/1.1 rules.
 
-## 4. Giải mã từng byte trong ví dụ `hello world`
+## 4. Decoding byte-by-byte in the `hello world` example
 
-Xem lại response:
+Revisit the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -124,46 +124,46 @@ hello
 
 ```
 
-Trong biểu diễn trên, mỗi lần xuống dòng của **cú pháp HTTP/1.1** được hiểu là **CRLF**, không phải chỉ LF như cách văn bản Markdown có thể được hiển thị. Body truyền thực tế có thể ký hiệu rõ:
+In the display above, every line break in **HTTP/1.1 syntax** represents **CRLF**, not just LF as Markdown text might render. The actual transmitted body can be written explicitly:
 
 ```text
 5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n
 ```
 
-Đếm byte cho **riêng phần transfer-coded body**, không tính status line hoặc headers:
+Counting bytes for **only the transfer-coded body**, excluding status line and headers:
 
-| Phần | Độ dài |
+| Part | Length |
 |---|---:|
-| `5\r\n` (1 ký số hex + CRLF) | 3 byte |
-| `hello` | 5 byte |
-| `\r\n` kết thúc chunk thứ nhất | 2 byte |
-| `6\r\n` | 3 byte |
-| ` world` (bao gồm dấu cách đầu) | 6 byte |
-| `\r\n` kết thúc chunk thứ hai | 2 byte |
-| `0\r\n\r\n` (last chunk, trailer rỗng) | 5 byte |
-| **Tổng byte transfer-coded body** | **26 byte** |
-| **Tổng content sau dechunking** | **11 byte** |
+| `5\r\n` (1 hex digit + CRLF) | 3 bytes |
+| `hello` | 5 bytes |
+| `\r\n` ending first chunk | 2 bytes |
+| `6\r\n` | 3 bytes |
+| ` world` (including leading space) | 6 bytes |
+| `\r\n` ending second chunk | 2 bytes |
+| `0\r\n\r\n` (last chunk, empty trailer) | 5 bytes |
+| **Total transfer-coded body bytes** | **26 bytes** |
+| **Total content after dechunking** | **11 bytes** |
 
-Con số **26** và **11** không mâu thuẫn: **15 byte chênh lệch** là metadata framing, gồm chunk-size lines và CRLF. `Content-Length` không dùng để khai báo 26 byte ở response chunked này.
+The numbers **26** and **11** do not conflict: the **15-byte difference** is framing metadata, consisting of chunk-size lines and CRLFs. `Content-Length` is not used to declare 26 bytes on this chunked response.
 
-**Điểm cần phân biệt:** ứng dụng muốn đọc `hello world`; HTTP parser phải đọc thêm các byte metadata để tái dựng chính xác 11 byte content.
+**Point to distinguish:** the application wants to read `hello world`; the HTTP parser must read the extra metadata bytes to reconstruct the exact 11 content bytes.
 
-## 5. Chunk size là số hexadecimal, không phải decimal
+## 5. Chunk size is hexadecimal, not decimal
 
-Một chunk-size có thể là `A` hoặc `10`:
+A chunk-size can be `A` or `10`:
 
-| Chunk-size trên dây | Giá trị hệ 10 | Số byte data phải đọc |
+| Chunk-size on wire | Decimal value | Data bytes to read |
 |---|---:|---:|
-| `0` | 0 | Last chunk: bắt đầu phần kết thúc |
+| `0` | 0 | Last chunk: starts termination section |
 | `1` | 1 | 1 byte |
-| `9` | 9 | 9 byte |
-| `A` | 10 | 10 byte |
-| `F` | 15 | 15 byte |
-| `10` | 16 | 16 byte |
-| `1F` | 31 | 31 byte |
-| `100` | 256 | 256 byte |
+| `9` | 9 | 9 bytes |
+| `A` | 10 | 10 bytes |
+| `F` | 15 | 15 bytes |
+| `10` | 16 | 16 bytes |
+| `1F` | 31 | 31 bytes |
+| `100` | 256 | 256 bytes |
 
-Ví dụ đúng với 16 byte ASCII:
+Valid example with 16 ASCII bytes:
 
 ```text
 10\r\n
@@ -172,27 +172,27 @@ Ví dụ đúng với 16 byte ASCII:
 \r\n
 ```
 
-Khi ghép lại thành byte stream, body là `0123456789ABCDEF`, gồm 16 byte. Dòng `10` nghĩa là **16 decimal**, không phải 10.
+When reassembled into a byte stream, the body is `0123456789ABCDEF`, consisting of 16 bytes. The line `10` means **16 decimal**, not 10.
 
-### Có bắt buộc mỗi chunk khớp một dòng của dữ liệu không?
+### Must each chunk align with one line of data?
 
-Không. Một chunk có thể chứa nửa dòng CSV, nhiều bản ghi JSON Lines, một phần ảnh hoặc bất kỳ chuỗi byte nào. Chunk boundary thuộc **tầng truyền tải HTTP/1.1**, không tự tạo ranh giới bản ghi ứng dụng.
+No. A chunk may hold half a CSV line, multiple JSON Lines records, part of an image, or any sequence of bytes. Chunk boundaries belong to the **HTTP/1.1 transport layer** and do not automatically form application record boundaries.
 
-Với UTF-8, chunk có thể **cắt ngay giữa các byte của một ký tự**. Bên nhận phải gỡ chunked rồi dùng decoder có khả năng xử lý luồng UTF-8; không được parse mỗi chunk riêng như một chuỗi Unicode hoàn chỉnh.
+With UTF-8, a chunk can **split right through the bytes of a single character**. The receiver must remove chunking first and then use a streaming UTF-8 decoder; it must not parse each chunk independently as a complete Unicode string.
 
-Ví dụ `Sổ` mã UTF-8 có 4 byte: `53 E1 BB 95`. Chúng có thể được chia thành một chunk 2 byte rồi một chunk 2 byte mà nội dung cuối vẫn hợp lệ khi ghép lại. Giải mã riêng chunk đầu có thể tạo ký tự thay thế vì dãy UTF-8 bị chia giữa chừng.
+For example, `Sổ` in UTF-8 has 4 bytes: `53 E1 BB 95`. They can be split into a 2-byte chunk and another 2-byte chunk and still yield valid content when reassembled. Decoding the first chunk alone can produce replacement characters because the UTF-8 sequence is split mid-character.
 
-## 6. Chunked không phải là nén dữ liệu
+## 6. Chunked is not data compression
 
-Ba khái niệm cần tách biệt:
+Three concepts to keep separate:
 
-| Tầng | HTTP field hoặc khái niệm | Công dụng |
+| Layer | HTTP field or concept | Purpose |
 |---|---|---|
-| **Media type** | `Content-Type: application/json` | Nói content được biểu diễn theo định dạng JSON |
-| **Content coding** | `Content-Encoding: gzip` | Nén/biến đổi representation content |
-| **Transfer coding** | `Transfer-Encoding: chunked` | Đóng khung content trên HTTP/1.1 khi truyền |
+| **Media type** | `Content-Type: application/json` | States the content is represented in JSON format |
+| **Content coding** | `Content-Encoding: gzip` | Compresses/transforms the representation content |
+| **Transfer coding** | `Transfer-Encoding: chunked` | Frames content on HTTP/1.1 during transmission |
 
-Một response có thể kết hợp nén gzip và chunked:
+A response can combine gzip compression and chunked:
 
 ```http
 HTTP/1.1 200 OK
@@ -200,33 +200,33 @@ Content-Type: application/json
 Content-Encoding: gzip
 Transfer-Encoding: chunked
 
-[chunked framing bao quanh các byte gzip đã nén]
+[chunked framing wrapping compressed gzip bytes]
 ```
 
-**Dòng trong ngoặc vuông chỉ là chú thích**, không phải chunked body hợp lệ trên dây. Trong message thật sẽ có chunk-size, chunk-data và last chunk theo cú pháp.
+**The line in square brackets is only a comment**, not a valid chunked body on the wire. A real message will have chunk-size, chunk-data, and last chunk per syntax.
 
-Quy trình bên nhận:
+Receiver flow:
 
 ```mermaid
 flowchart LR
-    W["Byte trên kết nối HTTP/1.1"] --> A["HTTP parser: dechunk"]
-    A --> B["Content bytes đã áp dụng gzip"]
-    B --> C["Giải nén theo Content-Encoding"]
-    C --> D["Byte JSON"]
-    D --> E["Giải mã ký tự và parse JSON theo schema"]
+    W["Bytes on HTTP/1.1 connection"] --> A["HTTP parser: dechunk"]
+    A --> B["Content bytes with gzip applied"]
+    B --> C["Decompress per Content-Encoding"]
+    C --> D["JSON bytes"]
+    D --> E["Decode characters and parse JSON per schema"]
 ```
 
-Nếu đảo sai thứ tự, application có thể đưa byte nén hoặc chunk-size lines cho JSON parser và nhận lỗi.
+If the order is reversed, the application could feed compressed bytes or chunk-size lines to the JSON parser and get an error.
 
-### Trường hợp Transfer-Encoding có nhiều transfer coding
+### When Transfer-Encoding has multiple transfer codings
 
-Trong HTTP/1.1, một trường hợp hợp lệ về mặt ngữ nghĩa là `Transfer-Encoding: gzip, chunked` nếu các coding tương ứng được hỗ trợ: content được xử lý theo chuỗi transfer coding, **chunked phải là transfer coding cuối cùng trong message body có dùng chunked**. Bên nhận gỡ theo thứ tự ngược: dechunk trước, sau đó giải mã transfer coding `gzip`.
+In HTTP/1.1, a semantically valid case is `Transfer-Encoding: gzip, chunked` if the corresponding codings are supported: content is processed through the sequence of transfer codings, and **chunked must be the final transfer coding in a chunked message body**. The receiver removes them in reverse order: dechunk first, then decode transfer coding `gzip`.
 
-Đây là **transfer coding gzip**, không đồng nhất với `Content-Encoding: gzip`; hai cơ chế có ngữ nghĩa metadata khác nhau. Trong API thực tế, nén thường được thể hiện bằng `Content-Encoding`, còn chunked đảm nhiệm framing.
+This is **transfer coding gzip**, not identical to `Content-Encoding: gzip`; the two mechanisms have different metadata semantics. In practical APIs, compression is typically expressed via `Content-Encoding`, while chunked handles framing.
 
-## 7. `Content-Length` và `Transfer-Encoding: chunked` không được cùng khai báo
+## 7. `Content-Length` and `Transfer-Encoding: chunked` must not be declared together
 
-Đoạn sau là ví dụ **không hợp lệ** nếu sender tự tạo:
+The following is an **invalid** example if constructed by a sender:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -237,53 +237,53 @@ Transfer-Encoding: chunked
 [body]
 ```
 
-Sender HTTP/1.1 **MUST NOT** gửi đồng thời `Content-Length` và `Transfer-Encoding` trong một message. Lý do là hai cơ chế có thể khiến các thành phần xử lý framing **khác nhau**, nhất là khi proxy và origin có parser hoặc chính sách không đồng nhất.
+An HTTP/1.1 sender **MUST NOT** send both `Content-Length` and `Transfer-Encoding` in one message. The reason is that the two mechanisms can cause components to process framing **differently**, especially when proxies and origins have inconsistent parsers or policies.
 
-Khi receiver gặp cả hai, quy tắc framing HTTP/1.1 đặt `Transfer-Encoding` ở mức ưu tiên so với `Content-Length`, nhưng một request như vậy **có thể là dấu hiệu tấn công** và server có thể từ chối. Nếu một intermediary vẫn chuyển tiếp message, nó phải loại bỏ `Content-Length` nhận được và bảo đảm framing đầu ra hợp lệ.
+When a receiver encounters both, HTTP/1.1 framing rules give `Transfer-Encoding` precedence over `Content-Length`, yet such a request **may be an attack indicator** and the server may reject it. If an intermediary still forwards the message, it must strip the received `Content-Length` and ensure valid outbound framing.
 
-| Request/response có gì? | Cách xử lý đúng về mặt thiết kế |
+| What does the request/response have? | Proper design-level handling |
 |---|---|
-| `Content-Length: N` hợp lệ, không có TE | Đọc N byte khi quy tắc này áp dụng |
-| `Transfer-Encoding: chunked`, không có CL | Giải mã các chunk tới last chunk hợp lệ |
-| Cả CL và TE | Sender sai; receiver/proxy phải xử lý an toàn, không để parser ở các hop hiểu lệch |
-| Nhiều CL mâu thuẫn | Framing không hợp lệ; không đoán một giá trị |
-| Chunked kết thúc nhưng còn byte dư | Byte dư **không thuộc body vừa hoàn tất**; phải áp dụng quy tắc kết nối/message tiếp theo |
+| Valid `Content-Length: N`, no TE | Read N bytes when this rule applies |
+| `Transfer-Encoding: chunked`, no CL | Decode chunks up to the valid last chunk |
+| Both CL and TE | Sender is wrong; receiver/proxy must handle safely, preventing parsers across hops from diverging |
+| Multiple conflicting CLs | Invalid framing; do not guess a value |
+| Chunked ended yet extra bytes remain | Extra bytes **do not belong to the completed body**; apply connection/next-message rules |
 
-**Không được dùng một HTTP library bình thường để cố “ép” cùng lúc hai header framing.** Để thư viện quyết định dùng CL hay chunked theo byte publisher và phiên bản HTTP.
+**Do not use a standard HTTP library to try to "force" both framing headers at once.** Let the library choose CL or chunked based on the byte publisher and HTTP version.
 
-## 8. Last chunk: tại sao phải có `0\r\n\r\n`?
+## 8. Last chunk: why must `0\r\n\r\n` be present?
 
-Chunked không kết thúc khi “server đã tạm dừng viết” hoặc khi “bên nhận không thấy thêm byte trong 1 giây”. Nó kết thúc khi parser nhận được **last chunk** cùng trailer section kết thúc.
+Chunked does not end when "the server paused writing" or when "the receiver sees no bytes for 1 second." It ends when the parser receives the **last chunk** along with the terminating trailer section.
 
-Với trailer rỗng:
+With an empty trailer:
 
 ```text
 0\r\n\r\n
 ```
 
-Đây là 5 byte ASCII:
+These are 5 ASCII bytes:
 
-1. `0`: chunk-size bằng 0.
-2. `\r\n`: kết thúc dòng last-chunk.
-3. `\r\n`: kết thúc trailer section rỗng.
+1. `0`: chunk-size equal to 0.
+2. `\r\n`: ends the last-chunk line.
+3. `\r\n`: ends the empty trailer section.
 
-Ngay sau chuỗi này, message body đã hoàn tất. Trên một HTTP/1.1 connection đủ điều kiện tái sử dụng, các byte tiếp theo có thể thuộc message kế tiếp thay vì body hiện tại.
+Immediately after this sequence, the message body is complete. On an HTTP/1.1 connection eligible for reuse, subsequent bytes can belong to the next message rather than the current body.
 
-### Nếu bị cắt trước last chunk?
+### What if cut off before the last chunk?
 
-Giả sử sender phát:
+Suppose the sender emits:
 
 ```text
 5\r\nhello\r\n
 ```
 
-rồi kết nối bị ngắt. Client đã có 5 byte data, nhưng **chưa có last chunk**. Nó phải coi chunked message **chưa hoàn chỉnh**, không được coi việc đóng kết nối là điểm kết thúc thành công của chunked.
+and then the connection drops. The client has the 5 data bytes, yet **no last chunk**. It must treat the chunked message as **incomplete**, and must not treat connection close as valid completion of chunked.
 
-Điều này khác **close-delimited response**: ở kiểu framing bằng đóng kết nối, EOF chính là tín hiệu kết thúc, khiến việc phân biệt hoàn tất với ngắt mạng bất thường khó hơn.
+This differs from a **close-delimited response**: in close-delimited framing, EOF itself is the end signal, making it harder to distinguish normal completion from abnormal network drops.
 
-## 9. Trailer fields: thông tin xuất hiện sau content
+## 9. Trailer fields: information appearing after content
 
-Chunked cho phép sender thêm một **trailer section** sau last chunk. Ví dụ:
+Chunked allows a sender to add a **trailer section** after the last chunk. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -298,29 +298,29 @@ Example-Checksum: abc123
 
 ```
 
-Trong ví dụ:
+In the example:
 
-- Content ứng dụng là `hello`.
-- `0` báo hết các chunk data.
-- `Example-Checksum: abc123` là **field mở rộng để minh họa**, không phải checksum tiêu chuẩn mà HTTP client nào cũng xác minh.
-- Dòng trống cuối kết thúc trailer section và body theo chunked.
-- `Trailer: Example-Checksum` trong header là lời khai báo/trình bày rằng trailer field có thể được gửi, không làm trailer trở thành body JSON.
+- Application content is `hello`.
+- `0` signals the end of chunk data.
+- `Example-Checksum: abc123` is an **extension field for illustration**, not a standard checksum verified by every HTTP client.
+- The final empty line terminates the trailer section and chunked body.
+- `Trailer: Example-Checksum` in the headers is an announcement/declaration that the trailer field may be sent; it does not make the trailer part of a JSON body.
 
-Một trailer có thể mang metadata chỉ biết sau khi tạo xong content. Tuy nhiên, **không được đặt field định hướng framing/routing hoặc content control thiết yếu vào trailer** theo cách khiến bên nhận phải thay đổi cách diễn giải message đã nhận, ví dụ tự gửi `Content-Length` hay `Transfer-Encoding` ở trailer.
+A trailer can carry metadata known only after generating the content. However, **you must not place framing/routing directives or essential content-control fields in trailers** in ways that force the receiver to change how it interprets the already-received message, such as sending `Content-Length` or `Transfer-Encoding` in a trailer.
 
-### Khả năng hỗ trợ trailers khác nhau
+### Varying trailer support
 
-Một số proxy/client có thể bỏ qua hoặc không chuyển tiếp mọi trailer extension. Trong request HTTP/1.1, header `TE: trailers` cho biết client sẵn sàng nhận trailer fields, theo các quy tắc tương ứng; `TE` **khác** `Transfer-Encoding`.
+Some proxies/clients may ignore or fail to forward every trailer extension. In an HTTP/1.1 request, the `TE: trailers` header indicates the client is willing to accept trailer fields under the applicable rules; `TE` is **different** from `Transfer-Encoding`.
 
-Nếu dữ liệu là điều kiện bắt buộc để hoàn tất nghiệp vụ — ví dụ mã đơn hàng hoặc trạng thái thanh toán — không nên phụ thuộc vào một trailer custom khi chưa kiểm soát/kiểm chứng tất cả các hop.
+If data is required to complete business logic — such as an order ID or payment status — do not rely on a custom trailer unless all hops are controlled and verified.
 
-### Tại sao không xem trailer như JSON record cuối?
+### Why shouldn't a trailer be treated as the final JSON record?
 
-Trailer nằm ở **HTTP metadata**, không phải một phần của representation content. Một JSON parser thông thường phải nhận được JSON body **sau khi HTTP client đã xử lý transfer coding**; không nên đưa trailer lines vào chuỗi JSON.
+Trailers live in **HTTP metadata**, not inside representation content. An ordinary JSON parser must receive the JSON body **after the HTTP client has processed transfer coding**; trailer lines should not be fed into the JSON string.
 
-## 10. Chunk extensions và những giới hạn của parser
+## 10. Chunk extensions and parser limits
 
-Một chunk-size line có thể có **chunk extensions**:
+A chunk-size line may contain **chunk extensions**:
 
 ```text
 5;source=demo\r\n
@@ -329,26 +329,26 @@ hello\r\n
 \r\n
 ```
 
-Kích thước data vẫn là **5 byte**. `;source=demo` là phần extension, không làm tăng độ dài `hello`. Chunk extensions hiếm khi cần trong các ứng dụng thông thường; bên nhận phải parse đúng cú pháp và thường bỏ qua extension không hiểu theo chính sách giao thức.
+The data size is still **5 bytes**. `;source=demo` is the extension part and does not increase the length of `hello`. Chunk extensions are rarely needed in ordinary applications; the receiver must parse syntax properly and typically ignores unrecognized extensions per protocol policy.
 
-**Giới hạn bảo vệ tài nguyên:** một parser production cần giới hạn độ dài dòng chunk-size, tổng chiều dài extension, kích thước trailer và tổng số byte content, vì một client có thể gửi vô số chunk rất nhỏ hoặc header/trailer quá lớn để tiêu tốn CPU/bộ nhớ.
+**Resource-protection limits:** a production parser needs limits on chunk-size line length, total extension length, trailer size, and total content bytes, because a client could send countless tiny chunks or oversized headers/trailers to exhaust CPU/memory.
 
-Các dạng không nên chấp nhận:
+Inputs that should not be accepted:
 
-| Input | Vì sao sai |
+| Input | Why it is invalid |
 |---|---|
-| Kích thước `G` | `G` không phải chữ số hexadecimal |
-| Kích thước âm như `-1` | Chunk-size không phải số âm |
-| Giá trị quá lớn vượt số nguyên parser hỗ trợ | Nguy cơ overflow hoặc cấp phát tài nguyên bất hợp lý |
-| Chunk-size 5 nhưng data chỉ có 3 byte rồi EOF | Chunk chưa đủ |
-| Không có CRLF sau chunk-data | Không đúng cú pháp chunk |
-| Không có last chunk 0/trailer end | Chunked message chưa hoàn chỉnh |
+| Size `G` | `G` is not a hexadecimal digit |
+| Negative size such as `-1` | Chunk-size cannot be negative |
+| Oversized value exceeding parser integer range | Risk of overflow or unreasonable resource allocation |
+| Chunk-size 5 yet only 3 data bytes before EOF | Incomplete chunk |
+| Missing CRLF after chunk-data | Invalid chunk syntax |
+| Missing last chunk 0 / trailer termination | Incomplete chunked message |
 
-Không “cứu” framing bằng cách đọc đến ký tự `}`, newline của CSV hoặc dấu phân tách của multipart. Những dấu đó thuộc **định dạng ứng dụng**, không thay thế ranh giới HTTP.
+Do not "rescue" framing by reading up to a `}` character, a CSV newline, or a multipart delimiter. Those markers belong to **application formats** and do not replace HTTP boundaries.
 
-## 11. HTTP/1.1 request có thể dùng chunked không?
+## 11. Can an HTTP/1.1 request use chunked?
 
-**Có.** Chunked không chỉ dành cho response. Một client có thể gửi request body chưa biết độ dài khi bắt đầu upload hoặc stream. Ví dụ:
+**Yes.** Chunked is not only for responses. A client can send a request body whose length is unknown at the start of an upload or stream. Example:
 
 ```http
 POST /v1/events HTTP/1.1
@@ -364,29 +364,29 @@ hello
 
 ```
 
-Server phải áp dụng HTTP parser để gỡ chunked và đưa content `hello world` cho endpoint. Endpoint có thể vẫn từ chối media type hoặc schema theo hợp đồng; framing đúng **không bảo đảm** nghiệp vụ chấp nhận payload.
+The server must apply an HTTP parser to dechunk and deliver content `hello world` to the endpoint. The endpoint may still reject the media type or schema per contract; valid framing **does not guarantee** business acceptance of the payload.
 
-### Khi nào request không có body?
+### When does a request have no body?
 
-Với HTTP/1.1, nếu request không thuộc trường hợp đặc biệt và **không có `Transfer-Encoding` hoặc `Content-Length`**, body length là **0 byte**. Server không được mặc định đọc tới khi client đóng connection, vì connection có thể được giữ lâu để phục vụ request khác.
+In HTTP/1.1, if a request is not a special case and has **neither `Transfer-Encoding` nor `Content-Length`**, the body length is **0 bytes**. The server must not default to reading until the client closes the connection, because the connection may be kept open for other requests.
 
-### Có phải mọi server đều hỗ trợ upload chunked?
+### Do all servers support chunked uploads?
 
-HTTP/1.1 có quy tắc chunked, nhưng một endpoint, reverse proxy hoặc hạ tầng ứng dụng vẫn có thể đặt giới hạn, buffering hoặc chính sách không chấp nhận upload streaming trong một số tình huống. Không được suy ra “API chắc chắn nhận chunked” chỉ vì server nói HTTP/1.1. Kiểm tra năng lực và hợp đồng endpoint, nhất là khi upload dung lượng lớn.
+HTTP/1.1 defines chunked rules, yet an endpoint, reverse proxy, or application infrastructure may still impose limits, buffering, or policies rejecting streaming uploads in certain situations. Never deduce "the API definitely accepts chunked" just because the server speaks HTTP/1.1. Check endpoint capabilities and contracts, especially for large uploads.
 
-## 12. Response đặc biệt không có body: đừng chờ last chunk
+## 12. Special no-body responses: do not wait for a last chunk
 
-Không phải response nào cũng có content. **Ngữ nghĩa status/method có thể quyết định không có message body**, trước khi xét các trường header framing thông thường.
+Not every response has content. **Status/method semantics can dictate there is no message body**, before considering ordinary framing header fields.
 
-| Trường hợp | Cách kết thúc response content |
+| Case | How response content ends |
 |---|---|
-| Response cho `HEAD` | **Không có content body**, kết thúc ở header section |
-| Status `1xx Informational` | **Không có content body**, có thể có response cuối tiếp theo |
-| Status `204 No Content` | **Không có content body** |
-| Status `304 Not Modified` | **Không có content body**, xác thực representation trong cache |
-| `2xx` response cho `CONNECT` truyền thống trong HTTP/1.1 | Sau headers là **tunnel**, không phải HTTP response body |
+| Response to `HEAD` | **No content body**, ends at header section |
+| Status `1xx Informational` | **No content body**, a final response may follow |
+| Status `204 No Content` | **No content body** |
+| Status `304 Not Modified` | **No content body**, validates cached representation |
+| `2xx` response to traditional `CONNECT` in HTTP/1.1 | After headers is a **tunnel**, not an HTTP response body |
 
-Ví dụ `304`:
+`304` example:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -395,45 +395,45 @@ Cache-Control: private, max-age=30
 
 ```
 
-Client không cần — và không được — ngồi đợi last chunk `0` của một body không tồn tại. Quy tắc HTTP cho phép một số thông tin mô tả transfer coding trên response `HEAD` hoặc `304` trong điều kiện thích hợp, nhưng **không vì có metadata đó mà tạo content body**.
+The client does not need — and must not — wait for a `0` last chunk of a non-existent body. HTTP rules allow certain transfer-coding descriptive metadata on `HEAD` or `304` responses under appropriate conditions, yet **having that metadata does not create a content body**.
 
-Sender không được phát `Transfer-Encoding` trong response `1xx`, `204` hoặc response `2xx` thành công cho `CONNECT`. Với `HEAD`/`304`, những field cho biết điều **sẽ áp dụng** cho GET tương ứng nếu được phép, không tạo một chunk stream mới.
+Senders must not emit `Transfer-Encoding` in `1xx`, `204`, or successful `2xx` responses to `CONNECT`. For `HEAD`/`304`, such fields indicate what **would apply** to a corresponding GET if permitted, without creating a new chunk stream.
 
-## 13. Chuỗi transfer coding và thứ tự ưu tiên body framing
+## 13. Transfer coding chains and body framing precedence order
 
-Để đọc HTTP/1.1 đúng, bên nhận không chỉ kiểm tra “có chunked không”. Nó phải phân loại message và áp dụng thứ tự ưu tiên:
+To read HTTP/1.1 properly, the receiver does not merely check "is chunked present." It must classify the message and apply the precedence order:
 
 ```mermaid
 flowchart TD
-    A["Đã parse request/status line và headers"] --> B{"Response không có body theo quy tắc?"}
-    B -- "HEAD / 1xx / 204 / 304" --> X["Kết thúc tại header section"]
-    B -- "Không" --> C{"Response 2xx cho CONNECT?"}
-    C -- "Có" --> Y["Chuyển sang tunnel"]
-    C -- "Không" --> D{"Có Transfer-Encoding?"}
-    D -- "Có" --> E{"Transfer coding cuối là chunked?"}
-    E -- "Có" --> F["Dechunk tới last chunk và trailers"]
-    E -- "Không, response" --> G["Response close-delimited"]
-    E -- "Không, request" --> H["Framing request không hợp lệ"]
-    D -- "Không" --> I{"Content-Length hợp lệ?"}
-    I -- "Có" --> J["Đọc đúng N byte"]
-    I -- "Request không có CL" --> K["Body length = 0"]
-    I -- "Response không có CL" --> L["Close-delimited body"]
-    I -- "Giá trị sai/mâu thuẫn" --> M["Framing error"]
+    A["Request/status line and headers parsed"] --> B{"Response has no body per rules?"}
+    B -- "HEAD / 1xx / 204 / 304" --> X["Ends at header section"]
+    B -- "No" --> C{"2xx response to CONNECT?"}
+    C -- "Yes" --> Y["Switch to tunnel"]
+    C -- "No" --> D{"Transfer-Encoding present?"}
+    D -- "Yes" --> E{"Final transfer coding is chunked?"}
+    E -- "Yes" --> F["Dechunk to last chunk and trailers"]
+    E -- "No, response" --> G["Close-delimited response"]
+    E -- "No, request" --> H["Invalid request framing"]
+    D -- "No" --> I{"Valid Content-Length?"}
+    I -- "Yes" --> J["Read exact N bytes"]
+    I -- "Request without CL" --> K["Body length = 0"]
+    I -- "Response without CL" --> L["Close-delimited body"]
+    I -- "Invalid/conflicting value" --> M["Framing error"]
 ```
 
-Sơ đồ trên **giản lược phần validation**. Sender không được tạo thông điệp đồng thời có TE và CL; khi receiver thấy cả hai, cần xử lý đúng ưu tiên framing và cân nhắc từ chối request đáng ngờ. Parser chuẩn cần xử lý duplicate fields, syntax và các điều kiện đầy đủ của HTTP/1.1.
+The diagram above **simplifies validation**. Senders must not construct messages with both TE and CL; when receivers see both, they must follow framing precedence properly and consider rejecting suspicious requests. Standard parsers need to handle duplicate fields, syntax, and all HTTP/1.1 conditions.
 
-### Nếu transfer coding cuối không phải chunked?
+### What if the final transfer coding is not chunked?
 
-Ở **response HTTP/1.1**, một chuỗi `Transfer-Encoding` không kết thúc bằng `chunked` có thể dùng **đóng kết nối** làm ranh giới theo quy tắc. Ở **request**, trường hợp transfer coding cuối không phải `chunked` là framing không hợp lệ vì server không biết request body kết thúc ở đâu một cách an toàn.
+In an **HTTP/1.1 response**, a `Transfer-Encoding` sequence not ending in `chunked` can use **connection close** as the boundary per rules. In a **request**, a final transfer coding other than `chunked` is invalid framing because the server cannot safely know where the request body ends.
 
-### Vì sao message length không phải kích thước tài nguyên?
+### Why is message length not the resource size?
 
-Content length trong HTTP/1.1 và số byte chunked-framing chịu trách nhiệm **phân định message hiện tại**. Một response `206 Partial Content` có thể chỉ gửi một phần file; một representation gzip có kích thước khác bản chưa nén; một response chunked có metadata ngoài content. Không lấy kích thước file trên đĩa hoặc số ký tự JSON để quyết định khi nào đọc xong chunked.
+Content length in HTTP/1.1 and chunked-framing byte counts are responsible for **delimiting the current message**. A `206 Partial Content` response may send only part of a file; a gzip representation has a different size from the uncompressed version; a chunked response includes metadata beyond content. Do not use file size on disk or JSON character count to decide when chunked reading is finished.
 
-## 14. Chunked và persistent connection: một request không nuốt request kế
+## 14. Chunked and persistent connections: one request does not swallow the next
 
-Hãy hình dung server đang nhận hai request trên một HTTP/1.1 connection đủ điều kiện tái sử dụng:
+Imagine a server receiving two requests on a reusable HTTP/1.1 connection:
 
 ```text
 [POST /events + chunked headers]
@@ -441,77 +441,77 @@ Hãy hình dung server đang nhận hai request trên một HTTP/1.1 connection 
 [GET /products/P-42 + headers]
 ```
 
-Khi server đọc tới `0\r\n\r\n`, nó biết **body POST đã hết**. Byte tiếp theo được đưa vào parser của message kế tiếp, chứ không được tiếp tục “nuốt” vào body POST.
+When the server reads `0\r\n\r\n`, it knows **the POST body has ended**. The next byte is fed to the parser for the next message, rather than continuing to be "swallowed" into the POST body.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client HTTP/1.1
+    participant C as HTTP/1.1 client
     participant S as Server
     C->>S: POST /events (chunked) + chunk(s) + last chunk
-    Note over S: HTTP parser đánh dấu body POST hoàn tất
+    Note over S: HTTP parser marks POST body complete
     S-->>C: 204 No Content
-    C->>S: GET /products/P-42 trên connection tái sử dụng
-    S-->>C: 200 OK + body GET
+    C->>S: GET /products/P-42 on reused connection
+    S-->>C: 200 OK + GET body
 ```
 
-HTTP/1.1 không cho phép tùy tiện xen kẽ byte của hai message khác nhau như hai stream độc lập; HTTP/2 và HTTP/3 giải quyết concurrency bằng stream riêng.
+HTTP/1.1 does not allow arbitrarily interleaving bytes of two different messages like two independent streams; HTTP/2 and HTTP/3 solve concurrency with separate streams.
 
-**Không đồng nhất chunked với HTTP/1.1 pipelining.** Chunked phân định **một** body; pipelining là cơ chế gửi nhiều request liên tiếp trước khi nhận đủ response trước, có hạn chế về thứ tự và không được sử dụng phổ biến. Kể cả khi pipelining, parser vẫn phải nhận ra điểm kết thúc của từng request.
+**Do not equate chunked with HTTP/1.1 pipelining.** Chunked delimits **one** body; pipelining is a mechanism for sending multiple consecutive requests before receiving earlier responses, which has ordering limitations and is not widely used. Even with pipelining, the parser must still recognize where each request ends.
 
-## 15. Streaming: chunked cho phép gửi sớm, không bảo đảm ứng dụng nhận sớm
+## 15. Streaming: chunked allows early sending, does not guarantee early app delivery
 
-Server có thể sản xuất nội dung theo luồng:
+A server can produce content as a stream:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant A as Ứng dụng server
+    participant A as Server application
     participant H as HTTP/1.1 stack
-    participant P as Proxy / mạng
+    participant P as Proxy / network
     participant C as HTTP client
-    A->>H: Sinh phần dữ liệu A
-    H->>P: Chunk(s) của phần A
-    P->>C: Byte content khi được chuyển tiếp
-    A->>H: Sinh phần dữ liệu B
-    H->>P: Chunk(s) của phần B
-    P->>C: Byte content khi được chuyển tiếp
-    A->>H: Đóng luồng output
-    H->>C: Last chunk và trailers nếu có
+    A->>H: Generate data part A
+    H->>P: Chunk(s) of part A
+    P->>C: Content bytes when forwarded
+    A->>H: Generate data part B
+    H->>P: Chunk(s) of part B
+    P->>C: Content bytes when forwarded
+    A->>H: Close output stream
+    H->>C: Last chunk and trailers if any
 ```
 
-Nhưng không được hiểu rằng `write()` một lần ở phía server **tạo đúng một chunk** hoặc `flush()` **bảo đảm người dùng nhận ngay**. HTTP stack có thể gom các lần ghi, proxy có thể buffer, TLS có buffering, mạng có backpressure và client có thể chỉ hiển thị sau khi đủ dữ liệu/giải nén.
+However, do not assume a single server `write()` **creates exactly one chunk** or `flush()` **guarantees immediate user delivery**. The HTTP stack may coalesce writes, proxies may buffer, TLS buffers, the network exerts backpressure, and the client may only display data after enough arrives or is decompressed.
 
-### Khi streaming giúp ích
+### When streaming helps
 
-- Trả dữ liệu được tạo dần, không cần buffer toàn bộ file trong RAM.
-- Giảm thời gian trước khi client nhận được byte content đầu tiên.
-- Hỗ trợ các response dài và luồng event trong HTTP/1.1 khi hạ tầng cho phép.
+- Returning incrementally generated data without buffering the entire file in RAM.
+- Reducing time before the client receives the first content byte.
+- Supporting long responses and event streams in HTTP/1.1 when infrastructure permits.
 
-### Những yêu cầu bổ sung
+### Additional requirements
 
-- **Backpressure:** giới hạn tốc độ producer theo khả năng tiêu thụ của client, không ghi vô hạn vào buffer.
-- **Timeout/heartbeat:** xử lý kết nối lâu và trường hợp client biến mất.
-- **Giới hạn kích thước:** streaming vẫn cần bảo vệ CPU, RAM và tổng byte.
-- **Huỷ/truncation:** kết thúc bất thường khác kết thúc hợp lệ bằng last chunk.
-- **Proxy buffering:** cấu hình tương thích với nhu cầu cập nhật sớm.
+- **Backpressure:** throttle producer speed to match client consumption capacity rather than buffering endlessly.
+- **Timeouts/heartbeats:** handle long connections and vanished clients.
+- **Size limits:** streaming still needs CPU, RAM, and total-byte protection.
+- **Cancellation/truncation:** abnormal termination differs from valid completion via last chunk.
+- **Proxy buffering:** configure compatibly with early-delivery needs.
 
-**Chunk boundary không phải event boundary.** Với SSE, body còn có cú pháp `text/event-stream` để phân tách event; với JSON Lines, newline phân tách bản ghi ứng dụng; những quy tắc đó **nằm bên trong content đã được dechunk**.
+**A chunk boundary is not an event boundary.** With SSE, the body also uses `text/event-stream` syntax to separate events; with JSON Lines, newlines separate application records; those rules **live inside the dechunked content**.
 
-## 16. Quan hệ giữa chunked với cache, redirect và content negotiation
+## 16. Relationship between chunked and caching, redirects, and content negotiation
 
-Chunked chỉ trả lời câu hỏi **“HTTP/1.1 message body kết thúc ở đâu?”**. Những cơ chế khác có trách nhiệm riêng:
+Chunked only answers **"where does the HTTP/1.1 message body end?"** Other mechanisms have their own responsibilities:
 
-| Cơ chế | Nó điều khiển điều gì? | Tương tác với chunked |
+| Mechanism | What does it control? | Interaction with chunked |
 |---|---|---|
-| **Content negotiation** | Client muốn JSON/HTML/ngôn ngữ/nén nào | Representation khác nhau có thể được stream thành chunk khác nhau |
-| **Content-Encoding: gzip** | Nội dung được nén bằng gzip | Có thể gửi byte gzip dưới chunked transfer coding |
-| **Cache-Control và ETag** | Khi nào representation được tái sử dụng/xác thực lại | Cache lưu representation/metadata theo chính sách, không lưu chunk sizes như dữ liệu ứng dụng |
-| **Redirect và Location** | Có nên gọi URI khác không? | Mỗi redirect response là một message riêng với framing riêng |
-| **Status code** | Kết quả xử lý HTTP của request | `204`/`304` không có content body để dechunk |
-| **HTTP version** | Cách trình bày/trao đổi message | HTTP/2/3 dùng framing khác, không sử dụng chunked |
+| **Content negotiation** | Which JSON/HTML/language/compression the client wants | Different representations may be streamed into different chunks |
+| **Content-Encoding: gzip** | Content is compressed with gzip | Gzip bytes can be sent under chunked transfer coding |
+| **Cache-Control and ETag** | When a representation is reused/revalidated | Caches store representations/metadata per policy, not chunk sizes as app data |
+| **Redirect and Location** | Whether to call a different URI | Each redirect response is a separate message with its own framing |
+| **Status code** | HTTP processing outcome of the request | `204`/`304` have no content body to dechunk |
+| **HTTP version** | How messages are framed/exchanged | HTTP/2/3 use different framing, not chunked |
 
-### Ví dụ conditional GET
+### Conditional GET example
 
 ```http
 GET /v1/products/P-42 HTTP/1.1
@@ -520,7 +520,7 @@ If-None-Match: "p42-v8"
 
 ```
 
-Nếu representation không đổi:
+If the representation has not changed:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -529,9 +529,9 @@ Cache-Control: private, max-age=30
 
 ```
 
-Client/cache không nhận body mới; không được chờ last chunk chỉ vì response GET trước đó từng dùng chunked. **`no-cache` cho phép lưu nhưng cần xác thực lại trước khi dùng**, khác `no-store` là không lưu; các quy tắc cache nằm ở tầng representation, không phải chuỗi chunk-size.
+The client/cache receives no new body; it must not wait for a last chunk just because an earlier GET response used chunked. **`no-cache` allows storing yet requires revalidation before use**, unlike `no-store` which forbids storing; caching rules operate at the representation layer, not on chunk-size lines.
 
-### Ví dụ redirect
+### Redirect example
 
 ```http
 HTTP/1.1 307 Temporary Redirect
@@ -540,45 +540,45 @@ Content-Length: 0
 
 ```
 
-Response minh họa trên **dùng CL=0, không dùng chunked**. Nếu client theo redirect, nó tạo request mới đến URL trong `Location` theo ngữ nghĩa `307` (giữ method/body). Body của response chuyển hướng và body của response đích có **ranh giới riêng**.
+The illustrative response above **uses CL=0, not chunked**. If the client follows the redirect, it creates a new request to the URL in `Location` per `307` semantics (preserving method/body). The redirect response body and the target response body have **separate boundaries**.
 
-## 17. HTTP/2 và HTTP/3 không dùng `Transfer-Encoding: chunked`
+## 17. HTTP/2 and HTTP/3 do not use `Transfer-Encoding: chunked`
 
-HTTP/2 và HTTP/3 kế thừa **ngữ nghĩa HTTP**: URL, method, status, headers, content negotiation và cache vẫn tồn tại. Tuy nhiên, cách đóng khung body thay đổi:
+HTTP/2 and HTTP/3 inherit **HTTP semantics**: URLs, methods, statuses, headers, content negotiation, and caching still exist. However, how bodies are framed changes:
 
-| Tiêu chí | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Criterion | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Cách truyền | Cú pháp văn bản trên TCP | Frame nhị phân trên TCP | Frame HTTP/3 trên QUIC |
-| Biết body đã hết bằng gì? | CL, chunked hoặc một số close-delimited response | Cờ `END_STREAM` trên stream | Kết thúc QUIC stream hợp lệ |
-| Có dùng `Transfer-Encoding: chunked`? | **Có** | **Không** | **Không** |
-| Có thể có `Content-Length`? | Có theo quy tắc framing | Có, kiểm tra tính nhất quán | Có, kiểm tra tính nhất quán |
-| Một connection chứa nhiều stream đồng thời? | Không có multiplexed message streams theo cơ chế H2 | Có | Có |
+| Wire transmission | Textual syntax over TCP | Binary frames over TCP | HTTP/3 frames over QUIC |
+| How body end is known | CL, chunked, or certain close-delimited responses | `END_STREAM` flag on stream | Valid QUIC stream termination |
+| Uses `Transfer-Encoding: chunked`? | **Yes** | **No** | **No** |
+| Can have `Content-Length`? | Yes per framing rules | Yes, checked for consistency | Yes, checked for consistency |
+| One connection holds multiple concurrent streams? | No multiplexed message streams in H2 style | Yes | Yes |
 
-HTTP/2 minh họa:
+HTTP/2 illustration:
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant S as Server
+    participant C as HTTP/2 client
+    participant S as HTTP/2 server
     C->>S: HEADERS :method=GET, :path=/v1/products/P-42, END_STREAM
     S-->>C: HEADERS :status=200, content-type=application/json
-    S-->>C: DATA frame: phần content A
-    S-->>C: DATA frame: phần content B + END_STREAM
-    Note over C: Response stream kết thúc, không cần chunk 0
+    S-->>C: DATA frame: content part A
+    S-->>C: DATA frame: content part B + END_STREAM
+    Note over C: Response stream ends; no chunk 0 needed
 ```
 
-Với HTTP/3, `HEADERS` và `DATA` được truyền qua QUIC request stream; **kết thúc stream** là điểm hoàn tất chứ không có dòng `0\r\n\r\n`. HTTP/2/3 có thể mang trailer metadata theo quy tắc riêng, nhưng không mang chunk-size lines.
+With HTTP/3, `HEADERS` and `DATA` travel over a QUIC request stream; **stream termination** marks completion rather than a `0\r\n\r\n` line. HTTP/2/3 can carry trailer metadata per their own rules, yet do not carry chunk-size lines.
 
-### Chú ý hai header có tên gần giống
+### Watch out for two similarly named headers
 
-- **`Transfer-Encoding`:** transfer coding của HTTP/1.1; **không được chuyển nguyên sang HTTP/2/3** như thể chúng hỗ trợ chunked.
-- **`TE: trailers`:** một yêu cầu liên quan khả năng nhận trailer fields; các phiên bản mới có quy tắc riêng cho giá trị `trailers`. `TE` không đồng nghĩa `Transfer-Encoding`.
+- **`Transfer-Encoding`:** an HTTP/1.1 transfer coding; **must not be forwarded verbatim into HTTP/2/3** as if they supported chunked.
+- **`TE: trailers`:** a request field regarding willingness to accept trailer fields; newer versions have specific rules allowing only the `trailers` value. `TE` is not synonymous with `Transfer-Encoding`.
 
-Khi gateway nhận HTTP/2 ở phía client và gửi HTTP/1.1 tới upstream, nó có thể **tự chọn lại framing**, ví dụ sinh `Content-Length` khi biết độ dài hoặc dùng chunked khi stream. Gateway phải đảm bảo byte content và ranh giới nhất quán khi chuyển đổi; **không sao chép nguyên các header framing khác phiên bản**.
+When a gateway receives HTTP/2 on the client side and sends HTTP/1.1 upstream, it can **re-select framing**, such as emitting `Content-Length` when length is known or using chunked when streaming. The gateway must keep content bytes and boundaries consistent during translation; **never copy framing headers verbatim across different versions**.
 
-## 18. Framing bị cắt cụt: nhận status `200` vẫn có thể thất bại
+## 18. Truncated framing: receiving status `200` can still fail
 
-Giả sử server gửi response:
+Suppose a server sends the response:
 
 ```http
 HTTP/1.1 200 OK
@@ -589,50 +589,50 @@ Transfer-Encoding: chunked
 hello
 ```
 
-rồi socket bị ngắt **trước khi gửi `0\r\n\r\n`**. Client đã nhận header `200 OK` và chunk data `hello`, nhưng **không nhận đủ chunked message**. Không được coi `hello` là response hoàn chỉnh.
+and the socket drops **before sending `0\r\n\r\n`**. The client received `200 OK` headers and the chunk data `hello`, yet **did not receive the complete chunked message**. `hello` must not be treated as a complete response.
 
-| Trường hợp | Tình trạng |
+| Case | Status |
 |---|---|
-| Nhận đủ chunk data, CRLF, last chunk và trailer end | Message hoàn chỉnh theo framing |
-| Chunk-size khai 10 nhưng chỉ nhận 8 byte rồi EOF | Message chưa hoàn chỉnh |
-| Nhận đủ mọi chunk data nhưng không có chunk 0 | Message chưa hoàn chỉnh |
-| Last chunk có trailer nhưng trailer section thiếu dòng trống kết thúc | Message chưa hoàn chỉnh |
-| Có `200 OK` nhưng body bị ngắt giữa chừng | Status đã có, content vẫn lỗi |
-| Chỉ thấy connection close khi đang chunked | Không thể thay việc thiếu last chunk bằng EOF |
+| Received full chunk data, CRLF, last chunk, and trailer end | Message complete per framing |
+| Chunk-size declared 10 yet only 8 bytes arrived before EOF | Incomplete message |
+| Received all chunk data yet no chunk 0 | Incomplete message |
+| Last chunk has trailers yet trailer section lacks terminating empty line | Incomplete message |
+| Got `200 OK` yet body interrupted mid-way | Status arrived, content still failed |
+| Saw only connection close during chunked | Cannot substitute EOF for a missing last chunk |
 
-**Lỗi đọc body** có thể xảy ra **sau khi client đã nhận headers**. Trong JavaScript `fetch()`, Promise có thể đã cho đối tượng `Response`, nhưng `response.text()`/`response.json()` vẫn có thể reject nếu body bị ngắt. Trong Java, body handler có thể hoàn tất ngoại lệ khi đọc chưa đủ theo framing.
+**Body read errors** can occur **after the client has already received headers**. In JavaScript `fetch()`, the Promise may have resolved to a `Response` object, yet `response.text()`/`response.json()` can still reject if the body is interrupted. In Java, the body handler can complete exceptionally when reading stops short of framing completion.
 
-### Nếu request POST bị ngắt thì sao?
+### What if a POST request is interrupted?
 
-Nếu client gửi POST tạo đơn và không nhận được response hoàn chỉnh, **không thể chắc chắn đơn chưa được tạo**. Server có thể đã commit rồi response bị cắt giữa đường. Retry POST cần chính sách idempotency/tra cứu trạng thái theo hợp đồng API; việc chuyển sang chunked không tự giải quyết bài toán này.
+If a client sends a POST to create an order and does not receive a complete response, **it cannot be sure the order was not created**. The server may have committed before the response broke mid-way. Retrying POST requires an idempotency policy/status lookup per the API contract; switching to chunked does not solve this by itself.
 
-## 19. Proxy, load balancer và nguy cơ request smuggling
+## 19. Proxies, load balancers, and request smuggling risks
 
-Framing là nền tảng bảo mật vì **hai tầng hiểu khác nhau về điểm kết thúc request** có thể dẫn đến sai lệch ranh giới giữa nhiều request dùng chung connection.
+Framing is foundational to security because **two layers disagreeing on where a request ends** can misalign boundaries across multiple requests sharing a connection.
 
 ```mermaid
 flowchart LR
     C["Client"] --> P["Front proxy: parser A"]
     P --> O["Origin: parser B"]
-    O --> X["Nguy cơ lệch ranh giới nếu A và B bất đồng"]
+    O --> X["Risk of boundary misalignment if A and B disagree"]
 ```
 
-Những dấu hiệu cần quản lý:
+Indicators to manage:
 
-- Request mang cả `Content-Length` và `Transfer-Encoding`.
-- Có nhiều giá trị CL khác nhau, cú pháp TE không hợp lệ hoặc chunk-size sai.
-- Proxy chấp nhận whitespace/line endings khác với origin.
-- Intermediary dechunk rồi chuyển tiếp nhưng **để sót header framing cũ**.
-- Chuyển đổi HTTP/2 ↔ HTTP/1.1 làm sai body length hoặc message boundaries.
-- Server/parser tự viết tự đoán body bằng JSON, newline hay kết thúc socket.
+- Requests carrying both `Content-Length` and `Transfer-Encoding`.
+- Multiple differing CL values, invalid TE syntax, or malformed chunk-sizes.
+- Proxies accepting whitespace/line endings differently from the origin.
+- An intermediary dechunking and forwarding while **leaving the old framing header intact**.
+- HTTP/2 ↔ HTTP/1.1 translation corrupting body length or message boundaries.
+- Custom servers/parsers guessing body ends from JSON, newlines, or socket close.
 
-**Hướng phòng vệ:** dùng HTTP parser/gateway được cập nhật; từ chối framing mơ hồ; chuẩn hóa nhất quán theo quy tắc, đặt giới hạn tổng body/chunk/trailer, xử lý timeout, đóng kết nối không an toàn và kiểm thử tuyến chuyển phiên bản. Không đưa thông điệp có header CL/TE xung đột vào production để thử nghiệm.
+**Defensive direction:** use updated standard HTTP parsers/gateways; reject ambiguous framing; normalize consistently per rules; enforce limits on total body/chunks/trailers; handle timeouts; close unsafe connections; and test version-translation paths. Do not send messages with conflicting CL/TE headers into production to experiment.
 
-Trong một gateway, `Transfer-Encoding` mô tả **chặng HTTP/1.1 hiện tại**; khi gateway giải mã transfer coding và truyền message sang chặng khác, nó phải xây dựng lại framing hợp lệ, không bắt ứng dụng downstream đọc các con số chunk-size như dữ liệu.
+Inside a gateway, `Transfer-Encoding` describes the **current HTTP/1.1 hop**; when the gateway decodes transfer coding and passes the message to another hop, it must reconstruct valid framing rather than forcing downstream apps to read chunk-size numbers as data.
 
-## 20. Thực hành Java: tạo response stream chunked trong HTTP/1.1
+## 20. Java practice: producing a chunked response stream in HTTP/1.1
 
-Ví dụ sau sử dụng **HTTP server có sẵn của JDK** (module `jdk.httpserver`), chỉ lắng nghe trên loopback để không mở dịch vụ ra ngoài máy. Khi gọi `sendResponseHeaders(200, 0)` với JDK `HttpServer` trong trường hợp này, server sử dụng **chunked transfer encoding** cho response HTTP/1.1.
+The following example uses the **built-in JDK HTTP server** (module `jdk.httpserver`), listening only on loopback so no service is exposed externally. Calling `sendResponseHeaders(200, 0)` with JDK `HttpServer` in this case causes the server to use **chunked transfer encoding** for the HTTP/1.1 response.
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -656,14 +656,14 @@ public class ChunkedDemoServer {
                 exchange.getResponseHeaders().set(
                     "Cache-Control", "no-store");
 
-                // 0 có nghĩa stream response dài không xác định trước
-                // trong API của JDK HttpServer, KHÔNG phải CL=0.
+                // 0 means stream response of unknown length
+                // in JDK HttpServer API, NOT CL=0.
                 exchange.sendResponseHeaders(200, 0);
                 try (OutputStream out = exchange.getResponseBody()) {
                     out.write("hello".getBytes(StandardCharsets.UTF_8));
                     out.flush();
                     out.write(" world".getBytes(StandardCharsets.UTF_8));
-                } // Close output: HTTP stack viết last chunk.
+                } // Closing output: HTTP stack writes last chunk.
             } finally {
                 exchange.close();
             }
@@ -675,28 +675,28 @@ public class ChunkedDemoServer {
 }
 ```
 
-### Cách chạy trong môi trường thử nghiệm
+### How to run in a test environment
 
-Lưu ví dụ thành `ChunkedDemoServer.java` **tại môi trường học thử riêng**, biên dịch và chạy bằng JDK phù hợp:
+Save the example as `ChunkedDemoServer.java` **in your own learning environment**, compile, and run with an appropriate JDK:
 
 ```bash
 javac --add-modules jdk.httpserver ChunkedDemoServer.java
 java --add-modules jdk.httpserver ChunkedDemoServer
 ```
 
-Server giữ tiến trình để nhận request, có thể dừng bằng Ctrl+C. Các bước chạy này dành cho **môi trường thực hành**, không phải lệnh thực thi trong bước soạn tài liệu.
+The server keeps running to accept requests and can be stopped with Ctrl+C. These run commands are for **your practice environment**, not to be executed while authoring docs.
 
-### Điều quan trọng khi quan sát
+### Important observations
 
-- Gọi GET `/stream`: representation content là `hello world`.
-- JDK HttpServer quyết định **chunk boundaries**. **Không bảo đảm mỗi lần `out.write(...)` ứng với một chunk trên dây**, ngay cả khi có `flush()`.
-- `sendResponseHeaders(200, 0)` mang ý nghĩa riêng của API JDK HttpServer trong ví dụ, **không** có nghĩa HTTP header `Content-Length: 0`.
-- HTTP stack quản lý header framing, chunk-size, CRLF và last chunk; ứng dụng chỉ viết content bytes.
-- Server chạy ở loopback để giảm rủi ro; không coi mã mẫu là server production (thiếu timeout, kiểm soát tài nguyên, shutdown và logging đầy đủ).
+- Calling GET `/stream`: the representation content is `hello world`.
+- JDK HttpServer decides **chunk boundaries**. **There is no guarantee each `out.write(...)` call corresponds to one chunk on the wire**, even with `flush()`.
+- `sendResponseHeaders(200, 0)` has a JDK HttpServer API-specific meaning in this example; it does **not** mean HTTP header `Content-Length: 0`.
+- The HTTP stack manages framing headers, chunk-sizes, CRLFs, and last chunk; the application simply writes content bytes.
+- The server binds to loopback to reduce risk; do not treat the sample as a production server (lacks timeouts, resource controls, graceful shutdown, and full logging).
 
-## 21. Quan sát bằng `curl`: dạng đã dechunk và dạng raw
+## 21. Observing with `curl`: dechunked vs. raw form
 
-Khi ví dụ Java đang chạy, dùng `curl` hoặc `curl.exe` tùy môi trường. Các lệnh dưới là dạng dễ nhập trong một dòng:
+While the Java example is running, use `curl` or `curl.exe` depending on your environment. The commands below are convenient single-line forms:
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8088/stream
@@ -704,28 +704,28 @@ curl --http1.1 --raw -i -N http://127.0.0.1:8088/stream
 curl --http1.1 -v http://127.0.0.1:8088/stream
 ```
 
-Trên Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`. Khi muốn dùng đúng tiện ích curl đã cài, gọi **`curl.exe`**:
+On Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`. To invoke the installed curl utility, call **`curl.exe`**:
 
 ```powershell
 curl.exe --http1.1 -i http://127.0.0.1:8088/stream
 curl.exe --http1.1 --raw -i -N http://127.0.0.1:8088/stream
 ```
 
-| Tùy chọn | Quan sát |
+| Option | Observation |
 |---|---|
-| `--http1.1` | Yêu cầu giao tiếp HTTP/1.1 |
-| `-i` | Hiện response status/headers cùng body |
-| `--raw` | Tắt việc curl tự giải mã transfer/content coding bên trong, giúp quan sát raw chunked bytes khi thực sự dùng chunked |
-| `-N` / `--no-buffer` | Yêu cầu curl không buffer output ở mức tool |
-| `-v` | Hiển thị chi tiết request, response headers và kết nối |
+| `--http1.1` | Requests HTTP/1.1 communication |
+| `-i` | Shows response status/headers along with the body |
+| `--raw` | Disables curl's internal decoding of transfer/content coding, letting you observe raw chunked bytes when chunked is actually used |
+| `-N` / `--no-buffer` | Tells curl not to buffer output at the tool level |
+| `-v` | Displays request, response headers, and connection details |
 
-Lần gọi bình thường thường thấy body `hello world` vì **curl đã dechunk**. Với `--raw`, bạn có thể thấy dòng kích thước chunk và last chunk (tùy cách server chia chunk). **Đừng kỳ vọng thấy đúng `5` rồi `6`**: JDK và network stack quyết định cách chia chunk. Nếu cần đối chiếu chính xác byte CRLF, sử dụng công cụ kiểm tra byte/hex trong môi trường test được kiểm soát.
+An ordinary call usually shows the body `hello world` because **curl has already dechunked it**. With `--raw`, you can see chunk-size lines and the last chunk (depending on how the server splits chunks). **Do not expect to see literally `5` then `6`**: the JDK and network stack decide how chunks are split. If you need to verify exact CRLF bytes, use a byte/hex inspection tool in a controlled test environment.
 
-Đối với HTTPS, headers và content còn đi qua TLS. Output `curl -v` không nhất thiết tương đương packet capture raw; tuyệt đối che token/cookie trước khi chia sẻ.
+With HTTPS, headers and content also travel over TLS. `curl -v` output is not necessarily identical to a raw packet capture; always redact tokens/cookies before sharing.
 
-## 22. Java HttpClient đọc chunked: ứng dụng nhận content, không nhận chunk-size
+## 22. Java HttpClient reading chunked: the application receives content, not chunk-sizes
 
-Một Java client có thể dùng `BodyHandlers.ofInputStream()` để đọc response theo luồng. HTTP client sẽ xử lý framing của HTTP/1.1; ứng dụng **không phải tự parse chunk-size lines**.
+A Java client can use `BodyHandlers.ofInputStream()` to read a response as a stream. The HTTP client handles HTTP/1.1 framing; the application **never parses chunk-size lines itself**.
 
 ```java
 import java.io.InputStream;
@@ -762,157 +762,157 @@ public class ChunkedDemoClient {
 }
 ```
 
-Kết quả dự kiến khi server mẫu đang hoạt động: `HTTP status: 200` và content `hello world`. Dòng `readAllBytes()` chỉ phù hợp với **body nhỏ trong bài thực hành**; với stream lớn cần đọc từng buffer, giới hạn kích thước, xử lý lỗi giữa chừng và luôn đóng stream.
+Expected output when the sample server is running: `HTTP status: 200` and content `hello world`. `readAllBytes()` is only suitable for **small bodies in practice exercises**; for large streams, read buffer by buffer, enforce size limits, handle mid-stream errors, and always close the stream.
 
-**Chú ý:** việc nhận `HttpResponse<InputStream>` có thể diễn ra trước khi toàn bộ body được đọc. Nếu connection bị ngắt giữa chunked message, lỗi có thể xuất hiện trong lúc đọc `InputStream`. Status `200` không tự xác nhận content hoàn chỉnh.
+**Note:** receiving `HttpResponse<InputStream>` can occur before the entire body is read. If the connection drops mid-way through a chunked message, an error may surface while reading `InputStream`. Status `200` does not by itself confirm complete content.
 
-### Client gửi body stream thì sao?
+### What about a client sending a streamed body?
 
-`HttpRequest.BodyPublishers.ofInputStream(...)` có thể cung cấp body mà kích thước chưa biết trước; khi giao tiếp HTTP/1.1, HTTP stack có thể chọn framing như chunked. Không tự đặt cả `Transfer-Encoding` và `Content-Length`. Với HTTP/2–3, thư viện sử dụng framing stream riêng.
+`HttpRequest.BodyPublishers.ofInputStream(...)` can supply a body whose size is unknown upfront; over HTTP/1.1, the HTTP stack may choose framing such as chunked. Do not manually set both `Transfer-Encoding` and `Content-Length`. For HTTP/2–3, the library uses stream-specific framing.
 
-## 23. Mô hình parser theo trạng thái để tự kiểm tra logic
+## 23. State-machine parser model to self-check logic
 
-Ta có thể học chunked bằng state machine thay vì tự viết parser socket:
+We can study chunked via a state machine instead of writing a custom socket parser:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ReadSize
-    ReadSize --> ReadData: size > 0, giá trị hex hợp lệ
-    ReadData --> ExpectCRLF: Đã nhận đủ size byte
-    ExpectCRLF --> ReadSize: CRLF hợp lệ
+    ReadSize --> ReadData: size > 0, valid hex value
+    ReadData --> ExpectCRLF: Exact size bytes received
+    ExpectCRLF --> ReadSize: Valid CRLF
     ReadSize --> ReadTrailers: size = 0
-    ReadTrailers --> Complete: Dòng trống kết thúc trailers
+    ReadTrailers --> Complete: Empty line terminates trailers
     Complete --> [*]
-    ReadSize --> Error: size sai / quá lớn
-    ReadData --> Error: EOF hoặc timeout khi thiếu byte
-    ExpectCRLF --> Error: Thiếu CRLF
-    ReadTrailers --> Error: Trailer không hợp lệ / EOF
+    ReadSize --> Error: Invalid / oversized size
+    ReadData --> Error: EOF or timeout with missing bytes
+    ExpectCRLF --> Error: Missing CRLF
+    ReadTrailers --> Error: Invalid trailer / EOF
 ```
 
-Ở trạng thái `ReadData`, phải đọc **đúng số byte** đã khai báo. **Không** được dừng trước vì thấy ký tự xuống dòng bên trong data, cũng **không** được ăn thêm byte thuộc CRLF hoặc chunk tiếp theo. Khi đến `ReadTrailers`, parser phải kiểm tra các quy tắc áp dụng cho trailer fields và giới hạn tài nguyên.
+In the `ReadData` state, it must read the **exact number of declared bytes**. It must **not** stop early upon seeing a newline inside data, nor consume extra bytes belonging to the CRLF or next chunk. Upon reaching `ReadTrailers`, the parser must enforce rules for trailer fields and resource limits.
 
-### Một bảng test ý tưởng
+### A conceptual test table
 
-| Byte stream phần chunked body | Kết quả mong đợi |
+| Chunked body byte stream | Expected outcome |
 |---|---|
-| `0\r\n\r\n` | Content rỗng; hoàn chỉnh |
-| `5\r\nhello\r\n0\r\n\r\n` | Content `hello`; hoàn chỉnh |
-| `A\r\n0123456789\r\n0\r\n\r\n` | Content 10 byte; hoàn chỉnh |
-| `5\r\nhello\r\n` | Chưa hoàn chỉnh: thiếu last chunk |
-| `5\r\nabc\r\n0\r\n\r\n` | Sai: chunk 5 byte không được cung cấp đúng ranh giới |
-| `G\r\nabc\r\n0\r\n\r\n` | Sai: size không phải hex |
-| `3\r\nabc\r\n0\r\nX: y\r\n\r\n` | Content `abc`; có trailer field `X` (nếu hợp lệ theo hợp đồng/giới hạn) |
+| `0\r\n\r\n` | Empty content; complete |
+| `5\r\nhello\r\n0\r\n\r\n` | Content `hello`; complete |
+| `A\r\n0123456789\r\n0\r\n\r\n` | 10-byte content; complete |
+| `5\r\nhello\r\n` | Incomplete: missing last chunk |
+| `5\r\nabc\r\n0\r\n\r\n` | Invalid: 5-byte chunk does not match boundaries |
+| `G\r\nabc\r\n0\r\n\r\n` | Invalid: size is not hex |
+| `3\r\nabc\r\n0\r\nX: y\r\n\r\n` | Content `abc`; trailer field `X` (if valid per contract/limits) |
 
-Đây là **các kịch bản học tập**, không phải danh sách kiểm thử đầy đủ cho HTTP parser. Một implementation cần xử lý extension grammar, giới hạn số nguyên, trailer field constraints, trạng thái kết nối và tình huống malformed khác.
+These are **learning scenarios**, not an exhaustive test suite for an HTTP parser. A real implementation must handle extension grammar, integer limits, trailer field constraints, connection state, and other malformed cases.
 
-## 24. Những hiểu lầm phổ biến
+## 24. Common misconceptions
 
-| Nhận định sai | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 |---|---|---|
-| “Một HTTP chunk là một TCP packet.” | TCP có thể chia/gộp byte tùy mạng | Chunk do HTTP/1.1 transfer coding xác định |
-| “Chunk size dùng thập phân.” | Kích thước được ghi bằng hex | `A` = 10, `10` = 16 |
-| “Dấu newline trong body là hết chunk.” | Data có thể có newline | Đọc đủ N byte rồi kiểm tra CRLF framing |
-| “Chunk size luôn là số ký tự văn bản.” | UTF-8 có ký tự nhiều byte | Kích thước tính theo byte |
-| “Mỗi out.write() tạo một chunk.” | HTTP stack có thể buffer, gộp hoặc chia | Không dựa vào số lần write |
-| “Chunked tự nén JSON.” | Nó phân định dữ liệu, không nén | Dùng Content-Encoding để mô tả gzip |
-| “Có `Transfer-Encoding: chunked` thì cần thêm CL tổng.” | Sender không được gửi cả TE và CL | Chọn một cơ chế framing hợp lệ |
-| “Đã đọc được một chunk thì response hoàn tất.” | Còn chunk khác và last chunk | Chờ `0` và trailers end |
-| “Connection close thay được last chunk.” | Chunked chưa đủ nếu thiếu kết thúc | Báo lỗi body chưa hoàn chỉnh |
-| “HTTP/2 vẫn có dòng `0\r\n\r\n`.” | HTTP/2 dùng frame/END_STREAM | Không dùng chunked ở H2/H3 |
-| “Trailer là phần cuối của JSON.” | Trailer là HTTP metadata | Parser JSON chỉ nhận content |
-| “SSE event boundary = HTTP chunk boundary.” | Một event có thể trải nhiều chunk | Parse SSE sau dechunking |
-| “Có status 200 nghĩa body đủ.” | Body có thể lỗi sau khi nhận headers | Kiểm tra hoàn tất luồng |
-| “Đổi sang chunked tự tránh lỗi timeout POST.” | Server có thể đã xử lý nhưng response mất | Idempotency/tra cứu trạng thái theo hợp đồng |
+| "One HTTP chunk is one TCP packet." | TCP can split or coalesce bytes per network conditions | Chunks are defined by HTTP/1.1 transfer coding |
+| "Chunk size uses decimal." | Size is written in hex | `A` = 10, `10` = 16 |
+| "A newline in the body ends the chunk." | Data may contain newlines | Read exact N bytes then check framing CRLF |
+| "Chunk size is always the count of text characters." | UTF-8 has multi-byte characters | Size counts bytes |
+| "Each `out.write()` creates one chunk." | HTTP stack can buffer, coalesce, or split | Do not rely on write call counts |
+| "Chunked automatically compresses JSON." | It delimits data, not compression | Use `Content-Encoding` to describe gzip |
+| "With `Transfer-Encoding: chunked`, add total CL." | Senders must not send both TE and CL | Choose one valid framing mechanism |
+| "Reading one chunk means the response is complete." | More chunks and last chunk remain | Wait for `0` and trailer end |
+| "Connection close substitutes for the last chunk." | Chunked is incomplete without termination | Report incomplete body error |
+| "HTTP/2 still has the `0\r\n\r\n` line." | HTTP/2 uses frames/END_STREAM | Do not use chunked in H2/H3 |
+| "Trailers are the end of the JSON." | Trailers are HTTP metadata | JSON parser only receives content |
+| "SSE event boundary = HTTP chunk boundary." | One event can span multiple chunks | Parse SSE after dechunking |
+| "Status 200 means the body is complete." | Body can fail after headers arrive | Check stream completion |
+| "Switching to chunked prevents POST timeout issues." | Server may have processed before response dropped | Idempotency/status lookup per contract |
 
-## 25. Bài tập có đáp án gợi ý
+## 25. Exercises with suggested answers
 
-### Bài 1 — hex hay decimal?
+### Exercise 1 — hex or decimal?
 
-Chunk-size là `1F`. Bên nhận phải đọc bao nhiêu byte data?
+Chunk-size is `1F`. How many data bytes must the receiver read?
 
-**Đáp án:** 31 byte, vì `1F` trong hệ 16 = 1 × 16 + 15.
+**Answer:** 31 bytes, because `1F` in base 16 = 1 × 16 + 15.
 
-### Bài 2 — content và framing
+### Exercise 2 — content and framing
 
-Byte stream body là `5\r\nhello\r\n0\r\n\r\n`. Bao nhiêu byte là content và bao nhiêu byte nằm trong toàn bộ transfer-coded body?
+Body byte stream is `5\r\nhello\r\n0\r\n\r\n`. How many bytes are content, and how many bytes are in the entire transfer-coded body?
 
-**Đáp án:** Content 5 byte `hello`; transfer-coded body 3 + 5 + 2 + 5 = **15 byte**.
+**Answer:** Content 5 bytes `hello`; transfer-coded body 3 + 5 + 2 + 5 = **15 bytes**.
 
-### Bài 3 — hai chunk
+### Exercise 3 — two chunks
 
-Body `5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n` có bao nhiêu byte content và bao nhiêu byte tổng?
+How many content bytes and how many total bytes are in `5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n`?
 
-**Đáp án:** Content **11 byte**, tổng transfer-coded body **26 byte**.
+**Answer:** Content **11 bytes**, total transfer-coded body **26 bytes**.
 
-### Bài 4 — không thấy chunk 0
+### Exercise 4 — missing chunk 0
 
-Server gửi đủ một chunk 20 byte rồi connection ngắt mà chưa gửi last chunk. Có thể ghi nhận response hoàn tất không?
+The server sends a full 20-byte chunk and the connection drops before sending the last chunk. Can the response be recorded as complete?
 
-**Đáp án:** Không. Chunked message **chưa hoàn chỉnh** theo framing.
+**Answer:** No. The chunked message is **incomplete** per framing.
 
-### Bài 5 — Unicode
+### Exercise 5 — Unicode
 
-Content UTF-8 là `Sổ` (4 byte). Chunk-size nên là `2`, `3` hay `4` nếu gửi toàn bộ content trong một chunk?
+UTF-8 content is `Sổ` (4 bytes). Should chunk-size be `2`, `3`, or `4` if sending the entire content in one chunk?
 
-**Đáp án:** `4`. Chunk size đếm **byte UTF-8**, không phải số ký tự.
+**Answer:** `4`. Chunk size counts **UTF-8 bytes**, not character count.
 
-### Bài 6 — TE và Content-Length
+### Exercise 6 — TE and Content-Length
 
-Một HTTP/1.1 request do client tạo có cả `Transfer-Encoding: chunked` và `Content-Length: 11`. Có hợp lệ không?
+A client-generated HTTP/1.1 request has both `Transfer-Encoding: chunked` and `Content-Length: 11`. Is it valid?
 
-**Đáp án:** Không. Sender không được gửi cả hai; receiver phải xử lý theo chuẩn/an toàn, có thể từ chối request mơ hồ.
+**Answer:** No. Senders must not send both; receivers must handle per standard/safety and may reject the ambiguous request.
 
-### Bài 7 — HEAD
+### Exercise 7 — HEAD
 
-Response cho `HEAD` có `Transfer-Encoding` làm metadata theo trường hợp được phép. Client có cần đọc tới last chunk không?
+A response to `HEAD` has `Transfer-Encoding` as metadata under permitted conditions. Does the client need to read until the last chunk?
 
-**Đáp án:** Không. Response HEAD không có body; metadata không làm phát sinh content.
+**Answer:** No. A HEAD response has no body; metadata does not generate content.
 
-### Bài 8 — HTTP/2
+### Exercise 8 — HTTP/2
 
-HTTP/2 response có HEADERS, ba DATA frames và END_STREAM. Có bắt buộc gửi thêm chunk-size line `0` không?
+An HTTP/2 response has HEADERS, three DATA frames, and END_STREAM. Is a `0` chunk-size line required?
 
-**Đáp án:** Không. HTTP/2 sử dụng stream framing, không dùng chunked transfer coding.
+**Answer:** No. HTTP/2 uses stream framing, not chunked transfer coding.
 
-### Bài 9 — gzip
+### Exercise 9 — gzip
 
-Server dùng `Content-Encoding: gzip` và `Transfer-Encoding: chunked`. JSON parser nên nhận byte nào?
+The server uses `Content-Encoding: gzip` and `Transfer-Encoding: chunked`. Which bytes should the JSON parser receive?
 
-**Đáp án:** Byte content đã **dechunk** và **giải nén gzip**, rồi được giải mã ký tự theo media type/charset thích hợp.
+**Answer:** Content bytes that have been **dechunked** and **gzip-decompressed**, then character-decoded per the appropriate media type/charset.
 
-### Bài 10 — trailer
+### Exercise 10 — trailer
 
-Trong `0\r\nExample-Checksum: abc123\r\n\r\n`, `Example-Checksum` có thuộc body text `hello` không?
+In `0\r\nExample-Checksum: abc123\r\n\r\n`, does `Example-Checksum` belong to the text body `hello`?
 
-**Đáp án:** Không. Đó là HTTP trailer metadata; không phải content text.
+**Answer:** No. It is HTTP trailer metadata, not text content.
 
-### Bài 11 — proxy
+### Exercise 11 — proxy
 
-Gateway nhận request chunked và muốn chuyển sang upstream bằng `Content-Length`. Nó phải làm gì?
+A gateway receives a chunked request and wants to forward it upstream using `Content-Length`. What must it do?
 
-**Đáp án:** Giải mã transfer coding để có content bytes, tính byte length chính xác, sinh framing HTTP/1.1 hợp lệ cho chặng upstream, bỏ header TE/CL không phù hợp và kiểm soát lỗi/truncation; không sao chép cả hai header.
+**Answer:** Decode transfer coding to obtain content bytes, compute exact byte length, generate valid HTTP/1.1 framing for the upstream hop, remove inappropriate TE/CL headers, and check for errors/truncation; never copy both headers.
 
-### Bài 12 — body lỗi sau status 200
+### Exercise 12 — body error after status 200
 
-Java `HttpClient` nhận headers `200 OK` nhưng `InputStream` lỗi khi đọc vì chưa thấy last chunk. Có thể lưu body như response hoàn chỉnh không?
+Java `HttpClient` receives `200 OK` headers, yet `InputStream` fails while reading because the last chunk never arrived. Can the body be saved as a complete response?
 
-**Đáp án:** Không. Phải báo lỗi/truncation, không cache representation chưa hoàn tất. Với thao tác ghi, xem xét trạng thái nghiệp vụ trước retry.
+**Answer:** No. Must report error/truncation and not cache an incomplete representation. For write operations, check business state before retrying.
 
-## 26. Checklist khi làm việc với chunked HTTP/1.1
+## 26. Checklist when working with chunked HTTP/1.1
 
-1. **Phiên bản:** message thực đang dùng HTTP/1.1 hay H2/H3? Chunked chỉ áp dụng cho H1.
-2. **Loại message:** request/response nào, có thuộc HEAD, 1xx, 204, 304 hoặc CONNECT 2xx không?
-3. **Header:** `Transfer-Encoding: chunked` có hợp lệ và là transfer coding cuối không? Có CL mâu thuẫn không?
-4. **Chunk-size:** đã parse hệ 16, giới hạn số, xử lý extension và CRLF đúng chưa?
-5. **Data:** có đọc đúng N byte bất kể nội dung JSON, Unicode hoặc newline không?
-6. **Kết thúc:** đã nhận last chunk `0`, trailer section và CRLF cuối chưa?
-7. **Trailers:** có field không hợp lệ hoặc phụ thuộc vào metadata bị proxy bỏ không?
-8. **Content coding:** nếu có gzip/br, ứng dụng đang nhận bytes sau dechunk và giải nén đúng thứ tự chưa?
-9. **Streaming:** có quản lý backpressure, memory, timeout, hủy và proxy buffering không?
-10. **Intermediary:** gateway có xây lại framing đúng cho upstream và không để CL/TE conflict không?
-11. **Security:** parser có từ chối thông điệp mơ hồ và giới hạn tổng byte, số chunk, extension/trailer không?
-12. **Truncation:** thiếu last chunk hoặc EOF giữa data đã được coi là lỗi, không phải thành công?
-13. **Quan sát:** `curl --raw`, headers và HTTP version đã được đọc đúng mà không suy từ UI text không?
-14. **Nghiệp vụ:** nếu response POST bị mất, có idempotency hoặc tra cứu trạng thái trước retry không?
+1. **Version:** Does the actual message use HTTP/1.1 or H2/H3? Chunked only applies to H1.
+2. **Message type:** Which request/response is it; does it fall under HEAD, 1xx, 204, 304, or CONNECT 2xx?
+3. **Header:** Is `Transfer-Encoding: chunked` valid and the final transfer coding? Is there a conflicting CL?
+4. **Chunk-size:** Are hex parsing, numeric bounds, extensions, and CRLF handled properly?
+5. **Data:** Are exact N bytes read regardless of JSON, Unicode, or newline contents?
+6. **Termination:** Have last chunk `0`, trailer section, and final CRLF all been received?
+7. **Trailers:** Are there invalid fields or reliance on metadata stripped by proxies?
+8. **Content coding:** If gzip/br is present, does the app receive bytes after dechunking and decompression in the right order?
+9. **Streaming:** Are backpressure, memory, timeouts, cancellation, and proxy buffering managed?
+10. **Intermediary:** Does the gateway rebuild proper framing for upstream without leaving a CL/TE conflict?
+11. **Security:** Does the parser reject ambiguous messages and enforce limits on total bytes, chunk count, extensions, and trailers?
+12. **Truncation:** Are a missing last chunk or mid-data EOF treated as errors rather than success?
+13. **Observation:** Are `curl --raw`, headers, and HTTP version read accurately without inferring from UI text?
+14. **Business logic:** If a POST response is lost, is there idempotency or status lookup before retrying?
 
-**Điểm cần ghi nhớ:** trong **HTTP/1.1**, `Transfer-Encoding: chunked` cho phép truyền content thành nhiều chunk mà không cần biết trước tổng độ dài. Bên nhận đọc **chunk-size hệ 16 → đúng N byte data → CRLF**, lặp lại đến **last chunk kích thước 0** và kết thúc trailer. Đó là cách xác định ranh giới một message trên connection có thể tái sử dụng, **không phải nén, không phải phân đoạn TCP, không phải ranh giới bản ghi JSON/SSE**. HTTP/2 và HTTP/3 dùng framing stream riêng. Khi lập trình, hãy để HTTP stack xử lý chunking, kiểm tra đầy đủ content và từ chối framing mơ hồ để bảo vệ tính đúng đắn lẫn an toàn khi client–server giao tiếp.
+**Key takeaway:** in **HTTP/1.1**, `Transfer-Encoding: chunked` allows content to be transmitted in multiple chunks without knowing total length upfront. The receiver reads **hex chunk-size → exact N data bytes → CRLF**, repeating until the **zero-sized last chunk** and trailer termination. It is a way to delimit a message on a reusable connection — **not compression, not TCP segmentation, and not JSON/SSE record boundaries**. HTTP/2 and HTTP/3 use their own stream framing. When programming, let the HTTP stack handle chunking, verify content completeness, and reject ambiguous framing to protect both correctness and security in client–server communication.

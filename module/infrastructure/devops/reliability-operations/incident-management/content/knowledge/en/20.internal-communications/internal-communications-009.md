@@ -1,51 +1,51 @@
-# Đồng bộ thông tin giữa kênh chat, cầu họp và tài liệu sự cố
+# Synchronizing Information Across Chat Channels, Bridge Calls, and Incident Records
 
-> **Chương:** Truyền thông nội bộ  
+> **Chapter:** Internal Communications  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Thiết kế và thực hành một quy trình giữ thông tin nhất quán trong suốt incident response. Người học sử dụng chat để phối hợp nhanh, bridge để thảo luận và ra quyết định đồng bộ, incident record để lưu sự thật đã xác minh, timeline, quyết định và công việc còn mở; đồng thời biết cách phát hiện và sửa thông tin lệch giữa ba kênh.
+> **Objective:** Design and practice a workflow that keeps information consistent throughout incident response. Learners use chat for fast coordination, the bridge for synchronous discussion and decision making, and the incident record to store verified facts, timelines, decisions, and open actions; while also knowing how to detect and resolve drift across the three channels.
 
-Bài thực hành dùng doanh nghiệp giả định **Northstar Tickets**. Các service, incident ID, vai trò, thời gian và dữ liệu trong ví dụ là dữ liệu đào tạo. Không đưa PII, credential, token, raw customer payload hoặc thông tin điều tra hạn chế vào kênh chat/bridge không được phê duyệt.
+This lab uses the fictional company **Northstar Tickets**. Service names, incident IDs, roles, times, and figures in the examples are training data. Do not put PII, credentials, tokens, raw customer payloads, or restricted investigation details into unapproved chat/bridge channels.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this lab, you will be able to:
 
-1. Xác định mục đích, audience và mức độ lưu trữ phù hợp của chat, bridge và incident record.
-2. Chọn một incident record làm nguồn chuẩn cho trạng thái, scope, timeline, decision và action.
-3. Dùng cùng incident ID, timestamp, service, severity và owner trên mọi kênh.
-4. Chuyển một phát hiện từ chat thành bản ghi có cấu trúc, có nguồn và người xác nhận.
-5. Duy trì agenda, role call, update cadence và decision readback trên bridge.
-6. Phát hiện stale information, duplicate updates, conflicting claims và missing owner.
-7. Sửa thông tin sai bằng quy trình correction có lịch sử, không âm thầm ghi đè.
-8. Đồng bộ status khi severity, user impact, mitigation hoặc recovery state thay đổi.
-9. Quản lý access, confidentiality, retention và evidence references.
-10. Thực hiện handoff giữa ca trực mà không mất quyết định, unknowns hoặc residual risks.
-11. Đo chất lượng đồng bộ qua độ trễ cập nhật, thông tin lỗi thời và khả năng truy xuất quyết định.
-12. Diễn tập tình huống chat, bridge và incident record lệch nhau rồi khôi phục một trạng thái thống nhất.
+1. Define the purpose, audience, and appropriate persistence level for chat, bridge, and incident record.
+2. Establish one incident record as the authoritative source for status, scope, timeline, decisions, and actions.
+3. Use the same incident ID, timestamps, service, severity, and owners across every channel.
+4. Convert a finding from chat into a structured record entry with source and verifier.
+5. Maintain an agenda, roll call, update cadence, and decision readback on the bridge.
+6. Detect stale information, duplicate updates, conflicting claims, and missing owners.
+7. Correct inaccurate information via an audited correction workflow without silent overwrites.
+8. Synchronize status when severity, user impact, mitigation, or recovery state changes.
+9. Manage access, confidentiality, retention, and evidence references.
+10. Execute shift handoffs without losing decisions, unknowns, or residual risks.
+11. Measure synchronization quality via update lag, stale info rate, and decision traceability.
+12. Drill scenarios where chat, bridge, and incident record diverge, then restore a single unified state.
 
-## 2. Bối cảnh thực hành
+## 2. Practice Context
 
-Northstar Tickets vận hành các hành trình tìm sự kiện, đăng nhập, đặt vé, thanh toán và gửi xác nhận. Một sự cố SEV-2 xảy ra: checkout completion giảm ở region-a, Payment Adapter tăng lỗi timeout và một số giao dịch đang ở trạng thái unknown.
+Northstar Tickets operates event discovery, login, ticket booking, payment, and confirmation journeys. A SEV-2 incident occurs: checkout completion drops in region-a, Payment Adapter sees rising timeouts, and some transactions are in an unknown state.
 
-Trong 15 phút đầu, thông tin xuất hiện ở nhiều nơi:
+In the first 15 minutes, information appears in multiple places:
 
-- Chat incident channel có alert, ảnh dashboard, câu hỏi và giả thuyết.
-- Bridge call có Incident Commander (IC), SRE, Payment Owner, Data Owner và Communications Lead.
-- Incident record có scope, severity, timeline, decision log, action register và status update.
+- Incident chat channel has alerts, dashboard screenshots, questions, and hypotheses.
+- Bridge call has the Incident Commander (IC), SRE, Payment Owner, Data Owner, and Communications Lead.
+- Incident record has scope, severity, timeline, decision log, action register, and status updates.
 
-Nếu mỗi kênh tự duy trì một phiên bản trạng thái, người mới vào có thể đọc nhầm severity, chạy lại hành động đã bị hủy hoặc gửi thông tin chưa được xác minh. Bài tập xây quy trình để mọi người biết **thảo luận ở đâu, quyết định ở đâu, ghi nhận ở đâu và nội dung nào cần đồng bộ**.
+If each channel maintains its own version of status, newcomers may misread severity, re-run canceled actions, or send unverified info. This exercise builds a workflow so everyone knows **where to discuss, where to decide, where to record, and what must stay synchronized**.
 
-## 3. Ba kênh, ba nhiệm vụ
+## 3. Three Channels, Three Roles
 
-| Kênh | Mục đích chính | Nội dung phù hợp | Không nên dùng làm nguồn duy nhất |
+| Channel | Primary Purpose | Appropriate Content | Should Not Be the Sole Source Of |
 | --- | --- | --- | --- |
-| **Incident chat** | Điều phối nhanh, chia sẻ tín hiệu, yêu cầu trợ giúp và cập nhật ngắn | Alert, link dashboard, câu hỏi, owner/ETA, thông báo bridge, pointer tới record | Severity cuối cùng, decision log đầy đủ, customer impact đã xác minh |
-| **Incident bridge** | Thảo luận đồng bộ, phân tích, quyết định và điều phối vai trò | Role call, situation brief, options, risk, decision readback, next update | Kho lưu trữ dài hạn duy nhất hoặc nơi chứa mọi evidence thô |
-| **Incident record** | Nguồn chuẩn bền vững cho trạng thái và lịch sử incident | Summary, impact, facts/unknowns, timeline, decisions, actions, handoff, closure | Chat stream thời gian thực hoặc transcript không được kiểm chứng |
+| **Incident chat** | Fast coordination, sharing signals, requesting help, short updates | Alerts, dashboard links, questions, owner/ETA, bridge notices, pointers to record | Final severity, full decision log, verified customer impact |
+| **Incident bridge** | Synchronous discussion, analysis, decisions, and role coordination | Roll call, situation brief, options, risks, decision readback, next update | Sole long-term repository or container for all raw evidence |
+| **Incident record** | Durable source of truth for incident state and history | Summary, impact, facts/unknowns, timeline, decisions, actions, handoff, closure | Real-time chat stream or unverified transcripts |
 
-Nguyên tắc: **chat tăng tốc phối hợp; bridge tăng chất lượng trao đổi; incident record giữ trí nhớ chung của incident**. Một quyết định được nói trên bridge chỉ trở thành quyết định có thể bàn giao khi được ghi vào record với owner, thời điểm, rationale và điều kiện review.
+Principle: **chat speeds up coordination; the bridge improves discussion quality; the incident record holds the incident's shared memory**. A decision spoken on the bridge becomes a handoff-ready decision only once logged in the record with owner, timestamp, rationale, and review conditions.
 
-## 4. Bản đồ luồng thông tin
+## 4. Information Flow Map
 
 ```mermaid
 flowchart TD
@@ -62,56 +62,56 @@ flowchart TD
     F --> K[Shift handoff / closure]
 ```
 
-Luồng có thể bắt đầu từ bất kỳ kênh nào. Nếu một responder phát hiện điều quan trọng trên bridge, Scribe ghi vào record rồi đăng pointer tóm tắt trong chat. Nếu alert tới chat, IC xác định owner và yêu cầu xác minh; record giữ dữ kiện và nguồn. Nếu record được cập nhật, bridge và chat chỉ nhận phần tóm tắt cần thiết cho audience tương ứng.
+Flows can start in any channel. If a responder uncovers a major finding on the bridge, the Scribe logs it in the record and posts a summary pointer in chat. If an alert lands in chat, the IC assigns an owner to verify; the record keeps the fact and source. When the record updates, the bridge and chat receive only the summaries needed for their respective audiences.
 
-## 5. Quy tắc nguồn thông tin chuẩn
+## 5. Canonical Source Rules
 
-Với mỗi loại thông tin, chỉ định nơi có thẩm quyền:
+Designate an authoritative home for each information type:
 
-| Loại thông tin | Nguồn chuẩn | Cách đồng bộ |
+| Information Type | Canonical Source | How to Synchronize |
 | --- | --- | --- |
-| Incident ID, service, environment | Incident record / incident management system | Dùng cùng ID trong chat topic và bridge title |
-| Current severity và rationale | Incident record do IC cập nhật | Chat/bridge đọc lại từ record |
-| User impact và cohort | Dashboard/business telemetry đã xác minh; record lưu kết quả và link nguồn | Ghi numerator, denominator, time window và confidence |
-| Technical facts | Monitoring/logging/tracing/config source có kiểm soát | Record lưu kết luận và evidence reference |
-| Decisions | Decision log trong incident record | Bridge đọc lại; chat nhận quyết định và owner |
-| Actions/owners/ETA | Action register trong incident record | Chat dùng để nhắc việc; không tạo task trùng |
-| Next update time | Incident record / communications plan | Nhắc cùng mốc trên chat và bridge |
-| External/customer statement | Approved communications source | Chỉ người có authority phát hành |
+| Incident ID, service, environment | Incident record / incident management system | Use same ID in chat topic and bridge title |
+| Current severity and rationale | Incident record updated by IC | Chat/bridge read back from record |
+| User impact and cohort | Verified dashboard/business telemetry; record stores outcome and source link | Record numerator, denominator, time window, and confidence |
+| Technical facts | Controlled monitoring/logging/tracing/config sources | Record stores conclusions and evidence references |
+| Decisions | Decision log inside incident record | Read back on bridge; chat receives decision and owner |
+| Actions/owners/ETA | Action register inside incident record | Chat reminds/follows up; avoid creating duplicate tasks |
+| Next update time | Incident record / communications plan | Repeat same milestone in chat and bridge |
+| External/customer statements | Approved communications source | Only authorized role publishes |
 
-Nếu hai nguồn mâu thuẫn, không tự chọn câu thuận tiện nhất. Xác định owner của loại dữ liệu đó, kiểm tra timestamp/source, ghi correction và đánh dấu nội dung cũ là superseded.
+If two sources conflict, do not pick the most convenient sentence. Identify the owner of that data type, verify timestamp/source, log a correction, and mark the old entry superseded.
 
-## 6. Vai trò và trách nhiệm đồng bộ
+## 6. Roles and Synchronization Responsibilities
 
-| Vai trò | Trách nhiệm trên chat | Trách nhiệm trên bridge | Trách nhiệm với incident record |
+| Role | Chat Responsibility | Bridge Responsibility | Incident Record Responsibility |
 | --- | --- | --- | --- |
-| **Incident Commander (IC)** | Công bố incident state, ưu tiên và escalation | Điều phối agenda, quyết định, role assignment và cadence | Accountable cho severity/state và closure theo policy |
-| **Scribe** | Đăng pointer, ghi nhận request cần cập nhật | Ghi quyết định, facts, actions và time markers | Duy trì timeline, decision log, action register và version |
-| **Technical Lead / Ops Lead** | Chia sẻ evidence link và tình trạng kỹ thuật | Trình bày facts, hypotheses, options và risk | Cung cấp verified technical findings và evidence refs |
-| **Service Owner** | Xác nhận owner, impact và status của service | Đánh giá business/service implications | Xác nhận service state, recovery criteria và residuals |
-| **Security Incident Lead** | Chỉ chia sẻ security status trong kênh được phép | Hướng dẫn scope, containment và evidence handling | Ghi security state hoặc restricted evidence reference theo policy |
-| **Data Owner** | Báo trạng thái data/transaction bằng aggregate | Xác nhận reconciliation và correctness | Cập nhật data state, validation và residual |
-| **Communications Lead** | Đăng update đã duyệt cho audience phù hợp | Điều phối thông điệp và thời điểm phát hành | Lưu bản approved statement, audience và timestamp |
-| **Participants** | Gắn incident ID, nguồn, owner và câu hỏi rõ | Phát biểu theo role, nêu facts/hypotheses riêng | Gửi nội dung có cấu trúc cho Scribe/owner ghi nhận |
+| **Incident Commander (IC)** | Announce incident state, priorities, and escalations | Run agenda, decisions, role assignment, and cadence | Accountable for severity/state and closure per policy |
+| **Scribe** | Post pointers, track update requests | Log decisions, facts, actions, and time markers | Maintain timeline, decision log, action register, and versions |
+| **Technical Lead / Ops Lead** | Share evidence links and technical state | Present facts, hypotheses, options, and risks | Supply verified technical findings and evidence refs |
+| **Service Owner** | Confirm owner, impact, and service status | Assess business/service implications | Confirm service state, recovery criteria, and residuals |
+| **Security Incident Lead** | Share security status only in permitted channels | Guide scope, containment, and evidence handling | Record security state or restricted evidence ref per policy |
+| **Data Owner** | Report data/transaction state in aggregates | Confirm reconciliation and correctness | Update data state, validation, and residuals |
+| **Communications Lead** | Post approved updates for right audience | Coordinate messaging and release timing | Store approved statements, audience, and timestamp |
+| **Participants** | Include incident ID, source, owner, and clear question | Speak by role, separate facts from hypotheses | Provide structured input for Scribe/owner to log |
 
-IC chịu trách nhiệm về trạng thái incident, nhưng không thay thế authority chuyên môn của Security, Data, Legal/Privacy hoặc Change Authority. Scribe quản lý độ nhất quán của record, không tự quyết định nội dung kỹ thuật.
+The IC owns incident state, yet does not replace specialist authority of Security, Data, Legal/Privacy, or Change Authority. The Scribe manages record consistency without making technical decisions on their own.
 
-## 7. Tạo incident workspace thống nhất
+## 7. Creating a Unified Incident Workspace
 
-Khi declare incident, tạo hoặc chọn một workspace có:
+When declaring an incident, create or select a workspace containing:
 
-- Incident ID duy nhất.
-- Một incident chat channel.
-- Một bridge link hoặc conference reference được bảo vệ.
-- Một canonical incident record.
-- Các dashboard/runbook/evidence links cần thiết.
-- Danh sách role và owner.
-- Quyền truy cập theo audience.
+- A unique Incident ID.
+- One incident chat channel.
+- One protected bridge link or conference reference.
+- One canonical incident record.
+- Required dashboard/runbook/evidence links.
+- Role and owner roster.
+- Audience-scoped access permissions.
 - Retention/closure policy.
 
-Ví dụ naming:
+Example naming:
 
-| Thành phần | Quy ước ví dụ |
+| Component | Example Convention |
 | --- | --- |
 | Incident ID | INC-2026-041 |
 | Chat channel | inc-2026-041-checkout-region-a |
@@ -120,31 +120,31 @@ Ví dụ naming:
 | Dashboard label | incident=INC-2026-041 |
 | Handoff reference | INC-2026-041 / shift handoff 02 |
 
-Tên trên là ví dụ, không phải quy ước bắt buộc. Tránh đưa customer name, PII, vulnerability detail hoặc sensitive threat indicator vào channel name có thể nhìn thấy rộng.
+These names are illustrative, not mandatory. Avoid putting customer names, PII, vulnerability details, or sensitive threat indicators into broadly visible channel names.
 
-## 8. Cấu trúc canonical incident record
+## 8. Structure of the Canonical Incident Record
 
-Incident record nên có các phần cố định để người mới vào tìm đúng thông tin:
+The incident record should have fixed sections so newcomers find the right info fast:
 
-1. **Header:** ID, service, environment, severity, state, IC, opened/updated time.
-2. **Executive summary:** điều gì xảy ra, ai bị ảnh hưởng, trạng thái hiện tại.
+1. **Header:** ID, service, environment, severity, state, IC, opened/updated times.
+2. **Executive summary:** what happened, who is affected, current state.
 3. **Impact:** journey, cohort, numerator/denominator, region/tenant, duration.
 4. **Current status:** investigating/mitigating/recovering/monitoring.
-5. **Verified facts:** điều đã xác minh và nguồn.
-6. **Hypotheses/unknowns:** giả thuyết, mức tin cậy và cách kiểm tra.
-7. **Timeline:** các mốc có timestamp UTC.
-8. **Decision log:** quyết định, authority, rationale, risk và review trigger.
-9. **Action register:** task, owner, due/ETA, status và acceptance.
-10. **Communications:** audience, statement, approver, channel và sent time.
-11. **Evidence index:** links có access control, source, owner và retention.
-12. **Handoff:** current owners, residuals, next action và receiver ACK.
-13. **Closure:** recovery gates, unresolved items, accepted risks và post-incident review.
+5. **Verified facts:** confirmed items and sources.
+6. **Hypotheses/unknowns:** hypotheses, confidence, and how to test.
+7. **Timeline:** milestones with UTC timestamps.
+8. **Decision log:** decisions, authority, rationale, risks, and review triggers.
+9. **Action register:** task, owner, due/ETA, status, and acceptance.
+10. **Communications:** audience, statement, approver, channel, and sent time.
+11. **Evidence index:** access-controlled links, source, owner, and retention.
+12. **Handoff:** current owners, residuals, next actions, and receiver ACK.
+13. **Closure:** recovery gates, unresolved items, accepted risks, and post-incident review.
 
-Không cần chép toàn bộ chat vào record. Chuyển những nội dung quan trọng thành facts, decisions, actions hoặc evidence references có cấu trúc.
+Do not copy the entire chat into the record. Distill important items into structured facts, decisions, actions, or evidence references.
 
-## 9. Header và trạng thái hiện tại
+## 9. Header and Current Status
 
-Mẫu header:
+Sample header:
 
 ```yaml
 incident_id: "INC-2026-041"
@@ -162,25 +162,25 @@ chat_channel_ref: "inc-2026-041-checkout-region-a"
 bridge_ref: "bridge/INC-2026-041"
 ```
 
-Giá trị state nên thuộc tập đã thống nhất, ví dụ investigating, mitigating, recovering, monitoring, resolved, closed. Không tạo mỗi kênh một bộ trạng thái khác nhau.
+State values should belong to an agreed set, such as investigating, mitigating, recovering, monitoring, resolved, closed. Do not let each channel invent its own status taxonomy.
 
-last_updated_at_utc là thời điểm record được sửa; next_update_at_utc là cam kết cập nhật tiếp theo. Hai trường này không đồng nghĩa với thời điểm sự cố bắt đầu hoặc thời điểm người dùng bị ảnh hưởng.
+`last_updated_at_utc` is when the record was edited; `next_update_at_utc` is the next update commitment. Neither equals when the incident began or when users were first affected.
 
-## 10. Chuẩn format cho mọi thông điệp
+## 10. Standard Format for Every Message
 
-Mỗi update cần có các thành phần tối thiểu:
+Every update needs these minimum elements:
 
-- **Incident ID:** để người đọc ghép đúng sự cố.
-- **Timestamp:** UTC, có ngày và giờ.
-- **State/severity:** trạng thái hiện tại và mức severity.
-- **Impact:** cohort/journey và số liệu đã xác minh.
-- **Facts:** điều đã biết, kèm nguồn.
-- **Unknowns:** điều chưa biết, không trình bày như sự thật.
-- **Action:** việc đang làm, owner và ETA/next checkpoint.
-- **Next update:** thời điểm sẽ cập nhật lại.
-- **Record link:** pointer tới nguồn chuẩn.
+- **Incident ID:** so readers match the right incident.
+- **Timestamp:** UTC, with date and time.
+- **State/severity:** current state and severity level.
+- **Impact:** cohort/journey and verified metrics.
+- **Facts:** what is known, with source.
+- **Unknowns:** what is unknown, never presented as fact.
+- **Action:** work underway, owner, and ETA/next checkpoint.
+- **Next update:** when the next update arrives.
+- **Record link:** pointer to the canonical source.
 
-Mẫu:
+Template:
 
 ```text
 [INC-2026-041] 2026-12-01 09:22 UTC
@@ -194,27 +194,27 @@ Next update: 09:30 UTC
 Record: incident-record/INC-2026-041
 ```
 
-Nếu một trường chưa biết, ghi unknown hoặc not yet verified, không bỏ trống khiến người đọc tưởng đã kiểm tra và không có vấn đề.
+If a field is unknown, write `unknown` or `not yet verified`; never leave it blank so readers assume it was checked and clean.
 
-## 11. Quy trình đồng bộ từ chat sang incident record
+## 11. Sync Workflow from Chat to Incident Record
 
-Khi thông tin xuất hiện trong chat:
+When information surfaces in chat:
 
-1. Người gửi gắn incident ID, timestamp và nguồn.
-2. Phân loại nội dung: fact, hypothesis, question, decision, action hay FYI.
-3. Nếu là fact, owner xác minh từ source of truth.
-4. Nếu là hypothesis, ghi người đề xuất và phép kiểm chứng tiếp theo.
-5. Nếu là decision, IC hoặc decision authority xác nhận trên bridge hoặc theo policy.
-6. Scribe ghi nội dung vào đúng section của incident record.
-7. Scribe/owner đăng lại một pointer ngắn trong chat.
-8. Người nhận action xác nhận ownership và ETA.
-9. Nếu thông tin cũ đã bị thay thế, đánh dấu superseded và trỏ tới entry mới.
+1. Sender attaches incident ID, timestamp, and source.
+2. Classify content: fact, hypothesis, question, decision, action, or FYI.
+3. If fact, owner verifies against source of truth.
+4. If hypothesis, log proposer and next verification test.
+5. If decision, IC or decision authority confirms on bridge or per policy.
+6. Scribe records content in the proper section of the incident record.
+7. Scribe/owner posts a short pointer back in chat.
+8. Action assignee confirms ownership and ETA.
+9. If old info is replaced, mark it superseded and point to the new entry.
 
-Không copy một câu chưa xác minh từ chat vào phần verified facts chỉ vì nhiều người đã lặp lại nó.
+Never copy an unverified statement from chat into verified facts merely because multiple people repeated it.
 
-### 11.1. Ví dụ chuyển chat thành record
+### 11.1. Example Turning Chat into a Record Entry
 
-Chat ban đầu:
+Initial chat:
 
 ```text
 09:16 UTC — Ops: Seeing elevated timeout from payment-adapter.
@@ -223,7 +223,7 @@ Hypothesis: provider latency may be contributing.
 No provider confirmation yet.
 ```
 
-Record sau xác minh:
+Record after verification:
 
 ```text
 09:18 UTC — Verified fact
@@ -234,25 +234,25 @@ Owner: Payments Lead.
 Provider-side cause remains a hypothesis pending partner evidence.
 ```
 
-Bản ghi thứ hai nêu rõ số liệu, cohort, cửa sổ và source; nó không biến giả thuyết provider thành root cause.
+The second entry states exact metric, cohort, window, and source; it does not turn the provider hypothesis into root cause.
 
-## 12. Quy trình đồng bộ từ bridge sang record và chat
+## 12. Sync Workflow from Bridge to Record and Chat
 
-Bridge là nơi trao đổi trực tiếp, nhưng không nên yêu cầu mọi người nhớ toàn bộ nội dung.
+The bridge is for live discussion, but no one should be expected to memorize everything said.
 
-Sau mỗi quyết định quan trọng, IC thực hiện readback:
+After each major decision, the IC runs a readback:
 
-1. Nêu quyết định bằng một câu.
-2. Nêu authority/approver.
-3. Nêu lý do và dữ kiện hỗ trợ.
-4. Nêu risk/side effects và điều chưa biết.
-5. Chỉ định executor và deadline.
-6. Yêu cầu người thực hiện xác nhận.
-7. Scribe ghi decision log.
-8. IC xác nhận record entry.
-9. Chat nhận summary và record pointer.
+1. State the decision in one sentence.
+2. State authority/approver.
+3. State rationale and supporting facts.
+4. State risks/side effects and unknowns.
+5. Name executor and deadline.
+6. Ask the executor to confirm.
+7. Scribe logs it in the decision log.
+8. IC confirms the record entry.
+9. Chat receives the summary and record pointer.
 
-Ví dụ readback:
+Example readback:
 
 ```text
 Decision D-04: Pause further promotion of booking-api release.
@@ -264,95 +264,95 @@ Review: 09:35 UTC or earlier if user impact expands.
 Scribe: Please record D-04 and link the deployment event.
 ```
 
-Bridge participant có thể phản biện trước khi quyết định được chốt. Khi IC nói decision confirmed, record cần được cập nhật và action owner cần xác nhận đã nhận việc.
+Bridge participants may raise objections before finalization. Once the IC says decision confirmed, update the record and have the action owner confirm acceptance.
 
-## 13. Quy trình đồng bộ từ incident record ra các kênh
+## 13. Sync Workflow from Incident Record Out to Channels
 
-Khi record thay đổi, không broadcast toàn bộ tài liệu. Chọn thông tin theo audience:
+When the record changes, do not broadcast the entire document. Tailor info per audience:
 
-| Thay đổi trong record | Chat | Bridge | Stakeholder update |
+| Record Change | Chat | Bridge | Stakeholder Update |
 | --- | --- | --- | --- |
-| Severity tăng/giảm | Thông báo ngay, nêu lý do và pointer | IC readback và phân bổ vai trò | Communications phát hành theo policy |
-| User impact thay đổi | Summary cohort/metric mới | Review impact và resource | Chỉ thông tin đã duyệt |
-| Mitigation bắt đầu/kết thúc | Action owner và trạng thái | Xác nhận side effects/next step | Cập nhật nếu thay đổi trải nghiệm |
-| Decision mới | Decision ID, action, owner | Readback và xác nhận | Tùy mức ảnh hưởng |
-| Data/security state đổi | Chỉ summary phù hợp access | Domain lead trình bày trong kênh được phép | Security/Privacy/Legal duyệt nội dung |
-| Handoff | Receiver, state, next action | Handoff briefing | Thông báo nếu cadence/owner thay đổi |
+| Severity up/down | Notify immediately, state rationale and pointer | IC readback and role assignment | Communications publishes per policy |
+| User impact changes | Summary of new cohort/metric | Review impact and resources | Approved info only |
+| Mitigation starts/ends | Action owner and status | Confirm side effects/next step | Update if experience changes |
+| New decision | Decision ID, action, owner | Readback and confirmation | Depending on impact level |
+| Data/security state changes | Access-appropriate summary only | Domain lead briefs in permitted channel | Security/Privacy/Legal approves content |
+| Handoff | Receiver, state, next action | Handoff briefing | Notify if cadence/owner changes |
 
-Chat update nên ngắn và trỏ tới record. Bridge brief nên nhấn vào quyết định cần nhóm xử lý. Stakeholder update dùng ngôn ngữ dễ hiểu, không đưa technical speculation.
+Chat updates should be short and point to the record. Bridge briefs should focus on decisions the group must handle. Stakeholder updates use plain language without technical speculation.
 
-## 14. Agenda và điều phối bridge
+## 14. Bridge Agenda and Facilitation
 
-Bridge cần một nhịp lặp lại để người mới tham gia hiểu tình hình và nhóm tránh nói vòng.
+The bridge needs a repeating rhythm so newcomers catch up quickly and the group avoids talking in circles.
 
-Agenda gợi ý:
+Suggested agenda:
 
-1. **Role call:** IC, Scribe, Ops, Service Owner, Security, Data, Communications.
+1. **Roll call:** IC, Scribe, Ops, Service Owner, Security, Data, Communications.
 2. **Situation summary:** service, severity, user impact, current state.
-3. **Changes since last update:** facts mới, impact mới, alert mới.
-4. **Current workstreams:** từng owner báo status, blockers, ETA.
-5. **Decisions needed:** options, authority, risks và recommendation.
+3. **Changes since last update:** new facts, new impact, new alerts.
+4. **Current workstreams:** each owner reports status, blockers, ETA.
+5. **Decisions needed:** options, authority, risks, and recommendation.
 6. **Actions:** owner, deadline, verification.
 7. **Communications:** audience, message, approver, next update.
-8. **Next checkpoint:** thời gian và điều kiện gọi bridge lại sớm.
+8. **Next checkpoint:** time and early-reconvene triggers.
 
-Không đọc toàn bộ chat trên bridge. Scribe và IC dùng incident record để tổng hợp. Người tham gia nêu thay đổi kể từ checkpoint trước.
+Do not read the whole chat on the bridge. Scribe and IC use the incident record to synthesize. Participants report deltas since the last checkpoint.
 
-### 14.1. Bridge protocol
+### 14.1. Bridge Protocol
 
-- Một người nói tại một thời điểm; IC điều phối lượt.
-- Nêu facts trước, hypotheses sau.
-- Không biến bridge thành nơi tranh luận blame.
-- Nếu cần điều tra sâu, giao workstream và báo kết quả ở checkpoint.
-- Không thực hiện thay đổi production chỉ vì một người đề xuất; dùng authority/change policy.
-- Khi có quyết định, readback và xác nhận.
-- Ghi giờ bắt đầu/kết thúc bridge, người tham dự theo role và các decision IDs.
-- Nếu bridge mất kết nối, chuyển sang fallback đã được định nghĩa và cập nhật record.
+- One speaker at a time; IC manages turns.
+- State facts first, hypotheses second.
+- Do not turn the bridge into a blame debate.
+- If deep investigation is needed, spin off a workstream and report back at the checkpoint.
+- Never execute production changes just because someone suggests it; follow authority/change policy.
+- Read back and confirm every decision.
+- Record bridge start/end times, attendees by role, and decision IDs.
+- If the bridge drops, switch to the defined fallback and update the record.
 
-## 15. Nhịp cập nhật (cadence) và đồng hồ thông tin
+## 15. Update Cadence and the Information Clock
 
-Cadence phải phù hợp severity và tốc độ thay đổi impact. Ví dụ đào tạo:
+Cadence must match severity and rate of impact change. Training examples:
 
-| Mức | Chat status | Bridge checkpoint | Record |
+| Level | Chat Status | Bridge Checkpoint | Record |
 | --- | --- | --- | --- |
-| SEV-1 | Mỗi 5–10 phút hoặc khi có thay đổi quan trọng | 10–15 phút | Cập nhật liên tục sau facts/decision/action quan trọng |
-| SEV-2 | Mỗi 10–15 phút | 15–30 phút | Cập nhật sau mỗi thay đổi state/decision |
-| SEV-3 | Theo milestone hoặc 30–60 phút | Khi cần | Mỗi thay đổi quan trọng |
-| SEV-4 | Theo ticket/support workflow | Thường không cần bridge | Ghi vào ticket/incident record theo policy |
+| SEV-1 | Every 5–10 min or on material change | 10–15 min | Continuously updated after major facts/decisions/actions |
+| SEV-2 | Every 10–15 min | 15–30 min | Updated on every state/decision change |
+| SEV-3 | At milestones or every 30–60 min | As needed | On every major change |
+| SEV-4 | Per ticket/support workflow | Usually no bridge needed | Logged in ticket/incident record per policy |
 
-Đây là cadence minh họa, phải theo incident policy. Không đợi tới giờ update nếu có severity change, data exposure, customer impact mở rộng, mitigation thất bại hoặc quyết định khẩn.
+These cadences are illustrative; follow incident policy. Do not wait for the next update slot if severity changes, data exposure occurs, customer impact expands, mitigation fails, or an urgent decision arises.
 
-### 15.1. Update clock
+### 15.1. Update Clock
 
-Mỗi update công bố next update time. Nếu chưa có tiến triển, vẫn gửi no material change cùng các nguồn đã kiểm tra, unknowns và thời điểm kế tiếp. Không im lặng khiến stakeholder tự suy diễn.
+Every update announces the next update time. If no progress occurred, still send a "no material change" update listing checked sources, unknowns, and the next milestone. Never go silent and let stakeholders speculate.
 
-## 16. Timestamp, timezone và thứ tự sự kiện
+## 16. Timestamps, Timezones, and Event Ordering
 
-Dùng UTC trong incident record để giảm nhầm lẫn giữa nhiều region/ca trực. Có thể hiển thị giờ địa phương trong chat nếu cần, nhưng phải giữ UTC reference.
+Use UTC in incident records to eliminate confusion across regions and shifts. Local times may be shown in chat if helpful, while preserving the UTC reference.
 
-Quy tắc:
+Rules:
 
-- Timestamp có ngày, giờ và timezone, ưu tiên ISO 8601 UTC.
-- Phân biệt event time, detection time, report time và record time.
-- Không dùng “vừa rồi”, “sáng nay” hoặc “10 phút trước” trong record.
-- Khi source clock lệch, ghi clock skew và source timestamp.
-- Giữ thứ tự sự kiện theo timestamp nguồn; không sửa timestamp để timeline trông hợp lý.
-- Ghi rõ time window của metric.
-- Khi tổng hợp nhiều region, giữ timezone gốc ở evidence nếu cần.
+- Timestamps include date, time, and timezone, preferring ISO 8601 UTC.
+- Distinguish event time, detection time, report time, and record time.
+- Do not write “just now,” “this morning,” or “10 minutes ago” in records.
+- When source clocks drift, note clock skew and source timestamps.
+- Keep event order by source timestamp; never alter timestamps to make a timeline look tidy.
+- State exact metric time windows.
+- When aggregating across regions, retain original timezones in evidence if needed.
 
-Ví dụ một alert được tạo lúc 09:12 UTC, responder thấy lúc 09:14 UTC và Scribe ghi lúc 09:16 UTC. Đây là ba mốc khác nhau: firing, observed và recorded.
+For instance, an alert fires at 09:12 UTC, a responder sees it at 09:14 UTC, and the Scribe logs it at 09:16 UTC. Those are three distinct times: firing, observed, and recorded.
 
-## 17. Decision log, action register và timeline
+## 17. Decision Log, Action Register, and Timeline
 
-Ba loại record có mục đích riêng:
+Three records serve distinct purposes:
 
-| Record | Trả lời | Field tối thiểu |
+| Record | Answers | Minimum Fields |
 | --- | --- | --- |
-| **Timeline** | Điều gì xảy ra và khi nào? | Timestamp, event, source, actor/role |
-| **Decision log** | Ai quyết định điều gì, dựa trên đâu? | Decision ID, authority, facts, options, rationale, risk, review trigger |
-| **Action register** | Ai phải làm gì và khi nào? | Action ID, task, owner, due/ETA, status, acceptance evidence |
+| **Timeline** | What happened and when? | Timestamp, event, source, actor/role |
+| **Decision log** | Who decided what, and why? | Decision ID, authority, facts, options, rationale, risk, review trigger |
+| **Action register** | Who must do what and when? | Action ID, task, owner, due/ETA, status, acceptance evidence |
 
-### 17.1. Mẫu decision log
+### 17.1. Sample Decision Log
 
 ```yaml
 decision_id: "D-04"
@@ -378,7 +378,7 @@ evidence_refs:
   - "dashboard/checkout-region-a"
 ```
 
-### 17.2. Mẫu action register
+### 17.2. Sample Action Register
 
 ```yaml
 actions:
@@ -400,46 +400,46 @@ actions:
     evidence_ref: "dashboard/booking-api-capacity"
 ```
 
-Không dùng một chat message “ai đó check payment” thay cho action record. Action cần owner cụ thể theo role, ETA và điều kiện hoàn thành.
+Do not use a chat message like “someone check payments” instead of an action record. Actions need role-specific owners, ETAs, and completion criteria.
 
-## 18. Đồng bộ severity và state
+## 18. Synchronizing Severity and State
 
-Severity và lifecycle state là hai thuộc tính khác nhau:
+Severity and lifecycle state are two distinct attributes:
 
-- Severity: SEV-1/SEV-2/SEV-3/SEV-4 theo impact policy.
+- Severity: SEV-1/SEV-2/SEV-3/SEV-4 per impact policy.
 - State: investigating/mitigating/recovering/monitoring/resolved/closed.
 
-Một incident có thể vẫn SEV-2 nhưng chuyển từ mitigating sang monitoring. Một incident có thể hạ từ SEV-1 xuống SEV-2 trong khi state vẫn investigating do data/security workstream còn mở.
+An incident may remain SEV-2 while transitioning from mitigating to monitoring. An incident may drop from SEV-1 to SEV-2 while state stays investigating because a data/security workstream remains open.
 
-Mỗi lần thay đổi cần ghi:
+Every change must record:
 
-1. Giá trị cũ và mới.
-2. Timestamp UTC.
+1. Old and new values.
+2. UTC timestamp.
 3. Decision owner.
-4. Facts và impact rationale.
-5. Workstream liên quan.
+4. Facts and impact rationale.
+5. Related workstreams.
 6. Chat summary.
-7. Bridge readback nếu đang có bridge.
-8. Next review và reopen trigger.
+7. Bridge readback if a bridge is active.
+8. Next review and reopen triggers.
 
-Không chỉ sửa header rồi để timeline hoặc chat giữ giá trị cũ.
+Never update only the header and leave old values in the timeline or chat.
 
-## 19. Quản lý thông tin mâu thuẫn và correction
+## 19. Managing Conflicting Information and Corrections
 
-Khi phát hiện hai kênh nói khác nhau:
+When two channels disagree:
 
-1. Gắn incident ID và trích dẫn chính xác hai claim cùng timestamp.
-2. Xác định loại thông tin: severity, impact, technical fact, decision hay action.
-3. Tìm authoritative source và owner.
-4. Yêu cầu owner xác minh; không bỏ phiếu theo số người đồng ý.
-5. Scribe ghi correction vào record với thời điểm, source và lý do.
-6. Đánh dấu entry cũ là superseded; giữ lịch sử.
-7. IC đọc lại trạng thái mới trên bridge nếu ảnh hưởng response.
-8. Chat đăng correction rõ ràng và link tới record.
-9. Communications Lead cập nhật audience nếu thông tin sai đã được phát hành.
-10. Kiểm tra có quyết định/hành động nào đã dựa trên thông tin cũ không.
+1. Tag the incident ID and quote both claims with timestamps.
+2. Identify the info type: severity, impact, technical fact, decision, or action.
+3. Find the authoritative source and owner.
+4. Have the owner verify; do not vote by headcount.
+5. Scribe logs a correction in the record with time, source, and reason.
+6. Mark the old entry superseded; preserve history.
+7. IC reads back the updated state on the bridge if it affects response.
+8. Post a clear correction in chat linking to the record.
+9. Communications Lead updates audiences if wrong info was distributed.
+10. Check whether any decisions/actions relied on the old info.
 
-### 19.1. Mẫu correction
+### 19.1. Sample Correction
 
 ```text
 CORRECTION — INC-2026-041 — 09:28 UTC
@@ -454,49 +454,49 @@ Owner: Incident Commander
 Previous statement is superseded; retain for audit.
 ```
 
-Không xóa lịch sử nếu hệ thống cho phép edit. Nếu cần sửa lỗi chính tả, vẫn theo audit behavior của nền tảng; correction có ảnh hưởng quyết định phải có dấu vết.
+Do not delete history even if the platform permits editing. For minor typo fixes, follow platform audit rules; corrections affecting decisions require an explicit audit trail.
 
-## 20. Access control, confidentiality và evidence
+## 20. Access Control, Confidentiality, and Evidence
 
-Ba kênh có thể có mức truy cập khác nhau. Trước khi chia sẻ, phân loại nội dung:
+The three channels can have different access levels. Before sharing, classify content:
 
-| Nội dung | Chat thông thường | Bridge | Restricted evidence store |
+| Content | Regular Chat | Bridge | Restricted Evidence Store |
 | --- | --- | --- | --- |
-| Incident ID, service, severity | Có nếu audience phù hợp | Có | Có |
-| Aggregate user impact | Có theo audience | Có | Có |
-| Raw customer payload/PII | Không | Chỉ nếu được phê duyệt và cần thiết | Theo policy |
-| Credential, token, private key | Không | Không đọc thành tiếng hoặc dán vào chat | Secret manager; không lưu incident record |
-| Security indicators nhạy cảm | Summary theo access | Kênh restricted nếu cần | Restricted evidence store |
-| Logs/traces đã redacted | Link có quyền | Có thể tham chiếu | Nguồn chính |
-| Vendor confidential data | Theo hợp đồng | Audience giới hạn | Approved partner/evidence location |
+| Incident ID, service, severity | Yes if audience matches | Yes | Yes |
+| Aggregate user impact | Yes per audience | Yes | Yes |
+| Raw customer payload/PII | No | Only if approved and necessary | Per policy |
+| Credentials, tokens, private keys | No | Never read aloud or paste in chat | Secret manager; not in incident record |
+| Sensitive security indicators | Access-appropriate summary | Restricted channel if needed | Restricted evidence store |
+| Redacted logs/traces | Permissioned link | Can reference | Primary store |
+| Vendor confidential data | Per contract | Restricted audience | Approved partner/evidence location |
 
-Nguyên tắc:
+Principles:
 
-- Dùng least privilege và role-based access.
-- Không mở bridge hoặc channel rộng hơn cần thiết.
-- Dùng link có access control thay cho upload bản sao.
-- Không paste secret/PII vào chat hoặc transcript.
-- Giữ evidence nguyên gốc theo retention/legal hold policy.
-- Ghi ai có quyền truy cập và ai phê duyệt disclosure.
-- Khi cần tách security room, record chính chỉ lưu restricted reference và trạng thái phù hợp audience.
-- Khi incident kết thúc, thu hồi quyền tạm thời và áp dụng retention policy.
+- Apply least privilege and role-based access.
+- Do not open bridges or channels wider than necessary.
+- Use access-controlled links instead of uploading copies.
+- Never paste secrets/PII into chat or transcripts.
+- Preserve original evidence per retention/legal hold policy.
+- Record who holds access and who approved disclosure.
+- When spinning up a separate security room, keep only restricted references and audience-safe state in the main record.
+- At incident closure, revoke temporary permissions and apply retention policy.
 
-## 21. Chat hygiene trong incident
+## 21. Chat Hygiene During Incidents
 
-Quy tắc chat giúp giảm noise:
+Chat rules reduce noise:
 
-- Một incident dùng một channel chính; tránh nhiều channel song song không có owner.
-- Dùng thread cho trao đổi chi tiết, nhưng decision/status quan trọng phải được đưa ra channel chính và record.
-- Mỗi message bắt đầu bằng incident ID khi có nguy cơ cross-post.
-- Đánh dấu FACT, HYPOTHESIS, QUESTION, DECISION, ACTION hoặc FYI.
-- Không dùng emoji/reaction làm ACK chính thức nếu paging policy yêu cầu ACK event.
-- Không tag toàn bộ tổ chức khi chỉ cần một owner.
-- Không post screenshot không có timestamp/source.
-- Không tranh luận blame hoặc suy đoán cá nhân.
-- Ghim link incident record, bridge và status template.
-- Khi channel quá tải, IC chỉ định một người tổng hợp.
+- One incident uses one main channel; avoid parallel unowned channels.
+- Use threads for detailed discussion, while promoting key decisions/status to the main channel and record.
+- Start messages with the incident ID when cross-posting risks exist.
+- Tag messages FACT, HYPOTHESIS, QUESTION, DECISION, ACTION, or FYI.
+- Do not use emoji/reactions as formal ACK if paging policy requires an ACK event.
+- Do not tag the entire organization when one owner is needed.
+- Do not post screenshots lacking timestamps/sources.
+- Do not engage in blame debates or personal speculation.
+- Pin links to the incident record, bridge, and status template.
+- When the channel gets noisy, the IC designates one person to summarize.
 
-### 21.1. Ví dụ message có cấu trúc
+### 21.1. Structured Message Examples
 
 ```text
 [INC-2026-041] FACT — 09:24 UTC
@@ -511,22 +511,22 @@ Validation: compare provider request IDs with adapter timeout window.
 Owner: Payments Lead. ETA: 09:32 UTC.
 ```
 
-## 22. Communications update cho từng audience
+## 22. Communications Updates by Audience
 
-Không phải ai cũng cần cùng một mức chi tiết.
+Not everyone needs the same depth.
 
-| Audience | Nội dung cần biết | Kênh phù hợp |
+| Audience | Needs to Know | Appropriate Channel |
 | --- | --- | --- |
-| Responders | Facts, hypotheses, actions, owner, evidence và next checkpoint | Incident chat + bridge + record |
-| Service owners | User impact, dependency, capacity, decision và recovery | Bridge + record |
-| Business stakeholders | Journey/cohort, customer impact, workaround, ETA confidence | Approved stakeholder channel |
-| Security/Privacy/Legal | Scope, evidence reference, uncertainty và required actions | Restricted channel + controlled record |
-| Executives | Severity, business impact, risk, decision needed và next update | Executive summary |
-| Customer Support | Symptoms đã xác minh, hướng dẫn hỗ trợ, workaround được duyệt | Support knowledge/approved update |
+| Responders | Facts, hypotheses, actions, owners, evidence, and next checkpoint | Incident chat + bridge + record |
+| Service owners | User impact, dependencies, capacity, decisions, and recovery | Bridge + record |
+| Business stakeholders | Journey/cohort, customer impact, workarounds, ETA confidence | Approved stakeholder channel |
+| Security/Privacy/Legal | Scope, evidence references, uncertainty, and required actions | Restricted channel + controlled record |
+| Executives | Severity, business impact, risks, decisions needed, and next update | Executive summary |
+| Customer Support | Verified symptoms, support guidance, approved workarounds | Support knowledge/approved update |
 
-Communications Lead kiểm tra consistency với canonical record trước khi phát hành. Không chuyển nguyên chat transcript cho audience không có quyền hoặc không cần technical detail.
+The Communications Lead verifies consistency with the canonical record before publishing. Never forward raw chat transcripts to unauthorized audiences or readers who do not need technical detail.
 
-### 22.1. Mẫu executive brief
+### 22.1. Sample Executive Brief
 
 ```text
 INC-2026-041 | SEV-2 | 09:30 UTC
@@ -540,25 +540,25 @@ Next update: 09:45 UTC.
 Canonical record: incident-record/INC-2026-041
 ```
 
-## 23. Handoff giữa ca trực và người mới tham gia
+## 23. Shift Handoffs and Onboarding Newcomers
 
-Người mới vào incident không nên yêu cầu cả nhóm kể lại từ đầu. Scribe/IC đưa một situation brief ngắn dựa trên record.
+Newcomers joining mid-incident should not ask the whole team to retell the story from scratch. Scribe/IC gives a short situation brief from the record.
 
-Handoff gồm:
+Handoff includes:
 
-1. Incident ID, severity, state và thời điểm mở.
-2. Service, journey, cohort và impact hiện tại.
-3. Facts, hypotheses và unknowns.
-4. Các decision IDs còn hiệu lực.
-5. Actions đang mở, owner, ETA và blockers.
-6. Workstream owner: IC/Ops/Security/Data/Comms.
-7. Mitigation hiện tại và risk/side effects.
-8. Evidence links và access requirements.
+1. Incident ID, severity, state, and open time.
+2. Service, journey, cohort, and current impact.
+3. Facts, hypotheses, and unknowns.
+4. Active decision IDs.
+5. Open actions, owners, ETAs, and blockers.
+6. Workstream owners: IC/Ops/Security/Data/Comms.
+7. Current mitigations and risks/side effects.
+8. Evidence links and access requirements.
 9. Next update/checkpoint.
 10. Reopen/escalation triggers.
-11. Người giao và người nhận; timestamp ACK.
+11. Outgoing and incoming owners; ACK timestamp.
 
-Mẫu:
+Template:
 
 ```text
 HANDOFF — INC-2026-041 — 10:00 UTC
@@ -575,61 +575,61 @@ Accepted: [UTC timestamp]
 Record: incident-record/INC-2026-041
 ```
 
-## 24. Khi một kênh bị lỗi hoặc không truy cập được
+## 24. When a Channel Fails or Is Inaccessible
 
-| Sự cố kênh | Fallback | Điều cần ghi |
+| Channel Failure | Fallback | What to Record |
 | --- | --- | --- |
-| Chat unavailable | Bridge + incident record; dùng approved backup chat nếu có | Thời điểm mất/khôi phục, nơi cập nhật tạm |
-| Bridge unavailable | Incident chat + voice fallback được duyệt | Ai đang điều phối, quyết định readback bằng văn bản |
-| Incident record unavailable | Dùng controlled temporary log do Scribe giữ; sync vào record khi phục hồi | Owner, version, timestamp và change history |
-| SSO outage | Break-glass access theo policy | Approval, audit trail và thời điểm thu hồi |
-| Paging platform failure | Approved out-of-band call tree | Delivery/ACK evidence và người xác nhận |
-| Một participant mất kết nối | Handoff qua role backup | Người tiếp quản, scope và next action |
+| Chat unavailable | Bridge + incident record; use approved backup chat if available | Outage/recovery times, temporary update location |
+| Bridge unavailable | Incident chat + approved voice fallback | Who is coordinating, written decision readbacks |
+| Incident record unavailable | Controlled temporary log kept by Scribe; sync to record on recovery | Owner, version, timestamps, and change history |
+| SSO outage | Break-glass access per policy | Approval, audit trail, and revocation time |
+| Paging platform failure | Approved out-of-band call tree | Delivery/ACK evidence and confirmer |
+| Participant drops | Hand off via backup role | Who takes over, scope, and next action |
 
-Không dùng tài khoản cá nhân hoặc kênh consumer không được phê duyệt làm fallback tùy tiện. Fallback phải được tổ chức định nghĩa, bảo vệ và diễn tập trước.
+Do not improvise with personal accounts or unapproved consumer channels. Fallbacks must be defined, secured, and drilled in advance.
 
-### 24.1. Temporary record khi canonical system lỗi
+### 24.1. Temporary Record When Canonical System Fails
 
-Nếu record system không khả dụng:
+If the record system is unavailable:
 
-- Scribe tạo một temporary log trong location được phê duyệt.
-- Chỉ định một editor/owner; tránh nhiều bản copy cùng sửa.
-- Dùng incident ID, version, UTC timestamp và change history.
-- Gửi link duy nhất tới chat/bridge.
-- Khi hệ thống phục hồi, import nội dung theo thứ tự thời gian.
-- Đối chiếu decision/action IDs để tránh mất hoặc nhân đôi.
-- Ghi rõ thời gian gián đoạn và reconciliation hoàn tất.
+- Scribe creates a temporary log in an approved location.
+- Designate one editor/owner; avoid concurrent copies being edited.
+- Include incident ID, version, UTC timestamps, and change history.
+- Post the single link to chat/bridge.
+- Upon recovery, import entries chronologically.
+- Reconcile decision/action IDs to avoid drops or duplicates.
+- Document outage duration and completed reconciliation.
 
-## 25. Đồng bộ khi incident chuyển trạng thái
+## 25. Synchronizing Across Incident State Transitions
 
-| Chuyển trạng thái | Incident record | Chat | Bridge |
+| State Transition | Incident Record | Chat | Bridge |
 | --- | --- | --- | --- |
-| Declared | Tạo header, impact, IC và initial severity | Đăng ID, severity, channel/bridge/record links | Role call và situation brief |
-| Investigating | Facts, hypotheses, evidence và actions | Tóm tắt phát hiện, owner/ETA | Review workstreams |
-| Mitigating | Decision, executor, risk và validation | Đăng mitigation và expected effect | Readback decision và side effects |
-| Recovering | Recovery gates và observed results | Cập nhật metric/user path | Review evidence và remaining gaps |
-| Monitoring | Stability window, residuals và reopen triggers | Nêu cadence và điều kiện mở lại | Checkpoint khi cần |
-| Resolved | Ghi service restored và open workstreams | Status resolved có điều kiện | Confirm owner/handoff |
-| Closed | Closure approval, residual/action owners | Link record và review schedule | Close bridge theo policy |
+| Declared | Create header, impact, IC, and initial severity | Post ID, severity, channel/bridge/record links | Roll call and situation brief |
+| Investigating | Facts, hypotheses, evidence, and actions | Summarize findings, owners/ETAs | Review workstreams |
+| Mitigating | Decisions, executors, risks, and validation | Post mitigation and expected effect | Decision readback and side effects |
+| Recovering | Recovery gates and observed outcomes | Update metrics/user paths | Review evidence and remaining gaps |
+| Monitoring | Stability window, residuals, and reopen triggers | State cadence and reopen criteria | Checkpoints as needed |
+| Resolved | Record service restored and open workstreams | Conditional resolved status | Confirm owners/handoff |
+| Closed | Closure approvals, residual/action owners | Link record and review schedule | Close bridge per policy |
 
-Resolved và closed có thể khác nhau. Nếu security investigation hoặc post-incident actions còn mở, record phải thể hiện rõ workstream owner và deadline.
+Resolved and closed can differ. If security investigations or post-incident actions remain open, the record must clearly show workstream owners and deadlines.
 
-## 26. Bài thực hành A — Thiết lập ba kênh cho một incident
+## 26. Lab A — Setting Up Three Channels for an Incident
 
-### 26.1. Nhiệm vụ
+### 26.1. Tasks
 
-Với scenario Northstar Tickets:
+Using the Northstar Tickets scenario:
 
-1. Tạo incident ID giả.
-2. Định nghĩa chat channel, bridge title và record title.
-3. Chỉ định IC, Scribe, Ops, Service Owner, Data Owner và Communications.
-4. Tạo incident record header và các section chuẩn.
-5. Đăng initial chat update theo template.
-6. Tạo bridge agenda 10 phút.
-7. Ghi next update time trên record và mirror sang chat.
-8. Kiểm tra audience/access cho từng link.
+1. Create a fictional incident ID.
+2. Define chat channel, bridge title, and record title.
+3. Assign IC, Scribe, Ops, Service Owner, Data Owner, and Communications.
+4. Create the incident record header and standard sections.
+5. Post the initial chat update using the template.
+6. Draft a 10-minute bridge agenda.
+7. Set next update time in the record and mirror it to chat.
+8. Verify audience/access permissions for each link.
 
-### 26.2. Đầu ra
+### 26.2. Deliverables
 
 - Workspace map.
 - Role assignment.
@@ -639,186 +639,186 @@ Với scenario Northstar Tickets:
 - Access matrix.
 - Next update schedule.
 
-## 27. Bài thực hành B — Đồng bộ một phát hiện và một quyết định
+## 27. Lab B — Synchronizing a Finding and a Decision
 
-Inject 1: Ops đăng trong chat rằng Payment Adapter timeout tăng, kèm dashboard link nhưng chưa có xác nhận provider.
+Inject 1: Ops posts in chat that Payment Adapter timeouts rose, with a dashboard link but no provider confirmation yet.
 
-Inject 2: Payments Lead xác minh tỷ lệ timeout tăng trong region-a và ghi nguồn.
+Inject 2: Payments Lead verifies timeout ratio rose in region-a and records the source.
 
-Inject 3: Trên bridge, IC quyết định pause release promotion.
+Inject 3: On the bridge, IC decides to pause release promotion.
 
-Inject 4: Scribe ghi D-04 vào record và chat đăng summary.
+Inject 4: Scribe logs D-04 in the record and chat posts a summary.
 
-Yêu cầu người học:
+Learner tasks:
 
-- Phân biệt hypothesis ban đầu với verified fact.
-- Ghi cohort, time window, source và owner.
-- Readback quyết định trên bridge.
-- Ghi decision ID, authority, rationale, risk, executor và review time.
-- Cập nhật chat mà không copy toàn bộ record.
-- Kiểm tra record, chat và bridge đều nêu cùng severity/state/owner.
+- Distinguish the initial hypothesis from the verified fact.
+- Record cohort, time window, source, and owner.
+- Read back the decision on the bridge.
+- Log decision ID, authority, rationale, risk, executor, and review time.
+- Update chat without copying the whole record.
+- Verify record, chat, and bridge show matching severity/state/owner.
 
-## 28. Bài thực hành C — Phát hiện và sửa thông tin mâu thuẫn
+## 28. Lab C — Detecting and Fixing Conflicting Information
 
-Ba kênh đang có nội dung:
+Three channels show different statements:
 
-- Chat: “Toàn bộ checkout region-a bị lỗi.”
-- Bridge: “Chỉ payment method P bị ảnh hưởng.”
-- Incident record: “Impact chưa xác định; dashboard đang refresh.”
+- Chat: “All checkout in region-a is down.”
+- Bridge: “Only payment method P is affected.”
+- Incident record: “Impact undetermined; dashboard refreshing.”
 
-Nhiệm vụ:
+Tasks:
 
-1. Không phát tán lại một trong ba claim như sự thật.
-2. Chỉ định Payments/Business Owner xác minh cohort.
-3. Lấy denominator và time window từ source.
-4. Ghi verified fact hoặc estimate có confidence.
-5. Tạo correction entry; giữ lại claim cũ ở trạng thái superseded.
-6. IC đọc lại impact mới trên bridge.
-7. Chat nhận correction với record link.
-8. Communications kiểm tra có stakeholder nào đã nhận claim cũ không.
+1. Do not repeat any of the three claims as truth.
+2. Assign Payments/Business Owner to verify the cohort.
+3. Pull denominator and time window from source.
+4. Record the verified fact or confidence-labeled estimate.
+5. Create a correction entry; keep old claims marked superseded.
+6. IC reads back the updated impact on the bridge.
+7. Chat receives the correction with record link.
+8. Communications checks whether any stakeholder received the old claim.
 
-Đánh giá: correction có source, timestamp, owner và audit history; không âm thầm sửa hoặc xóa thông tin cũ.
+Evaluation: correction includes source, timestamp, owner, and audit history; no silent edits or deletions of old info.
 
-## 29. Bài thực hành D — Tabletop khi ba kênh lệch nhau
+## 29. Lab D — Tabletop When Three Channels Diverge
 
-### 29.1. Kịch bản
+### 29.1. Scenario
 
-Incident SEV-2 đang mitigating. Một người trong chat đăng rằng rollback đã hoàn tất. Trên bridge, Release Manager nói rollback mới bắt đầu. Incident record vẫn ghi rollback pending. Một stakeholder nhận được tin service restored từ bản nháp chưa duyệt.
+A SEV-2 incident is mitigating. Someone in chat posts that rollback finished. On the bridge, the Release Manager says rollback just started. The incident record still shows rollback pending. A stakeholder receives a "service restored" message from an unapproved draft.
 
 ### 29.2. Injects
 
-| Mốc | Inject | Năng lực cần thể hiện |
+| Time | Inject | Competency Demonstrated |
 | --- | --- | --- |
-| T+0 | Ba kênh có ba trạng thái khác nhau | Phát hiện divergence |
-| T+2 | IC yêu cầu status ngay | Xác định source và owner |
-| T+4 | Deployment event xác nhận rollback đang chạy | Cập nhật fact có timestamp |
-| T+6 | Một endpoint Ready, chưa đủ replicas | Phân biệt partial recovery với restored |
-| T+8 | Draft service restored đã bị forward | Correction và stakeholder follow-up |
-| T+10 | Record editor mất quyền truy cập | Kích hoạt temporary record fallback |
-| T+15 | Record system hoạt động lại | Reconcile version và decision IDs |
-| T+20 | Người trực mới vào ca | Handoff bằng canonical record |
+| T+0 | Three channels hold three different states | Detect divergence |
+| T+2 | IC demands status immediately | Identify sources and owners |
+| T+4 | Deployment event confirms rollback running | Update timestamped fact |
+| T+6 | One endpoint Ready, insufficient replicas | Distinguish partial recovery from restored |
+| T+8 | Draft "service restored" was forwarded | Correction and stakeholder follow-up |
+| T+10 | Record editor loses access | Activate temporary record fallback |
+| T+15 | Record system returns | Reconcile versions and decision IDs |
+| T+20 | New shift comes on duty | Hand off via canonical record |
 
-### 29.3. Đầu ra
+### 29.3. Deliverables
 
 - Divergence log: claim, source, timestamp, owner.
 - Correction record.
-- Updated incident status trên ba kênh.
-- Stakeholder correction đã được duyệt.
+- Updated incident status across all three channels.
+- Approved stakeholder correction.
 - Temporary record reconciliation.
 - Shift handoff acceptance.
-- Action items để ngăn tái diễn.
+- Action items to prevent recurrence.
 
-## 30. Đo chất lượng đồng bộ
+## 30. Measuring Synchronization Quality
 
-| Chỉ số | Cách đo | Mục tiêu cải thiện |
+| Metric | How to Measure | Improvement Target |
 | --- | --- | --- |
-| Update propagation lag | Thời gian từ verified fact/decision đến record và channel summary | Giảm độ trễ đồng bộ |
-| Channel divergence duration | Thời gian hai kênh giữ trạng thái mâu thuẫn | Phát hiện và sửa nhanh |
-| Stale status rate | Tỷ lệ update vượt next-update deadline mà không có trạng thái mới | Cải thiện cadence |
-| Decision traceability | Quyết định có ID, authority, rationale và owner / tổng quyết định | Giữ lịch sử có thể truy xuất |
-| Action ownership completeness | Action có owner, ETA và acceptance / tổng action | Tránh task mồ côi |
-| Handoff acceptance | Handoff được receiver ACK / tổng handoff | Đảm bảo tiếp quản |
-| Evidence link validity | Evidence refs truy cập được đúng role / tổng refs được lấy mẫu | Giữ nguồn có thể xác minh |
-| Correction latency | Thời gian từ phát hiện claim sai đến correction được phát hành | Giảm lan truyền thông tin sai |
-| Duplicate action rate | Action bị tạo trùng ở chat/record/task system | Giảm công việc lặp |
-| Access exception duration | Thời gian quyền tạm thời còn tồn tại sau khi hết nhu cầu | Cải thiện access hygiene |
+| Update propagation lag | Time from verified fact/decision to record and channel summaries | Reduce sync latency |
+| Channel divergence duration | Time two channels hold conflicting states | Detect and fix faster |
+| Stale status rate | Proportion of updates missing next-update deadline without new state | Improve cadence |
+| Decision traceability | Decisions with ID, authority, rationale, and owner / total decisions | Maintain traceable history |
+| Action ownership completeness | Actions with owner, ETA, and acceptance / total actions | Eliminate orphan tasks |
+| Handoff acceptance | Handoffs ACK'd by receiver / total handoffs | Ensure clean takeover |
+| Evidence link validity | Evidence refs accessible to proper role / sampled refs | Keep verifiable sources |
+| Correction latency | Time from spotting wrong claim to publishing correction | Curb spread of misinformation |
+| Duplicate action rate | Actions duplicated across chat/record/task systems | Reduce redundant work |
+| Access exception duration | How long temporary permissions remain after need ends | Improve access hygiene |
 
-Không tối ưu tốc độ bằng cách ghi thông tin chưa xác minh. Chất lượng đồng bộ gồm tính đúng, nguồn gốc, freshness và khả năng hành động.
+Do not optimize speed by logging unverified info. Synchronization quality encompasses accuracy, provenance, freshness, and actionability.
 
-## 31. Anti-pattern và cách sửa
+## 31. Anti-Patterns and Fixes
 
-| Anti-pattern | Rủi ro | Cách sửa |
+| Anti-Pattern | Risk | Fix |
 | --- | --- | --- |
-| Chat là nơi duy nhất giữ quyết định | Mất lịch sử khi channel bị xóa/đổi quyền | Ghi decision log và link |
-| Bridge không có Scribe | Không ai ghi owner/ETA/decision | Chỉ định Scribe ngay khi declare |
-| Mỗi nhóm có một status doc | Nhiều phiên bản sự thật | Một canonical record, nhiều view |
-| Copy toàn bộ chat vào record | Noise, PII và khó tìm fact | Chuyển facts/decisions/actions có cấu trúc |
-| Sửa status không ghi history | Không biết ai đổi và vì sao | Version/audit/correction entry |
-| Không có timestamp/timezone | Timeline sai thứ tự | UTC và phân biệt event/observed/recorded time |
-| ACK bằng emoji | Không có ownership chắc chắn | Paging ACK + engaged status |
-| No change không được cập nhật | Stakeholder nghĩ incident bị bỏ quên | Gửi update đúng cadence và next time |
-| Chia sẻ raw evidence rộng | Lộ PII/secret/security details | Restricted evidence store và pointer |
-| Handoff chỉ gửi transcript | Người nhận không biết việc tiếp theo | Structured handoff và receiver ACK |
-| Resolved đồng nghĩa closed | Workstream residual biến mất | Tách service state, security/data state và closure |
-| Correction xóa claim cũ | Mất audit trail | Mark superseded và giữ history |
+| Chat is sole store of decisions | History lost if channel deleted/re-permissioned | Write to decision log and link |
+| Bridge without Scribe | No one captures owners/ETAs/decisions | Assign Scribe on declaration |
+| Each team keeps a status doc | Competing versions of truth | One canonical record, multiple views |
+| Dumping whole chat into record | Noise, PII, hard to find facts | Distill structured facts/decisions/actions |
+| Editing status without history | Cannot see who changed what or why | Version/audit/correction entries |
+| Missing timestamps/timezones | Misordered timeline | UTC and distinguish event/observed/recorded time |
+| Emoji ACK | Weak ownership commitment | Paging ACK + engaged status |
+| Skipping update on no-change | Stakeholders think incident is forgotten | Update on cadence with next time |
+| Broadly sharing raw evidence | Leaks PII/secrets/security details | Restricted evidence store and pointers |
+| Handoff is just a transcript | Incoming shift misses next steps | Structured handoff with receiver ACK |
+| Resolved treated as closed | Residual workstreams vanish | Separate service state, security/data state, and closure |
+| Corrections delete old claims | Audit trail lost | Mark superseded and preserve history |
 
-## 32. Checklist vận hành cho mỗi incident
+## 32. Operational Checklist per Incident
 
-### Khi declare
+### At Declaration
 
-- [ ] Có incident ID và canonical record.
-- [ ] Chat channel và bridge reference dùng cùng ID.
-- [ ] IC và Scribe được chỉ định.
-- [ ] Severity, service, environment và initial impact có owner.
-- [ ] Access phù hợp audience.
-- [ ] Next update time đã được công bố.
+- [ ] Incident ID and canonical record exist.
+- [ ] Chat channel and bridge reference share the same ID.
+- [ ] IC and Scribe assigned.
+- [ ] Severity, service, environment, and initial impact have owners.
+- [ ] Access matches audience.
+- [ ] Next update time announced.
 
-### Trong lúc điều tra/mitigation
+### During Investigation/Mitigation
 
-- [ ] Facts, hypotheses và unknowns được phân biệt.
-- [ ] Evidence có source, timestamp và access control.
-- [ ] Decision được readback và ghi vào record.
-- [ ] Actions có owner, ETA và acceptance.
-- [ ] Chat/bridge tóm tắt trỏ về canonical record.
-- [ ] Severity/state thay đổi được đồng bộ.
-- [ ] Update cadence được giữ; no-change vẫn có update.
-- [ ] Correction giữ lịch sử và người phê duyệt.
+- [ ] Facts, hypotheses, and unknowns separated.
+- [ ] Evidence has source, timestamp, and access control.
+- [ ] Decisions read back and logged in record.
+- [ ] Actions have owners, ETAs, and acceptance.
+- [ ] Chat/bridge summaries point to canonical record.
+- [ ] Severity/state changes synchronized.
+- [ ] Update cadence held; no-change updates still sent.
+- [ ] Corrections preserve history and approver.
 
-### Khi handoff/close
+### At Handoff/Closure
 
-- [ ] Receiver ACK và nhận ownership.
-- [ ] Open actions/residuals có owner và deadline.
-- [ ] Service/data/security states được ghi riêng.
-- [ ] Closure decision và approvals được lưu.
-- [ ] Chat/bridge thông báo trạng thái cuối và record link.
-- [ ] Quyền tạm thời được thu hồi theo policy.
-- [ ] Post-incident review có lịch và owner.
+- [ ] Receiver ACKs and assumes ownership.
+- [ ] Open actions/residuals have owners and deadlines.
+- [ ] Service/data/security states recorded separately.
+- [ ] Closure decision and approvals saved.
+- [ ] Chat/bridge announce final state and record link.
+- [ ] Temporary permissions revoked per policy.
+- [ ] Post-incident review scheduled with owner.
 
-## 33. Bài nộp và rubric
+## 33. Submission and Rubric
 
-### 33.1. Artifact cần nộp
+### 33.1. Required Artifacts
 
-1. Workspace map cho một incident.
-2. Incident record skeleton với header và các section.
-3. Initial chat update và bridge agenda.
-4. Một verified fact được chuyển từ chat vào record.
-5. Một bridge decision có decision ID và readback.
-6. Action register có owner, ETA và acceptance.
-7. Correction record cho thông tin mâu thuẫn.
-8. Handoff record và receiver ACK.
-9. Kết quả tabletop divergence.
-10. Đề xuất ba cải tiến có owner và acceptance criteria.
+1. Workspace map for an incident.
+2. Incident record skeleton with header and sections.
+3. Initial chat update and bridge agenda.
+4. One verified fact promoted from chat to record.
+5. One bridge decision with decision ID and readback.
+6. Action register with owners, ETAs, and acceptance.
+7. Correction record for conflicting information.
+8. Handoff record and receiver ACK.
+9. Divergence tabletop results.
+10. Three proposed improvements with owners and acceptance criteria.
 
 ### 33.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Competency | Weight | Pass Criteria |
 | --- | ---: | --- |
-| Channel roles | 15% | Phân biệt rõ chat, bridge và canonical record |
-| Information quality | 20% | Facts/hypotheses/unknowns có source, timestamp và confidence |
-| Synchronization | 20% | Severity/state/decision/action được đồng bộ nhất quán |
-| Decision/action traceability | 15% | Có ID, authority, owner, ETA và acceptance |
-| Correction/handoff | 15% | Sửa mâu thuẫn có audit trail, receiver ACK |
-| Access and communications | 15% | Audience, confidentiality, cadence và fallback phù hợp |
+| Channel roles | 15% | Clearly separates chat, bridge, and canonical record |
+| Information quality | 20% | Facts/hypotheses/unknowns carry source, timestamp, and confidence |
+| Synchronization | 20% | Severity/state/decisions/actions synchronized consistently |
+| Decision/action traceability | 15% | Includes IDs, authority, owners, ETAs, and acceptance |
+| Correction/handoff | 15% | Audited conflict corrections, explicit receiver ACK |
+| Access and communications | 15% | Appropriate audience, confidentiality, cadence, and fallbacks |
 
-Điều kiện bắt buộc: không đưa PII/credential vào kênh không được phép; không dùng chat transcript làm record duy nhất; không tuyên bố resolved/closed khi recovery gate hoặc workstream còn mở.
+Mandatory conditions: never place PII/credentials in unauthorized channels; never use chat transcript as sole record; never declare resolved/closed while recovery gates or workstreams remain open.
 
 ## 34. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Chat và record khác severity | Update propagation bị bỏ sót | IC xác minh decision owner/time, sửa record rồi mirror correction |
-| Bridge không biết action owner | Quyết định chưa readback hoặc Scribe không ghi | Dừng, xác nhận owner/ETA và ghi action |
-| Người mới hỏi lại toàn bộ lịch sử | Record thiếu summary/handoff | Tạo situation brief và link timeline/decision |
-| Record có nhiều bản copy | Không có canonical location | IC chỉ định một record chuẩn, đánh dấu bản khác archived |
-| Update quá hạn | Không có next-update owner | Communications/Scribe nhắc IC và phát no-change update |
-| Evidence link access denied | Access group không phù hợp hoặc source bị di chuyển | Owner cấp quyền đúng role, cập nhật pointer |
-| Hai nguồn metric khác nhau | Cohort/time window/clock khác | So sánh denominator, timestamp, freshness và source |
-| Scribe mất kết nối | Không có backup | IC chỉ định Scribe thay thế và ghi handoff |
-| Bridge bị ngắt | Fallback chưa được diễn tập | Dùng kênh dự phòng đã duyệt và cập nhật record |
-| Status page phát thông tin cũ | Draft/approval flow không rõ | Communications phát correction và rà soát recipient |
-| Action bị làm hai lần | Chat task và record action không liên kết | Dùng Action ID duy nhất, một owner và một source |
-| Resolved nhưng còn security work | State model gộp các workstream | Tách service restored, security open và incident closure |
+| Chat and record show different severity | Update propagation missed | IC verifies decision owner/time, updates record, mirrors correction |
+| Bridge unaware of action owner | Decision not read back or Scribe missed logging | Pause, confirm owner/ETA, and log action |
+| Newcomers keep asking for full history | Record lacks summary/handoff | Create situation brief and link timeline/decisions |
+| Multiple copies of record exist | No canonical location | IC designates one canonical record, marks others archived |
+| Updates overdue | No next-update owner | Communications/Scribe reminds IC and sends no-change update |
+| Evidence link access denied | Wrong access group or moved source | Owner grants role-appropriate access, updates pointer |
+| Two metric sources disagree | Different cohort/window/clock | Compare denominator, timestamp, freshness, and source |
+| Scribe disconnects | No backup | IC assigns backup Scribe and logs handoff |
+| Bridge drops | Fallback not drilled | Move to approved backup channel and update record |
+| Status page shows stale info | Unclear draft/approval flow | Communications issues correction and checks recipients |
+| Action performed twice | Chat task and record action unlinked | Use unique Action ID, single owner, single source |
+| Resolved yet security work remains | State model merges workstreams | Separate service restored, security open, and incident closure |
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-Thông tin incident chỉ hữu ích khi các nhóm có thể tin vào trạng thái chung và biết nơi kiểm tra. Chat là kênh phối hợp nhanh; bridge là nơi phân tích, readback và quyết định; incident record là nguồn chuẩn cho facts, severity, timeline, decision, action, handoff và closure. Mọi thông điệp cần incident ID, timestamp UTC, state, impact, facts/unknowns, owner, next update và record pointer. Scribe chuyển phát hiện/decision thành record; IC xác nhận trạng thái và nhịp cập nhật; domain owners xác minh nội dung thuộc chuyên môn của họ. Khi các kênh mâu thuẫn, tìm source và owner, ghi correction có lịch sử, rồi đồng bộ lại chat/bridge. Bảo vệ evidence và thông tin nhạy cảm bằng access control, dùng fallback đã duyệt khi một kênh lỗi, và kết thúc bằng handoff có receiver ACK. Một incident được điều phối tốt không đòi hỏi mọi người đọc mọi tin nhắn; nó giúp mỗi người tìm đúng sự thật, quyết định và việc cần làm tại đúng nơi.
+Incident information is useful only when teams can trust a shared state and know where to look. Chat is for rapid coordination; the bridge is for analysis, readback, and decisions; the incident record is the canonical source for facts, severity, timeline, decisions, actions, handoffs, and closure. Every message needs an incident ID, UTC timestamp, state, impact, facts/unknowns, owner, next update, and record pointer. The Scribe turns findings/decisions into record entries; the IC confirms status and update cadence; domain owners verify content in their areas. When channels conflict, locate the authoritative source and owner, log an audited correction, and resync chat/bridge. Protect evidence and sensitive data with access controls, use approved fallbacks if a channel fails, and close shifts with a handoff carrying receiver ACK. A well-coordinated incident does not require everyone to read every message; it lets everyone find the right truth, decision, and next action in the right place.

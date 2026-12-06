@@ -1,10 +1,10 @@
-# Kiểm tra số bản ghi bị ảnh hưởng
+# Checking Affected Row Counts
 
-## 1. Vì sao phải kiểm tra số bản ghi sau thao tác ghi?
+## 1. Why must we check row counts after a write operation?
 
-Trong ứng dụng Java, việc gọi thành công một phương thức `update()` hoặc không gặp ngoại lệ SQL **không đủ** để khẳng định yêu cầu nghiệp vụ đã được thực hiện đúng. Câu lệnh có thể chạy hợp lệ nhưng không khớp với hàng nào; nó cũng có thể tác động nhiều hàng hơn dự kiến do thiếu điều kiện `WHERE`.
+In a Java application, calling `update()` successfully without encountering a SQL exception is **not enough** to confirm that the business request executed properly. A statement can run cleanly while matching zero rows; conversely, it can affect far more rows than expected due to a missing `WHERE` condition.
 
-Xét thao tác xác nhận một đơn hàng:
+Consider confirming an order:
 
 ```sql
 UPDATE orders
@@ -13,62 +13,62 @@ WHERE id = :order_id
   AND status = 'NEW';
 ```
 
-Có ít nhất ba tình huống:
+There are at least three outcomes:
 
-- **1 hàng** được cập nhật: một hàng thỏa điều kiện tại thời điểm DB thực thi lệnh.
-- **0 hàng** được cập nhật: không có hàng nào thỏa **toàn bộ** điều kiện; chưa biết đơn không tồn tại, đã xác nhận, đã hủy hay có vấn đề khác.
-- **Nhiều hàng** được cập nhật: nếu `id` là khóa chính của bảng này thì kỳ vọng trên thường không cho phép; cần xem lại truy vấn, schema hoặc cách diễn giải kết quả.
+- **1 row** updated: one row satisfied all conditions when the DB executed the statement.
+- **0 rows** updated: no row satisfied **all** conditions; we do not yet know whether the order does not exist, is already confirmed, was cancelled, or failed another predicate.
+- **Multiple rows** updated: if `id` is the table's primary key, this should not occur; inspect the query, schema, or result interpretation.
 
-**Số bản ghi bị ảnh hưởng** (*affected row count*, *update count*) là tín hiệu quan trọng để xác minh một thao tác ghi đã tác động đúng phạm vi được phép. Nó đặc biệt hữu ích khi:
+**Affected row count** (*update count*) is a vital signal for verifying that a write operation touched the exact permitted scope. It is especially critical when:
 
-- Cập nhật hoặc xóa **đúng một** bản ghi bằng ID.
-- Chuyển trạng thái theo điều kiện, ví dụ `NEW → CONFIRMED`.
-- Trừ tồn kho **chỉ khi** số lượng còn đủ.
-- Phát hiện cập nhật cạnh tranh bằng **optimistic locking**.
-- Bảo vệ phạm vi tenant hoặc chủ sở hữu trong câu lệnh.
-- Kiểm tra `DELETE`, `INSERT ... ON CONFLICT`, thao tác bulk và batch.
-- Quyết định **commit hay rollback** khi một use case ghi nhiều bảng.
-- Đo lường số hàng đã xử lý trong job dữ liệu.
+- Updating or deleting **exactly one** record by ID.
+- Performing conditional state transitions, such as `NEW → CONFIRMED`.
+- Deducting inventory **only when** sufficient stock remains.
+- Detecting concurrent updates via **optimistic locking**.
+- Enforcing tenant or owner scope in statements.
+- Verifying `DELETE`, `INSERT ... ON CONFLICT`, bulk, and batch operations.
+- Deciding whether to **commit or roll back** a multi-table use case.
+- Measuring rows processed in data jobs.
 
-Bài này thuộc chủ đề **Thao tác dữ liệu** của mô-đun persistence: kết hợp Java, SQL, schema, transaction, isolation và xử lý lỗi để đánh giá đúng kết quả thao tác ghi, thay vì chỉ kiểm tra lời gọi phương thức đã trả về.
+This lesson belongs to the **Data Operations** topic of the persistence module: combining Java, SQL, schemas, transactions, isolation, and error handling to evaluate write outcomes accurately rather than merely checking that a method returned.
 
-**Thông điệp cốt lõi:** *Row count cho biết điều gì đã được câu lệnh ghi tác động theo ngữ nghĩa DBMS/driver; nó không tự chứng minh transaction đã commit, không giải thích vì sao không khớp và không thay thế các ràng buộc nghiệp vụ.*
+**Core message:** *Row count tells you what the write statement affected under DBMS/driver semantics; it does not prove a transaction committed, explain why rows failed to match, or replace business constraints.*
 
-## 2. Đọc row count theo hợp đồng nghiệp vụ
+## 2. Interpreting row counts by business contract
 
-Trước khi viết SQL, phải xác định **số hàng hợp lệ** cho thao tác.
+Before writing SQL, define the **valid row count** for the operation.
 
-| Thao tác | Row count kỳ vọng | Nếu kết quả khác |
-|---|---:|---|
-| Đổi trạng thái một đơn theo `id` và `version` | Chính xác 1 | `0`: thất bại điều kiện hoặc xung đột; `>1`: lỗi thiết kế nghiêm trọng |
-| Xóa một dòng hàng thuộc đúng đơn | Chính xác 1, trừ khi API xóa idempotent | `0`: không khớp; cần hợp đồng rõ |
-| Trừ tồn kho một SKU nếu đủ hàng | Chính xác 1 | `0`: không có SKU hoặc không đủ hàng |
-| Chèn một đơn mới theo khóa duy nhất | Chính xác 1 | Lỗi unique/constraint hoặc hành vi UPSERT cần phân tích |
-| `INSERT ... ON CONFLICT DO NOTHING` | `0` hoặc `1` | `0` thường nghĩa là đã bỏ qua chèn do conflict; phải kiểm tra dữ liệu cũ |
-| Đánh dấu tất cả phiên hết hạn | Từ 0 đến nhiều | `0` có thể bình thường; cần đo số đã xử lý |
-| Xóa theo `WHERE tenant_id = ?` và tập ID | Không vượt số ID hợp lệ, đôi khi cần chính xác N | Thiếu hoặc thừa phải được giải thích, không mặc định thành công |
-| Ghi nhiều bảng trong một transaction | Kiểm tra riêng từng câu lệnh | Một bước sai ⇒ rollback toàn bộ nhóm theo invariant |
+| Operation | Expected row count | If different |
+|---|---|---|
+| Transition one order by `id` and `version` | Exactly 1 | `0`: condition failed or conflict; `>1`: serious design bug |
+| Delete one line item belonging to an order | Exactly 1, unless delete API is idempotent | `0`: mismatch; requires clear contract |
+| Deduct inventory for one SKU if sufficient | Exactly 1 | `0`: missing SKU or insufficient stock |
+| Insert a new order by unique key | Exactly 1 | Unique/constraint error or UPSERT behavior to inspect |
+| `INSERT ... ON CONFLICT DO NOTHING` | `0` or `1` | `0` usually means insert skipped on conflict; inspect existing data |
+| Expire all overdue sessions | 0 to many | `0` may be normal; track count processed |
+| Delete by `WHERE tenant_id = ?` and an ID list | At most the valid ID count; sometimes exact N | Missing or extra rows must be explained, never assumed ok |
+| Write multiple tables in one transaction | Check each statement individually | Any mismatch ⇒ roll back the whole group per invariants |
 
-**Một câu lệnh ảnh hưởng 0 hàng không nhất thiết là lỗi SQL.** Nó thường là phản hồi bình thường của database khi predicate không khớp. Ứng dụng phải quyết định `0` là “không tìm thấy”, “không đủ điều kiện”, “đã hoàn tất từ trước”, “xung đột” hay “không có việc gì cần làm”.
+**A statement affecting 0 rows is not necessarily a SQL error.** It is often the database's normal response when predicates do not match. The application must determine whether `0` means "not found," "ineligible," "already completed," "conflict," or "nothing to do."
 
-Tương tự, `1` không tự đồng nghĩa nghiệp vụ thành công. Nếu lệnh có thể tác động nhầm hàng của tenant khác do kiểm tra quyền sai, “1 hàng” chỉ cho thấy đã có thay đổi, không chứng minh thay đổi **được phép**.
+Likewise, `1` does not automatically mean business success. If an improperly authorized statement touched another tenant's row, "1 row" proves a mutation happened, not that it was **permitted**.
 
-## 3. Row count thực chất được tính ở đâu?
+## 3. Where is the row count actually computed?
 
-Row count do **hệ lưu trữ/driver** cung cấp sau khi xử lý một câu lệnh. Nó không nhất thiết là số object Java đã thay đổi, số hàng được quét, số dòng trả về từ một câu `SELECT` hay số lần trigger được thực thi.
+Row counts are reported by **the storage engine/driver** after executing a statement. That number does not necessarily equal the count of modified Java objects, scanned rows, rows returned by a `SELECT`, or trigger invocations.
 
-Phân biệt:
+Distinguish:
 
-| Khái niệm | Cách hiểu |
+| Concept | Meaning |
 |---|---|
-| **Số hàng khớp điều kiện** | Các hàng thỏa `WHERE` theo ngữ nghĩa truy vấn và thời điểm xử lý |
-| **Số hàng báo là bị ảnh hưởng** | Giá trị DBMS/driver trả về cho DML theo quy ước của nó |
-| **Số hàng có giá trị thật sự khác trước** | Có thể khác số hàng khớp nếu `UPDATE` gán giá trị cũ |
-| **Số hàng trả về bởi `RETURNING`** | Tập hàng mà câu DML chủ động trả về từ các hàng được chèn/sửa/xóa |
-| **Số hàng trong bảng sau commit** | Kết quả đã tồn tại sau giao dịch, có thể chịu tác động của các câu lệnh khác |
-| **Số bản ghi liên quan được xử lý gián tiếp** | Có thể gồm trigger hoặc FK cascade; không được mặc định cộng vào update count |
+| **Matched rows** | Rows satisfying `WHERE` under query semantics at execution time |
+| **Reported affected rows** | The number the DBMS/driver returns for DML per its conventions |
+| **Actually changed rows** | Can differ from matched rows if `UPDATE` assigns the identical existing value |
+| **Rows returned by `RETURNING`** | Result rows explicitly emitted by DML from inserted/updated/deleted rows |
+| **Rows in table after commit** | Persisted state after transaction completion, subject to other statements |
+| **Indirectly affected records** | May include triggers or FK cascades; never assume they are added to update count |
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE orders
@@ -76,13 +76,13 @@ SET status = 'NEW'
 WHERE id = :order_id AND status = 'NEW';
 ```
 
-Có engine/driver báo hàng được **khớp/cập nhật** dù giá trị cuối không khác; engine khác hoặc tùy chế độ driver có thể phân biệt hàng thực sự đổi giá trị. PostgreSQL thường báo số hàng được cập nhật bởi câu lệnh ngay cả khi gán cùng giá trị. Một số cấu hình MySQL có thể phân biệt **matched rows** và **changed rows**, đặc biệt với `UPDATE` hoặc cú pháp upsert riêng.
+Some engines/drivers count rows **matched/updated** even when final values did not change; others or specific driver modes distinguish actually changed rows. PostgreSQL generally reports the rows updated by the statement even when assigning the same value. Some MySQL configurations distinguish **matched rows** from **changed rows**, particularly with `UPDATE` or specific upsert syntax.
 
-**Không dùng quy tắc “row count = 0 nghĩa là giá trị không thay đổi” trên mọi DBMS.** Phải kiểm tra hợp đồng của engine, driver và câu SQL đang dùng. Khi cần biết **giá trị mới cụ thể**, dùng `RETURNING` hoặc đọc lại dữ liệu theo transaction/isolation đã thiết kế.
+**Never assume "row count = 0 means values did not change" across all DBMSs.** Verify your engine, driver, and SQL statement contract. When you need the **exact resulting values**, use `RETURNING` or re-read within an appropriately isolated transaction.
 
-## 4. JDBC: lấy kết quả bằng `executeUpdate()`
+## 4. JDBC: retrieving counts with `executeUpdate()`
 
-Trong JDBC, `Statement.executeUpdate(...)` và `PreparedStatement.executeUpdate()` dùng cho các câu DML không trả về result set theo đường gọi tương ứng. Chúng trả về một `int` là update count, hoặc `0` với một số lệnh không báo hàng bị ảnh hưởng theo hợp đồng JDBC.
+In JDBC, `Statement.executeUpdate(...)` and `PreparedStatement.executeUpdate()` execute DML statements that do not return a result set along that call path. They return an `int` update count, or `0` for statements reporting no affected rows under the JDBC contract.
 
 ```java
 import java.sql.Connection;
@@ -104,37 +104,37 @@ int setCancelled(Connection connection, java.util.UUID orderId)
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 int affected = setCancelled(connection, orderId);
 if (affected != 1) {
     throw new IllegalStateException(
-        "Không thể chuyển đơn NEW sang CANCELLED");
+        "Cannot transition NEW order to CANCELLED");
 }
 ```
 
-Ví dụ trên giả định connection đang được quản lý bởi transaction thích hợp. Nếu `connection` có `autoCommit=true`, một câu DML thông thường có thể tự commit sau khi thực thi thành công theo cách driver/database hoạt động. Nếu use case cần ghi nhiều bảng, phải mở transaction và chỉ commit sau khi kiểm tra **tất cả** kết quả.
+This assumes `connection` is managed by an appropriate transaction. If `autoCommit=true`, a normal DML statement may auto-commit upon execution depending on driver/database behavior. When a use case writes multiple tables, open an explicit transaction and commit only after verifying **every** outcome.
 
-### 4.1. Vì sao dùng prepared statement?
+### 4.1. Why use prepared statements?
 
-Prepared statement gắn tham số bằng kiểu dữ liệu, tránh nối ID hoặc input người dùng trực tiếp vào chuỗi SQL. Điều này vừa rõ logic, vừa giảm nguy cơ SQL injection và lỗi escaping.
+Prepared statements bind parameters by type rather than concatenating IDs or user input into SQL strings. This clarifies logic and prevents SQL injection and escaping bugs.
 
 ```java
 ps.setObject(1, orderId);
 ```
 
-Không viết:
+Never write:
 
 ```java
 String sql = "DELETE FROM orders WHERE id = '" + userInput + "'";
 ```
 
-Đối với truy vấn có quyền theo tenant, `tenantId` phải lấy từ ngữ cảnh xác thực đã được kiểm tra, **không tin hoàn toàn vào một `tenantId` do client tự khai**.
+For tenant-scoped queries, `tenantId` must come from a verified authentication context—**never blindly trust a client-declared `tenantId`**.
 
 ### 4.2. `executeLargeUpdate()`
 
-Với những câu lệnh có khả năng tác động số lượng hàng rất lớn, JDBC cung cấp API `executeLargeUpdate()` trả về `long`:
+For statements that might affect very large row counts, JDBC offers `executeLargeUpdate()`, returning a `long`:
 
 ```java
 long removed;
@@ -147,34 +147,34 @@ try (PreparedStatement ps = connection.prepareStatement("""
 }
 ```
 
-Cần kiểm tra API và khả năng hỗ trợ của driver, cũng như type-binding của tham số ngày giờ. `long` giúp biểu diễn count lớn hơn giới hạn `int` nhưng **không khiến một thao tác xóa khổng lồ an toàn hoặc nhanh hơn**. Với purge lớn, batch và theo dõi tải thường cần thiết.
+Verify driver API support and timestamp parameter binding. Returning `long` avoids `int` overflow **but does not make a massive delete faster or safer**. For large purges, batching and load monitoring remain essential.
 
-### 4.3. `execute()` và `getUpdateCount()`
+### 4.3. `execute()` and `getUpdateCount()`
 
-Một số lệnh/procedure có thể tạo result set, update count hoặc nhiều kết quả. JDBC `execute()` cho biết kết quả đầu tiên là result set hay không; sau đó có thể dùng `getResultSet()`, `getUpdateCount()` và `getMoreResults()` theo hợp đồng.
+Some statements/procedures produce result sets, update counts, or multiple results. JDBC `execute()` indicates whether the first result is a result set; afterward, `getResultSet()`, `getUpdateCount()`, and `getMoreResults()` traverse results per the spec.
 
 ```java
 boolean hasResultSet = statement.execute(sql);
 if (!hasResultSet) {
     int count = statement.getUpdateCount();
-    // -1 có nghĩa không còn update count ở vị trí kết quả hiện tại.
+    // -1 means no update count at the current result position.
 }
 ```
 
-Không nhầm `-1` của `getUpdateCount()` với “-1 hàng được cập nhật”. Nếu một câu lệnh có nhiều kết quả, phải lặp đúng quy tắc JDBC; không chỉ lấy count đầu tiên rồi mặc định đã hiểu toàn bộ kết quả.
+Do not confuse `-1` from `getUpdateCount()` with "-1 rows updated." When a statement yields multiple results, loop strictly according to JDBC rules instead of inspecting only the first count.
 
-## 5. Ví dụ đầy đủ: chuyển đơn từ PAID sang SHIPPED
+## 5. Complete example: transitioning an order from PAID to SHIPPED
 
-Đây là trường hợp điển hình cần **chính xác 1 hàng**. Yêu cầu nghiệp vụ:
+This is a classic **exact-1-row** case. Business requirements:
 
-1. Đơn thuộc tenant đang xác thực.
-2. Đơn đang ở trạng thái `PAID`.
-3. Client dựa trên đúng phiên bản `version` đã đọc.
-4. Chỉ một transaction được chuyển trạng thái thành công.
-5. Trong **cùng DB transaction**, ghi một sự kiện outbox để hệ thống khác nhận thông báo.
-6. Chỉ trả thành công sau `COMMIT`; nếu SQL/ghi outbox lỗi thì rollback.
+1. Order belongs to the authenticated tenant.
+2. Order is currently `PAID`.
+3. Client acted on the exact `version` it read.
+4. Only one transaction may transition the state.
+5. In the **same DB transaction**, insert an outbox event so downstream systems are notified.
+6. Report success only after `COMMIT`; roll back on SQL or outbox failure.
 
-### 5.1. Schema PostgreSQL minh họa
+### 5.1. Illustrative PostgreSQL schema
 
 ```sql
 CREATE TABLE orders (
@@ -196,11 +196,11 @@ CREATE TABLE order_outbox (
 );
 ```
 
-Một khóa chính `orders.id` bảo đảm câu `UPDATE ... WHERE id = ?` không thể khớp nhiều hàng đã commit trong bảng này. Trường `version` dùng cho optimistic concurrency; `tenant_id` giới hạn phạm vi.
+Primary key `orders.id` guarantees `UPDATE ... WHERE id = ?` cannot match multiple committed rows in this table. `version` enforces optimistic concurrency; `tenant_id` narrows scope.
 
-Trong hệ thống multi-tenant đầy đủ, cần xem xét row-level security hoặc ràng buộc tenant ở tất cả các bảng quan hệ; chỉ có cột `tenant_id` trong outbox chưa tự bảo đảm sự kiện và đơn thuộc cùng tenant nếu thiếu quy tắc ghi/ràng buộc tương ứng.
+In a full multi-tenant system, consider row-level security or composite tenant foreign keys across related tables; having a `tenant_id` column in the outbox alone does not guarantee the event and order share a tenant without matching write rules/constraints.
 
-### 5.2. Câu lệnh có điều kiện
+### 5.2. Conditional statement
 
 ```sql
 UPDATE orders
@@ -213,9 +213,9 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Câu lệnh chỉ cập nhật được một hàng nếu **đồng thời** thỏa ID, tenant, trạng thái và version. Nếu hai request cùng nhìn thấy `version=5` rồi cùng gửi lệnh, chỉ request nào cập nhật thành công theo giao thức này mới nhận `affected=1`; request còn lại không được tự suy ra thành công.
+This updates one row only when ID, tenant, status, and version **all** match. If two requests read `version=5` and submit concurrently, only the winner under row coordination receives `affected=1`; the loser must never infer success.
 
-### 5.3. Java/JDBC: kiểm tra count trước khi ghi outbox
+### 5.3. Java/JDBC: checking row count before writing outbox
 
 ```java
 import javax.sql.DataSource;
@@ -289,13 +289,13 @@ public final class ShipmentService {
 }
 ```
 
-Ở đây, row count không chỉ được ghi log; nó trở thành **điều kiện quyết định có được commit hay không**. Nếu update ảnh hưởng 0 hàng, insert outbox không được chạy và transaction được rollback. Nếu insert outbox lỗi, thay đổi `orders` cũng bị rollback.
+Here, row count is not merely logged; it serves as **a gate deciding whether to commit**. If the update affects 0 rows, the outbox insert never runs and the transaction rolls back. If the outbox insert fails, the `orders` change also rolls back.
 
-**Giới hạn quan trọng:** Ví dụ không có khóa idempotency cho lệnh gửi hàng. Nếu `commit()` phát sinh lỗi mạng/timeout, kết quả commit có thể **chưa xác định**: database có thể đã commit dù Java không nhận xác nhận. Ứng dụng không nên khẳng định đơn vẫn ở `PAID` chỉ vì thấy ngoại lệ; cần tra cứu trạng thái theo khóa nghiệp vụ hoặc command ID ổn định trước khi retry.
+**Important limitation:** This example has no idempotency key for the shipment command. If `commit()` encounters a network error or timeout, the commit outcome may be **unknown**: the database may have committed even though Java never got confirmation. The application must not assume the order is still `PAID` just because an exception occurred; check state by business key or a stable command ID before retrying.
 
-### 5.4. Vì sao `affected = 1` vẫn chưa phải kết quả cuối cùng?
+### 5.4. Why is `affected = 1` still not the final outcome?
 
-Tại mốc `executeUpdate()`, database có thể đã thay đổi một hàng **trong transaction đang mở**. Nếu câu `INSERT order_outbox` thất bại hoặc `commit()` bị rollback, trạng thái đã commit có thể vẫn là `PAID`.
+At `executeUpdate()`, the database has modified one row **inside the open transaction**. If the subsequent `INSERT order_outbox` fails or `commit()` rolls back, the committed state remains `PAID`.
 
 ```mermaid
 sequenceDiagram
@@ -306,20 +306,20 @@ sequenceDiagram
     A->>D: BEGIN
     A->>D: UPDATE orders ... WHERE version = 5
     D-->>A: affected = 1
-    Note over A,D: Thay đổi chưa commit
+    Note over A,D: Changes not yet committed
     A->>D: INSERT order_outbox
     D-->>A: affected = 1
     A->>D: COMMIT
-    D-->>A: COMMIT thành công
-    W->>D: Đọc outbox đã commit
+    D-->>A: COMMIT succeeded
+    W->>D: Read committed outbox
     D-->>W: OrderShipped
 ```
 
-**Kết luận:** Số hàng bị ảnh hưởng xác minh thao tác **trong transaction**, còn commit xác nhận kết quả của **nhóm thao tác** theo bảo đảm của hệ lưu trữ.
+**Conclusion:** Affected row count verifies the statement **inside the transaction**, whereas `commit` confirms the **entire group of operations** under the storage engine's durability guarantees.
 
-## 6. Hiểu đúng khi kết quả bằng 0
+## 6. Interpreting zero affected rows properly
 
-`affected == 0` không nêu nguyên nhân. Với câu lệnh:
+`affected == 0` does not state a reason. For this statement:
 
 ```sql
 UPDATE orders
@@ -330,30 +330,30 @@ WHERE id = :order_id
   AND version = :version;
 ```
 
-Có nhiều khả năng:
+Multiple causes exist:
 
-- Không tồn tại đơn mang ID đã cung cấp.
-- Đơn tồn tại nhưng thuộc tenant khác.
-- Đơn đã ở `SHIPPED`, `CANCELLED` hoặc trạng thái khác `PAID`.
-- Đơn vẫn `PAID` nhưng `version` đã tăng do writer khác.
-- Đơn bị xóa/ẩn hoặc không còn thỏa chính sách cập nhật.
-- Với DBMS/driver có cách đếm khác, câu SQL cố gán giá trị cũ có thể báo số ảnh hưởng theo quy ước khác nhau; ở mẫu này version tăng nên khi thực sự cập nhật sẽ có thay đổi.
+- No order has the provided ID.
+- Order exists, but belongs to a different tenant.
+- Order is already `SHIPPED`, `CANCELLED`, or another non-`PAID` status.
+- Order is still `PAID`, but `version` was incremented by another writer.
+- Order was deleted/hidden or fails update policy.
+- Under DBMSs/drivers with different counting modes, assigning an unchanged value can report differently; in this pattern `version` always increments, so an actual match always changes data.
 
-**Đừng kết luận “không tìm thấy ID” chỉ từ count = 0.** Nếu cần phân loại lỗi cho người dùng, hãy xác định hành vi rõ:
+**Never conclude "ID not found" from count = 0 alone.** When classifying errors for users, define clear behavior:
 
-| Trường hợp | Cách xử lý có thể phù hợp |
+| Case | Suitable handling |
 |---|---|
-| Không có hàng hoặc không được quyền xem | Trả một thông điệp chung không làm lộ sự tồn tại của tài nguyên |
-| Version không khớp | HTTP `409 Conflict` hoặc yêu cầu tải lại theo hợp đồng |
-| Trạng thái không cho phép | Lỗi quy tắc nghiệp vụ; nêu trạng thái chỉ khi người gọi có quyền |
-| Yêu cầu đã hoàn tất trước đó | Trả kết quả idempotent **nếu** xác minh đúng cùng command/payload |
-| Không rõ commit trước đó có thành công | Tra cứu bằng command ID và đối soát, không tạo tác động kép |
+| Missing row or unauthorized | Return a generic message that does not leak resource existence |
+| Version mismatch | HTTP `409 Conflict` or prompt reload per contract |
+| State disallows action | Business-rule error; reveal status only if caller is authorized |
+| Request already completed earlier | Return idempotent outcome **only** after verifying matching command/payload |
+| Prior commit outcome unknown | Look up by command ID and reconcile; avoid double effects |
 
-Nếu quyết định đọc lại để giải thích `0`, chú ý dữ liệu có thể tiếp tục thay đổi sau lần đọc. **Phân loại nguyên nhân bằng SELECT sau UPDATE không khôi phục tính nguyên tử của một yêu cầu ghi**. Các invariant vẫn phải được bảo vệ bằng predicate và constraint ở thao tác ghi.
+If you re-read to explain `0`, remember state may continue changing after the read. **Diagnosing via a post-UPDATE SELECT does not restore atomicity to a write**. Invariants must still be enforced by predicates and constraints on the write itself.
 
-### 6.1. Không làm lộ dữ liệu tenant khác
+### 6.1. Never leak another tenant's data
 
-Một antipattern:
+An antipattern:
 
 ```java
 int changed = updateWithinTenant(orderId, tenantId);
@@ -362,18 +362,18 @@ if (changed == 0 && existsGlobally(orderId)) {
 }
 ```
 
-Cách này có thể làm lộ sự tồn tại của đơn hàng bên ngoài phạm vi người dùng. Khi thiết kế API, sự phân biệt giữa “không tồn tại” và “không có quyền” phải theo chính sách bảo mật. Có thể chỉ trả thông báo “không tìm thấy hoặc không được phép”, đồng thời ghi audit kỹ thuật có kiểm soát.
+This reveals order existence outside the caller's scope. In API design, distinguishing "does not exist" from "unauthorized" must obey security policy. Often a unified "not found or not permitted" response is safest, paired with controlled internal audit logging.
 
-## 7. Optimistic locking: row count là tín hiệu phát hiện xung đột
+## 7. Optimistic locking: row count is the conflict-detection signal
 
-Giả sử hai yêu cầu A và B cùng đọc `orders.version = 8`.
+Suppose requests A and B both read `orders.version = 8`.
 
-1. A gửi lệnh cập nhật với `WHERE version = 8`.
-2. B cũng gửi lệnh với `WHERE version = 8`.
-3. A cập nhật thành `version = 9` rồi commit.
-4. B không còn khớp `version = 8` và nhận `affected = 0` (hoặc thất bại transaction theo isolation/cấu hình).
+1. A sends an update with `WHERE version = 8`.
+2. B sends an update with `WHERE version = 8`.
+3. A updates to `version = 9` and commits.
+4. B fails to match `version = 8` and receives `affected = 0` (or fails the transaction depending on isolation/configuration).
 
-Đây là một cách áp dụng **compare-and-swap** tại database:
+This applies **compare-and-swap** in the database:
 
 ```sql
 UPDATE orders
@@ -384,11 +384,11 @@ WHERE id = :order_id
   AND version = :expected_version;
 ```
 
-Ứng dụng chỉ được công bố cập nhật thành công khi row count đúng kỳ vọng và transaction commit. Nếu `0` do version xung đột, không được “sửa nhanh” bằng cách bỏ điều kiện version rồi ghi đè dữ liệu mới.
+The application may declare success only when the row count matches expectation and the transaction commits. If `0` results from a version conflict, never "quick-fix" by dropping the version condition and overwriting newer data.
 
-### 7.1. Row count cần đi cùng việc cập nhật version
+### 7.1. Row count must accompany version updates
 
-Nếu một đường ghi khác làm:
+If another write path executes:
 
 ```sql
 UPDATE orders
@@ -396,17 +396,17 @@ SET delivery_address = :new_address
 WHERE id = :order_id;
 ```
 
-thì nó **không kiểm tra, không tăng version**, làm suy yếu cơ chế optimistic locking. Dù những writer có dùng JPA `@Version`, batch SQL hoặc script vận hành ngoài ORM cũng phải tuân thủ giao thức tương ứng.
+it **neither checks nor increments `version`**, undermining optimistic locking. Every writer—JPA `@Version`, batch SQL, or operational scripts—must adhere to the same versioning protocol.
 
-### 7.2. Giao dịch nhiều hàng cần cách bảo vệ khác
+### 7.2. Multi-row transactions need additional protection
 
-Một lệnh ảnh hưởng đúng một hàng không tự chứng minh invariant trên **nhiều hàng**. Ví dụ hai giao dịch cùng kiểm tra tổng hạn mức, mỗi giao dịch sửa một hàng khác nhau, có thể vi phạm tổng nếu isolation không phù hợp.
+A statement affecting one row does not prove a **multi-row** invariant holds. Two transactions checking a combined limit while each updates a different row can violate the total under weak isolation.
 
-Khi invariant trải nhiều hàng, phải kết hợp constraint, khóa, serialization hoặc thiết kế lại điểm tranh chấp. Kiểm tra row count từng câu lệnh vẫn cần, nhưng **không thay thế isolation/concurrency control**.
+When invariants span multiple rows, combine constraints, locks, serializable isolation, or redesign contention points. Checking each statement's row count remains essential, **but does not replace isolation/concurrency control**.
 
-## 8. Trừ tồn kho: kết hợp predicate và row count
+## 8. Deducting inventory: combining predicates and row counts
 
-Một lỗi phổ biến:
+A common bug:
 
 ```java
 int available = stockDao.readAvailable(sku);
@@ -415,7 +415,7 @@ if (available >= quantity) {
 }
 ```
 
-Hai request có thể cùng đọc số lượng cũ và cùng ghi, gây oversell hoặc lost update. Hãy đưa điều kiện “đủ tồn” vào câu lệnh ghi:
+Two requests can read the same old quantity and both write, causing overselling or lost updates. Put the "sufficient stock" condition into the write statement:
 
 ```sql
 UPDATE stock
@@ -424,7 +424,7 @@ WHERE sku = :sku
   AND available >= :quantity;
 ```
 
-Kiểm tra:
+Verify:
 
 ```java
 int updated = statement.executeUpdate();
@@ -433,20 +433,20 @@ if (updated != 1) {
 }
 ```
 
-Để làm việc đúng, `quantity` phải được validate là số dương, schema nên có `CHECK (available >= 0)` và khóa/điều kiện phải nhắm đúng SKU. Với PostgreSQL `READ COMMITTED`, các `UPDATE` cạnh tranh trên cùng một hàng được phối hợp bằng khóa hàng và việc đánh giá điều kiện tại thời điểm thực thi phù hợp.
+For this to hold, validate `quantity` as positive, enforce `CHECK (available >= 0)` in the schema, and match the right key/scope. Under PostgreSQL `READ COMMITTED`, concurrent `UPDATE`s on the same row coordinate via row locks and re-evaluate predicates at execution time.
 
-Nếu giao dịch còn tạo reservation hoặc đơn hàng, giảm tồn kho và insert reservation phải nằm trong **cùng transaction**. Khi row count = 0, rollback mọi ghi trước đó của use case. Đừng chỉ ghi log rồi tiếp tục tạo reservation.
+If the transaction also creates a reservation or order, inventory deduction and reservation insertion must sit in **the same transaction**. When row count = 0, roll back all prior writes for that use case—never just log and proceed to insert the reservation.
 
-## 9. `INSERT`, UPSERT và hành vi khi có xung đột
+## 9. `INSERT`, UPSERT, and behavior on conflicts
 
-### 9.1. Insert thông thường
+### 9.1. Standard insert
 
 ```sql
 INSERT INTO orders(id, tenant_id, status)
 VALUES (:id, :tenant_id, 'NEW');
 ```
 
-Trong schema có khóa chính `id`, insert một hàng hợp lệ thường báo count = 1; nếu ID trùng, database có thể ném lỗi constraint. Không nên kỳ vọng “chèn trùng thì trả count = 0” với insert thông thường.
+With primary key `id`, a valid single-row insert reports count = 1; on duplicate ID, the database raises a constraint error. Do not expect "duplicate insert returns count = 0" for plain `INSERT`.
 
 ### 9.2. PostgreSQL `ON CONFLICT DO NOTHING`
 
@@ -456,17 +456,17 @@ VALUES (:request_id, :payload_hash)
 ON CONFLICT (request_id) DO NOTHING;
 ```
 
-Trên PostgreSQL, khi câu lệnh bỏ qua chèn do conflict tương ứng, row count thường bằng 0. **0 không tự xác nhận yêu cầu trùng có cùng ý nghĩa nghiệp vụ.** Cần đọc lại dữ liệu theo request ID và so sánh hash/payload, đồng thời xử lý cạnh tranh và kết quả commit không xác định.
+In PostgreSQL, when an insert is skipped due to the target conflict, row count is typically 0. **Zero does not prove the duplicate request shares the same business intent.** Re-read the row by request ID and compare payload hashes, while handling concurrency and uncertain commit outcomes.
 
-Ví dụ trong transaction:
+Example inside a transaction:
 
 ```text
-affected = 1  -> yêu cầu mới được chèn; tiếp tục nghiệp vụ
-affected = 0  -> có thể đã có request_id; đọc/trả kết quả cũ nếu payload khớp
-SQL exception -> rollback, phân loại lỗi
+affected = 1  -> new request inserted; continue business logic
+affected = 0  -> request_id may already exist; read/return old result if payload matches
+SQL exception -> roll back, classify failure
 ```
 
-Nếu upsert được thiết kế để idempotent, row count giúp phân biệt **nhánh mới** với nhánh **bỏ qua**, nhưng không thay thế một bảng lưu kết quả hoặc khóa giao dịch khi client retry.
+When designing an idempotent insert, row count distinguishes **new branch** from **skipped branch**, yet does not replace a stored-result table or transaction locking for retries.
 
 ### 9.3. `ON CONFLICT DO UPDATE`
 
@@ -477,13 +477,13 @@ ON CONFLICT (counter_key)
 DO UPDATE SET value = counters.value + 1;
 ```
 
-Trong PostgreSQL, câu lệnh có thể báo hàng được insert hoặc update, nhưng count không tự cho biết đó là **insert mới** hay **update hàng cũ**. Nếu nghiệp vụ cần biết trạng thái/hàng cụ thể, cân nhắc `RETURNING` và một thiết kế rõ ràng.
+PostgreSQL reports rows inserted or updated, yet the count alone does not tell you whether it took the **insert** or **update** branch. If business logic must distinguish them or inspect values, consider `RETURNING` and an explicit design.
 
-Cú pháp upsert ở các DBMS khác có quy tắc count khác nhau; đặc biệt không mang nguyên suy luận PostgreSQL sang MySQL `ON DUPLICATE KEY UPDATE` hoặc `REPLACE` mà chưa kiểm tra tài liệu của engine/driver.
+Upsert syntax in other DBMSs follows different counting rules; never copy PostgreSQL assumptions directly to MySQL's `ON DUPLICATE KEY UPDATE` or `REPLACE` without checking engine and driver documentation.
 
-## 10. `DELETE` và số hàng bị ảnh hưởng
+## 10. `DELETE` and affected row counts
 
-Xóa một dòng thuộc đúng đơn:
+Deleting a specific line item belonging to an order:
 
 ```sql
 DELETE FROM order_lines
@@ -491,25 +491,25 @@ WHERE id = :line_id
   AND order_id = :order_id;
 ```
 
-- `1`: trực tiếp xóa một hàng khớp.
-- `0`: không có hàng thỏa cả hai điều kiện.
-- `>1`: trái với kỳ vọng nếu `id` thực sự là khóa duy nhất và query chỉ nhắm bảng này.
+- `1`: directly deleted one matching row.
+- `0`: no row matched both conditions.
+- `>1`: violates expectations if `id` is truly unique and the query targets only this table.
 
-Với một API xóa idempotent, có thể quyết định **0 hàng là thành công về mặt trạng thái cuối**: “tài nguyên không còn tồn tại trong phạm vi bạn được phép quản lý”. Nhưng đó là **hợp đồng API** và yêu cầu bảo mật, không phải ý nghĩa tự thân của row count. Nếu hành động xóa có side effect như hoàn tồn kho, phải đảm bảo không làm lặp side effect khi gọi lại.
+In an idempotent delete API, you may decide **0 rows still means target-state success**: "the resource no longer exists within your authorized scope." That is an **API and security contract**, not an inherent meaning of row count. If deletion triggers side effects like restocking inventory, guard against repeating side effects on retries.
 
-### 10.1. Xóa cha có `ON DELETE CASCADE`
+### 10.1. Deleting a parent with `ON DELETE CASCADE`
 
-Giả sử xóa một đơn có năm dòng hàng:
+Suppose an order has five line items:
 
 ```sql
 DELETE FROM orders WHERE id = :order_id;
 ```
 
-Database có thể trực tiếp xóa **1 hàng orders** và gián tiếp xóa **5 hàng order_lines** do FK `ON DELETE CASCADE`. **Không được mặc định update count là 6.** PostgreSQL báo số hàng bị xóa trực tiếp bởi câu `DELETE`, không phải tổng tất cả hàng bị cascade/trigger xử lý.
+The database directly deletes **1 `orders` row** and indirectly deletes **5 `order_lines` rows** via FK `ON DELETE CASCADE`. **Never assume the update count is 6.** PostgreSQL reports only rows directly deleted by `DELETE`, not cascaded or trigger-affected rows.
 
-Nếu cần audit số dòng con được xóa, thiết kế quy trình đếm/ghi nhận hoặc dùng cơ chế phù hợp, đặt trong transaction với điều kiện và isolation thích hợp. Lệnh `DELETE` trên bảng cha không bảo đảm xóa cache, file, search index hoặc backup ở các hệ khác.
+If you need to audit how many child rows were removed, count/record them explicitly within a properly isolated transaction. Deleting from the parent table also does not clear caches, files, search indexes, or backups in external systems.
 
-### 10.2. Soft delete không phải hard delete
+### 10.2. Soft delete is not hard delete
 
 ```sql
 UPDATE orders
@@ -517,11 +517,11 @@ SET deleted_at = now()
 WHERE id = :order_id AND deleted_at IS NULL;
 ```
 
-Đây là một `UPDATE`: count = 1 thể hiện một hàng được đánh dấu, **không phải hàng đã biến mất khỏi database**. Những bản ghi con và bản sao vẫn cần chính sách truy vấn, quyền truy cập và retention riêng.
+This is an `UPDATE`: count = 1 shows one row was marked, **not that it vanished from the database**. Child records and copies still require query filters, access checks, and retention policies.
 
-## 11. Bulk update: nhiều hàng là bình thường nhưng phải có giới hạn
+## 11. Bulk updates: multiple rows are normal, yet limits are mandatory
 
-Trong job dọn dẹp hoặc chuyển trạng thái theo lô:
+In cleanup or batch state-transition jobs:
 
 ```sql
 UPDATE sessions
@@ -530,23 +530,23 @@ WHERE state = 'ACTIVE'
   AND expires_at < :cutoff;
 ```
 
-Row count có thể là 0, 12 hoặc 20.000 tùy dữ liệu. Với loại thao tác này, việc ép `affected == 1` là sai.
+Row count might be 0, 12, or 20,000 depending on data. Asserting `affected == 1` here is wrong.
 
-Cần định nghĩa:
+Define explicitly:
 
-- Tập dữ liệu được phép thao tác theo `tenant_id`, thời hạn, trạng thái hoặc batch ID.
-- **Số hàng tối đa** trong một transaction nếu cần giới hạn tải.
-- Nếu phải xử lý chính xác **N ID** thì khi nào chấp nhận một ID đã được xử lý trước đó?
-- Tỷ lệ hàng thành công, thất bại, bị bỏ qua và cần retry.
-- Hành vi nếu số hàng đột biến vượt ngưỡng dự kiến.
+- Allowed dataset scope by `tenant_id`, deadline, status, or batch ID.
+- **Maximum rows** per transaction when load must be capped.
+- If processing an exact list of **N IDs**, when is an already-processed ID acceptable?
+- Success, failure, skipped, and retryable rates.
+- Behavior if affected counts unexpectedly exceed safety thresholds.
 
-Ví dụ, trong chức năng admin xóa một tập 100 đơn, nếu row count = 70 thì không thể chỉ trả “đã xóa 100”. Nhưng cũng không thể kết luận lỗi từ con số 70 mà không biết 30 đơn kia đã bị xóa, thuộc tenant khác, bị legal hold hay trạng thái không cho phép.
+For example, in an admin bulk-delete of 100 orders, receiving count = 70 means you cannot report "deleted 100." Yet 70 alone does not prove an error either until you account for whether the other 30 were already deleted, in another tenant, under legal hold, or in a disallowed status.
 
-**Không dùng `SELECT COUNT(*)` trước rồi tin rằng dữ liệu không đổi khi `UPDATE/DELETE` chạy sau đó.** Hai câu lệnh có thể quan sát các tập hàng khác nhau khi có writer khác, trừ khi ranh giới transaction/isolation hoặc khóa được thiết kế để bảo vệ điều kiện đó.
+**Never run `SELECT COUNT(*)` beforehand and trust data remains unchanged for the subsequent `UPDATE/DELETE`.** Concurrent writers can alter matching sets unless transaction boundaries, isolation, or locks protect the condition.
 
-### 11.1. Đặt giới hạn batch thay vì xóa không giới hạn
+### 11.1. Bound batch sizes instead of unbounded deletes
 
-Với PostgreSQL, có thể chọn tập ID theo thứ tự, khóa và xử lý theo lô:
+In PostgreSQL, select a bounded ordered set of IDs, lock them, and update by batch:
 
 ```sql
 WITH candidates AS (
@@ -564,11 +564,11 @@ WHERE s.id = c.id
 RETURNING s.id;
 ```
 
-Câu lệnh trả ID của các hàng được cập nhật, cho phép ghi nhận công việc đã xử lý. Mẫu này có thể chạy nhiều lần, nhưng cần kiểm soát starvation, retry và backlog; `SKIP LOCKED` không bảo đảm thứ tự toàn cục.
+This returns IDs of updated rows so processed work can be recorded. The pattern repeats safely across runs, though starvation, retries, and backlog require monitoring; `SKIP LOCKED` does not guarantee strict global order.
 
-## 12. `RETURNING`: xác minh bản ghi và giá trị sau cập nhật
+## 12. `RETURNING`: verifying the record and post-update values
 
-Đôi khi chỉ một con số là chưa đủ. PostgreSQL hỗ trợ `RETURNING` để trả những hàng do DML chèn, sửa hoặc xóa:
+Sometimes a single integer is not enough. PostgreSQL supports `RETURNING` to emit rows inserted, updated, or deleted by DML:
 
 ```sql
 UPDATE orders
@@ -582,13 +582,13 @@ WHERE id = :order_id
 RETURNING id, status, version, updated_at;
 ```
 
-Nếu kết quả trả về:
+Outcomes:
 
-- **1 hàng:** Có dữ liệu trực tiếp từ thao tác cập nhật, gồm version mới.
-- **0 hàng:** Không có hàng nào thỏa toàn bộ điều kiện.
-- **Nhiều hàng:** Nếu schema/query kỳ vọng 1 thì phải xem là lỗi logic nghiêm trọng.
+- **1 row:** direct post-update row values, including the new version.
+- **0 rows:** no row satisfied all conditions.
+- **Multiple rows:** if schema/query expected 1, treat as a critical logic error.
 
-Trong JDBC với PostgreSQL, một lệnh DML có `RETURNING` sinh result set, nên dùng `executeQuery()` hoặc API tương ứng thay vì mặc định `executeUpdate()`:
+In PostgreSQL JDBC, DML with `RETURNING` produces a result set, so use `executeQuery()` or equivalent instead of `executeUpdate()`:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement("""
@@ -615,19 +615,19 @@ try (PreparedStatement ps = connection.prepareStatement("""
                 "Unexpected multiple updated rows");
         }
 
-        // newVersion là giá trị từ UPDATE trong transaction.
-        // Chưa được coi là durable cho đến khi commit thành công.
+        // newVersion comes from the UPDATE inside the open transaction.
+        // It is not durable until commit succeeds.
     }
 }
 ```
 
-`RETURNING` đặc biệt hữu ích khi database tính timestamp, version hoặc generated columns. Nhưng giá trị được trả về vẫn thuộc **transaction đang mở**: lỗi ở bước sau vẫn có thể rollback.
+`RETURNING` is especially useful when the database computes timestamps, versions, or generated columns. Yet returned values still belong to **the open transaction**: later errors can still roll everything back.
 
-Một số DBMS có cú pháp khác (ví dụ `OUTPUT`) hoặc khả năng returning khác; đây không phải cú pháp SQL di động cho mọi hệ quản trị.
+Other DBMSs use different syntax (such as `OUTPUT`) or have different returning capabilities; `RETURNING` is not universally portable SQL.
 
-## 13. JDBC batch: không thể luôn kiểm tra `count == 1`
+## 13. JDBC batching: you cannot always assert `count == 1`
 
-Với `PreparedStatement.addBatch()` và `executeBatch()`:
+With `PreparedStatement.addBatch()` and `executeBatch()`:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement("""
@@ -645,43 +645,43 @@ try (PreparedStatement ps = connection.prepareStatement("""
 
     for (int count : counts) {
         if (count == java.sql.Statement.SUCCESS_NO_INFO) {
-            // Driver báo lệnh thành công nhưng không biết row count.
+            // Driver reports command succeeded but row count is unknown.
         } else if (count == java.sql.Statement.EXECUTE_FAILED) {
-            // Phần tử này thất bại khi driver cho phép tiếp tục batch.
+            // This element failed when the driver continues past batch errors.
         } else if (count == 0) {
-            // Không khớp hàng nào theo ngữ nghĩa lệnh/driver.
+            // No row matched per statement/driver semantics.
         } else if (count == 1) {
-            // Một hàng được báo là cập nhật.
+            // One row reported updated.
         } else {
-            // Count ngoài hợp đồng của UPDATE theo ID.
+            // Count outside contract for an ID-based UPDATE.
         }
     }
 }
 ```
 
-Theo JDBC:
+Per JDBC:
 
-- Giá trị **không âm** thường là update count của phần tử tương ứng.
-- `Statement.SUCCESS_NO_INFO` (thường `-2`) nghĩa là lệnh thành công nhưng driver không cung cấp số hàng.
-- `Statement.EXECUTE_FAILED` (thường `-3`) có thể xuất hiện khi driver tiếp tục xử lý batch sau một phần tử thất bại.
-- `BatchUpdateException` có thể chứa các update count đã biết để phục vụ phân tích; cách driver dừng/tiếp tục khác nhau.
-- `executeLargeBatch()` trả `long[]` khi cần khả năng đếm số lượng lớn và driver hỗ trợ.
+- **Non-negative** values give the update count for the corresponding batch element.
+- `Statement.SUCCESS_NO_INFO` (typically `-2`) means the command succeeded without a known row count.
+- `Statement.EXECUTE_FAILED` (typically `-3`) can appear when a driver continues batch execution after an element failure.
+- `BatchUpdateException` may hold partial update counts for analysis; stop-vs-continue behavior varies by driver.
+- `executeLargeBatch()` returns `long[]` when large counts are possible and driver-supported.
 
-**Không xem `SUCCESS_NO_INFO` là “0 hàng”.** Nếu nghiệp vụ bắt buộc xác minh chính xác mỗi ID ảnh hưởng đúng một hàng, phải cân nhắc dùng DML với `RETURNING`, chia lô nhỏ có xác minh hoặc thay đổi cách ghi phù hợp.
+**Never treat `SUCCESS_NO_INFO` as "0 rows."** If business logic strictly requires verifying that each ID affected exactly one row, consider DML with `RETURNING`, smaller verified chunks, or an alternative write mechanism.
 
-### 13.1. Giao dịch cho batch
+### 13.1. Transactions for batches
 
-Nếu use case yêu cầu **toàn bộ batch hoặc không có gì**, hãy chạy với `autoCommit=false`, kiểm tra các kết quả trước `commit()` và rollback nếu bất kỳ phần tử nào không thỏa hợp đồng.
+If the use case requires **all-or-nothing**, run with `autoCommit=false`, verify all outcomes before `commit()`, and roll back if any element violates the contract.
 
-Nếu mục tiêu là **xử lý từng bản ghi độc lập** và chấp nhận một phần thành công, hãy thiết kế transaction theo từng hàng hoặc từng nhóm, lưu trạng thái và lỗi của mỗi bản ghi. Đừng ngẫu nhiên để auto-commit khiến một phần batch thành công rồi báo “batch đã thất bại hoàn toàn”.
+If the goal is **independent per-record processing** allowing partial success, size transactions per row or small group and persist status and errors per record. Never accidentally leave auto-commit on, commit half a batch, and report "entire batch failed."
 
-Khi xử lý `BatchUpdateException`, không được suy ra các lệnh chưa có count chắc chắn chưa thực hiện. Cần đánh giá khả năng driver, kết quả transaction và có cơ chế retry/idempotency. Nếu `commit` timeout, tình trạng commit của cả lô cũng có thể chưa rõ.
+When catching `BatchUpdateException`, never assume elements without counts did not execute. Understand driver behavior, transaction state, and apply retries/idempotency. If `commit` times out, the entire batch's commit status may be unknown.
 
-## 14. Spring JDBC và Spring Data JPA
+## 14. Spring JDBC and Spring Data JPA
 
 ### 14.1. Spring `JdbcTemplate.update()`
 
-Ví dụ Spring JDBC:
+Spring JDBC example:
 
 ```java
 int affected = jdbcTemplate.update("""
@@ -697,11 +697,11 @@ if (affected != 1) {
 }
 ```
 
-`JdbcTemplate.update()` trả một `int` là số hàng bị ảnh hưởng theo driver. Nó không tự biết `1` có hợp lệ với nghiệp vụ hay không. Với nhiều lệnh ghi cần cùng commit, đặt chúng trong một transaction Spring phù hợp.
+`JdbcTemplate.update()` returns the driver-reported `int` count. It cannot tell whether `1` is valid for your domain. Group multiple dependent writes in an appropriate Spring transaction.
 
-### 14.2. Bulk JPQL và `executeUpdate()`
+### 14.2. Bulk JPQL and `executeUpdate()`
 
-Với JPA:
+With JPA:
 
 ```java
 int affected = entityManager.createQuery("""
@@ -721,19 +721,19 @@ int affected = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-`executeUpdate()` của JPA trả số entity bị ảnh hưởng theo ngữ nghĩa bulk query của provider/JPA; không nên suy ra luôn bằng tổng số row vật lý nếu inheritance mapping tạo nhiều thao tác SQL.
+JPA's `executeUpdate()` returns the number of entities updated under provider/JPA bulk semantics; do not equate it automatically with physical SQL row counts if inheritance mappings emit multiple statements.
 
-**Lưu ý quan trọng về bulk update:**
+**Key warnings about bulk updates:**
 
-- Bulk JPQL đi trực tiếp tới database, **không cập nhật trạng thái các entity managed** đang nằm trong persistence context.
-- Nó thường **bỏ qua dirty checking và lifecycle callbacks** của entity cho từng hàng.
-- Bulk update **không tự áp dụng optimistic version check/increment** theo cách ORM cập nhật từng entity. Mã phải khai báo rõ điều kiện và cập nhật version nếu cần.
-- Sau bulk update có thể cần `clear()`, `refresh()` hoặc dùng một context mới trước khi đọc tiếp, nhưng không tùy tiện clear khi còn thay đổi chưa flush.
-- Row count của bulk update không chứng minh transaction đã commit thành công.
+- Bulk JPQL hits the database directly and **does not update managed entities** already in the persistence context.
+- It generally **bypasses per-entity dirty checking and lifecycle callbacks**.
+- Bulk updates **do not automatically apply optimistic version checks/increments** like managed-entity updates. Code must declare version predicates and increments explicitly.
+- After a bulk update, `clear()`, `refresh()`, or a fresh context may be required before further reads—never `clear()` carelessly while unflushed changes remain.
+- A bulk update's row count does not prove the transaction committed.
 
 ### 14.3. Spring Data repository `@Modifying`
 
-Một repository có thể khai báo:
+A repository may declare:
 
 ```java
 @Modifying
@@ -755,18 +755,18 @@ int updateStatusIfVersionMatches(
 );
 ```
 
-Đây là mảnh khai báo Spring Data JPA, giả định đã có entity, imports, mapping và transaction manager phù hợp. Service gọi repository phải kiểm tra giá trị trả về và bảo vệ ranh giới transaction. Một repository trả `void` sẽ bỏ mất tín hiệu mà use case có thể cần.
+This is a Spring Data JPA fragment assuming entity, imports, mappings, and transaction manager exist. The calling service must inspect the returned `int` and manage transaction boundaries. Returning `void` discards a crucial signal.
 
-Với JPA `@Version` trong cập nhật entity managed, provider thường phát hiện optimistic lock và ném ngoại lệ khi xung đột, thay vì yêu cầu ứng dụng tự xem `int`. Cả hai cách cần được xử lý đúng, không trộn tùy tiện bulk update với entity managed cùng context mà bỏ qua các nguy cơ stale state.
+With JPA `@Version` on managed entities, the provider detects optimistic-lock conflicts and throws an exception rather than making the app check an `int`. Handle whichever approach you use cleanly, and avoid mixing bulk updates with managed entities in the same context without managing stale state.
 
-## 15. Kiểm tra count trong transaction nhiều bước
+## 15. Checking counts in multi-step transactions
 
-Hãy xét việc chuyển tiền giữa hai ví ở cùng database. Một transaction có thể cần:
+Consider transferring funds between two wallets in the same database. A transaction may need to:
 
-1. Tạo bản ghi transfer theo khóa yêu cầu duy nhất.
-2. Trừ ví nguồn **nếu đủ số dư**.
-3. Cộng ví đích **nếu tồn tại và hợp lệ**.
-4. Ghi bút toán/cân đối theo mô hình sổ cái.
+1. Create a transfer record under a unique request key.
+2. Debit the source wallet **if balance suffices**.
+3. Credit the destination wallet **if it exists and is eligible**.
+4. Record ledger/balancing entries.
 5. Commit.
 
 ```sql
@@ -776,41 +776,41 @@ UPDATE wallets
 SET balance_minor = balance_minor - :amount
 WHERE id = :source_id
   AND balance_minor >= :amount;
--- Kỳ vọng 1. Nếu 0: ROLLBACK.
+-- Expect 1. If 0: ROLLBACK.
 
 UPDATE wallets
 SET balance_minor = balance_minor + :amount
 WHERE id = :destination_id;
--- Kỳ vọng 1. Nếu 0: ROLLBACK.
+-- Expect 1. If 0: ROLLBACK.
 
--- Ghi ledger/transfer với unique key và invariant thích hợp.
--- Chỉ COMMIT khi tất cả bước đã được kiểm tra.
+-- Insert ledger/transfer with unique keys and invariants.
+-- COMMIT only after all steps are verified.
 
 COMMIT;
 ```
 
-Đây là phác thảo minh họa, chưa phải xử lý thanh toán production: cần kiểm tra amount dương, đồng tiền, idempotency, quyền sở hữu, khóa theo thứ tự nhất quán và các ràng buộc ledger. Nếu ví nguồn trừ thành công (count 1) nhưng ví đích không tồn tại (count 0), **không được commit khoản trừ**.
+This is an illustrative sketch, not production payment logic: positive amounts, currency matching, idempotency, ownership, consistent lock ordering, and ledger constraints are all required. If debit succeeds (count 1) while destination is missing (count 0), **never commit the debit**.
 
-Một lỗi nguy hiểm:
+A dangerous bug:
 
 ```java
 debitSource();                  // Count = 1
 creditDestination();            // Count = 0
-connection.commit();            // Vẫn commit!
+connection.commit();            // Commits anyway!
 ```
 
-Nếu không kiểm tra count bước hai, transaction có thể commit dữ liệu không thỏa invariant, dù về mặt ACID nó vẫn nguyên tử theo nhóm lệnh đã thực thi. **Atomicity không bảo đảm SQL đúng nghiệp vụ.**
+Without checking the second step's count, the transaction commits data violating invariants even though it was technically ACID-atomic over the statements executed. **Atomicity does not guarantee business correctness.**
 
-### 15.1. Cần tránh hai kiểu “thành công giả”
+### 15.1. Avoid two kinds of "false success"
 
-- **Thành công giả theo câu lệnh:** Không gặp SQLException nhưng row count = 0.
-- **Thành công giả theo transaction:** Mọi câu lệnh báo số hàng phù hợp, nhưng bước sau thất bại hoặc commit không được xác nhận.
+- **Statement-level false success:** No `SQLException`, yet row count = 0.
+- **Transaction-level false success:** Every individual statement reports expected counts, yet a later step fails or commit confirmation is lost.
 
-Vì vậy tiêu chuẩn công bố kết quả phải có cả **điều kiện trên từng thao tác** và **kết quả hoàn tất transaction**.
+Therefore, success criteria must combine **per-operation verification** and **transaction completion**.
 
-## 16. Đặt điều kiện trong SQL, không chỉ kiểm tra trước ở Java
+## 16. Put conditions in SQL, not only pre-checks in Java
 
-Đọc trước rồi cập nhật:
+Read-then-update:
 
 ```java
 Order order = repository.load(orderId);
@@ -819,7 +819,7 @@ if (order.getStatus().equals("PAID")) {
 }
 ```
 
-Nếu giao dịch khác chuyển trạng thái giữa lần đọc và lần ghi, lệnh sau có thể ghi đè một thay đổi mới. Đưa predicate vào thao tác ghi:
+If another transaction changes the status between read and write, the second statement overwrites newer state. Put the predicate into the write:
 
 ```sql
 UPDATE orders
@@ -828,13 +828,13 @@ WHERE id = :id
   AND status = 'PAID';
 ```
 
-Sau đó kiểm tra row count. Nếu có khả năng hai kiểu cập nhật cùng thấy `PAID` nhưng cần phân biệt ai thắng, thêm `version` hoặc điều kiện thích hợp.
+Then check row count. If two different updates could both see `PAID` and need tie-breaking, add `version` or appropriate conditions.
 
-Với điều kiện trải nhiều hàng, câu SQL đơn giản có thể chưa bảo vệ đủ; cần phân tích isolation, khóa, constraint và cách tổ chức dữ liệu.
+For invariants spanning multiple rows, simple single-table predicates are insufficient; analyze isolation, locks, constraints, and data layout.
 
-### 16.1. Count không thay thế kiểm tra đầu vào
+### 16.1. Counts do not replace input validation
 
-Với câu:
+For:
 
 ```sql
 UPDATE stock
@@ -842,115 +842,115 @@ SET available = available - :quantity
 WHERE sku = :sku AND available >= :quantity;
 ```
 
-Nếu `quantity = -5`, predicate có thể luôn đúng với số tồn không âm và lệnh sẽ **tăng** tồn kho thay vì trừ. Row count = 1 vẫn không chứng minh thao tác “giữ 5 sản phẩm” hợp lệ. Java và schema cần validation `quantity > 0`, cùng quy tắc điều chỉnh số lượng riêng nếu hỗ trợ hoàn kho.
+If `quantity = -5`, the predicate evaluates true on any non-negative stock and the statement **adds** stock instead of deducting. Row count = 1 still does not mean "reserved 5 items." Validate `quantity > 0` in Java and schema, with separate adjustment flows for restocking.
 
-## 17. Số hàng trả về, trigger và tác động phụ
+## 17. Returned row counts, triggers, and side effects
 
-Khi câu SQL chạy, database có thể thực hiện thêm công việc:
+When SQL runs, the database may do extra work:
 
-- FK `ON DELETE CASCADE` xóa bản ghi con.
-- Trigger cập nhật bảng audit hoặc tính toán dữ liệu dẫn xuất.
-- Generated columns được cập nhật theo công thức.
-- Một stored procedure gọi nhiều DML.
-- Quy tắc đặc thù của view hoặc DBMS can thiệp vào câu lệnh.
+- `ON DELETE CASCADE` FKs delete child rows.
+- Triggers write audit tables or derived columns.
+- Generated columns recompute from expressions.
+- Stored procedures run multiple DML statements.
+- Views or engine-specific rules intercept statements.
 
-**Update count thường chỉ mô tả kết quả trực tiếp của câu lệnh theo ngữ nghĩa DBMS**, không phải tổng tất cả side effect. Đừng dùng một giá trị `int` để suy ra “đã xóa tổng cộng N bản ghi trong hệ thống”.
+**Update count usually describes only the direct statement result per DBMS semantics**, not the sum of all side effects. Never read an `int` and report "deleted N total records across the system."
 
-Nếu cần audit hoặc đối soát tác động nhiều bảng:
+When auditing or reconciling multi-table effects:
 
-- Thiết kế thao tác ghi có transaction rõ ràng.
-- Dùng bảng audit/outbox với ràng buộc và row count riêng.
-- Dùng `RETURNING` khi cần danh sách ID tác động trực tiếp.
-- Tính hoặc kiểm chứng số bản ghi dẫn xuất theo quy tắc được xác định.
-- Đối với cache, search và broker, dùng event có thể retry; không giả định update count bao trùm chúng.
+- Design explicit transaction boundaries.
+- Use audit/outbox tables with their own constraints and row counts.
+- Use `RETURNING` when you need the exact directly affected IDs.
+- Compute or verify derived counts under defined rules.
+- For caches, search, and brokers, use retryable events; never assume update counts cover them.
 
-## 18. Lỗi, timeout và retry: có count rồi vẫn phải thận trọng
+## 18. Errors, timeouts, and retries: stay cautious even after reading counts
 
-### 18.1. Lỗi trước commit
+### 18.1. Failure before commit
 
-Nếu câu lệnh `UPDATE` báo `affected = 1`, nhưng một câu `INSERT` sau đó vi phạm `UNIQUE`, transaction có thể phải rollback. Không trả thành công hoặc phát một side effect không hoàn tác được dựa trên count của câu đầu tiên.
+If `UPDATE` reports `affected = 1`, yet a subsequent `INSERT` violates `UNIQUE`, the transaction must roll back. Never return success or trigger irreversible side effects based on the first statement's count.
 
-### 18.2. Không nhận được phản hồi commit
+### 18.2. Lost commit acknowledgment
 
-Nếu Java gọi `connection.commit()` và mất kết nối trước khi nhận xác nhận, có hai khả năng: database đã commit hoặc chưa. Số hàng đã được báo thành công ở những lệnh trước **không giải quyết được sự bất định này**.
+If Java calls `connection.commit()` and loses connectivity before receiving confirmation, two outcomes are possible: committed or not committed. Earlier statement row counts **do not resolve this ambiguity**.
 
-Với nghiệp vụ không được lặp như thanh toán, giữ hàng hoặc chuyển tiền:
+For non-repeatable operations like payments, stock holds, or transfers:
 
-- Dùng **request/command ID ổn định**.
-- Lưu khóa và kết quả nghiệp vụ trong cùng transaction khi phù hợp.
-- Khi retry, kiểm tra đã có kết quả tương ứng và xác minh payload giống nhau.
-- Có cơ chế đối soát trạng thái tại nguồn dữ liệu có thẩm quyền.
-- Không gửi tác động ngoài database trước commit mà chưa có chiến lược bù trừ.
+- Use a **stable request/command ID**.
+- Persist key and business outcome in the same transaction where appropriate.
+- On retry, inspect existing outcomes and verify matching payloads.
+- Reconcile state against the authoritative store.
+- Avoid emitting external side effects before commit without a compensation strategy.
 
-### 18.3. Deadlock và serialization failure
+### 18.3. Deadlocks and serialization failures
 
-Nếu DBMS hủy một transaction vì deadlock hoặc serialization failure, có thể retry **toàn bộ** transaction theo quy tắc giới hạn và backoff, đọc lại dữ liệu theo mỗi lần thử. Không chỉ lặp câu `UPDATE` riêng rồi bỏ qua bước validation và invariant.
+If the DBMS aborts a transaction due to deadlock or serialization failure, you may retry **the entire transaction** under bounded retries and backoff, re-reading fresh data each attempt. Never merely re-run an isolated `UPDATE` while skipping validation and invariants.
 
-### 18.4. Bảo đảm đúng thứ tự xử lý
+### 18.4. Ensuring proper processing order
 
-Hai sự kiện `OrderShipped` và `OrderCancelled` có thể đến lệch thứ tự ở hệ thống phụ thuộc. Count trong nguồn DB không ngăn read model ghi dữ liệu cũ đè dữ liệu mới. Event nên mang version hoặc cơ chế thứ tự tương đương để consumer xử lý idempotent theo nguyên tắc đã chọn.
+Two events `OrderShipped` and `OrderCancelled` can arrive out of order at downstream consumers. Source DB counts do not stop a read model from overwriting newer state with an older event. Events should carry versions or ordering keys so consumers apply updates idempotently per design.
 
-## 19. Quan trắc: đếm các thao tác khác với đếm lỗi
+## 19. Observability: counting operations vs. counting failures
 
-Row count có thể là một metric hữu ích:
+Row counts make useful metrics:
 
-| Metric gợi ý | Ý nghĩa | Điều bất thường |
+| Suggested metric | Meaning | Anomaly |
 |---|---|---|
-| `order_status_update_rows` | Số hàng thực sự được báo cập nhật | Một lệnh theo ID báo >1 |
-| `optimistic_conflicts_total` | Số yêu cầu có row count 0 do xung đột đã được xác định | Tăng mạnh ở giờ cao điểm |
-| `stock_reservation_rejected_total` | Số yêu cầu trừ kho không thỏa điều kiện | Bất thường về tồn kho/nhu cầu |
-| `purge_rows_per_batch` | Số hàng xử lý theo từng batch | Tụt về 0 trong khi backlog tăng |
-| `bulk_update_over_expected_total` | Số lần count vượt ngưỡng an toàn | Nguy cơ query thiếu điều kiện |
-| `db_commit_outcome_unknown_total` | Số lần không xác định kết quả commit | Lỗi mạng/driver cần đối soát |
-| `outbox_backlog` | Số event chưa được đồng bộ | Read model có thể chậm |
+| `order_status_update_rows` | Rows actually reported updated | An ID-based command reporting >1 |
+| `optimistic_conflicts_total` | Requests with row count 0 caused by confirmed conflicts | Spikes during peak traffic |
+| `stock_reservation_rejected_total` | Stock deductions failing conditions | Inventory/demand anomalies |
+| `purge_rows_per_batch` | Rows processed per batch | Drops to 0 while backlog grows |
+| `bulk_update_over_expected_total` | Counts exceeding safety thresholds | Risk of under-constrained query |
+| `db_commit_outcome_unknown_total` | Unknown commit outcomes | Network/driver issues needing reconciliation |
+| `outbox_backlog` | Unpublished events | Read models may fall behind |
 
-Đừng gắn ID đơn, email hoặc dữ liệu cá nhân làm nhãn metric có cardinality lớn. Thường chỉ cần operation, status/result, tenant class hoặc nhóm tài nguyên có kiểm soát, kèm trace ID trong log kỹ thuật được phân quyền.
+Never put order IDs, emails, or personal data into high-cardinality metric labels. Stick to operation, status/result, tenant tier, or bounded resource groups, keeping trace IDs in access-controlled technical logs.
 
-Các chỉ số cần phân biệt: **câu lệnh thực thi**, **hàng bị ảnh hưởng**, **transaction commit thành công**, **yêu cầu nghiệp vụ hoàn tất** và **side effect downstream được xác nhận**. Chúng không phải cùng một số.
+Distinguish metrics for: **statements executed**, **rows affected**, **transactions committed**, **business requests completed**, and **downstream side effects confirmed**. They are not the same number.
 
-## 20. Kiểm thử row count và tính đúng đắn
+## 20. Testing row counts and correctness
 
-Một bộ kiểm thử nên có cả đường thành công, không khớp, nhiều writer và rollback:
+A test suite should verify happy paths, zero matches, concurrent writers, and rollbacks:
 
-| Tình huống | Thiết lập | Kết quả mong đợi |
+| Scenario | Setup | Expected result |
 |---|---|---|
-| Cập nhật đúng đơn | `id` hợp lệ, status `PAID`, version đúng | Count 1, version tăng sau commit |
-| Sai version | Dùng version cũ | Count 0 hoặc xung đột phù hợp |
-| Sai trạng thái | Đơn `CANCELLED` | Count 0, không phát event `Shipped` |
-| Sai tenant | ID thuộc tenant khác | Count 0, không lộ trạng thái tài nguyên |
-| Đơn không tồn tại | ID chưa từng có | Count 0, hành vi API rõ ràng |
-| Hai writer đồng thời | Cùng `version` | Tối đa một cập nhật thành công theo giao thức |
-| Outbox insert thất bại | `UPDATE` count 1 rồi gây lỗi outbox | Transaction rollback cả đơn và outbox |
-| Trừ kho vượt tồn | Kho còn 1, yêu cầu 2 | Count 0, không tạo reservation |
-| Xóa bằng FK cascade | Một cha có nhiều con | Count trực tiếp không mặc định bao gồm số con |
-| UPSERT trùng request ID | Gửi hai lần cùng khóa | Không có tác động nghiệp vụ kép |
-| Batch có hàng không khớp | Một phần tử là ID sai | Hợp đồng batch quyết định rollback hay partial success |
-| Commit timeout | Cắt kết nối tại ranh giới commit | Không retry bằng lệnh mới một cách mù quáng; có đối soát |
+| Valid order update | Valid `id`, status `PAID`, matching version | Count 1, version incremented after commit |
+| Stale version | Pass older version | Count 0 or appropriate conflict |
+| Wrong state | Order `CANCELLED` | Count 0, no `Shipped` event emitted |
+| Wrong tenant | ID belongs to another tenant | Count 0, no resource leakage |
+| Nonexistent order | Unused ID | Count 0, clear API behavior |
+| Two concurrent writers | Same `version` | At most one succeeds per protocol |
+| Outbox insert fails | `UPDATE` count 1 then outbox error | Transaction rolls back both order and outbox |
+| Deduct more than stock | Stock 1, request 2 | Count 0, no reservation created |
+| Delete via FK cascade | One parent with many children | Direct count does not automatically include children |
+| Duplicate UPSERT request ID | Send same key twice | No duplicate business effect |
+| Batch with unmatched row | One element has wrong ID | Batch contract determines rollback vs partial success |
+| Commit timeout | Sever connection at commit boundary | Do not blindly retry with new command; reconcile |
 
-### 20.1. Mẫu test tích hợp cho optimistic version
+### 20.1. Integration test sample for optimistic versioning
 
 ```java
 @Test
 void staleVersionMustNotShipOrder() {
     UUID orderId = fixtures.createPaidOrderAtVersion(3);
 
-    // Lần đầu thành công và transaction đã commit.
+    // First call succeeds and transaction commits.
     shipmentService.markShipped(tenantId, orderId, 3);
 
-    // Lần thứ hai dùng phiên bản cũ phải thất bại.
+    // Second call with stale version must fail.
     assertThrows(IllegalStateException.class,
         () -> shipmentService.markShipped(tenantId, orderId, 3));
 
-    // Query xác minh ở connection/transaction mới.
+    // Verify in a fresh connection/transaction.
     assertEquals("SHIPPED", orderQueries.status(orderId));
     assertEquals(4L, orderQueries.version(orderId));
     assertEquals(1L, outboxQueries.countShipEvents(orderId));
 }
 ```
 
-Đây là mẫu ý tưởng JUnit, giả định các fixture, service và query helper đã được xây dựng. Kiểm thử cần xác minh trạng thái **sau commit qua connection hoặc persistence context mới**, không chỉ nhìn object Java đang được quản lý bởi ORM.
+This is a conceptual JUnit test assuming fixtures, services, and query helpers exist. Tests must inspect committed state **via a new connection or persistence context**, not merely in-memory ORM-managed Java objects.
 
-### 20.2. Kiểm thử rollback khi một bước count = 0
+### 20.2. Testing rollback when a step returns count = 0
 
 ```java
 @Test
@@ -966,111 +966,111 @@ void failedStockUpdateRollsBackReservation() {
 }
 ```
 
-Nếu service chèn reservation trước rồi mới giảm stock, test phải chứng minh transaction **rollback reservation** khi giảm kho trả count 0. Nếu chỉ kiểm tra `executeUpdate()` trả 0 mà không xác minh dữ liệu sau lỗi, test chưa chứng minh atomicity.
+If the service inserts the reservation before deducting stock, the test must prove the transaction **rolls back the reservation** when stock deduction returns 0. Checking only `executeUpdate() == 0` without inspecting post-failure DB state does not prove atomicity.
 
-### 20.3. Điều kiện test để tránh kết quả giả
+### 20.3. Test conditions to avoid false positives
 
-- Mỗi test phải làm rõ transaction boundary. Nếu chính phương thức test được `@Transactional` và framework rollback tự động, có thể che lỗi service commit sai.
-- Kiểm thử cạnh tranh cần nhiều connection/transaction độc lập, không chỉ gọi hai lần tuần tự.
-- Không dựa vào hành vi giả lập của mock JDBC để khẳng định locking/isolation của PostgreSQL thật.
-- Với batch, test đúng driver và DBMS đích vì `SUCCESS_NO_INFO`, retry và cách xử lý lỗi có thể khác.
-- Khi cần xác minh số hàng xóa bởi cascade, truy vấn các bảng liên quan ở mốc phù hợp, không suy tổng từ update count của `DELETE` cha.
+- Make transaction boundaries explicit in every test. Annotating the test method itself with `@Transactional` so the framework auto-rolls back can hide commit bugs in the service.
+- Concurrency tests require multiple independent connections/transactions, not sequential calls.
+- Never rely on JDBC mocks to prove locking/isolation behavior of real PostgreSQL.
+- Test batches against the target driver and DBMS because `SUCCESS_NO_INFO`, retries, and error handling differ.
+- When verifying cascaded deletes, query related tables directly afterward instead of inferring totals from parent `DELETE` counts.
 
-## 21. Những ngộ nhận cần tránh
+## 21. Misconceptions to avoid
 
-**“Không có exception nghĩa là update thành công.”** Không. Câu lệnh hợp lệ có thể ảnh hưởng 0 hàng vì điều kiện không khớp.
+**"No exception means the update succeeded."** False. Valid statements can match 0 rows when predicates fail.
 
-**“Row count 0 luôn là bản ghi không tồn tại.”** Không. Có thể sai version, tenant, trạng thái, hoặc được bỏ qua do conflict.
+**"Row count 0 always means record not found."** False. It can mean wrong version, tenant, status, or conflict skip.
 
-**“Row count 1 luôn là thành công nghiệp vụ.”** Không. Nó không chứng minh quyền, invariant nhiều hàng, outbox hay commit thành công.
+**"Row count 1 always means business success."** False. It proves neither authorization, multi-row invariants, outbox insertion, nor commit.
 
-**“Row count >0 chứng minh dữ liệu đã bền.”** Không. Giao dịch có thể chưa commit hoặc bị rollback.
+**"Row count > 0 proves data is durable."** False. The transaction may still be uncommitted or roll back.
 
-**“`UPDATE` gán cùng giá trị thì count luôn là 0.”** Không. Cách đếm phụ thuộc DBMS/driver, và PostgreSQL thường tính hàng được cập nhật ngay cả khi giá trị không đổi.
+**"`UPDATE` setting the same value always returns count 0."** False. Counting depends on DBMS/driver, and PostgreSQL commonly counts matched/updated rows even when values stay unchanged.
 
-**“Xóa cha cascade 5 con thì `DELETE` phải trả 6.”** Không. Không mặc định cộng các tác động FK/trigger vào count trực tiếp.
+**"Cascade-deleting a parent with 5 children makes `DELETE` return 6."** False. Do not assume FK/trigger side effects are summed into the direct count.
 
-**“Cứ kiểm tra `executeBatch()[i] == 1` là đủ.”** Không. Có thể gặp `SUCCESS_NO_INFO` hoặc exception với phần kết quả đã biết; phải theo hợp đồng driver và transaction.
+**"Checking `executeBatch()[i] == 1` is enough."** False. `SUCCESS_NO_INFO` or `BatchUpdateException` with partial results can occur; follow driver and transaction contracts.
 
-**“Đọc `SELECT COUNT(*)` trước bảo đảm `UPDATE` sau sẽ ảnh hưởng bấy nhiêu.”** Không. Có thể có cập nhật đồng thời; cần điều kiện/khóa/isolation đúng.
+**"Checking `SELECT COUNT(*)` guarantees the next `UPDATE` affects that many rows."** False. Concurrent writes can intervene; use proper predicates, locks, or isolation.
 
-**“JPA bulk update sẽ tự làm entity trong context đồng bộ.”** Không. Bulk DML có thể khiến entity managed còn dữ liệu cũ và không tự thực hiện version check/increment.
+**"JPA bulk updates automatically sync entities in context."** False. Bulk DML can leave managed entities stale and skips automatic version checks/increments.
 
-**“Có số hàng bị ảnh hưởng nên không cần log/audit và idempotency.”** Không. Row count không giải thích nguyên nhân lỗi, không xử lý commit outcome không xác định hoặc phát sự kiện trùng.
+**"Checking row counts removes the need for logs/audits and idempotency."** False. Row counts do not explain failures, resolve unknown commit outcomes, or prevent duplicate events.
 
-## 22. Tình huống tự luyện tập
+## 22. Practice scenarios
 
-### Bài tập A — Chuyển trạng thái theo version
+### Exercise A — Versioned state transition
 
-Đơn có `status=PAID, version=7`. Hai worker đồng thời gửi lệnh `markShipped(version=7)`.
+An order has `status=PAID, version=7`. Two workers concurrently send `markShipped(version=7)`.
 
-1. Hãy viết câu `UPDATE` có điều kiện theo ID, tenant, trạng thái và version.
-2. Mỗi worker có thể nhận count nào trong môi trường PostgreSQL `READ COMMITTED`?
-3. Nếu worker nhận count 0, vì sao không được ghi đè bằng câu `UPDATE WHERE id=?`?
-4. Làm sao kiểm tra kết quả sau khi một worker gặp timeout ở `commit()`?
+1. Write the conditional `UPDATE` filtering by ID, tenant, status, and version.
+2. What counts can each worker receive under PostgreSQL `READ COMMITTED`?
+3. If a worker gets count 0, why must it not overwrite with `UPDATE WHERE id=?`?
+4. How do you verify the outcome after one worker hits a timeout on `commit()`?
 
-### Bài tập B — Xóa danh sách theo tenant
+### Exercise B — Tenant-scoped list deletion
 
-Admin yêu cầu xóa 12 bản ghi trong tenant A. Câu `DELETE` trả count 9.
+An admin requests deleting 12 records in tenant A. `DELETE` returns count 9.
 
-Hãy nêu ít nhất bốn nguyên nhân hợp lệ; phân biệt những điều có thể kết luận từ row count và những điều chỉ biết được khi truy vấn/đối soát có quyền. Thiết kế response để không tiết lộ tài nguyên thuộc tenant B.
+List at least four valid reasons; distinguish what can be concluded from the row count alone versus what requires an authorized query/reconciliation. Design the response so tenant B's resources are never disclosed.
 
-### Bài tập C — Job bulk
+### Exercise C — Bulk job
 
-Job đổi trạng thái `ACTIVE → EXPIRED` và đặt `expires_at < now()`. Một đợt chạy count = 0.
+A job transitions `ACTIVE → EXPIRED` where `expires_at < now()`. One run returns count = 0.
 
-Khi nào đây là kết quả bình thường? Khi nào là tín hiệu job bị hỏng? Hãy đề xuất metric backlog, query kiểm tra và cách tránh race với tiến trình gia hạn phiên.
+When is this normal? When does it signal a broken job? Propose backlog metrics, diagnostic queries, and how to avoid races with session renewal.
 
-### Bài tập D — Batch JDBC
+### Exercise D — JDBC batch
 
-Một `executeBatch()` trả `[1, SUCCESS_NO_INFO, 0]`.
+An `executeBatch()` returns `[1, SUCCESS_NO_INFO, 0]`.
 
-1. Có thể khẳng định tất cả ba ID đã được sửa không?
-2. Nếu yêu cầu là all-or-nothing, xử lý thế nào?
-3. Nếu yêu cầu là partial success, cần thông tin gì để trả đúng cho client?
-4. Vì sao cần kiểm thử với driver thật?
+1. Can you confirm all three IDs were updated?
+2. If all-or-nothing is required, how do you handle this?
+3. If partial success is allowed, what details are needed to respond accurately to the client?
+4. Why is testing against the real driver essential?
 
-### Bài tập E — UPSERT và idempotency
+### Exercise E — UPSERT and idempotency
 
-Ứng dụng chèn `request_id` vào bảng có khóa duy nhất bằng `ON CONFLICT DO NOTHING`. Lần retry báo count 0.
+An app inserts `request_id` into a uniquely constrained table via `ON CONFLICT DO NOTHING`. A retry reports count 0.
 
-Hãy thiết kế các bước kiểm tra để phân biệt “cùng request, cùng payload, có thể trả kết quả cũ” với “cùng khóa nhưng payload khác, phải từ chối”, và nêu cách xử lý nếu kết quả commit chưa xác định.
+Design verification steps distinguishing "same request, same payload, safe to replay old result" from "same key, different payload, must reject," and state how to handle unknown commit outcomes.
 
-### Bài tập F — SQL RETURNING
+### Exercise F — SQL RETURNING
 
-Viết câu PostgreSQL cập nhật `orders.status` và tăng `version` theo điều kiện cũ, trả `id, status, version`. Hãy giải thích vì sao dùng JDBC `executeQuery()` với `RETURNING` có thể hữu ích hơn `executeUpdate()`, nhưng vẫn không chứng minh commit.
+Write a PostgreSQL query updating `orders.status` and incrementing `version` under old conditions, returning `id, status, version`. Explain why JDBC `executeQuery()` with `RETURNING` can be more informative than `executeUpdate()`, yet still does not prove commit.
 
-### Bài tập G — Xóa cha và con
+### Exercise G — Parent and child deletion
 
-Một đơn hàng có sáu dòng hàng. Xóa cha bằng `ON DELETE CASCADE` trả count 1. Hãy giải thích vì sao đó không phải lỗi, và cách kiểm tra tất cả dòng con đã được xóa sau commit.
+An order has six line items. Deleting the parent with `ON DELETE CASCADE` returns count 1. Explain why that is not a bug, and how to verify all child lines were deleted after commit.
 
-### Gợi ý tư duy
+### Reasoning guide
 
-Với mỗi tình huống, trả lời tuần tự:
+For each scenario, answer sequentially:
 
-1. **Hợp đồng nghiệp vụ:** Thao tác cần chính xác 1 hàng, từ 0 đến N, hay chính xác N?
-2. **Predicate:** ID, tenant, version, trạng thái và điều kiện dữ liệu đã nằm trong `WHERE` chưa?
-3. **Result:** Row count phản ánh trực tiếp câu lệnh nào và DBMS/driver báo theo quy ước nào?
-4. **Transaction:** Cần rollback những bước nào khi count lệch kỳ vọng?
-5. **Concurrency:** Điều kiện có còn đúng dưới hai writer cạnh tranh không?
-6. **Commit/retry:** Nếu kết quả chưa rõ, có idempotency và đối soát không?
-7. **Observability:** Cần ghi nhận count, conflict và backlog như thế nào?
+1. **Business contract:** Must the operation touch exactly 1 row, 0 to N rows, or exact N rows?
+2. **Predicates:** Are ID, tenant, version, status, and data conditions inside `WHERE`?
+3. **Result:** Which statement does row count reflect directly, and what convention does the DBMS/driver use?
+4. **Transaction:** Which steps must roll back if count diverges from expectation?
+5. **Concurrency:** Do predicates remain valid under two concurrent writers?
+6. **Commit/retry:** If outcome is unknown, do you have idempotency and reconciliation?
+7. **Observability:** How should counts, conflicts, and backlogs be recorded?
 
-## 23. Checklist khi triển khai thao tác ghi
+## 23. Implementation checklist for write operations
 
-1. Đã xác định row count kỳ vọng theo **quy tắc nghiệp vụ**, không theo thói quen “cứ phải bằng 1” chưa?
-2. Query có lọc đúng **khóa, tenant, quyền, trạng thái, version** và điều kiện liên quan không?
-3. Các cột cần unique/FK/check đã được bảo vệ ở database chưa?
-4. Sau `executeUpdate()` hoặc tương đương, có kiểm tra count **trước khi** tiếp tục bước phụ thuộc không?
-5. Khi `0`, API có phân biệt an toàn giữa missing, conflict, invalid state và idempotent replay không?
-6. Khi count lớn bất ngờ, có dừng thao tác hoặc rollback theo ngưỡng bảo vệ không?
-7. Với JPA bulk DML, có quản lý stale persistence context và version rõ không?
-8. Với batch, có xử lý `SUCCESS_NO_INFO`, `EXECUTE_FAILED`, `BatchUpdateException` và partial execution không?
-9. Với UPSERT, có hiểu quy ước row count của DBMS, so sánh request payload và khóa idempotency không?
-10. Với `DELETE` cascade, có phân biệt count trực tiếp với hàng con và side effect bên ngoài không?
-11. Tất cả bước cần all-or-nothing có dùng **cùng transaction** và chỉ xác nhận sau `commit()` không?
-12. Khi commit timeout, có quy trình đối soát kết quả mà không tạo tác động kép không?
-13. Đã kiểm thử các trường hợp **0, 1, >1, rollback, concurrent writers, retry và commit không rõ** chưa?
-14. Số liệu giám sát có phân biệt lệnh thực thi, hàng ảnh hưởng, transaction thành công và nghiệp vụ hoàn tất không?
+1. Defined expected row counts from **business rules**, not a habit of "always check == 1"?
+2. Do queries filter properly by **key, tenant, authorization, status, version**, and domain predicates?
+3. Are columns requiring uniqueness/FK/check constraints protected in the database?
+4. After `executeUpdate()` or equivalent, do you check counts **before** proceeding to dependent steps?
+5. On `0`, does the API safely distinguish missing, conflict, invalid state, and idempotent replay?
+6. On unexpectedly large counts, do safety thresholds halt or roll back the operation?
+7. With JPA bulk DML, are stale persistence contexts and versions explicitly managed?
+8. With batches, are `SUCCESS_NO_INFO`, `EXECUTE_FAILED`, `BatchUpdateException`, and partial execution handled?
+9. With UPSERT, are DBMS row-count rules, payload comparisons, and idempotency keys understood?
+10. With cascade `DELETE`, are direct counts separated from child rows and external side effects?
+11. Do all-or-nothing steps share **the same transaction** and confirm only after `commit()`?
+12. On commit timeouts, does reconciliation avoid duplicate side effects?
+13. Have **0, 1, >1, rollback, concurrent writers, retries, and ambiguous commits** been tested?
+14. Do monitoring metrics separate statements executed, rows affected, transactions committed, and business completions?
 
-**Nguyên tắc ghi nhớ:** Hãy coi số bản ghi bị ảnh hưởng là **một điều kiện xác nhận quan trọng tại ranh giới ghi dữ liệu**, không phải chỉ số phụ để ghi log. Kết hợp row count với khóa, ràng buộc, điều kiện cập nhật, transaction và kiểm soát đồng thời, rồi mới quyết định công bố kết quả hoặc retry. Cách tiếp cận này giúp ứng dụng Java tránh “thành công giả”, giữ invariant và xử lý lỗi persistence có kiểm chứng.
+**Principle to remember:** Treat affected row counts as **an essential verification gate at the write boundary**, not a throwaway logging number. Combine row counts with keys, constraints, conditional updates, transactions, and concurrency control before declaring success or retrying. That discipline prevents Java applications from reporting "false success," preserves invariants, and keeps persistence errors verifiable.

@@ -1,25 +1,25 @@
-# Mock server cho lỗi phụ thuộc, độ trễ và phản hồi bất thường
+# Mock Servers for Dependency Failures, Latency, and Abnormal Responses
 
-Một REST API có thể hoạt động hoàn hảo khi hệ thống bên ngoài trả `200 OK`, nhưng thất bại ngay khi dịch vụ tính phí vận chuyển trả `503 Service Unavailable`, phản hồi chậm hơn deadline, gửi JSON thiếu trường hoặc đóng kết nối giữa chừng. Nếu chỉ kiểm thử *happy path*, lỗi có thể xuất hiện lần đầu ở production: request bị treo, retry vô hạn, tạo đơn hàng trùng, trả `500` thiếu ngữ cảnh hoặc ghi log chứa token của đối tác.
+A REST API can work flawlessly when external systems return `200 OK`, yet fail abruptly the moment a shipping-rate service returns `503 Service Unavailable`, responds slower than the deadline, sends JSON missing fields, or closes the connection mid-stream. If you test only the *happy path*, failures surface for the first time in production: hung requests, infinite retries, duplicate orders, context-free `500`s, or logs leaking partner tokens.
 
-Trong mô-đun **INTEGRATION_API_REST**, người học thiết kế REST API theo resource, URI, phương thức, mã trạng thái HTTP và hợp đồng dữ liệu rõ ràng. Chương **Kiểm thử** mở rộng hợp đồng đó sang chiều **API của chúng ta gọi một API khác**: client của hệ thống phải hiểu được thành công, lỗi ứng dụng, lỗi hạ tầng và dữ liệu bất thường. Bài này hướng dẫn dựng **mock HTTP server** bằng Java/WireMock để chủ động tạo các tình huống hiếm nhưng quan trọng, sau đó xác minh chính sách timeout, retry, xử lý lỗi, bảo mật và tính nhất quán nghiệp vụ của Spring Boot.
+In the **INTEGRATION_API_REST** module, learners design REST APIs with clear resources, URIs, HTTP methods, status codes, and data contracts. The **Testing** chapter extends that contract to the **outbound direction where our API calls another API**: our client must handle successes, application errors, infrastructure failures, and malformed data properly. This lesson shows how to run a **mock HTTP server** with Java/WireMock to deterministically inject rare but critical faults, then verify Spring Boot timeouts, retries, error mapping, security, and business consistency.
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mock server với mock method, fake repository, contract test và môi trường E2E.
-2. Điều khiển status, header, body, độ trễ và lỗi kết nối từ một HTTP dependency mà không phụ thuộc vào dịch vụ thật.
-3. Kiểm tra một Java/Spring HTTP client nhận diện đúng `200`, `429`, `500`, `503`, JSON sai, body rỗng, media type lạ và request timeout.
-4. Xây retry có giới hạn, có deadline, backoff/jitter và hiểu nguy cơ lặp tác dụng phụ khi dependency dùng `POST`.
-5. Viết assertions về request gửi đi, số lần gọi, kết quả trả về, trạng thái dữ liệu và thông tin nhạy cảm không bị lộ.
-6. Nhận ra những rủi ro không thể chứng minh bằng mock server đơn lẻ, từ đó bổ sung integration/contract/E2E test phù hợp.
+1. Distinguish a mock server from method mocks, fake repositories, contract tests, and E2E environments.
+2. Control statuses, headers, bodies, latency, and connection faults from an HTTP dependency without relying on the live third-party service.
+3. Verify a Java/Spring HTTP client handles `200`, `429`, `500`, `503`, malformed JSON, empty bodies, unexpected media types, and request timeouts.
+4. Build bounded retries with deadlines, backoff/jitter, and understand duplicate side-effect risks when dependencies use `POST`.
+5. Assert outbound requests, invocation counts, API responses, persisted state, and zero leaked secrets.
+6. Recognize risks a standalone mock server cannot prove and supplement with appropriate integration/contract/E2E tests.
 
-Một mock HTTP server cho phép test điều khiển phản hồi từ **ranh giới HTTP**. Nó không có nghĩa là phải giả lập toàn bộ hệ thống đối tác. Ta chỉ mô tả các hành vi của đối tác mà hợp đồng và thiết kế resilience của ứng dụng cần xử lý.
+A mock HTTP server lets tests control responses at the **HTTP boundary**. It does not mean simulating an entire partner system—only modeling the partner behaviors our contract and resilience design must handle.
 
-## 2. Vì sao mock server hữu ích?
+## 2. Why Are Mock Servers Useful?
 
-Giả sử endpoint `POST /api/v1/orders/preview` cần lấy phí vận chuyển từ một hãng vận chuyển trước khi trả bảng tổng tiền. Ứng dụng nhận request từ client, gọi:
+Suppose `POST /api/v1/orders/preview` fetches a shipping fee from a carrier before returning the order total. The app receives the client request and calls:
 
 ~~~http
 GET /v1/quotes?postalCode=700000 HTTP/1.1
@@ -28,7 +28,7 @@ Accept: application/json
 Authorization: Bearer <service-token>
 ~~~
 
-Dependency thành công:
+Healthy dependency response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -37,60 +37,60 @@ Content-Type: application/json
 {"fee":25000,"currency":"VND"}
 ~~~
 
-Nhưng dependency cũng có thể quá tải, hết hạn token, không có dịch vụ cho địa chỉ, gửi HTML lỗi từ gateway hoặc giữ kết nối rất lâu. Ta **không nên** bắt test CI đợi dịch vụ thật hỏng để có dữ liệu kiểm thử. Mock server chạy trên loopback hoặc container riêng, mở một HTTP endpoint trong test, nhận request thực do HTTP client gửi và trả response do test chủ động cấu hình.
+However, the dependency may overload, have an expired service token, not serve that postal code, emit a gateway HTML error page, or stall connections indefinitely. We **cannot** wait for real services to break during CI runs to get test coverage. A mock server binds on loopback or a dedicated container, exposes an HTTP endpoint during the test, receives real requests from our HTTP client, and returns configured responses.
 
 ~~~mermaid
 flowchart LR
-    A["Test / MockMvc"] -->|"POST /orders/preview"| B["Spring API thật"]
+    A["Test / MockMvc"] -->|"POST /orders/preview"| B["Real Spring API"]
     B -->|"RestClient: GET /v1/quotes"| C["WireMock HTTP server"]
     C -->|"200 / 429 / 503 / timeout / invalid JSON"| B
-    B -->|"200 / 4xx / 5xx theo hợp đồng"| A
-    D["Test assertions"] -->|"Kiểm tra HTTP output và số lần gọi"| B
+    B -->|"200 / 4xx / 5xx per contract"| A
+    D["Test assertions"] -->|"Check HTTP output and call counts"| B
     D -->|"Verify request journal"| C
 ~~~
 
-Vị trí WireMock thay thế **dịch vụ bên ngoài ở ranh giới mạng**. Controller, service, serializer, interceptor, timeout, retry policy và HTTP client của hệ thống có thể chạy thật. Nhờ đó ta kiểm chứng quá trình xây URL, gửi header, đọc body và ánh xạ lỗi mà mock một phương thức Java không chứng minh được.
+WireMock replaces the **external service at the network boundary**. Controllers, services, serializers, interceptors, timeouts, retry policies, and our HTTP client all execute for real. This verifies URL construction, headers, body parsing, and error mapping in ways mocking a Java method cannot.
 
-### 2.1. Mock server khác các loại test double khác ra sao?
+### 2.1. How Mock Servers Differ From Other Test Doubles
 
-| Công cụ/cách làm | Ranh giới thay thế | Đặc điểm | Thích hợp khi |
+| Tool / Approach | Boundary Replaced | Characteristics | Best Suited When |
 | --- | --- | --- | --- |
-| Mockito mock `ShippingClient` | Một interface/method Java | Rất nhanh, không có HTTP thật | Unit test logic xử lý giá hoặc quyết định fallback |
-| Fake repository in-memory | Persistence port | Có hành vi đơn giản nhưng khác database thật | Kiểm tra thuật toán, quy tắc chuyển trạng thái |
-| WireMock/MockWebServer | HTTP endpoint của dependency | Nhận request HTTP, trả status/header/body, tạo delay/fault | Test RestClient/WebClient/HTTP integration và resilience |
-| Contract test | Hợp đồng producer-consumer | Kiểm tra request/response có tuân hợp đồng đã thống nhất | Tránh lệch schema, URI và status giữa các đội |
-| Môi trường staging/E2E thật | Đường kết nối triển khai | Gồm gateway, DNS, TLS, auth, network và dịch vụ thực/tương đương | Kiểm tra integration thực tế và deployment |
+| Mockito mock `ShippingClient` | Java interface/method | Very fast, no real HTTP | Unit testing pricing logic or fallback decisions |
+| In-memory fake repository | Persistence port | Simplified behavior differing from real DBs | Testing algorithms and state-transition rules |
+| WireMock / MockWebServer | Dependency's HTTP endpoint | Receives HTTP requests, returns status/headers/body, injects delays/faults | Testing RestClient/WebClient/HTTP integration and resilience |
+| Contract test | Producer–consumer agreement | Verifies requests/responses follow agreed contracts | Preventing schema, URI, and status drift across teams |
+| Staging / live E2E environment | Deployed path | Includes gateways, DNS, TLS, auth, network, real/equivalent services | Verifying real integration and deployment config |
 
-Một mock server do đội consumer tự lập có thể **sai khác** với provider. Vì vậy cần cập nhật mapping theo OpenAPI/contract đã được thống nhất, kết hợp provider verification hoặc một lượng nhỏ test với sandbox thật khi có điều kiện. Nếu test mock server luôn trả đúng điều client mong đợi, ta chỉ chứng minh rằng **client và chính mock do mình viết thống nhất với nhau**.
+A consumer-maintained mock server can **drift** from the real provider. Keep mappings synced with agreed OpenAPI/contracts, pair with provider verification, or run targeted tests against a sandbox when available. If a mock server always returns exactly what your client expects, you only prove **your client and your own mock agree with each other**.
 
-## 3. Chọn tình huống theo loại thất bại
+## 3. Selecting Scenarios by Failure Mode
 
-Trước khi viết code, hãy tạo ma trận **trigger → phản hồi dependency → hành vi mong đợi của API**. Thí dụ dưới đây giả định phí vận chuyển là dữ liệu bắt buộc để báo tổng tiền chính xác; khi không lấy được phí, ứng dụng **không tự đặt phí bằng 0**.
+Before writing code, build a matrix of **trigger → dependency response → expected API behavior**. The example below assumes shipping fee is required to quote an accurate total; when unavailable, the app **never silently defaults fee to 0**.
 
-| Tình huống dependency | Điều khiển tại mock | Hành vi mong đợi ở client/API |
+| Dependency Scenario | Mock Configuration | Expected Client / API Behavior |
 | --- | --- | --- |
-| Thành công | `200` + JSON hợp lệ | Parse, validate fee/currency và trả kết quả đúng |
-| Không có dịch vụ cho địa chỉ | `404` với mã lỗi đã quy ước | Ánh xạ sang lỗi domain như địa chỉ không hỗ trợ; không retry mù |
-| Input gửi lên provider sai | `400`/`422` | Xem lại mapping request; không tự động retry y hệt |
-| Token dịch vụ không hợp lệ/không đủ quyền | `401`/`403` | Fail an toàn, log mã lỗi đã lọc, alert; không chuyển token ra client |
-| Vượt rate limit | `429` + `Retry-After` | Tôn trọng giới hạn, deadline và retry budget nếu được phép |
-| Provider quá tải/bảo trì | `503`, có thể có `Retry-After` | Retry có giới hạn hoặc trả lỗi tạm thời theo contract |
-| Lỗi máy chủ | `500` | Chính sách retry rõ ràng; không đổi thành “địa chỉ không hợp lệ” |
-| Gateway sai | `502`/`504` | Nhận diện là lỗi upstream/gateway, áp dụng timeout/retry budget |
-| Response chậm | `200` nhưng delay vượt read timeout | Client không chờ vô hạn; giải phóng tài nguyên |
-| Đứt kết nối hoặc response lỗi khung | TCP reset/truncated response nếu công cụ hỗ trợ | Phân loại network/protocol failure, tránh lộ chi tiết nội bộ |
-| JSON hỏng cú pháp | `200` + body không parse được | Lỗi hợp đồng upstream; không trả dữ liệu mặc định sai |
-| JSON hợp lệ nhưng thiếu `fee` | `200` + body thiếu field | Reject semantic invalid response |
-| Media type bất thường | `200` + `text/html` | Không cố nhận HTML là phí vận chuyển |
-| Body rỗng không hợp đồng | `204` hoặc `200` body rỗng | Không coi là phí bằng 0 |
-| Số tiền âm hoặc đơn vị tiền sai | `200` + `fee:-1` hoặc `currency:"USD"` | Validate domain invariant |
-| Response lớn hơn giới hạn | `200` + body quá lớn | Giới hạn kích thước để tránh cạn memory |
+| Success | `200` + valid JSON | Parse, validate fee/currency, return accurate quote |
+| Address not serviced | `404` with agreed error code | Map to domain error like unsupported address; do not blindly retry |
+| Bad input sent to provider | `400`/`422` | Fix request mapping; never auto-retry identical bad request |
+| Invalid service token / missing permissions | `401`/`403` | Fail safely, log redacted error code, alert; never forward token to caller |
+| Rate limit exceeded | `429` + `Retry-After` | Respect limits, deadline, and retry budget if permitted |
+| Provider overloaded / maintenance | `503`, optionally `Retry-After` | Bounded retry or temporary-error response per contract |
+| Server error | `500` | Explicit retry policy; never misreport as “invalid address” |
+| Gateway failure | `502`/`504` | Classify as upstream/gateway failure; apply timeout/retry budget |
+| Slow response | `200` delayed past read timeout | Client never hangs forever; releases resources |
+| Dropped connection or corrupt framing | TCP reset/truncated response if supported | Classify network/protocol failure without leaking internals |
+| Malformed JSON syntax | `200` + unparseable body | Upstream contract failure; never return bogus defaults |
+| Valid JSON missing `fee` | `200` + incomplete body | Reject semantically invalid response |
+| Unexpected media type | `200` + `text/html` | Never treat HTML as a shipping quote |
+| Unexpected empty body | `204` or empty `200` | Never treat empty body as fee = 0 |
+| Negative amount or wrong currency | `200` + `fee:-1` or `currency:"USD"` | Enforce domain invariants |
+| Oversized response | `200` + huge body | Cap response size to prevent OOM |
 
-Không phải **mọi** lỗi đều cần retry. Lỗi `400`/`401`/`403` thường không được khắc phục bằng gửi lại cùng request; `404` có thể là kết quả hợp lệ của domain. Ngược lại, `429`, `502`, `503`, `504` và lỗi mạng tạm thời có thể retry **nếu thao tác an toàn, ngân sách còn đủ và chính sách đối tác cho phép**. `500` không tự động chứng minh request chưa được xử lý.
+Not **every** error should be retried. `400`/`401`/`403` rarely resolve by resending the same request; `404` may be a valid domain outcome. Conversely, `429`, `502`, `503`, `504`, and transient network errors may be retried **only if the operation is safe, budget remains, and partner policy allows**. A `500` never guarantees the provider did not already process the request.
 
-### 3.1. Xác định hợp đồng lỗi trước khi mock
+### 3.1. Define the Error Contract Before Mocking
 
-Ví dụ provider trả `503` dưới dạng Problem Details:
+Suppose the provider returns `503` as Problem Details:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -104,13 +104,13 @@ Retry-After: 2
 }
 ~~~
 
-Phía API của chúng ta có thể trả `503` hoặc `502` tùy hợp đồng công khai; phải xác định ý nghĩa phù hợp với dịch vụ đang cung cấp. Có thể dùng một mã lỗi ứng dụng như `UPSTREAM_TEMPORARILY_UNAVAILABLE` ở Problem Details, nhưng không sao chép nguyên body thô của provider, endpoint nội bộ hoặc bearer token vào phản hồi cho client. Khi upstream bắt buộc để tính tổng tiền, fallback `fee=0` là sai nghiệp vụ trừ khi có quy tắc dự phòng được sản phẩm cho phép.
+Our own API can return `503` or `502` per its public contract, choosing semantics appropriate to our service. Use an application error code such as `UPSTREAM_TEMPORARILY_UNAVAILABLE` in Problem Details, never copying raw provider bodies, internal endpoints, or bearer tokens into client responses. When the upstream fee is mandatory for totals, falling back to `fee=0` is a business bug unless an explicit product fallback rule allows it.
 
-## 4. Thiết lập WireMock cho Java/Spring
+## 4. Setting Up WireMock for Java/Spring
 
-WireMock hỗ trợ stub HTTP theo method, URL, header, body; trả status, header, JSON, delay và một số lỗi transport mô phỏng. Trong dự án dùng JUnit Jupiter, có thể sử dụng `WireMockExtension` với một cổng ngẫu nhiên để tránh trùng port khi chạy CI.
+WireMock stubs HTTP by method, URL, headers, and body, returning configured statuses, headers, JSON, delays, and simulated transport faults. Under JUnit Jupiter, `WireMockExtension` binds an ephemeral port to avoid port collisions in CI.
 
-Các dependency test thường cần:
+Typical test dependencies:
 
 ~~~text
 org.wiremock:wiremock          (test)
@@ -118,11 +118,11 @@ org.junit.jupiter:junit-jupiter (test)
 org.springframework.boot:spring-boot-starter-test (test)
 ~~~
 
-Chọn phiên bản WireMock phù hợp với Java và build của dự án; artifact thực tế có thể dùng biến thể phù hợp môi trường runtime. Không cố định cổng 8080 trong test vì có thể đã được ứng dụng khác sử dụng. Khi dùng Maven/Gradle, đặt mock server trong scope test, không đóng gói vào production artifact.
+Choose a WireMock version compatible with your Java and build setup; exact coordinates vary by runtime variant. Never hardcode port 8080 in tests since another process may hold it. Keep mock servers in test scope in Maven/Gradle so they are never packaged into production artifacts.
 
-### 4.1. HTTP client mà ta muốn kiểm tra
+### 4.1. The HTTP Client Under Test
 
-Ví dụ dùng **Spring Framework 6.1+/Spring Boot 3.2+** với `RestClient`. Để tập trung vào HTTP contract, định nghĩa DTO phí và wrapper gọi provider:
+Example using **Spring Framework 6.1+ / Spring Boot 3.2+** with `RestClient`. Define the quote DTO and provider client wrapper:
 
 ~~~java
 public record ShippingQuote(BigDecimal fee, String currency) {}
@@ -155,20 +155,20 @@ public final class ShippingQuoteClient {
                 || quote.fee().signum() < 0
                 || !"VND".equals(quote.currency())) {
             throw new UpstreamContractException(
-                "Phản hồi báo phí không hợp lệ");
+                "Invalid shipping quote response");
         }
         return quote;
     }
 }
 ~~~
 
-Các import Java (`BigDecimal`), Spring (`RestClient`, `ResponseEntity`, `MediaType`) đã được lược bớt. `RestClient.retrieve()` mặc định ném exception cho status 4xx/5xx; mã minh họa **chưa** chứa chính sách retry/fallback và chưa kiểm tra rõ `Content-Type` trước parse. Nếu cần kiểm soát cả header, response streaming hay giới hạn body, thêm tầng xử lý response có quy tắc thay vì tin rằng kiểu DTO đủ để xác thực mọi phản hồi.
+Java (`BigDecimal`) and Spring (`RestClient`, `ResponseEntity`, `MediaType`) imports are omitted. `RestClient.retrieve()` throws exceptions for 4xx/5xx by default; this illustrative code **does not yet** include retry/fallback policies or explicit `Content-Type` verification prior to parsing. To govern headers, streaming, or body size limits, add explicit response-handling logic rather than trusting DTO typing alone.
 
-Lưu ý dữ liệu tiền trong ví dụ dùng `BigDecimal`, không dùng `double` để tính tiền. Validation trong client là lớp bảo vệ trước **response có cú pháp JSON đúng nhưng vi phạm hợp đồng nghiệp vụ**; schema OpenAPI nên định nghĩa thêm giá trị hợp lệ, trường bắt buộc và đơn vị tiền.
+Notice money uses `BigDecimal`, never `double`. Client-side validation guards against **syntactically valid JSON that violates business contracts**; OpenAPI schemas should also document allowed values, required fields, and currency units.
 
-### 4.2. Cấu hình timeout có thật trong test
+### 4.2. Configuring Real Timeouts in Tests
 
-Spring `RestClient` dùng một `ClientHttpRequestFactory`. Ví dụ với JDK HTTP client:
+Spring `RestClient` delegates to a `ClientHttpRequestFactory`. Example using the JDK HTTP client:
 
 ~~~java
 static RestClient newClient(String baseUrl) {
@@ -187,13 +187,13 @@ static RestClient newClient(String baseUrl) {
 }
 ~~~
 
-Đây là cấu hình minh họa cho test; thời gian timeout production phải theo SLA và deadline toàn chuỗi gọi. `connectTimeout` giới hạn giai đoạn thiết lập kết nối (theo cơ chế JDK client), còn `readTimeout` kiểm soát chờ phản hồi theo request factory. **Chúng không tự động tạo ra một deadline tổng cho cả chuỗi nhiều lần retry**, và mỗi thư viện client có semantics timeout khác nhau. Khi triển khai phải kiểm tra cách request factory xử lý deadline, cancellation và streaming body.
+This is a test configuration; production timeouts must match SLAs and overall call deadlines. `connectTimeout` bounds TCP connection setup (per JDK client behavior), whereas `readTimeout` bounds response waiting per request factory. **Neither automatically establishes a total deadline across multiple retries**, and timeout semantics vary across client libraries. Verify how your request factory handles deadlines, cancellation, and streamed bodies.
 
-Test với delay tại một server localhost đã **kết nối thành công** chủ yếu kiểm tra read timeout, không chứng minh connect timeout, DNS timeout, TLS handshake timeout hay proxy ở môi trường thật.
+Adding a delay on a localhost server where TCP **already connected** tests read timeouts—it does not verify connect timeouts, DNS timeouts, TLS handshake timeouts, or real proxies.
 
-## 5. Test cơ bản bằng WireMockExtension
+## 5. Basic Tests with WireMockExtension
 
-Trong JUnit 5, khởi động mock server cổng ngẫu nhiên và trỏ `RestClient` tới URL được cấp. Dùng `@RegisterExtension`, stub theo đường dẫn/query và verify số request thực sự được gửi.
+In JUnit 5, start the mock server on a dynamic port and point `RestClient` to its URL. Use `@RegisterExtension`, stub path/query expectations, and verify outbound request counts.
 
 ~~~java
 class ShippingQuoteClientIT {
@@ -234,13 +234,13 @@ class ShippingQuoteClientIT {
 }
 ~~~
 
-Các static import WireMock DSL, JUnit, AssertJ và lớp `newClient` ở mục 4.2 được giả định đã khai báo; khi viết code thật nên đặt `newClient` vào test fixture/cấu hình Spring tương ứng. Test này xác minh client gửi đúng method, đường dẫn, query và `Accept`, sau đó parse/validate response. Nếu mock method `ShippingQuoteClient.quote()` bằng Mockito thì test sẽ **không phát hiện** lỗi URL encoding, header hoặc JSON decoder.
+Static imports for WireMock DSL, JUnit, AssertJ, and `newClient` from Section 4.2 are assumed; in real suites, place `newClient` in a test fixture or Spring test config. This test verifies method, path, query encoding, `Accept` header, parsing, and validation. Mocking `ShippingQuoteClient.quote()` with Mockito would **miss** URL encoding bugs, missing headers, and JSON decoder issues.
 
-Nên thêm assert body mà client gửi ở các request `POST`/`PUT`, ví dụ `equalToJson(...)` với các trường bắt buộc và giá trị chính xác. Với request nhạy cảm, verify cả cách xây `Authorization`/request ID ở mức thích hợp nhưng **không in secret thật** vào log khi test lỗi. Có thể dùng token giả dành riêng test nếu cần xác minh format header.
+For `POST`/`PUT` requests, also assert the outbound request body—for instance via `equalToJson(...)` checking required fields and exact values. For sensitive requests, verify `Authorization` or request ID formatting at an appropriate level without **printing real secrets** into logs on failure. Use synthetic test tokens when asserting header format.
 
-## 6. Kịch bản lỗi 4xx/5xx và ánh xạ status
+## 6. 4xx/5xx Error Scenarios and Status Mapping
 
-### 6.1. Provider trả 503, không được coi là phí 0
+### 6.1. Provider Returns 503—Never Treat as Fee 0
 
 ~~~java
 @Test
@@ -267,30 +267,30 @@ void upstream503MustNotBeInterpretedAsValidQuote() {
 }
 ~~~
 
-Ở mức client **chưa có retry**, xác minh một lần gọi là đúng. Khi thêm retry ở service, cần đổi kỳ vọng theo chính sách mới và bảo đảm có giới hạn. Không hardcode 3 lần gọi trong test nếu đó chưa phải hợp đồng đã được thống nhất. Nếu outer API trả `503` cho client, cần test controller/integration riêng để xác nhận exception được ánh xạ thành Problem Details đã lọc.
+At the **non-retrying** client level, asserting a single invocation is accurate. Once retries are added at the service layer, update expectations to match the bounded policy. Never hardcode “3 attempts” unless that is the agreed contract. If our outer API returns `503` to callers, test via controller/integration tests that exceptions map cleanly to redacted Problem Details.
 
-Các tình huống `401` và `403` của provider cần được phân loại khác với `401`/`403` của người dùng gọi API của chúng ta. Nếu token **dịch vụ** sai, gửi nguyên `401` của upstream ra client có thể khiến client hiểu nhầm rằng họ phải đăng nhập lại. Hệ thống nên chọn mã lỗi public thích hợp, audit sự kiện cấu hình và tránh làm lộ token, issuer, URL nội bộ.
+Provider `401` and `403` errors must stay distinct from end-user `401`/`403` errors on our own API. If our **service token** fails, forwarding upstream `401` directly tells end users to log in again falsely. Choose an appropriate public status code, audit the configuration alert, and never leak tokens, issuers, or internal URLs.
 
-### 6.2. Ma trận trạng thái cần thử
+### 6.2. Status Matrix to Test
 
-| Upstream HTTP | Test nên kỳ vọng | Những điều cần tránh |
+| Upstream HTTP | What Tests Should Expect | What to Avoid |
 | --- | --- | --- |
-| `200` | Schema, kiểu và giá trị hợp lệ | Mặc nhiên chấp nhận mọi JSON |
-| `204` | Nếu contract yêu cầu quote body, báo contract violation | Mặc định phí = 0 |
-| `400`/`422` | Xử lý input mapping hoặc domain lỗi theo contract | Retry cùng request sai |
-| `401`/`403` | Báo lỗi xác thực/permission của integration | Lộ credential/chi tiết nội bộ ra public API |
-| `404` | Nếu theo contract nghĩa là không phục vụ địa chỉ, ánh xạ domain | Coi mọi 404 là server down |
-| `409` | Theo contract conflict với trạng thái provider | Đổi thành `500` thiếu ngữ nghĩa |
-| `429` | Xử lý rate limit, `Retry-After` và budget | Retry sát nhau tạo thêm áp lực |
-| `500` | Lỗi nội bộ provider, có thể transient | Kết luận request write chưa tạo side effect |
-| `502`/`503`/`504` | Gateway/service tạm thời lỗi | Vòng lặp vô hạn/timeout không giới hạn |
-| `3xx` | Kiểm tra redirect policy của client | Tự động follow redirect sang host không tin cậy, lộ token |
+| `200` | Valid schema, types, and values | Blindly accepting arbitrary JSON |
+| `204` | If contract mandates a quote body, raise contract violation | Defaulting fee to 0 |
+| `400`/`422` | Surface request-mapping or domain error per contract | Retrying the exact invalid request |
+| `401`/`403` | Integration auth/permission failure | Exposing credentials/internal details on public API |
+| `404` | If contract means unserviced address, map to domain error | Treating every 404 as server outage |
+| `409` | Provider state conflict per contract | Turning into generic `500` |
+| `429` | Honor rate limit, `Retry-After`, and budget | Tight retries amplifying load |
+| `500` | Provider internal error, potentially transient | Assuming write requests had zero side effects |
+| `502`/`503`/`504` | Temporary gateway/service failure | Infinite loops / unbounded timeouts |
+| `3xx` | Verify client redirect policy | Auto-following redirects to untrusted hosts and leaking tokens |
 
-Tùy contract, status ngoài danh sách cũng cần được phân loại rõ. Một số HTTP client tự follow redirect trong vài tình huống; không nên để header `Authorization` hoặc dữ liệu nhạy cảm bị chuyển tới domain lạ. Kiểm tra cấu hình redirect của client hoặc chặn/allowlist đích khi gọi provider. Status `206 Partial Content` không có ý nghĩa cho JSON quote đầy đủ trừ khi provider định nghĩa rõ range contract.
+Depending on the contract, classify other statuses explicitly too. Some HTTP clients auto-follow redirects; never allow `Authorization` headers or sensitive data to follow redirects to untrusted domains. Test client redirect settings or allowlist destinations. `206 Partial Content` makes no sense for a full JSON quote unless range semantics are explicitly contracted.
 
-## 7. Mô phỏng độ trễ, timeout và lỗi transport
+## 7. Simulating Latency, Timeouts, and Transport Faults
 
-### 7.1. Response chậm vượt read timeout
+### 7.1. Slow Responses Exceeding Read Timeout
 
 ~~~java
 @Test
@@ -309,13 +309,13 @@ void slowProviderMustFailWithinClientTimeout() {
 }
 ~~~
 
-Giả định request factory được cấu hình `readTimeout=150 ms` như mục 4.2 và Spring bọc lỗi I/O trong `ResourceAccessException`. Loại exception cụ thể có thể khác theo JDK, request factory hoặc phiên bản framework; trong code thật hãy kiểm tra **loại lỗi mà policy bắt** thay vì phụ thuộc sâu vào tên exception thấp nhất. Delay 800 ms nên **cách biệt rõ** timeout 150 ms để giảm flakiness. Test không nên đòi chính xác một vài millisecond vì CI có jitter.
+Assuming `readTimeout=150 ms` from Section 4.2 and Spring wrapping I/O failures in `ResourceAccessException`. Exact exception classes vary across JDKs, request factories, and framework versions; real code should test **the exception boundary caught by policy** rather than coupling tightly to low-level names. Keep the 800 ms delay **well clear** of the 150 ms timeout to reduce CI flakiness, and avoid millisecond-tight timing assertions under CI jitter.
 
-Nếu test muốn đo giới hạn thời gian tổng, có thể dùng assertion timeout có biên rộng hơn timeout client; đừng chỉ đặt `assertTimeoutPreemptively` để che việc client vẫn đang giữ thread/socket. Cần chứng minh client **thực sự cấu hình timeout ở tầng HTTP** và tài nguyên được giải phóng khi timeout.
+If measuring total elapsed bounds, use a generous margin above client timeouts; never wrap a hung client in `assertTimeoutPreemptively` to mask leaked threads/sockets. Prove the client **actually enforces HTTP-layer timeouts** and releases resources.
 
-### 7.2. Đóng kết nối, reset hoặc response bị hỏng
+### 7.2. Connection Closes, Resets, and Corrupt Responses
 
-WireMock có một số fault mode để mô phỏng kết nối bất thường, chẳng hạn:
+WireMock provides fault modes for abnormal connections, such as:
 
 ~~~java
 shipping.stubFor(get(urlPathEqualTo("/v1/quotes"))
@@ -323,29 +323,29 @@ shipping.stubFor(get(urlPathEqualTo("/v1/quotes"))
         .withFault(Fault.CONNECTION_RESET_BY_PEER)));
 ~~~
 
-Sau đó gọi client và xác minh có lỗi transport được phân loại, không tạo thành một `ShippingQuote` hợp lệ và không làm ứng dụng treo. Trong mạng thực, connection reset có thể xảy ra **trước** khi request tới provider, **trong** khi provider xử lý hoặc **sau** khi side effect đã xảy ra. Chỉ quan sát exception ở client **không thể kết luận provider đã hoặc chưa thực hiện thao tác**.
+Invoke the client and confirm it throws a classified transport error, never produces a valid `ShippingQuote`, and never hangs. On real networks, connection resets can occur **before** the request reaches the provider, **during** processing, or **after** side effects committed. Client-side exceptions alone **never prove whether the provider executed the operation**.
 
-Các lỗi như DNS NXDOMAIN, TLS handshake sai chứng chỉ, route/firewall, proxy timeout, packet loss và kết nối half-open có thể cần hạ tầng kiểm thử riêng (toxiproxy, network namespace, container/proxy hoặc staging). WireMock ở localhost chủ yếu phù hợp với response-level faults và một số lỗi kết nối do server tạo. Khi thử TLS thật, **không tắt certificate/hostname verification** chỉ để test thành công.
+Faults such as DNS NXDOMAIN, bad TLS certificates, routing/firewall drops, proxy stalls, packet loss, and half-open sockets may require extra test tooling (Toxiproxy, network namespaces, container proxies, or staging). Localhost WireMock primarily covers response-level faults and server-induced connection resets. When testing real TLS, **never disable certificate/hostname verification** to force tests green.
 
-### 7.3. Timeout thuộc nhiều tầng khác nhau
+### 7.3. Timeouts Span Multiple Layers
 
-| Thời gian/giới hạn | Ai kiểm soát | Điều gì có thể xảy ra nếu thiếu? |
+| Timeout / Limit | Controlled By | What Happens If Missing |
 | --- | --- | --- |
-| DNS/connect timeout | HTTP client/OS/network | Thread bị giữ khi chưa kết nối thành công |
-| TLS handshake timeout | HTTP client/TLS stack | Bắt tay treo hoặc mất quá nhiều thời gian |
-| Read/response timeout | HTTP client | Chờ response header/body vô hạn |
-| Per-attempt timeout | Retry wrapper/client | Một lần gọi chiếm toàn bộ budget |
-| Overall deadline | Application service/API gateway | Nhiều retry cộng lại vượt SLO của request |
-| Queue/connection pool timeout | HTTP client pool | Đợi connection rảnh kéo dài |
-| Gateway timeout | Ingress/reverse proxy | Client nhận `504` dù backend còn xử lý |
+| DNS/connect timeout | HTTP client / OS / network | Threads stall when destinations fail to accept connections |
+| TLS handshake timeout | HTTP client / TLS stack | Handshakes hang or consume excessive time |
+| Read/response timeout | HTTP client | Waiting endlessly for response headers/bodies |
+| Per-attempt timeout | Retry wrapper / client | One slow attempt burns the entire budget |
+| Overall deadline | Application service / API gateway | Combined retries exceed request SLO |
+| Queue / connection pool timeout | HTTP client pool | Threads block endlessly waiting for pooled connections |
+| Gateway timeout | Ingress / reverse proxy | Client gets `504` while backend keeps working |
 
-Hãy thiết kế **deadline xuyên suốt**: ví dụ API cần phản hồi trong 2 giây thì nhiều lần chờ provider 1,5 giây cộng delay có thể đã vượt hạn. Timeout là chính sách vận hành, không tự động hủy một tác dụng phụ đã gửi tới provider. Khi sử dụng reactive client, cơ chế cancellation và scheduler cần được kiểm thử tương ứng.
+Design an **end-to-end deadline**: if the API must respond within 2 seconds, multiple 1.5-second provider calls plus backoff will breach the budget. Timeouts are operational controls—they never cancel side effects already sent to providers. For reactive clients, test cancellation and schedulers explicitly.
 
-## 8. JSON hợp lệ nhưng nội dung sai còn nguy hiểm hơn JSON hỏng
+## 8. Valid JSON with Wrong Semantics Is Riskier Than Broken JSON
 
-Không chỉ test parser ném exception khi response là dấu `{` chưa đóng. Nhiều lỗi tương thích lặng lẽ hơn: provider trả status 200, JSON hợp lệ nhưng thiếu `fee`, đơn vị tiền thay đổi hoặc giá trị âm. Nếu DTO dùng primitive `int`/`double`, trường vắng mặt có thể thành giá trị mặc định khiến API tính sai.
+Do not test only unclosed `{` syntax errors. Subtler compatibility bugs occur when a provider returns 200 with valid JSON missing `fee`, changing currency, or returning negative amounts. With primitive `int`/`double` DTO fields, omitted fields silently default to zero, corrupting calculations.
 
-### 8.1. Dựng response bất thường
+### 8.1. Crafting Abnormal Responses
 
 ~~~java
 @ParameterizedTest
@@ -367,11 +367,11 @@ void semanticallyInvalidJsonIsRejected(String body) {
 }
 ~~~
 
-Ví dụ `ShippingQuoteClient` chủ động kiểm tra `fee != null`, số tiền không âm và currency được chấp nhận. Test parser riêng nên gửi JSON hỏng cú pháp hoặc sai kiểu như `{"fee":"abc","currency":"VND"}` rồi assert lỗi chuyển đổi dữ liệu. Không bắt mọi exception rồi lặng lẽ trả phí 0.
+`ShippingQuoteClient` explicitly enforces `fee != null`, non-negative amounts, and accepted currencies. Separate parser tests should send malformed JSON or wrong types like `{"fee":"abc","currency":"VND"}` and assert conversion failure—never catching all exceptions and returning fee 0.
 
-### 8.2. Content-Type và body size
+### 8.2. Content-Type and Body Size
 
-Một upstream gateway có thể trả:
+An upstream gateway might return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -380,28 +380,28 @@ Content-Type: text/html; charset=UTF-8
 <html><body>Service maintenance</body></html>
 ~~~
 
-Nếu contract yêu cầu `application/json`, client nên phân loại đây là **protocol/contract violation**, không đối xử như dữ liệu JSON hợp lệ. Kiểm tra media type có thể triển khai ở response handler/interceptor trước khi deserialize. Cẩn thận với HTTP client: một số converter chọn theo media type và ném lỗi, một số cấu hình khác có thể cố parse nội dung. Test phải kiểm tra hành vi **đang chạy thật** của client.
+When the contract requires `application/json`, classify this as a **protocol/contract violation** rather than parsing it as quote data. Check media types in a response handler/interceptor before deserializing. Watch out for HTTP client defaults: some message converters reject mismatched media types while others still attempt parsing; test your client's **actual runtime behavior**.
 
-Với response cực lớn, đừng tạo một chuỗi JSON khổng lồ trong mỗi unit test chỉ để tốn RAM. Có thể dựng một fixture đủ vượt giới hạn và kiểm tra cơ chế dừng đọc hoặc streaming giới hạn. **Mock server chỉ phát body lớn; chính client/gateway phải có giới hạn** (ví dụ max in-memory size, streaming parser, content-length guard). Không tin `Content-Length` một cách tuyệt đối vì body có thể dùng chunked transfer hoặc header bị sai.
+For oversized payloads, do not allocate massive JSON strings inside every unit test just to burn RAM. Build a fixture slightly past the configured cap and verify bounded reading or streaming limits. **The mock server merely emits the large body; the client/gateway must enforce limits** (max in-memory size, streaming parser, content-length guard). Never trust `Content-Length` blindly because chunked transfer or forged headers can bypass it.
 
-### 8.3. Trường mới, enum lạ và tương thích tiến hóa
+### 8.3. New Fields, Unknown Enums, and Forward Evolution
 
-Một provider có thể bổ sung trường mới mà client cũ không dùng, hoặc bổ sung giá trị enum. Hãy phân biệt **mở rộng hợp lệ** với **phá vỡ contract**:
+Providers may add unused fields or new enum values. Distinguish **valid extensions** from **breaking changes**:
 
-- Trường JSON mới không ảnh hưởng business logic thường có thể được bỏ qua nếu hợp đồng cho phép mở rộng.
-- Trường bắt buộc bị bỏ, đổi kiểu hoặc đổi ý nghĩa phải bị phát hiện.
-- Enum mới cần chính sách rõ: fail closed, trạng thái `UNKNOWN` được xử lý, hoặc ánh xạ theo phiên bản; không tự mặc định thành `SUCCESS`.
-- Nếu response được ký hoặc có checksum, cần kiểm tra chữ ký/toàn vẹn ngoài JSON syntax.
+- New JSON fields unrelated to business logic can usually be ignored if the contract permits extension.
+- Dropped required fields, changed types, or changed meanings must be caught.
+- New enum values need an explicit policy: fail closed, handle `UNKNOWN`, or versioned mapping—never default blindly to `SUCCESS`.
+- If responses carry signatures or checksums, verify integrity beyond JSON syntax.
 
-Contract test nên giúp cả provider và consumer thống nhất những kỳ vọng này, còn mock server giúp buộc client đi qua các nhánh xử lý.
+Contract tests align provider and consumer expectations, while mock servers force clients down every handling branch.
 
-## 9. Retry, backoff, rate limit và circuit breaker
+## 9. Retries, Backoff, Rate Limits, and Circuit Breakers
 
-**Retry** có thể giúp vượt qua lỗi tạm thời, nhưng cũng làm quá tải dependency và kéo dài response. Muốn test retry đúng, mock server cần kiểm soát **chuỗi phản hồi theo từng lần gọi**, không chỉ một response cố định.
+**Retries** help survive transient glitches, yet can overload dependencies and inflate latency. To test retries properly, the mock server must control **response sequences across attempts**, not just one static stub.
 
-### 9.1. Tạo chuỗi 503 rồi 200
+### 9.1. Staging a 503-Then-200 Sequence
 
-WireMock cho phép tạo **scenario state**:
+WireMock supports **scenario state**:
 
 ~~~java
 shipping.stubFor(get(urlPathEqualTo("/v1/quotes"))
@@ -421,7 +421,7 @@ shipping.stubFor(get(urlPathEqualTo("/v1/quotes"))
             """)));
 ~~~
 
-Sau đó test gọi **component thật có áp dụng retry**, kiểm tra kết quả cuối là quote hợp lệ và WireMock nhận **đúng hai request**. `ShippingQuoteClient` minh họa ở mục 4.1 chưa có retry, nên nếu gọi nó nguyên trạng, test đúng sẽ dừng ở lần `503` đầu tiên. Khi đã thêm retry policy, mới viết:
+Then invoke the **real retry-enabled component**, assert the final valid quote, and verify WireMock received **exactly two requests**. Since `ShippingQuoteClient` in Section 4.1 has no retry yet, calling it directly stops on the first `503`. Once a retry policy wraps it:
 
 ~~~java
 ShippingQuote quote = retryingQuoteService.quote("700000");
@@ -432,26 +432,26 @@ shipping.verify(2, getRequestedFor(
     urlPathEqualTo("/v1/quotes")));
 ~~~
 
-`retryingQuoteService` ở đây đại diện cho thành phần cần xây dựng bằng Spring Retry, Resilience4j hoặc logic ứng dụng tương đương; không phải bean có sẵn trong code mẫu. Test phải chỉ rõ **số lần tối đa** và điều kiện retry, tránh vô tình viết test để xác nhận “mọi lỗi đều retry”.
+`retryingQuoteService` represents the wrapper built with Spring Retry, Resilience4j, or application logic—it is not a pre-existing bean in the snippet. Tests must verify **max attempts** and retry conditions rather than accidentally asserting “all errors retry”.
 
-### 9.2. Thiết kế retry policy trước khi kiểm thử
+### 9.2. Designing the Retry Policy Before Testing
 
-| Thành phần chính sách | Câu hỏi cần trả lời | Kịch bản mock |
+| Policy Element | Question to Answer | Mock Scenario |
 | --- | --- | --- |
-| Loại lỗi có thể retry | Chỉ `429`/`502`/`503`/`504`, I/O transient hay cả `500`? | Gửi lần lượt các status; verify call count |
-| Số lần tối đa | 2 hay 3 lần gọi tổng cộng, tính cả lần đầu? | Upstream luôn `503`; bảo đảm dừng |
-| Backoff | Fixed, exponential, capped, jitter? | Ghi timestamp/clock để kiểm tra khoảng chờ, tránh sleep chính xác |
-| Retry-After | Hỗ trợ số giây, HTTP-date và giới hạn tối đa? | `429`/`503` với từng dạng header |
-| Overall deadline | Tổng thời gian request cho phép bao lâu? | Response liên tiếp chậm; không vượt budget |
-| Idempotency | Method an toàn? Có khóa idempotency cho `POST` không? | Verify key giữ nguyên qua retry |
-| Circuit breaker | Khi nào mở, half-open, hồi phục? | Nhiều lỗi liên tiếp, rồi upstream hồi phục |
-| Bulkhead/rate limit | Có giới hạn concurrent call/retry storm không? | Nhiều request song song, tính số request upstream |
+| Retryable errors | Only `429`/`502`/`503`/`504` and transient I/O, or `500` too? | Return each status in turn; verify call count |
+| Max attempts | 2 or 3 total calls including initial attempt? | Upstream always `503`; assert calls stop |
+| Backoff | Fixed, exponential, capped, jitter? | Record timestamps/clock to verify intervals; avoid brittle sleeps |
+| Retry-After | Supports seconds, HTTP-date, and max cap? | `429`/`503` with each header form |
+| Overall deadline | Total request time budget? | Consecutive slow responses; assert budget respected |
+| Idempotency | Safe method? Idempotency key on `POST`? | Verify key stays identical across retries |
+| Circuit breaker | When does it open, half-open, recover? | Consecutive failures, then healthy upstream |
+| Bulkhead / rate limit | Concurrency/retry-storm caps? | Parallel requests; count upstream calls |
 
-`Retry-After` có thể chứa **delta-seconds** hoặc ngày HTTP; client phải parse theo chuẩn và giới hạn bởi deadline. Jitter giúp tránh hàng loạt client retry đồng thời khi provider hồi phục. Với test backoff, tốt nhất tách scheduler/clock để kiểm tra logic có tính quyết định; test một số ít trường hợp integration với thời gian thực để xác minh việc wiring.
+`Retry-After` may carry **delta-seconds** or an HTTP-date; clients must parse both and cap by deadline. Jitter prevents synchronized retry storms when providers recover. For deterministic backoff tests, inject schedulers/clocks; run a small number of real-time integration tests to verify wiring.
 
-### 9.3. Retry không tự động an toàn cho POST
+### 9.3. Retries Are Not Automatically Safe for POST
 
-Giả sử đặt thanh toán:
+Suppose charging payment:
 
 ~~~http
 POST /v1/charges HTTP/1.1
@@ -462,21 +462,21 @@ Content-Type: application/json
 {"orderId":"order-123","amount":250000,"currency":"VND"}
 ~~~
 
-Provider đã thu tiền nhưng kết nối bị reset **trước khi client nhận `201`**. Nếu hệ thống tự retry với **Idempotency-Key khác**, nó có thể thu tiền lần hai. Khi giao tiếp với API có side effect, cần hợp đồng provider bảo đảm idempotency/reconciliation và giữ nguyên key cho cùng nghiệp vụ, hoặc dừng và truy vấn trạng thái bằng định danh ổn định. Một lỗi `500` cũng không chứng minh tác dụng phụ đã rollback ở provider.
+Suppose the provider settled the charge, then the connection reset **before the client received `201`**. Retrying with a **new Idempotency-Key** risks charging twice. Side-effecting APIs require provider idempotency/reconciliation contracts, reusing the exact same key for the same business intent or querying status via a stable reference. A `500` never proves the provider rolled back side effects either.
 
-Mock server có thể verify key không thay đổi giữa hai lần gửi. Tuy nhiên, **mock không chứng minh provider xử lý key đúng**; điều này cần contract/provider test hoặc xác minh với sandbox/SDK chính thức. Khi thử tình huống response mất sau commit, mô hình hóa **trạng thái phía provider** rồi kiểm tra ứng dụng không tạo giao dịch trùng.
+A mock server can verify the key stays unchanged across attempts. However, **mocks cannot prove the real provider deduplicates keys properly**; verify that via contract/provider tests or official sandboxes. When testing post-commit lost responses, model **provider-side state** and verify no duplicate transaction occurs.
 
-### 9.4. Circuit breaker và bulkhead
+### 9.4. Circuit Breakers and Bulkheads
 
-Circuit breaker không đồng nghĩa retry. Sau một ngưỡng thất bại, circuit mở và từ chối gọi upstream trong một thời gian; khi hồi phục, chỉ cho phép lượng request thử được kiểm soát. Test cần xác nhận những request khi circuit mở **không chạm mock server**, sau đó trạng thái half-open được xử lý theo policy. Dùng clock/scheduler kiểm soát nếu thư viện hỗ trợ để test ổn định.
+Circuit breakers differ from retries. After a failure threshold, the circuit opens and rejects upstream calls temporarily; during recovery, only controlled probe requests pass. Tests must verify requests while open **never hit the mock server**, and half-open transitions follow policy. Use controllable clocks/schedulers where supported for stability.
 
-Bulkhead và connection pool hạn chế số request đồng thời, ngăn một provider chậm dùng hết thread/connection của API. Mock server có thể trả chậm để tạo áp lực, nhưng load test thực tế cần môi trường kiểm soát tài nguyên và giám sát; không diễn giải một bài test đơn luồng là bằng chứng chống quá tải.
+Bulkheads and connection pools bound concurrency so one slow provider cannot exhaust all API threads/connections. Mock servers can inject delays to build pressure, yet true load testing requires controlled resources and monitoring—never cite a single-threaded test as proof against saturation.
 
-## 10. Tích hợp mock server vào Spring Boot integration test
+## 10. Integrating the Mock Server into Spring Boot Integration Tests
 
-Khi muốn test **controller thật → service thật → RestClient thật → mock upstream**, giữ URL của dependency trong cấu hình, thay thế URL bằng WireMock ở môi trường test, không sửa production code để “biết đang test”.
+To test **real controller → real service → real RestClient → mock upstream**, externalize the dependency URL in config and override it with WireMock in tests without adding “test-mode” branches in production code.
 
-Ví dụ cấu hình ứng dụng:
+Application config example:
 
 ~~~yaml
 shipping:
@@ -484,7 +484,7 @@ shipping:
   read-timeout: 500ms
 ~~~
 
-Trong integration test có thể inject cổng động:
+Integration tests inject the dynamic port:
 
 ~~~java
 @SpringBootTest
@@ -522,112 +522,112 @@ class OrderPreviewHttpIT {
 }
 ~~~
 
-Đoạn mã là **khung bài test**: giả định ứng dụng có endpoint `/api/v1/orders/preview`, Spring Security Test, xử lý `503` thành Problem Details và bean `ShippingQuoteClient` đọc cấu hình `shipping.base-url`. Các import Spring Test, MockMvc, WireMock DSL và JUnit được lược bớt. Với cấu hình client có retry, mock server phải được reset giữa các test và assert số lần gọi theo chính sách. Một số bản tích hợp extension có lifecycle khác với `@DynamicPropertySource`; nếu property được đọc trước khi server khởi động, nên dùng setup theo lifecycle chắc chắn (ví dụ static WireMockServer start/stop, hoặc tích hợp Spring đã được dự án chọn).
+This is a **test skeleton**: it assumes `/api/v1/orders/preview`, Spring Security Test, mapping `503` to Problem Details, and `ShippingQuoteClient` bound to `shipping.base-url`. Spring Test, MockMvc, WireMock DSL, and JUnit imports are omitted. With retrying clients, reset the mock server between tests and assert call counts per policy. Note that extension lifecycles can interact with `@DynamicPropertySource`; if properties resolve before server start, use deterministic lifecycle setup (e.g., static start/stop or project-standard Spring WireMock integration).
 
-`with(jwt())` của Spring Security Test **giả lập authentication**, không kiểm tra chữ ký JWT, issuer, audience hoặc TLS thật. Nếu API dùng cookie/CSRF, bài test phải dùng authentication và CSRF request post-processors phù hợp. Chỉ mock **upstream dependency**, còn controller/service/error handler cần chạy thật khi ta muốn kiểm tra contract API ngoài.
+Spring Security Test's `with(jwt())` **simulates authentication** without verifying real JWT signatures, issuers, audiences, or TLS. For cookie/CSRF APIs, supply matching auth and CSRF post-processors. Mock only the **upstream dependency** while letting controllers, services, and error handlers run for real when testing the external API contract.
 
-### 10.1. Nếu ứng dụng dùng WebClient
+### 10.1. If the Application Uses WebClient
 
-WireMock vẫn hoạt động vì nó là HTTP server; ta chỉ thay HTTP client ở phía ứng dụng bằng `WebClient`. Cần kiểm tra mapping status với `onStatus`, `responseTimeout`/`timeout`, cancellation, pool timeout và cách tiêu thụ body để tránh memory leak. Reactive client không nên gọi `block()` trong event loop của WebFlux. Test bằng `StepVerifier`/WebTestClient khi cần, nhưng vẫn dựng các HTTP fault ở mock server và verify request bên ngoài thật sự được gửi.
+WireMock works identically since it is an HTTP server; swap the app's HTTP client for `WebClient`. Test `onStatus` mappings, `responseTimeout`/`timeout`, cancellation, pool timeouts, and body consumption to prevent memory leaks. Reactive clients must never call `block()` on WebFlux event loops. Use `StepVerifier`/WebTestClient as needed while still injecting HTTP faults at the mock server and verifying outbound requests.
 
-### 10.2. Tránh lẫn test mức controller và integration
+### 10.2. Do Not Confuse Controller Slice Tests with Integration Tests
 
-Một `@WebMvcTest` với `ShippingService` mock chủ yếu chứng minh mapping HTTP, validation và error handler. Một `@SpringBootTest` dùng HTTP client thật nối WireMock mới kiểm tra cách client xử lý `Retry-After`, JSON bất thường hoặc timeout. Dùng Mockito cho logic domain tại unit test vẫn hữu ích; chỉ đừng tuyên bố đã kiểm thử HTTP resilience nếu chưa có HTTP request thực.
+`@WebMvcTest` with a mocked `ShippingService` proves HTTP mappings, validation, and error handlers. Only `@SpringBootTest` wiring a real HTTP client to WireMock tests how the client handles `Retry-After`, malformed JSON, and timeouts. Mockito mocks in unit tests stay valuable for domain logic—just never claim HTTP resilience is tested without real HTTP calls.
 
-## 11. Assertions phải kiểm tra hành vi, không chỉ status
+## 11. Assertions Must Verify Behavior, Not Just Status Codes
 
-Với upstream trả `503` và API trả `503`, chỉ kiểm tra status dễ bỏ sót những lỗi nguy hiểm: tạo đơn trước khi gọi quote, retry 100 lần hoặc ghi token vào log. Bài test nên quan sát nhiều lớp:
+When upstream returns `503` and our API returns `503`, checking status alone misses critical bugs: creating an order before calling quote, retrying 100 times, or logging tokens. Tests should observe multiple layers:
 
-1. **Request gửi đi:** method, path, query, `Accept`/`Content-Type`, auth header, idempotency key, correlation/request ID; query được encode đúng.
-2. **Số lần gọi:** đúng với policy retry, không lặp đối với lỗi không retry; kịch bản circuit mở không gọi upstream.
-3. **Kết quả API:** đúng mã HTTP và Problem Details, response không lộ host/token/stack trace upstream.
-4. **Tác dụng phụ:** không tạo order, charge, inventory reservation hay outbox event nếu báo phí thất bại trước quyết định nghiệp vụ; hoặc ghi trạng thái PENDING rõ ràng nếu workflow cho phép.
-5. **Tài nguyên:** timeout có giới hạn, connection và thread không bị giữ vô thời hạn.
-6. **Khả năng truy vết:** có request ID/trạng thái upstream trong metric/log được lọc, không chứa secret, PII không cần thiết hoặc body nhạy cảm.
+1. **Outbound requests:** method, path, query, `Accept`/`Content-Type`, auth headers, idempotency keys, correlation/request IDs, proper query encoding.
+2. **Invocation count:** matches retry policy; zero retries on non-retryable errors; open circuit skips upstream.
+3. **API response:** accurate HTTP status and Problem Details; never leaks upstream hosts, tokens, or stack traces.
+4. **Side effects:** zero orders, charges, inventory reservations, or outbox events created when quote fails before the business decision—or explicit `PENDING` state if permitted by workflow.
+5. **Resources:** bounded timeouts; threads and connections never held indefinitely.
+6. **Observability:** request IDs and upstream status recorded in redacted metrics/logs without secrets, unneeded PII, or sensitive bodies.
 
-Khi test gửi request có header `Authorization`, nên dùng giá trị test giả và log-masking trong test harness; không cài test để in toàn bộ request journal ra CI artifact. Một failure assertion có thể vô tình dump header/token. Chỉ log dữ liệu tối thiểu để debug và scrub theo chính sách.
+When tests send `Authorization` headers, use synthetic test credentials with log masking in the harness; never configure tests to dump full request journals to CI artifacts. A failing assertion can accidentally print headers/tokens; log minimal redacted diagnostics per policy.
 
-### 11.1. Assertion về lỗi sau partial side effect
+### 11.1. Asserting Failures After Partial Side Effects
 
-Ví dụ API tạo đơn rồi mới gọi provider, provider timeout, transaction của đơn có thể đã commit. Vì vậy test cần phân biệt:
+If an API creates an order first and then calls a provider that times out, the order transaction may have committed. Tests must distinguish:
 
-- Nếu quote **bắt buộc trước khi tạo đơn**, lỗi quote phải khiến không có đơn/tác dụng phụ.
-- Nếu hệ thống có **quy trình bất đồng bộ**, API có thể commit đơn ở trạng thái `PENDING_QUOTE` và outbox event, rồi trả `202 Accepted`; worker xử lý lỗi provider/retry riêng.
-- Nếu đã gọi một provider có side effect, transaction local không rollback được tác dụng phụ đó; cần idempotency và trạng thái reconciliation.
+- If quote is **mandatory before order creation**, quote failures leave zero orders/side effects.
+- In an **async workflow**, the API may commit `PENDING_QUOTE` + outbox event and return `202 Accepted`; workers handle provider retries separately.
+- Once a side-effecting provider was called, local DB transactions cannot roll back external effects; idempotency and reconciliation are required.
 
-Mock server không tự cung cấp đảm bảo nhất quán nghiệp vụ. Chính assertions trên database/job queue và điều kiện commit mới xác nhận hành vi của hệ thống khi dependency lỗi.
+Mock servers do not enforce business consistency automatically. Assertions on the database/job queue and commit boundaries verify system behavior under dependency failure.
 
-## 12. Kỹ thuật quản lý stub và tránh flaky test
+## 12. Stub Management and Preventing Flaky Tests
 
-Mock server giúp test có tính quyết định hơn mạng thật, nhưng vẫn có thể flake nếu viết thiếu kiểm soát:
+Mock servers are far more deterministic than real networks, yet can still flake if unmanaged:
 
-- Dùng **cổng ngẫu nhiên** và truyền base URL qua cấu hình thay vì cố định `localhost:8080`.
-- **Reset stubs, scenario state và request journal** giữa các test; không để mapping của test trước ảnh hưởng test sau.
-- Không cho nhiều bài test song song dùng chung scenario state khi chúng phụ thuộc thứ tự gọi. Nếu cần chạy song song, tạo mock server riêng per test hoặc namespace hóa request/mapping.
-- Tránh stub quá rộng như `anyRequestedFor(anyUrl())`/một mapping `200` cho mọi request: nó che lỗi URL, method và header.
-- Phát hiện **unmatched requests** thay vì để WireMock trả mặc định `404` rồi client hiểu nhầm rằng provider không có dữ liệu.
-- Với delay, chọn biên đủ xa timeout để tránh flake do CPU/GC scheduling; dùng fake clock cho test logic backoff.
-- Tránh dùng `Thread.sleep` cố định trong assertions async; chờ điều kiện có deadline và giới hạn số lần kiểm tra.
-- Không chia sẻ ID, idempotency key, database row hoặc user test giữa các test chạy song song nếu chúng có thể ảnh hưởng trạng thái.
-- Không thử nghiệm lỗi nguy hiểm bằng cách nhắm vào sandbox/production của đối tác; dùng mock/server test riêng theo thỏa thuận.
+- Bind **dynamic ports** and pass base URLs via configuration instead of hardcoding `localhost:8080`.
+- **Reset stubs, scenario states, and request journals** between tests so mappings never bleed across tests.
+- Never let parallel tests share scenario state when call order matters; allocate per-test mock servers or namespace requests/mappings.
+- Avoid overly broad stubs like `anyRequestedFor(anyUrl())` or catch-all `200`s that mask URL, method, and header bugs.
+- Detect **unmatched requests** instead of letting WireMock return default `404`s that clients mistake for missing provider data.
+- Pick delays well clear of timeouts to survive CPU/GC scheduling jitter; use fake clocks for backoff logic.
+- Avoid fixed `Thread.sleep` in async assertions; poll conditions with bounded deadlines.
+- Never share IDs, idempotency keys, DB rows, or test users across parallel tests mutating state.
+- Never run destructive fault tests against partner sandboxes or production; use dedicated mock/test servers by agreement.
 
-### 12.1. Contract từ OpenAPI và fixture
+### 12.1. Contracts from OpenAPI and Fixtures
 
-Lưu các mẫu response thành công và lỗi dựa vào schema của provider. Với những response như `application/problem+json`, schema có thể khác JSON thành công; đừng cố deserialize mọi response thành một DTO. Test consumer nên verify chính xác các field bắt buộc, enum, header, status và compatibility policy; một test contract phía provider là bằng chứng mạnh hơn giả định từ stub do consumer tự tạo.
+Store representative success and error responses derived from provider schemas. Error payloads like `application/problem+json` often differ from success schemas—never assume one DTO deserializes every response. Consumer tests should assert required fields, enums, headers, statuses, and compatibility rules; provider verification remains stronger evidence than consumer-authored stubs.
 
-Mỗi fixture nên có tên mô tả hành vi (ví dụ `quote-503-retry-after`, `quote-200-missing-fee`, `quote-slow-800ms`), nhưng chỉ dùng đúng những biến thể có ý nghĩa. Đừng duy trì hàng trăm body giống nhau để tạo vẻ phủ rộng; ưu tiên ma trận theo lớp lỗi và bảo đảm một case chỉ ra rõ nguyên nhân khi thất bại.
+Name fixtures clearly by behavior (e.g., `quote-503-retry-after`, `quote-200-missing-fee`, `quote-slow-800ms`), keeping only meaningful variants. Avoid maintaining hundreds of near-identical bodies just for illusion of coverage; prioritize an error-class matrix where each case pinpoints a clear failure cause.
 
-### 12.2. Chọn chế độ record/replay cẩn thận
+### 12.2. Using Record/Replay Carefully
 
-WireMock có chức năng ghi lại traffic và replay, thuận tiện tạo fixture ban đầu. Tuy nhiên, response thực có thể chứa access token, cookie, địa chỉ, thông tin khách hàng hoặc ID nhạy cảm. Nếu ghi traffic, phải dùng môi trường/dữ liệu test được phép và **loại bỏ/ẩn thông tin nhạy cảm trước khi lưu fixture**. Fixture cũ cũng có thể không đại diện cho version mới của provider; record/replay không thay thế contract review.
+WireMock can record and replay live traffic to bootstrap fixtures. However, real responses can contain access tokens, cookies, addresses, customer data, or sensitive IDs. If recording, use authorized test environments/data and **scrub/redact sensitive values before committing fixtures**. Recorded fixtures can also grow stale against newer provider versions; record/replay never replaces contract reviews.
 
-## 13. Kết hợp test theo các tầng
+## 13. Combining Tests Across Layers
 
-Một cách phân bổ hợp lý cho tính năng báo phí vận chuyển:
+A sensible distribution for the shipping-quote feature:
 
-| Rủi ro | Unit test | Mock HTTP integration | Provider sandbox / E2E |
+| Risk | Unit Test | Mock HTTP Integration | Provider Sandbox / E2E |
 | --- | --- | --- | --- |
-| Tính tổng đơn và quy tắc phí | Test domain thuần Java | Xác minh DTO từ provider đúng | Vài luồng đặt hàng thực |
-| URL, query, encoding, auth headers | Không đủ bằng chứng nếu chỉ mock interface | Verify WireMock request journal | Kiểm tra cấu hình thật khi triển khai |
-| `429`/`503` và Retry-After | Test retry decision bằng fake clock | Test chuỗi 503→200 và call count | Theo dõi rate limit thực |
-| Read timeout/connection reset | Test classification ở logic | Delay/fault injection qua WireMock | Kiểm thử network/proxy chọn lọc |
-| Malformed/semantic-invalid JSON | Test validator/mapper | Trả body/status thật qua HTTP | Contract test với provider |
-| SSL/DNS/certificate/hostname | Không chứng minh được | Local TLS mock có giới hạn | E2E/infra test tại ingress/provider thực |
-| Retry POST gây side effect trùng | Unit test policy key | Verify key được giữ qua retry | Contract/sandbox xác nhận provider idempotency |
-| Transaction rollback hoặc outbox | Unit test domain decision | Kết hợp database thật và WireMock | Workflow E2E theo trạng thái cuối |
-| CORS/auth của API public | Controller/security slice | Mock upstream + Spring filter chain | Browser/ingress thật theo nhu cầu |
+| Order totals & fee rules | Pure Java domain tests | Verify provider DTO accuracy | Few real order flows |
+| URL, query, encoding, auth headers | Insufficient if mocking Java interface | Verify WireMock request journal | Verify real deployment config |
+| `429`/`503` and Retry-After | Test retry policy with fake clock | Test 503→200 sequence and call counts | Observe real rate limits |
+| Read timeouts / connection resets | Test classification logic | WireMock delay/fault injection | Selective network/proxy tests |
+| Malformed / semantically invalid JSON | Test validators/mappers | Return real HTTP body/status | Contract tests with provider |
+| SSL / DNS / certificates / hostnames | Cannot prove | Local TLS mocks have limits | E2E/infra tests at real ingress/provider |
+| Duplicate side effects on POST retry | Unit test key policy | Verify key preserved across retries | Contract/sandbox verifying provider idempotency |
+| Transaction rollbacks or outbox | Unit test domain decisions | Real DB + WireMock combined | E2E workflow checking final state |
+| Public API CORS / auth | Controller/security slices | Mock upstream + Spring filter chain | Real browser/ingress as needed |
 
-Ở PR, nên chạy unit và mock HTTP integration ổn định để có phản hồi nhanh; test với sandbox/provider thật có thể chạy theo lịch hoặc trước release, tùy SLA và quyền sử dụng. Trong cả hai trường hợp, test cần giữ tính độc lập, không dựa vào outage thật của provider và không làm phát sinh chi phí/giao dịch thật ngoài chủ đích.
+On PRs, run fast, deterministic unit and mock HTTP integration tests; run sandbox/live-provider tests on a schedule or pre-release according to SLAs and permissions. In both cases, keep tests independent—never rely on real provider outages or trigger unintended live charges.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài tập 1 — Dựng mock server có hợp đồng.** Với `GET /v1/quotes?postalCode=700000`, cấu hình WireMock trả `200` JSON phí 25.000 VND. Viết `ShippingQuoteClient` bằng `RestClient`, kiểm tra client gửi đúng method/query/`Accept`, parse `BigDecimal` và từ chối currency ngoài danh sách. Sau đó thêm `200` có field mới không ảnh hưởng kết quả để kiểm thử khả năng mở rộng hợp đồng.
+**Exercise 1 — Build a Contracted Mock Server.** For `GET /v1/quotes?postalCode=700000`, configure WireMock to return `200` JSON with fee 25,000 VND. Implement `ShippingQuoteClient` using `RestClient`, verifying method, query, `Accept`, `BigDecimal` parsing, and rejection of unsupported currencies. Next, add a `200` payload with an extra benign field to verify forward compatibility.
 
-**Bài tập 2 — Lỗi HTTP và phân loại retry.** Mock lần lượt `400`, `401`, `404`, `429` và `503`. Định nghĩa lỗi domain/transport nào được retry, response public API nên có status nào và không được rò thông tin gì. Viết test khẳng định 400/401 không retry, 429/503 chỉ retry trong budget được phép.
+**Exercise 2 — HTTP Errors and Retry Classification.** Mock `400`, `401`, `404`, `429`, and `503` sequentially. Define which domain/transport errors retry, what public API status returns, and what must never leak. Write tests proving 400/401 never retry and 429/503 retry only within budget.
 
-**Bài tập 3 — Delay, timeout và lỗi JSON.** Cấu hình `withFixedDelay(800)` trong khi read timeout là 150 ms. Kiểm tra request thất bại có giới hạn thời gian và không giữ trạng thái “đang xử lý” vô hạn. Thử thêm JSON sai cú pháp, thiếu `fee`, `fee=-1`, `currency="USD"`, response `text/html` và `204` rỗng. Mỗi case phải có kỳ vọng riêng, không trả phí mặc định 0.
+**Exercise 3 — Delays, Timeouts, and JSON Errors.** Configure `withFixedDelay(800)` with a 150 ms read timeout. Verify bounded failure without hanging in “processing” state. Add malformed JSON, missing `fee`, `fee=-1`, `currency="USD"`, `text/html`, and empty `204` responses. Each case needs explicit assertions—never return default fee 0.
 
-**Bài tập 4 — Retry có trạng thái.** Dùng WireMock scenario trả `503` lần đầu rồi `200` lần hai. Tạo retry policy cho GET với tối đa hai lần gọi, backoff có giới hạn và deadline. Xác minh đúng hai request. Thay mock thành “luôn 503” và chứng minh request kết thúc đúng hạn, không chạy retry vô hạn; thử thêm `Retry-After` quá dài so với deadline.
+**Exercise 4 — Stateful Retries.** Use a WireMock scenario returning `503` first and `200` second. Build a GET retry policy with max two attempts, bounded backoff, and a deadline; verify two requests. Switch the mock to “always 503” and prove calls stop within the deadline without infinite retries; also test `Retry-After` exceeding the deadline.
 
-**Bài tập 5 — Giao dịch thanh toán có response bị mất.** Tạo mock `POST /v1/charges` nhận `Idempotency-Key`. Mô phỏng provider đã tạo charge nhưng kết nối bị reset trước khi trả kết quả. Thiết kế cách ứng dụng xác định trạng thái cuối bằng cùng key hoặc API truy vấn, tránh charge thứ hai. Viết test chứng minh các lần gọi giữ nguyên key và không tạo hai giao dịch nghiệp vụ ở phía ứng dụng.
+**Exercise 5 — Payment Transaction with Lost Response.** Mock `POST /v1/charges` accepting `Idempotency-Key`. Simulate the provider recording a charge before resetting the connection prior to returning the result. Design how the app determines final state using the same key or a status-lookup API to avoid double-charging. Write tests confirming retries preserve the key without creating two business transactions app-side.
 
-**Bài tập 6 — Kiểm thử API hoàn chỉnh.** Tạo `POST /api/v1/orders/preview` với controller/service thật và WireMock thay dependency báo phí. Khi provider trả `503`, API cần trả Problem Details có status phù hợp và không tạo order; khi provider trả `200`, API trả tổng tiền đã bao gồm phí. Dùng MockMvc và database test để quan sát không có side effect trong nhánh lỗi; phân biệt test này với `@WebMvcTest` chỉ mock service.
+**Exercise 6 — Complete API Integration Test.** Build `POST /api/v1/orders/preview` with real controller/service and WireMock replacing the fee provider. On provider `503`, the API returns Problem Details with the right status and creates no order; on `200`, it returns the total including shipping fee. Use MockMvc and DB assertions to prove zero side effects on failure; contrast this with a service-mocked `@WebMvcTest`.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-Lời giải đạt yêu cầu khi (1) mock server nhận **HTTP request thật** từ client; (2) test phân loại lỗi theo HTTP status, transport và contract; (3) có thử delay/timeout và response hỏng; (4) retry bị chặn bởi max attempts/deadline, tôn trọng idempotency; (5) assertions bao gồm request journal, kết quả và side effect; (6) fixture/test độc lập, không chứa bí mật; và (7) nêu rõ những hành vi phải kiểm tra với provider hoặc hạ tầng thật.
+A solution meets requirements when (1) the mock server receives **real HTTP requests** from the client; (2) tests classify errors across HTTP status, transport, and contract; (3) delays/timeouts and corrupt responses are tested; (4) retries are bounded by max attempts/deadlines and honor idempotency; (5) assertions cover the request journal, API outcome, and side effects; (6) fixtures/tests are isolated and secret-free; and (7) behaviors requiring real providers/infrastructure are explicitly noted.
 
-## 15. Checklist khi review kiểm thử dependency
+## 15. Dependency-Testing Review Checklist
 
-- [ ] Mỗi dependency có contract HTTP và bảng xử lý status/exception/timeout rõ ràng; không gộp mọi lỗi thành “không có dữ liệu”.
-- [ ] Mock server chạy trên cổng ngẫu nhiên, URL được cấu hình từ test, stub và request journal được reset.
-- [ ] Có happy path, 4xx/5xx quan trọng, `429 Retry-After`, delay, connection reset, JSON hỏng, JSON hợp lệ nhưng sai nghiệp vụ và media type lạ.
-- [ ] Test xác minh method, path, query, body, header và **số lần gọi**; stub quá rộng không che lỗi contract.
-- [ ] Timeout tại HTTP client và overall deadline được kiểm tra; test không dùng wait vô hạn hoặc sleep cố định.
-- [ ] Retry có max attempts, backoff/jitter/deadline; chỉ áp dụng khi thao tác an toàn hoặc có idempotency rõ ràng.
-- [ ] Không nhầm response mất với rollback của provider; POST có side effect cần key/tra cứu trạng thái/reconciliation.
-- [ ] Lỗi upstream được ánh xạ thành HTTP/Problem Details ổn định; response/log không lộ token, cookie, private URL hay thông tin nhạy cảm.
-- [ ] Test lỗi có assertions về trạng thái DB/outbox/job để chứng minh không tạo side effect sai.
-- [ ] Contract/provider verification và E2E bổ sung phần mock không chứng minh được như TLS, DNS, mạng thật và cách provider thực thi idempotency.
+- [ ] Every dependency has a clear HTTP contract and status/exception/timeout mapping table; errors are never collapsed into “no data”.
+- [ ] Mock servers bind ephemeral ports, base URLs come from test config, and stubs/request journals reset per test.
+- [ ] Tests cover happy paths, key 4xx/5xx codes, `429 Retry-After`, delays, connection resets, malformed JSON, semantically invalid JSON, and unexpected media types.
+- [ ] Tests verify method, path, query, body, headers, and **invocation counts**; broad stubs never hide contract bugs.
+- [ ] HTTP client timeouts and overall deadlines are tested without infinite waits or fixed sleeps.
+- [ ] Retries enforce max attempts, backoff/jitter/deadlines, and run only for safe or explicitly idempotent operations.
+- [ ] Lost responses are never assumed to mean provider rollback; side-effecting POSTs use keys/status lookups/reconciliation.
+- [ ] Upstream errors map to stable HTTP/Problem Details; responses/logs never leak tokens, cookies, private URLs, or sensitive data.
+- [ ] Error tests assert DB/outbox/job state to prove zero unintended side effects.
+- [ ] Contract/provider verification and E2E tests cover what mocks cannot prove: TLS, DNS, real networks, and provider-side idempotency execution.
 
-**Điểm cốt lõi:** mock HTTP server giúp tạo ra **những phản hồi bất lợi nhưng có thể tái hiện** của dependency để kiểm tra chính sách lỗi, timeout và retry của API. Giá trị của bài test nằm ở việc xác minh cả request gửi đi, phản hồi trả về và bất biến nghiệp vụ sau lỗi; mock server là công cụ mô phỏng ranh giới HTTP, còn hợp đồng provider và hạ tầng thật vẫn phải được kiểm chứng ở các tầng phù hợp.
+**Key takeaway:** mock HTTP servers produce **reproducible adverse dependency responses** to verify API error handling, timeouts, and retry policies. Their value lies in asserting outbound requests, API responses, and post-failure business invariants; mock servers simulate the HTTP boundary while real providers and infrastructure still require verification at their proper layers.

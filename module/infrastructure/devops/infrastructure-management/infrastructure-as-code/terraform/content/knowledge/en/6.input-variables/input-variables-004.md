@@ -1,78 +1,78 @@
-# Hiểu thứ tự ưu tiên của các nguồn giá trị biến
+# Understanding Precedence of Variable Value Sources
 
-## 1. Vì sao cần hiểu thứ tự ưu tiên?
+## 1. Why Is Understanding Precedence Necessary?
 
-Terraform dùng input variable để nhận các giá trị thay đổi theo môi trường hoặc theo lần triển khai, chẳng hạn khu vực đám mây, kích thước máy chủ, CIDR của mạng, tên bucket hoặc số lượng instance. Nhờ biến đầu vào, cùng một cấu hình HCL có thể được dùng cho môi trường phát triển, kiểm thử và production mà không phải sửa trực tiếp từng resource.
+Terraform uses input variables to accept values that vary by environment or deployment, such as cloud region, server size, network CIDR, bucket name, or instance count. With input variables, the same HCL configuration can be used for development, testing, and production environments without directly editing individual resources.
 
-Một biến có thể nhận giá trị từ nhiều nơi: giá trị mặc định trong block `variable`, biến môi trường `TF_VAR_`, các tệp `.tfvars` và tham số trên dòng lệnh. Khi cùng một biến được cung cấp ở nhiều nguồn, Terraform cần một quy tắc xác định giá trị nào được sử dụng.
+A variable can receive values from multiple places: the default value in the `variable` block, `TF_VAR_` environment variables, `.tfvars` files, and command-line flags. When the same variable is supplied by multiple sources, Terraform needs a rule to determine which value is used.
 
-Hiểu thứ tự ưu tiên giúp người vận hành giải thích tại sao một lần `plan` dùng giá trị khác với dự kiến, thiết kế cấu hình môi trường rõ ràng và tránh việc một giá trị production bị ghi đè bởi nguồn cấu hình khác. Đây cũng là kiến thức cần thiết khi tổ chức module, quản lý state và tích hợp Terraform vào CI/CD.
+Understanding precedence helps operators explain why a `plan` run uses a different value than expected, design clear environment configurations, and prevent a production value from being overridden by another configuration source. This is also essential knowledge when organizing modules, managing state, and integrating Terraform into CI/CD.
 
-## 2. Khai báo input variable và giá trị mặc định
+## 2. Declaring Input Variables and Default Values
 
-Input variable được khai báo bằng block `variable`. Ví dụ:
+Input variables are declared with a `variable` block. For example:
 
 ```hcl
 variable "region" {
-  description = "Khu vực triển khai tài nguyên AWS"
+  description = "AWS region where resources are deployed"
   type        = string
   default     = "ap-southeast-1"
 }
 
 variable "instance_type" {
-  description = "Loại máy chủ web"
+  description = "Web server type"
   type        = string
   default     = "t3.micro"
 }
 
 variable "replica_count" {
-  description = "Số máy chủ cần tạo"
+  description = "Number of servers to create"
   type        = number
   default     = 1
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `region`, `instance_type` và `replica_count` là tên biến.
-- `type` khai báo kiểu dữ liệu mong đợi.
-- `default` cung cấp giá trị được dùng khi không có nguồn khác gán giá trị cho biến.
-- `description` giải thích mục đích của biến cho người dùng module.
+- `region`, `instance_type`, and `replica_count` are variable names.
+- `type` declares the expected data type.
+- `default` provides the value used when no other source assigns a value to the variable.
+- `description` explains the purpose of the variable for module users.
 
-Nếu một biến không có `default`, Terraform yêu cầu người vận hành cung cấp giá trị bằng một nguồn đầu vào phù hợp. Với lệnh chạy tương tác, Terraform có thể hỏi giá trị khi chưa được cung cấp. Trong quy trình tự động, nên cấp biến tường minh hoặc dùng `-input=false` để tránh pipeline dừng lại chờ nhập liệu.
+If a variable has no `default`, Terraform requires the operator to provide a value through an appropriate input source. For interactive commands, Terraform may prompt for a value if none is provided. In automated workflows, pass variables explicitly or use `-input=false` to prevent pipelines from pausing for input.
 
-Giá trị mặc định là mức ưu tiên thấp nhất. Nó đóng vai trò dự phòng, không phải nguồn có quyền ghi đè các giá trị được truyền từ môi trường, tệp biến hoặc dòng lệnh.
+The default value has the lowest precedence. It serves as a fallback, not a source capable of overriding values passed from the environment, variable files, or command line.
 
-## 3. Thứ tự ưu tiên tổng quát
+## 3. General Precedence Order
 
-Với một lần chạy Terraform CLI thông thường, các nguồn giá trị biến được xét theo thứ tự từ thấp đến cao như sau:
+For a standard Terraform CLI run, variable value sources are evaluated from lowest to highest precedence as follows:
 
-1. **Giá trị mặc định** trong block `variable`.
-2. **Biến môi trường** có tiền tố `TF_VAR_`.
-3. **Tệp `terraform.tfvars`** nếu tồn tại.
-4. **Tệp `terraform.tfvars.json`** nếu tồn tại.
-5. **Các tệp `*.auto.tfvars` và `*.auto.tfvars.json`**, được xử lý theo thứ tự tên tệp từ điển.
-6. **Các tùy chọn `-var` và `-var-file` trên dòng lệnh**, theo đúng thứ tự xuất hiện trong lệnh.
+1. **Default value** in the `variable` block.
+2. **Environment variables** prefixed with `TF_VAR_`.
+3. **`terraform.tfvars` file**, if it exists.
+4. **`terraform.tfvars.json` file**, if it exists.
+5. **`*.auto.tfvars` and `*.auto.tfvars.json` files**, processed in lexical order of filename.
+6. **`-var` and `-var-file` flags on the command line**, in the exact order they appear in the command.
 
-Nguồn xuất hiện sau có quyền ghi đè giá trị của cùng biến từ nguồn trước. Vì vậy, tham số dòng lệnh thường có mức ưu tiên cao nhất trong danh sách trên.
+A source appearing later can override the value of the same variable from an earlier source. Therefore, command-line flags usually have the highest precedence in the list above.
 
 ```mermaid
 flowchart TD
-    A[default trong variable] --> B[Biến môi trường TF_VAR_]
+    A[default in variable] --> B[TF_VAR_ environment variables]
     B --> C[terraform.tfvars]
     C --> D[terraform.tfvars.json]
-    D --> E[Các *.auto.tfvars theo thứ tự tên]
-    E --> F[-var-file và -var theo thứ tự CLI]
-    F --> G[Giá trị cuối cùng của biến]
+    D --> E[*.auto.tfvars in filename order]
+    E --> F[-var-file and -var in CLI order]
+    F --> G[Final variable value]
 ```
 
-Sơ đồ thể hiện chiều tăng của độ ưu tiên. Nếu một nguồn không gán giá trị cho biến đang xét, Terraform tiếp tục sử dụng giá trị đã nhận từ nguồn trước đó. Nếu không có nguồn nào cung cấp và biến không có `default`, biến là bắt buộc và Terraform cần người dùng cung cấp giá trị.
+The diagram shows the direction of increasing precedence. If a source does not assign a value to the variable in question, Terraform continues using the value received from the previous source. If no source supplies a value and the variable has no `default`, the variable is required and Terraform needs the user to supply a value.
 
-## 4. Biến môi trường TF_VAR_
+## 4. TF_VAR_ Environment Variables
 
-Terraform đọc các biến môi trường có tên bắt đầu bằng `TF_VAR_` để gán cho input variable tương ứng. Phần tên sau tiền tố phải khớp với tên biến trong cấu hình.
+Terraform reads environment variables whose names start with `TF_VAR_` to assign the corresponding input variables. The name portion after the prefix must match the variable name in the configuration.
 
-Với khai báo:
+Given the declarations:
 
 ```hcl
 variable "instance_type" {
@@ -86,7 +86,7 @@ variable "replica_count" {
 }
 ```
 
-Có thể cung cấp giá trị qua môi trường trước khi chạy Terraform:
+Values can be provided via the environment before running Terraform:
 
 ```bash
 export TF_VAR_instance_type="t3.small"
@@ -95,11 +95,11 @@ export TF_VAR_replica_count=2
 terraform plan
 ```
 
-Trong phiên chạy này, nếu không có nguồn ưu tiên cao hơn, Terraform dùng `t3.small` cho `instance_type` và `2` cho `replica_count`.
+In this run, if there is no higher-precedence source, Terraform uses `t3.small` for `instance_type` and `2` for `replica_count`.
 
-Biến môi trường thuận tiện khi một hệ thống CI/CD hoặc môi trường thực thi cần truyền giá trị mà không đặt chúng trực tiếp trong lệnh. Tuy nhiên, biến môi trường vẫn là một nguồn cấu hình cần được quản lý cẩn thận: giá trị có thể được kế thừa từ shell, runner hoặc cấu hình máy chạy và khiến kết quả khác giữa các phiên.
+Environment variables are convenient when a CI/CD system or execution environment needs to pass values without placing them directly in the command. However, environment variables are still a configuration source that must be managed carefully: values may be inherited from the shell, runner, or host configuration and cause results to differ across runs.
 
-Với collection hoặc object, giá trị môi trường cần được biểu diễn theo cú pháp mà Terraform có thể phân tích cho kiểu biến đó. Ví dụ:
+For collections or objects, environment values must be expressed in syntax that Terraform can parse for that variable type. For example:
 
 ```bash
 export TF_VAR_allowed_zones='["ap-southeast-1a","ap-southeast-1b"]'
@@ -111,25 +111,25 @@ variable "allowed_zones" {
 }
 ```
 
-Không nên cho rằng mọi giá trị môi trường đều là chuỗi thuần có thể gán cho mọi kiểu biến. Terraform kiểm tra và chuyển đổi giá trị theo type constraint; giá trị không tương thích có thể gây lỗi.
+Do not assume every environment variable value is a plain string that can be assigned to any variable type. Terraform checks and converts values according to the type constraint; incompatible values can cause errors.
 
-## 5. Các tệp biến tự động được nạp
+## 5. Auto-Loaded Variable Files
 
-Terraform CLI tự động đọc một số tệp biến trong thư mục làm việc của root module. Hai tệp có tên cố định là:
+Terraform CLI automatically reads certain variable files in the root module working directory. Two files have fixed names:
 
 - `terraform.tfvars`
 - `terraform.tfvars.json`
 
-Ngoài ra, Terraform tự động đọc các tệp có phần mở rộng:
+Additionally, Terraform automatically reads files with the extensions:
 
 - `*.auto.tfvars`
 - `*.auto.tfvars.json`
 
-Các tệp này giúp tách giá trị theo môi trường hoặc theo mục đích chạy khỏi cấu hình resource.
+These files help separate per-environment or per-run values from resource configurations.
 
-### Tệp terraform.tfvars
+### The terraform.tfvars File
 
-Đây là tệp HCL thường dùng để cung cấp giá trị cho một lần chạy của dự án:
+This is an HCL file commonly used to supply values for a project run:
 
 ```hcl
 # terraform.tfvars
@@ -138,11 +138,11 @@ instance_type = "t3.small"
 replica_count = 2
 ```
 
-Nếu tệp tồn tại trong thư mục root module, Terraform tự động nạp nó khi chạy các lệnh phù hợp như `plan` hoặc `apply`.
+If the file exists in the root module directory, Terraform automatically loads it when running appropriate commands such as `plan` or `apply`.
 
-### Tệp terraform.tfvars.json
+### The terraform.tfvars.json File
 
-Có thể dùng JSON thay cho HCL:
+JSON can be used instead of HCL:
 
 ```json
 {
@@ -152,13 +152,13 @@ Có thể dùng JSON thay cho HCL:
 }
 ```
 
-Tệp JSON có tên `terraform.tfvars.json` cũng được tự động nạp. Cần bảo đảm giá trị JSON phù hợp với kiểu biến đã khai báo.
+A JSON file named `terraform.tfvars.json` is also auto-loaded. Ensure the JSON values match the declared variable types.
 
-### Các tệp auto.tfvars
+### auto.tfvars Files
 
-Các tệp `*.auto.tfvars` và `*.auto.tfvars.json` được tự động nạp sau hai tệp có tên cố định. Nếu có nhiều tệp, Terraform xử lý chúng theo thứ tự tên tệp từ điển.
+`*.auto.tfvars` and `*.auto.tfvars.json` files are auto-loaded after the two fixed-name files. If multiple files exist, Terraform processes them in lexical order of filename.
 
-Ví dụ:
+Example:
 
 ```text
 terraform-project/
@@ -170,37 +170,37 @@ terraform-project/
 └── 30-local.auto.tfvars
 ```
 
-Nếu cả ba tệp `auto.tfvars` cùng gán một biến, tệp được xử lý sau có thể ghi đè giá trị của tệp trước. Với tên ở trên, `30-local.auto.tfvars` có ưu tiên cao hơn `20-dev.auto.tfvars`, còn `20-dev.auto.tfvars` có ưu tiên cao hơn `10-common.auto.tfvars`.
+If all three `auto.tfvars` files assign the same variable, a file processed later can override the value from an earlier file. With the names above, `30-local.auto.tfvars` has higher precedence than `20-dev.auto.tfvars`, and `20-dev.auto.tfvars` has higher precedence than `10-common.auto.tfvars`.
 
-Nên đặt tên tệp thể hiện vai trò và thứ tự rõ ràng. Không nên phụ thuộc vào cách sắp xếp không được thể hiện trong tên tệp, vì người vận hành cần dự đoán được nguồn nào sẽ thắng khi có giá trị trùng nhau.
+Name files so their role and ordering are clear. Avoid relying on an ordering not reflected in the filenames, because operators need to predict which source will win when duplicate values exist.
 
-## 6. Tham số -var và -var-file trên dòng lệnh
+## 6. -var and -var-file Flags on the Command Line
 
-Có thể truyền giá trị trực tiếp bằng tùy chọn `-var`:
+Values can be passed directly using the `-var` option:
 
 ```bash
 terraform plan -var="region=ap-southeast-1" -var="instance_type=t3.large"
 ```
 
-Tùy chọn `-var-file` cho phép nạp một tệp biến cụ thể mà không cần đổi tên thành tệp tự động:
+The `-var-file` option lets you load a specific variable file without renaming it to an auto-loaded file:
 
 ```bash
 terraform plan -var-file="production.tfvars"
 ```
 
-Có thể kết hợp nhiều tệp và giá trị trực tiếp:
+You can combine multiple files and direct values:
 
 ```bash
 terraform plan -var-file="production.tfvars" -var="instance_type=t3.2xlarge"
 ```
 
-Các tùy chọn `-var` và `-var-file` được xử lý theo thứ tự xuất hiện trong lệnh. Nếu cùng một biến được gán nhiều lần qua các tùy chọn này, giá trị từ lần xuất hiện sau cùng sẽ được dùng. Do đó, trong ví dụ trên, giá trị `instance_type` truyền bằng `-var` ghi đè giá trị cùng tên trong `production.tfvars`.
+`-var` and `-var-file` options are processed in the order they appear in the command. If the same variable is assigned multiple times via these options, the value from the last occurrence is used. Thus, in the example above, the `instance_type` value passed via `-var` overrides the same-named value in `production.tfvars`.
 
-Điều này có ý nghĩa trong pipeline: một bước dùng tệp biến chung, sau đó truyền một vài giá trị override theo lần triển khai. Cần ghi lại chính xác lệnh và thứ tự các tham số để có thể giải thích hoặc tái tạo kết quả.
+This is useful in pipelines: one step uses a shared variable file, then passes a few per-deployment overrides. Record the exact command and argument order so results can be explained or reproduced.
 
-### Ví dụ với nhiều nguồn trên cùng một biến
+### Example with Multiple Sources on the Same Variable
 
-Giả sử cấu hình khai báo:
+Suppose the configuration declares:
 
 ```hcl
 variable "instance_type" {
@@ -209,26 +209,26 @@ variable "instance_type" {
 }
 ```
 
-Các nguồn sau cùng gán `instance_type`:
+The following sources all assign `instance_type`:
 
-| Nguồn | Giá trị |
+| Source | Value |
 |---|---|
-| `default` trong block variable | `t3.micro` |
+| `default` in variable block | `t3.micro` |
 | `TF_VAR_instance_type` | `t3.small` |
 | `terraform.tfvars` | `t3.medium` |
 | `20-dev.auto.tfvars` | `t3.large` |
 | `-var-file="release.tfvars"` | `t3.xlarge` |
 | `-var="instance_type=t3.2xlarge"` | `t3.2xlarge` |
 
-Khi tất cả các nguồn trên cùng được áp dụng trong một lần chạy theo thứ tự ưu tiên tương ứng, giá trị cuối cùng là `t3.2xlarge`. Giá trị này đến từ tùy chọn `-var` ở cuối dòng lệnh.
+When all of the sources above are applied in the same run according to their respective precedence order, the final value is `t3.2xlarge`. This value comes from the `-var` flag at the end of the command line.
 
-Bảng giúp xác định nguồn thắng trong trường hợp các nguồn cùng cung cấp một biến. Nếu một nguồn không có biến đó, nó không ghi đè giá trị từ nguồn khác.
+The table helps identify the winning source when multiple sources provide the same variable. If a source does not contain that variable, it does not override the value from another source.
 
-## 7. Cách Terraform dùng giá trị cuối cùng
+## 7. How Terraform Uses the Final Value
 
-Sau khi nhận giá trị từ các nguồn theo thứ tự ưu tiên, Terraform kiểm tra kiểu dữ liệu và sử dụng giá trị cuối cùng trong expression và resource.
+After receiving values from sources according to precedence order, Terraform validates the data type and uses the final value in expressions and resources.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "environment" {
@@ -260,41 +260,41 @@ resource "aws_instance" "web" {
 }
 ```
 
-Giá trị `environment` có thể đến từ `TF_VAR_environment`, tệp biến hoặc dòng lệnh. Terraform dùng giá trị cuối cùng để tra cứu `instance_type_by_environment`. Nếu `environment` là `prod`, loại máy được chọn là `t3.large`.
+The `environment` value can come from `TF_VAR_environment`, a variable file, or the command line. Terraform uses the final value to look up `instance_type_by_environment`. If `environment` is `prod`, the selected machine type is `t3.large`.
 
-Nếu giá trị cuối cùng không có trong map, expression tra cứu sẽ báo lỗi. Vì vậy, kiểm soát nguồn giá trị và xác thực đầu vào là hai việc cần phối hợp.
+If the final value is not in the map, the lookup expression will report an error. Therefore, controlling value sources and validating inputs must work together.
 
-## 8. Xác thực input variable để kiểm soát giá trị
+## 8. Validating Input Variables to Control Values
 
-Thứ tự ưu tiên quyết định **nguồn nào thắng**, nhưng không tự bảo đảm giá trị đó hợp lệ về mặt nghiệp vụ. Có thể dùng `type` và `validation` để ràng buộc đầu vào:
+Precedence determines **which source wins**, but does not guarantee that the value is valid for business rules. You can use `type` and `validation` to constrain inputs:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
   default     = "dev"
 
   validation {
     condition      = contains(["dev", "test", "prod"], var.environment)
-    error_message  = "environment phải là dev, test hoặc prod."
+    error_message  = "environment must be dev, test, or prod."
   }
 }
 
 variable "replica_count" {
-  description = "Số instance cần triển khai"
+  description = "Number of instances to deploy"
   type        = number
   default     = 1
 
   validation {
     condition      = var.replica_count >= 1 && var.replica_count <= 10
-    error_message  = "replica_count phải nằm trong khoảng từ 1 đến 10."
+    error_message  = "replica_count must be between 1 and 10."
   }
 }
 ```
 
-Nếu một nguồn có ưu tiên cao cung cấp giá trị không thỏa điều kiện, Terraform báo lỗi xác thực. Giá trị ưu tiên cao không có nghĩa là được miễn kiểm tra.
+If a high-precedence source supplies a value that does not satisfy the condition, Terraform reports a validation error. High precedence does not mean exemption from validation.
 
-Có thể dùng `nullable = false` khi biến không được phép nhận `null`:
+You can use `nullable = false` when a variable is not allowed to accept `null`:
 
 ```hcl
 variable "region" {
@@ -304,11 +304,11 @@ variable "region" {
 }
 ```
 
-Cần phân biệt biến không được cung cấp với biến được gán `null`. Khi không có nguồn nào gán biến, Terraform có thể dùng default. Nếu một nguồn có ưu tiên cao gán `null`, giá trị đó có thể thay thế giá trị trước; hành vi cuối cùng còn phụ thuộc `nullable` và quy tắc của biến. Vì vậy, `null` không nên được dùng như một cách mơ hồ để “để Terraform tự chọn”.
+Distinguish between an unprovided variable and a variable assigned `null`. When no source assigns a variable, Terraform can use the default. If a higher-precedence source assigns `null`, that value can replace the earlier value; the final behavior also depends on `nullable` and the variable's rules. Therefore, `null` should not be used ambiguously to "let Terraform choose automatically."
 
-## 9. Tổ chức nguồn biến theo môi trường
+## 9. Organizing Variable Sources by Environment
 
-Một dự án có thể dùng chung cấu hình nhưng lưu các giá trị riêng theo môi trường:
+A project can share a common configuration while storing separate values per environment:
 
 ```text
 terraform-project/
@@ -323,7 +323,7 @@ terraform-project/
     └── application/
 ```
 
-Các tệp trong thư mục `environments` không tự động được nạp chỉ vì có phần mở rộng `.tfvars`. Người vận hành phải truyền tệp phù hợp bằng `-var-file`:
+Files in the `environments` directory are not auto-loaded merely because they have a `.tfvars` extension. Operators must pass the appropriate file with `-var-file`:
 
 ```bash
 terraform plan -var-file="environments/dev.tfvars"
@@ -331,29 +331,29 @@ terraform plan -var-file="environments/test.tfvars"
 terraform plan -var-file="environments/prod.tfvars"
 ```
 
-Cách tổ chức này giúp phân biệt giá trị môi trường và làm rõ tệp nào được sử dụng trong từng lần chạy. Với môi trường production, nên yêu cầu pipeline hoặc quy trình vận hành chỉ định tệp biến một cách tường minh.
+This organization keeps environment values distinct and makes it clear which file is used in each run. For production environments, pipelines or operational procedures should require specifying the variable file explicitly.
 
-Có thể dùng tệp tự động `*.auto.tfvars` nếu muốn Terraform tự nạp trong thư mục root module. Tuy nhiên, khi có nhiều tệp tự động, cần kiểm soát tên và thứ tự để tránh một tệp cục bộ vô tình ghi đè giá trị của môi trường khác.
+You can use `*.auto.tfvars` files if you want Terraform to auto-load them in the root module directory. However, when multiple auto files exist, control their names and ordering to prevent a local file from accidentally overriding another environment's values.
 
-## 10. Lưu ý khi dùng input variables trong CI/CD và module
+## 10. Notes When Using Input Variables in CI/CD and Modules
 
-Trong CI/CD, giá trị biến có thể đến từ biến môi trường của runner, tệp biến được tạo trong pipeline hoặc tham số CLI. Để kết quả có thể tái tạo, nên xác định rõ nguồn dữ liệu cho từng biến và giữ cách truyền nhất quán giữa các bước `plan` và `apply`.
+In CI/CD, variable values may come from runner environment variables, variable files generated during the pipeline, or CLI flags. For reproducible results, clearly identify the data source for each variable and keep the passing method consistent between `plan` and `apply` steps.
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-- Dùng tệp biến riêng cho từng môi trường và truyền bằng `-var-file` rõ ràng.
-- Tránh đặt nhiều nguồn cùng gán một biến nếu không có lý do cụ thể.
-- Ghi nhận thứ tự tham số `-var` và `-var-file` trong script pipeline.
-- Dùng validation để từ chối giá trị ngoài phạm vi cho phép.
-- Không commit mật khẩu, token hoặc khóa truy cập vào tệp biến thông thường trong Git.
-- Dùng cơ chế quản lý secret của CI/CD hoặc nền tảng thực thi khi cần truyền thông tin nhạy cảm.
-- Không dựa vào biến môi trường còn sót lại từ phiên shell trước.
+- Use separate variable files per environment and pass them explicitly with `-var-file`.
+- Avoid having multiple sources assign the same variable unless there is a specific reason.
+- Record the order of `-var` and `-var-file` arguments in pipeline scripts.
+- Use validation to reject values outside the allowed range.
+- Do not commit passwords, tokens, or access keys into regular variable files in Git.
+- Use the CI/CD or execution platform's secret management mechanism when sensitive information must be passed.
+- Do not rely on leftover environment variables from a previous shell session.
 
-Thuộc tính `sensitive = true` của input variable giúp Terraform che giá trị trong một số đầu ra hiển thị, nhưng không phải cơ chế mã hóa hay kho lưu trữ secret. Giá trị nhạy cảm vẫn có thể được lưu trong state hoặc xuất hiện ở nơi khác tùy cách sử dụng. Cần bảo vệ backend, quyền truy cập state và log của pipeline.
+The `sensitive = true` attribute on an input variable helps Terraform mask the value in certain display outputs, but it is not an encryption mechanism or secret store. Sensitive values may still be stored in state or appear elsewhere depending on usage. Protect the backend, state access permissions, and pipeline logs.
 
-Trong module con, input variable nhận giá trị từ khối `module` của module gọi. Các nguồn `TF_VAR_`, tệp biến và tham số CLI chủ yếu cung cấp giá trị cho root module của lần chạy; module gọi truyền giá trị phù hợp xuống module con qua arguments trong block `module`.
+In child modules, input variables receive values from the `module` block of the calling module. `TF_VAR_`, variable files, and CLI flags primarily supply values to the root module of the run; the calling module passes appropriate values down to the child module via arguments in the `module` block.
 
-Ví dụ:
+Example:
 
 ```hcl
 module "application" {
@@ -364,20 +364,20 @@ module "application" {
 }
 ```
 
-Root module quyết định giá trị của `var.environment` và `var.instance_type` theo các nguồn đầu vào. Child module nhận hai giá trị đó qua input variables mà nó khai báo.
+The root module determines the values of `var.environment` and `var.instance_type` from its input sources. The child module receives those two values through the input variables it declares.
 
-## 11. Cách kiểm tra giá trị đang được sử dụng
+## 11. How to Check Which Value Is Being Used
 
-Khi kết quả không như mong đợi, hãy kiểm tra theo thứ tự:
+When results do not match expectations, inspect in order:
 
-1. Xác định tên biến và `default` trong block `variable`.
-2. Kiểm tra môi trường chạy có đặt `TF_VAR_<tên biến>` hay không.
-3. Xác định các tệp `terraform.tfvars`, `terraform.tfvars.json` và `*.auto.tfvars*` trong thư mục root module.
-4. Kiểm tra các tùy chọn `-var` và `-var-file` được truyền trong lệnh.
-5. So sánh thứ tự các nguồn và xác định lần gán cuối cùng.
-6. Kiểm tra type constraint và validation để biết giá trị có hợp lệ không.
+1. Identify the variable name and `default` in the `variable` block.
+2. Check whether the runtime environment sets `TF_VAR_<variable_name>`.
+3. Identify `terraform.tfvars`, `terraform.tfvars.json`, and `*.auto.tfvars*` files in the root module directory.
+4. Check `-var` and `-var-file` flags passed in the command.
+5. Compare the order of sources and identify the last assignment.
+6. Check type constraints and validations to verify whether the value is valid.
 
-Có thể xem các giá trị đã được Terraform đánh giá trong biểu thức hoặc output phù hợp. Ví dụ, trong môi trường phát triển, có thể khai báo output phục vụ kiểm tra:
+You can inspect values evaluated by Terraform in expressions or appropriate outputs. For example, in a development environment, you can declare an output for inspection:
 
 ```hcl
 output "selected_environment" {
@@ -385,21 +385,21 @@ output "selected_environment" {
 }
 ```
 
-Không nên công bố biến chứa secret chỉ để debug. Với giá trị nhạy cảm, cần chọn cách kiểm tra không làm lộ dữ liệu vào log hoặc lịch sử pipeline.
+Do not expose variables containing secrets just for debugging. For sensitive values, choose inspection methods that do not leak data into logs or pipeline history.
 
-`terraform console` có thể giúp kiểm tra expression dựa trên cấu hình và state hiện có, nhưng không phải công cụ liệt kê toàn bộ nguồn đã gán một biến. Để tìm nguồn thắng, cần kiểm tra môi trường, các tệp biến và dòng lệnh thực tế của lần chạy.
+`terraform console` can help evaluate expressions based on the current configuration and state, but it is not a tool for listing every source that assigned a variable. To find the winning source, inspect the environment, variable files, and actual command line of the run.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-- **“Giá trị default luôn thắng vì nằm trong mã nguồn.”** Không đúng. Default chỉ được dùng khi không có nguồn khác cung cấp giá trị cho biến.
-- **“Tệp `.tfvars` nào trong dự án cũng tự động được nạp.”** Không đúng. Terraform tự nạp các tệp có tên cố định và các tệp có hậu tố `.auto.tfvars` hoặc `.auto.tfvars.json` trong thư mục làm việc; tệp khác cần truyền bằng `-var-file`.
-- **“Tên tệp auto.tfvars không ảnh hưởng thứ tự.”** Không đúng. Nhiều tệp auto được xử lý theo thứ tự tên tệp từ điển, nên tệp sau có thể ghi đè tệp trước.
-- **“`TF_VAR_` luôn có ưu tiên cao hơn tệp biến.”** Không đúng. Tệp biến tự động được nạp sau biến môi trường và có thể ghi đè chúng.
-- **“`-var` và `-var-file` có thể đặt ở bất kỳ vị trí nào mà kết quả không đổi.”** Không đúng khi cùng một biến xuất hiện nhiều lần. Các tùy chọn này được xử lý theo thứ tự xuất hiện.
-- **“Đặt `sensitive = true` là đã bảo vệ secret hoàn toàn.”** Không đúng. Cần bảo vệ state, quyền truy cập và log; thuộc tính này chủ yếu kiểm soát cách hiển thị giá trị.
+- **"The default value always wins because it is in the source code."** Incorrect. The default is only used when no other source provides a value for the variable.
+- **"Every `.tfvars` file in the project is automatically loaded."** Incorrect. Terraform auto-loads files with fixed names and files ending in `.auto.tfvars` or `.auto.tfvars.json` in the working directory; other files must be passed with `-var-file`.
+- **"The filename of auto.tfvars does not affect order."** Incorrect. Multiple auto files are processed in lexical filename order, so a later file can override an earlier one.
+- **"`TF_VAR_` always has higher precedence than variable files."** Incorrect. Auto-loaded variable files are processed after environment variables and can override them.
+- **"`-var` and `-var-file` can be placed in any position without changing the result."** Incorrect when the same variable appears multiple times. These options are processed in the order they appear.
+- **"Setting `sensitive = true` completely protects secrets."** Incorrect. State, access permissions, and logs must still be protected; this attribute mainly controls how values are displayed.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Terraform nhận input variable từ nhiều nguồn. Default là mức ưu tiên thấp nhất; tiếp theo là biến môi trường `TF_VAR_`; các tệp `terraform.tfvars`, `terraform.tfvars.json` và nhóm `*.auto.tfvars*` được nạp theo thứ tự quy định; cuối cùng là các tùy chọn `-var` và `-var-file` trên dòng lệnh theo thứ tự xuất hiện.
+Terraform accepts input variables from multiple sources. `default` has the lowest precedence; next are `TF_VAR_` environment variables; `terraform.tfvars`, `terraform.tfvars.json`, and `*.auto.tfvars*` files are loaded in defined order; finally come `-var` and `-var-file` flags on the command line in the order they appear.
 
-Khi một biến được gán nhiều lần, nguồn có mức ưu tiên cao hơn sẽ quyết định giá trị cuối cùng. Người vận hành cần kiểm tra toàn bộ nguồn đầu vào, thứ tự tệp và tham số CLI để giải thích kết quả của `plan`. Kết hợp quy tắc ưu tiên với type constraint, validation, quản lý secret và quy trình CI/CD rõ ràng giúp cấu hình Terraform nhất quán giữa các môi trường.
+When a variable is assigned multiple times, the source with higher precedence determines the final value. Operators must examine all input sources, file ordering, and CLI flags to explain `plan` results. Combining precedence rules with type constraints, validation, secret management, and clear CI/CD workflows keeps Terraform configurations consistent across environments.

@@ -1,6 +1,6 @@
-# SQL được log khác với thời điểm giao dịch hoàn tất
+# Logged SQL Differs from When a Transaction Completes
 
-Khi làm việc với JPA/Hibernate, lập trình viên thường bật log SQL để xem ứng dụng đang gửi những câu lệnh nào xuống database:
+When working with JPA/Hibernate, developers often enable SQL logging to see which statements the application sends to the database:
 
 ```text
 Hibernate:
@@ -10,9 +10,9 @@ Hibernate:
         (?, ?, ?, ?)
 ```
 
-Dòng log này **không chứng minh đơn hàng đã được commit thành công**. Nó chỉ là một tín hiệu từ lớp Hibernate/JDBC về một câu SQL đang được chuẩn bị, bind hoặc đưa vào luồng thực thi. Một transaction còn có thể tiếp tục chạy, gặp constraint violation, bị rollback do exception hoặc thất bại ngay trong bước commit.
+This log line **does not prove the order was committed successfully**. It is only a signal from the Hibernate/JDBC layer that an SQL statement is being prepared, bound, or queued for execution. The transaction can still continue running, encounter a constraint violation, roll back due to an exception, or fail during the commit step itself.
 
-Điều tương tự xảy ra với câu UPDATE/DELETE:
+The same applies to UPDATE/DELETE statements:
 
 ```text
 Hibernate:
@@ -21,81 +21,81 @@ Hibernate:
     where id=? and version=?
 ```
 
-Nếu sau đó transaction rollback, thay đổi không tồn tại trong database committed state dù SQL đã từng xuất hiện trong log.
+If the transaction subsequently rolls back, the change does not exist in the committed database state even though the SQL appeared in the log.
 
-**Thông điệp cốt lõi:** Phải tách **log SQL**, **đồng bộ Persistence Context (`flush`)**, **JDBC execution**, **transaction completion (`commit`/`rollback`)** và **khả năng một giao dịch khác nhìn thấy dữ liệu**. Đó là các mốc khác nhau, thuộc những lớp khác nhau của hệ thống.
+**Core message:** You must separate **SQL logging**, **Persistence Context synchronization (`flush`)**, **JDBC execution**, **transaction completion (`commit`/`rollback`)**, and **another transaction's visibility of the data**. These are distinct milestones belonging to different layers of the system.
 
-Bài học này xây dựng cách quan sát từng mốc, giải thích Hibernate SQL logging và parameter binding, ảnh hưởng của ID generator và flush mode, JDBC batching, transaction management trong Spring/JPA, ngoại lệ tại flush hoặc commit, transaction isolation, event callbacks, transactional outbox, và cách kiểm thử để không nhầm một câu SQL đã log với một thay đổi thực sự bền vững.
+This lesson establishes how to observe each milestone, explains Hibernate SQL logging and parameter binding, the impact of ID generators and flush modes, JDBC batching, transaction management in Spring/JPA, exceptions at flush or commit, transaction isolation, event callbacks, transactional outbox, and how to test so you never mistake a logged SQL line for a genuinely durable change.
 
 ---
 
-## 1. Năm câu hỏi khác nhau về cùng một thao tác ghi
+## 1. Five Different Questions About the Same Write Operation
 
-Giả sử ứng dụng chạy:
+Suppose the application runs:
 
 ```java
 em.persist(order);
 ```
 
-Có thể đặt năm câu hỏi:
+Five distinct questions can be asked:
 
-1. **Ứng dụng đã gọi `persist()` chưa?** Có — entity được đưa vào lifecycle do Persistence Context quản lý.
-2. **Hibernate đã tạo hoặc ghi log một câu INSERT chưa?** Có thể chưa, vì INSERT có thể được hoãn đến flush.
-3. **JDBC đã gửi INSERT tới database chưa?** Có thể xảy ra tại flush hoặc sớm hơn tùy ID generator; riêng SQL logger không chứng minh.
-4. **Database đã thực thi INSERT trong transaction chưa?** Có thể có, nhưng transaction vẫn có thể rollback.
-5. **Database đã commit thành công, để giao dịch khác nhìn thấy row theo isolation policy chưa?** Chỉ có thể xác nhận bằng transaction outcome và phép kiểm tra phù hợp; không suy từ dòng SQL.
+1. **Did the application call `persist()`?** Yes — the entity enters the lifecycle managed by the Persistence Context.
+2. **Has Hibernate generated or logged an INSERT statement yet?** Possibly not, because the INSERT may be deferred until flush.
+3. **Has JDBC sent the INSERT to the database?** It may occur at flush or earlier depending on the ID generator; the SQL logger alone does not prove it.
+4. **Has the database executed the INSERT inside the transaction?** Possibly yes, yet the transaction can still roll back.
+5. **Has the database committed successfully so another transaction sees the row according to its isolation policy?** This can only be confirmed via transaction outcome and proper verification; it cannot be inferred from an SQL line.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ```text
-Ứng dụng gọi persist()/sửa entity
+Application calls persist() / mutates entity
             |
             v
-Persistence Context giữ trạng thái
+Persistence Context holds state
             |
             v
-Hibernate quyết định flush
+Hibernate decides to flush
             |
             v
-Hibernate sinh/ghi log SQL
+Hibernate generates / logs SQL
             |
             v
 JDBC prepare + bind + execute/batch
             |
             v
-Database xử lý SQL trong transaction
+Database processes SQL in transaction
             |
             v
-COMMIT hoặc ROLLBACK
+COMMIT or ROLLBACK
             |
             v
-Trạng thái committed / khả năng quan sát từ transaction khác
+Committed state / visibility from other transactions
 ```
 
-**Mỗi mũi tên là một ranh giới cần phân biệt khi chẩn đoán.** Trong một số trường hợp, Hibernate phải INSERT sớm để lấy generated identifier; trong một số trường hợp khác, native/bulk SQL thực thi theo đường đi khác entity dirty checking. Sơ đồ là mô hình tư duy, không phải lời hứa về thứ tự của mọi operation.
+**Every arrow is a boundary that must be distinguished during diagnostics.** In some cases, Hibernate must INSERT early to obtain a generated identifier; in others, native/bulk SQL follows a different path from entity dirty checking. This diagram is a mental model, not a guarantee of ordering for every operation.
 
-## 2. Bảng thuật ngữ quan trọng
+## 2. Key Terminology Table
 
-| Thuật ngữ | Nghĩa | Không có nghĩa |
+| Term | Meaning | What it does NOT mean |
 | --- | --- | --- |
-| `persist()` | Chuyển entity mới thành managed và đăng ký công việc ghi phù hợp | INSERT đã commit |
-| Dirty checking | Hibernate nhận diện thay đổi của managed entity | SQL UPDATE xuất hiện ngay khi gọi setter |
-| Flush | Đồng bộ những thay đổi pending sang DB qua SQL trong transaction | Commit |
-| SQL logging | Ghi nhận câu SQL/parameter/hoạt động JDBC ở một tầng cụ thể | JDBC và DB đã commit |
-| JDBC execution | Driver thực thi SQL/batch trên connection | Transaction đã kết thúc thành công |
-| Transaction commit | Yêu cầu DB xác nhận các thay đổi của giao dịch | Mọi hệ thống ngoài DB đã cập nhật |
-| Transaction rollback | Hủy thay đổi chưa commit trong transaction | Xóa những log/counter/message bên ngoài DB |
-| Visibility | Một transaction đọc được phiên bản dữ liệu nào theo isolation/cache | Tất cả connection đều thấy giống nhau ngay |
-| `@PostPersist` | JPA callback sau giai đoạn persist/insert phù hợp | After-commit callback |
-| After-commit callback | Logic được gọi sau khi transaction được xác nhận thành công trong framework | Durable event delivery khi process crash |
+| `persist()` | Transitions a new entity to managed and schedules appropriate write work | INSERT has committed |
+| Dirty checking | Hibernate detects changes on managed entities | SQL UPDATE runs immediately on setter call |
+| Flush | Synchronizes pending changes to DB via SQL inside the transaction | Commit |
+| SQL logging | Records SQL/parameters/JDBC activity at a specific layer | JDBC and DB have committed |
+| JDBC execution | Driver executes SQL/batch on a connection | Transaction completed successfully |
+| Transaction commit | Asks DB to confirm the transaction's changes | External systems are all updated |
+| Transaction rollback | Discards uncommitted changes in the transaction | Clears logs/counters/messages outside the DB |
+| Visibility | Which data version a transaction reads per isolation/cache | All connections see the same state immediately |
+| `@PostPersist` | JPA callback after the appropriate persist/insert phase | After-commit callback |
+| After-commit callback | Logic invoked after the framework confirms commit succeeded | Durable event delivery across process crashes |
 
-Đặc biệt nhớ:
+Remember especially:
 
-> **Một dòng `INSERT` trong log không phải bằng chứng database đã commit row.**
+> **An `INSERT` line in the logs is not proof that the database committed the row.**
 
-## 3. Entity ví dụ: PurchaseOrder
+## 3. Example Entity: PurchaseOrder
 
-Giả sử schema PostgreSQL có:
+Assume a PostgreSQL schema:
 
 ```sql
 CREATE SEQUENCE purchase_order_seq
@@ -164,68 +164,68 @@ public class PurchaseOrder {
 }
 ```
 
-`purchase_order_seq` có increment tương thích với `allocationSize=50` theo Hibernate sequence optimizer/configuration của ví dụ. Một ứng dụng thực cần migrations, connection/transaction configuration và test với đúng DBMS/dialect.
+`purchase_order_seq` has an increment compatible with `allocationSize=50` per the Hibernate sequence optimizer/configuration in this example. A real application requires migrations, connection/transaction configuration, and tests against the target DBMS/dialect.
 
-## 4. Bật SQL logging trong Spring Boot
+## 4. Enabling SQL Logging in Spring Boot
 
-Để xem Hibernate tạo SQL:
+To view SQL generated by Hibernate:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Để xem JDBC bind parameter values trong Hibernate 6/7:
+To view JDBC bind parameter values in Hibernate 6/7:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Để quan sát result extraction (chỉ bật lúc chẩn đoán):
+To observe result extraction (enable only during diagnostics):
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.extract=TRACE
 ```
 
-Để xem thông tin JDBC batching trong các Hibernate versions hỗ trợ category này:
+To view JDBC batching details in Hibernate versions supporting this category:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.batch=TRACE
 ```
 
-Và có thể bật formatting:
+And you can enable formatting:
 
 ```properties
 spring.jpa.properties.hibernate.format_sql=true
 ```
 
-Hoặc dùng:
+Or use:
 
 ```properties
 spring.jpa.show-sql=true
 ```
 
-nhưng `show-sql` thường xuất SQL trực tiếp ra console, khác với việc cấu hình category logging trong hệ thống SLF4J/Logback/Log4j. Khi đã dùng logging framework, thông thường chỉ cần `org.hibernate.SQL=DEBUG` và các category cần thiết; bật cả hai có thể tạo log trùng.
+however, `show-sql` typically prints SQL directly to console, unlike configuring logging categories in SLF4J/Logback/Log4j. When using a logging framework, `org.hibernate.SQL=DEBUG` and the required categories are usually sufficient; enabling both can produce duplicate logs.
 
-### 4.1. Không bật `TRACE` bind parameters bừa bãi trên production
+### 4.1. Do Not Enable `TRACE` Bind Parameters Indiscriminately in Production
 
-Bind logs có thể chứa:
-- Email, số điện thoại và dữ liệu định danh.
+Bind logs can contain:
+- Emails, phone numbers, and identifying data.
 - Access tokens, session identifiers.
-- Thông tin tài chính.
-- Payload JSON hoặc nội dung tài liệu.
-- Những giá trị thuộc dữ liệu nhạy cảm khác.
+- Financial details.
+- JSON payloads or document contents.
+- Other sensitive data values.
 
-Chỉ bật tracing có thời hạn, phạm vi hẹp, access control và chính sách redaction. **Không coi SQL log là một audit log an toàn.**
+Enable tracing only with time bounds, narrow scope, access control, and redaction policies. **Do not treat SQL logs as a secure audit log.**
 
-### 4.2. Chú ý tên category theo Hibernate version
+### 4.2. Pay Attention to Category Names by Hibernate Version
 
-Hibernate 5 thường được minh họa với logger `org.hibernate.type.descriptor.sql.BasicBinder`. Hibernate 6/7 dùng category hiện đại như `org.hibernate.orm.jdbc.bind`.
+Hibernate 5 is commonly illustrated with logger `org.hibernate.type.descriptor.sql.BasicBinder`. Hibernate 6/7 uses modern categories like `org.hibernate.orm.jdbc.bind`.
 
-Cần kiểm tra version đang chạy; nếu bật category cũ mà không thấy bind logs, không kết luận Hibernate không bind tham số.
+Verify the running version; if you enable the legacy category and see no bind logs, do not conclude Hibernate is not binding parameters.
 
-## 5. Dòng SQL log chứng minh điều gì?
+## 5. What Does an SQL Log Line Prove?
 
-Xem:
+Consider:
 
 ```text
 2026-11-15 09:30:00.101 DEBUG org.hibernate.SQL -
@@ -233,32 +233,32 @@ Xem:
     values (?, ?, ?, ?, ?)
 ```
 
-Tín hiệu này cho biết Hibernate đã đến một điểm code **phát sinh/ghi nhận SQL**. Nó không bao gồm:
+This signal indicates Hibernate reached a code point **generating/logging SQL**. It does NOT confirm:
 
-- Một xác nhận SQL đã thực thi thành công.
-- `affected row count` đã được kiểm chứng.
-- JDBC batch đã được gửi hết.
-- Transaction đã commit.
-- Replica đã replay thay đổi.
-- Cache downstream đã invalidated.
-- Event message đã được publish.
-- Người dùng khác đã thấy row.
+- That the SQL executed successfully.
+- That an `affected row count` was verified.
+- That the entire JDBC batch was sent.
+- That the transaction committed.
+- That a replica replayed the change.
+- That downstream caches were invalidated.
+- That an event message was published.
+- That another user sees the row.
 
-Tùy Hibernate implementation, logging diễn ra trước hoặc trong quá trình chuẩn bị JDBC statement. Nếu driver ném lỗi khi execute hoặc DB từ chối constraint, dòng SQL vẫn có thể đã xuất hiện.
+Depending on Hibernate's implementation, logging occurs before or during JDBC statement preparation. If the driver throws an error on execution or the DB rejects a constraint, the SQL line may still have appeared.
 
-### 5.1. SQL text thường chỉ có placeholder
+### 5.1. SQL Text Usually Contains Only Placeholders
 
 ```sql
 INSERT INTO purchase_orders (customer_id, total) VALUES (?, ?)
 ```
 
-Các dấu `?` là JDBC bind placeholders. Dùng bind logger để biết giá trị tương ứng, không ghép chuỗi SQL bằng tay từ log rồi mặc định đó là câu SQL DB thực sự nhận trong mọi trường hợp.
+The `?` markers are JDBC bind placeholders. Use the bind logger to see corresponding values rather than manually interpolating SQL strings from logs and assuming that is what the DB received in all cases.
 
-Database có thể dùng prepared statement/server-side protocol khác representation hiển thị ở Hibernate log.
+Databases may use prepared statement/server-side protocols that differ from the representation shown in Hibernate logs.
 
-## 6. `persist()` có thể chưa phát INSERT
+## 6. `persist()` May Not Emit INSERT Yet
 
-Ví dụ JPA RESOURCE_LOCAL:
+JPA `RESOURCE_LOCAL` example:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -274,9 +274,9 @@ System.out.println("Persist returned");
 tx.commit();
 ```
 
-Với `SEQUENCE`, Hibernate có thể lấy ID trước, giữ entity trong Persistence Context và hoãn INSERT đến flush trước commit.
+With `SEQUENCE`, Hibernate may fetch the ID first, keep the entity in the Persistence Context, and defer the INSERT until flush before commit.
 
-Một thứ tự log có thể là:
+A possible log order is:
 
 ```text
 Hibernate SQL: select nextval('purchase_order_seq')
@@ -285,19 +285,19 @@ Hibernate SQL: insert into purchase_orders ...
 Transaction: commit
 ```
 
-`select nextval` chỉ là ví dụ PostgreSQL, không phải câu SQL mọi dialect sẽ dùng; với sequence pooling, thậm chí không phải mỗi `persist()` đều phát `nextval`.
+`select nextval` is only a PostgreSQL example, not the SQL every dialect uses; with sequence pooling, not even every `persist()` emits `nextval`.
 
-Nếu bạn nhìn thấy dòng `Persist returned` **trước** INSERT, đó là hành vi hợp lệ. Hibernate chưa cần thực thi INSERT ngay khi `persist()` trả về.
+If you see `Persist returned` **before** the INSERT, that is valid behavior. Hibernate does not need to execute the INSERT immediately when `persist()` returns.
 
-### 6.1. `persist()` vẫn có thể phát SQL sớm
+### 6.1. `persist()` Can Still Emit SQL Early
 
-Không được suy ngược rằng “mọi persist chỉ ghi RAM”. Một số ID generator, flush mode, query hoặc cascade có thể đòi SQL sớm hơn.
+Never infer the reverse—that "every persist only writes to RAM." Some ID generators, flush modes, queries, or cascades can require SQL earlier.
 
-Phải quan sát SQL/transaction theo **ID strategy và đường đi thực tế**.
+Observe SQL/transactions according to the **actual ID strategy and execution path**.
 
-## 7. `IDENTITY` có thể INSERT ngay để lấy ID
+## 7. `IDENTITY` May INSERT Immediately to Obtain the ID
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -305,7 +305,7 @@ Ví dụ:
 private Long id;
 ```
 
-Với identity-based generated key, Hibernate thường cần thực thi INSERT để lấy identifier do database tạo, nên SQL INSERT có thể xuất hiện ngay trong lời gọi `persist()` hoặc một thời điểm sớm phù hợp provider/configuration.
+With identity-based generated keys, Hibernate typically must execute the INSERT to retrieve the database-generated identifier, so the SQL INSERT may appear right inside the `persist()` call or at an early point appropriate to the provider/configuration.
 
 ```text
 BEGIN
@@ -316,20 +316,20 @@ BEGIN
 ROLLBACK
 ```
 
-Kể cả khi INSERT đã thực thi và ID được sinh, **rollback vẫn có thể hủy row**. Trên nhiều DBMS, sequence/identity values đã tiêu thụ không được rollback; có khoảng trống ID không có nghĩa entity đã được commit.
+Even when the INSERT has executed and the ID has been generated, **a rollback still discards the row**. On many DBMSs, consumed sequence/identity values are not rolled back; an ID gap does not mean the entity was committed.
 
-### 7.1. Một ID đã được gán không chứng minh đã commit
+### 7.1. An Assigned ID Does Not Prove Commit
 
 ```java
 em.persist(order);
 Long id = order.getId();
 ```
 
-`id != null` chỉ nói identifier đã được cấp/gán theo generator semantics. Nó không chứng minh transaction sẽ commit thành công hoặc row tồn tại sau rollback.
+`id != null` only states that an identifier was allocated/assigned per generator semantics. It does not prove the transaction will commit successfully or that the row survives a rollback.
 
-## 8. Dirty checking: gọi setter không đồng nghĩa UPDATE ngay
+## 8. Dirty Checking: Calling a Setter Does Not Mean Immediate UPDATE
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -344,9 +344,9 @@ System.out.println("Status changed in memory");
 tx.commit();
 ```
 
-Hibernate theo dõi managed entity và phát UPDATE khi nó quyết định flush, không nhất thiết tại `order.markPaid()`.
+Hibernate tracks managed entities and emits UPDATE when it decides to flush, not necessarily at `order.markPaid()`.
 
-Có thể thấy:
+You might observe:
 
 ```text
 SELECT ... FROM purchase_orders WHERE id=?
@@ -355,11 +355,11 @@ UPDATE purchase_orders SET status=?, version=? WHERE id=? AND version=?
 JDBC commit
 ```
 
-Nếu entity không thực sự dirty, Hibernate có thể không phát UPDATE dù code gọi setter gán lại cùng giá trị.
+If an entity is not genuinely dirty, Hibernate may emit no UPDATE even if code invokes a setter with the same value.
 
-### 8.1. `@Version` và thời điểm lỗi
+### 8.1. `@Version` and Error Timing
 
-Với optimistic locking, Hibernate có thể phát:
+With optimistic locking, Hibernate may emit:
 
 ```sql
 UPDATE purchase_orders
@@ -367,11 +367,11 @@ SET status=?, version=?
 WHERE id=? AND version=?;
 ```
 
-Nếu affected count không như kỳ vọng vì row đã bị transaction khác thay đổi, lỗi optimistic locking có thể chỉ xuất hiện khi flush/executeBatch. SQL log vẫn có thể có trước exception.
+If the affected count is not as expected because another transaction modified the row, the optimistic locking error may only surface at flush/`executeBatch`. The SQL log may still appear before the exception.
 
-## 9. `flush()` là đồng bộ, không phải commit
+## 9. `flush()` Is Synchronization, Not Commit
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -384,18 +384,18 @@ System.out.println("Flush completed");
 tx.rollback();
 ```
 
-Khi `flush()` thành công, Hibernate đã cố thực hiện các SQL cần thiết để đồng bộ pending work vào database **trong transaction hiện tại**.
+When `flush()` succeeds, Hibernate has attempted to execute the SQL needed to synchronize pending work to the database **within the current transaction**.
 
-Điều đó có nghĩa:
-- DB có thể đã xử lý INSERT/UPDATE/DELETE.
-- Constraints không deferred có thể đã được kiểm tra.
-- Hibernate có thể đã cập nhật internal snapshots/action queues.
-- Transaction **vẫn mở**, có thể rollback.
-- Không có cam kết một transaction khác đã thấy dữ liệu.
+That means:
+- The DB may have processed INSERT/UPDATE/DELETE statements.
+- Non-deferred constraints may have been checked.
+- Hibernate may have updated internal snapshots/action queues.
+- The transaction **remains open** and can still roll back.
+- There is no guarantee another transaction sees the data.
 
-**Flush thành công là điều kiện hữu ích để phát hiện nhiều lỗi ghi sớm, nhưng không phải bằng chứng durable commit.**
+**A successful flush is helpful for catching many write errors early, but it is not proof of a durable commit.**
 
-### 9.1. Không gọi `clear()` trước flush
+### 9.1. Do Not Call `clear()` Before Flush
 
 ```java
 em.persist(order);
@@ -403,16 +403,16 @@ em.clear();
 em.flush();
 ```
 
-có thể làm các pending changes bị bỏ khi entity bị detach. Trong các batch imports, thứ tự chuẩn khi cần giải phóng Persistence Context là:
+can cause pending changes to be dropped when entities become detached. In batch imports, the standard order when freeing the Persistence Context is:
 
 ```java
 em.flush();
 em.clear();
 ```
 
-Và sau đó vẫn cần commit transaction nếu muốn DB giữ thay đổi.
+And afterward the transaction still needs to commit if the DB is to retain the changes.
 
-### 9.2. Nhiều flush vẫn là một transaction
+### 9.2. Multiple Flushes Are Still One Transaction
 
 ```text
 BEGIN
@@ -427,35 +427,35 @@ BEGIN
 COMMIT
 ```
 
-Ba lần flush không tạo ba commits. Nếu transaction cuối cùng rollback, các SQL trong các lần flush cũng không được commit.
+Three flushes do not create three commits. If the transaction ultimately rolls back, the SQL executed across all flushes is not committed either.
 
-## 10. Hibernate flush mode và thời điểm SQL được log
+## 10. Hibernate Flush Modes and When SQL Is Logged
 
-JPA có:
+JPA provides:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 em.setFlushMode(FlushModeType.COMMIT);
 ```
 
-Hibernate bổ sung các flush modes như `ALWAYS`, `AUTO`, `COMMIT`, `MANUAL` theo API/version.
+Hibernate adds flush modes such as `ALWAYS`, `AUTO`, `COMMIT`, and `MANUAL` depending on API/version.
 
-| Flush mode | Hành vi thông thường | Hệ quả quan sát |
+| Flush mode | Typical behavior | Observational consequence |
 | --- | --- | --- |
-| `AUTO` | Flush trước commit, và trước query khi cần bảo đảm semantics liên quan | SQL có thể xuất hiện giữa service method |
-| `COMMIT` | Cố hoãn flush đến commit, có các ngoại lệ/provider details | SQL ghi muộn hơn; JPQL query visibility có caveat |
-| `ALWAYS` (Hibernate) | Flush trước mỗi query phù hợp và commit | Có thể thấy nhiều SQL/flush hơn |
-| `MANUAL` (Hibernate) | Application chịu trách nhiệm gọi flush | Có thể không có DML khi commit nếu không flush |
- 
-**Không tự đặt `MANUAL` chỉ để giảm log hay tối ưu hiệu năng.** Bạn có thể không đồng bộ pending state như dự kiến nếu thiếu explicit flush. Với JPA `FlushModeType.COMMIT`, quy tắc query visibility có những điểm phụ thuộc provider/spec.
+| `AUTO` | Flushes before commit, and before queries when needed to preserve relevant semantics | SQL may appear mid-service method |
+| `COMMIT` | Attempts to defer flush until commit, subject to exceptions/provider details | SQL logged later; JPQL query visibility has caveats |
+| `ALWAYS` (Hibernate) | Flushes before every applicable query and commit | More SQL/flushes may be observed |
+| `MANUAL` (Hibernate) | Application is responsible for calling flush | No DML may appear at commit if flush is omitted |
 
-### 10.1. Mode ảnh hưởng khi nào SQL xuất hiện, không đổi nghĩa commit
+**Do not set `MANUAL` just to reduce logs or optimize performance.** You may fail to synchronize pending state as intended if an explicit flush is missed. With JPA `FlushModeType.COMMIT`, query visibility rules carry provider/spec-dependent caveats.
 
-Dù Hibernate gửi INSERT tại auto-flush, manual flush hay flush trước commit, database chỉ công nhận giao dịch hoàn tất khi transaction commit thành công.
+### 10.1. Mode Affects When SQL Appears, Not Commit Semantics
 
-## 11. Auto-flush trước JPQL/HQL query
+Whether Hibernate sends the INSERT on auto-flush, manual flush, or pre-commit flush, the database only recognizes the transaction as completed when commit succeeds.
 
-Xét:
+## 11. Auto-Flush Before JPQL/HQL Queries
+
+Consider:
 
 ```java
 em.persist(order);
@@ -466,9 +466,9 @@ long count = em.createQuery("""
     """, Long.class).getSingleResult();
 ```
 
-Với `AUTO` mode, nếu Hibernate xác định query overlaps với những pending changes, nó có thể flush INSERT **trước câu SELECT** để query thấy dữ liệu phù hợp.
+In `AUTO` mode, if Hibernate determines the query overlaps with pending changes, it can flush the INSERT **before the SELECT** so the query sees consistent data.
 
-Một chuỗi:
+A sequence:
 
 ```text
 persist()
@@ -484,17 +484,17 @@ AUTO FLUSH
   +-- Hibernate SQL: SELECT COUNT
 ```
 
-Lúc này bạn có thể nghĩ “chưa commit sao đã thấy INSERT?” — bởi vì query làm phát sinh flush, **không phải vì transaction đã kết thúc**.
+At this point you might wonder "why do I see an INSERT before commit?" — because the query triggered a flush, **not because the transaction ended**.
 
-### 11.1. Không phải mọi query đều auto-flush như nhau
+### 11.1. Not Every Query Auto-Flushes the Same Way
 
-Một query tới bảng không liên quan pending changes có thể không cần flush. Native SQL qua JPA `EntityManager` và Hibernate-native Session có rules phụ thuộc synchronization/query spaces và bootstrap.
+A query against a table unrelated to pending changes may not need to flush. Native SQL via JPA `EntityManager` and Hibernate-native `Session` have rules depending on synchronization/query spaces and bootstrap settings.
 
-Không dựa vào một ví dụ duy nhất để suy mọi query đều flush hoặc không flush. Hibernate User Guide mô tả những trường hợp AUTO flush tương ứng.
+Do not generalize from a single example that every query flushes or never flushes. The Hibernate User Guide documents the relevant `AUTO` flush cases.
 
-## 12. Native query và synchronized query spaces
+## 12. Native Queries and Synchronized Query Spaces
 
-Một native SQL query có thể ảnh hưởng cách Hibernate quyết định flush.
+A native SQL query can influence how Hibernate decides to flush.
 
 Hibernate-specific API:
 
@@ -514,30 +514,30 @@ query.addSynchronizedEntityClass(PurchaseOrder.class);
 Object result = query.getSingleResult();
 ```
 
-Việc khai báo synchronized entity/query spaces giúp Hibernate biết bảng/entity spaces liên quan tới query, phục vụ việc xác định thời điểm flush và một số cache synchronization decisions theo version.
+Declaring synchronized entity/query spaces informs Hibernate which tables/entity spaces relate to the query, guiding flush timing and certain cache synchronization decisions depending on version.
 
-Nhưng đừng nhầm:
-- `addSynchronizedEntityClass()` không commit transaction.
-- Một native SELECT không chứng minh pending changes đã commit.
-- Một JDBC query bên ngoài Hibernate không tự kích hoạt flush của Persistence Context Hibernate.
+But do not confuse things:
+- `addSynchronizedEntityClass()` does not commit the transaction.
+- A native SELECT does not prove pending changes committed.
+- A JDBC query outside Hibernate does not automatically trigger a Hibernate Persistence Context flush.
 
-## 13. `save()` và `saveAndFlush()` trong Spring Data JPA
+## 13. `save()` and `saveAndFlush()` in Spring Data JPA
 
-Spring Data JPA repository:
+A Spring Data JPA repository call:
 
 ```java
 repository.save(order);
 ```
 
-không phải một lời hứa “đã INSERT và commit ngay”. Tùy entity new/detached state, implementation có thể gọi `EntityManager.persist()` hoặc `merge()` và transaction boundary do service/repository quản lý.
+is not a promise that "it was immediately INSERTed and committed." Depending on new/detached entity state, the implementation may call `EntityManager.persist()` or `merge()`, and the transaction boundary is managed by the service/repository.
 
 ```java
 repository.saveAndFlush(order);
 ```
 
-yêu cầu flush sau save theo repository contract, nhưng **không tự bảo đảm một transaction bên ngoài đã commit**.
+requests a flush after saving per the repository contract, but **does not itself guarantee an outer transaction has committed**.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -547,17 +547,17 @@ public void createThenFail(PurchaseOrder order) {
 }
 ```
 
-Nếu exception khiến Spring rollback transaction, database không giữ row đã flush, dù Hibernate SQL logger đã in INSERT.
+If the exception causes Spring to roll back the transaction, the database does not retain the flushed row, even though the Hibernate SQL logger printed the INSERT.
 
-### 13.1. Có transaction ngoài hay không quyết định khác biệt
+### 13.1. Whether an Outer Transaction Exists Makes the Difference
 
-Nếu repository method được gọi **không có transaction service bao quanh**, repository có thể tự mở và commit transaction theo cấu hình `@Transactional` của Spring Data JPA. Nếu có transaction đang tồn tại với propagation `REQUIRED`, nó thường tham gia transaction đó.
+If a repository method is called **without an enclosing service transaction**, the repository may open and commit its own transaction per Spring Data JPA's `@Transactional` configuration. If an active transaction exists with `REQUIRED` propagation, it typically participates in that transaction.
 
-Đừng suy transaction boundary từ tên method `save` hoặc số dòng SQL log; phải xem **call stack, proxy và transaction manager**.
+Do not infer transaction boundaries from the method name `save` or SQL log line count; examine **the call stack, proxies, and transaction manager**.
 
-## 14. Timeline một service `@Transactional` trong Spring
+## 14. Timeline of a Spring `@Transactional` Service
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -581,7 +581,7 @@ public class OrderService {
 }
 ```
 
-Controller gọi:
+Controller calls:
 
 ```java
 Long id = orderService.createOrder();
@@ -589,7 +589,7 @@ Long id = orderService.createOrder();
 System.out.println("Service proxy returned, ID=" + id);
 ```
 
-Với Spring proxy-based declarative transactions:
+With Spring proxy-based declarative transactions:
 
 ```text
 Controller
@@ -615,21 +615,21 @@ Return result to Controller
     +-- log "Service proxy returned"
 ```
 
-Đây là mô hình phổ biến khi method được **gọi qua Spring transactional proxy** và transaction manager đồng bộ. Một lời gọi nội bộ/self-invocation không đi qua proxy có thể làm annotation không tạo transaction mới như mong đợi.
+This is the common model when the method is **invoked through the Spring transactional proxy** with a synchronous transaction manager. Internal/self-invocation bypassing the proxy can prevent the annotation from starting a new transaction as expected.
 
-### 14.1. Method body kết thúc khác caller nhận return
+### 14.1. Method Body Ending Differs from Caller Receiving Return
 
-Trong service method, bạn có thể in `"returning"` trước commit. Nhưng caller thông thường chỉ nhận được kết quả sau khi transactional interceptor xử lý commit thành công.
+Inside the service method, you might print `"returning"` before commit. However, the caller typically receives the result only after the transactional interceptor completes commit successfully.
 
-Nếu commit thất bại, caller có thể nhận exception **dù method body đã return một ID cho proxy**. Vì vậy không coi log cuối service method là bằng chứng transaction đã commit.
+If commit fails, the caller can receive an exception **even though the method body returned an ID to the proxy**. Therefore, do not treat a log at the end of a service method as proof the transaction committed.
 
-### 14.2. Commit đôi khi làm Hibernate phát SQL
+### 14.2. Commit Sometimes Triggers Hibernate SQL Emission
 
-Nếu chưa flush trước đó, transaction manager/JPA provider thường auto-flush pending changes trong quá trình commit theo flush mode. Do đó bạn có thể thấy SQL **sau log cuối trong service method nhưng trước log đầu tiên tại caller**.
+If not flushed earlier, the transaction manager/JPA provider typically auto-flushes pending changes during commit per flush mode. Hence, you may see SQL **after the last log inside the service method but before the first log in the caller**.
 
-## 15. RESOURCE_LOCAL JPA và Spring/JTA khác cách quản lý transaction
+## 15. `RESOURCE_LOCAL` JPA and Spring/JTA Manage Transactions Differently
 
-JPA resource-local:
+Resource-local JPA:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -649,9 +649,9 @@ try {
 }
 ```
 
-Ở đây code tự begin/commit/rollback.
+Here, the code manually calls begin/commit/rollback.
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional
@@ -660,15 +660,15 @@ public void createOrder() {
 }
 ```
 
-transaction manager điều khiển boundary; không thường xuyên gọi `em.getTransaction().begin()` thủ công bên trong cùng Spring-managed JPA transaction.
+the transaction manager controls the boundary; you do not normally call `em.getTransaction().begin()` manually inside the same Spring-managed JPA transaction.
 
-Trong JTA/XA transaction, commit có thể bao gồm transaction coordinator và nhiều tài nguyên; lời gọi JDBC `Connection.commit()` trực tiếp không còn là toàn bộ câu chuyện. Cần dùng instrumentation của transaction manager tương ứng.
+In JTA/XA transactions, commit can involve a transaction coordinator and multiple resources; a direct JDBC `Connection.commit()` call is no longer the full story. Use instrumentation from the corresponding transaction manager.
 
-### 15.1. Đừng kết luận COMMIT từ việc Session được đóng
+### 15.1. Do Not Infer COMMIT from Session Closure
 
-Đóng một EntityManager/Session không tự có nghĩa mọi thay đổi đã commit. Nếu transaction chưa commit, rollback/cleanup behavior phụ thuộc transaction/connection management. Luôn thiết kế rõ transaction lifecycle.
+Closing an `EntityManager`/`Session` does not mean changes were committed. If the transaction did not commit, rollback/cleanup behavior depends on transaction/connection management. Always design the transaction lifecycle explicitly.
 
-## 16. SQL đã chạy vẫn có thể rollback
+## 16. Executed SQL Can Still Roll Back
 
 Transaction T1:
 
@@ -683,9 +683,9 @@ VALUES
 ROLLBACK;
 ```
 
-Câu INSERT đã thực thi trên database; SQL có thể được ghi trong database statement log hoặc Hibernate log.
+The INSERT executed on the database; the SQL may have been recorded in the database statement log or Hibernate log.
 
-Nhưng:
+However:
 
 ```sql
 SELECT *
@@ -693,13 +693,13 @@ FROM purchase_orders
 WHERE id = 101;
 ```
 
-trong một transaction mới thông thường không tìm thấy row.
+in a new transaction will normally find no row.
 
-Điều này không phải Hibernate lỗi, mà là **transaction atomicity**.
+This is not a Hibernate bug—it is **transaction atomicity**.
 
-### 16.1. Dòng SQL log là tín hiệu của attempt, không phải kết quả cuối
+### 16.1. An SQL Log Line Signals an Attempt, Not the Final Outcome
 
-Một hệ thống diagnostic nên phân biệt:
+A diagnostic system should distinguish:
 
 ```text
 sql.attempted
@@ -709,30 +709,30 @@ tx.rolled_back
 business_operation.completed
 ```
 
-Không tạo metric `orders_created_total` chỉ bằng cách đếm `org.hibernate.SQL` có từ khóa `INSERT`, vì retry và rollback sẽ làm metric sai.
+Do not build an `orders_created_total` metric simply by counting `org.hibernate.SQL` lines containing `INSERT`, because retries and rollbacks will skew the metric.
 
-## 17. `flush()` thành công nhưng `commit()` vẫn có thể thất bại
+## 17. `flush()` Succeeds, Yet `commit()` Can Still Fail
 
-Nhiều lỗi được phát hiện tại flush:
+Many errors are detected at flush:
 
-- NOT NULL violation.
-- UNIQUE violation (nếu constraint được kiểm tra tức thời).
-- FK violation.
-- Optimistic locking conflict.
-- JDBC connection issue.
-- Deadlock/lock timeout.
+- NOT NULL violations.
+- UNIQUE violations (if constraints are checked immediately).
+- FK violations.
+- Optimistic locking conflicts.
+- JDBC connection issues.
+- Deadlocks/lock timeouts.
 
-Nhưng cũng có lỗi được phát hiện muộn hơn, **tại commit**:
+Yet other errors are detected later, **at commit**:
 
 - Deferred constraints.
-- Serialization failure trong một số isolation/DBMS conditions.
-- Deadlock hoặc transaction abort được phát hiện muộn.
-- Transaction manager/resource failure.
-- Network connection failure khi xác nhận commit.
+- Serialization failures under certain isolation/DBMS conditions.
+- Late-detected deadlocks or transaction aborts.
+- Transaction manager/resource failures.
+- Network connection failures while confirming commit.
 
-### 17.1. Ví dụ PostgreSQL constraint deferred
+### 17.1. PostgreSQL Deferred Constraint Example
 
-PostgreSQL hỗ trợ foreign key có thể được defer:
+PostgreSQL supports deferrable foreign keys:
 
 ```sql
 CREATE TABLE parents (
@@ -749,7 +749,7 @@ CREATE TABLE children (
 );
 ```
 
-Một transaction:
+A transaction:
 
 ```sql
 BEGIN;
@@ -757,21 +757,21 @@ BEGIN;
 INSERT INTO children (id, parent_id)
 VALUES (1, 999);
 
--- Statement có thể thành công,
--- vì FK được trì hoãn kiểm tra đến COMMIT.
+-- The statement may succeed here,
+-- because FK checking is deferred until COMMIT.
 
-COMMIT; -- Có thể thất bại do parent#999 không tồn tại.
+COMMIT; -- Can fail because parent#999 does not exist.
 ```
 
-Đây là ví dụ phù hợp với PostgreSQL, không phải hành vi mọi DBMS/constraint. `em.flush()` có thể thành công vì SQL đã chạy, nhưng commit thất bại khi constraint deferred được kiểm tra.
+This example applies to PostgreSQL, not to every DBMS/constraint. `em.flush()` can succeed because the SQL ran, while commit fails when the deferred constraint is validated.
 
-### 17.2. Kết luận
+### 17.2. Conclusion
 
-**Không thể thay `commit()` bằng một lần `flush()` và khẳng định transaction thành công.**
+**You cannot substitute a `flush()` for `commit()` and claim the transaction succeeded.**
 
-## 18. SQL logging và JDBC batching
+## 18. SQL Logging and JDBC Batching
 
-Hibernate có cấu hình:
+Hibernate configuration:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=25
@@ -779,7 +779,7 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Một application loop có thể:
+An application loop:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -789,7 +789,7 @@ for (PurchaseOrder order : orders) {
 em.flush();
 ```
 
-SQL logger có thể ghi nhiều lệnh có cùng SQL shape:
+The SQL logger may record multiple commands with the same SQL shape:
 
 ```text
 insert into purchase_orders (...) values (...)
@@ -798,35 +798,35 @@ insert into purchase_orders (...) values (...)
 ...
 ```
 
-Nhưng driver/Hibernate có thể gom thành JDBC batches để giảm round trips.
+Yet the driver/Hibernate may group them into JDBC batches to reduce round-trips.
 
-### 18.1. SQL log lines không tương đương network round trips
+### 18.1. SQL Log Lines Are Not Equivalent to Network Round-Trips
 
-Đếm 100 dòng INSERT **không chứng minh**:
-- Driver đã gọi `executeUpdate()` 100 lần.
-- Driver đã gửi đúng 100 round trips.
-- Database đã commit 100 rows.
-- Một JDBC batch đã thành công toàn bộ.
+Counting 100 INSERT lines **does not prove**:
+- That the driver called `executeUpdate()` 100 times.
+- That the driver sent exactly 100 round-trips.
+- That the database committed 100 rows.
+- That an entire JDBC batch succeeded.
 
-Ngược lại, nếu log SQL được tạo từ một prepared statement shape rồi driver execute nhiều parameter sets, số dòng được log có thể không phản ánh trực tiếp số rows.
+Conversely, if SQL logging is emitted from a single prepared statement shape and the driver executes multiple parameter sets, the logged line count may not directly reflect the row count.
 
-Để đo batching, cần:
-- Hibernate JDBC batch logger/metrics tương ứng.
-- Datasource proxy/JDBC instrumentation có hỗ trợ batch operations.
-- Driver/database statement/round-trip metrics.
+To measure batching, you need:
+- Relevant Hibernate JDBC batch logger/metrics.
+- Datasource proxy/JDBC instrumentation supporting batch operations.
+- Driver/database statement and round-trip metrics.
 - Transaction commit/rollback outcome.
 
-### 18.2. `IDENTITY` ảnh hưởng batching
+### 18.2. `IDENTITY` Affects Batching
 
-Với Hibernate entity INSERT dùng IDENTITY, ORM thường cần INSERT sớm để lấy ID và có thể không dùng JDBC insert batching như khi dùng pooled SEQUENCE. Đừng chỉ bật `hibernate.jdbc.batch_size` rồi suy mọi INSERT đã được batch.
+For Hibernate entity INSERTs using `IDENTITY`, the ORM usually needs to INSERT early to obtain the ID and may not use JDBC insert batching as it does with pooled `SEQUENCE`. Do not just set `hibernate.jdbc.batch_size` and assume every INSERT is batched.
 
-### 18.3. Lỗi trong batch có thể phát hiện muộn
+### 18.3. Errors in a Batch Can Surface Late
 
-Hibernate có thể đã log nhiều INSERT, nhưng tới `executeBatch()` driver mới ném `BatchUpdateException`. Khi đó các statement trước có thể đã được xử lý **trong transaction**, nhưng transaction phải được rollback/đánh giá theo trạng thái lỗi, không tiếp tục như đã commit một phần an toàn.
+Hibernate may have already logged many INSERTs, and only on `executeBatch()` does the driver throw `BatchUpdateException`. Earlier statements may have been processed **inside the transaction**, yet the transaction must be rolled back/evaluated per error state rather than proceeding as if partially committed safely.
 
-## 19. Prepared statement và bind logging
+## 19. Prepared Statements and Bind Logging
 
-JDBC lifecycle dạng đơn giản:
+Simplified JDBC lifecycle:
 
 ```text
 SQL generated
@@ -844,13 +844,13 @@ executeUpdate / addBatch + executeBatch
 DB response / JDBC result
 ```
 
-SQL logging ở một điểm trong quá trình này có thể xảy ra **trước** khi DB trả response.
+SQL logging at a point in this process can happen **before** the DB returns a response.
 
-`org.hibernate.orm.jdbc.bind=TRACE` cho biết binding của values tại JDBC layer, nhưng vẫn chưa là commit marker.
+`org.hibernate.orm.jdbc.bind=TRACE` indicates value binding at the JDBC layer, still not a commit marker.
 
-### 19.1. `StatementInspector` chỉ nhìn SQL string
+### 19.1. `StatementInspector` Only Sees the SQL String
 
-Hibernate cung cấp:
+Hibernate provides:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -860,54 +860,54 @@ public final class SqlTraceInspector
 
     @Override
     public String inspect(String sql) {
-        // Gắn correlation metadata hoặc ghi nhận SQL text
-        // trong môi trường chẩn đoán có kiểm soát.
+        // Attach correlation metadata or record SQL text
+        // in a controlled diagnostic environment.
         return sql;
     }
 }
 ```
 
-`inspect(sql)` được gọi khi Hibernate chuẩn bị SQL statement cho JDBC. Nó **không phải callback sau SQL execution** và không phải callback after commit.
+`inspect(sql)` is invoked when Hibernate prepares the SQL statement for JDBC. It is **not a post-SQL-execution callback** and not an after-commit callback.
 
-Nếu muốn biết thực tế `execute` kéo dài bao lâu, có exception gì và transaction outcome gì, cần JDBC/datasource/transaction instrumentation khác.
+If you need to know how long `execute` actually took, whether an exception occurred, and the transaction outcome, use separate JDBC/datasource/transaction instrumentation.
 
-## 20. L1 cache: `find()` có thể không phát SQL
+## 20. L1 Cache: `find()` May Emit No SQL
 
 ```java
 PurchaseOrder first = em.find(PurchaseOrder.class, 101L);
 PurchaseOrder second = em.find(PurchaseOrder.class, 101L);
 ```
 
-Trong cùng Persistence Context:
+Within the same Persistence Context:
 
 ```java
-first == second // thường true
+first == second // usually true
 ```
 
-Lần thứ hai có thể không phát SELECT vì entity đã managed ở first-level cache.
+The second call may emit no SELECT because the entity is already managed in the first-level cache.
 
-Điều đó nghĩa là:
-- **Không thấy SQL** không chứng minh operation không được xử lý.
-- **Thấy SQL SELECT** không chứng minh transaction ghi đã commit.
-- Entity load từ L2 cũng có thể không cần SQL SELECT.
-- SQL logger không thể dùng một mình để reconstruct toàn bộ application-level reads.
+This means:
+- **Seeing no SQL** does not prove an operation was not handled.
+- **Seeing an SQL SELECT** does not prove a write transaction committed.
+- Loading an entity from L2 cache may also need no SQL SELECT.
+- An SQL logger alone cannot reconstruct all application-level reads.
 
-### 20.1. Lazy loading còn làm SQL xuất hiện muộn
+### 20.1. Lazy Loading Also Makes SQL Appear Late
 
-Một association:
+An association:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-có thể không tải Customer khi truy vấn Order, mà chỉ SELECT khi application truy cập proxy/association.
+may not load `Customer` when querying `Order`, issuing SELECT only when the application accesses the proxy/association.
 
-Nếu SELECT xuất hiện **sau một log nghiệp vụ**, không nhất thiết query nghiệp vụ kia được commit trễ; có thể chỉ là lazy initialization.
+If a SELECT appears **after a business log**, it does not necessarily mean the earlier query committed late; it may simply be lazy initialization.
 
-## 21. Bulk HQL/JPQL và native SQL có timing khác entity dirty checking
+## 21. Bulk HQL/JPQL and Native SQL Have Different Timing from Entity Dirty Checking
 
-Một bulk HQL mutation:
+A bulk HQL mutation:
 
 ```java
 int affected = em.createQuery("""
@@ -920,11 +920,11 @@ int affected = em.createQuery("""
     .executeUpdate();
 ```
 
-đi qua query execution, không nhất thiết phải load từng managed PurchaseOrder rồi dirty-check như vòng lặp setter.
+goes through query execution without necessarily loading each managed `PurchaseOrder` and dirty-checking like a setter loop.
 
-**`affected` là số rows được báo theo bulk operation semantics, không phải số rows đã commit.** Nếu transaction rollback, update không bền vững.
+**`affected` is the row count reported per bulk operation semantics, not the number of committed rows.** If the transaction rolls back, the update is not durable.
 
-Một native SQL:
+A native SQL statement:
 
 ```java
 em.createNativeQuery("""
@@ -937,15 +937,15 @@ em.createNativeQuery("""
     .executeUpdate();
 ```
 
-cũng thực thi trực tiếp qua query execution. Persistence Context đã load order trước đó có thể còn state cũ; ORM callbacks/Envers không tự áp lên từng row như managed updates.
+also executes directly via query execution. A Persistence Context that loaded the order earlier may still hold stale state; ORM callbacks/Envers do not automatically apply per row as with managed updates.
 
-### 21.1. Native DML không có “commit ngầm” khi transaction vẫn mở
+### 21.1. Native DML Has No "Implicit Commit" While a Transaction Is Open
 
-`executeUpdate()` hoàn tất không tự làm `COMMIT` chỉ vì SQL UPDATE đã chạy. Nó vẫn nằm trong transaction do JPA/Spring/JTA quản lý.
+`executeUpdate()` completing does not automatically trigger `COMMIT` just because the SQL UPDATE ran. It still resides within the transaction managed by JPA/Spring/JTA.
 
-## 22. Transaction isolation: cùng SQL, hai kết quả đọc
+## 22. Transaction Isolation: Same SQL, Two Different Read Results
 
-Hai connections:
+Two connections:
 
 ```text
 Connection A:
@@ -956,45 +956,45 @@ Connection A:
 Connection B:
   BEGIN
   SELECT Order#101
-     -> thường CHƯA THẤY
+     -> usually NOT VISIBLE YET
 
 Connection A:
   COMMIT
 
 Connection B:
   SELECT Order#101
-     -> có thể thấy theo isolation/snapshot
+     -> may become visible depending on isolation/snapshot
 ```
 
-Với isolation `READ COMMITTED` và một SELECT mới sau commit của A, B thường có thể thấy row (nếu cùng primary DB, không có filter/cache khác).
+Under `READ COMMITTED` isolation and a fresh SELECT after A commits, B can normally see the row (assuming the same primary DB, with no other filters/caches).
 
-Nhưng với `REPEATABLE READ` hoặc snapshot isolation, B có thể tiếp tục thấy snapshot trước commit A trong cùng transaction B.
+Under `REPEATABLE READ` or snapshot isolation, however, B may continue seeing the pre-A-commit snapshot within the same transaction B.
 
-### 22.1. Flush không thay quy tắc isolation
+### 22.1. Flush Does Not Change Isolation Rules
 
-Trong transaction A, JDBC SELECT qua **cùng transaction/connection** có thể thấy những writes chưa commit của chính A.
+Within transaction A, a JDBC SELECT over **the same transaction/connection** can see A's own uncommitted writes.
 
-Một transaction B bình thường **không** được xem row đó chỉ vì Hibernate A đã flush. Đây là mục đích của transaction isolation.
+A normal transaction B **cannot** see that row simply because Hibernate in A flushed. That is the purpose of transaction isolation.
 
-### 22.2. Cache và replica làm việc kiểm tra phức tạp hơn
+### 22.2. Caches and Replicas Complicate Verification
 
-Nếu B đọc từ:
-- Entity đang managed trong L1.
-- Cache L2.
+If B reads from:
+- A managed entity in L1.
+- L2 cache.
 - Query result cache.
-- Read replica có replication lag.
+- A read replica with replication lag.
 
-thì kết quả không chỉ phụ thuộc SQL commit của primary. Khi điều tra visibility, dùng context mới, chính xác datasource/replica, tắt/bypass các cache cần thiết và ghi nhận isolation level.
+then the result depends on more than primary SQL commit. When investigating visibility, use a fresh context, verify the exact datasource/replica, disable/bypass relevant caches, and note the isolation level.
 
-## 23. JDBC auto-commit có thể làm thay đổi cách hiểu log
+## 23. JDBC Auto-Commit Can Alter How Logs Are Interpreted
 
-Nếu JDBC connection ở `autoCommit=true`, mỗi SQL statement có thể được commit tự động theo JDBC/DB semantics, thay vì tham gia một explicit application transaction lớn.
+If a JDBC connection has `autoCommit=true`, each SQL statement may commit automatically per JDBC/DB semantics instead of joining a larger explicit application transaction.
 
-Trong một Spring/JPA `@Transactional` thông thường, transaction manager cấu hình connection phù hợp để quản lý commit/rollback. Không suy điều này đúng chỉ vì có HikariCP; phải xác nhận datasource/transaction manager thực tế.
+In a typical Spring/JPA `@Transactional` method, the transaction manager configures the connection appropriately to manage commit/rollback. Do not assume this is true solely because HikariCP is present; verify the actual datasource and transaction manager.
 
-### 23.1. Phân biệt raw JDBC không tham gia transaction
+### 23.1. Distinguishing Raw JDBC That Does Not Join the Transaction
 
-Ví dụ nguy hiểm:
+A dangerous example:
 
 ```java
 @Transactional
@@ -1002,17 +1002,17 @@ public void createOrder() {
     em.persist(order);
 
     Connection con = anotherDataSource.getConnection();
-    // UPDATE ... qua một connection khác có autoCommit=true.
+    // UPDATE ... via another connection with autoCommit=true.
 }
 ```
 
-Hai operations có thể không nằm trong cùng transaction nếu datasource/connection không được phối hợp.
+The two operations may not share the same transaction if the datasource/connection is not coordinated.
 
-Hibernate log và JDBC log cùng thread không chứng minh **cùng physical transaction**. Với Spring, ưu tiên transaction-aware `JdbcTemplate`/DataSource integration phù hợp khi cần ORM + JDBC tham gia cùng transaction.
+Hibernate logs and JDBC logs on the same thread do not prove **the same physical transaction**. With Spring, prefer transaction-aware `JdbcTemplate`/DataSource integration when ORM and JDBC must participate in the same transaction.
 
-## 24. Spring propagation tạo nhiều commit boundaries
+## 24. Spring Propagation Creates Multiple Commit Boundaries
 
-Một service outer:
+An outer service:
 
 ```java
 @Transactional
@@ -1023,7 +1023,7 @@ public void outer() {
 }
 ```
 
-Và inner khác bean:
+And an inner service in another bean:
 
 ```java
 @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -1032,7 +1032,7 @@ public void saveAuditRequiresNew() {
 }
 ```
 
-Nếu proxy wiring/transaction manager đúng:
+If proxy wiring and the transaction manager are configured properly:
 
 ```text
 Outer transaction T1 BEGIN
@@ -1046,30 +1046,30 @@ Outer transaction T1 BEGIN
 T1 ROLLBACK
 ```
 
-Kết quả:
-- Audit của T2 có thể đã commit.
-- Order của T1 rollback.
-- SQL logs xen kẽ nhưng **không cùng commit**.
+Result:
+- T2's audit row may have committed.
+- T1's order rolled back.
+- SQL logs interleave, yet **do not share the same commit**.
 
-Điều này có thể hợp lý cho audit *attempt* logs, nhưng không phù hợp nếu audit row T2 khẳng định Order đã tạo thành công.
+This may be reasonable for audit *attempt* logs, but inappropriate if T2's audit row asserts the Order was created successfully.
 
-### 24.1. Self-invocation không bảo đảm `REQUIRES_NEW`
+### 24.1. Self-Invocation Does Not Guarantee `REQUIRES_NEW`
 
 ```java
 public void outer() {
-    this.innerRequiresNew(); // Có thể bypass Spring proxy.
+    this.innerRequiresNew(); // May bypass the Spring proxy.
 }
 ```
 
-Trong Spring proxy-based mode, lời gọi qua `this` không chạy transaction advice như lời gọi từ bean khác đi qua proxy. Không kết luận “đã có 2 transactions” chỉ vì có hai annotations trong source.
+In Spring proxy-based mode, calling via `this` does not run transaction advice the way a call from another bean through the proxy does. Do not conclude "there were 2 transactions" solely from seeing two annotations in source code.
 
-### 24.2. `NESTED` và savepoint không giống `REQUIRES_NEW`
+### 24.2. `NESTED` and Savepoints Differ from `REQUIRES_NEW`
 
-Propagation `NESTED` thường dựa trên JDBC savepoints khi transaction manager hỗ trợ. Một rollback tới savepoint không đồng nghĩa transaction vật lý độc lập đã commit.
+`NESTED` propagation typically relies on JDBC savepoints when supported by the transaction manager. Rolling back to a savepoint does not mean an independent physical transaction committed.
 
-Nhìn SQL log đơn thuần càng khó xác định transaction propagation; cần transaction-manager traces và connection/tx IDs.
+Reading SQL logs alone makes determining transaction propagation even harder; inspect transaction-manager traces and connection/tx IDs.
 
-## 25. `@Transactional(readOnly = true)` không phải SQL COMMIT indicator
+## 25. `@Transactional(readOnly = true)` Is Not an SQL COMMIT Indicator
 
 Spring:
 
@@ -1080,22 +1080,22 @@ public PurchaseOrder findOrder(Long id) {
 }
 ```
 
-`readOnly=true` chủ yếu là hint/optimization theo transaction manager, provider và database; nó không phải lời hứa ứng dụng bất khả thi ghi dữ liệu trong mọi cấu hình.
+`readOnly=true` is primarily a hint/optimization depending on the transaction manager, provider, and database; it is not an absolute guarantee that writes are impossible in every configuration.
 
-Với Hibernate, một số read-only transaction settings có thể ảnh hưởng flush/dirty checking. Đừng đặt một method đang ghi trong read-only transaction rồi suy `save()` chắc chắn đã commit chỉ vì SQL log có INSERT.
+With Hibernate, certain read-only transaction settings can affect flush/dirty checking. Do not place a write method inside a read-only transaction and assume `save()` definitely committed just because SQL logs show an INSERT.
 
-### 25.1. Read-only queries vẫn có transaction lifecycle
+### 25.1. Read-Only Queries Still Have a Transaction Lifecycle
 
-Một `SELECT` thường có thể chạy bên trong transaction, nhưng SQL SELECT xuất hiện không nói gì về successful completion của một transaction ghi khác.
+A `SELECT` often executes within a transaction, yet an SQL SELECT appearing says nothing about the successful completion of another write transaction.
 
-## 26. `@PostPersist` và Hibernate `POST_INSERT` không phải after-commit
+## 26. `@PostPersist` and Hibernate `POST_INSERT` Are Not After-Commit
 
 Entity callback:
 
 ```java
 @PostPersist
 public void afterPersist() {
-    // Thời điểm phù hợp trong entity lifecycle.
+    // Appropriate point in the entity lifecycle.
 }
 ```
 
@@ -1103,34 +1103,34 @@ Hibernate event listener:
 
 ```java
 public void onPostInsert(PostInsertEvent event) {
-    // Thời điểm sau SQL INSERT theo event semantics.
+    // Point after SQL INSERT per event semantics.
 }
 ```
 
-Hai callback trên không có contract “DB transaction đã commit thành công”.
+Neither callback has a contract stating "the DB transaction has committed successfully."
 
 Timeline:
 
 ```text
 BEGIN
   Hibernate INSERT
-  @PostPersist / POST_INSERT events có thể chạy
-  Gửi message bên ngoài (NGUY HIỂM)
-  UPDATE khác bị lỗi
+  @PostPersist / POST_INSERT events may run
+  Send external message (DANGEROUS)
+  Another UPDATE fails
 ROLLBACK
 ```
 
-Message đã gửi ra ngoài không tự rollback.
+The externally sent message is not automatically rolled back.
 
-### 26.1. Một revision Envers cũng không là commit marker trước transaction completion
+### 26.1. An Envers Revision Is Also Not a Commit Marker Before Transaction Completion
 
-Envers ghi các audited changes trong transaction ORM phù hợp. Audit SQL có thể được phát/ghi log trước commit; nếu transaction rollback, audit rows cùng transaction không tồn tại trong committed state.
+Envers records audited changes within the applicable ORM transaction. Audit SQL may be emitted/logged before commit; if the transaction rolls back, audit rows from that transaction do not exist in committed state.
 
-Đừng đếm audit INSERT log rồi kết luận đã có một revision bền vững.
+Do not count audit INSERT logs and conclude a durable revision exists.
 
-## 27. Spring `TransactionSynchronization`: quan sát transaction completion
+## 27. Spring `TransactionSynchronization`: Observing Transaction Completion
 
-Spring cung cấp callbacks transaction lifecycle:
+Spring provides transaction lifecycle callbacks:
 
 ```java
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -1145,8 +1145,8 @@ public void processOrder() {
 
             @Override
             public void afterCommit() {
-                // Chỉ chạy sau khi Spring xác nhận commit thành công.
-                // Không phải nơi lý tưởng cho network call quan trọng.
+                // Runs only after Spring confirms commit succeeded.
+                // Not an ideal place for critical network calls.
             }
 
             @Override
@@ -1164,25 +1164,25 @@ public void processOrder() {
 }
 ```
 
-Đây là snippet minh họa, giả định Spring transaction synchronization đang active; nếu gọi ngoài transaction phù hợp, registration có thể lỗi.
+This is an illustrative snippet assuming Spring transaction synchronization is active; if invoked outside an applicable transaction, registration can fail.
 
-### 27.1. After-commit không tự trở thành durable event delivery
+### 27.1. After-Commit Does Not Automatically Become Durable Event Delivery
 
-Một callback Java có thể:
-- Ném exception sau DB commit.
-- Không chạy vì process crash ngay sau DB commit.
-- Gặp network timeout khi gọi broker.
-- Bị thực thi lại khi application retry logic không idempotent.
+A Java callback can:
+- Throw an exception after DB commit.
+- Fail to run because the process crashes right after DB commit.
+- Hit a network timeout calling a broker.
+- Re-execute if application retry logic is non-idempotent.
 
-Vì vậy không gửi message nghiệp vụ quan trọng chỉ dựa vào `afterCommit()` và coi là exactly-once.
+Therefore, never send critical business messages relying solely on `afterCommit()` and treat it as exactly-once.
 
-### 27.2. `afterCompletion(STATUS_UNKNOWN)` có ý nghĩa
+### 27.2. `afterCompletion(STATUS_UNKNOWN)` Is Meaningful
 
-Một số failure paths khiến transaction manager không thể xác nhận chính xác outcome với ứng dụng. Đừng biến mọi exception ở commit thành “chắc chắn rollback thành công”; có tình huống outcome chưa rõ và cần reconciliation.
+Certain failure paths leave the transaction manager unable to confirm the exact outcome to the application. Do not treat every exception at commit as "guaranteed rollback succeeded"; some cases have an unknown outcome requiring reconciliation.
 
-## 28. `@TransactionalEventListener(AFTER_COMMIT)` cũng có giới hạn
+## 28. `@TransactionalEventListener(AFTER_COMMIT)` Also Has Limits
 
-Spring có:
+Spring provides:
 
 ```java
 @Component
@@ -1192,29 +1192,29 @@ public class OrderCreatedListener {
         phase = TransactionPhase.AFTER_COMMIT
     )
     public void onOrderCreated(OrderCreated event) {
-        // Chạy sau commit trong process này.
+        // Runs after commit in this process.
     }
 }
 ```
 
-`OrderCreated` là application event do hệ thống định nghĩa, không phải Hibernate `PostInsertEvent`.
+`OrderCreated` is an application-defined event, not Hibernate's `PostInsertEvent`.
 
-Thích hợp cho:
-- In-process notification ít rủi ro.
-- Cache invalidation có retry/fallback.
-- Metrics sau commit.
+Suitable for:
+- Low-risk in-process notifications.
+- Cache invalidation with retry/fallback.
+- Post-commit metrics.
 
-Không đủ nếu:
-- Broker message không được phép mất.
-- Downstream system phải nhất quán dù JVM crash.
-- Cần một durable queue.
-- Hệ thống phải replay events sau outage.
+Insufficient when:
+- Broker messages must not be lost.
+- Downstream systems must stay consistent even if the JVM crashes.
+- A durable queue is needed.
+- The system must replay events after an outage.
 
-Khi cần bảo đảm, dùng **transactional outbox** hoặc CDC với delivery/idempotency strategy.
+When guarantees are required, use a **transactional outbox** or CDC with a delivery/idempotency strategy.
 
-## 29. Transactional outbox: tách SQL đã ghi khỏi event đã xuất bản
+## 29. Transactional Outbox: Separating Logged SQL from Published Events
 
-Ví dụ trong cùng transaction:
+Example within the same transaction:
 
 ```java
 @Transactional
@@ -1236,9 +1236,9 @@ public Long createOrder(CreateOrderCommand cmd) {
 }
 ```
 
-`CreateOrderCommand` và `OutboxEvent` là các types ứng dụng cần định nghĩa; ví dụ giả định ID của order được cấp tại thời điểm tạo event, hoặc logic có cách lấy identifier phù hợp.
+`CreateOrderCommand` and `OutboxEvent` are application-defined types; the example assumes the order ID is assigned by the time the event is created, or the logic obtains the identifier appropriately.
 
-Một transaction:
+A single transaction:
 
 ```text
 BEGIN
@@ -1247,41 +1247,41 @@ BEGIN
 COMMIT
    |
    v
-Publisher đọc outbox đã commit
+Publisher reads committed outbox
    |
    v
-Publish broker với retry/idempotency
+Publish to broker with retry/idempotency
 ```
 
-Lợi ích:
-- Nếu transaction rollback, cả order và outbox event rollback.
-- Nếu DB commit nhưng JVM crash trước publish, outbox row vẫn còn.
-- Publisher có thể retry sau khi khởi động lại.
-- Consumer dùng event ID để deduplicate.
+Benefits:
+- If the transaction rolls back, both the order and the outbox event roll back.
+- If the DB commits and the JVM crashes before publishing, the outbox row remains.
+- The publisher can retry after restart.
+- Consumers use the event ID to deduplicate.
 
-Nhưng outbox cũng không tự bảo đảm exactly-once broker delivery; một event có thể publish lặp khi publisher crash trước khi đánh dấu đã gửi.
+However, an outbox does not itself guarantee exactly-once broker delivery; an event can be published multiple times if the publisher crashes before marking it sent.
 
-### 29.1. Tại sao SQL log không thay thế outbox?
+### 29.1. Why Do SQL Logs Not Replace an Outbox?
 
-Một đoạn text:
+A text line:
 
 ```text
 Hibernate: insert into outbox_events ...
 ```
 
-không phải một queue bền vững. Nếu transaction rollback, row không tồn tại; nếu log bị rotate, log line có thể biến mất; nếu log chứa PII, nó có rủi ro bảo mật.
+is not a durable queue. If the transaction rolls back, the row does not exist; if logs rotate, the log line can disappear; if logs contain PII, they introduce security risks.
 
-Outbox dựa vào **committed database state**, không dựa vào SQL debug messages.
+An outbox relies on **committed database state**, not SQL debug messages.
 
-## 30. Lỗi commit có thể để trạng thái transaction “chưa xác định”
+## 30. Commit Errors Can Leave Transaction State "Unknown"
 
-Giả sử:
-1. Ứng dụng gửi yêu cầu COMMIT.
-2. Database thực sự commit.
-3. Mạng bị ngắt trước khi ứng dụng nhận acknowledgement.
-4. Client thấy exception/time-out.
+Suppose:
+1. The application sends a COMMIT request.
+2. The database actually commits.
+3. The network drops before the application receives the acknowledgement.
+4. The client observes an exception/timeout.
 
-Lúc này ứng dụng **không thể chỉ từ exception suy rằng DB đã rollback**. Tùy DB/driver/transaction manager, outcome có thể ambiguous.
+At this moment, the application **cannot infer from the exception alone that the DB rolled back**. Depending on DB/driver/transaction manager, the outcome may be ambiguous.
 
 ```text
 Application              Database
@@ -1293,22 +1293,22 @@ Application              Database
      +-- Exception/timeout, outcome uncertain
 ```
 
-### 30.1. Retry phải idempotent
+### 30.1. Retries Must Be Idempotent
 
-Nếu application tự động retry `createOrder()` không có idempotency key, có thể tạo hai đơn hàng.
+If the application automatically retries `createOrder()` without an idempotency key, two orders can be created.
 
-Một chiến lược:
-- Mỗi command có `requestId` unique.
-- Database có UNIQUE constraint cho key.
-- Khi retry, query committed state theo requestId.
-- Phân biệt failed/uncommitted/committed/unknown.
-- Dùng optimistic/concurrency controls theo nghiệp vụ.
+A strategy:
+- Each command has a unique `requestId`.
+- The database has a UNIQUE constraint on the key.
+- On retry, query committed state by `requestId`.
+- Distinguish failed/uncommitted/committed/unknown.
+- Apply optimistic/concurrency controls per business rules.
 
-**Đừng coi “SQL INSERT đã log” là bằng chứng vừa để xác nhận thành công, vừa để xác nhận thất bại.** Cần authoritative state và retry design.
+**Never treat "SQL INSERT was logged" as proof of either success or failure.** You need authoritative state and idempotent retry design.
 
-## 31. Spring exception rules và rollback-only
+## 31. Spring Exception Rules and Rollback-Only
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1318,9 +1318,9 @@ public void process() {
 }
 ```
 
-Với Spring declarative transaction defaults, một unchecked exception thông thường làm transaction rollback.
+With Spring declarative transaction defaults, an unchecked exception normally rolls back the transaction.
 
-Nhưng checked exceptions có rollback rules khác theo cấu hình:
+Checked exceptions, however, have different rollback rules depending on configuration:
 
 ```java
 @Transactional(rollbackFor = MyCheckedException.class)
@@ -1329,11 +1329,11 @@ public void process() throws MyCheckedException {
 }
 ```
 
-Không mặc định mọi exception đều tạo rollback nếu transaction manager/annotation đã custom rules.
+Do not assume every exception triggers a rollback if the transaction manager or annotation has custom rules.
 
-### 31.1. Catch exception không có nghĩa transaction vẫn commit an toàn
+### 31.1. Catching an Exception Does Not Mean the Transaction Can Commit Safely
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1341,43 +1341,43 @@ public void process() {
     try {
         repository.saveAndFlush(order);
     } catch (PersistenceException ex) {
-        // Log và bỏ qua?
+        // Log and ignore?
     }
 }
 ```
 
-Sau exception từ flush/JDBC, transaction có thể bị đánh dấu rollback-only hoặc Session không còn sử dụng an toàn. Dù method body tiếp tục và trả bình thường, transaction manager có thể ném `UnexpectedRollbackException` hoặc exception khác ở commit.
+After an exception from flush/JDBC, the transaction may be marked rollback-only or the Session may no longer be safe to use. Even if the method body continues and returns normally, the transaction manager can throw `UnexpectedRollbackException` or another exception at commit.
 
-Hướng xử lý thường là rollback, bỏ context lỗi và chạy transaction mới khi có chính sách retry hợp lệ.
+The usual handling is to roll back, discard the failed context, and run a fresh transaction when a valid retry policy applies.
 
-## 32. SQL log và database statement log là hai hệ quan sát
+## 32. SQL Logs and Database Statement Logs Are Two Observation Systems
 
-Hibernate SQL log phát tại JVM/ORM layer.
+Hibernate SQL logs are emitted at the JVM/ORM layer.
 
-Database log hoặc query monitoring ở DB server có thể cho biết:
-- Statement nào DB nhận/thực thi.
+Database logs or query monitoring on the DB server can report:
+- Which statements the DB received/executed.
 - Connection/session ID.
 - Duration/lock waits.
-- SQLSTATE/error.
-- Transaction IDs/commit markers tùy DBMS/extension/log format.
-- Deadlocks và slow queries.
+- SQLSTATE/errors.
+- Transaction IDs/commit markers depending on DBMS/extension/log format.
+- Deadlocks and slow queries.
 
-Nhưng **database statement log của INSERT cũng không tự chứng minh COMMIT** nếu chỉ xem riêng statement line.
+Yet **a database statement log of an INSERT also does not prove COMMIT by itself** if you only inspect the statement line.
 
-Muốn khẳng định commit:
-- Quan sát transaction manager outcome.
-- Dùng DB transaction/audit/commit logs với cấu hình phù hợp.
-- Hoặc kiểm tra committed state bằng transaction khác theo consistency requirements.
+To confirm commit:
+- Observe the transaction manager outcome.
+- Use DB transaction/audit/commit logs with appropriate configuration.
+- Or check committed state in another transaction per consistency requirements.
 
-### 32.1. Một connection pool tạo nhiều physical connections
+### 32.1. A Connection Pool Creates Many Physical Connections
 
-Application có thể dùng HikariCP, với nhiều sessions/transactions luân phiên mượn connections. Hai SQL liên tiếp trong cùng log file không chắc cùng transaction.
+An application may use HikariCP, with many sessions/transactions borrowing connections in rotation. Two consecutive SQL statements in the same log file do not necessarily belong to the same transaction.
 
-Khi chẩn đoán, cần correlation IDs hoặc connection/transaction context từ instrumentation, thay vì nhìn timestamp gần nhau rồi ghép tùy ý.
+When diagnosing, rely on correlation IDs or connection/transaction context from instrumentation, rather than grouping lines arbitrarily by nearby timestamps.
 
-## 33. Correlation IDs giúp ghép đúng request và transaction
+## 33. Correlation IDs Help Pair Requests and Transactions Accurately
 
-Một log application hữu ích nên có:
+A useful application log should include:
 
 ```text
 timestamp
@@ -1385,12 +1385,12 @@ traceId / requestId
 thread
 service / operation
 transaction phase
-connection or session identifier (nếu có an toàn)
+connection or session identifier (if safe)
 SQL category
 exception / SQLSTATE
 ```
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 09:00:00.100 trace=abc operation=createOrder tx=begin
@@ -1402,34 +1402,34 @@ Ví dụ minh họa:
 09:00:00.158 trace=abc operation=createOrder outcome=SUCCESS
 ```
 
-Nếu commit lỗi:
+If commit fails:
 
 ```text
 09:00:00.155 trace=abc tx=commit-error SQLSTATE=...
 09:00:00.158 trace=abc operation=createOrder outcome=FAILED_OR_UNKNOWN
 ```
 
-`tx=commit-complete` là log **do transaction instrumentation thực sự đặt sau successful commit**, không phải dòng giả định Hibernate SQL logger tự sinh ra.
+`tx=commit-complete` is a log **explicitly emitted by transaction instrumentation after successful commit**, not a line that Hibernate's SQL logger generates on its own.
 
-### 33.1. Không dùng thread ID làm transaction ID duy nhất
+### 33.1. Do Not Use Thread ID as a Unique Transaction ID
 
-Thread pools tái sử dụng threads; reactive/asynchronous execution có thể chuyển threads; propagation REQUIRES_NEW tạo transaction khác trong cùng thread.
+Thread pools reuse threads; reactive/asynchronous execution switches threads; `REQUIRES_NEW` propagation creates another transaction on the same thread.
 
-Cần kết hợp trace/request ID với transaction boundary/connection metadata, không chỉ `%thread`.
+Combine trace/request IDs with transaction boundary/connection metadata rather than `%thread` alone.
 
-### 33.2. Bảo mật khi dùng SQL comments
+### 33.2. Security When Using SQL Comments
 
-Hibernate có `hibernate.use_sql_comments` và `StatementInspector` có thể gắn comments với SQL. Không đưa secrets, token, PII hoặc data có độ nhạy cao vào comments, vì chúng có thể vào DB logs và query statistics.
+Hibernate has `hibernate.use_sql_comments` and `StatementInspector` can attach comments to SQL. Do not embed secrets, tokens, PII, or highly sensitive data in comments, as they can enter DB logs and query statistics.
 
-## 34. Hibernate Statistics giúp đo, không chứng minh commit nghiệp vụ
+## 34. Hibernate Statistics Help Measure, Not Prove Business Commits
 
-Có thể bật:
+You can enable:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Và đọc:
+And read:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -1454,23 +1454,23 @@ System.out.println(
 );
 ```
 
-Giải thích:
-- Entity insert count đo hoạt động ORM theo metrics semantics, không phải committed business rows.
-- Flush count không bằng commit count.
-- Prepared statement count không bằng JDBC network round trips.
-- SessionFactory statistics là shared/global, test song song có thể nhiễu.
+Explanation:
+- Entity insert count measures ORM activity per metrics semantics, not committed business rows.
+- Flush count does not equal commit count.
+- Prepared statement count does not equal JDBC network round-trips.
+- SessionFactory statistics are shared/global; parallel tests can cause interference.
 
-Một transaction rollback vẫn có thể góp phần vào một số counts vì ORM đã thực thi nhiều hành động trước rollback. Tên counters cần được hiểu theo Hibernate version/implementation.
+A rolled-back transaction can still contribute to several counts because the ORM executed actions prior to rollback. Counter names must be understood per Hibernate version/implementation.
 
-### 34.1. Đo business success ở ranh giới phù hợp
+### 34.1. Measure Business Success at the Right Boundary
 
-Muốn metric `orders_committed_total`, hãy cập nhật nó sau **successful transaction completion** hoặc dẫn xuất từ committed outbox/business state, tùy độ tin cậy cần.
+If you want an `orders_committed_total` metric, update it after **successful transaction completion** or derive it from committed outbox/business state, depending on required reliability.
 
-Không lấy `getEntityInsertCount()` rồi gọi nó là “orders đã tạo thành công”.
+Do not take `getEntityInsertCount()` and call it "orders created successfully."
 
-## 35. Bật transaction traces trong Spring khi cần
+## 35. Enabling Transaction Traces in Spring When Needed
 
-Trong môi trường chẩn đoán:
+In a diagnostic environment:
 
 ```properties
 logging.level.org.springframework.transaction=TRACE
@@ -1478,7 +1478,7 @@ logging.level.org.springframework.orm.jpa.JpaTransactionManager=DEBUG
 logging.level.org.springframework.transaction.interceptor=TRACE
 ```
 
-Các category và chi tiết log tùy Spring version/transaction manager. Có thể có những thông điệp về:
+Categories and log detail depend on Spring version/transaction manager. Messages may report:
 - Creating transaction.
 - Joining existing transaction.
 - Suspending/resuming transaction.
@@ -1486,17 +1486,17 @@ Các category và chi tiết log tùy Spring version/transaction manager. Có th
 - Rolling back.
 - Marked rollback-only.
 
-Nếu dùng `DataSourceTransactionManager`, JTA manager hoặc custom transaction manager, nên xem logger của implementation tương ứng. **Đừng suy từ một log “Initiating transaction commit” rằng commit đã thành công**; phải quan sát completion/outcome.
+If using `DataSourceTransactionManager`, a JTA manager, or a custom transaction manager, inspect the logger of that specific implementation. **Do not infer from a log saying "Initiating transaction commit" that commit succeeded**; observe completion/outcome.
 
-### 35.1. Cẩn thận thứ tự log trong môi trường async
+### 35.1. Watch Out for Log Ordering in Async Environments
 
-Log appenders có thể bất đồng bộ. Dòng xuất hiện trên một sink có thể bị trễ hoặc sắp xếp khác với thời điểm sự kiện thật, đặc biệt khi nhiều threads/nodes ghi log tập trung.
+Log appenders can be asynchronous. Lines appearing at a sink may be delayed or reordered relative to actual event timestamps, especially when multiple threads/nodes ship logs centrally.
 
-Dùng timestamp có độ chính xác phù hợp, trace IDs và nguồn phát logs để diễn giải, không chỉ thứ tự dòng hiển thị.
+Use sufficiently precise timestamps, trace IDs, and log sources for interpretation rather than relying solely on line display order.
 
-## 36. Test 1 — `flush()` rồi rollback: SQL có, row không
+## 36. Test 1 — `flush()` Then Rollback: SQL Present, Row Absent
 
-Một test JPA resource-local minh họa:
+An illustrative resource-local JPA test:
 
 ```java
 @Test
@@ -1540,31 +1540,31 @@ void flushedInsertIsNotCommittedAfterRollback() {
 }
 ```
 
-Đây là test body minh họa; cần JUnit imports, fixture `emf`, migrations và seeded schema phù hợp.
+This is an illustrative test body; it requires JUnit imports, an `emf` fixture, migrations, and a seeded schema.
 
-Kết luận kiểm chứng:
-- SQL INSERT có thể được log ở flush.
-- Hibernate đã có ID.
-- Transaction rollback.
-- Một EntityManager mới không tìm thấy row committed.
+Verification conclusions:
+- SQL INSERT may be logged at flush.
+- Hibernate already obtained an ID.
+- The transaction rolled back.
+- A fresh `EntityManager` finds no committed row.
 
-### 36.1. Vì sao dùng EntityManager mới?
+### 36.1. Why Use a Fresh EntityManager?
 
-Nếu kiểm tra ngay trong cùng Persistence Context, identity map có thể trả một object managed/detached mà không phản ánh committed DB state. Dùng context/transaction mới để kiểm chứng.
+If you check within the same Persistence Context, the identity map may return a managed/detached object that does not reflect committed DB state. Always use a new context/transaction for verification.
 
-## 37. Test 2 — Commit thành công rồi transaction khác mới thấy row
+## 37. Test 2 — Only After Successful Commit Does Another Transaction See the Row
 
 Flow:
 1. Begin transaction T1.
 2. Persist Order#101.
-3. Flush trong T1.
-4. Dùng transaction/connection T2 đọc Order#101 ở READ COMMITTED trước commit T1.
-5. Assert chưa thấy row.
+3. Flush inside T1.
+4. Use transaction/connection T2 to read Order#101 under READ COMMITTED before T1 commits.
+5. Assert the row is not yet visible.
 6. Commit T1.
-7. Dùng một transaction READ COMMITTED mới để đọc.
-8. Assert đã thấy row.
+7. Use a new READ COMMITTED transaction to read.
+8. Assert the row is now visible.
 
-Sơ đồ:
+Diagram:
 
 ```text
 T1: BEGIN -> persist -> flush -----------------> COMMIT
@@ -1572,22 +1572,22 @@ T2:                     SELECT -> no row
 T3:                                              SELECT -> row
 ```
 
-Thực hiện với **hai physical connections** nếu cần để chứng minh isolation. Đừng vô tình reuse cùng thread-bound connection cho T2 thông qua Spring transaction participation.
+Execute with **two physical connections** if needed to demonstrate isolation. Do not accidentally reuse the same thread-bound connection for T2 via Spring transaction participation.
 
-### 37.1. Dùng Testcontainers phù hợp
+### 37.1. Use Appropriate Testcontainers
 
-Với PostgreSQL production, test trên PostgreSQL container:
+For PostgreSQL in production, test against a PostgreSQL container:
 - DB isolation.
-- FK deferred constraints.
+- Deferred FK constraints.
 - JDBC batching.
 - ID generation.
 - Transaction errors.
 
-Không dùng một H2 in-memory test để khẳng định behavior cụ thể của PostgreSQL deferred FK/identity/locking.
+Do not use an H2 in-memory test to assert PostgreSQL-specific deferred FK/identity/locking behavior.
 
-## 38. Test 3 — SQL đã log nhưng commit thất bại
+## 38. Test 3 — SQL Logged, Yet Commit Fails
 
-Dùng bảng `children` có deferred FK ở mục 17:
+Using the `children` table with deferred FK from section 17:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -1599,28 +1599,28 @@ try {
         values (1, 999)
         """).executeUpdate();
 
-    // Với constraint INITIALLY DEFERRED,
-    // SQL INSERT có thể thành công ở đây.
+    // With an INITIALLY DEFERRED constraint,
+    // the SQL INSERT may succeed here.
 
-    tx.commit(); // Có thể ném exception do FK ở commit.
+    tx.commit(); // May throw an FK exception at commit.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
     }
-    // Không tiếp tục dùng EntityManager như chưa có lỗi.
+    // Do not continue using EntityManager as if no error occurred.
     throw ex;
 }
 ```
 
-Sau lỗi, mở connection/transaction mới để xác minh row không được commit theo DB outcome. Test phải phân biệt “commit bị DB từ chối xác định” và “application mất network sau commit, outcome uncertain”.
+After the error, open a new connection/transaction to verify the row was not committed per DB outcome. Tests must distinguish "commit deterministically rejected by DB" from "application lost network after commit, outcome uncertain."
 
-### 38.1. Không test commit bằng cách đợi một log line
+### 38.1. Do Not Test Commit by Waiting for a Log Line
 
-Test nên assert database state hoặc transaction outcome. Một SQL logger message là tín hiệu hỗ trợ debug, không phải business correctness assertion.
+Tests should assert database state or transaction outcome. An SQL logger message is a debugging aid, not a business correctness assertion.
 
-## 39. Test 4 — `REQUIRES_NEW` commit trước outer rollback
+## 39. Test 4 — `REQUIRES_NEW` Commits Before Outer Rollback
 
-Có thể tạo hai Spring beans:
+You can create two Spring beans:
 
 ```java
 @Service
@@ -1650,19 +1650,19 @@ class OrderWriter {
 }
 ```
 
-`AuditAttempt`, constructor và repositories là application fixtures cần triển khai.
+`AuditAttempt`, constructors, and repositories are application fixtures to implement.
 
-Khi test:
-- Assert outer order không tồn tại sau rollback.
-- Assert inner audit attempt tồn tại nếu REQUIRES_NEW đã commit thành công.
-- Xem transaction traces để biết T2 là transaction mới.
-- Không chạy assertions trong cùng test transaction bị rollback hoặc cache context cũ.
+When testing:
+- Assert the outer order does not exist after rollback.
+- Assert the inner audit attempt exists if `REQUIRES_NEW` committed successfully.
+- Inspect transaction traces to verify T2 was a separate transaction.
+- Do not run assertions inside the same rolled-back test transaction or a stale cache context.
 
-**Kết quả này nhắc rằng “log SQL nằm cùng request” không đồng nghĩa SQL thuộc cùng transaction.**
+**This result reinforces that "SQL logs within the same request" does not mean the SQL belongs to the same transaction.**
 
-## 40. Test 5 — Spring `@Transactional` test thường rollback mặc định
+## 40. Test 5 — Spring `@Transactional` Tests Normally Roll Back by Default
 
-Với Spring Test:
+With Spring Test:
 
 ```java
 @SpringBootTest
@@ -1675,74 +1675,74 @@ class OrderServiceTest {
 }
 ```
 
-Test-managed transaction thông thường được rollback sau test theo Spring TestContext rules. Khi test kết thúc, SQL đã log có thể vẫn không còn row trong DB.
+A test-managed transaction is normally rolled back after the test per Spring TestContext rules. When the test finishes, logged SQL may still leave no rows in the DB.
 
-Nếu muốn kiểm tra **commit thực sự**, dùng:
-- Một integration test không có outer `@Transactional` test wrapper.
-- Hoặc API Spring Test `TestTransaction`/`@Commit`/`@Rollback(false)` có kiểm soát.
-- Hoặc RESOURCE_LOCAL/JDBC transaction boundary tường minh trong một test fixture phù hợp.
+If you want to verify an **actual commit**, use:
+- An integration test without an outer `@Transactional` test wrapper.
+- Or controlled Spring Test `TestTransaction`/`@Commit`/`@Rollback(false)` APIs.
+- Or explicit `RESOURCE_LOCAL`/JDBC transaction boundaries in an appropriate test fixture.
 
-Không dùng `@Rollback(false)` bừa bãi cho toàn suite vì có thể làm các test ảnh hưởng lẫn nhau.
+Do not apply `@Rollback(false)` indiscriminately across the entire suite, as tests can pollute one another.
 
-## 41. Những chẩn đoán sai phổ biến
+## 41. Common Misdiagnoses
 
-| Quan sát | Kết luận sai | Cách hiểu đúng |
+| Observation | Wrong conclusion | Accurate interpretation |
 | --- | --- | --- |
-| `Hibernate: INSERT ...` xuất hiện | Row đã commit | Chỉ SQL được log; cần transaction outcome |
-| `em.persist()` return | DB đã có row durable | ORM managed state, INSERT có thể pending |
-| `saveAndFlush()` return | Đã commit | Flush khác commit |
-| `@PostPersist` chạy | Đã hoàn tất transaction | Có thể rollback sau callback |
-| ID `order.getId()` khác null | Order đã tạo thành công | ID cấp không đồng nghĩa commit |
-| `getEntityInsertCount()` tăng | Có một committed order | Counter ORM không phải business commit metric |
-| SQL SELECT không xuất hiện | Không hề đọc entity | Có thể lấy từ L1/L2 |
-| SQL INSERT xuất hiện trước SELECT | Người khác phải thấy row | Trong transaction khác có isolation |
-| `executeUpdate()` trả 10 | 10 rows đã commit | Affected rows trong transaction; rollback vẫn có thể |
-| 100 SQL lines | 100 JDBC round trips | Batching/driver behavior khác |
-| `commit()` bắt đầu | Commit thành công | Cần completion/outcome |
-| Method body log “done” | @Transactional đã commit | Proxy còn phải commit sau method return |
-| `@Transactional` inner method có annotation | Tự tạo tx riêng | Self-invocation có thể bypass proxy |
-| `REQUIRES_NEW` SQL cùng trace ID | Cùng transaction ngoài | Inner physical transaction riêng |
-| Query thấy row sau flush trong cùng tx | Row đã visible toàn hệ thống | Own writes visible trong transaction không đồng nghĩa external visibility |
-| DB statement log có INSERT | Không thể rollback | Statement log không phải commit log |
-| SQL lỗi ở commit sau flush thành công | Hibernate flush hỏng | Deferred constraint/tx outcome có thể lỗi muộn |
-| Commit method ném network timeout | Chắc chắn rollback | Có thể outcome unknown, cần reconciliation |
-| `TRACE` bind log không thấy | SQL không có params | Logger category/version chưa đúng hoặc level/filter |
-| SQL có trong JVM log | DB nhận SQL chắc chắn | Log có thể trước JDBC execute hoặc error |
-| “Transaction committed” log từ app tự viết trước commit | DB đã commit | Log placement sai |
-| Outbox INSERT đã log | Event sẵn sàng publish | Phải đợi outbox row committed |
-| SQL log mất sau restart | DB thay đổi bị mất | Logging và DB durability không gắn nhau |
+| `Hibernate: INSERT ...` appears | Row committed | Only SQL logged; need transaction outcome |
+| `em.persist()` returns | DB durably has row | ORM managed state; INSERT may be pending |
+| `saveAndFlush()` returns | Committed | Flush differs from commit |
+| `@PostPersist` executes | Transaction completed | Rollback can still happen after callback |
+| `order.getId()` is non-null | Order created successfully | Allocated ID does not mean commit |
+| `getEntityInsertCount()` increases | One committed order | ORM counter is not a business commit metric |
+| No SQL SELECT appears | Entity was never read | May have been served from L1/L2 |
+| SQL INSERT appears before SELECT | Everyone must see the row | Other transactions follow isolation rules |
+| `executeUpdate()` returns 10 | 10 rows committed | Affected rows in transaction; rollback still possible |
+| 100 SQL lines | 100 JDBC round-trips | Batching/driver behavior differs |
+| `commit()` starts | Commit succeeded | Must observe completion/outcome |
+| Method body logs "done" | `@Transactional` committed | Proxy still has to commit after method return |
+| Inner `@Transactional` method is annotated | Starts its own tx | Self-invocation may bypass proxy |
+| `REQUIRES_NEW` SQL shares trace ID | Same outer transaction | Inner physical transaction is separate |
+| Query sees row after flush in same tx | Row is globally visible | Own writes visible in-tx ≠ external visibility |
+| DB statement log shows INSERT | Cannot roll back | Statement log is not a commit log |
+| SQL fails at commit after flush succeeded | Hibernate flush is broken | Deferred constraint/tx outcome can fail late |
+| Commit method throws network timeout | Definitely rolled back | Outcome may be unknown; needs reconciliation |
+| `TRACE` bind log missing | SQL has no params | Logger category/version mismatch or level/filter |
+| SQL is in JVM logs | DB definitely received SQL | Logging may occur before JDBC execute or error |
+| App manually logs "Transaction committed" before commit | DB committed | Wrong log placement |
+| Outbox INSERT logged | Event ready to publish | Must wait until outbox row commits |
+| SQL log lost after restart | DB changes lost | Logging and DB durability are unrelated |
 
-## 42. Quy trình chẩn đoán “Có SQL log nhưng không thấy dữ liệu”
+## 42. Diagnostic Workflow: "SQL Is Logged, Yet Data Is Missing"
 
-**Bước 1 — Xác định transaction boundary.** Xem `@Transactional`, JTA/resource-local, propagation, test-managed transaction và connection manager.
+**Step 1 — Identify transaction boundaries.** Inspect `@Transactional`, JTA/resource-local, propagation, test-managed transactions, and the connection manager.
 
-**Bước 2 — Xác nhận SQL log thuộc request nào.** Dùng trace/request ID và time window, không chỉ thread hoặc SQL text.
+**Step 2 — Confirm which request emitted the SQL log.** Use trace/request IDs and time windows, not just thread names or SQL text.
 
-**Bước 3 — Phân biệt persist/flush/execute.** Có explicit flush không? Có IDENTITY không? Có query auto-flush không?
+**Step 3 — Separate persist/flush/execute.** Is there an explicit flush? `IDENTITY` generation? Query auto-flush?
 
-**Bước 4 — Kiểm tra exception sau SQL.** Constraint errors, optimistic locking, JDBC batch errors, deadlock hoặc lỗi commit.
+**Step 4 — Check for exceptions after SQL.** Constraint errors, optimistic locking, JDBC batch errors, deadlocks, or commit errors.
 
-**Bước 5 — Kiểm tra rollback-only.** Một inner method có thể đánh dấu transaction rollback-only rồi outer method vẫn return bình thường trước khi commit ném exception.
+**Step 5 — Check rollback-only.** An inner method may mark the transaction rollback-only while the outer method still returns normally before commit throws an exception.
 
-**Bước 6 — Kiểm tra propagation.** `REQUIRES_NEW`/`NESTED`/suspended transaction có thể khiến SQL logs xen kẽ.
+**Step 6 — Check propagation.** `REQUIRES_NEW`/`NESTED`/suspended transactions can interleave SQL logs.
 
-**Bước 7 — Kiểm tra connection và datasource.** App có đang ghi primary DB nhưng query kiểm tra đọc replica/staging DB/schema/tenant khác không?
+**Step 7 — Check connection and datasource.** Is the app writing to primary while the verification query reads a replica, staging DB, different schema, or different tenant?
 
-**Bước 8 — Kiểm tra isolation.** Một transaction khác đang giữ snapshot cũ hoặc read replica chưa replay commit.
+**Step 8 — Check isolation.** Another transaction may hold an older snapshot, or a read replica has not replayed the commit yet.
 
-**Bước 9 — Loại trừ L1/L2/query cache.** Dùng EntityManager mới; nếu cần, đọc trực tiếp DB bằng connection có quyền thích hợp.
+**Step 9 — Rule out L1/L2/query caches.** Use a fresh `EntityManager`; if needed, query the DB directly with an appropriately authorized connection.
 
-**Bước 10 — Đối chiếu SQL/JDBC metrics.** SQL log vs actual JDBC execution/batching và DB errors.
+**Step 10 — Reconcile SQL/JDBC metrics.** Compare SQL logs against actual JDBC execution/batching and DB errors.
 
-**Bước 11 — Kiểm tra event side effects.** `@PostPersist`, after-commit callback, outbox và broker publish có thể thuộc các mốc khác nhau.
+**Step 11 — Inspect event side effects.** `@PostPersist`, after-commit callbacks, outbox, and broker publishing belong to different milestones.
 
-**Bước 12 — Thiết kế kết luận an toàn.** Nếu commit outcome chưa rõ vì network timeout, không retry non-idempotent command vô điều kiện.
+**Step 12 — Draw safe conclusions.** If commit outcome is uncertain due to a network timeout, do not blindly retry non-idempotent commands.
 
-**Bước 13 — Bổ sung integration test.** Test rollback-after-flush, deferred constraint, propagation và committed visibility trên DBMS thật.
+**Step 13 — Add integration tests.** Test rollback-after-flush, deferred constraints, propagation, and committed visibility on the real DBMS.
 
-## 43. Câu hỏi thực hành
+## 43. Practice Questions
 
-### Bài 1 — Gọi persist chưa có INSERT
+### Exercise 1 — Calling persist Without INSERT
 
 ```java
 tx.begin();
@@ -1751,152 +1751,152 @@ System.out.println("after persist");
 tx.commit();
 ```
 
-Log `after persist` xuất hiện trước INSERT. Có bất thường không?
+Log `after persist` appears before INSERT. Is this abnormal?
 
-**Đáp án:** Không. Với SEQUENCE/flush-on-commit, Hibernate có thể hoãn INSERT đến flush ở commit.
+**Answer:** No. With `SEQUENCE`/flush-on-commit, Hibernate can defer the INSERT until flush at commit.
 
-### Bài 2 — IDENTITY
+### Exercise 2 — IDENTITY
 
-Với `GenerationType.IDENTITY`, INSERT xuất hiện ngay trong `persist`. Có chắc row đã commit?
+With `GenerationType.IDENTITY`, INSERT appears immediately inside `persist`. Is the row definitely committed?
 
-**Đáp án:** Không. INSERT sớm để lấy generated ID vẫn nằm trong transaction và có thể rollback.
+**Answer:** No. An early INSERT to obtain a generated ID still resides inside the transaction and can roll back.
 
-### Bài 3 — `saveAndFlush`
+### Exercise 3 — `saveAndFlush`
 
-Service `@Transactional` gọi `saveAndFlush` rồi ném unchecked exception. SQL đã in. Row có còn sau request không?
+A `@Transactional` service calls `saveAndFlush` and then throws an unchecked exception. SQL was printed. Does the row remain after the request?
 
-**Đáp án:** Thông thường không nếu transaction rollback thành công.
+**Answer:** Normally no, provided the transaction rolls back successfully.
 
-### Bài 4 — `@PostPersist`
+### Exercise 4 — `@PostPersist`
 
-`@PostPersist` gửi email, transaction sau đó rollback. Email có tự thu hồi không?
+`@PostPersist` sends an email, and the transaction subsequently rolls back. Is the email automatically recalled?
 
-**Đáp án:** Không. Email là external side effect; dùng outbox nếu yêu cầu reliable notification sau commit.
+**Answer:** No. An email is an external side effect; use an outbox if reliable post-commit notification is required.
 
-### Bài 5 — Auto-flush
+### Exercise 5 — Auto-Flush
 
-Vì sao SQL INSERT xuất hiện trước một SELECT count dù chưa gọi `flush()`?
+Why does an SQL INSERT appear before a `SELECT count` even though `flush()` was never called?
 
-**Đáp án:** Hibernate `AUTO` mode có thể flush pending changes trước JPQL/HQL query liên quan.
+**Answer:** Hibernate `AUTO` mode can flush pending changes before a related JPQL/HQL query.
 
-### Bài 6 — JDBC batch
+### Exercise 6 — JDBC Batch
 
-Có 250 log lines INSERT, `hibernate.jdbc.batch_size=25`. Có thể kết luận 250 JDBC round trips không?
+There are 250 INSERT log lines with `hibernate.jdbc.batch_size=25`. Can you conclude 250 JDBC round-trips occurred?
 
-**Đáp án:** Không. Driver có thể gom statements thành batches; cần JDBC/driver/DB metrics.
+**Answer:** No. The driver can group statements into batches; inspect JDBC/driver/DB metrics.
 
-### Bài 7 — Deferred FK
+### Exercise 7 — Deferred FK
 
-INSERT child thiếu parent được log và flush không lỗi, nhưng commit ném FK violation. Có mâu thuẫn không?
+An INSERT for a child missing its parent logs and flushes without error, yet commit throws an FK violation. Is that contradictory?
 
-**Đáp án:** Không. FK được khai báo deferred có thể chỉ được kiểm tra tại commit.
+**Answer:** No. A foreign key declared deferred may only be validated at commit.
 
-### Bài 8 — Isolation
+### Exercise 8 — Isolation
 
-T1 flush Order#101. T2 READ COMMITTED SELECT trước commit T1 không thấy Order#101. Tại sao?
+T1 flushes Order#101. T2 executing a READ COMMITTED SELECT before T1 commits does not see Order#101. Why?
 
-**Đáp án:** T2 không thấy uncommitted data của T1 trong isolation thông thường.
+**Answer:** Under normal isolation, T2 cannot read T1's uncommitted data.
 
-### Bài 9 — Spring service
+### Exercise 9 — Spring Service
 
-Dòng `"service returned"` cuối method `@Transactional` xuất hiện trước log COMMIT. Có nghĩa client đã nhận success?
+The line `"service returned"` at the end of a `@Transactional` method appears before the COMMIT log. Does that mean the client already received success?
 
-**Đáp án:** Không. Target method return về Spring proxy; proxy còn commit trước khi trả về caller.
+**Answer:** No. The target method returns to the Spring proxy; the proxy still commits before returning to the caller.
 
-### Bài 10 — `REQUIRES_NEW`
+### Exercise 10 — `REQUIRES_NEW`
 
-Audit inner transaction commit, outer transaction rollback. Vì sao audit row vẫn có trong DB?
+An inner audit transaction commits, and the outer transaction rolls back. Why does the audit row remain in the DB?
 
-**Đáp án:** Inner dùng transaction vật lý riêng và đã commit trước, không bị rollback bởi outer.
+**Answer:** The inner method used a separate physical transaction and committed earlier, unaffected by the outer rollback.
 
-### Bài 11 — Query không log SQL
+### Exercise 11 — Query Not Logging SQL
 
-Hai lần `em.find()` cùng ID trong cùng Persistence Context, lần hai không có SELECT. Có thể vẫn có entity không?
+Two `em.find()` calls for the same ID inside the same Persistence Context produce no SELECT on the second call. Could the entity still be returned?
 
-**Đáp án:** Có. L1 identity map có thể trả managed entity trực tiếp.
+**Answer:** Yes. The L1 identity map can return the managed entity directly.
 
-### Bài 12 — Timeout lúc commit
+### Exercise 12 — Timeout at Commit
 
-Application gửi COMMIT, mất kết nối rồi ném exception. Có nên tạo lại order ngay?
+The application sends COMMIT, loses connectivity, and throws an exception. Should it immediately recreate the order?
 
-**Đáp án:** Không nếu thiếu idempotency. Outcome có thể chưa rõ; kiểm tra committed state theo request ID và retry an toàn.
+**Answer:** Not without idempotency. The outcome may be uncertain; check committed state by request ID and retry safely.
 
-### Bài 13 — SQL log và bind log
+### Exercise 13 — SQL Log vs Bind Log
 
-SQL logger chỉ thấy `values (?, ?)`. Bật category nào trong Hibernate 6/7 để xem bind values?
+The SQL logger shows only `values (?, ?)`. Which category should be enabled in Hibernate 6/7 to inspect bind values?
 
-**Đáp án:** `org.hibernate.orm.jdbc.bind=TRACE` trong môi trường chẩn đoán có kiểm soát, vì có thể chứa PII.
+**Answer:** `org.hibernate.orm.jdbc.bind=TRACE` in a controlled diagnostic environment, because it can expose PII.
 
-### Bài 14 — Spring Test
+### Exercise 14 — Spring Test
 
-Test `@Transactional` chạy xong và log INSERT nhưng DB rỗng. Vì sao?
+A `@Transactional` test finishes and logs INSERT, yet the DB is empty. Why?
 
-**Đáp án:** Spring test transaction thường tự rollback sau test.
+**Answer:** Spring test transactions normally roll back automatically after the test.
 
-### Bài 15 — Envers
+### Exercise 15 — Envers
 
-Audit INSERT SQL xuất hiện nhưng transaction rollback. Có revision bền vững không?
+Audit INSERT SQL appears, yet the transaction rolls back. Does a durable revision exist?
 
-**Đáp án:** Không nếu audit records cùng transaction đã rollback; SQL log không chứng minh audit committed.
+**Answer:** No, if the audit records shared the rolled-back transaction; SQL logs do not prove the audit committed.
 
-### Bài 16 — Metric
+### Exercise 16 — Metric
 
-`getEntityInsertCount()` tăng 5. Có thể tăng `orders_committed_total` thêm 5 không?
+`getEntityInsertCount()` increases by 5. Can you increment `orders_committed_total` by 5?
 
-**Đáp án:** Không. ORM counter không bảo đảm 5 business orders đã commit thành công.
+**Answer:** No. An ORM counter does not guarantee 5 business orders committed successfully.
 
-### Bài 17 — Native SQL
+### Exercise 17 — Native SQL
 
-`executeUpdate()` trả 1. `tx.rollback()` được gọi sau đó. UPDATE có được giữ không?
+`executeUpdate()` returns 1. `tx.rollback()` is called afterward. Is the UPDATE retained?
 
-**Đáp án:** Không, nếu transaction rollback thành công và SQL thuộc đúng transaction đó.
+**Answer:** No, if the transaction rolls back successfully and the SQL executed within that transaction.
 
-### Bài 18 — After-commit callback
+### Exercise 18 — After-Commit Callback
 
-`@TransactionalEventListener(AFTER_COMMIT)` chạy sau DB commit. Có đảm bảo message broker nhận được event dù JVM crash không?
+`@TransactionalEventListener(AFTER_COMMIT)` runs after DB commit. Does that guarantee the message broker receives the event even if the JVM crashes?
 
-**Đáp án:** Không. Cần durable outbox/CDC và retry/idempotency.
+**Answer:** No. You need a durable outbox/CDC with retry/idempotency.
 
-### Bài 19 — Two databases
+### Exercise 19 — Two Databases
 
-Hibernate SQL log nói INSERT, nhưng DBA query database khác. Có thể thấy không?
+Hibernate SQL logs report an INSERT, but a DBA queries another database. Will it be visible?
 
-**Đáp án:** Không. Xác minh datasource URL, schema, tenant, primary/replica và credentials.
+**Answer:** No. Verify datasource URL, schema, tenant, primary/replica, and credentials.
 
-### Bài 20 — Logging order
+### Exercise 20 — Logging Order
 
-Log async hiển thị `"commit complete"` trước một SQL line cũ. Có chắc SQL chạy sau commit không?
+Async logs show `"commit complete"` before an older SQL line. Does that prove the SQL ran after commit?
 
-**Đáp án:** Không. Appenders/collectors có thể reorder hoặc delay messages. Dùng correlation IDs và instrumentation theo sự kiện thực.
+**Answer:** No. Appenders/collectors can reorder or delay messages. Rely on correlation IDs and instrumentation tied to real events.
 
-## 44. Tài liệu tham khảo chính thức
+## 44. Official References
 
-- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/orm/7.2/userguide/html_single/#flushing): flush modes, AUTO/COMMIT/MANUAL, entity state synchronization và query-triggered flush.
+- [Hibernate ORM User Guide — Flushing](https://docs.hibernate.org/orm/7.2/userguide/html_single/#flushing): flush modes, AUTO/COMMIT/MANUAL, entity state synchronization, and query-triggered flush.
 - [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/orm/7.2/userguide/html_single/#pc): managed state, dirty checking, first-level cache.
-- [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/orm/7.2/userguide/html_single/#batch): JDBC batching và batch processing.
+- [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/orm/7.2/userguide/html_single/#batch): JDBC batching and batch processing.
 - [Hibernate ORM 7.1 — A Short Guide, Logging SQL](https://docs.hibernate.org/orm/7.1/introduction/html_single/#logging-generated-sql): `hibernate.show_sql`, `org.hibernate.SQL`, JDBC bind/extract/batch loggers.
-- [Hibernate ORM 7.1 — Logging categories](https://docs.hibernate.org/orm/7.1/logging/logging.html): các Hibernate logging categories.
-- [Hibernate ORM Javadocs — `Session.flush()`](https://docs.hibernate.org/orm/current/javadocs/org/hibernate/Session.html): đồng bộ state và transaction flush behavior.
+- [Hibernate ORM 7.1 — Logging categories](https://docs.hibernate.org/orm/7.1/logging/logging.html): Hibernate logging categories.
+- [Hibernate ORM Javadocs — `Session.flush()`](https://docs.hibernate.org/orm/current/javadocs/org/hibernate/Session.html): state synchronization and transaction flush behavior.
 - [Hibernate ORM User Guide — Transactions](https://docs.hibernate.org/orm/7.2/userguide/html_single/#transactions): JDBC/JTA transaction management.
-- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#identifiers): SEQUENCE, IDENTITY và generated key timing.
-- [Hibernate ORM User Guide — Statistics](https://docs.hibernate.org/orm/7.2/userguide/html_single/#statistics): ORM metrics và session statistics.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): persist, flush, transaction lifecycle và bulk DML.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional`, rollback rules, proxy mode và propagation.
+- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/orm/7.2/userguide/html_single/#identifiers): SEQUENCE, IDENTITY, and generated key timing.
+- [Hibernate ORM User Guide — Statistics](https://docs.hibernate.org/orm/7.2/userguide/html_single/#statistics): ORM metrics and session statistics.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): persist, flush, transaction lifecycle, and bulk DML.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): `@Transactional`, rollback rules, proxy mode, and propagation.
 - [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): `REQUIRED`, `REQUIRES_NEW`, `NESTED`.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` và `AFTER_COMMIT`.
-- [Spring Framework Javadoc — `TransactionSynchronization`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html): `afterCommit`, `afterCompletion` và outcome statuses.
-- [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): `save`, `persist` và `merge`.
-- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): visibility, snapshots và isolation semantics.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `@TransactionalEventListener` and `AFTER_COMMIT`.
+- [Spring Framework Javadoc — `TransactionSynchronization`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/support/TransactionSynchronization.html): `afterCommit`, `afterCompletion`, and outcome statuses.
+- [Spring Data JPA — Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html): `save`, `persist`, and `merge`.
+- [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html): visibility, snapshots, and isolation semantics.
 - [PostgreSQL — SET CONSTRAINTS](https://www.postgresql.org/docs/current/sql-set-constraints.html): deferred constraint checks.
-- [PostgreSQL — Foreign Keys](https://www.postgresql.org/docs/current/ddl-constraints.html): FK constraints, deferred checks và referential integrity.
-- [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html): durable messaging sau commit qua outbox, retry và idempotency.
+- [PostgreSQL — Foreign Keys](https://www.postgresql.org/docs/current/ddl-constraints.html): FK constraints, deferred checks, and referential integrity.
+- [Transactional Outbox Pattern](https://microservices.io/patterns/data/transactional-outbox.html): durable messaging after commit via outbox, retry, and idempotency.
 
-**Giới hạn phiên bản:** SQL logger category, generated ID behavior, query flush rules, JDBC batch implementation và transaction instrumentation phụ thuộc Hibernate/Spring/driver/DBMS version. Các ví dụ deferred FK, sequence syntax và isolation lấy PostgreSQL làm ngữ cảnh. Không suy từ một câu SQL trong JVM log rằng database đã thực thi hoặc commit thành công; hãy xác minh bằng outcome instrumentation và integration tests trên đúng stack.
+**Version limitations:** SQL logger categories, generated ID behavior, query flush rules, JDBC batch implementation, and transaction instrumentation depend on Hibernate/Spring/driver/DBMS versions. Deferred FK, sequence syntax, and isolation examples use PostgreSQL as context. Never infer from an SQL statement in JVM logs that the database executed or committed successfully; verify with outcome instrumentation and integration tests on the exact stack.
 
-## Kết luận
+## Conclusion
 
-**SQL được log là một dấu hiệu quan sát trong quá trình Hibernate làm việc với JDBC, không phải dấu mốc giao dịch hoàn tất.** `persist()` có thể chỉ đưa entity vào Persistence Context; `flush()` đồng bộ pending changes xuống database; JDBC có thể thực thi statement hoặc batch; nhưng **chỉ commit thành công mới xác nhận thay đổi trong transaction đã được chấp nhận**, và khả năng transaction khác nhìn thấy dữ liệu còn phụ thuộc isolation, cache và replication.
+**Logged SQL is an observational signal emitted while Hibernate interacts with JDBC, not a marker of transaction completion.** `persist()` may only register an entity in the Persistence Context; `flush()` synchronizes pending changes to the database; JDBC may execute statements or batches; yet **only a successful commit confirms that changes in the transaction were accepted**, and another transaction's ability to see that data also depends on isolation, caches, and replication.
 
-SQL có thể xuất hiện sớm vì `IDENTITY` hoặc auto-flush trước query, xuất hiện muộn trong flush-on-commit, hoặc xuất hiện nhiều lần do JDBC batching/rollback/retry. Một `INSERT` đã log vẫn có thể bị rollback; một `flush()` thành công vẫn có thể gặp lỗi deferred constraint khi commit; một commit timeout đôi khi để lại outcome chưa rõ.
+SQL can appear early because of `IDENTITY` or auto-flush before a query, late during flush-on-commit, or multiple times due to JDBC batching/rollbacks/retries. A logged `INSERT` can still roll back; a successful `flush()` can still hit a deferred constraint error at commit; a commit timeout can sometimes leave an unknown outcome.
 
-Khi chẩn đoán, hãy ghép **request/trace ID, flush events, JDBC execution metrics, transaction-manager commit/rollback outcomes và database state** thay vì chỉ đếm SQL lines. Và khi cần phát business event sau khi dữ liệu thật sự bền vững, đừng dùng `@PostPersist`/SQL log như commit callback: ưu tiên transaction-aware completion cho thông báo không critical, hoặc transactional outbox với idempotency cho luồng liên hệ thống cần độ tin cậy cao.
+When diagnosing, correlate **request/trace IDs, flush events, JDBC execution metrics, transaction-manager commit/rollback outcomes, and database state** instead of merely counting SQL lines. And when publishing business events after data is truly durable, never rely on `@PostPersist` or SQL logs as commit callbacks: prefer transaction-aware completion for non-critical notifications, or a transactional outbox with idempotency for cross-system flows requiring high reliability.

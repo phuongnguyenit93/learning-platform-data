@@ -1,31 +1,31 @@
-# Chiến lược chỉ đọc hoặc đọc ghi theo khả năng bảo đảm của bộ cung cấp
+# Read-Only or Read-Write Strategies Based on Provider Guarantees
 
-Trong Hibernate ORM, **second-level cache (L2 cache)** giúp tái sử dụng trạng thái entity và collection giữa nhiều `Session` hoặc `EntityManager`. Thay vì luôn đọc lại database, Hibernate có thể lấy dữ liệu từ cache region khi bản ghi đã được lưu và còn hợp lệ. Khả năng này đặc biệt hữu ích với dữ liệu ít thay đổi nhưng được truy cập thường xuyên, chẳng hạn danh mục quốc gia, loại thuế, cấu hình nghiệp vụ hoặc một số bảng tham chiếu.
+In Hibernate ORM, the **second-level cache (L2 cache)** enables reusing entity and collection state across multiple `Session` or `EntityManager` instances. Instead of always hitting the database, Hibernate can retrieve data from a cache region when a record is stored and still valid. This capability is especially useful for rarely changing yet frequently accessed data, such as country lists, tax categories, business configurations, or reference tables.
 
-Tuy nhiên, việc bật cache không chỉ là quyết định hiệu năng. Nếu một entity có thể thay đổi, hệ thống phải trả lời: **Khi transaction cập nhật hoặc xóa entity, các Session khác được phép thấy giá trị cũ trong bao lâu? Cache có thể biết transaction đã commit hay rollback không? Trong cụm nhiều node, dữ liệu trên mỗi node được đồng bộ bằng cơ chế nào?**
+However, enabling caching is not purely a performance decision. If an entity can change, the system must answer: **When a transaction updates or deletes an entity, how long may other Sessions see the old value? Does the cache know whether a transaction committed or rolled back? In a multi-node cluster, what mechanism synchronizes data across nodes?**
 
-Hibernate cung cấp những **cache concurrency strategies** thường gặp:
+Hibernate provides common **cache concurrency strategies**:
 
-- `READ_ONLY` — dành cho dữ liệu thực sự không thay đổi qua đường ORM.
-- `NONSTRICT_READ_WRITE` — chấp nhận cửa sổ dữ liệu cũ, thường dùng khi cập nhật hiếm.
-- `READ_WRITE` — phối hợp chặt chẽ hơn với ORM transaction bằng cơ chế khóa mềm/invalidation, nhưng không tương đương mọi mức cô lập database.
-- `TRANSACTIONAL` — dựa trên cache provider có khả năng tham gia vào ngữ nghĩa transaction cần thiết, thường liên quan tới JTA/transaction-aware cache.
+- `READ_ONLY` — for data that genuinely does not change through the ORM.
+- `NONSTRICT_READ_WRITE` — tolerates a stale data window, typically used when updates are rare.
+- `READ_WRITE` — coordinates more tightly with ORM transactions via soft locks/invalidation, though it is not equivalent to all database isolation levels.
+- `TRANSACTIONAL` — relies on a cache provider capable of participating in the required transaction semantics, usually involving JTA/transaction-aware caches.
 
-Tên strategy chỉ là **một phần hợp đồng**. Mức bảo đảm cuối cùng còn phụ thuộc Hibernate version, cache provider, cấu hình region, topology một node hay nhiều node, cách ghi dữ liệu, transaction manager và mức độ đồng bộ của cache cluster. Bài học này phân biệt các strategy, chỉ ra những gì chúng *có* và *không* hứa hẹn, và trình bày cách lựa chọn an toàn cho ứng dụng thật.
+The strategy name is only **part of the contract**. Final guarantees also depend on the Hibernate version, cache provider, region configuration, single-node vs. multi-node topology, write paths, transaction manager, and cache cluster synchronization level. This lesson distinguishes the strategies, points out what they *do* and *do not* promise, and shows how to choose safely for real applications.
 
-## 1. Trước hết phải phân biệt ba lớp cache
+## 1. First distinguish three cache layers
 
-Hibernate có nhiều cơ chế lưu lại dữ liệu, nhưng chúng không cùng phạm vi.
+Hibernate has multiple caching mechanisms, and they do not share the same scope.
 
-| Lớp | Phạm vi | Mục đích chính | Ai quản lý? |
+| Layer | Scope | Primary purpose | Who manages it? |
 |---|---|---|---|
-| First-level cache (L1) | Một `Session`/`EntityManager` | Identity map và managed entity state | Hibernate persistence context |
-| Second-level cache (L2) | Thường xuyên suốt `SessionFactory` và qua nhiều Session | Tái sử dụng entity/collection data | Hibernate phối hợp cache provider |
-| Query cache | Theo cache region/query metadata | Tái sử dụng kết quả của query phù hợp | Hibernate và provider |
+| First-level cache (L1) | One `Session`/`EntityManager` | Identity map and managed entity state | Hibernate persistence context |
+| Second-level cache (L2) | Usually across `SessionFactory` and multiple Sessions | Reusing entity/collection data | Hibernate coordinating with cache provider |
+| Query cache | By cache region/query metadata | Reusing results of eligible queries | Hibernate and provider |
 
-### L1 cache không phải tùy chọn L2
+### L1 cache is not an L2 option
 
-Giả sử trong cùng một persistence context:
+Suppose within the same persistence context:
 
 ```java
 Customer first = entityManager.find(Customer.class, 42L);
@@ -34,11 +34,11 @@ Customer again = entityManager.find(Customer.class, 42L);
 assert first == again;
 ```
 
-Thông thường, Hibernate trả về cùng một managed instance nhờ identity map. Điều này vẫn có thể xảy ra **ngay cả khi L2 cache tắt hoàn toàn**.
+Normally, Hibernate returns the same managed instance thanks to the identity map. This happens **even when L2 cache is completely disabled**.
 
-L1 cache còn gắn với dirty checking, flush, entity identity và lifecycle. Khi `clear()`, entity trở thành detached; khi đóng Session, persistence context kết thúc.
+The L1 cache is also tied to dirty checking, flushing, entity identity, and lifecycle. Calling `clear()` detaches entities; closing the Session ends the persistence context.
 
-### L2 cache chia sẻ được qua nhiều Session
+### L2 cache can be shared across Sessions
 
 ```text
 Session A -----\
@@ -50,60 +50,60 @@ Session C -----/                         |
                                      Database
 ```
 
-Nếu Country#VN được tải trong Session A và đưa vào L2 cache, Session B sau đó có thể tái sử dụng cache entry mà không cần SELECT database, **nếu region được cấu hình, entry còn hợp lệ và provider hỗ trợ access path đó**.
+If `Country#VN` is loaded in Session A and placed into the L2 cache, Session B can later reuse the cache entry without a database SELECT, **provided the region is configured, the entry is still valid, and the provider supports that access path**.
 
-L2 cache thường chứa biểu diễn trạng thái persistent được Hibernate quản lý, không phải một Java managed instance có thể dùng tự do giữa các Session. Khi materialize, mỗi Session có identity map và lifecycle riêng.
+The L2 cache usually stores a Hibernate-managed persistent state representation, not a Java managed instance that can be freely shared across Sessions. Upon materialization, each Session maintains its own identity map and lifecycle.
 
-### Query cache không thay thế entity cache
+### Query cache does not replace entity cache
 
-Query cache có thể ghi nhớ IDs, scalars hoặc biểu diễn kết quả phù hợp với Hibernate version và loại query. Một cache hit của query không nhất thiết có nghĩa việc tạo toàn bộ entity graph không cần truy cập database. Nếu kết quả chứa entity references nhưng entity state không có trong L2, Hibernate vẫn có thể cần tải các entities đó.
+The query cache can remember IDs, scalars, or result representations suitable for the Hibernate version and query type. A query cache hit does not necessarily mean constructing the entire entity graph requires no database access. If results contain entity references whose entity state is absent from L2, Hibernate may still need to load those entities.
 
-Vì vậy, khi hỏi “read-only hay read-write”, trước tiên phải xác định **đang nói đến concurrency strategy của L2 entity/collection region**, không phải `setReadOnly(true)` của một query hay read-only transaction.
+Therefore, when asking "read-only or read-write", first clarify that **you mean the concurrency strategy of an L2 entity/collection region**, not `setReadOnly(true)` on a query or a read-only transaction.
 
-## 2. Câu hỏi chính: cache hứa hẹn mức nhất quán nào?
+## 2. The core question: what consistency level does the cache promise?
 
-Một entry `Product#101` trong database có giá 100.000 đồng. Cache đang giữ cùng giá trị.
+An entry `Product#101` in the database has a price of 100,000 VND. The cache holds the same value.
 
-Transaction A đổi giá lên 120.000 đồng. Trong lúc A chưa commit, transaction B đọc Product#101. Sau đó A commit, transaction C đọc lại.
+Transaction A changes the price to 120,000 VND. Before A commits, transaction B reads `Product#101`. Later A commits, and transaction C reads again.
 
-Các câu hỏi cần trả lời:
+Questions that must be answered:
 
-1. B có được thấy giá chưa commit không?
-2. Sau commit, cache entry giá cũ được invalidated hoặc cập nhật lúc nào?
-3. Nếu A rollback, cache có khôi phục trạng thái trước giao dịch không?
-4. Nếu B và C chạy trên hai application nodes khác nhau, thông điệp invalidation đến node kia lúc nào?
-5. Nếu database được cập nhật bởi một ứng dụng ngoài Hibernate, cache biết chuyện đó bằng cách nào?
-6. Nếu network partition làm cache cluster chậm hoặc mất kết nối, dữ liệu có thể stale không?
+1. Can B see the uncommitted price?
+2. After commit, when is the old cached price invalidated or updated?
+3. If A rolls back, does the cache restore pre-transaction state?
+4. If B and C run on two different application nodes, when does the invalidation message reach the other node?
+5. If the database is updated by an application outside Hibernate, how does the cache know?
+6. If a network partition slows down or disconnects the cache cluster, can data go stale?
 
-Không thể trả lời bằng tên `READ_WRITE` một mình. Cần đọc **contract của Hibernate strategy và capabilities thật của cache provider**.
+These cannot be answered by the name `READ_WRITE` alone. You must check **Hibernate's strategy contract and the cache provider's actual capabilities**.
 
-### Các trục độc lập
+### Independent axes
 
-- **Tính nhất quán dữ liệu:** ứng dụng chấp nhận stale values trong thời gian nào?
-- **Transaction integration:** cache có biết commit/rollback hay chỉ nhận lời gọi put/remove?
-- **Cluster coherence:** cache region được replication/invalidation qua các nodes ra sao?
-- **Nguồn ghi:** mọi mutation có đi qua Hibernate hay còn JDBC, batch jobs, triggers, ETL?
-- **Versioning:** entity có `@Version` để hỗ trợ optimistic concurrency không?
-- **Expiration/eviction:** entry tồn tại bao lâu và bị đẩy khỏi cache bằng chính sách nào?
+- **Data consistency:** how long can the application tolerate stale values?
+- **Transaction integration:** is the cache aware of commit/rollback, or does it just receive put/remove calls?
+- **Cluster coherence:** how is the cache region replicated/invalidated across nodes?
+- **Write sources:** do all mutations go through Hibernate, or are there JDBC, batch jobs, triggers, ETL?
+- **Versioning:** does the entity have `@Version` for optimistic concurrency?
+- **Expiration/eviction:** how long do entries live and under what policy are they evicted?
 
-Một strategy phù hợp với dữ liệu chỉ đọc trên một node không tự trở thành an toàn cho giá bán biến động nhanh trong một cụm phân tán.
+A strategy safe for read-only data on a single node does not automatically become safe for fast-changing prices in a distributed cluster.
 
-## 3. Bốn chiến lược concurrency phổ biến
+## 3. Four common concurrency strategies
 
-| Strategy | Kiểu dữ liệu phù hợp | Khi ghi qua ORM | Mức kỳ vọng nhất quán | Điều kiện cần chú ý |
+| Strategy | Suitable data type | On ORM writes | Consistency expectation | Conditions to watch |
 |---|---|---|---|---|
-| `READ_ONLY` | Dữ liệu bất biến | Không hỗ trợ cập nhật bình thường vào entry đã cache | Rất dễ quản lý nếu dữ liệu thật sự bất biến | External DB writes vẫn có thể làm stale |
-| `NONSTRICT_READ_WRITE` | Thay đổi hiếm, có thể chịu stale ngắn | Chủ yếu vô hiệu hóa hoặc phối hợp cache theo cách ít nghiêm ngặt | Cho phép cửa sổ stale | Không dùng cho correctness nhạy cảm |
-| `READ_WRITE` | Entity mutable, cần phối hợp cache với Hibernate transaction | Dùng cơ chế bảo vệ/invalidation khi transaction cập nhật | Chặt chẽ hơn nonstrict, nhưng không phải serializable | Phụ thuộc provider, transaction và cluster semantics |
-| `TRANSACTIONAL` | Mutable data, môi trường có transaction-aware cache phù hợp | Cache tham gia transaction theo khả năng provider | Theo transaction guarantees đã cấu hình | Không phải provider nào cũng hỗ trợ |
+| `READ_ONLY` | Immutable data | Normal updates to cached entries unsupported | Very easy to manage if data is truly immutable | External DB writes can still cause staleness |
+| `NONSTRICT_READ_WRITE` | Rarely changes, tolerates brief staleness | Mostly invalidates or coordinates loosely | Allows a staleness window | Do not use for strict correctness |
+| `READ_WRITE` | Mutable entity needing cache coordination with Hibernate transactions | Uses protection/invalidation protocol on transaction updates | Stricter than nonstrict, not serializable | Depends on provider, transaction, and cluster semantics |
+| `TRANSACTIONAL` | Mutable data, environment with suitable transaction-aware cache | Cache participates in transaction per provider capability | Follows configured transaction guarantees | Not supported by every provider |
 
-Bảng mô tả ý định của các strategies, **không phải cam kết mọi provider sẽ đạt cùng độ nhất quán trong mọi topology**.
+This table states the intent of each strategy, **not a guarantee that every provider achieves identical consistency across all topologies**.
 
-Một số Hibernate versions và integrations hỗ trợ subset strategies. Khi cấu hình strategy không được provider hỗ trợ, ứng dụng có thể lỗi khi bootstrap, cảnh báo hoặc phải điều chỉnh region factory/transaction setup. Không mặc định mọi combination đều hợp lệ.
+Some Hibernate versions and integrations support a subset of strategies. Configuring an unsupported strategy may fail at bootstrap, log a warning, or require adjusting region factory/transaction setup. Never assume every combination is valid.
 
-## 4. READ_ONLY: lựa chọn mặc định tốt cho dữ liệu bất biến
+## 4. `READ_ONLY`: a solid default for immutable data
 
-Ví dụ hệ thống có danh sách quốc gia:
+Suppose a system has a country list:
 
 ```java
 import jakarta.persistence.Entity;
@@ -139,68 +139,68 @@ public class Country {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Cache(usage = READ_ONLY)` yêu cầu Hibernate dùng strategy chỉ đọc cho entity region.
-- `@Immutable` thể hiện với Hibernate rằng entity không cần dirty checking/update bình thường.
-- Không công khai setter giúp API domain hạn chế mutation.
-- Region name `reference.countries` cho phép cấu hình capacity, TTL hoặc monitoring độc lập.
+- `@Cache(usage = READ_ONLY)` tells Hibernate to use the read-only strategy for the entity region.
+- `@Immutable` signals to Hibernate that the entity does not need normal dirty checking/updates.
+- Not exposing setters keeps the domain API resistant to mutation.
+- Region name `reference.countries` allows independent configuration of capacity, TTL, or monitoring.
 
-### Khi nào READ_ONLY thực sự hợp lý?
+### When does `READ_ONLY` actually make sense?
 
-- Mã quốc gia hoặc mã trạng thái được phát hành như dữ liệu phiên bản.
-- Bảng tham chiếu gần như bất biến trong vòng đời ứng dụng.
-- Dữ liệu được cập nhật bằng deployment/migration có quy trình evict/warm cache rõ ràng.
-- Nếu có cập nhật ngoài ứng dụng, quy trình cập nhật biết phải invalidation cache.
+- Country codes or status codes released as versioned data.
+- Reference tables virtually immutable over the application's lifetime.
+- Data updated via deployments/migrations with clear cache evict/warm procedures.
+- If external updates occur, the update process knows to invalidate the cache.
 
-### Khi nào READ_ONLY không hợp lý?
+### When does `READ_ONLY` NOT make sense?
 
 - Product price, inventory count, account balance.
-- User profile có thể chỉnh sửa.
-- Feature flag thay đổi thường xuyên mà cần thấy tác động ngay.
-- Quyền truy cập hay chính sách bảo mật có thể bị thu hồi tức thời.
+- Editable user profiles.
+- Frequently toggled feature flags needing immediate visibility.
+- Access permissions or security policies that can be revoked immediately.
 
-**READ_ONLY không có nghĩa “Hibernate tự biến database thành read-only”.** Nó giới hạn cách cache region phối hợp với entity mutation qua ORM; nó không chặn administrator hoặc ứng dụng khác chạy SQL UPDATE trên bảng.
+**`READ_ONLY` does not mean "Hibernate turns the database table read-only".** It constrains how the cache region coordinates entity mutations through the ORM; it does not stop administrators or other applications from running SQL UPDATE on the table.
 
-## 5. Điều gì xảy ra nếu cập nhật entity nằm trong READ_ONLY region?
+## 5. What happens if an entity in a `READ_ONLY` region is updated?
 
-Xét:
+Consider:
 
 ```java
 Country country = entityManager.find(Country.class, "VN");
 
-// Giả sử code vẫn có cách thay đổi field:
-country.rename("Tên mới");
+// Suppose code still has a way to change a field:
+country.rename("New Name");
 
 entityManager.flush();
 ```
 
-Nếu entity cached READ_ONLY nhưng được phép ORM phát hiện update, đường cập nhật cache có thể bị strategy từ chối hoặc gây exception theo Hibernate/provider/version. Với `@Immutable`, Hibernate có thể bỏ qua dirty checking/update của entity như một cơ chế riêng. Vì vậy kết quả cụ thể tùy mapping và update path.
+If an entity is cached `READ_ONLY` and the ORM is allowed to detect updates, the cache update path may be rejected by the strategy or throw an exception depending on Hibernate/provider/version. With `@Immutable`, Hibernate may skip dirty checking/updating the entity as a separate mechanism. Thus, exact behavior depends on mapping and update path.
 
-Đừng dựa vào một trong các hành vi này để bảo vệ dữ liệu nghiệp vụ. Các lớp bảo vệ khác vẫn cần:
+Do not rely on either of these behaviors to protect business data. Other safeguards are still needed:
 
-- API không cho mutation tùy tiện.
-- Role database hạn chế quyền UPDATE/DELETE khi thích hợp.
-- Migration thay đổi tham chiếu có kế hoạch.
-- Eviction sau deployment.
-- Integration test chứng minh cách Hibernate và provider đang xử lý thay đổi.
+- APIs disallowing arbitrary mutations.
+- Database roles restricting UPDATE/DELETE privileges where appropriate.
+- Planned migrations for reference data changes.
+- Post-deployment eviction.
+- Integration tests proving how Hibernate and the provider handle changes.
 
-**READ_ONLY là lời hứa của ứng dụng rằng dữ liệu phù hợp để cache như bất biến; không phải một ràng buộc database tự động.**
+**`READ_ONLY` is an application promise that the data is suitable for caching as immutable; it is not an automatic database constraint.**
 
-## 6. `@Immutable` và READ_ONLY không phải cùng một annotation
+## 6. `@Immutable` and `READ_ONLY` are not the same annotation
 
-`@Immutable` và cache concurrency strategy có mục đích khác nhau:
+`@Immutable` and the cache concurrency strategy serve different purposes:
 
-| Cấu hình | Ảnh hưởng chính |
+| Configuration | Primary effect |
 |---|---|
-| `@Immutable` | Hibernate xem entity/mapping là bất biến trong quá trình quản lý state |
-| `@Cache(usage = READ_ONLY)` | Cách Hibernate L2 cache region quản lý dữ liệu đã cache |
-| Không có `@Cache` | Không nhất thiết entity được L2 cache, dù entity có `@Immutable` |
-| `@Cacheable` của JPA | Tham gia chính sách shared cache; không tự xác định mức concurrency strategy của Hibernate |
+| `@Immutable` | Hibernate treats the entity/mapping as immutable during state management |
+| `@Cache(usage = READ_ONLY)` | How Hibernate's L2 cache region manages cached data |
+| Without `@Cache` | Entity is not necessarily L2 cached, even if marked `@Immutable` |
+| JPA `@Cacheable` | Participates in shared cache policy; does not specify Hibernate's concurrency strategy |
 
-Một entity có thể immutable nhưng không dùng L2 cache. Một entity có `@Cache(READ_ONLY)` cần được thiết kế theo giả định dữ liệu không thay đổi, kể cả khi API Java vẫn có setter.
+An entity can be immutable without using L2 cache. An entity with `@Cache(READ_ONLY)` must be designed under the assumption that data does not change, even if the Java API happens to have setters.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 @Entity
@@ -218,28 +218,28 @@ public class Product {
 }
 ```
 
-Product có method đổi giá nên không phù hợp với lời hứa READ_ONLY, trừ khi đó chỉ là data snapshot/version không bao giờ được cập nhật in-place.
+`Product` has a price-changing method, making it incompatible with the `READ_ONLY` promise unless it is an immutable snapshot/version never updated in place.
 
-## 7. READ_ONLY có còn cần TTL hay eviction không?
+## 7. Does `READ_ONLY` still need TTL or eviction?
 
-Có. Ngay cả dữ liệu được coi là bất biến vẫn cần quản lý dung lượng cache.
+Yes. Even data considered immutable still requires cache capacity management.
 
-Các lý do entry rời cache:
+Reasons an entry leaves the cache:
 
-- Region đầy, provider áp dụng capacity eviction.
-- Entry hết TTL/TTI theo cấu hình provider.
-- Operator chủ động evict khi deployment.
-- Cache node khởi động lại, mất dữ liệu in-memory.
-- Version ứng dụng thay đổi serialization/mapping.
-- Cache cluster rebalances hoặc một node bị lỗi.
+- The region fills up and the provider applies capacity eviction.
+- The entry expires by TTL/TTI per provider configuration.
+- Operators explicitly evict during deployment.
+- Cache nodes restart, losing in-memory data.
+- Application versions change serialization/mapping.
+- Cache clusters rebalance or a node fails.
 
-Điều quan trọng: **TTL không thay thế tính đúng đắn của chiến lược cache**. Nếu external writer sửa country name giữa hai lần hết hạn TTL, client có thể thấy giá trị cũ cho tới khi entry hết hạn hoặc được evict.
+Crucially: **TTL does not replace the correctness of the cache strategy**. If an external writer edits a country name between TTL expirations, clients may see the old value until the entry expires or is evicted.
 
-Nếu dữ liệu phải đồng bộ ngay sau migration, đừng chỉ đặt TTL 24 giờ rồi hy vọng mọi node kịp cập nhật. Hãy có bước invalidation region hoặc làm mới cache được kiểm chứng.
+If data must sync immediately after a migration, do not just set a 24-hour TTL and hope every node updates in time. Establish a verified region invalidation or cache refresh step.
 
-## 8. READ_WRITE: dành cho entity có thay đổi qua ORM
+## 8. `READ_WRITE`: for entities updated through the ORM
 
-Ví dụ Product có giá mutable:
+Example `Product` with mutable price:
 
 ```java
 import jakarta.persistence.*;
@@ -295,80 +295,80 @@ public class Product {
 }
 ```
 
-Chú ý: ví dụ dùng assigned identifier để minh họa entity, không phải mẫu ID generation bắt buộc. Trong ứng dụng thật có thể dùng `@GeneratedValue` phù hợp database.
+Note: this example uses an assigned identifier for entity illustration, not as a mandatory ID generation pattern. Real applications can use `@GeneratedValue` suited to the database.
 
-### Tư tưởng READ_WRITE
+### Idea behind `READ_WRITE`
 
-Khi một transaction cập nhật entity cached, Hibernate phối hợp region strategy để không đơn giản ghi đè giá trị mới vào cache trước khi database commit. Trong các triển khai phổ biến, có cơ chế **soft lock**/marker để kiểm soát một entry đang được cập nhật, kết hợp invalidation hoặc cập nhật lại cache sau transaction.
+When a transaction updates a cached entity, Hibernate coordinates with the region strategy so it does not simply overwrite the cache with the new value before the database commits. Common implementations use a **soft lock**/marker to guard an entry being updated, combined with invalidation or cache re-population after the transaction completes.
 
-Điều này giúp tránh nhiều trường hợp cache trả dữ liệu chưa commit và phối hợp tốt hơn khi có concurrent writers.
+This prevents many cases where the cache would serve uncommitted data and coordinates better under concurrent writers.
 
-Nhưng nó không bảo đảm rằng:
+However, it does not guarantee that:
 
-- Mọi read từ mọi node đều tuyến tính hóa ngay tại commit.
-- Cache áp dụng cùng isolation level với database.
-- External SQL writers tự làm cache invalidation.
-- Mọi provider đều hỗ trợ cùng thuật toán và mức nhất quán.
+- All reads from all nodes linearize immediately at commit.
+- The cache enforces the same isolation level as the database.
+- External SQL writers trigger cache invalidation automatically.
+- Every provider supports the exact same algorithm and consistency level.
 
-## 9. READ_WRITE và soft lock: mô hình trực quan
+## 9. `READ_WRITE` and soft locks: intuitive model
 
-Giả sử Product#101 có giá 100.000 đồng.
+Suppose `Product#101` costs 100,000 VND.
 
 ```text
 T0: Database = 100000, L2 cache = 100000
 
-T1: Transaction A bắt đầu sửa Product#101
-    Hibernate/region strategy có thể đánh dấu entry đang bị update
+T1: Transaction A begins updating Product#101
+    Hibernate/region strategy may mark entry as being updated
 
-T2: Transaction B đọc Product#101
-    Entry đang bị bảo vệ: provider có thể bỏ qua cache
-    và tải DB hoặc áp dụng thuật toán riêng
+T2: Transaction B reads Product#101
+    Entry is protected: provider may bypass cache
+    and load from DB or apply its specific protocol
 
-T3: A flush UPDATE trong transaction
-    Database có thể chứa dữ liệu A chưa commit cho chính A,
-    transaction khác quan sát theo DB isolation
+T3: A flushes UPDATE within transaction
+    Database may hold A's uncommitted data for A itself;
+    other transactions observe per DB isolation
 
-T4: A commit
-    Hibernate/region strategy kết thúc update protocol,
-    invalidates hoặc cập nhật cache theo implementation
+T4: A commits
+    Hibernate/region strategy completes update protocol,
+    invalidates or updates cache per implementation
 
-T5: Transaction C đọc
-    L2 hit nếu entry hợp lệ; nếu miss sẽ load database
+T5: Transaction C reads
+    L2 hit if entry is valid; otherwise loads from database
 ```
 
-Đây là **mô hình khái niệm**, không phải trace SQL/cache API cố định của một provider. Chi tiết soft-lock timeout, token, invalidation và after-transaction completion phụ thuộc Hibernate strategy/provider.
+This is a **conceptual model**, not a fixed SQL/cache API trace of a specific provider. Details of soft-lock timeouts, tokens, invalidation, and after-transaction completion depend on the Hibernate strategy/provider.
 
-### Soft lock khác database row lock
+### Soft locks differ from database row locks
 
-Soft lock là cơ chế phối hợp cache entry. Database row lock do DBMS thực hiện. Không nên hiểu soft lock như một distributed database lock cung cấp serializability.
+A soft lock is a cache entry coordination mechanism. Database row locks are enforced by the DBMS. Do not mistake a soft lock for a distributed database lock providing serializability.
 
-Một cache read miss trong lúc soft lock cũng không chắc chắn chờ lock xong: tùy triển khai, nó có thể đọc DB và xử lý entry theo protocol riêng.
+A cache read miss during a soft lock is also not guaranteed to block waiting for the lock: depending on the implementation, it may read from the DB and handle the entry according to its protocol.
 
-## 10. READ_WRITE có đồng nghĩa strong consistency không?
+## 10. Does `READ_WRITE` mean strong consistency?
 
-Không nên dùng từ “strongly consistent” nếu chưa xác định chính xác ý nghĩa và cấu hình.
+Avoid calling it "strongly consistent" without defining exact semantics and configuration.
 
-READ_WRITE hướng tới cách quản lý cached mutable entities chặt chẽ hơn NONSTRICT_READ_WRITE, nhưng bảo đảm thực tế phụ thuộc:
+`READ_WRITE` aims for stricter management of cached mutable entities than `NONSTRICT_READ_WRITE`, but actual guarantees depend on:
 
-- Hibernate version và `RegionFactory`.
-- Atomicity hoặc compare-and-swap mà provider cung cấp.
-- Cách cluster phát thông báo invalidation/replication.
-- Transaction completion callbacks có đúng thứ tự không.
-- Node restart, network partition, clock skew hoặc failover.
-- Database isolation và `@Version`.
-- Mọi mutation có đi qua ORM/cache-aware path không.
+- Hibernate version and `RegionFactory`.
+- Atomicity or compare-and-swap primitives offered by the provider.
+- How the cluster broadcasts invalidation/replication messages.
+- Whether transaction completion callbacks execute in proper order.
+- Node restarts, network partitions, clock skew, or failovers.
+- Database isolation and `@Version`.
+- Whether all mutations go through ORM/cache-aware paths.
 
-Ngay cả khi tất cả application nodes dùng cùng distributed cache, lời hứa “đọc ngay sau commit ở mọi node chắc chắn thấy giá mới” phải được **chứng minh bởi provider documentation và integration tests**, không suy từ enum `READ_WRITE`.
+Even if all application nodes share the same distributed cache, a promise like "reads immediately after commit on any node always see the new price" must be **proven by provider documentation and integration tests**, not inferred from the `READ_WRITE` enum.
 
-### Vai trò của `@Version`
+### Role of `@Version`
 
-`@Version` giúp Hibernate áp dụng optimistic locking cho entity mutations. Một transaction update stale version có thể thất bại thay vì âm thầm ghi đè giá trị mới. Cache strategy cần phối hợp với version metadata và transaction outcome theo mapping.
+`@Version` lets Hibernate apply optimistic locking to entity mutations. A transaction updating a stale version can fail instead of silently overwriting a newer value. The cache strategy coordinates with version metadata and transaction outcomes per mapping.
 
-Tuy nhiên, `@Version` không thay thế cache invalidation khi database bị sửa trực tiếp bằng SQL. Một external writer có thể cập nhật cả version mà Hibernate vẫn không biết cache entry đang stale.
+However, `@Version` does not replace cache invalidation when the database is modified directly via SQL. An external writer can even increment the version while Hibernate remains unaware that the cache entry is stale.
 
-## 11. NONSTRICT_READ_WRITE: đổi nhất quán lấy hiệu năng/đơn giản
+## 11. `NONSTRICT_READ_WRITE`: trading consistency for performance/simplicity
 
-Một mapping ví dụ:
+Example mapping:
 
 ```java
 @Entity
@@ -394,43 +394,43 @@ public class ProductDescription {
 }
 ```
 
-Strategy `NONSTRICT_READ_WRITE` thường phù hợp khi dữ liệu **có thể thay đổi nhưng không thường xuyên**, và ứng dụng chấp nhận cửa sổ một số reads vẫn có thể nhìn thấy dữ liệu cũ.
+The `NONSTRICT_READ_WRITE` strategy typically fits when data **can change infrequently**, and the application tolerates a window where some reads still see stale data.
 
-Ví dụ:
+Examples:
 
-- Mô tả sản phẩm marketing cập nhật vài lần mỗi tháng.
-- Thông tin hiển thị công khai không dùng tính tiền.
-- Nội dung tham khảo mà độ trễ cập nhật ngắn không gây sai quyết định quan trọng.
+- Marketing product descriptions updated a few times a month.
+- Public display metadata not used for billing.
+- Reference content where brief update propagation lag causes no critical errors.
 
-Không nên dùng cho:
+Should NOT be used for:
 
-- Số dư tài khoản và dòng tiền.
-- Giới hạn tín dụng.
-- Inventory mà oversell không được chấp nhận.
-- Quyền truy cập cần thu hồi ngay.
-- Trạng thái giao dịch quyết định có được xử lý lần hai hay không.
+- Account balances and cash flows.
+- Credit limits.
+- Inventory where overselling is unacceptable.
+- Access permissions requiring immediate revocation.
+- Transaction status deciding whether an operation may run a second time.
 
-### Tại sao có stale window?
+### Why is there a stale window?
 
-Không có protocol bảo vệ mạnh như READ_WRITE trên mọi đường update. Invalidation có thể diễn ra vào thời điểm không hoàn toàn ngăn một concurrent reader/cache population nhìn thấy phiên bản cũ. Trong clustered cache, thông điệp còn có latency.
+There is no strong protection protocol like `READ_WRITE` across all update paths. Invalidation can occur at a point that does not completely stop concurrent readers/cache population from seeing the older version. In a clustered cache, messages also incur latency.
 
-Tốc độ và độ dài cửa sổ stale không có một hằng số chuẩn trong JPA hoặc Hibernate. Phải kiểm tra thuật toán của provider/version, TTL và topology.
+There is no standard constant in JPA or Hibernate specifying the speed or length of the stale window. Check the provider/version algorithm, TTL, and topology.
 
-## 12. NONSTRICT_READ_WRITE không phải READ_ONLY
+## 12. `NONSTRICT_READ_WRITE` is not `READ_ONLY`
 
-Dù hai strategy đều có thể nhanh với workload đọc nhiều, chúng mang ý nghĩa rất khác:
+Even though both strategies can be fast for read-heavy workloads, they carry very different meanings:
 
-- `READ_ONLY`: ứng dụng không nên thay đổi cached entity qua đường lifecycle bình thường.
-- `NONSTRICT_READ_WRITE`: ứng dụng **có thể sửa dữ liệu**, nhưng chấp nhận mức nhất quán cache lỏng hơn.
-- `READ_WRITE`: ứng dụng sửa dữ liệu và yêu cầu cache phối hợp chặt hơn với transaction.
+- `READ_ONLY`: the application should not mutate cached entities via normal lifecycle paths.
+- `NONSTRICT_READ_WRITE`: the application **can modify data**, accepting looser cache consistency.
+- `READ_WRITE`: the application modifies data and requires tighter cache coordination with transactions.
 
-Đừng chọn NONSTRICT chỉ vì tên nghe “ít khóa hơn” nếu tác động của một stale read có thể gây lỗi nghiệp vụ.
+Do not pick `NONSTRICT` simply because it sounds "less lock-heavy" if a stale read could cause a business defect.
 
-Một câu hỏi kiểm tra: *Nếu sau khi quản trị viên đổi giá sản phẩm, một người dùng khác nhìn thấy giá cũ trong thời gian ngắn, hệ thống có chịu được không?* Nếu không, NONSTRICT_READ_WRITE không phù hợp cho trường giá dùng tính tiền.
+A litmus test: *If an administrator changes a product price and another user briefly sees the old price, can the system tolerate it?* If not, `NONSTRICT_READ_WRITE` is unsuitable for pricing fields used in billing.
 
-## 13. TRANSACTIONAL: khi cache provider tham gia transaction
+## 13. `TRANSACTIONAL`: when the cache provider participates in transactions
 
-Ví dụ mapping:
+Example mapping:
 
 ```java
 @Entity
@@ -452,134 +452,134 @@ public class Contract {
 }
 ```
 
-`TRANSACTIONAL` hướng tới các môi trường cache provider có khả năng **transaction-aware** phù hợp, thường được triển khai cùng JTA hoặc một cơ chế tích hợp transaction được hỗ trợ.
+`TRANSACTIONAL` is aimed at environments whose cache provider offers proper **transaction-aware** capabilities, typically deployed alongside JTA or a supported transaction integration mechanism.
 
-Điểm cốt lõi: cache provider phải có khả năng phối hợp cache operations với transaction outcome theo hợp đồng mà Hibernate yêu cầu. Không thể chỉ đổi enum từ READ_WRITE sang TRANSACTIONAL rồi mặc định mọi cache backend trở thành transactional.
+Core requirement: the cache provider must be able to coordinate cache operations with transaction outcomes per Hibernate's contract. You cannot simply switch the enum from `READ_WRITE` to `TRANSACTIONAL` and assume any cache backend becomes transactional.
 
-### JTA và XA
+### JTA and XA
 
-Một số provider/topology dùng JTA và có thể tích hợp cache như transactional resource. Nhưng không nên phát biểu “mọi TRANSACTIONAL cache đều đòi XA hai pha” hoặc “mọi JTA setup đều bảo đảm XA trên DB và cache”. Độ mạnh của atomic commit, cách enlist resources và failure handling phụ thuộc provider, transaction manager và cấu hình.
+Some providers/topologies use JTA and can enlist the cache as a transactional resource. Yet you should not state "every `TRANSACTIONAL` cache requires two-phase XA" or "every JTA setup guarantees XA across DB and cache". The strength of atomic commits, resource enlistment, and failure handling depends on the provider, transaction manager, and configuration.
 
-Cần xác minh:
+Verify:
 
-1. Cache provider có hỗ trợ Hibernate `TRANSACTIONAL` strategy không?
-2. Transaction manager và region factory được hỗ trợ chính thức không?
-3. Cache operations có tham gia cùng transaction boundary không?
-4. Khi database commit thành công nhưng cache node lỗi, behavior được bảo đảm là gì?
-5. Trong multi-node cluster, read isolation và replication semantics cụ thể ra sao?
-6. Startup có fail fast khi không tương thích hay silently degrade?
+1. Does the cache provider support Hibernate's `TRANSACTIONAL` strategy?
+2. Are the transaction manager and region factory officially supported together?
+3. Do cache operations participate in the same transaction boundary?
+4. If the database commits successfully while the cache node fails, what behavior is guaranteed?
+5. In a multi-node cluster, what are the exact read isolation and replication semantics?
+6. Does startup fail fast on incompatibility, or silently degrade?
 
-Nếu không có tài liệu và kiểm thử chứng minh, **không quảng bá TRANSACTIONAL là bảo đảm ACID toàn hệ thống**.
+Without documentation and test proof, **do not advertise `TRANSACTIONAL` as a system-wide ACID guarantee**.
 
-## 14. Strategy không thay thế database transaction isolation
+## 14. Strategies do not replace database transaction isolation
 
-Database thường cung cấp các isolation levels như READ COMMITTED, REPEATABLE READ hoặc SERIALIZABLE, với chi tiết engine-specific. L2 cache là một hệ thống trạng thái bổ sung.
+Databases typically provide isolation levels such as `READ COMMITTED`, `REPEATABLE READ`, or `SERIALIZABLE`, with engine-specific details. The L2 cache is an auxiliary state layer.
 
-Ví dụ một transaction database ở READ COMMITTED có thể thực hiện hai SELECT và thấy dữ liệu thay đổi giữa chúng; còn một Hibernate Session có identity map và có thể trả lại cùng managed entity đã load trước đó.
+For instance, a database transaction at `READ COMMITTED` can execute two SELECTs and see changed data between them; meanwhile, a Hibernate Session has an identity map and can return the previously loaded managed entity.
 
 ```java
 Account account1 = em.find(Account.class, id);
 
-// Một transaction khác commit thay đổi trong DB.
+// Another transaction commits changes in the DB.
 
 Account account2 = em.find(Account.class, id);
 
-// Trong cùng persistence context, thường là cùng managed instance.
+// Within the same persistence context, typically the same managed instance.
 assert account1 == account2;
 ```
 
-Đó là hành vi identity map của Hibernate, không đồng nghĩa database isolation đã chuyển thành REPEATABLE READ hoặc SERIALIZABLE.
+That is Hibernate's identity map behavior; it does not mean database isolation turned into `REPEATABLE READ` or `SERIALIZABLE`.
 
-Ngược lại, cache hit giữa hai Session khác nhau không chứng minh các transaction của chúng có cùng snapshot database.
+Conversely, a cache hit across two separate Sessions does not prove their transactions share the same database snapshot.
 
-**Phải đánh giá L1 identity semantics, L2 concurrency strategy và DB isolation tách biệt.**
+**L1 identity semantics, L2 concurrency strategy, and DB isolation must be evaluated separately.**
 
-## 15. Một hình dung về đường đọc và ghi
+## 15. Visualizing the read and write paths
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng yêu cầu Entity#ID"] --> B{"Đã có trong L1?"}
-    B -->|Có| C["Trả managed instance"]
-    B -->|Không| D{"L2 region được bật và có entry hợp lệ?"}
-    D -->|Có| E["Hydrate entity state vào persistence context"]
-    D -->|Không| F["SELECT database"]
-    F --> G["Đưa state vào L1"]
-    G --> H{"Cho phép put vào L2?"}
-    H -->|Có| I["Cache region nhận entry"]
-    H -->|Không| J["Không populate L2"]
-    I --> K["Trả entity"]
+    A["Application requests Entity#ID"] --> B{"Already in L1?"}
+    B -->|Yes| C["Return managed instance"]
+    B -->|No| D{"L2 region enabled and valid entry exists?"}
+    D -->|Yes| E["Hydrate entity state into persistence context"]
+    D -->|No| F["SELECT from database"]
+    F --> G["Put state into L1"]
+    G --> H{"Allowed to put into L2?"}
+    H -->|Yes| I["Cache region receives entry"]
+    H -->|No| J["Do not populate L2"]
+    I --> K["Return entity"]
     J --> K
     E --> K
 ```
 
-Đường ghi có những bước khác nhau tùy READ_ONLY, NONSTRICT_READ_WRITE, READ_WRITE hay TRANSACTIONAL. Quan trọng nhất là cache entry không được coi như một bảng database thứ hai có thể cập nhật tự do mà bỏ qua transaction protocol.
+The write path takes different steps depending on `READ_ONLY`, `NONSTRICT_READ_WRITE`, `READ_WRITE`, or `TRANSACTIONAL`. Most importantly, cache entries must never be treated like a second database table that can be updated freely bypassing transaction protocols.
 
-## 16. Cache provider quyết định những khả năng nào?
+## 16. Which capabilities does the cache provider determine?
 
-Hibernate thường cung cấp integration thông qua `RegionFactory`, còn cache provider chịu trách nhiệm các tính năng lưu trữ và phân tán dữ liệu.
+Hibernate usually provides integration via `RegionFactory`, while the cache provider handles storage and distributed coordination.
 
-Những khả năng cần kiểm tra:
+Capabilities to check:
 
-| Khả năng provider | Tại sao quan trọng? |
+| Provider capability | Why does it matter? |
 |---|---|
-| Key/value storage và expiry | Lưu dữ liệu, quản lý TTL/capacity |
-| Concurrency primitives | Hỗ trợ soft-lock/atomic cache operations |
-| Cluster topology | Đảm bảo các node phối hợp entries |
-| Replication/invalidation semantics | Cửa sổ thấy stale data |
-| Transaction-aware operations | Điều kiện của TRANSACTIONAL |
-| Serialization/versioning | Đọc cached values giữa các nodes/version ứng dụng |
-| Eviction APIs | Dọn vùng cache khi deploy, bulk jobs hoặc external updates |
-| Monitoring/metrics | Biết cache hit/miss/put/eviction và latency |
-| Failure semantics | Điều gì xảy ra khi cache unavailable hoặc partitioned |
-| Hibernate integration version | Tương thích với APIs và region semantics |
+| Key/value storage and expiry | Stores data, manages TTL/capacity |
+| Concurrency primitives | Supports soft-lock/atomic cache operations |
+| Cluster topology | Keeps nodes coordinating entries |
+| Replication/invalidation semantics | Determines stale data window |
+| Transaction-aware operations | Prerequisite for `TRANSACTIONAL` |
+| Serialization/versioning | Reads cached values across nodes/app versions |
+| Eviction APIs | Clears cache regions on deploy, bulk jobs, or external updates |
+| Monitoring/metrics | Exposes cache hits/misses/puts/evictions and latency |
+| Failure semantics | Defines what happens when cache is unavailable or partitioned |
+| Hibernate integration version | Compatibility with APIs and region semantics |
 
-Không thể thay thế việc đọc tài liệu của **đúng phiên bản** bằng một ma trận chung. Một provider hỗ trợ `READ_WRITE` trong local cache không nhất thiết hỗ trợ cùng guarantee khi chuyển sang distributed cluster.
+A generic matrix cannot substitute for reading the **exact version** documentation. A provider supporting `READ_WRITE` in local cache mode does not automatically deliver the same guarantee in a distributed cluster.
 
-## 17. Phân biệt Ehcache, Infinispan, JCache và Hibernate
+## 17. Distinguishing Ehcache, Infinispan, JCache, and Hibernate
 
-Các tên công nghệ có thể nằm ở những lớp khác nhau:
+These technology names sit at different architectural layers:
 
-- **Hibernate ORM:** quản lý entity state, L2 cache access strategies và transaction callbacks.
-- **JCache (JSR-107):** một API cache chuẩn với abstraction cho cache provider.
-- **Ehcache:** một cache implementation; khả năng và integration phụ thuộc major version/configuration.
-- **Infinispan:** một hệ thống cache/data grid có những mode cluster và transaction khác nhau.
-- **Hibernate region factory/integration module:** cầu nối giữa Hibernate và cache implementation.
+- **Hibernate ORM:** manages entity state, L2 cache access strategies, and transaction callbacks.
+- **JCache (JSR-107):** a standard caching API offering an abstraction over cache providers.
+- **Ehcache:** a cache implementation; capabilities and integration depend on major version/configuration.
+- **Infinispan:** a cache/data grid system with various cluster and transaction modes.
+- **Hibernate region factory/integration module:** the bridge between Hibernate and a cache implementation.
 
-Sử dụng JCache API **không có nghĩa provider bất kỳ hỗ trợ mọi cache concurrency strategy với cùng semantics**. Provider có thể hỗ trợ local cache, distributed cache hoặc transactional modes theo cấu hình riêng.
+Using the JCache API **does not mean every provider supports all cache concurrency strategies with identical semantics**. Providers may support local caches, distributed caches, or transactional modes depending on their configuration.
 
-Tương tự, dùng Infinispan hoặc Ehcache không tự làm application immutable hay transactional. Cần đọc Hibernate integration documentation tương ứng.
+Likewise, adopting Infinispan or Ehcache does not automatically make an application immutable or transactional. Read the corresponding Hibernate integration documentation.
 
-## 18. Cấu hình L2 cache trong một ứng dụng Hibernate
+## 18. Configuring L2 cache in a Hibernate application
 
-Một cấu hình khái niệm cho Hibernate với JCache integration:
+Conceptual configuration for Hibernate with JCache integration:
 
 ```properties
 hibernate.cache.use_second_level_cache=true
 hibernate.cache.region.factory_class=org.hibernate.cache.jcache.internal.JCacheRegionFactory
 ```
 
-Trong Spring Boot có thể truyền thành:
+In Spring Boot this may be passed as:
 
 ```properties
 spring.jpa.properties.hibernate.cache.use_second_level_cache=true
 spring.jpa.properties.hibernate.cache.region.factory_class=org.hibernate.cache.jcache.internal.JCacheRegionFactory
 ```
 
-Đoạn này chỉ minh họa loại cấu hình. Muốn chạy được cần:
+This snippet only illustrates the style of configuration. To make it run, you need:
 
-- Module Hibernate JCache phù hợp chính xác Hibernate version.
-- JCache API và một provider implementation tương thích.
-- Region/cache configuration, capacity, expiry và provider-specific settings.
-- Kiểm tra package/region factory class còn đúng ở version sử dụng.
-- Xác định provider được chọn khi classpath có nhiều implementations.
+- The Hibernate JCache module matching your exact Hibernate version.
+- JCache API and a compatible provider implementation.
+- Region/cache config, capacity, expiry, and provider-specific settings.
+- Verification that the package/region factory class is valid in the version used.
+- Explicit provider selection if multiple implementations exist on the classpath.
 
-Không thêm cấu hình “đúng tên class” rồi mặc định cache đã hoạt động; cần đo cache hit/miss và quan sát SQL.
+Do not add configuration with the "right class name" and assume caching works; measure cache hits/misses and inspect SQL.
 
-### Hibernate 5, 6 và 7 có thể khác nhau
+### Hibernate 5, 6, and 7 can differ
 
-Coordinates, property defaults, Jakarta/Javax package compatibility, region factory availability và query cache internals có thể đổi giữa major versions. Đặc biệt, tên `JCache` không có nghĩa mọi phần API đều đổi namespace đồng loạt theo Jakarta Persistence. Hãy dùng dependency/plugin config đúng version của dự án thay vì sao chép một file properties cũ.
+Coordinates, property defaults, Jakarta/Javax package compatibility, region factory availability, and query cache internals can change across major versions. Notably, `JCache` does not mean every API namespace migrated in lockstep with Jakarta Persistence. Use dependency/plugin configs matching your project's version instead of copying old properties files.
 
-## 19. Annotation `@Cache` và shared-cache mode
+## 19. `@Cache` annotation and shared-cache mode
 
 Hibernate-specific annotation:
 
@@ -590,9 +590,9 @@ Hibernate-specific annotation:
 )
 ```
 
-lựa chọn strategy và region cho entity/collection mapping.
+selects the strategy and region for an entity/collection mapping.
 
-Jakarta Persistence có `@Cacheable`:
+Jakarta Persistence provides `@Cacheable`:
 
 ```java
 @Entity
@@ -603,11 +603,11 @@ public class Country {
 }
 ```
 
-Nó thể hiện ý định tham gia shared cache theo `SharedCacheMode` của persistence unit, nhưng **không chỉ định READ_ONLY hay READ_WRITE như annotation Hibernate**.
+It expresses intent to participate in the shared cache according to the persistence unit's `SharedCacheMode`, yet **does not specify `READ_ONLY` or `READ_WRITE` like Hibernate's annotation**.
 
-Các giá trị `SharedCacheMode` gồm `ALL`, `NONE`, `ENABLE_SELECTIVE`, `DISABLE_SELECTIVE` và `UNSPECIFIED`. Khi cần cache có chủ đích, `ENABLE_SELECTIVE` thường dễ kiểm soát hơn cache tất cả entities.
+`SharedCacheMode` values include `ALL`, `NONE`, `ENABLE_SELECTIVE`, `DISABLE_SELECTIVE`, and `UNSPECIFIED`. When caching intentionally, `ENABLE_SELECTIVE` is usually easier to control than caching all entities.
 
-Ví dụ trong `persistence.xml`:
+Example in `persistence.xml`:
 
 ```xml
 <persistence-unit name="appPU">
@@ -615,60 +615,60 @@ Ví dụ trong `persistence.xml`:
 </persistence-unit>
 ```
 
-Tùy Hibernate configuration, annotation `@Cache` và shared-cache mode có thể tương tác với policy bật/tắt L2. Không nên giả định một annotation đơn lẻ luôn đủ để tạo region trên mọi stack.
+Depending on Hibernate configuration, `@Cache` and shared-cache mode interact with L2 enablement policies. Do not assume a single annotation alone creates a region across every stack.
 
-## 20. Không cache tất cả entities chỉ vì có L2
+## 20. Do not cache all entities just because L2 exists
 
-Giả sử một hệ thống có:
+Suppose a system has:
 
-- `Country`: 250 rows, hầu như không đổi.
-- `ProductDescription`: 80.000 rows, cập nhật mỗi tuần.
-- `Product`: 5 triệu rows, giá thay đổi thường xuyên.
-- `InventoryBalance`: biến động liên tục.
-- `PaymentAttempt`: insert thường xuyên, trạng thái được cập nhật nhiều lần.
-- `UserAuthorization`: quyền có thể bị thu hồi tức thời.
+- `Country`: 250 rows, virtually static.
+- `ProductDescription`: 80,000 rows, updated weekly.
+- `Product`: 5 million rows, prices change frequently.
+- `InventoryBalance`: mutates continuously.
+- `PaymentAttempt`: inserted frequently, status updated multiple times.
+- `UserAuthorization`: permissions can be revoked immediately.
 
-L2 cache hiệu quả nhất khi có **data reuse** giữa các Sessions. Nếu mỗi record chỉ được đọc một lần, chi phí lưu, invalidation và eviction có thể cao hơn lợi ích.
+L2 cache shines when there is **data reuse** across Sessions. If each record is read once, storage, invalidation, and eviction costs can exceed benefits.
 
-Một bảng lớn với keyspace vô hạn có thể làm cache thrashing: entries bị đẩy ra ngay sau khi nạp. Cần xét:
+A large table with an unbounded keyspace can cause cache thrashing: entries get evicted shortly after being loaded. Evaluate:
 
 - Working set size.
 - Read/write ratio.
 - Reuse distance.
-- Cấu trúc index/query.
-- Chi phí một DB SELECT so với cache lookup/network call.
-- Entry size và serialization overhead.
+- Index/query structure.
+- Cost of a DB SELECT vs. cache lookup/network call.
+- Entry size and serialization overhead.
 - Staleness tolerance.
-- Số application nodes và cache topology.
+- Number of application nodes and cache topology.
 
-**“Bật L2 cho mọi entity để giảm DB load” không phải chiến lược hợp lý mặc định.**
+**"Enable L2 on every entity to lower DB load" is not a sensible default strategy.**
 
-## 21. Quyết định theo tính chất dữ liệu
+## 21. Choosing based on data characteristics
 
-| Loại dữ liệu | Strategy nên cân nhắc | Điều kiện / ngoại lệ |
+| Data type | Strategy to consider | Conditions / exceptions |
 |---|---|---|
-| Mã quốc gia bất biến | `READ_ONLY` | External migration cần eviction |
-| Danh mục loại thuế versioned không update in-place | `READ_ONLY` | Dùng row mới khi đổi định nghĩa |
-| Nội dung giới thiệu sản phẩm cập nhật hiếm | `NONSTRICT_READ_WRITE` | Chấp nhận stale một thời gian |
-| Product metadata mutable, đọc nhiều, ghi ít | `READ_WRITE` | Provider cluster semantics phù hợp |
-| Hợp đồng mutable với transaction-aware cache | `TRANSACTIONAL` nếu hỗ trợ | Kiểm chứng JTA/provider guarantees |
-| Số dư tài khoản | Thường không cache L2 | Correctness/concurrent writes nhạy cảm |
-| Số lượng hàng tồn kho | Thường hạn chế/không cache L2 | Tính nhất quán quan trọng hơn hit ratio |
-| Quyền truy cập thời gian thực | Cực kỳ thận trọng | Không dựa vào stale cached authorization |
-| Dữ liệu log append-only ít đọc lại | Thường không cache entity | Working set reuse thấp |
+| Immutable country codes | `READ_ONLY` | External migrations require eviction |
+| Versioned tax rate categories never updated in-place | `READ_ONLY` | Insert new rows when changing definitions |
+| Rarely updated product marketing descriptions | `NONSTRICT_READ_WRITE` | Brief staleness tolerated |
+| Mutable product metadata, read-heavy, write-light | `READ_WRITE` | Compatible provider cluster semantics |
+| Mutable contracts with transaction-aware cache | `TRANSACTIONAL` if supported | Verify JTA/provider guarantees |
+| Account balances | Usually do not L2 cache | Sensitive correctness/concurrent writes |
+| Inventory quantities | Usually avoid/do not L2 cache | Consistency matters more than hit ratio |
+| Real-time access permissions | Extreme caution | Never rely on stale cached authorization |
+| Rarely re-read append-only log data | Usually do not cache entities | Low working set reuse |
 
-Đây là định hướng, không phải luật cứng. Nếu một ứng dụng có authoritative external cache, read models bất biến hoặc cơ chế versioning đặc thù, lựa chọn có thể khác.
+These are guidelines, not rigid laws. If an application uses an authoritative external cache, immutable read models, or specialized versioning, choices may differ.
 
-## 22. READ_ONLY với dữ liệu thực sự phiên bản hóa
+## 22. `READ_ONLY` with truly versioned data
 
-Thay vì UPDATE cùng một row:
+Instead of updating the same row:
 
 ```text
 tax_rate id=7, value=0.08
    UPDATE value=0.10
 ```
 
-có thể tạo một bản version mới:
+you can create a new version record:
 
 ```text
 tax_rate_revision:
@@ -676,18 +676,18 @@ tax_rate_revision:
     id=7, revision=2, value=0.10
 ```
 
-Mỗi revision row là immutable, rất phù hợp READ_ONLY. Nhưng cần lưu ý:
+Each revision row is immutable, fitting `READ_ONLY` nicely. However, note:
 
-- Entity `TaxRateRevision` có thể READ_ONLY.
-- Bản ghi hoặc pointer “revision nào đang active” vẫn mutable và có thể cần cache strategy khác hoặc không cache.
-- Query tìm current revision cần được invalidated khi active pointer thay đổi.
-- Database uniqueness/validity constraints vẫn phải bảo vệ không có hai current revisions trái phép.
+- The `TaxRateRevision` entity can be `READ_ONLY`.
+- The record or pointer indicating "which revision is active" remains mutable and may need a different cache strategy or no caching.
+- Queries finding the current revision must be invalidated when the active pointer changes.
+- Database uniqueness/validity constraints must still prevent two invalid active revisions.
 
-**Bất biến hóa dữ liệu theo version** là một cách giảm độ phức tạp cache consistency thay vì cố làm READ_WRITE cache đối với mọi field.
+**Making data immutable by version** is a way to simplify cache consistency instead of forcing `READ_WRITE` caching onto every field.
 
-## 23. READ_WRITE và transaction rollback
+## 23. `READ_WRITE` and transaction rollback
 
-Giả sử Transaction A gọi:
+Suppose Transaction A calls:
 
 ```java
 Product p = entityManager.find(Product.class, 101L);
@@ -697,28 +697,28 @@ entityManager.flush();
 throw new RuntimeException("Rollback");
 ```
 
-Database transaction rollback, nên giá mới không được coi là commit thành công. Cache coordination của READ_WRITE phải xử lý transaction outcome: không đơn giản publish giá 120.000 thành dữ liệu authoritative trong L2 trước khi commit.
+The database transaction rolls back, so the new price must not be treated as committed. `READ_WRITE` cache coordination must handle transaction outcomes: it must not simply publish 120,000 as authoritative data in L2 before commit.
 
-Đây là lý do READ_WRITE cần protocol phức tạp hơn “cache.put() ngay khi setter chạy”.
+This is why `READ_WRITE` needs a more complex protocol than calling `cache.put()` as soon as a setter runs.
 
-Tuy nhiên, chi tiết khi transaction thất bại giữa database flush và cache completion, hoặc khi cluster node mất kết nối, phụ thuộc integration. Cần kiểm thử rollback/failure path của provider thực.
+Still, exact behavior if a transaction fails between database flush and cache completion, or when a cluster node drops out, depends on the integration. Test rollback/failure paths against your real provider.
 
-### Không cache trực tiếp managed Java object ngoài Hibernate
+### Do not cache managed Java objects directly outside Hibernate
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 Map<Long, Product> cache = new ConcurrentHashMap<>();
 cache.put(product.getId(), product);
 ```
 
-Đây không phải Hibernate L2 cache. Nó lưu Java object có thể còn managed hoặc detached mà không có các bảo đảm identity, version, lazy loading, invalidation hoặc transaction coordination của Hibernate. Với object mutable, nhiều threads còn có data races.
+This is not Hibernate L2 cache. It stores Java objects that may still be managed or detached without Hibernate's identity, versioning, lazy loading, invalidation, or transaction coordination guarantees. With mutable objects, concurrent threads also face data races.
 
-Nếu cần application cache riêng, thường nên cache immutable DTO/projection với contract invalidation rõ thay vì entity managed.
+If a custom application cache is needed, usually cache immutable DTOs/projections with an explicit invalidation contract rather than managed entities.
 
-## 24. Cập nhật từ ứng dụng khác: điểm mù quan trọng
+## 24. Updates from other applications: a major blind spot
 
-Giả sử backend A dùng Hibernate và cache Product#101 giá 100.000. Hệ thống ERP bên ngoài chạy:
+Suppose backend A uses Hibernate and caches `Product#101` at price 100,000. An external ERP runs:
 
 ```sql
 update products
@@ -727,24 +727,24 @@ set price = 120000.00,
 where id = 101;
 ```
 
-Database đã đổi, nhưng **Hibernate L2 cache không tự nhận được thông báo** chỉ vì một ứng dụng khác ghi SQL.
+The database changed, yet **Hibernate L2 cache does not receive automatic notification** simply because another app wrote SQL.
 
-READ_ONLY, NONSTRICT_READ_WRITE và READ_WRITE đều có thể giữ stale entry nếu việc ghi diễn ra ngoài cache-coordinated path. `TRANSACTIONAL` cũng không tự giải quyết external writers không tham gia cùng cache/transaction integration.
+`READ_ONLY`, `NONSTRICT_READ_WRITE`, and `READ_WRITE` can all keep stale entries if writes bypass cache-coordinated paths. `TRANSACTIONAL` also does not automatically handle external writers outside the shared cache/transaction integration.
 
-Biện pháp có thể chọn:
+Options include:
 
-- Bắt mọi ghi qua service được quản lý bởi Hibernate.
-- Gửi eviction/invalidation event sau external update.
-- Dùng outbox hoặc CDC để đồng bộ cache theo commit.
-- Đặt TTL ngắn nếu chấp nhận stale.
-- Không dùng L2 đối với bảng bị nhiều ứng dụng ngoài sửa.
-- Dùng database làm nguồn đọc quyết định cho những thông tin cần nhất quán tức thời.
+- Routing all writes through a Hibernate-managed service.
+- Emitting eviction/invalidation events after external updates.
+- Using an outbox or CDC to synchronize caches upon commit.
+- Setting a short TTL if staleness is acceptable.
+- Avoiding L2 on tables modified by multiple external apps.
+- Using the database as the authoritative read source for information needing immediate consistency.
 
-Nếu dùng CDC, phải xác định thứ tự events, retries, duplicate events và độ trễ propagation. “Có CDC” không tự đồng nghĩa strong consistency.
+If using CDC, account for event ordering, retries, duplicate events, and propagation lag. "Having CDC" does not automatically mean strong consistency.
 
-## 25. Bulk HQL/JPQL UPDATE và DELETE ảnh hưởng cache ra sao?
+## 25. How do bulk HQL/JPQL UPDATE and DELETE affect the cache?
 
-Ví dụ:
+Example:
 
 ```java
 int count = entityManager.createQuery("""
@@ -757,19 +757,19 @@ int count = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Bulk DML bỏ qua entity lifecycle từng instance và không tự cập nhật các managed Product objects. Hibernate có thông tin query spaces/entity mappings trong nhiều HQL/JPQL mutation paths để thực hiện cache cleanup/invalidation phù hợp. Nhưng **không giả định mọi cached object, collection và query result được đồng bộ chính xác như khi gọi setter từng entity**.
+Bulk DML bypasses the per-instance entity lifecycle and does not automatically update managed `Product` objects. Hibernate tracks query spaces/entity mappings in many HQL/JPQL mutation paths to perform appropriate cache cleanup/invalidation. Yet **do not assume all cached objects, collections, and query results sync as cleanly as when calling setters on individual entities**.
 
-Cần phân biệt:
+Distinguish:
 
-1. **L1:** vẫn có thể giữ Product stale; cần `refresh` hoặc `clear`/context riêng.
-2. **L2:** provider/Hibernate có thể invalidation các regions liên quan theo query spaces; phạm vi phụ thuộc strategy/version.
-3. **Query cache:** cached query results cũng có cơ chế freshness/invalidation liên quan tables.
-4. **Collection cache:** quan hệ có thể thay đổi do bulk/native SQL mà ORM không quan sát đầy đủ.
-5. **Native SQL / external SQL:** ít metadata hơn hoặc không tham gia ORM integration, cần synchronization/eviction chủ động.
+1. **L1:** can still hold stale `Product` instances; requires `refresh` or `clear`/a separate context.
+2. **L2:** provider/Hibernate may invalidate affected regions by query spaces; scope depends on strategy/version.
+3. **Query cache:** cached query results also undergo freshness/invalidation tied to tables.
+4. **Collection cache:** relationships may change via bulk/native SQL without the ORM fully observing them.
+5. **Native SQL / external SQL:** carries less metadata or sits outside ORM integration, requiring active synchronization/eviction.
 
-## 26. Native SQL và stored procedures là rủi ro cache riêng
+## 26. Native SQL and stored procedures pose distinct cache risks
 
-Ví dụ:
+Example:
 
 ```java
 entityManager.createNativeQuery("""
@@ -781,49 +781,49 @@ entityManager.createNativeQuery("""
     .executeUpdate();
 ```
 
-Hoặc:
+Or:
 
 ```java
 entityManager.createStoredProcedureQuery("reprice_products")
     .execute();
 ```
 
-Hibernate không thể suy luận mọi side effect từ nội dung một stored procedure; SQL native cũng có thể thiếu thông tin mapping/query spaces tùy đường API.
+Hibernate cannot infer all side effects from inside a stored procedure; native SQL can also lack mapping/query space metadata depending on the API call.
 
-Nếu stored procedure thay đổi cả `products`, `product_categories` và bảng audit, việc evict một Product đơn lẻ sẽ không đủ.
+If a stored procedure modifies `products`, `product_categories`, and an audit table, evicting a single `Product` is not enough.
 
-Các lựa chọn:
+Options:
 
-- Sau operation, evict toàn bộ entity/collection/query regions có liên quan.
-- Khai báo synchronized entity/query spaces khi API Hibernate version đó hỗ trợ.
-- Chạy procedure ở boundary riêng và tránh dùng managed entities stale.
-- Không cache bảng có write path mà ORM không thể quan sát.
-- Xây dựng event invalidation sau commit.
+- After the operation, evict all affected entity/collection/query regions.
+- Declare synchronized entity/query spaces where supported by that Hibernate version's API.
+- Run the procedure in an isolated boundary and avoid reusing stale managed entities.
+- Avoid caching tables with write paths unobservable by the ORM.
+- Build post-commit event invalidation.
 
-Không nhầm `entityManager.clear()` với L2 eviction: clear chỉ xử lý persistence context hiện tại.
+Do not confuse `entityManager.clear()` with L2 eviction: `clear` only affects the current persistence context.
 
-## 27. Eviction qua JPA Cache API
+## 27. Eviction via the JPA Cache API
 
-Jakarta Persistence cung cấp cache access từ `EntityManagerFactory`:
+Jakarta Persistence exposes cache access from `EntityManagerFactory`:
 
 ```java
 EntityManagerFactory emf = entityManager.getEntityManagerFactory();
 
-// Evict một entity instance cụ thể khỏi shared cache:
+// Evict one specific entity instance from shared cache:
 emf.getCache().evict(Product.class, 101L);
 
-// Evict mọi cache entries của một entity class:
+// Evict all cache entries for an entity class:
 emf.getCache().evict(Product.class);
 
-// Evict các entity data trong shared cache:
+// Evict entity data across the shared cache:
 emf.getCache().evictAll();
 ```
 
-Đây là ví dụ API portable để evict entity shared cache. Nó không hứa rằng mọi query cache region và collection region của Hibernate đều được xóa theo đúng phạm vi mà bạn mong muốn.
+This is a portable API example for evicting shared entity caches. It does not promise that all Hibernate query cache regions and collection regions are cleared to the exact scope you desire.
 
-Hibernate `SessionFactory.getCache()` có APIs Hibernate-specific cho entity, collection và query region eviction. Tên method cụ thể nên kiểm tra theo major version.
+Hibernate's `SessionFactory.getCache()` offers Hibernate-specific APIs for entity, collection, and query region eviction. Check exact method names for your major version.
 
-### Eviction không cập nhật object đã managed
+### Eviction does not update already-managed objects
 
 ```java
 Product cachedInSession = entityManager.find(Product.class, 101L);
@@ -833,13 +833,13 @@ emf.getCache().evict(Product.class, 101L);
 Product again = entityManager.find(Product.class, 101L);
 ```
 
-Trong cùng EntityManager, `again` thường vẫn là `cachedInSession` vì L1 identity map. Muốn thấy database state mới, dùng `refresh()` khi phù hợp hoặc tạo persistence context mới.
+In the same EntityManager, `again` is normally still `cachedInSession` due to the L1 identity map. To see fresh database state, call `refresh()` where appropriate or open a new persistence context.
 
-## 28. CacheMode và cache hints không phải concurrency strategy
+## 28. `CacheMode` and cache hints are not concurrency strategies
 
-Hibernate có `CacheMode` và APIs liên quan để kiểm soát việc đọc/ghi cache trong một Session hoặc query. Jakarta Persistence cũng có cache hints như `CacheRetrieveMode` và `CacheStoreMode`.
+Hibernate provides `CacheMode` and related APIs to control cache reads/writes within a Session or query. Jakarta Persistence also provides cache hints such as `CacheRetrieveMode` and `CacheStoreMode`.
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -854,26 +854,26 @@ Product product = entityManager.find(
 );
 ```
 
-Cách này yêu cầu bypass shared-cache retrieval theo JPA semantics. Tuy nhiên, **nếu entity đã managed trong L1**, `find` thường vẫn trả managed instance; bypass L2 không phải lệnh force refresh.
+This requests bypassing shared-cache retrieval per JPA semantics. However, **if the entity is already managed in L1**, `find` usually still returns the managed instance; bypassing L2 is not a force-refresh command.
 
-So sánh:
+Comparison:
 
-- `CacheConcurrencyStrategy.READ_WRITE`: protocol của region dành cho mutable cached entities.
-- `CacheRetrieveMode.BYPASS`: điều khiển đường lấy dữ liệu shared cache.
-- `CacheStoreMode.BYPASS`: điều khiển việc ghi cache theo semantics JPA.
-- Hibernate `CacheMode.IGNORE`/`GET`/`PUT`/`REFRESH`: điều khiển behavior cache trong phạm vi Hibernate-specific.
+- `CacheConcurrencyStrategy.READ_WRITE`: region protocol for mutable cached entities.
+- `CacheRetrieveMode.BYPASS`: controls reading from the shared cache.
+- `CacheStoreMode.BYPASS`: controls writing to the cache per JPA semantics.
+- Hibernate `CacheMode.IGNORE`/`GET`/`PUT`/`REFRESH`: controls Hibernate-specific cache behavior.
 
-Không dùng `CacheMode.IGNORE` như giải pháp thay thế cho thiết kế concurrency/invalidations sai.
+Do not use `CacheMode.IGNORE` as a band-aid for flawed concurrency/invalidation design.
 
-## 29. Query cache là một layer khác
+## 29. Query cache is a separate layer
 
-Để cache query results, Hibernate có thể dùng:
+To cache query results, Hibernate can use:
 
 ```properties
 hibernate.cache.use_query_cache=true
 ```
 
-Ví dụ Hibernate-specific API:
+Hibernate-specific API example:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
@@ -888,31 +888,31 @@ List<Product> products = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Query cache không tự suy ra từ `@Cache(READ_ONLY)` trên entity. Một entity có thể cache ở L2 nhưng query vẫn chạy database để biết tập IDs matching predicate. Ngược lại, query cache hit mà entity cache miss vẫn có thể dẫn đến SELECT.
+Query caching is not implied by `@Cache(READ_ONLY)` on an entity. An entity can be cached in L2 while a query still hits the database to determine the matching IDs. Conversely, a query cache hit combined with an entity cache miss can still produce SELECTs.
 
-### Freshness của query cache
+### Query cache freshness
 
-Hibernate có cơ chế theo dõi dữ liệu/query spaces đã thay đổi để quyết định cached result có còn hợp lệ hay không. Tên vùng timestamp/query cache, dữ liệu được lưu và invalidation internals có thể khác nhau qua Hibernate versions.
+Hibernate tracks modified data/query spaces to decide whether cached results remain valid. Timestamp/query cache region names, stored representations, and invalidation internals vary across Hibernate versions.
 
-Nếu cấu hình TTL cho vùng timestamp/update tracking không phù hợp so với query-result regions, có thể phát sinh kết quả stale. Vì vậy **không áp cùng chính sách TTL bất kỳ cho mọi region** mà không đọc tài liệu Hibernate/provider.
+If TTL on the timestamp/update-tracking region is misconfigured relative to query-result regions, stale results can occur. Therefore **do not apply arbitrary uniform TTL policies across all regions** without reading Hibernate/provider docs.
 
-## 30. READ_ONLY entity không đồng nghĩa query result luôn cố định
+## 30. `READ_ONLY` entities do not mean query results stay fixed
 
-Giả sử từng `Country` là bất biến, nhưng query tìm danh sách countries đang active:
+Suppose each `Country` is immutable, yet a query fetches active countries:
 
 ```java
 select c from Country c where c.active = true
 ```
 
-Nếu administrator thêm country mới, hoặc trạng thái active được quản lý ngoài Hibernate, tập kết quả query thay đổi dù những entities cũ là immutable.
+If an administrator inserts a new country, or active flags are toggled outside Hibernate, the query result set changes even though old entities were immutable.
 
-READ_ONLY entity region bảo vệ giả định **mỗi row cached không thay đổi**, không bảo đảm **membership của một query result set không thay đổi**.
+A `READ_ONLY` entity region protects the assumption that **each cached row does not mutate**, not that **membership of a query result set never changes**.
 
-Nếu query cache được bật, cần invalidation phù hợp khi insert/delete rows có thể ảnh hưởng tập kết quả. Nếu bảng có ngoại lệ external writers, cần design freshness riêng.
+If query caching is enabled, ensure proper invalidation when inserts/deletes can affect result sets. If the table has external writers, design freshness explicitly.
 
-## 31. Cache collection: thành viên thay đổi thì sao?
+## 31. Collection caching: what if members change?
 
-Entity parent có collection:
+Parent entity with a collection:
 
 ```java
 @Entity
@@ -927,29 +927,29 @@ public class Catalog {
 }
 ```
 
-Cache collection có thể lưu membership/identifiers và metadata theo mapping, không chỉ state của từng Product. Cần phân biệt:
+A collection cache can store membership/identifiers and metadata per mapping, not just each Product's state. Distinguish:
 
-- Product entity cache region.
-- Catalog entity cache region.
-- Catalog.products collection cache region.
+- `Product` entity cache region.
+- `Catalog` entity cache region.
+- `Catalog.products` collection cache region.
 
-Nếu một SQL trực tiếp thay đổi `products.catalog_id`, database association đã khác nhưng cached collection membership có thể stale. Evict Product entity region một mình có thể chưa đủ.
+If direct SQL modifies `products.catalog_id`, the database association changed while cached collection membership can go stale. Evicting only the `Product` entity region may not be enough.
 
-### Những câu hỏi cần hỏi trước khi cache collection
+### Questions to ask before caching a collection
 
-- Collection có thay đổi thường xuyên không?
-- Bao nhiêu phần tử? Có thể quá lớn không?
-- Có cần preserve ordering không?
-- Có many-to-many join table không?
-- Mọi thay đổi association có đi qua ORM không?
-- Bulk/native SQL/stored procedure có sửa membership không?
-- Strategy/cache provider có hỗ trợ đúng collection access semantics không?
+- Does the collection change frequently?
+- How many elements does it have? Could it grow huge?
+- Must ordering be preserved?
+- Is there a many-to-many join table?
+- Do all association changes pass through the ORM?
+- Do bulk/native SQL/stored procedures alter membership?
+- Do the strategy and cache provider properly support collection access semantics?
 
-Trong nhiều trường hợp, tối ưu query/fetch plan phù hợp hơn cache một collection cực lớn.
+In many cases, optimizing the query/fetch plan is better than caching a massive collection.
 
-## 32. Tính nhất quán khi có nhiều application nodes
+## 32. Consistency across multiple application nodes
 
-Xét hai ứng dụng:
+Consider two application instances:
 
 ```text
                  +-------------------+
@@ -965,49 +965,49 @@ Xét hai ứng dụng:
                      Database
 ```
 
-Nếu Node A cập nhật Product#101, Node B có thể cần nhận invalidation/replication. Một provider có thể chạy:
+If Node A updates `Product#101`, Node B may need invalidation/replication. Providers can run in modes such as:
 
-- **Local-only cache:** mỗi node có bộ nhớ riêng, không có coordination tự động.
-- **Distributed/partitioned cache:** keys nằm trên một tập nodes, có ownership/rebalancing.
-- **Replicated cache:** nhiều nodes giữ copies.
-- **Invalidation mode:** một node ghi làm nodes khác invalidates entries.
+- **Local-only cache:** each node has isolated memory with no automatic coordination.
+- **Distributed/partitioned cache:** keys live across a set of nodes with ownership/rebalancing.
+- **Replicated cache:** multiple nodes keep copies.
+- **Invalidation mode:** a write on one node invalidates entries on other nodes.
 
-Tên mode và guarantee phụ thuộc provider. READ_WRITE trong local-only cache **không thể tự bảo đảm các node khác biết update** nếu không có kênh invalidation.
+Mode names and guarantees depend on the provider. `READ_WRITE` in a local-only cache **cannot tell other nodes about updates** without an invalidation channel.
 
-### Cluster delay là một phần của SLA
+### Cluster lag is part of the SLA
 
-Nếu nghiệp vụ chấp nhận stale 1–5 giây, một số asynchronous invalidation topology có thể phù hợp. Nếu không chấp nhận stale ngay sau commit, cần provider mode, transaction integration và test chứng minh điều đó hoặc tránh caching dữ liệu ấy.
+If the business tolerates 1–5 seconds of staleness, some asynchronous invalidation topologies may work. If staleness right after commit is unacceptable, you need a provider mode, transaction integration, and tests proving that guarantee—or avoid caching that data.
 
-Không dùng TTL như cơ chế duy nhất để giải quyết invalidation giữa nodes nếu dữ liệu nhạy cảm với độ trễ.
+Do not rely solely on TTL to solve cross-node invalidation if data is latency-sensitive.
 
-## 33. Network partition và cache failure
+## 33. Network partitions and cache failures
 
-Ngay cả trong cluster được cấu hình tốt, có các tình huống:
+Even in well-configured clusters, situations arise:
 
-- Một node không liên lạc với cụm cache.
-- Network latency tăng mạnh.
-- Cluster đang rebalance.
-- Một node restart sau khi commit chưa nhận đủ messages.
-- Provider timeout hoặc trả errors.
-- Cache service unavailable.
+- A node loses contact with the cache cluster.
+- Network latency spikes.
+- The cluster is rebalancing.
+- A node restarts after a commit before receiving all messages.
+- The provider times out or throws errors.
+- The cache service is unavailable.
 
-Các hệ thống có thể chọn ưu tiên availability hoặc consistency khác nhau khi network partition xảy ra. Hibernate concurrency strategy không tự định nghĩa chính sách này cho mọi cache provider.
+Systems differ in favoring availability vs. consistency during network partitions. Hibernate's concurrency strategy does not dictate this policy for every cache provider.
 
-Vì vậy, cần:
+Therefore, you should:
 
-1. Hiểu failure behavior từ provider docs.
-2. Test failover và partition nơi có thể.
-3. Xác định có fallback đọc database hay fail closed.
-4. Xem dữ liệu nào không được dùng khi cache nghi stale.
-5. Thiết lập health checks, metrics, alerting và circuit-breaker thích hợp.
+1. Read failure behaviors from provider documentation.
+2. Test failover and partitions where feasible.
+3. Decide whether to fall back to DB reads or fail closed.
+4. Identify data that must never be served when the cache is suspected stale.
+5. Set up health checks, metrics, alerting, and circuit breakers appropriately.
 
-Với thông tin tài chính/authorization, **thà từ chối thao tác hoặc đọc nguồn authoritative hơn là dùng stale value mà hệ thống không thể chấp nhận**.
+For financial or authorization data, **it is better to reject an operation or read the authoritative source than to serve an unacceptable stale value**.
 
-## 34. TTL, TTI và capacity không phải transaction protocol
+## 34. TTL, TTI, and capacity are not transaction protocols
 
-TTL (time-to-live) định nghĩa thời gian entry tồn tại từ mốc được provider quy định. TTI (time-to-idle) dựa trên thời gian không được truy cập, nếu provider hỗ trợ.
+TTL (time-to-live) defines how long an entry lives from a provider-defined point. TTI (time-to-idle) is based on time without access, if supported by the provider.
 
-Ví dụ region mô tả chính sách:
+Conceptual region policy example:
 
 ```text
 reference.countries:
@@ -1019,105 +1019,105 @@ catalog.products:
     timeToLive: 5 minutes
 ```
 
-Đây là ví dụ cấu hình **khái niệm**, không phải YAML hợp lệ cho mọi provider.
+This is a **conceptual** configuration example, not valid YAML for every provider.
 
-TTL giúp hạn chế thời gian stale do external writes trong một số tình huống và quản lý dung lượng. Nhưng:
+TTL bounds staleness caused by external writes in some cases and helps manage capacity. However:
 
-- TTL 5 phút không có nghĩa chắc chắn mọi reader thấy update trong 5 phút nếu query cache hoặc L1 giữ state khác.
-- TTL rất ngắn có thể làm cache hit ratio thấp.
-- Entry có thể bị evict sớm hơn TTL do memory pressure.
-- TTI có thể làm hot stale key ở lại lâu nếu không có invalidation.
-- Region timestamps/query metadata có thể cần policy khác entity regions.
+- A 5-minute TTL does not guarantee every reader sees updates within 5 minutes if query caches or L1 retain older state.
+- Very short TTLs can collapse cache hit ratios.
+- Entries can be evicted earlier than TTL due to memory pressure.
+- TTI can keep hot stale keys alive indefinitely without invalidation.
+- Timestamp/query metadata regions may need different policies than entity regions.
 
-Do đó, phải thiết kế **invalidation correctness** trước rồi mới tinh chỉnh TTL cho hiệu năng.
+Hence, design **invalidation correctness** first, then tune TTL for performance.
 
-## 35. Cache stampede và hot keys
+## 35. Cache stampede and hot keys
 
-Khi một key phổ biến hết hạn, hàng nghìn requests có thể cùng truy vấn database để nạp lại. Đây là **cache stampede** hoặc thundering herd.
+When a popular key expires, thousands of requests can query the database simultaneously to reload it. This is a **cache stampede** or thundering herd.
 
-Ví dụ Product#101 được xem 20.000 lần/phút. TTL hết hạn đồng loạt ở nhiều nodes có thể tạo đỉnh traffic.
+For instance, `Product#101` is viewed 20,000 times/minute. Simultaneous TTL expiration across nodes can trigger a traffic spike.
 
-Các lựa chọn:
+Options:
 
-- Provider có request coalescing/single-flight nếu được hỗ trợ.
-- Thêm jitter cho expiry trong các cache có thể cấu hình, tránh đồng bộ hết hạn.
-- Warm-up theo workload.
-- Dùng capacity sizing phù hợp.
-- Giữ fetch/query paths hiệu quả ngay cả khi cache miss.
-- Hạn chế cache những keys có chi phí invalidate cao hơn lợi ích.
+- Request coalescing/single-flight in the provider if supported.
+- Adding expiry jitter in configurable caches to avoid synchronized expiration.
+- Workload-aware warm-up.
+- Proper capacity sizing.
+- Keeping fetch/query paths efficient even on a cache miss.
+- Limiting caching on keys whose invalidation cost exceeds benefits.
 
-Không phải mọi cache backend có khả năng lock một key trong lúc load. “READ_WRITE” không tự bảo đảm chống stampede cho mọi application query.
+Not every cache backend supports locking a key while loading. `READ_WRITE` does not automatically prevent stampedes across all application queries.
 
-## 36. Multi-tenancy và cache key isolation
+## 36. Multi-tenancy and cache key isolation
 
-Một hệ thống multi-tenant có thể có Product#101 ở tenant A và Product#101 ở tenant B. Nếu cache key chỉ dùng numeric ID, dữ liệu của hai tenants có nguy cơ va chạm.
+A multi-tenant system may have `Product#101` in tenant A and `Product#101` in tenant B. If cache keys used only the numeric ID, the two tenants' data could collide.
 
-Hibernate hỗ trợ multi-tenancy qua các cơ chế và cache key management phù hợp, nhưng cấu hình thực tế cần được kiểm chứng. Không tự tạo cache phụ bên ngoài với key `productId` nếu dữ liệu còn phụ thuộc tenant.
+Hibernate supports multi-tenancy via appropriate mechanisms and cache key management, yet real configurations must be verified. Do not build auxiliary external caches keyed solely by `productId` if data depends on tenant.
 
-Ví dụ key đúng về mặt khái niệm:
+Conceptually proper key:
 
 ```text
 (tenantId, entityType, entityId)
 ```
 
-Ngoài tenant, đôi khi dữ liệu còn phụ thuộc role, locale, currency hoặc authorization scope. Không đưa dữ liệu user-specific vào shared entity/query cache nếu cache key và authorization boundary không phản ánh đầy đủ phạm vi đó.
+Besides tenant, data sometimes depends on role, locale, currency, or authorization scope. Do not put user-specific data in shared entity/query caches unless cache keys and authorization boundaries fully reflect that scope.
 
-### Cache là một ranh giới bảo mật
+### Cache is a security boundary
 
-Sai cache isolation có thể rò rỉ thông tin giữa tenants. Đây là vấn đề correctness/security chứ không chỉ performance. Test phải bao gồm việc hai tenants có cùng entity IDs và dùng chung cache cluster.
+Improper cache isolation can leak information across tenants. This is a correctness/security issue, not just performance. Tests must cover two tenants sharing identical entity IDs over the same cache cluster.
 
-## 37. Cache serialization và rolling deployment
+## 37. Cache serialization and rolling deployments
 
-Nếu cluster gồm Node A chạy phiên bản ứng dụng cũ và Node B chạy phiên bản mới, cached value có thể mang schema/serialization format cũ.
+If a cluster has Node A running an old app version and Node B running a new app version, cached values may carry an old schema/serialization format.
 
-Rủi ro:
+Risks:
 
-- Entity mapping thêm/bỏ field.
-- Đổi type enum hoặc converter.
-- Đổi cache key format.
-- Đổi Java serialization format.
-- Đổi Hibernate/provider major version.
-- Dùng chung region name giữa hai loại dữ liệu không tương thích.
+- Entity mappings add or remove fields.
+- Enum types or converters change.
+- Cache key formats change.
+- Java serialization formats change.
+- Hibernate/provider major versions change.
+- Two incompatible data shapes share the same region name.
 
-Các cách giảm rủi ro:
+Mitigations:
 
-- Phiên bản hóa cache regions hoặc cache namespace khi cần.
-- Có chiến lược evict/warm-up lúc deployment.
-- Không giả định cached representations portable giữa Hibernate versions.
-- Test rolling deployment nếu hệ thống zero-downtime.
-- Tránh lưu managed entity object trực tiếp trong cache tự chế.
+- Version cache regions or cache namespaces when needed.
+- Plan eviction/warm-up during deployment.
+- Never assume cached representations are portable across Hibernate versions.
+- Test rolling deployments if zero-downtime is required.
+- Avoid storing managed entity objects directly in custom caches.
 
-Một L2 cache hit sai schema có thể tệ hơn cache miss. Khi nghi không tương thích, evict đúng region an toàn hơn tiếp tục tái sử dụng dữ liệu cũ.
+An L2 cache hit with the wrong schema can be worse than a cache miss. When incompatibility is suspected, evicting the affected region is safer than continuing to reuse old data.
 
-## 38. Audit và dữ liệu nhạy cảm
+## 38. Auditing and sensitive data
 
-Cache có thể giữ bản sao của dữ liệu quan trọng trong RAM/disk/network. Trước khi bật L2 cho entity, đánh giá:
+Caches may keep copies of sensitive data in RAM, on disk, or over the network. Before enabling L2 on an entity, assess:
 
-- Có thông tin cá nhân nhạy cảm không?
-- Có yêu cầu xóa dữ liệu theo chính sách retention/erasure không?
-- Cache backend có ghi dữ liệu xuống disk không?
-- Có encryption at rest/in transit hoặc access control phù hợp không?
-- Log/metrics có làm lộ keys/values không?
-- Khi xóa record, mọi vùng cache liên quan có được evict không?
-- Query cache hoặc các application caches khác có còn sao lưu kết quả không?
+- Does it contain sensitive personal data?
+- Are there retention/erasure deletion requirements?
+- Does the cache backend spill data to disk?
+- Is there appropriate encryption at rest/in transit and access control?
+- Do logs/metrics expose keys or values?
+- When a record is deleted, are all related cache regions evicted?
+- Do query caches or other application caches still hold copies of results?
 
-READ_ONLY/READ_WRITE là concurrency strategies, **không phải security classifications**. Chọn cache provider và deployment topology cần tuân thủ chính sách dữ liệu của hệ thống.
+`READ_ONLY`/`READ_WRITE` are concurrency strategies, **not security classifications**. Choose cache providers and deployment topologies to comply with your system's data policies.
 
-## 39. Quan sát cache bằng Hibernate statistics
+## 39. Observing cache behavior with Hibernate statistics
 
-Bật thống kê trong môi trường test:
+Enable statistics in test environments:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Hoặc với Spring Boot:
+Or with Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Ví dụ đọc counters từ `SessionFactory`:
+Reading counters from `SessionFactory`:
 
 ```java
 SessionFactory sessionFactory =
@@ -1142,21 +1142,21 @@ import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
 ```
 
-Tên APIs và cách thu thập region-level statistics có thể đổi theo Hibernate major version. Counters là tín hiệu quan trọng nhưng không đủ:
+API names and region-level statistics collection may change across Hibernate major versions. Counters are important signals, yet insufficient on their own:
 
-- Hit rate cao không chứng minh dữ liệu tươi.
-- Miss rate cao có thể do working set quá lớn, TTL quá ngắn hoặc không có reuse.
-- Cần đo DB queries, cache lookup latency, heap/network traffic, evictions và transaction throughput.
-- Statistics có overhead và không nên bật toàn bộ trong production nếu chưa đánh giá.
+- High hit rates do not prove data freshness.
+- High miss rates may indicate an oversized working set, overly short TTL, or lack of reuse.
+- Measure DB queries, cache lookup latency, heap/network traffic, evictions, and transaction throughput.
+- Statistics add overhead and should not be enabled wholesale in production without evaluation.
 
-## 40. Kiểm thử READ_ONLY bằng hai EntityManager
+## 40. Testing `READ_ONLY` with two EntityManagers
 
-Một integration test ý tưởng:
+An illustrative integration test:
 
 ```java
 @Test
 void immutableCountryCanBeReusedAcrossSessions() {
-    // Fixture phải có Country("VN", "Việt Nam").
+    // Fixture must contain Country("VN", "Vietnam").
     EntityManager first = emf.createEntityManager();
     try {
         Country country = first.find(Country.class, "VN");
@@ -1168,86 +1168,86 @@ void immutableCountryCanBeReusedAcrossSessions() {
     EntityManager second = emf.createEntityManager();
     try {
         Country again = second.find(Country.class, "VN");
-        assertEquals("Việt Nam", again.getName());
+        assertEquals("Vietnam", again.getName());
     } finally {
         second.close();
     }
 
-    // Quan sát L2 cache hit và SQL count bằng instrumentation.
+    // Observe L2 cache hits and SQL count via instrumentation.
 }
 ```
 
-Không chỉ assert getter vì query vẫn có thể chạy database. Để chứng minh cache hoạt động, cần:
+Do not just assert getters, because the query could still be hitting the database. To prove caching works, ensure:
 
-- L2 region thực sự được bật.
-- Session/EntityManager độc lập.
-- Statistics hoặc SQL capture.
-- Provider configuration được load đúng.
-- Test không có L1 reuse vô tình.
+- The L2 region is genuinely enabled.
+- Sessions/EntityManagers are independent.
+- Statistics or SQL capture is active.
+- Provider configuration loaded properly.
+- The test has no accidental L1 reuse.
 
-Nếu cần kiểm thử READ_ONLY mutation, chạy một test riêng có transaction, mapping và provider thật; không giả định một exception class chính xác cho mọi version.
+To test `READ_ONLY` mutation behavior, run a dedicated test with real transactions, mappings, and provider; do not assume one exact exception class across all versions.
 
-## 41. Kiểm thử READ_WRITE update/commit và rollback
+## 41. Testing `READ_WRITE` update/commit and rollback
 
-Thiết kế test:
+Test design:
 
-1. Mở Session A, đọc Product#101 để populate L2.
-2. Đóng A.
-3. Mở Session B trong transaction, đổi giá và commit.
-4. Mở Session C, đọc lại Product#101.
-5. So sánh giá đọc được với database committed state và quan sát cache stats.
-6. Lặp lại với B rollback sau flush; bảo đảm C không thấy giá chưa commit.
+1. Open Session A, read `Product#101` to populate L2.
+2. Close A.
+3. Open Session B in a transaction, update price, and commit.
+4. Open Session C, read `Product#101` again.
+5. Compare the read price against the committed DB state and inspect cache stats.
+6. Repeat with B rolling back after flush; ensure C does not see the uncommitted price.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
-// 1. Cache warm-up ở một transaction riêng.
+// 1. Cache warm-up in a separate transaction.
 readProduct(101L);
 
-// 2. Update qua Hibernate lifecycle và commit.
+// 2. Update through Hibernate lifecycle and commit.
 transactionTemplate.executeWithoutResult(status -> {
     Product p = entityManager.find(Product.class, 101L);
     p.reprice(new BigDecimal("120000.00"));
 });
 
-// 3. Dùng persistence context mới để tránh L1 stale.
+// 3. Use a new persistence context to avoid stale L1.
 BigDecimal current = readProductPriceInNewTransaction(101L);
 
 assertEquals(0, new BigDecimal("120000.00").compareTo(current));
 ```
 
-Các helper trong ví dụ là placeholders của test infrastructure. Không dùng cùng EntityManager suốt mọi bước rồi kết luận đã test L2 concurrency.
+Helper methods here are test-infrastructure placeholders. Never reuse the same `EntityManager` across all steps and claim you tested L2 concurrency.
 
-### Test rollback
+### Rollback test
 
-Trong transaction B: cập nhật Product, flush, đánh dấu rollback-only. Sau transaction, Session C đọc Product ở context mới. Trạng thái từ transaction rollback không được coi là giá trị committed.
+In transaction B: update `Product`, flush, mark rollback-only. After the transaction, Session C reads `Product` in a fresh context. State from the rolled-back transaction must never appear as committed.
 
-### Test concurrent writers
+### Concurrent writers test
 
-Dùng `@Version` và hai transactions để tạo conflict. Kết quả optimistic locking phải phù hợp DB/ORM semantics; kiểm tra cache sau conflict không chứa giá trị do transaction thất bại ghi.
+Use `@Version` and two transactions to create a conflict. Optimistic locking outcomes must follow DB/ORM semantics; verify the cache after conflict does not hold values written by the failed transaction.
 
-## 42. Kiểm thử đúng cache provider và topology
+## 42. Testing the real cache provider and topology
 
-Một test chạy với in-memory provider trên một JVM không thể chứng minh cluster consistency cho Infinispan distributed hoặc Ehcache clustered deployment.
+A test running an in-memory provider in one JVM cannot prove cluster consistency for a distributed Infinispan or clustered Ehcache deployment.
 
-Test nên phù hợp môi trường thực:
+Tests should mirror the real environment:
 
-- Cùng major versions Hibernate, cache provider và JDBC driver.
-- Cùng region/access strategy.
-- Cùng JTA/transaction manager nếu dùng TRANSACTIONAL.
-- Hai hoặc nhiều application nodes khi cần kiểm tra multi-node.
-- Chạy update/commit/rollback đồng thời.
-- Thử node restart và cache invalidation propagation.
-- Thử external SQL writer.
-- Thử bulk HQL/JPQL và native SQL updates.
-- Thử cache eviction theo ID/region.
-- Thử rolling deployment nếu chia sẻ cached values giữa versions.
+- Same major versions of Hibernate, cache provider, and JDBC driver.
+- Same region/access strategy.
+- Same JTA/transaction manager if using `TRANSACTIONAL`.
+- Two or more application nodes when verifying multi-node behavior.
+- Concurrent update/commit/rollback execution.
+- Node restarts and cache invalidation propagation.
+- External SQL writers.
+- Bulk HQL/JPQL and native SQL updates.
+- Cache eviction by ID and region.
+- Rolling deployments if sharing cached values across versions.
 
-Không thể chứng minh mọi failure mode bằng một integration test, nhưng những đường ghi chính phải có bằng chứng quan sát được thay vì kỳ vọng chỉ dựa trên tên strategy.
+No single integration test proves every failure mode, yet primary write paths must have observable evidence rather than hope grounded in a strategy name.
 
-## 43. Một anti-pattern: dùng READ_WRITE để “sửa” thiết kế write path
+## 43. Anti-pattern: using `READ_WRITE` to "fix" write-path design
 
-Giả sử ứng dụng có ba nguồn ghi Product:
+Suppose an application has three write sources for `Product`:
 
 ```text
 Admin UI --Hibernate--> products table
@@ -1255,136 +1255,136 @@ ERP ------JDBC--------> products table
 Batch ----stored proc--> products table
 ```
 
-Sau đó developer thêm:
+Then a developer adds:
 
 ```java
 @Cache(usage = CacheConcurrencyStrategy.READ_WRITE)
 ```
 
-Việc này không tự đồng bộ dữ liệu từ ERP và stored procedure với L2 cache. Nếu hai nguồn kia không phát invalidation, cache có thể giữ stale entries.
+This does not automatically sync data from the ERP and stored procedure with the L2 cache. Unless those two paths emit invalidations, the cache can retain stale entries.
 
-Cách tiếp cận đúng:
+Right approach:
 
-1. Lập bản đồ mọi write paths.
-2. Quy định nguồn authoritative và transaction boundaries.
-3. Chọn ORM caching nếu mọi writes được cache-aware hoặc có invalidation protocol.
-4. Nếu không kiểm soát được external writers, dùng TTL/stale policy được nghiệp vụ chấp nhận hoặc bỏ L2 cho entity đó.
-5. Kiểm thử end-to-end bằng đúng các hệ thống ghi thực tế.
+1. Map all write paths.
+2. Establish authoritative sources and transaction boundaries.
+3. Choose ORM caching if all writes are cache-aware or follow an invalidation protocol.
+4. If external writers cannot be controlled, use a business-approved TTL/stale policy or omit L2 for that entity.
+5. Test end-to-end using the real writing systems.
 
-**Concurrency strategy không phải một dịch vụ đồng bộ thay đổi dữ liệu tự động cho mọi actor.**
+**A concurrency strategy is not an automatic change-sync service across all actors.**
 
-## 44. Một anti-pattern: dùng NONSTRICT_READ_WRITE cho authorization
+## 44. Anti-pattern: using `NONSTRICT_READ_WRITE` for authorization
 
-Giả sử quyền của User#99 bị thu hồi ở database, nhưng một node vẫn giữ cached authorization state. Nếu ứng dụng dùng cached value để cấp quyền mới sau khi thu hồi, stale read trở thành lỗ hổng bảo mật.
+Suppose `User#99`'s permissions are revoked in the database, yet a node still holds cached authorization state. If the application uses that cached value to grant new access after revocation, a stale read becomes a security vulnerability.
 
-Với dữ liệu authorization nhạy cảm, cần cơ chế đảm bảo thu hồi quyền theo SLA, có thể gồm:
+For sensitive authorization data, you need a mechanism enforcing revocation within SLA, such as:
 
-- Đọc nguồn authoritative tại bước quyết định quan trọng.
-- Versioned permissions hoặc signed tokens với thời hạn ngắn và revocation checks phù hợp.
-- Invalidation event có xác nhận và failure policy.
-- Không dùng L2 cho quyền truy cập cần mạnh hơn guarantees của provider.
+- Reading the authoritative source at critical decision points.
+- Versioned permissions or short-lived signed tokens with proper revocation checks.
+- Confirmed invalidation events with a failure policy.
+- Not using L2 for access rights needing stronger guarantees than the provider supplies.
 
-Đừng lấy “cache hit ratio cao” làm lý do giảm correctness của quyền truy cập.
+Never trade away access-control correctness for a "high cache hit ratio".
 
-## 45. Một anti-pattern: cache không bounded
+## 45. Anti-pattern: unbounded cache
 
-Region có hàng triệu Product entries và mỗi entry chứa nhiều fields, trong khi heap/cache node có hạn. Nếu không đặt capacity/eviction phù hợp, cache có thể:
+A region holds millions of `Product` entries with many fields while heap/cache node RAM is limited. Without proper capacity/eviction limits, the cache can:
 
-- Tăng memory pressure hoặc gây OOM.
-- Tạo network traffic lớn khi replication.
-- Làm GC latency tăng.
-- Giảm hit ratio vì thrashing.
-- Làm startup/warmup kéo dài.
-- Khiến failover/rebalance tốn thời gian.
+- Increase memory pressure or trigger OOMs.
+- Generate heavy network traffic during replication.
+- Raise GC latency.
+- Lower hit ratios due to thrashing.
+- Prolong startup/warm-up.
+- Slow down failover/rebalancing.
 
-Chọn region capacity theo working set, entry size, replication factor và query reuse, không theo tổng số rows trong database.
+Size region capacity based on working set, entry size, replication factor, and query reuse—not total database row count.
 
-Đối với `READ_ONLY` reference tables nhỏ, capacity dễ kiểm soát. Với `READ_WRITE` product data lớn, chi phí invalidation/replication có thể áp đảo lợi ích.
+For small `READ_ONLY` reference tables, capacity is easy to manage. For large `READ_WRITE` product datasets, invalidation/replication costs can outweigh benefits.
 
-## 46. Lựa chọn khi cần bảo đảm rất mạnh
+## 46. Options when very strong guarantees are required
 
-Nếu tính đúng đắn yêu cầu “mỗi quyết định phải dựa trên trạng thái mới nhất đã commit và không được dùng stale value dù ngắn”, L2 cache thường không phải điểm bắt đầu thích hợp trừ khi provider/topology cung cấp guarantee đã được chứng minh.
+If correctness requires "every decision must rely on the latest committed state and never use a stale value even briefly", L2 cache is usually not the right starting point unless the provider/topology offers proven guarantees.
 
-Các hướng:
+Approaches:
 
-- Không cache entity/field đó ở L2.
-- Đọc database trong transaction với isolation/locking phù hợp.
-- Dùng optimistic `@Version` hoặc pessimistic locks khi cần.
-- Thiết kế command/aggregate boundary rõ ràng.
-- Có thể dùng transactional cache **chỉ khi** provider hỗ trợ đầy đủ contract cần thiết.
-- Dùng immutable snapshots/versioned data nếu domain cho phép.
+- Do not cache that entity/field in L2.
+- Read the database inside a transaction with appropriate isolation/locking.
+- Use optimistic `@Version` or pessimistic locks where needed.
+- Design clear command/aggregate boundaries.
+- Use a transactional cache **only when** the provider fully supports the required contract.
+- Use immutable snapshots/versioned data if the domain permits.
 
-L2 cache là công cụ tối ưu đọc. Nó không nên trở thành nơi lưu “sự thật” thứ hai cạnh tranh với database mà không có giao thức nhất quán được định nghĩa.
+L2 cache is a read optimization tool. It must never become a competing "second truth" alongside the database without a well-defined consistency protocol.
 
-## 47. Checklist chọn concurrency strategy
+## 47. Checklist for choosing a concurrency strategy
 
-Trước khi đánh dấu entity bằng `@Cache`, hãy trả lời:
+Before annotating an entity with `@Cache`, answer:
 
-1. Entity có thực sự được đọc lại thường xuyên giữa các Sessions không?
-2. Có bao nhiêu rows trong working set và kích thước cache entry?
-3. Dữ liệu là immutable hay mutable?
-4. Mọi write paths có đi qua Hibernate không?
-5. Có bulk JPQL, native SQL, JDBC, stored procedure, ETL hoặc admin scripts không?
-6. Có thể chấp nhận stale read trong bao lâu?
-7. Có `@Version` và transaction concurrency policy không?
-8. Có những transactions rollback và retry thường xuyên không?
-9. Cache provider có hỗ trợ strategy đã chọn theo tài liệu version không?
-10. Region chạy local hay clustered; cluster mode gì?
-11. Invalidation giữa nodes đồng bộ hay bất đồng bộ?
-12. Provider phản ứng thế nào với node failure/network partition?
-13. Cấu hình capacity, TTL, eviction và serialization đã rõ chưa?
-14. Entity có collection cache hoặc query cache phụ thuộc không?
-15. Multi-tenant keys và authorization boundaries có an toàn không?
-16. Có kế hoạch evict khi migration/rolling deployment không?
-17. Có metrics đo hit/miss/put/eviction và DB query load không?
-18. Có test commit, rollback, concurrent writers và external writes không?
-19. Nếu cache unavailable, ứng dụng có fallback/fail policy rõ không?
-20. Phần dữ liệu nào nên bỏ cache để ưu tiên correctness?
+1. Is the entity genuinely re-read frequently across Sessions?
+2. How many rows are in the working set, and how big is a cache entry?
+3. Is the data immutable or mutable?
+4. Do all write paths go through Hibernate?
+5. Are there bulk JPQL, native SQL, JDBC, stored procedures, ETL, or admin scripts?
+6. How long can stale reads be tolerated?
+7. Are `@Version` and a transaction concurrency policy present?
+8. Do transactions roll back and retry frequently?
+9. Does the cache provider support the chosen strategy per version documentation?
+10. Is the region local or clustered; what cluster mode is used?
+11. Is cross-node invalidation synchronous or asynchronous?
+12. How does the provider react to node failures/network partitions?
+13. Are capacity, TTL, eviction, and serialization configs clear?
+14. Does the entity have dependent collection caches or query caches?
+15. Are multi-tenant keys and authorization boundaries safe?
+16. Is there an eviction plan for migrations/rolling deployments?
+17. Are there metrics measuring hits/misses/puts/evictions and DB query load?
+18. Are commit, rollback, concurrent writers, and external writes tested?
+19. If the cache is unavailable, does the app have a clear fallback/fail policy?
+20. Which portions of data should stay uncached to prioritize correctness?
 
-## 48. Ma trận quyết định thực dụng
+## 48. Pragmatic decision matrix
 
 ```mermaid
 flowchart TD
-    A["Entity có lợi ích rõ khi cache L2?"] --> B{"Có tái sử dụng nhiều lần?"}
-    B -->|Không| C["Không bật L2 cho entity"]
-    B -->|Có| D{"Dữ liệu có bất biến thật không?"}
-    D -->|Có| E["READ_ONLY + quy trình eviction khi đổi dữ liệu"]
-    D -->|Không| F{"Có thể chấp nhận stale read ngắn?"}
-    F -->|Có| G["Xét NONSTRICT_READ_WRITE"]
-    F -->|Không| H{"Provider hỗ trợ READ_WRITE phù hợp?"}
-    H -->|Có| I["READ_WRITE + versioning + concurrency tests"]
-    H -->|Không| J{"Có transaction-aware cache được hỗ trợ?"}
-    J -->|Có| K["Xét TRANSACTIONAL theo JTA/provider contract"]
-    J -->|Không| L["Không cache L2 hoặc đổi read model"]
-    E --> M["Kiểm tra external writers, cluster và TTL"]
+    A["Does entity clearly benefit from L2 cache?"] --> B{"High cross-session reuse?"}
+    B -->|No| C["Do not enable L2 for entity"]
+    B -->|Yes| D{"Is data truly immutable?"}
+    D -->|Yes| E["READ_ONLY + eviction process on data change"]
+    D -->|No| F{"Can brief stale reads be tolerated?"}
+    F -->|Yes| G["Consider NONSTRICT_READ_WRITE"]
+    F -->|No| H{"Does provider properly support READ_WRITE?"}
+    H -->|Yes| I["READ_WRITE + versioning + concurrency tests"]
+    H -->|No| J{"Is a supported transaction-aware cache available?"}
+    J -->|Yes| K["Consider TRANSACTIONAL per JTA/provider contract"]
+    J -->|No| L["Skip L2 cache or change read model"]
+    E --> M["Check external writers, cluster, and TTL"]
     G --> M
     I --> M
     K --> M
-    M --> N["Benchmark và kiểm thử failure paths"]
+    M --> N["Benchmark and test failure paths"]
 ```
 
-Sơ đồ là một công cụ suy nghĩ, không phải thứ tự “nâng cấp” cố định. `TRANSACTIONAL` không phải fallback tự nhiên mỗi khi READ_WRITE không khả dụng; nó đòi infrastructure đặc thù. Nếu consistency không đủ, lựa chọn thường an toàn hơn là **không cache entity đó**.
+This diagram is a thinking tool, not a rigid "upgrade" ladder. `TRANSACTIONAL` is not an automatic fallback whenever `READ_WRITE` is unavailable; it demands specialized infrastructure. When consistency cannot be met, the safer choice is usually **not to cache that entity**.
 
-## 49. Tổng kết: chọn strategy theo dữ liệu và guarantees thật
+## 49. Summary: choose strategy by data and real guarantees
 
-Trong Hibernate, chiến lược cache L2 vừa ảnh hưởng hiệu năng vừa xác định cách cache tham gia vào vòng đời entity:
+In Hibernate, the L2 cache strategy affects both performance and how the cache participates in entity lifecycles:
 
-- **READ_ONLY:** ưu tiên dữ liệu thật sự bất biến. Dễ quản lý và hiệu quả cho reference data, nhưng external writers vẫn cần eviction.
-- **NONSTRICT_READ_WRITE:** dành cho dữ liệu sửa ít và nghiệp vụ chấp nhận stale window. Không dùng cho quyết định correctness nhạy cảm.
-- **READ_WRITE:** phối hợp mutable entity updates với cache bằng protocol nghiêm ngặt hơn. Nó không tự bảo đảm serializability, linearizability hoặc coherence hoàn hảo trong mọi cluster.
-- **TRANSACTIONAL:** chỉ chọn khi cache provider, region factory và transaction manager hỗ trợ semantics cần thiết; không coi enum này là lời bảo đảm XA/ACID mặc định.
+- **`READ_ONLY`:** best for truly immutable data. Easy to manage and efficient for reference data, though external writers still require eviction.
+- **`NONSTRICT_READ_WRITE`:** for rarely modified data where the business accepts a stale window. Do not use for sensitive correctness decisions.
+- **`READ_WRITE`:** coordinates mutable entity updates with the cache using a stricter protocol. It does not automatically guarantee serializability, linearizability, or perfect coherence across every cluster.
+- **`TRANSACTIONAL`:** choose only when the cache provider, region factory, and transaction manager support the needed semantics; do not mistake this enum for a default XA/ACID guarantee.
 
-Những nguyên tắc xuyên suốt:
+Guiding principles throughout:
 
-1. **L1, L2 và query cache là ba cơ chế khác nhau.** `clear()` không đồng nghĩa evict L2.
-2. **`@Immutable` khác `@Cache(READ_ONLY)`.** Một cái mô tả entity state, một cái mô tả cache concurrency.
-3. **`@Version` hữu ích cho mutable entities nhưng không tự invalidation external writes.**
-4. **Hibernate biết một số ORM mutation paths, không biết mọi SQL bên ngoài.** Bulk/native/stored procedure cần chiến lược cache synchronization rõ.
-5. **TTL chỉ giới hạn retention theo provider, không thay transaction protocol hoặc event invalidation.**
-6. **Cluster topology và failure behavior có thể quyết định correctness.** Một strategy hoạt động tốt trên một node không tự đảm bảo ở nhiều nodes.
-7. **Query/collection regions có invariants riêng**, không được suy từ entity cache strategy.
-8. **Cache provider support là điều kiện tiên quyết.** Cần tài liệu đúng version, cấu hình thực tế và test commit/rollback/concurrency.
-9. **Đừng cache dữ liệu nhạy cảm với stale read chỉ để tăng hit ratio.** Đôi khi SELECT database là quyết định đúng.
-10. **Đo hit/miss/put, SQL load và tail latency cùng lúc**, vì cache hữu ích phải vừa nhanh vừa đúng.
+1. **L1, L2, and query cache are three separate mechanisms.** `clear()` is not L2 eviction.
+2. **`@Immutable` differs from `@Cache(READ_ONLY)`.** One describes entity state, the other cache concurrency.
+3. **`@Version` helps mutable entities but does not invalidate external writes.**
+4. **Hibernate sees some ORM mutation paths, not all external SQL.** Bulk/native/stored procedures need explicit cache synchronization strategies.
+5. **TTL only bounds retention per provider, replacing neither transaction protocols nor event invalidation.**
+6. **Cluster topology and failure behavior can dictate correctness.** A strategy working on one node is not automatically safe on many nodes.
+7. **Query/collection regions carry their own invariants** and must not be inferred solely from the entity cache strategy.
+8. **Cache provider support is a prerequisite.** You need version-accurate documentation, real config, and commit/rollback/concurrency tests.
+9. **Never cache data sensitive to stale reads just to raise hit ratios.** Sometimes hitting the database with a SELECT is the right call.
+10. **Measure hits/misses/puts, SQL load, and tail latency together**, because a useful cache must be both fast and correct.
 
-Bài toán cache không bắt đầu bằng câu hỏi “Chọn READ_ONLY hay READ_WRITE?”. Nó bắt đầu bằng việc xác định **dữ liệu có thay đổi không, ai được phép thay đổi, ứng dụng có thể chịu stale đến mức nào và provider thật sự bảo đảm được gì**. Khi trả lời được bốn câu hỏi đó, chọn strategy mới là một quyết định kiến trúc có cơ sở — không phải một annotation đặt theo cảm tính.
+Caching problems do not begin with "Should I pick `READ_ONLY` or `READ_WRITE`?". They begin with determining **whether the data changes, who is allowed to change it, how much staleness the application can tolerate, and what the provider actually guarantees**. Once you answer those four questions, picking a strategy becomes a grounded architectural decision—not an annotation placed on instinct.

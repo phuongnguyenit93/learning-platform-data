@@ -1,14 +1,14 @@
-# Thêm trường mà vẫn giữ tương thích với bên đọc cũ
+# Adding Fields While Preserving Compatibility with Older Readers
 
-Một hợp đồng JSON thường được nhiều phiên bản ứng dụng sử dụng cùng lúc. Khi producer phát hành phiên bản mới, consumer cũ có thể vẫn đang chạy trong một thời gian: mobile app chưa được cập nhật, một dịch vụ downstream triển khai theo lịch riêng, một job cũ vẫn đọc file import hoặc một message trong queue được xử lý bởi consumer chưa nâng cấp.
+A JSON contract is often used by multiple application versions at the same time. When a producer releases a new version, older consumers may still be running for a while: an un-updated mobile app, a downstream service deploying on its own schedule, a legacy job still reading import files, or a queued message processed by an un-upgraded consumer.
 
-Một thay đổi tưởng như nhỏ là thêm field vào JSON object có thể làm consumer cũ thất bại nếu nó từ chối property chưa biết. Ngược lại, nếu consumer được thiết kế để bỏ qua field lạ, việc thêm một field tùy chọn thường là thay đổi tương thích. Điều kiện quan trọng là field mới không làm thay đổi ý nghĩa của field cũ, không thay đổi cấu trúc hiện có và không trở thành dữ liệu bắt buộc đối với bên đọc cũ.
+A seemingly minor change—adding a field to a JSON object—can break older consumers if they reject unknown properties. Conversely, if consumers are designed to ignore unfamiliar fields, adding an optional field is usually a compatible change. The crucial condition is that the new field must not alter the meaning of existing fields, change existing structures, or become required data for older readers.
 
-Trong Jackson, cần kiểm tra chính sách FAIL_ON_UNKNOWN_PROPERTIES, cách xử lý field bị thiếu và field có giá trị null, cũng như các kiểu dữ liệu lồng nhau. Bài này tập trung vào cách mở rộng JSON object bằng field mới trong khi giữ cho reader cũ tiếp tục hoạt động.
+In Jackson, you should examine the FAIL_ON_UNKNOWN_PROPERTIES policy, how missing fields and null-valued fields are handled, and nested data types. This lesson focuses on extending JSON objects with new fields while keeping older readers working.
 
-## 1. Hiểu đúng chiều tương thích
+## 1. Understanding Compatibility Directions
 
-Giả sử phiên bản đầu của API trả:
+Suppose the first version of an API returns:
 
 ~~~json
 {
@@ -17,7 +17,7 @@ Giả sử phiên bản đầu của API trả:
 }
 ~~~
 
-Phiên bản producer mới thêm email:
+The new producer version adds email:
 
 ~~~json
 {
@@ -27,32 +27,32 @@ Phiên bản producer mới thêm email:
 }
 ~~~
 
-Reader cũ chỉ biết id và name. Nó có thể xử lý JSON mới nếu bỏ qua field email. Đây là chiều **producer mới → reader cũ**, thường được gọi là forward compatibility ở phía reader: thành phần cũ tiếp tục đọc dữ liệu được tạo bởi phiên bản mới.
+An older reader only knows id and name. It can process the new JSON if it ignores the email field. This is the **new producer → old reader** direction, commonly called forward compatibility on the reader side: the older component continues reading data produced by the newer version.
 
-Chiều ngược lại cũng quan trọng. Reader mới có thể nhận JSON cũ chưa có email. Nó cần xử lý việc field này vắng mặt bằng một giá trị mặc định, giá trị null hoặc một quy tắc nghiệp vụ phù hợp. Đây là chiều **reader mới → dữ liệu cũ**, thường được gọi là backward compatibility ở phía reader.
+The reverse direction is also important. A new reader may receive old JSON without email. It must handle the missing field via a default value, a null value, or an appropriate business rule. This is the **new reader → old data** direction, commonly called backward compatibility on the reader side.
 
-Hai chiều có điều kiện khác nhau:
+The two directions have different requirements:
 
-| Chiều kiểm tra | Thay đổi | Điều kiện cần |
+| Check Direction | Change | Required Condition |
 |---|---|---|
-| Producer mới → reader cũ | JSON có thêm field | Reader cũ bỏ qua hoặc lưu giữ field chưa biết |
-| Reader mới → producer cũ | JSON chưa có field mới | Reader mới chấp nhận field vắng mặt và có giá trị mặc định hợp lý |
+| New producer → old reader | JSON has an added field | Old reader ignores or preserves unknown fields |
+| New reader → old producer | JSON lacks the new field | New reader accepts the missing field and has a sensible default |
 
-Một thay đổi chỉ tương thích khi các consumer thực tế đều đáp ứng điều kiện tương ứng. Không nên kết luận "thêm field luôn an toàn" nếu chưa biết chính sách reader.
+A change is compatible only when actual consumers satisfy the corresponding conditions. Do not conclude that "adding a field is always safe" without knowing the reader's policy.
 
-## 2. Khi nào thêm field là thay đổi tương thích?
+## 2. When Is Adding a Field a Compatible Change?
 
-Thêm field vào một JSON object thường là thay đổi additive. Nó có khả năng tương thích cao nếu thỏa các điều kiện:
+Adding a field to a JSON object is typically an additive change. It is likely compatible if these conditions hold:
 
-- Field mới là tùy chọn đối với reader cũ.
-- Reader cũ bỏ qua property không nhận diện hoặc có cơ chế giữ field mở rộng.
-- Reader mới chấp nhận payload cũ không có field mới.
-- Field mới không làm thay đổi kiểu, tên hoặc ý nghĩa của field hiện có.
-- Cấu trúc object cha và các object lồng nhau vẫn giữ nguyên.
-- Không có validator, JSON Schema hoặc gateway từ chối property bổ sung.
-- Consumer không phụ thuộc vào danh sách field chính xác hoặc chữ ký của toàn bộ JSON.
+- The new field is optional for older readers.
+- Older readers ignore unrecognized properties or have a mechanism to preserve extension fields.
+- Newer readers accept old payloads lacking the new field.
+- The new field does not change the type, name, or meaning of existing fields.
+- The parent object structure and nested objects remain unchanged.
+- No validator, JSON Schema, or gateway rejects additional properties.
+- Consumers do not depend on an exact list of fields or a signature over the full JSON.
 
-Ví dụ thêm nickname vào object User thường an toàn hơn việc đổi name thành displayName, bởi consumer cũ vẫn có thể đọc name.
+For example, adding nickname to a User object is usually safer than renaming name to displayName, because older consumers can still read name.
 
 ~~~json
 {
@@ -62,22 +62,22 @@ Ví dụ thêm nickname vào object User thường an toàn hơn việc đổi n
 }
 ~~~
 
-Ngược lại, các thay đổi sau không còn là bổ sung field đơn thuần:
+Conversely, the following changes are no longer simple field additions:
 
-- Đổi id từ number sang string.
-- Đổi name thành object có first và last.
-- Đổi đơn vị hoặc ý nghĩa của amount.
-- Xóa field cũ ngay khi consumer vẫn đang dùng.
-- Đổi discriminator của subtype.
-- Chuyển object thành array hoặc thay đổi thứ tự phần tử.
+- Changing id from number to string.
+- Changing name into an object with first and last.
+- Changing the unit or meaning of amount.
+- Removing an old field while consumers still rely on it.
+- Changing a subtype discriminator.
+- Turning an object into an array or changing element order.
 
-Một field mới chỉ an toàn khi nó thực sự bổ sung thông tin và không phá vỡ cách diễn giải dữ liệu cũ.
+A new field is safe only when it genuinely adds information and does not break how older data is interpreted.
 
-## 3. Reader cũ phải xử lý property chưa biết
+## 3. Older Readers Must Handle Unrecognized Properties
 
-Jackson Databind có feature DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES. Khi feature này bật, nếu JSON có property mà kiểu Java không nhận diện và property đó không được xử lý bởi bất kỳ cơ chế phù hợp nào, Jackson có thể ném UnrecognizedPropertyException.
+Jackson Databind has the DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES feature. When enabled, if JSON contains a property that the Java type does not recognize and that property is not handled by any suitable mechanism, Jackson may throw UnrecognizedPropertyException.
 
-Ví dụ reader cũ:
+Example old reader:
 
 ~~~java
 public class OldUser {
@@ -102,7 +102,7 @@ public class OldUser {
 }
 ~~~
 
-Reader nhận JSON mới:
+Reader receives new JSON:
 
 ~~~json
 {
@@ -112,13 +112,13 @@ Reader nhận JSON mới:
 }
 ~~~
 
-Nếu mapper bật FAIL_ON_UNKNOWN_PROPERTIES, Jackson có thể thất bại khi gặp email. Nếu mapper tắt feature, Jackson bỏ qua field không được model nhận diện và vẫn tạo được OldUser.
+If the mapper enables FAIL_ON_UNKNOWN_PROPERTIES, Jackson may fail upon encountering email. If the mapper disables the feature, Jackson ignores fields not recognized by the model and still constructs OldUser.
 
-Điều này cho thấy tính tương thích phụ thuộc vào cấu hình reader, không chỉ vào cấu trúc JSON.
+This shows that compatibility depends on the reader's configuration, not just the JSON structure.
 
-## 4. Cấu hình mapper để bỏ qua field lạ
+## 4. Configuring a Mapper to Ignore Unknown Fields
 
-Có thể tắt feature trên một mapper:
+You can disable the feature on a mapper:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -126,25 +126,25 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc với mapper đã được tạo nhưng chưa đưa vào sử dụng:
+Or on a mapper already created before it is put into use:
 
 ~~~java
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Sau khi tắt, reader có thể đọc JSON có thêm property mà class Java không khai báo.
+Once disabled, the reader can read JSON containing extra properties not declared on the Java class.
 
 ~~~java
 OldUser user = mapper.readValue(json, OldUser.class);
 ~~~
 
-Field email không được lưu vào OldUser, nhưng các field đã biết như id và name vẫn được gán.
+The email field is not stored on OldUser, while known fields like id and name are still populated.
 
-Trong ứng dụng dùng Spring Boot, ObjectMapper thường được auto-configure và một số feature có thể đã được bật hoặc tắt theo cấu hình framework. Vì vậy, cần kiểm tra mapper thực tế được message converter hoặc service sử dụng. Không nên suy luận từ một new ObjectMapper() trong unit test rồi cho rằng cấu hình production giống hệt.
+In Spring Boot applications, ObjectMapper is typically auto-configured and certain features may already be enabled or disabled by framework configuration. Always inspect the actual mapper used by message converters or services. Do not infer behavior from a plain new ObjectMapper() in a unit test and assume production behaves identically.
 
-## 5. Bỏ qua field lạ ở cấp class
+## 5. Ignoring Unknown Fields at the Class Level
 
-Nếu chỉ một DTO cần chấp nhận property chưa biết, có thể dùng JsonIgnoreProperties(ignoreUnknown = true):
+If only a specific DTO should accept unrecognized properties, use JsonIgnoreProperties(ignoreUnknown = true):
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -152,15 +152,15 @@ public class OldUser {
     private long id;
     private String name;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Annotation này cho biết các property không được nhận diện trên kiểu đó có thể bị bỏ qua khi deserialize.
+This annotation indicates that unrecognized properties on that type can be ignored during deserialization.
 
-Ưu điểm là phạm vi được thể hiện ngay trên DTO. Một mapper vẫn có thể giữ chế độ strict cho các kiểu khác, trong khi riêng DTO tích hợp với nguồn có schema mở được phép nhận field mới.
+Its advantage is that scope is expressed directly on the DTO. A mapper can remain strict for other types, while this specific DTO integrating with an open-schema source is allowed to accept new fields.
 
-Có thể dùng mix-in nếu không sửa được class:
+You can use a mix-in if the class cannot be modified:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -173,26 +173,26 @@ ObjectMapper partnerReader = baseMapper.copy();
 partnerReader.addMixIn(OldUser.class, OldUserMixin.class);
 ~~~
 
-Khi dùng mix-in, phạm vi thay đổi gắn với mapper đã đăng ký mix-in. Nếu chỉ một luồng tích hợp cần tolerant parsing, hãy dùng mapper chuyên biệt thay vì thay đổi mapper toàn ứng dụng.
+When using a mix-in, the scope of the change is tied to the mapper where the mix-in is registered. If only one integration flow needs tolerant parsing, use a dedicated mapper rather than altering the application-wide mapper.
 
-## 6. Bỏ qua toàn cục hay theo từng DTO?
+## 6. Global Ignore vs. Per-DTO Ignore
 
-Hai cách có phạm vi khác nhau:
+The two approaches have different scopes:
 
-| Cách | Phạm vi | Khi phù hợp |
+| Approach | Scope | When Appropriate |
 |---|---|---|
-| Tắt FAIL_ON_UNKNOWN_PROPERTIES trên mapper | Mọi kiểu được mapper đọc, trừ trường hợp có xử lý riêng | Hợp đồng chung chủ trương tolerant với field bổ sung |
-| JsonIgnoreProperties(ignoreUnknown = true) | Kiểu được gắn annotation | Chỉ một số DTO chấp nhận field mở rộng |
-| Mix-in với ignoreUnknown = true | Target type trên mapper chuyên biệt | Không sửa class hoặc cần phạm vi mapper riêng |
-| JsonAnySetter | Các field chưa biết được chuyển vào handler/Map | Muốn giữ lại dữ liệu mở rộng thay vì bỏ qua |
+| Disable FAIL_ON_UNKNOWN_PROPERTIES on mapper | Every type read by the mapper, unless overridden | Global contract favors tolerance for additive fields |
+| JsonIgnoreProperties(ignoreUnknown = true) | Annotated type | Only certain DTOs accept extensible fields |
+| Mix-in with ignoreUnknown = true | Target type on a dedicated mapper | Class cannot be edited or per-mapper scope is needed |
+| JsonAnySetter | Unknown fields routed to a handler/Map | Extension data should be retained rather than discarded |
 
-Không có một lựa chọn đúng cho mọi hệ thống. Với API nội bộ cần phát hiện lỗi schema sớm, chế độ strict có thể hữu ích. Với consumer phải sống qua nhiều phiên bản producer, chế độ tolerant thường phù hợp hơn.
+No single choice fits every system. For internal APIs needing early schema-error detection, strict mode can be helpful. For consumers that must survive across multiple producer versions, tolerant mode is usually better.
 
-Nếu tắt feature toàn cục, một lỗi đánh máy như emial cũng có thể bị bỏ qua thay vì báo lỗi. Hãy cân nhắc giữa khả năng mở rộng và khả năng phát hiện payload sai.
+If you disable the feature globally, a typo like emial can also be silently ignored instead of raising an error. Weigh extensibility against invalid-payload detection.
 
-## 7. Giữ field lạ thay vì bỏ qua bằng JsonAnySetter
+## 7. Preserving Unknown Fields Instead of Dropping Them with JsonAnySetter
 
-Có trường hợp reader cũ muốn tiếp tục đọc field đã biết nhưng cũng cần giữ lại property mới để chuyển tiếp, ghi log có kiểm soát hoặc xử lý sau. JsonAnySetter cho phép nhận property không được khai báo thành field riêng:
+Sometimes an old reader wants to read known fields while also keeping new properties for forwarding, controlled logging, or later processing. JsonAnySetter lets you receive properties not declared as individual fields:
 
 ~~~java
 public class ExtensibleUser {
@@ -229,7 +229,7 @@ public class ExtensibleUser {
 }
 ~~~
 
-Khi đọc:
+When reading:
 
 ~~~json
 {
@@ -242,33 +242,33 @@ Khi đọc:
 }
 ~~~
 
-Các field đã biết được gán vào property tương ứng. email và preferences được đưa vào map extra dưới dạng JsonNode.
+Known fields are assigned to their corresponding properties. email and preferences are placed in the extra map as JsonNode values.
 
-JsonAnySetter không chỉ bỏ qua field lạ; nó chuyển trách nhiệm xử lý field đó cho phương thức được đánh dấu. JsonAnyGetter có thể phát các entry trong map trở lại JSON khi serialize. Nếu dùng cả hai, cần tránh trùng tên giữa property cố định và key trong map.
+JsonAnySetter does not merely ignore unknown fields; it delegates handling of those fields to the annotated method. JsonAnyGetter can emit entries in the map back into JSON during serialization. When using both, avoid key collisions between fixed properties and keys in the map.
 
-## 8. Khi nào nên dùng JsonAnySetter?
+## 8. When Should JsonAnySetter Be Used?
 
-JsonAnySetter phù hợp với các cấu trúc có phần mở rộng được dự kiến trong hợp đồng:
+JsonAnySetter fits structures where extensions are expected by the contract:
 
-- Metadata tùy chọn do nhiều producer bổ sung.
-- Thuộc tính cấu hình theo plugin.
-- Extension fields của một event envelope.
-- Dữ liệu cần được đọc rồi chuyển tiếp mà không mất field chưa biết.
+- Optional metadata added by multiple producers.
+- Plugin-specific configuration attributes.
+- Extension fields of an event envelope.
+- Data that must be read and forwarded without losing unknown fields.
 
-Không nên dùng nó để che mọi lỗi schema. Nếu DTO cần đúng một số field cụ thể, bỏ qua typo có thể khiến lỗi producer khó phát hiện.
+Do not use it to mask schema errors. If a DTO expects a specific set of fields, ignoring typos can make producer bugs hard to notice.
 
-Một chính sách cân bằng là:
+A balanced policy is:
 
-- Các field cốt lõi được khai báo rõ và validate.
-- Các field mở rộng được thu vào một vùng extension riêng.
-- Các tên field không hợp lệ hoặc trùng field cốt lõi bị xử lý có chủ đích.
-- Giới hạn kích thước/số lượng extension để tránh payload quá lớn.
+- Core fields are explicitly declared and validated.
+- Extension fields are collected into a dedicated extension area.
+- Invalid field names or collisions with core fields are handled intentionally.
+- Extension size/count is bounded to prevent oversized payloads.
 
-## 9. Reader mới phải xử lý JSON cũ thiếu field mới
+## 9. New Readers Must Handle Old JSON Missing the New Field
 
-Khi producer cũ chưa gửi email, reader mới vẫn cần tạo được đối tượng. Cách xử lý phụ thuộc kiểu property và cách tạo object.
+When an old producer does not yet send email, a new reader still must construct the object. Behavior depends on property types and how the object is created.
 
-Với JavaBean có constructor rỗng và field initializer:
+With a JavaBean having a no-arg constructor and field initializers:
 
 ~~~java
 public class User {
@@ -276,19 +276,19 @@ public class User {
     private String name;
     private String locale = "vi-VN";
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Nếu JSON cũ không có locale, Jackson không gọi setter cho property đó; giá trị khởi tạo trong field có thể được giữ nguyên.
+If old JSON omits locale, Jackson does not call the setter for that property; the field's initial value can be preserved.
 
-Với reference field không có initializer, giá trị thường là null. Với primitive như int hoặc boolean, giá trị mặc định Java là 0 hoặc false.
+For uninitialized reference fields, the value is usually null. For primitives like int or boolean, Java defaults are 0 or false.
 
-Không nên dựa vào primitive default nếu 0/false có ý nghĩa nghiệp vụ khác với "chưa được cung cấp". Khi cần phân biệt, dùng wrapper (Integer, Boolean) hoặc một kiểu biểu diễn trạng thái rõ ràng.
+Do not rely on primitive defaults if 0/false carries a business meaning distinct from "not provided". When you need to distinguish them, use wrappers (Integer, Boolean) or an explicit state-representing type.
 
-## 10. Giá trị mặc định cho field mới
+## 10. Default Values for New Fields
 
-Giả sử reader mới thêm marketingEnabled:
+Suppose a new reader adds marketingEnabled:
 
 ~~~java
 public class User {
@@ -296,11 +296,11 @@ public class User {
     private String name;
     private boolean marketingEnabled = false;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Payload cũ:
+Old payload:
 
 ~~~json
 {
@@ -309,9 +309,9 @@ Payload cũ:
 }
 ~~~
 
-Khi đọc payload này, field marketingEnabled không được gán và giá trị initializer false vẫn còn. Đây có thể là mặc định hợp lý nếu hành vi cũ tương ứng với việc không bật marketing.
+When reading this payload, marketingEnabled is not assigned and the initializer value false remains. This can be a sensible default if legacy behavior corresponded to marketing being disabled.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
 public class ReportSettings {
@@ -319,13 +319,13 @@ public class ReportSettings {
 }
 ~~~
 
-Nếu payload cũ không có timezone, reader mới dùng UTC. Chỉ chọn default khi có ý nghĩa rõ ràng và phù hợp với dữ liệu lịch sử.
+If old payloads omit timezone, the new reader uses UTC. Choose defaults only when they have a clear meaning compatible with historical data.
 
-Giá trị mặc định không nên chỉ được chọn để tránh exception. Nó phải bảo toàn cách diễn giải của dữ liệu cũ.
+Default values should not be picked merely to avoid exceptions. They must preserve the interpretation of legacy data.
 
-## 11. Phân biệt field vắng mặt và field có giá trị null
+## 11. Distinguishing Absent Fields from Null-Valued Fields
 
-Hai payload sau không nhất thiết mang cùng ý nghĩa:
+The following two payloads do not necessarily carry the same meaning:
 
 ~~~json
 {
@@ -340,11 +340,11 @@ Hai payload sau không nhất thiết mang cùng ý nghĩa:
 }
 ~~~
 
-Payload thứ nhất không gửi locale. Payload thứ hai gửi locale tường minh với giá trị null.
+The first payload does not send locale. The second payload explicitly sends locale with the value null.
 
-Với JavaBean, nếu property bị thiếu, setter thường không được gọi và field initializer được giữ lại. Nếu property có mặt với null, Jackson có thể gọi setter với null hoặc áp dụng chính sách null của property.
+With a JavaBean, if a property is missing, the setter is typically not called and the field initializer is retained. If the property is present with null, Jackson may invoke the setter with null or apply the property's null policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class User {
@@ -360,11 +360,11 @@ public class User {
 }
 ~~~
 
-Khi field vắng mặt, locale có thể giữ vi-VN. Khi JSON có locale null, setter có thể gán null. Vì vậy, cần xác định chính sách riêng cho missing và explicit null.
+When the field is absent, locale stays vi-VN. When JSON has locale null, the setter may assign null. Therefore, define separate policies for missing and explicit null.
 
-## 12. Dùng JsonSetter(nulls = Nulls.SKIP) khi cần giữ default với null
+## 12. Using JsonSetter(nulls = Nulls.SKIP) When Keeping Defaults on Null
 
-Nếu muốn cả trường hợp thiếu field lẫn trường hợp explicit null đều giữ giá trị khởi tạo, có thể dùng Nulls.SKIP:
+If both missing fields and explicit null should keep the initialized value, use Nulls.SKIP:
 
 ~~~java
 public class User {
@@ -381,9 +381,9 @@ public class User {
 }
 ~~~
 
-Khi JSON có locale null, Jackson bỏ qua việc gọi setter cho null theo chính sách này; giá trị initializer vẫn được giữ.
+When JSON contains locale null, Jackson skips calling the setter for null under this policy; the initialized value is preserved.
 
-Nếu muốn explicit null bị từ chối, có thể xem xét Nulls.FAIL:
+If explicit null should be rejected, consider Nulls.FAIL:
 
 ~~~java
 @JsonSetter(nulls = Nulls.FAIL)
@@ -392,28 +392,28 @@ public void setLocale(String locale) {
 }
 ~~~
 
-Chọn SKIP, FAIL hoặc SET theo đúng ý nghĩa của hợp đồng. Không nên tự động coi null tương đương với missing nếu client cần khả năng xóa một giá trị bằng cách gửi null.
+Choose SKIP, FAIL, or SET according to the contract's meaning. Do not automatically treat null as equivalent to missing if clients need the ability to clear a value by sending null.
 
-## 13. JsonProperty(defaultValue) không tự động là cơ chế gán default
+## 13. JsonProperty(defaultValue) Is Not an Automatic Default-Assignment Mechanism
 
-JsonProperty có thuộc tính defaultValue, nhưng trong Jackson Databind 2.x, giá trị này chủ yếu là metadata mô tả default cho công cụ/schema hoặc introspection. Không nên giả định Jackson tự gán giá trị đó vào property khi JSON thiếu field.
+JsonProperty has a defaultValue attribute, but in Jackson Databind 2.x this value is primarily metadata describing defaults for tools/schemas or introspection. Do not assume Jackson automatically assigns that value to a property when JSON omits the field.
 
-Ví dụ:
+Example:
 
 ~~~java
 @JsonProperty(defaultValue = "vi-VN")
 private String locale;
 ~~~
 
-Khai báo trên không thay thế cho initializer, setter hoặc logic trong creator để đảm bảo locale nhận vi-VN.
+This declaration does not replace an initializer, setter, or creator logic for ensuring locale receives vi-VN.
 
-Nếu cần default thực sự, hãy triển khai rõ:
+If you need an actual runtime default, implement it explicitly:
 
 ~~~java
 private String locale = "vi-VN";
 ~~~
 
-hoặc:
+or:
 
 ~~~java
 public void setLocale(String locale) {
@@ -421,11 +421,11 @@ public void setLocale(String locale) {
 }
 ~~~
 
-hoặc xử lý trong constructor/factory. Cách chọn phụ thuộc việc muốn áp dụng default khi field vắng mặt, khi field null hay trong cả hai trường hợp.
+or handle it in the constructor/factory. The choice depends on whether the default should apply when the field is absent, when it is null, or in both cases.
 
-## 14. Constructor-based deserialization cần default tường minh
+## 14. Constructor-Based Deserialization Requires Explicit Defaults
 
-Với immutable class dùng JsonCreator, field không được gán qua setter. Giá trị mặc định phải được quyết định trong constructor hoặc factory:
+For immutable classes using JsonCreator, fields are not assigned via setters. Default values must be decided inside the constructor or factory:
 
 ~~~java
 public final class User {
@@ -457,13 +457,13 @@ public final class User {
 }
 ~~~
 
-Ví dụ này gán default khi locale bị thiếu và khi giá trị là null. Nếu cần phân biệt hai trường hợp, dùng creator có khả năng quan sát trạng thái presence hoặc thiết kế một kiểu input riêng.
+This example applies the default both when locale is missing and when its value is null. If you need to distinguish the two cases, use a creator that can observe presence state or design a dedicated input type.
 
-Không nên đánh dấu field mới là required trong creator nếu vẫn cần đọc payload cũ không có field đó. required = true trên creator property có thể khiến dữ liệu cũ không còn đọc được. Với property thông thường, required không phải cơ chế validation phổ quát; hãy kiểm tra đúng ngữ cảnh creator và bổ sung validation sau bind khi cần.
+Do not mark a new field as required in a creator if old payloads without that field still need to be read. required = true on a creator property can prevent legacy data from being deserialized. On regular properties, required is not a general validation mechanism; verify the creator context and add post-bind validation when needed.
 
-## 15. Không thay đổi kiểu field cũ khi thêm field mới
+## 15. Do Not Change Old Field Types When Adding New Fields
 
-Một thay đổi additive nên giữ nguyên tất cả property hiện có:
+An additive change should keep all existing properties intact:
 
 ~~~json
 {
@@ -473,7 +473,7 @@ Một thay đổi additive nên giữ nguyên tất cả property hiện có:
 }
 ~~~
 
-Đừng đồng thời đổi id từ number sang string:
+Do not simultaneously change id from number to string:
 
 ~~~json
 {
@@ -483,9 +483,9 @@ Một thay đổi additive nên giữ nguyên tất cả property hiện có:
 }
 ~~~
 
-Jackson có thể coercion một số scalar tùy cấu hình, nhưng consumer khác có thể không chấp nhận. Hơn nữa, kiểu dữ liệu là một phần hợp đồng; dựa vào coercion ngầm khiến kết quả khác nhau giữa ngôn ngữ hoặc phiên bản.
+Jackson may coerce certain scalars depending on configuration, but other consumers may not accept it. Furthermore, data types are part of the contract; relying on implicit coercion causes inconsistent results across languages or versions.
 
-Nếu cần thay kiểu, hãy dùng field mới:
+If a type change is needed, introduce a new field:
 
 ~~~json
 {
@@ -495,13 +495,13 @@ Nếu cần thay kiểu, hãy dùng field mới:
 }
 ~~~
 
-Giữ field cũ trong giai đoạn chuyển tiếp, tài liệu hóa field mới và chỉ xóa field cũ sau khi consumer đã được nâng cấp.
+Keep the old field during the transition period, document the new field, and remove the old field only after consumers have upgraded.
 
-## 16. Không đổi ý nghĩa của field hiện có
+## 16. Do Not Change the Meaning of Existing Fields
 
-Một thay đổi có thể giữ nguyên tên và kiểu nhưng vẫn phá tương thích nếu ngữ nghĩa thay đổi.
+A change can keep the same name and type yet still break compatibility if its semantics change.
 
-Ví dụ trước đây:
+For example, previously:
 
 ~~~json
 {
@@ -509,9 +509,9 @@ Ví dụ trước đây:
 }
 ~~~
 
-Consumer hiểu amount là số tiền theo đơn vị đồng. Producer mới bắt đầu gửi amount theo đơn vị nghìn đồng nhưng vẫn giữ tên và kiểu number. JSON parse thành công, mapping thành công, nhưng kết quả nghiệp vụ sai.
+Consumers interpret amount as money in VND. A new producer starts sending amount in thousands of VND while keeping the same name and number type. JSON parses and maps cleanly, yet business results are wrong.
 
-Nếu cần đổi đơn vị, hãy thêm field có tên rõ:
+If the unit must change, add a clearly named field:
 
 ~~~json
 {
@@ -520,13 +520,13 @@ Nếu cần đổi đơn vị, hãy thêm field có tên rõ:
 }
 ~~~
 
-Hoặc version schema để phân biệt semantics. Tính tương thích không chỉ là Jackson có deserialize được hay không; consumer phải tiếp tục diễn giải đúng dữ liệu.
+Or version the schema to distinguish semantics. Compatibility is not just whether Jackson can deserialize; consumers must continue interpreting data accurately.
 
-## 17. Thêm field vào object lồng nhau
+## 17. Adding Fields to Nested Objects
 
-Một thay đổi thường bị bỏ sót là thêm field vào nested object:
+An often-overlooked change is adding a field inside a nested object:
 
-Phiên bản cũ:
+Old version:
 
 ~~~json
 {
@@ -537,7 +537,7 @@ Phiên bản cũ:
 }
 ~~~
 
-Phiên bản mới:
+New version:
 
 ~~~json
 {
@@ -549,7 +549,7 @@ Phiên bản mới:
 }
 ~~~
 
-Dù object root không thêm property mới, object address đã thêm postalCode. Nếu reader cũ dùng một Address DTO strict, nó vẫn có thể ném UnrecognizedPropertyException.
+Although the root object added no new property, the address object added postalCode. If the old reader uses a strict Address DTO, it can still throw UnrecognizedPropertyException.
 
 ~~~java
 public class Address {
@@ -562,7 +562,7 @@ public class User {
 }
 ~~~
 
-Chính sách tolerant phải áp dụng ở đúng kiểu nested:
+The tolerant policy must apply to the nested type itself:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -571,11 +571,11 @@ public class Address {
 }
 ~~~
 
-Hoặc cấu hình mapper bỏ qua unknown properties cho toàn bộ kiểu đọc. Cần kiểm tra mọi tầng lồng nhau, vì việc root DTO bỏ qua field lạ không tự động đảm bảo tất cả nested DTO đều có cùng annotation nếu mapper đang ở chế độ strict.
+Or configure the mapper to ignore unknown properties across all read types. Check every nesting level, because making the root DTO ignore unknown fields does not automatically grant the same annotation behavior to nested DTOs when the mapper is in strict mode.
 
-## 18. Thêm field trong phần tử collection
+## 18. Adding Fields Inside Collection Elements
 
-JSON array có thể chứa object:
+JSON arrays can contain objects:
 
 ~~~json
 {
@@ -594,22 +594,22 @@ JSON array có thể chứa object:
 }
 ~~~
 
-Reader cũ cần xử lý field mới bên trong từng phần tử User. Chính sách unknown-field trên kiểu User hoặc mapper sẽ quyết định kết quả.
+Old readers must handle the new field inside each User element. The unknown-field policy on the User type or mapper determines the outcome.
 
-Một array có thể chứa hàng nghìn object; chỉ cần một phần tử có field không được nhận diện cũng có thể khiến toàn bộ lần deserialize thất bại nếu reader strict.
+An array can hold thousands of objects; even a single element containing an unrecognized field can cause the entire deserialization to fail if the reader is strict.
 
-Hãy kiểm thử:
+Test:
 
-- Field mới xuất hiện ở phần tử đầu.
-- Field mới chỉ xuất hiện ở một phần tử sau.
-- Một số phần tử có field mới, một số không có.
-- Nested object trong phần tử cũng có field mới.
+- The new field appearing on the first element.
+- The new field appearing only on a later element.
+- Some elements having the new field while others omit it.
+- Nested objects inside elements also having new fields.
 
-## 19. Không thêm phần tử tùy tiện vào JSON array có ý nghĩa vị trí
+## 19. Do Not Arbitrarily Append Elements to Positional JSON Arrays
 
-Thêm field vào object thường dễ tương thích hơn thêm phần tử vào array.
+Adding a field to an object is usually more compatible than adding an element to an array.
 
-Ví dụ array dạng tuple:
+Example tuple-style array:
 
 ~~~json
 [
@@ -618,7 +618,7 @@ Ví dụ array dạng tuple:
 ]
 ~~~
 
-Consumer có thể hiểu phần tử thứ nhất là id, phần tử thứ hai là name. Nếu producer thêm email:
+Consumers may interpret the first element as id and the second as name. If the producer appends email:
 
 ~~~json
 [
@@ -628,9 +628,9 @@ Consumer có thể hiểu phần tử thứ nhất là id, phần tử thứ hai
 ]
 ~~~
 
-Consumer cũ có thể từ chối vì số phần tử khác dự kiến hoặc vô tình diễn giải sai nếu vị trí bị thay đổi.
+Older consumers may reject it because the element count differs from expected, or misinterpret values if positions shift.
 
-Nếu cần mở rộng schema, ưu tiên object có tên field:
+When schemas need extensibility, prefer objects with named fields:
 
 ~~~json
 {
@@ -640,13 +640,13 @@ Nếu cần mở rộng schema, ưu tiên object có tên field:
 }
 ~~~
 
-Nếu giao thức buộc phải dùng array, cần quy định rõ phần tử mở rộng có thể được bỏ qua hay không, có version/length marker không và cách reader cũ xử lý phần tử dư.
+If a protocol must use arrays, specify clearly whether trailing extension elements may be ignored, whether version/length markers exist, and how older readers handle extra elements.
 
-## 20. Enum là một trường hợp đặc biệt
+## 20. Enums Are a Special Case
 
-Thêm field mới có thể an toàn, nhưng thêm một giá trị enum vào field hiện có có thể làm reader cũ thất bại.
+Adding a new field can be safe, whereas adding an enum value to an existing field can break older readers.
 
-Giả sử reader cũ:
+Suppose the old reader has:
 
 ~~~java
 public enum Status {
@@ -656,7 +656,7 @@ public enum Status {
 }
 ~~~
 
-Producer mới thêm trạng thái REFUNDED:
+The new producer adds REFUNDED:
 
 ~~~json
 {
@@ -664,16 +664,16 @@ Producer mới thêm trạng thái REFUNDED:
 }
 ~~~
 
-Reader cũ không biết giá trị enum mới. Jackson có thể ném InvalidFormatException hoặc lỗi mapping tương ứng.
+The old reader does not know the new enum value. Jackson may throw InvalidFormatException or a corresponding mapping error.
 
-Một số chính sách có thể dùng:
+Available policies include:
 
-- Bảo đảm reader được nâng cấp trước khi producer phát giá trị enum mới.
-- Dùng READ_UNKNOWN_ENUM_VALUES_AS_NULL nếu null có ý nghĩa phù hợp.
-- Dùng READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE với một enum constant được đánh dấu JsonEnumDefaultValue.
-- Thay enum bằng một kiểu string/value object mở nếu miền giá trị cần mở rộng độc lập.
+- Ensure readers are upgraded before producers emit new enum values.
+- Use READ_UNKNOWN_ENUM_VALUES_AS_NULL if null has a suitable meaning.
+- Use READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE with an enum constant annotated with JsonEnumDefaultValue.
+- Replace the enum with an open string/value object type if the value domain must evolve independently.
 
-Ví dụ fallback:
+Example fallback:
 
 ~~~java
 public enum Status {
@@ -691,13 +691,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Fallback chỉ an toàn nếu consumer có thể xử lý UNKNOWN mà không làm sai nghiệp vụ. Không nên biến trạng thái quan trọng như REFUNDED thành UNKNOWN rồi tiếp tục thanh toán hoặc đối soát như thể không có khác biệt.
+A fallback is safe only if consumers can handle UNKNOWN without distorting business logic. Do not turn an important status like REFUNDED into UNKNOWN and continue settling or reconciling as if there were no difference.
 
-## 21. Thêm subtype mới cũng không giống thêm field
+## 21. Adding a New Subtype Is Also Not Like Adding a Field
 
-Với polymorphic JSON, thêm một subtype mới có thể làm reader cũ thất bại dù object vẫn có các field quen thuộc.
+With polymorphic JSON, adding a new subtype can break older readers even if the object still carries familiar fields.
 
-Ví dụ producer mới:
+Example new producer payload:
 
 ~~~json
 {
@@ -707,22 +707,22 @@ Ví dụ producer mới:
 }
 ~~~
 
-Reader cũ chỉ đăng ký card và cash. Khi gặp bank-transfer, Jackson không biết subtype nào cần tạo và có thể ném InvalidTypeIdException.
+The old reader only registers card and cash. Upon encountering bank-transfer, Jackson does not know which subtype to instantiate and may throw InvalidTypeIdException.
 
-Để giữ tương thích:
+To preserve compatibility:
 
-- Nâng cấp consumer để biết subtype mới trước khi producer phát nó.
-- Hoặc thiết kế một subtype fallback có ý nghĩa và xử lý an toàn.
-- Hoặc dùng envelope/JsonNode ở tầng biên để giữ payload chưa biết.
-- Không cho phép type id tùy ý biến thành tên class Java được nạp từ input.
+- Upgrade consumers to know the new subtype before producers emit it.
+- Or design a meaningful fallback subtype and handle it safely.
+- Or use an envelope/JsonNode at the boundary to retain unknown payloads.
+- Never allow arbitrary type IDs from input to resolve into Java class names loaded dynamically.
 
-Thêm field trong một subtype đã biết và thêm một subtype mới là hai thay đổi schema khác nhau. Cần test riêng.
+Adding a field to a known subtype and adding a new subtype are distinct schema changes. Test them separately.
 
-## 22. JsonIgnoreProperties và dữ liệu cần được giữ lại
+## 22. JsonIgnoreProperties and Data That Must Be Preserved
 
-JsonIgnoreProperties(ignoreUnknown = true) bỏ qua property lạ khi deserialize. Nó không tự giữ lại dữ liệu đó để serialize lại.
+JsonIgnoreProperties(ignoreUnknown = true) skips unrecognized properties during deserialization. It does not preserve that data for re-serialization.
 
-Ví dụ reader cũ đọc:
+For example, an old reader reads:
 
 ~~~json
 {
@@ -732,7 +732,7 @@ Ví dụ reader cũ đọc:
 }
 ~~~
 
-Sau khi bind vào OldUser chỉ có id và name, rồi serialize lại:
+After binding into OldUser (which only has id and name) and re-serializing:
 
 ~~~json
 {
@@ -741,25 +741,25 @@ Sau khi bind vào OldUser chỉ có id và name, rồi serialize lại:
 }
 ~~~
 
-Field email đã bị mất. Nếu consumer cũ đóng vai trò proxy và cần chuyển tiếp toàn bộ field chưa biết, bỏ qua unknown không đủ. Dùng JsonAnySetter để giữ extension data hoặc chuyển tiếp nguyên payload bằng JsonNode/streaming theo nhu cầu.
+The email field is lost. If the old consumer acts as a proxy and must forward all unknown fields, ignoring unknowns is insufficient. Use JsonAnySetter to preserve extension data, or forward the payload using JsonNode/streaming as needed.
 
-Đây là khác biệt giữa **tolerant reader** và **lossless forwarder**:
+This is the difference between a **tolerant reader** and a **lossless forwarder**:
 
-- Tolerant reader tiếp tục xử lý field đã biết và bỏ qua phần chưa biết.
-- Lossless forwarder giữ được dữ liệu chưa biết khi phát lại hoặc chuyển tiếp.
+- A tolerant reader processes known fields and ignores unrecognized ones.
+- A lossless forwarder preserves unknown data when re-emitting or forwarding.
 
-## 23. JSON Schema có thể làm thay đổi kết quả tương thích
+## 23. JSON Schema Can Change Compatibility Outcomes
 
-Ngay cả khi Jackson reader bỏ qua field lạ, một thành phần khác vẫn có thể từ chối JSON:
+Even when a Jackson reader ignores unknown fields, another component may still reject the JSON:
 
-- JSON Schema đặt additionalProperties: false.
-- API gateway kiểm tra schema cũ.
-- OpenAPI client generator tạo validator strict.
-- Contract test so sánh object chính xác.
-- Message broker schema registry áp dụng compatibility policy.
-- Một consumer dùng parser khác với Jackson.
+- A JSON Schema setting additionalProperties: false.
+- An API gateway validating against an old schema.
+- An OpenAPI client generator producing strict validators.
+- Contract tests comparing exact objects.
+- A message broker schema registry enforcing compatibility policies.
+- A consumer using a non-Jackson parser.
 
-Ví dụ schema strict:
+Example strict schema:
 
 ~~~json
 {
@@ -773,13 +773,13 @@ Ví dụ schema strict:
 }
 ~~~
 
-Schema trên từ chối email dù Jackson có thể bỏ qua field đó. Nếu muốn cho phép field bổ sung, schema có thể bỏ additionalProperties: false hoặc định nghĩa policy mở rộng phù hợp.
+This schema rejects email even if Jackson could ignore that field. To permit additional fields, the schema can remove additionalProperties: false or define an appropriate extension policy.
 
-Không nên chỉ kiểm thử bằng ObjectMapper nếu luồng production còn có gateway, validator hoặc schema registry.
+Do not test only with ObjectMapper if the production flow also includes gateways, validators, or schema registries.
 
-## 24. Field mới có nên xuất hiện khi null?
+## 24. Should a New Field Appear When Null?
 
-Producer mới có thể luôn ghi field:
+A new producer may always emit the field:
 
 ~~~json
 {
@@ -788,7 +788,7 @@ Producer mới có thể luôn ghi field:
 }
 ~~~
 
-Hoặc chỉ ghi khi có giá trị:
+Or emit it only when non-null:
 
 ~~~json
 {
@@ -796,14 +796,14 @@ Hoặc chỉ ghi khi có giá trị:
 }
 ~~~
 
-Jackson có thể điều khiển inclusion:
+Jackson can control inclusion:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
 private String email;
 ~~~
 
-Hoặc cấu hình ở cấp class:
+Or configure it at the class level:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -812,53 +812,53 @@ public class UserResponse {
 }
 ~~~
 
-Với reader cũ, cả hai hình dạng thường đều tương thích nếu unknown field được bỏ qua. Nhưng với reader mới, null và missing có thể mang ý nghĩa khác nhau. Hãy định nghĩa rõ:
+For older readers, both shapes are usually compatible if unknown fields are ignored. For newer readers, however, null and missing can carry different meanings. Clearly define:
 
-- Missing: producer không cung cấp thông tin.
-- Null: producer chủ động biểu thị không có giá trị hoặc xóa giá trị.
-- Empty string: có giá trị nhưng rỗng.
+- Missing: the producer did not supply the information.
+- Null: the producer actively indicated there is no value or cleared the value.
+- Empty string: a value exists and is empty.
 
-Không nên dùng ba trạng thái này thay thế nhau mà không có quy tắc.
+Do not use these three states interchangeably without explicit rules.
 
-## 25. Field mới có phải required không?
+## 25. Should a New Field Be Required?
 
-Nếu producer mới bắt đầu phát một field mới, không nên ngay lập tức yêu cầu mọi reader cũ phải hiểu field đó.
+When a new producer starts emitting a new field, you should not immediately require every older reader to understand it.
 
-Với reader mới, nếu field mới cần thiết cho logic:
+For a new reader, if the new field is necessary for logic:
 
-- Đảm bảo mọi producer đã phát field trước khi triển khai reader phụ thuộc vào nó.
-- Hoặc có default có ý nghĩa khi đọc dữ liệu cũ.
-- Hoặc version schema/endpoint để phân biệt payload.
+- Ensure all producers are already emitting the field before deploying readers that depend on it.
+- Or provide a meaningful default when reading legacy data.
+- Or version the schema/endpoint to distinguish payloads.
 
-Không nên dùng JsonProperty(required = true) một cách tùy tiện trên field mới rồi mong dữ liệu cũ vẫn đọc được. Trong Jackson, required chủ yếu có ý nghĩa với creator properties; nó không phải hệ thống validation tổng quát cho mọi field. Dù vậy, nếu creator yêu cầu field mới, payload cũ có thể thất bại.
+Do not arbitrarily put JsonProperty(required = true) on a new field and expect legacy data to remain readable. In Jackson, required mainly applies to creator properties; it is not a general-purpose validation system for all fields. Even so, if a creator requires the new field, old payloads can fail.
 
-Validation nghiệp vụ nên chạy sau bước bind và có thông báo riêng cho trường hợp thiếu dữ liệu.
+Business validation should run after binding and produce clear messages for missing data.
 
-## 26. Thêm field nhưng không làm thay đổi output của consumer cũ
+## 26. Adding a Field Without Altering Older Consumers' Output
 
-Một reader cũ có thể deserialize JSON mới rồi serialize lại bằng model cũ. Field mới bị bỏ qua và không xuất hiện trong output tiếp theo.
+An older reader might deserialize new JSON and then re-serialize using its old model. The new field is ignored and does not appear in subsequent output.
 
-Ví dụ:
+Example:
 
 ~~~java
 OldUser oldUser = oldMapper.readValue(newJson, OldUser.class);
 String forwarded = oldMapper.writeValueAsString(oldUser);
 ~~~
 
-Kết quả có thể không chứa email. Nếu consumer cũ chỉ hiển thị hoặc tính toán từ field đã biết, điều này không sao. Nếu nó hoạt động như proxy, cache, event bridge hoặc read-modify-write service, việc mất field có thể làm hỏng dữ liệu.
+The result will omit email. If the older consumer merely displays data or computes from known fields, that is fine. If it acts as a proxy, cache, event bridge, or read-modify-write service, losing the field can corrupt data.
 
-Trước khi bật ignoreUnknown, hãy xác định reader có cần round-trip dữ liệu hay không. Nếu phải bảo toàn field chưa biết, dùng map extension hoặc giữ nguyên JsonNode/payload.
+Before enabling ignoreUnknown, determine whether the reader must round-trip data. If unknown fields must be preserved, use an extension map or retain the JsonNode/raw payload.
 
-## 27. Dùng JsonNode cho proxy hoặc dữ liệu có phần mở rộng
+## 27. Using JsonNode for Proxies or Extensible Payloads
 
-Nếu consumer cần đọc một phần JSON nhưng vẫn giữ các field khác, có thể giữ payload dưới dạng tree:
+If a consumer needs to read part of a JSON payload while preserving all other fields, it can keep the payload as a tree:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
 String name = root.path("name").asText();
 ~~~
 
-Khi cần thay đổi một field và giữ phần còn lại:
+When modifying one field while keeping the rest:
 
 ~~~java
 ObjectNode object = (ObjectNode) root;
@@ -867,15 +867,15 @@ object.put("processed", true);
 String forwarded = mapper.writeValueAsString(object);
 ~~~
 
-Cách này giữ được các property chưa biết về mặt cấu trúc JSON. Cần kiểm tra root thực sự là object trước khi cast và xác định chính sách cho field trùng hoặc dữ liệu nhạy cảm.
+This preserves unknown properties at the JSON structure level. Verify that root is actually an object before casting, and define policies for duplicate fields or sensitive data.
 
-Tree model giữ toàn bộ payload trong bộ nhớ. Với message lớn hoặc stream rất lớn, streaming parser/generator có thể tiết kiệm bộ nhớ hơn.
+The tree model keeps the entire payload in memory. For very large messages or streams, a streaming parser/generator can be more memory-efficient.
 
-## 28. Thêm field vào event và message bất đồng bộ
+## 28. Adding Fields to Asynchronous Events and Messages
 
-Trong hệ thống event-driven, producer và consumer thường được triển khai độc lập. Producer có thể phát event mới trong khi consumer cũ vẫn đang xử lý backlog.
+In event-driven systems, producers and consumers are typically deployed independently. A producer may emit new events while older consumers are still draining a backlog.
 
-Ví dụ event cũ:
+Example old event:
 
 ~~~json
 {
@@ -888,7 +888,7 @@ Ví dụ event cũ:
 }
 ~~~
 
-Event mới thêm source:
+New event adding source:
 
 ~~~json
 {
@@ -902,31 +902,31 @@ Event mới thêm source:
 }
 ~~~
 
-Consumer cũ cần chấp nhận field source ở envelope. Nếu thêm field vào data, DTO nested của consumer cũng cần tolerant. Cần kiểm tra cả hai tầng.
+Old consumers must tolerate source on the envelope. If a field is added inside data, the consumer's nested DTO must also be tolerant. Check both levels.
 
-Với event, nên duy trì nguyên tắc:
+For events, maintain these principles:
 
-- Không đổi ý nghĩa eventType đã công bố.
-- Field mới nên optional hoặc có default cho reader mới.
-- Consumer cũ phải bỏ qua field mở rộng hoặc giữ lại nếu forward.
-- Không phát giá trị enum/subtype mới trước khi consumer tương ứng sẵn sàng.
-- Xử lý message cũ trong backlog khi triển khai schema mới.
+- Do not alter the meaning of a published eventType.
+- New fields should be optional or have defaults for new readers.
+- Old consumers must ignore extension fields or preserve them when forwarding.
+- Do not emit new enum/subtype values before the corresponding consumers are ready.
+- Account for old messages sitting in backlogs when deploying a new schema.
 
-## 29. Thêm field vào API response
+## 29. Adding Fields to API Responses
 
-Với REST API, field bổ sung thường được xem là thay đổi không phá vỡ nếu client tuân theo nguyên tắc chỉ đọc field cần thiết và bỏ qua field chưa biết.
+In REST APIs, additive response fields are usually considered non-breaking if clients follow the rule of reading only the fields they need and ignoring unrecognized ones.
 
-Tuy nhiên, có client không tuân theo nguyên tắc này:
+However, some clients do not follow this rule:
 
-- Client sinh code từ schema strict.
-- Client so sánh response với snapshot chính xác.
-- Client dùng record/constructor yêu cầu đúng số field.
-- Client validate additionalProperties: false.
-- Client parse JSON thành một kiểu đóng không hỗ trợ unknown fields.
+- Clients generated from strict schemas.
+- Clients comparing responses against exact snapshots.
+- Clients using records/constructors requiring an exact field count.
+- Clients validating additionalProperties: false.
+- Clients parsing JSON into closed types that disallow unknown fields.
 
-Vì vậy, API contract cần ghi rõ consumer phải bỏ qua field chưa biết nếu muốn hỗ trợ additive evolution.
+Therefore, the API contract should explicitly state that consumers must ignore unrecognized response properties if additive evolution is to be supported.
 
-Ví dụ tài liệu:
+Example documentation:
 
 ~~~text
 Clients must ignore response properties they do not recognize.
@@ -934,15 +934,15 @@ New optional response properties may be added without changing
 the API version.
 ~~~
 
-Nếu client không thể tuân theo quy tắc này, cần version hoặc một hợp đồng endpoint riêng.
+If clients cannot adhere to this rule, version the API or provide a separate endpoint contract.
 
-## 30. Thêm field vào request body có rủi ro khác response
+## 30. Adding Fields to Request Bodies Carries Different Risks Than Responses
 
-Với response, server thường là producer và client là reader. Với request, client là producer và server là reader.
+For responses, the server is usually the producer and the client is the reader. For requests, the client is the producer and the server is the reader.
 
-Khi client mới thêm field vào request gửi đến server cũ, server cũ cần bỏ qua hoặc hiểu field mới. Nếu server strict, request có thể bị từ chối.
+When a new client adds a field to a request sent to an older server, the older server must either ignore or understand the new field. If the server is strict, the request can be rejected.
 
-Ví dụ client mới gửi:
+Example new client payload:
 
 ~~~json
 {
@@ -951,22 +951,22 @@ Ví dụ client mới gửi:
 }
 ~~~
 
-Server cũ chỉ có name. Nếu FAIL_ON_UNKNOWN_PROPERTIES bật, server có thể trả 400.
+An older server only knows name. If FAIL_ON_UNKNOWN_PROPERTIES is enabled, the server may return 400.
 
-Không nên giả định quy tắc tolerant cho response tự động áp dụng cho request. Hãy xác định riêng:
+Do not assume a tolerant policy for responses automatically applies to requests. Decide separately:
 
-- Server có chấp nhận request field mới từ client mới không?
-- Field đó có ảnh hưởng nghiệp vụ hay chỉ là metadata tùy chọn?
-- Server cũ có thể bỏ qua mà vẫn xử lý đúng không?
-- Nếu không hiểu field, có cần trả lỗi thay vì âm thầm bỏ qua?
+- Will the server accept new request fields from newer clients?
+- Does the field affect business behavior, or is it optional metadata?
+- Can older servers ignore it and still process the request correctly?
+- If the field is unrecognized, should an error be returned instead of silently ignoring it?
 
-Trong API command, field lạ đôi khi nên bị từ chối vì client có thể nghĩ server đã thực hiện một hành động mà thực tế server đã bỏ qua. Quyết định này phải dựa trên semantics của request.
+In command APIs, unknown fields should sometimes be rejected because a client might believe the server performed an action that it actually ignored. Base this decision on request semantics.
 
-## 31. Phân biệt additive response với additive command
+## 31. Distinguishing Additive Responses from Additive Commands
 
-Một field mới trong response thường chỉ bổ sung thông tin để client có thể dùng khi hiểu nó. Một field mới trong command/request có thể thay đổi hành động mà client yêu cầu.
+A new field in a response usually adds informational data that clients can adopt once they understand it. A new field in a command/request can alter the action the client is requesting.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -976,9 +976,9 @@ Ví dụ response:
 }
 ~~~
 
-Client cũ có thể bỏ qua avatarUrl.
+Old clients can safely ignore avatarUrl.
 
-Ví dụ request:
+Example request:
 
 ~~~json
 {
@@ -987,46 +987,46 @@ Ví dụ request:
 }
 ~~~
 
-Nếu server cũ bỏ qua executeImmediately, hành vi có thể khác với điều client mới mong đợi. Với command, field lạ không phải lúc nào cũng nên được bỏ qua.
+If an older server ignores executeImmediately, behavior may differ from what the new client expects. For commands, unknown fields should not always be ignored.
 
-Hãy định nghĩa policy cho request và response riêng. Có thể response tolerant nhưng request strict, hoặc ngược lại tùy giao thức.
+Define policies for requests and responses separately. Responses can be tolerant while requests are strict, or vice versa depending on the protocol.
 
-## 32. Rollout an toàn khi producer và consumer được triển khai độc lập
+## 32. Safe Rollout When Producers and Consumers Deploy Independently
 
-Nếu field mới được reader mới sử dụng, trình tự triển khai có thể ảnh hưởng tương thích.
+If a new field is used by a new reader, deployment order affects compatibility.
 
-Một rollout hai pha thường an toàn:
+A two-phase rollout is usually safe:
 
-1. Triển khai reader mới trước, để nó chấp nhận payload cũ và có thể đọc field mới.
-2. Xác nhận tất cả consumer cần field đã được nâng cấp.
-3. Triển khai producer mới bắt đầu phát field.
-4. Theo dõi lỗi deserialize và hành vi nghiệp vụ.
-5. Chỉ sau khi mọi consumer cần thiết đã hiểu field mới, mới dựa vào field đó cho logic bắt buộc.
+1. Deploy the new reader first so it accepts old payloads and can read the new field.
+2. Verify that all consumers needing the field are upgraded.
+3. Deploy the new producer to start emitting the field.
+4. Monitor deserialization errors and business behavior.
+5. Only after all necessary consumers understand the field should it become mandatory in business logic.
 
-Nếu field chỉ là metadata tùy chọn và consumer cũ bỏ qua an toàn, producer có thể phát sớm hơn, nhưng vẫn cần kiểm tra gateway/schema registry và consumer strict.
+If the field is merely optional metadata and older consumers safely ignore it, the producer can emit it earlier—while still checking gateways, schema registries, and strict consumers.
 
 ~~~text
-Giai đoạn 1: Reader mới chấp nhận cả JSON cũ và JSON mới
+Phase 1: New reader accepts both old JSON and new JSON
               |
               v
-Giai đoạn 2: Nâng cấp các consumer cần field mới
+Phase 2: Upgrade consumers that need the new field
               |
               v
-Giai đoạn 3: Producer bắt đầu phát field mới
+Phase 3: Producer starts emitting the new field
               |
               v
-Giai đoạn 4: Theo dõi lỗi và hành vi thực tế
+Phase 4: Monitor errors and runtime behavior
               |
               v
-Giai đoạn 5: Chuyển field thành yêu cầu nghiệp vụ
-             (chỉ khi toàn bộ consumer đã sẵn sàng)
+Phase 5: Make the field a business requirement
+         (only when all consumers are ready)
 ~~~
 
-Không nên triển khai producer trước rồi ngay lập tức khiến consumer cũ phải phụ thuộc vào field mới.
+Do not deploy the producer first and immediately make older consumers depend on the new field.
 
-## 33. Duy trì hai field trong giai đoạn đổi tên
+## 33. Maintaining Both Fields During a Rename Transition
 
-Nếu muốn đổi name thành displayName, có thể giữ cả hai trong một giai đoạn:
+If you want to rename name to displayName, you can keep both during a transition window:
 
 ~~~json
 {
@@ -1035,9 +1035,9 @@ Nếu muốn đổi name thành displayName, có thể giữ cả hai trong mộ
 }
 ~~~
 
-Consumer cũ tiếp tục đọc name; consumer mới có thể ưu tiên displayName và fallback sang name.
+Old consumers continue reading name; new consumers can prefer displayName and fall back to name.
 
-Reader mới:
+New reader:
 
 ~~~java
 public class User {
@@ -1050,13 +1050,13 @@ public class User {
 }
 ~~~
 
-Khi producer phát cả hai, cần đảm bảo giá trị đồng nhất. Nếu chúng khác nhau, phải có quy tắc ưu tiên và log/validation để phát hiện.
+When producers emit both, ensure their values match. If they differ, establish a precedence rule and log/validate to catch discrepancies.
 
-Không nên duy trì hai field đồng nghĩa vô thời hạn. Hãy tài liệu hóa giai đoạn deprecation và thời điểm ngừng phát field cũ.
+Do not maintain two synonymous fields indefinitely. Document the deprecation window and when the old field will stop being emitted.
 
-## 34. Dùng JsonAlias để reader mới chấp nhận tên cũ
+## 34. Using JsonAlias so New Readers Accept Legacy Names
 
-JsonAlias có thể giúp reader mới nhận nhiều tên đầu vào cho cùng một property:
+JsonAlias lets new readers accept multiple input names for the same property:
 
 ~~~java
 public class User {
@@ -1066,7 +1066,7 @@ public class User {
 }
 ~~~
 
-Reader mới có thể đọc cả:
+The new reader can read both:
 
 ~~~json
 {
@@ -1074,7 +1074,7 @@ Reader mới có thể đọc cả:
 }
 ~~~
 
-và:
+and:
 
 ~~~json
 {
@@ -1082,30 +1082,30 @@ và:
 }
 ~~~
 
-JsonAlias chủ yếu ảnh hưởng chiều deserialize; khi serialize, tên property chuẩn vẫn là tên được xác định bởi JsonProperty/property metadata. Vì vậy, nó hữu ích cho giai đoạn reader chấp nhận schema cũ và mới.
+JsonAlias mainly affects deserialization; during serialization, the canonical property name defined by JsonProperty/property metadata is used. Thus, it helps during the phase when readers accept both old and new schemas.
 
-Nếu cả hai tên cùng xuất hiện trong một JSON object, cần xác định hành vi theo thứ tự token và cấu hình thực tế, hoặc từ chối payload mâu thuẫn bằng validation. Không nên để hai field cùng đại diện một giá trị mà không có quy tắc.
+If both names appear in the same JSON object, define behavior explicitly rather than relying on token order and runtime configuration, or reject conflicting payloads via validation. Never let two fields represent one value without a rule.
 
-## 35. Đặt chính sách default theo đúng ý nghĩa nghiệp vụ
+## 35. Setting Default Policies According to Business Meaning
 
-Default của field mới cần được chọn cẩn thận:
+Defaults for new fields must be chosen carefully:
 
-| Field mới | Default có thể cân nhắc | Câu hỏi cần trả lời |
+| New Field | Candidate Default | Questions to Answer |
 |---|---|---|
-| locale | vi-VN hoặc locale hệ thống | Có thể suy ra từ user hay tenant không? |
-| enabled | false | Không cung cấp có thực sự đồng nghĩa tắt? |
-| tags | Danh sách rỗng | Rỗng có khác với chưa biết không? |
-| createdAt | Không tự tạo thời điểm hiện tại | Có nguồn dữ liệu đáng tin cậy nào không? |
-| status | Enum UNKNOWN hoặc trạng thái mặc định | Consumer có xử lý unknown an toàn không? |
-| currency | Không nên tự đoán | Có thể suy ra từ account/order không? |
+| locale | vi-VN or system locale | Can it be inferred from the user or tenant? |
+| enabled | false | Does omission truly mean disabled? |
+| tags | Empty list | Is empty different from unknown? |
+| createdAt | Do not synthesize current time | Is there a reliable source of truth? |
+| status | UNKNOWN enum or default status | Can consumers handle unknown safely? |
+| currency | Do not guess arbitrarily | Can it be inferred from the account or order? |
 
-Đặc biệt, không nên gán Instant.now() cho một field createdAt bị thiếu nếu dữ liệu cũ thực sự không biết thời điểm tạo. Default giả tạo có thể làm sai báo cáo hoặc audit.
+In particular, never assign Instant.now() to a missing createdAt field when the actual creation time of legacy data is unknown. Fabricated defaults can corrupt reports or audits.
 
-Default là một phần của schema evolution. Nó cần được tài liệu hóa và kiểm thử như một quy tắc dữ liệu.
+Defaults are part of schema evolution. Document and test them as data rules.
 
-## 36. Kiểm thử producer mới với reader cũ
+## 36. Testing New Producers Against Old Readers
 
-Một bài kiểm thử tương thích nên dùng DTO đại diện cho phiên bản reader cũ, rồi đọc JSON do producer mới tạo:
+A compatibility test should use a DTO representing the old reader version and read JSON generated by the new producer:
 
 ~~~java
 class OldUser {
@@ -1134,17 +1134,17 @@ class NewUser {
     private String name;
     private String email;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Producer mới serialize NewUser:
+New producer serializes NewUser:
 
 ~~~java
 String json = newMapper.writeValueAsString(newUser);
 ~~~
 
-Reader cũ deserialize:
+Old reader deserializes:
 
 ~~~java
 OldUser restored = oldMapper.readValue(json, OldUser.class);
@@ -1153,11 +1153,11 @@ assertEquals(newUser.getId(), restored.getId());
 assertEquals(newUser.getName(), restored.getName());
 ~~~
 
-Test cần dùng cấu hình mapper tương ứng với reader cũ. Nếu reader cũ strict, test nên thất bại để cho thấy việc thêm field phá hợp đồng. Nếu hợp đồng yêu cầu tolerant, cấu hình reader cũ theo đúng policy và xác nhận field đã biết vẫn giữ nguyên.
+The test must use the mapper configuration matching the old reader. If the old reader is strict, the test should fail to demonstrate that adding the field breaks the contract. If the contract requires tolerance, configure the old reader per policy and assert known fields are preserved.
 
-## 37. Kiểm thử với mapper strict và tolerant
+## 37. Testing with Strict and Tolerant Mappers
 
-Có thể thể hiện rõ sự khác nhau:
+You can explicitly illustrate the difference:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -1169,7 +1169,7 @@ ObjectMapper tolerantMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Với JSON mới:
+With new JSON:
 
 ~~~java
 assertThrows(
@@ -1181,11 +1181,11 @@ OldUser user = tolerantMapper.readValue(json, OldUser.class);
 assertEquals("Mai", user.getName());
 ~~~
 
-Test này chứng minh điều kiện tương thích nằm ở reader. Không nên chỉ test producer mới serialize được JSON; phải test consumer cũ có đọc được JSON đó không.
+This test proves that compatibility depends on the reader. Do not only test that the new producer can serialize JSON; test whether older consumers can read it.
 
-## 38. Kiểm thử reader mới với payload cũ
+## 38. Testing New Readers Against Old Payloads
 
-Reader mới cần được test bằng fixture JSON cũ không có field mới:
+New readers must be tested with old JSON fixtures lacking the new field:
 
 ~~~java
 String oldJson = """
@@ -1200,17 +1200,17 @@ User restored = newMapper.readValue(oldJson, User.class);
 assertEquals("vi-VN", restored.getLocale());
 ~~~
 
-Test nên xác nhận default thực tế, không chỉ xác nhận deserialize không ném lỗi. Nếu field mới có initializer, constructor logic hoặc Nulls policy, test cần bao gồm:
+Tests should assert the actual default value, not just that deserialization threw no exception. If the new field uses an initializer, constructor logic, or a Nulls policy, include tests for:
 
-- Field bị thiếu.
-- Field có giá trị null.
-- Field có giá trị hợp lệ.
-- Field có giá trị sai kiểu.
-- Field có giá trị rỗng nếu khác null.
+- Field omitted.
+- Field with value null.
+- Field with a valid value.
+- Field with an invalid type.
+- Field with an empty value if distinct from null.
 
-## 39. Kiểm thử nested object và collection
+## 39. Testing Nested Objects and Collections
 
-Ví dụ fixture mới:
+Example new fixture:
 
 ~~~json
 {
@@ -1229,7 +1229,7 @@ Ví dụ fixture mới:
 }
 ~~~
 
-Reader cũ cần đọc được toàn bộ collection nếu policy là bỏ qua field mới:
+An old reader must read the entire collection if the policy is to ignore new fields:
 
 ~~~java
 OldUserBatch batch =
@@ -1239,23 +1239,23 @@ assertEquals(2, batch.getUsers().size());
 assertEquals("Mai", batch.getUsers().get(0).getName());
 ~~~
 
-Nên có fixture riêng cho field mới trong nested object, không chỉ root object. Một mapper strict có thể thành công ở root nhưng thất bại ở nested DTO nếu chỉ root được gắn ignoreUnknown = true.
+Have separate fixtures for new fields in nested objects, not just root objects. A strict mapper can succeed at the root yet fail on a nested DTO if only the root carries ignoreUnknown = true.
 
-## 40. Kiểm thử enum và subtype mới riêng
+## 40. Testing New Enums and Subtypes Separately
 
-Thêm field mới không chứng minh enum và polymorphic hierarchy vẫn tương thích.
+Adding a new field does not prove enums and polymorphic hierarchies remain compatible.
 
-Test enum:
+Enum test:
 
 ~~~java
 String json = """
     {"status":"REFUNDED"}
     """;
 
-// Kiểm tra reader cũ có fallback hoặc báo lỗi theo policy đã định.
+// Verify whether the old reader falls back or errors according to policy.
 ~~~
 
-Test subtype:
+Subtype test:
 
 ~~~java
 String json = """
@@ -1265,31 +1265,31 @@ String json = """
     }
     """;
 
-// Kiểm tra reader cũ xử lý type id mới theo policy đã định.
+// Verify how the old reader handles the new type id according to policy.
 ~~~
 
-Nếu consumer cũ không hỗ trợ subtype mới, không nên xem đó là lỗi "unknown field". Type id là dữ liệu điều khiển việc tạo lớp và cần chính sách riêng.
+If an older consumer does not support a new subtype, do not treat that as an "unknown field" error. Type IDs govern class instantiation and require their own policy.
 
-## 41. Contract test nên kiểm tra những gì?
+## 41. What Should Contract Tests Verify?
 
-Một bộ contract test cho việc thêm field nên kiểm tra:
+A contract test suite for adding fields should verify:
 
-1. Producer mới vẫn phát các field cũ với đúng tên và kiểu.
-2. Producer mới có thể phát field bổ sung.
-3. Reader cũ chấp nhận field bổ sung theo policy.
-4. Reader mới đọc được payload cũ thiếu field mới.
-5. Field thiếu và field null có hành vi đúng.
-6. Nested object và collection cũng tương thích.
-7. Enum và type discriminator không bị thay đổi ngoài dự kiến.
-8. JSON Schema/gateway/schema registry cho phép additive field nếu có.
-9. Proxy/forwarder không làm mất field chưa biết nếu cần round-trip.
-10. Consumer strict vẫn phát hiện lỗi khi policy yêu cầu strict.
+1. New producers still emit old fields with exact names and types.
+2. New producers can emit additive fields.
+3. Old readers accept additive fields per policy.
+4. New readers read old payloads lacking the new field.
+5. Missing and null fields behave properly.
+6. Nested objects and collections are also compatible.
+7. Enums and type discriminators are not altered unexpectedly.
+8. JSON Schema/gateways/schema registries allow additive fields if applicable.
+9. Proxies/forwarders do not drop unknown fields when round-tripping is required.
+10. Strict consumers still detect errors when strictness is required.
 
-Test nên sử dụng fixture versioned được lưu trong repository để bảo vệ các payload đã phát hành trước đó.
+Tests should use versioned fixtures stored in the repository to protect previously released payloads.
 
-## 42. Snapshot test không nên yêu cầu JSON giống hệt khi schema được phép mở rộng
+## 42. Snapshot Tests Should Not Require Exact JSON When Schemas Are Extensible
 
-Nếu test chỉ so sánh toàn bộ JSON string, việc thêm field có thể làm test thất bại dù thay đổi tương thích:
+If tests compare the entire JSON string verbatim, adding a field can fail the test even when the change is compatible:
 
 ~~~java
 assertEquals(
@@ -1298,7 +1298,7 @@ assertEquals(
 );
 ~~~
 
-Khi hợp đồng cho phép field bổ sung, hãy kiểm tra các field cốt lõi:
+When the contract permits additional fields, verify core fields:
 
 ~~~java
 JsonNode node = mapper.readTree(
@@ -1310,25 +1310,25 @@ assertEquals("Mai", node.get("name").asText());
 assertTrue(node.has("email"));
 ~~~
 
-Snapshot vẫn có ích để phát hiện thay đổi ngoài ý muốn, nhưng cần được cập nhật có chủ đích khi schema mở rộng. Không nên dùng snapshot như một hợp đồng cấm mọi field mới nếu hệ thống tuyên bố hỗ trợ additive evolution.
+Snapshots remain helpful for spotting unintended changes, but must be updated deliberately when schemas expand. Do not use snapshots as a rule forbidding all new fields if the system claims to support additive evolution.
 
-## 43. Kiểm tra cấu hình Jackson thực tế
+## 43. Verifying the Actual Jackson Configuration
 
-Một test có thể tạo ObjectMapper mới nhưng production dùng mapper được Spring cấu hình, có module, mix-in, naming strategy và feature khác nhau.
+A test might instantiate a fresh ObjectMapper while production uses a Spring-configured mapper with different modules, mix-ins, naming strategies, and features.
 
-Để test gần production:
+To keep tests close to production:
 
-- Dùng cùng factory/configuration tạo mapper.
-- Kiểm tra FAIL_ON_UNKNOWN_PROPERTIES trên mapper đang được inject.
-- Kiểm tra mix-in hoặc annotation ảnh hưởng target type.
-- Kiểm tra custom deserializer có xử lý unknown property không.
-- Kiểm tra JsonAnySetter và JsonIgnoreProperties trên nested DTO.
+- Use the same factory/configuration that constructs the mapper.
+- Inspect FAIL_ON_UNKNOWN_PROPERTIES on the injected mapper.
+- Check mix-ins or annotations affecting target types.
+- Check whether custom deserializers handle unknown properties.
+- Check JsonAnySetter and JsonIgnoreProperties on nested DTOs.
 
-Không nên thay đổi mapper production trong lúc chạy để thử policy. Hãy tạo mapper test riêng hoặc dùng cấu hình test tương ứng.
+Do not mutate the production mapper at runtime to test policies. Create a dedicated test mapper or use matching test configuration.
 
-## 44. Bảo đảm field mới không phá JSON Schema và OpenAPI
+## 44. Ensuring New Fields Do Not Break JSON Schema and OpenAPI
 
-Nếu OpenAPI schema được khai báo:
+If an OpenAPI schema is declared:
 
 ~~~yaml
 User:
@@ -1340,22 +1340,22 @@ User:
       type: string
 ~~~
 
-Việc bổ sung email vào schema giúp client mới biết field này. Nhưng cần xem schema có đóng object hay không, generator có tạo model strict không và gateway có validate theo schema cũ không.
+Adding email to the schema informs new clients about the field. However, check whether the schema closes the object, whether generators produce strict models, and whether gateways validate against the old schema.
 
-Nếu JSON Schema dùng additionalProperties: false, field mới sẽ bị từ chối cho đến khi schema validator được cập nhật. Nếu schema cho phép additionalProperties, reader có thể tiếp nhận field chưa biết, tùy công cụ.
+If JSON Schema sets additionalProperties: false, new fields will be rejected until the schema validator is updated. If the schema allows additionalProperties, readers can tolerate unknown fields depending on tooling.
 
-OpenAPI mô tả hợp đồng; nó không tự bảo đảm mọi client generator sẽ bỏ qua field chưa biết. Hãy kiểm tra code được sinh ra và runtime parser của các client quan trọng.
+OpenAPI describes the contract; it does not automatically ensure every client generator ignores unknown fields. Inspect generated code and runtime parsers of key clients.
 
-## 45. Versioning khi additive change không đủ
+## 45. Versioning When Additive Changes Are Not Enough
 
-Nếu thay đổi không thể giữ tương thích, có thể cần version:
+If a change cannot preserve compatibility, versioning may be required:
 
-- Version URL như /v1/users và /v2/users.
-- Version header hoặc media type.
-- Version event type/schema.
-- Field version trong envelope.
+- URL versioning such as /v1/users and /v2/users.
+- Header or media type versioning.
+- Event type/schema versioning.
+- A version field in an envelope.
 
-Ví dụ envelope:
+Example envelope:
 
 ~~~json
 {
@@ -1368,65 +1368,65 @@ Ví dụ envelope:
 }
 ~~~
 
-Version giúp consumer biết schema nào đang được gửi. Tuy nhiên, chỉ thêm schemaVersion không tự giải quyết việc reader cũ không biết field đó; reader cũ vẫn cần bỏ qua field mới hoặc nhận một endpoint/topic riêng.
+A version tells consumers which schema is being sent. However, adding schemaVersion alone does not solve an older reader not recognizing a field; the older reader still needs to ignore new fields or receive a separate endpoint/topic.
 
-Versioning phù hợp khi đổi cấu trúc, kiểu dữ liệu, semantics hoặc quy tắc bắt buộc mà không thể triển khai như một additive change an toàn.
+Versioning fits changes to structure, data types, semantics, or requiredness that cannot be rolled out as safe additive changes.
 
-## 46. Quy tắc deprecate và xóa field cũ
+## 46. Rules for Deprecating and Removing Old Fields
 
-Thêm field mới có thể là bước đầu của quá trình đổi tên hoặc đổi cấu trúc. Nên có lộ trình:
+Adding a new field can be the first step in renaming or restructuring. Follow a clear roadmap:
 
-1. Thêm field mới và tiếp tục phát field cũ.
-2. Cập nhật reader để đọc field mới, fallback field cũ.
-3. Theo dõi tỷ lệ consumer đã chuyển sang field mới.
-4. Đánh dấu field cũ deprecated trong tài liệu.
-5. Ngừng phát field cũ trong một phiên bản có thông báo.
-6. Chỉ xóa field cũ khi consumer không còn phụ thuộc.
+1. Add the new field while continuing to emit the old field.
+2. Update readers to read the new field and fall back to the old field.
+3. Monitor the share of consumers migrated to the new field.
+4. Mark the old field deprecated in documentation.
+5. Stop emitting the old field in an announced release.
+6. Remove the old field only after consumers no longer depend on it.
 
-Không nên xóa field cũ chỉ vì consumer chính đã được nâng cấp. Có thể còn consumer ít được quan sát như batch job, dashboard, script hoặc tích hợp đối tác.
+Do not remove an old field just because the primary consumer upgraded. Low-visibility consumers such as batch jobs, dashboards, scripts, or partner integrations may still exist.
 
-## 47. Các tình huống thêm field không an toàn
+## 47. Unsafe Field-Addition Scenarios
 
-| Tình huống | Vì sao có thể phá tương thích | Hướng xử lý |
+| Scenario | Why It Can Break Compatibility | Mitigation |
 |---|---|---|
-| Reader cũ bật FAIL_ON_UNKNOWN_PROPERTIES | Field mới gây UnrecognizedPropertyException | Cập nhật reader hoặc policy tolerant |
-| JSON Schema đóng bằng additionalProperties false | Validator từ chối field mới | Cập nhật schema/gateway trước |
-| Field mới nằm trong nested DTO strict | Reader root vẫn có thể thất bại ở object con | Kiểm tra và cấu hình nested type |
-| Field mới là required creator property | Payload cũ thiếu field và không tạo được object | Default trong creator hoặc rollout reader trước |
-| Field mới có explicit null nhưng setter không chấp nhận | Payload có field null gây lỗi hoặc mất default | Định nghĩa null policy |
-| Thêm enum value | Reader cũ không nhận diện giá trị mới | Rollout consumer hoặc fallback an toàn |
-| Thêm subtype/type id | Reader cũ không resolve subtype | Đồng bộ subtype registry/version |
-| Reader cũ làm proxy | Unknown field bị bỏ và mất khi phát lại | Giữ extension data hoặc JsonNode |
-| Client request strict | Server cũ từ chối field client mới gửi | Tách policy request và response |
-| Field mới làm thay đổi semantics | JSON parse được nhưng kết quả nghiệp vụ sai | Field mới/version schema, tài liệu hóa semantics |
+| Old reader enables FAIL_ON_UNKNOWN_PROPERTIES | New field throws UnrecognizedPropertyException | Update reader or apply tolerant policy |
+| JSON Schema closed with additionalProperties false | Validator rejects new field | Update schema/gateway first |
+| New field inside a strict nested DTO | Root reader can still fail on the child object | Inspect and configure nested types |
+| New field is a required creator property | Old payload lacks the field and cannot construct object | Provide default in creator or roll out reader first |
+| New field has explicit null while setter rejects it | Payload with null field errors or loses default | Define explicit null policy |
+| Adding an enum value | Old reader does not recognize new value | Roll out consumers or use safe fallback |
+| Adding a subtype/type ID | Old reader cannot resolve subtype | Synchronize subtype registry/version |
+| Old reader acts as a proxy | Unknown fields dropped and lost on re-emit | Preserve extension data or JsonNode |
+| Strict client request | Old server rejects field sent by new client | Separate request and response policies |
+| New field changes semantics | JSON parses, but business outcome is wrong | New field/schema version, document semantics |
 
-## 48. Checklist triển khai một field mới
+## 48. Checklist for Rolling Out a New Field
 
-Trước khi producer bắt đầu phát field:
+Before the producer begins emitting the field:
 
-- Xác định field mới là optional hay required.
-- Xác định default khi field bị thiếu.
-- Xác định hành vi khi field có null.
-- Kiểm tra reader cũ có bỏ qua unknown properties không.
-- Kiểm tra nested DTO, collection và Map.
-- Kiểm tra enum/subtype nếu field mới liên quan polymorphism.
-- Kiểm tra JSON Schema, OpenAPI, gateway và schema registry.
-- Xác định consumer có round-trip hoặc forward payload không.
-- Cập nhật tài liệu và contract tests.
-- Lập thứ tự rollout producer/consumer.
-- Theo dõi lỗi deserialize sau khi phát hành.
+- Decide whether the new field is optional or required.
+- Decide the default when the field is absent.
+- Decide behavior when the field is null.
+- Verify older readers ignore unknown properties.
+- Check nested DTOs, collections, and Maps.
+- Check enums/subtypes if the new field involves polymorphism.
+- Check JSON Schema, OpenAPI, gateways, and schema registries.
+- Determine whether consumers round-trip or forward payloads.
+- Update documentation and contract tests.
+- Plan producer/consumer rollout order.
+- Monitor deserialization errors after release.
 
-Sau khi phát hành:
+After release:
 
-- Theo dõi UnrecognizedPropertyException ở consumer strict.
-- Theo dõi mapping errors của reader mới khi nhận payload cũ.
-- Kiểm tra tỷ lệ field mới bị thiếu hoặc null.
-- Xác nhận consumer dùng field mới đã thực sự nhận dữ liệu.
-- Không xóa field cũ trước khi hoàn tất giai đoạn deprecation.
+- Monitor UnrecognizedPropertyException in strict consumers.
+- Monitor mapping errors in new readers receiving old payloads.
+- Check the rate of missing or null values for the new field.
+- Confirm consumers relying on the new field actually receive the data.
+- Do not remove old fields before completing the deprecation window.
 
-## 49. Ví dụ tổng hợp: thêm email vào User một cách tương thích
+## 49. End-to-End Example: Compatibly Adding email to User
 
-Phiên bản đầu:
+Initial version:
 
 ~~~java
 public class UserV1 {
@@ -1451,7 +1451,7 @@ public class UserV1 {
 }
 ~~~
 
-Phiên bản mới:
+New version:
 
 ~~~java
 public class UserV2 {
@@ -1494,7 +1494,7 @@ public class UserV2 {
 }
 ~~~
 
-Reader cũ tolerant:
+Tolerant old reader:
 
 ~~~java
 ObjectMapper oldReader = JsonMapper.builder()
@@ -1502,13 +1502,13 @@ ObjectMapper oldReader = JsonMapper.builder()
     .build();
 ~~~
 
-Reader mới:
+New reader:
 
 ~~~java
 ObjectMapper newReader = new ObjectMapper();
 ~~~
 
-Payload mới:
+New payload:
 
 ~~~json
 {
@@ -1519,7 +1519,7 @@ Payload mới:
 }
 ~~~
 
-Reader cũ đọc được id và name, bỏ qua email và locale. Reader mới đọc payload cũ:
+The old reader reads id and name, ignoring email and locale. The new reader reads the old payload:
 
 ~~~json
 {
@@ -1528,33 +1528,33 @@ Reader cũ đọc được id và name, bỏ qua email và locale. Reader mới 
 }
 ~~~
 
-và giữ default locale là vi-VN. Như vậy, hai chiều tương thích được kiểm tra riêng:
+and keeps the default locale vi-VN. Both compatibility directions are tested separately:
 
-- Reader cũ chấp nhận field mới.
-- Reader mới chấp nhận payload cũ thiếu field mới.
+- The old reader accepts the new fields.
+- The new reader accepts old payloads lacking the new fields.
 
-Nếu reader cũ cần forward toàn bộ dữ liệu, cần bổ sung cơ chế giữ unknown properties thay vì bỏ qua.
+If the old reader must forward the entire payload, add a mechanism to preserve unknown properties rather than ignoring them.
 
-## 50. Nguyên tắc thực hành
+## 50. Practical Principles
 
-- Xem thêm field vào object là additive change có điều kiện, không phải luôn an toàn.
-- Phân biệt producer mới → reader cũ với reader mới → payload cũ.
-- Kiểm tra FAIL_ON_UNKNOWN_PROPERTIES trên mapper thực tế.
-- Dùng JsonIgnoreProperties(ignoreUnknown = true) cho DTO cần tolerant parsing.
-- Dùng JsonAnySetter nếu cần giữ field mở rộng thay vì bỏ qua.
-- Đặt default rõ ràng cho field mới khi đọc payload cũ.
-- Phân biệt missing, null và empty.
-- Dùng JsonSetter(nulls = Nulls.SKIP) hoặc Nulls.FAIL khi semantics yêu cầu.
-- Không coi JsonProperty(defaultValue = ...) là cơ chế tự gán default.
-- Với creator-based DTO, xử lý field mới trong constructor/factory và tránh required nếu cần đọc dữ liệu cũ.
-- Giữ nguyên tên, kiểu và semantics của field hiện có.
-- Kiểm tra field mới trong nested object và collection.
-- Xem enum mới và subtype mới là thay đổi hợp đồng riêng.
-- Kiểm tra JSON Schema, OpenAPI, gateway và các parser ngoài Jackson.
-- Phân biệt response tolerant với request strict khi cần.
-- Giữ unknown fields nếu consumer đóng vai trò proxy hoặc forwarder.
-- Rollout reader trước producer khi reader mới cần field mới.
-- Duy trì field cũ trong giai đoạn deprecation.
-- Viết contract test cho cả hai chiều và các payload version cũ.
+- Treat adding a field to an object as a conditional additive change, not automatically safe.
+- Distinguish new producer → old reader from new reader → old payload.
+- Check FAIL_ON_UNKNOWN_PROPERTIES on the actual mapper.
+- Use JsonIgnoreProperties(ignoreUnknown = true) for DTOs needing tolerant parsing.
+- Use JsonAnySetter if extension fields must be kept instead of discarded.
+- Set explicit defaults for new fields when reading old payloads.
+- Distinguish missing, null, and empty.
+- Use JsonSetter(nulls = Nulls.SKIP) or Nulls.FAIL when semantics require it.
+- Do not treat JsonProperty(defaultValue = ...) as automatic default assignment.
+- For creator-based DTOs, handle new fields in constructors/factories and avoid required when legacy data must still be read.
+- Preserve names, types, and semantics of existing fields.
+- Check new fields in nested objects and collections.
+- Treat new enums and new subtypes as separate contract changes.
+- Check JSON Schema, OpenAPI, gateways, and non-Jackson parsers.
+- Distinguish tolerant responses from strict requests when appropriate.
+- Preserve unknown fields if a consumer acts as a proxy or forwarder.
+- Roll out readers before producers when new readers depend on the new field.
+- Maintain old fields during the deprecation window.
+- Write contract tests for both directions and legacy payload versions.
 
-Thêm field vào JSON object có thể giữ tương thích với bên đọc cũ khi field đó thực sự tùy chọn và reader cũ chấp nhận property chưa biết. Reader mới cũng phải có cách xử lý payload cũ thiếu field, bao gồm default và chính sách null rõ ràng. Khi kiểm tra cả nested object, enum, subtype, schema validator và khả năng forward dữ liệu, việc mở rộng hợp đồng sẽ có cơ sở an toàn hơn thay vì chỉ dựa vào việc Jackson đọc được một ví dụ đơn lẻ.
+Adding a field to a JSON object can remain compatible with older readers when the field is genuinely optional and older readers accept unrecognized properties. New readers must also handle old payloads missing the field, including explicit defaults and null policies. By checking nested objects, enums, subtypes, schema validators, and forwarding requirements, contract expansion rests on solid safety guarantees rather than simply seeing Jackson read one isolated example.

@@ -1,39 +1,39 @@
-# Truyền đồng thời route, thông tin xác thực và mã tương quan
+# Sending Route, Authentication Info, and Correlation ID Together
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một request RSocket thường cần nhiều thông tin ngoài payload nghiệp vụ. Server cần biết route nào sẽ xử lý request, người gửi đã được xác thực ra sao và request thuộc trace hoặc giao dịch nào. RSocket đưa những thông tin này vào phần **metadata** của payload.
+An RSocket request often needs additional information beyond the business payload. The server needs to know which route will handle the request, how the sender is authenticated, and which trace or transaction the request belongs to. RSocket places this information in the **metadata** section of the payload.
 
-Trong Spring, `RSocketRequester` cung cấp API để tạo route và thêm metadata. Khi dùng **composite metadata**, một request có thể chứa nhiều mục metadata độc lập, mỗi mục có MIME type riêng.
+In Spring, `RSocketRequester` provides APIs to specify a route and attach metadata. When using **composite metadata**, a single request can contain multiple independent metadata entries, each with its own MIME type.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt route metadata, composite metadata và custom metadata.
-- Giải thích vai trò của MIME type ở cấp kết nối và ở từng mục composite.
-- Dùng `route()` để định tuyến tới handler Spring.
-- Thêm token xác thực và correlation metadata vào cùng request.
-- Cấu hình encoder, decoder và `MetadataExtractor`.
-- Đọc custom metadata bằng `@Header` trong handler.
-- Phân biệt metadata của từng request với metadata trong SETUP của kết nối.
-- Tránh nhầm metadata với data payload, HTTP header hoặc cơ chế authorization.
+- Distinguish route metadata, composite metadata, and custom metadata.
+- Explain the role of MIME types at the connection level and at each composite entry level.
+- Use `route()` to route to a Spring handler.
+- Attach an authentication token and correlation metadata to the same request.
+- Configure encoders, decoders, and `MetadataExtractor`.
+- Read custom metadata with `@Header` in handlers.
+- Distinguish per-request metadata from connection `SETUP` metadata.
+- Avoid confusing metadata with data payloads, HTTP headers, or authorization mechanisms.
 
-## Metadata nằm ở đâu trong một request?
+## Where Does Metadata Live in a Request?
 
-Một RSocket message có thể chứa hai phần:
+An RSocket message can contain two parts:
 
-- **Data:** payload nghiệp vụ, ví dụ nội dung tạo đơn hàng hoặc dữ liệu đo cảm biến.
-- **Metadata:** thông tin mô tả hoặc điều khiển việc xử lý payload, ví dụ route, thông tin xác thực, correlation ID hoặc tracing context.
+- **Data:** the business payload, such as order creation details or sensor measurements.
+- **Metadata:** information that describes or controls payload processing, such as route, authentication info, correlation ID, or tracing context.
 
-Data và metadata có MIME type riêng. MIME type của data và metadata được khai báo trong SETUP và áp dụng cho kết nối. Khi dùng composite metadata, từng mục metadata bên trong còn có MIME type riêng.
+Data and metadata have their own MIME types. The data and metadata MIME types are declared during `SETUP` and apply to the connection. When using composite metadata, each entry inside also has its own MIME type.
 
-Ví dụ một request tạo đơn hàng:
+Example of an order creation request:
 
-- Data: `CreateOrder` chứa mã sản phẩm và số lượng.
-- Route metadata: `orders.create` để chọn handler.
-- Authentication metadata: bearer token để server xác thực người gọi.
-- Custom correlation metadata: correlation ID để nối log và trace.
+- Data: `CreateOrder` containing product SKU and quantity.
+- Route metadata: `orders.create` to select the handler.
+- Authentication metadata: bearer token for the server to authenticate the caller.
+- Custom correlation metadata: correlation ID to link logs and traces.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~mermaid
 flowchart TD
@@ -46,13 +46,13 @@ flowchart TD
     C --> TR[Custom entry: correlation ID]
 ~~~
 
-Metadata không thay thế Data. Không nên nhét toàn bộ object nghiệp vụ vào metadata chỉ vì Spring có API `metadata()`. Data dành cho nội dung mà handler xử lý; metadata dành cho thông tin định tuyến, xác thực, tracing và ngữ cảnh của request.
+Metadata does not replace Data. Do not stuff entire business objects into metadata just because Spring offers a `metadata()` API. Data is for content that the handler processes; metadata is for routing, authentication, tracing, and request context.
 
-## Route metadata: chọn handler đích
+## Route Metadata: Selecting the Target Handler
 
-Route là địa chỉ logic mà requester dùng để chọn responder. Trong Spring, route thường tương ứng với giá trị của `@MessageMapping`.
+A route is the logical address a requester uses to select a responder. In Spring, the route typically matches the value of `@MessageMapping`.
 
-Ví dụ server:
+Server example:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -78,7 +78,7 @@ class OrderController {
 }
 ~~~
 
-Client chọn handler bằng `route()`:
+Client selects the handler with `route()`:
 
 ~~~java
 Mono<OrderResult> result = requester
@@ -87,19 +87,19 @@ Mono<OrderResult> result = requester
     .retrieveMono(OrderResult.class);
 ~~~
 
-`route("orders.create")` tạo routing metadata theo định dạng chuẩn của RSocket. MIME type của routing metadata là:
+`route("orders.create")` creates routing metadata in the standard RSocket format. The MIME type of routing metadata is:
 
 ```text
 message/x.rsocket.routing.v0
 ```
 
-Trong composite metadata, route là một entry có MIME type này và nội dung là route string. Spring tự encode route khi gọi `route()`; thông thường không cần tự tạo ByteBuf hoặc ghép metadata bằng tay.
+In composite metadata, the route is an entry with this MIME type whose content is the route string. Spring encodes the route automatically when `route()` is called; normally there is no need to build a `ByteBuf` or assemble metadata manually.
 
-Route chỉ phục vụ định tuyến. Biết route `orders.create` không có nghĩa client có quyền tạo đơn hàng. Server vẫn phải xác thực danh tính và kiểm tra authorization cho thao tác tương ứng.
+Routes only serve routing. Knowing the route `orders.create` does not mean the client is permitted to create orders. The server must still authenticate the identity and check authorization for the corresponding operation.
 
-### Route template và biến
+### Route templates and variables
 
-Spring hỗ trợ route có biến:
+Spring supports routes with variables:
 
 ~~~java
 Mono<OrderResult> result = requester
@@ -108,7 +108,7 @@ Mono<OrderResult> result = requester
     .retrieveMono(OrderResult.class);
 ~~~
 
-Server có thể ánh xạ pattern:
+The server can map the pattern:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -121,29 +121,29 @@ Mono<OrderResult> handle(
 }
 ~~~
 
-Với route template, Spring định dạng biến thành chuỗi. Nếu giá trị biến chứa dấu chấm, Spring requester escape dấu chấm để tránh làm thay đổi ranh giới giữa các segment của route. Hãy dùng route có cấu trúc rõ ràng và không tự nối chuỗi tùy tiện từ dữ liệu chưa kiểm tra.
+With route templates, Spring formats variables into strings. If a variable value contains a dot, the Spring requester escapes the dot to avoid altering boundaries between route segments. Use structured routes and avoid arbitrarily concatenating unvalidated strings.
 
-## Composite metadata: nhiều mục metadata trong cùng một request
+## Composite Metadata: Multiple Metadata Items in One Request
 
-Composite metadata là định dạng metadata chuẩn của RSocket cho phép ghép nhiều entry độc lập vào cùng một vùng metadata. Mỗi entry có MIME type và nội dung riêng.
+Composite metadata is the standard RSocket metadata format that lets multiple independent entries be combined into a single metadata section. Each entry has its own MIME type and content.
 
-MIME type của toàn bộ vùng metadata composite là:
+The MIME type of the entire composite metadata section is:
 
 ```text
 message/x.rsocket.composite-metadata.v0
 ```
 
-Ví dụ các entry trong một request:
+Example entries in a request:
 
-| Entry | MIME type | Nội dung |
+| Entry | MIME type | Content |
 |---|---|---|
 | Route | `message/x.rsocket.routing.v0` | `orders.create` |
-| Authentication | `message/x.rsocket.authentication.v0` | Bearer token theo extension xác thực RSocket |
-| Correlation | `application/vnd.acme.correlation+json` | JSON chứa correlation ID và tenant ID |
+| Authentication | `message/x.rsocket.authentication.v0` | Bearer token per the RSocket authentication extension |
+| Correlation | `application/vnd.acme.correlation+json` | JSON containing correlation ID and tenant ID |
 
-Composite metadata không phải là một object JSON lớn chứa tất cả trường. Nó là một chuỗi entry có framing riêng; mỗi entry tự khai báo MIME type để receiver biết cách diễn giải nội dung.
+Composite metadata is not a giant JSON object holding all fields. It is a sequence of framed entries; each entry declares its own MIME type so the receiver knows how to interpret its content.
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~text
 Composite metadata
@@ -158,32 +158,32 @@ Composite metadata
     └── Value: {"correlationId":"...","tenantId":"..."}
 ~~~
 
-Spring Framework mặc định chọn composite metadata cho `RSocketRequester.Builder`. Khi đó:
+Spring Framework chooses composite metadata by default for `RSocketRequester.Builder`. In that mode:
 
-- `route(...)` thêm routing entry.
-- `metadata(value, mimeType)` thêm một entry khác.
-- Có thể gọi `metadata()` nhiều lần để thêm các loại metadata khác nhau.
+- `route(...)` adds a routing entry.
+- `metadata(value, mimeType)` adds another entry.
+- `metadata()` can be called multiple times to add different types of metadata.
 
-Đây là cơ chế cho phép route, thông tin xác thực và correlation ID cùng tồn tại trong một request.
+This is the mechanism that lets route, authentication credentials, and correlation ID coexist in one request.
 
-## Custom metadata: dữ liệu phụ trợ do ứng dụng định nghĩa
+## Custom Metadata: Application-Defined Auxiliary Data
 
-Custom metadata là metadata theo hợp đồng riêng của ứng dụng. Ví dụ:
+Custom metadata is metadata governed by an application-specific contract. Examples:
 
-- Correlation ID hoặc trace context.
-- Tenant ID hoặc thông tin phân vùng.
-- Locale hoặc phiên bản hợp đồng.
-- Feature context hoặc thông tin định tuyến nội bộ bổ sung.
+- Correlation ID or trace context.
+- Tenant ID or partition information.
+- Locale or contract version.
+- Feature context or supplementary internal routing info.
 
-Mỗi custom metadata nên có MIME type rõ ràng. Ví dụ:
+Each custom metadata item should have a clear MIME type. For example:
 
 ```text
 application/vnd.acme.correlation+json
 ```
 
-Tên MIME type nên có namespace của tổ chức hoặc ứng dụng, mô tả định dạng và có thể thể hiện phiên bản nếu schema thay đổi. Tránh dùng một MIME type chung như `application/octet-stream` cho nhiều loại metadata không liên quan, vì receiver sẽ khó chọn decoder đúng.
+The MIME type name should include the organization or application namespace, describe the format, and optionally indicate a version if the schema evolves. Avoid using a generic MIME type like `application/octet-stream` for unrelated metadata types, because the receiver will have difficulty choosing the right decoder.
 
-Ví dụ record:
+Record example:
 
 ~~~java
 record CorrelationMetadata(
@@ -192,7 +192,7 @@ record CorrelationMetadata(
 ) {}
 ~~~
 
-Client thêm metadata:
+Client adds metadata:
 
 ~~~java
 MimeType correlationMimeType =
@@ -210,18 +210,18 @@ Mono<OrderResult> result = requester
     .retrieveMono(OrderResult.class);
 ~~~
 
-Custom metadata cần có encoder ở sender và decoder tương ứng ở receiver. Chỉ truyền một object Java vào `metadata()` không làm cho peer tự hiểu được class đó. Hai phía phải thống nhất MIME type, serialization format và schema.
+Custom metadata requires an encoder on the sender and a corresponding decoder on the receiver. Passing a Java object into `metadata()` alone does not make the peer understand that class. Both sides must agree on the MIME type, serialization format, and schema.
 
-## Truyền đồng thời route, token và correlation ID
+## Sending Route, Token, and Correlation ID Together
 
-Đây là tình huống tổng hợp của bài học. Một request tạo đơn hàng có thể mang ba entry metadata và một phần Data:
+This is the combined scenario of the lesson. An order creation request can carry three metadata entries and one Data section:
 
 1. Route `orders.create`.
-2. Bearer token theo RSocket Authentication Metadata Extension.
-3. Correlation metadata theo MIME type riêng của ứng dụng.
-4. Data chứa nội dung đơn hàng.
+2. Bearer token per the RSocket Authentication Metadata Extension.
+3. Correlation metadata under an application-specific MIME type.
+4. Data containing the order payload.
 
-Ví dụ client:
+Client example:
 
 ~~~java
 import io.rsocket.metadata.WellKnownMimeType;
@@ -270,21 +270,21 @@ class OrderClient {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `route()` tạo routing metadata.
-- `metadata(token, AUTH_MIME)` thêm entry xác thực theo MIME type chuẩn.
-- `metadata(correlation, CORRELATION_MIME)` thêm custom metadata của ứng dụng.
-- `data(command)` encode payload nghiệp vụ.
-- `retrieveMono()` nhận một response.
+- `route()` creates routing metadata.
+- `metadata(token, AUTH_MIME)` adds the authentication entry using the standard MIME type.
+- `metadata(correlation, CORRELATION_MIME)` adds the application's custom metadata.
+- `data(command)` encodes the business payload.
+- `retrieveMono()` receives a single response.
 
-Cần bảo đảm `RSocketRequester` dùng `RSocketStrategies` có encoder cho `CorrelationMetadata`. Nếu dùng Spring Security để xác thực bearer token, server cũng phải cấu hình RSocket Security và JWT decoder phù hợp. Việc gửi token trong metadata không tự xác thực token nếu server chưa có cơ chế kiểm tra.
+Ensure `RSocketRequester` uses `RSocketStrategies` with an encoder for `CorrelationMetadata`. If using Spring Security to authenticate the bearer token, the server must also configure RSocket Security and an appropriate JWT decoder. Sending a token in metadata does not authenticate the token if the server has no verification mechanism configured.
 
-## Cấu hình encoder, decoder và MetadataExtractor
+## Configuring Encoder, Decoder, and MetadataExtractor
 
-Sender cần encoder để chuyển object custom metadata thành byte. Receiver cần decoder để giải mã byte thành kiểu Java và một quy tắc để đặt giá trị đã giải mã vào metadata map.
+The sender needs an encoder to convert custom metadata objects into bytes. The receiver needs a decoder to decode bytes into Java types and a rule to place the decoded values into the metadata map.
 
-Ví dụ cấu hình strategies:
+Strategies configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -324,16 +324,16 @@ class RSocketMetadataConfiguration {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- Jackson encoder serialize `CorrelationMetadata` thành JSON.
-- Jackson decoder deserialize JSON thành `CorrelationMetadata`.
-- `metadataToExtract(..., "correlation")` đăng ký tên mà handler dùng để lấy metadata.
-- MIME type custom phải giống nhau giữa sender và receiver.
+- Jackson encoder serializes `CorrelationMetadata` to JSON.
+- Jackson decoder deserializes JSON into `CorrelationMetadata`.
+- `metadataToExtract(..., "correlation")` registers the name handlers use to retrieve the metadata.
+- The custom MIME type must match between sender and receiver.
 
-`RSocketStrategies` dùng cho cả encoding/decoding và metadata extraction. Trong ứng dụng Spring Boot, có thể khai báo bean strategies để requester builder và RSocket message handler sử dụng cùng cấu hình. Nếu cấu hình client và server ở hai ứng dụng khác nhau, hãy duy trì hợp đồng MIME type và schema tương thích.
+`RSocketStrategies` handles both encoding/decoding and metadata extraction. In a Spring Boot application, you can declare a strategies bean so the requester builder and RSocket message handler share the same configuration. If configuring client and server in separate applications, maintain compatible MIME type and schema contracts.
 
-Ở client, truyền cùng strategies vào builder trước khi tạo requester:
+On the client, pass the matching strategies into the builder before creating the requester:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -341,23 +341,23 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("orders-service", 7000);
 ~~~
 
-Trong ứng dụng Spring Boot, builder được auto-configure có thể đã sử dụng bean `RSocketStrategies` của ứng dụng. Khi tự tạo builder, truyền strategies rõ ràng để custom metadata có encoder tương ứng.
+In a Spring Boot application, an auto-configured builder may already use the application's `RSocketStrategies` bean. When creating a builder manually, pass strategies explicitly so custom metadata has a matching encoder.
 
-### MetadataExtractor xử lý route như thế nào?
+### How does MetadataExtractor handle routes?
 
-`DefaultMetadataExtractor` có hỗ trợ sẵn routing MIME type:
+`DefaultMetadataExtractor` provides built-in support for the routing MIME type:
 
 ```text
 message/x.rsocket.routing.v0
 ```
 
-Nó giải mã route thành String và lưu dưới key `route`. Vì vậy, khi dùng `@MessageMapping`, Spring có thể định tuyến request mà không cần bạn tự đăng ký decoder cho route.
+It decodes the route into a `String` and stores it under the `route` key. Thus, when using `@MessageMapping`, Spring can route requests without you having to manually register a decoder for routes.
 
-Với MIME type khác, cần đăng ký decoder và tên metadata như ví dụ `metadataToExtract`. Nếu custom metadata là một Map JSON cần tách thành nhiều header, có thể dùng overload nhận mapper để đưa từng trường vào output map.
+For other MIME types, register a decoder and metadata name as shown in the `metadataToExtract` example. If custom metadata is a JSON `Map` that needs to be split into multiple headers, use the overload accepting a mapper to place individual fields into the output map.
 
-## Đọc custom metadata trong handler bằng @Header
+## Reading Custom Metadata in Handlers with @Header
 
-Sau khi đăng ký metadata extractor với tên `correlation`, handler có thể nhận metadata đã giải mã bằng `@Header`:
+Once the metadata extractor is registered with name `correlation`, the handler can receive the decoded metadata with `@Header`:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.Header;
@@ -389,17 +389,17 @@ class OrderController {
 }
 ~~~
 
-Route được dùng để chọn method `@MessageMapping("orders.create")`. Custom correlation metadata được đọc bằng `@Header("correlation")` vì tên này khớp với key đã đăng ký trong extractor.
+The route selects `@MessageMapping("orders.create")`. Custom correlation metadata is read via `@Header("correlation")` because that name matches the key registered in the extractor.
 
-Nếu handler cần nhiều giá trị metadata, có thể dùng `@Headers Map<String, Object>` để nhận các giá trị đã được trích xuất. `@Header` không tự giải mã mọi MIME type; metadata phải được đăng ký với extractor và có decoder tương ứng.
+If a handler needs multiple metadata values, it can use `@Headers Map<String, Object>` to receive the extracted values. `@Header` does not automatically decode arbitrary MIME types; metadata must be registered with the extractor and have a matching decoder.
 
-Thông tin xác thực thường được xử lý ở tầng Spring Security hoặc interceptor xác thực. Không nên tự coi một chuỗi token trong metadata map là danh tính đã được xác minh. Sau khi xác thực, authorization vẫn cần kiểm tra quyền trên route và tài nguyên nghiệp vụ.
+Authentication information is usually handled by Spring Security or an authentication interceptor. Do not treat a raw token string in the metadata map as a verified identity. After authentication, authorization must still check permissions on the route and business resources.
 
-### Bearer token và Spring Security
+### Bearer tokens and Spring Security
 
-Bearer token có thể dùng extension xác thực RSocket với MIME type `WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION`. Spring Security cung cấp `BearerTokenMetadata` để biểu diễn token và hỗ trợ JWT qua cấu hình `.jwt(...)` cùng một `ReactiveJwtDecoder`.
+Bearer tokens can use the RSocket authentication extension with MIME type `WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION`. Spring Security provides `BearerTokenMetadata` to represent tokens and supports JWT via `.jwt(...)` configuration together with a `ReactiveJwtDecoder`.
 
-Ví dụ cấu hình interceptor ở server:
+Server interceptor configuration example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -426,92 +426,92 @@ class RSocketSecurityConfiguration {
 }
 ~~~
 
-Spring Boot có thể tự đăng ký security interceptor khi các dependency RSocket Security phù hợp được khai báo. JWT decoder vẫn phải được cấu hình theo issuer hoặc khóa tin cậy của hệ thống. Với connection dùng chung cho nhiều người dùng, gửi token trên từng request cho phép xác thực theo người dùng của request đó; nếu một connection chỉ thuộc về một danh tính, có thể xác thực ngay trong SETUP.
+Spring Boot can auto-register the security interceptor when the appropriate RSocket Security dependencies are declared. The JWT decoder must still be configured for the system's trusted issuer or keys. For connections shared across multiple users, sending tokens per request allows authenticating each request's user; if a connection belongs to a single identity, authentication can happen during `SETUP`.
 
-## Phân biệt metadata của request với metadata của connection
+## Distinguishing Request Metadata from Connection Metadata
 
-Không phải mọi metadata đều thuộc một request cụ thể.
+Not all metadata belongs to a specific request.
 
-| API/frame | Phạm vi | Mục đích |
+| API/frame | Scope | Purpose |
 |---|---|---|
-| `route(...)` | Request | Chọn handler cho request |
-| `metadata(value, mimeType)` | Request | Thêm thông tin xác thực, tracing hoặc context cho request đó |
-| `setupMetadata(...)` | Connection setup | Gửi metadata trong SETUP, thường dùng cho thông tin gắn với phiên kết nối |
-| `@ConnectMapping` | Connection | Xử lý SETUP metadata và metadata push |
-| `METADATA_PUSH` | Connection | Gửi thông báo metadata không gắn với một request cụ thể |
+| `route(...)` | Request | Selects handler for the request |
+| `metadata(value, mimeType)` | Request | Adds authentication, tracing, or context for that request |
+| `setupMetadata(...)` | Connection setup | Sends metadata in `SETUP`, typically for session-scoped info |
+| `@ConnectMapping` | Connection | Handles `SETUP` metadata and metadata push |
+| `METADATA_PUSH` | Connection | Sends metadata notifications not tied to a specific request |
 
-Nếu token ổn định trong toàn bộ vòng đời kết nối, có thể gửi trong SETUP bằng `setupMetadata()`. Server xử lý dữ liệu SETUP qua `@ConnectMapping` hoặc security interceptor phù hợp. Nếu token có thể thay đổi theo request hoặc mỗi request có principal khác nhau, dùng metadata trên request.
+If a token remains stable for the entire connection lifetime, it can be sent in `SETUP` via `setupMetadata()`. The server handles `SETUP` data through `@ConnectMapping` or the appropriate security interceptor. If tokens change per request or each request has a different principal, use per-request metadata.
 
-Metadata push không phải cách thay thế route hoặc custom metadata của request. Nó gửi thông báo ở cấp connection, không gắn với một interaction cụ thể.
+Metadata push is not a substitute for request routing or custom request metadata. It sends connection-level notifications not bound to a specific interaction.
 
-Metadata request thường được mang trong frame mở đầu của tương tác, như REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL hoặc REQUEST_FNF. Với stream, route và context mở đầu không cần lặp lại trong từng payload tiếp theo. Nếu mỗi phần tử stream có correlation riêng, hãy đưa correlation vào chính payload phần tử hoặc dùng cơ chế tracing phù hợp.
+Request metadata is typically carried in the opening frame of an interaction, such as `REQUEST_RESPONSE`, `REQUEST_STREAM`, `REQUEST_CHANNEL`, or `REQUEST_FNF`. For streams, the initial route and context do not need to be repeated in every subsequent payload. If each stream item needs its own correlation, include correlation in the item payload itself or use an appropriate tracing mechanism.
 
-## Điều gì xảy ra nếu không dùng composite metadata?
+## What Happens If Composite Metadata Is Not Used?
 
-`RSocketRequester.Builder.metadataMimeType(...)` cấu hình MIME type metadata cho kết nối trong SETUP.
+`RSocketRequester.Builder.metadataMimeType(...)` configures the connection's metadata MIME type in `SETUP`.
 
-Mặc định Spring dùng:
+By default, Spring uses:
 
 ```text
 message/x.rsocket.composite-metadata.v0
 ```
 
-Nếu thay bằng một MIME type khác, Spring xem MIME type đó là định dạng metadata của route khi route được cung cấp. Khi đó, không có composite envelope để chứa nhiều entry MIME type độc lập. Vì vậy, không thể dùng `.metadata(value, anotherMimeType)` như cách thêm một entry thứ hai.
+If replaced with a different MIME type, Spring treats that MIME type as the metadata format for the route when a route is provided. In that case, there is no composite envelope to hold multiple entries with independent MIME types. Therefore, `.metadata(value, anotherMimeType)` cannot be used to attach a second entry.
 
-| Cấu hình metadata MIME type | Hệ quả |
+| Metadata MIME type configuration | Consequence |
 |---|---|
-| Composite metadata mặc định | Có thể gửi route và nhiều metadata entry khác MIME type |
-| Một MIME type đơn | Toàn bộ metadata dùng định dạng MIME type đó; route được encode theo MIME type đã chọn |
-| Composite nhưng thiếu decoder custom | Sender có thể gửi entry, nhưng receiver không giải mã được custom value thành object ứng dụng |
+| Default composite metadata | Can send a route and multiple metadata entries with different MIME types |
+| Single MIME type | Entire metadata uses that MIME type; route is encoded according to the chosen MIME type |
+| Composite without custom decoder | Sender can send the entry, but receiver cannot decode custom value into an application object |
 
-Nếu cần đồng thời route, authentication và correlation, giữ composite metadata ở cả hai phía. Đừng đổi metadata MIME type của client sang custom correlation MIME type chỉ để gửi một giá trị; việc đó làm mất khả năng ghép các entry độc lập theo cách Spring mong đợi.
+If route, authentication, and correlation are all needed together, keep composite metadata on both sides. Do not switch the client's metadata MIME type to a custom correlation MIME type just to send one value; doing so loses the ability to combine independent entries as Spring expects.
 
-## Bảo mật và quy ước thiết kế metadata
+## Security and Metadata Design Conventions
 
-Metadata thường chứa dữ liệu nhạy cảm hoặc dữ liệu điều khiển. Hãy thiết kế có chủ đích:
+Metadata often contains sensitive or control data. Design it deliberately:
 
-- Dùng MIME type chuẩn của RSocket cho các extension chuẩn như routing và authentication.
-- Dùng MIME type riêng có namespace cho metadata ứng dụng.
-- Định nghĩa schema, kiểu dữ liệu và phiên bản cho custom metadata.
-- Xác thực token bằng Spring Security hoặc cơ chế xác thực đã được kiểm chứng.
-- Kiểm tra authorization cho từng route và tài nguyên.
-- Dùng TLS khi metadata đi qua mạng không tin cậy.
-- Không ghi bearer token, mật khẩu hoặc dữ liệu nhạy cảm vào log.
-- Giới hạn kích thước metadata và số lượng entry để tránh lạm dụng bộ nhớ.
-- Không đặt dữ liệu nghiệp vụ lớn trong metadata; hãy dùng Data payload.
-- Tránh dùng correlation ID do client gửi như bằng chứng danh tính hoặc quyền truy cập.
+- Use standard RSocket MIME types for standard extensions such as routing and authentication.
+- Use namespaced custom MIME types for application metadata.
+- Define schemas, data types, and versions for custom metadata.
+- Authenticate tokens with Spring Security or a verified authentication mechanism.
+- Check authorization for every route and resource.
+- Use TLS when metadata traverses untrusted networks.
+- Do not log bearer tokens, passwords, or sensitive data.
+- Limit metadata size and entry count to prevent memory abuse.
+- Do not put large business data in metadata; use the Data payload.
+- Avoid treating a client-sent correlation ID as proof of identity or access rights.
 
-Correlation ID giúp ghép log và trace, nhưng bản thân nó không phải secret và không chứng minh ai gửi request. Nếu cần truy vết xuyên service, hãy xác định rõ quy tắc tạo, truyền và kiểm tra correlation/trace context.
+Correlation IDs help link logs and traces, but they are neither secrets nor proof of who sent a request. For cross-service tracing, define clear rules for generating, propagating, and validating correlation/trace context.
 
-## Các lỗi thường gặp
+## Common Mistakes
 
-### Gửi route như custom metadata
+### Sending route as custom metadata
 
-Nếu dùng `.metadata("orders.create", customMimeType)` thay cho `.route("orders.create")`, Spring không xem entry đó là routing metadata chuẩn. Handler có thể không được tìm thấy. Dùng `route()` để tạo route.
+Using `.metadata("orders.create", customMimeType)` instead of `.route("orders.create")` prevents Spring from treating that entry as standard routing metadata. The handler may not be found. Always use `route()` to specify the route.
 
-### Gọi metadata() khi kết nối không dùng composite
+### Calling metadata() when the connection is not composite
 
-API thêm metadata entry yêu cầu composite metadata. Nếu connection dùng một metadata MIME type đơn, việc thêm entry custom có thể phát sinh `IllegalArgumentException`. Kiểm tra `metadataMimeType` của builder.
+The API for adding metadata entries requires composite metadata. If the connection uses a single metadata MIME type, adding a custom entry can throw `IllegalArgumentException`. Check the builder's `metadataMimeType`.
 
-### Sender và receiver dùng MIME type khác nhau
+### Sender and receiver use different MIME types
 
-Sender encode theo một MIME type nhưng receiver đăng ký decoder theo MIME type khác. Kết quả là custom metadata không được trích xuất hoặc không có decoder phù hợp. Đặt MIME type thành hằng số hợp đồng và kiểm tra ở cả hai phía.
+The sender encodes with one MIME type while the receiver registers a decoder for another MIME type. As a result, custom metadata is not extracted or lacks a matching decoder. Define MIME types as contract constants and verify them on both sides.
 
-### Nghĩ rằng MetadataExtractor tự giải mã mọi custom metadata
+### Assuming MetadataExtractor automatically decodes all custom metadata
 
-Spring có built-in extraction cho routing metadata. Các MIME type tùy chỉnh cần decoder và đăng ký qua `metadataExtractorRegistry`.
+Spring provides built-in extraction for routing metadata. Custom MIME types require a decoder and registration via `metadataExtractorRegistry`.
 
-### Nhầm metadata với HTTP header
+### Confusing metadata with HTTP headers
 
-RSocket metadata là phần của RSocket payload và có định dạng MIME riêng. Spring có thể đưa giá trị đã trích xuất vào message headers để handler dùng `@Header`, nhưng điều đó không biến metadata thành HTTP header.
+RSocket metadata is part of the RSocket payload and has its own MIME format. Spring can expose extracted values as message headers for `@Header`, but that does not turn metadata into HTTP headers.
 
-### Gửi token trong metadata nhưng không xác thực
+### Sending tokens in metadata without authenticating
 
-Token chỉ là dữ liệu được truyền. Server phải xác minh chữ ký, thời hạn, issuer/audience và áp dụng authorization. Không tin token chỉ vì nó xuất hiện trong metadata.
+A token is just transmitted data. The server must verify signature, expiration, issuer/audience, and enforce authorization. Never trust a token merely because it appears in metadata.
 
-## Kiểm thử route và nhiều metadata entry
+## Testing Route and Multiple Metadata Entries
 
-Một integration test nên xác nhận cả định tuyến và trích xuất custom metadata. Ví dụ, gửi request có correlation metadata rồi kiểm tra handler nhận đúng correlation ID:
+An integration test should verify both routing and custom metadata extraction. For example, send a request with correlation metadata and verify the handler receives the right correlation ID:
 
 ~~~java
 StepVerifier.create(
@@ -528,42 +528,41 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Ngoài trường hợp thành công, kiểm thử nên bao gồm:
+Beyond the happy path, tests should cover:
 
-1. Route đúng được chuyển tới handler tương ứng.
-2. Route không tồn tại bị từ chối theo chính sách lỗi của ứng dụng.
-3. Request có route, authentication và correlation entry cùng lúc.
-4. Custom metadata được giải mã đúng kiểu.
-5. MIME type không được đăng ký bị xử lý như lỗi hoặc metadata không hỗ trợ theo cấu hình.
-6. Thiếu correlation metadata được xử lý theo quy tắc optional/required của ứng dụng.
-7. Token hết hạn hoặc không hợp lệ bị Spring Security từ chối.
-8. Request có nhiều entry metadata nhưng payload Data vẫn được deserialize đúng.
-9. Client và server có cùng cấu hình composite metadata.
-10. Log/trace có correlation ID nhưng không ghi credential.
+1. Valid routes are dispatched to the corresponding handler.
+2. Non-existent routes are rejected according to the application's error policy.
+3. Requests carrying route, authentication, and correlation entries simultaneously.
+4. Custom metadata decoded into the right type.
+5. Unregistered MIME types handled as errors or ignored metadata per configuration.
+6. Missing correlation metadata handled per the application's optional/required rules.
+7. Expired or invalid tokens rejected by Spring Security.
+8. Requests with multiple metadata entries still deserialize the Data payload properly.
+9. Client and server sharing the same composite metadata configuration.
+10. Logs/traces containing the correlation ID without recording credentials.
 
-Test nên chạy qua RSocket transport và codec thật, không chỉ gọi trực tiếp method handler. Như vậy mới kiểm tra được encoding, composite framing, metadata extraction và route mapping.
+Tests should run over a real RSocket transport and real codecs rather than invoking handler methods directly. Only then can encoding, composite framing, metadata extraction, and route mapping be properly verified.
 
-## Checklist trước khi triển khai
+## Pre-Deployment Checklist
 
-Trước khi đưa một hợp đồng metadata vào service, hãy trả lời:
+Before introducing a metadata contract into a service, answer:
 
-1. Route nào được dùng để chọn handler?
-2. Connection có đang dùng `message/x.rsocket.composite-metadata.v0` không?
-3. Authentication metadata dùng MIME type chuẩn nào và server xác thực bằng cơ chế gì?
-4. Custom metadata có MIME type riêng, schema và phiên bản chưa?
-5. Encoder ở sender và decoder ở receiver có tương thích không?
-6. MetadataExtractor đã đăng ký custom MIME type với key cần dùng chưa?
-7. Handler đọc metadata qua `@Header` hay `@Headers`?
-8. Dữ liệu nào thuộc request, dữ liệu nào thuộc SETUP/connection?
-9. Metadata có giới hạn kích thước và được bảo vệ khi truyền không?
-10. Integration test đã xác nhận route, token, correlation và Data cùng hoạt động chưa?
+1. Which route selects the handler?
+2. Is the connection using `message/x.rsocket.composite-metadata.v0`?
+3. Which standard MIME type does authentication metadata use, and how does the server authenticate it?
+4. Does custom metadata have its own MIME type, schema, and version?
+5. Are the sender's encoder and receiver's decoder compatible?
+6. Has `MetadataExtractor` registered the custom MIME type with the required key?
+7. Does the handler read metadata via `@Header` or `@Headers`?
+8. Which data belongs per request and which belongs to `SETUP`/connection?
+9. Is metadata size bounded and protected in transit?
+10. Have integration tests verified that route, token, correlation, and Data all work together?
 
-`route()` tạo routing metadata để chọn handler. Composite metadata cho phép đặt nhiều entry MIME type độc lập trong cùng một request. Custom metadata bổ sung context riêng của ứng dụng, nhưng cần MIME type, encoder/decoder và quy tắc trích xuất thống nhất. Khi kết hợp đúng ba phần này, một request RSocket có thể mang route, thông tin xác thực và correlation ID mà vẫn giữ payload nghiệp vụ trong Data.
+`route()` creates routing metadata to select the handler. Composite metadata lets multiple entries with independent MIME types coexist in the same request. Custom metadata adds application-specific context, but requires consistent MIME types, encoders/decoders, and extraction rules. When these three parts are combined properly, an RSocket request can carry a route, authentication info, and correlation ID while keeping the business payload in Data.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework Reference: RSocketRequester và MetadataExtractor](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework Reference: RSocketRequester and MetadataExtractor](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework 6.2: RSocketRequester.Builder Javadoc](https://docs.spring.io/spring-framework/docs/6.2.6/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.Builder.html)
-- [RSocket Java: CompositeMetadata và WellKnownMimeType](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/metadata/package-summary.html)
+- [RSocket Java: CompositeMetadata and WellKnownMimeType](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/metadata/package-summary.html)
 - [Spring Security Reference: RSocket Authentication](https://docs.spring.io/spring-security/reference/7.0/reactive/integrations/rsocket.html)
-

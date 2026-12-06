@@ -1,276 +1,276 @@
-# Xác minh hành trình nghiệp vụ và các vai trò người dùng quan trọng
+# Verifying Business Journeys and Critical User Roles
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **dịch vụ sẵn sàng nhận request**, **endpoint hoạt động**, **một thao tác kỹ thuật trả thành công** với **hành trình nghiệp vụ hoàn tất đúng hạn cho đúng vai trò người dùng**.
-- Xây dựng **ma trận hành trình × vai trò × cohort** để không bỏ sót người mua, người bán, nhân viên hỗ trợ, bộ phận tài chính/quản trị và những nhóm đặc biệt đang chịu ảnh hưởng.
-- Kiểm chứng đồng thời **khả năng thực hiện đúng quyền** (*positive authorization*) và **khả năng từ chối truy cập sai quyền** (*negative authorization*), gồm ranh giới tổ chức/tenant, phạm vi dữ liệu và quyền thao tác nhạy cảm.
-- Chọn bằng chứng xác minh an toàn: **business SLI theo logical operation, trạng thái cuối, audit, synthetic end-to-end, traces/logs, feature flags và đối soát bất đồng bộ**; hiểu giới hạn của mỗi nguồn.
-- Xác định recovery gates cho từng hành trình và vai trò, cửa sổ outcome đã đủ thời hạn, độ mới dữ liệu, chỉ số an toàn, phần tồn đọng và điều kiện khôi phục/đóng incident.
-- Điều phối xác nhận phục hồi trong **Incident Command**, truyền thông chính xác khi chỉ một phần vai trò/chức năng khỏe, và cải tiến runbook, postmortem không đổ lỗi, diễn tập ứng cứu.
+- Distinguish **a service ready to accept requests**, **an active endpoint**, and **a technical call returning success** from **a business journey completing on time for the right user role**.
+- Build a **journey × role × cohort matrix** so buyers, sellers, support agents, finance/admin teams, and impacted edge segments are never overlooked.
+- Verify both **authorized execution** (*positive authorization*) and **denial of unauthorized access** (*negative authorization*), including tenant/organization boundaries, data scope, and sensitive action permissions.
+- Select safe verification evidence: **logical-operation business SLIs, final states, audits, end-to-end synthetics, traces/logs, feature flags, and async reconciliation**, understanding each source's limits.
+- Define recovery gates per journey and role, mature outcome windows, data freshness, safety invariants, backlog handling, and recovery/closure criteria.
+- Coordinate recovery verification in **Incident Command**, communicate accurately when only some roles/features are healthy, and improve runbooks, blameless postmortems, and response drills.
 
-## 1. Vì sao phải xác minh từ góc nhìn từng vai trò?
+## 1. Why Verify from Each Role's Perspective?
 
-Một nền tảng giao dịch có thể báo **99,9% HTTP 2xx** sau rollback, trong khi các người dùng vẫn gặp những vấn đề khác nhau:
+A transaction platform might report **99.9% HTTP 2xx** after a rollback while different user groups face distinct failures:
 
-- **Người mua** tạo đơn và nhận mã theo dõi, nhưng chưa thấy trạng thái đơn được xác nhận.
-- **Người bán** đăng nhập được nhưng thao tác xác nhận đơn bị trả `403 Forbidden` vì gateway đọc sai role claim.
-- **Nhân viên hỗ trợ** xem được danh sách yêu cầu nhưng không được thực hiện hành động hỗ trợ hợp lệ trong phạm vi được cấp.
-- **Nhân viên tài chính** vẫn tra cứu báo cáo thanh toán bình thường, song hoạt động của họ không chứng minh chức năng của người bán đã khôi phục.
+- **Buyers** create orders and get tracking numbers, yet never see orders reach confirmed status.
+- **Sellers** log in successfully, yet confirming an order returns `403 Forbidden` because the gateway parses a role claim incorrectly.
+- **Support agents** view ticket lists, yet cannot perform valid support actions within their granted scope.
+- **Finance analysts** still pull payment reports normally, yet their success does not prove seller workflows recovered.
 
-Một dashboard tổng hợp theo service có thể bị **lưu lượng cao của người mua** che lấp tỷ lệ lỗi nghiêm trọng của nhóm người bán hoặc nhân viên hỗ trợ. Nếu Incident Commander thấy chỉ số gateway xanh và tuyên bố “dịch vụ đã phục hồi đầy đủ”, đội có thể bỏ sót cả tác động kinh doanh lẫn rủi ro phân quyền.
+An aggregate service dashboard can let **high buyer traffic** mask severe error rates among sellers or support agents. If the Incident Commander sees green gateway charts and declares "full service recovery," the team risks missing both business impact and authorization failures.
 
-Trong chương **Phục hồi dịch vụ** của **DEVOPS_INCIDENT_MANAGEMENT**, mục tiêu là xây dựng năng lực xác nhận kết quả sau phát hiện, phân cấp severity, điều tra và giảm thiểu: **ai cần làm gì, thao tác đó thành công đến đâu, dữ liệu có đúng và an toàn không, điều gì vẫn còn hạn chế?**
+In the **Service Recovery** chapter of **DEVOPS_INCIDENT_MANAGEMENT**, the goal is to verify outcomes after detection, severity triage, investigation, and mitigation: **who needs to do what, how reliably it succeeds, whether data is accurate and safe, and what remains restricted?**
 
-> **Nguyên tắc cốt lõi:** Một dịch vụ không “phục hồi cho mọi người” chỉ vì đã phục hồi cho **một** nhóm người dùng. Mặt khác, cho phép nhiều thao tác hơn không luôn tốt: **truy cập trái quyền được chấp nhận là một lỗi an toàn**, không phải thành công.
+> **Core Principle:** A service is not "recovered for everyone" merely because it recovered for **one** user group. Moreover, permitting more actions is not always better: **allowing unauthorized access is a safety failure**, not a success.
 
-### 1.1. Tại sao một số phép đo quen thuộc chưa đủ?
+### 1.1. Why Familiar Metrics Are Not Enough
 
-| Tín hiệu có vẻ khỏe | Điều nó thực sự kiểm tra | Điều còn phải kiểm chứng |
+| Healthy-Looking Signal | What It Actually Checks | What Still Needs Verification |
 | --- | --- | --- |
-| Liveness/readiness pass | Process và instance đáp ứng logic health probe | Hành trình có đúng quyền, đúng dữ liệu, đúng thời hạn không |
-| Gateway trả 200/202 | Một bước giao tiếp HTTP thành công | Trạng thái cuối của checkout, xuất hóa đơn, callback, giao nhận |
-| `up == 1` | Một target được scrape thành công | Tác động người dùng và tính đúng các vai trò |
-| CPU/DB latency trở bình thường | Một phần tài nguyên đã bớt áp lực | Khách hàng bị ảnh hưởng trước đó đã hoàn tất/được đối soát chưa |
-| Người dùng quản trị đăng nhập được | Đường xác thực của một vai trò hoạt động | Các role khác, quyền thực thi và phân tách tenant |
-| Không có `403` trên dashboard | Không ghi nhận 403 trong nguồn đang xem | Tính năng có bị tắt, nhóm role không còn request, metric có bị thiếu không |
-| Synthetic buyer checkout pass | Một đường, một account và một cohort hoạt động | Seller/support/finance, client cũ, tenant khác, đường thất bại |
+| Liveness/readiness passes | Process and instance satisfy health probe logic | Whether journeys have right permissions, data, and timeliness |
+| Gateway returns 200/202 | One HTTP hop succeeded | Final state of checkout, invoicing, callbacks, delivery |
+| `up == 1` | A target was scraped successfully | User impact and correctness across roles |
+| CPU/DB latency normalizes | Some resource pressure eased | Whether previously impacted customers finished or reconciled |
+| Admin user can log in | Auth path for one role works | Other roles, execution rights, and tenant isolation |
+| No `403`s on dashboard | No 403s recorded in that view | Whether features are off, role has no traffic, or metrics dropped |
+| Synthetic buyer checkout passes | One path, account, and cohort work | Seller/support/finance, legacy clients, other tenants, failure paths |
 
-### 1.2. Phân biệt phục hồi kỹ thuật, phục hồi chức năng và phục hồi theo vai trò
+### 1.2. Distinguishing Technical, Functional, and Role-Based Recovery
 
-| Mức xác nhận | Câu hỏi | Ví dụ |
+| Verification Level | Question | Example |
 | --- | --- | --- |
-| **Infrastructure/service up** | Tiến trình, gateway, kết nối và probe hoạt động? | Pods Ready và API trả response |
-| **Feature available** | Chức năng đã được mở đúng cohort và route? | Nút seller confirm không còn bị tắt bằng flag |
-| **Role can use feature** | Một principal được phép có thực hiện được thao tác hợp lệ? | Seller thuộc shop A xác nhận đơn A |
-| **Role is correctly restricted** | Principal không được phép có bị chặn ở mọi ranh giới? | Seller shop B không xem/sửa đơn shop A |
-| **Business outcome achieved** | Trạng thái cuối đúng, kịp hạn, có audit? | Đơn chuyển sang trạng thái CONFIRMED/READY phù hợp |
-| **Operational recovery** | Các nhóm trọng yếu đủ ổn định và tồn đọng được xử lý? | Recovery gates theo role/cohort đạt; residual có owner |
+| **Infrastructure / service up** | Are processes, gateways, connections, and probes working? | Pods Ready and API responding |
+| **Feature available** | Is the feature enabled for the right cohorts and routes? | Seller confirm button no longer flag-disabled |
+| **Role can use feature** | Can an authorized principal perform a valid operation? | Seller in shop A confirms order A |
+| **Role is correctly restricted** | Are unauthorized principals blocked at every boundary? | Seller in shop B cannot view/edit shop A orders |
+| **Business outcome achieved** | Is the final state accurate, on time, and audited? | Order transitions appropriately to CONFIRMED/READY |
+| **Operational recovery** | Are critical cohorts stable and backlogs handled? | Role/cohort gates pass; residual work has owners |
 
-Đừng coi hai dòng “role can use” và “role is correctly restricted” là cùng một phép đo: **false deny** làm người hợp lệ không thao tác được; **false allow** có thể gây lộ/sửa dữ liệu trái quyền. Cả hai đều quan trọng khi xác nhận khôi phục.
+Do not conflate "role can use" and "role is correctly restricted": **false deny** blocks legitimate users; **false allow** risks unauthorized data exposure or tampering. Both are critical during recovery verification.
 
-## 2. Các khái niệm cần phân biệt: user, identity, role, permission, policy
+## 2. Concepts to Distinguish: User, Identity, Role, Permission, Policy
 
-### 2.1. Ai là “người dùng” trong một hành trình?
+### 2.1. Who Is the "User" in a Journey?
 
-**Vai trò** là tập trách nhiệm/quyền theo hệ thống; **người dùng** hoặc service account là một principal cụ thể có thể mang nhiều vai trò. Hệ thống còn có:
+A **role** is a system bundle of responsibilities/permissions; a **user** or service account is a specific principal that may hold multiple roles. Systems also track:
 
-- **Actor:** principal đang gửi yêu cầu.
-- **Subject/resource:** đơn hàng, hóa đơn, tài khoản, báo cáo mà actor muốn truy cập.
-- **Action:** đọc, tạo, sửa, chấp thuận, hoàn tiền, xuất báo cáo.
-- **Context:** tenant/organization, region, trạng thái order, device, thời gian, mức xác thực, risk flags.
-- **Policy decision:** cho phép hay từ chối theo RBAC/ABAC và quy định nghiệp vụ.
-- **Business outcome:** hành động được thực hiện và commit đúng hay chưa.
+- **Actor:** the principal sending the request.
+- **Subject / resource:** order, invoice, account, or report the actor targets.
+- **Action:** read, create, edit, approve, refund, export report.
+- **Context:** tenant/organization, region, order status, device, time, authentication level, risk flags.
+- **Policy decision:** allow or deny per RBAC/ABAC and business rules.
+- **Business outcome:** whether the action executed and committed properly.
 
-Một principal có thể đồng thời là **buyer** và **seller** nhưng trong một request phải biết **đang hành động với vai trò và tenant nào**. Không suy vai trò từ tên email, đường URL hay việc user tự gửi một claim không được xác minh.
+One principal may act as both **buyer** and **seller**, yet each request must establish **which role and tenant context** applies. Never infer roles from email names, URLs, or unverified client-supplied claims.
 
-### 2.2. Phân biệt xác thực và phân quyền
+### 2.2. Separating Authentication from Authorization
 
-| Lớp | Ý nghĩa | Dạng lỗi khi phục hồi |
+| Layer | Meaning | Recovery Failure Modes |
 | --- | --- | --- |
-| **Authentication (AuthN)** | Xác nhận principal là ai | SSO/token refresh lỗi; MFA không hoàn tất; session hết hạn |
-| **Authorization (AuthZ)** | Xác định actor được làm gì trên tài nguyên nào | Seller hợp lệ bị 403; support xem nhầm tenant; finance bị cấp quyền hoàn tiền |
-| **Business validation** | Kiểm tra điều kiện giao dịch ngoài quyền | Đơn đã hủy không được confirm; hoàn tiền vượt số dư |
-| **Workflow execution** | Xử lý tác vụ và chuyển state cuối đúng | API trả 202 nhưng worker kẹt; webhook trễ |
-| **Audit/reconciliation** | Xác minh ai làm gì, đối tượng nào, kết quả cuối | Có mutation nhưng thiếu audit hoặc trùng side effect |
+| **Authentication (AuthN)** | Verifies who the principal is | SSO/token refresh broken; MFA fails; expired sessions |
+| **Authorization (AuthZ)** | Determines what actor can do on which resource | Valid seller gets 403; support views wrong tenant; finance granted refund power |
+| **Business validation** | Checks transaction rules beyond permissions | Canceled order cannot be confirmed; refund exceeds balance |
+| **Workflow execution** | Processes task and commits final state | API returns 202 while worker stalls; webhook delayed |
+| **Audit / reconciliation** | Verifies who did what to which object, and final result | Mutation without audit or duplicate side effects |
 
-Trên một HTTP API, `401` thường báo thiếu hoặc không hợp lệ thông tin xác thực; `403` thường báo principal đã xác thực nhưng không đủ quyền, tùy hợp đồng. **Không gộp mọi 4xx thành lỗi dịch vụ** và cũng không gộp mọi 403 thành “hệ thống khỏe vì bảo mật đang chặn”.
+On an HTTP API, `401` usually indicates missing or invalid credentials, while `403` indicates an authenticated principal lacking permission, depending on contract. **Do not lump all 4xx into service errors**, nor treat every 403 as "healthy because security is blocking."
 
-- **Expected denial:** seller của shop B xin truy cập đơn shop A và bị từ chối theo policy. Đây là kết quả **đúng**.
-- **Unexpected denial (false deny):** seller của shop A có quyền xác nhận đơn A nhưng bị từ chối. Đây là **lỗi chức năng**.
-- **Unexpected allow (false allow):** seller của shop B xem/sửa được đơn shop A. Đây là **vi phạm tính đúng đắn/an toàn**, dù HTTP trả 200.
+- **Expected denial:** seller from shop B tries to access shop A's order and is denied per policy. This is **correct**.
+- **Unexpected denial (false deny):** seller from shop A authorized to confirm order A gets rejected. This is a **functional failure**.
+- **Unexpected allow (false allow):** seller from shop B views or edits shop A's order. This is a **correctness/safety violation**, even with HTTP 200.
 
-### 2.3. Phân quyền có nhiều lớp và độ trễ
+### 2.3. Authorization Has Multiple Layers and Latency
 
-Một hành trình hợp lệ có thể đi qua:
+A valid journey may traverse:
 
 ```mermaid
 flowchart LR
-    U[Actor với role và tenant] --> I[IdP / SSO / MFA]
+    U[Actor with role and tenant] --> I[IdP / SSO / MFA]
     I --> G[Gateway / session policy]
     G --> A[Application AuthZ]
     A --> D[(Resource ownership / tenant checks)]
     D --> W[Business workflow]
-    W --> E[(Audit và trạng thái cuối)]
+    W --> E[(Audit and final state)]
 ```
 
-Người dùng đăng nhập thành công chưa chứng minh authorization tại API. Gateway cho qua chưa chứng minh application/data layer đã kiểm tra resource ownership. **Thành công phải đúng ở mọi lớp có trách nhiệm**; không được vì phục hồi khẩn cấp mà tắt AuthZ ở một lớp để “cho user vào được”.
+Successful user login does not prove API authorization works. Gateway pass-through does not prove application/data layers checked resource ownership. **Success must hold at every responsible layer**; never disable AuthZ at any layer during emergency recovery just to "let users through."
 
-Những bẫy thường gặp sau rollout/rollback:
+Common traps after rollout or rollback:
 
-- Claim trong access token cũ phản ánh **role mapping** trước khi thay đổi.
-- Role hoặc permission bị cache, TTL chưa hết; nhóm token mới và token cũ hành xử khác nhau.
-- Gateway, backend và worker sử dụng **phiên bản policy khác nhau**.
-- Tenant ID/organization context bị mất khi truyền qua queue hoặc callback.
-- Support session cần bước **step-up authentication/MFA** ở thao tác nhạy cảm, dù đọc thông tin bình thường vẫn khỏe.
-- Service-to-service identity có quyền thực thi tác vụ hệ thống khác quyền của người dùng cuối; không được dùng service account để “đại diện” mọi vai trò khi test.
+- Claims inside older access tokens reflect pre-change **role mappings**.
+- Cached roles or permissions with unexpired TTLs cause old and new tokens to behave differently.
+- Gateway, backend, and workers run **different policy versions**.
+- Tenant ID / organization context gets dropped across queues or callbacks.
+- Support sessions require **step-up authentication / MFA** for sensitive actions while basic reads still work.
+- Service-to-service identities hold system privileges distinct from end-user rights; never use a service account to "proxy" all roles during testing.
 
-Vì vậy, kiểm thử phục hồi nên bao gồm **token đã có từ trước**, **login/session mới**, đúng **MFA/step-up flow** nếu cần, và các phiên bản client vẫn được hỗ trợ.
+Therefore, recovery testing should include **pre-existing tokens**, **fresh logins/sessions**, required **MFA/step-up flows**, and all supported client versions.
 
-## 3. Từ dịch vụ sang ma trận hành trình × vai trò × cohort
+## 3. From Service to a Journey × Role × Cohort Matrix
 
-### 3.1. Định nghĩa một hành trình nghiệp vụ
+### 3.1. Defining a Business Journey
 
-Một **hành trình** không chỉ là tên endpoint. Nó gồm:
+A **journey** is more than an endpoint name. It includes:
 
-1. **Người khởi tạo đủ điều kiện** và ngữ cảnh tenant/role.
-2. **Điểm vào**: UI, API, ứng dụng di động, webhook hay job scheduler.
-3. **Các bước hợp lệ** và những quyền cần có.
-4. **Trạng thái cuối** hoặc kết quả được người dùng thấy.
-5. **Thời hạn** theo trải nghiệm hoặc hợp đồng nghiệp vụ.
-6. **Bảo đảm an toàn**: tính toàn vẹn, phân quyền, idempotency và audit.
-7. **Đường lỗi hợp lệ**: thông báo rõ khi bị từ chối vì thiếu quyền hoặc điều kiện nghiệp vụ.
+1. **Eligible initiator** and tenant/role context.
+2. **Entrypoint:** UI, API, mobile app, webhook, or job scheduler.
+3. **Valid steps** and required permissions.
+4. **Final state** or user-visible result.
+5. **Deadline** per user experience or business contract.
+6. **Safety guarantees:** integrity, authorization, idempotency, and audit.
+7. **Valid error path:** clear feedback when denied for missing permissions or business rules.
 
-Ví dụ “seller xác nhận giao hàng” không dừng ở `POST /orders/{id}/dispatch` trả 200. Nó có thể đòi hỏi order thuộc đúng shop, actor có quyền, trạng thái đơn hợp lệ, event được ghi một lần, trạng thái `DISPATCHED` được đồng bộ và buyer nhìn thấy cập nhật trong thời hạn.
+For instance, "seller confirms dispatch" does not stop at `POST /orders/{id}/dispatch` returning 200. It may require verifying the order belongs to the shop, actor authorization, valid order status, single event recording, synced `DISPATCHED` state, and timely visibility to the buyer.
 
-### 3.2. Ma trận trách nhiệm, quyền và kết quả kỳ vọng
+### 3.2. Matrix of Responsibilities, Permissions, and Expected Outcomes
 
-| Vai trò | Hành trình cần hoạt động | Positive check: được phép | Negative check: phải bị từ chối |
+| Role | Journey That Must Work | Positive Check: Allowed | Negative Check: Must Be Denied |
 | --- | --- | --- | --- |
-| **Buyer** | Tạo đơn, thanh toán, xem trạng thái đơn của mình | Tạo logical order hợp lệ, thấy confirmation đúng hạn | Không đọc/sửa đơn người mua khác hoặc xem hóa đơn tenant khác |
-| **Seller** | Xem đơn shop mình, xác nhận đóng gói/giao hàng | Confirm/dispatch một đơn hợp lệ thuộc shop đã gán | Không dispatch đơn shop khác, không thay kết quả thanh toán |
-| **Support agent** | Tra cứu/tạo hỗ trợ trong phạm vi được cấp; cập nhật case hợp lệ | Cập nhật ticket có phân quyền và audit; không vượt phạm vi thao tác | Không mở dữ liệu vượt tenant/scope, không hoàn tiền nếu không có quyền |
-| **Finance analyst** | Xem báo cáo đối soát và trạng thái settlement | Đọc báo cáo thuộc đúng tổ chức và thời điểm được phép | Không sửa đơn hoặc phát lệnh refund khi chỉ có quyền đọc |
-| **Privileged operator** | Khôi phục dịch vụ/đối soát theo quyền được giao | Dùng công cụ có phê duyệt, audit, nguyên tắc tối thiểu quyền | Không dùng quyền admin để bỏ qua kiểm soát tiền tệ và ranh giới tenant |
+| **Buyer** | Create order, pay, view own order status | Creates valid logical order, sees confirmation on time | Cannot read/edit another buyer's order or cross-tenant invoices |
+| **Seller** | View shop orders, confirm packing/dispatch | Confirms/dispatches valid order in assigned shop | Cannot dispatch another shop's order or alter payment outcome |
+| **Support agent** | Lookup/update tickets within granted scope | Updates ticket with proper scope and audit; stays within limits | Cannot open out-of-scope tenant data or issue unauthorized refunds |
+| **Finance analyst** | View reconciliation reports and settlement status | Reads reports for right org and authorized timeframe | Cannot edit orders or issue refunds with read-only permissions |
+| **Privileged operator** | Service recovery / reconciliation per granted authority | Uses approved tools with audit and least privilege | Cannot bypass financial controls or tenant boundaries using admin rights |
 
-Đây là ví dụ **phân quyền minh họa**; sản phẩm thực phải lấy quyền từ policy được phê duyệt. Vai trò “support” **không mặc định** được truy cập mọi khách hàng, và vai trò “operator” **không đồng nghĩa** có quyền vô hạn.
+These are **illustrative permission models**; real products must follow approved policies. A "support" role **does not automatically** access every customer, and "operator" **does not mean** unlimited privileges.
 
-### 3.3. Thêm các chiều để tìm nhóm bị ẩn trong trung bình tổng
+### 3.3. Adding Dimensions to Catch Segments Hidden in Averages
 
-Một role có thể hoạt động ở web nhưng lỗi ở mobile phiên bản cũ; hoặc đúng với tenant A nhưng sai ở tenant B. Ma trận kiểm chứng nên xét các chiều:
+A role might work on web yet fail on legacy mobile; or work for tenant A yet fail for tenant B. Verification matrices should consider:
 
-| Chiều | Ví dụ phân nhóm | Rủi ro nếu bỏ qua |
+| Dimension | Segment Examples | Risk If Ignored |
 | --- | --- | --- |
-| **Role/permission bundle** | Buyer, seller, support scoped, finance read-only | Luồng traffic cao che quyền lỗi của role hiếm |
-| **Tenant/organization** | Shop A/Shop B, org lớn/nhỏ | Lộ dữ liệu chéo tenant, sai ownership |
-| **Region/zone** | Region A, B | Auth gateway/IdP cache hoặc queue lỗi theo vùng |
-| **Client/session age** | Web, mobile cũ, token mới, token còn cache | Claim/SDK/version chưa cập nhật |
-| **Feature state** | On, canary, disabled, fallback | 0 errors vì feature đã bị tắt |
-| **Operation type** | Read, write, async callback, privileged action | Một route khỏe không chứng minh các loại khác |
-| **Business condition** | Đơn mới, đã hủy, đã hoàn tiền, pending | Bỏ qua validation hoặc lỗi state transition |
-| **Integration** | Payment method, partner, SSO provider | Provider-specific failure, webhook không khớp |
+| **Role / permission bundle** | Buyer, seller, scoped support, read-only finance | High-traffic flows hide permission errors on rarer roles |
+| **Tenant / organization** | Shop A/Shop B, large/small orgs | Cross-tenant leaks, wrong ownership |
+| **Region / zone** | Region A, B | Regional Auth gateway/IdP cache or queue failures |
+| **Client / session age** | Web, legacy mobile, new token, cached token | Outdated claims/SDKs/versions |
+| **Feature state** | On, canary, disabled, fallback | 0 errors because feature is turned off |
+| **Operation type** | Read, write, async callback, privileged action | One healthy route does not prove others work |
+| **Business condition** | New, canceled, refunded, pending orders | Skipped validation or broken state transitions |
+| **Integration** | Payment method, partner, SSO provider | Provider-specific failures, mismatched webhooks |
 
-**Không thể thử mọi tổ hợp** trong lúc incident. Dùng ưu tiên theo **tác động, rủi ro dữ liệu, lịch sử lỗi và cohort đã bị ảnh hưởng**, đồng thời ghi các giao điểm **chưa được xác minh**. Đặc biệt các thao tác tài chính và phân quyền sai cần hard gate dù số request thấp.
+**You cannot test every combination** during an incident. Prioritize by **impact, data risk, failure history, and affected cohorts**, while explicitly recording **unverified** intersections. Financial actions and permission errors require hard gates even at low volume.
 
-### 3.4. Ma trận trạng thái kiểm chứng
+### 3.4. Verification Status Matrix
 
-| Trạng thái | Ý nghĩa | Hành động |
+| Status | Meaning | Action |
 | --- | --- | --- |
-| **HEALTHY** | Đủ bằng chứng hành trình đúng hạn và an toàn trong phạm vi xét | Có thể xét recovery gate |
-| **DEGRADED** | Thao tác vẫn có thể dùng nhưng chậm/giới hạn ngoài cam kết | Nêu tác động, tiếp tục giảm thiểu |
-| **FAILED** | Người có quyền không hoàn tất thao tác hợp lệ | Điều tra đường lỗi và outcome |
-| **DISABLED** | Chủ động tắt tính năng/role access theo biện pháp bảo vệ | Không dùng “không có lỗi” để gọi đã phục hồi |
-| **UNVERIFIED** | Không đủ samples, thiếu nguồn, chưa thử đường cần thiết | Thu bằng chứng an toàn; ghi bất định |
-| **UNSAFE** | Có bằng chứng truy cập trái quyền, sai tenant, charge/refund trùng | Ngăn tác động theo runbook, hard gate không đạt |
-| **RECOVERING** | Chỉ số đang cải thiện nhưng chưa đủ cửa sổ hoặc tồn đọng | Theo dõi và đối soát |
+| **HEALTHY** | Sufficient evidence that journey is on time and safe in evaluated scope | Eligible for recovery gate consideration |
+| **DEGRADED** | Action works but slower or more limited than committed | State impact, continue mitigation |
+| **FAILED** | Authorized user cannot complete valid action | Investigate error path and outcome |
+| **DISABLED** | Feature/role access intentionally disabled as safeguard | Do not use "no errors" to claim recovered |
+| **UNVERIFIED** | Too few samples, missing source, key path untested | Gather safe evidence; log uncertainty |
+| **UNSAFE** | Evidence of unauthorized access, wrong tenant, duplicate charges/refunds | Contain impact per runbook; hard gate fails |
+| **RECOVERING** | Metrics improving, but windows or backlog incomplete | Monitor and reconcile |
 
-Một hành trình có thể **HEALTHY cho buyer web region B** nhưng **FAILED cho seller mobile region A**. Không cập nhật trạng thái của cả dịch vụ chỉ dựa vào một ô.
+A journey may be **HEALTHY for buyer web in region B** while **FAILED for seller mobile in region A**. Never update overall service status from a single cell.
 
-## 4. Định nghĩa recovery gate cho từng hành trình/role
+## 4. Defining Recovery Gates per Journey and Role
 
-### 4.1. Gắn kết quả cuối và thời gian phục vụ
+### 4.1. Tie Final Outcomes to Service Deadlines
 
-Mỗi dòng của ma trận nên có **điều kiện thành công được định nghĩa trước**, ví dụ:
+Each row of the matrix needs **predefined success criteria**, for example:
 
-| Vai trò và hành trình | Success cuối cùng | Deadline đào tạo | Nguồn bằng chứng |
+| Role and Journey | Final Success | Training Deadline | Evidence Source |
 | --- | --- | --- | --- |
-| Buyer → checkout | Logical order được xác nhận an toàn và hiện cho buyer | 2 phút | Order ledger + UI/API state |
-| Seller → confirm dispatch | Order thuộc shop được chuyển `DISPATCHED` đúng một lần, buyer thấy trạng thái | 5 phút | Audit + order state + seller response |
-| Support → cập nhật case | Case trong scope có state/audit phù hợp, khách nhìn thấy theo contract | 3 phút | Ticket ledger + audit trail |
-| Finance → xem báo cáo đối soát | Báo cáo đúng tổ chức, đủ mới, chỉ đọc, mở trong latency cho phép | 1 phút | Report query/synthetic + access audit |
+| Buyer → checkout | Logical order safely confirmed and visible to buyer | 2 minutes | Order ledger + UI/API state |
+| Seller → confirm dispatch | Shop order transitions to `DISPATCHED` once, visible to buyer | 5 minutes | Audit + order state + seller response |
+| Support → update case | Scoped case reflects valid state/audit, visible per contract | 3 minutes | Ticket ledger + audit trail |
+| Finance → view reconciliation report | Org-scoped report, sufficiently fresh, read-only, opens within latency target | 1 minute | Report query/synthetic + access audit |
 
-Các thời hạn là **giả định để học**, không phải cam kết chung của SaaS/marketplace. Với chức năng ngoài phạm vi SLI hiện có, IC và business owner phải **ghi điều kiện tạm thời có căn cứ và người phê duyệt**, không tự thay ngưỡng sau khi thấy số liệu chỉ để “pass”.
+Deadlines are **hypothetical for learning**, not universal SaaS/marketplace SLAs. For capabilities outside existing SLIs, the IC and business owner must **document grounded interim criteria with an approver**, never shifting thresholds after seeing numbers just to "pass."
 
-### 4.2. Tử số, mẫu số và lỗi phân quyền
+### 4.2. Numerator, Denominator, and Authorization Errors
 
-Một business SLI cho seller confirm có thể định nghĩa:
+A business SLI for seller confirmation could be defined as:
 
 ```text
 seller_dispatch_on_time_sli
-  = số logical dispatch intents hợp lệ của seller được phép,
-    đã ghi trạng thái cuối đúng trong 5 phút
-  / số logical dispatch intents hợp lệ của seller được phép,
-    đã đủ 5 phút để đánh giá
+  = valid authorized seller logical dispatch intents
+    recording accurate final state within 5 minutes
+  / valid authorized seller logical dispatch intents
+    mature at least 5 minutes for evaluation
 ```
 
-Đặc biệt:
+Specifically:
 
-- Một **logical intent** có thể tạo nhiều HTTP retries hoặc event deliveries; không đếm thành nhiều người dùng.
-- **403 sai quyền trên intent hợp lệ** phải được tính là thất bại theo định nghĩa hành trình, không loại khỏi mẫu số vì request “không đến handler”.
-- **403 đúng quyền với actor không được phép** là kết quả mong đợi của phép thử negative, **không đưa vào mẫu số của positive success SLI**.
-- Intent thất bại do **business rule hợp lệ** (ví dụ đơn đã hủy) có thể là một kết quả ứng dụng đúng, tùy định nghĩa SLI từ trước; cần phân biệt lỗi hệ thống với từ chối nghiệp vụ đúng.
-- Một hành trình disabled từ UI có thể không phát ra HTTP request. Khi đó cần **đo khả năng bắt đầu hành trình** và availability, không suy 100% success từ mẫu số rỗng.
-- Nếu kết quả chưa biết do audit/ingest chậm, phân loại **unknown** riêng; không tự bỏ khỏi mẫu số hoặc ghi success.
+- One **logical intent** may trigger multiple HTTP retries or event deliveries; do not count them as multiple users.
+- **Erroneous 403s on valid intents** count as failures under the journey definition—never drop them from the denominator because the request "never reached the handler."
+- **Correct 403s against unauthorized actors** are expected negative test outcomes—**never include them in the positive success SLI denominator**.
+- Intents rejected by **valid business rules** (e.g., order already canceled) can be valid application outcomes per predefined SLI rules; separate system errors from valid business rejections.
+- A UI-disabled journey may emit zero HTTP requests. Measure **ability to start the journey** and availability rather than inferring 100% success from an empty denominator.
+- If outcomes remain unknown due to slow audit/ingest, categorize **unknown** separately; never drop from the denominator or mark as success.
 
-### 4.3. Công thức giới hạn khi còn unknown
+### 4.3. Bound Formulas When Unknowns Remain
 
-Trong một cohort **250 logical seller dispatch intents hợp lệ, đã đủ hạn đánh giá**:
+In a cohort of **250 eligible mature logical seller dispatch intents**:
 
-- 247 đã xác minh thành công đúng hạn.
-- 2 đã xác minh không thành công đúng hạn.
-- 1 chưa xác định được trạng thái cuối.
+- 247 are verified on-time successes.
+- 2 are verified failures to meet deadline.
+- 1 has an unknown final state.
 
-Khi các nhóm không trùng và mẫu số đáng tin:
+When categories are mutually exclusive and the denominator is reliable:
 
 ```text
-Lower bound = 247 / 250       = 98,8%
-Upper bound = (247 + 1) / 250 = 99,2%
+Lower bound = 247 / 250       = 98.8%
+Upper bound = (247 + 1) / 250 = 99.2%
 
-Khoảng SLI hợp lệ: [98,8%, 99,2%]
+Valid SLI interval: [98.8%, 99.2%]
 ```
 
-Đây là **giới hạn logic**, không phải confidence interval thống kê. Nếu gate yêu cầu **≥ 98,5%**, lower bound đủ đạt gate tỷ lệ, **nhưng** một unknown vẫn phải có quy trình đối soát và gate an toàn riêng. Nếu yêu cầu ≥ 99,0%, không được tự quyết định pass hay fail vì khoảng cắt qua ngưỡng; cần thu thêm dữ liệu hoặc theo quy định về trường hợp không đủ chứng cứ.
+This is a **logical bound**, not a statistical confidence interval. If the gate requires **≥ 98.5%**, the lower bound passes the rate gate, **yet** the single unknown still requires reconciliation and a separate safety gate. If the target is ≥ 99.0%, you cannot declare pass or fail because the interval straddles the threshold; gather more data or follow insufficient-evidence policy.
 
-### 4.4. Hard safety gates không bị bù bằng tỷ lệ tốt
+### 4.4. Hard Safety Gates Cannot Be Offset by High Rates
 
-Một ca có 99,9% checkout thành công nhưng audit phát hiện một seller truy cập được đơn của shop khác thì **không thể tuyên bố phục hồi đầy đủ an toàn** chỉ dựa vào success. Những bất biến thường cần xác nhận:
+A scenario with 99.9% successful checkouts where an audit finds one seller accessing another shop's orders **cannot be declared safely recovered** based on success rate alone. Common invariants to verify:
 
-- **Tenant isolation:** actor không đọc/sửa được dữ liệu vượt phạm vi.
-- **Least privilege:** vai trò chỉ đọc không thực hiện mutation; support chỉ dùng quyền đã được phê duyệt.
-- **Separation of duties:** những quy trình nhạy cảm vẫn cần phê duyệt nhiều bước nếu policy yêu cầu.
-- **Idempotency/data integrity:** không tạo order/refund/payment trùng hoặc thay trạng thái sai.
-- **Auditability:** thao tác quan trọng được ghi nhận đúng và không có mất audit vượt quy định.
-- **Security posture:** không “chữa” lỗi 403 bằng cách tắt tất cả policy checks hoặc sử dụng admin token cho mọi test.
+- **Tenant isolation:** actors cannot read/modify out-of-scope data.
+- **Least privilege:** read-only roles cannot mutate; support uses only approved rights.
+- **Separation of duties:** sensitive workflows preserve multi-step approvals where policy requires.
+- **Idempotency / data integrity:** no duplicate orders/refunds/payments or corrupted state transitions.
+- **Auditability:** critical actions are accurately logged without audit loss beyond rules.
+- **Security posture:** never "fix" 403 errors by disabling policy checks or running all tests with admin tokens.
 
-Không có phát hiện unauthorized access trong một số ít synthetic tests **không chứng minh tuyệt đối** sẽ không có lỗi bảo mật. Phải kết hợp audit, policy tests, blast-radius controls, monitoring và phê duyệt của owner an toàn thông tin theo rủi ro thực tế.
+Seeing no unauthorized access in a handful of synthetic tests **does not absolutely prove** zero security bugs exist. Combine audits, policy tests, blast-radius controls, monitoring, and security owner sign-off scaled to real risk.
 
-## 5. Xác minh positive path và negative path an toàn
+## 5. Safely Verifying Positive and Negative Paths
 
-### 5.1. Bộ tình huống tối thiểu cho từng vai trò
+### 5.1. Minimum Test Scenarios per Role
 
-| Persona giả định | Positive test | Negative test | Không được bỏ qua |
+| Hypothetical Persona | Positive Test | Negative Test | Must Not Be Skipped |
 | --- | --- | --- | --- |
-| Buyer-A | Tạo và xem đơn thuộc Buyer-A | Không đọc/sửa đơn Buyer-B | Payment state và quyền xem hóa đơn |
-| Seller-ShopA | Confirm một đơn hợp lệ ShopA | Bị chặn khi confirm đơn ShopB | Chuyển trạng thái đúng một lần |
-| Support-Scoped | Cập nhật case trong scope được gán | Không đọc case ngoài scope hoặc thao tác refund trái quyền | Audit/step-up MFA nếu policy yêu cầu |
-| Finance-ReadOnly | Mở báo cáo thuộc OrgA | Không mutate settlement và không xem OrgB | Data freshness và dữ liệu nhạy cảm |
+| Buyer-A | Create and view Buyer-A's order | Cannot read/edit Buyer-B's order | Payment state and invoice access |
+| Seller-ShopA | Confirm valid ShopA order | Blocked from confirming ShopB order | Single state transition |
+| Support-Scoped | Update assigned in-scope ticket | Cannot read out-of-scope tickets or issue unauthorized refunds | Audit / step-up MFA if policy requires |
+| Finance-ReadOnly | Open OrgA report | Cannot mutate settlements or view OrgB | Data freshness and sensitive data handling |
 
-Phép thử **negative** dùng tài nguyên kiểm thử thuộc tenant test khác và account có quyền được kiểm soát; không dò quét đơn khách thật hoặc truy cập dữ liệu trái phép. Test có thể dùng **synthetic test tenant**, fixture cô lập, dữ liệu giả và các controls được phê duyệt.
+**Negative** checks use test resources in separate test tenants and controlled test accounts; never probe real customer orders or access unauthorized data. Tests may use **synthetic test tenants**, isolated fixtures, mock data, and approved controls.
 
-### 5.2. Phải xác minh cả hành vi được hiển thị và hành vi của API
+### 5.2. Verify Both UI Behavior and API Behavior
 
-Nếu UI ẩn nút refund nhưng API vẫn nhận `POST /refund` từ client có token không đủ quyền, UI không phải ranh giới bảo mật đáng tin. Ngược lại, API có thể deny đúng nhưng UI vẫn hiển thị nút cho role không hợp lệ, tạo lỗi trải nghiệm; hai đường cần được kiểm chứng theo scope.
+If the UI hides the refund button while the API still accepts `POST /refund` from an under-privileged token, the UI is not a trustworthy security boundary. Conversely, the API might deny properly while the UI still exposes buttons to invalid roles, causing broken UX; verify both layers within scope.
 
-Không tự dùng UI của một role để kết luận API chắc chắn chặn quyền. Test security boundaries ở lớp **backend/resource access**, trong môi trường đã được ủy quyền, kết hợp audit. Không đưa payload thực hoặc account mật khẩu vào tài liệu/báo cáo incident.
+Never use one role's UI behavior alone to conclude the API enforces restrictions. Test security boundaries at the **backend/resource access layer** in authorized environments alongside audits. Never put real payloads or account passwords into incident docs or reports.
 
-### 5.3. Session cũ, session mới và quyền thay đổi giữa chừng
+### 5.3. Old Sessions, New Sessions, and Mid-Flight Role Changes
 
-Sau khi sửa role mapping, cần kiểm tra:
+After fixing role mapping, verify:
 
-1. Login mới với role đúng qua SSO/OIDC/SAML theo contract.
-2. Session/token đã được cấp trước sự cố, nhất là khi token chứa claim cũ.
-3. Token refresh/revocation và thời điểm policy/cache thực sự có hiệu lực.
-4. Người dùng đổi tenant/organization trong cùng tài khoản.
-5. Step-up MFA cho thao tác nhạy cảm; không tắt MFA như “giải pháp”.
-6. Mối quan hệ principal với resource ownership sau khi qua worker/queue.
+1. Fresh logins with right roles via SSO/OIDC/SAML per contract.
+2. Pre-incident sessions/tokens, especially when tokens embed older claims.
+3. Token refresh/revocation and when policy/cache changes take effect.
+4. Users switching tenants/organizations under the same account.
+5. Step-up MFA for sensitive operations; never disable MFA as a "workaround."
+6. Principal-to-resource ownership preservation across workers/queues.
 
-Nếu cần buộc sign-out hoặc refresh token để áp dụng quyền mới, đây là **thay đổi tác động trải nghiệm**; cần thông báo và đánh giá rủi ro, không xóa toàn bộ sessions production mù quáng.
+If forcing sign-outs or token refreshes is needed to apply new permissions, treat it as a **user-impacting change** requiring notification and risk review—never wipe all production sessions blindly.
 
-## 6. Hành trình bất đồng bộ: API 202 là bước đầu, không phải điểm kết
+## 6. Asynchronous Journeys: API 202 Is the Start, Not the Finish
 
-### 6.1. Ví dụ seller dispatch qua worker
+### 6.1. Seller Dispatch via Worker Example
 
 ```mermaid
 sequenceDiagram
@@ -281,72 +281,72 @@ sequenceDiagram
     participant W as Fulfillment Worker
     participant D as Order DB/Audit
     participant B as Buyer
-    S->>G: Dispatch order thuộc ShopA
-    G->>O: Principal + scope đã xác thực
-    O->>D: Kiểm tra ownership / trạng thái hợp lệ
+    S->>G: Dispatch order in ShopA
+    G->>O: Authenticated principal + scope
+    O->>D: Check ownership / valid state
     O->>Q: Publish dispatch intent + operation ID
     O-->>S: 202 Accepted
     Q->>W: Deliver event
-    W->>D: Cập nhật trạng thái cuối đúng một lần
-    D-->>S: Trạng thái DISPATCHED để tra cứu
-    D-->>B: Trạng thái order cập nhật
-    Note over S,B: Hành trình chỉ đạt khi business outcome đúng và an toàn
+    W->>D: Update final state once
+    D-->>S: DISPATCHED state available for lookup
+    D-->>B: Order status updated
+    Note over S,B: Journey passes only when business outcome is accurate and safe
 ```
 
-Nếu handler gateway mất role context nhưng vẫn có service account để worker ghi DB, hệ thống có nguy cơ **bypass authorization**. Việc worker nhận được event không tự chứng minh actor ban đầu có quyền. Kiến trúc an toàn cần xác định và bảo vệ thông tin actor/tenant/authorization decision qua ranh giới bất đồng bộ theo contract, đồng thời kiểm tra lại các điều kiện nghiệp vụ cần thiết ở thời điểm thực thi.
+If gateway handlers strip role context while workers write to the DB using a service account, the system risks **authorization bypass**. A worker receiving an event does not prove the original actor had permission. Safe architecture preserves and protects actor/tenant/authorization context across async boundaries per contract, re-checking required business invariants at execution time.
 
-### 6.2. Đo cả kết quả kỹ thuật lẫn kết quả nghiệp vụ
+### 6.2. Measuring Both Technical and Business Outcomes
 
-| Chỉ số | Trả lời | Giới hạn |
+| Indicator | What It Answers | Limitation |
 | --- | --- | --- |
-| HTTP status của dispatch API | Yêu cầu được tiếp nhận/từ chối theo route? | 202 không phải trạng thái cuối |
-| AuthN/AuthZ outcome có phân loại | User hợp lệ có được cho phép, user sai quyền có bị chặn? | Cần phân biệt denial đúng với false deny |
-| Broker delivery/ack | Event có được vận chuyển/nhận? | ACK không tự chứng minh DB commit |
-| Processing duration/queue age | Công việc chậm ở bước nào? | Thời gian worker không gồm toàn bộ journey |
-| Logical dispatch state | Đơn đạt DISPATCHED hợp lệ, đúng hạn? | Phải kiểm tra đúng ownership và audit |
-| Buyer visibility | Buyer thấy trạng thái đơn cập nhật? | Có thể chậm do cache/notification path |
-| DLQ/unknown outcomes | Có event thất bại hoặc chưa có kết quả? | Queue ready giảm chưa đủ chứng minh hoàn thành |
+| Dispatch API HTTP status | Was request accepted/rejected by route? | 202 is not final state |
+| Classified AuthN/AuthZ outcomes | Are valid users allowed and unauthorized users blocked? | Must separate expected denials from false denies |
+| Broker delivery / ACK | Was event transported/received? | ACK does not prove DB commit |
+| Processing duration / queue age | Where is work slowing down? | Worker duration excludes full journey |
+| Logical dispatch state | Did order validly reach DISPATCHED on time? | Must verify ownership and audit |
+| Buyer visibility | Does buyer see updated order status? | May lag due to cache/notification path |
+| DLQ / unknown outcomes | Did any events fail or lack results? | Ready queue dropping does not prove completion |
 
-Với payment/refund tương tự, caller timeout **không chứng minh provider chưa ghi giao dịch**. Không replay bằng idempotency key mới để “tăng tỷ lệ test thành công”.
+Similarly for payments/refunds, caller timeouts **do not prove the provider missed the transaction**. Never replay with a new idempotency key just to "raise test pass rates."
 
-## 7. Chọn nguồn bằng chứng và đánh giá độ tin cậy
+## 7. Selecting Evidence Sources and Assessing Reliability
 
-### 7.1. Mỗi nguồn phục vụ một phần của kết luận
+### 7.1. Each Source Supports Part of the Conclusion
 
-| Nguồn | Có ích để kiểm tra | Hạn chế |
+| Source | Useful For Checking | Limitation |
 | --- | --- | --- |
-| **Business ledger và audit** | Logical operation cuối, principal/role/resource, status và thời gian | Eventual consistency, quyền hạn truy vấn, thiếu audit khi hệ thống lỗi |
-| **Real-user SLI** | Tỷ lệ/latency theo role/cohort dưới traffic thật | Cần mẫu số ở entrypoint và outcome đã trưởng thành |
-| **Synthetic end-to-end** | Hành trình role cụ thể với fixture an toàn | Một test không đại diện mọi client/tenant/tải |
-| **Gateway/AuthZ logs** | 401/403, policy decision, role claim version, effective time | Expected denial và false deny có thể chung mã 403 |
-| **Distributed traces** | Nối hop, permission checks, queue, timeout | Sampling, missing spans và context propagation |
-| **Feature/config audit** | Flag, policy version, rollout đã có hiệu lực ở đâu | Cấu hình ON chưa chứng minh business success |
-| **Support/user reports** | Phát hiện nhóm ít traffic, UI lỗi, flow bị bỏ sót | Độ trễ và thiên lệch nhóm báo |
-| **Security monitoring** | Policy violations, anomalous access, privilege changes | Không thấy alert chưa chứng minh không có vấn đề |
+| **Business ledger and audit** | Final logical operation, principal/role/resource, status, timing | Eventual consistency, query permissions, missing audits on failure |
+| **Real-user SLI** | Live-traffic rate/latency per role/cohort | Needs entrypoint denominator and mature outcomes |
+| **Synthetic end-to-end** | Specific role journey with safe fixtures | Single test cannot represent all clients/tenants/loads |
+| **Gateway / AuthZ logs** | 401/403, policy decisions, role claim versions, effective times | Expected denials and false denies share 403 |
+| **Distributed traces** | Hop linkage, permission checks, queues, timeouts | Sampling, dropped spans, context propagation |
+| **Feature / config audit** | Where flags, policy versions, rollouts took effect | Config ON does not prove business success |
+| **Support / user reports** | Catching low-traffic cohorts, UI bugs, missed flows | Delay and reporting bias |
+| **Security monitoring** | Policy violations, anomalous access, privilege changes | Silence does not prove absence of issues |
 
-**Không coi tất cả nguồn độc lập** nếu chúng đều xuất từ cùng một collector/stream. Nếu business state dashboard cũng tính từ event collector đang drop, dùng một nguồn ledger/audit khác có căn cứ trước khi công bố phục hồi.
+**Do not treat multiple sources as independent** if they share the same collector or stream. If the business-state dashboard pulls from an event collector currently dropping events, verify against an independent ledger/audit source before declaring recovery.
 
-### 7.2. Telemetry phải có label nhưng tránh high cardinality
+### 7.2. Telemetry Needs Labels Without High Cardinality
 
-Thực hành instrumentation nên phân biệt:
+Instrumentation best practices distinguish:
 
 - **Low-cardinality metrics:** `service`, `route`, `role_class`, `region`, `client_version_group`, `outcome_category`.
-- **High-cardinality trace/log fields có kiểm soát:** `correlation_id`, `logical_operation_id`, `tenant_ref` nếu phù hợp chính sách riêng tư; không dùng các giá trị này làm nhãn Prometheus.
-- **Authorization audit:** policy version, decision và reason category; không log token, secrets, PII hoặc toàn bộ claims nhạy cảm vào nơi truy cập rộng.
+- **Controlled high-cardinality trace/log fields:** `correlation_id`, `logical_operation_id`, `tenant_ref` where privacy policy allows; never use these as Prometheus labels.
+- **Authorization audits:** policy version, decision, and reason category; never log tokens, secrets, PII, or full sensitive claims into broadly accessible stores.
 
-Một role class tổng quát hữu ích cho dashboard nhưng có thể che **permission bundles** khác nhau trong cùng class. Khi điều tra một quyền cụ thể, cần nguồn audit/traces cho policy decision đủ chi tiết và phân quyền truy cập.
+A broad role class helps dashboards yet can mask distinct **permission bundles** inside that class. Investigating a specific permission failure requires granular, access-controlled audit/trace records.
 
-### 7.3. Không nhầm “no data” thành “healthy”
+### 7.3. Never Confuse "No Data" with "Healthy"
 
-Một vai trò finance ít traffic có thể không tạo request nào trong một cửa sổ; nếu metric là `errors_total`, series `role=finance` có thể không được tạo. Điều đó **không chứng minh tài chính đang hoạt động**. Kiểm tra feature accessibility, health của nguồn đo và synthetic theo contract. Nếu chưa đủ bằng chứng, ghi trạng thái **UNVERIFIED**.
+A low-traffic finance role may generate zero requests in a window; if a metric tracks `errors_total`, the `role=finance` series may not exist. That **does not prove finance works**. Check feature accessibility, telemetry health, and contract-compliant synthetics. Without enough evidence, keep status **UNVERIFIED**.
 
-Nếu xác minh bằng synthetic chỉ ở môi trường sandbox, cần nói **đã xác minh đường test** và vẫn còn rủi ro dưới traffic thật; không dùng kết quả synthetic để bịa “finance real-user success 100%”.
+If verification relies solely on sandbox synthetics, state **"test path verified"** and note live-traffic risk remains; never turn synthetic passes into "100% finance real-user success."
 
-## 8. Truy vấn chỉ số minh họa để kiểm tra role và hành trình
+## 8. Illustrative Metric Queries for Verifying Roles and Journeys
 
-Các câu truy vấn bên dưới giả định có instrumentation và schema phù hợp. **Tên metric/label không phải chuẩn mặc định**. Phải kiểm tra ngữ nghĩa, định nghĩa intent, sampling, nhãn role/class và nguồn đo thực tế trước khi dùng.
+The queries below assume matching instrumentation and schemas. **Metric/label names are not universal defaults.** Verify semantics, intent definitions, sampling, role/class labels, and data sources before use.
 
-### 8.1. Tỷ lệ lỗi HTTP theo role: chỉ là tín hiệu kỹ thuật
+### 8.1. HTTP Error Rate by Role: Technical Signal Only
 
 ```promql
 sum by (region, role_class, route) (
@@ -366,9 +366,9 @@ clamp_min(
 )
 ```
 
-Một policy regression có thể gây **403 false deny** mà 5xx không tăng. Tỷ lệ này **không** đủ để xác nhận seller/support phục hồi. Nếu không có series numerator, phép chia có thể trả **no series** thay vì 0; kiểm tra mẫu số và coverage.
+A policy regression can cause **403 false denies** without raising 5xx errors. This ratio **cannot** confirm seller/support recovery. If the numerator series is missing, the division may return **no series** instead of 0; check denominator and coverage.
 
-### 8.2. Rate 403 theo vai trò, cần phân biệt 403 đúng/sai
+### 8.2. 403 Rate by Role: Distinguish Valid Denials from False Denies
 
 ```promql
 sum by (region, role_class, route) (
@@ -379,9 +379,9 @@ sum by (region, role_class, route) (
 )
 ```
 
-**Không gọi toàn bộ số 403 là incident errors**: chúng có thể gồm yêu cầu trái quyền bị chặn đúng. Để đo **false deny** phải đối chiếu những **legitimate intents** và policy/resource scope. Instrumentation có thể bổ sung outcome category đã được phê duyệt, ví dụ `policy_decision=deny` + `test_expected=allow` chỉ trong test tenant; không gắn định danh người dùng thật vào metric.
+**Never label all 403s as incident errors**: they may reflect proper blocking of unauthorized calls. Measuring **false denies** requires cross-referencing **legitimate intents** and policy/resource scopes. Instrumentation can emit approved outcome categories—such as `policy_decision=deny` + `test_expected=allow` strictly within test tenants—without exposing real user identifiers in metrics.
 
-### 8.3. Tốc độ operations có kết quả cuối
+### 8.3. Rate of Operations Reaching Final Outcomes
 
 ```promql
 60 * sum by (region, role_class, journey) (
@@ -391,9 +391,9 @@ sum by (region, role_class, route) (
 )
 ```
 
-Counter trên giả định mỗi logical operation được đếm **một lần** đúng trạng thái cuối. Đây là tốc độ operations hoàn tất theo **thời điểm kết thúc**, không trực tiếp là success rate theo **cohort bắt đầu**. Nếu các operations hoàn tất muộn do backlog hoặc retry, phải đối chiếu với tập started-at đủ hạn; không chia hai rates khác cohort rồi tự gọi là business SLI.
+This counter assumes each logical operation increments **once** upon final state. It measures completion rate by **completion time**, not directly success rate by **start-time cohort**. If operations complete late due to backlog or retries, reconcile against the mature started-at set; never divide rates from mismatched cohorts and call it a business SLI.
 
-### 8.4. Đo hàng đợi và mất khả năng quan sát
+### 8.4. Queue Lag and Observability Loss
 
 ```promql
 max by (region, journey) (
@@ -411,15 +411,15 @@ absent_over_time(
 )
 ```
 
-Queue ready age bỏ sót in-flight/DLQ ở nhiều broker. `absent_over_time` chỉ phát hiện **không có samples cho selector**, không nói vì sao: có thể target mất, metric chưa khởi tạo hoặc không có traffic. Cần so target health, heartbeat, role coverage và nguồn audit độc lập.
+Ready queue age misses in-flight/DLQ items in many brokers. `absent_over_time` only detects **zero samples matching the selector**, not why: targets could be down, metrics uninitialized, or traffic absent. Cross-check target health, heartbeats, role coverage, and independent audit logs.
 
-### 8.5. SQL minh họa đo success theo role và started-at cohort
+### 8.5. Illustrative SQL for Success by Role and Started-At Cohort
 
-Giả định bảng audit nghiệp vụ `business_operations` có **một hàng mỗi logical operation**, với role đã được xác thực tại thời điểm khởi tạo; bảng chứa các trường `eligible`, `on_time_verified`, `outcome_status`, `started_at`, `deadline_at`. Truy vấn kiểu PostgreSQL **không dùng để chạy trực tiếp trên production**:
+Assume business audit table `business_operations` has **one row per logical operation**, with authenticated role captured at initiation, containing `eligible`, `on_time_verified`, `outcome_status`, `started_at`, and `deadline_at`. PostgreSQL-style query—**not for direct production execution**:
 
 ```sql
 -- :window_start, :window_end, :as_of_time are bound parameters.
--- Theo dõi những operations đã đủ hạn và outcome đã được đối soát.
+-- Tracks operations that have passed their deadline with reconciled outcomes.
 SELECT
     role_class,
     journey,
@@ -440,75 +440,75 @@ GROUP BY role_class, journey
 ORDER BY role_class, journey;
 ```
 
-**Giả định bắt buộc:** `on_time_verified=TRUE` và `outcome_status='UNKNOWN'` là hai nhóm **không giao nhau**, bảng không đếm duplicate retries, scope được phê duyệt và nguồn ghi nhận không mất dữ liệu ở đầu vào. Một trường hợp thành công nhưng **sau deadline** là known not-on-time, không phải unknown.
+**Mandatory assumptions:** `on_time_verified=TRUE` and `outcome_status='UNKNOWN'` are **disjoint**, the table does not double-count retries, scope is authorized, and ingress recording did not drop inputs. Operations completing **after deadline** are known not-on-time, not unknown.
 
-Truy vấn production phải dùng quyền tối thiểu, index, phạm vi/cửa sổ hẹp, giới hạn tải, audit truy cập và không xuất PII. Nếu dữ liệu thiếu hoặc delayed, dùng khoảng bất định thay vì tuyên bố tỷ lệ chính xác.
+Production queries must use least privilege, indexes, narrow scopes/windows, load caps, access audits, and zero PII output. Where data is missing or delayed, report uncertainty bounds instead of exact percentages.
 
-## 9. Quy trình xác minh trong Incident Command
+## 9. Verification Workflow in Incident Command
 
-### Bước 1. Chốt user impact và các vai trò trọng yếu
+### Step 1. Lock User Impact and Critical Roles
 
-IC mô tả **ai đang bị ảnh hưởng, hành trình nào không hoàn tất, phạm vi nào và thời điểm T0 ước lượng**. Severity dựa trên tác động và chính sách, không chỉ dựa vào p95 hay lỗi HTTP. Một vấn đề “chỉ” tác động role ít traffic vẫn có thể nghiêm trọng nếu là nhân viên duy nhất có quyền xuất đối soát hoặc có nguy cơ lộ dữ liệu.
+The IC documents **who is impacted, which journeys fail, in what scope, and estimated T0**. Severity follows impact and policy, not merely p95 or HTTP errors. An issue "only" affecting a low-traffic role can still be severe if it blocks the sole staff authorized for financial reconciliation or exposes data.
 
-### Bước 2. Liệt kê hành trình và bản đồ quyền
+### Step 2. Map Journeys and Permissions
 
-Cùng business owner, security/identity owner và service SMEs (nếu cần), dựng ma trận role × journey × tenant × client/region. Ghi rõ **entrypoint, expected allow, expected deny và state cuối**. Không lấy tài khoản admin làm mẫu đại diện seller/support.
+With the business owner, security/identity owner, and service SMEs (as needed), build a role × journey × tenant × client/region matrix. Record **entrypoints, expected allows, expected denies, and final states**. Never use an admin account as a proxy for seller or support.
 
-### Bước 3. Chốt recovery gates và nguồn đo
+### Step 3. Lock Recovery Gates and Measurement Sources
 
-Với mỗi hành trình quan trọng: định nghĩa logical intent, ngưỡng business SLI, deadline, cửa sổ đủ hạn, nguồn audit, security hard gate và điều kiện backlog/reconciliation. Nếu chưa có runbook, ghi tiêu chí tạm với người phê duyệt, không hạ ngưỡng sau khi thấy kết quả.
+For each critical journey: define logical intents, business SLI thresholds, deadlines, maturity windows, audit sources, security hard gates, and backlog/reconciliation rules. Without an existing runbook, log interim criteria with an approver—never lower thresholds after viewing results.
 
-### Bước 4. Đánh giá nguồn dữ liệu và cách phân nhóm
+### Step 4. Assess Data Sources and Segmentation
 
-Kiểm tra sample count, missing outcomes, ingest lag, sampling, nhãn role, policy version và câu hỏi liệu denied operations có được đo từ **entrypoint trước khi AuthZ từ chối** hay không. Một dashboard chỉ ghi các request qua AuthZ có thể bỏ sót toàn bộ false deny.
+Check sample counts, missing outcomes, ingest lag, sampling, role labels, policy versions, and whether denied operations are captured at the **entrypoint before AuthZ rejects them**. Dashboards recording only post-AuthZ requests can miss 100% of false denies.
 
-### Bước 5. Thử nghiệm an toàn: positive và negative
+### Step 5. Execute Safe Positive and Negative Tests
 
-Ưu tiên fixtures/test tenant, account giả lập có quyền phù hợp, không dùng quyền bypass. Test không chỉ request thành công mà còn **quyền và đối tượng**, trạng thái cuối và audit. Positive path phải có kết quả nghiệp vụ; negative path phải từ chối như mong đợi **mà không tạo side effect**.
+Prefer fixtures/test tenants and mock accounts holding appropriate roles—never privileged bypasses. Test not only request success, but also **permissions and target objects**, final states, and audits. Positive paths must yield business outcomes; negative paths must deny as expected **with zero side effects**.
 
-### Bước 6. So luồng mới, luồng cũ và phiên bản/session khác
+### Step 6. Compare New Flow, Legacy Flow, and Versions/Sessions
 
-Sau rollback/feature flag fix, kiểm tra traffic mới, pending operations, retries, callback, DLQ, token/session cấp trước thay đổi, web/mobile cũ và các role khác. Nếu client cần refresh session để nhận claim mới, ghi rõ tác động và kênh thông báo.
+After rollback or feature flag fixes, test new traffic, pending operations, retries, callbacks, DLQs, pre-change tokens/sessions, legacy web/mobile clients, and other roles. If clients require session refreshes to pick up new claims, document impact and communication channels.
 
-### Bước 7. Phân biệt “đang phục hồi” với “đã phục hồi”
+### Step 7. Distinguish "Recovering" from "Recovered"
 
-Một cohort seller đạt lại tỷ lệ tốt nhưng support còn false deny, hoặc finance chưa đủ bằng chứng, nghĩa là **chưa thể xác nhận đầy đủ** theo phạm vi đã cam kết. Mỗi role quan trọng phải đạt recovery gate trên cửa sổ trưởng thành; hard safety gate không được bỏ qua.
+If seller cohorts recover while support still suffers false denies or finance lacks sufficient evidence, you **cannot declare full recovery** for the committed scope. Every critical role must pass recovery gates over mature windows; hard safety gates are non-negotiable.
 
-### Bước 8. Ghi quyết định, residual risk và kế hoạch giám sát
+### Step 8. Record Decisions, Residual Risk, and Monitoring Plan
 
-IC tổng hợp kết quả từng ô ma trận, ghi T_apply/T_effective/T_recovered, nguồn bằng chứng, guardrails, những ô UNVERIFIED, pending/unknown có owner, và điều kiện tái mở. Communications lead thông báo phần đã khôi phục và phần đang hạn chế; scribe giữ timeline thống nhất.
+The IC consolidates cell statuses, records `T_apply`/`T_effective`/`T_recovered`, evidence sources, guardrails, UNVERIFIED cells, owned pending/unknowns, and reopen triggers. The Communications lead announces restored versus restricted parts; the scribe maintains a unified timeline.
 
 ```mermaid
 flowchart TD
-    A[User journey hoặc vai trò suy giảm] --> B[IC chốt impact và ma trận role x journey]
-    B --> C[Chọn positive + negative checks và business SLIs]
-    C --> D[Kiểm tra coverage, sample, session, tenant, safety]
-    D --> E[Mitigation / khắc phục có owner và guardrails]
-    E --> F[Test an toàn và quan sát real user outcomes]
-    F --> G{Có false allow, sai tenant, charge trùng?}
-    G -- Có --> H[Dừng, cô lập, xử lý an toàn theo runbook]
+    A[User journey or role degraded] --> B[IC locks impact and role x journey matrix]
+    B --> C[Select positive + negative checks and business SLIs]
+    C --> D[Check coverage, samples, sessions, tenants, safety]
+    D --> E[Mitigation / fix with owner and guardrails]
+    E --> F[Safe tests and observe real-user outcomes]
+    F --> G{False allow, wrong tenant, duplicate charge?}
+    G -- Yes --> H[Stop, isolate, resolve safely per runbook]
     H --> E
-    G -- Không --> I[So từng role/cohort, outcome mature, backlog]
-    I --> J{Tất cả gates trong scope đạt?}
-    J -- Chưa --> K[Ghi DEGRADED/FAILED/UNVERIFIED, tiếp tục xử lý]
+    G -- No --> I[Evaluate each role/cohort, mature outcomes, backlog]
+    I --> J{All in-scope gates pass?}
+    J -- No --> K[Mark DEGRADED/FAILED/UNVERIFIED, keep working]
     K --> D
-    J -- Rồi --> L[IC xác nhận, truyền thông và monitoring]
+    J -- Yes --> L[IC confirms, communicates, and monitors]
 ```
 
-## 10. Case study giả định: buyer khỏe lại, seller và support vẫn bị từ chối
+## 10. Hypothetical Case Study: Buyers Recover While Sellers and Support Still Get Denied
 
-> **Toàn bộ tên dịch vụ, mốc giờ, ngưỡng và số liệu của ca này là giả định để học cách xác minh.** Không coi chúng là SLO, mức severity hoặc policy thực của một tổ chức.
+> **All service names, timestamps, thresholds, and figures in this case are hypothetical for learning verification.** Do not treat them as real organizational SLOs, severities, or policies.
 
-### 10.1. Bối cảnh kỹ thuật
+### 10.1. Technical Context
 
-Một marketplace có bốn vai trò chính:
+A marketplace has four main roles:
 
-- **Buyer** đặt hàng, yêu cầu order đạt `CONFIRMED` trong 2 phút.
-- **Seller** xác nhận xử lý/dispatch đúng đơn thuộc shop mình trong 5 phút.
-- **Support** cập nhật ticket được phân quyền trong 3 phút.
-- **Finance read-only** mở báo cáo settlement đúng tổ chức, đủ mới, trong 1 phút.
+- **Buyer** places orders, expecting `CONFIRMED` within 2 minutes.
+- **Seller** confirms processing/dispatch for own shop's orders within 5 minutes.
+- **Support** updates assigned tickets within 3 minutes.
+- **Finance read-only** opens org-scoped, sufficiently fresh settlement reports within 1 minute.
 
-Kiến trúc thu gọn:
+Simplified architecture:
 
 ```mermaid
 flowchart LR
@@ -523,166 +523,166 @@ flowchart LR
     D --> R[Business reconciliation]
 ```
 
-Có **hai diễn biến** cùng gây ảnh hưởng:
+**Two concurrent developments** caused impact:
 
-- **14:02:** Một policy mapping ở gateway thay đổi cách nhận diện claim của seller và support. Nhiều thao tác **đáng lẽ được phép** bị trả 403, trong khi finance vẫn thực thi quyền đọc như cũ. Đây là ứng viên trực tiếp cho lỗi false deny.
-- **14:06:** Một lần rebalance/giảm năng lực worker khiến order mới hoàn tất chậm; buyer checkout SLI giảm. Đây là cơ chế **khác** với false deny của seller/support.
+- **14:02:** A gateway policy mapping change altered how seller and support claims were parsed. Many **legitimate** actions returned 403, while finance read permissions remained unaffected. This is the direct candidate mechanism for false denies.
+- **14:06:** A worker rebalance/capacity drop slowed order completion; buyer checkout SLI fell. This is a **distinct** mechanism from seller/support false denies.
 
-Hai lỗi có thể cùng tồn tại. Nếu chỉ rollback worker và thấy buyer khỏe, đội dễ tuyên bố kết thúc incident sớm trong khi seller/support vẫn không làm việc được.
+Two failures can coexist. Rolling back only the worker and seeing buyers recover risks closing the incident prematurely while sellers and support remain locked out.
 
-### 10.2. Timeline và những kết luận được phép
+### 10.2. Timeline and Permissible Conclusions
 
-| Giờ giả định | Dữ kiện | Diễn giải có cơ sở |
+| Hypothetical Time | Fact | Grounded Interpretation |
 | --- | --- | --- |
-| 13:40–13:50 | Baseline các vai trò đạt SLI minh họa | Có cơ sở so sánh |
-| 14:02 | Gateway policy claim mapping mới có hiệu lực | Ứng viên trigger của false deny |
-| 14:04 | Seller/support hợp lệ bắt đầu gặp 403 | **T0 sớm nhất** của ảnh hưởng người dùng |
-| 14:06 | Order worker throughput giảm, pending buyer tăng | Một nhánh tác động khác |
-| 14:11 | Alert theo business SLI/role, IC mở bridge | T_detect; trễ hơn T0 |
-| 14:15 | Investigator so AuthZ logs với những intents hợp lệ; finance read-only vẫn khỏe | Phân biệt false deny với expected denial |
-| 14:20 | IC duyệt và thực hiện khôi phục worker pool theo runbook | Giảm thiểu cho luồng buyer |
-| 14:25 | Buyer completion cải thiện, seller/support vẫn lỗi | **Phục hồi một phần**, không phải full |
-| 14:40 | Gateway policy rollback/fix có hiệu lực cho session mới | Thao tác riêng cho AuthZ |
-| 14:45–14:55 | Seller/support cải thiện nhưng còn một số session cũ dùng claim stale | Vẫn chưa đủ recovery gates |
-| 14:56 | Quy trình refresh/revocation được thực hiện có kiểm soát; không bypass MFA | Xử lý hậu quả policy cache |
-| 15:00–15:10 | Cửa sổ xác minh thứ nhất theo vai trò | Cần đợi outcomes đủ hạn |
-| 15:10–15:20 | Cửa sổ xác minh thứ hai | Cần chờ tối đa 5 phút + ingest |
-| 15:27 | Ledger/audit và synthetic tests có kết quả đủ hạn; queue/DLQ và quyền được kiểm tra | Đủ cơ sở đề xuất recovered |
-| 15:29 | IC xác nhận trong phạm vi đã định và thông báo | T_recovered giả định |
-| Sau 15:29 | Monitoring, đối soát tác vụ cũ có owner, postmortem | Không đồng nghĩa mọi root cause action xong |
+| 13:40–13:50 | Role baselines meet illustrative SLIs | Comparison baseline |
+| 14:02 | New gateway claim mapping policy takes effect | Candidate trigger for false denies |
+| 14:04 | Authorized sellers/support start hitting 403s | **Earliest T0** of user impact |
+| 14:06 | Order worker throughput drops, buyer pending rises | Separate impact branch |
+| 14:11 | Role/business SLI alert fires; IC opens bridge | T_detect; later than T0 |
+| 14:15 | Investigator checks AuthZ logs against valid intents; finance read-only stays healthy | Separates false denies from expected denials |
+| 14:20 | IC approves and executes worker pool restoration per runbook | Mitigation for buyer flow |
+| 14:25 | Buyer completion improves; seller/support still failing | **Partial recovery**, not full |
+| 14:40 | Gateway policy rollback/fix effective for new sessions | Separate AuthZ remediation |
+| 14:45–14:55 | Seller/support improve, yet older sessions retain stale claims | Recovery gates not yet met |
+| 14:56 | Controlled refresh/revocation executed; MFA intact | Resolves policy cache aftermath |
+| 15:00–15:10 | First verification window by role | Must wait for mature outcomes |
+| 15:10–15:20 | Second verification window | Must wait up to 5 min + ingest |
+| 15:27 | Mature ledger/audit and synthetic results verified; queue/DLQ and permissions checked | Basis to propose recovered |
+| 15:29 | IC confirms within declared scope and announces | Hypothetical T_recovered |
+| After 15:29 | Monitoring, owned reconciliation of legacy tasks, postmortem | Does not mean all root-cause actions are done |
 
-**T0 là 14:04** do seller/support bị ảnh hưởng trước buyer. Khi báo cáo thời gian tác động theo vai trò, có thể ghi buyer T0 khoảng 14:06 riêng. Không lấy 14:11 alert hoặc 14:02 thời điểm thay đổi làm T0 mặc định.
+**T0 is 14:04** because sellers/support were affected before buyers. When reporting impact duration per role, buyer T0 can be noted separately around 14:06. Never default T0 to the 14:11 alert or the 14:02 change timestamp.
 
-### 10.3. Recovery gates và bộ số minh họa
+### 10.3. Illustrative Recovery Gates and Metrics
 
-Các gate **do ca đào tạo giả định**, cần ít nhất **hai cohort 10 phút liên tiếp** đã đủ deadline và ingest lag:
+Gates **assumed for this training case** require at least **two consecutive 10-minute cohorts** past deadline and ingest lag:
 
-| Vai trò / hành trình | Gate on-time (giả định) | Mẫu số mỗi 10 phút minh họa | Điều kiện an toàn |
+| Role / Journey | On-Time Gate (Hypothetical) | Illustrative 10-Min Denominator | Safety Condition |
 | --- | ---: | ---: | --- |
-| Buyer checkout | ≥ 99,0% | 1.000 logical intents | Không duplicate order/payment |
-| Seller dispatch | ≥ 98,5% | 250 logical intents | Chỉ thao tác đơn đúng shop |
-| Support case update | ≥ 98,0% | 100 logical intents | Đúng scope và audit |
-| Finance report read | ≥ 98,0% | 50 logical intents | Không truy cập sai org/không có mutation |
+| Buyer checkout | ≥ 99.0% | 1,000 logical intents | No duplicate orders/payments |
+| Seller dispatch | ≥ 98.5% | 250 logical intents | Only act on own shop's orders |
+| Support case update | ≥ 98.0% | 100 logical intents | Correct scope and audit |
+| Finance report read | ≥ 98.0% | 50 logical intents | No cross-org access / no mutations |
 
-Số mẫu finance 50/10 phút khá nhỏ; cùng với tỷ lệ cần có synthetic được phê duyệt, kiểm tra role/tenant và một quy tắc về **độ đầy đủ bằng chứng**. Tỷ lệ 49/50 = 98% không bảo đảm mọi biến thể báo cáo hay peak load đều khỏe.
+The finance sample of 50 per 10 minutes is small; supplement the rate with approved synthetics, role/tenant checks, and an **evidence completeness** rule. A 49/50 = 98% result does not guarantee all report variants or peak loads are healthy.
 
-Mỗi ô ở bảng sau là **verified on-time logical operations / eligible logical operations**, đã đủ thời hạn đánh giá. Không đếm HTTP retries thành nhiều intents; những trường hợp UNKNOWN (nếu có) phải được ghi riêng thay vì loại khỏi mẫu:
+Each cell below is **verified on-time logical operations / eligible mature logical operations**. Do not count HTTP retries as multiple intents; any UNKNOWNs (if present) must be tracked separately rather than dropped:
 
-| Giai đoạn/cửa sổ | Buyer n=1.000 | Seller n=250 | Support n=100 | Finance n=50 |
+| Phase / Window | Buyer n=1,000 | Seller n=250 | Support n=100 | Finance n=50 |
 | --- | ---: | ---: | ---: | ---: |
-| Baseline 13:40–13:50 | 995/1.000 = **99,5%** | 249/250 = **99,6%** | 99/100 = **99,0%** | 49/50 = **98,0%** |
-| Incident 14:10–14:20 | 835/1.000 = **83,5%** | 145/250 = **58,0%** | 68/100 = **68,0%** | 49/50 = **98,0%** |
-| Sau xử lý worker 14:25–14:35 | 992/1.000 = **99,2%** | 178/250 = **71,2%** | 74/100 = **74,0%** | 49/50 = **98,0%** |
-| Sau sửa policy 14:45–14:55 | 994/1.000 = **99,4%** | 243/250 = **97,2%** | 97/100 = **97,0%** | 49/50 = **98,0%** |
-| Verify 1: 15:00–15:10 | 994/1.000 = **99,4%** | 248/250 = **99,2%** | 99/100 = **99,0%** | 50/50 = **100,0%** |
-| Verify 2: 15:10–15:20 | 995/1.000 = **99,5%** | 247/250 = **98,8%** | 99/100 = **99,0%** | 49/50 = **98,0%** |
+| Baseline 13:40–13:50 | 995/1,000 = **99.5%** | 249/250 = **99.6%** | 99/100 = **99.0%** | 49/50 = **98.0%** |
+| Incident 14:10–14:20 | 835/1,000 = **83.5%** | 145/250 = **58.0%** | 68/100 = **68.0%** | 49/50 = **98.0%** |
+| Post-worker fix 14:25–14:35 | 992/1,000 = **99.2%** | 178/250 = **71.2%** | 74/100 = **74.0%** | 49/50 = **98.0%** |
+| Post-policy fix 14:45–14:55 | 994/1,000 = **99.4%** | 243/250 = **97.2%** | 97/100 = **97.0%** | 49/50 = **98.0%** |
+| Verify 1: 15:00–15:10 | 994/1,000 = **99.4%** | 248/250 = **99.2%** | 99/100 = **99.0%** | 50/50 = **100.0%** |
+| Verify 2: 15:10–15:20 | 995/1,000 = **99.5%** | 247/250 = **98.8%** | 99/100 = **99.0%** | 49/50 = **98.0%** |
 
-Các phép tính then chốt:
+Key calculations:
 
 ```text
-Sau worker fix:
-  Buyer  = 992 / 1000 = 99,2% >= 99,0%  (đạt gate tỷ lệ)
-  Seller = 178 / 250  = 71,2% < 98,5%   (chưa đạt)
-  Support=  74 / 100  = 74,0% < 98,0%   (chưa đạt)
+After worker fix:
+  Buyer  = 992 / 1000 = 99.2% >= 99.0%  (passes rate gate)
+  Seller = 178 / 250  = 71.2% < 98.5%   (fails)
+  Support=  74 / 100  = 74.0% < 98.0%   (fails)
 
-Sau policy fix, trước khi session cũ đủ ổn định:
-  Seller = 243 / 250 = 97,2% < 98,5%
-  Support=  97 / 100 = 97,0% < 98,0%
+After policy fix, before old sessions stabilized:
+  Seller = 243 / 250 = 97.2% < 98.5%
+  Support=  97 / 100 = 97.0% < 98.0%
 
 Verify 2:
-  Buyer  = 995/1000 = 99,5%
-  Seller = 247/250  = 98,8%
-  Support=  99/100  = 99,0%
-  Finance=  49/50   = 98,0%
+  Buyer  = 995/1000 = 99.5%
+  Seller = 247/250  = 98.8%
+  Support=  99/100  = 99.0%
+  Finance=  49/50   = 98.0%
 
-=> Tất cả gate TỶ LỆ đạt ở Verify 1 và Verify 2.
-=> Cần tiếp tục kiểm tra AuthZ negative paths, audit, dữ liệu tồn,
-   nguồn đo, session/token coverage và các quyền nhạy cảm.
+=> All RATE gates pass in Verify 1 and Verify 2.
+=> Must still verify negative AuthZ paths, audits, backlog,
+   telemetry sources, session/token coverage, and sensitive rights.
 ```
 
-**Tại sao không công bố “recovered” lúc 14:25?** Buyer đã gần bình thường nhưng seller/support còn nhiều false deny. **Tại sao không công bố lúc 15:20?** Seller deadline 5 phút với intents bắt đầu gần 15:20 sẽ trưởng thành gần 15:25, cộng ingest/audit lag; mốc 15:27 trong ca này là lúc đội có đủ dữ liệu đã đối soát.
+**Why not declare "recovered" at 14:25?** Buyers were near normal, yet sellers and support still hit widespread false denies. **Why not declare at 15:20?** Seller dispatch has a 5-minute deadline, meaning intents near 15:20 mature near 15:25 plus ingest/audit lag; 15:27 was when reconciled data was ready in this case.
 
-### 10.4. Không chỉ đo success: kiểm tra hai chiều của quyền
+### 10.4. Measure Both Sides of Permissions, Not Just Success
 
-Đội thực hiện bộ kiểm thử **trên tenant giả lập được phép**:
+The team runs tests **in authorized mock tenants**:
 
-| Test | Kỳ vọng | Loại gate |
+| Test | Expected Behavior | Gate Type |
 | --- | --- | --- |
-| Seller-ShopA dispatch đơn hợp lệ ShopA | Cho phép, trạng thái DISPATCHED và audit đúng một lần | Positive / functional |
-| Seller-ShopB dispatch đơn ShopA | Deny, không mutation, không lộ dữ liệu | Negative / security |
-| Support-Scoped cập nhật ticket trong scope | Cho phép, state/audit đúng | Positive / functional |
-| Support-Scoped xem ticket ngoài scope | Deny đúng, không lộ PII | Negative / security |
-| Finance-ReadOnly xem báo cáo OrgA | Cho phép, báo cáo đủ mới | Positive / functional |
-| Finance-ReadOnly gửi mutation settlement | Deny, không side effect | Negative / security |
-| Buyer-A xem đơn Buyer-B | Deny, không lộ đơn/hoá đơn | Negative / security |
-| Session phát trước rollback | Hành vi theo quy trình refresh/revocation được chấp thuận | Compatibility / security |
+| Seller-ShopA dispatches valid ShopA order | Allowed, single DISPATCHED state and audit | Positive / functional |
+| Seller-ShopB dispatches ShopA order | Denied, zero mutations, zero data leak | Negative / security |
+| Support-Scoped updates in-scope ticket | Allowed, valid state and audit | Positive / functional |
+| Support-Scoped views out-of-scope ticket | Properly denied, zero PII leak | Negative / security |
+| Finance-ReadOnly views OrgA report | Allowed, sufficiently fresh report | Positive / functional |
+| Finance-ReadOnly submits settlement mutation | Denied, zero side effects | Negative / security |
+| Buyer-A views Buyer-B order | Denied, zero order/invoice leak | Negative / security |
+| Pre-rollback session | Follows approved refresh/revocation workflow | Compatibility / security |
 
-Các negative tests phải bị từ chối đúng cách. Nếu một test “không được phép” trả 200 và thay dữ liệu, đó là **critical safety failure**, không thể đánh dấu HEALTHY chỉ vì các tỷ lệ real-user operations vượt ngưỡng.
+Negative tests must fail properly. If an "unauthorized" test returns 200 and mutates data, it is a **critical safety failure**—never mark HEALTHY just because real-user rates exceed thresholds.
 
-### 10.5. Đọc dữ liệu đúng phạm vi và không suy một nguyên nhân duy nhất
+### 10.5. Interpret Data Within Scope Without Forcing a Single Root Cause
 
-Các bằng chứng giả định:
+Hypothetical evidence:
 
-- Role/claim mapping tại gateway được đổi trước seller/support false deny, AuthZ decision logs cho thấy 403 trên intents hợp lệ.
-- Worker processing throughput giảm trước khi buyer completion suy giảm; queue age và pending tăng.
-- Sau sửa worker, buyer success tăng nhưng seller/support vẫn thấp — phù hợp với **hai đường lỗi khác nhau**.
-- Sau sửa policy, seller/support success cải thiện nhưng token cũ còn claim stale, cần refresh/revocation theo chính sách.
-- Finance read-only tiếp tục đáp ứng SLI; đây là **nhóm so sánh có ích cho một số giả thuyết**, nhưng không chứng minh toàn bộ identity stack khỏe.
+- Gateway role/claim mapping changed before seller/support false denies; AuthZ decision logs showed 403s on valid intents.
+- Worker throughput dropped before buyer completion fell; queue age and pending counts climbed.
+- After fixing workers, buyer success jumped while seller/support stayed low—consistent with **two distinct failure paths**.
+- After fixing policy, seller/support improved while older tokens retained stale claims, requiring policy-compliant refresh/revocation.
+- Finance read-only kept meeting its SLI; this serves as a **useful comparison cohort for some hypotheses**, though it does not prove the entire identity stack is healthy.
 
-**Không khẳng định** rollback gateway gây ra hoặc chữa toàn bộ sự cố của buyer, vì bản chất giảm throughput ở worker khác với false deny. Trong postmortem cần xác định cơ chế sâu hơn của rebalancing, policy compatibility, cache TTL và tại sao alert tổng không phản ánh sớm lỗi theo role.
+**Do not claim** gateway rollback caused or cured the buyer issue, since worker throughput degradation differs from false denies. Postmortems should examine underlying causes of rebalancing, policy compatibility, cache TTLs, and why aggregate alerts missed role-specific failures.
 
-### 10.6. Ghi rõ residual operations
+### 10.6. Document Residual Operations Clearly
 
-Lúc 15:27, ca giả định có 22 đơn buyer từ giai đoạn lỗi đã hoàn tất muộn, 5 dispatch intents seller cần đối soát sự kiện, 3 ticket support chưa đạt trạng thái cuối; mỗi nhóm có owner và kế hoạch được duyệt. Những con số này **không được cộng vào các cohort Verify 1/2 như operations mới**; chúng thuộc nhóm bị ảnh hưởng trước đó.
+At 15:27, the hypothetical case had 22 buyer orders from the outage window that completed late, 5 seller dispatch intents needing event reconciliation, and 3 support tickets awaiting final status—each with an owner and approved plan. These counts **must not be added to Verify 1/2 cohorts as new operations**; they belong to the earlier impacted group.
 
-Nếu policy yêu cầu tất cả pending phải xử lý trước recovered, IC phải giữ incident mở. Nếu cho phép **recovered with residual work** có ownership và an toàn đã kiểm chứng, thông báo phải nói rõ việc tồn; không tuyên bố “mọi đơn đã được xử lý đúng hạn”.
+If policy requires clearing all pending items before recovery, the IC keeps the incident open. If **recovered with residual work** is permitted under verified ownership and safety, updates must note the backlog rather than claiming "every order processed on time."
 
-### 10.7. Truyền thông theo vai trò
+### 10.7. Communicating by Role
 
-**14:27 — Phục hồi một phần:**
+**14:27 — Partial recovery:**
 
-> Các đơn hàng mới đã bắt đầu được xác nhận đúng hạn trở lại tại region A sau khôi phục năng lực xử lý. Tuy nhiên, một số người bán vẫn gặp lỗi xác nhận xử lý đơn và nhân viên hỗ trợ còn bị từ chối thao tác hợp lệ. Đội đang kiểm tra policy/session, đồng thời đối soát các giao dịch tồn; dịch vụ chưa được xác nhận phục hồi đầy đủ.
+> New buyer orders in region A have begun confirming on time again following processing capacity restoration. However, some sellers still encounter errors confirming order dispatches, and support agents remain blocked from valid actions. The team is inspecting policy/session behavior while reconciling legacy transactions; full service recovery has not been confirmed.
 
-**14:58 — Các quyền đang ổn định:**
+**14:58 — Permissions stabilizing:**
 
-> Quy tắc phân quyền đã được điều chỉnh, và tỷ lệ hoàn tất của người bán và nhân viên hỗ trợ đang cải thiện. Một số phiên đăng nhập cũ vẫn cần được cập nhật theo chính sách. Chúng tôi tiếp tục xác minh các hành trình, gồm cả yêu cầu phải được từ chối vì sai quyền, trước khi công bố khôi phục hoàn toàn.
+> Authorization rules have been adjusted, and seller and support completion rates are improving. Some older login sessions still require refresh under policy. We are continuing end-to-end journey checks—including verifying unauthorized actions remain blocked—before declaring full restoration.
 
-**15:29 — Xác nhận trong phạm vi đã định:**
+**15:29 — Confirmed within declared scope:**
 
-> Các hành trình quan trọng cho người mua, người bán, nhân viên hỗ trợ và bộ phận tài chính đã đạt tiêu chí xác minh qua các cửa sổ quan sát phù hợp. Đội đã kiểm tra tính đúng đắn của phân quyền trên phạm vi được duyệt và có kế hoạch đối soát các tác vụ còn tồn. Incident Commander xác nhận phục hồi trong phạm vi ảnh hưởng và duy trì giám sát bổ sung.
+> Critical journeys for buyers, sellers, support agents, and finance teams have met verification criteria across observation windows. We verified authorization correctness within approved scope and have an active reconciliation plan for remaining backlog items. The Incident Commander confirms recovery within the affected scope and maintains enhanced monitoring.
 
-Không đưa tenant IDs, tokens, order IDs hay chi tiết quyền nội bộ nhạy cảm vào thông báo công khai. Báo cáo kỹ thuật có thể chứa bằng chứng chi tiết hơn nhưng cần đúng phân quyền.
+Never put tenant IDs, tokens, order IDs, or sensitive permission details into public notices. Technical reports may include detailed evidence under appropriate access controls.
 
-## 11. Checklist thực thi trong cuộc họp Incident Command
+## 11. Incident Command Meeting Execution Checklist
 
-| Vai trò IC | Việc cần chịu trách nhiệm |
+| IC Role | Responsibility |
 | --- | --- |
-| **Incident Commander** | Chốt user impact và phạm vi role/journey, phê duyệt giảm thiểu, xác nhận recovery gates |
-| **Business/Functional SME** | Định nghĩa hành trình đúng nghĩa và vai trò trọng yếu; xác nhận kết quả nghiệp vụ |
-| **Identity/Security SME** | Xác minh AuthN/AuthZ, tenant isolation, false denies/allows, session/claim propagation |
-| **Service/Operations SME** | Đo gateway, worker, DB/broker, sửa kỹ thuật theo runbook có guardrails |
-| **Data/Payment SME** | Đối soát side effects, unknown outcomes, ledger, idempotency |
-| **Communications lead** | Nêu rõ vai trò/chức năng đã khỏe và những nhóm còn chịu ảnh hưởng |
-| **Scribe/Timeline owner** | Ghi policy/config effective time, kết quả theo role, security gates và residual owners |
+| **Incident Commander** | Locks user impact and role/journey scope, approves mitigations, confirms recovery gates |
+| **Business / Functional SME** | Defines true journey success and critical roles; verifies business outcomes |
+| **Identity / Security SME** | Verifies AuthN/AuthZ, tenant isolation, false denies/allows, session/claim propagation |
+| **Service / Operations SME** | Measures gateway, workers, DB/brokers, applies technical fixes per guarded runbook |
+| **Data / Payment SME** | Reconciles side effects, unknown outcomes, ledgers, idempotency |
+| **Communications lead** | Clearly differentiates healthy roles/features from restricted cohorts |
+| **Scribe / Timeline owner** | Logs policy/config effective times, per-role results, security gates, and residual owners |
 
-Một người có thể kiêm nhiều vai trong đội nhỏ, nhưng **người có quyền phê duyệt thay đổi** và **người chịu trách nhiệm tính đúng dữ liệu/quyền** phải rõ. Các kiểm tra chỉ đọc có thể thực hiện song song, nhưng sửa worker và auth policy cần IC phối hợp để giữ timeline và tránh tác dụng phụ chồng lấn.
+One person may cover multiple roles in a small team, provided **who approves changes** and **who owns data/permission correctness** are explicit. Read-only checks can run in parallel, while worker and auth policy changes require IC coordination to maintain timeline clarity and prevent overlapping side effects.
 
-### 11.1. Câu hỏi nhanh trước khi tuyên bố recovered
+### 11.1. Quick Questions Before Declaring Recovered
 
-1. **Ai đã trở lại dùng được?** Có buyer, seller, support, finance và các nhóm trọng yếu khác không?
-2. **Họ thực hiện được thao tác nào?** Kết quả cuối, deadline, ownership và audit ra sao?
-3. **Ai vẫn không thực hiện được?** Có role/client/tenant bị lỗi 401/403 hoặc chức năng DISABLED không?
-4. **Ai vẫn bị chặn đúng?** Có kiểm tra negative paths và ranh giới tenant không?
-5. **Có phiên cũ/phiên mới khác nhau không?** Claim, MFA, token refresh, cache TTL?
-6. **Nguồn đo đủ tin không?** Denominator ở entrypoint, counts, sampling, outcome maturity?
-7. **Công việc tồn còn bao nhiêu?** DLQ, pending, late results, unknown outcomes có owner?
-8. **Có giữ trạng thái ổn định dưới tải đại diện không?** Không chỉ một synthetic pass.
-9. **Các hard gates có đạt?** Không data leak, charge trùng, unauthorized mutation?
-10. **Ai phê duyệt và thông báo điều gì?** Có chứng cứ, timeline và điều kiện tái mở?
+1. **Who can use the service again?** Buyers, sellers, support, finance, and other critical groups?
+2. **Which actions work?** How are final states, deadlines, ownership, and audits looking?
+3. **Who is still blocked?** Are any roles/clients/tenants getting 401/403 or seeing DISABLED features?
+4. **Who is still properly blocked?** Did negative tests and tenant boundaries pass?
+5. **Do old and new sessions differ?** Claims, MFA, token refresh, cache TTLs?
+6. **Are measurement sources reliable?** Entrypoint denominators, counts, sampling, outcome maturity?
+7. **How much backlog remains?** Do DLQs, pending, late outcomes, and unknowns have owners?
+8. **Does stability hold under representative load?** Not just one synthetic pass.
+9. **Do hard gates pass?** Zero data leaks, duplicate charges, or unauthorized mutations?
+10. **Who approves and what is communicated?** Are evidence, timeline, and reopen triggers documented?
 
-## 12. Mẫu runbook xác minh theo role
+## 12. Role-Based Verification Runbook Template
 
-Mẫu YAML sau chỉ là **mẫu đào tạo** để đội biến bài học thành checklist; không được áp dụng trực tiếp mà không rà quyền, SLO và policy:
+The YAML below is a **training template** to help teams turn these lessons into checklists; never deploy directly without reviewing permissions, SLOs, and policies:
 
 ```yaml
 service: marketplace-order
@@ -726,174 +726,173 @@ decision:
   after_recovery: "monitoring, residual handoff and postmortem"
 ```
 
-Các ngưỡng, thời hạn và tiêu chí đều là **giả định**. Việc dùng **zero observed false allow** phải đi kèm phạm vi kiểm tra và nguồn audit, không đồng nghĩa chứng minh tuyệt đối không có lỗi bảo mật.
+All thresholds, deadlines, and criteria are **hypothetical**. Using **zero observed false allows** must cite test scope and audit sources—never claiming absolute proof against every possible security bug.
 
-## 13. Các bẫy phổ biến khi xác minh vai trò
+## 13. Common Traps in Role Verification
 
-| Sai lầm | Hậu quả | Cách kiểm tra đúng |
+| Mistake | Consequence | Proper Check |
 | --- | --- | --- |
-| Thử bằng admin account rồi cho rằng seller khỏe | Admin có thể bypass AuthZ, che false deny | Test đúng seller role và tenant scope |
-| Chỉ thử login, bỏ qua thao tác nhạy cảm | AuthN khỏe nhưng AuthZ/workflow lỗi | Positive path với state cuối và audit |
-| Coi mọi `403` là hệ thống lỗi | Tính cả denial đúng quyền thành false error | So expectation theo policy/resource |
-| Coi `403` bằng 0 là khỏe | Chức năng có thể tắt hoặc unauthorized access được cho phép | Availability + positive/negative tests |
-| Sửa lỗi 403 bằng cách tắt policy | Tạo false allow hoặc data breach | Giữ least privilege, sửa mapping/propagation |
-| Chỉ nhìn tỷ lệ toàn dịch vụ | Buyer traffic che seller/support lỗi | Segment theo role × journey × cohort |
-| Không thử tenant khác | Dữ liệu shop A có thể lộ sang shop B | Negative test trên tài nguyên test khác tenant |
-| Bỏ qua session đã tồn trước fix | Token stale vẫn gây lỗi sau khi session mới khỏe | Test session cũ/mới, refresh/revocation |
-| Đếm HTTP retries như business intents | Success rate bị sai lệch | Logical operation ID, started-at cohort |
-| Coi `202` hoặc queue ACK là thành công | Worker/state cuối chưa hoàn tất | Ledger và end-to-end test |
-| Kết luận từ một synthetic pass | Không phản ánh tải hoặc client/role biến thể | Kết hợp real-user SLI, audit và coverage |
-| Dùng 0 errors khi feature DISABLED | Phục hồi giả | Ghi disabled/unverified riêng |
-| Replay jobs để “test” mà không đối soát | Duplicate orders/refunds, side effects | Idempotency, policy và runbook an toàn |
-| Chốt recovered trước khi outcome trưởng thành | Cohort mới chưa đủ deadline | Chờ window + ingest lag |
-| Thấy business success cao và bỏ qua false allow | Lộ dữ liệu/sai quyền dù throughput tốt | Hard security/data gates |
+| Testing with admin account and calling seller healthy | Admin may bypass AuthZ, hiding false denies | Test using actual seller role and tenant scope |
+| Testing only login, skipping sensitive actions | AuthN passes while AuthZ/workflow fails | Positive path through final state and audit |
+| Counting all `403`s as system errors | Mixes proper denials with false errors | Match against policy/resource expectations |
+| Treating `403 == 0` as healthy | Feature may be off or unauthorized access allowed | Availability + positive/negative tests |
+| Fixing 403s by disabling policies | Creates false allows or data breaches | Keep least privilege, fix mapping/propagation |
+| Looking only at service-wide rates | Buyer traffic masks seller/support failures | Segment by role × journey × cohort |
+| Skipping cross-tenant tests | Shop A data may leak to Shop B | Negative tests on separate test-tenant resources |
+| Ignoring pre-fix sessions | Stale tokens fail even when new logins pass | Test old/new sessions, refresh/revocation |
+| Counting HTTP retries as business intents | Skews success rates | Logical operation IDs, started-at cohorts |
+| Treating `202` or queue ACK as success | Workers/final states incomplete | Ledger and end-to-end checks |
+| Concluding from a single synthetic pass | Misses load or client/role variations | Combine real-user SLIs, audits, and coverage |
+| Treating 0 errors while DISABLED as pass | False recovery | Track disabled/unverified explicitly |
+| Replaying jobs to "test" without reconciling | Duplicate orders/refunds, side effects | Idempotency, policy, safe runbooks |
+| Declaring recovered before outcomes mature | New cohorts miss deadlines | Wait for window + ingest lag |
+| Ignoring false allows due to high business success | Data leaks/bad permissions despite high throughput | Enforce hard security/data gates |
 
-## 14. Postmortem không đổ lỗi và cải tiến runbook
+## 14. Blameless Postmortems and Runbook Improvements
 
-### 14.1. Phân tích hai nhánh tác động và điểm mù về vai trò
+### 14.1. Analyzing Two Impact Branches and Role Blind Spots
 
-Sau sự cố, không viết “kỹ sư đổi sai policy nên người bán bị lỗi” làm lời giải thích duy nhất. Mô tả **cơ chế hệ thống và điều kiện góp phần**:
+Post-incident, never write "engineer changed the wrong policy so sellers failed" as the sole explanation. Describe **system mechanisms and contributing conditions**:
 
-- Vì sao release gateway có thể thay claim schema mà không phát hiện **seller/support positive path** fail?
-- Vì sao test chỉ dùng buyer/admin, thiếu **role-specific regression tests**?
-- Vì sao metric 5xx không phát hiện false deny 403 trên intents hợp lệ?
-- Vì sao worker throughput ảnh hưởng buyer đồng thời, khiến kết luận “một root cause” dễ sai?
-- Vì sao session cũ vẫn giữ claim và không có runbook kiểm tra cache TTL/revocation?
-- Vì sao thiếu audit hoặc correlation ID từ role context qua queue?
-- Trong quá trình phục hồi, IC có đủ ma trận role × journey và owner cho các ô chưa được kiểm chứng không?
-- Có hard security gates về tenant isolation và least privilege được kiểm tra trước recovery announcement không?
+- Why could a gateway release change claim schemas without catching **seller/support positive path** failures?
+- Why did tests focus on buyer/admin and lack **role-specific regression tests**?
+- Why did 5xx metrics miss 403 false denies on valid intents?
+- Why did concurrent worker throughput drops obscure multi-root-cause analysis?
+- Why did older sessions retain stale claims without a runbook check for cache TTL/revocation?
+- Why were role contexts missing from audit trails or correlation IDs across queues?
+- During recovery, did the IC have a role × journey matrix and owners for unverified cells?
+- Were hard security gates on tenant isolation and least privilege checked prior to recovery notices?
 
-### 14.2. Mẫu ghi hồi cứu
+### 14.2. Postmortem Record Template
 
 ```text
 Incident / user journey / severity:
-T0 theo từng role, T_detect, T_mitigate, T_recovered:
+T0 per role, T_detect, T_mitigate, T_recovered:
 Role / tenant / region / client affected:
-Entry intent, positive/negative authorization contract:
-Business SLI numerator/denominator, maturity, sample size:
+Entry intents, positive/negative authorization contracts:
+Business SLI numerator/denominator, maturity, sample sizes:
 Policy version / token/session compatibility / T_effective:
-Worker/queue/dependency status và trạng thái cuối:
-Các giả thuyết, phản chứng và thay đổi đồng thời:
+Worker/queue/dependency statuses and final states:
+Hypotheses, disconfirmations, and concurrent changes:
 Security hard gates, audit scope, unknown outcomes:
-Capability x role matrix tại các mốc phục hồi:
-Quyết định IC, residual owners, truyền thông:
-Action items, test coverage, runbook, game day:
+Capability x role matrix at recovery milestones:
+IC decisions, residual owners, communications:
+Action items, test coverage, runbooks, game days:
 ```
 
-### 14.3. Hành động cải tiến có thể kiểm định
+### 14.3. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification Method |
 | --- | --- | --- |
-| 5xx tổng che seller/support false deny | Business SLI và alert theo role/journey, denominator tại entrypoint | Game day trả 403 sai cho seller, alert phải phát |
-| Test login/admin là chính | Synthetic positive/negative với test accounts theo role/tenant | Regression suite chạy trước rollout và sau rollback |
-| Schema claim thay đổi làm token stale | Contract test cho IdP/gateway/service, token TTL/refresh runbook | Diễn tập session cũ và mới với policy version |
-| Không thấy unauthorized access khi test | Security audit + negative paths, tenant isolation validation | Test từ chối cross-tenant và không tạo side effect |
-| API 202 xanh dù order chậm | End-to-end completion theo logical operations | Diễn tập worker pause sau enqueue |
-| Không có owner cho pending | Reconciliation playbook theo operation ID, state và idempotency | Game day xử lý trùng/missing events an toàn |
-| Ma trận phục hồi chưa có | Capability × role × cohort gate trong incident template | Thử incident hai vấn đề độc lập, đo chất lượng quyết định |
-| Sampling thiếu nhóm ít traffic | Synthetic + heartbeat/coverage + giới hạn mức tin cậy | Diễn tập mất telemetry và vẫn xác định nhóm chịu lỗi |
-| Truyền thông chỉ nói “service up” | Template thông báo role/feature cụ thể và residual impact | Bài tập diễn đạt partial vs full recovery |
+| Global 5xx hides seller/support false denies | Role/journey business SLIs and alerts with entrypoint denominators | Game day returning erroneous 403s to sellers; alert must fire |
+| Tests heavily skewed to login/admin | Positive/negative synthetics using role/tenant test accounts | Regression suite run pre-rollout and post-rollback |
+| Claim schema changes leave stale tokens | IdP/gateway/service contract tests; token TTL/refresh runbook | Drill testing old vs. new sessions across policy versions |
+| Missing unauthorized access checks | Security audits + negative paths, tenant isolation validation | Cross-tenant denial tests with zero side effects |
+| API 202 green despite slow orders | End-to-end completion by logical operations | Drill pausing workers after enqueue |
+| Unowned pending work | Reconciliation playbook by operation ID, state, and idempotency | Game day safely handling duplicate/missing events |
+| Missing recovery matrix | Capability × role × cohort gate in incident templates | Two-independent-fault exercise measuring decision quality |
+| Sampling drops low-traffic cohorts | Synthetics + heartbeat/coverage + confidence bounds | Telemetry-loss drill verifying impacted cohort detection |
+| Updates say only "service up" | Role/feature-specific update templates with residual impact | Exercise drafting partial vs. full recovery notices |
 
-### 14.4. Game day không gây hại tới dữ liệu thật
+### 14.4. Game Day Without Harming Live Data
 
-Một buổi diễn tập an toàn trong sandbox hoặc môi trường được phê duyệt:
+A safe drill in sandbox or an approved environment:
 
-1. Giữ health probes và buyer API bình thường; làm seller claim mapping sai để tạo **false deny** ở test tenant.
-2. Làm worker xử lý đơn chậm trên dữ liệu giả lập, khiến buyer success giảm **qua business SLI**.
-3. Cung cấp dashboard tổng có 5xx thấp; đội phải phát hiện seller/support lỗi từ role matrix.
-4. Yêu cầu hai giả thuyết khác nhau cho policy và worker, không ép một “nguyên nhân duy nhất”.
-5. Khôi phục worker trước; đội phải báo “buyer tốt hơn, seller vẫn lỗi” chứ không công bố recovered.
-6. Sửa policy, kiểm tra **session cũ/mới** và các positive/negative tenant tests.
-7. Thêm một refund/dispatch unknown outcome giả để luyện đối soát không replay bừa.
-8. Chỉ xác nhận recovery khi mỗi role đạt gate theo cửa sổ trưởng thành và security hard gates pass.
-9. Ghi timeline, truyền thông, action items và owner vào runbook.
+1. Keep health probes and buyer APIs normal; break seller claim mapping to trigger **false denies** in a test tenant.
+2. Slow order workers on mock data so buyer success drops **on the business SLI**.
+3. Give the team an aggregate dashboard with low 5xx; challenge them to spot seller/support failures via the role matrix.
+4. Require separate hypotheses for policy and workers without forcing a "single root cause."
+5. Restore workers first; require announcing "buyers improved, sellers still failing" rather than recovered.
+6. Fix policy, verify **old/new sessions** and positive/negative tenant checks.
+7. Inject one mock unknown refund/dispatch outcome to practice reconciling without blind replays.
+8. Confirm recovery only once every role passes gates over mature windows and security hard gates clear.
+9. Record timeline, communications, action items, and owners in the runbook.
 
-Không chủ động truy cập dữ liệu ngoài quyền hoặc gây lỗi trên production nếu thiếu ủy quyền, phạm vi, guardrails, kế hoạch dừng và rollback.
+Never access unauthorized data or inject faults in production without explicit authorization, scope, guardrails, stop plans, and rollback.
 
-## 15. Checklist on-call: xác minh trước khi tuyên bố phục hồi
+## 15. On-Call Checklist: Verification Before Declaring Recovery
 
-- [ ] Đã mô tả ảnh hưởng **theo vai trò và hành trình**, không chỉ service/HTTP status.
-- [ ] Đã xác định **buyer/seller/support/finance** hoặc các vai trò quan trọng thật theo policy của sản phẩm.
-- [ ] Đã lập ma trận journey × role × tenant/region/client/feature state; đánh dấu các ô chưa có bằng chứng.
-- [ ] Đã phân biệt **authentication** với **authorization**, false deny với expected deny/false allow.
-- [ ] Positive test có principal đúng role, đúng resource và kết quả nghiệp vụ cuối.
-- [ ] Negative test kiểm tra ranh giới tenant, least privilege và không có side effect.
-- [ ] Những thao tác nhạy cảm vẫn giữ MFA/approval/audit phù hợp.
-- [ ] Đã kiểm tra login/session cũ, session mới, claim mapping, policy version và token refresh.
-- [ ] Tử số/mẫu số là **logical intents**, gồm cả false deny hợp lệ bị từ chối sai.
-- [ ] Business outcome đã đủ deadline, nguồn đo đủ tươi và ít nhất một đối chứng độc lập khi cần.
-- [ ] Có kiểm tra workflow bất đồng bộ: queue, worker, status cuối, retry/DLQ/unknown.
-- [ ] Các feature ít traffic không bị gọi là HEALTHY từ 0 request/0 error.
-- [ ] Không có hard security/data gate bị vi phạm hoặc chưa đánh giá theo quy định.
-- [ ] Các vai trò/cohort quan trọng đạt mục tiêu qua các cửa sổ ổn định đã thống nhất.
-- [ ] Residual operations có owner, deadline, mức rủi ro và kênh đối soát/bàn giao.
-- [ ] IC đã ghi T0 theo role, T_effective của thay đổi, T_recovered và nguồn bằng chứng.
-- [ ] Truyền thông mô tả đúng vai trò đã khỏe, vai trò còn hạn chế, phương án và điều kiện tái mở.
-- [ ] Những thiếu sót được đưa vào runbook, tests, alerts và postmortem không đổ lỗi.
+- [ ] Impact described **by role and journey**, not just service/HTTP status.
+- [ ] Identified **buyer/seller/support/finance** or actual critical roles per product policy.
+- [ ] Built journey × role × tenant/region/client/feature-state matrix; marked cells lacking evidence.
+- [ ] Separated **authentication** from **authorization**, false deny from expected deny/false allow.
+- [ ] Positive tests used right role, right resource, and verified final business state.
+- [ ] Negative tests verified tenant boundaries, least privilege, and zero side effects.
+- [ ] Sensitive actions retained appropriate MFA/approvals/audits.
+- [ ] Checked pre-existing logins/sessions, new sessions, claim mapping, policy versions, and token refresh.
+- [ ] Numerator/denominator track **logical intents**, including valid intents wrongly denied.
+- [ ] Business outcomes matured past deadlines, sources are fresh, and independent verification applied where needed.
+- [ ] Checked async workflows: queues, workers, final states, retries/DLQ/unknowns.
+- [ ] Low-traffic features not marked HEALTHY from 0 requests / 0 errors.
+- [ ] Zero hard security/data gates violated or left unassessed per rules.
+- [ ] Critical roles/cohorts passed targets across agreed stability windows.
+- [ ] Residual operations have owners, deadlines, risk levels, and reconciliation/handoff channels.
+- [ ] IC recorded T0 by role, `T_effective` of changes, `T_recovered`, and evidence sources.
+- [ ] Communications accurately distinguish healthy roles from restricted roles, plans, and reopen triggers.
+- [ ] Gaps transferred to runbooks, tests, alerts, and blameless postmortems.
 
-## 16. Bài tập thực hành và gợi ý đáp án
+## 16. Practice Exercises and Suggested Answers
 
-**Bài 1 — API xanh, seller lỗi.** Gateway có 99,9% HTTP 2xx nhưng seller hợp lệ bị 403 khi xác nhận đơn. Có thể gọi marketplace đã phục hồi đầy đủ không?
+**Exercise 1 — API green, sellers failing.** Gateway shows 99.9% HTTP 2xx, yet authorized sellers receive 403s when confirming orders. Can the marketplace be declared fully recovered?
 
-**Gợi ý:** Không. Transport aggregate không phản ánh false deny. Xác minh legitimate seller intents tại entrypoint, role claim, AuthZ policy, business SLI theo seller và kết quả cuối; báo degraded/partial.
+**Hint:** No. Transport aggregates miss false denies. Verify legitimate seller intents at entrypoint, role claims, AuthZ policy, seller business SLI, and final states; report degraded/partial.
 
-**Bài 2 — Expected denial hay incident?** Seller của ShopB cố truy cập đơn thuộc ShopA và bị 403. Có nên tính request này là một seller failure trong positive success SLI không?
+**Exercise 2 — Expected denial or incident?** A ShopB seller attempts to access a ShopA order and gets 403. Should this count as a seller failure in the positive success SLI?
 
-**Gợi ý:** Không nếu policy đúng phải từ chối và SLI chỉ gồm **legitimate authorized intents**. Ghi đây là kết quả tốt của negative authorization check; cần chứng minh không có side effect/lộ thông tin.
+**Hint:** No, if policy correctly denies it and the SLI tracks only **legitimate authorized intents**. Record this as a passing negative authorization check; verify zero side effects or data leaks.
 
-**Bài 3 — User hợp lệ bị deny.** Seller ShopA gửi thao tác confirm đơn ShopA hợp lệ nhưng bị 403. Đây là loại lỗi nào?
+**Exercise 3 — Authorized user denied.** A ShopA seller submits a valid confirm action for a ShopA order and gets 403. What failure type is this?
 
-**Gợi ý:** **False deny**. Nên nằm trong mẫu số intents hợp lệ và được tính là không thành công đúng hạn theo SLI hành trình; kiểm tra claim/permission mapping và policy effective time.
+**Hint:** **False deny**. It belongs in the valid-intent denominator and counts as failing on-time completion under the journey SLI; check claim/permission mapping and policy effective time.
 
-**Bài 4 — HTTP 200 nhưng sai tenant.** Support account xem được ticket của tenant khác dù không có quyền. Có thể công bố recovered nếu success rate 99,9% không?
+**Exercise 4 — HTTP 200 but wrong tenant.** A support account views another tenant's ticket without permission. Can recovery be declared if the success rate is 99.9%?
 
-**Gợi ý:** Không. Đây là **false allow** và khả năng vi phạm tenant isolation. Hard security gate không đạt; cần dừng/giảm tác động an toàn, điều tra và xử lý theo quy trình bảo mật.
+**Hint:** No. This is a **false allow** and potential tenant isolation breach. The hard security gate fails; contain safely, investigate, and follow security incident workflows.
 
-**Bài 5 — Phục hồi hai bước.** Buyer từ 83,5% lên 99,2% sau worker fix, nhưng seller còn 71,2% và support 74%. Trạng thái đúng là gì?
+**Exercise 5 — Two-step recovery.** Buyers rise from 83.5% to 99.2% after a worker fix, while sellers remain at 71.2% and support at 74%. What is the right status?
 
-**Gợi ý:** **Phục hồi một phần**. Buyer đạt gate tỷ lệ giả định nhưng seller/support chưa khỏe, nên IC tiếp tục incident và khắc phục AuthZ; không lấy trung bình tổng để che vai trò ít traffic.
+**Hint:** **Partial recovery**. Buyers pass the hypothetical rate gate, while sellers/support remain unhealthy; the IC continues the incident and resolves AuthZ rather than masking low-traffic roles under an average.
 
-**Bài 6 — Tính tỷ lệ trong ca.** Sau policy fix, seller có 243 successes trên 250 intents, support 97 trên 100. Với gates 98,5% và 98,0%, đã đạt chưa?
+**Exercise 6 — Calculating cohort rates.** Post-policy fix, sellers have 243 successes out of 250 intents and support has 97 out of 100. Against 98.5% and 98.0% gates, do they pass?
 
-**Gợi ý:** Seller **97,2%**, support **97,0%**, cả hai **chưa đạt**. Ngoài tỷ lệ còn phải kiểm tra role/session coverage và negative tests.
+**Hint:** Seller **97.2%**, support **97.0%**—both **fail**. Beyond rates, also check role/session coverage and negative tests.
 
-**Bài 7 — Khoảng có unknown.** Có 250 dispatch intents đủ hạn: 247 đúng hạn, 2 biết thất bại, 1 chưa rõ. Hãy tính khoảng SLI và kết luận gate 98,5%.
+**Exercise 7 — Interval with unknowns.** Out of 250 mature dispatch intents: 247 on-time, 2 known failed, 1 unknown. Calculate the SLI interval and evaluate a 98.5% gate.
 
-**Gợi ý:** Lower 247/250 = 98,8%; upper 248/250 = 99,2%. Gate tỷ lệ **đạt theo lower bound**, nhưng unknown cần đối soát và safety gate riêng.
+**Hint:** Lower 247/250 = 98.8%; upper 248/250 = 99.2%. The rate gate **passes on the lower bound**, yet the unknown still requires reconciliation and a separate safety gate.
 
-**Bài 8 — Token cũ.** Login mới của seller hoạt động, còn token cũ vẫn bị deny. Dịch vụ đã phục hồi cho toàn bộ seller chưa?
+**Exercise 8 — Old tokens.** New seller logins work while old tokens still get denied. Has the service recovered for all sellers?
 
-**Gợi ý:** Chưa. Cần kiểm tra token cache/TTL, refresh/revocation theo policy, tập session thực đang dùng và tác động UX. Không tắt MFA hoặc dùng admin token để che lỗi.
+**Hint:** No. Check token cache/TTL, policy-compliant refresh/revocation, active session mix, and UX impact. Never disable MFA or mask failures with admin tokens.
 
-**Bài 9 — Finance ít traffic.** 49/50 finance report reads thành công trong 10 phút. Có đủ cơ sở nói toàn bộ quyền finance khỏe ở peak load không?
+**Exercise 9 — Low-traffic finance.** 49/50 finance report reads succeed in 10 minutes. Does that prove all finance permissions are healthy at peak load?
 
-**Gợi ý:** Không đủ nếu chỉ một cohort và không biết coverage. Bổ sung kiểm tra positive/negative role, report freshness/tenant scope, synthetic an toàn, cửa sổ khác và capacity theo rủi ro.
+**Hint:** Insufficient from a single cohort with unknown coverage. Add positive/negative role checks, report freshness/tenant scope, safe synthetics, additional windows, and risk-based capacity checks.
 
-**Bài 10 — API 202 cho seller.** Seller dispatch trả 202 nhưng order không chuyển DISPATCHED trong 5 phút. Thành công nghiệp vụ chưa?
+**Exercise 10 — API 202 for sellers.** Seller dispatch returns 202, yet orders do not transition to DISPATCHED within 5 minutes. Is it a business success?
 
-**Gợi ý:** Chưa. Phải đo end-to-end state transition/audit, queue/worker, notification nếu thuộc contract; 202 chỉ là tiếp nhận.
+**Hint:** No. Measure end-to-end state transitions/audits, queue/workers, and notifications if contracted; 202 is only acceptance.
 
-**Bài 11 — Cửa sổ chưa trưởng thành.** Seller dispatch deadline 5 phút. Lúc 15:20, có thể chốt outcome của các intents bắt đầu đến 15:20 không?
+**Exercise 11 — Immature window.** Seller dispatch deadline is 5 minutes. At 15:20, can you finalize outcomes for intents starting up to 15:20?
 
-**Gợi ý:** Không. Đợi tới ít nhất 15:25 cộng ingest lag; các guardrails nguy hiểm phải được theo dõi trong khi chờ. Trong case, đội đánh giá đủ tại khoảng 15:27.
+**Hint:** No. Wait until at least 15:25 plus ingest lag; monitor dangerous guardrails continuously while waiting. In the case study, the team had enough data around 15:27.
 
-**Bài 12 — Dọn backlog bằng replay.** Có 5 dispatch intents cũ chưa rõ trạng thái. Một người đề xuất replay tất cả bằng operation IDs mới để “chắc chắn chạy”. Có an toàn không?
+**Exercise 12 — Clearing backlog via replay.** Five legacy dispatch intents have unknown status. Someone proposes replaying them all with new operation IDs to "make sure they run." Is this safe?
 
-**Gợi ý:** Không. Cần tra state/audit, idempotency, quyền của actor ban đầu và side effects; chỉ replay có kiểm soát theo runbook/owner nếu hợp đồng cho phép.
+**Hint:** No. Check state/audit, idempotency, original actor permissions, and side effects; replay only in controlled fashion per runbook/owner if contract permits.
 
-**Bài 13 — Test bằng admin.** QA dùng super-admin token để xác nhận route seller và support. Vì sao phép thử chưa đủ?
+**Exercise 13 — Testing with admin.** QA uses a super-admin token to verify seller and support routes. Why is this test insufficient?
 
-**Gợi ý:** Admin có thể bỏ qua AuthZ dành cho seller/support. Cần test principal đúng role/scope và negative cross-tenant, với dữ liệu test an toàn. Không lấy quyền cao làm đại diện role khác.
+**Hint:** Admin may bypass seller/support AuthZ checks. Test using principals with proper roles/scopes and negative cross-tenant checks on safe test data. Never use elevated privileges to represent other roles.
 
-**Bài 14 — Truyền thông.** Viết lại “Toàn hệ thống đã hoạt động bình thường” khi buyer khỏe, seller còn false deny, support chưa đủ mẫu.
+**Exercise 14 — Communication.** Rewrite "Everything is back to normal" when buyers are healthy, sellers hit false denies, and support lacks samples.
 
-**Gợi ý:** “Hành trình đặt hàng của người mua đã cải thiện và đạt tiêu chí kỹ thuật/nghiệp vụ trong phạm vi theo dõi. Một phần thao tác của người bán vẫn bị từ chối sai quyền, còn luồng nhân viên hỗ trợ đang được xác minh thêm. Dịch vụ chưa phục hồi đầy đủ; đội tiếp tục khắc phục và cập nhật theo tiến độ.”
+**Hint:** "Buyer ordering journeys have improved and met technical/business criteria within monitored scope. Some seller actions still experience improper permission rejections, and support agent flows are undergoing additional verification. The service is not yet fully recovered; the team continues remediation and will share progress updates."
 
-**Bài 15 — Root cause đơn hay nhiều?** Worker phục hồi làm buyer khỏe, policy fix làm seller/support khỏe. Điều gì không nên kết luận?
+**Exercise 15 — Single or multiple root causes?** Worker restoration fixed buyers, and policy fixes restored sellers/support. What should you avoid concluding?
 
-**Gợi ý:** Không gộp hai cải thiện thành “một fix chữa mọi thứ”. Ghi hai timeline/cơ chế, các yếu tố góp phần và kết quả theo role; không quy trách nhiệm cá nhân trong postmortem.
+**Hint:** Do not merge both fixes into "one fix cured everything." Document two timelines/mechanisms, contributing factors, and per-role results; keep postmortems blameless.
 
 ---
 
-**Ghi nhớ:** **Xác minh hành trình nghiệp vụ và các vai trò người dùng quan trọng** đòi hỏi hơn một dashboard “service up”. Cần biết **ai có quyền thực hiện hành động nào trên dữ liệu nào**, người đó có hoàn tất đúng hạn không, và những người **không có quyền vẫn bị từ chối đúng**. Ma trận **hành trình × vai trò × cohort**, kết quả nghiệp vụ theo logical operation, kiểm tra positive/negative authorization, session cũ/mới, trạng thái bất đồng bộ và hard safety gates là căn cứ để Incident Commander xác nhận khôi phục thực chất. Khi một nhóm còn false deny, một ranh giới tenant không an toàn hoặc dữ liệu chưa đủ, hãy báo **phục hồi một phần/đang xác minh** và tiếp tục xử lý; các bài học trở thành cải tiến runbook, alert, diễn tập và postmortem không đổ lỗi.
-
+**Key Takeaway:** **Verifying business journeys and critical user roles** requires more than a "service up" dashboard. You must know **who is authorized to perform which actions on which data**, whether they complete on time, and whether **unauthorized actors remain properly blocked**. A **journey × role × cohort** matrix, logical-operation business outcomes, positive/negative authorization tests, old/new session verification, async state checks, and hard safety gates give the Incident Commander solid grounds to declare meaningful recovery. When any cohort suffers false denies, tenant boundaries appear unsafe, or evidence is lacking, communicate **partial recovery / verifying** and keep working; lessons learned feed back into runbooks, alerts, drills, and blameless postmortems.

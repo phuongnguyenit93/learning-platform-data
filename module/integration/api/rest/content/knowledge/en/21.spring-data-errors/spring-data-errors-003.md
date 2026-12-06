@@ -1,8 +1,8 @@
-# Kiểm tra đối tượng lồng, collection và validation group
+# Validating Nested Objects, Collections, and Validation Groups
 
-## 1. Vì sao @Valid ở request body có thể bỏ sót lỗi?
+## 1. Why Can @Valid on a Request Body Miss Errors?
 
-API tạo đơn nhận:
+An order creation API receives:
 
 ```json
 {
@@ -13,29 +13,29 @@ API tạo đơn nhận:
 }
 ```
 
-Chỉ gắn `@NotNull` lên `shipping` và `@NotEmpty` lên `items` **không kiểm tra các field bên trong**. Cần đúng ràng buộc cho **container, phần tử và nested object**, kết hợp `@Valid` để cascade.
+Merely putting `@NotNull` on `shipping` and `@NotEmpty` on `items` **does not validate the inner fields**. You need the right constraints for the **container, elements, and nested objects**, combined with `@Valid` to cascade.
 
-Bài thuộc chương **Dữ liệu và lỗi Spring** của module **INTEGRATION_API_REST**: thực hành REST với Java/Spring, HTTP status, hợp đồng dữ liệu, validation, bảo mật và kiểm thử. Bạn sẽ biết cách validate `List`/`Map` nhiều tầng, chọn `@Validated` groups, trả lỗi có field path và test hành vi thực, không lặp toàn bộ lý thuyết REST.
+This lesson belongs to the **Spring Data and Errors** chapter of the **INTEGRATION_API_REST** module: practicing REST with Java/Spring, HTTP statuses, data contracts, validation, security, and testing. You will learn how to validate multi-level `List`/`Map` structures, choose `@Validated` groups, return errors with field paths, and test real behavior without repeating all REST theory.
 
 
-## 2. Root, container và nested value là ba cấp khác nhau
+## 2. Root, Container, and Nested Values Are Three Different Levels
 
-| Cấp | Ràng buộc ví dụ |
+| Level | Example Constraint |
 |---|---|
-| Request root | `@Valid @RequestBody` kích hoạt kiểm tra DTO |
+| Request root | `@Valid @RequestBody` triggers DTO validation |
 | Container | `@NotEmpty @Size(max=50) List<...>` |
-| Phần tử | `List<@NotNull …>` cấm phần tử null |
-| Nested object | `@Valid` để xuống `sku`/`quantity` |
-| Scalar element | `List<@NotBlank String>` cấm tag trắng |
+| Element | `List<@NotNull …>` forbids null elements |
+| Nested object | `@Valid` descends into `sku`/`quantity` |
+| Scalar element | `List<@NotBlank String>` forbids blank tags |
 
-`@Valid` **không tự cấm null**: cascade bỏ qua tham chiếu null; thêm `@NotNull` nếu object bắt buộc. `@NotEmpty` kiểm tra list có phần tử, **không bảo đảm item hợp lệ**.
+`@Valid` **does not forbid null by itself**: cascading skips null references; add `@NotNull` if the object is required. `@NotEmpty` checks that a list has elements, **not that each item is valid**.
 
-Spring Boot 3+/Spring 6+ dùng `jakarta.validation.*` và provider như Hibernate Validator; dự án cũ có thể dùng `javax.validation.*`. Chọn dependency/provider tương thích phiên bản.
+Spring Boot 3+/Spring 6+ uses `jakarta.validation.*` and a provider like Hibernate Validator; older projects may use `javax.validation.*`. Choose version-compatible dependencies/providers.
 
 
-## 3. DTO hoàn chỉnh cho đối tượng lồng và collection
+## 3. Complete DTO for Nested Objects and Collections
 
-Ví dụ với Java record (Java 17+) và Jakarta Validation:
+Example using Java records (Java 17+) and Jakarta Validation:
 
 ```java
 import java.util.List;
@@ -69,20 +69,20 @@ record CreateOrderInput(
 ) {}
 ```
 
-Các lớp này minh họa Java record: Spring/Jackson phù hợp có thể deserialize từ JSON đến các record components; Bean Validation đánh giá constraints trên chúng khi được kích hoạt.
+These classes illustrate Java records: compatible Spring/Jackson setups can deserialize JSON into record components; Bean Validation evaluates constraints on them when triggered.
 
-Điểm đáng chú ý:
+Key points:
 
-- `@NotEmpty` áp lên **List**: null hoặc danh sách rỗng không hợp lệ.
-- `@Size(max=50)` giới hạn số phần tử; nó **không** kiểm tra số lượng từng dòng.
-- `List<@NotNull @Valid OrderLineInput>`: cấm phần tử null và cascade xuống `sku`/`quantity` cho từng phần tử.
-- `@NotNull @Valid ShippingInput`: shipping phải có, đồng thời các field bên trong được kiểm tra.
-- `List<@NotBlank String> tags`: mọi tag, nếu list được gửi, phải là chuỗi có nội dung không trắng. Vì `tags` không có `@NotNull`, **toàn bộ list có thể null** theo DTO này.
-- `@Positive int quantity` buộc lớn hơn 0; dùng `Integer` cùng `@NotNull` nếu phải phân biệt field thiếu với giá trị 0 khi deserialize.
+- `@NotEmpty` applies to the **List**: null or an empty list is invalid.
+- `@Size(max=50)` limits the number of elements; it **does not** check the quantity on each line.
+- `List<@NotNull @Valid OrderLineInput>`: forbids null elements and cascades into `sku`/`quantity` for every element.
+- `@NotNull @Valid ShippingInput`: shipping must be present, and its inner fields are validated.
+- `List<@NotBlank String> tags`: every tag, if the list is sent, must contain non-whitespace text. Because `tags` lacks `@NotNull`, **the entire list can be null** under this DTO.
+- `@Positive int quantity` requires a value greater than 0; use `Integer` with `@NotNull` if you must distinguish a missing field from 0 during deserialization.
 
-**Thông điệp:** cần đọc kiểu Java và ràng buộc cùng nhau. Không có một annotation duy nhất thay thế được việc kiểm tra root, list, item và field bên trong.
+**Takeaway:** read the Java types and constraints together. No single annotation replaces checking the root, list, item, and inner fields.
 
-## 4. Kích hoạt @Valid ở request và nested relationships
+## 4. Triggering @Valid on Requests and Nested Relationships
 
 ```java
 @RestController
@@ -105,21 +105,21 @@ class OrderController {
 }
 ```
 
-`@Valid` ở `@RequestBody` kích hoạt kiểm tra root; `@Valid` trên `shipping` và phần tử `items` cascade vào field con. Nếu thiếu tại một cạnh, các constraint nằm sâu có thể không chạy theo luồng MVC đó.
+`@Valid` on `@RequestBody` triggers root validation; `@Valid` on `shipping` and `items` elements cascades into child fields. If omitted along any edge, deep constraints may not run in that MVC flow.
 
-`OrderService`/`OrderView` là kiểu ứng dụng. Trong triển khai thật, service phải kiểm tra authentication, tenant, tồn kho và idempotency; **validation pass không đồng nghĩa được phép tạo đơn**. HTTP thành công tạo resource thường trả `201 Created` với `Location`; body JSON và security policy phải được kiểm thử.
+`OrderService`/`OrderView` are application types. In a real implementation, the service must check authentication, tenant, inventory, and idempotency; **passing validation does not mean order creation is authorized**. Successful resource creation typically returns `201 Created` with `Location`; JSON bodies and security policies must be tested.
 
 
-## 5. Các annotation không thay thế lẫn nhau
+## 5. Annotations Do Not Substitute for One Another
 
-| Constraint | Áp dụng | Ý nghĩa |
+| Constraint | Target | Meaning |
 |---|---|---|
-| `@NotNull` | Reference type | Không null |
-| `@NotEmpty` | String/Collection/Map/Array | Không null/rỗng |
-| `@NotBlank` | Chuỗi | Có ký tự không phải khoảng trắng |
-| `@Size(min,max)` | String/collection/map/array | Kích thước hợp lệ; **null vẫn pass** |
-| `@Positive`/`@Min(1)` | Số | Số dương hoặc ≥ 1 |
-| `@Email`/`@Pattern` | Chuỗi | Kiểm tra định dạng; **null có thể pass** |
+| `@NotNull` | Reference type | Non-null |
+| `@NotEmpty` | String/Collection/Map/Array | Non-null/non-empty |
+| `@NotBlank` | String | Has at least one non-whitespace character |
+| `@Size(min,max)` | String/collection/map/array | Valid size; **null still passes** |
+| `@Positive`/`@Min(1)` | Number | Positive or ≥ 1 |
+| `@Email`/`@Pattern` | String | Format check; **null can pass** |
 
 ```java
 record SignupInput(
@@ -128,10 +128,10 @@ record SignupInput(
 ) {}
 ```
 
-`@Size(min=1)` hoặc `@Email` một mình không đủ để buộc field tồn tại. `@NotEmpty List<String>` không cấm `[""]`; cần constraint trên phần tử. JSON gửi sai kiểu số có thể bị Jackson từ chối **trước** Bean Validation.
+`@Size(min=1)` or `@Email` alone is insufficient to require a field's presence. `@NotEmpty List<String>` does not forbid `[""]`; an element-level constraint is required. JSON with the wrong numeric type can be rejected by Jackson **before** Bean Validation runs.
 
 
-## 6. Collection element constraints và nhiều tầng lồng
+## 6. Collection Element Constraints and Multi-Level Nesting
 
 ```java
 record BatchInput(
@@ -142,30 +142,30 @@ record BatchInput(
 ) {}
 ```
 
-- `orderIds` không được rỗng, từng ID không trắng; `labels` có thể null vì chỉ `@Size`.
-- `addresses` có thể null nếu không có constraint trên field; khi có map, key phải có nội dung và value không null/cascade.
-- `lineGroups` bắt list con không rỗng và từng chuỗi không trắng; toàn bộ container null cần `@NotNull` nếu muốn cấm.
-- `Set` có thể gộp phần tử trùng lúc deserialize; muốn báo duplicate từ JSON phải dùng DTO/kiểm tra phù hợp.
+- `orderIds` cannot be empty, and each ID must be non-blank; `labels` can be null since it only has `@Size`.
+- `addresses` can be null if there is no field-level constraint; when the map is present, keys must have content and values must be non-null/cascaded.
+- `lineGroups` requires inner lists to be non-empty and each string non-blank; making the whole container non-null requires `@NotNull`.
+- `Set` can deduplicate elements during deserialization; if you want to report duplicates from JSON, use an appropriate DTO/check.
 
-Với `List<@NotNull @Valid Item>`, violation có thể có path `items[1].sku`. Spring `BindingResult` thường cung cấp path dạng này; nếu đưa ra public contract, hãy chuẩn hóa format thay vì phụ thuộc byte-for-byte vào một provider.
+With `List<@NotNull @Valid Item>`, a violation can have path `items[1].sku`. Spring's `BindingResult` typically provides paths like this; if exposed in a public contract, standardize the format rather than relying byte-for-byte on a specific provider.
 
-Các generic container tự viết có thể cần `ValueExtractor` khi provider không biết cách duyệt.
-
-
-## 7. Field vắng khác explicit null, nhất là PATCH
-
-JSON `{}` và `{"shipping":null}` thường cùng deserialize thành `shipping == null` nếu DTO không giữ thông tin present/absent. Bean Validation **không tự phân biệt** hai trường hợp.
-
-- **POST:** trường bắt buộc dùng `@NotNull`/`@NotBlank`.
-- **PATCH:** vắng có thể nghĩa “giữ nguyên”, còn null có thể là “xóa” tùy contract/media type.
-- Một field có `@NotBlank` nhưng null vẫn có thể pass nếu không kèm constraint bắt buộc.
-
-Với patch nhiều field hoặc JSON Merge Patch/JSON Patch, **ưu tiên DTO riêng** và test rõ null/missing. Validation groups không thay thế merge semantics, `If-Match` hay kiểm soát ghi đè đồng thời.
+Custom generic containers may require a `ValueExtractor` if the provider does not know how to traverse them.
 
 
-## 8. Validation groups: khi cùng kiểu dữ liệu có nhiều ngữ cảnh
+## 7. Absent Fields Differ from Explicit Null, Especially for PATCH
 
-Jakarta Validation mặc định kiểm tra **nhóm `Default`**. Có thể định nghĩa nhóm cho từng operation:
+JSON `{}` and `{"shipping":null}` typically both deserialize to `shipping == null` unless the DTO tracks presence vs absence. Bean Validation **does not distinguish** these two cases automatically.
+
+- **POST:** required fields use `@NotNull`/`@NotBlank`.
+- **PATCH:** absent may mean “keep unchanged,” while null may mean “clear” depending on the contract/media type.
+- A field with `@NotBlank` that is null can still pass if no presence constraint accompanies it.
+
+For multi-field patches or JSON Merge Patch/JSON Patch, **prefer a dedicated DTO** and test null vs missing explicitly. Validation groups do not replace merge semantics, `If-Match`, or concurrent overwrite control.
+
+
+## 8. Validation Groups: When the Same Type Has Multiple Contexts
+
+Jakarta Validation checks the **`Default` group** by default. You can define groups per operation:
 
 ```java
 import jakarta.validation.groups.Default;
@@ -174,9 +174,9 @@ interface OnCreate extends Default {}
 interface OnPatch extends Default {}
 ```
 
-Hai interface **kế thừa Default** có chủ đích: khi validate `OnCreate` hay `OnPatch`, các constraint thuộc `Default` cũng được xem xét theo quy tắc kế thừa group. Nếu nhóm chỉ là `interface OnCreate {}`, gọi validate mỗi `OnCreate` **không mặc nhiên chạy mọi constraint Default**.
+Both interfaces **extend Default** intentionally: when validating `OnCreate` or `OnPatch`, constraints in `Default` are also evaluated according to group inheritance rules. If a group is simply `interface OnCreate {}`, validating `OnCreate` alone **does not implicitly run every Default constraint**.
 
-Ví dụ DTO dùng chung để minh họa:
+Example shared DTO for illustration:
 
 ```java
 import java.util.List;
@@ -197,24 +197,24 @@ record OrderDraft(
 ) {}
 ```
 
-| Thuộc tính | Validate OnCreate | Validate OnPatch |
+| Property | Validate OnCreate | Validate OnPatch |
 |---|---|---|
-| `customerId` thiếu/trắng | Fail | Không bị `@NotBlank(OnCreate)` bắt |
-| `items` thiếu | Fail | Có thể qua constraint của container ở nhóm Patch |
-| `items` hiện diện, có phần tử sai | Fail do cascade/Default | Vẫn có thể fail do cascade/Default |
-| `shipping` thiếu | Fail | Có thể bỏ qua nếu patch không đổi shipping |
-| `shipping` hiện diện, city rỗng | Fail | Fail do constraints nested ở Default |
-| `note` quá 200 ký tự | Fail | Fail vì `@Size` thuộc Default |
+| `customerId` missing/blank | Fail | Not caught by `@NotBlank(OnCreate)` |
+| `items` missing | Fail | May pass container constraint in Patch group |
+| `items` present, invalid element | Fail via cascade/Default | Can still fail via cascade/Default |
+| `shipping` missing | Fail | Can be skipped if patch does not change shipping |
+| `shipping` present, empty city | Fail | Fail via nested constraints in Default |
+| `note` over 200 chars | Fail | Fail because `@Size` belongs to Default |
 
-**Điểm cần để ý:** `OnPatch extends Default` không có nghĩa PATCH “luôn hợp lệ khi mọi field đều vắng”. Nếu không cho phép empty patch, cần constraint cấp class hoặc rule nghiệp vụ riêng. Nếu field vừa có constraint default vừa có constraint theo group, phải suy ngữ nghĩa toàn bộ thay vì chỉ đọc một annotation.
+**Point to watch:** `OnPatch extends Default` does not mean PATCH “is always valid when every field is absent.” If empty patches are disallowed, you need a class-level constraint or a dedicated business rule. If a field has both a Default constraint and a group-specific constraint, reason over the combined semantics rather than reading a single annotation in isolation.
 
-### Ưu/nhược điểm tái dùng DTO
+### Trade-Offs of Reusing DTOs
 
-Groups hữu ích khi phần lớn schema chung, khác một vài ràng buộc. Nhưng nếu create và patch có **nghĩa khác nhau**, nhiều nhóm chồng chéo, null/missing phức tạp hoặc an toàn dữ liệu cao, DTO riêng thường rõ và ít lỗi hơn. Không phải lúc nào “giảm số class” cũng là mục tiêu quan trọng hơn một API contract có thể hiểu được.
+Groups are useful when most of the schema is shared and only a few constraints differ. However, when create and patch have **different semantics**, overlapping groups, complex null/missing rules, or high data sensitivity, separate DTOs are usually clearer and less error-prone. Minimizing class count is rarely more important than an understandable API contract.
 
-## 9. @Validated chọn group trong Spring MVC
+## 9. @Validated Selecting Groups in Spring MVC
 
-`@Valid` ở parameter kích hoạt nhóm mặc định trong trường hợp thông thường; `@Validated` của Spring cho phép chỉ định validation groups tại vị trí hỗ trợ:
+`@Valid` on a parameter triggers the default group in standard cases; Spring's `@Validated` lets you specify validation groups where supported:
 
 ```java
 import org.springframework.validation.annotation.Validated;
@@ -244,15 +244,15 @@ class OrderDraftController {
 }
 ```
 
-`OrderDraftService` và `DraftView` do ứng dụng cung cấp. Đây là ví dụ **chọn nhóm kiểm tra ở request body**, không phải mẫu hoàn chỉnh cho PATCH production. Tên group không thể thay thế xử lý quyền, atomic update, version precondition hoặc phân biệt null/field vắng.
+`OrderDraftService` and `DraftView` are application-provided. This example shows **group selection on a request body**, not a complete production PATCH pattern. Group names cannot replace authorization, atomic updates, version preconditions, or null-vs-missing distinction.
 
-**Không đặt `@Validated` lên toàn bộ controller chỉ vì quen tay.** Trong một số phiên bản Spring, annotation cấp class kích hoạt proxy-based method validation và thay đổi cơ chế/exception của validation cho tham số method. Với Spring MVC 6.1+, built-in method validation có hành vi riêng; lựa chọn cấu hình nên được xác minh bằng integration tests và documentation của phiên bản đang dùng.
+**Do not put `@Validated` on the entire controller out of habit.** In some Spring versions, the class-level annotation activates proxy-based method validation and alters the validation mechanism/exceptions for method parameters. In Spring MVC 6.1+, built-in method validation behaves differently; configuration choices should be verified with integration tests and the documentation for your specific version.
 
-## 10. Group inheritance và group sequence
+## 10. Group Inheritance and Group Sequences
 
-Nếu `OnCreate extends Default`, kiểm tra group OnCreate cũng xét constraint Default theo quy tắc kế thừa. Nếu chỉ `interface OnCreate {}`, không tự hiểu các constraints ở Default được kiểm tra cùng.
+If `OnCreate extends Default`, validating the OnCreate group also evaluates Default constraints per inheritance rules. If it is only `interface OnCreate {}`, do not assume Default constraints run alongside it.
 
-`@GroupSequence` cho phép thứ tự kiểm tra:
+`@GroupSequence` defines validation ordering:
 
 ```java
 import jakarta.validation.GroupSequence;
@@ -264,14 +264,14 @@ interface ExpensiveChecks {}
 interface OrderedChecks {}
 ```
 
-`validator.validate(input, OrderedChecks.class)` chạy Default trước và bỏ qua group sau nếu Default có violation. **Không được dựa vào thứ tự violations trong cùng group**; test nên so tập lỗi.
+`validator.validate(input, OrderedChecks.class)` runs Default first and skips subsequent groups if Default has any violation. **Do not rely on violation order within the same group**; tests should compare sets of errors.
 
-Group sequence dùng khi thực sự có pha kiểm tra phụ thuộc, không phải mặc định mọi DTO. DB uniqueness/authorization vẫn cần kiểm tra tại transaction/service, không giải quyết race chỉ bằng validator.
+Use group sequences when you genuinely have dependent validation phases, not by default on every DTO. DB uniqueness/authorization still belong in transactions/services; do not try to solve races inside validators alone.
 
 
-## 11. @ConvertGroup dùng cho cascade, không phải “chọn nhóm cho cả request”
+## 11. @ConvertGroup Is for Cascading, Not “Choosing a Group for the Whole Request”
 
-Với đối tượng nested, đôi lúc cần validate group khác với root. `@ConvertGroup` áp dụng **tại cạnh cascade**:
+For nested objects, you sometimes need to validate a different group than the root. `@ConvertGroup` applies **at a cascade edge**:
 
 ```java
 import jakarta.validation.Valid;
@@ -293,51 +293,51 @@ record CheckoutInput(
 ) {}
 ```
 
-Khi root `CheckoutInput` được validate trong `Default`, cascade qua `shipping` chuyển sang `CompleteAddress`, nên kiểm tra cả city ở Default (nhờ group kế thừa) và district ở CompleteAddress.
+When root `CheckoutInput` is validated in `Default`, cascading through `shipping` converts to `CompleteAddress`, checking both city in Default (via group inheritance) and district in CompleteAddress.
 
-Các ràng buộc:
+Constraints on usage:
 
-1. **`@ConvertGroup` cần gắn cùng điểm với `@Valid`** hoặc vị trí cascade tương ứng.
-2. Nó chỉ đổi group **khi đi qua quan hệ được cascade**, không thay group của mọi field root.
-3. Chọn group chuyển đổi rõ và tránh vòng chuyển đổi khó hiểu; conversion không phải cơ chế chạy kiểm tra theo mọi nhóm.
-4. Với `List`/`Map` nested, cần đặt conversion tại phần tử/cạnh tương ứng theo cú pháp và khả năng provider hỗ trợ.
-5. Khi group còn có kế thừa, kiểm tra bằng `Validator` và request HTTP thật để chắc constraints mong muốn chạy.
+1. **`@ConvertGroup` must be placed alongside `@Valid`** or at the corresponding cascade site.
+2. It only changes the group **when traversing the cascaded relationship**, not for all root fields.
+3. Choose clear conversion groups and avoid confusing conversion cycles; conversion is not a mechanism to validate every possible group arbitrarily.
+4. For nested `List`/`Map`, place the conversion on the corresponding element/edge according to syntax and provider support.
+5. When groups also use inheritance, verify with `Validator` and real HTTP requests that the intended constraints execute.
 
-**Phần lớn controller không cần `@ConvertGroup`.** Dùng khi đối tượng lồng có ngữ cảnh kiểm tra khác rõ ràng, có test cụ thể; không dùng để “vá” DTO quá nhiều nhóm.
+**Most controllers do not need `@ConvertGroup`.** Use it when a nested object clearly has a distinct validation context with dedicated tests; do not use it to “patch” an over-grouped DTO.
 
-## 12. Bean Validation không thay business rules và authorization
+## 12. Bean Validation Does Not Replace Business Rules and Authorization
 
-Một request hợp lệ về `sku`, `quantity` và `postalCode` vẫn có thể vi phạm:
+A request with valid `sku`, `quantity`, and `postalCode` can still violate:
 
-- `customerId` thuộc tenant khác.
-- SKU không tồn tại hoặc đã ngừng bán.
-- Tồn kho đã đổi sau khi validate.
-- Idempotency key đã dùng với body khác.
+- `customerId` belongs to another tenant.
+- SKU does not exist or is discontinued.
+- Inventory changed after validation.
+- Idempotency key was already used with a different body.
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Jackson/binding | Đọc body và kiểu dữ liệu |
-| Bean Validation | Constraints cấu trúc, nested/collection/group |
-| Service/security | Quyền resource, quy tắc domain, tenant |
-| Transaction/database | Unique/FK, race, optimistic locking |
-| Gateway | Auth transport, quotas và body size |
+| Jackson/binding | Read body and data types |
+| Bean Validation | Structural, nested/collection/group constraints |
+| Service/security | Resource authorization, domain rules, tenant |
+| Transaction/database | Unique/FK, race conditions, optimistic locking |
+| Gateway | Transport auth, quotas, and body size |
 
-**Không tin tenant/owner do caller khai.** Lấy principal từ identity đã xác thực, giới hạn truy vấn và side effects ở service. Custom validator gọi DB trước insert **không đảm bảo uniqueness** dưới concurrency.
+**Never trust caller-supplied tenant/owner values.** Extract the principal from authenticated identity and scope queries and side effects in the service. A custom validator querying the DB before insert **does not guarantee uniqueness** under concurrency.
 
 
-## 13. HTTP status và error contract
+## 13. HTTP Statuses and Error Contract
 
-| Trường hợp | Status thường dùng |
+| Case | Typical Status |
 |---|---|
-| JSON sai cú pháp/kiểu, `@Valid` nested/list fail | `400 Bad Request` |
-| Lỗi semantic với body parse được, nếu hợp đồng chọn | `422 Unprocessable Content` |
-| Business state hoặc uniqueness conflict | `409 Conflict` |
-| `If-Match` sai | `412 Precondition Failed` |
-| Thiếu token | `401 Unauthorized` |
-| Không có quyền | `403` hoặc `404` theo chính sách che tài nguyên |
-| Lỗi server không dự kiến | `500 Internal Server Error` |
+| Malformed/wrong-type JSON, failed nested/list `@Valid` | `400 Bad Request` |
+| Semantic error with parseable body, if chosen by contract | `422 Unprocessable Content` |
+| Business state or uniqueness conflict | `409 Conflict` |
+| Stale `If-Match` | `412 Precondition Failed` |
+| Missing token | `401 Unauthorized` |
+| Unauthorized | `403`, or `404` per resource-hiding policy |
+| Unexpected server error | `500 Internal Server Error` |
 
-Trong Spring MVC, `400` là response phổ biến cho `@Valid @RequestBody` fail; **422 không bắt buộc**. API có thể chọn 422 cho nhóm lỗi semantic nhưng phải nhất quán.
+In Spring MVC, `400` is the standard response for `@Valid @RequestBody` failures; **422 is not mandatory**. An API may choose 422 for semantic errors, provided it stays consistent.
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -355,12 +355,12 @@ Content-Type: application/problem+json
 }
 ```
 
-`code`/`violations` là extensions của **Problem Details (RFC 9457)**. Thứ tự violations không phải cam kết; **không đưa rejected values/PII/token** vào response.
+`code`/`violations` are **Problem Details (RFC 9457)** extensions. Violation order is not guaranteed; **do not include rejected values/PII/tokens** in the response.
 
 
-## 14. Spring @RestControllerAdvice: chuẩn hóa lỗi lồng nhau
+## 14. Spring @RestControllerAdvice: Standardizing Nested Errors
 
-Ví dụ Spring Framework 6+/Boot 3.x dùng `ResponseEntityExceptionHandler` để mapping lỗi `MethodArgumentNotValidException`:
+Spring Framework 6+/Boot 3.x example using `ResponseEntityExceptionHandler` to map `MethodArgumentNotValidException`:
 
 ```java
 import java.util.List;
@@ -403,19 +403,19 @@ class ValidationErrorHandler extends ResponseEntityExceptionHandler {
 }
 ```
 
-Đoạn này tập trung lỗi ở `@Valid/@Validated @RequestBody`, nơi Spring thường ném `MethodArgumentNotValidException`. Cần bổ sung xử lý global/object-level errors nếu có class-level constraints, vì `getFieldErrors()` **không bao gồm mọi `ObjectError`**.
+This snippet focuses on `@Valid/@Validated @RequestBody` errors, where Spring typically throws `MethodArgumentNotValidException`. Add handling for global/object-level errors if class-level constraints exist, since `getFieldErrors()` **does not include all `ObjectError` instances**.
 
-Trong Spring MVC phiên bản hỗ trợ **built-in method validation**, ràng buộc trực tiếp trên path/query/method arguments có thể dẫn đến `HandlerMethodValidationException`, khác với lỗi request-body. Cách áp `@Validated` cấp controller có thể ảnh hưởng cơ chế AOP/proxy và loại exception. Test từng đường, không cố map **mọi** `ConstraintViolationException` thành 400 vì validation của return value/server invariant có thể là lỗi 500.
+In Spring MVC versions supporting **built-in method validation**, constraints directly on path/query/method arguments can produce `HandlerMethodValidationException`, unlike request-body errors. Applying class-level `@Validated` on controllers can affect AOP/proxy behavior and exception types. Test each path, and avoid mapping **every** `ConstraintViolationException` to 400 because return-value/server-invariant validation failures can be 500 errors.
 
-**Mã lỗi ổn định:** provider có thể trả `NotBlank`/`Positive` làm constraint code; với API public, cân nhắc ánh xạ sang taxonomy ổn định (`REQUIRED`, `INVALID_FORMAT`, `OUT_OF_RANGE`) để giảm phụ thuộc vào nội bộ framework.
+**Stable error codes:** providers may return `NotBlank`/`Positive` as constraint codes; for public APIs, consider mapping to a stable taxonomy (`REQUIRED`, `INVALID_FORMAT`, `OUT_OF_RANGE`) to reduce coupling to framework internals.
 
-### Không đưa mọi thông tin validation vào client
+### Do Not Expose All Validation Details to Clients
 
-`error.getRejectedValue()` có thể chứa địa chỉ, email, token hoặc dữ liệu riêng. Chỉ trả field path và error code cần thiết; chi tiết log nội bộ phải được lọc/mask. Giới hạn số lượng violations công bố nếu input có hàng nghìn phần tử.
+`error.getRejectedValue()` can contain addresses, emails, tokens, or private data. Return only the required field path and error code; internal log details must be filtered/masked. Cap the number of reported violations if inputs contain thousands of elements.
 
-## 15. Kiểm thử đơn vị với Jakarta Validator
+## 15. Unit Testing with Jakarta Validator
 
-Test thuần Bean Validation kiểm tra cách cascade và groups hoạt động **trước khi** đưa vào HTTP:
+Pure Bean Validation tests check how cascading and groups behave **before** involving HTTP:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -454,9 +454,9 @@ class OrderValidationTest {
 }
 ```
 
-Test này không giả định thứ tự errors. Với `List.of`, **không thể tạo phần tử null** vì `List.of` từ chối null ngay từ Java; để test `List<@NotNull …>` có phần tử null, dùng mutable list hoặc `Arrays.asList(...)` trong fixture.
+This test does not assume error ordering. With `List.of`, **you cannot include null elements** because `List.of` rejects nulls in Java; to test `List<@NotNull …>` with a null element, use a mutable list or `Arrays.asList(...)` in the fixture.
 
-### Kiểm thử group
+### Group Testing
 
 ```java
 OrderDraft input = new OrderDraft(
@@ -473,13 +473,13 @@ assertFalse(createErrors.isEmpty());
 assertTrue(patchErrors.isEmpty());
 ```
 
-Trích đoạn này giả định `validator` đã được khởi tạo trong test. Nó chứng minh những constraint `OnCreate` bắt buộc không tự áp cho `OnPatch`; nếu DTO có thêm rule Patch hoặc Default khác, kết quả kỳ vọng cần thay theo hợp đồng thực tế.
+This snippet assumes `validator` is already initialized in the test. It proves that required `OnCreate` constraints do not automatically apply to `OnPatch`; if the DTO adds other Patch or Default rules, expected outcomes must adjust to the actual contract.
 
-## 16. MockMvc: kiểm tra JSON lồng và HTTP error
+## 16. MockMvc: Checking Nested JSON and HTTP Errors
 
-Unit test Validator không phát hiện lỗi từ Jackson, binding, filter, controller advice hay serialization. Cần kiểm thử HTTP.
+Validator unit tests cannot catch bugs in Jackson, binding, filters, controller advice, or serialization. HTTP tests are necessary.
 
-Ví dụ phần assertions trong test đã cấu hình `mockMvc`, authentication và `OrderService` mock:
+Example assertions inside a test configured with `mockMvc`, authentication, and a mocked `OrderService`:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -515,77 +515,77 @@ mockMvc.perform(post("/api/orders")
         hasItem("shipping.receiver")));
 ```
 
-Đây là trích đoạn, không phải class test độc lập. `.with(csrf())` áp dụng khi app có CSRF policy phù hợp với cơ chế xác thực; REST API stateless bearer có thể dùng fixture JWT và policy khác. Tài khoản giả `user("alice")` không tự chứng minh endpoint thật xác minh JWT hoặc quyền tenant.
+This is an excerpt, not a standalone test class. `.with(csrf())` applies when the app uses a CSRF policy matching its auth mechanism; stateless bearer REST APIs may use JWT fixtures and a different policy. The mock user `user("alice")` does not prove the real endpoint verifies JWTs or tenant permissions.
 
-### Ma trận tình huống HTTP
+### HTTP Scenario Matrix
 
-| Input | Kết quả mong đợi |
+| Input | Expected Outcome |
 |---|---|
-| Thiếu `shipping` | 400, field `shipping` (do `@NotNull`) |
-| `shipping.receiver=""` | 400, field nested |
-| `items=[]` | 400, `items` (do `@NotEmpty`) |
-| `items=[null]` | 400, lỗi phần tử null |
-| `items[1].quantity=0` | 400, lỗi phần tử thứ hai |
-| `tags=[""]` | 400, lỗi phần tử string |
-| `items` dài hơn 50 | 400, lỗi kích thước collection |
-| JSON quantity là object/string không hợp kiểu | 400 ở bước conversion, không nhất thiết có cùng danh sách constraint violations |
-| `Content-Type: text/plain` với handler chỉ nhận JSON | 415 |
-| Request hợp lệ, user khác tenant | 403 hoặc 404 theo policy; **không tạo đơn** |
-| POST hợp lệ | 201 + Location, service được gọi đúng một logical operation |
+| Missing `shipping` | 400, `shipping` field (due to `@NotNull`) |
+| `shipping.receiver=""` | 400, nested field |
+| `items=[]` | 400, `items` (due to `@NotEmpty`) |
+| `items=[null]` | 400, null element error |
+| `items[1].quantity=0` | 400, second element error |
+| `tags=[""]` | 400, string element error |
+| `items` longer than 50 | 400, collection size error |
+| JSON quantity is object/wrong-type string | 400 at conversion step, not necessarily the same constraint violations list |
+| `Content-Type: text/plain` to JSON-only handler | 415 |
+| Valid request, user from another tenant | 403 or 404 per policy; **no order created** |
+| Valid POST | 201 + Location, service invoked for exactly one logical operation |
 
-Thử **body sai dữ liệu và body sai kiểu** riêng: một lỗi xảy ra trong Bean Validation, lỗi kia có thể xảy ra ở Jackson trước khi validator nhận DTO. Cần bảo đảm cả hai cùng có error contract an toàn, dù mã lỗi chi tiết có thể khác.
+Test **invalid data bodies and invalid type bodies** separately: one fails in Bean Validation, while the other can fail in Jackson before the validator receives the DTO. Ensure both share a safe error contract, even if detailed error codes differ.
 
-## 17. Test groups và cascade từ HTTP
+## 17. Testing Groups and Cascading via HTTP
 
-Kết hợp unit Validator, MockMvc và integration tests:
+Combine Validator unit tests, MockMvc, and integration tests:
 
-1. POST `@Validated(OnCreate.class)` thiếu customerId/items/shipping → 400.
-2. PATCH `@Validated(OnPatch.class)` chỉ có note → pass validation nếu hợp đồng cho phép.
-3. PATCH có shipping với receiver rỗng hoặc item có sku trống → lỗi nested.
-4. `OnPatch` có kế thừa `Default`; test chứng minh constraint chung vẫn chạy.
-5. DTO có `@ConvertGroup`: field thuộc target group fail đúng chỗ.
-6. `@GroupSequence`: vi phạm nhóm trước khiến nhóm sau không chạy.
-7. HTTP error chứa **field path và code** ổn định, không dựa vào thứ tự.
+1. POST `@Validated(OnCreate.class)` missing customerId/items/shipping → 400.
+2. PATCH `@Validated(OnPatch.class)` with only note → passes validation if allowed by contract.
+3. PATCH with shipping having an empty receiver or an item with a blank sku → nested errors.
+4. `OnPatch` extending `Default`; test proving shared constraints still run.
+5. DTO with `@ConvertGroup`: target-group fields fail at the expected points.
+6. `@GroupSequence`: earlier-group violation prevents later group from running.
+7. HTTP error contains stable **field paths and codes**, without relying on ordering.
 
-Đừng dùng group tests để thay thế kiểm thử phân quyền/transaction. Nếu method parameter validation tạo exception khác request body, kiểm thử đường đó riêng.
-
-
-## 18. Bảo mật và kiểm soát chi phí validation
-
-- `@Size(max=50)` **chỉ chạy sau parse**: gateway/container phải giới hạn body size trước khi nhận JSON quá lớn.
-- Dùng input DTO có **whitelist fields**, không bind JPA entity có `ownerId`/`role`/`isAdmin`.
-- Validator không thay tenant/ownership check; luôn lấy identity từ auth.
-- Không echo rejectedValue, raw body, SQL, token hoặc PII vào error/logs.
-- Regex/custom validators cần giới hạn chi phí; tránh gọi network/DB cho mỗi item.
-- Rate limit/timeout theo principal/tenant vì payload nhỏ nhưng request dồn dập vẫn gây DoS.
-- **Không cho client chọn validation group qua query/header** để bỏ qua constraint.
-
-Đảm bảo validation fail không tạo side effect và security fail không tiết lộ tài nguyên người khác.
+Do not use group tests to replace authorization/transaction testing. If method parameter validation raises a different exception than request-body validation, test that path separately.
 
 
-## 19. Phản mẫu và cách sửa
+## 18. Security and Controlling Validation Cost
 
-| Sai lầm | Cách sửa |
+- `@Size(max=50)` **only runs after parsing**: gateway/container must limit body size before accepting oversized JSON.
+- Use input DTOs with **whitelisted fields**; never bind JPA entities containing `ownerId`/`role`/`isAdmin`.
+- Validators do not replace tenant/ownership checks; always derive identity from auth.
+- Do not echo rejectedValue, raw body, SQL, tokens, or PII into errors/logs.
+- Regexes/custom validators need bounded cost; avoid per-item network/DB calls.
+- Rate limit/timeout per principal/tenant since small payloads sent rapidly can still cause DoS.
+- **Never allow clients to select a validation group via query/header** to bypass constraints.
+
+Ensure failed validations produce no side effects and security failures never disclose another user's resources.
+
+
+## 19. Anti-Patterns and Fixes
+
+| Mistake | Fix |
 |---|---|
-| Root `@Valid` nhưng thiếu cascade nested | `@Valid` ở đúng cạnh object/element |
-| `@NotEmpty List<Line>` rồi nghĩ item hợp lệ | `List<@NotNull @Valid Line>` |
-| Chỉ `@Valid` mà object null vẫn qua | Thêm `@NotNull` ở field bắt buộc |
-| `@NotEmpty List<String>` để cấm `[""]` | `List<@NotBlank String>` |
-| `@Email` hoặc `@Size(min=1)` để buộc có field | Thêm `@NotBlank`/`@NotNull` thích hợp |
-| `@Validated(SomeGroup)` làm bỏ qua Default | Group inheritance/sequence và test |
-| Dùng DTO tạo mới cho PATCH phức tạp | Patch DTO có missing/null semantics rõ |
-| Validator kiểm tra quyền hoặc uniqueness race | Service authorization + DB constraint |
-| Trả rejected values hoặc stack trace | Field path và stable error code |
-| So thứ tự violations trong test | So tập lỗi |
-| Map mọi ConstraintViolationException thành 400 | Phân biệt request vs server validation |
-| Dùng Bean Validation thay body/rate limits | Giới hạn từ gateway và security layer |
+| Root `@Valid` without nested cascade | `@Valid` on the exact object/element edges |
+| `@NotEmpty List<Line>` assuming items are valid | `List<@NotNull @Valid Line>` |
+| `@Valid` alone allowing null objects through | Add `@NotNull` on required fields |
+| `@NotEmpty List<String>` to ban `[""]` | `List<@NotBlank String>` |
+| `@Email` or `@Size(min=1)` to require presence | Add `@NotBlank`/`@NotNull` appropriately |
+| `@Validated(SomeGroup)` skipping Default | Group inheritance/sequence and tests |
+| Reusing create DTO for complex PATCH | Patch DTO with clear missing/null semantics |
+| Validator checking authorization or uniqueness races | Service authorization + DB constraints |
+| Returning rejected values or stack traces | Field path and stable error code |
+| Asserting violation order in tests | Assert sets of errors |
+| Mapping all ConstraintViolationException to 400 | Distinguish request vs server validation |
+| Using Bean Validation instead of body/rate limits | Limits at gateway and security layer |
 
 
-## 20. Bài thực hành: endpoint tạo đơn có nested data
+## 20. Hands-On Exercise: Order Creation Endpoint with Nested Data
 
-### Đề bài
+### Problem Statement
 
-Ứng dụng có controller đang nhận trực tiếp entity:
+An application has a controller currently accepting an entity directly:
 
 ```java
 @PostMapping("/api/orders")
@@ -594,21 +594,21 @@ OrderEntity create(@RequestBody OrderEntity input) {
 }
 ```
 
-Yêu cầu mới: khách hàng bắt buộc, ít nhất một item, mỗi item có `sku` không trắng và `quantity > 0`; địa chỉ giao hàng có receiver/city/postalCode hợp lệ; tags tối đa 10 và không có phần tử trắng. POST tạo đơn khác PATCH cập nhật ghi chú. API cần phản hồi validation có path cụ thể, không lộ dữ liệu riêng, có quyền tenant và trả `201 + Location`.
+New requirements: customer is required, at least one item, each item has a non-blank `sku` and `quantity > 0`; shipping address has valid receiver/city/postalCode; tags at most 10 with no blank elements. POST order creation differs from PATCH note updates. The API must return validation responses with specific paths, leak no private data, enforce tenant authorization, and return `201 + Location`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Thiết kế `CreateOrderInput`, `OrderLineInput` và `ShippingInput` với constraints đúng cấp. Nêu vì sao `@NotEmpty List<@Valid Line>` chưa chắc loại bỏ phần tử null.
-2. Tạo controller `@Valid @RequestBody` và `ResponseEntity.created(…)`, tách DTO khỏi entity.
-3. Thêm demo `OnCreate`/`OnPatch` với common Default constraints; kiểm thử việc chọn group qua `@Validated`. Nói khi nào nên có Patch DTO riêng.
-4. Tạo error handler Problem Details có `violations` chứa tối thiểu `shipping.receiver` và `items[1].sku`.
-5. Viết ít nhất sáu test cases: body đúng; items rỗng; phần tử null; nested field sai; tags chứa chuỗi trắng; user khác tenant.
-6. Phân tích quy tắc nghiệp vụ “SKU còn hàng” và “khách hàng thuộc tenant hiện tại” nên được kiểm tra ở đâu, vì sao `@NotBlank` không đủ.
-7. Thử payload rất lớn và chứng minh request size/rate limits có hiệu lực **trước khi** tạo đơn.
+1. Design `CreateOrderInput`, `OrderLineInput`, and `ShippingInput` with constraints at the right levels. Explain why `@NotEmpty List<@Valid Line>` might not reject null elements.
+2. Create a `@Valid @RequestBody` controller returning `ResponseEntity.created(…)`, separating DTOs from entities.
+3. Add an `OnCreate`/`OnPatch` demo with shared Default constraints; test group selection via `@Validated`. Explain when a separate Patch DTO is preferable.
+4. Build a Problem Details error handler whose `violations` contain at least `shipping.receiver` and `items[1].sku`.
+5. Write at least six test cases: valid body; empty items; null element; invalid nested field; tags with blank string; user from another tenant.
+6. Analyze where business rules “SKU in stock” and “customer belongs to current tenant” should be checked, and why `@NotBlank` is not enough.
+7. Test a very large payload and prove request size/rate limits take effect **before** order creation.
 
-### Gợi ý lời giải
+### Solution Hint
 
-Một dạng DTO phù hợp:
+A suitable DTO structure:
 
 ```java
 record CreateOrderInput(
@@ -620,26 +620,26 @@ record CreateOrderInput(
 ) {}
 ```
 
-POST dùng `@Valid @RequestBody CreateOrderInput`; nếu không hợp lệ, trả 400 với path, nếu hợp lệ thì service **vẫn** kiểm tra quyền tenant, tồn kho/idempotency và giao dịch. Với PATCH, ưu tiên một DTO chỉ có trường được phép thay đổi, tránh vô tình cập nhật `ownerId`, `status` hoặc null hóa toàn bộ object.
+POST uses `@Valid @RequestBody CreateOrderInput`; if invalid, return 400 with paths; if valid, the service **still** checks tenant authorization, inventory/idempotency, and transactions. For PATCH, prefer a DTO containing only modifiable fields to avoid accidentally updating `ownerId`, `status`, or nulling out entire objects.
 
-## 21. Checklist phát hành
+## 21. Release Checklist
 
-- [ ] Entry point `@Valid`/`@Validated` đúng group; cascade nested/element đầy đủ.
-- [ ] Object required có `@NotNull`; list required có `@NotEmpty`/`@Size`.
-- [ ] Type-use constraint kiểm tra null element, blank tag và Map key/value.
-- [ ] Groups, Default inheritance, `@ConvertGroup`/`@GroupSequence` có tests.
-- [ ] PATCH tách missing/null theo contract; không lạm dụng groups.
-- [ ] Jackson errors, nested Bean Validation và method validation có HTTP tests riêng.
-- [ ] Problem Details có field path/code, không lộ rejected values, PII/token.
-- [ ] Service xác thực quyền tenant; DB chống race/uniqueness.
-- [ ] MockMvc/Validator/integration tests kiểm tra âm/dương; không assert thứ tự lỗi.
-- [ ] Có body size, rate limits, validation cost safeguards và OpenAPI phù hợp.
+- [ ] Entry points use `@Valid`/`@Validated` with the right groups; nested/element cascading is complete.
+- [ ] Required objects have `@NotNull`; required lists have `@NotEmpty`/`@Size`.
+- [ ] Type-use constraints check null elements, blank tags, and Map keys/values.
+- [ ] Groups, Default inheritance, and `@ConvertGroup`/`@GroupSequence` have tests.
+- [ ] PATCH separates missing vs null per contract; groups are not overused.
+- [ ] Jackson errors, nested Bean Validation, and method validation have separate HTTP tests.
+- [ ] Problem Details has field paths/codes without leaking rejected values, PII, or tokens.
+- [ ] Service verifies tenant authorization; DB prevents races/uniqueness conflicts.
+- [ ] MockMvc/Validator/integration tests cover positive/negative cases without asserting error order.
+- [ ] Body size limits, rate limits, validation cost safeguards, and matching OpenAPI are in place.
 
 
-## 22. Kết luận
+## 22. Conclusion
 
-**Validate REST request lồng nhau phải đúng từng cấp:** `@NotEmpty`/`@Size` cho container, `List<@NotNull @Valid Item>` cho phần tử và cascade, `@NotBlank`/`@Positive` cho field. `@Validated` chọn group, nhưng cần hiểu `Default`, conversion/sequence và giới hạn khi dùng chung DTO cho PATCH.
+**Validating nested REST requests must be accurate at every level:** `@NotEmpty`/`@Size` for containers, `List<@NotNull @Valid Item>` for elements and cascading, `@NotBlank`/`@Positive` for fields. `@Validated` selects groups, but requires understanding `Default`, conversion/sequences, and the limits of sharing DTOs for PATCH.
 
-Spring MVC nên trả **HTTP lỗi thực + Problem Details an toàn** với field path, đồng thời vẫn thực thi **tenant authorization, transaction invariants và request limits**. Kiểm thử cả Validator, MockMvc và đường nghiệp vụ để lỗi `items[1].sku` được phát hiện mà không che giấu lỗi bảo mật hay hệ thống.
+Spring MVC should return **accurate HTTP errors + safe Problem Details** with field paths while still enforcing **tenant authorization, transaction invariants, and request limits**. Test with Validator, MockMvc, and business paths so errors like `items[1].sku` are caught without masking security or system failures.
 
 

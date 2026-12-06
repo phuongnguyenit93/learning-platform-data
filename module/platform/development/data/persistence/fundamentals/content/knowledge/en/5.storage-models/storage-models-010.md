@@ -1,89 +1,89 @@
-# Phân biệt cơ sở dữ liệu nhúng với hệ quản trị chạy riêng
+# Distinguishing Embedded Databases from Standalone DBMSs
 
-> **Chương:** Mô hình lưu trữ  
-> **Học phần:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu nguyên lý lưu trữ dữ liệu bền vững trong ứng dụng Java, từ mô hình dữ liệu, lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng.
+> **Chapter:** Storage Models  
+> **Module:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding principles of durable data persistence in Java applications, from data models, schemas, queries, and indexes to transactions, isolation, concurrency control, connection failures, schema evolution, security, backups, and performance.
 
-Một ứng dụng Java quản lý kho ở một cửa hàng có thể lưu dữ liệu trong tệp database mà chính ứng dụng mở. Một dịch vụ bán hàng có nhiều máy chủ lại thường kết nối đến database chạy như dịch vụ độc lập. Cả hai đều có thể thực hiện câu lệnh SQL, tạo bảng và giao dịch, nhưng **ranh giới tiến trình, cách chia sẻ dữ liệu và trách nhiệm vận hành** rất khác nhau.
+A Java store-inventory app on a single shop computer can persist data in a database file opened by the app itself. Conversely, a multi-server e-commerce service typically connects to a database running as an independent service. Both can execute SQL statements, create tables, and run transactions, yet their **process boundaries, data-sharing capabilities, and operational responsibilities** differ sharply.
 
-Điểm quyết định không phải là “database nào chuyên nghiệp hơn”, mà là **ai sở hữu vòng đời của engine, bao nhiêu tiến trình cần truy cập, sự cố của ứng dụng ảnh hưởng thế nào đến lưu trữ, và mức bền vững/khả dụng mà nghiệp vụ yêu cầu**. Bài này phân biệt hai mô hình để người phát triển Java lựa chọn đúng ranh giới persistence.
+The decisive question is not "which database is more professional?", but **who owns the engine's lifecycle, how many processes need access, how application crashes affect storage, and what durability/availability levels the business requires**. This lesson contrasts the two models so Java developers pick the right persistence boundary.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích được database **nhúng** (*embedded*) và hệ quản trị database **chạy riêng** (*client–server*) theo ranh giới tiến trình.
-- Phân biệt nhúng với lưu trong RAM, lưu trên đĩa, cache và việc dùng JDBC driver.
-- So sánh cấu trúc triển khai, chia sẻ dữ liệu, transaction, kiểm soát đồng thời, sao lưu, bảo mật và giám sát.
-- Kết nối từ Java đến H2 nhúng và PostgreSQL chạy riêng; hiểu phần nào của repository có thể dùng chung và phần nào phụ thuộc DBMS.
-- Chọn mô hình cho ứng dụng desktop/offline, test, phân tích cục bộ, hoặc dịch vụ trực tuyến nhiều instance.
-- Nhận biết dấu hiệu phải thay đổi kiến trúc, cùng cách chuyển dữ liệu và kiểm tra tính đúng đắn khi migration.
+- Explain **embedded** databases versus **standalone (client–server)** DBMSs in terms of process boundaries.
+- Distinguish embedded engines from in-memory storage, disk storage, caches, and using a JDBC driver.
+- Compare deployment topologies, data sharing, transactions, concurrency control, backups, security, and monitoring.
+- Connect from Java to embedded H2 and standalone PostgreSQL; identify which parts of a repository are portable and which depend on the DBMS.
+- Choose a model for desktop/offline apps, tests, local analytics, or multi-instance online services.
+- Recognize signs requiring architectural migration, along with data migration and correctness verification steps.
 
-## 1. Phân biệt bằng ranh giới tiến trình
+## 1. Distinguishing by Process Boundary
 
-**Cơ sở dữ liệu nhúng** là engine được nạp vào **cùng tiến trình** với ứng dụng sử dụng nó, thường như một thư viện. Ứng dụng gọi API/JDBC; engine đọc, ghi và quản lý dữ liệu bằng tài nguyên của tiến trình đó, thông thường trên một hoặc nhiều tệp. Khi tiến trình Java dừng, engine nhúng cũng dừng, dù dữ liệu đã ghi bền vững có thể còn trên đĩa.
+An **embedded database** is an engine loaded into the **same process** as the application using it, typically as a library. The application invokes APIs/JDBC; the engine reads, writes, and manages data using that process's resources, usually in one or more files. When the Java process exits, the embedded engine stops too, even though durably written data may remain on disk.
 
-**Hệ quản trị cơ sở dữ liệu chạy riêng** là một tiến trình hoặc dịch vụ có vòng đời độc lập với ứng dụng. Ứng dụng Java dùng client library/JDBC driver để gửi yêu cầu qua giao thức kết nối, thường qua TCP hoặc Unix socket; DBMS điều phối các client, quản lý file dữ liệu, transaction, người dùng và quy trình vận hành riêng.
+A **standalone DBMS** is a process or service with a lifecycle independent of the application. The Java application uses a client library/JDBC driver to send requests over a connection protocol, typically TCP or a Unix socket; the DBMS coordinates clients, manages data files, transactions, users, and its own operational workflows.
 
 ```mermaid
 flowchart TB
-    subgraph E["Mô hình nhúng: một tiến trình Java"]
+    subgraph E["Embedded model: single Java process"]
         EA["Controller / Service / Repository"]
-        ED["JDBC + engine nhúng"]
+        ED["JDBC + embedded engine"]
         EA --> ED
     end
-    ED --> EF[("Tệp database trên storage")]
+    ED --> EF[("Database file on storage")]
 
-    subgraph S["Mô hình DBMS chạy riêng"]
+    subgraph S["Standalone DBMS model"]
         SA["Java instance A / JDBC driver"]
         SB["Java instance B / JDBC driver"]
         DB[("DBMS server")]
-        SA -->|"Giao thức DB qua mạng/socket"| DB
-        SB -->|"Giao thức DB qua mạng/socket"| DB
+        SA -->|"DB protocol over network/socket"| DB
+        SB -->|"DB protocol over network/socket"| DB
     end
-    DB --> SF[("Dữ liệu, log và chỉ mục do DBMS quản lý")]
+    DB --> SF[("Data, logs, and indexes managed by DBMS")]
 ```
 
-Sơ đồ là cách nhìn logic. Trong mô hình nhúng, một số engine vẫn cung cấp chế độ server hoặc cơ chế kết nối đặc thù; trong mô hình server, Java vẫn cần thư viện driver nằm trong tiến trình. **Có JDBC driver trong Java không có nghĩa là database nhúng**: với PostgreSQL, driver chạy trong JVM, còn engine PostgreSQL chạy ở tiến trình khác.
+This diagram is logical. In the embedded model, some engines still offer a server mode or special connection mechanisms; in the server model, Java still runs a driver library inside its process. **Having a JDBC driver in Java does not mean the database is embedded**: with PostgreSQL, the driver runs in the JVM while the PostgreSQL engine runs in a separate process.
 
-Ví dụ:
+Examples:
 
-| Phần mềm | Hình thức thường gặp | Điểm cần hiểu |
+| Software | Common Deployment Form | Key Points to Understand |
 | --- | --- | --- |
-| **SQLite** | Engine nhúng, database chủ yếu trong tệp | Dùng nhiều trong ứng dụng mobile/desktop; có transaction, khóa và chế độ WAL; ghi đồng thời có giới hạn riêng |
-| **H2 Database** | Nhúng trong Java, có chế độ in-memory/file; cũng hỗ trợ server mode | Hữu ích cho ứng dụng Java nhỏ, demo và một số test; chọn đúng mode khi triển khai |
-| **Apache Derby** | Có chế độ embedded và network server | Cùng một sản phẩm có thể chạy theo hai mô hình |
-| **DuckDB** | Engine nhúng cho xử lý dữ liệu phân tích | Tối ưu truy vấn phân tích; khác mục tiêu với OLTP nhiều writer từ nhiều service |
-| **RocksDB** | Thư viện key–value nhúng | Không phải DBMS SQL quan hệ; phù hợp một số mô hình state store và truy cập theo key |
-| **PostgreSQL / MySQL** | Hệ quản trị quan hệ chạy riêng | Nhiều client kết nối, DBMS quản lý đồng thời, phân quyền, backup và vận hành |
+| **SQLite** | Embedded engine, database mainly in a file | Widely used in mobile/desktop apps; supports transactions, locking, and WAL mode; has specific concurrent-write limits |
+| **H2 Database** | Embedded in Java with in-memory/file modes; also supports server mode | Useful for small Java apps, demos, and certain tests; choose the mode deliberately when deploying |
+| **Apache Derby** | Supports embedded and network server modes | The same product can run in either model |
+| **DuckDB** | Embedded engine for analytical processing | Optimized for analytical queries; different goal from multi-service OLTP writers |
+| **RocksDB** | Embedded key–value library | Not a relational SQL DBMS; suited for certain state stores and key lookups |
+| **PostgreSQL / MySQL** | Standalone relational DBMS | Serves many clients; DBMS handles concurrency, authz, backups, and operations |
 
-Tên sản phẩm không thay thế việc kiểm tra chế độ chạy. H2 có thể chạy embedded hoặc server; SQLite có thể được một dịch vụ bao bọc và cung cấp API qua mạng, nhưng khi đó chính dịch vụ bao bọc trở thành ranh giới chia sẻ truy cập.
+Product names do not replace checking the execution mode. H2 can run embedded or as a server; SQLite can be wrapped by a service exposing a network API, in which case that wrapper service becomes the access-sharing boundary.
 
-## 2. Hai trục độc lập: vị trí engine và nơi dữ liệu tồn tại
+## 2. Two Independent Axes: Engine Location and Data Persistence
 
-Một nhầm lẫn phổ biến: **nhúng = trong RAM, server = lưu trên đĩa**. Thực tế có ít nhất hai lựa chọn độc lập.
+A common misconception is: **embedded = in RAM, server = on disk**. In reality, there are at least two independent choices.
 
-| Trục | Lựa chọn | Hệ quả |
+| Axis | Option | Consequence |
 | --- | --- | --- |
-| **Vị trí engine** | Cùng tiến trình ứng dụng (embedded) | Vòng đời engine gắn với JVM; gọi hàm nội bộ, ít bước kết nối mạng |
-| | Tiến trình/dịch vụ riêng (server) | Nhiều ứng dụng/instance có thể sử dụng endpoint DB; DB có lifecycle độc lập |
-| **Nơi lưu dữ liệu** | Trong bộ nhớ | Có thể mất khi engine/process kết thúc, trừ cơ chế snapshot/persistence được cấu hình riêng |
-| | Trên lưu trữ bền vững | Dữ liệu được lưu theo cơ chế và cam kết durability; có thể còn sau restart |
+| **Engine location** | Same process as app (embedded) | Engine lifecycle tied to JVM; in-process calls, no network hop |
+| | Separate process/service (server) | Multiple apps/instances share the DB endpoint; DB has independent lifecycle |
+| **Storage location** | In memory | Lost when engine/process ends unless separate snapshot/persistence is configured |
+| | On durable storage | Persisted per engine durability contract; can survive restarts |
 
-H2 minh họa rất rõ:
+H2 illustrates this clearly:
 
 ```text
-jdbc:h2:mem:demo              # H2 nhúng, dữ liệu trong bộ nhớ
-jdbc:h2:file:./data/catalog  # H2 nhúng, dữ liệu trong tệp trên đĩa
-jdbc:h2:tcp://localhost/~/demo  # Kết nối tới H2 server mode
+jdbc:h2:mem:demo              # Embedded H2, in-memory data
+jdbc:h2:file:./data/catalog  # Embedded H2, file-backed on disk
+jdbc:h2:tcp://localhost/~/demo  # Connecting to H2 server mode
 ```
 
-Với `jdbc:h2:mem:demo`, dữ liệu không tự trở thành bền vững chỉ vì các câu lệnh đã `COMMIT`. Tùy chế độ và cấu hình, database in-memory có thể bị đóng khi không còn connection hoặc khi tiến trình kết thúc. Tùy chọn giữ database in-memory trong vòng đời JVM cũng **không khiến nó sống sót qua crash/restart JVM**. Ngược lại, `jdbc:h2:file:` có thể lưu bền vững trên đĩa, nhưng nếu tệp ở volume tạm của container và bị xóa khi redeploy thì dữ liệu vẫn mất.
+With `jdbc:h2:mem:demo`, data does not become durable just because `COMMIT` succeeded. Depending on mode and settings, an in-memory database may close as soon as the last connection closes or when the process terminates. Keeping an in-memory DB alive for the JVM's lifetime still **does not make it survive JVM crashes/restarts**. Conversely, `jdbc:h2:file:` can persist on disk, yet if stored on an ephemeral container volume wiped on redeploy, data is still lost.
 
-PostgreSQL thông thường quản lý file dữ liệu và transaction log từ tiến trình server, nhưng nếu storage server bị mất hoặc cấu hình durability không đáp ứng yêu cầu, việc chạy riêng không tự bảo đảm mọi commit sống sót qua mọi sự cố.
+PostgreSQL normally manages data files and transaction logs from the server process, yet if server storage is destroyed or durability settings are relaxed, running separately does not guarantee every commit survives every failure.
 
-**Kết luận của trục này:** hãy hỏi hai câu riêng: “Engine chạy ở tiến trình nào?” và “Dữ liệu sống sót qua loại sự cố nào?”. Khả dụng (*availability*) còn là câu hỏi thứ ba về thời gian dịch vụ không phục vụ được.
+**Takeaway on these axes:** ask two separate questions: "Which process runs the engine?" and "Which failure domains does the data survive?" **Availability**—how long the service stays reachable—is a third question.
 
-## 3. Đường đi của một yêu cầu ghi/đọc
+## 3. Request Path of a Write/Read
 
-Trong Java, service và repository thường không cần biết từng chi tiết vật lý của database. Tuy nhiên, đường thực thi khác nhau:
+In Java, services and repositories generally stay agnostic to physical DB mechanics. Still, the execution paths differ:
 
 ```mermaid
 sequenceDiagram
@@ -91,12 +91,12 @@ sequenceDiagram
     participant Java as Java service
     participant Embedded as Embedded engine
     participant Local as Local DB file
-    Client->>Java: Gửi yêu cầu ghi
-    Java->>Embedded: JDBC / API trong cùng process
-    Embedded->>Local: Cập nhật page/log theo cấu hình
-    Local-->>Embedded: Ghi nhận dữ liệu
-    Embedded-->>Java: Kết quả / commit
-    Java-->>Client: Phản hồi
+    Client->>Java: Send write request
+    Java->>Embedded: In-process JDBC / API call
+    Embedded->>Local: Update pages/log per config
+    Local-->>Embedded: Persist bytes
+    Embedded-->>Java: Result / commit
+    Java-->>Client: Response
 ```
 
 ```mermaid
@@ -105,23 +105,23 @@ sequenceDiagram
     participant Java as Java service + JDBC driver
     participant DB as DBMS server
     participant Storage as DB storage/log
-    Client->>Java: Gửi yêu cầu ghi
-    Java->>DB: Gửi lệnh qua socket/giao thức
-    DB->>Storage: Ghi transaction theo cấu hình
-    Storage-->>DB: Hoàn thành bước ghi cần thiết
-    DB-->>Java: Kết quả / commit
-    Java-->>Client: Phản hồi
+    Client->>Java: Send write request
+    Java->>DB: Send command over socket/protocol
+    DB->>Storage: Record transaction per config
+    Storage-->>DB: Complete required writes
+    DB-->>Java: Result / commit
+    Java-->>Client: Response
 ```
 
-Mô hình nhúng thường tránh một lượt truyền dữ liệu qua mạng tới DBMS, nhưng vẫn tốn CPU, disk I/O, lock, index maintenance và ghi log. Mô hình server bổ sung kết nối, độ trễ truyền và serialization, đổi lại nhiều client cùng dùng một nguồn sự thật do DBMS điều phối.
+Embedded engines avoid a network round trip to the DBMS, yet still pay CPU, disk I/O, locking, index maintenance, and logging costs. Server models add connection management, network latency, and protocol serialization, in exchange for letting multiple clients share one DBMS-coordinated source of truth.
 
-Một request ghi cần xác định thời điểm `COMMIT` riêng với thời điểm `INSERT` chạy xong và thời điểm phản hồi HTTP đến client. Nếu đường truyền đứt sau commit, client có thể không biết giao dịch đã hoàn tất. Cơ chế idempotency và tra cứu trạng thái bằng request ID cần có ở **cả hai mô hình** nếu nghiệp vụ có retry.
+Every write path must distinguish `COMMIT` completion from `INSERT` execution and HTTP response delivery. If the connection drops right after commit, the client cannot tell whether the transaction finished. Idempotency and request-ID status lookups are needed in **both models** whenever clients retry.
 
-## 4. Ví dụ kết nối JDBC từ Java
+## 4. JDBC Connection Examples in Java
 
-Ứng dụng Java có thể dùng cùng API `java.sql.Connection`, `PreparedStatement` và `ResultSet` để truy cập H2 hoặc PostgreSQL; khác biệt nằm ở JDBC URL, driver, thông tin xác thực và những tính năng SQL/transaction riêng.
+Java applications use the same `java.sql.Connection`, `PreparedStatement`, and `ResultSet` APIs for H2 or PostgreSQL; differences lie in JDBC URLs, drivers, credentials, and DBMS-specific SQL/transaction behaviors.
 
-### H2 nhúng lưu xuống tệp
+### Embedded H2 Persisted to File
 
 ```java
 import java.nio.file.Files;
@@ -135,7 +135,7 @@ public final class EmbeddedExample {
     public static void main(String[] args) throws Exception {
         Files.createDirectories(Path.of("data"));
 
-        // Cần có dependency H2 JDBC trên classpath.
+        // Requires H2 JDBC dependency on classpath.
         String url = "jdbc:h2:file:./data/catalog";
 
         try (Connection connection = DriverManager.getConnection(url);
@@ -161,11 +161,11 @@ public final class EmbeddedExample {
 }
 ```
 
-Trong ví dụ, ứng dụng mở engine H2 trong cùng JVM, đường dẫn `./data` được diễn giải **theo thư mục làm việc của process** chứ không tự gắn với file JAR. Việc deploy trong container cần volume bền vững và cấu hình đường dẫn tuyệt đối hoặc được quản lý chặt chẽ để không vô tình tạo database mới ở chỗ khác. Ví dụ dùng cú pháp `MERGE ... KEY` đặc thù H2; khi chuyển sang PostgreSQL cần thay bằng cơ chế upsert tương ứng.
+Here, the app opens H2 inside the same JVM, and `./data` resolves **relative to the process working directory**, not relative to the JAR file. Container deployments require persistent volumes and explicit absolute or managed paths so upgrades never silently spin up a blank database elsewhere. The example uses H2-specific `MERGE ... KEY` syntax; migrating to PostgreSQL requires switching to its upsert syntax.
 
-Việc kết nối thành công không đồng nghĩa có chính sách backup, mã hóa dữ liệu trên đĩa, hoặc quyền file an toàn. Đặc biệt, không mặc định cho hai JVM ở hai máy cùng mở file H2 qua một network filesystem; chế độ, khóa file và khả năng chia sẻ tiến trình phải tuân thủ tài liệu engine.
+Successful connection does not imply backups, disk encryption, or safe file permissions. Specifically, never let two JVMs on two machines open an H2 file over a network filesystem; file locking and multi-process access must follow engine documentation.
 
-### PostgreSQL chạy như dịch vụ riêng
+### Standalone PostgreSQL Service
 
 ```java
 import java.sql.Connection;
@@ -175,12 +175,12 @@ import java.sql.ResultSet;
 
 public final class ServerExample {
     public static void main(String[] args) throws Exception {
-        // Ví dụ: jdbc:postgresql://db.internal:5432/catalog
+        // Example: jdbc:postgresql://db.internal:5432/catalog
         String url = System.getenv("JDBC_URL");
         String user = System.getenv("DB_USER");
         String password = System.getenv("DB_PASSWORD");
 
-        // Cần có dependency PostgreSQL JDBC và DB đã được triển khai.
+        // Requires PostgreSQL JDBC dependency and a provisioned DB.
         try (Connection connection =
                     DriverManager.getConnection(url, user, password);
              PreparedStatement statement = connection.prepareStatement(
@@ -197,26 +197,26 @@ public final class ServerExample {
 }
 ```
 
-PostgreSQL không tự tạo database từ JDBC URL nếu database chưa tồn tại; schema `setting` phải được khởi tạo bằng migration trước khi chạy ví dụ. Đây là **hai đoạn minh họa độc lập**: ví dụ PostgreSQL chỉ thực hiện `SELECT` trên schema đã được provision, không đọc tệp H2 được tạo ở đoạn trước.
+PostgreSQL does not auto-create databases from a JDBC URL if missing; the `setting` schema must be initialized via migrations beforehand. These are **two independent snippets**: the PostgreSQL example queries an already-provisioned schema rather than reading the H2 file created earlier.
 
-Với dịch vụ thực, dùng `DataSource` và connection pool được cấu hình bởi ứng dụng/framework; đặt giới hạn connection và timeout. Thông tin xác thực lấy từ cơ chế quản lý secret và chỉ truyền qua kênh được bảo vệ; tránh hard-code password vào mã nguồn hoặc log. Việc có kết nối mạng tới DBMS mở thêm yêu cầu firewall/network policy, TLS, tài khoản phân quyền tối thiểu và giám sát.
+In real services, use a `DataSource` with an application/framework connection pool configured with connection limits and timeouts. Load credentials from a secrets manager and transmit over protected channels; never hardcode passwords or log them. Networked DBMS access also introduces firewalls/network policies, TLS, least-privilege roles, and monitoring.
 
-## 5. Giao dịch và đồng thời: điều gì giống, điều gì khác?
+## 5. Transactions and Concurrency: Similarities and Differences
 
-Cả database nhúng và DBMS chạy riêng **đều có thể hỗ trợ ACID** ở mức mà engine và cấu hình công bố. Transaction, rollback, isolation và ràng buộc dữ liệu không chỉ thuộc về database server. Điểm khác thường nằm ở **cách engine cho phép nhiều connection/process cùng truy cập** và giới hạn tài nguyên.
+Both embedded databases and standalone DBMSs **can support ACID** to the degree documented by each engine and configuration. Transactions, rollbacks, isolation, and constraints are not exclusive to server DBs. Differences usually center on **how the engine permits concurrent connections/processes** and resource limits.
 
-| Vấn đề | Database nhúng | DBMS chạy riêng |
+| Aspect | Embedded Database | Standalone DBMS |
 | --- | --- | --- |
-| Nhiều thread trong một JVM | Thường dùng nhiều connection, engine quản lý khóa theo khả năng của sản phẩm | Mỗi thread/request có connection riêng qua pool; server điều phối |
-| Nhiều tiến trình Java độc lập | Có thể bị giới hạn bởi file lock và giao thức truy cập; phụ thuộc engine | Nhiều client kết nối cùng server và schema |
-| Ghi đồng thời | SQLite có mô hình **một writer tại một thời điểm** cho một database file; H2 có cơ chế lock/transaction riêng | DBMS quan hệ server hỗ trợ nhiều transaction đồng thời, có lock/MVCC và tranh chấp cần quản lý |
-| Isolation | Hỗ trợ và ngữ nghĩa phụ thuộc từng engine/mode | Hỗ trợ và ngữ nghĩa phụ thuộc DBMS; tên mức cô lập không bảo đảm hành vi giống hệt |
-| Deadlock / lock timeout | Vẫn có thể xảy ra lock contention hoặc lỗi busy | Có thể có deadlock, serialization failure và lock wait |
-| Dữ liệu chia sẻ giữa các instance | Khó nếu các instance có file riêng; chia sẻ file qua mạng cần đánh giá rất kỹ | Nhiều instance dùng cùng nguồn dữ liệu server có cơ chế điều phối |
+| Multiple threads in one JVM | Typically opens multiple connections; engine manages locks per product design | Each thread/request borrows a pooled connection; server coordinates |
+| Multiple independent Java processes | Often restricted by file locks and access protocols; engine-dependent | Multiple clients share one server and schema |
+| Concurrent writes | SQLite uses a **single writer at a time** per database file; H2 has its own locking/tx modes | Server RDBMSs support many concurrent transactions with locks/MVCC and managed contention |
+| Isolation | Support and semantics depend on engine/mode | Support and semantics depend on DBMS; identical level names do not guarantee identical behavior |
+| Deadlocks / lock timeouts | Lock contention or busy errors can still occur | Deadlocks, serialization failures, and lock waits can occur |
+| Sharing across instances | Hard if instances keep separate files; network-mounted files need extreme caution | Multiple instances share one server source with built-in coordination |
 
-Ví dụ, bật WAL của SQLite có thể giúp reader và writer cùng hoạt động tốt hơn một số chế độ journal khác; nó **không biến SQLite thành hệ thống nhiều writer đồng thời không giới hạn**. Với H2 embedded file, engine có các chính sách file locking; mở file từ tiến trình khác khi database đang được dùng có thể bị từ chối nếu không dùng cơ chế/chế độ được hỗ trợ.
+For example, enabling SQLite WAL mode lets readers and a writer coexist better than legacy journal modes, yet it **does not turn SQLite into an unbounded multi-writer system**. Embedded H2 file databases also enforce file locks; opening the file from another process while active fails unless an appropriate server/mode is used.
 
-Các lỗi đồng thời vẫn phải được xử lý ở tầng nghiệp vụ. Giả sử cần chuyển tiền giữa hai tài khoản: cả hai câu `UPDATE` phải thuộc **một transaction**, và điều kiện đủ số dư phải được kiểm tra nguyên tử tại database.
+Concurrency errors still require business-layer handling. Suppose transferring money between two accounts: both `UPDATE` statements must share **one transaction**, checking sufficient balance atomically in the DB.
 
 ```sql
 CREATE TABLE account (
@@ -224,7 +224,7 @@ CREATE TABLE account (
     balance_minor BIGINT NOT NULL CHECK (balance_minor >= 0)
 );
 
--- Thực thi trong một transaction:
+-- Execute within one transaction:
 UPDATE account
 SET balance_minor = balance_minor - ?
 WHERE id = ? AND balance_minor >= ?;
@@ -234,9 +234,9 @@ SET balance_minor = balance_minor + ?
 WHERE id = ?;
 ```
 
-Sau lệnh trừ, ứng dụng phải kiểm tra có đúng một hàng được cập nhật; sau lệnh cộng cũng phải kiểm tra một hàng. Nếu một bước thất bại, rollback toàn bộ. Đối với tiền, kiểm tra tràn số, đơn vị tiền và quy tắc nghiệp vụ; khi retry sau lỗi commit chưa rõ kết quả, cần request ID/idempotency, không đơn giản chạy lại cả hai `UPDATE` vô điều kiện.
+After debiting, verify affected row count equals 1; after crediting, verify 1 as well. Roll back everything if either fails. For money, guard against integer overflow, verify currency units, and use request IDs/idempotency on uncertain commit retries rather than re-running both `UPDATE`s blindly.
 
-### Một transaction JDBC có thể dùng với cả hai mô hình
+### A JDBC Transaction Works Across Both Models
 
 ```java
 import java.sql.Connection;
@@ -296,11 +296,11 @@ final class AccountTransfer {
 }
 ```
 
-Đoạn code làm rõ rằng transaction vẫn là một ranh giới **trong DB**, bất kể DB chạy trong JVM hay ở máy riêng. Ví dụ cố ý chưa đầy đủ các quy tắc của hệ thống tài chính: cần kiểm tra quyền thao tác, chống trùng khi retry, overflow, khả năng deadlock/retry an toàn và ghi lịch sử có ID trong cùng giao dịch.
+This code underscores that transactions remain a **database boundary**, whether the DB runs inside the JVM or on a separate host. The example intentionally omits full financial safeguards such as authorization checks, retry deduplication, overflow protection, deadlock-safe retries, and ledger history inserted in the same transaction.
 
-## 6. Khả năng chia sẻ dữ liệu và triển khai nhiều instance
+## 6. Data Sharing and Multi-Instance Deployment
 
-Giả sử một API Java được triển khai thành ba pod:
+Suppose a Java API scales out to three pods:
 
 ```text
 Pod A + H2 file /data/orders.mv.db
@@ -308,9 +308,9 @@ Pod B + H2 file /data/orders.mv.db
 Pod C + H2 file /data/orders.mv.db
 ```
 
-Tên đường dẫn giống nhau **không chứng minh chúng đang dùng cùng một tệp**: mỗi pod có thể có volume độc lập. Nếu thật sự chia sẻ một tệp qua network volume, nhiều engine nhúng không được thiết kế để cho các tiến trình trên nhiều máy ghi vào cùng file như một DBMS phân tán; có thể gặp khóa file, mất an toàn hoặc lỗi hiệu năng.
+Identical file paths **do not prove the pods share one file**: each pod usually has an isolated volume. Even if mounted on a shared network volume, most embedded engines are not designed for multi-host concurrent file writes like a distributed DBMS; you risk file-lock failures, corruption, or severe performance degradation.
 
-Một cấu hình phổ biến cho ứng dụng trực tuyến nhiều instance:
+A standard topology for multi-instance online services:
 
 ```mermaid
 flowchart TB
@@ -320,149 +320,149 @@ flowchart TB
     A --> P[("DBMS primary")]
     B --> P
     C --> P
-    P -. "Replication theo cấu hình" .-> R[("Standby / read replica")]
+    P -. "Configured replication" .-> R[("Standby / read replica")]
     P -. "Backup / WAL archiving" .-> BK[("Backup storage")]
 ```
 
-Server DB trở thành **nguồn sự thật chung**. Điều này chưa tự làm hệ thống HA: nếu chỉ có một primary không có phương án phục hồi, nó là điểm lỗi chung. Cần thiết kế kết nối, timeout, failover, sao lưu và chính sách consistency. Nhưng ít nhất các request từ nhiều Java instance nhìn thấy cùng một kho dữ liệu và DBMS chịu trách nhiệm điều phối giao dịch theo cách được hỗ trợ.
+The DB server acts as a **shared source of truth**. This alone does not make the system HA: a lone primary without recovery is a single point of failure. Design pooling, timeouts, failover, backups, and consistency policies. Still, requests across all Java instances observe a unified store coordinated by the DBMS.
 
-Ngược lại, một ứng dụng desktop offline có thể dùng **mỗi thiết bị một database nhúng**. Khi có kết nối trở lại, một dịch vụ đồng bộ gửi thay đổi lên server. Đây là kiến trúc hợp lệ nếu có cơ chế nhận diện sự kiện, giải quyết xung đột, retry và đồng bộ theo phiên bản. Không nên giả định “ghi thành công vào DB nhúng trên thiết bị” đồng nghĩa dữ liệu đã được đồng bộ đến hệ thống trung tâm.
+Conversely, an offline desktop app can keep **one embedded database per device**. When connectivity returns, a sync service ships changes to a central server. This architecture works well if equipped with event IDs, conflict resolution, retries, and versioned sync. Never assume "committed to the local embedded DB" means data has reached the central system.
 
-## 7. Độ bền, sao lưu và phục hồi
+## 7. Durability, Backups, and Recovery
 
-Khả năng ghi vào tệp không đồng nghĩa mọi dữ liệu được khôi phục trong mọi sự cố. Cần phân biệt:
+Writing to a file does not mean data survives every failure. Distinguish:
 
-1. **Transaction đã commit:** engine xác nhận theo chính sách journal/WAL, flush và lưu trữ mà nó áp dụng.
-2. **Dữ liệu sống qua restart của ứng dụng:** cần dữ liệu trên storage còn tồn tại, đúng đường dẫn và định dạng.
-3. **Dữ liệu sống qua hỏng thiết bị/đĩa:** cần backup hoặc bản sao ở miền lỗi khác và quy trình restore.
-4. **Dữ liệu còn phục vụ được khi một node lỗi:** cần cấu hình HA/failover hoặc phương án khôi phục đáp ứng RTO.
-5. **Có thể quay lại trước lỗi logic/xóa nhầm:** cần backup/PITR phù hợp; replication thường truyền cả sai sót sang replica.
+1. **Committed transaction:** the engine acknowledges per its journal/WAL, flush, and storage policies.
+2. **Surviving app restarts:** requires storage to persist across restarts at the expected path and format.
+3. **Surviving disk/hardware failure:** requires backups or off-node replicas in another fault domain plus tested restores.
+4. **Surviving a node outage with continued service:** requires HA/failover or fast recovery meeting RTO.
+5. **Reverting logic bugs or accidental deletes:** requires backups/PITR; replication usually propagates mistakes to replicas too.
 
-| Mục vận hành | Database nhúng | DBMS chạy riêng |
+| Operational Item | Embedded Database | Standalone DBMS |
 | --- | --- | --- |
-| Đường đi dữ liệu | Ứng dụng phải quản lý file/volume và location | DBA/platform quản lý data directory/storage của DBMS |
-| Backup | Dùng backup API hoặc snapshot an toàn do engine hỗ trợ; tránh copy file live tùy tiện | Công cụ như logical backup, physical backup, WAL/binlog và PITR tùy DBMS |
-| Restore | Kiểm tra mở lại file, integrity, tương thích phiên bản app/engine | Kiểm tra restore cluster/schema, role/privilege, transaction log và kết nối của app |
-| HA/failover | Cần thiết kế riêng ở tầng ứng dụng/thiết bị hoặc sản phẩm có hỗ trợ | Nhiều DBMS hỗ trợ replication, promotion và công cụ điều phối |
-| RTO/RPO | Đo từ lúc lỗi đến khi thiết bị/app dùng lại được và mức dữ liệu đã mất | Đo từ góc nhìn API sau failover/restore và mức dữ liệu đã mất |
+| Data location | App manages file paths, volumes, and locations | DBA/platform manages DBMS data directories/storage |
+| Backups | Use engine backup APIs or safe snapshots; avoid naive copying of live files | Logical backups, physical backups, WAL/binlog, and PITR per DBMS |
+| Restores | Verify reopening files, integrity, and app/engine version compatibility | Verify cluster/schema restore, roles/privileges, transaction logs, and app connectivity |
+| HA/failover | Custom app/device-level design or specialized product features | Built-in replication, promotion, and orchestration tooling |
+| RTO/RPO | Measured until device/app resumes and data-loss window | Measured from API perspective post-failover/restore and data-loss window |
 
-Ví dụ, sao chép một file SQLite đang được ghi **mà không dùng cơ chế backup/snapshot phù hợp** có thể tạo bản sao không nhất quán, đặc biệt khi có file journal/WAL liên quan. Với H2 file database cũng cần quy trình sao lưu được engine hỗ trợ. Với PostgreSQL, `pg_dump` là logical backup, còn yêu cầu point-in-time recovery thường cần base backup cùng WAL được lưu giữ đúng; chọn công cụ theo RPO/RTO, kích thước và thời gian phục hồi.
+For example, copying a live SQLite file while writes occur **without engine-safe backup/snapshot APIs** can produce a corrupted copy, especially in WAL mode. H2 file DBs likewise require engine-supported backup procedures. In PostgreSQL, `pg_dump` gives logical backups, whereas point-in-time recovery typically combines base backups with retained WAL; pick tools to match RPO/RTO, dataset size, and restore speed.
 
-Nếu ứng dụng nhúng lưu file ở ổ đĩa của laptop, backup định kỳ có thể do app hoặc người dùng thực hiện. Nếu database server lưu đơn hàng cho công ty, backup/restore, quyền truy cập và theo dõi thường là trách nhiệm vận hành tập trung. **Trách nhiệm khác nhau không có nghĩa mô hình nào tự động an toàn hơn**.
+If an embedded app stores files on a laptop disk, the app or user may trigger periodic backups. If a DB server holds company orders, centralized ops owns backups, permissions, and monitoring. **Different ownership does not make one model inherently safer.**
 
-## 8. Bảo mật và giới hạn tin cậy
+## 8. Security and Trust Boundaries
 
-Với database nhúng, ranh giới bảo mật thường ở **hệ điều hành và tiến trình ứng dụng**. Ai có quyền đọc file hoặc chiếm quyền tiến trình có thể có khả năng truy cập dữ liệu; quyền file, mã hóa at-rest, bảo vệ key và chính sách export/backup quan trọng. Một ứng dụng desktop trên máy người dùng không nên giả định có thể giữ mọi bí mật chỉ bằng cách giấu đường dẫn file DB.
+For embedded databases, the security boundary is the **OS and application process**. Anyone able to read the file or compromise the process can access data; filesystem permissions, encryption at rest, key protection, and export/backup policies matter. Desktop apps on user machines must never assume hiding the DB file path protects secrets.
 
-Với DBMS riêng, có thêm ranh giới **qua mạng và tài khoản database**: xác thực, TLS, firewall, quyền `SELECT/INSERT/UPDATE` theo role, audit và rotation secret. Đồng thời xuất hiện bề mặt tấn công của dịch vụ mạng và hoạt động quản trị server; cần cấu hình chặt chẽ.
+For standalone DBMSs, there is an additional **network and DB-account boundary**: authentication, TLS, firewalls, role-based `SELECT/INSERT/UPDATE` grants, auditing, and secret rotation. Meanwhile, the network-exposed DB port and admin surfaces require hardening.
 
-Những nguyên tắc giống nhau ở cả hai mô hình:
+Shared principles across both models:
 
-- Dùng `PreparedStatement` để truyền **giá trị**, không nối chuỗi SQL từ input người dùng.
-- Kiểm tra quyền ở tầng nghiệp vụ và ràng buộc DB; không cho phép request của tenant A xem/sửa hàng tenant B chỉ vì chia sẻ server.
-- Mã hóa phù hợp dữ liệu nhạy cảm; giới hạn quyền truy cập file backup và key, tránh đưa password/token vào log.
-- Kiểm tra dữ liệu từ client, version schema và migration trước khi mở rộng trường có nội dung nhạy cảm.
-- Không bật console quản trị, giao diện H2 web console hay cổng database công khai chỉ để debug production.
+- Use `PreparedStatement` to bind **values**; never concatenate user input into SQL.
+- Enforce authorization in business logic and DB constraints; never let tenant A read/modify tenant B rows just because they share a server.
+- Encrypt sensitive data appropriately; restrict backup and key access; keep passwords/tokens out of logs.
+- Validate client inputs, schema versions, and migrations before adding sensitive columns.
+- Never expose admin consoles, the H2 web console, or public DB ports in production for debugging convenience.
 
-Một DBMS server với user/role không đúng vẫn có thể bị lộ dữ liệu; một DB nhúng lưu trong file được mã hóa, có backup và quản lý quyền tốt có thể đáp ứng yêu cầu của sản phẩm offline. Phải đánh giá **mô hình đe dọa** và quyền truy cập thực tế.
+A misconfigured DB server with overly broad roles can still leak data; an encrypted, well-backed-up, tightly scoped embedded DB can securely serve an offline product. Evaluate the real **threat model** and access paths.
 
-## 9. Hiệu năng: so sánh theo workload thay vì nhãn kiến trúc
+## 9. Performance: Compare by Workload Rather Than Architectural Label
 
-Engine nhúng có thể giảm network round trip và chi phí giao thức cho truy cập cục bộ. Tuy nhiên, khi cùng JVM phải xử lý API, truy vấn, page cache và I/O, những tài nguyên này cạnh tranh trực tiếp với workload của ứng dụng. Database chạy riêng tạo thêm hop mạng nhưng có thể dành CPU/RAM/storage độc lập và phục vụ nhiều client.
+Embedded engines eliminate network round trips and protocol overhead for local calls. Yet when a single JVM handles API requests, SQL execution, page caches, and disk I/O, those workloads compete for the same CPU and RAM. A standalone DBMS adds a network hop, while dedicating isolated CPU/RAM/storage and serving many clients.
 
-| Yếu tố | Câu hỏi khi đo |
+| Factor | Questions to Measure |
 | --- | --- |
-| Latency | Có bao nhiêu thời gian ở JDBC, mạng, thực thi SQL, lock wait và disk I/O? |
-| Concurrency | Bao nhiêu reader/writer thực sự? Có tranh chấp một writer hoặc contention trên hàng không? |
-| Kích thước dữ liệu | Dữ liệu và chỉ mục còn vừa với cache hay truy cập quá nhiều trang đĩa? |
-| Mẫu truy vấn | Point lookup, transaction OLTP hay scan/aggregation theo cột? |
-| Nhiều ứng dụng | Chỉ một process dùng dữ liệu hay nhiều API/worker/reporting service cùng cần truy cập? |
-| Backup và bảo trì | Backup, vacuum/compaction, migration hoặc rebuild index có làm gián đoạn workload không? |
-| Độ tin cậy | Sau crash, lượng dữ liệu mất và thời gian phục hồi thực tế là bao nhiêu? |
+| Latency | How much time goes to JDBC, network, SQL execution, lock waits, and disk I/O? |
+| Concurrency | How many true concurrent readers/writers exist? Is there single-writer or row-level contention? |
+| Data size | Do hot data and indexes fit in memory cache, or do queries thrash disk pages? |
+| Query pattern | Point lookups, OLTP transactions, or columnar scans/aggregations? |
+| Multi-consumer access | Does one process own the data, or do multiple APIs/workers/reporting tools need access? |
+| Backups and maintenance | Do backups, vacuum/compaction, migrations, or index rebuilds disrupt live traffic? |
+| Reliability | After crashes, how much data is lost and how long does recovery take? |
 
-Ví dụ, DuckDB nhúng phù hợp nhiều bài toán phân tích cục bộ với scan và tổng hợp; PostgreSQL server phù hợp một API OLTP có nhiều request giao dịch từ nhiều service. Kết luận **không dựa vào việc DuckDB là nhúng hay PostgreSQL là server một cách đơn lẻ**, mà còn dựa vào kiểu lưu trữ, optimizer, index, isolation và workload.
+For instance, embedded DuckDB suits local analytical scans and aggregations; a PostgreSQL server suits an OLTP API serving transactions from multiple services. That choice **does not rest solely on DuckDB being embedded or PostgreSQL being a server**, but on storage layout, optimizer, indexing, isolation, and workload.
 
-Tối ưu kết nối cũng khác nhau. Ở mô hình server, connection pool giúp tránh chi phí thiết lập connection liên tục và kiểm soát số client; pool quá lớn có thể làm DB nghẽn. Ở mô hình nhúng, mở quá nhiều connection/transaction vẫn có thể tăng tranh chấp, không tạo thêm khả năng ghi vô hạn.
+Connection tuning differs too. In server mode, connection pools amortize connection setup and cap concurrent load; oversized pools can choke the DB. In embedded mode, opening excessive connections/transactions still increases contention without creating unlimited write throughput.
 
-## 10. Chọn mô hình cho các tình huống thực tế
+## 10. Choosing a Model for Real-World Scenarios
 
-### Tình huống A: ứng dụng desktop/offline dùng trên một máy
+### Scenario A: Single-Machine Desktop/Offline App
 
-Ứng dụng thu ngân chạy trên một thiết bị, cần nhập hàng và in hóa đơn ngay cả khi mất mạng. Database nhúng trên lưu trữ bền vững thường hợp lý nếu engine hỗ trợ transaction, dung lượng và số writer phù hợp. Cần xác định đường dẫn dữ liệu, bảo vệ khóa truy cập, backup, khả năng phục hồi sau tắt máy bất ngờ và cơ chế đồng bộ khi kết nối trở lại.
+A point-of-sale app runs on one terminal and must record sales and print receipts even offline. A file-backed embedded database is usually sensible if transaction support, capacity, and writer concurrency fit. Define storage paths, protect access keys, automate backups, test crash recovery, and build sync logic for when connectivity returns.
 
-Nếu có nhiều máy thu ngân cùng sửa một kho chung, phải đưa ra quyết định mới: các máy có server DB trung tâm, hay mỗi máy có DB local và đồng bộ? Phương án thứ hai đòi hỏi ID toàn cục, log thay đổi, xử lý xung đột, phát hiện gửi trùng và chính sách khi hai thiết bị cùng bán đơn vị hàng cuối cùng.
+If multiple cashiers share one inventory simultaneously, decide: connect terminals to a central DB server, or give each terminal a local DB with sync? The second choice requires global IDs, change logs, conflict resolution, deduplication, and rules when two terminals sell the last unit in stock.
 
-### Tình huống B: API Spring Boot có nhiều replica
+### Scenario B: Multi-Replica Spring Boot API
 
-Nhiều pod Java phục vụ đặt hàng, hàng nghìn request ghi/đọc đồng thời, cần truy vấn dữ liệu chung và chuyển đổi khi một node lỗi. DBMS chạy riêng là lựa chọn tự nhiên hơn cho **nguồn dữ liệu nghiệp vụ dùng chung**. Đánh giá ràng buộc dữ liệu, isolation, connection pool, replica/HA, backup và kế hoạch migration trước khi triển khai.
+Multiple Java pods handle orders with thousands of concurrent reads/writes, needing shared state and failover when a node dies. A standalone DBMS is the natural choice for **shared business state**. Evaluate constraints, isolation, connection pooling, replicas/HA, backups, and migration tooling before rollout.
 
-H2 nhúng vẫn có thể dùng cho dữ liệu tạm hoặc chức năng cục bộ trong mỗi pod, nhưng không nên coi các database file riêng của từng pod là cùng một nguồn sự thật mà không có cơ chế đồng bộ.
+Embedded H2 may still hold ephemeral per-pod data or local caches, but separate per-pod DB files must never be treated as a unified source of truth without explicit sync.
 
-### Tình huống C: unit test và integration test
+### Scenario C: Unit and Integration Tests
 
-H2 in-memory khởi động nhanh cho một số test repository hoặc thử nghiệm SQL đơn giản. Tuy nhiên, **H2 không tương đương hoàn toàn PostgreSQL**: cú pháp, kiểu dữ liệu, isolation, locking, migration, planner, index và behavior khi lỗi có thể khác, kể cả khi bật compatibility mode.
+In-memory H2 boots quickly for lightweight repository tests or basic SQL checks. However, **H2 is not behaviorally identical to PostgreSQL**: SQL dialect, data types, isolation, locking, migrations, query planners, indexes, and error behavior differ even in compatibility mode.
 
-Với tính năng phụ thuộc mạnh vào PostgreSQL, nên có test tích hợp trên PostgreSQL thật trong môi trường cô lập (ví dụ một instance test qua container/CI), đặc biệt để kiểm tra ràng buộc, transaction, concurrency, migration và lỗi timeout. Đừng suy ra ứng dụng production đúng chỉ từ việc test H2 in-memory chạy xanh.
+For logic relying heavily on PostgreSQL semantics, run integration tests against real PostgreSQL in isolation (e.g., via test containers in CI)—especially for constraints, transactions, concurrency, migrations, and timeouts. Never assume production works merely because in-memory H2 tests pass.
 
-### Tình huống D: phân tích dữ liệu cục bộ
+### Scenario D: Local Data Analytics
 
-Một công cụ Java phân tích file Parquet/CSV cho người dùng trên laptop, chủ yếu thực hiện scan, aggregate và ít người ghi đồng thời, có thể phù hợp database phân tích nhúng. Nhưng nếu kết quả phải chia sẻ cho nhiều người cùng lúc với quyền truy cập độc lập, có thể cần dịch vụ quản lý dữ liệu tập trung hoặc cơ chế xuất bản rõ ràng.
+A Java laptop tool analyzing Parquet/CSV files—mostly scans and aggregations with minimal concurrent writes—suits an embedded analytical engine well. Once results must be shared concurrently across users with independent permissions, a centralized data service or controlled publication workflow may be needed.
 
-## 11. Chuyển từ nhúng sang DBMS server: không chỉ đổi JDBC URL
+## 11. Migrating from Embedded to Standalone DBMS: More Than Changing the JDBC URL
 
-Khi sản phẩm phát triển từ một JVM thành nhiều instance, có thể cần chuyển storage. Một kế hoạch chuyển đổi an toàn gồm:
+As a product grows from one JVM to multiple instances, storage may need to migrate. A safe migration plan covers:
 
-1. **Kiểm kê dữ liệu và schema:** kiểu số, chuỗi, `NULL`, timestamp/timezone, ID, quan hệ, `UNIQUE`, `FOREIGN KEY`, phiên bản schema và dữ liệu đang tồn tại.
-2. **Xác định nguồn sự thật và cửa sổ chuyển đổi:** khi nào dừng ghi cũ, có cần dual-write hay đồng bộ tăng dần, RPO/RTO chấp nhận được.
-3. **Tạo schema và migration cho DB mới:** kiểm tra giới hạn kiểu dữ liệu, SQL dialect, identity/sequence, index, transaction isolation và các ràng buộc.
-4. **Xuất/nhập dữ liệu:** dùng công cụ hoặc luồng export/import phù hợp; giữ chính xác ID, đơn vị tiền, timestamp và encoding; xử lý dữ liệu bất hợp lệ.
-5. **Đối soát:** so sánh số hàng, tổng theo nghiệp vụ, checksum/ID và các quan hệ; thử truy vấn thường dùng và tình huống cập nhật đồng thời.
-6. **Chuyển ứng dụng:** cấu hình DataSource, pool, TLS, secret, timeout; chạy thử migration và rollback plan.
-7. **Xác minh sau cutover:** theo dõi lỗi kết nối, độ trễ, tình trạng lock/index, chức năng ghi/đọc và khả năng restore từ backup mới.
+1. **Inventory data and schema:** numeric types, strings, `NULL`s, timestamps/timezones, IDs, relationships, `UNIQUE`, `FOREIGN KEY`, schema versions, and dirty existing data.
+2. **Define source of truth and cutover window:** when legacy writes stop, whether dual-write or incremental sync is needed, acceptable RPO/RTO.
+3. **Author schema and migrations for target DB:** check type limits, SQL dialect, identity/sequences, indexes, isolation levels, and constraints.
+4. **Export/import data:** use reliable tools or streaming ETL; preserve exact IDs, monetary units, timestamps, and encodings; handle invalid legacy rows.
+5. **Reconcile:** verify row counts, business totals, checksums/IDs, and relationships; test key queries and concurrent updates.
+6. **Switch application:** configure DataSource, pool, TLS, secrets, timeouts; rehearse migrations and rollback plans.
+7. **Post-cutover verification:** monitor connection errors, latency, lock/index health, read/write correctness, and restores from fresh backups.
 
-**Ví dụ khác biệt SQL:** `MERGE ... KEY` trong H2 không có nghĩa cú pháp tương ứng chạy nguyên vẹn trên PostgreSQL; PostgreSQL thường dùng `INSERT ... ON CONFLICT ...` cho upsert. Cột `TIMESTAMP`, các hàm ngày giờ, xử lý `BOOLEAN`, giới hạn string và cơ chế generated ID cũng cần xem lại. Một `DataSource` abstraction giúp thay kết nối, nhưng không làm các giả định về dialect và concurrency biến mất.
+**SQL dialect difference example:** H2 `MERGE ... KEY` will not run verbatim on PostgreSQL; PostgreSQL typically uses `INSERT ... ON CONFLICT ...` for upserts. Review `TIMESTAMP` columns, date functions, `BOOLEAN` handling, string bounds, and generated-ID mechanisms too. A `DataSource` abstraction swaps connections, not dialect or concurrency assumptions.
 
-Chuyển sang server DB còn thay đổi trách nhiệm vận hành: connection pool, phân quyền, lưu secret, giám sát, backup, failover và cập nhật schema giữa các phiên bản ứng dụng. Ngược lại, nếu thay DB server bằng file nhúng để hoạt động offline, phải thiết kế đồng bộ và xung đột có chủ đích.
+Moving to a server DB also shifts operational duties: connection pools, role grants, secret storage, monitoring, backups, failover, and rolling schema upgrades across app versions. Conversely, moving from server DB to embedded offline files requires intentional sync and conflict design.
 
-## 12. Quy trình ra quyết định và bài tập
+## 12. Decision Workflow and Exercises
 
-Trước khi chọn engine, hãy trả lời theo thứ tự:
+Before choosing an engine, work through these steps:
 
 ```mermaid
 flowchart TD
-    A["Xác định yêu cầu dữ liệu và transaction"] --> B{"Bao nhiêu tiến trình cần đọc/ghi cùng dữ liệu?"}
-    B -- "Một tiến trình/thiết bị" --> C{"Cần hoạt động offline / gần dữ liệu?"}
-    C -- "Có" --> D["Cân nhắc engine nhúng + tệp bền vững"]
-    C -- "Không" --> E["Đo nhúng và server theo vận hành/thực tải"]
-    B -- "Nhiều instance/service" --> F["Cân nhắc DBMS server / nguồn sự thật chung"]
-    D --> G["Xác minh transaction, concurrency, backup và restore"]
+    A["Identify data and transaction requirements"] --> B{"How many processes read/write the same data?"}
+    B -- "Single process/device" --> C{"Need offline operation / local data?"}
+    C -- "Yes" --> D["Consider embedded engine + durable file"]
+    C -- "No" --> E["Benchmark embedded vs. server on ops/load"]
+    B -- "Multiple instances/services" --> F["Consider standalone DBMS / shared source of truth"]
+    D --> G["Verify transactions, concurrency, backup, and restore"]
     E --> G
     F --> G
-    G --> H["Đo RTO/RPO, bảo mật, hiệu năng và chi phí"]
+    G --> H["Measure RTO/RPO, security, performance, and cost"]
 ```
 
-**Bài A — nhận diện mô hình.** Ba ứng dụng Java cùng chứa JDBC driver PostgreSQL và cùng kết nối `db.internal:5432`. Engine nằm ở đâu? Vì sao có driver trong từng JVM không đồng nghĩa có ba database nhúng?
+**Exercise A — Identify the model.** Three Java apps all bundle the PostgreSQL JDBC driver and connect to `db.internal:5432`. Where does the engine run? Why does bundling the driver in each JVM not mean there are three embedded databases?
 
-**Bài B — chọn mô hình.** Một ứng dụng ghi nhật ký công việc trên laptop cần dùng được khi offline, chỉ một người thao tác và có dữ liệu quan trọng. Đề xuất mô hình lưu trữ, backup, khôi phục và thời điểm đồng bộ khi có mạng.
+**Exercise B — Choose a model.** A laptop work-journal app must work offline for a single user and stores critical data. Propose storage, backup, recovery, and online sync timing.
 
-**Bài C — chuyển sang nhiều pod.** Một Spring Boot API hiện dùng `jdbc:h2:file:./data/orders`. Khi chạy ba pod, những rủi ro nào phát sinh với dữ liệu và file? Hãy mô tả cách chuyển sang DBMS server hoặc kiến trúc đồng bộ rõ ràng.
+**Exercise C — Scaling to multiple pods.** A Spring Boot API uses `jdbc:h2:file:./data/orders`. When scaled to three pods, what data and file risks arise? Describe migrating to a standalone DBMS or explicit sync architecture.
 
-**Bài D — transaction.** Hai request đồng thời rút tiền từ một tài khoản, mỗi request lớn hơn số tiền có thể chi cùng lúc. Viết `UPDATE ... WHERE balance_minor >= ?`, kiểm tra affected rows, và giải thích vì sao kiểm tra số dư ở Java trước `UPDATE` chưa đủ trong cả hai mô hình.
+**Exercise D — Transactions.** Two concurrent requests withdraw from one account, each exceeding the remaining combined balance. Write `UPDATE ... WHERE balance_minor >= ?`, check affected rows, and explain why checking balance in Java prior to `UPDATE` fails in both models.
 
-**Bài E — backup.** Một DB SQLite đang hoạt động ở WAL mode; người quản trị chỉ sao chép file chính bằng lệnh copy thông thường. Điều gì có thể xảy ra? Thiết kế quy trình backup và restore sử dụng tính năng an toàn của engine.
+**Exercise E — Backups.** A SQLite DB runs in WAL mode; an admin copies only the main file with a standard file copy command. What can go wrong? Design a safe backup and restore workflow using engine features.
 
-**Bài F — kiểm thử.** Test chạy trên H2 nhưng production dùng PostgreSQL. Hãy liệt kê các trường hợp cần kiểm tra lại trên PostgreSQL thật: cú pháp upsert, transaction isolation, `TIMESTAMPTZ`, unique constraint, migration và đồng thời.
+**Exercise F — Testing.** Tests run on H2 while production uses PostgreSQL. List areas that must be re-verified on real PostgreSQL: upsert syntax, transaction isolation, `TIMESTAMPTZ`, unique constraints, migrations, and concurrency.
 
-## 13. Checklist chốt lựa chọn
+## 13. Selection Checklist
 
-- [ ] Phân biệt rõ engine chạy **cùng tiến trình** hay **dịch vụ độc lập**; xác định nơi lưu dữ liệu là RAM hay storage bền vững.
-- [ ] Biết số lượng process/instance cần chia sẻ dữ liệu và cơ chế ghi đồng thời được engine hỗ trợ.
-- [ ] Xác định dải dữ liệu, mô hình bảng/khóa/chỉ mục, transaction, isolation và ràng buộc toàn vẹn.
-- [ ] Có đường dẫn/volume/permission phù hợp cho file DB nhúng, hoặc mạng/TLS/secret/pool phù hợp cho server DB.
-- [ ] Đã diễn tập restart, crash, lỗi đĩa, timeout commit và phục hồi bằng backup; đo RPO/RTO cho từng kịch bản.
-- [ ] Có phương án migration schema, tương thích driver/dialect, backup và rollback khi nâng cấp phiên bản.
-- [ ] Đo latency, throughput, lock contention, kích thước dữ liệu và ảnh hưởng của backup/bảo trì trên workload thực.
-- [ ] Có chính sách bảo mật, mã hóa khi cần, kiểm soát truy cập và tránh SQL injection ở cả hai mô hình.
-- [ ] Khi có nhiều service hoặc thiết bị offline, xác định rõ **nguồn sự thật**, cơ chế đồng bộ, idempotency và xử lý xung đột.
+- [ ] Clearly distinguished whether the engine runs **in-process** or as an **independent service**, and whether storage is RAM or durable disk.
+- [ ] Identified how many processes/instances share data and what write concurrency the engine supports.
+- [ ] Defined data bounds, tables/keys/indexes, transactions, isolation, and integrity constraints.
+- [ ] Provisioned paths/volumes/permissions for embedded DB files, or networking/TLS/secrets/pools for server DBs.
+- [ ] Rehearsed restarts, crashes, disk loss, commit timeouts, and backup restores; measured RPO/RTO per scenario.
+- [ ] Planned schema migrations, driver/dialect compatibility, backups, and version rollback.
+- [ ] Measured latency, throughput, lock contention, data size, and backup/maintenance impact on real workloads.
+- [ ] Enforced security policies, encryption as needed, access control, and SQL injection defenses in both models.
+- [ ] Across multiple services or offline devices, established the **source of truth**, sync, idempotency, and conflict resolution.
 
-**Nguyên tắc lựa chọn:** nhúng hay chạy riêng trước hết là quyết định **engine thuộc vòng đời và ranh giới truy cập của ai**. Hãy chọn theo yêu cầu chia sẻ dữ liệu, đồng thời, khôi phục, bảo mật và vận hành; sau đó kiểm chứng bằng dữ liệu và workload thực tế. Một database nhúng trên đĩa có thể là nguồn lưu trữ bền vững phù hợp cho ứng dụng cục bộ; một DBMS chạy riêng thường phù hợp hơn khi nhiều tiến trình Java phải dùng chung dữ liệu nghiệp vụ với cơ chế quản trị và phục hồi tập trung.
+**Selection principle:** embedded vs. standalone is primarily a question of **whose lifecycle and access boundary own the engine**. Choose based on data sharing, concurrency, recovery, security, and operations; then verify on real data and workloads. An on-disk embedded database can be a solid durable store for local applications; a standalone DBMS is usually better when multiple Java processes share business data requiring centralized management and recovery.

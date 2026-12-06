@@ -1,22 +1,22 @@
-# Tạo ObjectWriter theo kiểu dữ liệu và cách trình bày
+# Creating ObjectWriter by Data Type and Formatting
 
-`ObjectMapper` là thành phần trung tâm để cấu hình và thực hiện chuyển đổi giữa object Java với JSON. Trong một ứng dụng, mapper thường được cấu hình một lần rồi tái sử dụng. Tuy nhiên, mỗi nơi ghi JSON có thể cần một kiểu dữ liệu gốc, định dạng hoặc tùy chọn serialize khác nhau.
+`ObjectMapper` is the central component for configuring and executing conversions between Java objects and JSON. In an application, the mapper is usually configured once and then reused. However, each place that writes JSON may require a different root data type, format, or serialization option.
 
-`ObjectWriter` giải quyết nhu cầu đó. Nó là đối tượng ghi JSON được tạo từ `ObjectMapper`, mang theo cấu hình serialize cho một lần sử dụng hoặc một nhóm lần sử dụng. Có thể tạo writer cho một kiểu Java cụ thể, cho một kiểu generic, cho JSON gọn, JSON dễ đọc hoặc cho một bộ tùy chọn riêng.
+`ObjectWriter` addresses this need. It is a JSON writer created from `ObjectMapper`, carrying serialization configuration for a single use or a group of uses. You can create a writer for a concrete Java type, a generic type, compact JSON, human-readable JSON, or a custom set of options.
 
-Điểm quan trọng là `ObjectWriter` bất biến và có thể tái sử dụng an toàn giữa nhiều luồng. Khi thay đổi cấu hình writer, Jackson trả về một writer mới; cấu hình của mapper và writer cũ không bị sửa theo.
+Crucially, `ObjectWriter` is immutable and safe to reuse across multiple threads. When modifying a writer's configuration, Jackson returns a new writer; the configuration of the mapper and the previous writer remains unchanged.
 
-## 1. Phân biệt ObjectMapper và ObjectWriter
+## 1. Distinguishing ObjectMapper and ObjectWriter
 
-Hai kiểu này có trách nhiệm liên quan nhưng khác nhau:
+These types have related but distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `ObjectMapper` | Cấu hình chung, đăng ký module, quy tắc ánh xạ, serializer/deserializer và thực hiện cả serialize lẫn deserialize. |
-| `ObjectWriter` | Ghi object thành JSON với kiểu gốc và cấu hình serialize đã chọn. |
-| `ObjectReader` | Đọc JSON theo kiểu đích và cấu hình deserialize đã chọn. |
+| `ObjectMapper` | Global configuration, module registration, mapping rules, serializers/deserializers, and executing both serialization and deserialization. |
+| `ObjectWriter` | Writing objects into JSON with a selected root type and serialization configuration. |
+| `ObjectReader` | Reading JSON according to a selected target type and deserialization configuration. |
 
-Một mapper có thể tạo nhiều writer cho các mục đích khác nhau:
+One mapper can produce multiple writers for different purposes:
 
 ~~~text
                          ObjectMapper
@@ -29,13 +29,13 @@ Một mapper có thể tạo nhiều writer cho các mục đích khác nhau:
        JSON compact      JSON pretty       JSON compact
 ~~~
 
-Ví dụ, API có thể trả JSON gọn để giảm dung lượng truyền tải, trong khi chức năng export tạo JSON có thụt lề để người dùng dễ đọc. Cả hai cùng dùng một mapper đã đăng ký module và quy tắc ánh xạ chung, nhưng dùng hai writer riêng.
+For example, an API can return compact JSON to reduce payload size, while an export feature generates indented JSON for human readability. Both share one mapper with registered modules and global mapping rules, while using two separate writers.
 
-Không cần tạo một `ObjectMapper` mới cho mỗi request chỉ để đổi cách trình bày. Cách đó làm phân tán cấu hình, tăng chi phí khởi tạo và dễ khiến các đường serialize trong cùng ứng dụng có hành vi khác nhau.
+There is no need to create a new `ObjectMapper` per request merely to change formatting. Doing so scatters configuration, increases initialization overhead, and easily leads to inconsistent serialization behavior across the application.
 
-## 2. Tạo ObjectWriter cho một kiểu Java cụ thể
+## 2. Creating ObjectWriter for a Concrete Java Type
 
-Cách cơ bản nhất là gọi `writerFor(Class)`:
+The most basic approach is calling `writerFor(Class)`:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,9 +59,9 @@ OrderResponse order =
 String json = orderWriter.writeValueAsString(order);
 ~~~
 
-`writerFor(OrderResponse.class)` cung cấp kiểu gốc mà writer sẽ sử dụng khi tìm serializer. Điều này làm cho mục đích của writer rõ ràng và giúp Jackson chuẩn bị serializer cho kiểu đó khi có thể.
+`writerFor(OrderResponse.class)` supplies the root type that the writer uses when resolving a serializer. This makes the writer's intent clear and lets Jackson prepare the serializer for that type when possible.
 
-Có thể đặt tên writer theo nhiệm vụ để code thể hiện rõ ý định:
+You can name writers by their role so code expresses intent clearly:
 
 ~~~java
 ObjectWriter orderResponseWriter =
@@ -71,15 +71,15 @@ ObjectWriter customerResponseWriter =
     mapper.writerFor(CustomerResponse.class);
 ~~~
 
-Khi một service ghi nhiều loại response, các writer có kiểu gốc riêng giúp tránh việc mọi nơi đều gọi `mapper.writeValueAsString(Object)` mà không thể hiện kiểu dữ liệu dự kiến.
+When a service writes multiple response types, writers with dedicated root types prevent calling `mapper.writeValueAsString(Object)` everywhere without stating the expected data type.
 
-Kiểu gốc của writer là thông tin cho quá trình serialize. Nó không thay thế validation nghiệp vụ và cũng không tự bảo đảm object có dữ liệu hợp lệ theo API contract.
+The writer's root type informs serialization. It does not replace business validation and does not automatically guarantee that the object holds valid data under the API contract.
 
-## 3. Tạo writer cho kiểu generic
+## 3. Creating a Writer for Generic Types
 
-Java có type erasure: thông tin tham số kiểu generic thường không còn đầy đủ ở runtime nếu chỉ truyền `List.class`. Vì vậy, khi ghi một collection mà kiểu phần tử có ý nghĩa, hãy cung cấp đầy đủ kiểu generic.
+Java has type erasure: generic type parameter information is typically not preserved at runtime if only `List.class` is passed. Therefore, when writing a collection where the element type matters, supply the complete generic type.
 
-Dùng `TypeReference`:
+Using `TypeReference`:
 
 ~~~java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -98,15 +98,15 @@ List<OrderResponse> orders = List.of(
 String json = ordersWriter.writeValueAsString(orders);
 ~~~
 
-Nếu chỉ dùng:
+If you only use:
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(List.class);
 ~~~
 
-Jackson chỉ nhận được kiểu gốc là `List`, không có thông tin khai báo rằng các phần tử là `OrderResponse`. Khi cần serializer theo kiểu phần tử, generic type hoặc kiểu đa hình, thông tin kiểu đầy đủ có thể ảnh hưởng đến kết quả serialize.
+Jackson only receives `List` as the root type, with no declared information that the elements are `OrderResponse`. When element-type serializers, generic types, or polymorphic types are involved, complete type information can affect the serialized output.
 
-Một cách khác là tạo `JavaType` bằng `TypeFactory`:
+Another approach is building a `JavaType` via `TypeFactory`:
 
 ~~~java
 import com.fasterxml.jackson.databind.JavaType;
@@ -117,19 +117,19 @@ JavaType orderListType = mapper.getTypeFactory()
 ObjectWriter ordersWriter = mapper.writerFor(orderListType);
 ~~~
 
-`JavaType` hữu ích khi kiểu đích được xây dựng động, ví dụ kiểu collection hoặc map có tham số kiểu được xác định từ metadata lúc chạy. Với kiểu generic cố định trong code, `TypeReference` thường dễ đọc hơn.
+`JavaType` is useful when the target type is constructed dynamically—for instance, a collection or map whose type arguments are determined from runtime metadata. For generic types fixed in source code, `TypeReference` is usually easier to read.
 
-## 4. Ghi JSON gọn và JSON có thụt lề
+## 4. Writing Compact JSON vs. Indented JSON
 
-Mặc định, Jackson thường ghi JSON ở dạng compact: không thêm khoảng trắng và xuống dòng chỉ để trình bày.
+By default, Jackson typically writes JSON in compact form: omitting extra whitespace and newlines added purely for formatting.
 
-Ví dụ:
+Example:
 
 ~~~json
 {"orderId":"ORD-100","customerName":"Linh","itemCount":3}
 ~~~
 
-Để tạo JSON dễ đọc, có thể bật `SerializationFeature.INDENT_OUTPUT` riêng cho writer:
+To produce human-readable JSON, enable `SerializationFeature.INDENT_OUTPUT` specifically on the writer:
 
 ~~~java
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -144,7 +144,7 @@ String compactJson = compactWriter.writeValueAsString(order);
 String prettyJson = prettyWriter.writeValueAsString(order);
 ~~~
 
-Kết quả pretty JSON có dạng:
+The pretty JSON output looks like:
 
 ~~~json
 {
@@ -154,9 +154,9 @@ Kết quả pretty JSON có dạng:
 }
 ~~~
 
-Hai chuỗi JSON biểu diễn cùng một object. Khác biệt là khoảng trắng, xuống dòng và thụt lề. Pretty JSON hữu ích cho file export, log dành cho người đọc hoặc dữ liệu mẫu; JSON compact thường phù hợp hơn cho lưu lượng API lớn.
+Both JSON strings represent the same object. The difference lies in whitespace, newlines, and indentation. Pretty JSON is useful for exported files, human-readable logs, or sample data; compact JSON is typically better suited for high-volume API traffic.
 
-Có thể tạo writer pretty ngay từ mapper:
+You can create a pretty writer directly from the mapper:
 
 ~~~java
 ObjectWriter prettyOrderWriter = mapper
@@ -164,15 +164,15 @@ ObjectWriter prettyOrderWriter = mapper
     .with(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Tùy chọn này chỉ áp dụng cho writer vừa tạo. Mapper không bị chuyển sang chế độ pretty cho các lần serialize khác.
+This option applies only to the newly created writer. The mapper itself is not switched to pretty mode for other serializations.
 
-Không nên bật `INDENT_OUTPUT` toàn cục chỉ vì một chức năng export cần JSON dễ đọc. Nếu các endpoint API và export dùng cùng mapper, việc bật toàn cục có thể làm thay đổi dung lượng và hình thức response của mọi nơi ghi JSON.
+Do not enable `INDENT_OUTPUT` globally just because one export feature needs readable JSON. If API endpoints and exports share the same mapper, enabling it globally alters the size and format of responses everywhere JSON is written.
 
-## 5. Tùy chỉnh cách thụt lề bằng PrettyPrinter
+## 5. Customizing Indentation with PrettyPrinter
 
-Nếu cần kiểm soát cách xuống dòng và thụt lề, có thể cung cấp một `PrettyPrinter` riêng. Jackson cung cấp `DefaultPrettyPrinter` và `DefaultIndenter` để xây dựng định dạng phổ biến.
+If you need control over line breaks and indentation, you can supply a custom `PrettyPrinter`. Jackson provides `DefaultPrettyPrinter` and `DefaultIndenter` to construct common formats.
 
-Ví dụ dùng hai dấu cách cho object và array:
+Example using two spaces for objects and arrays:
 
 ~~~java
 import com.fasterxml.jackson.core.util.DefaultIndenter;
@@ -193,22 +193,22 @@ ObjectWriter customPrettyWriter = mapper
 String json = customPrettyWriter.writeValueAsString(order);
 ~~~
 
-Ở đây:
+Here:
 
-- `DefaultIndenter("  ", "\n")` quy định chuỗi thụt lề và ký tự xuống dòng.
-- `withObjectIndenter(...)` áp dụng indenter cho thuộc tính object.
-- `withArrayIndenter(...)` áp dụng indenter cho phần tử array.
-- `with(prettyPrinter)` gắn bộ trình bày vào writer.
+- `DefaultIndenter("  ", "\n")` specifies the indentation string and newline sequence.
+- `withObjectIndenter(...)` applies the indenter to object properties.
+- `withArrayIndenter(...)` applies the indenter to array elements.
+- `with(prettyPrinter)` attaches the printer to the writer.
 
-Có thể chọn indenter khác cho array nếu muốn mảng ngắn nằm trên một dòng hoặc có cách trình bày riêng. Tuy nhiên, hãy cân nhắc khả năng đọc và tính nhất quán trước khi tạo định dạng quá đặc biệt.
+You can choose a different indenter for arrays if you want short arrays on a single line or custom formatting. However, weigh readability and consistency before inventing overly unusual formats.
 
-PrettyPrinter kiểm soát cách ghi dấu phân cách và khoảng trắng. Nó không thay đổi ý nghĩa dữ liệu, không lọc trường và không thay thế các annotation điều khiển tên hoặc thứ tự thuộc tính.
+PrettyPrinter controls how delimiters and whitespace are emitted. It does not change data semantics, filter fields, or replace annotations controlling property names or ordering.
 
-## 6. Đặt tùy chọn serialize riêng cho từng writer
+## 6. Setting Per-Writer Serialization Options
 
-Ngoài kiểu gốc và pretty printing, `ObjectWriter` có thể nhận các tùy chọn serialize khác. Điều này hữu ích khi cùng một kiểu Java được xuất theo các mục đích khác nhau.
+Beyond root type and pretty printing, `ObjectWriter` can accept other serialization options. This is useful when the same Java type is emitted for different purposes.
 
-Ví dụ, một writer ghi thời gian thành chuỗi ISO-8601 và một writer khác dùng timestamp. Giả sử mapper đã đăng ký `JavaTimeModule`:
+For instance, one writer emits timestamps as ISO-8601 strings while another uses numeric timestamps. Assuming the mapper has registered `JavaTimeModule`:
 
 ~~~java
 ObjectWriter isoTimeWriter = mapper
@@ -220,9 +220,9 @@ ObjectWriter timestampWriter = mapper
     .with(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Hai writer có cùng kiểu gốc nhưng cách biểu diễn thời gian khác nhau. Chỉ nên cung cấp nhiều dạng biểu diễn như vậy khi hợp đồng trao đổi thực sự quy định hoặc cho phép chúng.
+Both writers share the same root type yet emit dates/times differently. Multiple representations like this should only be provided when the exchange contract explicitly specifies or permits them.
 
-Một tùy chọn khác là sắp xếp khóa của Map:
+Another option is sorting Map keys:
 
 ~~~java
 ObjectWriter orderedMapWriter = mapper
@@ -230,9 +230,9 @@ ObjectWriter orderedMapWriter = mapper
     .with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
 ~~~
 
-Tùy chọn này áp dụng cho các entry của Map. Nó không tự quy định thứ tự thuộc tính của mọi Java bean. Nếu thứ tự field của một DTO cần ổn định, có thể khai báo `@JsonPropertyOrder` trên kiểu đó hoặc dùng cấu hình mapper phù hợp.
+This option applies to Map entries. It does not automatically dictate property order for every Java bean. If a DTO's field order must remain stable, declare `@JsonPropertyOrder` on that type or configure the mapper appropriately.
 
-Có thể kết hợp các tùy chọn trên cùng một writer:
+You can combine options on the same writer:
 
 ~~~java
 ObjectWriter exportWriter = mapper
@@ -241,13 +241,13 @@ ObjectWriter exportWriter = mapper
     .without(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ~~~
 
-Mỗi lời gọi `with(...)` hoặc `without(...)` tạo cấu hình writer mới. Có thể gán kết quả vào biến mới hoặc nối lời gọi như ví dụ. Hãy đọc chuỗi cấu hình từ trái sang phải để biết writer cuối cùng đang có những tùy chọn nào.
+Each `with(...)` or `without(...)` call creates a new writer configuration. You can assign the result to a new variable or chain calls as shown. Read the configuration chain from left to right to see which options the final writer holds.
 
-## 7. ObjectWriter là bất biến và có thể tái sử dụng
+## 7. ObjectWriter Is Immutable and Reusable
 
-`ObjectWriter` được thiết kế để tái sử dụng và an toàn giữa nhiều luồng. Các phương thức cấu hình như `with`, `without` hoặc `forType` trả về một writer đã cấu hình, không sửa writer ban đầu.
+`ObjectWriter` is designed to be reusable and safe across multiple threads. Configuration methods like `with`, `without`, or `forType` return a configured writer without mutating the original writer.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectWriter baseWriter =
@@ -260,9 +260,9 @@ ObjectWriter compactWriter =
     baseWriter.without(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Ba biến tham chiếu đến ba cấu hình writer có thể sử dụng độc lập. Việc tạo `prettyWriter` không làm `baseWriter` chuyển sang pretty output.
+The three variables reference three writer configurations that can be used independently. Creating `prettyWriter` does not switch `baseWriter` to pretty output.
 
-Đặc tính bất biến cho phép giữ writer trong service hoặc component để dùng lại:
+Immutability lets you keep writers inside a service or component for reuse:
 
 ~~~java
 public final class OrderJsonExporter {
@@ -286,21 +286,21 @@ public final class OrderJsonExporter {
 }
 ~~~
 
-Đoạn code cần import `JsonProcessingException` và `SerializationFeature`. Trong ứng dụng Spring, mapper có thể được inject từ cấu hình chung; exporter chỉ giữ các writer dành cho hai cách xuất dữ liệu.
+The snippet requires importing `JsonProcessingException` and `SerializationFeature`. In a Spring application, the mapper can be injected from shared configuration; the exporter simply holds writers for the two export formats.
 
-Nên hoàn tất cấu hình `ObjectMapper` trước khi tạo và chia sẻ writer. Mapper cũng được thiết kế để dùng chung sau khi cấu hình hoàn tất, nhưng không nên liên tục thay đổi module, serializer hoặc feature trên mapper đang được nhiều thành phần sử dụng.
+Finish configuring `ObjectMapper` before creating and sharing writers. The mapper is also designed to be shared once configuration is complete, but you should not continually alter modules, serializers, or features on a mapper used by multiple components.
 
-## 8. Ghi ra String, OutputStream hoặc Writer
+## 8. Writing to String, OutputStream, or Writer
 
-`ObjectWriter` có nhiều cách ghi kết quả tùy đích đầu ra.
+`ObjectWriter` offers multiple ways to write output depending on the destination.
 
-Ghi ra String khi cần trả response, so sánh JSON trong test hoặc đưa dữ liệu sang một bước xử lý tiếp theo:
+Write to a String when returning a response, comparing JSON in tests, or passing data to a subsequent processing step:
 
 ~~~java
 String json = orderWriter.writeValueAsString(order);
 ~~~
 
-Ghi trực tiếp ra OutputStream khi xuất file hoặc gửi dữ liệu đến một luồng byte:
+Write directly to an OutputStream when exporting files or sending data to a byte stream:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(outputPath)) {
@@ -308,7 +308,7 @@ try (OutputStream output = Files.newOutputStream(outputPath)) {
 }
 ~~~
 
-Ghi ra `Writer` khi đích là một luồng ký tự:
+Write to a `Writer` when the destination is a character stream:
 
 ~~~java
 try (Writer output = Files.newBufferedWriter(outputPath, StandardCharsets.UTF_8)) {
@@ -316,13 +316,13 @@ try (Writer output = Files.newBufferedWriter(outputPath, StandardCharsets.UTF_8)
 }
 ~~~
 
-Các ví dụ ghi file cần import những kiểu tương ứng trong `java.io` và `java.nio.file`. Việc đóng stream thuộc trách nhiệm của nơi tạo stream; try-with-resources bảo đảm tài nguyên được đóng sau khi ghi.
+The file-writing examples require importing the corresponding types from `java.io` and `java.nio.file`. Closing the stream is the responsibility of the code that created it; try-with-resources ensures the resource is closed after writing.
 
-Ghi trực tiếp vào stream có thể tránh tạo thêm một chuỗi JSON lớn trong bộ nhớ. Tuy nhiên, hãy xử lý IOException và vòng đời stream đúng cách. Không chia sẻ cùng một OutputStream giữa các request đồng thời nếu không có cơ chế đồng bộ và quản lý quyền sở hữu rõ ràng.
+Writing directly to a stream avoids allocating a large intermediate JSON string in memory. However, handle IOException and stream lifecycles properly. Never share the same OutputStream across concurrent requests without synchronization and clear ownership management.
 
-## 9. Chọn writer theo kiểu dữ liệu và mục đích xuất
+## 9. Selecting Writers by Data Type and Output Purpose
 
-Một service có thể tạo writer theo từng kiểu response và định dạng:
+A service can create writers tailored to each response type and format:
 
 ~~~java
 public final class JsonWriters {
@@ -359,7 +359,7 @@ public final class JsonWriters {
 }
 ~~~
 
-Các import cần có:
+Required imports:
 
 ~~~java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -370,45 +370,45 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import java.util.List;
 ~~~
 
-Ví dụ này tạo ba writer có mục đích rõ ràng:
+This example defines three writers with clear purposes:
 
-- `orderCompact` ghi một order theo kiểu gốc `OrderResponse`.
-- `orderPretty` ghi cùng kiểu order nhưng có thụt lề.
-- `orderListCompact` ghi collection và giữ thông tin generic về phần tử.
+- `orderCompact` writes a single order with root type `OrderResponse`.
+- `orderPretty` writes the same order type with indentation.
+- `orderListCompact` writes a collection while preserving generic element type info.
 
-Trong code thực tế, không nhất thiết phải tạo một lớp registry cho mọi writer. Nếu chỉ có một hoặc hai trường hợp đơn giản, tạo writer tại component sử dụng cũng đủ. Khi nhiều nơi dùng chung một kiểu và một định dạng, tập trung writer giúp giảm cấu hình lặp.
+In real code, it is not necessary to build a registry class for every writer. If you only have one or two simple cases, creating the writer inside the consuming component is enough. When many places share a type and format, centralizing writers reduces repetitive setup.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Pitfalls
 
-### Thay đổi ObjectMapper để xử lý một lần xuất dữ liệu
+### Mutating ObjectMapper for a Single Data Export
 
-Nếu bật `INDENT_OUTPUT` trên mapper dùng chung, mọi nơi dùng mapper có thể nhận JSON có thụt lề. Hãy tạo writer với tùy chọn riêng để phạm vi thay đổi rõ ràng.
+Enabling `INDENT_OUTPUT` on a shared mapper can cause every user of that mapper to receive indented JSON. Create a writer with dedicated options so the scope of change stays explicit.
 
-### Dùng ObjectWriter mà không cung cấp kiểu generic
+### Using ObjectWriter Without Generic Type Information
 
-`writerFor(List.class)` không lưu được kiểu phần tử như `List<OrderResponse>`. Khi kiểu phần tử quan trọng, dùng `TypeReference` hoặc `JavaType`.
+`writerFor(List.class)` does not retain element types like `List<OrderResponse>`. When element types matter, use `TypeReference` or `JavaType`.
 
-### Cho rằng pretty printing thay đổi cấu trúc JSON
+### Assuming Pretty Printing Alters JSON Structure
 
-PrettyPrinter thay đổi khoảng trắng và cách xuống dòng. Nó không đổi array thành object, không loại bỏ null, không đổi tên field và không kiểm tra dữ liệu nghiệp vụ.
+PrettyPrinter only modifies whitespace and newlines. It does not turn an array into an object, strip nulls, rename fields, or validate business data.
 
-### Dùng thứ tự thuộc tính như một cách ký JSON
+### Relying on Property Order as a Way to Sign JSON
 
-Thứ tự field của object JSON thường không mang ý nghĩa trong hợp đồng trao đổi. Nếu hệ thống cần JSON canonical để ký hoặc hash, phải dùng quy tắc canonicalization được xác định rõ. Chỉ bật pretty printing hoặc sắp xếp Map không đủ để tạo một định dạng canonical hoàn chỉnh.
+JSON object field ordering is typically not semantically meaningful in exchange contracts. If a system requires canonical JSON for signing or hashing, use a well-defined canonicalization rule. Simply enabling pretty printing or sorting Maps is insufficient for a complete canonical format.
 
-### Tạo ObjectMapper mới cho mỗi lần ghi
+### Creating a New ObjectMapper for Every Write
 
-Việc này có thể khiến module và cấu hình khác nhau giữa các request, đồng thời lặp chi phí khởi tạo. Hãy cấu hình mapper một lần, sau đó tạo writer bất biến cho từng kiểu và cách trình bày.
+This can lead to differing modules and settings across requests while repeating initialization costs. Configure the mapper once, then create immutable writers per type and formatting style.
 
-### Nhầm ObjectWriter với ObjectReader
+### Confusing ObjectWriter with ObjectReader
 
-`ObjectWriter` chỉ phục vụ serialize. Khi cần cấu hình đọc JSON theo kiểu đích, dùng `ObjectReader` được tạo từ mapper, ví dụ `mapper.readerFor(OrderResponse.class)`.
+`ObjectWriter` is strictly for serialization. When configuring JSON reads by target type, use an `ObjectReader` created from the mapper, such as `mapper.readerFor(OrderResponse.class)`.
 
-## 11. Kiểm tra writer trong unit test
+## 11. Testing Writers in Unit Tests
 
-Một kiểm tra tốt nên xác nhận cả nội dung JSON và sự độc lập của các writer.
+A good test verifies both JSON content and writer independence.
 
-Ví dụ với JUnit:
+Example using JUnit:
 
 ~~~java
 @Test
@@ -437,20 +437,19 @@ void shouldCreateCompactAndPrettyWritersForOrder() throws Exception {
 }
 ~~~
 
-Đoạn test giả định đã import `org.junit.jupiter.api.Test`, các assertion của JUnit, `JsonMapper`, `ObjectMapper`, `ObjectWriter`, `SerializationFeature` và `JsonNode`. Kiểu `OrderResponse` là record đã định nghĩa ở ví dụ trước.
+This test assumes imports for `org.junit.jupiter.api.Test`, JUnit assertions, `JsonMapper`, `ObjectMapper`, `ObjectWriter`, `SerializationFeature`, and `JsonNode`. `OrderResponse` is the record defined in the earlier example.
 
-Test này xác nhận:
+This test confirms:
 
-- Writer compact không thêm xuống dòng trình bày.
-- Writer pretty có xuống dòng.
-- Hai output vẫn biểu diễn cùng một cây JSON.
-- Việc tạo writer pretty không làm thay đổi nội dung của writer compact.
+- The compact writer adds no formatting newlines.
+- The pretty writer includes newlines.
+- Both outputs represent the exact same JSON tree.
+- Creating the pretty writer did not alter the output of the compact writer.
 
-Với writer generic, nên thêm test cho collection có nhiều phần tử để xác nhận cấu trúc array và kiểu dữ liệu từng phần tử. Với writer có module ngày giờ hoặc custom serializer, cần có fixture kiểm tra chính xác wire format mà consumer mong đợi.
+For generic writers, add tests with multi-element collections to verify the array structure and element data types. For writers using date/time modules or custom serializers, include fixtures checking the exact wire format expected by consumers.
 
-## Kết luận
+## Conclusion
 
-`ObjectWriter` cho phép tạo cấu hình serialize riêng theo kiểu Java và cách trình bày mà không phải thay đổi mapper dùng chung. Hãy dùng `writerFor` cho kiểu cụ thể, `TypeReference` hoặc `JavaType` cho kiểu generic, và cấu hình pretty printing hoặc serialization feature trực tiếp trên writer.
+`ObjectWriter` lets you create dedicated serialization configurations per Java type and presentation style without modifying a shared mapper. Use `writerFor` for concrete types, `TypeReference` or `JavaType` for generic types, and configure pretty printing or serialization features directly on the writer.
 
-Vì writer bất biến và có thể tái sử dụng, ứng dụng có thể chuẩn bị sẵn các writer cho response, export hoặc collection. Kiểm tra JSON đầu ra bằng cách parse lại và so sánh cấu trúc giúp xác nhận rằng thay đổi cách trình bày không vô tình làm thay đổi dữ liệu theo hợp đồng.
-
+Because writers are immutable and reusable, applications can pre-build writers for responses, exports, or collections. Verifying output JSON by parsing it back and comparing trees confirms that formatting changes did not inadvertently alter contract data.

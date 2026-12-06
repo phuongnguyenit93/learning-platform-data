@@ -1,45 +1,45 @@
-# Liên kết project với kho Git và quản lý phiên bản nội dung
+# Linking Projects with Git Repositories and Managing Content Versions
 
-Khi vận hành Ansible trên một máy cá nhân, người quản trị có thể chạy `ansible-playbook` trực tiếp từ thư mục mã nguồn. Trong môi trường nhiều nhóm và nhiều máy, cách làm này khó kiểm soát: không rõ ai vừa chạy bản playbook nào, các role và collection có đúng phiên bản đã kiểm thử không, và liệu lần chạy production có sử dụng đúng mã đã được phê duyệt hay không.
+When operating Ansible on a personal workstation, an administrator can run `ansible-playbook` directly from a source directory. In multi-team, multi-host environments, that approach becomes hard to control: it is unclear who just ran which playbook version, whether roles and collections match tested versions, and whether a production run used approved code.
 
-**AWX** và **Red Hat Ansible Automation Controller** giải quyết một phần bài toán bằng cách đặt các thành phần vận hành vào hệ thống tập trung: **Project** kết nối kho nội dung Ansible, **Inventory** xác định máy đích, **Credential** cấp thông tin xác thực, **Execution Environment** cung cấp môi trường chạy, và **Job Template** mô tả cách khởi chạy playbook.
+**AWX** and **Red Hat Ansible Automation Controller** address part of this problem by placing operational components into a centralized system: a **Project** connects the Ansible content repository, **Inventory** defines target hosts, **Credential** provides authentication details, **Execution Environment** supplies the runtime, and **Job Template** describes how to launch a playbook.
 
-Bài học thuộc chương **AWX và Controller**, tập trung vào việc **liên kết Project với kho Git và quản lý phiên bản nội dung**. Đây là nền tảng để dùng lại playbook, role, collection, inventory, Jinja2 và Ansible Vault một cách nhất quán trên nhiều môi trường.
+This lesson belongs to the **AWX and Controller** chapter and focuses on **linking a Project to a Git repository and managing content versions**. This forms the foundation for reusing playbooks, roles, collections, inventories, Jinja2, and Ansible Vault consistently across environments.
 
-Sau bài học, bạn có thể tạo Project dùng Git, đồng bộ nội dung an toàn, chọn chiến lược branch/tag/commit, quản lý dependency của collection/role và Execution Environment, liên kết Project với Job Template, đồng thời truy vết chính xác revision đã được sử dụng khi chạy job.
+After this lesson, you can create a Git-backed Project, sync content safely, choose branch/tag/commit strategies, manage collection/role and Execution Environment dependencies, link a Project to a Job Template, and trace the exact revision used when a job ran.
 
-## 1. Project không phải là Job Template
+## 1. A Project is not a Job Template
 
-Trong AWX/Controller, **Project** biểu thị một nguồn nội dung tự động hóa Ansible. Nội dung có thể đến từ Git và được Controller lấy về thông qua bước **Project Update/SCM Sync**. Sau khi đồng bộ thành công, Controller có thể tìm các playbook trong thư mục Project để Job Template tham chiếu.
+In AWX/Controller, a **Project** represents a source of Ansible automation content. Content can come from Git and is fetched by Controller during a **Project Update / SCM Sync** step. After a successful sync, Controller can locate playbooks inside the Project directory for Job Templates to reference.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| **Project** | Kết nối và cập nhật nội dung nguồn | Git repo `platform/ansible-config` |
-| **Inventory** | Xác định host, group và biến inventory | Nhóm `web` của staging |
-| **Credential** | Cấp quyền cho Git, SSH/WinRM, Vault hoặc dịch vụ bên ngoài | SCM SSH key, Machine credential, Vault credential |
-| **Execution Environment (EE)** | Cung cấp Ansible, Python, thư viện và collection được đóng gói | Image chạy các job cấu hình Linux |
-| **Job Template** | Liên kết Project + playbook + inventory + credential và tùy chọn chạy | “Configure staging web” |
-| **Job** | Một lần thực thi cụ thể của Job Template | Job #1042, kết quả thành công/thất bại |
+| **Project** | Connect and update source content | Git repo `platform/ansible-config` |
+| **Inventory** | Define hosts, groups, and inventory variables | Staging `web` group |
+| **Credential** | Grant access for Git, SSH/WinRM, Vault, or external services | SCM SSH key, Machine credential, Vault credential |
+| **Execution Environment (EE)** | Supply packaged Ansible, Python, libraries, and collections | Image running Linux configuration jobs |
+| **Job Template** | Link Project + playbook + inventory + credential and run options | "Configure staging web" |
+| **Job** | One specific execution of a Job Template | Job #1042, success/failure result |
 
 ```mermaid
 flowchart TD
     G["Git repository"] --> P["Project: SCM Sync"]
-    P --> S["Nội dung playbook tại một revision"]
+    P --> S["Playbook content at a revision"]
     S --> T["Job Template"]
     I["Inventory"] --> T
     C["Machine/Vault credentials"] --> T
     E["Execution Environment"] --> T
-    T --> J["Job thực thi"]
-    J --> R["Task events, recap và SCM revision"]
+    T --> J["Executed Job"]
+    J --> R["Task events, recap, and SCM revision"]
 ```
 
-**Phân biệt hai sự kiện:** Project sync chỉ **lấy và chuẩn bị nội dung Ansible**; nó không tự chạy các task cấu hình trên host. Job launch mới là lúc playbook được thực thi với inventory và credential đã chọn.
+**Distinguish two events:** Project sync only **fetches and prepares Ansible content**; it does not execute configuration tasks on hosts. Launching a Job is what executes the playbook against the selected inventory and credentials.
 
-Ví dụ khi thay `roles/webapp/tasks/main.yml` trên Git, AWX chưa chắc sử dụng nội dung mới cho đến khi Project được đồng bộ. Ngược lại, Project được đồng bộ không có nghĩa host đã được cập nhật.
+For example, when modifying `roles/webapp/tasks/main.yml` in Git, AWX will not use the new content until the Project is synced. Conversely, a synced Project does not mean target hosts have been updated.
 
-## 2. Cấu trúc kho Git phục vụ AWX/Controller
+## 2. Git repository structure for AWX/Controller
 
-Một repo Ansible dễ dùng cho Controller nên chứa playbook ở vị trí rõ ràng, role nội bộ theo chuẩn Ansible, mô tả dependency và tài liệu hướng dẫn vận hành.
+An Ansible repository suited for Controller should keep playbooks in clear locations, internal roles structured to Ansible standards, dependency manifests, and operational documentation.
 
 ```text
 ansible-config/
@@ -66,19 +66,19 @@ ansible-config/
         └── hosts.yml
 ```
 
-Trong thực tế, AWX Inventory cũng có thể được tạo hoặc đồng bộ riêng qua Inventory Source. **Project Git không tự động biến mọi tệp `inventories/` trong repository thành Inventory của AWX.** Người quản trị phải chọn nguồn inventory, cấu hình import/sync nếu cần và gắn Inventory đúng vào Job Template.
+In practice, an AWX Inventory can also be created or synced separately via an Inventory Source. **A Git Project does not automatically turn every `inventories/` file in the repository into an AWX Inventory.** Administrators must select the inventory source, configure import/sync if needed, and attach the right Inventory to the Job Template.
 
-Không nên lưu mật khẩu, token hoặc khóa SSH riêng trong repo. Biến không nhạy cảm có thể ở `group_vars`/`host_vars`; bí mật nên do Vault/secret manager hoặc Credential của Controller cung cấp, theo chính sách và nhu cầu của playbook.
+Do not store passwords, tokens, or private SSH keys in the repository. Non-sensitive variables can live in `group_vars`/`host_vars`; secrets should be provided via Vault/secret managers or Controller Credentials according to policy and playbook needs.
 
-### 2.1. Playbook và role dùng chung
+### 2.1. Shared playbook and role
 
-Ví dụ một playbook cấu hình file của ứng dụng demo trên nhóm Linux `web`:
+Example playbook configuring a file for a demo app on the Linux `web` group:
 
 **`playbooks/configure-web.yml`**
 
 ```yaml
 ---
-- name: Tạo cấu hình web thống nhất
+- name: Create consistent web configuration
   hosts: web
   become: true
   gather_facts: false
@@ -100,14 +100,14 @@ web_log_level: info
 
 ```yaml
 ---
-- name: Kiểm tra cổng được khai báo hợp lệ
+- name: Verify declared port is valid
   ansible.builtin.assert:
     that:
       - web_listen_port | int >= 1
       - web_listen_port | int <= 65535
-    fail_msg: "web_listen_port phải trong khoảng 1..65535"
+    fail_msg: "web_listen_port must be in range 1..65535"
 
-- name: Bảo đảm thư mục cấu hình tồn tại
+- name: Ensure configuration directory exists
   ansible.builtin.file:
     path: "{{ web_config_dir }}"
     state: directory
@@ -115,7 +115,7 @@ web_log_level: info
     group: root
     mode: "0755"
 
-- name: Render cấu hình ứng dụng
+- name: Render application configuration
   ansible.builtin.template:
     src: web.conf.j2
     dest: "{{ web_config_dir }}/web.conf"
@@ -131,95 +131,95 @@ listen_port = {{ web_listen_port }}
 log_level = {{ web_log_level }}
 ```
 
-Role trên **chỉ tạo file cấu hình**; chưa cài hoặc bật một dịch vụ demo thật. Điều này giúp ví dụ tập trung vào cách Project quản lý mã, không ngầm giả định có service tồn tại. Khi triển khai sản phẩm thật, bổ sung package, service, handler, health check và phương án rollback phù hợp.
+This role **only creates a config file**; it does not install or start a real demo service. This keeps the example focused on how a Project manages code without implicitly assuming a service exists. In real deployments, add packages, services, handlers, health checks, and appropriate rollback steps.
 
-Trước khi đưa playbook vào AWX, có thể chạy kiểm tra cú pháp từ repository đã checkout:
+Before putting the playbook into AWX, you can run a syntax check from the checked-out repository:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure-web.yml --syntax-check
 ```
 
-Để thực sự chạy trên host, phải có inventory với group `web`, đường kết nối và quyền `become` thích hợp. Không thử trên production trước khi kiểm thử staging.
+To actually run against hosts, you need an inventory with group `web`, network connectivity, and appropriate `become` privileges. Never test on production before staging verification.
 
-## 3. Các thông tin cần chuẩn bị trước khi tạo Project
+## 3. Information to prepare before creating a Project
 
-Trước khi nhấn tạo Project trong AWX/Controller, hãy xác nhận:
+Before creating a Project in AWX/Controller, verify:
 
-1. **Kho Git:** URL đúng, có quyền truy cập từ Controller và nội dung là một repository Ansible hợp lệ.
-2. **Tổ chức (Organization):** Project được gắn vào tổ chức đã chọn và tuân theo quyền quản trị của tổ chức.
-3. **Nguồn Git:** branch/tag/commit dự định dùng, nhánh được bảo vệ và quy trình review trước khi merge.
-4. **SCM Credential:** nếu repo private, có tài khoản hoặc khóa **chỉ đọc** phù hợp; URL không nhúng password/token.
-5. **Kết nối:** Controller có DNS, route, TLS/SSH host-key trust tới Git server.
-6. **Execution Environment:** đã chọn/cung cấp image tương thích với Ansible và các module cần thiết.
-7. **Dependency bên ngoài:** collection, role, Python package và nguồn Automation Hub/Galaxy phải có phiên bản được quản lý.
-8. **Inventory/Credential đích:** tách khỏi credential chỉ để tải Git; xác định môi trường lab/staging trước khi launch job.
+1. **Git repository:** accurate URL, reachable from Controller, containing a valid Ansible repository.
+2. **Organization:** the Project belongs to the chosen organization and follows its administrative permissions.
+3. **Git ref:** intended branch/tag/commit, branch protection, and pre-merge review workflow.
+4. **SCM Credential:** if the repo is private, an account or key with **read-only** access; URL must not embed passwords/tokens.
+5. **Connectivity:** Controller has DNS, routing, and TLS/SSH host-key trust to the Git server.
+6. **Execution Environment:** a compatible image selected/provided with Ansible and required modules.
+7. **External dependencies:** collections, roles, Python packages, and Automation Hub/Galaxy sources must have managed versions.
+8. **Target Inventory/Credentials:** separated from Git-fetch credentials; identify lab/staging environments before launching jobs.
 
-Ví dụ URL Git của một repo nội bộ:
+Example internal Git repo URL:
 
 ```text
 https://git.example.invalid/platform/ansible-config.git
 ```
 
-Địa chỉ `example.invalid` là placeholder, không phải dịch vụ thực. Với SSH có thể dùng dạng `git@git.example.invalid:platform/ansible-config.git`. Phương thức xác thực SCM Credential cần khớp với loại URL và chính sách Git server.
+The `example.invalid` address is a placeholder, not a live service. For SSH, you can use `git@git.example.invalid:platform/ansible-config.git`. The SCM Credential authentication method must match the URL type and Git server policy.
 
-**Không tắt kiểm tra chứng chỉ TLS hoặc host key chỉ để sync nhanh.** Nếu Controller không tin CA nội bộ hoặc SSH host key, hãy thiết lập trust đúng cách qua cơ chế được nền tảng hỗ trợ.
+**Do not disable TLS certificate or host-key verification just to sync faster.** If Controller does not trust an internal CA or SSH host key, configure trust properly through platform-supported mechanisms.
 
-## 4. Liên kết Project với Git trong giao diện AWX/Controller
+## 4. Linking a Project with Git in the AWX/Controller UI
 
-Tên menu có thể khác nhau theo phiên bản AWX/Automation Controller và quyền người dùng. Luồng thao tác phổ biến là:
+Menu names may vary by AWX/Automation Controller version and user permissions. The typical flow is:
 
-1. Vào mục **Projects** thuộc tài nguyên tự động hóa và chọn **Add/Create**.
-2. Điền **Name** rõ nghĩa, ví dụ `platform-ansible-config`, và chọn **Organization**.
-3. Đặt **Source Control Type = Git**.
-4. Nhập **Source Control URL** của kho Git.
-5. Chọn **Source Control Credential** nếu repo yêu cầu xác thực.
-6. Nhập **Source Control Branch/Tag/Commit**, ví dụ `main` cho dự án thử hoặc một Git revision đã chốt.
-7. Chọn chính sách cập nhật như **Update Revision on Launch**, **Clean**, **Delete on Update**, **Update Cache Timeout** nếu hệ thống/phiên bản hỗ trợ và đúng nhu cầu.
-8. Lưu Project, thực hiện **Sync** rồi kiểm tra trạng thái cập nhật.
+1. Open **Projects** under automation resources and choose **Add/Create**.
+2. Enter a clear **Name**, e.g., `platform-ansible-config`, and select an **Organization**.
+3. Set **Source Control Type = Git**.
+4. Enter the **Source Control URL** of the Git repo.
+5. Select a **Source Control Credential** if the repo requires authentication.
+6. Enter the **Source Control Branch/Tag/Commit**, such as `main` for a test project or a pinned Git revision.
+7. Choose update policies such as **Update Revision on Launch**, **Clean**, **Delete on Update**, **Update Cache Timeout** if supported by the version and needed.
+8. Save the Project, run **Sync**, and verify the update status.
 
 ```mermaid
 flowchart TD
-    A["Tạo Project"] --> B["Git URL + credential + ref"]
+    A["Create Project"] --> B["Git URL + credential + ref"]
     B --> C["Save"]
     C --> D["SCM Update/Sync"]
     D --> E{"Sync successful?"}
-    E -- "Không" --> F["Kiểm tra log, quyền và kết nối"]
+    E -- "No" --> F["Check logs, permissions, and connectivity"]
     F --> B
-    E -- "Có" --> G["Ghi nhận SCM revision"]
-    G --> H["Dùng Project trong Job Template"]
+    E -- "Yes" --> G["Record SCM revision"]
+    G --> H["Use Project in Job Template"]
 ```
 
-Sau Sync, nên kiểm tra Project Update có trạng thái thành công, danh sách playbook mà Controller nhận diện và **SCM revision thực tế**. Đừng coi việc điền `SCM Branch: main` là bằng chứng rằng Controller đã tải commit mới nhất.
+After syncing, verify that the Project Update succeeded, check the playbook list detected by Controller, and inspect the **actual SCM revision**. Do not treat entering `SCM Branch: main` as proof that Controller pulled the latest commit.
 
-### 4.1. Tác dụng của các tùy chọn sync
+### 4.1. Effects of sync options
 
-| Tùy chọn thường gặp | Ý nghĩa vận hành | Điểm cần lưu ý |
+| Common option | Operational meaning | Things to watch out for |
 | --- | --- | --- |
-| **SCM Branch/Tag/Commit** | Chọn ref Git để lấy nội dung | Branch có thể di chuyển; tag cũng có thể bị đổi nếu không bảo vệ |
-| **Update Revision on Launch** | Yêu cầu kiểm tra/cập nhật revision khi có job launch | Phụ thuộc tùy chọn cache và cơ chế scheduling phiên bản |
-| **Update Cache Timeout** | Hạn chế cập nhật SCM quá thường xuyên | Job có thể dùng revision đã sync gần nhất trong thời hạn cache |
-| **Clean** | Dọn thay đổi/file cục bộ của workspace SCM theo cơ chế của Controller | Không dùng workspace Project như nơi lưu dữ liệu làm việc |
-| **Delete on Update** | Tạo lại workspace SCM trong bước cập nhật theo chính sách | Có thể tăng thời gian tải và ảnh hưởng file sinh ngoài Git |
-| **Track Submodules** | Lấy submodule khi repo có phụ thuộc Git dạng submodule | Submodule private cần credential và quyền riêng |
-| **Allow Branch Override** | Cho phép một số job/template chọn ref khác ref mặc định | Có rủi ro chạy nhánh chưa kiểm duyệt nếu quyền quá rộng |
+| **SCM Branch/Tag/Commit** | Selects Git ref to fetch content | Branches move; tags can also be moved if unprotected |
+| **Update Revision on Launch** | Requests checking/updating revision on job launch | Depends on cache options and version scheduling mechanics |
+| **Update Cache Timeout** | Throttles overly frequent SCM updates | Jobs may use the most recently synced revision within the cache window |
+| **Clean** | Discards local workspace changes/files per Controller rules | Never use the Project workspace as a working data store |
+| **Delete on Update** | Recreates SCM workspace during update per policy | Increases clone time and removes files generated outside Git |
+| **Track Submodules** | Pulls submodules when repo uses Git submodule dependencies | Private submodules require separate credentials and permissions |
+| **Allow Branch Override** | Allows certain jobs/templates to pick a ref other than default | Risk of running unreviewed branches if permissions are too broad |
 
-Tên và sự hiện diện của các tùy chọn thay đổi theo phiên bản sản phẩm. Hãy kiểm tra thông tin hướng dẫn trong chính Controller đang dùng, nhất là các tùy chọn tác động đến revision được chọn trước job.
+Option names and availability vary by product version. Consult the docs for your specific Controller, especially options affecting which revision is picked before a job runs.
 
-**Quan trọng:** “Update Revision on Launch” không phải lời hứa rằng mọi lần chạy đều lấy cùng một commit. Ngược lại, nếu ref là branch và có commit mới, các lần chạy cách nhau có thể sử dụng mã khác. Cần ghi nhận **revision đã dùng cho từng job** và áp dụng chiến lược pin phù hợp.
+**Important:** "Update Revision on Launch" is not a promise that every run uses the exact same commit. On the contrary, if the ref is a branch with new commits, consecutive runs may use different code. Always record **the revision used per job** and apply a suitable pinning strategy.
 
-## 5. Branch, tag và commit SHA: chọn gì cho từng môi trường?
+## 5. Branch, tag, and commit SHA: what to pick per environment?
 
-Một Project có thể được đặt theo **nhánh di chuyển**, **tag phát hành** hoặc **commit cụ thể**. Mỗi cách đánh đổi giữa cập nhật thuận tiện và khả năng tái lập chính xác.
+A Project can point to a **moving branch**, a **release tag**, or a **specific commit**. Each trades convenience for exact reproducibility.
 
-| Git ref | Đặc điểm | Mức ổn định | Nhu cầu kiểm soát |
+| Git ref | Characteristics | Stability | Control requirements |
 | --- | --- | --- | --- |
-| `main` hoặc `develop` | Nhánh trỏ tới commit mới sau mỗi merge | Có thể thay đổi | Review/CI, quan sát revision sau sync |
-| `release/1.4` | Nhánh phát hành cho bản ổn định | Vẫn có thể thay đổi | Quy trình cherry-pick và phân quyền |
-| `v1.4.2` | Tag chỉ một mốc phát hành theo quy ước | Ổn định nếu được bảo vệ | Cấm/kiểm soát di chuyển tag |
-| Full commit SHA | Chọn snapshot mã cụ thể | Rất rõ về mặt mã nguồn | Lưu và đối chiếu commit, giữ object còn truy cập được |
+| `main` or `develop` | Branch pointing to latest commit after merges | Mutable | Review/CI, check revision after sync |
+| `release/1.4` | Release branch for a stable line | Still mutable | Cherry-pick process and branch permissions |
+| `v1.4.2` | Tag marking a release milestone by convention | Stable if protected | Prevent/control force-moving tags |
+| Full commit SHA | Selects a specific code snapshot | Very explicit at source level | Store and cross-check commit, ensure object remains reachable |
 
-Ví dụ:
+Example:
 
 ```text
 develop ------------ A -- B -- C
@@ -229,81 +229,81 @@ tag v1.4.2 -------------------- R2
 commit 4f9b... ---------------- R2
 ```
 
-**Gợi ý sử dụng:**
+**Usage recommendations:**
 
-- **Development:** một branch được review giúp thử thay đổi liên tục.
-- **Staging:** release branch hoặc commit đã qua CI giúp xác nhận ứng viên phát hành.
-- **Production:** commit SHA hoặc tag bất biến đã được phê duyệt giúp tái lập và rollback có căn cứ.
+- **Development:** a reviewed branch supports continuous change testing.
+- **Staging:** a release branch or CI-validated commit verifies release candidates.
+- **Production:** an approved immutable tag or commit SHA provides reproducibility and traceable rollback.
 
-Đây là nguyên tắc quản trị, không phải bắt buộc mọi Controller đều phải có ba Project khác nhau. Có thể dùng một repo với nhiều Project hoặc Job Template, nhưng cần quản lý **ref + quyền override + môi trường** rõ ràng.
+This is a governance principle, not a rule requiring three separate Projects on every Controller. You can share one repo across multiple Projects or Job Templates, provided you clearly manage **ref + override permissions + environment**.
 
-### 5.1. Pin revision không giống pin toàn bộ dependency
+### 5.1. Pinning a revision is not pinning all dependencies
 
-Ngay cả khi pin Project ở một commit, lần chạy vẫn có thể khác nếu:
+Even when a Project is pinned to one commit, runs can still differ if:
 
-- `collections/requirements.yml` dùng khoảng version rộng hoặc nguồn phụ thuộc thay đổi.
-- Role bên ngoài Git dùng một branch thay vì commit bất biến.
-- Execution Environment trỏ tới image tag có thể thay đổi.
-- Dịch vụ cloud, package repository hoặc inventory động thay đổi.
-- Biến `-e`, Vault secret hoặc dữ liệu qua API thay đổi theo thời gian.
+- `collections/requirements.yml` uses broad version ranges or dependency sources change.
+- External Git roles point to a branch instead of an immutable commit.
+- The Execution Environment points to a mutable image tag.
+- Cloud services, package repositories, or dynamic inventories change.
+- `-e` variables, Vault secrets, or API-fetched data change over time.
 
-Vì vậy, **Git revision là điều kiện cần nhưng chưa đủ** để tái lập chính xác kết quả tự động hóa.
+Hence, **a Git revision is necessary but insufficient** to reproduce automation outcomes exactly.
 
-## 6. Nguồn Git phải có quy trình thay đổi
+## 6. Git sources must have a change control process
 
-Để Project lấy mã có thể tin cậy, repository nên có:
+To ensure a Project pulls trustworthy code, the repository should enforce:
 
-- Branch protection, review và CI trước khi merge vào nhánh được dùng cho triển khai.
-- Chính sách quản lý tag/release và không tự ý di chuyển tag phát hành.
-- Kiểm tra syntax, lint, test, mã độc/secret và dependency phù hợp.
-- Commit message, PR/change request và changelog để diễn giải thay đổi.
-- Giới hạn quyền: developer có thể sửa qua PR nhưng không tự động có quyền chạy production.
+- Branch protection, reviews, and CI checks before merging into deployment branches.
+- Tag/release management policies preventing arbitrary movement of release tags.
+- Syntax checks, linting, tests, secret/malware scanning, and dependency checks.
+- Commit messages, PRs/change requests, and changelogs explaining changes.
+- Separation of privileges: developers can propose changes via PR without automatically holding permission to run production.
 
-Ví dụ một luồng thay đổi:
+Example change flow:
 
 ```mermaid
 flowchart LR
-    A["Commit trên nhánh tính năng"] --> B["Pull request"]
+    A["Commit on feature branch"] --> B["Pull request"]
     B --> C["Review + CI"]
     C --> D["Merge / release tag"]
     D --> E["AWX Project Sync"]
-    E --> F["Job Template staging"]
+    E --> F["Staging Job Template"]
     F --> G["Health/approval"]
-    G --> H["Job production với ref đã duyệt"]
+    G --> H["Production Job with approved ref"]
 ```
 
-Việc một tài khoản có quyền **cập nhật Git** không có nghĩa tài khoản đó phải có quyền **sửa Job Template, gắn Machine Credential hoặc launch production**. Tách quyền hạn giúp tránh việc sửa playbook rồi tự dùng credential cấp cao để thực thi không qua xét duyệt.
+Having permission to **update Git** does not mean an account should have permission to **edit Job Templates, attach Machine Credentials, or launch production**. Separating privileges prevents someone from altering a playbook and immediately executing it with elevated credentials without review.
 
-## 7. Phân biệt Git SCM Credential và Credential chạy trên host
+## 7. Distinguishing Git SCM Credentials from Host Execution Credentials
 
-Hai loại xác thực thường bị nhầm:
+Two authentication types are frequently confused:
 
-| Credential | Dùng ở giai đoạn | Quyền tối thiểu |
+| Credential | Used at stage | Least privilege |
 | --- | --- | --- |
-| **Source Control Credential** | Project sync lấy Git repository | Đọc repo và các submodule cần thiết |
-| **Machine Credential** | Job kết nối SSH/WinRM tới host đích | Chỉ phạm vi máy, tài khoản và quyền cần thiết |
-| **Vault Credential** | Job giải mã Ansible Vault khi cần | Chỉ bí mật phù hợp môi trường |
-| **Galaxy/Automation Hub Credential** | Tải dependency collection từ kho private | Chỉ đọc gói được cho phép |
-| **Cloud/API Credential** | Inventory sync hoặc module dùng cloud API | Chỉ quyền đọc/tác động cần thiết |
+| **Source Control Credential** | Project sync fetching Git repository | Read access to repo and needed submodules |
+| **Machine Credential** | Job connecting via SSH/WinRM to target hosts | Scoped only to required hosts, accounts, and privileges |
+| **Vault Credential** | Job decrypting Ansible Vault when needed | Scoped only to environment-appropriate secrets |
+| **Galaxy/Automation Hub Credential** | Downloading collection dependencies from private registries | Read-only for permitted packages |
+| **Cloud/API Credential** | Inventory sync or modules calling cloud APIs | Read/modify access strictly as required |
 
-Ví dụ một repo private dùng Git SSH:
+Example private repo over Git SSH:
 
 ```text
 Project SCM URL: git@git.example.invalid:platform/ansible-config.git
-Project SCM Credential: credential Git chỉ đọc
-Job Machine Credential: credential SSH tới VM staging
-Job Vault Credential: credential dùng cho secret staging
+Project SCM Credential: read-only Git credential
+Job Machine Credential: SSH credential to staging VMs
+Job Vault Credential: credential for staging secrets
 ```
 
-Không dùng khóa SSH quản trị production làm khóa tải Git. Khi credential được lưu trong Controller, cần dùng chức năng Credential của nền tảng, RBAC và secret encryption/manager phù hợp; không chép private key vào git hay extra vars.
+Never use a production administrative SSH key as the Git fetch key. When storing credentials in Controller, rely on platform Credential objects, RBAC, and secret encryption/managers; never copy private keys into Git or extra vars.
 
-Một số bản phát hành hỗ trợ liên kết secret manager bên ngoài. Cách cấp và xoay vòng credential phụ thuộc phiên bản và chính sách tổ chức; điều cốt lõi là **không đặt secret trong URL hoặc file yêu cầu dependency**.
+Some releases support external secret manager integrations. Provisioning and rotating credentials depend on version and organizational policy; the rule of thumb is **never put secrets in URLs or dependency requirement files**.
 
-## 8. Collection và role phụ thuộc vào Project được quản lý thế nào?
+## 8. How are Project collection and role dependencies managed?
 
-Khi playbook dùng module của collection bên ngoài, file Git chính là nơi khai báo **phiên bản yêu cầu**. Một số bản AWX/Automation Controller hỗ trợ tải role và collection theo file requirements được bố trí đúng trong Project, nếu chức năng tự tải dependency đã được bật và môi trường có thể truy cập nguồn gói.
+When playbooks use modules from external collections, Git files are where **required versions** are declared. Some AWX/Automation Controller versions support downloading roles and collections via properly placed requirements files in the Project, if auto-dependency download is enabled and the runtime can reach the package source.
 
-Hai đường dẫn quen thuộc:
+Two standard paths:
 
 ```text
 ansible-config/
@@ -313,7 +313,7 @@ ansible-config/
     └── requirements.yml
 ```
 
-### 8.1. Khóa phiên bản collection
+### 8.1. Pinning collection versions
 
 **`collections/requirements.yml`**
 
@@ -324,18 +324,18 @@ collections:
     version: "==1.3.0"
 ```
 
-Ví dụ giả định tổ chức đã phát hành collection nội bộ `acme.platform` phiên bản `1.3.0` và đặt nó trong Automation Hub có quyền đọc. Trong môi trường thật, tên và phiên bản phải được thay bằng gói tồn tại và đã được kiểm thử.
+This example assumes the organization published internal collection `acme.platform` version `1.3.0` to a readable Automation Hub. In real environments, replace names and versions with existing, tested packages.
 
-Dùng khoảng version như `>=1.3.0,<2.0.0` cho phép trình cài chọn bản mới hơn tại lần sync sau. Với một pipeline cần tái lập, **chốt phiên bản chính xác** là lựa chọn an toàn hơn, và giữ artifact bất biến ở kho nội bộ.
+Using a version range like `>=1.3.0,<2.0.0` lets the installer pick newer versions on subsequent syncs. For reproducible pipelines, **pinning an exact version** and keeping immutable artifacts in an internal repository is safer.
 
-Cần lưu ý:
+Key considerations:
 
-- Controller phải được cấu hình nguồn Galaxy/Automation Hub thích hợp và credential đọc gói nếu private.
-- Chức năng tải collection theo `requirements.yml` có thể phụ thuộc cài đặt của Controller và phiên bản.
-- Một Project sync báo thành công không tự bảo đảm mọi library Python hoặc executable hệ điều hành mà plugin cần đã có.
-- Nếu một collection có dependency khác, phải xác nhận resolver và nguồn kho có đủ phiên bản được phép.
+- Controller must be configured with the right Galaxy/Automation Hub source and a read credential if private.
+- Auto-downloading collections via `requirements.yml` depends on Controller settings and version.
+- A successful Project sync does not guarantee all Python libraries or OS executables required by plugins are installed.
+- If a collection has transitive dependencies, ensure the resolver and repository have all permitted versions.
 
-### 8.2. Khóa role bên ngoài collection
+### 8.2. Pinning roles outside collections
 
 **`roles/requirements.yml`**
 
@@ -348,56 +348,56 @@ roles:
     version: v2.4.0
 ```
 
-URL là minh họa. `v2.4.0` là tag của repository role và có thể bị di chuyển nếu kho không bảo vệ tag. Với yêu cầu bất biến nghiêm ngặt, nên dùng commit SHA hoặc artifact version đã được xác minh. Role nằm trong collection như `acme.platform.os_baseline` được quản lý qua **version collection**, không cần khai thêm cùng role đó trong `roles/requirements.yml`.
+The URL is illustrative. `v2.4.0` is a role repository tag and can be moved if the repository lacks tag protection. For strict immutability, use a commit SHA or verified artifact version. Roles packaged inside a collection like `acme.platform.os_baseline` are managed via the **collection version**, without needing duplicate entries in `roles/requirements.yml`.
 
-**SCM Credential của Project không nhất thiết dùng được để lấy mọi Git role hoặc submodule private khác.** Hãy kiểm tra cách hệ thống cấp quyền cho các dependency riêng, tránh nhúng token trong `src`.
+**A Project's SCM Credential cannot necessarily pull every external Git role or private submodule.** Verify how the system supplies credentials for separate dependencies and avoid embedding tokens in `src`.
 
-### 8.3. Tải dependency có tương đương chạy playbook không?
+### 8.3. Does fetching dependencies equal running the playbook?
 
-Không. Việc Project sync và tải collection/role chỉ **chuẩn bị mã và plugin**. Execution Environment phải có runtime phù hợp; Job Template vẫn cần inventory, machine credential, playbook và quyền launch.
+No. Project sync and fetching collections/roles only **prepare code and plugins**. The Execution Environment must have a compatible runtime; the Job Template still needs an inventory, machine credential, playbook, and launch permissions.
 
-Khi một dependency không có trên runner hoặc không nằm trong collection path mà job sử dụng, task có thể báo **couldn't resolve module/action** hoặc không tìm thấy role mặc dù Project sync đã hoàn thành. Kiểm tra cả **đường cài dependency, image EE và phiên bản Ansible Core**.
+When a dependency is missing on the runner or outside the job's collection path, tasks can fail with **couldn't resolve module/action** or missing role errors even though Project sync completed. Check the **dependency installation path, EE image, and Ansible Core version**.
 
-## 9. Execution Environment và khả năng tái lập phiên bản
+## 9. Execution Environment and version reproducibility
 
-Trong AWX/Controller hiện đại, job thường chạy bên trong một **Execution Environment (EE)** — container image chứa môi trường Python/Ansible và có thể gồm collections, SDK, hệ thống thư viện và các công cụ cần thiết.
+In modern AWX/Controller, jobs usually run inside an **Execution Environment (EE)** — a container image containing a Python/Ansible runtime along with collections, SDKs, system libraries, and necessary tools.
 
-Giả sử Project `ansible-config` được chốt tại commit `abc123...`. Hai job vẫn có thể hoạt động khác nhau khi EE khác:
+Suppose Project `ansible-config` is pinned to commit `abc123...`. Two jobs can still behave differently when EEs differ:
 
-| Job | Project revision | EE image | Khả năng khác biệt |
+| Job | Project revision | EE image | Potential difference |
 | --- | --- | --- | --- |
-| A | Cùng commit X | Image chứa Ansible Core phiên bản A | Parser, plugin, dependency có thể khác |
-| B | Cùng commit X | Image chứa Ansible Core phiên bản B | Hành vi module hoặc thư viện có thể thay đổi |
+| A | Same commit X | Image with Ansible Core version A | Parsers, plugins, dependencies may differ |
+| B | Same commit X | Image with Ansible Core version B | Module behavior or libraries may change |
 
-Các biến như `ansible-core`, Python, `pywinrm`, cloud SDK và collection version cần được kiểm soát trong môi trường chạy thực tế.
+Variables like `ansible-core`, Python, `pywinrm`, cloud SDKs, and collection versions must be controlled in the actual runtime.
 
-Một khuyến nghị là **xây dựng EE được kiểm thử, phát hành với tag/digest rõ ràng, và chốt EE trong Job Template**. Khi yêu cầu tái lập cao, lưu **image digest** thay vì chỉ tag có thể trỏ sang nội dung khác.
+A best practice is to **build a tested EE, publish it with clear tags/digests, and pin the EE in the Job Template**. When high reproducibility is required, record the **image digest** rather than a tag alone that might later be overwritten.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Project Git revision:** định danh nội dung playbook, role và các file requirements tại thời điểm sync.
-- **Execution Environment version/digest:** định danh runtime và dependency đóng trong image.
-- **Dependency được tải lúc Project Update:** các collection/role có thể nằm ở vị trí do Controller quản lý tùy cấu hình, không nhất thiết thuộc image EE.
-- **Inventory và Credential:** xác định máy, biến và quyền nhưng không nằm hoàn toàn trong Git revision.
+- **Project Git revision:** identifies playbooks, roles, and requirements files at sync time.
+- **Execution Environment version/digest:** identifies the runtime and dependencies baked into the image.
+- **Dependencies downloaded at Project Update:** collections/roles may reside in Controller-managed locations depending on config, not necessarily inside the EE image.
+- **Inventory and Credentials:** define hosts, variables, and access, which do not live entirely inside the Git revision.
 
-**Bản requirements chỉ khai báo phiên bản yêu cầu.** Muốn xác định phiên bản thật của job, hãy xem job metadata và môi trường runtime tương ứng; đừng lấy kết quả `ansible-galaxy collection list` ở laptop làm bằng chứng cho job chạy trong Controller.
+**Requirements files only declare requested versions.** To confirm the real versions used by a job, inspect job metadata and the corresponding runtime; never use `ansible-galaxy collection list` from a laptop as proof for a Controller job.
 
-## 10. Tạo Job Template sử dụng Project Git
+## 10. Creating a Job Template using a Git Project
 
-Khi Project đã sync thành công và playbook xuất hiện, bạn có thể tạo Job Template, theo luồng phổ biến:
+Once the Project syncs successfully and playbooks appear, you can create a Job Template using a common sequence:
 
-1. Vào **Templates** và chọn tạo **Job Template**.
-2. Đặt tên rõ phạm vi, ví dụ `configure-web-staging`.
-3. Chọn **Job Type** phù hợp, thường là **Run** khi muốn áp dụng thay đổi hoặc **Check** nếu muốn mô phỏng trong phạm vi module hỗ trợ.
-4. Chọn **Project** vừa đồng bộ từ Git.
-5. Chọn **Playbook** từ danh sách nội dung của Project, ví dụ `playbooks/configure-web.yml`.
-6. Chọn **Inventory** chứa nhóm `web` và máy staging.
-7. Chọn **Execution Environment** đã được duyệt.
-8. Gắn **Machine Credential** và **Vault Credential** nếu playbook cần.
-9. Chỉ định **Limit**, **Job Tags**, timeout hoặc các tùy chọn launch khác nếu thật sự cần.
-10. Lưu và kiểm tra cấu hình, sau đó launch trên phạm vi thử nghiệm được phép.
+1. Open **Templates** and create a **Job Template**.
+2. Give it a scope-clear name, such as `configure-web-staging`.
+3. Select the appropriate **Job Type**, typically **Run** to apply changes or **Check** to simulate changes within module capabilities.
+4. Select the **Project** synced from Git.
+5. Select the **Playbook** from the Project's detected content list, e.g., `playbooks/configure-web.yml`.
+6. Select the **Inventory** containing the `web` group and staging hosts.
+7. Select an approved **Execution Environment**.
+8. Attach the **Machine Credential** and **Vault Credential** if needed by the playbook.
+9. Specify **Limit**, **Job Tags**, timeout, or other launch options only when truly required.
+10. Save and review the config, then launch against an authorized test scope.
 
-Ví dụ mục tiêu Job Template:
+Target Job Template example:
 
 ```text
 Name:          configure-web-staging
@@ -405,73 +405,73 @@ Project:       platform-ansible-config
 Playbook:      playbooks/configure-web.yml
 Inventory:     staging-linux
 Credential:    staging-ssh
-Vault:         staging-vault (nếu playbook dùng)
+Vault:         staging-vault (if used by playbook)
 EE:            ansible-ee-approved
 Limit:         staging-web-canary
-Job Type:      Check / Run theo giai đoạn
+Job Type:      Check / Run in stages
 ```
 
-**Job Type = Check** không bảo đảm tuyệt đối không có tác động: một số module không hỗ trợ đầy đủ check mode, tác vụ bị cấu hình `check_mode: false` hoặc hành vi plugin đặc biệt có thể khác mong đợi. Hãy kiểm tra playbook và dùng staging trước khi chạy trên production.
+**Job Type = Check** does not guarantee zero side effects: some modules lack full check-mode support, tasks marked `check_mode: false`, or special plugin behavior may act unexpectedly. Inspect playbooks and validate on staging before touching production.
 
-### 10.1. Project URL không phải Inventory
+### 10.1. A Project URL is not an Inventory
 
-Một sai lầm phổ biến là tạo Project từ Git có tệp `inventories/staging/hosts.yml` rồi cho rằng Job Template đã có Inventory tương ứng. Controller cần **một đối tượng Inventory** được cấu hình hoặc đồng bộ độc lập. Cùng một Project có thể dùng cho nhiều Inventory khi playbook được thiết kế dùng chung và chỉ dữ liệu môi trường khác nhau.
+A common mistake is creating a Git Project containing `inventories/staging/hosts.yml` and assuming the Job Template now has that Inventory. Controller requires **an Inventory object** configured or synced independently. One Project can serve multiple Inventories when playbooks are reusable and only environment data varies.
 
-### 10.2. Thận trọng với “Prompt on Launch” và branch override
+### 10.2. Caution with "Prompt on Launch" and branch overrides
 
-Khi Job Template cho phép người launch tùy ý nhập **SCM branch, extra vars, inventory hoặc credential**, người đó có thể thay đổi đáng kể nội dung và phạm vi job. Chỉ bật những prompt mà quy trình cần.
+When a Job Template lets launchers freely supply **SCM branch, extra vars, inventory, or credentials**, they can drastically alter job content and scope. Enable only prompts required by the process.
 
-Đặc biệt, **Allow Branch Override** ở Project kết hợp với tùy chọn override/SCM Branch của Job Template (nếu phiên bản hỗ trợ) có thể cho phép chạy code trên nhánh chưa review. Không dùng tính năng này với credential production có quyền cao nếu thiếu RBAC và phê duyệt phù hợp.
+Specifically, **Allow Branch Override** on a Project combined with Job Template branch override options (where supported by version) can allow running unreviewed branch code. Do not enable this with privileged production credentials without strict RBAC and approvals.
 
-## 11. Đồng bộ Project và điều kiện “mã mới nhất”
+## 11. Project sync and the condition of "latest code"
 
-Các khái niệm cần phân biệt:
+Key concepts to distinguish:
 
-- **Remote branch HEAD:** commit mới nhất của branch tại Git server ở một thời điểm.
-- **Project SCM revision:** commit mà Project đã đồng bộ thành công và đang tham chiếu.
-- **Job SCM revision:** commit thực tế được sử dụng hoặc ghi nhận cho lần chạy cụ thể.
-- **Job Template:** cấu hình gọi playbook; bản thân nó không thay thế lịch sử revision của từng Job.
+- **Remote branch HEAD:** the latest commit on a branch at the Git server at a given moment.
+- **Project SCM revision:** the commit the Project last successfully synced and currently references.
+- **Job SCM revision:** the actual commit used or recorded for a specific run.
+- **Job Template:** the config invoking a playbook; it does not replace per-Job revision history.
 
-Giả sử:
+Suppose:
 
 ```text
 10:00: Git main -> commit A
-10:05: Project sync thành công -> revision A
+10:05: Project sync succeeds -> revision A
 10:10: Git main -> commit B
-10:12: Job chạy nhưng Project không sync -> có thể vẫn dùng A
-10:20: Project sync thành công -> revision B
-10:25: Job tiếp theo -> có thể dùng B
+10:12: Job runs without Project sync -> may still use A
+10:20: Project sync succeeds -> revision B
+10:25: Next job -> may use B
 ```
 
-Ví dụ này thể hiện rủi ro khi nhánh Git di chuyển và Controller dùng bản đã sync. Cụ thể job có cập nhật trước launch hay không phụ thuộc **Project settings, cache timeout, cách job yêu cầu ref và trạng thái sync**. Vì vậy, khi yêu cầu tái lập hoặc audit, phải đọc **revision của job**, không chỉ nhìn branch tên `main`.
+This illustrates the risk of moving Git branches when Controller uses cached sync state. Whether a job updates before launch depends on **Project settings, cache timeout, how the job requests a ref, and sync status**. Thus, for reproducibility or auditing, read **the job's revision**, not just the branch name `main`.
 
-### 11.1. Khi bật Update Revision on Launch
+### 11.1. When Update Revision on Launch is enabled
 
-Tùy chọn này giúp job request kiểm tra/cập nhật SCM trước khi chạy theo quy tắc Controller. Tuy nhiên, **Update Cache Timeout** có thể cho phép tái sử dụng kết quả sync gần đây; không mặc định mỗi launch luôn là một `git fetch` mới nhất.
+This option tells the job request to check/update SCM before running per Controller rules. However, **Update Cache Timeout** can allow reusing a recent sync; do not assume every launch runs a fresh `git fetch`.
 
-Nếu cập nhật Git thất bại, không nên âm thầm coi job đã dùng nội dung mới. Hãy kiểm tra Project Update, error log, revision và chính sách điều phối của Controller, vì hành vi fail/sử dụng bản cũ có thể phụ thuộc luồng và phiên bản. Với môi trường cần kiểm soát, quy trình nên chặn triển khai khi không xác nhận được ref đã duyệt.
+If a Git update fails, never silently assume the job used new content. Inspect the Project Update, error logs, revision, and Controller orchestration policy, as fail vs. fallback-to-old-cache behavior can vary by flow and version. For controlled environments, pipelines should block deployment when the approved ref cannot be verified.
 
-### 11.2. Không chỉnh file trực tiếp trong workspace Project
+### 11.2. Never edit files directly inside the Project workspace
 
-Workspace được Controller quản lý có thể bị reset khi clean, delete/update hoặc mỗi lần sync. Nếu sửa file playbook trực tiếp trong workspace để “chữa cháy”, thay đổi có thể biến mất, không có commit để review và không truy vết được bản đã chạy.
+Workspaces managed by Controller can be reset by clean, delete/update, or sync operations. Editing playbook files directly inside the workspace as a "quick fix" risks losing changes, leaves no commit for review, and breaks revision traceability.
 
-Hãy sửa nội dung trong Git qua PR hoặc quy trình hotfix được phê duyệt, gắn release/commit và yêu cầu Project sync lại theo đúng ref.
+Always update content in Git via PR or an approved hotfix workflow, tag/commit it, and trigger a Project sync to the exact ref.
 
-## 12. Kiểm tra Project và revision qua API
+## 12. Inspecting Projects and revisions via API
 
-Bên cạnh giao diện, nhiều phiên bản AWX/Controller cung cấp REST API dưới đường dẫn `/api/v2/`. API hỗ trợ đọc metadata để đối chiếu phiên bản đang dùng; path và schema cụ thể cần kiểm tra trên Controller được triển khai.
+Alongside the UI, many AWX/Controller versions provide a REST API under `/api/v2/`. The API helps inspect metadata to verify running versions; verify exact paths and schemas on your deployed Controller.
 
-Ví dụ *chỉ đọc* metadata Project ID `42` bằng `curl` và `jq` trên máy quản trị có quyền:
+*Read-only* example inspecting Project ID `42` with `curl` and `jq` from an authorized admin host:
 
 ```bash
-# AWX_BASE_URL và AWX_TOKEN được cấp từ môi trường an toàn.
+# AWX_BASE_URL and AWX_TOKEN are supplied from a secure environment.
 curl -fsS \
   -H "Authorization: Bearer $AWX_TOKEN" \
   "$AWX_BASE_URL/api/v2/projects/42/" \
   | jq '{id, name, scm_type, scm_branch, scm_revision, status}'
 ```
 
-Đầu ra logic minh họa:
+Illustrative logical output:
 
 ```json
 {
@@ -484,9 +484,9 @@ curl -fsS \
 }
 ```
 
-Số ID và commit chỉ là ví dụ. Không lưu token trong lịch sử shell, URL query hoặc log CI; dùng credential store phù hợp.
+IDs and commit hashes are illustrative only. Never store tokens in shell history, URL query strings, or CI logs; use an appropriate credential store.
 
-Để xem job cụ thể, tùy phiên bản có endpoint:
+To inspect a specific job, depending on version there is an endpoint:
 
 ```bash
 curl -fsS \
@@ -495,14 +495,14 @@ curl -fsS \
   | jq '{id, status, project, inventory, job_template, scm_revision}'
 ```
 
-Đối chiếu thông tin này với run ID, playbook, EE, inventory, credential (chỉ tên/ID được phép hiển thị) và các task events của Job. **Không lấy field mẫu làm hợp đồng API bất biến**: phiên bản có thể thay đổi field hoặc quyền hiển thị.
+Cross-check this data with the run ID, playbook, EE, inventory, credentials (only allowed names/IDs), and Job task events. **Do not treat sample fields as an immutable API contract**: versions may alter fields or visibility permissions.
 
-### 12.1. Kích hoạt Project Update qua API
+### 12.1. Triggering a Project Update via API
 
-Khi có yêu cầu tự động hóa việc đồng bộ, REST API thường cung cấp action cho Project Update, ví dụ:
+When sync automation is needed, the REST API typically exposes a Project Update action, for example:
 
 ```bash
-# Thao tác này yêu cầu quyền cập nhật Project, chỉ chạy khi được phép.
+# This operation requires Project update permission; run only when authorized.
 curl -fsS -X POST \
   -H "Authorization: Bearer $AWX_TOKEN" \
   -H "Content-Type: application/json" \
@@ -510,13 +510,13 @@ curl -fsS -X POST \
   "$AWX_BASE_URL/api/v2/projects/42/update/"
 ```
 
-Lệnh POST **có tác động**: yêu cầu Controller khởi chạy một Project Update. Kết quả nhận được không đồng nghĩa sync đã hoàn tất; cần theo dõi trạng thái Project Update/job liên quan và xác nhận revision thành công trước khi triển khai.
+A POST **has side effects**: it instructs Controller to start a Project Update. The immediate response does not mean the sync finished; poll the related Project Update/job status and confirm the target revision succeeded before deploying.
 
-Không chạy API cập nhật trên production chỉ để thử lệnh. Dùng Project lab hoặc staging và quyền giới hạn.
+Never run update API calls against production merely to test syntax. Use lab or staging Projects and limited permissions.
 
-## 13. Ghi bằng chứng lần chạy để truy vết mã nguồn
+## 13. Recording run evidence for source traceability
 
-Một bản ghi triển khai hữu ích nên nối được:
+A useful deployment record should connect:
 
 ```text
 Git repository + commit SHA
@@ -530,156 +530,156 @@ Job Template + Job ID
       +--> Inventory / limit / host scope
       +--> Execution Environment image digest
       +--> Collection/role versions
-      +--> Credentials (metadata, không có secret)
+      +--> Credentials (metadata, no secrets)
       |
       v
 Task events / recap / health check
 ```
 
-Những thông tin quan trọng:
+Essential metadata:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| Repo URL và **SCM revision** | Biết chính xác nội dung playbook/role được dùng |
-| Project Update status, thời gian | Chứng minh revision đã được sync và nhận diện lỗi |
-| Job Template/Job ID | Liên kết lần thực thi với cấu hình launch |
-| Inventory và `limit` | Xác định host chịu ảnh hưởng |
-| EE image identifier/digest | Biết runtime và dependency của job |
-| Collections/roles đã cài | Truy vết module và plugin bên ngoài |
-| Job result, changed/failed/skipped | Xác định tác vụ và host có thay đổi |
-| Health/readiness result | Xác nhận ứng dụng/host sẵn sàng ngoài kết quả playbook |
-| Người phê duyệt/change request | Căn cứ vận hành, nếu quy trình có yêu cầu |
+| Repo URL and **SCM revision** | Know the exact playbook/role content used |
+| Project Update status, timestamp | Prove the revision synced and identify errors |
+| Job Template / Job ID | Link execution instance to launch config |
+| Inventory and `limit` | Identify affected hosts |
+| EE image identifier/digest | Know the job's runtime and dependencies |
+| Installed collections/roles | Trace external modules and plugins |
+| Job result, changed/failed/skipped | Determine which tasks and hosts changed |
+| Health/readiness result | Confirm app/host health beyond playbook status |
+| Approver / change request | Operational authorization, if required by process |
 
-Bằng chứng **không nên** chứa token, Vault password, SSH private key, toàn bộ inventory vars nhạy cảm hoặc diff có secret. Hệ thống job event có thể lưu thông tin host, tên biến và lỗi nội bộ; cần áp dụng RBAC và thời hạn lưu theo chính sách.
+Evidence **must not** contain tokens, Vault passwords, SSH private keys, full sensitive inventory vars, or secret-bearing diffs. Job event systems can store hostnames, variable names, and internal errors; apply RBAC and retention schedules per policy.
 
-Một mã commit chỉ chứng minh nội dung Git; nếu collection cài theo khoảng version hoặc EE tag trôi, cần thêm manifest phiên bản thực tế và artifact digest.
+A commit SHA alone only proves Git content; if collections use version ranges or EE tags drift, include actual version manifests and artifact digests.
 
-## 14. Những yếu tố có thể gây sai khác dù cùng commit
+## 14. Factors causing differences even at the same commit
 
-Giả sử hai job đều dùng Project revision `012345...` nhưng kết quả khác nhau. Những yếu tố cần kiểm tra:
+Suppose two jobs both use Project revision `012345...` yet yield different results. Check:
 
-1. **Inventory/host vars:** staging và production có các giá trị cấu hình khác nhau, hoặc host thuộc nhiều group có biến ưu tiên khác nhau.
-2. **Extra vars/survey:** job được launch với dữ liệu mới hoặc override giá trị mặc định.
-3. **Credential/secret:** Vault, cloud credential hoặc secret manager đã xoay vòng.
-4. **Execution Environment:** image tag đã cập nhật hoặc job dùng EE khác.
-5. **Collections/roles:** requirements dùng version range hoặc đã resolve về artifact khác.
-6. **Package repository:** lệnh `package: state=latest` chọn phiên bản mới tại thời điểm chạy.
-7. **Inventory động:** danh sách host thay đổi do autoscaling.
-8. **Nguồn API bên ngoài:** lookup/plugin nhận dữ liệu mới.
-9. **Trạng thái host ban đầu:** một host có drift, service bị dừng hoặc phiên bản OS khác.
-10. **Job tags/limit:** tác vụ và host được chọn không giống lần chạy trước.
+1. **Inventory/host vars:** staging and production have different config values, or a host belongs to multiple groups with differing variable precedence.
+2. **Extra vars/survey:** the job was launched with new data or overrides of defaults.
+3. **Credentials/secrets:** Vault, cloud credentials, or secret manager values rotated.
+4. **Execution Environment:** the image tag updated or the job used a different EE.
+5. **Collections/roles:** requirements used version ranges or resolved to different artifacts.
+6. **Package repositories:** `package: state=latest` picked a newer package at run time.
+7. **Dynamic inventory:** host lists shifted due to autoscaling.
+8. **External API sources:** lookup/plugins fetched fresh data.
+9. **Initial host state:** a host drifted, a service stopped, or OS versions differed.
+10. **Job tags/limit:** selected tasks and hosts differed from the previous run.
 
-Do đó, “chạy lại cùng commit” chỉ là một phần của phép thử idempotence. Muốn đánh giá lượt hai không đổi, cần cố định đủ các đầu vào và kiểm tra thay đổi dự kiến của host.
+Hence, "re-running the same commit" is only part of testing idempotence. To confirm a zero-change second run, lock down all inputs and verify expected host changes.
 
-## 15. Quản lý thay đổi và rollback phiên bản Project
+## 15. Managing changes and rolling back Project versions
 
-Nếu một bản playbook mới gây lỗi, có thể quay lại commit hoặc tag đã kiểm thử bằng cách cập nhật ref được phép trong Project/Job Template, thực hiện sync và chạy theo quy trình phê duyệt.
+If a new playbook version causes errors, you can revert to a tested commit or tag by updating the permitted ref on the Project/Job Template, syncing, and executing through the approval process.
 
-Ví dụ chiến lược:
+Example strategy:
 
-| Môi trường | Nguồn ref đang dùng | Cách xử lý khi lỗi |
+| Environment | Source ref in use | Handling on failure |
 | --- | --- | --- |
-| Development | `develop` | Sửa code, review và sync lại |
-| Staging | `release/1.4` hoặc commit ứng viên | Pin commit trước, thử lại và xác nhận health |
-| Production | Commit/tag đã duyệt | Chuyển về revision tốt đã biết, sync, kiểm thử và triển khai theo đợt |
+| Development | `develop` | Fix code, review, and re-sync |
+| Staging | `release/1.4` or candidate commit | Pin prior commit, retry, and verify health |
+| Production | Approved commit/tag | Switch to known-good revision, sync, test, and roll out in batches |
 
-### Các bước rollback có kiểm soát
+### Controlled rollback steps
 
-1. Xác định Job ID phát sinh lỗi và **SCM revision** thực tế.
-2. Tìm một revision trước đó đã thành công với cùng môi trường hoặc bài kiểm thử phù hợp.
-3. Kiểm tra dependency của revision cũ: EE, collection, role, artifact ứng dụng còn sẵn không?
-4. Thay ref tới commit/tag được phê duyệt trong phạm vi cho phép; sync và xác nhận revision.
-5. Chạy syntax-check, check/diff và thử trên canary/staging thích hợp.
-6. Triển khai theo batch và quan sát health.
-7. Ghi lại Job ID mới, kết quả kiểm tra và mối liên hệ tới lần rollback.
+1. Identify the failing Job ID and its actual **SCM revision**.
+2. Locate a previous revision that succeeded against the same environment or matching test suite.
+3. Check the older revision's dependencies: are the EE, collections, roles, and app artifacts still available?
+4. Update the ref to the approved commit/tag within permitted scope; sync and verify the revision.
+5. Run syntax-check, check/diff, and verify on an appropriate canary/staging target.
+6. Roll out in batches and observe health.
+7. Record the new Job ID, verification results, and reference to the rollback event.
 
-**Quan trọng:** rollback mã Ansible **không tự động hoàn nguyên trạng thái máy hoặc dữ liệu**. Nếu playbook đã thay đổi database schema, xóa file hay thay quyền, cần backup và kế hoạch phục hồi riêng. Nếu một bản phát hành đã dùng secret mới, chạy mã cũ có thể không tương thích. Không chỉ đổi branch về bản cũ rồi kết luận hệ thống chắc chắn được khôi phục.
+**Important:** rolling back Ansible code **does not automatically revert machine state or data**. If a playbook migrated a database schema, deleted files, or altered permissions, separate backups and recovery plans are required. If a release adopted a new secret format, running old code may fail due to incompatibility. Never simply switch the branch back and assume the system is safely restored.
 
-### Có nên cho phép job override branch production?
+### Should production jobs allow branch overrides?
 
-Có thể đáp ứng tình huống hotfix, nhưng rủi ro cao nếu người dùng tùy ý nhập ref. Mô hình an toàn hơn thường là **production Job Template gắn ref đã phê duyệt**, có change approval, và sử dụng quy trình release/rollback riêng, được ghi audit. Tính năng override chỉ nên cấp cho vai trò cần thiết.
+It can help during hotfixes, yet carries high risk if users can enter arbitrary refs. A safer model is typically **a production Job Template bound to an approved ref**, gated by change approval, using a dedicated, audited release/rollback process. Override capabilities should be restricted strictly to necessary roles.
 
-## 16. Đồng bộ theo lịch hoặc webhook
+## 16. Scheduled syncs and webhooks
 
-Với repo cập nhật thường xuyên, một số hệ thống Controller có thể hỗ trợ:
+For frequently updated repos, some Controller setups support:
 
-- **Schedule:** đồng bộ Project theo lịch hoặc chạy Job Template có điều kiện.
-- **Update on Launch:** yêu cầu cập nhật Project trước khi job.
-- **Webhook/integration:** Git server kích hoạt quy trình cập nhật/chạy khi có sự kiện, tùy tính năng của Controller và cấu hình.
+- **Schedule:** sync the Project on a schedule or run Job Templates conditionally.
+- **Update on Launch:** request a Project update before running a job.
+- **Webhook/integration:** the Git server triggers update/run workflows upon events, depending on Controller features and config.
 
-Ba cơ chế có mức độ tự động khác nhau. **Tự động sync không đồng nghĩa tự động apply production.** Có thể cho staging nhận commit mới nhanh, trong khi production yêu cầu release tag/commit đã kiểm tra và phê duyệt.
+These three differ in automation level. **Auto-syncing does not mean auto-applying to production.** You can let staging pull new commits rapidly, while production requires tested and approved release tags/commits.
 
-Với webhook, cần xác nhận nguồn sự kiện, chữ ký/secret webhook, quyền và nhánh được chấp nhận. Không mở endpoint webhook để mọi bên ngoài có thể kích hoạt job dùng credential nhạy cảm. Đừng giả định webhook đã đồng bộ xong rồi launch dùng revision vừa push nếu chưa kiểm tra thứ tự điều phối.
+For webhooks, validate the event source, webhook signature/secret, permissions, and accepted branches. Never leave a webhook endpoint open for arbitrary external callers to trigger jobs using sensitive credentials. Do not assume a webhook finished syncing before launching the newly pushed revision unless you enforce orchestration ordering.
 
-## 17. Lỗi thường gặp khi Project kết nối Git
+## 17. Common errors when connecting Projects to Git
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Project sync báo authentication failed | URL private repo nhưng chưa có SCM Credential đúng | Kiểm tra URL, quyền đọc, loại credential và secret |
-| Git báo host key verification failed | Controller chưa tin SSH host key | Đăng ký host key đúng, không tắt kiểm tra hàng loạt |
-| Git HTTPS báo certificate verify failed | CA nội bộ chưa được trust | Cấu hình CA trust đúng cho môi trường Controller |
-| Sync báo repository/branch not found | URL hoặc SCM Branch/Tag/Commit sai | Kiểm tra ref tồn tại và quyền đọc Git |
-| Project sync thành công nhưng không thấy playbook | Playbook không nằm trong cấu trúc được Controller nhận diện hoặc lỗi định dạng | Kiểm tra repo, file YAML và danh sách playbook sau sync |
-| Job chạy playbook cũ | Chưa sync, cache timeout, hoặc job gắn ref khác | So sánh remote HEAD, Project revision và Job SCM revision |
-| Job báo không tìm thấy role | Thiếu role trong repo, requirements sai hoặc không tải dependency | Kiểm tra role name, file `roles/requirements.yml`, cấu hình download và EE |
-| Job báo không tìm thấy module collection | Collection không được cài/không tìm đúng path hoặc không tương thích | Kiểm tra `collections/requirements.yml`, Automation Hub, EE và version |
-| Tự động tải private dependency thất bại | Credential repo chính không có quyền đối với nguồn phụ thuộc | Cấp credential riêng theo chính sách, hạn chế quyền đọc |
-| Hai job cùng ref nhưng hành vi khác | EE khác, inventory/secret khác hoặc phụ thuộc không pin | Đối chiếu job metadata và phiên bản thực tế |
-| SCM override chạy nhánh không kiểm duyệt | Mở Allow Branch Override/prompt quá rộng | Giới hạn quyền, ref được phép và quy trình phê duyệt |
-| Tag production thay đổi âm thầm | Tag bị force-move hoặc quản lý release lỏng | Bảo vệ tag, pin commit và lưu revision trong bằng chứng |
-| Sync chậm hoặc tải quá nhiều nội dung | Repo lớn, submodule, LFS, cache hoặc delete mỗi lần | Giảm nội dung không cần thiết, đánh giá sync settings |
-| Secret xuất hiện trong log Project Update | Token nhúng URL hoặc task debug thông tin bí mật | Thu hồi token và chuyển sang Credential/secret store |
+| Project sync reports authentication failed | Private repo URL without proper SCM Credential | Check URL, read permissions, credential type, and secret |
+| Git reports host key verification failed | Controller does not trust the SSH host key | Register the right host key; do not globally disable checks |
+| Git HTTPS reports certificate verify failed | Internal CA is untrusted | Configure proper CA trust for the Controller environment |
+| Sync reports repository/branch not found | Wrong URL or SCM Branch/Tag/Commit | Verify ref exists and Git read access |
+| Project sync succeeds but playbooks do not appear | Playbooks are outside Controller-recognized structure or invalid YAML | Check repo layout, YAML files, and playbook list post-sync |
+| Job runs an old playbook | Not synced, cache timeout, or job bound to another ref | Compare remote HEAD, Project revision, and Job SCM revision |
+| Job reports role not found | Role missing in repo, wrong requirements, or dependency download disabled | Check role name, `roles/requirements.yml`, download settings, and EE |
+| Job reports collection module not found | Collection not installed, wrong path, or incompatible | Check `collections/requirements.yml`, Automation Hub, EE, and versions |
+| Private dependency auto-download fails | Main repo credential lacks access to dependency sources | Provide separate scoped credentials per policy with read-only rights |
+| Two jobs on same ref behave differently | Different EE, inventory/secrets, or unpinned dependencies | Compare job metadata and actual runtime versions |
+| SCM override runs unreviewed branch | Allow Branch Override or prompts too permissive | Restrict permissions, allowed refs, and approval workflow |
+| Production tag shifts silently | Force-moved tag or lax release control | Protect tags, pin commits, and record revisions in evidence |
+| Slow sync or oversized pulls | Large repo, submodules, LFS, caching, or delete-on-update | Trim unnecessary content; review sync settings |
+| Secrets appear in Project Update logs | Token embedded in URL or task debugging secrets | Revoke token and move to Credential/secret store |
 
-### Phương pháp điều tra theo các lớp
+### Layered troubleshooting method
 
-Khi một Job thất bại sau lần cập nhật Git, kiểm tra theo thứ tự:
+When a Job fails after a Git update, check in order:
 
-1. **Git:** repo/ref có tồn tại, quyền và TLS/SSH có hợp lệ không?
-2. **Project Update:** sync đã thành công, revision nào được tải?
-3. **Dependencies:** collections/roles nào được cài, nguồn Hub/Galaxy có sẵn không?
-4. **EE:** runtime có version Ansible Core, Python và SDK phù hợp không?
-5. **Job Template:** playbook, inventory, credential, limit, survey/extra vars đã đúng chưa?
-6. **Target hosts:** kết nối SSH/WinRM, quyền thực thi, facts và trạng thái OS thực tế.
-7. **Application:** health/readiness có đạt sau khi Ansible chạy không?
+1. **Git:** do the repo/ref exist, and are permissions and TLS/SSH valid?
+2. **Project Update:** did the sync succeed, and which revision was checked out?
+3. **Dependencies:** which collections/roles were installed, and is Hub/Galaxy reachable?
+4. **EE:** does the runtime have matching Ansible Core, Python, and SDK versions?
+5. **Job Template:** are playbook, inventory, credentials, limit, and survey/extra vars correct?
+6. **Target hosts:** SSH/WinRM connectivity, execution privileges, facts, and real OS state.
+7. **Application:** do health/readiness checks pass after Ansible finishes?
 
-Điều tra theo lớp sẽ nhanh hơn việc bấm Sync hoặc Launch liên tục mà không xác định nguồn lỗi.
+Investigating layer by layer is faster than repeatedly clicking Sync or Launch without isolating the failure point.
 
-## 18. Thực hành trên Project thử nghiệm
+## 18. Practice exercises on a test Project
 
-**Bài 1 — Tạo repository mẫu.** Tạo cấu trúc ở mục 2, thêm role `web_config`, playbook `configure-web.yml` và một README mô tả biến. Chạy `--syntax-check` từ bản checkout trên môi trường Ansible lab.
+**Exercise 1 — Create a sample repository.** Build the structure from section 2, add the `web_config` role, `configure-web.yml` playbook, and a README documenting variables. Run `--syntax-check` from a checkout in an Ansible lab environment.
 
-**Bài 2 — Liên kết Git.** Với AWX/Controller thử nghiệm đã được cấp quyền, tạo Project kiểu Git trỏ vào repo lab. Nếu private, tạo SCM Credential chỉ đọc. Sync và ghi nhận trạng thái, revision, thời gian cập nhật.
+**Exercise 2 — Link Git.** In an authorized test AWX/Controller, create a Git Project pointing to the lab repo. If private, create a read-only SCM Credential. Sync and record status, revision, and update timestamp.
 
-**Bài 3 — Xác minh branch trôi.** Tạo một commit mới trên branch lab, nhưng chưa sync. So sánh remote HEAD với revision của Project. Sync lại và ghi nhận thay đổi. Giải thích vì sao tên branch không đủ để chứng minh revision của job.
+**Exercise 3 — Observe branch drift.** Make a new commit on the lab branch without syncing. Compare remote HEAD with the Project's current revision. Sync again and note the change. Explain why branch names alone cannot prove a job's revision.
 
-**Bài 4 — Pin dependency.** Tạo `collections/requirements.yml` với collection thử nghiệm và version cố định. Khi hệ thống hỗ trợ tải dependency theo Project Update, kiểm tra kết quả. Nếu không, chuẩn bị EE chứa dependency và so sánh cách quản lý phiên bản.
+**Exercise 4 — Pin dependencies.** Create `collections/requirements.yml` with a test collection and pinned version. When the system supports Project Update dependency downloads, inspect the result. Otherwise, build an EE containing the dependency and compare version management approaches.
 
-**Bài 5 — Tạo Job Template an toàn.** Chọn Project, playbook, Inventory staging, EE và Machine Credential thử nghiệm. Giới hạn một host lab, dùng Job Type Check khi thích hợp rồi chạy thật sau khi phê duyệt.
+**Exercise 5 — Create a safe Job Template.** Select the Project, playbook, staging Inventory, EE, and test Machine Credential. Limit to one lab host, use Job Type Check where appropriate, then run for real after approval.
 
-**Bài 6 — So sánh Job A và B.** Chạy hai job cùng commit nhưng thử thay một biến không nhạy cảm trong inventory staging. Ghi lại revision, EE, biến khác và kết quả changed/health để thấy khác biệt giữa mã nguồn và đầu vào job.
+**Exercise 6 — Compare Job A and B.** Run two jobs at the same commit while modifying a non-sensitive variable in the staging inventory. Record revision, EE, changed variable, and changed/health results to see the distinction between source code and job inputs.
 
-**Bài 7 — Điều tra role/module missing.** Cố ý tham chiếu một collection không có trong EE/hệ thống phụ thuộc lab. Quan sát lỗi, tìm nguyên nhân ở Project requirements, source Hub, EE hoặc role path và sửa theo cơ chế hỗ trợ.
+**Exercise 7 — Investigate missing role/module.** Deliberately reference a collection absent from the lab EE/dependencies. Observe the error, locate the root cause across Project requirements, Hub source, EE, or role path, and fix it via supported mechanisms.
 
-**Bài 8 — Mô phỏng rollback.** Phát hành hai commit lab; giả lập bản thứ hai có cấu hình không đạt hậu kiểm. Chọn lại revision tốt đã biết, sync, xác nhận Job revision rồi chạy health test. Giải thích giới hạn của rollback đối với trạng thái host/dữ liệu.
+**Exercise 8 — Simulate rollback.** Push two lab commits; simulate the second failing post-checks. Select the known-good revision again, sync, verify the Job revision, and run health tests. Explain the limits of rollback regarding host state and data.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Project và Job Template khác nhau như thế nào?
-2. Project sync thành công có nghĩa playbook đã chạy trên host chưa?
-3. Git branch, release tag và commit SHA khác nhau gì về khả năng tái lập?
-4. Vì sao khi chọn `main`, job có thể chạy revision cũ nếu chưa sync?
-5. Update Revision on Launch và Update Cache Timeout có thể ảnh hưởng nội dung được dùng ra sao?
-6. SCM Credential khác Machine Credential và Vault Credential ở nhiệm vụ nào?
-7. File `collections/requirements.yml`, `roles/requirements.yml` và EE image quản lý những phụ thuộc gì?
-8. Vì sao cùng Project revision vẫn có thể có kết quả job khác nhau?
-9. Allow Branch Override có rủi ro gì nếu dùng với quyền production?
-10. Khi rollback Git về commit cũ, điều gì chưa chắc được khôi phục trên host?
+1. How do a Project and a Job Template differ?
+2. Does a successful Project sync mean the playbook has run on target hosts?
+3. How do Git branches, release tags, and commit SHAs differ in reproducibility?
+4. Why can a job pointing to `main` still run an older revision if not synced?
+5. How can Update Revision on Launch and Update Cache Timeout affect which content is used?
+6. How do the responsibilities of an SCM Credential differ from Machine and Vault Credentials?
+7. Which dependencies are managed by `collections/requirements.yml`, `roles/requirements.yml`, and the EE image?
+8. Why can two jobs with the same Project revision produce different outcomes?
+9. What risks does Allow Branch Override introduce if combined with production privileges?
+10. When rolling back Git to an older commit, what is not automatically restored on hosts?
 
-## Ghi nhớ
+## Key takeaways
 
-- **Project là nguồn nội dung Ansible**, còn **Job Template liên kết nội dung đó với inventory, EE, credential và điều kiện chạy**.
-- **Git ref chỉ là lựa chọn nguồn**; muốn truy vết cần kiểm tra **Project SCM revision** và **Job SCM revision** thật sự.
-- **Branch có thể di chuyển**; production nên ưu tiên tag được bảo vệ hoặc commit đã phê duyệt, không tự động đồng nhất “latest” với “đã kiểm thử”.
-- **Collections, roles và Execution Environment** có vòng đời phiên bản riêng; pin Git commit chưa đủ để tái lập toàn bộ runtime.
-- **RBAC, credential riêng, review Git và log không chứa secret** là điều kiện quan trọng khi kết nối Controller với repository.
-- **Sync, kiểm thử, launch, health và rollback** phải là những bước có kiểm soát; quay lại mã cũ không tự bảo đảm khôi phục mọi trạng thái/dữ liệu.
+- **A Project is the source of Ansible content**, while **a Job Template binds that content to an inventory, EE, credentials, and execution parameters**.
+- **A Git ref is only a source selector**; for traceability, inspect the actual **Project SCM revision** and **Job SCM revision**.
+- **Branches move**; production should favor protected tags or approved commits rather than equating "latest" with "tested."
+- **Collections, roles, and Execution Environments** follow independent version lifecycles; pinning a Git commit is not enough to reproduce the entire runtime.
+- **RBAC, scoped credentials, Git reviews, and secret-free logs** are essential safeguards when connecting Controller to repositories.
+- **Sync, test, launch, health checks, and rollback** must be controlled steps; reverting code does not guarantee restoring all host states or data.

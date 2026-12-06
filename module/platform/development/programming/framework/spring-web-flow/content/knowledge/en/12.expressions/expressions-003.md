@@ -1,10 +1,10 @@
-# Chọn ExpressionParser và kiểm tra hành vi trên phiên bản Spring Web Flow đang sử dụng
+# Choosing an ExpressionParser and Verifying Behavior on Your Spring Web Flow Version
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-**Spring Web Flow (SWF)** mô hình hóa hành trình web nhiều bước bằng `state`, `event`, `transition` và `subflow`. Trong một flow đặt lịch hẹn, XML cần đọc dữ liệu từ `flowScope`, quyết định có được chuyển tới bước xác nhận không, gọi một Spring service, đặt giá trị vào scope và chọn giao diện để render.
+**Spring Web Flow (SWF)** models multi-step web journeys using `state`, `event`, `transition`, and `subflow`. In an appointment booking flow, XML needs to read data from `flowScope`, decide whether to proceed to the confirmation step, call a Spring service, set values into scope, and choose a view to render.
 
-Những chỗ đó sử dụng **expression language (EL)**. Ví dụ:
+Those places use an **expression language (EL)**. For example:
 
 ```xml
 <evaluate expression="bookingService.findAvailableSlots(booking)" 
@@ -14,48 +14,48 @@ Những chỗ đó sử dụng **expression language (EL)**. Ví dụ:
             if="bookingService.canProceed(booking)" />
 ```
 
-Nếu ứng dụng dùng một `ExpressionParser` khác với parser mà người phát triển giả định, cùng một chuỗi biểu thức có thể được giải thích khác, không thể parse hoặc trả giá trị không như mong đợi. Rủi ro nổi bật khi nâng cấp các dự án lâu năm sử dụng **Unified EL**, OGNL đời cũ, hoặc tích hợp JSF; thêm thư viện EL vào classpath và thay cấu hình `flow-builder-services` cũng có thể làm xuất hiện khác biệt.
+If the application uses a different `ExpressionParser` than the one a developer assumes, the same expression string can be interpreted differently, fail to parse, or return unexpected values. The risk is especially high when upgrading long-lived projects using **Unified EL**, legacy OGNL, or JSF integration; adding EL libraries to the classpath or changing `flow-builder-services` configuration can also introduce differences.
 
-Bài thuộc chương **Biểu thức**, tập trung vào hai việc:
+This article in the **Expressions** chapter focuses on two tasks:
 
-1. **Chọn chính xác parser** dùng để biên dịch các biểu thức trong *định nghĩa flow*.
-2. **Kiểm tra hành vi trên đúng phiên bản và cấu hình được triển khai**: từ parse, resolve biến, chuyển kiểu, đánh giá điều kiện, cho đến postback và transition.
+1. **Choosing the exact parser** used to compile expressions in *flow definitions*.
+2. **Verifying behavior on the exact version and configuration deployed**: from parsing, variable resolution, type conversion, and condition evaluation, through postback and transitions.
 
-Sau bài này, bạn sẽ có khả năng phân biệt Spring EL (SpEL) với Unified EL; viết standard/template expressions đúng chỗ; khai báo hoặc xác minh parser của `FlowBuilderServices`; giải thích tác động của converter, scope và JSF; xây dựng bộ kiểm thử để khóa hành vi khi nâng cấp.
+After this article, you will be able to distinguish Spring EL (SpEL) from Unified EL; write standard/template expressions in the right places; declare or verify the parser in `FlowBuilderServices`; explain the impact of converters, scopes, and JSF; and build a test suite to lock in behavior during upgrades.
 
-## 2. ExpressionParser thuộc tầng nào?
+## 2. Which Layer Does ExpressionParser Belong To?
 
-SWF có interface:
+SWF has the interface:
 
 ```java
 org.springframework.binding.expression.ExpressionParser
 ```
 
-Interface này khác với:
+This interface is distinct from:
 
 ```java
 org.springframework.expression.ExpressionParser
 ```
 
-Interface thứ hai là API chung của **Spring Framework SpEL**. SWF sử dụng abstraction của **Spring Binding** để parse cả *standard expressions* lẫn *template expressions*, rồi adapter có thể ủy quyền cho SpEL hoặc Unified EL.
+The second interface is the general **Spring Framework SpEL** API. SWF uses the **Spring Binding** abstraction to parse both *standard expressions* and *template expressions*, and adapters can then delegate to SpEL or Unified EL.
 
-Những lớp cần nhận diện:
+Classes to recognize:
 
-| Lớp / interface | Thuộc thư viện | Vai trò |
+| Class / Interface | Library | Role |
 |---|---|---|
-| `org.springframework.binding.expression.ExpressionParser` | Spring Web Flow / Spring Binding | Hợp đồng parser mà flow builder dùng. |
-| `org.springframework.webflow.expression.spel.WebFlowSpringELExpressionParser` | Spring Web Flow | Adapter SpEL có property accessor phù hợp với ngữ cảnh Web Flow. |
-| `org.springframework.expression.spel.standard.SpelExpressionParser` | Spring Framework | Parser gốc của SpEL, nhận chuỗi biểu thức Spring. |
-| `org.springframework.webflow.expression.el.WebFlowELExpressionParser` | Spring Web Flow | Adapter cho Unified EL, cần `ExpressionFactory` phù hợp. |
-| `javax.el.ExpressionFactory` / `jakarta.el.ExpressionFactory` | Java EE / Jakarta EE EL | Factory dùng bởi Unified EL; package thay đổi theo thế hệ. |
-| `org.springframework.webflow.engine.builder.support.FlowBuilderServices` | Spring Web Flow | Giữ parser, conversion service, validator, view factory creator được dùng khi xây dựng flow. |
+| `org.springframework.binding.expression.ExpressionParser` | Spring Web Flow / Spring Binding | Parser contract used by the flow builder. |
+| `org.springframework.webflow.expression.spel.WebFlowSpringELExpressionParser` | Spring Web Flow | SpEL adapter with property accessors tailored for the Web Flow context. |
+| `org.springframework.expression.spel.standard.SpelExpressionParser` | Spring Framework | Core SpEL parser that accepts Spring expression strings. |
+| `org.springframework.webflow.expression.el.WebFlowELExpressionParser` | Spring Web Flow | Adapter for Unified EL, requiring an appropriate `ExpressionFactory`. |
+| `javax.el.ExpressionFactory` / `jakarta.el.ExpressionFactory` | Java EE / Jakarta EE EL | Factory used by Unified EL; package changes across generations. |
+| `org.springframework.webflow.engine.builder.support.FlowBuilderServices` | Spring Web Flow | Holds the parser, conversion service, validator, and view factory creator used when building flows. |
 
-Một `SpelExpressionParser` tự tạo bằng `new` để thử chuỗi SpEL **không tự động có** các property accessor của Web Flow, biến `flowScope`, `requestParameters`, `currentEvent` hoặc bean resolver mà flow execution cung cấp. Unit test SpEL thuần có ích cho cú pháp, nhưng chưa chứng minh cùng biểu thức hoạt động trong **flow runtime**.
+A `SpelExpressionParser` created directly with `new` to test a SpEL string **does not automatically have** Web Flow's property accessors, `flowScope`, `requestParameters`, `currentEvent` variables, or bean resolvers provided by flow execution. Pure SpEL unit tests are useful for syntax, but do not prove the same expression works in the **flow runtime**.
 
 ```mermaid
 flowchart LR
     X["Flow XML"] --> B["Flow builder / FlowBuilderServices"]
-    B --> P{"ExpressionParser được cấu hình"}
+    B --> P{"Configured ExpressionParser"}
     P --> S["WebFlowSpringELExpressionParser"]
     P --> U["WebFlowELExpressionParser"]
     S --> E["SpEL engine"]
@@ -65,84 +65,84 @@ flowchart LR
     C --> A["evaluate / set / transition / view"]
 ```
 
-**Phạm vi áp dụng:** cấu hình `expression-parser` nằm ở **Spring application context** cấp hệ thống thông qua `flow-builder-services`. Nó không phải thuộc tính tùy ý đặt trong mỗi `<view-state>` và cũng không phải cấu hình parser của template JSP/Thymeleaf/Facelets.
+**Scope of application:** the `expression-parser` configuration lives in the system-level **Spring application context** via `flow-builder-services`. It is not an arbitrary attribute placed inside each `<view-state>`, nor is it the template parser configuration for JSP/Thymeleaf/Facelets.
 
-## 3. Lựa chọn Spring EL, Unified EL và parser cũ
+## 3. Choosing Spring EL, Unified EL, and Legacy Parsers
 
-### 3.1. Spring EL: lựa chọn thông thường
+### 3.1. Spring EL: The Typical Choice
 
-SpEL được Spring Framework hỗ trợ và gắn chặt với cơ chế conversion, formatter, bean resolution của Spring. Trong ứng dụng Web Flow mới, lựa chọn thực tế thường là dùng **Web Flow SpEL adapter** và viết expression theo quy tắc Spring EL. Các khả năng thường dùng:
+SpEL is supported by the Spring Framework and integrates tightly with Spring's conversion, formatting, and bean resolution mechanisms. In new Web Flow applications, the practical choice is usually to use the **Web Flow SpEL adapter** and write expressions following Spring EL rules. Commonly used capabilities include:
 
-- Truy cập property: `booking.customerEmail`.
-- Gọi method trên bean/đối tượng: `bookingService.find(bookingId)`.
-- Điều kiện boolean: `booking != null and booking.confirmed`.
-- Toán tử điều kiện: `booking != null ? booking.customerEmail : null`.
-- Safe navigation: `booking?.customerEmail` khi dữ liệu có thể `null`.
-- Đọc biến ngữ cảnh: `flowScope`, `viewScope`, `requestParameters`, `currentEvent`.
+- Property access: `booking.customerEmail`.
+- Method invocation on beans/objects: `bookingService.find(bookingId)`.
+- Boolean conditions: `booking != null and booking.confirmed`.
+- Conditional operator: `booking != null ? booking.customerEmail : null`.
+- Safe navigation: `booking?.customerEmail` when data may be `null`.
+- Reading context variables: `flowScope`, `viewScope`, `requestParameters`, `currentEvent`.
 
-SpEL không “tự biết” toàn bộ các biến đó ở bất cứ nơi nào: Web Flow tạo ngữ cảnh đánh giá tại runtime. Vì thế, khi viết kiểm thử, cần xác minh cả **parser được chọn** lẫn **context object được cung cấp**.
+SpEL does not "automatically know" all of those variables everywhere: Web Flow creates the evaluation context at runtime. Therefore, when writing tests, verify both the **selected parser** and the **provided context objects**.
 
-### 3.2. Unified EL: dùng khi có lý do cụ thể
+### 3.2. Unified EL: Use When There Is a Specific Reason
 
-**Unified EL** có thể hiện diện trong các hệ thống từ thời JSF, hoặc một bộ quy tắc cũ được xây trên `WebFlowELExpressionParser`. Khi lựa chọn Unified EL cần kiểm kê:
+**Unified EL** may be present in systems from the JSF era, or in legacy rule sets built on `WebFlowELExpressionParser`. When choosing Unified EL, inventory the following:
 
-- Parser adapter được cấu hình trong SWF.
-- EL API và implementation (`ExpressionFactory`) thực tế.
-- Namespace `javax.el.*` hoặc `jakarta.el.*` tương thích phiên bản Spring Web Flow.
-- Cách resolve Spring beans, flow scopes và phương thức.
-- Bộ converter tùy biến đang dùng; với Unified EL, `WebFlowELExpressionParser` có cấu hình `conversionService` riêng.
-- Những biểu thức bị phụ thuộc cú pháp hoặc hành vi cụ thể của implementation Unified EL.
+- The parser adapter configured in SWF.
+- The actual EL API and implementation (`ExpressionFactory`).
+- Whether the `javax.el.*` or `jakarta.el.*` namespace matches the Spring Web Flow version.
+- How Spring beans, flow scopes, and methods are resolved.
+- Custom converters in use; with Unified EL, `WebFlowELExpressionParser` has its own `conversionService` configuration.
+- Expressions that depend on syntax or behavior specific to a Unified EL implementation.
 
-Không chọn Unified EL chỉ vì ứng dụng có JSP hoặc JSF. Việc renderer sử dụng EL **khác** với quyết định parser dùng để xây dựng định nghĩa flow.
+Do not choose Unified EL merely because the application uses JSP or JSF. The EL used by the renderer is **separate** from the decision of which parser builds flow definitions.
 
-### 3.3. OGNL trong các ứng dụng rất cũ
+### 3.3. OGNL in Very Old Applications
 
-Một số tài liệu SWF 2.0–2.4 đề cập `WebFlowOgnlExpressionParser` và OGNL. Tài liệu SWF 2.4 ghi OGNL đã bị deprecated; SWF 2.5/3.x/4.x tập trung vào Spring EL và Unified EL. Khi gặp cấu hình `ognl` trong một dự án legacy, hãy ghi lại **đúng phiên bản đang chạy**, đánh giá từng biểu thức và chuyển đổi có kiểm thử. Không sao chép nguyên cấu hình OGNL từ tài liệu cũ sang SWF mới.
+Some SWF 2.0–2.4 documentation mentions `WebFlowOgnlExpressionParser` and OGNL. SWF 2.4 documentation notes that OGNL was deprecated; SWF 2.5/3.x/4.x focus on Spring EL and Unified EL. When encountering an `ognl` configuration in a legacy project, record the **exact running version**, evaluate each expression, and migrate with tests. Do not copy legacy OGNL configurations verbatim into modern SWF.
 
-### 3.4. Bảng quyết định
+### 3.4. Decision Table
 
-| Tình huống | Phương án xem xét | Kiểm chứng bắt buộc |
+| Scenario | Option to Consider | Mandatory Verification |
 |---|---|---|
-| Tạo flow mới dựa trên Spring MVC | Dùng Web Flow SpEL adapter | Property/method, `currentEvent.id`, conversion, scope. |
-| Dự án có Unified EL được cấu hình rõ | Giữ tạm nếu stack còn tương thích, hoặc migrate sang SpEL | Regression test cú pháp, `null`, event, template và converter. |
-| Dự án JSF dùng Facelets EL `#{...}` | Vẫn chọn parser của SWF theo flow builder; JSF có EL riêng | Test JSF lifecycle **và** transition Web Flow. |
-| Thư viện/framework nâng cấp lớn | Xem lại default và pin parser tường minh khi cần ổn định | Đọc bean thực tế, dependency graph, flow integration tests. |
-| Source có OGNL | Lập kế hoạch chuyển sang parser đang được hỗ trợ | So sánh kết quả và lỗi với bộ input cũ. |
+| Creating a new flow based on Spring MVC | Use Web Flow SpEL adapter | Properties/methods, `currentEvent.id`, conversion, scopes. |
+| Project with explicitly configured Unified EL | Keep temporarily if the stack remains compatible, or migrate to SpEL | Regression tests for syntax, `null`, events, templates, and converters. |
+| JSF project using Facelets EL `#{...}` | Still choose SWF's parser via flow builder; JSF has its own EL | Test both the JSF lifecycle **and** Web Flow transitions. |
+| Major library/framework upgrade | Review defaults and pin parser explicitly when stability is needed | Inspect actual bean, dependency graph, flow integration tests. |
+| Source uses OGNL | Plan migration to a supported parser | Compare results and errors against the legacy input suite. |
 
-## 4. Điểm rất dễ nhầm: parser mặc định khác với giả định từ tài liệu
+## 4. A Very Common Pitfall: Default Parser Differs from Documentation Assumptions
 
-Tài liệu SWF 3.0.x và 4.0.x có những cách diễn đạt cần đọc trong ngữ cảnh:
+SWF 3.0.x and 4.0.x documentation contains phrasing that must be read in context:
 
-- Phần **Expression Language / EL Implementations** mô tả Spring EL là lựa chọn được khuyến nghị và cho phép cấu hình `WebFlowELExpressionParser` nếu muốn Unified EL.
-- Phần **System Setup / Using the Expression Parser** ghi default có thể chọn **Unified EL khi có trên classpath**, nếu không dùng **Spring EL**.
-- Java API của một số builder, ví dụ `org.springframework.faces.config.FlowBuilderServicesBuilder` ở SWF 3.0.1, ghi default là **`WebFlowSpringELExpressionParser` dùng SpEL**, trừ khi cấu hình ghi đè.
+- The **Expression Language / EL Implementations** section describes Spring EL as the recommended choice and allows configuring `WebFlowELExpressionParser` if Unified EL is desired.
+- The **System Setup / Using the Expression Parser** section notes that the default may choose **Unified EL when present on the classpath**, otherwise **Spring EL**.
+- The Java API of certain builders, such as `org.springframework.faces.config.FlowBuilderServicesBuilder` in SWF 3.0.1, documents the default as **`WebFlowSpringELExpressionParser` using SpEL**, unless overridden by configuration.
 
-Những mô tả này không nên được xem là một cam kết rằng mọi lộ trình cấu hình XML, Java, JSF và mọi bản vá đều tạo **cùng một instance** theo cùng một cách. Lớp được chọn có thể phụ thuộc builder, classpath, bean cấu hình và extension của ứng dụng.
+These descriptions should not be treated as a guarantee that every XML, Java, or JSF configuration path and every patch version constructs the **exact same instance** in the same way. The chosen class can depend on the builder, classpath, configured beans, and application extensions.
 
-**Quy tắc vận hành:** khi chốt parser, hãy xác minh **instance đang thực sự được `FlowBuilderServices` dùng** trong ứng dụng và chạy một flow test trên đúng artifact/version đó. Đừng chọn chỉ bằng câu “mặc định chắc là SpEL”, cũng đừng suy rằng sự xuất hiện của `jakarta.el` chắc chắn đã đổi parser.
+**Operational rule:** when finalizing a parser, verify the **instance actually used by `FlowBuilderServices`** in the application and run a flow test on that exact artifact/version. Do not choose based on "the default is surely SpEL," nor assume that the presence of `jakarta.el` necessarily switched the parser.
 
-### 4.1. Bảng kiểm kê trước khi quyết định
+### 4.1. Pre-Decision Inventory Checklist
 
-| Cần kiểm tra | Nguồn xác minh |
+| Item to Check | Source of Verification |
 |---|---|
-| SWF version | Dependency tree và WAR/JAR đang deploy: `spring-webflow`, `spring-binding`, `spring-faces`. |
-| Spring Framework version | `spring-expression`, `spring-core`, `spring-webmvc` được resolve và chạy. |
-| Parser đã cấu hình | `<webflow:flow-builder-services expression-parser="...">`; Java config/builders. |
-| Bean parser thực | `FlowBuilderServices.getExpressionParser().getClass()` hoặc equivalent runtime inspection trong test. |
-| Runtime EL | Các JAR/container modules của `javax.el` hoặc `jakarta.el` và provider. |
-| Conversion service | `FlowBuilderServices.getConversionService()` và formatter/converter được nối vào. |
-| Context đánh giá | RequestContext thật, bean names, flowScope/viewScope, JSF managed beans nếu có. |
-| Flow references | Biểu thức trong action, transition, `view`, subflow và variable mapping. |
+| SWF version | Dependency tree and deployed WAR/JAR: `spring-webflow`, `spring-binding`, `spring-faces`. |
+| Spring Framework version | Resolved and running `spring-expression`, `spring-core`, `spring-webmvc`. |
+| Configured parser | `<webflow:flow-builder-services expression-parser="...">`; Java config/builders. |
+| Actual parser bean | `FlowBuilderServices.getExpressionParser().getClass()` or equivalent runtime inspection in tests. |
+| Runtime EL | `javax.el` or `jakarta.el` JARs/container modules and provider. |
+| Conversion service | `FlowBuilderServices.getConversionService()` and wired formatters/converters. |
+| Evaluation context | Real `RequestContext`, bean names, `flowScope`/`viewScope`, JSF managed beans if any. |
+| Flow references | Expressions in actions, transitions, `view`, subflows, and variable mappings. |
 
-Đánh dấu mỗi trường `Verified` (có runtime/test), `Resolved` (dependency graph), `Declared` (chỉ file build) hoặc `Unknown`. Tránh gộp cả bốn thành một cột “parser version”.
+Mark each item as `Verified` (via runtime/test), `Resolved` (dependency graph), `Declared` (build file only), or `Unknown`. Avoid collapsing all four into a single "parser version" column.
 
-## 5. Phân biệt standard expression và template expression
+## 5. Distinguishing Standard Expressions and Template Expressions
 
-Một phần quan trọng **không phụ thuộc** việc chọn SpEL hay Unified EL là **loại biểu thức** mà thuộc tính flow XML yêu cầu.
+An important aspect **independent** of choosing SpEL or Unified EL is the **expression type** required by the flow XML attribute.
 
-### 5.1. Standard expression
+### 5.1. Standard Expressions
 
-Standard expression là một biểu thức được đưa cho parser **nguyên vẹn**, không có cặp đánh dấu `#{...}` ở bên ngoài:
+A standard expression is passed to the parser **as-is**, without outer `#{...}` delimiters:
 
 ```xml
 <on-entry>
@@ -155,49 +155,49 @@ Standard expression là một biểu thức được đưa cho parser **nguyên 
             if="bookingService.canProceed(booking)" />
 ```
 
-Ở những vị trí này:
+In these locations:
 
-- `expression="bookingService.load(bookingId)"` gọi service.
-- `result="flowScope.booking"` là đường dẫn nơi đặt kết quả.
-- `if="bookingService.canProceed(booking)"` phải trả ra boolean hoặc giá trị mà framework chấp nhận cho điều kiện.
+- `expression="bookingService.load(bookingId)"` calls the service.
+- `result="flowScope.booking"` is the target path where the result is stored.
+- `if="bookingService.canProceed(booking)"` must return a boolean or a value accepted by the framework for conditions.
 
-**Không viết:**
+**Do not write:**
 
 ```xml
 <evaluate expression="#{bookingService.load(bookingId)}" />
 ```
 
-Trong ngữ cảnh **standard expression**, dấu `#{...}` dư thừa và có thể làm phát sinh lỗi parser như `IllegalArgumentException`. Cần đọc XML schema và tài liệu của **thuộc tính cụ thể** để biết vị trí nào đòi expression nào; không áp dụng một quy tắc “mọi expression đều có `#{...}`”.
+In a **standard expression** context, `#{...}` delimiters are superfluous and can cause parser errors such as `IllegalArgumentException`. Read the XML schema and documentation for the **specific attribute** to know which position expects which expression type; do not apply a blanket rule that "every expression has `#{...}`."
 
-### 5.2. Template expression
+### 5.2. Template Expressions
 
-Template expression kết hợp **đoạn văn bản cố định** với **một hay nhiều expression** được đánh dấu bằng `#{...}`:
+A template expression combines **static text segments** with **one or more expressions** delimited by `#{...}`:
 
 ```xml
 <view-state id="localizedError"
             view="error-#{externalContext.locale}.xhtml" />
 ```
 
-Web Flow lấy giá trị của `externalContext.locale` rồi ghép với tiền tố `error-` và hậu tố `.xhtml`. Kết quả có thể là một tên view như `error-vi_VN.xhtml` tùy kiểu và giá trị locale của request.
+Web Flow evaluates `externalContext.locale` and concatenates it with the `error-` prefix and `.xhtml` suffix. The result might be a view name like `error-vi_VN.xhtml` depending on the request's locale type and value.
 
-Trong ví dụ này, `view` là vị trí cho template expression. Không phải mọi chỗ nhận chuỗi đều là template; chẳng hạn `id="localizedError"` là ID tĩnh. Cũng không nên dùng cú pháp template để lắp ghép string từ request rồi tự động coi là đường dẫn view hợp lệ nếu chưa kiểm soát dữ liệu đầu vào.
+In this example, `view` is a position accepting a template expression. Not every string attribute is a template; for instance, `id="localizedError"` is a static ID. Also, avoid using template syntax to assemble strings from request input and treat them as valid view paths without validating the input first.
 
-### 5.3. Các trường hợp hay bị lẫn
+### 5.3. Commonly Confused Cases
 
-| Nơi sử dụng | Ví dụ | Kiểu/ý nghĩa |
+| Usage Location | Example | Type / Meaning |
 |---|---|---|
-| `<evaluate expression="...">` | `bookingService.load(id)` | Standard expression gọi service. |
-| `<set name="..." value="...">` | `requestParameters.id` | Standard expression lấy dữ liệu. |
-| `<transition if="...">` | `booking != null` | Điều kiện đánh giá khi event đến. |
-| `<view-state view="...">` | `error-#{externalContext.locale}.xhtml` | Template expression khi ghép view ID. |
-| EL trong Facelets | `value="#{registration.email}"` | **JSF EL** của giao diện, không đồng nghĩa flow parser. |
-| Expression trong Thymeleaf | `th:text="${...}"` | Cú pháp của **template engine**, riêng với XML flow. |
+| `<evaluate expression="...">` | `bookingService.load(id)` | Standard expression invoking a service. |
+| `<set name="..." value="...">` | `requestParameters.id` | Standard expression retrieving data. |
+| `<transition if="...">` | `booking != null` | Condition evaluated when the event arrives. |
+| `<view-state view="...">` | `error-#{externalContext.locale}.xhtml` | Template expression composing a view ID. |
+| EL in Facelets | `value="#{registration.email}"` | **JSF EL** for the UI, not synonymous with the flow parser. |
+| Expression in Thymeleaf | `th:text="${...}"` | Syntax of the **template engine**, separate from flow XML. |
 
-Khi nhìn thấy `#{...}` trong file XHTML, đừng suy rằng cấu hình `expression-parser` của SWF đã được chọn giống JSF renderer. Nhiều framework dùng ký hiệu tương tự nhưng tạo context khác nhau.
+When seeing `#{...}` in an XHTML file, do not assume SWF's `expression-parser` configuration matches the JSF renderer. Many frameworks use similar delimiters while constructing different contexts.
 
-## 6. Một flow mẫu để kiểm chứng hành vi expression
+## 6. A Sample Flow to Verify Expression Behavior
 
-Ví dụ booking có dữ liệu được truyền vào qua request, gọi service để lấy booking, cho người dùng xem lại rồi xác nhận.
+Consider a booking example where data is passed via request parameters, a service is called to load the booking, the user reviews it, and then confirms.
 
 ### 6.1. Flow XML
 
@@ -231,18 +231,18 @@ Ví dụ booking có dữ liệu được truyền vào qua request, gọi servi
 </flow>
 ```
 
-**Giả định để chạy được:** có bean Spring `bookingService` với methods `load(long)`, `availableSlots(Booking)`, `canConfirm(Booking)`; có class model tương ứng và template `booking/review`; `bookingId` được cung cấp và convert đúng kiểu long. Ở ứng dụng thực tế, quyền xem/xác nhận booking và trạng thái giao dịch cần kiểm tra trong service.
+**Assumptions to run:** a Spring bean `bookingService` exists with methods `load(long)`, `availableSlots(Booking)`, and `canConfirm(Booking)`; corresponding model classes and `booking/review` template exist; `bookingId` is supplied and converts properly to `long`. In a real application, permissions to view/confirm a booking and transaction state must be enforced inside the service.
 
-Flow tạo ít nhất bốn điểm để test parser:
+The flow creates at least four points to test the parser:
 
-1. `<input type="long">`: convert input và đặt biến có kiểu.
-2. `bookingService.load(bookingId)`: resolve bean, method và đối số.
-3. `result="flowScope.booking"`: ghi dữ liệu vào scope.
-4. `if="bookingService.canConfirm(booking)"`: đánh giá điều kiện trước transition.
+1. `<input type="long">`: converts input and sets a typed variable.
+2. `bookingService.load(bookingId)`: resolves the bean, method, and argument.
+3. `result="flowScope.booking"`: writes data into scope.
+4. `if="bookingService.canConfirm(booking)"`: evaluates the condition before the transition.
 
-`<on-render>` có thể chạy nhiều lần khi màn hình render lại, nên method `availableSlots` nên là thao tác đọc hoặc có kiểm soát tác dụng phụ. Nếu dùng `on-render` để tạo giao dịch thật, refresh hoặc lỗi validation có thể khiến hành vi lặp lại.
+`<on-render>` can run multiple times whenever the screen re-renders, so `availableSlots` should be a read operation or have controlled side effects. If `on-render` were used to create an actual transaction, a page refresh or validation error could repeat that behavior.
 
-### 6.2. Một biến thể xử lý input từ request
+### 6.2. A Variant Handling Request Input
 
 ```xml
 <on-start>
@@ -252,18 +252,18 @@ Flow tạo ít nhất bốn điểm để test parser:
 </on-start>
 ```
 
-`requestParameters.id` đến từ HTTP request dưới dạng chuỗi. `type="long"` yêu cầu giá trị có thể chuyển sang long; input như `id=abc` sẽ thất bại. Phân biệt:
+`requestParameters.id` arrives from the HTTP request as a string. `type="long"` requires the value to be convertible to `long`; input like `id=abc` will fail. Distinguish between:
 
-- **Lỗi parse expression**: cú pháp `value` không được parser chấp nhận.
-- **Lỗi evaluate/resolve**: thiếu `id` hoặc thiếu bean/property trong runtime.
-- **Lỗi conversion**: có chuỗi nhưng không chuyển được sang kiểu `long`.
-- **Lỗi nghiệp vụ**: ID hợp lệ về kiểu nhưng không có quyền hoặc booking không tồn tại.
+- **Expression parse error**: the `value` syntax is rejected by the parser.
+- **Evaluate/resolve error**: missing `id` or missing bean/property at runtime.
+- **Conversion error**: string is present but cannot be converted to `long`.
+- **Business error**: ID is type-valid, but user lacks permission or booking does not exist.
 
-Từng loại lỗi cần kiểm thử riêng để biết sửa parser, conversion service hay business logic.
+Each error category needs separate testing so you know whether to fix the parser, conversion service, or business logic.
 
-### 6.3. Current event và phạm vi
+### 6.3. Current Event and Scopes
 
-Trong các transition/action liên quan đến postback, biến `currentEvent` biểu diễn event của Web Flow, không phải một chuỗi ID thuần. Với SpEL, so sánh:
+In transitions/actions related to postback, the `currentEvent` variable represents a Web Flow event, not a plain string ID. With SpEL, compare:
 
 ```xml
 <transition on="submit"
@@ -271,24 +271,24 @@ Trong các transition/action liên quan đến postback, biến `currentEvent` b
             if="currentEvent.id == 'submit'" />
 ```
 
-Ví dụ này hơi dư logic vì `on="submit"` đã lọc event, nhưng minh họa chính xác cách đọc ID. Khi di chuyển từ một dạng Unified EL cũ sang SpEL, biểu thức `currentEvent == 'submit'` có thể không còn cho kết quả mong đợi. Trong logic thật, nên kiểm tra những thông tin phục vụ nghiệp vụ thay vì lặp lại việc so event.
+This example is slightly redundant because `on="submit"` already filters the event, yet it accurately illustrates how to read the ID. When migrating from an older Unified EL form to SpEL, `currentEvent == 'submit'` may no longer yield the expected result. In real logic, check business-relevant conditions rather than duplicating event matching.
 
-Phạm vi cũng quan trọng:
+Scope also matters:
 
-- `flowScope` sống trong flow execution.
-- `viewScope` sống trong view-state và mất khi rời view.
-- `requestScope` chỉ áp dụng cho request hiện hành.
-- `conversationScope` dùng qua một conversation gồm top-level flow và subflow.
-- `flashScope` có đặc tính dọn sau render; cần xác minh thời điểm đọc/ghi.
+- `flowScope` lives for the duration of a flow execution.
+- `viewScope` lives within a view-state and is lost upon leaving the view.
+- `requestScope` applies only to the current request.
+- `conversationScope` spans a conversation comprising a top-level flow and its subflows.
+- `flashScope` is cleared after rendering; verify the timing of reads and writes.
 
-Những biến scope là đối tượng runtime của Web Flow. Test parser bằng SpEL thuần và truyền một Java Map trống sẽ không đại diện cho đầy đủ ngữ cảnh.
+These scope variables are Web Flow runtime objects. Testing a parser with standalone SpEL and passing an empty Java `Map` will not represent the full runtime context.
 
-## 7. Chọn parser tường minh bằng XML
+## 7. Explicitly Selecting a Parser via XML
 
-Đối với dự án cần cố định hành vi, một cách dễ kiểm tra là **cấu hình bean parser** và nối bean ấy vào `flow-builder-services`. Ví dụ pin SpEL adapter:
+For projects needing deterministic behavior, an easily verifiable approach is to **configure a parser bean** and wire it into `flow-builder-services`. Example pinning the SpEL adapter:
 
 ```xml
-<!-- Đoạn trong Spring application context, KHÔNG đặt trong booking-flow.xml -->
+<!-- Snippet in Spring application context, NOT placed inside booking-flow.xml -->
 <webflow:flow-registry id="flowRegistry"
                        flow-builder-services="flowBuilderServices">
     <webflow:flow-location id="booking"
@@ -306,18 +306,18 @@ Những biến scope là đối tượng runtime của Web Flow. Test parser b�
 </bean>
 ```
 
-Ví dụ chỉ hiển thị phần liên quan; file Spring XML thật cần khai báo namespace `beans`, `webflow` và `xsi:schemaLocation` phù hợp phiên bản. Không đặt `<webflow:flow-builder-services>` bên trong file Flow XML có root `<flow>`.
+The snippet shows only the relevant portion; real Spring XML files must declare `beans`, `webflow` namespaces, and version-appropriate `xsi:schemaLocation`. Do not place `<webflow:flow-builder-services>` inside a Flow XML file whose root is `<flow>`.
 
-**Tại sao dùng `WebFlowSpringELExpressionParser` thay vì bean `SpelExpressionParser` thuần?** Thuộc tính `expression-parser` nhận interface của Spring Binding; adapter Web Flow bổ sung cách giải quyết các thuộc tính của request context. Bean SpEL thuần có interface khác và không phải replacement trực tiếp ở vị trí này.
+**Why use `WebFlowSpringELExpressionParser` instead of a plain `SpelExpressionParser` bean?** The `expression-parser` attribute expects the Spring Binding interface; the Web Flow adapter adds resolution for request context properties. A plain SpEL bean implements a different interface and is not a drop-in replacement here.
 
-Nếu ứng dụng cần converter/formatter đặc thù, hãy nối `conversion-service` ở `flow-builder-services` với dịch vụ chuyển kiểu tương ứng. Khi tạo parser custom với constructor có `ConversionService`, kiểm tra cùng converter và cùng locale được sử dụng ở cả parser và flow binding. Không giả định tự động dùng chung tất cả formatter với Spring MVC chỉ vì chúng đều là Spring bean.
+If the application needs custom converters/formatters, wire `conversion-service` on `flow-builder-services` to the appropriate conversion service. When creating a custom parser with a `ConversionService` constructor argument, verify that the same converters and locale are used by both the parser and flow binding. Do not assume all formatters are automatically shared with Spring MVC just because they are Spring beans.
 
-### 7.1. Cấu hình Unified EL ở dự án kế thừa
+### 7.1. Unified EL Configuration in Legacy Projects
 
-Dạng mẫu trong tài liệu SWF cũ là:
+The sample pattern in older SWF docs looks like:
 
 ```xml
-<!-- Ví dụ lịch sử của một stack dùng javax.el; không copy sang Jakarta -->
+<!-- Historical example from a javax.el stack; do not copy to Jakarta -->
 <webflow:flow-builder-services id="flowBuilderServices"
                                expression-parser="webFlowUnifiedParser" />
 
@@ -329,29 +329,29 @@ Dạng mẫu trong tài liệu SWF cũ là:
 </bean>
 ```
 
-Cấu hình này được tài liệu SWF 2.x nêu để minh họa provider **JBoss EL**. Đây là ví dụ của một thế hệ phần mềm cũ. Trên SWF 3.x/4.x dùng Jakarta, API factory là `jakarta.el.ExpressionFactory`; phải chọn provider và cấu hình đáp ứng Jakarta, không ghép provider `javax.el.ExpressionFactory` từ ví dụ lịch sử vào parser hiện đại.
+This configuration was shown in SWF 2.x docs to illustrate the **JBoss EL** provider. It is an example from an earlier software generation. On SWF 3.x/4.x using Jakarta, the factory API is `jakarta.el.ExpressionFactory`; choose a Jakarta-compliant provider and configuration rather than wiring a `javax.el.ExpressionFactory` provider from a historical example into a modern parser.
 
-Nếu dự án đang chạy Unified EL và cần converter tùy biến, tài liệu SWF còn nhắc cấu hình `conversionService` cho `WebFlowELExpressionParser` và nối `conversion-service` của flow builder. Hãy kiểm tra class constructor/property tồn tại ở đúng bản SWF bạn dùng trước khi migrate cấu hình.
+If a project runs Unified EL and needs custom converters, SWF docs also mention configuring `conversionService` on `WebFlowELExpressionParser` and wiring `conversion-service` on the flow builder. Check that the constructor/property exists in your exact SWF version before migrating configurations.
 
-### 7.2. Khi dùng Java configuration
+### 7.2. Using Java Configuration
 
-Trong cấu hình Java, cách chọn parser phụ thuộc loại builder mà ứng dụng dùng. Các builder dành cho Flow Builder Services có phương thức nhận một instance của `org.springframework.binding.expression.ExpressionParser`; cần truyền **đúng bean adapter** thay vì interface SpEL của Spring Framework.
+In Java configuration, choosing a parser depends on the builder type your application uses. Builders for Flow Builder Services expose a method taking an `org.springframework.binding.expression.ExpressionParser` instance; pass the **proper adapter bean** rather than Spring Framework's SpEL interface.
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Xác định cấu hình xây dựng `FlowDefinitionRegistry` và `FlowBuilderServices` đang dùng.
-2. Tạo hoặc lấy parser adapter từ Spring context.
-3. Nối parser vào builder bằng API đúng bản được deploy (ví dụ phương thức `setExpressionParser(...)` nơi builder đó hỗ trợ).
-4. Dùng chính builder services này cho registry chứa những flow muốn áp dụng.
-5. Test parser instance rồi test flow behavior.
+1. Locate the configuration building `FlowDefinitionRegistry` and `FlowBuilderServices` currently in use.
+2. Create or retrieve the parser adapter from the Spring context.
+3. Wire the parser into the builder using the API for the deployed version (e.g., `setExpressionParser(...)` where supported by that builder).
+4. Pass that same builder services instance to the registry containing the target flows.
+5. Test the parser instance and then test flow behavior.
 
-Không cần có hai parser chỉ vì ứng dụng vừa có Spring MVC vừa có JSF. Chỉ tạo cấu hình riêng nếu bạn thực sự cần nhiều registry/flow builder services khác nhau và hiểu quy tắc phạm vi của từng registry.
+You do not need two parsers merely because the application uses both Spring MVC and JSF. Only create separate configurations if you genuinely need multiple distinct registries/flow builder services and understand each registry's scoping rules.
 
-## 8. Kiểm tra parser thực tế, không chỉ kiểm tra classpath
+## 8. Verify the Actual Parser, Not Just the Classpath
 
-### 8.1. Quan sát bean được dùng
+### 8.1. Inspecting the Active Bean
 
-Tài liệu API cho thấy `FlowBuilderServices` cung cấp `getExpressionParser()`. Trong bài test Spring context có bean `flowBuilderServices`:
+API documentation shows that `FlowBuilderServices` exposes `getExpressionParser()`. In a Spring context test containing the `flowBuilderServices` bean:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -376,27 +376,27 @@ class FlowParserConfigurationTest {
 }
 ```
 
-Đây là **phần thân test minh họa**. Để chạy thật, class cần được Spring Test khởi tạo bằng `@SpringJUnitConfig(...)`/cấu hình test phù hợp, có bean `flowBuilderServices` trong context và dependency JUnit tương ứng. Với dự án dùng JUnit đời cũ, dùng assertion tương đương. Mục đích của test là xác minh **parser thực**, không kiểm tra implementation details không liên quan.
+This is an **illustrative test body**. To run it for real, the class must be initialized by Spring Test via `@SpringJUnitConfig(...)` or an appropriate test configuration, have the `flowBuilderServices` bean in the context, and include the corresponding JUnit dependency. For projects on older JUnit versions, use the equivalent assertion. The test's goal is to verify the **actual parser**, not unrelated implementation details.
 
-Nếu ứng dụng không định nghĩa rõ bean `flowBuilderServices` hoặc builder được tạo bên trong cấu hình Java, hãy lấy bean/builder thực tế mà registry sử dụng. Chỉ tạo thêm một bean mới trong test rồi kiểm tra bean đó **không chứng minh** production registry đang dùng nó.
+If the application does not explicitly declare a `flowBuilderServices` bean or the builder is created internally inside Java config, retrieve the actual bean/builder used by the registry. Simply registering a second bean in a test and asserting on it **does not prove** the production registry uses it.
 
-### 8.2. Kiểm tra dependency và version thực
+### 8.2. Checking Dependencies and Actual Versions
 
-Các lệnh sau là **gợi ý cho người học chạy trong dự án ứng dụng**, không phải thao tác đã được thực thi trên module bài viết:
+The following commands are **suggestions for learners to run in an application project**, not commands already executed against this article module:
 
 ```bash
-# Đối chiếu JDK và công cụ build
+# Compare JDK and build tools
 java -version
 mvn -version
 
-# Xem dependency Web Flow, Spring Expression và EL
+# Inspect Web Flow, Spring Expression, and EL dependencies
 mvn dependency:tree -Dincludes=org.springframework.webflow:*,org.springframework:spring-expression
 
-# Xem toàn bộ graph, tránh bỏ qua dependency do library khác kéo vào
+# Inspect the full graph to avoid missing transitive dependencies pulled in by other libraries
 mvn dependency:tree -Dverbose
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -404,181 +404,181 @@ Với Gradle:
 ./gradlew dependencyInsight --dependency spring-expression --configuration runtimeClasspath
 ```
 
-Trên Windows dùng `.\gradlew.bat`. Những lệnh này hỗ trợ xác định thư viện **đã resolve**; cần đối chiếu thêm JAR trong WAR/Boot JAR, server module, runtime JVM, context configuration và log để biết parser nào đang hoạt động. Không suy ra parser từ tên file `spring-expression-*.jar` vì SpEL jar có thể chỉ là dependency được nạp nhưng flow chọn Unified EL.
+On Windows use `.\gradlew.bat`. These commands help identify **resolved** libraries; also cross-check JARs inside the WAR/Boot JAR, server modules, JVM runtime, context configuration, and logs to know which parser is active. Do not deduce the parser from a `spring-expression-*.jar` filename alone, because the SpEL JAR might simply be loaded as a dependency while the flow selects Unified EL.
 
-### 8.3. Bốn lớp chứng cứ
+### 8.3. Four Layers of Evidence
 
-| Lớp | Bằng chứng | Kết luận cho phép |
+| Layer | Evidence | Permitted Conclusion |
 |---|---|---|
-| Declared | XML bean/config Java chỉ định `expression-parser` | Có ý định dùng parser cụ thể. |
-| Resolved | Maven/Gradle graph, source jar và runtime EL API | Các class/implementation cần thiết có thể có mặt. |
-| Packaged | JAR thực tế và Spring config trong artifact | Artifact đưa cấu hình/thư viện tương ứng vào triển khai. |
-| Running | Parser class từ registry builder services, kết quả flow test | Parser và hành vi được xác minh trên môi trường test. |
+| Declared | XML bean/Java config specifying `expression-parser` | Intent exists to use a specific parser. |
+| Resolved | Maven/Gradle graph, source JARs, and runtime EL API | Required classes/implementations may be present. |
+| Packaged | Actual JARs and Spring config inside the artifact | Artifact packages the corresponding configuration/libraries for deployment. |
+| Running | Parser class from registry builder services, flow test results | Parser and behavior are verified in the test environment. |
 
-Mỗi lần so sánh version nên ghi **commit, profile, môi trường, Java/Spring/SWF version và ngày test**. Sự khác biệt giữa staging và production có thể làm kết quả khác nhau dù source giống nhau.
+Each version comparison should record **commit, profile, environment, Java/Spring/SWF versions, and test date**. Differences between staging and production can alter outcomes even from identical source code.
 
-## 9. Bộ kiểm thử hành vi để khóa quyết định parser
+## 9. Behavioral Test Suite to Lock In the Parser Decision
 
-Một regression suite đủ mạnh phải kiểm tra **đầu ra và transition**, không chỉ assert tên class.
+A robust regression suite must verify **outputs and transitions**, not just assert a class name.
 
-### 9.1. Ma trận ca test
+### 9.1. Test Case Matrix
 
-| Ca | Biểu thức / tình huống | Mong đợi |
+| Case | Expression / Scenario | Expected Outcome |
 |---|---|---|
-| Standard expression cơ bản | `bookingService.load(bookingId)` | Trả Booking từ bean và ID đúng kiểu. |
-| Không bọc sai delimiter | `expression="...method()"` | Parse và evaluate thành công trong flow. |
-| Standard bị bọc `#{...}` | `expression="#{...}"` | Test phải phát hiện lỗi cú pháp hoặc không phù hợp ngữ cảnh. |
-| Template view ID | `view="error-#{externalContext.locale}.xhtml"` | Render đúng logical view name cho locale thử nghiệm. |
-| Truy cập scope | `result="flowScope.booking"` | Model có trong flowScope khi state kế tiếp đọc. |
-| Event ID | `currentEvent.id == 'submit'` | Boolean đúng với event thực tế. |
-| Null property | `booking?.customerEmail` | Không ném lỗi trên `null` khi parser SpEL hỗ trợ. |
-| Boolean transition | `bookingService.canConfirm(booking)` | Chỉ đi transition khi trả true. |
-| Numeric conversion | `requestParameters.id` vào `type="long"` | Chuỗi hợp lệ chuyển đúng, giá trị lỗi bị từ chối. |
-| Custom conversion | Kiểu tiền/ngày theo locale | Dùng formatter/converter thật của ứng dụng. |
-| Missing bean | `missingService.check()` | Lỗi resolve rõ ràng, không âm thầm chuyển state. |
-| Postback với session cũ | Execution hết hạn | Báo lỗi/khôi phục theo chính sách, không coi là lỗi parser. |
-| Unified EL migration | Biểu thức legacy có `${...}` | Đối chiếu và đổi sang template `#{...}` khi cần. |
-| JSF view | `h:commandButton action="next"` | JSF lifecycle tạo outcome, SWF nhận event và chuyển state. |
+| Basic standard expression | `bookingService.load(bookingId)` | Returns `Booking` from bean and properly typed ID. |
+| No wrong delimiters | `expression="...method()"` | Parses and evaluates successfully inside the flow. |
+| Standard wrapped in `#{...}` | `expression="#{...}"` | Test must catch syntax or context-mismatch errors. |
+| Template view ID | `view="error-#{externalContext.locale}.xhtml"` | Renders expected logical view name for the test locale. |
+| Scope access | `result="flowScope.booking"` | Model is present in `flowScope` when the next state reads it. |
+| Event ID | `currentEvent.id == 'submit'` | Boolean matches actual event. |
+| Null property | `booking?.customerEmail` | Does not throw on `null` when SpEL parser supports it. |
+| Boolean transition | `bookingService.canConfirm(booking)` | Takes transition only when returning true. |
+| Numeric conversion | `requestParameters.id` into `type="long"` | Valid string converts properly; invalid value is rejected. |
+| Custom conversion | Locale-specific currency/date types | Uses the application's actual formatter/converter. |
+| Missing bean | `missingService.check()` | Clear resolution error, does not silently transition. |
+| Postback with stale session | Expired execution | Errors/recovers per policy, not treated as a parser error. |
+| Unified EL migration | Legacy expression with `${...}` | Reviewed and updated to `#{...}` template where needed. |
+| JSF view | `h:commandButton action="next"` | JSF lifecycle produces outcome; SWF receives event and transitions state. |
 
-Với tất cả các ca, cần khai báo **giá trị input** và **expected state/result** rõ ràng. Các ví dụ trong tài liệu không thay thế regression suite của chính codebase.
+For all cases, declare clear **input values** and **expected states/results**. Examples in documentation do not replace your codebase's own regression suite.
 
-### 9.2. Test nào thực sự cần chạy?
+### 9.2. Which Tests Actually Need to Run?
 
-**Tầng parser:** xác minh lớp adapter và những biểu thức đơn giản. Không dùng một `SpelExpressionParser` thuần với `EvaluationContext` giả rồi kết luận flow parser đúng.
+**Parser layer:** verify the adapter class and simple expressions. Do not use a standalone `SpelExpressionParser` with a fake `EvaluationContext` and conclude the flow parser is correct.
 
-**Tầng flow execution:** khởi chạy flow, cấp `bookingId`, kiểm tra `bookingService.load` được gọi; gửi event `confirm` với `canConfirm=true`/`false` và kiểm tra state. Có thể dùng Spring Web Flow test support tương ứng phiên bản hoặc test tích hợp khởi chạy qua FlowExecutor.
+**Flow execution layer:** launch the flow, supply `bookingId`, verify `bookingService.load` is called; send `confirm` with `canConfirm=true`/`false` and assert states. You can use Spring Web Flow's version-appropriate test support or integration tests executed via `FlowExecutor`.
 
-**Tầng web/view:** với Spring MVC/JSF, gửi POST thực đến flow execution URL; kiểm tra form/EL, conversion, validation, event, redirect và re-render. Đây là nơi phát hiện vấn đề không lộ ra ở parser unit test.
+**Web/view layer:** with Spring MVC/JSF, send real POST requests to the flow execution URL; verify forms/EL, conversion, validation, events, redirects, and re-rendering. This catches issues hidden from parser unit tests.
 
-**Tầng migration:** chạy cùng một bộ input trên stack cũ và stack mục tiêu, lưu bảng kết quả. Chỉ ghi `PASS` nếu hành vi chấp nhận được; thay đổi có chủ đích phải được mô tả và điều chỉnh test rõ.
+**Migration layer:** run the same input suite on both the legacy stack and the target stack, saving a comparison table. Only mark `PASS` if behavior is acceptable; intentional changes must be documented with tests adjusted explicitly.
 
-### 9.3. Bảng ghi kết quả kiểm thử
+### 9.3. Test Result Log Table
 
-| ID | Stack | Parser thực | Expression | Input/context | Output / state | Kết luận |
+| ID | Stack | Actual Parser | Expression | Input/Context | Output / State | Conclusion |
 |---|---|---|---|---|---|---|
-| P01 | SWF 3.x + Spring 6.x | WebFlowSpringELExpressionParser | `bookingService.load(7)` | Bean giả lập hợp lệ | Booking ID 7 | PASS khi được chứng minh |
-| P02 | SWF 3.x + Spring 6.x | Parser thực tế | `currentEvent.id == 'confirm'` | Event confirm | true | VERIFY trước khi chạy |
-| P03 | SWF 4.x + Spring 7.x | Parser thực tế | `error-#{externalContext.locale}.xhtml` | Locale vi_VN | View ID mong đợi | VERIFY trước khi chạy |
+| P01 | SWF 3.x + Spring 6.x | WebFlowSpringELExpressionParser | `bookingService.load(7)` | Valid mock bean | Booking ID 7 | PASS once verified |
+| P02 | SWF 3.x + Spring 6.x | Actual parser | `currentEvent.id == 'confirm'` | `confirm` event | true | VERIFY before running |
+| P03 | SWF 4.x + Spring 7.x | Actual parser | `error-#{externalContext.locale}.xhtml` | Locale vi_VN | Expected View ID | VERIFY before running |
 
-Các giá trị phiên bản và kết quả trên **chỉ minh họa cấu trúc báo cáo**. Tại dự án thật, phải thay bằng version patch cụ thể và evidence: commit, dependency tree, test case và log liên quan. Đừng ghi `PASS` nếu chưa chạy test; `VERIFY` là trạng thái hợp lệ khi mới chuẩn bị dữ liệu.
+The version numbers and outcomes above **only illustrate the report structure**. In a real project, replace them with exact patch versions and evidence: commit, dependency tree, test cases, and relevant logs. Never mark `PASS` without running the test; `VERIFY` is a valid status while preparing test data.
 
-## 10. Migrate từ Unified EL sang Spring EL: kiểm tra gì?
+## 10. Migrating from Unified EL to Spring EL: What to Check?
 
-Tài liệu Web Flow về EL portability liệt kê những khác biệt thường gặp:
+Web Flow documentation on EL portability lists common differences:
 
-### 10.1. Thay delimiter ở template
+### 10.1. Replacing Template Delimiters
 
-Một mẫu expression cũ có `${...}` có thể cần chuyển sang `#{...}` nếu được dùng ở **template expression của flow XML**:
+An older expression pattern using `${...}` may need to change to `#{...}` if used in a **flow XML template expression**:
 
 ```xml
-<!-- Ví dụ mô tả trước khi migrate (không áp dụng máy móc) -->
+<!-- Pre-migration illustrative example (do not apply mechanically) -->
 <view-state id="localizedError" view="error-${externalContext.locale}.xhtml" />
 
-<!-- Template expression của Web Flow với SpEL -->
+<!-- Web Flow template expression with SpEL -->
 <view-state id="localizedError" view="error-#{externalContext.locale}.xhtml" />
 ```
 
-Không thay đại trà trên mọi file JSP, XHTML, Thymeleaf hoặc Java string vì mỗi công nghệ có quy tắc interpolation khác nhau. Và với thuộc tính yêu cầu **standard expression** như `<evaluate expression="...">`, đừng bổ sung `#{...}`.
+Do not blindly replace across all JSP, XHTML, Thymeleaf, or Java strings, because each technology has its own interpolation rules. And for attributes requiring **standard expressions** such as `<evaluate expression="...">`, do not add `#{...}`.
 
-### 10.2. So sánh currentEvent
+### 10.2. Comparing currentEvent
 
 ```text
 Legacy assumption: currentEvent == 'confirm'
 SpEL-compatible:  currentEvent.id == 'confirm'
 ```
 
-So sánh đúng ID; không dựa vào việc object event tự chuyển thành string theo một parser/provider cụ thể.
+Compare the ID explicitly; do not rely on the event object implicitly converting to a string under a specific parser/provider.
 
-### 10.3. Null handling
+### 10.3. Null Handling
 
 ```text
-Giả định dữ liệu có thể null:
+Assuming data may be null:
 booking?.customerEmail
 booking != null ? booking.customerEmail : null
 ```
 
-SpEL hỗ trợ safe navigation operator `?.`. Không mặc định cả Unified EL, OGNL và SpEL đều có cùng cú pháp hoặc cùng kết quả khi property/bean bằng `null`. Những expression đang đọc nested property phải được kiểm tra ít nhất hai trường hợp: có dữ liệu và không có dữ liệu.
+SpEL supports the safe navigation operator `?.`. Do not assume Unified EL, OGNL, and SpEL share the same syntax or behavior when a property/bean is `null`. Expressions reading nested properties should be tested in at least two cases: present data and missing data.
 
-### 10.4. Conversion/formatting
+### 10.4. Conversion/Formatting
 
-SpEL tích hợp với hệ thống Spring conversion và formatter; Unified EL có cơ chế chuyển kiểu riêng được SWF thích ứng qua conversion service. Một expression chạy tốt trong điều kiện bình thường có thể khác ở locale, enum, date, generic collection hoặc đối tượng custom. Cần ghi lại **type nguồn, type đích, locale, converter/formatter đã dùng** và kỳ vọng sau migration.
+SpEL integrates with Spring's conversion and formatter system; Unified EL has its own coercion rules adapted by SWF via the conversion service. An expression that works under normal conditions may behave differently with locales, enums, dates, generic collections, or custom objects. Document **source type, target type, locale, converter/formatter used**, and post-migration expectations.
 
-Khi ứng dụng dùng Spring MVC data binding, hãy kiểm tra đồng thời configuration của Spring MVC và Web Flow. Tạo formatter trong MVC context không bảo đảm formatter được dùng bởi flow builder services trong mọi cấu hình.
+When an application uses Spring MVC data binding, inspect both Spring MVC and Web Flow configurations simultaneously. Registering a formatter in the MVC context does not guarantee it is used by flow builder services in every setup.
 
-## 11. Phân biệt expression của flow với expression của JSF
+## 11. Distinguishing Flow Expressions from JSF Expressions
 
-Đây là trường hợp dễ đánh đồng nhất trong hệ thống tích hợp Spring Faces.
+This is the easiest thing to conflate in systems integrated with Spring Faces.
 
-Ví dụ Facelets:
+Facelets example:
 
 ```xhtml
 <h:form xmlns:h="jakarta.faces.html">
     <h:inputText value="#{registration.email}" />
-    <h:commandButton value="Tiếp tục" action="next" />
+    <h:commandButton value="Continue" action="next" />
 </h:form>
 ```
 
-- `#{registration.email}` ở `value` được **JSF EL/lifecycle** sử dụng để đọc/ghi model.
-- `action="next"` cung cấp outcome; tích hợp Spring Faces/Web Flow ánh xạ outcome tới event/transition của flow.
-- Các biểu thức trong `<evaluate>` hoặc `<transition if="...">` của flow vẫn được parser do `FlowBuilderServices` cấu hình xử lý.
+- `#{registration.email}` in `value` is used by **JSF EL/lifecycle** to read/write the model.
+- `action="next"` supplies an outcome; Spring Faces/Web Flow integration maps the outcome to a flow event/transition.
+- Expressions in `<evaluate>` or `<transition if="...">` inside the flow are still processed by the parser configured in `FlowBuilderServices`.
 
-Một ứng dụng có thể dùng **Jakarta EL** cho Facelets trong khi flow definition dùng **SpEL**. Điều này không tự mâu thuẫn. Khi kiểm thử, cần tách lỗi của JSF converter/component tree với lỗi của parser Web Flow.
+An application can use **Jakarta EL** for Facelets while flow definitions use **SpEL**. There is no contradiction here. When testing, separate JSF converter/component-tree errors from Web Flow parser errors.
 
-Nếu cấu hình sử dụng chế độ resolve JSF-managed beans trong biểu thức flow, cần kiểm tra builder services đặc biệt của Spring Faces ở **phiên bản ứng dụng**. Ví dụ một số API builder có tùy chọn `enableManagedBeans` làm thay đổi parser adapter; phải xác minh parser instance và cách resolve bean thực tế.
+If the configuration enables resolving JSF-managed beans inside flow expressions, inspect the specialized Spring Faces builder services for your **application version**. For example, some builder APIs offer an `enableManagedBeans` option that alters the parser adapter; verify the actual parser instance and bean resolution behavior.
 
-## 12. Lỗi phổ biến và phương án chẩn đoán
+## 12. Common Errors and Diagnostic Approaches
 
-| Triệu chứng | Nguyên nhân nghi vấn | Cách xử lý |
+| Symptom | Suspected Cause | Resolution |
 |---|---|---|
-| `IllegalArgumentException` khi gọi `<evaluate>` | Bọc standard expression bằng `#{...}` | Bỏ delimiter ở đúng attribute, kiểm tra schema. |
-| `ParserException` ngay khi load flow | Cú pháp không được parser hiện tại hỗ trợ | Xác minh parser bean + biểu thức gây lỗi + version. |
-| `PropertyOrFieldReference` hoặc `EvaluationException` | Sai tên property, thiếu object hoặc context | Kiểm tra scope, bean names và dữ liệu null. |
-| `MethodNotFound`/lỗi gọi method | Sai chữ ký hoặc type conversion | Kiểm tra method signature, type đối số và converter. |
-| Flow đi sai nhánh `if` | Điều kiện false, nhầm event hoặc data stale | Log input, currentEvent.id, kết quả service, transition matching. |
-| Locale đổi tên view không như mong đợi | Template expression hoặc locale context sai | Kiểm tra chuỗi template và `externalContext.locale`. |
-| Thêm EL library rồi behavior thay đổi | Classpath ảnh hưởng quá trình chọn parser | Pin parser tường minh và kiểm tra runtime bean. |
-| Không tìm được parser bean | `expression-parser` trỏ sai ID/context | Kiểm tra Spring ApplicationContext và registry sử dụng. |
-| Converter date không chạy trong flow | ConversionService chưa nối đúng | Xác minh flow builder services và parser/conversion path. |
-| Lỗi khi đổi `javax.el` sang `jakarta.el` | Provider thuộc sai thế hệ | Kiểm tra API và implementation/classpath phù hợp. |
-| JSF EL chạy nhưng `<evaluate>` lỗi | Hai expression contexts khác nhau | Kiểm tra JSF EL và SWF parser độc lập. |
+| `IllegalArgumentException` when calling `<evaluate>` | Standard expression wrapped in `#{...}` | Remove delimiters on that attribute, check schema. |
+| `ParserException` when loading flow | Syntax unsupported by current parser | Verify parser bean + offending expression + version. |
+| `PropertyOrFieldReference` or `EvaluationException` | Wrong property name, missing object, or wrong context | Check scopes, bean names, and null values. |
+| `MethodNotFound`/method call error | Signature mismatch or type conversion issue | Check method signature, argument types, and converters. |
+| Flow takes wrong `if` branch | False condition, wrong event, or stale data | Log inputs, `currentEvent.id`, service results, transition matching. |
+| Locale changes view name unexpectedly | Wrong template expression or locale context | Check template string and `externalContext.locale`. |
+| Adding EL library alters behavior | Classpath affects parser auto-selection | Pin parser explicitly and verify runtime bean. |
+| Cannot find parser bean | `expression-parser` points to wrong ID/context | Check Spring `ApplicationContext` and active registry. |
+| Date converter does not run in flow | `ConversionService` not wired properly | Verify flow builder services and parser/conversion path. |
+| Errors when changing `javax.el` to `jakarta.el` | Provider from wrong generation | Verify compatible API and implementation/classpath. |
+| JSF EL works but `<evaluate>` fails | Two separate expression contexts | Check JSF EL and SWF parser independently. |
 
-Nên phân loại lỗi thành **parse-time**, **evaluation-time**, **conversion-time** và **business-time**. Một lỗi business khi `bookingService.load(id)` truy vấn dữ liệu không tồn tại không thể được sửa bằng cách thay parser.
+Categorize errors into **parse-time**, **evaluation-time**, **conversion-time**, and **business-time**. A business error when `bookingService.load(id)` queries nonexistent data cannot be fixed by swapping parsers.
 
-## 13. An toàn khi cho flow đánh giá expression
+## 13. Security When Evaluating Expressions in Flows
 
-SpEL và Unified EL có khả năng truy cập property và gọi phương thức. Một số cấu hình SpEL có tính năng như tham chiếu class hoặc method invocation mạnh; vì vậy **không nhận chuỗi biểu thức do người dùng nhập rồi đưa trực tiếp vào parser/evaluator với quyền ứng dụng**.
+SpEL and Unified EL can access properties and invoke methods. Some SpEL configurations provide powerful capabilities like class references or arbitrary method invocation; therefore, **never accept an expression string entered by a user and pass it directly into a parser/evaluator with application privileges**.
 
-Ví dụ không an toàn về mặt thiết kế là lưu `requestParameters.expression` rồi đưa nó vào dịch vụ biên dịch/đánh giá expression tùy ý. Người dùng có thể thử truy cập bean hoặc method vượt ngoài mục đích nghiệp vụ nếu evaluation context cho phép. Thay vào đó:
+An unsafe design example is storing `requestParameters.expression` and feeding it to a service that compiles/evaluates arbitrary expressions. Users could attempt to access beans or methods beyond business intent if the evaluation context allows it. Instead:
 
-- Giữ expression của flow trong file cấu hình được quản lý bởi người phát triển.
-- Dữ liệu người dùng chỉ là **giá trị đầu vào**, được bind/convert/validate trước khi đưa cho service.
-- Dùng transition/action/service để áp dụng quy tắc quyền, không để client quyết định tên bean/method sẽ gọi.
-- Không xây đường dẫn view hoặc class name trực tiếp từ giá trị request chưa xác thực.
-- Giới hạn thông tin lỗi gửi về client để tránh lộ cấu trúc nội bộ, nhưng lưu đủ log/test evidence phía server.
+- Keep flow expressions inside developer-managed configuration files.
+- User data should only be **input values**, bound/converted/validated before passing to services.
+- Use transitions/actions/services to enforce authorization rules rather than letting the client choose bean/method names to call.
+- Do not build view paths or class names directly from unvalidated request values.
+- Limit error details returned to clients to avoid exposing internal structure, while keeping sufficient logs/test evidence server-side.
 
-Nếu ứng dụng cần cho người dùng định nghĩa biểu thức, đó là một tính năng khác cần evaluation context hạn chế, danh sách phép toán được phép và thiết kế bảo vệ riêng. Không lấy cấu hình flow parser mặc định làm nền cho một expression sandbox công khai.
+If an application needs user-defined expressions, that is a separate feature requiring a restricted evaluation context, an allowlist of permitted operations, and dedicated safeguards. Never use the default flow parser configuration as the basis for a public expression sandbox.
 
-## 14. Quy trình lựa chọn và khóa parser trong dự án
+## 14. Workflow for Choosing and Locking the Parser in a Project
 
-Một quy trình dùng được khi tạo ứng dụng mới hoặc nâng cấp legacy:
+A practical workflow when creating a new application or upgrading a legacy one:
 
-1. **Kiểm kê:** ghi Java, Spring Framework, SWF, Spring Faces (nếu có), Maven/Gradle graph, provider EL và parser bean.
-2. **Xác định chủ sở hữu:** tìm nơi xây dựng `FlowBuilderServices`, nơi registry gắn builder và những registry nào phục vụ flow quan trọng.
-3. **Chọn engine:** ưu tiên SpEL nếu không có ràng buộc kế thừa; nếu phải giữ Unified EL thì ghi lý do, version và tác động conversion/JSF.
-4. **Pin cấu hình:** khai báo parser bằng bean/Java config rõ ràng khi cần ổn định giữa các môi trường; dùng cùng builder services ở registry mong muốn.
-5. **Ghi test về class parser:** kiểm tra instance thực trong Spring context test.
-6. **Ghi test về hành vi:** standard/template, scope, event, null, service call, conversion, transition và view.
-7. **Thử qua web:** thực hiện postback form hợp lệ/sai, back/cancel, JSF/Ajax (nếu dùng), session expired và lỗi phục hồi.
-8. **So sánh khi nâng cấp:** chạy lại cùng test trên dependency mới; khác biệt cần được giải thích trước khi đổi production.
-9. **Ghi quyết định:** lưu parser engine, library versions, source evidence, kết quả test, các expression đã migrate và giới hạn đã biết.
+1. **Inventory:** record Java, Spring Framework, SWF, Spring Faces (if any), Maven/Gradle graph, EL provider, and parser bean.
+2. **Identify ownership:** find where `FlowBuilderServices` is built, where the registry attaches builder services, and which registries serve critical flows.
+3. **Select engine:** prefer SpEL if there are no legacy constraints; if Unified EL must be retained, document the reason, version, and conversion/JSF impact.
+4. **Pin configuration:** declare the parser explicitly via bean/Java config when cross-environment stability is needed; share the same builder services across desired registries.
+5. **Write parser class test:** verify the actual runtime instance in a Spring context test.
+6. **Write behavioral tests:** standard/template, scopes, events, nulls, service calls, conversion, transitions, and views.
+7. **Test over web:** submit valid/invalid form postbacks, back/cancel, JSF/Ajax (if used), expired sessions, and error recovery.
+8. **Compare on upgrade:** rerun the same tests on new dependencies; explain any differences before deploying to production.
+9. **Record decisions:** save parser engine, library versions, source evidence, test outputs, migrated expressions, and known limitations.
 
-Lưu ý khi dùng flow inheritance hoặc subflow: một định nghĩa có thể được xây bởi registry/builder services khác nếu hệ thống chia thành nhiều context. Đừng kết luận parser của **toàn bộ** ứng dụng từ một bean kiểm tra khi những flow khác sử dụng builder riêng.
+Note when using flow inheritance or subflows: a definition might be built by another registry/builder services if the system splits into multiple contexts. Do not deduce the parser for the **entire** application from inspecting one bean if other flows use separate builders.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-### Bối cảnh
+### Context
 
-Một ứng dụng đặt vé có ba state: `selectTrip`, `review` và `completed`. Mã cũ có:
+A ticket booking application has three states: `selectTrip`, `review`, and `completed`. The legacy code contains:
 
 ```xml
 <evaluate expression="tripService.findTrip(tripId)"
@@ -591,45 +591,45 @@ Một ứng dụng đặt vé có ba state: `selectTrip`, `review` và `complete
             if="currentEvent == 'confirm'" />
 ```
 
-Đội phát triển chuyển từ stack sử dụng Unified EL sang Web Flow/Spring mới và muốn **chọn SpEL** cho định nghĩa flow.
+The development team is migrating from a Unified EL stack to a newer Web Flow/Spring stack and wants to **choose SpEL** for flow definitions.
 
-### Yêu cầu
+### Requirements
 
-1. Tìm nơi cấu hình `flow-builder-services` và nối một bean `WebFlowSpringELExpressionParser` đúng với registry đang dùng.
-2. Giữ standard expression của `<evaluate>` ở dạng không bọc delimiter.
-3. Chuyển template view `${externalContext.locale}` sang `#{externalContext.locale}` theo ngữ cảnh.
-4. Kiểm tra kiểu của `currentEvent` và chuyển điều kiện sang so sánh `currentEvent.id`.
-5. Tạo hai trường hợp `tripService.findTrip`: tồn tại và không tồn tại; thiết kế xử lý lỗi/`null` tương ứng.
-6. Viết test chứng minh `tripId` có thể chuyển đúng kiểu, bean `tripService` được resolve, `flowScope.trip` được gán và event `confirm` chuyển đúng.
-7. Thêm một negative test với standard expression sai cú pháp, một test dùng locale khác và một test khi request mất flow execution.
-8. Ghi lại phiên bản Java, Spring, SWF, parser class thực và output test.
+1. Locate the `flow-builder-services` configuration and wire a `WebFlowSpringELExpressionParser` bean properly to the active registry.
+2. Keep the standard expression in `<evaluate>` without delimiters.
+3. Convert the view template `${externalContext.locale}` to `#{externalContext.locale}` as required by context.
+4. Check the type of `currentEvent` and update the condition to compare `currentEvent.id`.
+5. Create two cases for `tripService.findTrip`: found and not found; design corresponding error/`null` handling.
+6. Write tests proving `tripId` converts properly, the `tripService` bean resolves, `flowScope.trip` is assigned, and the `confirm` event transitions accurately.
+7. Add a negative test with invalid standard expression syntax, a test using a different locale, and a test when the request loses its flow execution.
+8. Record Java, Spring, and SWF versions, actual parser class, and test outputs.
 
-*Gợi ý:* hai điểm bẫy có thể tách độc lập là **delimiter không đúng context** và **event object bị so sánh như chuỗi**. Chúng không thể được xác định hoàn toàn bằng việc kiểm tra dependency.
+*Hint:* two traps that can be isolated independently are **wrong delimiters for the context** and **comparing the event object as a string**. Neither can be fully detected just by inspecting dependencies.
 
-### Tiêu chí tự đánh giá
+### Self-Evaluation Criteria
 
-Một bài giải tốt phải giải thích được:
+A solid solution should explain:
 
-- Vì sao Web Flow dùng `org.springframework.binding.expression.ExpressionParser`, không phải bean `SpelExpressionParser` thuần.
-- Vì sao `#{...}` có thể đúng trong view/template expression nhưng sai trong standard expression.
-- Vì sao classpath có EL provider **không đủ** để khẳng định parser flow đang chạy.
-- Cách kiểm tra bean thực và behavior của một `FlowExecution`.
-- Cách phân biệt parse error, resolution error, conversion error và business error.
-- Những biểu thức cần đổi và những biểu thức nên giữ khi migrate từ Unified EL.
-- Nguy cơ bảo mật khi cho đầu vào người dùng điều khiển expression evaluator.
+- Why Web Flow uses `org.springframework.binding.expression.ExpressionParser` rather than a plain `SpelExpressionParser` bean.
+- Why `#{...}` can be right in a view/template expression yet wrong in a standard expression.
+- Why having an EL provider on the classpath is **not enough** to confirm which parser the flow is running.
+- How to inspect the actual bean and behavior of a `FlowExecution`.
+- How to distinguish parse errors, resolution errors, conversion errors, and business errors.
+- Which expressions need changing and which should stay the same when migrating from Unified EL.
+- Security risks of letting user input control the expression evaluator.
 
-## 16. Ghi nhớ và tài liệu tham khảo
+## 16. Takeaways and References
 
-**Quy tắc chọn parser cho Spring Web Flow:** xác định version và cấu hình đã dùng, lựa chọn SpEL hoặc Unified EL theo yêu cầu thực tế, chỉ định parser ở `FlowBuilderServices` khi cần ổn định, rồi **chạy kiểm thử hành vi trên đúng artifact**. Đối với ứng dụng Spring MVC thông thường, adapter SpEL là phương án hợp lý để phối hợp với Spring conversion và action beans. Với một hệ thống JSF hoặc Unified EL cũ, cần kiểm tra riêng lớp EL của view, parser của flow và provider tương ứng.
+**Rule for choosing a Spring Web Flow parser:** verify the version and active configuration, choose SpEL or Unified EL based on actual requirements, pin the parser in `FlowBuilderServices` when stability is needed, and **run behavioral tests on the exact artifact**. For typical Spring MVC applications, the SpEL adapter is a sound choice to coordinate with Spring conversion and action beans. For JSF or legacy Unified EL systems, inspect the view EL layer, flow parser, and corresponding provider separately.
 
-Về cú pháp, hãy nhớ **standard expression thường không có delimiter**, còn **template expression dùng `#{...}` để chèn giá trị vào chuỗi**. Khi thay parser, các trường hợp cần kiểm tra sớm là `currentEvent.id`, safe navigation/null, conversion, bean resolution và lựa chọn view. Kết quả trên flow test mới là chứng cứ xác nhận việc chuyển đổi thành công.
+Regarding syntax, remember **standard expressions usually have no delimiters**, whereas **template expressions use `#{...}` to interpolate values into strings**. When changing parsers, test early for `currentEvent.id`, safe navigation/nulls, conversion, bean resolution, and view selection. Passing flow tests are the evidence confirming a successful transition.
 
-### Nguồn tham khảo
+### References
 
-1. [Spring Web Flow 3.0.x Reference Guide — Expression Language](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_expression_language_el) — standard/template expressions, Spring EL, Unified EL, portability và special variables.
-2. [Spring Web Flow 4.0.x Reference Guide — Expression Language](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/#_expression_language_el) — cách dùng parser, cú pháp và hướng dẫn phiên bản mới.
-3. [Spring Web Flow 3.0.x Reference Guide — System Setup](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_system_setup) — cấu hình `expression-parser` qua `flow-builder-services` và các thành phần registry.
-4. [Spring Web Flow 4.0.x API — ExpressionParser](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/expression/ExpressionParser.html) — interface parser của Spring Binding.
-5. [Spring Web Flow 3.0.1 API — FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/config/FlowBuilderServicesBuilder.html) — điểm cấu hình parser của builder Spring Faces.
-6. [Spring Framework — SpEL Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html) — SpEL parser, evaluation context, conversion và các cơ chế đánh giá.
-7. [Spring Web Flow 2.5.1 Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — đối chiếu cú pháp, parser và những lưu ý khi chuyển hệ thống legacy.
+1. [Spring Web Flow 3.0.x Reference Guide — Expression Language](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_expression_language_el) — standard/template expressions, Spring EL, Unified EL, portability, and special variables.
+2. [Spring Web Flow 4.0.x Reference Guide — Expression Language](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/#_expression_language_el) — parser usage, syntax, and newer version guidance.
+3. [Spring Web Flow 3.0.x Reference Guide — System Setup](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_system_setup) — configuring `expression-parser` via `flow-builder-services` and registry components.
+4. [Spring Web Flow 4.0.x API — ExpressionParser](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/binding/expression/ExpressionParser.html) — Spring Binding's parser interface.
+5. [Spring Web Flow 3.0.1 API — FlowBuilderServicesBuilder](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/faces/config/FlowBuilderServicesBuilder.html) — parser configuration point in Spring Faces' builder.
+6. [Spring Framework — SpEL Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html) — SpEL parser, evaluation context, conversion, and evaluation mechanisms.
+7. [Spring Web Flow 2.5.1 Reference Guide](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — cross-referencing syntax, parsers, and legacy migration notes.

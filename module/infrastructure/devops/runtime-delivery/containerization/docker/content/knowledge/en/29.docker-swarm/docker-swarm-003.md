@@ -1,23 +1,23 @@
-# Task, số bản sao và trạng thái mong muốn
+# Tasks, Replica Counts, and Desired State
 
-Khi chạy một container bằng `docker run`, người vận hành thường nghĩ theo mô hình “container này đang chạy hay đã dừng?”. Trong **Docker Swarm**, câu hỏi vận hành quan trọng hơn là: **service phải có bao nhiêu bản sao đang chạy, hiện có bao nhiêu, và Swarm manager đang làm gì để đưa hệ thống về trạng thái đã khai báo?**
+When running a container with `docker run`, operators usually think in terms of “is this container running or stopped?”. In **Docker Swarm**, the more important operational question is: **how many replicas should the service have running, how many are currently running, and what is the Swarm manager doing to bring the system back to its declared state?**
 
-Ví dụ, một service HTTP được cấu hình **3 replicas**. Nếu một task bị lỗi, Swarm không “hồi sinh” chính task đó; orchestrator tạo **task mới** để duy trì số bản sao mong muốn. Trong thời gian chuyển đổi, `docker service ls` có thể hiển thị `2/3`: số đang chạy chưa bằng số cần có. Đây là tín hiệu cần chẩn đoán, không phải lý do ngay lập tức xóa container hoặc sửa số replica thành 2.
+For example, an HTTP service is configured with **3 replicas**. If one task fails, Swarm does not “resurrect” that exact task; the orchestrator creates a **new task** to maintain the desired replica count. During the transition, `docker service ls` may show `2/3`: the running count does not yet match the desired count. That is a signal to diagnose, not a reason to immediately delete containers or change the replica count to 2.
 
-Bài thuộc chương **Docker Swarm** của module Docker (mã dịch vụ `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`), kết nối kiến trúc Docker Engine, vòng đời container, mạng, volume, giới hạn tài nguyên, vận hành và khắc phục sự cố. Nội dung giải thích quan hệ **service → task → container**, cách Swarm duy trì **desired state**, hai mô hình **replicated/global**, cách đọc `docker service ls` và `docker service ps`, hành vi khi scale/update/node lỗi, và cách thực hành an toàn trên cluster riêng.
+This lesson belongs to the **Docker Swarm** chapter of the Docker module (service code `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`), connecting Docker Engine architecture, container lifecycles, networking, volumes, resource limits, operations, and troubleshooting. It explains the **service → task → container** relationship, how Swarm maintains **desired state**, the **replicated/global** models, how to read `docker service ls` and `docker service ps`, behavior during scaling/updates/node failures, and how to practice safely on a dedicated cluster.
 
-> **Phạm vi và an toàn:** Các lệnh thay đổi trạng thái cluster (`swarm init`, `service create/scale/update/rm`, `node update`) chỉ dành cho **Docker Engine/VM riêng phục vụ lab đã được phép sử dụng**. Trên Swarm thật hoặc shared Docker context, chỉ dùng những lệnh quan sát khi có quyền; không tự ý tạo cluster mới, drain node, force update hay xóa service. Ví dụ dùng Linux containers, Docker Engine Swarm mode và Bash; thao tác quản trị service phải chạy thông qua **manager node**.
+> **Scope and safety:** Commands that change cluster state (`swarm init`, `service create/scale/update/rm`, `node update`) are strictly for a **dedicated Docker Engine/VM authorized for lab use**. On a real Swarm or shared Docker context, use only read-only inspection commands when authorized; never initialize a new cluster, drain a node, force an update, or remove services arbitrarily. Examples use Linux containers, Docker Engine Swarm mode, and Bash; service administration must go through a **manager node**.
 
-## 1. Bốn khái niệm nền tảng: swarm, service, task và container
+## 1. Four foundational concepts: swarm, service, task, and container
 
-| Khái niệm | Định nghĩa | Ai quản lý và điều gì được giữ? |
+| Concept | Definition | Who manages it and what is preserved? |
 | --- | --- | --- |
-| **Swarm** | Cụm một hoặc nhiều Docker Engines (nodes) cùng thực hiện service workloads | Các **manager nodes** duy trì trạng thái cluster; **worker nodes** thực thi task |
-| **Service** | Khai báo ứng dụng cần chạy: image, command, mode, replicas, network, resources, restart/update policy | Service có **ServiceSpec/desired state** được manager lưu và đối chiếu liên tục |
-| **Task** | Đơn vị lập lịch nhỏ nhất: một lần cố gắng thực thi một container trên node | Có **task ID riêng** và lifecycle tiến **một chiều**; kết thúc rồi không trở lại chạy |
-| **Container** | Tiến trình và môi trường filesystem/network thực thi task trên một Docker Engine | Trong Swarm hiện hành, **mỗi task tạo một container**; container được tạo/xóa theo task lifecycle |
+| **Swarm** | Cluster of one or more Docker Engines (nodes) running service workloads together | **Manager nodes** maintain cluster state; **worker nodes** execute tasks |
+| **Service** | Declaration of the application to run: image, command, mode, replicas, networks, resources, restart/update policies | Service has a **ServiceSpec/desired state** stored and continuously reconciled by managers |
+| **Task** | Smallest scheduling unit: a single attempt to execute one container on a node | Has a **unique task ID** and a **one-way** lifecycle; once terminal, it never returns to running |
+| **Container** | Process and filesystem/network environment executing the task on a Docker Engine | In current Swarm, **each task creates one container**; created/removed along the task lifecycle |
 
-**Replicated service** mô tả *muốn có N task đang chạy*. Nó không mô tả một tập N container cụ thể phải tồn tại mãi mãi. Đây là sự khác nhau giữa **khai báo ý định** và **điều khiển từng container**.
+A **replicated service** describes *wanting N running tasks*. It does not describe a fixed set of N specific containers that must exist forever. That is the difference between **declaring intent** and **imperatively controlling individual containers**.
 
 ```mermaid
 flowchart TD
@@ -25,103 +25,103 @@ flowchart TD
     S --> T1["Task: web.1<br/>ID A"]
     S --> T2["Task: web.2<br/>ID B"]
     S --> T3["Task: web.3<br/>ID C"]
-    T1 --> C1["Container A trên node-1"]
-    T2 --> C2["Container B trên node-2"]
-    T3 --> C3["Container C trên node-2"]
-    T2 -. "Nếu thất bại" .-> OLD["Task B: FAILED/SHUTDOWN<br/>lịch sử task"]
-    S -. "Manager tạo task mới cho slot 2" .-> T2N["Task: web.2<br/>ID D"]
-    T2N --> C2N["Container D ở node phù hợp"]
+    T1 --> C1["Container A on node-1"]
+    T2 --> C2["Container B on node-2"]
+    T3 --> C3["Container C on node-2"]
+    T2 -. "If failed" .-> OLD["Task B: FAILED/SHUTDOWN<br/>task history"]
+    S -. "Manager creates new task for slot 2" .-> T2N["Task: web.2<br/>ID D"]
+    T2N --> C2N["Container D on eligible node"]
 ```
 
-### 1.1. Task ID khác replica slot
+### 1.1. Task ID vs. replica slot
 
-Trong `docker service ps web`, tên hiển thị như `web.1`, `web.2` giúp nhận biết **slot replica** trong service. Một slot được mong muốn vẫn có thể trải qua **nhiều task ID khác nhau**:
+In `docker service ps web`, names like `web.1` and `web.2` identify **replica slots** in the service. A single desired slot can go through **multiple distinct task IDs** over time:
 
 ```text
 Service web, slot 2
   Task ID B → Container B → FAILED
   Task ID D → Container D → RUNNING
-  [có thể có những lần thay thế khác]
+  [further replacements may occur]
 ```
 
-Vì vậy, việc nhìn thấy nhiều dòng có tên `web.2` ở `docker service ps` **không nhất thiết là Swarm đang chạy nhiều bản sao của slot 2**. Một số dòng là **task lịch sử**. Phải đọc thêm **DESIRED STATE**, **CURRENT STATE**, **ERROR**, **NODE** và **task ID**.
+Therefore, seeing multiple rows named `web.2` in `docker service ps` **does not necessarily mean Swarm is running multiple copies of slot 2**. Some rows are **historical tasks**. You must also read **DESIRED STATE**, **CURRENT STATE**, **ERROR**, **NODE**, and **task ID**.
 
-### 1.2. Task không phải container có thể restart vô hạn
+### 1.2. Tasks are not containers that restart infinitely in place
 
-Swarm task là một **lần thực thi không quay ngược trạng thái**. Nếu task đi tới `FAILED`, `COMPLETE` hoặc `SHUTDOWN`, không có chuyện cùng task ID chuyển từ `FAILED` trở lại `RUNNING`. Tùy loại service, restart policy và desired state, manager **có thể tạo task mới** để thay thế.
+A Swarm task is a **non-reversible execution attempt**. Once a task reaches `FAILED`, `COMPLETE`, or `SHUTDOWN`, the same task ID never transitions from `FAILED` back to `RUNNING`. Depending on service type, restart policy, and desired state, the manager **may create a new task** to replace it.
 
-Điều này khác tư duy `docker restart CONTAINER` ở Docker standalone: thao tác đó tái khởi động **cùng đối tượng container**, trong khi Swarm điều phối **service và các task thay thế**.
+This differs from standalone `docker restart CONTAINER`, which restarts **the same container object**, whereas Swarm orchestrates **services and replacement tasks**.
 
-## 2. Desired state và reconciliation loop
+## 2. Desired state and the reconciliation loop
 
-**Desired state** (trạng thái mong muốn) là đặc tả mà manager chấp nhận khi người dùng tạo hoặc cập nhật service: số bản sao, image, cấu hình thực thi, tài nguyên, vị trí, restart/update policy, v.v. **Actual/current state** là điều các node và task thực tế đang báo về.
+**Desired state** is the specification accepted by the manager when a user creates or updates a service: replica count, image, runtime config, resources, placement, restart/update policies, etc. **Actual/current state** is what nodes and tasks actually report back.
 
-Swarm manager liên tục **reconcile** (đối chiếu và điều chỉnh): so sánh trạng thái thực tế với trạng thái đã khai báo, lập lịch task mới hoặc dừng task không còn cần, trong khả năng cluster đang có.
+The Swarm manager continuously **reconciles**: comparing actual state against declared desired state, scheduling new tasks or shutting down excess ones within cluster capacity.
 
 ```mermaid
 flowchart TD
-    DS["Service desired state<br/>3 replicas RUNNING"] --> COMP{"So sánh với<br/>trạng thái hiện tại"}
-    ACT["Worker báo task state<br/>2 RUNNING, 1 FAILED"] --> COMP
-    COMP -->|"Thiếu bản sao"| NEW["Tạo task mới,<br/>chọn node phù hợp"]
-    COMP -->|"Thừa bản sao"| STOP["Cho task thừa<br/>desired=SHUTDOWN"]
-    COMP -->|"Đã phù hợp"| HOLD["Giữ trạng thái,<br/>tiếp tục quan sát"]
-    NEW --> REPORT["Node tạo container,<br/>báo trạng thái về manager"]
+    DS["Service desired state<br/>3 replicas RUNNING"] --> COMP{"Compare with<br/>current state"}
+    ACT["Workers report task state<br/>2 RUNNING, 1 FAILED"] --> COMP
+    COMP -->|"Fewer than desired"| NEW["Create new task,<br/>pick eligible node"]
+    COMP -->|"More than desired"| STOP["Set excess task<br/>desired=SHUTDOWN"]
+    COMP -->|"Matches desired"| HOLD["Maintain state,<br/>keep observing"]
+    NEW --> REPORT["Node creates container,<br/>reports state to manager"]
     STOP --> REPORT
     REPORT --> COMP
 ```
 
-**Điểm không được đánh đồng:** `desired replicas = 3` là yêu cầu được lưu; **không bảo đảm** lúc nào hệ thống cũng có ngay 3 container `RUNNING`. Scheduler cần node đủ tài nguyên, image pull thành công, network và runtime sẵn sàng, healthcheck/tiến trình hoạt động, cũng như một manager quorum để tiếp tục điều phối thay đổi.
+**Do not conflate:** `desired replicas = 3` is a stored requirement; it **does not guarantee** 3 `RUNNING` containers exist at every instant. The scheduler needs nodes with sufficient resources, successful image pulls, ready networks and runtimes, healthy processes/checks, and manager quorum to orchestrate changes.
 
-### 2.1. Desired state có thể khác actual state hoàn toàn hợp lệ trong ngắn hạn
+### 2.1. Desired state can legitimately differ from actual state briefly
 
-Một số ví dụ:
+Examples:
 
-- Service vừa được tạo; tasks đang ở `NEW/ASSIGNED/PREPARING` nên cột `REPLICAS` có thể là `0/3`.
-- Worker đang pull image lớn; service có thể hiện `1/3` rồi `3/3` sau một lúc.
-- Node mất kết nối; task cũ chưa được xác nhận hoặc tasks mới đang được scheduler tạo.
-- Update rolling từng batch; các task thuộc phiên bản mới và cũ tạm thời cùng tồn tại tùy update policy.
-- Constraint đặt quá chặt hoặc memory reservation quá lớn; service có thể **kẹt ở pending** và mãi không đạt đủ replicas.
+- A service was just created; tasks are in `NEW/ASSIGNED/PREPARING`, so `REPLICAS` may show `0/3`.
+- A worker is pulling a large image; the service may show `1/3` and then `3/3` moments later.
+- A node lost connectivity; old tasks are not yet confirmed or replacement tasks are being scheduled.
+- During a rolling update in batches, old and new version tasks temporarily coexist depending on update policy.
+- Constraints are too strict or memory reservations too large; the service may stay **stuck pending** and never reach desired replicas.
 
-Khi actual khác desired, cần xác định đó là **độ trễ hội tụ bình thường** hay **sự cố ngăn hội tụ**. Chỉ nhìn một snapshot rồi gán nhãn lỗi là chưa đủ.
+When actual differs from desired, distinguish **normal convergence delay** from a **fault blocking convergence**. Reading one snapshot and calling it broken is insufficient.
 
-### 2.2. Những điều Swarm không tự giải quyết
+### 2.2. Things Swarm does not solve automatically
 
-Desired state và scheduler **không** thay thế:
+Desired state and the scheduler **do not** replace:
 
-1. Kiểm thử chất lượng/độ sẵn sàng của application; `RUNNING` không có nghĩa HTTP request hoặc transaction đã thành công.
-2. Backup dữ liệu; task được tạo mới không mang theo writable layer của task cũ.
-3. Đồng bộ dữ liệu giữa nodes; local named volume ở node A không tự được tái tạo nội dung trên node B.
-4. High availability cho **một ứng dụng stateful không thiết kế replication**; nhiều task không đồng nghĩa dữ liệu nhất quán.
-5. Capacity planning: 3 replicas trên 1 node vẫn có thể tạo điểm lỗi đơn.
+1. Testing application quality/readiness; `RUNNING` does not mean HTTP requests or transactions succeed.
+2. Data backups; newly created tasks do not inherit the old task's writable layer.
+3. Cross-node data synchronization; a local named volume on node A is not automatically replicated to node B.
+4. High availability for **a stateful app lacking replication design**; multiple tasks do not ensure consistent data.
+5. Capacity planning: 3 replicas on 1 node still create a single point of failure.
 
-## 3. Replica là gì và REPLICAS 2/3 nói lên điều gì?
+## 3. What is a replica and what does `REPLICAS 2/3` tell you?
 
-Với một **replicated service**:
+For a **replicated service**:
 
 ```text
 desired replicas = 3
-running task replicas hiện tại = 2
+current running task replicas = 2
 docker service ls: REPLICAS = 2/3
 ```
 
-Cột `REPLICAS` trong `docker service ls` thể hiện **số task đang RUNNING / số task mong muốn** (đối với replicated services chạy lâu dài). Nó **không** phải tỉ lệ request thành công, số node đang online hay số container tồn tại trong toàn bộ lịch sử.
+The `REPLICAS` column in `docker service ls` displays **currently RUNNING tasks / desired tasks** (for long-running replicated services). It is **not** request success rate, online node count, or total historical containers.
 
-| Quan sát | Diễn giải phù hợp | Hành động tiếp theo |
+| Observation | Proper interpretation | Next action |
 | --- | --- | --- |
-| `3/3` | Đã có 3 task đang RUNNING theo scheduler | Vẫn kiểm tra health/app response, traffic và placement |
-| `2/3` | Có 2 task RUNNING, thiếu 1 so với desired | `service ps --no-trunc` và `node ls` để tìm chỗ kẹt |
-| `0/3` ngay sau create | Tasks chưa chạy hoặc cluster chưa schedule được | Quan sát tiến trình/lỗi image, node/resources |
-| `0/3` kéo dài | Mất khả năng hội tụ | Kiểm tra constraints, reservations, pull/registry, node availability |
-| `0/0` | Service replicated được đặt desired replicas = 0 | Đó có thể là **tạm dừng có chủ đích**, không phải lỗi |
-| `3/3` nhưng khách hàng vẫn lỗi | Số lượng task đủ nhưng readiness/DB/network/app sai | Chẩn đoán app logs, service discovery, health và dependencies |
+| `3/3` | 3 tasks are currently RUNNING per scheduler | Still check health/app responses, traffic, and placement |
+| `2/3` | 2 tasks RUNNING, 1 short of desired | `service ps --no-trunc` and `node ls` to locate the bottleneck |
+| `0/3` right after create | Tasks haven't started or haven't scheduled yet | Watch progress/image errors, nodes/resources |
+| Persistent `0/3` | Failed to converge | Check constraints, reservations, pull/registry, node availability |
+| `0/0` | Replicated service intentionally set to desired replicas = 0 | Often an **intentional pause**, not an error |
+| `3/3` yet clients still fail | Task count met, but readiness/DB/network/app failed | Diagnose app logs, service discovery, health, and dependencies |
 
-### 3.1. Replica không đồng nghĩa một node
+### 3.1. One replica does not mean one node
 
-Nếu cluster có 2 nodes đủ điều kiện và desired replicas = 4, scheduler **có thể** đặt nhiều hơn một task trên cùng node. Không suy `4 replicas` nghĩa là `4 hosts` hay `4 fault domains`.
+If a cluster has 2 eligible nodes and desired replicas = 4, the scheduler **can** place multiple tasks on the same node. Never infer `4 replicas` means `4 hosts` or `4 fault domains`.
 
-Tính phân tán thực tế phụ thuộc tài nguyên, constraints, placement preferences, node availability và topology. Có thể dùng `--replicas-max-per-node` trên Engine hỗ trợ để hạn chế số replica trên mỗi node, nhưng nếu constraints khiến không đủ node, task sẽ không chạy đủ.
+Actual spread depends on resources, constraints, placement preferences, node availability, and topology. On supported Engines, `--replicas-max-per-node` caps replicas per node, though if constraints leave too few nodes, fewer replicas will schedule.
 
-### 3.2. Scale up, scale down và scale về 0
+### 3.2. Scaling up, scaling down, and scaling to 0
 
 ```text
 docker service scale web=5
@@ -129,25 +129,25 @@ docker service scale web=1
 docker service scale web=0
 ```
 
-Đây là **cú pháp minh họa, KHÔNG chạy trên cluster dùng chung**. `docker service scale SERVICE=N` cập nhật desired replica count cho **replicated services**. Lệnh có thể trả về trước khi việc điều phối hoàn toàn hội tụ; phải kiểm tra `docker service ls/ps`.
+This is **illustrative syntax; DO NOT run on a shared cluster**. `docker service scale SERVICE=N` updates the desired replica count for **replicated services**. The command can return before orchestration fully converges; verify via `docker service ls/ps`.
 
-Khi scale:
+When scaling:
 
-- **3 → 5**: manager tạo thêm các task cho số slot cần tăng; mỗi task mới tạo container khi được node chấp nhận.
-- **5 → 2**: manager cho các task dư chuyển về desired `Shutdown` rồi dừng/xóa container theo lifecycle.
-- **2 → 0**: **giữ định nghĩa service**, nhưng không còn task dài hạn nào được mong muốn RUNNING; rất hữu ích khi muốn tạm ngừng một service replicated.
-- **0 → 2**: tạo task mới; không “phục sinh” task ID cũ và không giữ writable layer cũ.
+- **3 → 5**: manager creates tasks for the added slots; each new task spawns a container once accepted by a node.
+- **5 → 2**: manager sets excess tasks' desired state to `Shutdown`, then stops/removes containers per lifecycle.
+- **2 → 0**: **keeps the service definition**, with zero long-running tasks desired RUNNING; useful for temporarily pausing a replicated service.
+- **0 → 2**: creates new tasks; does not “resurrect” old task IDs or preserve old writable layers.
 
-**Không scale database về 0 rồi tin rằng dữ liệu sẽ tự khôi phục trong image.** Phải biết dữ liệu ở volume/storage nào, stateful node placement và thủ tục backup/restore; scale chỉ điều chỉnh task count.
+**Never scale a database to 0 expecting data to survive inside the container image.** Know which volume/storage holds the data, stateful node placement, and backup/restore procedures; scaling only adjusts task counts.
 
-## 4. Đọc đúng hai cột DESIRED STATE và CURRENT STATE
+## 4. Reading `DESIRED STATE` and `CURRENT STATE` accurately
 
-`docker service ps SERVICE` cung cấp góc nhìn task chi tiết hơn `docker service ls`. Hai cột quan trọng nhất:
+`docker service ps SERVICE` gives a more detailed task view than `docker service ls`. The two most important columns are:
 
-- **DESIRED STATE**: trạng thái manager muốn **task cụ thể** tiến tới, ví dụ `Running` hay `Shutdown`.
-- **CURRENT STATE**: trạng thái task **đang thực tế ghi nhận**, ví dụ `Preparing`, `Running`, `Rejected`, `Failed`, `Shutdown`, kèm tuổi của trạng thái.
+- **DESIRED STATE**: state the manager wants **that specific task** to reach, such as `Running` or `Shutdown`.
+- **CURRENT STATE**: **actual observed** task state, such as `Preparing`, `Running`, `Rejected`, `Failed`, or `Shutdown`, plus state age.
 
-Một **ví dụ minh họa, không phải output từ cluster thật**:
+An **illustrative example, not output from a real cluster**:
 
 ```text
 ID         NAME       NODE      DESIRED STATE  CURRENT STATE           ERROR
@@ -157,29 +157,29 @@ TASK_B      \_ web.2  node-b    Shutdown       Failed 8 seconds ago    "task exi
 TASK_C     web.3      node-a    Running        Running 3 minutes ago
 ```
 
-Điểm cần đọc:
+Key things to read:
 
-1. `web.2` có **task mới TASK_D** đang `Preparing`, vì thế nó **chưa được tính là Running**.
-2. Dòng thụt `\_ web.2` là **task lịch sử TASK_B**; `Desired=Shutdown` nhưng `Current=Failed` là thông tin hợp lệ về lần thực thi cũ.
-3. Khi task mới vào `Running`, tổng replicas mới đạt `3/3`; trước đó có thể là `2/3`.
-4. Lịch sử có thể chứa nhiều task cho cùng một slot sau update, restart/replace hoặc drain node. **Không cộng mọi hàng của service ps để tính số replica đang chạy.**
+1. `web.2` has a **new task TASK_D** in `Preparing`, so it **does not count as Running yet**.
+2. The indented row `\_ web.2` is **historical task TASK_B**; `Desired=Shutdown` with `Current=Failed` is valid history from the previous attempt.
+3. Only once the new task enters `Running` will total replicas reach `3/3`; before then it may show `2/3`.
+4. History can retain multiple tasks for the same slot after updates, restarts/replacements, or node drains. **Never sum all rows of `service ps` to count running replicas.**
 
-### 4.1. Desired Shutdown, Current Running có phải lỗi?
+### 4.1. Is `Desired Shutdown, Current Running` an error?
 
-Trong khoảng thời gian task đang dừng, manager đã đặt `Desired=Shutdown` nhưng worker **chưa dừng xong** nên `Current` có thể vẫn `Running` hoặc trạng thái chuyển tiếp. Đây có thể là tình trạng nhất thời bình thường khi scale down hoặc rolling update.
+While a task is stopping, the manager sets `Desired=Shutdown`, yet the worker **has not finished stopping** it, so `Current` can briefly remain `Running` or transitional. This is normal transient behavior during scale-downs or rolling updates.
 
-Nếu kéo dài quá grace period hoặc có lỗi worker/daemon, cần xem service events/tasks và node health. Không kết luận chỉ từ một snapshot vài giây.
+If it persists past the grace period or daemon/worker errors appear, inspect service events/tasks and node health. Do not jump to conclusions from a few-second snapshot.
 
-### 4.2. Desired Running, Current Rejected/Failed có ý nghĩa gì?
+### 4.2. What does `Desired Running, Current Rejected/Failed` mean?
 
-Một task đã bị worker từ chối hoặc thất bại vẫn được ghi trong lịch sử; manager có thể tạo **task thay thế** với desired `Running`. Lỗi cụ thể thường nằm ở cột `ERROR`, ví dụ image không pull được, cấu hình mount sai hoặc tài nguyên thiếu.
+A task rejected by a worker or exited with failure stays recorded in history; the manager can create a **replacement task** with desired `Running`. Specific failure details usually appear in the `ERROR` column—such as image pull failures, invalid mounts, or missing resources.
 
-Đừng coi một task cũ Failed với Desired Shutdown là **một bản sao đang phải được phục hồi bằng cùng task ID**. Hãy tìm **task mới nhất cùng slot** và xem manager có tiếp tục tạo task hay không.
+Do not mistake an old `Failed` task with `Desired Shutdown` for **a replica still needing recovery under that same task ID**. Find the **latest task for that slot** and check whether the manager is scheduling replacements.
 
-### 4.3. Lệnh quan sát quan trọng
+### 4.3. Essential inspection commands
 
 ```bash
-# Những lệnh đọc-only, chỉ chạy từ manager/context được cấp quyền.
+# Read-only commands; run only from an authorized manager/context.
 docker service ls
 docker service ps web
 docker service ps --no-trunc web
@@ -187,30 +187,30 @@ docker service ps --filter desired-state=running web
 docker service ps --format 'table {{.Name}}\t{{.Node}}\t{{.DesiredState}}\t{{.CurrentState}}\t{{.Error}}' web
 ```
 
-`--no-trunc` đặc biệt hữu ích khi cần full task ID, full image reference/digest và thông báo lỗi không bị cắt. `--filter desired-state=running` lọc **desired state**, không phải chỉ các task **đang CURRENT RUNNING**. Sau khi lọc, vẫn phải đọc `CurrentState`.
+`--no-trunc` is especially valuable for full task IDs, resolved image references/digests, and untruncated error messages. `--filter desired-state=running` filters by **desired state**, not strictly tasks **currently RUNNING**—still inspect `CurrentState` afterward.
 
-## 5. Task lifecycle: một chiều và có trạng thái kết thúc
+## 5. Task lifecycle: one-way with terminal states
 
-Docker Docs mô tả task trải qua các trạng thái, từ khi được manager tạo đến khi chạy và kết thúc:
+Docker Docs describe tasks progressing through states from manager creation through execution and termination:
 
-| Task state | Diễn giải | Điều nên kiểm tra nếu bị kẹt |
+| Task state | Interpretation | What to check if stuck |
 | --- | --- | --- |
-| `NEW` | Task vừa được khởi tạo | Manager/scheduler đang xử lý |
-| `PENDING` | Task chờ xử lý cấp tài nguyên/điều kiện | Node availability, reservations, placement constraints |
-| `ASSIGNED` | Đã được gán cho node | Node daemon/agent có nhận task không |
-| `ACCEPTED` | Node chấp nhận task | Image pull, mounts/network chuẩn bị |
-| `READY` | Worker sẵn sàng bắt đầu | Quy trình chuẩn bị trước khi start |
-| `PREPARING` | Runtime chuẩn bị image/container/network | Image registry, volumes, driver, network |
-| `STARTING` | Container đang được start | Entry point, permissions, process startup |
-| `RUNNING` | Task đang thực thi | Healthcheck, app readiness, network reachability |
-| `COMPLETE` | Task kết thúc thành công | Bình thường cho jobs; cần xem policy ở long-running service |
-| `FAILED` | Task kết thúc lỗi | Exit code, logs, OOM, signal, config |
-| `REJECTED` | Worker từ chối task | ERROR chi tiết, image/platform/mount |
-| `SHUTDOWN` | Task được yêu cầu dừng | Scale down/update, node drain, service removal |
-| `ORPHANED` | Node không còn liên lạc quá lâu | Node/network/manager connectivity |
-| `REMOVE` | Task được yêu cầu loại bỏ do service remove/scale | Scope của thao tác quản trị |
+| `NEW` | Task just initialized | Manager/scheduler processing |
+| `PENDING` | Waiting for resources or conditions | Node availability, reservations, placement constraints |
+| `ASSIGNED` | Assigned to a node | Whether node daemon/agent accepts the task |
+| `ACCEPTED` | Node accepted the task | Image pull, mount/network prep |
+| `READY` | Worker ready to start | Pre-start preparation steps |
+| `PREPARING` | Runtime preparing image/container/network | Registry, volumes, drivers, networking |
+| `STARTING` | Container starting | Entrypoint, permissions, process startup |
+| `RUNNING` | Task executing | Healthcheck, app readiness, network reachability |
+| `COMPLETE` | Task exited cleanly | Normal for jobs; check policy for long-running services |
+| `FAILED` | Task exited with error | Exit code, logs, OOM, signals, config |
+| `REJECTED` | Worker rejected the task | Full `ERROR`, image/platform/mounts |
+| `SHUTDOWN` | Task asked to stop | Scale down/update, node drain, service removal |
+| `ORPHANED` | Node unreachable for too long | Node/network/manager connectivity |
+| `REMOVE` | Task marked for removal from service delete/scale | Scope of admin operation |
 
-Docker Engine API có thể hiển thị thêm `ALLOCATED` trong một số ngữ cảnh. **Không phải task nào cũng đi qua đủ mọi trạng thái theo cùng một đường**: lỗi/nhánh hủy có thể làm lifecycle kết thúc sớm.
+Docker Engine API may also report `ALLOCATED` in some contexts. **Not every task traverses every state along the same path**: failures or cancellations can terminate the lifecycle early.
 
 ```mermaid
 flowchart LR
@@ -223,43 +223,43 @@ flowchart LR
     RUN --> COMP["COMPLETE"]
     RUN --> FAIL["FAILED"]
     RUN --> SHUT["SHUTDOWN"]
-    ASG -. "Có thể" .-> REJ["REJECTED"]
-    FAIL -. "Không quay lại RUNNING" .-> NEWTASK["Manager tạo task KHÁC<br/>nếu desired/restart policy yêu cầu"]
+    ASG -. "Possible" .-> REJ["REJECTED"]
+    FAIL -. "Never returns to RUNNING" .-> NEWTASK["Manager creates ANOTHER task<br/>if desired/restart policy requires"]
     REJ -.-> NEWTASK
 ```
 
-Sơ đồ là mô hình khái niệm. Thứ tự chính xác các trạng thái chuẩn bị có thể tùy runtime và không phải chuỗi tuyến tính bắt buộc; giá trị quan trọng là **task đã kết thúc không tự đi ngược lifecycle**. Một lần thay thế sẽ có **task ID mới**.
+This diagram is a conceptual model. Exact preparation transitions depend on runtime and are not strictly linear; the essential rule is that **a terminal task never moves backward in its lifecycle**. Any replacement gets a **new task ID**.
 
-### 5.1. Service lâu dài khác job kết thúc thành công
+### 5.1. Long-running services vs. jobs that complete cleanly
 
-Một dịch vụ web/worker **chạy lâu dài** thường mong đợi tasks ở `RUNNING`. Nếu process kết thúc bất ngờ, manager xử lý theo desired state và restart policy. Ngược lại, trong **job mode**, `COMPLETE` là **kết quả mong muốn** cho một lượt làm việc đã xong.
+A **long-running** web/worker service expects tasks to stay `RUNNING`. If a process exits unexpectedly, the manager responds per desired state and restart policy. Conversely, in **job mode**, `COMPLETE` is the **expected outcome** for a finished run.
 
-Vì vậy không dùng chung quy tắc “mọi task COMPLETE đều phải restart” cho cả replicated services và jobs.
+Therefore, never apply “every COMPLETE task must restart” uniformly across both replicated services and jobs.
 
-## 6. Scheduler chọn node nào cho mỗi task?
+## 6. How does the scheduler pick a node for each task?
 
-Swarm scheduler nhận yêu cầu trong `ServiceSpec`, tìm những nodes đủ điều kiện rồi gán tasks theo trạng thái cluster. Có ba nhóm ràng buộc chính:
+The Swarm scheduler takes requirements from `ServiceSpec`, finds eligible nodes, and assigns tasks per cluster state. Three main constraint groups apply:
 
-1. **Node availability/health:** node phải đủ điều kiện nhận task, không bị `Drain`, mất kết nối hoặc không sẵn sàng.
-2. **Placement constraints/preferences:** bắt buộc node có labels/attributes phù hợp; preference hỗ trợ xu hướng phân bố nhưng không phải bảo đảm cứng.
-3. **Resource reservations và runtime support:** CPU/memory đặt chỗ, kiến trúc platform, images, network/volume drivers và yêu cầu khả dụng thực tế.
+1. **Node availability/health:** node must be eligible to accept tasks, not `Drain`, disconnected, or down.
+2. **Placement constraints/preferences:** requires matching node labels/attributes; preferences guide distribution without forming hard guarantees.
+3. **Resource reservations and runtime support:** reserved CPU/memory, platform architecture, images, network/volume drivers, and actual host support.
 
 ```mermaid
 flowchart TD
     SPEC["Desired: 3 replicas"] --> CHECK["Swarm scheduler"]
     CHECK --> A{"Node availability<br/>Active + Ready?"}
-    A -->|"Không"| WAIT["Không gán task ở node đó"]
-    A -->|"Có"| B{"Constraints / labels<br/>phù hợp?"}
-    B -->|"Không"| WAIT
-    B -->|"Có"| C{"Reservations<br/>đủ?"}
-    C -->|"Không"| PEND["Task PENDING<br/>service chưa đủ replicas"]
-    C -->|"Có"| ASSIGN["Assign task → worker"]
-    ASSIGN --> EXEC["Worker tạo container<br/>báo current state"]
+    A -->|"No"| WAIT["Do not assign task here"]
+    A -->|"Yes"| B{"Constraints / labels<br/>satisfied?"}
+    B -->|"No"| WAIT
+    B -->|"Yes"| C{"Reservations<br/>available?"}
+    C -->|"No"| PEND["Task PENDING<br/>service short on replicas"]
+    C -->|"Yes"| ASSIGN["Assign task → worker"]
+    ASSIGN --> EXEC["Worker creates container<br/>reports current state"]
 ```
 
-### 6.1. Constraints quá chặt có thể khiến 0/3 kéo dài
+### 6.1. Overly strict constraints can cause persistent `0/3`
 
-Ví dụ mẫu CLI **chỉ để phân tích**:
+CLI example **for analysis only**:
 
 ```text
 docker service create --name example-app \
@@ -269,80 +269,80 @@ docker service create --name example-app \
   nginx:alpine
 ```
 
-Nếu không có node nào mang label `zone=blue`, hoặc không node nào đủ memory **reservation**, manager **không thể gán đủ 3 tasks**. Tăng thời gian chờ hoặc chạy `docker service update --force` không sửa được sự thiếu capacity/label.
+If no node carries label `zone=blue`, or no node has enough memory **reservation**, the manager **cannot schedule 3 tasks**. Waiting longer or running `docker service update --force` will not fix missing capacity or labels.
 
-**Reservation khác limit:** `--reserve-memory` ảnh hưởng admission/scheduling; `--limit-memory` ràng buộc mức memory được phép sử dụng khi container chạy. Một task có thể được schedule nhưng chết OOM khi mức dùng vượt limit.
+**Reservation vs. limit:** `--reserve-memory` governs scheduling admission; `--limit-memory` caps runtime usage on the node. A task can schedule cleanly and still get OOM-killed if usage exceeds its limit.
 
-### 6.2. Node availability Active, Pause, Drain
+### 6.2. Node availability: `Active`, `Pause`, `Drain`
 
-| Availability | Scheduler hành xử ra sao? | Tác động tới replicas |
+| Availability | How does the scheduler behave? | Impact on replicas |
 | --- | --- | --- |
-| **Active** | Node sẵn sàng nhận tasks mới nếu đủ điều kiện | Có thể đưa service tới desired |
-| **Pause** | Không nhận tasks mới; các tasks đang chạy thông thường được giữ | Giảm lựa chọn cho scale up/replacement |
-| **Drain** | Không nhận tasks mới; tasks của Swarm services trên node được dừng/điều phối lại | Service có thể tạm tụt replica count nếu node khác chưa/không đủ sức |
+| **Active** | Node accepts new tasks if eligible | Allows service to converge to desired |
+| **Pause** | Rejects new tasks; existing running tasks generally remain | Reduces options for scale-ups/replacements |
+| **Drain** | Rejects new tasks; Swarm stops/reschedules Swarm service tasks off the node | Service count may temporarily dip if other nodes lack capacity |
 
-`docker node update --availability drain NODE` là **thao tác thay đổi cluster quan trọng**, chỉ quản trị viên được phép thực hiện sau khi kiểm tra capacity, lưu trữ và kế hoạch bảo trì. Trạng thái Drain **không dừng standalone containers** tạo bằng `docker run` hoặc `docker compose up` trên node đó.
+`docker node update --availability drain NODE` is a **major cluster-mutating operation**, run only by authorized admins after checking capacity, storage, and maintenance plans. `Drain` **does not stop standalone containers** created with `docker run` or `docker compose up` on that node.
 
-### 6.3. Không nên hiểu Swarm tự cân bằng lại mọi task khi node trở về
+### 6.3. Do not expect Swarm to rebalance all tasks when a node returns
 
-Sau khi đưa node từ `Drain` về `Active`, task đã được thay thế trên node khác **không nhất thiết tự chuyển về node cũ ngay**. Scheduler chủ yếu bố trí task khi cần tạo/thay thế theo desired state; không dùng việc node vừa active làm bằng chứng service sẽ được “re-balance” tức thời.
+After switching a node from `Drain` back to `Active`, tasks previously replaced onto other nodes **do not automatically move back immediately**. The scheduler mainly places tasks when creating or replacing them per desired state; returning a node to Active does not mean services instantaneously “re-balance.”
 
-Đánh giá placement bằng `docker service ps`, `docker node ls` và cấu hình service; nếu cần thay đổi phân bố, sử dụng change plan/rolling update có kiểm soát, không force update ngẫu nhiên ở production.
+Inspect placement with `docker service ps`, `docker node ls`, and service config; if redistribution is needed, use a controlled change plan/rolling update rather than arbitrary force updates in production.
 
-## 7. Replicated, global và job modes: số bản sao không luôn có cùng nghĩa
+## 7. Replicated, global, and job modes: replica counts don't always mean the same thing
 
-Docker Swarm hiện hỗ trợ các **service modes**:
+Docker Swarm currently supports these **service modes**:
 
-| Mode | Desired state là gì? | Cách tính số task | Use case phù hợp |
+| Mode | What is the desired state? | How is task count calculated? | Best use case |
 | --- | --- | --- | --- |
-| **replicated** (mặc định) | Duy trì **N task đang chạy** | `--replicas N`; có thể scale 0 | Web/API, worker xử lý message dài hạn |
-| **global** | Duy trì **một task trên mỗi node đủ điều kiện** | Tính theo số node/constraints hiện tại | Monitoring/logging agent theo node |
-| **replicated-job** | Chạy **N lượt task đến khi COMPLETE** | N là tổng completions mong muốn; có giới hạn concurrency qua CLI | Batch/migration/scanning chia việc |
-| **global-job** | Chạy **một task hoàn tất trên mỗi node phù hợp** | Theo số node; node mới cũng có lượt job riêng | Maintenance/checks theo node |
+| **replicated** (default) | Maintain **N running tasks** | `--replicas N`; can scale to 0 | Web/API, long-running queue workers |
+| **global** | Maintain **one task per eligible node** | Determined by eligible node count/constraints | Per-node monitoring/logging agents |
+| **replicated-job** | Run **N task executions to COMPLETE** | N is total desired completions; concurrency capped via CLI | Batch/migration/scanning fan-out |
+| **global-job** | Run **one completed task per eligible node** | Per node; newly joined nodes also get a run | Per-node maintenance/checks |
 
-### 7.1. Replicated khác global
+### 7.1. Replicated vs. global
 
 ```mermaid
 flowchart LR
     subgraph REPL["replicated service — replicas=3"]
       R1["node-a: task 1"]
       R2["node-b: task 2 + task 3"]
-      R3["node-c: không có task"]
+      R3["node-c: no task"]
     end
-    subgraph GLOB["global service — 3 node đủ điều kiện"]
+    subgraph GLOB["global service — 3 eligible nodes"]
       G1["node-a: 1 task"]
       G2["node-b: 1 task"]
       G3["node-c: 1 task"]
     end
 ```
 
-**Replicated** khống chế tổng số task. **Global** khống chế một task mỗi node đủ điều kiện, không khai báo số replicas cố định. Khi một node mới được thêm và đủ điều kiện, global service sẽ cố tạo thêm task ở node đó.
+**Replicated** controls total task count. **Global** enforces one task per eligible node without a fixed replica number. When a new eligible node joins, the global service attempts to add a task on that node.
 
-`docker service scale SERVICE=N` **không áp dụng cho global services**. Nếu muốn giảm tập nodes của global service, phải xem lại placement constraints/node availability trên phạm vi được duyệt; không tìm cách buộc `--replicas` vào mode này.
+`docker service scale SERVICE=N` **does not apply to global services**. To change the node footprint of a global service, adjust placement constraints or node availability within approved scope—never try forcing `--replicas` onto global mode.
 
-### 7.2. Job mode cần phân biệt RUNNING và COMPLETE
+### 7.2. Job modes distinguish `RUNNING` from `COMPLETE`
 
-Trong `replicated-job`, `--replicas 10` biểu thị **10 task executions cần hoàn tất**, không phải luôn cần 10 process RUNNING mãi. `--max-concurrent 2` (CLI hỗ trợ) có thể giới hạn chỉ tối đa 2 task jobs đang thực thi cùng lúc. Với `global-job`, một task được thực hiện trên mỗi node phù hợp; node mới tham gia có thể nhận một job.
+In `replicated-job`, `--replicas 10` specifies **10 task executions to complete**, not 10 processes permanently `RUNNING`. `--max-concurrent 2` (where CLI supports it) caps concurrent job tasks at 2. With `global-job`, one task runs per eligible node; newly joined nodes receive a job run.
 
-Job ở trạng thái `COMPLETE` là kết quả mong muốn; job không tự restart chỉ vì đã hoàn tất. **Đừng đọc cột `REPLICAS` của job như tỷ lệ running/desired của một long-running replicated service**: các job đánh giá **completed/total** theo semantics riêng, tùy giao diện phiên bản.
+A job reaching `COMPLETE` is success; jobs do not restart after completing cleanly. **Do not read a job's `REPLICAS` column as the running/desired ratio of a long-running replicated service**: jobs report **completed/total** per job semantics and CLI version.
 
-### 7.3. Ví dụ lựa chọn mô hình
+### 7.3. Mode selection examples
 
-| Nhu cầu | Chọn mode | Vì sao |
+| Need | Choose mode | Why |
 | --- | --- | --- |
-| 4 API instances phục vụ khách hàng liên tục | replicated, 4 | Tổng số bản sao rõ ràng |
-| Agent xuất metrics trên tất cả worker nodes | global với constraint phù hợp | Một agent trên mỗi node |
-| Chạy 20 lượt phân tích file rồi kết thúc | replicated-job | Số lượt hoàn thành cố định, không cần chạy mãi |
-| Thu thập một báo cáo trạng thái ở mỗi node | global-job | Mỗi node một lượt hoàn thành |
+| 4 API instances serving customers continuously | `replicated`, 4 | Explicit total instance count |
+| Metrics exporter agent on all worker nodes | `global` with matching constraint | One agent per eligible node |
+| Run 20 file-analysis batches and exit | `replicated-job` | Fixed number of completions, not permanent |
+| Collect one status report from each node | `global-job` | One completion per node |
 
-Các mode job là phần mở rộng cần kiểm tra Engine/CLI/API version. Bài lab phía sau chỉ dùng **replicated service chạy lâu dài** để làm rõ core reconciliation.
+Job modes are extensions whose Engine/CLI/API support must be verified. The hands-on lab below uses a **long-running replicated service** to keep core reconciliation clear.
 
-## 8. Đọc ServiceSpec: điều chỉnh desired state ở đâu?
+## 8. Reading `ServiceSpec`: where is desired state adjusted?
 
-Với Swarm, định nghĩa service nằm trong **Swarm manager state**, không phải chỉ là một container đã chạy:
+In Swarm, service definitions live in **Swarm manager state**, not merely inside a running container:
 
 ```bash
-# Chỉ đọc; chạy trên manager có quyền.
+# Read-only; run on an authorized manager.
 docker service ls
 docker service inspect --pretty SERVICE
 docker service inspect --format '{{json .Spec.Mode}}' SERVICE
@@ -352,44 +352,44 @@ docker service inspect --format '{{json .Spec.TaskTemplate.Placement}}' SERVICE
 docker service inspect --format '{{json .Spec.UpdateConfig}}' SERVICE
 ```
 
-Các trường đáng chú ý:
+Notable fields:
 
-- `.Spec.Mode.Replicated.Replicas` cho replicated services; `.Spec.Mode.Global` cho global mode.
-- `.Spec.TaskTemplate.ContainerSpec.Image`, command/args/environment/user, mounts và healthcheck mô tả những container được task tạo.
-- `.Spec.TaskTemplate.Resources` chứa limits/reservations dùng để lập lịch và kiểm soát tài nguyên.
-- `.Spec.TaskTemplate.RestartPolicy` mô tả khi nào tạo task thay thế, delay và giới hạn thử lại.
-- `.Spec.TaskTemplate.Placement` mô tả constraints và preferences.
-- `.Spec.UpdateConfig` và `.Spec.RollbackConfig` mô tả hành vi rolling update/rollback.
+- `.Spec.Mode.Replicated.Replicas` for replicated services; `.Spec.Mode.Global` for global mode.
+- `.Spec.TaskTemplate.ContainerSpec.Image`, command/args/environment/user, mounts, and healthcheck describe containers spawned by tasks.
+- `.Spec.TaskTemplate.Resources` holds limits/reservations for scheduling and runtime caps.
+- `.Spec.TaskTemplate.RestartPolicy` defines replacement triggers, delays, and retry caps.
+- `.Spec.TaskTemplate.Placement` defines constraints and preferences.
+- `.Spec.UpdateConfig` and `.Spec.RollbackConfig` define rolling update/rollback behavior.
 
-**Chỉ nhìn container bằng `docker inspect` trên một node không đủ** để hiểu service desired state của toàn cluster. Cần đọc service specification trên manager.
+**Inspecting a container with `docker inspect` on one node is insufficient** to understand cluster-wide service desired state. Read the service specification on a manager.
 
-### 8.1. Các lệnh nào thay đổi desired state?
+### 8.1. Which commands change desired state?
 
-| Lệnh | Tác động lên service | Lưu ý |
+| Command | Effect on service | Notes |
 | --- | --- | --- |
-| `docker service create` | Tạo service spec mới, scheduler tạo tasks | Chỉ chạy manager; image phải khả dụng |
-| `docker service scale NAME=N` | Thay replica count trong replicated service | Có thể chưa hội tụ khi lệnh hoàn tất |
-| `docker service update --replicas N` | Cũng cập nhật replica count | Có thể kết hợp các cấu hình update khác |
-| `docker service update --image ...` | Thay image trong desired spec, thực hiện rollout | Task mới, image digest, rollback policy |
-| `docker service update --force` | Buộc rollout/recreate service tasks dù spec khác không đổi | Dùng có chủ đích; không thay thế sửa lỗi dữ liệu |
-| `docker service rollback NAME` | Trả spec về phiên bản trước được lưu cho rollback | Không phải undo của dữ liệu/migrations |
-| `docker service rm NAME` | Xóa service khỏi Swarm và dừng/xóa tasks | Không dùng nhầm cho tạm ngừng; mất service spec |
+| `docker service create` | Creates new service spec; scheduler creates tasks | Manager only; image must be reachable |
+| `docker service scale NAME=N` | Changes replica count on replicated service | May still be converging when command returns |
+| `docker service update --replicas N` | Also updates replica count | Can be combined with other update flags |
+| `docker service update --image ...` | Updates image in spec and triggers rollout | New tasks, image digest, rollback policy |
+| `docker service update --force` | Forces rollout/recreation even if other spec fields are unchanged | Use purposefully; does not fix data errors |
+| `docker service rollback NAME` | Reverts spec to stored previous version | Does not undo data/migrations |
+| `docker service rm NAME` | Deletes service from Swarm and stops/removes tasks | Never use for temporary pause; discards spec |
 
-Đây là **các lệnh ghi**; áp dụng trong lab riêng ở mục 11, không copy-paste tên service production.
+These are **write commands**; practice them in the dedicated lab in Section 11—never copy-paste production service names.
 
-## 9. Task failures, restart policy và “tự phục hồi”
+## 9. Task failures, restart policy, and “self-healing”
 
-Swarm quản lý task theo desired state **và restart policy**. Mặc định có cơ chế restart phù hợp cho long-running services; tuy nhiên các tùy chọn như `--restart-condition`, `--restart-delay`, `--restart-max-attempts` và `--restart-window` có thể làm thay đổi khi nào manager tạo task mới và bao nhiêu lần thử.
+Swarm manages tasks using desired state **and restart policy**. Defaults handle restarts appropriately for long-running services, yet flags like `--restart-condition`, `--restart-delay`, `--restart-max-attempts`, and `--restart-window` alter when and how many times the manager spawns replacement tasks.
 
-| Tình huống | Manager thường làm gì? | Điều cần cẩn trọng |
+| Scenario | What does the manager usually do? | Caution |
 | --- | --- | --- |
-| Container task crash | Ghi task failed, tạo task khác theo desired state/restart policy | Nếu app crash lặp lại, có thể thấy nhiều task history |
-| Docker healthcheck thất bại | Task có thể bị đánh dấu thất bại và thay thế | Healthcheck sai khiến service lặp vô hạn dù app vẫn tốt |
-| Worker node mất | Phát hiện mất node, cố bố trí task thay thế ở node đủ điều kiện | Cần quorum quản trị và đủ capacity/network |
-| Node bị Drain | Shutdown tasks trên node, schedule task mới trên node Active | Không tác động standalone containers |
-| Scale down | Tasks thừa nhận desired Shutdown | Đây là hành vi mong muốn, không phải crash |
-| Rolling update | Tasks cũ được shutdown, tasks mới tạo theo UpdateConfig | Có thể có giai đoạn old/new cùng tồn tại |
-| Restart policy `none` hoặc giới hạn attempts | Có thể không còn tiếp tục thử ở một số lỗi theo policy | Không hiểu “replicas=3” là bảo đảm tự chữa mọi lỗi |
+| Task container crashes | Marks task failed; creates new task per desired state/restart policy | Repeated app crashes accumulate task history |
+| Docker healthcheck fails | Task can be marked failed and replaced | Misconfigured healthchecks cause endless churn even if app is fine |
+| Worker node lost | Detects node loss; schedules replacement tasks on eligible nodes | Requires manager quorum and spare capacity/network |
+| Node set to `Drain` | Shuts down tasks on node; schedules replacements on `Active` nodes | Does not touch standalone containers |
+| Scale down | Excess tasks receive desired `Shutdown` | Expected behavior, not a crash |
+| Rolling update | Old tasks shut down; new tasks created per `UpdateConfig` | Old and new versions may coexist briefly |
+| Restart policy `none` or attempt cap | May stop retrying on certain failures per policy | Never assume `replicas=3` heals every error forever |
 
 ```mermaid
 sequenceDiagram
@@ -403,27 +403,27 @@ sequenceDiagram
     M->>M: Reconcile desired vs current
     M->>W: Assign task T4 (slot 2)
     W-->>M: T4 PREPARING → RUNNING
-    Note over M,W: Task T2 vẫn là lịch sử,<br/>không sống lại cùng task ID
+    Note over M,W: Task T2 remains history,<br/>never revives with same task ID
 ```
 
-### 9.1. Healthcheck và trạng thái RUNNING không phải cùng một thước đo
+### 9.1. Healthchecks and `RUNNING` are not the same metric
 
-`RUNNING` cho biết task/container đang chạy theo runtime. Độ sẵn sàng thực tế còn phụ thuộc ứng dụng: HTTP endpoint, DB dependency, request success rate, latency và healthcheck logic. Một app có thể trả lỗi mọi request dù process vẫn còn chạy.
+`RUNNING` means the task/container process is running per runtime. Real readiness depends on the application: HTTP endpoints, DB dependencies, request success rate, latency, and healthcheck logic. An app can fail every request while its process remains alive.
 
-Mặt khác, healthcheck không phù hợp (timeout quá ngắn hoặc phụ thuộc service ngoài đang gián đoạn) có thể khiến tasks liên tục bị thay thế. Cần thiết kế startup period, retries và health endpoint bám sát tình trạng ứng dụng.
+Conversely, poorly tuned healthchecks (too short a timeout or tripping on an external dependency blip) can trigger continuous task replacement. Design startup periods, retries, and health endpoints carefully around app behavior.
 
-### 9.2. Replica không tự mang theo state từ task cũ
+### 9.2. Replicas do not carry state from old tasks
 
-Task mới là container mới. **Writable layer** của task cũ không phải storage bền vững; nếu app ghi uploads/session/DB chỉ vào layer container, scheduler không nhân bản nội dung ấy sang task mới. Named volumes với **local driver** thường nằm trên từng node; trùng volume name trên hai nodes **không đồng nghĩa trùng dữ liệu**.
+A new task is a new container. The old task's **writable layer** is not persistent storage; if an app writes uploads/sessions/DB data only into the container layer, the scheduler will not copy that content to replacement tasks. Named volumes using the **local driver** live per node; sharing a volume name across two nodes **does not mean sharing data**.
 
-Với stateful workloads, cần storage/network/backup thiết kế riêng, placement hợp lý và phương án restore được kiểm tra. Swarm tự phục hồi **số task**, không tự tạo **data replication** hay **consistency** cho cơ sở dữ liệu.
+For stateful workloads, design storage, networking, backups, sensible placement, and tested restores. Swarm self-heals **task counts**, not **database replication** or **data consistency**.
 
-## 10. Rolling update: khi desired image đổi thì task nào được thay?
+## 10. Rolling updates: when desired image changes, which tasks are replaced?
 
-Ngoài tăng/giảm replica count, service còn có các phần desired state như image, environment, mounts và update policy. Khi người vận hành cập nhật service, manager tạo những task mang spec mới và cho các task theo spec cũ dừng theo **rolling update policy**.
+Beyond scaling replica counts, services hold desired state for image, environment, mounts, and update policies. When operators update a service, the manager spawns tasks with the new spec and shuts down old-spec tasks per the **rolling update policy**.
 
 ```text
-# CHỈ MINH HỌA CÚ PHÁP - KHÔNG CHẠY TRÊN SHARED CLUSTER.
+# SYNTAX ILLUSTRATION ONLY - DO NOT RUN ON A SHARED CLUSTER.
 docker service update \
   --image example/web:2.0 \
   --update-parallelism 1 \
@@ -433,28 +433,28 @@ docker service update \
   web
 ```
 
-| Tham số | Ý nghĩa | Vấn đề vận hành |
+| Parameter | Meaning | Operational trade-off |
 | --- | --- | --- |
-| `--update-parallelism 1` | Cập nhật tối đa 1 task trong mỗi batch | Giới hạn tác động; rollout có thể lâu |
-| `--update-delay 10s` | Chờ giữa các batch cập nhật | Cho monitoring quan sát trước batch tiếp theo |
-| `--update-order stop-first` | Dừng task cũ trước, sau đó tạo/chạy task mới cho slot | Tạm giảm capacity; không cần tài nguyên chạy song song |
-| `--update-order start-first` | Cố chạy task mới trước khi dừng cũ | Có thể cần **capacity/port** bổ sung; không bảo đảm zero downtime |
-| `--update-monitor` | Khoảng theo dõi task mới để tính thất bại rollout | Cần phù hợp thời gian startup/health |
-| `--update-failure-action pause` | Tạm dừng rollout khi vượt failure threshold | Không tự sửa lỗi image hoặc dependencies |
-| `--update-failure-action rollback` | Cấu hình rollback tự động khi lỗi theo policy | Rollback spec không khôi phục data migrations |
-| `--update-max-failure-ratio` | Tỷ lệ failures chấp nhận trong batch/rollout | Cần kiểm tra với SLA/availability |
+| `--update-parallelism 1` | Update at most 1 task per batch | Limits blast radius; slower rollout |
+| `--update-delay 10s` | Wait interval between batches | Gives monitoring time to observe errors before next batch |
+| `--update-order stop-first` | Stop old task before starting replacement in slot | Brief capacity dip; avoids parallel resource/port usage |
+| `--update-order start-first` | Start new task before stopping old one | May require extra **capacity/ports**; does not guarantee zero downtime |
+| `--update-monitor` | Window watching new task for rollout failure | Must match startup/health duration |
+| `--update-failure-action pause` | Pause rollout when failure threshold is exceeded | Does not fix broken image or dependencies |
+| `--update-failure-action rollback` | Auto-rollback per policy on failure | Spec rollback does not revert data migrations |
+| `--update-max-failure-ratio` | Failure ratio tolerated during rollout | Align with SLA and availability targets |
 
-Không coi `REPLICAS=3/3` trong lúc rolling update là bằng chứng **cả 3 task đều đã dùng image mới**. Trong một giai đoạn, có thể có task cũ đang chạy và task mới đang được tạo. Đối chiếu **IMAGE**, **NODE**, **DESIRED/CURRENT**, task histories và `.UpdateStatus`.
+Do not treat `REPLICAS=3/3` mid-rollout as proof **all 3 tasks run the new image**. Temporarily, old tasks may be running while new tasks are starting. Check **IMAGE**, **NODE**, **DESIRED/CURRENT**, task histories, and `.UpdateStatus`.
 
-### 10.1. Forced update cũng tạo task mới
+### 10.1. Forced updates also create new tasks
 
 ```text
 docker service update --force web
 ```
 
-`--force` làm service tasks được triển khai lại theo update policy dù không có thay đổi khác trong spec. Đây **không phải** `docker restart` chính container cũ; task IDs/container IDs có thể đổi. Dùng có kế hoạch khi cần rollout/recreate, ví dụ để kiểm tra hành vi thay thế task trong lab. Không dùng forced update để “chữa” pending do node không đủ memory hoặc registry không truy cập được.
+`--force` redeploys service tasks per update policy even when no other spec fields changed. It is **not** `docker restart` on the old container; task IDs and container IDs change. Use intentionally when recreating tasks—for instance, observing task replacement in a lab. Never run forced updates to “fix” pending tasks caused by low node memory or unreachable registries.
 
-### 10.2. Rollback quay về service spec trước, không hoàn tác dữ liệu
+### 10.2. Rollback reverts to the previous service spec, not data
 
 ```text
 docker service rollback web
@@ -462,11 +462,11 @@ docker service inspect --pretty web
 docker service ps --no-trunc web
 ```
 
-Đây là cú pháp tham khảo, **không thực thi trên môi trường thật nếu chưa phê duyệt**. `docker service rollback` đưa service specification về phiên bản trước được manager lưu. Nếu release mới đã migration database hoặc ghi dữ liệu theo schema không tương thích, rollback container image **không tự rollback database/volume**.
+Reference syntax only; **do not execute in production without approval**. `docker service rollback` restores the previous service specification retained by the manager. If the new release ran a database migration or wrote incompatible data, rolling back the container image **does not roll back the database or volumes**.
 
-### 10.3. Task history không đồng nghĩa đang chạy hai replica cho một slot
+### 10.3. Task history does not mean two replicas are running for one slot
 
-Ví dụ sau một update của `web` có 2 replicas:
+Example after updating 2-replica `web`:
 
 ```text
 TASK P   web.1        image:v2   Desired Running   Current Running
@@ -475,27 +475,27 @@ TASK R   web.2        image:v2   Desired Running   Current Running
 TASK S    \_ web.2    image:v1   Desired Shutdown  Current Shutdown
 ```
 
-Bốn hàng thể hiện **hai slot đang chạy + hai task lịch sử**, không phải bốn replicas. Lịch sử tasks bị giới hạn bởi cluster task history retention, có thể được quản lý bởi tùy chọn `--task-history-limit` của Swarm; khi lịch sử cũ bị cắt bỏ, hãy dựa thêm vào logging/metrics/audit tập trung.
+Four rows represent **two active slots + two historical tasks**, not four replicas. History retention is bounded by Swarm's `--task-history-limit`; once older tasks are pruned, rely on centralized logging, metrics, and audits.
 
-## 11. Bài lab an toàn: một Swarm một node, quan sát scale và replacement
+## 11. Safe lab: a single-node Swarm to observe scaling and replacement
 
-**Điều kiện:** Chỉ làm trên một **Docker Engine/VM mới, độc lập và dành riêng cho học tập**. Không dùng laptop/daemon đang chạy container có giá trị nếu việc chuyển vào Swarm mode không nằm trong kế hoạch. Không dùng shared manager, không tham gia Swarm production, không expose registry secrets hay public service ports.
+**Prerequisites:** Run only on a **fresh, standalone Docker Engine/VM dedicated to learning**. Never use a laptop/daemon running valuable containers if switching to Swarm mode is unplanned. Never use a shared manager, join a production Swarm, or expose registry secrets or public service ports.
 
-Lab dùng image Alpine và lệnh `sleep 3600` để tạo một tiến trình lâu hơn thời gian thực hành. Nó không cần HTTP, database, bind mount, named volume hay ingress. Nếu image không tải được từ registry, ghi nhận sự cố và không thay bằng image chưa tin cậy.
+This lab uses Alpine and `sleep 3600` to create a process outliving the exercise, requiring no HTTP, database, bind mounts, named volumes, or ingress. If the image fails to pull from the registry, investigate rather than substituting an untrusted image.
 
-### 11.1. Kiểm tra daemon trước khi init
+### 11.1. Check the daemon before init
 
 ```bash
-# READ-ONLY; xác nhận context đang trỏ tới Docker VM chuyên dụng.
+# READ-ONLY; confirm context points to the dedicated lab Docker VM.
 docker context show
 docker version
 docker info --format 'SwarmLocalNodeState={{.Swarm.LocalNodeState}}'
 docker service ls
 ```
 
-Trước khi init, `SwarmLocalNodeState` có thể là `inactive`; `docker service ls` sẽ báo cần manager nếu chưa ở swarm. Nếu output cho biết daemon **đã tham gia Swarm**, **không chạy lại init**, không `swarm leave` và không coi đó là VM lab mới. Hãy dùng cách quan sát read-only ở mục 12.
+Before init, `SwarmLocalNodeState` should be `inactive`; `docker service ls` will report that a manager is required. If output shows the daemon is **already in a Swarm**, **do not run init**, do not run `swarm leave`, and do not treat it as a fresh lab VM. Use read-only observation from Section 12 instead.
 
-Chỉ trên **VM lab chưa thuộc swarm**:
+Only on an **uninitialized lab VM**:
 
 ```bash
 docker swarm init
@@ -503,11 +503,11 @@ docker node ls
 docker info --format 'Swarm={{.Swarm.LocalNodeState}} Manager={{.Swarm.ControlAvailable}}'
 ```
 
-Nếu máy có nhiều giao diện mạng và Docker yêu cầu `--advertise-addr`, chọn **IP thuộc interface của VM lab** theo cấu hình network được duyệt; không đoán IP và không chọn interface production. Trên một node manager, Swarm có thể vừa quản lý vừa chạy service tasks. Đây là lab **không có tính sẵn sàng cao**: manager/host chết thì không có cluster khác tiếp quản.
+If the machine has multiple interfaces and Docker asks for `--advertise-addr`, select the **lab VM's approved interface IP**; never guess IPs or pick a production interface. On a single-node manager, Swarm both administers and runs tasks. This lab has **no high availability**: losing the manager/host loses everything.
 
-### 11.2. Tạo replicated service 2 bản sao
+### 11.2. Create a 2-replica service
 
-Trước khi tạo, xác nhận tên `swarm-tasks-lab` chưa thuộc người khác. Trên manager của **VM lab riêng**:
+Before creating, confirm `swarm-tasks-lab` does not collide with anyone else's service. On the manager of your **dedicated lab VM**:
 
 ```bash
 docker service ls
@@ -524,39 +524,39 @@ docker service ps swarm-tasks-lab
 docker service inspect --pretty swarm-tasks-lab
 ```
 
-Kỳ vọng sau khi hội tụ:
+Expected after convergence:
 
 ```text
 NAME              MODE         REPLICAS
 swarm-tasks-lab   replicated   2/2
 ```
 
-Hai task có thể được đặt **trên cùng node manager của VM lab**; điều đó là đúng vì ví dụ chỉ có một node. Service tạo containers trên node theo scheduler, khác với việc người vận hành phải gọi `docker run` hai lần.
+Both tasks land **on the same lab manager node**; that is expected on a single-node lab. The service creates containers via the scheduler rather than running `docker run` twice manually.
 
-Nếu `REPLICAS=0/2` hoặc `1/2` ngay sau lệnh create, xem `docker service ps --no-trunc swarm-tasks-lab`, đừng vội xóa hay tạo lại service. Nếu image pull chưa hoàn thành, các tasks có thể đang `Preparing`.
+If `REPLICAS` shows `0/2` or `1/2` immediately after creation, check `docker service ps --no-trunc swarm-tasks-lab` instead of deleting/recreating right away; tasks may simply be `Preparing` while pulling the image.
 
-### 11.3. Ghi lại task IDs và kiểm tra containers thật
+### 11.3. Record task IDs and inspect actual containers
 
 ```bash
 docker service ps --no-trunc swarm-tasks-lab
 docker service inspect --format '{{json .Spec.Mode}}' swarm-tasks-lab
 
-# Trên node thực thi task (VM lab đang là một node).
+# On the node running the tasks (the lab VM is one node).
 docker ps --filter label=com.docker.swarm.service.name=swarm-tasks-lab
 ```
 
-Quan sát:
+Observe:
 
-- ServiceSpec chứa desired `Replicated.Replicas=2`.
-- `docker service ps` có **hai task IDs** mới, thường tên logic `swarm-tasks-lab.1` và `.2`.
-- `docker ps` của node đó thấy **containers** thuộc tasks. Trên cluster nhiều node, `docker ps` chỉ nhìn **container ở Docker daemon được kết nối**, còn `docker service ps` trên manager tổng hợp tasks của cả cluster.
+- ServiceSpec shows desired `Replicated.Replicas=2`.
+- `docker service ps` shows **two new task IDs**, logically named `swarm-tasks-lab.1` and `.2`.
+- `docker ps` on that node lists the **containers** backing those tasks. In a multi-node cluster, `docker ps` sees only **containers on the connected Docker daemon**, whereas `docker service ps` on a manager aggregates cluster tasks.
 
-Ghi task IDs vào sổ lab; mục tiếp theo sẽ chứng minh **ID cũ không được sử dụng lại** khi task bị thay.
+Write down the task IDs in your lab notes; the next step proves **old IDs are never reused** when tasks are replaced.
 
 ### 11.4. Scale 2 → 3 → 1 → 0 → 2
 
 ```bash
-# Chỉ thay service do lab này tạo.
+# Modify only the service created by this lab.
 docker service scale swarm-tasks-lab=3
 docker service ls
 docker service ps swarm-tasks-lab
@@ -569,32 +569,32 @@ docker service scale swarm-tasks-lab=0
 docker service ls
 docker service ps swarm-tasks-lab
 
-# Service spec vẫn tồn tại; tạo tasks mới khi tăng desired.
+# The service spec remains; scaling back up creates fresh tasks.
 docker service scale swarm-tasks-lab=2
 docker service ls
 docker service ps --no-trunc swarm-tasks-lab
 ```
 
-**Ghi nhận ở mỗi bước:**
+**Observations per step:**
 
-| Lần thay đổi | Desired replicas | Cột REPLICAS kỳ vọng *sau hội tụ* | Ý nghĩa lịch sử |
+| Change | Desired replicas | Expected `REPLICAS` *after convergence* | History meaning |
 | --- | --- | --- | --- |
-| Vừa tạo | 2 | `2/2` | Có hai task lần đầu |
-| Scale up | 3 | `3/3` | Tạo thêm task cho slot mới |
-| Scale down | 1 | `1/1` | Tasks không cần nữa chuyển Shutdown |
-| Scale về 0 | 0 | `0/0` | Service còn nhưng không có task running mong muốn |
-| Scale lại | 2 | `2/2` | Tạo task IDs mới cho những slot đã bị dừng |
+| Initial create | 2 | `2/2` | First two tasks created |
+| Scale up | 3 | `3/3` | New task created for the third slot |
+| Scale down | 1 | `1/1` | Excess tasks transition to `Shutdown` |
+| Scale to 0 | 0 | `0/0` | Service remains with zero desired running tasks |
+| Scale back up | 2 | `2/2` | New task IDs created for previously stopped slots |
 
-**Tại thời điểm ngay sau scale**, output có thể chưa khớp bảng; lệnh thay đổi desired state không bảo đảm tất cả tasks đã chạy xong. Không dùng `sleep 2` làm “chứng minh hội tụ” chung; quan sát `docker service ls/ps` cho tới khi đủ hoặc xác định lỗi.
+**Immediately after scaling**, output may not yet match the table; updating desired state is asynchronous. Never rely on a generic `sleep 2` to “prove convergence”; inspect `docker service ls/ps` until tasks converge or report an error.
 
-### 11.5. Buộc rollout để thấy task được thay, không gây crash thật
+### 11.5. Force a rollout to observe task replacement without crashing processes
 
-Sau khi `swarm-tasks-lab` đã về `2/2`, chụp task IDs trước:
+Once `swarm-tasks-lab` is back at `2/2`, capture current task IDs:
 
 ```bash
 docker service ps --no-trunc swarm-tasks-lab
 
-# Trên VM lab độc lập, không dùng trên production.
+# On an isolated lab VM only; never run on production.
 docker service update \
   --force \
   --update-parallelism 1 \
@@ -606,140 +606,140 @@ docker service ps --no-trunc swarm-tasks-lab
 docker service inspect --format '{{json .UpdateStatus}}' swarm-tasks-lab
 ```
 
-Kỳ vọng sau khi cập nhật hoàn thành:
+Expected after rollout finishes:
 
-- Tổng `REPLICAS` trở lại `2/2`.
-- **Hai replica slots** vẫn mang tên logic `swarm-tasks-lab.1/.2`.
-- Các **task IDs mới** thay thế task IDs trước update; task cũ còn trong lịch sử với `Desired=Shutdown` và `Current=Shutdown`.
-- Vì `update-parallelism=1`, manager cập nhật theo batch một task, dù trong thời gian ngắn số tasks RUNNING có thể giảm hoặc biến động theo update order.
+- `REPLICAS` returns to `2/2`.
+- The **two replica slots** keep logical names `swarm-tasks-lab.1/.2`.
+- **New task IDs** replace the pre-update task IDs; old tasks remain in history with `Desired=Shutdown` and `Current=Shutdown`.
+- Because `update-parallelism=1`, the manager updates one task per batch, though running count can briefly dip or fluctuate depending on update order.
 
-Đây là cách minh họa **reconciliation + task immutability** mà không cố tình gây OOM hoặc kill tiến trình trên host. Nếu thấy Failed/Rejected, xem cột ERROR thay vì chạy lại `--force` liên tiếp.
+This demonstrates **reconciliation + task immutability** without intentionally triggering OOMs or killing host processes. If `Failed`/`Rejected` appears, inspect `ERROR` instead of repeatedly firing `--force`.
 
-### 11.6. Dọn service lab và xử lý swarm state an toàn
+### 11.6. Clean up the lab service and handle swarm state safely
 
 ```bash
-# Xác nhận đúng service lab và không còn cần lịch sử task.
+# Confirm this is the lab service and task history is no longer needed.
 docker service inspect --pretty swarm-tasks-lab
 docker service rm swarm-tasks-lab
 docker service ls
 ```
 
-**Chỉ khi bạn chính là người đã tạo Swarm một node này trong VM dùng một lần, chắc chắn không có service hoặc node khác, và thật sự muốn đóng lab**, có thể rời Swarm theo quy trình của VM lab:
+**Only if you personally initialized this single-node Swarm on a disposable VM, verified no other services or nodes exist, and truly want to close the lab**, exit Swarm per your lab VM workflow:
 
 ```text
-# KHÔNG CHẠY TRÊN SWARM THẬT.
+# DO NOT RUN ON A REAL SWARM.
 docker swarm leave --force
 ```
 
-`--force` ở manager có thể ảnh hưởng nghiêm trọng tới cluster. Trên daemon đã tham gia Swarm từ trước hoặc bất kỳ cluster nhiều node nào, **không chạy lệnh này**; chỉ dọn service lab riêng do bạn tạo và trả lại quyền quản lý cho người sở hữu cluster.
+`--force` on a manager can severely disrupt a cluster. On any pre-existing Swarm daemon or multi-node cluster, **never run this command**; remove only your own lab service and leave cluster management to its owner.
 
-Không dùng `docker system prune`, `docker volume prune` hay thay đổi image/containers không thuộc lab.
+Never run `docker system prune`, `docker volume prune`, or touch images/containers outside the lab.
 
-## 12. Quan sát Swarm thật mà không thay đổi desired state
+## 12. Observing a real Swarm without changing desired state
 
-Nếu đang làm việc trong tổ chức, bạn có thể **kiểm kê bằng các lệnh đọc-only** trên manager được cấp quyền. Mục đích là so sánh desired/current và tìm nguyên nhân khác biệt, **không sửa cluster trong bước quan sát**.
+In an organization, you can **inventory with read-only commands** on an authorized manager. The goal is comparing desired vs. current state and diagnosing discrepancies **without mutating the cluster during observation**.
 
 ```bash
-# Xác định Docker Engine/manager trước khi xem service.
+# Confirm Docker Engine/manager before inspecting services.
 docker context show
 docker info --format 'SwarmState={{.Swarm.LocalNodeState}} Manager={{.Swarm.ControlAvailable}}'
 docker node ls
 docker service ls
 
-# Thay SERVICE bằng service name/ID đã xác minh chủ sở hữu.
+# Replace SERVICE with a verified service name/ID.
 docker service inspect --pretty SERVICE
 docker service ps --no-trunc SERVICE
 docker service inspect --format '{{json .UpdateStatus}}' SERVICE
 ```
 
-Với một node cụ thể mà bạn được phép xem:
+For a specific node you are authorized to inspect:
 
 ```bash
 docker node inspect --pretty NODE_ID
 docker node ps NODE_ID
 ```
 
-**Khác biệt quan trọng:**
+**Important distinctions:**
 
-- `docker service ps SERVICE`: tập hợp tasks thuộc **service**, có thể chạy trên nhiều nodes, kèm trạng thái lịch sử.
-- `docker node ps NODE_ID`: tập hợp tasks được scheduler đặt tại **node đó**.
-- `docker ps` trên một Docker Engine: chỉ containers trên Engine đang kết nối, **không phải toàn bộ tasks cluster**.
-- `docker service inspect`: spec mong muốn và update status của service, không phải toàn bộ per-container logs.
+- `docker service ps SERVICE`: tasks belonging to the **service**, potentially across multiple nodes, with history.
+- `docker node ps NODE_ID`: tasks assigned by the scheduler to **that node**.
+- `docker ps` on a Docker Engine: only containers on the connected Engine, **not all cluster tasks**.
+- `docker service inspect`: desired spec and update status of the service, not per-container logs.
 
-### 12.1. Trường hợp manager quorum không đủ
+### 12.1. When manager quorum is insufficient
 
-Manager nodes dùng Raft để nhất quán trạng thái cluster. Một Swarm một manager đủ cho lab, **không chịu lỗi mất manager**; cluster cần nhiều manager theo thiết kế quorum phù hợp để tiếp tục điều phối sau sự cố.
+Manager nodes use Raft to keep cluster state consistent. A single-manager Swarm works for a lab, **tolerating zero manager losses**; production clusters need multiple managers sized for quorum to keep orchestrating through failures.
 
-Khi quorum bị mất, tasks đã chạy có thể tiếp tục thực thi trên workers, nhưng **không thể giả định manager vẫn lập lịch/reconcile những thay đổi mới**. Đừng cố chạy `docker service scale` nhiều lần hoặc tự khởi tạo cluster thay thế để “ép đủ replicas” trong khi chưa có kế hoạch phục hồi quorum.
+When quorum is lost, running tasks may continue executing on workers, yet **managers cannot be relied on to schedule or reconcile new changes**. Do not spam `docker service scale` or initialize a replacement cluster to “force replicas up” without a quorum recovery plan.
 
-### 12.2. Lịch sử task không lưu mãi mãi
+### 12.2. Task history is not kept forever
 
-`docker service ps` cho thấy những tasks lịch sử **trong phạm vi retention**. Swarm có thiết lập `task-history-limit` quản trị lượng lịch sử lưu. Khi task cũ không còn trong output, **đừng suy không có lỗi trước đó**; cần logging, metrics và audit tập trung cho điều tra lâu dài.
+`docker service ps` displays historical tasks **within retention limits**. Swarm's `task-history-limit` governs retained history. When old tasks age out of output, **never assume zero prior failures occurred**; use centralized logging, metrics, and audits for long-term investigation.
 
-`docker service logs SERVICE` có thể hỗ trợ điều tra nếu log driver/config hỗ trợ; không phải mọi backend đều cung cấp service logs theo cùng cơ chế. Docker Engine worker/manager logs và ứng dụng cũng có giá trị nếu được thu thập đúng quyền.
+`docker service logs SERVICE` helps when supported by the log driver/config; not all backends support `service logs` identically. Worker/manager Engine logs and app logs remain valuable when accessed with proper authorization.
 
-## 13. Khi task không vào RUNNING: playbook theo từng trạng thái
+## 13. When tasks fail to reach `RUNNING`: playbook by state
 
-Không phải mọi tình huống thiếu replicas đều là crash loop. Chọn **CurrentState gần nhất của task đang được mong muốn chạy** trước khi sửa.
+Not every replica deficit is a crash loop. Check the **latest `CurrentState` of tasks desired to run** before making changes.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Lệnh đọc-only / bước tiếp theo |
+| Symptom | Causes to check | Read-only command / next step |
 | --- | --- | --- |
-| `0/3`, tasks `Pending` | Constraints không có node khớp, memory/CPU reservations quá cao, node Drain | `service inspect`, `node ls/inspect` |
-| Tasks `Assigned` lâu | Worker không nhận/sẵn sàng, engine/agent/network manager–worker | `node ls`, `node inspect`, daemon logs |
-| Tasks `Preparing` lâu | Pull image lớn, registry auth, volume/network driver | `service ps --no-trunc`, node logs/image availability |
-| Tasks `Rejected` | Worker từ chối do image/mount/platform/driver/resources | Đọc **ERROR** full, so sánh node architecture và image |
-| Tasks `Failed` ngay sau start | Entrypoint lỗi, permission, env/config, port, OOM, app exits | Task ERROR/exit code, logs, spec, memory limits |
-| Tasks `Running` rồi `Failed` liên tục | App crash/healthcheck, dependency không sẵn sàng, resource leak | Service logs, events, healthcheck/restart policy |
-| Tasks cũ `Shutdown` sau update | Rollout bình thường, task mới thay thế | So task hiện tại với update status, không gọi đó là failure |
-| `3/3` nhưng requests lỗi | Tasks running không bảo đảm app readiness, ingress, DB, DNS | App health/metrics, overlay network/routing mesh |
-| `1/3` sau Drain | Task đang reschedule, node còn lại không đủ capacity | Node availability, resource reservations, task placement |
-| Global service thiếu task trên một node | Node không đủ điều kiện do constraints, Drain, unavailable, resources | Inspect mode/constraints/node status |
-| Job task `Complete` | Công việc kết thúc thành công theo thiết kế | Đánh giá completed/total, không ép job chạy mãi |
-| Manager lỗi quorum | Không duy trì được thay đổi cluster/reconciliation như mong đợi | Quorum/member health, runbook khôi phục quản trị |
+| `0/3`, tasks `Pending` | Constraints match no node, CPU/memory reservations too high, node `Drain` | `service inspect`, `node ls/inspect` |
+| Tasks stuck `Assigned` | Worker unreachable/unready, manager–worker agent/network issue | `node ls`, `node inspect`, daemon logs |
+| Tasks stuck `Preparing` | Large image pull, registry auth, volume/network driver | `service ps --no-trunc`, node logs/image status |
+| Tasks `Rejected` | Worker rejected due to image/mount/platform/driver/resources | Read full `ERROR`, compare node arch and image |
+| Tasks `Failed` right after start | Bad entrypoint, permissions, env/config, port, OOM, app exit | Task `ERROR`/exit code, logs, spec, memory limits |
+| Tasks `Running` then `Failed` repeatedly | App crash/healthcheck, unready dependency, resource leak | Service logs, events, healthcheck/restart policy |
+| Old tasks `Shutdown` after update | Normal rollout, replacement tasks took over | Compare current tasks with update status; not a failure |
+| `3/3` yet requests fail | Running tasks do not guarantee app readiness, ingress, DB, DNS | App health/metrics, overlay network/routing mesh |
+| `1/3` after `Drain` | Task rescheduling, remaining nodes lack capacity | Node availability, resource reservations, placement |
+| Global service missing task on a node | Node ineligible due to constraints, `Drain`, unavailable, resources | Inspect mode/constraints/node status |
+| Job task `Complete` | Work finished cleanly by design | Check completed/total; do not force permanent running |
+| Manager quorum error | Cluster changes/reconciliation blocked | Quorum/member health, admin recovery runbook |
 
-### 13.1. Từng bước điều tra một lỗi 2/3 kéo dài
+### 13.1. Step-by-step investigation of a persistent `2/3` state
 
 ```mermaid
 flowchart TD
-    START["docker service ls: 2/3 kéo dài"] --> PS["docker service ps --no-trunc"]
-    PS --> Q{"Task mong muốn Running<br/>đang ở trạng thái nào?"}
+    START["docker service ls: persistent 2/3"] --> PS["docker service ps --no-trunc"]
+    PS --> Q{"What state is the desired-Running<br/>task in?"}
     Q -->|"Pending"| P["Check constraints, reservations,<br/>node Active/Ready"]
     Q -->|"Preparing/Assigned"| A["Check image pull, node agent,<br/>network & volume drivers"]
     Q -->|"Rejected/Failed"| F["Read ERROR + service logs,<br/>startup, permissions, OOM"]
-    Q -->|"Running"| R["Kiểm tra task mới nhất,<br/>cập nhật lại service ls và health"]
-    P --> FIX["Đề xuất sửa đúng root cause<br/>sau approval"]
+    Q -->|"Running"| R["Check latest task,<br/>re-check service ls and health"]
+    P --> FIX["Propose root-cause fix<br/>after approval"]
     A --> FIX
     F --> FIX
     R --> FIX
-    FIX --> VERIFY["Quan sát converge → 3/3,<br/>health và data consistency"]
+    FIX --> VERIFY["Verify convergence → 3/3,<br/>health and data consistency"]
 ```
 
-### 13.2. Vì sao tăng replicas không phải cách chữa mọi lỗi?
+### 13.2. Why increasing replicas doesn't fix failures
 
-Nếu `2/3` do không có node nào thỏa memory reservation, tăng desired từ 3 lên 5 có thể tạo thêm tasks **Pending**, chứ không giúp task cũ chạy. Nếu image không pull được, việc tăng replicas cũng chỉ mở rộng số task thất bại và tăng log noise.
+If `2/3` happens because no node satisfies a memory reservation, raising desired replicas from 3 to 5 simply spawns more **Pending** tasks rather than making existing ones run. If image pulls fail, adding replicas just multiplies failed tasks and log noise.
 
-**Sửa nguyên nhân trước**: capacity/constraints, registry, image digest/platform, storage, secrets/config hoặc ứng dụng. Khi cluster hội tụ được, mới đánh giá scale dựa trên traffic và SLO.
+**Fix the root cause first**: capacity/constraints, registry, image digest/platform, storage, secrets/configs, or application code. Once the cluster converges, scale based on traffic and SLOs.
 
-## 14. Swarm service/stack khác Docker Compose chạy trên một host
+## 14. Swarm services/stacks vs. Docker Compose on a single host
 
-Cả Docker Compose lẫn Swarm có thể sử dụng YAML tương tự để mô tả ứng dụng, nhưng **vòng đời thực thi khác nhau**:
+Docker Compose and Swarm can both use similar YAML to describe applications, yet their **execution lifecycles differ**:
 
-| Chủ đề | `docker compose up -d` | `docker stack deploy` / Swarm |
+| Topic | `docker compose up -d` | `docker stack deploy` / Swarm |
 | --- | --- | --- |
-| Đơn vị điều phối | Containers của Compose project trên Docker Engine được kết nối | **Swarm service/task** trên cluster |
-| Ai duy trì desired replicas? | Compose CLI không phải bộ điều phối luôn chạy theo mô hình Swarm | Swarm manager scheduler/orchestrator |
-| Placement trên nhiều nodes | Không tự lập lịch đa node | Scheduler đặt tasks trên các nodes phù hợp |
-| Số bản sao | `--scale` của Compose/triển khai tương ứng | `deploy.replicas` hoặc `service scale` với replicated service |
-| Rolling update/service task history | Không cung cấp cùng Swarm service/task semantics | `UpdateConfig`, `service ps` có task history |
-| Networking | Compose network trên Docker Engine tương ứng | Overlay network/routing mesh/service discovery khi cấu hình phù hợp |
-| Lệnh quan sát | `docker compose ps/logs` | `docker service ls/ps`, `docker stack ps`, `docker node ls` |
-| Thay đổi khai báo | `compose up` so khớp containers với model | `stack deploy` cập nhật Swarm service specs |
+| Orchestration unit | Containers of a Compose project on the connected Docker Engine | **Swarm services/tasks** across a cluster |
+| Who maintains desired replicas? | Compose CLI is not a continuous Swarm-style orchestrator | Swarm manager scheduler/orchestrator |
+| Multi-node placement | Does not schedule across nodes | Scheduler places tasks across eligible nodes |
+| Replica count | Compose `--scale` / deployment settings | `deploy.replicas` or `service scale` on replicated services |
+| Rolling update/task history | Does not provide Swarm service/task semantics | `UpdateConfig`, `service ps` task history |
+| Networking | Compose networks on that Docker Engine | Overlay networks/routing mesh/service discovery when configured |
+| Inspection commands | `docker compose ps/logs` | `docker service ls/ps`, `docker stack ps`, `docker node ls` |
+| Applying declaration changes | `compose up` reconciles local containers with model | `stack deploy` updates Swarm service specs |
 
-**Không chạy `docker compose up` rồi kỳ vọng `docker service ls` có cùng những containers ấy như Swarm tasks.** Những container standalone do Compose quản lý không được Swarm scheduler tái lập nếu worker node mất.
+**Never run `docker compose up` expecting `docker service ls` to manage those containers as Swarm tasks.** Standalone containers managed by Compose are not recreated by the Swarm scheduler if a worker node fails.
 
-### 14.1. Mẫu stack có replicated service
+### 14.1. Sample stack with a replicated service
 
-Ví dụ minh họa file `stack.yml` dành cho một cluster Swarm **đã được quản trị riêng**:
+Illustrative `stack.yml` for a **separately administered Swarm cluster**:
 
 ```yaml
 services:
@@ -765,10 +765,10 @@ networks:
     driver: overlay
 ```
 
-Đây là mô hình để học `deploy.mode`, `deploy.replicas` và `update_config`. Image tag chỉ để minh họa; khi triển khai thật nên dùng image digest đã duyệt. Swarm stack support sử dụng **tập tính năng Compose/stack tương thích với CLI/Engine đang dùng**, không phải mọi tính năng mới của Compose local đều được `docker stack deploy` hỗ trợ.
+This model demonstrates `deploy.mode`, `deploy.replicas`, and `update_config`. The image tag is illustrative; real deployments should use approved image digests. Swarm stack support covers the **Compose/stack feature subset compatible with your CLI/Engine**, so not every modern local Compose option works in `docker stack deploy`.
 
 ```text
-# CHỈ TRIỂN KHAI nếu bạn là quản trị viên của một Swarm lab riêng.
+# DEPLOY ONLY if you administer a dedicated lab Swarm.
 docker stack deploy -c stack.yml demo
 docker stack services demo
 docker stack ps demo
@@ -776,94 +776,94 @@ docker service inspect --pretty demo_api
 docker stack rm demo
 ```
 
-Tên Swarm service thường được gắn prefix tên stack, ví dụ `demo_api`. Khi số replicas thay đổi, scheduler tạo/dừng tasks theo service spec; đừng gọi `docker compose up` trên file stack ở một node khác rồi nghĩ rằng nó đang cập nhật cùng service.
+Swarm services are normally prefixed with the stack name, such as `demo_api`. When replica count changes, the scheduler creates/stops tasks per service spec; never run `docker compose up` on the stack file on another node expecting it to update the same service.
 
-### 14.2. Drift giữa CLI update và stack file
+### 14.2. Drift between CLI updates and stack files
 
-Nếu người vận hành dùng `docker service scale demo_api=5`, desired replicas hiện tại của service thành 5. Nhưng file `stack.yml` vẫn có `replicas: 3`. Khi lần sau `docker stack deploy -c stack.yml demo` tái áp dụng khai báo, **desired state có thể trở lại 3**, tùy thay đổi/semantics của service spec.
+If an operator runs `docker service scale demo_api=5`, the current desired replica count becomes 5. Yet `stack.yml` still states `replicas: 3`. On the next `docker stack deploy -c stack.yml demo`, **desired state may revert to 3** depending on service spec changes/semantics.
 
-Do đó phải chọn **nguồn chân lý**: IaC/stack manifest, quy trình scale khẩn cấp hay controller tự động. Nếu cần scale tạm thời qua CLI, ghi change/audit và cập nhật manifest để tránh “bị kéo về” vào lần deploy kế tiếp.
+Choose a **single source of truth**: IaC/stack manifest, emergency scaling procedures, or an automated controller. If scaling temporarily via CLI, log the change/audit and update the manifest so the next deploy doesn't revert it unintentionally.
 
-## 15. Hạ tầng thực tế: replicas, network và stateful storage
+## 15. Production reality: replicas, networking, and stateful storage
 
-### 15.1. Có 3 replicas không đồng nghĩa có 3 vùng lỗi
+### 15.1. Three replicas do not equal three fault domains
 
-Một service có `replicas=3` có thể nằm:
+A service with `replicas=3` can end up:
 
-- Cả ba tasks trên **một node** nếu đó là node duy nhất và đủ tài nguyên.
-- Hai tasks trên node A, một task trên node B.
-- Mỗi task trên một node khác nhau khi topology/constraints/capacity phù hợp.
+- All three tasks on **one node** if it is the only node with resources.
+- Two tasks on node A and one on node B.
+- One task per distinct node when topology, constraints, and capacity align.
 
-Nếu muốn chịu lỗi node, cần **số node đủ**, phân bố tasks hợp lý, không có shared single point of failure, đúng ingress/network/storage và đủ capacity để chạy tasks thay thế. Nhóm manager phải có quorum để duy trì hoạt động quản trị khi có sự cố.
+To tolerate node failures, ensure **enough nodes**, proper task spread, no shared single point of failure, working ingress/network/storage, and spare capacity for replacements. Managers also need quorum to keep orchestrating during failures.
 
-### 15.2. Routing mesh và DNS không tự chứng minh app sẵn sàng
+### 15.2. Routing mesh and DNS do not prove app readiness
 
-Swarm hỗ trợ service discovery và routing mesh cho published ports theo cấu hình. Tuy nhiên:
+Swarm provides service discovery and routing mesh for published ports per configuration. However:
 
-- `RUNNING` là trạng thái task/container, không phải một hợp đồng rằng DB, cache hay API của ứng dụng đã sẵn sàng.
-- Service discovery VIP/DNS có thể phân phối request giữa các tasks, nhưng người vận hành vẫn phải kiểm tra healthcheck, timeout, retries và graceful shutdown.
-- Khi rollout, các task được dừng/tạo có thể khiến active connections bị gián đoạn nếu ứng dụng không drain, session không chia sẻ hoặc capacity không đủ.
-- Với published port mode `host` (khác ingress routing mesh), ràng buộc host port còn ảnh hưởng placement/số task trên node.
+- `RUNNING` is a task/container state, not a contract that the app's DB, cache, or API is ready.
+- VIP/DNS service discovery distributes traffic across tasks, yet operators must still configure healthchecks, timeouts, retries, and graceful shutdown.
+- During rollouts, stopping/starting tasks can interrupt active connections unless apps drain cleanly, sessions are externalized, and spare capacity exists.
+- With `mode=host` published ports (unlike ingress routing mesh), host port bindings further constrain per-node task placement.
 
-**Không lấy cột `3/3` làm thay thế cho smoke test và application monitoring.**
+**Never substitute `3/3` for smoke tests and application monitoring.**
 
-### 15.3. Swarm không sao chép named volume giữa nodes
+### 15.3. Swarm does not replicate named volumes across nodes
 
-Hãy tưởng tượng service ghi vào `/data` gắn named volume local `app-data` trên worker A. Khi node A lỗi và Swarm tạo task mới trên worker B, **tên volume local trùng nhau không chứng minh nội dung dữ liệu giống nhau**.
+Imagine a service writing `/data` to a local named volume `app-data` on worker A. When node A fails and Swarm creates a replacement task on worker B, **matching local volume names do not mean matching data**.
 
-| Thành phần lưu trạng thái | Hành vi khi task bị thay thế/di chuyển | Yêu cầu vận hành |
+| State storage option | Behavior when task is replaced/moved | Operational requirement |
 | --- | --- | --- |
-| Container writable layer | Không tự được chuyển qua task mới | Không lưu dữ liệu cần persist ở layer |
-| Named volume driver local | Phụ thuộc node chứa volume; không đồng bộ giữa nodes | Placement cố định nếu phù hợp, hoặc storage có replication |
-| Bind mount host path | Tham chiếu đường dẫn trên node **được schedule**, có thể khác dữ liệu giữa nodes | Kiểm kê host path/ownership; không assume path giống là data giống |
-| External/distributed volume driver | Có thể cung cấp shared/remote storage theo đặc tính driver | Kiểm tra attach modes, consistency, fencing, backup |
-| Database ngoài cluster | Task mới có thể kết nối lại nếu network/secrets/config phù hợp | HA, migration và credentials được quản lý |
-| Secrets/configs của Swarm | Được gắn vào tasks được cấp quyền theo service spec | Rotate/version, scope, không log giá trị |
+| Container writable layer | Never transfers to replacement task | Never store persistent data in container layer |
+| Local-driver named volume | Bound to the host holding the volume; not synced across nodes | Pin placement if appropriate, or use replicated storage |
+| Host path bind mount | Reads path on whichever **node gets scheduled**; data differs per node | Inventory host paths/ownership; never assume same path = same data |
+| External/distributed volume driver | Can provide shared/remote storage per driver characteristics | Verify attach modes, consistency, fencing, backups |
+| External database outside cluster | New tasks reconnect if network/secrets/config match | Managed HA, migrations, and credentials |
+| Swarm secrets/configs | Mounted into authorized tasks per service spec | Rotate/version, scope narrowly, never log values |
 
-**Scale replicas của database lên 3 không làm database tự có replication protocol hoặc leader election.** Các ứng dụng stateful phải có thiết kế dữ liệu riêng; Swarm chỉ là một thành phần điều phối container.
+**Scaling a database to 3 replicas does not give it a replication protocol or leader election.** Stateful applications require dedicated data architecture; Swarm is only the container orchestrator.
 
-### 15.4. Giới hạn tài nguyên ảnh hưởng trực tiếp đến số task thực tế
+### 15.4. Resource limits directly affect achievable task counts
 
-Ví dụ service đòi mỗi replica reservation 1 GiB RAM. Nếu cluster chỉ còn 2 GiB khả dụng theo scheduler, desired `replicas=3` có thể chỉ hội tụ được 2 tasks. **Không sửa bằng cách bỏ memory reservation bừa**: có thể khiến workload bị OOM sau khi schedule.
+Suppose a service requires a 1 GiB RAM reservation per replica. If the cluster has only 2 GiB schedulable RAM left, desired `replicas=3` converges to at most 2 tasks. **Do not fix this by blindly deleting memory reservations**: workloads may get OOM-killed once scheduled.
 
-Xác minh `.Spec.TaskTemplate.Resources.Reservations`, `docker node inspect`, giới hạn CPU/memory thực tế và sức khỏe node. Tách hai câu hỏi: scheduler **có thể đặt task không?** và container **chạy ổn khi đã được đặt không?**
+Inspect `.Spec.TaskTemplate.Resources.Reservations`, `docker node inspect`, real CPU/memory limits, and node health. Separate two questions: **can the scheduler place the task?** and **does the container run stably once placed?**
 
-## 16. Các hiểu nhầm thường gặp
+## 16. Common misconceptions
 
-| Nhận định sai | Giải thích đúng | Cách kiểm chứng |
+| Misconception | Accurate explanation | How to verify |
 | --- | --- | --- |
-| “Replicas 3 nghĩa là 3 máy” | Scheduler có thể đặt nhiều tasks trên một node | `docker service ps` và cột NODE |
-| “`2/3` là có 3 container, 2 cái healthy” | Là **2 task RUNNING / 3 desired** cho replicated long-running service | `docker service ls`, `service ps` |
-| “Task Failed rồi manager restart task ID đó” | Task lifecycle tiến một chiều; task thay thế có ID mới | `service ps --no-trunc` |
-| “Dòng Shutdown cũ là một replica cần restart” | Dòng thụt là task history; desired Shutdown có thể đúng | So task mới nhất theo slot và task ID |
-| “Desired Running nghĩa là process đang Running” | Desired và Current là hai cột khác nhau | `docker service ps` |
-| “Scale 0 xóa định nghĩa service” | Với replicated service, scale 0 giữ service spec | `docker service inspect` |
-| “Global service cũng scale bằng replicas=3” | Global theo số nodes đủ điều kiện, không dùng `service scale` | `docker service inspect .Spec.Mode` |
-| “Task COMPLETE luôn là lỗi” | Với job mode, COMPLETE là kết quả mong muốn | Xem service mode và job semantics |
-| “Đã 3/3 nên application chắc chắn OK” | Không chứng minh HTTP success/readiness/data integrity | Health/metrics/smoke tests |
-| “Node trở về Active là tasks tự rebalance ngay” | Scheduler không cam kết tự di chuyển task đã được đặt về node cũ | Quan sát NODE trước/sau |
-| “Drain node làm dừng mọi docker run container” | Drain chỉ ảnh hưởng Swarm services, không standalone containers | `docker ps` vs `node ps` |
-| “Force update giúp thiếu node trở thành đủ node” | Không tạo thêm capacity hoặc sửa constraint sai | Node/resources/placement |
-| “Tăng replicas làm database có HA” | Replicas không tự sao chép dữ liệu | Storage/database architecture |
-| “docker compose up là Swarm deploy” | Compose local và Swarm service/stack có vòng đời khác nhau | `docker service ls` vs `docker compose ps` |
-| “Rollback image là rollback database” | Chỉ service spec trở lại; data migration không tự hoàn tác | Restore/migration plan |
-| “Thấy 4 dòng service ps nghĩa 4 replicas” | Output gồm task lịch sử | Phân biệt desired/current và slot |
-| “Scale command trả về nghĩa là đã hội tụ” | Scaling có thể bất đồng bộ | Theo dõi service ls/ps và app health |
-| “Node còn Ready thì không thể thiếu task” | Có thể Drain, thiếu reservation hoặc constraint mismatch | Node availability/ServiceSpec |
+| “`replicas 3` means 3 machines” | Scheduler can place multiple tasks on one node | `docker service ps` and `NODE` column |
+| “`2/3` means 3 containers exist, 2 healthy” | Means **2 RUNNING tasks / 3 desired** for long-running replicated service | `docker service ls`, `service ps` |
+| “Task Failed, so manager restarts that task ID” | Task lifecycle is one-way; replacement gets a new ID | `service ps --no-trunc` |
+| “Old `Shutdown` row is a replica needing restart” | Indented row is task history; desired `Shutdown` is normal | Check newest task per slot and task ID |
+| “`Desired Running` means process is currently Running” | `Desired` and `Current` are separate columns | `docker service ps` |
+| “Scaling to 0 deletes the service definition” | On replicated services, scale 0 preserves service spec | `docker service inspect` |
+| “Global services also scale with `replicas=3`” | Global tracks eligible nodes; never uses `service scale` | `docker service inspect .Spec.Mode` |
+| “`COMPLETE` task is always an error” | In job modes, `COMPLETE` is the goal | Check service mode and job semantics |
+| “At `3/3`, the app is definitely healthy” | Does not prove HTTP success, readiness, or data integrity | Health/metrics/smoke tests |
+| “Node back to `Active` rebalances tasks immediately” | Scheduler does not promise moving running tasks back | Compare `NODE` before/after |
+| “Draining a node stops all `docker run` containers” | Drain only affects Swarm services, not standalone containers | `docker ps` vs `node ps` |
+| “Force update turns scarce nodes into enough nodes” | Adds no capacity and fixes no bad constraints | Nodes/resources/placement |
+| “More replicas give databases HA” | Replicas do not replicate data automatically | Storage/database architecture |
+| “`docker compose up` is a Swarm deployment” | Local Compose and Swarm services/stacks have distinct lifecycles | `docker service ls` vs `docker compose ps` |
+| “Image rollback rolls back the database” | Only service spec reverts; data migrations do not undo | Restore/migration plan |
+| “4 rows in `service ps` means 4 replicas” | Output includes historical tasks | Distinguish desired/current and slots |
+| “`scale` returning means convergence completed” | Scaling is asynchronous | Watch `service ls/ps` and app health |
+| “A `Ready` node can never lack tasks” | May be `Drain`, short on reservations, or fail constraints | Node availability/`ServiceSpec` |
 
-## 17. Kịch bản phân tích: service báo 2/3 sau khi mất một node
+## 17. Scenario analysis: service shows `2/3` after losing a node
 
-**Giả định** cluster có ba nodes A, B, C, service `api` muốn 3 replicas; mỗi node đang chạy một task. Sau đó node B mất mạng. Thông tin này hoàn toàn là **bài toán trên giấy**, không phải khuyến nghị cố tình làm mất node.
+**Assume** a cluster has three nodes A, B, and C, and service `api` desires 3 replicas—one running on each node. Then node B loses network connectivity. This is strictly a **tabletop exercise**, not a recommendation to kill nodes intentionally.
 
-| Thời điểm | Desired replicas | Current có thể quan sát | Diễn giải |
+| Time | Desired replicas | Observable current state | Interpretation |
 | --- | --- | --- | --- |
-| T0 bình thường | 3 | `3/3`; tasks A, B, C RUNNING | Đã hội tụ |
-| T1 B mất kết nối | 3 | Có thể hiện `2/3` sau khi manager phát hiện | Task trên B không còn được xác nhận hoạt động |
-| T2 manager điều phối | 3 | Task cũ của B ghi history; task mới ASSIGNED/PREPARING trên node đủ điều kiện | Reconciliation đang diễn ra |
-| T3 node khác đủ capacity | 3 | `3/3` trở lại | Task mới RUNNING, ID khác task cũ |
-| T3 nếu không node nào đủ capacity | 3 | `2/3` kéo dài; task Pending | Desired được giữ nhưng scheduler chưa thể đáp ứng |
+| T0 normal | 3 | `3/3`; tasks A, B, C `RUNNING` | Converged |
+| T1 B disconnects | 3 | May show `2/3` once manager detects loss | Task on B no longer confirmed healthy |
+| T2 manager reconciles | 3 | Old B task in history; new task `ASSIGNED/PREPARING` on eligible node | Reconciliation in progress |
+| T3 spare capacity exists | 3 | Back to `3/3` | New task `RUNNING`, distinct ID from old task |
+| T3 no spare capacity | 3 | Persistent `2/3`; task `Pending` | Desired preserved, scheduler cannot satisfy yet |
 
-### 17.1. Ba cách nhìn, ba câu hỏi khác nhau
+### 17.1. Three views, three distinct questions
 
 ```bash
 docker service ls
@@ -871,127 +871,127 @@ docker service ps --no-trunc api
 docker node ls
 ```
 
-- `service ls`: **thiếu bao nhiêu replicas?**
-- `service ps`: **slot nào, task nào, node nào, Current State/ERROR gì?**
-- `node ls`: **node nào Ready, Down, Drain, manager nào reachable?**
+- `service ls`: **how many replicas are missing?**
+- `service ps`: **which slot, task, node, `Current State`/`ERROR`?**
+- `node ls`: **which nodes are `Ready`, `Down`, `Drain`, and which managers are reachable?**
 
-Nếu node B quay lại sau khi task thay thế đã chạy ở A hoặc C, không thể mặc định scheduler sẽ chuyển task trở lại B. Nếu task dùng dữ liệu local volume ở B, phục hồi service count **không có nghĩa** dữ liệu trên A/C đã giống dữ liệu cũ.
+If node B returns after the replacement task started on A or C, do not assume the scheduler moves the task back to B. If the task relied on a local volume on B, restoring replica count **does not mean** data on A/C matches the old data.
 
-### 17.2. Những hành động không nên làm theo phản xạ
+### 17.2. Reflex actions to avoid
 
-Không lập tức:
+Do not immediately:
 
-- Chạy `docker service rm api` để tạo lại khi chưa xem task failures.
-- Tăng replicas từ 3 lên 10 khi constraints/reservations đang thiếu.
-- Chạy `docker service update --force api` nhiều lần trên ứng dụng đang xử lý giao dịch.
-- Drain manager khác khi quorum đã mong manh.
-- Dùng `docker system prune -a --volumes` trên nodes để “dọn chỗ”, gây mất cache/dữ liệu không liên quan.
+- Run `docker service rm api` to recreate before reading task failures.
+- Bump replicas from 3 to 10 while constraints/reservations are unsatisfied.
+- Spam `docker service update --force api` on transaction-processing apps.
+- Drain another manager when quorum is already fragile.
+- Run `docker system prune -a --volumes` on nodes to “free space,” destroying unrelated caches/data.
 
-Thay vào đó, ưu tiên **quan sát → chẩn đoán node/capacity/network/storage → thiết kế thay đổi có kiểm soát → xác minh desired và app state**.
+Instead, follow **observe → diagnose node/capacity/network/storage → design controlled change → verify desired and app state**.
 
-## 18. Checklist vận hành service dựa trên desired state
+## 18. Desired-state service operations checklist
 
-| Cần kiểm tra | Câu hỏi xác minh |
+| Check area | Verification question |
 | --- | --- |
-| Docker context & manager | Đúng cluster chưa? CLI có đang gọi manager được cấp quyền? |
-| Mode | replicated, global, replicated-job hay global-job? |
-| Service desired spec | Replicas/mode, image digest, command, mounts, networks có đúng mong muốn? |
-| Actual/desired | REPLICAS bao nhiêu, ở trạng thái đó bao lâu? |
-| Task lifecycle | Task IDs mới/cũ, Desired/Current, ERROR, task history có hợp logic? |
-| Node status | Ready/Down, Active/Pause/Drain, manager quorum và worker connectivity? |
-| Placement | Constraints/preferences và max replicas per node có phù hợp? |
-| Resources | Reservations đủ để schedule? Limits có gây OOM/restart? |
-| Image pull | Nodes có thể truy cập registry/image digest/platform không? |
-| Config & secrets | Được mount đúng tasks, version/rotation có ảnh hưởng startup? |
-| Data persistence | Local/distributed volume, bind source, backup/restore và state consistency? |
-| Rolling update | Parallelism/delay/order/monitor/failure-action phù hợp SLA? |
-| Restart policy | Condition/max attempts/delay và healthcheck không gây vòng lặp? |
-| Application health | Endpoint, traffic, latency, error rate, active connections và dependencies? |
-| Observability | Service logs, task history retention, metrics/audit đã đầy đủ? |
-| Thay đổi IaC/stack | Cấu hình CLI tạm thời có được phản ánh vào manifest không? |
-| Rollback | Image/config trước có sẵn; database schema có tương thích? |
-| Quyền thao tác | Read-only trước, change approval trước khi scale/update/drain/remove? |
+| Docker context & manager | Right cluster? CLI targeting an authorized manager? |
+| Mode | `replicated`, `global`, `replicated-job`, or `global-job`? |
+| Service desired spec | Replicas/mode, image digest, command, mounts, networks match intent? |
+| Actual vs. desired | What is `REPLICAS`, and how long has it stayed there? |
+| Task lifecycle | New/old task IDs, Desired/Current, `ERROR`, task history coherent? |
+| Node status | `Ready/Down`, `Active/Pause/Drain`, manager quorum, and worker connectivity? |
+| Placement | Constraints/preferences and max-replicas-per-node appropriate? |
+| Resources | Reservations enough to schedule? Limits causing OOM/restarts? |
+| Image pull | Can nodes reach registry/digest/platform? |
+| Configs & secrets | Mounted on right tasks; version/rotation affecting startup? |
+| Data persistence | Local/distributed volumes, bind sources, backup/restore, state consistency? |
+| Rolling update | Parallelism/delay/order/monitor/failure-action aligned with SLA? |
+| Restart policy | Condition/max attempts/delay and healthchecks avoiding crash loops? |
+| Application health | Endpoints, traffic, latency, error rates, active connections, dependencies? |
+| Observability | Service logs, task history retention, metrics/audit complete? |
+| IaC/stack sync | Temporary CLI changes reflected back into manifests? |
+| Rollback | Previous image/config retained; database schema compatible? |
+| Authorization | Read-only first; change approval before scaling/updating/draining/removing? |
 
-**Nguyên tắc tối hậu:** Đánh giá đồng thời **(1) service desired spec**, **(2) task/worker current state** và **(3) application-level outcome**. Chỉ một trong ba chưa đủ để kết luận dịch vụ khỏe hoặc tự phục hồi thành công.
+**Ultimate rule:** Evaluate **(1) service desired spec**, **(2) task/worker current state**, and **(3) application-level outcome** together. Any one alone is insufficient to declare a service healthy or self-healed.
 
-## 19. Bài tập và câu hỏi tự đánh giá
+## 19. Exercises and self-assessment questions
 
-### 19.1. Bài tập lab có kiểm soát
+### 19.1. Controlled lab exercises
 
-1. Trên VM lab riêng, ghi kết quả `docker context show`, `docker info`, chỉ init Swarm nếu daemon hoàn toàn mới và được phép.
-2. Tạo `swarm-tasks-lab` ở mode replicated với `--replicas 2`. Dùng `docker service ls` và `docker service ps` để quan sát `2/2`.
-3. Ghi lại **task IDs**, replica slots và node names; giải thích vì sao 2 tasks có thể cùng một node.
-4. Scale `2 → 3` rồi `3 → 1`. Mô tả sự thay đổi desired state và dòng task history.
-5. Scale `1 → 0`. Xác minh service specification còn tồn tại dù không có task RUNNING mong muốn.
-6. Scale `0 → 2`. So task IDs với trước khi scale 0 để chứng minh chúng là tasks mới.
-7. Dùng `docker service update --force` **chỉ trên service lab** và so sánh task IDs, DESIRED/CURRENT và update status.
-8. Từ task history, tìm một dòng `Desired=Shutdown`; phân biệt nó với một task `Current=Failed` đang chờ thay thế.
-9. Trên giấy, thiết kế service global cho logging agent trên mọi node và giải thích vì sao không đặt `replicas: 3` cho global mode.
-10. Trên giấy, so sánh replicated-job với service replicated khi process thoát exit code 0.
-11. Giả lập bảng nodes RAM khả dụng (2 GiB, 1 GiB, 0.5 GiB) với task reservation 1 GiB. Dự đoán số tasks có thể schedule khi desired 4 và placement chưa giới hạn. Trình bày giả định về tài nguyên đã reserve.
-12. Đọc ví dụ stack YAML mục 14 và mô tả điều gì có thể xảy ra khi dùng CLI scale thành 5 nhưng file IaC vẫn đặt replicas 3.
-13. Phân tích node B mất trong mục 17, thiết kế checklist xác minh service/health/storage trước và sau khi B quay lại.
-14. Chỉ trên VM lab mới được phép, dọn service bằng đúng tên; không chạy `swarm leave --force` trừ khi bạn sở hữu Swarm một node dùng một lần và đã xác minh scope.
+1. On a dedicated lab VM, record `docker context show` and `docker info`; initialize Swarm only if the daemon is completely fresh and authorized.
+2. Create `swarm-tasks-lab` in `replicated` mode with `--replicas 2`. Use `docker service ls` and `docker service ps` to observe `2/2`.
+3. Record **task IDs**, replica slots, and node names; explain why 2 tasks can share one node.
+4. Scale `2 → 3`, then `3 → 1`. Describe changes to desired state and task history rows.
+5. Scale `1 → 0`. Verify the service specification persists even with zero desired RUNNING tasks.
+6. Scale `0 → 2`. Compare task IDs against pre-scale-0 IDs to prove they are new tasks.
+7. Run `docker service update --force` **only on the lab service** and compare task IDs, DESIRED/CURRENT, and update status.
+8. Locate a `Desired=Shutdown` row in task history; contrast it with a `Current=Failed` task awaiting replacement.
+9. On paper, design a global logging agent service across all nodes and explain why `replicas: 3` is not set in global mode.
+10. On paper, compare `replicated-job` with a `replicated` service when the process exits with code 0.
+11. Simulate nodes with available RAM (2 GiB, 1 GiB, 0.5 GiB) and task reservation 1 GiB. Predict how many tasks schedule for desired 4 without extra placement limits. State assumptions about already-reserved resources.
+12. Review the Stack YAML in Section 14 and describe what happens if CLI scaling sets 5 while the IaC file still sets `replicas: 3`.
+13. Analyzing node B's failure in Section 17, design a verification checklist for service/health/storage before and after B returns.
+14. Only on an authorized fresh lab VM, remove the service by exact name; never run `swarm leave --force` unless you own the disposable single-node Swarm and verified scope.
 
-### 19.2. Câu hỏi suy luận
+### 19.2. Reasoning questions
 
-1. Trong Docker Swarm, sự khác biệt căn bản giữa service, task và container là gì?
-2. Vì sao task ID thay đổi nhưng tên slot `web.2` có thể không đổi sau crash hoặc update?
-3. Vì sao một task `FAILED` không thể trở lại `RUNNING` với cùng task ID?
-4. `REPLICAS=2/3` thể hiện những số nào, và không thể kết luận điều gì về application health?
-5. Một task có `Desired=Running`, `Current=Preparing` có phải chắc chắn bị lỗi không?
-6. Vì sao `Desired=Shutdown`, `Current=Failed` có thể là dòng lịch sử hoàn toàn bình thường?
-7. `docker service ps --filter desired-state=running` có chắc chỉ trả task `Current=Running` không?
-8. Tại sao scale 0 **không** xóa service specification?
-9. Tại sao global mode không scale bằng `docker service scale SERVICE=3`?
-10. Tại sao `replicated-job` có `COMPLETE` lại là thành công, khác long-running web service?
-11. Scheduler xét những yếu tố nào trước khi assign task cho node?
-12. Drain node có ảnh hưởng gì tới standalone `docker run` containers trên chính node đó?
-13. Vì sao node quay về Active không làm mọi task tự động được chuyển về node đó?
-14. Khi node thiếu RAM reservation, tăng desired replicas có giúp service hội tụ không?
-15. `docker service update --force` có giữ task ID cũ không?
-16. Vì sao `3/3` không đủ kết luận rollout image đã hoàn tất và khách hàng không bị lỗi?
-17. Vì sao 3 replicas không đồng nghĩa ứng dụng chịu được mất 2 nodes?
-18. Local named volume có được Swarm đồng bộ sang node khác khi task reschedule không?
-19. `docker compose up` có trực tiếp tạo Swarm services và task history không?
-20. Khi manager quorum bị mất, có thể giả định cluster tiếp tục thực hiện mọi thay đổi desired state không?
+1. In Docker Swarm, what is the fundamental difference between a service, a task, and a container?
+2. Why do task IDs change while slot name `web.2` persists after crashes or updates?
+3. Why can't a `FAILED` task transition back to `RUNNING` under the same task ID?
+4. Which numbers does `REPLICAS=2/3` represent, and what can it not tell you about application health?
+5. Does a task showing `Desired=Running`, `Current=Preparing` necessarily indicate an error?
+6. Why can `Desired=Shutdown`, `Current=Failed` be a completely normal historical row?
+7. Does `docker service ps --filter desired-state=running` guarantee returning only `Current=Running` tasks?
+8. Why does scaling to 0 **not** delete the service specification?
+9. Why can't global mode be scaled via `docker service scale SERVICE=3`?
+10. Why is `COMPLETE` success for `replicated-job`, unlike a long-running web service?
+11. What factors does the scheduler check before assigning a task to a node?
+12. How does draining a node affect standalone `docker run` containers on that same node?
+13. Why does returning a node to `Active` not automatically move all tasks back to it?
+14. When nodes lack RAM reservations, will increasing desired replicas help the service converge?
+15. Does `docker service update --force` preserve old task IDs?
+16. Why is `3/3` insufficient to conclude an image rollout finished and users see no errors?
+17. Why do 3 replicas not mean an app can survive losing 2 nodes?
+18. Does Swarm synchronize local named volumes to another node when a task reschedules?
+19. Does `docker compose up` directly create Swarm services and task history?
+20. When manager quorum is lost, can you assume the cluster continues applying all desired-state changes?
 
-## 20. Tổng kết và tài liệu tham khảo
+## 20. Summary and references
 
-### 20.1. Tóm tắt các phân biệt cốt lõi
+### 20.1. Core distinctions recap
 
-| Khái niệm | Cách nhớ và kiểm tra |
+| Concept | How to remember and verify |
 | --- | --- |
-| **Service** | Định nghĩa desired state do manager lưu; kiểm tra bằng `docker service inspect` |
-| **Replica count** | Số task chạy lâu dài được mong muốn; `service ls` hiển thị `running/desired` |
-| **Task** | Một lần thực thi đơn lẻ, ID bất biến, lifecycle một chiều; xem `service ps` |
-| **Replica slot** | Vị trí logic có thể được task mới dùng lại sau failure/update |
-| **Container** | Tiến trình/runtime cụ thể của một task, không tự mang dữ liệu sang task mới |
-| **Desired vs current** | Mục tiêu manager muốn vs trạng thái worker báo; có thể khác nhau trong lúc hội tụ |
-| **Replicated vs global** | Tổng N tasks vs 1 task trên mỗi node đủ điều kiện |
-| **Jobs vs services** | Jobs mong hoàn tất; long-running services mong duy trì RUNNING |
-| **Reconciliation** | Tạo task mới hoặc shutdown tasks thừa để đáp ứng desired spec |
-| **Placement/capacity** | Có thể giữ task Pending dù desired replicas hợp lệ |
-| **Rolling update** | Task cũ → shutdown, task mới → running theo update policy; cần health/rollback |
-| **Tính sẵn sàng** | Số replicas không thay thế network, storage replication, manager quorum hay app SLO |
+| **Service** | Desired-state declaration stored by managers; inspect with `docker service inspect` |
+| **Replica count** | Desired long-running tasks; `service ls` shows `running/desired` |
+| **Task** | Single execution attempt, immutable ID, one-way lifecycle; inspect via `service ps` |
+| **Replica slot** | Logical position reusable by replacement tasks after failures/updates |
+| **Container** | Runtime process of one task; never carries local writable layer to replacement tasks |
+| **Desired vs. current** | Manager target vs. worker-reported status; legitimately differ during convergence |
+| **Replicated vs. global** | Total N tasks vs. 1 task per eligible node |
+| **Jobs vs. services** | Jobs expect completion; long-running services expect sustained `RUNNING` |
+| **Reconciliation** | Spawns new tasks or shuts down excess tasks to match desired spec |
+| **Placement/capacity** | Can keep tasks `Pending` even when desired replicas are valid |
+| **Rolling update** | Old tasks → shutdown, new tasks → running per update policy; needs health/rollback |
+| **Availability** | Replica count never replaces networking, storage replication, manager quorum, or app SLOs |
 
-**Kết luận:** Trong Swarm, **đừng vận hành từng container như đơn vị lâu dài**. Hãy khai báo **service desired state**, hiểu **task là một lần chạy sẽ được thay bằng task mới khi cần**, đọc chính xác **RUNNING/desired cùng lịch sử task**, rồi đánh giá liệu cluster và ứng dụng thực tế đã hội tụ hay chưa. Mục tiêu không chỉ là thấy `3/3`, mà là một dịch vụ có capacity, health, dữ liệu và khả năng phục hồi phù hợp yêu cầu.
+**Conclusion:** In Swarm, **do not operate individual containers as long-lived units**. Declare **service desired state**, treat **each task as a single execution replaced by a new task when needed**, read **`RUNNING/desired` alongside task history** accurately, and verify whether both cluster and application truly converged. The goal is never just seeing `3/3`, but delivering a service with the capacity, health, data safety, and resilience your requirements demand.
 
-### 20.2. Tài liệu Docker chính thức
+### 20.2. Official Docker documentation
 
-- [Docker Docs — Swarm mode key concepts](https://docs.docker.com/engine/swarm/key-concepts/): manager/worker, service/task, desired state và orchestration.
-- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): service spec, task/slot, replicated vs global, pending services.
-- [Docker Docs — Swarm task states](https://docs.docker.com/engine/swarm/how-swarm-mode-works/swarm-task-states/): vòng đời task, state transitions và `service ps`.
-- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): scale, scheduling, placement, updates/rollback, resources và networking.
-- [Docker Docs — Swarm mode overview](https://docs.docker.com/engine/swarm/): orchestration, network/service discovery và node failure.
-- [Docker CLI — docker service ls](https://docs.docker.com/reference/cli/docker/service/ls/): REPLICAS running/desired và mode.
-- [Docker CLI — docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): desired/current, task history, filters và `--no-trunc`.
-- [Docker CLI — docker service scale](https://docs.docker.com/reference/cli/docker/service/scale/): scale replicated service, scale 0 và giới hạn với global.
-- [Docker CLI — docker service create](https://docs.docker.com/reference/cli/docker/service/create/): `--replicas`, modes, restart policy và job options.
-- [Docker CLI — docker service inspect](https://docs.docker.com/reference/cli/docker/service/inspect/): xem ServiceSpec và resource/placement/update config.
-- [Docker CLI — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): update/force, rollout parallelism, order và rollback options.
-- [Docker CLI — docker service rollback](https://docs.docker.com/reference/cli/docker/service/rollback/): quay về phiên bản service spec trước.
-- [Docker Docs — How nodes work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/nodes/): managers, workers, quorum và availability.
-- [Docker Docs — Drain a swarm node](https://docs.docker.com/engine/swarm/swarm-tutorial/drain-node/): effect lên service tasks và standalone containers.
-- [Docker Compose — Deploy specification](https://docs.docker.com/reference/compose-file/deploy/): `mode`, `replicas`, job modes, `placement` và update config.
-- [Docker CLI — docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/): triển khai stack thành Swarm services với Compose file tương thích.
+- [Docker Docs — Swarm mode key concepts](https://docs.docker.com/engine/swarm/key-concepts/): manager/worker, service/task, desired state, and orchestration.
+- [Docker Docs — How services work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/services/): service spec, task/slot, replicated vs. global, pending services.
+- [Docker Docs — Swarm task states](https://docs.docker.com/engine/swarm/how-swarm-mode-works/swarm-task-states/): task lifecycle, state transitions, and `service ps`.
+- [Docker Docs — Deploy services to a swarm](https://docs.docker.com/engine/swarm/services/): scaling, scheduling, placement, updates/rollbacks, resources, and networking.
+- [Docker Docs — Swarm mode overview](https://docs.docker.com/engine/swarm/): orchestration, network/service discovery, and node failure.
+- [Docker CLI — docker service ls](https://docs.docker.com/reference/cli/docker/service/ls/): `REPLICAS` running/desired and mode.
+- [Docker CLI — docker service ps](https://docs.docker.com/reference/cli/docker/service/ps/): desired/current, task history, filters, and `--no-trunc`.
+- [Docker CLI — docker service scale](https://docs.docker.com/reference/cli/docker/service/scale/): scaling replicated services, scale 0, and global limits.
+- [Docker CLI — docker service create](https://docs.docker.com/reference/cli/docker/service/create/): `--replicas`, modes, restart policies, and job options.
+- [Docker CLI — docker service inspect](https://docs.docker.com/reference/cli/docker/service/inspect/): viewing ServiceSpec and resource/placement/update configs.
+- [Docker CLI — docker service update](https://docs.docker.com/reference/cli/docker/service/update/): updates/`--force`, rollout parallelism, order, and rollback options.
+- [Docker CLI — docker service rollback](https://docs.docker.com/reference/cli/docker/service/rollback/): reverting to the previous service spec.
+- [Docker Docs — How nodes work](https://docs.docker.com/engine/swarm/how-swarm-mode-works/nodes/): managers, workers, quorum, and availability.
+- [Docker Docs — Drain a swarm node](https://docs.docker.com/engine/swarm/swarm-tutorial/drain-node/): effects on service tasks and standalone containers.
+- [Docker Compose — Deploy specification](https://docs.docker.com/reference/compose-file/deploy/): `mode`, `replicas`, job modes, `placement`, and update config.
+- [Docker CLI — docker stack deploy](https://docs.docker.com/reference/cli/docker/stack/deploy/): deploying stacks as Swarm services with compatible Compose files.

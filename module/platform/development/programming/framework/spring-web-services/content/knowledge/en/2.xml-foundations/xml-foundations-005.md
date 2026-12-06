@@ -1,51 +1,51 @@
-# Không có phần tử, phần tử rỗng và giá trị xsi:nil trong XML/SOAP
+# Absent Elements, Empty Elements, and xsi:nil Values in XML/SOAP
 
-## 1. Vì sao phải phân biệt ba trạng thái?
+## 1. Why Distinguish These Three States?
 
-Trong tích hợp SOAP theo hướng **contract-first** với Spring Web Services, một trường dữ liệu có thể **không xuất hiện**, **xuất hiện nhưng không có nội dung**, hoặc **xuất hiện và được đánh dấu nil**. Ba cách biểu diễn này có thể mang ba ý nghĩa nghiệp vụ khác nhau, dù ở phía Java chúng rất dễ bị quy về cùng một giá trị `null` hoặc chuỗi rỗng.
+In **contract-first** SOAP integrations with Spring Web Services, a data field can be **absent**, **present without content**, or **present and marked nil**. These three representations can carry three distinct business meanings, even though on the Java side they are very easily collapsed into a single `null` or empty string.
 
-Ví dụ, với yêu cầu cập nhật hồ sơ khách hàng:
+For example, in a customer profile update request:
 
-- Không gửi **nickname**: giữ nguyên biệt danh đang lưu.
-- Gửi **nickname** rỗng: đặt biệt danh thành chuỗi `""`.
-- Gửi **nickname** với `xsi:nil="true"`: xóa biệt danh, chuyển giá trị lưu trữ thành `null`.
+- Omitting **nickname**: keep the currently stored nickname unchanged.
+- Sending an empty **nickname**: set the nickname to `""`.
+- Sending **nickname** with `xsi:nil="true"`: clear the nickname, setting the stored value to `null`.
 
-**Đây là một quy ước nghiệp vụ minh họa, không phải ngữ nghĩa được XML Schema tự động gán.** XSD quy định dạng dữ liệu nào hợp lệ; tài liệu hợp đồng dịch vụ và mã xử lý quy định hệ thống phải làm gì với mỗi dạng.
+**This is an illustrative business convention, not semantics automatically assigned by XML Schema.** XSD defines which data forms are valid; the service contract documentation and handler code define what the system must do with each form.
 
-Sau bài này, bạn cần nhận diện chính xác ba trạng thái trên tài liệu XML, thiết kế `minOccurs` và `nillable` trong XSD, hiểu tác động tới JAXB và kiểm thử bản tin SOAP ở mức XML thực tế.
+After this lesson, you will be able to accurately recognize all three states in XML documents, design `minOccurs` and `nillable` in XSD, understand their impact on JAXB, and test SOAP messages at the actual XML level.
 
-## 2. Ba biểu diễn trên XML
+## 2. The Three XML Representations
 
-Giả sử phần tử `nickname` thuộc namespace `urn:example:customer:v1`.
+Assume the `nickname` element belongs to the namespace `urn:example:customer:v1`.
 
-### 2.1. Không có phần tử (absent/omitted)
+### 2.1. Absent / Omitted Element
 
 ~~~xml
 <c:UpdateCustomerRequest xmlns:c="urn:example:customer:v1">
     <c:customerId>C-101</c:customerId>
-    <!-- Không có phần tử c:nickname -->
+    <!-- No c:nickname element -->
 </c:UpdateCustomerRequest>
 ~~~
 
-Trong cây XML, **không tồn tại node phần tử** `c:nickname`. Không thể suy từ đó rằng giá trị của nó là `""`, `null`, số 0 hoặc giá trị mặc định của ứng dụng. Một schema có thể cho phép sự vắng mặt bằng `minOccurs="0"`; nếu `minOccurs="1"` thì bản tin bị thiếu phần tử bắt buộc.
+In the XML tree, **no element node** exists for `c:nickname`. You cannot infer from this alone that its value is `""`, `null`, `0`, or an application default. A schema can allow its absence using `minOccurs="0"`; if `minOccurs="1"`, the message is missing a required element.
 
-### 2.2. Có phần tử nhưng rỗng (present and empty)
+### 2.2. Present and Empty Element
 
 ~~~xml
 <c:nickname xmlns:c="urn:example:customer:v1"/>
 <c:nickname xmlns:c="urn:example:customer:v1"></c:nickname>
 ~~~
 
-Hai cách viết này biểu diễn cùng một phần tử không có nội dung con. Với kiểu `xs:string` thông thường, không có ràng buộc cấm rỗng và không áp dụng schema default, giá trị của nó là **chuỗi rỗng**. Nó không tự động trở thành `null`.
+These two forms represent the exact same element with no child content. For a standard `xs:string` type with no emptiness-forbidding facets and no schema default, its value is an **empty string**. It does not automatically become `null`.
 
-Điểm cần chú ý:
+Points to note:
 
-- `<c:nickname> </c:nickname>` chứa một dấu cách, khác phần tử rỗng ở mức XML. Schema có thể chuẩn hóa khoảng trắng tùy kiểu dữ liệu.
-- `<c:age/>` **không hợp lệ** nếu `age` có kiểu `xs:int` và không có cơ chế schema thích hợp cho giá trị mặc định: chuỗi rỗng không phải số nguyên.
-- Một phần tử kiểu phức hợp như `<c:address/>` chỉ hợp lệ khi định nghĩa kiểu cho phép không có các phần tử con bắt buộc.
-- XSD có thể khai báo `default` hoặc `fixed`; khi xác thực schema, cách xử lý giá trị mặc định của một phần tử rỗng cần được xét riêng. Không được mặc định mọi phần tử rỗng đều có giá trị `""` sau xác thực.
+- `<c:nickname> </c:nickname>` contains a space character, which differs from an empty element at the XML level. A schema may normalize whitespace depending on the data type.
+- `<c:age/>` is **invalid** if `age` has type `xs:int` and there is no schema default mechanism: an empty string is not an integer.
+- A complex-type element such as `<c:address/>` is valid only if its type definition allows zero required child elements.
+- XSD can declare `default` or `fixed`; during schema validation, default-value handling for an empty element must be considered separately. Do not assume every empty element evaluates to `""` after validation.
 
-### 2.3. Có phần tử với `xsi:nil="true"` (present and nil)
+### 2.3. Present Element with `xsi:nil="true"` (Present and Nil)
 
 ~~~xml
 <c:nickname
@@ -54,36 +54,36 @@ Hai cách viết này biểu diễn cùng một phần tử không có nội dun
     xsi:nil="true"/>
 ~~~
 
-Phần tử vẫn **tồn tại** trong XML, nhưng thuộc tính đặc biệt `xsi:nil` thông báo rằng nó được đánh dấu *nilled*. Namespace `xsi` phải trỏ tới `http://www.w3.org/2001/XMLSchema-instance`; tên prefix có thể khác, nhưng namespace URI phải đúng.
+The element is still **present** in the XML, but the special `xsi:nil` attribute signals that it is *nilled*. The `xsi` namespace must point to `http://www.w3.org/2001/XMLSchema-instance`; the prefix name may vary, but the namespace URI must be exact.
 
-Để hợp lệ theo XSD, phần tử phải được khai báo **`nillable="true"`** và khi được đánh dấu nil thì không chứa nội dung ký tự hoặc phần tử con. Cách viết `xsi:nil="1"` cũng là biểu diễn boolean hợp lệ của giá trị true; thông thường nên dùng `"true"` cho dễ đọc.
+To be valid against an XSD, the element must be declared **`nillable="true"`**, and when marked nil it must contain neither character data nor child elements. Writing `xsi:nil="1"` is also a valid boolean representation of true; `"true"` is generally preferred for readability.
 
-Không nên nhầm lẫn:
+Do not confuse them:
 
-| Dạng XML | Phần tử có xuất hiện? | Ý nghĩa cấu trúc |
+| XML Form | Is the Element Present? | Structural Meaning |
 | --- | --- | --- |
-| Không có thẻ `nickname` | Không | Phần tử vắng mặt |
-| `<nickname/>` | Có | Phần tử có nội dung rỗng |
-| `<nickname></nickname>` | Có | Tương đương dạng tự đóng ở trên |
-| `<nickname xsi:nil="true"/>` | Có | Phần tử hiện diện và được đánh dấu nil |
-| `<nickname>Lan</nickname>` | Có | Phần tử có nội dung ký tự |
+| No `nickname` tag | No | Element is absent |
+| `<nickname/>` | Yes | Element has empty content |
+| `<nickname></nickname>` | Yes | Equivalent to the self-closing form above |
+| `<nickname xsi:nil="true"/>` | Yes | Element is present and marked nil |
+| `<nickname>Lan</nickname>` | Yes | Element has character content |
 
-*Trong bảng, các ví dụ rút gọn đã bỏ qua khai báo namespace để tập trung vào hình dạng XML.*
+*In the table, the abbreviated examples omit namespace declarations to focus on XML shape.*
 
-## 3. `minOccurs` và `nillable`: hai quy tắc độc lập
+## 3. `minOccurs` and `nillable`: Two Independent Rules
 
-`minOccurs` quy định **số lần phần tử phải xuất hiện** trong một nhóm nội dung XSD (thường là `xs:sequence`). `nillable` quy định **một phần tử đã xuất hiện có được phép mang `xsi:nil="true"` hay không**.
+`minOccurs` specifies **how many times an element must appear** inside an XSD content group (typically `xs:sequence`). `nillable` specifies **whether a present element is permitted to carry `xsi:nil="true"`**.
 
-| Khai báo XSD | Bỏ hẳn phần tử | Xuất hiện với `xsi:nil="true"` |
+| XSD Declaration | Omit the Element Entirely | Present with `xsi:nil="true"` |
 | --- | :---: | :---: |
-| `minOccurs="1" nillable="false"` | Không | Không |
-| `minOccurs="1" nillable="true"` | Không | Có |
-| `minOccurs="0" nillable="false"` | Có | Không |
-| `minOccurs="0" nillable="true"` | Có | Có |
+| `minOccurs="1" nillable="false"` | No | No |
+| `minOccurs="1" nillable="true"` | No | Yes |
+| `minOccurs="0" nillable="false"` | Yes | No |
+| `minOccurs="0" nillable="true"` | Yes | Yes |
 
-Nếu không khai báo, giá trị mặc định là `minOccurs="1"` và `nillable="false"`. Khả năng dùng phần tử rỗng thông thường phụ thuộc **kiểu dữ liệu và các facet** như `minLength`, `pattern`, không do riêng `nillable` quyết định.
+If omitted, the defaults are `minOccurs="1"` and `nillable="false"`. Whether a regular empty element is allowed depends on the **data type and facets** such as `minLength` or `pattern`, not on `nillable` alone.
 
-Ví dụ XSD đầy đủ:
+Complete XSD example:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -94,18 +94,18 @@ Ví dụ XSD đầy đủ:
     <xs:element name="UpdateCustomerRequest">
         <xs:complexType>
             <xs:sequence>
-                <!-- Bắt buộc có mã khách hàng, không được nil -->
+                <!-- Customer ID is required and cannot be nil -->
                 <xs:element name="customerId" type="xs:string"/>
 
-                <!-- Có thể bỏ qua, để rỗng hoặc đánh dấu nil -->
+                <!-- May be omitted, left empty, or marked nil -->
                 <xs:element name="nickname" type="xs:string"
                             minOccurs="0" nillable="true"/>
 
-                <!-- Có thể bỏ qua hoặc nil; không thể gửi số nguyên rỗng -->
+                <!-- May be omitted or nil; cannot send an empty integer -->
                 <xs:element name="age" type="xs:int"
                             minOccurs="0" nillable="true"/>
 
-                <!-- Bắt buộc xuất hiện nhưng được phép nil -->
+                <!-- Must be present, but allowed to be nil -->
                 <xs:element name="comment" type="xs:string"
                             minOccurs="1" nillable="true"/>
             </xs:sequence>
@@ -114,9 +114,9 @@ Ví dụ XSD đầy đủ:
 </xs:schema>
 ~~~
 
-Với schema này, bốn trường hợp sau cho riêng `nickname` đều hợp lệ: bỏ hẳn; `<c:nickname/>`; `<c:nickname xsi:nil="true"/>`; hoặc `<c:nickname>An</c:nickname>`. Với **age**, `<c:age/>` không hợp lệ, còn `<c:age xsi:nil="true"/>` hợp lệ. Với **comment**, bỏ hẳn là không hợp lệ dù có `nillable="true"`.
+With this schema, all four cases for `nickname` are valid: omitted altogether; `<c:nickname/>`; `<c:nickname xsi:nil="true"/>`; or `<c:nickname>An</c:nickname>`. For **age**, `<c:age/>` is invalid, whereas `<c:age xsi:nil="true"/>` is valid. For **comment**, omitting it is invalid even though `nillable="true"` is set.
 
-Ví dụ tài liệu XML thỏa schema, bao gồm phần tử `comment` bắt buộc:
+Example XML document conforming to the schema, including the required `comment` element:
 
 ~~~xml
 <c:UpdateCustomerRequest
@@ -129,30 +129,30 @@ Ví dụ tài liệu XML thỏa schema, bao gồm phần tử `comment` bắt bu
 </c:UpdateCustomerRequest>
 ~~~
 
-Lưu ý thứ tự các phần tử ở ví dụ phải tuân theo `xs:sequence`. Nếu hợp đồng yêu cầu thứ tự `customerId`, `nickname`, `age`, `comment`, một client gửi sai thứ tự vẫn có thể bị từ chối khi xác thực XSD dù từng trường có kiểu đúng.
+Note that the order of elements in the example must follow `xs:sequence`. If the contract requires the order `customerId`, `nickname`, `age`, `comment`, a client sending them out of order can still be rejected during XSD validation even if every individual field has the right type.
 
-## 4. Trường hợp hợp lệ và không hợp lệ cần nhớ
+## 4. Valid and Invalid Cases to Remember
 
-Giả sử khai báo `nickname` là `xs:string minOccurs="0" nillable="true"`, `age` là `xs:int minOccurs="0" nillable="true"`, và `customerId` là `xs:string` bắt buộc, không nillable.
+Assume `nickname` is declared as `xs:string minOccurs="0" nillable="true"`, `age` as `xs:int minOccurs="0" nillable="true"`, and `customerId` as required, non-nillable `xs:string`.
 
-| XML đang xét | Hợp lệ theo khai báo trên? | Giải thích |
+| XML Under Inspection | Valid Against Declaration Above? | Explanation |
 | --- | :---: | --- |
-| Bỏ `nickname` | Có | `minOccurs=0` |
-| `<c:nickname/>` | Có | `xs:string` chấp nhận chuỗi rỗng |
-| `<c:nickname xsi:nil="true"/>` | Có | `nillable=true` |
-| `<c:nickname xsi:nil="true">An</c:nickname>` | Không | Phần tử nil không được chứa nội dung |
-| `<c:age/>` | Không | Rỗng không phải giá trị `xs:int` |
-| `<c:age xsi:nil="true"/>` | Có | Nil khác số nguyên rỗng |
-| Bỏ `customerId` | Không | Mặc định `minOccurs=1` |
-| `<c:customerId xsi:nil="true"/>` | Không | Mặc định `nillable=false` |
+| Omit `nickname` | Yes | `minOccurs=0` |
+| `<c:nickname/>` | Yes | `xs:string` accepts empty string |
+| `<c:nickname xsi:nil="true"/>` | Yes | `nillable=true` |
+| `<c:nickname xsi:nil="true">An</c:nickname>` | No | A nil element must not contain content |
+| `<c:age/>` | No | Empty string is not a valid `xs:int` value |
+| `<c:age xsi:nil="true"/>` | Yes | Nil differs from an empty integer |
+| Omit `customerId` | No | Default `minOccurs=1` |
+| `<c:customerId xsi:nil="true"/>` | No | Default `nillable=false` |
 
-Các kết luận trên là về **xác thực XSD**. Một XML parser chỉ kiểm tra tài liệu well-formed có thể vẫn đọc được một thông điệp không hợp lệ theo XSD. Vì vậy cần phân biệt ba cấp: XML well-formed, XSD-valid và được nghiệp vụ chấp nhận.
+These conclusions concern **XSD validation**. An XML parser checking only well-formedness can still parse a message that is invalid against an XSD. Therefore, distinguish three levels: well-formed XML, XSD-valid, and business-accepted.
 
-## 5. Ba trạng thái đi vào SOAP như thế nào?
+## 5. How Do These Three States Enter SOAP?
 
-SOAP dùng XML làm định dạng bản tin. `xsi:nil` ở đây vẫn là cơ chế của XML Schema; nó **không phải** một thuộc tính riêng của giao thức SOAP.
+SOAP uses XML as its message format. Here `xsi:nil` remains an XML Schema mechanism; it is **not** a SOAP-specific protocol attribute.
 
-Ví dụ SOAP 1.1 gửi yêu cầu xóa biệt danh theo quy ước nghiệp vụ đã nêu:
+Example SOAP 1.1 request to clear a nickname under the business convention described earlier:
 
 ~~~xml
 <soap:Envelope
@@ -170,131 +170,131 @@ Ví dụ SOAP 1.1 gửi yêu cầu xóa biệt danh theo quy ước nghiệp v�
 </soap:Envelope>
 ~~~
 
-Nếu bỏ dòng `<c:nickname xsi:nil="true"/>` thì yêu cầu có thể mang nghĩa **giữ nguyên** biệt danh; nếu thay bằng `<c:nickname/>` thì có thể mang nghĩa **đặt thành chuỗi rỗng**. Ba hành vi đó phải được quy định rõ trong mô tả operation, tài liệu API hoặc quy tắc nghiệp vụ; chỉ nhìn WSDL/XSD chưa thể suy ra hết.
+Omitting `<c:nickname xsi:nil="true"/>` can mean **keep** the nickname unchanged; replacing it with `<c:nickname/>` can mean **set to empty string**. These three behaviors must be explicitly documented in the operation specification, API docs, or business rules; looking at WSDL/XSD alone cannot reveal all of them.
 
-Không nên dùng `xsi:nil` để thông báo lỗi xử lý. Một lỗi xử lý SOAP đúng nghĩa cần được diễn đạt bằng **SOAP Fault** theo hợp đồng dịch vụ; giá trị nil chỉ mô tả trạng thái của phần tử dữ liệu hợp lệ.
+Do not use `xsi:nil` to report a processing error. A proper SOAP processing error must be expressed as a **SOAP Fault** according to the service contract; a nil value only describes the state of a valid data element.
 
-## 6. Từ XSD sang JAXB trong Spring Web Services
+## 6. From XSD to JAXB in Spring Web Services
 
-Trong quy trình contract-first, nhóm phát triển thiết kế XSD trước, công bố WSDL tham chiếu tới schema rồi sinh các lớp Java bằng JAXB/XJC hoặc cấu hình tương đương. Spring Web Services nhận payload XML và có thể dùng JAXB để ánh xạ request/response qua `@RequestPayload`, `@ResponsePayload` và `Jaxb2Marshaller`.
+In a contract-first workflow, the team designs the XSD first, publishes a WSDL referencing the schema, and generates Java classes with JAXB/XJC or an equivalent configuration. Spring Web Services receives the XML payload and can use JAXB to map requests/responses via `@RequestPayload`, `@ResponsePayload`, and `Jaxb2Marshaller`.
 
-### 6.1. Vì sao Java `null` đôi khi chưa đủ?
+### 6.1. Why Java `null` Is Sometimes Not Enough
 
-Với một thuộc tính Java thông thường:
+With a plain Java field:
 
 ~~~java
 private String nickname;
 ~~~
 
-Giá trị `null` của thuộc tính không tự chứa thông tin phần tử trong XML **đã vắng mặt** hay **đã xuất hiện với `xsi:nil="true"`**. Tùy annotation, schema và công cụ sinh lớp:
+A `null` value on the field does not inherently record whether the XML element **was absent** or **was present with `xsi:nil="true"`**. Depending on annotations, schema, and code generator:
 
-- `@XmlElement(nillable = true)` có thể khiến marshaller ghi giá trị null dưới dạng `xsi:nil="true"`.
-- Một thuộc tính có `minOccurs="0"` nhưng không nillable có thể bị bỏ khỏi XML khi null.
-- Khi trường **vừa tùy chọn vừa nillable**, mã sinh JAXB thường có thể dùng `JAXBElement<T>` cùng `@XmlElementRef` để giữ trạng thái phần tử có xuất hiện hay không.
+- `@XmlElement(nillable = true)` may cause the marshaller to write a null value as `xsi:nil="true"`.
+- A field with `minOccurs="0"` and not nillable may be omitted from XML when null.
+- When a field is **both optional and nillable**, generated JAXB code often uses `JAXBElement<T>` with `@XmlElementRef` to preserve element presence state.
 
-Đây là các kiểu ánh xạ **phụ thuộc phiên bản JAXB, cách sinh mã và binding customization**. Cần kiểm tra chính class đã được sinh trong dự án thay vì giả định mọi schema đều sinh đúng một kiểu getter.
+These mapping patterns **depend on the JAXB version, code generation strategy, and binding customizations**. Always inspect the actual generated classes in your project instead of assuming every schema generates the exact same getter type.
 
-### 6.2. Phân biệt trạng thái khi dùng `JAXBElement<String>`
+### 6.2. Distinguishing States When Using `JAXBElement<String>`
 
-Giả sử lớp Java được sinh có phương thức `getNickname()` trả về `JAXBElement<String>`. Trong endpoint, cách xử lý có thể là:
+Suppose the generated Java class has a `getNickname()` method returning `JAXBElement<String>`. Inside the endpoint, handling might look like:
 
 ~~~java
 JAXBElement<String> nickname = request.getNickname();
 
 if (nickname == null) {
-    // Phần tử vắng mặt: không cập nhật biệt danh.
+    // Element is absent: do not update the nickname.
 } else if (nickname.isNil()) {
-    // Phần tử hiện diện và xsi:nil=true: xóa biệt danh.
+    // Element is present and xsi:nil=true: clear the nickname.
 } else {
     String value = nickname.getValue();
-    // value có thể bằng "", và đó là một giá trị được gửi có chủ ý.
-    // Cập nhật biệt danh thành value.
+    // value may be "", which is an intentionally sent value.
+    // Update the nickname to value.
 }
 ~~~
 
-Đây là ví dụ về **logic xử lý trạng thái**, không phải lớp endpoint hoàn chỉnh. Tên kiểu request và getter phải đối chiếu với mã sinh từ XSD. Ở các dự án dùng JAXB thế hệ cũ, package là `javax.xml.bind`; ở các dự án Jakarta, package tương ứng là `jakarta.xml.bind`. Ý nghĩa XML không thay đổi vì khác package Java.
+This is an example of **state-handling logic**, not a complete endpoint class. Exact request types and getter names must match the classes generated from your XSD. In older JAXB projects, the package is `javax.xml.bind`; in Jakarta projects, the package is `jakarta.xml.bind`. The XML semantics do not change because of the Java package name.
 
-Khi chủ động tạo yêu cầu ở SOAP client, cần phân biệt:
+When constructing requests proactively in a SOAP client, distinguish:
 
-| Mong muốn ở dây XML | Ý tưởng ánh xạ với một trường kiểu `JAXBElement<String>` |
+| Desired XML on the Wire | Mapping Approach with a `JAXBElement<String>` Field |
 | --- | --- |
-| Bỏ `nickname` | Không gắn phần tử vào request (wrapper `null`) |
-| Gửi `<nickname/>` | Có wrapper và giá trị Java là `""` |
-| Gửi `<nickname xsi:nil="true"/>` | Có wrapper được đánh dấu nil, thường với giá trị Java `null` |
-| Gửi `<nickname>An</nickname>` | Có wrapper và giá trị `"An"` |
+| Omit `nickname` | Do not attach the element to the request (wrapper is `null`) |
+| Send `<nickname/>` | Wrapper present with Java value `""` |
+| Send `<nickname xsi:nil="true"/>` | Wrapper present and marked nil, typically with Java value `null` |
+| Send `<nickname>An</nickname>` | Wrapper present with Java value `"An"` |
 
-Đối với các lớp sinh bằng JAXB, nên dùng các phương thức tạo `JAXBElement` trong **`ObjectFactory`** do công cụ sinh ra, vì tên phần tử, namespace và scope của `QName` phải khớp với khai báo XSD. Trước khi tích hợp thực tế, marshal ra XML và xác nhận đúng hình dạng mong muốn; chỉ xem trạng thái object Java là chưa đủ.
+For JAXB-generated classes, use the `JAXBElement` factory methods in the generated **`ObjectFactory`**, because the element name, namespace, and `QName` scope must match the XSD declaration. Before real integration, marshal to XML and verify the exact desired shape; checking Java object state alone is insufficient.
 
-### 6.3. Vị trí của Spring-WS
+### 6.3. Where Spring-WS Fits In
 
-Một SOAP endpoint thường dùng `@Endpoint` và `@PayloadRoot` để chọn operation từ phần tử gốc trong SOAP Body. Sau khi chuyển payload sang Java, tầng dịch vụ quyết định áp dụng ba trạng thái ra sao. `WebServiceTemplate` cùng `Jaxb2Marshaller` có thể được dùng ở phía client để gửi object JAXB.
+A SOAP endpoint typically uses `@Endpoint` and `@PayloadRoot` to select an operation from the root element in the SOAP Body. After converting the payload to Java, the service layer decides how to apply the three states. `WebServiceTemplate` together with `Jaxb2Marshaller` can be used on the client side to send JAXB objects.
 
-Điều quan trọng là **marshaller không định nghĩa quy tắc cập nhật dữ liệu**. Schema quyết định hình thức hợp lệ; JAXB biểu diễn các trạng thái thành object; endpoint/service quyết định nghiệp vụ. Cấu hình `PayloadValidatingInterceptor` có thể giúp kiểm tra request/response so với XSD, nhưng không nên giả định mọi ứng dụng Spring-WS tự động bật xác thực XSD.
+Crucially, **the marshaller does not define data update rules**. The schema defines valid shapes; JAXB represents the states as objects; the endpoint/service decides business behavior. Configuring `PayloadValidatingInterceptor` can validate requests/responses against the XSD, though you should not assume every Spring-WS application enables XSD validation automatically.
 
-## 7. Thiết kế hợp đồng cho API cập nhật
+## 7. Contract Design for Update APIs
 
-Khi định nghĩa một operation kiểu cập nhật một phần (partial update), có thể chọn mô hình sau nếu bên cung cấp và bên tiêu thụ cùng thống nhất:
+When defining a partial update operation, you can adopt the following model if both provider and consumer agree:
 
-| Trường hợp | Ví dụ payload `nickname` | Quy tắc nghiệp vụ minh họa |
+| Case | Example `nickname` Payload | Illustrative Business Rule |
 | --- | --- | --- |
-| Không truyền | Không có phần tử | Giữ nguyên dữ liệu |
-| Truyền rỗng | `<nickname/>` | Ghi chuỗi rỗng |
-| Truyền nil | `<nickname xsi:nil="true"/>` | Xóa dữ liệu (ghi `null`) |
-| Truyền giá trị | `<nickname>An</nickname>` | Ghi `"An"` |
+| Not passed | Element omitted | Keep existing data |
+| Passed empty | `<nickname/>` | Store empty string |
+| Passed nil | `<nickname xsi:nil="true"/>` | Clear data (store `null`) |
+| Passed value | `<nickname>An</nickname>` | Store `"An"` |
 
-Quy tắc cần ghi cụ thể trong tài liệu hợp đồng, đặc biệt khi tích hợp với .NET, Java hoặc hệ thống ESB có cách biểu diễn optional/nillable khác nhau. Với trường không hỗ trợ xóa, nên tránh công bố `nillable="true"` nếu endpoint không có ý định chấp nhận nil. Nếu chuỗi rỗng bị cấm, hãy diễn đạt ràng buộc bằng facet XSD phù hợp (chẳng hạn `minLength`) và thông báo lỗi rõ ràng.
+Document the rules explicitly in the contract specification, especially when integrating with .NET, Java, or ESB systems that represent optional/nillable differently. For fields that do not support clearing, avoid advertising `nillable="true"` if the endpoint has no intention of accepting nil. If empty strings are disallowed, express that constraint using an appropriate XSD facet (such as `minLength`) and return clear errors.
 
-Một số nguyên tắc quan trọng:
+Several important principles:
 
-1. **Không đồng nhất absent với nil** trong code cập nhật nếu nghiệp vụ cần phân biệt giữ nguyên và xóa.
-2. **Không đồng nhất rỗng với nil** cho string, và không gửi thẻ rỗng cho kiểu số/ngày khi schema không cho phép.
-3. **Không diễn giải namespace theo prefix chữ viết**: `c:nickname` và `x:nickname` là cùng tên mở rộng nếu cả `c` và `x` cùng trỏ một namespace URI.
-4. **Không suy diễn hợp lệ từ XML well-formed**: cần kiểm tra với XSD chứa chính khai báo `minOccurs`, `nillable` và kiểu dữ liệu.
-5. **Không thay đổi tùy tiện XSD/WSDL đang công bố**: đổi `minOccurs`, `nillable` hoặc quy ước nghiệp vụ có thể làm client cũ diễn giải payload khác đi.
+1. **Do not equate absent with nil** in update code if business logic needs to distinguish preserving from clearing.
+2. **Do not equate empty with nil** for strings, and never send empty tags for numeric/date types unless the schema permits it.
+3. **Do not interpret namespaces by literal prefix**: `c:nickname` and `x:nickname` share the same expanded name if both `c` and `x` bind to the same namespace URI.
+4. **Do not infer validity from well-formed XML**: validate against the XSD containing the actual `minOccurs`, `nillable`, and data type declarations.
+5. **Do not arbitrarily alter a published XSD/WSDL**: changing `minOccurs`, `nillable`, or business conventions can cause existing clients to interpret payloads differently.
 
-## 8. Kiểm thử tương thích ở mức XML
+## 8. Compatibility Testing at the XML Level
 
-Với Spring-WS, có thể dùng **`MockWebServiceClient`** để kiểm thử xử lý SOAP ở server và **`WebServiceTemplate`** hoặc kiểm thử marshal/unmarshal JAXB để kiểm tra client. Nên xác thực XML theo XSD trước khi kiểm tra nghiệp vụ, rồi so sánh namespace, trạng thái phần tử và phản hồi.
+With Spring-WS, you can use **`MockWebServiceClient`** to test server-side SOAP handling, and **`WebServiceTemplate`** or JAXB marshal/unmarshal tests to verify clients. Validate XML against the XSD before checking business logic, then verify namespaces, element states, and responses.
 
-Một bộ kiểm thử tối thiểu gồm:
+A minimal test suite includes:
 
-| Ca kiểm thử | Mục đích kiểm chứng |
+| Test Case | Verification Goal |
 | --- | --- |
-| Không có phần tử optional | Được schema chấp nhận; endpoint hiểu là vắng mặt |
-| Optional string rỗng | Được chấp nhận; không tự động đổi thành nil |
-| Optional string nil | Được chấp nhận khi `nillable=true`; endpoint nhận diện nil |
-| Optional string có nội dung | Giá trị được giữ nguyên sau unmarshalling |
-| `xsi:nil="true"` khi `nillable=false` | Bộ xác thực XSD phải từ chối |
-| Phần tử nil nhưng có nội dung ký tự/con | Bộ xác thực XSD phải từ chối |
-| Kiểu `xs:int` dùng thẻ rỗng | Bộ xác thực XSD phải từ chối |
-| Bỏ phần tử required | Bộ xác thực XSD phải từ chối |
-| Marshal rồi unmarshal cả ba trạng thái | Không mất thông tin absent/empty/nil khi hợp đồng yêu cầu phân biệt |
-| Gửi thông điệp từ client khác công nghệ | Phản hồi và trạng thái trên dây đúng với thỏa thuận WSDL/XSD |
+| Optional element omitted | Accepted by schema; endpoint interprets as absent |
+| Empty optional string | Accepted; not silently turned into nil |
+| Nil optional string | Accepted when `nillable=true`; endpoint detects nil |
+| Optional string with content | Value preserved after unmarshalling |
+| `xsi:nil="true"` when `nillable=false` | XSD validator must reject |
+| Nil element containing text or child content | XSD validator must reject |
+| `xs:int` type using an empty tag | XSD validator must reject |
+| Required element omitted | XSD validator must reject |
+| Marshal then unmarshal all three states | No loss of absent/empty/nil distinction when contract requires differentiating them |
+| Send messages from a different-stack client | On-the-wire states and responses match the WSDL/XSD agreement |
 
-Khi viết assertion, hãy kiểm tra **XML thực tế sau marshal**. Một kiểm tra chỉ so sánh `getNickname() == null` dễ bỏ sót sự khác biệt giữa phần tử vắng mặt và phần tử nil. Đồng thời, phép so sánh chuỗi XML thuần túy có thể báo sai vì thứ tự namespace declaration, tiền tố namespace hay cách viết thẻ rỗng khác nhau nhưng vẫn tương đương; nên kiểm tra theo cấu trúc XML và namespace.
+When writing assertions, inspect the **actual XML produced after marshalling**. An assertion checking only `getNickname() == null` easily misses the difference between an absent element and a nil element. At the same time, raw XML string comparison can yield false failures due to differences in namespace declaration order, prefixes, or empty-tag syntax that are semantically equivalent; compare by XML structure and namespaces instead.
 
-## 9. Tự kiểm tra nhanh
+## 9. Quick Self-Check
 
-Giả sử XSD có khai báo:
+Suppose an XSD contains the declaration:
 
 ~~~xml
 <xs:element name="note" type="xs:string"
             minOccurs="0" nillable="true"/>
 ~~~
 
-Hãy thử trả lời trước khi xem đáp án:
+Try answering before checking the answers:
 
-1. Không gửi `note` có hợp lệ không?
-2. `<note/>` và `<note xsi:nil="true"/>` có giống nhau không?
-3. Thay `xs:string` bằng `xs:int` thì `<note/>` có còn hợp lệ không?
-4. Nếu thay `minOccurs="0"` bằng `minOccurs="1"`, có được bỏ `note` không?
-5. Nếu giữ `minOccurs="0"` nhưng đổi thành `nillable="false"`, có gửi `xsi:nil="true"` được không?
+1. Is omitting `note` valid?
+2. Are `<note/>` and `<note xsi:nil="true"/>` the same?
+3. If `xs:string` is replaced by `xs:int`, is `<note/>` still valid?
+4. If `minOccurs="0"` is changed to `minOccurs="1"`, can `note` be omitted?
+5. If `minOccurs="0"` is kept but `nillable="false"` is set, can `xsi:nil="true"` be sent?
 
-**Đáp án:** (1) Có; (2) Không — một cái là phần tử rỗng, một cái được đánh dấu nil; (3) Không, vì chuỗi rỗng không phải số nguyên; (4) Không, phần tử phải xuất hiện; (5) Không, vì schema cấm nil.
+**Answers:** (1) Yes; (2) No — one is an empty element, the other is marked nil; (3) No, because an empty string is not an integer; (4) No, the element must be present; (5) No, because the schema forbids nil.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-- **Absent** là không có node phần tử trong XML; tính hợp lệ phụ thuộc `minOccurs`.
-- **Empty** là phần tử có mặt nhưng không có nội dung; tính hợp lệ phụ thuộc kiểu và ràng buộc schema.
-- **Nil** là phần tử có mặt với `xsi:nil="true"`; muốn hợp lệ phải có `nillable="true"` và phần tử không mang nội dung.
-- Trong SOAP contract-first, **XSD/WSDL**, **JAXB** và **nghiệp vụ endpoint** đảm nhiệm các vai trò khác nhau. Chỉ một hợp đồng mô tả rõ ba trạng thái và phép thử trên XML thực tế mới giúp các hệ thống doanh nghiệp trao đổi dữ liệu ổn định.
+- **Absent** means no element node exists in XML; validity depends on `minOccurs`.
+- **Empty** means the element is present with no content; validity depends on data type and schema constraints.
+- **Nil** means the element is present with `xsi:nil="true"`; to be valid, `nillable="true"` must be set and the element must have no content.
+- In contract-first SOAP, **XSD/WSDL**, **JAXB**, and **endpoint business logic** each serve distinct roles. Only a contract that clearly documents all three states and tests against real XML enables enterprise systems to exchange data reliably.

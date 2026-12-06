@@ -1,57 +1,57 @@
-# Thực hành tổng hợp
+# Integrated Exercises
 
-## Tách cấu hình phát triển, kiểm thử và triển khai trên host
+## Separating Development, Testing, and Host Deployment Configurations
 
-Một hệ thống Docker Compose có thể sử dụng chung **api**, **redis** và **gateway** nhưng yêu cầu vận hành mỗi môi trường khác nhau:
+A Docker Compose system may share the same **api**, **redis**, and **gateway** services while having distinct operational requirements for each environment:
 
-- **Phát triển (dev):** lập trình viên build từ source, mount file để chỉnh sửa, publish một cổng loopback để debug, đọc logs và healthcheck.
-- **Kiểm thử tích hợp (test/CI):** chạy một stack riêng và kiểm thử tự động, dùng **exit code** để quyết định pass/fail, không cần publish backend ports và dọn đúng tài nguyên.
-- **Triển khai trên host (staging/production):** dùng **image đã test và phát hành**, chỉ pull/run artifact theo registry/digest đã duyệt, không build code tùy ý trên server; có secrets, backup, monitoring và rollback plan.
+- **Development (dev):** developers build from source, bind-mount files for editing, publish a loopback port for debugging, and inspect logs and healthchecks.
+- **Integration testing (test/CI):** runs an isolated stack with automated tests, relies on the **exit code** to determine pass/fail, avoids publishing backend ports, and cleans up resources properly.
+- **Host deployment (staging/production):** runs **already tested and released images**, pulling/running only approved registry/digest artifacts without arbitrary on-server builds; enforces secrets, backups, monitoring, and a rollback plan.
 
-Nếu dồn mọi cài đặt vào một file với nhiều biến bật/tắt không kiểm soát, nhóm dễ vô tình đưa source hoặc published database port lên host production. Nếu copy ba file Compose hoàn toàn độc lập, các môi trường có thể **drift** về networks, healthchecks, secrets và startup dependencies.
+Packing every setting into a single file behind uncontrolled feature flags makes it easy to accidentally leak source mounts or published database ports onto production hosts. Copying three completely independent Compose files, meanwhile, lets environments **drift** across networks, healthchecks, secrets, and startup dependencies.
 
-Bài này sử dụng **một Compose base chứa kiến trúc chung**, ba **override files** theo mục đích, và các **env files chỉ chứa metadata không bí mật**. Người học luôn kiểm tra **effective Compose model** sau khi ghép files và nội suy biến, không coi YAML hợp lệ là bằng chứng ứng dụng chạy đúng.
+This lesson uses **one Compose base defining the shared architecture**, three **purpose-specific override files**, and **env files containing only non-secret metadata**. Learners always inspect the **effective Compose model** after merging files and interpolating variables rather than mistaking valid YAML for proof that the application runs correctly.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **DEVOPS_DOCKER_COMPOSE**: khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets và dữ liệu bền vững; xây môi trường phát triển hoặc kiểm thử tích hợp tái tạo được và xử lý sự cố. Lab chỉ dùng token giả, host loopback và Compose projects tách biệt.
+This lesson belongs to the **Integrated Exercises** chapter of module **DEVOPS_DOCKER_COMPOSE**: declaring and operating multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data; building reproducible development or integration-test environments and troubleshooting failures. The lab uses only dummy tokens, host loopback, and isolated Compose projects.
 
-> **Nguyên tắc:** Chia sẻ **kiến trúc cần giống nhau**, tách **quyết định phụ thuộc môi trường** và xác minh **file set + env source + project + image + ports + volumes** trước khi chạy. Project name khác nhau không phải isolation security hay backup.
+> **Principle:** Share the **architecture that must stay identical**, isolate **environment-specific decisions**, and verify **file set + env source + project + image + ports + volumes** before running. Different project names are neither a security boundary nor a backup.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại **common**, **dev-only**, **test-only**, **host-only** và đặt vào đúng Compose file.
-2. Sử dụng **compose.yaml**, **compose.dev.yaml**, **compose.test.yaml**, **compose.host.yaml** theo thứ tự **-f** tường minh.
-3. Phân biệt **Compose interpolation** từ **--env-file**, service **environment**, **file-backed secrets** và registry credentials.
-4. Thiết kế API, Redis, gateway, backend/frontend networks, named volume, healthcheck và **depends_on**.
-5. Chỉ bind source/app file ở dev; chỉ publish host port ở dev và host; test dùng network nội bộ.
-6. Chạy one-shot smoke trong CI, lấy **exit code** của test service, lưu logs và dọn đúng project.
-7. Vận hành **host image-only** bằng artifact đã có; phân biệt demo host-local image với registry image production.
-8. Thực hành release flow **CI build/test/push → host pull digest → up --no-build → health/smoke**.
-9. Kiểm tra config **--quiet**, **--services**, **--images**, **--profiles** và đầy đủ ports/mounts sau merge.
-10. Tránh ghi đè volume hoặc secret, và phân biệt **image rollback** với **database restore**.
-11. Chẩn đoán lỗi context, image/platform, bind mount, secret permission, port, readiness hoặc env drift.
-12. Viết checklist go/no-go cho ba môi trường và report có bằng chứng.
+1. Classify **common**, **dev-only**, **test-only**, and **host-only** settings and place them in the proper Compose file.
+2. Use **compose.yaml**, **compose.dev.yaml**, **compose.test.yaml**, and **compose.host.yaml** in explicit **-f** order.
+3. Distinguish **Compose interpolation** from **--env-file**, service **environment**, **file-backed secrets**, and registry credentials.
+4. Design API, Redis, gateway, backend/frontend networks, named volumes, healthchecks, and **depends_on**.
+5. Bind-mount source/app files only in dev; publish host ports only in dev and host; keep tests on internal networks.
+6. Run one-shot smoke tests in CI, capture the test service's **exit code**, save logs, and clean up the exact project.
+7. Operate **image-only host deployments** with prebuilt artifacts; distinguish a host-local demo image from a production registry image.
+8. Follow the release flow **CI build/test/push → host pull digest → up --no-build → health/smoke**.
+9. Verify config **--quiet**, **--services**, **--images**, **--profiles**, and all merged ports/mounts.
+10. Avoid overwriting volumes or secrets, and distinguish **image rollback** from **database restore**.
+11. Diagnose context, image/platform, bind mount, secret permission, port, readiness, and env-drift issues.
+12. Write a go/no-go checklist for all three environments and an evidence-backed report.
 
-### 2. Tiêu chí hoàn thành
+### 2. Completion Criteria
 
-| Môi trường | Bằng chứng cần có | Điều cần tránh |
+| Environment | Required Evidence | What to Avoid |
 |---|---|---|
-| Dev | **127.0.0.1:18088**, API báo **mode=development**, source bind RO, Redis PONG | Không publish Redis 6379; không gắn Docker socket |
-| Test | **smoke** exit 0 và in **SMOKE_PASS**, mode **integration-test** | Không publish API/gateway ra host, không phụ thuộc port dev |
-| Host demo | **127.0.0.1:18089**, image **envsplit-lab-api:host-demo** được build sẵn; host Compose không có build | Không build khi deploy và không dùng registry placeholder như image thật |
-| Chung | Redis volume, networks, secrets, healthchecks, logs và config được kiểm tra | Không dùng **down -v** trên môi trường có dữ liệu giá trị |
+| Dev | **127.0.0.1:18088**, API reports **mode=development**, source bind RO, Redis PONG | Never publish Redis 6379; never mount the Docker socket |
+| Test | **smoke** exits 0 and prints **SMOKE_PASS**, mode **integration-test** | Never publish API/gateway to the host; do not depend on dev ports |
+| Host demo | **127.0.0.1:18089**, prebuilt image **envsplit-lab-api:host-demo**; host Compose has no build | Never build at deploy time; never treat registry placeholders as real images |
+| Shared | Redis volume, networks, secrets, healthchecks, logs, and config inspected | Never run **down -v** on environments holding valuable data |
 
-**Host demo không phải production**. Nó dùng local image đã build trước trong cùng Docker Engine, để thực hành được mà không sở hữu private registry. Khi triển khai thật, dùng CI artifact đã push và registry credential có quyền pull.
+**Host demo is not production.** It uses an image prebuilt locally on the same Docker Engine so you can practice without owning a private registry. In real deployments, use CI-pushed artifacts and registry credentials scoped to pull access.
 
-### 3. Sơ đồ kiến trúc và ranh giới
+### 3. Architecture and Boundaries Diagram
 
 ~~~mermaid
 flowchart TB
     Code["Source + Dockerfile"] --> CI["Dev/CI build + test"]
-    CI --> Artifact["Image đã kiểm thử"]
+    CI --> Artifact["Tested image"]
     Artifact --> Registry["Container registry + digest"]
-    Registry -. "Host pull release đã duyệt" .-> Host["Docker Engine trên host"]
+    Registry -. "Host pulls approved release" .-> Host["Docker Engine on host"]
     Base["compose.yaml"] --> Dev["compose.dev.yaml"]
     Base --> Test["compose.test.yaml"]
     Base --> HostFile["compose.host.yaml"]
@@ -73,27 +73,27 @@ flowchart LR
     Gateway --> Frontend
 ~~~
 
-Redis chỉ gắn **backend**, gateway chỉ gắn **frontend**, API ở cả hai. Việc phân network giúp tránh đặt Redis trực tiếp cùng mạng gateway; không thay thế xác thực ứng dụng, authorization, TLS hoặc network security policy.
+Redis attaches only to **backend**, gateway only to **frontend**, and the API sits on both. Network segmentation keeps Redis off the gateway's direct network; it does not replace application authentication, authorization, TLS, or network security policies.
 
-### 4. Ma trận trách nhiệm của file
+### 4. File Responsibility Matrix
 
-| Thành phần | Base compose.yaml | Dev override | Test override | Host override |
+| Component | Base compose.yaml | Dev override | Test override | Host override |
 |---|---|---|---|---|
-| Redis image/health/volume | Có | Dùng chung | Dùng chung | Thêm restart |
-| API image | Bắt buộc APP_IMAGE | **build** và bind app.py RO | **build**, không bind source | Image đã phát hành; **không build** |
-| APP_ENV/APP_REV | Qua env nội suy | APP_MODE development | APP_MODE integration-test | APP_MODE host |
-| Backend/frontend | Có | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| API secret | Từ TOKEN_FILE | Token giả lab | Token giả lab | Host secret ngoài Git |
-| Gateway config | Bind RO | Port **18088** loopback | Không publish | Port **18089** loopback trong demo |
-| One-shot smoke | Không | Không | Có | Không |
-| Restart policy | Không | Không | Không | unless-stopped |
-| Project name **-p** | Không hardcode | split-dev | split-test-001 | split-host-demo |
+| Redis image/health/volume | Yes | Shared | Shared | Adds restart |
+| API image | Requires APP_IMAGE | **build** and bind app.py RO | **build**, no source bind | Released image; **no build** |
+| APP_ENV/APP_REV | Via env interpolation | APP_MODE development | APP_MODE integration-test | APP_MODE host |
+| Backend/frontend | Yes | Unchanged | Unchanged | Unchanged |
+| API secret | From TOKEN_FILE | Dummy lab token | Dummy lab token | Host secret outside Git |
+| Gateway config | Bind RO | Port **18088** loopback | Not published | Port **18089** loopback in demo |
+| One-shot smoke | No | No | Yes | No |
+| Restart policy | No | No | No | unless-stopped |
+| Project name **-p** | Not hardcoded | split-dev | split-test-001 | split-host-demo |
 
-**Port chỉ ở overrides** vì Compose merge ports có quy tắc uniqueness/list; một override có thể thêm mapping thay vì xóa cổng base. Giữ base không publish sẽ dễ kiểm soát CI hơn.
+**Ports live only in overrides** because Compose merges port lists according to list/uniqueness rules; an override can append mappings rather than removing a base port. Keeping the base unpublished makes CI much easier to control.
 
-### 5. Điều kiện tiên quyết và phạm vi an toàn
+### 5. Prerequisites and Safety Scope
 
-Cần Docker Engine, Docker Compose plugin v2, terminal và editor; Internet lần đầu để tải images hoặc mirror đáng tin. Lab chạy Linux containers, Windows/macOS nên sử dụng Docker Desktop/WSL được hỗ trợ.
+You need Docker Engine, Docker Compose plugin v2, a terminal, and an editor; Internet access initially to pull images or use a trusted mirror. The lab runs Linux containers; Windows/macOS should use a supported Docker Desktop/WSL setup.
 
 ~~~bash
 docker --version
@@ -103,9 +103,9 @@ docker context show
 docker info
 ~~~
 
-**Đừng chạy lab trên daemon production dùng chung**. Nếu không có quyền Docker, xác minh account/context/daemon và chính sách thay vì đổi quyền socket thành 0666 hay chạy privileged.
+**Never run this lab on a shared production daemon.** If you lack Docker permissions, verify your account, context, daemon, and policy instead of changing the socket mode to 0666 or running privileged containers.
 
-### 6. Cấu trúc thư mục
+### 6. Directory Structure
 
 ~~~text
 compose-environment-split-lab/
@@ -126,18 +126,18 @@ compose-environment-split-lab/
 ├── nginx/
 │   └── default.conf
 └── runtime-secrets/
-    └── lab-token.txt   # Chỉ local, không commit
+    └── lab-token.txt   # Local only, do not commit
 ~~~
 
-Chạy mọi lệnh từ thư mục **compose-environment-split-lab**. Trên POSIX shell:
+Run all commands from **compose-environment-split-lab**. On a POSIX shell:
 
 ~~~bash
 mkdir -p app nginx env runtime-secrets
 ~~~
 
-Trên PowerShell, dùng **New-Item -ItemType Directory** hoặc File Explorer. Dữ liệu Docker volumes không thuộc repository.
+On PowerShell, use **New-Item -ItemType Directory** or File Explorer. Docker volume data does not belong in the repository.
 
-Tạo **.gitignore**:
+Create **.gitignore**:
 
 ~~~gitignore
 runtime-secrets/
@@ -150,41 +150,41 @@ __pycache__/
 .DS_Store
 ~~~
 
-### 7. Tạo secret giả cho lab
+### 7. Create the Dummy Lab Secret
 
-Nội dung **runtime-secrets/lab-token.txt**:
+Contents of **runtime-secrets/lab-token.txt**:
 
 ~~~text
 training-token-not-secret
 ~~~
 
-Tạo file bằng POSIX shell:
+Create the file using a POSIX shell:
 
 ~~~bash
 printf '%s\n' 'training-token-not-secret' > runtime-secrets/lab-token.txt
 ~~~
 
-API chạy UID 10001 và phải đọc **/run/secrets/api_token**. File-backed Compose secrets ở local có thể dùng bind mounts; UID/GID/mode trong Compose không phải lúc nào được điều chỉnh như kỳ vọng giữa Linux và Docker Desktop.
+The API runs as UID 10001 and must read **/run/secrets/api_token**. Local file-backed Compose secrets can use bind mounts; UID/GID/mode settings in Compose do not always remap as expected across Linux and Docker Desktop.
 
-Nếu chỉ **file giả** này bị Permission denied, có thể cấp mode 0644 cho mục đích học:
+If only this **dummy file** hits Permission denied, you may set mode 0644 for learning purposes:
 
 ~~~bash
 chmod 644 runtime-secrets/lab-token.txt
 ~~~
 
-**Tuyệt đối không cấp world-readable cho secret production.** Với secret thật, dùng secret provider hoặc host ownership/mode phù hợp runtime UID, kiểm soát truy cập và rotation. Compose secrets không tự mã hóa file nguồn; ứng dụng được cấp secret vẫn có thể đọc nó nếu bị compromise.
+**Never grant world-readable permissions to a production secret.** For real secrets, use a secret provider or host ownership/modes matching the runtime UID, access control, and rotation. Compose secrets do not encrypt the source file; a compromised app with access to the secret can still read it.
 
-### 8. API demo: Redis và secret kiểm tra thao tác ghi
+### 8. Demo API: Redis and Secret Verification for Writes
 
-| Endpoint | Hành vi | Status |
+| Endpoint | Behavior | Status |
 |---|---|---|
-| **GET /health** | Redis PING và secret tồn tại | 200 ready, 503 lỗi |
-| **GET /** | APP_ENV, APP_MODE, APP_REV và số đếm Redis | 200 nếu ready |
-| **POST /hit** | Kiểm tra header **X-Lab-Token**, gọi Redis INCR | 201 khi thành công |
+| **GET /health** | Redis PING and secret present | 200 ready, 503 error |
+| **GET /** | APP_ENV, APP_MODE, APP_REV, and Redis counter | 200 if ready |
+| **POST /hit** | Checks **X-Lab-Token** header, calls Redis INCR | 201 on success |
 
-Redis counter tồn tại trong named volume **redis_data** (khi bật append-only), không nằm trong API image/container.
+The Redis counter lives in named volume **redis_data** (with append-only enabled), not inside the API image or container.
 
-Tạo **app/app.py**:
+Create **app/app.py**:
 
 ~~~python
 import hmac
@@ -313,19 +313,19 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Giải thích quyết định:**
+**Design choices explained:**
 
-- API phải listen **0.0.0.0:8000 trong container** để gateway ở container khác gọi được.
-- REDIS_HOST là tên service **redis**, không dùng IP container cố định.
-- API dùng Redis RESP đơn giản qua standard library để không cần pip; production nên dùng Redis client chính thức với pooling, reconnect, TLS và auth khi cần.
-- **GET /health** không ghi dữ liệu và trả 503 khi dependency lỗi.
-- **POST /hit** dùng token giả qua header và **hmac.compare_digest**. Đây chỉ là demo, không phải authentication production.
-- API không chủ đích in token vào logs/response, nhưng secret vẫn tồn tại trong memory của process.
-- Redis **INCR** atomically tăng số nguyên; named volume không tự là backup và có thể mất nếu host hỏng.
+- The API must listen on **0.0.0.0:8000 inside the container** so the gateway in another container can reach it.
+- `REDIS_HOST` is the service name **redis**, not a hardcoded container IP.
+- The API speaks minimal Redis RESP over the standard library to avoid pip dependencies; production should use an official Redis client with pooling, reconnection, TLS, and auth where needed.
+- **GET /health** does not write data and returns 503 when dependencies fail.
+- **POST /hit** uses a dummy header token and **hmac.compare_digest**. This is strictly a demo, not production authentication.
+- The API intentionally avoids printing the token to logs/responses, though the secret still resides in process memory.
+- Redis **INCR** atomically increments an integer; a named volume is not a backup and can still be lost if the host fails.
 
-### 9. Dockerfile dùng chung cho artifacts
+### 9. Shared Dockerfile for Artifacts
 
-Tạo **app/Dockerfile**:
+Create **app/Dockerfile**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -346,7 +346,7 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Tạo **app/.dockerignore**:
+Create **app/.dockerignore**:
 
 ~~~text
 .git/
@@ -360,20 +360,20 @@ __pycache__/
 *.log
 ~~~
 
-UID/GID **10001** giảm quyền process. **EXPOSE** là metadata, không publish host port. **.dockerignore** chỉ áp dụng trong **./app** build context; nếu đổi context thành repository root phải review lại đường loại trừ file.
+UID/GID **10001** lowers process privileges. **EXPOSE** is metadata and does not publish a host port. **.dockerignore** applies only inside the **./app** build context; if you ever change the context to the repository root, review file exclusions carefully.
 
-Image nền **python:3.12-slim** là tag thuận tiện cho lab, không phải bảo đảm bytes bất biến; CI production nên pin digest, scan và quản lý image retention.
+Base image **python:3.12-slim** is a convenient lab tag, not a guarantee of immutable bytes; production CI should pin digests, scan images, and manage image retention.
 
-### 10. Nginx gateway dùng tên service thay vì IP
+### 10. Nginx Gateway Using Service Names Instead of IPs
 
-Tạo **nginx/default.conf**:
+Create **nginx/default.conf**:
 
 ~~~nginx
 server {
     listen 80;
     server_name _;
 
-    # Docker embedded DNS trong network do Compose quản lý.
+    # Docker embedded DNS inside the Compose-managed network.
     resolver 127.0.0.11 valid=5s ipv6=off;
 
     location / {
@@ -390,13 +390,13 @@ server {
 }
 ~~~
 
-Nginx chạy cổng **80 trong gateway container**, dùng DNS service **api:8000** trên frontend. Việc dùng biến **$upstream** cùng resolver khiến Nginx có thể phân giải lại backend khi container API bị recreate và IP thay đổi.
+Nginx listens on port **80 inside the gateway container** and uses service DNS **api:8000** on the frontend network. Using the **$upstream** variable alongside `resolver` lets Nginx re-resolve the backend if the API container is recreated with a new IP.
 
-Đây là HTTP lab, **không có TLS, rate limiting, authentication đầy đủ hoặc high availability**. Ở production cần ingress/TLS, header trust boundary, log redaction, security monitoring và kế hoạch khôi phục.
+This is a lab HTTP setup with **no TLS, rate limiting, full authentication, or high availability**. Production needs proper ingress/TLS, trusted header boundaries, log redaction, security monitoring, and a recovery plan.
 
-### 11. Compose base: chung service, networks, secrets và persistence
+### 11. Compose Base: Shared Services, Networks, Secrets, and Persistence
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 services:
@@ -484,27 +484,27 @@ secrets:
     file: "${TOKEN_FILE:?TOKEN_FILE must be supplied}"
 ~~~
 
-**Đây là hợp đồng chung**: API cần Redis healthy, API cần secret, gateway cần API healthy; Redis lưu dữ liệu trên named volume. Không có bất kỳ trường **ports** nào trong base.
+**This is the shared contract**: the API requires Redis healthy, the API requires the secret, the gateway requires the API healthy, and Redis stores data in a named volume. No **ports** field appears anywhere in the base file.
 
-| Thành phần base | Tại sao thuộc common |
+| Base Component | Why It Belongs in Common |
 |---|---|
-| Redis **redis:7-alpine** | Mọi môi trường lab cần cache/data service |
-| **redis_data** named volume | Dữ liệu không nằm trong API container writable layer |
-| Backend **internal: true** | Redis không cần host published port |
-| API trên backend + frontend | Kết nối Redis nội bộ và gateway HTTP |
-| **depends_on + healthchecks** | Thể hiện startup readiness giống nhau |
-| **read_only, cap_drop, no-new-privileges** | Các ràng buộc quyền tối thiểu áp dụng chung cho API |
-| Secret **api_token** | Chỉ API được cấp secret; test runner được cấp riêng trong override |
-| Gateway Nginx config read-only | Reverse proxy không cần sửa cấu hình host |
-| **APP_IMAGE** bắt buộc | Không âm thầm chọn image mặc định ngoài file env |
+| Redis **redis:7-alpine** | Every lab environment needs the cache/data service |
+| **redis_data** named volume | Data stays outside the API container's writable layer |
+| Backend **internal: true** | Redis never needs a host published port |
+| API on backend + frontend | Connects internally to Redis and the HTTP gateway |
+| **depends_on + healthchecks** | Expresses consistent startup readiness |
+| **read_only, cap_drop, no-new-privileges** | Least-privilege restrictions applied uniformly to the API |
+| Secret **api_token** | Granted only to the API; test runner receives it separately in its override |
+| Read-only Nginx gateway config | Reverse proxy has no need to modify host configs |
+| Required **APP_IMAGE** | Prevents silently falling back to a default image outside env files |
 
-**Healthcheck của Redis và API không có nghĩa tự restart khi bị unhealthy.** Condition **service_healthy** hữu ích để chờ trong quá trình khởi động Compose, nhưng không thay thế retry/reconnect, orchestrator health automation hoặc monitoring production.
+**Redis and API healthchecks do not automatically restart containers when unhealthy.** `service_healthy` helps coordinate startup in Compose, but does not replace application retry/reconnection, orchestrator health automation, or production monitoring.
 
-**Điểm quan trọng về secrets:** File **TOKEN_FILE** được Compose tham chiếu theo đường dẫn đã nội suy. Nếu file thiếu hoặc process không có quyền đọc, API healthcheck fail. Trong production cần quản lý owner/permissions, không sửa bằng cách chmod 777.
+**Important note on secrets:** **TOKEN_FILE** is referenced by Compose using the interpolated path. If the file is missing or unreadable by the runtime process, the API healthcheck fails. In production, manage ownership/permissions properly—never fix it with `chmod 777`.
 
-### 12. Dev override: build, bind đúng file và mở loopback port
+### 12. Dev Override: Build, Bind the Right File, and Open a Loopback Port
 
-Tạo **compose.dev.yaml**:
+Create **compose.dev.yaml**:
 
 ~~~yaml
 services:
@@ -527,15 +527,15 @@ services:
       - "127.0.0.1:${DEV_PORT:-18088}:80"
 ~~~
 
-Tệp này thêm **build** và mount **chỉ một file source** để giảm phạm vi host bind; không mount toàn repository chứa .env/secrets. Mount **read_only: true** tránh ứng dụng sửa file host qua mount; vẫn phải bảo đảm source là code tin cậy.
+This file adds **build** and mounts **only a single source file** to narrow the host bind scope; do not mount the entire repository containing `.env` and secrets. Mounting **read_only: true** prevents the app from altering host files through the mount, though the source code must still be trusted.
 
-**Python standard library server trong lab không có hot reload.** Sửa **app/app.py** trên host sẽ thay file mà container thấy, nhưng để process Python nạp lại code cần **restart/recreate API**. Không mô tả bind mount như cơ chế tự khởi động lại app.
+**Python's standard library server in this lab has no hot reload.** Editing **app/app.py** on the host updates the file visible inside the container, yet reloading the code in Python requires **restarting/recreating the API**. Do not describe bind mounts as an automatic app-reloading mechanism.
 
-Chỉ **gateway** được publish trên **127.0.0.1:18088**, API/Redis vẫn không publish host ports. Không đặt mapping dev vào base vì test/host có nhu cầu khác.
+Only **gateway** publishes **127.0.0.1:18088**; the API and Redis still publish no host ports. Never put dev mappings in the base file because test and host environments have different requirements.
 
-### 13. Test override: build và một smoke runner có exit code
+### 13. Test Override: Build and a Smoke Runner with Exit Codes
 
-Tạo **compose.test.yaml**:
+Create **compose.test.yaml**:
 
 ~~~yaml
 services:
@@ -599,13 +599,13 @@ services:
         print("SMOKE_PASS", after["environment"], after["visits"])
 ~~~
 
-**Smoke test không dùng host published port**. Container smoke gọi gateway theo **Docker service DNS** trong frontend network; nó cũng được cấp secret demo để kiểm tra POST /hit.
+**The smoke test uses no host published ports.** The smoke container calls the gateway via **Docker service DNS** on the `frontend` network; it also receives the demo secret to test `POST /hit`.
 
-Khi assertions đúng, script kết thúc với exit code **0**, in **SMOKE_PASS test N** (N là bộ đếm sau increment, có thể không phải 1 nếu volume còn dữ liệu). Khi sai environment/revision/auth/Redis, test exit khác 0 và CI phải báo fail.
+When assertions pass, the script exits **0** and prints **SMOKE_PASS test N** (where N is the post-increment counter, which may not be 1 if the volume holds prior data). When environment, revision, auth, or Redis checks fail, the test exits non-zero and CI must fail.
 
-### 14. Host override: chỉ image, restart và port đã phê duyệt
+### 14. Host Override: Image Only, Restart Policy, and Approved Port
 
-Tạo **compose.host.yaml**:
+Create **compose.host.yaml**:
 
 ~~~yaml
 services:
@@ -624,15 +624,15 @@ services:
     restart: unless-stopped
 ~~~
 
-**Không có build, không mount app.py, không có smoke runner**. API chỉ chạy từ **APP_IMAGE** được truyền qua env file của host.
+**No build, no mounted `app.py`, and no smoke runner.** The API runs solely from **APP_IMAGE** supplied via the host's env file.
 
-Với host demo, **HOST_BIND_IP=127.0.0.1** và **HOST_PORT=18089**. Với production có ingress TLS, gateway có thể vẫn bind loopback và được fronting bởi proxy khác. **Không chuyển thành 0.0.0.0 chỉ để debug từ laptop**; listener trên mọi interface là quyết định bảo mật cần firewall/TLS/review.
+In host demo mode, **HOST_BIND_IP=127.0.0.1** and **HOST_PORT=18089**. In production behind a TLS ingress, the gateway can remain bound to loopback and be fronted by an upstream proxy. **Never switch to 0.0.0.0 just to debug from a laptop**; listening on all interfaces is a security decision requiring firewalling, TLS, and review.
 
-**restart: unless-stopped** giúp Docker restart container trong một số tình huống tiến trình/daemon; không làm healthcheck unhealthy tự trigger restart và không thay high availability nhiều host.
+**restart: unless-stopped** tells Docker to restart containers on certain process/daemon exits; it does not make an `unhealthy` check trigger a restart, nor does it replace multi-host high availability.
 
-### 15. Các env files: metadata khác nhau, không chứa token
+### 15. Env Files: Distinct Metadata Without Tokens
 
-Tạo **env/dev.env**:
+Create **env/dev.env**:
 
 ~~~dotenv
 APP_IMAGE=envsplit-lab-api:dev
@@ -642,7 +642,7 @@ TOKEN_FILE=./runtime-secrets/lab-token.txt
 DEV_PORT=18088
 ~~~
 
-Tạo **env/test.env**:
+Create **env/test.env**:
 
 ~~~dotenv
 APP_IMAGE=envsplit-lab-api:test
@@ -651,7 +651,7 @@ APP_REV=ci-001
 TOKEN_FILE=./runtime-secrets/lab-token.txt
 ~~~
 
-Tạo **env/host.demo.env**:
+Create **env/host.demo.env**:
 
 ~~~dotenv
 APP_IMAGE=envsplit-lab-api:host-demo
@@ -662,31 +662,31 @@ HOST_BIND_IP=127.0.0.1
 HOST_PORT=18089
 ~~~
 
-Tạo **env/host.release.env.example** làm **mẫu tài liệu**, tuyệt đối không chạy nguyên:
+Create **env/host.release.env.example** as a **documentation template**—never run it verbatim:
 
 ~~~dotenv
-# Thay bằng immutable digest image đã được CI phát hành.
+# Replace with an immutable image digest published by CI.
 APP_IMAGE=registry.example.org/team/api@sha256:REPLACE_WITH_REAL_DIGEST
 APP_ENV=production
 APP_REV=REPLACE_WITH_REAL_RELEASE_ID
 
-# Secret file ở deploy host, cấp quyền theo runtime UID.
+# Secret file on the deploy host, permissioned for the runtime UID.
 TOKEN_FILE=/opt/company-stack/secrets/api_token
 
-# Cổng loopback trong ví dụ; ingress production là quyết định riêng.
+# Loopback port in this example; production ingress is a separate decision.
 HOST_BIND_IP=127.0.0.1
 HOST_PORT=18089
 ~~~
 
-**registry.example.org** và chuỗi **REPLACE_WITH_REAL_DIGEST** chỉ minh họa; không có image thật để pull bằng reference đó. **APP_REV** là metadata không bí mật.
+**registry.example.org** and **REPLACE_WITH_REAL_DIGEST** are placeholders; no real image exists at that reference. **APP_REV** is non-secret metadata.
 
-**--env-file** giúp Compose nội suy **APP_IMAGE**, **APP_ENV**, **TOKEN_FILE** và host ports khi phân tích YAML; **environment** trong service khai báo các biến được truyền vào container. **env_file** ở cấp service là một cơ chế khác, đừng nhầm hai mục đích.
+**--env-file** lets Compose interpolate **APP_IMAGE**, **APP_ENV**, **TOKEN_FILE**, and host ports while parsing YAML; service **environment** declares variables passed into containers. Service-level **env_file** is a separate mechanism—do not confuse the two purposes.
 
-**Shell environment có thể có độ ưu tiên cao hơn --env-file.** Trước khi chạy, kiểm tra terminal có APP_IMAGE/APP_ENV/DEV_PORT/HOST_PORT cũ từ project khác không; nếu có, model có thể lệch env file. Không in những biến chứa secret ra terminal để debug.
+**Shell environment variables can take precedence over --env-file.** Before running, check whether your terminal already exports stale `APP_IMAGE`, `APP_ENV`, `DEV_PORT`, or `HOST_PORT` from another project; otherwise the resolved model can drift from the env file. Never print secret-bearing variables to the terminal for debugging.
 
-### 16. Tập lệnh cố định để tránh ghép nhầm file
+### 16. Fixed Command Sets to Avoid Merging the Wrong Files
 
-Sử dụng chính xác ba kiểu lệnh, luôn từ thư mục project:
+Use these exact three invocation patterns, always from the project root:
 
 ~~~bash
 # DEV
@@ -708,13 +708,13 @@ docker compose -p split-host-demo \
   config --quiet
 ~~~
 
-**Không chỉ chạy docker compose up mà không chỉ định file set** và tin Compose tự hiểu bạn muốn dev/test/host. Tên **compose.dev.yaml**, **compose.test.yaml**, **compose.host.yaml** không tự được nạp trong mọi workflow; phải chọn tường minh.
+**Never run a bare `docker compose up` without specifying the file set** and expect Compose to guess whether you mean dev, test, or host. Filenames like **compose.dev.yaml**, **compose.test.yaml**, and **compose.host.yaml** are not auto-loaded across workflows; you must specify them explicitly.
 
-**Thứ tự -f quan trọng:** File base đứng trước, override theo môi trường đứng sau. File thứ hai bổ sung/ghi đè các trường theo quy tắc merge. Với **ports** hoặc **volumes**, đọc model thực sau merge thay vì suy từ từng file riêng lẻ.
+**The order of `-f` matters:** the base file comes first, followed by the environment override. Later files augment or override fields according to merge rules. For **ports** and **volumes**, inspect the merged effective model rather than guessing from individual files.
 
-### 17. Phân tích ba model hiệu lực
+### 17. Analyzing the Three Effective Models
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -730,17 +730,17 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   config --services
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| File set | Services | Image API |
+| File Set | Services | API Image |
 |---|---|---|
 | Dev | api, gateway, redis | **envsplit-lab-api:dev** |
 | Test | api, gateway, redis, smoke | **envsplit-lab-api:test** |
 | Host demo | api, gateway, redis | **envsplit-lab-api:host-demo** |
 
-Thứ tự services trong output có thể khác; **đối chiếu tập tên**.
+Service ordering in the output may vary; **verify the set of names**.
 
-Xem image references:
+Inspect image references:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -753,11 +753,11 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   -f compose.yaml -f compose.host.yaml config --images
 ~~~
 
-**config --images** kiểm tra tên image sau nội suy, không chứng minh image đã build/pull hoặc chạy được với CPU/OS của daemon.
+**config --images** verifies image names after interpolation, not whether images have been built/pulled or match the daemon's CPU/OS.
 
-### 18. Quan sát ports, mounts, build và secrets sau merge
+### 18. Inspecting Ports, Mounts, Build, and Secrets After Merge
 
-Xem model đã normalize:
+Inspect the normalized models:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -770,52 +770,52 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   -f compose.yaml -f compose.host.yaml config
 ~~~
 
-Đối chiếu:
+Compare:
 
-| Thuộc tính | Dev | Test | Host |
+| Attribute | Dev | Test | Host |
 |---|---|---|---|
-| **api.build** | Có | Có | **Không** |
-| **api bind ./app/app.py** | Có RO | Không | **Không** |
-| **gateway.ports** | **127.0.0.1:18088:80** | **Không** | **127.0.0.1:18089:80** |
-| **redis.ports** | Không | Không | Không |
+| **api.build** | Yes | Yes | **No** |
+| **api bind ./app/app.py** | Yes RO | No | **No** |
+| **gateway.ports** | **127.0.0.1:18088:80** | **None** | **127.0.0.1:18089:80** |
+| **redis.ports** | None | None | None |
 | **APP_ENV** | development | test | staging |
 | **APP_MODE** | development | integration-test | host |
-| **smoke service** | Không | Có | Không |
-| **restart: unless-stopped** | Không | Không | Có |
-| **api_token source** | File lab giả | File lab giả | File lab giả (chỉ host demo) |
-| **redis_data** | Named volume theo project | Named volume theo project | Named volume theo project |
+| **smoke service** | No | Yes | No |
+| **restart: unless-stopped** | No | No | Yes |
+| **api_token source** | Dummy lab file | Dummy lab file | Dummy lab file (host demo only) |
+| **redis_data** | Project named volume | Project named volume | Project named volume |
 
-**Không đăng bản docker compose config của production lên kênh công khai.** Output có thể chứa đường dẫn host, metadata và biến đã nội suy. Cấu hình có thể hợp lệ dù trỏ tới thư mục/secret nhạy cảm.
+**Never post production `docker compose config` output in public channels.** Output can expose host paths, metadata, and interpolated variables. A config can be syntactically valid even while pointing to sensitive paths or secrets.
 
-Kiểm tra profiles nếu dùng:
+Check profiles if used:
 
 ~~~bash
 docker compose -p split-test-001 --env-file env/test.env \
   -f compose.yaml -f compose.test.yaml config --profiles
 ~~~
 
-Lab **không dùng profiles**, nên thường không có profile nào được liệt kê. Service smoke xuất hiện vì file test override, **không phải vì profile**.
+This lab **uses no profiles**, so typically no profiles are listed. The `smoke` service appears because of the test override file, **not because of a profile**.
 
-### 19. Validation config không thay kiểm tra runtime
+### 19. Config Validation Does Not Replace Runtime Verification
 
-**docker compose config --quiet** có thể xác nhận YAML model hợp lệ, nhưng không nhất thiết xác nhận file **TOKEN_FILE** có thật, host bind path có đúng quyền, daemon hoạt động, image có platform phù hợp hoặc cổng loopback còn trống.
+**docker compose config --quiet** confirms the YAML model is valid, but does not verify that **TOKEN_FILE** actually exists, host bind paths have proper permissions, the daemon is running, images match the host platform, or loopback ports are free.
 
-Preflight bổ sung:
+Additional preflight checks:
 
-1. Docker context trỏ đúng daemon chưa?
-2. **nginx/default.conf**, **app/app.py**, secret fake đã tồn tại và readable chưa?
-3. Có shell variable đang override env files không?
-4. Project names **split-dev/split-test-001/split-host-demo** có trùng với workload khác không?
-5. Cổng **18088/18089** còn trống chưa?
-6. Images Python/Redis/Nginx có thể pull không?
-7. Named volumes có dữ liệu từ lần lab trước không?
-8. Docker data-root có đủ disk/inodes không?
+1. Does `docker context` point to the right daemon?
+2. Do **nginx/default.conf**, **app/app.py**, and the dummy secret exist and remain readable?
+3. Are any shell variables overriding the env files?
+4. Do project names **split-dev / split-test-001 / split-host-demo** collide with other workloads?
+5. Are ports **18088 / 18089** free?
+6. Can Python/Redis/Nginx images be pulled?
+7. Do named volumes retain data from an earlier lab run?
+8. Does the Docker data-root have sufficient disk space and inodes?
 
-**Không tạo source path thiếu bằng cách hạ bảo mật.** Trường **bind.create_host_path: false** giúp tránh một số lỗi tự tạo folder, nhưng cần phiên bản Compose hỗ trợ. Hãy sửa đúng source path, không nới quyền hệ thống hoặc bind cả home directory để né lỗi.
+**Never fix missing source paths by lowering security.** Setting **bind.create_host_path: false** prevents silently creating folders for missing files where supported by Compose. Fix the real source path instead of loosening system permissions or mounting your whole home directory.
 
-### 20. Chạy dev stack với build và bind mount
+### 20. Running the Dev Stack with Build and Bind Mount
 
-Từ thư mục project, với **env/dev.env** và đúng hai file dev:
+From the project directory, using **env/dev.env** and the two dev files:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -831,27 +831,27 @@ docker compose -p split-dev --env-file env/dev.env \
   logs --tail=60 redis api gateway
 ~~~
 
-Trình tự startup dự kiến:
+Expected startup sequence:
 
-1. Compose tạo networks **backend** và **frontend**, named volume **redis_data** cho project.
-2. Redis chạy với AOF và healthcheck **redis-cli ping**.
-3. Khi Redis healthy, API khởi động, đọc secret demo và kết nối Redis qua DNS.
-4. API healthcheck GET **/health** trả HTTP 200.
-5. Gateway khởi động, resolver nhận **api** từ Docker DNS; gateway healthcheck trả 200 qua proxy.
-6. Docker publish **127.0.0.1:18088** của host đến gateway:80.
+1. Compose creates networks **backend** and **frontend**, plus named volume **redis_data** for the project.
+2. Redis starts with AOF and healthcheck **redis-cli ping**.
+3. Once Redis is healthy, the API starts, reads the dummy secret, and connects to Redis via DNS.
+4. The API healthcheck `GET /health` returns HTTP 200.
+5. The gateway starts and resolves **api** via Docker DNS; the gateway healthcheck returns 200 through the proxy.
+6. Docker publishes host **127.0.0.1:18088** to `gateway:80`.
 
-**Một vài giây đầu health có thể ở trạng thái starting**. Đừng suy ngay có lỗi chỉ vì ps chưa healthy; đọc logs và chờ trong thời gian healthcheck/retries đã khai báo. Nếu một service không healthy, xác minh secret/source mount/Redis thay vì xóa volume.
+**During the first few seconds health may show `starting`.** Do not assume failure just because `ps` is not yet healthy; read logs and wait within the configured healthcheck intervals/retries. If a service stays unhealthy, inspect secret, mount, or Redis issues instead of deleting volumes.
 
-### 21. Kiểm chứng dev bằng HTTP và Redis
+### 21. Verifying Dev via HTTP and Redis
 
-Trên **chính Docker host** đang chạy project (Linux/macOS shell có curl):
+On the **same Docker host** running the project (Linux/macOS shell with curl):
 
 ~~~bash
 curl -i http://127.0.0.1:18088/health
 curl -fsS http://127.0.0.1:18088/
 ~~~
 
-Kỳ vọng trạng thái HTTP **200** và JSON của GET / tương tự:
+Expect HTTP **200** and JSON from `GET /` similar to:
 
 ~~~json
 {
@@ -863,9 +863,9 @@ Kỳ vọng trạng thái HTTP **200** và JSON của GET / tương tự:
 }
 ~~~
 
-**visits=0** chỉ là lần đầu trên volume Redis sạch. Nếu bạn đã chạy lab trước đó với cùng project, nó có thể lớn hơn. Không reset volume chỉ vì counter khác 0.
+**visits=0** applies only on a fresh Redis volume. If you ran the lab earlier under the same project, it may be higher. Do not wipe the volume just because the counter is non-zero.
 
-Tăng counter qua token giả:
+Increment the counter using the dummy token:
 
 ~~~bash
 curl -i -X POST \
@@ -875,11 +875,11 @@ curl -i -X POST \
 curl -fsS http://127.0.0.1:18088/
 ~~~
 
-Dự kiến POST trả **201** và **visits** tăng thêm đúng 1.
+Expect POST to return **201** and **visits** to increment by 1.
 
-**Không đưa token production vào argument shell/history hoặc curl verbose logs theo mẫu này.** Chuỗi được dùng trong lab là fake, không mang quyền thật.
+**Never pass production tokens in shell arguments, shell history, or verbose curl logs like this.** The string used here is a dummy value carrying no real privilege.
 
-Xác minh Redis trong container:
+Verify Redis inside the container:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -887,30 +887,30 @@ docker compose -p split-dev --env-file env/dev.env \
   exec redis redis-cli GET lab:visits
 ~~~
 
-Kết quả là số đếm đang có, ví dụ **1** sau một POST từ volume mới. API không publish cổng 8000; Docker gateway và API giao tiếp qua service DNS.
+The result matches the current count, e.g., **1** after one POST on a fresh volume. The API does not publish port 8000; the Docker gateway and API communicate over service DNS.
 
-Trên PowerShell, có thể dùng:
+On PowerShell, use:
 
 ~~~powershell
 Invoke-RestMethod -Uri http://127.0.0.1:18088/
 Invoke-RestMethod -Uri http://127.0.0.1:18088/health
 ~~~
 
-Để kiểm tra POST giả trên PowerShell:
+To test the dummy POST on PowerShell:
 
 ~~~powershell
 Invoke-RestMethod -Uri http://127.0.0.1:18088/hit -Method Post -Headers @{"X-Lab-Token"="training-token-not-secret"}
 ~~~
 
-PowerShell trên một số hệ thống dùng alias **curl** cho lệnh khác; vì vậy không giả định flags **curl -fsS** của POSIX hoạt động giống hệt.
+PowerShell on some systems aliases **curl** to `Invoke-WebRequest`; never assume POSIX `curl -fsS` flags behave identically.
 
-### 22. Kiểm tra tác động của source bind trong dev
+### 22. Testing the Effect of the Dev Source Bind
 
-Trong **compose.dev.yaml**, API mount duy nhất **./app/app.py** RO vào **/app/app.py**. Hệ quả:
+In **compose.dev.yaml**, the API mounts only **./app/app.py** RO to **/app/app.py**. Consequently:
 
-- Sửa code Python trên host sẽ thay nội dung file mà container đọc được tại đường mount.
-- **Process đã khởi động không tự reload code**, vì bài dùng Python **http.server** không có file watcher.
-- Nếu bạn chỉ sửa nội dung **app.py** mà không thay Dockerfile hoặc môi trường container, có thể restart service API để process nạp lại file:
+- Editing Python code on the host changes the file contents visible to the container at the mount point.
+- **The running process does not auto-reload code**, because Python's **http.server** has no file watcher.
+- If you edit only **app.py** without changing the Dockerfile or container environment, you can restart the API service so the process reloads the file:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -918,13 +918,13 @@ docker compose -p split-dev --env-file env/dev.env \
   restart api
 ~~~
 
-Sau restart, gateway có thể tạm trả 502/503 cho tới khi API lại ready; kiểm tra logs/health. **restart** không tự rebuild image, không áp dụng thay đổi ports/volumes/environment trong Compose model. Nếu đổi Dockerfile, dependencies hoặc cấu hình runtime, dùng quy trình **build/up** phù hợp.
+After restart, the gateway may briefly return 502/503 until the API becomes ready again; inspect logs and health. **restart** does not rebuild the image or apply changes to ports, volumes, or environment variables in the Compose model. If you change the Dockerfile, dependencies, or runtime config, use the appropriate **build/up** workflow.
 
-**Không cần bind cả repository** vào API để chứng minh dev workflow. Bind hẹp giảm rủi ro lộ **.env, secrets, SSH keys** hoặc tạo xung đột dependency trên host.
+**Never bind-mount the entire repository** into the API just to demonstrate a dev workflow. Narrow mounts reduce the risk of exposing **.env, secrets, SSH keys**, or causing host dependency conflicts.
 
-### 23. Kiểm tra Redis persistence mà không xóa volume
+### 23. Verifying Redis Persistence Without Deleting the Volume
 
-Sau khi đã tăng **lab:visits** ở dev, recreate riêng API:
+After incrementing **lab:visits** in dev, recreate only the API:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -932,19 +932,19 @@ docker compose -p split-dev --env-file env/dev.env \
   up -d --no-deps --force-recreate api
 ~~~
 
-Dùng **--no-deps** khi Redis đang chạy và healthy; thao tác này không nên làm tùy tiện trong sự cố dependency. Sau khi API và gateway sẵn sàng, gọi:
+Use **--no-deps** when Redis is already running and healthy; avoid running it carelessly during dependency incidents. Once the API and gateway are ready, call:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18088/
 ~~~
 
-Kỳ vọng **visits** giữ nguyên như trước khi recreate API, vì dữ liệu nằm trong Redis volume, không nằm trong writable layer của API.
+Expect **visits** to stay the same as before recreating the API, because data lives in the Redis volume rather than the API container's writable layer.
 
-Đây là minh họa **persistence qua recreate**, **không phải backup**. Nếu xóa volume, hỏng host disk hoặc dữ liệu bị ghi đè, counter vẫn có thể mất. Với database thật cần backup/off-host và restore drill; không dùng ví dụ Redis counter để suy rằng sản phẩm đã có disaster recovery.
+This demonstrates **persistence across container recreation**, **not a backup**. Deleting the volume, losing the host disk, or overwriting keys will still lose the counter. Real databases require off-host backups and restore drills—never use a Redis counter demo to claim disaster recovery readiness.
 
-### 24. Chạy test project không publish host port
+### 24. Running the Test Project Without Publishing Host Ports
 
-Test sử dụng **split-test-001** và file set hoàn toàn riêng. Có thể chạy đồng thời dev/test trên cùng daemon do project names khác nhau, nhưng vẫn chia sẻ **CPU/RAM/disk**, image cache và quyền Docker daemon.
+Testing uses **split-test-001** and its own file set. Dev and test can run concurrently on the same daemon thanks to distinct project names, while still sharing **CPU/RAM/disk**, the image cache, and Docker daemon access.
 
 ~~~bash
 docker compose -p split-test-001 --env-file env/test.env \
@@ -952,15 +952,15 @@ docker compose -p split-test-001 --env-file env/test.env \
   up --build --exit-code-from smoke
 ~~~
 
-**--exit-code-from smoke** làm Compose trả mã thoát của service smoke; trong workflow này, các containers liên quan được dừng khi smoke kết thúc. **Việc API/Redis/gateway dừng sau one-shot test không tự là thất bại**. Điều cần kiểm tra:
+**--exit-code-from smoke** makes Compose return the exit code of service `smoke`; in this workflow, the other containers stop once `smoke` exits. **The API, Redis, and gateway stopping after a one-shot test is not a failure by itself.** Check that:
 
-- Smoke thực hiện request tới **http://gateway:80/**, không cần host port.
-- APP_ENV trả **test**, APP_MODE là **integration-test**, APP_REV là **ci-001**.
-- **POST /hit** làm visits tăng đúng 1.
-- Service **smoke** in **SMOKE_PASS test N** và exit code **0**.
-- Nếu assertion fail, command nhận exit code khác 0 và CI phải báo lỗi.
+- `smoke` sends requests to **http://gateway:80/** without any host port.
+- `APP_ENV` returns **test**, `APP_MODE` is **integration-test**, and `APP_REV` is **ci-001**.
+- **POST /hit** increments `visits` by 1.
+- Service **smoke** prints **SMOKE_PASS test N** and exits **0**.
+- If assertions fail, the command exits non-zero and CI must fail.
 
-Dùng logs khi cần chẩn đoán:
+Inspect logs when troubleshooting:
 
 ~~~bash
 docker compose -p split-test-001 --env-file env/test.env \
@@ -972,25 +972,25 @@ docker compose -p split-test-001 --env-file env/test.env \
   logs --tail=100
 ~~~
 
-**Không dùng || true sau lệnh up trong CI**: điều đó có thể biến lỗi smoke thành trạng thái xanh giả. Khi thu logs/cleanup, phải lưu và trả lại exit code gốc.
+**Never append `|| true` after `up` in CI**: that masks test failures with a false green status. When collecting logs or running cleanup, preserve and return the original exit code.
 
-### 25. Vì sao CI test độc lập với host ports?
+### 25. Why Are CI Tests Independent of Host Ports?
 
-Smoke container có network **frontend**, vì vậy nó gọi **gateway:80** bằng Docker DNS. Nếu dùng HTTP request từ host tới **127.0.0.1:18088**, CI sẽ phụ thuộc vào việc host port đó rảnh và mapping dev đã bật.
+The `smoke` container attaches to **frontend**, so it calls **gateway:80** via Docker DNS. Making HTTP requests from the host to **127.0.0.1:18088** would tie CI to host port availability and dev mappings.
 
-Trong test model không có **ports** ở API/gateway/Redis, giúp:
+Omitting **ports** on API, gateway, and Redis in the test model helps:
 
-1. Tránh trùng host port giữa nhiều CI jobs.
-2. Giảm khả năng vô tình expose test backend.
-3. Kiểm tra thật sự network-to-network giữa services.
-4. Dùng lại model trên nhiều runner có địa chỉ host khác nhau.
-5. Dễ áp dụng một project name riêng cho từng run.
+1. Avoid host port collisions across concurrent CI jobs.
+2. Reduce accidental exposure of test backends.
+3. Exercise genuine container-to-container network communication.
+4. Reuse the same model across runners with different host addresses.
+5. Easily assign a unique project name per run.
 
-**Không có published ports không có nghĩa test container hoàn toàn bị chặn internet egress.** Bảo mật CI cần thêm runner isolation, network policy, registry credentials scope và tránh cho code PR không tin cậy quyền Docker Engine production.
+**Having no published ports does not block internet egress from test containers.** CI security still requires runner isolation, network policies, scoped registry credentials, and preventing untrusted PR code from accessing a production Docker Engine.
 
-### 26. Dọn một lần test không làm mất dev data
+### 26. Cleaning Up a Test Run Without Losing Dev Data
 
-Sau khi xem logs, dừng project test:
+After inspecting logs, tear down the test project:
 
 ~~~bash
 docker compose -p split-test-001 --env-file env/test.env \
@@ -998,19 +998,19 @@ docker compose -p split-test-001 --env-file env/test.env \
   down
 ~~~
 
-Lệnh này mặc định giữ named volume Redis của project **split-test-001**. Dev volume của **split-dev** là một named volume khác, vì Compose đặt tên resources theo project. Tuy nhiên **project name không phải security boundary** đối với người có full Docker API.
+By default this preserves the Redis named volume of **split-test-001**. The dev volume of **split-dev** is a separate named volume because Compose scopes resource names per project. Still, **project names are not a security boundary** against anyone with full Docker API access.
 
-Đối với CI ephemeral và **project name duy nhất**, pipeline có thể dọn cả disposable volumes sau test bằng **down --volumes**, nhưng chỉ khi chắc data test có thể xóa. Bài học local dùng **down** để mặc định bảo toàn dữ liệu.
+For ephemeral CI runs with **unique project names**, pipelines may clean up disposable volumes after tests using **down --volumes**, provided test data is confirmed disposable. This local exercise uses **down** to preserve data by default.
 
-### 27. Host demo: tạo artifact sẵn, không build trong Compose host
+### 27. Host Demo: Prebuilt Artifact, No Build in Host Compose
 
-Bài host-demo mô phỏng tách **build phase** khỏi **deploy phase**. Trên cùng Docker daemon lab, build image một lần **trước khi chạy lệnh host deployment**:
+The host-demo workflow simulates separating the **build phase** from the **deploy phase**. On the same lab Docker daemon, build the image once **before running host deployment commands**:
 
 ~~~bash
 docker build -t envsplit-lab-api:host-demo ./app
 ~~~
 
-Kiểm tra local artifact:
+Inspect the local artifact:
 
 ~~~bash
 docker image inspect envsplit-lab-api:host-demo \
@@ -1020,13 +1020,13 @@ docker image inspect envsplit-lab-api:host-demo \
   --format '{{.Config.User}}'
 ~~~
 
-Kỳ vọng image tồn tại, có OS/architecture tương thích và **Config.User=10001:10001**. Trong tình huống thực tế, image này thường được CI build/push, còn host deploy **pull image được phê duyệt** từ registry.
+Expect the image to exist, match the host OS/architecture, and report **Config.User=10001:10001**. In real workflows, CI builds and pushes this image, while the deploy host **pulls the approved image** from the registry.
 
-Tại host-demo, **không chạy docker compose build** và không thêm build vào **compose.host.yaml**. Dù source folder còn ở repository lab, model host **không dùng source build/bind cho API**.
+In host-demo, **do not run `docker compose build`** and do not add `build` to **compose.host.yaml**. Even though the source directory remains in the lab repository, the host model **uses neither source builds nor source bind mounts for the API**.
 
-### 28. Host demo: deploy image-only với restart policy
+### 28. Host Demo: Image-Only Deployment with Restart Policy
 
-Chạy preflight lần cuối:
+Run a final preflight:
 
 ~~~bash
 docker compose -p split-host-demo --env-file env/host.demo.env \
@@ -1038,7 +1038,7 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   config --images
 ~~~
 
-Xác minh image API là **envsplit-lab-api:host-demo** và model **không có api.build**. Sau đó:
+Verify the API image is **envsplit-lab-api:host-demo** and the model **contains no `api.build`**. Then:
 
 ~~~bash
 docker compose -p split-host-demo --env-file env/host.demo.env \
@@ -1054,20 +1054,20 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   logs --tail=80 redis api gateway
 ~~~
 
-**Lệnh up --no-build không tạo ra image API**. Nếu thiếu image local, Docker có thể tìm cách pull theo image reference/pull policy và thất bại. Trong host demo, vì image API đã được build trước, không cần registry riêng để tạo API container; Redis/Nginx có thể phải pull public images ở lần đầu.
+**`up --no-build` does not build the API image.** If the local image is missing, Docker may attempt a pull per reference/pull policy and fail. In the host demo, because the API image was built beforehand, no private registry is needed to start the API container; Redis and Nginx may pull public images on the first run.
 
-Kỳ vọng: Redis và API healthy; gateway healthy; chỉ gateway publish **127.0.0.1:18089:80**; tất cả ba services có **restart: unless-stopped**.
+Expect: Redis and API healthy; gateway healthy; only gateway publishes **127.0.0.1:18089:80**; all three services carry **restart: unless-stopped**.
 
-### 29. Smoke test host-demo và phân biệt APP_ENV với APP_MODE
+### 29. Host-Demo Smoke Check and Distinguishing `APP_ENV` from `APP_MODE`
 
-Trên Docker host:
+On the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:18089/health
 curl -fsS http://127.0.0.1:18089/
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -1079,11 +1079,11 @@ Phản hồi minh họa:
 }
 ~~~
 
-**APP_ENV=staging** là nhãn môi trường do env file cung cấp, **APP_MODE=host** do host override khai báo. Hai giá trị không mâu thuẫn: một giá trị mô tả môi trường, một giá trị mô tả cách chạy.
+**APP_ENV=staging** is the environment label supplied by the env file, while **APP_MODE=host** is set by the host override. They do not conflict: one describes the target environment, the other describes the execution mode.
 
-Nếu bạn đã dùng project **split-host-demo** trước đó, visits có thể không bằng 0 do named volume Redis tồn tại. Đừng dùng số này làm bằng chứng image mới/cũ; phải kiểm tra **image ID** và revision metadata.
+If you ran **split-host-demo** earlier, `visits` may not be 0 because the Redis named volume persists. Do not use this number to judge whether an image is old or new; inspect the **image ID** and revision metadata.
 
-Có thể tăng visits bằng **token fake** qua cổng host-demo nếu muốn thực hành persistence:
+You can increment visits with the **dummy token** over the host-demo port to test persistence:
 
 ~~~bash
 curl -i -X POST \
@@ -1091,11 +1091,11 @@ curl -i -X POST \
   http://127.0.0.1:18089/hit
 ~~~
 
-**Không dùng API demo này như dịch vụ public production.** Nó thiếu TLS, identity management, rate limiting, audit và nhiều biện pháp cần cho ứng dụng thật.
+**Never deploy this demo API as a public production service.** It lacks TLS, identity management, rate limiting, auditing, and many safeguards needed in real applications.
 
-### 30. Xác minh host container chạy đúng image artifact
+### 30. Verifying the Host Container Runs the Exact Image Artifact
 
-Lấy ID API:
+Fetch the API container ID:
 
 ~~~bash
 docker compose -p split-host-demo --env-file env/host.demo.env \
@@ -1103,7 +1103,7 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   ps -q api
 ~~~
 
-Thay **CONTAINER_ID** bằng ID thực, rồi kiểm tra:
+Replace **CONTAINER_ID** with the actual ID, then inspect:
 
 ~~~bash
 docker inspect --format '{{.Config.Image}}' CONTAINER_ID
@@ -1112,46 +1112,46 @@ docker inspect --format '{{.State.Status}}' CONTAINER_ID
 docker inspect --format '{{.State.Health.Status}}' CONTAINER_ID
 ~~~
 
-**.Config.Image** thể hiện reference đã yêu cầu khi tạo container; **.Image** thể hiện image ID thực. Nếu image được pull từ registry, **RepoDigests** và release record giúp xác minh digest; local image chưa push có thể không có RepoDigests tương ứng.
+**.Config.Image** shows the requested image reference at creation time; **.Image** shows the actual image ID. When pulled from a registry, **RepoDigests** and release records verify the digest; locally built, unpushed images may have no `RepoDigests`.
 
-**Container running/healthy không chứng minh release đúng nếu chỉ nhìn tag mutable.** Trong deployment thật nên pin digest, ghi commit, image ID, version endpoint và thời điểm deploy. Việc build source lại trên host ở mỗi lần deploy sẽ phá ranh giới artifact đã được CI test.
+**A running/healthy container does not prove the right release is deployed if you only check a mutable tag.** Real deployments should pin digests and log the commit, image ID, version endpoint, and deployment timestamp. Rebuilding from source on the host at deploy time breaks the boundary of CI-tested artifacts.
 
-### 31. Những điểm chung và khác nhau sau ba lượt chạy
+### 31. Similarities and Differences Across the Three Runs
 
-| Bằng chứng | Dev | Test | Host demo |
+| Evidence | Dev | Test | Host Demo |
 |---|---|---|---|
-| Source dùng ở runtime | **app.py bind RO** | Image build từ source | Chỉ image đã build sẵn |
+| Runtime source | **app.py bind RO** | Built into image from source | Prebuilt image only |
 | API image tag | **:dev** | **:test** | **:host-demo** |
-| External host port | **18088** | **Không có** | **18089** |
-| Redis và secret | Cùng definition base | Cùng definition base | Cùng definition base |
+| External host port | **18088** | **None** | **18089** |
+| Redis and secret | Same base definition | Same base definition | Same base definition |
 | APP_ENV | development | test | staging |
 | APP_MODE | development | integration-test | host |
 | Test mechanism | curl/manual | **one-shot smoke exit code** | curl/monitoring |
-| Restart policy | Không đặt | Không đặt | unless-stopped |
+| Restart policy | Unset | Unset | unless-stopped |
 | Named volume | Project split-dev | Project split-test-001 | Project split-host-demo |
-| Cleanup | down giữ volume | down hoặc disposable CI cleanup có kiểm soát | down giữ volume |
+| Cleanup | down keeps volume | down or controlled disposable CI cleanup | down keeps volume |
 
-**Cùng base không có nghĩa các môi trường dùng chung volume vật lý.** Mỗi Compose project tạo network/volume theo tên riêng trừ khi cố ý khai báo external resource; các projects vẫn chia sẻ Docker Engine và host capacity.
+**Sharing a base does not mean environments share physical volumes.** Each Compose project names its own networks and volumes unless external resources are explicitly declared; projects still share the Docker Engine and host capacity.
 
-**Điểm cốt lõi:** Người học kiểm soát khác biệt bằng **file set có chủ đích**, không bằng việc để dev config tự trôi sang CI/host.
+**Key takeaway:** Learners control differences through **explicit file sets**, not by letting dev configs drift into CI or host deployments.
 
-### 32. Chuyển host-demo thành một quy trình triển khai thật
+### 32. Turning Host-Demo into a Real Deployment Pipeline
 
-Trong **host demo**, image đã build sẵn ở local Docker Engine. Với host thật, phải thêm một **registry promotion stage** và chỉ mang những artifacts cần thiết tới deploy host.
+In **host demo**, the image was prebuilt on the local Docker Engine. For a real host, add a **registry promotion stage** and ship only runtime-required artifacts to the deploy host.
 
 ~~~mermaid
 flowchart LR
-    S["Git source và commit"] --> CI["CI: build/test/scan"]
-    CI --> Image["Image được tag và xác định digest"]
+    S["Git source and commit"] --> CI["CI: build/test/scan"]
+    CI --> Image["Tagged image with resolved digest"]
     Image --> Reg["Private registry"]
-    Reg -->|"Host pull bằng deploy identity"| Host["Docker host"]
-    Files["compose.yaml + compose.host.yaml + nginx config + env release"] --> Host
+    Reg -->|"Host pulls via deploy identity"| Host["Docker host"]
+    Files["compose.yaml + compose.host.yaml + nginx config + release env"] --> Host
     Secret["Host secret provider"] --> Host
     Host --> Health["Compose up + health/smoke"]
-    Health --> Record["Ghi release record và rollback point"]
+    Health --> Record["Write release record and rollback point"]
 ~~~
 
-**Trên CI build/publish identity** (ví dụ cú pháp, chỉ chạy khi có registry và quyền thật):
+**In CI build/publish** (syntax example; run only with a real registry and credentials):
 
 ~~~bash
 APP_IMAGE="registry.example.org/team/envsplit-api:release-abc123"
@@ -1161,13 +1161,13 @@ docker push "$APP_IMAGE"
 docker image inspect "$APP_IMAGE" --format '{{json .RepoDigests}}'
 ~~~
 
-Địa chỉ **registry.example.org** là placeholder; việc push thành công chưa đủ để xác định digest/manifest có trên đúng registry và đúng platform. Trên CI thực tế cần test, artifact signing/provenance, scanning, pin base image, ghi commit và build metadata.
+**registry.example.org** is a placeholder; pushing alone does not confirm the expected digest/manifest exists on the right registry and architecture. Real CI also requires tests, artifact signing/provenance, scanning, pinned base images, and recording commit/build metadata.
 
-Nếu host có CPU **arm64** nhưng CI chỉ phát hành image **linux/amd64**, deployment có thể lỗi manifest hoặc chạy emulation không mong muốn. Release pipeline phải xuất các platform đã được hỗ trợ và test.
+If a host runs **arm64** CPUs while CI publishes only **linux/amd64**, deployment can fail manifest resolution or run unexpected emulation. Release pipelines must build and test all supported target platforms.
 
-### 33. Deploy host không cần source app hoặc build tools
+### 33. Deploy Hosts Need Neither App Source Nor Build Tools
 
-Một host release thật chỉ cần các resources cần cho runtime:
+A real release host needs only runtime resources:
 
 ~~~text
 /opt/company-stack/
@@ -1181,11 +1181,11 @@ Một host release thật chỉ cần các resources cần cho runtime:
     └── api_token
 ~~~
 
-Đây là sơ đồ **tham khảo**, không phải đường dẫn file đang tồn tại. File **env/host.release.env** được tạo từ template sau khi điền đúng image digest và release metadata; đừng commit raw credentials.
+This is a **reference layout**, not existing local files. **env/host.release.env** is rendered from the template with the real image digest and release metadata; never commit raw credentials.
 
-**API source và Dockerfile không bắt buộc nằm trên host** vì host override không chứa **build** hoặc bind **app/app.py**. Tuy nhiên host vẫn phải có **nginx/default.conf** mà base đang bind, hoặc phải thay nó bằng một image/config deployment đã được đóng gói.
+**API source code and Dockerfile are not needed on the host** because the host override has neither **build** nor an **app/app.py** bind mount. However, the host still needs **nginx/default.conf** referenced by the base bind mount, unless replaced with a pre-packaged proxy image/config.
 
-Với registry private, deploy identity cần credentials chỉ có quyền **pull**. Trên shell POSIX, ví dụ login sau khi secret store đã cấp biến:
+For a private registry, the deploy identity needs **pull-only** credentials. In a POSIX shell, after obtaining the token from a secret store:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -1194,13 +1194,13 @@ printf '%s' "$REGISTRY_TOKEN" |
     --password-stdin
 ~~~
 
-**--password-stdin** tránh đặt token trực tiếp trong đối số password; không làm environment, logs hoặc credential store tự an toàn. Registry credentials không nên được mount vào API container. **Docker daemon access** của deploy identity cũng rất mạnh, cần được bảo vệ riêng, nhất là rootful host.
+**--password-stdin** avoids exposing the token in process arguments; it does not make environment variables, logs, or Docker credential stores automatically safe. Registry credentials should never be mounted into the API container. **Docker daemon access** for the deploy identity is itself highly privileged and must be secured separately, especially on rootful hosts.
 
-**TOKEN_FILE** là application secret source, khác với token registry. Bảo vệ file secret ở host, UID/GID/mode phù hợp service user và rotation theo chính sách. File-backed secrets có thể vẫn được bind từ host; không đưa chúng vào image layer.
+**TOKEN_FILE** is the application secret source, distinct from the registry token. Protect the secret file on the host with ownership/permissions matching the service UID and rotate it per policy. File-backed secrets can still be bind-mounted from the host; never bake them into image layers.
 
-### 34. Quy trình pull/up image digest trên deploy host
+### 34. Pulling and Starting an Image Digest on the Deploy Host
 
-Khi **env/host.release.env** đã chứa image digest **hợp lệ, có thật** cùng APP_ENV/APP_REV/TOKEN_FILE/HOST_BIND_IP/HOST_PORT, thực hiện preflight:
+Once **env/host.release.env** holds a **valid, real** image digest along with `APP_ENV`, `APP_REV`, `TOKEN_FILE`, `HOST_BIND_IP`, and `HOST_PORT`, run preflight checks:
 
 ~~~bash
 docker context show
@@ -1218,9 +1218,9 @@ docker compose -p company-prod \
   config --images
 ~~~
 
-**company-prod** chỉ là project name minh họa; phải dùng tên thật và xác minh daemon target. Nếu file env vẫn có giá trị **REPLACE_WITH_REAL_DIGEST**, không tiếp tục.
+**company-prod** is an illustrative project name; use the real project name and verify the target daemon. If the env file still contains **REPLACE_WITH_REAL_DIGEST**, stop immediately.
 
-Sau khi image đã được test/scanned và dữ liệu được bảo vệ theo runbook:
+After images are tested/scanned and data is protected per runbook:
 
 ~~~bash
 docker compose -p company-prod \
@@ -1244,51 +1244,51 @@ docker compose -p company-prod \
   logs --tail=80 api gateway redis
 ~~~
 
-**Không chạy nguyên đoạn trên một máy production không được phê duyệt.** Đây là runbook mẫu; phải có change approval, backup, firewall, TLS, secret management, monitoring và image compatibility thực tế.
+**Never run this snippet verbatim against an unapproved production machine.** This is a template runbook; real deployments require change approval, backups, firewalls, TLS, secret management, monitoring, and image compatibility checks.
 
-Đối với production, nên pin **digest của mọi image quan trọng**, không chỉ API; Redis/Nginx dùng floating tags trong lab để dễ chạy. Dùng **pull** trước **up** giúp biết rõ thời điểm tải artifacts. Nếu registry gián đoạn, containers đang chạy có thể vẫn hoạt động, nhưng deployment/recreate mới có thể thất bại.
+In production, pin **digests for every critical image**, not just the API; Redis and Nginx use floating tags in the lab for convenience. Running **pull** before **up** makes artifact fetching explicit. If the registry is unreachable, running containers keep working, while new deployments/recreations will fail.
 
-**up -d --no-build không tự chứng minh release đang chạy đúng digest**; sau đó inspect image ID, config, endpoint version và metrics. Nếu image tag mutable, release record phải lưu immutable digest.
+**`up -d --no-build` does not by itself prove the running release matches the digest**; inspect image IDs, config, version endpoints, and metrics afterward. When tags are mutable, release records must capture the immutable digest.
 
-### 35. Trước khi mở port host ra Internet
+### 35. Before Exposing a Host Port to the Internet
 
-Trong **compose.host.yaml** lab, gateway bind loopback. Một host muốn nhận traffic công khai cần thiết kế ingress riêng:
+In **compose.host.yaml**, the gateway binds to loopback. A host serving public traffic needs dedicated ingress controls:
 
-1. DNS và domain thật, xác minh quyền quản lý record.
-2. TLS/HTTPS và certificate provisioning/renewal.
-3. Firewall, cloud security group và chỉ published port cần thiết.
-4. Authentication/authorization, request/response limits, rate limiting khi phù hợp.
-5. Security headers và trusted reverse proxy forwarding đúng mô hình.
-6. Không publish Redis backend 6379 hay Docker Engine API.
-7. Metrics, logs, alert, backup/restore, incident contact và runbook.
-8. Kế hoạch bảo trì hoặc lưu lượng khi ứng dụng recreate/restart.
+1. Real DNS and domain with verified record ownership.
+2. TLS/HTTPS and certificate provisioning/renewal.
+3. Firewalls, cloud security groups, and exposing only required ports.
+4. Authentication/authorization, request/response size limits, and rate limiting where appropriate.
+5. Security headers and properly configured trusted reverse-proxy forwarding.
+6. Never publish Redis 6379 or the Docker Engine API.
+7. Metrics, logs, alerts, backup/restore, on-call contacts, and runbooks.
+8. Maintenance or traffic-draining plans during container recreation/restarts.
 
-**Không thay HOST_BIND_IP bằng 0.0.0.0 chỉ vì muốn gọi từ laptop khác**. Có thể dùng SSH tunnel hoặc VPN khi được cho phép để kiểm tra loopback từ remote host:
+**Never change `HOST_BIND_IP` to `0.0.0.0` just to reach it from another laptop.** When permitted, use an SSH tunnel or VPN to inspect loopback from a remote host:
 
 ~~~bash
 ssh -L 18089:127.0.0.1:18089 deployer@your-host.example
 ~~~
 
-Đường dẫn và identity chỉ minh họa; SSH host key phải được xác minh. Khi có tunnel, laptop gọi local **http://127.0.0.1:18089** nhưng kết nối đi tới loopback trên host đích.
+The host and identity are illustrative; always verify the SSH host key. With the tunnel active, your laptop connects to local **http://127.0.0.1:18089**, forwarding traffic to loopback on the target host.
 
-### 36. Tách nhãn môi trường khỏi release artifact
+### 36. Separating Environment Labels from Release Artifacts
 
-Trong ba env files:
+Across the env files:
 
-| Môi trường | APP_ENV | APP_MODE | APP_REV | APP_IMAGE |
+| Environment | APP_ENV | APP_MODE | APP_REV | APP_IMAGE |
 |---|---|---|---|---|
-| Dev | development | development | dev-local | local :dev |
-| Test | test | integration-test | ci-001 | local :test |
-| Host demo | staging | host | host-demo-r1 | local :host-demo |
-| Production mẫu | production | host | release được duyệt | registry digest thực |
+| Dev | development | development | dev-local | local `:dev` |
+| Test | test | integration-test | ci-001 | local `:test` |
+| Host demo | staging | host | host-demo-r1 | local `:host-demo` |
+| Production template | production | host | approved release | real registry digest |
 
-**APP_ENV** biểu thị môi trường, **APP_MODE** thể hiện cách chạy do override khai báo, **APP_REV** là metadata. **APP_IMAGE** mới xác định artifact code đang chạy. Không đánh đồng APP_REV với image bytes nếu nó chỉ là chuỗi environment không được liên kết bằng build/release record.
+**APP_ENV** names the environment, **APP_MODE** reflects the override mode, and **APP_REV** is metadata. **APP_IMAGE** determines the actual code artifact running. Never equate `APP_REV` with image bytes if it is merely an environment string unlinked to build/release records.
 
-Nếu muốn cùng một image artifact được promotion từ CI sang staging/production, image phải hỗ trợ cấu hình runtime qua environment/secrets mà **không rebuild chỉ để đổi APP_ENV**. Đây là lợi thế quan trọng của image promotion: bản chạy production có thể là đúng binary đã được test.
+To promote the exact same image artifact from CI to staging and production, the image must accept runtime configuration via environment/secrets **without rebuilding just to change `APP_ENV`**. That is the core benefit of image promotion: production runs the exact binary tested in CI.
 
-### 37. GitHub Actions minh họa: validate cả ba models trước test
+### 37. Illustrative GitHub Actions Workflow: Validate All Three Models Before Testing
 
-Một workflow mẫu dùng runner Linux với Docker Engine/Compose đã được cài và được phép dùng. Đây là **ví dụ trong tài liệu**, không phải một file CI được worker tạo.
+A sample workflow for a Linux runner with Docker Engine/Compose installed and authorized. This is a **documentation example**, not a file created in the workspace.
 
 ~~~yaml
 name: compose-environment-contract
@@ -1357,108 +1357,108 @@ jobs:
             up --build --exit-code-from smoke
 ~~~
 
-**Lưu ý với workflow ví dụ:**
+**Notes on the example workflow:**
 
-- **ubuntu-latest** có thể cập nhật Docker/Compose versions theo thời gian. Trong CI production, cần pin/kiểm soát toolchain và support matrix; **in version ra log không đồng nghĩa đã pin**.
-- **actions/checkout@v4** là ví dụ phụ thuộc workflow, không khẳng định bản mới nhất; policy có thể yêu cầu pin action theo commit SHA được review.
-- **Trước khi tin cậy pull request từ bên ngoài**, xem chính sách quyền GitHub token, secrets exposure và runner isolation. Không cho code PR không tin cậy quyền Docker daemon production hoặc dùng self-hosted runner chung với workloads nhạy cảm.
-- **down --volumes** ở đây chỉ chấp nhận vì project name có **run ID** riêng và dữ liệu Redis là **disposable**. Đừng dùng cleanup tương tự trên production database.
-- **trap cleanup EXIT** giữ exit code gốc của lệnh test, thu logs best-effort rồi dọn project. Lỗi smoke vẫn làm job fail.
-- Kiểm tra cả ba **config --quiet** đảm bảo schema/merge hợp lệ nhưng chưa bảo đảm host deploy thiếu/đủ artifact; host release cần smoke riêng trên staging/production.
-- Dù workflow có secret giả, **không tự in docker compose config đầy đủ nếu file chứa secrets thật**; model có thể hiển thị thông tin nội suy/host paths.
+- **ubuntu-latest** can update Docker/Compose versions over time. Production CI should pin/control the toolchain and support matrix; **printing versions to logs does not pin them**.
+- **actions/checkout@v4** is an illustrative workflow dependency, not an assertion of the latest release; policies may require pinning actions to reviewed commit SHAs.
+- **Before trusting external pull requests**, review GitHub token permissions, secret exposure, and runner isolation. Never give untrusted PR code access to a production Docker daemon or self-hosted runners shared with sensitive workloads.
+- **down --volumes** is acceptable here only because the project name uses a unique **run ID** and Redis data is **disposable**. Never copy that cleanup onto production databases.
+- **trap cleanup EXIT** preserves the test command's original exit code, collects logs best-effort, and cleans up the project. Smoke failures still fail the job.
+- Checking all three **config --quiet** targets validates schema/merges, not whether the deploy host has required artifacts; host releases still need staging/production smoke verification.
+- Even with dummy lab secrets, **never dump full `docker compose config` output when files reference real secrets**; the model can print interpolated values and host paths.
 
-### 38. Những kiểm soát CI quan trọng hơn “test xanh”
+### 38. CI Controls More Important Than "Green Tests"
 
-| Kiểm soát | Vì sao cần | Bằng chứng |
+| Control | Why It Matters | Evidence |
 |---|---|---|
-| Toolchain Compose được kiểm soát | Tránh parser drift | Version đã duyệt, CI test matrix |
-| Test isolated project name | Tránh đụng network/volume của job khác | Project theo run ID |
-| Không publish host ports | Giảm xung đột và bề mặt mạng | Effective test config |
-| Không inject production secrets | PR test code có thể không tin cậy | Fake fixtures, scoped CI permissions |
-| Smoke **exit code** thật | Job phải fail khi assertion sai | --exit-code-from smoke |
-| Cleanup giữ exit status | Không báo success khi test fail | trap status rồi return/exit |
-| Không xóa shared volumes | Dữ liệu cần được bảo vệ | Disposable test-only project |
-| Image artifacts được quản lý | Build local không tự là release | Registry digest, scanning/provenance |
-| Host deployment có approval | CI xanh chưa là quyền deploy production | Release gate, audit và rollback |
+| Controlled Compose toolchain | Prevents parser drift | Approved versions, CI test matrix |
+| Isolated test project name | Avoids colliding with other jobs' networks/volumes | Run-ID-scoped project name |
+| No published host ports | Reduces conflicts and network exposure | Effective test config |
+| No production secrets injected | PR test code may be untrusted | Dummy fixtures, scoped CI permissions |
+| Genuine smoke **exit code** | Job must fail when assertions fail | `--exit-code-from smoke` |
+| Cleanup preserves exit status | Avoids reporting success on test failure | Trap saves status and exits with it |
+| Never delete shared volumes | Protects persistent data | Disposable test-only projects |
+| Managed image artifacts | Local builds are not releases | Registry digests, scanning/provenance |
+| Approved host deployments | Green CI is not production deploy approval | Release gates, audit trail, rollback plan |
 
-**CI integration test không thay staging smoke và production readiness checks.** Engine, architecture, permissions, firewall, secret files và storage có thể khác giữa CI và deploy host.
+**CI integration tests do not replace staging smoke checks or production readiness checks.** Engines, architectures, permissions, firewalls, secret files, and storage can differ between CI and deploy hosts.
 
-### 39. Release rollback và dữ liệu không phải cùng một thao tác
+### 39. Release Rollback and Data Recovery Are Not the Same Operation
 
-Với host production, thay APP_IMAGE từ digest v2 về digest v1 rồi chạy **up -d --no-build** có thể recreate API container với image cũ. Nhưng **Redis named volume** hoặc PostgreSQL volume không tự được restore theo image.
+On a production host, switching `APP_IMAGE` from digest v2 back to digest v1 and running **up -d --no-build** recreates the API container with the older image. However, **the Redis named volume** or a PostgreSQL volume is not automatically restored alongside the image.
 
-| Hành động | Container/image | Named volume/database |
+| Action | Container/Image | Named Volume/Database |
 |---|---|---|
-| **docker compose restart api** | Restart container hiện có | Không đổi schema/data |
-| **docker compose up -d** sau đổi image/config | Có thể recreate API theo model mới | Volume vẫn là volume cũ |
-| **docker compose down** | Dừng/xóa containers/network | Named volume mặc định được giữ |
-| **docker compose down --volumes** | Dừng/xóa resources | Có thể xóa named volumes của project |
-| **Rollback APP_IMAGE** | API quay release code | Không undo Redis writes/DB migration |
-| **Restore database từ backup** | Không tự đổi image API | Khôi phục dữ liệu về backup point, có thể mất writes mới |
+| **docker compose restart api** | Restarts existing container | Schema/data unchanged |
+| **docker compose up -d** after changing image/config | Recreates API per new model | Existing volume remains |
+| **docker compose down** | Stops/removes containers/networks | Named volumes preserved by default |
+| **docker compose down --volumes** | Stops/removes resources | Can delete project named volumes |
+| **Rollback APP_IMAGE** | API reverts code release | Does not undo Redis writes or DB migrations |
+| **Restore database from backup** | Does not auto-revert API image | Restores data to backup point; newer writes may be lost |
 
-Nếu database migration đã thay schema không tương thích app cũ, **rollback image v1 không đủ**. Khi đó cân nhắc hotfix/fix-forward, data repair hoặc restore/PITR có kiểm soát. Cần **RPO/RTO, backup và restore drill**, không dùng **down -v** như quy trình rollback.
+If a database migration changed the schema incompatibly with the older app, **rolling back to image v1 is not enough**. You must evaluate hotfixes/fix-forward, data repair, or controlled restore/PITR. You need **RPO/RTO targets, backups, and restore drills**—never treat **down -v** as a rollback step.
 
-### 40. Chính sách dọn và backup theo môi trường
+### 40. Cleanup and Backup Policies by Environment
 
-| Môi trường | Cleanup | Data handling |
+| Environment | Cleanup | Data Handling |
 |---|---|---|
-| Dev | **down**, mặc định giữ volume | Nhà phát triển quyết định seed/reset có chủ đích |
-| Test local | **down**, có thể giữ volume để debug | Đừng nhầm data cũ với test mới |
-| Test CI ephemeral | **down --volumes** khi project riêng, disposable | Không chia sẻ volume với prod |
-| Host demo | **down**, giữ volume | Counter lab vẫn tồn tại nếu chạy lại |
-| Staging | Cleanup theo runbook/chủ sở hữu dữ liệu | Backup/restore trước test destructive |
-| Production | Không tự dọn volume khi deploy | Backup off-host, RPO/RTO, restore drill, retention |
+| Dev | **down**, preserves volume by default | Developers decide intentional seeding/resets |
+| Local test | **down**, can keep volume for debugging | Do not confuse stale data with new tests |
+| Ephemeral CI test | **down --volumes** when project is isolated and disposable | Never share volumes with prod |
+| Host demo | **down**, keeps volume | Lab counter survives restarts |
+| Staging | Clean up per runbook/data owner | Back up/restore before destructive tests |
+| Production | Never auto-wipe volumes on deploy | Off-host backups, RPO/RTO, restore drills, retention |
 
-**Named volume không phải bản sao lưu.** Nó có thể tồn tại sau recreate/down nhưng không bảo vệ trước mất host hoặc disk corruption. Khi cần chuyển từ một Compose project name sang tên khác, volume names có thể thay đổi, khiến ứng dụng thấy dữ liệu “mất” dù volume cũ còn ở daemon.
+**A named volume is not a backup.** It survives container recreation/`down`, yet offers no protection against host loss or disk corruption. Switching Compose project names can alter volume names, making data appear "lost" even though the old volume remains on the daemon.
 
-### 41. Quy trình trước một lần deploy host thật
+### 41. Pre-Deployment Checklist for a Real Host
 
 ~~~text
 A. Identity:
-   - Đúng host, Docker context, operator và project
+   - Correct host, Docker context, operator, and project
 
 B. Infrastructure:
-   - Engine/Compose version, CPU arch, RAM, disk, DNS/registry
+   - Engine/Compose versions, CPU arch, RAM, disk, DNS/registry
 
 C. Release:
-   - Image digest đã duyệt, tests, scanning, retention
+   - Approved image digest, tests, scanning, retention
 
 D. Compose:
-   - Đúng -f order, --env-file, APP_IMAGE, ports, source paths
+   - Correct -f order, --env-file, APP_IMAGE, ports, source paths
 
 E. Security:
-   - Không có docker.sock, secret đúng scope, TLS/firewall
+   - No docker.sock, properly scoped secrets, TLS/firewall
 
 F. Data:
    - Volume mapping, backup ID, restore plan, schema compatibility
 
 G. Deploy:
-   - Pull trước, up -d --no-build, không build trên host
+   - Pull first, up -d --no-build, never build on host
 
 H. Validate:
-   - ps, health/logs, route smoke, image IDs/revision
+   - ps, health/logs, route smoke checks, image IDs/revision
 
 I. Observe:
-   - Error rate, latency, restarts, disk và rollback window
+   - Error rate, latency, restarts, disk, and rollback window
 
 J. Record:
-   - Ai deploy, host, time UTC, digest, result, incident contact
+   - Who deployed, host, UTC time, digest, outcome, on-call contact
 ~~~
 
-Không dùng một lệnh **config --quiet** làm toàn bộ “go/no-go”: model hợp lệ vẫn có thể chứa image sai platform, host port đã chiếm hoặc thiếu quyền secret. Vận hành production cần kết hợp **static model checks + runtime smoke + dữ liệu/recovery review**.
+Never treat **`config --quiet`** alone as a complete "go/no-go": a valid model can still specify the wrong image architecture, an occupied host port, or unreadable secret permissions. Production operations combine **static model checks + runtime smoke + data/recovery review**.
 
-### 42. Mini-incident A: dev thay source nhưng vẫn thấy code cũ
+### 42. Mini-Incident A: Dev Edited Source Yet Still Sees Old Code
 
-**Hiện tượng:** Người học sửa file **app/app.py** và thấy file đã thay đổi trong editor, nhưng GET / ở host vẫn trả response cũ.
+**Symptom:** A learner edits **app/app.py**, sees the changes saved in the editor, yet `GET /` on the host still returns the old response.
 
-**Nguyên nhân thường gặp:**
+**Common causes:**
 
-1. Python process đã nạp code lúc start, không có watcher/hot reload.
-2. Dev override chưa được ghép, nên API đang chạy từ image thay vì source bind.
-3. Người học đang gọi port **18089** của host-demo thay vì **18088** của dev.
-4. Docker context/project name đang trỏ một daemon hoặc stack khác.
+1. The Python process loaded code on startup and has no file watcher / hot reload.
+2. The dev override was not included, so the API is running from the built image instead of the bind mount.
+3. The learner is querying host-demo port **18089** instead of dev port **18088**.
+4. Docker context or project name points to another daemon or stack.
 
-**Chẩn đoán:**
+**Diagnosis:**
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -1471,11 +1471,11 @@ docker compose -p split-dev --env-file env/dev.env \
   -f compose.yaml -f compose.dev.yaml restart api
 ~~~
 
-Chỉ restart API sau khi xác nhận **dev project** và **source bind**. Nếu thay **Dockerfile hoặc dependencies**, chạy lại build/up, không coi restart là cách áp dụng image mới.
+Restart the API only after confirming the **dev project** and **source bind**. If you changed **Dockerfile or dependencies**, run `build`/`up` rather than expecting `restart` to rebuild the image.
 
-### 43. Mini-incident B: Redis dừng làm healthcheck fail
+### 43. Mini-Incident B: Stopping Redis Breaks Healthchecks
 
-**Thực hành chỉ trên split-dev disposable lab**, không thực hiện với Redis production. Dừng Redis rồi kiểm tra ứng dụng:
+**Practice only on the disposable `split-dev` lab**, never against production Redis. Stop Redis and check the application:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -1485,9 +1485,9 @@ docker compose -p split-dev --env-file env/dev.env \
 curl -i http://127.0.0.1:18088/health
 ~~~
 
-Kỳ vọng một trạng thái không ready như **HTTP 503** từ API qua gateway, hoặc lỗi upstream tạm thời nếu proxy/backend đang thay đổi trạng thái. API process có thể vẫn **running** dù healthcheck **unhealthy**: Docker không tự restart chỉ vì Redis PING thất bại.
+Expect an unready response such as **HTTP 503** from the API through the gateway, or a brief upstream error while the proxy/backend transitions. The API process remains **running** even if its healthcheck turns **unhealthy**: Docker does not automatically restart it solely because Redis PING fails.
 
-Khởi động lại Redis:
+Start Redis again:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -1495,46 +1495,46 @@ docker compose -p split-dev --env-file env/dev.env \
   start redis
 ~~~
 
-Sau khi Redis healthy, gọi lại **/health** và **/**. Redis AOF và named volume giúp counter có thể còn sau restart; điều đó không bảo đảm backup/HA.
+Once Redis is healthy, call **/health** and **/** again. Redis AOF and the named volume help preserve the counter across restarts, though that does not replace backups or HA.
 
-**Bài học:** Healthcheck, restart policy, depends_on và retry của ứng dụng giải quyết các vấn đề khác nhau. **depends_on: service_healthy** hỗ trợ thứ tự startup, không liên tục dừng/recreate API khi Redis mất kết nối.
+**Lesson:** Healthchecks, restart policies, `depends_on`, and application retries solve different problems. **`depends_on: service_healthy`** coordinates startup order; it does not continuously stop or recreate the API when Redis drops later.
 
-### 44. Mini-incident C: bản test vô tình mở host port
+### 44. Mini-Incident C: Test Run Accidentally Opens a Host Port
 
-Giả sử CI script nhầm thêm **compose.dev.yaml** vào file set:
+Suppose a CI script mistakenly includes **compose.dev.yaml** in its file list:
 
 ~~~bash
-# Chỉ dùng để đọc cấu hình, KHÔNG up trong tình huống này.
+# Inspection only; DO NOT run `up` in this scenario.
 docker compose -p inspect-wrong \
   --env-file env/test.env \
   -f compose.yaml -f compose.test.yaml -f compose.dev.yaml \
   config
 ~~~
 
-Có thể xuất hiện **gateway.ports** từ dev override dù đây là test project. Điều này rất nguy hiểm với CI runner dùng chung: host port có thể bị chiếm, hoặc test service bị mở ngoài phạm vi cần thiết.
+**gateway.ports** from the dev override appears even though this is a test project. On a shared CI runner, that risks host port conflicts or exposing test services beyond intended boundaries.
 
-**Cách sửa:** CI phải dùng duy nhất **compose.yaml + compose.test.yaml** và env/test.env; kiểm tra effective ports như một policy gate trước up. **Không dùng một env variable để tắt tạm host port nếu vẫn ghép nhầm file** mà chưa hiểu merge semantics.
+**Fix:** CI must pass strictly **compose.yaml + compose.test.yaml** with `env/test.env`, and enforce effective-port inspection as a pre-`up` policy gate. **Never rely on an env variable hack to suppress host ports while still merging the wrong files** without understanding merge semantics.
 
-### 45. Mini-incident D: sai file secret hoặc quyền UID
+### 45. Mini-Incident D: Wrong Secret File or UID Permissions
 
-**Triệu chứng:** Docker daemon có thể tạo container nhưng API unhealthy, gateway không sẵn sàng; logs/health cho thấy secret không đọc được.
+**Symptom:** Docker Engine creates the containers, yet the API turns unhealthy and the gateway is unready; logs/health indicate the secret cannot be read.
 
-**Cần kiểm tra:**
+**Check:**
 
-- **TOKEN_FILE** sau nội suy có trỏ đúng đường dẫn trong project/host thật không?
-- File nguồn tồn tại trước Compose up chưa, có bị rename hoặc thiếu trên remote host không?
-- File có permission phù hợp với user **10001** trong container không?
-- Có đang sử dụng rootless Docker, Docker Desktop file sharing hoặc user namespace khiến UID mapping khác không?
-- Môi trường dùng demo fake token hay đã thay bằng secret manager hợp lệ?
-- Có lệnh/config nào vô tình in token vào logs không?
+- After interpolation, does **TOKEN_FILE** point to the real path in the project/host?
+- Did the source file exist before `compose up`, or was it renamed/missing on a remote host?
+- Does file permission allow container user **10001** to read it?
+- Are rootless Docker, Docker Desktop file sharing, or user namespaces shifting UID mappings?
+- Is the environment using the dummy lab token or an authorized secret manager?
+- Did any command/config accidentally log the token?
 
-**Không sửa bằng cách cho API chạy privileged hoặc chmod 777 mọi secrets.** Với lab chỉ dùng file fake, bạn có thể điều chỉnh quyền đúng file giả hoặc tạo lại file mẫu. Với production phải chọn cơ chế secret provisioning phù hợp, kiểm thử non-root access và giữ least privilege.
+**Never fix this by running the API privileged or setting `chmod 777` on all secrets.** In the lab with dummy files, adjust permissions on the dummy file or recreate it. In production, use proper secret provisioning, verify non-root read access, and preserve least privilege.
 
-### 46. Mini-incident E: host dùng nhầm image hoặc không có image
+### 46. Mini-Incident E: Host Uses the Wrong Image or Missing Image
 
-**Tình huống:** Host file set đúng nhưng **APP_IMAGE** đã nội suy thành **envsplit-lab-api:dev** hoặc một tag release không tồn tại.
+**Scenario:** The host file set is right, yet **APP_IMAGE** interpolated to **envsplit-lab-api:dev** or a nonexistent release tag.
 
-Phép kiểm tra không tạo container:
+Check without creating containers:
 
 ~~~bash
 docker compose -p split-host-demo --env-file env/host.demo.env \
@@ -1542,17 +1542,17 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   config --images
 ~~~
 
-Kỳ vọng API là **envsplit-lab-api:host-demo** trong demo. Nếu ảnh khác, kiểm tra env file và shell variables; **đừng chạy up -d để xem thử** trên một daemon dùng chung.
+Expect API to be **envsplit-lab-api:host-demo** in the demo. If it differs, inspect the env file and shell variables; **never run `up -d` "just to test"** on a shared daemon.
 
-Với host production, kiểm tra **registry hostname, image digest, platform, credentials và image retention**. Nếu host thiếu artifact, **docker compose pull** có thể thất bại; đừng tự biến host production thành nơi build source chỉ để bỏ qua registry issue.
+On a production host, verify **registry hostname, image digest, platform, credentials, and image retention**. If an artifact is missing, **`docker compose pull`** should fail cleanly—never turn a production host into a source-build box to bypass a registry issue.
 
-### 47. Mini-incident F: đổi project name và “mất” dữ liệu
+### 47. Mini-Incident F: Changing Project Name and "Losing" Data
 
-Dev đã dùng project **split-dev** và Redis named volume tương ứng. Nếu người vận hành đổi sang **split-dev2**, Compose tạo namespace resources khác. API có thể thấy visits=0 dù volume của split-dev vẫn tồn tại trong daemon.
+Dev used project **split-dev** and its corresponding Redis named volume. If an operator switches to **split-dev2**, Compose creates a new resource namespace. The API may report `visits=0` even though `split-dev`'s volume still exists on the daemon.
 
-**Đó không nhất thiết là database corruption hoặc việc Docker tự xóa dữ liệu.** Kiểm tra project name, volume labels/names và mount thực tế trước khi làm bất kỳ thao tác restore nào.
+**That is not necessarily database corruption or Docker deleting data.** Inspect project names, volume labels/names, and actual mounts before attempting any restore.
 
-Các lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 docker volume ls
@@ -1562,107 +1562,107 @@ docker compose -p split-dev --env-file env/dev.env \
   ps -a
 ~~~
 
-**Không dùng docker volume rm hoặc down -v để “sửa” sai project name.** Khi đổi project thực tế, cần kế hoạch migration dữ liệu/backup, hoặc cấu hình volumes có chủ đích với quyền hạn và naming rõ ràng.
+**Never run `docker volume rm` or `down -v` to "fix" a wrong project name.** If genuinely migrating projects, plan data/backup migration or configure intentional volumes with clear ownership and naming.
 
-### 48. Bảng xử lý sự cố tích hợp
+### 48. Integrated Troubleshooting Matrix
 
-| Hiện tượng | Lớp xảy ra lỗi | Bước xử lý |
+| Symptom | Fault Layer | Remediation Step |
 |---|---|---|
-| **docker compose** không được nhận diện | Tooling | Cài/kiểm tra Compose v2 plugin |
-| **Cannot connect to Docker daemon** | Engine/context/quyền | docker version/info/context, không chmod 666 socket |
-| **config --quiet** lỗi | YAML/merge/interpolation | Kiểm tra -f order, env file, key được hỗ trợ |
-| Host config có **api.build** | File set ghép sai | Chỉ base + host override; kiểm tra config |
-| Test config có host port | Đã ghép dev override | Bỏ dev override khỏi test |
-| APP_IMAGE sai | Shell env override, env file sai | config --images, release record |
-| **No matching manifest** | Registry/architecture | Kiểm tra image platform amd64/arm64 |
-| **Unauthorized** khi pull | Registry credentials/RBAC | Login an toàn, đúng pull scope |
-| **no space left on device** | Docker data-root/capacity | df/docker system df; cleanup có kiểm soát |
-| **port is already allocated** | Host binding | Host listeners, project khác, chọn đúng port |
-| **bind source path does not exist** | File set/working dir | Kiểm tra Nginx config và source, không tạo path mù |
-| API health 503 vì secret | Secrets/UID/GID | Kiểm tra TOKEN_FILE và file permissions |
-| API health 503 vì Redis | Dependency/network | Redis PING, logs, DNS/backend network |
-| Gateway 502/504 | Proxy/backend readiness | Logs gateway/API, resolver, healthchecks |
-| Test smoke exit nonzero | Integration assertion | Logs smoke, APP_ENV/mode/revision, POST |
-| Test kết thúc và service stopped | One-shot semantics | Xem exit code của smoke, không kết luận theo stopped |
-| GET / báo visits cũ | Named volume được giữ | Đây có thể là persistence mong đợi |
-| Host sau up vẫn image cũ | Model/image/config chưa thay hoặc recreate chưa xảy ra | Inspect image ID và release digest |
-| **docker compose restart** không đổi APP_REV | Restart không áp dụng env/config mới | Dùng up -d để recreate theo thay đổi |
-| Dùng down -v làm mất data | Destructive cleanup | Backup/restore theo runbook, không dùng làm reset mặc định |
-| API chạy ở host nhưng không truy cập từ laptop | Loopback thuộc Docker host | SSH tunnel/VPN/ingress hợp lệ, không mở port tùy tiện |
-| Dev chạy được, CI fail path case | Filesystem sharing/case sensitivity | Sửa tên source/target, kiểm tra Git checkout |
-| Running nhưng unhealthy | Health và process state khác nhau | Kiểm tra dependency thay vì chỉ restart liên tục |
+| **docker compose** unrecognized | Tooling | Install/verify Compose v2 plugin |
+| **Cannot connect to Docker daemon** | Engine/context/permissions | Check `docker version`/`info`/`context`; never `chmod 666` socket |
+| **config --quiet** fails | YAML/merge/interpolation | Check `-f` order, env file, supported keys |
+| Host config contains **api.build** | Wrong file set merged | Use only base + host override; inspect `config` |
+| Test config exposes host port | Dev override merged | Remove dev override from test |
+| Wrong `APP_IMAGE` | Shell env override or wrong env file | Check `config --images`, release record |
+| **No matching manifest** | Registry/architecture | Check image platform (`amd64`/`arm64`) |
+| **Unauthorized** on pull | Registry credentials/RBAC | Log in securely with pull-scoped token |
+| **no space left on device** | Docker data-root/capacity | `df`/`docker system df`; controlled cleanup |
+| **port is already allocated** | Host binding | Check host listeners, other projects, choose free port |
+| **bind source path does not exist** | File set/working dir | Check Nginx config and source; do not blindly create dirs |
+| API health 503 due to secret | Secrets/UID/GID | Verify `TOKEN_FILE` and file permissions |
+| API health 503 due to Redis | Dependency/network | Redis PING, logs, DNS/backend network |
+| Gateway 502/504 | Proxy/backend readiness | Gateway/API logs, resolver, healthchecks |
+| Test smoke exits non-zero | Integration assertion | Smoke logs, `APP_ENV`/mode/revision, POST |
+| Test ends and services stop | One-shot semantics | Check smoke exit code; do not judge by stopped state |
+| `GET /` shows old visits | Named volume preserved | Likely expected persistence |
+| Host still runs old image after `up` | Model/image unchanged or no recreate | Inspect image ID and release digest |
+| **docker compose restart** ignores `APP_REV` | Restart ignores new env/config | Run `up -d` to recreate per changes |
+| `down -v` wiped data | Destructive cleanup | Backup/restore per runbook; never use as default reset |
+| API runs on host, unreachable from laptop | Loopback belongs to Docker host | Use valid SSH tunnel/VPN/ingress; never expose arbitrarily |
+| Dev works, CI fails on path case | Filesystem sharing/case sensitivity | Fix source/target casing, check Git checkout |
+| Running yet unhealthy | Process state differs from health | Check dependency instead of endlessly restarting |
 
-**Thứ tự chẩn đoán tối thiểu:** context → version/quyền Engine → file set/env/image refs → model config → build/pull → ps/logs/health → network/ports → dữ liệu và release identity. Chỉ sau đó mới xem xét recreate/rollback/restore.
+**Minimum diagnostic order:** context → Engine version/permissions → file set/env/image refs → config model → build/pull → ps/logs/health → network/ports → data and release identity. Only then consider recreate, rollback, or restore.
 
-### 49. Sơ đồ quyết định khi cấu hình chạy khác dự kiến
+### 49. Decision Flowchart When Runtime Differs from Expectation
 
 ~~~mermaid
 flowchart TD
-    A["Dev/test/host có kết quả khác dự kiến"] --> B{"config --quiet PASS?"}
-    B -->|"Không"| C["Kiểm tra merge, env, plugin version"]
-    B -->|"Có"| D{"Effective services/images/ports/mounts đúng?"}
-    D -->|"Không"| E["Sửa file set và interpolation inputs"]
-    D -->|"Có"| F{"Engine, quyền, image và host paths sẵn sàng?"}
-    F -->|"Không"| G["Sửa daemon, registry, UID/path, disk/port"]
-    F -->|"Có"| H{"Services healthy?"}
-    H -->|"Không"| I["Xem Redis, token, Nginx, logs"]
-    H -->|"Có"| J{"HTTP/smoke đúng và version được xác nhận?"}
-    J -->|"Không"| K["Xem app behavior, test assertions, artifact ID"]
-    J -->|"Có"| L["Ghi bằng chứng PASS + bảo toàn dữ liệu"]
-    C --> M["Chạy lại validation"]
+    A["Dev/test/host behaves differently than expected"] --> B{"config --quiet PASS?"}
+    B -->|"No"| C["Check merge, env, plugin version"]
+    B -->|"Yes"| D{"Effective services/images/ports/mounts right?"}
+    D -->|"No"| E["Fix file set and interpolation inputs"]
+    D -->|"Yes"| F{"Engine, permissions, images, and host paths ready?"}
+    F -->|"No"| G["Fix daemon, registry, UID/path, disk/port"]
+    F -->|"Yes"| H{"Services healthy?"}
+    H -->|"No"| I["Inspect Redis, token, Nginx, logs"]
+    H -->|"Yes"| J{"HTTP/smoke pass and version confirmed?"}
+    J -->|"No"| K["Check app behavior, test assertions, artifact ID"]
+    J -->|"Yes"| L["Record PASS evidence + preserve data"]
+    C --> M["Re-run validation"]
     E --> M
     G --> M
     I --> M
     K --> M
 ~~~
 
-**Không dùng sudo/root, prune hoặc xóa volume làm thao tác đầu tiên khi không biết nguyên nhân.** Một lỗi môi trường có thể được sửa bằng một thay đổi env/file set đơn giản hơn nhiều và an toàn hơn.
+**Never use sudo/root, prune, or volume deletion as a first response when the root cause is unknown.** An environment mismatch is often solved by a much simpler and safer env or file-set correction.
 
-### 50. Bài tập tổng hợp theo cấp độ
+### 50. Tiered Integrated Exercises
 
-**Bài 1 — Phân loại file.** Liệt kê những trường phải ở base và trường chỉ nên ở dev/test/host. Vì sao host published port không thuộc base trong lab?
+**Exercise 1 — File classification.** List which fields must sit in base and which belong strictly in dev/test/host. Why does a host published port not belong in the lab base file?
 
-**Bài 2 — Merge order.** Nếu chạy **-f compose.dev.yaml -f compose.yaml** thay vì base trước, những loại khác biệt nào có thể xuất hiện? Vì sao phải kiểm tra effective model?
+**Exercise 2 — Merge order.** If you run **-f compose.dev.yaml -f compose.yaml** instead of base first, what differences can arise? Why must you inspect the effective model?
 
-**Bài 3 — Host image-only.** Trong config của host-demo, hãy chứng minh **api.build** không tồn tại. Vì sao việc repository vẫn có app/Dockerfile không có nghĩa Compose host đang build?
+**Exercise 3 — Image-only host.** In the host-demo config, prove **api.build** does not exist. Why does keeping `app/Dockerfile` in the repository not mean Compose host is building?
 
-**Bài 4 — Environment.** Phân biệt **APP_ENV**, **APP_MODE**, **APP_REV**, **APP_IMAGE**. Dòng nào quyết định image bytes chạy thật, dòng nào chỉ là metadata?
+**Exercise 4 — Environment.** Distinguish **APP_ENV**, **APP_MODE**, **APP_REV**, and **APP_IMAGE**. Which determines the actual image bytes executed, and which are purely metadata?
 
-**Bài 5 — Secret scope.** Vì sao API được cấp api_token nhưng gateway không được cấp? Vì sao smoke test runner trong test override cũng cần secret?
+**Exercise 5 — Secret scope.** Why does the API receive `api_token` while the gateway does not? Why does the smoke runner in the test override also need the secret?
 
-**Bài 6 — UID permissions.** API chạy user 10001 không đọc được file-backed secret trên Linux. Hãy đề xuất cách kiểm tra source file, quyền user/namespace và provisioning mà không mở secret production cho mọi user.
+**Exercise 6 — UID permissions.** The API running as user 10001 cannot read a file-backed secret on Linux. Propose how to check the source file, user/namespace permissions, and provisioning without opening production secrets to every user.
 
-**Bài 7 — Network.** Vẽ lại luồng HTTP client → gateway → API → Redis. Tại sao API dùng **redis:6379** mà không dùng host published port?
+**Exercise 7 — Network.** Trace HTTP client → gateway → API → Redis. Why does the API use **redis:6379** instead of a host published port?
 
-**Bài 8 — Health.** Redis container đang running nhưng PING fail. Vì sao app có thể unhealthy, gateway trả lỗi và restart policy không tự sửa dependency?
+**Exercise 8 — Health.** The Redis container is running yet PING fails. Why does the app turn unhealthy, the gateway return errors, and the restart policy fail to fix the dependency?
 
-**Bài 9 — Dev source.** Bạn sửa app.py nhưng response chưa đổi. Phân biệt bind file mới, Python process reload, docker compose restart và image rebuild.
+**Exercise 9 — Dev source.** You edit `app.py` yet responses remain unchanged. Distinguish bind-mounted file updates, Python process reload, `docker compose restart`, and image rebuild.
 
-**Bài 10 — Test exit code.** Smoke assert sai nhưng cleanup down thành công. Làm sao để pipeline giữ exit status thất bại ban đầu?
+**Exercise 10 — Test exit code.** Smoke assertions fail, yet `down` cleanup succeeds. How do you make the pipeline preserve the original failure exit code?
 
-**Bài 11 — Published port.** Vì sao test runner nên gọi **gateway:80** thay vì **127.0.0.1:18088**? Nêu ba lợi ích.
+**Exercise 11 — Published ports.** Why should the test runner call **gateway:80** instead of **127.0.0.1:18088**? Give three benefits.
 
-**Bài 12 — Project name.** Đổi split-dev thành split-dev2 rồi Redis count trở về 0. Dữ liệu cũ có chắc bị mất không? Cần kiểm tra volume nào?
+**Exercise 12 — Project name.** Switching `split-dev` to `split-dev2` makes the Redis count return to 0. Is the old data definitely lost? Which volumes should you inspect?
 
-**Bài 13 — Registry.** Phân biệt demo artifact local và image digest được CI phát hành. Vì sao production host không nên tự build từ source tại thời điểm deploy?
+**Exercise 13 — Registry.** Distinguish a local demo artifact from a CI-published image digest. Why should a production host never build from source at deploy time?
 
-**Bài 14 — Deployment access.** Host có private registry. Tại sao registry pull token không nên cấp cho API container? Vì sao Docker group có quyền rộng trên rootful host?
+**Exercise 14 — Deployment access.** The host pulls from a private registry. Why should registry pull tokens not be passed to the API container? Why does Docker group membership confer broad control on a rootful host?
 
-**Bài 15 — Host safety.** Cần truy cập dịch vụ trên remote host nhưng gateway bind loopback. Hãy mô tả SSH tunnel/VPN hoặc ingress TLS thay vì mở wildcard port.
+**Exercise 15 — Host safety.** You need to access a service on a remote host whose gateway binds loopback. Describe using an SSH tunnel/VPN or TLS ingress instead of opening a wildcard port.
 
-**Bài 16 — Rollback.** App v2 vừa chạy migration thay PostgreSQL schema, image v1 vẫn có. Vì sao đổi APP_IMAGE về v1 chưa chắc rollback an toàn? Nêu kiểm tra app/schema compatibility và RPO.
+**Exercise 16 — Rollback.** App v2 ran a PostgreSQL schema migration, and image v1 is still available. Why is reverting `APP_IMAGE` to v1 not guaranteed to roll back safely? Describe app/schema compatibility and RPO checks.
 
-**Bài 17 — CI concurrency.** Hai jobs cùng sử dụng project name split-test-001. Có thể xung đột những gì? Hãy đặt tên project theo CI run ID và định nghĩa cleanup đúng run.
+**Exercise 17 — CI concurrency.** Two jobs share project name `split-test-001`. What can collide? Assign run-ID project names and define per-run cleanup.
 
-**Bài 18 — Security review.** Một developer thêm Docker socket bind mount vào API để debug. Vì sao read-only socket vẫn là rủi ro control-plane? Đề xuất cách debug từ operator bên ngoài app container.
+**Exercise 18 — Security review.** A developer bind-mounts the Docker socket into the API for debugging. Why is even a read-only socket a control-plane risk? Propose operator-side debugging from outside the app container.
 
-**Bài 19 — Port merging.** Nếu base publish 8088:80 và host override thêm 18089:80, có thể nhận bao nhiêu mappings? Vì sao đặt ports chỉ trong overrides an toàn hơn?
+**Exercise 19 — Port merging.** If base publishes `8088:80` and host override adds `18089:80`, how many mappings can result? Why is placing `ports` strictly in overrides safer?
 
-**Bài 20 — Go/no-go.** Host đã pull image nhưng disk gần đầy, backup chưa restore thử và APP_IMAGE là tag mutable. Bạn có phê duyệt production deploy không? Những bằng chứng nào còn thiếu?
+**Exercise 20 — Go/no-go.** The host pulled the image, yet disk is nearly full, backups have never been restore-tested, and `APP_IMAGE` uses a mutable tag. Would you approve a production deploy? What evidence is missing?
 
-### 51. Phiếu nộp kết quả thực hành
+### 51. Practice Submission Sheet
 
-Hãy ghi lại các mục sau **bằng dữ liệu của chính lab**, không copy số minh họa nếu máy khác:
+Record the following using **your own lab data**, never copying illustrative numbers if your machine differs:
 
 ~~~text
 Context/Engine:
@@ -1675,11 +1675,11 @@ Dev:
   Effective image: ...
   Published host ports: ...
   API environment/mode/revision: ...
-  Redis count trước/sau POST: ...
+  Redis count before/after POST: ...
   API/gateway health: ...
 
 Test:
-  Project: split-test-001 hoặc project theo run ID
+  Project: split-test-001 or run-ID project
   Service set: ...
   Published host ports: ...
   Smoke exit code: ...
@@ -1703,55 +1703,55 @@ Safety:
   Unresolved blockers: ...
 ~~~
 
-**Phiếu đánh giá không yêu cầu đưa password, token, private key hoặc đầy đủ logs production vào bài nộp.** Nếu gửi ảnh/chụp màn hình, ẩn thông tin định danh môi trường thật, registry credentials và đường dẫn nội bộ nhạy cảm.
+**The evaluation sheet never requires including real passwords, tokens, private keys, or full production logs.** If attaching screenshots, redact real environment identifiers, registry credentials, and sensitive internal paths.
 
-### 52. Rubric đánh giá bài thực hành
+### 52. Grading Rubric
 
-| Tiêu chí | Điểm | Dấu hiệu đạt |
+| Criterion | Points | Passing Indicators |
 |---|---:|---|
-| **Tổ chức file** | 15 | Base chung, ba overrides đúng trách nhiệm |
-| **Model chính xác** | 15 | Config/merge/env/ports/secrets/networks được kiểm chứng |
-| **Dev workflow** | 15 | Build + bind source RO + HTTP loopback + Redis |
-| **Test automation** | 15 | Smoke one-shot, assertion và exit code chính xác |
-| **Host image-only** | 15 | Image sẵn có, không build, metadata/health đúng |
-| **Bảo mật và dữ liệu** | 15 | Không lộ Redis/secret/socket, hiểu named volume và backup |
-| **Bằng chứng/troubleshooting** | 10 | Ghi logs, versions, image ID và giải thích lỗi |
-| **Tổng** | **100** | Có thể tái tạo, giải thích được và không phá dữ liệu |
+| **File organization** | 15 | Shared base, three overrides with clear responsibilities |
+| **Accurate model** | 15 | Config/merge/env/ports/secrets/networks verified |
+| **Dev workflow** | 15 | Build + RO source bind + HTTP loopback + Redis |
+| **Test automation** | 15 | One-shot smoke, assertions, and accurate exit code |
+| **Image-only host** | 15 | Prebuilt image, no build, right metadata/health |
+| **Security and data** | 15 | No exposed Redis/secrets/socket; understands named volumes and backups |
+| **Evidence/troubleshooting** | 10 | Logs, versions, image IDs recorded and failures explained |
+| **Total** | **100** | Reproducible, explainable, and non-destructive to data |
 
-**Mục tiêu không phải chỉ chạy được curl**. Người học cần giải thích **vì sao** mỗi file/mount/port/secret thuộc đúng môi trường và chứng minh pipeline test có thể fail khi cấu hình sai.
+**The goal is not merely getting `curl` to respond.** Learners must explain **why** each file, mount, port, and secret belongs in its environment and prove that the test pipeline fails when configuration is wrong.
 
-### 53. Checklist trước khi kết luận PASS
+### 53. Pre-PASS Checklist
 
-- [ ] Tôi đã xác minh đúng Docker Engine/context trước các lệnh runtime.
-- [ ] Tôi dùng cùng compose.yaml và chỉ đúng một overlay mỗi workflow.
-- [ ] Tôi hiểu Compose merge order và kiểm tra model sau nội suy.
-- [ ] Tôi dùng các env files chỉ chứa metadata không bí mật.
-- [ ] Tôi không lưu token/SSH key/registry credentials thật trong Git.
-- [ ] Tôi biết file-backed Compose secret có permission considerations.
-- [ ] Tôi không mount Docker socket vào application/test containers.
-- [ ] Tôi dùng backend/frontend networks để giới hạn service connectivity.
-- [ ] Tôi không publish Redis 6379 ra host.
-- [ ] Tôi kiểm tra Redis/API/gateway healthchecks và dependencies.
-- [ ] Tôi phân biệt **running** với **healthy**.
-- [ ] Tôi kiểm tra **api.build** chỉ có ở dev/test.
-- [ ] Tôi kiểm tra **app.py bind** chỉ có ở dev.
-- [ ] Tôi kiểm tra dev published port chỉ là loopback 18088.
-- [ ] Tôi kiểm tra test không có host published ports.
-- [ ] Tôi kiểm tra smoke runner gọi gateway bằng service DNS.
-- [ ] Tôi kiểm tra smoke exit code thật, không bị cleanup che mất.
-- [ ] Tôi kiểm tra host-demo published port chỉ là loopback 18089.
-- [ ] Tôi xác minh host model không chứa build hoặc source bind.
-- [ ] Tôi biết host demo local image khác release registry artifact thật.
-- [ ] Tôi biết production cần image digest/registry auth, TLS và approval.
-- [ ] Tôi kiểm tra named volume theo project và không coi nó là backup.
-- [ ] Tôi biết restart khác recreate và image rollback khác restore data.
-- [ ] Tôi có runbook xử lý port, secret, registry, platform và health failures.
-- [ ] Tôi không dùng **down -v** hoặc prune toàn host theo phản xạ.
-- [ ] Tôi có phiếu nộp chứa versions, model, test outputs và safety checks.
+- [ ] I verified the right Docker Engine/context before running runtime commands.
+- [ ] I used the same `compose.yaml` and exactly one overlay per workflow.
+- [ ] I understand Compose merge order and inspected the interpolated model.
+- [ ] I used env files containing only non-secret metadata.
+- [ ] I did not store real tokens, SSH keys, or registry credentials in Git.
+- [ ] I understand permission considerations for file-backed Compose secrets.
+- [ ] I did not mount the Docker socket into application or test containers.
+- [ ] I used backend/frontend networks to scope service connectivity.
+- [ ] I did not publish Redis 6379 to the host.
+- [ ] I verified Redis/API/gateway healthchecks and dependencies.
+- [ ] I distinguish **running** from **healthy**.
+- [ ] I verified **api.build** exists only in dev/test.
+- [ ] I verified **app.py bind** exists only in dev.
+- [ ] I verified dev publishes only loopback port 18088.
+- [ ] I verified test publishes no host ports.
+- [ ] I verified the smoke runner calls the gateway by service DNS.
+- [ ] I verified the real smoke exit code is not masked by cleanup.
+- [ ] I verified host-demo publishes only loopback port 18089.
+- [ ] I verified the host model contains neither build nor source bind mounts.
+- [ ] I distinguish a host-demo local image from a real registry release artifact.
+- [ ] I know production requires image digests, registry auth, TLS, and approval.
+- [ ] I verified project-scoped named volumes and do not mistake them for backups.
+- [ ] I know restart differs from recreate and image rollback differs from data restore.
+- [ ] I have a runbook for handling port, secret, registry, platform, and health failures.
+- [ ] I did not run **down -v** or host-wide prune reflexively.
+- [ ] I submitted a sheet containing versions, model checks, test outputs, and safety checks.
 
-### 54. Cleanup an toàn sau lab
+### 54. Safe Cleanup After the Lab
 
-Kết thúc **dev** khi không còn cần chạy:
+Stop **dev** when no longer needed:
 
 ~~~bash
 docker compose -p split-dev --env-file env/dev.env \
@@ -1759,7 +1759,7 @@ docker compose -p split-dev --env-file env/dev.env \
   down
 ~~~
 
-Kết thúc **test** nếu còn containers:
+Stop **test** if containers remain:
 
 ~~~bash
 docker compose -p split-test-001 --env-file env/test.env \
@@ -1767,7 +1767,7 @@ docker compose -p split-test-001 --env-file env/test.env \
   down
 ~~~
 
-Kết thúc **host-demo**:
+Stop **host-demo**:
 
 ~~~bash
 docker compose -p split-host-demo --env-file env/host.demo.env \
@@ -1775,18 +1775,18 @@ docker compose -p split-host-demo --env-file env/host.demo.env \
   down
 ~~~
 
-**Ba lệnh down trên giữ named volumes theo mặc định.** Đây là cách dừng containers/network mà không chủ ý xóa dữ liệu. Nếu thực sự cần loại bỏ volumes test disposable, phải xác nhận tên project/volume và không ảnh hưởng các project khác.
+**All three `down` commands preserve named volumes by default.** This stops and removes containers/networks without intentionally deleting data. If disposable test volumes truly need removal, verify the exact project/volume names without touching other projects.
 
-Image local **envsplit-lab-api:dev**, **:test**, **:host-demo** có thể còn trong Docker image store; không cần dùng **docker system prune -a --volumes** để kết thúc bài. Cleanup image riêng chỉ sau khi chắc không có container/release cần dùng, giữ artifact phục vụ rollback nếu cần.
+Local images **envsplit-lab-api:dev**, **:test**, and **:host-demo** may stay in the Docker image store; do not run **docker system prune -a --volumes** just to end the lesson. Remove specific images only after verifying no containers/releases need them, keeping rollback artifacts where appropriate.
 
-### 55. Tổng kết
+### 55. Summary
 
-Bài thực hành sử dụng **một kiến trúc chung** API Python + Redis + Nginx với healthchecks, backend/frontend networks, named volume và secret, nhưng chạy bằng **ba Compose file sets khác nhau**:
+This exercise uses **one shared architecture**—Python API + Redis + Nginx with healthchecks, backend/frontend networks, a named volume, and a secret—executed through **three distinct Compose file sets**:
 
-- **Dev:** build từ source, bind app.py RO, publish gateway loopback **18088**, kiểm tra HTTP thủ công.
-- **Test:** build từ source, không publish host ports, one-shot smoke gọi gateway DNS và trả exit code cho CI.
-- **Host:** chạy image đã build/phát hành, không có build/source bind, publish loopback **18089** trong demo và kiểm tra image/health sau up.
+- **Dev:** builds from source, bind-mounts `app.py` RO, publishes gateway on loopback **18088**, verified manually over HTTP.
+- **Test:** builds from source, publishes no host ports, runs one-shot smoke calling gateway DNS and returning exit codes for CI.
+- **Host:** runs a prebuilt/released image with no build or source binds, publishes loopback **18089** in demo mode, and verifies image/health post-startup.
 
-Cách tách này giúp kiểm soát **điều gì cần giống nhau** và **điều gì không được rò từ dev sang CI/host**. Bài cũng phân biệt host demo với production thật: chỉ sau khi có registry digest, quyền pull/deploy, TLS/firewall, backup/restore và release approval mới có thể coi một stack Compose trên host là triển khai được quản lý.
+This separation enforces **what must stay identical** and prevents **dev configuration from leaking into CI/host deployments**. It also distinguishes a local host demo from production: only with registry digests, scoped pull/deploy permissions, TLS/firewalls, backups/restores, and release approval can a Compose host deployment be considered properly governed.
 
-**Kết quả mong đợi:** Bạn có thể tự tổ chức, chạy và chứng minh ba môi trường phát triển — kiểm thử — triển khai trên host dùng chung một Compose base, kiểm tra cấu hình hiệu lực và exit code trước khi triển khai, đồng thời bảo vệ secrets, published ports và volumes thay vì hy sinh an toàn dữ liệu để lệnh chạy thành công.
+**Expected outcome:** You can structure, run, and verify development, testing, and host-deployment environments from a single Compose base, inspect effective configs and exit codes before rollout, and protect secrets, published ports, and volumes instead of sacrificing safety just to make commands pass.

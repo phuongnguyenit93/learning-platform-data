@@ -1,12 +1,12 @@
-# Dùng exec, run và cp phục vụ công việc phát triển hằng ngày
+# Using `exec`, `run`, and `cp` for Daily Development Workflows
 
-Khi phát triển ứng dụng bằng Docker Compose, không phải thao tác nào cũng cần build lại image hay khởi động lại toàn bộ stack. Bạn có thể cần chạy lệnh kiểm tra trong container `api` đang hoạt động, mở một container tạm để chạy test, hoặc chuyển một file dữ liệu từ máy phát triển vào container để tái hiện lỗi. Ba công cụ quan trọng cho vòng lặp này là **`docker compose exec`**, **`docker compose run`** và **`docker compose cp`**.
+When developing applications with Docker Compose, not every operation requires rebuilding an image or restarting the entire stack. You may need to run an inspection command inside an already running `api` container, spin up a temporary container to execute tests, or transfer a data file from your dev machine into a container to reproduce a bug. Three essential tools for this loop are **`docker compose exec`**, **`docker compose run`**, and **`docker compose cp`**.
 
-Điểm dễ nhầm là cả ba đều “làm gì đó với service” nhưng có phạm vi khác nhau: `exec` tạo **tiến trình bổ sung trong container hiện có**; `run` tạo **container one-off mới** từ định nghĩa service; còn `cp` **sao chép dữ liệu giữa máy gọi Docker CLI và filesystem của container**. Không phân biệt rõ có thể dẫn đến chạy migration hai lần, ghi vào nhầm database, nhìn nhầm biến môi trường hoặc tưởng file đã được đóng gói vào image dù nó chỉ được chép thủ công.
+A common pitfall is that all three "do something with a service," yet have distinct scopes: `exec` starts an **additional process inside an existing container**; `run` creates a **new one-off container** from the service definition; and `cp` **copies data between the machine running the Docker CLI and a container's filesystem**. Confusing them can cause running migrations twice, writing to the wrong database, inspecting the wrong environment variables, or thinking a manually copied file is baked into the image.
 
-Bài thuộc chương **Quy trình phát triển** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là dùng ba lệnh có chủ đích trong một stack đa container có service, network, volume, biến môi trường và healthcheck; hiểu vai trò của bind mount, named volume, profiles và secrets khi chạy tác vụ phát triển hoặc kiểm thử tích hợp có thể tái tạo; đồng thời biết xác minh kết quả và dọn dẹp an toàn.
+This lesson belongs to the **Development Workflows** chapter of module **DEVOPS_DOCKER_COMPOSE**. The goal is using all three commands purposefully in a multi-container stack with services, networks, volumes, environment variables, and healthchecks; understanding bind mounts, named volumes, profiles, and secrets during dev tasks or reproducible integration tests; and verifying results and cleaning up safely.
 
-## 1. Mô hình tư duy: chọn đúng đối tượng thao tác
+## 1. Mental Model: Choosing the Right Target
 
 ```text
   compose.yaml / image / environment / volumes
@@ -15,43 +15,43 @@ Bài thuộc chương **Quy trình phát triển** của module **DEVOPS_DOCKER_
                          │
                          ▼
                   app container A
-                  PID 1 đang chạy
+                  PID 1 running
                          │
        ┌─────────────────┼───────────────────┐
        │                 │                   │
        ▼                 ▼                   ▼
    exec app          run tool             cp
-   (process mới)     (container B)        (truyền file)
+   (new process)     (container B)        (file transfer)
        │                 │                   │
        ▼                 ▼                   ▼
-  Vẫn container A    Container one-off   Host ↔ container A
-  cùng filesystem    có filesystem riêng có thể đang chạy
-  và mounts          nhưng có thể chung   hoặc đã dừng
-                     named volume
+  Same container A   One-off container    Host ↔ container A
+  same filesystem    own filesystem       running or
+  and mounts         but may share        stopped
+                     named volumes
 ```
 
-| Tiêu chí | `docker compose exec` | `docker compose run` | `docker compose cp` |
+| Criterion | `docker compose exec` | `docker compose run` | `docker compose cp` |
 | --- | --- | --- | --- |
-| Đối tượng | Container service **đang chạy** | Container **mới** tạo từ cấu hình service | Đường dẫn host và container của service |
-| Có tạo container mới? | Không | Có | Không |
-| Có chạy lệnh/tiến trình? | Có, một tiến trình bổ sung | Có, command của container one-off | Không thực thi command ứng dụng |
-| Thay PID 1 đang chạy? | Không | Không thay PID 1 của container service cũ | Không |
-| Môi trường/volume/network | Dùng container đã được tạo, có thể ghi đè env cho tiến trình exec | Dùng cấu hình service hiệu lực tại lúc chạy, có thể ghi đè option cho one-off | Sao chép qua filesystem đích; mount có thể làm file tồn tại ngoài container |
-| Tác động cổng host | Không publish thêm | Mặc định **không publish service ports**, trừ khi yêu cầu | Không publish cổng |
-| Sau lệnh | Process exec kết thúc; container service vẫn chạy | Container one-off có thể dừng và được xóa bằng `--rm` | File đích tiếp tục tồn tại tùy nơi lưu |
-| Trường hợp điển hình | Shell debug, xem file, chạy lệnh ngắn trong app đang hoạt động | Test, seed, migration, công cụ một lần | Đưa fixture vào, lấy artifact/log/file mẫu ra |
+| Target | **Running** service container | **New** container created from service config | Host path and a service's container |
+| Creates a new container? | No | Yes | No |
+| Runs a command/process? | Yes, an additional process | Yes, the one-off container's command | Does not execute app commands |
+| Replaces running PID 1? | No | Does not replace existing service container's PID 1 | No |
+| Environment/volumes/network | Uses existing container; can override env for the exec process | Uses effective service config at runtime; can override options for one-off | Copies via target filesystem; mounts can persist files outside container |
+| Host port impact | Publishes no extra ports | By default **does not publish service ports**, unless requested | Publishes no ports |
+| After completion | Exec process exits; service container keeps running | One-off container stops and can be removed with `--rm` | Destination file persists depending on storage location |
+| Typical use cases | Debug shell, inspect files, short commands in running app | Tests, seeds, migrations, one-time tools | Injecting fixtures, extracting artifacts/logs/samples |
 
-Không có lệnh nào trong ba lệnh tự biến thay đổi thủ công thành cấu hình **tái tạo được**. Nếu phải `exec` hoặc `cp` một bước sau mỗi lần `up`, nên cân nhắc đóng gói bước đó vào Dockerfile, Compose file, script khởi tạo hoặc quy trình CI có kiểm soát.
+None of these three commands turns a manual change into **reproducible configuration**. If you have to `exec` or `cp` a step after every `up`, package that step into the Dockerfile, Compose file, initialization script, or a controlled CI workflow.
 
-## 2. `exec`: chạy lệnh bên trong container đang hoạt động
+## 2. `exec`: Running Commands Inside a Running Container
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 docker compose exec [OPTIONS] SERVICE COMMAND [ARGS...]
 ```
 
-Ví dụ khi service `api` đang chạy:
+Examples when `api` is running:
 
 ```bash
 docker compose exec api sh
@@ -59,83 +59,83 @@ docker compose exec api ls -la /app
 docker compose exec -T api printenv APP_ENV
 ```
 
-Lệnh thứ nhất mở một shell tương tác nếu image có `sh`; lệnh thứ hai liệt kê file; lệnh cuối đọc **một biến công khai cụ thể** trong tiến trình `printenv` được tạo bởi `exec`. `exec` không tạo container khác và không chạy lại entrypoint của service.
+The first opens an interactive shell if the image includes `sh`; the second lists files; the third reads **one specific non-sensitive variable** in the `printenv` process spawned by `exec`. `exec` does not create another container and does not re-run the service entrypoint.
 
-### TTY, stdin và CI
+### TTY, Stdin, and CI
 
-Theo cách hoạt động phổ biến của Compose V2, `docker compose exec` mặc định cấp pseudo-TTY và hỗ trợ tương tác. Trên terminal cá nhân, hành vi đó thuận tiện khi dùng shell hoặc công cụ hiển thị màu. Trong CI không có TTY, nên chỉ rõ:
+In standard Compose V2 behavior, `docker compose exec` allocates a pseudo-TTY by default for interactive use. On a personal terminal, that is convenient for shells or colored outputs. In CI without a TTY, explicitly specify:
 
 ```bash
 docker compose exec -T api sh -c 'test -f /app/config.yaml'
 ```
 
-`-T` / `--no-TTY` tắt phân bổ pseudo-TTY. Điều này giúp đầu ra/exit code dễ xử lý trong script; nếu image không có file `/app/config.yaml`, lệnh `test` trả mã khác 0 và CI có thể bắt được. **`-T` không phải một cách chặn mọi input**: quản lý stdin của pipeline tùy lệnh và môi trường chạy.
+`-T` / `--no-TTY` disables pseudo-TTY allocation. This makes output and exit codes predictable in scripts; if the image lacks `/app/config.yaml`, `test` exits non-zero and CI catches it. **`-T` does not block all input**: pipeline stdin handling depends on the command and execution environment.
 
-Một số thao tác tương tác thường gặp:
+Common interactive and scripted flags:
 
-| Mục đích | Cú pháp | Lưu ý |
+| Goal | Syntax | Notes |
 | --- | --- | --- |
-| Mở shell trong container đang chạy | `docker compose exec api sh` | Image có thể không có `bash` hoặc thậm chí không có shell. |
-| Chạy kiểm tra noninteractive | `docker compose exec -T api sh -c 'test -r /tmp/config'` | Phù hợp khi script quan tâm exit code. |
-| Chạy lệnh dưới một user cụ thể | `docker compose exec -u 1000 api id` | UID phải phù hợp với image, quyền volume và file. |
-| Đặt env **cho tiến trình exec** | `docker compose exec -e DEBUG_MODE=1 api printenv DEBUG_MODE` | Không đổi `Config.Env` hay môi trường của PID 1. |
-| Nhắm replica cụ thể | `docker compose exec --index 2 api sh` | Chỉ dùng khi service có nhiều replica và CLI hỗ trợ chọn index. |
+| Open shell in running container | `docker compose exec api sh` | Image might lack `bash` or any shell at all. |
+| Run non-interactive check | `docker compose exec -T api sh -c 'test -r /tmp/config'` | Ideal when scripts check exit codes. |
+| Run as a specific user | `docker compose exec -u 1000 api id` | UID must match image, volume, and file permissions. |
+| Set env **for exec process only** | `docker compose exec -e DEBUG_MODE=1 api printenv DEBUG_MODE` | Does not alter `Config.Env` or PID 1's environment. |
+| Target a specific replica | `docker compose exec --index 2 api sh` | Only when service has multiple replicas and CLI supports index selection. |
 
-Trên môi trường nhiều replica, tên service không phải một container duy nhất theo mọi hoàn cảnh; xác định replica mà bạn thật sự cần điều tra. Đừng sửa file ở một replica rồi cho rằng tất cả replica cùng thấy thay đổi nếu chúng không dùng chung mount.
+With multiple replicas, a service name no longer maps to a single container; verify which replica you actually need to inspect. Never edit a file in one replica and assume all replicas see it unless they share a mount.
 
-### Những điều `exec` không làm
+### What `exec` Does Not Do
 
-`exec` **không** tự cập nhật Compose YAML, không nạp lại biến từ `.env` và không chạy `docker compose up`. Nếu bạn thay `LOG_LEVEL` trong `compose.yaml` nhưng service container chưa được recreate, `exec printenv LOG_LEVEL` thường vẫn cho giá trị của container hiện tại.
+`exec` **does not** reload Compose YAML, re-read `.env`, or run `docker compose up`. If you change `LOG_LEVEL` in `compose.yaml` without recreating the service container, `exec printenv LOG_LEVEL` still reports the existing container's value.
 
-Tương tự:
+Likewise:
 
 ```bash
 docker compose exec -T api sh -c 'TEMP_FLAG=enabled; export TEMP_FLAG; printenv TEMP_FLAG'
 ```
 
-Biến `TEMP_FLAG` chỉ tồn tại trong shell của lệnh `exec` và các tiến trình con của shell đó; nó **không** đổi environment của ứng dụng đang chạy ở PID 1. Với dữ liệu nhạy cảm, tránh gọi `printenv` không có tên biến vì output có thể chứa password hoặc token.
+`TEMP_FLAG` exists only inside that `exec` shell and its child processes; it **does not** modify the environment of the app running at PID 1. For sensitive systems, avoid calling `printenv` without a variable name because output can reveal passwords or tokens.
 
-## 3. `run`: một container mới dành cho tác vụ tạm thời
+## 3. `run`: A New Container for Temporary Tasks
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 docker compose run [OPTIONS] SERVICE [COMMAND] [ARGS...]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose run --rm -T api sh -c 'echo ONE_OFF_TASK'
 ```
 
-Compose lấy định nghĩa service `api` (image/build, environment, network, volumes, user...) làm cơ sở để **tạo container khác** rồi chạy command bạn cung cấp. Container `api` đang chạy từ `up -d`, nếu có, **không bị thay thế**. Với `--rm`, container one-off được gỡ khi lệnh kết thúc, kể cả khi cấu hình service có restart policy.
+Compose takes the `api` service definition (image/build, environment, networks, volumes, user, etc.) to **create a separate container** and execute the given command. Any existing `api` container started via `up -d` **is not replaced**. With `--rm`, the one-off container is removed when the command finishes, even if the service has a restart policy.
 
-### Phân biệt command và entrypoint
+### Distinguishing Command and Entrypoint
 
-Với `run SERVICE COMMAND`, `COMMAND` được truyền để **ghi đè command mặc định** của service trong container one-off. Nhưng **ENTRYPOINT của image/service vẫn có thể được áp dụng**. Nếu entrypoint luôn khởi chạy server rồi bỏ qua tham số, lệnh tưởng là `run app pytest` có thể không chạy test như ý. Khi thật sự cần, Compose có tùy chọn `--entrypoint` để thay entrypoint cho container one-off; nên kiểm tra image và chính sách bảo mật trước khi sử dụng.
+With `run SERVICE COMMAND`, `COMMAND` **overrides the service's default command** in the one-off container. However, **the image/service `ENTRYPOINT` still applies**. If the entrypoint unconditionally starts a server and ignores arguments, `run app pytest` may not run tests as expected. When truly needed, Compose offers `--entrypoint` to override the entrypoint for the one-off container; check the image and security policy before using it.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose run --rm -T --entrypoint sh api -c 'echo entrypoint-overridden'
 ```
 
-Đây là một ví dụ cú pháp trên service có image chứa `sh`. Với ứng dụng thật, kiểm tra command cuối cùng, working directory, user và environment bằng lệnh phù hợp thay vì giả định mọi image có shell.
+This illustrates syntax on a service whose image includes `sh`. In real apps, verify final commands, working directory, user, and environment explicitly instead of assuming every image has a shell.
 
-### `run` có thể khởi động dependency
+### `run` Can Start Dependencies
 
-Khi chạy một one-off service, Compose thường xét các dependency khai báo bằng `depends_on` và có thể khởi động chúng nếu cần. Nếu bạn biết chắc các dependency đã được chuẩn bị và muốn tránh tác động đến chúng:
+When launching a one-off service, Compose typically evaluates `depends_on` dependencies and starts them if necessary. When you know dependencies are already ready and want to skip touching them:
 
 ```bash
 docker compose run --rm --no-deps -T api sh -c 'echo isolated-task'
 ```
 
-`--no-deps` **không** tạo network/DB từ con số không cho ứng dụng. Một task cần database có thể thất bại nếu bỏ dependency mà DB chưa hoạt động; tùy chọn này không phải cách sửa cấu hình `depends_on` sai hoặc healthcheck chưa sẵn sàng.
+`--no-deps` **does not** conjure a network or DB out of thin air. A task needing a database will fail if you skip dependencies when the DB isn't running; this flag is not a fix for broken `depends_on` or unready healthchecks.
 
-### Mặc định `run` không publish service ports
+### `run` Does Not Publish Service Ports by Default
 
-Giả sử service có:
+Suppose a service defines:
 
 ```yaml
 services:
@@ -145,68 +145,68 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-Đây là **mẫu minh họa**, không phải image dùng trong lab bên dưới. Khi `docker compose up -d api`, port mapping có thể được publish như cấu hình. Khi `docker compose run --rm api ...`, Compose **không tự publish** các port của service theo mặc định để tránh xung đột với container `api` đã chạy.
+This is an **illustrative snippet**, not the image used in the lab below. `docker compose up -d api` publishes the port mapping as configured. `docker compose run --rm api ...` **does not automatically publish** service ports by default so it won't collide with an already running `api` container.
 
-Nếu thật sự muốn container one-off mở cổng, có thể dùng `--service-ports` hoặc khai báo `-p` riêng, nhưng chỉ làm vậy sau khi xác nhận host port còn trống, đúng phạm vi bind và không làm lộ công cụ test ra ngoài ý muốn. `docker compose run` không phải cách tối ưu để duy trì một HTTP server lâu dài; thường nên dùng `up` cho service daemon.
+If you truly want a one-off container to open ports, use `--service-ports` or explicit `-p` flags, only after confirming the host port is free, bound to the right scope, and won't expose test tools unintentionally. `docker compose run` is not ideal for long-lived HTTP servers; prefer `up` for daemon services.
 
-### `run` không luôn là “môi trường hoàn toàn sạch”
+### `run` Is Not Always a "Completely Clean Environment"
 
-Container one-off có lớp ghi riêng, nhưng **có thể gắn cùng named volume hoặc bind mount** với service đang chạy. Vì vậy một lệnh `run --rm migrator ...` có thể sửa dữ liệu database, file upload hoặc cache bền vững mà app đang sử dụng. `--rm` chỉ xóa **container one-off**, không rollback giao dịch, không xóa/khôi phục dữ liệu volume mà lệnh đó đã ghi.
+A one-off container gets its own writable layer, yet **can attach the same named volumes or bind mounts** as the running service. Thus `run --rm migrator ...` can modify database records, uploaded files, or persistent caches used by the live app. `--rm` removes only **the one-off container**—it does not roll back transactions or erase/restore volume data written by that command.
 
-Đây là điểm bắt buộc phải cân nhắc khi dùng `run` cho migration, seed hoặc test phá hủy dữ liệu: chọn database test, project riêng, backup và cơ chế migration idempotent phù hợp.
+Keep this in mind when using `run` for migrations, seeds, or destructive tests: use test databases, isolated project names, backups, and idempotent migration designs.
 
-## 4. `cp`: chuyển file giữa host và filesystem của container
+## 4. `cp`: Transferring Files Between Host and Container Filesystems
 
-Cú pháp của Docker Compose:
+Docker Compose syntax:
 
 ```bash
 docker compose cp [OPTIONS] SOURCE_PATH DEST_PATH
 ```
 
-Ít nhất một phía cần được chỉ rõ theo dạng `SERVICE:PATH` để Compose biết container thuộc service nào:
+At least one side must use `SERVICE:PATH` so Compose resolves the service's container:
 
 ```bash
-# Host → container của service app
+# Host → app service container
 docker compose cp ./sample.txt app:/tmp/sample.txt
 
-# Container của service app → thư mục trên host
+# app service container → host directory
 docker compose cp app:/tmp/sample.txt ./out/sample.txt
 ```
 
-Không nhầm với `docker cp` dùng **container ID/tên container**, còn `docker compose cp` dùng **service name** trong project Compose. CLI Compose cần tìm container tương ứng với service; nếu service chưa từng được tạo hoặc bạn đang đứng ở project khác, lệnh có thể thất bại.
+Do not confuse this with `docker cp`, which takes a **container ID/name**, whereas `docker compose cp` takes a **service name** in the Compose project. The Compose CLI looks up the matching container; if the service hasn't been created or you're in the wrong project, the command fails.
 
-### File được copy nằm ở đâu?
+### Where Do Copied Files Live?
 
-Đường dẫn **bên trong container** quyết định dữ liệu có tồn tại qua recreate hay không:
+The path **inside the container** determines whether copied data survives recreation:
 
-| Đích copy trong container | Bản chất lưu trữ | Sau khi container bị recreate |
+| Copy Target in Container | Storage Mechanism | After Container Recreation |
 | --- | --- | --- |
-| `/tmp/sample.txt` không nằm trên mount | Writable layer của container | Thường **mất** cùng container cũ. |
-| `/workspace/sample.txt` có bind mount `./src:/workspace` | File thật trên host ở `./src/sample.txt` | Còn trên host nếu không xóa riêng. |
-| `/data/sample.txt` có named volume `app_data:/data` | Docker-managed volume | Thường còn khi container mới gắn lại đúng volume. |
-| `/run/volatile/sample.txt` có tmpfs | Dữ liệu tạm của container | Không dùng để lưu file cần giữ qua dừng/recreate. |
+| `/tmp/sample.txt` (not on a mount) | Container's writable layer | Typically **lost** with the old container. |
+| `/workspace/sample.txt` (on bind mount `./src:/workspace`) | Actual host file at `./src/sample.txt` | Remains on host unless deleted separately. |
+| `/data/sample.txt` (on named volume `app_data:/data`) | Docker-managed volume | Typically persists when new container reattaches same volume. |
+| `/run/volatile/sample.txt` (on tmpfs) | Ephemeral container memory/tmpfs | Never use for files needed across stops/recreates. |
 
-`cp` không chỉnh Dockerfile, không thêm file vào image và không chuyển nội dung đó sang các container/replica khác nếu chúng không chia sẻ cùng volume hoặc bind mount. Muốn một file có sẵn trong **mọi container tạo từ image**, nên cân nhắc `COPY` trong Dockerfile hoặc mount được khai báo tường minh.
+`cp` does not modify the Dockerfile, bake files into the image, or distribute contents to peer containers/replicas unless they share the same volume or bind mount. To ensure every container created from an image includes a file, use Dockerfile `COPY` or an explicitly declared mount.
 
-### Quyền, symlink và thư mục đích
+### Permissions, Symlinks, and Target Directories
 
-- Khi copy vào container, người dùng/ownership của file kết quả không mặc định giống user tiến trình ứng dụng; quyền có thể khác, khiến app không đọc/ghi được. Kiểm tra `ls -l` hoặc `stat` trong container.
-- Copy vào mount `read_only: true` hoặc thư mục thiếu quyền ghi sẽ thất bại; đừng dùng `chmod 777` hoặc `privileged` như cách sửa mặc định.
-- Thư mục đích phía nhận phải phù hợp và thường cần tồn tại; nên tạo `./out` ở host trước khi copy artifact. Việc copy một thư mục có thể tạo cấu trúc đích khác với copy các file bên trong thư mục; kiểm tra kết quả bằng `ls`.
-- Các tùy chọn như `-a` (archive/preserve ownership theo hành vi công cụ) và `-L` (xử lý symlink) có thể hữu ích; xem `docker compose cp --help` ở phiên bản CLI đang dùng trước khi phụ thuộc vào chúng trong CI.
-- Tránh copy symlink trỏ tới dữ liệu nhạy cảm ngoài phạm vi mong muốn; rà soát đường dẫn nguồn/đích, đặc biệt khi container hoặc host chứa secrets.
+- When copying into a container, resulting file ownership/permissions may not match the application's user; check `ls -l` or `stat` inside the container if the app cannot read or write it.
+- Copying into a `read_only: true` mount or unwritable directory fails; never use `chmod 777` or `privileged` as default fixes.
+- Receiving directories must exist and fit the target; create `./out` on the host before copying artifacts out. Copying a directory can create a different nested structure than copying files inside it; check the result with `ls`.
+- Flags such as `-a` (archive/preserve ownership per tool behavior) and `-L` (follow symlinks) can help; check `docker compose cp --help` on your installed CLI before relying on them in CI.
+- Avoid copying symlinks pointing to sensitive data outside intended bounds; audit source/destination paths, especially when containers or hosts hold secrets.
 
-Trên Docker Desktop, filesystem của Docker Engine có thể nằm trong một VM. `docker compose cp` là cách sao chép qua API Docker, không yêu cầu bạn truy cập trực tiếp thư mục dữ liệu nội bộ của daemon. Tuy vậy, đường dẫn host `./out` là đường dẫn trên máy **chạy CLI**, trong khi nguồn bind mount Compose có thể được diễn giải theo Docker context và nền tảng; không coi hai bối cảnh filesystem luôn giống nhau khi làm việc với remote daemon.
+On Docker Desktop, Docker Engine's filesystem lives inside a VM. `docker compose cp` transfers via the Docker API without needing direct access to the daemon's internal storage directories. Even so, host paths like `./out` refer to the machine **running the CLI**, whereas Compose bind mount sources depend on Docker context and platform—never assume both filesystem views match when working with a remote daemon.
 
-## 5. Phòng lab hoàn chỉnh: `exec`, `run` và `cp` trên cùng một stack
+## 5. Complete Lab: `exec`, `run`, and `cp` on One Stack
 
-Lab sử dụng image `alpine:3.20`, hai service `app` và `tool`, một bind mount để quan sát file trên host và một named volume để chia sẻ dữ liệu bền vững. `tool` thuộc profile `tools` và chỉ chạy khi được nhắm trực tiếp; không cần bật toàn bộ profile chỉ để dùng `run`.
+This lab uses `alpine:3.20`, two services (`app` and `tool`), a bind mount for observing host files, and a named volume for sharing persistent data. `tool` belongs to profile `tools` and runs only when targeted directly; you do not need to enable the whole profile just to invoke `run`.
 
-**Yêu cầu:** Docker Engine/Desktop đang chạy, Docker Compose V2 tương thích, có thể pull image Alpine nếu chưa cache. Dùng Docker context không chứa dữ liệu production. Không cần publish cổng hoặc cấp secrets.
+**Requirements:** Docker Engine/Desktop running, compatible Docker Compose V2, ability to pull the Alpine image if uncached. Use a Docker context containing no production data. No port publishing or secrets are needed.
 
-### Bước 1 — Chuẩn bị thư mục và file đầu vào trên host
+### Step 1 — Prepare Host Directory and Input Files
 
-Tạo thư mục riêng:
+Create a separate directory:
 
 ```text
 compose-dev-actions/
@@ -217,7 +217,7 @@ compose-dev-actions/
 └── out/
 ```
 
-Trong Bash/Zsh/WSL2, từ thư mục `compose-dev-actions`:
+In Bash/Zsh/WSL2 from `compose-dev-actions`:
 
 ```bash
 mkdir -p src out
@@ -225,7 +225,7 @@ printf 'revision=1\n' > src/input.txt
 printf 'copied-from-host\n' > sample.txt
 ```
 
-Trong Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\src', '.\out' | Out-Null
@@ -233,9 +233,9 @@ Set-Content -Path '.\src\input.txt' -Value 'revision=1'
 Set-Content -Path '.\sample.txt' -Value 'copied-from-host'
 ```
 
-Đừng tạo lab trong thư mục chứa database hay file quan trọng; các bước phía dưới cố tình ghi vào bind mount và named volume của project lab.
+Do not place the lab inside a directory holding real databases or important files; steps below intentionally write into the lab project's bind mount and named volume.
 
-### Bước 2 — Khai báo `compose.yaml`
+### Step 2 — Declare `compose.yaml`
 
 ```yaml
 services:
@@ -290,15 +290,15 @@ volumes:
   app_data:
 ```
 
-Giải thích:
+Explanation:
 
-1. `app` là service mặc định; `tool` thuộc profile `tools`, nên `up -d` thông thường **không tạo container service tool**.
-2. Hai service đều có thể thấy named volume `app_data` ở `/data`. Một tác vụ one-off `run tool` có thể ghi vào đó và `exec app` có thể đọc kết quả ngay trong container app đang chạy.
-3. `app` có bind mount `./src:/workspace` cho phép ghi theo quyền filesystem; `tool` gắn cùng dữ liệu **read-only**. Nhờ đó tool không thể sửa nguồn code/fixture qua mount bằng quyền ghi thông thường.
-4. `healthcheck` chỉ kiểm tra `input.txt` có thể đọc; nó là phép thử filesystem đơn giản, **không chứng minh một ứng dụng HTTP thật sự ready**. `tool` khai báo phụ thuộc `service_healthy` để minh họa tác động của `run` đối với dependency.
-5. Không có `ports`; ta thao tác qua Docker CLI. Hai service cùng network cho phép liên lạc bằng tên nếu ứng dụng cần, nhưng lab không cần dùng cổng mạng.
+1. `app` is a default service; `tool` belongs to profile `tools`, so normal `up -d` **does not create a `tool` container**.
+2. Both services see named volume `app_data` at `/data`. A one-off `run tool` can write there, and `exec app` can immediately read the result inside the running `app` container.
+3. `app` has a writable `./src:/workspace` bind mount per filesystem permissions; `tool` mounts the same source **read-only**. Thus `tool` cannot modify code/fixtures through the mount using normal write access.
+4. `healthcheck` only checks whether `input.txt` is readable; that is a simple filesystem probe, **not proof a real HTTP app is ready**. `tool` declares `service_healthy` to demonstrate how `run` handles dependencies.
+5. No `ports` are declared; we interact via the Docker CLI. Both services share a network allowing service-name DNS if needed, though the lab requires no network ports.
 
-### Bước 3 — Kiểm tra mô hình và khởi động `app`
+### Step 3 — Validate the Model and Start `app`
 
 ```bash
 docker context show
@@ -309,9 +309,9 @@ docker compose -p dev-actions-lab -f compose.yaml up -d
 docker compose -p dev-actions-lab -f compose.yaml ps -a
 ```
 
-Kỳ vọng `app` có container đang chạy và sau một vài chu kỳ healthcheck đạt `healthy`. `tool` chưa được tạo do profile `tools` không bật, dù service vẫn được định nghĩa trong YAML. Nếu Docker Compose báo `create_host_path` không được hỗ trợ, hãy dùng CLI tương thích hoặc kiểm tra phiên bản; không bỏ tùy chọn này rồi để Docker tạo đường dẫn nguồn sai loại trong dự án thật.
+Expect `app` running and becoming `healthy` after a few healthcheck cycles. `tool` is not created because profile `tools` is inactive, even though the service is defined in YAML. If Docker Compose reports `create_host_path` unsupported, use a compatible CLI or check your version; do not remove this option and let Docker silently create mistyped source directories in real projects.
 
-### Bước 4 — Dùng `exec` để xem môi trường và ghi file
+### Step 4 — Use `exec` to Inspect Environment and Write a File
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml exec -T app \
@@ -324,20 +324,20 @@ docker compose -p dev-actions-lab -f compose.yaml exec -T app \
   sh -c 'printf "from-app\n" > /data/from-app.txt'
 ```
 
-Kỳ vọng lần lượt thấy `development` và `revision=1`. File `/data/from-app.txt` được viết vào **named volume**, không phải lớp ghi tạm của container. `exec` tạo tiến trình tạm để ghi file, còn `APP_STARTED` của PID 1 vẫn có trong logs của `app`.
+Expect `development` and `revision=1`. `/data/from-app.txt` is written into the **named volume**, not the container's ephemeral writable layer. `exec` runs a temporary process to write the file while `APP_STARTED` from PID 1 remains in `app`'s logs.
 
-Trong môi trường có nhiều process, `exec` chạy dưới cấu hình user/working directory của container (hoặc option override) nhưng **không phải shell của PID 1**. Những biến PID 1 tự đặt trong bộ nhớ sau lúc khởi động không mặc định xuất hiện trong một tiến trình `exec` mới.
+In multi-process environments, `exec` runs under the container's configured user and working directory (or overridden flags), **not inside PID 1's shell**. In-memory variables set by PID 1 after startup do not automatically appear in a new `exec` process.
 
-### Bước 5 — Dùng `run` để chạy một công cụ có profile
+### Step 5 — Use `run` to Execute a Profiled Tool
 
-Không bật `--profile tools`, hãy gọi trực tiếp service `tool`:
+Without enabling `--profile tools`, target `tool` directly:
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml run --rm -T tool \
   sh -c 'cat /workspace/input.txt; cat /data/from-app.txt; printf "from-tool\n" > /data/from-tool.txt; echo TOOL_FINISHED'
 ```
 
-Kỳ vọng output:
+Expected output:
 
 ```text
 revision=1
@@ -345,9 +345,9 @@ from-app
 TOOL_FINISHED
 ```
 
-`run` tạo **container one-off** cho `tool`; `--rm` xóa container này sau khi command kết thúc. Tác vụ đọc source code từ bind mount read-only, đọc file `from-app.txt` trong named volume và ghi `from-tool.txt` vào cùng volume. Dù container one-off đã bị xóa, file `/data/from-tool.txt` vẫn còn vì thuộc volume.
+`run` creates a **one-off container** for `tool`; `--rm` removes that container when the command finishes. The task reads source from the read-only bind mount, reads `from-app.txt` in the named volume, and writes `from-tool.txt` into the same volume. Even though the one-off container was deleted, `/data/from-tool.txt` persists because it belongs to the volume.
 
-Kiểm tra từ `app` đang chạy:
+Verify from the running `app` container:
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml exec -T app \
@@ -356,20 +356,20 @@ docker compose -p dev-actions-lab -f compose.yaml exec -T app \
 docker compose -p dev-actions-lab -f compose.yaml ps -a
 ```
 
-Kỳ vọng nhận `from-tool`; service `app` không bị thay thế. Không nên kỳ vọng `tool` xuất hiện như một **service container lâu dài** trong `ps -a` sau `run --rm`; nó là one-off container đã được dọn.
+Expect `from-tool`; the `app` service was not replaced. Do not expect `tool` to appear as a **long-lived service container** in `ps -a` after `run --rm`; it was a one-off container and was cleaned up.
 
-Một phép thử env chỉ tác động tới container one-off:
+An environment override affecting only the one-off container:
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml run --rm -T \
   -e TASK_MODE=preview tool printenv TASK_MODE
 ```
 
-Kỳ vọng `preview`. Lệnh này không thêm `TASK_MODE` vào container `app` đang chạy và không sửa định nghĩa service `tool` trong Compose file.
+Expect `preview`. This command neither injects `TASK_MODE` into the running `app` container nor modifies `tool`'s service definition in the Compose file.
 
-### Bước 6 — Dùng `cp` đưa file vào và lấy file ra
+### Step 6 — Use `cp` to Push Files In and Pull Files Out
 
-Đưa file từ host vào **lớp ghi của container app**:
+Copy a file from host into **`app` container's writable layer**:
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml cp \
@@ -379,27 +379,27 @@ docker compose -p dev-actions-lab -f compose.yaml exec -T app \
   cat /tmp/sample.txt
 ```
 
-Kỳ vọng thấy `copied-from-host`. Đây là file được thêm vào container hiện tại, **không** phải file được thêm vào image hoặc named volume. Nếu container bị recreate, file này thường mất.
+Expect `copied-from-host`. This file was added to the current container, **not** the image or named volume. If the container is recreated, this file is normally lost.
 
-Tiếp theo, đưa artifact của tool từ volume trong container ra host:
+Next, copy `tool`'s artifact out of the volume from the container to the host:
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml cp \
   app:/data/from-tool.txt ./out/from-tool.txt
 ```
 
-Kiểm tra `out/from-tool.txt` trên máy phát triển; file này có nội dung `from-tool`. Cách lấy qua service `app` hoạt động vì `app` đang mount cùng named volume mà `tool` vừa ghi. `cp` không hề “lấy file từ container tool đã bị xóa”; nó đọc từ **container app đang tồn tại** và dữ liệu volume đã được giữ.
+Inspect `out/from-tool.txt` on the dev machine; it contains `from-tool`. Pulling through `app` works because `app` mounts the same named volume `tool` just wrote to. `cp` did not "read from the deleted `tool` container"—it read from the **existing `app` container** where the volume data persisted.
 
-Thử thêm một file qua **bind mount** mà không cần `cp`:
+Try adding a file via the **bind mount** without `cp`:
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml exec -T app \
   sh -c 'printf "written-into-bind\n" > /workspace/generated.txt'
 ```
 
-File `src/generated.txt` sẽ xuất hiện ngay trên host, vì `/workspace` là bind mount. Thao tác này cho thấy khi cần chia sẻ source code/fixture thường xuyên, bind mount tiết kiệm thao tác copy lặp lại; `cp` phù hợp hơn cho file đơn lẻ/artifact ngắn hạn.
+`src/generated.txt` appears immediately on the host because `/workspace` is bind-mounted. This shows that for frequently shared source/fixtures, bind mounts eliminate repetitive copying, while `cp` suits single ad-hoc files or short-lived artifacts.
 
-### Bước 7 — Recreate để thấy file nào còn
+### Step 7 — Recreate to See Which Files Survive
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml \
@@ -415,7 +415,7 @@ docker compose -p dev-actions-lab -f compose.yaml exec -T app \
   cat /workspace/generated.txt
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 temporary copy gone
@@ -423,86 +423,86 @@ from-tool
 written-into-bind
 ```
 
-File được `cp` vào `/tmp` **chỉ nằm ở lớp ghi của container cũ**, nên mất khi container được recreate. File trong named volume và bind mount vẫn còn vì chúng có vòng đời độc lập. Không nhầm thao tác `--force-recreate` với `--build`: tạo lại container không tự thêm file thủ công vào image.
+The file copied with `cp` into `/tmp` **lived only in the old container's writable layer**, so it disappeared on recreation. Files in the named volume and bind mount survived because they have independent lifecycles. Do not confuse `--force-recreate` with `--build`: recreating a container never automatically bakes manual files into the image.
 
-### Bước 8 — Dọn stack nhưng giữ dữ liệu nếu cần
+### Step 8 — Clean Up Stack While Keeping Data if Needed
 
 ```bash
 docker compose -p dev-actions-lab -f compose.yaml down
 docker volume inspect dev-actions-lab_app_data
 ```
 
-Sau `down` thông thường, named volume `dev-actions-lab_app_data` vẫn tồn tại và file `src/generated.txt` vẫn có trên host. `out/from-tool.txt` là file host do `cp` tạo nên cũng không bị `down` xóa. **Không chạy `down --volumes` nếu còn dữ liệu cần giữ**; xóa volume chỉ thực hiện khi xác nhận đúng project, đúng volume và cho phép mất dữ liệu.
+After a normal `down`, named volume `dev-actions-lab_app_data` remains intact and `src/generated.txt` stays on the host. `out/from-tool.txt` was created on the host by `cp` and is not touched by `down`. **Never run `down --volumes` when data must be kept**; delete volumes only after confirming the exact project, exact volume, and that data loss is acceptable.
 
-## 6. Quy trình làm việc hằng ngày: chọn công cụ nào?
+## 6. Daily Workflow: Which Tool to Choose?
 
-| Tình huống thực tế | Nên bắt đầu bằng | Vì sao |
+| Real-World Situation | Start With | Why |
 | --- | --- | --- |
-| Kiểm tra file config trong API đang chạy | `docker compose exec -T api ...` | Xem đúng filesystem/mount của container service hiện tại. |
-| Vào shell debug và chạy nhiều lệnh thủ công | `docker compose exec api sh` | Tiện tương tác; không tạo container mới. |
-| Chạy bộ test một lần với image/app dependency của dự án | `docker compose run --rm -T tester ...` | Tạo container one-off, dễ thu exit code và dọn. |
-| Chạy migration dữ liệu | `docker compose run --rm migrator ...` | Job riêng, nhưng **cần backup, quyền và kiểm soát idempotency**. |
-| Chép fixture nhỏ từ laptop vào container | `docker compose cp ./fixture.json api:/tmp/fixture.json` | Không cần sửa Dockerfile cho một phép thử nhất thời. |
-| Lấy artifact test từ container ra host | `docker compose cp tester:/results/report.xml ./out/report.xml` | Hữu ích nếu container tester còn tồn tại; lưu artifact vào đường dẫn host. |
-| Chỉnh source code liên tục và cần hot reload | Bind mount code rồi dùng `exec` khi cần | Ít copy lặp, nhưng cần quyền file và file watcher. |
-| Muốn thay environment hoặc mount của service đang chạy | Sửa Compose, chạy `up -d` để recreate khi cần | `exec`/`run`/`cp` không cập nhật cấu hình container service hiện tại. |
-| Muốn mọi container có sẵn một dependency hoặc file cố định | Dockerfile `COPY`/`RUN`, rồi build image | Thao tác thủ công bằng `cp` không tái tạo được sau recreate. |
+| Check actual config file inside running API | `docker compose exec -T api ...` | Views the running container's exact filesystem/mounts. |
+| Open a debug shell and run multiple manual commands | `docker compose exec api sh` | Convenient interactively; creates no new container. |
+| Run one-time test suite using project image/dependencies | `docker compose run --rm -T tester ...` | Creates one-off container, clean exit code capture and cleanup. |
+| Run data migration | `docker compose run --rm migrator ...` | Dedicated job, **requires backups, permissions, and idempotency checks**. |
+| Copy a small fixture from laptop into container | `docker compose cp ./fixture.json api:/tmp/fixture.json` | Avoids editing Dockerfile for a one-off experiment. |
+| Extract test artifact from container to host | `docker compose cp tester:/results/report.xml ./out/report.xml` | Works while `tester` container still exists; saves artifact on host. |
+| Edit source continuously with hot reload | Bind mount code, then `exec` when needed | Eliminates repetitive copying; needs file permissions and watcher. |
+| Change environment or mounts of running service | Edit Compose, run `up -d` to recreate as needed | `exec`/`run`/`cp` do not update running service container config. |
+| Make a dependency or file present in every container | Dockerfile `COPY`/`RUN`, then rebuild image | Manual `cp` steps are not reproducible after recreate. |
 
-Trong một team, nên ưu tiên các thao tác **có thể ghi lại thành script** cho quy trình chung: `run --rm` cho test/migration có điều kiện; `exec -T` cho kiểm tra nhẹ trên service đang chạy; và `cp` cho artifact/fixture cần truyền. Shell tương tác phù hợp để điều tra, nhưng không nên biến thao tác thủ công trong container thành “kiến thức chỉ một người biết”.
+Across a team, prefer operations that **can be scripted** for shared workflows: `run --rm` for controlled tests/migrations; `exec -T` for lightweight checks on running services; and `cp` for transferring artifacts/fixtures. Interactive shells are great for investigation, but never let manual in-container tweaks become "tribal knowledge."
 
-## 7. Sự khác nhau của filesystem, environment và network khi chạy lệnh
+## 7. Filesystem, Environment, and Network Differences Across Commands
 
-### Filesystem và user
+### Filesystem and User
 
-`exec` dùng **cùng filesystem và mounts của container hiện có**, nên đọc đúng file đang thấy ở service đó. `run` có writable layer mới, nhưng có thể dùng **cùng named volume/bind mount** với service được định nghĩa. `cp` sẽ ghi theo đường dẫn đích, vì thế tác động của nó phụ thuộc vào mount mà đường dẫn đi qua.
+`exec` shares **the existing container's exact filesystem and mounts**, seeing the same files as that service. `run` gets a fresh writable layer, yet may attach **the same named volumes/bind mounts** defined on the service. `cp` writes to the target path, so its durability depends on whichever mount covers that path.
 
-User chạy command có thể khác nhau nếu service khai báo `user:`, image có `USER` hoặc bạn truyền `-u`. Khi `cp` ghi file dưới ownership không phù hợp, app chạy non-root có thể không đọc được. Trước khi dùng `chmod` hay chạy root, cần kiểm tra `id`, `ls -l`, mount `read_only` và cơ chế permissions của host/volume.
+The running user can vary depending on service `user:`, image `USER`, or `-u`. When `cp` writes files with mismatched ownership, non-root app users may fail to read them. Before reaching for `chmod` or running as root, inspect `id`, `ls -l`, `read_only` mounts, and host/volume permission rules.
 
-### Environment và cấu hình hiệu lực
+### Environment and Effective Configuration
 
-`docker compose run -e NAME=value` đặt biến trong **container one-off**; `docker compose exec -e NAME=value` đặt biến cho **tiến trình exec**; cả hai không sửa Compose file hoặc môi trường đã lưu của service container khác. `docker compose config` cho biết mô hình Compose **mới nhất từ file/env hiện tại**, còn container đang chạy có thể đã được tạo từ cấu hình cũ.
+`docker compose run -e NAME=value` sets variables in the **one-off container**; `docker compose exec -e NAME=value` sets variables for the **exec process**; neither alters the Compose file or the stored environment of existing service containers. `docker compose config` reflects the **latest Compose model from current files/env**, whereas a running container may have been created from an older config.
 
-Với biến nhạy cảm, đừng in toàn bộ `env`, `inspect Config.Env` hay output `config` vào log CI không được bảo vệ. Cần quản lý secrets bằng secret store/Compose secrets phù hợp và cấp quyền theo service; một one-off container cũng có thể nhận secrets/volume mà service khai báo.
+For sensitive variables, avoid dumping full `env`, `inspect Config.Env`, or `config` outputs into unprotected CI logs. Manage secrets with a secret store or Compose `secrets:` scoped per service; a one-off container may also inherit secrets/volumes declared on its service.
 
-### Network và cổng
+### Network and Ports
 
-One-off container `run` thường được gắn vào các network của service, nên có thể gọi dependency bằng tên service và **container port**. Nhưng `run` mặc định không publish service ports lên host. `exec` không thay đổi network namespace của container; nó chỉ tạo một tiến trình mới trong network đã được container sử dụng.
+A `run` one-off container typically joins the service's networks, allowing it to reach dependencies by service name and **container port**. However, `run` leaves service ports unpublished on the host by default. `exec` does not alter a container's network namespace; it simply starts a new process inside the container's existing network.
 
-Không dùng `localhost` trong container để chỉ service khác; `localhost` trỏ về chính container. Khi test lỗi mạng, hãy kiểm tra đúng nguồn gọi, DNS, container port và healthcheck, đừng cố publish thêm host port không cần thiết.
+Never use `localhost` inside a container to call another service; `localhost` refers to that container itself. When debugging network errors, check source callers, DNS, container ports, and healthchecks rather than publishing extra host ports unnecessarily.
 
-## 8. Profiles, phụ thuộc và trạng thái container
+## 8. Profiles, Dependencies, and Container State
 
-Ba lệnh liên quan đến service nhưng **không chọn service giống nhau**:
+These three commands interact with services differently:
 
-- `exec` yêu cầu **service container đã chạy**. Nếu `tool` chỉ được khai báo dưới profile và chưa có container, `exec tool sh` không tự tạo nó.
-- `run` có thể **nhắm trực tiếp service có profile chưa kích hoạt**, như lab `run --rm tool`. Điều này không tự bật tất cả service cùng profile.
-- `cp` cần một container được Compose xác định từ tên service. Nếu project chỉ có định nghĩa nhưng chưa tạo container tương ứng, hoặc nếu service một lần chạy đã bị xóa bởi `run --rm`, bạn không thể mặc định `cp` vào container đó.
+- `exec` requires an **already running service container**. If `tool` is behind an inactive profile with no container, `exec tool sh` will not create it.
+- `run` can **directly target a service whose profile is not enabled**, like `run --rm tool` in the lab. This does not start all other services in that profile.
+- `cp` needs a Compose-resolved container for that service name. If the service is only defined and never created, or if a one-off container was already deleted by `--rm`, you cannot `cp` from it.
 
-`depends_on` cũng khác nhau theo thao tác: `run` có thể chuẩn bị dependencies trước khi tạo one-off; `exec` chỉ hoạt động trong container đã chạy và **không tự chuẩn bị dependency**. `--no-deps` trên `run` chỉ nên dùng khi bạn thật sự muốn tránh tạo/start dependency.
+`depends_on` also behaves differently: `run` can start dependencies before creating the one-off container; `exec` operates strictly inside a running container and **never starts dependencies**. Only pass `--no-deps` to `run` when you intentionally want to skip creating/starting dependencies.
 
-Khi một service scale thành nhiều replica, `exec`/`cp` cần nhắm đúng replica hoặc container tương ứng theo CLI được hỗ trợ; một bản sao file vào replica thứ nhất không có nghĩa các replica khác cùng thay đổi. Trong ứng dụng cần cấu hình đồng nhất, build image hoặc mount một nguồn dữ liệu quản lý tập trung thường tốt hơn việc copy tay.
+When a service scales to multiple replicas, `exec`/`cp` must target the right replica or container as supported by the CLI; copying a file into replica 1 does not update other replicas. For uniform configuration across replicas, build an image or mount centrally managed data instead of manual copying.
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra hoặc sửa |
+| Symptom | Common Cause | Check or Fix |
 | --- | --- | --- |
-| `docker compose exec api sh` báo service không chạy | Chưa `up`, container exit hoặc nhầm project/profile | `docker compose ps -a`, logs; khởi động service đúng trước khi `exec`. |
-| `exec: "bash": executable file not found` | Image tối giản chỉ có `sh` hoặc không có shell | Dùng công cụ tồn tại trong image, không mặc định có Bash/curl. |
-| CI báo lỗi “input device is not a TTY” | `exec` cấp TTY mặc định nhưng runner không có terminal | Dùng `docker compose exec -T`, kiểm soát stdin/exit code. |
-| `run --rm test` kết thúc rồi không thấy container | One-off container đã được xóa theo `--rm` | Thu output/exit code/artifact trước khi container bị xóa hoặc ghi artifact vào volume. |
-| `run` không mở cổng host như `up` | `run` không publish service ports theo mặc định | Chỉ dùng `--service-ports`/`-p` khi thực sự cần và không xung đột port. |
-| `run app command` vẫn chạy entrypoint cũ | Override command không override entrypoint | Kiểm tra Dockerfile/entrypoint; cân nhắc `--entrypoint` tường minh. |
-| `run --no-deps` không kết nối được DB | Dependency chưa được start/ready | Khởi động dependency hoặc bỏ `--no-deps`; kiểm tra healthcheck. |
-| `exec -e FOO=bar` rồi ứng dụng vẫn dùng giá trị cũ | Env chỉ áp dụng cho tiến trình exec | Sửa cấu hình runtime, dùng `up` recreate khi cần. |
-| `cp` báo không có container | Service chưa được tạo, nhầm project/replica, one-off đã `--rm` | `ps -a` và đối chiếu project, service name. |
-| `cp ./file app:/tmp/file` thành công, recreate xong mất | File ở writable layer container cũ | Dùng Dockerfile `COPY` hoặc volume/bind mount nếu cần tồn tại. |
-| `cp` vào `/workspace` báo read-only | Đích thuộc bind mount read-only | Copy vào đường dẫn được phép hoặc sửa thiết kế mount theo nhu cầu. |
-| File lấy từ container ra host khác quyền/owner | UID/GID, công cụ cp hoặc filesystem host | Xem quyền thực; dùng user/mode có kiểm soát. |
-| Hai job CI ghi đè cùng file trong volume | `run` chia sẻ named volume hoặc bind mount | Cô lập project/job, tên volume và đường dẫn; quản lý transaction/locking. |
-| `cp` từ container sai mà không nhận ra | Hai project cùng tên service trên daemon khác context | Kiểm tra `docker context show`, `-p` và `-f` trước thao tác. |
-| Dump env/file debug làm lộ token | Dùng `printenv`/`cat` trên dữ liệu nhạy cảm | Giới hạn biến/file kiểm tra, che log và thu hồi credential lộ. |
+| `docker compose exec api sh` says service is not running | Not started with `up`, container exited, or wrong project/profile | `docker compose ps -a`, logs; start service properly before `exec`. |
+| `exec: "bash": executable file not found` | Minimal image only includes `sh` or no shell | Use binaries present in the image; don't assume Bash/curl exist. |
+| CI errors with "input device is not a TTY" | `exec` allocates a TTY by default while runner has none | Pass `docker compose exec -T`, handle stdin/exit codes cleanly. |
+| `run --rm test` finishes and container is gone | One-off container was deleted by `--rm` | Capture output/exit codes/artifacts before exit or write artifacts to a volume. |
+| `run` doesn't open host ports like `up` | `run` omits service ports by default | Pass `--service-ports`/`-p` only when needed and without port conflicts. |
+| `run app command` still runs old entrypoint | Overriding command does not override entrypoint | Check Dockerfile/entrypoint; consider explicit `--entrypoint`. |
+| `run --no-deps` cannot reach DB | Dependency wasn't started/ready | Start dependency or omit `--no-deps`; inspect healthcheck. |
+| `exec -e FOO=bar` leaves app using old value | Env applies only to the `exec` process | Update runtime config and run `up` to recreate if needed. |
+| `cp` reports no container found | Service not created yet, wrong project/replica, one-off already `--rm`'d | Run `ps -a` and verify project and service name. |
+| `cp ./file app:/tmp/file` works, lost after recreate | File lived in old container's writable layer | Use Dockerfile `COPY` or volume/bind mount for persistence. |
+| `cp` into `/workspace` fails as read-only | Target belongs to a read-only bind mount | Copy to a writable path or adjust mount design intentionally. |
+| File copied from container to host has different permissions/owner | UID/GID mismatch, `cp` behavior, or host filesystem | Inspect real permissions; manage user/mode intentionally. |
+| Two CI jobs overwrite the same file in a volume | `run` shares a named volume or bind mount | Isolate projects/jobs, volume names, and paths; handle locking. |
+| `cp` pulled from the wrong container unnoticed | Two projects share service names on a different daemon/context | Check `docker context show`, `-p`, and `-f` before acting. |
+| Debug env/file dump leaks tokens | Running `printenv`/`cat` on sensitive sources | Scope variables/files inspected, redact logs, revoke leaked credentials. |
 
-Một chuỗi điều tra nhỏ:
+A short investigation sequence:
 
 ```bash
 docker context show
@@ -512,94 +512,94 @@ docker compose -p dev-actions-lab -f compose.yaml logs --tail=50 app
 docker compose -p dev-actions-lab -f compose.yaml exec -T app id
 ```
 
-Nếu lỗi thuộc app/runtime, hãy xác minh từ **đúng container đang chạy**. Nếu lỗi thuộc task one-off, tập trung vào command/entrypoint/env/dependencies của `run`. Nếu lỗi thuộc copy, kiểm tra đường dẫn host, target mount, quyền và container tồn tại.
+If the issue lies in app/runtime behavior, inspect the **actual running container**. If the issue lies in a one-off task, check `run`'s command/entrypoint/env/dependencies. If copying fails, verify host paths, target mounts, permissions, and container existence.
 
-## 10. An toàn dữ liệu, secrets và thói quen vận hành
+## 10. Data Safety, Secrets, and Operational Habits
 
-Một vài nguyên tắc giúp dùng ba lệnh mà không làm hại stack:
+A few principles let you use all three commands without harming the stack:
 
-1. **Nhận diện Docker context và project:** `docker context show`, `-p`, `-f` phải đúng trước khi `exec` lệnh ghi/xóa dữ liệu hoặc `cp` vào container.
-2. **Phân biệt read-only và write:** một lệnh `exec cat` khác xa `exec rm -rf`. Không thực hiện lệnh phá hủy trên service đang dùng dữ liệu production chỉ vì thấy tên container quen.
-3. **Không dùng `run --rm` như bảo đảm “không để lại dấu vết”**: task có thể sửa database, external service, named volume, bind mount hoặc thông điệp trong queue.
-4. **Không sử dụng `cp` làm cách phát hành phần mềm**: file chép tay vào writable layer sẽ biến mất khi recreate, khiến môi trường không tái tạo được.
-5. **Giữ secrets ngoài output debug**: biến môi trường, file mount `/run/secrets` và log có thể chứa credential. Không in nguyên nội dung những nguồn này vào ticket/CI.
-6. **Cô lập CI:** dùng project name riêng cho từng job, volume và workspace riêng, thu artifact ra host đúng thời điểm, dọn container sau khi đã lấy log cần thiết.
-7. **Dùng healthcheck đúng nghĩa:** `ps running` không chứng minh backend ready; one-off task gọi DB cần điều kiện sẵn sàng và retry thích hợp.
-8. **Dọn dẹp có phạm vi:** `docker compose down` trên đúng project; không dùng `down --volumes` hoặc prune toàn daemon khi còn dữ liệu bền vững.
+1. **Identify Docker context and project:** verify `docker context show`, `-p`, and `-f` before `exec`ing write/delete commands or `cp`ing into containers.
+2. **Distinguish read-only from writes:** `exec cat` is very different from `exec rm -rf`. Never run destructive commands on production-data services out of muscle memory.
+3. **Never treat `run --rm` as "leaves no trace":** tasks can modify databases, external services, named volumes, bind mounts, or queue messages.
+4. **Never use `cp` as software delivery:** files manually copied into writable layers vanish on recreate, breaking reproducibility.
+5. **Keep secrets out of debug output:** env vars, `/run/secrets` mounts, and logs can hold credentials. Never paste raw outputs into tickets/CI.
+6. **Isolate CI:** use a dedicated project name, volume, and workspace per job, pull artifacts out before cleanup, and clean up containers after saving needed logs.
+7. **Use healthchecks properly:** `ps running` doesn't prove backends are ready; one-off tasks calling a DB still need readiness conditions and retries.
+8. **Scope cleanup tightly:** run `docker compose down` on the right project; never run `down --volumes` or daemon-wide prune when persistent data exists.
 
-Đối với migration, nên ghi rõ schema version, backup, khả năng rollback và người được phép chạy. Đối với test tích hợp, có thể dùng `run --rm -T tester ...` để nhận exit code nhưng phải lưu artifact vào bind mount/named volume hoặc `cp` ra host **trước khi container one-off bị xóa**.
+For migrations, track schema versions, backups, rollback plans, and authorized operators. For integration tests, use `run --rm -T tester ...` to capture exit codes, while saving artifacts to a bind mount/named volume or copying them out with `cp` **before the one-off container is removed**.
 
-## 11. Mẫu tác vụ CI và kiểm tra exit code
+## 11. CI Task Pattern and Exit Code Checking
 
-Một job CI đơn giản có thể dùng thứ tự:
+A simple CI job can follow this sequence:
 
 ```bash
 docker compose -p ci-job-123 -f compose.yaml config --quiet
 docker compose -p ci-job-123 -f compose.yaml up -d app
 docker compose -p ci-job-123 -f compose.yaml ps
 
-# Chạy lệnh kiểm tra trong container hiện có
+# Run check command in existing container
 docker compose -p ci-job-123 -f compose.yaml exec -T app \
   sh -c 'test -r /workspace/input.txt'
 
-# Chạy one-off container, CI kiểm tra mã thoát của lệnh
+# Run one-off container; CI inspects command exit code
 docker compose -p ci-job-123 -f compose.yaml run --rm -T tool \
   sh -c 'test -r /workspace/input.txt; cat /workspace/input.txt'
 
-# Thu artifact từ service app nếu đã tạo file/volume tương ứng
+# Collect artifact from app service if corresponding file/volume was created
 docker compose -p ci-job-123 -f compose.yaml cp \
   app:/data/from-app.txt ./out/from-app.txt
 
 docker compose -p ci-job-123 -f compose.yaml down
 ```
 
-Ví dụ trên giả định **đã có** tệp `./src/input.txt`, thư mục `./out` và `/data/from-app.txt` được tạo như trong lab. Nếu không có artifact, bước `cp` sẽ lỗi; trong pipeline thật hãy thu artifact ở bước đúng thời điểm. Các CI runner có cơ chế timeout và cleanup riêng; nên bảo đảm lệnh thất bại làm job thất bại (ví dụ cấu hình shell `set -e` khi phù hợp) thay vì tiếp tục và báo xanh giả.
+This example assumes `./src/input.txt`, `./out`, and `/data/from-app.txt` **already exist** as created in the lab. If the artifact is missing, `cp` fails; in real pipelines collect artifacts at the exact right step. CI runners have their own timeout and cleanup hooks; ensure failing commands fail the job (e.g., shell `set -e` where appropriate) instead of continuing to a false green pass.
 
-Không dùng project name cố định `ci-job-123` cho mọi job chạy song song trên cùng daemon: chúng có thể chia sẻ container/volume/network ngoài ý muốn. Tên chỉ mang tính minh họa; pipeline nên tạo ID duy nhất theo job và bảo vệ thông tin bí mật trong biến môi trường.
+Never hardcode a static project name like `ci-job-123` for parallel jobs on the same daemon: they will collide on containers/volumes/networks unintentionally. The name is illustrative; pipelines should generate unique IDs per job and protect secrets in environment variables.
 
-### Một lưu ý về redirect và shell của host
+### A Note on Host Shell Redirection
 
-Lệnh:
+This command:
 
 ```bash
 docker compose exec -T app sh -c 'echo data > /tmp/file'
 ```
 
-thực hiện redirect **bên trong container** vì toàn bộ biểu thức nằm trong `sh -c`. Ngược lại:
+redirects **inside the container** because the whole expression sits inside `sh -c`. By contrast:
 
 ```bash
 docker compose exec -T app cat /tmp/file > ./out/file
 ```
 
-dấu `>` do **shell của host** thực hiện; dữ liệu stdout đi từ container về rồi được ghi vào file trên host. Cả hai cách có ích, nhưng cần phân biệt quyền, encoding, newline và đường dẫn. Với file nhị phân hoặc cấu trúc thư mục, `docker compose cp` thường an toàn/dễ hiểu hơn redirect dòng văn bản.
+the `>` is handled by the **host shell**; stdout streams from the container and is written into a host file. Both forms are useful, though you must mind permissions, encoding, newlines, and paths. For binary files or directory trees, `docker compose cp` is usually safer and clearer than text stream redirection.
 
-## 12. Checklist và câu hỏi tự kiểm tra
+## 12. Checklist and Self-Check Questions
 
-- [ ] Phân biệt `exec` tạo tiến trình mới trong container đang chạy, `run` tạo container one-off và `cp` chuyển file.
-- [ ] Biết `exec` không chạy lại entrypoint, không thay environment của PID 1 hoặc cập nhật Compose config.
-- [ ] Dùng `exec -T` và `run -T` khi công việc noninteractive/CI không có TTY.
-- [ ] Biết `run --rm` xóa container one-off nhưng không xóa dữ liệu mà task ghi vào volume, bind mount hoặc database.
-- [ ] Hiểu `run` có thể khởi động dependency, và `--no-deps` chỉ nên dùng khi có chủ đích.
-- [ ] Biết `run` không publish service ports mặc định; `--service-ports` cần cân nhắc xung đột/bảo mật.
-- [ ] Không nhầm ghi đè `COMMAND` trong `run` với ghi đè `ENTRYPOINT`.
-- [ ] Dùng `docker compose cp ./file app:/path` và `docker compose cp app:/path ./file` đúng chiều.
-- [ ] Phân biệt writable layer, bind mount và named volume khi dự đoán file có còn sau recreate/down.
-- [ ] Biết `exec`/`cp` cần đúng container/service/project và có thể khác nhau giữa các replica.
-- [ ] Kiểm tra user/permission, profile, network, healthcheck và secrets trước khi chạy lệnh thao tác dữ liệu.
-- [ ] Lưu artifact CI trước cleanup, dọn đúng project và tránh xóa named volume cần giữ.
+- [ ] Distinguish `exec` (new process in running container), `run` (new one-off container), and `cp` (transfer files).
+- [ ] Know `exec` does not re-run the entrypoint, alter PID 1's environment, or update Compose config.
+- [ ] Pass `exec -T` and `run -T` for non-interactive/CI runs without a TTY.
+- [ ] Know `run --rm` deletes the one-off container, not data written to volumes, bind mounts, or databases.
+- [ ] Understand `run` can start dependencies, and `--no-deps` should only be passed intentionally.
+- [ ] Know `run` does not publish service ports by default; `--service-ports` requires checking port conflicts and security.
+- [ ] Never confuse overriding `COMMAND` in `run` with overriding `ENTRYPOINT`.
+- [ ] Use `docker compose cp ./file app:/path` and `docker compose cp app:/path ./file` in the proper direction.
+- [ ] Distinguish writable layers, bind mounts, and named volumes when predicting whether files survive `recreate`/`down`.
+- [ ] Know `exec`/`cp` target the exact container/service/project and can differ across replicas.
+- [ ] Verify users/permissions, profiles, networks, healthchecks, and secrets before running data-modifying commands.
+- [ ] Save CI artifacts before cleanup, tear down the exact project, and avoid deleting named volumes that must persist.
 
-**Câu hỏi 1:** Service `api` đang chạy. Muốn xem file cấu hình thực tế mà API container đang thấy nhưng không tạo container mới, nên dùng gì? **`docker compose exec -T api cat /path/to/config`**, với đường dẫn và quyền hợp lệ.
+**Question 1:** Service `api` is running. You want to inspect the actual config file inside the API container without creating a new container. What should you run? **`docker compose exec -T api cat /path/to/config`**, given a valid path and permissions.
 
-**Câu hỏi 2:** Muốn chạy bộ test một lần theo image/volume/network của service `tester` rồi tự dọn container, dùng gì? **`docker compose run --rm -T tester <test-command>`**. Hãy nhớ task có thể để lại dữ liệu trên shared volume.
+**Question 2:** You want to run a one-time test suite using service `tester`'s image/volumes/network and auto-clean the container afterward. What should you run? **`docker compose run --rm -T tester <test-command>`**. Remember the task can still leave data on shared volumes.
 
-**Câu hỏi 3:** Bạn dùng `docker compose cp ./settings.json api:/tmp/settings.json` rồi recreate API. File có còn không? **Thông thường không**, nếu `/tmp` không phải mount bền vững; file đã chép nằm trong writable layer container cũ.
+**Question 3:** You run `docker compose cp ./settings.json api:/tmp/settings.json` and then recreate API. Does the file remain? **Usually no**, if `/tmp` is not a persistent mount; the copied file resided in the old container's writable layer.
 
-**Câu hỏi 4:** `docker compose run --rm -e DEBUG=1 tester ...` có sửa biến môi trường của container `api` đang chạy không? **Không.** Nó chỉ đặt biến trong one-off container tương ứng.
+**Question 4:** Does `docker compose run --rm -e DEBUG=1 tester ...` change environment variables inside the already running `api` container? **No.** It sets the variable only inside that one-off container.
 
-**Câu hỏi 5:** `tester` và `api` mount cùng named volume `shared_data`; tester one-off ghi file rồi bị `--rm`. API còn thấy file không? **Có thể có**, nếu cả hai mount cùng volume và quyền đọc/ghi phù hợp. `--rm` không xóa dữ liệu volume.
+**Question 5:** `tester` and `api` mount the same named volume `shared_data`; the one-off `tester` writes a file and exits with `--rm`. Can `api` still see the file? **Yes, typically**, if both mount the same volume with compatible read/write permissions. `--rm` does not delete volume data.
 
-**Câu hỏi 6:** Vì sao `docker compose run api ...` không cho client host truy cập cổng đã khai báo trong `services.api.ports`? **Vì `run` không publish service ports mặc định.** Chỉ mở cổng khi có nhu cầu rõ ràng và không xung đột host port.
+**Question 6:** Why doesn't `docker compose run api ...` let host clients reach ports declared in `services.api.ports`? **Because `run` does not publish service ports by default.** Only open ports when clearly needed and without host port conflicts.
 
-**Câu hỏi 7:** Một job CI cần lấy `/results/report.xml` từ one-off container nhưng chạy `run --rm` rồi mới `cp`. Điều gì có thể xảy ra? **Container đã bị xóa**, nên không còn đích để `cp` từ nó. Hãy ghi artifact vào shared volume/bind mount hoặc giữ container đến khi copy xong.
+**Question 7:** A CI job needs `/results/report.xml` from a one-off container, yet runs `run --rm` before running `cp`. What happens? **The container is already gone**, leaving no target to `cp` from. Write the artifact to a shared volume/bind mount or keep the container until after copying.
 
-**Kết luận:** Chọn `exec` khi cần thao tác trên **container đang hoạt động**, `run` khi cần một **container một lần chạy** dùng cấu hình service, và `cp` khi cần **chuyển file** giữa host và container. Muốn quy trình phát triển tái tạo được, hãy hiểu rõ biến môi trường, network, mount và vòng đời container; không coi tác vụ một lần là vô hại với dữ liệu bền vững; đồng thời chuyển các thao tác thủ công lặp lại thành cấu hình hoặc script được kiểm chứng trong CI.
+**Conclusion:** Choose `exec` to act inside an **active container**, `run` to launch a **one-off container** from a service definition, and `cp` to **transfer files** between host and container. For reproducible development workflows, understand environment variables, networking, mounts, and container lifecycles; never assume one-off tasks leave persistent data untouched; and turn repeated manual steps into configuration or CI-tested scripts.

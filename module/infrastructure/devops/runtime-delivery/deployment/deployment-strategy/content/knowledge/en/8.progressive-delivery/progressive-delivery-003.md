@@ -1,349 +1,349 @@
-# Phân biệt tăng theo thời gian, tỷ lệ lưu lượng và nhóm đối tượng
+# Distinguishing Progression by Time, Traffic Percentage, and Audience Cohort
 
-> **Chương:** Phát hành tăng dần  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Progressive Delivery  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — compare Recreate, Rolling Update, Blue-Green, and Canary strategies by downtime requirements, resources, and risk level. Learners practice traffic shifting, health checks, release observation, data compatibility, and rollback on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt ba chiều điều khiển của progressive delivery: **tăng theo thời gian**, **tăng tỷ lệ lưu lượng** và **mở rộng theo nhóm đối tượng**.
-2. Nhận biết mỗi chiều trả lời một câu hỏi khác nhau: khi nào chuyển bước, bao nhiêu traffic đi vào bản mới, và ai được dùng bản mới.
-3. Thiết kế lịch phát hành có checkpoint, điều kiện tiếp tục, thời gian giữ và quyền pause.
-4. Phân biệt traffic weight ở gateway với tỷ lệ Pod hoặc replica trong Kubernetes.
-5. Chọn cohort theo user, tenant, region, client hoặc workload khi cần giới hạn phạm vi ảnh hưởng.
-6. Kết hợp ba chiều thành một policy phát hành tăng dần có thể quan sát, kiểm soát và rollback.
-7. Đọc ví dụ progressive rollout trên Kubernetes/Argo Rollouts và xác định các giới hạn của từng cách cấu hình.
+1. Distinguish the three control dimensions of progressive delivery: **time-based progression**, **traffic-percentage progression**, and **audience-cohort expansion**.
+2. Recognize that each dimension answers a different question: when to advance, how much traffic hits the new version, and who uses the new version.
+3. Design a release schedule with checkpoints, advancement criteria, hold durations, and pause authority.
+4. Distinguish gateway traffic weights from Pod or replica ratios in Kubernetes.
+5. Select cohorts by user, tenant, region, client, or workload when blast radius needs to be bounded.
+6. Combine all three dimensions into an observable, controllable, and rollback-ready progressive delivery policy.
+7. Read Kubernetes/Argo Rollouts progressive rollout examples and identify the limitations of each configuration approach.
 
-## 1. Progressive delivery là gì?
+## 1. What is progressive delivery?
 
-**Progressive delivery** là cách phát hành một thay đổi theo các bước có kiểm soát, tăng dần mức tiếp xúc của phiên bản mới với người dùng hoặc workload. Ở mỗi bước, nhóm vận hành quan sát sức khỏe và kết quả nghiệp vụ, rồi quyết định tiếp tục, giữ nguyên, giảm mức tiếp xúc hoặc rollback.
+**Progressive delivery** is the practice of releasing a change in controlled steps, gradually increasing the new version's exposure to users or workloads. At each step, operations teams observe health and business outcomes, then decide whether to continue, hold steady, reduce exposure, or roll back.
 
-Thay vì chuyển toàn bộ traffic sang phiên bản mới tại một thời điểm, nhóm có thể:
+Rather than shifting all traffic to the new version at once, teams can:
 
-- Bắt đầu với một nhóm nội bộ hoặc một số tenant được chọn.
-- Cho một tỷ lệ nhỏ traffic production đi vào candidate.
-- Giữ tỷ lệ đó trong một khoảng thời gian hoặc cho đến khi đủ mẫu.
-- Mở rộng dần tỷ lệ hoặc phạm vi người dùng khi guardrail đạt.
-- Dừng và đưa traffic về stable khi phát hiện lỗi.
+- Start with an internal group or selected tenants.
+- Route a small percentage of production traffic to the candidate.
+- Hold that percentage for a period of time or until enough samples accumulate.
+- Gradually expand the percentage or user scope as guardrails pass.
+- Halt and return traffic to stable if faults are detected.
 
-Progressive delivery không phải một chiến lược đơn lẻ thay thế tất cả các cách triển khai. Nó là **cách điều phối quá trình phát hành** và có thể sử dụng Canary, Blue-Green, traffic splitting, feature flag, rollout controller hoặc pipeline approval gate.
+Progressive delivery is not a single strategy that replaces all deployment methods. It is **an orchestration approach for releases** and can leverage Canary, Blue-Green, traffic splitting, feature flags, rollout controllers, or pipeline approval gates.
 
-Ba chiều cần phân biệt:
+Three dimensions to distinguish:
 
-1. **Thời gian (time):** khi nào bước tiếp theo được phép xảy ra?
-2. **Tỷ lệ lưu lượng (traffic percentage/weight):** bao nhiêu request hoặc workload được đưa đến phiên bản mới?
-3. **Nhóm đối tượng (audience/cohort):** user, tenant, region hoặc loại workload nào được phép dùng phiên bản mới?
+1. **Time:** when is the next step allowed to occur?
+2. **Traffic percentage/weight:** how many requests or workloads are routed to the new version?
+3. **Audience/cohort:** which users, tenants, regions, or workload types are allowed to use the new version?
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
-    A[Release candidate] --> B[Chọn nhóm đối tượng]
-    B --> C[Đặt tỷ lệ traffic ban đầu]
-    C --> D[Giữ trong cửa sổ quan sát]
-    D --> E[Đánh giá health và business metrics]
-    E --> F{Đạt guardrail?}
-    F -->|Có| G[Mở rộng tỷ lệ hoặc cohort]
+    A[Release candidate] --> B[Select audience cohort]
+    B --> C[Set initial traffic percentage]
+    C --> D[Hold during observation window]
+    D --> E[Evaluate health and business metrics]
+    E --> F{Guardrails passed?}
+    F -->|Yes| G[Expand traffic weight or cohort]
     G --> D
-    F -->|Chưa rõ| H[Giữ nguyên / thu thập thêm dữ liệu]
+    F -->|Unclear| H[Hold / collect more data]
     H --> E
-    F -->|Không| I[Pause / đưa traffic về stable]
-    I --> J[Điều tra và rollback hoặc forward fix]
+    F -->|No| I[Pause / return traffic to stable]
+    I --> J[Investigate and roll back or forward fix]
 ```
 
-Ba chiều này có thể phối hợp, nhưng không thể thay thế lẫn nhau. Chờ 15 phút không tự bảo đảm traffic đã được phân phối đúng; đặt traffic weight 10% không bảo đảm cohort có tính đại diện; chọn một nhóm tenant không xác định khi nào được mở rộng.
+These three dimensions can work together, but they cannot substitute for one another. Waiting 15 minutes does not guarantee traffic was routed properly; setting a 10% traffic weight does not guarantee a representative cohort; selecting a group of tenants does not specify when expansion is allowed.
 
-## 2. Chiều thứ nhất: tăng theo thời gian
+## 2. Dimension one: time-based progression
 
-### 2.1. Khái niệm
+### 2.1. Concept
 
-Tăng theo thời gian (time-based progression) xác định **thời điểm hoặc khoảng chờ** giữa các bước phát hành. Ví dụ:
+Time-based progression defines **the timing or wait intervals** between release steps. For example:
 
-- Bắt đầu với candidate ở mức nội bộ.
-- Sau 10 phút, chuyển sang bước quan sát tiếp theo.
-- Giữ thêm 20 phút để thu thập metrics.
-- Sau 30 phút ổn định, cho phép mở rộng.
+- Start with the candidate exposed internally.
+- After 10 minutes, move to the next observation step.
+- Hold for another 20 minutes to collect metrics.
+- After 30 minutes of stability, allow expansion.
 
-Một lịch thời gian có thể là lịch cố định, hoặc chỉ là thời gian chờ tối thiểu trước khi đánh giá điều kiện. Cần phân biệt:
+A schedule can be fixed, or merely act as a minimum wait period before evaluating criteria. Distinguish between:
 
-- **Time-driven:** hết thời gian là tự động chuyển bước.
-- **Time-gated:** hết thời gian chỉ làm cho bước kế tiếp đủ điều kiện được xem xét; vẫn cần guardrail hoặc phê duyệt.
-- **Metric-gated:** thời gian chỉ là cửa sổ quan sát; việc chuyển bước phụ thuộc kết quả metrics.
-- **Manual approval:** chỉ chuyển khi người có trách nhiệm phê duyệt.
+- **Time-driven:** advancing automatically once the timer expires.
+- **Time-gated:** timer expiration merely makes the next step eligible for evaluation; guardrails or approvals are still required.
+- **Metric-gated:** time serves only as an observation window; progression depends on metric results.
+- **Manual approval:** advancing only when an accountable person approves.
 
-Đối với dịch vụ quan trọng, nên dùng thời gian như **cửa sổ quan sát tối thiểu**, sau đó kết hợp guardrail và quyết định promotion. Một timer hết hạn không chứng minh phiên bản mới tốt.
+For critical services, use time as a **minimum observation window**, paired with guardrails and promotion decisions. An expired timer alone does not prove a new version is healthy.
 
-### 2.2. Khi nào tăng theo thời gian hữu ích?
+### 2.2. When is time-based progression useful?
 
-- Cần chờ startup, cache warm-up hoặc autoscaling ổn định.
-- Lỗi chỉ xuất hiện sau khi đủ tải hoặc sau một chu kỳ nghiệp vụ.
-- Job nền cần thời gian xử lý một lượng thông điệp đủ lớn.
-- Cần quan sát traffic giờ cao điểm hoặc chu kỳ batch.
-- Nhóm vận hành cần khoảng thời gian để đánh giá dashboard và phối hợp.
-- Có change window hoặc giới hạn thời gian triển khai đã được lên lịch.
+- Waiting for startup, cache warm-up, or autoscaling stabilization.
+- Faults that emerge only after sustained load or a business cycle.
+- Background jobs needing time to process a sufficient message volume.
+- Observing peak-hour traffic or batch cycles.
+- Giving operations teams time to review dashboards and coordinate.
+- Operating within scheduled change windows or deployment time limits.
 
-Thời gian quan sát nên dựa trên **chu kỳ phát hiện lỗi**, không chỉ dựa vào cảm giác. Ví dụ, một API có hàng nghìn request mỗi phút có thể thu đủ mẫu trong vài phút; một tác vụ đối soát chạy mỗi đêm có thể cần một chu kỳ batch hoàn chỉnh.
+Observation windows should align with **fault detection cycles**, not guesswork. For example, an API handling thousands of requests per minute can gather enough samples in minutes; a nightly reconciliation job may need an entire batch cycle.
 
-### 2.3. Ưu điểm và giới hạn
+### 2.3. Advantages and limitations
 
-| Ưu điểm | Giới hạn |
+| Advantages | Limitations |
 |---|---|
-| Dễ lập lịch và phối hợp người trực | Timer có thể hết trong khi metrics chưa đủ |
-| Tạo khoảng chờ cho startup, warm-up và quan sát | Không bảo đảm candidate đang nhận traffic đại diện |
-| Dễ dự báo tổng thời gian rollout | Lỗi hiếm hoặc theo giờ cao điểm có thể chưa xuất hiện |
-| Có thể áp dụng cho API, worker và batch | Lịch cứng có thể tiếp tục dù guardrail đã xấu |
-| Hữu ích với approval gate | Chờ lâu không thay thế kiểm tra dữ liệu và nghiệp vụ |
+| Easy to schedule and coordinate on-call staff | Timers can expire before metrics have enough samples |
+| Provides wait time for startup, warm-up, and observation | Does not guarantee the candidate receives representative traffic |
+| Easy to forecast total rollout duration | Rare or peak-hour bugs may not have surfaced yet |
+| Applicable to APIs, workers, and batches | Rigid schedules may advance even when guardrails degrade |
+| Useful alongside approval gates | Waiting longer does not replace data and business validation |
 
-### 2.4. Ví dụ lịch thời gian
+### 2.4. Example time schedule
 
-| Giai đoạn | Cửa sổ tối thiểu | Điều kiện đánh giá |
+| Stage | Minimum window | Evaluation criteria |
 |---|---:|---|
-| Smoke nội bộ | 5 phút | Startup, readiness, kết nối dependency |
-| Canary ban đầu | 15 phút | Error rate, latency, saturation và business metrics |
-| Mở rộng | 30 phút | Đủ mẫu, không có regression theo endpoint/tenant |
-| Gần toàn tải | 30–60 phút hoặc theo chu kỳ nghiệp vụ | Capacity, dependency, dữ liệu và kết quả nghiệp vụ |
-| Sau promotion | Theo SLO/runbook | Theo dõi hậu phát hành và tác dụng phụ trễ |
+| Internal smoke | 5 minutes | Startup, readiness, dependency connectivity |
+| Initial canary | 15 minutes | Error rate, latency, saturation, and business metrics |
+| Expansion | 30 minutes | Sufficient samples, no per-endpoint/tenant regressions |
+| Near full load | 30–60 minutes or per business cycle | Capacity, dependencies, data, and business outcomes |
+| Post-promotion | Per SLO/runbook | Post-release monitoring and delayed side effects |
 
-Đây là lịch minh họa. Không áp dụng các thời lượng cố định cho mọi dịch vụ. Nếu traffic ít hoặc lỗi cần một chu kỳ dài mới xuất hiện, thời gian phải được điều chỉnh.
+This schedule is illustrative. Do not apply fixed durations uniformly across all services. When traffic is low or bugs take a long cycle to surface, durations must be adjusted.
 
-## 3. Chiều thứ hai: tăng tỷ lệ lưu lượng
+## 3. Dimension two: traffic-percentage progression
 
-### 3.1. Khái niệm
+### 3.1. Concept
 
-Tăng tỷ lệ lưu lượng (traffic-based progression) xác định **bao nhiêu traffic thực tế được định tuyến đến phiên bản mới** ở mỗi bước.
+Traffic-based progression defines **how much actual traffic is routed to the new version** at each step.
 
-Ví dụ một kế hoạch:
+Example plan:
 
-- 1% traffic đến candidate.
-- 5% traffic đến candidate.
-- 10% traffic đến candidate.
-- 25%, 50%, rồi 100% khi các guardrail đạt.
+- 1% of traffic to candidate.
+- 5% of traffic to candidate.
+- 10% of traffic to candidate.
+- 25%, 50%, then 100% as guardrails pass.
 
-Stable tiếp tục nhận phần traffic còn lại trong giai đoạn chuyển tiếp. Tỷ lệ này thường được thực hiện tại ingress, gateway, load balancer, service mesh hoặc progressive delivery controller.
+Stable continues serving the remaining traffic during the transition. Percentages are typically enforced at the ingress, gateway, load balancer, service mesh, or progressive delivery controller.
 
-### 3.2. Traffic weight khác số lượng Pod
+### 3.2. Traffic weight is different from Pod count
 
-Giả sử Deployment có 10 Pod stable và 2 Pod canary. Không thể kết luận candidate nhận đúng 2/12 = 16,7% request trong mọi trường hợp.
+Suppose a Deployment has 10 stable Pods and 2 canary Pods. You cannot assume the candidate receives exactly 2/12 = 16.7% of requests in all scenarios.
 
-Tỷ lệ traffic thực tế còn phụ thuộc:
+Actual traffic share also depends on:
 
-- Router có hỗ trợ weighted routing hay không.
-- Cách cân bằng kết nối và request.
-- Keep-alive, HTTP/2, WebSocket hoặc gRPC connection dài.
-- Tải và năng lực xử lý của từng Pod.
-- Sticky session, tenant skew và phân bố request.
-- Retry, timeout và cách client gửi lại request.
+- Whether the router supports weighted routing.
+- How connections and requests are load-balanced.
+- Long-lived connections via keep-alive, HTTP/2, WebSocket, or gRPC.
+- Load and processing capacity of individual Pods.
+- Sticky sessions, tenant skew, and request distribution.
+- Retries, timeouts, and client retry behavior.
 
-**Replica ratio là số lượng instance; traffic weight là tỷ lệ request/workload được điều hướng.** Chỉ khi cơ chế routing cụ thể đảm bảo phân phối theo cách tương ứng mới có thể dùng số Pod để xấp xỉ tỷ lệ.
+**Replica ratio is instance count; traffic weight is the proportion of routed requests/workloads.** Only when a specific routing mechanism guarantees proportional distribution can Pod counts approximate traffic share.
 
-### 3.3. Tăng traffic theo bước
+### 3.3. Stepping up traffic
 
-| Bước | Traffic candidate | Traffic stable | Mục tiêu |
+| Step | Candidate traffic | Stable traffic | Objective |
 |---|---:|---:|---|
-| 1 | 1% | 99% | Phát hiện lỗi nghiêm trọng với blast radius nhỏ |
-| 2 | 5% | 95% | Thu thập thêm request và loại hành vi |
-| 3 | 10% | 90% | Kiểm tra thêm tải và dependency |
-| 4 | 25% | 75% | Quan sát candidate dưới tải đáng kể |
-| 5 | 50% | 50% | Kiểm tra cân bằng tải và coexistence |
-| 6 | 100% | 0% | Promotion hoàn tất, tiếp tục theo dõi |
+| 1 | 1% | 99% | Detect severe faults with a small blast radius |
+| 2 | 5% | 95% | Gather more requests and behavioral variety |
+| 3 | 10% | 90% | Test higher load and dependencies |
+| 4 | 25% | 75% | Observe candidate under significant load |
+| 5 | 50% | 50% | Validate load balancing and coexistence |
+| 6 | 100% | 0% | Promotion complete, continue monitoring |
 
-Tỷ lệ cần gắn với **lượng traffic thực tế**. Với một hệ thống có 100.000 request/giây, 1% tương đương 1.000 request/giây; mức này có thể không còn nhỏ đối với database hoặc downstream service. Với một hệ thống chỉ có 10 request/giờ, 1% có thể không đủ mẫu để quan sát.
+Percentages must be evaluated against **actual traffic volume**. For a system handling 100,000 requests/second, 1% equals 1,000 requests/second—which may no longer be small for databases or downstream services. For a system with only 10 requests/hour, 1% may not produce enough samples to observe.
 
-### 3.4. Ưu điểm và giới hạn
+### 3.4. Advantages and limitations
 
-| Ưu điểm | Giới hạn |
+| Advantages | Limitations |
 |---|---|
-| Điều chỉnh được mức phơi nhiễm của candidate | Cần router hoặc traffic manager hỗ trợ |
-| Có thể tăng dần tải lên phiên bản mới | Weight cấu hình có thể khác tỷ lệ thực tế |
-| Dễ giới hạn blast radius | Không tự đảm bảo cohort đại diện |
-| Có thể đo stable và canary song song | Shared dependency vẫn có thể bị candidate gây quá tải |
-| Phù hợp với Canary và progressive rollout | Kết nối dài và sticky session làm tỷ lệ lệch |
+| Fine-grained control over candidate exposure | Requires router or traffic manager support |
+| Gradually increases load on the new version | Configured weight may differ from actual observed ratio |
+| Easy to bound blast radius | Does not automatically guarantee a representative cohort |
+| Enables side-by-side measurement of stable and canary | Shared dependencies can still be overloaded by the candidate |
+| Fits Canary and progressive rollouts | Long-lived connections and sticky sessions skew ratios |
 
-### 3.5. Cần xác nhận mẫu số
+### 3.5. Confirm the denominator
 
-Khi báo cáo “candidate nhận 5%”, phải nói rõ 5% của đại lượng nào:
+When reporting "candidate receives 5%", specify 5% of what:
 
-- Số request HTTP.
-- Số session hoặc user.
-- Số tenant.
-- Số message.
-- Số job.
-- Số byte hoặc thời gian CPU.
-- Số giao dịch nghiệp vụ.
+- HTTP requests.
+- Sessions or users.
+- Tenants.
+- Messages.
+- Jobs.
+- Bytes or CPU time.
+- Business transactions.
 
-5% user không có nghĩa là 5% request; 5% Pod không có nghĩa là 5% message. Một tenant lớn có thể tạo phần lớn traffic dù chỉ chiếm một phần rất nhỏ số tenant.
+5% of users does not mean 5% of requests; 5% of Pods does not mean 5% of messages. One large tenant can generate the majority of traffic despite representing a tiny fraction of total tenants.
 
-## 4. Chiều thứ ba: mở rộng theo nhóm đối tượng
+## 4. Dimension three: audience-cohort expansion
 
-### 4.1. Khái niệm
+### 4.1. Concept
 
-Tăng theo nhóm đối tượng (audience-based progression) xác định **ai hoặc workload nào được dùng candidate**. Phạm vi có thể mở rộng từ một nhóm nhỏ đã chọn đến các cohort rộng hơn.
+Audience-based progression determines **who or which workloads use the candidate**. Scope can expand from a small selected group to broader cohorts.
 
-Ví dụ:
+For example:
 
-1. Nhóm nhân viên nội bộ hoặc synthetic test.
-2. Một nhóm tenant pilot đã đồng ý thử nghiệm.
-3. Một cohort user được chọn từ nhiều region/client.
-4. Các tenant thuộc phân khúc nhỏ và vừa.
-5. Toàn bộ khách hàng.
+1. Internal staff or synthetic tests.
+2. Opted-in pilot tenants.
+3. A user cohort sampled across regions/clients.
+4. Small and mid-sized tier tenants.
+5. All customers.
 
-Nhóm đối tượng có thể được xác định bằng user ID, tenant ID, account tier, region, client type, partition hoặc loại workload. Quy tắc phải ổn định và có thể quan sát.
+Cohorts can be defined by user ID, tenant ID, account tier, region, client type, partition, or workload type. Assignment rules must be stable and observable.
 
-### 4.2. Mở rộng audience khác tăng traffic weight
+### 4.2. Audience expansion differs from traffic ramp
 
-Hai khái niệm thường bị nhầm:
+These two concepts are often confused:
 
-- **Audience expansion:** số lượng hoặc loại đối tượng đủ điều kiện được dùng candidate tăng lên.
-- **Traffic ramp:** tỷ lệ request trong tập đối tượng đủ điều kiện được chuyển đến candidate tăng lên.
+- **Audience expansion:** increasing the number or types of entities eligible to use the candidate.
+- **Traffic ramp:** increasing the percentage of requests within the eligible audience routed to the candidate.
 
-Ví dụ, candidate chỉ được bật cho 100 tenant pilot. Router có thể đưa 100% traffic của 100 tenant đó vào candidate, trong khi 0% tenant khác sử dụng phiên bản mới. Khi mở rộng lên 1.000 tenant, audience đã tăng dù tỷ lệ traffic trong từng tenant không thay đổi.
+For example, the candidate is enabled only for 100 pilot tenants. The router may send 100% of those 100 tenants' traffic to the candidate, while 0% of other tenants hit the new version. Expanding to 1,000 tenants increases the audience even if the per-tenant traffic percentage stays unchanged.
 
-Ngược lại, có thể giữ nguyên cohort 100 tenant nhưng tăng tỷ lệ request của họ từ 10% lên 50%. Khi đó traffic ramp tăng, audience không đổi.
+Conversely, you can keep the same 100-tenant cohort while ramping their request share from 10% to 50%. Here, traffic ramps up while the audience stays constant.
 
-### 4.3. Các kiểu audience phổ biến
+### 4.3. Common audience types
 
-| Đối tượng | Ví dụ | Điều cần lưu ý |
+| Audience | Example | Considerations |
 |---|---|---|
-| Nhân viên nội bộ | Staff account, dogfood group | Phù hợp smoke test; hành vi không đại diện toàn bộ khách hàng |
-| User cohort | 1% user được hash ổn định | Giữ trải nghiệm nhất quán qua session |
-| Tenant cohort | Tenant pilot hoặc tenant theo tier | Chú ý tenant lớn và phân bố tải lệch |
-| Region | Một vùng cloud/địa lý | Vùng có thể khác về tải, network và dữ liệu |
-| Client type | Web, mobile, partner API | Kiểm tra version client và contract |
-| Workload cohort | Một queue, partition hoặc nhóm worker | Giữ ordering, ownership và khả năng replay |
-| Internal/synthetic traffic | Test account, synthetic transaction | Cần cô lập tác dụng phụ và không tính nhầm vào mẫu production |
+| Internal staff | Staff accounts, dogfood groups | Good for smoke tests; behavior does not represent all customers |
+| User cohort | 1% of users via stable hashing | Maintain consistent experience across sessions |
+| Tenant cohort | Pilot tenants or tier-based tenants | Watch out for large tenants and skewed load distribution |
+| Region | A cloud or geographic region | Regions may differ in load, network, and data |
+| Client type | Web, mobile, partner API | Verify client versions and contracts |
+| Workload cohort | A queue, partition, or worker group | Preserve ordering, ownership, and replay capability |
+| Internal/synthetic traffic | Test accounts, synthetic transactions | Isolate side effects and avoid polluting production samples |
 
-### 4.4. Ưu điểm và giới hạn
+### 4.4. Advantages and limitations
 
-| Ưu điểm | Giới hạn |
+| Advantages | Limitations |
 |---|---|
-| Giới hạn tác động theo đối tượng cụ thể | Cần identity và quy tắc cohort đáng tin cậy |
-| Hữu ích cho tenant pilot hoặc region rollout | Nhóm chọn có thể bị selection bias |
-| Có thể giữ trải nghiệm nhất quán | Cần xử lý user/tenant chuyển nhóm và session đang tồn tại |
-| Có thể kiểm thử client hoặc workload đặc thù | Không tự điều khiển tải candidate |
-| Phù hợp với feature flag | Cần quản trị flag, allowlist và quyền thay đổi |
+| Bounds impact to specific targets | Requires reliable identity and cohort rules |
+| Useful for tenant pilots or regional rollouts | Selected groups may suffer from selection bias |
+| Preserves consistent user experience | Must handle users/tenants switching groups and active sessions |
+| Tests specific clients or workloads | Does not automatically control candidate load |
+| Pairs well with feature flags | Requires flag governance, allowlists, and change permissions |
 
-### 4.5. Quy tắc chọn nhóm có ý nghĩa
+### 4.5. Rules for selecting a meaningful cohort
 
-Một cohort nên được đánh giá theo:
+Evaluate a cohort on:
 
-- Tính đại diện về endpoint, client, region, tải và hành vi.
-- Mức rủi ro nếu candidate lỗi.
-- Số user/tenant/job đủ để quan sát.
-- Tác động lên shared database, cache, queue và dependency.
-- Khả năng đưa cohort về stable nhanh chóng.
-- Cách giữ cohort ổn định qua restart, deploy router hoặc thay đổi cấu hình.
+- Representativeness across endpoints, clients, regions, load, and behaviors.
+- Risk impact if the candidate fails.
+- Enough users/tenants/jobs to observe.
+- Impact on shared databases, caches, queues, and dependencies.
+- Ability to return the cohort to stable quickly.
+- Cohort stability across restarts, router deploys, or config changes.
 
-Không nên chọn cohort chỉ vì dễ truy cập. Nhóm nhân viên nội bộ là điểm bắt đầu tốt cho smoke test, nhưng thường cần thêm cohort production đại diện trước khi promote rộng.
+Do not pick a cohort merely because it is convenient. Internal staff are a good starting point for smoke testing, but representative production cohorts are usually needed before broad promotion.
 
-## 5. So sánh trực tiếp ba chiều điều khiển
+## 5. Direct comparison of the three control dimensions
 
-| Tiêu chí | Tăng theo thời gian | Tăng tỷ lệ lưu lượng | Mở rộng nhóm đối tượng |
+| Criterion | Time-based progression | Traffic-percentage progression | Audience-cohort expansion |
 |---|---|---|---|
-| Câu hỏi trả lời | Khi nào chuyển bước? | Bao nhiêu traffic đến candidate? | Ai được dùng candidate? |
-| Đơn vị điều khiển | Phút, giờ, chu kỳ nghiệp vụ, checkpoint | Request, message, job, byte hoặc traffic weight | User, session, tenant, region, client, partition |
-| Công cụ thường gặp | Pipeline schedule, pause/duration, approval gate | Ingress/gateway, service mesh, load balancer, rollout controller | Feature flag, allowlist, cohort assignment, routing rule |
-| Tác động chính | Nhịp và thời gian quan sát | Mức tải và blast radius theo traffic | Phạm vi người dùng/workload |
-| Rủi ro thường gặp | Tự động tiến bước khi chưa đủ bằng chứng | Tỷ lệ thực tế khác tỷ lệ cấu hình | Cohort lệch, không đại diện hoặc quá tải |
-| Khi hữu ích | Lỗi trễ, startup, batch, phối hợp change window | Kiểm soát tải candidate | Giới hạn theo khách hàng hoặc loại workload |
-| Không tự đảm bảo | Health hoặc traffic đúng | Audience đại diện | Tỷ lệ traffic hoặc đủ mẫu |
+| Question answered | When to advance? | How much traffic hits candidate? | Who gets to use candidate? |
+| Control unit | Minutes, hours, business cycles, checkpoints | Requests, messages, jobs, bytes, or traffic weight | Users, sessions, tenants, regions, clients, partitions |
+| Common tools | Pipeline schedules, pause/duration, approval gates | Ingress/gateway, service mesh, load balancer, rollout controller | Feature flags, allowlists, cohort assignments, routing rules |
+| Primary effect | Pacing and observation duration | Load level and traffic blast radius | User/workload scope |
+| Common risk | Advancing automatically without enough evidence | Actual ratio differs from configured weight | Skewed, unrepresentative, or overloaded cohort |
+| When useful | Delayed faults, startup, batches, change-window coordination | Controlling candidate load | Scoping by customer segment or workload type |
+| Does not guarantee | Health or accurate traffic | Representative audience | Traffic ratio or sufficient samples |
 
-Ba chiều độc lập về mặt khái niệm:
+The three dimensions are conceptually independent:
 
-- Có thể tăng theo thời gian mà không đổi traffic weight.
-- Có thể tăng traffic weight trong cùng một cohort.
-- Có thể mở rộng cohort mà vẫn giữ traffic weight thấp.
-- Có thể kết hợp cả ba trong một policy.
+- Time can advance without changing traffic weight.
+- Traffic weight can increase within the same cohort.
+- The cohort can expand while keeping traffic weight low.
+- All three can be combined in a single policy.
 
-## 6. Kết hợp ba chiều thành một progressive delivery policy
+## 6. Combining the three dimensions into a progressive delivery policy
 
-### 6.1. Mẫu kết hợp
+### 6.1. Combination pattern
 
-Một policy có thể được diễn tả như sau:
+A policy can be expressed as follows:
 
-1. **Audience:** chỉ nhóm nội bộ và 10 tenant pilot đủ điều kiện.
-2. **Traffic:** 10% request của nhóm đó đến candidate.
-3. **Time:** giữ ít nhất 15 phút và đến khi đủ 5.000 request.
-4. **Gate:** error rate, p95 latency, business metric và dependency phải đạt guardrail.
-5. **Expansion:** tăng traffic lên 50% trong cùng cohort.
-6. **Expansion tiếp:** mở cohort lên 100 tenant, giữ traffic 10% rồi tăng dần.
-7. **Promotion:** toàn bộ audience và traffic chuyển sang candidate sau khi tất cả checkpoint đạt.
+1. **Audience:** only internal staff and 10 eligible pilot tenants.
+2. **Traffic:** 10% of that group's requests go to candidate.
+3. **Time:** hold for at least 15 minutes and until 5,000 requests are reached.
+4. **Gate:** error rate, p95 latency, business metrics, and dependencies must pass guardrails.
+5. **Expansion:** increase traffic to 50% within the same cohort.
+6. **Further expansion:** expand cohort to 100 tenants, reset traffic to 10% and ramp up gradually.
+7. **Promotion:** shift full audience and traffic to candidate after all checkpoints pass.
 
-Ví dụ này cho thấy audience, traffic và time được thay đổi riêng biệt để nhóm vận hành biết chính xác điều gì thay đổi ở mỗi bước.
+This example shows audience, traffic, and time changing independently so operators know exactly what changed at each step.
 
-### 6.2. Bảng rollout kết hợp minh họa
+### 6.2. Illustrative combined rollout table
 
-| Giai đoạn | Audience | Candidate traffic trong audience | Cửa sổ tối thiểu | Điều kiện qua bước |
+| Stage | Audience | Candidate traffic within audience | Minimum window | Step exit criteria |
 |---|---|---:|---:|---|
-| Smoke | Nội bộ | 100% | 5 phút | Startup, route, dependency |
-| Pilot | 10 tenant đại diện | 10% | 15 phút + đủ mẫu | Error/latency/business đạt |
-| Pilot mở rộng | 10 tenant | 50% | 20 phút + đủ mẫu | Metrics ổn định ở tải cao hơn |
-| Cohort mở rộng | 100 tenant phân tầng | 10% | 15 phút + đủ mẫu | Không có regression theo tầng |
-| Ramp | 100 tenant | 25% → 50% | Theo checkpoint | Capacity và business metrics đạt |
-| Broad rollout | Tất cả tenant | 10% → 50% → 100% | Theo SLO | Tất cả guardrail đạt |
+| Smoke | Internal | 100% | 5 minutes | Startup, routes, dependencies |
+| Pilot | 10 representative tenants | 10% | 15 minutes + enough samples | Error/latency/business pass |
+| Expanded pilot | 10 tenants | 50% | 20 minutes + enough samples | Metrics stable at higher load |
+| Expanded cohort | 100 stratified tenants | 10% | 15 minutes + enough samples | No regression across tiers |
+| Ramp | 100 tenants | 25% → 50% | Per checkpoints | Capacity and business metrics pass |
+| Broad rollout | All tenants | 10% → 50% → 100% | Per SLO | All guardrails pass |
 
-Đây chỉ là một ví dụ minh họa. Với hệ thống nhạy cảm, có thể giữ audience nhỏ lâu hơn; với dịch vụ ít traffic, phải tăng thời gian hoặc dùng synthetic traffic để có đủ tín hiệu.
+This is only an illustrative example. Sensitive systems may hold small audiences longer; low-traffic services must increase durations or use synthetic traffic to gather sufficient signals.
 
-### 6.3. Chỉ thay một chiều mỗi lần khi cần xác định nguyên nhân
+### 6.3. Change one dimension at a time when isolating root causes
 
-Nếu cùng lúc mở audience từ 10 lên 1.000 tenant, traffic từ 10% lên 50% và bỏ qua cửa sổ quan sát, khi metrics xấu sẽ khó biết yếu tố nào gây ra vấn đề.
+If you simultaneously expand the audience from 10 to 1,000 tenants, increase traffic from 10% to 50%, and skip observation windows, it becomes hard to tell which factor caused degrading metrics.
 
-Một nguyên tắc hữu ích:
+A helpful rule of thumb:
 
-- Giữ audience cố định, tăng traffic để kiểm tra năng lực xử lý.
-- Giữ traffic weight cố định, mở audience để kiểm tra đa dạng hành vi.
-- Giữ cả hai cố định, kéo dài thời gian để quan sát lỗi trễ hoặc chu kỳ nghiệp vụ.
+- Hold audience fixed and increase traffic to test capacity.
+- Hold traffic weight fixed and expand audience to test behavioral diversity.
+- Hold both fixed and extend time to observe delayed faults or business cycles.
 
-Không phải lúc nào cũng phải chỉ đổi một chiều. Nhưng khi đang tìm nguyên nhân hoặc rủi ro cao, thay đổi có kiểm soát giúp diễn giải kết quả rõ hơn.
+You do not always have to change only one dimension at a time. However, during root-cause isolation or high-risk changes, controlled progression makes results easier to interpret.
 
-## 7. Điều kiện promotion, pause và rollback
+## 7. Conditions for promotion, pause, and rollback
 
-### 7.1. Promotion gate
+### 7.1. Promotion gates
 
-Mỗi bước nên có điều kiện rõ ràng:
+Each step should have clear criteria:
 
-- Candidate đã nhận đúng audience và traffic weight.
-- Lượng request/user/job đủ để đánh giá.
-- Error rate và timeout không vượt guardrail.
-- Latency p95/p99 không regression quá mức.
-- CPU/memory, connection pool và dependency còn headroom.
-- Business metrics và tính đúng đắn dữ liệu đạt yêu cầu.
-- Không có tác dụng phụ trùng hoặc mất message.
-- Dashboard, alert và người trực sẵn sàng.
+- Candidate receives the intended audience and traffic weight.
+- Request/user/job volume is sufficient for evaluation.
+- Error rate and timeouts are within guardrails.
+- p95/p99 latency shows no unacceptable regression.
+- CPU/memory, connection pools, and dependencies retain headroom.
+- Business metrics and data correctness meet requirements.
+- No duplicate side effects or dropped messages.
+- Dashboards, alerts, and on-call staff are ready.
 
-**Thời gian chờ là điều kiện tối thiểu, không phải bằng chứng duy nhất để promote.**
+**Wait duration is a minimum condition, never the sole evidence for promotion.**
 
-### 7.2. Pause hoặc hold
+### 7.2. Pause or hold
 
-Giữ nguyên bước hiện tại khi:
+Hold at the current step when:
 
-- Metrics chưa đủ mẫu.
-- Chưa quan sát hết chu kỳ nghiệp vụ.
-- Một tầng/cohort có dấu hiệu bất thường nhưng phạm vi chưa rõ.
-- Shared dependency tăng tải.
-- Có thay đổi ngoài kế hoạch ở config hoặc routing.
-- Chưa thống nhất được ý nghĩa của một tín hiệu.
+- Metrics lack sufficient samples.
+- A business cycle has not finished being observed.
+- One tier/cohort shows anomalies with unclear scope.
+- Shared dependencies experience rising load.
+- Unplanned config or routing changes occur.
+- The meaning of a signal is not yet agreed upon.
 
-Hold có thể tiếp tục phục vụ candidate ở tỷ lệ hiện tại hoặc tạm ngừng cấp traffic mới tùy runbook. Cần phân biệt **giữ tỷ lệ** với **đưa traffic candidate về 0**.
+Hold can keep serving the candidate at the current percentage or temporarily stop sending new traffic depending on the runbook. Distinguish between **holding the percentage** and **reducing candidate traffic to 0**.
 
-### 7.3. Rollback hoặc giảm exposure
+### 7.3. Rollback or exposure reduction
 
-Khi vượt guardrail nghiêm trọng:
+When severe guardrails are breached:
 
-1. Dừng tăng tỷ lệ hoặc mở thêm audience.
-2. Đưa traffic candidate về stable hoặc tắt feature flag theo cơ chế đã thiết kế.
-3. Xác nhận stable đủ capacity và route đã thực sự đổi.
-4. Kiểm tra request/session/job đang xử lý dở.
-5. Đối soát dữ liệu và tác dụng phụ candidate đã tạo.
-6. Quyết định rollback image/config, forward fix hoặc phục hồi dữ liệu.
+1. Stop increasing traffic or expanding the audience.
+2. Route candidate traffic back to stable or disable the feature flag per design.
+3. Verify stable has adequate capacity and routes actually switched.
+4. Inspect in-flight requests/sessions/jobs.
+5. Reconcile data and side effects produced by the candidate.
+6. Decide on image/config rollback, forward fix, or data recovery.
 
-Rollback route không hoàn tác database migration, message đã phát, email đã gửi hay giao dịch đã hoàn tất.
+Route rollback does not undo database migrations, emitted messages, sent emails, or completed transactions.
 
-## 8. Ví dụ cấu hình và điều phối trên Kubernetes
+## 8. Configuration and orchestration examples on Kubernetes
 
-### 8.1. Argo Rollouts: traffic weight kết hợp time pause
+### 8.1. Argo Rollouts: traffic weight combined with time pause
 
-Ví dụ Rollout với các bước traffic:
+Example Rollout with traffic steps:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -388,13 +388,13 @@ spec:
         - pause: {}
 ```
 
-Ví dụ thể hiện traffic weight và thời gian pause trong cùng một policy. Cần cấu hình đầy đủ Service stable/canary, VirtualService, selector, controller và phiên bản CRD tương thích với cluster thực tế. Pause không có duration có thể chờ thao tác promotion thủ công; pause có duration sẽ chờ hết khoảng thời gian đã đặt.
+This example shows traffic weights and pause durations in a single policy. You must configure complete stable/canary Services, VirtualService, selectors, controller, and CRD versions compatible with your actual cluster. A pause without a duration waits for manual promotion; a pause with a duration waits until the configured period elapses.
 
-Cấu hình này **không tự tạo audience cohort theo user/tenant**. Muốn kiểm soát audience, cần thêm routing rule, feature flag hoặc cơ chế assignment ở gateway.
+This configuration **does not automatically create user/tenant audience cohorts**. To control audience, add gateway routing rules, feature flags, or an assignment mechanism.
 
-### 8.2. Feature flag: mở audience mà giữ nguyên traffic trong cohort
+### 8.2. Feature flags: expanding audience while holding traffic within cohort
 
-Một hệ thống feature flag có thể quản lý nhóm được bật tính năng mới:
+A feature flag system can manage which groups have the new capability enabled:
 
 ```text
 if user.is_internal:
@@ -410,9 +410,9 @@ else:
     evaluate_stable_path()
 ```
 
-Đây là logic minh họa. Trong hệ thống thật, cần xác thực danh tính, quản lý allowlist, audit thay đổi và đảm bảo flag có giá trị nhất quán giữa các service. Feature flag chọn code path; nó không nhất thiết tạo một Deployment hoặc Pod riêng.
+This is illustrative logic. Production systems require identity verification, allowlist management, change auditing, and consistent flag evaluation across services. Feature flags select code paths; they do not inherently create a separate Deployment or Pod.
 
-### 8.3. Kiểm tra trạng thái rollout
+### 8.3. Checking rollout status
 
 ```bash
 kubectl argo rollouts get rollout catalog-api -n production
@@ -421,70 +421,70 @@ kubectl get pods -n production -l app=catalog-api -o wide
 kubectl get events -n production --sort-by=.lastTimestamp
 ```
 
-Tên lệnh và khả năng hiển thị phụ thuộc phiên bản Argo Rollouts CLI. Cần xác nhận plugin/CLI và RBAC đã được cài đặt trước khi dùng.
+Command names and display capabilities depend on the Argo Rollouts CLI version. Confirm the plugin/CLI and RBAC permissions are installed before use.
 
-### 8.4. Tăng tỷ lệ không đồng nghĩa tăng số replica
+### 8.4. Increasing traffic weight is not the same as increasing replicas
 
-Nếu controller chỉ tăng số canary Pod mà không tích hợp traffic router, tỷ lệ request có thể chỉ được xấp xỉ qua load balancing. Đối với weighted routing chính xác hơn, cấu hình gateway/service mesh hoặc controller integration và đo traffic thực tế theo version.
+If a controller only scales up canary Pods without integrating a traffic router, request ratios are only approximated via load balancing. For accurate weighted routing, configure a gateway/service mesh or controller integration and measure actual traffic by version.
 
-## 9. Ba tình huống chọn chiều điều khiển
+## 9. Three scenarios for choosing control dimensions
 
-### Tình huống A — API có traffic lớn, lỗi xuất hiện nhanh
+### Scenario A — High-traffic API with fast-appearing faults
 
-**Bối cảnh:** API catalog nhận hàng chục nghìn request mỗi phút; candidate thay đổi truy vấn đọc; metrics theo version đầy đủ.
+**Context:** the catalog API receives tens of thousands of requests per minute; the candidate changes read queries; per-version metrics are comprehensive.
 
-**Cách chọn:**
+**Approach:**
 
-- Bắt đầu với audience rộng nhưng traffic weight nhỏ, ví dụ 1%.
-- Giữ ít nhất một cửa sổ đủ để quan sát request theo endpoint và client.
-- Tăng 5%, 10%, 25%, 50% nếu guardrail đạt.
-- Không cần giới hạn cohort quá hẹp nếu traffic routing và metric phân biệt version đáng tin cậy.
+- Start with a broad audience but a small traffic weight, such as 1%.
+- Hold for at least a window long enough to observe requests across endpoints and clients.
+- Step up 5%, 10%, 25%, 50% as guardrails pass.
+- No need to narrowly restrict cohorts if traffic routing and version-segmented metrics are reliable.
 
-**Trọng tâm:** traffic percentage kiểm soát mức tải; time đảm bảo có đủ cửa sổ quan sát.
+**Focus:** traffic percentage controls load; time ensures an adequate observation window.
 
-### Tình huống B — SaaS có tenant lớn và nhỏ, hành vi khác nhau
+### Scenario B — Multi-tenant SaaS with large and small tenants behaving differently
 
-**Bối cảnh:** API billing phục vụ nhiều tenant; một số tenant có hàng triệu record và khối lượng giao dịch lớn. Candidate thay đổi logic tính hóa đơn.
+**Context:** a billing API serves many tenants; some have millions of records and high transaction volumes. The candidate modifies invoicing logic.
 
-**Cách chọn:**
+**Approach:**
 
-- Mở đầu với tenant pilot được chọn theo phân tầng quy mô và loại nghiệp vụ.
-- Giữ cohort ổn định theo tenant ID.
-- Giới hạn traffic của candidate trong cohort ban đầu.
-- Chờ ít nhất một chu kỳ tính hóa đơn hoặc dùng dataset đối soát đã chuẩn bị.
-- Mở rộng cohort theo tier khi kết quả và đối soát đạt.
+- Start with pilot tenants stratified by size and business type.
+- Keep cohorts sticky by tenant ID.
+- Limit candidate traffic within the initial cohort.
+- Wait at least one billing cycle or use a prepared reconciliation dataset.
+- Expand cohorts by tier once results and reconciliations pass.
 
-**Trọng tâm:** audience quyết định ai được thử; time phải theo chu kỳ nghiệp vụ; traffic weight không được xem là đại diện cho tỷ lệ tenant.
+**Focus:** audience determines who tests; time follows the business cycle; traffic weight must not be mistaken for tenant proportion.
 
-### Tình huống C — Worker xử lý batch ban đêm
+### Scenario C — Nightly batch-processing worker
 
-**Bối cảnh:** worker xử lý dữ liệu lớn, mỗi job chạy hàng chục phút; lỗi chỉ xuất hiện với một số định dạng file.
+**Context:** a worker processes large datasets with each job running for tens of minutes; bugs only appear on certain file formats.
 
-**Cách chọn:**
+**Approach:**
 
-- Chọn một cohort file/dataset đại diện có masking và kiểm tra định dạng biên.
-- Chạy candidate ở tỷ lệ job nhỏ hoặc queue/partition cô lập.
-- Dùng thời gian quan sát theo chu kỳ job, số lượng file và kết quả đầu ra.
-- Mở rộng số job khi không có lỗi dữ liệu, duplicate side effect hoặc backlog bất thường.
+- Select a representative file/dataset cohort with masking and edge-case formats.
+- Run the candidate on a small job share or isolated queue/partition.
+- Base observation time on job cycles, file counts, and output validation.
+- Expand job volume once there are no data errors, duplicate side effects, or abnormal backlogs.
 
-**Trọng tâm:** số job và loại dữ liệu quan trọng hơn phần trăm Pod; time phải đủ để job hoàn tất và đối soát.
+**Focus:** job count and data diversity matter more than Pod percentage; time must allow jobs to complete and reconcile.
 
-## 10. Các sai lầm thường gặp
+## 10. Common mistakes
 
-1. **Chỉ đặt lịch tăng theo thời gian.** Hết 10 phút không chứng minh candidate đạt guardrail; cần metrics và đủ mẫu.
-2. **Nhầm traffic weight với replica ratio.** 2 Pod trên 12 Pod không luôn tương đương 16,7% request.
-3. **Nhầm audience với traffic.** 10% user không có nghĩa 10% request; tenant lớn có thể tạo tải áp đảo.
-4. **Mở đồng thời cả ba chiều mà không có checkpoint.** Khi lỗi xuất hiện khó biết thay đổi nào gây ra.
-5. **Dùng nhóm nội bộ làm bằng chứng cuối.** Internal traffic thường không đại diện đầy đủ hành vi production.
-6. **Chỉ theo dõi metric tổng.** Một endpoint hoặc cohort có thể lỗi nặng trong khi tổng thể vẫn ổn.
-7. **Không giữ cohort ổn định.** User/session có thể nhảy giữa stable và candidate làm nhiễu trải nghiệm và kết quả.
-8. **Không đo tỷ lệ traffic thực tế.** Router weight có thể khác phân phối request do connection reuse và skew.
-9. **Promotion chỉ dựa trên readiness.** Pod Ready không chứng minh dữ liệu và nghiệp vụ đúng.
-10. **Rollback chỉ đổi route.** Cần xem xét schema, message, giao dịch và side effect candidate đã tạo.
+1. **Scheduling increases purely by time.** Ten minutes elapsing does not prove the candidate meets guardrails; metrics and sufficient samples are needed.
+2. **Confusing traffic weight with replica ratio.** Two Pods out of 12 do not always equal 16.7% of requests.
+3. **Confusing audience with traffic.** 10% of users does not mean 10% of requests; a single large tenant can generate overwhelming load.
+4. **Expanding all three dimensions at once without checkpoints.** When errors emerge, it is hard to tell which change caused them.
+5. **Using internal staff as final evidence.** Internal traffic rarely represents full production behavior.
+6. **Monitoring only aggregate metrics.** One endpoint or cohort can fail severely while overall metrics look healthy.
+7. **Failing to keep cohorts stable.** Users/sessions bouncing between stable and candidate degrade user experience and pollute results.
+8. **Not measuring actual traffic share.** Configured router weights can diverge from actual request distribution due to connection reuse and skew.
+9. **Promoting based solely on readiness.** Ready Pods do not prove data and business correctness.
+10. **Rolling back only by changing routes.** You must inspect schemas, messages, transactions, and side effects created by the candidate.
 
-## 11. Mẫu policy progressive delivery
+## 11. Progressive delivery policy template
 
-Có thể dùng mẫu sau trong release plan:
+The following template can be used in a release plan:
 
 ```text
 Release ID:
@@ -535,41 +535,40 @@ Final promotion approval:
 Release record:
 ```
 
-Policy phải ghi rõ đơn vị của tỷ lệ (request, user, tenant, message hoặc job), cách đo thực tế, điều kiện đủ mẫu và người có quyền promotion. Nếu thiếu một trong các thông tin đó, con số phần trăm có thể bị diễn giải sai.
+The policy must explicitly state the unit of percentage (requests, users, tenants, messages, or jobs), how actual distribution is measured, sample sufficiency criteria, and who holds promotion authority. Missing any of these can cause percentages to be misinterpreted.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** Tăng theo thời gian trả lời câu hỏi gì, và vì sao hết thời gian không đủ để promotion?
+**Q1.** What question does time-based progression answer, and why is elapsed time insufficient for promotion?
 
-*Gợi ý trả lời:* Nó trả lời khi nào bước tiếp theo được xem xét. Hết thời gian không chứng minh đủ mẫu, health tốt hoặc chu kỳ nghiệp vụ đã hoàn tất; cần guardrail và bằng chứng.
+*Suggested answer:* It answers when the next step is eligible for review. Elapsed time does not prove sufficient samples, good health, or completed business cycles; guardrails and evidence are required.
 
-**Câu 2.** Candidate có 2 Pod trên tổng 12 Pod. Có thể kết luận nó nhận 16,7% request không?
+**Q2.** The candidate has 2 Pods out of 12 total Pods. Can we conclude it receives 16.7% of requests?
 
-*Gợi ý trả lời:* Không. Số Pod không đồng nghĩa traffic weight; cần biết cơ chế router, kết nối dài, sticky session, năng lực Pod và đo request thực tế theo version.
+*Suggested answer:* No. Pod count does not equal traffic weight; you must examine router mechanics, long-lived connections, sticky sessions, Pod capacity, and measure actual requests by version.
 
-**Câu 3.** Có 100 tenant pilot, 100% request của họ đi vào candidate. Đây có phải rollout 100% production không?
+**Q3.** There are 100 pilot tenants, and 100% of their requests go to the candidate. Is this a 100% production rollout?
 
-*Gợi ý trả lời:* Không. Candidate chỉ phục vụ 100% traffic của cohort pilot; các tenant còn lại vẫn có thể ở stable.
+*Suggested answer:* No. The candidate serves only 100% of the pilot cohort's traffic; the remaining tenants may still be on stable.
 
-**Câu 4.** Khi muốn kiểm tra khả năng chịu tải, nên thay đổi chiều nào trước?
+**Q4.** When testing load-handling capacity, which dimension should change first?
 
-*Gợi ý trả lời:* Giữ audience ổn định và tăng traffic weight để kiểm tra tải. Đồng thời theo dõi dependency và business metrics.
+*Suggested answer:* Keep the audience fixed and increase traffic weight to test load, while monitoring dependencies and business metrics.
 
-**Câu 5.** Khi muốn kiểm tra một phân khúc tenant lớn, nên thay đổi chiều nào?
+**Q5.** When testing a large-tenant segment, which dimension should change?
 
-*Gợi ý trả lời:* Mở rộng audience có chủ đích bằng cách thêm tenant lớn đã được chọn/đối soát; giữ traffic weight và cửa sổ quan sát đủ kiểm soát để phân biệt tác động.
+*Suggested answer:* Intentionally expand the audience by adding selected/reconciled large tenants; keep traffic weight and observation windows controlled enough to isolate impact.
 
-**Câu 6.** Có thể dùng feature flag để thực hiện audience rollout mà không tạo hai Deployment không?
+**Q6.** Can feature flags perform an audience rollout without creating two Deployments?
 
-*Gợi ý trả lời:* Có. Feature flag có thể chọn code path theo user/tenant. Tuy nhiên, cần kiểm soát shared state, tương thích dữ liệu, quyền thay đổi flag và quan sát theo cohort.
+*Suggested answer:* Yes. Feature flags can select code paths by user/tenant. However, you must manage shared state, data compatibility, flag permissions, and per-cohort observability.
 
-**Câu 7.** Nếu candidate ổn ở 10% traffic nhưng lỗi khi mở 50%, cần kiểm tra gì?
+**Q7.** If the candidate is stable at 10% traffic but fails at 50%, what should be checked?
 
-*Gợi ý trả lời:* Capacity, connection pool, dependency saturation, cache/database contention, phân bố request mới, tenant skew và giới hạn downstream. Lỗi có thể chỉ xuất hiện khi tải vượt ngưỡng.
+*Suggested answer:* Capacity, connection pools, dependency saturation, cache/database contention, new request distributions, tenant skew, and downstream limits. Faults may only manifest once load crosses a threshold.
 
-## Kết luận
+## Conclusion
 
-Phát hành tăng dần có ba chiều điều khiển riêng: **thời gian quyết định khi nào đánh giá bước kế tiếp; tỷ lệ lưu lượng quyết định bao nhiêu request/workload đi vào candidate; nhóm đối tượng quyết định ai được tiếp xúc với phiên bản mới**.
+Progressive delivery has three distinct control dimensions: **time determines when the next step is evaluated; traffic percentage determines how many requests/workloads hit the candidate; audience cohort determines who is exposed to the new version**.
 
-Thiết kế tốt phải ghi rõ đơn vị đo, cohort, tỷ lệ thực tế, cửa sổ quan sát, guardrail và người phê duyệt. Có thể phối hợp cả ba chiều để giới hạn blast radius và thu thập bằng chứng theo từng giai đoạn. Chỉ mở rộng khi đủ mẫu, health và nghiệp vụ đạt yêu cầu; khi có bất thường, giữ hoặc giảm exposure, đưa traffic về stable và đối soát dữ liệu theo runbook.
-
+Good design explicitly documents measurement units, cohorts, actual ratios, observation windows, guardrails, and approvers. All three dimensions can be coordinated to limit blast radius and collect stage-by-stage evidence. Expand only when samples, health, and business criteria pass; when anomalies appear, hold or reduce exposure, route traffic back to stable, and reconcile data per the runbook.

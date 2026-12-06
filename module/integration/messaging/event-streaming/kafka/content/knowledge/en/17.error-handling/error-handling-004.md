@@ -1,84 +1,84 @@
-# Retry topic và tác động đến thứ tự theo key
+# Retry Topics and Their Impact on Key-Based Ordering
 
-Retry giúp consumer thử lại những record chưa xử lý được do lỗi tạm thời như database timeout, dịch vụ phụ thuộc mất kết nối hoặc giới hạn tài nguyên. Khi lỗi kéo dài, ứng dụng có thể đưa record sang retry topic để xử lý lại sau một khoảng delay thay vì giữ consumer chờ tại chỗ.
+Retries allow consumers to reprocess records that failed due to transient errors such as database timeouts, disconnected dependencies, or resource limits. When failures persist, an application can route records to a retry topic for reprocessing after a delay rather than keeping the consumer waiting in place.
 
-Cách làm này tăng khả năng phục hồi và cho phép main topic tiếp tục được tiêu thụ. Tuy nhiên, retry topic tạo ra một luồng xử lý riêng. Trong khi event cũ đang chờ retry, các event mới hơn của cùng key vẫn có thể được xử lý từ main topic. Vì vậy, **non-blocking retry có thể phá vỡ thứ tự theo key**, dù producer đã gửi mọi event của key đó vào cùng một partition ban đầu.
+This approach improves resilience and lets the main topic continue being consumed. However, a retry topic introduces a separate processing stream. While an older event waits to retry, newer events for the same key can still be processed from the main topic. Therefore, **non-blocking retries can break ordering by key**, even if the producer originally sent every event for that key to the same partition.
 
-Kafka chỉ bảo đảm thứ tự trong từng partition log. Khi record được chuyển sang retry topic, nó thuộc một log khác với offset và tiến độ consumer riêng. Muốn giữ đúng thứ tự nghiệp vụ, hệ thống phải lựa chọn rõ giữa việc chặn partition để retry tại chỗ, chấp nhận event đến trễ và kiểm tra version, hoặc xây dựng cơ chế holdback theo từng entity.
+Kafka only guarantees ordering within each individual partition log. Once a record is moved to a retry topic, it belongs to a different log with its own offsets and consumer progress. To preserve business ordering, the system must explicitly choose between blocking the partition for in-place retries, tolerating late arrivals with version checks, or building a per-entity holdback mechanism.
 
-## 1. Retry giải quyết vấn đề gì?
+## 1. What Problem Does Retry Solve?
 
-Consumer có thể gặp lỗi khi xử lý record:
+Consumers can encounter errors while processing records:
 
-- Database tạm thời không kết nối được.
-- HTTP service trả lỗi 503 hoặc timeout.
-- Connection pool hết kết nối trong một khoảng ngắn.
-- Rate limit của dịch vụ downstream bị vượt.
-- Một dependency đang khởi động lại hoặc failover.
-- Lỗi tài nguyên tạm thời khiến thao tác chưa thể hoàn tất.
+- Database temporarily unreachable.
+- HTTP service returning 503 or timing out.
+- Connection pool briefly exhausted.
+- Downstream service rate limit exceeded.
+- A dependency restarting or failing over.
+- Transient resource errors preventing operation completion.
 
-Nếu bỏ qua record ngay sau lỗi, ứng dụng có thể làm mất tác động nghiệp vụ của event. Nếu retry vô hạn ngay trong poll thread, consumer có thể bị kẹt, vượt poll interval và làm group rebalance.
+If an application drops the record immediately after an error, it can lose the event's business effect. If it retries endlessly directly on the poll thread, the consumer can stall, exceed the poll interval, and trigger a group rebalance.
 
-Retry tạo cơ hội xử lý lại record sau khi nguyên nhân tạm thời được khắc phục. Một chiến lược retry tốt cần trả lời:
+Retries provide an opportunity to reprocess a record once the transient cause clears. A sound retry strategy must answer:
 
-1. Lỗi nào có thể retry?
-2. Retry bao nhiêu lần?
-3. Khoảng chờ giữa các lần retry là bao lâu?
-4. Trong khi chờ, các record khác có được xử lý không?
-5. Nếu retry hết số lần, record được đưa đi đâu?
-6. Retry có làm thay đổi thứ tự theo key hoặc partition không?
-7. Làm sao tránh duplicate side effect khi record được giao lại?
+1. Which errors are retryable?
+2. How many times should it retry?
+3. How long should the wait between retries be?
+4. While waiting, can other records still be processed?
+5. When retries are exhausted, where does the record go?
+6. Do retries alter ordering by key or partition?
+7. How do we prevent duplicate side effects when a record is redelivered?
 
-## 2. Phân biệt blocking retry, retry topic và DLT
+## 2. Distinguishing Blocking Retry, Retry Topics, and DLTs
 
-Có ba khái niệm thường được dùng cùng nhau nhưng vai trò khác nhau.
+These three concepts are often used together, yet serve distinct roles.
 
-| Cơ chế | Cách hoạt động | Ảnh hưởng chính |
+| Mechanism | How It Works | Primary Impact |
 |---|---|---|
-| Blocking retry | Consumer thử lại record tại luồng xử lý hiện tại trước khi đi tiếp | Giữ thứ tự partition tốt hơn nhưng có thể chặn các record phía sau |
-| Retry topic | Record lỗi được publish sang topic khác để thử lại sau | Main topic tiếp tục; record sau có thể vượt record đang retry |
-| Dead Letter Topic (DLT) | Record hết retry hoặc gặp lỗi không thể xử lý được chuyển sang topic cách ly | Tách lỗi khỏi luồng chính để điều tra và replay có kiểm soát |
+| Blocking retry | Consumer retries the record in the current processing flow before advancing | Better preserves partition ordering, but can stall subsequent records |
+| Retry topic | Failing record is published to another topic for later retry | Main topic advances; later records may overtake the retrying record |
+| Dead Letter Topic (DLT) | Records exhausting retries or hitting unprocessable errors move to an isolated topic | Isolates failures from the main flow for investigation and controlled replay |
 
-Retry topic không phải là DLT. Retry topic là nơi lưu record đang chờ một lần thử khác. DLT thường là nơi nhận record đã hết chính sách retry hoặc được phân loại là không thể xử lý tự động.
+A retry topic is not a DLT. A retry topic holds records awaiting another attempt. A DLT typically receives records that have exhausted the retry policy or are classified as unable to be processed automatically.
 
-Một record có thể đi qua nhiều retry topic với các khoảng delay khác nhau, rồi cuối cùng được chuyển vào DLT.
+A record may pass through multiple retry topics with increasing delays before ultimately moving to a DLT.
 
 ~~~text
 Main topic
     |
     v
-Consumer xử lý
+Consumer processing
     |
-    +---- Thành công ----------------------> Hoàn tất
+    +---- Success -------------------------> Complete
     |
-    +---- Lỗi tạm thời
+    +---- Transient error
     |        |
     |        v
-    |    Retry topic (delay ngắn)
+    |    Retry topic (short delay)
     |        |
     |        v
-    |    Consumer retry
+    |    Retry consumer
     |        |
-    |        +---- Thành công ------------> Hoàn tất
+    |        +---- Success ----------------> Complete
     |        |
-    |        +---- Lỗi tiếp
+    |        +---- Still failing
     |                 |
     |                 v
-    |             Retry topic tiếp theo
+    |             Next retry topic
     |                 |
     |                 v
     |                DLT
     |
-    +---- Lỗi không retry ----------------> DLT hoặc cách ly
+    +---- Non-retryable error -------------> DLT or quarantine
 ~~~
 
-Blocking retry giữ record trong tiến trình xử lý của partition. Retry topic tách record sang một log khác. DLT lưu record cần điều tra hoặc xử lý thủ công.
+Blocking retries keep the record within the partition's processing stream. Retry topics offload the record to another log. DLTs store records requiring investigation or manual handling.
 
-## 3. Kafka bảo đảm thứ tự ở đâu?
+## 3. Where Does Kafka Guarantee Ordering?
 
-Kafka duy trì thứ tự record trong một partition. Một consumer group tại một thời điểm chỉ gán một partition cho tối đa một member. Khi consumer đọc tuần tự partition, nó nhận các record theo thứ tự offset.
+Kafka maintains record order within a single partition. Within a consumer group at any point in time, each partition is assigned to at most one member. When a consumer reads a partition sequentially, it receives records in offset order.
 
-Ví dụ topic orders có partition 2:
+For example, topic `orders` has partition 2:
 
 ~~~text
 partition 2
@@ -88,134 +88,134 @@ offset 102: InventoryReserved(order-42)
 offset 103: ShipmentCreated(order-42)
 ~~~
 
-Nếu tất cả record dùng key order-42 và cùng partitioning rule, chúng có thể được lưu trong cùng partition theo thứ tự producer append.
+If all records use key `order-42` and the same partitioning rule, they can be stored in the same partition in the order the producer appended them.
 
-Nhưng khi offset 100 bị lỗi và được chuyển sang retry topic:
+However, when offset 100 fails and moves to a retry topic:
 
 ~~~text
 orders partition 2:
-offset 100: OrderCreated(order-42)       -> chuyển retry
-offset 101: PaymentAuthorized(order-42)  -> xử lý tiếp
-offset 102: InventoryReserved(order-42)  -> xử lý tiếp
+offset 100: OrderCreated(order-42)       -> moved to retry
+offset 101: PaymentAuthorized(order-42)  -> continues processing
+offset 102: InventoryReserved(order-42)  -> continues processing
 
 orders-retry partition 2:
-retry record: OrderCreated(order-42)    -> chờ delay
+retry record: OrderCreated(order-42)    -> waiting for delay
 ~~~
 
-Main topic và retry topic là hai log độc lập. Consumer main topic có thể xử lý PaymentAuthorized và InventoryReserved trước khi OrderCreated được thử lại thành công.
+The main topic and retry topic are two independent logs. The main topic consumer can process `PaymentAuthorized` and `InventoryReserved` before `OrderCreated` succeeds on retry.
 
-**Cùng key không có nghĩa cùng một thứ tự xuyên qua nhiều topic.** Key có thể giúp record cùng entity vào cùng partition index nếu partitioner và partition count tương thích, nhưng hai topic vẫn có offset, consumer progress và lịch xử lý độc lập.
+**The same key does not imply a single order across multiple topics.** The key can route events for the same entity to the same partition index if partitioners and partition counts match, yet both topics still have independent offsets, consumer progress, and processing schedules.
 
-## 4. Vì sao retry topic có thể phá vỡ thứ tự theo key?
+## 4. Why Can Retry Topics Break Key-Based Ordering?
 
-Giả sử một đơn hàng có ba event liên tiếp:
+Suppose an order has three consecutive events:
 
-| Offset ở main topic | Key | Event | Version |
+| Offset in Main Topic | Key | Event | Version |
 |---:|---|---|---:|
 | 100 | order-42 | OrderCreated | 1 |
 | 101 | order-42 | PaymentAuthorized | 2 |
 | 102 | order-42 | InventoryReserved | 3 |
 
-Consumer nhận version 1 nhưng database đang lỗi. Framework publish record này sang retry topic để thử lại sau 30 giây. Main consumer tiếp tục nhận version 2 và version 3.
+The consumer receives version 1 while the database is failing. The framework publishes this record to a retry topic to retry after 30 seconds. The main consumer continues receiving version 2 and version 3.
 
-Kết quả có thể xảy ra:
-
-~~~text
-10:00:00  version 1 nhận lỗi database
-10:00:01  version 1 được chuyển sang retry topic
-10:00:02  version 2 được xử lý thành công
-10:00:03  version 3 được xử lý thành công
-10:00:30  version 1 được retry và xử lý thành công
-~~~
-
-Trạng thái cuối cùng có thể bị lùi từ version 3 về version 1 nếu consumer ghi đè không kiểm tra version.
-
-Vấn đề không nằm ở việc Kafka sắp xếp sai partition. Kafka đã giữ đúng thứ tự trong main topic. Ứng dụng đã tách version 1 sang một luồng có lịch xử lý khác, khiến thứ tự hoàn thành nghiệp vụ thay đổi.
-
-### 4.1. Giữ cùng key trên retry topic vẫn chưa đủ
-
-Khi chuyển record sang retry topic, producer thường giữ key của record gốc. Nếu retry topic có partition count và partitioner tương thích, record có thể được ghi vào partition tương ứng với key ban đầu.
-
-Điều đó giúp các retry của cùng key có thể được gom lại, nhưng không tạo thứ tự tổng thể giữa main topic và retry topic:
-
-- Main consumer tiếp tục đọc main partition.
-- Retry consumer đọc retry partition theo tiến độ riêng.
-- Hai consumer có thể chạy đồng thời.
-- Record mới ở main topic có thể hoàn tất trước record cũ ở retry topic.
-- Delay khác nhau có thể khiến retry attempt đến theo thứ tự khác nhau.
-
-Muốn bảo vệ thứ tự, phải có cơ chế phối hợp giữa luồng chính và luồng retry.
-
-### 4.2. Nhiều tầng retry có thể làm thứ tự khó dự đoán hơn
-
-Ví dụ một event được chuyển qua các topic delay 1 giây, 10 giây và 1 phút. Event version 2 có thể lỗi ít hơn và được xử lý ngay, trong khi version 1 đang ở tầng delay dài nhất.
-
-Nếu không kiểm tra version hoặc trạng thái entity, các event có thể hoàn thành theo thứ tự:
+The resulting timeline can look like this:
 
 ~~~text
-version 2 -> hoàn tất
-version 3 -> hoàn tất
-version 1 -> retry thành công
+10:00:00  version 1 hits database error
+10:00:01  version 1 is moved to retry topic
+10:00:02  version 2 is processed successfully
+10:00:03  version 3 is processed successfully
+10:00:30  version 1 is retried and processed successfully
 ~~~
 
-Không nên giả định retry topic sẽ tự sắp xếp lại theo offset ban đầu. Delay queue là cơ chế điều phối thời điểm thử lại, không phải cơ chế phục hồi thứ tự nghiệp vụ.
+Final state can regress from version 3 back to version 1 if the consumer overwrites without checking versions.
 
-## 5. Chọn chiến lược theo yêu cầu ordering
+The issue is not Kafka misordering a partition. Kafka preserved exact order in the main topic. The application moved version 1 onto a stream with a different processing schedule, changing business completion order.
 
-Trước khi chọn retry, cần xác định phạm vi thứ tự mà nghiệp vụ yêu cầu:
+### 4.1. Keeping the Same Key on the Retry Topic Is Not Enough
 
-- **Thứ tự toàn partition:** mọi record trong partition phải hoàn tất lần lượt.
-- **Thứ tự theo key/entity:** các event cùng orderId phải theo thứ tự, nhưng entity khác vẫn có thể tiến triển.
-- **Không cần thứ tự nghiêm ngặt:** event đến trễ có thể được xử lý nếu consumer kiểm tra version và trạng thái.
-- **Thứ tự giữa nhiều topic:** cần một workflow coordinator hoặc version logic; Kafka không tự tạo total order giữa topic.
+When forwarding a record to a retry topic, producers normally preserve the original record's key. If the retry topic has a compatible partition count and partitioner, the record can land in the matching partition index for that key.
 
-Bảng quyết định:
+This groups retries of the same key together, but does not establish global ordering between the main topic and the retry topic:
 
-| Yêu cầu | Chiến lược thường phù hợp | Đánh đổi |
+- The main consumer keeps reading the main partition.
+- The retry consumer reads the retry partition at its own pace.
+- Both consumers can execute concurrently.
+- Newer records on the main topic can finish before older records in the retry topic.
+- Different delays can cause retry attempts to arrive in different orders.
+
+To protect order, there must be coordination between the main flow and the retry flow.
+
+### 4.2. Multiple Retry Tiers Make Ordering Even Less Predictable
+
+Suppose an event moves through delay topics of 1 second, 10 seconds, and 1 minute. A version 2 event may fail fewer times and process right away, while version 1 sits in the longest delay tier.
+
+Without entity version or state checks, events can complete in this order:
+
+~~~text
+version 2 -> completed
+version 3 -> completed
+version 1 -> retry succeeded
+~~~
+
+Never assume a retry topic automatically re-sorts events back into their original offset order. A delay queue coordinates retry timing, not business order restoration.
+
+## 5. Choosing a Strategy by Ordering Requirement
+
+Before selecting a retry strategy, define the ordering scope required by the business:
+
+- **Partition-wide order:** every record in the partition must complete sequentially.
+- **Per-key/entity order:** events for the same `orderId` must follow order, while other entities may still progress.
+- **No strict ordering needed:** late-arriving events can be handled if the consumer checks versions and state.
+- **Cross-topic order:** requires a workflow coordinator or version logic; Kafka does not provide total order across topics.
+
+Decision table:
+
+| Requirement | Usually Suitable Strategy | Trade-off |
 |---|---|---|
-| Giữ thứ tự nghiêm ngặt trong partition | Blocking retry tại chỗ | Một record có thể chặn các record phía sau |
-| Giữ thứ tự theo entity, cho entity khác tiếp tục | Per-key holdback hoặc durable state machine | Phức tạp hơn, cần lưu trạng thái chờ |
-| Cho phép event đến trễ | Retry topic + aggregate version | Consumer phải phát hiện gap và stale event |
-| Event lỗi không thể tự phục hồi | DLT + quy trình replay có kiểm soát | Cần vận hành và theo dõi DLT |
-| Workflow có nhiều topic | Correlation ID, sequence/version và coordinator | Cần điều phối ở tầng ứng dụng |
+| Strict ordering within a partition | Blocking in-place retry | One record can stall subsequent records |
+| Per-entity ordering while other entities progress | Per-key holdback or durable state machine | Higher complexity; requires storing pending state |
+| Late arrivals acceptable | Retry topic + aggregate version | Consumer must detect gaps and stale events |
+| Unrecoverable failing events | DLT + controlled replay procedure | Requires DLT operations and monitoring |
+| Multi-topic workflows | Correlation ID, sequence/version, and coordinator | Requires application-level orchestration |
 
-Không có một chiến lược tối ưu cho mọi topic. Chọn theo hậu quả khi event bước sau được xử lý trước event bước trước.
+No single strategy is optimal for every topic. Choose based on the consequence of a later step processing before an earlier step.
 
-## 6. Blocking retry: giữ thứ tự bằng cách chờ tại chỗ
+## 6. Blocking Retry: Preserving Order by Waiting in Place
 
-Blocking retry thử lại record lỗi trước khi consumer tiếp tục các record sau trong cùng luồng xử lý. Với một partition, record phía sau không được xử lý vượt qua record đang retry theo mô hình xử lý tuần tự.
+Blocking retry retries a failing record before the consumer advances to subsequent records in the same flow. Within a partition, later records do not overtake the retrying record under sequential processing.
 
-Ví dụ:
+Example:
 
 ~~~text
 partition 2:
-offset 100: OrderCreated       -> lỗi, retry
-offset 101: PaymentAuthorized  -> chờ
-offset 102: InventoryReserved  -> chờ
+offset 100: OrderCreated       -> failed, retrying
+offset 101: PaymentAuthorized  -> waiting
+offset 102: InventoryReserved  -> waiting
 
-Sau khi offset 100 thành công:
-offset 101 được xử lý
-offset 102 được xử lý
+After offset 100 succeeds:
+offset 101 is processed
+offset 102 is processed
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Giữ thứ tự xử lý của partition.
-- Không cần phối hợp thứ tự giữa main topic và retry topic.
-- Dễ suy luận khi các event cùng entity nằm trong cùng partition.
-- Phù hợp với quy trình không cho phép bước sau vượt bước trước.
+- Preserves partition processing order.
+- No order coordination needed between main and retry topics.
+- Easy to reason about when events for the same entity share one partition.
+- Suitable for workflows where later steps must not overtake earlier ones.
 
-Nhược điểm:
+Drawbacks:
 
-- Một record lỗi có thể chặn mọi entity khác cùng partition.
-- Downstream lỗi kéo dài làm consumer lag tăng.
-- Retry delay dài có thể làm poll loop không tiến triển.
-- Consumer có thể vượt max.poll.interval.ms nếu retry block không được quản lý đúng.
-- Một partition nóng hoặc có poison message có thể ảnh hưởng nhiều key khác.
+- One failing record can stall every other entity in the same partition.
+- Prolonged downstream errors raise consumer lag.
+- Long retry delays can stall the poll loop.
+- Consumers risk exceeding `max.poll.interval.ms` if blocking retries are not managed carefully.
+- A hot partition or poison message can impact many other keys.
 
-### 6.1. Ví dụ Spring Kafka với DefaultErrorHandler
+### 6.1. Spring Kafka Example with `DefaultErrorHandler`
 
-Có thể cấu hình retry hữu hạn bằng DefaultErrorHandler và FixedBackOff:
+You can configure bounded retries using `DefaultErrorHandler` and `FixedBackOff`:
 
 ~~~java
 @Bean
@@ -233,8 +233,8 @@ public DefaultErrorHandler kafkaErrorHandler(
         );
 
     FixedBackOff backOff = new FixedBackOff(
-        1_000L, // delay giữa các lần retry
-        2L      // số lần retry sau lần giao đầu tiên
+        1_000L, // delay between retries
+        2L      // number of retries after initial delivery
     );
 
     DefaultErrorHandler handler =
@@ -249,44 +249,44 @@ public DefaultErrorHandler kafkaErrorHandler(
 }
 ~~~
 
-Ví dụ minh họa cấu hình Spring Kafka; cần khai báo bean vào listener container factory theo phiên bản đang dùng và bảo đảm DLT có đủ partition để nhận record từ partition nguồn. Nếu không dùng DLT, có thể cấu hình recoverer khác theo chính sách ứng dụng.
+This example illustrates Spring Kafka configuration; register the bean on the listener container factory according to your version and ensure the DLT has enough partitions to accept records from source partitions. If not using a DLT, configure another recoverer per application policy.
 
-Với FixedBackOff trong ví dụ, consumer thử lại hữu hạn. Khi hết retry, recoverer publish record sang DLT. Không nên cấu hình retry vô hạn nếu một record có thể bị lỗi cố định.
+With `FixedBackOff` in this example, the consumer performs finite retries. Once exhausted, the recoverer publishes the record to the DLT. Never configure infinite retries when a record can fail permanently.
 
-Lưu ý: khi record được recover thành công bằng cách publish sang DLT, luồng main có thể tiếp tục với offset sau. Vì vậy blocking retry giữ thứ tự trong thời gian record còn đang được retry; việc chuyển record sang DLT không tự bảo đảm event đó sẽ được xử lý trước các event sau. Nếu thứ tự theo entity vẫn bắt buộc sau khi đưa vào DLT, cần giữ entity ở trạng thái blocked hoặc dùng version gate cho đến khi record được phục hồi.
+Note: once a record is successfully recovered by publishing to the DLT, the main stream can continue to subsequent offsets. Thus, blocking retry preserves order only while the record is actively retrying; moving a record to a DLT does not guarantee that event will be processed before later events. If per-entity ordering remains mandatory after DLT routing, keep the entity in a blocked state or use a version gate until the record is recovered.
 
-### 6.2. Backoff có giới hạn
+### 6.2. Bounded Backoff
 
-Backoff giúp giảm áp lực lên dịch vụ đang lỗi. Có thể dùng exponential backoff:
+Backoff reduces pressure on a failing service. Exponential backoff can be used:
 
 ~~~text
-Lần 1: chờ 1 giây
-Lần 2: chờ 2 giây
-Lần 3: chờ 4 giây
-Lần 4: chờ 8 giây
+Attempt 1: wait 1 second
+Attempt 2: wait 2 seconds
+Attempt 3: wait 4 seconds
+Attempt 4: wait 8 seconds
 ~~~
 
-Nên có giới hạn tối đa và cân nhắc jitter để nhiều consumer không retry đồng thời. Retry quá dày có thể tạo retry storm, làm dependency đang phục hồi tiếp tục quá tải.
+Include a maximum cap and consider jitter so multiple consumers do not retry simultaneously. Overly aggressive retries can trigger a retry storm, keeping a recovering dependency overloaded.
 
-### 6.3. Khi nào blocking retry không phù hợp?
+### 6.3. When Is Blocking Retry Unsuitable?
 
-Không nên dùng blocking retry dài cho mọi lỗi nếu:
+Avoid long blocking retries for every failure when:
 
-- Một partition chứa nhiều entity không liên quan.
-- Downstream có sự cố kéo dài nhiều phút.
-- Consumer cần tiếp tục xử lý entity khác.
-- Thời gian retry vượt giới hạn poll hoặc SLA.
-- Poison message có thể chặn partition vô thời hạn.
+- A partition holds many unrelated entities.
+- A downstream outage lasts several minutes.
+- The consumer must keep progressing on other entities.
+- Retry duration exceeds poll limits or SLAs.
+- Poison messages could block a partition indefinitely.
 
-Có thể chuyển record sang DLT sau số lần retry hữu hạn, hoặc thiết kế holdback theo key để chỉ chặn entity lỗi.
+Route records to a DLT after bounded retries, or design per-key holdback to block only the failing entity.
 
-## 7. Non-blocking retry: đưa record sang retry topic
+## 7. Non-Blocking Retry: Routing Records to a Retry Topic
 
-Non-blocking retry chuyển record lỗi sang một topic khác để thử lại sau. Main consumer có thể tiếp tục xử lý các record phía sau.
+Non-blocking retry routes failing records to another topic for later reprocessing. The main consumer continues with subsequent records.
 
-Spring Kafka hỗ trợ retry topic thông qua @RetryableTopic. Framework có thể tạo các retry topic theo cấu hình delay và chuyển record giữa các tầng retry trước khi đưa vào DLT.
+Spring Kafka supports retry topics via `@RetryableTopic`. The framework can create retry topics based on configured delays and advance records across retry tiers before sending them to a DLT.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RetryableTopic(
@@ -309,61 +309,61 @@ public void listen(
 }
 ~~~
 
-Ví dụ dùng annotation của Spring Kafka. Cần kiểm tra import, phiên bản framework, cấu hình topic auto-creation, serializer và DLT handler của ứng dụng. Thuộc tính attempts biểu thị tổng số lần giao theo semantics của phiên bản Spring Kafka; xác nhận lại tài liệu phiên bản đang dùng trước khi đặt số lần retry cho production.
+This example uses Spring Kafka annotations. Verify imports, framework version, topic auto-creation settings, serializers, and the application's DLT handler. The `attempts` attribute denotes total delivery attempts under your Spring Kafka version's semantics; confirm the documentation for your version before setting production retry counts.
 
-### 7.1. DLT handler
+### 7.1. DLT Handler
 
-Có thể khai báo handler cho record đã hết retry:
+You can declare a handler for records that have exhausted retries:
 
 ~~~java
 @DltHandler
 public void handleDlt(
         ConsumerRecord<String, OrderEvent> record) {
 
-    // Ghi eventId, key, topic gốc và lỗi.
-    // Đưa vào quy trình điều tra hoặc replay có kiểm soát.
+    // Log eventId, key, original topic, and error.
+    // Route into investigation or controlled replay workflow.
 }
 ~~~
 
-DLT handler nên ghi nhận tối thiểu:
+A DLT handler should record at minimum:
 
-- Topic, partition và offset gốc nếu có metadata.
-- Entity key và event ID.
+- Original topic, partition, and offset if available in metadata.
+- Entity key and event ID.
 - Aggregate version.
-- Exception class và thông điệp lỗi.
-- Số lần retry và thời điểm lỗi.
-- Correlation ID hoặc trace ID.
+- Exception class and error message.
+- Retry count and failure timestamp.
+- Correlation ID or trace ID.
 
-Không log toàn bộ payload nếu có dữ liệu nhạy cảm hoặc dung lượng lớn.
+Do not log full payloads if they contain sensitive data or are large.
 
-### 7.2. Ưu điểm và giới hạn
+### 7.2. Advantages and Limitations
 
-Ưu điểm:
+Advantages:
 
-- Main topic không bị chặn lâu bởi một record lỗi.
-- Có thể đặt delay dài mà không giữ listener thread chờ.
-- Retry được tách thành luồng riêng, dễ theo dõi.
-- Hữu ích khi downstream lỗi tạm thời nhưng các entity khác vẫn cần tiếp tục.
+- A failing record does not stall the main topic for long.
+- Long delays can be configured without blocking listener threads.
+- Retries run on a separate stream, making them easy to monitor.
+- Useful when downstream fails temporarily while other entities must keep progressing.
 
-Giới hạn:
+Limitations:
 
-- Event mới hơn của cùng key có thể được xử lý trước event đang retry.
-- Retry consumer có thể có tốc độ và concurrency khác main consumer.
-- Delay và nhiều retry tier làm tăng độ phức tạp vận hành.
-- Record có thể được giao nhiều lần, nên consumer phải idempotent.
-- Replay từ DLT có thể làm thứ tự khác với lịch sử ban đầu.
+- Newer events for the same key may be processed before the retrying event.
+- Retry consumers may run at different speeds and concurrency than the main consumer.
+- Delays and multiple retry tiers add operational complexity.
+- Records can be delivered multiple times, so consumers must be idempotent.
+- Replaying from a DLT can change event order relative to original history.
 
-### 7.3. Retry topic không phải một delay queue toàn cục
+### 7.3. A Retry Topic Is Not a Global Delay Queue
 
-Mỗi retry topic là một Kafka topic có partition log riêng và tiến độ đọc riêng theo consumer group. Group ID và cách các listener container tham gia group được framework quản lý theo cấu hình; không nên giả định retry topic có một group ID độc lập nếu chưa kiểm tra cấu hình thực tế. Delay được thực hiện theo cơ chế framework quản lý, chẳng hạn các topic có khoảng delay khác nhau hoặc cơ chế scheduler tương ứng phiên bản.
+Each retry topic is a Kafka topic with its own partition logs and per-consumer-group read progress. Group IDs and how listener containers join groups are managed by the framework per configuration; do not assume a retry topic uses an independent group ID without checking actual settings. Delays are implemented per framework mechanisms, such as separate delay-tiered topics or version-specific schedulers.
 
-Không nên giả định mọi record được phát lại chính xác tại một thời điểm tuyệt đối. Consumer lag, broker load, scheduling và số lượng record chờ đều có thể làm thời điểm retry thực tế trễ hơn cấu hình.
+Do not assume every record replays at an exact wall-clock timestamp. Consumer lag, broker load, scheduling, and queued record counts can push actual retry execution later than configured.
 
-## 8. Giữ thứ tự bằng aggregate version
+## 8. Enforcing Order with Aggregate Versions
 
-Một cách thực tế để chấp nhận non-blocking retry mà vẫn bảo vệ state là gắn version tăng dần cho từng aggregate.
+A practical way to allow non-blocking retries while protecting state is attaching a monotonically increasing version per aggregate.
 
-Ví dụ:
+Example:
 
 ~~~text
 orderId=order-42
@@ -373,13 +373,13 @@ version=3  InventoryReserved
 version=4  ShipmentCreated
 ~~~
 
-Consumer lưu version đã áp dụng. Khi nhận event:
+The consumer stores the applied version. Upon receiving an event:
 
-- Version bằng currentVersion + 1: có thể áp dụng.
-- Version nhỏ hơn hoặc bằng currentVersion: có thể là duplicate hoặc stale event.
-- Version lớn hơn currentVersion + 1: có gap, cần chờ hoặc khôi phục event bị thiếu.
+- Version equals `currentVersion + 1`: eligible to apply.
+- Version less than or equal to `currentVersion`: likely a duplicate or stale event.
+- Version greater than `currentVersion + 1`: gap detected; must wait or recover missing events.
 
-Ví dụ currentVersion đang là 0 nhưng consumer nhận version 2:
+For example, `currentVersion` is 0 yet the consumer receives version 2:
 
 ~~~text
 Current version: 0
@@ -387,16 +387,16 @@ Received version: 2
 
 Expected version: 1
 Result: GAP
-Action: Hold, retry, replay hoặc điều tra
+Action: Hold, retry, replay, or investigate
 ~~~
 
-Không nên áp dụng version 2 chỉ vì record deserialize thành công. Nếu event version 1 vẫn đang ở retry topic, áp dụng version 2 có thể làm trạng thái entity nhảy qua một bước.
+Do not apply version 2 merely because deserialization succeeded. If version 1 is still sitting in a retry topic, applying version 2 skips a step in entity state.
 
-### 8.1. Conditional update trong database
+### 8.1. Conditional Update in the Database
 
-Version check phải được bảo vệ bằng transaction hoặc optimistic locking. Tránh thực hiện đọc version rồi ghi state bằng hai thao tác tách rời.
+Version checks must be protected by a transaction or optimistic locking. Avoid reading the version and writing state as two separate operations.
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 UPDATE orders
@@ -406,35 +406,35 @@ WHERE order_id = :order_id
   AND version = :expected_version;
 ~~~
 
-Nếu số dòng được cập nhật bằng 0, version hiện tại không khớp. Ứng dụng cần xác định đó là duplicate, stale event hay gap.
+If zero rows are updated, the current version did not match. The application must determine whether it is a duplicate, stale event, or gap.
 
-Cách này ngăn event cũ ghi đè state mới nếu nhiều consumer hoặc retry worker cùng tác động lên một entity.
+This prevents old events from overwriting newer state if multiple consumers or retry workers touch the same entity.
 
-### 8.2. Phân biệt duplicate và stale event
+### 8.2. Distinguishing Duplicates from Stale Events
 
-Giả sử currentVersion = 4:
+Suppose `currentVersion = 4`:
 
-| Version nhận được | Diễn giải có thể | Hướng xử lý |
+| Received Version | Possible Interpretation | Handling Approach |
 |---:|---|---|
-| 5 | Bước tiếp theo | Áp dụng nếu state transition hợp lệ |
-| 4 | Có thể duplicate cùng version | Kiểm tra event ID hoặc event đã xử lý |
-| 3 | Event cũ/stale | Không ghi đè state mới |
-| 7 | Gap version 5 và 6 | Hold hoặc khôi phục các event còn thiếu |
+| 5 | Next step | Apply if state transition is valid |
+| 4 | Possible duplicate of same version | Check event ID or processed-events table |
+| 3 | Old/stale event | Do not overwrite newer state |
+| 7 | Gap for versions 5 and 6 | Hold or recover missing events |
 
-Version không thay thế event ID. Hai event khác nhau có thể cùng version nếu mô hình nghiệp vụ cho phép nhiều event trong một transaction; khi đó cần sequence chi tiết hơn hoặc một quy ước version rõ ràng.
+Version does not replace event ID. Two distinct events might share a version if the domain model allows multiple events within a single transaction; in that case, use finer sequence numbers or an explicit versioning convention.
 
-## 9. Per-key holdback: chặn entity lỗi nhưng cho entity khác tiếp tục
+## 9. Per-Key Holdback: Block the Failing Entity, Let Others Continue
 
-Nếu nghiệp vụ cần giữ thứ tự theo entity nhưng không muốn chặn cả partition, có thể xây dựng một cơ chế holdback.
+If business logic requires per-entity ordering without stalling the entire partition, build a holdback mechanism.
 
-Khi version 1 của order-42 lỗi:
+When version 1 of `order-42` fails:
 
-1. Ghi trạng thái order-42 đang bị blocked tại version 1.
-2. Khi nhận version 2 của order-42, không áp dụng ngay.
-3. Lưu version 2 vào một vùng chờ bền vững.
-4. Event của order-57 vẫn có thể tiếp tục xử lý.
-5. Khi version 1 được retry thành công, xử lý tiếp version 2.
-6. Xóa trạng thái blocked khi entity đã bắt kịp.
+1. Mark `order-42` as blocked at version 1.
+2. When version 2 of `order-42` arrives, do not apply it immediately.
+3. Persist version 2 into a durable waiting store.
+4. Events for `order-57` can continue processing.
+5. Once version 1 succeeds on retry, process version 2 next.
+6. Clear the blocked state once the entity catches up.
 
 ~~~text
 order-42:
@@ -446,90 +446,90 @@ order-57:
   version 1 -> process
   version 2 -> process
 
-Sau khi order-42 version 1 thành công:
+After order-42 version 1 succeeds:
   order-42 version 2 -> process
   order-42 version 3 -> process
 ~~~
 
-Cách này cô lập lỗi theo entity thay vì theo partition. Tuy nhiên, cần lưu holdback bền vững để consumer restart không làm mất event chờ.
+This isolates failures per entity rather than per partition. However, holdback state must be persisted durably so consumer restarts do not lose waiting events.
 
-### 9.1. Holdback cần những thành phần nào?
+### 9.1. What Components Does Holdback Require?
 
-Một thiết kế thường cần:
+A typical design needs:
 
-- Entity ID và version đang chờ.
-- Event ID và payload hoặc vị trí tham chiếu đến payload.
-- Trạng thái retry và số lần thử.
-- Thời điểm tiếp theo được phép retry.
-- Trạng thái blocked/unblocked.
-- Cơ chế lock hoặc lease để chỉ một worker xử lý entity tại một thời điểm.
-- Cơ chế xóa/hoàn tất event sau khi side effect đã commit.
+- Entity ID and pending version.
+- Event ID and payload or payload reference.
+- Retry status and attempt count.
+- Next eligible retry timestamp.
+- Blocked/unblocked state.
+- Lock or lease mechanism so only one worker processes an entity at a time.
+- Cleanup/completion logic after side effects commit.
 
-Không nên giữ mọi event chờ trong RAM. Nếu process chết, các event đó sẽ mất khỏi bộ nhớ dù offset Kafka có thể đã được commit.
+Never keep waiting events solely in memory. If the process crashes, in-memory events are lost even if Kafka offsets have been committed.
 
-### 9.2. Tránh deadlock logic
+### 9.2. Avoiding Logical Deadlocks
 
-Nếu entity bị blocked vì version 1, không được yêu cầu version 2 hoàn tất để version 1 được retry. Trạng thái holdback phải cho phép version thiếu được xử lý độc lập.
+If an entity is blocked on version 1, never require version 2 to complete before version 1 can retry. Holdback state must allow missing versions to be processed independently.
 
-Cần đặt giới hạn số event chờ và thời gian chờ. Nếu một entity bị blocked quá lâu, cảnh báo và đưa vào quy trình vận hành thay vì tích lũy vô hạn.
+Set limits on waiting event counts and wait duration. If an entity stays blocked too long, alert and escalate to operations rather than accumulating indefinitely.
 
-## 10. Retry theo partition hay theo key?
+## 10. Partition-Level vs. Key-Level Retry
 
-Hai phạm vi này có đánh đổi khác nhau.
+These two scopes involve different trade-offs.
 
-| Tiêu chí | Blocking retry theo partition | Holdback theo key |
+| Criterion | Partition-Level Blocking Retry | Per-Key Holdback |
 |---|---|---|
-| Phạm vi bị chặn | Mọi key trong partition | Chỉ entity đang lỗi |
-| Độ phức tạp | Thấp hơn | Cao hơn |
-| Thứ tự partition | Dễ giữ | Cần version và completion tracking |
-| Throughput khi có poison event | Có thể giảm mạnh | Entity khác vẫn tiến triển |
-| Lưu trạng thái chờ | Không cần kho holdback riêng | Cần lưu bền vững |
-| Vận hành | Dễ suy luận hơn | Cần monitor blocked entity và backlog |
-| Phù hợp | Workflow ít lỗi, thứ tự nghiêm ngặt toàn partition | Nhiều entity độc lập, cần cô lập lỗi |
+| Blocked scope | Every key in the partition | Only the failing entity |
+| Complexity | Lower | Higher |
+| Partition ordering | Easy to maintain | Requires version and completion tracking |
+| Throughput under poison events | Can drop sharply | Other entities keep progressing |
+| Waiting state storage | No separate holdback store needed | Requires durable storage |
+| Operations | Easier to reason about | Must monitor blocked entities and backlogs |
+| Best fit | Low-error workflows with strict partition-wide order | Many independent entities requiring fault isolation |
 
-Nếu một partition có nhiều entity độc lập, blocking retry có thể làm một order lỗi chặn hàng nghìn order khác. Holdback giảm phạm vi ảnh hưởng nhưng cần thiết kế dữ liệu và concurrency cẩn thận.
+If a partition carries many independent entities, blocking retry can let one failing order stall thousands of others. Holdback narrows blast radius, but requires careful data and concurrency design.
 
-Không có lựa chọn đúng tuyệt đối. Đo tỷ lệ lỗi, thời gian phục hồi và mức ảnh hưởng nghiệp vụ trước khi quyết định.
+There is no absolute right answer. Measure error rates, recovery times, and business impact before deciding.
 
-## 11. Phân loại lỗi trước khi retry
+## 11. Classify Errors Before Retrying
 
-Không phải mọi exception đều nên retry.
+Not every exception should be retried.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Approach |
 |---|---|---|
-| Lỗi tạm thời | Timeout, connection reset, HTTP 503 | Retry hữu hạn với backoff |
-| Rate limit | HTTP 429 | Retry theo Retry-After hoặc backoff có jitter |
-| Lỗi dữ liệu | JSON sai, thiếu field bắt buộc | Không retry vô hạn; chuyển DLT |
-| Lỗi nghiệp vụ vĩnh viễn | Đơn hàng đã hủy, trạng thái không hợp lệ | Cách ly hoặc xử lý theo quy tắc nghiệp vụ |
-| Lỗi cấu hình | Credential sai, ACL thiếu | Sửa cấu hình; retry không tự giải quyết |
-| Lỗi schema | Schema không tương thích | Kiểm tra version, có thể DLT hoặc chờ rollout |
-| Lỗi phụ thuộc kéo dài | Database outage | Retry có giới hạn, circuit breaker và backpressure |
+| Transient errors | Timeout, connection reset, HTTP 503 | Finite retry with backoff |
+| Rate limit | HTTP 429 | Retry per `Retry-After` or backoff with jitter |
+| Data errors | Malformed JSON, missing required field | Do not retry endlessly; route to DLT |
+| Permanent business errors | Cancelled order, invalid state | Quarantine or handle per business rules |
+| Config errors | Bad credentials, missing ACLs | Fix config; retries will not self-heal |
+| Schema errors | Incompatible schema | Check versions; DLT or await rollout |
+| Prolonged dependency outage | Database outage | Bounded retry, circuit breaker, and backpressure |
 
-Một lỗi được xem là retryable hay không nên dựa trên nguyên nhân, không chỉ dựa vào superclass exception.
+Whether an error is retryable should depend on root cause, not merely the exception superclass.
 
-### 11.1. Exponential backoff và jitter
+### 11.1. Exponential Backoff and Jitter
 
-Nếu nhiều consumer cùng retry sau đúng một khoảng thời gian cố định, chúng có thể tạo ra đợt request dồn dập khi downstream phục hồi.
+If many consumers retry after the exact same fixed interval, they can create a traffic spike when downstream recovers.
 
-Exponential backoff tăng dần khoảng chờ:
+Exponential backoff progressively increases wait times:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times multiplier^{n-1})
 \]
 
-Có thể thêm jitter để phân tán thời điểm retry:
+Jitter can be added to spread retry timing:
 
 \[
 actualDelay = random(0, delay_n)
 \]
 
-Đây là công thức minh họa. Cần chọn kiểu jitter và giới hạn phù hợp với SLA. Không nên để retry kéo dài hơn thời gian lưu giữ dữ liệu hoặc cửa sổ nghiệp vụ cho phép.
+These formulas are illustrative. Select jitter strategies and bounds matching SLAs. Never let retries extend past data retention or allowed business windows.
 
-## 12. Idempotency: record có thể được xử lý nhiều lần
+## 12. Idempotency: Records May Be Processed Multiple Times
 
-Retry topic, DLT replay và consumer restart đều có thể khiến cùng một event được xử lý nhiều lần. Vì vậy, side effect phải được thiết kế idempotent.
+Retry topics, DLT replays, and consumer restarts can all cause the same event to be processed repeatedly. Therefore, side effects must be designed to be idempotent.
 
-Một cách là lưu event ID vào inbox với unique constraint:
+One approach stores event IDs in an inbox table with a unique constraint:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -540,65 +540,65 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong một transaction database:
+Within one database transaction:
 
-1. Insert event ID vào inbox.
-2. Nếu event ID đã tồn tại, không thực hiện lại side effect.
-3. Kiểm tra aggregate version.
-4. Cập nhật state.
-5. Commit transaction.
+1. Insert the event ID into the inbox.
+2. If the event ID already exists, skip re-applying the side effect.
+3. Check the aggregate version.
+4. Update state.
+5. Commit the transaction.
 
-Nếu consumer crash sau khi database commit nhưng trước khi Kafka offset được commit, record có thể được giao lại. Inbox giúp lần giao lại không tạo side effect trùng.
+If the consumer crashes after database commit but before Kafka offset commit, the record may be redelivered. The inbox prevents redelivery from duplicating side effects.
 
-Idempotency không tự bảo đảm ordering. Một event version cũ có event ID mới vẫn cần bị từ chối bằng version/state transition.
+Idempotency alone does not enforce ordering. An older-version event carrying a new event ID still needs to be rejected via version/state transition checks.
 
-## 13. DLT và replay có kiểm soát
+## 13. DLT and Controlled Replay
 
-DLT là nơi lưu record không thể xử lý sau chính sách retry. DLT cần có quy trình vận hành rõ ràng:
+A DLT holds records that remain unprocessable after the retry policy. DLTs require clear operational procedures:
 
-- Cảnh báo khi DLT tăng.
-- Lưu exception và metadata gốc.
-- Phân loại lỗi dữ liệu, lỗi nghiệp vụ và lỗi hạ tầng.
-- Xác định nguyên nhân trước khi replay.
-- Replay vào topic gốc hoặc luồng recovery có kiểm soát.
-- Kiểm tra key, partition, event ID và aggregate version.
-- Ghi nhận ai thực hiện replay, lúc nào và vì sao.
+- Alert when DLT counts climb.
+- Store exceptions and original metadata.
+- Classify data, business, and infrastructure failures.
+- Identify root cause before replaying.
+- Replay into the source topic or a controlled recovery stream.
+- Verify key, partition, event ID, and aggregate version.
+- Audit who executed the replay, when, and why.
 
-### 13.1. Replay DLT có thể làm đảo thứ tự
+### 13.1. DLT Replay Can Invert Ordering
 
-Giả sử version 1 và version 2 cùng vào DLT, nhưng operator replay version 2 trước. Nếu consumer không kiểm tra version, state có thể chuyển sai.
+Suppose version 1 and version 2 both enter the DLT, and an operator replays version 2 first. If the consumer does not validate versions, state can transition incorrectly.
 
-Khi replay:
+During replay:
 
-1. Nhóm record theo entity key.
-2. Sắp xếp theo aggregate version hoặc sequence nghiệp vụ.
-3. Kiểm tra event trước đó đã được áp dụng chưa.
-4. Replay version thiếu trước.
-5. Xác minh state sau mỗi batch.
-6. Theo dõi duplicate và side effect.
+1. Group records by entity key.
+2. Sort by aggregate version or business sequence.
+3. Verify whether earlier events were already applied.
+4. Replay missing versions first.
+5. Verify state after each batch.
+6. Monitor duplicates and side effects.
 
-Không nên replay toàn bộ DLT một cách mù quáng vào production. Cần dry-run, giới hạn tốc độ và kế hoạch rollback hoặc bù trừ nghiệp vụ.
+Never blindly replay an entire DLT into production. Run dry-runs, rate limits, and prepare rollback or business compensation plans.
 
-### 13.2. Giữ metadata gốc
+### 13.2. Preserve Original Metadata
 
-Khi chuyển record sang retry topic hoặc DLT, nên giữ:
+When routing records to retry topics or DLTs, preserve:
 
-- Original topic, partition, offset.
+- Original topic, partition, and offset.
 - Entity key.
-- Event ID và aggregate version.
-- Timestamp gốc.
-- Retry attempt và exception.
+- Event ID and aggregate version.
+- Original timestamp.
+- Retry attempt and exception.
 - Trace/correlation ID.
 
-Framework có thể lưu một số thông tin gốc trong headers. Tên header cụ thể phụ thuộc phiên bản Spring Kafka và cấu hình; ứng dụng nên dùng API của framework thay vì tự giả định tên header nội bộ.
+Frameworks may store some original metadata in headers. Exact header names depend on Spring Kafka version and settings; applications should use framework APIs rather than hardcoding internal header names.
 
-## 14. Spring Kafka: chọn blocking hay retry topic
+## 14. Spring Kafka: Choosing Blocking vs. Retry Topics
 
-Spring Kafka hỗ trợ cả blocking retry qua error handler và non-blocking retry qua retry topic.
+Spring Kafka supports both blocking retries via error handlers and non-blocking retries via retry topics.
 
-### 14.1. Blocking retry với DefaultErrorHandler
+### 14.1. Blocking Retry with `DefaultErrorHandler`
 
-Mẫu cấu hình:
+Configuration pattern:
 
 ~~~java
 @Bean
@@ -629,9 +629,9 @@ public DefaultErrorHandler errorHandler(
 }
 ~~~
 
-Cấu hình này minh họa retry tại chỗ với backoff hữu hạn và chuyển record đã recover sang DLT. Cần kết nối handler vào listener container factory và cấu hình DLT phù hợp.
+This configures in-place retry with finite backoff and routes recovered records to a DLT. Attach the handler to the listener container factory and configure the DLT appropriately.
 
-### 14.2. Non-blocking retry với @RetryableTopic
+### 14.2. Non-Blocking Retry with `@RetryableTopic`
 
 ~~~java
 @RetryableTopic(
@@ -653,36 +653,36 @@ public void consume(
 }
 ~~~
 
-Spring Kafka tự tổ chức các retry topic và chuyển record theo chính sách backoff. Cần xem xét giới hạn theo phiên bản:
+Spring Kafka manages retry topics and forwards records per the backoff policy. Review version-specific considerations:
 
-- Retry topic naming và topic creation.
-- Số partition và replication factor của retry/DLT.
-- Exception được retry hoặc loại trừ.
-- DLT handler và cách publish record lỗi.
-- Serializer/deserializer cho cả record thành công và raw payload lỗi.
-- Concurrency và consumer group của retry listener.
-- Tác động tới ordering theo key.
-- Khả năng retry topic bị lag khi downstream vẫn lỗi.
+- Retry topic naming and topic creation.
+- Partition counts and replication factors for retry/DLT topics.
+- Included or excluded retry exceptions.
+- DLT handlers and failing-record publishing behavior.
+- Serializers/deserializers for both valid records and raw failing payloads.
+- Concurrency and consumer groups for retry listeners.
+- Impact on key-based ordering.
+- Potential retry topic lag when downstream stays down.
 
-Non-blocking retry không phù hợp nếu yêu cầu nghiêm ngặt là không để event sau của cùng partition/entity được xử lý trước event lỗi, trừ khi có cơ chế version gate hoặc holdback.
+Non-blocking retry is unsuitable if you strictly require that later events on the same partition/entity never process ahead of a failing event, unless protected by version gates or holdback.
 
-### 14.3. Không trộn hai chiến lược mà không rõ ranh giới
+### 14.3. Do Not Mix Both Strategies Without Clear Boundaries
 
-Một ứng dụng có thể có lỗi được retry blocking và lỗi khác chuyển retry topic, nhưng phải phân loại exception rõ ràng. Nếu cùng một exception lúc thì blocking, lúc thì non-blocking, hành vi thứ tự sẽ khó dự đoán và khó vận hành.
+An application may retry certain exceptions blocking and route others to retry topics, provided exception classification is explicit. If the same exception is sometimes blocking and sometimes non-blocking, ordering behavior becomes unpredictable and hard to operate.
 
-Tạo một bảng phân loại lỗi và thống nhất chính sách:
+Create an error classification table and standardize policies:
 
-| Exception | Retry policy | Có cho event sau tiếp tục? |
+| Exception | Retry Policy | Allow Later Events to Continue? |
 |---|---|---|
-| DatabaseTimeoutException | Retry topic hoặc blocking tùy ordering | Theo yêu cầu entity |
-| InvalidPayloadException | DLT ngay | Thường có, sau khi cách ly |
-| RateLimitException | Retry topic với delay | Có thể, nếu version gate bảo vệ |
-| OutOfOrderEventException | Holdback hoặc retry có điều kiện | Không áp dụng event vượt version |
-| AuthenticationException | Dừng/cảnh báo và sửa cấu hình | Không retry dồn dập |
+| DatabaseTimeoutException | Retry topic or blocking per ordering needs | Per entity requirement |
+| InvalidPayloadException | Immediate DLT | Usually yes, once isolated |
+| RateLimitException | Retry topic with delay | Yes, if protected by version gate |
+| OutOfOrderEventException | Holdback or conditional retry | Do not apply out-of-version events |
+| AuthenticationException | Stop/alert and fix configuration | Do not retry aggressively |
 
-## 15. Retry topic và nhiều topic: không có total order
+## 15. Retry Topics and Multiple Topics: No Total Order
 
-Nếu workflow phát event vào nhiều topic, thứ tự càng cần được quản lý ở tầng ứng dụng.
+If a workflow emits events across multiple topics, ordering must be managed even more explicitly at the application layer.
 
 ~~~text
 orders:
@@ -695,36 +695,36 @@ inventory:
   InventoryReserved(order-42)
 ~~~
 
-Mỗi topic có partition log riêng. Dù cùng key order-42, Kafka không cung cấp một offset chung hoặc thứ tự tổng thể giữa orders, payments và inventory.
+Each topic has separate partition logs. Even with the same key `order-42`, Kafka provides no shared offset or total order across `orders`, `payments`, and `inventory`.
 
-Nếu một event trong orders bị retry, event trong payments vẫn có thể được xử lý. Muốn bảo vệ workflow, có thể:
+If an event in `orders` retries, an event in `payments` can still be processed. To protect workflows, you can:
 
-- Dùng một topic aggregate-events chứa nhiều event type.
-- Gắn aggregateVersion xuyên suốt các bước.
-- Dùng saga/state machine điều phối chuyển trạng thái.
-- Kiểm tra prerequisite trước khi áp dụng side effect.
-- Hold event nếu bước trước chưa hoàn tất.
+- Use a single `aggregate-events` topic carrying multiple event types.
+- Attach `aggregateVersion` across all steps.
+- Use a saga/state machine to coordinate state transitions.
+- Verify prerequisites before applying side effects.
+- Hold events if preceding steps have not completed.
 
-Kafka transaction có thể ghi nhiều record nguyên tử trong phạm vi Kafka transaction, nhưng không tạo thứ tự nghiệp vụ giữa các topic và không bao trùm database/API ngoài Kafka.
+Kafka transactions can write multiple records atomically within Kafka, but do not establish business ordering across topics and do not cover external databases or APIs.
 
-## 16. Quan sát retry và tác động đến ordering
+## 16. Observing Retries and Ordering Impact
 
-Không chỉ theo dõi tổng số record retry. Cần quan sát theo topic, key và version để phát hiện entity bị đảo thứ tự.
+Do not track only total retry counts. Observe by topic, key, and version to spot out-of-order entities.
 
-| Metric hoặc dấu hiệu | Ý nghĩa |
+| Metric or Signal | Meaning |
 |---|---|
-| Retry topic lag | Record đang chờ retry tích tụ |
-| DLT record count | Lỗi không được phục hồi tự động |
-| Retry attempts per event | Số lần thử và nhóm lỗi phổ biến |
-| Retry age | Tuổi của record từ lần lỗi đầu tiên |
-| Main topic consumer lag | Main consumer có đang tiến triển không |
-| Version gap count | Event bước sau đến khi version trước chưa hoàn tất |
-| Stale event count | Event cũ đến sau state mới |
-| Duplicate event ID | Record được giao hoặc publish lặp |
-| Per-key blocked duration | Entity bị hold quá lâu |
-| Retry publish failure | Framework không thể chuyển record sang retry topic |
+| Retry topic lag | Records piling up waiting to retry |
+| DLT record count | Failures not automatically recovered |
+| Retry attempts per event | Attempt counts and common failure categories |
+| Retry age | Age of a record since its first failure |
+| Main topic consumer lag | Whether the main consumer is making progress |
+| Version gap count | Later steps arriving before earlier versions completed |
+| Stale event count | Older events arriving after newer state |
+| Duplicate event ID | Records redelivered or republished redundantly |
+| Per-key blocked duration | Entities held back for too long |
+| Retry publish failure | Framework unable to forward records to a retry topic |
 
-Log nên có:
+Logs should include:
 
 ~~~text
 entityKey=order-42
@@ -738,75 +738,75 @@ exception=DatabaseTimeoutException
 nextRetryAt=2026-11-20T10:30:00Z
 ~~~
 
-Không cần log payload đầy đủ nếu có dữ liệu nhạy cảm. Event ID, key đã được kiểm soát và metadata gốc thường đủ để điều tra.
+Avoid logging full payloads if they contain sensitive data. Event ID, sanitized keys, and original coordinates are typically sufficient for investigation.
 
-## 17. Runbook khi retry làm sai thứ tự
+## 17. Runbook When Retries Cause Out-of-Order State
 
-Khi phát hiện event version 2 đã được áp dụng trong khi version 1 đang ở retry topic:
+When detecting that version 2 was applied while version 1 sits in a retry topic:
 
-1. Xác định entity key và aggregate version hiện tại.
-2. Tạm ngăn các event mới của entity đó tạo thêm side effect nếu cần.
-3. Kiểm tra retry topic và DLT để tìm version còn thiếu.
-4. Kiểm tra event ID để phân biệt duplicate với event chưa xử lý.
-5. Khôi phục version thiếu theo thứ tự.
-6. Dùng conditional update hoặc state machine để không ghi đè state mới.
-7. Nếu đã phát sinh side effect không thể đảo ngược, thực hiện nghiệp vụ bù trừ.
-8. Xác minh trạng thái cuối và giải phóng entity khỏi holdback.
-9. Điều chỉnh retry policy nếu lỗi tương tự có thể lặp lại.
+1. Identify the entity key and current aggregate version.
+2. Temporarily halt new events for that entity from creating further side effects if needed.
+3. Inspect retry topics and DLT to locate missing versions.
+4. Check event IDs to separate duplicates from unprocessed events.
+5. Recover missing versions in order.
+6. Use conditional updates or a state machine so newer state is not overwritten.
+7. If irreversible side effects already occurred, issue business compensation.
+8. Verify final state and release the entity from holdback.
+9. Adjust the retry policy if similar failures can recur.
 
-Không reset offset của main topic một cách tùy tiện để cố khôi phục thứ tự. Reset offset có thể làm phát lại nhiều record và tạo duplicate side effect.
+Never arbitrarily reset offsets on the main topic to restore order. Resetting offsets can replay many records and trigger duplicate side effects.
 
-## 18. Chọn retry strategy cho từng loại workload
+## 18. Choosing a Retry Strategy by Workload
 
-| Workload | Đặc tính | Chiến lược thường phù hợp |
+| Workload | Characteristics | Typically Suitable Strategy |
 |---|---|---|
-| Ledger hoặc giao dịch tài chính | Thứ tự và tính đúng đắn rất nghiêm ngặt | Blocking retry có giới hạn, version gate, inbox/outbox |
-| Order workflow | Các bước của cùng order phải tuần tự | Key=orderId, version, blocking hoặc per-key holdback |
-| Notification | Có thể chấp nhận đến trễ hoặc đổi thứ tự trong giới hạn | Retry topic, idempotent delivery |
-| Telemetry | Nhiều record, có thể bỏ qua một số lỗi dữ liệu | Retry hữu hạn, DLT và xử lý theo lô |
-| Projection/read model | Có thể rebuild hoặc replay | Retry topic + version check + rebuild strategy |
-| Inventory reservation | Không được trừ/giữ tồn kho hai lần | Idempotency, conditional update và version gate |
+| Ledger or financial transactions | Very strict ordering and correctness | Bounded blocking retry, version gate, inbox/outbox |
+| Order workflow | Steps of the same order must run sequentially | Key=`orderId`, version, blocking or per-key holdback |
+| Notifications | Can tolerate delays or bounded reordering | Retry topics, idempotent delivery |
+| Telemetry | High volume; some data errors acceptable | Finite retries, DLT, and batch handling |
+| Projections/read models | Rebuildable or replayable | Retry topics + version check + rebuild strategy |
+| Inventory reservation | Must not deduct/reserve stock twice | Idempotency, conditional updates, and version gates |
 
-Đây là gợi ý thiết kế ban đầu. Cần xác nhận RPO, RTO, thứ tự nghiệp vụ và hậu quả của duplicate trước khi triển khai.
+These are initial design guidelines. Confirm RPO, RTO, business ordering, and duplicate consequences before deploying.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-- **Cho rằng cùng key bảo đảm thứ tự xuyên qua retry topic:** mỗi topic là một log riêng.
-- **Dùng non-blocking retry cho workflow nghiêm ngặt mà không version gate:** event bước sau có thể vượt event lỗi.
-- **Retry vô hạn:** poison message có thể gây retry storm và tích tụ backlog.
-- **Không phân loại exception:** lỗi dữ liệu cố định bị retry như lỗi mạng tạm thời.
-- **Chỉ có DLT nhưng không có replay runbook:** record bị cách ly nhưng không có đường phục hồi.
-- **Replay DLT không sắp xếp theo entity version:** state có thể tiếp tục sai.
-- **Commit offset ngay sau khi enqueue worker:** crash có thể làm mất tác vụ chưa hoàn tất.
-- **Không idempotent consumer:** retry hoặc replay tạo side effect trùng.
-- **Tăng retry delay mà không theo dõi tuổi record:** event có thể trễ quá SLA nghiệp vụ.
-- **Không giữ original metadata:** khó truy vết record từ retry/DLT về partition gốc.
-- **Cho rằng retry topic là delay queue chính xác:** thời điểm retry còn phụ thuộc lag và scheduling.
-- **Cho rằng Kafka transaction tự bảo vệ database:** transaction Kafka không tự bao trùm side effect ngoài Kafka.
+- **Assuming the same key guarantees order across retry topics:** each topic is a separate log.
+- **Using non-blocking retry for strict workflows without version gates:** later steps can overtake failing events.
+- **Retrying infinitely:** poison messages can cause retry storms and backlog buildup.
+- **Skipping exception classification:** permanent data errors get retried like transient network glitches.
+- **Having a DLT with no replay runbook:** records sit isolated with no recovery path.
+- **Replaying DLTs without sorting by entity version:** state can break again.
+- **Committing offsets right after enqueueing to workers:** crashes can lose incomplete tasks.
+- **Non-idempotent consumers:** retries or replays duplicate side effects.
+- **Increasing retry delays without tracking record age:** events exceed business SLAs.
+- **Dropping original metadata:** hard to trace records from retry/DLT back to source partitions.
+- **Treating retry topics as exact delay timers:** actual retry timing also depends on lag and scheduling.
+- **Assuming Kafka transactions protect databases:** Kafka transactions do not cover side effects outside Kafka.
 
-## 20. Checklist thiết kế retry topic
+## 20. Retry Topic Design Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to Confirm |
 |---|---|
-| Error classification | Lỗi nào retry, lỗi nào DLT ngay? |
-| Retry count | Số lần thử có giới hạn không? |
-| Backoff | Có exponential backoff, max delay và jitter phù hợp không? |
-| Ordering scope | Cần giữ thứ tự toàn partition hay theo entity key? |
-| Key preservation | Key gốc có được giữ khi publish retry không? |
-| Partitioning | Retry topic có partition strategy phù hợp không? |
-| Version gate | Consumer có phát hiện duplicate, stale event và gap không? |
-| Holdback | Có cần lưu bền vững event sau của entity đang lỗi không? |
-| Idempotency | Side effect có chống duplicate không? |
-| DLT | Có cảnh báo, điều tra và replay có kiểm soát không? |
-| Observability | Có theo dõi retry age, lag, DLT và version gap không? |
-| Retention | Retry/DLT có giữ dữ liệu đủ lâu cho vận hành không? |
-| Capacity | Retry consumer và downstream có đủ capacity khi backlog phục hồi không? |
-| Spring Kafka | Annotation/error handler có tương thích phiên bản và listener type không? |
+| Error classification | Which errors retry and which go straight to DLT? |
+| Retry count | Is the number of attempts bounded? |
+| Backoff | Are exponential backoff, max delay, and jitter appropriate? |
+| Ordering scope | Is strict ordering needed partition-wide or per entity key? |
+| Key preservation | Is the original key preserved when publishing retries? |
+| Partitioning | Does the retry topic use an appropriate partition strategy? |
+| Version gate | Do consumers detect duplicates, stale events, and gaps? |
+| Holdback | Do later events for a failing entity need durable storage? |
+| Idempotency | Are side effects protected against duplicates? |
+| DLT | Are alerting, investigation, and controlled replay in place? |
+| Observability | Are retry age, lag, DLT, and version gaps monitored? |
+| Retention | Do retry/DLT topics retain data long enough for operations? |
+| Capacity | Do retry consumers and downstreams have capacity when backlogs clear? |
+| Spring Kafka | Are annotations/error handlers compatible with version and listener type? |
 
-## 21. Kết luận
+## 21. Conclusion
 
-Retry topic giúp tách record lỗi khỏi luồng chính và thử lại sau một khoảng delay, nhờ đó main consumer có thể tiếp tục xử lý. Đổi lại, record đang retry có thể bị event mới hơn của cùng key vượt qua. Cùng key chỉ giúp định tuyến theo partition trong từng topic; nó không tạo thứ tự tổng thể giữa main topic, retry topic và DLT.
+Retry topics decouple failing records from the main flow and reprocess them after a delay so the main consumer can keep advancing. In exchange, newer events with the same key can overtake a retrying event. Sharing a key only routes records to partitions within each topic; it does not enforce total order across the main topic, retry topics, and DLT.
 
-Nếu thứ tự nghiêm ngặt quan trọng, blocking retry tại chỗ giữ partition ordering tốt hơn nhưng có thể chặn các entity khác cùng partition. Nếu cần non-blocking retry, hãy dùng aggregate version, idempotent consumer và state transition có điều kiện; khi cần cô lập lỗi theo entity, xây dựng per-key holdback bền vững. DLT và replay phải có runbook, giữ metadata gốc và phục hồi theo version.
+When strict ordering matters, in-place blocking retries preserve partition order better, though they can block other entities in the same partition. When non-blocking retries are required, use aggregate versions, idempotent consumers, and conditional state transitions; when per-entity fault isolation is needed, build durable per-key holdback. DLTs and replays must have runbooks, retain original metadata, and restore state in version order.
 
-Một chiến lược retry đáng tin cậy luôn kết hợp phân loại lỗi, retry hữu hạn, backoff, idempotency, quan sát backlog và quy trình phục hồi. Chọn chiến lược dựa trên hậu quả nghiệp vụ khi event đến trễ hoặc sai thứ tự, không chỉ dựa trên mong muốn làm consumer tiếp tục chạy.
+A reliable retry strategy always combines error classification, finite retries, backoff, idempotency, backlog visibility, and recovery procedures. Choose your strategy based on the business impact of late or out-of-order events, not merely to keep the consumer moving.

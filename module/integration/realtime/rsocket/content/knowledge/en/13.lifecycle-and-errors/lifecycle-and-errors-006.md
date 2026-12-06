@@ -1,18 +1,18 @@
-# Phân biệt kết quả rỗng với tài nguyên không tồn tại
+# Distinguishing Empty Results from Non-Existent Resources
 
-Trong ứng dụng RSocket, một truy vấn có thể hoàn tất mà không phát ra giá trị. Điều đó không tự động có nghĩa tài nguyên được hỏi không tồn tại. `Mono.empty()` diễn tả một publisher không phát phần tử nào rồi hoàn tất; `NOT_FOUND` là kết luận nghiệp vụ rằng tài nguyên được định danh không tồn tại hoặc không thể được tìm thấy theo phạm vi truy vấn. Hai ý nghĩa này có thể trùng nhau trong một contract đơn giản, nhưng không nên mặc định chúng luôn giống nhau.
+In an RSocket application, a query can complete without emitting a value. That does not automatically mean the requested resource does not exist. `Mono.empty()` expresses a publisher that emits no items and completes; `NOT_FOUND` is a business conclusion that the identified resource does not exist or cannot be found within the query scope. These two meanings may overlap in a simple contract, but you should not assume they are always the same.
 
-Sự phân biệt này quan trọng khi thiết kế API realtime bằng Java và Spring Boot. Client cần biết mình đang nhận một kết quả hợp lệ nhưng không có dữ liệu, một danh sách rỗng, một tài nguyên không tồn tại, hay một lỗi kỹ thuật khiến kết quả chưa xác định. Nếu server dùng một tín hiệu rỗng cho tất cả tình huống, client khó quyết định có hiển thị trạng thái “không có dữ liệu”, báo “không tìm thấy”, thử lại hay yêu cầu người dùng kiểm tra đầu vào.
+This distinction matters when designing realtime APIs with Java and Spring Boot. The client needs to know whether it is receiving a valid result with no data, an empty list, a non-existent resource, or a technical error leaving the outcome indeterminate. If the server uses a single empty signal for all situations, the client struggles to decide whether to display a "no data" state, report "not found", retry, or ask the user to check their input.
 
-## 1. `Mono.empty()` biểu diễn điều gì?
+## 1. What Does `Mono.empty()` Represent?
 
-Trong Project Reactor, `Mono<T>` có thể phát tối đa một phần tử. Một `Mono` có ba kết quả kết thúc thường gặp:
+In Project Reactor, `Mono<T>` can emit at most one item. A `Mono` has three common terminal outcomes:
 
-- **Có giá trị:** phát một phần tử bằng `onNext(value)`, sau đó hoàn tất bằng `onComplete()`.
-- **Rỗng:** không phát `onNext`, chỉ phát `onComplete()`.
-- **Lỗi:** phát `onError(error)` và kết thúc.
+- **With value:** emits one item via `onNext(value)`, then completes via `onComplete()`.
+- **Empty:** emits no `onNext`, only `onComplete()`.
+- **Error:** emits `onError(error)` and terminates.
 
-`Mono.empty()` thuộc trường hợp thứ hai. Nó nói rằng publisher đã hoàn tất mà không có giá trị để chuyển xuống. Nó không tự giải thích lý do vì sao không có giá trị. Nguồn có thể không tìm thấy bản ghi, bộ lọc không khớp, dữ liệu tùy chọn chưa được thiết lập hoặc một nhánh xử lý chủ động không phát kết quả.
+`Mono.empty()` belongs to the second case. It states that the publisher completed without a value to pass downstream. It does not explain why there is no value. The source might not have found a record, a filter might not have matched, optional data might not have been configured yet, or a processing branch deliberately emitted no result.
 
 ```java
 Mono<Device> device = repository.findById(deviceId);
@@ -24,40 +24,40 @@ device.subscribe(
 );
 ```
 
-Trong ví dụ, callback hoàn tất không có giá trị chỉ cho biết `Mono` đã kết thúc rỗng. Client hoặc service gọi nó không thể suy ra lý do nghiệp vụ nếu contract không định nghĩa rõ.
+In the example, the empty completion callback only indicates that the `Mono` ended empty. The calling client or service cannot infer the business reason if the contract does not define it clearly.
 
-Một điểm khác cần nhớ: Reactor không cho phép `null` là phần tử phát ra. Các API như `Mono.justOrEmpty(nullableValue)` chuyển giá trị `null` thành `Mono.empty()`. Vì vậy, một lỗi lập trình như trả về `null` ngoài ý muốn có thể bị hiểu thành kết quả rỗng. Hãy xác định rõ nguồn nào được phép rỗng và kiểm thử trường hợp này.
+Another point to remember: Reactor does not allow `null` as an emitted item. APIs like `Mono.justOrEmpty(nullableValue)` turn a `null` value into `Mono.empty()`. Thus, a programming bug such as unintentionally returning `null` could be interpreted as an empty result. Clearly define which sources are allowed to be empty and test this case.
 
-## 2. Rỗng ở tầng Reactive Streams và RSocket
+## 2. Empty at the Reactive Streams and RSocket Layers
 
-Ở tầng Reactive Streams, publisher rỗng hoàn tất mà không phát `onNext`. RSocket có thể biểu diễn việc hoàn tất một stream mà không có payload bằng frame `PAYLOAD` chỉ đặt cờ `COMPLETE` và không đặt cờ `NEXT`.
+At the Reactive Streams layer, an empty publisher completes without emitting `onNext`. RSocket can represent completing a stream without a payload using a `PAYLOAD` frame with only the `COMPLETE` flag set and without the `NEXT` flag set.
 
-Với request-response, responder kết thúc tương tác bằng một frame `PAYLOAD` có cờ `COMPLETE`. Nếu response có giá trị, frame mang cả `NEXT` và `COMPLETE`. Nếu response hoàn tất rỗng, frame chỉ mang `COMPLETE`, không có sự kiện `onNext` ở tầng ứng dụng. Adapter Spring/RSocket ánh xạ các tín hiệu này vào kiểu reactive mà client sử dụng.
+With request-response, the responder terminates the interaction with a `PAYLOAD` frame carrying the `COMPLETE` flag. If the response has a value, the frame carries both `NEXT` and `COMPLETE`. If the response completes empty, the frame carries only `COMPLETE`, with no `onNext` event at the application layer. The Spring/RSocket adapter maps these signals to the reactive types used by the client.
 
-Không nên nhầm hai trường hợp sau:
+Do not confuse the following cases:
 
-| Trường hợp | Ý nghĩa ở tầng Reactive Streams | Cách hiểu ở ứng dụng |
+| Case | Meaning at Reactive Streams layer | Interpretation in application |
 |---|---|---|
-| Empty completion | `onComplete()` không có `onNext` | Không có giá trị kết quả |
-| Empty data payload | Có `onNext(payload)` nhưng data bytes có độ dài 0; có thể hoàn tất cùng frame | Có một payload hợp lệ, nhưng phần data rỗng |
-| Giá trị nghiệp vụ “không tìm thấy” | Một phần tử response hoặc một lỗi theo contract | Server xác nhận resource không tồn tại trong phạm vi truy vấn |
+| Empty completion | `onComplete()` with no `onNext` | No result value |
+| Empty data payload | `onNext(payload)` occurs but data bytes have length 0; may complete on the same frame | A valid payload exists, but the data part is empty |
+| Business value "not found" | A response item or an error per contract | Server confirms the resource does not exist in the query scope |
 
-RSocket phân biệt cờ `NEXT` với độ dài data. Vì thế, một payload có data rỗng vẫn có thể là một phần tử hợp lệ. Empty completion lại không phát phần tử nào. Đây là khác biệt ở tầng protocol, không chỉ là cách đặt tên trong Java.
+RSocket distinguishes the `NEXT` flag from data length. Therefore, a payload with empty data can still be a valid item. Empty completion, by contrast, emits no item at all. This is a protocol-level difference, not merely a Java naming convention.
 
-## 3. Tài nguyên không tồn tại là kết quả nghiệp vụ
+## 3. A Non-Existent Resource Is a Business Outcome
 
-`NOT_FOUND` trả lời một câu hỏi cụ thể: tài nguyên được định danh không tồn tại hoặc không được tìm thấy trong phạm vi mà server có quyền truy vấn. Đây là kết luận nghiệp vụ, có thể cần được hiển thị, ghi nhận hoặc xử lý khác với trường hợp không có kết quả.
+`NOT_FOUND` answers a specific question: the identified resource does not exist or cannot be found within the scope the server is authorized to query. This is a business conclusion that may need to be displayed, recorded, or handled differently from having no results.
 
-Ví dụ:
+Examples:
 
-- `device.status` hỏi trạng thái thiết bị có ID `device-42`; server xác nhận ID đó không tồn tại.
-- `orders.search` tìm đơn hàng theo bộ lọc; không có đơn hàng nào khớp bộ lọc.
-- `profile.preferences` đọc một tùy chọn có thể chưa từng được thiết lập.
-- `cache.lookup` không có bản sao trong cache, nhưng dữ liệu vẫn có thể tồn tại ở database.
+- `device.status` queries the status of device ID `device-42`; the server confirms that ID does not exist.
+- `orders.search` searches orders by filter; no orders match the filter.
+- `profile.preferences` reads a preference that may never have been set.
+- `cache.lookup` finds no copy in cache, while the data may still exist in the database.
 
-Các ví dụ này không có cùng semantics. Một thiết bị không tồn tại khác với một truy vấn tìm kiếm hợp lệ nhưng không có kết quả. Cache miss cũng không có nghĩa resource không tồn tại. Contract cần nêu rõ điều server đã xác nhận.
+These examples do not share the same semantics. A non-existent device is different from a valid search query with zero results. A cache miss also does not mean the resource does not exist. The contract needs to state clearly what the server confirmed.
 
-Một cách thiết kế là trả về response có trạng thái rõ ràng:
+One design approach is to return a response with an explicit status:
 
 ```java
 public enum LookupStatus {
@@ -82,28 +82,28 @@ public record DeviceLookupResult(
 }
 ```
 
-Response này luôn có một giá trị. Client phân biệt được tài nguyên đã tìm thấy với trường hợp server xác nhận không tồn tại. Trong code production, có thể dùng một kiểu dữ liệu phân nhánh rõ hơn để tránh trường `device` bị `null` khi `NOT_FOUND`, chẳng hạn sealed interface với hai record `Found` và `NotFound`.
+This response always has a value. The client distinguishes a found resource from the case where the server confirms it does not exist. In production code, a more explicit branching type can avoid a `null` `device` field on `NOT_FOUND`, such as a sealed interface with two records `Found` and `NotFound`.
 
-## 4. Khi nào nên trả kết quả rỗng, khi nào nên trả NOT_FOUND?
+## 4. When to Return Empty Results vs. NOT_FOUND?
 
-Hãy chọn theo ý nghĩa mà API muốn cam kết:
+Choose based on the semantics the API commits to:
 
-| Tình huống | Biểu diễn phù hợp | Lý do |
+| Scenario | Appropriate representation | Reason |
 |---|---|---|
-| Truy vấn tùy chọn: không có cấu hình thì bỏ qua | `Mono.empty()` | Không có giá trị là một kết quả bình thường đã được định nghĩa |
-| Tìm một resource theo ID và cần thông báo rõ | Response `FOUND` / `NOT_FOUND` hoặc application error theo contract | Client cần biết resource không tồn tại |
-| Tìm danh sách nhưng không có phần tử khớp | `Mono.just(List.of())` hoặc `Flux.empty()` | Kết quả là một tập hợp rỗng, không phải thiếu response |
-| Cache miss, có thể đọc từ nguồn khác | Kết quả cache miss riêng hoặc `Mono.empty()` nội bộ | Cache không phải nguồn dữ liệu cuối cùng |
-| Dependency lỗi hoặc timeout | `onError` | Không thể kết luận resource không tồn tại |
-| Client không đủ quyền | Lỗi authorization hoặc kết quả từ chối theo chính sách | Không tiết lộ sự tồn tại của resource nếu chính sách yêu cầu che giấu |
+| Optional query: skip if no config exists | `Mono.empty()` | Having no value is a defined normal result |
+| Find a resource by ID and need explicit reporting | `FOUND` / `NOT_FOUND` response or application error per contract | Client needs to know the resource does not exist |
+| Search list with no matching items | `Mono.just(List.of())` or `Flux.empty()` | Result is an empty set, not a missing response |
+| Cache miss, can fall back to another source | Dedicated cache miss result or internal `Mono.empty()` | Cache is not the authoritative data source |
+| Dependency error or timeout | `onError` | Cannot conclude the resource does not exist |
+| Client lacks permission | Authorization error or rejection result per policy | Do not disclose resource existence if policy requires hiding it |
 
-Với truy vấn danh sách, hãy trả một collection rỗng nếu contract nói rằng request thành công và chỉ không có phần tử nào khớp. Ví dụ `Mono<List<Order>>` có thể phát `List.of()`; `Flux<Order>` có thể hoàn tất mà không phát phần tử. Cả hai đều khác với một request không có response do lỗi transport.
+For list queries, return an empty collection if the contract says the request succeeded and simply matched no items. For example, `Mono<List<Order>>` can emit `List.of()`; `Flux<Order>` can complete without emitting items. Both differ from a request with no response due to a transport failure.
 
-Đối với một truy vấn đơn lẻ, `Mono.empty()` có thể là lựa chọn hợp lý nếu contract nói rõ “không có giá trị là kết quả bình thường”. Nếu client phải phân biệt “không tồn tại”, “bị ẩn do quyền truy cập” và “chưa được tạo”, hãy dùng response DTO hoặc lỗi nghiệp vụ có mã riêng.
+For a single-item query, `Mono.empty()` can be reasonable if the contract explicitly states "no value is a normal outcome." If the client must distinguish "does not exist", "hidden due to permissions", and "not yet created", use a response DTO or business error with dedicated codes.
 
-## 5. Triển khai truy vấn đơn với Spring RSocket
+## 5. Implementing Single Queries with Spring RSocket
 
-Giả sử ứng dụng có route `devices.get` để lấy thiết bị theo ID. Service repository trả `Mono<Device>` và hoàn tất rỗng khi không có bản ghi:
+Suppose the application has a `devices.get` route to fetch a device by ID. The repository service returns `Mono<Device>` and completes empty when no record exists:
 
 ```java
 public interface DeviceRepository {
@@ -111,7 +111,7 @@ public interface DeviceRepository {
 }
 ```
 
-Nếu contract cho phép empty completion có nghĩa là “không có kết quả”, handler có thể chuyển tiếp `Mono` đó:
+If the contract allows empty completion to mean "no result", the handler can forward that `Mono`:
 
 ```java
 @Controller
@@ -129,7 +129,7 @@ public class DeviceController {
 }
 ```
 
-Client cần xử lý cả trường hợp publisher hoàn tất mà không có giá trị:
+The client must handle the case where the publisher completes without a value:
 
 ```java
 Mono<Device> device = requester
@@ -140,9 +140,9 @@ Mono<Device> device = requester
         new DeviceMissingResultException("No device result")));
 ```
 
-Trong ví dụ này, client chọn coi empty completion là bất thường đối với contract của route và chuyển nó thành lỗi ứng dụng ở phía client. Nếu contract quy định empty completion chính là “không tìm thấy”, client có thể xử lý bằng `switchIfEmpty` để tạo trạng thái giao diện tương ứng. Điều quan trọng là hai phía phải thống nhất ý nghĩa.
+In this example, the client chooses to treat empty completion as abnormal for the route's contract and converts it into a client-side application error. If the contract specifies that empty completion means "not found", the client can handle it with `switchIfEmpty` to produce the corresponding UI state. The key is that both sides agree on the meaning.
 
-Nếu cần trả `NOT_FOUND` một cách tường minh, handler có thể chuyển kết quả repository thành response DTO:
+If `NOT_FOUND` needs to be returned explicitly, the handler can transform the repository result into a response DTO:
 
 ```java
 @MessageMapping("devices.lookup")
@@ -153,17 +153,17 @@ public Mono<DeviceLookupResult> lookup(@Payload DeviceQuery query) {
 }
 ```
 
-Client lúc này luôn nhận một `DeviceLookupResult` khi xử lý thành công. Không cần suy luận trạng thái từ việc `Mono` có phát phần tử hay không.
+The client now always receives a `DeviceLookupResult` when processing succeeds. There is no need to infer status from whether `Mono` emitted an item or not.
 
-## 6. `switchIfEmpty`, `defaultIfEmpty` và `onErrorResume`
+## 6. `switchIfEmpty`, `defaultIfEmpty`, and `onErrorResume`
 
-Ba operator này xử lý ba tình huống khác nhau:
+These three operators handle three different situations:
 
-- `switchIfEmpty(alternative)` đăng ký publisher thay thế nếu nguồn hoàn tất mà không phát phần tử.
-- `defaultIfEmpty(value)` phát giá trị mặc định nếu nguồn hoàn tất rỗng.
-- `onErrorResume(error -> fallback)` xử lý khi nguồn phát lỗi.
+- `switchIfEmpty(alternative)` subscribes to an alternative publisher if the source completes without emitting an item.
+- `defaultIfEmpty(value)` emits a default value if the source completes empty.
+- `onErrorResume(error -> fallback)` handles when the source emits an error.
 
-Ví dụ kết hợp:
+Combined example:
 
 ```java
 Mono<DeviceLookupResult> result = repository.findById(deviceId)
@@ -174,33 +174,33 @@ Mono<DeviceLookupResult> result = repository.findById(deviceId)
     );
 ```
 
-Ở đây `defaultIfEmpty` chuyển trường hợp không có bản ghi thành kết quả nghiệp vụ `NOT_FOUND`. `onErrorResume` xử lý lỗi database riêng và vẫn phát lỗi đã được ánh xạ. Không dùng `onErrorResume` để biến mọi lỗi thành `NOT_FOUND`, vì timeout hoặc database outage không chứng minh resource không tồn tại.
+Here `defaultIfEmpty` converts the missing-record case into a `NOT_FOUND` business result. `onErrorResume` handles the database error separately and still emits a mapped error. Do not use `onErrorResume` to convert all errors into `NOT_FOUND`, because a timeout or database outage does not prove the resource does not exist.
 
-Nếu repository có thể trả về `null` thay vì `Mono`, hãy sửa ranh giới đó. `Mono.just(null)` là không hợp lệ; `Mono.justOrEmpty(value)` sẽ chuyển `null` thành empty completion và có thể che giấu lỗi dữ liệu. Đừng dùng việc chuyển `null` thành rỗng để né kiểm tra contract.
+If a repository can return `null` instead of a `Mono`, fix that boundary. `Mono.just(null)` is invalid; `Mono.justOrEmpty(value)` converts `null` to empty completion and can hide data bugs. Do not use `null`-to-empty conversion to bypass contract checks.
 
-## 7. Danh sách rỗng khác với một phần tử bị thiếu
+## 7. Empty List Differs from a Missing Single Item
 
-Truy vấn danh sách và truy vấn một resource có semantics khác nhau.
+List queries and single-resource queries have different semantics.
 
 ```java
 Mono<List<Device>> devices = deviceRepository.findAllByGroup(groupId)
     .collectList();
 ```
 
-Nếu không có thiết bị nào trong nhóm, `collectList()` phát một `List` rỗng. `Mono<List<Device>>` vẫn phát một phần tử là collection rỗng. Ngược lại, truy vấn `findById(id)` có thể hoàn tất rỗng nếu không có một device tương ứng.
+If there are no devices in the group, `collectList()` emits an empty `List`. `Mono<List<Device>>` still emits one item, which is an empty collection. Conversely, a `findById(id)` query can complete empty if there is no matching device.
 
-| API | Không có bản ghi | Kết quả reactive |
+| API | No records | Reactive result |
 |---|---|---|
-| `Mono<Device> findById(id)` | Không có resource | Có thể `Mono.empty()` nếu contract cho phép |
-| `Mono<List<Device>> findAll(group)` | Không có phần tử trong nhóm | `Mono.just(List.of())` qua `collectList()` |
-| `Flux<Device> findAll(group)` | Không có phần tử | `Flux.empty()` |
-| `Mono<LookupResult> lookup(id)` | Resource không tồn tại | `Mono.just(LookupResult.notFound(id))` |
+| `Mono<Device> findById(id)` | Resource absent | May be `Mono.empty()` if contract permits |
+| `Mono<List<Device>> findAll(group)` | No items in group | `Mono.just(List.of())` via `collectList()` |
+| `Flux<Device> findAll(group)` | No items | `Flux.empty()` |
+| `Mono<LookupResult> lookup(id)` | Resource does not exist | `Mono.just(LookupResult.notFound(id))` |
 
-Không nên trả `Mono.empty()` cho một endpoint tìm danh sách nếu client cần nhận một response DTO chứa tổng số kết quả, cursor hoặc thông tin phân trang. Hãy trả một page rỗng có cấu trúc.
+Do not return `Mono.empty()` for a list-search endpoint if the client expects a response DTO containing total count, cursor, or pagination metadata. Return a structured empty page instead.
 
-## 8. NOT_FOUND dưới dạng lỗi ứng dụng
+## 8. NOT_FOUND as an Application Error
 
-Một lựa chọn khác là chuyển resource không tồn tại thành exception và phát `onError`. Ví dụ:
+Another option is to convert a non-existent resource into an exception and emit `onError`. For example:
 
 ```java
 @MessageMapping("devices.get-required")
@@ -211,35 +211,35 @@ public Mono<Device> getRequired(@Payload DeviceQuery query) {
 }
 ```
 
-Ở phía RSocket, lỗi của một request có thể được gửi bằng frame `ERROR` với mã lỗi ứng dụng. Spring có thể ánh xạ exception qua handler xử lý lỗi, chẳng hạn `@MessageExceptionHandler`, để tạo thông tin lỗi phù hợp. Client nhận lỗi trong reactive pipeline và xử lý bằng `onErrorResume` hoặc các cơ chế lỗi tương ứng.
+On the RSocket side, a request error can be sent via an `ERROR` frame with an application error code. Spring can map the exception through an error handler, such as `@MessageExceptionHandler`, to produce appropriate error information. The client receives the error in its reactive pipeline and handles it with `onErrorResume` or corresponding error mechanisms.
 
-Chọn cách này khi việc không tồn tại được xem là điều kiện thất bại của thao tác. Ví dụ lệnh `devices.configure` yêu cầu một thiết bị đã đăng ký; không tìm thấy thiết bị khiến lệnh không thể thực hiện. Với truy vấn tùy chọn hoặc tìm kiếm không có kết quả là chuyện bình thường, response DTO hoặc empty completion thường dễ sử dụng hơn.
+Choose this approach when non-existence is considered a failure condition for the operation. For example, a `devices.configure` command requires a registered device; not finding the device prevents the command from executing. For optional queries or searches where zero results is normal, a response DTO or empty completion is usually easier to use.
 
-Không nên để exception message chứa thông tin nội bộ như câu SQL, tên bảng, token hoặc chi tiết hạ tầng. Mã lỗi cần ổn định; thông điệp hiển thị cho người dùng có thể được client bản địa hóa.
+Do not let exception messages contain internal information such as SQL queries, table names, tokens, or infrastructure details. Error codes should be stable; user-facing messages can be localized by the client.
 
-## 9. Phân biệt NOT_FOUND với lỗi kỹ thuật
+## 9. Distinguishing NOT_FOUND from Technical Errors
 
-Một truy vấn trả empty hoặc `NOT_FOUND` chỉ nên xảy ra khi server có đủ cơ sở để kết luận theo contract. Các lỗi hạ tầng phải giữ nguyên bản chất:
+A query should only return empty or `NOT_FOUND` when the server has sufficient basis to conclude so under the contract. Infrastructure errors must retain their true nature:
 
-| Tình huống | Có thể kết luận NOT_FOUND? | Xử lý |
+| Scenario | Can conclude NOT_FOUND? | Handling |
 |---|---|---|
-| Database truy vấn thành công, không có row | Có, nếu database là nguồn có thẩm quyền và contract xác định như vậy | Empty hoặc `NOT_FOUND` |
-| Cache không có key | Không | Cache miss; đọc nguồn chính hoặc trả trạng thái cache miss nội bộ |
-| Database timeout | Không | Timeout / dependency unavailable |
-| Kết nối RSocket bị ngắt | Không | Transport error; kết quả có thể chưa xác định |
-| Client gửi ID sai định dạng | Không | Validation error |
-| User không có quyền xem resource | Không nhất thiết | Authorization error hoặc che giấu resource theo chính sách |
-| Bản ghi đã bị xóa mềm | Phụ thuộc contract | Có thể `NOT_FOUND`, `DELETED` hoặc trạng thái riêng |
+| Database query succeeds, no row found | Yes, if database is the authoritative source and contract defines this | Empty or `NOT_FOUND` |
+| Cache does not have key | No | Cache miss; read primary source or return internal cache miss status |
+| Database timeout | No | Timeout / dependency unavailable |
+| RSocket connection drops | No | Transport error; outcome may be indeterminate |
+| Client sends malformed ID | No | Validation error |
+| User lacks permission to view resource | Not necessarily | Authorization error or conceal resource per policy |
+| Record is soft-deleted | Depends on contract | May be `NOT_FOUND`, `DELETED`, or dedicated status |
 
-Đặc biệt, không được biến mọi exception thành `Mono.empty()`. Cách làm đó khiến lỗi database, lỗi deserialize hoặc bug trong service bị báo thành “không tìm thấy”, làm sai số liệu quan sát và khiến client đưa ra quyết định sai.
+In particular, never turn every exception into `Mono.empty()`. That practice causes database errors, deserialization failures, or service bugs to be reported as "not found", skewing observability metrics and leading clients to make wrong decisions.
 
-## 10. Timeout, cancellation và kết quả chưa xác định
+## 10. Timeout, Cancellation, and Indeterminate Outcomes
 
-Timeout phía client chỉ cho biết client không nhận được kết quả trong thời hạn đã đặt. Nó không chứng minh server đã kiểm tra resource và xác nhận không tồn tại. Tương tự, cancellation chỉ dừng nhu cầu nhận kết quả hoặc yêu cầu server dừng công việc nếu có thể; nó không tự rollback transaction.
+A client-side timeout only indicates that the client did not receive a result within the configured deadline. It does not prove the server checked the resource and confirmed it does not exist. Similarly, cancellation only stops the desire to receive results or requests the server to stop work if possible; it does not automatically roll back transactions.
 
-Với truy vấn đọc, client có thể thử lại nếu lỗi tạm thời và chính sách cho phép. Với lệnh ghi, cần xem xét khả năng server đã commit trước khi kết nối mất. Hãy dùng idempotency key hoặc mã tham chiếu để client truy vấn trạng thái thay vì tự suy diễn rằng thao tác thất bại.
+For read queries, the client can retry if the error is transient and policy permits. For write commands, consider the possibility that the server committed before the connection dropped. Use an idempotency key or reference ID so the client can query status rather than assuming the operation failed.
 
-Ví dụ client áp dụng timeout và phân biệt lỗi:
+Example of a client applying a timeout and distinguishing errors:
 
 ```java
 Mono<DeviceLookupResult> lookup = requester
@@ -252,35 +252,35 @@ Mono<DeviceLookupResult> lookup = requester
     );
 ```
 
-Timeout được ánh xạ thành “không thể xác định kết quả trong thời hạn”, không phải `NOT_FOUND`. Đây là khác biệt quan trọng đối với các hệ thống realtime có kết nối không ổn định.
+Timeout is mapped to "unable to determine result within deadline", not `NOT_FOUND`. This is a critical distinction for realtime systems with unstable connections.
 
-## 11. Thiết kế response contract rõ ràng
+## 11. Designing Clear Response Contracts
 
-Trước khi chọn empty completion hay `NOT_FOUND`, hãy trả lời các câu hỏi sau:
+Before choosing empty completion or `NOT_FOUND`, answer these questions:
 
-1. Không có giá trị có phải là một kết quả thành công được dự kiến không?
-2. Client có cần phân biệt “không tồn tại”, “chưa được tạo”, “bị ẩn” và “không có phần tử khớp” không?
-3. Resource được kiểm tra từ nguồn dữ liệu có thẩm quyền hay chỉ từ cache?
-4. Empty completion có thể bị client hoặc middleware hiểu nhầm thành server không trả response không?
-5. Có cần trả thêm ID, trạng thái, cursor, version hoặc thời điểm kiểm tra không?
-6. Những tình huống nào phải phát lỗi ứng dụng, lỗi authorization hoặc lỗi hạ tầng?
+1. Is having no value an expected successful result?
+2. Does the client need to distinguish "does not exist", "not yet created", "hidden", and "no matching items"?
+3. Is the resource checked against an authoritative data source or only a cache?
+4. Could empty completion be misinterpreted by clients or middleware as the server failing to return a response?
+5. Do we need to return additional ID, status, cursor, version, or check timestamp?
+6. Which situations must emit an application error, authorization error, or infrastructure error?
 
-Với route public hoặc được nhiều client sử dụng, response DTO có status enum thường dễ mở rộng hơn việc dựa vào empty completion. Nếu contract rất đơn giản và empty completion có ý nghĩa rõ ràng, có thể dùng `Mono.empty()` nhưng phải ghi rõ trong tài liệu và kiểm thử cả hai phía.
+For public routes or routes used by multiple clients, a response DTO with a status enum is usually easier to evolve than relying on empty completion. If the contract is very simple and empty completion has an unambiguous meaning, `Mono.empty()` can be used, but document it clearly and test both sides.
 
-## 12. Kiểm thử và quan sát
+## 12. Testing and Observability
 
-Kiểm thử nên bao gồm các nhánh sau:
+Tests should cover the following branches:
 
-- **Có kết quả:** `Mono` phát đúng một response và hoàn tất.
-- **Empty completion:** không phát giá trị, hoàn tất thành công; client xử lý đúng theo contract.
-- **Empty data payload:** một payload có data bytes bằng 0 vẫn được nhận như một phần tử nếu ứng dụng cho phép.
-- **NOT_FOUND:** response DTO hoặc application error có mã đúng và không bị nhầm với empty completion.
-- **Danh sách rỗng:** client nhận collection/page rỗng, không phải thiếu response.
-- **Lỗi kỹ thuật:** timeout hoặc database outage không bị biến thành `NOT_FOUND`.
-- **Authorization:** resource bị từ chối truy cập được xử lý theo chính sách, không làm lộ dữ liệu.
-- **Tương thích:** client cũ xử lý được status mới hoặc trường response được bổ sung theo quy tắc tương thích.
+- **With result:** `Mono` emits exactly one response and completes.
+- **Empty completion:** emits no value, completes successfully; client handles according to contract.
+- **Empty data payload:** a payload with 0 data bytes is still received as an item if allowed by the application.
+- **NOT_FOUND:** response DTO or application error has the right code and is not confused with empty completion.
+- **Empty list:** client receives an empty collection/page, not a missing response.
+- **Technical error:** timeout or database outage is not turned into `NOT_FOUND`.
+- **Authorization:** denied resource access is handled per policy without leaking data.
+- **Compatibility:** older clients handle new statuses or added response fields according to compatibility rules.
 
-`StepVerifier` có thể xác minh semantics của publisher:
+`StepVerifier` can verify publisher semantics:
 
 ```java
 StepVerifier.create(Mono.<Device>empty())
@@ -292,17 +292,17 @@ StepVerifier.create(Mono.error(new DeviceNotFoundException("device-42")))
     .verify();
 ```
 
-Kiểm thử tích hợp RSocket nên xác minh cách framework ánh xạ empty completion, empty payload và lỗi qua transport. Theo dõi metric riêng cho số response rỗng, `NOT_FOUND`, authorization failure, timeout, lỗi transport và dependency unavailable. Nếu tất cả đều được đếm chung thành “không có dữ liệu”, nhóm vận hành sẽ khó tìm nguyên nhân khi hệ thống gặp sự cố.
+RSocket integration tests should verify how the framework maps empty completion, empty payloads, and errors over the transport. Track separate metrics for empty responses, `NOT_FOUND`, authorization failures, timeouts, transport errors, and dependency unavailable. If all are counted together as "no data", operations teams will struggle to diagnose incidents.
 
-## 13. Quy tắc thiết kế
+## 13. Design Rules
 
-1. Dùng `Mono.empty()` khi contract xác định không phát giá trị là một kết quả bình thường.
-2. Dùng `NOT_FOUND` khi server cần xác nhận rõ tài nguyên không tồn tại trong phạm vi truy vấn.
-3. Dùng collection/page rỗng cho truy vấn danh sách không có phần tử.
-4. Dùng lỗi ứng dụng cho thao tác không thể tiếp tục vì resource bắt buộc không tồn tại.
-5. Không chuyển timeout, lỗi database hoặc lỗi transport thành empty completion hay `NOT_FOUND`.
-6. Phân biệt empty completion với một payload có data bytes bằng 0.
-7. Xử lý `null` ở ranh giới dữ liệu; tránh để `justOrEmpty` che giấu bug ngoài ý muốn.
-8. Ghi rõ semantics trong route contract và kiểm thử cả server lẫn client.
+1. Use `Mono.empty()` when the contract defines emitting no value as a normal outcome.
+2. Use `NOT_FOUND` when the server needs to confirm explicitly that the resource does not exist in the query scope.
+3. Use an empty collection/page for list queries with zero items.
+4. Use an application error for operations that cannot proceed because a required resource does not exist.
+5. Do not convert timeouts, database errors, or transport errors into empty completion or `NOT_FOUND`.
+6. Distinguish empty completion from a payload with 0 data bytes.
+7. Handle `null` at data boundaries; avoid letting `justOrEmpty` mask unintended bugs.
+8. Document semantics explicitly in the route contract and test both server and client.
 
-Kết quả rỗng là một trạng thái của luồng reactive: không có phần tử nào được phát trước khi hoàn tất. `NOT_FOUND` là kết luận của nghiệp vụ về một tài nguyên cụ thể. Khi API nói rõ sự khác biệt này, client có thể hiển thị đúng trạng thái, chọn retry phù hợp và tránh nhầm lỗi hạ tầng với việc dữ liệu không tồn tại.
+An empty result is a state of a reactive stream: no item was emitted before completion. `NOT_FOUND` is a business conclusion about a specific resource. When the API states this difference clearly, clients can render accurate states, choose appropriate retries, and avoid confusing infrastructure failures with missing data.

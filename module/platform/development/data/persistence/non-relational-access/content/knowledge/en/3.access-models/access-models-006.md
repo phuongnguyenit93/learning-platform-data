@@ -1,10 +1,10 @@
-# Trường tùy chọn, dữ liệu nhiều phiên bản và khả năng đọc tương thích
+# Optional Fields, Multi-Version Data, and Compatible Reads
 
-## 1. Bài toán thực tế: một ứng dụng phải đọc những bản ghi không giống nhau
+## 1. The Real-World Problem: One Application Must Read Heterogeneous Records
 
-Trong hệ thống **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các kho NoSQL như MongoDB, Redis, Cassandra và Neo4j. Các kho này cho phép cách tổ chức dữ liệu khác nhau: document có thể khác tập thuộc tính, giá trị Redis có thể được tuần tự hóa thành JSON, bảng Cassandra có thể bổ sung cột, còn node Neo4j có thể có hoặc không có thuộc tính. Tuy nhiên, **khả năng lưu dữ liệu linh hoạt không tự động tạo ra khả năng đọc dữ liệu tương thích**.
+In a **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** system, a Java application accesses NoSQL stores such as MongoDB, Redis, Cassandra, and Neo4j. These stores allow differing data layouts: documents may have different sets of attributes, Redis values can be serialized as JSON, Cassandra tables can add columns, and Neo4j nodes may or may not hold certain properties. However, **flexible storage does not automatically produce compatible data reads**.
 
-Giả sử phiên bản đầu của dịch vụ khách hàng lưu:
+Suppose version 1 of the customer service stores:
 
 ```json
 {
@@ -14,7 +14,7 @@ Giả sử phiên bản đầu của dịch vụ khách hàng lưu:
 }
 ```
 
-Sau một lần nâng cấp, dữ liệu mới được ghi theo cấu trúc:
+After an upgrade, new data is written with the structure:
 
 ```json
 {
@@ -27,117 +27,117 @@ Sau một lần nâng cấp, dữ liệu mới được ghi theo cấu trúc:
 }
 ```
 
-Hai document cùng tồn tại vì dữ liệu cũ chưa được chuyển đổi, hoặc vì một phiên bản cũ của ứng dụng vẫn đang ghi. Nếu Java chỉ đọc trường `displayName`, bản ghi cũ có thể mất tên; nếu mặc định `marketingConsent = true` khi vắng mặt, hệ thống có thể thực hiện hành vi không được người dùng cho phép.
+Both documents coexist because legacy data has not been migrated yet, or an older application version is still writing. If Java reads only the `displayName` field, old records can lose their names; if absent `marketingConsent` defaults to `true`, the system may perform actions not permitted by the user.
 
-Bài học thuộc chương **Mô hình truy cập** tập trung trả lời:
+This lesson in the **Access Models** chapter focuses on answering:
 
-1. Phân biệt **không có trường**, **trường có giá trị `null`**, **trường có giá trị rỗng** và **trường có giá trị thực** như thế nào?
-2. Làm sao đọc được nhiều phiên bản dữ liệu mà vẫn trả về một mô hình Java rõ ràng?
-3. Những thay đổi nào tương thích và cách nâng cấp dần khi ứng dụng, cache, chỉ mục và database chưa đồng bộ?
-4. Các mô hình document, key-value, wide-column và graph có khác nhau gì trong việc biểu diễn trường tùy chọn?
+1. How do we distinguish **a missing field**, **a field with `null`**, **an empty value**, and **an actual value**?
+2. How can we read multiple data versions while still returning a clean Java model?
+3. Which changes are compatible, and how do we upgrade gradually when the application, cache, indexes, and database are out of sync?
+4. How do document, key-value, wide-column, and graph models differ in representing optional fields?
 
-## 2. Trường tùy chọn không chỉ là một giá trị `null`
+## 2. An Optional Field Is Not Just a `null` Value
 
-Với một thuộc tính `nickname`, tối thiểu cần phân biệt:
+For a `nickname` attribute, at minimum distinguish:
 
-| Trạng thái dữ liệu | Ví dụ JSON | Ý nghĩa khả dĩ |
+| Data State | JSON Example | Possible Meaning |
 |---|---|---|
-| **Missing / absent** | `{"id":"c1"}` | Chưa từng được ghi, không có trong schema cũ, hoặc chưa biết |
-| **Explicit null** | `{"id":"c1","nickname":null}` | Đã ghi nhận việc không có biệt danh, hoặc yêu cầu xóa tùy hợp đồng |
-| **Giá trị rỗng** | `{"id":"c1","nickname":""}` | Có trường dạng chuỗi nhưng chứa chuỗi rỗng |
-| **Có giá trị** | `{"id":"c1","nickname":"An"}` | Giá trị cụ thể |
+| **Missing / absent** | `{"id":"c1"}` | Never written, absent in legacy schema, or unknown |
+| **Explicit null** | `{"id":"c1","nickname":null}` | Recorded as having no nickname, or deletion request depending on contract |
+| **Empty value** | `{"id":"c1","nickname":""}` | String field present containing an empty string |
+| **Populated value** | `{"id":"c1","nickname":"An"}` | Specific value |
 
-Ba trạng thái đầu **không mặc nhiên giống nhau**. Có API xem `null` và missing như nhau, nhưng một API cập nhật từng phần thường phải phân biệt chúng.
+The first three states are **not inherently identical**. Some APIs treat `null` and missing the same way, whereas a partial-update API typically must distinguish them.
 
-Ví dụ, hợp đồng của `PATCH /customers/c1` có thể quy định:
+For example, the contract of `PATCH /customers/c1` might state:
 
 ```json
 {}
 ```
 
-Nghĩa là *không chỉnh sửa biệt danh*.
+Means *do not modify nickname*.
 
 ```json
 {"nickname": null}
 ```
 
-Nghĩa là *xóa biệt danh đang có*.
+Means *clear the existing nickname*.
 
 ```json
 {"nickname": "An"}
 ```
 
-Nghĩa là *đặt biệt danh mới*.
+Means *set a new nickname*.
 
-Đó là **ngữ nghĩa API**; khi lưu vào MongoDB, ứng dụng có thể chọn `$unset` (làm trường biến mất) hoặc `$set` thành BSON `null`. Nếu cần lưu việc người dùng đã chủ động xóa, một trường trạng thái hoặc lịch sử thay đổi riêng có thể cần thiết.
+That is **API semantics**; when persisting to MongoDB, the application may choose `$unset` (removing the field) or `$set` to BSON `null`. If it needs to remember that a user explicitly cleared it, a separate status field or change history may be required.
 
-Đặc biệt không làm mất các giá trị hợp lệ sau:
+In particular, never lose these valid values:
 
-- `false`: người dùng *không đồng ý*, khác với *chưa được hỏi*.
-- `0`: số lượng bằng không, khác với *chưa có số liệu*.
-- `[]`: danh sách đã được ghi nhưng rỗng, khác với *chưa tải/chưa lưu*.
-- `""`: chuỗi rỗng, có thể không hợp lệ với tên nhưng lại hợp lệ với trường khác.
+- `false`: user *did not consent*, distinct from *not yet asked*.
+- `0`: quantity equals zero, distinct from *no measurement yet*.
+- `[]`: list explicitly recorded as empty, distinct from *not loaded/not stored*.
+- `""`: empty string, possibly invalid for a name yet valid for another field.
 
-**Quy tắc:** trước khi tạo default hoặc chuyển đổi kiểu, phải xác định ý nghĩa của từng trạng thái với nghiệp vụ. Không tự động dùng giá trị mặc định dễ chịu chỉ để tránh lỗi giải tuần tự hóa.
+**Rule:** before introducing defaults or type conversions, define each state's business meaning. Never silently substitute convenient defaults merely to avoid deserialization failures.
 
-## 3. Vì sao dữ liệu tồn tại nhiều phiên bản?
+## 3. Why Does Multi-Version Data Exist?
 
-Các nguồn gây ra nhiều hình dạng dữ liệu:
+Sources of heterogeneous record shapes include:
 
-- Ứng dụng nâng cấp từ `fullName` sang `displayName` nhưng document cũ chưa được cập nhật.
-- Một phiên bản bổ sung `marketingConsent`; các bản ghi trước đó không có trường này.
-- Nhiều instance triển khai rolling deployment: instance cũ và mới tạm thời cùng đọc/ghi.
-- Dữ liệu được nhập từ nguồn khác, snapshot/backup cũ được khôi phục, hoặc cache giữ bản sao có schema cũ.
-- Một hệ thống phát sự kiện; consumer xử lý lại thông điệp được tạo từ phiên bản trước.
+- Application upgrades from `fullName` to `displayName` while old documents remain untouched.
+- A release adds `marketingConsent`; earlier records lack this field.
+- Rolling deployments across multiple instances: old and new instances temporarily read/write concurrently.
+- Data imported from external feeds, restored from old snapshots/backups, or served from caches holding old-schema copies.
+- Event-emitting systems where consumers replay messages produced by an earlier version.
 
-Cần phân biệt ba khái niệm thường đều có chữ “version”:
+Distinguish three concepts that all carry the word "version":
 
-| Thuộc tính | Câu hỏi nó giải quyết | Ví dụ |
+| Attribute | Question It Answers | Example |
 |---|---|---|
-| **`schemaVersion`** | Bản ghi tuân theo cấu trúc nào? | `1` dùng `fullName`; `2` dùng `displayName` |
-| **`revision` hoặc `etag`** | Bản ghi đã bị cập nhật kể từ lần đọc chưa? | `revision: 12` dùng cho optimistic locking |
-| **Phiên bản API/sự kiện** | Bên gọi và bên nhận dùng hợp đồng trao đổi nào? | `/api/v2` hoặc `CustomerUpdatedV2` |
+| **`schemaVersion`** | Which structure does the record follow? | `1` uses `fullName`; `2` uses `displayName` |
+| **`revision` or `etag`** | Has the record been updated since it was last read? | `revision: 12` used for optimistic locking |
+| **API/event version** | Which exchange contract do caller and receiver use? | `/api/v2` or `CustomerUpdatedV2` |
 
-Không dùng `schemaVersion` thay cho số revision. Hai bản ghi cùng schema v2 có thể có revision lần lượt 3 và 100. Ngược lại, một bản ghi sau khi di trú sang schema v2 có thể vẫn giữ nguyên giá trị nghiệp vụ.
+Do not use `schemaVersion` in place of a revision number. Two records on schema v2 may have revisions 3 and 100 respectively. Conversely, a record migrated to schema v2 may retain the same business values.
 
-### 3.1. Các dạng thay đổi schema
+### 3.1. Types of Schema Changes
 
-| Thay đổi | Minh họa | Nguy cơ tương thích |
+| Change | Illustration | Compatibility Risk |
 |---|---|---|
-| Thêm trường tùy chọn | Thêm `nickname` | Reader cũ cần bỏ qua trường chưa biết; reader mới cần xử lý missing |
-| Thêm trường bắt buộc | Thêm `countryCode` bắt buộc | Dữ liệu cũ thiếu giá trị; phải có quy tắc suy ra hoặc backfill hợp lệ |
-| Đổi tên | `fullName` → `displayName` | Reader cũ không nhận tên mới; reader mới không nhận tên cũ |
-| Đổi kiểu | `phone` chuỗi → danh sách số điện thoại | Deserializer và logic cũ có thể lỗi |
-| Đổi ý nghĩa | `status="ACTIVE"` đổi ngữ nghĩa | Dù không đổi kiểu, kết quả nghiệp vụ có thể sai |
-| Xóa trường | Bỏ `phone` | Consumer cũ còn phụ thuộc trường sẽ bị lỗi |
-| Đổi cấu trúc lồng | `phone` → `contacts.phone` | Cần adapter đọc hai cấu trúc và viết lại truy vấn/index |
+| Add optional field | Add `nickname` | Old readers must ignore unknown fields; new readers must handle missing |
+| Add required field | Add required `countryCode` | Legacy data lacks values; must have derivation rule or valid backfill |
+| Rename | `fullName` → `displayName` | Old readers miss new name; new readers miss old name |
+| Change type | `phone` string → list of phone numbers | Old deserializers and logic can fail |
+| Change semantics | `status="ACTIVE"` shifts meaning | Even without type changes, business outcomes can break |
+| Remove field | Drop `phone` | Legacy consumers still depending on the field will fail |
+| Change nesting | `phone` → `contacts.phone` | Needs adapters reading both shapes and rewritten queries/indexes |
 
-Thêm trường thường dễ hơn đổi tên hoặc đổi kiểu, **nhưng chỉ tương thích nếu reader chịu được trường mới và writer/validator không giả định mọi bản ghi đều có trường đó**.
+Adding fields is usually easier than renaming or changing types, **but only compatible if readers tolerate new fields and writers/validators do not assume every record already has them**.
 
-## 4. Hợp đồng đọc tương thích: đọc dữ liệu cũ thành mô hình hiện tại
+## 4. Compatible Read Contract: Mapping Legacy Data to Current Model
 
-Thiết kế một **canonical read model** thống nhất để phần còn lại của ứng dụng Java không phải biết hết các phiên bản lưu trữ.
+Design a unified **canonical read model** so the rest of the Java application does not need to know every storage version.
 
 ```mermaid
 flowchart LR
     A[Document v1] --> C[Version-aware reader]
     B[Document v2] --> C
     C --> D[Validate and normalize]
-    D --> E[CustomerView hiện tại]
-    E --> F[Service / API / nghiệp vụ]
+    D --> E[Current CustomerView]
+    E --> F[Service / API / business logic]
 ```
 
-Một hợp đồng rõ ràng cho ví dụ:
+A clear contract for the example:
 
-- `schemaVersion` **vắng mặt** được hiểu là **v1**, *chỉ vì ta biết dữ liệu cũ của hệ thống từng được ghi theo quy tắc đó*.
-- v1 lấy tên từ `fullName`; v2 lấy tên từ `displayName`.
-- `nickname` có thể missing, null hoặc chuỗi; không gộp các trạng thái trước khi tầng nghiệp vụ quyết định.
-- `marketingConsent` vắng mặt nghĩa là **UNKNOWN**; `false` là **DENIED**, `true` là **GRANTED**. Hành vi an toàn khi UNKNOWN là không gửi marketing, nhưng vẫn ghi nhận UNKNOWN riêng để có thể hỏi lại.
-- Trường bắt buộc sai kiểu hoặc schema version chưa được hỗ trợ phải được ghi nhận như lỗi dữ liệu; không lặng lẽ chuyển về chuỗi rỗng.
+- Absent `schemaVersion` is interpreted as **v1**, *only because we know our system's legacy data followed that convention*.
+- v1 reads the name from `fullName`; v2 reads the name from `displayName`.
+- `nickname` may be missing, null, or a string; do not collapse states before the business layer decides.
+- Missing `marketingConsent` means **UNKNOWN**; `false` is **DENIED**, `true` is **GRANTED**. The safe behavior for UNKNOWN is not sending marketing, while recording UNKNOWN separately so the user can be asked later.
+- Required fields with wrong types or unsupported schema versions must be flagged as data errors; never silently convert them to empty strings.
 
-### 4.1. Java: biểu diễn đủ ba trạng thái của trường tùy chọn
+### 4.1. Java: Explicitly Representing All Three States of an Optional Field
 
-`java.util.Optional<T>` phù hợp để diễn tả có/không có giá trị trong nhiều hàm đọc, nhưng `Optional.ofNullable(value)` gộp *missing* và *null* thành `Optional.empty()`. Với cập nhật từng phần hoặc dữ liệu cần phân biệt ba trạng thái, có thể tạo kiểu tường minh (Java 17+):
+`java.util.Optional<T>` works well for expressing presence/absence in many read methods, but `Optional.ofNullable(value)` collapses *missing* and *null* into `Optional.empty()`. For partial updates or data requiring three-state distinction, model explicit types (Java 17+):
 
 ```java
 sealed interface OptionalText
@@ -162,16 +162,16 @@ final class OptionalTextReader {
             return new TextValue(text);
         }
         throw new IllegalArgumentException(
-            "Sai kiểu dữ liệu ở trường " + field);
+            "Invalid data type in field " + field);
     }
 }
 ```
 
-Cách kiểm tra `containsKey` trước `get` rất quan trọng: `Map.get` hoặc `Document.get` có thể trả về `null` cho cả trường thiếu và trường có giá trị null.
+Checking `containsKey` before `get` is crucial: `Map.get` or `Document.get` returns `null` for both an absent field and a field explicitly holding null.
 
-### 4.2. Java: chuyển v1 và v2 sang một `CustomerView`
+### 4.2. Java: Mapping v1 and v2 to a Single `CustomerView`
 
-Ví dụ dưới đây giả định `_id` và `schemaVersion` được ghi dưới dạng String/Int32 tương ứng; thực tế phải hiệu chỉnh nếu hệ thống dùng BSON `ObjectId` hoặc định dạng số khác.
+The example below assumes `_id` and `schemaVersion` are stored as String/Int32 respectively; adjust if the system uses BSON `ObjectId` or other numeric types.
 
 ```java
 import org.bson.Document;
@@ -208,14 +208,14 @@ final class CustomerReader {
 
     private static int readVersion(Document document) {
         if (!document.containsKey("schemaVersion")) {
-            return 1; // Chỉ hợp lệ với dữ liệu legacy đã được xác minh.
+            return 1; // Only valid for verified legacy data.
         }
         Object value = document.get("schemaVersion");
         if (value instanceof Integer version) {
             return version;
         }
         throw new IllegalArgumentException(
-            "schemaVersion phải là BSON Int32");
+            "schemaVersion must be BSON Int32");
     }
 
     private static String requireText(
@@ -225,7 +225,7 @@ final class CustomerReader {
             return text;
         }
         throw new IllegalArgumentException(
-            "Thiếu hoặc sai kiểu trường bắt buộc: " + field);
+            "Missing or invalid type for required field: " + field);
     }
 
     private static ConsentState readConsent(Document document) {
@@ -235,7 +235,7 @@ final class CustomerReader {
         Object value = document.get("marketingConsent");
         if (!(value instanceof Boolean consent)) {
             throw new IllegalArgumentException(
-                "marketingConsent phải là Boolean khi xuất hiện");
+                "marketingConsent must be Boolean when present");
         }
         return consent
             ? ConsentState.GRANTED : ConsentState.DENIED;
@@ -244,9 +244,9 @@ final class CustomerReader {
 }
 ```
 
-Trong ví dụ, phần khai báo `OptionalText`, `Missing`, `ExplicitNull`, `TextValue` và `OptionalTextReader` ở khối trước được dùng lại. `readVersion` không chấp nhận `null` như v1: nếu một writer đã chủ động ghi `schemaVersion: null` thì đó là dữ liệu lỗi, khác với bản ghi legacy **không có trường**.
+This snippet reuses `OptionalText`, `Missing`, `ExplicitNull`, `TextValue`, and `OptionalTextReader` from the prior block. `readVersion` does not treat `null` as v1: if a writer actively stored `schemaVersion: null`, that is corrupted data, unlike a legacy record **missing the field**.
 
-Mô hình đọc này có thể sử dụng trong repository/DAO hoặc mapper của tầng truy cập dữ liệu:
+This read model can be used inside a data-access repository/DAO or mapper:
 
 ```java
 Document stored = collection.find(
@@ -255,23 +255,23 @@ Document stored = collection.find(
 
 if (stored != null) {
     CustomerView customer = CustomerReader.read(stored);
-    // Service làm việc với CustomerView, không phải tự phân nhánh v1/v2.
+    // Service works with CustomerView without branching on v1/v2 itself.
 }
 ```
 
-**Lưu ý với các mapper tự động:** Jackson, Spring Data hoặc BSON POJO codec có cách xử lý riêng với trường vắng mặt, default, setter và `null`. Kiểm tra cấu hình thực tế; không giả định việc deserialize trực tiếp vào một Java record luôn giữ được dấu vết của các trường bị thiếu. Nếu dùng Jackson tree model, `JsonNode.path("x")` có thể trả `MissingNode`, còn trường được ghi là `null` tương ứng với `NullNode`.
+**Note on automatic mappers:** Jackson, Spring Data, and BSON POJO codecs each have distinct behavior for absent fields, defaults, setters, and `null`. Verify actual configuration; do not assume direct deserialization into a Java record preserves evidence of missing fields. With Jackson's tree model, `JsonNode.path("x")` yields `MissingNode`, whereas a field explicitly written as `null` yields `NullNode`.
 
-### 4.3. Bảo toàn trường chưa biết và xử lý phiên bản tương lai
+### 4.3. Preserving Unknown Fields and Handling Future Versions
 
-Reader có thể **bỏ qua thuộc tính mới không ảnh hưởng đến hợp đồng hiện tại** để đọc tương thích theo hướng tiến. Tuy nhiên, gặp `schemaVersion = 3` khi chỉ hiểu v1/v2 không đủ bằng chứng để tự đọc như v2: v3 có thể đã thay đổi ý nghĩa của một thuộc tính.
+A reader can **ignore new properties that do not affect the current contract** for forward-compatible reads. However, encountering `schemaVersion = 3` when understanding only v1/v2 is insufficient evidence to read it as v2: v3 may have altered an attribute's semantics.
 
-Khi phát hiện phiên bản chưa hỗ trợ, cần xác định rõ chính sách: từ chối với lỗi có mã phân loại, đưa thông điệp vào hàng chờ xử lý, hoặc sử dụng cách đọc phần chung chỉ khi hợp đồng cho phép. Log/metric nên ghi version và loại lỗi, không ghi dữ liệu nhạy cảm tùy tiện.
+When an unsupported version is encountered, define a clear policy: reject with a categorized error code, route the message to a dead-letter/retry queue, or fall back to reading shared fields only when the contract permits. Logs/metrics should record version and error type while avoiding logging sensitive data indiscriminately.
 
-Nếu một service đọc document rồi **thay thế toàn bộ document** chỉ từ `CustomerView`, các trường mới mà nó không hiểu có thể bị xóa. Với hệ thống nhiều version writer, ưu tiên cập nhật đúng trường cần đổi hoặc bảo toàn trường chưa biết khi ghi lại.
+If a service reads a document and **replaces the entire document** solely from `CustomerView`, newer fields it does not understand may be wiped out. In multi-version writer environments, prefer targeted field updates or preserving unknown fields on write-back.
 
-## 5. Cập nhật từng phần: tách “không gửi” khỏi “yêu cầu xóa”
+## 5. Partial Updates: Separating "Omitted" from "Delete Request"
 
-Ví dụ handler Java nhận body của PATCH đã được parse thành `Document patch`. Để cập nhật biệt danh trong MongoDB:
+Suppose a Java handler receives a PATCH body parsed into `Document patch`. To update `nickname` in MongoDB:
 
 ```java
 if (patch.containsKey("nickname")) {
@@ -279,25 +279,25 @@ if (patch.containsKey("nickname")) {
     Bson update;
 
     if (requested == null) {
-        // Hợp đồng PATCH quy định null là xóa biệt danh.
+        // PATCH contract defines null as clearing the nickname.
         update = Updates.unset("nickname");
     } else if (requested instanceof String name) {
         update = Updates.set("nickname", name);
     } else {
         throw new IllegalArgumentException(
-            "nickname phải là string hoặc null");
+            "nickname must be string or null");
     }
 
     collection.updateOne(Filters.eq("_id", customerId), update);
 }
-// Nếu patch không chứa nickname: không phát lệnh cập nhật trường này.
+// If patch omits nickname: do not issue an update for this field.
 ```
 
-Khối mã giả định đã import `org.bson.conversions.Bson`, `com.mongodb.client.model.Updates` và `Filters`, đồng thời đã kiểm tra xác thực/phân quyền. Nó minh họa **ngữ nghĩa cập nhật**; trong mã sản xuất vẫn cần kiểm tra `matchedCount`, xử lý lỗi và timeout, áp dụng validation và có thể dùng optimistic locking.
+The snippet assumes `org.bson.conversions.Bson`, `com.mongodb.client.model.Updates`, and `Filters` are imported, and authentication/authorization already checked. It demonstrates **update semantics**; production code still needs `matchedCount` checks, error/timeout handling, validation, and optionally optimistic locking.
 
-Nếu cần phân biệt “đã chủ động từ chối khai biệt danh” với “chưa hỏi”, việc dùng `$unset` sẽ làm mất khác biệt đó; thay bằng giá trị `null` hoặc thêm trường trạng thái theo hợp đồng dữ liệu.
+If you need to distinguish "actively declined providing a nickname" from "never asked," `$unset` erases that difference; use an explicit `null` or a status field per your data contract instead.
 
-Để tránh mất cập nhật khi hai người sửa cùng lúc, một chiến lược là giữ `revision` riêng:
+To prevent lost updates when two users edit concurrently, one strategy maintains a separate `revision`:
 
 ```javascript
 db.customers.updateOne(
@@ -309,44 +309,44 @@ db.customers.updateOne(
 );
 ```
 
-Nếu `matchedCount = 0`, bản ghi có thể đã bị thay đổi hoặc không tồn tại; ứng dụng phải phân biệt trường hợp và xử lý xung đột thích hợp. Không tăng `schemaVersion` sau **mọi** cập nhật: đó là nhiệm vụ của `revision`.
+If `matchedCount = 0`, the record may have changed or not exist; the application must distinguish cases and handle conflicts properly. Do not increment `schemaVersion` on **every** update: that is `revision`'s job.
 
-## 6. Khác biệt giữa bốn mô hình lưu trữ NoSQL
+## 6. Differences Across the Four NoSQL Storage Models
 
-### 6.1. MongoDB: document không đồng nhất và truy vấn missing/null
+### 6.1. MongoDB: Heterogeneous Documents and Missing/Null Queries
 
-MongoDB cho phép các document trong cùng collection có những trường khác nhau. Nhưng điều kiện tìm kiếm bằng `null` cần được hiểu đúng:
+MongoDB allows documents in the same collection to have different fields. Yet querying with `null` must be understood accurately:
 
 ```javascript
-// Khớp document có nickname = null HOẶC không có nickname.
+// Matches documents where nickname = null OR nickname does not exist.
 db.customers.find({ nickname: null });
 
-// Chỉ document không có trường nickname.
+// Only documents missing the nickname field.
 db.customers.find({ nickname: { $exists: false } });
 
-// Chỉ document chứa trường nickname có kiểu BSON Null.
+// Only documents containing nickname with BSON Null type.
 db.customers.find({ nickname: { $type: "null" } });
 
-// Trường nickname có tồn tại, kể cả khi giá trị là null.
+// Field nickname exists, even when its value is null.
 db.customers.find({ nickname: { $exists: true } });
 ```
 
-Nếu ứng dụng cần truy vấn theo trạng thái thiếu/đã xóa, hãy lựa chọn biểu diễn dữ liệu nhất quán rồi mới thiết kế chỉ mục. Đánh giá `partial index`, `sparse index` và điều kiện truy vấn bằng `explain("executionStats")`; các loại chỉ mục không có cùng cách xử lý document thiếu trường. Thêm validation ở tầng ứng dụng hoặc collection validator khi phù hợp để tránh dữ liệu sai kiểu đi vào hệ thống.
+If the application queries by missing/deleted state, choose a consistent representation before designing indexes. Evaluate `partial index`, `sparse index`, and query predicates with `explain("executionStats")`; index types handle missing-field documents differently. Add application validation or collection schema validators where appropriate to block malformed types from entering.
 
-Thay đổi kiểu `phone` từ String sang Object sẽ ảnh hưởng cả mapper Java lẫn filter, projection và chỉ mục hiện có. Schema linh hoạt không loại bỏ chi phí di trú.
+Changing `phone` from String to Object impacts Java mappers as well as existing filters, projections, and indexes. Flexible schemas do not eliminate migration costs.
 
-### 6.2. Redis: khóa linh hoạt nhưng format giá trị vẫn là hợp đồng
+### 6.2. Redis: Flexible Keys, Yet Value Formats Remain a Contract
 
-Với Redis, nếu lưu chuỗi JSON trong key `customer:17`, Redis chỉ thấy một chuỗi bytes; **Java phải chịu trách nhiệm hiểu version của JSON**:
+In Redis, storing a JSON string under `customer:17` leaves Redis seeing only raw bytes; **Java owns understanding the JSON version**:
 
 ```text
 SET customer:17 '{"schemaVersion":2,"displayName":"Nguyễn An"}'
 GET customer:17
 ```
 
-Thay đổi thứ tự hoặc tên trường JSON có thể khiến phiên bản reader cũ không hiểu dữ liệu, dù lệnh `GET` vẫn thành công.
+Changing JSON field order or names can break legacy readers even though `GET` still succeeds.
 
-Nếu dùng Redis Hash:
+When using a Redis Hash:
 
 ```text
 HSET customer:17 displayName "Nguyễn An"
@@ -354,13 +354,13 @@ HGET customer:17 nickname
 HEXISTS customer:17 nickname
 ```
 
-`HGET` trả giá trị nil khi field không tồn tại. Hash không có giá trị `null` JSON theo cách tự nhiên; nếu cần phân biệt “missing” và “explicit null”, có thể dùng JSON được tuần tự hóa, cờ trạng thái riêng hoặc quy ước encoding rõ ràng.
+`HGET` returns nil when a field does not exist. Hashes have no native JSON `null` value; if distinguishing "missing" from "explicit null" matters, use serialized JSON, a separate flag field, or an explicit encoding convention.
 
-Cache có thể tồn tại qua thời điểm triển khai schema mới. Cần chọn chiến lược **version trong value**, **version trong tên khóa** (ví dụ `customer:v2:17`), xóa cache theo sự kiện hoặc TTL hợp lý. Việc đổi prefix giúp tránh reader mới giải mã nhầm cache cũ, nhưng làm giảm hit rate khi chuyển đổi và có thể gây tăng tải đến kho chính. TTL giới hạn thời gian tồn tại, không phải công cụ tự động đảm bảo mọi cache luôn mới.
+Cached entries can outlive a new schema rollout. Pick a strategy: **version inside value**, **version inside key name** (e.g., `customer:v2:17`), event-driven cache eviction, or sensible TTLs. Changing key prefixes prevents new readers from decoding stale caches erroneously, though it drops cache hit rates during cutover and can spike primary store load. TTL bounds lifetime; it is not an automatic freshness guarantee.
 
-### 6.3. Cassandra: thêm cột và điều khiển cập nhật bằng unset
+### 6.3. Cassandra: Adding Columns and Controlling Updates via `unset`
 
-Với Cassandra, thêm một cột thông thường không đòi hỏi ghi lại ngay tất cả các hàng cũ:
+In Cassandra, adding a regular column does not force immediate rewrites of all existing rows:
 
 ```sql
 ALTER TABLE customer_profile ADD nickname text;
@@ -370,15 +370,15 @@ FROM customer_profile
 WHERE customer_id = 'customer-17';
 ```
 
-Hàng cũ chưa có `nickname` sẽ được đọc như giá trị không có/`null` ở tầng ứng dụng. Trong CQL, thao tác ghi `NULL` cho một cột có nghĩa là xóa dữ liệu logic và có thể tạo **tombstone**; nó không có cùng biểu diễn “JSON null tồn tại” như BSON. Cassandra Java Driver 4 có thao tác `unset` với bound statement để **không gửi thay đổi cho một biến** trong câu lệnh cập nhật, khác với `setToNull`. Sự phân biệt đó rất quan trọng khi xử lý PATCH.
+Old rows lacking `nickname` read back as absent/`null` in the application layer. In CQL, writing `NULL` to a column logically deletes that cell and can create a **tombstone**; it does not mean "present JSON null" like BSON. Cassandra Java Driver 4 provides `unset` on bound statements to **omit sending a change for a bound variable** in an update, distinct from `setToNull`. That distinction is vital for PATCH handlers.
 
-Tuy nhiên, chỉ thêm cột không đồng nghĩa có thể truy vấn tùy ý theo cột đó. Mô hình Cassandra vẫn ưu tiên partition key và clustering columns; một trường tùy chọn mới cũng không tự tạo access path. Nếu muốn tìm tất cả khách hàng có `nickname`, cần thiết kế lại truy vấn/bảng hoặc sử dụng cơ chế indexing thích hợp đã được đánh giá.
+However, merely adding a column does not make arbitrary queries on that column fast. Cassandra still prioritizes partition keys and clustering columns; an added optional column does not create an access path. Finding all customers with a given `nickname` requires redesigning queries/tables or using an evaluated indexing mechanism.
 
-Khi di trú, kiểm tra tác động tới kích thước partition, tombstone, compaction, TTL, consistency level, đồng thời tránh quét/ghi lại toàn bộ dữ liệu với tốc độ gây ảnh hưởng tải nghiệp vụ.
+During migrations, check effects on partition sizes, tombstones, compaction, TTLs, and consistency levels, and throttle full-table scans/rewrites so they do not degrade live traffic.
 
-### 6.4. Neo4j: node không có thuộc tính và quan hệ tùy chọn
+### 6.4. Neo4j: Nodes Without Properties and Optional Relationships
 
-Node có thể có tập thuộc tính khác nhau. Neo4j không lưu property với giá trị `null` như một trạng thái độc lập: thao tác gán `null` có nghĩa là **xóa property**.
+Nodes can carry differing sets of properties. Neo4j does not store properties with a `null` value as an independent state: setting `null` **removes the property**.
 
 ```cypher
 MATCH (u:User {id: $userId})
@@ -386,7 +386,7 @@ SET u.nickname = null
 RETURN u;
 ```
 
-Kiểm tra thuộc tính vắng mặt:
+Checking for an absent property:
 
 ```cypher
 MATCH (u:User)
@@ -394,9 +394,9 @@ WHERE u.nickname IS NULL
 RETURN u.id;
 ```
 
-Nếu nghiệp vụ cần phân biệt “chưa thu thập” và “đã xác nhận không có”, mô hình hóa trạng thái bằng property riêng, nhãn hoặc quan hệ theo nghĩa miền dữ liệu; không trông chờ vào property-null.
+If business logic must distinguish "not collected yet" from "confirmed none," model that state using a dedicated property, label, or domain relationship—do not rely on property nullness.
 
-Đối với **quan hệ tùy chọn**, dùng `OPTIONAL MATCH` khi muốn giữ node gốc dù không tìm thấy cạnh:
+For **optional relationships**, use `OPTIONAL MATCH` to keep the root node even when no matching edge exists:
 
 ```cypher
 MATCH (u:User {id: $userId})
@@ -404,34 +404,34 @@ OPTIONAL MATCH (u)-[:HAS_ADDRESS]->(a:Address)
 RETURN u.id AS userId, a.city AS city;
 ```
 
-Nếu không có quan hệ địa chỉ, `city` trả về `null` trong kết quả. Điều đó **không chứng minh rằng thành phố được cố ý đặt null**; nó có thể chỉ là do không khớp quan hệ.
+If no address relationship exists, `city` returns `null`. That **does not prove the city was deliberately set to null**; it may simply reflect a missing relationship.
 
-## 7. Triển khai thay đổi schema khi phiên bản cũ và mới chạy song song
+## 7. Rolling Out Schema Changes with Old and New Versions Coexisting
 
-Một chiến lược thường dùng là **expand → migrate → contract**.
+A common rollout strategy is **expand → migrate → contract**.
 
 ```mermaid
 flowchart LR
-    A[Reader chỉ hiểu v1] --> B[Triển khai reader hiểu v1 và v2]
-    B --> C[Writer bắt đầu ghi v2]
-    C --> D[Backfill v1 theo lô]
-    D --> E[Kiểm tra không còn reader cũ]
-    E --> F[Gỡ hỗ trợ schema v1 khi an toàn]
+    A[Readers understand v1 only] --> B[Deploy readers handling v1 and v2]
+    B --> C[Writers start writing v2]
+    C --> D[Batch backfill v1]
+    D --> E[Verify no legacy readers remain]
+    E --> F[Drop v1 schema support when safe]
 ```
 
-**Giai đoạn 1 — Expand (mở rộng khả năng đọc).** Triển khai reader mới có thể đọc v1 và v2. Nếu có writer cũ vẫn hoạt động, phải kiểm tra writer đó có đọc lại rồi ghi đè toàn bộ document không: có thể làm mất thuộc tính mới.
+**Phase 1 — Expand (widen read capability).** Deploy new readers capable of reading v1 and v2. If legacy writers remain active, check whether they read-modify-write entire documents—doing so could strip newly added fields.
 
-**Giai đoạn 2 — Thay đổi writer.** Khi các reader đang chạy đều hiểu v2, cho writer bắt đầu ghi cấu trúc mới. Nếu còn client thật sự phụ thuộc `fullName`, cần duy trì trường tương thích/dual-write trong một khoảng thời gian hoặc đưa lớp chuyển đổi vào đường truy cập phù hợp. Dual-write phải có quy tắc một nguồn giá trị chính để tránh `fullName` và `displayName` khác nhau.
+**Phase 2 — Switch writers.** Once all running readers understand v2, let writers emit the new structure. If legacy clients still genuinely depend on `fullName`, maintain compatibility/dual-write fields temporarily or place a translation layer on the appropriate access path. Dual-writes must designate one authoritative value rule so `fullName` and `displayName` never diverge.
 
-**Giai đoạn 3 — Backfill có kiểm soát.** Chuyển bản ghi v1 sang v2 theo lô có giới hạn tốc độ. Công việc cần idempotent; câu cập nhật nên kiểm tra version/revision hoặc điều kiện phù hợp để không ghi đè cập nhật mới diễn ra trong lúc migration. Đo tiến độ bằng số bản ghi từng version và số lỗi chuyển đổi.
+**Phase 3 — Controlled backfill.** Rate-limit batch conversions of v1 records to v2. Jobs must be idempotent; updates should check version/revision or matching preconditions to avoid overwriting concurrent live edits during migration. Track progress via per-version counts and conversion errors.
 
-**Giai đoạn 4 — Contract (thu hẹp hỗ trợ).** Chỉ bỏ trường cũ và code đọc v1 sau khi xác nhận không còn writer/reader cũ và không còn thông điệp, snapshot, cache hoặc tài liệu có thể được xử lý lại theo schema v1. Kế hoạch rollback cũng phải tính đến việc writer đã phát sinh v2.
+**Phase 4 — Contract (narrow legacy support).** Remove old fields and v1 read code only after confirming no old writers/readers remain and no messages, snapshots, caches, or documents will be reprocessed as v1. Rollback plans must also account for v2 records already created by new writers.
 
-Trình tự trên là hướng triển khai mẫu. Trong hệ thống nhiều dịch vụ, việc nâng cấp **reader trước writer** đặc biệt quan trọng khi reader cũ có thể gặp bản ghi mới. Thời gian song song của hai schema cũng có thể kéo dài hơn một đợt triển khai.
+This sequence is a standard rollout pattern. In multi-service architectures, upgrading **readers before writers** is especially critical whenever legacy readers might encounter new records. Two schemas may coexist across more than a single deployment window.
 
-### 7.1. Ví dụ backfill an toàn hơn với điều kiện phiên bản
+### 7.1. Safer Backfill Example Using Version Conditions
 
-Giả sử dữ liệu v1 luôn không có `schemaVersion` và đều chứa `fullName` hợp lệ. Có thể chuyển từng document theo ID và điều kiện dữ liệu legacy còn nguyên:
+Suppose v1 data never has `schemaVersion` and always has a valid `fullName`. Convert documents by ID conditioned on legacy state still intact:
 
 ```javascript
 db.customers.updateOne(
@@ -449,65 +449,65 @@ db.customers.updateOne(
 );
 ```
 
-Việc kiểm tra `schemaVersion` và `fullName` giúp giảm khả năng một job đọc dữ liệu cũ rồi vô tình ghi đè document đã được nâng cấp hoặc vừa bị sửa tên. Trên hệ thống thật, nếu `revision` được quản lý nhất quán thì kiểm tra revision thích hợp hơn. Sau mỗi batch cần theo dõi số bản ghi khớp điều kiện, số bản ghi bị bỏ qua và số lỗi; không coi `matchedCount = 0` là “đã di trú thành công” khi chưa kiểm tra nguyên nhân.
+Checking `schemaVersion` and `fullName` lowers the risk of a job reading stale data and accidentally overwriting a recently upgraded or renamed document. In production, if `revision` is consistently managed, conditioning on `revision` is even better. After each batch, monitor matched, skipped, and errored counts; never assume `matchedCount = 0` means "successfully migrated" without checking why.
 
-## 8. Nhất quán, giao dịch và lỗi khi nhiều phiên bản cùng tồn tại
+## 8. Consistency, Transactions, and Failures During Mixed Versions
 
-**Đổi schema cũng là thay đổi hành vi hệ thống**, vì nhiều component có thể nhìn các phiên bản khác nhau:
+**Schema changes also alter system behavior** because different components may observe different versions:
 
-- **Cache trễ:** MongoDB đã lưu v2 nhưng Redis còn giữ JSON v1. Reader hiện tại phải đọc được v1 hoặc cache được vô hiệu hóa theo hợp đồng.
-- **Search index trễ:** một trường mới chưa được đánh chỉ mục cho toàn bộ document. Kết quả lọc/tìm kiếm có thể khác giữa bản ghi cũ và mới.
-- **Đọc từ replica:** tùy cơ chế nhân bản và mức read concern/consistency, truy vấn có thể nhìn thấy trạng thái khác thời điểm ghi.
-- **Triển khai không đồng bộ:** service A ghi v2, service B chưa được nâng cấp. Cần kiểm tra khả năng đọc chéo trong khoảng thời gian rolling deployment.
-- **Dữ liệu bị ghi một phần:** một quy trình đổi nhiều document, nhiều bảng hoặc nhiều kho có thể gặp lỗi giữa chừng. Không có giao dịch tự động xuyên MongoDB, Redis, Cassandra và Neo4j.
-- **Retry/backfill chạy lại:** phải xác định tác vụ idempotent và tránh sinh giá trị sai hoặc ghi đè thay đổi mới.
+- **Lagged cache:** MongoDB already stores v2 while Redis still holds v1 JSON. Current readers must tolerate v1 or caches must be invalidated per contract.
+- **Lagged search index:** a new field is not yet indexed across all documents. Filter/search outcomes may differ between old and new records.
+- **Replica reads:** depending on replication lag and read concern/consistency, queries may observe states from different points in time.
+- **Staggered deployments:** service A writes v2 while service B is not upgraded yet. Verify cross-service reads during rolling deployments.
+- **Partially written data:** a multi-document, multi-table, or cross-store migration can fail mid-way. No automatic transaction spans MongoDB, Redis, Cassandra, and Neo4j.
+- **Repeated retries/backfills:** tasks must be idempotent and avoid generating wrong values or overwriting newer edits.
 
-Với thao tác trên một document MongoDB, cập nhật các trường trong **cùng một lệnh update** có tính atomic ở cấp document; vẫn cần optimistic locking nếu có writer cạnh tranh. Trong các kho khác, giới hạn transaction/atomicity khác nhau theo thao tác và cấu hình. Không suy diễn “đã cập nhật schemaVersion” đồng nghĩa dữ liệu phụ thuộc ở cache/search đã đồng bộ.
+On a single MongoDB document, updating multiple fields in **one update command** is document-atomic; optimistic locking is still required under concurrent writers. Across other stores, transaction/atomicity bounds vary by operation and configuration. Never infer that "updating `schemaVersion`" means downstream caches or search indexes are synchronized.
 
-Trường `marketingConsent` là ví dụ có rủi ro nghiệp vụ: nếu missing có nghĩa UNKNOWN, thao tác gửi marketing phải xem UNKNOWN như **chưa được phép gửi**, trong khi báo cáo chất lượng dữ liệu vẫn phải tách UNKNOWN khỏi DENIED để tránh đánh lừa về tỷ lệ đồng ý.
+The `marketingConsent` field illustrates business risk: if missing means UNKNOWN, marketing dispatch must treat UNKNOWN as **not permitted to send**, while data-quality reporting must still separate UNKNOWN from DENIED to avoid distorting consent rates.
 
-## 9. Kiểm thử tương thích và quan sát trong vận hành
+## 9. Compatibility Testing and Operational Observability
 
-Tối thiểu nên xây dựng bộ **fixture dữ liệu lưu trữ** với những trường hợp sau:
+At minimum, build a **stored-data fixture suite** covering these cases:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Document v1 thiếu `schemaVersion`, có `fullName` | Đọc thành CustomerView hiện tại, tên đúng |
-| Document v2 có `displayName`, thêm thuộc tính lạ | Reader xử lý theo hợp đồng, không tự xóa trường lạ khi cập nhật |
-| `nickname` thiếu | Đọc thành `Missing` |
-| `nickname: null` | Đọc thành `ExplicitNull` |
-| `nickname: ""` | Đọc thành `TextValue("")`; hợp lệ hay không tùy validation |
-| `marketingConsent: false` | Đọc thành `DENIED`, không phải UNKNOWN |
-| `marketingConsent` thiếu | Đọc thành `UNKNOWN`, không gửi marketing |
-| `displayName` sai kiểu hoặc v2 thiếu tên | Báo lỗi dữ liệu có thể theo dõi được |
-| `schemaVersion: 3` chưa được hỗ trợ | Từ chối hoặc đưa vào luồng xử lý đã định nghĩa |
-| PATCH thiếu `nickname` | Giữ nguyên giá trị cũ |
-| PATCH đặt `nickname: null` | Xóa theo hợp đồng, không bị hiểu là “không thay đổi” |
-| Backfill chạy lặp/cạnh tranh với sửa dữ liệu | Không nhân đôi tác dụng và không ghi đè bản cập nhật mới |
+| v1 document missing `schemaVersion`, having `fullName` | Maps to current CustomerView with correct name |
+| v2 document having `displayName` plus unknown fields | Reader handles per contract, preserves unknown fields on partial update |
+| Missing `nickname` | Reads as `Missing` |
+| `nickname: null` | Reads as `ExplicitNull` |
+| `nickname: ""` | Reads as `TextValue("")`; validity depends on validation rules |
+| `marketingConsent: false` | Reads as `DENIED`, not UNKNOWN |
+| Missing `marketingConsent` | Reads as `UNKNOWN`, blocks marketing send |
+| Wrong type for `displayName` or v2 missing name | Raises observable data error |
+| Unsupported `schemaVersion: 3` | Rejected or routed to defined handling flow |
+| PATCH omitting `nickname` | Keeps previous value |
+| PATCH setting `nickname: null` | Deletes per contract, not treated as "no change" |
+| Re-run backfill / concurrent edits | No double side effects and never overwrites newer updates |
 
-Đối với chương trình kiểm thử tích hợp Java, nên chạy những fixture này qua driver/codec thật của từng database quan trọng, vì hành vi `null`, missing, unset và giải tuần tự hóa có thể khác môi trường giả lập. Thử thêm tình huống một phiên bản ứng dụng cũ còn hoạt động khi writer mới bắt đầu ghi.
+For Java integration tests, run these fixtures through the real driver/codec of each critical database, because behavior for `null`, missing, unset, and deserialization can differ from mocks. Also test an older application instance running alongside a new writer.
 
-Các metrics hữu ích gồm tỷ lệ document theo `schemaVersion`, số lỗi đọc do version lạ/sai kiểu, số bản ghi backfill thành công/thất bại, độ trễ đọc p95/p99, cache miss sau chuyển schema và độ trễ đồng bộ index. Log nên chứa ID nội bộ và mã lỗi đủ để truy vết, tránh ghi dữ liệu cá nhân nếu không cần thiết.
+Useful metrics include document ratios by `schemaVersion`, read errors from unknown versions or bad types, backfill success/failure counts, p95/p99 read latency, cache misses after schema transitions, and index sync lag. Logs should carry internal IDs and structured error codes for tracing while avoiding unnecessary personal data.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Lỗi | Vì sao nguy hiểm | Hướng xử lý |
+| Mistake | Why It Is Dangerous | Remedy |
 |---|---|---|
-| Xem missing, null và `false` là như nhau | Mất ý nghĩa nghiệp vụ, sai logic quyền/đồng ý | Định nghĩa từng trạng thái; dùng kiểu tường minh khi cần |
-| Mặc định mọi `schemaVersion` vắng mặt hoặc null đều là v1 | Che lấp bản ghi lỗi; khó phát hiện writer hỏng | Chỉ coi *missing* là legacy khi có bằng chứng |
-| Cho reader cũ đọc dữ liệu v2 có đổi tên trường | Lỗi deserialize hoặc mất tên | Triển khai reader tương thích trước writer |
-| Viết lại toàn bộ document từ DTO ít trường | Xóa mất trường mới mà reader không biết | Cập nhật từng phần hoặc giữ nguyên trường chưa biết |
-| Thêm cột Cassandra rồi coi như có chỉ mục truy vấn | Phải scan/filter dữ liệu lớn | Thiết kế access path và kiểm tra bằng truy vấn thật |
-| Dùng `null` để biểu diễn “đã xóa” trong property Neo4j | Neo4j xóa property, mất phân biệt trạng thái | Lưu trạng thái riêng nếu cần |
-| Di trú toàn bộ trong một lượt ghi không kiểm soát | Tăng tải, tạo xung đột với ghi mới | Backfill theo lô, kiểm tra điều kiện, retry idempotent |
-| Dùng một trường `version` cho schema và optimistic locking | Khó phân biệt đổi kiểu với ghi cạnh tranh | Tách `schemaVersion` và `revision` |
-| Bỏ reader legacy ngay sau khi deploy v2 | Snapshot, sự kiện cũ và cache còn cần được đọc | Chỉ thu hẹp hỗ trợ sau khi xác nhận đầy đủ vòng đời dữ liệu |
+| Treating missing, null, and `false` identically | Loses business meaning, breaks consent/permission logic | Define each state; use explicit types when needed |
+| Defaulting all absent or null `schemaVersion` to v1 | Hides corrupt records; masks broken writers | Treat *missing* as legacy only when backed by evidence |
+| Letting old readers read v2 data with renamed fields | Deserialization errors or lost names | Deploy compatible readers before writers |
+| Overwriting whole documents from narrow DTOs | Erases newer fields unknown to the reader | Use partial updates or preserve unknown fields |
+| Adding a Cassandra column and assuming it is queryable | Forces broad scans/filters | Design access paths and validate with real queries |
+| Using `null` to mean "deleted" on a Neo4j property | Neo4j deletes the property, losing state distinction | Store explicit status properties if needed |
+| Migrating everything in one uncontrolled burst | Spikes load, collides with live writes | Batch backfill, check preconditions, retry idempotently |
+| Using one `version` field for schema and optimistic locking | Hard to distinguish schema shifts from concurrent writes | Separate `schemaVersion` and `revision` |
+| Dropping legacy readers right after deploying v2 | Old snapshots, events, and caches still need reading | Contract support only after verifying full data lifecycle |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-**Tình huống:** Collection `orders` hiện có hai định dạng:
+**Scenario:** The `orders` collection currently holds two formats:
 
-Document v1 (không có `schemaVersion`):
+v1 document (no `schemaVersion`):
 
 ```json
 {
@@ -517,7 +517,7 @@ Document v1 (không có `schemaVersion`):
 }
 ```
 
-Document v2:
+v2 document:
 
 ```json
 {
@@ -532,21 +532,21 @@ Document v2:
 }
 ```
 
-Hãy thực hiện các yêu cầu:
+Complete these tasks:
 
-1. Phác thảo `OrderView` trong Java và bộ chuyển đổi v1/v2, nêu rõ cách đọc `total` và `totalAmount`, `address` và `shippingAddress`.
-2. Giải thích ba tình huống `deliveryNote` thiếu, có `null` và có chuỗi rỗng. Tình huống nào có thể được dùng để “không thay đổi” trong PATCH?
-3. Viết bảng kiểm thử có ít nhất một bản ghi sai kiểu, một bản ghi phiên bản chưa hỗ trợ và một bản ghi thiếu trường bắt buộc.
-4. Thiết kế thứ tự triển khai reader/writer/backfill khi có hai instance Java đang chạy ở các version khác nhau. Xác định điểm không thể rollback về reader cũ nếu writer mới đã ghi dữ liệu mà reader cũ không hiểu.
-5. Nếu chuyển cache Redis từ JSON v1 sang v2, lựa chọn giữa đọc song song hai format, đổi tên khóa hoặc invalidate. Phân tích trade-off về cache hit, tính đúng và tải lên database.
+1. Sketch `OrderView` in Java and the v1/v2 mapper, explicitly handling `total` vs. `totalAmount` and `address` vs. `shippingAddress`.
+2. Explain the three states of `deliveryNote`: missing, `null`, and empty string. Which one represents "no change" in PATCH?
+3. Write a test table containing at least one wrong-type record, one unsupported-version record, and one missing-required-field record.
+4. Design the rollout sequence for reader/writer/backfill when two Java instances run different versions concurrently. Identify the point of no return where rolling back to the old reader breaks once new writers emit unreadable records.
+5. When switching Redis cache from JSON v1 to v2, weigh reading both formats concurrently, renaming keys, or invalidating. Analyze trade-offs in cache hits, correctness, and database load.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `Document.get("field") == null` không đủ để kết luận field **vắng mặt**?
-- Nếu `marketingConsent = false`, có được gán mặc định thành UNKNOWN hay không? Vì sao?
-- `schemaVersion` khác gì `revision`, và vì sao chúng có nhịp thay đổi khác nhau?
-- Vì sao dùng `Optional<String>` có thể làm mất thông tin trong PATCH?
-- Vì sao thêm một thuộc tính tùy chọn vào node Neo4j hoặc cột Cassandra không tự giải quyết khả năng lọc theo thuộc tính đó?
-- Một bản ghi có schema mới hơn khả năng của reader: lúc nào có thể bỏ qua trường mới, lúc nào phải từ chối?
+- Why is `Document.get("field") == null` insufficient to conclude a field is **absent**?
+- If `marketingConsent = false`, may it default to UNKNOWN? Why or why not?
+- How does `schemaVersion` differ from `revision`, and why do they change at different cadences?
+- Why can using `Optional<String>` lose information in PATCH operations?
+- Why does adding an optional property to a Neo4j node or column to Cassandra not automatically enable filtering by that attribute?
+- When encountering a record with a newer schema than the reader supports: when may new fields be ignored, and when must the record be rejected?
 
-**Ghi nhớ:** Dữ liệu NoSQL có thể không đồng nhất qua các thời điểm và các instance ứng dụng. Hệ thống Java đọc tương thích khi nó có hợp đồng rõ ràng cho missing/null/giá trị, nhận biết schema version, chuyển dữ liệu cũ sang mô hình hiện tại có kiểm tra, nâng cấp reader trước writer và theo dõi vòng đời của dữ liệu cũ. Cùng một ý nghĩa nghiệp vụ phải được mã hóa phù hợp với đặc điểm MongoDB, Redis, Cassandra và Neo4j.
+**Key takeaway:** NoSQL data can vary across time and application instances. A Java system achieves compatible reads when it defines clear contracts for missing/null/values, tracks schema versions, translates legacy records into a validated current model, deploys readers ahead of writers, and tracks legacy data lifecycles. The same business semantics must be encoded appropriately for MongoDB, Redis, Cassandra, and Neo4j.

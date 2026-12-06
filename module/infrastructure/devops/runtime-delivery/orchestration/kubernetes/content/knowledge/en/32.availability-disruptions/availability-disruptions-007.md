@@ -1,46 +1,46 @@
-# Thiết kế ứng dụng chịu được retry, kết nối bị ngắt và Pod thay thế
+# Designing Applications to Tolerate Retries, Dropped Connections, and Pod Replacement
 
-Trong Kubernetes, **Pod là thực thể có thể bị thay thế**: một Pod có thể mất kết nối vì rollout, node drain, autoscaling, lỗi Node hoặc container restart. Service duy trì địa chỉ truy cập logic, nhưng không giữ nguyên tiến trình, IP Pod hoặc kết nối TCP đang mở. Ở cùng thời điểm, một client có thể đã gửi yêu cầu thành công mà không nhận được phản hồi; khi tự động retry, thao tác có thể thực thi **hai lần**.
+In Kubernetes, **Pods are ephemeral replaceable entities**: a Pod can lose connectivity due to rollouts, node drains, autoscaling, Node failures, or container restarts. A Service maintains a logical access address, yet it does not preserve running processes, Pod IPs, or open TCP connections. At the same time, a client can submit a request that succeeds on the server without receiving the response; when the client retries automatically, the operation could execute **twice**.
 
-Vì vậy, độ khả dụng của ứng dụng không chỉ là cấu hình đủ replica. Thiết kế ứng dụng phải đồng thời giải quyết ba vấn đề:
+Therefore, application availability is more than configuring enough replicas. Application design must solve three problems together:
 
-1. **Retry:** phân biệt lỗi tạm thời với lỗi vĩnh viễn, giới hạn số lần thử, và bảo đảm thao tác lặp lại không tạo tác dụng phụ ngoài ý muốn.
-2. **Kết nối bị ngắt:** timeout, connection reset, mất kết nối gRPC/WebSocket và các yêu cầu đang xử lý phải có phương án phục hồi rõ ràng.
-3. **Pod bị thay thế:** ứng dụng cần sẵn sàng phục vụ sau khởi động, dừng êm khi bị thay thế và giữ trạng thái quan trọng ở nơi tồn tại độc lập với vòng đời Pod.
+1. **Retries:** distinguish transient from permanent errors, bound attempt counts, and ensure repeated operations produce no unintended side effects.
+2. **Dropped connections:** timeouts, connection resets, lost gRPC/WebSocket streams, and in-flight requests must have explicit recovery mechanisms.
+3. **Pod replacement:** applications must serve cleanly after startup, terminate gracefully when replaced, and keep critical state independent of Pod lifecycles.
 
-Bài nằm trong chương **Khả dụng và gián đoạn** của module Kubernetes, gắn với cơ chế Deployment, Service, networking, scheduling, autoscaling và vận hành theo **trạng thái mong muốn**. Các cấu hình và mã minh họa chỉ là mẫu để hiểu nguyên tắc; tên image, endpoint và namespace phải được thay bằng tài nguyên thực, thử nghiệm ở môi trường có kiểm soát trước khi áp dụng production.
+This lesson sits in the **Availability and Disruptions** chapter of the Kubernetes module, tied to Deployments, Services, networking, scheduling, autoscaling, and **desired-state** operations. Configurations and code snippets are illustrative patterns; image names, endpoints, and namespaces must be replaced with real resources and tested in controlled environments before production use.
 
-## 1. Mô hình lỗi: Service ổn định, Pod và kết nối thì không
+## 1. Failure Model: Services Are Stable, Pods and Connections Are Not
 
-### 1.1. Đường đi của một request
+### 1.1. Path of a Request
 
-Một hệ thống thông thường có client → load balancer / Ingress → Service → endpoint Pod → ứng dụng → cơ sở dữ liệu hoặc hàng đợi.
+A typical architecture flows from client → load balancer / Ingress → Service → Pod endpoint → application → database or queue.
 
 ```mermaid
 flowchart LR
-    U["Client / Mobile / Worker"] --> G["Gateway hoặc Ingress"]
-    G --> S["Service: tên DNS và địa chỉ logic"]
+    U["Client / Mobile / Worker"] --> G["Gateway or Ingress"]
+    G --> S["Service: DNS name and logical address"]
     S --> P1["Pod API A"]
     S --> P2["Pod API B"]
     S --> P3["Pod API C"]
-    P1 --> DB[("DB / Queue / Storage bên ngoài")]
+    P1 --> DB[("External DB / Queue / Storage")]
     P2 --> DB
     P3 --> DB
     X["Rollout / Drain / Node failure"] -.-> P1
     X -.-> P2
 ```
 
-Deployment khai báo số replica và Pod template; controller tạo, xóa và thay Pod để hướng về trạng thái mong muốn. Service khám phá endpoint phù hợp, giúp **yêu cầu mới** có thể đi tới các Pod đang phục vụ. Tuy nhiên:
+A Deployment declares replica counts and a Pod template; controllers create, delete, and replace Pods toward desired state. Services discover eligible endpoints so **new requests** can reach serving Pods. However:
 
-- Kết nối TCP đã thiết lập gắn với một đường đi cụ thể. Khi Pod đích bị kết thúc, kết nối đó có thể bị reset hoặc timeout. Địa chỉ DNS của Service không tự chuyển một socket cũ sang Pod mới.
-- Cập nhật EndpointSlice, kube-proxy, dataplane, Ingress, mesh và bộ cân bằng tải diễn ra bất đồng bộ; có cửa sổ chuyển tiếp mà một thành phần vẫn giữ endpoint cũ.
-- Một request có thể được ứng dụng xử lý xong, ghi database thành công, rồi phản hồi thất lạc trước khi tới client. Client chỉ nhìn thấy timeout, không biết chính xác side effect đã xảy ra chưa.
-- Pod mới có thể đang `Running` nhưng chưa `Ready`, đang tải cấu hình/cache, chờ dependency hoặc chưa đủ khả năng phục vụ.
-- Dữ liệu nằm trong RAM, filesystem writable layer của container hay `emptyDir` không bảo đảm tồn tại qua việc thay Pod. Dữ liệu nghiệp vụ cần cơ chế bền vững thích hợp.
+- An established TCP connection binds to a specific path. When the target Pod terminates, that socket can suffer reset or timeout. Service DNS does not migrate an existing socket to a new Pod.
+- Updates across EndpointSlices, kube-proxy, dataplanes, Ingress, service meshes, and load balancers happen asynchronously; during transition windows, some components still hold stale endpoints.
+- A request can finish processing, commit to the database, and then lose its response before reaching the client. The client sees only a timeout without knowing whether the side effect occurred.
+- A new Pod can be `Running` yet not `Ready`, still loading configuration/caches, waiting on dependencies, or unable to serve.
+- Data held in RAM, container writable layers, or `emptyDir` is not guaranteed to survive Pod replacement. Business data requires appropriate durable storage.
 
-**Độ sẵn sàng của endpoint và tính đúng đắn của thao tác là hai vấn đề riêng.** Ba Pod Ready giúp giảm gián đoạn, nhưng không tự ngăn client thanh toán hai lần sau một retry.
+**Endpoint availability and operational correctness are separate problems.** Three Ready Pods reduce downtime, yet cannot stop a client from charging twice on a retry.
 
-### 1.2. Những mốc có thể gây đứt kết nối
+### 1.2. Points Where Connections Can Drop
 
 ```mermaid
 sequenceDiagram
@@ -50,71 +50,71 @@ sequenceDiagram
     participant D as Database
     participant B as Pod B
     C->>S: POST /orders (request-id=R7)
-    S->>A: Chuyển request tới A
-    A->>D: Commit đơn hàng
-    D-->>A: Commit thành công
-    Note over A: Pod bị dừng hoặc đường mạng đứt
-    C--xA: Không nhận được response
-    C->>S: Retry cùng operation R7
-    S->>B: Chuyển request tới B
-    B->>D: Tra idempotency key R7
-    D-->>B: Đã xử lý, trả kết quả cũ
-    B-->>C: Trả kết quả nhất quán
+    S->>A: Forward request to A
+    A->>D: Commit order
+    D-->>A: Commit succeeded
+    Note over A: Pod stops or network breaks
+    C--xA: Response never arrives
+    C->>S: Retry same operation R7
+    S->>B: Forward request to B
+    B->>D: Look up idempotency key R7
+    D-->>B: Already processed, return stored result
+    B-->>C: Return consistent result
 ```
 
-Lần gọi thứ hai có thể đến **Pod khác**. Vì thế, bộ nhớ cục bộ của Pod A không đủ để nhận biết request đã được xử lý; cần lưu dấu vết idempotency ở nơi dùng chung có tính bền vững.
+The second call may land on a **different Pod**. Thus, Pod A's local memory cannot recognize that the request already ran; idempotency records must live in shared durable storage.
 
-### 1.3. Xác định mục tiêu phục hồi trước khi chọn kỹ thuật
+### 1.3. Define Recovery Goals Before Choosing Techniques
 
-Với từng operation, cần trả lời:
+For each operation, answer:
 
-| Câu hỏi | Ví dụ quyết định |
+| Question | Example Decision |
 | --- | --- |
-| Request có side effect không? | `GET /orders/42` chỉ đọc; `POST /payments` tạo giao dịch |
-| Phía client có thể gửi lặp không? | Có, do timeout, SDK, proxy, retry của người dùng hoặc message redelivery |
-| Hậu quả khi lặp là gì? | Trả cùng dữ liệu, gửi trùng email, trừ tiền hai lần, tiêu thụ tồn kho hai lần |
-| Có thể xác định kết quả sau timeout không? | Tra cứu operation status bằng idempotency key hoặc mã giao dịch |
-| Mức chậm trễ được chấp nhận? | 300 ms cho GET, vài giây cho xử lý nền, dài hơn cho batch |
-| Trạng thái nào phải sống sau khi Pod chết? | Đơn hàng, offset hàng đợi, session quan trọng, checkpoint |
-| Hệ thống có chịu được giảm một replica không? | Replica phân tán đủ Node/zone, PDB và rollout phù hợp |
+| Does the request have side effects? | `GET /orders/42` is read-only; `POST /payments` creates a transaction |
+| Can clients send duplicates? | Yes, from timeouts, SDKs, proxies, user double-clicks, or message redelivery |
+| What is the consequence of duplication? | Returning identical data, duplicate emails, double charges, double inventory deduction |
+| Can outcome be determined after timeout? | Query operation status by idempotency key or transaction ID |
+| What latency is acceptable? | 300 ms for GETs, a few seconds for background tasks, longer for batches |
+| What state must survive Pod death? | Orders, queue offsets, critical sessions, checkpoints |
+| Can the system tolerate losing one replica? | Replicas spread across Nodes/zones, suitable PDBs, and rollouts |
 
-## 2. Retry: thử lại có điều kiện, có giới hạn và có ngân sách
+## 2. Retries: Conditional, Bounded, and Budgeted
 
-### 2.1. Khi nào nên retry?
+### 2.1. When Should You Retry?
 
-**Retry phù hợp với lỗi tạm thời** và thao tác an toàn để chạy lại. Không thể dựa vào riêng mã HTTP hoặc exception để xác định tính an toàn: phải hiểu hợp đồng nghiệp vụ.
+**Retries fit transient errors** and operations safe to re-execute. Never judge safety purely from HTTP status codes or exceptions: understand the business contract.
 
-| Tín hiệu | Cách ứng xử thường phù hợp | Điểm cần kiểm chứng |
+| Signal | Typical Appropriate Handling | Verification Points |
 | --- | --- | --- |
-| TCP connection reset, `EOF` bất ngờ, DNS/network lỗi ngắn | Tạo kết nối mới và retry có giới hạn | Operation có thể đã chạy xong trước khi mất response |
-| Timeout khi đang chờ response | Có thể retry **nếu idempotent**; nếu không, truy trạng thái operation | Timeout không chứng minh server chưa thực thi |
-| HTTP `408`, `429` | Retry có ngân sách, tôn trọng `Retry-After` nếu có | Tải backend, quota, tốc độ và deadline tổng |
-| HTTP `502`, `503`, `504` | Thường có thể retry lỗi tạm thời | Proxy trả lỗi không nói chắc backend đã xử lý hay chưa |
-| HTTP `500` | Phụ thuộc API và idempotency; có thể retry nếu hợp đồng cho phép | Server có thể ghi thành công một phần rồi mới trả 500 |
-| HTTP `400`, `401`, `403`, `404`, `422` | Thường **không** retry y nguyên request | Cần sửa input/quyền/đối tượng; 404 tạm thời chỉ khi API định nghĩa rõ |
-| gRPC `UNAVAILABLE`, `RESOURCE_EXHAUSTED` | Có thể retry trong phạm vi hợp đồng và retry budget | Thực thi có thể đã tới server; chú ý retry policy và backpressure |
-| gRPC `DEADLINE_EXCEEDED` | Chỉ retry an toàn khi request idempotent hoặc có khóa chống trùng | Server có thể tiếp tục hoặc đã hoàn tất dù client hết deadline |
+| TCP connection reset, unexpected `EOF`, brief DNS/network blip | Open a fresh connection and perform bounded retry | Operation may already have completed before response loss |
+| Timeout waiting for response | Retry **only if idempotent**; otherwise query operation status | A timeout does not prove the server never executed |
+| HTTP `408`, `429` | Budgeted retry respecting `Retry-After` if present | Backend load, quotas, rates, and total deadline |
+| HTTP `502`, `503`, `504` | Often retryable transient proxy/gateway errors | Proxy error does not confirm whether backend already processed |
+| HTTP `500` | Depends on API and idempotency; retry if contract permits | Server may have committed partial state before returning 500 |
+| HTTP `400`, `401`, `403`, `404`, `422` | Usually **do not** retry identical requests | Fix input, auth, or target; transient 404 only if explicitly defined by API |
+| gRPC `UNAVAILABLE`, `RESOURCE_EXHAUSTED` | Retry within contract and retry budget | Execution may have reached server; watch retry policy and backpressure |
+| gRPC `DEADLINE_EXCEEDED` | Safe to retry only when idempotent or deduplicated | Server may continue or finish after client deadline expires |
 
-Các SDK, API gateway, service mesh và client library có thể tự retry. **Tránh retry đồng thời ở mọi tầng**: ví dụ gateway thử 3 lần và SDK thử 3 lần, một thao tác có thể trở thành 9 lần gọi backend. Xác định tầng nào sở hữu retry, giới hạn tổng và khả năng quan sát.
+SDKs, API gateways, service meshes, and client libraries may all retry automatically. **Avoid stacked retries across every layer**: if a gateway retries 3 times and an SDK retries 3 times, one action can trigger 9 backend calls. Assign retry ownership to one layer with total caps and observability.
 
-### 2.2. Bốn giới hạn bắt buộc
+### 2.2. Four Mandatory Bounds
 
-1. **Per-attempt timeout:** mỗi lần thử không được chờ vô hạn, đặc biệt ở thao tác mạng và kết nối database.
-2. **Total deadline:** toàn bộ operation có giới hạn thời gian; không bắt đầu lần retry mới khi không đủ thời gian hoàn thành hợp lý.
-3. **Max attempts hoặc retry budget:** chặn vòng lặp không kết thúc và hạn chế khuếch đại tải.
-4. **Exponential backoff có jitter:** dàn trải các lần thử, tránh nhiều client đồng bộ retry ngay khi Pod mới lên.
+1. **Per-attempt timeout:** no individual attempt may wait forever, especially on network and database calls.
+2. **Total deadline:** the overall operation has a time budget; do not start another retry if insufficient time remains to finish reasonably.
+3. **Max attempts or retry budget:** stops infinite loops and caps load amplification.
+4. **Exponential backoff with jitter:** spreads attempts out, preventing synchronized client spikes as new Pods start up.
 
-Ví dụ minh họa chính sách:
+Illustrative policy example:
 
-- Tổng deadline: **5 giây**.
-- Tối đa: **3 lần gọi tất cả** (lần đầu + tối đa hai lần thử lại).
-- Backoff cơ sở: **100 ms**, tăng theo cấp số nhân, chặn ở **1 giây**.
-- Jitter toàn phần: chọn ngẫu nhiên từ `0` đến mức backoff hiện tại.
-- Với `429`/`503` có `Retry-After` hợp lệ, tôn trọng chỉ dẫn của server trong giới hạn deadline.
+- Total deadline: **5 seconds**.
+- Maximum: **3 total calls** (initial attempt + up to two retries).
+- Base backoff: **100 ms**, exponential growth capped at **1 second**.
+- Full jitter: random value between `0` and current backoff ceiling.
+- On `429`/`503` with a valid `Retry-After`, honor the server hint within the remaining deadline.
 
-Đây chỉ là ví dụ, không có con số nào phù hợp cho mọi API. Một GET tra cứu có thể cần thời gian rất ngắn; một thao tác ghi có giao dịch bên ngoài phải định nghĩa cách lấy lại kết quả trước khi quyết định retry.
+This is only an example; no single set of numbers fits every API. A read lookup may need much shorter bounds; a write with external transactions must define how to fetch outcome before deciding to retry.
 
-**Pseudocode client minh họa** (không phụ thuộc thư viện HTTP cụ thể):
+**Illustrative client pseudocode** (independent of specific HTTP libraries):
 
 ```python
 deadline = monotonic_now() + 5.0
@@ -141,7 +141,7 @@ for attempt in range(1, max_attempts + 1):
             return query_operation_status(operation_id)
         retry_after = response.retry_after_seconds_if_valid() or 0
     except NetworkError:
-        # Chỉ cho phép tiếp tục nếu operation có tính idempotent.
+        # Only proceed if the operation is idempotent.
         if not operation_is_safe_to_retry:
             return query_operation_status(operation_id)
 
@@ -158,41 +158,41 @@ for attempt in range(1, max_attempts + 1):
 raise RetryBudgetExhausted()
 ```
 
-Đây là pseudocode để giải thích thuật toán: việc quản lý response/exception, `Retry-After`, hủy tác vụ và truy cứu operation status cần triển khai theo thư viện/hợp đồng thực tế. Hàm `query_operation_status` cũng phải có deadline, xử lý trạng thái chưa xác định và không tự gây retry vô hạn.
+This pseudocode explains the algorithm: handling responses/exceptions, `Retry-After`, cancellation, and status queries must match your actual library and contract. `query_operation_status` also needs its own deadline, handling of unknown states, and protection against unbounded retries.
 
-### 2.3. Retry có thể tạo “retry storm”
+### 2.3. Retries Can Trigger a "Retry Storm"
 
-Giả sử 1.000 client cùng nhận `503` lúc một replica bị thay. Nếu tất cả retry ngay mỗi 100 ms, request mới đổ vào hai replica còn lại, làm chúng cũng quá tải. Điều này biến sự cố nhỏ thành sự cố lớn hơn.
+Suppose 1,000 clients receive `503` while a replica is replaced. If all retry immediately every 100 ms, amplified requests flood the remaining two replicas and overload them too, turning a minor blip into a major outage.
 
-Giải pháp bổ trợ:
+Complementary safeguards:
 
-- Thêm **jitter**, giới hạn attempt, giới hạn số request đồng thời và dùng request queue có kích thước hữu hạn.
-- Dùng **rate limit** và **load shedding** rõ ràng; trả `429`/`503` kèm `Retry-After` khi hợp lý.
-- Có **circuit breaker** cho dependency lỗi dài, tránh giữ tài nguyên trong những cuộc gọi chắc chắn thất bại.
-- Phân chia resource pool hoặc **bulkhead** để một dependency chậm không chiếm hết worker/thread.
-- Duy trì metric retry rate, traffic amplification, p95/p99 latency, error rate, saturation và deadline exceeded.
+- Add **jitter**, attempt caps, concurrency limits, and bounded request queues.
+- Apply explicit **rate limiting** and **load shedding**; return `429`/`503` with `Retry-After` where appropriate.
+- Use **circuit breakers** for chronically failing dependencies to stop holding resources on doomed calls.
+- Isolate resource pools via **bulkheads** so one slow dependency cannot exhaust all workers/threads.
+- Track retry rates, traffic amplification, p95/p99 latency, error rates, saturation, and deadline-exceeded metrics.
 
-Không dùng retry để che lấp việc thiếu capacity. Nếu HPA cần thời gian tạo Pod mới, phải kết hợp queue/backpressure và khả năng chịu tải hiện có.
+Never use retries to mask missing capacity. While HPA scales out new Pods, combine queueing/backpressure with existing load-bearing capacity.
 
-## 3. Idempotency: chống tác dụng phụ lặp lại
+## 3. Idempotency: Preventing Duplicate Side Effects
 
-### 3.1. Retry request không có nghĩa nghiệp vụ được thực thi một lần
+### 3.1. Retrying a Request Does Not Mean Business Logic Executed Once
 
-Với thao tác chỉ đọc, gọi lại thường dễ chấp nhận hơn. Với thao tác thay đổi trạng thái, một request có thể:
+For read-only calls, re-execution is usually acceptable. For state-mutating calls, a request could be:
 
-- Bị từ chối trước khi xử lý.
-- Đã được xử lý, nhưng response thất lạc.
-- Mới ghi một phần dữ liệu rồi thất bại.
-- Đang xử lý khi retry đến Pod khác.
-- Được queue nhận và sẽ được thực thi sau đó.
+- Rejected before processing.
+- Processed completely, with the response lost.
+- Partially written before failing.
+- Still executing while a retry reaches another Pod.
+- Enqueued and executed asynchronously later.
 
-Không thể suy ra trường hợp nào chỉ từ lỗi mạng. Vì vậy, API ghi cần cung cấp cơ chế chống lặp hoặc trạng thái tra cứu có căn cứ.
+A network error cannot reveal which case occurred. Write APIs must therefore support deduplication or verifiable status lookup.
 
-**HTTP semantics là điểm bắt đầu, không thay thế quy tắc nghiệp vụ:** `GET` được thiết kế là safe; `PUT` và `DELETE` có tính idempotent ở tầng ý nghĩa phương thức nhưng ứng dụng vẫn phải triển khai đúng; `POST` thường không tự idempotent. Một `POST` tạo giao dịch có thể trở nên an toàn để retry nhờ **idempotency key** và xử lý server.
+**HTTP semantics are a starting point, not a substitute for business rules:** `GET` is designed to be safe; `PUT` and `DELETE` carry method-level idempotency semantics that applications must still implement accurately; `POST` is typically not inherently idempotent. A transactional `POST` can be made safe to retry via an **idempotency key** and server-side enforcement.
 
-### 3.2. Thiết kế idempotency key
+### 3.2. Designing Idempotency Keys
 
-Client tạo một khóa duy nhất cho **một thao tác logic**, gửi lại **chính khóa đó** mỗi khi retry. Client **không** tạo khóa mới ở mỗi lần thử. Ví dụ:
+The client generates one unique key per **logical operation** and sends **that exact same key** on every retry. The client **must not** generate a fresh key per attempt. Example:
 
 ```http
 POST /api/v1/orders HTTP/1.1
@@ -202,16 +202,16 @@ Idempotency-Key: 01JFAKEORDER7E5A2
 {"customerId":"c-123","sku":"sku-42","quantity":1}
 ```
 
-Ở server, nên xác định:
+On the server, define:
 
-1. **Phạm vi khóa:** theo tenant/user/account + operation type + key để tránh vô tình trùng giữa các tenant.
-2. **Fingerprint payload:** nếu khóa cũ được dùng với body khác, trả lỗi rõ ràng; không âm thầm trả kết quả của thao tác khác.
-3. **Ghi bền vững và xử lý đồng thời:** unique constraint hoặc cơ chế khóa/giao dịch bảo đảm hai Pod không cùng tạo hai đơn hàng.
-4. **Trạng thái đang xử lý:** request lặp khi thao tác đầu chưa xong nên nhận kết quả có kiểm soát (chờ, trả `409`/`202` với status URL theo hợp đồng), không tự chạy logic lần hai.
-5. **Lưu kết quả:** sau khi thành công, retry trả cùng kết quả hoặc tham chiếu cùng thực thể đã tạo.
-6. **Retention/TTL:** tài liệu API phải nói thời gian còn hiệu lực của khóa; hết TTL có thể dẫn tới tạo mới nếu retry quá muộn.
+1. **Key scope:** scoped by tenant/user/account + operation type + key to prevent cross-tenant collisions.
+2. **Payload fingerprint:** if an existing key arrives with a different request body, return an explicit error rather than silently returning an earlier operation's result.
+3. **Durable persistence and concurrency control:** unique constraints or transactional locking guarantee two Pods cannot create two orders simultaneously.
+4. **In-progress state:** duplicate requests arriving before the first finishes receive a controlled response (wait, or return `409`/`202` with a status URL per contract) rather than executing logic a second time.
+5. **Stored response:** once succeeded, retries return the same result or reference the same created entity.
+6. **Retention/TTL:** API documentation must state key lifetime; retrying past TTL risks creating a duplicate operation.
 
-Ví dụ thiết kế bảng tối giản:
+Minimal table schema example:
 
 ```sql
 CREATE TABLE api_operations (
@@ -226,102 +226,102 @@ CREATE TABLE api_operations (
 );
 ```
 
-Quy trình nghiệp vụ điển hình:
+Typical business flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận POST và Idempotency-Key"] --> B{"Có bản ghi operation cùng tenant + key?"}
-    B -->|Có| C{"Payload hash khớp?"}
-    C -->|Không| X["Trả lỗi dùng lại key cho payload khác"]
-    C -->|Có, SUCCEEDED| D["Trả kết quả đã lưu"]
-    C -->|Có, PROCESSING| E["Trả trạng thái đang xử lý / chờ có giới hạn"]
-    B -->|Chưa| F["Tạo operation bằng unique constraint trong transaction"]
-    F --> G["Thực thi cập nhật nghiệp vụ trong cùng transaction nếu có thể"]
-    G --> H["Ghi kết quả và commit"]
-    H --> I["Trả response"]
+    A["Receive POST and Idempotency-Key"] --> B{"Operation record exists for tenant + key?"}
+    B -->|Yes| C{"Payload hash matches?"}
+    C -->|No| X["Return error: key reused with different payload"]
+    C -->|Yes, SUCCEEDED| D["Return stored response"]
+    C -->|Yes, PROCESSING| E["Return in-progress status / bounded wait"]
+    B -->|No| F["Insert operation via unique constraint in transaction"]
+    F --> G["Execute business update in same transaction if possible"]
+    G --> H["Store result and commit"]
+    H --> I["Return response"]
 ```
 
-**Vùng quan trọng nhất là atomicity.** Nếu server ghi operation vào một datastore, tạo đơn hàng ở datastore khác, rồi crash trước khi ghi kết quả, vẫn có cửa sổ sinh hai tác dụng phụ. Khi dữ liệu nghiệp vụ và idempotency record nằm cùng một database, nên ghi trong **cùng transaction** nếu thiết kế cho phép. Nếu side effect ở hệ thống ngoài (cổng thanh toán, email, message broker), cần dùng idempotency của bên nhận, **transactional outbox**, trạng thái operation hoặc quy trình hòa giải (reconciliation), tùy ngữ cảnh. Đừng quảng cáo “exactly once” chỉ vì có header idempotency.
+**The most critical requirement is atomicity.** If the server writes the operation to one datastore, creates an order in another datastore, and crashes before saving the result, a window still exists for duplicate side effects. When business data and idempotency records share one database, write both in the **same transaction** whenever design allows. When side effects span external systems (payment gateways, email, message brokers), rely on downstream idempotency, **transactional outbox**, operation status tracking, or reconciliation as appropriate. Never claim "exactly once" solely because an idempotency header exists.
 
-### 3.3. Ví dụ: thanh toán và lỗi phản hồi thất lạc
+### 3.3. Example: Payments and Lost Responses
 
-Giả sử server đã gửi lệnh trừ tiền tới nhà cung cấp; sau đó Pod bị thay thế trước khi client nhận response.
+Suppose the server issues a charge to a payment provider, and the Pod is replaced before the client receives the response.
 
-**Cách làm rủi ro:** client timeout, gửi POST mới với mã giao dịch khác; nhà cung cấp có thể xử lý hai khoản tiền.
+**Risky approach:** client times out and sends a new POST with a new transaction ID; the provider may process two charges.
 
-**Cách làm phù hợp:**
+**Sound approach:**
 
-- Client giữ cùng operation ID/idempotency key cho một lần thanh toán.
-- Server dùng unique constraint và lưu trạng thái xử lý bền vững.
-- Nếu nhà cung cấp hỗ trợ idempotency key, truyền một khóa nhất quán và tuân thủ hợp đồng retention của họ.
-- Nếu trạng thái không chắc chắn, truy trạng thái thanh toán/đối soát trước khi yêu cầu tạo giao dịch khác.
-- Chỉ trả “thành công” khi có bằng chứng nghiệp vụ phù hợp; dùng trạng thái `PENDING`/`UNKNOWN` khi chưa biết chắc.
+- Client reuses the same operation ID / idempotency key for that single checkout attempt.
+- Server uses unique constraints and durably persists processing state.
+- If the payment provider supports idempotency keys, forward a consistent key and respect their retention window.
+- If status remains uncertain, query payment status / reconcile before initiating any new transaction.
+- Return "succeeded" only with solid business evidence; return `PENDING`/`UNKNOWN` while uncertain.
 
-Trong hệ thống phân tán, thông báo mất không có nghĩa side effect mất. Trạng thái “không chắc chắn” là tình huống cần được thiết kế, không phải lỗi có thể sửa bằng thêm nhiều lần retry.
+In distributed systems, a lost message does not mean a lost side effect. "Unknown" state must be explicitly modeled rather than papered over with blind retries.
 
-### 3.4. Worker và hàng đợi: nhận lại thông điệp là điều bình thường
+### 3.4. Workers and Queues: Redelivery Is Normal
 
-Queue và message broker thường có cơ chế redelivery khi consumer chết trước khi ack, mất kết nối hoặc hết visibility timeout/lease. Một message có thể tới **Pod mới**, kể cả khi Pod cũ đã thực hiện một phần công việc.
+Queues and message brokers routinely redeliver messages when a consumer crashes before acking, drops connectivity, or exceeds visibility timeout/lease. A message may arrive at a **new Pod** even after an old Pod completed part of the work.
 
-Thiết kế cần:
+Design requirements:
 
-- Mỗi message có một **message ID/operation ID** bền vững.
-- Handler idempotent qua unique constraint, trạng thái xử lý hoặc kết quả đã lưu.
-- Chỉ **ack sau khi ghi dữ liệu bền vững** và đạt điều kiện hoàn thành; ack sớm có thể làm mất xử lý khi Pod chết.
-- Điều chỉnh lease/visibility timeout theo thời gian thực thi; hỗ trợ gia hạn khi phù hợp.
-- Có retry budget, dead-letter queue và quy trình xử lý poison message.
-- Giới hạn số message đang xử lý để shutdown có thời gian drain; khi dừng, ngừng nhận thêm và hoàn tất hoặc nhả lease an toàn.
+- Every message carries a durable **message ID / operation ID**.
+- Handlers are idempotent via unique constraints, processing state, or stored outcomes.
+- **Ack only after durable commit** and completion checks; premature acks drop work on Pod death.
+- Tune lease/visibility timeouts to execution duration; extend leases when long work is valid.
+- Implement retry budgets, dead-letter queues, and poison-message handling.
+- Cap concurrent in-flight messages so shutdown has time to drain; on termination, stop polling and finish or safely release leases.
 
-**At-least-once delivery** là mô hình thực tế thường gặp; thiết kế idempotent giúp tác dụng phụ không nhân đôi khi message được giao lại. Nếu có nhiều nguồn ghi dữ liệu, phải xác minh chính xác ranh giới giao dịch và tính nhất quán.
+**At-least-once delivery** is the realistic norm; idempotent handlers ensure redelivery does not duplicate side effects. Across multiple data stores, verify exact transaction boundaries and consistency guarantees.
 
-## 4. Kết nối bị ngắt: client cần tái kết nối, server cần dừng êm
+## 4. Dropped Connections: Clients Must Reconnect, Servers Must Drain
 
-### 4.1. HTTP keep-alive và connection pool
+### 4.1. HTTP Keep-Alive and Connection Pools
 
-Ứng dụng thường tái sử dụng kết nối TCP/HTTP để giảm latency. Sau khi Pod cũ kết thúc, các connection đã giữ trong pool có thể trở thành stale:
+Applications reuse TCP/HTTP connections to cut latency. Once an old Pod terminates, pooled connections become stale:
 
-- Lần ghi tiếp theo trả `broken pipe`, `connection reset by peer` hoặc EOF.
-- Một request lâu bị ngắt giữa chừng.
-- Load balancer có thể chủ động đóng kết nối nhàn rỗi theo idle timeout.
-- DNS của Service vẫn có thể phân giải bình thường, nhưng socket cũ không dùng được.
+- The next write returns `broken pipe`, `connection reset by peer`, or EOF.
+- A long request breaks mid-stream.
+- Load balancers may close idle connections after idle timeouts.
+- Service DNS still resolves normally, yet the old socket is unusable.
 
-Client nên **loại bỏ kết nối lỗi**, mở kết nối mới, có timeout khi connect/read/write, và retry theo đúng quy tắc idempotency. Không giả định Service giữ nguyên mọi kết nối.
+Clients should **discard failed sockets**, open fresh connections, enforce connect/read/write timeouts, and retry strictly per idempotency rules. Never assume a Service keeps existing sockets alive.
 
-Server cần xử lý đóng kết nối có kiểm soát: stop accepting kết nối mới, cho các request đang xử lý hoàn thành trong thời gian giới hạn, đóng idle connections và thoát process khi công việc còn lại đã được xử lý hoặc hết ngân sách shutdown.
+Servers must close connections cleanly: stop accepting new connections, let in-flight requests finish within limits, close idle sockets, and exit once remaining work completes or the shutdown budget expires.
 
-### 4.2. Streaming, gRPC và WebSocket
+### 4.2. Streaming, gRPC, and WebSockets
 
-Với streaming hoặc WebSocket, kết nối là **phiên giao tiếp dài**, dễ bị ngắt qua Pod replacement. Không thể chỉ bật HTTP retry rồi kỳ vọng một stream tiếp tục chính xác từ vị trí cũ.
+For streaming or WebSockets, connections are **long-lived sessions** easily severed by Pod replacement. Enabling simple HTTP retries will not resume a stream cleanly from where it left off.
 
-Một giao thức phục hồi thường cần:
+Recovery protocols typically need:
 
-1. **Heartbeat/keepalive** để phát hiện kết nối chết, không đợi vô hạn.
-2. **Reconnect có backoff và jitter**, giới hạn số phiên đồng thời và có deadline.
-3. **Resume token, offset hoặc sequence number** để biết thông điệp cuối cùng đã nhận/commit; tránh nhận thiếu hoặc xử lý lặp.
-4. **Snapshot + delta replay** khi log sự kiện có retention đủ, hoặc yêu cầu client đồng bộ lại nếu offset quá cũ.
-5. **Idempotency và deduplication** tại nơi ghi dữ liệu khi kết nối rớt ngay sau khi gửi event.
-6. **Session state bên ngoài Pod** nếu cần tiếp tục phiên trên Pod khác (database, Redis, event log hoặc datastore phù hợp).
+1. **Heartbeats/keepalives** to detect dead peers rather than waiting indefinitely.
+2. **Reconnect with backoff and jitter**, capped concurrent reconnects, and deadlines.
+3. **Resume tokens, offsets, or sequence numbers** tracking the last received/committed message to avoid gaps or duplicates.
+4. **Snapshot + delta replay** where logs retain history, or full resync when offsets expire.
+5. **Idempotency and deduplication** at write/commit boundaries if connections drop right after event delivery.
+6. **Externalized session state** outside the Pod (database, Redis, event log, or suitable store) when sessions must resume on another Pod.
 
-Ví dụ client nhận event có sequence `101, 102, 103`, rồi mất kết nối trước khi nhận `104`. Khi kết nối tới Pod mới, client gửi “last_committed=103”, server phát lại từ `104`. Nếu client đã nhận `104` nhưng chưa kịp lưu trạng thái, server có thể gửi lại `104`; phía nhận cần chống trùng theo sequence/message ID.
+For example, a client receives sequences `101, 102, 103`, then disconnects before receiving `104`. Reconnecting to a new Pod, it sends `last_committed=103`, and the server replays from `104`. If the client actually received `104` before saving state, the server resends `104`, and the client deduplicates by sequence/message ID.
 
-Với gRPC, cần phân biệt status `UNAVAILABLE` do transport với trạng thái nghiệp vụ. Đối với stream bidirectional, ứng dụng tự định nghĩa việc khôi phục tiến độ, vì reconnect mặc định không tái tạo chính xác trạng thái stream cũ. Health checking và graceful GOAWAY/draining ở proxy có thể giảm rủi ro nhưng không loại bỏ hoàn toàn lỗi mạng.
+With gRPC, distinguish transport-level `UNAVAILABLE` from application-level errors. For bidirectional streams, the application itself must rebuild stream progress, since standard reconnects do not restore mid-stream state. Health checks and graceful GOAWAY/draining in proxies reduce errors but cannot eliminate network drops.
 
-### 4.3. Deadline và hủy công việc
+### 4.3. Deadlines and Work Cancellation
 
-Nếu client ngừng chờ sau 2 giây nhưng server tiếp tục xử lý 30 giây, retry có thể tạo hai thao tác chạy song song. Server nên nhận cancellation/deadline khi framework hỗ trợ, đồng thời vẫn dựa vào idempotency để xử lý tình huống cancellation đến muộn hoặc side effect đã commit.
+If a client abandons a request after 2 seconds while the server keeps working for 30 seconds, retries can run two operations in parallel. Servers should observe context cancellation/deadlines where supported, while still relying on idempotency for late cancellations or already-committed writes.
 
-Các nguyên tắc:
+Principles:
 
-- Deadline đi xuyên các tầng phụ thuộc khi có thể (gateway → API → DB/service).
-- Cộng thời gian connect, read và retry vào **ngân sách tổng**.
-- Không thực hiện side effect mới khi deadline đã hết nếu quy tắc nghiệp vụ yêu cầu hủy.
-- Với thao tác dài, chuyển sang **asynchronous operation**: nhận `202 Accepted` và trả operation ID để client poll/query status hoặc nhận callback/event.
+- Propagate deadlines across layers when possible (gateway → API → DB/service).
+- Count connect, read, and retry time inside the **overall budget**.
+- Avoid starting new side effects once the deadline has passed if business rules require cancellation.
+- For long-running tasks, switch to **asynchronous operations**: return `202 Accepted` with an operation ID for polling, status queries, or callbacks/events.
 
-## 5. Khi Pod bị thay thế: chuẩn bị startup và graceful shutdown
+## 5. When a Pod Is Replaced: Startup Readiness and Graceful Shutdown
 
-### 5.1. Kubernetes điều phối nhưng ứng dụng quyết định cách dừng
+### 5.1. Kubernetes Orchestrates, but the Application Controls How It Stops
 
-Một quy trình Pod termination thông thường:
+A standard Pod termination flow:
 
 ```mermaid
 sequenceDiagram
@@ -329,45 +329,45 @@ sequenceDiagram
     participant E as EndpointSlice / Dataplane
     participant K as Kubelet
     participant A as Application
-    C->>C: Đặt deletionTimestamp
-    C-->>E: Endpoint được đánh dấu terminating
-    C-->>K: Pod cần terminate
-    E->>E: Thông thường ready=false cho terminating endpoint
-    K->>A: Gọi preStop nếu có
-    K->>A: Gửi signal dừng (thường SIGTERM)
-    A->>A: Ngừng nhận request mới, drain và flush
-    A-->>K: Process thoát trong grace period
-    K->>K: Cleanup container/volume
-    Note over K,A: Hết grace, kubelet có thể force kill
+    C->>C: Set deletionTimestamp
+    C-->>E: Endpoint marked terminating
+    C-->>K: Pod must terminate
+    E->>E: Normally ready=false for terminating endpoint
+    K->>A: Invoke preStop if configured
+    K->>A: Send stop signal (typically SIGTERM)
+    A->>A: Stop new requests, drain, and flush
+    A-->>K: Process exits within grace period
+    K->>K: Clean up containers/volumes
+    Note over K,A: After grace expires, kubelet may force kill
 ```
 
-Đây là mô hình để hiểu các thành phần; cập nhật EndpointSlice, xử lý client traffic và lệnh kubelet diễn ra **bất đồng bộ**. Khi Pod bị xóa, endpoint có thể được đánh dấu `terminating=true` và thông thường `ready=false` để phục vụ cơ chế drain; `serving` có thể cho biết Pod còn phục vụ request đang mở. Các proxy có thể quan sát thay đổi chậm; một số chế độ Service có ngoại lệ. Vì vậy, ứng dụng vẫn phải chịu được request đến trong thời gian chuyển tiếp.
+This model illustrates component roles; EndpointSlice updates, client traffic, and kubelet commands execute **asynchronously**. When a Pod is deleted, its endpoint may be marked `terminating=true` and normally `ready=false` for draining; `serving` can indicate whether it still handles existing connections. Proxies observe changes with lag, and some Service modes behave differently. Therefore, applications must still handle late-arriving requests during transitions.
 
-**`terminationGracePeriodSeconds` là ngân sách chung cho dừng êm**, bao gồm thời gian của `preStop` và xử lý signal. Nếu ứng dụng xử lý một request mất tới 40 giây nhưng grace chỉ 10 giây, kubelet có thể buộc dừng process trước khi request hoàn thành.
+**`terminationGracePeriodSeconds` is the shared budget for graceful shutdown**, covering both `preStop` and signal handling. If a request takes up to 40 seconds while grace is only 10 seconds, kubelet can force-kill the process mid-request.
 
-Một shutdown handler tốt thường:
+A sound shutdown handler typically:
 
-1. Đánh dấu ứng dụng đang drain và làm readiness thất bại theo thiết kế.
-2. Ngừng nhận request hoặc công việc mới, nhưng vẫn hoàn tất request đã nhận theo giới hạn.
-3. Đóng listener/connection theo giao thức của framework (HTTP, gRPC, broker consumer).
-4. Flush/commit trạng thái bền vững, ack hoặc checkpoint sau khi thành công.
-5. Thoát trong grace period và công bố metric/log shutdown phục vụ chẩn đoán.
+1. Marks the application as draining and fails readiness as designed.
+2. Stops accepting new requests or jobs while finishing already accepted ones within limits.
+3. Closes listeners/connections per framework protocol (HTTP, gRPC, broker consumer).
+4. Flushes/commits durable state, acks, or checkpoints upon completion.
+5. Exits within the grace period and emits shutdown logs/metrics for diagnostics.
 
-Nếu có request cần lâu hơn ngân sách cho phép, thiết kế cho phép client retry an toàn hoặc chuyển công việc sang queue có checkpoint, thay vì cố kéo dài vô hạn quá trình terminate.
+If requests can exceed reasonable grace budgets, design clients for safe retries or move tasks onto checkpointed queues rather than stretching termination windows indefinitely.
 
-### 5.2. Readiness, liveness và startup không thể dùng thay nhau
+### 5.2. Readiness, Liveness, and Startup Probes Are Not Interchangeable
 
-| Probe | Ý nghĩa | Nếu thất bại |
+| Probe | Purpose | On Failure |
 | --- | --- | --- |
-| `startupProbe` | Ứng dụng đã vượt qua giai đoạn khởi động hay chưa | Vượt ngưỡng sẽ khiến kubelet restart container; liveness/readiness chờ startup probe thành công |
-| `readinessProbe` | Ứng dụng có nên nhận traffic mới từ Service hay không | Pod bị rút khỏi tập endpoint Ready theo cơ chế thông thường; **không tự restart** |
-| `livenessProbe` | Container có đang mất khả năng tiến triển cần khởi động lại không | Vượt ngưỡng sẽ khiến kubelet restart container |
+| `startupProbe` | Has the app cleared startup initialization? | Exceeding threshold restarts the container; liveness/readiness wait for startup success |
+| `readinessProbe` | Should the app receive new Service traffic? | Pod is removed from Ready endpoints under normal routing; **does not trigger restart** |
+| `livenessProbe` | Is the container wedged and needing restart? | Exceeding threshold restarts the container |
 
-Readiness nên phản ánh khả năng xử lý **công việc mới**; liveness không nên phụ thuộc cứng vào mọi dependency bên ngoài đến mức database chậm khiến tất cả Pod đồng loạt restart. Trong thời gian shutdown, ứng dụng có thể chủ động chuyển readiness sang false trước khi rời khỏi Service, nhưng vẫn phải xử lý request đang bay.
+Readiness should reflect capacity to accept **new work**; liveness must not couple tightly to external dependencies such that a slow database restarts every Pod simultaneously. During shutdown, an app may flip readiness to false before leaving the Service while continuing to finish in-flight requests.
 
-### 5.3. Ví dụ Deployment hỗ trợ rolling update và shutdown
+### 5.3. Deployment Example Supporting Rolling Updates and Shutdown
 
-Manifest dưới đây là **mẫu minh họa**, giả định image có HTTP server ở cổng 8080, có endpoint `/health/startup`, `/health/ready`, `/health/live` và handler nhận SIGTERM dừng êm. Địa chỉ image chỉ là placeholder; không áp dụng nguyên xi vào production.
+The manifest below is an **illustrative template**, assuming the image runs an HTTP server on port 8080 with `/health/startup`, `/health/ready`, `/health/live`, and a graceful SIGTERM handler. The image address is a placeholder; do not apply verbatim to production.
 
 ```yaml
 apiVersion: apps/v1
@@ -448,22 +448,22 @@ spec:
       app: orders-api
 ```
 
-Giải thích:
+Explanation:
 
-- **Ba replicas:** có thể tiếp tục phục vụ khi một Pod bị thay, miễn các replica còn lại Ready và đủ năng lực nhận tải. Không bảo đảm chịu được sự cố toàn Node/zone nếu tất cả Pod tập trung một chỗ.
-- **`maxUnavailable: 0` và `maxSurge: 1`:** Deployment cố duy trì replica khả dụng trong rolling update bằng cách tạo thêm một Pod trước khi giảm Pod cũ; cần đủ tài nguyên và quota để Pod mới được scheduling.
-- **`minReadySeconds: 5`:** Pod cần Ready liên tục trong khoảng ngắn trước khi được Deployment tính là available, giúp giảm khả năng thay thế quá nhanh khi readiness chập chờn.
-- **`terminationGracePeriodSeconds: 60`:** tạo ngân sách cho app xử lý SIGTERM và drain; phải đo thời gian thực tế của request/transaction để chọn giá trị.
-- **PDB `minAvailable: 2`:** giới hạn một số **gián đoạn tự nguyện qua Eviction API** như drain; không bảo vệ khỏi Node chết, process crash hay thao tác xóa Pod trực tiếp, và không thay thế quy tắc RollingUpdate của Deployment.
-- **Health endpoint:** ứng dụng phải thực sự triển khai đúng chức năng của mỗi endpoint. Chỉ thêm YAML probe không tạo ra hành vi dừng êm.
+- **Three replicas:** can continue serving while one Pod is replaced, provided remaining replicas are Ready and have load capacity. Does not survive full Node/zone outages if all Pods sit together.
+- **`maxUnavailable: 0` and `maxSurge: 1`:** Deployment preserves available replicas during rolling updates by launching an extra Pod before removing an old one; sufficient resources and quotas are required to schedule the surge Pod.
+- **`minReadySeconds: 5`:** a Pod must remain continuously Ready briefly before the Deployment counts it available, reducing premature turnover with flapping readiness.
+- **`terminationGracePeriodSeconds: 60`:** provides budget for SIGTERM handling and draining; measure real request/transaction times to size this value.
+- **PDB `minAvailable: 2`:** limits certain **voluntary disruptions via the Eviction API** such as drains; does not prevent Node death, process crashes, or direct Pod deletes, and does not replace Deployment RollingUpdate settings.
+- **Health endpoints:** the application must genuinely implement each endpoint's semantics. Adding YAML probes alone does not create graceful shutdown.
 
-Có thể bổ sung `topologySpreadConstraints` hoặc pod anti-affinity để phân tán các Pod theo Node/zone, kết hợp với capacity, taint/toleration và scheduler; phân tán không hiệu quả nếu Node hoặc zone còn lại không đủ tài nguyên. Khi đặt PDB, cần đảm bảo khả năng drain và cập nhật Node vẫn thực hiện được.
+Add `topologySpreadConstraints` or pod anti-affinity to distribute Pods across Nodes/zones alongside capacity, taints/tolerations, and scheduler rules; spread fails if remaining Nodes or zones lack headroom. When configuring PDBs, confirm node drains and updates can still progress.
 
-### 5.4. preStop và tín hiệu dừng
+### 5.4. preStop and Termination Signals
 
-`preStop` có thể được dùng để đánh dấu draining hoặc trì hoãn ngắn nhằm cho proxy cập nhật endpoint. Tuy nhiên preStop **không thay thế shutdown handler** và tiêu tốn cùng grace period.
+`preStop` can mark draining or add a short delay so proxies update endpoints. However, preStop **does not replace a shutdown handler** and consumes the same grace period.
 
-Ví dụ chỉ minh họa khi ứng dụng có endpoint `/internal/drain` đã được thiết kế và bảo vệ thích hợp:
+Illustrative example assuming the application exposes a properly designed and secured `/internal/drain` endpoint:
 
 ```yaml
 lifecycle:
@@ -474,36 +474,36 @@ lifecycle:
 terminationGracePeriodSeconds: 60
 ```
 
-Cơ chế trên yêu cầu handler `/internal/drain` không chặn vô hạn và có thể gọi nhiều lần mà không gây side effect sai. Kubelet gọi hook, sau đó tiếp tục gửi tín hiệu dừng; ứng dụng phải có handler SIGTERM/graceful server shutdown riêng. Việc gọi hook qua HTTP cũng phụ thuộc khả năng Pod còn phục vụ endpoint đó; nếu app đã chết, hook không thể cứu được quá trình dừng.
+This requires `/internal/drain` to be non-blocking and idempotent if called repeatedly. Kubelet calls the hook and then sends the stop signal; the application still needs its own SIGTERM / graceful server shutdown handler. HTTP hooks also require the app to still answer that endpoint; if the process has already crashed, hooks cannot rescue shutdown.
 
-Nếu dùng `preStop.exec` với `/bin/sh -c "sleep 5"`, image phải có shell; nhiều image tối giản/distroless không có. Khoảng sleep chỉ là cách bổ sung thời gian lan truyền cập nhật endpoint khi đã đo đạc, không phải công thức bảo đảm zero downtime.
+If using `preStop.exec` with `/bin/sh -c "sleep 5"`, the image must include a shell; many minimal/distroless images do not. Sleep delays only add measured propagation cushion for endpoint updates, not a universal zero-downtime guarantee.
 
-### 5.5. Phụ thuộc vào Pod identity là nguồn gây lỗi
+### 5.5. Relying on Pod Identity Causes Failures
 
-Không dùng IP Pod hoặc tên Pod làm địa chỉ cố định cho client thông thường. Dùng Service DNS cho nhóm endpoint phù hợp; cập nhật connection pool khi kết nối hỏng. Session quan trọng nên ở shared datastore hoặc có cơ chế phục hồi trên Pod khác; sticky session chỉ giảm di chuyển request trong một số trường hợp, không giải quyết Pod chết.
+Never hardcode Pod IPs or Pod names as stable addresses for normal clients. Use Service DNS for eligible endpoint groups and refresh pools when connections break. Keep important session state in shared datastores or recoverable across Pods; sticky sessions only reduce request hopping in some setups and do not survive Pod death.
 
-Với StatefulSet, tên Pod/ordinal có tính ổn định hơn nhưng process vẫn có thể bị thay. Trước khi tái tạo một Pod có cùng danh tính logic, cần bảo đảm **process cũ không còn ghi dữ liệu**, đặc biệt nếu Node bị mất liên lạc. Fencing/leader lease/quorum và storage semantics là trách nhiệm của thiết kế stateful; force delete Pod cũ không chứng minh đã dừng writer cũ.
+For StatefulSets, Pod names and ordinals are stable, yet processes can still be replaced. Before recreating a Pod with the same logical identity, ensure **the old process can no longer write data**, especially when a Node becomes unreachable. Fencing, leader leases, quorum, and storage semantics belong to stateful design; force-deleting an old Pod does not prove the old writer stopped.
 
-## 6. Thiết kế dữ liệu và xử lý công việc sống sót qua Pod replacement
+## 6. Designing Data and Work to Survive Pod Replacement
 
-### 6.1. Phân loại trạng thái trong Pod
+### 6.1. Classifying In-Pod State
 
-| Loại trạng thái | Có nên chỉ giữ trong Pod? | Phương án |
+| State Type | Should It Live Only Inside the Pod? | Strategy |
 | --- | --- | --- |
-| Cache có thể tái tạo | Có, nếu miss chỉ làm chậm tạm thời | Warm cache có giới hạn, eviction, readiness phù hợp |
-| Session đăng nhập quan trọng | Thường không | Token xác thực thích hợp và session/shared store khi cần |
-| Đơn hàng, thanh toán, tồn kho | Không | Database giao dịch, idempotency/transaction |
-| Message đang xử lý | Không nên mất dấu vết | Broker, ack sau commit, lease, checkpoint |
-| File upload dài | Không chỉ ở writable layer/`emptyDir` | Multipart upload/chunk/checkpoint ở object storage hoặc storage phù hợp |
-| Leader state hoặc replicated log | Cần giao thức nhất quán | StatefulSet, lease/quorum/fencing và durable storage phù hợp |
+| Recomputable cache | Yes, if misses only cause temporary slowdown | Bounded cache warm-up, eviction, tuned readiness |
+| Critical login sessions | Usually no | Proper auth tokens and shared session store when needed |
+| Orders, payments, inventory | No | Transactional database, idempotency/transactions |
+| In-flight messages | Should not lose track | Broker, post-commit ack, leases, checkpoints |
+| Long file uploads | Not solely in writable layer / `emptyDir` | Multipart/chunked uploads and checkpoints in object or durable storage |
+| Leader state or replicated logs | Needs consensus protocol | StatefulSet, leases/quorum/fencing, and durable storage |
 
-**Đưa state ra ngoài Pod không có nghĩa mọi thứ tự động an toàn**: session store, database, broker cũng có thể lỗi. Ứng dụng cần timeout, retry có kiểm soát, hạn mức kết nối, transaction và cơ chế phục hồi khi dependency gián đoạn.
+**Externalizing state outside Pods does not make everything automatically safe**: session stores, databases, and brokers can also fail. Applications still need timeouts, bounded retries, connection limits, transactions, and recovery paths during dependency disruptions.
 
-### 6.2. Transactional outbox khi cần phát event sau commit
+### 6.2. Transactional Outbox for Post-Commit Events
 
-Một lỗi điển hình: Pod ghi đơn hàng thành công vào database, rồi crash trước khi publish event `OrderCreated` đến broker. Nếu publish trước commit, có thể phát sự kiện cho một đơn hàng chưa thực sự tồn tại.
+A classic bug: a Pod commits an order to the database and crashes before publishing `OrderCreated` to the broker. Conversely, publishing before commit can emit an event for an order that rolled back.
 
-Mẫu **transactional outbox** ghi dữ liệu nghiệp vụ và hàng đợi outbox trong **cùng transaction**:
+The **transactional outbox** pattern writes business data and outbox rows in the **same transaction**:
 
 ```text
 BEGIN TRANSACTION
@@ -511,33 +511,33 @@ BEGIN TRANSACTION
   INSERT INTO outbox_events (event_id, event_type, payload, ...)
 COMMIT
 
-Dispatcher độc lập đọc outbox, publish tới broker, đánh dấu đã gửi.
-Consumer chống trùng theo event_id.
+An independent dispatcher reads the outbox, publishes to the broker, and marks sent.
+Consumers deduplicate by event_id.
 ```
 
-Publisher hoặc dispatcher có thể publish lặp nếu crash sau khi broker nhận nhưng trước khi đánh dấu đã gửi; vì vậy consumer vẫn cần idempotency. Khi Pod bị thay, outbox tồn tại trong database và công việc được tiếp tục bởi Pod mới.
+Publishers or dispatchers can publish duplicates if they crash after broker delivery and before marking sent; consumers therefore still need idempotency. When a Pod is replaced, outbox entries remain durable in the database for the next Pod to process.
 
-### 6.3. Tải, queue và backpressure khi replica biến động
+### 6.3. Load, Queues, and Backpressure During Replica Changes
 
-Một rollout có thể khiến số Pod phục vụ giảm tạm thời; HPA có độ trễ đánh giá metric và tạo Pod. Khi workload gần ngưỡng tài nguyên, client retry có thể khiến CPU, connection pool và database quá tải.
+A rollout can temporarily dip serving Pods; HPA has metric collection and Pod startup delays. Near resource saturation, client retries can overwhelm CPU, connection pools, and databases.
 
-Đặt giới hạn có chủ đích:
+Enforce explicit limits:
 
-- Bounded concurrency cho request và worker; tránh hàng đợi vô hạn trong RAM.
-- Rate limit và từ chối sớm với mã được API hợp đồng hóa, thay vì giữ tất cả request rồi timeout.
-- Quản lý deadline cho database/HTTP call; tránh retry nhiều tầng.
-- Với queue, điều chỉnh prefetch/concurrency và thời gian visibility/lease theo công việc.
-- Đo saturation (CPU, memory, threads, open connections, DB pool), queue age và error budget thay vì chỉ nhìn replica count.
+- Bounded concurrency for requests and workers; avoid unbounded in-memory queues.
+- Rate limits and early rejection with contracted status codes instead of queuing every request until timeout.
+- Propagated deadlines for database and HTTP calls; avoid multi-layer retries.
+- Queue prefetch/concurrency and visibility/lease durations tuned to job duration.
+- Track saturation (CPU, memory, threads, open connections, DB pools), queue age, and error budgets rather than watching replica counts alone.
 
-Autoscaling giúp tăng capacity khi có tín hiệu phù hợp; **không thay thế** idempotency, backpressure và graceful shutdown.
+Autoscaling adds capacity when signals justify it; **it does not replace** idempotency, backpressure, and graceful shutdown.
 
-## 7. Kịch bản sự cố và cách xác định nguyên nhân
+## 7. Incident Scenarios and Root-Cause Identification
 
-### Kịch bản A: sau rollout, thỉnh thoảng client nhận 502/503
+### Scenario A: Occasional 502/503 Errors During Rollouts
 
-**Dấu hiệu:** Deployment có Pod cũ `Terminating`, Pod mới `ContainerCreating` hoặc chưa Ready; error rate tăng đúng lúc rollout. Một số HTTP connection được tái sử dụng tới Pod sắp chết.
+**Symptoms:** Deployment shows old Pods `Terminating` and new Pods `ContainerCreating` or unready; error rates rise during rollouts. Some reused HTTP connections hit dying Pods.
 
-**Kiểm tra:**
+**Inspection:**
 
 ```bash
 kubectl -n app get deployment orders-api -o wide
@@ -547,49 +547,49 @@ kubectl -n app get endpointslices -l kubernetes.io/service-name=orders-api -o ya
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-**Giải thích có thể có:** readiness đánh dấu sẵn sàng quá sớm; Pod cũ ngừng process trước khi request hoàn tất; thời gian lan truyền endpoint chậm; Pod mới không scheduling đủ nhanh; Gateway đang giữ connection cũ.
+**Possible explanations:** readiness turns true too early; old Pods exit before finishing requests; endpoint propagation lags; new Pods schedule slowly; gateways hold stale connections.
 
-**Hướng xử lý:** đối chiếu thời điểm SIGTERM, readiness, EndpointSlice, gateway logs và số request inflight; điều chỉnh shutdown và startup thực tế, tránh tắt liveness/readiness chỉ để che lỗi. Client chỉ retry an toàn khi thao tác idempotent; đánh giá capacity của replica còn lại và rolling update strategy.
+**Remediation:** correlate timestamps across SIGTERM, readiness, EndpointSlices, gateway logs, and in-flight requests; align shutdown and startup behavior rather than disabling probes. Clients retry only safe/idempotent operations; review surviving replica capacity and rolling update settings.
 
-### Kịch bản B: một khách hàng tạo hai đơn sau timeout
+### Scenario B: Customer Creates Duplicate Orders After Timeout
 
-**Dấu hiệu:** Client gửi `POST /orders`, không nhận response, retry với ID khác; database có hai bản ghi gần cùng thời gian.
+**Symptoms:** Client sends `POST /orders`, receives no response, retries with a different ID; database holds two records moments apart.
 
-**Giải thích:** thao tác không có idempotency key bền vững hoặc server chỉ lưu khóa trong RAM Pod cũ.
+**Explanation:** the operation lacks a durable idempotency key or the server stored keys only in the old Pod's RAM.
 
-**Hướng xử lý:** xác định operation ID cho một lần đặt hàng, unique constraint trong database, lưu kết quả và quy tắc xử lý concurrent retries. Nếu liên quan thanh toán, phải hòa giải với nhà cung cấp trước khi tự động retry side effect.
+**Remediation:** assign a single operation ID per order attempt, enforce unique database constraints, store results, and define concurrent-retry handling. For payments, reconcile with the provider before retrying side effects automatically.
 
-### Kịch bản C: WebSocket ngắt khi HPA giảm replica
+### Scenario C: WebSockets Disconnect When HPA Scales Down
 
-**Dấu hiệu:** nhiều client mất kết nối cùng lúc Pod bị scale down; sau reconnect mất một số event hoặc nhận lặp.
+**Symptoms:** many clients disconnect simultaneously during scale-down; after reconnecting, some events are missed or duplicated.
 
-**Giải thích:** stream gắn với process cũ; không có resume offset, hoặc client ghi offset trước khi xử lý bền vững.
+**Explanation:** stream state lived inside the old process; no resume offset existed, or clients persisted offsets before durable processing.
 
-**Hướng xử lý:** heartbeat, backoff có jitter, event ID/sequence, resume token và replay window; kiểm chứng trường hợp reconnect tới Pod khác. Nếu không thể replay, phải có cơ chế đồng bộ snapshot lại trạng thái.
+**Remediation:** heartbeats, backoff with jitter, event IDs/sequences, resume tokens, and replay windows; test reconnecting to a different Pod. If replay is unavailable, provide state snapshot resynchronization.
 
-### Kịch bản D: worker bị thay khi đang xử lý job
+### Scenario D: Worker Replaced Mid-Job
 
-**Dấu hiệu:** Pod worker `Terminating` rồi mất; message được queue phát lại; tác vụ gửi email hoặc trừ tồn kho hai lần.
+**Symptoms:** Worker Pod goes `Terminating` and disappears; broker redelivers the message; emails send or inventory deducts twice.
 
-**Giải thích:** ứng dụng ack/commit thiếu nhất quán hoặc handler không idempotent.
+**Explanation:** inconsistent ack/commit ordering or non-idempotent handlers.
 
-**Hướng xử lý:** chuyển ack sau commit, dedup theo message ID, thiết kế transaction/outbox và điều chỉnh graceful shutdown cho worker. Không dùng tăng grace period như giải pháp duy nhất: Node có thể mất đột ngột mà không có SIGTERM.
+**Remediation:** move ack after commit, deduplicate by message ID, use transactions/outbox, and implement worker graceful shutdown. Do not rely solely on raising grace periods: Nodes can die abruptly without SIGTERM.
 
-### Kịch bản E: mọi replica restart khi database chậm
+### Scenario E: Every Replica Restarts When the Database Slows Down
 
-**Dấu hiệu:** database tăng latency, các Pod đồng loạt fail liveness và restart; client nhận thêm `503`, retry dồn lên database.
+**Symptoms:** database latency rises, Pods fail liveness together and restart; clients see cascading `503`s and retries hammer the database.
 
-**Giải thích:** liveness phụ thuộc DB, restart tạo thêm tải và làm mất connection pool/cache; retry storm khuếch đại sự cố ban đầu.
+**Explanation:** liveness depends on the DB, restarts add load and wipe caches/pools, and retry storms amplify the initial slowdown.
 
-**Hướng xử lý:** liveness phản ánh tiến trình ứng dụng còn sống; readiness có thể phản ánh việc có khả năng nhận request mới; dùng circuit breaker, timeout, rate limit và retry budget cho DB/API. Cần giám sát bối cảnh dependency trước khi thay cấu hình probe.
+**Remediation:** liveness reflects application process health; readiness reflects ability to accept new work; add circuit breakers, timeouts, rate limits, and retry budgets around DB/API calls. Monitor dependency context before changing probe configs.
 
-## 8. Bài thực hành an toàn: quan sát Pod replacement
+## 8. Safe Hands-On Exercise: Observing Pod Replacement
 
-Mục tiêu là nhìn đường đi trạng thái mong muốn → rollout → Pod mới Ready → Pod cũ terminate, rồi đối chiếu ảnh hưởng tới request. Chỉ thực hành trong **cluster thử nghiệm** hoặc namespace được cấp quyền; lệnh restart bên dưới thay đổi workload nên cần theo quy trình được phép.
+The goal is tracing desired state → rollout → new Pods Ready → old Pods terminate, and correlating request impact. Practice only in a **test cluster** or authorized namespace; the restart command below mutates workloads and must follow approved procedures.
 
-### 8.1. Chuẩn bị và baseline
+### 8.1. Preparation and Baseline
 
-Giả định Deployment `orders-api`, Service cùng tên và ba replicas khỏe:
+Assume Deployment `orders-api`, a matching Service, and three healthy replicas:
 
 ```bash
 kubectl config current-context
@@ -600,82 +600,82 @@ kubectl -n app get endpointslices -l kubernetes.io/service-name=orders-api -o ya
 kubectl -n app get pdb orders-api-pdb
 ```
 
-Ghi lại Pod UID, Node, readiness, endpoint ready/serving/terminating và timestamp. Nếu hệ thống có metric, đánh dấu baseline request/s, lỗi 5xx, latency p95/p99, số kết nối mở, số retry, số operation duplicate bị chặn.
+Record Pod UIDs, Nodes, readiness, endpoint `ready`/`serving`/`terminating` flags, and timestamps. If metrics exist, capture baseline RPS, 5xx rates, p95/p99 latency, open connections, retries, and suppressed duplicates.
 
-### 8.2. Tạo rollout có kiểm soát trong lab
+### 8.2. Trigger a Controlled Rollout in the Lab
 
 ```bash
-# Chỉ chạy trong môi trường được phép: tạo thay đổi restart cho Deployment.
+# Run only in an authorized environment: triggers a Deployment restart.
 kubectl -n app rollout restart deployment/orders-api
 
-# Quan sát quá trình thay Pod.
+# Observe Pod replacement.
 kubectl -n app rollout status deployment/orders-api --timeout=180s
 kubectl -n app get pods -l app=orders-api -o wide
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 kubectl -n app get endpointslices -l kubernetes.io/service-name=orders-api -o yaml
 ```
 
-Song song, dùng công cụ tạo traffic **được phép** với request ID duy nhất. Trong một thử nghiệm tách biệt, cố tình ngắt kết nối client sau khi server đã nhận yêu cầu, rồi gửi lại cùng idempotency key. Kỳ vọng: **chỉ một side effect nghiệp vụ** dù client nhận timeout/connection reset và retry.
+Concurrently, run an **authorized** traffic generator with unique request IDs. In a separate test, intentionally drop the client connection after server receipt, then resend with the same idempotency key. Expected result: **exactly one business side effect** even after client timeout/reset and retry.
 
-Không dùng force delete Pod stateful hay kill Node để “thử” trên production. Muốn mô phỏng sự cố Node, cần sandbox phù hợp và phương án bảo vệ dữ liệu.
+Never force-delete stateful Pods or kill Nodes to "test" in production. Simulating Node failures requires an isolated sandbox and data-protection safeguards.
 
-### 8.3. Đánh giá kết quả
+### 8.3. Evaluate Results
 
-Bảng tiêu chí:
+Criteria table:
 
-| Quan sát | Kết quả mong muốn |
+| Observation | Desired Outcome |
 | --- | --- |
-| Replicas trong rollout | Số Pod Ready/available giữ ở mức thiết kế, không kẹt do thiếu resource hoặc quota |
-| Endpoint thay đổi | Pod cũ được đưa vào trạng thái terminating; Pod mới chỉ được đưa vào phục vụ khi readiness đạt |
-| Request đang xử lý | Hoàn thành trong grace hoặc client nhận lỗi tạm thời và khôi phục đúng cách |
-| Retry | Có backoff/jitter, không nhân tải vượt ngân sách; lỗi không retryable được xử lý rõ ràng |
-| Side effect | Retry cùng operation ID không tạo hai đơn hàng/thanh toán/message effect |
-| Dữ liệu và session | Không mất trạng thái quan trọng khi client chuyển sang Pod khác |
-| Logs/metrics | Có correlation ID, mốc SIGTERM/startup, request outcome, duplicate suppressed và cảnh báo phù hợp |
+| Replicas during rollout | Ready/available Pods stay at designed levels without resource/quota stalls |
+| Endpoint transitions | Old Pods enter terminating state; new Pods join serving pool only once Ready |
+| In-flight requests | Complete within grace or client receives transient error and recovers properly |
+| Retries | Use backoff/jitter within budget; non-retryable errors are handled explicitly |
+| Side effects | Retrying the same operation ID does not create duplicate orders/payments/messages |
+| Data and sessions | Critical state survives when clients shift to different Pods |
+| Logs/metrics | Include correlation IDs, SIGTERM/startup timestamps, request outcomes, suppressed duplicates, and alerts |
 
-Nếu rollout hoàn tất nhưng phát sinh duplicate side effect, không kết luận hệ thống đạt yêu cầu. Ngược lại, nếu client trải nghiệm một số lỗi ngắn trong failover nhưng operation an toàn và SLO cho phép, cần đánh giá mức ảnh hưởng theo mục tiêu dịch vụ thay vì kỳ vọng “không bao giờ lỗi mạng”.
+If a rollout finishes yet produces duplicate side effects, do not mark the system passing. Conversely, if clients see brief transient errors during failover while operations stay safe and within SLO, assess against service objectives rather than expecting "zero network errors ever."
 
-## 9. Checklist thiết kế và các bẫy thường gặp
+## 9. Design Checklist and Common Pitfalls
 
-### 9.1. Checklist trước production
+### 9.1. Pre-Production Checklist
 
-- **Hợp đồng API:** xác định GET/ghi, retryable errors, idempotency key, thời hạn lưu khóa và cách tra cứu kết quả chưa rõ.
-- **Client:** có timeout kết nối/request, total deadline, max attempts, exponential backoff + jitter và quy tắc `Retry-After`.
-- **Gateway/SDK:** kiểm kê nơi tự retry, tránh nhân số lần thử từ nhiều tầng và có retry budget tổng.
-- **State:** không giữ dữ liệu nghiệp vụ duy nhất trong RAM/`emptyDir`; giao dịch, event ID và session được duy trì an toàn qua Pod thay thế.
-- **Startup:** startup/readiness probes phản ánh khả năng phục vụ thật; Pod mới không nhận tải trước khi sẵn sàng.
-- **Shutdown:** xử lý SIGTERM, drain inflight work và gửi ack/commit theo đúng thứ tự trong grace budget.
-- **Capacity:** replicas phân tán hợp lý, RollingUpdate, PDB, resource requests, HPA và quota đủ điều kiện.
-- **Streaming:** có reconnect, resume/offset, replay hoặc cơ chế đồng bộ lại sau đứt kết nối.
-- **Observability:** theo dõi restart, termination, EndpointSlice, 5xx, retry, duplicate, in-flight requests, queue lag, DB saturation.
-- **Kiểm thử:** thử lost response after commit, network reset, Pod replacement, concurrent duplicate request, SIGTERM và scale down trong sandbox.
+- **API contract:** define GET/write semantics, retryable errors, idempotency keys, key TTLs, and unknown-outcome lookup.
+- **Clients:** enforce connect/request timeouts, total deadlines, max attempts, exponential backoff + jitter, and `Retry-After` handling.
+- **Gateways/SDKs:** audit automatic retries to prevent multi-layer amplification and enforce an overall retry budget.
+- **State:** never keep sole copies of business data in RAM/`emptyDir`; persist transactions, event IDs, and sessions safely across Pod replacements.
+- **Startup:** startup/readiness probes reflect real serving ability; new Pods take no traffic until ready.
+- **Shutdown:** trap SIGTERM, drain in-flight work, and ack/commit in proper order within the grace budget.
+- **Capacity:** well-distributed replicas, RollingUpdate, PDB, resource requests, HPA, and sufficient quotas.
+- **Streaming:** support reconnects, resume/offsets, replay, or resync after disconnects.
+- **Observability:** track restarts, terminations, EndpointSlices, 5xx, retries, duplicates, in-flight counts, queue lag, and DB saturation.
+- **Testing:** test lost-response-after-commit, network resets, Pod replacements, concurrent duplicate requests, SIGTERM, and scale-downs in a sandbox.
 
-### 9.2. Các hiểu nhầm cần tránh
+### 9.2. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Service giữ cùng tên nên kết nối TCP không bị ngắt.” | Service cung cấp địa chỉ logic và routing; socket cũ vẫn có thể trỏ tới Pod đã bị thay |
-| “Client timeout nghĩa là server chưa xử lý.” | Server có thể đã commit và mất response; cần idempotency hoặc truy trạng thái |
-| “POST retry 3 lần luôn an toàn.” | Chỉ an toàn khi operation có cơ chế chống trùng và giới hạn rõ ràng |
-| “Có 3 replicas và PDB nghĩa là zero downtime.” | Replicas/PDB giảm rủi ro một số gián đoạn; không thay thế graceful shutdown, capacity và client recovery |
-| “Readiness false làm kubelet restart.” | Readiness điều khiển traffic; startup/liveness failure mới có thể kích hoạt restart |
-| “preStop sleep đủ lâu bảo đảm không còn request.” | Lan truyền endpoint, connection keep-alive và request inflight khác nhau; cần graceful drain ở ứng dụng |
-| “Lưu idempotency key trong bộ nhớ Pod là đủ.” | Retry có thể tới Pod khác; phải dùng trạng thái chung bền vững và atomicity |
-| “Queue ack trước khi xử lý giúp không nhận trùng.” | Pod chết sau ack sẽ làm mất xử lý; nên ack sau commit và chấp nhận/dedup redelivery |
-| “HPA sẽ xử lý mọi retry storm.” | Autoscaling có độ trễ và giới hạn capacity; cần backpressure, deadline và jitter |
-| “Node Unknown nghĩa là process cũ đã chết.” | Node có thể mất liên lạc với control plane nhưng vẫn ghi dữ liệu; stateful cần fencing trước khi thay writer |
+| "Service keeps the same name, so TCP connections never break." | Services provide logical names and routing; existing sockets still point to replaced Pods |
+| "Client timeout means the server never processed the request." | Server may have committed and lost the response; use idempotency or status lookup |
+| "Retrying a POST 3 times is always safe." | Safe only when operations enforce deduplication and strict bounds |
+| "3 replicas and a PDB mean zero downtime." | Replicas/PDB reduce certain disruptions; they do not replace graceful shutdown, capacity, or client recovery |
+| "`Readiness=false` makes kubelet restart the Pod." | Readiness controls traffic; only startup/liveness failures trigger restarts |
+| "Long enough `preStop` sleep guarantees zero in-flight requests." | Endpoint propagation, keep-alive connections, and request durations vary; application graceful drain is essential |
+| "Storing idempotency keys in Pod memory is enough." | Retries can hit another Pod; use durable shared storage with atomicity |
+| "Acking queue messages before processing avoids duplicates." | Pod crashes after ack drop work silently; ack after commit and deduplicate redeliveries |
+| "HPA handles every retry storm." | Autoscaling lags and hits capacity caps; use backpressure, deadlines, and jitter |
+| "Node `Unknown` means the old process is dead." | Node may be partitioned from the control plane while still writing; stateful workloads need fencing before switching writers |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Client gửi một yêu cầu tạo đơn, server đã commit nhưng response bị mất khi Pod cũ bị thay. Điều gì xảy ra nếu client retry với idempotency key mới? Server cần cơ chế nào để ngăn tạo trùng?
-2. So sánh `max attempts`, `per-attempt timeout` và `total deadline`. Vì sao chỉ cấu hình một trong ba là chưa đủ?
-3. Service DNS vẫn phân giải thành công sau rolling update. Vì sao một HTTP keep-alive connection cũ vẫn bị reset?
-4. Phân biệt tác động của `readinessProbe`, `livenessProbe` và `startupProbe` trong lúc khởi động và lúc Pod chuẩn bị terminate.
-5. Vì sao `PodDisruptionBudget` không bảo đảm ngăn mọi trường hợp Pod biến mất?
-6. Một consumer đã ghi dữ liệu nhưng chết trước khi ack message. Bạn phải thiết kế những gì để message được xử lý lại mà không nhân đôi side effect?
-7. Với WebSocket nhận event theo sequence, làm sao client tiếp tục trên Pod khác mà không bị thiếu hoặc nhận trùng event?
-8. Khi database trả lỗi tạm thời, vì sao retry đồng thời ở SDK, gateway và backend có thể khiến sự cố nghiêm trọng hơn?
-9. Nếu Pod StatefulSet trên Node `Unknown` còn giữ volume ghi dữ liệu, rủi ro gì xuất hiện khi Pod mới cùng danh tính được dựng lên?
-10. Những chỉ số và thử nghiệm nào chứng minh hệ thống chịu được Pod replacement, ngoài việc `kubectl rollout status` báo thành công?
+1. A client sends an order-creation request; the server commits, but the response drops when the old Pod is replaced. What happens if the client retries with a new idempotency key? What server mechanism prevents duplicates?
+2. Compare `max attempts`, `per-attempt timeout`, and `total deadline`. Why is configuring only one of the three insufficient?
+3. Service DNS still resolves cleanly after a rolling update. Why can an existing HTTP keep-alive connection still reset?
+4. Contrast the effects of `readinessProbe`, `livenessProbe`, and `startupProbe` during startup and right before Pod termination.
+5. Why does `PodDisruptionBudget` not prevent every case of Pod disappearance?
+6. A consumer wrote data but died before acking the message. What must you design so redelivered messages do not duplicate side effects?
+7. For a WebSocket receiving sequenced events, how does a client resume on another Pod without missing or duplicating events?
+8. When the database returns transient errors, why can concurrent retries at the SDK, gateway, and backend make the outage worse?
+9. If a StatefulSet Pod on an `Unknown` Node still holds a writable volume, what risk arises when a replacement Pod with the same identity starts?
+10. What metrics and tests prove a system survives Pod replacement beyond `kubectl rollout status` reporting success?
 
-**Kết quả cần đạt:** một ứng dụng chịu gián đoạn phải coi Pod, kết nối và response mạng là có thể mất bất kỳ lúc nào; **retry có giới hạn**, **side effect idempotent**, **trạng thái bền vững**, **client có khả năng reconnect**, và **Pod startup/shutdown đúng thời điểm**. Kubernetes duy trì trạng thái mong muốn của workload, còn chính ứng dụng và các giao thức nghiệp vụ quyết định liệu một yêu cầu bị ngắt giữa chừng có thể được phục hồi chính xác và an toàn hay không.
+**Outcome to achieve:** a disruption-resilient application assumes Pods, connections, and network responses can drop at any moment; uses **bounded retries**, **idempotent side effects**, **durable state**, **reconnecting clients**, and **well-timed Pod startup/shutdown**. Kubernetes reconciles workload desired state, while the application and business protocols determine whether an interrupted request recovers accurately and safely.

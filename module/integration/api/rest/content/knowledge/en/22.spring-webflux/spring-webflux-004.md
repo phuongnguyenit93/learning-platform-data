@@ -1,31 +1,31 @@
-# ServerRequest, ServerResponse và định tuyến hàm
+# RouterFunction, HandlerFunction, ServerRequest, and ServerResponse
 
-## 1. Vì sao Spring WebFlux có functional endpoints?
+## 1. Why Does Spring WebFlux Have Functional Endpoints?
 
-Ngoài **@RestController**, Spring WebFlux có **functional endpoints** để tách **khớp tuyến** khỏi **xử lý request**. API vẫn tuân hợp đồng REST bình thường: resource/URI, HTTP method/status, JSON, cache, phân quyền và lỗi.
+In addition to **@RestController**, Spring WebFlux provides **functional endpoints** to separate **route matching** from **request handling**. The API still adheres to ordinary REST contracts: resources/URIs, HTTP methods/statuses, JSON, caching, authorization, and error handling.
 
-Bài thuộc chương **Spring WebFlux** của module **INTEGRATION_API_REST**. Trọng tâm là **ServerRequest, ServerResponse và định tuyến hàm**, kết hợp reactive service, validation, bảo mật, OpenAPI và test bằng Java 17+/Spring Framework 6/Boot 3.x.
+This lesson belongs to the **Spring WebFlux** chapter of the **INTEGRATION_API_REST** module. The focus is on **ServerRequest, ServerResponse, and functional routing**, combined with reactive services, validation, security, OpenAPI, and testing using Java 17+/Spring Framework 6/Boot 3.x.
 
-Mục tiêu: xây **RouterFunction<ServerResponse>** cho GET/POST, dùng **RequestPredicate** chọn route, đọc body/query/header từ **ServerRequest**, trả **Mono<ServerResponse>** với status/Location/Problem Details, tránh chặn event loop và kiểm thử bằng **WebTestClient**.
+Objectives: build a **RouterFunction<ServerResponse>** for GET/POST, use **RequestPredicate** to select routes, read body/query/headers from **ServerRequest**, return **Mono<ServerResponse>** with statuses/`Location`/Problem Details, avoid blocking the event loop, and test with **WebTestClient**.
 
-**Functional routing không tự làm code non-blocking**: JDBC, Thread.sleep hoặc block() trong handler vẫn có thể nghẽn request thread.
+**Functional routing does not automatically make code non-blocking**: JDBC, `Thread.sleep`, or `block()` inside a handler can still stall request threads.
 
-## 2. Năm thành phần và reactive pipeline
+## 2. Five Core Components and the Reactive Pipeline
 
 ~~~java
 HandlerFunction<ServerResponse> hello =
     request -> ServerResponse.ok().bodyValue("hello");
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **ServerRequest** | HTTP method, path, query, headers, principal và đọc body qua **bodyToMono/bodyToFlux**. |
-| **ServerResponse** | Tạo status, headers, body bằng **ok/created/noContent/status/bodyValue/body**. |
-| **HandlerFunction<ServerResponse>** | Hàm **ServerRequest → Mono<ServerResponse>**. |
-| **RouterFunction<ServerResponse>** | Chọn handler bằng các RequestPredicate. |
-| **RequestPredicate** | Khớp method/path/header/media type; có thể kết hợp and/or. |
+| **ServerRequest** | HTTP method, path, query, headers, principal, and reading the body via **bodyToMono/bodyToFlux**. |
+| **ServerResponse** | Builds status, headers, and body using **ok/created/noContent/status/bodyValue/body**. |
+| **HandlerFunction<ServerResponse>** | A function **ServerRequest -> Mono<ServerResponse>**. |
+| **RouterFunction<ServerResponse>** | Selects a handler using `RequestPredicate`s. |
+| **RequestPredicate** | Matches method/path/header/media type; composable with `and`/`or`. |
 
-**Mono** biểu diễn 0 hoặc 1 kết quả; **Flux** biểu diễn 0..N kết quả. Reactor Publisher giúp WebFlux điều phối subscription, lỗi, cancellation và backpressure nhưng không tự bảo đảm mọi dependency non-blocking.
+**Mono** represents 0 or 1 result; **Flux** represents 0..N results. Reactor Publishers allow WebFlux to coordinate subscriptions, errors, cancellation, and backpressure, though they do not guarantee that all dependencies are non-blocking.
 
 ~~~mermaid
 flowchart LR
@@ -37,17 +37,17 @@ flowchart LR
     F --> A
 ~~~
 
-Router chỉ tìm handler; service phải quyết định nghiệp vụ và quyền. Nếu route không khớp, WebFlux xử lý theo routing/HTTP semantics, **không có nghĩa handler được gọi với body rỗng**.
+The router only locates a handler; the service must decide business rules and permissions. If no route matches, WebFlux handles it per routing/HTTP semantics—**it does not mean a handler gets invoked with an empty body**.
 
-## 3. Hợp đồng HTTP mẫu: resource đơn hàng
+## 3. Sample HTTP Contract: Orders Resource
 
-Các URI:
+URIs:
 
-- **GET /api/v1/orders/{id}**: lấy một đơn trong phạm vi caller có quyền.
-- **POST /api/v1/orders**: tạo đơn, trả 201 và **Location**.
-- **GET /api/v1/orders?status=PENDING&limit=20**: danh sách có giới hạn (bài mở rộng).
+- **GET /api/v1/orders/{id}**: fetches an order within the caller's authorized scope.
+- **POST /api/v1/orders**: creates an order, returning 201 and **Location**.
+- **GET /api/v1/orders?status=PENDING&limit=20**: bounded list (extension).
 
-Request tạo:
+Create request:
 
 ~~~http
 POST /api/v1/orders HTTP/1.1
@@ -62,7 +62,7 @@ Accept: application/json
 }
 ~~~
 
-Response thành công:
+Successful response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -99,7 +99,7 @@ Cache-Control: no-store
 }
 ~~~
 
-Không tìm thấy (hoặc không được phép biết resource có tồn tại, theo chính sách API):
+Not found (or not allowed to reveal the resource's existence, per API policy):
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -110,16 +110,16 @@ Cache-Control: no-store
   "type": "https://api.example.com/problems/order-not-found",
   "title": "Order not found",
   "status": 404,
-  "detail": "Không tìm thấy đơn hàng.",
+  "detail": "Order not found.",
   "code": "ORDER_NOT_FOUND"
 }
 ~~~
 
-**HTTP status, Location, media type và JSON schema** vẫn là hợp đồng REST thông thường. Chọn functional endpoints không thay đổi ý nghĩa các mã HTTP hay quyền truy cập.
+**HTTP status, Location, media types, and JSON schema** remain standard REST contracts. Choosing functional endpoints does not change HTTP status semantics or access control.
 
-## 4. DTO, repository và service: tách khỏi routing
+## 4. DTOs, Repositories, and Services: Decoupled from Routing
 
-Dùng record cho contract JSON và Bean Validation:
+Use records for the JSON contract and Bean Validation:
 
 ~~~java
 public record CreateOrderRequest(
@@ -135,7 +135,7 @@ public record OrderView(
 ) {}
 ~~~
 
-Một service reactive được mô tả như sau:
+A reactive service interface is defined as:
 
 ~~~java
 public interface OrderService {
@@ -149,17 +149,17 @@ public interface OrderService {
 }
 ~~~
 
-- **findVisible** trả **Mono.empty()** nếu ID không tồn tại hoặc bị che theo chính sách; handler chọn 404.
-- **create** trả một OrderView sau khi nghiệp vụ tạo thành công; có thể phát lỗi nghiệp vụ như **OrderReferenceConflict**.
-- **listVisible** trả stream các item thuộc tenant, với thứ tự và giới hạn được xác định.
+- **findVisible** returns **Mono.empty()** if the ID does not exist or is hidden by policy; the handler chooses 404.
+- **create** returns an `OrderView` once creation succeeds; it may emit domain errors such as **OrderReferenceConflict**.
+- **listVisible** returns a stream of items belonging to the tenant, with defined ordering and bounds.
 
-Đây là **interface do ứng dụng định nghĩa**, không phải một interface Spring Data có sẵn. Implementation có thể dùng **Spring Data R2DBC** hoặc một reactive client phù hợp; không nên gọi **JpaRepository** đồng bộ trực tiếp trong event loop và cho rằng return **Mono.just(...)** đã biến lời gọi thành non-blocking.
+This is an **application-defined interface**, not a built-in Spring Data interface. Its implementation may use **Spring Data R2DBC** or an appropriate reactive client; never call synchronous **JpaRepository** directly on the event loop assuming returning **Mono.just(...)** makes the call non-blocking.
 
-**Tenant ID phải được suy ra từ principal/token đã xác thực**, không lấy từ query parameter **tenantId** do client tự gửi. Service kiểm tra quyền truy cập cả khi truy vấn chi tiết lẫn khi tính số lượng/phân trang.
+**Tenant ID must be derived from the authenticated principal/token**, never read from a client-supplied **tenantId** query parameter. The service enforces access control both on detail queries and on counting/pagination.
 
-## 5. RouterFunction: đăng ký tuyến rõ ràng
+## 5. RouterFunction: Explicit Route Registration
 
-Cấu hình định tuyến hàm bằng **@Bean**:
+Configure functional routing using a **@Bean**:
 
 ~~~java
 @Configuration
@@ -176,11 +176,11 @@ public class OrderRoutes {
 }
 ~~~
 
-Handler sẽ được Spring inject dependency từ container. Trong dự án thật, phải import **RouterFunction**, **RouterFunctions**, **ServerResponse** và bean handler. **RouterFunction** ở đây là một bean thuộc WebFlux functional endpoints; không trộn nhầm với **RouterFunction** của Spring MVC.fn (có tên lớp tương tự ở package khác).
+Spring injects the handler and its dependencies from the container. In a real project, import **RouterFunction**, **RouterFunctions**, **ServerResponse**, and the handler bean. **RouterFunction** here belongs to WebFlux functional endpoints; do not confuse it with **RouterFunction** from Spring MVC.fn (which shares a similar class name in a different package).
 
-### Predicate khác route handler
+### Predicates Differ from Route Handlers
 
-Có thể định tuyến theo điều kiện:
+Routes can match on conditions:
 
 ~~~java
 RouterFunction<ServerResponse> jsonGet =
@@ -190,22 +190,22 @@ RouterFunction<ServerResponse> jsonGet =
         handler::get);
 ~~~
 
-Đây là route chỉ khớp request có Accept phù hợp. Nhưng **một predicate không khớp thường dẫn tới việc tìm route khác/404**, chứ không tự tạo chính xác **406 Not Acceptable**. Tương tự, thêm **contentType(application/json)** vào route POST mà request gửi text/plain có thể tạo **404** thay vì **415 Unsupported Media Type**.
+This route only matches requests with a compatible `Accept` header. However, **a predicate mismatch usually leads to checking other routes or returning 404**, rather than accurately producing **406 Not Acceptable**. Similarly, adding **contentType(application/json)** to a POST route when a request sends `text/plain` may produce **404** instead of **415 Unsupported Media Type**.
 
-**Nguyên tắc khi xây public API:** nếu contract yêu cầu 406/415, đừng chỉ dựa vào route predicates để suy status. Có thể route theo **method + path**, sau đó kiểm tra Content-Type/Accept trong handler hoặc dùng một strategy xử lý lỗi media type nhất quán. Viết test cho cả hai trường hợp.
+**Rule for public APIs:** if the contract requires 406/415, do not rely solely on route predicates to infer status codes. You can route by **method + path** and then validate `Content-Type`/`Accept` inside the handler, or use a consistent media-type error strategy. Write tests for both cases.
 
-### Nhiều tuyến, thứ tự và grouping
+### Multiple Routes, Ordering, and Grouping
 
-- Phân biệt **GET /orders/search** với **GET /orders/{id}**; đăng ký tuyến tĩnh/specific trước route tham số để tránh **search** bị hiểu là ID.
-- Có thể dùng **andRoute(...)**, **nest(path("/api/v1"), ...)** hoặc API **RouterFunctions.route().path(..., builder -> ...)** để nhóm route chung; đừng tạo nhiều prefix thủ công dễ lệch.
-- **GET**, **HEAD** và **OPTIONS** có semantics HTTP riêng; không tự giả rằng đăng ký GET bao phủ toàn bộ contract HEAD/OPTIONS trong mọi cấu hình. Kiểm thử khi API dựa vào các phương thức đó.
-- Nếu cần versioned URI, công bố rõ **/api/v1/...**. Version từ URL không phải phép thay thế cho OpenAPI và khả năng tương thích.
+- Distinguish **GET /orders/search** from **GET /orders/{id}**; register static/specific routes before parameterized ones so **search** is not interpreted as an ID.
+- Use **andRoute(...)**, **nest(path("/api/v1"), ...)**, or **RouterFunctions.route().path(..., builder -> ...)** to group shared routes; avoid duplicating prefixes manually where they can drift.
+- **GET**, **HEAD**, and **OPTIONS** have distinct HTTP semantics; do not assume registering `GET` covers the full `HEAD`/`OPTIONS` contract in every configuration. Test explicitly when your API relies on those methods.
+- If versioned URIs are needed, publish **/api/v1/...** explicitly. Versioning in the URL is no substitute for OpenAPI and compatibility management.
 
-RouterFunction và annotated controllers có thể cùng tồn tại trong một ứng dụng nhưng phải tránh route trùng/ưu tiên handler không chủ ý.
+`RouterFunction` and annotated controllers can coexist in one application, provided you avoid overlapping routes or unintended handler precedence.
 
-## 6. ServerRequest: đọc dữ liệu HTTP theo hợp đồng
+## 6. ServerRequest: Reading HTTP Data per Contract
 
-**ServerRequest** cung cấp các thao tác:
+**ServerRequest** provides these operations:
 
 ~~~java
 String id = request.pathVariable("id");
@@ -221,15 +221,15 @@ Mono<? extends Principal> principal =
     request.principal();
 ~~~
 
-**Path variable** và query string đều là input không đáng tin: validate độ dài, định dạng ID, giới hạn **limit**, danh sách sort được phép và scope tenant; không nối trực tiếp vào SQL.
+**Path variables** and query strings are untrusted input: validate length, ID format, **limit** bounds, allowed sort fields, and tenant scope; never concatenate them into SQL.
 
-**bodyToMono(CreateOrderRequest.class)** là cách đọc một JSON object; request body sẽ được decode khi reactive chain được subscribe. Với upload/streaming có thể dùng **bodyToFlux(...)**, multipart APIs hoặc DataBuffer đúng chính sách; đừng đọc cả file lớn vào bộ nhớ chỉ để tiện xử lý.
+**bodyToMono(CreateOrderRequest.class)** reads a single JSON object; the request body is decoded when the reactive chain is subscribed. For uploads/streaming, use **bodyToFlux(...)**, multipart APIs, or `DataBuffer` per policy; never load large files entirely into memory for convenience.
 
-Khác với controller annotation, **@Valid trên parameter của một HandlerFunction không tự động kích hoạt như @Valid @RequestBody**. Functional handler cần gọi **jakarta.validation.Validator** hoặc một validation component phù hợp sau khi deserialize.
+Unlike annotated controllers, **@Valid on a HandlerFunction parameter does not trigger automatically like @Valid @RequestBody**. Functional handlers must invoke **jakarta.validation.Validator** or a suitable validation component explicitly after deserialization.
 
-### Kiểm tra body rỗng
+### Checking Empty Bodies
 
-Với **POST /orders** yêu cầu JSON object, **Mono.empty()** từ bodyToMono (body không có dữ liệu) phải trở thành một lỗi như **400**, không âm thầm tạo một đơn trống:
+For **POST /orders** expecting a JSON object, **Mono.empty()** from `bodyToMono` (empty request body) must become an error such as **400**, rather than silently creating an empty order:
 
 ~~~java
 request.bodyToMono(CreateOrderRequest.class)
@@ -237,35 +237,35 @@ request.bodyToMono(CreateOrderRequest.class)
         new InvalidOrder("Request body is required")));
 ~~~
 
-Với PUT/PATCH, cần phân biệt body thiếu, JSON null và field vắng mặt theo contract. Không suy rằng bodyToMono tự chuyển mọi schema violation thành cùng một domain exception.
+For `PUT`/`PATCH`, distinguish missing body, JSON `null`, and absent fields according to the contract. Do not assume `bodyToMono` turns every schema violation into the same domain exception.
 
-## 7. ServerResponse: status, headers và body
+## 7. ServerResponse: Status, Headers, and Body
 
-Các builder hay dùng:
+Commonly used builders:
 
 ~~~java
-// JSON cho một resource.
+// JSON for a single resource.
 Mono<ServerResponse> ok =
     ServerResponse.ok()
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(orderView);
 
-// Tạo resource: URI-reference đến tài nguyên mới.
+// Resource creation: URI-reference to the new resource.
 Mono<ServerResponse> created =
     ServerResponse.created(URI.create("/api/v1/orders/ord-501"))
         .contentType(MediaType.APPLICATION_JSON)
         .bodyValue(orderView);
 
-// Xóa thành công, không có body.
+// Successful deletion, no body.
 Mono<ServerResponse> deleted =
     ServerResponse.noContent().build();
 
-// Response không có body khi đã biết mã.
+// Bodyless response with a known status.
 Mono<ServerResponse> accepted =
     ServerResponse.accepted().build();
 ~~~
 
-**bodyValue(...)** dùng cho một giá trị thường (POJO/DTO). Không truyền **Mono** hoặc **Flux** vào bodyValue để nhét Publisher như một object; dùng **body(publisher, ElementClass.class)** hoặc **BodyInserters.fromPublisher** để framework subscribe/encode đúng:
+**bodyValue(...)** is for a plain value (POJO/DTO). Never pass a **Mono** or **Flux** to `bodyValue` as if embedding a Publisher as an object; use **body(publisher, ElementClass.class)** or **BodyInserters.fromPublisher** so the framework subscribes and encodes properly:
 
 ~~~java
 Flux<OrderView> rows = service.listVisible(tenant, "PENDING", 20);
@@ -276,13 +276,13 @@ Mono<ServerResponse> response =
         .body(rows, OrderView.class);
 ~~~
 
-**application/x-ndjson** hoặc **application/ndjson** tùy codec/hợp đồng hỗ trợ thực tế; ví dụ dùng hằng **MediaType.APPLICATION_NDJSON** khi project có hỗ trợ. Với client mong một **JSON array**, không thể đơn giản đổi media type mà giữ semantics. Khi stream JSON/NDJSON, cần mô tả rõ trạng thái, thứ tự, cách kết thúc và cách xử lý nếu producer lỗi sau khi headers đã được gửi.
+**application/x-ndjson** or **application/ndjson** depends on codec/contract support; the example uses the constant **MediaType.APPLICATION_NDJSON** where supported by the project. For clients expecting a **JSON array**, you cannot simply swap the media type while keeping semantics. When streaming JSON/NDJSON, document status, ordering, termination, and how errors are handled if the producer fails after headers are sent.
 
-**ServerResponse.created(...)** tạo status 201 + Location; body không bắt buộc bởi HTTP nhưng API này cam kết có body. **ServerResponse.noContent()** trả 204 và không có representation body.
+**ServerResponse.created(...)** sets status 201 + `Location`; a body is optional in HTTP, though this API commits to returning one. **ServerResponse.noContent()** returns 204 without a representation body.
 
-## 8. HandlerFunction: GET và POST với Mono<ServerResponse>
+## 8. HandlerFunction: GET and POST with Mono<ServerResponse>
 
-Giả sử **TenantAccess** đọc tenant đã được xác thực từ **Authentication** và kiểm tra quyền. Một handler có thể dùng constructor injection:
+Assume **TenantAccess** reads the authenticated tenant from **Authentication** and verifies permissions. A handler can use constructor injection:
 
 ~~~java
 @Component
@@ -346,15 +346,15 @@ public class OrderHandler {
 }
 ~~~
 
-**OrderNotFound**, **InvalidOrder**, **AuthenticationRequired**, **TenantAccess** và **OrderService** là các loại của ứng dụng minh họa; cần định nghĩa cùng error mapping và security. **AuthenticationRequired** trong handler không thay thế cấu hình SecurityWebFilterChain và challenge 401.
+**OrderNotFound**, **InvalidOrder**, **AuthenticationRequired**, **TenantAccess**, and **OrderService** are application types for this illustration; they must be defined alongside error mapping and security. **AuthenticationRequired** in the handler does not replace `SecurityWebFilterChain` configuration and 401 challenges.
 
-**Lưu ý về Publisher:** không gọi **subscribe()** thủ công trong handler. Hãy **return Mono** để WebFlux quản lý subscription, cancellation, context và lỗi. Không dùng **block()** hoặc **blockOptional()** trên request path. Một **Mono.empty()** khi tìm resource không có dữ liệu phải được xử lý trước khi xây 200; ví dụ dùng **switchIfEmpty** thành lỗi 404.
+**Note on Publishers:** never call **subscribe()** manually in a handler. Always **return Mono** so WebFlux manages subscription, cancellation, context, and errors. Never use **block()** or **blockOptional()** on the request path. A **Mono.empty()** when a resource lookup yields nothing must be handled before building a 200—for example, using **switchIfEmpty** to produce a 404 error.
 
-Trong một số thiết kế, validation có thể được tách thành một component nhận DTO và trả **Mono<CreateOrderRequest>** để dùng lại, đồng thời cung cấp danh sách field violations. Ở đây ví dụ tập trung vào pipeline và status HTTP.
+In some designs, validation is extracted into a reusable component that accepts a DTO and returns **Mono<CreateOrderRequest>** while providing field violation details. Here the example focuses on the pipeline and HTTP status handling.
 
-## 9. GET collection: validate query và giới hạn Flux
+## 9. GET Collection: Validating Query Params and Bounding Flux
 
-Tuyến **GET /api/v1/orders** ở phần 5 cần phương thức **list** trong OrderHandler. Chỉ cho phép **limit từ 1 đến 100** và status hợp lệ:
+The **GET /api/v1/orders** route from Section 5 needs a **list** method in `OrderHandler`. Only allow **limit between 1 and 100** and valid status values:
 
 ~~~java
 public Mono<ServerResponse> list(ServerRequest request) {
@@ -383,11 +383,11 @@ public Mono<ServerResponse> list(ServerRequest request) {
 }
 ~~~
 
-**collectList()** giữ các item trong memory; chỉ phù hợp vì có giới hạn 100. Một API phân trang thật còn cần sort ổn định, cursor/offset, next link và quyền theo tenant. Nếu cần truyền stream lớn, dùng **ServerResponse.body(flux, ElementType.class)** với media type như NDJSON/SSE và hợp đồng xử lý luồng lỗi; khi headers đã gửi thì không thể tùy ý đổi sang body lỗi 500.
+**collectList()** keeps items in memory; it is safe here only because `limit` is capped at 100. A production paginated API also needs deterministic sorting, cursor/offset pagination, next links, and tenant authorization. To stream large datasets, use **ServerResponse.body(flux, ElementType.class)** with a media type like NDJSON/SSE and a mid-stream error contract; once headers are sent, you cannot retroactively switch to a 500 error body.
 
-## 10. Content-Type, Accept và 400/406/415
+## 10. Content-Type, Accept, and 400/406/415
 
-**RequestPredicate.contentType/accept không tự bảo đảm trả 415/406 khi không khớp**: route có thể chỉ trả 404. Để giữ HTTP contract, route POST theo **path + method** rồi kiểm tra input:
+**RequestPredicate.contentType/accept does not guarantee 415/406 on mismatch**: the route may simply return 404. To preserve the HTTP contract, route POST by **path + method** and then check the input:
 
 ~~~java
 if (!request.headers().contentType()
@@ -395,12 +395,12 @@ if (!request.headers().contentType()
         .orElse(false)) {
     return Problems.reply(HttpStatus.UNSUPPORTED_MEDIA_TYPE,
         "unsupported-media-type", "UNSUPPORTED_MEDIA_TYPE",
-        "Endpoint chỉ nhận application/json.");
+        "Endpoint only accepts application/json.");
 }
-// Sau đó bodyToMono + validator + service của phần 8.
+// Then bodyToMono + validator + service from Section 8.
 ~~~
 
-GET/POST chỉ hỗ trợ JSON cần trả **406** nếu **Accept** không cho phép JSON:
+JSON-only GET/POST endpoints must return **406** if **Accept** does not permit JSON:
 
 ~~~http
 GET /api/v1/orders/ord-501 HTTP/1.1
@@ -415,11 +415,11 @@ Content-Type: application/problem+json
  "status":406,"code":"NOT_ACCEPTABLE"}
 ~~~
 
-Khi tự thương lượng định dạng, phải xử lý **wildcard, q-value, q=0, specificity** và media type parameters; không so chuỗi Accept bằng equals/contains. Nếu Content-Type sai trả **415**, JSON sai cú pháp/kiểu thường **400**, còn DTO vi phạm Bean Validation phải được handler **gọi Validator thủ công**. Viết WebTestClient kiểm chứng các nhánh thực, không suy từ route predicate.
+When performing format negotiation manually, handle **wildcards, q-values, q=0, specificity**, and media type parameters; never compare `Accept` strings with `equals` or `contains`. Wrong `Content-Type` returns **415**, invalid JSON syntax/types usually return **400**, and DTOs failing Bean Validation require the handler to **invoke Validator explicitly**. Write `WebTestClient` tests to verify actual branches rather than guessing from route predicates.
 
-## 11. Error handling của functional router
+## 11. Error Handling in a Functional Router
 
-Gắn handler cho các lỗi phát sinh trong routing/handler qua **RouterFunctions.Builder.onError**:
+Attach error handlers for errors raised during routing/handling via **RouterFunctions.Builder.onError**:
 
 ~~~java
 @Bean
@@ -444,7 +444,7 @@ RouterFunction<ServerResponse> routes(OrderHandler h) {
 }
 ~~~
 
-Helper cho **RFC 9457 Problem Details**:
+Helper for **RFC 9457 Problem Details**:
 
 ~~~java
 final class Problems {
@@ -465,11 +465,11 @@ final class Problems {
 }
 ~~~
 
-**InvalidOrder/OrderNotFound/OrderReferenceConflict** là exception ứng dụng. Không gửi SQL, token, stack trace hoặc thông tin ngoài quyền trong detail. **onError** của router không thay thế cơ chế cho Security WebFilter, lỗi proxy hay route không tồn tại. Riêng **UnsupportedMediaTypeStatusException** và lỗi codec cần kiểm thử để **415 không bị quy thành 400**; với lỗi ngoài router có thể dùng **WebExceptionHandler** phù hợp.
+**InvalidOrder/OrderNotFound/OrderReferenceConflict** are application exceptions. Never include SQL, tokens, stack traces, or unauthorized data in `detail`. Router **onError** does not replace handling for Security `WebFilter`, proxy errors, or unmatched routes. Specifically, test **UnsupportedMediaTypeStatusException** and codec errors so **415 is not collapsed into 400**; for errors outside the router, use an appropriate **WebExceptionHandler**.
 
-## 12. HandlerFilterFunction và WebFilter
+## 12. HandlerFilterFunction and WebFilter
 
-Một functional filter có thể ghi metric quanh handler:
+A functional filter can record metrics around a handler:
 
 ~~~java
 RouterFunctions.route()
@@ -480,23 +480,23 @@ RouterFunctions.route()
     .build();
 ~~~
 
-**HandlerFilterFunction** bao quanh các handler thuộc RouterFunction. **WebFilter** áp dụng ở reactive web filter chain; **SecurityWebFilterChain** chịu trách nhiệm authn/authz/CSRF. Không dùng filter logging để thay thế security hoặc lấy tenant từ header do client tự gửi. Metric nên dùng **route template/status/code**, không dùng raw path có ID cá nhân hoặc requestId làm label high-cardinality. Correlation ID từ client cần được kiểm tra hoặc tạo lại ở hạ tầng tin cậy.
+**HandlerFilterFunction** wraps handlers belonging to a `RouterFunction`. **WebFilter** operates at the reactive web filter chain; **SecurityWebFilterChain** handles authn/authz/CSRF. Never use logging filters to replace security or read a tenant from client-supplied headers. Metrics should use **route template/status/code**, not raw paths with personal IDs or `requestId` as high-cardinality labels. Client-supplied correlation IDs must be validated or regenerated by trusted infrastructure.
 
-## 13. Non-blocking, backpressure và timeout
+## 13. Non-Blocking I/O, Backpressure, and Timeouts
 
-Không gọi **block()**, **subscribe()**, **Thread.sleep** hay **JDBC/JPA blocking** ngay trong event loop của WebFlux:
+Never call **block()**, **subscribe()**, **Thread.sleep**, or **blocking JDBC/JPA** directly on WebFlux's event loop:
 
 ~~~java
-// Sai: block trên request thread.
+// Wrong: blocks on the request thread.
 OrderView order = service.findVisible(tenant, id).block();
 
-// Đúng: compose publisher.
+// Right: compose publishers.
 return service.findVisible(tenant, id)
     .switchIfEmpty(Mono.error(new OrderNotFound()))
     .flatMap(order -> ServerResponse.ok().bodyValue(order));
 ~~~
 
-Nếu phải dùng một thư viện blocking khi chuyển đổi hệ thống:
+If a blocking library must be used during migration:
 
 ~~~java
 Mono<OrderView> result = Mono.fromCallable(
@@ -504,11 +504,11 @@ Mono<OrderView> result = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Đây là **cách cách ly tạm**, không biến JDBC thành non-blocking; cần giới hạn concurrency, timeout và đo pool. Reactive end-to-end phù hợp hơn với R2DBC/reactive HTTP clients. **Flux** không giúp tiết kiệm RAM nếu dùng collectList/buffer không giới hạn: áp limit/page size, codec max-in-memory-size và cancellation. Timeout POST **không chứng minh DB chưa commit**; dùng idempotency hoặc business reference khi retry.
+This is a **temporary isolation measure**—it does not make JDBC non-blocking; bound concurrency, apply timeouts, and monitor pools. End-to-end reactive works better with R2DBC/reactive HTTP clients. **Flux** does not save RAM if unbounded `collectList`/`buffer` is used: enforce limits/page sizes, codec `max-in-memory-size`, and cancellation. A POST timeout **does not prove the DB has not committed**; use idempotency or business references on retries.
 
-## 14. Bảo mật bằng SecurityWebFilterChain
+## 14. Security with SecurityWebFilterChain
 
-Ví dụ **Bearer-only stateless API** bảo vệ các functional routes:
+Example **Bearer-only stateless API** protecting functional routes:
 
 ~~~java
 @Bean
@@ -528,16 +528,16 @@ SecurityWebFilterChain security(ServerHttpSecurity http) {
 }
 ~~~
 
-**Chỉ tắt CSRF khi API thực sự không dùng cookie/session authentication**. Với ứng dụng browser dùng cookie, cần CSRF protection phù hợp. **TenantAccess** phải lấy tenant từ principal/claims đã xác minh, không tin query/header/body. Service phải filter tenant ở truy vấn. 401 giữ **WWW-Authenticate** theo scheme; 403 không tiết lộ resource khác tenant. Security filter có thể trả lỗi **trước router**, do đó không dựa riêng vào onError để định dạng 401/403. Hạn chế body size, rate limit, CORS origin và tránh token trong URL/log; dữ liệu riêng tư nên dùng no-store/private.
+**Disable CSRF only when the API genuinely does not use cookie/session authentication**. Browser apps using cookies require proper CSRF protection. **TenantAccess** must read the tenant from verified principal/claims, never trusting query/headers/body. The service must filter by tenant in queries. 401 preserves **WWW-Authenticate** per scheme; 403 must not leak cross-tenant resources. Security filters can respond **before the router**, so do not rely solely on `onError` to format 401/403. Enforce body size limits, rate limits, CORS origins, and avoid tokens in URLs/logs; private data should use `no-store`/`private`.
 
-## 15. WebTestClient: kiểm thử route và HTTP contract
+## 15. WebTestClient: Testing Routes and the HTTP Contract
 
-**WebTestClient** kiểm tra WebFlux HTTP API, từ status/headers tới JSON body. Có hai cấp kiểm thử:
+**WebTestClient** verifies a WebFlux HTTP API from status/headers to JSON body. There are two testing levels:
 
-- **bindToRouterFunction(router)** để test một RouterFunction độc lập, nhanh, phù hợp kiểm tra path/predicate/handler bằng dependency giả.
-- **bindToApplicationContext(context)** hoặc test server thật để chạy **SecurityWebFilterChain**, codec, error mapping và beans thực tế. Bind router độc lập **không tự gắn toàn bộ security filter**, nên không thể dùng nó làm bằng chứng xác thực/phân quyền production.
+- **bindToRouterFunction(router)** tests an isolated `RouterFunction` quickly, suitable for checking paths/predicates/handlers with mock dependencies.
+- **bindToApplicationContext(context)** or a real test server executes **SecurityWebFilterChain**, codecs, error mapping, and actual beans. Isolated router binding **does not attach the full security filter chain**, so it cannot serve as proof of production authentication/authorization.
 
-Ví dụ route độc lập:
+Isolated route example:
 
 ~~~java
 @Test
@@ -557,7 +557,7 @@ void healthRouterReturnsJson() {
 }
 ~~~
 
-Với API có Bearer authentication, dùng test context tích hợp Spring Security và giả lập JWT **có tenant claim + scope được cấp**. Ví dụ dưới đây giả định WebTestClient đã được cấu hình cùng SecurityWebFilterChain:
+For APIs with Bearer authentication, use a test context integrated with Spring Security and mock a JWT **with tenant claim + granted scope**. The example below assumes `WebTestClient` is configured with `SecurityWebFilterChain`:
 
 ~~~java
 @Test
@@ -580,28 +580,28 @@ void postCreatesOrderForAuthorizedTenant() {
 }
 ~~~
 
-Test trên cần fixture service/repository và import Spring Security test **mockJwt**. Với môi trường dùng token thực, thêm test xác thực đầy đủ hoặc API test qua HTTP, vì mockJwt không xác minh chữ ký JWT.
+This test requires service/repository fixtures and Spring Security test **mockJwt** imports. For environments using real tokens, add full signature verification tests or HTTP API tests, because `mockJwt` does not verify JWT signatures.
 
-| Tình huống | Assertion |
+| Scenario | Assertion |
 | --- | --- |
-| GET đúng ID và tenant | 200 + JSON DTO, no-store |
-| GET ID không có hoặc tenant khác | 404, không lộ resource |
-| POST hợp lệ | 201, Location, đúng một order |
-| Missing/invalid JSON hoặc quantity=0 | 400 với Problem Details |
-| POST Content-Type text/plain | 415, không tạo order |
-| GET Accept: application/xml | 406 theo negotiation contract |
-| Thiếu token/scope | 401 + WWW-Authenticate hoặc 403 phù hợp |
-| GET /orders/search so với /orders/{id} | Không nhầm static path với ID |
-| limit âm/quá lớn | 400, không lấy unbounded Flux |
-| Service ném conflict | 409 với code ổn định |
-| Client hủy stream | Publisher/DB operation được hủy/dọn tài nguyên theo contract |
-| Concurrent POST cùng business key | Unique constraint ngăn tạo trùng; retry dùng chính sách idempotency |
+| GET valid ID and tenant | 200 + JSON DTO, `no-store` |
+| GET missing ID or other tenant | 404, no resource leak |
+| Valid POST | 201, `Location`, exactly one order |
+| Missing/invalid JSON or `quantity=0` | 400 with Problem Details |
+| POST `Content-Type: text/plain` | 415, no order created |
+| GET `Accept: application/xml` | 406 per negotiation contract |
+| Missing token/scope | 401 + `WWW-Authenticate` or appropriate 403 |
+| GET `/orders/search` vs `/orders/{id}` | Static path not confused with ID |
+| Negative/oversized `limit` | 400, no unbounded `Flux` fetched |
+| Service throws conflict | 409 with stable code |
+| Client cancels stream | Publisher/DB operation cancelled/cleaned up per contract |
+| Concurrent POSTs with same business key | Unique constraint prevents duplicates; retries use idempotency policy |
 
-**StepVerifier** phù hợp để kiểm tra publisher của service, kể cả timeout/retry bằng virtual time khi cần; nó không thay thế WebTestClient cho **status, Content-Type, Location và security**. Không gọi **block()** trong handler chỉ để test dễ hơn.
+**StepVerifier** is suited for testing service publishers, including timeouts/retries via virtual time when needed; it does not replace `WebTestClient` for **status, Content-Type, Location, and security**. Never call **block()** inside handlers just to simplify tests.
 
-## 16. OpenAPI 3.1 độc lập cách triển khai
+## 16. Implementation-Independent OpenAPI 3.1
 
-Dù endpoint được viết bằng RouterFunction, HTTP contract vẫn phải mô tả rõ:
+Even when endpoints are written with `RouterFunction`, the HTTP contract must be documented clearly:
 
 ~~~yaml
 openapi: 3.1.0
@@ -616,11 +616,11 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Đơn trong phạm vi được phép xem
+          description: Order within authorized scope
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
-        '404': { description: Không tìm thấy/không tiết lộ }
+        '404': { description: Not found or hidden }
   /api/v1/orders:
     post:
       requestBody:
@@ -630,7 +630,7 @@ paths:
             schema: { $ref: '#/components/schemas/CreateOrder' }
       responses:
         '201':
-          description: Đã tạo đơn
+          description: Order created
           headers:
             Location:
               required: true
@@ -638,12 +638,12 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
-        '400': { description: Dữ liệu không hợp lệ }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '406': { description: Accept không hỗ trợ }
-        '409': { description: Xung đột }
-        '415': { description: Content-Type không hỗ trợ }
+        '400': { description: Invalid input }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '406': { description: Unsupported Accept header }
+        '409': { description: Conflict }
+        '415': { description: Unsupported Content-Type }
 components:
   schemas:
     CreateOrder:
@@ -661,11 +661,11 @@ components:
         status: { type: string }
 ~~~
 
-Production cần bổ sung **securitySchemes**, JSON Problem Details, GET collection, 429/5xx và schema chi tiết. Không giả định mọi OpenAPI generator tự phát hiện đầy đủ functional routes; test spec-vs-runtime.
+Production specs must add **securitySchemes**, JSON Problem Details, GET collection, 429/5xx, and detailed schemas. Do not assume every OpenAPI generator automatically discovers all functional routes; test spec-vs-runtime parity.
 
-## 17. Bài tập và checklist
+## 17. Exercise and Checklist
 
-Thiết kế REST API đa tenant:
+Design a multi-tenant REST API:
 
 ~~~text
 GET  /api/v1/carts/{id}
@@ -673,18 +673,15 @@ GET  /api/v1/carts?limit=20
 POST /api/v1/carts
 ~~~
 
-JSON, Bearer authentication, 201 + Location cho POST, 404 khi resource không có/không được tiết lộ; 400 cho dữ liệu sai, 406/415 cho media type không phù hợp, giới hạn limit tối đa 100.
+JSON, Bearer authentication, 201 + `Location` for POST, 404 when the resource is absent/hidden; 400 for invalid data, 406/415 for incompatible media types, `limit` capped at 100.
 
-1. Tạo DTO, **RouterFunction** ba tuyến và **HandlerFunction** dùng ServerRequest/ServerResponse.
-2. Viết CartService trả **Mono/Flux**, validate input tường minh và filter theo tenant.
-3. Dùng **ProblemDetail** có type/code, giữ authn/authz ở SecurityWebFilterChain.
-4. Viết OpenAPI 3.1; tạo tối thiểu **8 WebTestClient tests** cho 200/201/400/401/403/404/406/415, Location và tenant isolation.
-5. Kiểm thử concurrent POST/retry sau timeout: chỉ một ý định tạo cart nếu có Idempotency-Key.
-6. Xem xét blocking calls, cancellation, backpressure, timeout và resource limits.
+1. Create DTOs, a three-route **RouterFunction**, and a **HandlerFunction** using `ServerRequest`/`ServerResponse`.
+2. Write `CartService` returning **Mono/Flux**, validating input explicitly and filtering by tenant.
+3. Use **ProblemDetail** with `type`/`code`, keeping authn/authz in `SecurityWebFilterChain`.
+4. Write OpenAPI 3.1; create at least **8 WebTestClient tests** covering 200/201/400/401/403/404/406/415, `Location`, and tenant isolation.
+5. Test concurrent POSTs/retries after timeout: only one creation intent when an `Idempotency-Key` is provided.
+6. Review blocking calls, cancellation, backpressure, timeouts, and resource limits.
 
-**Checklist:** Method/path/predicate có đúng không? 406/415 có bị thành 404 không? Handler có trả Mono, tránh block/subscribe không? JSON có validate? Tenant lấy từ principal? 201/204/404/Location đúng? Lỗi an toàn? WebTestClient có chạy Security filter? OpenAPI khớp runtime?
+**Checklist:** Are method/path/predicates right? Do 406/415 accidentally become 404? Does the handler return `Mono` and avoid `block`/`subscribe`? Is JSON validated? Is tenant derived from the principal? Are 201/204/404/`Location` accurate? Are errors safe? Does `WebTestClient` run Security filters? Does OpenAPI match runtime?
 
-**Kết luận:** Functional endpoints dùng **RouterFunction → HandlerFunction(ServerRequest) → Mono<ServerResponse>**. Route rõ ràng, pipeline không chặn, kiểm tra quyền và hợp đồng HTTP có kiểm thử là các điều kiện để functional WebFlux hoạt động đúng với REST.
-
-
-
+**Conclusion:** Functional endpoints use **RouterFunction -> HandlerFunction(ServerRequest) -> Mono<ServerResponse>**. Explicit routes, a non-blocking pipeline, authorization checks, and tested HTTP contracts are the prerequisites for functional WebFlux to work properly for REST.

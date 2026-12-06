@@ -1,20 +1,20 @@
-# CurrentTenantIdentifierResolver và phạm vi sử dụng
+# `CurrentTenantIdentifierResolver` and Its Scope of Use
 
-Trong ứng dụng SaaS sử dụng Hibernate/JPA, một mã nguồn có thể phục vụ nhiều tổ chức khác nhau. Mỗi tổ chức (*tenant*) cần có vùng dữ liệu riêng và không được vô tình truy cập dữ liệu của tổ chức khác. Hibernate phải biết **tenant identifier** mỗi khi khởi tạo một `Session`.
+In SaaS applications using Hibernate/JPA, a single codebase can serve many different organizations. Each organization (*tenant*) needs its own data partition and must never accidentally access another organization's data. Hibernate must know the **tenant identifier** whenever a `Session` is initialized.
 
-Có thể chọn tenant tường minh:
+A tenant can be selected explicitly:
 
     try (Session session = sessionFactory.withOptions()
             .tenantIdentifier("tenant-a")
             .openSession()) {
-        // Session làm việc với tenant-a.
+        // Session operating on tenant-a.
     }
 
-Nhưng với Spring Data JPA, JTA hoặc `SessionFactory.getCurrentSession()`, ứng dụng không trực tiếp mở tất cả Sessions. Để Hibernate lấy tenant ID từ ngữ cảnh ứng dụng, chúng ta dùng:
+However, with Spring Data JPA, JTA, or `SessionFactory.getCurrentSession()`, the application does not directly open every Session. To let Hibernate retrieve the tenant ID from the application context, we use:
 
     org.hibernate.context.spi.CurrentTenantIdentifierResolver<T>
 
-Ví dụ:
+Example:
 
     public final class RequestTenantResolver
             implements CurrentTenantIdentifierResolver<String> {
@@ -30,33 +30,33 @@ Ví dụ:
         }
     }
 
-**Ý tưởng chính:** Resolver cung cấp **tenant identity của Session**. Nó không tự xác thực người dùng, không tự chọn database/schema, không tự áp điều kiện tenant lên mọi native SQL và không thay thế các cơ chế bảo mật.
+**Core idea:** The resolver supplies **the Session's tenant identity**. It does not authenticate users, select databases/schemas, automatically apply tenant conditions to all native SQL, or replace security mechanisms.
 
-Bài học thuộc chương **Nhiều tổ chức** trong module *Data Persistence Relational Access ORM Hibernate*. Nội dung sử dụng Hibernate ORM 6.6/7.2, Jakarta Persistence và Spring Boot để làm rõ contract, phạm vi sử dụng, cách tích hợp, kiểm soát transaction/context và các lỗi multi-tenancy khó phát hiện.
+This lesson belongs to the **Multi-Tenancy** chapter in the *Data Persistence Relational Access ORM Hibernate* module. It uses Hibernate ORM 6.6/7.2, Jakarta Persistence, and Spring Boot to clarify the contract, scope of use, integration approaches, transaction/context control, and subtle multi-tenancy bugs.
 
-## 1. Tenant ID và user identity là hai khái niệm khác nhau
+## 1. Tenant ID and User Identity Are Two Different Concepts
 
-Giả sử Alice có quyền ở hai tổ chức:
+Suppose Alice has permissions in two organizations:
 
     Alice:
       tenant-a -> ADMIN
       tenant-b -> VIEWER
 
-Một request của Alice có thể chọn tenant-a để sửa dữ liệu. Request khác chọn tenant-b chỉ để đọc. Tenant ID ở đây không phải user ID, tên hiển thị, hostname hoặc database URL.
+One request from Alice may select `tenant-a` to modify data. Another request selects `tenant-b` only to read. Here, the tenant ID is not the user ID, display name, hostname, or database URL.
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Authentication | Xác minh người dùng hoặc service identity |
-| Authorization | Xác định identity có quyền làm gì ở tenant nào |
-| Tenant identifier | Định danh vùng dữ liệu mà Session sử dụng |
-| Tenant context | Nơi ứng dụng giữ tenant ID đã được phê duyệt |
-| CurrentTenantIdentifierResolver | Chuyển tenant context thành tenant ID cho Hibernate |
-| Connection/schema routing | Tìm tài nguyên database tương ứng |
-| Tenant discriminator | Đánh dấu tenant sở hữu một hàng dữ liệu |
+| Authentication | Verifies user or service identity |
+| Authorization | Determines which actions an identity may perform in which tenant |
+| Tenant identifier | Identifies the data partition used by a Session |
+| Tenant context | Where the application holds the approved tenant ID |
+| `CurrentTenantIdentifierResolver` | Translates tenant context into a tenant ID for Hibernate |
+| Connection/schema routing | Locates the corresponding database resource |
+| Tenant discriminator | Marks which tenant owns a data row |
 
-Một client biết chuỗi `tenant-b` không đồng nghĩa có quyền truy cập tenant-b. Phải authorize trước khi để resolver cung cấp chuỗi đó cho Hibernate.
+A client knowing the string `tenant-b` does not imply permission to access `tenant-b`. Authorization must happen before allowing the resolver to supply that string to Hibernate.
 
-## 2. Ba mô hình multi-tenancy
+## 2. Three Multi-Tenancy Models
 
 **Database-per-tenant**:
 
@@ -64,7 +64,7 @@ Một client biết chuỗi `tenant-b` không đồng nghĩa có quyền truy c�
        |-- tenant-a --> Database A
        |-- tenant-b --> Database B
 
-Mỗi tenant có database riêng. Hibernate cần JDBC connection đúng database.
+Each tenant has its own database. Hibernate needs a JDBC connection to the right database.
 
 **Schema-per-tenant**:
 
@@ -72,7 +72,7 @@ Mỗi tenant có database riêng. Hibernate cần JDBC connection đúng databas
        |-- schema tenant_a: products, orders
        |-- schema tenant_b: products, orders
 
-Các tenant chia sẻ database nhưng có schema khác nhau; cần chọn schema đúng trên connection.
+Tenants share a database but have different schemas; the right schema must be selected on the connection.
 
 **Shared-schema/discriminator**:
 
@@ -84,11 +84,11 @@ Các tenant chia sẻ database nhưng có schema khác nhau; cần chọn schema
     |  2 | tenant-b  | Product for B     |
     +----+-----------+-------------------+
 
-Các tenant chia sẻ bảng, mỗi row mang tenant discriminator. Hibernate có `@TenantId` cho kiểu mapping này.
+Tenants share tables, with each row carrying a tenant discriminator. Hibernate provides `@TenantId` for this mapping style.
 
-Resolver có thể được dùng trong cả ba mô hình, nhưng chỉ cung cấp **tenant identifier**; các thành phần khác thực thi isolation.
+The resolver can be used in all three models, but it only provides the **tenant identifier**; other components enforce isolation.
 
-## 3. Mô hình trách nhiệm
+## 3. Responsibility Model
 
     Authenticated request
             |
@@ -102,7 +102,7 @@ Resolver có thể được dùng trong cả ba mô hình, nhưng chỉ cung c�
     CurrentTenantIdentifierResolver
             |
             v
-    Hibernate Session có tenant ID
+    Hibernate Session with tenant ID
             |
             +--> Database-per-tenant: MultiTenantConnectionProvider
             |
@@ -111,13 +111,13 @@ Resolver có thể được dùng trong cả ba mô hình, nhưng chỉ cung c�
             +--> Shared-schema: @TenantId discriminator
             |
             v
-    SQL và persistence context của tenant
+    Tenant SQL and persistence context
 
-Resolver không tự xác định JDBC URL, database schema, quyền truy cập, PK/FK constraints hoặc native SQL WHERE. Nếu chỉ viết resolver mà chưa cấu hình strategy phù hợp, ứng dụng **chưa có multi-tenancy an toàn**.
+The resolver does not automatically determine JDBC URLs, database schemas, access permissions, PK/FK constraints, or native SQL `WHERE` clauses. Writing only a resolver without configuring the appropriate strategy leaves the application **without safe multi-tenancy**.
 
-## 4. Contract chính thức trong Hibernate 6.6/7.2
+## 4. Official Contract in Hibernate 6.6/7.2
 
-Interface generic có ba phương thức quan trọng:
+The generic interface has three key methods:
 
     public interface CurrentTenantIdentifierResolver<T> {
 
@@ -130,34 +130,34 @@ Interface generic có ba phương thức quan trọng:
         }
     }
 
-Đây là bản giản lược để minh họa contract.
+This is a simplified version to illustrate the contract.
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `resolveCurrentTenantIdentifier()` | Trả tenant ID trong context hiện tại |
-| `validateExistingCurrentSessions()` | Có xác minh existing current Session khớp tenant ID không |
-| `isRoot(T tenantId)` | Có coi tenant ID này là root tenant theo tính năng hỗ trợ không |
+| `resolveCurrentTenantIdentifier()` | Returns the tenant ID in the current context |
+| `validateExistingCurrentSessions()` | Whether to verify an existing current Session matches the tenant ID |
+| `isRoot(T tenantId)` | Whether to treat this tenant ID as a root tenant per supported features |
 
-Hibernate 6.6/7.2 sử dụng `CurrentTenantIdentifierResolver<T>`. Tài liệu Hibernate 5.x/6.1 cũ có thể dùng interface không generic và trả `String`. Khi áp dụng phải đối chiếu Javadocs đúng version.
+Hibernate 6.6/7.2 uses `CurrentTenantIdentifierResolver<T>`. Older Hibernate 5.x/6.1 docs may show a non-generic interface returning `String`. Always cross-check the Javadocs for your exact version.
 
-Trong ví dụ, `T` là `String`. Kiểu này cần nhất quán với mapping và các SPI liên quan.
+In our examples, `T` is `String`. This type must remain consistent across mappings and related SPIs.
 
-## 5. Khi nào Hibernate gọi resolver?
+## 5. When Does Hibernate Call the Resolver?
 
-Theo Hibernate User Guide, hai tình huống nổi bật:
+According to the Hibernate User Guide, two prominent situations stand out:
 
-1. Ứng dụng sử dụng `CurrentSessionContext` với `SessionFactory.getCurrentSession()`. Nếu phải tạo một Session mới trong scope, Hibernate hỏi resolver tenant ID.
-2. Ứng dụng không muốn truyền tenant ID khi tạo từng Session. Resolver được dùng làm nguồn tenant mặc định theo context.
+1. The application uses `CurrentSessionContext` with `SessionFactory.getCurrentSession()`. If a new Session must be created in scope, Hibernate asks the resolver for the tenant ID.
+2. The application does not want to pass the tenant ID when creating every Session. The resolver acts as the context-based default tenant source.
 
     getCurrentSession()
            |
            v
-    Có current Session trong scope?
+    Is there a current Session in scope?
        |                |
-      Có               Không
+      Yes               No
        |                |
        v                v
-    Reuse /          Resolver trả tenant
+    Reuse /          Resolver returns tenant
     validate               |
        |                   v
        |              Open tenant Session
@@ -166,37 +166,37 @@ Theo Hibernate User Guide, hai tình huống nổi bật:
                            v
                        ORM operations
 
-**Không phải mọi query đều gọi lại resolver.** Tenant identity thông thường được gắn khi tạo Session, không phải một tham số thay đổi tùy ý theo từng SELECT.
+**The resolver is not re-invoked on every query.** Tenant identity is normally bound at Session creation, not as a parameter arbitrarily changing per `SELECT`.
 
-## 6. Tenant gắn với Session, không gắn với một query
+## 6. A Tenant Is Bound to a Session, Not a Single Query
 
-Một `Session` có tenant ID, persistence context, managed entities và transaction state.
+A `Session` owns a tenant ID, persistence context, managed entities, and transaction state.
 
     Session A:
       tenant-a
-      Product id=42 của tenant-a
-      Order id=7 của tenant-a
+      Product id=42 of tenant-a
+      Order id=7 of tenant-a
 
     Session B:
       tenant-b
-      Product id=42 của tenant-b
-      Order id=7 của tenant-b
+      Product id=42 of tenant-b
+      Order id=7 of tenant-b
 
-Sai:
+Wrong:
 
-    // Session đã mở cho tenant-a.
+    // Session already opened for tenant-a.
     TenantContext.use("tenant-b");
 
-    // Session không tự đổi tenant!
+    // Session does not switch tenants!
     session.find(Product.class, 42L);
 
-Thay `ThreadLocal` không chuyển Session sang tenant-b. L1 cache có thể vẫn chứa Product 42 của tenant-a.
+Changing `ThreadLocal` does not move the Session to `tenant-b`. The L1 cache may still hold `Product` 42 from `tenant-a`.
 
-**Muốn đổi tenant, phải kết thúc unit of work và mở Session/EntityManager mới.**
+**To switch tenants, end the unit of work and open a new Session/EntityManager.**
 
-## 7. TenantContext theo scope của thread
+## 7. Thread-Scoped `TenantContext`
 
-Đối với Servlet application đồng bộ, `ThreadLocal` có thể giúp giữ tenant ID của request:
+For synchronous Servlet applications, `ThreadLocal` can hold the request's tenant ID:
 
     package com.example.multitenancy;
 
@@ -213,7 +213,7 @@ Thay `ThreadLocal` không chuyển Session sang tenant-b. L1 cache có thể v�
 
             if (id == null || id.isBlank()) {
                 throw new IllegalStateException(
-                    "Chưa có tenant hợp lệ"
+                    "No valid tenant present"
                 );
             }
 
@@ -223,7 +223,7 @@ Thay `ThreadLocal` không chuyển Session sang tenant-b. L1 cache có thể v�
         public static Scope use(String tenantId) {
             if (tenantId == null || tenantId.isBlank()) {
                 throw new IllegalArgumentException(
-                    "Tenant ID không được rỗng"
+                    "Tenant ID must not be blank"
                 );
             }
 
@@ -246,7 +246,7 @@ Thay `ThreadLocal` không chuyển Session sang tenant-b. L1 cache có thể v�
         }
     }
 
-Sử dụng:
+Usage:
 
     String approvedTenant =
         tenantAuthorization.requireMembership(
@@ -260,17 +260,17 @@ Sử dụng:
         documentService.listDocuments();
     }
 
-`tenantAuthorization` và `documentService` là components của ứng dụng. Đặt tenant context **sau khi xác thực/ủy quyền**, trước khi Hibernate Session được tạo.
+`tenantAuthorization` and `documentService` are application components. Set the tenant context **after authentication/authorization** and before the Hibernate Session is created.
 
-### Vì sao cần cleanup?
+### Why Is Cleanup Needed?
 
-Web servers tái sử dụng threads. Nếu request A đặt `tenant-a` mà không xóa ThreadLocal, request B cùng thread có thể nhìn thấy tenant-a dù chưa được xác thực.
+Web servers reuse threads. If request A sets `tenant-a` without removing the `ThreadLocal`, request B on the same thread could see `tenant-a` even without authorization.
 
-`try-with-resources` gọi `Scope.close()` ngay cả khi có exception; đồng thời scope hoàn nguyên giá trị trước đó.
+`try-with-resources` invokes `Scope.close()` even when an exception occurs, and restores the prior value.
 
-Scope lồng nhau không có nghĩa được phép chuyển tenant của một Session đang mở. Session/transaction vẫn phải có ranh giới riêng.
+Nested scopes do not mean switching tenants inside an already open Session is allowed. Sessions/transactions must still maintain separate boundaries.
 
-## 8. Viết resolver fail closed
+## 8. Writing a Fail-Closed Resolver
 
     package com.example.multitenancy;
 
@@ -290,9 +290,9 @@ Scope lồng nhau không có nghĩa được phép chuyển tenant của một S
         }
     }
 
-Resolver chỉ đọc context; không cần biết HTTP request hoặc JDBC Connection.
+The resolver only reads context; it needs no knowledge of HTTP requests or JDBC Connections.
 
-**Fail closed** nghĩa thiếu tenant thì ném exception. Không nên:
+**Fail closed** means throwing an exception when the tenant is missing. Do not write:
 
     @Override
     public String resolveCurrentTenantIdentifier() {
@@ -300,46 +300,46 @@ Resolver chỉ đọc context; không cần biết HTTP request hoặc JDBC Conn
         return id == null ? "public" : id;
     }
 
-Một request thiếu context vì lỗi pipeline sẽ bị route âm thầm sang tenant `public`. Nếu `public` chứa dữ liệu thật, điều đó gây sai hành vi hoặc lộ thông tin.
+A request missing context due to a pipeline bug would silently route to tenant `public`. If `public` holds real data, that causes incorrect behavior or data leaks.
 
-Tuyệt đối tránh fallback thành `system-root`.
+Strictly avoid falling back to `system-root`.
 
-## 9. `validateExistingCurrentSessions()` dùng để làm gì?
+## 9. What Is `validateExistingCurrentSessions()` Used For?
 
-Method này được Hibernate mô tả cho tình huống `CurrentSessionContext.currentSession()` phát hiện current Session **đã tồn tại trong scope**.
+Hibernate documents this method for situations where `CurrentSessionContext.currentSession()` detects a current Session **already exists in scope**.
 
     Existing current Session:
       tenant-a
 
-    Resolver tại thời điểm kiểm tra:
+    Resolver at check time:
       tenant-b
 
-Nếu:
+If:
 
     @Override
     public boolean validateExistingCurrentSessions() {
         return true;
     }
 
-Hibernate có thể đối chiếu tenant của existing Session với kết quả resolver. Khi khác nhau, Hibernate có thể ném:
+Hibernate can compare the existing Session's tenant with the resolver's result. When they differ, Hibernate can throw:
 
     org.hibernate.context.TenantIdentifierMismatchException
 
-### Nó không làm những gì?
+### What Does It Not Do?
 
-- Không xác thực user membership.
-- Không kiểm tra mọi `SessionFactory.openSession()`.
-- Không kiểm tra từng SQL SELECT.
-- Không thay tenant của Session.
-- Không xóa entities đang managed.
-- Không sửa connection pool bị route sai.
-- Không tự thêm tenant predicate cho native SQL.
+- Does not authenticate user membership.
+- Does not check every `SessionFactory.openSession()`.
+- Does not check individual SQL `SELECT` statements.
+- Does not change the Session's tenant.
+- Does not clear managed entities.
+- Does not fix a misrouted connection pool.
+- Does not automatically add tenant predicates to native SQL.
 
-Vì vậy `validateExistingCurrentSessions=true` là cơ chế phát hiện lỗi **current-session reuse**, không phải hệ thống authorization.
+Therefore, `validateExistingCurrentSessions=true` is a **current-session reuse** bug detector, not an authorization system.
 
-Không trả `false` chỉ để bỏ qua một mismatch thật; nên sửa lifecycle Session/context.
+Do not return `false` merely to silence a real mismatch; fix the Session/context lifecycle instead.
 
-## 10. `getCurrentSession` và `openSession` khác nhau
+## 10. Differences Between `getCurrentSession` and `openSession`
 
     Session current =
         sessionFactory.getCurrentSession();
@@ -347,23 +347,23 @@ Không trả `false` chỉ để bỏ qua một mismatch thật; nên sửa life
     Session fresh =
         sessionFactory.openSession();
 
-`getCurrentSession()` phụ thuộc `CurrentSessionContext`: thread-bound, JTA hoặc managed context theo configuration. Nó có thể lấy Session đã bind, hoặc tạo Session mới nếu contract cho phép.
+`getCurrentSession()` depends on `CurrentSessionContext`: thread-bound, JTA, or managed context depending on configuration. It may retrieve an already bound Session, or create a new Session if the contract permits.
 
-`openSession()` tạo Session mới. Nếu không truyền tenant ID explicit, Hibernate có thể dùng resolver mặc định.
+`openSession()` opens a new Session. If no explicit tenant ID is passed, Hibernate can use the default resolver.
 
-| API | Đặc điểm |
+| API | Characteristics |
 | --- | --- |
-| `getCurrentSession()` | Sử dụng current-session context |
-| `openSession()` | Mở Session mới |
-| `withOptions().tenantIdentifier(id).openSession()` | Mở Session với tenant tường minh |
-| `EntityManagerFactory.createEntityManager(Map)` | Có thể truyền Hibernate tenant hint |
-| Spring `@PersistenceContext` | EntityManager thường do Spring quản lý |
+| `getCurrentSession()` | Uses the current-session context |
+| `openSession()` | Opens a new Session |
+| `withOptions().tenantIdentifier(id).openSession()` | Opens a Session with an explicit tenant |
+| `EntityManagerFactory.createEntityManager(Map)` | Can pass the Hibernate tenant hint |
+| Spring `@PersistenceContext` | `EntityManager` is typically managed by Spring |
 
-Nếu app chưa cấu hình current-session context, `getCurrentSession()` có thể báo lỗi. Trong Spring, không cần tự bind `ThreadLocalSessionContext` khi framework đang quản lý transactions.
+If the app has not configured a current-session context, `getCurrentSession()` may error. In Spring, there is no need to manually bind `ThreadLocalSessionContext` when the framework manages transactions.
 
-## 11. Explicit tenant trong Hibernate Session
+## 11. Explicit Tenant in a Hibernate Session
 
-Một cách rõ ràng không phụ thuộc resolver:
+An explicit approach independent of the resolver:
 
     try (Session session = sessionFactory.withOptions()
             .tenantIdentifier("tenant-a")
@@ -382,23 +382,23 @@ Một cách rõ ràng không phụ thuộc resolver:
         }
     }
 
-Thích hợp cho:
+Suitable for:
 
 - Scheduled/batch jobs.
 - Integration tests.
-- Administrative workflows được authorize.
-- Native Hibernate applications tự quản Session.
-- Các job xử lý từng tenant một.
+- Authorized administrative workflows.
+- Native Hibernate applications managing Sessions directly.
+- Jobs processing one tenant at a time.
 
-Nếu tenant ID đã được truyền explicit, resolver không cần chọn tenant cho lời gọi Session builder đó.
+When the tenant ID is supplied explicitly, the resolver does not need to select a tenant for that Session builder call.
 
-## 12. Explicit tenant trong JPA EntityManager
+## 12. Explicit Tenant in a JPA `EntityManager`
 
-Hibernate cung cấp:
+Hibernate provides:
 
     org.hibernate.jpa.HibernateHints.HINT_TENANT_ID
 
-Ví dụ:
+Example:
 
     import java.util.Map;
     import jakarta.persistence.EntityManager;
@@ -420,13 +420,13 @@ Ví dụ:
         em.close();
     }
 
-Đây là Hibernate-specific hint **khi tạo EntityManager**, không phải query hint để đổi tenant của EntityManager đang tồn tại.
+This is a Hibernate-specific hint **at EntityManager creation time**, not a query hint to switch the tenant of an existing `EntityManager`.
 
-Với Spring-managed EntityManager, thường nên để framework tạo Session đúng tenant từ resolver.
+With a Spring-managed `EntityManager`, it is usually better to let the framework create the tenant-scoped Session via the resolver.
 
-## 13. Cấu hình Hibernate resolver
+## 13. Configuring the Hibernate Resolver
 
-Property chính:
+Primary property:
 
     hibernate.tenant_identifier_resolver
 
@@ -434,7 +434,7 @@ Constant:
 
     MultiTenancySettings.MULTI_TENANT_IDENTIFIER_RESOLVER
 
-Ví dụ programmatic:
+Programmatic example:
 
     Map<String, Object> settings = new HashMap<>();
 
@@ -443,19 +443,19 @@ Ví dụ programmatic:
         new RequestTenantResolver()
     );
 
-Hibernate MultiTenancySettings cho phép sử dụng resolver instance, implementation `Class` hoặc class name theo version hỗ trợ.
+Hibernate `MultiTenancySettings` allows using a resolver instance, implementation `Class`, or class name depending on version support.
 
-Nếu resolver cần dependency injection, **instance** thường dễ kiểm soát hơn tên class dạng chuỗi.
+If the resolver requires dependency injection, passing an **instance** is usually easier to control than a string class name.
 
-## 14. SessionFactoryBuilder integration
+## 14. `SessionFactoryBuilder` Integration
 
-Native Hibernate boot có method:
+Native Hibernate boot offers:
 
     SessionFactoryBuilder.applyCurrentTenantIdentifierResolver(
         CurrentTenantIdentifierResolver<?> resolver
     )
 
-Ví dụ:
+Example:
 
     Metadata metadata = metadataSources.buildMetadata();
 
@@ -466,13 +466,13 @@ Ví dụ:
         )
         .build();
 
-`metadataSources` giả định đã được cấu hình entity mappings, JDBC services và tenancy strategy. Đoạn code chỉ minh họa cách đăng ký resolver.
+`metadataSources` assumes entity mappings, JDBC services, and tenancy strategy are already configured. The snippet only shows how to register the resolver.
 
-Resolver được gắn ở **factory bootstrap**, không phải thay động giữa các requests.
+The resolver is registered at **factory bootstrap**, not swapped dynamically between requests.
 
 ## 15. Spring Boot `HibernatePropertiesCustomizer`
 
-Với Spring Boot 3.x:
+With Spring Boot 3.x:
 
     package com.example.multitenancy.config;
 
@@ -501,21 +501,21 @@ Với Spring Boot 3.x:
         }
     }
 
-Với Spring Boot 4.x, `HibernatePropertiesCustomizer` được chuyển sang package:
+In Spring Boot 4.x, `HibernatePropertiesCustomizer` moved to package:
 
     org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer
 
-Cần dùng đúng Spring Boot/Hibernate versions. Với nhiều EntityManagerFactories tự cấu hình, phải bảo đảm resolver được đưa vào **đúng factory**.
+Use the right Spring Boot/Hibernate versions. With multiple custom `EntityManagerFactory` beans, ensure the resolver is supplied to the **correct factory**.
 
-Một cấu hình bằng FQCN:
+An FQCN configuration:
 
     spring.jpa.properties.hibernate.tenant_identifier_resolver=com.example.multitenancy.RequestTenantResolver
 
-chỉ phù hợp khi Hibernate/provider có thể tạo instance từ class name theo cơ chế version. Nó không tự bảo đảm constructor dependencies được inject từ Spring.
+works only when Hibernate/the provider can instantiate from the class name in that version. It does not guarantee constructor dependencies are injected by Spring.
 
-## 16. Thứ tự tenant context và transaction
+## 16. Ordering of Tenant Context and Transactions
 
-Một flow an toàn:
+A safe flow:
 
     HTTP request
       -> Authenticate principal
@@ -527,7 +527,7 @@ Một flow an toàn:
       -> Commit/rollback and close
       -> Cleanup TenantContext
 
-Ví dụ:
+Example:
 
     public List<DocumentDto> handleRequest(
             Principal principal,
@@ -545,13 +545,13 @@ Ví dụ:
         }
     }
 
-`transactionalDocumentService` nên là bean khác có method `@Transactional` được gọi qua Spring proxy đúng cách.
+`transactionalDocumentService` should be a separate bean whose `@Transactional` method is invoked properly through its Spring proxy.
 
-Không set tenant sau lời gọi repository đầu tiên. Session có thể đã được mở và bound với tenant khác.
+Never set the tenant after the first repository call. The Session may already be opened and bound to a different tenant.
 
-## 17. Servlet request filter
+## 17. Servlet Request Filter
 
-Một synchronous web application có thể đặt TenantContext trong filter chạy **sau authentication và trước persistence access**.
+A synchronous web application can install `TenantContext` in a filter running **after authentication and before persistence access**.
 
     @Override
     protected void doFilterInternal(
@@ -578,13 +578,13 @@ Một synchronous web application có thể đặt TenantContext trong filter ch
         }
     }
 
-Các dependencies là ví dụ, không phải Hibernate APIs.
+These dependencies are illustrative, not Hibernate APIs.
 
-Cần kiểm tra thứ tự filter chain, request exception paths, async servlet dispatch và Open Session in View. **Không lấy tenant từ header do client gửi rồi tin ngay.**
+Check filter chain ordering, request exception paths, async servlet dispatches, and Open Session in View. **Never read a client-sent header and trust it immediately.**
 
-## 18. ThreadLocal không tự truyền qua async threads
+## 18. `ThreadLocal` Does Not Automatically Propagate Across Async Threads
 
-Ví dụ:
+Example:
 
     try (TenantContext.Scope scope =
              TenantContext.use("tenant-a")) {
@@ -594,24 +594,24 @@ Ví dụ:
         });
     }
 
-Worker thread không được bảo đảm có TenantContext đúng; ThreadLocal không tự propagate qua mọi executor.
+The worker thread is not guaranteed to hold the right `TenantContext`; `ThreadLocal` does not automatically propagate across all executors.
 
-| Execution model | Cách tiếp cận |
+| Execution model | Approach |
 | --- | --- |
-| Servlet synchronous | Scoped ThreadLocal và cleanup |
-| `@Async` | Truyền tenant ID/context rõ |
-| CompletableFuture | Scope tenant trong worker |
-| Scheduled job | Tenant explicit từ trusted registry |
-| Message consumer | Verify tenant từ message/source |
-| Reactor/WebFlux | Dùng context propagation thích hợp, không dựa ThreadLocal đơn thuần |
-| Virtual threads | Kiểm soát lifecycle và propagation |
-| Batch nhiều tenants | Tách Session/transaction theo tenant |
+| Synchronous Servlet | Scoped `ThreadLocal` and cleanup |
+| `@Async` | Pass explicit tenant ID/context |
+| `CompletableFuture` | Scope tenant inside the worker |
+| Scheduled job | Explicit tenant from trusted registry |
+| Message consumer | Verify tenant from message/source |
+| Reactor/WebFlux | Use proper context propagation, not plain `ThreadLocal` |
+| Virtual threads | Control lifecycle and propagation |
+| Multi-tenant batch | Separate Session/transaction per tenant |
 
-Không dùng một static mutable `String currentTenant` dùng chung toàn JVM vì concurrent requests sẽ ghi đè nhau.
+Never use a JVM-wide mutable static `String currentTenant` because concurrent requests will overwrite one another.
 
-## 19. Scheduled jobs và background consumers
+## 19. Scheduled Jobs and Background Consumers
 
-Không có HTTP request trong một scheduled job:
+There is no HTTP request inside a scheduled job:
 
     for (String tenantId :
             tenantRegistry.approvedActiveTenants()) {
@@ -623,36 +623,36 @@ Không có HTTP request trong một scheduled job:
         }
     }
 
-Mỗi vòng phải tạo transaction/Session đúng tenant; danh sách tenants phải đến từ trusted registry.
+Each iteration must create a transaction/Session for the right tenant; the tenant list must come from a trusted registry.
 
-Cách tường minh với native Sessions:
+Explicit approach with native Sessions:
 
     for (String tenantId : approvedTenantIds) {
         try (Session session = sessionFactory.withOptions()
                 .tenantIdentifier(tenantId)
                 .openSession()) {
 
-            // Một transaction cho tenantId.
+            // One transaction for tenantId.
         }
     }
 
-Không dùng một Session duy nhất xuyên qua vòng lặp và thay tenant context.
+Do not reuse a single Session across the loop while swapping the tenant context.
 
-Với message consumer, tenant ID trong payload cũng cần verify producer/service identity và authorization scope.
+For message consumers, the tenant ID in the payload also requires verifying producer/service identity and authorization scope.
 
-## 20. Resolver và `MultiTenantConnectionProvider`
+## 20. Resolver and `MultiTenantConnectionProvider`
 
-Hai contracts trả lời hai câu hỏi:
+The two contracts answer two distinct questions:
 
     Resolver:
-      "Tenant hiện tại là ai?"
+      "Who is the current tenant?"
       -> tenant-a
 
     MultiTenantConnectionProvider:
-      "Với tenant-a, dùng JDBC Connection nào?"
+      "For tenant-a, which JDBC Connection should be used?"
       -> DataSource/Database A
 
-Các phương thức provider thường có:
+Provider methods typically include:
 
     Connection getConnection(String tenantId);
 
@@ -665,20 +665,20 @@ Các phương thức provider thường có:
 
     boolean supportsAggressiveRelease();
 
-Đây là trích yếu để học, không phải full implementation interface.
+This is a study summary, not a complete interface implementation.
 
-Connection provider cần chọn đúng pool/resource, release đúng pool, bảo đảm connection state an toàn và phục vụ một connection metadata khi Hibernate bootstrap.
+The connection provider must pick the right pool/resource, release back to the right pool, keep connection state safe, and serve a metadata connection during Hibernate bootstrap.
 
-Resolver **không** nên truy vấn database hoặc tự mở connection để tìm tenant; làm vậy dễ gây recursion và tăng overhead.
+The resolver should **not** query the database or open connections itself to look up the tenant; doing so risks recursion and adds overhead.
 
-## 21. Database-per-tenant configuration
+## 21. Database-per-Tenant Configuration
 
 Hibernate settings:
 
     hibernate.tenant_identifier_resolver=...
     hibernate.multi_tenant_connection_provider=...
 
-Hoặc Java:
+Or in Java:
 
     properties.put(
         MultiTenancySettings.MULTI_TENANT_IDENTIFIER_RESOLVER,
@@ -695,11 +695,11 @@ Flow:
     Session tenant-a -> provider -> Database A
     Session tenant-b -> provider -> Database B
 
-`getAnyConnection()` dùng cho mục đích metadata/bootstrapping của Hibernate trong contract phù hợp. Nó không đại diện một “root tenant request” được phép đọc tất cả dữ liệu.
+`getAnyConnection()` serves Hibernate's metadata/bootstrapping needs under the appropriate contract. It does not represent a "root tenant request" permitted to read all data.
 
-## 22. Schema-per-tenant trên Hibernate 6.6 và 7.2
+## 22. Schema-per-Tenant on Hibernate 6.6 and 7.2
 
-Ví dụ:
+Example:
 
     app_db
        schema tenant_a
@@ -707,21 +707,21 @@ Ví dụ:
        schema tenant_b
           products, orders
 
-Trong Hibernate 6.x, schema-based multi-tenancy thường dùng `MultiTenantConnectionProvider` để lấy/set schema của connection.
+In Hibernate 6.x, schema-based multi-tenancy typically uses `MultiTenantConnectionProvider` to acquire/set the connection's schema.
 
-Hibernate **7.1+** giới thiệu:
+Hibernate **7.1+** introduces:
 
     org.hibernate.context.spi.TenantSchemaMapper<T>
 
-với method:
+with method:
 
     String schemaName(T tenantIdentifier);
 
-và setting:
+and setting:
 
     hibernate.multi_tenant.schema_mapper
 
-Ví dụ Hibernate 7.2:
+Hibernate 7.2 example:
 
     import org.hibernate.context.spi.TenantSchemaMapper;
 
@@ -747,13 +747,13 @@ Ví dụ Hibernate 7.2:
         }
     }
 
-`TenantSchemaMapper` được đánh dấu incubating trong Hibernate 7.2 và **không có trong 6.6**. Phải chọn SPI đúng target version.
+`TenantSchemaMapper` is marked incubating in Hibernate 7.2 and **does not exist in 6.6**. Choose the SPI matching your target version.
 
-Không ghép tenant ID do client truyền thành SQL schema identifier; dùng canonical mapping/allowlist.
+Never concatenate a client-supplied tenant ID into an SQL schema identifier; use canonical mapping/allowlisting.
 
-## 23. Schema connection leakage
+## 23. Schema Connection Leakage
 
-Một connection pool tái sử dụng connection:
+A connection pool reuses connections:
 
     Tenant-a:
       Borrow Connection C
@@ -764,13 +764,13 @@ Một connection pool tái sử dụng connection:
     Tenant-b:
       Borrow SAME C
       Query before setting schema correctly
-      -> Có thể đọc sai tenant_a
+      -> Can erroneously read tenant_a
 
-Resolver trả tenant-b không đủ để sửa lỗi đó. Provider/mapper phải chọn schema đúng, reset connection state, quản lý transaction/search_path/session variables và test connection reuse sau rollback/exception.
+Returning `tenant-b` from the resolver cannot fix that bug. The provider/mapper must select the right schema, reset connection state, manage transactions/`search_path`/session variables, and test connection reuse after rollbacks/exceptions.
 
-Một test hữu ích là pool size=1, request tenant-a xong rồi tenant-b để buộc sử dụng lại cùng connection.
+A helpful test sets pool size = 1 and runs a `tenant-a` request followed by `tenant-b` to force reusing the same connection.
 
-## 24. Shared-schema với `@TenantId`
+## 24. Shared-Schema with `@TenantId`
 
 SQL:
 
@@ -818,23 +818,23 @@ Entity:
         }
     }
 
-`@TenantId` đánh dấu tenant discriminator. Hibernate 6.x/7.x tự gán tenant ID theo Session khi entity lần đầu persistent; application không nên tự sửa field đó.
+`@TenantId` marks the tenant discriminator. Hibernate 6.x/7.x automatically populates the tenant ID from the Session when the entity first becomes persistent; application code should not mutate that field directly.
 
-Resolver chọn tenant của Session. Mapping `@TenantId` hỗ trợ SQL filtering trên các ORM paths phù hợp.
+The resolver selects the Session's tenant. `@TenantId` mapping supports SQL filtering on appropriate ORM paths.
 
-**Chỉ có field `tenantId` bình thường không đồng nghĩa đã bật tenant filtering.** Phải có mapping/strategy riêng.
+**Simply having a regular `tenantId` field does not mean tenant filtering is enabled.** A dedicated mapping/strategy is required.
 
-## 25. Native SQL không tự chịu discriminator filter
+## 25. Native SQL Does Not Automatically Receive the Discriminator Filter
 
-Hibernate documentation nói rõ native SQL queries **không được tự động lọc theo tenant ID** trong discriminator-based multi-tenancy.
+Hibernate documentation explicitly states that native SQL queries **are not automatically filtered by tenant ID** in discriminator-based multi-tenancy.
 
-Sai nếu cần tenant isolation:
+Wrong if tenant isolation is required:
 
     session.createNativeQuery(
         "select id, tenant_id, total from invoices"
     );
 
-Một hướng tenant-aware:
+A tenant-aware approach:
 
     List<Object[]> rows = session.createNativeQuery(
         """
@@ -847,11 +847,11 @@ Một hướng tenant-aware:
     .setParameter("tenantId", authorizedTenantId)
     .getResultList();
 
-Vẫn cần authorization; nếu có yêu cầu nghiêm ngặt, kết hợp database Row-Level Security hoặc cách cô lập khác.
+Authorization is still required; under strict requirements, combine with database Row-Level Security or another isolation mechanism.
 
-Resolver **không phải SQL firewall** và không sửa arbitrary JDBC/raw SQL do ứng dụng viết.
+The resolver is **not an SQL firewall** and does not rewrite arbitrary JDBC/raw SQL written by the application.
 
-## 26. Resolver khác Hibernate dynamic `@Filter`
+## 26. Resolver Differs from Hibernate Dynamic `@Filter`
 
 Dynamic filter:
 
@@ -871,73 +871,73 @@ Dynamic filter:
         // ...
     }
 
-Bật:
+Enabling:
 
     session.enableFilter("tenantFilter")
            .setParameter("tenantId", tenantId);
 
-So sánh:
+Comparison:
 
-| Cơ chế | CurrentTenantIdentifierResolver | `@Filter` |
+| Mechanism | `CurrentTenantIdentifierResolver` | `@Filter` |
 | --- | --- | --- |
-| Vai trò | Xác định tenant identity Session | Bật predicate trên mapping |
-| Scope | Session creation/current-session validation | Filter state trong Session |
-| Database routing | Không tự làm | Không tự làm |
-| Shared-table isolation | Cần `@TenantId`/strategy | Phụ thuộc mapping đã gắn filter |
-| Native SQL | Không tự sửa | Không tự sửa |
-| Có thể toggle khi Session mở? | Không đổi tenant identity | Có thể đổi filter, nhưng L1 không tự refilter |
+| Role | Determines Session tenant identity | Enables predicate on mapping |
+| Scope | Session creation/current-session validation | Filter state within Session |
+| Database routing | Does not perform itself | Does not perform itself |
+| Shared-table isolation | Needs `@TenantId`/strategy | Depends on mappings annotated with filter |
+| Native SQL | Does not rewrite automatically | Does not rewrite automatically |
+| Toggleable while Session open? | Does not switch tenant identity | Filter can be toggled, but L1 is not re-filtered |
 
-Không dùng một filter tùy chọn làm lớp bảo vệ duy nhất khi tenant isolation là yêu cầu bảo mật.
+Do not rely on an optional filter as the sole defense layer when tenant isolation is a security requirement.
 
-## 27. `isRoot(T)` và root tenant
+## 27. `isRoot(T)` and Root Tenant
 
-Interface có method default:
+The interface has a default method:
 
     default boolean isRoot(T tenantId) {
         return false;
     }
 
-Nó cho Hibernate biết một tenant ID có đại diện **root tenant** được phép truy cập nhiều partitions theo tính năng hỗ trợ hay không.
+It tells Hibernate whether a tenant ID represents a **root tenant** allowed to access multiple partitions per supported features.
 
-Ví dụ concept:
+Conceptual example:
 
     @Override
     public boolean isRoot(String tenantId) {
         return "system-root".equals(tenantId);
     }
 
-**Đừng biến mọi tenant admin thành root.** Admin trong tenant-a không đồng nghĩa superuser toàn hệ thống.
+**Do not turn every tenant admin into root.** An admin in `tenant-a` is not a system-wide superuser.
 
-Root không tự route tới mọi database khi database-per-tenant sử dụng connection provider riêng. Cần special authorization, audit, service identity và giới hạn phạm vi dữ liệu.
+Root does not automatically route to every database in database-per-tenant using a separate connection provider. Special authorization, auditing, service identity, and data-scope limits are required.
 
-Đặc biệt không dùng:
+Especially avoid:
 
     return tenantId == null ? "system-root" : tenantId;
 
-vì lỗi thiếu context có thể biến request thường thành root.
+because a missing-context bug would turn a regular request into root.
 
-## 28. Cache và tenant isolation
+## 28. Caching and Tenant Isolation
 
-L1 cache thuộc Session. Nếu Session tenant-a giữ Product 42, đổi ThreadLocal tenant-b mà vẫn dùng Session cũ có thể trả object A đang managed.
+L1 cache belongs to the Session. If a `tenant-a` Session holds `Product` 42, switching `ThreadLocal` to `tenant-b` while reusing the old Session can return the managed object from A.
 
-L2 cache của Hibernate có các cơ chế tenant-aware theo multi-tenancy strategy, nhưng cache ứng dụng tự viết có thể sai:
+Hibernate's L2 cache has tenant-aware mechanisms depending on the multi-tenancy strategy, but hand-rolled application caches can get this wrong:
 
     Map<Long, ProductDto> cache;
 
-Nếu tenant-a và tenant-b cùng có ID 42, key Long 42 không đủ phân biệt.
+If `tenant-a` and `tenant-b` both have ID 42, a `Long` key of 42 cannot distinguish them.
 
-Một key tốt hơn:
+A better key:
 
     record TenantProductKey(
         String tenantId,
         Long productId
     ) {}
 
-HTTP/Redis/DTO caches cũng cần tenant dimension. Cache hit không phải bằng chứng đã authorize tenant.
+HTTP/Redis/DTO caches also need a tenant dimension. A cache hit is not proof that the tenant was authorized.
 
-## 29. Foreign keys và database constraints
+## 29. Foreign Keys and Database Constraints
 
-Resolver không tự tạo database constraints bảo vệ cross-tenant relationships. Với shared tables, đôi khi cần composite PK/FK:
+The resolver does not create database constraints protecting cross-tenant relationships. With shared tables, composite PK/FKs are sometimes needed:
 
     CREATE TABLE customers (
         tenant_id VARCHAR(64) NOT NULL,
@@ -955,73 +955,73 @@ Resolver không tự tạo database constraints bảo vệ cross-tenant relation
             REFERENCES customers(tenant_id, customer_id)
     );
 
-FK với cặp tenant/customer ngăn order tenant-a tham chiếu customer thuộc tenant-b có cùng local customer ID.
+An FK on the `(tenant_id, customer_id)` pair prevents a `tenant-a` order from referencing a `tenant-b` customer that shares the same local customer ID.
 
-Không phải mọi hệ thống cần composite PK; globally unique identifiers cũng có thể dùng, nhưng thiết kế constraints phải phản ánh tenant isolation.
+Not every system needs composite PKs; globally unique identifiers can also be used, but constraint design must reflect tenant isolation.
 
 ## 30. Database Row-Level Security
 
-Với PostgreSQL hoặc DB hỗ trợ RLS, ứng dụng có thể enforce tenant access ở tầng database.
+With PostgreSQL or DBs supporting RLS, the application can enforce tenant access at the database layer.
 
-Cần phối hợp:
+Must coordinate:
 
-- DB principal và quyền bypass RLS.
-- Tenant context trên connection/transaction.
+- DB principal and RLS bypass privileges.
+- Tenant context on the connection/transaction.
 - Connection pool state reset.
-- Policy cho native SQL và background jobs.
+- Policies for native SQL and background jobs.
 - Hibernate Session tenant identity.
 - Service authorization.
 
-Resolver không tự đặt database session variables và không thay thế RLS.
+The resolver does not automatically set database session variables and does not replace RLS.
 
-## 31. `@Transactional`, `REQUIRES_NEW` và nhiều tenants
+## 31. `@Transactional`, `REQUIRES_NEW`, and Multiple Tenants
 
-Một transaction nên có tenant context ổn định. Nếu Spring `REQUIRES_NEW` tạo Session mới, resolver phải nhìn thấy tenant đã được approve trước khi transaction mới mở.
+A transaction should have a stable tenant context. If Spring `REQUIRES_NEW` creates a new Session, the resolver must see the approved tenant before the new transaction opens.
 
-Không dùng `REQUIRES_NEW` như cách switch tenant tùy tiện khi outer Session còn managed entities tenant cũ.
+Do not use `REQUIRES_NEW` as a way to arbitrarily switch tenants while the outer Session still holds managed entities of the old tenant.
 
-Với cross-tenant report:
+For cross-tenant reports:
 
-1. Authorize hoạt động cross-tenant.
-2. Đọc từng tenant bằng Session/transaction riêng.
-3. Chuyển kết quả thành DTO.
-4. Đóng Session trước khi chuyển tenant.
-5. Tổng hợp ngoài persistence context.
-6. Audit phạm vi từng tenant.
+1. Authorize the cross-tenant operation.
+2. Read each tenant using a separate Session/transaction.
+3. Convert results to DTOs.
+4. Close the Session before switching tenants.
+5. Aggregate outside the persistence context.
+6. Audit the scope of each tenant.
 
 ## 32. Open Session in View (OSIV)
 
-Spring OSIV có thể giữ EntityManager qua controller/view rendering, lâu hơn service transaction.
+Spring OSIV can keep the `EntityManager` open across controller/view rendering, longer than the service transaction.
 
-Các rủi ro:
+Risks:
 
-- Session được tạo trước tenant context nếu web filters sai thứ tự.
-- Lazy loading xảy ra sau transaction.
-- Tenant context cleanup trước serialization/async continuation.
-- Entity graph bị serialize rộng hơn dữ liệu đã authorize.
+- Session created before tenant context if web filters are misordered.
+- Lazy loading occurring after the transaction.
+- Tenant context cleanup occurring before serialization/async continuation.
+- Entity graph serialized more broadly than authorized data.
 
-Cân nhắc tắt OSIV và dùng DTO trong service transaction cho API multi-tenant nhạy cảm, hoặc thiết kế request-scoped tenant context nhất quán.
+Consider disabling OSIV and using DTOs inside service transactions for sensitive multi-tenant APIs, or designing a consistent request-scoped tenant context.
 
-Không dùng một Session qua nhiều HTTP requests.
+Never span a single Session across multiple HTTP requests.
 
-## 33. Lỗi `TenantIdentifierMismatchException`
+## 33. `TenantIdentifierMismatchException`
 
-Khi current Session tenant-a còn tồn tại nhưng resolver trả tenant-b và validation bật, Hibernate có thể báo mismatch.
+When a current Session for `tenant-a` still exists while the resolver returns `tenant-b` and validation is enabled, Hibernate can report a mismatch.
 
-Không nên nuốt exception rồi tiếp tục dùng Session.
+Do not swallow the exception and continue using the Session.
 
-Quy trình:
+Procedure:
 
-1. Dừng unit of work.
-2. Rollback transaction nếu cần.
-3. Close/unbind Session theo framework lifecycle.
-4. Tìm nơi TenantContext bị đổi sau Session creation.
-5. Sửa filter/transaction boundaries.
-6. Nếu retry, tạo Session mới cho tenant đúng.
+1. Stop the unit of work.
+2. Roll back the transaction if needed.
+3. Close/unbind the Session per framework lifecycle.
+4. Find where `TenantContext` changed after Session creation.
+5. Fix filter/transaction boundaries.
+6. If retrying, create a new Session for the right tenant.
 
-Mismatch biểu thị một lỗi quản lý context, không phải điều kiện bình thường để bắt rồi bỏ qua.
+A mismatch indicates a context-management bug, not a normal condition to catch and ignore.
 
-## 34. Unit test resolver
+## 34. Unit Testing the Resolver
 
 JUnit 5:
 
@@ -1036,7 +1036,7 @@ JUnit 5:
         );
     }
 
-Test phải đảm bảo ThreadLocal từ test trước đã cleanup.
+The test must ensure any `ThreadLocal` from previous tests has been cleaned up.
 
     @Test
     void resolverReadsScopedTenant() {
@@ -1053,16 +1053,16 @@ Test phải đảm bảo ThreadLocal từ test trước đã cleanup.
         }
     }
 
-Unit test này kiểm tra resolution, không kiểm tra tenant authorization hoặc database routing.
+This unit test verifies resolution, not tenant authorization or database routing.
 
-## 35. Integration test hai tenants
+## 35. Two-Tenant Integration Test
 
-Với database/schema-per-tenant:
+With database/schema-per-tenant:
 
     tenant-a: Product id=42, name="A Product"
     tenant-b: Product id=42, name="B Product"
 
-Code test:
+Test code:
 
     try (Session a = sessionFactory.withOptions()
              .tenantIdentifier("tenant-a")
@@ -1074,31 +1074,31 @@ Code test:
         Product productA = a.find(Product.class, 42L);
         Product productB = b.find(Product.class, 42L);
 
-        // Assert name/tenant/routing/cache chính xác.
+        // Assert name/tenant/routing/cache are accurate.
     }
 
-Nếu dùng shared-table với PK toàn cục, fixture phải tuân thủ PK constraint; không cố insert duplicate IDs khi schema không cho phép.
+If using shared-table with a global PK, fixtures must obey the PK constraint; do not attempt to insert duplicate IDs when the schema disallows it.
 
-Cần kiểm tra native SQL và cache khi có nhiều tenants, không chỉ entity `find`.
+Also test native SQL and caching across multiple tenants, not just entity `find`.
 
-## 36. Test current-session validation
+## 36. Testing Current-Session Validation
 
-Một kịch bản:
+Scenario:
 
-1. Cài `CurrentSessionContext` hoạt động.
-2. Resolver trả `validateExistingCurrentSessions()=true`.
-3. TenantContext là tenant-a.
-4. Gọi `getCurrentSession()` và giữ Session trong scope.
-5. Trong test, chuyển TenantContext sang tenant-b.
-6. Gọi `getCurrentSession()` lần nữa.
-7. Kiểm tra mismatch exception theo Hibernate version.
-8. Rollback/close/cleanup.
+1. Configure an active `CurrentSessionContext`.
+2. Resolver returns `validateExistingCurrentSessions()=true`.
+3. `TenantContext` is `tenant-a`.
+4. Call `getCurrentSession()` and hold the Session in scope.
+5. In the test, switch `TenantContext` to `tenant-b`.
+6. Call `getCurrentSession()` again.
+7. Verify the mismatch exception per your Hibernate version.
+8. Roll back/close/clean up.
 
-Không viết test khẳng định `openSession()` cũng có exact validation như `getCurrentSession()`. Contract nói tới current-session context.
+Do not write a test asserting `openSession()` performs the exact same validation as `getCurrentSession()`. The contract applies to current-session context.
 
-## 37. Test async propagation và connection reuse
+## 37. Testing Async Propagation and Connection Reuse
 
-Với async:
+For async:
 
     Trusted message tenant-a
        -> worker verifies scope
@@ -1107,113 +1107,113 @@ Với async:
        -> process
        -> cleanup
 
-Không có tenant → fail closed, không lấy stale ThreadLocal từ worker pool.
+No tenant → fail closed, never pick up a stale `ThreadLocal` from the worker pool.
 
-Với schema connection reuse:
+For schema connection reuse:
 
     Pool size = 1
     tenant-a borrows C -> schema tenant_a -> release
     tenant-b borrows C -> schema tenant_b -> release
 
-Nếu tenant-b thấy dữ liệu tenant-a, lỗi ở schema routing/reset; resolver không khắc phục được.
+If `tenant-b` sees `tenant-a` data, the bug is in schema routing/reset; the resolver cannot fix it.
 
-Test thêm exception/rollback path.
+Also test exception/rollback paths.
 
-## 38. Monitoring và hiệu năng
+## 38. Monitoring and Performance
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 | --- | --- |
-| Tenant resolution failures | Request/job thiếu tenant |
-| Tenant mismatch | Current Session scope sai |
-| Unauthorized selection | User cố chọn tenant không được phép |
+| Tenant resolution failures | Requests/jobs missing a tenant |
+| Tenant mismatch | Invalid current Session scope |
+| Unauthorized selection | Users attempting to pick disallowed tenants |
 | DB pool usage | Routing/pool capacity |
-| Connection state leaks | Schema hoặc role sai sau reuse |
-| SQL latency | Workload và index theo tenant |
+| Connection state leaks | Wrong schema or role after reuse |
+| SQL latency | Per-tenant workload and indexing |
 | Cache hit/miss | Tenant-aware caching |
-| Schema migration state | Tenant DB/schema chưa cùng version |
-| Background job progress | Retry/checkpoint per tenant |
+| Schema migration state | Tenant DB/schema version skew |
+| Background job progress | Per-tenant retries/checkpoints |
 
-Resolver nên nhẹ, không blocking network/DB I/O. Đừng truy vấn chính SessionFactory từ trong resolver để tìm tenant directory: có nguy cơ mở Session đệ quy.
+The resolver should be lightweight with no blocking network/DB I/O. Never query the `SessionFactory` itself from inside the resolver to look up the tenant directory: that risks recursive Session opening.
 
 ## 39. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Resolver không được gọi | Tenant explicit hoặc Session đã tồn tại | Kiểm tra Session creation |
-| Thiếu tenant | Set context quá muộn | Đặt trước transaction |
-| Mismatch exception | Existing Session tenant khác context | Sửa scope |
-| Resolver trả null | Chưa có trusted tenant | Fail closed |
-| Cả app cùng tenant | Static/global fallback | Scoped context |
-| Root thấy mọi dữ liệu | `isRoot` quá rộng | Special authorization |
-| Schema B đọc A | Connection chưa reset | Provider/pool |
-| Native SQL thấy tất cả tenants | Thiếu tenant predicate/RLS | Sửa SQL/database policy |
-| `@TenantId` không lọc | Mapping/config chưa đúng | Kiểm tra SQL và mapping |
-| Hibernate 6.6 thiếu TenantSchemaMapper | API từ 7.1 | Chọn SPI đúng version |
-| Spring không inject resolver | FQCN được instantiate ngoài Spring | Dùng customizer instance |
-| Multi-EMF chỉ một có resolver | Config không áp mọi factory | Cấu hình từng factory |
-| `@Async` thiếu tenant | ThreadLocal không propagate | Explicit worker scope |
-| Scheduler dùng tenant cũ | Quên cleanup | try-with-resources/finally |
-| Cache nhầm tenant | App cache key thiếu tenant | Tenant-aware key |
-| Session cũ thấy entity cũ | L1 persistence context | New Session |
-| OSIV load ngoài scope | Lifecycle kéo dài | DTO/OSIV policy |
-| Connection pool cạn | Tạo pool per tenant không giới hạn | Capacity planning |
-| Hibernate startup vòng lặp | Resolver gọi Hibernate session | Resolver chỉ đọc context |
+| Resolver not called | Explicit tenant or existing Session | Inspect Session creation |
+| Missing tenant | Context set too late | Set before transaction |
+| Mismatch exception | Existing Session tenant differs from context | Fix scope |
+| Resolver returns null | No trusted tenant present | Fail closed |
+| Entire app uses same tenant | Static/global fallback | Scoped context |
+| Root sees all data | `isRoot` too broad | Special authorization |
+| Schema B reads A | Connection not reset | Provider/pool |
+| Native SQL sees all tenants | Missing tenant predicate/RLS | Fix SQL/database policy |
+| `@TenantId` does not filter | Incorrect mapping/config | Inspect SQL and mapping |
+| Hibernate 6.6 lacks `TenantSchemaMapper` | API added in 7.1 | Choose SPI matching version |
+| Spring does not inject resolver | FQCN instantiated outside Spring | Use customizer instance |
+| Multi-EMF only one has resolver | Config not applied to all factories | Configure each factory |
+| `@Async` missing tenant | `ThreadLocal` did not propagate | Explicit worker scope |
+| Scheduler uses old tenant | Forgot cleanup | `try-with-resources`/`finally` |
+| Cache serves wrong tenant | App cache key lacks tenant | Tenant-aware key |
+| Old Session sees old entity | L1 persistence context | New Session |
+| OSIV loads out of scope | Extended lifecycle | DTO/OSIV policy |
+| Connection pool exhausted | Unbounded per-tenant pools | Capacity planning |
+| Hibernate startup loop | Resolver calls Hibernate session | Resolver reads context only |
 
-## 40. Anti-patterns cần tránh
+## 40. Anti-Patterns to Avoid
 
 **Global mutable tenant:**
 
     public static String currentTenant;
 
-Concurrent requests có thể ghi đè nhau.
+Concurrent requests can overwrite each other.
 
-**Tin header client trực tiếp:**
+**Trusting client headers directly:**
 
     return request.getHeader("X-Tenant-Id");
 
-Nếu không authorize, người dùng có thể đoán tenant khác.
+Without authorization, users can guess other tenants.
 
-**Fallback root khi thiếu tenant:**
+**Falling back to root when tenant is missing:**
 
     return tenantId == null ? "system-root" : tenantId;
 
-Biến bug thành đặc quyền cao nhất.
+Turns a bug into highest privilege.
 
-**Đổi context giữa Session:**
+**Changing context mid-Session:**
 
-    // Session tenant-a đã tồn tại.
+    // Session tenant-a already exists.
     TenantContext.use("tenant-b");
 
-Không thay tenant của Session.
+Does not change the Session's tenant.
 
-**Resolver tự mở connection:**
+**Resolver opening connections itself:**
 
     public String resolveCurrentTenantIdentifier() {
         Connection c = dataSource.getConnection();
         // ...
     }
 
-Trộn trách nhiệm, dễ recursion và resource leaks.
+Mixes responsibilities, risking recursion and resource leaks.
 
-**Cache chỉ key bằng entity ID:**
+**Cache keyed only by entity ID:**
 
     Map<Long, ProductDto> globalCache;
 
-Có thể va chạm dữ liệu giữa tenants.
+Can collide across tenants.
 
-## 41. Sơ đồ lựa chọn cơ chế
+## 41. Mechanism Selection Diagram
 
-    Bắt đầu: cần truy cập dữ liệu tenant
+    Start: need to access tenant data
        |
-       +-- Có tenant explicit và đã authorize?
+       +-- Explicit and authorized tenant available?
        |       |
-       |       +-- Có -> Session.withOptions().tenantIdentifier(id)
+       |       +-- Yes -> Session.withOptions().tenantIdentifier(id)
        |
-       +-- Không -> Có trusted tenant context?
+       +-- No -> Trusted tenant context available?
                |
-               +-- Không -> Fail closed
+               +-- No -> Fail closed
                |
-               +-- Có -> CurrentTenantIdentifierResolver
+               +-- Yes -> CurrentTenantIdentifierResolver
                            |
                            v
                     Hibernate Session tenant
@@ -1230,94 +1230,94 @@ Có thể va chạm dữ liệu giữa tenants.
                       SQL + auth +
                     cache isolation
 
-## 42. Bài tập tình huống
+## 42. Scenario Exercises
 
-**1.** Resolver có trả JDBC Connection? **Không**, nó trả tenant ID.
+**1.** Does the resolver return a JDBC Connection? **No**, it returns a tenant ID.
 
-**2.** Có cần gọi resolver trước mọi SELECT? **Không**, chủ yếu khi cần xác định tenant của Session.
+**2.** Must the resolver be called before every `SELECT`? **No**, mainly when determining the Session's tenant.
 
-**3.** `validateExistingCurrentSessions` xác minh user membership? **Không**, chỉ liên quan existing current Session tenant mismatch.
+**3.** Does `validateExistingCurrentSessions` verify user membership? **No**, it only relates to existing current Session tenant mismatches.
 
-**4.** Có thể đổi tenant giữa một Session bằng ThreadLocal? **Không**.
+**4.** Can you switch tenants mid-Session using `ThreadLocal`? **No**.
 
-**5.** Thiếu tenant context nên làm gì? **Fail closed**, không fallback tùy tiện.
+**5.** What should happen when tenant context is missing? **Fail closed**, never fall back arbitrarily.
 
-**6.** Database-per-tenant cần SPI nào? **MultiTenantConnectionProvider**.
+**6.** Which SPI does database-per-tenant need? **`MultiTenantConnectionProvider`**.
 
-**7.** Hibernate 7.2 schema-based có SPI nào? **TenantSchemaMapper**, xuất hiện từ 7.1.
+**7.** Which SPI does Hibernate 7.2 schema-based multitenancy have? **`TenantSchemaMapper`**, introduced in 7.1.
 
-**8.** Hibernate 6.6 có `TenantSchemaMapper` không? **Không**.
+**8.** Does Hibernate 6.6 have `TenantSchemaMapper`? **No**.
 
-**9.** Shared-table đánh dấu tenant column bằng gì? **@TenantId**.
+**9.** How is the tenant column marked in shared-table? **`@TenantId`**.
 
-**10.** Chỉ có field tên tenantId mà không annotation/policy có đủ không? **Không**.
+**10.** Is simply having a field named `tenantId` without annotation/policy enough? **No**.
 
-**11.** Native SQL được tự thêm WHERE tenant? **Không** trong discriminator mode.
+**11.** Does native SQL automatically get a tenant `WHERE` added? **No**, in discriminator mode.
 
-**12.** `isRoot` có nên bật cho admin của tenant-a? **Không** nếu chỉ là admin trong một tenant.
+**12.** Should `isRoot` be enabled for `tenant-a`'s admin? **No**, if they are only an admin within one tenant.
 
-**13.** Spring TenantContext nên đặt trước hay sau `@Transactional`? **Trước khi Session/transaction được tạo**.
+**13.** Should Spring `TenantContext` be set before or after `@Transactional`? **Before the Session/transaction is created**.
 
-**14.** ThreadLocal tự đi qua CompletableFuture? **Không được bảo đảm**.
+**14.** Does `ThreadLocal` automatically pass through `CompletableFuture`? **Not guaranteed**.
 
-**15.** L2/app cache có thể bị trộn khi IDs giống nhau? **Có**, nếu cache key thiếu tenant.
+**15.** Can L2/app caches mix data when IDs are identical? **Yes**, if cache keys omit the tenant.
 
-**16.** Scheduler xử lý nhiều tenants có nên dùng một Session? **Không**, chia theo tenant.
+**16.** Should a scheduler processing multiple tenants reuse one Session? **No**, separate per tenant.
 
-**17.** Connection còn search_path tenant cũ phải sửa ở đâu? **Provider/schema routing/pool**.
+**17.** Where must a connection retaining an old tenant `search_path` be fixed? **Provider/schema routing/pool**.
 
-**18.** Root có tự truy cập mọi database không? **Không**, connection routing vẫn riêng.
+**18.** Does root automatically access every database? **No**, connection routing remains separate.
 
-**19.** `HINT_TENANT_ID` dùng để làm gì? **Truyền tenant ID khi tạo EntityManager với Hibernate provider**.
+**19.** What is `HINT_TENANT_ID` used for? **Passing the tenant ID when creating an `EntityManager` with Hibernate provider**.
 
-**20.** Có nên dùng resolver như lớp bảo mật duy nhất không? **Không**, cần authorization và DB isolation.
+**20.** Should the resolver be used as the sole security layer? **No**, authorization and DB isolation are required.
 
-## 43. Checklist triển khai
+## 43. Implementation Checklist
 
-- Có canonical tenant ID/tenant directory đáng tin cậy.
-- Authenticate và authorize tenant trước khi resolve.
-- Không tin tenant header khi chưa kiểm tra membership.
-- Resolver chỉ đọc trusted context, không làm DB query.
-- Thiếu tenant fail closed; không fallback root.
-- Sử dụng đúng generic type và Hibernate version.
-- Bật current-session validation khi phù hợp.
-- Một Session/transaction thuộc một tenant.
-- Tenant context có trước Session creation.
-- Dọn ThreadLocal kể cả exception.
-- Async workers/schedulers có tenant explicit.
-- Database mode có connection provider đúng.
-- Schema mode có routing/mapper đúng version.
-- Shared table có `@TenantId` và DB constraints phù hợp.
-- Native SQL/JDBC được kiểm soát riêng.
-- Root tenant được authorize và audit chặt.
-- Connection pool reset schema/role state.
-- L1/L2/application cache tenant-aware.
-- Spring customizer áp dụng đúng EntityManagerFactory.
-- OSIV không làm mở Session ngoài tenant scope.
-- Test isolation, mismatch, cache, async và connection reuse.
-- Monitor resolution failures và unauthorized access.
+- Have a reliable canonical tenant ID / tenant directory.
+- Authenticate and authorize the tenant before resolving.
+- Never trust a tenant header without checking membership.
+- Resolver reads only trusted context, performs no DB queries.
+- Missing tenant fails closed; never fall back to root.
+- Use the right generic type and Hibernate version.
+- Enable current-session validation where appropriate.
+- One Session/transaction belongs to one tenant.
+- Tenant context exists prior to Session creation.
+- Clean up `ThreadLocal` even on exceptions.
+- Async workers/schedulers receive explicit tenants.
+- Database mode has a proper connection provider.
+- Schema mode has version-appropriate routing/mapper.
+- Shared table has `@TenantId` and proper DB constraints.
+- Native SQL/JDBC is controlled separately.
+- Root tenant is strictly authorized and audited.
+- Connection pool resets schema/role state.
+- L1/L2/application caches are tenant-aware.
+- Spring customizer applies to the right `EntityManagerFactory`.
+- OSIV does not open Sessions outside tenant scope.
+- Test isolation, mismatch, cache, async, and connection reuse.
+- Monitor resolution failures and unauthorized access.
 
-## 44. Tổng kết
+## 44. Summary
 
-**`CurrentTenantIdentifierResolver<T>` là callback để Hibernate biết tenant identifier hiện tại khi một Session cần xác định tenant.** Nó không phải một cơ chế multi-tenancy hoàn chỉnh.
+**`CurrentTenantIdentifierResolver<T>` is a callback letting Hibernate know the current tenant identifier when a Session needs to determine its tenant.** It is not a complete multi-tenancy mechanism on its own.
 
-Những điểm quan trọng:
+Key points:
 
-1. `resolveCurrentTenantIdentifier()` trả tenant ID, không trả Connection.
-2. `validateExistingCurrentSessions()` hỗ trợ phát hiện current-session tenant mismatch, không thay authorization.
-3. `isRoot` là đặc quyền đặc biệt theo tính năng hỗ trợ, không dùng mặc định.
-4. Tenant identity thuộc về Session; không switch giữa unit of work bằng ThreadLocal.
-5. Có thể dùng `tenantIdentifier(id)` hoặc `HINT_TENANT_ID` để cấp tenant explicit khi tạo Session/EntityManager.
-6. Có thể đăng ký resolver qua `hibernate.tenant_identifier_resolver`, `MultiTenancySettings` hoặc Spring customizer.
-7. Database-per-tenant cần connection provider; schema-per-tenant cần routing; shared-table có `@TenantId`.
-8. Hibernate 7.1+ có `TenantSchemaMapper`, khác với cách dùng SPI trên 6.6.
-9. Native SQL không tự có tenant filter trong shared-table mode.
-10. ThreadLocal, async, transactions, caches và connection pools cần bảo vệ tenant context.
-11. Authorization luôn chạy **trước** khi resolver được cho phép trả tenant ID.
+1. `resolveCurrentTenantIdentifier()` returns a tenant ID, not a `Connection`.
+2. `validateExistingCurrentSessions()` helps detect current-session tenant mismatches; it does not replace authorization.
+3. `isRoot` is a special privilege per supported features, not a default.
+4. Tenant identity belongs to the Session; never switch mid-unit-of-work using `ThreadLocal`.
+5. Use `tenantIdentifier(id)` or `HINT_TENANT_ID` to supply an explicit tenant when creating a Session/`EntityManager`.
+6. Register the resolver via `hibernate.tenant_identifier_resolver`, `MultiTenancySettings`, or a Spring customizer.
+7. Database-per-tenant requires a connection provider; schema-per-tenant requires routing; shared-table has `@TenantId`.
+8. Hibernate 7.1+ offers `TenantSchemaMapper`, differing from SPI usage in 6.6.
+9. Native SQL does not automatically receive tenant filters in shared-table mode.
+10. `ThreadLocal`, async, transactions, caches, and connection pools all require protecting tenant context.
+11. Authorization always runs **before** the resolver is permitted to return a tenant ID.
 
-Một thiết kế đa tổ chức vững chắc phải trả lời: **Ai xác nhận tenant? Session mang tenant nào? Thành phần nào route database/schema? SQL nào cần tenant predicate? Cache và connection state được cô lập thế nào?** Resolver là mắt xích chuyển context ứng dụng thành tenant identity của Hibernate Session.
+A solid multi-organization design must answer: **Who validates the tenant? Which tenant does the Session carry? Which component routes the database/schema? Which SQL requires a tenant predicate? How are cache and connection states isolated?** The resolver is the link translating application context into the Hibernate Session's tenant identity.
 
-## Tài liệu tham khảo
+## References
 
 - [Hibernate ORM 7.2 Javadocs — CurrentTenantIdentifierResolver](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/context/spi/CurrentTenantIdentifierResolver.html)
 - [Hibernate ORM 6.6 Javadocs — CurrentTenantIdentifierResolver](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/context/spi/CurrentTenantIdentifierResolver.html)

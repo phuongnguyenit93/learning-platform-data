@@ -1,71 +1,71 @@
-# Giữ bí mật ngoài mã nguồn và tránh lộ trong chuỗi kết nối hoặc log
+# Keeping Secrets Out of Source Code and Avoiding Leaks in Connection Strings or Logs
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Ứng dụng Java thuộc **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** cần kết nối các kho NoSQL: MongoDB (document), Redis (key-value), Cassandra (wide-column), Neo4j (graph). Mỗi kết nối có endpoint, port, tên database/keyspace, tham số driver, cơ chế TLS và danh tính xác thực. **Một kết nối hoạt động được không đồng nghĩa là một kết nối được cấu hình an toàn.**
+Java applications in **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** connect to NoSQL stores: MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). Each connection specifies endpoints, ports, database/keyspace names, driver options, TLS settings, and authentication identities. **A working connection does not equal a securely configured connection.**
 
-Bài học trong chương **Kết nối và cấu hình** làm rõ ba yêu cầu:
+This lesson in the **Connection and Configuration** chapter establishes three requirements:
 
-1. Giữ password, token, khóa riêng và các bí mật khác **ngoài source code, file cấu hình được commit, image và artifact xây dựng**.
-2. Ngăn credential xuất hiện trong **connection URI, log khởi động, thông báo lỗi, tracing, monitoring và health endpoint**.
-3. Kiểm soát **danh tính truy cập, quyền tối thiểu, TLS, thời gian sống và quy trình xoay vòng secret** của từng datastore.
+1. Keep passwords, tokens, private keys, and other secrets **out of source code, committed config files, container images, and build artifacts**.
+2. Prevent credentials from appearing in **connection URIs, startup logs, error messages, tracing, monitoring, and health endpoints**.
+3. Enforce **access identities, least privilege, TLS, secret lifetimes, and rotation workflows** for each datastore.
 
-Ví dụ dễ mắc:
+A common mistake:
 
 ```java
-// SAI: nếu thay <PASSWORD> bằng mật khẩu thật sẽ làm lộ qua code và log.
+// WRONG: replacing <PASSWORD> with a real password leaks it via code and logs.
 String uri = "mongodb://app_user:<PASSWORD>@db.internal:27017/catalog";
 log.info("Connecting with {}", uri);
 ```
 
-URI trên chứa định danh xác thực. Nếu có credential thật, nó sẽ lọt vào source, pull request, lịch sử Git và bất kỳ hệ thống thu thập log nào. Đổi mức log từ INFO thành DEBUG không giải quyết được vấn đề vì DEBUG có thể được bật lúc xử lý sự cố.
+This URI embeds authentication identity. With a real credential, it enters source code, pull requests, Git history, and every log aggregator. Changing the log level from INFO to DEBUG does not solve the issue because DEBUG can be turned on during incident troubleshooting.
 
-**Nguyên tắc thiết kế:** địa chỉ kết nối là thông tin cấu hình; credential là bí mật được cấp qua kênh runtime riêng; log chỉ chứa dữ liệu chẩn đoán đã cho phép.
+**Design principle:** connection addresses are configuration; credentials are secrets delivered via a dedicated runtime channel; logs contain only approved diagnostic fields.
 
-## 2. Bí mật có thể bị lộ qua những con đường nào?
+## 2. Through What Channels Can Secrets Leak?
 
-| Loại thông tin | Ví dụ | Cách xử lý |
+| Information Type | Example | How to Handle |
 |---|---|---|
-| Cấu hình phi bí mật | Pool size, timeout, logical name | Có thể lưu trong application.yml |
-| Thông tin hạ tầng | Hostname, cluster, topology, keyspace | Hạn chế chia sẻ; không in ra API công khai nếu không cần |
-| Bí mật xác thực | Password, Redis ACL secret, access token, API key | Secret manager hoặc nguồn bảo mật runtime |
-| Vật liệu mật mã | TLS private key, key-store password, khóa ký | Cấp với quyền truy cập nghiêm ngặt; có quy trình thu hồi |
-| Dữ liệu nhạy cảm | Giá trị BSON, Redis payload, CQL/Cypher bind parameters | Không log mặc định; quản lý retention và quyền truy cập |
+| Non-secret config | Pool size, timeout, logical name | Can be stored in `application.yml` |
+| Infrastructure info | Hostname, cluster, topology, keyspace | Limit exposure; avoid exposing in public APIs unnecessarily |
+| Auth secrets | Passwords, Redis ACL secrets, access tokens, API keys | Secret manager or secure runtime injection |
+| Cryptographic material | TLS private keys, keystore passwords, signing keys | Provision with strict permissions; maintain revocation workflows |
+| Sensitive data | BSON values, Redis payloads, CQL/Cypher bind parameters | Do not log by default; govern retention and access |
 
-Đừng chỉ kiểm tra file `application.yml`. Bí mật còn có thể xuất hiện trong Git history, file `.env`, command-line arguments, shell history, CI output, Docker layer, heap dump, process environment, exception message, driver command tracing, APM spans và Actuator. Một service có thể lấy secret đúng cách từ secret manager rồi **vô tình in cả object cấu hình chứa secret**.
+Do not audit only `application.yml`. Secrets also leak via Git history, `.env` files, command-line arguments, shell history, CI output, Docker layers, heap dumps, process environments, exception messages, driver command tracing, APM spans, and Actuator endpoints. A service can fetch a secret properly from a secret manager and then **accidentally log the entire configuration object holding that secret**.
 
-Mã hóa khi lưu trữ và TLS khi truyền chỉ bảo vệ các giai đoạn tương ứng. Sau khi driver nhận credential, nó vẫn tồn tại trong bộ nhớ ứng dụng; quyền truy cập debug, crash dump và log cũng cần được quản lý.
+Encryption at rest and TLS in transit protect only their respective stages. Once a driver receives a credential, it resides in application memory; debug access, crash dumps, and logs must also be controlled.
 
-### 2.1. Hợp đồng cấu hình kết nối
+### 2.1. Connection Configuration Contract
 
-Với mỗi datastore, cần quyết định:
+For each datastore, decide:
 
-| Hạng mục | Câu hỏi |
+| Item | Question |
 |---|---|
-| Endpoint | Đích nào cho dev/staging/prod? TLS và hostname verification thế nào? |
-| Identity | Service account nào được phép đọc/ghi những dữ liệu nào? |
-| Secret source | Secret manager, mounted file hay environment injection? |
-| Client | Driver/connection pool nào được tạo và ai đóng nó? |
-| Timeout/retry | Khi auth lỗi, network lỗi hoặc ghi timeout, ứng xử ra sao? |
-| Logging | Logical dependency name và failure code nào được phép log? |
-| Rotation | Khi đổi credential, pool có phải tái khởi tạo không? |
-| Verification | Test nào chứng minh secret không xuất hiện trong output? |
+| Endpoint | Which target for dev/staging/prod? How are TLS and hostname verification configured? |
+| Identity | Which service account may read/write which data? |
+| Secret source | Secret manager, mounted file, or environment injection? |
+| Client | Which driver/connection pool is created and who closes it? |
+| Timeout/retry | On auth errors, network drops, or write timeouts, how does it behave? |
+| Logging | Which logical dependency names and failure codes are allowlisted for logs? |
+| Rotation | When credentials change, must pools be reinitialized? |
+| Verification | Which test proves secrets never appear in output? |
 
-Không đặt mật khẩu dự phòng như `DB_PASSWORD=changeme` để hệ thống “dễ chạy”. Nếu thiếu secret bắt buộc, ứng dụng nên **fail fast**, chỉ thông báo loại cấu hình bị thiếu; không in môi trường hoặc raw properties.
+Never set fallback passwords like `DB_PASSWORD=changeme` to make startup "convenient." If a required secret is missing, the application should **fail fast**, reporting only which config key is missing without dumping the environment or raw properties.
 
 ```mermaid
 flowchart LR
-    A[application.yml: host và timeout] --> C[Spring Boot configuration]
-    B[Secret manager hoặc protected mount] --> D[Runtime injection]
+    A[application.yml: hosts and timeouts] --> C[Spring Boot configuration]
+    B[Secret manager or protected mount] --> D[Runtime injection]
     D --> C
     C --> E[Java driver / connection pool]
     E --> F[(MongoDB / Redis / Cassandra / Neo4j)]
-    E -. metadata đã allowlist .-> G[Metrics và log]
+    E -. allowlisted metadata .-> G[Metrics and logs]
 ```
 
-## 3. Spring Boot: tách cấu hình thường và credential
+## 3. Spring Boot: Separating Regular Config from Credentials
 
-Mẫu YAML minh họa cho các phiên bản Spring Boot/Spring Data hiện đại; **cần kiểm tra tên property và hỗ trợ cụ thể trong version thực tế**. Các hostname đều là ví dụ. Phần TLS của Cassandra cần bổ sung theo driver và hạ tầng đang dùng.
+The illustrative YAML below targets modern Spring Boot/Spring Data versions; **verify exact property names and support in your actual version**. Hostnames are examples. Cassandra TLS settings must be added according to your driver and infrastructure.
 
 ```yaml
 spring:
@@ -98,33 +98,33 @@ spring:
       password: "${APP_NEO4J_PASSWORD}"
 ```
 
-Trong file thực tế, các placeholder sau khi lưu dùng cú pháp property placeholder chuẩn của Spring: ví dụ `${APP_MONGO_PASSWORD}`. Runtime phải cấp giá trị của từng biến, không ghi password thật trong file YAML. Ví dụ trên mô tả một ứng dụng nhiều datastore; mỗi service chỉ nên cấu hình những kho nó thực sự sử dụng.
+In real files, saved placeholders use standard Spring property placeholder syntax, e.g. `${APP_MONGO_PASSWORD}`. The runtime must supply each variable's value; never store real passwords in YAML files. This snippet shows a multi-datastore app; each service should configure only the stores it actually uses.
 
-Lưu ý từng hệ:
+Store-specific notes:
 
-- **MongoDB:** ví dụ chọn thuộc tính host/port và authentication riêng. Nếu sử dụng `mongodb+srv`/Atlas hoặc nhiều host, cần cách cấu hình client thích hợp; không phối hợp bừa `uri` với thuộc tính host/username rồi suy ra tất cả đều có hiệu lực.
-- **Redis:** cấu hình user/password tuân theo Redis ACL và endpoint thực tế. Xác nhận cổng TLS và CA có hiệu lực; không chỉ bật property rồi bỏ qua lỗi chứng chỉ.
-- **Cassandra:** `local-datacenter` phải khớp topology. Username/password không thay thế cấu hình TLS; SSL context/trust cần được xử lý riêng khi yêu cầu.
-- **Neo4j:** scheme `neo4j+s://` biểu thị kết nối mã hóa có xác minh chứng chỉ theo quy ước driver, nên cần chain of trust và hostname đúng.
+- **MongoDB:** this example specifies separate host/port and authentication properties. When using `mongodb+srv`/Atlas or multiple hosts, use the appropriate client configuration; never arbitrarily mix `uri` with separate host/username properties assuming all take effect together.
+- **Redis:** configure user/password per Redis ACLs and real endpoints. Verify the TLS port and trusted CA; do not merely toggle a property and ignore certificate failures.
+- **Cassandra:** `local-datacenter` must match topology. Username/password does not replace TLS settings; configure SSL context/trust separately where required.
+- **Neo4j:** scheme `neo4j+s://` indicates encrypted connectivity with certificate verification per driver conventions, requiring a valid chain of trust and hostname.
 
-### 3.1. Biến môi trường không phải kho bí mật tuyệt đối
+### 3.1. Environment Variables Are Not an Absolute Vault
 
-Biến môi trường giữ secret ngoài source code, nhưng process có quyền vẫn có thể đọc environment; tác vụ debug, crash dump hoặc hệ thống điều phối cấu hình sai có thể làm lộ nó. Tùy threat model, có thể sử dụng secret manager SDK, workload identity hoặc file mount có quyền đọc hạn chế. Không truyền credential làm command-line argument kiểu `--spring.data.redis.password=<PASSWORD>` vì thông tin tiến trình hoặc lịch sử lệnh có thể ghi lại.
+Environment variables keep secrets out of source code, yet privileged processes can read environments; debugging, crash dumps, or misconfigured orchestration can expose them. Depending on your threat model, use a secret manager SDK, workload identity, or restricted-permission file mounts. Never pass credentials as command-line arguments like `--spring.data.redis.password=<PASSWORD>` because process listings or shell histories can record them.
 
-File `application-dev.yml`, `application-prod.yml` có thể chứa timeout và endpoint phi bí mật; không đặt password thật trong bất kỳ profile nào. File `.env` được thêm vào `.gitignore` không xóa được những bản sao đã commit hoặc gửi đi. Nếu secret đã lộ, phải **thu hồi hoặc xoay vòng** thay vì chỉ xóa một dòng trong Git.
+Files like `application-dev.yml` and `application-prod.yml` may hold non-secret timeouts and endpoints; never put real passwords in any profile. Adding `.env` to `.gitignore` does not erase copies already committed or shared. Once a secret leaks, **revoke or rotate it** rather than merely deleting a line in Git.
 
-## 4. Không nhúng secret vào URI nếu có API tách credential
+## 4. Avoid Embedding Secrets in URIs When Credential-Separated APIs Exist
 
-| Kho | Ví dụ chuỗi gây rủi ro | Cách định hướng |
+| Store | Risky String Example | Recommended Direction |
 |---|---|---|
-| MongoDB | `mongodb://user:<PASSWORD>@host/db` | Tách credential khỏi endpoint qua client settings/properties |
-| Redis | `redis://user:<PASSWORD>@host:6379` | Dùng connection factory hoặc config với credential riêng |
-| Cassandra | DSN, auth config hoặc CLI option chứa mật khẩu | Tách auth provider và secret khỏi contact points |
-| Neo4j | URL/URI có username/password/token | Endpoint không có secret, dùng AuthTokens hoặc Spring authentication |
+| MongoDB | `mongodb://user:<PASSWORD>@host/db` | Separate credentials from endpoints via client settings/properties |
+| Redis | `redis://user:<PASSWORD>@host:6379` | Use connection factories or configs with separate credentials |
+| Cassandra | DSN, auth config, or CLI options containing passwords | Separate auth provider and secrets from contact points |
+| Neo4j | URL/URI embedding username/password/token | Secret-free endpoint URI, using `AuthTokens` or Spring authentication |
 
-Các chuỗi có dấu `<PASSWORD>` chỉ là ví dụ mô tả rủi ro, **không khẳng định mọi driver hỗ trợ định dạng URL đó**. Một driver có thể mask password khi gọi `toString()` nhưng lớp khác vẫn có thể ghi nguyên URI. Bản thân percent-encoding chỉ giúp encode ký tự theo cú pháp URL, không phải mã hóa bảo vệ secret.
+Strings showing `<PASSWORD>` merely illustrate the risk and **do not assert every driver supports that URL syntax**. One driver might mask passwords in `toString()`, yet another layer might still log the raw URI. Percent-encoding merely escapes URL syntax characters and does not encrypt or protect secrets.
 
-### 4.1. MongoDB Java Driver: credential tách khỏi connection string
+### 4.1. MongoDB Java Driver: Credentials Separated from Connection String
 
 ```java
 import com.mongodb.ConnectionString;
@@ -148,12 +148,12 @@ MongoClientSettings settings = MongoClientSettings.builder()
     .build();
 
 MongoClient client = MongoClients.create(settings);
-// Trong ứng dụng thật, quản lý vòng đời và đóng client khi shutdown.
+// In real applications, manage lifecycle and close the client at shutdown.
 ```
 
-Mẫu này dùng trực tiếp MongoDB Java Driver. Nếu đã dùng Spring Data MongoDB, cấu hình để `MongoTemplate`/repository dùng đúng một client được quản lý; tránh tạo thêm pool ngoài ý muốn. Không log `settings`, credential hay exception message thô. Password vẫn tồn tại trong bộ nhớ ứng dụng trong khi xác thực, dù không nằm trong URI.
+This pattern uses the MongoDB Java Driver directly. If using Spring Data MongoDB, configure `MongoTemplate`/repositories to use a single managed client; avoid spawning extra unintended pools. Never log `settings`, credentials, or raw exception messages. Note that the password still sits in application memory during authentication even when absent from the URI.
 
-### 4.2. Neo4j Java Driver: URI chỉ định vị, AuthToken xác thực
+### 4.2. Neo4j Java Driver: URI Specifies Location, AuthToken Authenticates
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -170,37 +170,37 @@ if (user == null || user.isBlank() ||
 
 Driver driver = GraphDatabase.driver(
     uri, AuthTokens.basic(user, password));
-// Inject driver; close() khi ứng dụng dừng.
+// Inject driver; call close() when the application shuts down.
 ```
 
-Với Spring Data Neo4j, có thể dùng bean do Spring Boot cấu hình từ URI và thuộc tính authentication, miễn là credential được cấp ở runtime và không bị in ra. Kể cả khi auth token không nằm trong URI, cũng không được log chính token hoặc object chứa nó.
+With Spring Data Neo4j, you can use the Spring Boot–configured bean from URI and authentication properties, provided credentials are injected at runtime and never logged. Even when an auth token is outside the URI, never log the token itself or objects holding it.
 
-### 4.3. Khi một SDK bắt buộc dùng URI chứa credential
+### 4.3. When an SDK Requires a URI Containing Credentials
 
-Nếu nhà cung cấp chỉ cấp DSN/URI có token hoặc mật khẩu:
+If a vendor only issues a DSN/URI containing a token or password:
 
-1. Coi **toàn bộ chuỗi URI là secret**, nạp nguyên chuỗi qua cơ chế secret management.
-2. Không ghi chuỗi đó vào source, lệnh terminal, log, trace, health endpoint hoặc exception.
-3. Thay bằng logical alias (ví dụ `catalog-mongo-primary`) khi cần ghi thông tin chẩn đoán.
-4. Dùng cách encode đúng tài liệu driver nếu cần xử lý ký tự đặc biệt; encoding không thay thế bảo mật.
-5. Kiểm thử cả đường nạp config và xử lý lỗi, không trông chờ regex tự che mọi dạng secret.
+1. Treat **the entire URI string as a secret**, loading the whole string via secret management.
+2. Never put that string into source code, terminal commands, logs, traces, health endpoints, or exceptions.
+3. Substitute a logical alias (e.g., `catalog-mongo-primary`) whenever emitting diagnostic messages.
+4. Encode special characters strictly per driver documentation; encoding never substitutes for secrecy.
+5. Test both config loading and failure paths rather than relying on regexes to scrub every secret format.
 
-## 5. Logging và tracing: chỉ phát dữ liệu được cho phép
+## 5. Logging and Tracing: Emit Only Allowlisted Fields
 
-Các cách log sau có thể khiến một lần kết nối lỗi tạo ra rò rỉ:
+Logging like this can turn a connection failure into a secret leak:
 
 ```java
-// SAI: message của driver có thể mang URI, hostname hoặc credential.
+// WRONG: driver messages may include URIs, hostnames, or credentials.
 log.error("Mongo connection failed: " + exception.getMessage());
 
-// SAI: một object configuration có thể chứa password/token.
+// WRONG: configuration objects may contain passwords/tokens.
 log.debug("Connection config: {}", connectionProperties);
 
-// Cẩn trọng: stack trace có thể chứa thông tin nhạy cảm tùy driver.
+// Caution: stack traces can carry sensitive details depending on the driver.
 log.error("Connection failed", exception);
 ```
 
-Thay vì in các giá trị không kiểm soát, xác định **danh sách trường được phép ghi**:
+Instead of printing unchecked values, define an **allowlist of loggable fields**:
 
 ```java
 String dependency = "mongo-catalog";
@@ -210,36 +210,36 @@ log.warn(
     dependency, failureClass, attempt);
 ```
 
-Trong ví dụ này, `classifyFailure` là hàm ứng dụng tự định nghĩa, chỉ trả một trong các mã cố định như `AUTH_REJECTED`, `TLS_HANDSHAKE_FAILED`, `NETWORK_UNAVAILABLE` và `TIMEOUT`. **Không bao giờ** để hàm trả nguyên `getMessage()` hay `toString()` của exception. Ví dụ minh họa ý tưởng thiết kế; chưa phải method Java độc lập có thể biên dịch vì các biến `exception`, `attempt` và hàm phân loại do ứng dụng cung cấp.
+Here `classifyFailure` is an application-defined helper returning only fixed codes such as `AUTH_REJECTED`, `TLS_HANDSHAKE_FAILED`, `NETWORK_UNAVAILABLE`, and `TIMEOUT`. **Never** have it return raw `exception.getMessage()` or `toString()`. This snippet illustrates the design concept and is not a standalone compilable Java method since `exception`, `attempt`, and the classifier belong to the application.
 
-| Kênh | Nên xuất | Không nên xuất |
+| Channel | Should Emit | Should Never Emit |
 |---|---|---|
-| Application log | Logical datastore, nhóm lỗi, request/trace ID không nhạy cảm | Password, URI có auth, raw properties, token |
-| Health/Actuator | `UP`/`DOWN` hoặc mã lỗi đã bảo vệ quyền truy cập | Cấu hình kết nối đầy đủ, username/password |
-| APM/tracing | Latency, tên thao tác đã allowlist, kết quả tổng hợp | Bind parameters chứa dữ liệu cá nhân, credentials, payload |
-| Driver debug | Thông tin giới hạn theo chính sách môi trường | Dump toàn bộ cấu hình, auth token, raw command chứa dữ liệu |
-| Log collector | Log đã lọc, RBAC, retention phù hợp | Secret chưa được lọc rồi kỳ vọng collector sẽ tự xử lý |
+| Application logs | Logical datastore, error category, non-sensitive request/trace ID | Passwords, auth URIs, raw properties, tokens |
+| Health/Actuator | `UP`/`DOWN` or access-controlled error codes | Full connection config, usernames/passwords |
+| APM/tracing | Latency, allowlisted operation names, aggregate outcomes | Bind parameters with personal data, credentials, payloads |
+| Driver debug | Bounded details per environment policy | Full config dumps, auth tokens, raw data-bearing commands |
+| Log collector | Pre-filtered logs, RBAC, proper retention | Unfiltered secrets hoping the collector will scrub them |
 
-### 5.1. Các điểm dễ lộ ở từng driver
+### 5.1. Driver-Specific Leak Vectors
 
-- **MongoDB:** connection string, `MongoClientSettings`, command monitoring, MongoDB filter chứa dữ liệu nhạy cảm, driver exception.
-- **Redis:** ACL credential, Redis URI, command logging/monitoring, toàn bộ payload khi gọi `SET` hay `HSET`, thông tin Redis connection factory.
-- **Cassandra:** CQL statement với bound values, query tracing, auth provider/config và lỗi từ driver.
-- **Neo4j:** AuthToken, Bolt/Neo4j URI, Cypher parameter values, driver tracing và debug output.
+- **MongoDB:** connection strings, `MongoClientSettings`, command monitoring, MongoDB filters containing sensitive values, driver exceptions.
+- **Redis:** ACL credentials, Redis URIs, command logging/monitoring, full payloads on `SET` or `HSET`, Redis connection factory details.
+- **Cassandra:** CQL statements with bound values, query tracing, auth providers/configs, driver errors.
+- **Neo4j:** `AuthToken`, Bolt/Neo4j URIs, Cypher parameter values, driver tracing and debug output.
 
-Tham số hóa câu truy vấn giúp tránh nối dữ liệu người dùng vào câu lệnh, nhưng **không tự che nội dung tham số trong log**. Một lệnh chứa `WHERE email = ?` có thể vẫn bị lộ email nếu tracing in toàn bộ bind values.
+Parameterizing queries prevents string-concatenation injection, yet **does not automatically hide parameter values in logs**. A query like `WHERE email = ?` can still leak emails if tracing dumps all bound values.
 
-### 5.2. Vì sao không chỉ dựa vào regex redaction?
+### 5.2. Why You Should Not Rely Solely on Regex Redaction
 
-Một regex che `password=...` sẽ có thể bỏ sót secret nằm trong JSON, URI user-info, header, dạng percent-encoded, object tùy biến hoặc trường mang tên khác. **Không tạo bản ghi chứa secret ngay từ đầu** đáng tin cậy hơn việc ghi rồi sửa sau. Có thể bổ sung redaction tại log collector, secret scanning trong CI và cảnh báo khi phát hiện credential, nhưng chúng là các lớp phòng vệ tiếp theo.
+A regex masking `password=...` can miss secrets inside JSON, URI user-info, headers, percent-encoded strings, custom objects, or differently named fields. **Never writing secrets to logs in the first place** is far more reliable than scrubbing after the fact. Collector redaction, CI secret scanning, and leak alerting are valuable secondary defenses.
 
-Nếu bắt buộc phải có stack trace để chẩn đoán, cần kiểm tra thông điệp từ đúng driver và phiên bản đang dùng, dùng kênh log giới hạn người đọc, giới hạn thời gian lưu và tránh log giá trị cấu hình nhạy cảm ở bất kỳ lớp wrapper nào.
+If stack traces are strictly required for diagnostics, verify message behavior for the exact driver and version in use, restrict log access, limit retention, and avoid wrapping sensitive config values into exception messages.
 
-## 6. Secrets trong CI/CD và Kubernetes
+## 6. Secrets in CI/CD and Kubernetes
 
-Ứng dụng thường được build và triển khai qua pipeline. Không đưa credential vào Dockerfile, build arguments hoặc artifact; không bật tính năng in toàn bộ environment trong bước CI. Chỉ cấp secret cho job và môi trường thực sự cần. Khi có thể, dùng workload identity hoặc kết nối được xác thực với secret manager để giảm việc phát tán mật khẩu tĩnh.
+Applications are typically built and deployed via pipelines. Never bake credentials into Dockerfiles, build args, or artifacts; never enable full environment dumps in CI steps. Supply secrets only to jobs and environments that truly need them. Where possible, use workload identities or authenticated secret-manager connections to reduce static password sprawl.
 
-Ví dụ Kubernetes Deployment chỉ **tham chiếu** Secret đã được nền tảng cấp:
+Example Kubernetes Deployment that **references** a platform-provisioned Secret:
 
 ```yaml
 apiVersion: apps/v1
@@ -272,80 +272,80 @@ spec:
                   key: password
 ```
 
-Manifest chứa reference, **không chứa giá trị bí mật**. Secret vẫn phải được tạo qua quy trình bảo mật với quyền đọc hạn chế; không commit manifest `Secret` có giá trị thực vào Git. Kubernetes Secret thường mã hóa dữ liệu ở định dạng base64 khi biểu diễn YAML; **base64 không phải encryption**. Cần kiểm soát RBAC, mã hóa dữ liệu at rest (ví dụ etcd encryption), quyền của service account, chính sách pod/volume và quyền đọc logs.
+The manifest holds references, **not secret values**. Secrets must still be created via secure workflows with restricted read permissions; never commit `Secret` manifests containing real values to Git. Kubernetes Secrets encode YAML values in base64; **base64 is not encryption**. Enforce RBAC, encryption at rest (e.g., etcd encryption), service account scoping, pod/volume policies, and log access controls.
 
-Với secret inject qua **environment**, việc thay đổi Kubernetes Secret không tự làm biến môi trường trong tiến trình đang chạy đổi ngay. Thường phải rollout/restart hoặc dùng cơ chế reload riêng, tùy cách triển khai. Với **mounted file**, cần kiểm tra việc cập nhật file và thời điểm driver/client đọc lại; một pool đang mở có thể tiếp tục dùng credential cũ ngay cả khi file đã đổi.
+With secrets injected via **environment variables**, updating a Kubernetes Secret does not automatically update environment variables inside running processes. Usually a rollout/restart or dedicated reload mechanism is needed depending on deployment design. With **mounted files**, check file update propagation and when the driver/client re-reads them; an already-open pool may keep using old credentials even after the file updates.
 
-### 6.1. File mount và secret manager
+### 6.1. File Mounts and Secret Managers
 
-Một file mount bảo vệ hoặc secret manager SDK có thể giảm nguy cơ secret xuất hiện trong command-line/environment, nhưng không loại bỏ yêu cầu bảo vệ filesystem, quyền pod, memory dump hoặc logging sau khi secret được đọc.
+A protected file mount or secret manager SDK reduces the chance of secrets appearing in command lines or environments, yet does not eliminate the need to protect filesystems, pod permissions, memory dumps, or post-read logging.
 
-Không gọi `Files.readString(...)` rồi log toàn bộ nội dung nhằm “xác nhận có thể đọc secret”. Kiểm tra sự tồn tại, quyền truy cập, độ dài hợp lệ và lỗi phân loại; không tự ý `trim()` một mật khẩu vì khoảng trắng có thể là một phần của giá trị thực. Nếu sử dụng dynamic credentials, cần quan sát TTL của credential và cơ chế refresh client trước khi token hết hạn.
+Never call `Files.readString(...)` and log the entire contents to "verify secret readability." Validate existence, permissions, valid length, and categorized errors; never blindly `trim()` passwords because whitespace may be part of the real secret. With dynamic credentials, track credential TTLs and refresh clients before tokens expire.
 
-## 7. TLS, xác minh máy chủ và quyền tối thiểu
+## 7. TLS, Server Verification, and Least Privilege
 
-Giữ password ngoài source nhưng truyền nó qua kết nối không được bảo vệ vẫn chưa đủ. Với các kho có xác thực bằng username/password hoặc token, sử dụng TLS và **xác minh certificate/hostname** khi mô hình triển khai yêu cầu.
+Keeping passwords out of source code while sending them over unencrypted connections is still inadequate. For stores authenticating with usernames/passwords or tokens, enforce TLS and **verify certificates/hostnames** per deployment model.
 
-| Datastore | Điểm cấu hình cần kiểm tra |
+| Datastore | Configuration Points to Verify |
 |---|---|
-| MongoDB | Bật TLS phù hợp topology; trust CA và xác minh tên server; không tắt xác minh chỉ để kết nối |
-| Redis | Dùng port/endpoint TLS, xác minh CA/certificate; cấu hình ACL đúng tài khoản |
-| Cassandra | Bật SSL/TLS cho native driver/CQL nếu cần; cấu hình SSL context/truststore và hostname verification theo driver |
-| Neo4j | Chọn scheme TLS phù hợp như `neo4j+s://` và xác minh chain of trust/hostname |
+| MongoDB | Enable TLS matching topology; trust CA and verify server hostname; never disable checks just to connect |
+| Redis | Use TLS port/endpoint, verify CA/certificate; configure per-account ACLs |
+| Cassandra | Enable SSL/TLS for native driver/CQL as needed; configure SSL context/truststore and hostname verification per driver |
+| Neo4j | Pick verified TLS schemes like `neo4j+s://` and verify chain of trust/hostname |
 
-TLS bảo vệ dữ liệu khi truyền và hỗ trợ xác minh nơi kết nối. Nó **không thay thế** phân quyền, mã hóa at rest hoặc quản lý secret. Nếu server dùng private CA, hãy phân phối trust anchor an toàn; không dùng flag tắt certificate verification trong production để che giấu việc cài trust sai.
+TLS protects data in transit and helps verify the remote endpoint. It **does not replace** authorization, encryption at rest, or secret management. If servers use a private CA, distribute the trust anchor securely; never disable certificate verification in production to hide misconfigured trust.
 
-### 7.1. Phân quyền tối thiểu theo kho
+### 7.1. Least Privilege per Store
 
-| Datastore | Ví dụ chính sách tài khoản |
+| Datastore | Example Account Policy |
 |---|---|
-| MongoDB | Service account có quyền trên database/collection cần thiết; tách read-only và read-write khi phù hợp |
-| Redis | ACL hạn chế lệnh và key pattern, tránh dùng tài khoản quản trị cho mọi service |
-| Cassandra | Role chỉ có quyền cần thiết trên keyspace/table, tránh quyền thay schema hoặc quản trị không cần thiết |
-| Neo4j | Quyền theo database, role và thao tác graph cần dùng; không dùng admin làm tài khoản ứng dụng |
+| MongoDB | Service account scoped to required databases/collections; separate read-only vs. read-write where suitable |
+| Redis | ACL restricting commands and key patterns; avoid using admin accounts for every service |
+| Cassandra | Role scoped to required keyspaces/tables; avoid unnecessary schema-change or admin rights |
+| Neo4j | Permissions scoped by database, role, and required graph operations; never use admin as an app account |
 
-Tách credential theo **môi trường**, **dịch vụ** và **mức quyền**. Nếu cùng một password được sử dụng cho mọi hệ thống, một vụ rò rỉ nhỏ có thể dẫn đến truy cập trái phép trên nhiều kho. Tách tài khoản giúp giới hạn phạm vi ảnh hưởng và thu hồi đúng đối tượng.
+Isolate credentials by **environment**, **service**, and **privilege tier**. If one password is shared across all systems, a single small leak compromises multiple stores. Separating accounts limits blast radius and enables targeted revocation.
 
-## 8. Xoay vòng và thu hồi bí mật khi ứng dụng đang chạy
+## 8. Rotating and Revoking Secrets While Applications Run
 
-Credential có thể cần thay đổi khi đến hạn, khi người vận hành rời nhóm, khi điều chỉnh quyền hoặc khi có dấu hiệu bị lộ.
+Credentials must change on expiration, staff turnover, permission changes, or suspected compromise.
 
 ```mermaid
 flowchart LR
-    A[Tạo credential mới] --> B[Cấp quyền tối thiểu]
-    B --> C[Cấp qua secret manager]
-    C --> D[Rollout hoặc reload client/pool]
-    D --> E[Xác minh kết nối và tải]
-    E --> F[Thu hồi credential cũ]
-    F --> G[Kiểm tra audit và instance còn dùng]
+    A[Create new credential] --> B[Grant least privilege]
+    B --> C[Provision via secret manager]
+    C --> D[Roll out or reload client/pool]
+    D --> E[Verify connectivity and load]
+    E --> F[Revoke old credential]
+    F --> G[Audit logs and remaining active instances]
 ```
 
-Một quy trình thực tế nên trả lời:
+A practical procedure should answer:
 
-1. Datastore có cho **hai credential cùng tồn tại** trong giai đoạn chuyển đổi không? Nếu không, cần một kế hoạch chuyển đổi phù hợp với thời gian gián đoạn chấp nhận được.
-2. Pool đang mở có tiếp tục dùng phiên xác thực cũ không? Phải restart toàn service, tạo lại client bean hay driver hỗ trợ refresh?
-3. Secret mới được đưa tới từng instance như thế nào và có cách xác nhận instance đã nhận secret không?
-4. Có metric về lỗi `AUTH_REJECTED`, timeout, tỷ lệ thành công và số instance chuyển đổi không?
-5. Sau khi thu hồi credential cũ, có kiểm tra process dùng credential cũ, audit log và job chạy nền không?
-6. Nếu cần rollback code, version cũ có đọc được cách cấp phát credential mới hay không?
+1. Does the datastore allow **two credentials to coexist** during transition? If not, plan a cutover compatible with acceptable downtime.
+2. Do already-open pools keep using old authenticated sessions? Must the service restart, recreate client beans, or does the driver support refresh?
+3. How does the new secret reach every instance, and how do you confirm every instance picked it up?
+4. Are there metrics for `AUTH_REJECTED`, timeouts, success rates, and migrated instance counts?
+5. After revoking the old credential, do you verify processes, audit logs, and background jobs?
+6. If code rollback is needed, can the older code read the newly provisioned credential format?
 
-**Rollback ứng dụng không đồng nghĩa rollback mật khẩu.** Nếu credential cũ đã bị thu hồi, rollback chỉ mã nguồn có thể khiến toàn bộ kết nối thất bại. Kế hoạch triển khai phải xem version ứng dụng và version credential là hai vòng đời khác nhau.
+**Rolling back application code does not roll back passwords.** Once the old credential is revoked, rolling back code alone can break all connections. Deployment plans must treat application versions and credential versions as separate lifecycles.
 
-Khi phát hiện secret đã bị ghi ra log hoặc đưa lên Git, hành động cần thiết gồm hạn chế tiếp tục phát tán, thu hồi/xoay vòng credential, rà soát audit và xử lý bản sao đã lộ theo quy trình sự cố. Chỉ xóa secret trong một commit mới không khiến credential cũ trở nên an toàn.
+When a secret is found in logs or Git, contain further spread, revoke/rotate the credential, inspect audit logs, and remediate exposed copies per incident procedures. Deleting a secret in a new commit does not make the leaked credential safe.
 
-## 9. Xử lý lỗi kết nối mà không tiết lộ thông tin
+## 9. Handling Connection Errors Without Exposing Information
 
-| Tình huống | Hướng xử lý |
+| Situation | How to Handle |
 |---|---|
-| Thiếu secret bắt buộc | Fail fast; ghi mã cấu hình thiếu, không dump environment |
-| Sai credential | Phân loại `AUTH_REJECTED`; cảnh báo và kiểm tra phân phối secret, không retry vô hạn |
-| DNS/network tạm gián đoạn | Timeout, backoff và jitter có giới hạn, không spam log |
-| TLS certificate/hostname sai | Báo lỗi xác minh TLS; sửa trust/certificate, không tắt verification |
-| Secret đã xoay vòng | Reload/restart driver và pool theo thiết kế; quan sát readiness |
-| Timeout sau khi ghi dữ liệu | Không mặc định retry lệnh không idempotent khi chưa biết kết quả |
-| Health check không thể kết nối | Trả trạng thái rút gọn; không đưa thông tin cấu hình hoặc secret vào HTTP response |
+| Missing required secret | Fail fast; log missing config key name without dumping environment |
+| Wrong credential | Classify as `AUTH_REJECTED`; alert and check secret distribution, never retry unboundedly |
+| Transient DNS/network blip | Bounded timeouts, backoff, and jitter without log flooding |
+| Invalid TLS certificate/hostname | Report TLS verification error; fix trust/certificate, never disable verification |
+| Rotated secret | Reload/restart driver and pool per design; monitor readiness |
+| Timeout after writing data | Never blindly retry non-idempotent commands when outcome is unknown |
+| Health check cannot connect | Return concise status; never expose config details or secrets in HTTP responses |
 
-Ví dụ DTO thông báo tình trạng phụ thuộc **không chứa exception**:
+Example dependency status DTO **containing no exception details**:
 
 ```java
 public record DependencyStatus(
@@ -360,86 +360,86 @@ var state = new DependencyStatus(
     "AUTH_REJECTED");
 ```
 
-Nếu đối tượng này được trả qua API, chỉ cung cấp những trường mà client có quyền xem. Endpoint public có thể chỉ cần `UP/DOWN`; chi tiết `failureClass` nên dành cho giám sát nội bộ. Cũng không nên để API trả nguyên driver exception hoặc stack trace.
+If returned over an API, expose only fields callers are authorized to view. Public endpoints may need only `UP/DOWN`; `failureClass` details belong in internal monitoring. Never let APIs return raw driver exceptions or stack traces.
 
-Một timeout sau thao tác ghi có thể xảy ra **sau khi server đã thực thi lệnh**. Với Redis `INCR`, Cassandra conditional write, MongoDB update hoặc Neo4j tạo quan hệ, việc retry thiếu kiểm soát có thể tạo tác dụng ngoài dự kiến. Thiết kế idempotency key, điều kiện ghi hoặc kiểm tra trạng thái theo nghiệp vụ.
+A timeout after a write can occur **after the server executed the command**. For Redis `INCR`, Cassandra conditional writes, MongoDB updates, or Neo4j relationship creation, uncontrolled retries can cause unintended side effects. Design idempotency keys, conditional writes, or business-state checks.
 
-## 10. Kiểm thử rò rỉ và độ tin cậy của cấu hình
+## 10. Testing for Leaks and Configuration Reliability
 
-Đánh giá kết nối phải kiểm tra cả **kết quả kết nối**, **quyền truy cập** và **dấu vết thông tin nhạy cảm**. Sử dụng secret canary giả trong test; tuyệt đối không lấy credential production để thử việc redaction.
+Connection verification must test **connectivity**, **access permissions**, and **absence of sensitive traces**. Use synthetic canary secrets in tests; never use production credentials to test redaction.
 
-| Phép kiểm tra | Tiêu chí đạt |
+| Check | Pass Criteria |
 |---|---|
-| Scan source, Git, CI output và build artifact | Không có credential thực hoặc private key được commit |
-| Khởi động thiếu credential | Fail fast, thông báo phân loại nhưng không in raw settings |
-| Khởi động credential sai | Không in secret canary trong log/trace/exception/Actuator |
-| Kiểm tra URI/DSN | Không chứa credential trừ trường hợp API bắt buộc; DSN đó được quản lý như secret |
-| Kiểm tra TLS | Certificate/hostname sai phải bị từ chối; CA hợp lệ kết nối được |
-| Kiểm tra quyền tối thiểu | Account chỉ có quyền trên dữ liệu và lệnh cần dùng |
-| Xoay vòng credential | Đổi secret, cập nhật client/pool và thu hồi credential cũ thành công |
-| Kiểm thử timeout/network | Retry có giới hạn, không flood log và không lặp lệnh ghi thiếu an toàn |
-| Kiểm tra APM/health | Không có username/password, token, raw URI hoặc payload bí mật |
+| Scan source, Git, CI output, and build artifacts | No real credentials or private keys committed |
+| Startup missing credential | Fails fast, emits categorized message without printing raw settings |
+| Startup invalid credential | Canary secret never appears in logs/traces/exceptions/Actuator |
+| Inspect URI/DSN | Contains no credentials unless API mandates it; such DSNs are managed as secrets |
+| Verify TLS | Invalid certificates/hostnames are rejected; valid CA connects |
+| Verify least privilege | Account has permissions solely on required data and commands |
+| Credential rotation | Updating secret, refreshing client/pool, and revoking old secret succeeds |
+| Timeout/network tests | Bounded retries, no log floods, no unsafe write repetition |
+| Inspect APM/health | No usernames/passwords, tokens, raw URIs, or secret payloads |
 
-Thiết kế một bài test dùng canary:
+Designing a canary test:
 
 ```text
 Given:
-  Một chuỗi mật khẩu giả độc nhất được cấp qua runtime.
+  A unique synthetic password string injected via runtime.
 When:
-  Driver cố kết nối với credential sai và phát sinh exception.
+  The driver attempts to connect with invalid credentials and throws an exception.
 Then:
-  Thu log và trace trong phạm vi test.
-  Kiểm tra chuỗi canary không xuất hiện ở bất kỳ output nào.
-  Kiểm tra mã lỗi được phân loại thành AUTH_REJECTED.
+  Capture logs and traces within the test scope.
+  Assert the canary string never appears in any output.
+  Assert the error code classifies as AUTH_REJECTED.
 ```
 
-Nếu có thể, chạy integration test với các bản driver/server tương ứng và cơ chế TLS thật trong môi trường test. Mock một repository Spring Data **không chứng minh** driver có che URI trong exception, Actuator có bảo vệ output hay secret đã được reload đúng.
+Where possible, run integration tests against matching driver/server versions and real TLS in test environments. Mocking a Spring Data repository **does not prove** the driver hides URIs in exceptions, Actuator protects output, or secrets reload properly.
 
-### 10.1. Kiểm tra thay đổi cấu hình trong pull request
+### 10.1. Checking Config Changes in Pull Requests
 
-Người review nên tự trả lời:
+Reviewers should ask:
 
-- Secret được cấp ở runtime hay bị đặt vào mã nguồn, profile, script, Dockerfile?
-- URI, stack trace, log startup, metrics, trace, endpoint health có thể chứa secret không?
-- Cấu hình TLS/CA/hostname vẫn xác minh máy chủ chứ?
-- Quyền của account có được giới hạn theo dịch vụ và kho không?
-- Nếu credential thay đổi, pool/driver xử lý và kiểm chứng theo quy trình nào?
-- Timeout và retry có thể dẫn đến flood log hoặc ghi trùng không?
-- Test đã chứng minh secret canary không xuất hiện trong output chưa?
+- Are secrets injected at runtime or placed in source, profiles, scripts, or Dockerfiles?
+- Could URIs, stack traces, startup logs, metrics, traces, or health endpoints expose secrets?
+- Do TLS/CA/hostname settings still verify server identity?
+- Are account permissions scoped per service and datastore?
+- If credentials rotate, how do pools/drivers handle and verify the change?
+- Can timeouts and retries trigger log floods or duplicate writes?
+- Have tests proven canary secrets never appear in output?
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-Một dịch vụ Java dùng MongoDB cho danh mục sản phẩm, Redis làm cache, Cassandra ghi sự kiện và Neo4j lưu quan hệ gợi ý. Đoạn mã cũ được viết:
+A Java service uses MongoDB for product catalogs, Redis for caching, Cassandra for event logging, and Neo4j for recommendation graphs. Legacy code looks like:
 
 ```java
-// Các <PASSWORD> chỉ là ký hiệu, không phải mật khẩu thực.
+// <PASSWORD> values are placeholders, not real passwords.
 String mongoUri = "mongodb://service:<PASSWORD>@mongo:27017/catalog";
 String redisUri = "redis://:<PASSWORD>@redis:6379";
 
 log.info("Mongo URI = {}", mongoUri);
 log.debug("Redis connection = {}", redisUri);
-// application-prod.yml còn lưu URI thật của cả hai kho.
+// application-prod.yml also stores real URIs for both stores.
 ```
 
-Hãy thiết kế cải tiến:
+Design improvements:
 
-1. Xác định những đường rò rỉ hiện tại, kể cả Git history và log aggregator.
-2. Vẽ sơ đồ secret manager → runtime injection → Java driver cho cả bốn kho; liệt kê dữ liệu nào được giữ trong Git.
-3. Viết ví dụ cấu hình tách endpoint khỏi credential và giải thích phương án nếu nhà cung cấp yêu cầu DSN nguyên khối.
-4. Đề xuất mã lỗi allowlist cho auth, TLS và network; chỉ ra các trường nên có trong log.
-5. Lập quy trình đổi mật khẩu MongoDB khi có hai instance ứng dụng hoạt động cùng lúc, rồi thu hồi credential cũ.
-6. Thiết kế các phép thử thiếu secret, mật khẩu sai, TLS không hợp lệ và canary xuất hiện trong driver exception.
-7. Nêu lý do phải tách account theo service dù cả bốn kết nối đều dùng TLS.
+1. Identify current leak vectors, including Git history and log aggregators.
+2. Diagram secret manager → runtime injection → Java drivers for all four stores; list what stays in Git.
+3. Write example configurations separating endpoints from credentials and explain how to handle vendors requiring monolithic DSNs.
+4. Propose an allowlist of error codes for auth, TLS, and network failures; specify log fields.
+5. Outline a MongoDB password rotation workflow while two app instances run concurrently, ending with revoking the old credential.
+6. Design tests for missing secrets, invalid passwords, invalid TLS, and canary secrets appearing in driver exceptions.
+7. Explain why service-level accounts must still be separated even though all four connections use TLS.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao password được lưu trong Kubernetes Secret dưới dạng base64 vẫn chưa được coi là mã hóa bảo mật?
-2. Vì sao biến môi trường giúp tránh commit secret nhưng không loại bỏ rủi ro lộ qua runtime?
-3. Vì sao log nguyên `exception.getMessage()` hoặc `MongoClientSettings` có thể nguy hiểm?
-4. Nếu SDK chỉ nhận một URI chứa token, cần coi toàn bộ URI là loại thông tin nào?
-5. Tại sao truy vấn tham số hóa không bảo vệ nội dung tham số khi APM log bind values?
-6. Vì sao nên dùng một danh sách mã lỗi cố định khi log, thay vì cố che secret bằng regex?
-7. Nếu cập nhật Secret của Kubernetes khi pod còn chạy, client Java có chắc dùng credential mới ngay không?
-8. Vì sao rollback code có thể thất bại sau khi credential cũ đã bị thu hồi?
+1. Why is storing a password in a Kubernetes Secret as base64 not considered secure encryption?
+2. Why do environment variables keep secrets out of commits yet not eliminate runtime exposure risks?
+3. Why can logging raw `exception.getMessage()` or `MongoClientSettings` be dangerous?
+4. If an SDK only accepts a token-bearing URI, how should the entire URI be classified?
+5. Why do parameterized queries fail to protect parameter values if APM logs bind values?
+6. Why prefer a fixed error-code allowlist when logging instead of relying solely on regex redaction?
+7. If a Kubernetes Secret updates while a pod runs, will the Java client immediately use the new credential?
+8. Why can code rollback fail after the old credential has been revoked?
 
-**Ghi nhớ:** Bí mật xác thực NoSQL phải được cấp và quản lý ngoài source code; không đưa vào URI/log khi có khả năng tách credential, và khi bắt buộc phải dùng URI chứa secret thì bảo vệ cả chuỗi như một bí mật. TLS, quyền tối thiểu, kiểm soát log/tracing, xoay vòng credential, xử lý lỗi có kiểm soát và integration test với dữ liệu canary là các thành phần thiết yếu của cấu hình MongoDB, Redis, Cassandra và Neo4j an toàn.
+**Key takeaway:** NoSQL authentication secrets must be provisioned and managed outside source code; avoid embedding them in URIs/logs when credentials can be separated, and when a secret-bearing URI is mandatory, protect the entire string as a secret. TLS, least privilege, log/trace controls, credential rotation, controlled error handling, and canary integration tests are essential parts of secure MongoDB, Redis, Cassandra, and Neo4j configuration.

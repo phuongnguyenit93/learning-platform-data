@@ -1,146 +1,146 @@
-# Rolling upgrade theo lộ trình hỗ trợ của từng phiên bản
+# Rolling Upgrades Following Version-Specific Supported Paths
 
-Nâng cấp Kafka production cần giữ cluster hoạt động trong khi từng broker hoặc controller lần lượt chạy phiên bản phần mềm mới. Rolling upgrade giảm thời gian gián đoạn, nhưng chỉ an toàn khi phiên bản nguồn nằm trong upgrade path được hỗ trợ, các replica còn đủ khả năng phục vụ dữ liệu và cluster vượt qua health gate sau mỗi lần restart.
+Upgrading production Kafka requires keeping the cluster operational while each broker or controller transitions one at a time to the new software version. A rolling upgrade minimizes disruption, but is only safe when the source version lies on a supported upgrade path, replicas remain sufficient to serve data, and the cluster passes a health gate after each restart.
 
-Một lần nâng cấp Kafka gồm nhiều lớp độc lập:
+A Kafka upgrade spans multiple independent layers:
 
-- **Binary version:** phiên bản Kafka server, broker, controller, Connect worker và thư viện client.
-- **Protocol compatibility:** các API request/response mà broker và client có thể trao đổi trong giai đoạn chạy lẫn phiên bản.
-- **Metadata/feature version:** mức tính năng mà cluster đã chốt trong metadata, được quản lý bằng kafka-features.sh ở các phiên bản KRaft hiện đại.
-- **Runtime compatibility:** JDK, plugin, connector, Spring Kafka, Kafka Streams và thư viện tích hợp.
-- **Operational state:** ISR, partition leader, controller quorum, disk, network, consumer lag và transaction coordinator.
+- **Binary version:** the version of Kafka server, brokers, controllers, Connect workers, and client libraries.
+- **Protocol compatibility:** the API requests/responses that brokers and clients can exchange during the mixed-version window.
+- **Metadata/feature version:** the feature level finalized by the cluster in metadata, managed via `kafka-features.sh` in modern KRaft releases.
+- **Runtime compatibility:** JDK, plugins, connectors, Spring Kafka, Kafka Streams, and integration libraries.
+- **Operational state:** ISR, partition leaders, controller quorum, disk, network, consumer lag, and the transaction coordinator.
 
-Không nên gộp tất cả lớp này thành một thao tác đổi file binary. Với KRaft, việc nâng phần mềm và việc chốt feature version là hai bước khác nhau. Với cluster ZooKeeper, migration sang KRaft là một dự án riêng cần hoàn tất trước khi nâng lên Kafka 4.x.
+Do not collapse all these layers into a single binary-swap operation. In KRaft, upgrading software and finalizing feature versions are two distinct steps. For ZooKeeper clusters, migrating to KRaft is a separate project that must finish before upgrading to Kafka 4.x.
 
-## 1. Rolling upgrade là gì?
+## 1. What Is a Rolling Upgrade?
 
-Rolling upgrade là quá trình cập nhật từng node trong cluster theo từng đợt nhỏ. Trong thời gian chuyển tiếp, cluster có thể chứa broker chạy phiên bản cũ và broker chạy phiên bản mới. Hai phía phải hỗ trợ giao tiếp tương thích trong giai đoạn đó.
+A rolling upgrade is the process of updating nodes in a cluster in small batches. During the transition, the cluster may contain brokers running the old version alongside brokers running the new version. Both sides must support compatible communication during that window.
 
-Ví dụ cluster có ba broker:
+Example three-broker cluster:
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu: broker-1, broker-2, broker-3 đều ở phiên bản cũ"] --> B["Nâng broker-1"]
-    B --> C["Chờ broker-1 online và replica bắt kịp"]
-    C --> D["Nâng broker-2"]
-    D --> E["Chờ broker-2 online và replica bắt kịp"]
-    E --> F["Nâng broker-3"]
-    F --> G["Kiểm tra toàn cluster"]
-    G --> H["Chốt metadata / feature version theo upgrade guide"]
-    H --> I["Theo dõi sau nâng cấp"]
+    A["Start: broker-1, broker-2, broker-3 all on old version"] --> B["Upgrade broker-1"]
+    B --> C["Wait for broker-1 online and replicas caught up"]
+    C --> D["Upgrade broker-2"]
+    D --> E["Wait for broker-2 online and replicas caught up"]
+    E --> F["Upgrade broker-3"]
+    F --> G["Inspect entire cluster"]
+    G --> H["Finalize metadata / feature version per upgrade guide"]
+    H --> I["Post-upgrade monitoring"]
 ~~~
 
-Trong mỗi bước, Kafka có thể chuyển partition leadership sang replica khác. Producer và consumer có thể gặp reconnect, retry hoặc rebalance. Client phải có retry policy và timeout phù hợp.
+At each step, Kafka may transfer partition leadership to another replica. Producers and consumers may experience reconnects, retries, or rebalances. Clients must have appropriate retry policies and timeouts.
 
-Rolling upgrade không phải cam kết zero downtime trong mọi cấu hình. Nếu topic có replication factor bằng 1, partition trên broker đang restart sẽ không có replica khác để phục vụ. Nếu min.insync.replicas quá cao so với số replica còn sống, producer dùng acks=all có thể nhận lỗi ghi. Nếu nhiều broker cùng restart, ISR có thể tụt dưới ngưỡng an toàn.
+A rolling upgrade is not a zero-downtime guarantee for every configuration. If a topic has a replication factor of 1, partitions on the restarting broker will have no other replica to serve traffic. If `min.insync.replicas` is too high relative to remaining live replicas, producers using `acks=all` may receive write errors. If multiple brokers restart together, ISR may drop below safe thresholds.
 
-### 1.1. Điều kiện để rolling upgrade an toàn
+### 1.1. Conditions for a Safe Rolling Upgrade
 
-- Các topic quan trọng có replication factor đủ lớn và replica phân bố qua fault domains.
-- Không có offline partition.
-- Under-replicated partition đã được xử lý trước maintenance.
-- ISR đủ lớn để chịu được việc tạm dừng một broker.
-- KRaft controller quorum khỏe và còn đa số controller hoạt động.
-- Disk, CPU, RAM và network còn headroom để replica catch-up.
-- Producer, consumer và ứng dụng chấp nhận reconnect/rebalance.
-- Có rollback decision gate và kế hoạch phục hồi dữ liệu.
-- Đã kiểm thử upgrade path trong staging với cấu hình gần production.
+- Critical topics have a sufficient replication factor and replicas distributed across fault domains.
+- No offline partitions exist.
+- Under-replicated partitions have been resolved before maintenance.
+- ISR is large enough to withstand pausing one broker.
+- KRaft controller quorum is healthy and retains a majority of active controllers.
+- Disk, CPU, RAM, and network have headroom for replica catch-up.
+- Producers, consumers, and applications tolerate reconnects/rebalances.
+- A rollback decision gate and data recovery plan are in place.
+- The upgrade path has been tested in staging with production-like configs.
 
-### 1.2. Phân biệt rolling restart và rolling upgrade
+### 1.2. Distinguishing Rolling Restart from Rolling Upgrade
 
-**Rolling restart** khởi động lại từng node nhưng giữ nguyên binary version. Thường dùng sau khi thay đổi cấu hình cần restart, JDK hoặc certificate.
+**Rolling restart** restarts each node while keeping the same binary version. Typically used after config changes requiring restart, JDK updates, or certificate updates.
 
-**Rolling upgrade** thay đổi binary version và có thể thay đổi protocol/feature version sau đó. Nó cần kiểm tra compatibility, API removals, metadata migration và downgrade boundary.
+**Rolling upgrade** changes the binary version and may subsequently change protocol/feature versions. It requires verifying compatibility, API removals, metadata migration, and downgrade boundaries.
 
-Một rolling upgrade có thể gồm nhiều rolling restart, nhưng không nên xem chúng là cùng một thao tác.
+A rolling upgrade may involve multiple rolling restarts, but they should not be treated as the same operation.
 
-## 2. Xác định upgrade path trước khi thay binary
+## 2. Identify the Upgrade Path Before Replacing Binaries
 
-Không phải phiên bản Kafka nào cũng có thể nâng trực tiếp lên mọi phiên bản mới. Upgrade path phải được kiểm tra trong trang Upgrading của phiên bản đích, release notes và compatibility matrix.
+Not every Kafka version can upgrade directly to every new version. The upgrade path must be checked in the target version's Upgrading page, release notes, and compatibility matrix.
 
-Tại thời điểm tài liệu Kafka 4.4.0 được công bố, hướng dẫn Apache Kafka 4.4 ghi nhận server upgrade trực tiếp từ các phiên bản 3.3.x đến 4.3.0. Kafka 4.x chỉ hỗ trợ KRaft; ZooKeeper mode đã bị loại bỏ.
+At the time Kafka 4.4.0 documentation was published, the Apache Kafka 4.4 guide documented direct server upgrades from versions 3.3.x through 4.3.0. Kafka 4.x supports KRaft only; ZooKeeper mode has been removed.
 
-| Phiên bản nguồn | Hướng đi khi mục tiêu là Kafka 4.4 |
+| Source Version | Path When Targeting Kafka 4.4 |
 |---|---|
-| Kafka 4.3.0 | Có trong dải upgrade được tài liệu 4.4 nêu |
-| Kafka 3.3.x đến 4.2.x | Có trong dải upgrade được tài liệu 4.4 nêu; kiểm tra đúng release note |
-| KRaft cũ hơn 3.3.x | Nâng qua 3.9.x trước, sau đó theo lộ trình 4.x |
-| ZooKeeper mode | Dùng Kafka 3.9 làm bridge release để migrate sang KRaft; hoàn tất migration rồi mới nâng lên 4.x |
-| Kafka rất cũ hoặc không nằm trong dải được hỗ trợ | Xây dựng chuỗi intermediate upgrade theo tài liệu từng release; không tự nhảy thẳng phiên bản |
+| Kafka 4.3.0 | Within the upgrade range documented by 4.4 |
+| Kafka 3.3.x to 4.2.x | Within the upgrade range documented by 4.4; check exact release notes |
+| KRaft older than 3.3.x | Upgrade through 3.9.x first, then follow the 4.x path |
+| ZooKeeper mode | Use Kafka 3.9 as bridge release to migrate to KRaft; complete migration before upgrading to 4.x |
+| Very old Kafka or outside supported range | Build an intermediate upgrade chain per each release's documentation; do not jump versions arbitrarily |
 
-Bảng này là ví dụ theo mục tiêu 4.4. Khi mục tiêu thay đổi, hãy kiểm tra lại trang Upgrading của release đích. Không dùng bảng này làm quy tắc vĩnh viễn cho các phiên bản tương lai.
+This table is an example targeting 4.4. When the target changes, re-verify the target release's Upgrading page. Do not treat this table as a permanent rule for future versions.
 
-### 2.1. Vì sao cần bridge release?
+### 2.1. Why Is a Bridge Release Needed?
 
-Một phiên bản bridge có thể hỗ trợ cả định dạng metadata cũ lẫn mới, cho phép cluster hoàn tất một bước migration trước khi bỏ hẳn cơ chế cũ.
+A bridge release can support both old and new metadata formats, allowing the cluster to finish a migration step before removing the old mechanism altogether.
 
-Với ZooKeeper-to-KRaft migration, Kafka 3.9 là bridge release cuối cùng được tài liệu KRaft hiện hành chỉ định. Migration thay đổi hệ thống lưu metadata của cluster; nó khác với nâng cấp binary. Không nên nâng binary và chuyển metadata mode trong cùng một thay đổi lớn nếu tài liệu không yêu cầu.
+For ZooKeeper-to-KRaft migration, Kafka 3.9 is the final bridge release designated by current KRaft documentation. Migration changes the cluster's metadata storage system; it differs from a binary upgrade. Do not upgrade binaries and switch metadata modes in the same large change unless required by documentation.
 
-### 2.2. ZooKeeper phải được migrate trước Kafka 4.x
+### 2.2. ZooKeeper Must Be Migrated Before Kafka 4.x
 
-Kafka 4.0 trở đi không còn hỗ trợ ZooKeeper mode. Một cluster vẫn dùng zookeeper.connect không thể chỉ thay binary thành Kafka 4.x rồi khởi động.
+Kafka 4.0 and later no longer support ZooKeeper mode. A cluster still using `zookeeper.connect` cannot simply swap binaries to Kafka 4.x and start up.
 
-Lộ trình tổng quát:
+General path:
 
 ~~~mermaid
 flowchart TD
-    A["Kafka ZooKeeper mode"] --> B["Nâng lên bridge release Kafka 3.9"]
-    B --> C["Thực hiện ZooKeeper to KRaft migration theo hướng dẫn 3.9"]
-    C --> D["Kiểm tra controller quorum và broker ở KRaft"]
-    D --> E["Hoàn tất migration và xác nhận không còn phụ thuộc ZooKeeper"]
-    E --> F["Thực hiện rolling upgrade Kafka 4.x"]
-    F --> G["Kiểm thử và chốt feature version"]
+    A["Kafka ZooKeeper mode"] --> B["Upgrade to bridge release Kafka 3.9"]
+    B --> C["Execute ZooKeeper to KRaft migration per 3.9 guide"]
+    C --> D["Verify controller quorum and brokers in KRaft"]
+    D --> E["Finalize migration and confirm no ZooKeeper dependency"]
+    E --> F["Execute Kafka 4.x rolling upgrade"]
+    F --> G["Test and finalize feature versions"]
 ~~~
 
-Các giai đoạn migration có thể bao gồm KRaft controller load metadata, hybrid phase, dual-write và finalization. Tên cấu hình, thứ tự restart và điều kiện hoàn tất phụ thuộc đúng release bridge. Phải dùng tài liệu migration của Kafka 3.9, không áp dụng một runbook cũ cho cluster khác phiên bản.
+Migration stages may include KRaft controller metadata loading, hybrid phase, dual-write, and finalization. Property names, restart ordering, and completion criteria depend on the exact bridge release. Use Kafka 3.9 migration documentation; do not apply an old runbook to a different cluster version.
 
-Sau khi migration được finalize, không thể đơn giản quay lại ZooKeeper mode. Hãy diễn tập migration và chuẩn bị backup/DR trước khi bắt đầu.
+Once migration is finalized, you cannot simply revert to ZooKeeper mode. Rehearse migration and prepare backup/DR before starting.
 
-### 2.3. Không bỏ qua các release note trung gian
+### 2.3. Never Skip Intermediate Release Notes
 
-Nếu đi qua nhiều phiên bản, đọc release note của từng phiên bản trong chuỗi. Một thay đổi có thể bị deprecated ở release A và bị xóa ở release B. Nếu chỉ đọc release note của phiên bản đích, đội ngũ có thể bỏ lỡ bước chuyển đổi cần làm từ trước.
+If stepping through multiple versions, read the release notes for every version in the chain. A change may be deprecated in release A and deleted in release B. Reading only the target version's release notes can cause teams to miss prerequisite transitions.
 
-Tập trung vào:
-- Broker configuration bị đổi tên hoặc xóa.
-- Java API bị deprecated hoặc removed.
-- Protocol/API version bị loại.
-- Thay đổi metadata/feature version.
-- Thay đổi group coordinator, transaction protocol hoặc Streams rebalance.
-- Thay đổi JDK và logging framework.
-- Thay đổi storage, KRaft quorum hoặc connector/plugin compatibility.
+Focus on:
+- Renamed or deleted broker configurations.
+- Deprecated or removed Java APIs.
+- Dropped protocol/API versions.
+- Metadata/feature version changes.
+- Group coordinator, transaction protocol, or Streams rebalance changes.
+- JDK and logging framework changes.
+- Storage, KRaft quorum, or connector/plugin compatibility changes.
 
-## 3. Binary version, protocol và metadata version
+## 3. Binary Version, Protocol, and Metadata Version
 
-### 3.1. Binary version
+### 3.1. Binary Version
 
-Binary version là version của gói Kafka mà process đang chạy. Trong rolling upgrade, từng node được chuyển sang binary mới trong khi các node khác vẫn chạy binary cũ.
+Binary version is the version of the Kafka package the process is running. During a rolling upgrade, individual nodes move to the new binary while other nodes continue running the old binary.
 
-Ví dụ:
+Example:
 - Broker-1: 4.4.0
 - Broker-2: 4.3.0
 - Broker-3: 4.3.0
 
-Đây là trạng thái chuyển tiếp. Không nên để cluster chạy lẫn phiên bản kéo dài ngoài khoảng thời gian được upgrade guide cho phép.
+This is a transitional state. Do not leave the cluster running mixed versions longer than permitted by the upgrade guide.
 
-### 3.2. Protocol compatibility
+### 3.2. Protocol Compatibility
 
-Kafka client và broker giao tiếp qua request/response protocol. Trong giai đoạn rolling upgrade, broker mới phải tương tác được với broker cũ và client hiện tại theo các API version mà chúng cùng hỗ trợ.
+Kafka clients and brokers communicate via a request/response protocol. During a rolling upgrade, new brokers must interoperate with old brokers and existing clients using mutually supported API versions.
 
-Khi một phiên bản mới loại bỏ API version cũ, client quá cũ có thể không kết nối được. Vì vậy, compatibility matrix phải được kiểm tra cho cả:
-- Java producer/consumer/AdminClient.
-- Spring Kafka và Spring Boot.
-- Kafka Connect worker và connector plugins.
-- Kafka Streams application.
+When a new version drops old API versions, overly old clients may fail to connect. Therefore, the compatibility matrix must be checked for:
+- Java producer/consumer/`AdminClient`.
+- Spring Kafka and Spring Boot.
+- Kafka Connect workers and connector plugins.
+- Kafka Streams applications.
 - MirrorMaker 2.
-- Client không thuộc Apache Kafka như librdkafka hoặc connector thương mại.
+- Non-Apache Kafka clients such as `librdkafka` or commercial connectors.
 
-### 3.3. Metadata version và feature version
+### 3.3. Metadata Version and Feature Version
 
-Trong KRaft, metadata.version điều khiển định dạng metadata và feature level mà cluster sử dụng. kraft.version điều khiển các khả năng của KRaft quorum như static hoặc dynamic controller membership.
+In KRaft, `metadata.version` controls the metadata format and feature level the cluster uses. `kraft.version` controls KRaft quorum capabilities such as static or dynamic controller membership.
 
-Các feature version được lưu trong metadata của cluster. Broker/controller mới có thể hỗ trợ feature level cao hơn nhưng cluster chưa nhất thiết đã kích hoạt level đó.
+Feature versions are stored in cluster metadata. New brokers/controllers may support higher feature levels even though the cluster has not yet activated those levels.
 
-Dùng kafka-features.sh để quan sát:
+Use `kafka-features.sh` to inspect:
 
 ~~~bash
 bin/kafka-features.sh \
@@ -148,11 +148,11 @@ bin/kafka-features.sh \
   describe
 ~~~
 
-Lệnh này cho biết feature, mức hỗ trợ và mức đã finalized. Với controller endpoint, có thể dùng --bootstrap-controller theo hướng dẫn của phiên bản.
+This command shows features, supported ranges, and finalized levels. For controller endpoints, `--bootstrap-controller` may be used per version documentation.
 
-### 3.4. Chốt feature version là bước riêng
+### 3.4. Finalizing Feature Versions Is a Separate Step
 
-Sau khi tất cả node đã chạy binary mới và cluster được kiểm tra ổn định, upgrade guide có thể yêu cầu chốt feature level bằng lệnh tương tự:
+After all nodes run the new binary and the cluster is verified stable, the upgrade guide may call for finalizing feature levels with a command such as:
 
 ~~~bash
 bin/kafka-features.sh \
@@ -161,21 +161,21 @@ bin/kafka-features.sh \
   --release-version 4.4
 ~~~
 
-Tên release version phải khớp với phiên bản đích và hướng dẫn chính thức của release đó. Không chạy lệnh này ngay sau khi thay binary đầu tiên.
+The release version name must match the target version and its official guide. Never run this command immediately after replacing the first binary.
 
---release-version nâng các feature version phù hợp mà cluster có thể hỗ trợ. Đây không phải lệnh cài binary. Khi metadata version được nâng, một số thay đổi metadata có thể khiến downgrade không còn được hỗ trợ.
+`--release-version` upgrades applicable feature versions supported by the cluster. This is not a binary installation command. Once metadata version is upgraded, certain metadata changes may make downgrade unsupported.
 
-### 3.5. Không sửa metadata version thủ công
+### 3.5. Do Not Edit Metadata Version Manually
 
-Không sửa trực tiếp metadata log hoặc cố thay đổi metadata version bằng cách chỉnh file nội bộ. Hãy dùng công cụ chính thức và đúng quy trình.
+Do not directly edit the metadata log or try to change the metadata version by altering internal files. Use official tools and proper procedures.
 
-Đối với cluster ZooKeeper đời cũ, inter.broker.protocol.version có thể xuất hiện trong upgrade procedure. Với KRaft hiện đại, metadata/feature version được quản lý qua kafka-features.sh. Không sao chép cấu hình của một release ZooKeeper cũ sang KRaft mới.
+For legacy ZooKeeper clusters, `inter.broker.protocol.version` may appear in upgrade procedures. With modern KRaft, metadata/feature versions are managed through `kafka-features.sh`. Do not copy configurations from an old ZooKeeper release to a modern KRaft cluster.
 
-### 3.6. Static và dynamic KRaft controller quorum
+### 3.6. Static and Dynamic KRaft Controller Quorum
 
-Kafka 4.1 bổ sung khả năng chuyển KRaft controller quorum từ cấu hình static sang dynamic. Đây là một feature/configuration migration riêng, không chỉ là thay binary. Feature level kraft.version=1 cho phép quản lý membership controller linh hoạt hơn.
+Kafka 4.1 adds the ability to migrate a KRaft controller quorum from static to dynamic configuration. This is a separate feature/configuration migration, not just a binary replacement. Feature level `kraft.version=1` enables more flexible controller membership management.
 
-Trước khi nâng feature, kiểm tra trạng thái hiện tại:
+Before upgrading the feature, inspect current state:
 
 ~~~bash
 bin/kafka-features.sh \
@@ -183,7 +183,7 @@ bin/kafka-features.sh \
   describe
 ~~~
 
-Nếu thiết kế yêu cầu dynamic quorum và release guide cho phép, nâng feature riêng:
+If design requires dynamic quorum and the release guide allows it, upgrade the feature individually:
 
 ~~~bash
 bin/kafka-features.sh \
@@ -192,7 +192,7 @@ bin/kafka-features.sh \
   --feature kraft.version=1
 ~~~
 
-Sau khi feature đã được nâng, cập nhật cấu hình trên tất cả broker và controller: bỏ controller.quorum.voters và khai báo controller.quorum.bootstrap.servers với endpoint của các controller. Ví dụ:
+After the feature is upgraded, update configurations on all brokers and controllers: remove `controller.quorum.voters` and declare `controller.quorum.bootstrap.servers` with controller endpoints. Example:
 
 ~~~properties
 process.roles=controller
@@ -201,32 +201,32 @@ controller.listener.names=CONTROLLER
 controller.quorum.bootstrap.servers=controller-1.example.com:9093,controller-2.example.com:9093,controller-3.example.com:9093
 ~~~
 
-Thực hiện config rollout theo hướng dẫn KRaft của đúng phiên bản, giữ controller quorum có đa số node hoạt động. Nếu không có nhu cầu chuyển sang dynamic quorum, không tự kích hoạt feature này chỉ vì binary mới hỗ trợ. Trước khi dùng upgrade --release-version, kiểm tra feature set mà lệnh sẽ finalize và xác định có cần migration cấu hình quorum đi kèm hay không.
+Execute the config rollout per the exact version's KRaft guide, keeping a majority of controller quorum nodes active. If there is no need to move to dynamic quorum, do not activate this feature merely because the new binary supports it. Before running `upgrade --release-version`, inspect the feature set the command will finalize and determine whether an accompanying quorum config migration is required.
 
-## 4. Chuẩn bị trước khi nâng cấp
+## 4. Pre-Upgrade Preparation
 
-### 4.1. Lập inventory
+### 4.1. Build an Inventory
 
-Ghi lại:
-- Kafka broker/controller version hiện tại.
-- Kafka cluster ID và node ID.
-- KRaft mode, controller quorum type và metadata/feature versions.
+Record:
+- Current Kafka broker/controller versions.
+- Kafka cluster ID and node IDs.
+- KRaft mode, controller quorum type, and metadata/feature versions.
 - JDK vendor/version.
-- process.roles, listener, log directory và metadata log directory.
-- Topic, partition, replication factor, min ISR và retention.
+- `process.roles`, listeners, log directories, and metadata log directory.
+- Topics, partitions, replication factors, min ISR, and retention.
 - Producer/consumer client versions.
 - Spring Boot/Spring Kafka versions.
-- Kafka Connect worker, connector plugin, converter và SMT versions.
+- Kafka Connect worker, connector plugin, converter, and SMT versions.
 - Kafka Streams application/library versions.
-- TLS/SASL mechanism, certificate và ACL.
-- Dynamic broker configs, quotas và custom plugin.
-- Monitoring, alerting và automation.
+- TLS/SASL mechanisms, certificates, and ACLs.
+- Dynamic broker configs, quotas, and custom plugins.
+- Monitoring, alerting, and automation.
 
-Inventory giúp xác định cấu hình nào cần thay đổi do deprecation/removal và cho phép đối chiếu trước/sau upgrade.
+An inventory identifies configs needing updates due to deprecations/removals and enables before/after upgrade comparison.
 
-### 4.2. Kiểm tra sức khỏe cluster
+### 4.2. Check Cluster Health
 
-Ví dụ kiểm tra partition chưa đủ replica:
+Example check for under-replicated partitions:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -235,7 +235,7 @@ bin/kafka-topics.sh \
   --under-replicated-partitions
 ~~~
 
-Kiểm tra partition không có leader:
+Check partitions without a leader:
 
 ~~~bash
 bin/kafka-topics.sh \
@@ -244,7 +244,7 @@ bin/kafka-topics.sh \
   --unavailable-partitions
 ~~~
 
-Kiểm tra metadata quorum:
+Check metadata quorum:
 
 ~~~bash
 bin/kafka-metadata-quorum.sh \
@@ -253,7 +253,7 @@ bin/kafka-metadata-quorum.sh \
   --status
 ~~~
 
-Kiểm tra feature versions:
+Check feature versions:
 
 ~~~bash
 bin/kafka-features.sh \
@@ -261,197 +261,197 @@ bin/kafka-features.sh \
   describe
 ~~~
 
-Cú pháp và công cụ có thể khác ở release cũ. Hãy chạy binary phù hợp với phiên bản hiện tại khi thực hiện preflight.
+Syntax and tools may differ in older releases. Run binaries matching the current version when performing preflight checks.
 
-Không bắt đầu upgrade nếu:
-- Có offline partition.
-- ISR liên tục shrink/expand.
-- Controller quorum mất ổn định.
-- Broker đang mất log directory.
-- Disk gần đầy hoặc replica catch-up quá chậm.
-- Có reassignment hoặc maintenance lớn chưa hoàn tất.
-- Producer/consumer đang có error rate cao không giải thích được.
+Do not start an upgrade if:
+- Offline partitions exist.
+- ISR is continuously shrinking/expanding.
+- Controller quorum is unstable.
+- A broker has an offline log directory.
+- Disks are nearly full or replica catch-up is excessively slow.
+- An ongoing reassignment or major maintenance is incomplete.
+- Producers/consumers are experiencing unexplained high error rates.
 
-### 4.3. Kiểm tra durability trước rolling restart
+### 4.3. Check Durability Before Rolling Restart
 
-Ví dụ topic có replication factor 3 và min.insync.replicas=2, producer dùng acks=all. Khi một broker dừng, hai replica còn lại có thể vẫn đủ ISR để tiếp tục ghi.
+For example, a topic with replication factor 3 and `min.insync.replicas=2` has producers using `acks=all`. When one broker stops, the remaining two replicas still satisfy ISR to continue writes.
 
-Nếu replication factor 2 và min ISR 2, khi một replica dừng, producer acks=all có thể không ghi được. Đây có thể là chính sách durability mong muốn, nhưng đội vận hành phải dự kiến tác động trước maintenance.
+With replication factor 2 and min ISR 2, when one replica stops, `acks=all` producers cannot write. That may be the intended durability policy, but operations must anticipate the impact before maintenance.
 
-Topic có replication factor 1 sẽ mất khả năng phục vụ khi broker chứa partition đó dừng. Rolling upgrade không thể che giấu giới hạn này.
+Topics with replication factor 1 lose availability whenever the broker hosting that partition stops. Rolling upgrades cannot mask that limitation.
 
-### 4.4. Chuẩn bị backup và rollback
+### 4.4. Prepare Backups and Rollback
 
-Lưu giữ:
-- Bản cấu hình broker/controller.
-- Topic configs, ACL, quotas và dynamic configs.
-- Certificate, truststore, keystore và secret inventory.
-- JDK, Kafka package và checksum.
-- Operator/CRD manifests nếu chạy Kubernetes.
-- Client dependency lockfile và connector plugin inventory.
-- Metadata/feature version trước upgrade.
-- Snapshot hoặc chiến lược phục hồi phù hợp với nền tảng.
-- DR cluster và quy trình failover đã kiểm thử.
+Retain:
+- Copies of broker/controller configs.
+- Topic configs, ACLs, quotas, and dynamic configs.
+- Certificate, truststore, keystore, and secret inventory.
+- JDK, Kafka packages, and checksums.
+- Operator/CRD manifests if running on Kubernetes.
+- Client dependency lockfiles and connector plugin inventory.
+- Pre-upgrade metadata/feature versions.
+- Snapshots or platform-appropriate recovery strategies.
+- DR cluster and tested failover procedures.
 
-Không coi việc giữ lại thư mục binary cũ là một rollback plan đầy đủ. Sau khi metadata version hoặc data format đã thay đổi, binary cũ có thể không đọc được dữ liệu mới.
+Do not treat keeping the old binary directory as a complete rollback plan. Once metadata versions or data formats change, old binaries may be unable to read the new data.
 
-Không copy đè log directory đang hoạt động để tạo “backup nóng”. Dùng quy trình backup/restore hoặc replication được thiết kế cho Kafka.
+Never copy over live log directories to create a "hot backup." Use backup/restore or replication processes designed for Kafka.
 
-### 4.5. Staging và rehearsal
+### 4.5. Staging and Rehearsal
 
-Staging nên gần production về:
-- Kafka version và KRaft topology.
-- Topic count, partition count và replication factor.
+Staging should mirror production in:
+- Kafka version and KRaft topology.
+- Topic count, partition count, and replication factor.
 - Security configuration.
 - Producer/consumer client versions.
-- Connector plugins và Streams applications.
-- Disk type, network latency và CPU/RAM.
-- Traffic pattern và message size.
+- Connector plugins and Streams applications.
+- Disk type, network latency, and CPU/RAM.
+- Traffic patterns and message sizes.
 
-Diễn tập đủ các bước: nâng client, rolling broker, controller restart, feature finalization, smoke test và rollback decision. Ghi lại thời gian từng bước để dự đoán maintenance window.
+Rehearse all steps: upgrading clients, rolling brokers, restarting controllers, finalizing features, smoke testing, and rollback decisions. Time each step to estimate the maintenance window.
 
-## 5. Compatibility của client và ứng dụng
+## 5. Client and Application Compatibility
 
-### 5.1. Quy tắc client/broker
+### 5.1. Client/Broker Rules
 
-Không phải client library mới nhất luôn tương thích đầy đủ với mọi broker cũ. Đọc compatibility matrix cho cặp phiên bản cụ thể.
+The newest client library is not always fully compatible with every old broker. Read the compatibility matrix for the specific version pair.
 
-Một mốc quan trọng là Kafka 4.0:
-- Protocol API versions trước 0.10.x đã bị loại bỏ.
-- Client 0.x, 1.x và 2.0 không tương thích với broker 4.0.
-- Client 2.1 đến 2.8 có compatibility một phần và giới hạn theo API.
-- Client 3.x được liệt kê là tương thích đầy đủ với broker 4.0.
-- Trước khi nâng client lên 4.0, broker cần đạt tối thiểu 2.1 theo upgrade guide.
-- Trước khi nâng broker lên 4.0, client Apache Kafka cần từ 2.1 trở lên.
+A major milestone is Kafka 4.0:
+- Protocol API versions older than 0.10.x have been removed.
+- Clients 0.x, 1.x, and 2.0 are incompatible with 4.0 brokers.
+- Clients 2.1 through 2.8 have partial compatibility with API limitations.
+- Clients 3.x are listed as fully compatible with 4.0 brokers.
+- Before upgrading clients to 4.0, brokers must be at least 2.1 per the upgrade guide.
+- Before upgrading brokers to 4.0, Apache Kafka clients must be 2.1 or higher.
 
-Đây là ví dụ cụ thể cho Kafka 4.0. Với release đích khác, kiểm tra compatibility matrix hiện hành thay vì suy rộng mọi con số.
+These are specific examples for Kafka 4.0. For other target releases, inspect the current compatibility matrix rather than generalizing numbers.
 
 ### 5.2. JDK
 
-Kafka 4.0 đã bỏ Java 8. Broker và Kafka Connect yêu cầu Java 17 trở lên; client và Kafka Streams có mức yêu cầu riêng theo module. Kafka 4.4 có ma trận JDK riêng và có thể khác release cũ.
+Kafka 4.0 dropped Java 8. Brokers and Kafka Connect require Java 17 or higher; clients and Kafka Streams have per-module requirements. Kafka 4.4 has its own JDK matrix that may differ from earlier releases.
 
-Trước khi nâng JDK:
-1. Kiểm tra JDK được Kafka server đích hỗ trợ.
-2. Kiểm tra JDK của Spring Boot/Spring Kafka application.
-3. Kiểm tra connector plugin và thư viện native.
-4. Kiểm tra TLS provider, GC flags và logging.
-5. Chạy staging với cùng JDK vendor/version.
+Before upgrading the JDK:
+1. Check JDKs supported by the target Kafka server.
+2. Check the JDK of Spring Boot/Spring Kafka applications.
+3. Check connector plugins and native libraries.
+4. Check TLS providers, GC flags, and logging.
+5. Run staging on the exact JDK vendor/version.
 
-Không nâng Kafka, JDK, Spring Boot và connector plugin cùng một lúc nếu không có lý do bắt buộc.
+Do not upgrade Kafka, JDK, Spring Boot, and connector plugins simultaneously unless strictly necessary.
 
-### 5.3. Spring Kafka và Spring Boot
+### 5.3. Spring Kafka and Spring Boot
 
-Spring Kafka sử dụng Kafka Java client bên dưới. Cần kiểm tra:
-- Spring Boot BOM quản lý phiên bản Spring Kafka nào.
-- Spring Kafka version đó kéo theo kafka-clients version nào.
-- Client API đã bị loại bỏ ở Kafka 4.0 có còn được ứng dụng gọi không.
-- Error handler, retry topic, DLT, transaction và observation có thay đổi behavior không.
-- Serializer/deserializer và custom partitioner có dùng API deprecated không.
+Spring Kafka uses the Kafka Java client underneath. Check:
+- Which Spring Kafka version the Spring Boot BOM manages.
+- Which `kafka-clients` version that Spring Kafka version pulls in.
+- Whether client APIs removed in Kafka 4.0 are still called by the application.
+- Whether error handlers, retry topics, DLT, transactions, and observation changed behavior.
+- Whether serializers/deserializers and custom partitioners use deprecated APIs.
 
-Không chỉ đổi kafka-clients độc lập nếu Spring Boot quản lý dependency qua BOM. Kiểm tra dependency tree và dùng version matrix chính thức của Spring Boot/Spring Kafka.
+Do not change `kafka-clients` independently if Spring Boot manages dependencies via a BOM. Inspect the dependency tree and follow the official Spring Boot/Spring Kafka version matrix.
 
 ### 5.4. Kafka Streams
 
-Kafka Streams có upgrade guide riêng. Kiểm tra:
-- Streams API version và broker compatibility.
-- State store format, changelog và repartition topics.
-- Application ID và topology compatibility.
-- Custom processor, serializer/deserializer và state store plugin.
-- Rebalance protocol và consumer group protocol.
-- Exactly-once processing và transaction coordinator behavior.
-- Thời gian restore state sau rolling restart.
+Kafka Streams has its own upgrade guide. Check:
+- Streams API version and broker compatibility.
+- State store formats, changelog topics, and repartition topics.
+- Application ID and topology compatibility.
+- Custom processors, serializers/deserializers, and state store plugins.
+- Rebalance protocols and consumer group protocols.
+- Exactly-once processing and transaction coordinator behavior.
+- State restoration time after rolling restarts.
 
-Kafka Streams app có thể cần thay đổi code do API bị xóa, kể cả khi broker upgrade thành công. Với topology có state lớn, cần đo thời gian restore và đảm bảo không làm downstream mất freshness quá lâu.
+Kafka Streams apps may require code changes due to removed APIs even if broker upgrades succeed. For topologies with large state, measure restore duration and ensure downstream freshness does not degrade unacceptably.
 
-Kafka 4.4 có một điểm cần chú ý: static membership qua group.instance.id khi dùng group.protocol=streams yêu cầu cả broker và client chạy 4.4 trở lên. Broker cũ hơn 4.4 sẽ từ chối heartbeat và Kafka Streams client có thể shutdown. Nếu cần downgrade broker xuống dưới 4.4, phải bỏ group.instance.id khỏi các app dùng Streams protocol và restart các app trước khi downgrade.
+Kafka 4.4 has an important note: static membership via `group.instance.id` when using `group.protocol=streams` requires both brokers and clients running 4.4 or higher. Brokers older than 4.4 reject heartbeats and Kafka Streams clients may shut down. If needing to downgrade brokers below 4.4, remove `group.instance.id` from apps using the Streams protocol and restart the apps before downgrading.
 
 ### 5.5. Kafka Connect
 
-Connect worker là Kafka client và cần tương thích với broker. Kiểm tra:
-- Worker version và Kafka client library.
-- Connector plugin version.
-- Converter và Schema Registry client.
-- SMT và custom plugin.
-- Internal topics: config, offset và status.
-- Connector task state và restart behavior.
-- Secret provider và callback handler.
-- Distributed worker rebalance.
+A Connect worker is a Kafka client and must be compatible with brokers. Check:
+- Worker version and Kafka client library.
+- Connector plugin versions.
+- Converters and Schema Registry client.
+- SMTs and custom plugins.
+- Internal topics: config, offset, and status.
+- Connector task state and restart behavior.
+- Secret providers and callback handlers.
+- Distributed worker rebalances.
 
-Nâng broker không tự nâng connector plugin. Nâng Connect worker có thể làm task restart hoặc rebalance. Thực hiện theo từng worker và kiểm tra connector/task state trước khi tiếp tục.
+Upgrading brokers does not automatically upgrade connector plugins. Upgrading Connect workers can trigger task restarts or rebalances. Proceed one worker at a time and check connector/task states before continuing.
 
-## 6. Rolling upgrade broker theo từng node
+## 6. Rolling Upgrade Brokers One Node at a Time
 
-Quy trình sau là khung vận hành. Thứ tự chi tiết và health gate phải tuân theo upgrade guide của source/target version.
+The following procedure is an operational framework. Exact ordering and health gates must follow the source/target upgrade guide.
 
-### 6.1. Trước node đầu tiên
+### 6.1. Before the First Node
 
-1. Xác nhận upgrade path được hỗ trợ.
-2. Hoàn tất client compatibility remediation.
-3. Kiểm tra cluster health và controller quorum.
-4. Xác nhận backup/DR và rollback boundary.
-5. Chuẩn bị binary, JDK và cấu hình đã review.
-6. Xác nhận log directory và metadata log directory được giữ nguyên.
-7. Thông báo maintenance window và owner.
-8. Bắt đầu với một broker ít rủi ro theo kế hoạch.
+1. Confirm a supported upgrade path.
+2. Complete client compatibility remediation.
+3. Verify cluster health and controller quorum.
+4. Confirm backup/DR and rollback boundary.
+5. Prepare reviewed binaries, JDK, and configurations.
+6. Confirm log directories and metadata log directory are preserved.
+7. Announce the maintenance window and owners.
+8. Start with a low-risk broker per plan.
 
-### 6.2. Nâng một broker
+### 6.2. Upgrading One Broker
 
-Với mỗi broker:
+For each broker:
 
-1. Chuyển leadership hoặc để Kafka thực hiện controlled shutdown theo runbook của nền tảng.
-2. Dừng broker một cách có kiểm soát.
-3. Cài hoặc chuyển sang binary version đích.
-4. Giữ đúng cấu hình, node.id, cluster.id, log directories, metadata log directory và security material.
-5. Khởi động broker với JDK và binary mới.
-6. Chờ broker đăng ký lại và trở về trạng thái phục vụ request.
-7. Kiểm tra log startup, controller connection và authentication.
-8. Chờ replica catch-up; xác nhận ISR trở lại mức bình thường.
-9. Kiểm tra Produce/Fetch latency, request errors, disk và network.
-10. Chỉ chuyển sang broker tiếp theo khi health gate đạt.
+1. Transfer leadership or let Kafka perform a controlled shutdown per platform runbook.
+2. Stop the broker in a controlled manner.
+3. Install or switch to the target binary version.
+4. Preserve exact configs, `node.id`, `cluster.id`, log directories, metadata log directory, and security materials.
+5. Start the broker with the new JDK and binary.
+6. Wait for the broker to re-register and return to serving requests.
+7. Check startup logs, controller connection, and authentication.
+8. Wait for replica catch-up; confirm ISR returns to normal.
+9. Check Produce/Fetch latency, request errors, disk, and network.
+10. Proceed to the next broker only when the health gate passes.
 
-Không nâng đồng thời nhiều broker thuộc cùng cluster nếu tài liệu hoặc thiết kế không cho phép. Không để một partition mất tất cả replica đang ISR trong lúc thao tác.
+Never upgrade multiple brokers in the same cluster simultaneously unless permitted by documentation and design. Never leave a partition with zero in-sync replicas during the operation.
 
-### 6.3. KRaft controller nodes
+### 6.3. KRaft Controller Nodes
 
-Với dedicated controller quorum:
-- Controller là thành viên của metadata quorum, không phải broker phục vụ record traffic.
-- Quorum cần đa số controller hoạt động để tiếp tục xử lý metadata.
-- Với ba controller, chỉ một controller có thể tạm dừng mà vẫn giữ đa số.
-- Nâng từng controller theo thứ tự trong upgrade guide, chờ node quay lại và quorum ổn định trước khi tiếp tục.
-- Không restart đồng thời hai trong ba controller.
-- Kiểm tra active controller, metadata log replication và quorum health sau mỗi bước.
+For a dedicated controller quorum:
+- Controllers are members of the metadata quorum, not brokers serving record traffic.
+- The quorum requires a majority of active controllers to continue processing metadata.
+- With three controllers, only one controller can be paused while maintaining a majority.
+- Upgrade controllers one at a time in the order given in the upgrade guide, waiting for the node to return and the quorum to stabilize before continuing.
+- Never restart two of three controllers simultaneously.
+- Check the active controller, metadata log replication, and quorum health after each step.
 
-Với combined mode (process.roles=broker,controller), broker và controller cùng nằm trong một process nên không thể nâng controller tách biệt với broker. Kafka khuyến nghị combined mode cho môi trường nhỏ/dev; production quan trọng nên cân nhắc tách role để vận hành độc lập.
+In combined mode (`process.roles=broker,controller`), broker and controller run in the same process, so controllers cannot be upgraded independently of brokers. Kafka recommends combined mode for small/dev environments; critical production deployments should consider separating roles for independent operation.
 
-### 6.4. Health gate sau mỗi broker
+### 6.4. Health Gate After Each Broker
 
-| Tín hiệu | Điều kiện tiếp tục |
+| Signal | Condition to Proceed |
 |---|---|
-| Broker availability | Node online và nhận request |
-| Offline partitions | Không tăng, mục tiêu bằng 0 |
-| Under-replicated partitions | Trở về baseline/0 trước node tiếp theo |
-| ISR | Replica bắt kịp, không shrink liên tục |
-| KRaft quorum | Có leader, metadata lag ổn định |
-| Produce/Fetch | Error rate và latency trong ngưỡng |
-| Consumer | Lag không tăng bất thường, rebalance hoàn tất |
-| Storage | Log directory online, disk latency ổn định |
-| JVM | GC, heap và thread ổn định |
-| Security | TLS/SASL/ACL hoạt động |
-| Connect/Streams | Worker, connector task và Streams app khỏe |
+| Broker availability | Node online and accepting requests |
+| Offline partitions | No increase; target is 0 |
+| Under-replicated partitions | Returned to baseline/0 before next node |
+| ISR | Replicas caught up, no continuous shrinking |
+| KRaft quorum | Has leader, metadata lag stable |
+| Produce/Fetch | Error rate and latency within threshold |
+| Consumer | Lag not spiking abnormally, rebalances complete |
+| Storage | Log directories online, disk latency stable |
+| JVM | GC, heap, and threads stable |
+| Security | TLS/SASL/ACLs functioning |
+| Connect/Streams | Workers, connector tasks, and Streams apps healthy |
 
-Nếu health gate không đạt, dừng rollout và điều tra. Không tiếp tục chỉ vì broker process đã chạy.
+If a health gate fails, halt the rollout and investigate. Never proceed merely because the broker process started.
 
-## 7. Chốt feature version sau khi toàn cluster đã nâng binary
+## 7. Finalizing Feature Versions After the Entire Cluster Has Upgraded Binaries
 
-Khi tất cả broker/controller đã chạy binary đích:
-1. Xác minh cluster health.
-2. Kiểm tra feature versions bằng kafka-features.sh describe.
-3. Kiểm tra release notes và feature nào sẽ được bật.
-4. Xác nhận ứng dụng/client đã sẵn sàng với behavior mới.
-5. Chạy lệnh feature upgrade theo đúng phiên bản đích.
-6. Đọc lại feature versions và theo dõi cluster.
+Once all brokers/controllers are running the target binary:
+1. Verify cluster health.
+2. Check feature versions using `kafka-features.sh describe`.
+3. Review release notes and which features will be enabled.
+4. Confirm applications/clients are ready for new behavior.
+5. Run the feature upgrade command for the exact target version.
+6. Re-read feature versions and monitor the cluster.
 
-Ví dụ cho Kafka 4.4:
+Example for Kafka 4.4:
 
 ~~~bash
 bin/kafka-features.sh \
@@ -460,333 +460,333 @@ bin/kafka-features.sh \
   --release-version 4.4
 ~~~
 
-Lệnh trên là bước chốt feature level, không phải thay binary. Chỉ chạy sau khi hoàn tất rolling upgrade và validation theo hướng dẫn release.
+This command is the feature-level finalization step, not a binary replacement. Run it only after completing the rolling upgrade and validation per the release guide.
 
-Không kích hoạt một feature riêng lẻ chỉ vì thấy nó được hỗ trợ. Feature như dynamic controller membership, Streams rebalance protocol hoặc share groups có thể yêu cầu client upgrade, config migration và quy trình riêng.
+Do not activate an individual feature merely because it appears supported. Features like dynamic controller membership, Streams rebalance protocol, or share groups may require client upgrades, config migrations, and dedicated procedures.
 
-## 8. Các thay đổi cần chú ý khi nâng lên Kafka 4.x và 4.4
+## 8. Key Changes to Watch When Upgrading to Kafka 4.x and 4.4
 
-### 8.1. Kafka 4.0 loại bỏ ZooKeeper mode
+### 8.1. Kafka 4.0 Removes ZooKeeper Mode
 
-Kafka 4.x chỉ chạy KRaft. Nếu cluster đang dùng ZooKeeper, phải migrate sang KRaft trước. Các cấu hình zookeeper.connect và nhiều ZooKeeper-specific properties không còn dùng trong KRaft.
+Kafka 4.x runs KRaft only. If the cluster uses ZooKeeper, migrate to KRaft beforehand. Properties like `zookeeper.connect` and many ZooKeeper-specific settings are no longer used in KRaft.
 
-### 8.2. API và config bị loại bỏ
+### 8.2. Removed APIs and Configs
 
-Kafka 4.0 loại bỏ nhiều API đã deprecated:
-- log.message.format.version và message.format.version.
-- Một số producer partitioner class cũ.
-- Một số AdminClient API cũ.
-- Các class/tool cũ thuộc Kafka package.
-- Các API Streams đã deprecated từ trước.
+Kafka 4.0 removes many previously deprecated APIs:
+- `log.message.format.version` and `message.format.version`.
+- Certain legacy producer partitioner classes.
+- Certain legacy `AdminClient` APIs.
+- Legacy classes/tools in Kafka packages.
+- Previously deprecated Streams APIs.
 
-Hãy compile và test ứng dụng với Kafka client version đích. Một ứng dụng có thể chạy với broker mới nhưng không compile do Java API đã bị xóa.
+Compile and test applications against the target Kafka client version. An application might run against new brokers yet fail to compile due to deleted Java APIs.
 
-### 8.3. Kafka 4.4 thay đổi liên quan OAuthBearer
+### 8.3. Kafka 4.4 Changes Related to OAuthBearer
 
-Nếu broker dùng OAuthBearer JWT validator và cấu hình JWKS endpoint, Kafka 4.4 yêu cầu sasl.oauthbearer.expected.audience và sasl.oauthbearer.expected.issuer. Broker có thể fail startup nếu thiếu các giá trị này.
+If brokers use the OAuthBearer JWT validator and configure a JWKS endpoint, Kafka 4.4 requires `sasl.oauthbearer.expected.audience` and `sasl.oauthbearer.expected.issuer`. Brokers may fail startup if these values are missing.
 
-Trước khi rolling restart:
-- Kiểm tra listener đang bật OAUTHBEARER.
-- Kiểm tra JWKS endpoint và issuer.
-- Cấu hình expected audience/issuer đúng với token thực tế.
-- Kiểm tra staging với token hợp lệ và token sai audience.
-- Không bật allow-unverified để né lỗi cấu hình trong production.
+Before rolling restarts:
+- Check listeners with `OAUTHBEARER` enabled.
+- Check the JWKS endpoint and issuer.
+- Configure expected audience/issuer matching actual tokens.
+- Test in staging with valid tokens and wrong-audience tokens.
+- Do not enable `allow-unverified` to bypass configuration errors in production.
 
-### 8.4. Storage directory và kafka-storage tool ở Kafka 4.4
+### 8.4. Storage Directories and `kafka-storage` Tool in Kafka 4.4
 
-Kafka 4.4 thay đổi quy tắc tương thích của storage directory được format bằng kafka-storage tool. Broker phải cùng phiên bản hoặc mới hơn phiên bản của tool đã format directory, bất kể giá trị --release-version.
+Kafka 4.4 changes compatibility rules for storage directories formatted by the `kafka-storage` tool. Brokers must be the same version as or newer than the tool version that formatted the directory, regardless of `--release-version`.
 
-Vì vậy:
-- Không chạy kafka-storage.sh format trên log directory đang có dữ liệu như một bước thông thường của rolling upgrade.
-- Không dùng kafka-storage.sh từ binary mới để format directory mà sau đó định chạy bằng broker cũ.
-- Giữ nguyên cluster ID, node ID và metadata/log directory hiện có.
-- Chỉ format storage cho node mới hoặc cluster mới theo đúng hướng dẫn provisioning của phiên bản.
-- Kiểm tra tool version và broker version trước khi thêm node vào cluster.
+Therefore:
+- Do not run `kafka-storage.sh format` on log directories containing existing data as a routine rolling-upgrade step.
+- Do not use `kafka-storage.sh` from a new binary to format a directory intended to run on an older broker.
+- Preserve existing cluster ID, node ID, and metadata/log directories.
+- Format storage only for new nodes or new clusters following the version's provisioning guide.
+- Verify tool version and broker version before adding nodes to a cluster.
 
-Đây là điểm đặc biệt quan trọng khi dùng automation tự động format volume lúc Pod khởi động.
+This is especially critical when using automation that automatically formats volumes on Pod startup.
 
-### 8.5. Các thay đổi Kafka 4.4 khác
+### 8.5. Other Kafka 4.4 Changes
 
-| Thay đổi | Việc cần làm |
+| Change | Action Needed |
 |---|---|
-| broker.id deprecated | Ưu tiên node.id trong cấu hình KRaft và automation |
-| kafka-broker-api-versions.sh deprecated | Dùng kafka-cluster.sh api-versions |
-| Streams static membership với group.protocol=streams yêu cầu broker/client 4.4+ | Kiểm tra group.instance.id và version đồng bộ |
-| Controller unregister cần metadata version 4.4-IV2 | Chỉ dùng khi thực sự quản lý membership và đã hiểu feature level |
-| Connect internal topic auto-creation có cấu hình mới | Kiểm tra cách provisioning internal topics của worker |
+| `broker.id` deprecated | Prefer `node.id` in KRaft configs and automation |
+| `kafka-broker-api-versions.sh` deprecated | Use `kafka-cluster.sh api-versions` |
+| Streams static membership with `group.protocol=streams` requires 4.4+ brokers/clients | Check `group.instance.id` and align versions |
+| Unregistering controller requires metadata version `4.4-IV2` | Use only when managing membership and feature level is understood |
+| Connect internal topic auto-creation has new configs | Verify how worker internal topics are provisioned |
 
-Không cần bật mọi tính năng mới trong cùng đợt nâng cấp. Trước hết đạt trạng thái binary ổn định, sau đó lập change riêng cho tính năng cần sử dụng.
+There is no need to turn on every new feature during the same upgrade wave. Reach a stable binary state first, then create separate changes for features you intend to adopt.
 
-## 9. Nâng cấp trong Kubernetes hoặc dùng operator
+## 9. Upgrading in Kubernetes or Using an Operator
 
-Khi Kafka chạy qua operator, quy trình có thêm lớp version compatibility của Kubernetes, operator và CRD.
+When Kafka runs via an operator, the workflow adds Kubernetes, operator, and CRD version compatibility layers.
 
-Trước khi thay Kafka version:
-- Kiểm tra operator hỗ trợ source và target Kafka versions.
-- Kiểm tra CRD schema và upgrade path của operator.
-- Đọc tài liệu về rolling update và controller/broker role.
-- Xác nhận PodDisruptionBudget, anti-affinity và topology spread.
-- Kiểm tra PVC, storage class và volume mount.
-- Kiểm tra operator có tự thay image khi sửa Kafka CR hay không.
-- Kiểm tra thay đổi có gây rolling restart hay yêu cầu migration không.
+Before changing the Kafka version:
+- Check whether the operator supports the source and target Kafka versions.
+- Check CRD schemas and the operator upgrade path.
+- Read documentation on rolling updates and controller/broker roles.
+- Confirm `PodDisruptionBudget`, anti-affinity, and topology spread.
+- Check PVCs, storage classes, and volume mounts.
+- Check whether modifying the Kafka CR triggers automatic image replacement.
+- Check whether changes trigger rolling restarts or require migration.
 
-Một quy trình chung:
-1. Nâng operator/CRD trước hoặc sau theo đúng compatibility matrix.
-2. Chờ operator reconcile ổn định.
-3. Thay Kafka version trong CR hoặc cấu hình mà operator quản lý.
-4. Theo dõi từng broker/controller Pod.
-5. Kiểm tra ISR và KRaft quorum sau mỗi node.
-6. Chỉ chốt feature version khi cluster đã chạy binary đích và operator hỗ trợ bước đó.
-7. Kiểm tra operator status và Kafka metrics.
+A general sequence:
+1. Upgrade the operator/CRDs before or after per the exact compatibility matrix.
+2. Wait for operator reconciliation to stabilize.
+3. Change the Kafka version in the CR or operator-managed config.
+4. Monitor each broker/controller Pod.
+5. Check ISR and KRaft quorum after each node.
+6. Finalize feature versions only after the cluster runs the target binary and the operator supports that step.
+7. Check operator status and Kafka metrics.
 
-Không tự sửa StatefulSet/Pod do operator quản lý nếu không có hướng dẫn. Operator có thể reconcile và ghi đè thay đổi. Không xóa PVC để ép node khởi tạo lại trong lúc upgrade.
+Do not manually edit operator-managed StatefulSets/Pods without explicit instructions. The operator may reconcile and overwrite edits. Never delete PVCs to force nodes to reinitialize during an upgrade.
 
-## 10. Nâng cấp trên managed Kafka service
+## 10. Upgrading on a Managed Kafka Service
 
-Với managed service, provider có thể thực hiện broker rolling upgrade theo maintenance window hoặc yêu cầu khách hàng chọn version. Người dùng vẫn phải chuẩn bị ứng dụng.
+With managed services, the provider may perform broker rolling upgrades during maintenance windows or require customers to choose versions. Users still must prepare applications.
 
-Kiểm tra:
-- Version đích và source version được hỗ trợ.
-- Provider có hỗ trợ upgrade trực tiếp hay yêu cầu intermediate version.
-- Maintenance window và thời gian dự kiến.
-- Broker connection reset, leader movement và client retry.
-- API/config bị giới hạn hoặc khác Apache Kafka.
-- Quota, partition count và storage capacity.
+Verify:
+- Supported target and source versions.
+- Whether the provider supports direct upgrade or requires an intermediate version.
+- Maintenance window and estimated duration.
+- Broker connection resets, leader movement, and client retries.
+- Restricted APIs/configs or differences from Apache Kafka.
+- Quotas, partition counts, and storage capacity.
 - Client compatibility, Connect/Streams compatibility.
-- SLA, support escalation và rollback policy.
-- Có thể downgrade hay phải restore sang cluster mới.
+- SLA, support escalation, and rollback policies.
+- Whether downgrade is possible or requires restoring to a new cluster.
 
-Không giả định managed service cho phép dùng kafka-features.sh hoặc truy cập controller. Dùng quy trình và công cụ của nhà cung cấp.
+Do not assume a managed service allows running `kafka-features.sh` or accessing controllers. Use the provider's tools and procedures.
 
-## 11. Rollback và ranh giới không thể quay lại
+## 11. Rollback and the Point of No Return
 
-Rollback binary chỉ an toàn khi:
-- Phiên bản cũ vẫn tương thích với metadata version hiện tại.
-- Không có metadata change mà binary cũ không đọc được.
-- Không kích hoạt feature mới chỉ có ở phiên bản đích.
-- Storage directory chưa được format bởi tool mới theo cách không tương thích.
-- Các client/app chưa phụ thuộc behavior mới.
-- Release guide xác nhận downgrade path được hỗ trợ.
+Binary rollback is only safe when:
+- The old version remains compatible with the current metadata version.
+- No metadata changes unreadable by the old binary have occurred.
+- No new features exclusive to the target version were activated.
+- Storage directories were not formatted incompatibly by a newer tool.
+- Clients/apps do not rely on new behavior.
+- The release guide confirms the downgrade path is supported.
 
-Sau khi chốt metadata version có metadata changes, downgrade có thể không được hỗ trợ. Kafka 4.0 và 4.3 có ghi chú metadata downgrade không được hỗ trợ trong các release có metadata changes. Với 4.4, phải kiểm tra release note và metadata version cụ thể trước khi quyết định.
+Once a metadata version containing metadata changes is finalized, downgrade may no longer be supported. Kafka 4.0 and 4.3 note that metadata downgrade is unsupported in releases with metadata changes. For 4.4, check the exact release notes and metadata version before deciding.
 
-### 11.1. Khi nào dừng và rollback?
+### 11.1. When to Stop and Roll Back?
 
-Có thể cân nhắc rollback binary nếu:
-- Broker mới liên tục crash hoặc không join cluster.
-- Controller quorum không ổn định.
-- ISR giảm không hồi phục.
-- Request error/latency vượt ngưỡng và không thể khắc phục trong maintenance window.
-- Client không tương thích hoặc connector/Streams không hoạt động.
-- Có regression dữ liệu hoặc transaction.
+Consider binary rollback if:
+- New brokers repeatedly crash or fail to join the cluster.
+- Controller quorum becomes unstable.
+- ISR shrinks and fails to recover.
+- Request errors/latency exceed thresholds and cannot be fixed within the maintenance window.
+- Clients are incompatible or connectors/Streams stop functioning.
+- Data or transaction regressions occur.
 
-Trước khi rollback, kiểm tra metadata version và feature level. Không hạ binary nếu release guide không cho phép.
+Before rolling back, check the metadata version and feature levels. Never downgrade binaries if the release guide forbids it.
 
-### 11.2. Khi không thể downgrade
+### 11.2. When Downgrade Is Impossible
 
-Nếu metadata hoặc storage đã thay đổi không tương thích, phương án phục hồi có thể là:
-- Sửa lỗi tiến về phía trước bằng patch release.
-- Khôi phục từ backup hợp lệ.
-- Chuyển traffic sang DR cluster.
-- Dựng cluster mới ở phiên bản phù hợp và migrate dữ liệu bằng replication.
-- Chấp nhận downtime có kiểm soát theo RTO đã định.
+If metadata or storage changed incompatibly, recovery options may include:
+- Forward-fixing via a patch release.
+- Restoring from a valid backup.
+- Failing over traffic to a DR cluster.
+- Standing up a new cluster on the appropriate version and migrating data via replication.
+- Accepting controlled downtime within the defined RTO.
 
-Không xóa log directory hoặc format lại volume để ép broker cũ chạy. Việc đó có thể làm mất dữ liệu.
+Never delete log directories or reformat volumes to force old brokers to run. Doing so can cause data loss.
 
-### 11.3. Rollback decision gate
+### 11.3. Rollback Decision Gate
 
-| Thời điểm | Khả năng rollback |
+| Point in Time | Rollback Feasibility |
 |---|---|
-| Trước khi dừng node đầu tiên | Trở về trạng thái ban đầu |
-| Đang rolling binary, metadata chưa nâng | Có thể có đường quay lại nếu compatibility cho phép |
-| Tất cả binary mới, chưa chốt feature | Có thể có đường rollback, cần kiểm tra từng release |
-| Sau khi chốt metadata/feature version | Có thể không downgrade được |
-| Sau khi dùng feature mới hoặc thay storage format | Phải kiểm tra rõ khả năng tương thích; không giả định downgrade |
+| Before stopping the first node | Return to initial state |
+| During rolling binaries, metadata not upgraded | A return path may exist if compatibility allows |
+| All new binaries, features not finalized | Rollback path may exist; verify per release |
+| After finalizing metadata/feature versions | May not be downgradable |
+| After using new features or changing storage format | Must explicitly check compatibility; never assume downgrade |
 
-Bảng này là khung ra quyết định, không thay thế downgrade guide của release cụ thể.
+This table is a decision framework and does not replace the downgrade guide of a specific release.
 
-## 12. Kiểm thử sau upgrade
+## 12. Post-Upgrade Testing
 
-### 12.1. Broker và replication
+### 12.1. Brokers and Replication
 
-- Tất cả broker/controller online.
-- KRaft quorum có leader và metadata replication ổn định.
-- Không có offline partition.
-- Under-replicated partition trở về baseline.
-- ISR ổn định.
-- Leader distribution hợp lý.
-- Disk log directory và metadata directory online.
+- All brokers/controllers online.
+- KRaft quorum has a leader and stable metadata replication.
+- Zero offline partitions.
+- Under-replicated partitions returned to baseline.
+- Stable ISR.
+- Reasonable leader distribution.
+- Disk log directories and metadata directories online.
 
-### 12.2. Producer và consumer
+### 12.2. Producers and Consumers
 
-- Producer gửi record với key và value serializer thực tế.
-- Producer acks, idempotence và retry behavior đúng.
-- Consumer đọc đúng topic/partition và commit offset.
-- Consumer group rebalance hoàn tất.
-- Consumer lag không tăng bất thường.
-- Retry topic và dead-letter topic hoạt động.
-- Transactional producer commit/abort hoạt động theo kỳ vọng.
-- Ordering trong partition vẫn được giữ theo key/partitioning strategy.
+- Producers send records with real key and value serializers.
+- Producer acks, idempotence, and retry behavior are correct.
+- Consumers read the right topics/partitions and commit offsets.
+- Consumer group rebalances complete.
+- Consumer lag does not rise abnormally.
+- Retry topics and dead-letter topics function.
+- Transactional producer commits/aborts behave as expected.
+- Ordering within partitions is preserved per key/partitioning strategy.
 
-### 12.3. Connect và Streams
+### 12.3. Connect and Streams
 
 - Connect worker REST API healthy.
-- Connector/task state RUNNING.
-- Converter, SMT và plugin load thành công.
-- Internal topics có replication factor và ACL đúng.
-- Streams app restore state thành công.
-- Changelog/repartition topics hoạt động.
-- Rebalance và processing guarantee không thay đổi ngoài dự kiến.
+- Connector/task states `RUNNING`.
+- Converters, SMTs, and plugins load successfully.
+- Internal topics have correct replication factors and ACLs.
+- Streams apps restore state successfully.
+- Changelog/repartition topics operate properly.
+- Rebalance and processing guarantees show no unexpected changes.
 
-### 12.4. Security và observability
+### 12.4. Security and Observability
 
-- TLS handshake và hostname verification thành công.
-- SASL mechanism và credential hoạt động.
-- ACL cho topic, group và transactional ID đúng.
-- Quota và audit log vẫn có hiệu lực.
-- Metrics/JMX exporter tương thích.
-- Alert broker down, ISR shrink, offline partition và consumer lag hoạt động.
-- Log format và logging configuration không bị mất sau nâng cấp.
+- TLS handshakes and hostname verification succeed.
+- SASL mechanisms and credentials work.
+- ACLs for topics, groups, and transactional IDs are accurate.
+- Quotas and audit logs remain effective.
+- Metrics/JMX exporters are compatible.
+- Alerts for broker down, ISR shrink, offline partitions, and consumer lag function.
+- Log formats and logging configs are not lost after upgrade.
 
-## 13. Theo dõi trong và sau maintenance
+## 13. Monitoring During and After Maintenance
 
-Theo dõi dashboard theo timeline của từng broker:
-- Broker up/down và startup duration.
+Track dashboards along each broker's timeline:
+- Broker up/down and startup duration.
 - Controller leader/quorum status.
-- Offline và under-replicated partitions.
+- Offline and under-replicated partitions.
 - ISR shrink/expand.
-- Produce/Fetch request latency và error rate.
-- Request handler idle, network processor và connection count.
-- Disk latency, free space, log directory failures.
-- JVM heap, GC pause, thread count và CPU.
-- Consumer lag, rebalance count và commit failures.
+- Produce/Fetch request latency and error rate.
+- Request handler idle, network processor, and connection count.
+- Disk latency, free space, and log directory failures.
+- JVM heap, GC pauses, thread count, and CPU.
+- Consumer lag, rebalance count, and commit failures.
 - Transaction coordinator errors.
-- Connect task failures và Streams restore/rebalance.
+- Connect task failures and Streams restore/rebalance.
 - Authentication/authorization failures.
 
-So sánh với baseline trước upgrade. Một cluster có thể online nhưng vẫn bị suy giảm throughput, p99 latency hoặc consumer freshness.
+Compare against the pre-upgrade baseline. A cluster can be online while still suffering degraded throughput, p99 latency, or consumer freshness.
 
-Giữ thời gian theo dõi đủ dài để quan sát:
+Keep monitoring long enough to observe:
 - Peak traffic.
-- Retention/compaction cycle.
-- Consumer replay.
-- Transaction timeout.
+- Retention/compaction cycles.
+- Consumer replays.
+- Transaction timeouts.
 - Scheduled connector tasks.
-- Backup và batch job.
+- Backups and batch jobs.
 
-Không kết thúc maintenance chỉ vì health check ngay sau restart đã xanh.
+Do not end maintenance simply because health checks right after restart are green.
 
-## 14. Ví dụ runbook nâng Kafka 3.9 KRaft lên 4.4
+## 14. Example Runbook: Upgrading Kafka 3.9 KRaft to 4.4
 
-Ví dụ này minh họa cluster đã ở KRaft, nằm trong dải version được tài liệu Kafka 4.4 hỗ trợ và đã kiểm tra compatibility. Nó không thay thế upgrade guide cụ thể của release đang chạy.
+This example illustrates a cluster already on KRaft, within the version range supported by Kafka 4.4 docs, with compatibility already checked. It does not replace the exact upgrade guide for your running release.
 
-### Giai đoạn A — Preflight
+### Phase A — Preflight
 
-1. Xác nhận broker và metadata version hiện tại.
-2. Kiểm tra controller quorum và partition health.
-3. Xác nhận client/Connect/Streams versions đáp ứng yêu cầu.
-4. Kiểm tra JDK và cấu hình đã bị deprecated.
-5. Kiểm tra OAuth expected issuer/audience nếu có JWKS.
-6. Kiểm tra node.id, storage directories và automation format.
-7. Xác nhận backup/DR và rollback decision gate.
-8. Chạy staging upgrade và workload smoke test.
+1. Confirm current broker and metadata versions.
+2. Check controller quorum and partition health.
+3. Confirm client/Connect/Streams versions meet requirements.
+4. Check JDK and deprecated configs.
+5. Check OAuth expected issuer/audience if using JWKS.
+6. Check `node.id`, storage directories, and formatting automation.
+7. Confirm backup/DR and rollback decision gate.
+8. Run staging upgrade and workload smoke tests.
 
-### Giai đoạn B — Rolling binary
+### Phase B — Rolling Binaries
 
-1. Nâng một broker theo đúng quy trình triển khai.
-2. Chờ broker online, replica catch-up và ISR bình thường.
-3. Kiểm tra produce/fetch, request latency và logs.
-4. Tiếp tục broker kế tiếp.
-5. Nâng các dedicated controller từng node theo thứ tự tài liệu, giữ đa số quorum.
-6. Với combined nodes, coi mỗi node là cả broker lẫn controller và duy trì quorum/ISR trong suốt rollout.
-7. Dừng rollout nếu bất kỳ health gate nào thất bại.
+1. Upgrade one broker per deployment procedure.
+2. Wait for broker online, replica catch-up, and normal ISR.
+3. Check produce/fetch, request latency, and logs.
+4. Proceed to the next broker.
+5. Upgrade dedicated controllers one node at a time per documentation order, maintaining quorum majority.
+6. For combined nodes, treat each node as both broker and controller and maintain quorum/ISR throughout rollout.
+7. Stop rollout if any health gate fails.
 
-### Giai đoạn C — Validation và feature finalization
+### Phase C — Validation and Feature Finalization
 
-1. Xác nhận mọi node chạy binary 4.4.
-2. Kiểm tra kafka-features.sh describe.
-3. Kiểm thử producer/consumer/transaction.
-4. Kiểm tra Connect và Streams.
-5. Kiểm tra security và metrics.
-6. Chạy feature upgrade theo release guide.
-7. Đọc lại feature versions và theo dõi sau maintenance.
+1. Confirm all nodes run 4.4 binaries.
+2. Run `kafka-features.sh describe`.
+3. Test producer/consumer/transactions.
+4. Check Connect and Streams.
+5. Check security and metrics.
+6. Run feature upgrade per release guide.
+7. Re-read feature versions and monitor post-maintenance.
 
-### Giai đoạn D — Kết thúc
+### Phase D — Closure
 
-- Lưu version inventory và kết quả validation.
-- Cập nhật runbook và rollback boundary.
-- Ghi lại deprecated config/API cần xử lý ở release sau.
-- Theo dõi latency, throughput, consumer lag và error rate.
-- Chỉ đóng maintenance khi toàn bộ owner xác nhận.
+- Save version inventory and validation results.
+- Update runbooks and rollback boundary.
+- Note deprecated configs/APIs to remediate in future releases.
+- Monitor latency, throughput, consumer lag, and error rate.
+- Close maintenance only when all owners confirm.
 
-## 15. Anti-pattern thường gặp
+## 15. Common Anti-Patterns
 
-- **Nhảy qua version không được hỗ trợ:** cluster có thể không đọc được metadata hoặc protocol mới.
-- **Nâng ZooKeeper cluster thẳng lên Kafka 4.x:** Kafka 4.x không còn ZooKeeper mode.
-- **Migration KRaft và software upgrade cùng lúc:** khó xác định lỗi thuộc metadata migration hay binary.
-- **Nâng nhiều broker đồng thời:** làm ISR và availability giảm ngoài dự kiến.
-- **Bỏ qua controller quorum:** broker có thể online nhưng cluster không thể commit metadata.
-- **Chốt feature version trước khi validation:** có thể đóng mất đường downgrade.
-- **Nghĩ giữ binary cũ là đủ rollback:** metadata/storage có thể không tương thích.
-- **Format lại log directory trong rolling upgrade:** có thể làm mất dữ liệu hoặc tạo cluster identity sai.
-- **Dùng kafka-storage.sh mới để format volume cho broker cũ:** vi phạm quy tắc tương thích storage tool của Kafka 4.4.
-- **Bỏ qua client compatibility:** broker nâng xong nhưng Spring Kafka, Connect hoặc Streams client fail.
-- **Không test transaction:** producer thường có thể chạy nhưng transactional flow có thể lỗi.
-- **Chỉ kiểm tra broker process:** không phát hiện ISR, latency, consumer lag hoặc Connect task failure.
-- **Đổi JDK, Kafka, Spring Boot và connector cùng một đợt:** khó cô lập nguyên nhân regression.
-- **Không có health gate:** rollout tiếp tục dù node trước chưa ổn định.
+- **Skipping unsupported versions:** cluster may fail to read new metadata or protocols.
+- **Upgrading a ZooKeeper cluster straight to Kafka 4.x:** Kafka 4.x no longer has ZooKeeper mode.
+- **Combining KRaft migration and software upgrade simultaneously:** difficult to isolate metadata migration issues from binary issues.
+- **Upgrading multiple brokers simultaneously:** drops ISR and availability unexpectedly.
+- **Ignoring the controller quorum:** brokers may be online while the cluster cannot commit metadata.
+- **Finalizing feature versions before validation:** can close off the downgrade path.
+- **Assuming keeping old binaries is enough for rollback:** metadata/storage may be incompatible.
+- **Reformatting log directories during rolling upgrade:** can cause data loss or wrong cluster identity.
+- **Using a new `kafka-storage.sh` to format volumes for old brokers:** violates Kafka 4.4 storage tool compatibility rules.
+- **Skipping client compatibility:** broker upgrade finishes while Spring Kafka, Connect, or Streams clients fail.
+- **Not testing transactions:** standard producers may work while transactional flows fail.
+- **Checking only broker processes:** misses ISR, latency, consumer lag, or Connect task failures.
+- **Changing JDK, Kafka, Spring Boot, and connectors together:** difficult to isolate regression root causes.
+- **No health gates:** rollout continues despite the previous node not stabilizing.
 
-## 16. Production checklist
+## 16. Production Checklist
 
-### Upgrade path và compatibility
-- [ ] Source/target version nằm trong upgrade path được hỗ trợ.
-- [ ] Đã đọc release notes của các phiên bản trung gian.
-- [ ] ZooKeeper cluster đã migrate sang KRaft nếu target là Kafka 4.x.
-- [ ] Kafka client, Spring Kafka, Connect, Streams và plugin đã được kiểm tra compatibility.
-- [ ] JDK target nằm trong ma trận hỗ trợ.
+### Upgrade Path and Compatibility
+- [ ] Source/target versions are on a supported upgrade path.
+- [ ] Release notes of intermediate versions have been read.
+- [ ] ZooKeeper clusters migrated to KRaft if targeting Kafka 4.x.
+- [ ] Kafka clients, Spring Kafka, Connect, Streams, and plugins verified for compatibility.
+- [ ] Target JDK is within the support matrix.
 
-### Cluster health
-- [ ] Không có offline partition.
-- [ ] Under-replicated partition đã được xử lý.
-- [ ] ISR đủ chịu rolling restart.
-- [ ] KRaft quorum ổn định.
-- [ ] Disk/CPU/RAM/network có headroom.
-- [ ] Không có reassignment hoặc incident chưa hoàn tất.
+### Cluster Health
+- [ ] No offline partitions.
+- [ ] Under-replicated partitions resolved.
+- [ ] ISR sufficient to tolerate rolling restarts.
+- [ ] KRaft quorum stable.
+- [ ] Disk/CPU/RAM/network have headroom.
+- [ ] No ongoing reassignments or unresolved incidents.
 
-### Thực hiện
-- [ ] Binary và checksum đã được xác minh.
-- [ ] Config diff đã được review.
-- [ ] Log directory, metadata directory, cluster ID và node ID được giữ nguyên.
-- [ ] Mỗi broker được nâng từng node.
-- [ ] Dedicated controllers được nâng từng node và giữ quorum majority.
-- [ ] Health gate PASS trước node tiếp theo.
-- [ ] Storage format tool được dùng đúng version và đúng mục đích.
+### Execution
+- [ ] Binaries and checksums verified.
+- [ ] Config diff reviewed.
+- [ ] Log directories, metadata directory, cluster ID, and node IDs preserved.
+- [ ] Each broker upgraded one node at a time.
+- [ ] Dedicated controllers upgraded one node at a time while preserving quorum majority.
+- [ ] Health gates PASS before next node.
+- [ ] Storage format tool used at the right version and for the right purpose.
 
-### Feature và rollback
-- [ ] Feature versions đã được ghi nhận trước upgrade.
-- [ ] Chỉ chốt feature version sau validation.
-- [ ] Downgrade boundary được xác định theo metadata changes.
-- [ ] Không giả định binary rollback luôn khả thi.
-- [ ] DR/backup và phương án forward recovery đã được kiểm tra.
+### Features and Rollback
+- [ ] Feature versions recorded before upgrade.
+- [ ] Feature versions finalized only after validation.
+- [ ] Downgrade boundary defined based on metadata changes.
+- [ ] Binary rollback not assumed always feasible.
+- [ ] DR/backups and forward recovery plans verified.
 
-### Sau upgrade
-- [ ] Produce/Fetch smoke test thành công.
-- [ ] Consumer group, retry, DLT và transaction hoạt động.
-- [ ] Connect tasks và Streams state restore hoạt động.
-- [ ] TLS/SASL/ACL/quota hoạt động.
-- [ ] Metrics và alerts hoạt động.
-- [ ] Latency, throughput, consumer lag và ISR ổn định qua peak traffic.
-- [ ] Runbook và inventory đã được cập nhật.
+### Post-Upgrade
+- [ ] Produce/Fetch smoke tests pass.
+- [ ] Consumer groups, retries, DLT, and transactions function.
+- [ ] Connect tasks and Streams state restores function.
+- [ ] TLS/SASL/ACLs/quotas function.
+- [ ] Metrics and alerts function.
+- [ ] Latency, throughput, consumer lag, and ISR stable across peak traffic.
+- [ ] Runbooks and inventory updated.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Rolling upgrade giúp nâng Kafka mà không cần dừng toàn bộ cluster, nhưng chỉ an toàn khi đi đúng upgrade path, giữ đủ replica và controller quorum, kiểm tra client compatibility và nâng từng node qua health gate.
+Rolling upgrades allow upgrading Kafka without stopping the entire cluster, but they are only safe when following a supported upgrade path, preserving sufficient replicas and controller quorum, verifying client compatibility, and stepping node by node through health gates.
 
-Với KRaft, hãy phân biệt binary version với metadata/feature version. Nâng binary trước, kiểm chứng hành vi, rồi mới chốt feature level theo hướng dẫn release. Với ZooKeeper, hoàn tất migration sang KRaft trên bridge release trước khi nâng lên Kafka 4.x. Không xem downgrade là điều hiển nhiên sau khi metadata hoặc storage đã thay đổi.
+With KRaft, distinguish binary version from metadata/feature version. Upgrade binaries first, validate behavior, and only then finalize feature levels per the release guide. With ZooKeeper, complete migration to KRaft on the bridge release before moving to Kafka 4.x. Never take downgrade for granted once metadata or storage has changed.
 
-Hãy diễn tập trên staging, chuẩn bị client và ứng dụng, theo dõi ISR/latency/consumer lag, kiểm tra Connect/Streams/transaction và ghi rõ rollback boundary. Một lần nâng cấp chỉ hoàn tất khi dữ liệu, ứng dụng và vận hành đều ổn định sau maintenance.
+Rehearse in staging, prepare clients and applications, monitor ISR/latency/consumer lag, test Connect/Streams/transactions, and explicitly document the rollback boundary. An upgrade is complete only when data, applications, and operations are stable after maintenance.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.4 — Upgrading: https://kafka.apache.org/44/getting-started/upgrade/
 - Apache Kafka 4.4 — Compatibility: https://kafka.apache.org/44/getting-started/compatibility/

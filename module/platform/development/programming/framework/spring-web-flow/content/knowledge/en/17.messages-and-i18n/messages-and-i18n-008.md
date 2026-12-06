@@ -1,73 +1,73 @@
-# Vòng đời thông báo qua render và redirect
+# Message Lifecycle Across Render and Redirect
 
-Trong một hành trình Spring Web Flow, người dùng có thể gửi biểu mẫu, nhận lỗi kiểm tra, sửa dữ liệu rồi gửi lại. Ứng dụng cũng có thể cần thông báo rằng một thao tác đã hoàn tất sau khi flow chuyển sang màn hình tiếp theo. Những thông báo này phải gắn với đúng flow execution và xuất hiện ở đúng lần render, kể cả khi Spring Web Flow chuyển request theo mô hình POST–Redirect–GET.
+In a Spring Web Flow journey, a user can submit a form, receive validation errors, correct the data, and submit again. The application may also need to announce that an operation completed after the flow moves to the next screen. These messages must stay attached to the right flow execution and appear on the right render pass, even when Spring Web Flow routes requests through the POST–Redirect–GET pattern.
 
-Bài này thuộc chương **Thông báo và ngôn ngữ** của module **SPRING_WEB_FLOW**. Trọng tâm là vòng đời của thông báo qua các lần xử lý request, render view và redirect; cách dùng **MessageContext**, **flashScope** và mã thông báo đa ngôn ngữ để thông tin không biến mất quá sớm hoặc xuất hiện lặp lại ở màn hình không liên quan.
+This lesson belongs to the **Messages and Internationalization** chapter of the `SPRING_WEB_FLOW` module. The focus is on message lifecycles across request processing, view rendering, and redirects; how to use **`MessageContext`**, **`flashScope`**, and internationalized message codes so information neither vanishes too early nor repeats on unrelated screens.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt render view với redirect sang URL thực thi của flow.
-- Giải thích vì sao redirect sau POST không đồng nghĩa với khởi chạy một flow mới.
-- Tạo thông báo bằng **MessageContext** và **MessageBuilder** trong action hoặc transition.
-- Hiển thị thông báo chung và thông báo gắn với một trường biểu mẫu.
-- Chọn giữa **requestScope**, **flashScope**, **flowScope** và **MessageContext** theo vòng đời cần thiết.
-- Dùng message code và MessageSource để hiển thị thông báo theo locale.
-- Kiểm thử thông báo sau redirect, sau render và khi người dùng tiếp tục sang state khác.
+- Distinguish view rendering from redirecting to a flow execution URL.
+- Explain why a redirect after POST does not mean starting a brand-new flow.
+- Create messages with **`MessageContext`** and **`MessageBuilder`** inside actions or transitions.
+- Display global messages and messages attached to a specific form field.
+- Choose between **`requestScope`**, **`flashScope`**, **`flowScope`**, and **`MessageContext`** based on required lifetime.
+- Use message codes and `MessageSource` to render messages by locale.
+- Test messages after redirects, after renders, and when users advance to another state.
 
-## 1. Render và redirect là hai bước khác nhau
+## 1. Render and Redirect Are Two Distinct Steps
 
-**Render** là lúc ứng dụng tạo nội dung view để trả về trình duyệt. **Redirect** là phản hồi HTTP yêu cầu trình duyệt gửi một request mới đến URL được chỉ định, thường thông qua mã trạng thái 3xx và header **Location**.
+**Render** is when the application generates view content to return to the browser. **Redirect** is an HTTP response instructing the browser to issue a new request to a specified URL, typically via a 3xx status code and a **`Location`** header.
 
-Trong một flow, người dùng thường gửi POST để phát ra event. Flow xử lý event, chạy action hoặc transition rồi tạm dừng tại view-state kế tiếp. Với cấu hình phổ biến, **FlowHandlerAdapter** chuyển trình duyệt đến URL thực thi của flow bằng redirect. Trình duyệt gửi GET đến URL đó, mang theo execution key để tiếp tục đúng flow execution đang tồn tại.
+In a flow, users commonly submit a POST request to trigger an event. The flow handles the event, runs actions or transitions, and pauses at the next `view-state`. Under standard configuration, **`FlowHandlerAdapter`** sends the browser to the flow execution URL via a redirect. The browser sends a GET request to that URL, carrying the execution key to resume the exact existing flow execution.
 
 ~~~mermaid
 sequenceDiagram
-    participant B as Trình duyệt
+    participant B as Browser
     participant D as DispatcherServlet
     participant A as FlowHandlerAdapter
     participant F as FlowExecutor
     participant M as MessageContext
     participant V as View
 
-    B->>D: POST URL execution + event
-    D->>A: Chuyển request cho flow
-    A->>F: Tiếp tục flow execution
-    F->>F: Chạy action và transition
-    F->>M: Ghi thông báo
-    F-->>A: Flow pause tại view-state
-    A-->>B: 3xx Location chứa execution key
-    B->>D: GET URL execution
-    D->>A: Tiếp tục cùng flow execution
-    A->>F: Khôi phục trạng thái flow
-    F->>V: Render view cùng message context
-    V-->>B: HTML có thông báo
+    B->>D: POST execution URL + event
+    D->>A: Dispatch request to flow
+    A->>F: Resume flow execution
+    F->>F: Run actions and transitions
+    F->>M: Record messages
+    F-->>A: Flow pauses at view-state
+    A-->>B: 3xx Location with execution key
+    B->>D: GET execution URL
+    D->>A: Resume same flow execution
+    A->>F: Restore flow state
+    F->>V: Render view with message context
+    V-->>B: HTML containing messages
 ~~~
 
-Redirect trong chuỗi này là một phần của flow execution. Nó không khởi chạy lại flow từ đầu. Execution key trong URL giúp Spring Web Flow tìm đúng execution để render view tiếp theo. Đây là cách áp dụng POST–Redirect–GET (PRG), hạn chế việc trình duyệt gửi lại POST khi người dùng tải lại trang sau khi gửi biểu mẫu.
+The redirect in this sequence is part of the same flow execution. It does not restart the flow from scratch. The execution key in the URL lets Spring Web Flow locate the exact execution to render the next view. This implements POST–Redirect–GET (PRG), reducing the chance of browsers re-submitting POST forms when users reload the page.
 
-Hành vi redirect có thể được tùy chỉnh trong cấu hình handler adapter. Khi cần chẩn đoán, hãy kiểm tra response thực tế, header **Location**, execution key và cấu hình redirect của ứng dụng thay vì giả định mọi request đều trả về cùng một mã trạng thái.
+Redirect behavior can be customized in the handler adapter configuration. When diagnosing issues, inspect the actual HTTP response, **`Location`** header, execution key, and application redirect settings rather than assuming every request returns the same status code.
 
-## 2. Chọn nơi lưu thông báo theo vòng đời
+## 2. Choosing Message Storage by Lifecycle
 
-Spring Web Flow có nhiều nơi giữ dữ liệu. Mỗi nơi phục vụ một thời gian sống khác nhau:
+Spring Web Flow offers multiple places to store data. Each serves a different lifetime:
 
-| Cơ chế | Vòng đời | Dùng khi |
+| Mechanism | Lifecycle | When to use |
 |---|---|---|
-| **requestScope** | Trong request hiện tại. | Dữ liệu chỉ cần khi đang xử lý một request; không dùng để giữ thông báo qua redirect. |
-| **flashScope** | Tạm thời cho view kế tiếp được render trong flow. | Một thông tin một lần cần xuất hiện ở màn hình tiếp theo rồi không tiếp tục chiếm chỗ trong flow. |
-| **flowScope** | Trong suốt flow execution. | Trạng thái nghiệp vụ hoặc dữ liệu cần dùng qua nhiều bước. |
-| **conversationScope** | Trong conversation của flow gốc và các subflow liên quan. | Ngữ cảnh cần chia sẻ giữa các flow execution trong cùng conversation. |
-| **MessageContext** | Ngữ cảnh thông báo của flow execution, dùng để thêm, truy vấn và xóa message. | Lỗi validation, cảnh báo và thông tin cần hiển thị trong view của flow. |
+| **`requestScope`** | Within the current HTTP request. | Data needed only during one request; not for keeping messages across a redirect. |
+| **`flashScope`** | Temporarily until the next view rendered in the flow. | A one-time value that must appear on the next screen and then leave the flow. |
+| **`flowScope`** | Throughout the entire flow execution. | Business state or data shared across multiple steps. |
+| **`conversationScope`** | Throughout the conversation of the parent flow and related subflows. | Context shared across flow executions within the same conversation. |
+| **`MessageContext`** | Flow execution's message context for adding, querying, and clearing messages. | Validation errors, warnings, and info to display in flow views. |
 
-Đừng dùng **flowScope** làm nơi lưu mọi thông báo. Nếu một thông báo chỉ có ý nghĩa ở màn hình kế tiếp, lưu nó như dữ liệu tạm trong **flashScope** hoặc tạo message cho view cần hiển thị. Nếu lưu một chuỗi thông báo lâu dài trong flow scope mà không quản lý thời điểm xóa, thông báo cũ có thể xuất hiện lại khi người dùng quay về state hoặc mở một màn hình khác.
+Do not use **`flowScope`** as a dumping ground for every message. If a message only makes sense on the very next screen, keep it as temporary data in **`flashScope`** or build a message for the target view. If you store a long-lived message string in flow scope without managing when it is cleared, stale messages can reappear when users go back or visit another screen.
 
-**MessageContext** được thiết kế cho thông báo và có thể gắn message với một source, ví dụ tên trường **email**. **flashScope** phù hợp cho dữ liệu tạm thời cần được view kế tiếp đọc, chẳng hạn một cờ hoặc nội dung hiển thị một lần. Hai cơ chế có mục đích liên quan nhưng không thay thế hoàn toàn cho nhau.
+**`MessageContext`** is built specifically for messages and can link a message to a source such as the **`email`** field. **`flashScope`** suits temporary values the next view needs to read, like a one-time flag or banner text. Both mechanisms have related goals, yet neither fully replaces the other.
 
-## 3. Tạo thông báo bằng MessageContext
+## 3. Creating Messages with MessageContext
 
-Trong action của Spring Web Flow, có thể lấy **MessageContext** từ **RequestContext**. **MessageBuilder** tạo message với severity, source và mã thông báo:
+Inside a Spring Web Flow action, retrieve **`MessageContext`** from **`RequestContext`**. **`MessageBuilder`** constructs a message with severity, source, and message code:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -91,7 +91,7 @@ public class SubmitBookingAction extends AbstractAction {
                     .error()
                     .source("email")
                     .code("booking.email.required")
-                    .defaultText("Vui lòng nhập địa chỉ email.")
+                    .defaultText("Please enter an email address.")
                     .build());
 
             return new Event(this, "error");
@@ -100,7 +100,7 @@ public class SubmitBookingAction extends AbstractAction {
         messages.addMessage(new MessageBuilder()
                 .info()
                 .code("booking.details.accepted")
-                .defaultText("Thông tin đã được tiếp nhận.")
+                .defaultText("Your details have been received.")
                 .build());
 
         return new Event(this, "success");
@@ -108,22 +108,22 @@ public class SubmitBookingAction extends AbstractAction {
 }
 ~~~
 
-Các phần quan trọng:
+Key parts:
 
-- **getMessageContext()** lấy ngữ cảnh thông báo của request/flow hiện tại.
-- **error()** đánh dấu thông báo lỗi; **info()** tạo thông báo thông tin.
-- **source("email")** liên kết lỗi với trường email để view có thể hiển thị gần trường đó.
-- **code(...)** cung cấp mã tra cứu trong MessageSource.
-- **defaultText(...)** là nội dung dự phòng nếu không tìm thấy mã trong message bundle.
-- **addMessage(...)** thêm thông báo vào MessageContext.
+- **`getMessageContext()`** retrieves the current request/flow message context.
+- **`error()`** marks an error message; **`info()`** creates an informational message.
+- **`source("email")`** links the error to the email field so the view can render it nearby.
+- **`code(...)`** provides the lookup key in `MessageSource`.
+- **`defaultText(...)`** provides fallback text if the key is missing from message bundles.
+- **`addMessage(...)`** adds the message to `MessageContext`.
 
-Ví dụ dùng **AbstractAction** để trả event **error** hoặc **success** cho flow quyết định state tiếp theo. Trong ứng dụng thực tế, hãy thay điều kiện minh họa bằng kiểm tra hợp lệ của đối tượng biểu mẫu và gọi dịch vụ nghiệp vụ ở thời điểm phù hợp.
+This example uses **`AbstractAction`** to return event **`error`** or **`success`** so the flow can choose the next state. In real applications, replace the illustrative check with full form object validation and invoke business services at the appropriate stage.
 
-Một thông báo thành công chỉ nên được thêm sau khi thao tác nghiệp vụ hoàn tất. Nếu dịch vụ ghi dữ liệu thất bại, hãy tạo thông báo lỗi phù hợp và đưa người dùng về state có thể xử lý tiếp, thay vì phát thông báo thành công trước khi biết kết quả.
+A success message should only be added after the business operation finishes. If the write service fails, emit an appropriate error message and return the user to a recoverable state rather than emitting success before knowing the outcome.
 
-## 4. Nối action với state và transition
+## 4. Wiring Actions to States and Transitions
 
-Flow có thể định tuyến event submit đến action-state để kiểm tra dữ liệu. Nếu action trả về **error**, flow quay lại màn hình nhập; nếu trả về **success**, flow chuyển đến màn hình rà soát:
+A flow can route the `submit` event to an `action-state` to check data. If the action returns **`error`**, the flow goes back to the input screen; if it returns **`success`**, the flow moves to the review screen:
 
 ~~~xml
 <var name="booking" class="com.example.booking.Booking"/>
@@ -145,13 +145,13 @@ Flow có thể định tuyến event submit đến action-state để kiểm tra
 <end-state id="completed" view="booking/completed"/>
 ~~~
 
-Khi action trả về **error**, flow quay lại view **edit**. Thông báo lỗi đã được thêm vào MessageContext và view có thể hiển thị khi được render lại. Khi action trả về **success**, thông báo thông tin có thể được hiển thị ở view **review**.
+When the action returns **`error`**, the flow goes back to the **`edit`** view. The error message was added to `MessageContext` and the view can display it when re-rendered. When the action returns **`success`**, the info message can appear on the **`review`** view.
 
-Trong ví dụ trên, bean **submitBookingAction** phải được đăng ký trong Spring context và có thể được biểu thức của flow truy cập. Nếu dùng tên bean khác, hãy cập nhật expression tương ứng. Việc chuyển đến action-state không tự làm mất flow execution; request tiếp theo vẫn tiếp tục cùng execution nếu flow pause và handler adapter thực hiện redirect.
+In this example, the **`submitBookingAction`** bean must be registered in the Spring context and reachable by flow expressions. If you use another bean name, update the expression accordingly. Transitioning to an `action-state` does not terminate the flow execution; subsequent requests continue the same execution once the flow pauses and the handler adapter redirects.
 
-## 5. Hiển thị thông báo trong view
+## 5. Displaying Messages in the View
 
-Với JSP, view có thể đọc message context từ **flowRequestContext**. Ví dụ minh họa:
+In JSP, a view can read the message context from **`flowRequestContext`**. Illustrative example:
 
 ~~~jsp
 <%@ taglib prefix="c" uri="http://java.sun.com/jsp/jstl/core" %>
@@ -166,89 +166,89 @@ Với JSP, view có thể đọc message context từ **flowRequestContext**. V�
 </c:forEach>
 ~~~
 
-Đây là vùng hiển thị thông báo chung. Nếu cần phân biệt severity, view có thể đọc thuộc tính severity của message để gắn class CSS phù hợp. Hãy kiểm tra kiểu severity và cách expose message của phiên bản Spring Web Flow đang dùng khi xây dựng view cụ thể.
+This is a global message area. If you need to distinguish severities, the view can read each message's severity property to attach an appropriate CSS class. Check the severity type and message exposure API of your Spring Web Flow version when building concrete views.
 
-Thông báo gắn với trường có thể được trình bày gần input tương ứng. Ví dụ, message có source **email** được dùng để giải thích vì sao trường email chưa hợp lệ. Nếu ứng dụng dùng Spring form tag và BindingResult cho lỗi binding/validation của form, có thể dùng **form:errors** cho những lỗi đó; message do MessageContext tạo ra cần được render từ message context theo cách riêng.
+Field-attached messages can be presented near their corresponding inputs. For instance, a message with source **`email`** explains why the email field is invalid. If the application uses Spring form tags and `BindingResult` for form binding/validation errors, **`form:errors`** can render those errors; messages added directly via `MessageContext` should be rendered via the message context as needed.
 
-Không nên đưa nguyên văn nội dung do người dùng nhập vào HTML như markup. Hãy escape đầu ra, ví dụ dùng **c:out**, để tránh diễn giải nội dung không tin cậy thành HTML hoặc script.
+Never inject raw user input into HTML as markup. Always escape output, such as with **`c:out`**, to avoid interpreting untrusted input as HTML or script.
 
-## 6. Thông báo qua redirect và flashScope
+## 6. Messages Across Redirect and flashScope
 
-Khi action thêm message rồi flow pause tại view-state, redirect có thể đưa trình duyệt đến URL execution mới. Vì request GET tiếp tục cùng flow execution, view kế tiếp có thể đọc thông báo đã được tạo trong quá trình xử lý event.
+When an action adds a message and the flow pauses at a `view-state`, a redirect can send the browser to the updated execution URL. Because the follow-up GET request resumes the same flow execution, the target view can read messages created while handling the event.
 
-**requestScope** không thích hợp cho thông báo cần qua redirect: request sau là một request mới, nên dữ liệu gắn với request trước không còn là nơi lưu trữ đáng tin cậy. Với một thông tin một lần khác ngoài MessageContext, có thể đặt giá trị vào **flashScope**:
+**`requestScope`** is unsuitable for messages that must survive a redirect: the subsequent request is a brand-new HTTP request, so data bound to the previous request is gone. For a one-time piece of information outside `MessageContext`, place the value in **`flashScope`**:
 
 ~~~xml
 <set name="flashScope.notice"
-     value="'Hồ sơ đã được lưu thành công.'"/>
+     value="'Profile saved successfully.'"/>
 ~~~
 
-View kế tiếp có thể đọc **flashScope.notice** để hiển thị. Flash scope dành cho dữ liệu tạm thời đến lần render kế tiếp; đừng dựa vào nó để lưu trạng thái nghiệp vụ qua nhiều state. Nếu thông tin cần tồn tại qua nhiều bước, hãy lưu trạng thái nghiệp vụ trong flow scope và tạo thông báo phù hợp ở từng màn hình.
+The next view can read **`flashScope.notice`** to display it. Flash scope is meant for temporary data up to the next render; do not rely on it for multi-step business state. If data must persist across multiple steps, keep business state in flow scope and generate suitable messages on each screen.
 
-Nếu flow redirect ra một URL MVC bên ngoài flow, MessageContext của flow không tự trở thành flash attribute của controller đích. Khi cần chuyển một thông báo qua redirect MVC, hãy dùng cơ chế flash attribute của Spring MVC, chẳng hạn **RedirectAttributes.addFlashAttribute(...)**, hoặc một cơ chế chuyển giao thông báo được ứng dụng thiết kế rõ ràng.
+If a flow redirects to an external MVC URL outside the flow, the flow's `MessageContext` does not automatically become a flash attribute on the target controller. When carrying a message across an MVC redirect, use Spring MVC's flash attribute mechanism, such as **`RedirectAttributes.addFlashAttribute(...)`**, or an explicitly designed message handoff mechanism.
 
-## 7. Quản lý thông báo để không xuất hiện lặp lại
+## 7. Managing Messages So They Do Not Repeat
 
-Thông báo nên gắn với một kết quả cụ thể và một thời điểm hiển thị. Lỗi validation có thể cần tồn tại cho đến khi người dùng thấy và sửa trường bị lỗi. Thông báo thành công thường chỉ có ý nghĩa ở màn hình ngay sau thao tác lưu. Cảnh báo có thể cần ở nhiều màn hình nếu điều kiện nghiệp vụ vẫn còn hiệu lực, nhưng khi đó nên mô hình hóa cảnh báo như trạng thái có chủ đích thay vì để message cũ tồn tại vô thời hạn.
+Messages should tie to a specific result and display moment. Validation errors may need to remain until the user sees and fixes the faulty field. Success messages usually matter only on the screen immediately after saving. Warnings might span several screens while a business condition remains true, in which case model the warning as explicit state rather than letting an old message linger indefinitely.
 
-MessageContext cung cấp các thao tác truy vấn và xóa message. Ví dụ, có thể kiểm tra có lỗi hay không bằng **hasErrorMessages()**, lấy toàn bộ message bằng **getAllMessages()**, lọc theo source bằng **getMessagesBySource(...)**, hoặc xóa message bằng **clearMessages()** và **clearMessagesBySource(...)** khi ứng dụng cần chủ động dọn thông báo.
+`MessageContext` offers query and cleanup operations. For example, check for errors with **`hasErrorMessages()`**, read all messages with **`getAllMessages()`**, filter by source with **`getMessagesBySource(...)`**, or clear messages with **`clearMessages()`** and **`clearMessagesBySource(...)`** when the application intentionally needs to refresh messages.
 
-Không nên xóa message quá sớm, trước khi view có cơ hội hiển thị. Ngược lại, nếu một action tái sử dụng execution và thêm lại cùng một thông báo ở mỗi request, người dùng có thể thấy thông báo trùng. Hãy xác định rõ nơi tạo message, view nào tiêu thụ message và điểm nào cần xóa hoặc thay thế.
+Do not clear messages too early before the view gets a chance to render them. Conversely, if an action reuses an execution and appends the exact same notice on every request, users may see duplicate messages. Clarify where messages are created, which view consumes them, and when they should be cleared or replaced.
 
-Một số quy tắc thực hành:
+Practical rules of thumb:
 
-- Thêm lỗi validation khi kiểm tra dữ liệu thất bại và giữ người dùng ở view có thể sửa dữ liệu.
-- Chỉ thêm thông báo thành công sau khi dịch vụ nghiệp vụ xác nhận thao tác hoàn tất.
-- Dùng flashScope cho dữ liệu một lần cần xuất hiện ở view kế tiếp.
-- Dùng flowScope cho trạng thái nghiệp vụ, không dùng nó làm hộp thư thông báo.
-- Xóa thông báo theo source khi người dùng đã sửa trường tương ứng nếu quy trình cần loại bỏ lỗi cũ.
-- Khi rời flow, không dựa vào message của execution cũ để hiển thị ở một flow mới.
+- Add validation errors when data checks fail and keep users on the view where they can edit inputs.
+- Add success messages only after the business service confirms the operation completed.
+- Use `flashScope` for one-time values needed on the very next view.
+- Use `flowScope` for business state, never as a message inbox.
+- Clear messages by source once the user fixes the field if your workflow requires dropping stale errors.
+- When exiting a flow, never rely on an old execution's messages for display in a new flow.
 
-## 8. Kết hợp MessageSource và locale
+## 8. Combining MessageSource and Locale
 
-Mã thông báo giúp tách nội dung hiển thị khỏi logic xử lý. Ví dụ, action dùng mã **booking.email.required**; nội dung cụ thể được tra trong message bundle theo locale hiện tại.
+Message codes decouple display wording from processing logic. For instance, an action emits code **`booking.email.required`**; the exact sentence is looked up in message bundles for the active locale.
 
-Tệp **messages.properties**:
+File **`messages.properties`**:
 
 ~~~properties
 booking.email.required=Please enter an email address.
 booking.details.accepted=Your details have been received.
 ~~~
 
-Tệp **messages_vi.properties**:
+File **`messages_vi.properties`**:
 
 ~~~properties
 booking.email.required=Vui lòng nhập địa chỉ email.
 booking.details.accepted=Thông tin của bạn đã được tiếp nhận.
 ~~~
 
-Cấu hình ứng dụng cần cung cấp **MessageSource** để Spring có thể phân giải mã thông báo. Locale được chọn theo chiến lược của ứng dụng, chẳng hạn locale của request hoặc lựa chọn ngôn ngữ đã lưu trong phiên. Nếu người dùng đổi ngôn ngữ giữa các bước, hãy xác định thông báo đang giữ là mã chưa phân giải hay văn bản đã phân giải để biết nó có được hiển thị theo locale mới hay không.
+Application configuration must provide a **`MessageSource`** so Spring can resolve message codes. Locale is chosen according to application strategy, such as request locale or a session-stored language preference. If a user changes languages mid-flow, check whether stored messages hold unresolved codes or already-resolved text to know whether they will re-render in the new locale.
 
-Với **MessageBuilder**, dùng **code(...)** cùng **defaultText(...)** để có nội dung dự phòng. Cách này giúp ứng dụng vẫn có thể đưa ra thông báo có nghĩa khi message bundle thiếu một mã, đồng thời cho phép nội dung được dịch mà không phải sửa action.
+With **`MessageBuilder`**, combine **`code(...)`** and **`defaultText(...)`** for fallback copy. That way, the app still produces sensible messages if a bundle lacks a key, while letting copy be translated without touching action code.
 
-Thông báo nên ngắn gọn, chỉ rõ điều gì đã xảy ra và người dùng có thể làm gì tiếp theo. Tránh đưa dữ liệu cá nhân, token, mã bí mật hoặc thông tin nội bộ vào thông báo gửi đến trình duyệt.
+Messages should be concise, clearly explaining what happened and what the user can do next. Avoid putting personal data, tokens, secret keys, or internal details into messages sent to the browser.
 
-## 9. Kiểm thử vòng đời thông báo
+## 9. Testing Message Lifecycles
 
-Kiểm thử không nên dừng ở việc action đã gọi **addMessage**. Cần xác nhận thông báo có xuất hiện đúng view sau redirect và không bị lặp lại ở màn hình không liên quan.
+Testing should not stop at verifying that an action called **`addMessage`**. Confirm that messages appear on the right view after redirects and do not repeat on unrelated screens.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to verify |
 |---|---|
-| POST submit có lỗi validation | Flow quay về view nhập; message lỗi xuất hiện đúng trường hoặc vùng thông báo. |
-| POST submit hợp lệ | Flow chuyển đến view tiếp theo; thông báo thông tin xuất hiện ở đúng nơi. |
-| Redirect sau transition | GET dùng execution key tiếp tục cùng flow và view đọc được message dự kiến. |
-| Tải lại view sau khi đã hiển thị | Thông báo một lần không xuất hiện lại ngoài chủ đích của ứng dụng. |
-| Chuyển sang state khác | Message cũ không gây nhầm lẫn với kết quả của state mới. |
-| Dùng flashScope | Giá trị tạm được đọc ở lần render kế tiếp và không bị dùng như dữ liệu lâu dài. |
-| Đổi locale | Message code được phân giải theo locale mà ứng dụng đang áp dụng. |
-| Redirect ra controller MVC | Thông báo được chuyển bằng flash attribute hoặc cơ chế được thiết kế riêng; không giả định MessageContext tự đi theo. |
+| POST submit with validation error | Flow returns to input view; error message appears on the right field or message area. |
+| Valid POST submit | Flow moves to next view; info message appears in the expected place. |
+| Redirect after transition | GET using execution key resumes the same flow and the view reads expected messages. |
+| Reload view after display | One-time notices do not reappear unintentionally. |
+| Advance to another state | Old messages do not cause confusion with the new state's outcome. |
+| Using `flashScope` | Temporary value is read on the next render and not abused as long-lived data. |
+| Switching locale | Message codes resolve using the locale currently applied by the app. |
+| Redirecting out to an MVC controller | Messages transfer via flash attributes or a dedicated mechanism; never assume `MessageContext` tags along automatically. |
 
-Với **MockMvc**, có thể gửi POST đến URL execution, kiểm tra response redirect và tiếp tục GET đến URL trong **Location**. Giữ cùng session/cookie trong toàn bộ chuỗi request. Assertion nên kiểm tra nội dung thông báo, source nếu cần, locale và việc message không xuất hiện ở state tiếp theo ngoài dự kiến.
+With **`MockMvc`**, you can POST to the execution URL, verify the redirect response, and follow up with a GET to the **`Location`** URL. Preserve the same session/cookies across the request chain. Assertions should check message wording, source if relevant, locale, and that messages do not leak into subsequent states unexpectedly.
 
-Cũng nên kiểm thử trường hợp action thêm nhiều message, lỗi binding đồng thời với lỗi nghiệp vụ, người dùng nhấn submit lặp và request bị gửi lại. Những tình huống này giúp phát hiện thông báo trùng, message cũ hoặc thông báo thành công được tạo sai thời điểm.
+Also test actions adding multiple messages, binding errors occurring alongside business errors, users double-submitting, and replayed requests. Those scenarios uncover duplicate messages, stale notices, or prematurely emitted success messages.
 
-## 10. Nguyên tắc thiết kế lâu dài
+## 10. Long-Term Design Principles
 
-Hãy tạo thông báo tại nơi biết rõ kết quả nghiệp vụ, gắn lỗi với source khi có thể, và để view chịu trách nhiệm trình bày thông báo theo locale hiện tại. Dùng MessageContext cho lỗi và thông tin gắn với quá trình thực thi flow; dùng flashScope cho dữ liệu một lần ở view kế tiếp; dùng flowScope cho trạng thái nghiệp vụ cần qua nhiều bước.
+Create messages where the business outcome is definitively known, attach errors to a source whenever possible, and let views handle presentation in the current locale. Use `MessageContext` for flow-execution errors and notices; use `flashScope` for one-time values on the next view; use `flowScope` for multi-step business state.
 
-Khi flow pause và redirect, hãy nhớ rằng trình duyệt gửi một request mới nhưng execution key vẫn trỏ về flow execution đang tiếp tục. Kiểm thử cả response redirect lẫn lần render kế tiếp để chắc chắn thông báo đến đúng nơi. Khi redirect ra ngoài flow, chủ động chuyển thông báo bằng cơ chế flash của Spring MVC. Cách phân chia rõ ràng này giúp thông báo không biến mất giữa các bước, không bị lưu quá lâu và có thể hiển thị đúng ngôn ngữ người dùng chọn.
+When a flow pauses and redirects, remember that the browser issues a new HTTP request while the execution key still points to the continuing flow execution. Test both the redirect response and the subsequent render to confirm messages arrive intact. When redirecting outside a flow, explicitly forward messages via Spring MVC's flash mechanism. This clear separation keeps messages from vanishing mid-journey, prevents them from overstaying their welcome, and lets them appear in the user's chosen language.

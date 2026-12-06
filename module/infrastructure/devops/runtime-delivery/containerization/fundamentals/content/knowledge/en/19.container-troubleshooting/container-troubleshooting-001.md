@@ -1,12 +1,12 @@
-# Quy trình khoanh vùng lỗi từ build đến pull, create và run
+# Troubleshooting Workflow from Build to Pull, Create, and Run
 
-Khi một container không chạy được, thông báo lỗi có thể xuất hiện ở nhiều thời điểm: lúc build image, lúc pull image từ registry, lúc tạo container hoặc khi khởi chạy tiến trình bên trong. Mỗi giai đoạn sử dụng những thành phần khác nhau của Docker Engine và hệ điều hành. Nếu xác định đúng giai đoạn thất bại trước, người vận hành có thể thu hẹp phạm vi kiểm tra, thu thập bằng chứng phù hợp và tránh thay đổi cấu hình không liên quan.
+When a container fails to run, error messages can appear at multiple points: during image build, while pulling the image from a registry, when creating the container, or when starting the process inside it. Each stage relies on different components of Docker Engine and the operating system. By identifying the failing stage first, operators can narrow the inspection scope, collect the right evidence, and avoid making unrelated configuration changes.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này xây dựng quy trình chẩn đoán xuyên suốt vòng đời image và container, từ build, pull, create đến start/run, cùng các lệnh kiểm tra và cách diễn giải kết quả.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. This lesson establishes a diagnostic workflow across the image and container lifecycle, from build, pull, create, to start/run, along with inspection commands and how to interpret their results.
 
-## 1. Nhìn vòng đời theo các giai đoạn
+## 1. Viewing the Lifecycle by Stage
 
-Một quy trình triển khai Docker thường gồm:
+A typical Docker deployment workflow consists of:
 
 ~~~text
 Dockerfile + build context
@@ -20,7 +20,7 @@ Dockerfile + build context
           +----------------------+
           |                      |
           v                      v
-   PUSH lên registry        PULL từ registry
+   PUSH to registry       PULL from registry
                                  |
                                  v
                               IMAGE
@@ -29,13 +29,13 @@ Dockerfile + build context
                               CREATE
                                  |
                                  v
-                         Container đã tạo
+                         Created container
                                  |
                                  v
                                START
                                  |
                                  v
-                        Process trong container
+                        Process in container
                                  |
                      +-----------+-----------+
                      |                       |
@@ -43,31 +43,31 @@ Dockerfile + build context
                   RUNNING                  EXITED
 ~~~
 
-Các lệnh có vai trò khác nhau:
+Each command has a distinct role:
 
-| Lệnh | Giai đoạn | Kết quả chính |
+| Command | Stage | Primary Result |
 |---|---|---|
-| docker build | Build | Tạo image từ Dockerfile và build context |
-| docker pull | Pull | Tải manifest và các layer của image |
-| docker create | Create | Tạo container từ image và cấu hình |
-| docker start | Start | Khởi chạy container đã tạo |
-| docker run | Pull nếu cần, create và start | Thực hiện chuỗi thao tác để chạy container |
+| docker build | Build | Builds an image from a Dockerfile and build context |
+| docker pull | Pull | Downloads image manifests and layers |
+| docker create | Create | Creates a container from an image and configuration |
+| docker start | Start | Starts an already-created container |
+| docker run | Pull if needed, create, and start | Executes the sequence of operations to run a container |
 
-Lưu ý rằng docker run là lệnh cấp cao kết hợp nhiều bước. Khi lệnh thất bại, cần xác định nó dừng ở pull, create hay start. Có thể tách các bước bằng docker pull, docker create và docker start để tìm đúng điểm lỗi.
+Note that `docker run` is a high-level command that combines multiple steps. When it fails, you must determine whether it stopped at pull, create, or start. You can separate the steps using `docker pull`, `docker create`, and `docker start` to pinpoint the exact failure point.
 
-## 2. Bắt đầu bằng việc xác định trạng thái và thông báo lỗi
+## 2. Start by Identifying the Status and Error Message
 
-Trước khi sửa cấu hình, ghi lại:
+Before modifying any configuration, record:
 
-- Lệnh chính xác đã chạy, bao gồm toàn bộ option.
-- Thư mục làm việc và tên Dockerfile nếu build.
-- Image name, tag và digest nếu có.
-- Docker Engine và Docker CLI version.
-- Hệ điều hành, kiến trúc CPU và cgroup version nếu lỗi liên quan runtime.
-- Thời điểm lỗi, exit code và toàn bộ thông báo đầu tiên.
-- Container ID, image ID và log nếu container đã được tạo.
+- The exact command executed, including all options.
+- The working directory and Dockerfile name if building.
+- The image name, tag, and digest if available.
+- The Docker Engine and Docker CLI versions.
+- The operating system, CPU architecture, and cgroup version if the issue is runtime-related.
+- The failure timestamp, exit code, and the full first error message.
+- The container ID, image ID, and logs if the container was already created.
 
-Một số lệnh kiểm tra nền:
+Baseline inspection commands:
 
 ~~~bash
 docker version
@@ -77,52 +77,52 @@ docker ps -a
 docker image ls
 ~~~
 
-docker version cho biết phiên bản client/server. docker info cung cấp cấu hình daemon, storage driver, runtime, cgroup driver/version và các giới hạn môi trường. docker context show xác nhận CLI đang gửi lệnh tới daemon nào; lỗi đôi khi xuất hiện vì người vận hành đang thao tác nhầm Docker context.
+`docker version` reports the client and server versions. `docker info` provides daemon configuration, storage driver, runtime, cgroup driver/version, and environment limits. `docker context show` confirms which daemon the CLI is sending commands to; failures sometimes happen because an operator is targeting the wrong Docker context.
 
-Không xóa container, image hoặc volume ngay khi thấy lỗi. Trước hết thu thập inspect, logs, events và trạng thái hiện tại để giữ lại bằng chứng.
+Do not delete containers, images, or volumes immediately upon seeing an error. First collect `inspect`, `logs`, `events`, and current state to preserve evidence.
 
-## 3. Xác định lỗi thuộc build, pull, create hay run
+## 3. Determining Whether the Error Belongs to Build, Pull, Create, or Run
 
-Thông báo lỗi thường cho biết stage:
+Error messages usually indicate the stage:
 
-| Dấu hiệu | Giai đoạn cần kiểm tra trước |
+| Symptom | Stage to Check First |
 |---|---|
-| Dockerfile parse error, failed to solve, checksum hoặc COPY failed | Build |
-| denied, unauthorized, manifest unknown, TLS hoặc connection timeout | Pull/push registry |
+| Dockerfile parse error, failed to solve, checksum, or COPY failed | Build |
+| denied, unauthorized, manifest unknown, TLS, or connection timeout | Pull/push registry |
 | Conflict, invalid mount config, port is already allocated | Create |
 | OCI runtime create failed, exec format error, permission denied | Start/runtime |
-| Container vừa chạy đã exited, application exception | Process run |
-| Container running nhưng request timeout hoặc health unhealthy | Ứng dụng, network, dependency hoặc health check |
+| Container starts and immediately exits, application exception | Process run |
+| Container running but requests time out or health is unhealthy | Application, network, dependency, or health check |
 
-Một lỗi có thể xuất hiện ở nhiều lớp. Ví dụ permission denied có thể xảy ra khi đọc build context, mount volume lúc create hoặc mở device/file lúc process chạy. Cần dựa vào dòng lỗi cụ thể và thời điểm xảy ra, không chỉ dựa vào tên lỗi.
+A single error string can appear across multiple layers. For example, `permission denied` can occur while reading the build context, mounting a volume during create, or opening a device/file while the process runs. Rely on the exact error line and the moment it occurs, not just the error name alone.
 
-## 4. Chẩn đoán giai đoạn BUILD
+## 4. Diagnosing the BUILD Stage
 
-Build sử dụng Dockerfile, build context, builder, cache, base image và các nguồn dependency. Một lỗi build có thể do cú pháp Dockerfile, đường dẫn, quyền đọc, mạng, registry, kiến trúc hoặc lệnh trong build step.
+Build uses the Dockerfile, build context, builder, cache, base image, and dependency sources. A build failure may be caused by Dockerfile syntax, paths, read permissions, networking, registry access, architecture, or commands inside a build step.
 
-### 4.1. Xác minh đúng Dockerfile và build context
+### 4.1. Verify the Correct Dockerfile and Build Context
 
-Lệnh:
+Command:
 
 ~~~bash
 docker build -t example/api:dev .
 ~~~
 
-Dấu chấm cuối lệnh chỉ định build context là thư mục hiện tại. Nếu Dockerfile ở vị trí khác:
+The trailing dot specifies the current directory as the build context. If the Dockerfile is in a different location:
 
 ~~~bash
 docker build -f docker/Dockerfile -t example/api:dev .
 ~~~
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Dockerfile không tồn tại hoặc sai chữ hoa/thường.
-- Build context được chọn sai thư mục.
-- COPY hoặc ADD tham chiếu file nằm ngoài build context.
-- File bị loại khỏi context bởi .dockerignore.
-- Người dùng chạy build từ một working directory khác với dự kiến.
+- The Dockerfile does not exist or has a case mismatch.
+- The build context is set to the wrong directory.
+- `COPY` or `ADD` references a file outside the build context.
+- The file is excluded from the context by `.dockerignore`.
+- The user runs the build from an unexpected working directory.
 
-Kiểm tra file và context:
+Check files and context:
 
 ~~~bash
 pwd
@@ -130,7 +130,7 @@ ls -la
 find . -maxdepth 2 -type f
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Get-Location
@@ -138,13 +138,13 @@ Get-ChildItem -Force
 Get-ChildItem -Recurse -File | Select-Object -First 100 FullName
 ~~~
 
-Đường dẫn trong COPY/ADD được tính từ build context, không phải tùy ý từ thư mục chứa Dockerfile. Nếu file nằm ngoài context, hãy chọn context phù hợp hoặc thay đổi cấu trúc build.
+Paths in `COPY`/`ADD` are resolved relative to the build context, not arbitrarily from the directory containing the Dockerfile. If a file lies outside the context, choose an appropriate context or adjust the build layout.
 
-### 4.2. Kiểm tra .dockerignore
+### 4.2. Check .dockerignore
 
-File .dockerignore loại file khỏi build context. Một pattern quá rộng có thể khiến file cần COPY không được gửi tới builder.
+The `.dockerignore` file excludes files from the build context. An overly broad pattern can prevent files needed by `COPY` from being sent to the builder.
 
-Ví dụ:
+Example:
 
 ~~~text
 *
@@ -152,99 +152,99 @@ Ví dụ:
 !pom.xml
 ~~~
 
-Với cấu hình này, các file không được allow rõ ràng có thể bị loại. Nếu Dockerfile cần COPY README.md nhưng file bị ignore, build có thể báo không tìm thấy nguồn.
+With this configuration, files not explicitly allowed may be excluded. If the Dockerfile needs `COPY README.md` while that file is ignored, the build can fail reporting that the source was not found.
 
-Kiểm tra:
+Inspect it:
 
 ~~~bash
 cat .dockerignore
 ~~~
 
-Chỉ bỏ ignore cho các file thực sự cần. Không đưa .env chứa secret, private key, thư mục .git hoặc artifact nhạy cảm vào build context nếu không cần thiết.
+Only un-ignore files that are genuinely needed. Do not include `.env` files containing secrets, private keys, `.git` directories, or sensitive artifacts in the build context unnecessarily.
 
-### 4.3. Đọc log build theo đúng bước
+### 4.3. Read Build Logs Step by Step
 
-Chạy build với output rõ hơn:
+Run the build with clearer output:
 
 ~~~bash
 docker build --progress=plain -t example/api:debug .
 ~~~
 
-Với Buildx:
+With Buildx:
 
 ~~~bash
 docker buildx build --progress=plain -t example/api:debug .
 ~~~
 
-Tìm bước đầu tiên thất bại, không chỉ dòng cuối cùng. Các bước sau có thể chỉ là hệ quả của lỗi trước.
+Find the first step that failed, not just the final line. Subsequent lines may only be downstream consequences of an earlier error.
 
-Một số ví dụ:
+Examples:
 
-| Thông báo | Nguyên nhân có thể |
+| Message | Possible Cause |
 |---|---|
-| failed to calculate checksum | File nguồn không tồn tại, bị ignore hoặc builder không đọc được |
-| COPY failed: file not found | Sai context hoặc sai path |
-| RUN command returned non-zero | Lệnh build bên trong image thất bại |
-| no space left on device | Hết dung lượng hoặc inode ở storage của builder |
-| failed to resolve source metadata | Không lấy được metadata của base image |
-| network timeout | DNS, proxy, firewall hoặc registry/mirror |
-| exec format error trong build step | Binary/script không tương thích kiến trúc hoặc shebang |
+| failed to calculate checksum | Source file does not exist, is ignored, or cannot be read by the builder |
+| COPY failed: file not found | Wrong context or wrong path |
+| RUN command returned non-zero | Build command inside the image failed |
+| no space left on device | Out of disk space or inodes in builder storage |
+| failed to resolve source metadata | Could not retrieve base image metadata |
+| network timeout | DNS, proxy, firewall, or registry/mirror issue |
+| exec format error in a build step | Binary/script incompatible with architecture or bad shebang |
 
-### 4.4. Kiểm tra base image và kiến trúc
+### 4.4. Check the Base Image and Architecture
 
-Dockerfile có thể dùng FROM trỏ tới image không tồn tại, tag sai hoặc registry không truy cập được.
+A Dockerfile may have a `FROM` pointing to a nonexistent image, an incorrect tag, or an unreachable registry.
 
-Kiểm tra manifest:
+Inspect the manifest:
 
 ~~~bash
 docker buildx imagetools inspect alpine:3.20
 ~~~
 
-Kiểm tra kiến trúc host:
+Check the host architecture:
 
 ~~~bash
 docker info
 ~~~
 
-Build cho platform cụ thể:
+Build for a specific platform:
 
 ~~~bash
 docker buildx build --platform linux/amd64 -t example/api:amd64 .
 ~~~
 
-Nếu build trên ARM nhưng image hoặc binary chỉ có amd64, cần kiểm tra khả năng emulation, build platform và target platform. Không mặc định mọi lệnh RUN trong Dockerfile sẽ chạy native trên target platform.
+If building on ARM while the image or binary only exists for `amd64`, verify emulation support, build platform, and target platform. Do not assume every `RUN` command in a Dockerfile will execute natively on the target platform.
 
-### 4.5. Kiểm tra lỗi dependency và package repository
+### 4.5. Check Dependency and Package Repository Errors
 
-Lệnh RUN có thể thất bại vì package repository không truy cập được, package bị đổi tên, metadata cũ hoặc phiên bản không còn trong repository.
+`RUN` instructions can fail because a package repository is unreachable, a package was renamed, metadata is stale, or a version is no longer in the repository.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN apt-get update && apt-get install -y curl
 ~~~
 
-Nếu apt-get update thất bại, hãy đọc lỗi DNS/TLS/repository signature trước khi sửa tên package. Không bỏ kiểm tra chữ ký package để làm build qua nhanh.
+If `apt-get update` fails, inspect DNS/TLS/repository signature errors before altering package names. Do not disable package signature verification just to make a build pass quickly.
 
-Với Alpine:
+For Alpine:
 
 ~~~dockerfile
 RUN apk add --no-cache curl
 ~~~
 
-Với RPM-based image:
+For RPM-based images:
 
 ~~~dockerfile
 RUN dnf install -y curl && dnf clean all
 ~~~
 
-Đảm bảo repository phù hợp với base image và phiên bản distribution.
+Ensure the repository matches the base image and distribution version.
 
-### 4.6. Kiểm tra build secrets và build arguments
+### 4.6. Check Build Secrets and Build Arguments
 
-Build args được dùng để truyền tham số, nhưng không nên dùng ARG hoặc ENV để đưa password/token vào image. Giá trị có thể xuất hiện trong metadata, history hoặc build logs tùy cách sử dụng.
+Build args are used to pass parameters, but you should not use `ARG` or `ENV` to embed passwords or tokens into an image. Values can appear in metadata, history, or build logs depending on how they are used.
 
-BuildKit hỗ trợ secret mount:
+BuildKit supports secret mounts:
 
 ~~~bash
 docker build \
@@ -252,24 +252,24 @@ docker build \
   -t example/api:dev .
 ~~~
 
-Trong Dockerfile:
+In the Dockerfile:
 
 ~~~dockerfile
 RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     npm ci
 ~~~
 
-Nếu build không đọc được secret, kiểm tra file nguồn, secret ID và cú pháp RUN mount. Không copy secret vào layer chỉ để khắc phục lỗi tạm thời.
+If the build cannot read the secret, verify the source file, secret ID, and `RUN --mount` syntax. Do not copy secrets into a layer just as a temporary workaround.
 
-### 4.7. Kiểm tra cache và builder
+### 4.7. Check the Cache and Builder
 
-Cache có thể khiến build tái sử dụng kết quả cũ hoặc làm người vận hành hiểu sai bước nào được thực thi. Thử build không dùng cache khi cần xác minh:
+Caching can cause a build to reuse stale results or mislead operators about which step actually executed. Try building without cache when you need to verify:
 
 ~~~bash
 docker build --no-cache --progress=plain -t example/api:debug .
 ~~~
 
-Không xóa toàn bộ builder cache nếu chưa xác định dung lượng hoặc nguyên nhân. Kiểm tra builder:
+Do not wipe the entire builder cache without first checking disk usage or root cause. Inspect the builder:
 
 ~~~bash
 docker buildx ls
@@ -277,128 +277,128 @@ docker buildx inspect
 docker builder du
 ~~~
 
-Nếu builder remote hoặc containerized, lỗi có thể xảy ra ở môi trường builder chứ không phải daemon đang chạy container production.
+If the builder is remote or containerized, failures can occur inside the builder environment rather than on the daemon running production containers.
 
-## 5. Chẩn đoán giai đoạn PULL
+## 5. Diagnosing the PULL Stage
 
-Pull lấy manifest và các layer của image từ registry. Lỗi thường thuộc xác thực, quyền truy cập repository, tên/tag, manifest/platform, DNS/TLS/proxy, giới hạn registry hoặc dung lượng.
+Pull fetches the image manifest and layers from a registry. Failures typically involve authentication, repository permissions, name/tag errors, manifest/platform mismatches, DNS/TLS/proxy issues, registry rate limits, or disk space.
 
-### 5.1. Xác minh image reference
+### 5.1. Verify the Image Reference
 
-Một image reference thường có dạng:
+An image reference typically has the form:
 
 ~~~text
 [registry[:port]/][namespace/]repository[:tag]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 registry.example.com/team/api:1.4.2
 ~~~
 
-Nếu không chỉ định registry, Docker thường mặc định dùng Docker Hub. Nếu không chỉ định tag, tag mặc định thường là latest; điều này có thể khiến pull nhầm phiên bản.
+If no registry is specified, Docker typically defaults to Docker Hub. If no tag is specified, the default tag is usually `latest`, which can cause the wrong version to be pulled.
 
-Kiểm tra lại:
+Double-check:
 
-- Registry hostname và port.
+- Registry hostname and port.
 - Namespace/organization.
 - Repository name.
-- Tag hoặc digest.
-- Chữ hoa/thường trong repository path.
+- Tag or digest.
+- Letter case in the repository path.
 
-### 5.2. Xác thực và quyền truy cập registry
+### 5.2. Registry Authentication and Access Permissions
 
-Đăng nhập:
+Log in:
 
 ~~~bash
 docker login registry.example.com
 docker pull registry.example.com/team/api:1.4.2
 ~~~
 
-Các thông báo thường gặp:
+Common messages:
 
-| Thông báo | Khả năng |
+| Message | Likelihood |
 |---|---|
-| unauthorized | Chưa xác thực hoặc token hết hạn |
-| denied | Tài khoản đã xác thực nhưng thiếu quyền pull |
-| repository does not exist | Sai tên repository hoặc repository private không được phép thấy |
-| no basic auth credentials | CLI chưa có credential phù hợp cho registry |
+| unauthorized | Not authenticated or token expired |
+| denied | Authenticated account lacks pull permission |
+| repository does not exist | Wrong repository name or private repository is not visible |
+| no basic auth credentials | CLI has no matching credential for the registry |
 
-Không gửi password/token trong command line hoặc ticket. Dùng docker login tương tác hoặc credential helper/store phù hợp. Với CI, dùng secret của pipeline và tài khoản service có quyền pull tối thiểu.
+Do not pass passwords/tokens directly on the command line or paste them into tickets. Use interactive `docker login` or an appropriate credential helper/store. In CI, use pipeline secrets and a service account with least-privilege pull permissions.
 
-### 5.3. Kiểm tra tag, manifest và digest
+### 5.3. Check Tag, Manifest, and Digest
 
-Lỗi manifest unknown thường cho biết tag hoặc manifest không tồn tại trong repository được hỏi. Kiểm tra lại tên/tag và nguồn phát hành.
+A `manifest unknown` error usually indicates that the requested tag or manifest does not exist in the repository. Verify the name/tag and release source.
 
-Xem manifest:
+Inspect the manifest:
 
 ~~~bash
 docker manifest inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Hoặc dùng Buildx:
+Or using Buildx:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Tag có thể bị di chuyển. Khi cần đảm bảo dùng đúng artifact, pull theo digest:
+Tags can move. When you must guarantee the exact artifact, pull by digest:
 
 ~~~bash
 docker pull registry.example.com/team/api@sha256:0123456789abcdef
 ~~~
 
-Digest ở ví dụ phải được thay bằng digest thật từ registry hoặc manifest đã xác minh.
+The digest in the example must be replaced with the real digest from your registry or verified manifest.
 
-### 5.4. Lỗi platform không có manifest phù hợp
+### 5.4. Platform Errors Without a Matching Manifest
 
-Thông báo no matching manifest for linux/arm64/v8 có thể xảy ra khi registry không có image manifest cho platform được yêu cầu.
+The message `no matching manifest for linux/arm64/v8` can occur when the registry does not have an image manifest for the requested platform.
 
-Kiểm tra danh sách platform:
+Check the list of supported platforms:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Nếu image chỉ có linux/amd64 nhưng host là ARM64, lựa chọn gồm:
+If the image only supports `linux/amd64` while the host is ARM64, options include:
 
-- Phát hành multi-platform image có cả kiến trúc cần dùng.
-- Chọn image tag có platform phù hợp.
-- Dùng emulation nếu workload và môi trường hỗ trợ.
-- Build image cho target platform.
+- Publishing a multi-platform image that includes the required architecture.
+- Selecting an image tag that supports the target platform.
+- Using emulation if the workload and environment support it.
+- Building the image for the target platform.
 
-Không dùng --platform để che lỗi binary không tương thích. Phải xác minh mọi executable trong image có thể chạy trên target.
+Do not use `--platform` to mask incompatible binaries. You must verify that every executable inside the image can run on the target.
 
-### 5.5. DNS, proxy, TLS và firewall
+### 5.5. DNS, Proxy, TLS, and Firewall
 
-Pull có thể thất bại trước khi registry trả manifest:
+Pull can fail before the registry even returns a manifest:
 
-- DNS không phân giải hostname.
-- Proxy chưa cấu hình cho Docker daemon.
-- Firewall chặn kết nối HTTPS.
-- TLS certificate không được tin cậy hoặc hết hạn.
-- Đồng hồ host sai khiến chứng chỉ bị xem là chưa hiệu lực/hết hạn.
-- Registry mirror không truy cập được.
+- DNS does not resolve the hostname.
+- Proxy is not configured for the Docker daemon.
+- Firewall blocks HTTPS traffic.
+- TLS certificate is untrusted or expired.
+- Host clock skew causes the certificate to appear not yet valid or expired.
+- Registry mirror is unreachable.
 
-Kiểm tra DNS và kết nối từ host:
+Check DNS and connectivity from the host:
 
 ~~~bash
 nslookup registry.example.com
 curl -Iv https://registry.example.com/v2/
 ~~~
 
-Endpoint /v2/ có thể trả về 200 hoặc 401 tùy cơ chế xác thực; phản hồi 401 không nhất thiết là lỗi mạng. Nó cho biết server đã phản hồi và yêu cầu xác thực.
+The `/v2/` endpoint may return `200` or `401` depending on authentication; a `401` response is not necessarily a network failure. It indicates the server responded and requires authentication.
 
-Docker daemon có thể dùng proxy riêng với shell hiện tại. Nếu curl trong terminal thành công nhưng docker pull thất bại, kiểm tra cấu hình proxy của daemon/service chứ không chỉ biến môi trường của terminal.
+The Docker daemon may use a different proxy configuration than your current shell. If `curl` succeeds in the terminal while `docker pull` fails, check the daemon/service proxy configuration rather than just terminal environment variables.
 
-Không tắt TLS verification hoặc đánh dấu registry là insecure chỉ để vượt qua lỗi certificate. Sửa CA trust, hostname, certificate chain hoặc cấu hình registry đúng cách.
+Do not disable TLS verification or mark a registry as insecure just to bypass certificate errors. Fix CA trust, hostname, certificate chain, or registry configuration properly.
 
-### 5.6. Rate limit và dung lượng
+### 5.6. Rate Limits and Storage Space
 
-Registry có thể giới hạn số request hoặc băng thông. Kiểm tra response code, retry-after và thông báo từ registry. Đăng nhập có thể thay đổi quota áp dụng.
+Registries can limit request counts or bandwidth. Check response codes, `retry-after` headers, and registry messages. Logging in can change the applicable quota.
 
-Nếu pull báo no space left on device, kiểm tra filesystem chứa Docker data root:
+If pull reports `no space left on device`, inspect the filesystem hosting the Docker data root:
 
 ~~~bash
 docker info
@@ -407,13 +407,13 @@ df -i
 docker system df
 ~~~
 
-Hết inode có thể gây lỗi dù dung lượng byte còn. Không chạy prune rộng ngay lập tức; xác định image/container/volume nào đang dùng và dữ liệu nào có thể xóa an toàn.
+Running out of inodes can trigger errors even when free bytes remain. Do not immediately run a broad `prune`; first identify which images, containers, and volumes are in use and what data can be safely removed.
 
-## 6. Chẩn đoán giai đoạn CREATE
+## 6. Diagnosing the CREATE Stage
 
-Create tạo container metadata và cấu hình runtime dựa trên image cùng các tùy chọn như environment, command, port, network, mount, user, capability và resource limit. Container có thể được tạo nhưng chưa chạy.
+Create initializes container metadata and runtime configuration based on the image and options such as environment variables, command, ports, networks, mounts, user, capabilities, and resource limits. A container can be created without being started yet.
 
-Tách bước:
+Isolate the step:
 
 ~~~bash
 docker create --name api-debug \
@@ -421,68 +421,68 @@ docker create --name api-debug \
   example/api:1.4.2
 ~~~
 
-Nếu lệnh create thất bại, tập trung vào cấu hình container và tài nguyên host thay vì log ứng dụng.
+If `create` fails, focus on container configuration and host resources rather than application logs.
 
-### 6.1. Xung đột tên container
+### 6.1. Container Name Conflicts
 
-Thông báo Conflict có thể xuất hiện khi tên container đã được sử dụng, kể cả container cũ đang ở trạng thái exited.
+A `Conflict` message can appear when the container name is already in use, even if the old container is in the `exited` state.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker ps -a --filter name=api-debug
 ~~~
 
-Nếu container cũ cần giữ lại, dùng tên khác. Nếu đã xác nhận có thể bỏ container cũ:
+If the old container must be kept, use a different name. If confirmed safe to remove the old container:
 
 ~~~bash
 docker rm api-debug
 ~~~
 
-Không xóa container chưa kiểm tra mount hoặc dữ liệu quan trọng. Dữ liệu trong writable layer có thể mất khi container bị xóa.
+Do not delete a container before checking its mounts or important data. Data in its writable layer will be lost when the container is removed.
 
-### 6.2. Xung đột port
+### 6.2. Port Conflicts
 
-Lỗi port is already allocated hoặc bind: address already in use cho biết host port đã được tiến trình/container khác sử dụng.
+Errors such as `port is already allocated` or `bind: address already in use` indicate that the host port is already used by another process or container.
 
-Kiểm tra container:
+Check running containers:
 
 ~~~bash
 docker ps --format "table {{.Names}}\t{{.Ports}}"
 ~~~
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ss -ltnp
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 Get-NetTCPConnection -State Listen
 ~~~
 
-Đổi host port hoặc dừng service đang giữ port sau khi xác định chủ sở hữu. Ví dụ:
+Choose a different host port or stop the service holding the port after identifying its owner. Example:
 
 ~~~bash
 docker create --name api-debug -p 8081:8080 example/api:1.4.2
 ~~~
 
-Ở đây 8081 là port host và 8080 là port container. Cần bảo đảm ứng dụng thực sự lắng nghe trên port 8080 trong container.
+Here `8081` is the host port and `8080` is the container port. Ensure the application actually listens on port `8080` inside the container.
 
-### 6.3. Lỗi bind mount và volume
+### 6.3. Bind Mount and Volume Errors
 
-Lỗi invalid mount config, bind source path does not exist hoặc permission denied thường liên quan source path, loại mount hoặc quyền filesystem.
+Errors such as `invalid mount config`, `bind source path does not exist`, or `permission denied` usually relate to the source path, mount type, or filesystem permissions.
 
-Kiểm tra source path trên host:
+Check the source path on the host:
 
 ~~~bash
 ls -ld /srv/app/config
 findmnt -T /srv/app/config
 ~~~
 
-Ví dụ mount read-only:
+Example read-only mount:
 
 ~~~bash
 docker create --name api-debug \
@@ -490,59 +490,59 @@ docker create --name api-debug \
   example/api:1.4.2
 ~~~
 
-Phân biệt:
+Distinguish between:
 
-- Bind mount dùng đường dẫn cụ thể trên host.
-- Named volume do Docker quản lý.
-- tmpfs lưu dữ liệu tạm trong memory.
+- Bind mounts, which use a specific path on the host.
+- Named volumes, which are managed by Docker.
+- `tmpfs`, which stores temporary data in memory.
 
-Trên Windows/macOS với Docker Desktop, source path phải được chia sẻ hoặc nằm trong vùng được phép mount. Quyền filesystem và path mapping có thể khác Linux native.
+On Windows/macOS with Docker Desktop, the source path must be shared or inside an allowed mount location. Filesystem permissions and path mapping can differ from native Linux.
 
-Nếu dùng --mount, Docker thường báo lỗi khi source path không tồn tại. Với cú pháp -v, một số trường hợp Docker có thể tự tạo thư mục host, khiến mount thành công nhưng ứng dụng không tìm thấy file mong đợi.
+When using `--mount`, Docker typically errors out if the source path does not exist. With `-v` syntax, in some cases Docker automatically creates the host directory, causing the mount to succeed while the application fails to find the expected files.
 
-### 6.4. Kiểm tra network và DNS lúc create
+### 6.4. Checking Networks and DNS During Create
 
-Nếu chỉ định network không tồn tại, container create có thể thất bại:
+If a nonexistent network is specified, container creation can fail:
 
 ~~~bash
 docker network ls
 docker network inspect app-net
 ~~~
 
-Tạo network nếu cần:
+Create the network if needed:
 
 ~~~bash
 docker network create app-net
 ~~~
 
-Nếu container dùng network alias, static IP hoặc network external trong Compose, kiểm tra network và subnet có phù hợp, không trùng với route hiện có.
+If the container uses network aliases, static IPs, or an external network in Compose, verify that the network and subnet are valid and do not overlap existing routes.
 
-### 6.5. Kiểm tra user, capabilities và security options
+### 6.5. Checking User, Capabilities, and Security Options
 
-Các cấu hình như user, read-only rootfs, cap-drop, seccomp, AppArmor/SELinux và device mapping có thể làm container không tạo hoặc không khởi chạy được trên một host cụ thể.
+Settings such as `user`, read-only rootfs, `cap-drop`, `seccomp`, AppArmor/SELinux, and device mappings can prevent a container from being created or started on a specific host.
 
-Kiểm tra image user:
+Check the image user:
 
 ~~~bash
 docker image inspect example/api:1.4.2
 ~~~
 
-Kiểm tra tùy chọn create đã dùng. Nếu lỗi permission xuất hiện ở start, đừng vội bật privileged. Xác định file/device/system call nào bị từ chối và điều chỉnh UID/GID, group, capability hoặc policy cần thiết.
+Review the create options used. If permission errors appear at start, do not immediately enable `privileged`. Identify which file, device, or system call is being denied and adjust the required UID/GID, group, capability, or policy.
 
-## 7. Chẩn đoán giai đoạn START và RUN
+## 7. Diagnosing the START and RUN Stages
 
-Khi container đã được tạo, start sẽ yêu cầu runtime khởi chạy process theo cấu hình Entrypoint và Cmd. Lỗi có thể xuất hiện ở runtime setup hoặc bên trong ứng dụng.
+Once the container is created, `start` instructs the runtime to launch the process according to `Entrypoint` and `Cmd`. Failures can occur during runtime setup or inside the application itself.
 
-Tách bước:
+Isolate the step:
 
 ~~~bash
 docker start api-debug
 docker ps -a --filter name=api-debug
 ~~~
 
-Nếu container chuyển sang exited, lấy exit code, logs và inspect trước khi thay đổi.
+If the container transitions to `exited`, collect the exit code, `logs`, and `inspect` output before making changes.
 
-### 7.1. Đọc trạng thái và exit code
+### 7.1. Reading Status and Exit Code
 
 ~~~bash
 docker ps -a
@@ -551,45 +551,45 @@ docker inspect --format \
   api-debug
 ~~~
 
-Exit code chỉ là tín hiệu, không tự giải thích nguyên nhân. Một số quy ước thường gặp:
+An exit code is only a signal; it does not explain the cause by itself. Common conventions:
 
-| Exit code | Cách hiểu thường gặp |
+| Exit Code | Common Interpretation |
 |---:|---|
-| 0 | Tiến trình kết thúc thành công |
-| 1 | Lỗi ứng dụng chung |
-| 2 | Cách dùng tham số hoặc lỗi cú pháp theo ứng dụng |
-| 126 | Có thể tìm thấy command nhưng không thực thi được |
-| 127 | Không tìm thấy command |
-| 137 | Tiến trình kết thúc bởi SIGKILL; có thể do OOM hoặc thao tác kill |
-| 139 | Có thể là SIGSEGV |
-| 143 | Có thể là SIGTERM |
+| 0 | Process exited successfully |
+| 1 | General application error |
+| 2 | Invalid argument usage or syntax error per application |
+| 126 | Command found but cannot be executed |
+| 127 | Command not found |
+| 137 | Process terminated by SIGKILL; possibly due to OOM or manual kill |
+| 139 | Possibly SIGSEGV |
+| 143 | Possibly SIGTERM |
 
-Ý nghĩa phụ thuộc chương trình và cách shell/runtime chuyển signal thành exit code. Ví dụ exit 137 không tự chứng minh OOM; cần kiểm tra OOMKilled, kernel log và sự kiện.
+Exact meaning depends on the program and how the shell/runtime translates signals into exit codes. For instance, exit `137` does not prove OOM by itself; check `OOMKilled`, kernel logs, and events.
 
-### 7.2. Đọc logs
+### 7.2. Reading Logs
 
 ~~~bash
 docker logs --timestamps --tail=200 api-debug
 ~~~
 
-Theo dõi log:
+Follow logs:
 
 ~~~bash
 docker logs -f api-debug
 ~~~
 
-Nếu logs trống:
+If logs are empty:
 
-- Ứng dụng có thể ghi log vào file thay vì stdout/stderr.
-- Process có thể chưa chạy tới bước khởi tạo logger.
-- Container có thể thất bại trước khi process khởi chạy.
-- Logging driver hoặc cấu hình log có thể ảnh hưởng khả năng đọc.
+- The application may write logs to a file instead of `stdout`/`stderr`.
+- The process may have exited before initializing its logger.
+- The container may have failed before the process started.
+- The logging driver or log configuration may affect readability.
 
-Ưu tiên ứng dụng ghi log vào stdout/stderr để Docker logging driver thu thập. Nếu ghi file, cần mount và quản lý rotation, permission, dung lượng.
+Prefer configuring applications to log to `stdout`/`stderr` so the Docker logging driver can collect them. If logging to files, mount a volume and manage rotation, permissions, and disk space.
 
-### 7.3. Kiểm tra Entrypoint và Cmd
+### 7.3. Checking Entrypoint and Cmd
 
-Docker dùng Entrypoint và Cmd để xác định process khởi chạy. Kiểm tra image:
+Docker uses `Entrypoint` and `Cmd` to determine the startup process. Inspect the image:
 
 ~~~bash
 docker image inspect --format \
@@ -597,7 +597,7 @@ docker image inspect --format \
   example/api:1.4.2
 ~~~
 
-Kiểm tra container:
+Inspect the container:
 
 ~~~bash
 docker inspect --format \
@@ -605,71 +605,71 @@ docker inspect --format \
   api-debug
 ~~~
 
-Các lỗi thường gặp:
+Common causes:
 
-- Entrypoint trỏ tới file không tồn tại.
-- Script không có executable bit.
-- Shebang trỏ tới interpreter không có trong image.
-- File dùng line ending CRLF khiến shell báo lỗi interpreter.
-- WorkingDir không tồn tại hoặc ứng dụng giả định sai thư mục.
-- CMD override vô tình thay tham số cần thiết.
+- `Entrypoint` points to a nonexistent file.
+- The script lacks the executable bit.
+- The shebang points to an interpreter missing from the image.
+- The file uses CRLF line endings, causing the shell to report an interpreter error.
+- `WorkingDir` does not exist or the application assumes a different directory.
+- A `CMD` override unintentionally replaces required arguments.
 
-Có thể thử override command để chẩn đoán nếu image có shell:
+You can try overriding the command to diagnose if the image includes a shell:
 
 ~~~bash
 docker run --rm --entrypoint sh example/api:1.4.2 -c 'pwd; ls -la'
 ~~~
 
-Image distroless có thể không có shell. Khi đó dùng debug image tương thích, công cụ phân tích filesystem hoặc một image chẩn đoán được cấu hình có chủ đích. Không sửa image production bằng cách cài shell tùy tiện.
+Distroless images may have no shell. In that case, use a compatible debug image, filesystem analysis tools, or a purpose-built diagnostic image. Do not modify production images by casually installing a shell.
 
-### 7.4. Lỗi exec format error
+### 7.4. Exec Format Error
 
-Lỗi này thường xuất hiện khi binary không phù hợp kiến trúc CPU hoặc script có shebang không hợp lệ.
+This error commonly appears when a binary does not match the CPU architecture or a script has an invalid shebang.
 
-Kiểm tra platform image:
+Check the image platform:
 
 ~~~bash
 docker image inspect --format '{{.Os}}/{{.Architecture}}' example/api:1.4.2
 docker info
 ~~~
 
-Kiểm tra file binary trong môi trường có công cụ:
+Inspect the binary in an environment with tools available:
 
 ~~~bash
 file /path/to/app
 ~~~
 
-Build đúng target platform hoặc phát hành multi-platform manifest. Nếu dùng script, kiểm tra dòng đầu, interpreter và line ending.
+Build for the right target platform or publish a multi-platform manifest. If using a script, check the first line, interpreter, and line endings.
 
-### 7.5. Permission denied lúc ứng dụng chạy
+### 7.5. Permission Denied at Application Runtime
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Process chạy bằng UID/GID không có quyền đọc/ghi file.
-- Bind mount có owner/group khác với container user.
-- File script không có execute bit.
-- Root filesystem read-only.
-- SELinux/AppArmor chặn truy cập.
-- Seccomp hoặc capability không cho phép system call.
-- Device cgroup hoặc permission node chặn device access.
+- The process runs as a UID/GID without read/write permission to the file.
+- A bind mount has a different owner/group than the container user.
+- A script lacks the execute bit.
+- The root filesystem is read-only.
+- SELinux/AppArmor blocks access.
+- Seccomp or capabilities disallow a system call.
+- Device cgroups or device node permissions block device access.
 
-Kiểm tra user:
+Check the user:
 
 ~~~bash
 docker inspect --format '{{.Config.User}}' api-debug
 ~~~
 
-Kiểm tra mount:
+Check mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' api-debug
 ~~~
 
-Không dùng chmod 777 hoặc privileged như biện pháp đầu tiên. Xác định UID/GID và quyền cần thiết rồi sửa ở phạm vi nhỏ nhất.
+Do not use `chmod 777` or `privileged` as a first resort. Identify the required UID/GID and permissions and fix them with minimal scope.
 
-### 7.6. OOM và giới hạn tài nguyên
+### 7.6. OOM and Resource Limits
 
-Container có thể bị kernel kill khi vượt memory limit. Kiểm tra:
+A container can be killed by the kernel when exceeding its memory limit. Check:
 
 ~~~bash
 docker inspect --format \
@@ -677,70 +677,70 @@ docker inspect --format \
   api-debug
 ~~~
 
-Xem mức sử dụng:
+Check resource usage:
 
 ~~~bash
 docker stats api-debug
 ~~~
 
-Trên Linux, có thể xem kernel log nếu có quyền:
+On Linux, check kernel logs if permitted:
 
 ~~~bash
 dmesg -T
 ~~~
 
-Nếu OOMKilled là true, đối chiếu memory limit, working set, heap, cache, số worker và các process con. Tăng limit có thể là một biện pháp, nhưng cần xác định leak hoặc cấu hình ứng dụng trước.
+If `OOMKilled` is `true`, review the memory limit, working set, heap, caches, worker count, and child processes. Raising the limit may help, but investigate leaks or application configuration first.
 
-CPU throttling có thể khiến ứng dụng chậm hoặc timeout dù container vẫn running. Kiểm tra CPU quota/period, CPU usage và cgroup cpu.stat nếu nghi ngờ giới hạn CPU.
+CPU throttling can make an application slow or time out even while the container remains `running`. Inspect CPU quota/period, CPU usage, and cgroup `cpu.stat` if CPU limits are suspected.
 
-### 7.7. Container running nhưng ứng dụng không phục vụ
+### 7.7. Container Running but Application Not Serving
 
-Trạng thái running chỉ cho biết process chính còn tồn tại. Nó không chứng minh ứng dụng sẵn sàng nhận request.
+The `running` state only indicates that the main process is still alive. It does not prove the application is ready to handle requests.
 
-Kiểm tra:
+Check:
 
-- Ứng dụng có listen đúng địa chỉ và port không?
-- Port host đã publish đúng chưa?
-- Health check có thành công không?
-- DNS và network tới dependency có hoạt động không?
-- Database, queue hoặc external API có sẵn sàng không?
-- TLS certificate, secret và environment có đúng không?
+- Is the application listening on the right address and port?
+- Is the host port published properly?
+- Are health checks passing?
+- Do DNS and network connectivity to dependencies work?
+- Are the database, queue, or external APIs ready?
+- Are TLS certificates, secrets, and environment variables valid?
 
-Kiểm tra port:
+Check ports:
 
 ~~~bash
 docker port api-debug
 docker inspect --format '{{json .NetworkSettings.Ports}}' api-debug
 ~~~
 
-Kiểm tra health:
+Check health:
 
 ~~~bash
 docker inspect --format '{{json .State.Health}}' api-debug
 ~~~
 
-Nếu health status là unhealthy, đọc log của health check và so sánh với trạng thái process. Health check command chạy bên trong container nên binary hoặc shell được tham chiếu phải có trong image.
+If health status is `unhealthy`, read the health check logs and compare them against the process state. Health check commands run inside the container, so any referenced binary or shell must exist in the image.
 
-## 8. Dùng inspect để xem cấu hình cuối cùng
+## 8. Using inspect to View the Final Configuration
 
-docker inspect là điểm kiểm tra quan trọng vì cấu hình runtime có thể khác suy nghĩ ban đầu do default, override hoặc Compose merge.
+`docker inspect` is a critical checkpoint because runtime configuration can differ from initial expectations due to defaults, overrides, or Compose merging.
 
 ~~~bash
 docker inspect api-debug
 ~~~
 
-Các vùng cần xem:
+Key sections to inspect:
 
-| Vùng | Nội dung |
+| Section | Contents |
 |---|---|
 | Config | Entrypoint, Cmd, Env, User, WorkingDir, Healthcheck |
 | State | Status, ExitCode, Error, OOMKilled, StartedAt, FinishedAt |
 | HostConfig | Port bindings, mounts, restart policy, resource limits, security options |
-| NetworkSettings | Network, IP, port mapping |
+| NetworkSettings | Networks, IP addresses, port mappings |
 | Mounts | Source, destination, read/write |
-| Image | Image ID/digest được dùng |
+| Image | Image ID/digest used |
 
-Lọc trường cần thiết:
+Filter specific fields:
 
 ~~~bash
 docker inspect --format \
@@ -748,56 +748,56 @@ docker inspect --format \
   api-debug
 ~~~
 
-Output inspect có thể chứa environment variable hoặc path nhạy cảm. Chỉ chia sẻ các trường cần thiết và che secret trước khi đưa vào ticket.
+`inspect` output may contain sensitive environment variables or paths. Share only the necessary fields and redact secrets before adding output to a ticket.
 
-## 9. Dùng events để dựng lại trình tự lỗi
+## 9. Using events to Reconstruct the Failure Sequence
 
-Docker events ghi lại các thay đổi như create, start, die, oom, destroy và pull.
+Docker `events` records state changes such as `create`, `start`, `die`, `oom`, `destroy`, and `pull`.
 
 ~~~bash
 docker events --since 30m
 ~~~
 
-Lọc theo container:
+Filter by container:
 
 ~~~bash
 docker events --filter container=api-debug
 ~~~
 
-Events giúp xác định container có được tạo, start, die hoặc bị kill bởi OOM hay không. Đây là nguồn bằng chứng hữu ích khi lỗi xảy ra trong pipeline tự động và người vận hành không quan sát trực tiếp.
+Events help confirm whether a container was created, started, died, or killed by OOM. This is especially useful when failures happen in automated pipelines and operators cannot observe them live.
 
-Events không thay thế logs của ứng dụng. Chúng mô tả sự kiện ở Docker Engine, còn logs mô tả output do process ghi.
+Events do not replace application logs. Events describe occurrences in Docker Engine, whereas logs contain output written by the process.
 
-## 10. Kiểm tra Docker daemon và runtime
+## 10. Checking the Docker Daemon and Runtime
 
-Nếu nhiều container cùng gặp lỗi create/start, nguyên nhân có thể nằm ở Docker daemon, containerd, OCI runtime, storage driver hoặc host kernel.
+If multiple containers fail during create/start simultaneously, the cause may lie in the Docker daemon, `containerd`, the OCI runtime, the storage driver, or the host kernel.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker info
 docker version
 ~~~
 
-Trên Linux dùng systemd:
+On Linux using systemd:
 
 ~~~bash
 systemctl status docker
 journalctl -u docker --since "30 minutes ago"
 ~~~
 
-Tùy phiên bản, containerd có service log riêng:
+Depending on the version, `containerd` has its own service logs:
 
 ~~~bash
 systemctl status containerd
 journalctl -u containerd --since "30 minutes ago"
 ~~~
 
-Không restart daemon ngay khi thấy lỗi một container. Restart có thể ảnh hưởng các workload đang chạy và làm mất một phần bằng chứng. Trước tiên xác định lỗi có lặp lại ở nhiều container, có liên quan daemon hay chỉ một image/application.
+Do not restart the daemon immediately upon seeing a single container failure. Restarting can disrupt running workloads and lose diagnostic evidence. First determine whether the issue affects multiple containers and relates to the daemon, or is isolated to one image/application.
 
-## 11. Kiểm tra storage và filesystem
+## 11. Checking Storage and Filesystem
 
-Lỗi create hoặc start có thể do Docker storage driver, filesystem backing, inode hoặc dung lượng.
+Create or start errors can stem from the Docker storage driver, backing filesystem, inodes, or disk space.
 
 ~~~bash
 docker info
@@ -806,18 +806,18 @@ df -h
 df -i
 ~~~
 
-Các dấu hiệu:
+Symptoms:
 
-- no space left on device: có thể hết dung lượng hoặc inode.
-- read-only file system: filesystem bị remount read-only hoặc mount option không cho ghi.
-- overlay mount failed: vấn đề storage driver, backing filesystem hoặc kernel.
-- device or resource busy: mount/namespace hoặc tiến trình còn giữ tài nguyên.
+- `no space left on device`: disk space or inodes may be exhausted.
+- `read-only file system`: filesystem remounted read-only or mount option disallows writes.
+- `overlay mount failed`: issue with storage driver, backing filesystem, or kernel.
+- `device or resource busy`: mount/namespace or process still holding the resource.
 
-Kiểm tra Docker Root Dir và filesystem chứa nó. Không xóa thủ công thư mục overlay hoặc metadata bên trong Docker data root. Dùng Docker CLI và quy trình bảo trì phù hợp.
+Inspect the Docker Root Dir and the filesystem hosting it. Do not manually delete overlay directories or metadata inside the Docker data root. Use the Docker CLI and proper maintenance procedures.
 
-## 12. Kiểm tra network sau khi container chạy
+## 12. Checking Networking After the Container Starts
 
-Nếu process running nhưng không truy cập được:
+If the process is running but unreachable:
 
 ~~~bash
 docker network ls
@@ -825,51 +825,51 @@ docker network inspect app-net
 docker inspect --format '{{json .NetworkSettings.Networks}}' api-debug
 ~~~
 
-Kiểm tra từ container nếu có công cụ:
+Check from inside the container if tools exist:
 
 ~~~bash
 docker exec api-debug getent hosts database
 docker exec api-debug sh -c 'cat /etc/resolv.conf'
 ~~~
 
-Nếu image không có shell hoặc getent, dùng container debug tạm trên cùng network hoặc công cụ chẩn đoán có sẵn.
+If the image lacks a shell or `getent`, run a temporary debug container on the same network or use available diagnostic tools.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Container không cùng user-defined network.
-- Dùng IP thay vì service name khiến địa chỉ thay đổi.
-- DNS resolver sai hoặc không truy cập được.
-- Ứng dụng chỉ bind 127.0.0.1 bên trong container thay vì 0.0.0.0.
-- Host firewall hoặc network policy chặn.
-- Port mapping sai chiều host:container.
-- Dependency chưa healthy hoặc chưa sẵn sàng.
+- Containers are not on the same user-defined network.
+- Using IP addresses instead of service names when IPs change.
+- Incorrect or unreachable DNS resolver.
+- Application binds only `127.0.0.1` inside the container instead of `0.0.0.0`.
+- Host firewall or network policy blocks traffic.
+- Port mapping direction `host:container` is reversed.
+- Dependency is not yet healthy or ready.
 
-## 13. Kiểm tra environment và cấu hình ứng dụng
+## 13. Checking Environment and Application Configuration
 
-Ứng dụng có thể start rồi thoát vì thiếu biến môi trường, sai URL dependency hoặc secret không được mount.
+An application may start and immediately exit due to missing environment variables, wrong dependency URLs, or unmounted secrets.
 
-Xem tên biến đã cấu hình mà không in giá trị nhạy cảm:
+List configured variable names without printing sensitive values:
 
 ~~~bash
 docker inspect --format '{{range .Config.Env}}{{println (index (split . "=") 0)}}{{end}}' api-debug
 ~~~
 
-Nếu cần xem giá trị, chỉ làm trong môi trường có quyền phù hợp và không đưa secret vào log/ticket.
+If you must inspect values, do so only in an authorized environment and never paste secrets into logs or tickets.
 
-Các vấn đề thường gặp:
+Common issues:
 
-- Biến bắt buộc chưa được truyền.
-- File env không được load.
-- Compose nội suy thành chuỗi rỗng.
-- Sai tên biến hoặc khác chữ hoa/thường.
-- Secret path không tồn tại hoặc process không đọc được.
-- Giá trị URL/hostname/port của dependency sai.
+- Required variable was not passed.
+- Env file was not loaded.
+- Compose interpolated a variable to an empty string.
+- Variable name typo or case mismatch.
+- Secret path does not exist or cannot be read by the process.
+- Dependency URL, hostname, or port is wrong.
 
-So sánh cấu hình runtime với tài liệu của ứng dụng và môi trường đã biết hoạt động.
+Compare the runtime configuration against application documentation and a known-working environment.
 
-## 14. Kiểm tra health check và restart loop
+## 14. Checking Health Checks and Restart Loops
 
-Container có restart policy có thể lặp lại chu kỳ start/exit. Kiểm tra:
+Containers with a restart policy can repeat start/exit cycles. Check:
 
 ~~~bash
 docker ps -a
@@ -878,38 +878,38 @@ docker inspect --format \
   api-debug
 ~~~
 
-Xem log và events theo thời gian:
+Inspect logs and events over time:
 
 ~~~bash
 docker logs --timestamps --tail=200 api-debug
 docker events --filter container=api-debug --since 15m
 ~~~
 
-Restart loop thường là triệu chứng, không phải nguyên nhân. Tìm lỗi đầu tiên khiến process thoát: thiếu config, dependency unavailable, migration thất bại, permission, OOM hoặc lỗi ứng dụng.
+A restart loop is usually a symptom, not the root cause. Look for the first failure causing the process to exit: missing config, unavailable dependency, failed migration, permission error, OOM, or application bug.
 
-Health check không restart container chỉ vì trạng thái unhealthy trong mọi cấu hình. Restart policy chủ yếu phản ứng với process exit; cần phân biệt unhealthy với exited.
+Health checks do not automatically restart a container solely for being `unhealthy` in all configurations. Restart policies primarily react to process exit; distinguish `unhealthy` from `exited`.
 
-## 15. Tách container để tái hiện lỗi
+## 15. Isolating a Container to Reproduce the Failure
 
-Khi chưa rõ lỗi do image hay cấu hình deploy, chạy container với cấu hình tối thiểu:
+When unsure whether an error comes from the image or deployment configuration, run the container with a minimal configuration:
 
 ~~~bash
 docker run --rm --name api-minimal example/api:1.4.2
 ~~~
 
-Sau đó thêm lần lượt:
+Then add options incrementally:
 
 1. Environment variables.
 2. Network.
-3. Volume/mount.
-4. Port binding.
-5. User/group và security options.
+3. Volumes/mounts.
+4. Port bindings.
+5. User/group and security options.
 6. Resource limits.
-7. Health check hoặc restart policy.
+7. Health check or restart policy.
 
-Khi lỗi xuất hiện sau một thay đổi, tập trung vào phần vừa thêm. Đây là cách giảm số biến số khi khoanh vùng.
+When the failure appears after a specific addition, focus on what was just added. This reduces the number of variables while isolating the issue.
 
-Nếu cần giữ container để inspect sau khi process thoát, không dùng --rm:
+If you need to keep the container for inspection after the process exits, omit `--rm`:
 
 ~~~bash
 docker run --name api-debug example/api:1.4.2
@@ -917,15 +917,15 @@ docker inspect api-debug
 docker logs api-debug
 ~~~
 
-Xóa container sau khi đã lưu bằng chứng và xác nhận không cần dữ liệu trong writable layer:
+Remove the container once evidence has been saved and you confirm no data in the writable layer is needed:
 
 ~~~bash
 docker rm api-debug
 ~~~
 
-## 16. Dùng docker create và start để tách lỗi khỏi docker run
+## 16. Using docker create and start to Split Errors from docker run
 
-docker run thực hiện pull nếu cần, create và start. Có thể tách:
+`docker run` performs pull (if needed), create, and start. You can split them:
 
 ~~~bash
 docker pull example/api:1.4.2
@@ -935,119 +935,119 @@ docker start api-debug
 docker logs api-debug
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- Pull thất bại: kiểm tra registry, auth, manifest, network và storage.
-- Create thất bại: kiểm tra cấu hình container, port, mount, network và resource.
-- Start thất bại: kiểm tra OCI runtime, user, capabilities, mount, device và kernel.
-- Start thành công nhưng process exited: kiểm tra entrypoint, command, config và log ứng dụng.
-- Process running nhưng không sẵn sàng: kiểm tra health, network và dependency.
+- Pull fails: check registry, auth, manifest, network, and storage.
+- Create fails: check container config, ports, mounts, networks, and resources.
+- Start fails: check OCI runtime, user, capabilities, mounts, devices, and kernel.
+- Start succeeds but process exited: check entrypoint, command, config, and application logs.
+- Process running but unready: check health, network, and dependencies.
 
-Việc tách lệnh giúp gắn lỗi với đúng giai đoạn và giữ lại container metadata khi cần.
+Splitting the commands ties the error to the exact stage and preserves container metadata when needed.
 
-## 17. Quy trình xử lý lỗi theo decision tree
+## 17. Decision-Tree Troubleshooting Workflow
 
 ~~~text
-Lệnh Docker thất bại
+Docker command fails
         |
         v
-Lỗi xảy ra ở build?
-   | Có
+Did the error happen at build?
+   | Yes
    v
 Dockerfile / context / ignore / RUN / base image / builder
    |
-   +-- Không
+   +-- No
         |
         v
-Lỗi xảy ra ở pull?
-   | Có
+Did the error happen at pull?
+   | Yes
    v
 Reference / auth / permission / manifest / platform / DNS / TLS
    |
-   +-- Không
+   +-- No
         |
         v
-Container đã được tạo?
-   | Không
+Was the container created?
+   | No
    v
 Create config / name / port / mount / network / resource
    |
-   +-- Có
+   +-- Yes
         |
         v
-Container đã start?
-   | Không
+Did the container start?
+   | No
    v
 Runtime / namespace / security / filesystem / device
    |
-   +-- Có
+   +-- Yes
         |
         v
-Process còn chạy?
-   | Không
+Is the process still running?
+   | No
    v
 Exit code / logs / entrypoint / env / permission / OOM
    |
-   +-- Có
+   +-- Yes
         |
         v
-Ứng dụng healthy và reachable?
-   | Không
+Is the app healthy and reachable?
+   | No
    v
 Health check / port / DNS / network / dependency / resource
 ~~~
 
-## 18. Ví dụ khoanh vùng: build thành công nhưng pull thất bại
+## 18. Isolation Example: Build Succeeds but Pull Fails
 
-Giả sử:
+Suppose:
 
 ~~~bash
 docker build -t registry.example.com/team/api:1.4.2 .
 docker push registry.example.com/team/api:1.4.2
 ~~~
 
-Build thành công nhưng máy triển khai chạy:
+The build succeeds, but the deployment host runs:
 
 ~~~bash
 docker pull registry.example.com/team/api:1.4.2
 ~~~
 
-và nhận unauthorized.
+and receives `unauthorized`.
 
-Quy trình:
+Workflow:
 
-1. Xác nhận registry/repository/tag đúng.
-2. Chạy docker login tới đúng registry.
-3. Xác nhận tài khoản có quyền pull repository.
-4. Kiểm tra credential helper hoặc secret CI.
-5. Thử pull lại và ghi nhận response.
+1. Verify the registry, repository, and tag are correct.
+2. Run `docker login` against the right registry.
+3. Confirm the account has pull permission on the repository.
+4. Check the credential helper or CI secret.
+5. Retry the pull and record the response.
 
-Không rebuild image để xử lý lỗi xác thực pull. Image đã build không phải nguyên nhân nếu registry từ chối quyền truy cập.
+Do not rebuild the image to fix a pull authentication error. An already-built image is not the cause when the registry denies access.
 
-## 19. Ví dụ khoanh vùng: pull thành công nhưng create thất bại
+## 19. Isolation Example: Pull Succeeds but Create Fails
 
-Giả sử:
+Suppose:
 
 ~~~bash
 docker pull example/api:1.4.2
 docker create --name api -p 8080:8080 example/api:1.4.2
 ~~~
 
-Create báo port 8080 đã được sử dụng.
+Create reports that port `8080` is already in use.
 
-Quy trình:
+Workflow:
 
-1. Xem docker ps để xác định container đang publish port.
-2. Kiểm tra socket trên host bằng ss hoặc công cụ hệ điều hành.
-3. Xác định service sở hữu port.
-4. Chọn host port khác hoặc thay đổi cấu hình service hiện tại.
-5. Create lại và inspect port mapping.
+1. Check `docker ps` to identify any container publishing that port.
+2. Check host sockets using `ss` or the OS networking tool.
+3. Identify the service owning the port.
+4. Choose a different host port or update the existing service configuration.
+5. Recreate the container and inspect the port mapping.
 
-Không thay đổi Dockerfile hoặc image vì lỗi nằm ở cấu hình host port.
+Do not modify the Dockerfile or image, as the issue lies in host port configuration.
 
-## 20. Ví dụ khoanh vùng: create thành công nhưng start thất bại
+## 20. Isolation Example: Create Succeeds but Start Fails
 
-Giả sử container đã tạo nhưng start báo permission denied khi mở file mount:
+Suppose a container is created, but `start` reports `permission denied` when opening a mounted file:
 
 ~~~bash
 docker inspect api-debug
@@ -1055,61 +1055,61 @@ docker start api-debug
 docker logs api-debug
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Xem Mounts để xác định host source và container destination.
-2. Kiểm tra owner, group, mode và ACL của source path.
-3. Xem Config.User để biết UID/GID trong container.
-4. Kiểm tra SELinux/AppArmor nếu host bật.
-5. Thử mount read-only nếu ứng dụng chỉ cần đọc.
-6. Điều chỉnh ownership/group hoặc policy ở đúng path.
+1. Inspect `Mounts` to identify the host source and container destination.
+2. Check owner, group, mode, and ACLs on the source path.
+3. Check `Config.User` to see the container UID/GID.
+4. Check SELinux/AppArmor if enabled on the host.
+5. Try a read-only mount if the application only needs read access.
+6. Adjust ownership/group or policy on the specific path.
 
-Không bật privileged hoặc chmod 777 toàn bộ thư mục host để bỏ qua lỗi.
+Do not enable `privileged` or run `chmod 777` across entire host directories to bypass the error.
 
-## 21. Ví dụ khoanh vùng: container chạy rồi thoát
+## 21. Isolation Example: Container Runs and Immediately Exits
 
-Giả sử:
+Suppose:
 
 ~~~bash
 docker run -d --name api example/api:1.4.2
 docker ps -a
 ~~~
 
-Container ở trạng thái exited với code 1.
+The container is in the `exited` state with exit code `1`.
 
-Quy trình:
+Workflow:
 
-1. Đọc docker logs --timestamps api.
-2. Kiểm tra State.Error, ExitCode và OOMKilled.
-3. Kiểm tra Entrypoint, Cmd, Env, User và WorkingDir.
-4. Xác minh dependency, database URL và secret.
-5. Chạy command chẩn đoán nếu image hỗ trợ.
-6. Tái hiện với cấu hình tối thiểu rồi thêm từng phần.
+1. Read `docker logs --timestamps api`.
+2. Inspect `State.Error`, `ExitCode`, and `OOMKilled`.
+3. Check `Entrypoint`, `Cmd`, `Env`, `User`, and `WorkingDir`.
+4. Verify dependencies, database URL, and secrets.
+5. Run a diagnostic command if the image supports it.
+6. Reproduce with a minimal configuration and add parts incrementally.
 
-Không tăng restart policy để che lỗi process exit. Tìm nguyên nhân đầu tiên và sửa nó.
+Do not raise the restart policy to hide a process exit error. Find the first failure and fix it.
 
-## 22. Thu thập bộ bằng chứng tối thiểu cho ticket
+## 22. Collecting a Minimal Evidence Bundle for a Ticket
 
-Một báo cáo lỗi nên đủ để người khác tái hiện:
+An incident report should contain enough information for someone else to reproduce it:
 
-| Bằng chứng | Lệnh hoặc nguồn |
+| Evidence | Command or Source |
 |---|---|
-| Docker client/server | docker version |
-| Daemon config | docker info |
-| Docker context | docker context show |
-| Image reference | Lệnh pull/build và image inspect |
-| Container state | docker ps -a, docker inspect |
-| Exit code/OOM | State trong inspect |
-| Application logs | docker logs |
-| Runtime events | docker events |
-| Port mapping | docker port và NetworkSettings |
-| Mounts | Mounts trong inspect |
-| Storage | docker system df, df -h, df -i |
-| Host daemon log | journalctl hoặc log hệ điều hành |
+| Docker client/server | `docker version` |
+| Daemon config | `docker info` |
+| Docker context | `docker context show` |
+| Image reference | Pull/build command and `image inspect` |
+| Container state | `docker ps -a`, `docker inspect` |
+| Exit code/OOM | `State` in `inspect` |
+| Application logs | `docker logs` |
+| Runtime events | `docker events` |
+| Port mapping | `docker port` and `NetworkSettings` |
+| Mounts | `Mounts` in `inspect` |
+| Storage | `docker system df`, `df -h`, `df -i` |
+| Host daemon logs | `journalctl` or OS logs |
 
-Ghi lại timestamp, múi giờ, host/daemon context và image digest. Che token, password, secret, dữ liệu cá nhân và các biến môi trường nhạy cảm trước khi chia sẻ.
+Record timestamps, timezone, host/daemon context, and image digest. Mask tokens, passwords, secrets, personal data, and sensitive environment variables before sharing.
 
-## 23. Các lệnh chẩn đoán nhanh theo giai đoạn
+## 23. Quick Diagnostic Commands by Stage
 
 ~~~bash
 # Build
@@ -1134,73 +1134,73 @@ docker events --filter container=api-debug --since 15m
 docker stats api-debug
 ~~~
 
-Thực hiện từng lệnh và ghi lại stage đầu tiên thất bại. Không chạy toàn bộ chuỗi một cách mù quáng nếu bước trước đã lỗi.
+Run commands step by step and record the first stage that fails. Do not blindly execute the entire sequence if an earlier step has already errored.
 
-## 24. Khi nào nên dùng exec, khi nào nên dùng debug container?
+## 24. When to Use exec vs. When to Use a Debug Container
 
-Nếu container đang chạy và có shell:
+If the container is running and includes a shell:
 
 ~~~bash
 docker exec -it api-debug sh
 ~~~
 
-Có thể kiểm tra:
+You can check:
 
-- Process và file descriptor.
-- File config và permission.
+- Processes and file descriptors.
+- Configuration files and permissions.
 - DNS resolver.
-- Route và kết nối dependency.
-- Environment mà process nhìn thấy.
+- Routes and dependency connectivity.
+- Environment visible to the process.
 
-Không phải image nào cũng có shell hoặc công cụ như curl, ping, nslookup. Với distroless, hãy dùng debug image tương thích trên cùng network hoặc cơ chế ephemeral debug mà nền tảng hỗ trợ. Không thêm công cụ debug vào production image chỉ để xử lý một sự cố tạm thời.
+Not every image includes a shell or utilities like `curl`, `ping`, or `nslookup`. For distroless images, use a compatible debug image on the same network or an ephemeral debug mechanism supported by the platform. Do not add debug tools into production images just for a temporary incident.
 
-Nếu container đã exited, docker exec không thể chạy. Dùng logs, inspect, image inspect hoặc tạo container debug mới với command override phù hợp.
+If the container has exited, `docker exec` cannot run. Use `logs`, `inspect`, `image inspect`, or create a new debug container with an appropriate command override.
 
-## 25. Phân biệt lỗi Docker Engine và lỗi ứng dụng
+## 25. Distinguishing Docker Engine Errors from Application Errors
 
-| Dấu hiệu | Lớp có khả năng |
+| Symptom | Likely Layer |
 |---|---|
-| Daemon không phản hồi, nhiều lệnh Docker cùng timeout | Docker Engine/service/socket/context |
-| Pull nhiều image đều timeout | DNS/proxy/firewall/registry/network |
-| Nhiều container không mount được cùng một filesystem | Host storage/kernel/driver |
-| Một image cụ thể luôn exec format error | Platform hoặc binary trong image |
-| Container tạo được nhưng app exit với stack trace | Ứng dụng hoặc cấu hình |
-| Container running nhưng dependency timeout | Network, DNS, dependency readiness |
-| Nhiều container bị OOM cùng lúc | Host memory pressure hoặc giới hạn cấp cha |
+| Daemon unresponsive, multiple Docker commands time out together | Docker Engine/service/socket/context |
+| Pulling multiple images times out | DNS/proxy/firewall/registry/network |
+| Multiple containers fail to mount the same filesystem | Host storage/kernel/driver |
+| One specific image always fails with `exec format error` | Platform or binary inside the image |
+| Container creates fine but app exits with a stack trace | Application or configuration |
+| Container running but dependencies time out | Network, DNS, dependency readiness |
+| Multiple containers hit OOM simultaneously | Host memory pressure or parent cgroup limit |
 
-Phân lớp giúp chọn đúng chủ sở hữu xử lý: nhóm image/build, registry/platform, host/container runtime hay nhóm ứng dụng.
+Layering helps assign ownership cleanly: image/build team, registry/platform team, host/container runtime team, or application team.
 
-## 26. Những thao tác nên tránh khi chưa có bằng chứng
+## 26. Actions to Avoid Without Evidence
 
-- Không dùng docker system prune -a hoặc xóa volume để thử vận may.
-- Không xóa thủ công dữ liệu trong Docker Root Dir.
-- Không bật privileged để xử lý mọi lỗi permission.
-- Không tắt TLS verification để pull qua registry.
-- Không chmod 777 thư mục host diện rộng.
-- Không tăng memory/CPU limit trước khi kiểm tra OOM, throttling và mức dùng thực tế.
-- Không restart Docker daemon khi chưa đánh giá ảnh hưởng workload khác.
-- Không thay tag image production bằng latest để thử.
-- Không xóa container trước khi lấy logs, inspect và dữ liệu cần thiết.
+- Do not run `docker system prune -a` or delete volumes out of guesswork.
+- Do not manually delete files inside the Docker Root Dir.
+- Do not enable `privileged` to bypass every permission error.
+- Do not disable TLS verification just to pull from a registry.
+- Do not run broad `chmod 777` on host directories.
+- Do not increase memory/CPU limits before checking OOM, throttling, and actual usage.
+- Do not restart the Docker daemon without evaluating impact on other workloads.
+- Do not swap a production image tag to `latest` as a test.
+- Do not delete a container before collecting logs, `inspect`, and required data.
 
-Các thao tác dọn dẹp, recreate hoặc restart có thể làm mất bằng chứng hoặc ảnh hưởng dịch vụ khác. Chỉ thực hiện sau khi hiểu phạm vi tác động và xác nhận dữ liệu quan trọng đã được bảo vệ.
+Cleanup, recreation, or restart actions can destroy evidence or disrupt other services. Perform them only after understanding the blast radius and ensuring critical data is protected.
 
-## 27. Checklist kết thúc một phiên troubleshooting
+## 27. End-of-Session Troubleshooting Checklist
 
-Một sự cố chỉ nên được đóng khi:
+An incident should only be closed when:
 
-- Đã xác định stage đầu tiên thất bại.
-- Đã lưu lệnh tái hiện và thông báo lỗi.
-- Đã ghi image digest và container ID liên quan.
-- Đã phân loại lỗi thuộc build, registry, create, runtime hay ứng dụng.
-- Đã kiểm tra cấu hình thực tế bằng inspect.
-- Đã đọc logs/events và trạng thái exit/OOM nếu container đã chạy.
-- Đã xác định nguyên nhân gốc hoặc ghi rõ giả thuyết còn mở.
-- Đã áp dụng thay đổi nhỏ nhất cần thiết.
-- Đã tái hiện lại và xác nhận stage đó thành công.
-- Đã kiểm tra các stage tiếp theo và health của ứng dụng.
-- Đã đánh giá ảnh hưởng tới workload, volume và host.
-- Đã cập nhật runbook hoặc cảnh báo để tránh tái diễn.
+- The first failing stage has been identified.
+- The reproduction command and error message have been recorded.
+- The relevant image digest and container ID have been noted.
+- The error has been classified as build, registry, create, runtime, or application.
+- Effective configuration has been verified with `inspect`.
+- `logs`/`events` and exit/OOM state have been reviewed if the container ran.
+- The root cause has been determined or open hypotheses documented.
+- The minimal necessary fix has been applied.
+- The stage has been re-tested and confirmed successful.
+- Subsequent stages and application health have been verified.
+- Impact on workloads, volumes, and host has been assessed.
+- Runbooks or alerts have been updated to prevent recurrence.
 
-## Kết luận
+## Conclusion
 
-Quy trình troubleshooting Docker hiệu quả bắt đầu bằng việc xác định chính xác lệnh thất bại ở build, pull, create hay start/run. Build cần kiểm tra Dockerfile, context, .dockerignore, builder, base image và dependency; pull cần kiểm tra image reference, xác thực, manifest, platform, DNS, TLS và storage; create cần kiểm tra tên, port, mount, network và cấu hình runtime; start/run cần kiểm tra OCI runtime, entrypoint, user, permission, resource, logs, exit code và dependency. Tách docker run thành pull, create và start, sau đó kết hợp inspect, logs, events và số liệu host sẽ giúp khoanh vùng theo bằng chứng, sửa đúng lớp và giảm thay đổi ngoài phạm vi sự cố.
+Effective Docker troubleshooting starts by identifying whether the command failed at build, pull, create, or start/run. Build failures require inspecting the Dockerfile, context, `.dockerignore`, builder, base image, and dependencies; pull failures require checking the image reference, authentication, manifest, platform, DNS, TLS, and storage; create failures require checking names, ports, mounts, networks, and runtime options; start/run failures require inspecting the OCI runtime, entrypoint, user, permissions, resources, logs, exit codes, and dependencies. Splitting `docker run` into `pull`, `create`, and `start`, combined with `inspect`, `logs`, `events`, and host metrics, enables evidence-based isolation, targeted fixes at the right layer, and minimal unrelated changes.

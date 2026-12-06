@@ -1,87 +1,87 @@
-# Hợp đồng khi thao tác lặp lại trên tài nguyên đã tồn tại hoặc đã bị xóa
+# Contracts for Repeated Operations on Existing or Deleted Resources
 
-## 1. Vì sao thao tác lặp lại là một tình huống bắt buộc phải thiết kế?
+## 1. Why Must Repeated Operations Be Designed Explicitly?
 
-Một ứng dụng đặt hàng gửi lệnh xóa giỏ hàng, nhưng kết nối mạng bị ngắt trước khi nhận được phản hồi. Người dùng nhấn lại nút xóa. Trong lúc đó, một dịch vụ khác cũng có thể đang sửa giỏ hàng. Vậy lần gọi thứ hai nên trả `204 No Content`, `404 Not Found`, `409 Conflict` hay một kết quả khác?
+An ordering app sends a command to delete a shopping cart, yet the network drops before a response arrives. The user taps the delete button again. Meanwhile, another service might also be editing the cart. Should the second call return `204 No Content`, `404 Not Found`, `409 Conflict`, or another outcome?
 
-Không thể trả lời đúng chỉ bằng câu “đây là API REST” hoặc “`DELETE` là idempotent”. Phải biết **phương thức HTTP, trạng thái tài nguyên, điều kiện tiên quyết, quyền truy cập và cam kết cụ thể của API**.
+You cannot answer correctly just by saying "this is a REST API" or "`DELETE` is idempotent." You need to know **the HTTP method, resource state, preconditions, access permissions, and the API's specific commitments**.
 
-Trong tích hợp hệ thống, request có thể lặp vì nhiều lý do:
+In system integration, requests can repeat for many reasons:
 
-- **Thử lại kỹ thuật:** client, gateway hoặc thư viện HTTP gửi lại sau timeout, mất kết nối hay lỗi tạm thời.
-- **Người dùng thao tác lặp:** người dùng nhấn nút hai lần hoặc hai thiết bị cùng thực hiện thao tác.
-- **Lệnh nghiệp vụ trùng:** một sự kiện được giao lại, job được chạy lại hoặc hai hệ thống cùng phát cùng ý định.
-- **Đồng thời:** hai client đọc cùng một phiên bản rồi cùng cập nhật hoặc xóa.
-- **Trễ thời gian:** client giữ ID hoặc URL cũ sau khi tài nguyên đã bị xóa, di chuyển hoặc thay thế.
+- **Technical retries:** clients, gateways, or HTTP libraries resend after timeouts, disconnects, or transient failures.
+- **Repeated user actions:** a user clicks a button twice or two devices perform the operation simultaneously.
+- **Duplicate business commands:** an event is redelivered, a job reruns, or two systems emit the same intent.
+- **Concurrency:** two clients read the same version and both update or delete.
+- **Time lag:** a client holds an old ID or URL after the resource was deleted, moved, or replaced.
 
-Một hợp đồng API phải giúp bên gọi biết **gửi lại có an toàn không, kết quả trả về có ý nghĩa gì, tác dụng phụ nào được hoặc không được phép xảy ra và phải làm gì khi kết quả trước đó không xác định**.
+An API contract must let callers know **whether resending is safe, what the returned result means, which side effects are or are not permitted, and what to do when the prior outcome is unknown**.
 
-> **Ý chính:** *Idempotent* nói về **hiệu ứng dự kiến khi lặp một yêu cầu giống nhau**, không phải lời hứa “mọi lần đều trả cùng mã HTTP, cùng body” và càng không phải bằng chứng request đầu tiên chưa chạy khi client gặp timeout.
+> **Key point:** *Idempotent* refers to **the intended effect when repeating an identical request**, not a promise of "every call returns the same HTTP code and body," and certainly not proof that the first request never ran when a client hits a timeout.
 
-## 2. Định nghĩa rõ trạng thái tài nguyên trước khi bàn về mã lỗi
+## 2. Clearly Define Resource States Before Discussing Error Codes
 
-Xét một API quản lý danh sách địa chỉ giao hàng của tài khoản, với tài nguyên `/v1/addresses/ADDR-17`. Từ góc nhìn của API, có thể phân biệt:
+Consider an API managing an account's shipping addresses, with resource `/v1/addresses/ADDR-17`. From the API's perspective, one can distinguish:
 
-| Trạng thái cần xem xét | Ý nghĩa | Điều client không nên tự suy ra |
+| State to Consider | Meaning | What Clients Should Not Infer on Their Own |
 | --- | --- | --- |
-| **Chưa từng tồn tại** | Chưa có tài nguyên với định danh đó trong không gian định danh được phép xét | `404` không nhất thiết phân biệt được với tài nguyên bị che quyền |
-| **Đang tồn tại** | Tài nguyên có biểu diễn hiện hành và được phép thao tác theo hợp đồng | Không có nghĩa mọi client được đọc hoặc sửa |
-| **Đã bị xóa** | Tài nguyên không còn được cung cấp qua URI theo ngữ nghĩa xóa của API | Không nhất thiết mọi byte dữ liệu đã bị xóa khỏi backup hoặc log |
-| **Có tombstone / dấu vết xóa** | Server giữ dấu vết để biết URI từng tồn tại, ngăn tái sử dụng ID hoặc đồng bộ | Không có nghĩa API phải công khai tombstone cho mọi consumer |
-| **Đã được thay thế hoặc chuyển URI** | Nội dung có URI chính thức mới hoặc một tài nguyên thay thế | Không mặc định redirect là phù hợp cho mọi thao tác ghi |
-| **Không truy cập được với caller hiện tại** | Tài nguyên có thể tồn tại nhưng quyền đọc/ghi bị từ chối | Không nên coi mọi `404` là bằng chứng tài nguyên chưa từng tồn tại |
+| **Never existed** | No resource with that identifier in the allowed identifier space | `404` does not necessarily distinguish this from a permission-hidden resource |
+| **Exists** | Resource has a current representation and can be operated on per contract | Does not mean every client may read or edit it |
+| **Deleted** | Resource is no longer served via the URI per API deletion semantics | Does not necessarily mean every byte was purged from backups or logs |
+| **Has tombstone / deletion trace** | Server keeps a trace knowing the URI once existed, preventing ID reuse or aiding sync | Does not mean the API must expose tombstones to all consumers |
+| **Replaced or moved URI** | Content has a new canonical URI or replacement resource | Do not assume redirects suit all write operations |
+| **Inaccessible to current caller** | Resource may exist yet read/write permission is denied | Should not treat every `404` as proof the resource never existed |
 
-Với một tài nguyên có thể xóa mềm (*soft delete*), trạng thái nghiệp vụ có thể là `DELETED` trong cơ sở dữ liệu, nhưng **biểu diễn công khai** của nó có thể không còn truy xuất được. Ngược lại, một API lưu tài nguyên lưu trữ có thể vẫn cho đọc bản ghi đã lưu qua endpoint chuyên biệt. Hợp đồng phải phân biệt hai mô hình này.
+For a resource supporting *soft delete*, the business state in the database may be `DELETED`, while its **public representation** may no longer be retrievable. Conversely, an archiving API might still permit reading archived records via a specialized endpoint. The contract must distinguish these two models.
 
-### 2.1. Vòng đời minh họa
+### 2.1. Illustrative lifecycle
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ABSENT: Chưa tạo
-    ABSENT --> ACTIVE: Tạo thành công
-    ACTIVE --> ACTIVE: Đọc hoặc cập nhật hợp lệ
-    ACTIVE --> REMOVED: Xóa thành công
-    REMOVED --> [*]: Không còn biểu diễn công khai
-    REMOVED --> ACTIVE: Khôi phục nếu hợp đồng cho phép
+    [*] --> ABSENT: Not yet created
+    ABSENT --> ACTIVE: Created successfully
+    ACTIVE --> ACTIVE: Valid read or update
+    ACTIVE --> REMOVED: Deleted successfully
+    REMOVED --> [*]: No longer publicly represented
+    REMOVED --> ACTIVE: Restored if contract permits
 ```
 
-Sơ đồ **không nói mọi API phải cho phép khôi phục**. Nếu có khôi phục, cần quy định đó là tiếp tục cùng tài nguyên hay tạo tài nguyên mới với định danh mới; việc tái dùng ID sau khi xóa có thể khiến cache và các link cũ trỏ nhầm sang đối tượng khác.
+The diagram **does not say every API must allow restoration**. If restoration exists, specify whether it continues the same resource or creates a new resource with a new identifier; reusing IDs after deletion can cause stale caches and old links to point to the wrong object.
 
-## 3. Nền tảng HTTP: safe và idempotent không phải một
+## 3. HTTP Foundation: Safe and Idempotent Are Not the Same
 
-**Safe method** là phương thức được định nghĩa với ngữ nghĩa đọc/không yêu cầu thay đổi trạng thái như mục đích do client mong muốn. **Idempotent method** là phương thức mà việc lặp các request giống nhau có **hiệu ứng dự kiến** tương đương thực hiện một lần.
+A **safe method** is defined with read/non-state-modifying semantics as the client's intended purpose. An **idempotent method** is one where repeating identical requests has an **intended effect** equivalent to executing once.
 
-| HTTP method | Safe theo ngữ nghĩa HTTP? | Idempotent theo ngữ nghĩa HTTP? | Khi gọi lặp cần lưu ý |
+| HTTP Method | Safe per HTTP Semantics? | Idempotent per HTTP Semantics? | Points to Watch When Repeated |
 | --- | --- | --- | --- |
-| `GET` | Có | Có | Biểu diễn có thể thay đổi giữa các lần đọc; `404` có thể xuất hiện sau khi tài nguyên bị xóa |
-| `HEAD` | Có | Có | Chỉ trả metadata/header, không có nội dung body; thường dùng thăm dò trạng thái |
-| `OPTIONS` | Có | Có | Cho biết tùy chọn giao tiếp theo server, không phải bảo đảm quyền nghiệp vụ |
-| `POST` | Không mặc nhiên | Không mặc nhiên | Có thể tạo tài nguyên hoặc kích hoạt hành động nhiều lần nếu không có chống trùng |
-| `PUT` | Không | Có | Ý định thay thế/tạo trạng thái tài nguyên đích; các phản hồi lặp có thể khác nhau |
-| `PATCH` | Không | Không mặc nhiên | Tính idempotent phụ thuộc phép thay đổi và hợp đồng |
-| `DELETE` | Không | Có | Lặp xóa không được tạo thêm hiệu ứng xóa khác đối với tài nguyên; `204`, `404` hoặc `410` đều có thể được thiết kế phù hợp |
+| `GET` | Yes | Yes | Representation can change between reads; `404` may appear after deletion |
+| `HEAD` | Yes | Yes | Returns metadata/headers only, no body content; often used to probe state |
+| `OPTIONS` | Yes | Yes | Indicates server communication options, not a guarantee of business permission |
+| `POST` | Not by default | Not by default | Can create resources or trigger actions multiple times without deduplication |
+| `PUT` | No | Yes | Intends to replace/create target resource state; repeated responses can differ |
+| `PATCH` | No | Not by default | Idempotency depends on the change operation and contract |
+| `DELETE` | No | Yes | Repeating delete must not create additional deletion effects on the resource; `204`, `404`, or `410` can all be designed appropriately |
 
-`TRACE` cũng được HTTP định nghĩa là safe và idempotent, nhưng thường bị vô hiệu hóa theo chính sách bảo mật và ít liên quan tới API nghiệp vụ.
+`TRACE` is also defined by HTTP as safe and idempotent, yet is usually disabled under security policies and rarely relevant to business APIs.
 
-Điểm rất quan trọng: **phương thức HTTP có ngữ nghĩa chuẩn, nhưng một server triển khai sai vẫn có thể tạo tác dụng phụ không phù hợp**. Một endpoint `GET /orders/{id}/charge` thực sự trừ tiền là thiết kế vi phạm kỳ vọng safe của `GET`; không nên dựa vào tên phương thức để bỏ kiểm thử hành vi.
+A crucial point: **HTTP methods have standard semantics, yet a poorly implemented server can still produce inappropriate side effects**. A `GET /orders/{id}/charge` endpoint that actually charges money violates `GET`'s safety expectations; never rely on method names to skip behavioral testing.
 
-### 3.1. Idempotency không bảo đảm phản hồi giống hệt
+### 3.1. Idempotency does not guarantee identical responses
 
-Ví dụ xóa một tài nguyên đang tồn tại:
+Example deleting an existing resource:
 
 ```text
-Lần 1: DELETE /v1/addresses/ADDR-17  → 204 No Content
-Lần 2: DELETE /v1/addresses/ADDR-17  → 404 Not Found
-Lần 3: DELETE /v1/addresses/ADDR-17  → 404 Not Found
+Attempt 1: DELETE /v1/addresses/ADDR-17  → 204 No Content
+Attempt 2: DELETE /v1/addresses/ADDR-17  → 404 Not Found
+Attempt 3: DELETE /v1/addresses/ADDR-17  → 404 Not Found
 ```
 
-Sau cả một lần xóa lẫn ba lần xóa, trạng thái mong muốn đều là **địa chỉ không còn được cung cấp như tài nguyên đang hoạt động**. Vì thế, việc lần sau trả `404` **không làm mất tính idempotent** của `DELETE`. Mã HTTP khác nhau cho biết tình trạng quan sát ở thời điểm xử lý từng request.
+After either one deletion or three deletions, the desired state is **the address is no longer provided as an active resource**. Thus returning `404` later **does not break `DELETE`'s idempotency**. Different HTTP codes indicate the condition observed when each request is processed.
 
-Server cũng có thể ghi log, tăng bộ đếm request hoặc audit mỗi lần gọi; các **tác dụng phụ phụ trợ** đó không tự động phá vỡ định nghĩa idempotent của hiệu ứng mà client yêu cầu.
+The server can also write logs, increment request counters, or audit each call; those **auxiliary side effects** do not automatically break the idempotent definition of the client-requested effect.
 
-## 4. Lặp GET và HEAD: đọc tài nguyên đã đổi hoặc đã bị xóa
+## 4. Repeated GET and HEAD: Reading a Modified or Deleted Resource
 
-Trong thiết kế đọc tài nguyên, client nên chuẩn bị cho các trạng thái thay đổi theo thời gian:
+When designing resource reads, clients should prepare for states changing over time:
 
 ```http
 GET /v1/addresses/ADDR-17 HTTP/1.1
@@ -90,7 +90,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Khi địa chỉ tồn tại và caller có quyền:
+When the address exists and caller has permission:
 
 ```http
 HTTP/1.1 200 OK
@@ -105,7 +105,7 @@ ETag: "addr-17-rev-3"
 }
 ```
 
-Sau khi bị xóa, `GET` có thể trả:
+After deletion, `GET` can return:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -114,16 +114,16 @@ Content-Type: application/json
 {
   "error": {
     "code": "ADDRESS_NOT_FOUND",
-    "message": "Không tìm thấy địa chỉ được yêu cầu"
+    "message": "The requested address was not found"
   }
 }
 ```
 
-Điểm cần ghi trong hợp đồng: client **không được suy luận `404` đồng nghĩa chưa từng tồn tại**, bởi tài nguyên có thể đã bị xóa hoặc bị che vì không đủ quyền. Khi server **biết** tài nguyên trước đây có nhưng nay cố ý không còn cung cấp, và tình trạng này có khả năng là lâu dài, `410 Gone` là một lựa chọn phù hợp; nó không bắt buộc phải dùng cho mọi API có soft delete.
+A point to include in the contract: clients **must not infer `404` means never existed**, because the resource could have been deleted or hidden due to insufficient permissions. When the server **knows** the resource previously existed yet is now intentionally no longer provided, and this condition is likely permanent, `410 Gone` is an appropriate option; it is not mandatory for every API with soft deletes.
 
-### 4.1. GET/HEAD có điều kiện: `If-None-Match`
+### 4.1. Conditional GET/HEAD: `If-None-Match`
 
-Khi client đã lưu biểu diễn với ETag `"addr-17-rev-3"`, có thể gửi:
+When a client has cached a representation with ETag `"addr-17-rev-3"`, it can send:
 
 ```http
 GET /v1/addresses/ADDR-17 HTTP/1.1
@@ -132,28 +132,28 @@ Authorization: Bearer <access-token>
 If-None-Match: "addr-17-rev-3"
 ```
 
-Nếu biểu diễn hiện tại vẫn phù hợp điều kiện không thay đổi, server có thể trả:
+If the current representation still satisfies the unchanged condition, the server can return:
 
 ```http
 HTTP/1.1 304 Not Modified
 ETag: "addr-17-rev-3"
 ```
 
-`304 Not Modified` không mang response body. Đây là cơ chế **kiểm tra điều kiện của nội dung cache**, không phải bằng chứng người gọi có thể bỏ qua phân quyền. Sau khi địa chỉ bị xóa, điều kiện đó không còn làm cho client được phép sử dụng một bản cache cũ như thể địa chỉ vẫn tồn tại.
+`304 Not Modified` carries no response body. This is a mechanism for **conditional validation of cached content**, not proof the caller may bypass authorization. Once the address is deleted, that condition no longer permits the client to keep using a stale cached copy as if the address still existed.
 
-`HEAD` có thể được dùng để lấy metadata tương ứng với `GET` mà không cần body, theo hợp đồng server. Tuy nhiên, một số API chỉ mô tả `GET`; không nên tự giả định mọi endpoint hỗ trợ `HEAD` hoặc cung cấp đầy đủ ETag nếu điều đó chưa được kiểm chứng.
+`HEAD` can be used to fetch metadata equivalent to `GET` without a body, per server contract. However, some APIs only document `GET`; do not assume every endpoint supports `HEAD` or supplies full ETags unless verified.
 
-### 4.2. Cache không được biến xóa thành hiện hữu
+### 4.2. Caches must not turn deleted resources into active ones
 
-Giả sử consumer lưu response `200` của địa chỉ trong 10 phút. Sau phút thứ hai, tài nguyên bị xóa. Nếu phía gọi vẫn lấy dữ liệu cũ mà không kiểm tra quy tắc độ tươi, người dùng có thể nhìn thấy địa chỉ không còn hợp lệ.
+Suppose a consumer caches a `200` address response for 10 minutes. After two minutes, the resource is deleted. If the caller keeps reading stale data without checking freshness rules, users may see an invalid address.
 
-Hợp đồng cần cân nhắc `Cache-Control`, ETag, TTL, khả năng tái xác minh và dữ liệu nào không được cache chung vì nhạy cảm. Không nên xem `GET` idempotent đồng nghĩa dữ liệu **bất biến** hoặc cache luôn được phép dùng lâu.
+The contract needs to consider `Cache-Control`, ETag, TTL, revalidation capability, and which data must not be shared-cached due to sensitivity. Do not treat idempotent `GET` as meaning data is **immutable** or caches can always be used long-term.
 
-## 5. Lặp PUT: đã tồn tại, chưa tồn tại hoặc bị xóa
+## 5. Repeated PUT: Existing, Non-Existent, or Deleted
 
-`PUT` yêu cầu tài nguyên đích được tạo hoặc có trạng thái phù hợp với biểu diễn gửi lên, theo ngữ nghĩa được server định nghĩa và cho phép. Điểm mạnh là **URI đích đã biết** và **hiệu ứng dự kiến có thể được lặp lại**.
+`PUT` requests that the target resource be created or have state matching the submitted representation, per semantics defined and permitted by the server. Its strengths are **the target URI is known** and **the intended effect can be repeated**.
 
-Giả sử bên gọi được phép tạo hoặc thay thế một cấu hình webhook có ID do client chọn:
+Suppose the caller is permitted to create or replace a webhook configuration with a client-chosen ID:
 
 ```http
 PUT /v1/webhook-configurations/HOOK-19 HTTP/1.1
@@ -167,56 +167,56 @@ Content-Type: application/json
 }
 ```
 
-Một hợp đồng cho phép `PUT` tạo mới có thể trả:
+A contract permitting `PUT` creation might return:
 
-| Trạng thái trước | Kết quả mong muốn | HTTP response thường gặp |
+| Prior State | Desired Outcome | Common HTTP Response |
 | --- | --- | --- |
-| Chưa tồn tại và được phép tạo | Tạo tài nguyên mới tại URI đích | `201 Created` |
-| Đang tồn tại và cho phép thay thế | Thay thế trạng thái theo hợp đồng | `200 OK` hoặc `204 No Content` |
-| Đang tồn tại, gửi lại cùng nội dung | Không tạo tài nguyên trùng | `200` hoặc `204`; không nhất thiết giống lần đầu |
-| Đã xóa nhưng API cho phép tái tạo cùng URI | Tạo lại theo điều kiện và quyền đã công bố | Có thể `201`, nhưng cần xem chính sách ID |
-| Không được phép tạo/tái tạo cùng URI | Từ chối theo hợp đồng | Có thể `404`, `409`, `403` hoặc mã phù hợp khác |
+| Absent and creation permitted | Create new resource at target URI | `201 Created` |
+| Exists and replacement permitted | Replace state per contract | `200 OK` or `204 No Content` |
+| Exists, identical content resent | Do not create duplicate resource | `200` or `204`; need not match first response |
+| Deleted yet API permits recreation at same URI | Recreate per published conditions and permissions | Can be `201`, yet check ID policy |
+| Creation/recreation at same URI disallowed | Reject per contract | Can be `404`, `409`, `403`, or other appropriate code |
 
-**`PUT` không bắt buộc mọi server phải cho phép tạo ở URI chưa tồn tại.** Khả năng tạo, quyền sở hữu URI, các trường được phép ghi và việc tái tạo tài nguyên sau xóa phải được công bố.
+**`PUT` does not force every server to allow creation at an absent URI.** Creation capability, URI ownership, writable fields, and post-deletion recreation must be published.
 
-### 5.1. Lặp PUT trên tài nguyên đã tồn tại
+### 5.1. Repeated PUT on an existing resource
 
-Đối với một tài nguyên mà server cho phép thay thế toàn bộ biểu diễn có thể ghi, cùng một `PUT` lặp lại có hiệu ứng mong muốn như lần đầu. Nhưng nếu resource có field chỉ đọc như `createdAt`, `id`, bộ đếm hoặc giá trị do server quản lý, hợp đồng phải nói rõ trường nào được gửi, server bảo toàn trường nào và field nào bị từ chối.
+For a resource where the server permits replacing the entire writable representation, repeating the same `PUT` has the same intended effect as the first. Yet if the resource has read-only fields such as `createdAt`, `id`, counters, or server-managed values, the contract must specify which fields may be sent, which the server preserves, and which are rejected.
 
-**Không được coi `PUT` là merge patch mặc định.** Khác với một số dạng `PATCH`, `PUT` thường được dùng để tạo hoặc thay thế trạng thái của tài nguyên đích theo biểu diễn được gửi. Nếu API thiết kế partial update bằng `PUT`, cần ghi rõ và cân nhắc tác động tới kỳ vọng của client.
+**Never assume `PUT` is a merge patch by default.** Unlike some forms of `PATCH`, `PUT` is normally used to create or replace the target resource's state with the submitted representation. If an API designs partial updates via `PUT`, document it clearly and weigh the impact on client expectations.
 
-### 5.2. Tránh “hồi sinh” tài nguyên đã bị xóa ngoài ý muốn
+### 5.2. Avoiding unintended "resurrection" of a deleted resource
 
-Giả sử A đọc `HOOK-19`. Sau đó B xóa nó. A gửi lại `PUT /webhook-configurations/HOOK-19` theo dữ liệu cũ. Nếu endpoint cho phép upsert vô điều kiện, A có thể **tạo lại cấu hình đã chủ ý bị xóa**.
+Suppose A reads `HOOK-19`. Then B deletes it. A resends `PUT /webhook-configurations/HOOK-19` using stale data. If the endpoint permits unconditional upserts, A could **recreate a configuration that was intentionally deleted**.
 
-Đây có thể là hành vi hợp lệ về HTTP nhưng sai nghiệp vụ. Các biện pháp thiết kế gồm:
+That may be valid HTTP yet wrong business behavior. Design countermeasures include:
 
-- Cấm tái tạo một ID đã bị xóa theo chính sách; giữ tombstone hoặc cơ chế nhận diện ID đã sử dụng.
-- Dùng điều kiện HTTP như `If-Match` để chỉ cập nhật khi tài nguyên vẫn có phiên bản mà caller đã đọc.
-- Tách thao tác tạo mới khỏi cập nhật và yêu cầu định danh khác khi khôi phục.
-- Nếu API có hỗ trợ khôi phục, tạo một thao tác hoặc vòng đời rõ ràng với phân quyền riêng.
+- Forbidding recreation of a deleted ID by policy; keeping tombstones or tracking previously used IDs.
+- Using HTTP preconditions like `If-Match` to update only when the resource still holds the version the caller read.
+- Separating creation from updates and requiring a distinct identifier upon restoration.
+- If the API supports restoration, providing an explicit operation or lifecycle with dedicated authorization.
 
-**Idempotent không có nghĩa “không thể khôi phục dữ liệu đã xóa”.** Trạng thái trước, quyền và điều kiện cập nhật vẫn quyết định kết quả.
+**Idempotent does not mean "deleted data cannot be recreated."** Prior state, permissions, and update preconditions still decide the outcome.
 
-## 6. Lặp PATCH: phụ thuộc phép cập nhật và tiền điều kiện
+## 6. Repeated PATCH: Depends on Update Operation and Preconditions
 
-`PATCH` áp dụng một tài liệu thay đổi lên tài nguyên đích. Không giống `PUT`, **HTTP không định nghĩa `PATCH` là idempotent mặc nhiên**: có phép patch lặp an toàn, có phép patch lặp làm thay đổi dữ liệu thêm lần nữa.
+`PATCH` applies a change document to the target resource. Unlike `PUT`, **HTTP does not define `PATCH` as idempotent by default**: some patches repeat safely, while others modify data again on repeat.
 
-### 6.1. Hai phép sửa có kết quả rất khác
+### 6.1. Two edits with very different outcomes
 
-**Thay giá trị xác định** bằng JSON Merge Patch:
+**Setting a deterministic value** with JSON Merge Patch:
 
 ```http
 PATCH /v1/orders/ORD-5831 HTTP/1.1
 Host: orders.example.test
 Content-Type: application/merge-patch+json
 
-{"shippingNote": "Gọi trước khi giao"}
+{"shippingNote": "Call before delivery"}
 ```
 
-Khi server cho phép và không có thay đổi cạnh tranh, áp dụng cùng nội dung nhiều lần thường giữ `shippingNote` ở cùng giá trị. Với JSON Merge Patch, trường **không có mặt trong patch được giữ nguyên**; field có giá trị `null` biểu thị yêu cầu loại bỏ field theo ngữ nghĩa định dạng này.
+When permitted by the server with no competing edits, applying the same content repeatedly usually keeps `shippingNote` at the same value. With JSON Merge Patch, fields **absent from the patch stay unchanged**; fields with value `null` signify a request to remove the field per format semantics.
 
-**Thêm phần tử vào cuối mảng** bằng JSON Patch:
+**Appending to the end of an array** with JSON Patch:
 
 ```http
 PATCH /v1/orders/ORD-5831 HTTP/1.1
@@ -228,17 +228,17 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-Nếu server chấp nhận mảng có giá trị trùng, gọi lại request này có thể thêm `"urgent"` nhiều lần. **Định dạng patch và ý nghĩa nghiệp vụ quyết định idempotency**, không phải tên path hoặc chỉ riêng mã `PATCH`.
+If the server allows duplicate array values, repeating this request can add `"urgent"` multiple times. **Patch format and business semantics decide idempotency**, not path names or the `PATCH` verb alone.
 
-### 6.2. PATCH trên tài nguyên đã bị xóa
+### 6.2. PATCH on a deleted resource
 
-Nếu đơn đã không còn ở URI công khai, `PATCH /orders/ORD-5831` không nên tự tạo đơn mới **trừ khi hợp đồng quy định rất rõ** khả năng tạo qua PATCH và các điều kiện áp dụng. Các kết quả thường gặp gồm `404 Not Found`, `410 Gone` khi biết đã bị loại bỏ lâu dài, hoặc từ chối do trạng thái/quyền tùy mô hình.
+If the order is no longer at the public URI, `PATCH /orders/ORD-5831` should not create a new order **unless the contract very explicitly specifies** creation via PATCH and applicable preconditions. Common results include `404 Not Found`, `410 Gone` when known permanently removed, or state/permission rejection depending on the model.
 
-Một client đang retry sau mất response phải xét việc `PATCH` đã chạy lần đầu chưa. Không gửi lại vô điều kiện một phép tăng số lượng hoặc thêm phần tử vì có thể tạo hiệu ứng lặp.
+A client retrying after a lost response must consider whether `PATCH` already ran the first time. Never unconditionally resend an increment or append operation that could duplicate effects.
 
-## 7. Lặp POST: tạo tài nguyên và lệnh nghiệp vụ phải chống trùng khi cần
+## 7. Repeated POST: Resource Creation and Business Commands Must Deduplicate When Needed
 
-`POST` được dùng để yêu cầu tài nguyên đích xử lý biểu diễn gửi lên theo ngữ nghĩa cụ thể của endpoint. Ví dụ:
+`POST` is used to ask the target resource to process the submitted representation per endpoint semantics. Example:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -255,19 +255,19 @@ Authorization: Bearer <access-token>
 }
 ```
 
-Nếu client mất response sau khi đơn `ORD-5831` đã được tạo, gửi lại một `POST` mới **có thể tạo thêm đơn** nếu server không có cơ chế chống trùng. Để hỗ trợ retry an toàn, API có thể công bố idempotency key:
+If the client loses the response after order `ORD-5831` was created, sending a new `POST` **can create an additional order** if the server lacks deduplication. To support safe retries, the API can publish an idempotency key contract:
 
-1. Client tạo một khóa riêng cho **một ý định tạo đơn**; khi retry cùng ý định thì giữ nguyên khóa và payload.
-2. Máy chủ nhận diện khóa trong phạm vi đã công bố, chẳng hạn danh tính consumer và thao tác tạo đơn.
-3. Trong thời gian lưu khóa, yêu cầu trùng được liên kết với **kết quả xử lý đầu tiên**, không tạo thêm đơn.
-4. Dùng cùng khóa nhưng payload khác bị từ chối bằng lỗi có cấu trúc như `409 IDEMPOTENCY_KEY_CONFLICT`, nếu đó là quy ước đã công bố.
-5. Khi khóa hết hạn, client cần đối chiếu bằng `clientOrderId` hoặc endpoint tra cứu được hỗ trợ trước khi tạo lại.
+1. Client creates a unique key for **one order-creation intent**; on retry for the same intent, keep both key and payload identical.
+2. Server recognizes the key within the published scope, such as consumer identity and order-creation operation.
+3. Within key retention time, duplicate requests link to **the first processing outcome**, without creating extra orders.
+4. Reusing the same key with a different payload is rejected with a structured error such as `409 IDEMPOTENCY_KEY_CONFLICT`, if that is the published convention.
+5. Once the key expires, the client must reconcile by `clientOrderId` or a supported lookup endpoint before creating again.
 
-Ví dụ một hợp đồng **minh họa** giữ khóa 24 giờ. Số giờ và cách trả lại status/body không được HTTP tự quy định; provider cần công bố rõ. Phát lại có thể nhận nguyên kết quả `201` ban đầu hoặc một response tương đương theo hợp đồng, chứ không nên để consumer tự đoán.
+For example, an **illustrative** contract keeps keys for 24 hours. Exact hours and how status/body are replayed are not prescribed by HTTP itself; the provider must publish them clearly. Replays may return the original `201` result or an equivalent response per contract, rather than leaving consumers to guess.
 
-### 7.1. Thao tác trên tài nguyên đã tồn tại
+### 7.1. Operations on an existing resource
 
-Đôi khi `POST` không tạo tài nguyên mới mà biểu thị **lệnh nghiệp vụ**:
+Sometimes `POST` does not create a new resource yet represents a **business command**:
 
 ```http
 POST /v1/orders/ORD-5831:cancel HTTP/1.1
@@ -279,27 +279,27 @@ Content-Type: application/json
 {"reason": "CUSTOMER_REQUEST"}
 ```
 
-Hợp đồng cần trả lời:
+The contract must answer:
 
-- Nếu đơn đang `CONFIRMED` và được phép hủy, server đổi sang `CANCELLED` và trả kết quả nào?
-- Nếu đơn **đã `CANCELLED`** trước đó, gọi lại có được coi là thành công không, hay trả `409 ORDER_ALREADY_CANCELLED`?
-- Nếu đơn bị xóa/ẩn khỏi API, gọi hủy có trả `404`/`410` hoặc lỗi nghiệp vụ chuyên biệt không?
-- Nếu cùng yêu cầu được gửi hai lần, có phát hai sự kiện hoàn tiền, hai lần hoàn tồn hoặc hai email hay không?
-- Nếu khách hàng cố tình tạo **một yêu cầu hủy mới**, việc đó khác retry cùng ý định ra sao?
+- If the order is `CONFIRMED` and eligible for cancellation, does the server transition to `CANCELLED` and return what result?
+- If the order was **already `CANCELLED`** beforehand, is calling again treated as success, or does it return `409 ORDER_ALREADY_CANCELLED`?
+- If the order is deleted/hidden from the API, does calling cancel return `404`/`410` or a specialized business error?
+- If the same request is sent twice, are two refund events, two stock releases, or two emails emitted?
+- If the customer intentionally creates **a new cancellation request**, how does that differ from retrying the same intent?
 
-Một hành động có thể được thiết kế **idempotent ở mức nghiệp vụ** dù dùng `POST`; cần cam kết rõ mọi tác dụng phụ quan trọng, không chỉ trường `status` cuối cùng. Ví dụ không hoàn tiền hai lần vì cùng một ý định hủy.
+An action can be designed **business-idempotent** even when using `POST`; commit explicitly to all major side effects, not just the final `status` field. For instance, never refund twice for a single cancellation intent.
 
-### 7.2. Tài nguyên đã bị xóa nhưng job vẫn còn đang chạy
+### 7.2. Resource deleted while a job is still running
 
-Một lệnh bất đồng bộ có thể trả `202 Accepted` và ID của công việc, chẳng hạn `/v1/operations/OP-77`. Tài nguyên đích có thể bị xóa khi job vẫn đang xử lý, hoặc chính job được yêu cầu xóa tài nguyên. Phải nói rõ cách kiểm tra tiến độ, trạng thái cuối, trường hợp xung đột, hủy job và thời gian lưu kết quả.
+An asynchronous command may return `202 Accepted` and a job ID, such as `/v1/operations/OP-77`. The target resource might be deleted while the job is still running, or the job itself may be deleting the resource. Clearly specify progress checking, final states, conflict cases, job cancellation, and result retention time.
 
-**`202` không đồng nghĩa tác dụng nghiệp vụ đã hoàn tất.** Client không nên lập tức gọi lại `POST` như một ý định mới chỉ vì response cho biết đang chờ xử lý.
+**`202` does not mean business effects have finished.** Clients must not immediately re-POST as a new intent merely because the response indicates pending processing.
 
-## 8. Lặp DELETE: tài nguyên đã bị xóa thì trả gì?
+## 8. Repeated DELETE: What Should Be Returned When a Resource Is Already Deleted?
 
-Theo ngữ nghĩa HTTP, `DELETE` yêu cầu origin server loại bỏ liên kết giữa URI đích và chức năng hiện hành của tài nguyên tương ứng. Nó **không bắt buộc xóa vật lý mọi dữ liệu liên quan ngay lập tức**; cơ chế soft delete, lưu trữ lịch sử, backup và retention phụ thuộc hợp đồng và nghĩa vụ dữ liệu.
+Per HTTP semantics, `DELETE` asks the origin server to remove the association between the target URI and its corresponding resource's current functionality. It **does not require physically deleting all related data immediately**; soft deletion, historical archiving, backups, and retention depend on contracts and data obligations.
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /v1/addresses/ADDR-17 HTTP/1.1
@@ -307,47 +307,47 @@ Host: profile.example.test
 Authorization: Bearer <access-token>
 ```
 
-Các cách thiết kế phổ biến:
+Common design options:
 
-| Lần gọi | Phương án A: “kết quả mong muốn đã đạt” | Phương án B: “phân biệt tồn tại” | Phương án C: có tombstone công khai |
+| Call | Option A: "Desired outcome achieved" | Option B: "Distinguish existence" | Option C: Public tombstone |
 | --- | --- | --- | --- |
-| Xóa khi đang tồn tại | `204 No Content` | `204 No Content` | `204 No Content` |
-| Xóa lại cùng URI khi không còn tài nguyên | `204 No Content` | `404 Not Found` | `410 Gone` nếu điều kiện `410` được thỏa |
-| Xóa ID chưa từng tồn tại | Có thể `204` nếu API cố ý không phân biệt | `404 Not Found` | Thường `404` |
+| Delete while existing | `204 No Content` | `204 No Content` | `204 No Content` |
+| Delete same URI again when resource is gone | `204 No Content` | `404 Not Found` | `410 Gone` if `410` conditions met |
+| Delete an ID that never existed | Possibly `204` if API intentionally hides distinction | `404 Not Found` | Usually `404` |
 
-**Cả phương án A và B đều có thể giữ tính idempotent của `DELETE`.** Phương án C có thể hữu ích nếu server cố ý duy trì thông tin tài nguyên từng tồn tại và tin rằng tình trạng không còn khả dụng là lâu dài. `410` không phải mã bắt buộc cho soft delete và không phải cam kết vĩnh viễn trong mọi hoàn cảnh.
+**Both Option A and Option B can preserve `DELETE`'s idempotency.** Option C can be useful if the server intentionally tracks that a resource once existed and believes unavailability is likely permanent. `410` is not a mandatory code for soft deletes and not an eternal commitment in all circumstances.
 
-API còn có thể trả `200 OK` với biểu diễn trạng thái xóa khi cần thông báo kết quả, hoặc `202 Accepted` khi công việc xóa được tiếp nhận nhưng chưa hoàn tất. Hợp đồng phải phân biệt **đã xóa hoàn tất** với **đã nhận yêu cầu xóa**.
+An API can also return `200 OK` with a deletion-status representation when needing to report results, or `202 Accepted` when deletion work is accepted yet incomplete. The contract must distinguish **completed deletion** from **accepted deletion request**.
 
-### 8.1. Xóa lặp không nên nhân bản hiệu ứng nghiệp vụ
+### 8.1. Repeated deletion must not duplicate business effects
 
-Nếu xóa tài khoản làm phát sinh email thông báo, thu hồi quyền, ghi audit hoặc gửi sự kiện cho hệ thống khác, bên cung cấp nên làm rõ **hiệu ứng nào chỉ diễn ra một lần và hiệu ứng nào có thể ghi nhận theo từng request**.
+If account deletion triggers notification emails, permission revocation, audit logs, or events to other systems, the provider should clarify **which effects occur only once and which can record per request**.
 
-Ví dụ cùng một yêu cầu xóa đơn không nên tạo hai giao dịch hoàn tiền chỉ vì có hai lần `DELETE`. Tính idempotent của phương thức đề cập tới hiệu ứng dự kiến, nhưng các quy trình phân tán bên dưới vẫn cần chống trùng sự kiện, outbox/inbox hoặc cơ chế tương ứng.
+For example, the same order-deletion request must not create two refund transactions just because two `DELETE`s arrived. Method idempotency addresses intended effects, yet underlying distributed workflows still need event deduplication, outbox/inbox, or equivalent safeguards.
 
-### 8.2. Bảo vệ việc xóa trước thay đổi đồng thời
+### 8.2. Protecting deletion against concurrent edits
 
-Giả sử:
+Suppose:
 
-1. Client A đọc địa chỉ revision 3.
-2. Client B cập nhật địa chỉ thành revision 4.
-3. Client A gửi `DELETE` vì tưởng vẫn đang xóa revision 3.
+1. Client A reads address revision 3.
+2. Client B updates the address to revision 4.
+3. Client A sends `DELETE` believing it is still deleting revision 3.
 
-Nếu xóa vô điều kiện, dữ liệu vừa sửa của B có thể mất. Hợp đồng có thể yêu cầu `If-Match` chứa ETag của tài nguyên mà A đã thấy, để server chỉ xóa nếu phiên bản còn khớp. Đây là vấn đề **kiểm soát đồng thời**, không phải idempotency của method.
+If deleted unconditionally, B's just-edited data could be lost. The contract can require `If-Match` containing the ETag A observed, so the server only deletes if the version still matches. This is **concurrency control**, not method idempotency.
 
-### 8.3. Khi nào URI đã xóa có thể được dùng lại?
+### 8.3. When can a deleted URI be reused?
 
-Việc tái sử dụng URI/ID cho một đối tượng khác có thể làm các link cũ, cache, log và tích hợp bên thứ ba vô tình trỏ vào đối tượng mới. Vì vậy, cần quy định rõ **ID có được tái sử dụng hay không**, điều kiện khôi phục và thời hạn giữ tombstone.
+Reusing a URI/ID for a different object can cause old links, caches, logs, and third-party integrations to point accidentally to the new object. Therefore, explicitly specify **whether IDs may be reused**, restoration conditions, and tombstone retention duration.
 
-Nếu URI từng đại diện cho đơn của người dùng A, không nên để nó âm thầm đại diện cho đơn của người dùng B sau khi xóa. Chỉ báo `404` hoặc `410` cũng không đủ để bảo đảm chống tái sử dụng ID: đây là quy tắc riêng về danh tính và vòng đời tài nguyên.
+If a URI once represented user A's order, never let it silently represent user B's order after deletion. Returning `404` or `410` alone is not enough to guarantee against ID reuse: this is a separate rule about resource identity and lifecycle.
 
-## 9. Conditional requests: tránh ghi đè hoặc xóa dựa trên dữ liệu cũ
+## 9. Conditional Requests: Avoiding Overwriting or Deleting Based on Stale Data
 
-Một resource có thể tồn tại khi client đọc nhưng biến mất hoặc đổi phiên bản trước khi client ghi. HTTP cung cấp các điều kiện hữu ích để ràng buộc thao tác vào **trạng thái mà client đã biết**.
+A resource may exist when read by the client yet vanish or change version before the client writes. HTTP provides useful conditions to bind operations to **the state the client knew**.
 
-### 9.1. `ETag` và `If-Match`
+### 9.1. `ETag` and `If-Match`
 
-Client đọc:
+Client reads:
 
 ```http
 GET /v1/addresses/ADDR-17 HTTP/1.1
@@ -355,7 +355,7 @@ Host: profile.example.test
 Authorization: Bearer <access-token>
 ```
 
-Nhận:
+Receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -365,7 +365,7 @@ Content-Type: application/json
 {"id": "ADDR-17", "city": "Ho Chi Minh City"}
 ```
 
-Khi cập nhật hoặc xóa, client gửi:
+When updating or deleting, client sends:
 
 ```http
 DELETE /v1/addresses/ADDR-17 HTTP/1.1
@@ -374,7 +374,7 @@ Authorization: Bearer <access-token>
 If-Match: "addr-17-rev-3"
 ```
 
-Server chỉ thực hiện hành động nếu điều kiện khớp với biểu diễn hiện tại theo quy tắc HTTP. Khi điều kiện không khớp, response thường là:
+The server executes the action only if the condition matches the current representation per HTTP rules. When the condition fails, the response is usually:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -383,16 +383,16 @@ Content-Type: application/json
 {
   "error": {
     "code": "RESOURCE_VERSION_MISMATCH",
-    "message": "Tài nguyên đã thay đổi kể từ khi được đọc"
+    "message": "Resource has changed since it was last read"
   }
 }
 ```
 
-Với `If-Match`, HTTP dùng **so sánh ETag mạnh**; một weak ETag như `W/"rev-3"` không có ý nghĩa tương đương ETag mạnh cho việc bảo vệ cập nhật theo cách này. API muốn tránh lost update nên công bố ETag phù hợp và thực thi điều kiện **nguyên tử** cùng thao tác ghi.
+With `If-Match`, HTTP uses **strong ETag comparison**; a weak ETag like `W/"rev-3"` does not match strong ETag semantics for update protection this way. APIs wanting to prevent lost updates should publish appropriate ETags and evaluate preconditions **atomically** with writes.
 
-### 9.2. `If-None-Match: *` khi chỉ muốn tạo mới
+### 9.2. `If-None-Match: *` when wanting create-only
 
-Khi client được phép tạo tại URI do mình chọn bằng `PUT` nhưng **không muốn ghi đè tài nguyên hiện có**:
+When the client is allowed to create at a chosen URI via `PUT` yet **does not want to overwrite an existing resource**:
 
 ```http
 PUT /v1/webhook-configurations/HOOK-19 HTTP/1.1
@@ -407,13 +407,13 @@ Content-Type: application/json
 }
 ```
 
-Nếu đã có biểu diễn hiện hành cho URI đó, điều kiện không thỏa và server thường trả `412 Precondition Failed`. Nếu chưa có và API cho phép tạo, request có thể tạo thành công và trả `201 Created`.
+If a current representation already exists for that URI, the condition fails and the server usually returns `412 Precondition Failed`. If absent and creation is permitted, the request can succeed and return `201 Created`.
 
-**Chú ý trạng thái sau xóa:** khi URI đã bị xóa nhưng hệ thống không cho tái sử dụng ID, API vẫn có thể từ chối tạo lại theo chính sách nghiệp vụ. `If-None-Match: *` chỉ kiểm tra điều kiện biểu diễn hiện hành theo ngữ nghĩa HTTP; nó **không tự quyết định** chính sách tombstone hay ID reuse.
+**Note on post-delete state:** when a URI was deleted yet the system disallows ID reuse, the API can still reject recreation per business policy. `If-None-Match: *` only checks the current-representation condition per HTTP semantics; it **does not dictate** tombstone or ID reuse policy.
 
-### 9.3. Vì sao retry một request có điều kiện có thể nhận 412?
+### 9.3. Why can retrying a conditional request return 412?
 
-Giả sử client gửi `PUT` với `If-Match: "rev-3"`:
+Suppose a client sends `PUT` with `If-Match: "rev-3"`:
 
 ```mermaid
 sequenceDiagram
@@ -422,164 +422,164 @@ sequenceDiagram
     C->>S: GET resource
     S-->>C: 200 ETag "rev-3"
     C->>S: PUT update, If-Match "rev-3"
-    S->>S: Cập nhật thành rev-4
-    S--xC: Mất response thành công
-    C->>S: Retry nguyên request, If-Match "rev-3"
-    S-->>C: 412 vì hiện tại là rev-4
-    Note over C,S: 412 lần retry không chứng minh lần đầu thất bại
+    S->>S: Update to rev-4
+    S--xC: Success response lost
+    C->>S: Retry original request, If-Match "rev-3"
+    S-->>C: 412 because current is rev-4
+    Note over C,S: 412 on retry does not prove first attempt failed
 ```
 
-Lần lặp thứ hai có thể trả `412` vì **lần đầu đã thành công**, hoặc vì một client khác sửa resource. Cần `GET` lại để đối chiếu trạng thái hiện hành và quyết định nghiệp vụ, thay vì coi `412` đồng nghĩa “không lần nào cập nhật”.
+The second attempt can return `412` because **the first attempt succeeded**, or because another client modified the resource. Re-`GET` to reconcile current state and decide business action, rather than treating `412` as "neither attempt updated."
 
-**`409 Conflict`** thường dùng cho xung đột với trạng thái/điều kiện nghiệp vụ (ví dụ đơn đã xác nhận không được sửa), trong khi **`412 Precondition Failed`** báo điều kiện HTTP như `If-Match` không thỏa. **`428 Precondition Required`** có thể dùng khi API yêu cầu request phải có điều kiện để tránh cập nhật mù. Chúng không thay thế nhau tùy tiện.
+**`409 Conflict`** is typically used for conflicts with business state/conditions (e.g., confirmed order cannot be edited), whereas **`412 Precondition Failed`** reports an unmet HTTP precondition like `If-Match`. **`428 Precondition Required`** can be used when the API mandates preconditions to prevent blind writes. They are not arbitrarily interchangeable.
 
-## 10. Ma trận quyết định phản hồi khi request được lặp
+## 10. Response Decision Matrix When Requests Are Repeated
 
-Bảng dưới đây là **phương án thiết kế minh họa**, không phải một mapping bắt buộc của HTTP cho mọi API.
+The table below is an **illustrative design option**, not a mandatory HTTP mapping for every API.
 
-| Phương thức và yêu cầu | Tài nguyên hiện có | Đã xóa / không tồn tại | Điều cần ghi vào hợp đồng |
+| Method and Request | Existing Resource | Deleted / Non-Existent | What Must Go Into the Contract |
 | --- | --- | --- | --- |
-| `GET /resources/{id}` | `200` và biểu diễn | `404`, hoặc `410` nếu phù hợp | Có che thông tin vì quyền không? Có cache/ETag không? |
-| `HEAD /resources/{id}` | Status/header tương ứng với `GET`, không body | `404` hoặc `410` | Có hỗ trợ HEAD? Metadata nào được trả? |
-| `PUT` cho URI được phép upsert | `200`/`204` khi thay thế | `201` nếu tạo được, nếu không thì lỗi phù hợp | Có cho tạo/tái tạo sau xóa? Thay thế những trường nào? |
-| `PUT` với `If-Match` | Thành công nếu khớp ETag | Thường `412` khi điều kiện sai | ETag mạnh, kiểm tra nguyên tử, retry rồi đối chiếu |
-| `PUT` với `If-None-Match: *` | Thường `412` | `201` nếu được phép tạo | Chính sách ID/tombstone còn được áp dụng |
-| `PATCH` | Áp dụng patch hợp lệ hoặc từ chối | Thường `404`/`410` | Patch format, phép thay đổi có idempotent không? |
-| `POST` tạo vào collection | Tạo một thành viên mới hoặc xử lý request | Không liên quan tới trạng thái một ID đích cụ thể nếu server cấp ID | Idempotency key, duplicate detection, cách tra cứu kết quả |
-| `POST /resources/{id}:cancel` | Thành công hoặc lỗi nghiệp vụ tùy trạng thái | `404`/`410` hoặc lỗi được công bố | Khi đã hủy có trả thành công không? Có nhân đôi tác dụng phụ không? |
-| `DELETE` | `200`/`202`/`204` tùy xử lý | `204`, `404` hoặc `410` tùy chính sách | Đã hoàn tất hay mới tiếp nhận? Có thể khôi phục không? |
-| `DELETE` với `If-Match` | Chỉ xóa khi phiên bản còn khớp | `412` khi điều kiện sai, trừ ngoại lệ theo ngữ nghĩa HTTP | Có chấp nhận xóa vô điều kiện? Quản lý race thế nào? |
+| `GET /resources/{id}` | `200` and representation | `404`, or `410` if suitable | Hide info for permissions? Cache/ETag? |
+| `HEAD /resources/{id}` | Status/headers matching `GET`, no body | `404` or `410` | Is HEAD supported? Which metadata returned? |
+| `PUT` at upsert-permitted URI | `200`/`204` on replace | `201` if creatable, else proper error | Allow create/recreate after delete? Which fields replaced? |
+| `PUT` with `If-Match` | Succeeds if ETag matches | Usually `412` when condition fails | Strong ETag, atomic check, retry then reconcile |
+| `PUT` with `If-None-Match: *` | Usually `412` | `201` if creation allowed | ID/tombstone policy still applies |
+| `PATCH` | Applies valid patch or rejects | Usually `404`/`410` | Patch format; is the edit idempotent? |
+| `POST` create into collection | Creates a new member or processes request | Unrelated to a specific target ID if server assigns ID | Idempotency key, duplicate detection, outcome lookup |
+| `POST /resources/{id}:cancel` | Succeeds or business error per state | `404`/`410` or published error | Return success if already cancelled? Duplicate side effects? |
+| `DELETE` | `200`/`202`/`204` per handling | `204`, `404`, or `410` per policy | Completed or merely accepted? Can it be restored? |
+| `DELETE` with `If-Match` | Deletes only when version still matches | `412` when condition fails, barring HTTP exceptions | Allow unconditional delete? How are races managed? |
 
-Trước khi chốt status, xem cả **nguồn trả response**: API gateway có thể trả `401`, `403`, `429`, `502`, `503` hoặc `504` mà request chưa đi đến dịch vụ nghiệp vụ. Lỗi `5xx` và timeout không bảo đảm thao tác ghi chưa xảy ra; client vẫn cần xác minh kết quả hoặc cơ chế retry an toàn.
+Before finalizing statuses, also consider **who generates the response**: an API gateway may return `401`, `403`, `429`, `502`, `503`, or `504` before the request ever reaches the business service. `5xx` errors and timeouts do not guarantee the write did not occur; clients still need outcome verification or safe retry mechanisms.
 
-## 11. Retry sau mất phản hồi: tách “đã gửi” khỏi “đã hoàn tất”
+## 11. Retrying After a Lost Response: Separating "Sent" from "Completed"
 
-Hai trường hợp dễ nhầm:
+Two easily confused cases:
 
-**Trường hợp A — DELETE:** client gửi `DELETE /addresses/ADDR-17`, server xóa thành công nhưng response mất. Client gọi lại và nhận `404`. Nếu hợp đồng cho biết `404` có nghĩa tài nguyên không còn tồn tại ở URI, trạng thái mong muốn có thể đã đạt. Tuy nhiên, client chưa biết **ai** đã xóa và **có tác dụng phụ nào khác đã xảy ra**, nên các nghiệp vụ yêu cầu audit cần tra cứu thêm.
+**Case A — DELETE:** client sends `DELETE /addresses/ADDR-17`, server deletes successfully yet response is lost. Client retries and gets `404`. If the contract states `404` means the resource no longer exists at the URI, the desired state may already be reached. However, the client does not know **who** deleted it or **what other side effects occurred**, so workflows requiring auditing must look up further.
 
-**Trường hợp B — POST thanh toán:** client gửi `POST /payments`, server xử lý thành công nhưng response mất. Client gọi lại với một khóa mới; hệ thống có thể tạo hai giao dịch. Vì `POST` không idempotent mặc nhiên, cần dùng lại **cùng khóa cho cùng ý định** hoặc tra cứu kết quả theo định danh giao dịch nghiệp vụ.
+**Case B — Payment POST:** client sends `POST /payments`, server processes successfully yet response is lost. Client retries with a new key; the system may create two transactions. Because `POST` is not idempotent by default, reuse **the same key for the same intent** or look up the result by business transaction ID.
 
-### 11.1. Quy trình retry an toàn
+### 11.1. Safe retry workflow
 
 ```mermaid
 flowchart TD
-    A["Không nhận response hoàn chỉnh"] --> B{"Phương thức và hiệu ứng có idempotent theo hợp đồng?"}
-    B -->|Có| C["Thử lại có giới hạn, backoff và deadline"]
-    B -->|Không / chưa rõ| D{"Có idempotency key hoặc cơ chế đối chiếu?"}
-    D -->|Có| E["Giữ nguyên ý định, đối chiếu hoặc retry theo chính sách"]
-    D -->|Không| F["Không retry mù: cần xác minh trạng thái hoặc xử lý thủ công"]
-    C --> G["Đọc response; kiểm tra trạng thái hiện tại nếu cần"]
+    A["No complete response received"] --> B{"Are method and effects idempotent per contract?"}
+    B -->|Yes| C["Bounded retry, backoff, and deadline"]
+    B -->|No / unclear| D{"Idempotency key or reconciliation mechanism exists?"}
+    D -->|Yes| E["Keep identical intent, reconcile or retry per policy"]
+    D -->|No| F["Do not retry blindly: verify state or handle manually"]
+    C --> G["Read response; check current state if needed"]
     E --> G
-    G --> H{"Đã xác nhận kết quả mong muốn?"}
-    H -->|Có| I["Kết thúc nghiệp vụ"]
-    H -->|Chưa| J["Phân loại lỗi/điều kiện để quyết định tiếp"]
+    G --> H{"Desired outcome confirmed?"}
+    H -->|Yes| I["Finish business flow"]
+    H -->|Not yet| J["Classify error/condition to decide next step"]
 ```
 
-Sơ đồ không giả định mọi retry trên phương thức idempotent đều miễn phí. Dịch vụ có thể đang quá tải; cần giới hạn số lần, backoff có jitter, timeout và deadline tổng. Với `429` hoặc `503`, cân nhắc `Retry-After` khi có. Với lỗi schema, `401`, `403` hoặc xung đột nghiệp vụ không thể tự hết, việc gửi lại vô điều kiện thường không có ích.
+The diagram does not assume every retry on an idempotent method is free. Services may be overloaded; cap attempt counts, use jittered backoff, timeouts, and total deadlines. For `429` or `503`, consider `Retry-After` if present. For schema errors, `401`, `403`, or non-self-healing business conflicts, unconditional resending rarely helps.
 
-### 11.2. “Exactly once” không tự có từ HTTP
+### 11.2. "Exactly once" does not come from HTTP alone
 
-HTTP chỉ chuyển thông điệp và quy định ngữ nghĩa phương thức. Nó không tự bảo đảm **một ý định nghiệp vụ được thực hiện chính xác một lần** xuyên qua nhiều service, hàng đợi và retry. Server có thể cần lưu trạng thái idempotency bền vững, ràng buộc duy nhất trong cơ sở dữ liệu, xử lý event trùng hoặc cơ chế đối chiếu.
+HTTP only transfers messages and defines method semantics. It does not guarantee **a business intent executes exactly once** across multiple services, queues, and retries. Servers may need durable idempotency storage, database unique constraints, duplicate-event handling, or reconciliation.
 
-Ví dụ xóa giỏ hàng có thể kích hoạt quy trình giải phóng giữ hàng. Phía cung cấp cần bảo đảm retry `DELETE` không làm **giải phóng hai lần** một lượng tồn đã cấp cho một lượt giữ, dù các event nội bộ bị giao lại. Đó là trách nhiệm triển khai cam kết hành vi.
+For example, deleting a cart may trigger releasing stock reservations. Providers must ensure a `DELETE` retry does not **release twice** the stock held for one reservation, even if internal events redeliver. That is the responsibility of implementing the behavioral commitment.
 
-## 12. Phân quyền, bảo mật và dữ liệu nhạy cảm khi tài nguyên biến mất
+## 12. Authorization, Security, and Sensitive Data When a Resource Vanishes
 
-Việc tài nguyên không tồn tại đối với một caller không nhất thiết là thông tin được phép tiết lộ. Một endpoint có thể cố ý trả `404 Not Found` khi người gọi không có quyền biết đối tượng, thay vì `403 Forbidden`; chính sách phải nhất quán và không gây lộ dữ liệu qua body, thời gian phản hồi hay danh sách liên quan.
+That a resource does not exist for a caller is not automatically disclosable information. An endpoint may deliberately return `404 Not Found` when the caller lacks permission to know the object exists, instead of `403 Forbidden`; policy must be consistent and leak no data via body, response timing, or related lists.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- **Đọc một tài nguyên đã bị xóa:** caller có quyền biết ID đó từng tồn tại không? Có nên trả `410` hay chỉ `404`?
-- **Khôi phục hoặc tái tạo:** đây có phải đặc quyền riêng, ví dụ chỉ quản trị viên được thực hiện?
-- **Xóa tài nguyên có liên quan:** xóa đơn có làm xóa kiện, tài liệu, token hay chỉ thay đổi liên kết? Cần mô tả hậu điều kiện.
-- **Dữ liệu đã lưu:** xóa công khai không tự xác định thời hạn xóa vật lý, backup, audit hoặc xử lý dữ liệu cá nhân theo nghĩa vụ phù hợp.
-- **Link cũ:** client giữ `/resources/{id}` hoặc signed URL sau xóa có truy cập được không? Có cơ chế vô hiệu hóa khi cần không?
-- **Thông tin trong log:** request lặp nên có request/correlation ID để đối chiếu, nhưng không ghi nguyên bearer token, dữ liệu nhạy cảm hoặc bí mật trong URL.
+- **Reading a deleted resource:** does the caller have the right to know that ID ever existed? Should `410` or only `404` be returned?
+- **Restoration or recreation:** is this a separate privilege, e.g., admin-only?
+- **Deleting related resources:** does deleting an order delete shipments, documents, tokens, or merely change links? Document postconditions.
+- **Stored data:** public deletion does not automatically determine physical deletion timeframes, backups, audits, or personal data obligations.
+- **Old links:** can clients holding `/resources/{id}` or signed URLs after deletion still access them? Are there revocation mechanisms when needed?
+- **Log entries:** repeated requests should have request/correlation IDs for reconciliation, without logging raw bearer tokens, sensitive data, or secrets in URLs.
 
-**Có quyền đọc tài nguyên không có nghĩa có quyền xóa, và có quyền xóa không có nghĩa có quyền khôi phục hoặc tái sử dụng ID.** Cần kiểm tra quyền theo đối tượng và hành động ở mỗi request, kể cả request retry.
+**Permission to read a resource does not grant permission to delete it, and permission to delete does not grant permission to restore or reuse IDs.** Enforce object- and action-level permissions on every request, including retries.
 
-## 13. Biến hợp đồng thành kiểm thử cụ thể
+## 13. Turning Contracts into Concrete Tests
 
-Một API không nên chỉ kiểm thử `DELETE` một lần thành công. Hãy kiểm thử các **chuỗi tương tác**:
+An API should not test just a single successful `DELETE`. Test **interaction sequences**:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Đọc một địa chỉ hiện có hai lần liên tiếp | Cả hai request đúng hợp đồng; dữ liệu có thể khác nếu có cập nhật hợp lệ ở giữa |
-| Đọc địa chỉ sau khi xóa thành công | `404` hoặc `410` theo chính sách; không trả lộ dữ liệu cũ |
-| Xóa lần đầu rồi xóa lại | Kết quả theo hợp đồng; không thực hiện lại những tác dụng phụ nghiệp vụ không được phép nhân đôi |
-| Xóa ID chưa từng tồn tại | `204`/`404` theo chính sách; không tiết lộ tài nguyên không có quyền |
-| Gửi `PUT` giống nhau hai lần | Không tạo hai tài nguyên; trạng thái kết quả nhất quán với cùng biểu diễn |
-| Gửi `PUT` sau khi tài nguyên đã xóa | Tái tạo hay từ chối đúng theo chính sách ID và quyền |
-| `PUT` với `If-None-Match: *` khi URI đã tồn tại | `412` hoặc phản hồi điều kiện phù hợp; không ghi đè |
-| Hai client đọc rev-3, một client cập nhật lên rev-4, client kia ghi với rev-3 | Client sau nhận `412`; không ghi đè rev-4 |
-| Retry một `PATCH` thêm phần tử khi mất response | Không tự động gửi lại nếu phép patch không idempotent; dùng cơ chế bảo vệ thích hợp |
-| `POST` tạo đơn với cùng idempotency key và payload | Trong thời hạn đã công bố chỉ tạo tối đa một đơn |
-| Dùng lại idempotency key với payload khác | Bị từ chối theo hợp đồng; không lẫn hai ý định |
-| `DELETE` với ETag lỗi thời | Không xóa nhầm phiên bản mới; phản hồi điều kiện đúng |
-| Gọi lệnh hủy trên đơn đã hủy | Không nhân đôi hoàn tiền hay phát sinh tác dụng phụ sai; response theo quy tắc nghiệp vụ |
-| Xóa rồi khôi phục tài nguyên (nếu hỗ trợ) | Danh tính, revision, cache và quyền truy cập được xử lý theo vòng đời công bố |
+| Read an existing address twice consecutively | Both requests honor contract; data may differ if a valid update intervened |
+| Read address after successful deletion | `404` or `410` per policy; no stale data leaked |
+| Delete first time then delete again | Outcome matches contract; business side effects forbidden from duplicating do not rerun |
+| Delete an ID that never existed | `204`/`404` per policy; never leaks unauthorized resources |
+| Send identical `PUT` twice | Does not create two resources; resulting state matches same representation |
+| Send `PUT` after resource was deleted | Recreates or rejects strictly per ID and permission policy |
+| `PUT` with `If-None-Match: *` when URI exists | `412` or appropriate precondition response; does not overwrite |
+| Two clients read rev-3, one updates to rev-4, the other writes with rev-3 | Second client receives `412`; rev-4 not overwritten |
+| Retry an array-append `PATCH` after lost response | Does not auto-resend if patch is non-idempotent; uses proper protection |
+| `POST` order creation with same idempotency key and payload | Within published window creates at most one order |
+| Reuse idempotency key with different payload | Rejected per contract; never mixes two intents |
+| `DELETE` with stale ETag | Does not mistakenly delete newer version; proper precondition response |
+| Call cancel on an already cancelled order | Does not double-refund or trigger bad side effects; response follows business rules |
+| Delete then restore resource (if supported) | Identity, revision, cache, and access permissions obey published lifecycle |
 
-### 13.1. Ví dụ kiểm thử dạng kịch bản
+### 13.1. Scenario-style test example
 
 ```gherkin
-Feature: Xóa địa chỉ giao hàng theo hợp đồng
+Feature: Delete shipping address per contract
 
-  Scenario: Xóa địa chỉ hai lần
-    Given địa chỉ ADDR-17 tồn tại và người gọi có quyền xóa
-    When người gọi gửi DELETE /v1/addresses/ADDR-17
-    Then server trả 204 và địa chỉ không còn được đọc qua URI đó
-    When người gọi gửi DELETE /v1/addresses/ADDR-17 lần nữa
-    Then server trả 404 theo chính sách của API này
-    And không phát sinh thêm hiệu ứng xóa nghiệp vụ lần thứ hai
+  Scenario: Delete an address twice
+    Given address ADDR-17 exists and caller has delete permission
+    When caller sends DELETE /v1/addresses/ADDR-17
+    Then server returns 204 and the address can no longer be read at that URI
+    When caller sends DELETE /v1/addresses/ADDR-17 again
+    Then server returns 404 per this API's policy
+    And no second business deletion effect occurs
 
-  Scenario: Từ chối xóa khi phiên bản đã thay đổi
-    Given địa chỉ ADDR-17 có ETag "rev-4"
-    When người gọi gửi DELETE với If-Match "rev-3"
-    Then server trả 412
-    And địa chỉ ADDR-17 vẫn tồn tại
+  Scenario: Reject deletion when version has changed
+    Given address ADDR-17 has ETag "rev-4"
+    When caller sends DELETE with If-Match "rev-3"
+    Then server returns 412
+    And address ADDR-17 still exists
 ```
 
-Các kịch bản trên cố ý **chọn phương án 204 rồi 404** cho một API cụ thể; không có nghĩa mọi API phải trả giống vậy. Với endpoint hỗ trợ xóa bất đồng bộ, cần thêm kiểm thử `202` và tra cứu trạng thái job. Với endpoint chỉ được phép xóa mềm, cần kiểm chứng quyền đọc dữ liệu đã xóa và nghĩa vụ giữ/xóa dữ liệu.
+These scenarios intentionally **choose the 204-then-404 option** for a specific API; not every API has to return the same. For endpoints supporting asynchronous deletion, add tests for `202` and job status lookup. For soft-delete-only endpoints, verify read permissions on deleted data and retention/erasure obligations.
 
-## 14. Những nhầm lẫn dễ gây lỗi tích hợp
+## 14. Confusions That Easily Cause Integration Bugs
 
-| Nhầm lẫn | Cách hiểu đúng hơn |
+| Confusion | Better Understanding |
 | --- | --- |
-| “Idempotent nghĩa là response phải giống nhau.” | Idempotent nói về hiệu ứng dự kiến; status/body có thể khác giữa các lần gọi. |
-| “`DELETE` lần hai trả `404` là vi phạm REST.” | `404` có thể phù hợp và `DELETE` vẫn idempotent về hiệu ứng mong muốn. |
-| “`410` luôn tốt hơn `404` với tài nguyên đã xóa.” | `410` thích hợp khi biết tài nguyên không còn và tình trạng có khả năng lâu dài; không bắt buộc và có thể lộ thông tin quá khứ. |
-| “`PUT` luôn tạo resource nếu nó chưa tồn tại.” | Server có thể giới hạn việc tạo theo quyền và hợp đồng; cần xem chính sách upsert. |
-| “`PUT` idempotent nên không cần kiểm soát đồng thời.” | Lặp cùng request và ghi đè thay đổi của client khác là hai vấn đề khác nhau; cân nhắc ETag/`If-Match`. |
-| “`PATCH` luôn là cập nhật một vài trường nên retry an toàn.” | Phép thêm, tăng, giảm hoặc thao tác trên mảng có thể không idempotent. |
-| “`POST` có idempotency key là server tự hiểu.” | Cần triển khai server, quy tắc phạm vi khóa, thời hạn và chính sách khi payload khác. |
-| “`412` sau retry có nghĩa request đầu chắc chắn thất bại.” | Request đầu có thể đã thành công rồi đổi ETag; cần đối chiếu trạng thái. |
-| “`204` chứng minh dữ liệu đã biến mất khỏi mọi nơi.” | `DELETE` không tự bảo đảm xóa vật lý backup/log; nghĩa vụ dữ liệu cần hợp đồng riêng. |
-| “`404` chắc chắn tài nguyên chưa từng tồn tại.” | Có thể đã xóa, chuyển, bị che quyền hoặc không có ở thời điểm hiện tại. |
-| “Một URI cũ có thể tái sử dụng cho đối tượng mới mà không sao.” | Có thể làm client, link và cache cũ trỏ nhầm tài nguyên; cần chính sách danh tính. |
+| "Idempotent means responses must be identical." | Idempotency speaks to intended effect; status/body may differ across calls. |
+| "Second `DELETE` returning `404` violates REST." | `404` can be valid and `DELETE` remains idempotent in desired effect. |
+| "`410` is always better than `404` for deleted resources." | `410` fits when known permanently gone; optional and may leak past existence. |
+| "`PUT` always creates a resource if absent." | Servers may restrict creation by permission and contract; check upsert policy. |
+| "`PUT` is idempotent so no concurrency control is needed." | Repeating the same request and overwriting another client's edits are two different issues; consider ETag/`If-Match`. |
+| "`PATCH` always updates a few fields so retrying is safe." | Append, increment, decrement, or array operations can be non-idempotent. |
+| "`POST` with an idempotency key is automatically understood by servers." | Requires server implementation, key scope rules, retention, and payload-mismatch policy. |
+| "`412` after retry means the first request definitely failed." | The first request may have succeeded and changed the ETag; reconcile state. |
+| "`204` proves data vanished everywhere." | `DELETE` does not guarantee physical erasure of backups/logs; data obligations need separate contracts. |
+| "`404` proves the resource never existed." | May have been deleted, moved, permission-hidden, or absent right now. |
+| "An old URI can be reused for a new object harmlessly." | Can make old clients, links, and caches point to the wrong resource; needs identity policy. |
 
-## 15. Bài tập tình huống: hợp đồng hủy đơn và xóa địa chỉ
+## 15. Scenario Exercise: Order Cancellation and Address Deletion Contract
 
-Một ứng dụng thương mại điện tử có hai endpoint giả định:
+An e-commerce app has two hypothetical endpoints:
 
 ```text
 DELETE /v1/customers/CUS-91/addresses/ADDR-17
 POST   /v1/orders/ORD-5831:cancel
 ```
 
-Khách hàng nhấn “Xóa địa chỉ” hai lần. Cùng lúc, ứng dụng khác gửi yêu cầu hủy đơn hàng, nhưng nhận timeout. Hãy quyết định:
+A customer taps "Delete address" twice. At the same time, another app sends an order cancellation request yet receives a timeout. Decide:
 
-1. **Với xóa địa chỉ:** nếu lần đầu trả `204`, lần hai có nên trả `204` hay `404`? Chọn một chính sách, giải thích trạng thái tài nguyên sau cả hai lần, và nêu rõ `410` có phù hợp không.
-2. **Với dữ liệu đồng thời:** nếu địa chỉ đã đổi từ revision 3 sang 4 trước khi xóa, có yêu cầu `If-Match` không? Nếu có, `412` giúp tránh điều gì?
-3. **Với URI lồng:** khi xóa `ADDR-17`, server có kiểm tra địa chỉ thật sự thuộc `CUS-91` và caller có quyền xóa không? Biết ID có cấp quyền không?
-4. **Với hủy đơn:** nếu lệnh đầu đã hủy thành công nhưng response mất, làm sao bảo đảm retry không tạo hai khoản hoàn tiền?
-5. **Với trạng thái sau xóa:** nếu một địa chỉ đã xóa được khôi phục, URI và ETag cũ có được tái sử dụng không? Điều này ảnh hưởng cache và link cũ thế nào?
-6. **Với phía tiêu thụ:** một response `404` sau retry có đủ để hiển thị “địa chỉ đã xóa thành công” hay cần tra cứu/audit thêm tùy nghiệp vụ?
+1. **For address deletion:** if the first call returns `204`, should the second return `204` or `404`? Choose one policy, explain resource state after both calls, and state whether `410` fits.
+2. **For concurrent data:** if the address changed from revision 3 to 4 before deletion, should `If-Match` be required? If yes, what does `412` prevent?
+3. **For nested URIs:** when deleting `ADDR-17`, must the server verify the address actually belongs to `CUS-91` and the caller has delete permission? Does knowing the ID grant permission?
+4. **For order cancellation:** if the first command cancelled successfully yet the response was lost, how do you ensure retries do not create two refunds?
+5. **For post-delete state:** if a deleted address is restored, should the old URI and ETag be reused? How does that affect caches and old links?
+6. **For consumers:** is a `404` response after retry enough to display "address deleted successfully," or is further lookup/audit needed depending on domain?
 
-Một phương án giải thích hợp lý: API địa chỉ có thể trả `204` cho lần xóa đầu, `404` cho các lần sau mà vẫn idempotent; từ chối xóa khi ETag không khớp để tránh xóa dữ liệu mới; API hủy đơn dùng **idempotency key của ý định hủy** và kiểm tra trạng thái hiện tại để không hoàn tiền hai lần. Cả hai phải kiểm tra quyền trên tài nguyên, xử lý trường hợp tài nguyên đã biến mất và ghi nhận hành vi lặp trong hợp đồng thay vì để client tự đoán.
+A reasonable explanation: the address API can return `204` for the first delete and `404` for subsequent calls while staying idempotent; reject deletions on ETag mismatch to avoid deleting newer data; always check object ownership and authorization; the cancellation API uses an **idempotency key for the cancellation intent** and checks current state to never refund twice. Both must enforce resource permissions, handle vanished resources, and document repeat behavior in the contract rather than letting clients guess.
 
-## 16. Tổng kết
+## 16. Summary
 
-Thiết kế **hợp đồng khi thao tác lặp lại trên tài nguyên đã tồn tại hoặc đã bị xóa** cần bắt đầu từ ba câu hỏi: **phương thức HTTP hứa hẹn hiệu ứng gì, tài nguyên đang ở trạng thái nào, và bên gọi biết chắc điều gì về lần xử lý trước?** `GET`/`HEAD` là những thao tác đọc safe; `PUT`/`DELETE` idempotent về hiệu ứng dự kiến; `POST`/`PATCH` cần đánh giá hành vi cụ thể và cơ chế chống trùng khi cần.
+Designing a **contract for repeated operations on existing or deleted resources** starts with three questions: **what effect does the HTTP method promise, what state is the resource in, and what does the caller know for sure about the prior execution?** `GET`/`HEAD` are safe read operations; `PUT`/`DELETE` are idempotent in intended effect; `POST`/`PATCH` require evaluating specific behavior and adding deduplication when needed.
 
-Một API đáng tin cậy phải giải thích rõ **`204`, `404`, `410`, `409`, `412` và `428` được dùng khi nào**, có cho tạo lại sau xóa hay không, ID có được tái sử dụng không, và retry sau mất phản hồi có an toàn đến đâu. Cùng với phân quyền, ETag/conditional requests, kiểm soát đồng thời, timeout và kiểm thử chuỗi tương tác, các quy tắc này giúp phía tiêu thụ dự đoán đúng kết quả mà không phải phụ thuộc vào cách lưu trữ hay triển khai nội bộ.
+A reliable API must clearly explain **when `204`, `404`, `410`, `409`, `412`, and `428` are used**, whether recreation after deletion is allowed, whether IDs are reused, and how safe retries are after lost responses. Together with authorization, ETag/conditional requests, concurrency control, timeouts, and interaction-sequence testing, these rules help consumers predict outcomes accurately without relying on internal storage or implementation details.

@@ -1,33 +1,33 @@
-# `basic.consume` và mô hình broker đẩy thông điệp
+# `basic.consume` and the Broker Push Messaging Model
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích mô hình **broker push** của AMQP 0-9-1: consumer **đăng ký** một queue bằng `basic.consume`, RabbitMQ **chủ động gửi delivery** khi có message và consumer còn khả năng nhận.
-- Phân biệt `basic.consume` với `basic.get`, đồng thời hiểu vì sao push không có nghĩa broker gửi vô hạn, mọi message đều lập tức đến hoặc mọi instance đều nhận một bản sao.
-- Đọc các thông tin của delivery như **consumer tag**, **delivery tag**, **envelope**, **properties**, **body** và cờ `redeliver`.
-- Sử dụng **manual acknowledgement**, `basic.ack`, `basic.nack`/`basic.reject` và **prefetch (`basic.qos`)** để xử lý có kiểm soát.
-- Thực hành consumer liên tục bằng **RabbitMQ Java Client**, so sánh với listener container của **Spring AMQP**.
-- Thiết kế vòng đời consumer, xử lý lỗi, scale theo competing consumers, retry/DLQ, idempotency, bảo mật và quan sát hệ thống.
+- Explain the **broker push** model of AMQP 0-9-1: a consumer **subscribes** to a queue using `basic.consume`, and RabbitMQ **proactively sends deliveries** when messages are available and the consumer has capacity to receive them.
+- Distinguish `basic.consume` from `basic.get`, while understanding why push does not mean the broker sends infinitely, every message arrives immediately, or every instance receives a copy.
+- Read delivery metadata such as **consumer tag**, **delivery tag**, **envelope**, **properties**, **body**, and the `redeliver` flag.
+- Use **manual acknowledgement**, `basic.ack`, `basic.nack`/`basic.reject`, and **prefetch (`basic.qos`)** for controlled processing.
+- Practice continuous consumers with the **RabbitMQ Java Client**, and compare them with **Spring AMQP** listener containers.
+- Design consumer lifecycle, error handling, competing-consumers scaling, retry/DLQ, idempotency, security, and system observability.
 
-## 1. Bối cảnh: publisher đưa vào queue, consumer nhận từ queue
+## 1. Context: Publisher Sends to a Queue, Consumer Receives from the Queue
 
-Trong một hệ thống gửi thông điệp bất đồng bộ, Order Service có thể phát lệnh lập hóa đơn vào exchange `lab.consume.commands` với routing key `invoice.issue`. Exchange dựa trên binding đưa message vào queue `lab.consume.invoice-jobs`. Billing Service cần nhận các job từ queue này mà không liên tục hỏi RabbitMQ “có gì mới không?”.
+In an asynchronous messaging system, Order Service may publish an invoice-issuance command to exchange `lab.consume.commands` with routing key `invoice.issue`. Based on its binding, the exchange routes the message to queue `lab.consume.invoice-jobs`. Billing Service needs to receive jobs from this queue without continuously asking RabbitMQ "is there anything new?".
 
 ```mermaid
 flowchart LR
     P["Order Service<br/>Publisher"] -->|"basic.publish"| E{"Direct exchange<br/>lab.consume.commands"}
     E -->|"binding: invoice.issue"| Q[("Queue<br/>lab.consume.invoice-jobs")]
-    Q -->|"basic.deliver<br/>khi còn credit"| C["Billing consumer<br/>đã basic.consume"]
-    C -->|"basic.ack sau xử lý"| Q
+    Q -->|"basic.deliver<br/>when credit remains"| C["Billing consumer<br/>subscribed via basic.consume"]
+    C -->|"basic.ack after processing"| Q
 ```
 
-**Mô hình broker push** giải quyết nhu cầu này: client gửi yêu cầu đăng ký **một lần** bằng `basic.consume`, rồi RabbitMQ **chủ động chuyển các delivery phù hợp** qua connection và channel đang mở. Thư viện Java Client gọi callback của ứng dụng khi message đến.
+The **broker push model** addresses this need: the client sends a **single** subscription request using `basic.consume`, and RabbitMQ **proactively pushes matching deliveries** over the open connection and channel. The Java Client library invokes the application's callback when a message arrives.
 
-**Một lần `basic.consume` không lấy đúng một message rồi tự hoàn tất.** Nó tạo một **subscription có trạng thái** (consumer) mà broker duy trì cho đến khi client/broker hủy consumer, channel/connection đóng hoặc sự cố yêu cầu phục hồi.
+**A single `basic.consume` call does not fetch just one message and finish.** It creates a **stateful subscription** (a consumer) that the broker maintains until the client or broker cancels the consumer, the channel or connection closes, or a failure requires recovery.
 
-### 1.1. Trình tự ở mức AMQP 0-9-1
+### 1.1. Sequence at the AMQP 0-9-1 Level
 
 ```mermaid
 sequenceDiagram
@@ -38,58 +38,58 @@ sequenceDiagram
     C->>Q: basic.consume(queue, autoAck=false)
     Q-->>C: basic.consume-ok(consumerTag)
     P->>E: basic.publish(exchange, routingKey, body)
-    E->>Q: Route nếu binding khớp
+    E->>Q: Route if binding matches
     Q-->>C: basic.deliver + properties + body
-    Note over C: Parse, validate, xử lý nghiệp vụ
+    Note over C: Parse, validate, execute business logic
     C->>Q: basic.ack(deliveryTag)
-    Note over Q: Delivery đã được xác nhận ở queue này
+    Note over Q: Delivery acknowledged on this queue
 ```
 
-**Phân biệt ba loại xác nhận**:
+**Distinguish three types of confirmations**:
 
-| Tín hiệu | Chiều giao tiếp | Nó nói lên điều gì? |
+| Signal | Direction | What does it indicate? |
 |---|---|---|
-| `basic.consume-ok` | Broker → consumer client | Broker đã chấp nhận đăng ký consumer, trả về consumer tag |
-| **Publisher confirm** | Broker → publisher | Broker xác nhận thao tác publish theo điều kiện tương ứng |
-| `basic.ack` từ **consumer** | Consumer → broker | Consumer xác nhận đã xử lý delivery theo chính sách ứng dụng |
+| `basic.consume-ok` | Broker → consumer client | The broker accepted the consumer registration and returned a consumer tag |
+| **Publisher confirm** | Broker → publisher | The broker confirms the publish operation according to the corresponding conditions |
+| `basic.ack` from **consumer** | Consumer → broker | The consumer confirms it has processed the delivery per application policy |
 
-`basic.consume-ok` **không chứng minh có message**, publisher confirm **không chứng minh consumer xử lý xong**, và consumer ack cũng không thay thế các bảo đảm transaction của database.
+`basic.consume-ok` **does not prove a message exists**, publisher confirm **does not prove a consumer has finished processing**, and consumer ack does not replace database transaction guarantees.
 
-## 2. `basic.consume` làm gì?
+## 2. What Does `basic.consume` Do?
 
-Ở mức AMQP 0-9-1, client gửi phương thức `basic.consume` trên một **channel** và chỉ rõ queue muốn đăng ký. Broker xác nhận bằng `basic.consume-ok`, sau đó dùng `basic.deliver` gửi các message khi có thể.
+At the AMQP 0-9-1 level, the client sends the `basic.consume` method on a **channel** and specifies the queue to subscribe to. The broker responds with `basic.consume-ok`, then uses `basic.deliver` to send messages whenever possible.
 
-Trong RabbitMQ Java Client, cách phổ biến là:
+In the RabbitMQ Java Client, the common way is:
 
 ```java
 String consumerTag = channel.basicConsume(
         "lab.consume.invoice-jobs",
         false,                // autoAck = false
-        deliverCallback,      // Callback khi delivery tới
-        cancelCallback        // Callback khi consumer bị broker cancel
+        deliverCallback,      // Callback when a delivery arrives
+        cancelCallback        // Callback when the consumer is cancelled by the broker
 );
 ```
 
-Các thành phần đáng chú ý:
+Notable components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `channel` | Kênh AMQP mà consumer được đăng ký; **delivery tag thuộc phạm vi channel** |
-| `queue` | Queue có thật trong đúng virtual host, consumer cần quyền đọc |
-| `autoAck` | `true` là tự xác nhận khi giao theo chế độ no-ack; `false` yêu cầu client ack/nack/reject |
-| `deliverCallback` | Hàm ứng dụng được Java Client gọi khi có delivery |
-| `cancelCallback` | Nhận tín hiệu consumer bị broker hủy trong các trường hợp hỗ trợ |
-| Giá trị trả về `consumerTag` | Định danh subscription, có thể dùng để gọi `basicCancel` |
+| `channel` | The AMQP channel on which the consumer is registered; **delivery tags are scoped to the channel** |
+| `queue` | An existing queue in the right virtual host; the consumer needs read permission |
+| `autoAck` | `true` automatically acknowledges upon delivery in no-ack mode; `false` requires the client to ack/nack/reject |
+| `deliverCallback` | Application function invoked by the Java Client when a delivery arrives |
+| `cancelCallback` | Receives notification when the consumer is cancelled by the broker in supported cases |
+| Return value `consumerTag` | Subscription identifier, which can be used to call `basicCancel` |
 
-Các phiên bản Java Client còn cung cấp các overload và interface `Consumer`/`DefaultConsumer`. Đừng nhầm **consumer tag** với **delivery tag**:
+Java Client versions also provide overloads and the `Consumer`/`DefaultConsumer` interface. Do not confuse **consumer tag** with **delivery tag**:
 
-- **Consumer tag:** định danh một subscription/consumer đang đăng ký; thường do broker cấp nếu client không chỉ rõ. Dùng khi hủy đăng ký `basic.cancel`.
-- **Delivery tag:** số tăng theo delivery trên **channel**; dùng để xác nhận delivery bằng `basicAck`, `basicNack` hoặc `basicReject`.
-- **Message ID:** property ứng dụng có thể đặt khi publish; được dùng cho tracing/idempotency theo thiết kế của ứng dụng. Broker không tự thay delivery tag bằng message ID.
+- **Consumer tag:** identifies an active consumer subscription; usually assigned by the broker if the client does not specify one. Used when unsubscribing via `basic.cancel`.
+- **Delivery tag:** an incrementing number per delivery on a **channel**; used to acknowledge a delivery via `basicAck`, `basicNack`, or `basicReject`.
+- **Message ID:** an application property that can be set when publishing; used for tracing/idempotency according to application design. The broker does not replace the delivery tag with the message ID.
 
-### 2.1. Consumer nhận những gì?
+### 2.1. What Does the Consumer Receive?
 
-Với callback:
+With a callback:
 
 ```java
 DeliverCallback deliverCallback = (consumerTag, delivery) -> {
@@ -100,69 +100,69 @@ DeliverCallback deliverCallback = (consumerTag, delivery) -> {
     String messageId = delivery.getProperties().getMessageId();
     byte[] body = delivery.getBody();
 
-    // Parse và xử lý body theo contentType/schema do ứng dụng thỏa thuận.
+    // Parse and process body according to the agreed contentType/schema.
 };
 ```
 
-Với AMQP 0-9-1, một delivery có những phần sau:
+In AMQP 0-9-1, a delivery consists of the following parts:
 
 ```text
 Delivery
-├── consumerTag          : định danh consumer được broker dùng
+├── consumerTag          : consumer identifier used by the broker
 ├── Envelope
-│   ├── deliveryTag      : định danh delivery trên channel
-│   ├── redeliver        : cờ đã từng được delivery trước đó
-│   ├── exchange         : exchange được publish
-│   └── routingKey       : routing key đi kèm publish
+│   ├── deliveryTag      : delivery identifier on the channel
+│   ├── redeliver        : flag indicating prior delivery
+│   ├── exchange         : exchange published to
+│   └── routingKey       : routing key included in publish
 ├── BasicProperties
 │   ├── contentType      : application/json
 │   ├── messageId        : evt-101
-│   └── headers          : metadata bổ sung
-└── Body                 : byte[] (JSON UTF-8, Protobuf, ...)
+│   └── headers          : additional metadata
+└── Body                 : byte[] (UTF-8 JSON, Protobuf, ...)
 ```
 
-**RabbitMQ không tự parse JSON thành DTO Java.** Consumer hoặc converter Spring AMQP cần giải mã và kiểm tra payload theo hợp đồng. `messageId` có thể thiếu vì publisher không bắt buộc đặt; không dùng giá trị có thể null như khóa idempotency mà không có chính sách xác thực.
+**RabbitMQ does not automatically parse JSON into a Java DTO.** The consumer or a Spring AMQP converter must decode and validate the payload against the contract. `messageId` may be absent because publishers are not forced to set it; do not use a potentially null value as an idempotency key without a validation policy.
 
-### 2.2. `redeliver` không phải số lần retry
+### 2.2. `redeliver` Is Not a Retry Count
 
-`delivery.getEnvelope().isRedeliver()` có thể là `true` nếu message đã được giao trước đó và được phát lại. Nhưng:
+`delivery.getEnvelope().isRedeliver()` may be `true` if the message was delivered previously and replayed. However:
 
-- Nó **không** mang số lần delivery hoặc một bộ đếm retry nghiệp vụ đáng tin cậy.
-- `false` không cho phép suy luận message nghiệp vụ hoàn toàn mới, vì publisher có thể đã publish bản sao cùng `eventId`.
-- `true` không chứng minh nghiệp vụ đã xử lý xong lần trước; có thể consumer đã mất kết nối **trước** khi commit.
+- It does **not** carry a delivery count or a reliable business retry counter.
+- `false` does not let you conclude the business message is completely new, because a publisher could have published a duplicate with the same `eventId`.
+- `true` does not prove business logic completed the previous time; the consumer might have disconnected **before** committing.
 
-Nếu cần đánh giá số lần giao lại của quorum queue, xem những metadata và giới hạn delivery tương ứng phiên bản RabbitMQ, đồng thời thiết kế retry có giới hạn thay vì dùng cờ `redeliver` làm bộ đếm.
+If you need to evaluate the redelivery count for a quorum queue, inspect the corresponding metadata and delivery limits for your RabbitMQ version, and design bounded retries instead of using the `redeliver` flag as a counter.
 
-## 3. Push khác polling `basic.get` như thế nào?
+## 3. How Does Push Differ from Polling with `basic.get`?
 
-RabbitMQ cung cấp cách đọc từng message theo yêu cầu bằng `basic.get`:
+RabbitMQ provides a way to read individual messages on demand via `basic.get`:
 
 ```java
 GetResponse response = channel.basicGet(
         "lab.consume.invoice-jobs", false);
-// Nếu chưa có message ready: response == null.
+// If no message is ready: response == null.
 ```
 
-Với `basic.get`, ứng dụng phải chủ động **gọi đi gọi lại** nếu muốn kiểm tra message mới. Với `basic.consume`, ứng dụng đăng ký consumer và broker **đẩy delivery** khi có dữ liệu và quyền nhận.
+With `basic.get`, the application must actively **call repeatedly** to check for new messages. With `basic.consume`, the application registers a consumer and the broker **pushes deliveries** when data is available and the consumer can receive.
 
-| Đặc điểm | `basic.consume` | `basic.get` |
+| Characteristic | `basic.consume` | `basic.get` |
 |---|---|---|
-| Mô hình | **Push**, đăng ký callback dài hạn | **Pull/poll**, mỗi lời gọi hỏi một lần |
-| Khi queue tạm thời rỗng | Consumer vẫn đăng ký, broker gửi khi có message | Trả về null/`basic.get-empty` |
-| Chi phí vận hành liên tục | Không cần polling loop, thường hiệu quả hơn | Poll liên tục tạo thêm round-trip và kiểm tra rỗng |
-| Điều tiết delivery bằng prefetch | **Có** với consumer được đăng ký | `basic.get` không chịu prefetch theo cách consumer push |
-| Trường hợp nên dùng | Worker/service xử lý liên tục | Lab, chẩn đoán, kiểm tra một message hoặc workflow đặc biệt |
-| Cách ack | Auto/manual theo khai báo | Auto/manual theo lời gọi `basic.get` |
+| Model | **Push**, long-lived callback registration | **Pull/poll**, each call asks once |
+| When queue is temporarily empty | Consumer stays registered; broker sends when a message arrives | Returns null/`basic.get-empty` |
+| Continuous operational cost | No polling loop needed; generally more efficient | Continuous polling adds round-trips and empty checks |
+| Delivery throttling via prefetch | **Yes** for registered consumers | `basic.get` is not governed by push-consumer prefetch |
+| When to use | Continuously processing workers/services | Labs, diagnostics, inspecting a single message, or special workflows |
+| Acknowledgement style | Auto/manual per registration | Auto/manual per `basic.get` call |
 
-**Khuyến nghị:** dịch vụ xử lý job thường xuyên nên dùng `basic.consume` hoặc listener container Spring AMQP, không viết vòng lặp `while(true) basicGet(...)` để “giả lập push”. Nếu buộc phải polling vì yêu cầu riêng, cần kiểm soát backoff và tốc độ gọi để không tăng tải broker vô ích.
+**Recommendation:** services that process jobs continuously should use `basic.consume` or a Spring AMQP listener container—do not write a `while(true) basicGet(...)` loop to "simulate push". If polling is forced by a specific requirement, control backoff and call rate so you do not add useless load to the broker.
 
-Một consumer **không phải webhook HTTP**: RabbitMQ gửi các frame AMQP qua **connection đang mở**, và Java Client dispatch callback. Broker không tự gọi một endpoint REST của ứng dụng chỉ vì bạn đặt tên queue.
+A consumer is **not an HTTP webhook**: RabbitMQ sends AMQP frames over an **open connection**, and the Java Client dispatches callbacks. The broker does not invoke a REST endpoint on your application just because you named a queue.
 
-## 4. Push không có nghĩa không giới hạn: prefetch và credit
+## 4. Push Does Not Mean Unlimited: Prefetch and Credit
 
-Khi consumer dùng **manual ack**, RabbitMQ theo dõi delivery **chưa được xác nhận**. Nếu broker gửi không giới hạn trong khi app xử lý chậm, message có thể dồn ở bộ nhớ client và làm tăng áp lực xử lý.
+When a consumer uses **manual ack**, RabbitMQ tracks **unacknowledged** deliveries. If the broker sends without limit while the app processes slowly, messages can pile up in client memory and increase processing pressure.
 
-**Prefetch** (`basic.qos`) là cơ chế quan trọng:
+**Prefetch** (`basic.qos`) is a critical mechanism:
 
 ```java
 channel.basicQos(10);
@@ -171,40 +171,40 @@ channel.basicConsume(
         deliverCallback, cancelCallback);
 ```
 
-Với cấu hình thông thường trên RabbitMQ, `basicQos(10)` đặt tối đa khoảng **10 delivery chưa ack cho mỗi consumer** được đăng ký theo semantics RabbitMQ. RabbitMQ có cách áp dụng prefetch **theo consumer** trong những trường hợp thường gặp, khác cách hiểu AMQP 0-9-1 thuần túy theo channel. Nếu sử dụng biến thể `global`/giới hạn trên channel, phải kiểm tra cách áp dụng và ảnh hưởng hiệu năng cụ thể.
+In typical RabbitMQ configurations, `basicQos(10)` sets a maximum of about **10 unacked deliveries per registered consumer** according to RabbitMQ semantics. RabbitMQ applies prefetch **per consumer** in common usage, which differs from a strict per-channel interpretation in pure AMQP 0-9-1. If you use the `global` variant or channel-wide limits, you must check its specific behavior and performance impact.
 
-### 4.1. Ví dụ giới hạn unacked
+### 4.1. Unacked Limit Example
 
 ```text
 Queue: 50 messages ready
 Consumer: manual ack, prefetch = 3
 
-Broker đẩy: M1, M2, M3
-   ↳ unacked = 3 → tạm ngừng đẩy thêm cho consumer này
-Consumer ack M1
-   ↳ unacked = 2 → broker có thể đẩy M4
-Consumer ack M2
-   ↳ broker có thể đẩy M5
+Broker pushes: M1, M2, M3
+   ↳ unacked = 3 → pauses pushing more to this consumer
+Consumer acks M1
+   ↳ unacked = 2 → broker can push M4
+Consumer acks M2
+   ↳ broker can push M5
 ```
 
-**Dữ liệu không mất** chỉ vì broker tạm ngừng push: các message chưa được giao vẫn nằm chờ trong queue, còn message đã giao nhưng chưa ack ở trạng thái **unacked** (theo trạng thái broker). Nếu consumer chết, những delivery chưa ack có thể được requeue/redeliver theo cơ chế AMQP và điều kiện của queue.
+**Data is not lost** simply because the broker pauses pushing: undelivered messages remain waiting in the queue, while delivered-but-unacked messages remain in the **unacked** state (as tracked by the broker). If the consumer dies, unacked deliveries can be requeued/redelivered according to AMQP mechanisms and queue conditions.
 
-### 4.2. Chọn prefetch bao nhiêu?
+### 4.2. How Much Prefetch Should You Choose?
 
-| Bối cảnh | Điểm xuất phát gợi ý | Cần quan sát |
+| Context | Suggested starting point | What to observe |
 |---|---|---|
-| Tác vụ nặng, DB transaction chậm | Prefetch thấp, ví dụ 1–10 | Unacked, thời gian xử lý, throughput |
-| Nhiều thao tác I/O độc lập | Prefetch vừa phải, có concurrency giới hạn | Memory, DB pool, mạng, latency |
-| Batch/consumer có xử lý song song thật sự | Prefetch đủ cho số công việc in-flight đã kiểm soát | Backpressure và ack chính xác |
-| Consumer dùng `autoAck=true` | Prefetch không chặn unacked theo cơ chế manual ack | Rủi ro quá tải/bị mất delivery sau khi giao |
+| Heavy tasks, slow DB transactions | Low prefetch, e.g., 1–10 | Unacked count, processing time, throughput |
+| Many independent I/O operations | Moderate prefetch with bounded concurrency | Memory, DB pool, network, latency |
+| Batch/consumer with true parallel processing | Prefetch sufficient for controlled in-flight work | Backpressure and accurate acks |
+| Consumer using `autoAck=true` | Prefetch does not bound unacked via manual-ack mechanism | Risk of overload/losing deliveries after dispatch |
 
-Đây chỉ là **mốc thử nghiệm**, không phải hằng số bắt buộc. Prefetch quá thấp có thể giới hạn throughput; quá cao có thể khiến message **kẹt ở một consumer** đang xử lý chậm, giảm công bằng giữa các worker.
+These are only **starting benchmarks**, not mandatory constants. Too low a prefetch can cap throughput; too high a prefetch can leave messages **stuck on one slow consumer**, reducing fairness across workers.
 
-**Lưu ý:** `basicQos(0)` thường biểu thị **không giới hạn prefetch**. Trong hệ thống có khả năng xử lý hữu hạn, không dùng số 0 với giả định “broker tạm dừng gửi”.
+**Note:** `basicQos(0)` typically indicates **unlimited prefetch**. In systems with finite processing capacity, do not use `0` assuming "the broker will pause sending".
 
-### 4.3. Broker push và competing consumers
+### 4.3. Broker Push and Competing Consumers
 
-Nếu một queue có ba instance Billing Service cùng dùng `basic.consume`, chúng là **competing consumers**. Broker phân phối các delivery cho các consumer có thể nhận theo trạng thái, prefetch và tải:
+If three Billing Service instances all call `basic.consume` on the same queue, they are **competing consumers**. The broker distributes deliveries to eligible consumers based on state, prefetch, and load:
 
 ```mermaid
 flowchart LR
@@ -213,32 +213,32 @@ flowchart LR
     Q -->|"push M3/M6..."| C3["Billing 3"]
 ```
 
-Hình vẽ chỉ minh họa phân chia; **không có cam kết chia đều tuyệt đối hoặc bảo đảm mỗi instance nhận mọi message**. Thêm instance vào **cùng queue** để chia tải. Nếu Billing và Notification **đều phải nhận một bản sao mỗi sự kiện**, dùng **queue riêng theo consumer group** và binding cùng exchange, không để hai dịch vụ tranh nhau một queue.
+The diagram only illustrates splitting work; **there is no guarantee of an exact even split or that every instance receives every message**. Add instances to the **same queue** to share load. If Billing and Notification **both need a copy of every event**, use **separate queues per consumer group** bound to the same exchange, rather than having two services compete on one queue.
 
-### 4.4. Single Active Consumer là một lựa chọn khác
+### 4.4. Single Active Consumer Is Another Option
 
-Một queue có thể được khai báo với optional argument `x-single-active-consumer=true` (với loại queue hỗ trợ). Khi đó chỉ một consumer là **active** để nhận delivery tại một thời điểm; consumer khác có thể đăng ký làm standby cho failover theo quy tắc queue.
+A queue can be declared with the optional argument `x-single-active-consumer=true` (for supported queue types). Only one consumer is **active** to receive deliveries at a time; other consumers can register as standbys for failover according to queue rules.
 
-Đây là **cấu hình phía queue**, không phải một tham số bí mật của `basic.consume` và không thay thế ack/retry. Chọn khi ứng dụng cần giảm cạnh tranh hoặc giữ trật tự xử lý trong phạm vi thiết kế cụ thể, đồng thời phải hiểu khi chuyển active consumer vẫn có thể có redelivery.
+This is a **queue-side configuration**, not a secret parameter of `basic.consume`, and it does not replace ack/retry. Choose it when the application needs to reduce contention or preserve processing order within a specific design scope, while understanding that redelivery can still occur during active-consumer failover.
 
-## 5. Manual acknowledgement: delivery chưa phải là thành công nghiệp vụ
+## 5. Manual Acknowledgement: Delivery Does Not Mean Business Success
 
-Trong `basic.consume`, tham số `autoAck` quyết định ứng dụng có **tự xác nhận** từng delivery hay không.
+In `basic.consume`, the `autoAck` parameter determines whether the application **manually acknowledges** each delivery.
 
-### 5.1. `autoAck=true`: broker xem delivery đã được xác nhận khi gửi
+### 5.1. `autoAck=true`: Broker Considers the Delivery Acknowledged When Sent
 
 ```java
 channel.basicConsume(
         "lab.consume.invoice-jobs",
-        true,   // autoAck: không cần gọi basicAck
+        true,   // autoAck: no need to call basicAck
         deliverCallback, cancelCallback);
 ```
 
-Cách này đơn giản nhưng **không phù hợp nếu xử lý job quan trọng cần bảo vệ khi consumer lỗi**. Sau khi message được giao theo cơ chế no-ack, nếu JVM crash trước khi ghi database, broker không còn chờ `basicAck` để xác định tác vụ thành công, nên không thể dựa vào redelivery của delivery đó để làm lại công việc.
+This is simple but **unsuitable for important jobs that need protection when a consumer fails**. Once a message is delivered in no-ack mode, if the JVM crashes before writing to the database, the broker is no longer waiting for `basicAck` to confirm task completion, so you cannot rely on redelivery of that delivery to redo the work.
 
-Đừng nhầm **AMQP `autoAck=true`** với **Spring AMQP listener container `acknowledge-mode: auto`**. Trong Spring, chế độ `AUTO` thường **đợi listener xử lý thành công rồi container gửi ack**; đó không phải AMQP no-ack.
+Do not confuse **AMQP `autoAck=true`** with **Spring AMQP listener container `acknowledge-mode: auto`**. In Spring, `AUTO` mode typically **waits for the listener to succeed before the container sends an ack**; it is not AMQP no-ack.
 
-### 5.2. `autoAck=false`: xác nhận sau khi xử lý
+### 5.2. `autoAck=false`: Acknowledge After Processing
 
 ```java
 channel.basicConsume(
@@ -247,52 +247,52 @@ channel.basicConsume(
         deliverCallback, cancelCallback);
 ```
 
-Với một delivery:
+For a delivery:
 
 ```java
 long tag = delivery.getEnvelope().getDeliveryTag();
 
-// Chỉ gọi sau khi xử lý thành công, commit dữ liệu và
-// thực hiện các bước cần thiết theo hợp đồng ứng dụng.
+// Call only after processing succeeds, data is committed, and
+// required steps per the application contract are complete.
 channel.basicAck(tag, false);
 ```
 
-Tham số thứ hai `multiple=false` nghĩa là xác nhận **chỉ delivery có tag này**. Nếu đặt `multiple=true`, broker sẽ xác nhận **mọi delivery chưa ack có tag nhỏ hơn hoặc bằng tag được chỉ định trên channel đó**; đây không phải lựa chọn an toàn khi callback xử lý song song và công việc hoàn tất khác thứ tự.
+The second parameter `multiple=false` means acknowledging **only the delivery with this tag**. If set to `multiple=true`, the broker acknowledges **all unacked deliveries with a tag less than or equal to the specified tag on that channel**; this is not safe when callbacks process concurrently and work finishes out of order.
 
-**Delivery tag chỉ có ý nghĩa trên channel đã nhận message.** Không nhận trên channel A rồi gọi ack với cùng số tag trên channel B. Ack sai tag, ack hai lần hoặc ack một tag không còn outstanding có thể dẫn tới lỗi AMQP như `PRECONDITION_FAILED` và đóng channel.
+**A delivery tag is only valid on the channel that received the message.** Do not receive on channel A and ack with the same tag number on channel B. Acking the wrong tag, double-acking, or acking a tag that is no longer outstanding can cause an AMQP error such as `PRECONDITION_FAILED` and close the channel.
 
-### 5.3. Xử lý lỗi bằng reject/nack
+### 5.3. Handling Failures with Reject/Nack
 
-Các thao tác thường gặp:
+Common operations:
 
 ```java
-// Thành công: xác nhận delivery này.
+// Success: acknowledge this delivery.
 channel.basicAck(tag, false);
 
-// Thất bại, yêu cầu broker requeue theo khả năng của queue:
+// Failure, ask broker to requeue as supported by the queue:
 channel.basicNack(tag, false, true);
 
-// Thất bại vĩnh viễn: không requeue.
+// Permanent failure: do not requeue.
 channel.basicReject(tag, false);
 
-// Không requeue, thao tác có thể áp dụng cho nhiều delivery.
+// Do not requeue; operation can apply to multiple deliveries.
 channel.basicNack(tag, false, false);
 ```
 
-| Thao tác | Ý nghĩa | Khi nên dùng |
+| Operation | Meaning | When to use |
 |---|---|---|
-| `basicAck(tag, false)` | Delivery đã được xử lý theo chính sách ứng dụng | Commit thành công/idempotent được xác nhận |
-| `basicNack(tag, false, true)` | Yêu cầu đặt lại message vào queue để có thể giao lại | Lỗi tạm thời và có chính sách backoff/giới hạn phù hợp |
-| `basicReject(tag, false)` | Từ chối delivery, không requeue | Payload sai schema, định dạng không hỗ trợ |
-| `basicNack(tag, false, false)` | Từ chối một delivery, không requeue | Tương tự reject cho một message |
+| `basicAck(tag, false)` | Delivery processed per application policy | Confirmed commit/idempotent completion |
+| `basicNack(tag, false, true)` | Ask to put the message back in the queue for redelivery | Transient errors with appropriate backoff/limits |
+| `basicReject(tag, false)` | Reject delivery, do not requeue | Invalid schema payload, unsupported format |
+| `basicNack(tag, false, false)` | Reject one delivery, do not requeue | Similar to reject for a single message |
 
-**Không requeue trực tiếp vô hạn** đối với JSON không hợp lệ hoặc schema version consumer không hiểu. `basicNack(..., requeue=true)` có thể khiến broker giao lại ngay cho cùng/consumer khác, tạo vòng lặp nóng.
+**Do not requeue directly without bounds** for invalid JSON or an unknown schema version. `basicNack(..., requeue=true)` can cause the broker to redeliver immediately to the same or another consumer, creating a hot loop.
 
-Nếu queue đã cấu hình **dead-letter exchange (DLX)**, message bị reject/nack với `requeue=false` có thể được dead-letter theo cơ chế RabbitMQ. Nếu **không có DLX/đường nhận phù hợp**, message có thể bị loại bỏ; gọi `basicReject` **không tự tạo DLQ**.
+If the queue has a **dead-letter exchange (DLX)** configured, a message rejected/nacked with `requeue=false` can be dead-lettered per RabbitMQ's mechanism. If **there is no DLX or matching route**, the message may be dropped; calling `basicReject` **does not automatically create a DLQ**.
 
-### 5.4. Vì sao xử lý “at-least-once” cần idempotency?
+### 5.4. Why Does "At-Least-Once" Processing Require Idempotency?
 
-Giả sử Billing Service đã ghi hóa đơn vào database, nhưng connection tới RabbitMQ bị đứt trước khi broker nhận `basicAck`. RabbitMQ có thể đưa delivery trở lại queue và giao cho consumer khác. **Hóa đơn đã được ghi**, nhưng message vẫn có thể được xử lý lần nữa.
+Suppose Billing Service writes an invoice to the database, but the connection to RabbitMQ drops before the broker receives `basicAck`. RabbitMQ can return the delivery to the queue and deliver it to another consumer. **The invoice is already recorded**, yet the message can still be processed again.
 
 ```mermaid
 sequenceDiagram
@@ -301,34 +301,34 @@ sequenceDiagram
     participant DB as Database
     Q-->>C: basic.deliver eventId=evt-101
     C->>DB: INSERT invoice + processed_event
-    DB-->>C: Commit thành công
-    C--xQ: basic.ack bị mất do connection lỗi
-    Note over Q: Message chưa được ack
+    DB-->>C: Commit succeeded
+    C--xQ: basic.ack lost due to connection error
+    Note over Q: Message not yet acked
     Q-->>C: Redelivery eventId=evt-101
-    C->>DB: Kiểm tra processed_event
-    DB-->>C: Event đã xử lý → không lập hóa đơn lần 2
+    C->>DB: Check processed_event
+    DB-->>C: Event already processed → do not issue invoice twice
     C->>Q: basic.ack
 ```
 
-**Thiết kế đúng:** lưu dấu `eventId` hoặc khóa nghiệp vụ đáng tin cậy và dữ liệu nghiệp vụ trong cùng transaction khi khả thi. Khi redelivery, consumer kiểm tra đã xử lý chưa, không tạo tác dụng phụ lần hai, rồi ack. Chỉ dựa vào việc `basic.consume` đã đăng ký thành công **không** tạo được exactly-once semantics cho database hoặc hệ thống bên ngoài.
+**Correct design:** store the `eventId` marker or reliable business key alongside the business data in the same transaction whenever feasible. Upon redelivery, the consumer checks if it has already been processed, avoids repeating side effects, and then acks. Simply having `basic.consume` registered **does not** provide exactly-once semantics for databases or external systems.
 
-## 6. Ví dụ hoàn chỉnh bằng RabbitMQ Java Client
+## 6. Complete Example with the RabbitMQ Java Client
 
-Ví dụ Java 17+ dưới đây dùng dependency:
+The Java 17+ example below uses these dependencies:
 
-- `com.rabbitmq:amqp-client` — Java Client cho RabbitMQ.
-- `com.fasterxml.jackson.core:jackson-databind` — parse JSON thành DTO (phù hợp phiên bản Java/Jackson đang sử dụng).
+- `com.rabbitmq:amqp-client` — RabbitMQ Java Client.
+- `com.fasterxml.jackson.core:jackson-databind` — parses JSON into a DTO (matching your Java/Jackson version).
 
-Môi trường lab:
+Lab environment:
 
-- RabbitMQ tại `localhost:5672`.
-- Virtual host `rabbitmq_lab`, user `lab_student` có quyền cần thiết trên tài nguyên tên `lab.*`.
-- Mật khẩu nằm trong biến môi trường `RABBITMQ_PASSWORD`, không hardcode.
-- Exchange `lab.consume.commands` kiểu direct; queue `lab.consume.invoice-jobs`, routing key `invoice.issue`.
+- RabbitMQ at `localhost:5672`.
+- Virtual host `rabbitmq_lab`, user `lab_student` with required permissions on resources named `lab.*`.
+- Password stored in environment variable `RABBITMQ_PASSWORD`, not hardcoded.
+- Direct exchange `lab.consume.commands`; queue `lab.consume.invoice-jobs`, routing key `invoice.issue`.
 
-Để việc chạy minh bạch, phần publisher và consumer là **hai chương trình Java riêng**. Có thể dùng một lớp helper tạo kết nối/topology trong production, nhưng trong bài này trình bày rõ cả hai đường.
+For clarity, the publisher and consumer are **two separate Java programs**. You can use a shared helper class to create connections/topology in production, but here both paths are shown explicitly.
 
-### 6.1. Publisher tạo một job để consumer nhận
+### 6.1. Publisher Creates a Job for the Consumer to Receive
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -381,17 +381,17 @@ public class InvoiceJobPublisher {
                     "lab.consume.commands", "invoice.issue",
                     true, props, event.getBytes(StandardCharsets.UTF_8));
             channel.waitForConfirmsOrDie(5_000);
-            System.out.println("Broker da confirm publish evt-101");
+            System.out.println("Broker confirmed publish evt-101");
         }
     }
 }
 ```
 
-Publisher tạo exchange, queue và binding **trước khi gửi**. Code bật publisher confirms và `mandatory=true` nhưng **chưa đăng ký return callback**; trên hệ thống production phải xử lý returned messages nếu cần phát hiện không có route. Một publish được confirm **không** chứng minh invoice đã được lập.
+The publisher declares the exchange, queue, and binding **before sending**. The code enables publisher confirms and `mandatory=true` but **does not register a return callback**; in production systems you must handle returned messages if you need to detect unroutable publishes. A confirmed publish **does not** prove the invoice has been issued.
 
-Chạy producer một lần trong lab sau khi cấp quyền và cấu hình dependency; message sẽ nằm trong queue nếu chưa có consumer nhận. Nếu tạo nhiều lần với cùng `eventId`, RabbitMQ không tự bỏ bản sao trùng chỉ vì `messageId` giống nhau.
+Run the producer once in the lab after granting permissions and configuring dependencies; the message will sit in the queue if no consumer is listening yet. If you publish multiple times with the same `eventId`, RabbitMQ does not deduplicate them simply because `messageId` is identical.
 
-### 6.2. Consumer dùng `basic.consume`, callback và manual ack
+### 6.2. Consumer Uses `basic.consume`, Callbacks, and Manual Ack
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -431,12 +431,12 @@ public class InvoiceJobConsumer {
         try (Connection conn = factory.newConnection();
              Channel channel = conn.createChannel()) {
 
-            // Queue phải tồn tại: có thể do hạ tầng/Publisher tạo trước.
-            // Ví dụ dùng declare tương đương để giữ lab độc lập.
+            // Queue must exist: can be created beforehand by infra/Publisher.
+            // Example uses matching declare to keep the lab self-contained.
             channel.queueDeclare(
                     "lab.consume.invoice-jobs", true, false, false, null);
 
-            // Trước khi consume: tối đa 5 message chưa ack/consumer.
+            // Before consuming: at most 5 unacked messages/consumer.
             channel.basicQos(5);
 
             DeliverCallback onDelivery = (consumerTag, delivery) -> {
@@ -459,7 +459,7 @@ public class InvoiceJobConsumer {
                                 "Invalid invoice job schema");
                     }
 
-                    // DEMO: thực tế phải xử lý idempotent rồi commit DB.
+                    // DEMO: in practice, process idempotently and commit DB.
                     System.out.printf(
                             "Received tag=%d redeliver=%s invoice=%s%n",
                             tag, delivery.getEnvelope().isRedeliver(),
@@ -471,8 +471,8 @@ public class InvoiceJobConsumer {
                     System.err.println(
                             "Cannot process delivery tag " + tag
                             + ": " + ex.getMessage());
-                    // Demo coi lỗi trong callback là lỗi cần điều tra.
-                    // Chỉ vào DLQ khi queue đã cấu hình DLX.
+                    // Demo treats callback error as one needing investigation.
+                    // Enters DLQ only if the queue has a DLX configured.
                     channel.basicReject(tag, false);
                 } finally {
                     finished.countDown();
@@ -491,8 +491,8 @@ public class InvoiceJobConsumer {
                     onDelivery, onCancel);
             System.out.println("Subscribed consumerTag=" + consumerTag);
 
-            // Chỉ dành cho lab: nhận tối đa một delivery hoặc timeout.
-            // Trong production, giữ consumer chạy bằng lifecycle của service.
+            // For lab only: receive at most one delivery or timeout.
+            // In production, keep the consumer running via service lifecycle.
             boolean observed = finished.await(30, TimeUnit.SECONDS);
             System.out.println("Observed delivery/cancel=" + observed);
             if (channel.isOpen()) {
@@ -503,33 +503,33 @@ public class InvoiceJobConsumer {
 }
 ```
 
-**Đọc đoạn consumer theo thứ tự:**
+**Reading the consumer step-by-step:**
 
-1. `factory.newConnection()` tạo connection; `conn.createChannel()` tạo channel AMQP.
-2. `channel.queueDeclare(...)` bảo đảm queue đã có trong lab. Trong production, một thành phần quản lý topology có thể tạo queue trước và cấp quyền read riêng cho consumer.
-3. `channel.basicQos(5)` đặt giới hạn số message chưa ack mà consumer có thể giữ, thay vì cho broker đẩy quá mức.
-4. `channel.basicConsume(..., false, onDelivery, onCancel)` đăng ký consumer với **manual ack**, nhận về `consumerTag`.
-5. Khi RabbitMQ push message, Java Client gọi `onDelivery`, parse JSON, validate schema, mô phỏng xử lý, sau đó `basicAck`.
-6. Khi xảy ra lỗi, ví dụ dùng `basicReject(..., false)` để không requeue tức thì; DLX phải được cấu hình riêng nếu cần lưu message lỗi.
-7. `CountDownLatch` giúp chương trình demo giữ connection/channel mở đủ để nhận một delivery hoặc hết thời gian minh họa. Worker production không nên kết thúc chỉ vì timeout 30 giây.
-8. `basicCancel(consumerTag)` hủy đăng ký; **không xóa queue** hay xóa sẵn mọi message chưa được xử lý.
+1. `factory.newConnection()` creates the connection; `conn.createChannel()` creates the AMQP channel.
+2. `channel.queueDeclare(...)` ensures the queue exists in the lab. In production, a topology-management component can create queues beforehand and grant read-only access to the consumer.
+3. `channel.basicQos(5)` limits the number of unacked messages the consumer can hold, preventing the broker from pushing excessively.
+4. `channel.basicConsume(..., false, onDelivery, onCancel)` registers the consumer with **manual ack** and returns `consumerTag`.
+5. When RabbitMQ pushes a message, the Java Client invokes `onDelivery`, parses JSON, validates the schema, simulates processing, and calls `basicAck`.
+6. When an error occurs, the example uses `basicReject(..., false)` to avoid immediate requeue; a DLX must be configured separately if failed messages must be retained.
+7. `CountDownLatch` keeps the demo program's connection/channel open long enough to receive one delivery or reach the illustration timeout. A production worker should not terminate just because of a 30-second timeout.
+8. `basicCancel(consumerTag)` cancels the subscription; **it does not delete the queue** or purge any unprocessed messages.
 
-**Hai giới hạn của ví dụ:** đây là demo một delivery; callback đếm xuống cả khi lỗi parse. Nhánh `catch` chỉ xử lý lỗi JSON/validation; lỗi của chính thao tác ACK hoặc channel phải được xử lý riêng ở tầng lifecycle, **không được bắt rồi gửi reject lần hai cho một delivery có thể đã ack**. Trong production phải **phân loại lỗi vĩnh viễn** (schema/format) và **lỗi tạm thời** (database/network), lựa chọn ack/nack/retry/DLQ khác nhau.
+**Two limitations of this example:** this is a single-delivery demo; the callback counts down even on a parse error. The `catch` branch only handles JSON/validation errors; errors in the ACK operation itself or channel errors must be handled separately at the lifecycle layer—**never catch an ACK failure and send a second reject for a delivery that may already have been acked**. In production, you must **distinguish permanent errors** (schema/format) from **transient errors** (database/network) and choose ack/nack/retry/DLQ accordingly.
 
-**Giới hạn thread safety:** trong callback thuộc client dispatch, ví dụ gọi ack bằng **channel đã nhận delivery**. Nếu bạn chuyển việc xử lý sang thread pool và muốn ack trong các worker, phải quản lý **channel access, thứ tự ack và vòng đời delivery**. RabbitMQ Java Client không khuyến nghị chia sẻ tùy tiện một `Channel` giữa nhiều thread; đặc biệt `basicAck(tag, true)` từ các worker hoàn tất khác thứ tự có thể double-ack và đóng channel. Một thiết kế an toàn là phối hợp acks theo channel hoặc sử dụng cơ chế listener container/concurrency được framework quản lý.
+**Thread-safety limitation:** inside the client's dispatch callback, the example calls ack on the **channel that received the delivery**. If you offload processing to a thread pool and want workers to ack, you must manage **channel access, ack ordering, and delivery lifecycle**. The RabbitMQ Java Client does not recommend arbitrarily sharing a single `Channel` across multiple threads; in particular, `basicAck(tag, true)` from workers completing out of order can double-ack and close the channel. A safe design coordinates acks per channel or uses framework-managed listener containers and concurrency.
 
-### 6.3. Thử thêm một consumer cùng queue
+### 6.3. Trying a Second Consumer on the Same Queue
 
-Chạy hai instance của `InvoiceJobConsumer` trên queue `lab.consume.invoice-jobs` rồi publish nhiều job có `eventId` khác nhau. Quan sát:
+Run two instances of `InvoiceJobConsumer` on queue `lab.consume.invoice-jobs`, then publish multiple jobs with different `eventId` values. Observe:
 
-- Mỗi instance có **consumer tag** riêng.
-- Những message được broker giao giữa các consumer còn khả năng nhận. Không bảo đảm mỗi instance nhận đúng một nửa.
-- Nếu một instance kết thúc hoặc mất kết nối trước ack, một message chưa ack có thể được phát lại cho consumer khác.
-- Nếu cả hai service cần **cùng nhận tất cả event**, không cho họ consume cùng queue; tạo **queue riêng cho từng consumer group** và binding phù hợp.
+- Each instance gets its own **consumer tag**.
+- Messages are delivered by the broker across eligible consumers. There is no guarantee each instance receives exactly half.
+- If one instance terminates or loses its connection before acking, an unacked message can be redelivered to another consumer.
+- If both services need to **receive every event**, do not have them consume from the same queue; create **a separate queue per consumer group** with appropriate bindings.
 
-### 6.4. Kiểm tra RabbitMQ trong lab
+### 6.4. Inspecting RabbitMQ in the Lab
 
-Nếu broker đang chạy trong container `rabbitmq-lab`:
+If the broker is running in container `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name consumers messages_ready messages_unacknowledged
@@ -537,24 +537,24 @@ docker exec rabbitmq-lab rabbitmqctl list_consumers -p rabbitmq_lab
 docker exec rabbitmq-lab rabbitmqctl list_channels connection number consumer_count prefetch_count messages_unacknowledged
 ```
 
-Những thứ nên quan sát:
+What to look for:
 
-- `consumers` tăng khi có subscription `basic.consume` hoạt động.
-- `messages_ready` là số message đang chờ giao; `messages_unacknowledged` phản ánh delivery đã giao nhưng chưa ack.
-- Sau khi callback ack, số unacked có thể giảm; nếu consumer chưa ack hoặc chậm, unacked có thể tăng tới giới hạn prefetch.
-- `list_consumers` có thể giúp thấy consumer tag và thông tin prefetch/ack theo phiên bản RabbitMQ.
+- `consumers` increases when an active `basic.consume` subscription is running.
+- `messages_ready` is the count of messages waiting to be delivered; `messages_unacknowledged` reflects delivered-but-unacked messages.
+- After the callback acks, unacked drops; if the consumer does not ack or is slow, unacked can rise up to the prefetch limit.
+- `list_consumers` shows consumer tags and prefetch/ack details depending on your RabbitMQ version.
 
-Kết quả tùy thời điểm vì message có thể được push và ack rất nhanh. **Không suy ra consumer chưa từng nhận message chỉ vì queue có `messages_ready=0`**.
+Results depend on timing because messages can be pushed and acked very quickly. **Do not conclude a consumer never received messages just because `messages_ready=0`.**
 
-## 7. Spring AMQP: `@RabbitListener` là mô hình broker push được quản lý
+## 7. Spring AMQP: `@RabbitListener` Is Managed Broker Push
 
-Spring AMQP giúp ứng dụng không phải tự quản lý phần lớn vòng đời `Connection`, `Channel`, subscription và callback. Với **`@RabbitListener`**, listener container tạo các consumer AMQP 0-9-1 trên queue, nhận delivery được broker đẩy rồi gọi method của ứng dụng.
+Spring AMQP relieves the application from manually managing most `Connection`, `Channel`, subscription, and callback lifecycles. With **`@RabbitListener`**, the listener container creates AMQP 0-9-1 consumers on the queue, receives broker-pushed deliveries, and invokes the application method.
 
-**Mô hình vẫn là broker push**. Spring không biến queue thành HTTP polling endpoint; container tiếp tục duy trì consumer `basic.consume` bên dưới, điều phối thread, số consumer, prefetch và ack theo cấu hình.
+**The underlying model is still broker push.** Spring does not turn the queue into an HTTP polling endpoint; the container maintains `basic.consume` consumers underneath and coordinates threads, consumer count, prefetch, and acks per configuration.
 
-### 7.1. Khai báo queue/exchange/binding bằng Spring
+### 7.1. Declaring Queue/Exchange/Binding with Spring
 
-Ứng dụng Spring Boot có dependency `spring-boot-starter-amqp`. Ví dụ cấu hình chung cho lab:
+A Spring Boot application includes the `spring-boot-starter-amqp` dependency. Example shared configuration for the lab:
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -581,9 +581,9 @@ class InvoiceConsumeTopology {
 }
 ```
 
-Nếu đã tạo topology bằng Java Client, khai báo trong Spring phải **tương đương** về type, durability và arguments. Khi cùng một tên queue/exchange đã tồn tại nhưng khai báo khác thuộc tính, broker có thể trả `PRECONDITION_FAILED` và đóng channel. Trong hệ thống production, nên xác định một thành phần/hạ tầng chịu trách nhiệm quản lý topology và cấp quyền sử dụng phù hợp cho các ứng dụng.
+If you already created the topology with the Java Client, the declarations in Spring must **match** in type, durability, and arguments. When a queue/exchange with the same name already exists with different attributes, the broker can return `PRECONDITION_FAILED` and close the channel. In production systems, designate a single component/infrastructure owner responsible for managing topology and granting appropriate usage permissions to applications.
 
-### 7.2. Listener xử lý event với auto acknowledgement của Spring
+### 7.2. Listener Processing Events with Spring Auto Acknowledgement
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -623,23 +623,23 @@ class InvoiceJobListener {
             throw new IllegalArgumentException("Invalid invoice job");
         }
 
-        // Production: kiểm tra đã xử lý eventId chưa;
-        // thực hiện nghiệp vụ và commit dữ liệu trước khi return.
+        // Production: check whether eventId was already processed;
+        // execute business logic and commit data before returning.
         System.out.println("Invoice job: " + job.invoiceId());
     }
 }
 ```
 
-Khi listener chạy theo **acknowledge mode AUTO** của Spring container:
+When a listener runs under the Spring container's **AUTO acknowledge mode**:
 
-1. RabbitMQ push delivery tới consumer của listener container.
-2. Spring gọi method `handle`.
-3. Nếu method hoàn tất thành công, container thường **gửi AMQP ack** theo chính sách cấu hình.
-4. Nếu method ném exception, container áp dụng error handler, retry/requeue/reject được cấu hình; không mặc nhiên coi mọi exception là đã xử lý.
+1. RabbitMQ pushes a delivery to the listener container's consumer.
+2. Spring invokes `handle`.
+3. If the method completes successfully, the container generally **sends an AMQP ack** per the configured policy.
+4. If the method throws an exception, the container applies the configured error handler and retry/requeue/reject behavior; it does not blindly treat every exception as processed.
 
-**`AUTO` của Spring không phải AMQP `autoAck=true`.** Spring mặc định có thể sử dụng manual acks bên dưới để bảo đảm listener hoàn tất trước khi xác nhận. Đối với nghiệp vụ quan trọng, hãy kiểm tra mode thực tế của container và thời điểm commit transaction.
+**Spring `AUTO` is not AMQP `autoAck=true`.** By default, Spring uses manual acks underneath to ensure the listener finishes before acknowledging. For critical business workflows, verify the container's actual mode and when transactions commit.
 
-### 7.3. `application.yml`: connection, prefetch và concurrency
+### 7.3. `application.yml`: Connection, Prefetch, and Concurrency
 
 ```yaml
 spring:
@@ -658,15 +658,15 @@ spring:
         default-requeue-rejected: false
 ```
 
-Với **SimpleMessageListenerContainer** được Spring Boot cấu hình theo những thuộc tính trên, ứng dụng có thể có từ **2 đến 4 consumer** cho listener theo cơ chế điều chỉnh concurrency của container. Mỗi consumer nhận delivery từ **cùng queue** và chia việc. `prefetch: 10` giới hạn delivery chưa ack theo semantics container/broker phù hợp.
+With **SimpleMessageListenerContainer** configured in Spring Boot via these properties, the application can have **2 to 4 consumers** for the listener according to the container's concurrency scaling mechanism. Each consumer receives deliveries from the **same queue** and shares the workload. `prefetch: 10` limits unacked deliveries per the applicable container/broker semantics.
 
-**Chú ý `default-requeue-rejected: false`:** cấu hình này giúp tránh requeue ngay vô hạn đối với lỗi không được xử lý, nhưng nếu **chưa thiết kế DLX/queue lưu lỗi**, message bị reject có thể bị loại bỏ. Không copy cấu hình này vào production mà không bổ sung phân loại lỗi tạm thời, retry có giới hạn và dead-letter phù hợp.
+**Watch out for `default-requeue-rejected: false`:** this setting helps prevent infinite immediate requeues for unhandled errors, but if **no DLX/dead-letter queue is designed**, rejected messages can be dropped. Do not copy this configuration to production without adding transient-error classification, bounded retries, and proper dead-lettering.
 
-Tùy phiên bản/framework, listener có thể sử dụng **direct container** thay vì simple container; các thuộc tính concurrency và tên cấu hình tương ứng có thể khác. Hãy xác định container factory/kiểu container thật đang dùng, không áp dụng mù quáng một file YAML cho mọi loại listener.
+Depending on the version/framework, a listener may use a **direct container** instead of a simple container; concurrency properties and configuration keys may differ. Always verify the actual container factory/type in use rather than blindly applying one YAML snippet to every listener type.
 
-### 7.4. Manual ack trong Spring khi cần kiểm soát tường minh
+### 7.4. Manual Ack in Spring When Explicit Control Is Needed
 
-Nếu muốn method tự quyết định thời điểm ack, có thể dùng **MANUAL acknowledgement**:
+If you want the method itself to decide when to ack, use **MANUAL acknowledgement**:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -684,14 +684,14 @@ class ManualInvoiceListener {
     public void handle(Message message, Channel channel) throws Exception {
         long tag = message.getMessageProperties().getDeliveryTag();
         try {
-            // Validate, lưu idempotency và commit nghiệp vụ.
+            // Validate, record idempotency, and commit business work.
             processBusiness(message);
             channel.basicAck(tag, false);
         } catch (PermanentPayloadException ex) {
-            // Chỉ dead-letter khi queue có DLX phù hợp.
+            // Dead-letters only when the queue has an appropriate DLX.
             channel.basicReject(tag, false);
         } catch (TransientDependencyException ex) {
-            // Chỉ minh họa: production cần retry trì hoãn/có giới hạn.
+            // Illustration only: production needs delayed/bounded retry.
             channel.basicNack(tag, false, true);
         }
     }
@@ -699,12 +699,12 @@ class ManualInvoiceListener {
     private void processBusiness(Message message)
             throws PermanentPayloadException,
                    TransientDependencyException {
-        // Triển khai xử lý nghiệp vụ thực tế.
+        // Implement actual business processing.
     }
 }
 ```
 
-Đoạn này minh họa **chữ ký listener nhận thêm `Channel`**. `PermanentPayloadException` và `TransientDependencyException` là **hai exception ứng dụng tự định nghĩa**, không phải class có sẵn của Spring hay Java. Phần `manualInvoiceFactory` cũng phải được cấu hình với `AcknowledgeMode.MANUAL`, ví dụ:
+This snippet illustrates **a listener signature that also accepts `Channel`**. `PermanentPayloadException` and `TransientDependencyException` are **two application-defined exceptions**, not built-in Spring or Java classes. `manualInvoiceFactory` must also be configured with `AcknowledgeMode.MANUAL`, for example:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -728,63 +728,63 @@ class ManualListenerConfig {
 }
 ```
 
-**Lưu ý:** đây là **mẫu cấu hình minh họa**, không phải toàn bộ hệ thống exception/retry của Spring. Nếu dùng mode MANUAL, lỗi thoát khỏi listener mà không ack/nack có thể để delivery unacked cho đến khi channel đóng hoặc cơ chế timeout/kết thúc phù hợp; phải bảo đảm mọi nhánh xử lý delivery đều có quyết định rõ ràng. Không vừa tự ack trong listener vừa để container cũng ack cùng delivery.
+**Note:** this is an **illustrative configuration sample**, not Spring's complete exception/retry system. In MANUAL mode, an error escaping the listener without ack/nack can leave the delivery unacked until the channel closes or an appropriate timeout/shutdown occurs; ensure every delivery-handling branch makes an explicit disposition decision. Never both manually ack inside the listener and let the container also ack the same delivery.
 
-### 7.5. Khi nào dùng Spring thay Java Client trực tiếp?
+### 7.5. When to Use Spring Instead of the Direct Java Client?
 
-| Nhu cầu | Java Client với `basic.consume` | Spring AMQP `@RabbitListener` |
+| Need | Java Client with `basic.consume` | Spring AMQP `@RabbitListener` |
 |---|---|---|
-| Nhìn rõ giao thức AMQP và channel | Rất trực tiếp | Container che bớt chi tiết |
-| Quản lý consumerTag, callback, ack | Ứng dụng tự triển khai | Framework quản lý phần lớn, có MANUAL mode |
-| Điều chỉnh concurrency | Tự tổ chức channel/consumer/thread | Có container properties/factory |
-| Retry/error handler | Ứng dụng tự thiết kế | Có cơ chế tích hợp, vẫn cần cấu hình đúng |
-| Tích hợp Spring Boot/DI/metrics | Tự kết nối | Thuận tiện hơn |
-| Trường hợp nên dùng | Lab giao thức, service Java thuần, tối ưu riêng | Service Spring Boot với nhiều listener/business workflows |
+| Clear visibility into AMQP protocol and channels | Very direct | Container abstracts away details |
+| Managing `consumerTag`, callbacks, acks | Application implements manually | Framework manages most of it; MANUAL mode available |
+| Tuning concurrency | Manually organize channels/consumers/threads | Built-in container properties/factories |
+| Retry/error handlers | Application designs manually | Built-in mechanisms, still must be configured properly |
+| Spring Boot/DI/metrics integration | Wire manually | More convenient |
+| When to use | Protocol labs, plain Java services, custom tuning | Spring Boot services with multiple listeners/business workflows |
 
-Dù chọn cách nào, những vấn đề **schema validation, idempotency, DB transaction, DLQ, bảo mật và vận hành** vẫn là trách nhiệm thiết kế ứng dụng.
+Whichever you choose, **schema validation, idempotency, DB transactions, DLQs, security, and operations** remain application design responsibilities.
 
-## 8. Vòng đời consumer: đăng ký, hủy và phục hồi
+## 8. Consumer Lifecycle: Subscription, Cancellation, and Recovery
 
-### 8.1. `basicCancel` hủy subscription, không xóa queue
+### 8.1. `basicCancel` Cancels the Subscription, Does Not Delete the Queue
 
-Khi muốn ngừng nhận **delivery mới** từ consumer đã đăng ký:
+When you want to stop receiving **new deliveries** from a registered consumer:
 
 ```java
 String consumerTag = channel.basicConsume(
         "lab.consume.invoice-jobs", false,
         deliverCallback, cancelCallback);
 
-// Sau khi hoàn thành công việc hoặc trong quá trình graceful shutdown:
+// After finishing work or during graceful shutdown:
 channel.basicCancel(consumerTag);
 ```
 
-Trong AMQP, `basic.cancel` yêu cầu broker hủy **consumer subscription**. Nó **không xóa queue**, không tự ack delivery chưa xử lý, và không bảo đảm các callback/in-flight delivery đã hoàn tất ngay tại thời điểm ứng dụng bắt đầu hủy.
+In AMQP, `basic.cancel` asks the broker to cancel the **consumer subscription**. It **does not delete the queue**, does not automatically ack unprocessed deliveries, and does not guarantee in-flight callbacks/deliveries are already finished at the moment the application initiates cancellation.
 
-**Graceful shutdown** cần:
+**Graceful shutdown** requires:
 
-1. Dừng nhận công việc mới bằng hủy consumer hoặc tạm dừng container.
-2. Cho tác vụ đang xử lý có thời gian hoàn tất trong giới hạn triển khai.
-3. Ack những tác vụ đã commit; với tác vụ chưa hoàn tất, quyết định nack/requeue có kiểm soát hoặc để channel/connection đóng khiến broker xử lý redelivery.
-4. Đóng channel/connection và giải phóng tài nguyên đúng thứ tự.
+1. Stop accepting new work by cancelling the consumer or stopping the container.
+2. Give in-flight tasks time to complete within the deployment deadline.
+3. Ack committed tasks; for incomplete tasks, decide between controlled nack/requeue or letting channel/connection closure trigger broker redelivery.
+4. Close channels/connections and release resources in the proper order.
 
-Không được “ack tất cả cho sạch” trong shutdown khi nghiệp vụ chưa commit. Kết thúc process có thể làm delivery chưa ack được broker giao lại cho consumer khác; vì vậy idempotency vẫn cần thiết.
+Never "ack everything to clean up" during shutdown if business work has not committed. Terminating the process can allow the broker to redeliver unacked deliveries to another consumer; therefore idempotency remains essential.
 
-### 8.2. Consumer có thể bị broker hủy
+### 8.2. A Consumer Can Be Cancelled by the Broker
 
-RabbitMQ có thể phát **consumer cancellation notification**, ví dụ khi queue được xóa trong lúc consumer đang hoạt động (và trong những tình huống khác tùy queue/server). Java Client có `CancelCallback` và những phương thức liên quan để ứng dụng biết subscription không còn hiệu lực.
+RabbitMQ can emit a **consumer cancellation notification**, for example when a queue is deleted while a consumer is active (and in other situations depending on queue/server behavior). The Java Client provides `CancelCallback` and related methods so the application knows the subscription is no longer valid.
 
 ```java
 CancelCallback cancelCallback = tag -> {
     System.err.println("Consumer cancelled by broker: " + tag);
-    // Báo cho supervisor/lifecycle manager: consumer cần được xem xét.
+    // Notify supervisor/lifecycle manager: consumer needs attention.
 };
 ```
 
-Nếu listener không được gọi nữa, **đừng chỉ giả định queue đang rỗng**. Hãy kiểm tra consumer count, kết nối, channel exception, authentication/permissions, khả năng queue đã bị xóa và logs của broker.
+If a listener stops being invoked, **do not simply assume the queue is empty**. Check consumer count, connections, channel exceptions, authentication/permissions, whether the queue was deleted, and broker logs.
 
-### 8.3. Khi connection mất, automatic recovery có giúp gì?
+### 8.3. When Connection Drops, How Does Automatic Recovery Help?
 
-RabbitMQ Java Client hỗ trợ cơ chế **automatic connection recovery** và **topology recovery** theo cấu hình và phiên bản phù hợp:
+The RabbitMQ Java Client supports **automatic connection recovery** and **topology recovery** according to your configuration and version:
 
 ```java
 factory.setAutomaticRecoveryEnabled(true);
@@ -792,270 +792,270 @@ factory.setTopologyRecoveryEnabled(true);
 factory.setNetworkRecoveryInterval(5_000);
 ```
 
-Với những cấu hình tương ứng, client có thể khôi phục connection/channel và consumer registrations sau một số lỗi kết nối. Tuy nhiên:
+With appropriate settings, the client can recover connections, channels, and consumer registrations after certain connection failures. However:
 
-- **Không tự replay** dữ liệu ứng dụng đã commit, và không bảo đảm các in-flight publish hoặc delivery lúc lỗi có kết quả duy nhất.
-- **Không biến một lần subscribe lỗi do khai báo queue không tồn tại** thành một topology hợp lệ.
-- Không phải mọi lỗi (đặc biệt lỗi giao thức đóng channel vì thao tác sai) đều được sửa bằng connection recovery.
-- Consumer callback vẫn phải chịu được **redelivery**, message trùng và thay đổi channel/consumer lifecycle.
-- Nếu ứng dụng dùng Spring AMQP listener container, nên để **container quản lý phục hồi**; tránh cấu hình hai tầng recovery chồng chéo mà không kiểm chứng hành vi.
+- **It does not replay** already-committed application data, nor guarantee unique outcomes for in-flight publishes or deliveries during a failure.
+- **It does not turn a failed subscription caused by declaring a nonexistent queue** into a valid topology.
+- Not every error (especially protocol errors that close a channel due to invalid operations) is fixed by connection recovery.
+- Consumer callbacks must still tolerate **redelivery**, duplicate messages, and channel/consumer lifecycle changes.
+- If the application uses a Spring AMQP listener container, let **the container manage recovery**; avoid configuring two overlapping recovery layers without verifying their behavior.
 
-### 8.4. Heartbeat và phát hiện kết nối chết
+### 8.4. Heartbeat and Detecting Dead Connections
 
-Connection AMQP 0-9-1 có heartbeat (khi được bật), giúp các bên phát hiện kết nối không còn hoạt động, kể cả trường hợp mạng “half-open”. Heartbeat ở cấp **connection**, không phải một heartbeat riêng cho mỗi consumer.
+AMQP 0-9-1 connections have heartbeats (when enabled), allowing both sides to detect unresponsive connections, including "half-open" network failures. Heartbeats operate at the **connection** level, not as a separate heartbeat per consumer.
 
-Một consumer không xử lý message có thể do:
+A consumer not processing messages can be caused by:
 
-- Queue rỗng hoặc routing/binding sai.
-- Consumer đã bị cancel hoặc channel/connection đã đóng.
-- Prefetch đã dùng hết credit vì delivery **unacked**.
-- Ứng dụng callback bị tắc do database/IO.
-- Broker gặp memory/disk alarm hoặc giới hạn tài nguyên.
-- Network connection không lành mạnh.
+- An empty queue or incorrect routing/binding.
+- A cancelled consumer or closed channel/connection.
+- Exhausted prefetch credit due to **unacked** deliveries.
+- Application callbacks blocked on database/I/O.
+- Broker memory/disk alarms or resource limits.
+- An unhealthy network connection.
 
-Do đó, hoạt động ổn định cần **kết hợp metrics queue/consumer, heartbeat, log, trạng thái channel và kết quả nghiệp vụ**, không chỉ dựa vào việc callback không nhận message.
+Therefore, reliable operation requires **combining queue/consumer metrics, heartbeats, logs, channel state, and business outcomes**, rather than relying solely on whether a callback is firing.
 
-## 9. Độ tin cậy và phân loại lỗi khi broker push
+## 9. Reliability and Error Classification Under Broker Push
 
-**Broker push không có nghĩa là delivery được xử lý thành công.** Quy trình xử lý tốt cần tách rõ những lớp sau:
+**Broker push does not mean a delivery was processed successfully.** A sound processing pipeline separates these layers:
 
 ```mermaid
 flowchart TD
-    A["Broker push delivery tới consumer"] --> B["Kiểm tra contentType / schema / eventId"]
-    B -->|Lỗi cố định| C["Reject không requeue<br/>DLQ nếu cấu hình"]
-    B -->|Hợp lệ| D["Kiểm tra idempotency"]
-    D -->|Đã xử lý| E["Ack an toàn"]
-    D -->|Chưa xử lý| F["Thực hiện nghiệp vụ + commit"]
-    F -->|Thành công| E
-    F -->|Lỗi tạm thời| G["Retry có giới hạn / backoff"]
-    G -->|Hết giới hạn| H["Nhánh lỗi / DLQ"]
+    A["Broker pushes delivery to consumer"] --> B["Validate contentType / schema / eventId"]
+    B -->|Permanent error| C["Reject without requeue<br/>DLQ if configured"]
+    B -->|Valid| D["Check idempotency"]
+    D -->|Already processed| E["Ack safely"]
+    D -->|Not yet processed| F["Execute business logic + commit"]
+    F -->|Success| E
+    F -->|Transient error| G["Bounded retry / backoff"]
+    G -->|Retries exhausted| H["Error branch / DLQ"]
 ```
 
-### 9.1. Phân biệt lỗi vĩnh viễn với lỗi tạm thời
+### 9.1. Distinguishing Permanent Errors from Transient Errors
 
-| Tình huống | Nhóm lỗi | Hướng xử lý gợi ý |
+| Situation | Error category | Suggested handling |
 |---|---|---|
-| JSON sai cú pháp | Không tương thích/định dạng cố định | Reject/điều tra, không requeue ngay vô hạn |
-| `schemaVersion=99` nhưng consumer chỉ hiểu V1 | Contract không hỗ trợ | DLQ hoặc parking queue; nâng consumer/chuyển đổi dữ liệu |
-| Thiếu `invoiceId` | Validation nghiệp vụ | Reject hoặc chính sách sửa dữ liệu rõ ràng |
-| Database tạm thời mất kết nối | Transient | Retry có giới hạn, backoff |
-| API lập hóa đơn timeout nhưng chưa rõ đã ghi dữ liệu chưa | Kết quả nghiệp vụ chưa xác định | Idempotency theo khóa nghiệp vụ; retry an toàn |
-| Consumer chết sau DB commit nhưng trước ack | Redelivery có thể xảy ra | Deduplicate theo `eventId`, ack nếu đã xử lý |
-| Consumer bị cancel do queue bị xóa | Lifecycle/topology | Khôi phục topology/quyền, cảnh báo, không chỉ retry JSON |
-| Lỗi `unknown delivery tag` | Sai sử dụng channel/ack | Sửa logic tag/channel; không retry vô hạn |
+| Malformed JSON syntax | Incompatible/permanent format error | Reject/investigate; do not requeue immediately forever |
+| `schemaVersion=99` while consumer only knows V1 | Unsupported contract | DLQ or parking queue; upgrade consumer or migrate data |
+| Missing `invoiceId` | Business validation | Reject or follow clear data-remediation policy |
+| Database temporarily disconnected | Transient | Bounded retry with backoff |
+| Invoice API timed out; unclear if data was written | Indeterminate business outcome | Idempotency by business key; safe retry |
+| Consumer died after DB commit but before ack | Redelivery possible | Deduplicate by `eventId`, ack if already processed |
+| Consumer cancelled because queue was deleted | Lifecycle/topology | Restore topology/permissions cleanly, alert; do not just retry JSON |
+| `unknown delivery tag` error | Incorrect channel/ack usage | Fix tag/channel logic; do not retry infinitely |
 
-RabbitMQ có nhiều cơ chế hỗ trợ lỗi như **dead-letter exchanges (DLX)** và giới hạn giao lại trên quorum queue, nhưng đây là những cấu hình độc lập với `basic.consume`. Bản thân push subscription **không tạo DLQ, không tự phân loại exception và không đảm bảo exactly-once**.
+RabbitMQ provides several error-handling mechanisms such as **dead-letter exchanges (DLX)** and delivery limits on quorum queues, but these are configured independently of `basic.consume`. A push subscription itself **does not create a DLQ, classify exceptions automatically, or guarantee exactly-once**.
 
-### 9.2. DLQ phải được thiết kế trước
+### 9.2. A DLQ Must Be Designed Ahead of Time
 
-Giả sử queue `lab.consume.invoice-jobs` có policy hoặc optional argument chỉ định dead-letter exchange `lab.consume.dlx`; exchange đó được binding đến `lab.consume.invoice-dlq`. Khi consumer reject với `requeue=false`, broker có thể định tuyến message sang DLQ theo cơ chế dead-lettering phù hợp.
+Suppose queue `lab.consume.invoice-jobs` has a policy or optional argument pointing to dead-letter exchange `lab.consume.dlx`, which is bound to `lab.consume.invoice-dlq`. When the consumer rejects with `requeue=false`, the broker can route the message to the DLQ via dead-lettering.
 
-Nếu chưa có DLX/queue nhận, message reject có thể bị loại bỏ. Với dữ liệu hóa đơn quan trọng, trước khi sử dụng `basicReject(tag, false)`, hãy xác minh **cấu hình DLX, quyền, binding và hành vi khi DLX không có route**. Có thể dùng **quorum DLX at-least-once** với điều kiện cấu hình/phiên bản thích hợp khi cần tăng độ tin cậy dead-letter, nhưng phải kiểm tra các điều kiện và tác động tài nguyên riêng.
+If no DLX/target queue exists, rejected messages can be dropped. For important invoice data, before using `basicReject(tag, false)`, verify **DLX configuration, permissions, bindings, and behavior when the DLX has no route**. You can consider **at-least-once quorum DLX** under appropriate version/configuration conditions when higher dead-letter reliability is required, while checking its specific requirements and resource impact.
 
-### 9.3. Không trộn retry với consumer push
+### 9.3. Do Not Mix Retry Semantics with Consumer Push
 
-Consumer push nhận message khi broker có thể giao; **retry** trả lời câu hỏi “phải làm gì sau lỗi”. Một vòng `basicNack(tag, false, true)` ngay lập tức có thể làm cùng message quay lại liên tục, gây nóng CPU, spam log và chặn công việc hợp lệ.
+Consumer push delivers messages when the broker can dispatch them; **retry** answers "what to do after a failure". An immediate `basicNack(tag, false, true)` loop can send the exact same message back repeatedly, burning CPU, flooding logs, and blocking valid work.
 
-Để retry có backoff:
+To implement retry with backoff:
 
-1. Xác định lỗi **có khả năng phục hồi** và số lần thử tối đa.
-2. Dùng cơ chế delay/retry queue, TTL/DLX hoặc scheduler theo kiến trúc, không giả định `requeue=true` tự chờ.
-3. Giữ event ID ổn định; nếu tạo message retry mới, cần có quy ước `retryCount`, tracing và trạng thái xác nhận publish.
-4. Khi hết giới hạn, chuyển message sang nhánh cần điều tra thay vì lặp vô hạn.
+1. Identify **recoverable** errors and a maximum attempt limit.
+2. Use a delay/retry queue, TTL/DLX, or scheduler according to your architecture—do not assume `requeue=true` waits automatically.
+3. Keep the event ID stable; if publishing a new retry message, establish conventions for `retryCount`, tracing, and publish confirms.
+4. When attempts are exhausted, move the message to an investigation branch instead of looping forever.
 
-**Cẩn thận khi tự republish trong consumer:** nếu ứng dụng tạo message retry mới rồi ack message cũ, phải xử lý trạng thái republish chưa rõ kết quả bằng confirms/idempotency. Nếu ack message cũ trước khi retry mới được broker nhận, có nguy cơ mất công việc.
+**Be careful when republishing from inside a consumer:** if the application publishes a new retry message and then acks the old one, handle uncertain republish outcomes with confirms/idempotency. If you ack the old message before the new retry message is confirmed by the broker, you risk losing the job.
 
-## 10. Vận hành consumer push theo tải và bảo mật
+## 10. Operating Push Consumers Under Load and Security Controls
 
-### 10.1. Các chỉ số nên theo dõi
+### 10.1. Metrics to Monitor
 
-| Chỉ số/tín hiệu | Gợi ý diễn giải | Hành động khi bất thường |
+| Metric / Signal | Interpretation hint | Action when abnormal |
 |---|---|---|
-| `messages_ready` tăng | Message chờ giao vượt khả năng nhận/ack | Kiểm tra consumer count, prefetch, concurrency |
-| `messages_unacknowledged` tăng cao | Consumer đã nhận nhưng chưa ack | Kiểm tra DB/IO lâu, deadlock, consumer timeout |
-| Consumer count giảm đột ngột | Consumer mất subscription/connection | Kiểm tra cancellation, channel lỗi, network, deploy |
-| Ack rate thấp nhưng delivery rate cao | Nhiều message đang xử lý hoặc bị kẹt | Kiểm tra callback, DB pool và prefetch |
-| Redelivery rate tăng | Mất kết nối hoặc xử lý lỗi/nack | Điều tra lỗi thực, retry loop, idempotency |
-| DLQ tăng | Nhiều message không xử lý được theo chính sách | Phân loại schema, transient failure, topology |
-| Connection/channel churn | Kết nối bị đóng/mở liên tục | Kiểm tra heartbeat, network, permissions, lỗi giao thức |
-| Memory/disk alarms | Broker thiếu tài nguyên | Capacity planning, backpressure, queue limits có ý thức |
+| `messages_ready` rising | Queued messages exceed receive/ack capacity | Check consumer count, prefetch, concurrency |
+| `messages_unacknowledged` high | Consumers received messages but have not acked | Check slow DB/I/O, deadlocks, consumer timeout |
+| Sudden drop in consumer count | Consumer lost subscription/connection | Check cancellations, channel errors, network, deploys |
+| Low ack rate with high delivery rate | Many messages in processing or stuck | Check callbacks, DB pool, and prefetch |
+| Rising redelivery rate | Disconnections or error/nack handling | Investigate root errors, retry loops, idempotency |
+| DLQ growing | Many messages failing per policy | Categorize schema issues, transient failures, topology |
+| Connection/channel churn | Connections closing/reopening repeatedly | Check heartbeats, network, permissions, protocol errors |
+| Memory/disk alarms | Broker low on resources | Capacity planning, backpressure, deliberate queue limits |
 
-**Lưu ý:** `messages_ready=0` không chứng minh queue chưa từng có message; consumer có thể đã nhận/ack rất nhanh. Ngược lại, `messages_unacknowledged` cao không nhất thiết là mất dữ liệu: message có thể đang xử lý nhưng cần xem thời gian tồn tại của unacked.
+**Note:** `messages_ready=0` does not prove a queue never received messages; consumers may have received and acked them very fast. Conversely, high `messages_unacknowledged` does not necessarily mean data loss: messages may simply be in flight, though you should monitor unacked age.
 
-### 10.2. Các giới hạn năng lực cần phối hợp
+### 10.2. Capacity Limits That Must Be Coordinated
 
-Một consumer có thể bị giới hạn đồng thời bởi:
+A consumer can be constrained simultaneously by:
 
-- **Prefetch** — số delivery chưa ack mà broker được gửi tới consumer.
-- **Concurrency** — số consumer/channel hoặc số worker xử lý thực tế của ứng dụng.
-- **Database connection pool** — số transaction cùng lúc.
-- **Rate limit của dịch vụ ngoài** — ví dụ API lập hóa đơn hoặc gửi email.
-- **CPU/RAM ứng dụng** — thời gian parse JSON, giải nén và xử lý nghiệp vụ.
-- **Broker resource limits** — memory/disk alarms, queue depth, độ bền/quorum replication.
+- **Prefetch** — unacked deliveries the broker may send to the consumer.
+- **Concurrency** — number of consumers/channels or actual worker threads in the application.
+- **Database connection pool** — concurrent transactions allowed.
+- **External service rate limits** — such as an invoicing or email API.
+- **Application CPU/RAM** — JSON parsing, decompression, and business logic time.
+- **Broker resource limits** — memory/disk alarms, queue depth, durability/quorum replication.
 
-Ví dụ nếu service có 4 consumer, mỗi consumer prefetch 20, ứng dụng có thể có **nhiều delivery in-flight** hơn số worker DB thực sự xử lý. Không tăng prefetch đến 1.000 khi chỉ có hai connection DB rồi suy luận throughput sẽ tăng tương ứng.
+For example, if a service has 4 consumers, each with prefetch 20, the application can hold **more in-flight deliveries** than the DB workers can actually process. Do not raise prefetch to 1,000 when you only have two DB connections and expect throughput to scale linearly.
 
-**Cách tiếp cận:** bắt đầu với prefetch/concurrency vừa phải, đo tốc độ ack, độ trễ và backlog, rồi hiệu chỉnh. Broker push chỉ phát huy tác dụng khi **consumer thực sự xử lý và xác nhận** các delivery ở tốc độ phù hợp.
+**Approach:** start with moderate prefetch and concurrency, measure ack rate, latency, and backlog, then tune. Broker push only works well when **consumers actually process and acknowledge** deliveries at a matching pace.
 
-### 10.3. Đặt tên queue/consumer và phân quyền
+### 10.3. Queue/Consumer Naming and Permissions
 
-Queue dành riêng cho consumer group, ví dụ:
+Dedicate queues to consumer groups, for example:
 
 ```text
 exchange : lab.consume.commands
 routing  : invoice.issue
 queue    : lab.consume.invoice-jobs
-consumer : billing-worker-01 (consumerTag để quan sát)
+consumer : billing-worker-01 (consumerTag for observability)
 ```
 
-Giới hạn quyền theo nguyên tắc tối thiểu:
+Restrict permissions following least privilege:
 
-- Publisher cần quyền **write** trên exchange được phép và quyền khai báo topology nếu ứng dụng thực sự chịu trách nhiệm tạo tài nguyên.
-- Consumer cần quyền **read** trên queue; không cần toàn quyền xóa mọi exchange/queue.
-- Tài khoản quản lý topology có thể được cấp **configure** đúng tài nguyên theo thiết kế.
-- Dùng **virtual host** để tách không gian tài nguyên và quyền; secrets không nằm trong Git.
-- Với mạng không tin cậy, dùng TLS và quản lý credential theo từng dịch vụ.
+- Publishers need **write** permission on allowed exchanges, plus topology-configuration permission only if the application is genuinely responsible for creating resources.
+- Consumers need **read** permission on their queues; they do not need broad permission to delete arbitrary exchanges or queues.
+- A topology-management account can be granted **configure** on the designed resources.
+- Use **virtual hosts** to isolate resource namespaces and permissions; never store secrets in Git.
+- Over untrusted networks, use TLS and per-service credential management.
 
-Trong RabbitMQ, quyền được kiểm tra theo **vhost**, tên tài nguyên và thao tác. Nếu consumer bị `ACCESS_REFUSED` khi `basic.consume`, hãy kiểm tra quyền read đúng queue; đừng cấp quyền `.*` toàn bộ broker chỉ để giải quyết lỗi lab.
+In RabbitMQ, permissions are checked per **vhost**, resource name, and operation. If a consumer fails with `ACCESS_REFUSED` on `basic.consume`, verify read permission on the exact queue; do not grant `.*` across the entire broker just to silence a lab error.
 
-### 10.4. Kết nối, channel và callback thread
+### 10.4. Connections, Channels, and Callback Threads
 
-Khi triển khai Java Client:
+When implementing with the Java Client:
 
-1. Tái sử dụng connection hợp lý, tránh tạo **một connection mới cho mỗi message**.
-2. Quản lý channel theo thread/lifecycle; không chia sẻ vô kỷ luật một channel giữa nhiều thread đang publish/ack.
-3. Không để callback consumer bị kẹt quá lâu trong một tác vụ không có timeout; khi cần offload công việc, phải thiết kế lại cách ack/channel access.
-4. Dùng heartbeat và recovery hợp lý; log consumer cancellation, channel shutdown, connection shutdown.
-5. Khi scale, ưu tiên **nhiều consumer trên cùng queue cho cùng nhóm nhiệm vụ**; queue riêng nếu mỗi nhóm phải nhận một bản sao sự kiện.
+1. Reuse connections sensibly; avoid creating **a new connection per message**.
+2. Manage channels per thread/lifecycle; do not recklessly share a single channel across multiple threads publishing and acking.
+3. Do not let consumer callbacks block indefinitely on tasks without timeouts; when offloading work, design ack and channel access safely.
+4. Configure heartbeats and recovery sensibly; log consumer cancellations, channel shutdowns, and connection shutdowns.
+5. When scaling, prefer **multiple consumers on the same queue for the same task group**; use separate queues when each group must receive its own copy of events.
 
-**Consumer push không tự bảo đảm thứ tự xử lý nghiệp vụ khi có nhiều consumer, prefetch lớn hoặc retry/redelivery.** Nếu thứ tự rất quan trọng, cần thiết kế phân vùng khóa, một active consumer hoặc cơ chế serialization/sequence ở tầng ứng dụng; không chỉ dựa vào tên queue là FIFO.
+**Consumer push does not automatically guarantee business processing order when using multiple consumers, large prefetch, or retries/redelivery.** If ordering is critical, design key-based partitioning, a single active consumer, or application-level serialization/sequencing; do not rely solely on a queue being "FIFO".
 
-## 11. Các lỗi thường gặp khi dùng `basic.consume`
+## 11. Common Pitfalls When Using `basic.consume`
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check / Resolution |
 |---|---|---|
-| `basic.consume` lỗi `404 NOT_FOUND` | Queue chưa được tạo trong vhost đang kết nối | Kiểm tra queueDeclare/topology, vhost đúng |
-| `ACCESS_REFUSED` khi subscribe | User thiếu `read` trên queue | Kiểm tra regex quyền và user/vhost |
-| Consumer subscribe thành công nhưng không nhận | Queue rỗng, routing sai hoặc message được consumer khác nhận | Kiểm tra exchange/binding, queue depth và consumer count |
-| Queue `ready` còn nhiều nhưng callback không chạy | Consumer bị cancel, mất connection hoặc hết credit | Kiểm tra logs, channel/connection, unacked/prefetch |
-| Unacked tăng nhưng không giảm | Callback kẹt hoặc quên ack | Kiểm tra thời điểm DB commit và mọi nhánh ack/nack |
-| Message lặp vô hạn | Lỗi cố định nhưng requeue ngay | Phân loại lỗi, retry có giới hạn/DLQ |
-| Message bị “mất” sau khi consumer crash | Dùng AMQP `autoAck=true` trước khi hoàn thành | Dùng manual ack phù hợp |
-| Channel đóng với `unknown delivery tag` | Ack sai channel, sai tag, double-ack hoặc `multiple` sai | Ack đúng tag trên channel nhận; tránh double-ack |
-| Chỉ một instance nhận rất nhiều message | Prefetch/concurrency không cân bằng hoặc worker khác chậm | Điều chỉnh prefetch, đo throughput và fairness |
-| Cùng một event gây hai hóa đơn | Message redelivery hoặc publisher gửi lại | Idempotency theo event ID/khóa nghiệp vụ |
-| Consumer bị cancel khi queue bị xóa | Topology bị thay đổi | Phục hồi queue/binding có kiểm soát và re-subscribe |
-| Spring listener ném lỗi rồi queue không tiến | Error handler/requeue loop hoặc dữ liệu luôn sai | Cấu hình retry/backoff/DLQ, giám sát error count |
+| `basic.consume` fails with `404 NOT_FOUND` | Queue not created in the connected vhost | Check `queueDeclare`/topology and exact vhost |
+| `ACCESS_REFUSED` on subscribe | User lacks `read` permission on queue | Check permission regex, user, and vhost |
+| Consumer subscribes successfully but receives nothing | Empty queue, wrong routing, or another consumer took messages | Check exchange/binding, queue depth, and consumer count |
+| Queue `ready` is high but callback does not run | Consumer cancelled, connection lost, or credit exhausted | Check logs, channel/connection state, unacked/prefetch |
+| Unacked grows and never drops | Callback stuck or missing ack | Check DB commit timing and every ack/nack branch |
+| Message loops infinitely | Permanent error being requeued immediately | Classify errors, use bounded retry/DLQ |
+| Messages "lost" after consumer crash | Using AMQP `autoAck=true` before completion | Use manual ack appropriately |
+| Channel closes with `unknown delivery tag` | Ack on wrong channel, wrong tag, double-ack, or wrong `multiple` | Ack exact tag on receiving channel; avoid double-ack |
+| Only one instance receives most messages | Unbalanced prefetch/concurrency or other workers slow | Tune prefetch, measure throughput and fairness |
+| One event creates two invoices | Message redelivery or publisher retry | Idempotency by event ID/business key |
+| Consumer cancelled when queue deleted | Topology changed | Restore queue/binding carefully and re-subscribe |
+| Spring listener throws error and queue stalls | Error handler/requeue loop or permanently invalid data | Configure retry/backoff/DLQ and monitor error counts |
 
-### 11.1. Kiểm tra theo lớp thay vì đoán
+### 11.1. Troubleshoot Layer by Layer Instead of Guessing
 
-Khi “publisher báo đã gửi nhưng consumer không thấy”:
+When "the publisher says it sent the message, but the consumer doesn't see it":
 
-1. **Publisher:** có publisher confirms? Có basic.return/unroutable không?
-2. **Topology:** exchange/queue/binding/routing key có khớp? Đúng vhost?
-3. **Queue:** có `ready`/`unacked`? Có TTL/overflow/DLX làm message rời queue?
-4. **Subscription:** `basic.consume-ok` đã nhận chưa? Consumer tag còn tồn tại không?
-5. **Flow control:** prefetch đã đầy vì delivery chưa ack không?
-6. **Ứng dụng:** callback có chạy? JSON/schema có parse được? DB/API có chậm hoặc lỗi không?
-7. **Xác nhận:** ack/nack có đi trên đúng channel và delivery tag không?
+1. **Publisher:** were publisher confirms enabled? Any `basic.return`/unroutable events?
+2. **Topology:** do exchange/queue/binding/routing key match? Right vhost?
+3. **Queue:** are there `ready`/`unacked` messages? Did TTL/overflow/DLX move messages out?
+4. **Subscription:** was `basic.consume-ok` received? Does the consumer tag still exist?
+5. **Flow control:** is prefetch full due to unacked deliveries?
+6. **Application:** is the callback executing? Can JSON/schema be parsed? Is DB/API slow or failing?
+7. **Acknowledgement:** are ack/nack sent on the right channel and delivery tag?
 
-Một lỗi ở **exchange/binding** không được sửa bằng cách tăng số consumer; một lỗi **quên ack** không được sửa bằng cách publish lại liên tục.
+An error in **exchange/binding** cannot be fixed by adding more consumers; a **missing ack** cannot be fixed by republishing repeatedly.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Hands-On Self-Check Exercises
 
-### Bài 1 — Quan sát broker push
+### Exercise 1 — Observe Broker Push
 
-Chạy `InvoiceJobConsumer` trước, khi queue chưa có message. Sau đó dùng `InvoiceJobPublisher` gửi một job.
+Start `InvoiceJobConsumer` first while the queue is empty. Then run `InvoiceJobPublisher` to send one job.
 
-**Kết quả kỳ vọng:** consumer đăng ký trước, sau đó callback được gọi khi broker có message. Không cần vòng lặp polling `basicGet`.
+**Expected result:** the consumer subscribes first, then its callback is invoked when the broker receives a message. No `basicGet` polling loop is needed.
 
-### Bài 2 — Quan sát ready/unacked
+### Exercise 2 — Observe Ready/Unacked
 
-Trong một consumer lab riêng, thêm thao tác giả lập xử lý tốn thời gian trước `basicAck`, đặt `basicQos(2)` rồi publish nhiều message.
+In a dedicated lab consumer, add a simulated delay before `basicAck`, set `basicQos(2)`, and publish several messages.
 
-**Quan sát:** broker chỉ đẩy một số message chưa ack tới consumer này theo giới hạn prefetch; những message khác ở trạng thái ready. Khi ack, broker có thể đẩy thêm. Đừng dùng bài này trên queue production hoặc cố ý tạo backlog lớn mà không biết giới hạn.
+**Observation:** the broker only pushes up to the prefetch limit of unacked messages to this consumer; the rest remain ready. Once acked, the broker can push more. Do not run this on a production queue or intentionally build an unbounded backlog.
 
-### Bài 3 — Hai consumer cùng queue
+### Exercise 3 — Two Consumers on the Same Queue
 
-Chạy hai instance Billing consumer với cùng queue `lab.consume.invoice-jobs` rồi publish 10 event ID khác nhau.
+Run two instances of the Billing consumer on `lab.consume.invoice-jobs` and publish 10 distinct event IDs.
 
-**Câu hỏi:** mỗi instance có nhận đủ cả 10 event không? 
+**Question:** does each instance receive all 10 events?
 
-**Đáp án:** Không. Các instance cùng nhóm cạnh tranh nhận delivery, tổng số job được phân phối theo khả năng nhận và điều kiện broker. Để hai nhóm nghiệp vụ độc lập cùng nhận mọi event, phải có queue riêng cho mỗi nhóm.
+**Answer:** No. Instances in the same group compete for deliveries; the total jobs are distributed based on consumer availability and broker conditions. For two independent business groups to each receive every event, give each group its own queue.
 
-### Bài 4 — Lỗi schema và reject
+### Exercise 4 — Schema Error and Reject
 
-Publish một body không phải JSON nhưng property `contentType=application/json`. Consumer cố parse và không được requeue vô hạn.
+Publish a non-JSON body with `contentType=application/json`. The consumer tries to parse it and must not requeue infinitely.
 
-**Kết quả mong đợi:** lỗi được phân loại là không hợp lệ, có log an toàn/metric; nếu đã cấu hình DLX, message được dead-letter theo cơ chế phù hợp. Nếu chưa có DLX, cần hiểu `basicReject(tag, false)` có thể loại message.
+**Expected result:** the error is classified as invalid, logged safely/counted in metrics; if a DLX is configured, the message is dead-lettered accordingly. If no DLX exists, understand that `basicReject(tag, false)` can drop the message.
 
-### Bài 5 — Mất kết nối sau commit
+### Exercise 5 — Disconnection After Commit
 
-Giả lập Billing đã ghi `eventId=evt-101` vào database nhưng chưa gửi ack thì kết nối mất. Khi message được giao lại, chạy nhánh kiểm tra processed-event trước khi lập hóa đơn.
+Simulate Billing writing `eventId=evt-101` to the database and losing its connection before sending the ack. When the message is redelivered, run the `processed_events` check before issuing the invoice.
 
-**Kết quả mong đợi:** không lập hóa đơn trùng, delivery được ack an toàn sau khi xác nhận trạng thái nghiệp vụ.
+**Expected result:** no duplicate invoice is created, and the delivery is safely acked after confirming business state.
 
-### Bài 6 — So sánh Spring AUTO với AMQP autoAck
+### Exercise 6 — Compare Spring AUTO vs. AMQP `autoAck`
 
-Trong Spring listener, đặt `acknowledge-mode: auto` và cố ý ném exception khi xử lý một message thử. So sánh với consumer Java Client dùng `autoAck=true`.
+In a Spring listener, set `acknowledge-mode: auto` and intentionally throw an exception while processing a test message. Compare with a Java Client consumer using `autoAck=true`.
 
-**Kết quả cần giải thích:** Spring AUTO áp dụng chính sách ack/nack sau lời gọi listener; còn AMQP `autoAck=true` không chờ callback nghiệp vụ trả về. Việc message có bị requeue/DLQ trong Spring phụ thuộc cấu hình container, retries và policies.
+**Result to explain:** Spring AUTO applies ack/nack policy after the listener call returns; AMQP `autoAck=true` does not wait for the business callback to return. Whether the message is requeued/sent to DLQ in Spring depends on container configuration, retries, and policies.
 
-## 13. Câu hỏi ôn tập nhanh
+## 13. Quick Review Questions
 
-**Câu 1.** Khi queue đang rỗng, `basic.consume` có tự kết thúc subscription không?
+**Q1.** When a queue is empty, does `basic.consume` automatically terminate the subscription?
 
-**Đáp án:** Không. Consumer tiếp tục đăng ký; broker có thể gửi delivery mới khi queue có message và consumer còn khả năng nhận.
+**A:** No. The consumer remains subscribed; the broker can send new deliveries when messages arrive and the consumer has capacity.
 
-**Câu 2.** `basic.consume` khác `basic.get` ở điểm chính nào?
+**Q2.** What is the main difference between `basic.consume` and `basic.get`?
 
-**Đáp án:** `basic.consume` tạo subscription dài hạn để broker push; `basic.get` là một lần yêu cầu lấy message, ứng dụng phải polling nếu muốn nhận liên tục.
+**A:** `basic.consume` creates a long-lived subscription for broker push; `basic.get` is a one-time request to fetch a message, requiring the application to poll to receive continuously.
 
-**Câu 3.** `consumerTag` và `deliveryTag` có phải cùng một giá trị?
+**Q3.** Are `consumerTag` and `deliveryTag` the same value?
 
-**Đáp án:** Không. Consumer tag định danh subscription; delivery tag định danh delivery trên channel để ack/nack/reject.
+**A:** No. The consumer tag identifies the subscription; the delivery tag identifies a delivery on a channel for ack/nack/reject.
 
-**Câu 4.** `basicQos(5)` có nghĩa broker chỉ được gửi 5 message trong suốt đời consumer?
+**Q4.** Does `basicQos(5)` mean the broker can only send 5 messages during the consumer's entire lifetime?
 
-**Đáp án:** Không. Nó giới hạn số delivery **chưa ack đồng thời** theo semantics prefetch; khi ack, broker có thể gửi thêm.
+**A:** No. It limits the number of **concurrently unacked** deliveries per prefetch semantics; once acked, the broker can send more.
 
-**Câu 5.** Nếu dùng AMQP `autoAck=true` và process crash trước khi ghi DB, broker có tự biết việc ghi DB thất bại không?
+**Q5.** If using AMQP `autoAck=true` and the process crashes before writing to the DB, does the broker automatically know the DB write failed?
 
-**Đáp án:** Không. Do đó không dùng no-ack cho tác vụ nghiệp vụ cần bảo vệ khi xử lý lỗi.
+**A:** No. Therefore, do not use no-ack for business tasks that require failure protection.
 
-**Câu 6.** Nếu consumer ack xong rồi callback khác cần cùng message, có dùng lại queue đó được không?
+**Q6.** If one consumer acks a message and another callback needs that same message, can they share that single queue?
 
-**Đáp án:** Một queue chung không cung cấp bản sao riêng cho mọi nhóm. Nếu hai dịch vụ phải nhận cùng sự kiện, cần queue/binding riêng theo consumer group.
+**A:** A shared queue does not provide separate copies for every group. If two services must receive the same event, each consumer group needs its own queue/binding.
 
-**Câu 7.** Vì sao `basicNack(tag, false, true)` không phải giải pháp retry phù hợp cho mọi lỗi?
+**Q7.** Why is `basicNack(tag, false, true)` not a suitable retry solution for every error?
 
-**Đáp án:** Nó có thể requeue ngay và tạo vòng lặp nóng với lỗi vĩnh viễn. Cần phân loại lỗi, backoff, giới hạn retry và DLQ.
+**A:** It can requeue immediately and create a hot loop on permanent errors. You need error classification, backoff, bounded retries, and a DLQ.
 
-**Câu 8.** Spring AMQP `acknowledge-mode: auto` có giống AMQP `autoAck=true` không?
+**Q8.** Is Spring AMQP `acknowledge-mode: auto` the same as AMQP `autoAck=true`?
 
-**Đáp án:** Không. Spring AUTO thường xác nhận delivery sau khi listener thành công, không phải ack ngay khi broker giao.
+**A:** No. Spring AUTO typically acknowledges the delivery after the listener succeeds, rather than immediately when the broker dispatches it.
 
-**Câu 9.** `basicCancel(consumerTag)` có xóa queue không?
+**Q9.** Does `basicCancel(consumerTag)` delete the queue?
 
-**Đáp án:** Không. Nó hủy consumer subscription; queue vẫn tồn tại theo thuộc tính và vòng đời tài nguyên.
+**A:** No. It cancels the consumer subscription; the queue continues to exist according to its attributes and resource lifecycle.
 
-**Câu 10.** Vì sao nhận được cờ `redeliver=false` không bảo đảm event ID chưa từng được xử lý?
+**Q10.** Why does receiving `redeliver=false` not guarantee that an event ID has never been processed?
 
-**Đáp án:** Publisher có thể publish trùng cùng event ID thành message mới. Cần idempotency ở tầng nghiệp vụ, không suy luận uniqueness từ cờ redeliver.
+**A:** A publisher can publish duplicates of the same event ID as new messages. You need business-level idempotency rather than inferring uniqueness from the `redeliver` flag.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-Để đối chiếu các chi tiết phụ thuộc phiên bản:
+To cross-check version-dependent details:
 
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer registrations, tags, acknowledgements, prefetch và cancellation.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): consumer registrations, tags, acknowledgements, prefetch, and cancellation.
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.ack`, `basic.nack`, delivery tags, publisher confirms.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): RabbitMQ áp dụng prefetch theo consumer.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicConsume`, callbacks, concurrency và recovery.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering và cấu hình DLX.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, acknowledgement mode, concurrency và error handling.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): how RabbitMQ applies prefetch per consumer.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicConsume`, callbacks, concurrency, and recovery.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering and DLX configuration.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, acknowledgement modes, concurrency, and error handling.
 
-## 15. Tổng kết
+## 15. Summary
 
-**`basic.consume` là API đăng ký consumer dài hạn**, không phải lời gọi lấy một message rồi kết thúc. Với AMQP 0-9-1, RabbitMQ **chủ động đẩy `basic.deliver`** tới consumer đã đăng ký khi queue có message, consumer còn credit và connection/channel còn hoạt động. Ứng dụng nhận delivery qua callback, giải mã `byte[]`, xử lý nghiệp vụ và gửi acknowledgement theo chính sách.
+**`basic.consume` is the API for registering a long-lived consumer**, not a call that fetches one message and finishes. Under AMQP 0-9-1, RabbitMQ **proactively pushes `basic.deliver`** to registered consumers when the queue has messages, the consumer has credit, and the connection/channel is active. The application receives deliveries via callbacks, decodes `byte[]`, executes business logic, and sends acknowledgements according to policy.
 
-Để dùng broker push đáng tin cậy, cần phối hợp **manual ack, prefetch, concurrency, consumer lifecycle, idempotency, phân loại lỗi, retry/dead-letter và giám sát queue**. Java Client cho phép làm việc trực tiếp với `basic.consume` và channel; Spring AMQP cung cấp `@RabbitListener`/listener container quản lý nhiều chi tiết nhưng **không thay thế trách nhiệm** validate schema, commit dữ liệu, xử lý trùng, bảo mật và vận hành RabbitMQ cluster.
+To use broker push reliably, you must coordinate **manual ack, prefetch, concurrency, consumer lifecycle, idempotency, error classification, retry/dead-lettering, and queue monitoring**. The Java Client lets you work directly with `basic.consume` and channels; Spring AMQP provides `@RabbitListener`/listener containers that manage many details but **do not replace your responsibility** for schema validation, data commits, deduplication, security, and operating the RabbitMQ cluster.

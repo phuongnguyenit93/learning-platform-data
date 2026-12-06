@@ -1,30 +1,30 @@
-# Workload identity và liên kết danh tính với dịch vụ cloud
+# Workload Identity and Linking Identity to Cloud Services
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát, khắc phục sự cố workload theo **trạng thái mong muốn** và **vận hành an toàn**.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; and practice deploying, updating, monitoring, and troubleshooting workloads according to **desired state** and **safe operations**.
 
-Ở chương **Danh tính và xác thực**, bài này trả lời câu hỏi: **Làm sao một ứng dụng chạy trong Kubernetes gọi dịch vụ cloud mà không phải nhúng access key dài hạn vào image, ConfigMap hoặc Secret?** Cách tiếp cận hiện đại là liên kết **danh tính workload của Pod** với **danh tính được nhà cung cấp cloud tin cậy**, lấy credentials ngắn hạn theo nguyên tắc **least privilege** và dùng SDK của cloud để tự động quản lý vòng đời credentials.
+Within the **Identity and Authentication** chapter, this lesson answers: **How does an application running in Kubernetes call cloud services without embedding long-lived access keys into images, ConfigMaps, or Secrets?** The modern approach links a **Pod's workload identity** to an **identity trusted by the cloud provider**, fetching short-lived credentials under the **least privilege** principle and using cloud SDKs to manage credential lifecycles automatically.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **định danh Pod/workload**, **Kubernetes ServiceAccount**, **RBAC trong cluster** và **cloud IAM principal/role**.
-2. Giải thích cơ chế **federated identity** dựa trên OIDC/token exchange: `issuer`, `subject`, `audience`, chữ ký, thời hạn và trust policy.
-3. Hiểu vì sao token ServiceAccount cấp cho Kubernetes API **không tự trở thành** quyền truy cập cloud và tại sao không dùng access key lâu dài trong Pod.
-4. So sánh ở mức kiến trúc các hướng tích hợp phổ biến: **GKE Workload Identity Federation for GKE**, **Amazon EKS IAM Roles for Service Accounts (IRSA)**, **Amazon EKS Pod Identity** và **Azure AKS Microsoft Entra Workload ID**.
-5. Thiết kế ranh giới **một workload → một ServiceAccount → một tập quyền cloud tối thiểu**, có giới hạn namespace, issuer, subject và audience.
-6. Xử lý lỗi không lấy được token, federation trust không khớp, IAM deny, identity fallback, clock skew, SDK không hỗ trợ hoặc NetworkPolicy/DNS chặn endpoint cloud.
-7. Thực hành trong cluster lab: tạo ServiceAccount riêng, Pod yêu cầu token projection có audience thử nghiệm, **xác minh token đã được mount mà không in/chép token**, và kiểm tra RBAC/metadata trong phạm vi được phép.
-8. Lập checklist triển khai bằng GitOps và quy trình rotate/revoke/migrate danh tính an toàn cho ứng dụng production.
+1. Distinguish **Pod/workload identification**, **Kubernetes ServiceAccount**, **in-cluster RBAC**, and **cloud IAM principal/role**.
+2. Explain **federated identity** mechanisms based on OIDC/token exchange: `issuer`, `subject`, `audience`, signature, expiration, and trust policies.
+3. Understand why a ServiceAccount token issued for the Kubernetes API **does not automatically become** cloud access permission, and why long-lived access keys must not sit inside Pods.
+4. Compare common integration architectures at a high level: **GKE Workload Identity Federation for GKE**, **Amazon EKS IAM Roles for Service Accounts (IRSA)**, **Amazon EKS Pod Identity**, and **Azure AKS Microsoft Entra Workload ID**.
+5. Design clean boundaries: **one workload → one ServiceAccount → one minimal set of cloud permissions**, scoped by namespace, issuer, subject, and audience.
+6. Troubleshoot missing tokens, mismatched federation trust, IAM denies, identity fallback, clock skew, unsupported SDKs, or NetworkPolicy/DNS blocking cloud endpoints.
+7. Practice in a lab cluster: create a dedicated ServiceAccount, a Pod requesting a token projection with a test audience, **verify the token is mounted without printing/copying it**, and check RBAC/metadata within permitted scope.
+8. Build a GitOps deployment checklist and safe rotation/revocation/migration workflows for production application identities.
 
-> **Cảnh báo:** Workload identity không có một bộ annotation/flag giống nhau cho mọi cluster. Tên OIDC issuer, trust conditions, IAM role, principal, namespace, token audience và cơ chế inject credentials **phụ thuộc nền tảng và phiên bản**. Các ví dụ cloud ở đây dùng placeholders để phân tích, **không phải manifest apply ngay**. Không tự tạo trust rộng, cấp quyền cloud admin, in JWT/token lên terminal, đưa credentials vào Git hoặc tự bật metadata access trên production.
+> **Warning:** Workload identity does not share one universal set of annotations/flags across every cluster. OIDC issuer names, trust conditions, IAM roles, principals, namespaces, token audiences, and credential injection mechanisms **depend on platform and version**. Cloud examples here use placeholders for analysis and **are not apply-ready manifests**. Never create broad trusts, grant cloud admin, print JWTs/tokens to terminals, commit credentials to Git, or enable node metadata access casually in production.
 
-## 1. Vấn đề cũ: Pod chứa một cloud access key lâu hạn
+## 1. The Legacy Problem: Pods Holding Long-Lived Cloud Access Keys
 
-Giả sử một worker ở Kubernetes tải ảnh lên object storage và ghi log lên monitoring service của cloud. Một cách thiết kế thiếu an toàn:
+Suppose a Kubernetes worker uploads images to object storage and writes logs to a cloud monitoring service. An unsafe design looks like:
 
 ```yaml
-# VÍ DỤ PHẢN DIỆN: KHÔNG SỬ DỤNG.
+# ANTI-PATTERN EXAMPLE: DO NOT USE.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,54 +47,54 @@ spec:
               value: "PLACEHOLDER-NEVER-EMBED-REAL-KEY"
 ```
 
-Đây chỉ là minh họa **anti-pattern**, không chứa access key thật, không đủ để chạy ứng dụng. Nếu người phát triển nhúng khóa dài hạn vào image/YAML:
+This merely illustrates an **anti-pattern**; it contains no real key and is insufficient to run an app. When developers embed long-lived keys in images/YAML:
 
-- Lộ source code, image layer, manifest, CI log hoặc debug dump có thể lộ khóa.
-- Khi Pod bị chiếm quyền, khóa có thể tiếp tục dùng **sau khi Pod bị xóa**.
-- Một khóa được tái sử dụng giữa nhiều workloads khiến khó truy vết principal thật và thu hồi riêng.
-- Quy trình xoay khóa có thể đòi deploy lại nhiều ứng dụng.
-- RBAC Kubernetes không tự giới hạn những hành động mà khóa cloud được phép làm.
-- Nếu khóa có quyền rộng, blast radius mở rộng từ một Pod sang nhiều dữ liệu hoặc dịch vụ cloud.
+- Leaked source code, image layers, manifests, CI logs, or debug dumps expose the key.
+- If a Pod is compromised, the key can still be used **even after the Pod is deleted**.
+- Sharing one key across multiple workloads obscures the real principal and hinders targeted revocation.
+- Key rotation may force redeploying many applications.
+- Kubernetes RBAC cannot limit what a cloud key is allowed to do.
+- Broad key permissions expand the blast radius from a single Pod to vast cloud data or services.
 
-Một `Secret` trong Kubernetes **tốt hơn hardcode plaintext**, nhưng không tự giải quyết bản chất **credential dài hạn**: base64 không phải encryption, Secret có thể được xem bởi người có quyền phù hợp và ứng dụng bị xâm nhập vẫn đọc được credentials trong runtime.
+A Kubernetes `Secret` is **better than plaintext hardcoding**, yet does not eliminate the **long-lived credential** problem: base64 is not encryption, Secrets can be read by anyone with matching API rights, and a compromised app can still read mounted runtime credentials.
 
-### 1.1. Workload identity thay đổi điều gì?
+### 1.1. What Does Workload Identity Change?
 
-Ý tưởng tổng quát:
+General concept:
 
 ```text
-Pod thuộc workload đã xác định
-    ↓ mang Kubernetes ServiceAccount riêng
-    ↓ nhận token ngắn hạn có claims ràng buộc
-Hệ thống định danh / cloud token exchange
-    ↓ kiểm chứng issuer, chữ ký, audience, subject, trust
-    ↓ cấp credentials cloud ngắn hạn với quyền giới hạn
+Pod belonging to a defined workload
+    ↓ carries a dedicated Kubernetes ServiceAccount
+    ↓ receives a short-lived token with bound claims
+Identity system / cloud token exchange
+    ↓ verifies issuer, signature, audience, subject, trust
+    ↓ issues short-lived cloud credentials with scoped permissions
 Cloud SDK
-    ↓ gọi đúng API/resource được IAM cho phép
+    ↓ calls strictly the APIs/resources permitted by IAM
 ```
 
-Ứng dụng không cần giữ **cloud access key tĩnh** trong image/manifest. Token và cloud credentials vẫn là **bí mật runtime có thể bị đánh cắp**; lợi ích là vòng đời ngắn, ràng buộc danh tính và chính sách cloud có thể kiểm soát/thu hồi.
+Applications no longer store **static cloud access keys** inside images or manifests. Tokens and cloud credentials remain **stealable runtime secrets**; the advantage lies in short lifetimes, identity binding, and centralized cloud policy control/revocation.
 
-### 1.2. Đừng lẫn “danh tính” với “quyền”
+### 1.2. Never Confuse "Identity" with "Permissions"
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Authentication** | Ai đang gửi yêu cầu? | Token được issuer tin cậy ký cho ServiceAccount cụ thể |
-| **Identity/principal** | Chủ thể được xác định là gì? | `system:serviceaccount:orders:exporter` |
-| **Authorization** | Chủ thể này được làm gì? | Chỉ `PutObject` vào prefix backup được phép |
-| **Trust policy/federation** | Cloud chấp nhận token từ issuer/subject/audience nào? | Chỉ token của KSA `orders/exporter`, đúng issuer |
-| **Cloud IAM policy** | Credentials được cấp có quyền tới cloud resource nào? | Đọc một Secret version, ghi một bucket/prefix |
-| **Kubernetes RBAC** | ServiceAccount được gọi Kubernetes API nào? | `get` một ConfigMap trong namespace |
+| **Authentication** | Who is sending the request? | Token signed by trusted issuer for a specific ServiceAccount |
+| **Identity/principal** | Which principal is resolved? | `system:serviceaccount:orders:exporter` |
+| **Authorization** | What can this principal do? | Only `PutObject` into an approved backup prefix |
+| **Trust policy/federation** | Which issuer/subject/audience does cloud trust? | Only tokens for KSA `orders/exporter` from the right issuer |
+| **Cloud IAM policy** | Which cloud resources can issued credentials access? | Read one Secret version; write to one bucket/prefix |
+| **Kubernetes RBAC** | Which Kubernetes APIs can the ServiceAccount call? | `get` one ConfigMap in its namespace |
 
-Một Pod được xác thực **không có nghĩa được phép** xóa toàn bộ bucket. Một ServiceAccount có RBAC đọc ConfigMap **không tự có** quyền đọc Cloud Storage/S3. Ngược lại, một workload có quyền cloud mạnh **không nhất thiết** có quyền `list pods` trên Kubernetes API.
+An authenticated Pod **is not automatically allowed** to delete an entire bucket. A ServiceAccount with RBAC to read a ConfigMap **does not automatically have** Cloud Storage/S3 permissions. Conversely, a workload with strong cloud permissions **does not necessarily** have `list pods` on the Kubernetes API.
 
-## 2. Bốn tầng cần tách bạch
+## 2. Four Layers to Keep Distinct
 
 ### 2.1. Kubernetes ServiceAccount (KSA)
 
-`ServiceAccount` là danh tính **namespaced** mà Pod dùng khi làm việc với Kubernetes control plane và cũng có thể dùng làm nguồn identity cho federation.
+`ServiceAccount` is the **namespaced** identity a Pod uses with the Kubernetes control plane and can also serve as the identity source for federation.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -104,31 +104,31 @@ metadata:
   namespace: orders
 ```
 
-Một Pod tham chiếu:
+A Pod references it:
 
 ```yaml
 spec:
   serviceAccountName: export-worker
 ```
 
-KSA có danh tính ổn định theo namespace/name trong phạm vi cluster:
+A KSA has a stable namespace/name identity within the cluster:
 
 ```text
 system:serviceaccount:orders:export-worker
 ```
 
-Đây là **subject thông dụng** trong ServiceAccount token của Kubernetes. Namespace/name cần được giữ đúng khi viết federated trust. Không mặc định ServiceAccount cùng tên ở hai namespace có cùng danh tính:
+This is the **standard subject** inside Kubernetes ServiceAccount tokens. Namespace and name must stay exact when writing federated trusts. Never treat identically named ServiceAccounts across two namespaces as one identity:
 
 ```text
 system:serviceaccount:orders:export-worker
 system:serviceaccount:payments:export-worker
 ```
 
-Hai subject trên **khác nhau**.
+These two subjects are **completely different**.
 
 ### 2.2. Kubernetes RBAC
 
-`Role`, `ClusterRole`, `RoleBinding` và `ClusterRoleBinding` xác định quyền trên **Kubernetes API**, ví dụ:
+`Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding` govern permissions on the **Kubernetes API**, e.g.:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -157,51 +157,51 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-**Chỉ minh họa**: ServiceAccount/namespace/ConfigMap liên quan chưa chắc tồn tại. Role này cho phép một action rất cụ thể qua Kubernetes API; nó không cấp quyền cloud. Một ứng dụng chỉ gọi dịch vụ cloud có thể **không cần** bất kỳ RoleBinding truy cập Kubernetes API nào.
+**Illustration only**: the related ServiceAccount/namespace/ConfigMap may not exist. This Role permits one very specific Kubernetes API action; it grants zero cloud permissions. An app calling only cloud services might need **zero** Kubernetes API RoleBindings.
 
-### 2.3. Cloud identity/IAM
+### 2.3. Cloud Identity / IAM
 
-Cloud principal có thể là IAM role, cloud service account, managed identity hoặc một principal liên kết khác. Cloud IAM chính sách quyết định những API/resource thực tế được phép truy cập.
+A cloud principal can be an IAM role, cloud service account, managed identity, or similar linked principal. Cloud IAM policies determine which real cloud APIs/resources are allowed.
 
-Ví dụ yêu cầu nghiệp vụ:
+Example business requirement:
 
 ```text
 Workload: orders/export-worker
-Cloud task: chỉ ghi report vào một vùng object storage được duyệt
-Allowed: write object với prefix orders-export/
-Denied: read/write bucket khác, delete bucket, IAM admin, tạo key
+Cloud task: write reports strictly to an approved object storage area
+Allowed: write objects with prefix orders-export/
+Denied: read/write other buckets, delete bucket, IAM admin, key creation
 ```
 
-Tên permission chính xác phụ thuộc provider. Không cấp `*` hoặc quyền owner/admin chỉ để “test cho chạy”. Nếu application gặp 403, phân tích chính sách hiện có trước khi tăng privilege.
+Exact permission names depend on the provider. Never grant `*` or owner/admin roles just to "test if it works." If an application gets 403, inspect existing policies before elevating privileges.
 
-### 2.4. Federation trust
+### 2.4. Federation Trust
 
-Cloud phải có cơ chế **tin cậy một loại bằng chứng** rằng Pod thuộc workload nào. Với OIDC federation, bên nhận token kiểm tra:
+The cloud must have a mechanism to **trust proof** of which workload a Pod belongs to. With OIDC federation, the token recipient verifies:
 
-- Token được **issuer** nào phát hành.
-- Chữ ký có xác minh theo keyset hợp lệ của issuer không.
-- Token còn hạn sử dụng không.
-- `aud` có đúng audience/token-exchange endpoint kỳ vọng không.
-- `sub` có đúng ServiceAccount namespace/name được phép không.
-- Có các điều kiện bổ sung như cluster, account, tenant, project, service account annotations/labels hoặc association không.
+- Which **issuer** minted the token.
+- Whether the signature checks out against the issuer's valid keyset.
+- Whether the token is unexpired.
+- Whether `aud` matches the expected audience/token-exchange endpoint.
+- Whether `sub` matches an allowed ServiceAccount namespace/name.
+- Additional conditions such as cluster, account, tenant, project, service account annotations/labels, or associations.
 
-**Federation trust và cloud IAM policy là hai lớp khác nhau**: trust quyết định **ai có thể nhận danh tính cloud**; IAM quyết định **nhận được rồi được làm gì**. Cả hai cần giới hạn.
+**Federation trust and cloud IAM policy are two separate layers**: trust determines **who can assume the cloud identity**; IAM determines **what that identity can do once assumed**. Both must be tightly scoped.
 
-## 3. OIDC và ServiceAccount token: issuer, subject, audience, expiration
+## 3. OIDC and ServiceAccount Tokens: Issuer, Subject, Audience, Expiration
 
-Ở dạng OIDC/JWT token, các claims quan trọng thường gồm:
+In OIDC/JWT token form, key claims typically include:
 
-| Claim | Ý nghĩa | Điều cần kiểm chứng |
+| Claim | Meaning | What to Verify |
 | --- | --- | --- |
-| `iss` | Issuer — nơi phát hành token | Khớp issuer đã đăng ký/trust trên cloud |
-| `sub` | Subject — chủ thể token đại diện | Chỉ đúng `system:serviceaccount:<namespace>:<name>` |
-| `aud` | Audience — bên dự kiến nhận token | Khớp audience của token exchange, không dùng token sai mục đích |
-| `exp` | Expiration — thời điểm hết hạn | Token hợp lệ, SDK làm mới trước/đúng thời điểm |
-| `iat` | Issued at | Đồng hồ không bị lệch bất thường |
-| `nbf` | Not before, khi có | Token chưa được dùng trước thời gian hiệu lực |
-| Kubernetes-specific claims | Ràng buộc đến namespace, Pod/Node/ServiceAccount theo loại token | Hợp đồng token và verifier cần được kiểm chứng |
+| `iss` | Issuer — token minting authority | Matches registered/trusted issuer in cloud |
+| `sub` | Subject — identity represented by token | Exact `system:serviceaccount:<namespace>:<name>` |
+| `aud` | Audience — intended token recipient | Matches token-exchange audience; prevents token misuse |
+| `exp` | Expiration — expiry timestamp | Token valid; SDK refreshes before/at expiration |
+| `iat` | Issued at | Clocks show no abnormal skew |
+| `nbf` | Not before, if present | Token not used prior to valid window |
+| Kubernetes-specific claims | Binding to namespace, Pod/Node/ServiceAccount per token type | Token contract and verifier must be validated |
 
-Đoạn JSON minh họa **chỉ mô tả claims**, không phải token có chữ ký:
+Illustrative JSON **showing claim structure only**, not a signed token:
 
 ```json
 {
@@ -213,57 +213,57 @@ Cloud phải có cơ chế **tin cậy một loại bằng chứng** rằng Pod 
 }
 ```
 
-**Không dùng JSON này làm credential.** Một JWT thật có chữ ký, header/kid, các claims có thể khác và thường có token value nhạy cảm. Không đưa JWT thật vào Markdown, ticket, shell history, log hoặc công cụ decode online.
+**Never treat this JSON as a credential.** Real JWTs have signatures, headers/`kid`, varying claims, and sensitive raw token strings. Never put real JWTs in Markdown, tickets, shell history, logs, or online decoding tools.
 
-### 3.1. Issuer xác định phạm vi tin cậy
+### 3.1. Issuer Defines the Trust Scope
 
-Kubernetes API server có thể ký ServiceAccount tokens; OIDC discovery/JWKS có thể giúp bên ngoài xác thực token trong cấu hình phù hợp.
+Kubernetes API servers can sign ServiceAccount tokens; OIDC discovery/JWKS can let external verifiers validate tokens when properly configured.
 
 ```text
 Cluster A issuer: https://issuer.example.invalid/cluster-A
 Cluster B issuer: https://issuer.example.invalid/cluster-B
 
-Cùng namespace/name trên hai cluster:
+Same namespace/name on both clusters:
   sub = system:serviceaccount:orders:export-worker
 
-Nhưng iss khác → không được đồng nhất hai workload.
+Yet different iss → the two workloads must NOT be treated as identical.
 ```
 
-Cloud federation cần ràng buộc **issuer cụ thể**, không chỉ subject. Nếu nhiều cluster share cùng identity/trust rộng, một KSA bị chiếm ở cluster không mong muốn có thể lợi dụng quyền cloud.
+Cloud federation must bind a **specific issuer**, not just the subject. If multiple clusters share overly broad trust/identities, a compromised KSA on a non-production cluster could abuse production cloud permissions.
 
-Lưu ý: không phải mọi Kubernetes cluster tự host một OIDC discovery endpoint public hoặc được cloud provider chấp nhận. Một self-managed cluster cần cấu hình ServiceAccount issuer, signing keys, discovery/key availability và trust theo platform; **không tự bật internet-public OIDC issuer chỉ để chạy một demo**.
+Note: not every Kubernetes cluster hosts a public OIDC discovery endpoint or one accepted by cloud providers. Self-managed clusters require configuring ServiceAccount issuers, signing keys, discovery/key availability, and platform trust; **never expose an internet-public OIDC issuer just to run a demo**.
 
-### 3.2. Subject phải đủ hẹp
+### 3.2. Subject Must Be Narrow Enough
 
-Trust policy an toàn thường ràng:
+A safe trust policy typically constrains:
 
 ```text
-iss = issuer của đúng cluster
-aud = token-exchange audience yêu cầu
+iss = issuer of the specific cluster
+aud = required token-exchange audience
 sub = system:serviceaccount:orders:export-worker
 ```
 
-Rủi ro:
+Risky patterns:
 
 ```text
-sub = system:serviceaccount:*:*    # quá rộng theo ý nghĩa minh họa
-sub = system:serviceaccount:orders:* # cho mọi ServiceAccount của namespace
+sub = system:serviceaccount:*:*      # overly broad conceptually
+sub = system:serviceaccount:orders:* # allows every SA in namespace
 ```
 
-Không phải mọi provider dùng cùng ngôn ngữ wildcard hoặc cách biểu diễn trust; các dòng trên **chỉ mô tả phạm vi**, không phải cấu hình IAM hợp lệ. Hãy dùng exact match trừ khi mô hình bảo mật và yêu cầu cross-workload đã được phê duyệt.
+Not all providers share the same wildcard syntax or trust representation; the lines above **illustrate scope only**, not valid IAM syntax. Use exact matches unless a cross-workload security model has been explicitly approved.
 
-### 3.3. Audience ngăn token bị dùng nhầm bên nhận
+### 3.3. Audience Prevents Tokens from Reaching the Wrong Recipient
 
-Một Pod có thể cần:
+One Pod may require:
 
-1. Token để gọi **Kubernetes API server**.
-2. Token để đổi credentials qua **cloud STS/token endpoint**.
-3. Token để gọi một **identity-aware service** nội bộ.
+1. A token to call the **Kubernetes API server**.
+2. A token to exchange credentials via a **cloud STS/token endpoint**.
+3. A token to call an internal **identity-aware service**.
 
-Các token có thể có audience **khác nhau**. Token cho một audience không mặc nhiên được verifier của audience khác chấp nhận.
+These tokens can carry **different audiences**. A token meant for one audience is not automatically accepted by a verifier expecting another.
 
 ```yaml
-# TRÍCH ĐOẠN projected volume cho audience riêng của lab.
+# SNIPPET of a projected volume for a lab-specific audience.
 volumes:
   - name: workload-identity
     projected:
@@ -274,65 +274,65 @@ volumes:
             expirationSeconds: 3600
 ```
 
-`lab.example.internal` **không phải** audience của AWS/Azure/GCP; nó chỉ dùng để quan sát token projection trong lab, không đổi được credentials cloud. Với cloud provider thật, audience phải đúng theo hợp đồng của provider/SDK.
+`lab.example.internal` is **not** an AWS/Azure/GCP audience; it serves only to observe token projection in the lab and cannot exchange cloud credentials. For real cloud providers, audiences must match the provider/SDK contract.
 
-### 3.4. TokenRequest và projected ServiceAccount token
+### 3.4. TokenRequest and Projected ServiceAccount Tokens
 
-Kubernetes hỗ trợ **TokenRequest API**, cho phép cấp token có thời hạn/audience và có thể ràng buộc với một Pod theo cơ chế token projection. Khi kubelet mount một `projected.serviceAccountToken` cho Pod, token được cấp/refresh theo lifecycle của Pod.
+Kubernetes supports the **TokenRequest API**, issuing tokens with custom lifetime/audience that can be bound to a Pod via token projection. When kubelet mounts a `projected.serviceAccountToken` into a Pod, the token is issued and refreshed throughout the Pod's lifecycle.
 
-Điểm khác với mô hình cũ:
+Differences from the legacy model:
 
-- Không cần tạo một Secret chứa ServiceAccount token **không hết hạn** để ứng dụng sử dụng.
-- Token dự kiến có **thời hạn ngắn** và được rotate khi chạy theo lifecycle.
-- Khi Pod/ServiceAccount bị xóa hoặc bound object không còn phù hợp, token có thể bị invalidated theo cơ chế xác minh tương ứng.
-- Application/SDK nên **đọc lại token file** hoặc dùng credential provider hỗ trợ refresh, không cache token lần đầu mãi mãi.
-- Cloud credentials được đổi từ token cũng có thời hạn riêng, không đồng nhất thời hạn với token KSA.
+- No need to create a **non-expiring** Secret containing a ServiceAccount token for apps to use.
+- Tokens are intended to be **short-lived** and rotated dynamically while running.
+- When the Pod/ServiceAccount is deleted or the bound object becomes invalid, the token can be invalidated by matching verification logic.
+- Apps/SDKs must **re-read the token file** or use refresh-capable credential providers rather than caching the initial token forever.
+- Cloud credentials obtained from exchanging the token have their own lifetime, separate from the KSA token's lifetime.
 
-**Không khẳng định token bị thu hồi tức thì ở mọi bên nhận** khi Pod xóa: cơ chế kiểm tra trực tiếp TokenReview khác với verifier dựa trên chữ ký/OIDC offline, cache và cloud STS credentials đã phát hành. Rủi ro revoke phải được đánh giá theo từng trust/token-exchange implementation và TTL.
+**Never claim a token is revoked instantaneously across all recipients** when a Pod is deleted: live TokenReview checks differ from offline signature/OIDC verifiers, caches, and already-minted cloud STS credentials. Revocation windows must be evaluated per trust/exchange implementation and TTL.
 
-### 3.5. Projected token không phải “token miễn đọc”
+### 3.5. Projected Tokens Are Not "Safe to Read"
 
-Một process trong Pod có quyền đọc token file có thể sử dụng token. Nếu Pod bị chiếm quyền, attacker có thể lấy token và đổi credentials khi token còn hợp lệ, hoặc dùng cloud credentials đã được cấp.
+Any process in the Pod with file read access can use the token. If the Pod is compromised, an attacker can grab the token and exchange credentials while valid, or reuse issued cloud credentials.
 
-Vì vậy workload identity **giảm lifetime và blast radius** khi cấu hình đúng; nó **không loại bỏ** nhu cầu bảo vệ Pod, image, runtime, filesystem permissions, network egress, admission policy và audit.
+Thus workload identity **shortens lifetimes and shrinks blast radius** when properly configured; it **does not eliminate** the need for Pod hardening, image provenance, runtime security, filesystem permissions, egress controls, admission policies, and auditing.
 
-## 4. Luồng federation phổ biến: Pod → OIDC token → cloud credentials
+## 4. Common Federation Flow: Pod → OIDC Token → Cloud Credentials
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng / Cloud SDK
+    participant App as App / Cloud SDK
     participant Pod as Pod KSA orders/export-worker
     participant Kube as Kubernetes API server / kubelet
     participant STS as Cloud token exchange / STS
     participant IAM as Cloud IAM / trust policy
     participant API as Cloud storage / API
-    Kube->>Pod: Projected token với iss/sub/aud/exp
-    App->>Pod: Đọc token theo provider credential chain
-    App->>STS: Đề nghị exchange/assume workload identity
-    STS->>IAM: Xác thực issuer, chữ ký, audience, subject, trust
-    IAM-->>STS: Trust hợp lệ + phạm vi role/principal
-    STS-->>App: Cloud credentials ngắn hạn
-    App->>API: Request có cloud credential
-    API->>IAM: Kiểm tra quyền với resource/action
-    IAM-->>API: Allow hoặc Deny
+    Kube->>Pod: Projected token with iss/sub/aud/exp
+    App->>Pod: Read token per provider credential chain
+    App->>STS: Request workload identity exchange/assume
+    STS->>IAM: Verify issuer, signature, audience, subject, trust
+    IAM-->>STS: Valid trust + role/principal scope
+    STS-->>App: Short-lived cloud credentials
+    App->>API: Request with cloud credentials
+    API->>IAM: Check permissions on resource/action
+    IAM-->>API: Allow or Deny
     API-->>App: Response
 ```
 
-**Sơ đồ là mẫu khái niệm cho OIDC federation, không đại diện chính xác mọi bước nội bộ của mọi cloud provider.** Đặc biệt, **EKS Pod Identity** dùng association và Pod Identity Agent/EKS Auth thay vì đúng chuỗi IRSA trực tiếp ở trên. GKE dùng metadata server/WIF mechanisms, Azure dùng Entra federation/SDK, mỗi hệ có đường credential riêng.
+**This diagram is a conceptual model for OIDC federation, not an exact trace of every cloud provider's internal steps.** Notably, **EKS Pod Identity** uses associations and Pod Identity Agent/EKS Auth instead of the direct IRSA sequence above. GKE uses metadata server/WIF mechanisms, Azure uses Entra federation/SDKs—each system has its own credential delivery path.
 
-### 4.1. Cách hiểu các bước
+### 4.1. Understanding the Steps
 
-1. **Kubernetes workload identity:** Pod chạy dưới ServiceAccount có chủ đích.
-2. **Bằng chứng identity:** Projected token hoặc cơ chế credential provider của platform cung cấp bằng chứng danh tính workload.
-3. **Liên kết trust:** Cloud đã cấu hình tin issuer/subject/audience hoặc association tương ứng.
-4. **Phát hành quyền ngắn hạn:** Workload đổi sang danh tính cloud hoặc được cấp credentials scoped.
-5. **Gọi API cloud:** SDK ký/authenticate request.
-6. **Authorization:** Dịch vụ cloud kiểm tra IAM trên đúng resource/action và các condition liên quan.
-7. **Refresh:** Khi token/credentials gần hết hạn, ứng dụng dùng SDK/agent để tự làm mới; lỗi ở khâu này có thể xuất hiện sau vài giờ chứ không phải lúc deploy.
+1. **Kubernetes workload identity:** the Pod runs under a purposefully chosen ServiceAccount.
+2. **Identity proof:** a projected token or platform credential provider supplies proof of workload identity.
+3. **Trust linkage:** the cloud is configured to trust the corresponding issuer/subject/audience or association.
+4. **Short-lived privilege issuance:** the workload exchanges into a cloud identity or receives scoped credentials.
+5. **Calling cloud APIs:** the SDK signs/authenticates requests.
+6. **Authorization:** the cloud service checks IAM for the exact resource/action and conditions.
+7. **Refresh:** as tokens/credentials near expiry, the app relies on the SDK/agent to refresh; bugs here often surface hours later rather than at deploy time.
 
-### 4.2. Hai nhánh lỗi cần phân biệt
+### 4.2. Two Failure Branches to Distinguish
 
-**Lỗi federation/authentication:**
+**Federation/authentication failures:**
 
 ```text
 No projected token
@@ -343,56 +343,56 @@ Expired token / invalid signature
 STS endpoint unreachable
 ```
 
-Ứng dụng không nhận được cloud credentials hợp lệ hoặc không thể xác thực.
+The app never receives valid cloud credentials or fails authentication.
 
-**Lỗi authorization ở cloud API:**
+**Cloud API authorization failures:**
 
 ```text
-Workload đổi được credentials
-SDK gọi object storage
-Object storage trả AccessDenied / Forbidden
+Workload successfully exchanges credentials
+SDK calls object storage
+Object storage returns AccessDenied / Forbidden
 ```
 
-Trust/token exchange có thể đã đúng nhưng **IAM policy** không cho phép action/resource cụ thể. **Không mở trust thêm ServiceAccounts** để sửa lỗi IAM deny; cần kiểm tra policy/condition/cloud resource.
+Trust/token exchange worked, yet **IAM policy** forbids that specific action/resource. **Never widen trust to additional ServiceAccounts** to fix an IAM deny; inspect IAM policies, conditions, and cloud resources.
 
-### 4.3. Tại sao không dùng token KSA làm cloud API token trực tiếp?
+### 4.3. Why Not Use KSA Tokens Directly as Cloud API Tokens?
 
-Không phải mọi cloud API có khả năng hoặc được thiết kế để kiểm chứng token Kubernetes. Nhiều dịch vụ yêu cầu credentials do **cloud provider** phát hành hoặc ký request theo hệ IAM riêng.
+Not all cloud APIs can or are designed to verify Kubernetes tokens directly. Most services require credentials issued by the **cloud provider** or requests signed under its own IAM system.
 
-Ví dụ:
+For example:
 
 ```text
-KSA token (OIDC assertion) --được STS kiểm chứng-->
-Cloud temporary credentials --được cloud API chấp nhận-->
+KSA token (OIDC assertion) --verified by STS-->
+Cloud temporary credentials --accepted by cloud API-->
 S3 / Cloud Storage / Key Vault / cloud service API
 ```
 
-Tùy provider, có thể có bước impersonation service account hoặc managed identity, nhưng không nhầm credential Kubernetes API với credential cloud resource.
+Depending on provider, service-account impersonation or managed identities may be involved, yet never confuse Kubernetes API credentials with cloud resource credentials.
 
-## 5. Bốn cách tích hợp được dùng phổ biến
+## 5. Four Widely Used Integration Approaches
 
-Các tên sau là **cơ chế riêng của hệ sinh thái provider**, không phải một chuẩn Kubernetes ServiceAccount annotation chung. Việc bật tính năng, quyền cấu hình, version SDK/controller và semantics cụ thể phải dựa trên tài liệu nhà cung cấp **đúng môi trường triển khai**.
+The names below refer to **provider-ecosystem mechanisms**, not a universal Kubernetes ServiceAccount annotation standard. Feature enablement, configuration permissions, SDK/controller versions, and exact semantics must follow the provider docs for **your exact target environment**.
 
-| Nền tảng/cơ chế | Danh tính workload nguồn | Danh tính/credentials cloud | Điểm tích hợp đặc trưng |
+| Platform / Mechanism | Source Workload Identity | Cloud Identity / Credentials | Characteristic Integration Points |
 | --- | --- | --- | --- |
-| **GKE Workload Identity Federation for GKE** | KSA/namespace và workload principal thuộc GKE cluster/pool | Quyền IAM cấp trực tiếp cho principal hoặc impersonation Google service account | GKE metadata server/WIF, IAM binding và annotation khi dùng impersonation |
-| **Amazon EKS IRSA** | KSA token có OIDC issuer của EKS cluster | IAM role credentials qua `AssumeRoleWithWebIdentity` | OIDC provider/IAM trust, KSA annotation role ARN, cloud SDK |
-| **Amazon EKS Pod Identity** | KSA namespace/name qua association với IAM role | Temporary IAM credentials qua agent/EKS Auth | Pod Identity association, Pod Identity Agent và credential provider chain |
-| **AKS Microsoft Entra Workload ID** | KSA projected token, OIDC issuer và subject | Token qua Microsoft Entra federated identity credential cho app/managed identity | KSA annotation client ID, Pod label/injection webhook, SDK |
+| **GKE Workload Identity Federation for GKE** | KSA/namespace and workload principal on GKE cluster/pool | Direct IAM grants to principal or impersonation of a Google service account | GKE metadata server/WIF, IAM bindings, and annotation when using impersonation |
+| **Amazon EKS IRSA** | KSA token carrying EKS cluster OIDC issuer | IAM role credentials via `AssumeRoleWithWebIdentity` | OIDC provider/IAM trust, KSA role ARN annotation, cloud SDK |
+| **Amazon EKS Pod Identity** | KSA namespace/name via association to an IAM role | Temporary IAM credentials via agent/EKS Auth | Pod Identity association, Pod Identity Agent, and credential provider chain |
+| **AKS Microsoft Entra Workload ID** | KSA projected token, OIDC issuer, and subject | Token via Microsoft Entra federated identity credential for app/managed identity | KSA client ID annotation, Pod label/injection webhook, SDK |
 
 ### 5.1. GKE Workload Identity Federation for GKE
 
-Về nguyên tắc, workload KSA trên GKE được gắn với một principal thuộc **workload identity pool** được nền tảng quản lý. Ứng dụng dùng **Application Default Credentials (ADC)**/Google client libraries với credential flow tương ứng; không đưa service-account JSON key vào Pod.
+Conceptually, a GKE KSA maps to a principal within a platform-managed **workload identity pool**. Apps use **Application Default Credentials (ADC)** and Google client libraries with the corresponding credential flow; never place service-account JSON keys in Pods.
 
-Hai mô hình cấp quyền phổ biến:
+Two common permission models:
 
-1. **Cấp quyền IAM trực tiếp** cho principal đại diện KSA/workload theo cú pháp của Google IAM/WIF for GKE và khả năng API đích.
-2. **Liên kết KSA với Google IAM service account** và cấp quyền impersonation phù hợp, khi API/policy yêu cầu hoặc phù hợp kiến trúc.
+1. **Direct IAM grants** to the principal representing the KSA/workload per Google IAM/WIF for GKE syntax and target API support.
+2. **Linking the KSA to a Google IAM service account** with appropriate impersonation rights when required by APIs/policies or architecture.
 
-Ví dụ KSA annotation thường gặp cho mô hình impersonation:
+Common KSA annotation example for the impersonation model:
 
 ```yaml
-# MINH HỌA có điều kiện, không tự apply khi chưa cấu hình IAM/workload pool.
+# CONDITIONAL ILLUSTRATION; do not apply without IAM/workload pool setup.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -402,16 +402,16 @@ metadata:
     iam.gke.io/gcp-service-account: "REPORTING_GSA@PROJECT_ID.iam.gserviceaccount.com"
 ```
 
-Đây **không đủ** để ứng dụng đọc/ghi Cloud Storage. Cần GKE workload identity mechanism được bật theo loại cluster/node pool, IAM bindings/principal chính xác, metadata server phù hợp, quyền service account và SDK có cơ chế ADC. Annotation không tự cấp `roles/storage.admin`, không tự tạo Google service account và không thay IAM policy.
+This alone **is not enough** for the app to read/write Cloud Storage. The GKE workload identity feature must be enabled on the cluster/node pool, IAM bindings/principals must be exact, metadata server must be active, service account permissions must exist, and the SDK must support ADC. An annotation never auto-grants `roles/storage.admin`, creates a Google service account, or replaces IAM policy.
 
-**Lưu ý:** GKE WIF for GKE có mô hình **direct principal access** không nhất thiết dùng annotation impersonation ở trên. Không mô tả toàn bộ GKE như chỉ có một cách “KSA phải map sang GSA”.
+**Note:** GKE WIF for GKE also supports **direct principal access** without necessarily requiring the impersonation annotation above. Never describe all of GKE as "KSAs must always map to a GSA."
 
 ### 5.2. EKS IAM Roles for Service Accounts (IRSA)
 
-IRSA dùng một KSA được liên kết với IAM role qua annotation. Trong mô hình này, Pod nhận token phù hợp và AWS SDK/STS thực hiện **AssumeRoleWithWebIdentity** khi IAM trust đáp ứng điều kiện.
+IRSA associates a KSA with an IAM role via an annotation. In this model, Pods receive matching tokens and the AWS SDK/STS calls **AssumeRoleWithWebIdentity** when IAM trust conditions match.
 
 ```yaml
-# MINH HỌA có điều kiện; ARN cần role thật được platform phê duyệt.
+# CONDITIONAL ILLUSTRATION; ARN must point to a real platform-approved role.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -421,44 +421,44 @@ metadata:
     eks.amazonaws.com/role-arn: "arn:aws:iam::ACCOUNT_ID:role/ORDERS_EXPORT_ROLE"
 ```
 
-IAM role **trust policy** phải giới hạn OIDC provider/issuer của đúng EKS cluster và điều kiện `sub`/`aud` theo cơ chế IRSA. Một audience phổ biến là `sts.amazonaws.com`; xác minh cấu hình thực tế của cluster và IAM role. Với IRSA, OIDC provider trên AWS IAM và SDK phải được cấu hình tương ứng; chỉ có annotation mà không có trust/policy/SDK sẽ không làm request thành công.
+The IAM role **trust policy** must constrain the exact EKS cluster's OIDC provider/issuer and `sub`/`aud` conditions per IRSA rules. A common audience is `sts.amazonaws.com`; verify your actual cluster and IAM role config. With IRSA, the AWS IAM OIDC provider and SDK must also be aligned; having only the annotation without trust/policy/SDK will fail.
 
-**Không gộp IRSA với EKS Pod Identity:** hai hướng cùng cấp AWS temporary credentials cho Pod nhưng **khác nhau ở liên kết identity và đường nhận credentials**. Cũng không nên buộc hai cơ chế cùng hoạt động trên một workload khi chưa có thiết kế được platform xác nhận.
+**Do not conflate IRSA with EKS Pod Identity:** both supply temporary AWS credentials to Pods, yet they **differ in identity linkage and credential delivery paths**. Do not force both mechanisms onto the same workload without a platform-verified design.
 
 ### 5.3. Amazon EKS Pod Identity
 
-EKS Pod Identity liên kết một **ServiceAccount trong một EKS cluster** với một IAM role qua **Pod Identity association** do platform quản lý. Pod Identity Agent trên node và EKS Auth service phối hợp cấp credentials, thường được AWS SDK lấy qua credential provider chain tương ứng.
+EKS Pod Identity links a **ServiceAccount in an EKS cluster** to an IAM role via a platform-managed **Pod Identity association**. A node-level Pod Identity Agent and the EKS Auth service coordinate issuing credentials, typically consumed by the AWS SDK via its credential provider chain.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-KSA namespace/name trong EKS cluster
+KSA namespace/name in EKS cluster
       |
-      +-- Pod Identity association --> IAM role được cho phép
+      +-- Pod Identity association --> permitted IAM role
       |
       +-- Pod Identity Agent/EKS Auth --> temporary AWS credentials
                                            |
                                            +--> AWS SDK --> AWS API
 ```
 
-Đặc điểm cần nhớ:
+Key characteristics:
 
-- Không giả định một annotation `eks.amazonaws.com/role-arn` kiểu IRSA là cách cấu hình Pod Identity association.
-- Cần agent/node compatibility, association đúng namespace/name/cluster và IAM trust cho service principal/cơ chế Pod Identity phù hợp.
-- SDK phải hỗ trợ credential provider được platform cung cấp; cách khai báo env/container credential endpoint phụ thuộc việc inject của nền tảng.
-- Không hardcode endpoint/URL agent trong tài liệu công khai rồi dùng cho mọi cluster.
-- Phải kiểm tra identity mà SDK **thực sự chọn** để tránh nhầm với node instance profile hoặc static env credentials.
+- Do not assume an IRSA-style `eks.amazonaws.com/role-arn` annotation configures a Pod Identity association.
+- Requires compatible agent/nodes, exact namespace/name/cluster association, and IAM trust for the appropriate Pod Identity service principal/mechanism.
+- The SDK must support the platform-supplied credential provider; exact env/container credential endpoint configuration depends on platform injection.
+- Never hardcode agent endpoints/URLs from public docs across arbitrary clusters.
+- Verify which identity the SDK **actually selects** to avoid falling back silently to node instance profiles or static env credentials.
 
-EKS Pod Identity có thể là lựa chọn phù hợp trong một số môi trường EKS; quyết định giữa IRSA và Pod Identity nên dựa trên **tính năng hỗ trợ, mô hình quản trị IAM, SDK, node/network và chính sách của platform**.
+EKS Pod Identity can be an excellent fit in supported EKS environments; choosing between IRSA and Pod Identity should reflect **feature support, IAM governance, SDK compatibility, node/network setup, and platform standards**.
 
 ### 5.4. AKS Microsoft Entra Workload ID
 
-Trong AKS, mô hình phổ biến là sử dụng OIDC issuer liên kết với **federated identity credential** của một Microsoft Entra application hoặc user-assigned managed identity.
+On AKS, the common model uses an OIDC issuer linked to a **federated identity credential** on a Microsoft Entra application or user-assigned managed identity.
 
-KSA thường có annotation client ID; Pod có thể cần label cho cơ chế workload identity webhook:
+The KSA typically carries a client ID annotation, and Pods may require a label for the workload identity webhook:
 
 ```yaml
-# MINH HỌA, chỉ dùng khi AKS Workload Identity đã được cấu hình.
+# ILLUSTRATION; use only when AKS Workload Identity is configured.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -482,73 +482,73 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ```
 
-Giá trị GUID **toàn số không** chỉ là placeholder, không phải client ID dùng được. Ở môi trường thật cần:
+The **all-zero GUID** is strictly a placeholder, not a usable client ID. Real environments require:
 
-- AKS OIDC issuer/workload identity integration phù hợp.
-- Federated identity credential có **issuer, subject, audience** đúng.
-- Client/application/managed identity phù hợp.
-- Azure RBAC/access policy trên resource đích (ví dụ Key Vault/Storage) được cấp tối thiểu.
-- Webhook/pod label/SDK environment injection hoạt động theo hướng dẫn phiên bản đang chạy.
+- Properly configured AKS OIDC issuer/workload identity integration.
+- A federated identity credential with matching **issuer, subject, and audience**.
+- A matching client/application/managed identity.
+- Minimal Azure RBAC/access policies on target resources (e.g., Key Vault/Storage).
+- Webhook/pod label/SDK environment injection operating per the running version's documentation.
 
-Một annotation KSA **không tự mở quyền Key Vault**. Nếu SDK lấy được Entra token nhưng Key Vault trả 403, hãy kiểm tra authorization ở resource, không sửa audience/issuer bừa.
+A KSA annotation **does not automatically grant Key Vault permissions**. If the SDK obtains an Entra token yet Key Vault returns 403, inspect resource-level authorization rather than altering audience/issuer randomly.
 
-### 5.5. Cluster on-prem/self-managed và cloud khác
+### 5.5. On-Prem/Self-Managed Clusters and Other Clouds
 
-Workload identity không chỉ dành cho managed Kubernetes, nhưng với cluster tự quản cần thiết kế:
+Workload identity is not limited to managed Kubernetes, yet self-managed clusters require engineering:
 
-- OIDC issuer và JWKS/public keys có thể được cloud verifier kiểm chứng theo yêu cầu.
-- Signing key rotation và availability.
-- Trust relationship giữa cluster identity, namespace/service account và cloud account/project.
-- Audience, token TTL, Pod-bound tokens và SDK refresh.
-- Private networking/DNS/TLS tới STS/token endpoint.
-- Tenant isolation và quyền quản lý trust.
+- An OIDC issuer and JWKS/public keys verifiable by the cloud verifier as required.
+- Signing key rotation and availability.
+- Trust relationships across cluster identity, namespace/service account, and cloud account/project.
+- Audiences, token TTLs, Pod-bound tokens, and SDK refresh.
+- Private networking/DNS/TLS to STS/token endpoints.
+- Tenant isolation and trust-management governance.
 
-Không tự suy rằng một cluster `kubeadm` có ngay khả năng “federate sang mọi cloud”. Cơ chế issuer/identity provider, OIDC discovery và trust policy phải được **triển khai và kiểm tra độc lập**.
+Never assume a `kubeadm` cluster can immediately "federate to any cloud." Issuer/identity provider endpoints, OIDC discovery, and trust policies must be **deployed and verified independently**.
 
-## 6. So sánh token, credentials và đối tượng cấu hình
+## 6. Comparing Tokens, Credentials, and Configuration Objects
 
-| Thành phần | Do ai cấp/quản lý? | Dùng để làm gì? | Có nên lưu lâu trong Git/Secret không? |
+| Component | Issued / Managed By | Purpose | Store Long-Term in Git/Secret? |
 | --- | --- | --- | --- |
-| Kubernetes ServiceAccount object | Kubernetes/user theo RBAC | Định danh workload trong namespace | YAML metadata có thể quản lý qua GitOps; **không bao gồm token thực** |
-| Projected ServiceAccount token | Kubernetes TokenRequest/kubelet | Bằng chứng danh tính theo `iss/sub/aud/exp` | **Không**; chỉ trong runtime, TTL ngắn |
-| Cloud federated trust/association | Cloud IAM + platform | Ràng issuer/subject/audience hoặc KSA association | Configuration-as-code có review; **không lưu secrets** |
-| Cloud role/principal IAM policy | Cloud IAM | Giới hạn actions/resources/conditions | Quản lý như chính sách có kiểm soát |
-| Temporary cloud credentials | Cloud STS/identity service | SDK gọi API cloud | **Không**; phải refresh và tránh log |
-| Long-lived cloud access key | Cloud IAM (nếu dùng) | Credential tĩnh không dựa token exchange | **Tránh sử dụng trong Pod** khi có workload identity |
-| Application-specific Secret | Secret manager/Kubernetes | Dữ liệu ứng dụng không thể thay bằng federation | Chỉ mount khi cần, quản lý rotation/encryption/RBAC |
+| Kubernetes ServiceAccount object | Kubernetes/user per RBAC | Identifies workload in a namespace | YAML metadata can live in GitOps; **contains no real token** |
+| Projected ServiceAccount token | Kubernetes TokenRequest/kubelet | Identity proof via `iss/sub/aud/exp` | **No**; runtime only, short TTL |
+| Cloud federated trust/association | Cloud IAM + platform | Binds issuer/subject/audience or KSA association | Configuration-as-code with review; **contains no secrets** |
+| Cloud role/principal IAM policy | Cloud IAM | Constrains actions/resources/conditions | Managed as controlled policy |
+| Temporary cloud credentials | Cloud STS/identity service | Used by SDK to call cloud APIs | **No**; must refresh and avoid logs |
+| Long-lived cloud access key | Cloud IAM (if used) | Static credential without token exchange | **Avoid inside Pods** when workload identity exists |
+| Application-specific Secret | Secret manager/Kubernetes | App data not replaceable by federation | Mount only when needed; govern rotation/encryption/RBAC |
 
-### 6.1. Token KSA có thể dành cho nhiều audience khác nhau
+### 6.1. KSA Tokens Can Target Distinct Audiences
 
-Không dùng chung một token dành cho Kubernetes API để trao đổi cloud credential nếu trust yêu cầu một audience khác. Trình SDK/cloud webhook đúng có thể inject một projected token riêng:
+Never reuse a token meant for the Kubernetes API to exchange cloud credentials when trust expects another audience. Properly configured SDKs/cloud webhooks can inject separate projected tokens:
 
 ```text
 Pod
-├── projected KSA token audience Kubernetes API, nếu thật sự cần
-└── projected OIDC assertion audience cloud STS, nếu integration yêu cầu
+├── projected KSA token for Kubernetes API audience, if genuinely needed
+└── projected OIDC assertion for cloud STS audience, if integration requires
 ```
 
-Đường mount, tên biến môi trường và audience cụ thể **không phải chuẩn chung** giữa AWS, GCP và Azure. Một số provider sử dụng metadata server/agent thay vì SDK trực tiếp đọc projected token file theo mô hình giống nhau.
+Exact mount paths, environment variable names, and audiences **are not standardized identically** across AWS, GCP, and Azure. Some providers use metadata servers/agents rather than having SDKs read projected token files directly in the same pattern.
 
-### 6.2. TTL không đồng nghĩa phạm vi quyền
+### 6.2. TTL Does Not Equal Permission Scope
 
-Token 10 phút có IAM quyền administrator vẫn rất nguy hiểm. Token 1 giờ có quyền chỉ đọc một object storage prefix giới hạn có blast radius thấp hơn nhiều trong một số tình huống.
+A 10-minute token linked to an IAM administrator role remains very dangerous. A 1-hour token limited to reading a single restricted object-storage prefix has a much smaller blast radius in many scenarios.
 
-Thiết kế an toàn cần cả:
+Secure design requires all of:
 
-- **Identity narrowing**: đúng namespace/KSA/cluster/workload.
-- **Credential lifetime**: ngắn và rotate được.
-- **Permission narrowing**: chỉ đúng resource/action/condition.
-- **Trust isolation**: issuer/audience/trust không lỏng.
-- **Runtime hardening**: Pod, node, metadata, logs, network.
-- **Observability**: cloud audit, Kubernetes audit, access alerts.
+- **Identity narrowing**: exact namespace/KSA/cluster/workload.
+- **Credential lifetime**: short and rotatable.
+- **Permission narrowing**: strictly needed resources/actions/conditions.
+- **Trust isolation**: tight issuer/audience/trust rules.
+- **Runtime hardening**: Pods, nodes, metadata, logs, network.
+- **Observability**: cloud audit logs, Kubernetes audit logs, access alerts.
 
-Không lấy riêng TTL làm thước đo độ an toàn.
+Never treat TTL alone as the measure of security.
 
-## 7. Thiết kế liên kết danh tính theo nguyên tắc least privilege
+## 7. Designing Identity Linkage with Least Privilege
 
-### 7.1. Một workload cần một ServiceAccount riêng
+### 7.1. Each Workload Needs a Dedicated ServiceAccount
 
-Mô hình nên hướng tới:
+Target architecture:
 
 ```text
 Namespace reporting:
@@ -559,78 +559,78 @@ Namespace payments:
   payment-worker Pod --> KSA payment-worker --> Cloud payments-specific role
 ```
 
-**Không tái sử dụng KSA `default` cho mọi Deployment** rồi liên kết nó với một cloud role quyền rộng. Trong namespace dùng chung, một KSA mang cloud IAM quyền sẽ tạo đường leo thang nếu bất kỳ team nào có thể tạo Pod chạy dưới KSA đó.
+**Never reuse KSA `default` across all Deployments** and bind it to a broad cloud role. In shared namespaces, a KSA carrying cloud IAM privileges creates an escalation path if any team can launch Pods under that KSA.
 
-### 7.2. Quyền tạo Pod là điểm nhạy cảm
+### 7.2. Pod Creation Permission Is a Sensitive Control Point
 
-Trong Kubernetes RBAC, ServiceAccount không có một cơ chế “người được tạo Pod chỉ được dùng KSA X” mặc định cho mọi cluster. Một actor có quyền tạo Pod trong namespace có thể đặt:
+In standard Kubernetes RBAC, a ServiceAccount lacks a built-in default rule saying "user X may only launch Pods with KSA Y" across all clusters. Anyone permitted to create Pods in a namespace can set:
 
 ```yaml
 spec:
   serviceAccountName: privileged-workload-account
 ```
 
-Nếu admission policy không ngăn, Pod mới có thể sử dụng identity của ServiceAccount đó. Vì vậy:
+Without an admission policy stopping it, the new Pod adopts that ServiceAccount's identity. Therefore:
 
-1. Giới hạn **quyền tạo/update Pod và controller PodTemplate** ở namespace chứa KSA có cloud privileges.
-2. Dùng admission policies/quy trình platform để kiểm soát ServiceAccount nào có thể được dùng bởi workload nào khi threat model yêu cầu.
-3. Cân nhắc **tách namespace** theo trust boundary, không chỉ tách tên ServiceAccount.
-4. Không coi namespace tự nó là bảo mật hoàn chỉnh; xét RBAC, Secrets, Pod Security, NetworkPolicy, nodes và IAM.
+1. Restrict **create/update rights on Pods and controller PodTemplates** in namespaces holding KSAs with cloud privileges.
+2. Use admission policies/platform guardrails governing which workloads may use which ServiceAccounts when required by threat models.
+3. Consider **separating namespaces** along trust boundaries rather than only separating ServiceAccount names.
+4. Never treat namespaces alone as a complete security boundary; also evaluate RBAC, Secrets, Pod Security, NetworkPolicy, nodes, and IAM.
 
-Một RoleBinding cloud IAM rất hẹp vẫn có thể bị lạm dụng nếu người không được phép có thể **triển khai mã tùy ý chạy dưới chính KSA đã được federate**.
+Even a razor-thin cloud IAM role can be abused if an unauthorized person can **deploy arbitrary code running under the federated KSA**.
 
-### 7.3. Không dùng wildcard subject bừa bãi
+### 7.3. Avoid Careless Subject Wildcards
 
-Trust condition kiểu “mọi KSA trong namespace reporting” tạo ra blast radius: một Deployment test mới cũng có thể nhận quyền báo cáo. Tốt hơn ràng theo **exact subject** và quản trị việc sửa ServiceAccount annotation/PodTemplate.
+Trust conditions like "any KSA in namespace `reporting`" widen blast radius: any test Deployment in that namespace inherits reporting permissions. Prefer **exact subject matches** and govern edits to ServiceAccount annotations/PodTemplates.
 
-Với môi trường đa cluster, ràng thêm **issuer/cluster**; hai cluster có KSA cùng tên không nên được cloud coi như một workload nếu không được thiết kế chia sẻ.
+In multi-cluster setups, bind **issuer/cluster** explicitly too; two clusters sharing a namespace/SA name should not be treated as one workload by the cloud unless deliberately designed to share.
 
-### 7.4. Cloud role policy phải giới hạn resource/action
+### 7.4. Cloud Role Policies Must Constrain Resources and Actions
 
-Ví dụ ý định IAM:
-
-```text
-Danh tính: orders/export-worker
-Cho phép: write vào bucket reports-prod với prefix orders/yyyy-mm-dd/
-Từ chối: đọc bucket dữ liệu khách hàng, xóa bucket, IAM admin,
-         truy cập secrets không liên quan
-Điều kiện: account/project đúng, encryption bắt buộc nếu policy yêu cầu
-```
-
-Không đưa một JSON IAM policy “chạy được trên mọi cloud” vì cú pháp và hành động khác nhau. Thay vào đó, review ở hai lớp:
-
-- **Federation trust:** đúng KSA nào có thể nhận role?
-- **Resource policy/IAM:** role đó được phép hành động gì, trên resource nào?
-
-### 7.5. Tài khoản cloud riêng theo môi trường
-
-Khuyến nghị tách:
+Example IAM intent:
 
 ```text
-orders-dev/exporter  --> cloud role dev
-orders-staging/exporter --> cloud role staging
-orders-prod/exporter --> cloud role prod
+Identity: orders/export-worker
+Allow: write to bucket reports-prod under prefix orders/yyyy-mm-dd/
+Deny: read customer-data buckets, delete bucket, IAM admin,
+      access unrelated secrets
+Conditions: right account/project, encryption required if policy mandates
 ```
 
-Không cùng một IAM role có quyền production cho cả cluster test và production chỉ vì namespace/service account có tên giống nhau.
+No single JSON IAM policy runs unmodified across all clouds because syntax and action names differ. Instead, review both layers:
 
-### 7.6. Phân quyền đối với người tạo liên kết identity
+- **Federation trust:** which exact KSA can assume the role?
+- **Resource policy/IAM:** which actions and resources can that role touch?
 
-Người có quyền sửa cloud IAM trust hoặc tạo Pod Identity association có thể thay đổi **workload nào được phép nhận credentials cloud**. Đây là thao tác cấp quyền bảo mật, không chỉ thay metadata.
+### 7.5. Separate Cloud Accounts/Projects per Environment
 
-Quy trình cần:
+Strongly prefer separating:
 
-- Code review và người phê duyệt từ platform/security/cloud IAM owner.
-- Kiểm tra mục đích và thời hạn của quyền.
-- Audit changes to trust, IAM bindings và Kubernetes ServiceAccount.
-- Drift detection cho cả cloud và Kubernetes, không chỉ file YAML.
-- Quy trình thu hồi khi workload bị xóa, namespace đổi owner hoặc cluster ngừng hoạt động.
+```text
+orders-dev/exporter     --> dev cloud role
+orders-staging/exporter --> staging cloud role
+orders-prod/exporter    --> prod cloud role
+```
 
-## 8. Các rủi ro identity khác nhau ở cùng một Pod
+Never let test and production clusters share a single production IAM role just because namespace/service account names match.
 
-### 8.1. Default ServiceAccount và auto-mounted Kubernetes API token
+### 7.6. Restrict Who Can Create Identity Linkages
 
-Pod thường có thể được gắn ServiceAccount token phục vụ Kubernetes API theo cấu hình cluster/Pod. Nhưng ứng dụng chỉ cần cloud SDK không nhất thiết cần Kubernetes API token.
+Anyone able to modify cloud IAM trusts or create Pod Identity associations controls **which workloads receive cloud credentials**. That is a security privilege grant, not routine metadata editing.
+
+Governance requires:
+
+- Code review and approval from platform/security/cloud IAM owners.
+- Documented purpose and expiration/review cycle for grants.
+- Auditing changes to trusts, IAM bindings, and Kubernetes ServiceAccounts.
+- Drift detection across both cloud and Kubernetes, not just YAML files.
+- Revocation workflows when workloads retire, namespaces change owners, or clusters decommission.
+
+## 8. Mixed Identity Risks Inside the Same Pod
+
+### 8.1. Default ServiceAccount and Auto-Mounted Kubernetes API Tokens
+
+Pods normally receive a Kubernetes API ServiceAccount token per cluster/Pod config. Yet an application using only a cloud SDK may have no need for a Kubernetes API token.
 
 ```yaml
 spec:
@@ -638,90 +638,90 @@ spec:
   automountServiceAccountToken: false
 ```
 
-`automountServiceAccountToken: false` **tắt auto-mount token mặc định**, giảm việc ứng dụng vô tình có Kubernetes API credential. Nó không cấm hoàn toàn một **projected serviceAccountToken volume được khai báo tường minh**; lab sau sẽ dùng chính trường hợp này để quan sát audience riêng.
+`automountServiceAccountToken: false` **disables default automatic token mounting**, preventing unneeded Kubernetes API credentials inside the Pod. It does not forbid an **explicitly declared `projected.serviceAccountToken` volume**; the upcoming lab uses that exact pattern to inspect a custom audience.
 
-Với một số integration cloud, webhook/agent có yêu cầu cụ thể về token projection/injection. Đừng đặt `automountServiceAccountToken: false` một cách mù quáng lên production nếu nó làm provider flow hỏng; phải thử theo tài liệu platform, và vẫn giảm Kubernetes API access khi có thể.
+With some cloud integrations, webhooks/agents expect specific token projection/injection behavior. Never blindly roll out `automountServiceAccountToken: false` to production if it breaks provider flows; test against platform documentation while minimizing Kubernetes API access wherever feasible.
 
-### 8.2. Identity fallback có thể bị bỏ qua khi kiểm thử sơ sài
+### 8.2. Identity Fallback Can Hide Broken Configurations During Shallow Tests
 
-Cloud SDK thường có **credential provider chain**, có thể kiểm tra credentials từ environment, profile, projected token, metadata endpoint, workload identity agent và các nguồn khác theo thứ tự riêng.
+Cloud SDKs typically follow a **credential provider chain**, checking environment variables, profile files, projected tokens, metadata endpoints, workload identity agents, and other sources in a specific order.
 
-Nguy cơ:
-
-```text
-Pod được cấu hình Workload Identity
-    ↓ nhưng SDK nhìn thấy CLOUD_ACCESS_KEY env trước
-SDK sử dụng khóa cũ, bỏ qua identity mới
-    ↓ API call vẫn thành công
-Đội vận hành tưởng federation đã hoạt động
-```
-
-Để chứng minh migration:
-
-- Loại bỏ static cloud credentials đã được phê duyệt theo từng giai đoạn.
-- Xác nhận **identity/principal thực tế** mà cloud nhận thấy bằng audit/read-only identity endpoint, không in token.
-- Giám sát thời điểm assume/exchange credentials và cloud API calls.
-- Test cả đường từ chối với một resource không được phép.
-- Kiểm tra node instance profile/metadata server fallback và chính sách metadata isolation.
-
-### 8.3. Node identity không thay workload identity
-
-Một VM/node thường có instance profile/managed identity để vận hành hạ tầng (CNI, kubelet, CSI, image pull). Nếu mọi Pod trên node có thể dùng quyền của node, một container bị xâm nhập có thể có blast radius lớn hơn danh tính workload dự kiến.
-
-Phân tách:
+Hazard:
 
 ```text
-Node identity: quản lý tài nguyên hạ tầng của node.
-Workload identity: truy cập cloud API phục vụ một ứng dụng cụ thể.
+Pod is configured for Workload Identity
+    ↓ yet SDK finds CLOUD_ACCESS_KEY env var first
+SDK uses the old static key, ignoring the new identity
+    ↓ API call still succeeds
+Operators mistakenly believe federation is working
 ```
 
-Kiểm soát metadata access, hostNetwork, egress policy, cloud identity agent và SDK provider chain theo platform. **Workload identity không tự chặn Pod truy cập node metadata nếu network/runtime cho phép**.
+To prove migration cleanly:
 
-### 8.4. Token file và projected volume là dữ liệu nhạy cảm
+- Remove legacy static cloud credentials in controlled phases.
+- Verify the **actual identity/principal** observed by the cloud via audit logs or read-only caller-identity endpoints—without printing tokens.
+- Monitor credential assume/exchange events and cloud API calls.
+- Run negative tests against disallowed resources.
+- Check node instance-profile/metadata-server fallbacks and metadata isolation policies.
 
-Những thao tác không nên làm:
+### 8.3. Node Identity Does Not Replace Workload Identity
+
+VMs/nodes typically hold an instance profile/managed identity for infrastructure tasks (CNI, kubelet, CSI, image pulls). If every Pod on a node can tap into the node's identity, a compromised container gains a much larger blast radius than intended.
+
+Separation:
+
+```text
+Node identity: manages node infrastructure resources.
+Workload identity: accesses cloud APIs for one specific application.
+```
+
+Control metadata access, `hostNetwork`, egress policies, cloud identity agents, and SDK provider chains per platform guidance. **Workload identity does not automatically block Pods from reaching node metadata if network/runtime allows it.**
+
+### 8.4. Token Files and Projected Volumes Are Sensitive Secrets
+
+Operations never to run:
 
 ```bash
-# CÁC LỆNH SAU LÀ ANTI-PATTERN, KHÔNG CHẠY:
+# THESE COMMANDS ARE ANTI-PATTERNS; DO NOT RUN:
 cat /var/run/secrets/.../token
 echo "$CLOUD_SESSION_TOKEN"
 kubectl exec POD -- cat /var/run/secrets/.../token
 ```
 
-Vì sao:
+Why:
 
-- Token có thể đi vào terminal scrollback, CI logs, support ticket, monitoring, shell history và recording.
-- Ai thấy token còn hạn có thể thử đổi credentials.
-- Kể cả JWT payload có thể đọc được bằng base64, **đó không phải lý do để công bố token**.
-- Cloud credentials ngắn hạn vẫn đủ quyền thực hiện hành động bị IAM cho phép trong thời gian sống.
+- Tokens enter terminal scrollback, CI logs, support tickets, monitoring, shell history, and recordings.
+- Anyone seeing an unexpired token can attempt credential exchanges.
+- Even though JWT payloads are base64-readable, **that is no excuse to publish tokens**.
+- Short-lived cloud credentials still carry full IAM permissions during their lifetime.
 
-Với lab, chỉ xác nhận file token **tồn tại và không rỗng**, không hiển thị nội dung.
+In labs, verify strictly that the token file **exists and is non-empty**; never print its contents.
 
-## 9. Lab an toàn: ServiceAccount riêng và projected token có audience thử nghiệm
+## 9. Safe Lab: Dedicated ServiceAccount and Projected Token with a Test Audience
 
-Lab này được thiết kế để hiểu cơ chế **Pod identity ở Kubernetes** mà **không cần** AWS/GCP/Azure account, không tạo IAM roles hoặc trust, không tải token ra máy cá nhân và không thử gọi cloud services.
+This lab demonstrates **Kubernetes Pod identity mechanics** **without needing** an AWS/GCP/Azure account, without creating IAM roles or trusts, without downloading tokens to your workstation, and without calling cloud services.
 
-### 9.1. Điều sẽ được chứng minh
+### 9.1. What Will Be Proven
 
-Sau lab bạn xác nhận:
+After this lab, you will confirm:
 
-1. Pod có một ServiceAccount **được chỉ định tường minh**.
-2. Kubernetes có thể cấp token thông qua `projected.serviceAccountToken` với audience và thời hạn khai báo.
-3. `automountServiceAccountToken: false` ngăn auto-mount token API mặc định nhưng **không cấm** projection tường minh mà Pod cần.
-4. Có thể kiểm tra token projection **mà không in bí mật**.
-5. Một projected token có audience thử nghiệm **chưa** cho quyền cloud khi không có federated trust.
+1. A Pod has an **explicitly specified** ServiceAccount.
+2. Kubernetes issues a token via `projected.serviceAccountToken` with the declared audience and lifetime.
+3. `automountServiceAccountToken: false` prevents auto-mounting the default API token yet **does not block** explicit projection needed by the Pod.
+4. Token projection can be verified **without printing secrets**.
+5. A projected token with a test audience **does not** confer cloud permissions without federated trust.
 
-Lab **không** chứng minh token dùng được với STS của nhà cung cấp, claim cloud đã liên kết hoặc quyền IAM đã đúng. Những bước ấy cần môi trường cloud, quyền platform và phê duyệt riêng.
+This lab **does not** prove the token works with a provider STS, matches cloud claims, or grants IAM permissions. Those require a cloud environment, platform rights, and separate approvals.
 
-### 9.2. Điều kiện trước khi tạo tài nguyên
+### 9.2. Prerequisites Before Creating Resources
 
-- Có quyền tạo namespace hoặc được cấp namespace riêng, ServiceAccount và Pod.
-- Cluster Kubernetes hỗ trợ ServiceAccount TokenRequest/projected token volumes theo cấu hình đang chạy.
-- Node Linux có thể chạy image `busybox:1.36` hoặc image thay thế đã được đội platform chấp nhận.
-- Không cần tạo Cloud IAM role, ClusterRole, Secret hoặc public LoadBalancer.
-- Không dùng dữ liệu nhạy cảm, không cần hostPath, privileged, hostNetwork hay Kubernetes API access trong container.
+- Permission to create a namespace or an assigned dedicated namespace, ServiceAccount, and Pod.
+- Kubernetes cluster supporting ServiceAccount TokenRequest/projected token volumes as configured.
+- Linux nodes able to run `busybox:1.36` or a platform-approved substitute image.
+- No Cloud IAM role, ClusterRole, Secret, or public LoadBalancer needed.
+- No sensitive data, `hostPath`, privileged mode, `hostNetwork`, or Kubernetes API access inside the container.
 
-Kiểm tra cluster context:
+Inspect cluster context:
 
 ```bash
 kubectl config current-context
@@ -730,17 +730,17 @@ kubectl get nodes -o wide
 kubectl get namespace workload-identity-lab
 ```
 
-**Chỉ tạo namespace nếu nó chưa có chủ sở hữu khác và bạn được phép**:
+**Create the namespace only if it has no other owner and you are authorized**:
 
 ```bash
 kubectl create namespace workload-identity-lab
 ```
 
-Nếu namespace đã được nhóm khác dùng, chọn một tên riêng thay thế và sửa nhất quán **mọi** trường `metadata.namespace` và lệnh sau. Đừng tái sử dụng namespace đang có quyền cloud thật để thử.
+If the namespace is already used by another team, choose a unique name and update **every** `metadata.namespace` field and command below consistently. Never reuse a namespace holding live cloud permissions for experiments.
 
-### 9.3. Tạo ServiceAccount chỉ dành cho lab
+### 9.3. Create a Lab-Only ServiceAccount
 
-Tạo file `wi-lab-serviceaccount.yaml`:
+Create `wi-lab-serviceaccount.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -753,9 +753,9 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-**Không gắn cloud provider annotations** trên KSA lab: ví dụ này chưa có quyền cloud và không cần.
+**Do not attach cloud provider annotations** to the lab KSA: this example holds no cloud rights and needs none.
 
-Áp manifest:
+Apply manifest:
 
 ```bash
 kubectl apply --dry-run=server -f wi-lab-serviceaccount.yaml
@@ -765,13 +765,13 @@ kubectl get serviceaccount wi-demo \
   -n workload-identity-lab -o yaml
 ```
 
-Quan sát ServiceAccount có `metadata.namespace` và `automountServiceAccountToken: false`. Giá trị `false` trong ServiceAccount áp khi Pod không override. Ở bước tiếp theo, Pod cũng đặt `false` rõ để giảm phụ thuộc vào defaulting.
+Observe the ServiceAccount's `metadata.namespace` and `automountServiceAccountToken: false`. Setting `false` on the ServiceAccount applies whenever Pods omit overrides. In the next step, the Pod also sets `false` explicitly to minimize reliance on defaults.
 
-KSA ở đây **không tự có RoleBinding**. Vì chúng ta chỉ xác nhận projection, không cần cấp Kubernetes API permissions. **Không tạo ClusterRoleBinding quyền cao để “token hoạt động”.**
+This KSA **has no RoleBindings**. Since we are only verifying projection, we do not need Kubernetes API permissions. **Never create a high-privilege ClusterRoleBinding "just to make tokens work."**
 
-### 9.4. Tạo Pod yêu cầu audience chuyên biệt
+### 9.4. Create a Pod Requesting a Specialized Audience
 
-Tạo file `wi-lab-pod.yaml`:
+Create `wi-lab-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -830,19 +830,19 @@ spec:
               expirationSeconds: 3600
 ```
 
-Giải thích các quyết định:
+Design decisions explained:
 
-- `serviceAccountName: wi-demo` xác định KSA của Pod, không dùng `default`.
-- `automountServiceAccountToken: false` tắt auto-mount token Kubernetes API mặc định.
-- `projected.serviceAccountToken` yêu cầu token **tường minh** cho audience `wi-lab.example.invalid` và tuổi thọ yêu cầu 3600 giây.
-- `wi-lab.example.invalid` là audience ví dụ, **không phải** endpoint AWS/Azure/GCP hoặc một cloud role.
-- `defaultMode: 0440` và `fsGroup: 10001` hỗ trợ process không root đọc token file theo group trong cấu hình lab; cách quản trị quyền mount thực phụ thuộc kubelet/runtime và Pod Security policy.
-- Container không in nội dung file token; nó chỉ kiểm tra file **không rỗng**.
-- Pod không cần network egress, Kubernetes RBAC, privileged mode hay root process cho phép thử này.
+- `serviceAccountName: wi-demo` sets the Pod's KSA rather than `default`.
+- `automountServiceAccountToken: false` disables auto-mounting the default Kubernetes API token.
+- `projected.serviceAccountToken` **explicitly** requests a token for audience `wi-lab.example.invalid` with a requested 3600-second lifetime.
+- `wi-lab.example.invalid` is an example audience—**not** an AWS/Azure/GCP endpoint or cloud role.
+- `defaultMode: 0440` and `fsGroup: 10001` allow the non-root process to read the token file via group ownership in the lab setup; actual mount permission enforcement depends on kubelet/runtime and Pod Security policies.
+- The container never prints the token file's contents; it verifies only that the file is **non-empty**.
+- The Pod requires no network egress, Kubernetes RBAC, privileged mode, or root processes for this test.
 
-**Lưu ý về Pod Security:** Một số cluster có admission/security policy riêng đòi image digest, read-only filesystem hoặc không cho chạy image công khai. Hãy dùng image được duyệt hoặc dừng lab theo quy định; **không tắt admission policy chỉ để thử token**.
+**Pod Security note:** some clusters enforce admission/security policies requiring image digests, read-only filesystems, or disallowing public images. Use an approved image or stop per policy; **never disable admission policies just to test tokens**.
 
-Áp:
+Apply:
 
 ```bash
 kubectl apply --dry-run=server -f wi-lab-pod.yaml
@@ -854,21 +854,21 @@ kubectl wait --for=condition=Ready pod/wi-demo-pod \
   -n workload-identity-lab --timeout=180s
 ```
 
-Nếu Pod không chạy, đọc Events. Ví dụ lỗi có thể do image pull, Pod Security admission, namespace quota, projected token support, ServiceAccount thiếu, fsGroup permissions hoặc kubelet TokenRequest; **không tự kết luận cloud federation hỏng** vì lab chưa chạm cloud.
+If the Pod does not run, read Events. Failures may involve image pull, Pod Security admission, namespace quotas, projected token support, missing ServiceAccount, `fsGroup` permissions, or kubelet TokenRequest; **never conclude cloud federation is broken**, as the lab has not touched any cloud.
 
-### 9.5. Xác minh projection mà không rò rỉ JWT
+### 9.5. Verify Projection Without Leaking JWTs
 
 ```bash
 kubectl logs wi-demo-pod -n workload-identity-lab
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 Projected token present (value intentionally hidden)
 ```
 
-Kiểm tra từ Pod:
+Verify from inside the Pod:
 
 ```bash
 kubectl exec -n workload-identity-lab wi-demo-pod -- \
@@ -878,9 +878,9 @@ kubectl exec -n workload-identity-lab wi-demo-pod -- \
   sh -c 'test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token && echo "default API token auto-mount absent"'
 ```
 
-**Không chạy `cat /var/run/identity/token` hoặc truyền token qua `kubectl cp`**. Những lệnh trên chỉ in thông điệp trạng thái. Nếu output khác do webhook/admission của platform inject token thêm, kiểm tra policy/injection thực tế; không mặc định mọi platform mount giống nhau.
+**Never run `cat /var/run/identity/token` or copy the token via `kubectl cp`**. These commands print status messages only. If output differs due to platform webhooks/admission injecting extra tokens, inspect actual policies/injections rather than assuming all platforms mount identically.
 
-Đọc metadata công khai của Pod:
+Inspect public Pod metadata:
 
 ```bash
 kubectl get pod wi-demo-pod -n workload-identity-lab \
@@ -890,87 +890,87 @@ kubectl get pod wi-demo-pod -n workload-identity-lab \
   -o yaml
 ```
 
-Manifest Pod mô tả **đường mount/audience** nhưng không cần hiển thị JWT value. Trường `audience` ở file YAML là thuộc tính quan trọng khi federation, không phải một permission cloud tự cấp.
+The Pod manifest documents the **mount path and audience** without exposing the JWT value. The `audience` field in YAML is an important federation attribute, not an automatic cloud permission.
 
-### 9.6. Bài tập thay audience bằng cách tạo Pod mới
+### 9.6. Exercise: Changing Audience via a New Pod
 
-**Phân tích, không bắt buộc áp:** Nếu `audience` đổi từ:
+**Analysis, applying not required:** if `audience` changes from:
 
 ```yaml
 audience: "wi-lab.example.invalid"
 ```
 
-sang:
+to:
 
 ```yaml
 audience: "another-service.example.invalid"
 ```
 
-thì một verifier chỉ chấp nhận audience thứ nhất phải **từ chối token của audience thứ hai**. Trường `iss`/`sub` có thể vẫn đại diện cùng cluster/KSA, nhưng `aud` đã đổi.
+then a verifier accepting only the first audience must **reject tokens carrying the second audience**. `iss`/`sub` still represent the same cluster/KSA, yet `aud` has changed.
 
-Đây là ví dụ về **recipient binding**, không chứng minh có provider thật đang thực hiện xác minh. Nếu cần test cloud audience, phải dùng công cụ IAM/federation được phê duyệt và kiểm tra **kết quả token exchange**, không gửi token thử vào dịch vụ ngoài Internet.
+This illustrates **recipient binding**, not proof of a live verifying provider. To test real cloud audiences, use approved IAM/federation tooling and inspect **token-exchange results** rather than sending test tokens to external Internet services.
 
-### 9.7. Bài tập trust policy trên giấy
+### 9.7. Paper Exercise: Designing a Trust Policy
 
-Giả sử platform định liên kết KSA lab với một cloud identity có quyền đọc đúng **một** object:
+Suppose the platform intends to link the lab KSA to a cloud identity allowed to read exactly **one** object:
 
-| Điều kiện | Giá trị mẫu | Ý nghĩa |
+| Condition | Sample Value | Meaning |
 | --- | --- | --- |
-| Cluster issuer | `https://issuer.example.invalid/lab-cluster` | Token phải do issuer cụ thể phát hành |
-| Subject | `system:serviceaccount:workload-identity-lab:wi-demo` | Chỉ ServiceAccount riêng |
-| Audience | `wi-lab.example.invalid` | Token chỉ dùng cho verifier mẫu |
-| Cloud principal | `read-only-lab-principal` | Identity ở cloud, chưa được tạo |
-| IAM action | `read one test object` | Giới hạn quyền thay vì owner/admin |
-| Cloud resource | `test-object` | Không truy cập dữ liệu production |
+| Cluster issuer | `https://issuer.example.invalid/lab-cluster` | Token must be issued by this exact cluster issuer |
+| Subject | `system:serviceaccount:workload-identity-lab:wi-demo` | Strictly this ServiceAccount |
+| Audience | `wi-lab.example.invalid` | Token valid only for the sample verifier |
+| Cloud principal | `read-only-lab-principal` | Cloud identity (not created here) |
+| IAM action | `read one test object` | Narrow scope instead of owner/admin |
+| Cloud resource | `test-object` | No production data access |
 
-Không có một nhà cung cấp cloud thực sự nào được cấu hình trong lab. Mục tiêu là hiểu **những điều kiện cần có** trước khi platform tạo trust và chọn audience đúng provider.
+No real cloud provider is configured in this lab. The goal is understanding **all prerequisites** before the platform creates trust and picks provider-specific audiences.
 
-### 9.8. Dọn lab an toàn
+### 9.8. Safe Lab Cleanup
 
 ```bash
 kubectl delete -f wi-lab-pod.yaml
 kubectl delete -f wi-lab-serviceaccount.yaml
 
-# Chỉ xóa namespace nếu chính bạn đã tạo riêng và không chứa dữ liệu khác.
+# Delete namespace ONLY if you created it yourself and it holds no other data.
 kubectl delete namespace workload-identity-lab
 ```
 
-Vì lab không tạo cloud IAM role/trust/Secret, không có bước xóa cloud credentials. **Không xóa bất kỳ ServiceAccount production nào trùng tên ở namespace khác** và không xóa namespace dùng chung.
+Because the lab created no cloud IAM roles/trusts/Secrets, there are no cloud credentials to delete. **Never delete any production ServiceAccounts sharing the same name in other namespaces** or delete shared namespaces.
 
-### 9.9. Điều lab chưa chứng minh
+### 9.9. What the Lab Did Not Prove
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | Valid Conclusion | Invalid Conclusion |
 | --- | --- | --- |
-| KSA `wi-demo` tồn tại | Kubernetes có workload identity namespaced | Có cloud role |
-| Pod chạy với `wi-demo` | Pod tham chiếu đúng KSA | Pod có quyền cloud |
-| Token file được mount | TokenRequest/projection hoạt động trong lab | STS cloud chấp nhận token |
-| Audience được khai báo | Pod yêu cầu token cho recipient cụ thể | Audience là giá trị cloud đúng |
-| Auto-mount API token vắng mặt | Pod không có đường token API mặc định | Không có runtime credential khác bị inject |
-| Không có RoleBinding | Không cấp thêm RBAC qua lab | Không có quyền Kubernetes nào khác do platform cấp |
-| Pod bị xóa | Token projection không còn trong Pod cũ | Mọi credentials đã cấp ở cloud được revoke tức thì |
+| KSA `wi-demo` exists | Kubernetes holds a namespaced workload identity | A cloud role exists |
+| Pod runs with `wi-demo` | Pod references the right KSA | Pod holds cloud permissions |
+| Token file is mounted | TokenRequest/projection works in lab | Cloud STS accepts the token |
+| Audience is declared | Pod requests token for specific recipient | Audience is the right cloud value |
+| Auto-mounted API token absent | Pod lacks default API token path | No other runtime credentials were injected |
+| No RoleBindings exist | No RBAC added by lab | No platform-level Kubernetes permissions exist |
+| Pod is deleted | Token projection is gone from old Pod | All issued cloud credentials revoked instantly |
 
-## 10. Từ lab đến cloud thực: quy trình chuẩn bị không lộ credential
+## 10. From Lab to Real Cloud: Preparing Without Leaking Credentials
 
-Đây là **runbook cấp cao** cần phối hợp với platform/cloud IAM owner. Không dùng mọi lệnh/annotation của một provider cho provider khác.
+This is a **high-level runbook** requiring coordination with platform/cloud IAM owners. Never apply one provider's commands/annotations to another provider.
 
-### Bước 1 — Xác định use case và phạm vi dữ liệu
+### Step 1 — Define Use Case and Data Scope
 
-Ví dụ:
+Example:
 
 ```text
-Ứng dụng: orders/export-worker
+App: orders/export-worker
 Namespace: orders-prod
 Cloud API: object storage
-Action: chỉ ghi một prefix trong bucket được duyệt
-Dữ liệu: file báo cáo đã được phân loại
-SLO: xử lý mỗi 5 phút, retry an toàn, không mất giao dịch
+Action: write strictly to one prefix in an approved bucket
+Data: classified report files
+SLO: run every 5 minutes, safe retries, no lost transactions
 ```
 
-Nếu ứng dụng chỉ gọi Service trong cluster, có thể **không cần cloud identity**. Đừng tạo IAM role “để phòng khi cần”.
+If an app calls only in-cluster Services, it likely **needs no cloud identity**. Never create IAM roles "just in case."
 
-### Bước 2 — Chọn ServiceAccount và namespace sở hữu
+### Step 2 — Choose Dedicated ServiceAccount and Owning Namespace
 
-KSA nên độc lập:
+Keep the KSA independent:
 
 ```yaml
 apiVersion: v1
@@ -980,128 +980,128 @@ metadata:
   namespace: orders-prod
 ```
 
-Với cluster thực, đặt tên theo ownership và quy ước công ty. Xác nhận những actor nào có quyền tạo Pod dùng ServiceAccount đó; nếu namespace multi-tenant, cần admission restrictions/phân tách quyền phù hợp.
+In real clusters, follow corporate ownership and naming conventions. Audit which actors can create Pods under that ServiceAccount; in multi-tenant namespaces, enforce admission restrictions and permission isolation.
 
-### Bước 3 — Kiểm chứng cơ chế identity provider đang được hỗ trợ
+### Step 3 — Verify Supported Identity Provider Mechanism
 
-Đội platform cần xác nhận:
+The platform team must confirm:
 
-- Cluster là EKS IRSA, EKS Pod Identity, GKE WIF, AKS Entra Workload ID hay một cơ chế khác?
-- OIDC issuer/trust hoặc identity association có được tạo đúng cách không?
-- Có webhook/agent/metadata server và phiên bản SDK phù hợp không?
-- Audience/subject/namespace binding theo tài liệu nhà cung cấp là gì?
-- Token refresh và credential expiry được hỗ trợ ra sao?
-- Cloud network endpoint có truy cập được từ node/Pod không?
-- Có quota/throttling cho token exchange không?
+- Does the cluster use EKS IRSA, EKS Pod Identity, GKE WIF, AKS Entra Workload ID, or another mechanism?
+- Are OIDC issuers/trusts or identity associations properly provisioned?
+- Are webhooks/agents/metadata servers and matching SDK versions in place?
+- What are the provider-documented audience/subject/namespace bindings?
+- How are token refresh and credential expiration supported?
+- Are cloud network endpoints reachable from nodes/Pods?
+- Are there quotas/throttling limits on token exchanges?
 
-Không dựa trên tên cloud provider **để suy ra mọi cluster đều đã bật workload identity**.
+Never infer from a cloud provider name alone **that every cluster has workload identity enabled**.
 
-### Bước 4 — Cấu hình trust hẹp
+### Step 4 — Configure Narrow Trust
 
-**OIDC federation** thường cần ràng issuer/subject/audience cụ thể. Với **association/agent** model như EKS Pod Identity, ràng đúng namespace/ServiceAccount/cluster/IAM role theo cơ chế ấy.
+**OIDC federation** normally constrains exact issuer/subject/audience. With **association/agent** models like EKS Pod Identity, bind exact namespace/ServiceAccount/cluster/IAM role via that mechanism.
 
-Không mở trust cho `system:serviceaccount:*:*` hay cho nhiều cluster ngoài ý định chỉ để hết lỗi AssumeRole. Không cấp cloud role admin cho việc thử SDK.
+Never open trust to `system:serviceaccount:*:*` or unintended clusters just to silence AssumeRole errors. Never grant cloud admin roles just to test SDKs.
 
-### Bước 5 — Gán IAM permissions tối thiểu
+### Step 5 — Attach Minimal IAM Permissions
 
-Ví dụ yêu cầu IAM trên bucket:
+Example bucket IAM intent:
 
 ```text
-Allow: ghi object vào prefix orders-export/ của bucket reports-prod
-Deny/không cấp: xóa bucket, IAM edits, đọc các bucket khác,
-               list secrets, truy cập tài nguyên tenant khác
+Allow: write objects to prefix orders-export/ of bucket reports-prod
+Deny/omit: delete bucket, IAM edits, reading other buckets,
+           listing secrets, accessing other tenants' resources
 ```
 
-Nếu cần `ListBucket` hoặc permission phụ trợ cụ thể, thêm theo **hành vi ứng dụng/SDK thật** và policy review. Không thay thế authorization của cloud API bằng Kubernetes RoleBinding.
+If `ListBucket` or auxiliary permissions are needed, add them strictly based on **observed app/SDK behavior** and policy review. Never substitute Kubernetes RoleBindings for cloud API authorization.
 
-### Bước 6 — Dùng SDK credential chain được hỗ trợ
+### Step 6 — Use the Supported SDK Credential Chain
 
-Ứng dụng nên dùng **default credentials/provider chain đúng nền tảng**, không tự lưu token vào biến môi trường trong log hoặc tự gọi OIDC verifier không đúng API.
+Applications should use the **platform-supported default credentials/provider chain**, never printing tokens to env logs or calling OIDC verifiers via unsupported APIs.
 
-Khi ứng dụng có cả static credential và workload identity, cần loại bỏ nguồn cũ theo kế hoạch; kiểm tra **identity được cloud audit ghi nhận**. Test cả refresh khi credentials hết hạn, không chỉ một request ngay sau deploy.
+When both static credentials and workload identity exist during migration, retire old sources in phases and verify the **identity recorded in cloud audit logs**. Test refresh after initial credentials expire—not only one request right after deploy.
 
-### Bước 7 — Test quyền cho phép và quyền bị từ chối
+### Step 7 — Test Both Permitted and Denied Operations
 
-Ở staging/sandbox:
+In staging/sandbox:
 
-1. Request được phép tới **đúng resource** phải thành công.
-2. Request cùng API tới resource **không được phép** phải bị từ chối.
-3. Token/audience hoặc KSA khác không nên nhận được cloud role không thuộc mình.
-4. Khi SDK cần refresh, ứng dụng vẫn hoạt động.
-5. Cloud logs cho thấy đúng principal/role.
+1. Permitted requests to the **target resource** must succeed.
+2. Same API calls to **disallowed resources** must be denied.
+3. Other tokens/audiences or KSAs must not assume `export-worker`'s cloud role.
+4. When the SDK refreshes credentials, the app continues running seamlessly.
+5. Cloud audit logs record the exact expected principal/role.
 
-**Negative test** nên chỉ dùng các request không gây hại (ví dụ read metadata của resource test không được cấp quyền), không thử thao tác destructive chỉ để xác minh deny.
+**Negative tests** must use harmless requests (such as reading metadata of an unauthorized test resource)—never run destructive production actions just to verify denies.
 
-### Bước 8 — Rollout và vận hành
+### Step 8 — Roll Out and Operate
 
-Theo dõi từ lúc triển khai:
+Monitor from launch:
 
-- Tỷ lệ lỗi credential exchange/STS.
-- Lỗi 401/403 từ cloud APIs.
-- Số request tới identity endpoint và retry/throttling.
-- Thời gian hết hạn/refresh token và cloud credentials.
-- DNS/TLS/NetworkPolicy connectivity tới identity service.
-- Audit identity/principal và phạm vi resource truy cập.
-- HPA/rollout/Pod recreation có gây “thundering herd” khi cùng refresh hay không.
+- Credential exchange/STS error rates.
+- 401/403 responses from cloud APIs.
+- Request volume and throttling/retries toward identity endpoints.
+- Token and cloud credential expiration/refresh windows.
+- DNS/TLS/NetworkPolicy reachability to identity services.
+- Audited identities/principals and accessed resource scopes.
+- Whether HPA/rollouts/Pod recreations trigger a refresh "thundering herd."
 
-Giữ rollback path: một phương án khôi phục được phê duyệt **không nhất thiết quay về static key dài hạn**; ưu tiên sửa trust/SDK/agent đúng hoặc tạm giảm rollout.
+Maintain a rollback path: an approved recovery plan **does not necessarily mean reverting to long-lived static keys**; prefer fixing trust/SDK/agent settings or scaling back the rollout.
 
-## 11. Phân biệt lỗi authentication, authorization và network
+## 11. Separating Authentication, Authorization, and Network Errors
 
-### 11.1. Cây chẩn đoán
+### 11.1. Diagnostic Tree
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng không gọi được cloud API"]
-    B{"Pod có ServiceAccount\nvà cơ chế identity đúng?"}
-    C["Kiểm tra Pod spec, KSA,\nannotation/label/association"]
-    D{"Token/credential provider\nhoạt động và refresh được?"}
-    E["Kiểm tra projected token,\nwebhook/agent/SDK, TTL"]
-    F{"Kết nối STS/identity endpoint\nqua DNS/TLS thành công?"}
-    G["Kiểm tra DNS, NetworkPolicy,\nproxy, clock, endpoint"]
-    H{"Cloud chấp nhận trust/token exchange?"}
-    I["Đối chiếu issuer/sub/aud,\nIAM trust/association"]
-    J{"Cloud API cho phép action/resource?"}
-    K["Kiểm tra IAM policy,\nresource policy, conditions"]
-    L["Kiểm tra app protocol,\nregion, dữ liệu và logs"]
+    A["App fails to call cloud API"]
+    B{"Pod has right ServiceAccount\nand identity setup?"}
+    C["Inspect Pod spec, KSA,\nannotations/labels/associations"]
+    D{"Token/credential provider\nworking and refreshing?"}
+    E["Inspect projected token,\nwebhook/agent/SDK, TTL"]
+    F{"DNS/TLS to STS/identity\nendpoint succeeds?"}
+    G["Inspect DNS, NetworkPolicy,\nproxy, clock, endpoint"]
+    H{"Cloud accepts trust/token exchange?"}
+    I["Verify issuer/sub/aud,\nIAM trust/association"]
+    J{"Cloud API allows action/resource?"}
+    K["Inspect IAM policy,\nresource policy, conditions"]
+    L["Inspect app protocol,\nregion, data, and logs"]
     A --> B
-    B -->|"Không"| C
-    B -->|"Có"| D
-    D -->|"Không"| E
-    D -->|"Có"| F
-    F -->|"Không"| G
-    F -->|"Có"| H
-    H -->|"Không"| I
-    H -->|"Có"| J
-    J -->|"Không"| K
-    J -->|"Có"| L
+    B -->|"No"| C
+    B -->|"Yes"| D
+    D -->|"No"| E
+    D -->|"Yes"| F
+    F -->|"No"| G
+    F -->|"Yes"| H
+    H -->|"No"| I
+    H -->|"Yes"| J
+    J -->|"No"| K
+    J -->|"Yes"| L
 ```
 
-Từng tầng có chủ sở hữu khác nhau. **Không gỡ NetworkPolicy, cấp IAM admin, in token hoặc bật metadata endpoint** như cách chữa mặc định.
+Each layer has a different owner. **Never remove NetworkPolicies, grant IAM admin, print tokens, or enable metadata endpoints** as default workarounds.
 
-### 11.2. Bảng lỗi thường gặp
+### 11.2. Common Error Table
 
-| Triệu chứng | Khả năng cần kiểm tra | Hành động ưu tiên |
+| Symptom | Likely Area to Inspect | Priority Action |
 | --- | --- | --- |
-| KSA tồn tại nhưng Pod dùng `default` | Thiếu/sai `serviceAccountName` | Đọc Pod spec và Deployment PodTemplate |
-| Pod không có projected token theo đường dự kiến | Webhook không inject, audience không được yêu cầu, TokenRequest/mount lỗi | Pod Events, projected volumes, platform integration |
-| Có token nhưng cloud STS từ chối | `iss/sub/aud` sai, token hết hạn, issuer không trust | Đối chiếu trust metadata **không công khai token** |
-| SDK không tìm thấy credentials | Chưa hỗ trợ provider chain, env/webhook/agent chưa cấu hình | SDK version/docs, Pod env names **không in values** |
-| Lúc deploy chạy, sau một giờ 401 | App cache token/credentials quá lâu, refresh lỗi, clock skew | SDK refresh, token lifetime, Pod time |
-| STS timeout | DNS/NetworkPolicy, proxy, TLS, service endpoint không tới được | Kết nối egress có kiểm soát, logs mạng |
-| STS thành công nhưng cloud API 403 | IAM action/resource/condition thiếu | Cloud policy và resource policy |
-| Cloud API dùng node role thay KSA role | Credential fallback/metadata accessible | Credential chain và identity audit |
-| GKE metadata server không trả token | Workload identity chưa bật ở node pool/cluster, IAM binding sai | Platform config, metadata server readiness, IAM |
-| EKS IRSA `AccessDenied` trên AssumeRole | OIDC provider/trust `aud/sub` không khớp | IAM role trust, OIDC issuer và KSA annotation |
-| EKS Pod Identity không nhận credentials | Association/agent/EKS Auth/SDK hỗ trợ bị thiếu | Association, agent health, node network, SDK |
-| AKS không nhận Entra token | Federated credential issuer/subject/audience sai, webhook không inject | KSA annotation/Pod label, Entra config |
-| Một replica được, replica khác lỗi | Pod template/SA khác, node agent, rollout, cache | So Pod/node/identity annotations, SDK version |
-| Quyền cloud tăng bất thường sau deploy | Trust quá rộng hoặc nhầm role, credential fallback | Dừng rollout và rà IAM/audit/Pod ownership |
-| Token bị lộ trong CI logs | Command debug in JWT/credentials | Kích hoạt quy trình incident, revoke/rotate và xóa log theo policy |
+| KSA exists yet Pod uses `default` | Missing/typo `serviceAccountName` | Check Pod spec and Deployment PodTemplate |
+| Pod lacks projected token at expected path | Webhook didn't inject, audience not requested, TokenRequest/mount error | Pod Events, projected volumes, platform integration |
+| Token exists yet cloud STS rejects | Wrong `iss/sub/aud`, expired token, untrusted issuer | Compare trust metadata **without exposing token** |
+| SDK finds no credentials | Unsupported provider chain, env/webhook/agent misconfigured | Check SDK version/docs, Pod env names **without printing values** |
+| Works at deploy, 401 an hour later | App cached token/credentials too long, broken refresh, clock skew | SDK refresh, token lifetime, Pod clock |
+| STS timeout | DNS/NetworkPolicy, proxy, TLS, unreachable service endpoint | Controlled egress connectivity, network logs |
+| STS succeeds yet cloud API returns 403 | Missing IAM action/resource/condition | Cloud IAM policy and resource policy |
+| Cloud API uses node role instead of KSA role | Credential fallback/accessible metadata server | Credential chain and identity audit |
+| GKE metadata server returns no token | Workload identity disabled on node pool/cluster, wrong IAM binding | Platform config, metadata server health, IAM |
+| EKS IRSA `AccessDenied` on AssumeRole | OIDC provider/trust `aud/sub` mismatch | IAM role trust, OIDC issuer, KSA annotation |
+| EKS Pod Identity receives no credentials | Missing association/agent/EKS Auth/SDK support | Association, agent health, node network, SDK |
+| AKS rejects Entra token | Wrong federated credential issuer/subject/audience, webhook not injecting | KSA annotation/Pod label, Entra config |
+| One replica works, another fails | Different Pod template/SA, node agent, rollout, cache | Compare Pod/node/identity annotations, SDK versions |
+| Cloud permissions jumped unexpectedly after deploy | Overly broad trust, wrong role, credential fallback | Halt rollout and audit IAM/audit logs/Pod ownership |
+| Token exposed in CI logs | Debug command printed JWT/credentials | Trigger incident process, revoke/rotate, scrub logs per policy |
 
-### 11.3. Kubernetes đọc gì trước?
+### 11.3. What to Inspect in Kubernetes First?
 
-Các lệnh **chỉ đọc metadata**:
+**Metadata-only read commands:**
 
 ```bash
 kubectl config current-context
@@ -1117,378 +1117,377 @@ kubectl get events -n WORKLOAD_NAMESPACE \
   --sort-by=.metadata.creationTimestamp
 ```
 
-**Thay placeholders** bằng tên thật và dùng quyền tối thiểu. Khi xuất toàn bộ YAML ServiceAccount, lưu ý annotation cloud role/client ID có thể là metadata nội bộ cần bảo vệ; đừng copy vào ticket public nếu chính sách cấm.
+**Substitute placeholders** with real names using least privilege. When dumping full ServiceAccount YAML, note that cloud role/client ID annotations can be sensitive internal metadata; never paste them into public tickets if policy forbids.
 
-Nếu có thể, đọc Deployment PodTemplate:
+If permitted, inspect the Deployment PodTemplate:
 
 ```bash
 kubectl get deployment DEPLOYMENT_NAME \
   -n WORKLOAD_NAMESPACE -o yaml
 ```
 
-So **Pod thực** và **template**: webhook có thể inject projected volumes, env vars hoặc mutate metadata lúc admission, nên Pod hiện tại có thể khác file GitOps. Không suy rằng một annotation trên ServiceAccount đã được Pod cũ áp dụng đầy đủ khi nó được tạo **trước thay đổi**.
+Compare the **live Pod** against the **template**: webhooks may inject projected volumes, env vars, or metadata at admission, so live Pods can differ from GitOps files. Never assume an updated ServiceAccount annotation applies automatically to older Pods created **before the change**.
 
-### 11.4. Không log token để xác minh audience/subject
+### 11.4. Never Log Tokens to Verify Audience or Subject
 
-Cách sai:
+Wrong approach:
 
 ```bash
-# KHÔNG CHẠY: lộ token.
+# DO NOT RUN: leaks token.
 kubectl exec POD_NAME -- cat /var/run/identity/token
 ```
 
-Thay vào đó:
+Instead:
 
-1. Kiểm tra `Pod.spec.volumes[].projected.sources[].serviceAccountToken.audience` trong metadata.
-2. Kiểm tra `Pod.spec.serviceAccountName` và namespace thật.
-3. Xem **trust policy** issuer/subject/audience từ hệ cloud IAM theo quyền và quy trình review.
-4. Dùng identity provider/SDK diagnostics hỗ trợ **redact token**.
-5. Xem cloud audit record principal/role và lý do deny, không bao gồm credentials.
-6. Nếu cần xác minh token claims trong incident, dùng công cụ được đội security chấp thuận, xử lý token như secret; **không paste vào decoder web**.
+1. Check `Pod.spec.volumes[].projected.sources[].serviceAccountToken.audience` in metadata.
+2. Check `Pod.spec.serviceAccountName` and actual namespace.
+3. Review **trust policy** issuer/subject/audience in cloud IAM per permissions and review process.
+4. Use identity provider/SDK diagnostics that **redact tokens**.
+5. Check cloud audit records for principal/role and denial reason (free of credentials).
+6. If inspecting token claims during an incident is necessary, use security-approved tools treating the token as a secret; **never paste into public web decoders**.
 
-### 11.5. NetworkPolicy và DNS có thể khiến IAM bị hiểu nhầm
+### 11.5. NetworkPolicy and DNS Can Masquerade as IAM Failures
 
-Workload identity thường cần egress tới:
+Workload identity typically requires egress to:
 
 - Cloud token service/STS.
-- Identity metadata server/agent trên node hoặc dịch vụ nội bộ.
-- Cloud API thật sau khi lấy credentials.
-- DNS resolver phù hợp (với endpoint gọi theo hostname).
+- Node-level identity metadata server/agent or internal broker.
+- Actual cloud API after fetching credentials.
+- Matching DNS resolver (for hostname endpoints).
 
-Một default-deny egress có thể chặn bất kỳ hop nào. Khi HTTP request cloud API thất bại:
-
-```text
-Pod → DNS UDP/TCP53            có mở chưa?
-Pod → STS / identity endpoint  có mở đúng mạng/cổng chưa?
-Pod → cloud resource API      có mở đúng mạng/cổng chưa?
-```
-
-**DNS resolution thành công không chứng minh STS/TLS kết nối được.** Hãy kiểm tra endpoint theo provider/platform và chính sách NetworkPolicy/CNI tương ứng, không mở `0.0.0.0/0` hoặc cho Pod gọi mọi metadata endpoint để khắc phục.
-
-### 11.6. Clock skew và expiration
-
-Token/credentials thường nhạy với:
-
-- `exp`: đã hết hạn.
-- `nbf`: chưa tới thời gian hợp lệ.
-- Timestamp được SDK/STS ký request.
-- Token file đã rotate nhưng ứng dụng vẫn cache bản cũ.
-
-Pod thường dùng đồng hồ node; lệch giờ node hoặc host có thể tạo lỗi “expired/not yet valid” ngay khi token mới được cấp. Dùng hệ thống NTP/time sync của platform và kiểm tra timezone/timestamp phù hợp; **không kéo dài token TTL vô hạn** để che lỗi thời gian.
-
-### 11.7. Lỗi cloud 403 không nhất thiết là thiếu permission đơn giản
-
-Một API từ chối có thể do:
-
-- Role đã được assume nhưng thiếu action/resource.
-- Resource policy yêu cầu nguồn mạng, encryption, VPC endpoint hoặc condition khác.
-- IAM organization policy, SCP/deny policy, tenant/project restriction.
-- Bản Secret version/object không tồn tại hoặc không thuộc region/project kỳ vọng.
-- Cloud SDK đang dùng **sai principal** do credential fallback.
-- Token đúng nhưng service-level authorization chưa cấp.
-
-Do đó **identity verification** và **effective authorization** cần được điều tra riêng.
-
-## 12. Security threat model: workload identity giảm khóa tĩnh, không vô hiệu hóa tấn công
-
-### 12.1. Một Pod bị compromise có thể dùng cloud role của chính nó
-
-Kẻ tấn công có shell/code execution trong Pod có thể:
-
-1. Đọc token file/credentials hợp lệ theo quyền process.
-2. Dùng SDK gọi cloud API đã được role cho phép.
-3. Tải dữ liệu ra ngoài nếu NetworkPolicy/egress policy cho phép.
-4. Lợi dụng role có quyền hơn mức cần thiết để mở rộng phạm vi.
-
-Điều phòng thủ hiệu quả hơn chỉ giảm TTL:
-
-- IAM permissions giới hạn đến từng resource/action.
-- Cloud IAM trust exact subject/issuer.
-- Pod non-root, seccomp/Pod Security, image supply-chain controls.
-- Runtime/network restrictions, deny metadata fallback không được duyệt.
-- Audit logs và cảnh báo hành vi bất thường.
-- Quyền deploy/exec vào Pod và đọc Pod logs theo nguyên tắc tối thiểu.
-
-### 12.2. Namespace takeover và ServiceAccount name reuse
-
-Một trust policy chỉ đối chiếu OIDC `sub = system:serviceaccount:orders:export-worker` thường **không nhìn UID của Pod/ServiceAccount** ở điều kiện issuer/subject/audience cơ bản. Nếu một người khác chiếm được namespace đó hoặc được phép tạo KSA cùng tên sau khi object bị xóa, họ có thể nhận lại subject hợp lệ.
-
-Vì vậy:
-
-- Quản lý **namespace ownership** và quyền create/update Pod/ServiceAccount.
-- Không giao namespace nhạy cảm cho người khác chỉ vì đã xóa workload cũ.
-- Thu hồi/update cloud trust/association khi namespace hoặc owner thay đổi.
-- Xem KSA/namespace name như một phần của **hợp đồng security identity**, không chỉ label tiện đọc.
-- Nếu có điều kiện trust bổ sung được platform hỗ trợ, đánh giá sử dụng hợp lý thay vì chỉ wildcard subject.
-
-### 12.3. Đừng lẫn imagePullSecret và cloud workload IAM
-
-Image pull có thể do kubelet/node identity hoặc `imagePullSecrets` xử lý. Workload identity dùng cho **ứng dụng khi đã chạy** không tự cấp quyền kéo image, và node identity dùng kéo image không nên có quyền đọc dữ liệu application cloud.
+A default-deny egress policy can block any of these hops. When cloud HTTP requests fail:
 
 ```text
-Kubelet/image registry auth     → tải container image
-Pod cloud SDK/Workload Identity → gọi dịch vụ cloud khi ứng dụng chạy
+Pod → DNS UDP/TCP 53             allowed?
+Pod → STS / identity endpoint    allowed on right network/port?
+Pod → cloud resource API         allowed on right network/port?
 ```
 
-Hai luồng có principal, credential source và audit record khác nhau.
+**DNS resolution succeeding does not prove STS/TLS connects.** Check endpoints per provider/platform and NetworkPolicy/CNI rules rather than opening `0.0.0.0/0` or all metadata endpoints as a fix.
 
-### 12.4. Workload identity không thay Kubernetes authorization
+### 11.6. Clock Skew and Expiration
 
-Một Pod có cloud IAM role không có nghĩa được gọi Kubernetes API `list secrets`, `delete pods` hoặc `create clusterroles`. Để gọi Kubernetes API, nó còn cần authentication credential với audience được API server chấp nhận và RBAC phù hợp.
+Tokens/credentials are sensitive to:
 
-Tương tự, KSA được gán `cluster-admin` là **rủi ro Kubernetes** dù cloud IAM không có quyền nào. Phải review **cả hai mặt** và tránh gán Kubernetes RBAC quá rộng cho KSA chỉ vì cloud federation.
+- `exp`: expired.
+- `nbf`: not yet valid.
+- Request-signing timestamps from SDK/STS.
+- Rotated token files where the app cached the stale copy.
 
-### 12.5. Dịch vụ cloud cũng có boundary theo mạng
+Pods inherit the node clock; node/host drift can trigger "expired/not yet valid" errors even on freshly issued tokens. Rely on platform NTP/time sync and verify timestamps/timezones; **never extend token TTLs indefinitely** to mask clock drift.
 
-Khi token exchange/SDK hoạt động, ứng dụng có thể gọi endpoint cloud qua internet/private endpoint. IAM cho phép hành động nhưng **network egress không mặc nhiên an toàn**.
+### 11.7. Cloud 403 Is Not Always a Missing Simple Permission
 
-Kết hợp:
+An API denial can result from:
 
-- NetworkPolicy egress tới DNS/identity/cloud endpoints thực theo CNI/platform.
-- PrivateLink/private endpoints/VPC service controls khi có.
-- TLS verification, proxy trust và HTTPS certificate validation.
-- Rate limit và quota trên cloud APIs.
-- Cloud logs về principal, account, resource, source network và action.
+- Role assumed, yet missing action/resource.
+- Resource policy requiring specific source network, encryption, VPC endpoint, or condition.
+- IAM organization policy, SCP/deny policy, tenant/project constraint.
+- Secret version/object missing or in another region/project.
+- Cloud SDK using the **wrong principal** via credential fallback.
+- Valid token, yet missing service-level authorization.
 
-**Không tắt TLS certificate verification** để khắc phục lỗi federation; làm vậy có thể đặt token/credentials vào rủi ro bị đánh cắp hoặc MITM.
+Hence **identity verification** and **effective authorization** must be investigated separately.
 
-## 13. Vận hành vòng đời identity và migration từ static credentials
+## 12. Security Threat Model: Workload Identity Removes Static Keys, Not Attacks
 
-### 13.1. Bắt đầu từ inventory
+### 12.1. A Compromised Pod Can Use Its Own Cloud Role
 
-Lập danh sách:
+An attacker with shell/code execution inside a Pod can:
 
-| Hạng mục | Ví dụ dữ liệu cần nắm |
+1. Read accessible token files/credentials per process permissions.
+2. Call cloud APIs via SDK within whatever the role allows.
+3. Exfiltrate data outbound if NetworkPolicy/egress permits.
+4. Abuse over-privileged roles to pivot or expand scope.
+
+Defenses more effective than shortening TTL alone:
+
+- IAM permissions scoped down to exact resources/actions.
+- Cloud IAM trust matching exact subject/issuer.
+- Non-root Pods, seccomp/Pod Security, image supply-chain controls.
+- Runtime/network restrictions, denying unauthorized metadata fallbacks.
+- Audit logs and anomaly alerting.
+- Least-privilege deploy/exec/log-read permissions on Pods.
+
+### 12.2. Namespace Takeover and ServiceAccount Name Reuse
+
+A basic trust policy matching OIDC `sub = system:serviceaccount:orders:export-worker` typically **ignores Pod/ServiceAccount UIDs**. If someone else takes over that namespace or can recreate a KSA with the same name after deletion, they can reclaim the valid subject.
+
+Therefore:
+
+- Govern **namespace ownership** and create/update rights on Pods/ServiceAccounts.
+- Never hand a sensitive namespace to another team merely because old workloads were deleted.
+- Revoke/update cloud trusts/associations when namespaces or owners change.
+- Treat KSA/namespace names as part of the **security identity contract**, not merely readable labels.
+- Where platforms support extra trust constraints, evaluate using them rather than relying on wildcard subjects.
+
+### 12.3. Do Not Confuse `imagePullSecret` with Cloud Workload IAM
+
+Image pulling is handled by kubelet/node identity or `imagePullSecrets`. Workload identity for **running apps** does not pull container images, and node identities used for pulling images should not read application cloud data.
+
+```text
+Kubelet/image registry auth     → pulls container image
+Pod cloud SDK/Workload Identity → calls cloud services at runtime
+```
+
+These two flows have distinct principals, credential sources, and audit trails.
+
+### 12.4. Workload Identity Does Not Replace Kubernetes Authorization
+
+A Pod holding a cloud IAM role does not automatically gain Kubernetes API rights to `list secrets`, `delete pods`, or `create clusterroles`. Calling the Kubernetes API still requires credentials with an API-accepted audience and matching RBAC.
+
+Likewise, granting `cluster-admin` to a KSA is a **Kubernetes risk** even if it holds zero cloud IAM permissions. Audit **both sides** and never grant broad Kubernetes RBAC just because cloud federation is configured.
+
+### 12.5. Cloud Services Also Have Network Boundaries
+
+Once token exchange/SDK auth succeeds, apps call cloud endpoints over public internet or private links. IAM permits the action, yet **network egress is not automatically safe**.
+
+Combine:
+
+- Egress NetworkPolicies scoped to real DNS/identity/cloud endpoints per CNI/platform.
+- PrivateLink/private endpoints/VPC service controls where supported.
+- TLS verification, proxy trust, and HTTPS certificate validation.
+- Rate limits and quotas on cloud APIs.
+- Cloud logs recording principal, account, resource, source network, and action.
+
+**Never disable TLS certificate verification** to fix federation errors; doing so exposes tokens/credentials to theft or MITM attacks.
+
+## 13. Identity Lifecycle Operations and Migration from Static Credentials
+
+### 13.1. Start with an Inventory
+
+Build a catalog:
+
+| Field | Example Data to Track |
 | --- | --- |
 | Workload owner | Team orders/export-worker |
 | Cluster/namespace/KSA | Cluster ID, `orders-prod/export-worker` |
-| Cloud mechanism | EKS IRSA, EKS Pod Identity, GKE WIF, AKS Entra hoặc khác |
-| Cloud role/principal | Role ID/client ID theo định danh nội bộ |
-| Trust | Issuer/subject/audience hoặc association KSA |
-| IAM effective rights | Actions/resources/conditions đã duyệt |
-| SDK/version | Credential provider hỗ trợ refresh |
-| External dependencies | STS, cloud API, DNS, private endpoints |
-| Existing keys | Access keys cũ đang dùng ở đâu và ai sở hữu |
-| Observability | Audit log, deny errors, credential refresh signals |
-| Removal plan | Khi workload bị xóa/đổi owner thì thu hồi gì |
+| Cloud mechanism | EKS IRSA, EKS Pod Identity, GKE WIF, AKS Entra, or other |
+| Cloud role/principal | Role ID/client ID per internal naming |
+| Trust | Issuer/subject/audience or KSA association |
+| Effective IAM rights | Approved actions/resources/conditions |
+| SDK/version | Refresh-capable credential provider |
+| External dependencies | STS, cloud APIs, DNS, private endpoints |
+| Existing keys | Where legacy access keys are used and who owns them |
+| Observability | Audit logs, deny metrics, credential refresh signals |
+| Removal plan | What gets revoked when workload is deleted or changes owners |
 
-Không ghi **secret values** vào bảng inventory. ARN, role ID hoặc client ID có thể là metadata nội bộ, vẫn cần xử lý theo quy định tổ chức.
+Never store **secret values** in inventory tables. Even ARNs, role IDs, or client IDs are internal metadata that should be handled per corporate rules.
 
-### 13.2. Migrate theo giai đoạn
+### 13.2. Phased Migration
 
 ```mermaid
 flowchart TD
     A["Inventory keys / SDK / cloud actions"]
-    B["Tạo KSA riêng và trust hẹp"]
-    C["Tạo IAM policy least privilege"]
-    D["Staging test token exchange\nvà positive/negative IAM"]
-    E["Canary workload dùng default SDK chain"]
-    F["Verify cloud principal thực\nvà token refresh"]
-    G["Loại bỏ static credentials\ntrong ứng dụng/secret theo quy trình"]
-    H["Rollout production + audit alerts"]
-    I["Revoke và dọn keys cũ\nsau khi xác nhận không còn phụ thuộc"]
+    B["Create dedicated KSA and narrow trust"]
+    C["Create least-privilege IAM policy"]
+    D["Staging test token exchange\nand positive/negative IAM"]
+    E["Canary workload using default SDK chain"]
+    F["Verify real cloud principal\nand token refresh"]
+    G["Remove static credentials\nin app/secrets per process"]
+    H["Roll out production + audit alerts"]
+    I["Revoke and clean old keys\nafter confirming zero dependencies"]
     A --> B --> C --> D --> E --> F --> G --> H --> I
 ```
 
-Một lỗi migration thường gặp là **cả token federated và static credentials vẫn được inject**; ứng dụng thành công nhờ khóa cũ và không ai biết workload identity chưa hoạt động. Phải kiểm tra principal thật và **negative tests** trước khi thu hồi khóa cũ.
+A common migration pitfall occurs when **both federated tokens and static credentials remain injected**; the app keeps working via the old key and nobody notices workload identity isn't active. Verify the actual principal and run **negative tests** before revoking legacy keys.
 
-### 13.3. Revoke không đồng nghĩa kill Pod là đủ
+### 13.3. Revoking Requires More Than Killing Pods
 
-Nếu workload bị xâm nhập:
+If a workload is compromised:
 
-1. Khoanh vùng Pod/node/network, đánh giá token/temporary credentials đã lộ.
-2. Theo platform, thu hồi trust/association hoặc quyền IAM, vô hiệu hóa identity bị lạm dụng.
-3. Xem thời gian sống của credentials **đã được cấp**, audit và session-revocation semantics của cloud.
-4. Rotate secrets/key liên quan nếu có.
-5. Điều tra các cloud API calls bất thường và phạm vi dữ liệu bị truy cập.
-6. Khôi phục workload bằng image/config sạch, namespace ownership/RBAC an toàn.
-7. Cập nhật detection để không xảy ra lần nữa.
+1. Quarantine the Pod/node/network and assess exposed tokens/temporary credentials.
+2. Per platform, revoke the trust/association or IAM permissions and disable the abused identity.
+3. Account for the lifetime of **already-issued** credentials, audit logs, and cloud session-revocation semantics.
+4. Rotate related secrets/keys if applicable.
+5. Investigate anomalous cloud API calls and accessed data scope.
+6. Restore the workload with clean images/configs, secure namespace ownership, and tight RBAC.
+7. Update detections to prevent recurrence.
 
-Xóa Pod có thể chặn token projection mới, nhưng **không bảo đảm mọi phiên cloud đã nhận được lập tức biến mất**. Không tuyên bố sự cố đã đóng chỉ dựa vào `kubectl delete pod`.
+Deleting a Pod blocks future token projections, yet **does not guarantee all existing cloud sessions vanish immediately**. Never declare an incident closed based solely on `kubectl delete pod`.
 
-### 13.4. Định kỳ review trust khi tái cấu trúc cluster
+### 13.4. Re-Audit Trusts Periodically and During Cluster Restructuring
 
-Các thay đổi dễ làm federation hỏng hoặc mở quá rộng:
+Changes that commonly break federation or accidentally widen it:
 
-- Tạo lại cluster khiến OIDC issuer đổi.
-- Chuyển namespace hoặc tên ServiceAccount.
-- Đổi cloud account/project/tenant.
-- Thay SDK version/default credential chain.
-- Đổi policy quota, node pool metadata server hoặc Pod Identity Agent.
-- Thay annotations/labels cho webhook.
-- Bật default-deny NetworkPolicy mà quên egress STS.
-- Rotate signing keys/JWKS/CA mà verifier không cập nhật.
-- Chuyển từ IRSA sang EKS Pod Identity hoặc ngược lại.
+- Recreating a cluster, changing the OIDC issuer URL.
+- Changing namespaces or ServiceAccount names.
+- Moving cloud accounts/projects/tenants.
+- Upgrading SDK versions/default credential chains.
+- Changing quotas, node pool metadata servers, or Pod Identity Agents.
+- Changing webhook annotations/labels.
+- Enabling default-deny NetworkPolicies while forgetting STS egress.
+- Rotating signing keys/JWKS/CAs without updating verifiers.
+- Migrating from IRSA to EKS Pod Identity or vice versa.
 
-Mỗi thay đổi cần test **identity binding + IAM permissions + refresh + network path**, không chỉ Pod Ready.
+Every such change requires re-testing **identity binding + IAM permissions + refresh + network path**, not just Pod Ready.
 
-## 14. Kiểm chứng bằng những test không cần xem token value
+## 14. Verifying with Tests That Never Expose Token Values
 
-### 14.1. Positive test: đúng workload, đúng resource
+### 14.1. Positive Test: Right Workload, Right Resource
 
-Trên staging, với SDK và cloud identity được platform chuẩn bị:
+In staging, with SDK and cloud identity prepared by the platform:
 
 ```text
 Pod orders/export-worker
-  → SDK lấy credentials bằng Workload Identity
-  → gọi một API read-only hoặc ghi object thử vào đúng test prefix
-  → nhận thành công
-  → cloud audit xác nhận role/principal dự kiến
+  → SDK obtains credentials via Workload Identity
+  → calls a read-only API or writes a test object to the exact test prefix
+  → succeeds
+  → cloud audit confirms the expected role/principal
 ```
 
-**Đừng chỉ dựa vào HTTP 200**: request có thể đã được thực hiện bằng credential fallback không mong muốn. Cần audit identity thật.
+**Never rely solely on HTTP 200**: the call might have used an unintended credential fallback. Always check the real audited identity.
 
-### 14.2. Negative test: khác KSA, khác resource
+### 14.2. Negative Test: Different KSA, Different Resource
 
 ```text
 Pod orders/another-worker
-  → không được assume cloud role export-worker
+  → must NOT assume cloud role export-worker
 
 Pod orders/export-worker
-  → không được đọc secrets/payments hoặc xóa bucket khác
+  → must NOT read secrets/payments or delete other buckets
 ```
 
-Những thử nghiệm này phải được thiết kế **không gây hại**: yêu cầu truy cập một tài nguyên thử nghiệm được tạo để kiểm tra quyền, không chạy API xóa/sửa production để thử deny.
+These tests must be **harmless**: attempt to access a dedicated test resource without permissions rather than running destructive production writes/deletes to confirm denies.
 
-### 14.3. Rotation/expiry test
+### 14.3. Rotation/Expiry Test
 
-Một request thành công lúc Pod mới tạo **chưa** chứng minh SDK có thể refresh sau nhiều giờ. Trong sandbox:
+A successful request right after Pod startup **does not** prove the SDK refreshes cleanly hours later. In sandbox:
 
-- Cho workload sống qua ít nhất một khoảng token/credential refresh thực.
-- Không giữ nguyên token ở application memory từ lần startup.
-- Kiểm tra không có 401/expired token sau một vòng refresh.
-- Theo dõi STS throttling nếu nhiều Pods đồng loạt scale-up.
-- Xác minh rollback khi identity endpoint tạm thời lỗi.
+- Keep the workload running across at least one full token/credential refresh cycle.
+- Do not cache startup tokens in application memory.
+- Confirm zero 401/expired-token errors after refresh.
+- Watch for STS throttling if many Pods scale up simultaneously.
+- Verify graceful handling/rollback if identity endpoints briefly fail.
 
-Không kéo TTL thành nhiều ngày để “giảm số request STS” khi chưa đánh giá rủi ro và policy provider.
+Never extend TTLs to days just to "reduce STS calls" without evaluating risk and provider policy.
 
-### 14.4. Failure injection an toàn
+### 14.4. Safe Failure Injection
 
-Trong namespace sandbox, có thể thử **điều kiện trust giả lập** bằng thiết kế không phát hành token cho role nhạy cảm:
+In a sandbox namespace, test **mock trust failure conditions** designed never to mint tokens for sensitive roles:
 
-- Workload dùng một KSA khác không nằm trong trust.
-- Resource test không nằm trong IAM allowlist.
-- Application config dùng vùng/endpoint test sai có kiểm soát.
+- Workload uses a different KSA excluded from trust.
+- Test resource sits outside the IAM allowlist.
+- App config points to a controlled wrong test region/endpoint.
 
-Không chỉnh IAM trust của production hoặc tắt identity service toàn cluster để thử kịch bản lỗi.
+Never alter production IAM trusts or shut down cluster-wide identity services to simulate failures.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “ServiceAccount là cloud IAM role.” | KSA là identity Kubernetes; cloud principal/role tồn tại và được quản lý riêng. |
-| “RoleBinding RBAC cấp quyền S3/Cloud Storage.” | RBAC điều khiển Kubernetes API, không thay cloud IAM. |
-| “Gắn annotation KSA là cloud đã tự trust.” | Trust/association và IAM bindings phải tồn tại đúng ở cloud. |
-| “Một token KSA có thể dùng cho mọi audience.” | Audience phải khớp verifier/token exchange. |
-| “Hai ServiceAccount cùng tên ở hai namespace giống nhau.” | Subject chứa namespace và tên. |
-| “KSA cùng namespace/name ở hai cluster là cùng identity.” | Issuer/cluster trust cũng quan trọng. |
-| “JWT chứa tên workload nên ai cũng kiểm tra được mà không cần chữ ký.” | Verifier phải xác thực chữ ký/issuer/audience/expiry. |
-| “Token ngắn hạn thì có thể công khai trong log.” | Token còn sống vẫn có thể bị lạm dụng. |
-| “Pod bị xóa thì mọi cloud credentials hết hiệu lực tức thì.” | Session credentials đã cấp có TTL/revoke semantics riêng. |
-| “`automountServiceAccountToken: false` cấm mọi token projection.” | Nó tắt auto-mount; Pod vẫn có thể yêu cầu projection tường minh. |
-| “GKE WIF bắt buộc luôn có Google service account annotation.” | Có mô hình IAM principal direct access và impersonation. |
-| “EKS IRSA và EKS Pod Identity là cùng một cơ chế.” | Trust/credential delivery và cấu hình khác nhau. |
-| “AKS chỉ cần Pod label là có quyền Key Vault.” | Cần KSA, federation trust, managed/app identity và authorization. |
-| “Pod có cloud role thì tự có quyền `list secrets` trong cluster.” | Cloud IAM và Kubernetes RBAC độc lập. |
-| “SDK request thành công tức đã dùng workload identity.” | Có thể dùng static env/node metadata credential fallback. |
-| “Role có quyền cloud lớn nhưng token chỉ sống 10 phút nên an toàn.” | Quyền và blast radius vẫn có thể quá rộng. |
-| “Namespace là ranh giới an toàn tuyệt đối.” | Phải quản lý quyền tạo Pod, dùng KSA, runtime/node và IAM. |
-| “NetworkPolicy egress chặn cloud SDK thì nên mở all traffic.” | Mở đúng DNS, STS/identity và cloud API endpoints theo platform. |
-| “Cloud API trả 403 luôn nghĩa issuer sai.” | Có thể trust đã đúng nhưng IAM/resource policy deny. |
-| “VPA/HPA hoặc Pod Ready chứng minh cloud identity vẫn khỏe.” | Cần test identity, token refresh và cloud API thật. |
-| “Dùng Cloud SDK là không cần audit nữa.” | Cần quan sát principal, quyền, requests và sự cố credential. |
+| "A ServiceAccount is a cloud IAM role." | KSA is a Kubernetes identity; cloud principals/roles exist and are governed separately. |
+| "An RBAC RoleBinding grants S3/Cloud Storage permissions." | RBAC governs the Kubernetes API, not cloud IAM. |
+| "Adding a KSA annotation makes the cloud trust it automatically." | Cloud trust/association and IAM bindings must also be configured properly. |
+| "One KSA token works for every audience." | Audience must match the verifier/token exchange. |
+| "Two ServiceAccounts with the same name in different namespaces are identical." | Subject includes both namespace and name. |
+| "KSAs with the same namespace/name on two clusters share one identity." | Issuer/cluster trust also distinguishes them. |
+| "JWT contains the workload name, so anyone can validate it without checking signatures." | Verifiers must validate signature/issuer/audience/expiry. |
+| "Short-lived tokens are safe to print in logs." | Active tokens can still be abused while unexpired. |
+| "Deleting a Pod invalidates all cloud credentials immediately." | Already-issued session credentials follow their own TTL/revocation semantics. |
+| "`automountServiceAccountToken: false` blocks all token projection." | It disables auto-mounting; Pods can still request explicit projections. |
+| "GKE WIF always requires a Google service account annotation." | Direct IAM principal access and impersonation models both exist. |
+| "EKS IRSA and EKS Pod Identity are the same mechanism." | Trust setup, credential delivery, and configuration differ. |
+| "AKS needs only a Pod label to read Key Vault." | Requires KSA, federation trust, managed/app identity, and resource authorization. |
+| "A Pod with a cloud role automatically gets `list secrets` in the cluster." | Cloud IAM and Kubernetes RBAC are independent. |
+| "SDK request succeeding proves workload identity works." | It could be falling back to static env vars or node metadata credentials. |
+| "A role has broad cloud rights, yet the token lives only 10 minutes so it's safe." | Permissions and blast radius can still be far too wide. |
+| "A namespace is an absolute security boundary." | Pod creation rights, KSA selection, runtime/node security, and IAM must all be governed. |
+| "Egress NetworkPolicy blocked the cloud SDK, so open all traffic." | Open strictly DNS, STS/identity, and required cloud API endpoints per platform. |
+| "Cloud API returning 403 always means the issuer is wrong." | Trust may be fine while IAM/resource policy denied the call. |
+| "VPA/HPA or Pod Ready proves cloud identity is healthy." | Must test identity, token refresh, and live cloud API calls. |
+| "Using the Cloud SDK means auditing is unnecessary." | Always monitor principals, permissions, requests, and credential anomalies. |
 
-## 16. Checklist triển khai workload identity an toàn
+## 16. Secure Workload Identity Implementation Checklist
 
-### 16.1. Danh tính và quyền
+### 16.1. Identity and Permissions
 
-- [ ] Workload có KSA **riêng**, không dùng `default` chung cho nhiều app nhạy cảm.
-- [ ] Namespace và quyền create/update Pod/ServiceAccount được giới hạn theo owner.
-- [ ] Cloud trust ràng issuer/cluster và exact subject/namespace/name khi cơ chế hỗ trợ.
-- [ ] Audience của token đúng endpoint token exchange/SDK theo provider.
-- [ ] Cloud role/principal chỉ có actions/resources/conditions tối thiểu.
-- [ ] Kubernetes RBAC của KSA không rộng hơn nhu cầu Kubernetes API.
-- [ ] Cloud IAM và Kubernetes RBAC được review **độc lập**.
-- [ ] Không có wildcard trust, role admin hoặc access key dùng chung không được phê duyệt.
-- [ ] Có quy trình thu hồi trust/association khi KSA, namespace, cluster hoặc owner thay đổi.
-- [ ] Đã xét nguy cơ ServiceAccount name reuse/namespace takeover.
+- [ ] Workload has a **dedicated** KSA rather than sharing `default` across sensitive apps.
+- [ ] Namespace and Pod/ServiceAccount create/update permissions are restricted by owner.
+- [ ] Cloud trust binds issuer/cluster and exact subject/namespace/name where supported.
+- [ ] Token audience matches the provider's token-exchange/SDK endpoint.
+- [ ] Cloud role/principal holds strictly minimal actions/resources/conditions.
+- [ ] KSA's Kubernetes RBAC does not exceed real Kubernetes API needs.
+- [ ] Cloud IAM and Kubernetes RBAC are reviewed **independently**.
+- [ ] No wildcard trusts, admin roles, or unapproved shared access keys exist.
+- [ ] Process exists to revoke trusts/associations when KSA, namespace, cluster, or owner changes.
+- [ ] ServiceAccount name reuse / namespace takeover risks are addressed.
 
-### 16.2. Token/SDK/credential delivery
+### 16.2. Token / SDK / Credential Delivery
 
-- [ ] Platform đã xác minh provider mechanism (IRSA/Pod Identity/GKE WIF/AKS Entra hoặc khác).
-- [ ] Các thành phần cần thiết (issuer, webhook, agent, metadata server, cloud STS trust) đã sẵn sàng.
-- [ ] SDK phiên bản được duyệt hỗ trợ credential chain và refresh tự động.
-- [ ] Không có cloud access key tĩnh bị ưu tiên do env/profile/metadata fallback.
-- [ ] Không in JWT, session token, access key hoặc secret value ra log/terminal/chat.
-- [ ] Token audience và TTL có chủ đích; không kéo dài vô hạn.
-- [ ] Pod không auto-mount Kubernetes API token nếu không cần, theo compatibility của cloud integration.
-- [ ] Runtime token file/mount/Pod security phù hợp, giảm quyền root và khả năng đọc ngoài process.
-- [ ] Đã kiểm tra cloud credential refresh sau thời điểm token ban đầu hết hạn.
-- [ ] Có mô hình incident response khi projected token hoặc temporary credentials bị lộ.
+- [ ] Platform confirmed provider mechanism (IRSA/Pod Identity/GKE WIF/AKS Entra or other).
+- [ ] Required components (issuer, webhook, agent, metadata server, cloud STS trust) are ready.
+- [ ] Approved SDK version supports credential chains and automatic refresh.
+- [ ] No static cloud access keys take precedence via env/profile/metadata fallback.
+- [ ] No JWTs, session tokens, access keys, or secret values are printed to logs/terminals/chat.
+- [ ] Token audience and TTL are intentional, never set indefinitely.
+- [ ] Pods disable default Kubernetes API token automount when unneeded, compatible with cloud integration.
+- [ ] Runtime token files/mounts/Pod security follow least privilege (non-root, restricted reads).
+- [ ] Cloud credential refresh has been verified past initial token expiration.
+- [ ] Incident response plan covers leaked projected tokens or temporary credentials.
 
-### 16.3. Mạng và vận hành
+### 16.3. Networking and Operations
 
-- [ ] DNS từ Pod tới resolver hoạt động.
-- [ ] Egress tới STS/identity endpoint và cloud API được phép **theo mạng cần thiết**.
-- [ ] TLS verification hoạt động; không tắt kiểm tra certificate để chữa lỗi.
-- [ ] HPA/rollout/Pod recreation không làm SDK nhận credentials sai hoặc quá tải STS.
-- [ ] Cloud audit ghi đúng workload principal/role thực tế, không phải node role.
-- [ ] Có positive và negative tests với tài nguyên sandbox không nhạy cảm.
-- [ ] Có cảnh báo token exchange failures, 401/403, anomalous API access và credential fallback.
-- [ ] Có runbook cho issuer rotation/cluster recreation/namespace rename.
-- [ ] Cloud trust/IAM và KSA/PodTemplate được quản lý nhất quán trong IaC/GitOps.
-- [ ] Khi dọn workload, đã thu hồi IAM association/trust và credentials cũ theo runbook.
+- [ ] DNS from Pods to resolvers works.
+- [ ] Egress to STS/identity endpoints and cloud APIs is allowed **strictly as needed**.
+- [ ] TLS verification is active; certificate checks are never bypassed to fix errors.
+- [ ] HPA/rollouts/Pod recreations do not misroute SDK credentials or overload STS.
+- [ ] Cloud audit logs record the actual workload principal/role, not the node role.
+- [ ] Positive and negative tests exist against non-sensitive sandbox resources.
+- [ ] Alerts exist for token exchange failures, 401/403s, anomalous API access, and credential fallbacks.
+- [ ] Runbooks cover issuer rotation, cluster recreation, and namespace renames.
+- [ ] Cloud trust/IAM and KSA/PodTemplates are managed consistently in IaC/GitOps.
+- [ ] Decommissioning workloads revokes IAM associations/trusts and stale credentials per runbook.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Workload identity giải quyết vấn đề chính nào của cloud access key dài hạn trong Pod?
-2. Kubernetes ServiceAccount và cloud IAM role khác nhau ở điểm nào?
-3. `RoleBinding` của Kubernetes có thể trực tiếp cấp quyền đọc S3/Cloud Storage không?
-4. Trong subject `system:serviceaccount:orders:export-worker`, hai thành phần nào xác định identity namespaced?
-5. Vì sao chỉ kiểm tra `sub` là chưa đủ khi nhiều cluster có KSA trùng tên?
-6. Claims `iss`, `sub`, `aud` và `exp` có vai trò gì?
-7. Verifier có cần kiểm chứng chữ ký token ngoài việc đọc JWT payload không?
-8. Token dành cho Kubernetes API có đương nhiên được STS cloud chấp nhận không?
-9. Vì sao không in `serviceAccountToken` ra log dù nó chỉ sống ngắn?
-10. TokenRequest/projected token khác Secret token dài hạn kiểu cũ ở đâu?
-11. `automountServiceAccountToken: false` có ngăn projection tường minh trong Pod không?
-12. Federation trust và cloud IAM permissions phân chia trách nhiệm thế nào?
-13. Cloud token exchange thành công nhưng API trả 403, nên kiểm tra lớp nào?
-14. Nếu SDK báo no credentials, cần xem những nguồn identity nào?
-15. Vì sao không dùng KSA `default` có quyền cloud cho tất cả Pod namespace?
-16. Một user có quyền tạo Pod trong namespace có thể lợi dụng ServiceAccount đặc quyền thế nào?
-17. Tại sao namespace ownership phải đi cùng IAM trust review?
-18. GKE Workload Identity Federation có những mô hình cấp quyền IAM phổ biến nào?
-19. EKS IRSA sử dụng AWS STS API nào để đổi token sang credentials?
-20. EKS Pod Identity khác IRSA ở liên kết danh tính và thành phần nhận credentials ra sao?
-21. Trong AKS Microsoft Entra Workload ID, federated identity credential và Pod label/annotation có vai trò gì?
-22. Tại sao một annotation KSA chưa đủ để đọc Key Vault?
-23. Vì sao cloud SDK có thể vẫn dùng node role hoặc static key dù workload identity đã được cấu hình?
-24. Khi chuyển từ static key, làm sao chứng minh ứng dụng thực sự dùng role mới?
-25. Vì sao xoá Pod không chắc thu hồi ngay cloud credentials đã cấp?
-26. Trong lab, file projected token chỉ được kiểm tra là không rỗng: điều gì đã được chứng minh?
-27. Vì sao lab dùng audience `wi-lab.example.invalid` không thể làm bằng chứng cloud federation hoạt động?
-28. Khi NetworkPolicy default-deny egress được áp, có những hop mạng nào cần xem để credential exchange chạy được?
-29. Clock skew có thể gây lỗi token nào?
-30. Cloud IAM role chỉ đọc một bucket prefix nhưng application gặp 403 khi xóa bucket khác: đó có thể là kết quả đúng không?
-31. Vì sao metadata server/node identity cần được tách khỏi cloud workload identity?
-32. Nếu KSA bị xóa và tạo lại cùng namespace/name, exact subject trust có thể còn match không?
-33. Vì sao imagePullSecret và Workload Identity không giải quyết cùng một tác vụ?
-34. Một token JWT bị lộ trong CI log cần xử lý thế nào?
-35. Làm sao giám sát lỗi refresh credentials xuất hiện sau vài giờ chứ không phải ngay khi Pod startup?
-36. Vì sao một container non-root vẫn cần các kiểm soát IAM/runtime khác?
-37. Khi nào nên dùng workload identity trực tiếp thay vì cấp Kubernetes RBAC cho ứng dụng?
-38. Quy trình thay đổi cluster OIDC issuer cần kiểm tra những thứ gì?
-39. Tại sao positive test HTTP 200 chưa đủ chứng minh least privilege?
-40. Một migration từ IRSA sang EKS Pod Identity có thể chỉ đổi annotation ServiceAccount rồi xong không?
+1. What core problem of long-lived cloud access keys in Pods does workload identity solve?
+2. How do a Kubernetes ServiceAccount and a cloud IAM role differ?
+3. Can a Kubernetes `RoleBinding` directly grant permission to read S3/Cloud Storage?
+4. In subject `system:serviceaccount:orders:export-worker`, which two parts define the namespaced identity?
+5. Why is checking `sub` alone insufficient when multiple clusters share identical KSA names?
+6. What roles do claims `iss`, `sub`, `aud`, and `exp` play?
+7. Must a verifier validate the token signature beyond decoding the JWT payload?
+8. Is a token issued for the Kubernetes API automatically accepted by cloud STS?
+9. Why should you never print `serviceAccountToken` to logs even if it is short-lived?
+10. How do TokenRequest/projected tokens differ from legacy long-lived Secret tokens?
+11. Does `automountServiceAccountToken: false` block explicit projections inside a Pod?
+12. How do federation trust and cloud IAM permissions divide responsibilities?
+13. Cloud token exchange succeeds yet the cloud API returns 403—which layer should you check?
+14. If the SDK reports "no credentials," which identity sources should you inspect?
+15. Why avoid giving a cloud-privileged `default` KSA to every Pod in a namespace?
+16. How could a user permitted to create Pods in a namespace abuse a privileged ServiceAccount?
+17. Why must namespace ownership be reviewed alongside IAM trust?
+18. What are the two common IAM permission models in GKE Workload Identity Federation?
+19. Which AWS STS API does EKS IRSA call to exchange tokens for credentials?
+20. How does EKS Pod Identity differ from IRSA in identity linkage and credential delivery?
+21. In AKS Microsoft Entra Workload ID, what roles do federated identity credentials and Pod labels/annotations play?
+22. Why is a KSA annotation alone insufficient to read Key Vault?
+23. Why might a cloud SDK still use a node role or static key even after workload identity is configured?
+24. When migrating off static keys, how do you prove the app actually uses the new role?
+25. Why does deleting a Pod not guarantee immediate revocation of already-issued cloud credentials?
+26. In the lab, the projected token file is checked only to be non-empty: what has been proven?
+27. Why cannot the lab's `wi-lab.example.invalid` audience prove cloud federation works?
+28. When a default-deny egress NetworkPolicy is active, which network hops must be checked for credential exchange to work?
+29. Which token errors can clock skew cause?
+30. A cloud IAM role permits reading only one bucket prefix, and the app gets 403 trying to delete another bucket: could that be the expected result?
+31. Why must metadata servers/node identities be separated from cloud workload identities?
+32. If a KSA is deleted and recreated with the same namespace/name, might an exact-subject trust still match?
+33. Why do `imagePullSecret` and Workload Identity solve different tasks?
+34. How must a JWT exposed in CI logs be handled?
+35. How do you monitor credential refresh failures that surface hours after Pod startup?
+36. Why does a non-root container still require other IAM/runtime controls?
+37. When should workload identity be used directly without granting Kubernetes RBAC to the app?
+38. What must be verified when changing a cluster's OIDC issuer?
+39. Why is a positive HTTP 200 test insufficient to prove least privilege?
+40. Can migrating from IRSA to EKS Pod Identity be completed merely by swapping a ServiceAccount annotation?
 
-**Gợi ý trả lời:** (1) tránh credentials tĩnh lâu hạn và chia sẻ, dùng credentials ngắn hạn gắn workload; (2) identity Kubernetes namespaced và principal IAM cloud khác hệ quyền; (3) không; (4) namespace và ServiceAccount name; (5) issuer/cluster trust khác; (6) nơi phát hành, chủ thể, bên nhận, thời hạn; (7) có; (8) không; (9) token còn hạn vẫn bị lạm dụng; (10) scoped audience/TTL, rotate và không cần Secret token tồn tại lâu; (11) không, chỉ tắt auto-mount; (12) trust chọn ai được nhận role, IAM chọn role làm gì; (13) cloud IAM/resource policy; (14) KSA/Pod projection, webhook/agent, metadata, SDK chain, static env; (15) mở rộng blast radius; (16) tạo Pod dùng KSA ấy nếu không có guardrail; (17) chủ namespace có thể tạo workload được trust; (18) direct IAM principal và service account impersonation; (19) `AssumeRoleWithWebIdentity`; (20) association + agent/EKS Auth thay vì role annotation IRSA cùng đường OIDC STS; (21) cấu hình trust và injection/SDK flow; (22) cần authorization cloud; (23) credential chain/fallback; (24) xem cloud audit principal, loại static env, negative test; (25) cloud sessions có TTL/revocation semantics riêng; (26) KSA/token projection hoạt động; (27) không có cloud trust và audience ấy chỉ là ví dụ; (28) DNS, identity/STS endpoint, cloud API; (29) expired/not-yet-valid hoặc chữ ký timestamp; (30) có, quyền từ chối là expected; (31) node quyền hạ tầng khác workload quyền ứng dụng; (32) có thể nếu trust chỉ nhìn iss/sub/aud và namespace ownership không đổi; (33) kubelet kéo image so với app gọi cloud; (34) incident, redact/thu hồi/rotate theo quyền và audit; (35) quan sát workload qua nhiều chu kỳ TTL và cloud STS/error metrics; (36) process vẫn có thể đọc token cấp cho nó; (37) khi chỉ cần cloud API, không cần quyền Kubernetes API; (38) issuer/JWKS/trust/audience, Pod refresh, IAM audit, regression tests; (39) có thể dùng sai principal hoặc quyền rộng hơn cần; (40) không, cần association, agent, IAM trust/SDK và migration test.
+**Answer Key:** (1) Eliminates static long-lived shared credentials, replacing them with short-lived workload-bound credentials; (2) Namespaced Kubernetes identity vs. cloud IAM principal in separate systems; (3) No; (4) Namespace and ServiceAccount name; (5) Issuer/cluster trust differs; (6) Issuer, subject, intended recipient, expiration; (7) Yes; (8) No; (9) Unexpired tokens remain abusable; (10) Scoped audience/TTL, rotation, no long-lived Secret tokens needed; (11) No, disables auto-mount only; (12) Trust decides who assumes the role, IAM decides what the role can do; (13) Cloud IAM/resource policy; (14) KSA/Pod projection, webhook/agent, metadata, SDK chain, static env; (15) Expands blast radius; (16) Create Pods specifying that KSA if no guardrails block it; (17) Namespace owners can launch workloads matching trusted subjects; (18) Direct IAM principal and service account impersonation; (19) `AssumeRoleWithWebIdentity`; (20) Association + agent/EKS Auth instead of IRSA role annotation and OIDC STS flow; (21) Trust config and injection/SDK flow; (22) Cloud authorization is also needed; (23) Credential chain fallback; (24) Check cloud audit principal, remove static env, run negative tests; (25) Cloud sessions have independent TTL/revocation semantics; (26) KSA/token projection works; (27) No cloud trust exists and that audience is only a lab placeholder; (28) DNS, identity/STS endpoint, cloud APIs; (29) Expired/not-yet-valid or request-signing timestamps; (30) Yes, denial is the expected outcome; (31) Node infrastructure permissions differ from per-app workload permissions; (32) Possibly, if trust checks only `iss`/`sub`/`aud` and namespace ownership did not change; (33) Kubelet pulling images vs. app calling cloud APIs; (34) Treat as incident: redact/revoke/rotate per permissions and audit; (35) Observe workloads across multiple TTL cycles and monitor cloud STS/error metrics; (36) Processes can still read tokens granted to them; (37) When the app needs cloud APIs only, not Kubernetes APIs; (38) Issuer/JWKS/trust/audience, Pod refresh, IAM audit, regression tests; (39) May have used wrong fallback principal or overly broad permissions; (40) No; requires associations, agent, IAM trust/SDK alignment, and migration testing.
 
-## Tổng kết
+## Summary
 
-**Workload identity là cách liên kết danh tính của ứng dụng trong Kubernetes với danh tính ở cloud mà không phải nhúng access key dài hạn vào Pod.** Cơ chế thường dựa trên ServiceAccount, bằng chứng identity ngắn hạn, kiểm chứng `issuer/subject/audience/expiration` hoặc association/agent tương ứng, rồi cấp cloud credentials với IAM permissions được giới hạn. **Kubernetes RBAC và cloud IAM là hai hệ authorization độc lập**, cần được thiết kế và kiểm toán riêng.
+**Workload identity links an application's Kubernetes identity to a cloud identity without embedding long-lived access keys inside Pods.** It typically relies on a ServiceAccount, short-lived identity proof, verification of `issuer/subject/audience/expiration` or matching associations/agents, and issuing cloud credentials with tightly scoped IAM permissions. **Kubernetes RBAC and cloud IAM are two independent authorization systems** that must be designed and audited separately.
 
-Trong vận hành, điều quan trọng nhất là **ràng buộc đúng workload và đúng tài nguyên**: ServiceAccount riêng theo namespace, trust đúng issuer/subject/audience, cloud role tối thiểu, SDK refresh đúng, không có static credential fallback và egress cần thiết tới identity endpoint/cloud API. GKE WIF for GKE, EKS IRSA, EKS Pod Identity và AKS Microsoft Entra Workload ID đều phục vụ mục tiêu này nhưng **khác về cấu hình và đường cấp credentials**.
+In operations, what matters most is **narrowly binding the right workload to the right resources**: dedicated per-namespace ServiceAccounts, exact issuer/subject/audience trusts, minimal cloud roles, proper SDK refresh, zero static credential fallbacks, and strictly necessary egress to identity endpoints and cloud APIs. GKE WIF for GKE, EKS IRSA, EKS Pod Identity, and AKS Microsoft Entra Workload ID all serve this goal while **differing in configuration and credential delivery**.
 
-Một Pod Ready, một annotation ServiceAccount hoặc một API request thành công **chưa chứng minh cloud identity hoạt động an toàn**. Hãy kiểm tra **Pod/KSA → token projection/agent → federation trust → cloud principal thực tế → IAM authorization → audit/refresh**, thử cả request được phép và bị từ chối, không bao giờ hiển thị token thật trong quá trình chẩn đoán. Chỉ khi toàn bộ chuỗi đó được chứng minh, workload identity mới giảm đáng kể rủi ro credentials đồng thời giữ được khả năng triển khai, autoscaling và khắc phục sự cố trên cluster một cách an toàn.
-
+A Ready Pod, a ServiceAccount annotation, or one successful API request **does not prove cloud identity is operating securely**. Verify the entire chain **Pod/KSA → token projection/agent → federation trust → actual cloud principal → IAM authorization → auditing/refresh**, test both allowed and denied actions, and never print real tokens while diagnosing. Only when that entire chain is verified does workload identity substantially reduce credential risk while preserving safe cluster deployment, autoscaling, and troubleshooting.

@@ -1,12 +1,12 @@
-# Cuộc đua giữa kiểm tra tồn tại và thêm bản ghi
+# The Check-Then-Insert Race Condition
 
-Mẫu “kiểm tra chưa có rồi mới insert” rất dễ gặp trong ứng dụng MyBatis: tạo tài khoản, đăng ký một SKU hoặc ghi một mã yêu cầu chưa từng sử dụng. Nhưng kết quả kiểm tra chỉ đúng tại thời điểm đọc. Một giao dịch khác có thể chèn cùng khóa trước khi giao dịch hiện tại thực hiện insert.
+The "check if not exists, then insert" pattern is very common in MyBatis applications: creating an account, registering a SKU, or recording an unused request ID. However, the check result is only accurate at the moment it is read. Another transaction can insert the same key before the current transaction executes its insert.
 
-Vì vậy, SELECT kiểm tra trước không phải cơ chế bảo đảm duy nhất. Ràng buộc duy nhất ở cơ sở dữ liệu phải bảo vệ quy tắc cuối cùng, còn application code cần quyết định rõ khi tranh chấp xảy ra: báo đã tồn tại, bỏ qua lần tạo trùng có chủ đích, hay trả lại kết quả của một yêu cầu tương đương.
+Therefore, a preceding SELECT check is not a uniqueness guarantee. A database unique constraint must enforce the final rule, while application code must decide clearly what happens when contention occurs: report that it already exists, skip an intentional duplicate creation, or return the result of an equivalent request.
 
-## 1. Cuộc đua diễn ra như thế nào?
+## 1. How does the race happen?
 
-Mã nhìn có vẻ hợp lý:
+Code that looks reasonable:
 
 ```java
 @Transactional
@@ -17,38 +17,38 @@ public void createItem(long tenantId, String sku, String name) {
 }
 ```
 
-Hai giao dịch có thể chạy xen kẽ:
+Two transactions can interleave:
 
-| Thời điểm | Giao dịch A | Giao dịch B |
+| Time | Transaction A | Transaction B |
 |---|---|---|
-| 1 | SELECT: chưa có SKU X | |
-| 2 | | SELECT: chưa có SKU X |
+| 1 | SELECT: SKU X does not exist | |
+| 2 | | SELECT: SKU X does not exist |
 | 3 | INSERT SKU X | |
 | 4 | | INSERT SKU X |
-| 5 | COMMIT | COMMIT hoặc lỗi theo constraint |
+| 5 | COMMIT | COMMIT or error per constraint |
 
-Nếu không có unique constraint, cả hai bản ghi có thể tồn tại. Nếu có constraint, cơ sở dữ liệu phân xử xung đột: một thao tác có thể phải chờ giao dịch kia và sau đó thành công hoặc thất bại theo trạng thái commit/rollback cùng ngữ nghĩa DB.
+Without a unique constraint, both records can end up existing. With a constraint, the database arbitrates the conflict: one operation may have to wait for the other transaction and then succeed or fail depending on commit/rollback status and DB semantics.
 
-Không cần hai máy để tái hiện. Hai request trên hai luồng, hai tác vụ nền hoặc hai tiến trình đều có thể tạo cùng mẫu xen kẽ.
+You do not need two machines to reproduce this. Two requests on two threads, two background jobs, or two processes can all produce the same interleaving pattern.
 
-## 2. Vì sao @Transactional không tự loại bỏ cuộc đua?
+## 2. Why doesn't @Transactional eliminate the race on its own?
 
-`@Transactional` tạo hoặc tham gia một đơn vị commit/rollback. Nó không mặc định khiến mọi giao dịch truy cập cùng bảng phải chạy tuần tự.
+`@Transactional` creates or joins a commit/rollback unit. It does not by default serialize every transaction accessing the same table.
 
-Ở các mức isolation thông thường, hai giao dịch đều có thể quan sát “không có bản ghi” trước khi một bên ghi. Thêm annotation vào toàn bộ đoạn check-then-insert giúp quản lý tính nguyên tử của mỗi luồng công việc, nhưng không thay thế quy tắc uniqueness.
+At typical isolation levels, two transactions can both observe "record does not exist" before either writes. Adding the annotation around the entire check-then-insert block helps manage the atomicity of each workflow, but it does not replace a uniqueness rule.
 
-Cache cũng không phải giải pháp:
+Caching is not a solution either:
 
-- Tắt cache không loại bỏ khoảng trống giữa SELECT và INSERT.
-- `useCache=false` không khóa dữ liệu và cũng không tắt local cache.
-- `clearCache()` không ngăn giao dịch khác insert.
-- Một cache dùng chung không tự thay thế constraint của cơ sở dữ liệu.
+- Disabling the cache does not eliminate the gap between SELECT and INSERT.
+- `useCache=false` does not lock data and does not disable the local cache.
+- `clearCache()` does not prevent another transaction from inserting.
+- A shared cache does not replace a database constraint.
 
-Đây là lỗi về đồng thời và bất biến dữ liệu, không chỉ là vấn đề một lần đọc bị cũ.
+This is a concurrency and data-invariant issue, not merely a stale-read issue.
 
-## 3. Định nghĩa khóa duy nhất theo nghiệp vụ
+## 3. Defining the unique key according to business rules
 
-Ví dụ mỗi tenant chỉ có một sản phẩm cho một SKU. Schema PostgreSQL minh họa:
+For example, each tenant can have only one product per SKU. Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE catalog_item (
@@ -60,20 +60,20 @@ CREATE TABLE catalog_item (
 );
 ```
 
-Ràng buộc gồm `tenant_id` và `sku`, không chỉ `sku`, vì quy tắc cho phép hai tenant khác nhau có cùng mã.
+The constraint includes both `tenant_id` and `sku`, not just `sku`, because the rule allows two different tenants to use the same code.
 
-Các cột khóa nghiệp vụ được đặt `NOT NULL`. Quy tắc unique đối với null có thể khác nhau giữa các hệ quản trị hoặc cấu hình; không dùng sự khác biệt đó để vô tình cho phép nhiều giá trị “chưa có khóa”.
+The business key columns are declared `NOT NULL`. Unique rules for nulls can differ across database engines or configurations; do not rely on those differences to accidentally allow multiple "keyless" values.
 
-Cần xác định rõ quy tắc so sánh:
+Comparison rules must be defined clearly:
 
-- SKU có phân biệt hoa/thường không?
-- Có bỏ khoảng trắng đầu/cuối không?
-- Có dạng chuẩn hóa nào phải áp dụng trước khi lưu không?
-- Khi soft-delete, khóa cũ còn được giữ hay được tái sử dụng?
+- Is SKU case-sensitive?
+- Should leading/trailing whitespace be trimmed?
+- Is there any normalization form that must be applied before storing?
+- Upon soft-delete, is the old key retained or reused?
 
-Cách chuẩn hóa trong Java và cách uniqueness được cơ sở dữ liệu thực thi phải thống nhất. Không tự viết `trim()` hoặc đổi chữ thường nếu hợp đồng nghiệp vụ không quy định như vậy.
+Normalization in Java and uniqueness enforcement in the database must align. Do not arbitrarily add `trim()` or lowercase conversion unless specified by the business contract.
 
-## 4. Phương án đơn giản: insert và để constraint phân xử
+## 4. Simple approach: insert and let the constraint arbitrate
 
 Mapper:
 
@@ -115,40 +115,40 @@ public class CatalogItemService {
 
     private void validateInput(String sku, String name) {
         if (sku == null || sku.isBlank() || name == null || name.isBlank()) {
-            throw new IllegalArgumentException("SKU và tên là bắt buộc");
+            throw new IllegalArgumentException("SKU and name are required");
         }
         if (sku.length() > 100 || name.length() > 200) {
-            throw new IllegalArgumentException("Dữ liệu vượt độ dài cho phép");
+            throw new IllegalArgumentException("Input exceeds allowed length");
         }
     }
 }
 ```
 
-Nếu SKU đã tồn tại, constraint bảo vệ dữ liệu bất kể kết quả SELECT trước đó ra sao. Với MyBatis-Spring và cơ chế dịch lỗi phù hợp, lỗi khóa trùng thường được biểu diễn bằng `DuplicateKeyException` hoặc một exception truy cập dữ liệu liên quan theo driver/translator.
+If the SKU already exists, the constraint protects the data regardless of what a prior SELECT returned. With MyBatis-Spring and proper error translation, a duplicate key error is usually represented by `DuplicateKeyException` or a related data access exception depending on the driver/translator.
 
-Không bắt mọi `DataIntegrityViolationException` rồi coi đó là SKU đã tồn tại. Lỗi có thể đến từ `NOT NULL`, khóa ngoại hoặc một constraint khác. Khi chuyển thành lỗi nghiệp vụ, cần nhận diện đúng loại xung đột mà ứng dụng muốn xử lý.
+Do not catch every `DataIntegrityViolationException` and assume the SKU already exists. The error could come from `NOT NULL`, a foreign key, or another constraint. When translating into a business error, identify the specific conflict type the application intends to handle.
 
-## 5. Kiểm tra trước vẫn có vai trò, nhưng không phải bảo đảm cuối
+## 5. Pre-checks still have a role, just not as the final guarantee
 
-Một SELECT `exists` có thể hữu ích để:
+An `exists` SELECT can be useful to:
 
-- Hiển thị phản hồi sớm khi người dùng nhập dữ liệu.
-- Tránh làm thêm công việc chuẩn bị đắt tiền trong trường hợp đã tồn tại rõ ràng.
-- Phân biệt một số luồng xử lý thông thường.
+- Provide early feedback during user input.
+- Avoid expensive preparation work when the record clearly already exists.
+- Distinguish certain standard processing paths.
 
-Nhưng ngay sau SELECT, trạng thái vẫn có thể đổi. Đường insert vẫn phải xử lý unique conflict.
+However, immediately after the SELECT, state can still change. The insert path must still handle unique conflicts.
 
 ```text
-Kiểm tra trước: hỗ trợ trải nghiệm hoặc tối ưu có điều kiện
-Constraint: bảo vệ bất biến khi mọi đường ghi cạnh tranh
-Xử lý lỗi: chuyển kết quả phân xử thành hợp đồng ứng dụng
+Pre-check: supports UX or conditional optimization
+Constraint: protects invariant across all competing write paths
+Error handling: translates arbitration outcome into application contract
 ```
 
-Nếu insert là thao tác rẻ và việc trùng khóa không quá phổ biến, bỏ bước exists có thể giảm một round trip mà vẫn giữ đúng quy tắc dữ liệu nhờ constraint. Lựa chọn phải dựa vào tải thực tế và trải nghiệm API, không phải vì SELECT được coi là khóa.
+If inserting is cheap and key collisions are rare, skipping the `exists` step can save a round trip while still preserving the data rule via the constraint. The choice should be based on actual load and API experience, not because SELECT is treated as a lock.
 
-## 6. Không tiếp tục mù quáng sau duplicate trong cùng transaction
+## 6. Do not continue blindly after a duplicate within the same transaction
 
-Mẫu cần tránh:
+Pattern to avoid:
 
 ```java
 @Transactional
@@ -162,21 +162,21 @@ public Item getOrCreate(Command command) {
 }
 ```
 
-Ở một số hệ quản trị, một lỗi statement có thể làm transaction ở trạng thái thất bại cho đến rollback. Một số đường transaction khác có thể đã đánh dấu rollback-only. Bắt exception trong Java không tự khôi phục khả năng sử dụng transaction.
+In some database engines, a statement error puts the transaction into an aborted state until rollback. Other transaction paths may already be marked rollback-only. Catching an exception in Java does not automatically restore the usability of the transaction.
 
-Do đó, catch rồi SELECT tiếp không phải một mẫu dùng chung cho mọi DB.
+Therefore, catching and then issuing another SELECT is not a portable pattern across all DBs.
 
-Các lựa chọn rõ ràng hơn:
+Clearer options:
 
-- Để exception thoát khỏi ranh giới giao dịch, hoàn tất rollback rồi chuyển thành lỗi “đã tồn tại” ở bên gọi.
-- Dùng câu lệnh insert-if-absent/upsert có ngữ nghĩa phù hợp, không gây lỗi cho đúng conflict dự kiến.
-- Nếu cần đọc lại sau thất bại, thực hiện bằng một transaction mới sau khi transaction lỗi đã được kết thúc.
+- Let the exception escape the transaction boundary, complete the rollback, and translate it into an "already exists" error at the caller.
+- Use an insert-if-absent/upsert statement with appropriate semantics that does not raise an error for the expected conflict.
+- If re-reading after failure is necessary, execute it in a new transaction after the failed transaction has ended.
 
-Nếu phương thức chỉ tham gia một transaction ngoài với `REQUIRED`, kết thúc phương thức trong chưa có nghĩa transaction ngoài đã rollback xong. Phải đặt xử lý tại đúng ranh giới sở hữu giao dịch.
+If the method only joins an outer transaction via `REQUIRED`, exiting the inner method does not mean the outer transaction has finished rolling back. Handling must be placed at the exact boundary that owns the transaction.
 
-## 7. Insert-if-absent có chủ đích với PostgreSQL
+## 7. Intentional insert-if-absent with PostgreSQL
 
-Nếu hợp đồng là “tạo nếu chưa có, còn đã có thì không thay đổi”, PostgreSQL có thể biểu đạt trực tiếp:
+If the contract is "create if absent, otherwise leave unchanged," PostgreSQL can express this directly:
 
 ```xml
 <insert id="insertIfAbsent">
@@ -186,7 +186,7 @@ Nếu hợp đồng là “tạo nếu chưa có, còn đã có thì không thay
 </insert>
 ```
 
-Mapper trả `int` cho số dòng ảnh hưởng:
+Mapper returns `int` for affected row count:
 
 ```java
 int insertIfAbsent(
@@ -196,51 +196,51 @@ int insertIfAbsent(
 );
 ```
 
-Với executor thực thi DML thông thường và ngữ nghĩa PostgreSQL của ví dụ:
+With a standard DML executor and the PostgreSQL semantics in this example:
 
-- `1`: đã chèn một bản ghi.
-- `0`: không chèn vì conflict ở khóa được chỉ định.
+- `1`: inserted one record.
+- `0`: did not insert due to conflict on the specified key.
 
-Không dùng cách diễn giải update count này nguyên trạng cho BATCH executor; lời gọi batch có thể trả giá trị đánh dấu trước khi JDBC thực thi thật.
+Do not apply this update-count interpretation verbatim to a `BATCH` executor; batch calls may return sentinel values before actual JDBC execution.
 
-Chỉ định conflict target giúp thể hiện khóa được phép bỏ qua. Một lỗi constraint khác không nên tự bị biến thành “đã tồn tại như dự kiến”.
+Specifying the conflict target expresses which key conflict is permitted to be ignored. Other constraint errors should not automatically be turned into "already exists as expected."
 
-`DO NOTHING` không đồng nghĩa bản ghi hiện có có cùng tên hoặc cùng nội dung với yêu cầu mới. Nó chỉ nói rằng không thực hiện insert vì xung đột khóa theo câu SQL.
+`DO NOTHING` does not imply that the existing record has the same name or content as the new request. It only states that the insert was not performed because of a key conflict per the SQL statement.
 
-## 8. Tạo, get-or-create và idempotency là ba hợp đồng khác nhau
+## 8. Create, get-or-create, and idempotency are three different contracts
 
-| Hợp đồng | Khi khóa đã tồn tại |
+| Contract | When the key already exists |
 |---|---|
-| Create | Báo xung đột theo nghiệp vụ |
-| Create-if-absent | Không chèn thêm, có thể trả trạng thái đã tồn tại |
-| Get-or-create | Trả một bản ghi hiện có hoặc mới tạo theo quy tắc rõ ràng |
-| Yêu cầu idempotent | Cùng khóa yêu cầu chỉ được phát lại theo cùng ý nghĩa/kết quả đã cam kết |
+| Create | Report a business conflict |
+| Create-if-absent | Do not insert again; may return an already-exists status |
+| Get-or-create | Return an existing or newly created record according to clear rules |
+| Idempotent request | Same request key may only replay the same committed meaning/result |
 
-Một SKU có sẵn không có nghĩa mọi yêu cầu dùng SKU đó đều tương đương. Ví dụ A gửi tên “Bàn phím”, B gửi tên “Màn hình”; trả thành công cho cả hai mà không kiểm tra hợp đồng có thể che giấu xung đột dữ liệu.
+An existing SKU does not mean every request using that SKU is equivalent. For example, A sends name "Keyboard" and B sends name "Monitor"; returning success for both without checking the contract can mask a data conflict.
 
-Với idempotency key, cần xác định khóa đại diện cho yêu cầu nào và xử lý trường hợp cùng khóa nhưng payload khác. Việc so sánh có thể dựa trên thông tin bất biến của yêu cầu hoặc dấu vết đã lưu phù hợp; không dựa tùy tiện vào một trường nghiệp vụ có thể bị cập nhật sau đó.
+With an idempotency key, you must define which request the key represents and handle the case where the same key arrives with a different payload. Comparison can rely on immutable request details or an appropriate stored fingerprint; do not arbitrarily rely on a business field that may be updated later.
 
-Nếu cần đọc bản ghi sau `DO NOTHING`, vẫn phải xét transaction isolation và thay đổi tiếp theo. Một giao dịch khác có thể xóa hoặc sửa bản ghi giữa các bước. Không coi hai câu INSERT-then-SELECT là lời bảo đảm nguyên tử cho mọi dạng get-or-create.
+If you need to read the record after `DO NOTHING`, you still need to consider transaction isolation and subsequent modifications. Another transaction may delete or modify the record between steps. Do not treat two INSERT-then-SELECT statements as an atomic guarantee for every form of get-or-create.
 
-## 9. Khác biệt dialect không chỉ là đổi cú pháp
+## 9. Dialect differences are more than syntax swaps
 
-Các hệ quản trị có các dạng upsert hoặc insert-ignore khác nhau. Cần kiểm tra:
+Database engines offer different forms of upsert or insert-ignore. You should check:
 
-- Conflict nào được xử lý và conflict nào vẫn gây lỗi?
-- Có cập nhật bản ghi hiện có hay chỉ bỏ qua insert?
-- Update count có ý nghĩa gì?
-- Có thể lấy ID của bản ghi hiện có không?
-- Có tác dụng phụ từ trigger hoặc các cột tự cập nhật không?
+- Which conflicts are handled and which still raise errors?
+- Does it update the existing record or only skip the insert?
+- What does the update count mean?
+- Can the ID of the existing record be retrieved?
+- Are there side effects from triggers or auto-updated columns?
 
-Không coi `INSERT IGNORE` là cách chỉ bỏ qua duplicate trong mọi tình huống; nó có thể làm thay đổi cách xử lý những vấn đề dữ liệu khác theo hệ quản trị.
+Do not treat `INSERT IGNORE` as a mechanism that only skips duplicates in all situations; it can alter how other data issues are handled depending on the DBMS.
 
-Các dạng `ON DUPLICATE KEY UPDATE` cũng có ngữ nghĩa update count và conflict target khác với PostgreSQL `ON CONFLICT ... DO NOTHING`. Không sao chép điều kiện `count == 1` từ một dialect sang dialect khác mà chưa kiểm chứng.
+Forms of `ON DUPLICATE KEY UPDATE` also have different update-count and conflict-target semantics compared to PostgreSQL's `ON CONFLICT ... DO NOTHING`. Do not copy a `count == 1` condition from one dialect to another without verification.
 
-Một câu `MERGE` hoặc upsert có tên gọi nguyên tử cũng không loại bỏ nhu cầu xem xét constraint, isolation và concurrency theo triển khai DB cụ thể.
+A `MERGE` statement or an upsert labeled atomic also does not remove the need to examine constraints, isolation, and concurrency under the specific DB implementation.
 
-## 10. Vì sao INSERT ... WHERE NOT EXISTS chưa đủ?
+## 10. Why is INSERT ... WHERE NOT EXISTS not enough?
 
-Ví dụ:
+Example:
 
 ```sql
 INSERT INTO catalog_item (tenant_id, sku, name)
@@ -253,94 +253,94 @@ WHERE NOT EXISTS (
 );
 ```
 
-Đưa kiểm tra và insert vào một statement có thể giảm round trip, nhưng không được mặc định rằng hai giao dịch cạnh tranh sẽ không cùng quan sát điều kiện chưa tồn tại theo isolation đang dùng.
+Putting the check and insert into a single statement can save a round trip, but you must not assume that two competing transactions will not both observe the non-existence condition under the active isolation level.
 
-Unique constraint vẫn là lớp bảo vệ cần thiết cho bất biến. Nếu hệ quản trị cung cấp một cơ chế khóa/isolation để biểu đạt chính xác kiểu thao tác này, phải dùng và kiểm thử theo đúng hợp đồng của nó.
+A unique constraint remains a necessary safeguard for the invariant. If the database provides a locking/isolation mechanism to express this operation accurately, it must be used and tested strictly per its contract.
 
-Không kết luận “một câu SQL” luôn đồng nghĩa với “mọi bất biến liên giao dịch đều được bảo vệ”. Tính nguyên tử của statement và việc điều phối những giao dịch cạnh tranh là các khía cạnh liên quan nhưng không giống nhau.
+Do not conclude that "one SQL statement" always means "all cross-transaction invariants are protected." Statement atomicity and coordination of concurrent transactions are related but distinct aspects.
 
-## 11. SELECT FOR UPDATE không mặc định khóa được bản ghi chưa có
+## 11. SELECT FOR UPDATE does not by default lock a non-existent record
 
-Khóa pessimistic thường khóa các hàng đã tìm thấy. Nếu SELECT không trả hàng nào, không thể suy luận theo một quy tắc chung rằng “khóa đó đã được giữ cho SKU chưa tồn tại”.
+Pessimistic locking usually locks rows that are found. If a SELECT returns no rows, you cannot conclude as a general rule that "a lock has been held for the non-existent SKU."
 
-Một số cơ sở dữ liệu có range/gap lock hoặc cơ chế predicate locking phụ thuộc index và isolation. Hệ quản trị khác có hành vi khác. Không xây một giải pháp đa DB dựa trên giả định hàng vắng mặt luôn được khóa.
+Some databases have range/gap locks or predicate locking mechanisms that depend on indexes and isolation levels. Other engines behave differently. Do not build a cross-DB solution assuming missing rows are always locked.
 
-Một chiến lược có thể là khóa một hàng cha luôn tồn tại, ví dụ hàng tenant, rồi tuần tự hóa các thao tác tạo thuộc tenant đó. Nhưng nó có thể làm mọi lần tạo trong tenant tranh chấp một khóa chung, và mọi đường ghi phải tuân thủ giao thức.
+One strategy might be to lock an always-existing parent row, such as the tenant row, to serialize creation operations under that tenant. However, that can cause all creations in the tenant to contend on a shared lock, and every write path must follow the protocol.
 
-Ngay cả khi dùng khóa bổ sung, unique constraint vẫn giúp bảo vệ trước một đường ghi khác không đi qua đúng quy trình ứng dụng.
+Even when using additional locks, a unique constraint still helps protect against another write path that bypasses the standard application flow.
 
-## 12. SERIALIZABLE và retry
+## 12. SERIALIZABLE and retries
 
-Một mức isolation mạnh có thể phát hiện hoặc ngăn các lịch thực thi không đáp ứng tính tuần tự theo cơ chế của DB. Điều đó có thể xuất hiện dưới dạng transaction bị hủy do serialization conflict, không nhất thiết là mọi request đều chờ rồi thành công.
+A strong isolation level can detect or prevent execution schedules that violate serializability per the DB's mechanism. This can surface as a transaction being aborted due to a serialization conflict, rather than every request necessarily waiting and succeeding.
 
-Nếu chọn chiến lược này, cần:
+If choosing this strategy, you need to:
 
-1. Xác định đúng lỗi được phép retry.
-2. Kết thúc transaction thất bại trước khi retry.
-3. Chạy lại toàn bộ đơn vị nghiệp vụ cần thiết trong transaction mới.
-4. Giới hạn số lần và có chính sách chờ phù hợp.
-5. Tránh phát lại tác dụng phụ ngoài transaction một cách không kiểm soát.
+1. Identify accurately which errors are eligible for retry.
+2. End the failed transaction before retrying.
+3. Re-run the entire required business unit in a new transaction.
+4. Limit retry attempts and apply an appropriate backoff policy.
+5. Avoid uncontrolled replay of side effects outside the transaction.
 
-Không chỉ lặp lại câu INSERT trên một transaction đã lỗi. Cũng không retry mọi duplicate một cách mù quáng: nếu khóa thật sự đã thuộc về bản ghi khác, retry cùng dữ liệu không giải quyết xung đột nghiệp vụ.
+Do not simply repeat the INSERT statement on an already-failed transaction. Nor should you blindly retry every duplicate: if the key genuinely belongs to another record, retrying with the same data will not resolve the business conflict.
 
-Với quy tắc duy nhất đơn giản, constraint và xử lý conflict rõ ràng thường là điểm khởi đầu dễ đánh giá hơn việc nâng isolation cho toàn bộ hệ thống.
+For simple uniqueness rules, a constraint and explicit conflict handling are usually an easier starting point to reason about than raising the isolation level for the entire system.
 
-## 13. Side effect cần phụ thuộc kết quả đã commit
+## 13. Side effects must depend on committed outcomes
 
-Nếu chỉ bên tạo thành công mới được phát sự kiện “đã tạo sản phẩm”, cần phân biệt:
-
-```text
-Đã gọi mapper
-Đã chèn trong transaction hiện tại
-Đã commit thành công
-```
-
-Một insert có thể thành công rồi transaction thất bại ở bước khác. Gửi email hoặc gọi HTTP ngay sau mapper không tự được rollback khi JDBC rollback.
-
-Nếu phát sự kiện là một phần của quy trình đáng tin cậy, có thể dùng một thiết kế như outbox ghi cùng transaction và xử lý sau đó, hoặc một cơ chế phù hợp với yêu cầu hệ thống. Khóa chống trùng và hợp đồng chạy lại phải bao trùm cả tác dụng phụ cần bảo vệ.
-
-Khi có lỗi kết nối quanh commit, kết quả cuối cùng có thể cần đối chiếu thay vì giả định chắc chắn chưa chèn. Một khóa nghiệp vụ/idempotency key rõ ràng giúp nhận diện tác vụ đã thực hiện khi chạy lại.
-
-## 14. Kiểm thử cuộc đua có thứ tự điều phối rõ ràng
-
-Một test tuần tự “gọi create hai lần” chỉ kiểm tra duplicate thông thường. Muốn tái hiện check-then-insert race, cần ít nhất hai luồng giao dịch độc lập:
+If only the party that succeeds in creating the record should emit a "product created" event, distinguish between:
 
 ```text
-A và B cùng bắt đầu
-A kiểm tra: chưa có
-B kiểm tra: chưa có
-Cả hai được phép đi tiếp
-A/B cùng thử insert
-Đợi cả hai hoàn tất
-Đọc lại bằng transaction mới
+Mapper called
+Inserted in current transaction
+Committed successfully
 ```
 
-Có thể dùng barrier hoặc latch trong test để giữ cả hai sau bước kiểm tra, thay vì dùng `sleep` để hy vọng chúng xen kẽ đúng lúc. Mỗi luồng phải có session/transaction riêng; không chia sẻ một `SqlSession` thủ công giữa các luồng.
+An insert can succeed and then the transaction can fail at a later step. Sending an email or making an HTTP call right after the mapper will not roll back automatically when JDBC rolls back.
 
-Kỳ vọng theo chính sách:
+If emitting an event is part of a reliable workflow, you can use a design such as an outbox written in the same transaction and processed afterward, or another mechanism suited to system requirements. Deduplication keys and replay contracts must cover all protected side effects.
 
-| Cấu hình/hợp đồng | Kỳ vọng |
+When connection errors occur around commit, the final outcome may require reconciliation rather than assuming the insert definitely did not happen. An explicit business key/idempotency key helps recognize work already performed upon retry.
+
+## 14. Testing the race with clear coordination order
+
+A sequential test that "calls create twice" only checks ordinary duplicate handling. To reproduce a check-then-insert race, at least two independent transactional threads are needed:
+
+```text
+A and B start together
+A checks: does not exist
+B checks: does not exist
+Both are allowed to proceed
+A and B both attempt insert
+Wait for both to finish
+Re-read using a new transaction
+```
+
+You can use a barrier or latch in the test to hold both threads after the check step, instead of using `sleep` and hoping they interleave at the right moment. Each thread must have its own session/transaction; do not share a manual `SqlSession` across threads.
+
+Expectations by policy:
+
+| Configuration/contract | Expectation |
 |---|---|
-| Không có unique constraint | Có thể tái hiện dữ liệu trùng; đây là minh họa lỗi |
-| Unique + create thông thường | Tối đa một bản ghi, một bên tạo được, bên còn lại nhận conflict phù hợp |
-| Unique + insert-if-absent | Tối đa một bản ghi, kết quả chèn/bỏ qua được phân biệt đúng |
-| Idempotency cùng khóa, khác payload | Không âm thầm coi là cùng một yêu cầu thành công |
-| Một giao dịch rollback | Trạng thái cuối đúng theo kết quả của giao dịch còn lại và ngữ nghĩa DB |
+| No unique constraint | Duplicate data can be reproduced; this demonstrates the bug |
+| Unique + standard create | At most one record; one side succeeds and the other receives an appropriate conflict |
+| Unique + insert-if-absent | At most one record; insert/skip outcomes are accurately distinguished |
+| Idempotency with same key, different payload | Must not silently treat it as the same successful request |
+| One transaction rolls back | Final state matches the other transaction's outcome and DB semantics |
 
-Chạy test trên hệ quản trị/driver mục tiêu. Locking, thời điểm phát hiện constraint và trạng thái transaction sau lỗi có thể không được cơ sở dữ liệu nhúng mô phỏng giống môi trường triển khai.
+Run tests against the target DBMS and driver. Locking, constraint detection timing, and post-error transaction state may not be emulated identically by an embedded database compared to the deployment environment.
 
-## 15. Các dấu hiệu cần kiểm tra trong code review
+## 15. Signs to check during code review
 
-| Mẫu mã | Điều cần hỏi |
+| Code pattern | Question to ask |
 |---|---|
-| `if (!exists) insert` | Constraint nào bảo vệ khi hai giao dịch cùng vượt qua exists? |
-| Catch duplicate rồi SELECT tiếp | Transaction hiện tại còn dùng được không, hay phải rollback rồi đọc mới? |
-| `ON CONFLICT DO NOTHING` | Đã xác định conflict target và ý nghĩa của payload khác chưa? |
-| Khóa bằng `FOR UPDATE` | Khi chưa có hàng, cơ chế DB thực sự khóa điều gì? |
-| Khóa Java `synchronized` | Các tiến trình khác hoặc đường ghi khác có tuân thủ cùng khóa không? |
-| Retry trong vòng lặp | Có transaction mới, giới hạn retry và kiểm soát side effect không? |
-| Gửi sự kiện sau mapper | Đã commit thật chưa, và chạy lại có tạo trùng không? |
+| `if (!exists) insert` | Which constraint protects the data when two transactions both pass `exists`? |
+| Catch duplicate then run SELECT | Is the current transaction still usable, or must it roll back before a fresh read? |
+| `ON CONFLICT DO NOTHING` | Are the conflict target and handling of differing payloads defined? |
+| Locking with `FOR UPDATE` | When no row exists yet, what does the DB mechanism actually lock? |
+| Java `synchronized` lock | Do other processes or write paths adhere to the same lock? |
+| Retry in a loop | Is there a new transaction, a retry limit, and side-effect control? |
+| Emitting events after mapper | Has the transaction truly committed, and will retries create duplicates? |
 
-Một khóa Java trong một JVM không bảo vệ mọi instance đang truy cập cùng DB. Unique constraint là nơi cơ sở dữ liệu thực thi quy tắc cho các đường ghi cạnh tranh; application code bổ sung trải nghiệm lỗi, idempotency và điều phối nghiệp vụ quanh kết quả đó.
+A Java lock in one JVM does not protect across all instances accessing the same DB. The unique constraint is where the database enforces the rule for competing write paths; application code adds error UX, idempotency, and business coordination around that outcome.
 
-Để xử lý cuộc đua check-then-insert, hãy bắt đầu từ khóa duy nhất đúng nghiệp vụ, rồi chọn hợp đồng conflict rõ ràng. Kiểm tra trước có thể hỗ trợ luồng xử lý, nhưng tính đúng đắn phải vẫn được giữ khi hai request cùng nhận kết quả “chưa tồn tại”.
+To handle the check-then-insert race, start from the business-appropriate unique key, then choose a clear conflict contract. Pre-checks can support the processing flow, but correctness must still hold when two requests both receive a "does not exist" result.

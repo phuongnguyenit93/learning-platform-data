@@ -1,102 +1,102 @@
-# Điều kiện phù hợp và giới hạn của mô hình flow phía máy chủ
+# Suitability Criteria and Limitations of Server-Side Flow Models
 
-Trong chương **Bản đồ Web Flow**, câu hỏi quan trọng không phải là ứng dụng có thể dùng Spring Web Flow hay không, mà là hành trình người dùng có đủ phức tạp để cần một mô hình điều khiển luồng riêng hay không. Spring Web Flow (SWF) mô tả một hành trình web bằng các trạng thái, sự kiện và chuyển tiếp. Cách tổ chức này giúp gom quy tắc điều hướng của một quy trình nhiều bước vào một định nghĩa flow có thể đọc, kiểm thử và bảo trì.
+In the **Web Flow Map** chapter, the critical question is not whether an application *can* use Spring Web Flow, but whether the user journey is complex enough to warrant a dedicated flow-control model. Spring Web Flow (SWF) describes a web journey using states, events, and transitions. This structure consolidates a multi-step process's navigation rules into a single flow definition that is readable, testable, and maintainable.
 
-`SPRING_WEB_FLOW` tập trung vào việc mô hình hóa những hành trình web nhiều bước qua state, event, transition và subflow; xử lý form binding, validation, scope và phiên; tích hợp với Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Mô hình này có giá trị khi các khái niệm đó phản ánh đúng nghiệp vụ. Nếu quy trình chỉ có vài màn hình CRUD độc lập, việc đưa thêm flow engine thường làm ứng dụng phức tạp hơn mức cần thiết.
+`SPRING_WEB_FLOW` focuses on modeling multi-step web journeys through states, events, transitions, and subflows; handling form binding, validation, scopes, and sessions; integrating with Spring MVC; and testing and recovering flows on errors. This model delivers value when those concepts accurately mirror the domain. If a process consists only of a few independent CRUD screens, adding a flow engine usually makes the application more complex than necessary.
 
-## 1. Bản chất của flow phía máy chủ
+## 1. Nature of a Server-Side Flow
 
-Một flow là một phiên thực thi có điểm bắt đầu, trạng thái hiện tại, dữ liệu đi kèm và quy tắc xác định bước tiếp theo. Người dùng gửi một sự kiện từ màn hình hiện tại; flow kiểm tra sự kiện đó và chọn transition hợp lệ để chuyển sang trạng thái khác, kết thúc hoặc gọi một subflow.
+A flow is an execution session with a start point, a current state, associated data, and rules determining the next step. The user submits an event from the current screen; the flow checks that event and picks a valid transition to move to another state, terminate, or invoke a subflow.
 
-Ví dụ, hành trình đăng ký dịch vụ có thể gồm:
+For example, a service registration journey might consist of:
 
-1. Nhập thông tin cá nhân.
-2. Chọn gói dịch vụ.
-3. Xem lại thông tin và xác nhận.
-4. Hoàn tất hoặc hiển thị kết quả cần xử lý.
+1. Entering personal information.
+2. Selecting a service plan.
+3. Reviewing details and confirming.
+4. Completing or displaying an outcome requiring action.
 
-Tại bước chọn gói, người dùng có thể quay lại sửa thông tin cá nhân. Tại bước xem lại, họ có thể xác nhận hoặc quay lại thay đổi lựa chọn. Những nhánh này là quy tắc nghiệp vụ của hành trình, không chỉ là các URL dẫn tới những controller riêng lẻ.
+At the plan-selection step, the user can go back to edit personal information. At the review step, they can confirm or go back to change their choice. These branches are business rules of the journey, not merely URLs pointing to isolated controllers.
 
-Trong mô hình flow phía máy chủ, định nghĩa flow giữ cấu trúc của hành trình; máy chủ quản lý trạng thái thực thi và dữ liệu theo các scope được chọn. Trình duyệt gửi yêu cầu cùng thông tin nhận diện lần thực thi flow. Cách lưu trạng thái cụ thể phụ thuộc cấu hình repository và phiên bản ứng dụng; cấu hình phổ biến dùng repository gắn với HTTP session. Vì vậy, flow có thể phụ thuộc vào vòng đời phiên và cách hệ thống triển khai lưu trữ trạng thái.
+In a server-side flow model, the flow definition holds the journey's structure; the server manages execution state and data across chosen scopes. The browser sends requests carrying an identifier for the flow execution. Exact state storage mechanics depend on repository configuration and application version; a common configuration uses a repository backed by the HTTP session. Consequently, flows can depend on session lifecycles and how the system deploys state storage.
 
-## 2. Khi nào nên dùng Spring Web Flow?
+## 2. When Should You Use Spring Web Flow?
 
-Spring Web Flow phù hợp khi phần lớn các nhận định sau đúng với bài toán.
+Spring Web Flow fits well when most of the statements below hold true for your problem.
 
-### Hành trình có nhiều bước và có thứ tự nghiệp vụ rõ ràng
+### The Journey Has Multiple Steps and Explicit Business Ordering
 
-Quy trình có nhiều màn hình phụ thuộc vào kết quả của bước trước. Không phải mọi đường đi đều hợp lệ: người dùng cần hoàn thành hoặc vượt qua một bước trước khi đến bước tiếp theo. Có thể có nhánh rẽ, bước quay lại, điều kiện bỏ qua hoặc các điểm kết thúc khác nhau.
+The process has multiple screens depending on earlier step outcomes. Not every path is valid: the user must complete or pass one step before advancing to the next. There may be branches, back steps, skip conditions, or multiple distinct endpoints.
 
-Ví dụ: đăng ký tài khoản doanh nghiệp, nộp hồ sơ, đặt dịch vụ có nhiều lựa chọn, quy trình khai báo và xác nhận thông tin. Flow giúp biểu diễn những đường đi này trực tiếp bằng state và transition.
+Examples: corporate account onboarding, filing applications, multi-option service bookings, or declaration-and-confirmation workflows. Flows express these paths directly with states and transitions.
 
-### Điều hướng là một phần quan trọng của nghiệp vụ
+### Navigation Is a Key Part of Business Logic
 
-Ứng dụng cần kiểm soát rõ sự kiện nào được chấp nhận tại mỗi trạng thái. Chẳng hạn, sự kiện `confirm` chỉ hợp lệ sau khi người dùng đã xem lại thông tin; sự kiện `back` đưa họ về bước chỉnh sửa; một nhánh khác được mở khi họ chọn loại dịch vụ đặc biệt.
+The application must strictly control which events are accepted in each state. For instance, `confirm` is valid only after the user has reviewed the summary; `back` returns them to editing; a separate branch opens when they pick a special service tier.
 
-Khi các quy tắc này nằm rải rác trong nhiều controller, điều kiện và URL, rất khó nhìn thấy toàn bộ hành trình. Một flow tập trung hóa cấu trúc điều hướng và làm cho các nhánh hợp lệ dễ kiểm tra hơn.
+When those rules are scattered across multiple controllers, conditionals, and URLs, seeing the entire journey becomes very hard. A flow centralizes navigation structure and makes valid branches far easier to verify.
 
-### Dữ liệu cần tồn tại xuyên suốt một lần thực hiện
+### Data Needs to Persist Throughout a Single Execution
 
-Các bước có thể cùng sử dụng một đối tượng nghiệp vụ tạm thời, ví dụ `ApplicationDraft` hoặc `BookingDraft`. Flow scope cho phép giữ dữ liệu trong thời gian flow đang chạy; conversation scope có thể chia sẻ dữ liệu giữa flow cha và các subflow trong cùng một conversation. Nhờ đó, ứng dụng không phải truyền mọi trường dữ liệu qua từng URL hoặc tự dựng một cơ chế điều phối riêng.
+Steps may share a temporary business object, such as `ApplicationDraft` or `BookingDraft`. Flow scope keeps data alive while the flow runs; conversation scope can share data between a parent flow and subflows within one conversation. Thus the application avoids passing every field through every URL or building a custom orchestration mechanism.
 
-Điều này chỉ phù hợp với dữ liệu có vòng đời tương ứng với flow. Dữ liệu nhạy cảm, dữ liệu lớn hoặc dữ liệu phải tồn tại lâu dài vẫn cần được quản lý theo chính sách lưu trữ và bảo mật phù hợp.
+This applies only to data whose lifecycle matches the flow. Sensitive data, large data, or long-lived data still requires appropriate persistence and security policies.
 
-### Có thể chia quy trình thành các phần tái sử dụng
+### The Process Can Be Split Into Reusable Segments
 
-Một quy trình lớn có thể gọi subflow để xử lý một phần có ranh giới rõ ràng, chẳng hạn xác minh địa chỉ hoặc chọn phương thức thanh toán. Subflow giúp tách trách nhiệm và tái sử dụng hành trình con trong những flow khác nhau.
+A large process can call a subflow to handle a clearly bounded segment, such as verifying an address or choosing a payment method. Subflows separate responsibilities and reuse child journeys across different flows.
 
-Chỉ nên tách subflow khi phần quy trình thực sự có ý nghĩa độc lập và có thể mô tả hợp đồng đầu vào, đầu ra rõ ràng. Chia mỗi màn hình thành một subflow sẽ làm luồng tổng thể khó theo dõi.
+Only extract a subflow when the segment is genuinely self-contained and has a clear input/output contract. Turning every individual screen into a subflow makes the overall flow hard to follow.
 
-### Giao diện chủ yếu là các form do máy chủ điều phối
+### The UI Consists Primarily of Server-Orchestrated Forms
 
-Spring Web Flow kết hợp với Spring MVC phù hợp với ứng dụng render view ở phía máy chủ, nhận dữ liệu form, binding vào model và thực hiện validation trước khi chuyển bước. Mỗi view state có thể gắn với một view và một model; sự kiện từ form quyết định transition tiếp theo.
+Spring Web Flow combined with Spring MVC suits applications rendering views on the server, accepting form data, binding onto models, and performing validation before advancing. Each view state can attach to a view and a model; events from the form drive the next transition.
 
-Nếu những điều kiện này phản ánh đúng kiến trúc và nhu cầu của ứng dụng, SWF có thể làm cho luồng nhiều bước dễ hiểu và dễ kiểm thử hơn.
+When these conditions match your architecture and requirements, SWF can make multi-step flows easier to understand and test.
 
-## 3. Khi nào không nên dùng?
+## 3. When Should You Not Use It?
 
-Không phải mọi chuỗi màn hình đều cần một flow. Các trường hợp sau thường có lựa chọn đơn giản hơn.
+Not every sequence of screens needs a flow. The following cases usually have simpler alternatives.
 
-### CRUD đơn giản hoặc các trang độc lập
+### Simple CRUD or Independent Pages
 
-Nếu mỗi yêu cầu chỉ đọc, tạo, cập nhật hoặc xóa một tài nguyên và không phụ thuộc vào trạng thái của một hành trình dài, controller Spring MVC cùng service thông thường thường đã đủ. Thêm flow sẽ tạo thêm định nghĩa, trạng thái thực thi và quy tắc vận hành mà nghiệp vụ không cần.
+If each request merely reads, creates, updates, or deletes a resource without depending on the state of a long journey, standard Spring MVC controllers and services are usually enough. Adding a flow introduces extra definitions, execution state, and operational rules that the domain does not need.
 
-### API REST hoặc dịch vụ stateless
+### REST APIs or Stateless Services
 
-API phục vụ ứng dụng di động, SPA hoặc hệ thống tích hợp thường được thiết kế theo từng request độc lập, tài nguyên và hợp đồng HTTP. Một flow phụ thuộc vào execution state của máy chủ có thể làm API khó mở rộng, khó dùng từ nhiều client và khó giữ tính stateless.
+APIs serving mobile apps, SPAs, or integration partners are usually designed around independent requests, resources, and HTTP contracts. A flow tied to server execution state can make APIs harder to scale, harder for diverse clients to consume, and harder to keep stateless.
 
-Nếu quy trình nghiệp vụ cần tồn tại giữa nhiều request API, hãy cân nhắc lưu trạng thái nghiệp vụ một cách tường minh trong domain/service layer hoặc dùng một hệ thống điều phối phù hợp với yêu cầu. Không nên buộc API phải mang theo mô hình điều hướng của giao diện web.
+If a business process must span multiple API requests, consider persisting business state explicitly in the domain/service layer or using an orchestration system tailored to those needs. Do not force APIs to carry a web UI navigation model.
 
-### Ứng dụng tương tác chủ yếu ở phía trình duyệt
+### Client-Heavy Interactive Applications
 
-Với SPA có router, state management và giao diện thay đổi thường xuyên ở client, việc thêm một state machine phía máy chủ có thể tạo ra hai nơi cùng quyết định màn hình hiện tại. Chỉ nên dùng SWF nếu máy chủ thực sự cần kiểm soát thứ tự nghiệp vụ và trạng thái của hành trình; nếu không, router phía client cùng API rõ ràng thường phù hợp hơn.
+For an SPA with client-side routing, state management, and frequent UI changes, adding a server-side state machine can create two competing places deciding the current screen. Use SWF only if the server truly must enforce business ordering and journey state; otherwise, client-side routing paired with clean APIs usually fits better.
 
-### Quy trình nền dài hạn hoặc điều phối nhiều hệ thống
+### Long-Running Background Processes or Cross-System Orchestration
 
-Spring Web Flow được thiết kế cho hành trình tương tác web gắn với request và phiên người dùng. Nó không tự thay thế một workflow engine chuyên xử lý công việc nền, lịch chạy, retry dài hạn, hàng đợi, tác vụ con phân tán, phê duyệt kéo dài nhiều ngày hoặc theo dõi quy trình qua nhiều dịch vụ.
+Spring Web Flow is designed for interactive web journeys tied to user requests and sessions. It does not replace a workflow engine built for background jobs, schedules, long-term retries, queues, distributed subtasks, multi-day approvals, or tracking processes across multiple systems.
 
-Ví dụ, một hồ sơ cần chờ nhiều phòng ban phê duyệt, tiếp tục xử lý dù người dùng đã đóng trình duyệt, hoặc phải tự retry khi một hệ thống ngoài tạm ngừng thường cần mô hình lưu trữ và điều phối bền vững hơn. Có thể dùng SWF cho phần giao diện nhập hồ sơ, nhưng vòng đời xử lý nghiệp vụ dài hạn nên do thành phần phù hợp khác đảm nhiệm.
+For example, an application requiring multi-department approval, continuing execution after the user closes the browser, or automatic retries when an external system is temporarily down needs a more durable persistence and orchestration model. You can use SWF for the intake UI, while another appropriate component owns the long-running business lifecycle.
 
-### Không cần giữ trạng thái hội thoại ở máy chủ
+### No Need to Hold Conversational State on the Server
 
-Nếu mỗi bước có thể được xử lý độc lập bằng dữ liệu đã lưu trong hệ thống và không cần nhớ người dùng đang ở đâu trong một lần thực hiện, flow có thể là một lớp trung gian không cần thiết. Hãy đánh giá xem trạng thái flow có mang lại lợi ích nghiệp vụ cụ thể hay chỉ lặp lại trạng thái đã có trong cơ sở dữ liệu.
+If every step can be handled independently using data already persisted in the system without remembering where the user is in a single run, a flow may be an unnecessary layer. Evaluate whether flow state provides concrete business value or simply duplicates state already in the database.
 
-## 4. Hiểu các thành phần để đánh giá đúng độ phức tạp
+## 4. Understanding Components to Assess Complexity Accurately
 
-| Thành phần | Vai trò | Câu hỏi khi thiết kế |
+| Component | Role | Design question |
 |---|---|---|
-| Flow definition | Khai báo cấu trúc và quy tắc của hành trình | Quy trình bắt đầu, kết thúc và rẽ nhánh ở đâu? |
-| State | Đại diện cho một điểm trong quá trình thực thi | Người dùng hoặc hệ thống đang ở bước nào? |
-| Event | Tín hiệu gửi tới state hiện tại | Sự kiện nào được phép tại bước này? |
-| Transition | Quy tắc chuyển từ state hiện tại sang state tiếp theo | Điều kiện nào phải thỏa mãn trước khi chuyển? |
-| Action | Thực hiện một công việc trong quá trình chạy flow | Công việc này có tác dụng phụ hay cần giao dịch riêng không? |
-| Subflow | Gọi một flow con như một phần của flow cha | Phần quy trình này có ranh giới và hợp đồng rõ không? |
-| Scope | Xác định vòng đời và phạm vi truy cập của dữ liệu | Dữ liệu cần tồn tại đến khi nào và được chia sẻ ở đâu? |
-| Flow execution | Một lần thực thi cụ thể của định nghĩa flow | Phiên, nhiều tab và yêu cầu đồng thời được xử lý thế nào? |
+| Flow definition | Declares the journey's structure and rules | Where does the process start, end, and branch? |
+| State | Represents a point during execution | Which step is the user or system on? |
+| Event | Signal sent to the current state | Which events are allowed at this step? |
+| Transition | Rule moving from current state to next state | Which conditions must hold before transitioning? |
+| Action | Executes work during flow execution | Does this work have side effects or need its own transaction? |
+| Subflow | Calls a child flow as part of a parent flow | Does this segment have clear boundaries and contracts? |
+| Scope | Defines data lifecycle and visibility | How long must data live and where is it shared? |
+| Flow execution | A specific running instance of a flow definition | How are sessions, multiple tabs, and concurrent requests handled? |
 
-Một flow đơn giản thường có view state để hiển thị form, transition để phản hồi sự kiện, action state nếu cần thực hiện công việc không gắn trực tiếp với một view, và end state để kết thúc. Tên và cấu hình state cần diễn đạt được nghiệp vụ, tránh biến flow thành một danh sách kỹ thuật khó hiểu.
+A simple flow typically has view states to display forms, transitions to react to events, action states when work not directly tied to a view is needed, and end states to finish. State names and configurations should express business intent, avoiding turning the flow into a cryptic technical list.
 
-Ví dụ rút gọn sau minh họa hành trình đặt chỗ. Cú pháp XML cụ thể và cấu hình namespace cần khớp phiên bản Spring Web Flow mà dự án đang sử dụng.
+The abridged example below illustrates a booking journey. Exact XML syntax and namespace configuration must match the Spring Web Flow version your project uses.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -117,119 +117,119 @@ Ví dụ rút gọn sau minh họa hành trình đặt chỗ. Cú pháp XML cụ
 </flow>
 ```
 
-Trong ví dụ, `enterDetails` nhận dữ liệu cho model `booking`. Khi người dùng gửi sự kiện `continue`, flow chuyển sang `review`. Tại bước xem lại, `back` đưa người dùng về form trước đó, còn `confirm` kết thúc flow. Đây là ví dụ về cấu trúc điều hướng; ứng dụng thực tế vẫn cần cấu hình binding, validation, khởi tạo model, xử lý lỗi và lưu kết quả nghiệp vụ.
+In this example, `enterDetails` receives data for the `booking` model. When the user submits the `continue` event, the flow transitions to `review`. At the review step, `back` returns the user to the previous form, while `confirm` ends the flow. This example illustrates navigation structure; a real application still needs binding configuration, validation, model initialization, error handling, and business result persistence.
 
-## 5. Scope và vòng đời dữ liệu ảnh hưởng đến quyết định kiến trúc
+## 5. Scopes and Data Lifecycles Affect Architectural Decisions
 
-Chọn scope theo thời gian dữ liệu cần tồn tại, không theo sự tiện tay khi viết expression.
+Choose scopes based on how long data needs to live, not convenience when writing expressions.
 
-| Scope | Vòng đời khái quát | Trường hợp thường gặp |
+| Scope | Approximate lifecycle | Common use case |
 |---|---|---|
-| `requestScope` | Trong một HTTP request | Giá trị tạm chỉ dùng khi xử lý request hiện tại |
-| `flashScope` | Chuyển tiếp qua một lần chuyển view hoặc request kế tiếp theo cơ chế flash | Thông báo ngắn sau một hành động |
-| `viewScope` | Trong thời gian ở một view state | Dữ liệu phục vụ riêng form hiện tại |
-| `flowScope` | Trong suốt một lần thực thi flow | Bản nháp được dùng qua nhiều bước |
-| `conversationScope` | Trong conversation chứa flow và các subflow liên quan | Dữ liệu cần chia sẻ giữa flow cha và flow con |
+| `requestScope` | Within one HTTP request | Temporary values used only while handling the current request |
+| `flashScope` | Carried across one view transition or next request via flash mechanics | Short message after an action |
+| `viewScope` | While inside a single view state | Data serving only the current form |
+| `flowScope` | Throughout one flow execution | Draft used across multiple steps |
+| `conversationScope` | Within the conversation containing the flow and related subflows | Data shared between parent and child flows |
 
-Tên và hành vi chi tiết của scope cần được đối chiếu với phiên bản SWF đang dùng. Dù chọn scope nào, dữ liệu vẫn cần được kiểm tra quyền truy cập ở phía máy chủ. Không coi việc một trường nằm trong flow scope là bằng chứng người dùng được phép đọc hoặc sửa trường đó.
+Verify exact scope names and behaviors against your SWF version. Regardless of the chosen scope, data still requires server-side access control checks. Never treat a field sitting in flow scope as proof the user is allowed to read or edit it.
 
-Một số nguyên tắc thiết kế hữu ích:
+Useful design principles:
 
-- Chỉ giữ trong flow dữ liệu cần cho các bước tiếp theo; tránh lưu toàn bộ entity lớn hoặc đối tượng có vòng đời dài.
-- Dùng DTO hoặc đối tượng bản nháp để binding form, sau đó kiểm tra và chuyển thành thay đổi nghiệp vụ hợp lệ ở service layer.
-- Không dựa vào giá trị do trình duyệt gửi để quyết định giá, quyền sở hữu, trạng thái phê duyệt hoặc quyền hạn. Tải và kiểm tra lại dữ liệu đáng tin cậy ở máy chủ.
-- Xác định cách xử lý khi flow hết hạn, người dùng mở nhiều tab hoặc gửi lại một form cũ.
-- Tránh đặt tài nguyên không thể serialize hoặc tham chiếu phụ thuộc vào request vào nơi lưu trữ trạng thái có thể được khôi phục ở request khác.
+- Keep in the flow only data needed for remaining steps; avoid storing entire large entities or long-lived objects.
+- Use DTOs or draft objects for form binding, then validate and convert them into valid business changes in the service layer.
+- Never rely on browser-submitted values to decide prices, ownership, approval statuses, or privileges. Load and re-verify authoritative data on the server.
+- Define how to handle flow expiration, multiple open tabs, or resubmission of an old form.
+- Avoid putting non-serializable resources or request-bound references into state storage that may be restored on another request.
 
-Nếu dữ liệu cần tồn tại sau khi flow kết thúc, hãy lưu nó vào mô hình nghiệp vụ bền vững trước khi kết thúc. Flow scope không phải cơ sở dữ liệu và không nên được dùng làm nơi lưu hồ sơ chính thức.
+If data must survive after the flow finishes, persist it into the durable business model before ending. Flow scope is not a database and should never be used as official record storage.
 
-## 6. Binding và validation phải gắn với ranh giới nghiệp vụ
+## 6. Binding and Validation Must Align with Business Boundaries
 
-Binding ánh xạ dữ liệu form vào model của view state. Chỉ cho phép binding những thuộc tính mà người dùng được phép nhập ở bước đó. Một form hiển thị nhiều thuộc tính không có nghĩa tất cả đều được phép cập nhật. Giới hạn binding giúp giảm nguy cơ mass assignment và tránh ghi đè những trường do máy chủ quản lý.
+Binding maps form data onto the view state's model. Only allow binding of properties the user is permitted to edit at that step. Displaying many properties on a form does not mean all of them should be updatable. Restricting binding reduces mass-assignment risk and prevents overwriting server-managed fields.
 
-Validation nên diễn ra trước transition tới bước tiếp theo. Khi dữ liệu không hợp lệ, ứng dụng trả lỗi về view hiện tại để người dùng sửa; khi hợp lệ, flow mới tiếp tục. Cần phân biệt:
+Validation should run before transitioning to the next step. When data is invalid, return errors to the current view for correction; only when valid should the flow advance. Distinguish among:
 
-- **Kiểm tra dữ liệu đầu vào:** trường bắt buộc, định dạng, độ dài và giới hạn giá trị.
-- **Kiểm tra nhất quán nghiệp vụ:** ngày kết thúc không trước ngày bắt đầu, lựa chọn còn khả dụng, tổng tiền hợp lệ.
-- **Kiểm tra quyền:** người dùng hiện tại có quyền thao tác trên hồ sơ và hành động được yêu cầu hay không.
-- **Kiểm tra tại thời điểm ghi:** dữ liệu có thể đã thay đổi sau khi người dùng mở form, nên service layer vẫn phải xác minh lại trước khi lưu.
+- **Input validation:** required fields, formats, lengths, and value bounds.
+- **Business consistency checks:** end date not before start date, selection still available, valid total amount.
+- **Authorization checks:** whether the current user has rights over the record and requested action.
+- **Write-time checks:** data may have changed after the user opened the form, so the service layer must re-verify before saving.
 
-Validation ở view state cải thiện trải nghiệm nhiều bước, nhưng không thay thế kiểm tra trong service/domain layer. Một request giả mạo hoặc một đường gọi khác vẫn có thể bỏ qua giao diện. Các quy tắc bảo vệ dữ liệu và quyền hạn phải được áp dụng tại ranh giới nghiệp vụ đáng tin cậy.
+View-state validation improves the multi-step user experience, yet does not replace checks in the service/domain layer. A forged request or another call path can bypass the UI. Rules protecting data and permissions must be enforced at the trusted business boundary.
 
-## 7. Giới hạn vận hành và các tình huống dễ gặp lỗi
+## 7. Operational Limitations and Common Failure Scenarios
 
-Mô hình flow phía máy chủ đem lại trạng thái có cấu trúc, đồng thời tạo ra trách nhiệm vận hành tương ứng.
+A server-side flow model brings structured state while creating corresponding operational responsibilities.
 
-### Phiên và khả năng mở rộng ngang
+### Sessions and Horizontal Scaling
 
-Nếu repository lưu execution state trong HTTP session, yêu cầu tiếp theo phải được định tuyến tới nơi có thể khôi phục trạng thái đó. Khi chạy nhiều instance, cần cấu hình session affinity hoặc cơ chế lưu session/repository dùng chung phù hợp. Chỉ thêm nhiều instance ứng dụng không tự động giải quyết việc chia sẻ flow state.
+If the repository stores execution state in the HTTP session, subsequent requests must route somewhere capable of restoring that state. When running multiple instances, configure session affinity or an appropriate shared session/repository store. Simply adding more application instances does not automatically share flow state.
 
-Hãy kiểm tra giới hạn dung lượng session, thời gian hết hạn, khả năng serialize, phục hồi sau restart và hành vi khi một node mất kết nối. Không lưu dữ liệu lớn trong flow chỉ vì nó tiện truy cập.
+Check session size limits, timeouts, serialization compatibility, recovery after restarts, and behavior when a node drops. Do not store large payloads in a flow just because it is convenient.
 
-### Nút Back, Refresh và nhiều tab
+### Back Button, Refresh, and Multiple Tabs
 
-Người dùng có thể quay lại trang trước, tải lại trang, mở cùng một flow ở nhiều tab hoặc gửi form đã cũ. Các tình huống này có thể tạo yêu cầu dùng execution key cũ, lặp thao tác hoặc gửi sự kiện không còn hợp lệ với state hiện tại.
+Users can navigate back, reload a page, open the same flow in multiple tabs, or submit an old form. These actions can produce requests carrying stale execution keys, duplicate operations, or events no longer valid for the current state.
 
-Thiết kế cần xác định rõ hành vi mong muốn: hiển thị thông báo flow hết hạn, cho phép bắt đầu lại, từ chối sự kiện cũ hay tải lại dữ liệu mới. Các thao tác có tác dụng phụ như tạo đơn hàng hoặc trừ tiền phải có cơ chế chống xử lý lặp ở tầng nghiệp vụ, chẳng hạn khóa idempotency hoặc ràng buộc duy nhất phù hợp.
+Design must explicitly specify desired behavior: display a flow-expired message, allow starting over, reject old events, or reload fresh data. Side-effecting operations such as creating orders or charging payments must have duplicate-prevention mechanisms at the business layer, such as idempotency keys or appropriate unique constraints.
 
-### Tác dụng phụ và giao dịch
+### Side Effects and Transactions
 
-Không nên thực hiện một tác dụng phụ không thể đảo ngược chỉ vì người dùng vừa đi qua một transition. Người dùng có thể refresh, gửi lại request hoặc gặp lỗi sau khi hệ thống bên ngoài đã nhận lệnh nhưng trước khi flow nhận được kết quả.
+Never perform an irreversible side effect merely because the user crossed a transition. Users can refresh, resend requests, or hit failures after an external system received the command but before the flow received the result.
 
-Đặt quy tắc ghi dữ liệu trong service layer và thiết kế ranh giới giao dịch rõ ràng. Với thao tác gọi dịch vụ ngoài, cần xác định timeout, retry, tính idempotent và cách đối soát khi kết quả không rõ ràng. Flow điều khiển hành trình giao diện; nó không tự cung cấp giao dịch phân tán.
+Keep data-writing rules in the service layer and design clear transaction boundaries. For calls to external services, specify timeouts, retries, idempotency, and reconciliation when outcomes are ambiguous. A flow controls UI navigation; it does not provide distributed transactions on its own.
 
-### Bảo mật
+### Security
 
-Execution key và URL của flow không phải cơ chế phân quyền. Mỗi hành động vẫn phải kiểm tra danh tính, quyền truy cập tài nguyên và tính hợp lệ của dữ liệu. Cần áp dụng CSRF protection cho form theo cấu hình Spring Security, giới hạn dữ liệu được binding, không đưa bí mật vào URL hoặc log, và xử lý an toàn khi flow hết hạn.
+Execution keys and flow URLs are not authorization mechanisms. Every action must still verify identity, resource permissions, and data validity. Enable CSRF protection on forms per Spring Security configuration, restrict bindable fields, keep secrets out of URLs and logs, and handle flow expiration safely.
 
-### Phụ thuộc phiên bản và chi phí bảo trì
+### Version Dependencies and Maintenance Cost
 
-Spring Web Flow có cấu hình, schema XML, cách tích hợp Spring MVC và API kiểm thử phụ thuộc phiên bản. Khi nâng cấp Spring Framework, Spring MVC hoặc Java, cần kiểm tra ma trận tương thích và tình trạng hỗ trợ của phiên bản SWF đang dùng. Một flow có quá nhiều state, transition hoặc expression cũng khó đọc như một nhóm controller rối rắm.
+Spring Web Flow has version-dependent configuration, XML schemas, Spring MVC integration, and testing APIs. When upgrading Spring Framework, Spring MVC, or Java, check compatibility matrices and support status for your SWF version. A flow overloaded with too many states, transitions, or expressions becomes just as unreadable as tangled controllers.
 
-Giữ flow ở mức mô tả hành trình; chuyển quy tắc tính toán và nghiệp vụ sang service/domain layer. Đặt tên state và event theo ngôn ngữ nghiệp vụ, chia flow khi có ranh giới rõ, và ghi nhận lỗi theo flow id, state id cùng mã tương quan mà không log dữ liệu nhạy cảm.
+Keep flows at the level of describing journeys; move calculations and business rules into the service/domain layer. Name states and events in business language, split flows along clear boundaries, and log errors with flow ID, state ID, and correlation ID without logging sensitive data.
 
-## 8. So sánh nhanh các lựa chọn
+## 8. Quick Comparison of Options
 
-| Nhu cầu chính | Lựa chọn thường phù hợp | Lý do |
+| Primary need | Typically suitable choice | Reason |
 |---|---|---|
-| Trang CRUD hoặc endpoint độc lập | Spring MVC controller và service | Ít trạng thái điều hướng, cấu trúc đơn giản |
-| API stateless cho nhiều loại client | REST API và domain/service layer | Client không phụ thuộc execution state của giao diện web |
-| SPA điều khiển phần lớn điều hướng | Router và state management phía client cùng API | Giao diện có một nơi điều khiển trạng thái màn hình |
-| Form web nhiều bước, có nhánh và trạng thái phiên rõ ràng | Spring Web Flow | Flow mô tả trực tiếp state, event và transition |
-| Tác vụ nền dài hạn, retry và điều phối nhiều dịch vụ | Workflow/job orchestration phù hợp | Cần lưu trạng thái bền vững và vận hành độc lập với phiên web |
+| CRUD pages or standalone endpoints | Spring MVC controllers and services | Minimal navigation state, simple structure |
+| Stateless APIs for diverse clients | REST APIs and domain/service layer | Clients do not depend on UI execution state |
+| SPA controlling most navigation | Client-side router/state management with APIs | UI has one central owner of screen state |
+| Multi-step web forms with branches and clear session state | Spring Web Flow | Flow directly models states, events, and transitions |
+| Long-running background jobs, retries, multi-service orchestration | Suitable workflow/job orchestrator | Requires durable state independent of web sessions |
 
-Đây là hướng dẫn chọn kiến trúc, không phải quy tắc tuyệt đối. Một hệ thống có thể dùng Spring Web Flow cho hành trình nhập liệu, Spring MVC cho các trang thông thường, REST API cho tích hợp và một thành phần workflow riêng cho xử lý nền. Ranh giới nên dựa trên vòng đời và trách nhiệm của từng quy trình.
+This is an architectural selection guide, not an absolute rule. One system may use Spring Web Flow for intake journeys, Spring MVC for standard pages, REST APIs for integrations, and a dedicated workflow engine for background processing. Boundaries should follow each process's lifecycle and responsibilities.
 
-## 9. Quy trình ra quyết định trước khi tạo flow
+## 9. Decision Checklist Before Creating a Flow
 
-Trước khi đưa một quy trình vào Spring Web Flow, hãy trả lời lần lượt:
+Before putting a process into Spring Web Flow, answer in sequence:
 
-1. **Có một hành trình nghiệp vụ thực sự không?** Liệt kê điểm bắt đầu, các bước, nhánh rẽ và điểm kết thúc. Nếu chỉ là các trang độc lập, dùng controller thông thường.
-2. **Máy chủ có cần nhớ trạng thái của lần thực hiện không?** Xác định dữ liệu nào cần tồn tại giữa các bước và vì sao không thể tải lại an toàn từ nguồn dữ liệu nghiệp vụ.
-3. **Ai sở hữu điều hướng?** Nếu client và server cùng điều khiển state mà không có hợp đồng rõ, hãy đơn giản hóa trước khi thêm flow.
-4. **Flow tồn tại trong bao lâu?** Nếu phải tiếp tục sau nhiều ngày, qua nhiều người xử lý hoặc khi người dùng đã đóng phiên, đánh giá một cơ chế workflow bền vững.
-5. **Điều gì xảy ra khi request bị gửi lại hoặc phiên hết hạn?** Xác định hành vi với Back, Refresh, nhiều tab, timeout, node restart và lỗi dịch vụ ngoài.
-6. **Dữ liệu nào được binding và xác minh ở đâu?** Giới hạn thuộc tính form, kiểm tra quyền và đặt quy tắc nghiệp vụ quan trọng trong service/domain layer.
-7. **Đội ngũ có thể kiểm thử và vận hành flow không?** Cần có kiểm thử các đường đi, log đủ ngữ cảnh, theo dõi lỗi và kế hoạch nâng cấp phiên bản.
+1. **Is there a genuine business journey?** List the start point, steps, branches, and end points. If they are just independent pages, use regular controllers.
+2. **Does the server need to remember execution state?** Identify which data must survive between steps and why it cannot be safely reloaded from business storage.
+3. **Who owns navigation?** If client and server both control state without a clear contract, simplify before adding a flow.
+4. **How long does the flow live?** If it must resume after days, across multiple actors, or after the user closes their session, evaluate a durable workflow engine.
+5. **What happens on resubmission or session expiration?** Define behavior for Back, Refresh, multiple tabs, timeouts, node restarts, and external service errors.
+6. **What data is bound and validated where?** Restrict form fields, check permissions, and place critical business rules in the service/domain layer.
+7. **Can the team test and operate the flow?** Ensure path tests, contextual logging, error monitoring, and a version upgrade plan.
 
-Nếu các câu trả lời cho thấy hành trình có nhiều nhánh, cần quản lý trạng thái ở máy chủ và có vòng đời gắn với tương tác web, Spring Web Flow là lựa chọn đáng cân nhắc. Nếu phần lớn câu trả lời xoay quanh CRUD, API stateless hoặc công việc nền dài hạn, hãy chọn cơ chế phù hợp hơn với vòng đời đó.
+If the answers indicate a multi-branch journey requiring server-side state tied to web interaction, Spring Web Flow is worth considering. If most answers center on CRUD, stateless APIs, or long-running background jobs, pick a mechanism suited to that lifecycle.
 
-## 10. Kiểm thử để xác nhận mô hình phù hợp
+## 10. Testing to Confirm Model Fit
 
-Một flow dễ đọc trên sơ đồ vẫn có thể sai khi chạy. Bộ kiểm thử nên bao phủ cả đường đi bình thường và những tình huống làm lộ giới hạn của trạng thái phía máy chủ.
+A flow that looks clean on a diagram can still fail at runtime. Your test suite should cover both normal paths and situations that expose the limits of server-side state.
 
-- **Đường đi thành công:** khởi tạo flow, nhập dữ liệu, xem lại, xác nhận và kết thúc; xác minh kết quả nghiệp vụ được lưu đúng.
-- **Validation thất bại:** gửi dữ liệu sai ở từng bước; xác minh flow ở lại view phù hợp và thông báo lỗi có thể hiển thị.
-- **Sự kiện không hợp lệ:** gửi `confirm` khi chưa tới state xem lại; xác minh hành động bị từ chối an toàn.
-- **Quay lại và gửi lại:** kiểm tra Back, Refresh, gửi form cũ và gửi lặp một hành động có tác dụng phụ.
-- **Scope và subflow:** xác minh dữ liệu cần thiết được giữ đúng vòng đời, dữ liệu của flow con được chia sẻ theo hợp đồng và không rò rỉ sang lần thực thi khác.
-- **Phiên và lỗi:** kiểm tra flow hết hạn, session mất, repository không khôi phục được state và dịch vụ ngoài timeout.
-- **Quyền truy cập:** thử truy cập hồ sơ của người dùng khác và gửi các trường form không được phép thay đổi.
+- **Happy path:** launch flow, enter data, review, confirm, and finish; verify business outcome is persisted accurately.
+- **Validation failure:** submit invalid data at each step; verify the flow stays on the proper view and error messages display.
+- **Invalid events:** send `confirm` before reaching the review state; verify the action is safely rejected.
+- **Back and resubmission:** test Back, Refresh, submitting an old form, and resending a side-effecting action.
+- **Scopes and subflows:** verify required data lives for the right lifecycle, child flow data is shared by contract, and nothing leaks into other executions.
+- **Sessions and failures:** test flow expiration, lost session, repository state restoration failures, and external service timeouts.
+- **Access control:** attempt to access another user's record and submit unpermitted form fields.
 
-Spring Web Flow cung cấp các cơ chế kiểm thử flow execution; API và lớp hỗ trợ cụ thể thay đổi theo phiên bản. Có thể kiểm thử định nghĩa flow và các transition ở mức tích hợp, đồng thời kiểm thử service/domain độc lập để bảo đảm quy tắc nghiệp vụ không bị khóa vào engine điều hướng.
+Spring Web Flow provides flow execution testing mechanisms; specific APIs and helper classes vary by version. You can test flow definitions and transitions at the integration level while testing services/domain independently so business rules stay decoupled from the navigation engine.
 
-## Kết luận
+## Conclusion
 
-Spring Web Flow phù hợp nhất với hành trình web nhiều bước có trạng thái, nhánh điều hướng và vòng đời gắn với một lần tương tác của người dùng. Nó giúp biểu diễn rõ state, event, transition và subflow, đồng thời hỗ trợ tổ chức binding, validation và dữ liệu theo scope. Đổi lại, ứng dụng phải quản lý execution state, phiên, khả năng mở rộng, yêu cầu cũ, tác dụng phụ và tương thích phiên bản.
+Spring Web Flow is best suited for multi-step web journeys with state, navigation branches, and a lifecycle tied to a user interaction session. It clearly expresses states, events, transitions, and subflows, while organizing binding, validation, and scoped data. In return, the application must manage execution state, sessions, scalability, stale requests, side effects, and version compatibility.
 
-Quyết định sử dụng SWF nên xuất phát từ cấu trúc và vòng đời nghiệp vụ. Khi flow làm cho quy trình dễ hiểu, dễ kiểm thử và có ranh giới rõ, nó là một công cụ phù hợp. Khi nó chỉ bọc các trang CRUD, API stateless hoặc công việc nền kéo dài, chi phí trạng thái và vận hành có thể lớn hơn lợi ích.
+The decision to use SWF should stem from business structure and lifecycle. When a flow makes a process easier to understand, test, and bound clearly, it is the right tool. When it merely wraps CRUD pages, stateless APIs, or long-running background work, the state and operational overhead can outweigh the benefits.

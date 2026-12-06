@@ -1,22 +1,22 @@
-# Giới hạn độ dài URL, số trường và kích thước nội dung theo hệ thống
+# System Limits on URL Length, Field Count, and Content Size
 
-“URL tối đa được bao nhiêu ký tự?”, “Một HTTP request được gửi bao nhiêu header?”, “Body JSON có thể lớn đến đâu?” là những câu hỏi rất thực tế khi tích hợp client và server. Câu trả lời quan trọng nhất là: **HTTP không quy định một mức giới hạn số học chung cho mọi URL, mọi trường HTTP hay mọi request body**. Giới hạn thực tế được quyết định bởi trình duyệt/thư viện client, gateway, CDN, reverse proxy, web server, framework, bộ phân tích dữ liệu và chính sách của ứng dụng.
+“How many characters can a URL have?”, “How many headers can one HTTP request send?”, and “How big can a JSON body be?” are very practical questions when integrating clients and servers. The most important answer is: **HTTP does not specify a single numeric limit for all URLs, all HTTP fields, or all request bodies**. Actual limits are determined by browsers/client libraries, gateways, CDNs, reverse proxies, web servers, frameworks, data parsers, and application policies.
 
-Một request có thể đúng cú pháp HTTP nhưng vẫn bị từ chối vì vượt khả năng hoặc giới hạn đã cấu hình ở **một chặng bất kỳ**. Lỗi thường được thể hiện bằng **`414 URI Too Long`** (target URI quá dài), **`431 Request Header Fields Too Large`** (các request header fields quá lớn) hoặc **`413 Content Too Large`** (request content vượt mức server muốn hoặc có thể xử lý). Tuy nhiên, một số thành phần có thể trả lỗi khác, đóng kết nối hoặc reset stream trước khi ứng dụng nhận request.
+A request can be completely valid in HTTP syntax yet still be rejected for exceeding a configured limit or capability at **any hop**. Failures are commonly expressed as **`414 URI Too Long`** (target URI too long), **`431 Request Header Fields Too Large`** (request header fields too large), or **`413 Content Too Large`** (request content larger than the server is willing or able to process). However, some components may return different errors, close the connection, or reset the stream before the application receives the request.
 
-Đây là bài thuộc chương **Yêu cầu HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Mục tiêu module là hiểu toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, đồng thời thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải. Bài này đi sâu vào **giới hạn dung lượng và số lượng** để thiết kế API có thể hoạt động ổn định qua nhiều lớp hệ thống.
+This lesson belongs to the **HTTP Requests** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module aims to explain the complete HTTP request–response journey—across URLs, methods, status codes, headers, bodies, protocol versions, and connections—while practicing analysis of caching, redirects, content negotiation, and transport errors. This lesson dives into **capacity and count limits** to design APIs that behave reliably across multiple system layers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giới hạn **request-target/URI**, **số lượng HTTP fields**, **độ lớn từng field/toàn bộ field section** và **request content/body**.
-- Giải thích vì sao không có “URL tối đa 2.048 ký tự” hay “body HTTP tối đa 10 MB” như một quy tắc chung của giao thức.
-- Phân tích đúng `413`, `414`, `431`, các lỗi framing và tình huống **không nhận được HTTP response**.
-- Thiết kế giới hạn theo **byte**, số phần tử, độ sâu dữ liệu, thời gian và bộ nhớ thay vì chỉ theo số ký tự.
-- Cấu hình, quan sát và kiểm thử giới hạn giữa client, CDN/proxy, Spring Boot và backend.
+- Distinguish limits on **request-target/URI**, **HTTP field count**, **individual field / total field-section size**, and **request content/body**.
+- Explain why there is no universal protocol rule like “max URL 2,048 characters” or “max HTTP body 10 MB.”
+- Properly analyze `413`, `414`, `431`, framing failures, and cases where **no HTTP response is received**.
+- Design limits around **bytes**, element counts, data depth, time, and memory rather than character count alone.
+- Configure, observe, and test limits across clients, CDNs/proxies, Spring Boot, and backends.
 
-## 1. Mô hình: nhiều loại giới hạn trên cùng một request
+## 1. Model: multiple limit types on a single request
 
-Xét request upload tài liệu:
+Consider a document upload request:
 
 ```http
 POST /v1/documents?folder=reports HTTP/1.1
@@ -25,22 +25,22 @@ Authorization: Bearer TOKEN_REDACTED
 Content-Type: application/pdf
 Content-Length: 1048576
 
-[1 MiB dữ liệu PDF, minh họa]
+[1 MiB of PDF data, illustrative]
 ```
 
-Đoạn ví dụ mô tả ý định và phần header; dòng ghi chú trong ngoặc vuông **không phải 1 MiB byte thật**. Nếu được gửi đúng trên wire, `Content-Length: 1048576` phải tương ứng chính xác với byte content thực tế và HTTP/1.1 dùng CRLF để ngăn cách các dòng.
+The snippet illustrates intent and the header section; the bracketed placeholder **is not an actual 1 MiB of bytes**. When sent validly on the wire, `Content-Length: 1048576` must match the exact content bytes, and HTTP/1.1 uses CRLF between lines.
 
-Có ít nhất năm nhóm giới hạn khác nhau:
+There are at least five distinct limit categories:
 
-| Nhóm giới hạn | Phần của request | Ví dụ tình huống | Phản ứng có thể gặp |
+| Limit category | Part of request | Example scenario | Possible response |
 |---|---|---|---|
-| Độ dài target URI/request-target | Path + query và các thành phần URI liên quan | Bộ lọc tìm kiếm bị nhồi vào query rất dài | `414 URI Too Long` |
-| Số lượng HTTP fields | Số trường trong header section | Hàng trăm trường tùy chỉnh hoặc cookie được tách/gộp bởi các tầng | `431`, `400` hoặc từ chối theo triển khai |
-| Kích thước HTTP fields | Độ dài một trường hoặc toàn bộ header section | Bearer token lớn, `Cookie` quá dài | `431 Request Header Fields Too Large` |
-| Kích thước request content | Số byte body đã nhận/truyền | JSON lớn, ảnh hoặc video upload vượt quota | `413 Content Too Large` |
-| Giới hạn xử lý nội dung | Kích thước sau giải nén, số phần multipart, độ sâu JSON, thời gian xử lý | “Zip bomb”, JSON lồng nhau quá sâu, hàng nghìn file part | `413`, `400`, `422` hoặc lỗi theo chính sách |
+| Target URI / request-target length | Path + query and related URI components | Search filters stuffed into a huge query | `414 URI Too Long` |
+| HTTP field count | Number of fields in the header section | Hundreds of custom fields or cookies split/merged across layers | `431`, `400`, or implementation-specific rejection |
+| HTTP field size | Length of one field or the entire header section | Huge Bearer token, overly long `Cookie` | `431 Request Header Fields Too Large` |
+| Request content size | Received/transmitted body bytes | Large JSON, image, or video upload exceeding quota | `413 Content Too Large` |
+| Content-processing limits | Decompressed size, multipart part count, JSON depth, processing time | “Zip bomb,” deeply nested JSON, thousands of file parts | `413`, `400`, `422`, or policy error |
 
-**Request size** là một cách nói mơ hồ nếu không nêu rõ đang đo **phần nào**, bằng **đơn vị nào**, **tại tầng nào**, và **trước hay sau biến đổi nào**. Một proxy có thể áp giới hạn trên số byte của request-target đã mã hóa, còn ứng dụng có thể áp giới hạn trên số phần tử sau khi JSON đã parse.
+**Request size** is vague unless you clarify **which part** is measured, in **which unit**, **at which layer**, and **before or after which transformation**. A proxy may cap encoded request-target bytes, while an application caps element count after JSON parsing.
 
 ```mermaid
 flowchart LR
@@ -48,27 +48,27 @@ flowchart LR
     E --> P[Reverse proxy / Ingress]
     P --> S[Web server / Servlet container]
     S --> A[API / Parser / Business logic]
-    C -. Giới hạn URL và thư viện .-> C
+    C -. URL and library limits .-> C
     E -. URI, fields, body, rate .-> E
-    P -. Request line, header, body .-> P
-    S -. Header, framing, upload .-> S
+    P -. Request line, headers, body .-> P
+    S -. Headers, framing, upload .-> S
     A -. JSON depth, schema, quota .-> A
 ```
 
-Nếu một request vượt giới hạn ở chặng **CDN**, nó có thể bị từ chối **trước khi** reverse proxy, servlet container hoặc controller Java nhìn thấy. Vì vậy, chỉ tăng cấu hình ở ứng dụng không đảm bảo giải quyết được lỗi.
+If a request exceeds a limit at the **CDN** hop, it can be rejected **before** the reverse proxy, servlet container, or Java controller ever sees it. Thus, increasing settings only in the application does not guarantee fixing the failure.
 
-## 2. Giới hạn độ dài URL và request-target
+## 2. URL and request-target length limits
 
-### 2.1. Đừng nhầm URL đầy đủ với request-target trên wire
+### 2.1. Do not confuse the full URL with the request-target on the wire
 
-Ví dụ URL:
+Example URL:
 
 ```text
 https://api.example.test/v1/products?category=books&page=2#details
 └─ scheme/authority ──┘└─ path ────┘└─ query ─────────┘└ fragment
 ```
 
-Với request HTTP/1.1 gửi trực tiếp tới origin, dạng phổ biến là **origin-form**:
+For an HTTP/1.1 request sent directly to an origin, the common form is **origin-form**:
 
 ```http
 GET /v1/products?category=books&page=2 HTTP/1.1
@@ -76,66 +76,66 @@ Host: api.example.test
 
 ```
 
-Trong ví dụ:
+In this example:
 
-- Request-line mang **`/v1/products?category=books&page=2`**, không cần lặp lại scheme và authority của URL.
-- `Host` cung cấp authority trong HTTP/1.1.
-- `#details` là fragment dùng ở phía client và **không được đưa vào request-target**.
-- Khi đi qua một **forward proxy** truyền thống, client HTTP/1.1 có thể gửi **absolute-form** như `GET http://api.example.test/v1/products?... HTTP/1.1`; phần request-target lúc này dài hơn.
+- The request-line carries **`/v1/products?category=books&page=2`**, without repeating the URL's scheme and authority.
+- `Host` supplies the authority in HTTP/1.1.
+- `#details` is a client-side fragment and **is not included in the request-target**.
+- When going through a traditional **forward proxy**, an HTTP/1.1 client may send **absolute-form** like `GET http://api.example.test/v1/products?... HTTP/1.1`; the request-target is longer in that case.
 
-Giới hạn mà server/proxy đặt ra đôi khi được gọi là “maximum URL length”, nhưng về mặt kỹ thuật có thể là **maximum request-line**, **maximum request-target**, **maximum path**, **maximum query** hoặc một giới hạn nội bộ khác. Chúng **không tương đương**. Nếu chỉ biết “tối đa 8 KB”, cần hỏi nó tính trên phần nào của request.
+Limits enforced by servers/proxies are sometimes loosely called “maximum URL length,” yet technically they may be **maximum request-line**, **maximum request-target**, **maximum path**, **maximum query**, or an internal buffer limit. These **are not equivalent**. If someone says “max 8 KB,” ask which part of the request it measures.
 
-### 2.2. Không có mức tối đa phổ quát 2.048 hoặc 8.192 ký tự
+### 2.2. There is no universal 2,048- or 8,192-character maximum
 
-Những con số như “URL tối đa 2.048 ký tự” thường xuất phát từ giới hạn lịch sử của **một sản phẩm hoặc môi trường**, không phải giới hạn chung của HTTP/1.1, HTTP/2 hay HTTP/3. HTTP yêu cầu các bên có khả năng xử lý URI trong một phạm vi hợp lý, nhưng không đặt một giá trị cứng bắt buộc cho mọi hệ thống.
+Numbers like “max URL 2,048 characters” come from historical limits of **a specific product or environment**, not a shared limit of HTTP/1.1, HTTP/2, or HTTP/3. HTTP expects implementations to handle URIs within reasonable bounds, without prescribing one mandatory hard cap for every system.
 
-Độ dài URL chịu ảnh hưởng của:
+Effective URL length is constrained by:
 
-1. Trình duyệt và công cụ tạo URL.
-2. SDK hoặc thư viện HTTP có kiểm tra chuỗi đầu vào.
-3. CDN, WAF, load balancer, ingress và reverse proxy.
-4. HTTP server, router và framework.
-5. Quy tắc ứng dụng về độ dài path segment, query parameter hoặc số lượng tham số.
+1. Browsers and URL-constructing tools.
+2. SDKs or HTTP libraries validating input strings.
+3. CDNs, WAFs, load balancers, ingresses, and reverse proxies.
+4. HTTP servers, routers, and frameworks.
+5. Application rules on path-segment length, query parameters, or parameter count.
 
-**Giới hạn hữu dụng nhỏ nhất trên đường đi** thường là giới hạn đầu tiên khiến request bị từ chối. Nhưng lỗi cụ thể vẫn phụ thuộc nơi và cách kiểm tra: có chặng trả `414`, chặng khác có thể trả `400` hoặc đóng kết nối khi request-line không parse được.
+**The smallest effective limit along the path** is usually the first one to reject a request. Yet the exact failure still depends on where and how it is checked: one hop returns `414`, while another returns `400` or closes the connection when the request-line cannot be parsed.
 
-### 2.3. Đo byte sau khi mã hóa, không chỉ đếm ký tự
+### 2.3. Measure encoded bytes, not just characters
 
-Chuỗi URL nhìn thấy trên giao diện có thể khác nhiều so với các **byte thực tế** trong request target. Ví dụ dấu cách được percent-encode thành `%20`, tức **3 byte ASCII** trong request-target đã mã hóa. Một ký tự Unicode có thể được biểu diễn bằng nhiều byte UTF-8, rồi mỗi byte được percent-encode dưới dạng `%HH`.
+The URL visible in a UI can differ significantly from the **actual bytes** in the request-target. For instance, a space percent-encodes to `%20`, which is **3 ASCII bytes** in the encoded request-target. A Unicode character can encode into multiple UTF-8 bytes, each then percent-encoded as `%HH`.
 
 ```text
-Giá trị tìm kiếm:       java http
-Query đã mã hóa:       q=java%20http
+Search value:          java http
+Encoded query:         q=java%20http
 
-Giá trị tìm kiếm:       C++ & Java
-Query đã mã hóa:       q=C%2B%2B%20%26%20Java
+Search value:          C++ & Java
+Encoded query:         q=C%2B%2B%20%26%20Java
 ```
 
-Ví dụ thứ hai có nhiều ký tự phải escape, nên độ dài request-target tăng. Khi thử ngưỡng độ dài, hãy đo **biểu diễn URI mà client thực sự gửi**, không chỉ số ký tự Unicode trong ô tìm kiếm.
+The second example requires escaping several characters, increasing request-target length. When testing length thresholds, measure **the URI representation the client actually sends**, not just the Unicode character count in a search box.
 
-Đặc biệt, dấu `+` trong `application/x-www-form-urlencoded` thường được giải mã thành dấu cách, nhưng không phải mọi thành phần URI đều diễn giải `+` như vậy. Nên dùng thư viện URI/HTTP thay vì tự nối và escape chuỗi.
+In particular, `+` in `application/x-www-form-urlencoded` is commonly decoded as a space, yet not every URI component interprets `+` that way. Always use a URI/HTTP library instead of manually concatenating and escaping strings.
 
-### 2.4. Query dài gây hệ quả ngoài `414`
+### 2.4. Long queries cause issues beyond `414`
 
-Một endpoint tìm kiếm như:
+A search endpoint like:
 
 ```text
 GET /v1/orders?customerId=c-1&customerId=c-2&customerId=c-3&...
 ```
 
-có thể gặp thêm những vấn đề sau:
+can hit additional problems:
 
-- Proxy có giới hạn **request-target** hoặc request-line.
-- Framework có giới hạn **số tham số được parse**, kể cả khi tổng URL chưa vượt ngưỡng byte.
-- Log/access tracing phình to, tăng chi phí lưu trữ hoặc cắt mất phần cuối URI.
-- URL được bookmark/chia sẻ hoặc xuất hiện trong lịch sử, không thích hợp cho dữ liệu bí mật.
-- Một cache hoặc proxy chuẩn hóa query khác client, làm thay đổi khóa cache hoặc chữ ký URL.
+- Proxies may cap **request-target** or request-line size.
+- Frameworks may cap **the number of parsed parameters**, even when total URL bytes remain under threshold.
+- Access logs and tracing expand, raising storage costs or truncating trailing URI parts.
+- URLs get bookmarked/shared or recorded in history, unsuitable for secrets.
+- Caches or proxies may normalize queries differently from clients, altering cache keys or URL signatures.
 
-Với bộ lọc gọn, `GET /orders?status=paid&page=2` là biểu diễn tự nhiên và thuận tiện cho cache. Với tập điều kiện quá lớn, cân nhắc **`POST /orders/search` với JSON body** hoặc cơ chế tạo **tài nguyên truy vấn có URI riêng**. Không mặc định chuyển JSON vào **GET request body**, vì HTTP không định nghĩa ngữ nghĩa chung cho content của GET, và nhiều client/cache/proxy không xử lý giống nhau.
+For concise filters, `GET /orders?status=paid&page=2` is natural and cache-friendly. For overly large condition sets, consider **`POST /orders/search` with a JSON body** or creating a **query resource with its own URI**. Do not default to putting JSON in a **GET request body**, since HTTP defines no shared semantics for GET content and clients/caches/proxies handle it inconsistently.
 
-## 3. Giới hạn số lượng trường HTTP và kích thước header
+## 3. HTTP field count and header size limits
 
-HTTP fields (thường được gọi là headers) mang metadata như `Host`, `Authorization`, `Accept`, `Content-Type`, `Cookie` và các điều kiện HTTP. Một request có thể bị chặn vì **một trường quá lớn** hoặc vì **tổng header section quá lớn**, dù body chỉ vài byte.
+HTTP fields (commonly called headers) carry metadata such as `Host`, `Authorization`, `Accept`, `Content-Type`, `Cookie`, and HTTP conditions. A request can be blocked because **a single field is too large** or **the total header section is too large**, even when the body is only a few bytes.
 
 ```http
 GET /v1/me HTTP/1.1
@@ -146,31 +146,31 @@ Cookie: session=SESSION_REDACTED
 
 ```
 
-### 3.1. Đếm số field khác đo dung lượng field
+### 3.1. Counting fields differs from measuring field bytes
 
-| Kiểu giới hạn | Định nghĩa | Ví dụ dễ gặp |
+| Limit type | Definition | Common example |
 |---|---|---|
-| **Số lượng field** | Đếm số field line/field entry mà bộ nhận cho phép | API gateway chỉ chấp nhận tối đa một số trường nhất định |
-| **Độ dài một field** | Tên + giá trị (hoặc giá trị) của một trường | `Authorization` có token đặc biệt dài |
-| **Kích thước tổng header section** | Tổng trường và overhead được triển khai tính theo quy tắc riêng | Nhiều trường `Cookie`, tracing headers, metadata |
-| **Số/độ dài cookie** | Giới hạn ở trình duyệt hoặc ứng dụng và header `Cookie` | Ứng dụng lưu quá nhiều dữ liệu vào cookie |
-| **Tổng số tham số được parse** | Không nhất thiết là header; có thể gồm query/form fields | Một request có hàng nghìn tham số nhỏ |
+| **Field count** | Number of field lines/entries permitted by receiver | API gateway allows at most a fixed number of headers |
+| **Single field length** | Name + value (or value) of one field | `Authorization` carrying an unusually large token |
+| **Total header section size** | Sum of fields plus implementation-defined overhead | Many `Cookie` fields, tracing headers, metadata |
+| **Cookie count/length** | Browser or application limits on `Cookie` | Application storing too much data in cookies |
+| **Total parsed parameters** | Not necessarily headers; may cover query/form fields | A request carrying thousands of tiny parameters |
 
-**Đừng lấy giới hạn số field suy ra giới hạn byte**. Mười trường dài 10 KB có thể tốn hơn nhiều trăm trường ngắn, và một trường dài có thể bị chặn ngay cả khi tổng số trường còn rất ít.
+**Do not infer byte limits from field count limits.** Ten 10 KB fields consume far more than hundreds of short fields, and a single oversized field can be blocked even when total field count is tiny.
 
-HTTP không bắt buộc mọi server hỗ trợ cùng một **số lượng header fields tối đa**, **giới hạn giá trị trường** hay **tổng header bytes**. Mỗi sản phẩm thường có giá trị mặc định, tùy biến và cách đo khác nhau, có thể thay đổi theo phiên bản; do đó cần kiểm tra cấu hình của **toàn bộ chuỗi triển khai**.
+HTTP does not mandate that every server support the same **maximum header count**, **field value limit**, or **total header bytes**. Every product has its own defaults, overrides, and measurement rules that can change across versions; always check configurations across **the entire deployment chain**.
 
-### 3.2. Vì sao cookie và token dễ làm header quá lớn?
+### 3.2. Why do cookies and tokens easily bloat headers?
 
-`Cookie` là **request field** do trình duyệt tạo từ những cookie phù hợp với domain/path và chính sách cookie. Khi ứng dụng tăng kích thước dữ liệu phiên lưu trong cookie hoặc chia sẻ nhiều cookie giữa các dịch vụ, header request có thể tăng nhanh.
+`Cookie` is a **request field** assembled by browsers from cookies matching domain, path, and cookie policies. As apps pack more session state into cookies or share many cookies across services, request headers grow rapidly.
 
-`Authorization: Bearer ...` cũng có thể lớn khi token chứa nhiều claims, metadata hoặc bị ghép thêm thông tin không cần thiết. Không nên dùng `Cookie` hoặc `Authorization` như kho lưu trữ JSON lớn; giảm payload, lưu trạng thái phía server khi phù hợp và không ghi token thật vào log.
+`Authorization: Bearer ...` can also grow large when tokens carry extensive claims, metadata, or unnecessary payloads. Do not use `Cookie` or `Authorization` as a store for large JSON blobs; trim payloads, store state server-side where appropriate, and keep real tokens out of logs.
 
-Một lỗi header-size không nhất thiết do chính ứng dụng đang gọi API tạo ra: browser có thể tự đính kèm cookie, proxy có thể bổ sung `Forwarded`, `Via` hoặc tracing headers và làm tổng header section vượt ngưỡng ở chặng sau.
+A header-size error is not always caused by the calling app alone: browsers attach cookies automatically, and proxies append `Forwarded`, `Via`, or tracing headers, pushing the total header section over threshold on a downstream hop.
 
 ### 3.3. `431 Request Header Fields Too Large`
 
-Ví dụ response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 431 Request Header Fields Too Large
@@ -180,28 +180,28 @@ Content-Length: 26
 Request headers too large.
 ```
 
-Ở ví dụ này, nội dung ASCII `Request headers too large.` có **26 byte**. `431` cho biết server không muốn xử lý request vì các trường header của nó quá lớn; vấn đề có thể là **một field** hoặc **tổng field section**. Một server có thể trả chi tiết về field gây lỗi, nhưng không nên lộ nội dung nhạy cảm của token/cookie.
+Here, the ASCII text `Request headers too large.` is **26 bytes**. `431` tells the client the server refuses to process the request because its header fields are too large; the culprit may be **one field** or **the entire field section**. A server may indicate which field caused the error, without leaking sensitive token or cookie contents.
 
-Không phải mọi server phải trả `431` trong mọi trường hợp. Request có thể bị từ chối ở mức thấp hơn vì cú pháp không hợp lệ, bị đóng kết nối hoặc bị gateway xử lý bằng thông báo lỗi riêng. Một header `Host` trùng trong HTTP/1.1 là vấn đề **cú pháp và định tuyến** cần trả `400`, không phải mặc định `431`.
+Not every server is required to return `431` in all cases. A request can be rejected lower down for invalid syntax, have its connection closed, or receive a gateway-specific error message. A duplicate `Host` header in HTTP/1.1 is a **syntax and routing** error requiring `400`, not `431` by default.
 
-### 3.4. Header lặp, header gộp và chính sách số trường
+### 3.4. Repeated headers, folded/combined headers, and field-count policies
 
-HTTP định nghĩa ngữ nghĩa kết hợp giá trị tùy **từng field**; không được tùy tiện nối mọi header cùng tên thành một chuỗi có dấu phẩy. Những trường như `Host` có quy tắc riêng nghiêm ngặt, còn một số trường khác có ngữ nghĩa danh sách.
+HTTP defines value-combining semantics **per individual field**; never arbitrarily join same-named headers with commas. Fields like `Host` have strict single-occurrence rules, whereas some fields have list semantics.
 
-Với HTTP/2 và HTTP/3, biểu diễn field không giống từng dòng văn bản HTTP/1.1. Gateway khi chuyển đổi phải bảo toàn ngữ nghĩa, xử lý số field và giá trị trùng tên nhất quán, đồng thời tránh tạo request mơ hồ. **Kích thước block đã nén không tương đương kích thước field section sau giải nén.**
+In HTTP/2 and HTTP/3, field representation differs from HTTP/1.1 text lines. When converting, gateways must preserve semantics, handle field counts and duplicate names consistently, and avoid creating ambiguous requests. **Compressed block size does not equal decompressed field-section size.**
 
-## 4. Giới hạn kích thước request body: những con số nào được tính?
+## 4. Request body size limits: which numbers are counted?
 
-Body có thể là JSON, form, PDF, ảnh, tệp nén hay multipart. Câu hỏi “body tối đa bao nhiêu?” phải có ít nhất **bốn tầng kích thước**:
+A body can be JSON, form data, PDF, images, compressed files, or multipart. Answering “what is the maximum body size?” involves at least **four size layers**:
 
-| Thước đo | Ví dụ | Rủi ro nếu bỏ qua |
+| Measurement | Example | Risk if ignored |
 |---|---|---|
-| **Content bytes thực nhận** | Số byte trong payload theo framing HTTP | Client gửi body vượt mức mà ứng dụng muốn xử lý |
-| **Kích thước sau giải mã content coding** | Gzip nhỏ được giải nén thành dữ liệu lớn | Decompression bomb, tốn RAM/CPU |
-| **Kích thước biểu diễn được parse** | JSON thành object/list, multipart thành nhiều part | Số phần tử và cấu trúc trong bộ nhớ có thể tốn hơn số byte thô |
-| **Chi phí thực thi và lưu trữ** | Ghi file, tạo thumbnail, kiểm tra virus, import dữ liệu | CPU, disk, timeout, quota và downstream quá tải |
+| **Actual received content bytes** | Byte count of payload per HTTP framing | Client sends a body larger than the app wants to handle |
+| **Size after decoding content coding** | Small gzip decompressing into huge data | Decompression bomb exhausting RAM/CPU |
+| **Parsed representation size** | JSON objects/lists, multipart parts | In-memory object count and structure cost far more than raw bytes |
+| **Execution and storage cost** | Writing files, generating thumbnails, virus scanning, data imports | CPU, disk, timeouts, quotas, and downstream overload |
 
-### 4.1. `Content-Length` là số byte, không phải số ký tự
+### 4.1. `Content-Length` is byte count, not character count
 
 ```http
 POST /v1/events HTTP/1.1
@@ -212,21 +212,21 @@ Content-Length: 13
 {"event":"A"}
 ```
 
-Body ASCII `{"event":"A"}` gồm **13 byte**. Với nội dung UTF-8 chứa tiếng Việt, không thể tính `Content-Length` bằng số ký tự hiển thị. Khi có `Content-Encoding: gzip`, `Content-Length` nếu được gửi phản ánh **số byte content đã mã hóa/nén được truyền**, không phải kích thước văn bản sau giải nén.
+The ASCII body `{"event":"A"}` is **13 bytes**. With UTF-8 content containing Vietnamese characters, you cannot compute `Content-Length` from displayed character count. When `Content-Encoding: gzip` is used, `Content-Length` (if sent) reflects **the transmitted encoded/compressed content bytes**, not the uncompressed text size.
 
-Hãy để thư viện HTTP thiết lập `Content-Length` hoặc framing thích hợp. Một `Content-Length` không hợp lệ hoặc mâu thuẫn với framing khác có thể gây lỗi giao thức và rủi ro request smuggling. Trường này cũng **không phải chứng cứ đáng tin** để bỏ qua kiểm tra số byte thực tế đã nhận.
+Let HTTP libraries set `Content-Length` or appropriate framing. An invalid `Content-Length` or one conflicting with other framing causes protocol errors and request smuggling risks. Nor is this header **trustworthy proof** for skipping actual received-byte checks.
 
-### 4.2. Nếu không biết `Content-Length` từ đầu thì sao?
+### 4.2. What if `Content-Length` is unknown upfront?
 
-HTTP/1.1 cho phép sử dụng `Transfer-Encoding: chunked` để đóng khung request content trong những tình huống phù hợp. Khi đó client có thể gửi content theo từng chunk, và server chỉ biết tổng kích thước sau khi đã đọc/đếm các chunk. `Content-Length` không được đồng thời xuất hiện với `Transfer-Encoding` trong cùng request HTTP/1.1.
+HTTP/1.1 allows `Transfer-Encoding: chunked` to frame request content in applicable scenarios. The client sends content in chunks, and the server only knows total size after reading/counting the chunks. `Content-Length` must not appear alongside `Transfer-Encoding` in the same HTTP/1.1 request.
 
-Với **HTTP/2 và HTTP/3**, content được truyền qua **DATA frames** và kết thúc stream; không dùng `Transfer-Encoding: chunked` của HTTP/1.1. Có thể có `Content-Length` theo ngữ nghĩa HTTP nếu phù hợp, nhưng giá trị đó phải nhất quán với số byte content thực tế.
+In **HTTP/2 and HTTP/3**, content is sent via **DATA frames** and stream end; HTTP/1.1's `Transfer-Encoding: chunked` is not used. `Content-Length` can still appear per HTTP semantics if appropriate, and must match actual content bytes.
 
-**Vì vậy, chỉ kiểm tra `Content-Length` trước khi đọc body là chưa đủ.** Một server muốn bảo vệ ngưỡng N byte cần đếm byte khi streaming, dừng xử lý khi vượt ngưỡng, hủy tài nguyên tạm và xử lý kết nối/stream hợp lệ theo giao thức.
+**Therefore, checking `Content-Length` before reading the body is insufficient.** A server enforcing an N-byte cap must count bytes while streaming, abort processing when exceeding the limit, clean up temporary resources, and terminate the connection/stream per protocol rules.
 
 ### 4.3. `413 Content Too Large`
 
-Khi nội dung yêu cầu lớn hơn mức server muốn hoặc có thể xử lý, một response khả dĩ là:
+When request content exceeds what the server is willing or able to process, a possible response is:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -234,13 +234,13 @@ Content-Length: 0
 
 ```
 
-Server có thể từ chối **sớm** nếu `Content-Length` đã vượt ngưỡng, hoặc từ chối trong lúc đọc một upload streaming nếu byte thực nhận vượt ngưỡng. Tùy tình huống, server có thể đóng kết nối để tránh client tiếp tục gửi dữ liệu. Nếu giới hạn là tạm thời, response `413` có thể kèm **`Retry-After`** để client biết thời điểm nên thử lại.
+The server may reject **early** if `Content-Length` already exceeds the limit, or reject mid-stream during an upload if actual received bytes cross the threshold. Depending on the situation, the server may close the connection to stop the client from continuing to send data. If the limit is temporary, a `413` response may include **`Retry-After`** telling the client when to try again.
 
-Không nên coi `413` là lỗi “JSON sai schema”: request có thể đúng media type và đúng cú pháp, nhưng **quá lớn để xử lý**. Ngược lại, một JSON nhỏ nhưng chứa hàng triệu phần tử lặp do giải nén/khai triển có thể làm vượt giới hạn ở tầng parser hoặc ứng dụng.
+Do not confuse `413` with a “JSON schema error”: a request can have valid media type and syntax yet be **too large to process**. Conversely, a small JSON payload expanding into millions of repeated elements after decompression/expansion can breach parser or application limits.
 
-### 4.4. `Expect: 100-continue` có giúp upload lớn?
+### 4.4. Does `Expect: 100-continue` help large uploads?
 
-Với HTTP/1.1, client có thể dùng:
+In HTTP/1.1, a client can send:
 
 ```http
 POST /v1/documents HTTP/1.1
@@ -251,53 +251,53 @@ Expect: 100-continue
 
 ```
 
-Ý tưởng: client thông báo trước headers và đợi trong một thời gian phù hợp. Server có thể trả **`100 Continue`** để báo có thể tiếp tục gửi body, hoặc trả **response cuối** như `413` nếu từ chối dựa trên headers. Điều này có thể giảm truyền dữ liệu không cần thiết, nhưng **không phải cơ chế đảm bảo** mọi client/proxy sẽ chờ hoặc server sẽ kiểm tra trước; client có thể bắt đầu gửi content sau thời gian chờ và hệ thống trung gian có hành vi riêng.
+The idea: the client announces headers upfront and waits briefly. The server can return **`100 Continue`** signaling to proceed with sending the body, or return a **final response** like `413` if rejecting based on headers. This can reduce wasted transmission, though it **does not guarantee** every client/proxy will wait or every server will pre-check; clients may start sending content after a timeout, and intermediaries have their own behaviors.
 
-**`100 Continue` là response tạm thời, không phải thành công cuối cùng.** Sau khi nhận body, server vẫn có thể trả `400`, `413`, `415` hoặc lỗi nghiệp vụ.
+**`100 Continue` is an interim response, not final success.** Even after receiving the body, the server can still return `400`, `413`, `415`, or a business error.
 
-## 5. Giới hạn parser và payload sau giải nén
+## 5. Parser and post-decompression payload limits
 
-Một body HTTP nhỏ không bảo đảm xử lý rẻ. Hãy xét nội dung nén hoặc một định dạng có độ phức tạp cao.
+A small HTTP body does not guarantee cheap processing. Consider compressed payloads or high-complexity formats.
 
-### 5.1. Content coding và “decompression bomb”
+### 5.1. Content coding and “decompression bombs”
 
 ```text
-HTTP content nhận được:         300 KiB gzip
-Content sau giải nén:           80 MiB JSON
-Đối tượng nội bộ sau parse:     có thể chiếm RAM lớn hơn nữa
+Received HTTP content:          300 KiB gzip
+Content after decompression:    80 MiB JSON
+Internal objects after parse:   may occupy even more RAM
 ```
 
-Các con số trên chỉ **minh họa tình huống giả định**, không phải tỷ lệ nén mặc định. Một giới hạn `Content-Length <= 1 MiB` có thể pass với nội dung nén, trong khi ứng dụng vẫn phải xử lý rất nhiều byte sau giải nén.
+These numbers only **illustrate a hypothetical scenario**, not default compression ratios. A `Content-Length <= 1 MiB` check can pass for compressed content, leaving the application to process huge byte volumes after decompression.
 
-Thiết kế phòng vệ theo nhiều ngưỡng:
+Design defense across multiple thresholds:
 
-1. Giới hạn **byte content thô** mà HTTP server nhận.
-2. Giới hạn **byte sau giải nén** trước khi phân tích.
-3. Giới hạn **tỷ lệ mở rộng** nếu cần, cùng ngân sách CPU/thời gian.
-4. Giới hạn **độ sâu JSON**, **số phần tử trong array**, **số field**, **độ dài string** và các cấu trúc gây chi phí xử lý cao.
-5. Không deserialize toàn bộ payload vào bộ nhớ nếu có thể dùng **streaming parser** và giới hạn số phần tử.
+1. Limit **raw content bytes** accepted by the HTTP server.
+2. Limit **post-decompression bytes** before parsing.
+3. Limit **expansion ratio** if needed, alongside CPU/time budgets.
+4. Limit **JSON depth**, **array element count**, **field count**, **string length**, and expensive structures.
+5. Avoid deserializing the entire payload into memory when a **streaming parser** with element limits can be used.
 
-Nếu client khai `Content-Encoding: gzip` nhưng gửi dữ liệu gzip sai cú pháp, đó là lỗi giải mã content chứ không phải lỗi “tồn kho không đủ”. Response cụ thể tùy phần mềm và hợp đồng: `400` hoặc xử lý thích hợp; `415 Unsupported Media Type` phù hợp khi server **không hỗ trợ content coding/media type đã khai**.
+If a client declares `Content-Encoding: gzip` yet sends malformed gzip data, that is a content-decoding error, not an “insufficient stock” error. Specific responses depend on software and contract: `400` or suitable handling; `415 Unsupported Media Type` fits when the server **does not support the declared content coding or media type**.
 
-### 5.2. Multipart: giới hạn tổng request khác giới hạn từng tệp
+### 5.2. Multipart: total request limit vs. per-file limit
 
-Một request `multipart/form-data` có thể chứa:
+A `multipart/form-data` request can contain:
 
 ```text
 multipart/form-data
-  ├── part "file1": ảnh 4 MiB
-  ├── part "file2": ảnh 4 MiB
-  └── part "description": văn bản
-     + headers/boundary/overhead của từng part
+  ├── part "file1": 4 MiB image
+  ├── part "file2": 4 MiB image
+  └── part "description": text
+     + per-part headers / boundaries / overhead
 ```
 
-Nếu ứng dụng giới hạn **5 MiB mỗi file** nhưng **6 MiB tổng request**, hai ảnh 4 MiB riêng lẻ đều dưới ngưỡng mỗi file nhưng **tổng request vượt ngưỡng**. Ngoài kích thước, phải giới hạn **số part**, **kích thước tên tệp**, **loại content**, đường dẫn lưu trữ và quota người dùng.
+If an app limits **5 MiB per file** yet **6 MiB total request**, two 4 MiB images pass the per-file threshold individually while **the total request exceeds the limit**. Beyond sizes, enforce limits on **part count**, **filename length**, **content types**, storage paths, and user quotas.
 
-Đừng hiểu `multipart/form-data` nghĩa là “stream vô hạn” hoặc “được phép upload mọi loại file”. Multipart có định dạng riêng với `boundary` và metadata từng part; server vẫn phải parse đúng cú pháp và xử lý file an toàn.
+Do not mistake `multipart/form-data` for “an unlimited stream” or “permission to upload any file type.” Multipart has strict `boundary` formatting and per-part metadata; the server must still parse syntax safely and handle files securely.
 
-### 5.3. Form fields và JSON collections
+### 5.3. Form fields and JSON collections
 
-Một form có 50.000 trường, mỗi trường chỉ vài byte, vẫn có thể gây chi phí parse và cấp phát object lớn. Tương tự:
+A form with 50,000 fields of only a few bytes each can still incur heavy parsing and object-allocation costs. Similarly:
 
 ```json
 {
@@ -305,31 +305,31 @@ Một form có 50.000 trường, mỗi trường chỉ vài byte, vẫn có th�
 }
 ```
 
-API cần quy định không chỉ **body max bytes** mà cả **`ids.length` tối đa**, **giới hạn số trường**, **độ sâu**, **độ dài từng chuỗi**, và **số tác vụ cần thực hiện**. Nếu vượt validation nghiệp vụ đã được định nghĩa, `400` hoặc `422 Unprocessable Content` có thể phù hợp theo contract; nếu content thô vượt khả năng xử lý, `413` là tín hiệu tự nhiên hơn. Không có một mã duy nhất được áp dụng cho mọi dạng “quá nhiều phần tử”.
+APIs need to specify not only **max body bytes** but also **max `ids.length`**, **field count limits**, **nesting depth**, **individual string lengths**, and **operation count**. When exceeding defined business validation limits, `400` or `422 Unprocessable Content` fits per contract; when raw content exceeds processing capacity, `413` is more natural. There is no single status code for every form of “too many elements.”
 
-## 6. Giới hạn và framing ở HTTP/1.1, HTTP/2, HTTP/3
+## 6. Limits and framing in HTTP/1.1, HTTP/2, and HTTP/3
 
-Các phiên bản HTTP khác nhau về cách biểu diễn byte, **không khác về nhu cầu kiểm soát tài nguyên**.
+HTTP versions differ in byte representation, **not in the need for resource controls**.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Method/đích | Request-line và `Host` | `:method`, `:scheme`, `:authority`, `:path` | Pseudo-header tương tự HTTP/2 |
-| Header | Các dòng văn bản với CRLF | Header block mã hóa bằng HPACK | Header block mã hóa bằng QPACK |
-| Content | `Content-Length` hoặc transfer coding phù hợp | DATA frames trên stream | DATA frames trên QUIC request stream |
-| Giới hạn fields | Server/proxy thường đặt giới hạn request-line và header section | Có cơ chế thông báo mức field list mà bên nhận sẵn sàng xử lý, cùng giới hạn nội bộ | Có setting giới hạn field section và giới hạn nội bộ |
-| Khi quá giới hạn | Có thể trả status hoặc đóng TCP connection | Có thể trả status hoặc reset stream theo chính sách/giao thức | Có thể trả status hoặc reset stream trên QUIC |
+| Method/target | Request-line and `Host` | `:method`, `:scheme`, `:authority`, `:path` | Pseudo-headers similar to HTTP/2 |
+| Headers | Text lines with CRLF | HPACK-encoded header block | QPACK-encoded header block |
+| Content | `Content-Length` or appropriate transfer coding | DATA frames on stream | DATA frames on QUIC request stream |
+| Field limits | Servers/proxies typically cap request-line and header section | Has mechanism advertising field-list size peer is willing to accept, plus internal limits | Has setting capping field-section size, plus internal limits |
+| When limits exceeded | May return status or close TCP connection | May return status or reset stream per policy/protocol | May return status or reset stream on QUIC |
 
-### 6.1. Không nhầm field section đã giải nén với dữ liệu nén
+### 6.1. Do not confuse decompressed field section with compressed wire bytes
 
-HTTP/2 dùng **HPACK**, HTTP/3 dùng **QPACK** để mã hóa field sections. Một header lặp lại nhiều lần có thể chiếm ít byte trên wire sau nén, nhưng **kích thước các field sau giải mã** và bộ nhớ cần thiết vẫn lớn.
+HTTP/2 uses **HPACK** and HTTP/3 uses **QPACK** to encode field sections. Repeated headers can occupy very few bytes on the wire when compressed, yet **decoded field sizes** and required memory remain large.
 
-Trong HTTP/2, setting **`SETTINGS_MAX_HEADER_LIST_SIZE`** được dùng để báo dung lượng header list mà peer sẵn sàng chấp nhận; trong HTTP/3 có **`SETTINGS_MAX_FIELD_SECTION_SIZE`**. Các giá trị/cơ chế này không tạo ra giới hạn chung cho toàn Internet. Ngoài mức được quảng bá, triển khai có thể có các giới hạn bảo vệ nội bộ; phần mềm và version khác nhau có thể phản ứng khác nhau khi field section quá lớn.
+In HTTP/2, **`SETTINGS_MAX_HEADER_LIST_SIZE`** advertises the header list size a peer is prepared to accept; in HTTP/3, **`SETTINGS_MAX_FIELD_SECTION_SIZE`** serves that role. These settings/mechanisms do not create a single Internet-wide limit. Beyond advertised thresholds, implementations can enforce internal safety caps; different software and versions react differently to oversized field sections.
 
-**Giới hạn kích thước một HTTP/2/3 frame không đồng nghĩa giới hạn kích thước body**. Một body có thể đi qua nhiều DATA frames; muốn giới hạn request content phải theo dõi **tổng byte content của stream**.
+**A single HTTP/2/3 frame size limit does not equal a body size limit**. One body can span many DATA frames; limiting request content requires tracking **total content bytes on the stream**.
 
-### 6.2. Gateway chuyển đổi giao thức
+### 6.2. Protocol-translating gateways
 
-Ví dụ một CDN nhận HTTP/3, proxy nội bộ nói HTTP/2, và ứng dụng nhận HTTP/1.1:
+Consider a CDN accepting HTTP/3, an internal proxy speaking HTTP/2, and an app server receiving HTTP/1.1:
 
 ```mermaid
 sequenceDiagram
@@ -337,90 +337,90 @@ sequenceDiagram
     participant D as CDN
     participant G as Gateway (HTTP/2)
     participant A as App server (HTTP/1.1)
-    C->>D: Request với :path, fields và content
-    Note over D: Kiểm tra URI và field section
-    D->>G: Chuyển request đã kiểm tra
-    Note over G: Áp giới hạn trên request đã chuyển
-    G->>A: Request-line, Host, headers, body hợp lệ
-    Note over A: Kiểm tra parser, multipart và business quota
+    C->>D: Request with :path, fields, and content
+    Note over D: Check URI and field section
+    D->>G: Forward checked request
+    Note over G: Enforce limits on forwarded request
+    G->>A: Valid request-line, Host, headers, body
+    Note over A: Check parser, multipart, and business quota
     A-->>G: HTTP response
     G-->>D: HTTP response
     D-->>C: HTTP response
 ```
 
-Gateway phải đảm bảo **target URI**, field semantics và content length/framing được giữ nhất quán. Những lỗi biến đổi như nhân bản `Content-Length`, mâu thuẫn `Host`/`:authority` hoặc áp dụng các giới hạn theo những cách parser không thống nhất có thể dẫn đến từ chối request hoặc lỗ hổng request smuggling.
+Gateways must preserve **target URI**, field semantics, and consistent content length/framing. Conversion bugs like duplicating `Content-Length`, conflicting `Host`/`:authority`, or applying limits with mismatched parsers can cause request rejections or request smuggling vulnerabilities.
 
-Khi debug, hãy ghi nhận **HTTP version ở từng hop**, không mặc định client dùng HTTP/3 thì backend cũng dùng HTTP/3.
+When debugging, record the **HTTP version at each hop**; do not assume that because the client speaks HTTP/3, the backend also receives HTTP/3.
 
-## 7. Xác định ngưỡng hệ thống: xem cả chuỗi, không chỉ Spring Boot
+## 7. Setting system thresholds: examine the entire chain, not just Spring Boot
 
-Giả sử hệ thống có luồng:
+Suppose a system flow is:
 
 ```text
 Mobile client
   → CDN/WAF
   → Ingress / reverse proxy
   → Spring Boot / embedded web server
-  → JSON parser hoặc multipart resolver
-  → business service và database/object storage
+  → JSON parser or multipart resolver
+  → business service and database/object storage
 ```
 
-Ví dụ một **chính sách API giả định**, nhằm minh họa cách thiết kế, **không phải mặc định của bất kỳ nhà cung cấp nào**:
+Example **hypothetical API policy**, illustrating how to design limits—**not defaults of any specific vendor**:
 
-| Phần | Ngưỡng giả định | Ý nghĩa |
+| Part | Hypothetical threshold | Meaning |
 |---|---|---|
-| Request-target | Tối đa 4 KiB byte sau mã hóa | Tránh query quá dài; trả lỗi `414` khi thích hợp. |
-| Toàn bộ request field section | Tối đa 16 KiB theo cách đếm của gateway | Hạn chế token/cookie và metadata lớn. |
-| Một HTTP field | Tối đa 8 KiB | Giảm nguy cơ một trường chiếm hầu hết quota. |
-| Số HTTP fields | Tối đa 80 | Kiểm soát chi phí parser; tính theo quy tắc gateway. |
-| JSON content thô | Tối đa 1 MiB | Chặn request body lớn. |
-| JSON sau giải nén | Tối đa 4 MiB | Giới hạn dữ liệu thực tế parser xử lý. |
-| Multipart file | Tối đa 5 MiB/tệp | Kiểm soát từng tệp. |
-| Tổng multipart | Tối đa 6 MiB/request | Kiểm soát tệp và overhead cộng lại. |
-| Array `items` | Tối đa 500 phần tử | Chặn chi phí nghiệp vụ quá lớn dù body nhỏ. |
+| Request-target | Max 4 KiB encoded bytes | Avoid overly long queries; return `414` when appropriate. |
+| Entire request field section | Max 16 KiB per gateway accounting | Cap oversized tokens/cookies and metadata. |
+| Single HTTP field | Max 8 KiB | Reduce risk of one field consuming almost the whole quota. |
+| HTTP field count | Max 80 | Bound parser cost; counted per gateway rules. |
+| Raw JSON content | Max 1 MiB | Block large request bodies. |
+| Decompressed JSON | Max 4 MiB | Bound actual data processed by parser. |
+| Multipart file | Max 5 MiB/file | Bound each individual file. |
+| Total multipart | Max 6 MiB/request | Bound combined files and overhead. |
+| `items` array | Max 500 elements | Cap business cost even for small bodies. |
 
-Nếu CDN chỉ cho **body 2 MiB**, nhưng ứng dụng quảng bá multipart 6 MiB, những request lớn hơn 2 MiB **không đến được ứng dụng**. Cần điều chỉnh **chính sách công khai và cấu hình các tầng** để thống nhất, không chỉ tăng một property tại backend.
+If the CDN allows only a **2 MiB body** while the application advertises 6 MiB multipart uploads, requests over 2 MiB **never reach the application**. Align **the published policy and every layer's configuration**, rather than tweaking one property in the backend.
 
-### 7.1. Không đặt tất cả ngưỡng bằng nhau một cách máy móc
+### 7.1. Do not blindly set every threshold to the exact same number
 
-Một phương pháp vận hành hiệu quả:
+An effective operational approach:
 
-1. **Định nghĩa contract từ nghiệp vụ:** endpoint nào nhận JSON nhỏ, endpoint nào nhận upload; client cần thông báo mức nào.
-2. **Xác định những điểm đo:** request-target đã mã hóa, header section sau giải mã, byte body, byte sau giải nén, số part, số phần tử và thời gian.
-3. **Lập bản đồ các hop:** client SDK, CDN/WAF, load balancer, ingress, web server, framework, parser và downstream storage.
-4. **Cấu hình chủ đích:** đảm bảo giới hạn ở các hop không vô tình phá contract; nếu có giới hạn bảo vệ chặt hơn thì phải phản ánh trong tài liệu/UX.
-5. **Kiểm thử ở ranh giới:** nhỏ hơn ngưỡng, bằng ngưỡng, lớn hơn một đơn vị, và request không biết trước Content-Length.
-6. **Quan sát lỗi theo chặng:** log request ID, status và trường giới hạn đã kích hoạt ở nơi thực sự phát ra response.
+1. **Define contracts from business needs:** which endpoints take small JSON, which take uploads, and what limits clients should expect.
+2. **Identify measurement points:** encoded request-target, decoded header section, raw body bytes, decompressed bytes, part count, element count, and duration.
+3. **Map all hops:** client SDK, CDN/WAF, load balancer, ingress, web server, framework, parser, and downstream storage.
+4. **Configure intentionally:** ensure hop limits do not accidentally break the contract; if stricter protective limits exist, reflect them in docs/UX.
+5. **Test at boundaries:** just below threshold, at threshold, one unit above, and requests without a known `Content-Length`.
+6. **Observe errors per hop:** log request ID, status, and triggered limit name where the response actually originates.
 
-Một giới hạn hiệu quả thường tính theo **byte** và **ngân sách tài nguyên**, không theo số “ký tự Java String”. Tùy cấu hình, số byte lưu trữ, số byte wire và kích thước object trong heap có thể khác nhau.
+Effective limits are usually measured in **bytes** and **resource budgets**, not “Java String characters.” Depending on configuration, storage bytes, wire bytes, and heap object sizes can differ substantially.
 
-## 8. Chọn status code và xác định nơi từ chối
+## 8. Choosing status codes and identifying rejection points
 
-| Hiện tượng | HTTP status thường phù hợp | Lưu ý |
+| Symptom | Usually appropriate HTTP status | Notes |
 |---|---|---|
-| Target URI hoặc request-target quá dài | **`414 URI Too Long`** | Có thể do path/query, redirect tạo URI dài hoặc giới hạn proxy. |
-| Request header fields quá lớn | **`431 Request Header Fields Too Large`** | Một field dài hoặc tổng field section; một số server từ chối theo cách khác. |
-| Request content quá lớn | **`413 Content Too Large`** | Có thể phát hiện trước hoặc trong lúc đọc/giải nén content. |
-| Thiếu framing cần thiết cho server | **`411 Length Required`** | Chỉ dùng khi server từ chối vì yêu cầu độ dài được xác định; không phải mọi upload streaming đều sai. |
-| Request syntax/framing không hợp lệ | **`400 Bad Request`** hoặc lỗi giao thức | Ví dụ Content-Length sai, Host không hợp lệ; có thể bị đóng kết nối. |
-| Media type hoặc content coding không hỗ trợ | **`415 Unsupported Media Type`** | Khác với body quá lớn. |
-| JSON parse được nhưng vượt giới hạn dữ liệu nghiệp vụ | **`400`** hoặc **`422 Unprocessable Content`** | API phải mô tả giới hạn số phần tử/schema; không có mapping duy nhất. |
-| Quá nhiều request theo quota/rate | **`429 Too Many Requests`** | Rate limit là **tần suất**, không đơn thuần body size. |
-| Server tạm thời không phục vụ được | **`503 Service Unavailable`** | Có thể do quá tải hạ tầng, không tự đồng nghĩa payload quá lớn. |
+| Target URI or request-target too long | **`414 URI Too Long`** | Can stem from path/query, redirect chains inflating URI, or proxy limits. |
+| Request header fields too large | **`431 Request Header Fields Too Large`** | Single large field or total field section; some servers reject differently. |
+| Request content too large | **`413 Content Too Large`** | Detectable upfront or while reading/decompressing content. |
+| Missing framing required by server | **`411 Length Required`** | Only when server rejects because explicit length is required; not every streaming upload is invalid. |
+| Invalid request syntax/framing | **`400 Bad Request`** or protocol error | E.g., wrong `Content-Length`, invalid Host; connection may be closed. |
+| Unsupported media type or content coding | **`415 Unsupported Media Type`** | Distinct from body too large. |
+| Parseable JSON exceeding business data limits | **`400`** or **`422 Unprocessable Content`** | API must document element/schema limits; no single universal mapping. |
+| Too many requests by quota/rate | **`429 Too Many Requests`** | Rate limit governs **frequency**, not merely body size. |
+| Server temporarily unable to serve | **`503 Service Unavailable`** | Can stem from infrastructure overload, not necessarily payload size. |
 
-**`413`, `414` và `431` là ba nhóm khác nhau.** Client không nên tự chuyển tất cả thành “payload quá lớn”, vì hành động khắc phục không giống nhau:
+**`413`, `414`, and `431` are three distinct categories.** Clients should not lump all of them into “payload too large,” because remediation differs:
 
-- `414`: giảm chiều dài path/query, đổi thiết kế truy vấn nếu cần.
-- `431`: giảm số lượng/kích thước headers, xem cookie, token và tracing.
-- `413`: giảm body, nén/thay cách upload nếu được hỗ trợ, chia tác vụ theo contract hoặc xin tăng quota.
+- `414`: shorten path/query, or redesign query mechanics if needed.
+- `431`: reduce header count/size; inspect cookies, tokens, and tracing headers.
+- `413`: shrink body, compress/change upload strategy if supported, split work per contract, or request higher quota.
 
-### 8.1. Có lúc không có HTTP response
+### 8.1. Sometimes there is no HTTP response
 
-Nếu proxy đóng kết nối khi request-line chưa hoàn tất, TLS handshake lỗi, HTTP/2 stream bị reset, upload ngắt giữa chừng hoặc client timeout, client có thể **không nhận được status code**. Đừng gán bừa một `413` hoặc `414` cho lỗi mạng khi không có chứng cứ. Cần đọc log ở chặng gần client và chặng gần ứng dụng.
+If a proxy closes the connection before the request-line finishes, TLS handshake fails, an HTTP/2 stream resets, an upload drops mid-way, or the client times out, the client may **receive no status code**. Never guess `413` or `414` for a network failure without evidence. Read logs both near the client and near the application.
 
-### 8.2. Error body và mã máy
+### 8.2. Error bodies and machine codes
 
-Nếu đã có HTTP response, server có thể trả Problem Details theo RFC 9457:
+When an HTTP response is returned, the server can return RFC 9457 Problem Details:
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -436,11 +436,11 @@ Cache-Control: no-store
 }
 ```
 
-Đây là **đoạn minh họa response logic**; khi truyền HTTP/1.1 thật cần framing phù hợp. `code` là extension member do **API tự định nghĩa**, không phải thành viên bắt buộc của RFC 9457. Không phản chiếu token, cookie, path nội bộ hoặc toàn bộ body gây lỗi vào response. Có thể thêm request ID/correlation ID phù hợp để hỗ trợ truy vết.
+This is a **logical response illustration**; real HTTP/1.1 transmission requires proper framing. `code` is an **API-defined extension member**, not a mandatory RFC 9457 field. Never echo tokens, cookies, internal paths, or the entire offending body in responses. Include a request/correlation ID to aid tracing.
 
-## 9. Hệ quả với cache, redirect, xác thực và thương lượng nội dung
+## 9. Consequences for caching, redirects, authentication, and content negotiation
 
-### 9.1. Cache và URI chứa tham số
+### 9.1. Caching and parameterized URIs
 
 ```http
 GET /v1/products?page=1 HTTP/1.1
@@ -454,29 +454,29 @@ Host: api.example.test
 
 ```
 
-Hai request có **target URI khác nhau**, nên một HTTP cache đúng cần xét URI tương ứng khi chọn response. Dồn nhiều điều kiện vào một query dài có thể tăng kích thước URL và chi phí cache key/log; nhưng **việc có query không tự khiến response không được cache**.
+The two requests have **different target URIs**, so a compliant HTTP cache considers each URI when selecting responses. Packing many criteria into a long query increases URL size and cache-key/log overhead; however, **having a query does not automatically make a response uncacheable**.
 
-Khi chọn biến thể theo `Accept-Language` hoặc `Accept-Encoding`, response có thể dùng `Vary` thích hợp. **Không chuyển bộ lọc lớn vào GET body chỉ để rút URL**: body GET không có ngữ nghĩa được HTTP định nghĩa chung, và cache thường không mặc định đưa body vào khóa.
+When selecting variants by `Accept-Language` or `Accept-Encoding`, responses can use `Vary` appropriately. **Do not move large filters into a GET body just to shorten the URL**: GET bodies have no generally defined HTTP semantics, and caches do not include bodies in cache keys by default.
 
-### 9.2. Redirect có thể vô tình tăng URI
+### 9.2. Redirects can inadvertently inflate URIs
 
-Một `Location` trong response redirect có thể chuyển client đến một URI mới. Nếu ứng dụng liên tục nối thêm query parameter vào URL qua nhiều redirect, request sau có thể vượt giới hạn URI và gặp `414`. Cần kiểm tra chuỗi redirect và URI thực tế cuối cùng, không chỉ URL người dùng gõ ban đầu.
+A `Location` header in a redirect response can send a client to a new URI. If an app repeatedly appends query parameters across multiple redirects, later requests can exceed URI limits and hit `414`. Always inspect the redirect chain and final actual URI, not only the initial URL typed by the user.
 
-Với các request có body, redirect `307`/`308` yêu cầu giữ method theo ngữ nghĩa; client cần khả năng phát lại body và xét chi phí upload. Không tự động retry một POST upload lớn qua redirect không mong đợi hoặc khi chưa xác thực nơi đến; không chuyển tiếp credentials sang origin khác tùy tiện.
+For requests with bodies, `307`/`308` redirects require preserving the method semantically; clients must be able to replay the body and consider upload cost. Do not automatically retry a large POST upload across unexpected redirects or unverified destinations, and do not forward credentials across origins carelessly.
 
-### 9.3. Token/cookie và header-size
+### 9.3. Tokens/cookies and header size
 
-`Authorization` mang credentials, còn `Cookie` có thể chứa phiên. Tăng kích thước token hoặc lưu cả dữ liệu người dùng vào cookie có thể khiến request chạm giới hạn **header**, không phải giới hạn body. Nếu chỉ nhìn `Content-Length: 0` mà vẫn nhận `431`, hãy kiểm tra header section.
+`Authorization` carries credentials, while `Cookie` can hold session state. Inflating token size or storing full user profiles inside cookies can push requests over **header** limits, not body limits. If `Content-Length: 0` still triggers `431`, inspect the header section.
 
-Ngược lại, **giảm kích thước headers không được đánh đổi bằng cách đặt token vào query**: URL dễ lọt vào log, lịch sử trình duyệt và liên kết chia sẻ. Nên giảm token/cookie payload theo chính sách bảo mật thay vì đổi sai vai trò của dữ liệu.
+Conversely, **do not shrink headers by moving tokens into the query**: URLs leak into logs, browser history, and shared links. Trim token/cookie payloads under security policy rather than misusing data locations.
 
-### 9.4. Content negotiation tăng số field nhưng không làm body lớn
+### 9.4. Content negotiation adds headers, not body size
 
-Các trường `Accept`, `Accept-Language`, `Accept-Encoding` thông thường nhỏ; nếu client gửi một danh sách quá dài, chúng vẫn góp vào giới hạn **header**. `Content-Type` mô tả media type của **request body**, không nói kích thước của body. `Accept` mô tả response client mong nhận; nó không tự làm `Content-Length` thay đổi.
+`Accept`, `Accept-Language`, and `Accept-Encoding` are normally small; if a client sends huge lists, they still count toward **header** limits. `Content-Type` describes the **request body's** media type, not its size. `Accept` describes the desired response and does not change `Content-Length`.
 
-## 10. Spring Boot: cấu hình và xử lý lỗi upload
+## 10. Spring Boot: configuring and handling upload limits
 
-Trong Java/Spring Boot, ứng dụng có thể cấu hình một phần các ngưỡng tại web server và multipart parser. Ví dụ **chính sách minh họa** trong `application.yml` cho một ứng dụng Spring Boot 3:
+In Java/Spring Boot, applications can configure some thresholds at the web server and multipart parser levels. Example **illustrative policy** in `application.yml` for a Spring Boot 3 application:
 
 ```yaml
 server:
@@ -489,11 +489,11 @@ spring:
       max-request-size: 6MB
 ```
 
-**Lưu ý quan trọng:** các property trên có ý nghĩa theo **phiên bản Spring Boot và embedded server** đang dùng. `server.max-http-request-header-size` giới hạn request headers ở web server hỗ trợ cấu hình tương ứng; `spring.servlet.multipart.max-file-size` và `max-request-size` chỉ liên quan đến cơ chế **multipart**. Chúng **không tự đặt giới hạn tổng quát cho mọi JSON body**, không điều chỉnh CDN/reverse proxy, và không giới hạn số phần tử sau khi JSON parse. Đơn vị byte/kilobyte/megabyte được cấu hình theo cú pháp DataSize của Spring; hãy xác minh hành vi thực bằng kiểm thử ở biên.
+**Important note:** these properties depend on **the exact Spring Boot version and embedded server** in use. `server.max-http-request-header-size` limits request headers in web servers supporting that setting; `spring.servlet.multipart.max-file-size` and `max-request-size` apply only to **multipart** handling. They **do not automatically cap all JSON bodies**, do not adjust CDNs/reverse proxies, and do not cap element counts after JSON parsing. Byte/kilobyte/megabyte units follow Spring's `DataSize` syntax; verify actual behavior with boundary tests.
 
-### 10.1. Xử lý multipart vượt giới hạn
+### 10.1. Handling oversized multipart uploads
 
-Ví dụ ứng dụng Spring MVC có thể ánh xạ exception upload thành HTTP `413`:
+Example mapping an upload exception to HTTP `413` in Spring MVC:
 
 ```java
 import java.net.URI;
@@ -523,22 +523,22 @@ class UploadErrorHandler {
 }
 ```
 
-Tên enum `PAYLOAD_TOO_LARGE` trong Java API có thể phản ánh tên lịch sử của status 413; theo RFC 9110, tên chuẩn hiện tại là **Content Too Large**. `MaxUploadSizeExceededException` chỉ là **một cơ chế lỗi** khi multipart parser của Spring phát hiện vượt ngưỡng; request cũng có thể bị chặn tại connector, reverse proxy hoặc CDN trước khi tới advice này.
+The enum name `PAYLOAD_TOO_LARGE` in the Java API reflects the historical name of status 413; under RFC 9110, the current standard name is **Content Too Large**. `MaxUploadSizeExceededException` is only **one failure path** when Spring's multipart parser detects an overflow; requests can also be blocked at the connector, reverse proxy, or CDN before ever reaching this advice.
 
-### 10.2. API JSON cần giới hạn riêng
+### 10.2. JSON APIs need dedicated limits
 
-Không nên dựa vào multipart settings để chặn mọi POST JSON lớn. Một API JSON nên:
+Do not rely on multipart settings to block oversized JSON POSTs. A JSON API should:
 
-- Có giới hạn request content ở **gateway/web server**, kể cả khi request không có `Content-Length`.
-- Có giới hạn byte khi **streaming/đọc request content**, trước khi tạo object lớn trong heap.
-- Giới hạn parser (độ sâu, độ dài string, số phần tử) và schema (ví dụ tối đa 500 `items`).
-- Xử lý điều kiện bị vượt với response phù hợp, không giữ toàn bộ body trong RAM chỉ để tạo error message.
-- Test behavior khi proxy chặn trước khi controller xử lý.
+- Enforce request content limits at **the gateway/web server**, even without `Content-Length`.
+- Enforce byte limits while **streaming/reading request content**, before allocating huge objects on the heap.
+- Enforce parser limits (depth, string length, element count) and schema limits (e.g., max 500 `items`).
+- Handle threshold breaches cleanly without buffering the whole body in RAM just to build an error message.
+- Test behavior when proxies reject requests before the controller runs.
 
-Một pattern bảo vệ byte bằng streaming trong Java (minh họa với `InputStream` đã được cấp hợp lệ):
+A streaming byte-guard pattern in Java (illustrated with a validly obtained `InputStream`):
 
 ```java
-long maxBytes = 1024L * 1024L; // 1 MiB, chỉ là ví dụ
+long maxBytes = 1024L * 1024L; // 1 MiB, illustrative only
 long total = 0;
 byte[] buffer = new byte[8192];
 int n;
@@ -548,24 +548,24 @@ while ((n = inputStream.read(buffer)) != -1) {
         throw new RequestContentTooLargeException();
     }
     total += n;
-    // Ghi từng chunk đến nơi lưu trữ có giới hạn hoặc parser streaming.
-    // Tránh tích lũy toàn bộ content lớn trong một ByteArrayOutputStream.
+    // Write each chunk to bounded storage or a streaming parser.
+    // Avoid accumulating huge content in an unbounded ByteArrayOutputStream.
 }
 ```
 
-`inputStream` và `RequestContentTooLargeException` là thành phần giả định do ứng dụng cung cấp; đây **không phải controller hoàn chỉnh**. Phải giải phóng tài nguyên, xóa tệp tạm khi lỗi và xử lý kết thúc stream đúng cách. Nếu dữ liệu được giải nén **trước** khi đến luồng này, hãy giới hạn cả phần content đã nén lẫn luồng đã giải nén ở các vị trí phù hợp.
+`inputStream` and `RequestContentTooLargeException` are hypothetical application-provided elements; this **is not a complete controller**. Properly release resources, delete temporary files on error, and handle stream closure. If data is decompressed **before** reaching this loop, enforce limits on both compressed content and the decompressed stream at appropriate layers.
 
-### 10.3. Kiểm tra cấu hình hiệu lực qua các tầng
+### 10.3. Verifying effective configuration across layers
 
-Nếu Spring Boot cho phép multipart 6 MB nhưng ingress chỉ cho 2 MB, controller không có cơ hội xử lý upload 4 MB. Vì vậy hãy ghi rõ giới hạn API **từ góc nhìn client**, sau đó đồng bộ cấu hình CDN/WAF, ingress, web server và ứng dụng để contract được giữ nhất quán.
+If Spring Boot allows 6 MB multipart uploads while ingress allows only 2 MB, the controller will never see a 4 MB upload. Document API limits **from the client's perspective**, then synchronize CDN/WAF, ingress, web server, and application configurations so the contract holds everywhere.
 
-Với header count, request-target và body của JSON, tên property phụ thuộc **HTTP server, container, phiên bản Spring và thiết bị trung gian**; không nên sao chép một tên property chưa kiểm tra rồi giả định áp dụng cho mọi deployment.
+For header counts, request-targets, and JSON bodies, property names depend on **the HTTP server, container, Spring version, and intermediaries**; never copy an untested property name assuming it applies to every deployment.
 
-## 11. Thực hành với `curl` và quan sát
+## 11. Practice and observation with `curl`
 
-Các ví dụ dưới đây chỉ dùng với API thử nghiệm do bạn kiểm soát tại `http://localhost:8080`. Không cần tạo lưu lượng quá lớn lên môi trường sản xuất; kiểm thử tải và giới hạn nên chạy trên môi trường test được cấp phép và có quota rõ ràng.
+The commands below apply strictly to a test API you control at `http://localhost:8080`. Do not send huge traffic to production environments; load and limit tests must run in authorized test environments with clear quotas.
 
-### 11.1. Quan sát URI và query được mã hóa
+### 11.1. Observing encoded URIs and queries
 
 ```bash
 curl --http1.1 -i -v --get \
@@ -574,9 +574,9 @@ curl --http1.1 -i -v --get \
   'http://localhost:8080/v1/search'
 ```
 
-`--get` kết hợp `--data-urlencode` đưa dữ liệu vào query, không tạo JSON request body. Đọc request-line trong verbose trace và đối chiếu URI đã mã hóa. Chỉ tăng chiều dài query ở mức thấp trên server test để biết nơi trả `414`; không cần gửi các chuỗi hàng megabyte.
+`--get` combined with `--data-urlencode` puts data into the query instead of creating a JSON body. Read the request-line in the verbose trace and inspect the encoded URI. Grow query length modestly on a test server to locate where `414` triggers; you do not need to send megabytes of strings.
 
-### 11.2. Quan sát body JSON và framing
+### 11.2. Observing JSON bodies and framing
 
 ```bash
 curl --http1.1 -i -v \
@@ -585,9 +585,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/events'
 ```
 
-`curl` thường chọn `POST` với `--data-binary` và tính framing phù hợp. Với body ASCII này, payload là 13 byte. Nếu server test có limit nhỏ hơn, response có thể là `413`; nếu parser/route khác, có thể là status khác.
+`curl` typically picks `POST` with `--data-binary` and adds appropriate framing. For this ASCII body, the payload is 13 bytes. If the test server has a smaller limit, the response may be `413`; if the parser or route differs, another status may appear.
 
-### 11.3. Upload multipart
+### 11.3. Multipart uploads
 
 ```bash
 curl --http1.1 -i -v \
@@ -596,9 +596,9 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/documents'
 ```
 
-`./report.pdf` là tệp **giả định** có sẵn tại máy thực hành. `curl -F` tự tạo `multipart/form-data` với boundary; tổng kích thước request **lớn hơn kích thước file** vì còn metadata và boundary. Quan sát khác biệt giữa limit **mỗi file** và limit **toàn request**.
+`./report.pdf` is a **hypothetical** local test file. `curl -F` generates `multipart/form-data` with boundaries; total request size **exceeds file size** because of per-part metadata and boundaries. Observe the difference between **per-file** and **total-request** limits.
 
-### 11.4. Thử `Expect: 100-continue` trên server test
+### 11.4. Testing `Expect: 100-continue` on a test server
 
 ```bash
 curl --http1.1 -i -v \
@@ -608,11 +608,11 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/documents/raw'
 ```
 
-`./payload.bin` là tệp giả định do người thực hành chuẩn bị. Có thể quan sát `100 Continue` hoặc response cuối như `413` nếu server phản hồi sớm. Lưu ý client, proxy và server có thể khác nhau; đừng lấy một lần chạy local để suy ra bảo đảm chung cho toàn HTTP.
+`./payload.bin` is a hypothetical file prepared by the practitioner. You may observe `100 Continue` or a final response such as `413` if the server rejects early. Remember that clients, proxies, and servers behave differently; never extrapolate a single local run into a universal guarantee for all of HTTP.
 
-### 11.5. Lỗi `431` và cookie
+### 11.5. `431` errors and cookies
 
-Không cần gửi một token cực lớn để thử. Trong môi trường test, có thể dùng một `Cookie` giả đủ nhỏ để quan sát header được gửi:
+You do not need to send a massive token to test header inspection. In a test environment, use a small dummy `Cookie` to observe outgoing headers:
 
 ```bash
 curl --http1.1 -i -v \
@@ -620,35 +620,35 @@ curl --http1.1 -i -v \
   'http://localhost:8080/v1/me'
 ```
 
-Đối chiếu tổng request fields ở client và logs gateway, rồi thử ngưỡng do nhóm vận hành đã cấu hình bằng dữ liệu giả và công cụ test giới hạn riêng. **Không dùng token/cookie thật trong trace được chia sẻ.**
+Compare total request fields on the client against gateway logs, then test configured thresholds using synthetic data and dedicated limit-testing tools. **Never put real tokens or cookies in shared traces.**
 
-## 12. Kịch bản debug nhiều hop
+## 12. Multi-hop debugging scenario
 
-Giả sử client nhận **`413 Content Too Large`** với file 4 MiB, trong khi tài liệu API nói tối đa 5 MiB/tệp.
+Suppose a client gets **`413 Content Too Large`** for a 4 MiB file, even though API docs state 5 MiB per file.
 
-Một cách điều tra có thứ tự:
+An orderly investigation:
 
-1. **Xác nhận dạng request:** `multipart/form-data` có bao nhiêu part, file size bao nhiêu, có thêm metadata và boundary hay không.
-2. **Đọc response và source:** status/header/body do CDN, ingress, servlet container hay ứng dụng tạo; dùng request ID/correlation ID nếu có.
-3. **Đối chiếu ngưỡng:** giới hạn từng file, toàn multipart, giới hạn raw body và quota người dùng.
-4. **Kiểm tra dấu vết upload:** ứng dụng có nhận được request không? Nếu không, xem log tại proxy/gateway trước.
-5. **Đối chiếu tầng nén/framing:** request có `Content-Encoding` không, body đi bằng `Content-Length` hay streaming, có timeout không.
-6. **Khắc phục đúng chỗ:** nếu ingress 2 MiB nhưng API cho phép 5 MiB thì đồng bộ cấu hình/chính sách; nếu tổng multipart > ngưỡng thì giảm file hoặc thiết kế upload khác.
+1. **Confirm request shape:** `multipart/form-data` part count, file size, extra metadata, and boundaries.
+2. **Read response and origin source:** whether status/headers/body came from CDN, ingress, servlet container, or application; check request/correlation IDs if available.
+3. **Compare thresholds:** per-file limit, total multipart limit, raw body limit, and user quota.
+4. **Check upload trace:** did the application receive the request? If not, inspect proxy/gateway logs first.
+5. **Check compression/framing layer:** whether `Content-Encoding` was present, `Content-Length` vs. streaming, and timeouts.
+6. **Fix at the right layer:** if ingress allows 2 MiB while the API allows 5 MiB, align configuration/policy; if total multipart exceeds threshold, shrink files or adjust upload design.
 
-| Triệu chứng | Dấu hiệu nên kiểm tra đầu tiên | Không nên kết luận vội |
+| Symptom | First clues to inspect | Do not jump to conclusions |
 |---|---|---|
-| GET query dài trả `414` | Request-target đã mã hóa, chuỗi redirect, giới hạn CDN/ingress | “HTTP chỉ cho URL 2.048 ký tự.” |
-| Request không có body vẫn trả `431` | Cookie, bearer token, tracing headers, tổng field section | “Body JSON quá lớn.” |
-| Upload 4 MiB trả `413` dù file limit 5 MiB | Tổng multipart, proxy body limit, decoded size | “Cần tăng max-file-size ở Spring là đủ.” |
-| JSON nhỏ nhưng app hết RAM | Độ sâu/số object, giải nén, cấu hình parser | “Chỉ cần kiểm tra Content-Length.” |
-| Client timeout giữa upload | Băng thông, timeout, upload streaming và upstream | “Server chắc chắn đã trả 413.” |
-| Browser chạy được nhưng một SDK không | URL encoding, giới hạn SDK, proxy khác nhau | “Server xử lý mọi client giống nhau.” |
-| HTTP/2 stream reset mà không có status | HTTP/2/H3 limits, decode fields, stream/connection errors | “Ứng dụng trả 500.” |
-| Body đúng dung lượng nhưng vẫn `415` | `Content-Type`/`Content-Encoding`, parser hỗ trợ | “413 và 415 là cùng vấn đề.” |
+| Long GET query returns `414` | Encoded request-target, redirect chain, CDN/ingress limits | “HTTP only allows 2,048-character URLs.” |
+| Bodyless request still returns `431` | Cookies, bearer token, tracing headers, total field section | “The JSON body is too big.” |
+| 4 MiB upload returns `413` despite 5 MiB file limit | Total multipart, proxy body limit, decoded size | “Increasing Spring's max-file-size is enough.” |
+| Tiny JSON causes app OOM | Nesting depth/object count, decompression, parser settings | “Checking Content-Length is all we need.” |
+| Client times out mid-upload | Bandwidth, timeouts, streaming upload, and upstream | “The server must have returned 413.” |
+| Works in browser but fails in one SDK | URL encoding, SDK limits, different proxies | “The server treats every client identically.” |
+| HTTP/2 stream resets with no status | HTTP/2/H3 limits, decoded fields, stream/connection errors | “The application returned 500.” |
+| Body within size limit still gets `415` | `Content-Type`/`Content-Encoding`, supported parsers | “413 and 415 are the same issue.” |
 
-### 12.1. Log đủ để biết giới hạn nào đã bị vượt
+### 12.1. Logging enough to see which limit was exceeded
 
-Ví dụ **log cấu trúc do ứng dụng tự định nghĩa**:
+Example **application-defined structured log**:
 
 ```text
 requestId=req-812
@@ -661,102 +661,102 @@ observedBytes=4194304
 configuredLimitBytes=2097152
 ```
 
-Các trường này không phải field chuẩn của HTTP. Chỉ nên log **metadata cần thiết** và số liệu đã được đo; tránh log toàn URL chứa bí mật, token, cookie, file content hoặc dữ liệu cá nhân. Nếu gateway từ chối request trước khi application tạo request ID, dùng ID do gateway cung cấp và đối chiếu với thông tin khách hàng cung cấp.
+These fields are not standard HTTP fields. Log only **necessary metadata** and measured counts; avoid logging full URLs containing secrets, tokens, cookies, file content, or personal data. If a gateway rejects the request before the application creates a request ID, use the gateway-issued ID and match it against client-supplied info.
 
-## 13. Bài tập tình huống và đáp án
+## 13. Scenario exercises and answers
 
-### Bài 1 — Có một URL max chung cho HTTP không?
+### Exercise 1 — Is there a universal HTTP max URL?
 
-Một đồng nghiệp nói: “HTTP/2 cho URL dài tối đa 8.192 ký tự; mọi server đều phải chấp nhận đúng ngưỡng đó.” Nhận định có đúng không?
+A colleague claims: “HTTP/2 allows URLs up to 8,192 characters; every server must accept that exact threshold.” Is this claim accurate?
 
-**Đáp án:** Không. HTTP không quy định một mức số học cứng chung cho mọi URL. Giới hạn phụ thuộc client, intermediary, server và cách đo; HTTP/2 dùng `:path`/pseudo-headers thay vì request-line văn bản HTTP/1.1 nhưng vẫn chịu giới hạn triển khai.
+**Answer:** No. HTTP does not define a universal hard numeric cap for URLs. Limits depend on clients, intermediaries, servers, and how lengths are measured; HTTP/2 uses `:path`/pseudo-headers rather than an HTTP/1.1 text request-line, yet remains subject to implementation limits.
 
-### Bài 2 — Chọn đúng `413`, `414` và `431`
+### Exercise 2 — Choosing among `413`, `414`, and `431`
 
-Ba trường hợp: A có query rất dài; B có bearer token cực lớn; C có body PDF quá lớn. Chọn status thường phù hợp?
+Three cases: A has a huge query; B has a massive bearer token; C has an oversized PDF body. Which status codes typically fit?
 
-**Đáp án:** A: **`414 URI Too Long`**; B: **`431 Request Header Fields Too Large`**; C: **`413 Content Too Large`**. Đây là status điển hình, không bảo đảm mọi tầng luôn phản hồi giống nhau.
+**Answer:** A: **`414 URI Too Long`**; B: **`431 Request Header Fields Too Large`**; C: **`413 Content Too Large`**. These are typical statuses, without guaranteeing every layer responds identically.
 
-### Bài 3 — Số trường và số byte
+### Exercise 3 — Field count vs. byte count
 
-Một server cho phép tối đa 80 field và 16 KiB header section. Request có 10 field nhưng tổng 20 KiB. Có vượt giới hạn không?
+A server permits at most 80 fields and a 16 KiB header section. A request has 10 fields totaling 20 KiB. Does it exceed a limit?
 
-**Đáp án:** Có thể vượt **giới hạn tổng kích thước header**, dù số field chỉ 10. Hai giới hạn là độc lập. Nếu bị từ chối do header quá lớn, `431` thường phù hợp.
+**Answer:** It can exceed **the total header size limit**, even with only 10 fields. The two limits are independent. If rejected for oversized headers, `431` typically applies.
 
-### Bài 4 — Kích thước file và kích thước multipart
+### Exercise 4 — File size vs. multipart size
 
-Server cho tối đa 5 MiB cho mỗi file, nhưng 6 MiB cho toàn request multipart. Client gửi hai file 4 MiB. Có được chấp nhận không?
+A server allows up to 5 MiB per file, yet 6 MiB for the entire multipart request. A client sends two 4 MiB files. Will it be accepted?
 
-**Đáp án:** Không, vì tổng file đã là 8 MiB và còn overhead multipart, vượt tổng request 6 MiB. Mỗi file riêng lẻ dưới 5 MiB không đủ.
+**Answer:** No, because total file size is already 8 MiB plus multipart overhead, exceeding the 6 MiB total request cap. Each individual file being under 5 MiB is not enough.
 
-### Bài 5 — Chỉ kiểm tra `Content-Length` có đủ không?
+### Exercise 5 — Is checking `Content-Length` alone sufficient?
 
-API chỉ đọc `Content-Length` rồi kiểm tra `<= 1 MiB`. Client upload bằng streaming không có trường này. Có thể vượt quota không?
+An API reads `Content-Length` and checks `<= 1 MiB`. A streaming client omits this header. Can it exceed the quota?
 
-**Đáp án:** Có. Server phải **đếm byte thực nhận** khi streaming và dừng ở ngưỡng; việc thiếu `Content-Length` không làm nội dung trở nên nhỏ hoặc an toàn. Server có thể có quy định riêng yêu cầu độ dài và trả `411`, nhưng đó không phải biện pháp tổng quát thay thế việc giới hạn nội dung.
+**Answer:** Yes. The server must **count actual received bytes** while streaming and abort at the threshold; omitting `Content-Length` does not make content small or safe. A server may enforce a separate policy requiring explicit length and returning `411`, yet that is not a general substitute for content-size enforcement.
 
-### Bài 6 — Body nén
+### Exercise 6 — Compressed bodies
 
-Client gửi gzip 300 KiB, sau giải nén là 80 MiB. Chỉ giới hạn body thô 1 MiB có ngăn việc parser tiêu thụ 80 MiB không?
+A client sends 300 KiB of gzip that decompresses to 80 MiB. Does a 1 MiB raw body limit prevent the parser from consuming 80 MiB?
 
-**Đáp án:** Không. Dữ liệu nén nhỏ có thể mở rộng lớn; phải áp thêm giới hạn **byte sau giải nén**, số phần tử, độ sâu và chi phí CPU/bộ nhớ.
+**Answer:** No. Small compressed payloads can expand hugely; you must also cap **decompressed bytes**, element counts, nesting depth, and CPU/memory costs.
 
-### Bài 7 — HTTP/2 có loại bỏ giới hạn header không?
+### Exercise 7 — Does HTTP/2 eliminate header limits?
 
-Client dùng HTTP/2, header block sau HPACK chỉ vài trăm byte nhưng khi giải mã có 50 KiB field section. Có thể bị từ chối không?
+A client uses HTTP/2 where the HPACK-compressed header block is only a few hundred bytes, yet decodes into a 50 KiB field section. Can it be rejected?
 
-**Đáp án:** Có. Giới hạn áp dụng cho **field list/section theo cách đo của phía nhận**, không chỉ byte đã nén. HTTP/2 có cơ chế khai báo mức field list, nhưng không loại bỏ mọi giới hạn nội bộ.
+**Answer:** Yes. Limits apply to **the field list/section as measured by the receiver**, not only compressed wire bytes. HTTP/2 provides a mechanism to advertise field-list limits, yet does not eliminate internal caps.
 
-### Bài 8 — Upload bị chặn trước controller
+### Exercise 8 — Upload blocked before the controller
 
-Spring Boot cho multipart tối đa 6 MB, ingress chỉ cho body 2 MB. Client upload 4 MB và không thấy log ở controller. Nên làm gì?
+Spring Boot allows up to 6 MB multipart, while ingress allows only a 2 MB body. A client uploads 4 MB and no controller logs appear. What should you do?
 
-**Đáp án:** Điều tra **ingress/proxy** trước, vì nó có thể trả `413` và không chuyển request vào Spring. Sau đó căn chỉnh ngưỡng theo contract API; sửa controller sẽ không xử lý được request chưa tới đó.
+**Answer:** Investigate the **ingress/proxy** first, since it can return `413` without forwarding the request to Spring. Then align thresholds with the API contract; changing the controller will not affect requests that never reach it.
 
-### Bài 9 — Tham số tìm kiếm quá nhiều
+### Exercise 9 — Too many search parameters
 
-Một client gửi 50.000 product IDs trong query để lọc đơn. URI bị `414`. Có nên đặt toàn bộ IDs vào body của GET để URI ngắn lại?
+A client sends 50,000 product IDs in the query to filter orders, hitting `414`. Should all IDs be placed in a GET body to shorten the URI?
 
-**Đáp án:** Không nên. GET request content không có ngữ nghĩa được HTTP định nghĩa chung và có nguy cơ không tương thích với cache/proxy. Cân nhắc **POST /search** nhận JSON, hoặc tạo tài nguyên truy vấn riêng; đồng thời giới hạn số IDs vì đưa dữ liệu vào body không làm chi phí xử lý biến mất.
+**Answer:** No. GET request content has no generally defined HTTP semantics and risks incompatibility with caches and proxies. Consider **`POST /search`** accepting JSON, or creating a dedicated query resource; also cap the number of IDs, since moving data to the body does not eliminate processing cost.
 
-### Bài 10 — `Expect: 100-continue`
+### Exercise 10 — `Expect: 100-continue`
 
-Client gửi header `Expect: 100-continue` và nhận `100 Continue`. Có nghĩa upload chắc chắn thành công không?
+A client sends `Expect: 100-continue` and receives `100 Continue`. Does that mean the upload is guaranteed to succeed?
 
-**Đáp án:** Không. `100 Continue` chỉ là **response tạm thời** để tiếp tục truyền request content; response cuối vẫn có thể là `413`, `415`, `422` hoặc lỗi khác. Client/proxy cũng có thể có chính sách chờ/gửi khác nhau.
+**Answer:** No. `100 Continue` is only an **interim response** to proceed with transmitting request content; the final response can still be `413`, `415`, `422`, or another error. Clients and proxies may also have different wait/send policies.
 
-### Bài 11 — Unicode và số byte
+### Exercise 11 — Unicode and byte counts
 
-Client đặt chuỗi có dấu tiếng Việt trong query và đếm ký tự trước khi mã hóa. Vì sao kết quả không dùng trực tiếp để dự đoán giới hạn request-target?
+A client puts a string with Vietnamese diacritics in a query and counts characters before encoding. Why cannot that count directly predict request-target limits?
 
-**Đáp án:** URI có thể dùng **UTF-8 percent-encoding**, mỗi byte được thể hiện bằng ba ký tự ASCII `%HH`. Do đó số byte của request-target đã mã hóa có thể lớn hơn nhiều số ký tự Unicode đầu vào. Cần đo request-target thực tế được gửi.
+**Answer:** URIs can use **UTF-8 percent-encoding**, where each byte becomes three ASCII characters `%HH`. Thus the encoded request-target byte count can be much larger than the input Unicode character count. Always measure the actual transmitted request-target.
 
-### Bài 12 — Chẩn đoán khi không có status
+### Exercise 12 — Diagnosing when there is no status
 
-Client gửi upload lớn và nhận kết nối bị reset, không có HTTP response. Có thể chắc chắn server đã trả `413` không?
+A client sends a large upload and gets a connection reset with no HTTP response. Can we be sure the server returned `413`?
 
-**Đáp án:** Không. Có thể do proxy đóng kết nối, timeout, lỗi framing, lỗi stream hoặc giới hạn tài nguyên. Xem log nhiều hop và lỗi kết nối để xác định nơi từ chối; **không tự phát minh status code** khi client không nhận status.
+**Answer:** No. It could be a proxy closing the connection, a timeout, a framing error, a stream error, or a resource limit. Inspect multi-hop logs and connection errors to find where rejection occurred; **never invent a status code** when the client received none.
 
-## 14. Checklist trước khi triển khai API
+## 14. Pre-deployment API checklist
 
-| Câu hỏi | Kết quả mong muốn |
+| Question | Desired outcome |
 |---|---|
-| Giới hạn request-target đo ở đâu? | Nêu rõ phần URI, đơn vị byte, mã hóa và chặng áp dụng. |
-| Header count, từng field và tổng field section có được phân biệt? | Có; kiểm soát cookie/token/tracing và quy tắc HTTP version. |
-| JSON và multipart có chính sách riêng? | Có giới hạn raw bytes, tổng multipart, từng file, số part, schema/array depth. |
-| Có kiểm tra kích thước sau giải nén? | Có, không chỉ tin `Content-Length` hoặc kích thước gzip. |
-| Có hỗ trợ streaming an toàn? | Đếm byte, ngắt khi vượt quota, dọn tài nguyên tạm và kiểm soát timeout. |
-| Cấu hình nhất quán qua client–CDN–ingress–app? | Contract công khai được chấp nhận ở tất cả hop liên quan. |
-| HTTP/1.1 và HTTP/2/3 được xử lý đúng? | Không nhầm frame/header compression với content size; framing nhất quán qua gateway. |
-| Status lỗi phản ánh phần vượt giới hạn? | `414`/`431`/`413` hoặc lỗi khác phù hợp với nguyên nhân thực. |
-| Client có thể khắc phục mà không retry vô hạn? | Error code ổn định, giới hạn được công bố, hướng dẫn upload/query đúng cách. |
-| Có kiểm thử biên và quan sát nguồn phát lỗi? | Test dưới/bằng/trên ngưỡng, đo thực và có correlation ID qua các hop. |
-| Có bảo vệ dữ liệu nhạy cảm khi debug? | Token/cookie/body được che, log có quyền truy cập và thời hạn lưu phù hợp. |
+| Is where request-target limits are measured clear? | URI portion, byte units, encoding, and enforcing hop are documented. |
+| Are header count, single-field size, and total field section distinguished? | Yes; cookies/tokens/tracing and HTTP-version rules are controlled. |
+| Do JSON and multipart have dedicated policies? | Raw byte caps, total multipart, per-file, part count, schema/array depth are set. |
+| Are post-decompression sizes verified? | Yes; never rely solely on `Content-Length` or gzip size. |
+| Is streaming handled safely? | Bytes counted, aborted on quota breach, temp resources cleaned, timeouts controlled. |
+| Are settings aligned across client–CDN–ingress–app? | Published contract is accepted by every hop involved. |
+| Are HTTP/1.1 and HTTP/2/3 handled accurately? | Frame/header compression not confused with content size; framing consistent through gateways. |
+| Do error statuses reflect the breached limit? | `414`/`431`/`413` or other error matching the true cause. |
+| Can clients recover without infinite retries? | Stable error codes, published limits, guidance for proper upload/query patterns. |
+| Are boundaries tested and rejection sources observable? | Below/at/above threshold tests, real measurements, correlation IDs across hops. |
+| Is sensitive data protected during debugging? | Tokens/cookies/bodies redacted; logs access-controlled with proper retention. |
 
-## Ghi nhớ
+## Key Takeaways
 
-**Không có giới hạn chung duy nhất cho độ dài URL, số header fields hoặc kích thước HTTP request body.** Giới hạn hiệu lực được quyết định bởi client, intermediary, HTTP server, framework, parser và chính sách nghiệp vụ. Khi tìm nguyên nhân lỗi, hãy xác định **phần nào vượt giới hạn**, **cách đo**, **chặng nào từ chối**, và **HTTP version/framing** đang sử dụng.
+**There is no single universal limit for URL length, HTTP header count, or HTTP request body size.** Effective limits are set by clients, intermediaries, HTTP servers, frameworks, parsers, and business policies. When diagnosing errors, pinpoint **which part exceeded a limit**, **how it is measured**, **which hop rejected it**, and **which HTTP version/framing** was used.
 
-**`414 URI Too Long`** liên quan đến target URI, **`431 Request Header Fields Too Large`** liên quan đến header fields, còn **`413 Content Too Large`** liên quan đến request content. Ngoài byte thô, luôn xét **kích thước sau giải nén, số phần tử, độ sâu dữ liệu, multipart overhead, CPU, RAM, timeout và quota**. Một API ổn định phải có contract dung lượng rõ ràng, giới hạn đồng bộ giữa các hop và thử nghiệm được bằng request thực tế.
+**`414 URI Too Long`** concerns the target URI, **`431 Request Header Fields Too Large`** concerns header fields, and **`413 Content Too Large`** concerns request content. Beyond raw bytes, always account for **decompressed size, element count, nesting depth, multipart overhead, CPU, RAM, timeouts, and quotas**. A reliable API requires an explicit capacity contract, synchronized limits across hops, and verification with realistic requests.
 
-**Nguồn chuẩn tham khảo:** RFC 9110 (*HTTP Semantics*: status 413, 414, 431; request content và fields); RFC 9112 (*HTTP/1.1*: message syntax, framing, request-target); RFC 9113 (*HTTP/2*: field sections, framing, settings); RFC 9114 (*HTTP/3*: field sections, QUIC streams); RFC 9111 (*HTTP Caching*); RFC 3986 (*URI Generic Syntax*); RFC 9457 (*Problem Details for HTTP APIs*) và RFC 7578 (*multipart/form-data*). Với cấu hình cụ thể, phải đối chiếu tài liệu của **đúng phiên bản** Spring Boot, servlet container, CDN và reverse proxy đang triển khai.
+**Authoritative references:** RFC 9110 (*HTTP Semantics*: statuses 413, 414, 431; request content and fields); RFC 9112 (*HTTP/1.1*: message syntax, framing, request-target); RFC 9113 (*HTTP/2*: field sections, framing, settings); RFC 9114 (*HTTP/3*: field sections, QUIC streams); RFC 9111 (*HTTP Caching*); RFC 3986 (*URI Generic Syntax*); RFC 9457 (*Problem Details for HTTP APIs*); and RFC 7578 (*multipart/form-data*). For specific settings, always consult documentation for **the exact versions** of Spring Boot, servlet containers, CDNs, and reverse proxies in your deployment.

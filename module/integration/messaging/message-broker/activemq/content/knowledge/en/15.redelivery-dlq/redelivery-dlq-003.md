@@ -1,107 +1,107 @@
-# Redelivery policy phía client Classic và broker redelivery plugin
+# Classic Client Redelivery Policy and Broker Redelivery Plugin
 
-> **Chương:** Gửi lại và DLQ  
-> **Phạm vi:** Apache ActiveMQ **Classic** với JMS/OpenWire; phân biệt `RedeliveryPolicy` ở Java client với `RedeliveryPlugin` cài trong broker. Có đối chiếu ngắn với Artemis để tránh áp nhầm cấu hình.  
-> **Mục tiêu:** Giải thích chính xác lúc nào retry còn do client điều phối, lúc nào broker chủ động lên lịch gửi lại, lúc nào message mới đi DLQ; cấu hình, viết consumer Java và kiểm thử được cả hai tầng.
+> **Chapter:** Redelivery and DLQ  
+> **Scope:** Apache ActiveMQ **Classic** with JMS/OpenWire; distinguishing Java client `RedeliveryPolicy` from broker-installed `RedeliveryPlugin`. Includes a brief comparison with Artemis to prevent misapplying configuration.  
+> **Goal:** Accurately explain when retries are still coordinated by the client, when the broker proactively schedules a resend, and when a message finally goes to the DLQ; configure, write a Java consumer, and test both layers.
 
-## 1. Một poison message, hai chính sách retry rất khác nhau
+## 1. One Poison Message, Two Very Different Retry Policies
 
-Queue `orders.process` đang có message `evt-42`. Consumer nhận message, gọi database và gặp lỗi tạm thời. Lập trình viên đặt `maximumRedeliveries=2` trên ActiveMQ Classic client; quản trị viên lại đặt `maximumRedeliveries=3` trong broker `RedeliveryPlugin`.
+Queue `orders.process` contains message `evt-42`. A consumer receives the message, calls the database, and hits a transient error. The developer sets `maximumRedeliveries=2` on the ActiveMQ Classic client; the administrator sets `maximumRedeliveries=3` in the broker `RedeliveryPlugin`.
 
-Nếu nghĩ “hai con số này cộng lại thành năm lần thử” thì dễ tính sai. **Hai policy được kích hoạt tại hai ranh giới khác nhau**, và không phải mỗi lần `rollback()` đều do broker plugin lập lịch.
+Thinking "these two numbers add up to five attempts" leads to miscalculation. **The two policies trigger at two different boundaries**, and not every `rollback()` is scheduled by the broker plugin.
 
-- **Client `RedeliveryPolicy`:** quy định cách Classic JMS client xử lý **giao lại cho consumer** sau rollback/recover và lúc nào coi message là poison. Khi vượt giới hạn, client phát **Poison ACK** tới broker.
-- **Broker `RedeliveryPlugin`:** can thiệp ở đường xử lý **message sắp được gửi vào DLQ**. Nếu có rule phù hợp, plugin dùng **broker scheduler** để gửi lại message tới **destination gốc** sau một khoảng trễ, thay vì chuyển ngay vào DLQ.
-- **Dead-letter strategy:** khi plugin không áp dụng hoặc đã hết giới hạn theo cấu hình, broker tiếp tục xử lý DLQ bình thường (nếu các tùy chọn fallback được bật).
+- **Client `RedeliveryPolicy`:** governs how the Classic JMS client handles **redelivering to the consumer** after rollback/recover and when a message is considered poison. When the limit is exceeded, the client sends a **Poison ACK** to the broker.
+- **Broker `RedeliveryPlugin`:** intercepts the processing path for **messages about to be sent to the DLQ**. If a matching rule exists, the plugin uses the **broker scheduler** to resend the message to the **original destination** after a delay, instead of moving it straight to the DLQ.
+- **Dead-letter strategy:** when the plugin does not apply or its configured limit is exhausted, the broker proceeds with normal DLQ handling (if the fallback options are enabled).
 
 ```mermaid
 flowchart TD
     Q["Queue orders.process"] --> C["Classic JMS consumer"]
-    C --> OK{"Xử lý thành công?"}
-    OK -->|Có| ACK["session.commit / acknowledge"]
-    OK -->|Không| RB["session.rollback / recover"]
-    RB --> CP{"Client còn lượt redelivery?"}
-    CP -->|Có| CD["Client-side redelivery<br/>delay/backoff theo RedeliveryPolicy"]
+    C --> OK{"Processing succeeded?"}
+    OK -->|Yes| ACK["session.commit / acknowledge"]
+    OK -->|No| RB["session.rollback / recover"]
+    RB --> CP{"Client redeliveries remaining?"}
+    CP -->|Yes| CD["Client-side redelivery<br/>delay/backoff per RedeliveryPolicy"]
     CD --> C
-    CP -->|Hết| POISON["Poison ACK tới broker"]
-    POISON --> BP{"Broker RedeliveryPlugin<br/>có policy và còn lượt?"}
-    BP -->|Có| SCH["Broker scheduler<br/>chờ delay rồi resend"]
+    CP -->|Exhausted| POISON["Poison ACK to broker"]
+    POISON --> BP{"Broker RedeliveryPlugin<br/>has policy and retries left?"}
+    BP -->|Yes| SCH["Broker scheduler<br/>wait delay then resend"]
     SCH --> Q
-    BP -->|Không| DLQ["Dead-letter strategy<br/>đưa tới DLQ hoặc xử lý theo policy"]
+    BP -->|No| DLQ["Dead-letter strategy<br/>route to DLQ or handle per policy"]
 ```
 
-**Cần ghi nhớ:** plugin không phải một callback chạy trên mỗi lần consumer gọi `rollback()`. Nó được tích hợp vào **đường broker xử lý dead-letter** khi client đã từ bỏ message hoặc có nguyên nhân chuyển tới DLQ phù hợp.
+**Keep in mind:** the plugin is not a callback invoked on every consumer `rollback()`. It is wired into **the broker's dead-letter processing path** once the client has given up on the message or another qualifying DLQ trigger occurs.
 
-## 2. Hai tầng khác nhau ở đâu?
+## 2. Where Do the Two Layers Differ?
 
-| Tiêu chí | Classic client `RedeliveryPolicy` | Classic broker `RedeliveryPlugin` |
+| Criterion | Classic client `RedeliveryPolicy` | Classic broker `RedeliveryPlugin` |
 |---|---|---|
-| Nơi chạy | JVM của JMS client Classic | JVM của broker ActiveMQ Classic |
-| Cấu hình | `ActiveMQConnectionFactory`/`ActiveMQConnection`, URI hoặc destination-specific policy map | `<redeliveryPlugin>` trong `activemq.xml` |
-| Sự kiện chính | Rollback, recover, session/connection failure dẫn tới redelivery | Broker chuẩn bị xử lý một message qua đường DLQ |
-| Cơ chế delay | Client redelivery policy và giao thức dispatch | **Broker scheduler** gửi lại tới destination gốc |
-| Consumer nhận lại | Thường có xu hướng giữ redelivery gắn với consumer hiện tại khi còn hoạt động | Có thể là **consumer khác** khi message được resend |
-| Ảnh hưởng thứ tự | Có thể giữ message in-flight, làm chậm message phía sau | Resend sau delay có thể **thay đổi thứ tự** |
-| Giới hạn retry | Số lần client chấp nhận message được giao lại trước Poison ACK | Số chu kỳ broker resend theo broker policy khi được gọi xử lý DLQ |
-| Khi hết giới hạn | Client gửi **Poison ACK** | Tiếp tục DLQ hoặc bỏ message theo flags |
-| Phụ thuộc scheduler trên broker | Không phải điều kiện của client policy thông thường | **Bắt buộc bật `schedulerSupport`** |
-| Áp dụng cho Artemis? | Không; đây là API ActiveMQ **Classic** client | Không; Artemis có cấu hình redelivery broker riêng |
+| Where it runs | Classic JMS client JVM | ActiveMQ Classic broker JVM |
+| Configuration | `ActiveMQConnectionFactory`/`ActiveMQConnection`, URI, or destination-specific policy map | `<redeliveryPlugin>` in `activemq.xml` |
+| Primary trigger | Rollback, recover, session/connection failure leading to redelivery | Broker preparing to process a message along the DLQ path |
+| Delay mechanism | Client redelivery policy and dispatch protocol | **Broker scheduler** resends to the original destination |
+| Receiving consumer | Usually tends to keep redeliveries pinned to the current consumer while active | May be **a different consumer** when the message is resent |
+| Ordering impact | Can hold the message in-flight, slowing messages behind it | Resending after a delay can **alter message order** |
+| Retry limit | Number of times the client accepts redelivery before Poison ACK | Number of broker resend cycles per broker policy when DLQ handling is invoked |
+| When limit is exhausted | Client sends **Poison ACK** | Proceeds to DLQ or discards message per flags |
+| Depends on broker scheduler | Not a condition for standard client policy | **Requires `schedulerSupport` enabled** |
+| Applies to Artemis? | No; this is an ActiveMQ **Classic** client API | No; Artemis has its own broker redelivery configuration |
 
-Một broker Classic có thể gửi một **redelivery preference** qua gói `BrokerInfo`, nhưng client có thể cấu hình/ghi đè `RedeliveryPolicy`. Vì vậy không suy luận toàn bộ kết nối có retry policy như nhau chỉ từ cấu hình broker, đặc biệt khi có client khác loại, resource adapter hoặc nhiều ứng dụng.
+A Classic broker can send a **redelivery preference** via `BrokerInfo`, yet the client can configure/override `RedeliveryPolicy`. Therefore, do not assume every connection shares the same retry policy from broker config alone, especially with different client types, resource adapters, or multiple applications.
 
-### 2.1. Phân biệt “delivery attempt” và “lần broker resend”
+### 2.1. Distinguishing "Delivery Attempt" and "Broker Resend"
 
-Có ít nhất ba con số cần quan sát:
+There are at least three numbers to watch:
 
-1. **Client redelivery attempts:** số lượt client còn thử xử lý message theo `RedeliveryPolicy` sau lần nhận đầu.
-2. **Broker resends:** số chu kỳ plugin gửi lại một message từ scheduler về destination gốc.
-3. **Business attempts:** số lần handler thực sự thực hiện side effect hoặc gọi downstream.
+1. **Client redelivery attempts:** number of times the client retries processing a message per `RedeliveryPolicy` after the initial receive.
+2. **Broker resends:** number of cycles the plugin resends a message from the scheduler back to the original destination.
+3. **Business attempts:** number of times the handler actually performs side effects or calls downstream.
 
-Chúng **không nhất thiết bằng nhau**; callback có thể thất bại trước khi gọi DB, consumer có thể crash, hoặc một lần resend của broker lại trải qua nhiều lượt xử lý của client. Không lấy `JMSXDeliveryCount` làm thước đo duy nhất cho số lượt broker đã schedule hoặc số lần business effect thực sự xảy ra.
+They **do not have to be equal**; callbacks may fail before touching the DB, consumers may crash, or a single broker resend may undergo multiple client processing attempts. Do not treat `JMSXDeliveryCount` as the sole gauge of how many times the broker scheduled a resend or how many business effects actually happened.
 
-## 3. Client Classic: cơ chế xử lý rollback và Poison ACK
+## 3. Classic Client: Rollback Handling and Poison ACK
 
-Các tình huống có thể kích hoạt redelivery thường gặp:
+Common scenarios that can trigger redelivery:
 
-- `Session.SESSION_TRANSACTED` và ứng dụng gọi `session.rollback()`.
-- Transacted Session kết thúc khi chưa commit.
-- `CLIENT_ACKNOWLEDGE` và ứng dụng gọi `session.recover()` để yêu cầu giao lại các message chưa ack.
-- Connection/consumer không còn giữ delivery do timeout hoặc sự cố và broker phải phục hồi giao nhận.
+- `Session.SESSION_TRANSACTED` and the application calls `session.rollback()`.
+- Transacted Session closes without committing.
+- `CLIENT_ACKNOWLEDGE` and the application calls `session.recover()` to request redelivery of unacknowledged messages.
+- Connection/consumer loses its delivery due to timeout or failure and the broker must recover delivery.
 
-Với transacted consumer, trình tự khái niệm:
+For a transacted consumer, the conceptual sequence:
 
 ```text
-receive(evt-42) -> xử lý lỗi -> rollback()
+receive(evt-42) -> processing error -> rollback()
       |
       v
-Classic client áp RedeliveryPolicy
+Classic client applies RedeliveryPolicy
       |
-      +-- còn lượt: chờ delay/backoff, giao lại cho consumer
+      +-- retries left: wait delay/backoff, redeliver to consumer
       |
-      +-- vượt giới hạn: Poison ACK -> broker xét đường DLQ/plugin
+      +-- limit exceeded: Poison ACK -> broker evaluates DLQ/plugin path
 ```
 
-`maximumRedeliveries` đếm **lượt giao lại sau lần delivery đầu**, không phải “tổng số lần gọi handler thành công”. Ví dụ `maximumRedeliveries=2` cho phép một lượt đầu và tối đa hai lượt redelivery trong chu kỳ client thông thường. Nếu gặp connection failover hoặc broker plugin resend, cách hiển thị counter cần được kiểm chứng trên phiên bản thực tế thay vì áp công thức cứng.
+`maximumRedeliveries` counts **redeliveries after the initial delivery**, not "total successful handler calls." For example, `maximumRedeliveries=2` allows one initial delivery and up to two redeliveries in a normal client cycle. When connection failover or broker plugin resends occur, counter behavior should be verified on the exact version in use rather than applying a rigid formula.
 
-### 3.1. Những thuộc tính quan trọng
+### 3.1. Important Properties
 
-| Thuộc tính | Chức năng | Cách chọn |
+| Property | Purpose | How to choose |
 |---|---|---|
-| `initialRedeliveryDelay` | Độ trễ trước lần redelivery đầu, mili giây | Tránh retry sát nhau với lỗi tạm thời |
-| `redeliveryDelay` | Độ trễ cơ sở cho các lượt tiếp theo | Cân nhắc latency và thời gian hồi phục dependency |
-| `useExponentialBackOff` | Bật tăng delay sau các lần retry | Phù hợp lỗi phụ thuộc hệ thống có thời gian phục hồi |
-| `backOffMultiplier` | Hệ số tăng delay khi bật exponential backoff | Tránh tăng quá nhanh |
-| `maximumRedeliveryDelay` | Trần delay của client trong những phiên bản hỗ trợ | Bảo vệ latency/recovery window |
-| `maximumRedeliveries` | Giới hạn số lần giao lại trước khi poison ACK | `0`: không thử lại sau lần đầu; `-1`: không giới hạn |
-| `useCollisionAvoidance` và hệ số liên quan | Thêm biến thiên thời gian nếu bật | Giảm đồng loạt retry khi nhiều consumer cùng thất bại |
+| `initialRedeliveryDelay` | Delay before the first redelivery, in milliseconds | Avoid rapid retries on transient errors |
+| `redeliveryDelay` | Base delay for subsequent attempts | Balance latency and dependency recovery time |
+| `useExponentialBackOff` | Enables increasing delay across retries | Suits dependency failures with recovery windows |
+| `backOffMultiplier` | Delay multiplier when exponential backoff is enabled | Avoid growing too fast |
+| `maximumRedeliveryDelay` | Client delay cap in supported versions | Protects latency/recovery window |
+| `maximumRedeliveries` | Limit of redeliveries before poison ACK | `0`: no retries after first attempt; `-1`: unlimited |
+| `useCollisionAvoidance` and related factor | Adds random time variance when enabled | Reduces simultaneous retry bursts across failing consumers |
 
-Trang tài liệu Classic Redelivery Policy mô tả các default phổ biến như `initialRedeliveryDelay=1000 ms` và `maximumRedeliveries=6`, nhưng **không lấy default làm hợp đồng** khi có nhiều phiên bản client, activation spec, Spring/JCA hoặc cấu hình kết nối khác nhau. Đặt các giá trị cần thiết tường minh và log policy hiệu lực lúc startup.
+The Classic Redelivery Policy documentation describes common defaults such as `initialRedeliveryDelay=1000 ms` and `maximumRedeliveries=6`, but **do not treat defaults as a contract** across differing client versions, activation specs, Spring/JCA setups, or connection configs. Set required values explicitly and log the effective policy at startup.
 
-**Điểm cần thận trọng:** `maximumRedeliveries=-1` khiến client có thể tiếp tục thử mãi. Khi đó client thường **không gửi Poison ACK do vượt ngưỡng**, nên broker `RedeliveryPlugin` không có cơ hội can thiệp theo đường poison/DLQ này. Đây là nguyên nhân phổ biến khiến người vận hành cài plugin mà không thấy nó chạy.
+**Caution:** `maximumRedeliveries=-1` lets the client keep retrying forever. In that case the client generally **never sends a Poison ACK due to threshold exhaustion**, so the broker `RedeliveryPlugin` never gets a chance to intervene on this poison/DLQ path. This is a common reason operators configure the plugin and never see it run.
 
-## 4. Cấu hình client Classic trong Java
+## 4. Configuring the Classic Client in Java
 
-Ví dụ dùng client ActiveMQ Classic 5.x với `javax.jms`. Đặt policy **trước khi tạo consumer**, không thay đổi cấu hình trong lúc Session đang xử lý message.
+Example using ActiveMQ Classic 5.x client with `javax.jms`. Set the policy **before creating consumers**, and do not mutate configuration while a Session is actively processing messages.
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -121,25 +121,25 @@ public final class ClassicClientConfig {
         policy.setBackOffMultiplier(2.0);
         policy.setMaximumRedeliveryDelay(5_000L);
 
-        // Tối đa hai lần redelivery trong chu kỳ client.
+        // At most two redeliveries in the client cycle.
         policy.setMaximumRedeliveries(2);
         return factory;
     }
 }
 ```
 
-**Ứng dụng của các giá trị:**
+**Effect of these settings:**
 
-- Consumer thất bại thì không retry vòng nóng, mà có thời gian chờ do policy quyết định.
-- Khi kết thúc quota local, client có thể phát Poison ACK.
-- Nếu broker **không bật plugin**, dead-letter strategy bình thường xử lý poison message.
-- Nếu broker bật plugin và rule phù hợp, đường dead-letter được plugin chuyển thành broker resend theo cấu hình.
+- On failure, the consumer does not spin in a hot loop, waiting according to the policy instead.
+- When local quota runs out, the client can send a Poison ACK.
+- If the broker **does not enable the plugin**, the regular dead-letter strategy handles the poison message.
+- If the broker enables the plugin and a rule matches, the dead-letter path is converted by the plugin into a configured broker resend.
 
-Đối với hệ thống có nhiều queue với yêu cầu khác nhau, Classic có `RedeliveryPolicyMap` để chọn policy theo destination. Không dùng một profile retry 5 phút cho cả `orders.commands` (yêu cầu độ trễ thấp) và `notifications.bulk` (chịu được xử lý muộn) khi SLA khác nhau.
+For systems with multiple queues having different requirements, Classic provides `RedeliveryPolicyMap` to select policies per destination. Do not share a single 5-minute retry profile for both `orders.commands` (low-latency) and `notifications.bulk` (delay-tolerant) when their SLAs differ.
 
-### 4.1. Chính sách theo destination trên client
+### 4.1. Per-Destination Policy on the Client
 
-Đoạn code minh họa cách định nghĩa chính sách queue-specific trên Classic 5.x. Các tên queue và số lần retry phải khớp hợp đồng triển khai:
+The snippet illustrates defining queue-specific policies on Classic 5.x. Queue names and retry counts must match your deployment contract:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -165,11 +165,11 @@ map.setDefaultEntry(defaultPolicy);
 factory.setRedeliveryPolicyMap(map);
 ```
 
-Đây là cấu hình **ở JVM client**, không phải plugin trong broker. Nhiều producer/consumer service có thể dùng factory riêng; hãy kiểm tra policy thực sự gắn với consumer của từng service.
+This is a **client-JVM** configuration, not a broker plugin. Multiple producer/consumer services may use separate factories; verify the actual policy attached to each service's consumers.
 
-### 4.2. Áp dụng qua Connection thay vì Factory
+### 4.2. Applying via Connection Instead of Factory
 
-Trong hệ thống có factory dùng chung nhưng muốn tinh chỉnh một connection cụ thể, Classic cho phép truy cập policy từ `ActiveMQConnection`:
+In systems sharing a factory where you want to tune a specific connection, Classic allows accessing the policy from `ActiveMQConnection`:
 
 ```java
 import org.apache.activemq.ActiveMQConnection;
@@ -180,14 +180,14 @@ ActiveMQConnection connection =
 
 RedeliveryPolicy p = connection.getRedeliveryPolicy();
 p.setMaximumRedeliveries(2);
-// Sau đó mới tạo Session/Consumer và bật connection.start().
+// Only afterward create Session/Consumer and call connection.start().
 ```
 
-Cách này phụ thuộc **implementation Class của ActiveMQ Classic**; không ép kiểu một generic JMS Connection của Artemis hoặc provider khác thành `ActiveMQConnection`. Trong ứng dụng dùng JCA/Spring container, policy có thể do resource adapter/connection pool/activation spec quản lý, cần cấu hình ở đúng tầng đó.
+This approach depends on the **ActiveMQ Classic implementation class**; do not cast a generic JMS Connection from Artemis or another provider to `ActiveMQConnection`. In applications running inside a JCA/Spring container, policy may be managed by the resource adapter, connection pool, or activation spec and must be configured at that layer.
 
-## 5. Consumer transacted: tạo lỗi để quan sát client retry
+## 5. Transacted Consumer: Inducing Errors to Observe Client Retry
 
-Ví dụ sau xử lý `TextMessage` trong queue `orders.process`. Payload `"POISON"` dùng để diễn tập lỗi; trong production, kiểm tra dữ liệu hợp lệ và sử dụng lỗi nghiệp vụ thực tế.
+The following example processes `TextMessage` items in queue `orders.process`. The `"POISON"` payload simulates a failure; in production, validate input properly and use real business errors.
 
 ```java
 import javax.jms.Connection;
@@ -219,7 +219,7 @@ public final class PoisonOrderConsumer {
                         Message message = consumer.receive(15_000L);
                         if (message == null) {
                             System.out.println("No message available");
-                            continue; // Timeout không phải rollback.
+                            continue; // Timeout is not a rollback.
                         }
 
                         String eventId = message.getStringProperty("eventId");
@@ -246,7 +246,7 @@ public final class PoisonOrderConsumer {
                                         "Simulated failure");
                             }
 
-                            // Trong production: xử lý idempotent trước commit.
+                            // In production: idempotent processing before commit.
                             session.commit();
                         } catch (JMSException | RuntimeException error) {
                             try {
@@ -271,13 +271,13 @@ public final class PoisonOrderConsumer {
 }
 ```
 
-Để chạy demo, tạo factory từ `ClassicClientConfig.createFactory()` rồi gọi `PoisonOrderConsumer.run(factory)`, trong môi trường broker Classic test có queue `orders.process`. Gửi một message persistent có `eventId="evt-42"` và body `POISON`.
+To run the demo, build a factory from `ClassicClientConfig.createFactory()` and call `PoisonOrderConsumer.run(factory)` against a test Classic broker having queue `orders.process`. Send a persistent message with `eventId="evt-42"` and body `POISON`.
 
-**Vì sao dùng `SESSION_TRANSACTED`?** Lệnh `rollback()` giúp tái hiện chính xác redelivery và đưa client tới ngưỡng Poison ACK. Với `AUTO_ACKNOWLEDGE` và `receive()` đồng bộ, message có thể đã được ack lúc method trả về; exception ném trong business code **không tự sinh rollback**.
+**Why use `SESSION_TRANSACTED`?** Calling `rollback()` accurately reproduces redelivery and drives the client up to the Poison ACK threshold. With `AUTO_ACKNOWLEDGE` and synchronous `receive()`, the message may already be ACKed when the method returns; throwing an exception in business code **does not automatically trigger a rollback**.
 
-**Không hiểu nhầm timeout:** `receive(15000)` trả `null` chỉ cho biết trong lần chờ này không có message được giao. Nó không tiêu tốn một lượt redelivery và không làm plugin broker tăng counter.
+**Do not misinterpret timeout:** `receive(15000)` returning `null` only means no message was delivered during that wait window. It does not consume a redelivery attempt and does not cause the broker plugin to increment any counter.
 
-### 5.1. Gửi message thử nghiệm
+### 5.1. Sending a Test Message
 
 ```java
 import javax.jms.Connection;
@@ -310,18 +310,18 @@ try {
 }
 ```
 
-Message `PERSISTENT` giúp diễn tập độ bền khi restart theo điều kiện persistence của broker. Nó không thay việc cấu hình dead-letter strategy, scheduler hay transaction.
+`PERSISTENT` messages let you practice durability across restarts according to the broker's persistence settings. They do not replace configuring dead-letter strategies, schedulers, or transactions.
 
-## 6. Broker `RedeliveryPlugin`: chặn đường DLQ rồi gửi lại có lịch
+## 6. Broker `RedeliveryPlugin`: Intercepting the DLQ Path and Scheduling Resends
 
-Plugin này có từ ActiveMQ Classic 5.7. Cơ chế được triển khai như một broker plugin can thiệp vào việc xử lý message **sắp gửi tới dead-letter destination**:
+This plugin has been available since ActiveMQ Classic 5.7. It is implemented as a broker plugin intercepting the handling of messages **about to be sent to a dead-letter destination**:
 
-1. Client nhận một message, redeliver theo policy local và cuối cùng gửi **Poison ACK** nếu vượt quota.
-2. Broker bước vào đường xử lý DLQ cho message đó.
-3. `RedeliveryPlugin` tìm `RedeliveryPolicy` phù hợp destination gốc.
-4. Nếu còn quota broker resend và cấu hình scheduler hợp lệ, plugin **lên lịch resend** sau khoảng trễ, đến **destination gốc**.
-5. Khi đến hạn, broker giao message lại cho một consumer đang sẵn sàng; **không bảo đảm là consumer cũ**.
-6. Khi không có policy hoặc đã hết quota, plugin xử lý theo `fallbackToDeadLetter` và `sendToDlqIfMaxRetriesExceeded`.
+1. The client receives a message, redelivers per its local policy, and finally sends a **Poison ACK** when its quota is exceeded.
+2. The broker enters the DLQ processing path for that message.
+3. `RedeliveryPlugin` looks up a `RedeliveryPolicy` matching the original destination.
+4. If broker resend quota remains and the scheduler is properly configured, the plugin **schedules a resend** after a delay back to the **original destination**.
+5. When due, the broker delivers the message to an available consumer; **it is not guaranteed to be the same consumer**.
+6. When no policy matches or quota is exhausted, the plugin proceeds according to `fallbackToDeadLetter` and `sendToDlqIfMaxRetriesExceeded`.
 
 ```mermaid
 sequenceDiagram
@@ -332,23 +332,23 @@ sequenceDiagram
     participant C2 as Consumer B
     participant DLQ as ActiveMQ.DLQ
     Q->>C1: deliver evt-42
-    C1->>C1: rollback/retry theo policy client
-    C1->>B: Poison ACK sau khi hết quota client
-    alt Broker policy khớp, còn lượt resend
+    C1->>C1: rollback/retry per client policy
+    C1->>B: Poison ACK after exhausting client quota
+    alt Broker policy matches, resends left
         B->>S: schedule evt-42 + delay
-        Note over S: Chờ theo broker redelivery policy
-        S->>Q: resend về destination gốc
-        Q->>C2: deliver có thể sang consumer khác
-    else Không có policy hoặc hết broker quota
-        B->>DLQ: dead-letter theo strategy
+        Note over S: Wait per broker redelivery policy
+        S->>Q: resend to original destination
+        Q->>C2: deliver possibly to another consumer
+    else No policy or broker quota exhausted
+        B->>DLQ: dead-letter per strategy
     end
 ```
 
-**Động cơ sử dụng:** một message lỗi không cần giữ đường xử lý của consumer đó quá lâu; broker có thể hoãn message lỗi rồi tiếp tục phân phối công việc khác. Đổi lại, **thứ tự message có thể thay đổi**, nhất là khi có nhiều consumer hoặc dùng message groups.
+**Motivation:** a failing message does not need to stall that consumer's processing loop for too long; the broker can defer the failing message and keep dispatching other work. In exchange, **message ordering can change**, especially with multiple consumers or message groups.
 
-### 6.1. Cấu hình `activemq.xml` minh họa
+### 6.1. Illustrative `activemq.xml` Configuration
 
-Đây là đoạn nằm trong cấu hình `<broker>` của **ActiveMQ Classic**. Nó theo cấu trúc XML plugin được tài liệu Classic mô tả; cần ghép với persistence adapter, transport connectors, security và những thành phần hiện có của broker.
+This snippet belongs inside `<broker>` in **ActiveMQ Classic**. It follows the XML plugin structure described in the Classic documentation; merge it with your persistence adapter, transport connectors, security, and other existing broker elements.
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -374,35 +374,35 @@ sequenceDiagram
         </redeliveryPlugin>
     </plugins>
 
-    <!-- Các phần khác của broker config được giữ theo bản triển khai. -->
+    <!-- Other parts of the broker config kept per deployment. -->
 </broker>
 ```
 
-**Ý nghĩa từng điểm:**
+**Meaning of each setting:**
 
-- `schedulerSupport="true"`: **điều kiện bắt buộc** để broker có thể schedule resend. Chỉ thêm `redeliveryPlugin` mà không bật scheduler không tạo được cơ chế retry như mong muốn.
-- `queue="orders.process"`: rule dành cho destination đó; các queue khác **không tự áp** cùng quota trừ khi có policy khác hoặc default entry.
-- `redeliveryDelay="10000"`: chờ **10 giây** trước broker resend theo rule minh họa, không phải thời gian treo trong JVM consumer.
-- `maximumRedeliveries="3"`: giới hạn **các lần broker redelivery/resend** theo policy plugin; không phải `maximumRedeliveries` của client.
-- `fallbackToDeadLetter="true"`: khi **không có policy khớp**, dùng DLQ handling thông thường.
-- `sendToDlqIfMaxRetriesExceeded="true"`: khi hết quota plugin, dùng DLQ handling thông thường.
+- `schedulerSupport="true"`: **mandatory prerequisite** for the broker to schedule resends. Adding `redeliveryPlugin` without enabling the scheduler will not produce the intended retry behavior.
+- `queue="orders.process"`: rule for that destination; other queues **do not automatically inherit** the same quota unless another policy or default entry applies.
+- `redeliveryDelay="10000"`: wait **10 seconds** before a broker resend under this illustrative rule, not blocking inside the consumer JVM.
+- `maximumRedeliveries="3"`: limits **broker redeliveries/resends** under the plugin policy; this is not the client's `maximumRedeliveries`.
+- `fallbackToDeadLetter="true"`: when **no policy matches**, use regular DLQ handling.
+- `sendToDlqIfMaxRetriesExceeded="true"`: when plugin quota is exhausted, use regular DLQ handling.
 
-**Không đặt hai flag cuối thành `false` trên queue nghiệp vụ quan trọng** trừ khi đã chủ động chấp nhận bỏ message. Theo tài liệu/API của plugin, `false` có thể khiến message không được đưa tới DLQ trong trường hợp tương ứng, gây mất khả năng điều tra và phục hồi.
+**Do not set the last two flags to `false` on critical business queues** unless you intentionally accept dropping messages. According to the plugin documentation/API, `false` can prevent messages from being sent to the DLQ in the respective case, causing loss of investigative and recovery capability.
 
-### 6.2. Broker scheduler giữ trạng thái chờ ở đâu?
+### 6.2. Where Does the Broker Scheduler Store Pending Messages?
 
-Đây là tác vụ scheduler **trong broker**, không phải một `Thread.sleep(10000)` ở consumer. Cần:
+This is a scheduler task **inside the broker**, not a `Thread.sleep(10000)` on the consumer. You should:
 
-- Kiểm tra scheduler đã được bật và broker khởi động không lỗi.
-- Cấp dung lượng đĩa và giám sát scheduler store, persistent store, queue backlog; dữ liệu chờ resend không nhất thiết hiện như message pending trên queue gốc trong suốt thời gian delay.
-- Diễn tập restart broker trong khi đang chờ để xác nhận hành vi phục hồi theo persistence/configuration thực tế.
-- Kiểm soát thời gian chờ quá dài và lượng scheduled jobs để tránh tích lũy disk không giới hạn.
+- Verify the scheduler is enabled and the broker starts cleanly without errors.
+- Provision disk space and monitor the scheduler store, persistent store, and queue backlog; messages waiting for resend do not necessarily show up as pending messages on the original queue during the delay window.
+- Practice restarting the broker while messages are waiting to confirm recovery behavior under your actual persistence/configuration.
+- Bound overly long delays and scheduled job counts to avoid unbounded disk growth.
 
-**Không lấy `QueueSize=0` trong thời gian scheduled delay làm bằng chứng đã xử lý thành công**; message có thể đang đợi trong scheduler. Dashboard cần bổ sung scheduled jobs và độ tuổi message chưa hoàn tất.
+**Do not treat `QueueSize=0` during the scheduled delay as proof of successful processing**; the message may be waiting inside the scheduler. Dashboards should include scheduled jobs and oldest unfinished message age.
 
-### 6.3. Chính sách default và chính sách đặc thù
+### 6.3. Default Policy and Specific Policies
 
-Có thể thêm `<defaultEntry>` bên trong `<redeliveryPolicyMap>` của plugin để áp rule fallback chủ động:
+You can add `<defaultEntry>` inside the plugin's `<redeliveryPolicyMap>` to apply an explicit fallback rule:
 
 ```xml
 <redeliveryPolicyMap>
@@ -419,17 +419,17 @@ Có thể thêm `<defaultEntry>` bên trong `<redeliveryPolicyMap>` của plugin
 </redeliveryPolicyMap>
 ```
 
-Đoạn này là **phần lõi bên trong** nested wrapper của ví dụ đầy đủ ở `6.1`, **không phải** file XML độc lập. Khi đặt default rule, hãy kiểm tra tác động tới các queue không chủ ý, như queue hệ thống hoặc queue DLQ, và tránh áp policy tạo chu kỳ resend không giới hạn.
+This snippet is the **inner core** of the nested wrapper in the full example in `6.1`, **not** a standalone XML file. When defining a default rule, check its impact on unintended queues such as system queues or DLQs, and avoid applying a policy that creates unbounded resend cycles.
 
-### 6.4. DLQ cuối cùng vẫn do dead-letter strategy quyết định
+### 6.4. Final DLQ Routing Is Still Decided by Dead-Letter Strategy
 
-Plugin chỉ thay đổi **đường đi trước khi dead-letter**. Nơi message đến khi hết retry cuối cùng vẫn có thể là:
+The plugin only alters **the path before dead-lettering**. Where a message lands once final retries are exhausted can still be:
 
-- `ActiveMQ.DLQ` — dead-letter queue mặc định thông thường của Classic.
-- DLQ riêng theo queue/topic — nếu `individualDeadLetterStrategy` được cấu hình.
-- Cơ chế drop/discard theo policy — nếu hệ thống được thiết kế như vậy.
+- `ActiveMQ.DLQ` — Classic's usual default dead-letter queue.
+- Per-queue/topic DLQs — if `individualDeadLetterStrategy` is configured.
+- A drop/discard mechanism per policy — if the system is designed that way.
 
-Ví dụ tùy chọn DLQ riêng cho queue đã biết, đặt trong `<destinationPolicy>` của broker Classic:
+Example per-queue DLQ option for a known queue, placed in `<destinationPolicy>` of the Classic broker:
 
 ```xml
 <destinationPolicy>
@@ -447,127 +447,127 @@ Ví dụ tùy chọn DLQ riêng cho queue đã biết, đặt trong `<destinatio
 </destinationPolicy>
 ```
 
-Với prefix này, đích DLQ dự kiến cho queue `orders.process` là `DLQ.orders.process`. **Không trộn** ví dụ cấu hình DLQ riêng với cấu hình shared DLQ khác mà chưa đánh giá thứ tự/matching policy của broker.
+With this prefix, the expected DLQ for `orders.process` is `DLQ.orders.process`. **Do not mix** per-queue DLQ config examples with shared DLQ configs without evaluating broker policy ordering/matching.
 
-## 7. Kết hợp hai policy: điều chỉnh theo mục tiêu latency và throughput
+## 7. Combining Both Policies: Tuning for Latency and Throughput Goals
 
-Giả sử trong staging:
+Suppose in staging:
 
 ```text
 Classic client:
   initialRedeliveryDelay = 500 ms
-  redeliveryDelay        = 1.000 ms
+  redeliveryDelay        = 1,000 ms
   maximumRedeliveries    = 2
 
 Classic broker plugin:
   queue                  = orders.process
-  redeliveryDelay        = 10.000 ms
+  redeliveryDelay        = 10,000 ms
   maximumRedeliveries    = 3
   fallbackToDeadLetter   = true
   sendToDlqIfMaxRetriesExceeded = true
 ```
 
-Một message có thể đi theo chuỗi khái niệm:
+A message can follow this conceptual sequence:
 
 ```text
-Delivery ban đầu
+Initial delivery
   -> rollback
   -> client redelivery #1
   -> rollback
   -> client redelivery #2
   -> rollback
   -> Poison ACK
-  -> broker scheduler (delay 10s)
-  -> resend tới orders.process
-  -> có thể vào consumer khác
-  -> lại chịu các quy tắc giao nhận hiện hành
-  -> cuối cùng DLQ nếu broker policy đã hết
+  -> broker scheduler (10s delay)
+  -> resend to orders.process
+  -> possibly goes to a different consumer
+  -> subject again to current delivery rules
+  -> finally DLQ once broker policy is exhausted
 ```
 
-**Không công bố SLA bằng phép nhân cứng** `(clientMax+1) × (brokerMax+1)`. Số callback thật còn phụ thuộc behavior của client/broker, counter được mang theo hay tái lập khi resend, failover, message expiration, consumer restart, selector/grouping và đường DLQ. Cần kiểm thử đúng các phiên bản triển khai và đo **thời gian từ lần lỗi đầu tới DLQ hoặc thành công**.
+**Do not publish an SLA using the rigid product** `(clientMax+1) × (brokerMax+1)`. Actual callback counts also depend on client/broker behavior, whether counters are carried over or reset on resend, failover, message expiration, consumer restarts, selectors/grouping, and the DLQ path. Test with exact deployment versions and measure **time from first failure to DLQ or success**.
 
-### 7.1. Ba cấu hình ý đồ khác nhau
+### 7.1. Three Distinct Configuration Intentions
 
-| Mục tiêu | Client policy | Broker plugin | Nhận xét |
+| Goal | Client policy | Broker plugin | Notes |
 |---|---|---|---|
-| Lỗi transient nhẹ, cần giữ thứ tự tương đối | Nhiều retry ngắn, backoff vừa phải | Không bật hoặc giữ quota hạn chế | Một message lỗi có thể chặn luồng consumer lâu hơn |
-| Muốn retry sau delay dài, cho consumer khác xử lý | Client retry ít và hữu hạn (thậm chí `0`) | Bật scheduler, broker policy theo queue | Tách poison ra khỏi consumer, có thể thay đổi thứ tự |
-| Cần chẩn đoán poison càng sớm càng tốt | Client retry hữu hạn thấp | Không có policy resend hoặc quota broker nhỏ | Message tới DLQ nhanh, support điều tra |
-| Không chấp nhận message biến mất | Client không retry vô hạn, có DLQ | `fallbackToDeadLetter=true`, `sendToDlqIfMaxRetriesExceeded=true` | Vẫn cần kiểm tra persistence và bảo mật DLQ |
+| Minor transient errors, need relative ordering | Several short retries, moderate backoff | Disabled or tightly bounded quota | A failing message can block the consumer stream longer |
+| Want retry after long delay, let other consumers handle | Small finite client retries (even `0`) | Scheduler enabled, per-queue broker policy | Isolates poison from consumer; may reorder messages |
+| Need poison diagnostics as early as possible | Low finite client retries | No resend policy or small broker quota | Messages reach DLQ quickly for support investigation |
+| Cannot tolerate disappearing messages | Client retries bounded, DLQ enabled | `fallbackToDeadLetter=true`, `sendToDlqIfMaxRetriesExceeded=true` | Still must verify persistence and DLQ security |
 
-**Quan trọng:** nếu client `maximumRedeliveries=-1`, các lỗi lặp lại thường không tạo Poison ACK chỉ vì vượt giới hạn — plugin có thể **không bao giờ được gọi** theo nhánh này. Ngược lại, client `maximumRedeliveries=0` có thể chuyển rất nhanh sang xử lý broker plugin sau lần xử lý lỗi đầu; cần đo cách provider phiên bản thực tế đếm attempt.
+**Important:** if the client sets `maximumRedeliveries=-1`, repeated failures generally do not produce a Poison ACK from limit exhaustion—so the plugin may **never be invoked** via this branch. Conversely, client `maximumRedeliveries=0` can hand off to the broker plugin very quickly after the first failure; measure how your actual provider version counts attempts.
 
-### 7.2. Có nên bật đồng thời exponential backoff ở hai tầng?
+### 7.2. Should Exponential Backoff Be Enabled on Both Layers Simultaneously?
 
-Có thể, nhưng không nên bật chỉ vì “an toàn hơn”. Nếu client đã chờ 1s, 2s, 4s rồi plugin chờ 30s nhiều vòng, **tuổi message** và SLO xử lý có thể tăng đáng kể.
+It is possible, but do not enable it just because it "feels safer." If the client already waits 1s, 2s, 4s and then the plugin waits 30s across multiple cycles, **message age** and processing SLOs can rise substantially.
 
-Xác định **retry budget** thay vì chỉ đặt count:
+Define a **retry budget** rather than just setting counts:
 
 ```text
 retry budget =
-  thời gian thử lại tối đa có thể chấp nhận
-  + thời gian xử lý mỗi attempt
-  + khả năng backlog/scheduler queueing
-  + deadline của nghiệp vụ/message TTL
+  maximum acceptable retry window
+  + processing time per attempt
+  + backlog/scheduler queueing allowance
+  + business deadline / message TTL
 ```
 
-Nếu hệ thống đặt `JMSExpiration`/TTL ngắn hơn tổng lịch retry, message có thể hết hạn trước khi đến được một consumer trở lại. DLQ/expiration có thể có đường xử lý riêng; không coi TTL là một lượt retry của plugin.
+If the system sets `JMSExpiration`/TTL shorter than the total retry schedule, the message may expire before reaching a consumer again. DLQ/expiration may follow separate paths; do not treat TTL as a plugin retry attempt.
 
-### 7.3. Thứ tự message và tính công bằng
+### 7.3. Message Ordering and Fairness
 
-Client redelivery thường gắn message lỗi với consumer hiện tại khi nó còn giữ message in-flight; điều này có thể trì hoãn việc nhận những message phía sau. Broker resend trả message về destination sau delay:
+Client redelivery usually keeps the failing message attached to the current consumer while it remains in-flight, which can delay subsequent messages. Broker resending returns the message to the destination after a delay:
 
-- Consumer khác có thể nhận trước khi consumer cũ phục hồi.
-- Message mới hơn có thể hoàn tất trước message lỗi.
-- Với `JMSXGroupID`, redelivery và thay đổi consumer ownership có thể ảnh hưởng kỳ vọng thứ tự theo nhóm; cần test khi failover/rebalance.
+- Another consumer may pick it up before the old consumer recovers.
+- Newer messages may finish before the failing message.
+- With `JMSXGroupID`, redelivery and consumer ownership changes can affect group ordering expectations; test during failover/rebalance.
 
-Nếu xử lý **cực kỳ nhạy thứ tự** như áp ledger theo sequence, đừng bật broker resend mà không có chiến lược kiểm soát ordering hoặc kiểm tra version tại DB. Mặt khác, xử lý event độc lập thường được lợi từ việc tránh head-of-line blocking.
+If processing is **strictly order-sensitive** such as applying ledger sequences, do not enable broker resending without ordering controls or DB version checks. Conversely, independent event processing generally benefits from avoiding head-of-line blocking.
 
-## 8. Điều gì không được coi là broker/plugin redelivery?
+## 8. What Does Not Count as Broker/Plugin Redelivery?
 
-### 8.1. Exception trong code chưa chắc kích hoạt retry
+### 8.1. Exceptions in Code Do Not Automatically Trigger Retry
 
 ```java
 Session session = connection.createSession(
         false, Session.AUTO_ACKNOWLEDGE);
 
 Message message = consumer.receive(1000);
-process(message); // Ném exception tại đây không tự gọi rollback.
+process(message); // Throwing here does not automatically trigger rollback.
 ```
 
-Với synchronous `AUTO_ACKNOWLEDGE`, provider có thể auto-ack ngay khi `receive` hoàn tất. Throw trong business code sau receive không làm Classic client tự gửi Poison ACK. Dùng transacted Session/rollback hoặc cấu hình listener container đúng để tái hiện đường retry.
+With synchronous `AUTO_ACKNOWLEDGE`, the provider may auto-ack as soon as `receive` returns. Throwing in business code after `receive` does not cause the Classic client to automatically send a Poison ACK. Use a transacted Session/rollback or properly configured listener container to exercise the retry path.
 
-### 8.2. `receive(timeout)==null` không phải một attempt hỏng
+### 8.2. `receive(timeout)==null` Is Not a Failed Attempt
 
-Không nhận được message trong khoảng chờ không tăng redelivery counter và không khiến broker plugin schedule resend. Tránh code coi `null` là poison message.
+Receiving no message within the wait timeout does not increment redelivery counters and does not cause the broker plugin to schedule a resend. Avoid code treating `null` as a poison message.
 
-### 8.3. Broker plugin không sửa lỗi database transaction
+### 8.3. The Broker Plugin Does Not Fix Database Transaction Splits
 
-Nếu consumer đã commit DB nhưng JVM chết trước JMS commit, broker có thể redeliver message, qua client policy hoặc broker plugin. Consumer cần **idempotency theo `eventId` trong database**. Plugin không làm side effect trở thành exactly-once.
+If the consumer committed the DB but the JVM died before the JMS commit, the broker can still redeliver the message via client policy or broker plugin. Consumers need **database-level idempotency by `eventId`**. The plugin does not make side effects exactly-once.
 
-### 8.4. Non-persistent và expired messages có quy tắc DLQ riêng
+### 8.4. Non-Persistent and Expired Messages Have Separate DLQ Rules
 
-Classic dead-letter strategy thông thường **không xử lý non-persistent messages vào DLQ** theo default, trừ khi bật cấu hình phù hợp (ví dụ `processNonPersistent="true"`). Expired messages cũng có policy riêng và có thể đi DLQ hoặc bị discard theo `processExpired`.
+Standard Classic dead-letter strategies **do not route non-persistent messages to the DLQ** by default, unless configured appropriately (e.g., `processNonPersistent="true"`). Expired messages also have their own policy and may go to the DLQ or be discarded per `processExpired`.
 
-Vì vậy **“plugin bật nhưng không thấy message ở DLQ”** chưa chứng minh plugin bị lỗi. Phải xem delivery mode, expiry, queue policy, flags drop và đường xử lý message cụ thể.
+Therefore, **"plugin enabled yet nothing in DLQ"** does not prove the plugin is broken. Check delivery mode, expiry, queue policy, drop flags, and the specific message path.
 
-### 8.5. `nonBlockingRedelivery` ở client không phải broker plugin
+### 8.5. Client `nonBlockingRedelivery` Is Not the Broker Plugin
 
-Một số phiên bản Classic client cung cấp tùy chọn non-blocking redelivery riêng. Nó không đồng nghĩa `RedeliveryPlugin` trên broker. Hai thứ có ý nghĩa khác nhau về nơi chạy, scheduler và ảnh hưởng thứ tự; phải xác nhận client version/API khi dùng.
+Some Classic client versions provide a separate non-blocking redelivery option. It is not synonymous with `RedeliveryPlugin` on the broker. They differ in execution location, scheduler usage, and ordering effects; verify client version/API when using it.
 
-## 9. Theo dõi retry qua ba lớp dữ liệu
+## 9. Observing Retries Across Three Data Layers
 
-| Nguồn | Nên đo và ghi | Ý nghĩa |
+| Source | What to measure and log | Meaning |
 |---|---|---|
-| **Java consumer** | `eventId`, `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount` (nếu có), rollback count, handler duration, exception type | Biết xử lý thất bại ở bước nào |
-| **Broker destination** | Pending, in-flight, enqueue/dequeue, consumer count, advisory/logs về poison/DLQ | Theo dõi message có được dispatch/ack hay không |
-| **Broker scheduler** | Scheduled jobs count, oldest due time, scheduler storage, job failures | Biết message đang chờ broker resend, không nhầm với queue rỗng |
-| **DLQ** | Message count, oldest age, source destination, eventId, nguyên nhân gần nhất | Triaging poison message, tránh thất lạc |
-| **Database nghiệp vụ** | Idempotency key, unique effects, dependency failures | Phân biệt nhiều deliveries với số tác dụng phụ thật |
+| **Java consumer** | `eventId`, `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount` (if present), rollback count, handler duration, exception type | Identify which step failed |
+| **Broker destination** | Pending, in-flight, enqueue/dequeue, consumer count, poison/DLQ advisories/logs | Track whether messages are dispatched/acked |
+| **Broker scheduler** | Scheduled jobs count, oldest due time, scheduler storage, job failures | Know messages are waiting for broker resend, not mistaking for an empty queue |
+| **DLQ** | Message count, oldest age, source destination, eventId, latest failure reason | Triage poison messages, prevent silent loss |
+| **Business database** | Idempotency key, unique effects, dependency failures | Distinguish multiple deliveries from actual side effects |
 
-Tên MBean và property quan sát được khác theo phiên bản ActiveMQ Classic, exporter và công cụ management. `JMSXDeliveryCount` đếm delivery theo semantics provider, **không được hiểu chắc là tổng lượt plugin broker resend**. Một message được republish có thể nhận `JMSMessageID` mới; phải giữ **`eventId` nghiệp vụ** để nối các attempts.
+Observed MBean names and properties vary by ActiveMQ Classic version, exporter, and management tool. `JMSXDeliveryCount` counts deliveries per provider semantics and **must not be assumed to equal total broker plugin resends**. A republished message may get a new `JMSMessageID`; retain **business `eventId`** to correlate attempts.
 
-### 9.1. Log cấu trúc cho một attempt
+### 9.1. Structured Log for One Attempt
 
 ```text
 eventId=evt-42
@@ -581,105 +581,105 @@ exceptionClass=java.sql.SQLTransientConnectionException
 processingLatencyMs=97
 ```
 
-Không log payload nhạy cảm hoặc credentials. Khi message vào DLQ, lưu được `eventId`, nguồn ban đầu và thông tin xử lý đủ để quyết định redrive. Việc redrive lại có thể khiến broker/plugin tiếp tục áp retry; cần giới hạn số lần **redrive thủ công** và có runbook chống vòng lặp.
+Do not log sensitive payloads or credentials. When a message enters the DLQ, record `eventId`, original source, and enough processing details to decide on redrive. Redriving may cause the broker/plugin to apply retries again; cap **manual redrive** attempts and maintain an anti-loop runbook.
 
-## 10. Bộ thí nghiệm phân biệt hai tầng
+## 10. Lab Suite to Distinguish Both Layers
 
-Chạy tất cả thử nghiệm trên **Classic broker riêng cho staging** và một queue `orders.process` mới. Tạo message persistent `POISON` bằng đoạn producer phần 5.1, bảo đảm có `eventId` ổn định. Ghi rõ version Classic server/client, broker config, redelivery policy hiệu lực và thời gian từng mốc.
+Run all experiments on a **dedicated Classic staging broker** and a fresh `orders.process` queue. Create persistent `POISON` messages using the producer snippet in section 5.1, ensuring a stable `eventId`. Record the Classic server/client versions, broker config, effective redelivery policy, and milestone timestamps.
 
-### Thử nghiệm A — Chỉ client policy, không có plugin
+### Experiment A — Client Policy Only, No Plugin
 
-1. Tắt `RedeliveryPlugin` và restart broker test.
-2. Client: `maximumRedeliveries=2`, delay 1 giây.
-3. Gửi `evt-42`, consumer cố tình rollback mọi lần nhận.
-4. Quan sát số lượt nhận, thời gian giữa các attempts và cuối cùng Poison ACK.
-5. Kiểm tra default `ActiveMQ.DLQ` hoặc DLQ được cấu hình riêng.
+1. Disable `RedeliveryPlugin` and restart the test broker.
+2. Client: `maximumRedeliveries=2`, 1-second delay.
+3. Send `evt-42`; consumer intentionally rolls back every receive.
+4. Observe receive count, timing between attempts, and final Poison ACK.
+5. Inspect default `ActiveMQ.DLQ` or your configured individual DLQ.
 
-**Kết quả mong đợi:** trong ca thông thường, client thử lại theo quota rồi broker đưa message vào DLQ; **không** có giai đoạn broker scheduler resend.
+**Expected result:** in the normal case, the client retries per quota and the broker moves the message to the DLQ; there is **no** broker scheduler resend phase.
 
-### Thử nghiệm B — Bật broker plugin, client giới hạn retry hữu hạn
+### Experiment B — Broker Plugin Enabled, Finite Client Retries
 
-1. Bật `schedulerSupport=true` và `RedeliveryPlugin` ở phần 6.1, restart broker.
-2. Dùng cùng client policy của A.
-3. Chạy hai consumer cùng queue, log `consumerInstance` và `eventId`.
-4. Gửi message poison; chờ client dùng hết quota.
-5. Quan sát giai đoạn queue gốc tạm không có message ready nhưng scheduler có job; sau delay thấy message xuất hiện lại.
-6. Tiếp tục cho xử lý lỗi đến khi plugin hết quota và message đi DLQ.
+1. Enable `schedulerSupport=true` and `RedeliveryPlugin` from section 6.1; restart the broker.
+2. Use the same client policy as Experiment A.
+3. Run two consumers on the same queue, logging `consumerInstance` and `eventId`.
+4. Send a poison message; wait for the client to exhaust its quota.
+5. Observe the phase where the main queue temporarily has no ready messages while the scheduler holds a job; after the delay, the message reappears.
+6. Let failures continue until the plugin exhausts its quota and the message goes to the DLQ.
 
-**Kết quả mong đợi:** giữa các chu kỳ plugin có khoảng delay từ broker, và một lượt có thể đến consumer khác. **Không khẳng định message luôn sang consumer khác**; điều đó phụ thuộc dispatch và consumer availability.
+**Expected result:** there is a broker delay between plugin cycles, and an attempt may go to the other consumer. **Do not claim the message always switches consumers**; that depends on dispatch and consumer availability.
 
-### Thử nghiệm C — Client retry vô hạn che mất plugin
+### Experiment C — Infinite Client Retries Mask the Plugin
 
-1. Giữ broker plugin như B.
-2. Đổi client thành `maximumRedeliveries=-1`.
-3. Gửi `evt-43` có lỗi cố định.
-4. Theo dõi local attempts và broker scheduler trong một cửa sổ test hữu hạn, sau đó dừng có kiểm soát.
+1. Keep the broker plugin from Experiment B.
+2. Change the client to `maximumRedeliveries=-1`.
+3. Send `evt-43` with a permanent error.
+4. Monitor local attempts and the broker scheduler within a bounded test window, then stop cleanly.
 
-**Kết quả mong đợi:** nếu client vẫn chủ động retry mãi mà không gửi Poison ACK, plugin không được kích hoạt bởi đường poison này. Không chờ vô hạn chỉ để chứng minh một cơ chế có khả năng vô hạn.
+**Expected result:** while the client keeps actively retrying forever without sending a Poison ACK, the plugin is not triggered via this poison path. Do not wait indefinitely just to prove a potentially infinite loop.
 
-### Thử nghiệm D — Fallback khi không có broker rule
+### Experiment D — Fallback When No Broker Rule Matches
 
-1. Plugin có rule `queue="orders.process"` và `fallbackToDeadLetter=true`.
-2. Tạo queue `payments.process` nhưng không có matching plugin rule và không có default entry.
-3. Gửi message poison tới `payments.process`, consumer có finite redeliveries.
-4. Xác minh message đi DLQ theo strategy thông thường chứ không được broker schedule.
+1. Plugin has rule `queue="orders.process"` and `fallbackToDeadLetter=true`.
+2. Create queue `payments.process` with no matching plugin rule and no default entry.
+3. Send a poison message to `payments.process` with finite client redeliveries.
+4. Verify the message goes to the DLQ under regular strategy rather than being broker-scheduled.
 
-**Kết quả mong đợi:** broker plugin không phải policy toàn broker trừ khi có default rule/wildcard matching.
+**Expected result:** the broker plugin is not a broker-wide policy unless a default rule or wildcard match exists.
 
-### Thử nghiệm E — Restart broker trong khi message đang scheduled
+### Experiment E — Broker Restart While a Message Is Scheduled
 
-1. Gửi poison message, theo dõi tới khi plugin schedule thành công.
-2. Dừng broker test trước lúc delay kết thúc.
-3. Khởi động lại với persistence/scheduler store được cấu hình và kiểm tra recovery.
-4. Ghi có resend sau restart hay không, thứ tự, thời gian và đích cuối.
+1. Send a poison message and monitor until the plugin schedules it successfully.
+2. Stop the test broker before the delay elapses.
+3. Restart with configured persistence/scheduler store and check recovery.
+4. Record whether resend occurs after restart, ordering, timing, and final destination.
 
-**Kết quả mong đợi:** xác định được behavior recovery **thực tế của setup**; không suy luận chỉ từ cấu hình `schedulerSupport`. Cần đo cả disk/scheduler store và log recovery.
+**Expected result:** determine the **actual recovery behavior of your setup**; do not infer solely from `schedulerSupport`. Measure both disk/scheduler store and recovery logs.
 
-### Thử nghiệm F — Hết quota và chính sách không làm mất message
+### Experiment F — Quota Exhaustion and Policy That Preserves Messages
 
-1. Đặt `fallbackToDeadLetter=true` và `sendToDlqIfMaxRetriesExceeded=true`.
-2. Để plugin hết quota resend, kiểm tra DLQ cuối.
-3. Trong một broker test hoàn toàn cô lập, so sánh với `sendToDlqIfMaxRetriesExceeded=false`.
-4. Đối chiếu khả năng tìm lại message và lý do không bật flag false trong production.
+1. Set `fallbackToDeadLetter=true` and `sendToDlqIfMaxRetriesExceeded=true`.
+2. Let the plugin exhaust its resend quota and check the final DLQ.
+3. In a completely isolated test broker, compare with `sendToDlqIfMaxRetriesExceeded=false`.
+4. Compare message recoverability and why `false` must not be enabled in production.
 
-**Kết quả mong đợi:** hiểu `false` có thể bỏ message thay vì giữ trong DLQ khi hết quota. **Không thử nhánh drop với message nghiệp vụ thật**.
+**Expected result:** verify that `false` can discard messages instead of retaining them in the DLQ on quota exhaustion. **Never test the drop branch with real business messages.**
 
-### Mẫu số liệu kiểm thử
+### Test Data Sheet Template
 
-| Case | Client max | Broker max | Delay broker | Số consumer | Scheduled observed? | DLQ cuối | Nhận xét |
+| Case | Client max | Broker max | Broker delay | Consumers | Scheduled observed? | Final DLQ | Notes |
 |---|---:|---:|---|---:|---|---|---|
-| A: chỉ client | 2 | Không áp | — | 1 | Không | Có | |
-| B: hai tầng | 2 | 3 | 10s | 2 | Có | Có sau khi hết quota | |
-| C: client vô hạn | -1 | 3 | 10s | 1 | Không theo đường Poison ACK | Chưa trong cửa sổ test | |
-| D: rule không khớp | 1 | Không match | — | 1 | Không | Có do fallback | |
-| E: restart scheduled | 0–2 | 3 | 10s | 1 | Có trước restart | Theo recovery | |
-| F: broker hết quota | 0–2 | 1 | 10s | 1 | Có | Tùy flag | |
+| A: client only | 2 | N/A | — | 1 | No | Yes | |
+| B: two layers | 2 | 3 | 10s | 2 | Yes | Yes after quota exhausted | |
+| C: infinite client | -1 | 3 | 10s | 1 | Not via Poison ACK path | Not within test window | |
+| D: unmatched rule | 1 | No match | — | 1 | No | Yes via fallback | |
+| E: restart while scheduled | 0–2 | 3 | 10s | 1 | Yes before restart | Per recovery | |
+| F: broker quota exhausted | 0–2 | 1 | 10s | 1 | Yes | Depends on flag | |
 
-Khi thí nghiệm, làm sạch queue test bằng quy trình có kiểm tra; không tự xóa DLQ chưa được đối soát. Nếu muốn triaging count chính xác, loại trừ các message test cũ, kiểm tra cả message pending, in-flight, scheduled và expired.
+During testing, clean up test queues via controlled procedures; never purge an unreconciled DLQ. For accurate triage counts, exclude stale test messages and check pending, in-flight, scheduled, and expired messages alike.
 
-## 11. Điểm dễ gây lỗi khi triển khai
+## 11. Common Deployment Pitfalls
 
-| Hiện tượng | Khả năng nguyên nhân | Cách kiểm chứng |
+| Symptom | Likely cause | How to verify |
 |---|---|---|
-| Đã có `RedeliveryPlugin` mà message không được scheduled | Client retry vô hạn hoặc chưa gửi Poison ACK; broker scheduler chưa bật | Kiểm tra client `maximumRedeliveries`, broker config/log scheduler |
-| Rollback xong message vẫn tới cùng consumer | Vẫn ở tầng client redelivery | Quan sát thời điểm Poison ACK và scheduled jobs |
-| Queue gốc rỗng nhưng message chưa vào DLQ | Message đang ở broker scheduler | Kiểm tra scheduler jobs/store và delay |
-| Chờ retry lâu hơn dự kiến | Cộng dồn client backoff, broker delay, failover, handler latency | Ghi timestamp từng delivery, Poison ACK và resend |
-| Message lỗi làm các message phía sau chậm | Client còn giữ in-flight/ordering | Giảm quota client nếu cho phép reorder, dùng broker resend có kiểm chứng |
-| Sau resend message đến worker khác | Broker resend về destination, không pin consumer | Xác nhận nhiều consumer và eventId |
-| DLQ không có message non-persistent | Dead-letter strategy mặc định không giữ non-persistent | Kiểm tra delivery mode và `processNonPersistent` |
-| Message vào DLQ sớm hơn mong đợi | Không matching rule, fallback, client config override | Kiểm tra tên destination, XML policy map và effective client policy |
-| Broker scheduler tăng không ngừng | Nhiều poison messages, retry budget quá lớn | Alert scheduled count/oldest age, giới hạn inflow và điều tra lỗi upstream |
-| `JMSXDeliveryCount` không khớp số attempt ứng dụng | Counter theo provider, reconnect hoặc broker resends | Đối soát `eventId` và app attempt log, không cộng cứng |
-| Reorder gây sai trạng thái nghiệp vụ | Broker resend cho message cũ, message mới đi trước | Kiểm tra sequence/version/idempotency trong DB |
-| Cấu hình flags false làm message biến mất khỏi DLQ | Plugin bỏ message khi không fallback/hết quota | Bật flags true cho nghiệp vụ cần phục hồi |
-| Áp cấu hình này vào Artemis không có tác dụng | Artemis không dùng Classic `RedeliveryPlugin` | Dùng Artemis `address-settings` tương ứng |
+| `RedeliveryPlugin` configured yet messages are not scheduled | Client retries infinitely or has not sent Poison ACK; broker scheduler disabled | Check client `maximumRedeliveries`, broker config/scheduler logs |
+| After rollback, message keeps returning to the same consumer | Still inside client redelivery layer | Observe timing of Poison ACK and scheduled jobs |
+| Source queue is empty yet message is not in DLQ | Message is waiting in broker scheduler | Inspect scheduler jobs/store and delay |
+| Retry waits longer than expected | Combined client backoff, broker delay, failover, handler latency | Log timestamps of each delivery, Poison ACK, and resend |
+| Failing message slows messages behind it | Client holding in-flight/ordering | Lower client quota if reordering is allowed; use verified broker resend |
+| After resend, message goes to a different worker | Broker resends to destination without consumer pinning | Verify multiple consumers and eventId |
+| Non-persistent messages missing from DLQ | Default dead-letter strategy skips non-persistent | Check delivery mode and `processNonPersistent` |
+| Message enters DLQ sooner than expected | Unmatched rule, fallback, client config override | Check destination name, XML policy map, effective client policy |
+| Broker scheduler grows continuously | Many poison messages, overly large retry budget | Alert on scheduled count/oldest age, throttle inflow, investigate upstream errors |
+| `JMSXDeliveryCount` does not match app attempt count | Provider-tracked counter, reconnects, or broker resends | Correlate `eventId` and app attempt logs instead of rigid sums |
+| Reordering corrupts business state | Broker resend delivers old message after a newer one | Check sequence/version/idempotency in DB |
+| `false` flags make messages vanish from DLQ | Plugin drops message when no fallback / quota exceeded | Keep flags `true` for recoverable workloads |
+| Applying this config to Artemis has no effect | Artemis does not use Classic `RedeliveryPlugin` | Use corresponding Artemis `address-settings` |
 
-## 12. Artemis dùng broker redelivery theo cách khác
+## 12. Artemis Implements Broker Redelivery Differently
 
-Khi chuyển từ ActiveMQ Classic sang **Apache Artemis**, không mang nguyên `<redeliveryPlugin>` hoặc class `org.apache.activemq.RedeliveryPolicy` của Classic vào broker/client Artemis. Artemis có cơ chế broker-side redelivery qua **address settings** như `redelivery-delay` và `max-delivery-attempts`.
+When migrating from ActiveMQ Classic to **Apache Artemis**, do not copy `<redeliveryPlugin>` or Classic's `org.apache.activemq.RedeliveryPolicy` class into Artemis brokers/clients. Artemis provides broker-side redelivery through **address settings** such as `redelivery-delay` and `max-delivery-attempts`.
 
-Ví dụ tham chiếu cú pháp Artemis:
+Artemis syntax reference example:
 
 ```xml
 <address-settings>
@@ -691,32 +691,32 @@ Ví dụ tham chiếu cú pháp Artemis:
 </address-settings>
 ```
 
-Đây là **một phần** của `broker.xml` Artemis, chưa bao gồm khai báo address/queue `DLQ`, security hoặc persistence. Trong Artemis, max-delivery-attempts và DLQ handling thuộc broker policy; **không dùng thuật ngữ Poison ACK + Classic broker plugin** để giải thích nguyên xi cơ chế Artemis.
+This is **a fragment** of Artemis `broker.xml`, omitting `DLQ` address/queue declarations, security, or persistence. In Artemis, `max-delivery-attempts` and DLQ handling belong to broker policy; **do not use Poison ACK + Classic broker plugin terminology** to explain Artemis mechanics verbatim.
 
-Mục đích đối chiếu là tránh lỗi cấu hình trong đội dùng đồng thời Classic và Artemis: cả hai đều hỗ trợ redelivery/DLQ nhưng điểm điều khiển, tên tham số và đường scheduling khác nhau.
+The purpose of this comparison is to avoid configuration mistakes on teams running both Classic and Artemis: both support redelivery/DLQ, yet control points, parameter names, and scheduling paths differ.
 
-## 13. Checklist quyết định trước production
+## 13. Pre-Production Decision Checklist
 
-- [ ] Xác định rõ **Classic client** nào dùng `RedeliveryPolicy`, đúng phiên bản và configuration source.
-- [ ] Có finite `maximumRedeliveries` cho các luồng cần cuối cùng đi vào broker DLQ/plugin.
-- [ ] Đã xác minh client phát Poison ACK khi hết quota; không suy từ số lần gọi `rollback()`.
-- [ ] Với broker plugin, bật `schedulerSupport=true` và xác nhận scheduler thực sự hoạt động.
-- [ ] Destination rule khớp **đúng tên/loại destination**, có fallback policy rõ ràng.
-- [ ] `fallbackToDeadLetter` và `sendToDlqIfMaxRetriesExceeded` giữ `true` nếu không chấp nhận mất poison message.
-- [ ] Dead-letter strategy đưa tới đúng DLQ; permissions, alert, retention, redrive có chủ sở hữu.
-- [ ] Thiết lập retry budget theo **thời gian**, không chỉ attempt count, và cân nhắc TTL.
-- [ ] Kiểm chứng broker resend có thể đổi consumer và thứ tự message; xử lý idempotent theo `eventId`.
-- [ ] Quan sát đủ client retries, Poison ACK, broker scheduled jobs, DLQ và business side effects.
-- [ ] Diễn tập broker/client restart trong lúc có message scheduled, rollback và consumer failover.
-- [ ] Không dùng cấu hình Classic client/plugin trực tiếp cho Artemis; kiểm tra address settings của Artemis.
-- [ ] Tất cả thay đổi policy có test positive/negative trong môi trường cô lập trước khi bật production.
+- [ ] Clearly identify which **Classic client** uses `RedeliveryPolicy`, its exact version, and config source.
+- [ ] Configure finite `maximumRedeliveries` on flows that must eventually reach the broker DLQ/plugin.
+- [ ] Verify the client emits Poison ACK on quota exhaustion; do not infer merely from `rollback()` calls.
+- [ ] For the broker plugin, enable `schedulerSupport=true` and confirm the scheduler is actively running.
+- [ ] Destination rules match **the exact destination name/type**, with an explicit fallback policy.
+- [ ] Keep `fallbackToDeadLetter` and `sendToDlqIfMaxRetriesExceeded` set to `true` unless dropping poison messages is acceptable.
+- [ ] Dead-letter strategy routes to the proper DLQ; permissions, alerts, retention, and redrive have owners.
+- [ ] Define a **time-based** retry budget rather than attempt counts alone, accounting for TTL.
+- [ ] Verify broker resends can change consumers and ordering; implement idempotent handling by `eventId`.
+- [ ] Monitor client retries, Poison ACKs, broker scheduled jobs, DLQ, and business side effects.
+- [ ] Practice broker/client restarts while messages are scheduled, rolled back, and during consumer failover.
+- [ ] Do not apply Classic client/plugin config directly to Artemis; check Artemis address settings.
+- [ ] Test all policy changes with positive/negative cases in isolation before enabling in production.
 
-## 14. Nguồn tham khảo chính thức
+## 14. Official References
 
-1. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): cơ chế rollback/Poison ACK, DLQ strategy, và mục *Broker Redelivery (v5.7)* với XML `redeliveryPlugin`.
-2. [ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): danh sách tham số và semantics policy phía Java client.
-3. [ActiveMQ Classic — `RedeliveryPlugin` Java API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/util/RedeliveryPlugin.html): các flags `fallbackToDeadLetter`, `sendToDlqIfMaxRetriesExceeded` và vai trò thay DLQ handling bằng resend.
-4. [ActiveMQ Classic — `RedeliveryPolicy` Java API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/RedeliveryPolicy.html): các setter và policy map/destination matching.
-5. [ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): đối chiếu redelivery-delay, maximum-delivery-attempts và dead-letter address ở Artemis.
+1. [ActiveMQ Classic — Message Redelivery and DLQ Handling](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): rollback/Poison ACK mechanics, DLQ strategy, and *Broker Redelivery (v5.7)* XML `redeliveryPlugin`.
+2. [ActiveMQ Classic — Redelivery Policy](https://activemq.apache.org/components/classic/documentation/redelivery-policy): parameter list and Java client policy semantics.
+3. [ActiveMQ Classic — `RedeliveryPlugin` Java API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/util/RedeliveryPlugin.html): `fallbackToDeadLetter`, `sendToDlqIfMaxRetriesExceeded` flags, and replacing DLQ handling with resends.
+4. [ActiveMQ Classic — `RedeliveryPolicy` Java API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/RedeliveryPolicy.html): setters and policy map/destination matching.
+5. [ActiveMQ Artemis — Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages.html): comparing `redelivery-delay`, `max-delivery-attempts`, and dead-letter address in Artemis.
 
-> **Kết luận:** Ở ActiveMQ Classic, **client `RedeliveryPolicy` quyết định khi nào consumer hết lượt và gửi Poison ACK**; **broker `RedeliveryPlugin` quyết định có schedule resend về destination gốc trước khi cuối cùng đưa vào DLQ hay không**. Hai giới hạn retry là **hai tầng**, không được cộng/nhân máy móc. Muốn vận hành tin cậy phải bật scheduler đúng cách, giữ fallback DLQ, đo scheduled backlog, và xử lý idempotent khi message được giao lại cho bất kỳ consumer nào.
+> **Conclusion:** In ActiveMQ Classic, **client `RedeliveryPolicy` decides when a consumer runs out of attempts and sends a Poison ACK**; **broker `RedeliveryPlugin` decides whether to schedule a resend to the original destination before ultimately sending to the DLQ**. The two retry limits are **two separate layers**—never add or multiply them mechanically. Reliable operation requires properly enabling the scheduler, keeping DLQ fallback enabled, monitoring scheduled backlogs, and handling messages idempotently regardless of which consumer receives the redelivery.

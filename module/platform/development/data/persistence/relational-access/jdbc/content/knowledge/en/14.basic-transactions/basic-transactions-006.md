@@ -1,14 +1,14 @@
-# Thiết kế khối xử lý lỗi vẫn bảo toàn ngoại lệ ban đầu
+# Designing Error-Handling Blocks That Preserve the Original Exception
 
-Một giao dịch JDBC thường thực hiện nhiều câu SQL như một đơn vị: hoặc tất cả thay đổi được xác nhận bằng `commit()`, hoặc các thay đổi chưa được xác nhận được hủy bằng `rollback()`. Nhưng khi chính lệnh `rollback()`, bước khôi phục trạng thái `Connection` hoặc thao tác đóng tài nguyên cũng thất bại, **ngoại lệ nào phải được trả cho người gọi?**
+A JDBC transaction typically executes multiple SQL statements as a single unit: either all changes are confirmed via `commit()`, or unconfirmed changes are discarded via `rollback()`. However, when `rollback()` itself, the `Connection` state-restoration step, or resource closing also fails, **which exception should be returned to the caller?**
 
-Đối với một ứng dụng Java sử dụng JDBC, `DataSource`, `PreparedStatement`, `ResultSet` và transaction, câu trả lời quan trọng là: **giữ ngoại lệ đã gây ra sự cố nghiệp vụ/SQL làm ngoại lệ chính; gắn các lỗi phát sinh trong quá trình dọn dẹp dưới dạng thông tin bổ sung**. Nếu mã xử lý lỗi vô tình thay thế lỗi chính bằng lỗi `rollback()`, người vận hành có thể chỉ thấy “connection closed” mà không còn biết câu SQL nào đã vi phạm ràng buộc hoặc gây deadlock.
+For a Java application using JDBC, `DataSource`, `PreparedStatement`, `ResultSet`, and transactions, the critical answer is: **keep the exception that caused the business/SQL failure as the primary exception; attach errors arising during cleanup as supplementary information**. If error-handling code accidentally replaces the primary error with a `rollback()` error, operators might only see "connection closed" without knowing which SQL statement violated a constraint or caused a deadlock.
 
-Bài này tập trung vào cách thiết kế khối `try/catch/finally` trong chương **Giao dịch cơ bản**: phân định lỗi chính và lỗi thứ cấp, dùng `Throwable.addSuppressed()`, tận dụng `try-with-resources`, quản lý `autoCommit`, và kiểm thử các trường hợp hỏng liên tiếp. Các ví dụ dùng API JDBC chuẩn; hành vi riêng của transaction và connection pool cần được xác nhận với driver và cơ sở dữ liệu thực tế.
+This lesson focuses on designing `try/catch/finally` blocks in the **Basic Transactions** chapter: distinguishing primary and secondary errors, using `Throwable.addSuppressed()`, leveraging `try-with-resources`, managing `autoCommit`, and testing cascading failure scenarios. Examples use standard JDBC APIs; specific transaction and connection pool behaviors must be verified against the actual driver and database.
 
-## 1. Vì sao lỗi trong `finally` có thể che mất lỗi gốc?
+## 1. Why can an error in `finally` mask the original error?
 
-Giả sử một ứng dụng chuyển tiền từ tài khoản A sang B. Khi câu `UPDATE` thứ hai bị lỗi, ứng dụng phải rollback. Nhưng kết nối vừa mất, nên `rollback()` cũng ném `SQLException`:
+Suppose an application transfers money from account A to B. When the second `UPDATE` statement fails, the application must roll back. But the connection just dropped, so `rollback()` also throws a `SQLException`:
 
 ```text
 executeUpdate()  -> SQLException A: deadlock / constraint / network ...
@@ -16,9 +16,9 @@ rollback()       -> SQLException B: connection is closed
 close()          -> SQLException C: cannot return connection to pool
 ```
 
-Trong ngữ cảnh này, **A là nguyên nhân chính của luồng thất bại**, còn B và C giải thích vì sao khôi phục/dọn dẹp cũng không hoàn tất. Nếu chỉ trả B hoặc C, thông tin giúp xác định thao tác ban đầu gây lỗi sẽ bị mất.
+In this context, **A is the primary cause of the failure flow**, while B and C explain why recovery/cleanup also did not complete. If only B or C is returned, the information needed to identify the original failing operation is lost.
 
-Một cách viết dễ gặp nhưng không an toàn:
+A common but unsafe way of writing this:
 
 ```java
 try {
@@ -26,34 +26,34 @@ try {
     doBusinessUpdates(connection);
     connection.commit();
 } catch (SQLException original) {
-    connection.rollback();  // Có thể ném lỗi mới, che original.
+    connection.rollback();  // May throw a new error, masking original.
     throw original;
 } finally {
-    connection.close();     // Cũng có thể che ngoại lệ đang lan truyền.
+    connection.close();     // Can also mask the propagating exception.
 }
 ```
 
-Nếu `rollback()` thất bại, dòng `throw original` không được thực thi. Nếu `close()` ném lỗi trong `finally`, lỗi đó có thể thay thế ngoại lệ đang được ném. Cả hai đều khiến chẩn đoán sự cố khó hơn.
+If `rollback()` fails, the `throw original` line is never executed. If `close()` throws an error inside `finally`, that error can replace the exception currently propagating. Both make incident diagnostics harder.
 
-Đặc biệt **không dùng `return` trong `finally`**. `return` ở đây có thể làm mất hẳn ngoại lệ và giá trị trả về của khối `try/catch`. Cũng không dùng `catch (SQLException e) { /* bỏ qua */ }` để biến một lần ghi dữ liệu thất bại thành kết quả thành công giả.
+In particular, **never use `return` inside `finally`**. A `return` here can completely discard both the exception and the return value of the `try/catch` block. Likewise, do not use `catch (SQLException e) { /* ignore */ }` to turn a failed data write into a false success.
 
-## 2. Phân loại ngoại lệ theo giai đoạn giao dịch
+## 2. Classifying exceptions by transaction phase
 
-| Giai đoạn | Ví dụ lỗi | Điều cần bảo toàn |
+| Phase | Failure example | What to preserve |
 | --- | --- | --- |
-| Lấy kết nối | `dataSource.getConnection()` lỗi | Ngoại lệ lấy kết nối là lỗi chính; chưa có connection để rollback |
-| Chuẩn bị giao dịch | `getAutoCommit()` hoặc `setAutoCommit(false)` lỗi | Lỗi thiết lập là lỗi chính; không mặc định transaction đã bắt đầu |
-| Thực thi SQL | `prepareStatement()`, `executeUpdate()`, `ResultSet` hoặc logic xử lý lỗi | Ngoại lệ SQL/logic là lỗi chính; thử rollback |
-| `commit()` | Mất kết nối, timeout hoặc DB báo lỗi | Lỗi commit là lỗi chính; **trạng thái commit có thể không xác định** |
-| `rollback()` trong đường lỗi | Kết nối không còn dùng được | Gắn lỗi rollback vào ngoại lệ chính, không thay thế nó |
-| Khôi phục cấu hình | `setAutoCommit(original)` lỗi | Gắn vào lỗi chính nếu có; nếu không, đây là lỗi đầu tiên cần báo |
-| Đóng `Statement`, `ResultSet`, `Connection` | `close()` lỗi | `try-with-resources` tự gắn dưới dạng `suppressed` khi đã có lỗi chính |
+| Acquire connection | `dataSource.getConnection()` fails | Connection-acquisition exception is the primary error; no connection exists yet to roll back |
+| Prepare transaction | `getAutoCommit()` or `setAutoCommit(false)` fails | Setup error is the primary error; do not assume the transaction has started |
+| Execute SQL | `prepareStatement()`, `executeUpdate()`, `ResultSet`, or logic fails | SQL/logic exception is the primary error; attempt rollback |
+| `commit()` | Connection loss, timeout, or DB reports error | Commit error is the primary error; **commit outcome may be indeterminate** |
+| `rollback()` on error path | Connection is no longer usable | Attach rollback error to the primary exception, do not replace it |
+| Restore configuration | `setAutoCommit(original)` fails | Attach to primary error if one exists; otherwise, this is the first error to report |
+| Close `Statement`, `ResultSet`, `Connection` | `close()` fails | `try-with-resources` automatically attaches as `suppressed` when a primary error exists |
 
-Từ góc nhìn hệ thống, ngoại lệ đầu tiên thường hữu ích nhất vì nó xảy ra trước những lỗi dây chuyền. Nhưng “đầu tiên” không nhất thiết nói lên **nguyên nhân hạ tầng sâu nhất**: lỗi khi commit đôi khi chỉ phản ánh việc mất kết nối với DB. Vì vậy cần giữ **cả ngoại lệ chính lẫn dấu vết lỗi dọn dẹp**, thông điệp SQL và ngữ cảnh thao tác.
+From a system perspective, the first exception is usually the most informative because it occurred before cascading errors. However, "first" does not necessarily indicate the **deepest infrastructure cause**: an error during commit sometimes simply reflects a lost DB connection. Therefore, preserve **both the primary exception and cleanup error traces**, SQL messages, and operation context.
 
-## 3. Công cụ của Java: `addSuppressed()`, `getSuppressed()` và `try-with-resources`
+## 3. Java's tools: `addSuppressed()`, `getSuppressed()`, and `try-with-resources`
 
-Mỗi `Throwable` có thể chứa các ngoại lệ *suppressed* (bị giữ lại như thông tin phụ):
+Every `Throwable` can hold *suppressed* exceptions (retained as secondary information):
 
 ```java
 SQLException original =
@@ -65,51 +65,51 @@ original.addSuppressed(rollbackFailure);
 
 System.out.println(original.getMessage());            // INSERT failed
 System.out.println(original.getSuppressed().length);  // 1
-original.printStackTrace(); // Hiển thị cả nhánh Suppressed.
+original.printStackTrace(); // Prints the Suppressed branch as well.
 ```
 
-Khi một hàm ném `original`, người gọi vẫn bắt được **đúng đối tượng `SQLException` ban đầu**. `rollbackFailure` chỉ nằm trong `original.getSuppressed()`. Không gọi `original.addSuppressed(original)` vì Java cấm tự-suppression.
+When a method throws `original`, the caller still catches the **exact original `SQLException` object**. `rollbackFailure` is only inside `original.getSuppressed()`. Do not call `original.addSuppressed(original)`, because Java forbids self-suppression.
 
-`try-with-resources` xử lý tình huống này tự động đối với tài nguyên `AutoCloseable`:
+`try-with-resources` handles this automatically for `AutoCloseable` resources:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
-    ps.executeUpdate(); // Ném lỗi A.
-}                     // ps.close() ném lỗi B.
+    ps.executeUpdate(); // Throws error A.
+}                     // ps.close() throws error B.
 ```
 
-Trong trường hợp trên, A tiếp tục là ngoại lệ chính và B được Java gắn vào A. Nếu thân `try` chạy thành công nhưng `close()` thất bại, lỗi đóng tài nguyên trở thành ngoại lệ chính vì không có lỗi trước đó. Với nhiều tài nguyên, chúng được đóng theo **thứ tự ngược khi khai báo**; các lỗi đóng sau tiếp tục được lưu dưới dạng suppressed nếu đã có lỗi đang lan truyền.
+In the case above, A remains the primary exception and B is attached by Java to A. If the `try` body succeeds but `close()` fails, the closing error becomes the primary exception since there was no prior error. With multiple resources, they are closed in **reverse order of declaration**; subsequent closing errors continue to be stored as suppressed if an exception is already propagating.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- **`getCause()`** diễn tả một ngoại lệ được bọc bởi ngoại lệ khác, chẳng hạn `throw new RepositoryException("...", sqlError)`.
-- **`getSuppressed()`** diễn tả các lỗi bổ sung xảy ra trong khi xử lý hoặc dọn dẹp cho lỗi chính.
-- **`SQLException.getNextException()`** là chuỗi thông tin lỗi SQL do driver/DB cung cấp; nó **không thay thế** `getSuppressed()` và không nên bị bỏ qua khi chẩn đoán lỗi JDBC.
+- **`getCause()`** describes an exception wrapped by another exception, such as `throw new RepositoryException("...", sqlError)`.
+- **`getSuppressed()`** describes additional errors that occurred while handling or cleaning up after the primary error.
+- **`SQLException.getNextException()`** is a chain of SQL error details provided by the driver/DB; it **does not replace** `getSuppressed()` and should not be ignored when diagnosing JDBC errors.
 
-Nếu ứng dụng bọc một `SQLException` bằng ngoại lệ nghiệp vụ, phải giữ nó làm **cause**; việc bọc lỗi không nên xóa mất chuỗi `nextException` hoặc suppressed đã có trên đối tượng SQL gốc.
+If an application wraps a `SQLException` in a business exception, it must preserve it as the **cause**; wrapping the error should not strip away the `nextException` chain or suppressed exceptions already on the original SQL object.
 
-## 4. Quy tắc thiết kế khối giao dịch an toàn
+## 4. Rules for designing a safe transaction block
 
-Một cấu trúc giao dịch nên tuân theo thứ tự:
+A transaction block structure should follow this order:
 
-1. Lấy kết nối và bảo đảm kết nối được đóng bằng `try-with-resources`.
-2. Ghi nhớ trạng thái `autoCommit` trước khi thay đổi.
-3. Tắt `autoCommit` thành công mới xem là đã bước vào giao dịch do hàm quản lý.
-4. Chạy tất cả câu SQL trên **cùng một `Connection`** rồi gọi `commit()` khi hoàn tất.
-5. Nếu phát sinh lỗi, thử `rollback()`; lỗi rollback nếu có được gắn vào lỗi ban đầu và lỗi ban đầu được ném lại.
-6. Chỉ khôi phục `autoCommit` khi đã xác định giao dịch kết thúc bằng `commit()` hoặc rollback **thành công**. Nếu rollback thất bại, không tùy tiện gọi `setAutoCommit(true)` vì một số cách chuyển từ `false` sang `true` có thể xác nhận giao dịch còn dang dở.
-7. Để `try-with-resources` đóng kết nối; kiểm tra connection pool có loại bỏ kết nối không an toàn sau lỗi kết nối/rollback.
+1. Acquire the connection and ensure it is closed via `try-with-resources`.
+2. Record the `autoCommit` state before changing it.
+3. Only after disabling `autoCommit` succeeds should the transaction be considered started under the method's management.
+4. Run all SQL statements on the **same `Connection`**, then call `commit()` upon completion.
+5. If an error occurs, attempt `rollback()`; any rollback error is attached to the initial error and the initial error is rethrown.
+6. Restore `autoCommit` only after confirming the transaction ended via a **successful** `commit()` or `rollback()`. If rollback failed, do not arbitrarily call `setAutoCommit(true)` because transitioning from `false` to `true` can confirm an unfinished transaction.
+7. Let `try-with-resources` close the connection; verify that the connection pool evicts unsafe connections after connection/rollback errors.
 
-Hai biến trạng thái cần được hiểu đúng:
+Two state variables must be understood accurately:
 
-- `transactionStarted`: hàm đã gọi `setAutoCommit(false)` thành công, nên có quyền thử rollback khi xử lý thất bại.
-- `transactionEnded`: `commit()` hoặc `rollback()` đã **trả về thành công**, đủ cơ sở tiến hành bước khôi phục `autoCommit`.
+- `transactionStarted`: the method called `setAutoCommit(false)` successfully, so it is eligible to attempt rollback when processing fails.
+- `transactionEnded`: `commit()` or `rollback()` **returned successfully**, providing sufficient basis to proceed with restoring `autoCommit`.
 
-Đây là trạng thái quản lý luồng code, không phải lời khẳng định tuyệt đối về số phận dữ liệu khi mất kết nối. Chẳng hạn, `commit()` có thể đã được DB thực hiện nhưng ứng dụng không nhận được phản hồi; việc bắt được `SQLException` từ `commit()` **không chứng minh DB đã rollback**.
+These track code-flow state, not an absolute assertion about the fate of the data when connectivity is lost. For instance, `commit()` may have been executed by the DB while the application received no response; catching a `SQLException` from `commit()` **does not prove the DB rolled back**.
 
-## 5. Ví dụ hoàn chỉnh: chuyển tiền và bảo toàn lỗi gốc
+## 5. Complete example: money transfer preserving the original error
 
-Ví dụ sử dụng schema PostgreSQL:
+The example uses a PostgreSQL schema:
 
 ```sql
 CREATE TABLE bank_accounts (
@@ -118,7 +118,7 @@ CREATE TABLE bank_accounts (
 );
 ```
 
-Ứng dụng chỉ coi giao dịch thành công khi tài khoản nguồn đã bị trừ tiền, tài khoản đích đã được cộng tiền và `commit()` hoàn tất. `PreparedStatement` được dùng để tham số hóa SQL, còn các helper đóng statement đúng cách.
+The application considers the transaction successful only when the source account has been debited, the destination account has been credited, and `commit()` completes. `PreparedStatement` is used to parameterize SQL, and helpers close statements properly.
 
 ```java
 import java.math.BigDecimal;
@@ -139,7 +139,7 @@ public final class TransferService {
             throws SQLException {
         Objects.requireNonNull(amount, "amount");
         if (fromId == toId || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Tài khoản hoặc số tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid account or amount");
         }
 
         try (Connection con = dataSource.getConnection()) {
@@ -171,7 +171,7 @@ public final class TransferService {
                     }
                 }
 
-                throw failure; // Luôn ném lại chính lỗi đã bắt.
+                throw failure; // Always rethrow the exact caught error.
             } finally {
                 if (transactionStarted && transactionEnded) {
                     try {
@@ -182,13 +182,13 @@ public final class TransferService {
                                 originalFailure.addSuppressed(resetFailure);
                             }
                         } else {
-                            // Commit đã thành công nhưng khôi phục connection lỗi.
+                            // Commit succeeded but restoring connection failed.
                             throw resetFailure;
                         }
                     }
                 }
             }
-        } // Nếu close() lỗi, try-with-resources giữ lỗi chính nếu đã có.
+        } // If close() fails, try-with-resources preserves the primary error if one exists.
     }
 
     private static void debit(
@@ -206,7 +206,7 @@ public final class TransferService {
             ps.setBigDecimal(3, amount);
             if (ps.executeUpdate() != 1) {
                 throw new SQLException(
-                        "Tài khoản nguồn không tồn tại hoặc không đủ số dư");
+                        "Source account does not exist or has insufficient balance");
             }
         }
     }
@@ -224,82 +224,82 @@ public final class TransferService {
             ps.setBigDecimal(1, amount);
             ps.setLong(2, accountId);
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Tài khoản đích không tồn tại");
+                throw new SQLException("Destination account does not exist");
             }
         }
     }
 }
 ```
 
-Ví dụ sử dụng text block nên cần Java 15+ (khuyến nghị Java 17+ trong dự án mới). Nếu ứng dụng dùng Java cũ hơn, thay text block bằng chuỗi thông thường. Mã ví dụ giả định `DataSource` cấp kết nối dành riêng cho thao tác và việc đóng kết nối được quản lý đúng bởi driver/pool. Chỉ dùng số tiền có độ chính xác phù hợp với `NUMERIC(19, 2)` sau khi validate theo quy tắc nghiệp vụ.
+The example uses text blocks and thus requires Java 15+ (Java 17+ recommended for new projects). If your application uses an older Java version, replace text blocks with standard strings. The sample code assumes `DataSource` supplies a dedicated connection for the operation and connection closing is properly managed by the driver/pool. Only use amounts with scale matching `NUMERIC(19, 2)` after validating per business rules.
 
-### Vì sao từng phần quan trọng?
+### Why is each piece important?
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| `try (Connection con = ...)` | Đóng kết nối ngay cả khi SQL, rollback hoặc khôi phục trạng thái lỗi; lỗi `close()` không che lỗi đang lan truyền |
-| `previousAutoCommit` | Khôi phục cấu hình ban đầu, tránh làm rò rỉ trạng thái giao dịch sang lần sử dụng kết nối tiếp theo |
-| `transactionStarted` | Chỉ thử rollback khi đã thiết lập chế độ giao dịch thành công |
-| `transactionEnded` | Tránh gọi `setAutoCommit(true)` sau khi rollback thất bại |
-| `originalFailure` | Cho biết có lỗi xảy ra trước `finally` để gắn lỗi khôi phục như suppressed |
-| `failure.addSuppressed(rollbackFailure)` | Giữ nguyên lỗi gây thất bại, bổ sung lý do rollback không thành công |
-| `throw failure` | Ném lại ngoại lệ chính, giữ stack trace và SQLState của nó |
-| `PreparedStatement` + `executeUpdate() == 1` | Truyền tham số đúng kiểu và từ chối thao tác khi không tác động đúng một tài khoản |
+| `try (Connection con = ...)` | Closes the connection even if SQL, rollback, or state restoration fails; `close()` errors do not mask a propagating error |
+| `previousAutoCommit` | Restores initial configuration, avoiding leaking transaction state to the next use of the connection |
+| `transactionStarted` | Attempts rollback only when transaction mode was set successfully |
+| `transactionEnded` | Avoids calling `setAutoCommit(true)` after rollback fails |
+| `originalFailure` | Indicates an error occurred before `finally` so restoration errors can be attached as suppressed |
+| `failure.addSuppressed(rollbackFailure)` | Preserves the causing error while adding why rollback did not succeed |
+| `throw failure` | Rethrows the primary exception, preserving its stack trace and SQLState |
+| `PreparedStatement` + `executeUpdate() == 1` | Binds typed parameters and rejects operations that do not affect exactly one account |
 
-Không bắt `SQLException` rồi tự động chuyển thành kết quả `false` hoặc giá trị mặc định: người gọi cần biết transaction thất bại để phản hồi, ghi nhận và xử lý thích hợp.
+Do not catch `SQLException` and silently turn it into `false` or a default value: the caller needs to know the transaction failed so it can respond, log, and handle it appropriately.
 
-### Giới hạn quan trọng của ví dụ
+### Important limitations of the example
 
-- **Nếu `rollback()` thất bại**, kết nối có thể không còn đáng tin cậy. Ví dụ bỏ qua khôi phục `autoCommit`, để cơ chế `close()` xử lý; trong production phải cấu hình pool loại bỏ/không tái sử dụng connection bị lỗi hoặc dùng API vô hiệu hóa riêng của pool. API JDBC chuẩn không bảo đảm mọi pool sẽ loại bỏ connection hỏng khi `close()`.
-- **Nếu `commit()` ném lỗi**, trạng thái cuối cùng của transaction có thể chưa xác định, kể cả khi thử rollback sau đó. Không tự động chuyển tiền lại dựa duy nhất trên kết quả ngoại lệ; cần kiểm tra trạng thái hoặc dùng khóa idempotency/tham chiếu giao dịch.
-- **Nếu `setAutoCommit(previousAutoCommit)` lỗi sau khi `commit()` thành công**, hàm báo lỗi dọn dẹp dù dữ liệu có thể đã được commit. Người gọi phải phân biệt lỗi cleanup với lỗi SQL khi quyết định retry.
-- **Nếu `setAutoCommit(false)` ném lỗi**, đoạn code không coi giao dịch đã bắt đầu và không gọi rollback mù; đóng và kiểm tra connection. Trạng thái thực tế của kết nối sau lỗi thiết lập có thể phụ thuộc driver.
-- **Nếu driver ném `Error` nghiêm trọng**, chương trình vẫn ném lại `Error` gốc sau nỗ lực dọn dẹp. Trong tình huống cạn kiệt tài nguyên JVM, không thể bảo đảm tất cả thao tác cleanup hoàn tất; mục tiêu của mẫu là giữ luồng ngoại lệ hợp lý, không khẳng định có thể phục hồi mọi lỗi hệ thống.
+- **If `rollback()` fails**, the connection may no longer be trustworthy. The example skips restoring `autoCommit`, leaving `close()` to handle it; in production, configure the pool to discard/not reuse failed connections or use the pool's specific invalidation API. Standard JDBC APIs do not guarantee every pool will evict a broken connection on `close()`.
+- **If `commit()` throws an error**, the final transaction state may be indeterminate, even if rollback is attempted afterward. Do not automatically retry the transfer based solely on the exception; verify status or use an idempotency key/transaction reference.
+- **If `setAutoCommit(previousAutoCommit)` fails after `commit()` succeeds**, the method reports a cleanup error even though the data may already have been committed. Callers must distinguish cleanup errors from SQL errors when deciding on retries.
+- **If `setAutoCommit(false)` throws an error**, the code does not consider the transaction started and does not blindly call rollback; close and inspect the connection. Actual connection state after a setup error may depend on the driver.
+- **If the driver throws a severe `Error`**, the program still rethrows the original `Error` after cleanup attempts. Under JVM resource exhaustion, not all cleanup operations are guaranteed to complete; the pattern's goal is a sound exception flow, not claiming recovery from every system error.
 
-Trong hệ thống chuyển tiền thực tế, ngoài transaction còn cần kiểm soát concurrency (khóa, isolation level, deadlock), idempotency, nhật ký giao dịch và đối soát. Bài này giới hạn vào **bảo toàn ngoại lệ khi khối giao dịch thất bại**.
+In real transfer systems, beyond transactions you also need concurrency control (locks, isolation levels, deadlocks), idempotency, transaction logs, and reconciliation. This lesson is scoped to **preserving exceptions when a transaction block fails**.
 
-## 6. Diễn biến khi nhiều bước liên tiếp thất bại
+## 6. How cascading failures unfold
 
-Xét đoạn code trên với tình huống câu `UPDATE` thứ hai thất bại:
+Trace the code above when the second `UPDATE` fails:
 
 ```text
-1. debit()                 -> thành công; thay đổi chưa commit
+1. debit()                 -> succeeds; uncommitted changes
 2. credit()                -> SQLException A
-3. catch giữ A             -> originalFailure = A
+3. catch holds A           -> originalFailure = A
 4. con.rollback()          -> SQLException B
-5. A.addSuppressed(B)      -> A vẫn là lỗi chính
-6. transactionEnded=false  -> bỏ qua khôi phục autoCommit
+5. A.addSuppressed(B)      -> A remains the primary error
+6. transactionEnded=false  -> skips restoring autoCommit
 7. con.close()             -> SQLException C
-8. try-with-resources      -> A.getSuppressed() chứa B và C
-9. Caller nhận lại         -> chính SQLException A
+8. try-with-resources      -> A.getSuppressed() contains B and C
+9. Caller receives         -> the exact SQLException A
 ```
 
-Nếu rollback **thành công** nhưng khôi phục `autoCommit` thất bại, A sẽ có lỗi khôi phục dưới dạng suppressed. Nếu đóng kết nối cũng lỗi, lỗi đóng tiếp tục bị suppressed. Nếu phần SQL, commit, restore đều thành công mà **chỉ close lỗi**, lỗi close là ngoại lệ chính duy nhất.
+If rollback **succeeds** but restoring `autoCommit` fails, A will carry the restoration failure as suppressed. If closing the connection also fails, the close error is also suppressed. If SQL, commit, and restore all succeed and **only close fails**, the close error is the sole primary exception.
 
-Một ma trận kết quả:
+An outcome matrix:
 
-| Lỗi SQL/commit | Lỗi rollback | Lỗi restore/close | Ngoại lệ người gọi nhận |
+| SQL/commit error | Rollback error | Restore/close error | Exception received by caller |
 | --- | --- | --- | --- |
-| Không | Không áp dụng | Không | Không có ngoại lệ |
-| Có: A | Không | Không | A |
-| Có: A | Có: B | Có: C khi close | A; B và C là suppressed |
-| Có: A | Rollback thành công | Có: C khi restore | A; C là suppressed |
-| Không, commit thành công | Không áp dụng | Có: C khi restore | C, vì đây là lỗi đầu tiên |
-| Không, commit thành công | Không áp dụng | Có: C khi close | C, vì đây là lỗi đầu tiên |
+| None | Not applicable | None | No exception |
+| Yes: A | None | None | A |
+| Yes: A | Yes: B | Yes: C on close | A; B and C are suppressed |
+| Yes: A | Rollback succeeded | Yes: C on restore | A; C is suppressed |
+| None, commit succeeded | Not applicable | Yes: C on restore | C, as this is the first error |
+| None, commit succeeded | Not applicable | Yes: C on close | C, as this is the first error |
 
-Điểm then chốt: **không che lỗi ban đầu**, nhưng cũng **không xóa lỗi phát sinh sau đó**. Điều này giúp biết cả nguyên nhân sự cố lẫn rủi ro transaction có thể chưa được dọn sạch.
+The key point: **do not hide the original error**, yet **do not erase subsequent errors**. This reveals both the incident cause and the risk that the transaction might not have been cleanly disposed of.
 
-## 7. Cách xử lý `SQLException`: SQLState, mã nhà cung cấp và chuỗi lỗi
+## 7. Handling `SQLException`: SQLState, vendor codes, and error chains
 
-Ngoài `getMessage()`, `SQLException` có:
+Beyond `getMessage()`, `SQLException` provides:
 
-- `getSQLState()`: mã trạng thái SQL (ví dụ lớp `23` thường liên quan ràng buộc toàn vẹn; `40` liên quan rollback transaction; `08` liên quan kết nối). Mã cụ thể và mức độ tuân thủ khác theo driver/DB.
-- `getErrorCode()`: mã lỗi do nhà cung cấp cơ sở dữ liệu định nghĩa.
-- `getNextException()`: chuỗi ngoại lệ bổ sung do driver gửi, ví dụ nhiều lỗi từ cùng một batch.
-- `getSuppressed()`: lỗi thứ cấp như rollback, restore, close mà ứng dụng/Java gắn vào.
-- `getCause()`: ngoại lệ gốc khi một lỗi được bọc bởi lỗi khác.
+- `getSQLState()`: SQL state code (for instance, class `23` commonly relates to integrity constraints; `40` relates to transaction rollback; `08` relates to connections). Specific codes and compliance levels vary by driver/DB.
+- `getErrorCode()`: vendor-specific error code defined by the database vendor.
+- `getNextException()`: chain of additional exceptions supplied by the driver, such as multiple errors from one batch.
+- `getSuppressed()`: secondary errors such as rollback, restore, or close attached by the application/Java.
+- `getCause()`: underlying cause when one exception wraps another.
 
-Ví dụ ghi log với ngữ cảnh hợp lý:
+Example of logging with appropriate context:
 
 ```java
 import java.sql.SQLException;
@@ -308,27 +308,27 @@ import java.util.logging.Logger;
 
 public static void logSqlFailure(Logger logger, SQLException e) {
     logger.log(Level.SEVERE,
-            "Giao dịch JDBC thất bại: SQLState=" + e.getSQLState()
+            "JDBC transaction failed: SQLState=" + e.getSQLState()
             + ", vendorCode=" + e.getErrorCode(), e);
 
     for (SQLException next = e.getNextException();
          next != null; next = next.getNextException()) {
         logger.log(Level.SEVERE,
-                "Lỗi SQL bổ sung: state=" + next.getSQLState()
+                "Additional SQL error: state=" + next.getSQLState()
                 + ", vendorCode=" + next.getErrorCode(), next);
     }
 }
 ```
 
-Đặt hàm này trong lớp tiện ích logging phù hợp. `Logger.log(..., e)` thường in stack trace và nhánh suppressed/cause; vòng `getNextException()` minh họa vì sao cần xem thêm chuỗi của JDBC. Khi kết hợp với framework logging, nên tránh in cùng một đối tượng nhiều lần không cần thiết.
+Place this method in an appropriate logging utility class. `Logger.log(..., e)` typically prints the stack trace and suppressed/cause branches; the `getNextException()` loop illustrates why inspecting the JDBC chain as well is important. When integrating with logging frameworks, avoid printing the same object multiple times unnecessarily.
 
-Giữ đủ ngữ cảnh để xác định thao tác đang làm (tên nghiệp vụ, mã tương quan, mã transaction nội bộ, câu lệnh SQL đã chuẩn hóa), nhưng không ghi mật khẩu, chuỗi kết nối có thông tin nhạy cảm hoặc giá trị tham số chứa dữ liệu cá nhân vào log.
+Include enough context to identify the operation being performed (business action name, correlation ID, internal transaction ID, normalized SQL statement), while avoiding logging passwords, connection strings with sensitive details, or parameter values containing personal data.
 
-Với `BatchUpdateException`, mã cần kiểm tra thêm `getUpdateCounts()`/`getLargeUpdateCounts()` và `getNextException()`. Ngoại lệ từ một `executeBatch()` vẫn phải được bảo toàn làm lỗi chính, trong khi lỗi rollback (nếu có) được suppressed giống như trường hợp lệnh đơn.
+With `BatchUpdateException`, code also needs to inspect `getUpdateCounts()`/`getLargeUpdateCounts()` and `getNextException()`. The exception from an `executeBatch()` must still be preserved as the primary error, while any rollback error is suppressed just as in single-statement cases.
 
-## 8. Không mất lỗi khi bọc thành ngoại lệ tầng repository
+## 8. Avoiding error loss when wrapping in a repository-layer exception
 
-Một ứng dụng có thể không muốn tầng service phụ thuộc trực tiếp vào `SQLException`. Khi chuyển sang ngoại lệ chuyên biệt, **giữ SQL error làm cause**, không chỉ chép mỗi thông điệp:
+An application may not want the service layer to depend directly on `SQLException`. When translating to a domain-specific exception, **keep the SQL error as the cause**, not just by copying its message:
 
 ```java
 public final class DataAccessFailure extends RuntimeException {
@@ -342,73 +342,73 @@ public void runBusinessOperation() {
         transferService.transfer(101L, 202L, new BigDecimal("50.00"));
     } catch (SQLException sqlFailure) {
         throw new DataAccessFailure(
-                "Không thể hoàn thành chuyển tiền", sqlFailure);
+                "Unable to complete money transfer", sqlFailure);
     }
 }
 ```
 
-Đây là các đoạn mã minh họa cần đặt vào lớp phù hợp, với trường `transferService` và import `BigDecimal`/`SQLException` tương ứng. `sqlFailure` giữ `SQLState`, vendor code, `nextException` và các ngoại lệ suppressed; tất cả vẫn truy cập được qua `getCause()`.
+These are illustrative snippets to place into appropriate classes, with the corresponding `transferService` field and `BigDecimal`/`SQLException` imports. `sqlFailure` preserves `SQLState`, vendor code, `nextException`, and suppressed exceptions; all remain accessible via `getCause()`.
 
-Đoạn sau làm mất thông tin quan trọng và nên tránh:
+The following loses critical information and should be avoided:
 
 ```java
-// Không giữ cause và các lỗi phụ:
+// Drops cause and secondary errors:
 throw new DataAccessFailure(sqlFailure.getMessage(), null);
 ```
 
-Tương tự, đừng bắt `Exception` ở mọi tầng rồi tạo một ngoại lệ mới với mỗi message; stack trace nguồn, SQLState và suppressed sẽ bị chôn vùi.
+Similarly, do not catch `Exception` at every layer and construct a new exception with only a message; source stack traces, SQLState, and suppressed exceptions will be buried.
 
-## 9. Retry, timeout và trạng thái commit chưa biết
+## 9. Retries, timeouts, and unknown commit status
 
-Giữ ngoại lệ ban đầu là điều kiện cần để phân tích đúng, nhưng **không đủ** để quyết định chạy lại giao dịch:
+Preserving the original exception is necessary for proper analysis, but **not sufficient** to decide whether to rerun a transaction:
 
-1. **Lỗi trước commit, rollback thành công**: transaction hiện tại đã được rollback; có thể xem xét retry có giới hạn với các lỗi tạm thời phù hợp, theo chính sách nghiệp vụ.
-2. **Lỗi kết nối hoặc timeout trong `commit()`**: DB **có thể đã commit** dù ứng dụng nhận `SQLException`. Retry vô điều kiện có thể ghi trùng, chuyển tiền hai lần hoặc tạo hai đơn hàng.
-3. **Rollback thất bại**: trạng thái giao dịch và kết nối cần được xem là không đáng tin cậy. Giữ cả lỗi đầu tiên và lỗi rollback để hệ thống cảnh báo, loại connection không an toàn và đối soát.
-4. **Lỗi chỉ xảy ra khi restore/close sau commit**: thao tác dữ liệu có thể đã thành công. Retry như thể transaction chắc chắn thất bại là nguy hiểm.
+1. **Pre-commit failure, rollback succeeded**: the current transaction was rolled back; bounded retries may be considered for appropriate transient errors according to business policy.
+2. **Connection error or timeout during `commit()`**: the DB **may already have committed** even though the application received a `SQLException`. Unconditional retries can cause duplicate writes, double transfers, or duplicate orders.
+3. **Rollback failed**: both transaction state and connection should be treated as untrustworthy. Preserve both the initial error and the rollback error so the system can alert, evict the unsafe connection, and reconcile.
+4. **Error only during restore/close after commit**: the data operation may already have succeeded. Retrying as if the transaction definitely failed is dangerous.
 
-Ví dụ một API tạo giao dịch tài chính có thể nhận `request_id` duy nhất được lưu cùng bản ghi trong transaction. Khi mất phản hồi commit, client truy vấn trạng thái theo `request_id` trước khi tạo yêu cầu mới. Trong hệ quản trị hỗ trợ, ràng buộc `UNIQUE(request_id)` hỗ trợ chống ghi trùng; nhưng luồng xử lý kết quả “đã tồn tại” vẫn phải được định nghĩa rõ.
+For example, an API creating financial transactions can accept a unique `request_id` stored alongside the record inside the transaction. When a commit response is lost, the client queries status by `request_id` before creating a new request. In supporting DBMSs, a `UNIQUE(request_id)` constraint helps prevent duplicate writes; however, handling the "already exists" outcome must still be clearly defined.
 
-Với những lỗi có SQLState thuộc nhóm rollback transaction (như serialization conflict hoặc deadlock), chỉ retry khi toàn bộ thao tác có thể thực hiện lại an toàn và trạng thái commit đã được xác định theo hợp đồng của DB. Không áp dụng một chính sách retry chung cho mọi `SQLException`.
+For errors whose SQLState falls in the transaction-rollback class (such as serialization conflicts or deadlocks), retry only when the entire operation can be re-executed safely and commit status has been verified per the DB's contract. Do not apply one blanket retry policy to every `SQLException`.
 
-## 10. Những phản mẫu cần tránh
+## 10. Anti-patterns to avoid
 
-| Phản mẫu | Tại sao gây lỗi | Cách thay thế |
+| Anti-pattern | Why it causes bugs | Alternative |
 | --- | --- | --- |
-| `catch (SQLException e) { rollback(); throw e; }` | Rollback ném lỗi sẽ che e | Bắt lỗi rollback riêng, `e.addSuppressed(...)`, ném lại e |
-| `finally { connection.close(); }` thủ công | `close()` ném lỗi có thể thay thế ngoại lệ chính | `try-with-resources` cho JDBC resources |
-| `finally { return false; }` | Mất ngoại lệ đang lan truyền | Không `return` từ `finally` |
-| `catch (Exception e) { log(e); }` rồi trả thành công | Che thất bại và có thể để transaction dở dang | Ghi log đủ ngữ cảnh rồi propagate, hoặc trả kết quả lỗi có kiểu |
-| `throw new RuntimeException(e.getMessage())` | Mất cause, SQLState, nextException, suppressed | `throw new RuntimeException(message, e)` |
-| `setAutoCommit(true)` bất kể rollback có lỗi hay không | Có thể commit thay đổi đang chờ khi bật lại autoCommit | Chỉ restore sau commit/rollback thành công; xử lý connection hỏng riêng |
-| Dùng một connection khác để rollback | Transaction gắn với **kết nối đã chạy SQL** | Gọi rollback trên chính connection đó |
-| Đóng connection giữa các câu lệnh cần atomicity | Các câu lệnh có thể thuộc transaction khác nhau | Dùng một connection xuyên suốt |
-| Mặc định `autoCommit=true` với nhiều câu SQL | Mỗi câu có thể được commit riêng, rollback sau đó không thể hủy các câu trước | Tắt `autoCommit` trước khi thực thi |
-| Retry mọi lỗi kể cả commit không rõ kết quả | Có thể ghi dữ liệu trùng | Xác minh trạng thái, dùng idempotency hoặc đối soát |
+| `catch (SQLException e) { rollback(); throw e; }` | Rollback throwing an error masks e | Catch rollback failure separately, `e.addSuppressed(...)`, rethrow e |
+| Manual `finally { connection.close(); }` | `close()` throwing an error can replace the primary exception | `try-with-resources` for JDBC resources |
+| `finally { return false; }` | Drops the propagating exception | Never `return` from `finally` |
+| `catch (Exception e) { log(e); }` then return success | Hides failure and may leave transaction incomplete | Log with sufficient context and propagate, or return a typed error result |
+| `throw new RuntimeException(e.getMessage())` | Loses cause, SQLState, nextException, suppressed | `throw new RuntimeException(message, e)` |
+| `setAutoCommit(true)` regardless of whether rollback errored | May commit pending changes when re-enabling autoCommit | Restore only after successful commit/rollback; handle broken connections separately |
+| Using a different connection to roll back | Transaction is bound to the **connection that ran the SQL** | Call rollback on that exact connection |
+| Closing the connection between statements needing atomicity | Statements may belong to different transactions | Use a single connection throughout |
+| Leaving `autoCommit=true` across multiple SQL statements | Each statement may commit separately; later rollback cannot undo earlier statements | Disable `autoCommit` before executing |
+| Retrying every error including uncertain commit results | May write duplicate data | Verify status, use idempotency or reconciliation |
 
-Mã `try-with-resources` giải quyết vòng đời đóng tài nguyên, nhưng **không tự rollback** như một bảo đảm chung của JDBC. Phải gọi `rollback()` khi cần, và không dựa vào `close()` như một thay thế duy nhất cho xử lý giao dịch.
+`try-with-resources` solves resource-closing lifecycles, but **does not automatically roll back** as a general JDBC guarantee. You must call `rollback()` when needed, and never rely on `close()` as the sole substitute for transaction handling.
 
-## 11. Kiểm thử những chuỗi lỗi khó
+## 11. Testing tricky error chains
 
-Kiểm thử cần xác minh không chỉ câu SQL thành công mà cả **danh tính ngoại lệ ban đầu và danh sách suppressed**. Có thể dùng fake/stub `Connection` và `PreparedStatement` có kiểm soát để kích hoạt nhiều lỗi liên tiếp, sau đó chạy kiểm thử tích hợp trên DB/driver thật cho phần hành vi transaction.
+Tests need to verify not only successful SQL execution, but also **the identity of the original exception and the suppressed list**. You can use controlled fake/stub `Connection` and `PreparedStatement` objects to trigger multiple consecutive failures, then run integration tests on a real DB/driver for actual transaction behavior.
 
-### Ma trận kiểm tra
+### Test matrix
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected outcome |
 | --- | --- |
-| SQL thành công, commit thành công, close thành công | Không ném ngoại lệ; dữ liệu được commit |
-| SQL lỗi A, rollback thành công | Người gọi nhận chính A; dữ liệu được rollback |
-| SQL lỗi A, rollback lỗi B | Người gọi nhận chính A; `A.getSuppressed()` chứa B |
-| SQL lỗi A, rollback lỗi B, close lỗi C | Người gọi nhận A; B và C nằm trong suppressed |
-| SQL lỗi A, rollback thành công, restore lỗi B | Người gọi nhận A; B nằm trong suppressed |
-| Commit thành công, restore lỗi B | Người gọi nhận B; cần biết transaction có thể đã commit |
-| Commit thành công, close lỗi C | Người gọi nhận C; không được giả định transaction đã rollback |
-| Commit lỗi A | Người gọi nhận A; kết quả commit chưa chắc chắn, có thể có lỗi rollback bổ sung |
-| `setAutoCommit(false)` lỗi A | Không coi transaction đã khởi tạo thành công; A vẫn được bảo toàn |
-| Statement lỗi A, đóng Statement lỗi B | A là chính, B suppressed nhờ `try-with-resources` |
-| Code nghiệp vụ ném `RuntimeException` A | Cũng thử rollback, giữ A dù rollback/close lỗi |
+| SQL succeeds, commit succeeds, close succeeds | No exception thrown; data is committed |
+| SQL error A, rollback succeeds | Caller receives exact A; data is rolled back |
+| SQL error A, rollback error B | Caller receives exact A; `A.getSuppressed()` contains B |
+| SQL error A, rollback error B, close error C | Caller receives A; B and C are in suppressed |
+| SQL error A, rollback succeeds, restore error B | Caller receives A; B is in suppressed |
+| Commit succeeds, restore error B | Caller receives B; must recognize transaction may have committed |
+| Commit succeeds, close error C | Caller receives C; must not assume transaction rolled back |
+| Commit error A | Caller receives A; commit outcome is uncertain, may have additional rollback error |
+| `setAutoCommit(false)` error A | Do not treat transaction as initialized successfully; A is preserved |
+| Statement error A, Statement close error B | A is primary, B is suppressed via `try-with-resources` |
+| Business code throws `RuntimeException` A | Also attempts rollback, preserves A even if rollback/close fails |
 
-Ví dụ assertion minh họa ý nghĩa cần kiểm tra:
+Illustrative assertion showing the meaning of what to verify:
 
 ```java
 SQLException sqlError = new SQLException("DML failed");
@@ -419,13 +419,13 @@ assert sqlError.getSuppressed().length == 1;
 assert sqlError.getSuppressed()[0] == rollbackError;
 ```
 
-Đây là minh họa nhỏ ở mức Java; `assert` chỉ chạy khi bật `-ea`. Test quan trọng hơn là gọi hàm `transfer(...)` với các tài nguyên được cấu hình để ném lỗi ở những vị trí cụ thể, rồi dùng assertion của framework kiểm thử để so sánh **cùng tham chiếu Throwable** (`assertSame`, nếu framework hỗ trợ). Trên DB thật, thử lỗi ràng buộc, deadlock, timeout và sự cố kết nối theo điều kiện thử nghiệm được kiểm soát.
+This is a small Java-level illustration; `assert` only runs when `-ea` is enabled. A more important test invokes `transfer(...)` with resources configured to throw at specific points, then uses the test framework's assertions to compare **the exact same Throwable reference** (`assertSame`, if supported by the framework). On a real DB, test constraint errors, deadlocks, timeouts, and connection failures under controlled test conditions.
 
-Với transaction có nhiều câu SQL, nên xác nhận dữ liệu sau rollback thực sự trở lại trạng thái trước đó. Nếu connection/pool bị hỏng, cần xác minh connection ấy không bị phát lại cho yêu cầu khác; đây là phần không thể kết luận chỉ bằng mock.
+For multi-statement transactions, verify that data after rollback actually returns to its prior state. If a connection/pool is broken, verify that the connection is not handed out again to another request; this part cannot be concluded with mocks alone.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercises
 
-**Bài 1 — Sửa khối lỗi.** Đoạn code sau có thể làm mất lỗi ban đầu. Hãy sửa để dùng `try-with-resources`, rollback có `addSuppressed` và bảo toàn ngoại lệ từ `executeUpdate()`.
+**Exercise 1 — Fix the broken block.** The following snippet can lose the original error. Refactor it to use `try-with-resources`, rollback with `addSuppressed`, and preserve the exception from `executeUpdate()`.
 
 ```java
 Connection con = dataSource.getConnection();
@@ -442,25 +442,25 @@ try {
 }
 ```
 
-**Bài 2 — Chuỗi lỗi.** Giả sử `updateB` ném A, `rollback` ném B và `Connection.close` ném C. Người gọi nên nhận ngoại lệ nào? Dùng `getSuppressed()` để tìm B và C như thế nào?
+**Exercise 2 — Error chain.** Suppose `updateB` throws A, `rollback` throws B, and `Connection.close` throws C. Which exception should the caller receive? How do you use `getSuppressed()` to find B and C?
 
-**Bài 3 — Phân biệt lỗi cleanup và kết quả dữ liệu.** `commit()` thành công nhưng `setAutoCommit(true)` ném lỗi. Tại sao không thể kết luận transaction bị rollback và không thể retry chuyển tiền tùy ý?
+**Exercise 3 — Distinguish cleanup error from data outcome.** `commit()` succeeds, but `setAutoCommit(true)` throws an error. Why can you not conclude the transaction was rolled back and arbitrarily retry the transfer?
 
-**Bài 4 — Bọc lỗi.** Ở tầng repository, chuyển `SQLException` sang `DataAccessFailure` mà vẫn truy xuất được SQLState, vendor code, `getNextException()` và lỗi rollback suppressed. Viết một log entry cho mã tương quan của yêu cầu mà không đưa dữ liệu nhạy cảm vào log.
+**Exercise 4 — Wrap errors.** In the repository layer, translate `SQLException` to `DataAccessFailure` while still allowing access to SQLState, vendor code, `getNextException()`, and suppressed rollback errors. Write a log entry containing the request correlation ID without including sensitive data in the log.
 
-**Gợi ý:** Bài 1 tham khảo cấu trúc ở mục 5. Bài 2: A là lỗi chính, B/C là suppressed. Bài 3: quyết định commit đã có thể được DB thực thi trước khi cleanup lỗi. Bài 4: đặt SQL exception làm `cause` và khi cần kiểm tra `((SQLException) error.getCause()).getSuppressed()`.
+**Hints:** Exercise 1: refer to the structure in Section 5. Exercise 2: A is the primary error, B/C are suppressed. Exercise 3: the commit decision may already have been executed by the DB before the cleanup failure. Exercise 4: set the SQL exception as `cause`, and inspect `((SQLException) error.getCause()).getSuppressed()` when needed.
 
-## 13. Checklist trước khi hoàn tất một transaction JDBC
+## 13. Checklist before finalizing a JDBC transaction
 
-- [ ] Mọi câu SQL cần nhất quán chạy trên cùng một `Connection` và `autoCommit` được kiểm soát.
-- [ ] Khi lỗi ở phần chính, code thử rollback và **ném lại ngoại lệ đầu tiên**.
-- [ ] Lỗi rollback/restore được gắn bằng `addSuppressed`, không đè lên lỗi chính.
-- [ ] `Connection`, `PreparedStatement` và `ResultSet` được quản lý bằng `try-with-resources`.
-- [ ] Không `return` trong `finally`, không nuốt lỗi rồi báo thành công.
-- [ ] Không bật lại autoCommit khi rollback thất bại và giao dịch có thể còn dang dở.
-- [ ] Connection pool có chính sách xử lý connection không còn đáng tin cậy.
-- [ ] Lỗi commit/cleanup được phân biệt với trạng thái dữ liệu; retry có kiểm soát và có idempotency khi cần.
-- [ ] Log/giám sát giữ SQLState, vendor code, cause, nextException và suppressed có liên quan.
-- [ ] Có kiểm thử tình huống SQL lỗi, rollback lỗi, restore lỗi, close lỗi và kiểm thử dữ liệu rollback trên DB thật.
+- [ ] All SQL statements requiring consistency run on the same `Connection` and `autoCommit` is controlled.
+- [ ] When an error occurs in the main path, code attempts rollback and **rethrows the first exception**.
+- [ ] Rollback/restore errors are attached via `addSuppressed`, without overwriting the primary error.
+- [ ] `Connection`, `PreparedStatement`, and `ResultSet` are managed using `try-with-resources`.
+- [ ] No `return` in `finally`, no swallowing errors and reporting success.
+- [ ] Do not re-enable autoCommit when rollback fails and the transaction might still be open.
+- [ ] Connection pool has a policy for handling untrustworthy connections.
+- [ ] Commit/cleanup errors are distinguished from data state; retries are controlled and idempotent when needed.
+- [ ] Logs/monitoring preserve SQLState, vendor code, cause, nextException, and relevant suppressed errors.
+- [ ] Tests cover SQL failure, rollback failure, restore failure, close failure, and verify rolled-back data on a real DB.
 
-Khi một giao dịch JDBC gặp nhiều lỗi nối tiếp, **ngoại lệ ban đầu kể câu chuyện thao tác đã thất bại; ngoại lệ suppressed kể chuyện những nỗ lực khôi phục cũng thất bại ra sao**. Thiết kế đúng khối `catch/finally` giúp cả hai phần thông tin cùng tồn tại, cho phép chẩn đoán chính xác hơn và tránh quyết định retry nguy hiểm khi trạng thái commit chưa rõ.
+When a JDBC transaction encounters cascading errors, **the original exception tells the story of which operation failed; suppressed exceptions tell the story of how recovery attempts also failed**. Designing the `catch/finally` blocks properly preserves both pieces of information together, enabling more accurate diagnostics and avoiding dangerous retry decisions when commit status is unclear.

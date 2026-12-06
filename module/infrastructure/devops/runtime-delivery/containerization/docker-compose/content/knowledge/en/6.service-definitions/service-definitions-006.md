@@ -1,27 +1,27 @@
-# Thiết lập labels, stdin_open và tty đúng mục đích trong Docker Compose
+# Using `labels`, `stdin_open`, and `tty` for Their Intended Purpose in Docker Compose
 
-Khi khai báo một service trong `compose.yaml`, ba thuộc tính `labels`, `stdin_open` và `tty` thường dễ bị đặt theo thói quen mà không hiểu chúng giải quyết vấn đề gì. Thực tế, **`labels` gắn metadata cho container**, còn **`stdin_open` và `tty` điều chỉnh cách container nhận đầu vào và cung cấp terminal**. Chúng không quyết định image, network, volume hoặc khả năng sẵn sàng của ứng dụng.
+When defining a service in `compose.yaml`, the three attributes `labels`, `stdin_open`, and `tty` are often added out of habit without understanding what problems they solve. In practice, **`labels` attach metadata to containers**, while **`stdin_open` and `tty` control how a container receives input and provides a terminal**. They do not define images, networks, volumes, or application readiness.
 
-Bài học thuộc chương **Khai báo service** của module **DEVOPS_DOCKER_COMPOSE**. Mục tiêu là chọn đúng các thuộc tính này khi dựng stack phát triển, kiểm thử tích hợp và vận hành nhiều container: service web chạy nền cần dễ quản lý, service hỗ trợ debug cần tương tác, còn cấu hình phải kiểm tra và tái tạo được.
+This lesson belongs to the **Service Definitions** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The goal is to choose these attributes properly when building development, integration-testing, and multi-container stacks: background web services should stay easy to manage, debugging services should allow interaction when needed, and configurations must remain inspectable and reproducible.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `labels` là metadata key–value của container, phân biệt với biến môi trường và các loại label khác.
-2. Viết `labels` theo dạng mapping hoặc danh sách `key=value`, đặt tên khóa và giá trị rõ ràng.
-3. Phân biệt `stdin_open: true` với `tty: true`, biết khi nào dùng từng thuộc tính và khi nào nên bỏ qua cả hai.
-4. Giải thích vì sao `docker compose exec`, `run`, `attach` và `up -d` có hành vi tương tác khác nhau.
-5. Dùng `docker compose config` và `docker inspect` để kiểm tra cấu hình khai báo lẫn thuộc tính thực tế của container.
-6. Tránh các lỗi ảnh hưởng log, tự động hóa CI, bảo mật metadata và vòng đời service.
+1. Explain `labels` as key–value container metadata, and distinguish them from environment variables and other label levels.
+2. Write `labels` in mapping or `key=value` list syntax with clear keys and values.
+3. Distinguish `stdin_open: true` from `tty: true`, knowing when to use each and when to omit both.
+4. Explain why `docker compose exec`, `run`, `attach`, and `up -d` behave differently for interactive sessions.
+5. Use `docker compose config` and `docker inspect` to verify both declared configuration and actual container properties.
+6. Avoid mistakes that break logging, CI automation, metadata security, or service lifecycles.
 
-**Điều kiện thực hành:** máy đã có Docker Engine/Docker Desktop với Docker Compose plugin; lệnh `docker compose version` chạy được và daemon đang hoạt động. Ví dụ cần tải các image `nginx:stable-alpine` và `alpine:3.20` nếu chưa có trong máy.
+**Prerequisites:** A machine with Docker Engine/Docker Desktop and the Docker Compose plugin; `docker compose version` works and the daemon is running. Examples require pulling `nginx:stable-alpine` and `alpine:3.20` if not yet cached locally.
 
-## 2. labels: metadata mô tả container để công cụ nhận diện
+## 2. `labels`: Container Metadata for Tooling Discovery
 
-Một Docker label là một cặp **khóa–giá trị** gắn với tài nguyên Docker. Trong service Compose, thuộc tính `labels` thường dùng để gắn nhãn cho **container được tạo từ service đó**.
+A Docker label is a **key–value** pair attached to a Docker resource. In a Compose service, the `labels` attribute typically attaches labels to **containers created for that service**.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -33,28 +33,28 @@ services:
       org.example.compose.environment: "development"
 ```
 
-Ở đây:
+Here:
 
-- `web` là **tên service**.
-- `labels` là **thuộc tính Compose bên trong service**.
-- `org.example.compose.owner` là **khóa label do nhóm tự định nghĩa**.
-- `"platform-team"` là **giá trị label**.
-- Container được tạo từ service `web` nhận các label này trong metadata Docker.
+- `web` is the **service name**.
+- `labels` is a **Compose attribute inside the service**.
+- `org.example.compose.owner` is a **team-defined label key**.
+- `"platform-team"` is the **label value**.
+- Containers created from `web` receive these labels in Docker metadata.
 
-Một số tình huống sử dụng phù hợp:
+Suitable use cases:
 
-| Tình huống | Ví dụ nhãn | Ai sử dụng nhãn? |
+| Use case | Sample label | Who consumes the label? |
 | --- | --- | --- |
-| Phân loại container | `org.example.compose.role=frontend` | Script kiểm kê hoặc công cụ quan sát Docker |
-| Ghi nhận nhóm quản lý | `org.example.compose.owner=platform-team` | Công cụ inventory, quy trình vận hành |
-| Đánh dấu môi trường | `org.example.compose.environment=development` | Automation kiểm tra hoặc công cụ lọc container |
-| Bật cấu hình cho công cụ đọc label | Các label mà reverse proxy/monitoring quy định | **Chỉ** công cụ được cấu hình đọc và hiểu đúng các label đó |
+| Categorize containers | `org.example.compose.role=frontend` | Inventory scripts or Docker observability tools |
+| Record owning team | `org.example.compose.owner=platform-team` | Inventory tools, operational workflows |
+| Mark environment | `org.example.compose.environment=development` | Validation automation or container filtering tools |
+| Configure label-reading tools | Labels defined by a reverse proxy or monitoring agent | **Only** tools configured to read and interpret those exact labels |
 
-**Label tự nó không bật chức năng.** Gắn nhãn `role=frontend` không tạo cổng HTTP; gắn nhãn `environment=production` không tự tăng quyền, đổi tài nguyên hay bật bảo mật. Tác dụng thực tế đến từ **công cụ khác sử dụng metadata**.
+**Labels do not activate features by themselves.** Adding `role=frontend` does not open an HTTP port; adding `environment=production` does not automatically raise privileges, alter resources, or enable security. Real effects come from **other tools reading the metadata**.
 
-### 2.1. Hai cú pháp được hỗ trợ
+### 2.1. Two Supported Syntaxes
 
-**Dạng mapping** — dễ đọc và sửa:
+**Mapping syntax** — easy to read and edit:
 
 ```yaml
 services:
@@ -66,7 +66,7 @@ services:
       org.example.compose.enabled: "true"
 ```
 
-**Dạng danh sách chuỗi `key=value`** — hữu ích khi sinh cấu hình từ công cụ khác:
+**List of `key=value` strings** — useful when generated by external tooling:
 
 ```yaml
 services:
@@ -78,13 +78,13 @@ services:
       - "org.example.compose.enabled=true"
 ```
 
-Hai cách trên biểu diễn cùng tập nhãn. Trong một service, nên chọn **một cách nhất quán**, tránh khai báo trùng khóa làm người đọc khó xác định giá trị cuối cùng.
+Both represent the same label set. Within a single service, pick **one consistent style** and avoid duplicate keys that obscure the final value.
 
-Khóa label nên mang **namespace** mô tả tổ chức/dự án, thường theo kiểu tên miền đảo ngược như `org.example.compose.role` để hạn chế va chạm. Chuỗi `org.example` chỉ là namespace minh họa, nhóm thực tế có thể chọn tên miền do mình quản lý. Đặt giá trị thành chuỗi có dấu nháy, đặc biệt với `"true"`, `"8080"` hoặc những nội dung mà YAML có thể tự hiểu thành kiểu dữ liệu khác.
+Label keys should carry an organization/project **namespace**, typically in reverse-domain style like `org.example.compose.role` to prevent collisions. `org.example` is only a sample namespace; real teams should use a domain they control. Quote values as strings—especially `"true"`, `"8080"`, or anything YAML might implicitly parse as another data type.
 
-### 2.2. Labels không phải môi trường container
+### 2.2. Labels Are Not Container Environment Variables
 
-So sánh:
+Compare:
 
 ```yaml
 services:
@@ -97,29 +97,29 @@ services:
       org.example.compose.mode: "development"
 ```
 
-- `environment.APP_MODE` cung cấp biến môi trường cho **tiến trình trong container**.
-- `labels.org.example.compose.mode` đưa metadata vào **Docker Engine** để công cụ bên ngoài kiểm tra.
-- Container **không tự nhận** label dưới dạng biến môi trường; muốn ứng dụng dùng giá trị thì khai báo đúng kênh cấu hình của ứng dụng.
+- `environment.APP_MODE` supplies an environment variable to the **process inside the container**.
+- `labels.org.example.compose.mode` attaches metadata to **Docker Engine** for external tools to inspect.
+- The container **does not automatically receive** labels as environment variables; if the app needs a value, declare it through the app's proper config channel.
 
-Cả biến môi trường lẫn labels đều **không phải nơi lưu secrets an toàn**. Những người/công cụ có quyền đọc Docker API hoặc xem cấu hình có thể thấy labels. Không ghi mật khẩu, token, khóa API hoặc dữ liệu nhạy cảm vào label. Với stack thực tế, hãy sử dụng cách quản lý secrets phù hợp và hạn chế quyền truy cập Docker.
+Neither environment variables nor labels are **safe places to store secrets**. Anyone or any tool with access to the Docker API or config inspection can read labels. Never put passwords, tokens, API keys, or sensitive data into labels. In real stacks, use proper secret management and restrict Docker access.
 
-### 2.3. Phân biệt labels ở các tầng
+### 2.3. Distinguishing Labels Across Levels
 
-| Vị trí trong YAML | Đối tượng/ý nghĩa chính |
+| YAML location | Primary target / meaning |
 | --- | --- |
-| `services.web.labels` | Label được gắn cho **container** của service `web` |
-| `services.web.build.labels` | Label của **image được build** từ Dockerfile/context |
-| `services.web.deploy.labels` | Label cho **service ở tầng triển khai/orchestration** khi nền tảng triển khai hỗ trợ |
-| `volumes.data.labels` | Label cho **volume** được khai báo |
-| `networks.backend.labels` | Label cho **network** được khai báo |
+| `services.web.labels` | Labels attached to **containers** of service `web` |
+| `services.web.build.labels` | Labels on the **image built** from the Dockerfile/context |
+| `services.web.deploy.labels` | Labels for the **deployment/orchestration service** when supported by the deployment platform |
+| `volumes.data.labels` | Labels on the declared **volume** |
+| `networks.backend.labels` | Labels on the declared **network** |
 
-Phân biệt này rất quan trọng khi một reverse proxy hoặc công cụ giám sát tìm nhãn trên **container**. Đưa nhãn vào `build.labels` hoặc `deploy.labels` có thể khiến công cụ đang đọc container không thấy nhãn đúng nơi mong đợi.
+This distinction matters when a reverse proxy or monitoring tool expects labels on the **container**. Putting labels in `build.labels` or `deploy.labels` can prevent container-inspecting tools from finding them where expected.
 
-Compose cũng tự tạo nhiều label quản lý với tiền tố `com.docker.compose.*`, chẳng hạn thông tin project và service. Tiền tố `com.docker.compose` được Compose dành riêng; **không dùng tiền tố đó cho nhãn tự định nghĩa**.
+Compose also adds its own management labels prefixed with `com.docker.compose.*`, such as project and service metadata. The `com.docker.compose` prefix is reserved by Compose; **do not use it for custom labels**.
 
-## 3. stdin_open: giữ luồng chuẩn đầu vào mở
+## 3. `stdin_open`: Keeping Standard Input Open
 
-Khai báo:
+Declaration:
 
 ```yaml
 services:
@@ -128,21 +128,21 @@ services:
     stdin_open: true
 ```
 
-`stdin_open: true` yêu cầu Docker **giữ STDIN mở cho container** (tương ứng ý tưởng của `docker run -i`). STDIN là **luồng dữ liệu đầu vào chuẩn** mà một tiến trình có thể đọc, ví dụ lệnh chờ người dùng nhập văn bản.
+`stdin_open: true` tells Docker to **keep STDIN open for the container** (corresponding to the idea behind `docker run -i`). STDIN is the **standard input stream** a process can read from, such as a prompt waiting for typed commands.
 
-Một số ví dụ phù hợp:
+Appropriate examples:
 
-- Chạy một trình thông dịch/REPL cần liên tục nhận câu lệnh.
-- Thực hành tương tác với tiến trình chính khi chủ động `attach` vào container.
-- Một công cụ nội bộ thực sự đọc dữ liệu qua STDIN thay vì tham số, file hay network.
+- Running an interpreter/REPL that continuously reads statements.
+- Interacting with the main process when explicitly `attach`-ing to the container.
+- An internal tool that genuinely reads input from STDIN rather than flags, files, or network sockets.
 
-**Không nên bật chỉ vì container chạy bằng Docker Compose.** Một API HTTP, Nginx, PostgreSQL, worker hàng đợi hay job chỉ đọc file thường không cần STDIN mở. Với service như thế, bỏ `stdin_open` là cách khai báo ngắn gọn, đúng mục đích.
+**Do not enable it simply because a container runs via Docker Compose.** HTTP APIs, Nginx, PostgreSQL, queue workers, and file-processing jobs generally do not need STDIN kept open. For such services, omitting `stdin_open` keeps the definition concise and intentional.
 
-Lưu ý: bật `stdin_open` **không tự tạo một terminal** và không tự khiến người đang gọi `docker compose up -d` được nhập dữ liệu. Nó chỉ điều chỉnh luồng STDIN của container; sự tương tác còn phụ thuộc vào lệnh vận hành và tiến trình đang chạy.
+Note: enabling `stdin_open` **does not automatically allocate a terminal** and does not let someone running `docker compose up -d` type into it directly. It only keeps the container's STDIN stream open; interactivity still depends on the CLI command and running process.
 
-## 4. tty: cấp một pseudo-terminal
+## 4. `tty`: Allocating a Pseudo-Terminal
 
-Khai báo:
+Declaration:
 
 ```yaml
 services:
@@ -151,58 +151,58 @@ services:
     tty: true
 ```
 
-`tty: true` yêu cầu Docker cấp một **pseudo-TTY (terminal giả)** cho container (tương ứng ý tưởng của `docker run -t`). Một số chương trình kiểm tra liệu mình có đang chạy trong terminal để quyết định cách hiển thị prompt, màu sắc hoặc xử lý đầu vào.
+`tty: true` tells Docker to allocate a **pseudo-TTY (virtual terminal)** for the container (corresponding to `docker run -t`). Certain programs check whether they are running in a terminal to decide how to render prompts, colors, or handle input.
 
-**TTY khác STDIN**:
+**TTY is different from STDIN**:
 
-- STDIN là **kênh đầu vào** cho tiến trình.
-- TTY là **môi trường thiết bị terminal** để tiến trình tương tác theo cách của terminal.
-- Nhiều chương trình tương tác cần **cả hai**, nhưng hai cờ giải quyết hai việc riêng.
+- STDIN is the **input stream** to the process.
+- TTY is the **terminal device environment** allowing terminal-style interaction.
+- Many interactive programs need **both**, yet the two flags handle separate concerns.
 
-Bật `tty` có thể thay đổi cách gom stdout/stderr và định dạng/đệm log của ứng dụng. Do đó với server chạy nền hoặc pipeline cần log dễ phân tích, chỉ bật khi chương trình **thật sự đòi hỏi terminal**.
+Enabling `tty` can change how an application combines stdout/stderr and buffers or formats logs. Therefore, for background servers or pipelines needing cleanly parseable logs, enable it only when the program **genuinely requires a terminal**.
 
-### 4.1. Bảng quyết định bốn tổ hợp
+### 4.1. Decision Matrix for All Four Combinations
 
-| `stdin_open` | `tty` | Hành vi cơ bản | Khi phù hợp |
+| `stdin_open` | `tty` | Basic behavior | When appropriate |
 | --- | --- | --- | --- |
-| Không khai báo/`false` | Không khai báo/`false` | Không yêu cầu giữ STDIN mở hoặc cấp TTY | **Mặc định** cho web, API, database, worker, job chạy nền |
-| `true` | `false` | Giữ STDIN mở nhưng không cấp pseudo-terminal | Tiến trình cần dữ liệu dạng luồng vào STDIN, không cần giao diện terminal |
-| `false` | `true` | Có pseudo-terminal nhưng không yêu cầu giữ STDIN mở | Trường hợp chuyên biệt cần terminal cho hiển thị; không phù hợp với shell cần nhập liên tục |
-| `true` | `true` | Có STDIN mở và pseudo-terminal | Shell tương tác, REPL, tiện ích debug dùng chủ động |
+| Omitted / `false` | Omitted / `false` | Does not keep STDIN open or allocate a TTY | **Default** for web, API, database, worker, and background jobs |
+| `true` | `false` | Keeps STDIN open without a pseudo-terminal | Processes expecting raw data streamed to STDIN, no terminal UI needed |
+| `false` | `true` | Allocates a pseudo-terminal without keeping STDIN open | Specialized cases needing a terminal for output; unsuitable for shells needing continuous input |
+| `true` | `true` | Open STDIN and pseudo-terminal | Interactive shells, REPLs, actively used debug utilities |
 
-Bảng mô tả **cấu hình container**, không bảo đảm chương trình sẽ hoạt động tương tác chỉ bằng việc bật cờ. Ví dụ một process không đọc STDIN vẫn không phản ứng với phím bấm; một container chạy `up -d` vẫn tách khỏi terminal gọi lệnh.
+This table describes **container configuration**, not a guarantee that a program will behave interactively merely because flags are enabled. For example, a process that never reads STDIN still ignores keystrokes, and a container started with `up -d` remains detached from your terminal.
 
-**Nguyên tắc:** Với service thường trực, ưu tiên **bỏ cả hai thuộc tính**. Chỉ thêm `stdin_open: true` và/hoặc `tty: true` khi có lý do cụ thể từ tiến trình mà service chạy.
+**Rule of thumb:** For standing services, prefer **omitting both attributes**. Only add `stdin_open: true` and/or `tty: true` when the process running in the service specifically requires them.
 
-## 5. up, run, exec và attach: không dùng thay nhau
+## 5. `up`, `run`, `exec`, and `attach`: Not Interchangeable
 
-Các lệnh Compose liên quan đến tương tác nhưng vận hành khác nhau:
+These Compose commands relate to interactivity but operate differently:
 
-| Lệnh | Tạo/chạy tiến trình nào? | Liên quan đến `stdin_open` và `tty` |
+| Command | Which process does it create/run? | Relation to `stdin_open` and `tty` |
 | --- | --- | --- |
-| `docker compose up -d` | Khởi chạy service theo cấu hình, ở chế độ nền | Cờ được lưu trong cấu hình container nhưng terminal gọi lệnh **không gắn vào** container |
-| `docker compose run --rm toolbox` | Tạo **container một lần** từ cấu hình service `toolbox` | Phù hợp để khởi chạy tool tương tác; luồng và TTY thực tế còn chịu tác động của tùy chọn CLI/môi trường terminal |
-| `docker compose exec web sh` | Chạy **tiến trình mới** `sh` trong container đang chạy của `web` | Phiên `exec` có cơ chế tương tác/TTY riêng; **không bắt buộc** service `web` đặt `stdin_open: true`, `tty: true` |
-| `docker compose attach toolbox` | Gắn terminal vào **tiến trình chính** của container thuộc service đang chạy | Hữu ích khi tiến trình chính thực sự đọc STDIN; khác với `exec` vì không tạo shell mới |
-| `docker compose exec -T web ...` | Chạy lệnh trong container và **tắt cấp TTY cho phiên exec** | Hợp với script/CI không có terminal tương tác |
+| `docker compose up -d` | Starts services as configured in the background | Flags are stored in container config, but the calling terminal **does not attach** to the container |
+| `docker compose run --rm toolbox` | Creates a **one-off container** from `toolbox` config | Suits launching interactive tools; actual streams and TTY also depend on CLI flags and terminal environment |
+| `docker compose exec web sh` | Starts a **new process** `sh` inside the running `web` container | The `exec` session manages its own TTY/interactivity; **does not require** `web` to set `stdin_open: true` or `tty: true` |
+| `docker compose attach toolbox` | Attaches the terminal to the **main process** of a running service container | Useful when the main process genuinely reads STDIN; differs from `exec` by not spawning a new shell |
+| `docker compose exec -T web ...` | Runs a command inside the container and **disables TTY allocation for that exec session** | Fits scripts/CI without an interactive terminal |
 
-Ví dụ, để xem nội dung tệp trong một container Nginx đang chạy:
+For instance, to inspect files in a running Nginx container:
 
 ```bash
 docker compose exec web sh
 ```
 
-Lệnh này có thể mở shell trong container dù service `web` **không** cấu hình `stdin_open` hay `tty`. Khi `exit` khỏi shell mới, tiến trình Nginx chính vẫn có thể tiếp tục chạy.
+This opens a shell inside the container even though service `web` **does not** set `stdin_open` or `tty`. When you type `exit` in that new shell, the main Nginx process keeps running.
 
-Ngược lại, nếu bạn dùng `attach` vào chính shell là tiến trình chính rồi nhập `exit`, container đó có thể dừng vì tiến trình chính kết thúc. Đây là lý do nên chọn `exec` để kiểm tra một service đang phục vụ traffic và chọn `run --rm` để dùng công cụ tạm thời.
+Conversely, if you `attach` directly to a shell acting as the main process and type `exit`, the container can stop because its main process exited. That is why you should pick `exec` to inspect live traffic-serving containers and `run --rm` for temporary tools.
 
-**Trong CI không có terminal tương tác**, dùng chế độ không TTY với `-T` khi gọi `run` hoặc `exec`. Không đưa `tty: true` vào mọi service chỉ để tránh báo lỗi từ một lệnh vốn cần được chạy không tương tác.
+**In non-interactive CI environments**, disable TTY with `-T` when calling `run` or `exec`. Do not add `tty: true` to every service just to silence an error from a command meant to run non-interactively.
 
-## 6. Thực hành đầy đủ: web chạy nền và toolbox tương tác
+## 6. Full Hands-on Lab: Background Web Service and Interactive Toolbox
 
-Mục tiêu: có một Nginx chạy như **service thông thường**, dùng `labels` để đánh dấu vai trò, và một container `toolbox` chỉ chạy khi chủ động gọi để thực hành `stdin_open`/`tty`.
+Goal: run Nginx as a **standard service** using `labels` to mark its role, plus a `toolbox` container started only on demand to practice `stdin_open`/`tty`.
 
-Tạo thư mục `labels-tty-lab`, trong đó lưu đúng một tệp `compose.yaml` sau:
+Create a directory `labels-tty-lab` containing only this `compose.yaml` file:
 
 ```yaml
 name: labels-tty-lab
@@ -229,42 +229,42 @@ services:
       org.example.compose.owner: "devops-practice"
 ```
 
-### 6.1. Vì sao hai service được khai báo khác nhau?
+### 6.1. Why Are the Two Services Declared Differently?
 
 **Service `web`:**
 
-- Dùng image Nginx, mở cổng HTTP `80` của container qua loopback host `8080`.
-- Có ba label để tiện phân loại và kiểm tra container.
-- **Không** đặt `stdin_open` hoặc `tty` vì Nginx phục vụ HTTP, không cần terminal để vận hành.
+- Uses the Nginx image, exposing container HTTP port `80` on host loopback `8080`.
+- Has three labels for easy categorization and container inspection.
+- **Omits** `stdin_open` and `tty` because Nginx serves HTTP and needs no terminal to operate.
 
 **Service `toolbox`:**
 
-- Dùng image Alpine có shell `/bin/sh`.
-- Bật `stdin_open: true` và `tty: true` vì mục đích là **nhập lệnh tương tác**.
-- `profiles: [tools]` khiến `docker compose up -d` thông thường **không khởi chạy toolbox** khi profile chưa được bật; gọi trực tiếp `docker compose run toolbox` vẫn chọn được service này.
-- Không khai báo `ports` vì shell không cung cấp dịch vụ mạng cần công bố ra host.
+- Uses the Alpine image with `/bin/sh`.
+- Enables `stdin_open: true` and `tty: true` because its purpose is **interactive command entry**.
+- `profiles: [tools]` prevents normal `docker compose up -d` from **starting `toolbox`** unless that profile is active; calling `docker compose run toolbox` directly still selects it.
+- Declares no `ports` because an interactive shell exposes no network service to publish to the host.
 
-Từ cấu hình này, hai service vẫn nằm trong **cùng một project**; Compose tạo network mặc định khi cần. Ví dụ không tạo named volume vì không có dữ liệu database cần lưu bền vững. Trong stack nhiều container thực tế, có thể thêm service database với named volume, `environment`, `healthcheck` và `depends_on` mà không thay đổi ý nghĩa của ba thuộc tính đang học.
+With this config, both services still belong to the **same project**; Compose creates the default network as needed. No named volume is created because no database data needs persistence. In a real multi-container stack, you can add a database service with a named volume, `environment`, `healthcheck`, and `depends_on` without changing the meaning of these three attributes.
 
-### 6.2. Kiểm tra cấu hình
+### 6.2. Validate the Configuration
 
-Mở terminal tại thư mục chứa `compose.yaml`:
+Open a terminal in the directory containing `compose.yaml`:
 
 ```bash
 docker compose config
 docker compose config --services
 ```
 
-Kiểm tra rằng:
+Verify that:
 
-- `services.web.labels` hiển thị các cặp metadata.
-- `services.toolbox.stdin_open` và `services.toolbox.tty` là boolean `true`.
-- `services.toolbox.profiles` chứa `tools`.
-- Danh sách service có `web` và `toolbox`, dù profile quyết định service nào được chạy theo mặc định.
+- `services.web.labels` shows the metadata pairs.
+- `services.toolbox.stdin_open` and `services.toolbox.tty` are boolean `true`.
+- `services.toolbox.profiles` contains `tools`.
+- The service list includes both `web` and `toolbox`, even though profiles control which starts by default.
 
-Với cấu hình trên, `docker compose config` chỉ kiểm tra tính hợp lệ và hiển thị cấu hình Compose đã xử lý; nó **không chứng minh** image tải được, port chưa bị chiếm hay shell đã hoạt động.
+With this config, `docker compose config` only checks validity and displays the processed Compose config; it **does not prove** the image can be pulled, the port is free, or the shell works.
 
-### 6.3. Khởi chạy web, xem label thực tế
+### 6.3. Start `web` and Inspect Actual Labels
 
 ```bash
 docker compose up -d
@@ -272,40 +272,40 @@ docker compose ps
 docker compose logs --tail=20 web
 ```
 
-Khi không kích hoạt profile `tools`, kết quả thông thường chỉ có container của `web`. Mở `http://localhost:8080` trên máy đang chạy Docker để xem trang chào Nginx.
+Without activating the `tools` profile, normally only the `web` container starts. Open `http://localhost:8080` on the Docker host to see the Nginx welcome page.
 
-Lấy ID container:
+Fetch the container ID:
 
 ```bash
 docker compose ps -q web
 ```
 
-Sao chép ID được in ra và dùng vào chỗ `<WEB_CONTAINER_ID>` bên dưới (đây là ký hiệu giữ chỗ, không gõ nguyên dấu ngoặc nhọn):
+Copy the printed ID and substitute it for `<WEB_CONTAINER_ID>` below (that is a placeholder; do not type the angle brackets literally):
 
 ```bash
 docker inspect --format '{{json .Config.Labels}}' <WEB_CONTAINER_ID>
 docker inspect --format 'OpenStdin={{.Config.OpenStdin}} Tty={{.Config.Tty}}' <WEB_CONTAINER_ID>
 ```
 
-Trong output labels sẽ có các khóa như `org.example.compose.role` cùng các label `com.docker.compose.*` do Compose tự thêm. Với service `web` ở ví dụ, giá trị mong đợi là `OpenStdin=false Tty=false` vì không bật hai thuộc tính ấy.
+The labels output will include keys like `org.example.compose.role` alongside `com.docker.compose.*` labels added automatically by Compose. For `web` in this example, expect `OpenStdin=false Tty=false` because neither setting was enabled.
 
-Có thể truy vấn các container bằng bộ lọc label:
+You can query containers using a label filter:
 
 ```bash
 docker ps --filter "label=org.example.compose.role=web"
 ```
 
-Bộ lọc chỉ chọn container có label tương ứng; nó không tự sửa hoặc khởi động container. Nếu ứng dụng có nhiều project và cùng gắn label này, kết quả có thể gồm container thuộc nhiều project.
+The filter only selects containers carrying the matching label; it does not modify or start containers. If multiple projects on the host attach the same label, results may span multiple projects.
 
-### 6.4. Chạy toolbox tương tác và thoát đúng cách
+### 6.4. Run `toolbox` Interactively and Exit Cleanly
 
-Từ **terminal có khả năng tương tác**, gọi:
+From an **interactive terminal**, run:
 
 ```bash
 docker compose run --rm toolbox
 ```
 
-Lệnh tạo một container một lần từ khai báo `toolbox` và mở shell. Tại prompt của container, thử:
+This creates a one-off container from `toolbox` and opens a shell. At the container prompt, try:
 
 ```sh
 echo "Compose toolbox is interactive"
@@ -313,13 +313,13 @@ pwd
 exit
 ```
 
-Khi `exit`, shell kết thúc; vì có `--rm`, container chạy một lần được xóa. Những container `web` đang chạy không bị xóa. `docker compose ps` sau đó có thể chỉ còn hiển thị web.
+When you type `exit`, the shell terminates; because of `--rm`, the one-off container is removed. Running `web` containers remain untouched. `docker compose ps` afterward may only show `web`.
 
-**Mục đích của `stdin_open` và `tty` ở đây:** làm rõ rằng service được khai báo như một công cụ terminal. Tùy phiên bản Compose và cách gọi, `docker compose run` có cơ chế tương tác riêng; đừng hiểu rằng thiếu hai thuộc tính thì **mọi** lệnh `run` hoặc `exec` đều không thể có terminal.
+**Purpose of `stdin_open` and `tty` here:** they document that the service is declared as a terminal utility. Depending on Compose version and invocation, `docker compose run` has its own interactive handling; do not think omitting both attributes makes **every** `run` or `exec` incapable of allocating a terminal.
 
-### 6.5. Kiểm tra flags trên container toolbox đang chạy
+### 6.5. Inspect Flags on a Running `toolbox` Container
 
-Để quan sát thuộc tính thực tế mà không phụ thuộc vào một phiên `run --rm` đã kết thúc, có thể chủ động khởi chạy service có profile:
+To observe the effective container flags without relying on an ended `run --rm` session, explicitly start the profiled service:
 
 ```bash
 docker compose up -d toolbox
@@ -327,71 +327,71 @@ docker compose ps
 docker compose ps -q toolbox
 ```
 
-Lấy container ID từ `ps -q toolbox` và thay vào:
+Take the container ID from `ps -q toolbox` and run:
 
 ```bash
 docker inspect --format 'OpenStdin={{.Config.OpenStdin}} Tty={{.Config.Tty}}' <TOOLBOX_CONTAINER_ID>
 ```
 
-Giá trị mong đợi là `OpenStdin=true Tty=true`. Shell chính trong container toolbox có thể đang chờ STDIN. Nếu muốn tương tác với **chính tiến trình shell đó**, sử dụng:
+Expected output is `OpenStdin=true Tty=true`. The main shell inside `toolbox` may now be waiting on STDIN. To interact with **that exact main shell process**, run:
 
 ```bash
 docker compose attach toolbox
 ```
 
-Tại phiên attach, `exit` sẽ kết thúc shell chính và thường khiến container toolbox dừng. Để mở **shell mới** mà không cố ý kết thúc tiến trình chính, hãy dùng `docker compose exec toolbox sh` khi toolbox còn chạy. Lệnh `attach` có thể không phù hợp với terminal không tương tác, nên trong CI cần lựa chọn lệnh batch.
+In an attached session, `exit` terminates the main shell and usually stops the `toolbox` container. To open a **new shell** without intentionally stopping the main process, run `docker compose exec toolbox sh` while `toolbox` is running. `attach` may not suit non-interactive terminals, so CI scripts should use batch commands.
 
-Với script CI, dùng lệnh không TTY:
+For CI scripts, run without TTY:
 
 ```bash
 docker compose run --rm -T toolbox sh -c 'echo noninteractive-ok'
 ```
 
-Cờ `-T` tắt TTY ở phiên `run` này. Nó giúp script không phụ thuộc một terminal ảo, dù cấu hình service `toolbox` phục vụ mục đích tương tác.
+The `-T` flag disables TTY for this `run` session, keeping the script independent of a virtual terminal even though `toolbox` is configured for interactive use.
 
-### 6.6. Dọn tài nguyên
+### 6.6. Clean Up Resources
 
 ```bash
 docker compose down
 ```
 
-Lệnh dừng và gỡ container cùng network do project quản lý. Bài thực hành không có named volume nên không liên quan đến xóa dữ liệu bền vững. Trong dự án có PostgreSQL hoặc service lưu dữ liệu, **không dùng `down -v` khi chưa chủ động chấp nhận xóa volume**.
+This stops and removes project-managed containers and networks. The exercise defines no named volumes, so persistent data deletion is not involved. In projects with PostgreSQL or stateful storage, **never run `down -v` unless you deliberately intend to delete volumes**.
 
-## 7. Thiết lập đúng mục đích theo từng kiểu service
+## 7. Setting Attributes Appropriately by Service Type
 
-| Loại service | `labels` | `stdin_open` | `tty` | Lý do |
+| Service type | `labels` | `stdin_open` | `tty` | Reason |
 | --- | --- | --- | --- | --- |
-| Web/API phục vụ HTTP | Có nếu cần nhận diện hoặc công cụ ngoài đọc | Thường bỏ | Thường bỏ | Giao tiếp qua network; chạy nền và ghi log |
-| PostgreSQL/MySQL | Có nếu cần theo dõi/kiểm kê | Thường bỏ | Thường bỏ | Database không nhận truy vấn nghiệp vụ từ STDIN terminal |
-| Worker nền/consumer queue | Có để mô tả vai trò | Thường bỏ | Thường bỏ | Nhận việc từ queue/stream; cần log ổn định |
-| Job kiểm thử tích hợp không tương tác | Có nếu hệ thống CI cần phân loại | Thường bỏ | Thường bỏ | Chạy batch, cần exit code chuẩn và output dễ thu thập |
-| CLI/REPL/debug shell dùng thủ công | Có thể có | Thường `true` | Thường `true` | Cần nhập lệnh và giao diện terminal |
-| Chương trình đọc dữ liệu thô qua STDIN | Tùy hệ thống | Có thể `true` | Có thể `false` | Cần kênh dữ liệu đầu vào, không cần pseudo-terminal |
+| HTTP Web/API | Yes if needed for discovery or external tools | Usually omit | Usually omit | Communicates over network; runs in background and logs |
+| PostgreSQL/MySQL | Yes if needed for tracking/inventory | Usually omit | Usually omit | Databases do not take app queries from terminal STDIN |
+| Background worker / queue consumer | Yes to document role | Usually omit | Usually omit | Pulls jobs from queue/stream; needs predictable logs |
+| Non-interactive integration test job | Yes if CI systems categorize by label | Usually omit | Usually omit | Runs in batch; needs clean exit codes and parseable output |
+| Manual CLI/REPL/debug shell | Optional | Usually `true` | Usually `true` | Needs interactive input and terminal UI |
+| Program reading raw data via STDIN | Depends on system | Possibly `true` | Possibly `false` | Needs input data stream, not a pseudo-terminal |
 
-**Đừng bật `tty: true` chỉ để làm container “sống lâu”.** Nếu tiến trình chính kết thúc, cách đúng là kiểm tra command, lifecycle, healthcheck, dependency và cơ chế restart, không phải cấp terminal một cách ngẫu nhiên. Với debug tương tác, cân nhắc service chỉ dùng theo profile để không chạy cùng mọi stack.
+**Do not enable `tty: true` just to keep a container "alive."** If the main process exits, fix the command, lifecycle, healthcheck, dependencies, or restart policy—do not blindly attach a terminal. For interactive debugging, consider a profiled service so it does not launch alongside every stack.
 
-Khi muốn log, dùng `docker compose logs`; khi muốn kiểm tra sức khỏe, định nghĩa `healthcheck`; khi cần cấu hình runtime, dùng `environment`/`env_file`; khi cần dữ liệu bền vững, dùng `volumes`; khi cần phụ thuộc, dùng `depends_on` cùng retry trong ứng dụng. **Labels, STDIN và TTY không thay thế những cơ chế này.**
+When you want logs, use `docker compose logs`; when you want health checks, define `healthcheck`; when you need runtime config, use `environment`/`env_file`; when you need persistent data, use `volumes`; when you need startup ordering, use `depends_on` plus application retries. **Labels, STDIN, and TTY do not replace any of those mechanisms.**
 
-## 8. Những lỗi cấu hình và suy luận thường gặp
+## 8. Common Configuration and Reasoning Mistakes
 
-| Hiện tượng | Nguyên nhân / hiểu nhầm | Cách xử lý |
+| Symptom | Cause / misconception | How to fix |
 | --- | --- | --- |
-| Docker báo thuộc tính `labels` không hợp lệ hoặc sai kiểu | Cấu trúc YAML sai: đưa `labels` lên cấp `services` hoặc dùng giá trị không phải mapping/danh sách đúng chuẩn | Đưa `labels` vào đúng service, kiểm tra bằng `docker compose config` |
-| Công cụ phân loại không thấy label | Đặt label vào `build.labels` hoặc `deploy.labels` trong khi công cụ đọc **container** | Chuyển nhãn cần đọc vào `services.<service>.labels` theo yêu cầu công cụ |
-| API vẫn không nhận biến dù đã có label | Label là metadata Docker, không phải biến môi trường | Dùng `environment` hoặc `env_file` nếu tiến trình cần biến |
-| Muốn `docker compose exec web sh` nên bật `tty: true` cho `web` | Nhầm cấu hình container với tùy chọn của phiên `exec` | Thường không cần sửa service; `exec` có cơ chế TTY riêng |
-| Chạy `up -d` rồi không thấy chỗ để nhập lệnh | Detached mode tách khỏi terminal | Dùng `run --rm toolbox`, `exec` hoặc `attach` tùy muốn tạo phiên mới hay gắn vào tiến trình chính |
-| Lệnh `run` trong CI báo không có TTY | Lệnh yêu cầu terminal tương tác trong môi trường không có terminal | Chạy dạng batch, thêm `-T` cho `run`/`exec` khi phù hợp |
-| Log bị đổi màu/đệm khác dự kiến | Ứng dụng đổi hành vi khi phát hiện TTY | Bỏ `tty` với service chạy nền; chuẩn hóa cách xuất log |
-| Gắn thông tin mật khẩu vào label | Label dễ bị quan sát qua Docker API/inspect | Bỏ thông tin nhạy cảm, dùng secrets phù hợp |
-| Sửa labels, stdin_open hoặc tty rồi chỉ `restart` | `restart` không áp dụng cấu hình service mới cần tạo lại container | Chạy `docker compose up -d` để Compose so sánh cấu hình và tạo lại khi cần |
-| `docker compose up -d` không tạo `toolbox` | `toolbox` thuộc profile `tools` chưa được kích hoạt | Chủ động `docker compose run --rm toolbox`, `up -d toolbox` hoặc bật profile khi cần |
+| Docker reports invalid `labels` property or wrong type | Wrong YAML structure: placed `labels` at `services` level or used invalid mapping/list syntax | Indent `labels` under the service; check with `docker compose config` |
+| Discovery tool cannot find label | Put label under `build.labels` or `deploy.labels` while tool inspects **containers** | Move required labels to `services.<service>.labels` per tool docs |
+| API does not see variable despite label | Labels are Docker metadata, not environment variables | Use `environment` or `env_file` if the process needs variables |
+| Enabled `tty: true` on `web` just to run `docker compose exec web sh` | Confused container config with `exec` session options | Usually no need to modify the service; `exec` allocates its own TTY |
+| Ran `up -d` and saw no prompt to type commands | Detached mode disconnects from terminal | Use `run --rm toolbox`, `exec`, or `attach` depending on whether you want a new session or the main process |
+| `run` in CI fails complaining there is no TTY | Command requested an interactive terminal in a non-interactive environment | Run in batch mode, passing `-T` to `run`/`exec` as appropriate |
+| Logs show unexpected colors or buffering | App changes behavior when it detects a TTY | Omit `tty` on background services; standardize log output |
+| Stored passwords in labels | Labels are easily visible via Docker API/inspect | Remove sensitive values and use proper secrets |
+| Edited `labels`, `stdin_open`, or `tty` and only ran `restart` | `restart` does not apply service config changes requiring container recreation | Run `docker compose up -d` so Compose detects config diffs and recreates as needed |
+| `docker compose up -d` did not create `toolbox` | `toolbox` belongs to an inactive `tools` profile | Explicitly run `docker compose run --rm toolbox`, `up -d toolbox`, or enable the profile |
 
-**Ví dụ sai về cấp YAML:**
+**Wrong YAML nesting example:**
 
 ```yaml
-# SAI: labels nằm cùng cấp với tên service web,
-# nên không phải thuộc tính labels của web.
+# WRONG: labels is at the same indentation level as service name web,
+# so it is not web's labels attribute.
 services:
   web:
     image: nginx:stable-alpine
@@ -399,7 +399,7 @@ services:
     org.example.compose.role: "web"
 ```
 
-**Bản sửa:**
+**Corrected version:**
 
 ```yaml
 services:
@@ -409,15 +409,15 @@ services:
       org.example.compose.role: "web"
 ```
 
-Trong YAML, **thụt dòng quyết định phạm vi thuộc tính**. `labels`, `stdin_open` và `tty` đều là thuộc tính nằm **bên trong cấu hình của một service**, cùng cấp với `image` và `ports`; không phải service hay khóa độc lập ở cấp project.
+In YAML, **indentation defines scope**. `labels`, `stdin_open`, and `tty` all sit **inside a service's configuration**, at the same level as `image` and `ports`; they are not services or standalone project-level keys.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-### Câu 1. Service web chỉ phục vụ HTTP, có cần bật stdin_open và tty không?
+### Question 1. A web service only serves HTTP—should `stdin_open` and `tty` be enabled?
 
-**Đáp án:** Thông thường **không**. HTTP đi qua network; service có thể chạy nền, ghi log và được giám sát mà không có STDIN hoặc TTY. Chỉ bật khi chương trình cụ thể yêu cầu.
+**Answer:** Usually **no**. HTTP traffic goes over the network; the service can run in the background, emit logs, and be monitored without STDIN or TTY. Only enable them when a specific program requires them.
 
-### Câu 2. Hai cấu hình labels sau có cùng ý nghĩa không?
+### Question 2. Do these two `labels` configurations mean the same thing?
 
 ```yaml
 # A
@@ -431,35 +431,35 @@ labels:
   - "org.example.compose.role=api"
 ```
 
-**Đáp án:** Có. A là mapping, B là danh sách chuỗi `key=value`. Cả hai cần đặt đúng bên trong một service.
+**Answer:** Yes. A is a mapping, and B is a list of `key=value` strings. Both must be nested properly inside a service.
 
-### Câu 3. Nếu đã đặt tty: true, có chắc chạy docker compose up -d sẽ hiện prompt của shell không?
+### Question 3. If `tty: true` is set, does `docker compose up -d` always show a shell prompt?
 
-**Đáp án:** Không. `-d` chạy container nền; cấp TTY không tự gắn terminal của người dùng vào tiến trình. Muốn tương tác, cần lệnh phù hợp như `run` hoặc `attach` với ứng dụng nhận đầu vào.
+**Answer:** No. `-d` runs containers in detached mode; allocating a TTY does not attach your terminal to the process. To interact, use an appropriate command like `run` or `attach` with an app reading input.
 
-### Câu 4. Vì sao docker compose exec web sh có thể hoạt động khi service web không bật hai cờ này?
+### Question 4. Why does `docker compose exec web sh` work when service `web` does not enable those two flags?
 
-**Đáp án:** `exec` tạo một tiến trình shell mới với cấu hình tương tác của **phiên exec**. Cấu hình `stdin_open` và `tty` ở service liên quan đến container và tiến trình chính, không phải điều kiện bắt buộc để `exec` tạo terminal.
+**Answer:** `exec` spawns a new shell process with the interactivity settings of the **`exec` session**. Service-level `stdin_open` and `tty` apply to the container's main setup, not as prerequisites for `exec` to allocate a terminal.
 
-### Câu 5. Nếu cần gắn owner cho container và truyền APP_MODE cho ứng dụng, dùng thuộc tính nào?
+### Question 5. If you need to tag the container owner and pass `APP_MODE` to the app, which attributes should you use?
 
-**Đáp án:** Dùng `labels` để đặt thông tin owner ở metadata Docker; dùng `environment` hoặc `env_file` để cung cấp `APP_MODE` cho tiến trình. Không để secret ở cả hai nơi.
+**Answer:** Use `labels` to store owner metadata in Docker; use `environment` or `env_file` to pass `APP_MODE` to the process. Do not put secrets in either place.
 
-### Câu 6. Bật tty cho mọi service có giúp healthcheck pass và phụ thuộc khởi động đúng thứ tự không?
+### Question 6. Does enabling `tty` on all services make healthchecks pass and dependencies start in the right order?
 
-**Đáp án:** Không. `healthcheck` dùng phép thử sức khỏe; `depends_on` diễn tả quan hệ phụ thuộc và điều kiện khởi động. TTY chỉ liên quan đến terminal; hai cờ này không sửa logic sẵn sàng của ứng dụng.
+**Answer:** No. `healthcheck` runs health probes; `depends_on` expresses dependency relationships and startup conditions. TTY only affects terminal allocation; neither flag fixes application readiness logic.
 
-### Câu 7. Trên container web, docker inspect cho thấy nhãn com.docker.compose.project. Có nên ghi đè nhãn này để chuyển project không?
+### Question 7. On the `web` container, `docker inspect` shows the label `com.docker.compose.project`. Should you override it to switch projects?
 
-**Đáp án:** Không. Compose quản lý các nhãn `com.docker.compose.*` và dành riêng namespace đó. Để chọn project, dùng `name:`, `-p` hoặc cơ chế đặt tên project hợp lệ; dùng namespace riêng cho metadata của tổ chức.
+**Answer:** No. Compose manages `com.docker.compose.*` labels and reserves that namespace. To set the project, use `name:`, `-p`, or valid project-naming mechanisms; use your own namespace for organizational metadata.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- **`labels`** gắn metadata key–value lên đối tượng Docker mà thuộc tính đó áp dụng; tại `services.web.labels` là label của container, **không phải biến môi trường**.
-- **`stdin_open: true`** giữ luồng STDIN mở; **`tty: true`** cấp pseudo-terminal. Hai thuộc tính độc lập, thường dùng cùng nhau cho shell/REPL thực sự tương tác.
-- **Service web, database và worker nền** hầu hết không cần bật hai cờ tương tác; càng ít cờ không cần thiết, cấu hình càng dễ hiểu.
-- **`run` tạo container một lần; `exec` tạo tiến trình mới; `attach` gắn vào tiến trình chính; `up -d` chạy nền.** Chọn lệnh theo thao tác muốn thực hiện.
-- **Kiểm tra** bằng `docker compose config` trước khi chạy và `docker inspect` sau khi tạo container; dùng `up -d` để áp dụng thay đổi cấu hình service.
-- **Không chứa secrets trong labels** và không dùng label/TTY thay cho network, volume, healthcheck hay quản lý phụ thuộc.
+- **`labels`** attach key–value metadata to the Docker object they target; at `services.web.labels` they label the container, **not environment variables**.
+- **`stdin_open: true`** keeps STDIN open; **`tty: true`** allocates a pseudo-terminal. They are independent attributes, commonly paired for genuinely interactive shells/REPLs.
+- **Web, database, and background worker services** rarely need either interactive flag; fewer unnecessary flags mean clearer configurations.
+- **`run` creates a one-off container; `exec` spawns a new process; `attach` connects to the main process; `up -d` runs in the background.** Pick the command matching your action.
+- **Verify** with `docker compose config` before running and `docker inspect` after creating containers; run `up -d` to apply service config changes.
+- **Never store secrets in labels** and never substitute labels/TTY for networking, volumes, healthchecks, or dependency management.
 
-Hiểu đúng ba thuộc tính này giúp cấu hình Docker Compose diễn đạt chính xác mục đích từng service: server chạy nền có metadata để quản lý, công cụ debug được bật tương tác khi cần, và các stack phát triển hoặc kiểm thử tích hợp có thể được dựng lại theo cùng một khai báo.
+Understanding these three attributes helps your Docker Compose configs accurately express each service's role: background servers labeled cleanly for management, debug tools turned interactive when needed, and dev or integration-test stacks rebuilt reproducibly from the same declaration.

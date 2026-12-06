@@ -1,21 +1,21 @@
-# Xuất bản và kéo image qua Nexus container registry
+# Publishing and Pulling Images via the Nexus Container Registry
 
-Trong chuỗi build và phát hành, container image là artifact cần được quản lý giống Maven package hoặc npm package. Developer và CI/CD cần một registry có kiểm soát để publish image, phân quyền push/pull, truy xuất đúng phiên bản và triển khai lại image đã được kiểm chứng. Sonatype Nexus Repository có thể cung cấp Docker hosted repository để lưu image nội bộ và phân phối chúng cho các môi trường triển khai.
+In a build and release pipeline, container images are artifacts that must be managed just like Maven or npm packages. Developers and CI/CD systems need a controlled registry to publish images, enforce push/pull permissions, retrieve exact versions, and deploy verified images. Sonatype Nexus Repository can provide a Docker hosted repository to store internal images and distribute them across deployment environments.
 
-Bài thực hành này hướng dẫn tạo một Docker hosted repository, cấu hình endpoint và xác thực, build image mẫu, push lên Nexus, pull lại bằng Docker client và xác minh nội dung. Bài cũng kiểm tra lỗi thường gặp về TLS, Docker Bearer Token Realm, quyền repository, tag và reverse proxy. Toàn bộ thao tác nên được thực hiện trên repository lab riêng; không dùng repository production để thử tag, credential hoặc chính sách ghi đè.
+This hands-on lab walks through creating a Docker hosted repository, configuring endpoints and authentication, building a sample image, pushing it to Nexus, pulling it back with the Docker client, and verifying its contents. It also tests common pitfalls involving TLS, the Docker Bearer Token Realm, repository permissions, tags, and reverse proxies. All operations should be performed on a dedicated lab repository; never use a production repository to test tags, credentials, or overwrite policies.
 
-Sau khi hoàn thành, người học có thể:
+After completing this lab, learners will be able to:
 
-- Tạo Docker hosted repository và cung cấp endpoint mà Docker client truy cập được.
-- Cấu hình Docker Bearer Token Realm và quyền push/pull theo nguyên tắc tối thiểu.
-- Build, tag, login, push và pull image qua Nexus.
-- Xác minh image bằng digest, image ID và một lần chạy container thực tế.
-- Phân tích các lỗi xác thực, TLS, port, tag và reverse proxy.
-- Ghi lại bằng chứng để đưa luồng publish/pull vào CI/CD.
+- Create a Docker hosted repository and expose an endpoint reachable by Docker clients.
+- Configure the Docker Bearer Token Realm and push/pull permissions following least privilege.
+- Build, tag, log in, push, and pull images through Nexus.
+- Verify an image by digest, image ID, and an actual container run.
+- Diagnose authentication, TLS, port, tag, and reverse proxy issues.
+- Record evidence to integrate the push/pull workflow into CI/CD.
 
-## 1. Mục tiêu và kiến trúc bài lab
+## 1. Objectives and Lab Architecture
 
-Trong bài này, Nexus lưu image trong một Docker hosted repository. Docker client kết nối tới một endpoint riêng của repository bằng hostname và port. Endpoint có thể là Docker HTTPS connector được cấu hình trong Nexus hoặc hostname HTTPS do reverse proxy công bố. Ví dụ xuyên suốt bài dùng `registry.lab.example.net:18444`; hãy thay bằng hostname và port của môi trường thực tế.
+In this lab, Nexus stores images in a Docker hosted repository. Docker clients connect to a dedicated repository endpoint using a hostname and port. The endpoint can be a Docker HTTPS connector configured in Nexus or an HTTPS hostname exposed by a reverse proxy. Examples throughout this guide use `registry.lab.example.net:18444`; replace this with your actual environment's hostname and port.
 
 ```mermaid
 flowchart LR
@@ -33,49 +33,49 @@ flowchart LR
   REG --> NEXUS
 ```
 
-Luồng chính:
+Main workflow:
 
-1. Quản trị viên tạo repository Docker hosted và endpoint.
-2. Người dùng đăng nhập vào endpoint bằng tài khoản được cấp quyền.
-3. Docker build tạo image và gắn tag có hostname/port của Nexus.
-4. Docker push upload manifest và các layer đến Nexus.
-5. Máy triển khai pull tag hoặc digest từ Nexus.
-6. Container chạy từ image đã pull và được kiểm tra bằng HTTP response.
+1. The administrator creates a Docker hosted repository and endpoint.
+2. The user logs in to the endpoint with an authorized account.
+3. Docker build creates an image and tags it with Nexus's hostname/port.
+4. Docker push uploads the manifest and layers to Nexus.
+5. The deployment host pulls the tag or digest from Nexus.
+6. A container runs from the pulled image and is verified via HTTP response.
 
-Trong bài lab, dùng tag phiên bản rõ ràng như `1.0.0` và `1.0.1`. Tag `latest` có thể thay đổi theo thời gian, vì vậy không nên dùng nó làm định danh duy nhất cho release production.
+In this lab, use explicit version tags such as `1.0.0` and `1.0.1`. The `latest` tag can shift over time, so it should not be used as the sole identifier for production releases.
 
-## 2. Chuẩn bị môi trường
+## 2. Environment Setup
 
-### 2.1. Điều kiện cần
+### 2.1. Prerequisites
 
-- Một Nexus Repository 3 đang hoạt động và tài khoản có quyền quản trị repository/security.
-- Docker Engine hoặc Docker Desktop đã cài trên máy build; Docker CLI truy cập được daemon.
-- Một hostname mà Docker client phân giải được, ví dụ `registry.lab.example.net`.
-- Một cổng Docker connector hoặc reverse proxy endpoint được mở từ máy build và máy triển khai.
-- Chứng chỉ TLS hợp lệ cho hostname registry; Docker daemon phải tin CA cấp chứng chỉ.
-- Quyền tạo repository, realm, user/role và đọc log Nexus nếu cần điều tra.
+- A running Nexus Repository 3 instance and an account with repository/security administration permissions.
+- Docker Engine or Docker Desktop installed on the build machine; Docker CLI must be able to reach the daemon.
+- A hostname resolvable by Docker clients, such as `registry.lab.example.net`.
+- A Docker connector port or reverse proxy endpoint open from both the build machine and deployment host.
+- A valid TLS certificate for the registry hostname; the Docker daemon must trust the issuing CA.
+- Permissions to create repositories, realms, users/roles, and read Nexus logs if investigation is needed.
 
-Kiểm tra công cụ:
+Check tools:
 
 ```bash
 docker version
 docker info
 ```
 
-`docker version` cần hiển thị cả Client và Server. Nếu chỉ thấy Client hoặc lệnh không kết nối được daemon, hãy khởi động Docker Engine/Desktop trước khi tiếp tục.
+`docker version` should display both Client and Server. If only Client appears or the command cannot reach the daemon, start Docker Engine/Desktop before proceeding.
 
-### 2.2. Chọn endpoint registry
+### 2.2. Choose the registry endpoint
 
-Có hai cách triển khai phổ biến:
+There are two common deployment options:
 
-| Cách | Mô tả | Khi phù hợp |
+| Option | Description | When appropriate |
 |---|---|---|
-| Docker connector của Nexus | Gán cổng HTTP hoặc HTTPS riêng cho Docker hosted repository; client dùng `hostname:port` | Lab hoặc môi trường có thể mở port riêng cho từng repository |
-| Reverse proxy HTTPS | Reverse proxy công bố hostname/port HTTPS và chuyển tiếp đúng Docker request đến connector backend | Production cần hostname chuẩn, TLS tập trung, firewall và routing chung |
+| Nexus Docker connector | Assigns a dedicated HTTP or HTTPS port to the Docker hosted repository; clients use `hostname:port` | Labs or environments where dedicated ports can be opened per repository |
+| HTTPS reverse proxy | Reverse proxy exposes a standard HTTPS hostname/port and forwards Docker requests to the backend connector | Production requiring standard hostnames, centralized TLS, firewalls, and unified routing |
 
-Bài lab giả định endpoint client dùng HTTPS. Có thể dùng HTTPS connector nếu đã cấu hình certificate cho Nexus theo hướng dẫn phiên bản đang chạy, hoặc reverse proxy HTTPS trỏ đến Docker connector nội bộ. Không cấu hình Docker daemon thành insecure registry trên máy production để bỏ qua lỗi certificate. Nếu lab buộc phải thử HTTP trong mạng cô lập, chỉ dùng môi trường tạm và không mang cấu hình insecure sang production.
+This lab assumes the client endpoint uses HTTPS. You may use an HTTPS connector if a certificate is configured on Nexus according to your version's guide, or an HTTPS reverse proxy forwarding to an internal Docker connector. Do not configure the Docker daemon as an insecure registry on production machines to bypass certificate errors. If a lab is forced to test HTTP in an isolated network, keep it temporary and never carry insecure settings into production.
 
-Ví dụ biến dùng trong các lệnh:
+Example variables used in commands:
 
 ```bash
 export NEXUS_REGISTRY="registry.lab.example.net:18444"
@@ -83,7 +83,7 @@ export IMAGE_PATH="lab/hello-nexus"
 export IMAGE_TAG="1.0.0"
 ```
 
-Trong PowerShell, có thể khai báo tương đương:
+In PowerShell, you can declare the equivalent:
 
 ```powershell
 $NEXUS_REGISTRY = "registry.lab.example.net:18444"
@@ -91,19 +91,19 @@ $IMAGE_PATH = "lab/hello-nexus"
 $IMAGE_TAG = "1.0.0"
 ```
 
-Các ví dụ Bash bên dưới dùng biến môi trường để tránh lặp hostname. Khi chạy trên PowerShell, thay biến theo cú pháp `$NEXUS_REGISTRY` hoặc nhập giá trị cụ thể.
+The Bash examples below use environment variables to avoid repeating the hostname. When running in PowerShell, substitute variables using `$NEXUS_REGISTRY` or enter explicit values.
 
-### 2.3. Kiểm tra DNS và TLS trước khi cấu hình repository
+### 2.3. Verify DNS and TLS before configuring the repository
 
-Xác nhận hostname phân giải đến reverse proxy hoặc máy chủ Nexus đúng. Kiểm tra cổng endpoint mở từ cả máy build và máy triển khai. Với Linux Docker Engine, CA nội bộ có thể được cài cho registry cụ thể tại:
+Confirm the hostname resolves to the reverse proxy or Nexus server properly. Verify that the endpoint port is reachable from both build and deployment hosts. On Linux Docker Engine, an internal CA can be installed for a specific registry at:
 
 ```text
 /etc/docker/certs.d/registry.lab.example.net:18444/ca.crt
 ```
 
-Tên thư mục phải khớp chính xác hostname và port mà Docker client dùng. Sau khi cập nhật trust store, khởi động lại Docker daemon nếu nền tảng yêu cầu. Với Docker Desktop, cài CA theo cơ chế trust certificate của hệ điều hành/Docker Desktop và khởi động lại Docker Desktop nếu cần.
+The directory name must match the exact hostname and port used by the Docker client. After updating the trust store, restart the Docker daemon if required by the platform. On Docker Desktop, install the CA via your OS/Docker Desktop certificate trust mechanism and restart Docker Desktop if needed.
 
-Kiểm tra certificate và SNI từ máy build:
+Check the certificate and SNI from the build machine:
 
 ```bash
 openssl s_client \
@@ -112,67 +112,67 @@ openssl s_client \
   -showcerts </dev/null
 ```
 
-Certificate cần có SAN khớp `registry.lab.example.net`, còn hạn và có chain mà Docker daemon tin cậy. Nếu endpoint nằm sau reverse proxy, kiểm tra proxy gửi đúng `Host` và forwarded headers, đồng thời không rewrite sai Docker API path.
+The certificate must include a SAN matching `registry.lab.example.net`, be unexpired, and present a chain trusted by the Docker daemon. If the endpoint sits behind a reverse proxy, verify the proxy passes proper `Host` and forwarded headers and does not rewrite Docker API paths incorrectly.
 
-## 3. Tạo Docker hosted repository trong Nexus
+## 3. Create a Docker Hosted Repository in Nexus
 
-Đăng nhập giao diện Nexus bằng tài khoản quản trị và thực hiện:
+Sign in to the Nexus UI with an admin account and perform:
 
-1. Mở **Administration → Repositories**.
-2. Chọn **Create repository**.
-3. Chọn loại **docker (hosted)**.
-4. Đặt tên repository, ví dụ `docker-hosted`.
-5. Chọn blob store phù hợp với môi trường lab.
-6. Cấu hình Docker connector. Với mô hình dùng port riêng, nhập một cổng chưa được dịch vụ khác sử dụng, ví dụ HTTPS connector `18444` nếu Nexus đã được cấu hình TLS phù hợp. Nếu dùng reverse proxy, cấu hình connector backend theo sơ đồ đã chọn và chỉ cho proxy truy cập cổng đó.
-7. Chọn deployment policy. Với release image, ưu tiên **Disable redeploy** để tag đã phát hành không bị ghi đè ngoài ý muốn. Nếu lab cần thử push lại cùng tag, tạo repository thử nghiệm riêng và ghi rõ chính sách đó.
-8. Lưu repository và kiểm tra trạng thái hoạt động.
+1. Open **Administration → Repositories**.
+2. Click **Create repository**.
+3. Choose **docker (hosted)**.
+4. Name the repository, e.g., `docker-hosted`.
+5. Choose a blob store appropriate for the lab environment.
+6. Configure the Docker connector. For the dedicated port model, enter an unused port, e.g., HTTPS connector `18444` if Nexus has TLS configured accordingly. If using a reverse proxy, configure the backend connector per your topology and restrict access to that port to the proxy only.
+7. Choose a deployment policy. For release images, prefer **Disable redeploy** so published tags cannot be overwritten unintentionally. If the lab needs to test pushing the same tag again, create a separate test repository and document that policy explicitly.
+8. Save the repository and check its operational status.
 
-Tên `docker-hosted` là tên cấu hình trong Nexus. Khi dùng connector port riêng, Docker client thường dùng hostname/port connector làm registry authority; tên repository không cần lặp lại trong image path. Ví dụ image path sẽ là `registry.lab.example.net:18444/lab/hello-nexus:1.0.0`, không phải `registry.lab.example.net:18444/repository/docker-hosted/...`.
+`docker-hosted` is the configuration name inside Nexus. When using a dedicated connector port, Docker clients use the connector hostname/port as the registry authority; the repository name does not need to be repeated in the image path. For example, the image path will be `registry.lab.example.net:18444/lab/hello-nexus:1.0.0`, not `registry.lab.example.net:18444/repository/docker-hosted/...`.
 
-Nếu triển khai Docker qua reverse proxy thay vì connector port trực tiếp, đường dẫn image phụ thuộc chiến lược routing đã cấu hình (port mapping, subdomain/host mapping hoặc path-based routing). Hãy dùng đúng endpoint mà quản trị viên công bố và kiểm tra tài liệu Docker reverse proxy của đúng phiên bản Nexus. Không trộn path của REST API hoặc giao diện web với Docker registry endpoint.
+If deploying Docker behind a reverse proxy rather than a direct connector port, the image path depends on the configured routing strategy (port mapping, subdomain/host mapping, or path-based routing). Use the exact endpoint published by your administrator and consult the Docker reverse proxy documentation for your exact Nexus version. Do not mix REST API or web UI paths with the Docker registry endpoint.
 
-### 3.1. Kiểm tra repository và connector
+### 3.1. Verify the repository and connector
 
-Sau khi lưu, xác nhận:
+After saving, confirm:
 
-- Repository có format Docker và type hosted.
-- Connector port không xung đột với cổng ứng dụng Nexus hoặc dịch vụ khác.
-- Endpoint từ máy build kết nối được qua TLS.
-- Blob store được chọn và còn đủ dung lượng.
-- Deployment policy phù hợp với tag release.
-- Reverse proxy/firewall chuyển tiếp đúng port, method, header và body lớn nếu có.
+- The repository format is Docker and type is hosted.
+- The connector port does not conflict with the Nexus application port or other services.
+- The endpoint is reachable from the build machine over TLS.
+- A blob store is selected and has sufficient free capacity.
+- The deployment policy matches release tag requirements.
+- Any reverse proxy/firewall forwards the right ports, methods, headers, and large request bodies if applicable.
 
-Nếu repository không khởi động hoặc connector không bind được port, xem log Nexus và kiểm tra port conflict trước khi thay đổi firewall. Không mở port quản trị Nexus ra Internet chỉ để Docker client có thể push image.
+If the repository fails to start or the connector cannot bind the port, inspect Nexus logs and check for port conflicts before changing firewall rules. Do not expose Nexus admin ports to the Internet just so Docker clients can push images.
 
-## 4. Bật Docker Bearer Token Realm và cấp quyền
+## 4. Enable the Docker Bearer Token Realm and Grant Permissions
 
-Docker client dùng quy trình xác thực registry theo Bearer Token. Trong Nexus, cần bật **Docker Bearer Token Realm** để Docker client có thể thực hiện `docker login` và nhận token phù hợp.
+Docker clients use a Bearer Token registry authentication flow. In Nexus, you must enable the **Docker Bearer Token Realm** so Docker clients can execute `docker login` and obtain valid tokens.
 
-1. Mở **Administration → Security → Realms**.
-2. Tìm **Docker Bearer Token Realm** trong danh sách Available.
-3. Chuyển realm sang danh sách Active và lưu cấu hình.
-4. Nếu hệ thống đã dùng các realm khác, giữ nguyên các realm cần thiết và kiểm tra thứ tự theo tài liệu xác thực của phiên bản Nexus.
+1. Open **Administration → Security → Realms**.
+2. Locate **Docker Bearer Token Realm** in the Available list.
+3. Move the realm to the Active list and save the configuration.
+4. If the system already uses other realms, keep the necessary realms intact and check ordering per your Nexus version's authentication documentation.
 
-### 4.1. Tạo user/role cho lab
+### 4.1. Create user/role for the lab
 
-Tạo một user chuyên dụng, ví dụ `lab-docker-publisher`, hoặc dùng service account được quản lý bởi hệ thống CI. Không dùng tài khoản admin trong Docker login hoặc pipeline.
+Create a dedicated user, e.g., `lab-docker-publisher`, or use a CI-managed service account. Never use the admin account in Docker login or pipelines.
 
-Tạo role chỉ cấp quyền trên repository `docker-hosted`. Các privilege phổ biến có dạng:
+Create a role granting permissions only on the `docker-hosted` repository. Common privileges follow the pattern:
 
-| Privilege | Mục đích |
+| Privilege | Purpose |
 |---|---|
-| `nx-repository-view-docker-docker-hosted-browse` | Duyệt repository và metadata |
-| `nx-repository-view-docker-docker-hosted-read` | Pull image/manifest/layer |
-| `nx-repository-view-docker-docker-hosted-add` | Push nội dung mới |
-| `nx-repository-view-docker-docker-hosted-edit` | Cập nhật metadata/nội dung theo thao tác được repository hỗ trợ |
+| `nx-repository-view-docker-docker-hosted-browse` | Browse repository and metadata |
+| `nx-repository-view-docker-docker-hosted-read` | Pull images/manifests/layers |
+| `nx-repository-view-docker-docker-hosted-add` | Push new content |
+| `nx-repository-view-docker-docker-hosted-edit` | Update metadata/content as supported by the repository |
 
-Gán quyền browse/read cho nhóm chỉ pull. Gán thêm add/edit cho publisher cần push. Tên privilege phải khớp repository name và loại repository thực tế; kiểm tra danh sách privilege được Nexus tạo cho repository trong giao diện. Không cấp quyền delete hoặc quyền quản trị toàn hệ thống cho pipeline nếu không cần.
+Assign browse/read permissions for pull-only consumers. Add add/edit for publishers that need to push. Privilege names must match the actual repository name and type; verify the privileges generated by Nexus for the repository in the UI. Do not grant delete or system-wide admin privileges to pipelines unnecessarily.
 
-Nếu Docker push bị 403 trong khi login thành công, kiểm tra quyền add/edit trên đúng repository. `docker login` thành công chỉ chứng minh bước xác thực registry; nó không chứng minh user có quyền push vào repository.
+If `docker push` fails with 403 while `docker login` succeeds, check add/edit privileges on the exact repository. A successful `docker login` only proves registry authentication worked; it does not prove the user has push permissions on the repository.
 
-## 5. Tạo image mẫu
+## 5. Build a Sample Image
 
-Tạo một thư mục lab, ví dụ `nexus-docker-lab`, với hai file sau.
+Create a lab directory, e.g., `nexus-docker-lab`, with the following two files.
 
 **Dockerfile**
 
@@ -195,102 +195,102 @@ COPY index.html /usr/share/nginx/html/index.html
 </html>
 ```
 
-Image nền `nginx:alpine` cần có sẵn trên máy hoặc được pull từ nguồn tin cậy trước khi build. Nếu tổ chức yêu cầu mọi dependency đi qua Nexus, cấu hình Docker proxy/group repository cho image nền và pull từ endpoint group được phê duyệt. Lab này tập trung vào push/pull image nội bộ qua Docker hosted repository.
+The base image `nginx:alpine` must already be present locally or pulled from a trusted source before building. If your organization requires all dependencies to flow through Nexus, configure a Docker proxy/group repository for base images and pull from the approved group endpoint. This lab focuses on pushing/pulling internal images via a Docker hosted repository.
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t nexus-lab-web:1.0.0 .
 docker image inspect nexus-lab-web:1.0.0
 ```
 
-Ghi lại trường `Id` từ `docker image inspect`; đây là image config ID, hữu ích để so sánh image local trước và sau khi pull. Nó khác manifest digest do registry trả về.
+Record the `Id` field from `docker image inspect`; this is the image config ID, useful for comparing the local image before and after pulling. It differs from the manifest digest returned by the registry.
 
-## 6. Đăng nhập và tag image cho Nexus
+## 6. Log In and Tag the Image for Nexus
 
-### 6.1. Đăng nhập
+### 6.1. Log in
 
-Đăng nhập bằng endpoint registry đã cấu hình:
+Log in using the configured registry endpoint:
 
 ```bash
 docker login registry.lab.example.net:18444
 ```
 
-Docker CLI sẽ hỏi username và password/token. Nhập credential của `lab-docker-publisher` hoặc service account. Tránh đặt password trực tiếp trong command line vì có thể bị lưu trong shell history hoặc lộ qua danh sách process. Trong CI/CD, dùng secret store hoặc credential binding của nền tảng build.
+Docker CLI will prompt for a username and password/token. Enter the credentials for `lab-docker-publisher` or the service account. Avoid passing passwords directly on the command line, as they can be saved in shell history or exposed via process listings. In CI/CD, use the build platform's secret store or credential binding.
 
-Kết quả mong đợi là `Login Succeeded`. Docker lưu credential theo cơ chế credential store/helper của môi trường. Không commit `config.json` chứa thông tin xác thực vào repository mã nguồn.
+Expected output is `Login Succeeded`. Docker stores credentials according to the environment's credential store/helper. Do not commit `config.json` containing credentials to a source repository.
 
-### 6.2. Tag image
+### 6.2. Tag the image
 
-Gắn tag có hostname/port của registry:
+Tag the image with the registry hostname/port:
 
 ```bash
 docker tag nexus-lab-web:1.0.0 \
   registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Kiểm tra tag:
+Verify the tag:
 
 ```bash
 docker images registry.lab.example.net:18444/lab/hello-nexus
 ```
 
-Docker image reference có cấu trúc:
+A Docker image reference has the structure:
 
 ```text
 <registry-host>:<port>/<image-path>:<tag>
 ```
 
-Với ví dụ trên:
+For the example above:
 
 - Registry host: `registry.lab.example.net`
 - Port: `18444`
 - Image path: `lab/hello-nexus`
 - Tag: `1.0.0`
 
-Không thêm `https://` vào image reference hoặc `docker login` authority. Docker tự dùng HTTPS mặc định khi registry không được cấu hình là insecure.
+Do not include `https://` in the image reference or `docker login` authority. Docker uses HTTPS by default when the registry is not configured as insecure.
 
-## 7. Push image lên Nexus
+## 7. Push the Image to Nexus
 
-Chạy:
+Run:
 
 ```bash
 docker push registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Docker client upload các layer chưa có trên registry rồi publish manifest/tag. Khi push thành công, output thường hiển thị digest của manifest, ví dụ `sha256:...`. Lưu digest này vào biên bản lab.
+The Docker client uploads layers not yet present on the registry and then publishes the manifest/tag. Upon success, the output typically displays the manifest digest, e.g., `sha256:...`. Record this digest in your lab notes.
 
-Kiểm tra trong Nexus:
+Verify in Nexus:
 
-1. Mở **Browse** và chọn repository `docker-hosted`.
-2. Tìm component/image `lab/hello-nexus` và tag `1.0.0`.
-3. Kiểm tra asset/manifest xuất hiện, thời điểm cập nhật và kích thước nếu giao diện cung cấp.
-4. So sánh digest từ output `docker push` với thông tin registry hiển thị nếu có.
+1. Open **Browse** and select the `docker-hosted` repository.
+2. Find the `lab/hello-nexus` component/image and tag `1.0.0`.
+3. Verify assets/manifests appear along with upload timestamps and sizes if shown by the UI.
+4. Compare the digest from `docker push` output with the information displayed by the registry if available.
 
-Nếu repository không xuất hiện image, kiểm tra Docker client đã push đúng hostname/port, connector có map tới đúng repository và push không bị reverse proxy chuyển nhầm sang Nexus web port.
+If the image does not appear in the repository, verify that the Docker client pushed to the right hostname/port, the connector maps to the exact repository, and the push was not misrouted by a reverse proxy to the Nexus web port.
 
-## 8. Pull image từ Nexus và xác minh
+## 8. Pull the Image from Nexus and Verify
 
-### 8.1. Pull lại từ registry
+### 8.1. Pull back from the registry
 
-Để kiểm tra registry thực sự lưu và phân phối image, thực hiện pull bằng đúng image reference:
+To prove the registry actually stores and serves the image, pull using the full image reference:
 
 ```bash
 docker pull registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Để có bằng chứng mạnh hơn, dùng một Docker daemon sạch trên máy triển khai hoặc runner khác chưa từng có image này. Nếu dùng cùng máy lab, có thể xóa tag Nexus local trước khi pull:
+For stronger evidence, use a clean Docker daemon on a deployment host or another runner that has never held this image. If using the same lab machine, remove the local Nexus tag before pulling:
 
 ```bash
 docker image rm registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 docker pull registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Không dùng `docker system prune -a` trên máy dùng chung để làm sạch bài test; lệnh này có thể xóa image/cache phục vụ workload khác. Dùng runner/daemon riêng là cách kiểm chứng tốt hơn.
+Do not run `docker system prune -a` on shared machines to clean up a test; that command can delete images/caches used by other workloads. Using a dedicated runner/daemon is a better verification approach.
 
-### 8.2. So sánh image ID và digest
+### 8.2. Compare image ID and digest
 
-Sau pull, kiểm tra image ID:
+After pulling, inspect the image ID:
 
 ```bash
 docker image inspect \
@@ -298,20 +298,20 @@ docker image inspect \
   registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Image ID phải khớp ID đã ghi nhận từ image build ban đầu nếu nội dung image không thay đổi. Digest manifest do registry công bố là một định danh khác với image config ID; hãy lưu riêng digest từ output push hoặc lệnh kiểm tra manifest được Docker client hỗ trợ.
+The image ID must match the ID recorded from the original local build if the image content has not changed. The manifest digest published by the registry is a distinct identifier from the image config ID; record the digest separately from push output or supported Docker manifest inspection commands.
 
-Kiểm tra metadata image:
+Inspect image metadata:
 
 ```bash
 docker image inspect \
   registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Xác nhận repository tag đúng, architecture/OS đúng và image config tương ứng với bản build vừa publish.
+Confirm the repository tag, architecture/OS, and image config match the published build.
 
-### 8.3. Chạy container smoke test
+### 8.3. Run a container smoke test
 
-Chạy container từ image đã pull:
+Run a container from the pulled image:
 
 ```bash
 docker run -d --rm \
@@ -320,23 +320,23 @@ docker run -d --rm \
   registry.lab.example.net:18444/lab/hello-nexus:1.0.0
 ```
 
-Kiểm tra nội dung HTTP:
+Verify HTTP content:
 
 ```bash
 curl -fsS http://localhost:8088/
 ```
 
-Kết quả phải chứa nội dung trang `Nexus Docker Lab`. Sau khi kiểm tra, dừng container:
+The response must contain the `Nexus Docker Lab` page content. Once verified, stop the container:
 
 ```bash
 docker stop nexus-lab-check
 ```
 
-Nếu không truy cập được cổng 8088, kiểm tra container status, log, port mapping và firewall local. Nếu container chạy nhưng trả trang mặc định của NGINX, kiểm tra `index.html` có được copy vào đúng path trong image và build context có chứa file đó.
+If port 8088 is unreachable, check container status, logs, port mapping, and local firewall. If the container runs but serves the default NGINX welcome page, check that `index.html` was copied to the proper path inside the image and the build context contained that file.
 
-## 9. Kiểm thử phiên bản mới và chính sách tag
+## 9. Test New Versions and Tag Policies
 
-Sửa `index.html` để hiển thị version `1.0.1`, build image mới, tag và push:
+Edit `index.html` to display version `1.0.1`, build a new image, tag, and push:
 
 ```bash
 docker build -t nexus-lab-web:1.0.1 .
@@ -346,23 +346,23 @@ docker push registry.lab.example.net:18444/lab/hello-nexus:1.0.1
 docker pull registry.lab.example.net:18444/lab/hello-nexus:1.0.1
 ```
 
-Xác nhận tag `1.0.0` vẫn pull được và tag `1.0.1` chứa nội dung mới. Nếu repository dùng Disable redeploy, push lại cùng tag đã tồn tại cần bị từ chối theo policy; đây là hành vi mong muốn đối với release bất biến. Khi cần sửa image, build version/tag mới thay vì ghi đè tag đã phát hành.
+Confirm tag `1.0.0` is still pullable and tag `1.0.1` contains the updated content. If the repository uses Disable redeploy, pushing an already-existing tag again must be rejected by policy; this is the desired behavior for immutable releases. When fixes are needed, build a new version/tag rather than overwriting an existing tag.
 
-Trong quy trình release, lưu đồng thời:
+In release workflows, record all of the following together:
 
-- Image reference có tag, ví dụ `registry.lab.example.net:18444/lab/hello-nexus:1.0.1`.
-- Manifest digest do registry trả về.
-- Commit SHA hoặc build number tạo ra image.
-- Thời điểm push, pipeline/job và tài khoản/service account thực hiện.
-- Kết quả pull và smoke test ở môi trường triển khai.
+- Tagged image reference, e.g., `registry.lab.example.net:18444/lab/hello-nexus:1.0.1`.
+- Manifest digest returned by the registry.
+- Commit SHA or build number that produced the image.
+- Push timestamp, pipeline/job, and executing account/service account.
+- Pull and smoke test results in the deployment environment.
 
-Đối với deploy production, cân nhắc pin image bằng digest `image@sha256:...` để bảo đảm cùng một nội dung được triển khai khi tag có thể thay đổi. Tag giúp con người đọc phiên bản; digest xác định chính xác manifest.
+For production deployments, consider pinning images by digest (`image@sha256:...`) to ensure identical content is deployed even if tags can move. Tags provide human-readable versioning; digests identify the exact manifest.
 
-## 10. Tích hợp vào CI/CD
+## 10. CI/CD Integration
 
-Pipeline cần thực hiện các bước tương tự lab nhưng credential phải được cấp từ secret store và quyền của service account chỉ giới hạn vào repository cần thiết.
+Pipelines must perform the same steps as the lab, with credentials supplied from a secret store and service account permissions restricted to the necessary repositories.
 
-Ví dụ Bash minh họa:
+Illustrative Bash example:
 
 ```bash
 set -euo pipefail
@@ -382,83 +382,83 @@ docker push "${IMAGE}:${TAG}"
 docker logout "$REGISTRY"
 ```
 
-Ví dụ giả định runner có biến `NEXUS_DOCKER_USERNAME`, `NEXUS_DOCKER_PASSWORD` và `GIT_COMMIT_SHA` do CI secret/context cung cấp. Không ghi giá trị thật vào YAML pipeline hoặc output. Tên image path cần được tổ chức thống nhất với team/project và role repository tương ứng.
+The example assumes the runner receives `NEXUS_DOCKER_USERNAME`, `NEXUS_DOCKER_PASSWORD`, and `GIT_COMMIT_SHA` from CI secrets/context. Never write real values into pipeline YAML or output. Image paths should align consistently with teams/projects and corresponding repository roles.
 
-Pipeline release có thể thêm bước kiểm tra:
+Release pipelines can add verification steps:
 
-1. Xác minh push exit code thành công.
-2. Thu digest từ output hoặc công cụ registry được tổ chức phê duyệt.
-3. Pull image trên runner/deployment test sạch.
-4. Chạy smoke test hoặc scan image theo policy.
-5. Publish metadata release gồm tag, digest, commit và build URL.
-6. Logout và bảo đảm credential không còn trong workspace dùng chung.
+1. Verify push exit code succeeded.
+2. Capture the digest from output or an organization-approved registry tool.
+3. Pull the image on a clean runner/test deployment.
+4. Run smoke tests or image scans per policy.
+5. Publish release metadata including tag, digest, commit, and build URL.
+6. Log out and ensure credentials do not remain in shared workspaces.
 
-Không dùng tài khoản admin hoặc token cá nhân dài hạn trong CI. Cấp service account riêng, rotate credential và thu hồi quyền khi pipeline/người sở hữu không còn sử dụng.
+Do not use admin accounts or long-lived personal tokens in CI. Provision dedicated service accounts, rotate credentials, and revoke access when pipelines or owners no longer need them.
 
-## 11. Chẩn đoán lỗi thường gặp
+## 11. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| `x509: certificate signed by unknown authority` | Docker daemon không tin CA của registry hoặc proxy không gửi full chain | Cài CA vào trust store của Docker host/daemon; kiểm tra SAN và chain; khởi động lại daemon nếu cần |
-| `no basic auth credentials` hoặc `unauthorized: authentication required` | Chưa login, credential sai, Docker Bearer Token Realm chưa active hoặc token hết hạn | Kiểm tra realm, endpoint authority, credential và thời gian hệ thống; login lại |
-| `denied: requested access to the resource is denied` hoặc HTTP 403 | User thiếu browse/read/add/edit hoặc role gắn sai repository | Kiểm tra privilege trên đúng Docker hosted repository; tách quyền pull và push |
-| `connection refused` / timeout | Sai port, connector chưa bind, firewall hoặc DNS sai | Kiểm tra repository connector, port listener, DNS và đường mạng từ client |
-| HTTP 404 khi push/pull | Dùng sai registry port/path hoặc proxy route nhầm backend | Xác minh image reference, connector và reverse proxy strategy; không thêm `/repository/<name>` vào port connector mode |
-| HTTP 400 khi push manifest | Proxy rewrite body/path/header, Docker API version hoặc repository routing không phù hợp | Kiểm tra request qua reverse proxy, log Nexus và cấu hình Docker connector |
-| HTTP 413 hoặc upload timeout | Reverse proxy giới hạn body/timeout quá thấp | Tăng body-size limit và timeout phù hợp; kiểm tra buffering và network throughput |
-| Push cùng tag bị từ chối | Deployment policy đang Disable redeploy | Dùng tag/version mới; chỉ bật redeploy ở repository thử nghiệm nếu có lý do |
-| Push thành công nhưng image không thấy trong Browse | Push đến connector/repository khác, sai quyền hoặc giao diện đang lọc sai | Kiểm tra endpoint/port, repository name và component path |
-| Pull thành công trên máy build nhưng thất bại trên máy deploy | Máy build có cache local; máy deploy thiếu CA, credential hoặc network route | Pull từ daemon sạch; cài trust CA và cấp quyền read cho deployment identity |
-| Docker login redirect sai hostname/port | `Host`/`X-Forwarded-Host` không đúng hoặc reverse proxy cấu hình sai | Chuẩn hóa external host/port, forwarded headers và Docker routing theo phiên bản Nexus |
+| `x509: certificate signed by unknown authority` | Docker daemon does not trust the registry CA or proxy omits full chain | Install CA in Docker host/daemon trust store; check SAN and chain; restart daemon if required |
+| `no basic auth credentials` or `unauthorized: authentication required` | Not logged in, invalid credentials, Docker Bearer Token Realm inactive, or expired token | Check realm, endpoint authority, credentials, and system clock; log in again |
+| `denied: requested access to the resource is denied` or HTTP 403 | User lacks browse/read/add/edit or role bound to wrong repository | Check privileges on the exact Docker hosted repository; separate pull and push rights |
+| `connection refused` / timeout | Wrong port, connector failed to bind, firewall, or DNS error | Check repository connector, listening ports, DNS, and network path from client |
+| HTTP 404 on push/pull | Wrong registry port/path or proxy routing to wrong backend | Verify image reference, connector, and reverse proxy strategy; do not include `/repository/<name>` in port connector mode |
+| HTTP 400 on manifest push | Proxy rewriting body/path/headers, Docker API version, or improper repository routing | Inspect request through reverse proxy, Nexus logs, and Docker connector config |
+| HTTP 413 or upload timeout | Reverse proxy body-size limit or timeout set too low | Increase body-size limits and timeouts; check buffering and network throughput |
+| Pushing same tag rejected | Deployment policy set to Disable redeploy | Use a new tag/version; enable redeploy only on test repositories with clear justification |
+| Push succeeds but image missing in Browse | Pushed to a different connector/repository, wrong permissions, or UI filter active | Check endpoint/port, repository name, and component path |
+| Pull succeeds on build host but fails on deploy host | Build host had local cache; deploy host lacks CA, credentials, or network route | Pull from a clean daemon; install CA trust and grant read permissions to deployment identity |
+| Docker login redirects to wrong hostname/port | Incorrect `Host`/`X-Forwarded-Host` or misconfigured reverse proxy | Standardize external host/port, forwarded headers, and Docker routing per Nexus version |
 
-Khi cần chẩn đoán, ghi lại command, endpoint authority, thời điểm, status code và request ID. Không chia sẻ password, token hoặc header `Authorization` trong ticket/log. Kiểm tra log reverse proxy và Nexus theo cùng timestamp để xác định lỗi phát sinh ở client, proxy, connector hay repository.
+When diagnosing, record the command, endpoint authority, timestamp, status code, and request ID. Do not share passwords, tokens, or `Authorization` headers in tickets/logs. Correlate reverse proxy and Nexus logs by timestamp to determine whether the error occurs at the client, proxy, connector, or repository layer.
 
-## 12. Dọn dẹp môi trường lab
+## 12. Lab Cleanup
 
-Sau khi hoàn thành và lưu bằng chứng:
+After completing and saving evidence:
 
-1. Dừng container `nexus-lab-check` nếu còn chạy.
-2. Đăng xuất khỏi registry bằng `docker logout registry.lab.example.net:18444`.
-3. Xóa image lab local nếu không cần dùng nữa; không xóa image nền đang được workload khác sử dụng.
-4. Xóa repository/user/role lab chỉ khi xác nhận không còn pipeline hoặc người học khác phụ thuộc.
-5. Nếu giữ repository lab để học tiếp, ghi lại tag, credential owner, policy redeploy và thời hạn cleanup.
+1. Stop the `nexus-lab-check` container if still running.
+2. Log out of the registry with `docker logout registry.lab.example.net:18444`.
+3. Remove local lab images if no longer needed; do not delete base images used by other workloads.
+4. Delete lab repositories/users/roles only after confirming no other pipelines or learners depend on them.
+5. If keeping lab repositories for continued study, document tags, credential owners, redeploy policies, and cleanup deadlines.
 
-Không xóa blob hoặc file trong thư mục dữ liệu Nexus bằng thao tác filesystem. Nếu cần loại bỏ image lab khỏi Nexus, dùng giao diện/API được hỗ trợ và kiểm tra cleanup/compaction theo quy trình riêng.
+Do not delete blobs or files inside Nexus's data directory via filesystem operations. To remove lab images from Nexus, use the supported UI/API and follow separate cleanup/compaction procedures.
 
-## 13. Tiêu chí hoàn thành bài lab
+## 13. Lab Completion Criteria
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing evidence |
 |---|---|
-| Docker hosted repository | Repository `docker-hosted` hoạt động và có connector/endpoint được xác nhận |
-| TLS | Docker daemon kết nối HTTPS mà không tắt xác minh certificate |
-| Authentication | `docker login` thành công với user/service account không phải admin |
-| Authorization | Publisher push được; user chỉ pull không thể push nếu policy phân quyền như thiết kế |
-| Build và tag | Image được build và có image reference đúng hostname/port/path/tag |
-| Push | `docker push` hoàn tất; Nexus Browse hiển thị image/tag; digest được ghi nhận |
-| Pull | Pull được từ daemon sạch hoặc sau khi xóa tag local có kiểm soát |
-| Integrity | Image ID khớp; manifest digest được lưu riêng và không nhầm với image config ID |
-| Runtime | Container chạy được và HTTP smoke test trả nội dung mong đợi |
-| Versioning | Tag mới được push; tag cũ vẫn pull được; redeploy behavior đúng policy |
-| CI/CD | Pipeline dùng secret store, service account tối thiểu quyền và lưu digest/build metadata |
+| Docker hosted repository | `docker-hosted` repository is operational with verified connector/endpoint |
+| TLS | Docker daemon connects over HTTPS without disabling certificate verification |
+| Authentication | `docker login` succeeds using a non-admin user/service account |
+| Authorization | Publisher can push; pull-only user cannot push if policy enforces separation |
+| Build and tag | Image built and tagged with proper hostname/port/path/tag reference |
+| Push | `docker push` completes; Nexus Browse shows image/tag; digest recorded |
+| Pull | Pulled from a clean daemon or after controlled removal of local tag |
+| Integrity | Image ID matches; manifest digest recorded separately and not confused with image config ID |
+| Runtime | Container runs and HTTP smoke test returns expected content |
+| Versioning | New tag pushed; old tag remains pullable; redeploy behavior matches policy |
+| CI/CD | Pipeline uses secret store, least-privilege service account, and stores digest/build metadata |
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-1. Tạo một user chỉ có quyền browse/read và chứng minh user đó pull được nhưng push bị từ chối.
-2. Tạo một repository Docker proxy/group để cache image nền được phê duyệt; cấu hình client pull image nền qua endpoint group rồi build image nội bộ.
-3. Đặt deployment policy Disable redeploy và thử push lại tag đã có; ghi nhận response và xác nhận tag cũ không bị thay thế.
-4. Chuyển endpoint từ connector port sang reverse proxy HTTPS; kiểm tra lại certificate, `Host`, forwarded headers và Docker login.
-5. Dùng digest thay cho tag trong manifest triển khai; xác minh deployment kéo đúng image bất biến.
-6. Tích hợp image scan và policy gate trước bước promote image sang repository release.
+1. Create a user with only browse/read permissions and prove that the user can pull but push is denied.
+2. Create a Docker proxy/group repository to cache approved base images; configure the client to pull the base image via the group endpoint and build an internal image.
+3. Set deployment policy to Disable redeploy and attempt to push an existing tag again; capture the response and confirm the old tag is not replaced.
+4. Switch the endpoint from connector port to HTTPS reverse proxy; re-verify certificates, `Host`, forwarded headers, and Docker login.
+5. Use a digest instead of a tag in a deployment manifest; verify the deployment pulls the exact immutable image.
+6. Integrate an image scan and policy gate before promoting images to a release repository.
 
-## Tài liệu tham khảo
+## References
 
-- [Sonatype - Docker Registry](https://help.sonatype.com/en/docker-registry.html): tạo Docker repository, connector và các chế độ định tuyến.
-- [Sonatype - Docker Repository Configuration](https://help.sonatype.com/en/docker-repository-configuration.html): cấu hình Docker hosted/proxy repository.
-- [Sonatype - Docker Reverse Proxy Strategies](https://help.sonatype.com/en/docker-repository-reverse-proxy-strategies.html): port mapping, host/subdomain mapping và path-based routing.
-- [Sonatype - Authentication](https://help.sonatype.com/en/authentication.html): realm xác thực và cơ chế xác thực client.
-- [Sonatype - Privileges](https://help.sonatype.com/en/privileges.html): phân quyền repository theo format và thao tác.
-- [Sonatype - Repository Types](https://help.sonatype.com/en/repository-types.html): khác biệt giữa hosted, proxy và group repository.
-- [Docker - docker login](https://docs.docker.com/reference/cli/docker/login/): đăng nhập registry và quản lý credential.
-- [Docker - docker push](https://docs.docker.com/reference/cli/docker/image/push/): publish image lên registry.
-- [Docker - docker pull](https://docs.docker.com/reference/cli/docker/image/pull/): tải image từ registry.
-- [Docker - Verify repository client certificates](https://docs.docker.com/engine/security/certificates/): cấu hình CA/certificate trust cho registry.
+- [Sonatype - Docker Registry](https://help.sonatype.com/en/docker-registry.html): creating Docker repositories, connectors, and routing modes.
+- [Sonatype - Docker Repository Configuration](https://help.sonatype.com/en/docker-repository-configuration.html): configuring Docker hosted/proxy repositories.
+- [Sonatype - Docker Reverse Proxy Strategies](https://help.sonatype.com/en/docker-repository-reverse-proxy-strategies.html): port mapping, host/subdomain mapping, and path-based routing.
+- [Sonatype - Authentication](https://help.sonatype.com/en/authentication.html): authentication realms and client auth mechanisms.
+- [Sonatype - Privileges](https://help.sonatype.com/en/privileges.html): repository permissions by format and action.
+- [Sonatype - Repository Types](https://help.sonatype.com/en/repository-types.html): differences among hosted, proxy, and group repositories.
+- [Docker - docker login](https://docs.docker.com/reference/cli/docker/login/): logging in to a registry and managing credentials.
+- [Docker - docker push](https://docs.docker.com/reference/cli/docker/image/push/): publishing images to a registry.
+- [Docker - docker pull](https://docs.docker.com/reference/cli/docker/image/pull/): downloading images from a registry.
+- [Docker - Verify repository client certificates](https://docs.docker.com/engine/security/certificates/): configuring CA/certificate trust for registries.

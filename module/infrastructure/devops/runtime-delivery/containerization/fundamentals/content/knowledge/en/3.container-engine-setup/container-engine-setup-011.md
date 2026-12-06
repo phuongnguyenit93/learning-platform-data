@@ -1,46 +1,46 @@
-# Tách tài nguyên thực hành bằng quy ước đặt tên và label
+# Separating Practice Resources Using Naming Conventions and Labels
 
-> **Chương:** Chuẩn bị môi trường và thao tác với container engine
+> **Chapter:** Preparing the Environment and Working with the Container Engine
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai container. Khi nhiều bài thực hành, nhóm hoặc dự án cùng sử dụng một container engine, các container, network, volume và image có thể xuất hiện xen kẽ trong cùng một kho tài nguyên. Quy ước đặt tên và label giúp nhận diện chủ sở hữu, môi trường, mục đích sử dụng và vòng đời của từng tài nguyên.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and container deployment lifecycles. When multiple labs, teams, or projects share a single container engine, containers, networks, volumes, and images can become intermingled in the same resource pool. Naming conventions and labels help identify the owner, environment, purpose, and lifecycle of each resource.
 
-Hai cơ chế này bổ sung cho nhau: **tên giúp con người nhận ra tài nguyên nhanh chóng; label cung cấp metadata có cấu trúc để lọc, kiểm kê và tự động hóa thao tác**. Kết hợp chúng đúng cách giúp giảm nhầm lẫn khi chạy nhiều bài lab, thu dọn tài nguyên tạm và giữ lại dữ liệu cần thiết.
+These two mechanisms complement each other: **names help humans recognize resources quickly; labels provide structured metadata for filtering, inventory, and automation**. Combining them properly reduces confusion when running multiple labs, cleaning up temporary resources, and preserving needed data.
 
-## 1. Vì sao cần tách tài nguyên thực hành?
+## 1. Why Separate Practice Resources?
 
-Một Docker Engine có thể quản lý nhiều container, image, network và volume cùng lúc. Nếu mỗi người đặt tên tùy ý như `test`, `app`, `db` hoặc `my-volume`, sau một thời gian khó xác định tài nguyên nào thuộc bài lab nào. Tình huống này dễ gây ra các vấn đề:
+A single Docker Engine can manage many containers, images, networks, and volumes simultaneously. If everyone chooses arbitrary names like `test`, `app`, `db`, or `my-volume`, it soon becomes difficult to tell which resource belongs to which lab. This situation easily causes problems:
 
-- Một container mới trùng tên với container đang tồn tại.
-- Người học xóa nhầm network hoặc volume được bài thực hành khác sử dụng.
-- Không biết container nào thuộc môi trường `dev`, `test` hay một dự án cụ thể.
-- Tài nguyên tạm còn sót lại sau khi kết thúc bài lab, làm tăng mức sử dụng đĩa và gây nhiễu kết quả kiểm tra.
-- Script dọn dẹp dựa vào một phần tên có thể chọn nhầm tài nguyên có tên gần giống.
-- Nhóm vận hành khó tìm người phụ trách khi gặp container tiêu thụ CPU hoặc bộ nhớ bất thường.
+- A new container collides with the name of an existing container.
+- Learners accidentally delete a network or volume used by another lab.
+- Nobody knows which container belongs to `dev`, `test`, or a specific project.
+- Temporary resources left behind after finishing a lab consume disk space and clutter test output.
+- Cleanup scripts matching substrings of names may mistakenly pick similarly named resources.
+- Operations teams struggle to find the owner when a container consumes abnormal CPU or memory.
 
-Tách tài nguyên bằng tên và label tạo ra một quy ước nhất quán để trả lời các câu hỏi: tài nguyên này thuộc dự án nào, môi trường nào, ai quản lý, dùng cho mục đích gì và có thể xóa khi nào?
+Separating resources with names and labels establishes a consistent convention to answer: which project does this resource belong to, which environment, who owns it, what is it for, and when can it be deleted?
 
-Trong bài này, “tách” có nghĩa là tổ chức và lựa chọn đúng nhóm tài nguyên khi làm việc trên cùng engine. Tên dự án và label không tạo ranh giới bảo mật của kernel, không thay thế quyền truy cập Docker daemon và không biến các container thành những máy chủ độc lập.
+In this lesson, "separating" means organizing and selecting the right group of resources when sharing an engine. Project names and labels do not create kernel security boundaries, do not replace Docker daemon access controls, and do not turn containers into isolated servers.
 
-## 2. Phân biệt tên tài nguyên và label
+## 2. Distinguishing Resource Names and Labels
 
-### 2.1. Tên là định danh dễ đọc
+### 2.1. Names Are Human-Readable Identifiers
 
-Tên được dùng để tham chiếu đến một tài nguyên trong lệnh CLI hoặc trong cấu hình. Ví dụ:
+Names are used to reference a resource in CLI commands or configurations. Examples:
 
 - Container: `catalog-dev-api-1`
 - Network: `catalog-dev-app-net`
 - Volume: `catalog-dev-db-data`
 - Image: `registry.example.org/catalog-api:1.2.0`
 
-Tên container, network và volume phải tránh xung đột trong phạm vi Docker Engine đang quản lý. Image thường được tham chiếu bằng repository và tag hoặc digest; nhiều tag có thể trỏ đến cùng image content.
+Container, network, and volume names must avoid collisions within the Docker Engine managing them. Images are typically referenced by repository and tag or digest; multiple tags can point to the same image content.
 
-Tên tốt nên ngắn, dễ đọc, có cấu trúc và thể hiện các thông tin ổn định. Một mẫu đơn giản cho tài nguyên thực hành là:
+Good names should be short, readable, structured, and capture stable attributes. A simple pattern for practice resources is:
 
 ```text
 <project>-<environment>-<component>-<instance>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 catalog-dev-api-1
@@ -49,83 +49,83 @@ catalog-dev-app-net
 catalog-dev-db-data
 ```
 
-Không phải loại tài nguyên nào cũng cần đủ bốn phần. Network và volume thường không cần số instance; tên image nên tuân theo cấu trúc repository/tag riêng.
+Not every resource type needs all four parts. Networks and volumes usually do not need an instance number; image names should follow repository/tag conventions.
 
-Nên thống nhất một số quy tắc:
+Standardize on a few rules:
 
-- Dùng chữ thường và chữ số; dùng dấu gạch ngang để phân tách thành phần.
-- Dùng cùng một tên dự án ở container, network và volume liên quan.
-- Ghi môi trường vào tên dự án, chẳng hạn `catalog-dev` và `catalog-test`.
-- Dùng tên thành phần có ý nghĩa như `api`, `worker`, `db`, `cache`.
-- Giữ tên ngắn để thuận tiện khi gõ lệnh và đọc log.
-- Tránh tên chung chung như `test1`, `new-container`, `temp` nếu không có thông tin bổ sung.
+- Use lowercase letters and digits; use hyphens to separate parts.
+- Use the same project name across related containers, networks, and volumes.
+- Include the environment in the project name, such as `catalog-dev` and `catalog-test`.
+- Use meaningful component names such as `api`, `worker`, `db`, `cache`.
+- Keep names short for convenient typing and log reading.
+- Avoid generic names like `test1`, `new-container`, `temp` without additional context.
 
-Tên cần duy nhất trong phạm vi engine tương ứng. Hai Docker context khác nhau có thể có cùng tên tài nguyên vì chúng trỏ đến các daemon khác nhau. Trước khi thao tác, cần xác định đúng context và host.
+Names must be unique within their engine. Two different Docker contexts can have identical resource names because they point to different daemons. Before acting, identify the right context and host.
 
-### 2.2. Label là metadata dạng key-value
+### 2.2. Labels Are Key-Value Metadata
 
-Docker label là cặp khóa-giá trị gắn với một đối tượng như container, image, network hoặc volume. Label mô tả tài nguyên theo những thuộc tính mà nhóm vận hành quan tâm.
+Docker labels are key-value pairs attached to an object such as a container, image, network, or volume. Labels describe resources using attributes that operations teams care about.
 
-Một bộ label tham khảo:
+A reference label set:
 
-| Label | Ví dụ giá trị | Mục đích |
+| Label | Example value | Purpose |
 |---|---|---|
-| `org.example.project` | `catalog` | Nhóm dự án |
-| `org.example.environment` | `dev` | Môi trường triển khai |
-| `org.example.owner` | `platform-team` | Nhóm chịu trách nhiệm |
-| `org.example.component` | `api` | Thành phần ứng dụng |
-| `org.example.lifecycle` | `ephemeral` | Vòng đời tạm thời hoặc lâu dài |
-| `org.example.purpose` | `training-lab` | Mục đích sử dụng |
-| `org.example.expires-at` | `2026-12-15` | Ngày dự kiến hết hạn |
+| `org.example.project` | `catalog` | Project group |
+| `org.example.environment` | `dev` | Deployment environment |
+| `org.example.owner` | `platform-team` | Responsible team |
+| `org.example.component` | `api` | Application component |
+| `org.example.lifecycle` | `ephemeral` | Temporary or persistent lifecycle |
+| `org.example.purpose` | `training-lab` | Usage purpose |
+| `org.example.expires-at` | `2026-12-15` | Planned expiration date |
 
-Các khóa trong ví dụ dùng miền `org.example` dành cho minh họa. Khi áp dụng trong tổ chức, hãy thay bằng namespace do tổ chức quản lý, thường theo dạng reverse DNS để tránh va chạm với khóa của công cụ khác.
+The keys in the example use the `org.example` domain for illustration. In an organization, replace it with an organization-managed namespace, usually in reverse-DNS format to avoid colliding with keys from other tools.
 
-Label nên có tên khóa nhất quán và giá trị dễ lọc. Dùng một bộ từ vựng chung, ví dụ `dev`, `test`, `prod` cho môi trường và `ephemeral`, `persistent` cho vòng đời. Tránh để cùng một ý nghĩa có nhiều cách viết như `development`, `dev-env`, `DEV`.
+Labels should use consistent key names and easily filterable values. Stick to a shared vocabulary—such as `dev`, `test`, `prod` for environments and `ephemeral`, `persistent` for lifecycles. Avoid representing the same meaning with multiple spellings like `development`, `dev-env`, and `DEV`.
 
-Label là metadata. Chúng không tự áp dụng giới hạn CPU, quyền truy cập mạng, quyền đọc volume hoặc chính sách bảo mật. Một label `owner=team-a` không ngăn team khác điều khiển container nếu họ có quyền truy cập Docker daemon.
+Labels are metadata. They do not automatically enforce CPU limits, network access rules, volume read permissions, or security policies. A label `owner=team-a` does not prevent another team from controlling the container if they also have access to the Docker daemon.
 
-### 2.3. Khi nào dùng tên, khi nào dùng label?
+### 2.3. When to Use Names vs. Labels
 
-| Nhu cầu | Dùng tên | Dùng label |
+| Need | Use name | Use label |
 |---|---|---|
-| Gõ lệnh thao tác một container cụ thể | Rất phù hợp | Có thể tìm đối tượng trước |
-| Nhận diện nhanh dự án trong danh sách | Phù hợp | Phù hợp |
-| Lọc tất cả tài nguyên theo môi trường | Có thể làm nhưng dễ phụ thuộc quy ước chuỗi | Phù hợp hơn |
-| Xác định chủ sở hữu | Tên thường dài và khó chuẩn hóa | Phù hợp |
-| Tự động chọn tài nguyên tạm để dọn dẹp | Không nên chỉ dựa vào tên | Phù hợp hơn |
-| Đặt ranh giới bảo mật giữa người dùng | Không | Không |
+| Typing a command against a specific container | Very suitable | Can find the object first |
+| Quickly spotting a project in a list | Suitable | Suitable |
+| Filtering all resources by environment | Possible, but fragilely tied to string parsing | Better suited |
+| Identifying ownership | Names become long and hard to standardize | Suitable |
+| Automatically selecting temporary resources for cleanup | Should not rely solely on names | Better suited |
+| Enforcing security boundaries between users | No | No |
 
-Nên dùng tên để định danh và label để phân loại. Nếu chỉ có tên mà không có metadata, script phải phân tích chuỗi tên và dễ bị ảnh hưởng khi quy ước thay đổi. Nếu chỉ có label nhưng tên khó hiểu, người vận hành khó nhận ra tài nguyên trong log hoặc terminal.
+Use names for identification and labels for classification. Without metadata, scripts must parse name strings and break easily when conventions change. Without readable names, operators struggle to recognize resources in logs or terminals.
 
-## 3. Quy ước đặt tên cho nhóm tài nguyên thực hành
+## 3. Naming Conventions for Practice Resource Groups
 
-Một nhóm bài lab có thể dùng mã dự án ngắn, môi trường và thành phần để đặt tên. Ví dụ, dự án `catalog` có môi trường `dev`:
+A set of labs can use a short project code, environment, and component to name resources. For example, project `catalog` in environment `dev`:
 
-| Loại tài nguyên | Tên đề xuất | Nhãn nhận diện |
+| Resource type | Suggested name | Identifying labels |
 |---|---|---|
-| Container API | `catalog-dev-api-1` | project=`catalog`, environment=`dev`, component=`api` |
-| Container worker | `catalog-dev-worker-1` | project=`catalog`, environment=`dev`, component=`worker` |
+| API container | `catalog-dev-api-1` | project=`catalog`, environment=`dev`, component=`api` |
+| Worker container | `catalog-dev-worker-1` | project=`catalog`, environment=`dev`, component=`worker` |
 | Network | `catalog-dev-app-net` | project=`catalog`, environment=`dev` |
-| Volume database | `catalog-dev-db-data` | project=`catalog`, environment=`dev`, lifecycle=`persistent` |
+| Database volume | `catalog-dev-db-data` | project=`catalog`, environment=`dev`, lifecycle=`persistent` |
 | Image | `catalog-api:1.2.0` | project=`catalog`, component=`api`, version=`1.2.0` |
 
-Mỗi môi trường nên có project name riêng. Ví dụ, `catalog-dev` và `catalog-test` giúp Compose tạo các tài nguyên có tiền tố khác nhau. Nếu hai học viên dùng chung một daemon, mỗi người cũng có thể có project name riêng như `catalog-dev-learner01` và `catalog-dev-learner02`.
+Each environment should have its own project name. For example, `catalog-dev` and `catalog-test` allow Compose to create resources with distinct prefixes. If two learners share one daemon, each can also use a distinct project name such as `catalog-dev-learner01` and `catalog-dev-learner02`.
 
-Không nên đưa thông tin bí mật, token, mật khẩu hoặc dữ liệu cá nhân vào tên hay label. Các giá trị này có thể xuất hiện trong kết quả inspect, API, log, dashboard và hệ thống kiểm kê. Label chỉ nên chứa metadata không nhạy cảm.
+Never place secrets, tokens, passwords, or personal data in names or labels. These values can surface in inspect output, APIs, logs, dashboards, and inventory systems. Labels should contain only non-sensitive metadata.
 
-## 4. Tách nhóm tài nguyên bằng Docker Compose project
+## 4. Separating Resource Groups Using Docker Compose Projects
 
-Docker Compose cung cấp khái niệm project để nhóm các tài nguyên được khai báo trong một file Compose. Project name được dùng làm tiền tố mặc định cho tên container, network và volume do Compose tạo. Nhờ vậy, nhiều bản triển khai của cùng một file có thể cùng tồn tại trên một Docker Engine.
+Docker Compose provides the project concept to group resources declared in a Compose file. The project name serves as the default prefix for container, network, and volume names created by Compose. This lets multiple deployments of the same file coexist on one Docker Engine.
 
-Có thể chỉ định project name bằng tùy chọn `-p`:
+You can specify the project name with the `-p` flag:
 
 ```bash
 docker compose -p catalog-dev up -d
 ```
 
-Hoặc đặt tên project trong file Compose bằng thuộc tính top-level `name`. Khi cần lặp lại chính xác tên project trong script hoặc CI, dùng `-p` tường minh là cách dễ nhận biết.
+Or set the project name in the Compose file via the top-level `name` attribute. When scripts or CI require an exact, repeatable project name, passing `-p` explicitly is easy to spot.
 
-Ví dụ, file `compose.yaml`:
+Example `compose.yaml` file:
 
 ```yaml
 services:
@@ -173,28 +173,28 @@ volumes:
       org.example.lifecycle: "persistent"
 ```
 
-Chạy project:
+Run the project:
 
 ```bash
-# Xem cấu hình Compose sau khi nội suy biến
+# Preview Compose configuration after variable interpolation
 docker compose -p catalog-dev config
 
-# Tạo network, volume và container cho project
+# Create networks, volumes, and containers for the project
 docker compose -p catalog-dev up -d
 
-# Liệt kê container thuộc project
+# List containers belonging to the project
 docker compose -p catalog-dev ps
 ```
 
-Compose thường tạo tên container theo dạng có project, service và số thứ tự, ví dụ `catalog-dev-web-1`. Network và volume cũng được gắn tiền tố project, ví dụ `catalog-dev_app-net` và `catalog-dev_cache-data`. Cách ghép tên chính xác có thể thay đổi theo phiên bản hoặc khi khai báo tên tùy chỉnh.
+Compose usually constructs container names using the project, service, and sequence number, such as `catalog-dev-web-1`. Networks and volumes are also prefixed with the project, such as `catalog-dev_app-net` and `catalog-dev_cache-data`. Exact naming format can vary by version or when custom names are declared.
 
-Compose tự gắn các label quản lý như `com.docker.compose.project` và `com.docker.compose.service` lên những tài nguyên phù hợp. Người dùng có thể bổ sung label riêng bằng thuộc tính `labels` như ví dụ. Không tự đặt hoặc ghi đè các khóa dành riêng có tiền tố `com.docker.compose.*`, vì Compose dùng chúng để quản lý và nhận diện tài nguyên.
+Compose automatically attaches management labels such as `com.docker.compose.project` and `com.docker.compose.service` to relevant resources. Users can add their own labels via the `labels` attribute as shown above. Never manually set or override reserved keys prefixed with `com.docker.compose.*`, as Compose uses them to manage and track resources.
 
-Tên project là một phạm vi nhóm tài nguyên ở tầng Compose. Nó hỗ trợ tránh va chạm tên và giới hạn các thao tác quản lý theo project; nó không tạo namespace kernel hoặc miền bảo mật độc lập. Các project vẫn dùng cùng daemon, kernel, pool lưu trữ và tài nguyên phần cứng trên host.
+A project name is a Compose-layer grouping scope. It prevents name collisions and scopes management commands to the project; it does not create kernel namespaces or independent security domains. Projects still share the same daemon, kernel, storage pool, and host hardware resources.
 
-## 5. Gắn label khi tạo tài nguyên bằng Docker CLI
+## 5. Attaching Labels When Creating Resources with Docker CLI
 
-Khi không dùng Compose, có thể gắn label trực tiếp qua các tùy chọn CLI.
+When not using Compose, labels can be attached directly via CLI flags.
 
 ### 5.1. Container
 
@@ -202,7 +202,7 @@ Khi không dùng Compose, có thể gắn label trực tiếp qua các tùy ch�
 docker run -d   --name catalog-dev-worker-1   --label org.example.project=catalog   --label org.example.environment=dev   --label org.example.owner=platform-team   --label org.example.component=worker   --label org.example.lifecycle=ephemeral   alpine:3.20   sh -c "while true; do sleep 3600; done"
 ```
 
-Các tùy chọn `--label` có thể xuất hiện nhiều lần. Mỗi tùy chọn gắn một cặp key-value lên container mới. Tên container giúp thao tác trực tiếp; label giúp lọc tất cả container cùng dự án hoặc môi trường.
+Multiple `--label` flags can be passed. Each attaches one key-value pair to the new container. The container name supports direct operations; labels allow filtering all containers in the same project or environment.
 
 ### 5.2. Network
 
@@ -218,7 +218,7 @@ docker volume create   --label org.example.project=catalog   --label org.example
 
 ### 5.4. Image
 
-Có thể gắn label khi build image bằng Dockerfile:
+Labels can be attached at image build time in a Dockerfile:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -230,25 +230,25 @@ COPY app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Hoặc truyền label lúc build:
+Or passed at build time:
 
 ```bash
 docker build   --label org.example.project=catalog   --label org.example.environment=dev   -t catalog-api:1.2.0 .
 ```
 
-Label của image giúp nhận diện nguồn gốc và mục đích image trong registry hoặc local image store. Không nên gắn thông tin môi trường triển khai thay đổi liên tục vào image nếu cùng một image sẽ được promote qua nhiều môi trường. Metadata như phiên bản ứng dụng, commit hoặc nhóm xây dựng thường phù hợp hơn; môi trường triển khai nên được gắn vào container hoặc tài nguyên runtime.
+Image labels help identify an image's origin and purpose in a registry or local image store. Avoid baking rapidly changing deployment-environment details into an image if the exact same image will be promoted across multiple environments. Metadata such as application version, commit, or build team is generally more appropriate; deployment environment should be attached to runtime containers or resources.
 
-## 6. Lọc và kiểm kê tài nguyên bằng label
+## 6. Filtering and Inventorying Resources by Label
 
-Docker CLI hỗ trợ lọc theo label cho nhiều lệnh liệt kê. Nhờ đó, người vận hành có thể truy vấn đúng nhóm tài nguyên mà không cần đọc từng tên.
+The Docker CLI supports filtering by label across many list commands. This enables operators to query the exact group of resources without reading every name manually.
 
-Ví dụ, liệt kê container của dự án `catalog` trong môi trường `dev`:
+For example, list containers for project `catalog` in the `dev` environment:
 
 ```bash
 docker ps -a   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"
 ```
 
-Liệt kê network và volume của dự án:
+List networks and volumes for the project:
 
 ```bash
 docker network ls   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"
@@ -256,114 +256,114 @@ docker network ls   --filter "label=org.example.project=catalog"   --filter "lab
 docker volume ls   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"
 ```
 
-Có thể lọc theo label Compose được tạo tự động:
+You can filter by auto-generated Compose labels:
 
 ```bash
 docker ps -a   --filter "label=com.docker.compose.project=catalog-dev"
 ```
 
-Kiểm tra label của một container:
+Inspect a container's labels:
 
 ```bash
 docker inspect catalog-dev-web-1   --format '{{json .Config.Labels}}'
 ```
 
-Kiểm tra label của volume:
+Inspect a volume's labels:
 
 ```bash
 docker volume inspect catalog-dev_cache-data   --format '{{json .Labels}}'
 ```
 
-Tên cụ thể ở các lệnh inspect phải khớp với tài nguyên thực tế. Nếu Compose được cấu hình tên tùy chỉnh, tên sinh ra có thể khác ví dụ. Có thể dùng `docker compose -p catalog-dev ps`, `docker network ls` và `docker volume ls` để xác định tên hiện tại trước khi inspect.
+The names passed to inspect commands must match the actual resources. If Compose uses custom names, generated names may differ from examples. Use `docker compose -p catalog-dev ps`, `docker network ls`, and `docker volume ls` to check current names before inspecting.
 
-Label filter thường dùng dạng `label=key` để tìm đối tượng có khóa hoặc `label=key=value` để tìm đúng cặp khóa-giá trị. Có thể dùng dạng phủ định `label!=key` hoặc `label!=key=value` trong các lệnh hỗ trợ. Kiểm tra tài liệu của lệnh cụ thể vì tập filter không hoàn toàn giống nhau giữa mọi nhóm lệnh.
+Label filters typically take the form `label=key` to match objects having a key or `label=key=value` to match an exact key-value pair. Negated forms `label!=key` or `label!=key=value` work on commands that support them. Check command-specific documentation because filter support varies slightly across command groups.
 
-## 7. Dọn dẹp tài nguyên theo project và vòng đời
+## 7. Cleaning Up Resources by Project and Lifecycle
 
-Dọn dẹp là lúc quy ước tên và label phát huy tác dụng rõ nhất. Nên phân loại tài nguyên ngay khi tạo:
+Cleanup is where naming conventions and labels show their greatest value. Classify resources right when creating them:
 
-- **Ephemeral:** container hoặc network tạm cho một lần thử nghiệm; có thể xóa khi kết thúc bài lab.
-- **Persistent:** volume hoặc dữ liệu cần giữ để tiếp tục thực hành.
-- **Shared:** image nền hoặc network dùng chung theo chủ đích; chỉ người quản lý phù hợp mới nên dọn.
+- **Ephemeral:** temporary containers or networks for a single experiment; safe to delete when the lab ends.
+- **Persistent:** volumes or data that need to be retained to continue practicing.
+- **Shared:** base images or intentionally shared networks; only appropriate managers should clean them up.
 
-Với tài nguyên do Compose quản lý, dùng đúng project name để thu dọn:
+For Compose-managed resources, pass the exact project name to clean up:
 
 ```bash
-# Dừng và xóa container cùng network thuộc project
+# Stop and remove containers and networks belonging to the project
 docker compose -p catalog-dev down
 ```
 
-Lệnh này không xóa named volume theo mặc định. Vì vậy, volume dữ liệu như `catalog-dev_cache-data` vẫn có thể tồn tại để dùng lại trong lần khởi chạy sau.
+This command does not remove named volumes by default. Therefore, data volumes such as `catalog-dev_cache-data` remain available for reuse on the next startup.
 
-Nếu chủ đích xóa cả named volume của project, có thể dùng:
+If you intentionally want to remove the project's named volumes as well, you can use:
 
 ```bash
 docker compose -p catalog-dev down --volumes
 ```
 
-Tùy chọn `--volumes` xóa các volume được Compose quản lý trong project, bao gồm named volume khai báo trong file. Chỉ dùng khi dữ liệu có thể tạo lại hoặc đã được sao lưu. Volume có thể chứa dữ liệu database và trạng thái quan trọng.
+The `--volumes` flag removes volumes managed by Compose in the project, including named volumes declared in the file. Use it only when data can be recreated or has been backed up. Volumes can hold database data and critical state.
 
-Với tài nguyên được tạo thủ công, có thể xem trước nhóm container đã dừng theo label:
+For manually created resources, preview stopped containers matching labels first:
 
 ```bash
 docker container ls -a   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"   --filter "label=org.example.lifecycle=ephemeral"
 ```
 
-Sau khi xác nhận danh sách chỉ chứa tài nguyên tạm thuộc đúng dự án, có thể dùng lệnh prune có cùng bộ lọc để xóa container đã dừng:
+After confirming the list contains only temporary resources from the intended project, run prune with the same filters to remove stopped containers:
 
 ```bash
 docker container prune   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"   --filter "label=org.example.lifecycle=ephemeral"
 ```
 
-Các lệnh prune chỉ xóa đối tượng thỏa điều kiện của lệnh đó, nhưng vẫn cần kiểm tra danh sách trước khi chạy. `docker container prune` chỉ xóa container đã dừng; nó không dừng container đang chạy.
+Prune commands only remove objects meeting that command's criteria, yet you should still verify the list beforehand. `docker container prune` removes only stopped containers; it does not stop running containers.
 
-Network không còn được sử dụng có thể được dọn theo label:
+Unused networks can be cleaned up by label:
 
 ```bash
 docker network prune   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"   --filter "label=org.example.lifecycle=ephemeral"
 ```
 
-Với volume, cần cẩn trọng hơn vì volume không còn được gắn vào container vẫn có thể chứa dữ liệu cần giữ. Có thể liệt kê volume theo label trước:
+Be extra careful with volumes because unattached volumes may still hold data worth keeping. List matching volumes first:
 
 ```bash
 docker volume ls   --filter "label=org.example.project=catalog"   --filter "label=org.example.environment=dev"   --filter "label=org.example.lifecycle=ephemeral"
 ```
 
-Chỉ khi đã xác nhận các volume đó thực sự tạm thời và không cần dữ liệu, mới cân nhắc `docker volume prune --all` với cùng bộ lọc label. `--all` cho phép prune cả named volume không còn được sử dụng; đây là thao tác có thể xóa dữ liệu. Label `persistent` cần được duy trì cho volume dữ liệu cần giữ.
+Only once you have confirmed those volumes are truly temporary and their data is unneeded should you consider `docker volume prune --all` with the same label filters. `--all` allows pruning unused named volumes; this operation can delete data. Keep the `persistent` label on data volumes that must be preserved.
 
-Không nên dùng `docker system prune` như cách dọn dẹp mặc định trên một engine dùng chung cho nhiều bài lab. Lệnh này có phạm vi rộng và có thể ảnh hưởng đến tài nguyên ngoài project đang làm. Chọn đúng loại tài nguyên, project, environment và lifecycle trước khi xóa.
+Do not use `docker system prune` as the default cleanup method on an engine shared across multiple labs. That command has broad scope and can affect resources outside your current project. Select the exact resource type, project, environment, and lifecycle before deleting.
 
-## 8. Thiết kế quy ước label có thể mở rộng
+## 8. Designing an Extensible Label Convention
 
-Một quy ước tốt cần được thống nhất trước khi nhiều người hoặc script cùng sử dụng. Có thể chia label thành các nhóm:
+A good convention should be agreed upon before multiple people or scripts adopt it. Labels can be grouped into categories:
 
-| Nhóm metadata | Khóa gợi ý | Ví dụ |
+| Metadata group | Suggested keys | Examples |
 |---|---|---|
-| Nhận diện | `org.example.project`, `org.example.component` | `catalog`, `api` |
-| Môi trường | `org.example.environment` | `dev`, `test`, `prod` |
-| Sở hữu | `org.example.owner`, `org.example.team` | `platform-team` |
-| Vòng đời | `org.example.lifecycle`, `org.example.expires-at` | `ephemeral`, `2026-12-15` |
-| Mục đích | `org.example.purpose`, `org.example.lab-id` | `training-lab`, `lab-04` |
-| Truy xuất nguồn gốc | `org.example.version`, `org.example.revision` | `1.2.0`, `a1b2c3d` |
+| Identification | `org.example.project`, `org.example.component` | `catalog`, `api` |
+| Environment | `org.example.environment` | `dev`, `test`, `prod` |
+| Ownership | `org.example.owner`, `org.example.team` | `platform-team` |
+| Lifecycle | `org.example.lifecycle`, `org.example.expires-at` | `ephemeral`, `2026-12-15` |
+| Purpose | `org.example.purpose`, `org.example.lab-id` | `training-lab`, `lab-04` |
+| Traceability | `org.example.version`, `org.example.revision` | `1.2.0`, `a1b2c3d` |
 
-Khi thiết kế:
+When designing:
 
-1. Chọn namespace khóa thuộc quyền quản lý của tổ chức hoặc nhóm.
-2. Ghi lại danh sách khóa, kiểu giá trị và ý nghĩa của từng giá trị.
-3. Chuẩn hóa chữ thường, dấu phân tách và cách viết giá trị.
-4. Chọn một vài label bắt buộc cho mọi tài nguyên do nhóm tạo, chẳng hạn project, environment và owner.
-5. Bổ sung lifecycle cho tài nguyên có thể tự động dọn dẹp.
-6. Đưa label vào Dockerfile, Compose file hoặc script tạo tài nguyên để giảm thao tác thủ công.
-7. Kiểm tra label thực tế bằng inspect sau khi tạo.
-8. Không dùng label để lưu secret, token, mật khẩu hoặc dữ liệu cá nhân.
+1. Pick a key namespace owned by your organization or team.
+2. Document the list of keys, value formats, and meanings of each value.
+3. Standardize lowercase, separators, and value formatting.
+4. Choose a small set of mandatory labels for every team-created resource, such as project, environment, and owner.
+5. Add a lifecycle label for resources eligible for automated cleanup.
+6. Put labels in Dockerfiles, Compose files, or provisioning scripts to reduce manual effort.
+7. Verify actual labels using inspect after creation.
+8. Never use labels to store secrets, tokens, passwords, or personal data.
 
-Không nên tạo quá nhiều khóa không có người sử dụng. Mỗi label cần hỗ trợ một hoạt động cụ thể như tìm kiếm, kiểm kê, phân quyền ở lớp công cụ bên ngoài, báo cáo hoặc dọn dẹp.
+Avoid creating too many unused keys. Every label should support a concrete action such as searching, inventorying, external tooling authorization, reporting, or cleanup.
 
-Label của Docker thường được gắn khi tạo đối tượng. Với container đã tồn tại, không có lệnh `docker container update` tổng quát để sửa bộ label như sửa cấu hình CPU hoặc memory. Nếu cần thay đổi label của container, thường phải tạo lại container với cấu hình mới. Với tài nguyên Compose, hãy cập nhật file Compose và triển khai lại để các đối tượng được tạo với metadata mong muốn.
+Docker labels are typically applied at object creation time. For existing containers, there is no general `docker container update` flag to edit labels the way CPU or memory limits can be updated. Changing a container's labels usually requires recreating the container with the updated configuration. For Compose resources, update the Compose file and redeploy so objects are recreated with the desired metadata.
 
-## 9. Tách tài nguyên trong môi trường nhiều người dùng
+## 9. Separating Resources in Multi-User Environments
 
-Khi nhiều học viên dùng chung một Docker Engine, quy ước project name cần bao gồm mã người dùng hoặc nhóm để tránh trùng lặp. Ví dụ:
+When multiple learners share one Docker Engine, project naming conventions should include a user or team identifier to avoid collisions. Examples:
 
 ```text
 catalog-dev-learner01
@@ -371,37 +371,37 @@ catalog-dev-learner02
 catalog-test-team-a
 ```
 
-Mỗi project vẫn có thể dùng chung bộ label chuẩn, đồng thời thêm `org.example.learner` hoặc `org.example.team` nếu cần phân loại. Khi lọc, kết hợp project, environment và owner để thu hẹp tập kết quả.
+Each project can still use the shared standard label set while adding `org.example.learner` or `org.example.team` when filtering is needed. When querying, combine project, environment, and owner to narrow results.
 
-Trước khi chạy lệnh có thể thay đổi hoặc xóa tài nguyên, xác định Docker context đang hoạt động:
+Before running commands that modify or delete resources, check the active Docker context:
 
 ```bash
 docker context show
 docker info
 ```
 
-Docker CLI thao tác trên daemon mà context hiện tại trỏ tới. Nếu context trỏ đến host từ xa, các lệnh tạo, inspect hoặc prune tác động lên host đó. Đừng giả định terminal đang kết nối với Docker Engine cục bộ.
+The Docker CLI acts on the daemon pointed to by the current context. If the context points to a remote host, create, inspect, or prune commands execute on that host. Never assume the terminal is connected to a local Docker Engine.
 
-Cũng cần phân biệt tổ chức tài nguyên với kiểm soát truy cập. Người có quyền điều khiển Docker daemon thường có quyền rất rộng đối với host. Label `owner=learner01` không giới hạn người khác xóa container hoặc mount volume nếu họ cũng có quyền điều khiển daemon. Khi cần tách biệt người dùng thực sự, hãy dùng daemon hoặc VM riêng, quyền truy cập hệ điều hành, môi trường thực thi biệt lập hay nền tảng quản trị nhiều tenant có cơ chế authorization rõ ràng.
+Also distinguish resource organization from access control. Anyone with permission to control the Docker daemon usually holds very broad privileges over the host. A label like `owner=learner01` does not stop another person from deleting the container or mounting a volume if they also have daemon control. When true user isolation is needed, use separate daemons or VMs, OS-level access controls, isolated execution environments, or a multi-tenant platform with explicit authorization.
 
-## 10. Bài thực hành: tạo, lọc và dọn một project riêng
+## 10. Hands-On Lab: Creating, Filtering, and Cleaning Up an Isolated Project
 
-Thực hiện bài lab sau để kiểm tra quy ước tên và label từ lúc tạo tài nguyên đến khi thu dọn.
+Follow this lab to test naming conventions and labels from resource creation through cleanup.
 
-**Bước 1: Xác định engine và project name.**
+**Step 1: Verify the engine and project name.**
 
 ```bash
 docker context show
 docker compose -p inventory-dev version
 ```
 
-Dùng một project name riêng cho bài thực hành. Nếu làm việc trên engine chung, thêm mã học viên vào project name để tránh trùng với người khác.
+Use a dedicated project name for this lab. If working on a shared engine, add a learner ID to the project name to avoid colliding with others.
 
-**Bước 2: Tạo file Compose.**
+**Step 2: Create the Compose file.**
 
-Tạo file `compose.yaml` với hai service, một network và một volume. Mỗi service, network và volume cần có label project, environment và owner. Gắn `lifecycle=ephemeral` cho container/network và `lifecycle=persistent` cho volume cần giữ.
+Create `compose.yaml` with two services, one network, and one volume. Each service, network, and volume must have project, environment, and owner labels. Attach `lifecycle=ephemeral` to containers/networks and `lifecycle=persistent` to the volume to retain.
 
-**Bước 3: Kiểm tra cấu hình và khởi chạy.**
+**Step 3: Validate config and start the stack.**
 
 ```bash
 docker compose -p inventory-dev config
@@ -409,7 +409,7 @@ docker compose -p inventory-dev up -d
 docker compose -p inventory-dev ps
 ```
 
-**Bước 4: Lọc theo metadata.**
+**Step 4: Filter by metadata.**
 
 ```bash
 docker ps -a --filter "label=org.example.project=inventory" --filter "label=org.example.environment=dev"
@@ -417,40 +417,39 @@ docker network ls --filter "label=org.example.project=inventory"
 docker volume ls --filter "label=org.example.project=inventory"
 ```
 
-Ghi lại những tài nguyên được tìm thấy. Đối chiếu tên sinh ra với project name và label đã khai báo.
+Record the resources found. Match generated names against the declared project name and labels.
 
-**Bước 5: Kiểm tra metadata.**
+**Step 5: Inspect metadata.**
 
-Dùng `docker inspect` với một container và một volume để xác nhận các label đã được gắn. Nếu label thiếu, kiểm tra vị trí khai báo trong file Compose và tạo lại tài nguyên cần thiết.
+Run `docker inspect` on one container and one volume to verify the labels were attached. If labels are missing, check where they are declared in the Compose file and recreate the affected resources.
 
-**Bước 6: Dừng project và kiểm tra dữ liệu.**
+**Step 6: Stop the project and verify data.**
 
 ```bash
 docker compose -p inventory-dev down
 docker volume ls --filter "label=org.example.project=inventory"
 ```
 
-Xác nhận volume persistent vẫn còn. Nếu cần tiếp tục bài lab, chạy lại `docker compose -p inventory-dev up -d` và kiểm tra dữ liệu trong volume. Chỉ xóa volume khi bài thực hành đã kết thúc và dữ liệu không còn cần thiết.
+Confirm the persistent volume still exists. If continuing the lab, run `docker compose -p inventory-dev up -d` again and inspect the data in the volume. Delete the volume only when the lab is finished and the data is no longer needed.
 
-Kết quả mong đợi là người học có thể nhận diện toàn bộ tài nguyên của một project, lọc chúng theo metadata và dọn đúng phạm vi mà vẫn giữ được dữ liệu persistent.
+The expected outcome is that learners can identify every resource belonging to a project, filter them by metadata, and clean up the exact intended scope while preserving persistent data.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-**Tên tài nguyên bị trùng.** Kiểm tra `docker ps -a`, `docker network ls` hoặc `docker volume ls` trên đúng context. Đặt project name khác hoặc xóa tài nguyên cũ sau khi xác nhận không còn được sử dụng.
+**Resource name collisions.** Check `docker ps -a`, `docker network ls`, or `docker volume ls` in the right context. Choose a different project name or remove old resources after confirming they are unused.
 
-**Label không xuất hiện trong kết quả lọc.** Kiểm tra chính tả khóa và giá trị, loại tài nguyên đã được gắn label hay chưa, và lệnh đang truy vấn đúng Docker context. Label filter so khớp giá trị; `dev` và `development` là hai giá trị khác nhau.
+**Labels missing from filter results.** Verify spelling of keys and values, whether the resource type actually received the label, and that the command queries the right Docker context. Label filters perform exact value matches; `dev` and `development` are two distinct values.
 
-**Compose tạo tên khác dự kiến.** Kiểm tra project name thực tế, tùy chọn `-p`, biến `COMPOSE_PROJECT_NAME`, thuộc tính `name` và cấu hình tên tùy chỉnh trong file Compose. Dùng `docker compose ls` để xem project đang được quản lý.
+**Compose generates unexpected names.** Check the effective project name, `-p` flag, `COMPOSE_PROJECT_NAME` variable, `name` attribute, and custom container/network/volume names in the Compose file. Run `docker compose ls` to view managed projects.
 
-**Dọn dẹp làm mất dữ liệu.** Kiểm tra label lifecycle và loại tài nguyên trước khi prune. Container và network thường có thể tạo lại; volume có thể chứa dữ liệu lâu dài. Không gắn nhãn `ephemeral` cho volume cần giữ.
+**Cleanup causes data loss.** Inspect the lifecycle label and resource type before pruning. Containers and networks can usually be recreated; volumes can store long-lived data. Never tag a volume you need to keep as `ephemeral`.
 
-**Tưởng label là cơ chế phân quyền.** Label giúp lọc và phân loại. Cần dùng quyền hệ điều hành, giới hạn truy cập daemon hoặc nền tảng quản lý có authorization để kiểm soát ai được phép thao tác.
+**Mistaking labels for access control.** Labels assist with filtering and classification. Use OS permissions, daemon access restrictions, or an authorization-capable management platform to control who can perform operations.
 
-**Tài nguyên ở nhầm máy chủ.** Xác nhận `docker context show` trước khi chạy lệnh. Tên project giống nhau trên hai context khác nhau không có nghĩa chúng thuộc cùng một engine.
+**Resources on the wrong server.** Confirm `docker context show` before running commands. Identical project names on two different contexts do not belong to the same engine.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Quy ước tên và label là nền tảng để tổ chức tài nguyên container khi nhiều bài lab hoặc dự án cùng sử dụng một engine. Tên giúp người vận hành tham chiếu nhanh đến container, network, volume và image; label cung cấp metadata nhất quán để tìm kiếm, kiểm kê, tự động hóa và dọn dẹp theo dự án, môi trường, chủ sở hữu và vòng đời.
+Naming conventions and labels form the foundation for organizing container resources when multiple labs or projects share an engine. Names help operators quickly reference containers, networks, volumes, and images; labels supply consistent metadata for searching, inventorying, automation, and cleanup by project, environment, owner, and lifecycle.
 
-Hãy chọn project name riêng cho mỗi môi trường hoặc người học, gắn label ngay khi tạo tài nguyên, kiểm tra bằng các lệnh lọc và xác định đúng Docker context trước khi thao tác. Phân loại rõ tài nguyên tạm và dữ liệu cần giữ sẽ giúp quá trình thực hành có trật tự, giảm xung đột và tránh xóa nhầm dữ liệu.
-
+Choose a distinct project name per environment or learner, attach labels upon resource creation, verify with filter commands, and confirm the right Docker context before operating. Clearly separating temporary resources from data worth keeping keeps practice orderly, prevents collisions, and avoids accidental data loss.

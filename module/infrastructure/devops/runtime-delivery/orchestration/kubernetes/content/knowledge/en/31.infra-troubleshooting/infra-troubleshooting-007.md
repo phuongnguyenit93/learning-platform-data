@@ -1,58 +1,58 @@
-# PVC Pending, volume không attach hoặc không mount được
+# PVC Pending, Volume Fails to Attach, or Volume Fails to Mount
 
-Một Pod có thể không khởi động dù image, command và cấu hình ứng dụng đều hợp lệ. Nguyên nhân đôi khi nằm ở **PersistentVolumeClaim (PVC) chưa được cấp phát**, **volume đã bind nhưng không attach được vào Node**, hoặc **volume attach thành công nhưng kubelet không mount được vào container**. Ba lỗi này có thể cùng xuất hiện dưới trạng thái Pod `Pending` hoặc `ContainerCreating`, nhưng thuộc các giai đoạn khác nhau của đường đi lưu trữ.
+A Pod may fail to start even when its image, command, and application configuration are all valid. Sometimes the cause lies in an unprovisioned **PersistentVolumeClaim (PVC)**, a **bound volume that fails to attach to the Node**, or a **successfully attached volume that kubelet cannot mount into the container**. All three failures can surface as Pod `Pending` or `ContainerCreating`, yet they belong to different stages of the storage path.
 
-Bài học thuộc chương **Chẩn đoán hạ tầng** trong module Kubernetes. Mục tiêu là đọc trạng thái mong muốn và trạng thái thực tế của Pod, PVC, PersistentVolume (PV), StorageClass, Node và CSI driver; khoanh vùng lỗi provisioning, binding, scheduling, attach, mount; phân biệt lỗi API/controller với lỗi backend storage hoặc kubelet; rồi chọn hành động vận hành **an toàn cho dữ liệu**. Trong các ví dụ, `app` là namespace giả định, `data-reports-0` là PVC, `reports-0` là Pod, `worker-2` là Node. Phải thay bằng tài nguyên thật khi thực hành.
+This lesson belongs to the **Infrastructure Troubleshooting** chapter in the Kubernetes module. The objective is to inspect desired state and actual state across Pod, PVC, PersistentVolume (PV), StorageClass, Node, and CSI driver; isolate errors across provisioning, binding, scheduling, attach, and mount; distinguish API/controller errors from storage backend or kubelet issues; and choose operational actions that are **safe for data**. In the examples, `app` is a sample namespace, `data-reports-0` is a PVC, `reports-0` is a Pod, and `worker-2` is a Node. Substitute real resources when practicing.
 
-## 1. Mô hình tư duy: một volume đi qua nhiều lớp
+## 1. Mental Model: A Volume Traverses Multiple Layers
 
-Đối với Pod sử dụng persistent storage, hành trình thông dụng là:
+For a Pod using persistent storage, the typical journey is:
 
 ```mermaid
 flowchart LR
-    A["Pod tham chiếu PVC"] --> B["PVC: yêu cầu dung lượng, access mode, StorageClass"]
+    A["Pod references PVC"] --> B["PVC: requests size, access mode, StorageClass"]
     B --> C{"Binding / Provisioning"}
-    C -->|Thành công| D["PV Bound: đại diện volume đã cấp phát"]
-    C -->|Lỗi| E["PVC Pending; kiểm tra SC, provisioner, topology"]
-    D --> F["Scheduler chọn Node khả thi"]
-    F --> G{"Attach nếu driver yêu cầu"}
-    G -->|Lỗi| H["FailedAttachVolume; kiểm tra Node, VolumeAttachment, backend"]
-    G -->|Thành công hoặc không cần attach| I["Kubelet/CSI stage, publish và mount"]
-    I -->|Lỗi| J["FailedMount; kiểm tra CSI Node, filesystem, quyền và mount options"]
-    I -->|Thành công| K["Container có thể khởi động và dùng volume"]
+    C -->|Success| D["PV Bound: represents provisioned volume"]
+    C -->|Error| E["PVC Pending; check SC, provisioner, topology"]
+    D --> F["Scheduler selects eligible Node"]
+    F --> G{"Attach if required by driver"}
+    G -->|Error| H["FailedAttachVolume; check Node, VolumeAttachment, backend"]
+    G -->|Success or attach not needed| I["Kubelet/CSI stage, publish, and mount"]
+    I -->|Error| J["FailedMount; check CSI Node, filesystem, permissions, and mount options"]
+    I -->|Success| K["Container can start and use volume"]
 ```
 
-Trong triển khai thực tế, thứ tự **binding và scheduling phụ thuộc `volumeBindingMode`**. Với `Immediate`, hệ thống cố provision/bind PVC sớm. Với `WaitForFirstConsumer`, hệ thống chờ Pod tiêu thụ PVC để scheduler cân nhắc topology trước khi volume được chọn hoặc provision. Một số driver không yêu cầu bước *controller attach*, nên không có VolumeAttachment tương ứng; không vì thiếu object đó mà kết luận volume lỗi.
+In real deployments, the order of **binding and scheduling depends on `volumeBindingMode`**. With `Immediate`, the system attempts to provision/bind the PVC right away. With `WaitForFirstConsumer`, the system waits for a consuming Pod so the scheduler can factor in topology before selecting or provisioning a volume. Some drivers do not require a *controller attach* step, so no `VolumeAttachment` object is created; do not conclude a volume is broken simply because that object is absent.
 
-### 1.1. Các tài nguyên và thành phần phải phân biệt
+### 1.1. Resources and components you must distinguish
 
-| Thành phần | Vai trò | Cách quan sát |
+| Component | Role | How to Inspect |
 | --- | --- | --- |
-| **Pod** | Khai báo volume cần dùng qua `spec.volumes[].persistentVolumeClaim.claimName` và mount vào container | `kubectl describe pod`, `kubectl get pod -o yaml` |
-| **PVC** | Yêu cầu storage, access mode, volume mode và lớp lưu trữ trong **namespace** | `kubectl get/describe pvc -n app` |
-| **PV** | Tài nguyên cấp cụm đại diện volume; có `claimRef`, `capacity`, `accessModes`, `nodeAffinity` tùy loại | `kubectl get/describe pv` |
-| **StorageClass (SC)** | Cấu hình provisioner/CSI driver, tham số backend, reclaim policy, binding mode | `kubectl get/describe storageclass` |
-| **CSI controller / external-provisioner / external-attacher** | Tạo volume và điều phối attach/detach tùy driver | Event PVC/PV, controller log nếu được cấp quyền |
-| **VolumeAttachment** | Theo dõi yêu cầu attach PV vào Node với các driver CSI yêu cầu attach | `kubectl get/describe volumeattachments` |
-| **CSI node plugin / kubelet** | Stage/publish volume, mount vào Pod và dọn khi Pod kết thúc | Event của Pod, log kubelet/CSI node nếu có quyền |
-| **Backend storage** | Volume, vùng lưu trữ, quota, quyền IAM/identity, attach API, tình trạng thực tế | Dashboard/metric/log nền tảng storage |
+| **Pod** | Declares required volumes via `spec.volumes[].persistentVolumeClaim.claimName` and mounts them into containers | `kubectl describe pod`, `kubectl get pod -o yaml` |
+| **PVC** | Storage request specifying size, access mode, volume mode, and storage class in a **namespace** | `kubectl get/describe pvc -n app` |
+| **PV** | Cluster-scoped resource representing a volume; carries `claimRef`, `capacity`, `accessModes`, and optional `nodeAffinity` | `kubectl get/describe pv` |
+| **StorageClass (SC)** | Configures the provisioner/CSI driver, backend parameters, reclaim policy, and binding mode | `kubectl get/describe storageclass` |
+| **CSI controller / external-provisioner / external-attacher** | Creates volumes and coordinates attach/detach depending on driver | PVC/PV Events, controller logs if authorized |
+| **VolumeAttachment** | Tracks PV-to-Node attach requests for CSI drivers requiring attach | `kubectl get/describe volumeattachments` |
+| **CSI node plugin / kubelet** | Stages/publishes volumes, mounts them into Pods, and cleans up on termination | Pod Events, kubelet/CSI node logs if authorized |
+| **Storage backend** | Underlying volume, storage pool, quotas, IAM/identity permissions, attach API, live health | Storage platform dashboards/metrics/logs |
 
-**PVC `Bound` chỉ chứng minh yêu cầu đã gắn với một PV.** Nó không bảo đảm backend healthy, volume đã attach tới đúng Node, filesystem đọc được hoặc ứng dụng có quyền ghi vào thư mục mount. Tương tự, Pod `ContainerCreating` có thể bị chặn ở image pull, network sandbox hoặc mount; cần đọc Event để xác định đúng nguyên nhân.
+**A `Bound` PVC only proves the claim is paired with a PV.** It does not guarantee the backend is healthy, the volume is attached to the right Node, the filesystem is readable, or the application has write permission on the mount directory. Similarly, Pod `ContainerCreating` can be blocked on image pull, network sandbox setup, or volume mount; read Events to identify the exact cause.
 
-### 1.2. Phân biệt triệu chứng ngay từ đầu
+### 1.2. Distinguish symptoms from the start
 
-| Triệu chứng | Vùng cần kiểm tra trước | Điều chưa thể kết luận |
+| Symptom | Area to Check First | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| PVC `Pending`, PV chưa liên kết | StorageClass, PVC Event, provisioner, PV matching, binding mode | Chưa thể nói lỗi kubelet mount |
-| PVC `Bound`, Pod `Pending`, `FailedScheduling` | Node, topology/zone, PV node affinity, taint, tài nguyên Node | Chưa chắc có lỗi attach |
-| PVC `Bound`, Pod `ContainerCreating`, `FailedAttachVolume` | VolumeAttachment, CSI controller, Node/backend, multi-attach | Không có nghĩa PVC cần tạo lại |
-| PVC `Bound`, Pod `ContainerCreating`, `FailedMount` | CSI node, kubelet, filesystem, mount options, Secret/permission | Không mặc nhiên là lỗi provisioning |
-| Pod chạy nhưng ứng dụng báo `Permission denied` | UID/GID, `fsGroup`, file permissions, SELinux, backend policy | Mount có thể đã thành công |
-| Pod cũ `Terminating`, Pod mới bị `Multi-Attach` | Node cũ, lease/fencing, attach/detach, StatefulSet/PVC | Force delete Pod cũ chưa chắc an toàn |
+| PVC `Pending`, no PV bound | StorageClass, PVC Events, provisioner, PV matching, binding mode | Cannot conclude a kubelet mount bug |
+| PVC `Bound`, Pod `Pending`, `FailedScheduling` | Nodes, topology/zone, PV node affinity, taints, Node resources | Does not prove an attach failure |
+| PVC `Bound`, Pod `ContainerCreating`, `FailedAttachVolume` | VolumeAttachment, CSI controller, Node/backend, multi-attach | Does not mean the PVC needs to be recreated |
+| PVC `Bound`, Pod `ContainerCreating`, `FailedMount` | CSI node, kubelet, filesystem, mount options, Secrets/permissions | Not automatically a provisioning error |
+| Pod running yet app reports `Permission denied` | UID/GID, `fsGroup`, file permissions, SELinux, backend policy | Mount may have already succeeded |
+| Old Pod `Terminating`, new Pod hits `Multi-Attach` | Old Node, leases/fencing, attach/detach, StatefulSet/PVC | Force-deleting the old Pod is not necessarily safe |
 
-## 2. Quy trình thu thập bằng chứng ban đầu
+## 2. Initial Evidence Collection Workflow
 
-Trước khi sửa StorageClass, PV, PVC hoặc Pod, xác minh đang ở **đúng cluster và namespace**. Nếu truy cập môi trường production, ghi Pod/PVC/PV UID và mốc thời gian; lỗi xảy ra trong rollout có thể liên quan hai Pod cùng lúc.
+Before editing a StorageClass, PV, PVC, or Pod, verify you are in the **right cluster and namespace**. In production environments, record Pod/PVC/PV UIDs and timestamps; errors during a rollout can involve two Pods simultaneously.
 
 ```bash
 kubectl config current-context
@@ -62,34 +62,34 @@ kubectl get storageclass
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-Tiếp theo, đi theo tham chiếu **Pod → PVC → PV → Node**:
+Next, follow the reference chain **Pod → PVC → PV → Node**:
 
 ```bash
-# Pod sử dụng volume nào? Container mount volume ở đâu?
+# Which volume does the Pod use? Where does the container mount it?
 kubectl -n app get pod reports-0 -o yaml
 kubectl -n app describe pod reports-0
 
-# Yêu cầu storage đã được chấp nhận/bind chưa?
+# Has the storage claim been accepted/bound?
 kubectl -n app get pvc data-reports-0 -o yaml
 kubectl -n app describe pvc data-reports-0
 
-# Nếu PVC Bound: tên PV nằm ở spec.volumeName.
+# If PVC is Bound: the PV name is in spec.volumeName.
 kubectl -n app get pvc data-reports-0 -o jsonpath='{.spec.volumeName}{"\n"}'
 
-# Nếu biết tên PV, thay <pv-name> bằng tên thực.
+# Once you know the PV name, replace <pv-name> with the actual name.
 kubectl describe pv <pv-name>
 kubectl get pv <pv-name> -o yaml
 ```
 
-Với một Pod có nhiều PVC, không suy luận chỉ từ PVC đầu tiên. Lệnh sau cho biết các volume tham chiếu PVC; volume khác như ConfigMap, Secret hoặc `emptyDir` sẽ để trống ở cột claim:
+For a Pod with multiple PVCs, do not infer solely from the first PVC. The following command shows which volumes reference PVCs; other volumes such as ConfigMap, Secret, or `emptyDir` will be blank in the claim column:
 
 ```bash
 kubectl -n app get pod reports-0 -o jsonpath='{range .spec.volumes[*]}{.name}{"\t"}{.persistentVolumeClaim.claimName}{"\n"}{end}'
 ```
 
-**Kết hợp Event ở cả Pod và PVC**: provisioning/binding thường phản ánh qua Event trên PVC; scheduling, attach và mount thường được thấy qua Event của Pod. Event được lưu trong thời gian giới hạn, có thể gộp các lần lặp; không có Event không chứng minh hoàn toàn không có lỗi. Đọc `reason` **cùng message nguyên văn**, thời điểm và object liên quan.
+**Combine Events from both the Pod and the PVC**: provisioning/binding usually appears in PVC Events; scheduling, attach, and mount usually appear in Pod Events. Events are retained for a limited time and repeated events may be aggregated; absence of Events does not prove absence of errors. Read `reason` **alongside the verbatim message**, timestamp, and involved object.
 
-Khi không có quyền xem tài nguyên cấp cụm như PV, StorageClass, VolumeAttachment hoặc Node, dùng `kubectl auth can-i` để ghi rõ giới hạn rồi chuyển thông tin cho quản trị viên:
+When lacking permission to view cluster-scoped resources such as PV, StorageClass, VolumeAttachment, or Nodes, use `kubectl auth can-i` to document the limitation and escalate to an administrator:
 
 ```bash
 kubectl auth can-i get pvc -n app
@@ -99,11 +99,11 @@ kubectl auth can-i list volumeattachments.storage.k8s.io
 kubectl auth can-i get nodes
 ```
 
-Lệnh `auth can-i` kiểm tra quyền đối với Kubernetes API, không xác nhận quyền truy cập backend storage hoặc cloud console.
+`auth can-i` checks permissions against the Kubernetes API—it does not verify backend storage or cloud console permissions.
 
-## 3. PVC Pending: xác định binding đang chờ hay provisioning thất bại
+## 3. PVC Pending: Determining Whether Binding Is Waiting or Provisioning Failed
 
-### 3.1. Kiểm tra PVC trước, không đoán theo Pod
+### 3.1. Check the PVC first; do not guess from the Pod
 
 ```bash
 kubectl -n app get pvc data-reports-0 -o yaml
@@ -111,7 +111,7 @@ kubectl -n app describe pvc data-reports-0
 kubectl get storageclass -o wide
 ```
 
-Một PVC minh họa:
+An illustrative PVC:
 
 ```yaml
 apiVersion: v1
@@ -129,19 +129,19 @@ spec:
   volumeMode: Filesystem
 ```
 
-PVC yêu cầu `20Gi` với `ReadWriteOnce` và class `fast-block`. Nếu chưa có PV phù hợp hoặc provisioner chưa tạo volume, PVC có thể ở `Pending`. Đọc các trường:
+The PVC requests `20Gi` with `ReadWriteOnce` and class `fast-block`. If no matching PV exists or the provisioner has not created a volume yet, the PVC stays `Pending`. Inspect these fields:
 
-- `spec.storageClassName`: storage class được yêu cầu (hoặc việc không yêu cầu class);
-- `spec.resources.requests.storage`: dung lượng yêu cầu;
-- `spec.accessModes`: quyền truy cập mà PV/driver cần đáp ứng;
-- `spec.volumeMode`: `Filesystem` hay `Block`;
-- `spec.selector`, `spec.volumeName`: ràng buộc/chỉ định PV thủ công nếu có;
-- `status.phase`, `status.capacity`, `status.accessModes`: kết quả binding sau khi controller xử lý;
-- Event `Provisioning`, `ProvisioningFailed`, `WaitForFirstConsumer`, `FailedBinding` hoặc message tương đương.
+- `spec.storageClassName`: requested storage class (or lack of one);
+- `spec.resources.requests.storage`: requested capacity;
+- `spec.accessModes`: access modes the PV/driver must satisfy;
+- `spec.volumeMode`: `Filesystem` or `Block`;
+- `spec.selector`, `spec.volumeName`: manual PV binding/targeting constraints, if set;
+- `status.phase`, `status.capacity`, `status.accessModes`: binding outcome after controller processing;
+- Events such as `Provisioning`, `ProvisioningFailed`, `WaitForFirstConsumer`, `FailedBinding`, or equivalent messages.
 
-Không sửa trực tiếp PVC ngay khi thấy `Pending`: cần xem liệu trạng thái đó là **chờ theo thiết kế** hay **lỗi thực sự**.
+Do not edit a PVC directly the moment you see `Pending`: determine whether that state is **waiting by design** or an **actual failure**.
 
-### 3.2. Phân biệt `Immediate` và `WaitForFirstConsumer`
+### 3.2. Distinguish `Immediate` and `WaitForFirstConsumer`
 
 ```bash
 kubectl get storageclass fast-block -o yaml
@@ -149,14 +149,14 @@ kubectl -n app describe pvc data-reports-0
 kubectl -n app get pods -o wide
 ```
 
-Các StorageClass có thuộc tính `volumeBindingMode`:
+StorageClasses carry the `volumeBindingMode` attribute:
 
-| Chế độ | Ý nghĩa | Hệ quả khi điều tra |
+| Mode | Meaning | Investigative Implication |
 | --- | --- | --- |
-| `Immediate` | Binding hoặc provisioning được thử ngay khi PVC tạo ra | PVC Pending lâu thường cần kiểm tra PV matching/provisioner/quota/backend |
-| `WaitForFirstConsumer` | Hoãn binding/provisioning cho đến khi có Pod tiêu thụ để tính topology | PVC Pending khi chưa có Pod phù hợp có thể **hoàn toàn bình thường** |
+| `Immediate` | Binding or provisioning is attempted as soon as the PVC is created | Long-running `Pending` typically warrants checking PV matching/provisioner/quotas/backend |
+| `WaitForFirstConsumer` | Delays binding/provisioning until a consuming Pod exists so topology can be evaluated | PVC remaining `Pending` when no eligible Pod exists may be **completely normal** |
 
-Ví dụ `StorageClass`:
+Example `StorageClass`:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -171,15 +171,15 @@ parameters:
   type: ssd
 ```
 
-`csi.example.com` chỉ là tên CSI driver minh họa, không phải driver triển khai được nếu không có thành phần tương ứng.
+`csi.example.com` is only an illustrative CSI driver name and cannot be deployed without a corresponding driver installation.
 
-Với `WaitForFirstConsumer`, hãy kiểm tra một **Pod tiêu thụ PVC** có tồn tại hay không, Pod có bị `FailedScheduling` vì resource/taint/node affinity không, và driver có hỗ trợ topology phù hợp không. Khi Pod bị đặt `spec.nodeName` trực tiếp, scheduler có thể bị bỏ qua và PVC với `WaitForFirstConsumer` không được provision đúng quy trình; thường dùng `nodeSelector` hoặc node affinity thay vì ép `nodeName` trong trường hợp này.
+With `WaitForFirstConsumer`, check whether a **consuming Pod** exists, whether the Pod is stuck in `FailedScheduling` due to resources/taints/node affinity, and whether the driver supports the required topology. When a Pod sets `spec.nodeName` directly, the scheduler can be bypassed and `WaitForFirstConsumer` PVCs may not provision properly; use `nodeSelector` or node affinity rather than forcing `nodeName` in this scenario.
 
-**Kết luận đúng:** chỉ riêng `PVC Pending` chưa đủ để chẩn đoán lỗi nếu class đang chờ first consumer; cần biết trạng thái Pod và scheduler.
+**Correct conclusion:** `PVC Pending` alone is insufficient to diagnose a failure if the class is waiting for its first consumer; you must also check Pod and scheduler state.
 
-### 3.3. StorageClass không tồn tại, không mặc định hoặc cấu hình sai
+### 3.3. StorageClass missing, no default, or misconfigured
 
-Quan sát:
+Observe:
 
 ```bash
 kubectl get storageclass
@@ -187,15 +187,15 @@ kubectl get storageclass fast-block -o yaml
 kubectl -n app describe pvc data-reports-0
 ```
 
-Các khả năng thường gặp:
+Common causes:
 
-1. PVC khai báo `storageClassName: fast-block` nhưng cụm **không có StorageClass tên đó**.
-2. StorageClass có `provisioner` không trùng tên driver đang vận hành, hoặc CSI provisioner chưa khỏe.
-3. Cluster không có **default StorageClass** trong khi PVC không chỉ định class và không có PV phù hợp. Cần xem hành vi gán default class theo phiên bản/cấu hình cụm.
-4. PVC khai báo `storageClassName: ""`: yêu cầu **không dùng class**, khác với field bị bỏ trống. Không mong chờ dynamic provisioning theo default StorageClass từ PVC này.
-5. `StorageClass.parameters` hoặc topology không được driver hỗ trợ; controller báo lỗi provisioning.
+1. PVC specifies `storageClassName: fast-block`, yet the cluster **has no StorageClass by that name**.
+2. StorageClass specifies a `provisioner` that does not match any active driver, or the CSI provisioner is unhealthy.
+3. The cluster lacks a **default StorageClass** while the PVC omits a class and no matching static PV exists. Check default-class assignment behavior for your cluster version/configuration.
+4. PVC sets `storageClassName: ""`: explicitly requests **no storage class**, which differs from omitting the field. Do not expect dynamic provisioning from a default StorageClass for this PVC.
+5. `StorageClass.parameters` or topology are unsupported by the driver; controller reports provisioning errors.
 
-Ví dụ Event (minh họa):
+Example Event (illustrative):
 
 ```text
 Warning  ProvisioningFailed  persistentvolumeclaim/data-reports-0
@@ -203,13 +203,13 @@ failed to provision volume with StorageClass "fast-block":
 rpc error: code = PermissionDenied desc = create volume denied
 ```
 
-Đây là lỗi khi CSI controller gọi backend, không thể giải quyết chỉ bằng restart ứng dụng trong Pod. Kiểm tra driver, quyền service account/cloud identity và chính sách backend qua đội vận hành hạ tầng.
+This is a failure when the CSI controller calls the backend and cannot be resolved by restarting the application inside the Pod. Check the driver, service account/cloud identity permissions, and backend policies through the infrastructure operations team.
 
-**Không thay đổi `storageClassName` trên PVC `Bound` như một thao tác “đổi đĩa” đơn giản.** Các thuộc tính PVC/PV thường có giới hạn bất biến; cần thiết kế migration/snapshot/restore hoặc quy trình thay thế volume theo ứng dụng.
+**Never treat changing `storageClassName` on a `Bound` PVC as a simple "disk swap".** PVC/PV attributes generally have immutability constraints; design a migration, snapshot/restore, or application-level volume replacement procedure instead.
 
-### 3.4. Static PV không tương thích PVC
+### 3.4. Static PV incompatible with PVC
 
-Nếu cụm sử dụng PV cấp phát sẵn, PVC chỉ bind được với PV tương thích và đủ điều kiện. Kiểm tra:
+If the cluster uses pre-provisioned PVs, a PVC can bind only to a compatible and eligible PV. Inspect:
 
 ```bash
 kubectl get pv
@@ -217,33 +217,33 @@ kubectl get pv <pv-name> -o yaml
 kubectl -n app get pvc data-reports-0 -o yaml
 ```
 
-Các yếu tố matching quan trọng:
+Key matching factors:
 
-| Yếu tố | PVC | PV | Tình huống gây Pending |
+| Factor | PVC | PV | Condition Causing Pending |
 | --- | --- | --- | --- |
-| StorageClass | `storageClassName` | `storageClassName` | Class không khớp |
-| Capacity | `requests.storage` | `capacity.storage` | PV nhỏ hơn yêu cầu |
-| Access mode | `accessModes` | `accessModes` | PV không đáp ứng access modes PVC yêu cầu |
-| Volume mode | `volumeMode` | `volumeMode` | `Block` và `Filesystem` không tương thích |
-| Selector | `selector.matchLabels`/`matchExpressions` | `metadata.labels` | Không có PV thỏa selector |
-| Claim binding | `volumeName` nếu có | `claimRef`, `status.phase` | PV đã bound/giữ cho claim khác hoặc ở `Released` |
-| Topology | Pod + scheduler | `nodeAffinity` | Có thể bind được nhưng không có Node tương thích để chạy Pod |
+| StorageClass | `storageClassName` | `storageClassName` | Class mismatch |
+| Capacity | `requests.storage` | `capacity.storage` | PV smaller than requested |
+| Access mode | `accessModes` | `accessModes` | PV lacks access modes requested by PVC |
+| Volume mode | `volumeMode` | `volumeMode` | `Block` and `Filesystem` are incompatible |
+| Selector | `selector.matchLabels`/`matchExpressions` | `metadata.labels` | No PV matches selector |
+| Claim binding | `volumeName` if set | `claimRef`, `status.phase` | PV already bound/reserved for another claim or in `Released` |
+| Topology | Pod + scheduler | `nodeAffinity` | May bind yet have no compatible Node to run the Pod |
 
-PV ở `Released` **không mặc nhiên là `Available` để PVC mới sử dụng**: dữ liệu cũ và `claimRef` cần xử lý theo chính sách reclaim và quy trình phục hồi có thẩm quyền. Không xóa `claimRef` hoặc PV để ép bind mà chưa đánh giá dữ liệu.
+A PV in `Released` **does not automatically become `Available` for a new PVC**: existing data and `claimRef` must be handled according to reclaim policies and authorized recovery procedures. Never clear `claimRef` or delete a PV to force binding without assessing the underlying data.
 
-PVC có `selector` thường được dùng để chọn PV tĩnh; việc chỉ định selector không bảo đảm dynamic provisioning tự tạo volume khớp selector. Đọc Event/provisioner behavior và thiết kế lại binding khi cần.
+PVCs with `selector` are typically used to bind static PVs; specifying a selector does not guarantee dynamic provisioning will create a volume matching that selector. Check Events/provisioner behavior and redesign binding when necessary.
 
-### 3.5. Quota, dung lượng backend, snapshot và tham số provisioning
+### 3.5. Quotas, backend capacity, snapshots, and provisioning parameters
 
-Lỗi provisioning có thể do:
+Provisioning failures can stem from:
 
-- **Quota namespace:** ResourceQuota giới hạn tổng `requests.storage`, số PVC hoặc storage class cụ thể.
-- **Quota cloud/backend:** hết số lượng volume, dung lượng, IOPS hoặc API rate limit.
-- **Vùng đặt volume:** zone/region không có capacity hay không tương thích Node đã chọn.
-- **Driver/sidecar:** controller CSI hoặc external-provisioner không hoạt động, lỗi credential, timeout, webhook hoặc network.
-- **Nguồn dữ liệu:** PVC tạo từ snapshot/clone nhưng snapshot nguồn chưa Ready, không tồn tại, sai driver hoặc thiếu quyền.
+- **Namespace quota:** a `ResourceQuota` limiting total `requests.storage`, PVC count, or a specific storage class.
+- **Cloud/backend quota:** volume count, total capacity, IOPS limits, or API rate limits exhausted.
+- **Volume placement:** target zone/region lacks capacity or is incompatible with the selected Node.
+- **Driver/sidecars:** CSI controller or `external-provisioner` down, credential errors, timeouts, webhooks, or network failures.
+- **Data source:** PVC created from a snapshot/clone where the source snapshot is not Ready, missing, uses a different driver, or lacks permissions.
 
-Các lệnh đọc liên quan:
+Relevant read-only commands:
 
 ```bash
 kubectl -n app get resourcequota
@@ -252,11 +252,11 @@ kubectl -n app get pvc data-reports-0 -o yaml
 kubectl get csidrivers
 ```
 
-`ResourceQuota` chỉ giải thích phần quota của Kubernetes; backend storage có thể áp hạn mức riêng. Khi thiếu quyền hoặc không có log CSI controller, cung cấp message `ProvisioningFailed`, StorageClass, namespace, PVC UID, thời gian và driver cho đội hạ tầng để kiểm tra.
+`ResourceQuota` explains only Kubernetes-level quotas; backend storage may enforce separate limits. When lacking permissions or CSI controller logs, provide the `ProvisioningFailed` message, StorageClass, namespace, PVC UID, timestamp, and driver to the infrastructure team for inspection.
 
-## 4. PVC đã Bound nhưng volume không attach được
+## 4. PVC Is Bound, Yet Volume Fails to Attach
 
-Sau binding, Pod cần được scheduler đặt lên Node phù hợp. Với nhiều block-volume CSI driver, control plane thực hiện thao tác attach (tương ứng `ControllerPublishVolume`) trước khi Node mount volume. Lỗi attach thường phản ánh trong Event của Pod:
+After binding, the scheduler must place the Pod onto an eligible Node. For many block-volume CSI drivers, the control plane executes an attach operation (`ControllerPublishVolume`) before the Node mounts the volume. Attach failures typically show up in Pod Events:
 
 ```text
 Warning  FailedAttachVolume  pod/reports-0
@@ -264,7 +264,7 @@ Multi-Attach error for volume "pvc-...":
 Volume is already used by pod(s) ...
 ```
 
-hoặc:
+or:
 
 ```text
 Warning  FailedAttachVolume  pod/reports-0
@@ -272,7 +272,7 @@ AttachVolume.Attach failed for volume "pvc-...":
 rpc error: code = DeadlineExceeded desc = attach operation timed out
 ```
 
-### 4.1. Kiểm tra quan hệ PV, Pod và Node
+### 4.1. Check relationships between PV, Pod, and Node
 
 ```bash
 kubectl -n app get pod reports-0 -o wide
@@ -283,9 +283,9 @@ kubectl describe pv <pv-name>
 kubectl get nodes -o wide
 ```
 
-Xác minh `spec.nodeName` của Pod, `nodeAffinity` của PV (nếu có), topology zone/region của backend và Node đang Ready hay không. PV thuộc zone A thường không thể attach một block volume zonal vào Node zone B. Scheduler thường cố xét các ràng buộc PV, nhưng sự cố topology, ràng buộc thủ công hoặc trạng thái hạ tầng thay đổi vẫn có thể gây lỗi.
+Verify the Pod's `spec.nodeName`, the PV's `nodeAffinity` (if present), the backend's zone/region topology, and whether the Node is Ready. A PV located in zone A generally cannot be attached as a zonal block volume to a Node in zone B. The scheduler normally evaluates PV constraints, though topology issues, manual constraints, or changing infrastructure state can still trigger errors.
 
-### 4.2. Quan sát VolumeAttachment khi CSI driver dùng attach
+### 4.2. Inspect VolumeAttachment when the CSI driver uses attach
 
 ```bash
 kubectl get volumeattachments.storage.k8s.io
@@ -294,49 +294,49 @@ kubectl get volumeattachment <volumeattachment-name> -o yaml
 kubectl get csidrivers -o yaml
 ```
 
-Với VolumeAttachment liên quan tới PV đang dùng, xem:
+For the `VolumeAttachment` linked to the PV in use, check:
 
-- `spec.source.persistentVolumeName`: đúng PV?
-- `spec.nodeName`: attach tới đúng Node mới?
-- `spec.attacher`: đúng driver?
-- `status.attached`: `true` hay `false`?
-- `status.attachError.message` / `status.detachError.message`: controller trả lỗi gì?
-- `metadata.deletionTimestamp` hoặc finalizer: đang xử lý detach hay đã mắc kẹt?
+- `spec.source.persistentVolumeName`: right PV?
+- `spec.nodeName`: attaching to the intended new Node?
+- `spec.attacher`: right driver?
+- `status.attached`: `true` or `false`?
+- `status.attachError.message` / `status.detachError.message`: what error did the controller return?
+- `metadata.deletionTimestamp` or finalizers: currently detaching or stuck?
 
-**Không phải mọi driver đều tạo VolumeAttachment.** Với driver có `CSIDriver.spec.attachRequired: false`, hoặc loại volume không đi qua controller attach, bước attach có thể bỏ qua; khi đó chẩn đoán dựa vào Event mount, CSI node, kubelet và backend. Việc không thấy VolumeAttachment không đủ chứng minh controller bị thiếu.
+**Not every driver creates VolumeAttachments.** For drivers with `CSIDriver.spec.attachRequired: false` or volume types that skip controller attach, the attach step is bypassed; diagnose using mount Events, CSI node, kubelet, and the backend instead. Absence of a `VolumeAttachment` does not prove a controller is missing.
 
-### 4.3. `Multi-Attach` và truy vết Pod cũ
+### 4.3. `Multi-Attach` and tracing the old Pod
 
-`ReadWriteOnce` (RWO) là access mode **đọc/ghi trên một Node** trong các điều kiện storage hỗ trợ, **không phải cam kết chỉ một Pod sử dụng PVC**. Nhiều Pod trên cùng một Node có thể dùng cùng PVC RWO nếu driver/ứng dụng cho phép; nhiều block-volume backend thường không cho attach cùng volume vào hai Node đồng thời.
+`ReadWriteOnce` (RWO) means **read-write access on a single Node** under supported storage conditions—**not a guarantee that only one Pod uses the PVC**. Multiple Pods on the same Node can share an RWO PVC if the driver and application permit; many block-volume backends refuse to attach the same volume to two Nodes simultaneously.
 
-Nếu Pod cũ của StatefulSet `reports-0` đã bị xóa khỏi API nhưng Node cũ mất kết nối, volume có thể vẫn đang attached và process cũ có thể đang chạy. Force delete Pod cũ **không tự xác nhận** detach hoặc dừng writer.
+If an old Pod of StatefulSet `reports-0` was deleted from the API while its old Node lost connectivity, the volume may remain attached and the old process may still be running. Force-deleting the old Pod **does not guarantee** the volume is detached or the old writer stopped.
 
-Trình tự an toàn:
+Safe sequence:
 
-1. Xác định PV, backend volume ID, Node đang attached và Node Pod mới cần chạy.
-2. Kiểm tra Pod cũ có `Terminating`, Node cũ có `NotReady/Unknown` và tiến trình có thể còn sống không.
-3. Với database hoặc workload stateful, xác minh fencing, lease/quorum và tình trạng writer cũ theo runbook.
-4. Chỉ sau khi bảo đảm an toàn mới xét detach/recovery bằng phương thức do storage provider và đội hạ tầng hỗ trợ.
-5. Theo dõi Event mới, VolumeAttachment và trạng thái Pod mới sau khắc phục.
+1. Identify the PV, backend volume ID, currently attached Node, and target Node for the new Pod.
+2. Check whether the old Pod is `Terminating`, the old Node is `NotReady/Unknown`, and the process might still be alive.
+3. For databases or stateful workloads, verify fencing, lease/quorum, and old writer status per runbook.
+4. Only after safety is confirmed should you consider detaching/recovering via methods supported by the storage provider and infrastructure team.
+5. Monitor new Events, `VolumeAttachment`, and the new Pod's state after remediation.
 
-**Không xóa VolumeAttachment hoặc force detach volume thủ công như phương án đầu tiên.** API object và trạng thái storage thực tế có thể lệch nhau; xóa bừa có nguy cơ kích hoạt detach sai Node hoặc tạo hai writer cùng dữ liệu.
+**Never delete a VolumeAttachment or force-detach a volume manually as your first move.** API objects and live storage state can diverge; deleting blindly risks detaching from the wrong Node or creating two concurrent writers on the same data.
 
-### 4.4. Quyền, quota và controller CSI
+### 4.4. Permissions, quotas, and CSI controller
 
-Nếu Event trả `Unauthorized`, `PermissionDenied`, `DeadlineExceeded` hoặc lỗi API backend:
+If Events return `Unauthorized`, `PermissionDenied`, `DeadlineExceeded`, or backend API errors:
 
-- Kiểm tra CSI controller deployment, external-attacher và log tương ứng nếu được phân quyền.
-- Kiểm tra cloud identity/IAM, quyền attach và giới hạn số volume có thể gắn vào instance/Node.
-- Kiểm tra tình trạng backend, quota, API throttling, khả năng mạng và giới hạn attach của Node.
-- Đối chiếu Node ID được CSI đăng ký với instance thực, nhất là sau khi Node bị thay thế hoặc re-create.
+- Inspect the CSI controller Deployment, `external-attacher`, and their logs if authorized.
+- Check cloud identity/IAM, attach permissions, and per-instance/Node volume attachment limits.
+- Check backend health, quotas, API throttling, network reachability, and Node attach limits.
+- Cross-check the Node ID registered by CSI against the real instance, especially after a Node was replaced or recreated.
 
-Đầu ra `kubectl describe pod` thường đủ để xác định chủ đề cần chuyển tuyến, nhưng không đủ để kết luận root cause trong cloud API nếu không có log phía driver/backend.
+`kubectl describe pod` output is usually enough to identify which team to escalate to, though not sufficient by itself to pinpoint cloud API root cause without driver/backend logs.
 
-## 5. Volume attach xong nhưng không mount được
+## 5. Volume Attached Successfully, Yet Mount Fails
 
-Mount là việc kubelet/CSI node chuẩn bị thiết bị hoặc filesystem và trình bày volume tại đường dẫn mà container sử dụng. Với CSI, thường có các bước `NodeStageVolume` (nếu driver hỗ trợ) và `NodePublishVolume`, tương ứng với việc stage/mount/bind-mount theo driver. Một số driver network filesystem không có bước attach nhưng vẫn có thể lỗi mount.
+Mounting is where kubelet/CSI node prepares the block device or filesystem and exposes the volume at the path used by the container. With CSI, this typically involves `NodeStageVolume` (if supported by the driver) and `NodePublishVolume`, handling staging, mounting, and bind-mounting per driver. Network filesystem drivers may skip attach altogether yet still fail at mount.
 
-Ví dụ Event:
+Example Events:
 
 ```text
 Warning  FailedMount  pod/reports-0
@@ -344,16 +344,16 @@ MountVolume.SetUp failed for volume "data":
 mount failed: exit status 32
 ```
 
-hoặc:
+or:
 
 ```text
 Warning  FailedMount  pod/reports-0
 Unable to attach or mount volumes: unmounted volumes=[data]
 ```
 
-Thông điệp “Unable to attach or mount” có thể là tổng hợp: **phải đọc Event và log chi tiết trước đó** để biết thực chất lỗi attach hay mount.
+"Unable to attach or mount" can be a summary message: **always read earlier detailed Events and logs** to see whether the failure is actually attach or mount.
 
-### 5.1. Kiểm tra kubelet và CSI node
+### 5.1. Check kubelet and CSI node
 
 ```bash
 kubectl -n app describe pod reports-0
@@ -364,15 +364,15 @@ kubectl get csinodes
 kubectl get csinode worker-2 -o yaml
 ```
 
-`CSINode` có thể chỉ ra driver đã được đăng ký với Node và topology, nhưng sự hiện diện của driver trong object **không tự chứng minh** node plugin khỏe hoặc mount thành công. Theo quyền truy cập của đội hạ tầng, cần kiểm tra CSI node DaemonSet/Pod, log của driver và kubelet trên đúng Node, theo thời gian của Event lỗi. Đường dẫn mount thực tế bên trong kubelet và cách cleanup phụ thuộc driver và hệ điều hành; không tự thao tác trực tiếp thư mục kubelet trên production.
+`CSINode` shows whether a driver is registered on a Node along with topology details, yet presence of the driver in that object **does not prove** the node plugin is healthy or mounts succeed. With infrastructure team access, inspect the CSI node DaemonSet/Pod, driver logs, and kubelet logs on the specific Node matching the error timestamp. Exact mount paths inside kubelet and cleanup behavior depend on the driver and OS; never manually manipulate kubelet directories in production.
 
-Nguyên nhân thường gặp gồm plugin chưa chạy trên Node, driver chưa đăng ký, lỗi giao tiếp với backend, device path không xuất hiện, filesystem sai loại, mount option không hỗ trợ, network filesystem DNS/kết nối bị lỗi hoặc credential mount thiếu/hết hạn.
+Common causes include the plugin not running on the Node, unregistered driver, backend communication errors, missing device path, wrong filesystem type, unsupported mount options, network filesystem DNS/connectivity failures, or missing/expired mount credentials.
 
-### 5.2. Filesystem, `volumeMode` và `mountOptions`
+### 5.2. Filesystem, `volumeMode`, and `mountOptions`
 
-Với `volumeMode: Filesystem`, container trông đợi một thư mục được mount. Với `volumeMode: Block`, container cần cấu hình `volumeDevices` và đường dẫn thiết bị tương ứng; cách ứng dụng sử dụng khác hẳn một thư mục filesystem.
+With `volumeMode: Filesystem`, the container expects a mounted directory. With `volumeMode: Block`, the container must configure `volumeDevices` and a device path; application usage differs completely from a filesystem directory.
 
-Xem:
+Inspect:
 
 ```bash
 kubectl -n app get pvc data-reports-0 -o yaml
@@ -381,58 +381,58 @@ kubectl get storageclass fast-block -o yaml
 kubectl -n app get pod reports-0 -o yaml
 ```
 
-Kiểm tra sự phù hợp giữa:
+Verify alignment across:
 
-- `volumeMode` PVC/PV và cách Pod dùng `volumeMounts` hoặc `volumeDevices`.
-- Filesystem type hỗ trợ bởi driver/Node (ví dụ `ext4`, `xfs` nếu backend cho phép).
-- `mountOptions` đặt ở StorageClass/PV, đúng cú pháp và driver hỗ trợ.
-- Volume mới hay volume chứa dữ liệu cũ; bước format tự động có thể nguy hiểm nếu nhầm volume.
+- PVC/PV `volumeMode` vs. Pod `volumeMounts` or `volumeDevices`.
+- Filesystem type supported by driver/Node (e.g., `ext4`, `xfs` where permitted by backend).
+- `mountOptions` set on StorageClass/PV—valid syntax and supported by the driver.
+- Whether the volume is brand new or holds existing data; automatic formatting can be dangerous if pointing to the wrong volume.
 
-Nếu Event nhắc `wrong fs type`, `bad superblock` hoặc lỗi filesystem, không chạy `mkfs`, `fsck` sửa chữa hay format lại thiết bị khi chưa có snapshot/backup, xác minh volume ID và hướng dẫn của nhóm storage. Các thao tác có thể gây mất dữ liệu, đặc biệt nếu thiết bị còn được Node khác dùng.
+If Events mention `wrong fs type`, `bad superblock`, or filesystem corruption, never run `mkfs`, repair `fsck`, or reformat the device without a verified snapshot/backup, volume ID confirmation, and storage team guidance. Those actions can destroy data, especially if another Node still uses the device.
 
-### 5.3. Quyền truy cập sau khi mount thành công
+### 5.3. Access permissions after mount succeeds
 
-Một tình huống hay gặp: Pod đã `Running`, nhưng ứng dụng báo:
+A very common situation: the Pod is `Running`, yet the application logs:
 
 ```text
 open /var/lib/reports/checkpoint: permission denied
 ```
 
-Trường hợp này có thể là **ứng dụng không được phép ghi sau mount**, không phải `FailedMount`. Điều tra:
+This may be **the application lacking write permission after mount**, not `FailedMount`. Investigate:
 
-- `securityContext.runAsUser`, `runAsGroup`, `fsGroup` và chính sách driver hỗ trợ;
-- ownership và mode của thư mục trong volume;
-- filesystem/network share thực tế, root-squash hoặc ACL;
-- SELinux/AppArmor/chính sách bảo mật Node khi liên quan;
-- `readOnly: true` trên `volumeMounts` hoặc `persistentVolumeClaim.readOnly` trong Pod.
+- `securityContext.runAsUser`, `runAsGroup`, `fsGroup`, and driver support policies;
+- ownership and permission mode of directories inside the volume;
+- actual filesystem/network share behavior, `root_squash`, or ACLs;
+- SELinux/AppArmor/Node security policies where relevant;
+- `readOnly: true` on `volumeMounts` or `persistentVolumeClaim.readOnly` in the Pod.
 
-`fsGroup` có thể giúp cấp quyền nhóm trên một số filesystem và CSI driver; hành vi thay đổi ownership và việc hỗ trợ phụ thuộc driver và cách mount. Không mặc định rằng thêm `fsGroup` sẽ sửa mọi lỗi permission. Tránh `chmod 777` hoặc chạy container root như sửa lỗi nhanh trên production.
+`fsGroup` can grant group access on certain filesystems and CSI drivers; exact ownership-modification behavior and support depend on the driver and mount type. Do not assume adding `fsGroup` fixes every permission error. Avoid `chmod 777` or running containers as root as a quick fix in production.
 
-### 5.4. Secret, credential hoặc network volume
+### 5.4. Secrets, credentials, or network volumes
 
-Đối với CSI driver cần Secret cho provisioning, controller publish, node stage hoặc node publish, thông điệp lỗi có thể phản ánh Secret không tồn tại, sai namespace, sai key hoặc credential không hợp lệ. Network filesystem (NFS/SMB và giải pháp tương tự) cũng có thể lỗi DNS, firewall, export policy và server unreachable.
+For CSI drivers requiring Secrets for provisioning, controller publish, node stage, or node publish, error messages may indicate a missing Secret, wrong namespace, wrong key, or invalid credentials. Network filesystems (NFS/SMB and similar solutions) can also fail due to DNS, firewalls, export policies, or an unreachable server.
 
-Xác minh **tên và tham chiếu Secret** trong StorageClass, PV/CSI config và driver logs nếu có quyền, thay vì in giá trị Secret. Khi cần kiểm tra mạng, ưu tiên công cụ quan sát được duyệt và Node/CSI node plugin thực sự phát sinh lỗi; Pod ứng dụng chưa khởi động không nhất thiết kiểm tra mạng được từ bên trong nó.
+Verify **Secret names and references** in StorageClass, PV/CSI configs, and driver logs if authorized, rather than printing Secret values. When network checks are needed, prefer approved observability tools and test from the Node/CSI node plugin actually reporting the error; an unstarted application Pod cannot necessarily run network checks from inside itself.
 
-## 6. Scheduling và topology: storage có thể chặn Pod trước attach
+## 6. Scheduling and Topology: Storage Can Block Pods Before Attach
 
-Một Pod dùng PVC Bound có thể bị scheduler từ chối do volume topology, hoặc PVC `WaitForFirstConsumer` Pending lâu vì không có Node phù hợp. Ví dụ Event:
+A Pod using a Bound PVC can be rejected by the scheduler due to volume topology, or a `WaitForFirstConsumer` PVC can remain Pending indefinitely if no eligible Node exists. Example Event:
 
 ```text
 Warning  FailedScheduling  pod/reports-0
 0/3 nodes are available: 3 node(s) had volume node affinity conflict.
 ```
 
-hoặc:
+or:
 
 ```text
 Warning  FailedScheduling  pod/reports-0
 0/3 nodes are available: 3 Insufficient cpu.
 ```
 
-Trường hợp thứ hai **không phải bằng chứng storage hỏng**: scheduler không tìm được Node đủ CPU; với `WaitForFirstConsumer`, PVC có thể tiếp tục Pending vì chưa có first consumer được scheduling.
+The second case **is not evidence of broken storage**: the scheduler could not find a Node with enough CPU; with `WaitForFirstConsumer`, the PVC can stay Pending because no first consumer has been scheduled yet.
 
-### 6.1. Đối chiếu Node, PV và Pod
+### 6.1. Cross-check Node, PV, and Pod
 
 ```bash
 kubectl -n app describe pod reports-0
@@ -442,38 +442,38 @@ kubectl get nodes --show-labels
 kubectl get nodes -o wide
 ```
 
-Đọc `spec.affinity`, `nodeSelector`, `tolerations`, resource requests và `spec.nodeName` của Pod; `spec.nodeAffinity` của PV; topology labels trên Node và StorageClass `allowedTopologies` (nếu có). Với local PV, nodeAffinity thường gắn PV vào Node cụ thể; nếu Node đó không khả dụng, PVC có thể Bound nhưng Pod không thể chạy ở Node khác.
+Inspect the Pod's `spec.affinity`, `nodeSelector`, `tolerations`, resource requests, and `spec.nodeName`; the PV's `spec.nodeAffinity`; Node topology labels; and StorageClass `allowedTopologies` (if any). For local PVs, `nodeAffinity` usually pins the PV to a specific Node; if that Node is unavailable, the PVC may stay Bound while the Pod cannot schedule onto any other Node.
 
-Chỉ xem `Bound` là đủ để bỏ qua scheduler là sai. Ngược lại, nếu Pod `PodScheduled=True` và Event báo `FailedMount`, không quay lại sửa scheduler khi chưa có lý do.
+Assuming `Bound` means you can ignore the scheduler is wrong. Conversely, if the Pod shows `PodScheduled=True` and Events report `FailedMount`, do not go back to tuning the scheduler without cause.
 
-### 6.2. Access mode và khả năng truy cập thực tế
+### 6.2. Access modes and actual access behavior
 
-| Access mode | Diễn giải cần nhớ |
+| Access Mode | Key Interpretation |
 | --- | --- |
-| `ReadWriteOnce` (RWO) | Volume có thể được mount đọc/ghi bởi một Node; nhiều Pod **trên cùng Node** có thể dùng chung trong những tình huống được hỗ trợ |
-| `ReadOnlyMany` (ROX) | Có thể mount chỉ đọc bởi nhiều Node nếu driver/backend hỗ trợ |
-| `ReadWriteMany` (RWX) | Có thể mount đọc/ghi từ nhiều Node nếu driver/backend hỗ trợ |
-| `ReadWriteOncePod` (RWOP) | Nhằm ràng buộc volume đọc/ghi cho **một Pod** tại một thời điểm với CSI và phiên bản/driver phù hợp |
+| `ReadWriteOnce` (RWO) | Volume can be mounted read-write by one Node; multiple Pods **on the same Node** may share it in supported setups |
+| `ReadOnlyMany` (ROX) | Can be mounted read-only by multiple Nodes if supported by driver/backend |
+| `ReadWriteMany` (RWX) | Can be mounted read-write from multiple Nodes if supported by driver/backend |
+| `ReadWriteOncePod` (RWOP) | Restricts read-write access to **a single Pod** at a time with compatible CSI and Kubernetes versions/drivers |
 
-Access mode là **điều kiện khả năng sử dụng volume**, không phải cơ chế mã hóa, khóa file hoặc phân quyền chi tiết cho từng request. RWO không bảo vệ an toàn dữ liệu khỏi hai process cùng ghi trên một Node. RWX không tự giải quyết consistency hoặc transaction locking ở tầng ứng dụng.
+Access mode describes **volume usage capability**—it is not encryption, file locking, or fine-grained per-request authorization. RWO does not protect data integrity if two processes write concurrently on the same Node. RWX does not automatically provide application-level consistency or transaction locking.
 
-## 7. Cây quyết định chẩn đoán từ trạng thái
+## 7. State-Based Diagnostic Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Pod không khởi động do nghi vấn storage"] --> B["Xác định PVC từ spec.volumes và Event"]
-    B --> C{"PVC Bound?"}
-    C -->|Không, Pending| D{"SC WaitForFirstConsumer?"}
-    D -->|Có| E["Kiểm tra Pod consumer, FailedScheduling, topology"]
-    D -->|Không| F["Kiểm tra SC, provisioner, quota, PV matching, PVC Event"]
-    C -->|Có| G{"Pod đã Scheduled?"}
-    G -->|Không| H["Kiểm tra PV nodeAffinity, Node, CPU/taint, topology"]
-    G -->|Có| I{"Event nào nổi bật?"}
-    I -->|FailedAttachVolume| J["Kiểm tra VolumeAttachment nếu áp dụng, Node cũ, backend, CSI controller"]
-    I -->|FailedMount| K["Kiểm tra kubelet/CSI node, fs, mount options, credential"]
-    I -->|Pod Running, app permission denied| L["Kiểm tra UID/GID/fsGroup/ACL/readOnly và quyền ứng dụng"]
-    I -->|Không rõ| M["Thu thêm Event/driver logs, đừng suy đoán nguyên nhân"]
-    E --> N["Đưa ra giả thuyết và xác minh với đúng thành phần"]
+    A["Pod fails to start due to suspected storage issue"] --> B["Identify PVC from spec.volumes and Events"]
+    B --> C{"Is PVC Bound?"}
+    C -->|No, Pending| D{"Is SC WaitForFirstConsumer?"}
+    D -->|Yes| E["Check consumer Pod, FailedScheduling, topology"]
+    D -->|No| F["Check SC, provisioner, quotas, PV matching, PVC Events"]
+    C -->|Yes| G{"Is Pod Scheduled?"}
+    G -->|No| H["Check PV nodeAffinity, Node, CPU/taints, topology"]
+    G -->|Yes| I{"Which Event stands out?"}
+    I -->|FailedAttachVolume| J["Check VolumeAttachment if applicable, old Node, backend, CSI controller"]
+    I -->|FailedMount| K["Check kubelet/CSI node, fs, mount options, credentials"]
+    I -->|Pod Running, app permission denied| L["Check UID/GID/fsGroup/ACL/readOnly and app permissions"]
+    I -->|Unclear| M["Collect more Events/driver logs; do not guess root cause"]
+    E --> N["Form hypothesis and verify with the right component"]
     F --> N
     H --> N
     J --> N
@@ -482,153 +482,153 @@ flowchart TD
     M --> N
 ```
 
-**Quy tắc thực hành:** đừng kết luận lỗi mount chỉ từ trạng thái `ContainerCreating`, hoặc lỗi attach chỉ vì PVC đã Bound mà Pod chưa Ready. Trạng thái Kubernetes thể hiện sự kiện tổng hợp; nguyên nhân thường nằm ở **message của đúng controller/driver**.
+**Practical rule:** do not conclude a mount error solely from `ContainerCreating`, or an attach error just because the PVC is Bound while the Pod is not Ready. Kubernetes status reflects aggregated conditions; the true cause usually lives in the **message from the specific controller/driver**.
 
-## 8. Năm tình huống thực tế
+## 8. Six Real-World Scenarios
 
-### Tình huống A: PVC Pending vì chờ first consumer
+### Scenario A: PVC Pending while waiting for first consumer
 
-**Hiện tượng:** PVC `Pending`; `kubectl describe pvc` có thông điệp chờ first consumer; StorageClass `WaitForFirstConsumer`; chưa tạo Pod nào dùng claim.
+**Symptom:** PVC `Pending`; `kubectl describe pvc` shows a message waiting for first consumer; StorageClass is `WaitForFirstConsumer`; no consuming Pod has been created yet.
 
-**Diễn giải:** trạng thái chờ là đúng thiết kế. Provisioning/binding bị trì hoãn để khi có Pod, scheduler chọn topology phù hợp.
+**Interpretation:** waiting is by design. Provisioning/binding is deferred until a Pod exists so the scheduler can choose the right topology.
 
-**Hướng xử lý:** xác minh manifest workload tạo Pod có PVC reference đúng tên/namespace; khi Pod xuất hiện, kiểm tra Event scheduler và provisioning. Không đổi StorageClass hoặc tạo PV thủ công chỉ để ép PVC Bound trước khi có consumer.
+**Action:** verify the workload manifest creates a Pod with the right PVC reference name/namespace; once the Pod appears, watch scheduler and provisioning Events. Never change the StorageClass or manually create a PV just to force the PVC to Bind before a consumer exists.
 
-### Tình huống B: Provisioner không đủ quyền tạo volume
+### Scenario B: Provisioner lacks permission to create volumes
 
-**Hiện tượng:** PVC Pending sau khi có Pod consumer; Event `ProvisioningFailed` báo `PermissionDenied` từ backend; CSI controller đang gửi request tạo volume.
+**Symptom:** PVC stays Pending after a consumer Pod exists; `ProvisioningFailed` Event reports `PermissionDenied` from backend; CSI controller is issuing create-volume calls.
 
-**Diễn giải:** yêu cầu PVC hợp lệ nhưng provisioner/backend không cho phép thao tác. Có thể là IAM/cloud identity, quota hoặc chính sách storage.
+**Interpretation:** the PVC request is valid, yet the provisioner/backend rejects the operation. Likely causes include IAM/cloud identity, quotas, or storage policies.
 
-**Hướng xử lý:** chuyển PVC UID, StorageClass, driver, Event và thời gian cho nhóm hạ tầng; kiểm tra quyền, cấu hình controller và log backend. Restart Pod không sửa được quyền provisioner.
+**Action:** escalate PVC UID, StorageClass, driver, Events, and timestamps to the infrastructure team; verify permissions, controller config, and backend logs. Restarting the Pod will not fix provisioner permissions.
 
-### Tình huống C: Volume attach ở Node cũ, Pod StatefulSet được tạo lại
+### Scenario C: Volume attached to old Node while StatefulSet Pod is recreated
 
-**Hiện tượng:** PVC `Bound`; Pod mới đã scheduled sang Node B; Event `Multi-Attach`, VolumeAttachment vẫn liên quan Node A; Node A `Unknown`.
+**Symptom:** PVC `Bound`; new Pod scheduled to Node B; `Multi-Attach` Event, VolumeAttachment still tied to Node A; Node A is `Unknown`.
 
-**Diễn giải:** volume có thể còn attach và writer cũ có thể còn sống. Kubernetes API không đủ để khẳng định Node A đã tắt.
+**Interpretation:** the volume may still be attached and the old writer process may still be alive. The Kubernetes API alone cannot confirm Node A is powered off.
 
-**Hướng xử lý:** xác minh process và volume ở Node A, thực hiện fencing nếu cần theo runbook, kiểm tra lease/quorum/replication, sau đó mới cho phép storage detach/reattach. Không ép xóa PV/PVC, VolumeAttachment hoặc detach trực tiếp khi chưa đảm bảo an toàn dữ liệu.
+**Action:** verify the process and volume on Node A, perform fencing if required per runbook, check leases/quorum/replication, and only then allow storage detach/reattach. Never force-delete the PV/PVC, VolumeAttachment, or force-detach directly before ensuring data safety.
 
-### Tình huống D: Volume đã attach nhưng mount thất bại
+### Scenario D: Volume attached yet mount fails
 
-**Hiện tượng:** PVC Bound, VolumeAttachment cho biết `attached=true` (nếu driver yêu cầu attach); Event Pod `FailedMount` với thông điệp driver không hỗ trợ `mountOptions` hoặc filesystem type.
+**Symptom:** PVC Bound, VolumeAttachment shows `attached=true` (if driver requires attach); Pod Event shows `FailedMount` stating the driver does not support `mountOptions` or filesystem type.
 
-**Diễn giải:** thất bại tại kubelet/CSI node khi publish filesystem. Đây là bước **sau attach**.
+**Interpretation:** failure at kubelet/CSI node while publishing the filesystem. This occurs **after attach**.
 
-**Hướng xử lý:** kiểm tra PV/StorageClass mount options, CSI node logs, driver documentation và filesystem thực tế. Sửa cấu hình tương thích qua quy trình thay đổi; tuyệt đối tránh format volume có dữ liệu để thử.
+**Action:** inspect PV/StorageClass mount options, CSI node logs, driver documentation, and actual filesystem. Fix with compatible configuration through your change process; strictly avoid formatting a volume containing data just to test.
 
-### Tình huống E: Mount thành công nhưng ứng dụng không ghi được
+### Scenario E: Mount succeeds yet application cannot write
 
-**Hiện tượng:** Pod `Running`, PVC `Bound`, container log báo `Permission denied` tại đường dẫn dữ liệu.
+**Symptom:** Pod `Running`, PVC `Bound`, container logs report `Permission denied` at the data path.
 
-**Diễn giải:** lỗi quyền filesystem hoặc backend access policy sau mount, cần phân biệt với `FailedMount` trước khi container chạy.
+**Interpretation:** filesystem permissions or backend access policy error after mount, distinct from `FailedMount` before container start.
 
-**Hướng xử lý:** đối chiếu `runAsUser`, `fsGroup`, ownership, read-only flags và CSI driver support; sửa tối thiểu quyền cần thiết, kiểm chứng bằng workload tương đương, không mở quyền toàn volume tùy tiện.
+**Action:** cross-check `runAsUser`, `fsGroup`, ownership, read-only flags, and CSI driver support; apply the minimal required permission fix, verify with an equivalent workload, and avoid opening permissions across the entire volume arbitrarily.
 
-### Tình huống F: Pod Pending do PV node affinity conflict
+### Scenario F: Pod Pending due to PV node affinity conflict
 
-**Hiện tượng:** PVC `Bound` với local PV có `nodeAffinity` về Node A, nhưng Pod bị `nodeSelector`/affinity ràng buộc vào Node B. Scheduler ghi `volume node affinity conflict`.
+**Symptom:** PVC `Bound` to a local PV with `nodeAffinity` pinned to Node A, while Pod `nodeSelector`/affinity pins it to Node B. Scheduler records `volume node affinity conflict`.
 
-**Diễn giải:** scheduler không thể chọn Node đáp ứng đồng thời ràng buộc Pod và vị trí volume. Không có request attach hay mount thành công nào để sửa bằng CSI logs.
+**Interpretation:** the scheduler cannot find a Node satisfying both Pod constraints and volume location. There is no attach or mount attempt to debug in CSI logs.
 
-**Hướng xử lý:** đánh giá lại placement/affinity và dữ liệu cần giữ, kiểm tra Node A có đủ điều kiện chạy không. Với local PV không tự di chuyển được, muốn chuyển Node cần migration dữ liệu theo quy trình thay vì xóa PVC và hy vọng provisioner tạo lại dữ liệu.
+**Action:** re-evaluate placement/affinity and data retention needs, and check whether Node A has capacity to run the Pod. For non-portable local PVs, moving Nodes requires proper data migration rather than deleting the PVC hoping the provisioner recreates the data.
 
-## 9. Khắc phục an toàn và các thao tác cần tránh
+## 9. Safe Remediation and Actions to Avoid
 
-Các lệnh trong phần thu thập chủ yếu là **read-only**. Một số thao tác có thể trông “nhanh” nhưng ảnh hưởng dữ liệu hoặc tạo volume mồ côi:
+Commands in the collection section are primarily **read-only**. Certain "quick" actions can endanger data or leave orphaned volumes:
 
-| Hành động vội vàng | Rủi ro | Cách xử lý phù hợp |
+| Hasty Action | Risk | Appropriate Approach |
 | --- | --- | --- |
-| Xóa PVC Pending mà không đọc Event | Làm mất bằng chứng; có thể bỏ dở quy trình provisioning hoặc tác động workload | Chẩn đoán binding mode, provisioner và nguyên nhân trước |
-| Xóa PVC đã Bound | Tùy `reclaimPolicy` có thể kích hoạt xóa volume backend/dữ liệu | Xác minh backup, owner và chính sách retention; dùng quy trình thay đổi |
-| Sửa `reclaimPolicy` hoặc xóa PV để “rebind” | Có thể orphan hoặc xóa dữ liệu, phá claimRef và trạng thái controller | Cần kế hoạch migration/recovery và xác nhận volume ID |
-| Xóa VolumeAttachment thủ công | Controller/backend có thể lệch trạng thái; gây detach sai hoặc tranh quyền ghi | Chỉ xử lý với đội storage sau xác minh Node và backend |
-| Force delete Pod cũ của StatefulSet | Có thể tái tạo Pod mới khi process cũ còn ghi dữ liệu | Xác minh Node cũ đã chết/fenced, volume không có writer trùng |
-| Cấp RWX thay RWO cho mọi PVC | Backend có thể không hỗ trợ hoặc ứng dụng chưa chịu được concurrency | Chọn access mode theo driver và mô hình dữ liệu |
-| `chmod 777` hoặc dùng root để sửa quyền | Mở quyền quá rộng, che lỗi thiết kế, có rủi ro bảo mật | Sửa ownership/ACL/`fsGroup` có kiểm chứng |
-| Format/`mkfs`/`fsck` ghi vào block device khi nghi lỗi mount | Có thể phá dữ liệu đang tồn tại hoặc xung đột với writer khác | Snapshot/backup, bảo đảm volume đúng và offline theo runbook |
+| Deleting a Pending PVC without reading Events | Destroys evidence; may abort provisioning or impact workloads | Diagnose binding mode, provisioner, and cause first |
+| Deleting a Bound PVC | Depending on `reclaimPolicy`, can trigger deletion of backend volume/data | Verify backups, owner, and retention policy; follow change control |
+| Editing `reclaimPolicy` or deleting PV to "rebind" | Can orphan or delete data, breaking `claimRef` and controller state | Build a migration/recovery plan and verify volume ID |
+| Manually deleting VolumeAttachment | Controller/backend state may diverge; causes wrong detach or dual-writer corruption | Handle only with storage team after verifying Node and backend |
+| Force-deleting old StatefulSet Pod | May spin up new Pod while old process still writes data | Confirm old Node is dead/fenced and no writer remains |
+| Assigning RWX instead of RWO to every PVC | Backend may not support it, or app may not handle concurrency | Choose access mode based on driver and data model |
+| `chmod 777` or running as root to fix permissions | Overly broad access, masks design flaws, security risks | Fix ownership/ACL/`fsGroup` with verification |
+| Formatting/`mkfs`/`fsck` write on block device when mount fails | Can destroy existing data or conflict with another writer | Take snapshot/backup, confirm right volume, run offline per runbook |
 
-Khi bắt buộc phải thay đổi cấu hình storage, phân biệt **tài nguyên có thể chỉnh sửa an toàn** với **field bất biến**. Không cố sửa trực tiếp thuộc tính bất biến của PVC/PV hoặc StorageClass; xây dựng phương án tạo volume mới, snapshot/restore hay migration dữ liệu tùy workload và driver.
+When storage configuration must change, distinguish **safely editable resources** from **immutable fields**. Never try to force edits onto immutable PVC/PV or StorageClass fields; build a plan to create a new volume, snapshot/restore, or migrate data depending on the workload and driver.
 
-Không dùng `kubectl delete pod` như biện pháp duy nhất cho mọi lỗi: controller có thể tạo Pod thay thế nhưng PVC/backend vẫn hỏng. Đồng thời, tránh xóa lặp nhiều lần trước khi thu thập log Event vì có thể che mất chuỗi nguyên nhân gốc.
+Never treat `kubectl delete pod` as a universal fix for every error: the controller may recreate the Pod while the PVC/backend stays broken. Also avoid repeatedly deleting Pods before capturing Event logs, as doing so obscures the original root-cause chain.
 
-## 10. Checklist điều tra và xác minh phục hồi
+## 10. Investigation Checklist and Recovery Verification
 
-### 10.1. Lệnh thu thập gọn
+### 10.1. Compact collection commands
 
 ```bash
-# 1. Cluster/namespace và triage tổng quan.
+# 1. Cluster/namespace and general triage.
 kubectl config current-context
 kubectl -n app get pods,pvc -o wide
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 
-# 2. Object cụ thể: Pod dùng claim nào; PVC Pending/Bound vì sao?
+# 2. Specific objects: which claim does the Pod use; why is PVC Pending/Bound?
 kubectl -n app describe pod reports-0
 kubectl -n app get pod reports-0 -o yaml
 kubectl -n app describe pvc data-reports-0
 kubectl -n app get pvc data-reports-0 -o yaml
 
-# 3. StorageClass và PV liên quan.
+# 3. Related StorageClass and PV.
 kubectl get storageclass
 kubectl get storageclass fast-block -o yaml
 kubectl -n app get pvc data-reports-0 -o jsonpath='{.spec.volumeName}{"\n"}'
 kubectl describe pv <pv-name>
 
-# 4. Nếu Pod đã Scheduled nhưng attach/mount lỗi.
+# 4. If Pod is Scheduled yet attach/mount fails.
 kubectl get nodes -o wide
 kubectl get csidrivers
 kubectl get csinodes
 kubectl get volumeattachments.storage.k8s.io
 ```
 
-Các placeholder `<pv-name>` cần thay bằng tên PV thực tế; `fast-block` và `reports-0` chỉ là ví dụ. Không chạy các lệnh mô tả PV/VolumeAttachment trước khi kiểm tra cluster và quyền được cấp. Nếu một lệnh cluster-scope bị RBAC từ chối, ghi vào ticket thay vì xin quyền rộng một cách máy móc.
+Replace `<pv-name>` with the actual PV name; `fast-block` and `reports-0` are examples only. Never run commands inspecting PVs/VolumeAttachments before verifying the cluster and your permissions. If a cluster-scoped command is denied by RBAC, record it in the ticket rather than mechanically requesting broad privileges.
 
-### 10.2. Mẫu ghi nhận trong incident
+### 10.2. Incident record template
 
 ```text
 Cluster/context:       prod-cluster-a
 Namespace:             app
 Pod / Pod UID:         reports-0 / <uid>
 PVC / PVC UID:         data-reports-0 / <uid>
-PVC phase:             Pending hoặc Bound
-PV name:              <pv-name> (nếu Bound)
+PVC phase:             Pending or Bound
+PV name:               <pv-name> (if Bound)
 StorageClass:          fast-block
-Binding mode:          Immediate hoặc WaitForFirstConsumer
-Node:                  worker-2 (nếu đã scheduled)
+Binding mode:          Immediate or WaitForFirstConsumer
+Node:                  worker-2 (if scheduled)
 Last relevant Event:   reason / message / time
 CSI provisioner:       <driver>
-VolumeAttachment:      attached=true/false/không áp dụng/không có quyền
-Giả thuyết:            ...
-Bằng chứng còn thiếu:  ...
-Ảnh hưởng dữ liệu:     ...
-Hành động đề xuất:     ...
-Tiêu chí phục hồi:     ...
+VolumeAttachment:      attached=true/false/not applicable/unauthorized
+Hypothesis:            ...
+Missing evidence:      ...
+Data impact:           ...
+Proposed action:       ...
+Recovery criteria:     ...
 ```
 
-Khi chuyển tuyến, nội dung hữu ích nhất thường là **UID + StorageClass + PV/volume ID + Node + Event nguyên văn + timestamp**. Không đưa credential, token hoặc nội dung Secret vào báo cáo.
+When escalating, the most useful details are usually **UID + StorageClass + PV/volume ID + Node + verbatim Event + timestamp**. Never include credentials, tokens, or Secret contents in reports.
 
-### 10.3. Kiểm tra sau khắc phục
+### 10.3. Post-remediation checks
 
-1. **PVC/PV:** PVC chuyển `Bound` (nếu cần), `spec.volumeName` trỏ đúng PV, capacity và access mode phù hợp; không tạo PV mồ côi ngoài dự kiến.
-2. **Scheduling:** Pod được đặt lên Node hợp lệ, không có `FailedScheduling` do PV node affinity hoặc tài nguyên.
-3. **Attach:** với driver cần attach, volume attached tới đúng Node và không còn lỗi Multi-Attach/attach timeout; backend xác nhận không còn writer sai.
-4. **Mount:** Pod hết `FailedMount`, container chạy ổn định, volume mount đúng path, không còn Event lỗi từ CSI node/kubelet.
-5. **Ứng dụng:** readiness đạt, ứng dụng đọc/ghi dữ liệu được bằng quyền thực tế, kiểm tra integrity của dữ liệu; không chỉ nhìn `Pod Running`.
-6. **Workload/controller:** replica khả dụng, Service/EndpointSlice và metric đáp ứng mục tiêu; không còn retry provisioning/attach/mount liên tục.
-7. **Dấu vết:** lưu nguyên nhân, thay đổi, người phê duyệt và việc xác minh backup/fencing khi có rủi ro dữ liệu.
+1. **PVC/PV:** PVC transitions to `Bound` (if expected), `spec.volumeName` points to the right PV, capacity and access mode match; no unexpected orphaned PVs created.
+2. **Scheduling:** Pod is placed on a valid Node with no `FailedScheduling` from PV node affinity or resources.
+3. **Attach:** for drivers requiring attach, the volume is attached to the right Node with no `Multi-Attach`/attach timeouts; backend confirms no conflicting writer remains.
+4. **Mount:** Pod clears `FailedMount`, container runs steadily, volume is mounted at the right path, and no error Events come from CSI node/kubelet.
+5. **Application:** readiness passes, application reads/writes data under real permissions, data integrity verified; do not stop at `Pod Running`.
+6. **Workload/controller:** available replicas, Service/EndpointSlices, and metrics meet targets; no continuous provisioning/attach/mount retries remain.
+7. **Audit trail:** record root cause, changes, approvers, and backup/fencing verification whenever data risk was involved.
 
-Đối với các volume chứa database, filesystem hoặc state quan trọng, một lần Pod chuyển `Ready=True` chưa đủ chứng minh consistency; cần kiểm tra sức khỏe ứng dụng và dữ liệu theo runbook của dịch vụ.
+For volumes holding databases, filesystems, or critical state, a single transition to `Ready=True` does not prove consistency; verify application and data health per the service's runbook.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. PVC đang `Pending` và StorageClass có `WaitForFirstConsumer`; chưa có Pod sử dụng. Vì sao điều này có thể là hành vi bình thường?
-2. Một PVC đã `Bound` nhưng Pod vẫn `Pending` với Event `volume node affinity conflict`. Bạn cần xem những trường nào ở Pod, PV và Node?
-3. Pod ở `ContainerCreating`, Event `Multi-Attach`, Node cũ `Unknown`. Vì sao không được xóa cưỡng bức VolumeAttachment khi chưa xác minh writer cũ?
-4. Vì sao `ReadWriteOnce` không đồng nghĩa “chỉ một Pod được ghi dữ liệu”?
-5. Có `FailedMount` do `wrong fs type`. Những bằng chứng nào cần thu thập trước khi một ai đó đề xuất chạy `mkfs`?
-6. Pod `Running` nhưng ứng dụng báo `Permission denied` khi ghi thư mục volume. Bạn sẽ phân biệt lỗi mount với lỗi quyền ứng dụng thế nào?
-7. Vì sao một CSI driver hợp lệ có thể không tạo object VolumeAttachment?
-8. Khi Event `ProvisioningFailed` chứa `PermissionDenied`, trách nhiệm điều tra nằm chủ yếu ở thành phần nào và cần chuyển những bằng chứng gì?
+1. A PVC is `Pending` with a `WaitForFirstConsumer` StorageClass and no consuming Pod yet. Why can this be normal behavior?
+2. A PVC is `Bound` yet the Pod stays `Pending` with Event `volume node affinity conflict`. Which fields on the Pod, PV, and Node do you inspect?
+3. Pod is in `ContainerCreating`, Event reports `Multi-Attach`, and the old Node is `Unknown`. Why must you never force-delete the `VolumeAttachment` before checking the old writer?
+4. Why does `ReadWriteOnce` not mean "only one Pod can write data"?
+5. You observe `FailedMount` due to `wrong fs type`. What evidence must be gathered before anyone suggests running `mkfs`?
+6. Pod is `Running` yet the application logs `Permission denied` writing to the volume directory. How do you distinguish a mount failure from an application permission failure?
+7. Why might a valid CSI driver not create any `VolumeAttachment` object?
+8. When a `ProvisioningFailed` Event contains `PermissionDenied`, which component is primarily responsible for investigation and what evidence should be escalated?
 
-**Kết quả cần đạt:** người học phân loại được chuỗi **PVC binding/provisioning → Pod scheduling → attach (nếu áp dụng) → kubelet/CSI mount → ứng dụng sử dụng storage**, đọc đúng Event và trạng thái ở mỗi lớp, nhận diện các ràng buộc StorageClass, topology, access mode và Node, rồi đưa ra quyết định khắc phục có bằng chứng. Trong Kubernetes, desired state ở Pod/PVC là một lời yêu cầu; khả năng lưu trữ thật còn phụ thuộc controller, driver, Node và backend. Việc phục hồi đúng phải bảo đảm **cả workload khả dụng lẫn dữ liệu an toàn**.
+**Expected outcome:** learners can break down the chain **PVC binding/provisioning → Pod scheduling → attach (if applicable) → kubelet/CSI mount → application storage usage**, read Events and state accurately at each layer, identify StorageClass, topology, access mode, and Node constraints, and make evidence-based remediation decisions. In Kubernetes, desired state on Pod/PVC is a request; actual storage availability also depends on controllers, drivers, Nodes, and backends. Proper recovery must ensure **both workload availability and data safety**.

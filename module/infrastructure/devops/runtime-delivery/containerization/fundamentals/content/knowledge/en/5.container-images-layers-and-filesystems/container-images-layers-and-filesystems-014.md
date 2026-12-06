@@ -1,26 +1,26 @@
-# Hạn chế của docker commit trong quy trình build có thể tái tạo
+# Limitations of `docker commit` in Reproducible Build Workflows
 
-Trong chương **Cấu trúc image, layers và filesystem của container**, lệnh **docker commit** cho phép tạo một image mới từ trạng thái filesystem hiện tại của container. Cách này tiện khi cần lưu nhanh một môi trường đang thử nghiệm, nhưng có nhiều hạn chế nếu dùng làm quy trình build chính thức. Image được tạo ra có thể chạy được, song nhóm phát triển khó biết chính xác nó được tạo bằng những thao tác nào, phụ thuộc vào đầu vào nào và làm thế nào để tạo lại kết quả đó trong tương lai.
+In the **Container Image Structure, Layers, and Filesystems** chapter, the **`docker commit`** command lets you create a new image from the current filesystem state of a container. While convenient for quickly saving an experimental environment, it has significant drawbacks when used as a formal build workflow. The resulting image may run, yet development teams struggle to know exactly which steps produced it, which inputs it depends on, and how to recreate the exact same result in the future.
 
-Đối với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, khả năng xây dựng, phân phối và chạy image phải đi cùng khả năng kiểm soát layers, runtime, bảo mật và vòng đời triển khai. Một image đáng tin cậy cần có nguồn gốc rõ ràng, quy trình tạo có thể xem xét, đầu vào được quản lý và kết quả có thể kiểm chứng. Dockerfile cùng build context được quản lý trong mã nguồn thường đáp ứng các yêu cầu này tốt hơn việc chụp lại trạng thái của một container bằng docker commit.
+For **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, the ability to build, distribute, and run images must go hand-in-hand with controlling layers, runtime behavior, security, and the deployment lifecycle. A trustworthy image needs clear provenance, a reviewable creation process, managed inputs, and verifiable outputs. A Dockerfile alongside a source-controlled build context generally satisfies these requirements far better than snapshotting a container's state with `docker commit`.
 
-## 1. docker commit thực hiện điều gì?
+## 1. What Does `docker commit` Do?
 
-Container được tạo từ image có một writable layer nằm phía trên các image layers chỉ đọc. Khi tiến trình cài package, tạo file hoặc chỉnh sửa cấu hình trong filesystem của container, các thay đổi đó thường được ghi vào writable layer.
+A container created from an image has a writable layer sitting above read-only image layers. When processes install packages, create files, or modify configuration in the container filesystem, those changes are typically written to the writable layer.
 
-Lệnh **docker commit** tạo một image mới từ những thay đổi trong writable layer của container. Image mới sử dụng image gốc làm nền và chứa thêm layer biểu diễn trạng thái đã thay đổi, cùng cấu hình image được lưu tại thời điểm commit. Cú pháp cơ bản:
+The **`docker commit`** command creates a new image from changes in the container's writable layer. The new image uses the original image as its base and adds a layer representing the modified state, along with the image configuration captured at commit time. Basic syntax:
 
 ~~~bash
 docker commit CONTAINER IMAGE_NAME:TAG
 ~~~
 
-Ví dụ, tạo container từ Ubuntu, cài một số công cụ rồi commit:
+For example, create an Ubuntu container, install tools, and commit:
 
 ~~~bash
 docker run -it --name tools-lab ubuntu:24.04 bash
 ~~~
 
-Trong shell của container:
+Inside the container shell:
 
 ~~~bash
 apt-get update
@@ -28,238 +28,238 @@ apt-get install -y curl ca-certificates
 exit
 ~~~
 
-Trở lại terminal host:
+Back on the host terminal:
 
 ~~~bash
 docker commit tools-lab local/tools-lab:manual
 docker image ls
 ~~~
 
-Image **local/tools-lab:manual** có thể được dùng để tạo container mới với filesystem đã ghi nhận các thay đổi nói trên:
+The **local/tools-lab:manual** image can be used to launch new containers with a filesystem containing those changes:
 
 ~~~bash
 docker run --rm local/tools-lab:manual curl --version
 ~~~
 
-Lệnh commit thường tạm dừng container trong lúc tạo image để giảm nguy cơ filesystem thay đổi đồng thời. Có thể điều chỉnh hành vi này bằng tùy chọn của Docker, nhưng tắt cơ chế pause có thể làm snapshot không nhất quán nếu tiến trình đang ghi file. Việc pause container cũng không thay thế cơ chế backup nhất quán của database hoặc ứng dụng có trạng thái phức tạp.
+The `commit` command normally pauses the container while creating the image to reduce the risk of concurrent filesystem changes. You can adjust this behavior via Docker flags, though disabling the pause can produce inconsistent snapshots if a process is actively writing files. Pausing a container also does not replace consistent backups for databases or stateful applications.
 
-Điểm quan trọng là commit ghi lại trạng thái filesystem của container tại một thời điểm. Nó không lưu lại đầy đủ lịch sử thao tác đã dẫn đến trạng thái đó.
+Crucially, `commit` captures a container's filesystem state at a single point in time. It does not record the full history of actions that led to that state.
 
-## 2. Vì sao docker commit khó tạo ra build có thể tái tạo?
+## 2. Why Does `docker commit` Struggle to Produce Reproducible Builds?
 
-Một quy trình build có thể tái tạo cần xác định rõ đầu vào và các bước tạo image. Khi chạy lại quy trình với cùng đầu vào đã kiểm soát, nhóm phát triển có thể tạo ra kết quả tương đương hoặc, với build xác định, cùng nội dung image.
+A reproducible build workflow requires clearly defined inputs and image-creation steps. When re-running the process with the same controlled inputs, teams should be able to produce equivalent output—or, for deterministic builds, identical image contents.
 
-Docker commit bắt đầu từ kết quả cuối cùng của các thao tác thủ công. Những thao tác đó có thể không được ghi thành mã nguồn hoặc quy trình tự động. Vì vậy, người khác nhìn thấy image nhưng không biết chắc phải làm gì để tạo lại nó.
+`docker commit` starts from the end result of manual actions. Those actions may never be written down as code or automated procedures. Consequently, someone looking at the image cannot reliably know what steps are needed to recreate it.
 
-### 2.1. Không lưu lại các lệnh đã chạy và ý định của người tạo
+### 2.1. Does Not Record Executed Commands or Author Intent
 
-Giả sử một kỹ sư mở shell trong container và thực hiện:
+Suppose an engineer opens a shell inside a container and runs:
 
-- Cập nhật package index.
-- Cài một phiên bản thư viện cụ thể.
-- Chỉnh sửa file cấu hình.
-- Tạo user hệ thống.
-- Sao chép một file nhị phân từ máy cá nhân.
-- Thay đổi quyền của một thư mục.
-- Xóa file tạm hoặc log.
+- Updates the package index.
+- Installs a specific library version.
+- Edits a configuration file.
+- Creates a system user.
+- Copies a binary from a personal laptop.
+- Changes directory permissions.
+- Deletes temporary files or logs.
 
-Sau đó kỹ sư chạy docker commit. Image ghi nhận kết quả của các thay đổi trên filesystem, nhưng không có bản khai báo đầy đủ về thứ tự lệnh, lý do lựa chọn, phiên bản mong muốn hoặc nguồn tải file. Một người khác không thể tái hiện đáng tin cậy chỉ từ tên image.
+Then the engineer runs `docker commit`. The image captures the final filesystem changes, yet lacks any complete declaration of command ordering, rationale, desired versions, or download sources. Another person cannot reliably reproduce it from the image name alone.
 
-Tên tag như **local/tools-lab:manual** cũng không chứng minh image được tạo theo một quy trình xác định. Tag là nhãn tham chiếu có thể được gán lại; nó không thay thế metadata nguồn gốc hoặc build recipe.
+A tag like **local/tools-lab:manual** does not prove the image followed a deterministic process either. A tag is a mutable reference label; it is no substitute for provenance metadata or a build recipe.
 
-### 2.2. Phụ thuộc vào trạng thái không được khai báo
+### 2.2. Depends on Undeclared State
 
-Container đang chạy có thể chứa những khác biệt không được ghi trong repository:
+A running container can accumulate differences never recorded in any repository:
 
-- File được tải thủ công từ Internet.
-- Package được cài từ repository có trạng thái thay đổi theo thời gian.
-- File cấu hình được sửa trực tiếp bằng editor.
-- Biến môi trường hoặc tham số chạy được thiết lập riêng.
-- File được tạo bởi một tiến trình trong lúc thử nghiệm.
-- Thư viện hoặc công cụ được lấy từ máy của một thành viên.
+- Files manually downloaded from the Internet.
+- Packages installed from repositories whose state changes over time.
+- Config files edited interactively in an editor.
+- Custom environment variables or runtime flags.
+- Files created by processes during experiments.
+- Libraries or tools copied from a team member's machine.
 
-Những yếu tố này làm cho hai lần commit từ hai container tưởng như giống nhau vẫn có thể tạo ra image khác nhau. Ngay cả khi filesystem cuối cùng có vẻ giống nhau, nhóm phát triển cũng khó xác minh những đầu vào đã dùng.
+These factors mean two commits from seemingly identical containers can still yield different images. Even if the final filesystems appear similar, teams cannot easily verify which inputs were used.
 
-### 2.3. Không thể hiện rõ quan hệ giữa mã nguồn và image
+### 2.3. Fails to Express the Link Between Source Code and Image
 
-Dockerfile thể hiện cách tạo image từ base image, package, mã nguồn và cấu hình. Nó có thể được review, version control, chạy trong CI và gắn với một commit của ứng dụng.
+A Dockerfile expresses how an image is built from a base image, packages, source code, and configuration. It can be reviewed, version-controlled, executed in CI, and linked to an application commit.
 
-Image từ docker commit không tự chỉ ra:
+An image produced by `docker commit` does not inherently reveal:
 
-- Repository và commit mã nguồn đã tạo ra nó.
-- Phiên bản Dockerfile hoặc script build.
-- Phiên bản package và dependency.
-- Build arguments đã sử dụng.
-- Base image chính xác theo digest.
-- Người phê duyệt thay đổi và kết quả kiểm thử.
-- Các bước tạo artifact hoặc migration đã chạy.
+- Which source repository and commit created it.
+- Which version of the Dockerfile or build script was used.
+- Which package and dependency versions were installed.
+- Which build arguments were supplied.
+- Which exact base image digest was used.
+- Who approved the change and what test results were observed.
+- Which artifact generation or migration steps ran.
 
-Có thể bổ sung nhãn, message hoặc thông tin bên ngoài khi commit, nhưng các metadata đó không tự khôi phục một build recipe đầy đủ.
+You can attach labels, commit messages, or external notes when committing, yet that metadata cannot reconstruct a complete build recipe on its own.
 
-### 2.4. Kết quả phụ thuộc thời điểm và môi trường
+### 2.4. Results Depend on Time and Environment
 
-Nếu package repository thay đổi, cùng một thao tác cài đặt ở hai thời điểm có thể cài phiên bản khác nhau. Nếu file tải về ở một URL bị thay thế, nội dung nhận được cũng có thể khác. Nếu build trên hai kiến trúc CPU khác nhau, binary được tạo ra có thể khác nhau.
+If a package repository updates, repeating the exact same install command at two different times can install different versions. If a file at a download URL is replaced, the downloaded bytes change. Building on two different CPU architectures can yield different binaries.
 
-Docker commit chỉ ghi lại kết quả đã có trong container. Nó không kiểm soát những nguồn đầu vào này và không giúp xác định chúng có thay đổi hay không.
+`docker commit` merely snapshots whatever happens to exist inside the container. It neither controls those input sources nor tells you whether they changed.
 
-## 3. Hạn chế liên quan đến image layers và filesystem
+## 3. Limitations Related to Image Layers and Filesystems
 
-Docker image được cấu thành từ các layer. Container có writable layer riêng; docker commit tạo image mới dựa trên các thay đổi filesystem của container. Cách tạo image này có một số hệ quả cần hiểu rõ.
+Docker images are structured as layers. Containers have dedicated writable layers; `docker commit` creates a new image based on the container's filesystem changes. This build approach carries several consequences you must understand.
 
-### 3.1. Không thể hiện ý nghĩa của từng layer
+### 3.1. Does Not Convey the Meaning of Individual Layers
 
-Với Dockerfile, mỗi chỉ thị như FROM, RUN, COPY hoặc ADD mô tả một bước trong quá trình build. Lịch sử image có thể giúp liên hệ layer với các chỉ thị đó.
+In a Dockerfile, each instruction such as `FROM`, `RUN`, `COPY`, or `ADD` describes a discrete build step. Image history helps correlate layers with those instructions.
 
-Với docker commit, layer mới chủ yếu phản ánh snapshot của thay đổi filesystem. Nó không mô tả có ý nghĩa rằng package nào được cài, cấu hình nào được sửa, file nào đến từ nguồn nào hoặc tại sao thay đổi đó cần thiết.
+With `docker commit`, the new layer primarily reflects a raw snapshot of filesystem changes. It does not meaningfully explain which packages were installed, which configs were edited, where files came from, or why those changes were needed.
 
-Có thể dùng:
+You can run:
 
 ~~~bash
 docker history local/tools-lab:manual
 ~~~
 
-để xem lịch sử các layer. Tuy nhiên, một layer commit không cung cấp lại toàn bộ các lệnh shell đã chạy trong container. Lịch sử image hữu ích cho việc quan sát nhưng không thay thế Dockerfile.
+to view layer history. However, a committed layer does not reconstruct every shell command executed inside the container. Image history aids inspection, not replace a Dockerfile.
 
-### 3.2. Xóa file không đồng nghĩa xóa dữ liệu khỏi layer nền
+### 3.2. Deleting a File Does Not Erase Data from Underlying Layers
 
-Giả sử một file bí mật được tạo trong một layer trước đó, sau đó bị xóa trong writable layer trước khi commit. Filesystem hợp nhất của image mới có thể không hiển thị file đó, nhưng dữ liệu trong layer cũ vẫn có thể tồn tại và có thể được truy xuất khi phân tích các layer.
+Suppose a secret file was created in an earlier layer and later deleted in the writable layer prior to committing. The merged filesystem of the new image may hide that file, yet data inside the older layer can still exist and be extracted by inspecting layers.
 
-Điều này cũng xảy ra với Dockerfile nếu bí mật được đưa vào một layer rồi mới xóa ở layer sau. Vì vậy, không đưa secret vào image trong bất kỳ bước build nào. Nếu secret đã bị đóng gói, cần xem nó là có khả năng bị lộ, thay secret và xây dựng lại image từ đầu với quy trình đúng.
+The same issue occurs in Dockerfiles if a secret enters one layer and is removed in a later layer. Never let secrets enter an image at any build step. If a secret has already been packaged, treat it as potentially exposed, rotate the secret, and rebuild the image cleanly from scratch using proper workflows.
 
-### 3.3. Không bao gồm dữ liệu trong mounted volumes
+### 3.3. Excludes Data in Mounted Volumes
 
-Docker commit không đưa nội dung của mounted volumes vào image. Nếu container đang mount named volume hoặc bind mount, dữ liệu ở vị trí mount thuộc nguồn lưu trữ bên ngoài writable layer.
+`docker commit` does not include contents of mounted volumes inside the image. When a container mounts a named volume or bind mount, data at the mount path resides in external storage outside the writable layer.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run -d --name db-lab -v pgdata:/var/lib/postgresql/data postgres:17
 docker commit db-lab local/db-snapshot:manual
 ~~~
 
-Image tạo từ lệnh commit không phải bản sao dữ liệu database trong volume **pgdata**. Nó không thể thay thế backup database hoặc snapshot storage có nhận thức về tính nhất quán của ứng dụng.
+The image produced by this commit is not a backup of the database data inside volume **pgdata**. It cannot replace database backups or application-consistent storage snapshots.
 
-Đây là khác biệt quan trọng khi kiểm tra image: filesystem mà container nhìn thấy là kết quả hợp nhất của image, writable layer và các mount. Commit chỉ ghi nhận phần thay đổi phù hợp trong writable layer, không đóng gói tất cả dữ liệu đang nhìn thấy.
+This is a critical distinction when inspecting images: the filesystem seen by a container merges the image, writable layer, and mounts. `commit` captures only eligible changes in the writable layer, not all data visible inside the container.
 
-### 3.4. Writable layer không phải build context
+### 3.4. The Writable Layer Is Not a Build Context
 
-Build context là tập hợp file được gửi tới builder khi thực hiện docker build. Dockerfile khai báo file nào cần sao chép hoặc sử dụng. Writable layer là nơi ghi thay đổi runtime của một container cụ thể.
+A build context is the set of files sent to the builder during `docker build`. A Dockerfile declares which files to copy or use. A writable layer holds runtime modifications for a specific container.
 
-Commit từ container không tái tạo được build context ban đầu. Nó cũng không tạo ra cấu trúc source tree, script cài đặt hoặc tài liệu cần thiết để một builder khác tạo lại image.
+Committing a container cannot reconstruct the original build context. Nor does it preserve the source tree, install scripts, or documentation another builder needs to recreate the image.
 
-## 4. Hạn chế về kiểm thử, review và quản lý phiên bản
+## 4. Limitations in Testing, Review, and Version Management
 
-Image được tạo thủ công thường đi qua ít bước kiểm soát hơn một image được build từ mã nguồn trong CI.
+Manually crafted images usually bypass many controls enforced on images built from source code in CI.
 
-### 4.1. Khó review thay đổi trước khi phát hành
+### 4.1. Hard to Review Changes Before Release
 
-Một Dockerfile có thể được đưa vào pull request. Reviewer xem được base image, lệnh cài package, file cấu hình, user runtime và entrypoint. Thay đổi có thể được thảo luận và phê duyệt trước khi build.
+A Dockerfile can be reviewed in a pull request. Reviewers can inspect the base image, package install commands, configuration files, runtime user, and entrypoint. Changes can be discussed and approved before building.
 
-Với docker commit, reviewer thường chỉ nhận được image đã tạo. Họ có thể inspect filesystem, history và metadata, nhưng không có bản diff rõ ràng giữa ý định và quy trình tạo image. Việc đánh giá thay đổi bảo mật hoặc vận hành vì thế khó khăn hơn.
+With `docker commit`, reviewers usually receive only the finished image. They can inspect the filesystem, history, and metadata, yet lack a clear diff showing author intent and build steps. Evaluating security or operational impact becomes much harder.
 
-### 4.2. Khó chạy lại kiểm thử trong CI
+### 4.2. Hard to Re-Run Tests in CI
 
-CI cần một quy trình tự động có thể khởi chạy từ repository sạch. Nếu image phụ thuộc vào một container được kỹ sư tạo và sửa thủ công, CI không có bước chuẩn để tái tạo trạng thái đó.
+CI needs an automated process that starts from a clean repository. If an image relies on a container manually configured by an engineer, CI lacks reproducible steps to recreate that state.
 
-Hệ quả thường gặp:
+Common consequences:
 
-- Không thể build lại image khi cần vá lỗ hổng.
-- Không thể kiểm thử thay đổi base image một cách có kiểm soát.
-- Khó tạo image cho nhiều kiến trúc.
-- Khó so sánh image giữa các nhánh mã nguồn.
-- Khó chứng minh image production được tạo từ source đã review.
+- Inability to rebuild the image cleanly when patching vulnerabilities.
+- Inability to test base image upgrades in a controlled way.
+- Difficulty producing multi-architecture images.
+- Difficulty comparing images across source branches.
+- Difficulty proving production images came from reviewed source code.
 
-### 4.3. Tag có thể che giấu việc thay đổi artifact
+### 4.3. Tags Can Mask Artifact Changes
 
-Một tag có thể được trỏ tới image mới sau mỗi lần commit. Nếu tag **latest** hoặc một tag nội bộ được ghi đè, môi trường staging và production có thể không còn chạy cùng một image dù cấu hình triển khai trông giống nhau.
+A tag can be repointed to a new image after every commit. If `latest` or an internal tag is overwritten, staging and production environments may silently run different images even though deployment configs look identical.
 
-Nên dùng tag có ý nghĩa truy vết, ví dụ mã commit hoặc phiên bản phát hành, đồng thời ghi nhận digest bất biến của image đã triển khai. Digest cho biết nội dung artifact cụ thể mà runtime kéo về; tag chỉ là tên tham chiếu có thể thay đổi.
+Use traceable tags such as commit SHAs or release versions, and record the immutable digest of every deployed image. A digest identifies the exact artifact bytes pulled by the runtime; a tag is just a mutable label.
 
-### 4.4. Khó tái dựng chuỗi cung ứng phần mềm
+### 4.4. Hard to Reconstruct the Software Supply Chain
 
-Một image production cần có thông tin nguồn gốc đủ để điều tra và vá lỗi: base image, dependency, phiên bản toolchain, source revision, build pipeline, kết quả scan và artifact digest. Docker commit không tự sinh ra chuỗi thông tin đó.
+A production image requires sufficient provenance to investigate incidents and apply patches: base image, dependencies, toolchain versions, source revision, build pipeline, scan results, and artifact digest. `docker commit` does not generate this chain of evidence automatically.
 
-Các hệ thống build hiện đại có thể tạo provenance attestation và SBOM để ghi nhận thành phần phần mềm cùng thông tin về cách tạo artifact. Những thông tin này cần gắn với quy trình build được kiểm soát; không thể suy ra đầy đủ chỉ từ filesystem đã commit.
+Modern build systems can generate provenance attestations and SBOMs documenting software components and build inputs. This information must tie directly to a controlled build pipeline; it cannot be reliably inferred solely from a committed filesystem.
 
-## 5. Rủi ro bảo mật khi dùng docker commit
+## 5. Security Risks When Using `docker commit`
 
-Một container đang chạy có thể chứa nhiều dữ liệu không nên được đưa vào image. Vì commit chụp lại thay đổi filesystem, các file tạm và thông tin nhạy cảm có thể bị đóng gói ngoài ý muốn.
+A running container can hold sensitive files that must never enter an image. Because `commit` snapshots filesystem changes, temporary files and credentials can be packaged unintentionally.
 
-### 5.1. Secret và credential bị lưu trong image
+### 5.1. Secrets and Credentials Persisted Inside Images
 
-Các ví dụ dễ gặp:
+Common examples:
 
-- File **.env** chứa database password.
-- Token registry hoặc cloud credential.
-- SSH private key được dùng để tải mã nguồn.
-- File cấu hình chứa API key.
-- History hoặc log ghi lại thông tin xác thực.
-- File tạm chứa dữ liệu người dùng.
+- `.env` files containing database passwords.
+- Registry tokens or cloud credentials.
+- SSH private keys used to fetch source code.
+- Config files holding API keys.
+- Shell histories or logs recording authentication details.
+- Temporary files containing user data.
 
-Nếu những file này tồn tại trong writable layer tại thời điểm commit, chúng có thể xuất hiện trong image. Chỉ xóa file ở một container sau đó không đảm bảo dữ liệu đã biến mất khỏi image cũ hoặc các layer được chia sẻ.
+If these files exist in the writable layer at commit time, they can enter the image. Deleting the file inside a subsequent container does not ensure the data is gone from older images or shared layers.
 
-Cách xử lý đúng là không đưa secret vào build context hoặc image. Dùng BuildKit secret mounts trong bước build khi cần truy cập secret tạm thời; khi chạy ứng dụng, dùng secret manager hoặc cơ chế cấp secret của nền tảng.
+The right approach is keeping secrets out of build contexts and images altogether. Use BuildKit secret mounts during build steps when temporary build-time access is needed; at runtime, use a secret manager or platform secret injection.
 
-### 5.2. Ghi lại dữ liệu cá nhân hoặc dữ liệu production
+### 5.2. Capturing Personal or Production Data
 
-Container được dùng để điều tra sự cố có thể chứa log, dump database hoặc file do người dùng tải lên. Commit container đó có thể biến dữ liệu vận hành thành một artifact có thể được push lên registry và phân phối rộng hơn dự kiến.
+A container used for incident debugging may contain logs, database dumps, or user uploads. Committing that container turns live operational data into an artifact that might be pushed to a registry and distributed much more broadly than intended.
 
-Trước khi lưu hoặc chia sẻ image điều tra, phải xác định dữ liệu nào được phép đóng gói, ai được truy cập và thời gian lưu giữ. Với dữ liệu production, ưu tiên snapshot hoặc backup theo chính sách dữ liệu của hệ thống; không biến container đang chạy thành phương tiện sao chép dữ liệu tùy tiện.
+Before saving or sharing an investigative image, verify what data is allowed to be packaged, who may access it, and how long it may be retained. For production data, use snapshots or backups governed by data policies; never turn running containers into ad-hoc data-copying vehicles.
 
-### 5.3. Không thay thế kiểm soát quyền và cấu hình runtime
+### 5.3. Does Not Replace Access Controls or Runtime Configuration
 
-Commit có thể ghi lại một số thay đổi filesystem và cấu hình image được chỉ định bằng tùy chọn **--change**, nhưng nó không phải bản khai báo đầy đủ của môi trường chạy. Các cấu hình như port publishing, bind mount, network, resource limits, capabilities và một số tùy chọn bảo mật thuộc cấu hình khi tạo hoặc chạy container.
+`commit` can capture certain filesystem changes and image config options specified via **`--change`**, but it is not a complete runtime environment declaration. Settings such as port publishing, bind mounts, networks, resource limits, capabilities, and security options belong to container creation or runtime orchestration.
 
-Không nên giả định image commit sẽ tự mang theo toàn bộ cấu hình triển khai của container nguồn. Hãy khai báo cấu hình runtime bằng Compose, manifest của nền tảng hoặc công cụ triển khai tương ứng.
+Do not assume a committed image carries the source container's full deployment configuration. Declare runtime settings explicitly in Compose files, platform manifests, or deployment tooling.
 
-## 6. So sánh docker commit với Dockerfile và docker build
+## 6. Comparing `docker commit` vs. Dockerfile and `docker build`
 
-| Tiêu chí | docker commit | Dockerfile và docker build |
+| Criterion | `docker commit` | Dockerfile and `docker build` |
 |---|---|---|
-| Cách tạo | Chụp thay đổi filesystem của container | Thực hiện các bước build đã khai báo |
-| Tính tái tạo | Phụ thuộc trạng thái container và thao tác thủ công | Có thể tái tạo từ source, context và dependency được quản lý |
-| Review | Khó biết đầy đủ thao tác đã làm | Có thể review diff Dockerfile và script |
-| Tích hợp CI | Cần chuẩn bị container đã sửa | Dễ tự động hóa từ repository sạch |
-| Truy vết | Không tự ghi recipe, source revision và dependency | Có thể liên kết build với commit, pipeline và provenance |
-| Secret | Có nguy cơ ghi lại file nhạy cảm trong writable layer | Có thể loại khỏi context và dùng secret mount |
-| Mounted volume | Không đóng gói nội dung volume | Chỉ đưa dữ liệu cần thiết vào build context hoặc artifact |
-| Cấu hình runtime | Chỉ hỗ trợ một số thay đổi cấu hình image qua --change | Image config khai báo trong Dockerfile; runtime config khai báo riêng |
-| Phù hợp | Snapshot tạm, điều tra và thử nghiệm | Image chuẩn cho phát triển, kiểm thử và phát hành |
+| How created | Snapshots container filesystem changes | Executes declared build steps |
+| Reproducibility | Depends on container state and manual actions | Reproducible from managed source, context, and dependencies |
+| Reviewability | Hard to audit every action performed | Easy to review Dockerfile and script diffs |
+| CI integration | Requires an already modified container | Easily automated from a clean repository |
+| Traceability | Does not record recipe, source revision, or dependencies | Links builds to commits, pipelines, and provenance |
+| Secrets | Risk of capturing sensitive files in writable layer | Excluded via context rules and handled with secret mounts |
+| Mounted volumes | Excludes volume contents | Places only needed inputs into build context or artifacts |
+| Runtime configuration | Supports limited image config changes via `--change` | Image config declared in Dockerfile; runtime config declared separately |
+| Best suited for | Temporary snapshots, forensics, and experiments | Standard images for development, testing, and production releases |
 
-Dockerfile không tự động bảo đảm build hoàn toàn xác định. Nếu Dockerfile dùng tag base image thay đổi, cài package không khóa phiên bản hoặc tải artifact không kiểm tra checksum, hai lần build vẫn có thể khác nhau. Lợi ích của Dockerfile là nó làm rõ các bước và tạo nơi để kiểm soát đầu vào.
+A Dockerfile does not guarantee fully deterministic builds by itself. If a Dockerfile uses floating base image tags, installs unpinned packages, or downloads unverified URLs, two builds can still differ. A Dockerfile's value lies in making steps explicit and creating clear points to pin and control inputs.
 
-## 7. Quy trình thay thế: chuyển thao tác thủ công thành Dockerfile
+## 7. Alternative Workflow: Turning Manual Actions into a Dockerfile
 
-Khi một container thử nghiệm đã được cấu hình đúng, có thể dùng nó như nguồn thông tin để viết lại quy trình build có thể review.
+Once an experimental container is configured properly, use it as a reference to write a reviewable build recipe.
 
-### 7.1. Ghi nhận những thay đổi cần giữ
+### 7.1. Record Changes Worth Keeping
 
-Có thể xem các file đã thay đổi trong writable layer bằng:
+Inspect changed files in the writable layer with:
 
 ~~~bash
 docker diff tools-lab
 ~~~
 
-Kết quả thường có ký hiệu:
+Output typically uses symbols:
 
-- **A:** file hoặc thư mục được thêm.
-- **C:** file hoặc thư mục được thay đổi.
-- **D:** file hoặc thư mục bị xóa.
+- **A:** added file or directory.
+- **C:** changed file or directory.
+- **D:** deleted file or directory.
 
-**docker diff** giúp nhận diện thay đổi filesystem, nhưng không ghi lại đầy đủ lệnh, nguồn package hoặc ý định. Những file trong mounted volumes không được phản ánh như thay đổi thuộc writable layer.
+**`docker diff`** identifies filesystem changes, though it does not record full commands, package sources, or intent. Files inside mounted volumes are not reported as writable-layer changes.
 
-Kiểm tra thêm cấu hình và lịch sử image:
+Also inspect container settings and image history:
 
 ~~~bash
 docker inspect tools-lab
 docker history local/tools-lab:manual
 ~~~
 
-Sau đó ghi lại các thay đổi cần thiết thành các bước rõ ràng. Không sao chép mù quáng toàn bộ filesystem diff vào image mới; cần phân biệt file do ứng dụng tạo ra, cache, log, secret, dữ liệu tạm và file cấu hình thật sự cần thiết.
+Then translate necessary changes into clear build steps. Never blindly copy the entire filesystem diff into a new image; separate application-generated files, caches, logs, secrets, temp files, and genuinely required configuration.
 
-### 7.2. Viết Dockerfile
+### 7.2. Write a Dockerfile
 
-Thay vì lưu trạng thái container thủ công, có thể khai báo môi trường công cụ bằng Dockerfile:
+Instead of manually saving container state, declare the tool environment with a Dockerfile:
 
 ~~~dockerfile
 FROM ubuntu:24.04
@@ -275,19 +275,19 @@ WORKDIR /workspace
 CMD ["bash"]
 ~~~
 
-Dockerfile này mô tả base image, các package cần cài, cách dọn package index và thư mục làm việc. Mỗi lần build, builder có thể thực hiện lại các chỉ thị trên.
+This Dockerfile specifies the base image, required packages, package index cleanup, and working directory. On every build, the builder executes these instructions consistently.
 
-Để kiểm soát chặt hơn, nên pin base image bằng digest thay vì chỉ dùng tag có thể thay đổi. Với package, cần khóa phiên bản hoặc sử dụng repository snapshot khi yêu cầu build có tính xác định cao. Với dependency của ứng dụng, sử dụng lockfile và kiểm tra checksum hoặc chữ ký của artifact khi có thể.
+For tighter control, pin the base image by digest rather than relying only on mutable tags. Pin package versions or use package repository snapshots when high determinism is needed. For application dependencies, use lockfiles and verify artifact checksums or signatures whenever possible.
 
-### 7.3. Build từ context đã quản lý
+### 7.3. Build from a Managed Context
 
-Đặt Dockerfile và các file cần thiết trong repository, sau đó build:
+Place the Dockerfile and needed files in a repository, then build:
 
 ~~~bash
 docker build -t example/tools:1.0.0 .
 ~~~
 
-Có thể kiểm tra image:
+Inspect the resulting image:
 
 ~~~bash
 docker image inspect example/tools:1.0.0
@@ -295,13 +295,13 @@ docker history example/tools:1.0.0
 docker run --rm example/tools:1.0.0 bash --version
 ~~~
 
-Build context nên được giới hạn bằng **.dockerignore**, để tránh gửi **.git**, cache, output build cũ, secret và file không cần thiết tới builder.
+Restrict the build context with **`.dockerignore`** to avoid sending `.git`, caches, stale build outputs, secrets, and unneeded files to the builder.
 
-### 7.4. Tách bước build và bước chạy
+### 7.4. Separate Build and Runtime Steps
 
-Image nên chứa ứng dụng và các dependency cần thiết để chạy. Các cấu hình theo môi trường như URL database, credential, giới hạn tài nguyên và network nên được truyền khi chạy container hoặc qua hệ thống điều phối.
+An image should contain the application and its runtime dependencies. Environment-specific settings such as database URLs, credentials, resource limits, and networking should be supplied when starting containers or via the orchestration platform.
 
-Ví dụ Dockerfile cho ứng dụng có thể khai báo user và entrypoint:
+An application Dockerfile might declare a user and entrypoint like:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -315,100 +315,100 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Ứng dụng được build ở một bước riêng, còn image runtime chỉ nhận artifact cần thiết. Với dự án Java, có thể dùng multi-stage build để biên dịch trong stage có JDK và chỉ sao chép JAR sang stage runtime có JRE. Nhờ vậy, compiler và các công cụ build không cần nằm trong image production.
+The application is compiled in a separate step, while the runtime image receives only the required artifact. For Java projects, a multi-stage build can compile in a JDK stage and copy only the JAR into a JRE runtime stage, keeping compilers and build tools out of production images.
 
-## 8. Làm cho build có thể tái tạo tốt hơn
+## 8. Making Builds More Reproducible
 
-Muốn build có thể lặp lại và kiểm chứng, cần kiểm soát nhiều hơn Dockerfile.
+Achieving repeatable, verifiable builds requires controlling more than just the Dockerfile.
 
-### 8.1. Pin base image và dependency
+### 8.1. Pin Base Images and Dependencies
 
-Không dựa vào tag thay đổi như **latest** cho image phát hành. Có thể dùng tag phiên bản và digest:
+Do not rely on mutable tags like **`latest`** for release images. Pair version tags with digests:
 
 ~~~dockerfile
 FROM ubuntu:24.04@sha256:REPLACE_WITH_VERIFIED_DIGEST
 ~~~
 
-Digest trong ví dụ là placeholder; cần lấy digest thật từ registry đáng tin cậy trước khi sử dụng. Pin digest giúp xác định chính xác nội dung base image.
+The digest above is a placeholder; obtain the real digest from a trusted registry before use. Pinning by digest locks the exact base image content.
 
-Dependency cũng cần được khóa. Ví dụ với Node.js, commit lockfile và dùng chế độ cài đặt tôn trọng lockfile. Với Java, quản lý phiên bản plugin, dependency và repository. Với Python, khóa phiên bản package và cân nhắc hash để xác minh artifact.
+Lock dependencies as well. For Node.js, commit lockfiles and use lockfile-respecting install modes. For Java, manage plugin, dependency, and repository versions. For Python, pin package versions and consider hash verification for artifacts.
 
-### 8.2. Kiểm soát nguồn tải và build arguments
+### 8.2. Control Download Sources and Build Arguments
 
-Một URL tải file không đảm bảo nội dung bất biến. Khi tải binary hoặc archive trong build, hãy xác minh checksum hoặc chữ ký theo nguồn phát hành. Build argument nên được ghi nhận vì nó có thể làm thay đổi kết quả image.
+A download URL does not guarantee immutable content. When fetching binaries or archives during a build, verify checksums or signatures against publisher records. Record build arguments since they alter build outputs.
 
-Không truyền secret bằng ARG hoặc ENV nếu secret không được phép lưu trong image metadata hoặc layer. Dùng cơ chế secret mount của builder để cung cấp thông tin xác thực trong phạm vi bước cần dùng.
+Do not pass secrets via `ARG` or `ENV` if secrets are prohibited from entering image metadata or layers. Use the builder's secret mount mechanism to supply credentials strictly for the scope of the step that needs them.
 
-### 8.3. Làm rõ môi trường build
+### 8.3. Standardize the Build Environment
 
-Ghi nhận phiên bản Docker Engine hoặc BuildKit, nền tảng build, kiến trúc đích và các biến đầu vào ảnh hưởng đến artifact. Nếu cần build đa kiến trúc, sử dụng cơ chế phù hợp như buildx và kiểm thử image trên từng nền tảng mục tiêu.
+Record the Docker Engine or BuildKit version, build platform, target architecture, and input variables affecting the artifact. For multi-architecture builds, use appropriate tooling such as `buildx` and test images on each target platform.
 
-Không phải mọi build đều có thể tạo cùng digest nếu có timestamp, file sinh tự động hoặc dependency không xác định. Khi yêu cầu bit-for-bit reproducibility, cần xử lý cả những nguồn không xác định này, không chỉ viết Dockerfile.
+Not every build produces identical digests if timestamps, generated files, or non-deterministic dependencies exist. When bit-for-bit reproducibility is required, address those non-deterministic sources as well—not just the Dockerfile.
 
-### 8.4. Kiểm tra image trước khi phát hành
+### 8.4. Verify Images Before Release
 
-Một pipeline nên thực hiện các bước phù hợp với dự án:
+A pipeline should execute steps suited to the project:
 
-1. Lấy source revision đã review.
-2. Cài dependency từ lockfile hoặc nguồn đã pin.
-3. Build image trong môi trường CI xác định.
-4. Chạy unit test, integration test và smoke test.
-5. Quét lỗ hổng image và kiểm tra secret bị đóng gói.
-6. Tạo SBOM và provenance khi hệ thống hỗ trợ.
-7. Gắn tag theo phiên bản hoặc source revision.
-8. Push image lên registry.
-9. Ghi nhận digest và dùng digest đó trong bước triển khai.
+1. Check out a reviewed source revision.
+2. Install dependencies from lockfiles or pinned sources.
+3. Build the image in a deterministic CI environment.
+4. Run unit, integration, and smoke tests.
+5. Scan the image for vulnerabilities and embedded secrets.
+6. Generate SBOMs and provenance where supported.
+7. Tag the image with a version or source revision.
+8. Push the image to the registry.
+9. Capture the digest and deploy using that digest.
 
-Quy trình này tạo được dấu vết từ source đến image và từ image đến môi trường chạy.
+This creates a verifiable trail from source to image and from image to runtime environment.
 
-## 9. Khi nào docker commit vẫn hữu ích?
+## 9. When Is `docker commit` Still Useful?
 
-Docker commit không phải lệnh vô dụng. Nó có ích trong một số công việc có phạm vi hẹp:
+`docker commit` is not a useless command. It remains helpful in narrow, controlled scenarios:
 
-**Điều tra sự cố.** Kỹ sư có thể chụp trạng thái filesystem của container để phân tích trong môi trường cách ly, khi cần giữ lại một trạng thái khó tái hiện ngay lập tức. Cần xử lý dữ liệu nhạy cảm và kiểm soát quyền truy cập vào image đó.
+**Incident investigation.** Engineers can snapshot a container's filesystem state for isolated forensic analysis when preserving a hard-to-reproduce state. Handle sensitive data carefully and restrict access to that image.
 
-**Thử nghiệm nhanh.** Trong phòng lab, người học có thể cài thêm công cụ, thay đổi cấu hình và commit để tiếp tục một bài thực hành. Đây là cách thuận tiện để khám phá hành vi của container.
+**Quick experiments.** In lab environments, learners can install tools, tweak settings, and commit to continue an exercise. It is a convenient way to explore container behavior.
 
-**Tạo snapshot tạm.** Trong một quy trình nội bộ có kiểm soát, commit có thể lưu tạm trạng thái filesystem trước khi thử nghiệm tiếp. Snapshot cần được gắn nhãn rõ là tạm thời và có chính sách xóa.
+**Temporary snapshots.** Inside a controlled local workflow, committing can temporarily save filesystem state before further experiments. Label such snapshots clearly as temporary and enforce cleanup policies.
 
-**Khôi phục thông tin để viết lại Dockerfile.** Một image commit có thể giúp giữ lại trạng thái cần kiểm tra trong lúc chuyển đổi từ thao tác thủ công sang quy trình khai báo.
+**Recovering info to author a Dockerfile.** A committed image can preserve a reference state while converting manual setup into a declarative recipe.
 
-Ngay cả trong những trường hợp này, nên ghi rõ ai tạo, thời điểm, container nguồn, mục đích và thời gian lưu. Không phát hành snapshot thủ công như image production chuẩn nếu chưa chuyển thành build recipe có thể review và chạy lại.
+Even in these scenarios, record who created it, when, from which source container, why, and its retention window. Never promote a manual snapshot as a standard production image without converting it into a reviewable, repeatable build recipe.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**Cho rằng commit lưu toàn bộ container đang nhìn thấy.** Nội dung mounted volume không được đóng gói vào image. Cần phân biệt writable layer với volume và bind mount.
+**Assuming `commit` saves everything visible inside the container.** Mounted volume contents are excluded from the image. Distinguish writable layers from volumes and bind mounts.
 
-**Cho rằng image commit có thể build lại chỉ bằng cách chạy commit lần nữa.** Commit cần container đã có trạng thái tương ứng. Nếu container mất hoặc trạng thái không còn, quy trình không thể tự tái tạo image.
+**Assuming a committed image can be rebuilt simply by committing again.** `commit` depends on an existing container in that exact state. Once that container or state is gone, the process cannot automatically recreate the image.
 
-**Cho rằng docker history là Dockerfile.** History cung cấp thông tin layer và chỉ thị được ghi nhận ở mức nhất định, nhưng không khôi phục đầy đủ script, context, source và đầu vào build.
+**Assuming `docker history` equals a Dockerfile.** History exposes layer metadata and recorded instructions to a point, yet does not restore full scripts, build contexts, sources, and build inputs.
 
-**Cho rằng xóa secret trước commit là đủ nếu secret từng nằm trong layer trước đó.** Dữ liệu có thể còn trong layer cũ. Secret cần được giữ ngoài image ngay từ đầu; nếu đã lộ, phải thay credential và build lại.
+**Assuming deleting a secret before committing suffices if the secret existed in an earlier layer.** Data may still sit in older layers. Keep secrets out of images from the start; if exposed, rotate credentials and rebuild cleanly.
 
-**Cho rằng tag image là định danh bất biến.** Tag có thể được di chuyển sang image khác. Dùng digest để nhận diện artifact cụ thể.
+**Assuming image tags are immutable identifiers.** Tags can be moved to point to different images. Use digests to identify exact artifacts.
 
-**Cho rằng Dockerfile tự động làm build tái tạo được.** Dockerfile chỉ là một phần. Base image, package repository, dependency, file tải về, timestamp và kiến trúc cũng cần được kiểm soát.
+**Assuming a Dockerfile automatically makes builds reproducible.** A Dockerfile is only one piece. Base images, package repositories, dependencies, downloads, timestamps, and architectures must also be controlled.
 
-**Cho rằng container đang chạy có thể commit mà không ảnh hưởng tính nhất quán.** Commit mặc định pause container trong lúc tạo image, nhưng snapshot filesystem vẫn không thay thế backup ứng dụng hoặc database có nhận thức về giao dịch.
+**Assuming a running container can be committed without consistency issues.** `commit` pauses the container by default while creating the image, yet a filesystem snapshot still does not replace transaction-aware application or database backups.
 
-## 11. Checklist quyết định và thay thế docker commit
+## 11. Checklist for Evaluating and Replacing `docker commit`
 
-Trước khi dùng image tạo từ commit trong một quy trình, hãy tự kiểm tra:
+Before using a committed image in any workflow, check:
 
-- [ ] Có biết chính xác container nguồn và image nền không?
-- [ ] Có xác định được các file thay đổi bằng docker diff không?
-- [ ] Có loại trừ secret, credential, log và dữ liệu người dùng không?
-- [ ] Có xác định dữ liệu cần giữ nằm trong writable layer hay mounted volume không?
-- [ ] Có thể mô tả lại các thay đổi thành Dockerfile hoặc script không?
-- [ ] Base image và dependency có phiên bản hoặc digest được kiểm soát không?
-- [ ] Có thể build từ repository sạch trong CI không?
-- [ ] Có kiểm thử, scan và ghi nhận digest trước khi phát hành không?
-- [ ] Có chính sách lưu và xóa snapshot tạm không?
+- [ ] Do you know the exact source container and base image?
+- [ ] Have you identified changed files using `docker diff`?
+- [ ] Have secrets, credentials, logs, and user data been excluded?
+- [ ] Have you verified whether data to keep resides in the writable layer or mounted volumes?
+- [ ] Can the changes be expressed cleanly as a Dockerfile or script?
+- [ ] Are base image and dependency versions or digests controlled?
+- [ ] Can the image be built from a clean repository in CI?
+- [ ] Is the image tested, scanned, and digest-recorded before release?
+- [ ] Is there a retention and deletion policy for temporary snapshots?
 
-Nếu câu trả lời cho các câu hỏi về nguồn gốc, dependency và build lại chưa rõ, hãy coi image commit là artifact điều tra hoặc thử nghiệm. Chuyển các thao tác cần giữ thành Dockerfile, script và cấu hình triển khai được quản lý trong repository.
+If answers regarding provenance, dependencies, and rebuildability remain unclear, treat the committed image strictly as an investigative or experimental artifact. Migrate worthwhile changes into Dockerfiles, scripts, and deployment configurations managed in source control.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Docker commit tạo image từ thay đổi filesystem của một container tại một thời điểm. Nó lưu kết quả, nhưng không mô tả đầy đủ quá trình đã tạo ra kết quả đó. Các thao tác thủ công, dependency không khóa, file nhạy cảm, mounted volumes và cấu hình runtime đều có thể khiến image khó tái tạo, khó review hoặc khó phát hành an toàn.
+`docker commit` creates an image from a container's filesystem changes at a moment in time. It captures the outcome without documenting the full process that produced it. Manual steps, unpinned dependencies, sensitive files, mounted volumes, and runtime configs can all make committed images hard to reproduce, hard to review, and risky to release.
 
-Dockerfile và quy trình build tự động giúp khai báo rõ base image, dependency, file đầu vào và các bước tạo image. Khi kết hợp version control, lockfile, digest, kiểm thử, scan và provenance, nhóm phát triển có thể tạo artifact có nguồn gốc và vòng đời rõ ràng. Docker commit vẫn hữu ích cho snapshot tạm và điều tra, còn image phát hành nên xuất phát từ quy trình build có thể kiểm soát và chạy lại.
+Dockerfiles and automated build pipelines explicitly declare base images, dependencies, input files, and build steps. Combined with version control, lockfiles, digests, testing, scanning, and provenance, teams produce artifacts with clear origin and lifecycle governance. `docker commit` remains useful for temporary snapshots and forensics, whereas production-ready images should originate from controlled, repeatable build workflows.

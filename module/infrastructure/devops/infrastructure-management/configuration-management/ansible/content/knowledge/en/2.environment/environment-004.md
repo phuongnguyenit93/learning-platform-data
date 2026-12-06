@@ -1,28 +1,28 @@
-# Kiểm tra `ansible --version` và xác định cấu hình đang sử dụng
+# Checking `ansible --version` and Identifying the Active Configuration
 
-Trong quản lý cấu hình hạ tầng bằng Ansible, cùng một inventory và playbook có thể hoạt động khác nhau giữa hai máy điều khiển (control node). Nguyên nhân thường nằm ở phiên bản `ansible-core`, môi trường Python, file `ansible.cfg` được nạp hoặc biến môi trường đang ghi đè thiết lập. Vì vậy, trước khi kết nối đến máy đích, cần xác nhận **Ansible nào đang chạy** và **cấu hình nào thực sự có hiệu lực**.
+In Ansible infrastructure configuration management, the exact same inventory and playbook can behave differently across two control nodes. The cause often lies in the `ansible-core` version, Python environment, loaded `ansible.cfg` file, or environment variables overriding settings. Therefore, before connecting to target hosts, confirm **which Ansible is running** and **which configuration is actually in effect**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chạy `ansible --version` và giải thích các trường quan trọng trong kết quả.
-- Phân biệt phiên bản `ansible-core` với phiên bản gói cộng đồng `ansible`.
-- Xác định file `ansible.cfg` được Ansible lựa chọn theo thứ tự ưu tiên.
-- Kiểm tra giá trị cấu hình đang có hiệu lực và nguồn của chúng bằng `ansible-config`.
-- Chẩn đoán các tình huống thường gặp: sai môi trường Python, chạy từ thư mục khác, file cấu hình không được nạp và thiết lập bị ghi đè.
+- Run `ansible --version` and explain the key fields in the output.
+- Distinguish the `ansible-core` version from the community `ansible` package version.
+- Determine which `ansible.cfg` file Ansible selects according to its precedence order.
+- Inspect effective configuration values and their sources using `ansible-config`.
+- Diagnose common scenarios: wrong Python environment, running from a different directory, unpicked configuration file, and overridden settings.
 
-## 1. Xác nhận Ansible được cài đặt và đang chạy
+## 1. Confirming Ansible Is Installed and Running
 
-Trên máy điều khiển Linux, macOS hoặc môi trường Linux được hỗ trợ, mở terminal và chạy:
+On a Linux, macOS, or supported Linux control node, open a terminal and run:
 
 ```bash
 ansible --version
 ```
 
-Lệnh này **chỉ kiểm tra chương trình trên máy điều khiển**; nó không chạy playbook, không kết nối SSH và không thay đổi máy được quản lý.
+This command **only inspects the program on the control node**; it does not run playbooks, open SSH connections, or modify managed hosts.
 
-Ví dụ đầu ra minh họa (đường dẫn và số phiên bản thay đổi theo máy):
+Illustrative example output (paths and version numbers vary by machine):
 
 ```text
 ansible [core 2.18.0]
@@ -36,42 +36,42 @@ ansible [core 2.18.0]
   libyaml = True
 ```
 
-| Dòng kết quả | Cách đọc và ý nghĩa |
+| Output Line | How to Read and Meaning |
 | --- | --- |
-| `ansible [core ...]` | Phiên bản **`ansible-core`** thực thi lệnh. Đây là thông tin cần đối chiếu với yêu cầu tương thích của playbook và collection. |
-| `config file` | Đường dẫn `ansible.cfg` Ansible đã chọn, hoặc `None` nếu không chọn được file. Đây là đầu mối chính để xác định cấu hình đang dùng. |
-| `configured module search path` | Các thư mục dùng để tìm module bổ sung ngoài cơ chế tra cứu module trong collection. |
-| `ansible python module location` | Nơi mã Python của Ansible được cài đặt; hữu ích khi phát hiện nhiều bản cài đặt. |
-| `ansible collection location` | Các thư mục gốc được tìm khi nạp collections. |
-| `executable location` | Đường dẫn chương trình `ansible` được gọi; giúp xác nhận virtual environment hoặc đường dẫn cài đặt. |
-| `python version` | Phiên bản và đường dẫn Python dùng để **chạy Ansible trên máy điều khiển**; không phải Python trên máy đích. |
-| `jinja version`, `libyaml` | Thông tin môi trường template và hỗ trợ xử lý YAML; các dòng này có thể khác tùy phiên bản/bản cài đặt. |
+| `ansible [core ...]` | The **`ansible-core`** version executing the command. Check this against playbook and collection compatibility requirements. |
+| `config file` | Path to the `ansible.cfg` file Ansible selected, or `None` if no file was selected. Primary clue for identifying the active configuration. |
+| `configured module search path` | Directories searched for additional modules outside collection lookup mechanisms. |
+| `ansible python module location` | Where Ansible's Python code is installed; helpful when spotting multiple installations. |
+| `ansible collection location` | Root directories searched when loading collections. |
+| `executable location` | Path of the invoked `ansible` executable; helps verify the virtual environment or installation path. |
+| `python version` | Version and path of Python used to **run Ansible on the control node**; not Python on target machines. |
+| `jinja version`, `libyaml` | Template engine and YAML parsing support info; these lines may vary by version/installation. |
 
-**Phân biệt hai phiên bản:** `ansible --version` báo phiên bản `ansible-core`, kể cả khi bạn cài gói cộng đồng `ansible` gồm core và bộ collections. Nếu cài gói cộng đồng và có lệnh tương ứng, dùng `ansible-community --version` để xem phiên bản **gói `ansible`**. Không suy ra phiên bản gói cộng đồng chỉ từ dòng `ansible [core ...]`.
+**Distinguishing the two versions:** `ansible --version` reports the `ansible-core` version, even when you installed the community `ansible` package containing core and collections. If the community package is installed and the command is available, run `ansible-community --version` to see the **`ansible` package** version. Do not infer the community package version solely from the `ansible [core ...]` line.
 
-Nếu terminal báo `ansible: command not found`, kiểm tra đường dẫn lệnh và môi trường đang kích hoạt:
+If the terminal reports `ansible: command not found`, check the command path and active environment:
 
 ```bash
 command -v ansible
 python3 -m pip show ansible-core
 ```
 
-`pip show` chỉ phản ánh các gói trong môi trường của lệnh `python3` được gọi; nếu `ansible` đến từ `pipx`, môi trường ảo khác hoặc trình quản lý gói hệ thống, hai kết quả có thể không thuộc cùng một bản cài đặt. Hãy ưu tiên đối chiếu `executable location` và `ansible python module location` trong đầu ra `ansible --version`.
+`pip show` only reflects packages in the environment of the invoked `python3`; if `ansible` comes from `pipx`, another virtual environment, or the OS package manager, the two outputs may not belong to the same installation. Prefer cross-checking `executable location` and `ansible python module location` in `ansible --version`.
 
-## 2. Ansible tìm `ansible.cfg` ở đâu?
+## 2. Where Does Ansible Look for `ansible.cfg`?
 
-File `ansible.cfg` là cấu hình ở cấp chương trình, thông thường theo định dạng INI với các nhóm như `[defaults]`, `[privilege_escalation]` hoặc `[ssh_connection]`.
+`ansible.cfg` is a program-level configuration file, usually in INI format with sections such as `[defaults]`, `[privilege_escalation]`, or `[ssh_connection]`.
 
-Ansible tìm file theo thứ tự dưới đây và **chỉ nạp file đầu tiên phù hợp**; nó không gộp nội dung của nhiều `ansible.cfg`:
+Ansible searches for the file in the order below and **loads only the first matching file**; it does not merge multiple `ansible.cfg` files:
 
-| Ưu tiên | Vị trí | Trường hợp thường dùng |
+| Priority | Location | Common Use Case |
 | --- | --- | --- |
-| 1 (cao nhất) | Đường dẫn do biến môi trường `ANSIBLE_CONFIG` chỉ định | Chọn tường minh một file cho phiên làm việc hoặc một lệnh. |
-| 2 | `./ansible.cfg` trong **thư mục làm việc hiện tại** | Đặt cấu hình riêng cho dự án. |
-| 3 | `~/.ansible.cfg` trong thư mục home của người dùng | Cấu hình mặc định của cá nhân. |
-| 4 | `/etc/ansible/ansible.cfg` | Cấu hình chung của hệ thống. |
+| 1 (highest) | Path specified by the `ANSIBLE_CONFIG` environment variable | Explicitly select a file for a session or single command. |
+| 2 | `./ansible.cfg` in the **current working directory** | Project-specific configuration. |
+| 3 | `~/.ansible.cfg` in the user's home directory | Personal default configuration. |
+| 4 | `/etc/ansible/ansible.cfg` | System-wide configuration. |
 
-Ví dụ cấu trúc dự án:
+Example project structure:
 
 ```text
 site-automation/
@@ -83,18 +83,18 @@ site-automation/
 └── roles/
 ```
 
-Khi đứng trong `site-automation/` và chạy `ansible --version`, dòng `config file` có thể là `.../site-automation/ansible.cfg`. Nếu chuyển sang thư mục khác rồi gọi `ansible-playbook /duong-dan/site-automation/playbooks/deploy.yml`, Ansible **không tự động lấy `ansible.cfg` cạnh playbook**. Việc tìm file cấu hình vẫn phụ thuộc vào thư mục làm việc và `ANSIBLE_CONFIG` tại thời điểm gọi lệnh.
+When standing in `site-automation/` and running `ansible --version`, `config file` may be `.../site-automation/ansible.cfg`. If you change to another directory and invoke `ansible-playbook /path/to/site-automation/playbooks/deploy.yml`, Ansible **does not automatically pick up `ansible.cfg` next to the playbook**. Configuration file lookup still depends on your working directory and `ANSIBLE_CONFIG` at invocation time.
 
-> **Lưu ý an toàn:** Vì nguy cơ nạp cấu hình do người khác ghi, Ansible không tự động sử dụng `ansible.cfg` trong thư mục làm việc có quyền ghi cho mọi người (*world-writable*). Điều này có thể gặp ở một số thư mục chia sẻ hoặc mount trong WSL. Nên sửa quyền truy cập của thư mục dự án thay vì bỏ qua cảnh báo này.
+> **Security note:** Because of the risk of loading configuration written by others, Ansible will not automatically use `ansible.cfg` in a working directory that is world-writable. This can happen in some shared folders or mounts in WSL. Fix the directory permissions on your project rather than ignoring this warning.
 
-Muốn chọn tường minh file cấu hình khi chạy từ nơi khác, có thể đặt biến môi trường trong cùng lệnh:
+To explicitly choose a configuration file when running from elsewhere, set the environment variable inline with the command:
 
 ```bash
 ANSIBLE_CONFIG=/home/ops/projects/site/ansible.cfg ansible --version
 ANSIBLE_CONFIG=/home/ops/projects/site/ansible.cfg ansible-config dump --only-changed
 ```
 
-Nếu muốn giữ cho cả phiên shell Bash/Zsh:
+To keep it for the entire Bash/Zsh shell session:
 
 ```bash
 export ANSIBLE_CONFIG=/home/ops/projects/site/ansible.cfg
@@ -102,57 +102,57 @@ ansible --version
 unset ANSIBLE_CONFIG
 ```
 
-Thay đường dẫn minh họa bằng đường dẫn thực tế. Giá trị `ANSIBLE_CONFIG` tác động đến **việc chọn file**, còn các biến khác như `ANSIBLE_FORKS` có thể ghi đè **một giá trị cấu hình cụ thể** bên trong file đã chọn.
+Replace the illustrative paths with real paths. `ANSIBLE_CONFIG` affects **which file is selected**, whereas other variables such as `ANSIBLE_FORKS` can override **a specific configuration value** inside the chosen file.
 
-## 3. Xác định cấu hình đang có hiệu lực
+## 3. Identifying the Effective Configuration
 
-`ansible --version` cho biết file nào được chọn nhưng **chưa cho biết toàn bộ giá trị cuối cùng**. Một số thiết lập có thể đến từ biến môi trường hoặc được một lệnh, playbook hay biến Ansible ghi đè. Dùng công cụ đi kèm:
+`ansible --version` tells you which file was chosen, but **not all final effective values**. Some settings may come from environment variables or be overridden by commands, playbooks, or Ansible variables. Use the built-in tool:
 
 ```bash
-# Liệt kê toàn bộ giá trị cấu hình mà công cụ có thể báo cáo.
+# List all configuration values the tool can report.
 ansible-config dump
 
-# Chỉ hiện các giá trị khác giá trị mặc định.
+# Show only values differing from defaults.
 ansible-config dump --only-changed
 
-# Xem nội dung file ansible.cfg đang được chọn.
+# View the contents of the currently selected ansible.cfg file.
 ansible-config view
 
-# Xem danh sách tùy chọn, kiểu dữ liệu và cách cấu hình.
+# View available options, data types, and how to configure them.
 ansible-config list
 ```
 
-Ví dụ đầu ra *minh họa* của `ansible-config dump --only-changed`:
+Illustrative example output of `ansible-config dump --only-changed`:
 
 ```text
 DEFAULT_FORKS(/home/ops/projects/site/ansible.cfg) = 7
 DEFAULT_HOST_LIST(/home/ops/projects/site/ansible.cfg) = ['/home/ops/projects/site/inventory/hosts.ini']
 ```
 
-Trong định dạng đầu ra này, phần nằm trong dấu ngoặc cho biết **nguồn của giá trị** (ví dụ đường dẫn file hoặc biến môi trường); phần sau dấu `=` là giá trị hiệu lực theo phạm vi mà `ansible-config` kiểm tra. Các tên mục, nguồn và đường dẫn được in ra có thể khác nhau theo phiên bản và môi trường.
+In this output format, the part in parentheses shows the **source of the value** (for example, a file path or environment variable); the part after `=` is the effective value within the scope `ansible-config` inspects. Printed option names, sources, and paths may vary by version and environment.
 
-| Lệnh | Trả lời câu hỏi gì? | Giới hạn cần nhớ |
+| Command | Question Answered | Limitations to Remember |
 | --- | --- | --- |
-| `ansible --version` | Ansible/Python nào chạy và file cấu hình nào được chọn? | Không liệt kê từng thiết lập hiệu lực. |
-| `ansible-config view` | File cấu hình được chọn ghi những gì? | Không hiển thị giá trị bị biến môi trường ghi đè. |
-| `ansible-config dump --only-changed` | Thiết lập nào khác mặc định và đến từ nguồn nào? | Không hiện các mục vẫn dùng mặc định; không đại diện cho mọi biến ở cấp host/playbook. |
-| `ansible-config dump` | Các giá trị cấu hình mà công cụ biết hiện là gì? | Đầu ra dài; nên lọc theo mục cần điều tra. |
-| `ansible-config list` | Một tùy chọn được khai báo và có thể thiết lập ra sao? | Là tài liệu tra cứu, không phải thông báo giá trị đang chạy. |
+| `ansible --version` | Which Ansible/Python is running and which config file is chosen? | Does not list individual effective settings. |
+| `ansible-config view` | What is written in the selected config file? | Does not show values overridden by environment variables. |
+| `ansible-config dump --only-changed` | Which settings differ from defaults and from what source? | Does not show settings still at defaults; does not represent all host/playbook-level variables. |
+| `ansible-config dump` | What are the configuration values currently known to the tool? | Long output; filter to the item under investigation. |
+| `ansible-config list` | How is an option declared and configured? | Reference documentation, not a report of active runtime values. |
 
-Khi cần đối chiếu riêng với một file, có thể dùng `-c` **trên lệnh `ansible-config`**:
+When you want to inspect a specific file directly, you can pass `-c` **to `ansible-config`**:
 
 ```bash
 ansible-config dump -c /home/ops/projects/site/ansible.cfg --only-changed
 ansible-config view -c /home/ops/projects/site/ansible.cfg
 ```
 
-`-c` ở đây là cờ của **`ansible-config` để xem cấu hình**, không có nghĩa các lệnh `ansible` hay `ansible-playbook` chạy sau đó sẽ tự sử dụng file ấy. Đừng áp dụng máy móc `-c` cho `ansible`: ở lệnh đó, `-c` mang nghĩa chọn loại kết nối (*connection*).
+Here `-c` is a flag on **`ansible-config` to inspect a config file**; it does not mean subsequent `ansible` or `ansible-playbook` runs will automatically use that file. Do not mechanically pass `-c` to `ansible`: on `ansible`, `-c` selects the *connection* type.
 
-### 3.1. Hiểu đúng thứ tự ghi đè
+### 3.1. Understanding Override Precedence
 
-Với các **thiết lập cấu hình**, biến môi trường `ANSIBLE_*` tương ứng thường ưu tiên hơn giá trị trong `ansible.cfg`. Khi một hành vi có thể được chỉ định ở nhiều cấp, Ansible còn xét tùy chọn dòng lệnh, từ khóa playbook và biến; một số biến host/group hoặc biến `-e` có thể quyết định kết quả cuối cùng. Vì vậy, đừng cho rằng `inventory = ...` hoặc `remote_user = ...` trong `ansible.cfg` luôn là giá trị sẽ được dùng trong mọi lần thực thi.
+For **configuration settings**, the corresponding `ANSIBLE_*` environment variable generally takes precedence over the value in `ansible.cfg`. When a behavior can be specified at multiple levels, Ansible also evaluates command-line options, playbook keywords, and variables; certain host/group variables or `-e` variables can determine the final result. Therefore, never assume `inventory = ...` or `remote_user = ...` in `ansible.cfg` is always the value used in every run.
 
-Ví dụ:
+Example:
 
 ```ini
 # ansible.cfg
@@ -162,24 +162,24 @@ inventory = ./inventory/hosts.ini
 ```
 
 ```bash
-# Kiểm tra các thiết lập của dự án.
+# Inspect project settings.
 ansible-config dump --only-changed
 
-# Chỉ ghi đè số tiến trình song song cho lần gọi lệnh này.
+# Override concurrency only for this command invocation.
 ANSIBLE_FORKS=10 ansible-config dump --only-changed
 ```
 
-Trong lần gọi thứ hai, giá trị `DEFAULT_FORKS` có thể hiển thị nguồn `env: ANSIBLE_FORKS` và giá trị `10`, dù `ansible.cfg` vẫn ghi `forks = 7`. Nếu sau đó gọi `ansible-playbook -f 20 ...`, tùy chọn dòng lệnh `-f` sẽ có tác dụng đối với số forks của lần chạy đó. Lưu ý `ansible-config` kiểm tra thiết lập cấu hình; để điều tra hành vi cuối cùng của một playbook, vẫn cần xét các tùy chọn và biến được truyền khi thực thi.
+In the second invocation, `DEFAULT_FORKS` may show source `env: ANSIBLE_FORKS` and value `10`, even though `ansible.cfg` still says `forks = 7`. If you then run `ansible-playbook -f 20 ...`, the `-f` CLI option takes effect for that run's fork count. Note that `ansible-config` inspects configuration settings; to investigate a playbook's final behavior, also inspect CLI arguments and variables passed at execution time.
 
-### 3.2. Chú ý đường dẫn tương đối
+### 3.2. Watch Relative Paths
 
-Với nhiều tùy chọn kiểu đường dẫn, Ansible giải đường dẫn tương đối dựa trên thư mục chứa **file cấu hình được chọn**, không nhất thiết dựa trên thư mục đang đứng. Vì vậy, đặt `inventory = ./inventory/hosts.ini` trong `site-automation/ansible.cfg` giúp trỏ tới inventory của dự án kể cả khi file cấu hình được chọn từ thư mục khác. Luôn dùng `ansible-config dump --only-changed` để xác nhận đường dẫn đã được diễn giải trên môi trường thực tế.
+For many path-style options, Ansible resolves relative paths based on the directory containing the **selected config file**, not necessarily the current directory. Thus, putting `inventory = ./inventory/hosts.ini` in `site-automation/ansible.cfg` points to the project's inventory even when that config file is selected from another directory. Always run `ansible-config dump --only-changed` to verify how paths resolve in the actual environment.
 
-## 4. Thực hành: quan sát file cấu hình và biến môi trường
+## 4. Hands-On: Observing Config Files and Environment Variables
 
-Thí nghiệm sau chỉ thao tác trên máy điều khiển; không cần tạo máy đích hay kết nối SSH. Các lệnh giả định shell Bash/Zsh và Ansible đã cài đặt.
+The following experiment operates solely on the control node; no target hosts or SSH connections are needed. Commands assume a Bash/Zsh shell with Ansible installed.
 
-**Bước 1 — Tạo một thư mục thực hành riêng.**
+**Step 1 — Create a dedicated lab directory.**
 
 ```bash
 mkdir -p ~/ansible-config-lab
@@ -197,7 +197,7 @@ localhost ansible_connection=local
 EOF
 ```
 
-**Bước 2 — Xác định file đang được chọn và giá trị của nó.**
+**Step 2 — Identify the selected file and its values.**
 
 ```bash
 pwd
@@ -206,22 +206,22 @@ ansible-config view
 ansible-config dump --only-changed
 ```
 
-Kỳ vọng:
+Expected:
 
-1. `config file` trỏ tới `~/ansible-config-lab/ansible.cfg` (đường dẫn thực thường được mở rộng từ `~`).
-2. `ansible-config view` hiển thị hai khai báo `inventory` và `forks`.
-3. `ansible-config dump --only-changed` cho thấy các thiết lập tương ứng, thường có tên `DEFAULT_HOST_LIST` và `DEFAULT_FORKS`, cùng nguồn gốc từ file cấu hình.
+1. `config file` points to `~/ansible-config-lab/ansible.cfg` (the real path normally has `~` expanded).
+2. `ansible-config view` displays the two settings `inventory` and `forks`.
+3. `ansible-config dump --only-changed` shows the corresponding settings, typically named `DEFAULT_HOST_LIST` and `DEFAULT_FORKS`, along with their config-file source.
 
-**Bước 3 — Kiểm tra ưu tiên của biến môi trường.**
+**Step 3 — Test environment variable precedence.**
 
 ```bash
 ANSIBLE_FORKS=10 ansible-config dump --only-changed
 ansible-config dump --only-changed
 ```
 
-Ở lệnh đầu, `DEFAULT_FORKS` có giá trị `10`; ở lệnh sau, giá trị quay về `7` vì cách gán `ANSIBLE_FORKS=10` chỉ áp dụng cho **một lệnh**. Điều này giúp tách bạch lỗi do shell/CI thiết lập biến môi trường với nội dung trong `ansible.cfg`.
+In the first command, `DEFAULT_FORKS` is `10`; in the next, it returns to `7` because `ANSIBLE_FORKS=10` applies only to **that single command**. This helps separate errors caused by shell/CI environment variables from the contents of `ansible.cfg`.
 
-**Bước 4 — Quan sát ảnh hưởng của thư mục làm việc.**
+**Step 4 — Observe the effect of the working directory.**
 
 ```bash
 cd ~
@@ -229,38 +229,38 @@ ansible --version
 ANSIBLE_CONFIG="$HOME/ansible-config-lab/ansible.cfg" ansible --version
 ```
 
-Lần gọi đầu không còn mặc định tìm `ansible.cfg` trong thư mục thực hành; Ansible có thể chọn `~/.ansible.cfg`, `/etc/ansible/ansible.cfg` hoặc báo `None`, tùy máy. Lần gọi sau chọn file thực hành bằng `ANSIBLE_CONFIG`. Nếu môi trường đã có `ANSIBLE_CONFIG` được export từ trước, hãy kiểm tra và bỏ thiết lập đó khi muốn thử đúng cơ chế tìm kiếm mặc định:
+The first call no longer finds `ansible.cfg` in the lab directory by default; Ansible may pick `~/.ansible.cfg`, `/etc/ansible/ansible.cfg`, or report `None`, depending on the machine. The second call selects the lab file via `ANSIBLE_CONFIG`. If `ANSIBLE_CONFIG` was already exported in your environment, inspect and unset it when testing default lookup behavior:
 
 ```bash
-printf 'ANSIBLE_CONFIG=%s\n' "${ANSIBLE_CONFIG:-<chua-dat>}"
-# Chỉ chạy unset nếu muốn bỏ cấu hình đã export trong shell này.
+printf 'ANSIBLE_CONFIG=%s\n' "${ANSIBLE_CONFIG:-<unset>}"
+# Run unset only if you want to clear an exported value in this shell.
 unset ANSIBLE_CONFIG
 ```
 
-## 5. Xử lý sự cố thường gặp
+## 5. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xác minh và xử lý |
+| Symptom | Cause to Check | Verification and Resolution |
 | --- | --- | --- |
-| `ansible: command not found` | Chưa cài đặt, chưa kích hoạt môi trường ảo hoặc `PATH` chưa chứa lệnh. | Kiểm tra `command -v ansible`, môi trường Python và phương thức cài đặt. |
-| Phiên bản Ansible khác giữa các terminal | Mỗi terminal đang dùng môi trường ảo, `pipx` hoặc `PATH` khác nhau. | So sánh `executable location`, `python version` và `ansible python module location`. |
-| `config file = None` | Không có file phù hợp được tìm thấy hoặc file tại vị trí mong đợi không được chọn. | Kiểm tra `pwd`, `ANSIBLE_CONFIG`, tên file, quyền đọc và thứ tự tìm kiếm. `None` không có nghĩa Ansible không có giá trị mặc định. |
-| Ansible nạp `ansible.cfg` “sai” | Chạy lệnh từ thư mục khác, tồn tại `ANSIBLE_CONFIG`, hoặc có file ở vị trí ưu tiên hơn. | Chạy `pwd`, `ansible --version`, kiểm tra biến `ANSIBLE_CONFIG`; chọn tường minh file dự án khi cần. |
-| Có `./ansible.cfg` nhưng không được nạp | Thư mục làm việc có quyền ghi cho mọi người (*world-writable*). | Kiểm tra quyền thư mục, sửa quyền hoặc mount phù hợp rồi chạy lại. |
-| File ghi một giá trị nhưng Ansible dùng giá trị khác | Biến môi trường hoặc tham số/thông tin ở cấp thực thi ghi đè; cũng có thể hiểu sai đường dẫn tương đối. | So sánh `ansible-config view` với `ansible-config dump --only-changed`, kiểm tra tham số CLI và biến của playbook/inventory. |
-| `--only-changed` không in mục mong đợi | Mục vẫn là mặc định hoặc bạn đang xem cấu hình khác dự kiến. | Chạy `ansible --version`, rồi `ansible-config dump` và lọc theo tên cấu hình cần xem. |
+| `ansible: command not found` | Not installed, virtual environment not activated, or `PATH` missing the command. | Check `command -v ansible`, Python environment, and installation method. |
+| Different Ansible versions across terminals | Each terminal uses a different virtual environment, `pipx`, or `PATH`. | Compare `executable location`, `python version`, and `ansible python module location`. |
+| `config file = None` | No matching file found, or file at the expected location was not selected. | Check `pwd`, `ANSIBLE_CONFIG`, filename, read permissions, and lookup order. `None` does not mean Ansible has no defaults. |
+| Ansible loads the "wrong" `ansible.cfg` | Command run from a different directory, `ANSIBLE_CONFIG` is set, or a higher-priority file exists. | Run `pwd`, `ansible --version`, check `ANSIBLE_CONFIG`; explicitly select the project file when needed. |
+| `./ansible.cfg` exists but is not loaded | Working directory is world-writable. | Check directory permissions, fix permissions or mount options, and re-run. |
+| File lists one value, Ansible uses another | Overridden by environment variable or execution-level arguments/data; or misunderstood relative path. | Compare `ansible-config view` with `ansible-config dump --only-changed`, inspect CLI args and playbook/inventory variables. |
+| `--only-changed` omits an expected setting | Setting is still at its default, or you are inspecting a different config than intended. | Run `ansible --version`, then `ansible-config dump` and filter for the setting name. |
 
-Khi thu thập bằng chứng cho một lần chạy tự động hóa (CI/CD hoặc vận hành nhiều máy), nên lưu **kết quả `ansible --version`**, **đường dẫn cấu hình đã chọn** và **các mục liên quan trong `ansible-config dump --only-changed`**. Không đưa mật khẩu, token hoặc nội dung nhạy cảm từ môi trường và cấu hình vào log công khai; các giá trị bí mật của Ansible nên được quản lý theo cơ chế phù hợp như Ansible Vault.
+When collecting evidence for an automation run (CI/CD or multi-host operations), save **`ansible --version` output**, the **selected config path**, and **relevant entries from `ansible-config dump --only-changed`**. Do not expose passwords, tokens, or sensitive environment/config contents in public logs; Ansible secrets should be managed via an appropriate mechanism such as Ansible Vault.
 
-## 6. Tự kiểm tra kiến thức
+## 6. Knowledge Self-Check
 
-1. Tại sao hai người cùng chạy `ansible-playbook` từ một repository vẫn có thể nạp hai file `ansible.cfg` khác nhau?
-2. Nếu `ansible --version` hiển thị `config file = None`, Ansible còn có thể dùng giá trị mặc định và biến môi trường hay không?
-3. Bạn nên dùng lệnh nào để xác định `forks` hiện tại được lấy từ file hay từ `ANSIBLE_FORKS`?
-4. Vì sao `ansible-config view` không đủ để kết luận inventory hoặc tài khoản SSH cuối cùng sẽ dùng khi chạy playbook?
+1. Why can two people running `ansible-playbook` from the same repository still load two different `ansible.cfg` files?
+2. If `ansible --version` shows `config file = None`, can Ansible still use default values and environment variables?
+3. Which command should you use to determine whether the active `forks` value comes from a file or from `ANSIBLE_FORKS`?
+4. Why is `ansible-config view` insufficient to determine the final inventory or SSH account used when running a playbook?
 
-**Gợi ý trả lời:** (1) Khác thư mục làm việc, biến `ANSIBLE_CONFIG` hoặc file ưu tiên hơn; (2) Có; (3) `ansible-config dump --only-changed` (hoặc `dump` nếu cần xem mặc định); (4) Vì biến môi trường, tùy chọn dòng lệnh và biến/từ khóa trong playbook hoặc inventory còn có thể thay đổi hành vi.
+**Answer hints:** (1) Different working directories, `ANSIBLE_CONFIG` variable, or a higher-priority file; (2) Yes; (3) `ansible-config dump --only-changed` (or `dump` if checking defaults); (4) Because environment variables, CLI options, and playbook or inventory variables/keywords can also alter behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Installing Ansible: Confirming your installation](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html)
 - [Ansible — Configuration Settings](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html)

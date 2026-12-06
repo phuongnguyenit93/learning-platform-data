@@ -1,105 +1,105 @@
-# Khởi tạo dữ liệu, cô lập bài kiểm thử và dọn tài nguyên
+# Data Setup, Test Isolation, and Resource Cleanup
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi kiểm thử Java kết nối MongoDB, Redis, Cassandra và Neo4j, việc tạo một vài bản ghi rồi chạy assertion thường khá đơn giản. Phần khó hơn là bảo đảm **mỗi bài kiểm thử nhìn thấy đúng trạng thái dữ liệu mà nó dự kiến**, không phụ thuộc vào bài chạy trước, không bị bài chạy song song làm thay đổi, và không để lại dữ liệu hoặc tiến trình ảnh hưởng lần chạy sau.
+When testing Java applications connected to MongoDB, Redis, Cassandra, and Neo4j, creating a few records and running assertions is usually straightforward. The harder part is ensuring that **each test sees the exact data state it expects**, does not depend on previously executed tests, is not modified by tests running in parallel, and does not leave behind data or processes that affect subsequent runs.
 
-Trong module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, ta sử dụng các Java driver và cách đọc/ghi phù hợp với bốn mô hình NoSQL: document, key-value, wide-column và graph. Vì mỗi kho dữ liệu có cơ chế lưu trữ, truy vấn, transaction và quản lý tài nguyên khác nhau, một chiến lược dọn dữ liệu hiệu quả cho MongoDB chưa chắc đúng với Redis, Cassandra hoặc Neo4j.
+In the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, we use Java drivers and read/write patterns suited to four NoSQL models: document, key-value, wide-column, and graph. Because each datastore has different storage, query, transaction, and resource management mechanisms, a data cleanup strategy that works for MongoDB is not necessarily right for Redis, Cassandra, or Neo4j.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-1. Tạo **test fixture** có chủ đích, đủ nhỏ, tái lập được và thể hiện các quan hệ nghiệp vụ cần kiểm chứng.
-2. Chọn mức **cô lập** phù hợp: theo container, database/keyspace, collection, namespace, tenant/test ID hoặc giao dịch.
-3. Quản lý vòng đời Testcontainers, Java client, connection, session và tài nguyên bất đồng bộ.
-4. Dọn tài nguyên **kể cả khi assertion thất bại**, không xóa nhầm dữ liệu của test khác hoặc môi trường khác.
-5. Kiểm tra được tính độc lập khi chạy ngẫu nhiên thứ tự, lặp lại và chạy song song.
-6. Phân biệt dữ liệu, schema, trạng thái cache và tài nguyên bên ngoài; một lệnh `DELETE` không nhất thiết đưa hệ thống về trạng thái ban đầu.
+1. Create purposeful **test fixtures** that are small enough, reproducible, and express the business relationships under verification.
+2. Choose an appropriate **isolation** level: by container, database/keyspace, collection, namespace, tenant/test ID, or transaction.
+3. Manage the lifecycle of Testcontainers, Java clients, connections, sessions, and asynchronous resources.
+4. Clean up resources **even when assertions fail**, without accidentally deleting data belonging to other tests or other environments.
+5. Verify independence under randomized execution order, repeated runs, and parallel execution.
+6. Distinguish between data, schema, cache state, and external resources; a single `DELETE` statement does not necessarily return the system to its initial state.
 
-Đầu ra mong muốn là một bộ integration test chạy lặp lại được, có thời gian và phạm vi tài nguyên biết trước, phát hiện được cả lỗi truy vấn NoSQL lẫn lỗi quản lý vòng đời dữ liệu.
+The desired outcome is a repeatable integration test suite with predictable execution time and resource scope that catches both NoSQL query bugs and data lifecycle management defects.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Separate
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Khởi tạo dữ liệu (setup/seed)** | Bài test cần dữ liệu ban đầu nào? | Tạo tenant A, hai đơn hàng thuộc tenant A và một đơn thuộc tenant B. |
-| **Cô lập (isolation)** | Bài test có thể thấy/sửa dữ liệu của bài khác không? | Mỗi test dùng database MongoDB riêng hoặc `runId` riêng được lọc trong mọi truy vấn. |
-| **Dọn tài nguyên (teardown/cleanup)** | Sau test còn những gì phải thu hồi? | Xóa document, key cache, graph node, keyspace test; đóng session/client; dừng container. |
+| **Data setup / seed** | What initial data does the test need? | Create tenant A, two orders belonging to tenant A, and one order belonging to tenant B. |
+| **Isolation** | Can a test see or modify another test's data? | Each test uses its own MongoDB database or a separate `runId` filtered in every query. |
+| **Resource teardown / cleanup** | What remains to be reclaimed after the test? | Delete documents, cache keys, graph nodes, test keyspaces; close sessions/clients; stop containers. |
 
-Cô lập và cleanup **bổ sung cho nhau**: cleanup xử lý phần còn lại sau một bài; cô lập ngăn can thiệp trong lúc hai bài chạy đồng thời hoặc khi cleanup bị gián đoạn. Nếu chỉ dựa vào `@AfterEach` để xóa toàn bộ collection đang dùng chung, hai test chạy song song vẫn có thể phá dữ liệu của nhau trước khi bước cleanup bắt đầu.
+Isolation and cleanup **complement each other**: cleanup handles what remains after a test; isolation prevents interference while two tests run concurrently or when cleanup is interrupted. If you rely solely on `@AfterEach` to wipe an entire shared collection, two tests running in parallel can still corrupt each other's data before the cleanup step even begins.
 
-Các tính chất quan trọng:
+Key properties:
 
-- **Độc lập thứ tự:** test B không cần chạy sau test A để có dữ liệu.
-- **Có thể lặp lại:** chạy lần 1 hay lần 100 cho cùng kết quả với đầu vào/điều kiện giống nhau.
-- **Cô lập lỗi:** thất bại của một test không làm các test sau thất bại dây chuyền.
-- **Cô lập môi trường:** không xóa hoặc làm bẩn database phát triển, staging hay production.
-- **Dễ chẩn đoán:** khi fail, có thể biết fixture, thao tác và dữ liệu nào liên quan.
+- **Order independence:** Test B does not need to run after Test A to have data.
+- **Repeatability:** Running the 1st time or the 100th time yields the same result given the same inputs and conditions.
+- **Failure isolation:** One test's failure does not cause cascading failures in subsequent tests.
+- **Environment isolation:** Never delete or pollute development, staging, or production databases.
+- **Diagnosability:** When a failure occurs, you can tell which fixture, operation, and data were involved.
 
-## 3. Xác định cấp độ kiểm thử trước khi dựng fixture
+## 3. Determine the Test Level Before Building Fixtures
 
-Không phải bài test nào cũng cần khởi động đủ bốn kho NoSQL.
+Not every test needs to start all four NoSQL stores.
 
-| Loại kiểm thử | Phụ thuộc và dữ liệu | Điều nên xác minh |
+| Test type | Dependencies and data | What should be verified |
 | --- | --- | --- |
-| **Unit test** | Object/port giả lập hoặc in-memory model do test kiểm soát; không có database. | Rẽ nhánh nghiệp vụ, mapping thuần, validation, quy tắc chọn query. |
-| **Repository/adapter integration test** | MongoDB/Redis/Cassandra/Neo4j thật theo phiên bản mục tiêu; fixture tối thiểu. | Query, codec, index/constraint, transaction, TTL, driver behavior, quyền hoặc consistency. |
-| **Service integration test** | Một số kho dữ liệu thật và dependency liên quan; dữ liệu cô lập theo test. | Luồng service → adapter → client; xử lý lỗi và tương tác cache/database. |
-| **End-to-end test** | Ứng dụng và môi trường tích hợp gần thực tế; tài nguyên có định danh riêng. | Hành vi qua HTTP/message, retry, đồng bộ bất đồng bộ và cleanup giữa nhiều hệ. |
+| **Unit test** | Mocked/stubbed objects or ports, or an in-memory model controlled by the test; no database. | Business branching, pure mapping, validation, query selection rules. |
+| **Repository/adapter integration test** | Real MongoDB/Redis/Cassandra/Neo4j at the target version; minimal fixture. | Queries, codecs, indexes/constraints, transactions, TTL, driver behavior, permissions, or consistency. |
+| **Service integration test** | Several real datastores and related dependencies; data isolated per test. | Service → adapter → client flow; error handling and cache/database interaction. |
+| **End-to-end test** | Application and realistic integrated environment; resources with distinct identifiers. | Behavior over HTTP/messages, retries, asynchronous synchronization, and cleanup across multiple systems. |
 
-**Test double** phù hợp cho thuật toán nghiệp vụ, nhưng không chứng minh một truy vấn Cypher, CQL hay BSON thật hoạt động đúng. Ngược lại, dựng một cụm NoSQL cho mọi unit test khiến bộ test chậm, dễ dao động và khó tìm lỗi. Chọn độ chân thực tương ứng với rủi ro muốn kiểm tra.
+**Test doubles** are suitable for business algorithms, but they do not prove that an actual Cypher, CQL, or BSON query works properly. Conversely, spinning up a NoSQL cluster for every unit test makes the test suite slow, flaky, and hard to debug. Choose a level of fidelity matching the risk you want to test.
 
-Với integration test, thường ưu tiên **Testcontainers** hoặc môi trường tạm cô lập để có database và driver thực sự. Cần pin phiên bản image/database phù hợp môi trường triển khai, không mặc định hình thức mock sẽ mô phỏng được behavior như TTL Redis, shard discovery MongoDB hoặc consistency Cassandra.
+For integration tests, **Testcontainers** or isolated ephemeral environments are usually preferred so you have a real database and driver. Image/database versions must be pinned to match the deployment environment; do not assume a mock can simulate behaviors such as Redis TTL, MongoDB shard discovery, or Cassandra consistency.
 
-## 4. Vòng đời một bài integration test
+## 4. Lifecycle of an Integration Test
 
 ```mermaid
 flowchart TD
-    A[Khởi động container / xác nhận endpoint test] --> B[Tạo schema, index và quyền test]
-    B --> C[Trước mỗi test: cấp namespace, ID và thời gian giả định]
-    C --> D[Seed fixture tối thiểu theo kịch bản]
-    D --> E[Chạy hành động qua service/adapter/driver]
-    E --> F[Assert kết quả và tác động lưu trữ]
-    F --> G[AfterEach/finally: hủy task, xóa dữ liệu của test]
-    G --> H[AfterAll: đóng client, session và dừng container]
+    A[Start container / verify test endpoint] --> B[Create schema, indexes, and test permissions]
+    B --> C[Before each test: allocate namespace, IDs, and assumed time]
+    C --> D[Seed minimal fixture for the scenario]
+    D --> E[Execute action via service/adapter/driver]
+    E --> F[Assert results and storage side effects]
+    F --> G[AfterEach/finally: cancel tasks, delete test data]
+    G --> H[AfterAll: close clients, sessions, and stop container]
 ```
 
-Một thứ tự vận hành gợi ý:
+A recommended operational order:
 
-1. **Cấp tài nguyên nền** một lần theo class/suite khi hợp lý: container, schema, index, keyspace và client connection pool.
-2. **Phân bổ phạm vi riêng** cho từng test trước khi ghi dữ liệu: database, run ID, tên key, partition key hoặc graph marker.
-3. **Dựng fixture** theo điều kiện của chính test, chỉ tạo dữ liệu cần để chứng minh hành vi.
-4. **Thực thi và assert** qua đúng đường sản phẩm sử dụng; không gọi trực tiếp driver trong assertion nếu mục tiêu là kiểm chứng service.
-5. **Cleanup** dữ liệu theo namespace chính xác trong `@AfterEach`/`finally`, kể cả khi test thất bại. Khi setup có thể fail một phần, lưu dấu tài nguyên đã cấp để cleanup được.
-6. **Đóng tài nguyên nền** ở cuối phạm vi dùng: cursor, session, client, executor, subscription và container theo cơ chế sở hữu.
+1. **Provision foundational resources** once per class/suite when appropriate: container, schema, indexes, keyspace, and client connection pool.
+2. **Allocate an isolated scope** for each test before writing data: database, run ID, key prefix, partition key, or graph marker.
+3. **Build the fixture** according to the test's own conditions, creating only the data needed to prove the behavior.
+4. **Execute and assert** through the exact path production uses; do not call the driver directly in assertions if the goal is to verify the service.
+5. **Clean up** data by exact namespace in `@AfterEach`/`finally`, even when the test fails. When setup can fail partway through, record allocated resources so they can be cleaned up.
+6. **Close foundational resources** at the end of their ownership scope: cursors, sessions, clients, executors, subscriptions, and containers according to ownership rules.
 
-Phải thiết kế cleanup **idempotent**: gọi hai lần có cùng tác dụng mong muốn, chẳng hạn xóa một document chưa tồn tại vẫn không tạo lỗi nghiệp vụ. Tuy nhiên, lỗi hạ tầng khiến cleanup không thực hiện được phải được ghi nhận thay vì bỏ qua âm thầm.
+Cleanup must be designed to be **idempotent**: calling it twice has the same desired effect—for example, deleting a nonexistent document should not raise a business error. However, infrastructure errors that prevent cleanup from executing must be recorded rather than silently ignored.
 
-## 5. Chọn ranh giới cô lập
+## 5. Choosing Isolation Boundaries
 
-| Chiến lược | Ưu điểm | Giới hạn và lưu ý |
+| Strategy | Advantages | Limitations and considerations |
 | --- | --- | --- |
-| **Container riêng cho mỗi test** | Cô lập dữ liệu, tiến trình, cấu hình mạnh; dễ thử cấu hình lỗi. | Startup chậm và tốn RAM/CPU, đặc biệt với Cassandra. |
-| **Container chung, database/keyspace riêng** | Tiết kiệm startup; cách ly schema và dữ liệu tốt nếu engine hỗ trợ. | Cần tạo/hủy schema; không phải DB nào cũng hỗ trợ database riêng hoặc được quyền tạo động. |
-| **Container chung, collection/table riêng** | Cô lập thao tác ở cấp bảng/collection; dễ kiểm tra index riêng. | Cần tránh trùng tên, migration và lỗi bỏ sót collection phụ. |
-| **Chung bảng, có `testRunId`/`tenantId`** | Nhanh và hỗ trợ chạy song song nếu mọi truy vấn đều scoped. | Một lệnh không lọc có thể nhìn dữ liệu của test khác; cleanup khó hơn; cần kiểm thử filter. |
-| **Transaction rollback** | Thuận tiện ở DB/operation có hỗ trợ đầy đủ. | Không áp dụng đồng nhất cho Redis, Cassandra, Neo4j và MongoDB; transaction có phạm vi, cấu hình và điều kiện riêng. |
-| **Xóa toàn bộ dữ liệu sau mỗi test** | Đơn giản khi tài nguyên dành riêng hoàn toàn cho một test. | Nguy hiểm trong môi trường dùng chung hoặc chạy song song, có thể xóa schema/index hoặc dữ liệu của test khác. |
+| **Separate container per test** | Strong data, process, and configuration isolation; easy to test fault configurations. | Slow startup and high RAM/CPU cost, especially with Cassandra. |
+| **Shared container, separate database/keyspace** | Saves startup time; good schema and data isolation if supported by the engine. | Requires creating/dropping schemas; not all DBs support separate databases or dynamic creation permissions. |
+| **Shared container, separate collection/table** | Isolates operations at the table/collection level; easy to test separate indexes. | Must avoid name collisions, migration conflicts, and missing secondary collections. |
+| **Shared table with `testRunId`/`tenantId`** | Fast and supports parallel runs if every query is scoped. | A single unfiltered command can see other tests' data; harder cleanup; requires testing filters. |
+| **Transaction rollback** | Convenient in DBs/operations with full support. | Does not apply uniformly to Redis, Cassandra, Neo4j, and MongoDB; transactions have specific scopes, configs, and conditions. |
+| **Delete all data after each test** | Simple when the resource is exclusively dedicated to one test. | Dangerous in shared environments or parallel runs; may wipe schemas/indexes or another test's data. |
 
-**Quy tắc ra quyết định:** ưu tiên đơn vị cô lập mạnh nhất vẫn nằm trong ngân sách tốc độ/CI. Với test kiểm chứng xử lý lỗi, quyền hoặc migration, có thể cần container riêng. Với test repository lặp lại hàng trăm kịch bản, một container chung và database/namespace riêng thường hiệu quả hơn.
+**Decision rule:** prefer the strongest isolation unit that still fits within your speed/CI budget. For tests verifying error handling, permissions, or migrations, a dedicated container may be required. For repository tests repeating hundreds of scenarios, a shared container with separate databases/namespaces is usually more efficient.
 
-Không dựa vào việc test hiện “chưa chạy song song” để cho phép `FLUSHALL` hay `DROP DATABASE` trên một endpoint dùng chung. Cần bảo đảm endpoint và quyền xóa nằm trong môi trường test tách biệt ngay từ cấu hình.
+Do not rely on tests currently "not running in parallel" to justify `FLUSHALL` or `DROP DATABASE` on a shared endpoint. Ensure by configuration from the start that endpoints and delete permissions are confined to an isolated test environment.
 
-## 6. Tạo fixture nhỏ, có chủ đích và tái lập
+## 6. Creating Small, Purposeful, Reproducible Fixtures
 
-Một fixture tốt nói rõ *vì sao* mỗi bản ghi tồn tại. Giả sử kiểm tra API chỉ trả đơn hàng theo tenant:
+A good fixture makes clear *why* each record exists. Suppose you test an API that only returns orders for a given tenant:
 
-| ID | Tenant | Chủ sở hữu | Trạng thái | Vai trò trong test |
+| ID | Tenant | Owner | Status | Role in test |
 | --- | --- | --- | --- | --- |
-| `order-a1` | `tenant-a` | `user-a` | `NEW` | Kết quả cần được tìm thấy. |
-| `order-a2` | `tenant-a` | `user-b` | `PAID` | Kiểm tra lọc theo owner nếu use case yêu cầu. |
-| `order-b1` | `tenant-b` | `user-c` | `NEW` | Canary phát hiện truy vấn lọt dữ liệu tenant khác. |
+| `order-a1` | `tenant-a` | `user-a` | `NEW` | Expected result to be found. |
+| `order-a2` | `tenant-a` | `user-b` | `PAID` | Verifies owner filtering if required by the use case. |
+| `order-b1` | `tenant-b` | `user-c` | `NEW` | Canary to detect queries leaking another tenant's data. |
 
-Có thể tạo fixture bằng builder/factory:
+Fixtures can be created via builders/factories:
 
 ```java
 record OrderSeed(String id, String tenantId, String ownerId,
@@ -113,11 +113,11 @@ final class OrderFixtures {
 }
 ```
 
-Test phải chỉ rõ đối tượng được tạo, giá trị nào có ý nghĩa và bất biến được kiểm chứng. Factory giúp giảm lặp code nhưng **không nên tự sinh hàng chục bản ghi ẩn** khiến test khó hiểu. Nếu dùng dữ liệu ngẫu nhiên, lưu seed cố định hoặc ghi seed khi fail để tái hiện được.
+The test must make clear which objects are created, which values are significant, and what invariant is being verified. Factories reduce code duplication, but **should not silently generate dozens of hidden records** that make the test hard to understand. If random data is used, save a fixed seed or log the seed on failure so the run can be reproduced.
 
-### 6.1. Thời gian và ID phải được kiểm soát
+### 6.1. Time and IDs Must Be Controlled
 
-Các lỗi khó tái hiện thường đến từ `Instant.now()`, timezone mặc định, ID random không ghi nhận hoặc TTL vừa hết trong lúc CI bị chậm. Ở tầng nghiệp vụ, inject `Clock`:
+Hard-to-reproduce failures often come from `Instant.now()`, default timezones, unlogged random IDs, or TTLs expiring while CI is slow. At the business layer, inject a `Clock`:
 
 ```java
 Clock testClock = Clock.fixed(
@@ -125,28 +125,28 @@ Clock testClock = Clock.fixed(
     ZoneOffset.UTC
 );
 
-// Service thực tế nhận Clock qua constructor.
-// Tránh dùng System.currentTimeMillis() rải rác trong logic.
+// Production service receives Clock via constructor.
+// Avoid scattering System.currentTimeMillis() across logic.
 ```
 
-Dữ liệu timestamp sẽ ổn định, không phụ thuộc máy CI. Với ID, phân biệt hai nhu cầu: ID **dễ đọc, cố định trong phạm vi test** để assertion rõ ràng, và ID **namespace duy nhất giữa các test/suite** để tránh xung đột. Ví dụ `runId + ":order-a1"` kết hợp cả hai.
+Timestamps remain stable and independent of the CI machine. For IDs, distinguish two needs: **readable, fixed IDs within a test** for clear assertions, and **unique namespaced IDs across tests/suites** to avoid collisions. For example, `runId + ":order-a1"` combines both.
 
-Đối với kiểm thử TTL thực của Redis, thời gian hết hạn do **Redis server** quyết định, `Clock.fixed` của Java không làm Redis TTL chạy nhanh hơn. Dùng TTL ngắn nhưng đủ khoảng dự phòng, timeout hữu hạn và Awaitility/polling phù hợp, hoặc tách unit test thời gian nghiệp vụ khỏi integration test expiration. Tránh `Thread.sleep(5000)` như mặc định cho mọi test.
+For real Redis TTL testing, expiration time is determined by the **Redis server**; Java's `Clock.fixed` does not make Redis TTL run faster. Use a short TTL with sufficient margin, finite timeouts, and Awaitility/appropriate polling, or separate business time unit tests from expiration integration tests. Avoid `Thread.sleep(5000)` as the default for every test.
 
-### 6.2. Seed theo đúng đường nghiệp vụ cần kiểm tra
+### 6.2. Seed Along the Appropriate Path for What Is Being Tested
 
-Khi test repository, có thể insert trực tiếp bằng driver/collection nếu muốn cô lập logic read path. Khi test luồng create, nên tạo input qua service/API và kiểm tra dữ liệu từ kho lưu trữ. **Không seed qua chính method đang được test nếu việc seed phụ thuộc vào hành vi method đó**; lỗi ở đường seed có thể che lỗi thực.
+When testing a repository read path, you can insert directly via the driver/collection to isolate the read logic. When testing a create flow, feed inputs through the service/API and verify the data in storage. **Do not seed through the exact method under test if seeding depends on that method's behavior**; a bug in the seeding path can mask a real defect.
 
-Sau setup, có thể kiểm tra invariant fixture (đúng số bản ghi, đúng tenant và index/constraint) trước khi thực hiện hành động chính. Khi assertion thất bại, thông điệp nên nêu rõ trường hợp test và giá trị kỳ vọng, tránh báo lỗi bí ẩn do fixture rỗng.
+After setup, you can verify fixture invariants (correct record count, correct tenant, and indexes/constraints) before executing the main action. When an assertion fails, the message should state the test case and expected value clearly, avoiding mysterious failures caused by an empty fixture.
 
-## 7. Testcontainers: môi trường tích hợp có vòng đời rõ ràng
+## 7. Testcontainers: Integration Environments with Clear Lifecycles
 
-**Testcontainers** giúp JUnit khởi chạy những container Docker tạm bằng image được pin version. Nó cung cấp địa chỉ host/port thực tế từ container đang chạy, thuận tiện để thực hiện test với driver thật.
+**Testcontainers** lets JUnit start ephemeral Docker containers using version-pinned images. It exposes the actual host/port from the running container, making it convenient to run tests with real drivers.
 
-Mẫu phụ thuộc khái niệm trong Maven (điều chỉnh version/BOM theo project hiện hành):
+Conceptual dependency template in Maven (adjust versions/BOM to the active project):
 
 ```xml
-<!-- Test scope; version do BOM/test dependencies của dự án quản lý. -->
+<!-- Test scope; versions managed by the project's BOM/test dependencies. -->
 <dependency>
   <groupId>org.testcontainers</groupId>
   <artifactId>junit-jupiter</artifactId>
@@ -159,20 +159,20 @@ Mẫu phụ thuộc khái niệm trong Maven (điều chỉnh version/BOM theo p
 </dependency>
 ```
 
-Các version Testcontainers có thể thay đổi artifact/module hoặc API; kiểm tra bộ dependency thực tế của dự án. Phụ thuộc còn cần JUnit 5 và driver MongoDB. Với Redis có thể dùng `GenericContainer`, Cassandra/Neo4j có module chuyên dụng nếu hỗ trợ phiên bản đang dùng.
+Testcontainers versions may change artifact/module names or APIs; check the project's actual dependency set. Dependencies also require JUnit 5 and the MongoDB driver. For Redis you can use `GenericContainer`; Cassandra/Neo4j have dedicated modules if they support your target version.
 
-### 7.1. Chọn vòng đời container
+### 7.1. Choosing Container Lifecycle
 
-- `@Container static` với `@Testcontainers`: container thường được JUnit extension khởi động và dùng chung giữa các method của class, rồi dừng theo lifecycle của extension.
-- `@Container` trên field instance: có thể tạo container cho từng test instance/method, tốn startup hơn.
-- Container tái sử dụng giữa nhiều test class/suite chỉ nên dùng khi có cơ chế quản lý vòng đời/cleanup rõ ràng; không trộn lẫn với Spring context đang cache mà không kiểm soát endpoint.
-- Testcontainers reuse mode là lựa chọn phát triển riêng, **không phải mặc định bảo đảm cô lập CI**. Chỉ dùng khi đã chấp nhận và xử lý trạng thái tồn dư của container.
+- `@Container static` with `@Testcontainers`: the container is typically started by the JUnit extension and shared across the class's methods, then stopped according to the extension lifecycle.
+- `@Container` on an instance field: can create a container per test instance/method, with higher startup cost.
+- Containers reused across multiple test classes/suites should only be used when lifecycle/cleanup management is explicit; do not mix with a cached Spring context without controlling the endpoint.
+- Testcontainers reuse mode is a local development convenience, **not a default guarantee of CI isolation**. Use it only once leftover container state has been accepted and handled.
 
-Không cố định `localhost:27017` hay `localhost:6379` trong test khi container có port được ánh xạ động. Lấy URI và mapped port qua API Testcontainers; CI có thể chạy nhiều build song song.
+Never hardcode `localhost:27017` or `localhost:6379` in tests when containers have dynamically mapped ports. Retrieve URIs and mapped ports through the Testcontainers API; CI may run multiple builds concurrently.
 
-## 8. Ví dụ hoàn chỉnh: MongoDB + JUnit 5 với database riêng mỗi test
+## 8. Complete Example: MongoDB + JUnit 5 with a Separate Database per Test
 
-Đây là ví dụ integration test tối giản bằng MongoDB Java Driver và Testcontainers, phù hợp để chứng minh tạo fixture, cô lập và cleanup. Các import/phụ thuộc nên được bổ sung theo Testcontainers, MongoDB Java Driver và JUnit 5 đang dùng.
+This is a minimal integration test example using the MongoDB Java Driver and Testcontainers, suited to demonstrate fixture creation, isolation, and cleanup. Imports/dependencies should match the Testcontainers, MongoDB Java Driver, and JUnit 5 versions in use.
 
 ```java
 import com.mongodb.client.MongoClient;
@@ -205,7 +205,7 @@ class OrdersMongoIT {
 
     @BeforeEach
     void setUp() {
-        // Tên riêng cho từng test method, chỉ chứa chữ/số/_.
+        // Unique name per test method, containing only letters/digits/_.
         databaseName = "it_" + UUID.randomUUID()
             .toString().replace("-", "");
 
@@ -250,20 +250,20 @@ class OrdersMongoIT {
 }
 ```
 
-Giải thích giới hạn của ví dụ:
+Explanation of the example's boundaries:
 
-1. Container MongoDB có vòng đời ở cấp class, nên tránh startup cho từng method. **Database test có tên duy nhất theo method**, hỗ trợ tách dữ liệu khi nhiều test chạy trên một container.
-2. Method test tạo dữ liệu đầu vào rõ ràng; không cần dựa vào kết quả của method khác.
-3. `@AfterEach` chỉ drop đúng database mà test tạo, trong `finally` vẫn đóng client. Cleanup có thể tiếp tục dù assertion ở method test thất bại.
-4. Đoạn này kiểm tra predicate MongoDB ở mức driver; để kiểm thử **service/repository thực tế**, thay thao tác `countDocuments` bằng method của repository và assert kết quả theo tenant/owner.
-5. Đây là **integration test đơn giản**, chưa có index, auth, transaction hoặc failover. Nếu môi trường thực cần replica set/sharding phức tạp hơn, lựa chọn topology tương ứng với mục tiêu test.
-6. Khi CI bị kill đột ngột, `@AfterEach` có thể không chạy; container chuyên dụng cho suite và cơ chế thu hồi của Testcontainers giúp giảm tồn dư. Môi trường dùng chung vẫn cần chiến lược orphan cleanup riêng.
+1. The MongoDB container has class-level lifecycle, avoiding per-method startup. **The test database has a unique name per method**, isolating data when multiple tests run against one container.
+2. The test method creates its input data explicitly; it does not depend on the outcome of another method.
+3. `@AfterEach` drops only the database created by this test and still closes the client in `finally`. Cleanup proceeds even if an assertion in the test method fails.
+4. This snippet checks a MongoDB predicate at the driver level; to test **the real service/repository**, replace `countDocuments` with the repository method and assert results by tenant/owner.
+5. This is a **simple integration test**, without indexes, auth, transactions, or failover. If the real environment requires more complex replica sets/sharding, choose a topology matching the test objective.
+6. If CI is killed abruptly, `@AfterEach` may not run; a suite-scoped dedicated container and Testcontainers' reaper mechanism help reduce leftovers. Shared environments still need their own orphan cleanup strategy.
 
-**Quan trọng:** `drop()` chỉ an toàn vì `databaseName` do test tự tạo và client được trỏ vào container test đã xác nhận. Không sao chép logic drop database này vào một integration test dùng URI lấy từ môi trường không được bảo vệ.
+**Important:** `drop()` is safe only because `databaseName` is generated by the test itself and the client points to a verified test container. Do not copy this database-dropping logic into an integration test that uses a URI taken from an unprotected environment.
 
-### 8.1. Kết nối Spring Boot với container
+### 8.1. Connecting Spring Boot to a Container
 
-Nếu test dùng Spring Data MongoDB, `@DynamicPropertySource` có thể đưa URI vào ApplicationContext thay vì hard-code:
+If tests use Spring Data MongoDB, `@DynamicPropertySource` can inject the URI into the ApplicationContext instead of hardcoding it:
 
 ```java
 @SpringBootTest
@@ -282,18 +282,18 @@ class OrdersRepositorySpringIT {
             () -> mongo.getReplicaSetUrl(TEST_DB));
     }
 
-    // @Autowired repository và test cases...
-    // Dọn document hoặc drop database riêng của class khi kết thúc.
+    // @Autowired repository and test cases...
+    // Clean up documents or drop the class-dedicated database on completion.
 }
 ```
 
-Ví dụ giả định Spring Boot 3/Spring Test, Testcontainers và một cấu hình MongoDB dùng URI. Chi tiết property có thể thay đổi theo phiên bản framework. `TEST_DB` là **một database riêng theo class**; nếu nhiều method cùng dùng nó, cần setup/cleanup mỗi method và không cho test methods xóa toàn bộ dữ liệu trong khi chạy song song. Nếu dùng context caching giữa class nhưng endpoint/container thay đổi, cân nhắc `@DirtiesContext` ở phạm vi phù hợp hoặc một container có vòng đời không ngắn hơn ApplicationContext.
+This example assumes Spring Boot 3/Spring Test, Testcontainers, and a URI-based MongoDB configuration. Property details may vary by framework version. `TEST_DB` is **one dedicated database per class**; if multiple methods share it, per-method setup/cleanup is required, and test methods must not wipe all data during parallel execution. If context caching is used across classes while endpoints/containers change, consider `@DirtiesContext` at the appropriate scope or a container whose lifecycle is no shorter than the ApplicationContext's.
 
-`@Transactional` không phải “nút reset” chung cho mọi NoSQL. MongoDB transactions đòi hỏi topology/cấu hình thích hợp và chỉ rollback thao tác thuộc đúng transaction; Redis writes, Cassandra operations và event ngoài luồng không tự rollback cùng transaction của MongoDB.
+`@Transactional` is not a universal "reset button" for all NoSQL databases. MongoDB transactions require an appropriate topology/configuration and only roll back operations belonging to that transaction; Redis writes, Cassandra operations, and out-of-band events do not automatically roll back with a MongoDB transaction.
 
-## 9. Redis: cô lập theo prefix và TTL, tránh xóa toàn server
+## 9. Redis: Isolate by Prefix and TTL, Avoid Wiping the Whole Server
 
-Redis lưu dữ liệu theo keyspace; trong ứng dụng cache còn có TTL, eviction, Lua script, key pattern và trạng thái connection. Một bài test cache nên tạo key namespace riêng:
+Redis stores data in a keyspace; caching applications also involve TTL, eviction, Lua scripts, key patterns, and connection state. A cache test should create its own key namespace:
 
 ```text
 it:<suiteId>:<testId>:orders:a1
@@ -301,7 +301,7 @@ it:<suiteId>:<testId>:orders:a2
 it:<suiteId>:<testId>:cache:customer-5
 ```
 
-Ví dụ kiểm thử Redis với Lettuce và một `GenericContainer` (đoạn rút gọn; import JUnit/Testcontainers/Lettuce tương ứng):
+Example of testing Redis with Lettuce and a `GenericContainer` (abbreviated snippet; add corresponding JUnit/Testcontainers/Lettuce imports):
 
 ```java
 @Testcontainers
@@ -329,7 +329,7 @@ class RedisCacheIT {
     @Test
     void cacheEntryCanBeRead() {
         String key = prefix + "order:a1";
-        createdKeys.add(key); // Đăng ký cleanup trước thao tác ghi.
+        createdKeys.add(key); // Register cleanup before the write operation.
         connection.sync().setex(key, 600, "{\"status\":\"NEW\"}");
 
         assertEquals("{\"status\":\"NEW\"}",
@@ -353,19 +353,19 @@ class RedisCacheIT {
 }
 ```
 
-Mỗi test có prefix riêng; mọi key được tạo phải được theo dõi hoặc tìm và dọn trong phạm vi của chính test. Trong hệ thống thực, adapter có thể tạo thêm key phụ như index, lock, counter hoặc invalidation marker; phải đưa chúng vào hợp đồng cleanup. Đặt TTL hữu hạn để giảm nguy cơ key còn mãi khi tiến trình test bị kill; **TTL không thay thế việc cleanup thành công**.
+Each test has its own prefix; every created key must be tracked or found and cleaned up within that test's scope. In a real system, an adapter may create secondary keys such as indexes, locks, counters, or invalidation markers; include them in the cleanup contract. Set a finite TTL to reduce the risk of keys lingering forever if the test process is killed; **TTL does not replace proper cleanup**.
 
-Tránh `FLUSHALL`/`FLUSHDB` nếu có bất kỳ khả năng Redis được chia sẻ hoặc test chạy song song. Ngay cả Redis container riêng của một test class cũng cần cân nhắc khi các method chạy đồng thời. Với Redis Cluster, prefix không nhất thiết làm các key nằm cùng hash slot; dùng hash tag có chủ đích nếu API multi-key yêu cầu, đồng thời tránh tạo hot slot không cần thiết.
+Avoid `FLUSHALL`/`FLUSHDB` if there is any chance Redis is shared or tests run in parallel. Even a dedicated Redis container for a test class requires care when methods run concurrently. With Redis Cluster, a prefix does not necessarily place keys in the same hash slot; use hash tags intentionally if multi-key APIs require them, while avoiding unnecessary hot slots.
 
-**Kiểm thử TTL:** assert logic cache và expiration bằng công cụ polling có timeout, không hard-code rằng Redis sẽ xóa chính xác từng mili-giây. Phân biệt key “hết hạn về mặt logic” với thời điểm reclaim bộ nhớ bên trong Redis.
+**Testing TTL:** assert cache and expiration logic using a polling utility with a timeout; do not hardcode that Redis will delete a key at the exact millisecond. Distinguish a key being "logically expired" from when Redis internally reclaims memory.
 
-## 10. Cassandra: keyspace, partition và schema agreement
+## 10. Cassandra: Keyspaces, Partitions, and Schema Agreement
 
-Cassandra có khái niệm **keyspace**, **table**, **partition key**, replication, consistency level, TTL/tombstone và quy trình đồng bộ schema. Vì vậy, việc xóa hàng loạt không giống MongoDB hay Redis.
+Cassandra has concepts of **keyspace**, **table**, **partition key**, replication, consistency level, TTL/tombstones, and schema synchronization. Therefore, bulk deletion is not the same as in MongoDB or Redis.
 
-### 10.1. Keyspace riêng theo suite/class
+### 10.1. Dedicated Keyspace per Suite/Class
 
-Trên Cassandra test container độc lập, có thể tạo keyspace riêng cho mỗi class hoặc suite:
+On an isolated Cassandra test container, you can create a dedicated keyspace per class or suite:
 
 ```sql
 CREATE KEYSPACE it_abc123
@@ -383,29 +383,29 @@ CREATE TABLE it_abc123.events_by_tenant (
 );
 ```
 
-Keyspace `it_abc123` là tên do test tạo từ tập ký tự an toàn, **không ghép trực tiếp tên do user nhập**. Tên keyspace/table là identifier CQL, không bind theo cách bind giá trị trong prepared statement. Nên tạo từ whitelist quy tắc và giữ danh sách tài nguyên đã cấp.
+The keyspace `it_abc123` is generated by the test from a safe character set, **never concatenated directly from user input**. Keyspace/table names are CQL identifiers, not bound like values in a prepared statement. Generate them from an allowlisted rule and track the list of allocated resources.
 
-Với mỗi test, dùng `test_run_id` riêng và truy vấn đầy đủ partition key. Khi cleanup, có thể xóa partition của test hoặc drop cả keyspace khi class kết thúc. Việc xóa nhiều row/partition qua CQL có thể tạo **tombstone**, làm ảnh hưởng tới phép đo hiệu năng sau đó. Nếu mục tiêu là benchmark/tombstone behavior, cần một môi trường dữ liệu riêng được tái tạo có kiểm soát thay vì chạy benchmark trên keyspace vừa trải qua hàng nghìn lần xóa.
+For each test, use a separate `test_run_id` and query with the full partition key. On cleanup, you can delete the test's partition or drop the entire keyspace when the class finishes. Deleting many rows/partitions via CQL can create **tombstones**, affecting subsequent performance measurements. If the goal is benchmarking/tombstone behavior, use a dedicated data environment recreated in a controlled manner rather than running benchmarks on a keyspace that just underwent thousands of deletes.
 
-### 10.2. Tạo schema và chờ hệ thống sẵn sàng
+### 10.2. Creating Schema and Waiting for System Readiness
 
-Sau lệnh DDL, test cần chắc rằng cluster đã sẵn sàng xử lý query trước khi seed. Với cụm nhiều node, phải tính **schema agreement** và trạng thái node; chỉ mở được socket CQL chưa chứng minh mọi table/index đã có trên các node.
+After DDL statements, tests must ensure the cluster is ready to handle queries before seeding. On multi-node clusters, account for **schema agreement** and node status; simply opening a CQL socket does not prove every table/index exists on all nodes.
 
-Khi dùng Java Driver, một `CqlSession` thường được tái sử dụng trong phạm vi phù hợp, đóng khi xong suite/class. Không mở/đóng session cho từng bản ghi; không chia sẻ session rồi đổi mutable default keyspace bừa bãi giữa các test. Query nên chỉ rõ keyspace hoặc dùng session được cấu hình đúng ngữ cảnh.
+When using the Java Driver, a `CqlSession` is typically reused over an appropriate scope and closed when the suite/class finishes. Do not open/close a session per record; do not share a session and mutate its default keyspace arbitrarily across tests. Queries should specify the keyspace explicitly or use a session configured for the proper context.
 
-### 10.3. Những điều khiến cleanup Cassandra dễ sai
+### 10.3. Common Pitfalls in Cassandra Cleanup
 
-- `TRUNCATE table` xóa dữ liệu **toàn bảng**, không phù hợp khi nhiều test dùng chung bảng hoặc keyspace.
-- `DELETE` theo khóa không chứng minh tất cả dữ liệu liên quan của test đã bị xóa nếu test còn ghi vào nhiều bảng/materialized views.
-- TTL cũng có thể tạo tombstone; không phải cách reset dữ liệu tức thời và sạch chi phí.
-- Thay đổi consistency level hoặc topology có thể khiến đọc/ghi ngay sau cleanup quan sát khác nhau tùy điều kiện.
-- Nếu test có batch async write, cần hoàn tất/cancel các write trước teardown để tránh chúng ghi ngược vào partition vừa dọn.
+- `TRUNCATE table` deletes data across the **entire table**, which is unsuitable when multiple tests share a table or keyspace.
+- Key-based `DELETE` does not prove all test-related data was removed if the test also wrote to multiple tables/materialized views.
+- TTL also creates tombstones; it is not an instant, zero-cost data reset mechanism.
+- Changing consistency levels or topology can cause reads/writes immediately after cleanup to observe different states depending on conditions.
+- If a test performs async batch writes, complete or cancel those writes before teardown so they do not write back into a just-cleaned partition.
 
-Nếu keyspace dùng riêng hoàn toàn cho một class, `DROP KEYSPACE` ở `@AfterAll` có thể đơn giản hơn việc xóa từng row; nhưng thao tác DDL có chi phí, cần đợi các client ngừng sử dụng và bảo đảm không có test khác vẫn tham chiếu nó.
+If a keyspace is exclusively owned by one class, `DROP KEYSPACE` in `@AfterAll` can be simpler than deleting individual rows; however, DDL operations have overhead, so wait for clients to stop using it and ensure no other test still references it.
 
-## 11. Neo4j: tạo đồ thị và xóa đúng subgraph của test
+## 11. Neo4j: Creating Graphs and Deleting Only the Test Subgraph
 
-Neo4j lưu node, relationship và property. Fixture thường cần **một đồ thị nhỏ nhưng đúng cấu trúc** thay vì một tập document độc lập. Ví dụ:
+Neo4j stores nodes, relationships, and properties. Fixtures often need **a small, structurally accurate graph** rather than a set of independent documents. For example:
 
 ```cypher
 CREATE (u:TestUser {
@@ -417,9 +417,9 @@ CREATE (p:TestProject {
 CREATE (u)-[:TEST_MEMBER_OF]->(p)
 ```
 
-Khi kiểm tra query về thành viên dự án, cần có cả ca dương và ca âm như user khác không có relationship. Thực thi qua `Driver`/`Session` thật và tham số Cypher; không lấy ID từ fixture của test chạy trước.
+When testing a project membership query, include both positive cases and negative cases such as another user without the relationship. Execute through the real `Driver`/`Session` with Cypher parameters; never take IDs from a previously run test's fixture.
 
-Cleanup trong một graph **dành riêng cho test**, khi mọi node của subgraph đều gắn `testRunId`:
+Cleanup in a **test-dedicated** graph, when every node in the subgraph carries `testRunId`:
 
 ```cypher
 MATCH (n)
@@ -427,15 +427,15 @@ WHERE n.testRunId = $testRunId
 DETACH DELETE n
 ```
 
-`DETACH DELETE` xóa cả relationship gắn với node được chọn. Vì vậy, **chỉ dùng khi graph fixture hoàn toàn tách biệt**, không tạo cạnh từ node test tới node dùng chung hoặc dữ liệu cần giữ lại. Nếu có quan hệ ngoài phạm vi, cleanup phải được thiết kế rõ ràng theo tập ID/node/relationship sở hữu bởi test; không chạy `MATCH (n) DETACH DELETE n` trên graph có thể chia sẻ.
+`DETACH DELETE` also deletes relationships attached to the selected nodes. Therefore, **use it only when the fixture graph is completely isolated**, without creating edges from test nodes to shared nodes or data that must be retained. If external relationships exist, cleanup must be explicitly designed around the set of IDs/nodes/relationships owned by the test; never run `MATCH (n) DETACH DELETE n` on a potentially shared graph.
 
-Một số Neo4j edition/triển khai hỗ trợ nhiều database, nhưng không được giả định tính năng này luôn sẵn có. Khi không có database riêng, dùng nhãn và property namespace rõ ràng, test container độc lập hoặc graph hoàn toàn chuyên dụng.
+Some Neo4j editions/deployments support multiple databases, but do not assume this feature is always available. When a dedicated database is unavailable, use explicit label and property namespaces, an isolated test container, or a completely dedicated graph.
 
-**Tài nguyên cần đóng:** `Result`/stream phải được tiêu thụ hoặc đóng đúng API, `Session` đóng sau mỗi thao tác test, `Driver` có thể sống ở phạm vi class/suite và phải đóng khi kết thúc. Đừng thực hiện cleanup khi transaction khác của test vẫn mở. Khi muốn kiểm thử transaction rollback, dùng transaction Neo4j rõ ràng; không dựa vào rollback của một kho khác để xóa graph.
+**Resources to close:** `Result`/streams must be consumed or closed via the proper API, `Session` closed after each test operation, and `Driver` may live at class/suite scope and must be closed on completion. Do not run cleanup while another test transaction is still open. To test transaction rollback, use an explicit Neo4j transaction; do not rely on another store's rollback to delete the graph.
 
-## 12. Kiểm thử luồng dùng nhiều kho dữ liệu
+## 12. Testing Workflows Across Multiple Datastores
 
-Một use case có thể đồng thời ghi MongoDB, cập nhật cache Redis, phát sự kiện sang Cassandra và ghi quan hệ Neo4j. **Cleanup từng kho không phải một transaction phân tán.** Nếu test fail sau khi chỉ hai trong bốn bước ghi thành công, teardown vẫn phải tìm và thu hồi các tài nguyên đã tạo.
+A use case may simultaneously write to MongoDB, update the Redis cache, emit events to Cassandra, and write relationships to Neo4j. **Cleaning up each store is not a distributed transaction.** If a test fails after only two of the four write steps succeed, teardown must still locate and reclaim the created resources.
 
 ```mermaid
 sequenceDiagram
@@ -444,25 +444,25 @@ sequenceDiagram
     participant R as Redis
     participant C as Cassandra
     participant N as Neo4j
-    T->>T: Cấp testRunId duy nhất
-    T->>M: Seed order trong database test
-    T->>R: Ghi cache key với prefix test
-    T->>C: Ghi event vào partition test
-    T->>N: Tạo node + relationship test
-    T->>T: Thực thi workflow, assert
+    T->>T: Allocate unique testRunId
+    T->>M: Seed order in test database
+    T->>R: Write cache key with test prefix
+    T->>C: Write event to test partition
+    T->>N: Create test nodes + relationships
+    T->>T: Execute workflow, assert
     Note over T: finally / AfterEach
-    T->>N: Xóa subgraph thuộc testRunId
-    T->>C: Xóa partition hoặc keyspace test
-    T->>R: Xóa các key đã tạo
-    T->>M: Drop database/collection test
-    T->>T: Đóng client, session, executor
+    T->>N: Delete subgraph for testRunId
+    T->>C: Delete test partition or keyspace
+    T->>R: Delete created keys
+    T->>M: Drop test database/collection
+    T->>T: Close clients, sessions, executors
 ```
 
-Thứ tự cleanup phụ thuộc quan hệ nghiệp vụ và asynchronous jobs đang chạy. Một thiết kế thực tế thường cần **quiescence** trước: đợi job/event của test kết thúc hoặc cancel chúng, tắt nguồn tạo ghi mới, rồi dọn dữ liệu. Nếu cleanup trước khi consumer xử lý xong, consumer có thể tái tạo Redis key hoặc document sau teardown.
+Cleanup order depends on business relationships and running asynchronous jobs. A realistic design often requires **quiescence** first: wait for the test's jobs/events to finish or cancel them, shut off sources generating new writes, and then clean up data. If you clean up before a consumer finishes processing, the consumer can recreate Redis keys or documents after teardown.
 
-Có thể thiết kế `FixtureScope implements AutoCloseable` với danh sách cleanup actions được đăng ký ngay khi cấp tài nguyên. Chạy hành động cleanup ở **thứ tự ngược chiều tạo phụ thuộc**, tiếp tục các bước khác khi một bước lỗi và tổng hợp lỗi cleanup thành báo cáo. Không nuốt exception teardown vì sẽ khiến dữ liệu rác lan sang các test sau.
+You can design a `FixtureScope implements AutoCloseable` holding a list of cleanup actions registered as soon as each resource is allocated. Execute cleanup actions in **reverse order of dependency creation**, continue remaining steps if one step fails, and aggregate cleanup errors into a report. Never swallow teardown exceptions, as that leaks garbage data into subsequent tests.
 
-### 12.1. Ví dụ scope quản lý cleanup
+### 12.1. Example Cleanup Management Scope
 
 ```java
 final class FixtureScope implements AutoCloseable {
@@ -495,32 +495,32 @@ final class FixtureScope implements AutoCloseable {
 }
 ```
 
-Cách dùng khái niệm:
+Conceptual usage:
 
 ```java
 try (FixtureScope fixture = new FixtureScope()) {
-    // Cấp namespace, client, dữ liệu...
+    // Allocate namespace, clients, data...
     // fixture.onCleanup(() -> deleteOnlyThisTestsKeys());
     // fixture.onCleanup(() -> dropOnlyThisTestsDatabase());
-    // Assert nghiệp vụ.
+    // Business assertions.
 }
 ```
 
-Lệnh `push` nghĩa là action đăng ký **sau** sẽ được chạy **trước**. Đăng ký cleanup ngay khi tạo tài nguyên thành công, để setup thất bại nửa chừng vẫn có thể thu hồi những gì đã tạo. Tránh đăng ký drop DB trước khi hoàn tất đóng task/client còn ghi vào DB; thứ tự nên thể hiện phụ thuộc thật.
+Using `push` means actions registered **later** run **first**. Register cleanup immediately upon successful resource creation so that half-failed setups can still reclaim whatever was created. Avoid registering a DB drop before finishing closing tasks/clients that still write to the DB; the order should reflect real dependencies.
 
-Dùng `try-with-resources` cũng giúp giữ exception của test làm lỗi chính và đưa lỗi cleanup thành suppressed exception khi có thể. Trong `@AfterEach` độc lập, hệ thống test cũng có cơ chế tổng hợp lỗi; không cố nuốt hoặc thay lỗi chỉ để test “xanh”.
+Using `try-with-resources` also keeps the test exception as the primary error and attaches cleanup failures as suppressed exceptions when possible. In a standalone `@AfterEach`, the test framework also provides error aggregation mechanisms; do not swallow or replace errors just to make a test "green."
 
-## 13. Kiểm thử bất đồng bộ, retry và eventual consistency
+## 13. Testing Asynchronous Flows, Retries, and Eventual Consistency
 
-Các luồng NoSQL có thể có read replica, async cache invalidation, event consumer, CDC, materialized view, TTL và retry. Một test dễ bị flaky nếu gọi write rồi lập tức assert rằng mọi thành phần đã nhìn thấy dữ liệu cuối cùng.
+NoSQL flows may involve read replicas, async cache invalidation, event consumers, CDC, materialized views, TTL, and retries. A test becomes flaky if it performs a write and immediately asserts that every component sees the final data.
 
-**Phân biệt ba kỳ vọng:**
+**Distinguish three expectations:**
 
-1. **Read-your-writes** của chính connection/transaction theo semantics được hỗ trợ.
-2. **Hội tụ cuối cùng** sau khi consumer hoặc replica cập nhật.
-3. **Bất biến phải luôn đúng**, ví dụ không bao giờ trả đơn hàng tenant khác dù cache còn cũ.
+1. **Read-your-writes** on the same connection/transaction according to supported semantics.
+2. **Eventual convergence** after consumers or replicas catch up.
+3. **Invariants that must always hold**, such as never returning another tenant's order even if the cache is stale.
 
-Với hành vi bất đồng bộ, dùng **eventually assertion có timeout hữu hạn**. Ví dụ với Awaitility:
+For asynchronous behavior, use an **eventually assertion with a finite timeout**. For example, with Awaitility:
 
 ```java
 await()
@@ -532,60 +532,60 @@ await()
     );
 ```
 
-Chỉ sử dụng kiểu polling này cho thuộc tính thật sự **eventually consistent**. Không biến mọi assertion thành `await` vì sẽ che lỗi logic tức thời và kéo dài thời gian phát hiện. Timeout cần phù hợp SLA, không kéo lên nhiều phút chỉ vì CI đôi khi chậm; nếu cần tăng, trước tiên đo queue/consumer, retry và độ trễ môi trường.
+Use this polling pattern only for truly **eventually consistent** properties. Do not turn every assertion into `await`, as that masks immediate logic bugs and delays failure detection. Timeouts should match SLAs, not be stretched to minutes simply because CI is occasionally slow; if an increase seems needed, measure queue/consumer lag, retries, and environmental latency first.
 
-Trước cleanup, phải bảo đảm background work đã hoàn tất hoặc bị cancel và không còn quyền ghi dữ liệu của test. Nếu consumer retry sau khi dữ liệu xóa, có thể tái sinh fixture. Với test container dành riêng cho một test, việc dừng producer/consumer rồi hủy container có thể đáng tin cậy hơn cố xóa dữ liệu từng kho.
+Before cleanup, ensure background work has completed or been canceled and no longer has permission to write test data. If a consumer retries after data is deleted, it may resurrect the fixture. With a container dedicated to a single test, stopping producers/consumers and then destroying the container can be more reliable than trying to delete data store by store.
 
-## 14. Chạy song song: nguy cơ cạnh tranh dữ liệu và tài nguyên
+## 14. Parallel Execution: Data and Resource Contention Risks
 
-**Cô lập theo ID** chỉ thực sự hiệu quả nếu mọi thao tác đọc, ghi, xóa, cập nhật và cleanup đều tuân thủ phạm vi đó. Các kiểu cạnh tranh thường gặp:
+**Isolation by ID** is effective only if every read, write, delete, update, and cleanup operation obeys that scope. Common contention patterns:
 
-- Hai test cùng dùng `order-001` hoặc `tenant-a` làm khóa trong collection/bảng dùng chung.
-- Một test gọi `deleteAll()`, `TRUNCATE`, `FLUSHDB` hoặc `MATCH (n) DETACH DELETE n` trong khi test khác đang đọc.
-- `@BeforeAll` của hai class cùng tạo index/schema có tên trùng, một class drop trước khi class kia xong.
-- Spring ApplicationContext cache dùng endpoint container đã dừng hoặc property từ class trước.
-- Executor/job thuộc test A tiếp tục ghi sau khi test A teardown, làm bẩn phạm vi test B.
-- Port cố định khiến CI concurrent builds tranh nhau một service.
+- Two tests both use `order-001` or `tenant-a` as keys in a shared collection/table.
+- One test calls `deleteAll()`, `TRUNCATE`, `FLUSHDB`, or `MATCH (n) DETACH DELETE n` while another test is reading.
+- `@BeforeAll` in two classes both create an index/schema with the same name, and one class drops it before the other finishes.
+- A cached Spring ApplicationContext uses a stopped container endpoint or properties from an earlier class.
+- An executor/job belonging to Test A keeps writing after Test A's teardown, polluting Test B's scope.
+- Hardcoded ports cause concurrent CI builds to fight over a service.
 
-Các chiến lược kiểm soát:
+Control strategies:
 
-1. Namespace riêng ở đúng granularity; dùng ID được tạo ở test hoặc suite, có quy tắc truy vấn scoped.
-2. Cấp database/keyspace/graph riêng nếu có thể, hoặc dùng container riêng cho các kịch bản có thao tác destructive.
-3. Khi chỉ có một tài nguyên dùng chung nhưng cleanup ở cấp toàn bảng, đặt test **chạy tuần tự có chủ đích** và ghi chú lý do. Đừng trông chờ thứ tự thực thi ngầm.
-4. Nếu dùng `@TestInstance(PER_CLASS)` hoặc field mutable chung, kiểm tra thread safety; fixture `Set`/`List` dùng trong teardown phải thuộc riêng từng test.
-5. Giới hạn số container Cassandra/Neo4j khởi động đồng thời theo ngân sách CPU/RAM của CI để tránh timeout giả.
-6. Chạy lặp lại với thứ tự khác và cấu hình parallel thật, không chỉ một lần chạy tuần tự trên laptop.
+1. Dedicated namespaces at the right granularity; use test- or suite-generated IDs with scoped query rules.
+2. Separate databases/keyspaces/graphs where possible, or dedicated containers for scenarios with destructive operations.
+3. When only one shared resource exists and cleanup is table-wide, configure tests to **run sequentially intentionally** and document why. Do not rely on implicit execution order.
+4. If using `@TestInstance(PER_CLASS)` or shared mutable fields, verify thread safety; fixture `Set`/`List` instances used in teardown must belong to individual tests.
+5. Limit the number of Cassandra/Neo4j containers starting simultaneously according to CI CPU/RAM budgets to avoid false timeouts.
+6. Run repeatedly with different orderings and real parallel configuration, not just a single sequential run on a laptop.
 
-**Isolation của DB transaction không thay thế isolation của test.** Transaction bảo vệ một số thao tác theo semantics database, nhưng test vẫn có thể tranh cache, queue, index, schema hoặc tài nguyên nền.
+**DB transaction isolation does not replace test isolation.** Transactions protect certain operations per database semantics, but tests can still contend over caches, queues, indexes, schemas, or background resources.
 
-## 15. Chặn nguy cơ cleanup nhầm môi trường
+## 15. Preventing Accidental Cleanup Against the Wrong Environment
 
-Dù repository test chỉ dùng endpoint tạm theo thiết kế, cấu hình CI có thể thay đổi hoặc biến môi trường có thể bị ghi đè. Một lệnh `DROP DATABASE`, `FLUSHALL` hoặc `DROP KEYSPACE` phải được bảo vệ bằng thiết kế, ví dụ:
+Even if repository tests are designed to use ephemeral endpoints only, CI configurations can change or environment variables can be overridden. Any `DROP DATABASE`, `FLUSHALL`, or `DROP KEYSPACE` command must be protected by design, for example:
 
-- Test tạo container trong chính run và lấy URI/mapped port từ container đó; không lấy URI tùy ý từ profile chung cho integration test destructive.
-- Tên database/keyspace bắt đầu bằng prefix kiểm soát (`it_...`) và được tạo trong test run, không chấp nhận tên từ HTTP request.
-- Credential test giới hạn trong vùng test; không dùng secret production hoặc quyền admin production.
-- Với môi trường test dùng chung, cleanup chỉ xóa đúng ID/keyspace đã cấp, không dùng lệnh toàn hệ thống.
-- Nếu metadata sở hữu tài nguyên không rõ, **dừng và báo lỗi** thay vì đoán tên để xóa.
-- Trong pipeline, gắn nhãn/id của run vào tài nguyên ngoài (topic, queue, bucket, index, database) để có thể tìm và dọn orphan sau khi job bị kill.
+- Tests start containers within the run itself and obtain URIs/mapped ports from those containers; do not take arbitrary URIs from shared profiles for destructive integration tests.
+- Database/keyspace names start with a controlled prefix (`it_...`) and are generated during the test run, never accepted from HTTP requests.
+- Test credentials are restricted to the test area; never use production secrets or production admin privileges.
+- In shared test environments, cleanup deletes only the exact IDs/keyspaces allocated, never executing system-wide commands.
+- If resource ownership metadata is unclear, **stop and report an error** instead of guessing a name to delete.
+- In pipelines, attach the run's label/ID to external resources (topics, queues, buckets, indexes, databases) so orphans can be found and cleaned up after a killed job.
 
-Dữ liệu fixture phải dùng tài khoản, đơn hàng và định danh **giả**. Nếu cần hình dạng/độ phân phối giống production, sinh dữ liệu tổng hợp hoặc dữ liệu đã được xử lý theo quy định, không copy nguyên bản PII/token/credential từ production vào test logs hay seed files.
+Fixture data must use **synthetic** accounts, orders, and identifiers. If production-like shapes/distributions are needed, generate synthetic data or properly sanitized data; never copy raw PII/tokens/credentials from production into test logs or seed files.
 
-## 16. Dọn tài nguyên: không chỉ xóa bản ghi
+## 16. Resource Cleanup: Not Just Deleting Records
 
-Một test kết thúc đúng cần xem các nhóm tài nguyên:
+A properly concluding test must check these resource groups:
 
-| Loại tài nguyên | Ví dụ | Phải đóng/dọn thế nào? |
+| Resource type | Examples | How should it be closed/cleaned up? |
 | --- | --- | --- |
-| Dữ liệu | MongoDB documents, Redis keys, Cassandra partitions, Neo4j nodes/relationships | Xóa theo phạm vi test hoặc hủy database/keyspace/container thuộc test. |
-| Schema/index | Collections, tables, indexes, constraints, temporary keyspaces | Hủy ở cuối cấp sở hữu, không làm mất schema của test đang chạy. |
-| Client | `MongoClient`, Lettuce `RedisClient`, Cassandra `CqlSession`, Neo4j `Driver` | Đóng đúng lifecycle; không mở client mới cho từng row hoặc để thread pool bên trong còn sống. |
-| Connection/session | Redis connection, Neo4j `Session`/`Transaction`, cursor/result | Đóng khi dùng xong, nhất là khi test exception hoặc stream chưa tiêu thụ. |
-| Async | Executor, CompletableFuture, scheduled retry, subscriber, consumer | Chờ/cancel và shutdown theo timeout; tránh tác vụ chạy sau cleanup. |
-| Container | MongoDB/Redis/Cassandra/Neo4j test instances | Để Testcontainers extension/lifecycle manager dừng khi owner kết thúc. |
-| Quan sát/log | Trace exporter, log sink, in-memory metric registry | Flush/close khi cần; không để state dùng chung ảnh hưởng assertion test khác. |
+| Data | MongoDB documents, Redis keys, Cassandra partitions, Neo4j nodes/relationships | Delete within test scope or drop the test-owned database/keyspace/container. |
+| Schema/index | Collections, tables, indexes, constraints, temporary keyspaces | Drop at the end of the ownership scope without removing schemas of running tests. |
+| Client | `MongoClient`, Lettuce `RedisClient`, Cassandra `CqlSession`, Neo4j `Driver` | Close according to lifecycle; do not open a new client per row or leave internal thread pools alive. |
+| Connection/session | Redis connection, Neo4j `Session`/`Transaction`, cursor/result | Close when done, especially on test exceptions or unconsumed streams. |
+| Async | Executor, CompletableFuture, scheduled retry, subscriber, consumer | Await/cancel and shut down with timeout; prevent tasks from running after cleanup. |
+| Container | MongoDB/Redis/Cassandra/Neo4j test instances | Let the Testcontainers extension/lifecycle manager stop them when the owner ends. |
+| Observability/logs | Trace exporter, log sink, in-memory metric registry | Flush/close when needed; do not let shared state affect another test's assertions. |
 
-Ví dụ với Neo4j driver:
+Example with the Neo4j driver:
 
 ```java
 try (Session session = driver.session()) {
@@ -600,24 +600,24 @@ try (Session session = driver.session()) {
     assertEquals(userIdUnderTest, userId);
 }
 
-// Driver được đóng tại phạm vi sở hữu (class/suite).
+// Driver is closed at its ownership scope (class/suite).
 ```
 
-`try-with-resources` đóng session ngay cả khi assertion ném exception. Với connection/cursor Cassandra và MongoDB, sử dụng API đóng tương ứng khi trả về stream/result lazy. Không đóng client singleton đang được test khác sử dụng.
+`try-with-resources` closes the session even if the assertion throws an exception. For Cassandra and MongoDB connections/cursors, use the corresponding close API when returning lazy streams/results. Never close a singleton client that other tests are still using.
 
-## 17. Tổ chức test suite để dễ bảo trì
+## 17. Structuring the Test Suite for Maintainability
 
-Một cấu trúc logic có thể như sau (minh họa, không bắt buộc tổ chức thư mục cụ thể):
+A logical structure might look like this (illustrative, not prescribing a specific directory layout):
 
 ```text
 test-support/
-  ContainerEnvironment        # Khởi động và công bố endpoint test
-  TestNamespace               # Tạo ID/database/keyspace/prefix riêng
-  MongoFixtures               # Seed documents và chỉ mục test
-  RedisFixtures               # Seed cache keys + track TTL/cleanup
-  CassandraFixtures           # Keyspace/table và partition fixtures
-  GraphFixtures               # Node/relationship graph nhỏ
-  FixtureScope                # Đăng ký cleanup theo ownership
+  ContainerEnvironment        # Starts and publishes test endpoints
+  TestNamespace               # Generates isolated IDs/databases/keyspaces/prefixes
+  MongoFixtures               # Seeds documents and test indexes
+  RedisFixtures               # Seeds cache keys + tracks TTL/cleanup
+  CassandraFixtures           # Keyspace/table and partition fixtures
+  GraphFixtures               # Small node/relationship graphs
+  FixtureScope                # Registers cleanup by ownership
 tests/
   OrdersMongoIT               # Repository/query semantics
   OrdersCacheIT               # Redis cache behavior
@@ -626,66 +626,66 @@ tests/
   OrderWorkflowIT             # Multi-store end-to-end flow
 ```
 
-Tách **test infrastructure helper** khỏi **fixture nghiệp vụ**. Helper biết start container, tạo namespace, cleanup; fixture nghiệp vụ biết tạo “order pending thuộc tenant A”. Nếu gom tất cả vào một class test base rất lớn, việc test vô tình kéo theo đủ bốn database sẽ làm suite chậm và che phụ thuộc.
+Separate **test infrastructure helpers** from **business fixtures**. Infrastructure helpers know how to start containers, create namespaces, and clean up; business fixtures know how to create a "pending order belonging to tenant A." Putting everything into one massive base test class causes tests to accidentally pull in all four databases, slowing down the suite and hiding dependencies.
 
-Nên dùng annotation/tag để chạy nhóm test tốn tài nguyên trong CI phù hợp, ví dụ `integration`, `slow` hoặc `multi-store`. Cần thống nhất dependency version với production driver để tránh “test chạy trên driver khác”.
+Use annotations/tags to run resource-heavy test groups appropriately in CI, such as `integration`, `slow`, or `multi-store`. Align dependency versions with production drivers to avoid "tests running on a different driver."
 
-## 18. Các lỗi phổ biến và hướng sửa
+## 18. Common Issues and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Test pass riêng nhưng fail khi chạy cả suite | Trùng ID, fixture phụ thuộc thứ tự, cleanup rộng, context cache lẫn dữ liệu. | Namespace riêng, chạy thứ tự ngẫu nhiên, kiểm tra cleanup và lifecycle context. |
-| Test đầu pass, test sau nhận thêm bản ghi | Dữ liệu cũ chưa xóa, task async ghi sau teardown, Redis TTL chưa hết. | Dọn đúng namespace; chặn producer/job trước cleanup; assert trạng thái ban đầu. |
-| Redis test chỉ fail trong CI parallel | `FLUSHDB` xóa dữ liệu class khác hoặc key prefix trùng. | Prefix riêng và track key; Redis container riêng cho destructive tests. |
-| Cassandra test timeout sau tạo table | Schema chưa sẵn sàng, cụm quá tải hoặc session/consistency chưa đúng. | Chờ readiness/schema agreement có timeout; giới hạn container startup đồng thời. |
-| Neo4j test mất node của test khác | Cleanup `DETACH DELETE` chọn node không thuộc fixture. | Chỉ xóa subgraph test, không tạo cạnh với shared node. |
-| Spring test gặp connection refused ở class thứ hai | Cached context giữ URI của container đã stop. | Đồng bộ lifecycle container-context, `@DirtiesContext` khi hợp lý. |
-| Test TTL lúc pass lúc fail | Sleep cố định, timeout sát TTL, phụ thuộc clock server. | Poll có timeout, điều chỉnh TTL, tách thời gian nghiệp vụ khỏi expiration thực. |
-| Fixture quá lớn, test rất chậm | Seed dữ liệu ngẫu nhiên không cần thiết, khởi động container mỗi method. | Fixture tối thiểu; chia lớp unit/integration; tái sử dụng container trong phạm vi an toàn. |
-| Cleanup báo lỗi che mất assertion | Teardown ném exception mới, log thiếu thông tin đầu tiên. | Dùng scope/finally, tổng hợp suppressed failures và lưu nguyên nhân ban đầu. |
-| Test xóa nhầm database ngoài CI | URI cấu hình sai, drop không kiểm tra ownership. | Endpoint chỉ từ container test, prefix/credential test, guard fail closed. |
+| Test passes alone but fails when running the full suite | Duplicate IDs, order-dependent fixtures, overly broad cleanup, cached context mixing data. | Separate namespaces, run in random order, check cleanup and context lifecycle. |
+| First test passes, next test gets extra records | Old data not deleted, async task writing after teardown, Redis TTL not yet expired. | Clean the exact namespace; quiesce producers/jobs before cleanup; assert initial state. |
+| Redis test fails only in parallel CI | `FLUSHDB` wipes another class's data or key prefixes collide. | Separate prefixes and track keys; dedicated Redis container for destructive tests. |
+| Cassandra test times out after table creation | Schema not ready, cluster overloaded, or wrong session/consistency. | Wait for readiness/schema agreement with timeout; limit concurrent container startups. |
+| Neo4j test loses another test's nodes | `DETACH DELETE` cleanup selects nodes outside the fixture. | Delete only the test subgraph; do not create edges to shared nodes. |
+| Spring test gets connection refused in the second class | Cached context holds the URI of a stopped container. | Align container-context lifecycle; use `@DirtiesContext` when appropriate. |
+| TTL test passes intermittently | Fixed sleep, timeout too close to TTL, server clock dependency. | Poll with timeout, adjust TTL, separate business time from real expiration. |
+| Fixtures too large, tests very slow | Unnecessary random data seeding, starting a container per method. | Minimal fixtures; split unit/integration layers; reuse containers within safe boundaries. |
+| Cleanup error hides assertion failure | Teardown throws a new exception, logs lack initial failure info. | Use scope/finally, aggregate suppressed failures, and preserve root cause. |
+| Test accidentally deletes a database outside CI | Misconfigured URI, drop without ownership check. | Endpoints only from test containers, test prefix/credentials, fail-closed guards. |
 
-## 19. Quy trình kiểm chứng chất lượng một bộ test
+## 19. Process for Verifying Test Suite Quality
 
-Sau khi có fixture và cleanup, hãy kiểm chứng chính **hạ tầng test**:
+Once fixtures and cleanup are in place, verify the **test infrastructure** itself:
 
-1. Chạy riêng từng test với dữ liệu mới hoàn toàn.
-2. Chạy toàn bộ class nhiều lần để phát hiện thứ tự phụ thuộc.
-3. Chạy class theo thứ tự đảo và thử parallel ở mức CI thực tế.
-4. Cố tình làm một assertion fail; xác nhận `@AfterEach` vẫn dọn tài nguyên và lỗi gốc hiển thị.
-5. Cố tình tạo lỗi giữa quá trình setup; xác minh các tài nguyên đã tạo vẫn được ghi nhận và thu hồi.
-6. Giả lập async write chậm; xác nhận task bị chặn/cancel trước cleanup và không tái tạo dữ liệu.
-7. Kiểm tra không còn các namespace, key, document, node hoặc keyspace thuộc run sau khi suite kết thúc thành công.
-8. So sánh thời gian startup, CPU/RAM và số container với ngân sách CI; nếu tối ưu, giữ nguyên mức cô lập quan trọng.
+1. Run each test individually against completely fresh data.
+2. Run the entire class multiple times to uncover order dependencies.
+3. Run classes in reverse order and test parallel execution at realistic CI concurrency.
+4. Deliberately fail an assertion; verify `@AfterEach` still cleans up resources and the original error is displayed.
+5. Deliberately inject a failure midway through setup; verify already-created resources are tracked and reclaimed.
+6. Simulate a slow async write; verify the task is stopped/canceled before cleanup and does not recreate data.
+7. Check that no namespaces, keys, documents, nodes, or keyspaces belonging to the run remain after the suite finishes successfully.
+8. Compare startup time, CPU/RAM, and container count against CI budgets; if optimizing, preserve essential isolation levels.
 
-**Một bài test pass chưa chứng minh nó sạch.** Hãy đo số lượng dữ liệu còn sót và số tài nguyên còn mở, đồng thời chạy thử một suite mới trên môi trường vừa dùng để phát hiện side effect.
+**A passing test does not prove it is clean.** Measure leftover data and unclosed resources, and run a fresh suite against the just-used environment to detect side effects.
 
-### 19.1. Checklist review test
+### 19.1. Test Review Checklist
 
-| Câu hỏi review | Điều mong đợi |
+| Review question | Expected condition |
 | --- | --- |
-| Fixture của test có đủ và dễ đọc không? | Chỉ có bản ghi liên quan, dữ liệu tạo trong chính test hoặc factory rõ ràng. |
-| ID/time/random có thể tái hiện không? | Clock được kiểm soát, random seed/namespace được quản lý. |
-| Test có phụ thuộc kết quả test khác không? | Không; chạy thứ tự bất kỳ vẫn đạt. |
-| Mọi thao tác cleanup có đúng phạm vi không? | Không có lệnh xóa toàn hệ thống trên nguồn dùng chung. |
-| Có thao tác async còn chạy lúc teardown không? | Không; đã quiesce/cancel theo chính sách. |
-| Có đóng đúng client/session/container không? | Resource có owner/lifecycle rõ ràng. |
-| Nếu fail setup/cleanup thì có thông báo không? | Có lỗi chẩn đoán và không lặng lẽ để state bẩn. |
-| Bộ test có thật sự kiểm chứng driver/DB cần thiết không? | Integration test dùng database thật, unit test chỉ dùng fake khi hợp lý. |
+| Is the test fixture sufficient and readable? | Only relevant records, created within the test itself or via clear factories. |
+| Are IDs/time/randomness reproducible? | Clocks are controlled; random seeds/namespaces are managed. |
+| Does the test depend on another test's outcome? | No; passes in any execution order. |
+| Are all cleanup operations properly scoped? | No system-wide delete commands on shared resources. |
+| Are any async operations still running at teardown? | No; quiesced/canceled per policy. |
+| Are clients/sessions/containers properly closed? | Resources have clear owners/lifecycles. |
+| If setup/cleanup fails, is it reported? | Diagnostic errors are raised rather than silently leaving dirty state. |
+| Does the suite actually verify the needed drivers/DBs? | Integration tests use real databases; unit tests use fakes only where appropriate. |
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercise
 
-**Bối cảnh:** hệ thống Java dùng MongoDB lưu đơn hàng, Redis cache trạng thái, Cassandra lưu sự kiện và Neo4j giữ quan hệ thành viên nhóm. Một số integration test đang chia sẻ cùng database và gọi `deleteAll()` ở cuối mỗi method. Khi CI chạy song song, test thỉnh thoảng không tìm thấy đơn hàng vừa tạo.
+**Context:** A Java system uses MongoDB to store orders, Redis to cache status, Cassandra to store events, and Neo4j to maintain team membership relationships. Several integration tests currently share the same database and call `deleteAll()` at the end of each method. When CI runs in parallel, tests occasionally cannot find orders they just created.
 
-Thiết kế lại bộ test theo các yêu cầu:
+Redesign the test suite according to these requirements:
 
-1. Chọn cấp độ kiểm thử cho `OrderRepository`, `OrderCache`, `EventTimelineRepository` và `TeamMembershipGraph`. Giải thích test nào dùng driver thật và test nào có thể chỉ dùng fake.
-2. Dùng Testcontainers để cấp ít nhất MongoDB và Redis; lấy URI/port động; không cấu hình endpoint production.
-3. Viết fixture có `tenant-a`, `tenant-b` và các đơn hàng có owner khác nhau. Dùng namespace/database riêng để test chạy song song không can thiệp nhau.
-4. Với Redis, tạo cache key có prefix test và TTL; kiểm tra hit/miss và bảo đảm chỉ xóa key thuộc test.
-5. Với Cassandra, thiết kế keyspace hoặc partition riêng, xác minh query theo partition key, rồi cleanup không tạo ảnh hưởng tới test khác. Giải thích tác động tombstone/TTL.
-6. Với Neo4j, tạo một đồ thị nhỏ user–project và test query quan hệ; xóa đúng subgraph theo `testRunId` mà không xóa node bên ngoài.
-7. Tạo kịch bản luồng kết hợp nhiều kho, thêm một assertion fail có chủ ý và một async write bị chậm; chứng minh cleanup vẫn thu hồi dữ liệu, không để job ghi lại sau teardown.
-8. Chạy bộ test lặp lại, đổi thứ tự và thử parallel; ghi nhận thời gian, các namespace còn sót và các tài nguyên không được đóng.
+1. Choose the test level for `OrderRepository`, `OrderCache`, `EventTimelineRepository`, and `TeamMembershipGraph`. Explain which tests use real drivers and which can use fakes only.
+2. Use Testcontainers to provision at least MongoDB and Redis; retrieve dynamic URIs/ports; do not configure production endpoints.
+3. Write fixtures with `tenant-a`, `tenant-b`, and orders with different owners. Use separate namespaces/databases so parallel tests do not interfere with one another.
+4. For Redis, create cache keys with a test prefix and TTL; test hit/miss and ensure only test-owned keys are deleted.
+5. For Cassandra, design a separate keyspace or partition, verify queries by partition key, and clean up without impacting other tests. Explain tombstone/TTL impact.
+6. For Neo4j, create a small user–project graph and test relationship queries; delete only the subgraph matching `testRunId` without removing external nodes.
+7. Build a multi-store workflow scenario, add an intentional failing assertion and a slow async write; prove cleanup still reclaims data and no job writes back after teardown.
+8. Run the test suite repeatedly, reverse order, and run in parallel; record execution time, leftover namespaces, and unclosed resources.
 
-**Tiêu chí hoàn thành:** mỗi test tự tạo dữ liệu cần thiết, cô lập khỏi test khác và môi trường thật; dữ liệu NoSQL, schema, session và container được quản lý theo vòng đời có owner rõ ràng; cleanup chạy an toàn kể cả khi test fail; các trường hợp chạy lặp, đảo thứ tự và song song vẫn có kết quả nhất quán mà không cần dọn thủ công giữa các lần chạy.
+**Completion criteria:** Each test creates the data it needs, isolated from other tests and real environments; NoSQL data, schemas, sessions, and containers are managed with clear ownership lifecycles; cleanup runs safely even when tests fail; repeated, reordered, and parallel runs produce consistent results without manual cleanup between runs.

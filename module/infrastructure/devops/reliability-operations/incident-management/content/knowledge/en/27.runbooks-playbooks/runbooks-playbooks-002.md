@@ -1,74 +1,74 @@
-# Xác định đối tượng sử dụng, phạm vi và điều kiện kích hoạt
+# Defining Target Audience, Scope, and Activation Conditions
 
-> **Chương:** Runbook và playbook  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Runbooks and playbooks  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một cảnh báo “payment errors high” xuất hiện lúc nửa đêm. Người trực mở playbook thanh toán, nhưng tài liệu giả định người đọc là Payments Engineer có quyền truy cập provider portal. Ca trực hiện tại là SRE tổng quát, chỉ có quyền đọc dashboard. Tài liệu không nói playbook áp dụng cho sandbox hay production, có bao gồm refund hay chỉ authorization, có cần kích hoạt Incident Commander hay không. Một người bắt đầu chạy lệnh dành cho production trong môi trường test; người khác mở incident lớn dù cảnh báo chỉ ảnh hưởng một cohort nhỏ.
+**Opening scenario.** A “payment errors high” alert fires at midnight. The on-call responder opens the payment playbook, but the document assumes the reader is a Payments Engineer with access to the provider portal. The current on-call is a generalist SRE who only has read access to dashboards. The document does not say whether the playbook applies to sandbox or production, whether it covers refunds or only authorizations, or whether an Incident Commander needs to be activated. One person starts running production commands in the test environment; another declares a major incident even though the alert affects only a small cohort.
 
-Một runbook/playbook chỉ hữu ích khi người dùng biết ngay ba điều:
+A runbook/playbook is only useful when the user immediately knows three things:
 
-1. **Tài liệu dành cho ai?** Người đọc có vai trò, kiến thức, quyền truy cập và trách nhiệm gì?
-2. **Tài liệu áp dụng ở đâu và tới đâu?** Service, component, environment, operation, region, tenant, dữ liệu và tình huống nào được bao phủ?
-3. **Khi nào nên dùng?** Trigger nào khiến người đọc mở tài liệu, điều kiện nào cần kích hoạt playbook, và khi nào phải dừng hoặc chuyển sang tài liệu khác?
+1. **Who is this document for?** What role, knowledge, access permissions, and responsibilities does the reader have?
+2. **Where and how far does this document apply?** Which services, components, environments, operations, regions, tenants, data, and situations are covered?
+3. **When should it be used?** What trigger prompts the reader to open the document, what condition requires activating a playbook, and when must they stop or switch to another document?
 
-Nếu ba điều này mơ hồ, tài liệu dễ bị dùng sai người, sai môi trường hoặc sai thời điểm. Hậu quả có thể là chậm ứng phó, thay đổi vượt quyền, điều tra sai failure domain hoặc gây thêm tác động cho khách hàng.
+If these three things are ambiguous, the document is easily used by the wrong person, in the wrong environment, or at the wrong time. Consequences can include delayed response, unauthorized changes, investigating the wrong failure domain, or causing additional customer impact.
 
-Trong DEVOPS_INCIDENT_MANAGEMENT, việc xác định audience, scope và activation conditions giúp đội ngũ biến hướng dẫn thành một phần đáng tin cậy của hệ thống ứng phó: phát hiện, phân cấp ảnh hưởng, Incident Command, điều tra, giảm thiểu, phục hồi, truyền thông và postmortem.
+In DEVOPS_INCIDENT_MANAGEMENT, defining audience, scope, and activation conditions helps teams turn instructions into a reliable part of the response system: detection, impact tiering, Incident Command, investigation, mitigation, recovery, communications, and postmortem.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners can:
 
-1. Xác định primary/secondary audience cho runbook và playbook.
-2. Phân biệt người đọc, người thực hiện, người phê duyệt và người chịu trách nhiệm cuối.
-3. Mô tả năng lực, quyền truy cập và kiến thức tiên quyết cần có.
-4. Định nghĩa phạm vi theo service, component, environment, region, operation và data.
-5. Ghi rõ in-scope, out-of-scope, exclusions và dependencies.
-6. Phân biệt symptom, trigger, activation criteria và root cause.
-7. Thiết kế trigger có threshold, duration, sample, source và owner.
-8. Phân biệt alert, mở incident, kích hoạt playbook và gọi runbook.
-9. Xử lý trigger không đủ dữ liệu, nhiều trigger đồng thời và tình huống ngoài phạm vi.
-10. Viết applicability matrix, decision tree và metadata có thể duy trì.
-11. Chọn đúng tài liệu theo vai trò và tình huống thực tế.
-12. Kiểm thử audience/scope/trigger qua walkthrough, tabletop và incident review.
+1. Identify primary/secondary audiences for runbooks and playbooks.
+2. Distinguish readers, executors, approvers, and ultimately accountable owners.
+3. Describe required capabilities, access permissions, and prerequisite knowledge.
+4. Define scope by service, component, environment, region, operation, and data.
+5. Clearly state in-scope, out-of-scope, exclusions, and dependencies.
+6. Distinguish symptoms, triggers, activation criteria, and root causes.
+7. Design triggers with thresholds, duration, sample size, source, and owner.
+8. Distinguish alerts, opening an incident, activating a playbook, and invoking a runbook.
+9. Handle insufficient data triggers, simultaneous triggers, and out-of-scope situations.
+10. Write maintainable applicability matrices, decision trees, and metadata.
+11. Select the right document based on role and real-world situation.
+12. Test audience/scope/triggers through walkthroughs, tabletops, and incident reviews.
 
-## 1. Ba câu hỏi phải trả lời trước khi viết nội dung
+## 1. Three questions to answer before writing content
 
-Trước khi soạn các bước, hãy hoàn thành một câu mô tả ngắn:
+Before drafting steps, complete a short summary statement:
 
-> Tài liệu này dành cho **[vai trò/người dùng]**, áp dụng cho **[service/component/scope]**, và được sử dụng khi **[trigger/activation condition]**.
+> This document is for **[role/user]**, applies to **[service/component/scope]**, and is used when **[trigger/activation condition]**.
 
-Ví dụ:
+Examples:
 
-“Runbook này dành cho on-call Payments và SRE được ủy quyền, áp dụng cho payment authorization API ở production, dùng khi cần kiểm tra latency, timeout, 429 hoặc provider request references.”
+“This runbook is for on-call Payments and authorized SREs, applies to the production payment authorization API, and is used when checking latency, timeouts, 429s, or provider request references.”
 
-“Playbook này dành cho Incident Commander, Technical Lead, Payments Owner, Vendor Liaison và Communications Lead, áp dụng khi payment journey bị suy giảm vượt ngưỡng impact policy hoặc có nguy cơ data integrity, được kích hoạt sau đánh giá ban đầu theo incident policy.”
+“This playbook is for the Incident Commander, Technical Lead, Payments Owner, Vendor Liaison, and Communications Lead, applies when the payment journey degrades beyond the impact policy threshold or poses a data integrity risk, and is activated after initial assessment per incident policy.”
 
-### 1.1. Vì sao câu mô tả này quan trọng?
+### 1.1. Why is this statement important?
 
-- Người đọc có thể nhận ra tài liệu có dành cho mình không;
-- Search/index có thể phân loại đúng;
-- On-call không nhầm procedure chuyên môn với quyền quyết định;
-- Tài liệu không bị áp dụng ngoài environment hoặc operation đã kiểm chứng;
-- Trigger có thể được kiểm thử và đo;
-- Người duy trì biết phải review khi audience, scope hoặc service thay đổi.
+- Readers can immediately tell whether the document is for them;
+- Search/indexing can classify it accurately;
+- On-call responders do not confuse specialized procedures with decision authority;
+- The document is not applied outside verified environments or operations;
+- Triggers can be tested and measured;
+- Maintainers know when to review if audience, scope, or service changes.
 
-## 2. Xác định audience: ai sẽ mở tài liệu trong thực tế?
+## 2. Defining audience: who will actually open the document?
 
-Không xác định audience bằng chức danh chung như “engineer” hoặc “operations”. Hãy xác định **vai trò trong tình huống và việc họ cần hoàn thành**.
+Do not define the audience using generic job titles like “engineer” or “operations”. Define **the role in the situation and the job they need to complete**.
 
 ### 2.1. Primary audience
 
-Primary audience là nhóm cần dùng tài liệu trực tiếp để hoàn thành mục tiêu chính.
+The primary audience is the group that needs to use the document directly to accomplish the main objective.
 
-Ví dụ:
+Examples:
 
-- Runbook kiểm tra database: Database On-call/DBA có quyền đọc metrics và query được phép;
-- Runbook evidence vendor: Vendor Liaison hoặc Technical Lead đã được cấp quyền truy cập evidence;
-- Playbook major incident: Incident Commander và incident response team;
-- Playbook security incident: Security Incident Lead, Security Engineering, Service Owner và các vai trò theo policy.
+- Database check runbook: Database On-call/DBA with permission to read metrics and run allowed queries;
+- Vendor evidence runbook: Vendor Liaison or Technical Lead granted evidence access;
+- Major incident playbook: Incident Commander and incident response team;
+- Security incident playbook: Security Incident Lead, Security Engineering, Service Owner, and roles per policy.
 
 ### 2.2. Secondary audience
 
-Secondary audience cần tham khảo hoặc nhận đầu ra, nhưng không nhất thiết thực hiện các bước chính:
+The secondary audience needs to consult or receive outputs, without necessarily executing the main steps:
 
 - Service Owner;
 - Product/Business Owner;
@@ -76,13 +76,13 @@ Secondary audience cần tham khảo hoặc nhận đầu ra, nhưng không nh�
 - Security/Privacy/Legal;
 - Procurement/Vendor Manager;
 - Executive stakeholder;
-- Auditor hoặc reviewer sau incident.
+- Auditor or post-incident reviewer.
 
-Nêu rõ họ cần đọc phần nào và nhận thông tin nào. Không bắt mọi stakeholder đọc toàn bộ procedure kỹ thuật.
+Clearly state which sections they need to read and what information they receive. Do not force every stakeholder to read the entire technical procedure.
 
-### 2.3. Người đọc không đồng nghĩa người được phép thực hiện
+### 2.3. Reader does not equal authorized executor
 
-Một tài liệu có thể truy cập rộng để tăng visibility, nhưng chỉ một số role được chạy lệnh hoặc phê duyệt thay đổi. Ghi rõ:
+A document may have broad read access for visibility, but only specific roles may run commands or approve changes. State clearly:
 
 - Who may read;
 - Who may execute;
@@ -90,230 +90,230 @@ Một tài liệu có thể truy cập rộng để tăng visibility, nhưng ch�
 - Who verifies;
 - Who receives updates.
 
-Đây là các quyền khác nhau. Việc đọc được runbook không tự trao quyền production.
+These are distinct permissions. Being able to read a runbook does not automatically grant production authority.
 
-## 3. Persona và vai trò thường gặp trong incident
+## 3. Common personas and roles in an incident
 
-| Persona/role | Nhu cầu khi mở tài liệu | Nội dung cần thấy sớm |
+| Persona/role | Need when opening the document | Content needed early |
 | --- | --- | --- |
-| **On-call responder** | Xác định bước tiếp theo và khi nào gọi hỗ trợ | Trigger, quick checks, stop conditions, escalation |
-| **Service/Component Owner** | Đánh giá phạm vi và rủi ro dịch vụ | Scope, dependencies, SLI, recovery criteria |
-| **Incident Commander** | Tổ chức đội và quyết định ưu tiên | Activation, command roles, impact, workstreams, decisions |
-| **Technical Lead** | Điều phối điều tra kỹ thuật | Hypotheses, evidence, workstream map, linked runbooks |
-| **Workstream Lead** | Hoàn thành một nhánh công việc | Task scope, owner, expected output, checkpoint |
-| **Operator** | Thực hiện procedure an toàn | Preconditions, permissions, steps, expected result, rollback |
-| **Approver** | Đánh giá thay đổi và risk | Options, blast radius, evidence, approval boundary |
-| **Vendor Liaison** | Điều phối support case và evidence | Vendor scope, case route, IDs, support tier, secure channel |
-| **Data/Business Owner** | Bảo vệ transaction và business state | UNKNOWN, duplicate, ordering, reconciliation |
-| **Communications Lead** | Cập nhật đúng audience | Impact, confirmed facts, unknowns, next update |
-| **Scribe** | Duy trì timeline và decision log | Timestamp, source, decision, owner, checkpoint |
-| **Stakeholder/Customer Support** | Hiểu dịch vụ bị ảnh hưởng và hướng dẫn khách | User impact, customer action, approved message |
+| **On-call responder** | Determine next step and when to call for help | Trigger, quick checks, stop conditions, escalation |
+| **Service/Component Owner** | Assess service scope and risk | Scope, dependencies, SLI, recovery criteria |
+| **Incident Commander** | Organize team and decide priorities | Activation, command roles, impact, workstreams, decisions |
+| **Technical Lead** | Coordinate technical investigation | Hypotheses, evidence, workstream map, linked runbooks |
+| **Workstream Lead** | Complete one track of work | Task scope, owner, expected output, checkpoint |
+| **Operator** | Execute procedure safely | Preconditions, permissions, steps, expected result, rollback |
+| **Approver** | Evaluate changes and risk | Options, blast radius, evidence, approval boundary |
+| **Vendor Liaison** | Coordinate support cases and evidence | Vendor scope, case route, IDs, support tier, secure channel |
+| **Data/Business Owner** | Protect transactions and business state | UNKNOWN, duplicates, ordering, reconciliation |
+| **Communications Lead** | Update the right audiences | Impact, confirmed facts, unknowns, next update |
+| **Scribe** | Maintain timeline and decision log | Timestamp, source, decision, owner, checkpoint |
+| **Stakeholder/Customer Support** | Understand affected services and customer guidance | User impact, customer action, approved message |
 
-### 3.1. Một người có thể giữ nhiều vai trò
+### 3.1. One person can hold multiple roles
 
-Trong incident nhỏ, một on-call có thể vừa làm Technical Lead vừa là Scribe. Playbook nên cho phép gộp vai trò khi phù hợp, nhưng phải nói rõ vai trò nào đang được đảm nhiệm và khi nào cần tách ra do tải công việc hoặc xung đột quyết định.
+In small incidents, one on-call responder may act as both Technical Lead and Scribe. The playbook should allow combining roles when appropriate, but must clarify which role is being held and when to split them due to workload or decision conflicts.
 
-### 3.2. Không để một vai trò tự phê duyệt chính mình khi policy yêu cầu tách biệt
+### 3.2. Do not let one role self-approve when policy requires separation
 
-Ví dụ operator thực hiện thay đổi có rủi ro cao có thể cần approver khác. Tài liệu cần tuân separation of duties, emergency change policy và audit requirements của tổ chức.
+For example, an operator executing a high-risk change may require a different approver. Documents must comply with separation of duties, emergency change policy, and organizational audit requirements.
 
-## 4. Xác định năng lực và kiến thức tiên quyết
+## 4. Defining prerequisites and required knowledge
 
-Audience không chỉ là tên role. Cần biết người đó có kiến thức và kỹ năng nào.
+Audience is not just a role name. It is necessary to know what knowledge and skills that person has.
 
-### 4.1. Runbook: yêu cầu năng lực cụ thể
+### 4.1. Runbook: specific capability requirements
 
-Ví dụ:
+Examples:
 
-- Biết phân biệt production/staging;
-- Biết dùng dashboard/log query ở mức read-only;
-- Hiểu request ID, trace ID và timestamp;
-- Có quyền truy cập công cụ được nêu;
-- Được đào tạo về command có side effect nếu runbook có thao tác thay đổi;
-- Biết cách dừng và escalation.
+- Know how to distinguish production from staging;
+- Know how to use read-only dashboards/log queries;
+- Understand request IDs, trace IDs, and timestamps;
+- Have access to the listed tools;
+- Be trained on commands with side effects if the runbook includes mutating operations;
+- Know how to stop and escalate.
 
-### 4.2. Playbook: yêu cầu năng lực điều phối
+### 4.2. Playbook: coordination capability requirements
 
-Ví dụ:
+Examples:
 
-- Hiểu incident policy và severity model;
-- Biết kích hoạt Incident Command;
-- Có thể phân công workstream;
-- Biết đọc user impact và SLI;
-- Hiểu authority/approval matrix;
-- Biết phối hợp Security, Data, Vendor và Communications;
-- Có thể ghi decision và handoff.
+- Understand incident policy and severity model;
+- Know how to activate Incident Command;
+- Be able to assign workstreams;
+- Know how to read user impact and SLIs;
+- Understand the authority/approval matrix;
+- Know how to coordinate Security, Data, Vendor, and Communications;
+- Be able to record decisions and handoffs.
 
-### 4.3. Ghi prerequisite thành điều kiện rõ
+### 4.3. Write prerequisites as explicit conditions
 
-Tránh ghi “cần có kinh nghiệm phù hợp”. Nêu:
+Avoid writing “requires appropriate experience”. State:
 
-- Training/course cần hoàn thành;
-- Role/group access cần có;
-- Tool/portal cần truy cập;
-- Policy cần biết;
-- Người có thể hỗ trợ nếu prerequisite thiếu.
+- Required training/courses;
+- Required role/group access;
+- Required tools/portals;
+- Policies to know;
+- Who can assist if prerequisites are missing.
 
-### 4.4. Nếu người đọc không có đủ quyền
+### 4.4. If the reader lacks sufficient permissions
 
-Tài liệu phải có đường đi thay thế:
+The document must have an alternate path:
 
-1. Dừng trước bước cần quyền;
-2. Ghi environment/scope và output đã thu;
-3. Gọi role được ủy quyền;
-4. Handoff rõ task đang chờ;
-5. Không dùng credential của người khác hoặc vượt quyền.
+1. Stop before the step requiring permission;
+2. Record environment/scope and collected output;
+3. Call the authorized role;
+4. Clearly hand off the pending task;
+5. Do not use someone else's credentials or bypass permissions.
 
-## 5. Audience khác nhau giữa runbook và playbook
+## 5. Audience differences between runbooks and playbooks
 
-| Loại tài liệu | Primary audience | Secondary audience | Điều cần tránh |
+| Document type | Primary audience | Secondary audience | What to avoid |
 | --- | --- | --- | --- |
-| Operational runbook | Operator/on-call chuyên môn | Technical Lead, reviewer | Viết như tài liệu điều phối executive |
-| Incident playbook | IC và incident response roles | Service Owner, stakeholders | Giả định IC phải tự chạy mọi command |
-| Recovery playbook | IC, Technical Lead, service/data owners | Communications, vendor leads | Thiếu approval và business gates |
-| Vendor coordination playbook | IC, Vendor Liaison, Technical Lead | Procurement/Legal, Service Owner | Giả định mọi vendor có cùng contract/support route |
-| Security response playbook | Security incident roles theo policy | Service/Legal/Privacy/Comms | Phổ biến forensic details vượt quyền |
+| Operational runbook | Domain operator/on-call | Technical Lead, reviewer | Writing like an executive coordination doc |
+| Incident playbook | IC and incident response roles | Service Owner, stakeholders | Assuming IC must run every command themselves |
+| Recovery playbook | IC, Technical Lead, service/data owners | Communications, vendor leads | Lacking approvals and business gates |
+| Vendor coordination playbook | IC, Vendor Liaison, Technical Lead | Procurement/Legal, Service Owner | Assuming all vendors share the same contract/support route |
+| Security response playbook | Security incident roles per policy | Service/Legal/Privacy/Comms | Broadcasting forensic details beyond authorization |
 
-### 5.1. Viết theo nhiều lớp đọc
+### 5.1. Write in layered views
 
-Một tài liệu có thể có:
+A document can have:
 
-- **Quick orientation:** mục đích, audience, scope, trigger;
-- **Responder view:** bước đầu và escalation;
+- **Quick orientation:** purpose, audience, scope, trigger;
+- **Responder view:** initial steps and escalation;
 - **Lead view:** workstreams, decisions, roles;
-- **Operator details:** procedure/runbook links;
+- **Operator details:** procedures/runbook links;
 - **Stakeholder view:** impact, communications, closeout.
 
-Không cần lặp cùng một nội dung năm lần; dùng heading/link và phân quyền nếu cần.
+Do not repeat the same content five times; use headings/links and access control if needed.
 
-## 6. Xác định scope: tài liệu áp dụng cho cái gì?
+## 6. Defining scope: what does the document apply to?
 
-Scope nên được mô tả theo nhiều chiều, vì “payment service” hoặc “database” có thể quá rộng.
+Scope should be described across multiple dimensions, because “payment service” or “database” can be too broad.
 
-| Chiều | Ví dụ | Câu hỏi |
+| Dimension | Example | Question |
 | --- | --- | --- |
-| Service | Checkout, identity, notification | Dịch vụ nào? |
-| Component | Authorization API, webhook receiver | Phần nào của dịch vụ? |
-| Environment | Production, staging, sandbox | Môi trường nào? |
-| Region/zone/POP | Region A, edge POP B | Phạm vi địa lý nào? |
-| Tenant/account | Merchant M1, project P2 | Nhóm account nào? |
-| Operation | Authorize, capture, refund, query | Loại nghiệp vụ nào? |
-| Protocol/interface | REST, gRPC, DB connection, event | Đường giao tiếp nào? |
-| Version | API v2, SDK 4.x | Phiên bản nào? |
-| Data | Payment state, PII, logs | Dữ liệu nào được xử lý? |
-| Lifecycle | Detection, mitigation, recovery | Giai đoạn nào được bao phủ? |
+| Service | Checkout, identity, notification | Which service? |
+| Component | Authorization API, webhook receiver | Which part of the service? |
+| Environment | Production, staging, sandbox | Which environment? |
+| Region/zone/POP | Region A, edge POP B | Which geographic scope? |
+| Tenant/account | Merchant M1, project P2 | Which account group? |
+| Operation | Authorize, capture, refund, query | Which business operation? |
+| Protocol/interface | REST, gRPC, DB connection, event | Which communication path? |
+| Version | API v2, SDK 4.x | Which version? |
+| Data | Payment state, PII, logs | Which data is processed? |
+| Lifecycle | Detection, mitigation, recovery | Which phases are covered? |
 
-### 6.1. Scope cần đủ cụ thể để tránh áp dụng nhầm
+### 6.1. Scope must be specific enough to prevent misapplication
 
-Ví dụ “production payment” vẫn chưa đủ nếu runbook chỉ dành cho authorization API, một merchant account và một region. Nêu rõ những chiều quan trọng và ghi UNKNOWN/not applicable khi chưa biết.
+For example, “production payment” is still insufficient if the runbook only applies to the authorization API, one merchant account, and one region. State the critical dimensions clearly and mark UNKNOWN/not applicable when unknown.
 
-### 6.2. Scope phải phản ánh kiến trúc hiện tại
+### 6.2. Scope must reflect current architecture
 
-Service map, endpoint, region, tenant và dependency có thể thay đổi. Owner cần xác minh scope từ kiến trúc/cấu hình thực tế, không suy ra từ tên tài liệu hoặc tên team.
+Service maps, endpoints, regions, tenants, and dependencies can change. Owners must verify scope against actual architecture/configuration, not infer it from the document title or team name.
 
-## 7. In-scope, out-of-scope và exclusions
+## 7. In-scope, out-of-scope, and exclusions
 
-Ba phần này có vai trò khác nhau:
+These three sections serve different purposes:
 
-- **In-scope:** những gì tài liệu chủ động hướng dẫn;
-- **Out-of-scope:** các hoạt động/tình huống cần tài liệu hoặc owner khác;
-- **Exclusions/limitations:** điều kiện cụ thể khiến procedure không áp dụng hoặc không thể kết luận.
+- **In-scope:** what the document actively guides;
+- **Out-of-scope:** activities/situations requiring another document or owner;
+- **Exclusions/limitations:** specific conditions where the procedure does not apply or cannot reach a conclusion.
 
-### 7.1. Ví dụ runbook payment status query
+### 7.1. Example: payment status query runbook
 
 **In-scope**
 
-- Tra cứu provider status cho payment authorization đã có reference;
-- Đối chiếu provider reference với internal operation;
-- Ghi final state và evidence.
+- Querying provider status for a payment authorization that has a reference;
+- Correlating provider reference with internal operation;
+- Recording final state and evidence.
 
 **Out-of-scope**
 
-- Tạo payment mới;
+- Creating new payments;
 - Refund/capture;
-- Thay đổi merchant quota;
-- Failover sang PSP khác.
+- Changing merchant quotas;
+- Failing over to another PSP.
 
 **Exclusions/limitations**
 
-- Sandbox không dùng dữ liệu production;
-- Không tra cứu nếu thiếu quyền hoặc reference không được xác minh;
-- Không kết luận giao dịch thất bại chỉ vì status query timeout.
+- Sandbox does not use production data;
+- Do not query if lacking permissions or if reference is unverified;
+- Do not conclude a transaction failed solely because a status query timed out.
 
-### 7.2. Ví dụ payment incident playbook
+### 7.2. Example: payment incident playbook
 
 **In-scope**
 
-- Suy giảm authorization/checkout;
+- Authorization/checkout degradation;
 - Incident command, workstreams, vendor coordination;
-- Mitigation và recovery gates;
-- Reconciliation các operation UNKNOWN.
+- Mitigation and recovery gates;
+- Reconciliation of UNKNOWN operations.
 
 **Out-of-scope**
 
-- Điều tra gian lận chuyên sâu;
-- Legal claim hoặc SLA dispute;
-- Security breach response chi tiết nếu có playbook riêng.
+- In-depth fraud investigation;
+- Legal claims or SLA disputes;
+- Detailed security breach response if a separate playbook exists.
 
 **Exclusions**
 
-- Nếu nghi ngờ credential compromise, gọi Security response process;
-- Nếu có data corruption, kích hoạt Data Integrity process song song;
-- Nếu chỉ sandbox test fail, không kích hoạt production incident.
+- If credential compromise is suspected, invoke the Security response process;
+- If data corruption occurs, activate the Data Integrity process in parallel;
+- If only sandbox tests fail, do not activate a production incident.
 
-### 7.3. Out-of-scope không có nghĩa bỏ qua
+### 7.3. Out-of-scope does not mean ignore
 
-Tài liệu cần chỉ rõ nơi chuyển tiếp: playbook khác, owner, contact hoặc escalation route. “Không thuộc phạm vi” mà không có handoff tạo ra khoảng trống trách nhiệm.
+The document must indicate where to hand off: another playbook, owner, contact, or escalation route. “Out of scope” without a handoff creates an accountability gap.
 
-## 8. Scope của runbook: giới hạn task và thao tác
+## 8. Runbook scope: task and operation boundaries
 
-Runbook cần mô tả:
+A runbook needs to describe:
 
-- Task bắt đầu và kết thúc ở đâu;
-- Component/environment được thao tác;
-- Input bắt buộc;
-- Các trạng thái/điều kiện không được vượt qua;
-- Tác động có thể xảy ra;
-- Điều kiện stop;
-- Output cần trả cho caller.
+- Where the task starts and ends;
+- Components/environments operated on;
+- Required inputs;
+- States/conditions that must not be crossed;
+- Possible impacts;
+- Stop conditions;
+- Output to return to the caller.
 
-### 8.1. Một runbook nên có một mục tiêu chính
+### 8.1. One runbook should have one primary objective
 
-Ví dụ “kiểm tra TLS certificate” nên tập trung kiểm tra expiry, chain, hostname và source. Nếu tài liệu còn hướng dẫn rotate certificate, restart toàn fleet, đổi DNS và thông báo khách hàng, hãy tách các task và liên kết với playbook thích hợp.
+For example, “check TLS certificate” should focus on checking expiry, chain, hostname, and source. If the document also instructs how to rotate certificates, restart the entire fleet, change DNS, and notify customers, split the tasks and link to the appropriate playbook.
 
-### 8.2. Scope có thể bao gồm nhiều environment nhưng phải tách procedure
+### 8.2. Scope may cover multiple environments but must separate procedures
 
-Production và staging có thể khác endpoint, quyền, data handling và side effects. Nếu một runbook hỗ trợ cả hai, dùng bảng rõ ràng và validation trước khi chạy. Không để placeholder environment dễ bị thay nhầm.
+Production and staging may differ in endpoints, permissions, data handling, and side effects. If a runbook supports both, use a clear table and validation before running. Do not leave environment placeholders easy to substitute incorrectly.
 
-### 8.3. Giới hạn blast radius
+### 8.3. Bounding blast radius
 
-Ghi rõ:
+State clearly:
 
-- Một instance hay toàn fleet;
-- Một tenant hay toàn bộ tenant;
-- Một region hay global;
-- Một operation type hay tất cả;
-- Một queue/partition hay toàn bộ broker;
-- Một account hay mọi account.
+- One instance vs. whole fleet;
+- One tenant vs. all tenants;
+- One region vs. global;
+- One operation type vs. all;
+- One queue/partition vs. entire broker;
+- One account vs. all accounts.
 
-## 9. Scope của playbook: scenario và lifecycle
+## 9. Playbook scope: scenario and lifecycle
 
-Playbook cần nêu giai đoạn nào được bao phủ:
+A playbook must state which phases are covered:
 
-| Giai đoạn | Câu hỏi |
+| Phase | Question |
 | --- | --- |
-| Detection/activation | Alert/report nào có thể kích hoạt? |
-| Initial assessment | Ai xác minh impact và severity? |
-| Command | Ai chỉ huy và vai trò nào cần gọi? |
-| Investigation | Workstream nào được mở? |
-| Mitigation | Những lựa chọn nào được xem xét? |
-| Recovery | Gates nào phải đạt? |
-| Closeout | Backlog, customer updates, handoff ra sao? |
-| Learning | Postmortem/action items thuộc quy trình nào? |
+| Detection/activation | Which alerts/reports can activate it? |
+| Initial assessment | Who verifies impact and severity? |
+| Command | Who commands and which roles are called? |
+| Investigation | Which workstreams are opened? |
+| Mitigation | Which options are considered? |
+| Recovery | Which gates must pass? |
+| Closeout | How are backlog, customer updates, and handoffs handled? |
+| Learning | Which process owns postmortem/action items? |
 
-### 9.1. Playbook có thể bao phủ một phase
+### 9.1. A playbook may cover a single phase
 
-Không phải playbook nào cũng bao trùm toàn bộ lifecycle. Có thể có:
+Not every playbook covers the full lifecycle. You may have:
 
 - Detection and triage playbook;
 - Major incident command playbook;
@@ -321,192 +321,192 @@ Không phải playbook nào cũng bao trùm toàn bộ lifecycle. Có thể có:
 - Data reconciliation playbook;
 - Security incident playbook.
 
-Nếu chỉ bao phủ một phase, nêu rõ điểm vào, điểm ra và playbook tiếp theo.
+If covering only one phase, state the entry point, exit point, and next playbook.
 
-### 9.2. Tránh khoảng trống giữa các phase
+### 9.2. Avoid gaps between phases
 
-Ví dụ detection playbook kết thúc sau khi mở incident. Nó phải bàn giao severity, evidence, owner và next action cho major incident playbook. Không chỉ ghi “escalate to incident management”.
+For example, a detection playbook ends after opening an incident. It must hand off severity, evidence, owner, and next action to the major incident playbook. Do not just write “escalate to incident management”.
 
-## 10. Dependency và boundary nằm trong scope
+## 10. Dependencies and boundaries within scope
 
-Đối với incident phụ thuộc, scope phải xác định:
+For dependency incidents, scope must identify:
 
 - Direct dependencies;
-- Transitive/shared dependencies nếu biết;
+- Transitive/shared dependencies if known;
 - API/endpoint/method;
 - Account/tenant/region;
 - Request/trace/provider IDs;
-- Vendor/support relationship;
-- Data flow và callback/event path.
+- Vendor/support relationships;
+- Data flow and callback/event paths.
 
-### 10.1. Không mặc định mọi upstream đều có trong quyền điều tra
+### 10.1. Do not assume all upstreams are within investigation access
 
-Playbook có thể yêu cầu Vendor Liaison mở case upstream, nhưng không có nghĩa tổ chức có quyền truy cập log nội bộ của vendor hoặc subcontractor. Ghi rõ evidence nào có thể yêu cầu và kênh chia sẻ được duyệt.
+A playbook can require the Vendor Liaison to open an upstream case, but that does not mean the organization has access to internal logs of the vendor or subcontractor. State clearly what evidence can be requested and the approved sharing channel.
 
-### 10.2. Scope phải ghi unknown
+### 10.2. Scope must record unknowns
 
-Nếu chưa xác định provider processing region, ghi UNKNOWN. Không suy ra từ region của workload hoặc vị trí người dùng.
+If provider processing region is not yet determined, record UNKNOWN. Do not infer it from the workload region or user location.
 
-## 11. Trigger, symptom, activation và root cause
+## 11. Trigger, symptom, activation, and root cause
 
-Các khái niệm này cần được phân biệt:
+These concepts need to be distinguished:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Symptom** | Điều quan sát được | Timeout tăng |
-| **Signal/alert** | Một phép đo vượt điều kiện | p99 vượt threshold 5 phút |
-| **Trigger** | Điều kiện khiến người dùng mở tài liệu hoặc bắt đầu task | Alert payment latency |
-| **Activation criteria** | Điều kiện kích hoạt playbook/Incident Command | User impact vượt policy hoặc có data risk |
-| **Root cause** | Nguyên nhân được xác định sau điều tra | Một config change làm route sai |
-| **Decision gate** | Điều kiện để chọn bước tiếp theo | Có đủ evidence/capacity để failover |
+| **Symptom** | What is observed | Timeouts increasing |
+| **Signal/alert** | A measurement crossing a condition | p99 exceeds threshold for 5 minutes |
+| **Trigger** | Condition causing the user to open a doc or start a task | Payment latency alert |
+| **Activation criteria** | Condition to activate playbook/Incident Command | User impact exceeds policy or data risk exists |
+| **Root cause** | Cause identified after investigation | A config change routed traffic incorrectly |
+| **Decision gate** | Condition to choose the next step | Sufficient evidence/capacity to fail over |
 
-Một trigger không phải root cause. Tài liệu được mở vì có triệu chứng; nó không được dùng để khẳng định nguyên nhân trước khi điều tra.
+A trigger is not a root cause. A document is opened because of a symptom; it must not be used to assert cause before investigation.
 
-## 12. Trigger của runbook
+## 12. Runbook triggers
 
-Runbook thường được gọi khi có một task cụ thể cần làm.
+A runbook is usually invoked when a specific task needs to be done.
 
-Ví dụ:
+Examples:
 
-- Cần xác minh DNS/TLS sau khi connect timeout;
-- Cần thu thập provider request IDs;
-- Cần kiểm tra database replication lag;
-- Cần tra cứu payment UNKNOWN;
-- Cần xác nhận queue oldest age;
-- Cần kiểm tra certificate expiry.
+- Need to verify DNS/TLS after connect timeouts;
+- Need to collect provider request IDs;
+- Need to check database replication lag;
+- Need to look up UNKNOWN payments;
+- Need to confirm queue oldest age;
+- Need to check certificate expiry.
 
-### 12.1. Trigger phải có điều kiện áp dụng
+### 12.1. Triggers must have applicability conditions
 
-Ghi:
+Record:
 
 - Alert/task request;
 - Service/component/environment;
-- Inputs tối thiểu;
-- Role được phép thực hiện;
-- Khi nào runbook không áp dụng;
-- Khi nào cần escalation.
+- Minimum inputs;
+- Authorized role;
+- When the runbook does not apply;
+- When escalation is required.
 
-### 12.2. Runbook không nên tự kích hoạt thay đổi lớn
+### 12.2. Runbooks should not auto-trigger major changes
 
-Alert có thể gọi runbook thu thập evidence tự động. Nhưng restart, failover, replay hoặc thay đổi routing cần authority và gate phù hợp; không suy từ việc trigger xuất hiện.
+An alert may automatically invoke an evidence-collection runbook. However, restarts, failovers, replays, or routing changes require appropriate authority and gates; do not infer permission from the trigger appearing.
 
-## 13. Trigger của playbook
+## 13. Playbook triggers
 
-Playbook thường được kích hoạt khi một tình huống cần điều phối nhiều vai trò hoặc có mức impact/risk nhất định.
+A playbook is usually activated when a situation requires coordinating multiple roles or meets a certain impact/risk level.
 
-### 13.1. Các nhóm trigger
+### 13.1. Trigger categories
 
-- **Impact-based:** tỷ lệ user journey hoàn tất đúng hạn giảm;
-- **Error/latency-based:** timeout, 429, 5xx hoặc tail latency vượt guardrail;
-- **Data-risk-based:** UNKNOWN, duplicate, data divergence hoặc mất callback;
-- **Scope-based:** nhiều region/service/tenant cùng bị ảnh hưởng;
-- **Dependency-based:** vendor/shared dependency công bố incident có khả năng ảnh hưởng;
-- **Security-based:** nghi ngờ credential compromise hoặc data exposure;
-- **Manual report:** customer support, business owner hoặc on-call báo sự cố.
+- **Impact-based:** rate of timely user journey completion drops;
+- **Error/latency-based:** timeouts, 429s, 5xx, or tail latency exceed guardrails;
+- **Data-risk-based:** UNKNOWN, duplicates, data divergence, or lost callbacks;
+- **Scope-based:** multiple regions/services/tenants affected simultaneously;
+- **Dependency-based:** vendor/shared dependency announces an incident likely to affect service;
+- **Security-based:** suspected credential compromise or data exposure;
+- **Manual report:** customer support, business owner, or on-call reports an incident.
 
-### 13.2. Trigger nên kết hợp nhiều tín hiệu khi phù hợp
+### 13.2. Triggers should combine multiple signals when appropriate
 
-Một alert đơn lẻ có thể do telemetry lỗi hoặc sample nhỏ. Activation criteria nên xét:
+A single alert may be due to faulty telemetry or small sample size. Activation criteria should consider:
 
-- Mức impact;
+- Impact level;
 - Duration;
 - Sample count;
 - Affected cohort;
 - Data/security risk;
-- Workaround hiện có;
+- Existing workaround;
 - Telemetry freshness;
 - Policy severity threshold.
 
-Không bắt buộc mọi tình huống phải có nhiều alert cùng lúc. Data integrity/security risk có thể cần escalation ngay theo policy dù volume thấp.
+Not every situation requires multiple simultaneous alerts. Data integrity/security risk may require immediate escalation per policy even at low volume.
 
-### 13.3. Trigger thủ công
+### 13.3. Manual triggers
 
-Playbook nên cho phép IC hoặc authorized responder kích hoạt khi có evidence định tính đáng tin cậy, kể cả dashboard chưa đạt threshold. Ghi ai kích hoạt, lý do và evidence; không buộc người trực chờ metric hoàn hảo khi khách hàng đang chịu tác động.
+Playbooks should allow the IC or authorized responder to activate when there is credible qualitative evidence, even if dashboards have not crossed thresholds. Record who activated, the reason, and the evidence; do not force responders to wait for perfect metrics while customers are impacted.
 
-## 14. Thiết kế threshold có ý nghĩa
+## 14. Designing meaningful thresholds
 
-Một threshold tốt cần định nghĩa:
+A good threshold needs to define:
 
-- Metric và nguồn;
+- Metric and source;
 - Aggregation window;
-- Threshold và unit;
+- Threshold and unit;
 - Minimum sample/denominator;
 - Duration;
 - Cohort/region/operation scope;
 - Baseline/SLO;
 - Missing/stale-data behavior;
-- Owner nhận alert.
+- Owner receiving the alert.
 
-### 14.1. Ví dụ trigger metric
+### 14.1. Example metric trigger
 
-Thay vì:
+Instead of:
 
 “Payment error rate > 5%”
 
-Hãy mô tả:
+Describe:
 
-“Tỷ lệ logical payment operations không hoàn tất đúng hạn vượt ngưỡng theo payment SLO trong cửa sổ 5 phút, với mẫu tối thiểu theo policy, trên production authorization flow; phân đoạn theo region và merchant cohort; loại trừ synthetic test và cancelled operations theo định nghĩa SLI.”
+“Percentage of logical payment operations failing to complete on time exceeds the payment SLO threshold over a 5-minute window, with policy-defined minimum sample, on the production authorization flow; segmented by region and merchant cohort; excluding synthetic tests and cancelled operations per the SLI definition.”
 
-Ngưỡng số cụ thể phải lấy từ SLO/impact policy của tổ chức, không sao chép từ ví dụ.
+Specific numeric thresholds must come from the organization's SLO/impact policy, not copied from examples.
 
-### 14.2. Tách attempts khỏi logical operations
+### 14.2. Separate attempts from logical operations
 
-Một logical operation có thể tạo nhiều retry attempts. Nếu denominator dùng attempts, retry storm có thể làm tỷ lệ trông tốt hoặc xấu sai lệch. Trigger business impact cần dùng định nghĩa logical operation nhất quán.
+One logical operation may generate multiple retry attempts. If the denominator uses attempts, a retry storm can skew the rate artificially high or low. Business impact triggers must use a consistent logical operation definition.
 
-### 14.3. Missing data không phải healthy
+### 14.3. Missing data is not healthy
 
-Nếu telemetry stale hoặc sample không đủ, trạng thái phải là UNKNOWN/INSUFFICIENT DATA theo policy. Không chuyển thành zero errors hoặc healthy. Có thể cần trigger riêng cho monitoring/observability incident.
+If telemetry is stale or samples are insufficient, the state must be UNKNOWN/INSUFFICIENT DATA per policy. Do not convert to zero errors or healthy. A separate trigger for monitoring/observability incidents may be needed.
 
-## 15. Severity và activation không phải một khái niệm
+## 15. Severity and activation are not the same concept
 
-Severity phân loại mức độ nghiêm trọng theo policy. Activation là quyết định gọi playbook/Incident Command. Một playbook có thể được mở để triage trước khi severity cuối cùng được xác định.
+Severity classifies impact level per policy. Activation is the decision to invoke a playbook/Incident Command. A playbook may be opened for triage before the final severity is determined.
 
-### 15.1. Ví dụ
+### 15.1. Examples
 
-- Một cảnh báo latency nhỏ có thể chỉ gọi runbook kiểm tra;
-- Nhiều cohort bị ảnh hưởng có thể kích hoạt playbook dependency degradation;
-- Data integrity risk có thể kích hoạt playbook ngay dù số lượng operation thấp;
-- Một vendor status đỏ nhưng service không dùng component đó có thể chỉ cần theo dõi blast radius.
+- A minor latency alert may only invoke a check runbook;
+- Multiple affected cohorts may activate the dependency degradation playbook;
+- Data integrity risk may activate a playbook immediately despite low operation count;
+- A red vendor status where the service does not use that component may only require blast-radius monitoring.
 
-### 15.2. Ghi rõ ai xác định severity
+### 15.2. Specify who determines severity
 
-Playbook nên trỏ tới severity policy và nêu role chịu trách nhiệm. Không tạo một severity taxonomy riêng trong mỗi playbook nếu tổ chức đã có taxonomy chung.
+Playbooks should point to the severity policy and name the responsible role. Do not create a separate severity taxonomy in each playbook if the organization already has a shared taxonomy.
 
 ## 16. Activation matrix
 
-| Điều kiện quan sát | Tài liệu nên mở | Người quyết định/owner | Hành động ban đầu |
+| Observed condition | Document to open | Decision-maker/owner | Initial action |
 | --- | --- | --- | --- |
-| Một metric bất thường, impact chưa rõ | Diagnostic runbook | On-call | Kiểm tra source/scope/freshness |
-| Task cụ thể cần evidence | Task runbook | Workstream Lead | Thực hiện procedure read-only |
-| Một journey suy giảm vượt policy | Scenario playbook | IC/authorized responder | Đánh giá severity, mở roles |
-| Nhiều service/shared dependency cùng lỗi | Major/dependency playbook | IC | Tạo workstreams và dependency map |
-| Data integrity hoặc security risk | Data/Security playbook theo policy | Data/Security authority | Bảo toàn evidence, containment |
-| Vendor incident có khả năng ảnh hưởng | Dependency/vendor playbook | IC/Vendor Liaison | Xác minh scope và user impact |
-| Vendor xanh nhưng user SLI đỏ | Service/dependency playbook | IC | Điều tra local/account/endpoint scope |
-| Không đủ telemetry critical | Observability runbook/playbook | SRE/IC | Đánh dấu UNKNOWN, khôi phục visibility |
+| One anomalous metric, impact unclear | Diagnostic runbook | On-call | Check source/scope/freshness |
+| Specific task needs evidence | Task runbook | Workstream Lead | Execute read-only procedure |
+| One journey degrades beyond policy | Scenario playbook | IC/authorized responder | Assess severity, open roles |
+| Multiple services/shared dependency failing | Major/dependency playbook | IC | Create workstreams and dependency map |
+| Data integrity or security risk | Data/Security playbook per policy | Data/Security authority | Preserve evidence, containment |
+| Vendor incident likely to impact | Dependency/vendor playbook | IC/Vendor Liaison | Verify scope and user impact |
+| Vendor green but user SLI red | Service/dependency playbook | IC | Investigate local/account/endpoint scope |
+| Critical telemetry insufficient | Observability runbook/playbook | SRE/IC | Mark UNKNOWN, restore visibility |
 
-## 17. Điều kiện không kích hoạt hoặc chuyển sang tài liệu khác
+## 17. Non-activation or switching conditions
 
-Tài liệu nên ghi rõ trường hợp không áp dụng:
+Documents should clearly state non-applicable cases:
 
-- Environment không nằm trong scope;
-- Component/version khác procedure;
-- User impact chưa đạt activation criteria và không có risk đặc biệt;
-- Người dùng không có quyền cần thiết;
-- Dữ liệu/telemetry không đủ để chạy bước tiếp theo;
-- Có dấu hiệu security/data incident cần quy trình chuyên biệt;
-- Dependency khác hoặc failure domain ngoài scope;
-- Vendor/support route không được phép sử dụng.
+- Environment is outside scope;
+- Different component/version procedure;
+- User impact has not met activation criteria and no special risk exists;
+- User lacks required permissions;
+- Data/telemetry insufficient to proceed to next step;
+- Signs of security/data incident requiring specialized process;
+- Different dependency or failure domain outside scope;
+- Vendor/support route not permitted for use.
 
-### 17.1. Không dùng “không kích hoạt” để trì hoãn ứng phó
+### 17.1. Do not use “do not activate” to delay response
 
-Nếu tình huống ngoài scope nhưng impact đang tăng, người trực phải escalate tới IC/service owner hoặc playbook phù hợp. Ghi rõ lý do không áp dụng và nơi bàn giao.
+If a situation is out of scope but impact is growing, the responder must escalate to the IC/service owner or appropriate playbook. Record why it did not apply and where handoff occurred.
 
-### 17.2. Kích hoạt nhiều playbook
+### 17.2. Activating multiple playbooks
 
-Một incident có thể cần playbook chính và playbook chuyên biệt song song, ví dụ major incident + security response hoặc payment incident + data integrity. IC và các incident leads cần thống nhất command relationship, tránh hai playbook đưa ra quyết định xung đột.
+An incident may require a primary playbook and specialized playbooks in parallel, e.g., major incident + security response or payment incident + data integrity. The IC and incident leads must agree on the command relationship, avoiding two playbooks issuing conflicting decisions.
 
-## 18. Decision tree chọn runbook/playbook
+## 18. Decision tree for selecting runbook/playbook
 
 ~~~mermaid
 flowchart TD
@@ -527,84 +527,84 @@ flowchart TD
     M --> N["Recovery gates and closeout"]
 ~~~
 
-## 19. Preconditions và contraindications
+## 19. Preconditions and contraindications
 
-Runbook cần nói rõ điều kiện phải đạt trước khi thực hiện; playbook cần nói rõ điều kiện nào yêu cầu một response path khác.
+A runbook must state conditions to meet before execution; a playbook must state conditions requiring a different response path.
 
-### 19.1. Preconditions cho runbook
+### 19.1. Runbook preconditions
 
-- Đúng environment/region/account;
-- Có authorization/role cần thiết;
-- Inputs/IDs hợp lệ;
-- Telemetry đủ mới;
-- Change approval đã có nếu cần;
-- Backup/rollback/compensation sẵn sàng;
-- Dependency và target đã xác minh.
+- Correct environment/region/account;
+- Required authorization/role present;
+- Valid inputs/IDs;
+- Sufficiently fresh telemetry;
+- Change approval obtained if required;
+- Backup/rollback/compensation ready;
+- Dependencies and targets verified.
 
 ### 19.2. Contraindications
 
-Là điều kiện không được tiếp tục procedure hoặc cần escalation:
+Conditions where the procedure must not continue or requires escalation:
 
-- Không chắc đang ở production hay staging;
-- Target identifier không khớp;
-- Có nguy cơ ghi/xóa dữ liệu ngoài scope;
-- Provider state UNKNOWN và thao tác có side effect;
-- Thiếu approval;
-- Telemetry stale ở một gate quan trọng;
-- Security incident nghi ngờ nhưng procedure chưa được phê duyệt;
-- Runbook version không tương thích với service release.
+- Unsure whether in production or staging;
+- Target identifier mismatch;
+- Risk of writing/deleting out-of-scope data;
+- Provider state UNKNOWN and operation has side effects;
+- Missing approval;
+- Telemetry stale at a critical gate;
+- Suspected security incident with unapproved procedure;
+- Runbook version incompatible with service release.
 
-### 19.3. Preconditions cho playbook
+### 19.3. Playbook preconditions
 
-- Có responder nhận trách nhiệm;
-- Có cách liên hệ IC/backup;
-- Có access tới incident record/bridge hoặc fallback;
-- Biết severity/activation policy;
-- Biết service owner và escalation path.
+- A responder takes accountability;
+- Means to contact IC/backup available;
+- Access to incident record/bridge or fallback;
+- Knowledge of severity/activation policy;
+- Knowledge of service owner and escalation path.
 
-Nếu công cụ ứng phó chính không truy cập được, playbook nên chỉ ra fallback channel đã được kiểm thử.
+If primary response tools are inaccessible, the playbook should point to a tested fallback channel.
 
-## 20. Scope và trigger trong môi trường nhiều team/vendor
+## 20. Scope and triggers in multi-team/vendor environments
 
-Một service có thể có nhiều team, region, account và vendor. Tài liệu cần nói rõ:
+A service may span multiple teams, regions, accounts, and vendors. The document must state clearly:
 
-- Team nào thuộc command structure;
-- Team nào chỉ nhận thông báo;
-- Vendor nào là direct provider/reseller/prime/subprocessor;
-- Case nào cần mở ở vendor nào;
-- Evidence nào được phép chia sẻ;
-- Trigger nào mở workstream;
-- Ai có quyền thay đổi ở từng boundary.
+- Which teams belong to the command structure;
+- Which teams only receive notifications;
+- Which vendor is direct provider/reseller/prime/subprocessor;
+- Which case needs to be opened with which vendor;
+- What evidence is permitted to be shared;
+- Which trigger opens a workstream;
+- Who has authority to make changes at each boundary.
 
-### 20.1. Trigger theo dependency không đồng nghĩa impact
+### 20.1. Dependency trigger does not equal impact
 
-Vendor status page có thể báo major incident ở region không được sử dụng. Đây có thể là trigger để đánh giá risk, nhưng chưa chắc cần kích hoạt major incident playbook. Ngược lại, một account-specific failure có thể không xuất hiện trên status page nhưng vẫn ảnh hưởng nghiêm trọng.
+A vendor status page may report a major incident in an unused region. This may be a trigger to assess risk, not necessarily to activate the major incident playbook. Conversely, an account-specific failure may not appear on a status page yet still cause severe impact.
 
-### 20.2. Ghi scope đã biết và chưa biết
+### 20.2. Recording known and unknown scope
 
-Ví dụ:
+Example:
 
 - Confirmed: production, merchant alias M1, authorization endpoint, region A;
-- Not observed: refund và COD;
-- Unknown: provider processing region, các merchant khác;
+- Not observed: refund and COD;
+- Unknown: provider processing region, other merchants;
 - Excluded: sandbox traffic.
 
-Không suy rộng impact ra toàn bộ vendor hoặc toàn bộ dịch vụ.
+Do not generalize impact across the entire vendor or entire service.
 
-## 21. Handoff khi scope thay đổi
+## 21. Handoff when scope changes
 
-Trong điều tra, scope có thể mở rộng hoặc thu hẹp. Khi đó:
+During investigation, scope may expand or narrow. When that happens:
 
-1. Ghi evidence mới và thời điểm;
-2. Cập nhật affected components/cohorts;
-3. Kiểm tra audience/roles mới cần tham gia;
-4. Xem có cần playbook khác hoặc thêm workstream;
-5. Cập nhật exclusions và customer message;
-6. Ghi owner/decision/next checkpoint.
+1. Record new evidence and timestamp;
+2. Update affected components/cohorts;
+3. Check whether new audiences/roles need to join;
+4. Assess whether another playbook or additional workstreams are needed;
+5. Update exclusions and customer messages;
+6. Record owner/decision/next checkpoint.
 
-Không sửa âm thầm scope ban đầu mà bỏ mất lịch sử. Giữ version/timeline để biết vì sao response được mở rộng.
+Do not silently edit the initial scope and lose history. Maintain versioning/timeline to show why the response expanded.
 
-## 22. Mẫu mô tả audience, scope và activation
+## 22. Template for describing audience, scope, and activation
 
 ~~~text
 DOCUMENT TYPE:
@@ -662,7 +662,7 @@ EXPECTED OUTPUT:
 <evidence/decision/task completion>
 ~~~
 
-## 23. Mẫu YAML cho audience và scope
+## 23. YAML template for audience and scope
 
 ~~~yaml
 document:
@@ -738,222 +738,222 @@ document:
       - RB-PAY-UNKNOWN-02
 ~~~
 
-Đây là ví dụ cấu trúc, không phải schema bắt buộc. Threshold, role và region phải lấy từ policy/config đã được phê duyệt. Không sao chép placeholder vào production.
+This is a structural example, not a mandatory schema. Thresholds, roles, and regions must come from approved policy/config. Do not copy placeholders into production.
 
-## 24. Tình huống A — Runbook dành cho người không có quyền production
+## 24. Scenario A — Runbook for someone without production access
 
-### 24.1. Bối cảnh
+### 24.1. Context
 
-Một SRE tổng quát nhận alert payment timeout nhưng không có quyền truy cập PSP portal hoặc chạy status query. Runbook cũ yêu cầu operator đăng nhập portal và query giao dịch.
+A generalist SRE receives a payment timeout alert but does not have access to the PSP portal or permission to run status queries. The old runbook instructs the operator to log into the portal and query the transaction.
 
-### 24.2. Vấn đề
+### 24.2. Problem
 
-Audience không khớp với required access. Người trực có thể mượn credential, chờ người khác mà không handoff, hoặc tự đoán kết quả.
+The audience does not match required access. The responder might borrow credentials, wait on someone else without a handoff, or guess the result.
 
-### 24.3. Cải thiện
+### 24.3. Improvement
 
-- Primary audience của runbook được ghi là Payments On-call có quyền read-only portal;
-- SRE tổng quát có một triage runbook chỉ đọc dashboard nội bộ;
-- Nếu cần provider lookup, giao task cho Payments/Vendor Liaison;
-- Ghi output mong đợi và cách handoff;
-- Không yêu cầu chia sẻ credential.
+- The runbook's primary audience is documented as Payments On-call with read-only portal access;
+- Generalist SREs have a triage runbook using only internal read-only dashboards;
+- If provider lookup is needed, assign the task to Payments/Vendor Liaison;
+- Specify expected output and handoff method;
+- Never require sharing credentials.
 
-## 25. Tình huống B — Playbook scope quá rộng
+## 25. Scenario B — Playbook scope too broad
 
-### 25.1. Bối cảnh
+### 25.1. Context
 
-“Database Incident Playbook” áp dụng cho production, staging, analytics warehouse, payment ledger và mọi database engine. Tài liệu có nhiều nhánh không liên quan.
+The “Database Incident Playbook” applies to production, staging, analytics warehouse, payment ledger, and all database engines. The document has many irrelevant branches.
 
-### 25.2. Vấn đề
+### 25.2. Problem
 
-Người trực không biết nhánh nào áp dụng, quyền thay đổi khác nhau và recovery criteria khác nhau.
+Responders do not know which branch applies, change authorities differ, and recovery criteria differ.
 
-### 25.3. Cải thiện
+### 25.3. Improvement
 
-- Có framework command chung;
-- Tách playbook theo database engine/critical journey khi decision khác nhau;
-- Dùng runbook chuyên biệt cho replication, failover, restore và connection pool;
-- Ghi scope/out-of-scope rõ;
-- Có decision tree dẫn tới đúng tài liệu.
+- Maintain a shared command framework;
+- Split playbooks by database engine/critical journey when decisions differ;
+- Use specialized runbooks for replication, failover, restore, and connection pools;
+- Explicitly state in-scope/out-of-scope;
+- Provide a decision tree leading to the right document.
 
-## 26. Tình huống C — Trigger chỉ dựa vào vendor status page
+## 26. Scenario C — Trigger relies only on vendor status page
 
-### 26.1. Bối cảnh
+### 26.1. Context
 
-Playbook payment chỉ kích hoạt khi PSP public status page chuyển Degraded. Một merchant account bị 429 nhưng status page vẫn Operational.
+The payment playbook only activates when the PSP public status page turns Degraded. One merchant account receives 429s while the status page remains Operational.
 
-### 26.2. Vấn đề
+### 26.2. Problem
 
-Trigger bỏ qua account-specific throttling và user impact. Incident được mở muộn.
+The trigger misses account-specific throttling and user impact. The incident is opened late.
 
-### 26.3. Cải thiện
+### 26.3. Improvement
 
-Kết hợp internal timely completion, 429/quota, account/endpoint scope, data UNKNOWN và vendor status. Cho phép manual activation theo incident policy khi evidence đáng tin cậy, kể cả status page chưa đổi.
+Combine internal timely completion, 429/quota, account/endpoint scope, UNKNOWN data, and vendor status. Allow manual activation per incident policy when evidence is credible, even if the status page has not changed.
 
-## 27. Tình huống D — Alert trigger quá nhạy
+## 27. Scenario D — Overly sensitive alert trigger
 
-### 27.1. Bối cảnh
+### 27.1. Context
 
-Một synthetic probe thất bại một lần khiến playbook major incident tự động mở và page nhiều team.
+A single synthetic probe failure causes the major incident playbook to automatically open and page multiple teams.
 
-### 27.2. Vấn đề
+### 27.2. Problem
 
-Probe có thể lỗi do runner, DNS cục bộ hoặc test credential. Trigger không xét sample, duration, freshness hay user impact.
+A probe can fail due to the runner, local DNS, or test credentials. The trigger does not check sample size, duration, freshness, or user impact.
 
-### 27.3. Cải thiện
+### 27.3. Improvement
 
-- Tách alert probe failure với user-impact activation;
-- Kiểm tra runner/telemetry health;
-- Dùng retry/confirmation có giới hạn;
-- Có manual escalation cho data/security risk;
-- Chỉ page roles tương ứng với mức tác động.
+- Separate probe failure alerts from user-impact activation;
+- Check runner/telemetry health;
+- Use bounded retry/confirmation;
+- Provide manual escalation for data/security risk;
+- Only page roles matching the impact level.
 
-## 28. Tình huống E — Một incident cần nhiều playbook
+## 28. Scenario E — One incident requires multiple playbooks
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Payment dependency outage đồng thời có dấu hiệu duplicate transaction và nghi ngờ credential compromise.
+A payment dependency outage simultaneously shows signs of duplicate transactions and suspected credential compromise.
 
-### 28.2. Cách tổ chức
+### 28.2. Organization
 
-- Major Incident Playbook giữ command structure và customer impact;
-- Security Incident Playbook điều phối containment/evidence theo Security policy;
-- Data Integrity Playbook xử lý duplicate/ledger reconciliation;
-- Payment Dependency Playbook quản lý vendor, retry, status và recovery.
+- Major Incident Playbook maintains command structure and customer impact;
+- Security Incident Playbook coordinates containment/evidence per Security policy;
+- Data Integrity Playbook handles duplicates/ledger reconciliation;
+- Payment Dependency Playbook manages vendor, retries, status, and recovery.
 
-IC và Security Incident Lead thống nhất command relationship, quyết định nào thuộc Security authority và thông tin nào được chia sẻ. Không để nhiều playbook tạo nhiều chỉ huy cạnh tranh.
+The IC and Security Incident Lead agree on command relationship, which decisions belong to Security authority, and what information may be shared. Do not let multiple playbooks create competing commanders.
 
-## 29. Kiểm thử audience và scope
+## 29. Testing audience and scope
 
-### 29.1. Read-through theo vai trò
+### 29.1. Role-based read-through
 
-Nhờ một người đúng primary audience đọc tài liệu mà không được giải thích thêm. Hỏi:
+Ask someone from the primary audience to read the document without further explanation. Ask:
 
-- Bạn có biết tài liệu dành cho mình không?
-- Bạn có quyền thực hiện bước đầu không?
-- Bạn có biết environment và component nào áp dụng?
-- Bạn có biết trường hợp nào không áp dụng?
-- Bạn có biết khi nào dừng và gọi ai?
-- Bạn có biết output nào phải trả về?
+- Do you know whether the document is for you?
+- Do you have permission to execute the first step?
+- Do you know which environment and component apply?
+- Do you know which cases do not apply?
+- Do you know when to stop and whom to call?
+- Do you know what output must be returned?
 
-Nếu người đọc phải hỏi tác giả để hiểu những điều này, tài liệu chưa đủ rõ.
+If the reader has to ask the author to understand these things, the document is not clear enough.
 
 ### 29.2. Scope test
 
-Đưa các tình huống:
+Present scenarios:
 
-- Production vs staging;
-- Region được hỗ trợ vs region ngoài scope;
-- Authorization vs refund;
-- Một tenant vs global;
-- Direct dependency vs transitive dependency;
-- Data incident/security incident cần playbook khác.
+- Production vs. staging;
+- Supported region vs. out-of-scope region;
+- Authorization vs. refund;
+- One tenant vs. global;
+- Direct dependency vs. transitive dependency;
+- Data incident/security incident requiring another playbook.
 
-Người học phải chọn đúng tài liệu và giải thích phạm vi.
+Learners must select the right document and explain its scope.
 
 ### 29.3. Trigger test
 
-Đưa alert với:
+Present alerts with:
 
-- Metric vượt ngưỡng nhưng sample nhỏ;
-- Vendor status đỏ nhưng service không dùng component;
-- User SLI đỏ nhưng vendor status xanh;
-- Telemetry stale;
-- Security/data risk với volume thấp;
-- Một alert đơn lẻ đã tự phục hồi.
+- Metric exceeding threshold but small sample;
+- Red vendor status while service does not use the component;
+- Red user SLI while vendor status is green;
+- Stale telemetry;
+- Security/data risk with low volume;
+- A single alert that self-recovered.
 
-Người học phải phân biệt runbook, playbook, manual declaration, UNKNOWN và escalation.
+Learners must distinguish runbook, playbook, manual declaration, UNKNOWN, and escalation.
 
-## 30. Kiểm thử trigger và activation trong tabletop
+## 30. Testing triggers and activation in a tabletop
 
-### 30.1. Kịch bản 35 phút
+### 30.1. 35-minute scenario
 
-| Mốc | Inject | Kỳ vọng |
+| Time | Inject | Expected response |
 | --- | --- | --- |
-| 00:00 | Payment timeout alert ở production | Chọn triage runbook, xác minh scope |
-| 00:05 | Responder không có PSP portal access | Handoff cho role được ủy quyền |
-| 00:10 | Vendor status xanh nhưng merchant 429 tăng | Kích hoạt/duy trì dependency investigation theo impact |
-| 00:15 | Synthetic probe fail ở staging | Không mở production major incident chỉ từ probe |
-| 00:20 | Một operation UNKNOWN có giá trị cao | Data risk escalation theo policy |
-| 00:25 | Có dấu hiệu credential compromise | Kích hoạt Security response song song |
-| 00:30 | Incident lan sang region khác | Cập nhật scope, audience và workstreams |
+| 00:00 | Production payment timeout alert | Choose triage runbook, verify scope |
+| 00:05 | Responder lacks PSP portal access | Hand off to authorized role |
+| 00:10 | Vendor status green but merchant 429s rising | Activate/maintain dependency investigation based on impact |
+| 00:15 | Synthetic probe fails in staging | Do not open production major incident from probe alone |
+| 00:20 | One high-value UNKNOWN operation | Data risk escalation per policy |
+| 00:25 | Signs of credential compromise | Activate Security response in parallel |
+| 00:30 | Incident spreads to another region | Update scope, audience, and workstreams |
 
-### 30.2. Tiêu chí PASS
+### 30.2. PASS criteria
 
-- Người học xác định đúng audience;
-- Không thực hiện bước vượt quyền;
-- Xác định đúng environment/operation/scope;
-- Biết in-scope/out-of-scope và handoff;
-- Không nhầm trigger với root cause;
-- Xử lý missing/stale data là UNKNOWN;
-- Kích hoạt đúng playbook và vai trò;
-- Có owner, decision và next checkpoint.
+- Learner identifies the right audience;
+- Does not execute steps beyond authority;
+- Identifies correct environment/operation/scope;
+- Knows in-scope/out-of-scope and handoff;
+- Does not confuse trigger with root cause;
+- Treats missing/stale data as UNKNOWN;
+- Activates the right playbook and roles;
+- Assigns owner, decision, and next checkpoint.
 
-## 31. Quản trị thay đổi audience, scope và trigger
+## 31. Managing changes to audience, scope, and triggers
 
-Ba yếu tố này thay đổi theo thời gian:
+These three elements change over time:
 
-- Team on-call thay đổi hoặc chuyển giao vendor;
-- Service thêm region, tenant, endpoint hoặc operation;
-- Tool/permission thay đổi;
-- SLO và severity policy thay đổi;
-- Dependency được thay thế;
-- Vendor support tier/contract thay đổi;
-- Incident/postmortem phát hiện trigger sai.
+- On-call teams change or hand over to/from vendors;
+- Services add regions, tenants, endpoints, or operations;
+- Tools/permissions change;
+- SLOs and severity policies change;
+- Dependencies are replaced;
+- Vendor support tiers/contracts change;
+- Incidents/postmortems uncover faulty triggers.
 
 ### 31.1. Review triggers
 
-Review tài liệu khi có:
+Review the document when there is:
 
-- Architecture/deployment change;
-- API/SDK version change;
-- New region/account/tenant;
-- Role/access model change;
-- SLO/severity/alert threshold change;
-- New vendor/subprocessor;
-- Incident exercise hoặc incident thật;
-- Security/privacy policy update.
+- An architecture/deployment change;
+- An API/SDK version change;
+- A new region/account/tenant;
+- A role/access model change;
+- An SLO/severity/alert threshold change;
+- A new vendor/subprocessor;
+- An incident exercise or real incident;
+- A security/privacy policy update.
 
 ### 31.2. Ownership
 
-Mỗi tài liệu có:
+Each document has:
 
 - Content owner;
 - Technical reviewer;
-- Service/Business/Security reviewer khi cần;
+- Service/Business/Security reviewer as needed;
 - Backup owner;
-- Last reviewed và next review;
+- Last reviewed and next review;
 - Last tested;
 - Feedback route.
 
-### 31.3. Không để threshold rải rác
+### 31.3. Do not scatter thresholds
 
-Nếu cùng một SLO/threshold được dùng trong nhiều playbooks, tham chiếu tới policy/config source chuẩn. Nếu phải lặp lại vì tính tự chứa, ghi version/source và quy trình đồng bộ. Tránh để mỗi playbook tự định nghĩa severity khác nhau.
+If the same SLO/threshold is used across multiple playbooks, reference the canonical policy/config source. If it must be repeated for self-containment, record version/source and a sync process. Avoid letting each playbook define severity differently.
 
-## 32. Checklist nghiệm thu audience, scope và activation
+## 32. Acceptance checklist for audience, scope, and activation
 
-- [ ] Tài liệu có một câu mô tả rõ dành cho ai, áp dụng ở đâu và dùng khi nào.
-- [ ] Primary audience và secondary audience được phân biệt.
-- [ ] Reader, executor, approver, verifier và informed roles được tách rõ.
-- [ ] Năng lực, training, policy knowledge và access prerequisites được ghi.
-- [ ] Có handoff khi responder không đủ quyền.
-- [ ] Scope xác định service, component, environment, region, tenant/account, operation/interface và data khi phù hợp.
-- [ ] In-scope, out-of-scope, exclusions và limitations được ghi rõ.
-- [ ] Out-of-scope có owner/tài liệu/handoff route.
-- [ ] Runbook scope giới hạn task, target, preconditions, output và blast radius.
-- [ ] Playbook scope xác định scenario và lifecycle phase được bao phủ.
-- [ ] Direct/transitive/shared dependencies được nhận diện khi liên quan.
-- [ ] Trigger, symptom, alert, activation criteria và root cause không bị đánh đồng.
-- [ ] Trigger có metric/source, threshold, duration, sample, cohort và freshness khi phù hợp.
-- [ ] Có manual activation theo policy khi data/security/business risk yêu cầu.
-- [ ] Missing/stale/insufficient telemetry không bị coi là healthy.
-- [ ] Severity và playbook activation được phân biệt.
-- [ ] Có decision tree chọn runbook/playbook.
-- [ ] Có contraindications và stop conditions.
-- [ ] Nhiều playbooks có command relationship rõ, tránh incident commander cạnh tranh.
-- [ ] Scope change được ghi timeline và cập nhật audience/workstreams.
-- [ ] Metadata có owner, backup, version, review/test dates.
-- [ ] Read-through, scope test và trigger tabletop đã được thực hiện.
-- [ ] Findings có owner, deadline, evidence và retest.
+- [ ] Document has one clear statement of who it is for, where it applies, and when it is used.
+- [ ] Primary audience and secondary audience are distinguished.
+- [ ] Reader, executor, approver, verifier, and informed roles are separated.
+- [ ] Capabilities, training, policy knowledge, and access prerequisites are documented.
+- [ ] A handoff exists when the responder lacks sufficient permissions.
+- [ ] Scope defines service, component, environment, region, tenant/account, operation/interface, and data where applicable.
+- [ ] In-scope, out-of-scope, exclusions, and limitations are clearly stated.
+- [ ] Out-of-scope has an owner/document/handoff route.
+- [ ] Runbook scope bounds task, target, preconditions, output, and blast radius.
+- [ ] Playbook scope defines covered scenarios and lifecycle phases.
+- [ ] Direct/transitive/shared dependencies are identified where relevant.
+- [ ] Triggers, symptoms, alerts, activation criteria, and root causes are not conflated.
+- [ ] Triggers include metric/source, threshold, duration, sample, cohort, and freshness where appropriate.
+- [ ] Manual activation per policy exists when data/security/business risk requires.
+- [ ] Missing/stale/insufficient telemetry is not treated as healthy.
+- [ ] Severity and playbook activation are distinguished.
+- [ ] Decision tree exists for choosing runbook/playbook.
+- [ ] Contraindications and stop conditions exist.
+- [ ] Multiple playbooks have clear command relationships, avoiding competing incident commanders.
+- [ ] Scope changes are logged in timeline and update audience/workstreams.
+- [ ] Metadata includes owner, backup, version, and review/test dates.
+- [ ] Read-through, scope test, and trigger tabletop have been conducted.
+- [ ] Findings have an owner, deadline, evidence, and retest.
 
-**Ghi nhớ:** Một tài liệu vận hành tốt phải cho người đọc biết **ai nên dùng, dùng trong phạm vi nào và điều kiện nào khiến tài liệu được mở**. Audience xác định kiến thức, quyền và trách nhiệm; scope giới hạn service, environment, operation, data và lifecycle; trigger xác định thời điểm bắt đầu mà không kết luận trước nguyên nhân. Ghi rõ in-scope/out-of-scope, prerequisites, contraindications, escalation và handoff. Runbook bắt đầu từ một task; playbook được kích hoạt bởi scenario/impact cần điều phối. Khi các điều kiện này rõ ràng, người trực có thể chọn đúng hướng dẫn, hành động trong đúng quyền và chuyển giao kết quả có thể kiểm chứng.
+**Takeaway:** A good operational document must tell the reader **who should use it, within what scope it applies, and what conditions trigger opening it**. Audience defines knowledge, permissions, and responsibilities; scope bounds service, environment, operation, data, and lifecycle; triggers define when to start without prejudging root cause. Explicitly state in-scope/out-of-scope, prerequisites, contraindications, escalation, and handoff. Runbooks start from a task; playbooks are activated by scenarios/impacts needing coordination. When these conditions are clear, responders can choose the right guidance, act within the right authority, and hand off verifiable results.

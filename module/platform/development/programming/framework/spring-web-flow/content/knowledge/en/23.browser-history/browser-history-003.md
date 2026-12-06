@@ -1,131 +1,131 @@
-# Gửi lại form và yêu cầu phát lại cùng sự kiện
+# Form resubmission and requests replaying the same event
 
-## 1. Tại sao gửi lại một form có thể gây lỗi?
+## 1. Why can resubmitting a form cause bugs?
 
-Trong **Spring Web Flow**, người dùng thực hiện hành trình nhiều bước bằng các **state**, **event**, **transition** và đôi khi **subflow**. Một `view-state` hiển thị form, tạm dừng execution; request tiếp theo cung cấp dữ liệu và một event như `next`, `back`, `confirm` hoặc `cancel` để Web Flow tiếp tục. Điều này giúp ứng dụng không phải rải logic điều hướng trong nhiều Spring MVC controller.
+In **Spring Web Flow**, users progress through multi-step journeys using **states**, **events**, **transitions**, and sometimes **subflows**. A `view-state` renders a form and pauses execution; the next request supplies data and an event such as `next`, `back`, `confirm`, or `cancel` for Web Flow to continue. This keeps applications from scattering navigation logic across many Spring MVC controllers.
 
-Tuy nhiên, trình duyệt và mạng không bảo đảm rằng **mỗi thao tác của người dùng chỉ tạo đúng một HTTP request**. Có thể xảy ra:
+However, the browser and network do not guarantee that **each user action generates strictly one HTTP request**. The following can occur:
 
-- Người dùng bấm nút `Xác nhận` hai lần rất nhanh.
-- Người dùng nhấn **Refresh** sau khi submit một form.
-- Người dùng nhấn **Back**, quay lại form cũ rồi bấm lại nút với cùng event.
-- Trình duyệt hỏi “Confirm form resubmission” rồi người dùng đồng ý.
-- Client, proxy hoặc người dùng gửi lại trực tiếp một POST có cùng body.
-- Hai tab cùng gửi event `confirm` từ một snapshot trước đó.
+- The user clicks the `Confirm` button twice in quick succession.
+- The user presses **Refresh** after submitting a form.
+- The user clicks **Back**, returns to an old form, and clicks the button again with the same event.
+- The browser prompts "Confirm form resubmission" and the user agrees.
+- A client, proxy, or user directly resends a POST with the same body.
+- Two tabs both submit the `confirm` event from a previous snapshot.
 
-Với thao tác chỉ tính toán dữ liệu, phát lại có thể chỉ lãng phí tài nguyên. Với thao tác tạo đơn hàng, đăng ký, gửi email hoặc thanh toán, **phát lại cùng sự kiện có thể dẫn đến tác dụng phụ lặp** nếu ứng dụng không thiết kế đúng.
+For operations that only compute data, replay may merely waste resources. For operations that create orders, register accounts, send emails, or process payments, **replaying the same event can lead to duplicate side effects** if the application is not designed properly.
 
-> **Điểm cốt lõi:** “Cùng event ID” không đồng nghĩa “cùng lần thực hiện nghiệp vụ”, và Web Flow **không bảo đảm exactly-once** cho các side effect của service. Cần phân biệt chuyện trình duyệt gửi lại request, repository khôi phục execution cũ, và service quyết định một lệnh nghiệp vụ đã được xử lý hay chưa.
+> **Core takeaway:** "Same event ID" is not synonymous with "same business execution," and Web Flow **does not guarantee exactly-once** execution for service side effects. You must distinguish between the browser resending a request, the repository restoring an old execution, and the service deciding whether a business command has already been processed.
 
-Bài thuộc chương **Lịch sử trình duyệt** của module `SPRING_WEB_FLOW`. Nội dung giải thích quan hệ giữa form resubmission, event replay, **POST–Redirect–GET**, execution key, snapshot, các chính sách lịch sử, form binding/validation, Spring MVC và chiến lược phục hồi luồng khi gặp lỗi.
+This lesson belongs to the **Browser History** chapter of the `SPRING_WEB_FLOW` module. It explains the relationship between form resubmission, event replay, **POST–Redirect–GET**, execution keys, snapshots, history policies, form binding/validation, Spring MVC, and flow recovery strategies when errors occur.
 
-Sau bài này, bạn có thể mô tả chính xác các đường đi khi Refresh/Back/submit lại, cấu hình repository và history policy phù hợp, viết flow có event rõ ràng, bảo vệ thao tác có side effect bằng idempotency và kiểm thử những trường hợp phát lại.
+After this lesson, you will be able to accurately describe the paths taken on Refresh/Back/resubmit, configure suitable repository and history policies, write flows with clear events, protect operations with side effects using idempotency, and test replay scenarios.
 
-## 2. Hai lớp lịch sử: trình duyệt và FlowExecutionRepository
+## 2. Two layers of history: browser and FlowExecutionRepository
 
-Web Flow tồn tại giữa hai hệ thống có khái niệm “quay lại” khác nhau:
+Web Flow sits between two systems with different concepts of "going back":
 
-| Lớp | Lưu điều gì? | Có bảo đảm hành động được thực hiện một lần không? |
+| Layer | What does it store? | Does it guarantee an action executes once? |
 | --- | --- | --- |
-| **Browser history** | URL, history entry và đôi khi trang/form được cache | Không |
-| **FlowExecutionRepository** | Các execution đang hoạt động và, tùy cấu hình, các **snapshot** của execution | Không |
-| **Flow definition** | Các state, event, transition hợp lệ | Không |
-| **Business database** | Dữ liệu và ràng buộc nghiệp vụ đã cam kết | Có thể bảo đảm bất biến/duy nhất nếu thiết kế đúng |
+| **Browser history** | URLs, history entries, and sometimes cached pages/forms | No |
+| **FlowExecutionRepository** | Active executions and, depending on configuration, execution **snapshots** | No |
+| **Flow definition** | Valid states, events, transitions | No |
+| **Business database** | Committed business data and constraints | Can guarantee invariants/uniqueness if designed properly |
 
-Trình duyệt có thể quay lại **một trang cũ** mà không gọi server ngay; khi người dùng tương tác với trang ấy, form có thể mang **execution key cũ**. Repository quyết định còn snapshot tương ứng không. Nếu có, execution có thể được phục hồi ở trạng thái cũ rồi nhận event; nếu không, request có thể thất bại vì key hết hạn hoặc không còn hợp lệ.
+The browser can go back to **an old page** without calling the server immediately; when the user interacts with that page, the form may carry an **old execution key**. The repository decides whether a corresponding snapshot still exists. If so, the execution can be restored to the old state and receive the event; if not, the request may fail because the key expired or is no longer valid.
 
-Một snapshot **không phải** bản ghi nghiệp vụ bất biến. Nó là ảnh trạng thái để tiếp tục một conversation tại một thời điểm. Khi khôi phục snapshot cũ, các action được kích hoạt lại sau đó có thể gọi service một lần nữa.
+A snapshot is **not** an immutable business record. It is a state image for resuming a conversation at a point in time. When restoring an old snapshot, actions triggered afterward may invoke services once again.
 
-### 2.1. Flow ID, execution key và event ID
+### 2.1. Flow ID, execution key, and event ID
 
-Giả sử flow có ID `checkout`:
+Suppose a flow has ID `checkout`:
 
 ```text
 Flow ID:           checkout
-Execution key:     e1s2          (chỉ là ví dụ)
+Execution key:     e1s2          (example only)
 Event ID:          confirm
-Form body:         ... dữ liệu cần bind ...
+Form body:         ... data to bind ...
 ```
 
-- **Flow ID** tìm definition trong `FlowDefinitionRegistry`.
-- **Execution key** tìm một lần chạy/snapshot trong `FlowExecutionRepository`; chuỗi như `e1s2` chỉ minh họa, không phải định dạng được bảo đảm cho mọi repository.
-- **Event ID** cho biết hành động đang được yêu cầu tại state hiện tại.
-- **Form fields** mang dữ liệu binding cho model nếu view-state hỗ trợ.
+- **Flow ID** locates the definition in `FlowDefinitionRegistry`.
+- **Execution key** locates a run/snapshot in `FlowExecutionRepository`; strings like `e1s2` are illustrative only, not a format guaranteed across all repositories.
+- **Event ID** indicates the action being requested in the current state.
+- **Form fields** carry binding data for the model if the view-state supports it.
 
-Hai request cùng `eventId=confirm` có thể nhắm tới **hai execution khác nhau**, hoặc cùng execution nhưng **hai snapshot khác nhau**. Cùng tên event cũng có thể có ý nghĩa khác ở những state khác. Do đó, so sánh duy nhất `eventId` không đủ để phát hiện lệnh nghiệp vụ bị lặp.
+Two requests with the same `eventId=confirm` may target **two different executions**, or the same execution at **two different snapshots**. The same event name can also mean different things in different states. Therefore, comparing `eventId` alone is not enough to detect duplicate business commands.
 
-### 2.2. “Phát lại cùng sự kiện” có nghĩa gì?
+### 2.2. What does "replaying the same event" mean?
 
-Một cách phân loại hữu ích:
+A helpful classification:
 
-| Tình huống | Có gửi event mới tới server? | Vấn đề cần xét |
+| Scenario | Sends a new event to server? | Issue to examine |
 | --- | --- | --- |
-| Reload trang GET hiện tại | Thường không có event điều hướng mới | Có làm lại action render hay không? |
-| Reload trang sau POST **không** redirect | Có thể yêu cầu gửi lại cùng POST/event | Có phát lại transition/action? |
-| Nhấn Back để xem trang đã cache | Chưa chắc có request mới | Dữ liệu và key có thể cũ |
-| Submit lại form từ trang cũ | Có event được gửi lại | Snapshot cũ còn không; service có chạy lặp không? |
-| Double-click nút Submit | Hai request gần như đồng thời | Khóa execution và idempotency nghiệp vụ |
-| Retry do HTTP client/proxy | Có thể gửi lại body tương tự | Không thể dựa hoàn toàn vào UI |
+| Reload current GET page | Usually no new navigation event | Does it re-run render actions? |
+| Reload page after POST **without** redirect | May prompt to resend the same POST/event | Does it replay the transition/action? |
+| Click Back to view a cached page | Not guaranteed to send a new request | Data and key may be stale |
+| Resubmit form from an old page | Event is sent again | Does the old snapshot still exist; does the service re-run? |
+| Double-click Submit button | Two near-concurrent requests | Execution locking and business idempotency |
+| Retry by HTTP client/proxy | May resend identical body | Cannot rely solely on UI |
 
-Không phải request nào lặp lại cũng được Web Flow chấp nhận. Kết quả còn tùy trạng thái execution, key, chính sách snapshot, khóa và việc event có hợp lệ tại state đã khôi phục không.
+Not every repeated request is accepted by Web Flow. The outcome depends on execution status, the key, snapshot policy, locking, and whether the event is valid in the restored state.
 
-## 3. Chuỗi xử lý thông thường: POST–Redirect–GET
+## 3. Normal processing sequence: POST–Redirect–GET
 
-Tài liệu Spring Web Flow mô tả cơ chế mặc định khi vào một `view-state` là **POST–Redirect–GET (PRG)**: xử lý form POST, gửi redirect về execution URL, sau đó trình duyệt GET để render view.
+Spring Web Flow documentation describes the default mechanism when entering a `view-state` as **POST–Redirect–GET (PRG)**: process the form POST, send a redirect to the execution URL, and then the browser issues a GET to render the view.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant A as FlowHandlerAdapter
     participant F as FlowExecutor
     participant R as Repository
-    U->>B: Bấm Tiếp tục
+    U->>B: Click Continue
     B->>A: POST /checkout?execution=K1, event=next
     A->>F: resumeExecution(K1, next)
     F->>R: Load execution / snapshot
     F->>F: Bind, validate, transition
-    F->>R: Lưu trạng thái và key hiện hành K2
-    A-->>B: HTTP redirect tới URL execution K2
+    F->>R: Save state and current key K2
+    A-->>B: HTTP redirect to execution URL K2
     B->>A: GET /checkout?execution=K2
-    A->>F: Lấy/refresh view hiện tại
-    F-->>A: View state đã tạm dừng
-    A-->>B: HTML của bước mới
-    U->>B: Nhấn Refresh
-    B->>A: GET URL execution K2
-    A-->>B: Hiển thị lại view, không phải phát lại POST trước
+    A->>F: Get/refresh current view
+    F-->>A: Paused view state
+    A-->>B: HTML of new step
+    U->>B: Click Refresh
+    B->>A: GET execution URL K2
+    A-->>B: Redisplay view, not replaying previous POST
 ```
 
-`K1` và `K2` là ký hiệu minh họa, không nhất thiết mọi triển khai đều cấp hai chuỗi khác nhau ở từng bước. PRG quan trọng vì trang mà người dùng nhìn thấy sau submit có thể được tải bằng **GET**, nên nhấn Refresh bình thường sẽ không hỏi gửi lại POST vừa xử lý.
+`K1` and `K2` are illustrative symbols; not every implementation issues two different strings at each step. PRG matters because the page the user sees after submitting is loaded via **GET**, so pressing Refresh normally will not prompt to resubmit the just-processed POST.
 
-### 3.1. PRG giúp điều gì?
+### 3.1. What does PRG help with?
 
-- Giảm việc trình duyệt tự đề nghị gửi lại form POST khi Refresh.
-- Tạo điểm hiển thị hợp lý cho bước tiếp theo và lịch sử URL.
-- Giúp người dùng Back/Forward ít gặp cảnh báo “resubmit form”.
-- Tách **xử lý event** khỏi **render view** trong nhiều tình huống.
+- Reduces the browser prompting to resubmit a POST form on Refresh.
+- Provides a sensible display point for the next step and URL history.
+- Helps users encounter fewer "resubmit form" warnings during Back/Forward.
+- Separates **event processing** from **view rendering** in many situations.
 
-### 3.2. PRG không giải quyết điều gì?
+### 3.2. What does PRG not solve?
 
-PRG **không** ngăn một người gửi **hai POST liên tiếp trước khi nhận redirect**, gửi thủ công cùng request, mở trang cũ rồi submit, hoặc retry từ một client khác. Nó cũng không chống hai execution khác nhau cùng tạo một đơn hàng.
+PRG does **not** prevent a user from sending **two consecutive POSTs before receiving the redirect**, manually sending the same request, opening an old page and submitting, or retrying from another client. Nor does it prevent two different executions from creating the same order.
 
-Vì thế, với `confirm`, `pay`, `register` hoặc các action có side effect, cần **idempotency ở tầng nghiệp vụ**, không chỉ thay cấu hình redirect.
+Therefore, for `confirm`, `pay`, `register`, or actions with side effects, you need **idempotency at the business layer**, not just changing redirect configuration.
 
-### 3.3. Refresh trong cùng một view-state
+### 3.3. Refresh within the same view-state
 
-Nếu validation thất bại, flow có thể vẫn ở `enterDetails`. Theo tài liệu Web Flow, request **không phải Ajax** mặc định vẫn được redirect ngay cả khi còn ở cùng view-state. Điều này có lợi vì Refresh không phải phát lại POST gây validation lỗi.
+If validation fails, the flow may remain in `enterDetails`. According to Web Flow documentation, **non-Ajax** requests by default still redirect even when staying in the same view-state. This is beneficial because Refresh does not have to replay the POST that caused the validation error.
 
 ```text
-POST event=next, email không hợp lệ
-  -> Bind/validate báo lỗi
-  -> Vẫn ở view-state enterDetails
-  -> Redirect sang URL execution tương ứng
-  -> GET render lại form và thông báo lỗi
+POST event=next, invalid email
+  -> Bind/validate reports errors
+  -> Still in view-state enterDetails
+  -> Redirect to corresponding execution URL
+  -> GET re-renders form and error messages
 ```
 
-Không nên suy luận rằng “còn cùng state” đồng nghĩa browser đang giữ nguyên POST response.
+Do not infer that "staying in the same state" means the browser is holding onto the direct POST response.
 
-Có thể cấu hình tắt redirect khi ở cùng view:
+Redirecting while staying in the same view can be disabled in configuration:
 
 ```xml
 <webflow:flow-executor id="flowExecutor" flow-registry="flowRegistry">
@@ -135,20 +135,20 @@ Có thể cấu hình tắt redirect khi ở cùng view:
 </webflow:flow-executor>
 ```
 
-Tài liệu nêu tùy chọn này chủ yếu cho một số vấn đề tích hợp JSF/Mojarra. **Không nên tắt chỉ để “nhanh hơn”**: người dùng có thể gặp cảnh báo resubmit khi Refresh một response đến trực tiếp từ POST.
+The documentation notes this option mainly for certain JSF/Mojarra integration issues. **Do not disable it just to "be faster"**: users may encounter resubmit warnings when Refreshing a response returned directly from a POST.
 
-## 4. HTTP form trong Spring MVC gửi event như thế nào?
+## 4. How do HTML forms in Spring MVC send events?
 
-Khi Web Flow dùng Spring MVC view, event thường được xác định theo request parameter:
+When Web Flow uses Spring MVC views, events are typically identified by request parameters:
 
-- `_eventId=next`: một hidden field hoặc tham số có giá trị `next`.
-- `_eventId_next`: tên nút submit bắt đầu bằng `_eventId_`, phần còn lại là event ID.
+- `_eventId=next`: a hidden field or parameter with value `next`.
+- `_eventId_next`: a submit button name starting with `_eventId_`, with the remainder being the event ID.
 
-Ví dụ cấu trúc form:
+Example form structure:
 
 ```html
-<!-- CURRENT_FLOW_EXECUTION_URL là placeholder.
-     View engine phải thay bằng flowExecutionUrl hiện hành. -->
+<!-- CURRENT_FLOW_EXECUTION_URL is a placeholder.
+     The view engine must substitute the current flowExecutionUrl. -->
 <form method="post" action="CURRENT_FLOW_EXECUTION_URL">
     <label>
         Email:
@@ -156,18 +156,18 @@ Ví dụ cấu trúc form:
     </label>
 
     <button type="submit" name="_eventId_next">
-        Tiếp tục
+        Continue
     </button>
 
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form>
 ```
 
-`CURRENT_FLOW_EXECUTION_URL` không phải URL cố định. Trong view thật, dùng URL execution mà Spring Web Flow đã đưa vào model/view context để giữ đúng **execution key**. Tránh hardcode `?execution=e1s1` hoặc tự nối chuỗi nếu framework đã cung cấp URL.
+`CURRENT_FLOW_EXECUTION_URL` is not a fixed URL. In a real view, use the execution URL that Spring Web Flow has placed into the model/view context to preserve the exact **execution key**. Avoid hardcoding `?execution=e1s1` or manually concatenating strings when the framework already provides the URL.
 
-Giả sử người dùng bấm `next`:
+Suppose the user clicks `next`:
 
 ```http
 POST /checkout?execution=KEY_CURRENT HTTP/1.1
@@ -176,40 +176,40 @@ Content-Type: application/x-www-form-urlencoded
 email=student%40example.org&_eventId=next
 ```
 
-Ở phía server, `FlowHandlerAdapter` quyết định launch hay resume theo thông tin request. Khi resume, engine nhìn **state hiện tại** và xử lý event `next`. Nếu một bản copy request này được gửi lần nữa, cùng `_eventId` không bảo đảm outcome giống nhau: key có thể không còn hợp lệ, snapshot có thể khác, validation hay dữ liệu nghiệp vụ đã thay đổi.
+On the server side, `FlowHandlerAdapter` decides whether to launch or resume based on request details. When resuming, the engine looks at the **current state** and processes the `next` event. If a copy of this request is sent again, the same `_eventId` does not guarantee the same outcome: the key may no longer be valid, the snapshot may differ, or validation or business data may have changed.
 
-### 4.1. Back của browser không giống event back của flow
+### 4.1. Browser Back is not the same as the flow's back event
 
-Có hai thao tác khác nhau:
+These are two different operations:
 
-- Người dùng bấm nút **Back của trình duyệt**: browser chuyển history entry. Server có thể nhận GET tới execution URL cũ, hoặc chỉ thấy trang được lấy từ cache.
-- Người dùng bấm nút **Quay lại** trong form gửi `_eventId_back`: Web Flow xử lý transition `on="back"` tại state hiện hành.
+- The user clicks the **browser's Back button**: the browser shifts a history entry. The server may receive a GET to an old execution URL, or merely see a page fetched from cache.
+- The user clicks the **Back** button inside the form sending `_eventId_back`: Web Flow processes the `on="back"` transition in the current state.
 
-Không nên coi chúng tương đương. `history` và repository snapshot có thể cho browser backtracking, nhưng event `back` trong flow là **điều hướng nghiệp vụ có chủ đích**, thường dễ kiểm thử và kiểm soát validation hơn.
+Do not treat them as equivalent. `history` and repository snapshots may enable browser backtracking, but the `back` event in a flow is **intentional business navigation**, usually easier to test and control validation for.
 
-### 4.2. Khi nào không có event?
+### 4.2. When is there no event?
 
-Request chỉ có URL execution mà không có `_eventId`/`_eventId_*` có thể được adapter xử lý theo hướng refresh/render hiện tại thay vì yêu cầu một transition mới. Chi tiết phụ thuộc version, handler và view technology. Đặc biệt, JSF component action/Ajax có cách giải mã event khác form Spring MVC thuần.
+A request containing only an execution URL without `_eventId`/`_eventId_*` may be handled by the adapter as refreshing/rendering the current view rather than requesting a new transition. Details depend on version, handler, and view technology. In particular, JSF component actions/Ajax decode events differently from plain Spring MVC forms.
 
-## 5. FlowExecutionRepository, snapshot và key cũ
+## 5. FlowExecutionRepository, snapshots, and old keys
 
-Để người dùng đi qua nhiều HTTP request, Web Flow dùng `FlowExecutionRepository` để lưu và khôi phục execution. Với implementation hỗ trợ snapshot, một thời điểm đã hiển thị có thể tương ứng một continuation key/snapshot có thể được truy xuất lại nếu chưa bị loại bỏ.
+To carry a user across multiple HTTP requests, Web Flow uses `FlowExecutionRepository` to save and restore executions. With an implementation that supports snapshots, a previously displayed point in time can correspond to a continuation key/snapshot that can be retrieved again if not yet evicted.
 
 ```mermaid
 flowchart LR
     A["GET: edit, key K1"] -->|"POST next"| B["GET: review, key K2"]
     B -->|"POST back (event)"| C["GET: edit, key K3"]
-    B -. "Browser Back đến URL cũ K1" .-> D{"Snapshot K1 còn?"}
-    D -->|"Có"| E["Có thể khôi phục trạng thái cũ"]
-    D -->|"Không"| F["Lỗi key cũ / snapshot thiếu"]
-    E -->|"POST next lần nữa"| G["Event được xử lý lại"]
+    B -. "Browser Back to old URL K1" .-> D{"Snapshot K1 still exists?"}
+    D -->|"Yes"| E["Can restore old state"]
+    D -->|"No"| F["Old key / missing snapshot error"]
+    E -->|"POST next again"| G["Event is processed again"]
 ```
 
-**Quan trọng:** Có snapshot giúp hỗ trợ backtracking nhưng đồng thời có thể khiến một event được thực thi lại từ trạng thái cũ. Việc xử lý này phải dựa trên semantics và policy của ứng dụng, không phải giả định rằng có snapshot nghĩa là Web Flow đã loại bỏ duplicate.
+**Important:** Having snapshots supports backtracking, yet at the same time it can allow an event to be re-executed from an old state. Handling this must rely on application semantics and policies, not the assumption that having snapshots means Web Flow eliminates duplicates.
 
-### 5.1. Điều chỉnh giới hạn snapshot
+### 5.1. Tuning snapshot limits
 
-Ví dụ cấu hình Spring XML:
+Spring XML configuration example:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -220,36 +220,36 @@ Ví dụ cấu hình Spring XML:
 </webflow:flow-executor>
 ```
 
-Theo tài liệu Spring Web Flow:
+According to Spring Web Flow documentation:
 
-- `max-executions` giới hạn số flow executions trên **mỗi user session**, tính trên các flow definitions.
-- `max-execution-snapshots` giới hạn số snapshot lịch sử được lưu **cho mỗi execution**.
-- Giá trị `0` cho `max-execution-snapshots` **tắt lưu snapshot**: dùng key trỏ tới bản snapshot không được lưu sẽ làm backtracking thất bại.
-- Giá trị `-1` cho phép không giới hạn số snapshot trong cấu hình được hỗ trợ; điều đó có thể gây tốn bộ nhớ nên không mặc định nên dùng.
+- `max-executions` limits the number of flow executions **per user session**, across flow definitions.
+- `max-execution-snapshots` limits the number of historical snapshots stored **per execution**.
+- A value of `0` for `max-execution-snapshots` **disables snapshot storage**: using a key pointing to an unstored snapshot causes backtracking to fail.
+- A value of `-1` allows an unlimited number of snapshots in supported configurations; this can consume significant memory and should not be used by default.
 
-Giới hạn snapshot nhỏ giúp kiểm soát tài nguyên nhưng cũng khiến người dùng Back sâu gặp key cũ. Giới hạn lớn hỗ trợ history tốt hơn nhưng tăng khả năng các state cũ còn có thể được khôi phục.
+A small snapshot limit helps control resources, but also causes users going Back deeply to hit old-key errors. A large limit supports history better, yet increases the chance old states can still be restored.
 
-### 5.2. Có nên tắt snapshot để chống double-submit?
+### 5.2. Should snapshots be disabled to prevent double-submit?
 
-Không nên coi `max-execution-snapshots="0"` là phương án bảo vệ nghiệp vụ. Nó có thể làm request dùng key cũ bị từ chối, nhưng:
+Do not treat `max-execution-snapshots="0"` as a business protection mechanism. It can cause requests using old keys to be rejected, but:
 
-1. Nó làm hỏng kỳ vọng Back/Forward của một flow nhiều bước.
-2. Hai request đến gần như đồng thời vẫn cần xử lý khóa và transaction.
-3. Người dùng có thể tạo **execution mới** rồi thực hiện cùng nghiệp vụ.
-4. Một retry có thể xảy ra trước khi key hiện hành bị thay thế.
-5. Các thao tác service ngoài flow không được snapshot policy bảo vệ.
+1. It breaks Back/Forward expectations for a multi-step flow.
+2. Two requests arriving nearly simultaneously still require locking and transaction handling.
+3. Users can create a **new execution** and perform the same business action.
+4. A retry can occur before the current key is replaced.
+5. Service operations outside the flow are not protected by snapshot policies.
 
-Muốn bảo đảm một lệnh `confirm` không tạo dữ liệu trùng, phải bảo vệ **ở service/database**.
+To ensure a `confirm` command does not create duplicate data, you must protect it **at the service/database layer**.
 
-### 5.3. Cần hiểu gì về khóa và nhiều tab?
+### 5.3. What to understand about locking and multiple tabs?
 
-Repository có thể dùng cơ chế khóa execution hoặc kiểm soát snapshot nhằm duy trì nhất quán. Tuy vậy, không nên hứa rằng nó sẽ tự từ chối mọi duplicate hoặc làm service exactly-once.
+The repository may use execution locking or snapshot controls to maintain consistency. Even so, never promise that it will automatically reject every duplicate or make services exactly-once.
 
-Ví dụ, hai tab chứa cùng trang `review` có thể gửi `confirm` gần như đồng thời. Một request có thể hoàn tất và xóa execution; request còn lại có thể nhận lỗi key cũ, hoặc xử lý theo policy khác nếu snapshot còn. Dù kết quả nào, ràng buộc nghiệp vụ vẫn phải được kiểm soát độc lập.
+For example, two tabs holding the same `review` page may submit `confirm` nearly simultaneously. One request may complete and remove the execution; the other may receive an old-key error, or follow a different policy if snapshots remain. Regardless of the outcome, business invariants must be enforced independently.
 
-## 6. Cấu hình history trên từng transition
+## 6. Configuring history per transition
 
-Spring Web Flow cho phép định nghĩa chính sách lịch sử thông qua thuộc tính `history` của `transition`.
+Spring Web Flow allows defining history policies via the `history` attribute on `transition`.
 
 ### 6.1. history="discard"
 
@@ -261,7 +261,7 @@ Spring Web Flow cho phép định nghĩa chính sách lịch sử thông qua thu
 </view-state>
 ```
 
-Theo tài liệu, `discard` ngăn backtracking về **view vừa rời**. Nó thích hợp cho các tình huống người dùng hủy và không nên quay lại form cụ thể như một bước vẫn có thể tiếp tục.
+According to the documentation, `discard` prevents backtracking to **the view just exited**. It is suitable for cases where the user cancels and should not return to that specific form as a still-resumable step.
 
 ### 6.2. history="invalidate"
 
@@ -273,31 +273,31 @@ Theo tài liệu, `discard` ngăn backtracking về **view vừa rời**. Nó th
 </view-state>
 ```
 
-Theo tài liệu, `invalidate` ngăn backtracking về view vừa rời **và các view trước đó**. Nó thường hữu ích khi chuyển qua ranh giới không nên quay lại (ví dụ đã xác nhận một bước cuối).
+According to the documentation, `invalidate` prevents backtracking to the view just exited **and all preceding views**. It is commonly useful when crossing an irreversible boundary (such as having confirmed a final step).
 
 ```text
 editCart  -> review -> confirm -> placeOrder -> completed
              ^          |
-             |          +-- history="invalidate" trên confirm
-             +-- không được kỳ vọng tiếp tục bằng view cũ
+             |          +-- history="invalidate" on confirm
+             +-- should not be expected to resume via old views
 ```
 
-Không nên nhầm với việc xóa toàn bộ lịch sử browser trên máy người dùng: `history` là chính sách của **Web Flow đối với history/snapshot**, không phải API chỉnh sửa các history entry của trình duyệt.
+Do not confuse this with clearing all browser history on the user's machine: `history` is **Web Flow's policy for execution history/snapshots**, not an API for modifying browser history entries.
 
-### 6.3. Tác dụng và giới hạn
+### 6.3. Effects and limitations
 
-| Chính sách | Cần sử dụng khi | Không thể thay thế |
+| Policy | When to use | What it cannot replace |
 | --- | --- | --- |
-| Mặc định (hỗ trợ backtracking theo repository) | Wizard cho phép xem lại và sửa bước cũ | Idempotency nghiệp vụ |
-| `discard` | Không muốn quay lại view vừa rời | Giới hạn số lần gọi service |
-| `invalidate` | Hoàn tất bước bất hồi phục, không nên tiếp tục bằng các view trước | Transaction/unique constraint |
-| Tắt snapshot tại repository | Có chủ đích không hỗ trợ browser backtracking | Bảo vệ duplicate từ client khác |
+| Default (supports backtracking per repository) | Wizards allowing review and editing of previous steps | Business idempotency |
+| `discard` | Do not want to return to the view just exited | Limiting service invocation count |
+| `invalidate` | Completing an irreversible step; should not resume via prior views | Transactions/unique constraints |
+| Disable snapshots in repository | Intentionally not supporting browser backtracking | Protecting against duplicates from other clients |
 
-Dù đã đặt `history="invalidate"`, vẫn cần bảo vệ trường hợp gửi lại POST trước khi transition hoàn tất, gửi lệnh từ execution khác hoặc client gọi service ngoài Web Flow.
+Even with `history="invalidate"`, you still need protection against resending a POST before the transition completes, sending commands from another execution, or clients calling the service outside Web Flow.
 
-## 7. Ví dụ flow có xác nhận đơn hàng
+## 7. Flow example with order confirmation
 
-Một flow `checkout` đi qua `editCart`, `review`, `placeOrder`, `completed`. Điểm quan trọng là **ngữ nghĩa của event confirm** và cơ chế nhận diện một *ý định đặt hàng* ổn định.
+A `checkout` flow passes through `editCart`, `review`, `placeOrder`, and `completed`. The key point is the **semantics of the confirm event** and a mechanism to identify a stable *order intent*.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -310,7 +310,7 @@ Một flow `checkout` đi qua `editCart`, `review`, `placeOrder`, `completed`. �
     <var name="draft" class="com.example.checkout.CheckoutDraft" />
 
     <on-start>
-        <!-- Mã riêng do server cấp cho ý định đặt hàng này. -->
+        <!-- Dedicated server-issued key for this order intent. -->
         <evaluate expression="checkoutService.newOperationKey()"
                   result="flowScope.operationKey" />
     </on-start>
@@ -344,68 +344,68 @@ Một flow `checkout` đi qua `editCart`, `review`, `placeOrder`, `completed`. �
 </flow>
 ```
 
-Ở đây `CheckoutDraft` là JavaBean do ứng dụng định nghĩa, có dữ liệu phù hợp với form binding/validation và yêu cầu repository. `checkoutService` và `orderService` là các Spring bean thực tế mà ứng dụng cung cấp.
+Here `CheckoutDraft` is an application-defined JavaBean containing data suitable for form binding/validation and repository requirements. `checkoutService` and `orderService` are actual Spring beans provided by the application.
 
-Hành vi mong muốn:
+Expected behavior:
 
-1. **Launch** tạo một `operationKey` trên server và lưu trong `flowScope`.
-2. Người dùng nhập giỏ hàng; `next` chuyển đến `review` khi binding/validation hợp lệ.
-3. `confirm` chuyển qua `placeOrder`, gọi `orderService.placeOrder(...)`.
-4. Service dùng `operationKey` để tìm hoặc tạo đơn đúng một lần **ở tầng lưu trữ nghiệp vụ**.
-5. Khi thành công, Web Flow kết thúc execution ở `completed`.
-6. Khi request `confirm` bị phát lại, service phải trả cùng kết quả hoặc từ chối có kiểm soát, **không tạo một đơn mới cùng ý định**.
+1. **Launch** creates an `operationKey` on the server and stores it in `flowScope`.
+2. The user enters cart items; `next` transitions to `review` when binding/validation succeeds.
+3. `confirm` transitions to `placeOrder`, calling `orderService.placeOrder(...)`.
+4. The service uses `operationKey` to look up or create the order strictly once **at the business storage layer**.
+5. Upon success, Web Flow ends the execution at `completed`.
+6. When the `confirm` request is replayed, the service must return the same result or reject cleanly in a controlled manner, **without creating a new order for the same intent**.
 
-Trong ví dụ, `result="flowScope.receipt"` nhận dữ liệu trả về từ service; `<transition on="success">` chọn nhánh dựa trên event outcome của action. Nếu `placeOrder` ném exception, điều đó **không tự biến** thành event `error`. Cần khai báo exception handling/flow action outcome phù hợp nếu muốn hiện thông báo rồi phục hồi.
+In the example, `result="flowScope.receipt"` receives the data returned by the service; `<transition on="success">` selects the branch based on the action's event outcome. If `placeOrder` throws an exception, it **does not automatically turn into** an `error` event. You must declare appropriate exception handling/flow action outcomes if you want to show a message and recover.
 
-### 7.1. Giữ operation key như thế nào?
+### 7.1. How should the operation key be kept?
 
-Một `operationKey` có thể là UUID hoặc token khó đoán do server tạo, gắn với một **ý định nghiệp vụ**. Nó khác với **execution key**:
+An `operationKey` can be a server-generated UUID or hard-to-guess token tied to a **business intent**. It differs from the **execution key**:
 
-| Trường | Dùng để | Nên sống bao lâu? |
+| Field | Used for | How long should it live? |
 | --- | --- | --- |
-| `FlowExecutionKey` | Khôi phục một instance/snapshot của flow | Theo repository/session policy |
-| `operationKey` / idempotency key | Nhận diện một lần đặt hàng/command tại service | Ít nhất tới khi retry hợp lệ không thể tạo trùng |
-| `orderId` | Nhận diện đơn hàng thực đã lưu | Theo vòng đời nghiệp vụ |
+| `FlowExecutionKey` | Restoring a flow instance/snapshot | Per repository/session policy |
+| `operationKey` / idempotency key | Identifying an order/command at the service | At least until valid retries can no longer create duplicates |
+| `orderId` | Identifying the actual saved order | Per business lifecycle |
 
-Không dùng execution key làm idempotency key mặc định: execution key có thể đổi theo snapshot, mất khi session hết hạn hoặc khác nhau khi người dùng khởi chạy flow mới. Dùng một **key nghiệp vụ** ổn định hơn, lưu ở database cùng kết quả thao tác, và kiểm soát phạm vi key theo user/tenant.
+Do not use the execution key as the default idempotency key: the execution key may change across snapshots, be lost on session expiration, or differ when the user launches a new flow. Use a more stable **business key**, stored in the database along with the operation result, and scope the key by user/tenant.
 
-Một flow mới có thể sinh một operation key mới. Vì vậy nếu yêu cầu là **một đơn mua hàng duy nhất** xuyên cả việc mở lại trang hay đổi thiết bị, cần thêm bất biến nghiệp vụ: ví dụ một `checkoutIntentId` được lưu bền vững và không được thanh toán hai lần.
+A new flow may generate a new operation key. Therefore, if the requirement is **a single purchase order** even across reopening the page or switching devices, add a business invariant: for instance, a durably stored `checkoutIntentId` that cannot be paid twice.
 
-### 7.2. Rủi ro khi confirm đã tạo đơn nhưng response bị mất
+### 7.2. Risk when confirm created the order but the response was lost
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant B as Trình duyệt
+    actor U as User
+    participant B as Browser
     participant W as Web Flow
     participant S as OrderService
     participant DB as Database
-    U->>B: Bấm Xác nhận
+    U->>B: Click Confirm
     B->>W: POST confirm, key K1
     W->>S: placeOrder(draft, operationKey)
     S->>DB: Insert unique operationKey
-    DB-->>S: Order #123 đã tạo
+    DB-->>S: Order #123 created
     S-->>W: Receipt #123
-    Note over B,W: Mất mạng trước khi client nhận response
-    U->>B: Bấm lại Xác nhận
-    B->>W: Retry POST confirm (có thể key cũ)
-    opt Nếu Web Flow cho tới action
-        W->>S: placeOrder(draft, cùng operationKey)
-        S->>DB: Tìm kết quả đã có
+    Note over B,W: Network lost before client receives response
+    U->>B: Click Confirm again
+    B->>W: Retry POST confirm (possibly old key)
+    opt If Web Flow reaches the action
+        W->>S: placeOrder(draft, same operationKey)
+        S->>DB: Find existing result
         DB-->>S: Order #123
-        S-->>W: Receipt #123, không tạo đơn thứ hai
+        S-->>W: Receipt #123, no second order created
     end
 ```
 
-Web Flow có thể từ chối request thứ hai vì execution đã kết thúc, tùy repository và adapter. Tuy nhiên, **service vẫn phải có khả năng nhận cùng operation key và không thực hiện side effect lặp**, vì request retry từ một kênh khác hoặc một execution khác vẫn có thể đến.
+Web Flow may reject the second request because the execution has ended, depending on the repository and adapter. However, **the service must still be able to receive the same operation key and avoid repeating side effects**, because a retry request from another channel or another execution can still arrive.
 
-## 8. Idempotency ở tầng service/database
+## 8. Idempotency at the service/database layer
 
-Một action là **idempotent** nếu gọi lặp lại với cùng ý định không làm thay đổi kết quả nghiệp vụ ngoài điều đã thực hiện lần đầu. Đối với tạo đơn, việc gọi lại cần trả về cùng đơn (hoặc trạng thái “đã xử lý”), không tạo thêm đơn thứ hai.
+An action is **idempotent** if calling it repeatedly with the same intent does not alter the business outcome beyond what was performed the first time. For order creation, calling it again should return the same order (or an "already processed" status), without creating a second order.
 
-### 8.1. Đặt unique constraint trong database
+### 8.1. Placing a unique constraint in the database
 
-Ví dụ thiết kế với PostgreSQL:
+Design example with PostgreSQL:
 
 ```sql
 CREATE TABLE orders (
@@ -419,33 +419,33 @@ CREATE TABLE orders (
 );
 ```
 
-Ở đây:
+Here:
 
-- `user_id` xác định principal/thực thể sở hữu lệnh.
-- `command_key` nhận diện ý định đặt hàng, tương ứng operation key.
-- `request_hash` giúp phát hiện client dùng lại **cùng key với nội dung khác**.
-- Unique constraint bảo vệ chống hai transaction cùng chèn hai đơn cho cùng lệnh.
+- `user_id` identifies the principal/entity owning the command.
+- `command_key` identifies the order intent, corresponding to the operation key.
+- `request_hash` helps detect a client reusing **the same key with different content**.
+- The unique constraint protects against two transactions simultaneously inserting two orders for the same command.
 
-Pseudo-flow ở service:
+Service pseudo-flow:
 
 ```text
 @Transactional
 placeOrder(userId, commandKey, draft):
-    1. Kiểm tra quyền và validation của draft.
-    2. Tính requestHash chuẩn hóa dữ liệu có ý nghĩa nghiệp vụ.
-    3. Thử INSERT order (userId, commandKey, requestHash, ...)
-       với unique constraint ở database.
-    4. Nếu INSERT thành công: trả receipt vừa tạo.
-    5. Nếu đã tồn tại (userId, commandKey):
-         - Nếu requestHash trùng: đọc và trả receipt cũ.
-         - Nếu requestHash khác: từ chối reuse key với payload khác.
-    6. Thực hiện mọi side effect liên quan bằng outbox/transaction
-       hoặc cơ chế chống lặp thích hợp.
+    1. Check permissions and validate draft.
+    2. Compute normalized requestHash of business-significant data.
+    3. Attempt INSERT order (userId, commandKey, requestHash, ...)
+       with unique constraint in database.
+    4. If INSERT succeeds: return newly created receipt.
+    5. If (userId, commandKey) already exists:
+         - If requestHash matches: read and return existing receipt.
+         - If requestHash differs: reject key reuse with different payload.
+    6. Perform all related side effects using outbox/transaction
+       or an appropriate anti-duplication mechanism.
 ```
 
-Các bước trên là **thuật toán thiết kế**, không phải một phương thức Java có thể copy chạy ngay. Một transaction sau khi gặp unique violation có thể bị đánh dấu rollback tùy driver/JPA. Trong thực tế nên dùng cú pháp insert-on-conflict, transaction boundary rõ ràng hoặc phương thức retry phù hợp, thay vì bắt lỗi constraint rồi tiếp tục dùng session JPA đã thất bại.
+The steps above are a **design algorithm**, not a copy-paste runnable Java method. A transaction that encounters a unique violation may be marked for rollback depending on the driver/JPA. In practice, use insert-on-conflict syntax, clear transaction boundaries, or an appropriate retry mechanism rather than catching a constraint error and continuing to use a failed JPA session.
 
-Ví dụ truy vấn PostgreSQL để không tạo thêm row khi key đã có:
+PostgreSQL query example to avoid creating another row when the key already exists:
 
 ```sql
 INSERT INTO orders (user_id, command_key, request_hash, total_amount)
@@ -453,60 +453,60 @@ VALUES (:userId, :commandKey, :requestHash, :total)
 ON CONFLICT (user_id, command_key) DO NOTHING;
 ```
 
-Sau đó đọc row theo cặp key và kiểm tra hash trước khi trả kết quả. Nếu giao dịch chưa commit hoặc có concurrency cao, cần xác minh isolation/locking trong thiết kế thật.
+Then read the row by the key pair and check the hash before returning the result. If a transaction has not committed yet or under high concurrency, verify isolation/locking in the actual design.
 
-### 8.2. Còn gửi email và gọi cổng thanh toán?
+### 8.2. What about sending emails and calling payment gateways?
 
-Một unique constraint trong bảng `orders` không tự ngăn hệ thống gửi email hai lần hoặc gọi API thanh toán hai lần. Các side effect bên ngoài transaction DB cần cơ chế tương ứng:
+A unique constraint in the `orders` table does not automatically prevent the system from sending an email twice or calling a payment API twice. Side effects outside the DB transaction need corresponding mechanisms:
 
-- **Payment gateway:** gửi idempotency key qua API nếu provider hỗ trợ; lưu lại kết quả/ID giao dịch và đối soát.
-- **Gửi email:** dùng transactional outbox với event ID duy nhất; consumer xử lý trùng an toàn.
-- **Phân bổ tồn kho:** dùng lệnh giữ hàng có định danh duy nhất hoặc invariant ở database.
-- **Hệ thống phân tán:** timeout không đồng nghĩa request trước đã thất bại; cần truy vấn trạng thái trước khi retry.
+- **Payment gateway:** send an idempotency key through the API if the provider supports it; persist the result/transaction ID and reconcile.
+- **Email sending:** use a transactional outbox with a unique event ID; consumers handle duplicates safely.
+- **Inventory allocation:** use a reservation command with a unique identifier or database invariants.
+- **Distributed systems:** a timeout does not mean the previous request failed; query status before retrying.
 
-Đặt điều khiển duplicate **chỉ ở nút bấm** hoặc **chỉ ở Web Flow repository** là chưa đủ để bảo vệ các side effect này.
+Placing duplicate controls **only on the button** or **only in the Web Flow repository** is not enough to protect these side effects.
 
-## 9. Flow đã kết thúc và trường hợp gửi lại key cũ
+## 9. Ended flows and resending an old key
 
-Khi một flow đạt `end-state`, repository thông thường loại bỏ execution và snapshot liên quan. Vì vậy, POST mang key của execution đã kết thúc có thể gặp `NoSuchFlowExecutionException` thay vì tiếp tục như lần đầu. Đây là hành vi bảo vệ trạng thái, nhưng cần hiểu cách **Spring MVC adapter** xử lý.
+When a flow reaches an `end-state`, the repository normally removes the associated execution and snapshots. Thus, a POST carrying the key of an ended execution may encounter `NoSuchFlowExecutionException` instead of resuming like the first time. This is state-protection behavior, but you need to understand how the **Spring MVC adapter** handles it.
 
-Theo tài liệu Spring Web Flow 3.0, `FlowHandlerAdapter` mặc định có thể **xử lý `NoSuchFlowExecutionException` bằng cách khởi chạy một execution mới**. Khi flow kết thúc mà không commit response cuối, handler mặc định cũng có thể chuyển hướng mở một flow mới.
+According to Spring Web Flow 3.0 documentation, the default `FlowHandlerAdapter` can **handle `NoSuchFlowExecutionException` by launching a new execution**. When a flow ends without committing a final response, the default handler may also redirect to open a new flow.
 
-Điều này có thể hợp lý cho một wizard đơn giản, nhưng với checkout/thanh toán:
+This can be reasonable for a simple wizard, but for checkout/payments:
 
-- Người dùng có thể nghĩ xác nhận trước **chưa thành công** rồi thực hiện lại trong flow mới.
-- Flow mới có thể có `operationKey` mới, nên idempotency chỉ dựa trên token của execution cũ **không còn đủ**.
-- UI cần hiển thị được **kết quả nghiệp vụ đã lưu** thay vì đơn thuần đưa người dùng về trang đầu.
+- Users might think the previous confirmation **did not succeed** and repeat it in the new flow.
+- The new flow may get a new `operationKey`, so idempotency relying solely on the old execution's token is **no longer sufficient**.
+- The UI needs to display the **saved business outcome** rather than simply returning the user to the first page.
 
-Cần kiểm tra `FlowHandler`, `FlowHandlerAdapter`, cách xử lý outcome/exception của ứng dụng và mục tiêu nghiệp vụ. Có thể tùy chỉnh flow handler/exception handling để chuyển người dùng tới trang “phiên hết hạn” hoặc “đơn hàng đã được ghi nhận” sau khi truy vấn kết quả bằng định danh nghiệp vụ hợp lệ.
+You should review `FlowHandler`, `FlowHandlerAdapter`, the application's outcome/exception handling, and business goals. You can customize the flow handler/exception handling to direct the user to a "session expired" or "order already recorded" page after querying the result with a valid business identifier.
 
-**Không tự động phát lại event `confirm` khi khởi tạo execution mới** chỉ để “khôi phục” một request lỗi. Nếu không biết kết quả lần đầu, hãy kiểm tra trạng thái lệnh trong database trước.
+**Do not automatically replay the `confirm` event when launching a new execution** just to "recover" a failed request. If the first attempt's outcome is unknown, check the command's status in the database first.
 
-### 9.1. So sánh một số lỗi key
+### 9.1. Comparing several key errors
 
-| Kết quả khi resume | Cách hiểu | Hướng xử lý |
+| Result on resume | How to interpret | Handling approach |
 | --- | --- | --- |
-| Key hợp lệ, current state tương ứng | Có thể tiếp tục event | Bind/validate, xử lý transition |
-| Key trỏ snapshot không còn lưu | Lịch sử đã bị giới hạn hoặc invalidated | Thông báo không thể tiếp tục từ trang cũ |
-| Execution hết hạn/session mất | Không khôi phục conversation | Đăng nhập lại/bắt đầu mới; dùng draft bền vững nếu có |
-| Flow đã completed | Không có execution active để resume | Hiển thị outcome nghiệp vụ qua URL riêng |
-| Key hợp lệ nhưng event sai state | Request không khớp hành trình hiện tại | Từ chối hoặc xử lý có kiểm soát; không ép chuyển |
-| Request đồng thời tranh chấp | Key/snapshot có thể stale, repository khóa | Retry theo contract có idempotency, không mù quáng |
+| Valid key, matching current state | Can proceed with event | Bind/validate, process transition |
+| Key points to snapshot no longer stored | History was bounded or invalidated | Inform user they cannot resume from the old page |
+| Execution expired/session lost | Cannot restore conversation | Re-authenticate/start fresh; use durable draft if available |
+| Flow already completed | No active execution to resume | Show business outcome via a separate URL |
+| Valid key but event wrong for state | Request does not match current journey | Reject or handle cleanly; do not force transition |
+| Concurrent competing requests | Key/snapshot may be stale, repository locks | Retry per idempotent contract, not blindly |
 
-Không hiển thị stack trace hoặc cấu trúc execution key chi tiết cho người dùng cuối. Ghi log an toàn để điều tra và tạo một đường phục hồi cụ thể.
+Do not display stack traces or detailed execution key structures to end users. Log safely for investigation and provide a clear recovery path.
 
-## 10. Ajax và embedded flow có gì khác?
+## 10. How do Ajax and embedded flows differ?
 
-Với Ajax, Web Flow có thể **không redirect khi ở cùng view-state**, để chỉ render các fragment cần thiết. Với flow chạy ở chế độ **embedded**, mô hình redirect có thể khác nhằm tránh tải lại toàn trang.
+With Ajax, Web Flow may **skip redirecting when remaining in the same view-state**, so that only the needed fragments are rendered. For flows running in **embedded** mode, the redirect model may differ to avoid reloading the entire page.
 
-Điều này ảnh hưởng cách browser Refresh và history hoạt động:
+This affects how browser Refresh and history behave:
 
-- Một Ajax POST có thể cập nhật một phần trang mà không tạo history entry tương ứng với state hiển thị.
-- Bấm Refresh toàn trang có thể khởi tạo lại flow hoặc tải lại URL bên ngoài vùng embedded, tùy cách tích hợp.
-- Một callback Ajax bị client retry vẫn có thể gửi lại event.
-- Nếu Ajax event thay đổi dữ liệu nghiệp vụ, nó cũng cần bảo vệ idempotency/authorization như POST thông thường.
+- An Ajax POST can update part of the page without creating a history entry matching the displayed state.
+- Pressing full-page Refresh may reinitialize the flow or reload the URL outside the embedded region, depending on integration.
+- A client-retried Ajax callback can still resend the event.
+- If an Ajax event modifies business data, it also needs idempotency/authorization protection like a regular POST.
 
-Ví dụ thao tác cùng state:
+Example same-state operation:
 
 ```xml
 <view-state id="searchProducts">
@@ -517,11 +517,11 @@ Ví dụ thao tác cùng state:
 </view-state>
 ```
 
-Event `nextPage` làm thay đổi tiêu chí tìm kiếm rồi re-render fragment trong cùng state. Đây là loại action tương đối an toàn nếu chỉ điều hướng trang kết quả. Nếu thay bằng `chargeCard`, không thể cho phép phát lại chỉ vì request gửi qua Ajax.
+The `nextPage` event modifies the search criteria and re-renders the fragment in the same state. This is a relatively safe type of action if it only navigates result pages. If replaced with `chargeCard`, replay cannot be allowed merely because the request was sent over Ajax.
 
-## 11. Form binding và validation khi người dùng gửi lại
+## 11. Form binding and validation when the user resubmits
 
-Khi người dùng submit một `view-state` có `model`, Web Flow thực hiện binding/validation theo cấu hình trước khi chuyển state. Một số event phải được phép đi qua ngay cả khi form đang sai định dạng, ví dụ `back` hoặc `cancel`.
+When a user submits a `view-state` with a `model`, Web Flow performs configured binding/validation before transitioning states. Some events must be allowed through even when the form currently has invalid formatting, such as `back` or `cancel`.
 
 ```xml
 <view-state id="editCart" model="draft">
@@ -531,19 +531,19 @@ Khi người dùng submit một `view-state` có `model`, Web Flow thực hiện
 </view-state>
 ```
 
-Sự khác nhau:
+The difference:
 
-- `validate="false"` bỏ validation model trên transition đó, nhưng binding vẫn có thể diễn ra.
-- `bind="false"` bỏ binding và validation gắn với lần submit theo transition, thích hợp với `cancel`.
-- Một event `next` có thể bị chặn khi binding/validation thất bại, làm Web Flow hiển thị lại cùng view.
+- `validate="false"` skips model validation on that transition, though binding may still occur.
+- `bind="false"` skips both binding and validation associated with that transition submit, suitable for `cancel`.
+- A `next` event can be blocked when binding/validation fails, causing Web Flow to redisplay the same view.
 
-Nếu người dùng Refresh sau validation failure, PRG mặc định giúp không phát lại POST. Nếu họ bấm lại `next`, đây là **một POST mới có chủ ý**, cần được xử lý đúng và không nên coi mặc định là lỗi duplicate.
+If the user Refreshes after a validation failure, default PRG helps avoid replaying the POST. If they click `next` again, this is **a new intentional POST**, which must be processed properly and should not be treated by default as a duplicate error.
 
-### 11.1. Tránh ghi dữ liệu nghiệp vụ trong quá trình render
+### 11.1. Avoid writing business data during rendering
 
-`<on-render>` có thể chạy khi view được hiển thị lại, kể cả GET sau redirect hoặc refresh. Không đặt hành động **thu tiền, tạo đơn, gửi email** trong `<on-render>`.
+`<on-render>` can execute whenever the view is redisplayed, including on GET after redirect or refresh. Do not place **charging payment, creating orders, or sending emails** inside `<on-render>`.
 
-Ví dụ hợp lý:
+Reasonable example:
 
 ```xml
 <view-state id="review">
@@ -554,10 +554,10 @@ Ví dụ hợp lý:
 </view-state>
 ```
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```xml
-<!-- Không làm: render có thể chạy lại khi Refresh. -->
+<!-- Do not do this: render can re-run on Refresh. -->
 <view-state id="review">
     <on-render>
         <evaluate expression="paymentService.charge(draft)" />
@@ -565,79 +565,79 @@ Ví dụ không phù hợp:
 </view-state>
 ```
 
-Đặt side effect trong action-state/transition rõ ràng và bảo vệ nó bằng idempotency. Ngay cả vậy, event có thể được phát lại, nên service vẫn phải kiểm tra lệnh đã xử lý.
+Place side effects in explicit action-states/transitions and protect them with idempotency. Even then, events can be replayed, so the service must still check whether the command was already processed.
 
-## 12. Bảng kịch bản thực tế và hướng xử lý
+## 12. Real-world scenario table and handling approaches
 
-| Kịch bản | Mong muốn của người dùng | Chiến lược phù hợp |
+| Scenario | User expectation | Appropriate strategy |
 | --- | --- | --- |
-| Refresh ở trang `review` sau khi đi từ `editCart` | Chỉ xem lại thông tin | PRG; GET hiện hành không phát event `confirm` |
-| Nhấn Back rồi sửa thông tin | Quay lại để chỉnh | Transition `back` chính thức, snapshot/history nếu hỗ trợ |
-| Back browser rồi gửi lại `next` | Đi tiếp từ bước cũ | Kiểm tra key/snapshot và validation; hướng dẫn quay về flow hiện hành nếu stale |
-| Validation lỗi và Refresh | Không gửi lại POST lỗi | Giữ redirect cùng state mặc định cho non-Ajax |
-| Double-click `confirm` | Chỉ tạo một đơn | Disable UI để giảm lặp, nhưng cần idempotent service |
-| Client retry `confirm` sau mất mạng | Biết đơn trước đã thành công chưa | Truy vấn bằng operation key và trả cùng receipt |
-| Reload URL cũ của flow đã kết thúc | Xem kết quả nghiệp vụ | Trang receipt riêng, không tái thực hiện action |
-| Session hết hạn khi đang điền form | Tiếp tục hoặc bắt đầu lại an toàn | Draft persistence/khôi phục hợp lệ, không phát lại event tùy tiện |
-| Hai tab gửi cùng event | Không tạo side effect trùng | Unique constraint, transaction, idempotency |
-| Ajax callback được gửi lại | UI và dữ liệu nhất quán | Phân biệt action đọc/ghi; deduplicate command |
-| Thay `history="invalidate"` sau confirm | Không backtrack vào view trước | Cần test và vẫn bảo vệ service |
-| Tắt snapshot để tiết kiệm RAM | Hành vi history được giải thích rõ | Chấp nhận hạn chế Back; không coi là chống duplicate |
+| Refresh on `review` page after coming from `editCart` | Just review the info again | PRG; current GET does not emit `confirm` |
+| Click Back then edit information | Go back to edit | Official `back` transition, snapshot/history if supported |
+| Browser Back then resubmit `next` | Continue from old step | Validate key/snapshot and validation; guide back to current flow if stale |
+| Validation error and Refresh | Do not resend erroneous POST | Keep default same-state redirect for non-Ajax |
+| Double-click `confirm` | Create only one order | Disable UI to reduce duplicates, yet require idempotent service |
+| Client retries `confirm` after network drop | Know whether prior order succeeded | Query by operation key and return the same receipt |
+| Reload old URL of ended flow | View business result | Dedicated receipt page, do not re-execute action |
+| Session expired while filling form | Safely resume or start over | Durable draft persistence/valid recovery, do not arbitrarily replay events |
+| Two tabs submit the same event | No duplicate side effects | Unique constraint, transaction, idempotency |
+| Ajax callback resent | UI and data remain consistent | Distinguish read/write actions; deduplicate commands |
+| Set `history="invalidate"` after confirm | Do not backtrack to prior views | Must test and still protect the service |
+| Disable snapshots to save RAM | Clearly explained history behavior | Accept Back limitations; do not treat as duplicate prevention |
 
-### 12.1. Một quy trình chẩn đoán request phát lại
+### 12.1. A diagnostic workflow for replayed requests
 
-1. **Xác định loại request:** GET refresh, POST submit mới, POST retry hay Ajax.
-2. **Đọc flow ID / execution key / event ID** từ request (chỉ log dạng an toàn).
-3. **Kiểm tra state tại thời điểm request** và snapshot/key có còn không.
-4. **Kiểm tra redirect:** POST trước có dẫn tới GET không; current view có redirect khi validation failed không.
-5. **Kiểm tra action:** event có đi tới transition hoặc action-state mang side effect không.
-6. **Kiểm tra business operation key:** request trùng đã có kết quả bền vững chưa.
-7. **Kiểm tra transaction/constraint và external side effect:** service có thực hiện lặp hay chỉ trả kết quả cũ.
-8. **Kiểm tra UX phục hồi:** thông báo đã xử lý/hết hạn và đường dẫn kết quả có rõ không.
+1. **Identify request type:** GET refresh, new POST submit, POST retry, or Ajax.
+2. **Read flow ID / execution key / event ID** from the request (log only in safe form).
+3. **Check state at request time** and whether the snapshot/key still exists.
+4. **Check redirects:** whether the prior POST led to a GET; whether the current view redirects on validation failure.
+5. **Check actions:** whether the event leads to a transition or action-state carrying side effects.
+6. **Check business operation key:** whether the duplicate request already has a durable result.
+7. **Check transactions/constraints and external side effects:** whether the service repeated work or returned the existing result.
+8. **Check recovery UX:** whether already-processed/expired messages and result links are clear.
 
-Tránh kết luận chỉ từ số lần thấy log `confirm`. Nếu có hai request được nhận nhưng service trả cùng receipt và chỉ có một đơn, cơ chế bảo vệ nghiệp vụ đã hoạt động.
+Avoid drawing conclusions solely from how many times `confirm` appears in logs. If two requests were received but the service returned the same receipt and only one order exists, the business protection worked.
 
-## 13. Kiểm thử form resubmission và event replay
+## 13. Testing form resubmission and event replay
 
-Cần kiểm tra ở ba cấp độ.
+Testing must occur at three levels.
 
-### 13.1. Test flow state machine
+### 13.1. Flow state machine tests
 
-Dùng hỗ trợ kiểm thử Spring Web Flow phù hợp phiên bản để:
+Use Spring Web Flow testing support appropriate for your version to:
 
-- Bắt đầu `checkout`, xác nhận ở `editCart`.
-- Gửi `next` và đến `review`.
-- Gửi `back` và kiểm tra dữ liệu draft vẫn đúng.
-- Gửi `confirm` ở `review`, kiểm tra `orderService.placeOrder` được gọi và flow kết thúc.
-- Thử event `confirm` ở state không hợp lệ, kiểm tra không có đơn nào được tạo.
-- Thử validation failure, bảo đảm `confirm` hoặc `next` chưa gọi business service trước khi hợp lệ.
+- Start `checkout`, verify at `editCart`.
+- Send `next` and reach `review`.
+- Send `back` and verify draft data remains intact.
+- Send `confirm` in `review`, verify `orderService.placeOrder` is called and the flow ends.
+- Attempt the `confirm` event in an invalid state, verify no order is created.
+- Test validation failure, ensuring `confirm` or `next` has not called the business service before becoming valid.
 
-Test này chỉ kiểm tra state/event; chưa chứng minh response HTTP/redirect và repository snapshot hoạt động đúng.
+These tests only verify states/events; they do not yet prove HTTP responses/redirects and repository snapshots work properly.
 
-### 13.2. Test tích hợp HTTP với session thực tế
+### 13.2. HTTP integration tests with real sessions
 
-Với `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter` và repository cấu hình thật, kiểm tra:
+With `DispatcherServlet`, `FlowHandlerMapping`, `FlowHandlerAdapter`, and a real repository configuration, verify:
 
-| Bài test | Điều cần assert |
+| Test case | What to assert |
 | --- | --- |
-| `GET /checkout` | Launch flow, render trang đầu có execution URL/key |
-| POST `next` hợp lệ | Redirect tới URL execution mới; GET hiển thị `review` |
-| POST `next` invalid | Không rời view; lỗi validation hiển thị sau redirect phù hợp |
-| Nhấn Refresh sau PRG | Chỉ GET view, không gửi lại POST event trước |
-| Browser Back rồi POST `next` bằng key cũ | Hành vi phù hợp snapshot/history policy |
-| POST cùng `confirm` hai lần | Tối đa một đơn nghiệp vụ; response thứ hai có kiểm soát |
-| Hai tab gửi `confirm` đồng thời | Unique constraint bảo đảm chỉ một order |
-| Snapshot limit nhỏ/`0` | Old key gây stale behavior dự kiến |
-| `history="invalidate"` | Không tiếp tục các view bị invalidated |
-| Session timeout | Thông báo phục hồi; không tự gọi service lại |
-| Flow completed và refresh URL cũ | Điều hướng đến kết quả hoặc entry point hợp lý, không tạo đơn mới |
+| `GET /checkout` | Launches flow, renders first page with execution URL/key |
+| Valid POST `next` | Redirects to new execution URL; GET renders `review` |
+| Invalid POST `next` | Does not leave view; validation errors render after appropriate redirect |
+| Press Refresh after PRG | Only GETs the view, does not resend prior POST event |
+| Browser Back then POST `next` with old key | Behavior matches snapshot/history policy |
+| POST same `confirm` twice | At most one business order; controlled second response |
+| Two tabs submit `confirm` concurrently | Unique constraint guarantees only one order |
+| Small/`0` snapshot limit | Old key causes expected stale behavior |
+| `history="invalidate"` | Cannot resume invalidated views |
+| Session timeout | Recovery message; does not re-invoke service automatically |
+| Flow completed and refresh old URL | Navigates to result or sensible entry point, creates no new order |
 
-### 13.3. Test idempotency độc lập với Web Flow
+### 13.3. Idempotency tests independent of Web Flow
 
-Đây là test quan trọng nhất cho action có side effect. Thử gọi `OrderService.placeOrder` hai lần với **cùng `operationKey`** và cùng payload:
+This is the most important test for actions with side effects. Try calling `OrderService.placeOrder` twice with **the same `operationKey`** and same payload:
 
 ```java
-// Pseudo-test: OrderService và test database đã được khởi tạo.
+// Pseudo-test: OrderService and test database have been initialized.
 Receipt first = orderService.placeOrder(draft, operationKey);
 Receipt second = orderService.placeOrder(draft, operationKey);
 
@@ -645,53 +645,53 @@ assertEquals(first.orderId(), second.orderId());
 assertEquals(1L, orderRepository.countByOperationKey(operationKey));
 ```
 
-Tiếp theo tạo hai thread/transaction gọi đồng thời cùng key, và thử gọi lại key cũ với payload khác. Khi payload khác, service phải báo lỗi không tương thích thay vì âm thầm tạo đơn mới hoặc trả một receipt không khớp nội dung yêu cầu.
+Next, create two threads/transactions calling the same key concurrently, and try calling the old key again with a different payload. When the payload differs, the service must report an incompatibility error rather than silently creating a new order or returning a receipt that does not match the request content.
 
-`operationKey` trong pseudo-test là biến đã được tạo bởi test fixture; các class `Receipt`, `CheckoutDraft` và `OrderService` là domain code của ứng dụng, không phải API Spring Web Flow có sẵn. Với payment/email, cần test tương ứng ở boundary provider/outbox.
+`operationKey` in the pseudo-test is a variable created by the test fixture; the classes `Receipt`, `CheckoutDraft`, and `OrderService` are application domain code, not built-in Spring Web Flow APIs. For payments/emails, corresponding tests are needed at the provider/outbox boundary.
 
-## 14. Bảo mật và những giới hạn cần ghi nhớ
+## 14. Security and limitations to keep in mind
 
-**Không tin event do client gửi.** `_eventId=confirm` chỉ là input HTTP. Phải kiểm tra current state, form validation, authentication và quyền hành động tại service. Không dùng một hidden input do client chỉnh sửa để đánh dấu thanh toán đã hoàn tất.
+**Do not trust client-sent events.** `_eventId=confirm` is just HTTP input. You must verify current state, form validation, authentication, and action permissions in the service. Do not use a client-editable hidden input to mark payment as completed.
 
-**Execution key không phải authorization token.** Dù key khó đoán, một request vẫn phải liên kết với session/principal đúng và dữ liệu thuộc quyền người dùng. Không log key nguyên văn vào nơi công khai hoặc đưa vào URL gửi cho bên thứ ba.
+**The execution key is not an authorization token.** Even if the key is hard to guess, a request must still bind to the right session/principal and user-owned data. Do not log raw keys in public places or put them in URLs sent to third parties.
 
-**CSRF vẫn cần thiết.** Web Flow form POST phải được bảo vệ bằng CSRF token theo cấu hình Spring Security đang dùng. Idempotency key không thay thế CSRF protection.
+**CSRF is still required.** Web Flow form POSTs must be protected by CSRF tokens according to the active Spring Security configuration. An idempotency key does not replace CSRF protection.
 
-**PRG là tối ưu UX, không phải giao dịch exactly-once.** Nó giảm khả năng browser Refresh tự resubmit, nhưng network retry, backtracking và nhiều tab vẫn có thể phát lại cùng event.
+**PRG is a UX optimization, not an exactly-once transaction.** It reduces the chance of browser Refresh auto-resubmitting, but network retries, backtracking, and multiple tabs can still replay the same event.
 
-**Snapshot history là convenience, không phải lịch sử nghiệp vụ.** Muốn kiểm toán ai đã đặt hàng lúc nào, lưu audit/business events bền vững trong database; không dùng execution snapshot để đối soát.
+**Snapshot history is a convenience, not a business audit log.** To audit who ordered what and when, store durable audit/business events in the database; do not use execution snapshots for reconciliation.
 
-**Không phát lại một action không rõ kết quả.** Khi response bị mất, hãy truy vấn trạng thái command bằng key nghiệp vụ thay vì lập tức gọi `confirm` lần nữa với một token mới.
+**Do not replay an action with an unknown outcome.** When a response is lost, query the command status by business key instead of immediately calling `confirm` again with a new token.
 
-## 15. Checklist áp dụng
+## 15. Implementation checklist
 
-1. Xác định state nào thu thập form, event nào chỉ điều hướng và event nào tạo side effect.
-2. Giữ PRG mặc định khi phù hợp; chỉ chỉnh `redirect-in-same-state` khi có nhu cầu tích hợp đã kiểm thử.
-3. Gửi form tới `flowExecutionUrl` hiện hành và dùng event ID đúng quy ước.
-4. Chọn giới hạn execution/snapshot theo nhu cầu Back và tài nguyên server.
-5. Dùng `history="discard"` hoặc `history="invalidate"` để kiểm soát backtracking ở các điểm phù hợp.
-6. Giữ một **operation key** riêng cho mỗi ý định nghiệp vụ, không phụ thuộc duy nhất execution key.
-7. Áp dụng unique constraint và transaction cho thao tác ghi; đối chiếu payload trùng key.
-8. Dùng outbox/idempotency của provider cho email, thanh toán hoặc side effect ngoài DB.
-9. Thiết kế trang kết quả nghiệp vụ để Refresh không tạo thêm action.
-10. Kiểm thử HTTP retry, Back, nhiều tab, session timeout, form lỗi và đồng thời thực tế.
+1. Identify which states collect forms, which events only navigate, and which events produce side effects.
+2. Keep default PRG when appropriate; only adjust `redirect-in-same-state` when there is a tested integration need.
+3. Submit forms to the current `flowExecutionUrl` and use event IDs by convention.
+4. Choose execution/snapshot limits based on Back needs and server resources.
+5. Use `history="discard"` or `history="invalidate"` to control backtracking at appropriate points.
+6. Maintain a separate **operation key** per business intent, not relying solely on execution keys.
+7. Apply unique constraints and transactions for write operations; verify matching payloads on duplicate keys.
+8. Use outbox/provider idempotency for emails, payments, or external side effects outside the DB.
+9. Design business result pages so Refresh does not trigger additional actions.
+10. Test HTTP retries, Back, multiple tabs, session timeouts, invalid forms, and real concurrency.
 
-### Câu hỏi tự luyện
+### Self-study questions
 
-1. Điều gì khác nhau giữa việc browser Refresh một GET sau PRG và xác nhận gửi lại POST?
-2. Khi hai request có cùng `_eventId=confirm`, vì sao chưa thể kết luận là cùng một lệnh nghiệp vụ?
-3. Một execution key cũ có còn tiếp tục được không? Những điều kiện nào quyết định?
-4. Vì sao `max-execution-snapshots="0"` không phải giải pháp đầy đủ cho double-submit?
-5. `history="discard"` và `history="invalidate"` có tác dụng khác nhau thế nào?
-6. Nếu validation thất bại nhưng flow vẫn ở cùng view-state, PRG mặc định có thể giúp gì?
-7. Vì sao một flow đã completed cần trang kết quả nghiệp vụ riêng?
-8. Default `FlowHandlerAdapter` có thể làm gì khi nhận `NoSuchFlowExecutionException`, và điều này ảnh hưởng UX ra sao?
-9. Tại sao idempotency key nên khác với Web Flow execution key?
-10. Một thao tác tạo đơn đã commit nhưng response mất trên mạng; service nên xử lý retry như thế nào?
-11. Hai tab cùng gửi `confirm` cần bảo vệ ở Web Flow hay database? Vì sao?
-12. Vì sao không nên gọi `paymentService.charge(...)` ở `on-render`?
+1. What is the difference between a browser Refreshing a GET after PRG and confirming a POST resubmission?
+2. When two requests carry the same `_eventId=confirm`, why can you not yet conclude they are the same business command?
+3. Can an old execution key still be resumed? What conditions determine this?
+4. Why is `max-execution-snapshots="0"` not a complete solution for double-submit?
+5. How do `history="discard"` and `history="invalidate"` differ in effect?
+6. If validation fails while the flow stays in the same view-state, how can default PRG help?
+7. Why does a completed flow need its own business result page?
+8. What can the default `FlowHandlerAdapter` do when receiving `NoSuchFlowExecutionException`, and how does this affect UX?
+9. Why should an idempotency key differ from a Web Flow execution key?
+10. An order creation committed, but the response was lost on the network; how should the service handle a retry?
+11. Should two tabs submitting `confirm` be protected in Web Flow or the database? Why?
+12. Why shouldn't `paymentService.charge(...)` be called in `on-render`?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.0 Reference Guide — View Backtracking](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#_view_backtracking)
 - [Spring Web Flow 3.0.0 Reference Guide — Tuning Flow Execution Persistence](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#_tuning_flow_execution_persistence)
@@ -701,4 +701,4 @@ Tiếp theo tạo hai thread/transaction gọi đồng thời cùng key, và th�
 - [Spring Web Flow 3.0.0 Reference Guide — Flow Handling Workflow](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/index.html#_flow_handling_workflow)
 - [Spring Web Flow 3.0.1 Javadoc — NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html)
 
-Các ví dụ nhằm phân biệt hành vi của Web Flow, browser và nghiệp vụ. Khi áp dụng trong dự án, cần đối chiếu Spring Web Flow/Spring MVC version, repository implementation, redirect policy, validation, CSRF và ràng buộc transaction thực tế.
+These examples aim to distinguish the behaviors of Web Flow, browsers, and business logic. When applying them in a project, cross-check your actual Spring Web Flow/Spring MVC version, repository implementation, redirect policy, validation, CSRF, and transaction constraints.

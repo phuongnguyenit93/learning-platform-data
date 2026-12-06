@@ -1,17 +1,17 @@
-# Đăng ký package chứa bí danh kiểu và TypeHandler
+# Registering Type Alias and TypeHandler Packages
 
-Trong ứng dụng Spring Boot dùng MyBatis starter, `type-aliases-package` và `type-handlers-package` giúp đăng ký các lớp từ package Java vào cấu hình MyBatis. Hai thiết lập có tên gần nhau nhưng phục vụ hai việc khác nhau: bí danh giúp tham chiếu kiểu Java ngắn gọn, còn `TypeHandler` chuyển đổi dữ liệu giữa Java và JDBC.
+In a Spring Boot application using the MyBatis starter, `type-aliases-package` and `type-handlers-package` register classes from Java packages into MyBatis configuration. Despite their similar names, the two settings serve distinct roles: type aliases provide short names for Java types, while `TypeHandler`s convert data between Java and JDBC.
 
-Đăng ký package đúng giúp Mapper XML dễ đọc và ánh xạ kiểu dữ liệu nhất quán. Tuy nhiên, quét thấy một lớp chưa đủ để bảo đảm nó được dùng đúng: bí danh phải không xung đột, còn handler phải có hợp đồng Java type/JDBC type phù hợp với statement thực tế.
+Proper package registration makes Mapper XML readable and data type mapping consistent. However, scanning a class is not enough to guarantee it is used properly: aliases must not collide, and handlers must have a Java type/JDBC type contract matching the actual statements.
 
-## 1. Phân biệt hai cơ chế
+## 1. Distinguishing the Two Mechanisms
 
-| Cơ chế | Trả lời câu hỏi | Ví dụ |
+| Mechanism | Question answered | Example |
 |---|---|---|
-| Type alias | Tên ngắn nào đại diện cho lớp Java này? | `orderRow` đại diện cho `example.order.model.OrderRow` |
-| TypeHandler | Chuyển một giá trị Java sang JDBC và đọc lại như thế nào? | `OrderStatus.PAID` được lưu thành chuỗi `P` |
+| Type alias | Which short name represents this Java class? | `orderRow` represents `example.order.model.OrderRow` |
+| TypeHandler | How to convert a Java value to JDBC and read it back? | `OrderStatus.PAID` is stored as string `P` |
 
-Ví dụ:
+Example:
 
 ```xml
 <select id="findById" resultType="orderRow">
@@ -21,13 +21,13 @@ Ví dụ:
 </select>
 ```
 
-`orderRow` chỉ là cách đặt tên lớp kết quả. Bí danh không tự làm cột `status_code` được chuyển thành một enum theo mã nghiệp vụ. Việc ánh xạ cột vào thuộc tính và chuyển đổi giá trị vẫn cần cấu hình thích hợp.
+`orderRow` is only a way of naming the result class. An alias does not automatically convert column `status_code` into an enum by business code. Column-to-property mapping and value conversion still require appropriate configuration.
 
-Tương tự, `TypeHandler` không đăng ký Mapper thành bean của Spring và không quyết định package nào được `@MapperScan` quét.
+Similarly, a `TypeHandler` does not register a Mapper as a Spring bean and does not determine which packages `@MapperScan` scans.
 
-## 2. Cấu hình package trong application.yml
+## 2. Package Configuration in application.yml
 
-Với cơ chế tự cấu hình phù hợp của MyBatis Spring Boot starter:
+With the appropriate auto-configuration of the MyBatis Spring Boot starter:
 
 ```yaml
 mybatis:
@@ -36,7 +36,7 @@ mybatis:
   type-handlers-package: example.order.persistence.handler
 ```
 
-Các giá trị chứa package Java, không phải vị trí file XML hoặc mẫu tên file:
+These values contain Java packages, not XML file paths or filename patterns:
 
 ```text
 type-aliases-package  --> example.order.model
@@ -44,7 +44,7 @@ type-handlers-package --> example.order.persistence.handler
 mapper-locations     --> classpath*:mapper/**/*.xml
 ```
 
-Nếu có nhiều package, có thể khai báo danh sách phân tách bằng dấu phẩy theo cơ chế cấu hình tương ứng:
+If there are multiple packages, declare a comma-separated list per the corresponding configuration mechanism:
 
 ```yaml
 mybatis:
@@ -52,13 +52,13 @@ mybatis:
   type-handlers-package: example.order.persistence.handler,example.common.mybatis
 ```
 
-Nên giữ phạm vi quét rõ ràng. Quét toàn bộ package gốc của ứng dụng làm tăng nguy cơ bí danh trùng tên và vô tình đăng ký handler không dành cho factory đang dùng.
+Keep scan scopes narrow. Scanning the application's entire root package increases the risk of alias name collisions and accidentally registering handlers not meant for the active factory.
 
-Các thuộc tính này được starter áp dụng khi nó xây dựng factory theo đường tự cấu hình. Nếu ứng dụng tự tạo `SqlSessionFactory`, cần cấu hình package hoặc registry tương ứng ở chính factory đó; không mặc định YAML được áp dụng vào mọi factory thủ công.
+These properties are applied by the starter when it builds the factory via auto-configuration. If the application creates `SqlSessionFactory` manually, configure the corresponding packages or registries on that factory itself; do not assume YAML is applied to every manual factory.
 
-## 3. Bí danh mặc định và @Alias
+## 3. Default Aliases and @Alias
 
-Khi một lớp được đăng ký qua package, MyBatis thông thường dùng tên lớp đơn giản làm bí danh nếu không có `@Alias` chỉ định tên khác.
+When a class is registered via package scanning, MyBatis normally uses its simple class name as the alias unless `@Alias` specifies another name.
 
 ```java
 package example.order.model;
@@ -85,9 +85,9 @@ public class OrderRow {
 }
 ```
 
-Mapper có thể tham chiếu `orderRow`. Registry bí danh của MyBatis không phân biệt chữ hoa/chữ thường khi tra cứu; vì vậy `OrderRow` và `orderrow` không nên được thiết kế như hai bí danh khác nhau.
+Mappers can reference `orderRow`. MyBatis's alias registry is case-insensitive during lookup; therefore, `OrderRow` and `orderrow` should not be designed as two distinct aliases.
 
-Muốn tên ổn định, tường minh hơn, dùng `@Alias`:
+For a more stable, explicit name, use `@Alias`:
 
 ```java
 package example.order.model;
@@ -96,40 +96,40 @@ import org.apache.ibatis.type.Alias;
 
 @Alias("orderSnapshot")
 public class OrderRow {
-    // Các thuộc tính và accessor của model.
+    // Model properties and accessors.
 }
 ```
 
-Đây là phương án đặt tên thay thế cho lớp phía trên, không phải hai lớp cùng tên cần đưa vào dự án. Sau khi chọn alias này, XML có thể dùng `type="orderSnapshot"` hoặc `resultType="orderSnapshot"`.
+This is an alternative naming option for the class above, not a second identically named class to add to the project. Once this alias is chosen, XML can use `type="orderSnapshot"` or `resultType="orderSnapshot"`.
 
-`@Alias` là metadata của MyBatis. Nó không tự biến model thành một bean Spring và không yêu cầu model có `@Component`.
+`@Alias` is MyBatis metadata. It does not turn the model into a Spring bean and does not require `@Component` on the model.
 
-## 4. Xung đột bí danh và giới hạn phạm vi
+## 4. Alias Collisions and Scope Limits
 
-Giả sử hai package đều có `UserRow`:
+Suppose two packages both have `UserRow`:
 
 ```text
 example.customer.model.UserRow
 example.admin.model.UserRow
 ```
 
-Nếu cả hai được đăng ký theo cùng tên đơn giản, chúng cùng muốn dùng bí danh `UserRow`. MyBatis không coi một bí danh là tên đại diện cho hai lớp khác nhau; cấu hình có thể thất bại vì xung đột.
+If both are registered under their simple names, both claim the alias `UserRow`. MyBatis does not treat one alias as representing two distinct classes; configuration can fail on collision.
 
-Các hướng xử lý rõ ràng gồm:
+Clear ways to handle this include:
 
-- Đặt `@Alias` khác nhau, ví dụ `customerUserRow` và `adminUserRow`.
-- Thu hẹp package được quét cho từng factory.
-- Dùng tên lớp đầy đủ tại những vị trí cần tránh mơ hồ.
+- Assigning distinct `@Alias` names, such as `customerUserRow` and `adminUserRow`.
+- Narrowing scanned packages per factory.
+- Using fully qualified class names where ambiguity must be avoided.
 
-Trong các dự án có một kiểu gốc chung cho model persistence, có thể dùng thiết lập `type-aliases-super-type` để giới hạn những kiểu phù hợp khi quét. Chỉ sử dụng khi dự án thực sự có quy ước kế thừa tương ứng; không tạo quan hệ kế thừa chỉ để viết XML ngắn hơn.
+In projects that share a common base type for persistence models, `type-aliases-super-type` can restrict eligible types during scanning. Use it only when the project genuinely follows such an inheritance convention; do not create inheritance hierarchies solely to shorten XML.
 
-Bí danh không phải bắt buộc. Dùng tên đầy đủ vẫn là lựa chọn hợp lệ và thường hữu ích khi đọc một cấu hình có nhiều miền dữ liệu.
+Aliases are not mandatory. Using fully qualified names remains valid and is often helpful when reading a configuration spanning multiple data domains.
 
-## 5. Ví dụ TypeHandler cho enum có mã trong cơ sở dữ liệu
+## 5. TypeHandler Example for an Enum Stored by Code in the Database
 
-Giả sử nghiệp vụ dùng enum nhưng cột `status_code` lưu mã ngắn:
+Suppose business logic uses an enum while the `status_code` column stores a short code:
 
-| Giá trị Java | Giá trị VARCHAR |
+| Java value | VARCHAR value |
 |---|---|
 | `OrderStatus.NEW` | `N` |
 | `OrderStatus.PAID` | `P` |
@@ -161,16 +161,16 @@ public enum OrderStatus {
                 return status;
             }
         }
-        throw new IllegalArgumentException("Mã trạng thái không hợp lệ: " + code);
+        throw new IllegalArgumentException("Invalid status code: " + code);
     }
 }
 ```
 
-Nếu chỉ dùng cơ chế enum mặc định mà không có cấu hình chuyển đổi phù hợp, không nên kỳ vọng MyBatis tự biết rằng `PAID` tương ứng chuỗi `P`. Cần một hợp đồng chuyển đổi tường minh.
+If using only the default enum handling without appropriate conversion configuration, do not expect MyBatis to automatically know that `PAID` corresponds to `"P"`. An explicit conversion contract is required.
 
-## 6. Triển khai và đăng ký handler
+## 6. Implementing and Registering the Handler
 
-Đặt lớp dưới package đã khai báo trong `type-handlers-package`:
+Place the class under the package declared in `type-handlers-package`:
 
 ```java
 package example.order.persistence.handler;
@@ -226,43 +226,43 @@ public class OrderStatusTypeHandler extends BaseTypeHandler<OrderStatus> {
         try {
             return OrderStatus.fromDatabaseCode(databaseCode);
         } catch (IllegalArgumentException ex) {
-            throw new SQLException("Không đọc được mã trạng thái đơn hàng", ex);
+            throw new SQLException("Failed to read order status code", ex);
         }
     }
 }
 ```
 
-Handler giữ quy tắc mã hóa và giải mã tại một chỗ. Nó xử lý SQL `NULL` thành `null`, đồng thời báo lỗi khi gặp mã không nằm trong hợp đồng thay vì âm thầm biến thành một trạng thái khác.
+The handler keeps encoding and decoding rules in one place. It maps SQL `NULL` to `null` and throws an error on codes outside the contract instead of silently turning them into another status.
 
-Lớp không chứa trạng thái theo từng truy vấn hoặc từng người dùng. Handler được đăng ký vào cấu hình và có thể được sử dụng qua nhiều lời gọi, nên không lưu `Connection`, `ResultSet` hay giá trị đang đọc vào field để dùng lại.
+The class holds no per-query or per-user state. Handlers are registered in configuration and reused across many calls, so do not store `Connection`, `ResultSet`, or currently read values in fields for reuse.
 
-## 7. Ý nghĩa của MappedTypes và MappedJdbcTypes
+## 7. Meaning of MappedTypes and MappedJdbcTypes
 
-`@MappedTypes(OrderStatus.class)` xác định kiểu Java mà handler phục vụ. `@MappedJdbcTypes(JdbcType.VARCHAR)` chỉ định kiểu JDBC liên quan.
+`@MappedTypes(OrderStatus.class)` identifies the Java type served by the handler. `@MappedJdbcTypes(JdbcType.VARCHAR)` specifies the associated JDBC type.
 
-Khi chọn handler, MyBatis xét thông tin kiểu Java, kiểu JDBC và cấu hình ánh xạ hiện có. Không nên suy luận rằng một handler đã được quét thì nó tự thay thế mọi chuyển đổi trong mọi statement.
+When selecting a handler, MyBatis considers the Java type, JDBC type, and existing mapping configuration. Do not assume that once a handler is scanned, it automatically replaces every conversion in every statement.
 
-### 7.1. includeNullJdbcType không nói về giá trị SQL NULL
+### 7.1. includeNullJdbcType Is Not About SQL NULL Values
 
-Trong ví dụ, `includeNullJdbcType=true` giúp đăng ký cả trường hợp chọn handler với JDBC type không được chỉ định trong registry lookup. Trường hợp này có thể xuất hiện khi ánh xạ kết quả có Java type nhưng chưa cung cấp JDBC type tường minh.
+In the example, `includeNullJdbcType=true` registers the handler for cases where registry lookup has no JDBC type specified. This can occur when result mapping knows the Java type without an explicit JDBC type.
 
-Đây không phải cờ yêu cầu biến một giá trị `null` thành chuỗi `NULL`, cũng không phải cách bật khả năng lưu cột nullable.
+It is not a flag telling MyBatis to turn a `null` value into the string `"NULL"`, nor is it how nullable columns are enabled.
 
-Khi tham số Java bằng `null`, việc bind JDBC còn liên quan kiểu JDBC được statement khai báo và cơ chế xử lý null của MyBatis/driver. Với một tham số nullable, ghi `jdbcType` tường minh thường giúp hợp đồng rõ hơn:
+When a Java parameter is `null`, JDBC binding also involves the JDBC type declared by the statement and MyBatis/driver null handling. For nullable parameters, writing `jdbcType` explicitly usually makes the contract clearer:
 
 ```xml
 #{status,jdbcType=VARCHAR}
 ```
 
-### 7.2. Nhiều handler cho cùng kiểu cần chủ đích rõ ràng
+### 7.2. Multiple Handlers for the Same Type Require Explicit Intent
 
-Nếu một enum có hai cách lưu khác nhau ở hai cột, chỉ đăng ký hai handler tổng quát cho cùng Java/JDBC type sẽ tạo ra lựa chọn khó dự đoán hoặc phụ thuộc thứ tự cấu hình.
+If an enum is stored differently across two columns, registering two general handlers for the same Java/JDBC type produces unpredictable selection or config-order dependence.
 
-Có thể chọn handler tường minh ở từng mapping khi thật sự có nhiều biểu diễn. Cách này giúp người đọc SQL biết chính xác cột đó dùng quy tắc nào.
+You can specify the handler explicitly at each mapping when multiple representations truly exist. This lets SQL readers see exactly which rule a column uses.
 
-## 8. Sử dụng trong Mapper XML
+## 8. Usage in Mapper XML
 
-Với model `OrderRow` đã đăng ký alias mặc định và handler đã có trong registry:
+With model `OrderRow` registered under its default alias and the handler in the registry:
 
 ```xml
 <mapper namespace="example.order.persistence.mapper.OrderMapper">
@@ -289,7 +289,7 @@ Với model `OrderRow` đã đăng ký alias mặc định và handler đã có 
 </mapper>
 ```
 
-Interface tương ứng:
+Corresponding interface:
 
 ```java
 package example.order.persistence.mapper;
@@ -304,9 +304,9 @@ public interface OrderMapper {
 }
 ```
 
-Với `OrderStatus.PAID`, handler ghi chuỗi `P`. Khi đọc `status_code='P'`, handler trả `OrderStatus.PAID` cho thuộc tính `status`.
+For `OrderStatus.PAID`, the handler writes `"P"`. When reading `status_code='P'`, the handler returns `OrderStatus.PAID` for the `status` property.
 
-Nếu muốn chỉ định handler tường minh tại một điểm:
+To specify the handler explicitly at a single site:
 
 ```xml
 <result property="status"
@@ -318,29 +318,29 @@ Nếu muốn chỉ định handler tường minh tại một điểm:
 #{status,jdbcType=VARCHAR,typeHandler=example.order.persistence.handler.OrderStatusTypeHandler}
 ```
 
-Đây là các dạng thay thế cho mapping tương ứng, không phải yêu cầu viết lặp cả hai cách trên cùng một thuộc tính. Dùng tên đầy đủ cho handler cũng giúp phân biệt nó với alias của model kết quả.
+These are alternative forms for their respective mappings, not a requirement to repeat both on the same property. Using the fully qualified name for the handler also distinguishes it from result model aliases.
 
-## 9. Quét package không đồng nghĩa Spring dependency injection
+## 9. Package Scanning Does Not Mean Spring Dependency Injection
 
-Khi MyBatis tạo handler từ lớp tìm thấy trong package, không nên mặc định rằng đối tượng đó đã đi qua đầy đủ vòng đời bean Spring. Một field `@Autowired` hoặc constructor cần service bên ngoài có thể không được xử lý như khi tạo bean thông thường.
+When MyBatis instantiates a handler discovered by package scanning, do not assume that object passed through the full Spring bean lifecycle. An `@Autowired` field or a constructor needing external services may not be processed as in a normal Spring bean.
 
-Với handler thuần chuyển đổi dữ liệu, giữ triển khai đơn giản và không phụ thuộc service thường là lựa chọn dễ kiểm soát nhất.
+For pure data-conversion handlers, keeping the implementation simple and free of service dependencies is usually the easiest approach to control.
 
-Nếu handler thực sự cần được Spring tạo, starter có cơ chế tích hợp các bean `TypeHandler` phù hợp. Khi dùng cách đó, cần xác định rõ nơi đăng ký và tránh quét lại cùng lớp theo một đường khác gây nhiều instance hoặc ghi đè đăng ký ngoài ý muốn.
+If a handler genuinely needs to be created by Spring, the starter has mechanisms to integrate matching `TypeHandler` beans. When using that approach, define one registration owner clearly and avoid re-scanning the same class via another path that could create multiple instances or unintentional overrides.
 
-Trong cấu hình factory thủ công, việc một `TypeHandler` là bean Spring chưa đủ chứng minh nó được đưa vào registry của mọi factory. Mã tạo factory phải liên kết các handler mong muốn.
+In manual factory configuration, a `TypeHandler` being a Spring bean does not prove it was added to every factory's registry. The factory creation code must register the desired handlers.
 
-## 10. Nhiều SqlSessionFactory
+## 10. Multiple SqlSessionFactories
 
-Mỗi factory có một cấu hình MyBatis cùng registry riêng. Một alias hoặc handler được đăng ký vào factory A không tự xuất hiện trong factory B.
+Each factory has its own MyBatis configuration and registries. An alias or handler registered on factory A does not automatically appear in factory B.
 
-Ví dụ một factory đọc dữ liệu bán hàng và một factory đọc báo cáo có thể cần những package handler khác nhau. Khi tự tạo từng factory, cấu hình tường minh các package hoặc handler cho mỗi bên.
+For instance, a factory reading sales data and a factory reading reports may require different handler packages. When creating each factory manually, configure packages or handlers explicitly for each.
 
-Đừng dùng một cấu hình package toàn cục như lời bảo đảm rằng mọi nguồn dữ liệu trong ứng dụng đều có cùng registry. Trước hết, xác định Mapper đang dùng factory nào qua cấu hình scan và template.
+Do not treat a global package property as a guarantee that all data sources in the application share the same registry. First, verify which factory a Mapper uses via scan and template configuration.
 
-## 11. Kiểm tra registry thực tế
+## 11. Inspecting the Actual Registry
 
-Có thể kiểm tra cấu hình của factory đang phục vụ Mapper:
+You can inspect the configuration of the factory serving a Mapper:
 
 ```java
 Configuration configuration = sqlSessionFactory.getConfiguration();
@@ -352,46 +352,46 @@ TypeHandler<OrderStatus> handler = configuration.getTypeHandlerRegistry()
         .getTypeHandler(OrderStatus.class, JdbcType.VARCHAR);
 
 System.out.println(orderType.getName());
-System.out.println(handler == null ? "Không có handler" : handler.getClass().getName());
+System.out.println(handler == null ? "No handler" : handler.getClass().getName());
 ```
 
-`Configuration` ở đây là `org.apache.ibatis.session.Configuration`, không phải annotation cấu hình của Spring. `TypeHandler` và `JdbcType` thuộc `org.apache.ibatis.type`.
+`Configuration` here is `org.apache.ibatis.session.Configuration`, not Spring's configuration annotation. `TypeHandler` and `JdbcType` belong to `org.apache.ibatis.type`.
 
-Nếu dùng `@Alias("orderSnapshot")`, cần tra cứu đúng alias đã chọn. Kiểm tra registry xác nhận việc đăng ký nhưng chưa thay thế thử nghiệm đọc/ghi, bởi statement vẫn có thể chọn mapping hoặc handler khác tường minh.
+If using `@Alias("orderSnapshot")`, look up that chosen alias instead. Registry checks confirm registration, though they do not replace read/write tests because statements can still explicitly pick a different mapping or handler.
 
-## 12. Kiểm chứng chuyển đổi hai chiều
+## 12. Verifying Bidirectional Conversion
 
-Một thử nghiệm tích hợp nên xác nhận cả dữ liệu JDBC và đối tượng Java:
+An integration test should verify both JDBC data and Java objects:
 
-| Kịch bản | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 |---|---|
-| Ghi `OrderStatus.NEW` | Cột nhận mã `N`, không phải tên enum `NEW` |
-| Đọc mã `P` | Thuộc tính nhận `OrderStatus.PAID` |
-| Đọc SQL `NULL` khi schema cho phép | Thuộc tính nhận `null` theo hợp đồng |
-| Đọc mã không hợp lệ | Báo lỗi có ngữ cảnh, không âm thầm đổi sang trạng thái khác |
-| Dùng alias trong resultMap | Factory phân giải đúng lớp model |
-| Có nhiều factory | Mỗi Mapper dùng registry của factory được chỉ định |
+| Write `OrderStatus.NEW` | Column stores code `N`, not enum name `NEW` |
+| Read code `P` | Property receives `OrderStatus.PAID` |
+| Read SQL `NULL` when schema allows | Property receives `null` per contract |
+| Read invalid code | Throws contextual error rather than silently converting to another status |
+| Use alias in `resultMap` | Factory resolves the right model class |
+| Multiple factories | Each Mapper uses the designated factory's registry |
 
-Khi kiểm tra ghi rồi đọc lại qua MyBatis, nên tránh để local cache che mất lần truy vấn đọc cần quan sát. Có thể đọc bằng phiên/giao dịch mới sau khi hoàn tất ghi, hoặc kiểm tra trực tiếp cột bằng một công cụ JDBC thích hợp trong phép thử.
+When writing and then reading back via MyBatis, avoid letting the local cache mask the read query being observed. Read in a new session/transaction after writing completes, or inspect the column directly using an appropriate JDBC tool in the test.
 
-Chỉ kiểm tra `insert` không ném lỗi chưa đủ: handler sai vẫn có thể ghi một chuỗi hợp lệ về mặt SQL nhưng sai mã nghiệp vụ. Cần kiểm tra giá trị thực sự được lưu và giá trị Java nhận lại.
+Checking only that `insert` throws no exception is insufficient: a wrong handler can still write a SQL-valid string with the wrong business code. Inspect the actual stored value and the returned Java value.
 
-## 13. Các lỗi cấu hình thường gặp
+## 13. Common Configuration Mistakes
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Không phân giải được alias | Tên package, `@Alias`, classpath và factory thực tế |
-| Lỗi alias đã được ánh xạ | Các lớp trùng tên đơn giản hoặc alias trùng không phân biệt hoa/thường |
-| Enum được lưu thành tên thay vì mã | Handler có được đăng ký và được chọn cho tham số không |
-| Ghi đúng nhưng đọc sai | ResultMap, Java type/JDBC type và các hàm `getNullableResult` |
-| Handler có field dependency bằng null | Đối tượng có thực sự do Spring tạo hay do package scan của MyBatis tạo |
-| Chỉ một nguồn dữ liệu hoạt động | Registry của từng factory và Mapper scan tương ứng |
-| Thêm YAML nhưng hành vi không đổi | Factory thủ công hoặc nguồn cấu hình khác đang được dùng |
+| Cannot resolve alias | Package name, `@Alias`, classpath, and actual factory |
+| Alias already mapped error | Classes with same simple name or case-insensitive alias collision |
+| Enum stored as name instead of code | Whether handler is registered and selected for the parameter |
+| Write works but read fails | `resultMap`, Java type/JDBC type, and `getNullableResult` methods |
+| Handler dependency field is null | Whether object was created by Spring or by MyBatis package scan |
+| Only one data source works | Registry of each factory and corresponding Mapper scan |
+| Adding YAML does not change behavior | Manual factory or another config source is in use |
 
-Tách riêng ba câu hỏi khi chẩn đoán: lớp có được tìm thấy không, nó có được đăng ký vào đúng registry không và statement có chọn nó không. Mỗi bước có thể đúng trong khi bước tiếp theo vẫn sai.
+Separate three questions when diagnosing: was the class found, was it registered into the right registry, and did the statement select it? Each step can succeed while the next step still fails.
 
-## 14. Nguyên tắc tổ chức package
+## 14. Package Organization Principles
 
-Đặt model có alias trong phạm vi dễ kiểm soát, đặt handler ở package chuyên biệt và ghi rõ hợp đồng chuyển đổi của mỗi handler. Dùng alias để làm XML dễ đọc, nhưng giữ tên đủ phân biệt giữa các miền dữ liệu.
+Keep aliased models in controllable scopes, place handlers in dedicated packages, and document each handler's conversion contract. Use aliases to keep XML readable, while keeping names distinct across data domains.
 
-Với TypeHandler, ưu tiên quy tắc chuyển đổi hai chiều rõ ràng, xử lý null và dữ liệu không hợp lệ có chủ đích. Sau khi đăng ký package, kiểm chứng bằng factory và SQL thật để bảo đảm cấu hình không chỉ tồn tại trong YAML mà đã tham gia đúng vào quá trình ánh xạ của ứng dụng.
+For `TypeHandler`s, prefer clear bidirectional rules and intentional handling of nulls and invalid data. After registering packages, verify with the real factory and real SQL to ensure configuration does not merely sit in YAML, but actually participates in the application's mapping path.

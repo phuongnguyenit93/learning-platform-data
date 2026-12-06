@@ -1,120 +1,120 @@
-# Quan sát thread pool, connection pool và hàng chờ
+# Observing Thread Pools, Connection Pools, and Queues
 
-Một REST API có thể vẫn trả `200 OK` cho đa số request nhưng độ trễ tăng dần, sau đó bất ngờ xuất hiện `503 Service Unavailable` và timeout. CPU chưa chắc cao, database chưa chắc ngừng hoạt động. Nguyên nhân có thể là **thread xử lý request bị chiếm hết**, **connection pool đang chờ mượn kết nối**, hoặc **hàng chờ công việc tăng nhanh hơn tốc độ xử lý**. Nếu chỉ quan sát mỗi lượng request và mã lỗi HTTP, rất khó biết hệ thống nghẽn ở đâu.
+A REST API may still return `200 OK` for most requests while latency climbs steadily, then abruptly erupt with `503 Service Unavailable` and timeouts. CPU need not be high, nor the database down. The culprit may be **exhausted request worker threads**, **threads queued waiting for database connections**, or **job queues growing faster than workers drain them**. Observing only request rates and HTTP error codes makes it very hard to locate the bottleneck.
 
-Trong mô-đun **INTEGRATION_API_REST**, các resource, URI, phương thức và mã trạng thái HTTP tạo thành hợp đồng của API. Chương **Quan sát hệ thống** mở rộng hợp đồng ấy sang hành vi khi chịu tải: muốn API có latency, phân trang, cache, idempotency, phân quyền và xử lý lỗi đáng tin cậy, người vận hành phải quan sát được **mức sử dụng tài nguyên, thời gian chờ, tình trạng bão hòa và cách hệ thống từ chối tải quá khả năng**. Bài này tập trung vào Java/Spring Boot, Micrometer, Actuator, Prometheus và các tác vụ REST có đồng bộ hoặc bất đồng bộ.
+In the **INTEGRATION_API_REST** module, resources, URIs, methods, and HTTP status codes define the API contract. The **Observability** chapter extends that contract to behavior under load: for latency, pagination, caching, idempotency, authorization, and error handling to remain reliable, operators must observe **resource utilization, wait times, saturation, and overload rejection behavior**. This lesson focuses on Java/Spring Boot, Micrometer, Actuator, Prometheus, and synchronous or asynchronous REST workloads.
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **thread pool**, **connection pool**, **queue trong bộ nhớ** và **hàng chờ bền vững** như database/broker.
-2. Đọc và diễn giải đúng các chỉ số *active*, *idle*, *pending*, *queue depth*, *oldest age*, *wait duration*, *rejection*, *throughput* và *latency*.
-3. Cấu hình quan sát executor, HikariCP và HTTP server ở Spring Boot; viết các truy vấn PromQL cơ bản và liên kết metric với log/trace.
-4. Nhận biết bão hòa, thread starvation, connection leak, head-of-line blocking và backlog tăng liên tục; tránh kết luận sai từ một gauge đơn lẻ.
-5. Thiết kế bounded queue, timeout, backpressure, HTTP `429`/`503`/`202`, retry có giới hạn và cảnh báo gắn với SLO.
-6. Kiểm thử bão hòa một cách có kiểm soát, xây runbook và bảo vệ dữ liệu trong hệ thống quan sát.
+1. Distinguish **thread pools**, **connection pools**, **in-memory queues**, and **durable queues** (databases, brokers).
+2. Read and interpret *active*, *idle*, *pending*, *queue depth*, *oldest age*, *wait duration*, *rejections*, *throughput*, and *latency*.
+3. Configure executor, HikariCP, and HTTP server observability in Spring Boot; write core PromQL queries and correlate metrics with logs and traces.
+4. Spot saturation, thread starvation, connection leaks, head-of-line blocking, and unbounded backlog growth without jumping to conclusions from a single gauge.
+5. Design bounded queues, timeouts, backpressure, HTTP `429`/`503`/`202`, bounded retries, and SLO-aligned alerts.
+6. Test saturation in a controlled manner, build runbooks, and safeguard sensitive data inside observability systems.
 
-Giả sử `POST /api/v1/orders` cần kiểm tra tồn kho, ghi đơn hàng và gửi công việc thông báo. Kiến trúc điển hình:
+Suppose `POST /api/v1/orders` must check inventory, persist the order, and dispatch a notification job. Typical architecture:
 
 ~~~mermaid
 flowchart LR
     C["Client / Gateway"] -->|"HTTP request"| T["Request thread pool"]
     T -->|"SQL"| P["HikariCP connection pool"]
     P --> D[("Database")]
-    T -->|"Ghi job/outbox"| Q[("Hàng chờ bền vững")]
+    T -->|"Write job/outbox"| Q[("Durable queue")]
     Q --> W["Worker / Executor"]
-    W --> S["Email / API đối tác"]
+    W --> S["Email / Partner API"]
     M["Metrics + Logs + Traces"] -.-> T
     M -.-> P
     M -.-> Q
     M -.-> W
 ~~~
 
-Khi API chậm, câu hỏi đầu tiên không phải “tăng `maxThreads` lên bao nhiêu?” mà là **request đang mất thời gian ở đoạn nào**. Tăng thread hoặc số connection sai chỗ có thể khiến database nghẽn nặng hơn.
+When the API slows down, the first question is not "how high should we raise `maxThreads`?" but **where requests are spending time**. Raising thread or connection limits in the wrong layer can overload the database even worse.
 
-## 2. Bốn loại tài nguyên và ý nghĩa của “đang chờ”
+## 2. Four Resource Types and What "Waiting" Means
 
-| Thành phần | Đơn vị tài nguyên | Điều gì được xếp hàng/chờ? | Số liệu quan trọng |
+| Component | Resource Unit | What Queues or Waits? | Key Metrics |
 | --- | --- | --- | --- |
-| HTTP server (Tomcat/Jetty/Undertow) | Worker thread và năng lực xử lý kết nối | Request/kết nối chờ được phục vụ tùy server/connector | Busy/current/max threads, active requests, request latency, 5xx, thời gian chờ nếu instrument được |
-| Application executor (`ThreadPoolTaskExecutor`) | Thread chạy task và queue | Task đã nhận nhưng chưa bắt đầu chạy | Active, pool size, max size, queued, queue remaining, rejected, task wait/run time |
-| Database pool (`HikariCP`) | Connection DB có giới hạn | Thread chờ mượn connection trước khi query | Active, idle, total/max, pending, acquire time, timeout count, connection usage |
-| Hàng chờ bền vững (DB job, RabbitMQ, Kafka...) | Job/message/partition/consumer | Công việc chưa xử lý hoặc đang xử lý nhưng chưa ack | Ready/backlog, in-flight, oldest age, enqueue/dequeue rate, consumer lag, retry, DLQ |
+| HTTP server (Tomcat/Jetty/Undertow) | Worker threads and connection capacity | Requests/connections awaiting service per server/connector | Busy/current/max threads, active requests, request latency, 5xx, wait time if instrumented |
+| Application executor (`ThreadPoolTaskExecutor`) | Worker threads and task queue | Accepted tasks not yet started | Active, pool size, max size, queued, queue remaining, rejected, task wait/run time |
+| Database pool (`HikariCP`) | Bounded DB connections | Threads waiting to borrow a connection before SQL | Active, idle, total/max, pending, acquire time, timeout count, connection usage |
+| Durable queue (DB jobs, RabbitMQ, Kafka...) | Jobs/messages/partitions/consumers | Pending or unacknowledged work | Ready/backlog, in-flight, oldest age, enqueue/dequeue rate, consumer lag, retries, DLQ |
 
-**Không đồng nhất các queue:** hàng chờ của executor trong JVM có thể biến mất khi process bị kill; hàng chờ bền vững có thể tồn tại qua restart. Pending connection của Hikari là **người đang đợi mượn connection**, không phải số SQL query bị khóa trong database. Kafka consumer lag là chênh lệch offset theo nhóm consumer/partition, không phải lúc nào cũng tương đương số tác vụ nghiệp vụ đang chờ.
+**Do not conflate queue types:** an in-JVM executor queue vanishes if the process is killed, whereas durable queues survive restarts. Hikari `pending` counts **threads waiting to borrow a connection**, not locked SQL queries inside the DB. Kafka consumer lag measures offset delta per consumer group/partition, which does not always map one-to-one to pending business tasks.
 
-### 2.1. Thread pool của HTTP server
+### 2.1. HTTP Server Thread Pool
 
-Với ứng dụng **Spring MVC** dùng servlet container, request thường chiếm một worker thread khi xử lý đồng bộ. Nếu service gọi một API bên ngoài và chờ phản hồi, thread có thể bị giữ dù CPU thấp. Khi số thread bận tiệm cận giới hạn, request mới có thể phải chờ tại connector/OS/proxy hoặc bị từ chối/timeout; chi tiết phụ thuộc container, connector và cấu hình hàng chờ.
+In **Spring MVC** on a Servlet container, synchronous requests typically hold one worker thread during execution. Calling an external API synchronously keeps that thread occupied even while CPU stays low. As busy threads approach the cap, incoming requests queue at the connector/OS/proxy or fail with rejections/timeouts depending on container, connector, and queue configuration.
 
-Một ứng dụng **Spring WebFlux** dùng event loop có mô hình khác: chặn event loop bằng JDBC blocking, `Thread.sleep` hay gọi HTTP blocking có thể làm nghẽn rất nhiều request dù số thread ít. Với WebFlux, phải quan sát event-loop blocking, scheduler, pending tasks, HTTP client connection pool và độ trễ event loop; không bê nguyên công thức “tăng Tomcat worker threads” sang Netty.
+**Spring WebFlux** runs on an event loop with different dynamics: blocking an event-loop thread via JDBC, `Thread.sleep`, or blocking HTTP calls stalls many concurrent requests despite few threads. In WebFlux, monitor event-loop blocking, schedulers, pending tasks, HTTP client connection pools, and event-loop delay rather than applying "raise Tomcat worker threads" rules to Netty.
 
-### 2.2. Executor dành cho tác vụ nền
+### 2.2. Background Task Executors
 
-`ThreadPoolTaskExecutor` thường dùng cho `@Async`, công việc I/O độc lập hoặc xử lý bên ngoài luồng request. Các trạng thái cần phân biệt:
+`ThreadPoolTaskExecutor` commonly backs `@Async`, independent I/O, or off-request processing. Key states:
 
-- **Active threads:** số thread đang thực thi task tại thời điểm đo, không phải tổng thread được tạo.
-- **Pool size:** số worker thread hiện tồn tại; có thể nhỏ hơn max.
-- **Queue size/depth:** số task đã được chấp nhận nhưng chưa bắt đầu; không bao gồm task đang chạy.
-- **Remaining capacity:** số vị trí còn lại trong queue giới hạn; nếu queue không giới hạn, giá trị này ít hữu ích cho quyết định overload.
-- **Rejected tasks:** task không được nhận khi executor đã đóng hoặc đã bão hòa; cần có chỉ số counter riêng và cơ chế xử lý thất bại.
-- **Task wait time:** thời gian từ lúc enqueue tới khi bắt đầu; thường là triệu chứng backlog tốt hơn `queue size` đơn thuần.
+- **Active threads:** threads currently executing tasks at sample time, not total created threads.
+- **Pool size:** current live worker threads; may sit below `maxPoolSize`.
+- **Queue size/depth:** accepted tasks waiting to start; excludes currently running tasks.
+- **Remaining capacity:** remaining slots in a bounded queue; unbounded queues make this unhelpful for overload decisions.
+- **Rejected tasks:** tasks refused when the executor is shut down or saturated; track with a dedicated counter and failure handler.
+- **Task wait time:** duration from enqueue to execution start; often a better backlog indicator than raw `queue size`.
 
-Trong `ThreadPoolExecutor` truyền thống, khi core threads đã bận, queue thường được lấp trước khi pool tăng lên `maxPoolSize`. Vì vậy `active≈corePoolSize` và queue đang tăng **không tự động có nghĩa** cấu hình `maxPoolSize` đã được dùng hết. Nếu `queueCapacity` quá lớn, executor có thể hầu như không tăng thread vượt core mà đổi lại latency chờ lâu.
+In standard `ThreadPoolExecutor`, once core threads are busy, tasks fill the queue before the pool scales toward `maxPoolSize`. Thus `active ≈ corePoolSize` with a growing queue **does not automatically mean** `maxPoolSize` was reached. Setting `queueCapacity` too large can prevent scaling past core threads at all, trading away latency for huge queue waits.
 
-### 2.3. Connection pool không phải thread pool
+### 2.3. Connection Pools Are Not Thread Pools
 
-HikariCP cho nhiều request mượn một tập connection JDBC. Một thread có thể đang bận chờ connection; việc tăng thread HTTP sẽ chỉ tạo thêm **người đợi**, không tạo thêm khả năng truy vấn database.
+HikariCP shares a fixed set of JDBC connections across requests. Threads can block waiting for connections; adding more HTTP threads only adds **more waiters** without increasing database query throughput.
 
-Ví dụ: pool tối đa 20 connection, cả 20 đang được mượn và 12 request khác đang chờ. `active=20`, `idle=0`, `pending=12` là dấu hiệu tranh chấp pool; nhưng nguyên nhân gốc có thể là SQL chậm, transaction giữ lock quá lâu, rò connection, query chạy quá lâu hoặc pool được đặt quá nhỏ so với throughput. Cần kết hợp với DB slow query, transaction duration và lock/wait metrics để phân biệt.
+Example: max pool is 20, all 20 connections are checked out, and 12 threads wait (`active=20`, `idle=0`, `pending=12`). This shows pool contention, yet the root cause might be slow SQL, long lock-holding transactions, connection leaks, long-running queries, or an undersized pool relative to throughput. Cross-check DB slow queries, transaction durations, and lock/wait metrics to tell them apart.
 
-## 3. Từ số liệu đến câu hỏi vận hành
+## 3. From Metrics to Operational Questions
 
-Nên phân tích pool/queue bằng ba nhóm tín hiệu:
+Analyze pools and queues through three signal groups:
 
-| Nhóm | Ví dụ | Câu hỏi trả lời |
+| Group | Examples | Question Answered |
 | --- | --- | --- |
-| **Nhu cầu (demand)** | Request rate, enqueue rate, inflight request, task submitted | Bao nhiêu công việc đến? Có burst/tăng đột biến? |
-| **Khả năng phục vụ (service)** | Completed tasks/s, dequeue/ack rate, query duration, worker throughput | Hệ thống giải quyết được bao nhiêu công việc? |
-| **Tắc nghẽn (saturation)** | Active/max, pending acquires, queue size/age, rejected, timeout | Đang ở ngưỡng nào, người gọi phải chờ bao lâu, có ai bị từ chối? |
+| **Demand** | Request rate, enqueue rate, in-flight requests, tasks submitted | How much work is arriving? Are there bursts/spikes? |
+| **Service capacity** | Completed tasks/s, dequeue/ack rate, query duration, worker throughput | How much work is the system completing? |
+| **Saturation** | Active/max, pending acquires, queue size/age, rejections, timeouts | How close to limits, how long do callers wait, and are tasks rejected? |
 
-Khi request rate tăng, queue depth tăng chưa đủ để kết luận hệ thống quá tải bền vững: có thể đó chỉ là burst ngắn rồi được xử lý hết. Dấu hiệu đáng lo hơn là **tốc độ nhận liên tục lớn hơn tốc độ hoàn tất**, tuổi job già đi và latency của người dùng tăng.
+Rising queue depth during a demand spike does not prove sustained overload by itself: a brief burst may drain quickly. The red flag is **arrival rate persistently exceeding completion rate**, aging queued jobs, and climbing user latency.
 
-### 3.1. Little's Law và các giới hạn
+### 3.1. Little's Law and Its Limits
 
-Với hệ thống ở trạng thái ổn định:
+In a steady-state system:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số công việc trung bình đang ở trong hệ thống, `λ` là throughput trung bình (công việc/giây), `W` là thời gian trung bình của một công việc từ vào đến ra. Ví dụ nếu throughput là 100 request/giây và thời gian trung bình 0,2 giây, số request đồng thời trung bình xấp xỉ 20.
+where `L` is average work items inside the system, `λ` is average throughput (items/second), and `W` is average time spent from entry to exit. At 100 req/s and 0.2 s average duration, average concurrency is roughly 20.
 
-Đây **không phải công thức chọn số thread tối ưu**: nó giả định hệ ổn định trong khoảng quan sát và dùng trung bình, không mô tả trực tiếp p99 latency, burst, priority queue, blocking DB hoặc retry storm. Nếu throughput không theo kịp arrival rate, backlog tăng thì hệ không còn ổn định; suy luận bằng trung bình dài hạn có thể gây hiểu lầm.
+This is **not a formula for picking optimal thread counts**: it assumes steady state over the window and relies on averages, ignoring p99 latency, bursts, priority queues, DB blocking, and retry storms. Whenever arrival outpaces throughput and backlogs grow, steady state fails and long-term averages mislead.
 
-### 3.2. Hàng chờ phải đo cả độ sâu và độ tuổi
+### 3.2. Queues Must Track Both Depth and Age
 
-Ví dụ một queue có 10.000 job: nếu consumer xử lý 100.000 job/giây thì queue có thể tiêu hết rất nhanh. Ngược lại, queue chỉ còn 5 job nhưng job cũ nhất chờ hàng giờ là dấu hiệu **kẹt phân vùng, lỗi retry lặp hoặc worker không xử lý đúng loại công việc**. Do đó nên ghi nhận:
+A queue with 10,000 jobs drains quickly if consumers process 100,000/s. Conversely, a queue with just 5 jobs where the oldest has waited for hours signals **stuck partitions, repeated retry loops, or missing worker types**. Track:
 
-- `queue_depth` hoặc lag tại thời điểm đo;
-- `oldest_job_age_seconds`, `enqueue_to_start_seconds` và `end_to_end_processing_seconds`;
-- tốc độ enqueue, start, complete, retry, fail, dead-letter;
-- số consumer/worker đang hoạt động và các phân vùng không có tiến triển;
-- kích thước và số lần retry phân theo **loại job hữu hạn**, không theo mỗi job ID.
+- `queue_depth` or lag at sample time;
+- `oldest_job_age_seconds`, `enqueue_to_start_seconds`, and `end_to_end_processing_seconds`;
+- enqueue, start, completion, retry, failure, and dead-letter rates;
+- active consumer/worker counts and stalled partitions;
+- retry counts and queue sizes grouped by **bounded job type**, never per job ID.
 
-Độ tuổi có thể tính bằng thời gian xử lý thực tế hoặc timestamp enqueue trong payload/database; cần đồng bộ clock, xác định timezone và cách xử lý job đang retry. Nếu `oldest_job_age` không có khi queue rỗng, hệ giám sát phải phân biệt **“không có sample”** với “giá trị 0” thay vì tự suy ra worker đã khỏe.
+Compute age from execution timestamps or enqueue timestamps persisted in the payload/database, mindful of clock sync, timezones, and scheduled retries. When a queue is empty and `oldest_job_age` has no items, monitoring must distinguish **"no sample"** from "zero age" rather than assuming workers are healthy blindly.
 
-## 4. Instrumentation Spring Boot: điểm bắt đầu
+## 4. Spring Boot Instrumentation: Where to Start
 
-Với Spring Boot 3, thường dùng **Spring Boot Actuator + Micrometer** và registry xuất Prometheus. Thêm dependency phù hợp phiên bản dự án:
+In Spring Boot 3, use **Spring Boot Actuator + Micrometer** with the Prometheus registry. Add dependencies matching your project's versions:
 
 ~~~text
 org.springframework.boot:spring-boot-starter-actuator
 io.micrometer:micrometer-registry-prometheus
 ~~~
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 management:
@@ -136,38 +136,38 @@ spring:
       connection-timeout: 2000
 ~~~
 
-Đây là **cấu hình minh họa**, không phải giá trị sizing cho mọi ứng dụng. `connection-timeout` của Hikari là thời gian đợi để **mượn connection**; nó không phải timeout thực thi SQL hay deadline tổng của request. Khi bật HTTP histogram, Prometheus có thể truy vấn phân bố latency; việc bật histogram có chi phí cardinality/storage nên chỉ bật cho những metric và nhãn có giá trị.
+This is **illustrative configuration**, not universal sizing advice. Hikari's `connection-timeout` caps how long a thread waits to **borrow a connection**—it is neither SQL query timeout nor total request deadline. Enabling HTTP histograms supports Prometheus quantile queries at higher cardinality/storage cost, so enable histograms selectively on high-value metrics and tags.
 
-Endpoint `/actuator/prometheus` cần được **giới hạn bằng network policy, xác thực và quyền truy cập phù hợp**, không tùy tiện công khai trên Internet. Tương tự, chỉ expose management endpoint thực sự cần cho monitoring; `env`, `heapdump`, `configprops` và các endpoint có dữ liệu nhạy cảm phải được khóa chặt. Nếu triển khai management port riêng, cần bảo vệ port đó ở cả reverse proxy và mạng.
+Restrict `/actuator/prometheus` via **network policies, authentication, and authorization**—never expose it publicly to the Internet. Expose only strictly necessary management endpoints; lock down `env`, `heapdump`, `configprops`, and sensitive endpoints tightly. If running management on a dedicated port, secure that port at both reverse proxy and network layers.
 
-### 4.1. Xác minh meter thực tế thay vì dựa vào tên thuộc trí nhớ
+### 4.1. Verify Actual Emitted Meters Instead of Trusting Memory
 
-Tên metric và tập metric được xuất có thể khác theo:
+Metric names and availability vary with:
 
-- phiên bản Spring Boot/Micrometer/container;
-- servlet container là Tomcat/Jetty/Undertow hay WebFlux/Netty;
-- có bật binders, HikariCP, registry và actuator hay không;
-- meter được đăng ký sau khi bean tạo xong, và Prometheus chỉ hiện series khi đã có sample.
+- Spring Boot, Micrometer, and container versions;
+- Servlet container (Tomcat/Jetty/Undertow) vs. WebFlux/Netty;
+- active binders, HikariCP, registries, and Actuator setup;
+- bean initialization timing, plus Prometheus omitting series until at least one sample exists.
 
-Khi vận hành, đối chiếu `/actuator/metrics` trong môi trường được bảo vệ với `/actuator/prometheus` hoặc registry đang dùng. Tên dấu chấm của Micrometer khi sang Prometheus thường được chuyển thành dấu gạch dưới; timer và counter có thêm hậu tố như `_seconds_count`, `_seconds_sum`, `_total` theo convention exporter.
+In operations, cross-check `/actuator/metrics` in a secured environment with `/actuator/prometheus` or your registry. Micrometer dots become underscores in Prometheus, and timers/counters add suffixes such as `_seconds_count`, `_seconds_sum`, and `_total` per exporter conventions.
 
-Ví dụ một số nhóm thường gặp:
+Common meter groups:
 
-| Nguồn | Metric/Meter thường gặp | Ý nghĩa |
+| Source | Common Metric / Meter | Meaning |
 | --- | --- | --- |
-| Spring MVC | `http.server.requests` | Số request, latency, status và URI template |
-| JVM | `jvm.threads.live`, `jvm.threads.states`, `jvm.threads.peak` | Số lượng và trạng thái thread JVM, **không trực tiếp** là saturation một pool |
-| HikariCP | `hikaricp.connections.active`, `idle`, `pending`, `max` | Trạng thái mượn/trả connection và người đợi |
-| HikariCP | `hikaricp.connections.acquire`, `usage`, `timeout` | Thời gian mượn/giữ connection, lỗi hết thời gian đợi tùy phiên bản |
-| Tomcat (khi binder/registry phù hợp) | `tomcat.threads.busy`, `tomcat.threads.current` | Thread servlet container đang bận và hiện có |
-| Executor (khi được instrument) | `executor.active`, `executor.queued`, `executor.pool.size` | Các giá trị của pool/queue có tên và tag theo binder |
-| HTTP client/broker | Metric theo thư viện client và binder | Connection leased/pending, latency, lag, retry, error |
+| Spring MVC | `http.server.requests` | Request counts, latency, status, and URI template |
+| JVM | `jvm.threads.live`, `jvm.threads.states`, `jvm.threads.peak` | JVM thread counts and states—**not directly** one pool's saturation |
+| HikariCP | `hikaricp.connections.active`, `idle`, `pending`, `max` | Borrowed/idle connections and waiting callers |
+| HikariCP | `hikaricp.connections.acquire`, `usage`, `timeout` | Borrow wait, hold duration, and acquire timeouts by version |
+| Tomcat (with matching binder/registry) | `tomcat.threads.busy`, `tomcat.threads.current` | Busy and live servlet container threads |
+| Executor (when instrumented) | `executor.active`, `executor.queued`, `executor.pool.size` | Pool and queue metrics tagged per binder |
+| HTTP client / broker | Library- and binder-specific meters | Leased/pending connections, latency, lag, retries, errors |
 
-**Đừng cố gắng tạo dashboard dựa trên metric không tồn tại.** Kiểm tra sự hiện diện của series, đơn vị đo (giây/millisecond), nhãn, giá trị và cách cập nhật trước khi viết rule cảnh báo.
+**Never build dashboards around nonexistent metrics.** Verify series presence, units (seconds vs. milliseconds), tags, values, and update behavior before writing alerts.
 
-## 5. Quan sát ThreadPoolTaskExecutor trong Spring
+## 5. Observing `ThreadPoolTaskExecutor` in Spring
 
-Giả sử tác vụ thông báo đơn hàng được xử lý bởi một pool riêng. Cấu hình giới hạn số thread và queue:
+Suppose order notifications run on a dedicated bounded pool and queue:
 
 ~~~java
 @Configuration
@@ -189,13 +189,13 @@ public class OrderExecutorConfig {
 }
 ~~~
 
-Các import chính thuộc `org.springframework.scheduling.*`, `org.springframework.context.annotation.*`, `java.util.concurrent.ThreadPoolExecutor`. Spring quản lý lifecycle của bean và khởi tạo executor; code không nên tự gọi `initialize()` lần nữa nếu framework đã thực hiện. Các con số chỉ dành cho ví dụ và phải được load test theo tài nguyên thực tế.
+Core imports come from `org.springframework.scheduling.*`, `org.springframework.context.annotation.*`, and `java.util.concurrent.ThreadPoolExecutor`. Spring manages bean lifecycle and calls initialization; avoid calling `initialize()` manually if managed by Spring. Sizing numbers are illustrative and require load testing against real resources.
 
-Khi `corePoolSize=8` và `queueCapacity=64`, đến khi các core thread bận, task mới thường vào queue trước. Executor có thể bắt đầu thêm thread vượt core khi queue đầy, tối đa 16; sau đó request submit có thể bị từ chối. `AbortPolicy` tạo tín hiệu rõ ràng thay vì âm thầm bỏ task. Nếu dùng `CallerRunsPolicy`, task có thể chạy trên thread gửi việc — với request HTTP, điều này làm kéo dài latency; với event-loop thread còn nguy hiểm hơn. Hãy đánh giá rõ chính sách overload trước khi chọn.
+With `corePoolSize=8` and `queueCapacity=64`, once 8 core threads are busy, new tasks enqueue first. The pool scales up to 16 only once the queue fills, after which submissions are rejected. `AbortPolicy` emits a clear signal instead of silently discarding tasks. `CallerRunsPolicy` runs tasks on the submitting thread—inflating HTTP latency on request threads and posing severe hazards on event-loop threads. Evaluate overload semantics carefully before picking a handler.
 
-### 5.1. Gắn gauge cho pool cụ thể
+### 5.1. Attaching Gauges to a Specific Pool
 
-Nếu Spring Boot/Micrometer đã tự bind executor này và cho đủ số liệu, ưu tiên dùng các meter có sẵn. Khi cần tên metric ổn định cho ứng dụng, có thể thêm `MeterBinder` quan sát trực tiếp `ThreadPoolExecutor`:
+If Spring Boot/Micrometer already auto-binds this executor with adequate detail, prefer the built-in meters. When stable app-specific metric names are needed, add a `MeterBinder` observing the `ThreadPoolExecutor`:
 
 ~~~java
 @Configuration
@@ -224,13 +224,13 @@ class OrderExecutorMetrics {
 }
 ~~~
 
-Các kiểu `MeterBinder`, `Gauge`, `Tags` thuộc Micrometer. Đảm bảo bean executor đã khởi tạo trước khi gọi `getThreadPoolExecutor()`. Tên và tag `pool="order-io"` là **giá trị hữu hạn**, phù hợp làm metric label; không dùng request ID, customer ID hoặc job ID làm label. Khi exporter Prometheus được cấu hình, các tên tùy chỉnh này thường xuất hiện dưới dạng `app_executor_active`, `app_executor_pool_size`, `app_executor_queue_depth` và `app_executor_queue_remaining`.
+`MeterBinder`, `Gauge`, and `Tags` come from Micrometer. Ensure the executor bean is initialized before `getThreadPoolExecutor()` runs. `pool="order-io"` is a **bounded value** safe for labels; never label by request ID, customer ID, or job ID. With the Prometheus exporter, these typically appear as `app_executor_active`, `app_executor_pool_size`, `app_executor_queue_depth`, and `app_executor_queue_remaining`.
 
-Gauge chỉ là ảnh chụp tại thời điểm scrape; một queue đầy trong vài chục millisecond có thể không xuất hiện nếu scrape mỗi vài giây. Vì vậy cần bổ sung **counter rejected**, **timer thời gian chờ task** và **timer thời gian chạy**, nhất là khi burst ngắn gây lỗi dù `queue_depth` có lúc trông bằng 0.
+Gauges only capture snapshots at scrape time: a queue filling and draining within milliseconds can slip between multi-second scrapes. Pair gauges with a **rejection counter**, a **task wait timer**, and a **task run timer**, especially when brief bursts trigger failures while `queue_depth` reads 0.
 
-### 5.2. Đo queue wait time và task execution time
+### 5.2. Measuring Queue Wait Time and Execution Time
 
-Có thể tạo wrapper quanh tác vụ ở **điểm submit** để đo từ enqueue đến start và từ start đến completion:
+Wrap submissions at the **submit boundary** to time enqueue-to-start and start-to-finish:
 
 ~~~java
 @Component
@@ -270,80 +270,80 @@ public class ObservedTaskSubmitter {
 }
 ~~~
 
-Ví dụ đo được các task **đi qua `ObservedTaskSubmitter`**; nếu code khác gọi executor trực tiếp thì không được đo, cần chuẩn hóa điểm submit hoặc dùng decorator/instrumentation phù hợp. `System.nanoTime()` dành cho **elapsed time**, không dùng làm timestamp giữa các máy. `Timer.Sample` vẫn ghi thời gian chạy khi task ném exception; có thể bổ sung counter thất bại được phân loại bởi loại job hữu hạn.
+This measures tasks **submitted through `ObservedTaskSubmitter`**; direct calls to the executor bypass it unless standardized via a submit wrapper or task decorator. `System.nanoTime()` measures **elapsed time**, never cross-machine timestamps. `Timer.Sample` records runtime even when the task throws; add a failure counter tagged by bounded job type if needed.
 
-Với `@Async` và `void` method, exception không nhất thiết được trả về caller; cần xác định `AsyncUncaughtExceptionHandler`, retry/dead-letter và nơi ghi kết quả. Nếu task đã được nhận nhưng process chết, executor queue trong JVM không có bảo đảm bền vững. Đối với nghiệp vụ bắt buộc phải hoàn tất, cần persisted job hoặc transactional outbox, không chỉ dùng `@Async`.
+With `@Async` `void` methods, exceptions do not automatically propagate to callers; configure an `AsyncUncaughtExceptionHandler`, retries/dead-letter handling, and persistent status storage. If an accepted task resides only in an in-JVM executor queue and the process dies, it is lost. Business work that must complete requires a persisted job or transactional outbox rather than `@Async` alone.
 
-## 6. Quan sát HikariCP và connection pool của HTTP client
+## 6. Observing HikariCP and HTTP Client Connection Pools
 
-### 6.1. HikariCP: active, idle, pending phải đọc cùng nhau
+### 6.1. HikariCP: Read `active`, `idle`, and `pending` Together
 
-Các số liệu HikariCP thường có:
+Common HikariCP metrics:
 
-- **active**: connection đang được mượn; không đồng nghĩa tất cả đang thực thi SQL.
-- **idle**: connection sẵn sàng cho mượn.
-- **total/max**: tổng connection hiện tại và giới hạn được cấu hình; pool có thể đang mở thêm connection nên total chưa đạt max.
-- **pending**: số thread đang đợi connection; tăng liên tục là dấu hiệu pressure.
-- **acquire time**: thời gian chờ lấy connection; tăng trước khi request timeout là tín hiệu sớm.
-- **usage time**: thời gian connection được giữ từ mượn tới trả, không nhất thiết là đúng SQL execution duration.
-- **timeout count**: lần mượn không thành công trong connection timeout, không phải query timeout.
+- **active**: checked-out connections; does not necessarily mean all are executing SQL right now.
+- **idle**: connections available to borrow.
+- **total/max**: current total connections vs. configured cap; the pool may still be opening connections so `total` can sit below `max`.
+- **pending**: threads waiting for a connection; sustained elevation signals pool pressure.
+- **acquire time**: wait time to borrow a connection; rising before request timeouts gives early warning.
+- **usage time**: duration a connection stays checked out from borrow to return—not always identical to SQL execution duration.
+- **timeout count**: borrow attempts failing within `connection-timeout` (not SQL query timeout).
 
-Ví dụ phân tích:
+Diagnostic patterns:
 
-| Quan sát | Khả năng cần điều tra | Bước kiểm tra tiếp theo |
+| Observation | Likely Issue to Investigate | Next Check |
 | --- | --- | --- |
-| `active≈max`, `pending>0`, `idle=0` | Pool bão hòa | SQL/transaction chậm, lock DB, connection leak, pool sizing |
-| `active≈max` nhưng throughput thấp | Connection bị giữ lâu | Long transaction, query plan, network DB, external call trong `@Transactional` |
-| `active` thấp mà API chậm | DB pool có thể không phải bottleneck | Thread pool HTTP, HTTP client, CPU/GC, lock ứng dụng |
-| `pending` tăng, `hikaricp...timeout` tăng | Request không lấy được connection đúng hạn | Theo dõi exception, 5xx và thời gian chờ acquire |
-| `total` tăng giảm liên tục | Connection churn | Max lifetime, idle timeout, DB/network reset, cấu hình Hikari |
+| `active ≈ max`, `pending > 0`, `idle = 0` | Saturated pool | Slow SQL/transactions, DB locks, connection leaks, pool sizing |
+| `active ≈ max` yet low throughput | Connections held too long | Long transactions, query plans, DB network, external calls inside `@Transactional` |
+| Low `active` yet slow API | DB pool is likely not the bottleneck | HTTP thread pool, HTTP client pool, CPU/GC, app locks |
+| Rising `pending` and `hikaricp...timeout` | Requests failing to borrow connections in time | Exceptions, 5xx, and acquire wait times |
+| `total` oscillating constantly | Connection churn | Max lifetime, idle timeout, DB/network resets, Hikari config |
 
-Đừng chỉ tăng `maximumPoolSize` khi thấy pending. Nếu mỗi instance có 30 connection và hệ thống scale lên 10 instance, tổng kết nối tiềm năng là 300, chưa kể các dịch vụ khác và connection dự phòng cho vận hành. DB có giới hạn `max_connections`, RAM cho backend process và khả năng CPU/I/O; quá nhiều kết nối đồng thời đôi khi **giảm** throughput.
+Do not blindly raise `maximumPoolSize` on seeing pending waiters. If each replica allows 30 connections and you scale to 10 replicas, potential DB connections hit 300 before counting other services and admin sessions. Databases cap `max_connections` and spend RAM, CPU, and I/O per connection—too many concurrent connections frequently **degrade** throughput.
 
-### 6.2. Kết hợp database telemetry
+### 6.2. Correlating with Database Telemetry
 
-HikariCP cho biết **khách hàng đang đợi connection**; để tìm nguyên nhân cần nhìn thêm ở database:
+HikariCP shows **callers waiting for connections**; finding why requires database telemetry:
 
-1. Query duration theo câu truy vấn đã chuẩn hóa, execution plan và tần suất gọi.
-2. Số transaction mở lâu, session ở trạng thái idle-in-transaction và lock wait.
-3. Connection/session count theo ứng dụng, CPU/IO, DB disk latency và replication lag nếu liên quan.
-4. Trạng thái DB failover, network timeout, DNS hoặc retry có thể tạo burst reconnect.
-5. Phân tách thời gian **đợi connection**, **chạy SQL**, **map dữ liệu** và **trả response** bằng trace/span hoặc instrumentation.
+1. Normalized query durations, execution plans, and call frequencies.
+2. Long-running transactions, `idle in transaction` sessions, and lock waits.
+3. Per-application session counts, CPU/I/O, disk latency, and replication lag where relevant.
+4. DB failovers, network timeouts, DNS glitches, or reconnect storms.
+5. Traces/spans separating **connection wait**, **SQL execution**, **DTO mapping**, and **response serialization**.
 
-`leakDetectionThreshold` của HikariCP có thể giúp điều tra connection bị giữ lâu, nhưng cần cấu hình thận trọng và dùng tạm thời để tránh log ồn; cảnh báo này có thể là query hợp lệ chậm chứ chưa chứng minh leak. Không ghi stack trace có dữ liệu nhạy cảm ra hệ thống log công khai.
+HikariCP's `leakDetectionThreshold` helps catch long-held connections, though tune it carefully and use selectively to prevent log noise—a warning can stem from a legitimately slow query rather than a true leak. Never dump stack traces carrying sensitive data to broadly readable logs.
 
-### 6.3. HTTP client connection pool
+### 6.3. HTTP Client Connection Pools
 
-REST API còn dùng connection pool khi gọi service khác. Với Apache HttpClient, Reactor Netty hoặc HTTP client có pooling, hãy quan sát:
+REST APIs also pool outbound connections when calling downstream services. For Apache HttpClient, Reactor Netty, or other pooled clients, observe:
 
-- leased/active connections, available/idle, pending acquire;
-- connection acquisition latency và timeout;
-- connect/read/response timeout, TLS handshake failure;
-- request latency, retry count, circuit breaker state và upstream 429/5xx.
+- leased/active connections, available/idle, pending acquires;
+- connection acquisition latency and timeouts;
+- connect/read/response timeouts and TLS handshake failures;
+- request latency, retry counts, circuit breaker states, and upstream `429`/`5xx`.
 
-Tên metric phụ thuộc thư viện và cấu hình. Một HTTP client pool đầy có thể làm request thread chờ và khiến HikariCP **trông hoàn toàn bình thường**. Không gộp metric connection pool HTTP và HikariCP vào một gauge tên `active_connections` không có tag loại pool.
+Metric names vary by library and configuration. An exhausted HTTP client pool stalls request threads while making HikariCP **look completely healthy**. Never merge HTTP client pool counts and HikariCP counts into one untagged `active_connections` gauge.
 
-## 7. Hàng chờ: in-memory, database job và message broker
+## 7. Queues: In-Memory, Database Jobs, and Message Brokers
 
-### 7.1. Hàng chờ executor trong JVM
+### 7.1. In-JVM Executor Queues
 
-Ví dụ `queueCapacity=64` là giới hạn số task chờ trong executor. Nếu process khởi động lại, các task chưa được persist có thể mất. Nếu request `POST /api/v1/orders` trả `202 Accepted` chỉ vì đã gọi `executor.execute(...)`, hệ thống có thể tuyên bố đã nhận công việc dù task biến mất khi restart.
+`queueCapacity=64` bounds tasks held in RAM. If the process restarts, unpersisted tasks vanish. Returning `202 Accepted` from `POST /api/v1/orders` after merely calling `executor.execute(...)` risks confirming acceptance for work that disappears on crash.
 
-Với job quan trọng, nên tạo resource job hoặc outbox **trong database transaction**, commit rồi mới trả `202`. Worker lấy từ hàng chờ bền vững và cập nhật trạng thái. Client có thể gọi `GET /api/v1/jobs/{id}` để xem `QUEUED`, `RUNNING`, `SUCCEEDED`, `FAILED`; worker phải idempotent vì message có thể được chuyển nhiều lần.
+For critical jobs, write a job record or outbox row **inside the database transaction**, commit, and only then return `202`. Workers poll the durable queue and update state. Clients poll `GET /api/v1/jobs/{id}` to observe `QUEUED`, `RUNNING`, `SUCCEEDED`, or `FAILED`; workers must be idempotent because messages can be delivered more than once.
 
-### 7.2. Database-backed job queue
+### 7.2. Database-Backed Job Queues
 
-Các trạng thái nên được đo riêng:
+Measure each state separately:
 
-| Trạng thái | Ý nghĩa | Điều cần quan sát |
+| State | Meaning | What to Observe |
 | --- | --- | --- |
-| `READY/QUEUED` | Job có thể được nhận | Queue depth và tuổi job cũ nhất |
-| `CLAIMED/RUNNING` | Worker đã thuê/claim và đang xử lý | In-flight count, processing duration, lease expiration |
-| `RETRY_SCHEDULED` | Sẽ thử lại sau thời điểm đặt lịch | Retry rate, số lần retry, thời gian chờ |
-| `SUCCEEDED` | Hoàn tất, có thể lưu lịch sử | Completion rate, p95/p99 end-to-end latency |
-| `DEAD/FAILED` | Hết số lần thử hoặc cần xử lý thủ công | Dead-letter count, alert và runbook |
+| `READY/QUEUED` | Eligible to be picked up | Queue depth and oldest ready age |
+| `CLAIMED/RUNNING` | Leased by a worker and executing | In-flight count, processing duration, lease expirations |
+| `RETRY_SCHEDULED` | Scheduled for future retry | Retry rate, attempt count, wait time |
+| `SUCCEEDED` | Completed (optionally retained) | Completion rate, p95/p99 end-to-end latency |
+| `DEAD/FAILED` | Exhausted retries or needs intervention | Dead-letter count, alerts, and runbook |
 
-Ví dụ schema tối giản:
+Minimal schema example:
 
 ~~~sql
 CREATE TABLE background_job (
@@ -360,9 +360,9 @@ CREATE INDEX idx_background_job_pick
     ON background_job (status, available_at);
 ~~~
 
-Đây mới là cấu trúc minh họa; cơ chế claim/lease, lock, retry và hoàn trả job khi worker chết phải được thiết kế thêm. Khi đo queue age, chỉ tính job thực sự cần xử lý tại thời điểm đó (ví dụ `READY` và `available_at <= now()`), đồng thời đo riêng retry-scheduled. Nếu gộp job đã hẹn sau một tuần vào oldest-ready age, dashboard sẽ báo sai.
+This is an illustrative schema; claim/lease mechanics, locking, retries, and dead-worker recovery must be designed alongside it. When measuring queue age, measure only jobs currently eligible (`READY` and `available_at <= now()`) and track `RETRY_SCHEDULED` separately—including jobs deferred for next week skews oldest-ready age wildly.
 
-Ví dụ query đếm job sẵn sàng trong PostgreSQL:
+Example PostgreSQL query for ready jobs:
 
 ~~~sql
 SELECT count(*) AS ready_jobs
@@ -371,19 +371,19 @@ WHERE status = 'READY'
   AND available_at <= now();
 ~~~
 
-Chạy query metric này với tần suất hợp lý và index thích hợp; không truy vấn full table count/scan cực nặng mỗi vài giây trên database production lớn. Có thể cập nhật counter khi enqueue/dequeue và lấy snapshot định kỳ được kiểm soát.
+Run metric queries at sensible intervals with proper indexes rather than hammering large production tables with full-table scans every few seconds. You can also maintain bounded counters on enqueue/dequeue paired with controlled periodic reconciliation snapshots.
 
-### 7.3. RabbitMQ và Kafka không cùng một kiểu backlog
+### 7.3. RabbitMQ and Kafka Have Different Backlog Semantics
 
-- **RabbitMQ:** phân biệt message `ready`, `unacked`, consumer count, publish/deliver/ack rate, redelivery và dead-letter. Ready cao có thể do không đủ consumer; unacked cao có thể là worker đang xử lý chậm hoặc prefetch quá lớn.
-- **Kafka:** theo dõi consumer lag theo group/topic/partition, records consumed rate, rebalance, poll duration, partition không tiến triển và thời gian xử lý sau fetch. Lag offset tăng có thể do producer nhanh hơn consumer hoặc consumer bị kẹt; một số record tương đương khối lượng xử lý khác nhau nên lag count không đo chính xác tuổi dữ liệu.
-- **Outbox:** nhìn cả số event `NEW`, tuổi event cũ nhất chưa publish, publish attempts, retry và số lần xử lý trùng ở consumer. Database commit thành công nhưng publisher không chạy vẫn có thể khiến API “tạo đơn thành công” nhưng downstream chưa nhận được gì.
+- **RabbitMQ:** distinguish `ready` messages, `unacked` messages, consumer count, publish/deliver/ack rates, redeliveries, and dead-letter queues. High `ready` suggests too few consumers; high `unacked` suggests slow workers or excessive prefetch.
+- **Kafka:** monitor consumer lag by group/topic/partition, consumption rate, rebalances, poll intervals, stalled partitions, and post-fetch processing duration. Rising offset lag reflects producers outpacing consumers or stalled consumers; because messages vary in processing cost, offset lag count does not directly equal time delay.
+- **Outbox:** monitor `NEW` event count, age of oldest unpublished event, publish attempts, retries, and consumer deduplication hits. A committed DB transaction whose outbox publisher stops leaves the API reporting "order created" while downstream systems receive nothing.
 
-Không chỉ dùng hàng chờ để hấp thu tải vô hạn. Queue lớn có thể che overload trong thời gian ngắn nhưng làm **thời gian hoàn tất nghiệp vụ** kéo dài. Với API hứa “xử lý trong 30 giây”, một job xếp hàng 5 phút đã vi phạm hợp đồng dù không có HTTP `500`.
+Do not use queues to absorb load indefinitely. Large queues mask short bursts at the expense of **business completion latency**. If an API promises "processed within 30 seconds," a 5-minute queue wait breaks the contract even with zero HTTP `500`s.
 
-## 8. Liên hệ pool/queue với API latency, status và trace
+## 8. Connecting Pools and Queues to API Latency, Status, and Traces
 
-Khi điều tra sự cố, cần một câu chuyện nhân quả nhất quán:
+Incident investigation requires a coherent causal story:
 
 ~~~mermaid
 sequenceDiagram
@@ -399,50 +399,50 @@ sequenceDiagram
     D-->>P: Commit
     P-->>H: Connection returned
     H->>Q: Persist job / outbox
-    H-->>C: 201/202 theo contract
-    Note over Q: Queue age có thể tăng sau HTTP response
+    H-->>C: 201/202 per contract
+    Note over Q: Queue age can climb after HTTP response
 ~~~
 
-Ở HTTP layer, nên có:
+At the HTTP layer, track:
 
-- **Rate:** request/giây theo `method`, `uri template`, `status class`; không dùng raw URI chứa ID làm label.
-- **Errors:** 4xx/5xx tách theo nguyên nhân, đặc biệt `429` giới hạn quota và `503` overload/dependency unavailable.
-- **Duration:** p50/p95/p99 HTTP latency và distribution, xét số lượng request đủ ý nghĩa.
-- **Saturation:** HTTP active/busy threads, executor queue/rejections, DB pending/acquire wait, message backlog/oldest age.
+- **Rate:** requests/sec by `method`, `uri template`, and `status class`—never raw ID-bearing URIs.
+- **Errors:** 4xx/5xx separated by cause, especially `429` quota limits vs. `503` overload/unavailable dependencies.
+- **Duration:** p50/p95/p99 HTTP latency and distributions over statistically meaningful sample counts.
+- **Saturation:** HTTP active/busy threads, executor queues/rejections, DB pending/acquire waits, and message backlog/oldest age.
 
-Trace hữu ích để nối các span như `http.server` → `order.service` → `jdbc` hoặc `http.client shipping`. Instrumentation không tự tạo span cho **thời gian đợi queue trước khi task bắt đầu**; cần metric/timer enqueue-to-start hoặc span phù hợp ở điểm submit/consumer. Khi truyền context sang `@Async` hoặc broker, phải truyền trace context theo cơ chế được hỗ trợ và không coi cùng một trace ID là bảo đảm transaction được giữ xuyên thread.
+Traces stitch spans such as `http.server` → `order.service` → `jdbc` or `http.client shipping`. Auto-instrumentation does not automatically emit spans for **time sitting in a queue before execution starts**; add enqueue-to-start timers or dedicated submit/consumer spans/links. Propagate trace context across `@Async` and brokers via supported carriers—never assume a shared trace ID means a database transaction spans across threads.
 
-Log có cấu trúc nên ghi `traceId`, `spanId`, `requestId`, tên nghiệp vụ hữu hạn, thời gian và error code. Không ghi access token, session cookie, mật khẩu, body PII hoặc raw SQL parameter vào log. **Request ID và job ID phù hợp cho log/trace**, nhưng thường **không phù hợp làm metric label** vì cardinality quá cao.
+Structured logs should include `traceId`, `spanId`, `requestId`, bounded operation names, duration, and error codes—never access tokens, session cookies, passwords, PII bodies, or raw SQL parameters. **Request IDs and job IDs belong in logs and traces**, rarely as **metric labels** due to unbounded cardinality.
 
-### 8.1. Bảng dấu hiệu và chẩn đoán
+### 8.1. Symptom and Diagnosis Reference Table
 
-| Hiện tượng | Metric thường đi kèm | Chẩn đoán ban đầu | Điều cần loại trừ |
+| Symptom | Typical Accompanying Metrics | Initial Hypothesis | What Else to Rule Out |
 | --- | --- | --- | --- |
-| p95 HTTP tăng, Tomcat busy gần max | Request rate và busy threads tăng | Request thread saturation | Thread đang chờ DB/HTTP client, GC, CPU |
-| HTTP latency tăng, CPU thấp, Hikari pending cao | Hikari active=max, acquire time tăng | Đợi connection | Query/transaction chậm, leak, lock DB |
-| Executor queue depth/age tăng | Completed/s nhỏ hơn submitted/s | Worker xử lý không kịp | Task bị block, queue poison, phụ thuộc downstream |
-| Queue depth thấp nhưng oldest age cao | Một partition/job không tiến triển | Head-of-line blocking hoặc stuck consumer | Retry scheduled, metric age tính sai |
-| Rejections tăng, queue depth đôi khi thấp | Burst và scrape interval thưa | Pool đầy rất ngắn hoặc executor shutdown | Counter instrumentation thiếu submit path |
-| HTTP 202 bình thường nhưng job completion trễ | Backlog, retry, DLQ tăng | Chậm xử lý async | Sai diễn giải `202` là hoàn tất |
-| DB pool bình thường, upstream p99 tăng | HTTP client pending/timeout cao | Nghẽn HTTP outbound pool/downstream | DNS, TLS, circuit breaker, retry storm |
-| Latency tăng sau autoscaling | Tổng DB connections, DB CPU/locks tăng | Tăng instance gây quá tải DB | Pool per-replica và query plan |
+| Rising HTTP p95, Tomcat busy near max | Rising request rate and busy threads | Request thread saturation | Threads blocked on DB/HTTP client, GC, CPU |
+| Rising HTTP latency, low CPU, high Hikari pending | Hikari `active=max`, rising acquire time | Connection pool wait | Slow SQL/transactions, leaks, DB locks |
+| Rising executor queue depth/age | Completed/s < submitted/s | Workers cannot keep up | Blocked tasks, poison messages, slow dependencies |
+| Low queue depth yet high oldest age | One partition/job stalled | Head-of-line blocking or stuck consumer | Scheduled retries, buggy age query |
+| Rising rejections, occasional low queue depth | Bursts between slow scrapes | Brief full-queue spikes or shutdown | Missing submit-path instrumentation |
+| Normal HTTP 202 yet slow job completion | Growing backlog, retries, DLQ | Async processing slowdown | Misinterpreting `202` as completed |
+| Normal DB pool yet high upstream p99 | High HTTP client pending/timeouts | Outbound pool or downstream bottleneck | DNS, TLS, circuit breaker, retry storm |
+| Rising latency right after autoscaling | Rising total DB connections, DB CPU/locks | More replicas overloaded the DB | Per-replica pool sizing and query plans |
 
-Một dashboard chỉ có line chart “queue depth” sẽ không đủ. Nên đặt lên cùng trục thời gian các biến: **arrival rate, service rate, active/max, queue wait, p95 latency, errors/rejections và deployment markers** để nhìn thấy chuỗi nguyên nhân.
+A dashboard showing only a "queue depth" line is insufficient. Place **arrival rate, service rate, active/max, queue wait, p95 latency, errors/rejections, and deployment markers** on the same timeline to see cause and effect.
 
-## 9. PromQL và dashboard kiểm tra bão hòa
+## 9. PromQL and Dashboards for Checking Saturation
 
-Các truy vấn dưới đây minh họa khi dùng Prometheus exporter. **Tên thực tế, tag và sự hiện diện của metric phải được xác minh** trên dịch vụ đã chạy. Một số Hikari meter cần tag `pool`, một số executor dùng tag `name` hoặc `pool` tùy cách bind. Không sao chép query mà không kiểm tra nhãn.
+Queries below illustrate Prometheus exporter output. **Verify exact names, tags, and metric presence** on your running service: some Hikari meters tag `pool`, while executors tag `name` or `pool` depending on binder. Never copy queries blindly without inspecting real tags.
 
-### 9.1. HTTP request rate và độ trễ
+### 9.1. HTTP Request Rate and Latency
 
 ~~~promql
-# Request/s của route đã được chuẩn hóa, không dùng raw path.
+# Requests/s for a normalized route template, never a raw path.
 sum(rate(http_server_requests_seconds_count{
   uri="/api/v1/orders"
 }[5m]))
 ~~~
 
-Nếu đã bật histogram phù hợp:
+With histograms enabled:
 
 ~~~promql
 histogram_quantile(
@@ -455,45 +455,45 @@ histogram_quantile(
 )
 ~~~
 
-Kết quả percentile theo **phân bố latency trong cửa sổ** (đơn vị giây), không phải trung bình p95 của từng instance. Với classic histogram cần giữ nhãn `le` trong phép tổng; với Prometheus native histograms có cách truy vấn khác. URI phải là **route template**, tránh nhãn mỗi order ID.
+This computes the percentile over the **combined latency distribution across the window** (in seconds), not an average of per-instance p95s. Classic histograms must retain `le` in the sum; Prometheus native histograms use different syntax. Always use **route templates** for `uri`, avoiding per-order-ID labels.
 
-### 9.2. Hikari pool pressure
+### 9.2. Hikari Pool Pressure
 
 ~~~promql
-# Tỷ lệ connection đang được mượn, theo instance/pool.
+# Checked-out connection ratio per instance/pool.
 hikaricp_connections_active
 /
 clamp_min(hikaricp_connections_max, 1)
 ~~~
 
 ~~~promql
-# Giá trị pending cao nhất trong 5 phút gần đây.
+# Peak pending waiters over the last 5 minutes.
 max_over_time(hikaricp_connections_pending[5m])
 ~~~
 
-Tỷ lệ cao không phải lỗi nếu workload chủ động dùng pool hiệu quả, nhưng tỷ lệ cao **đi cùng pending, acquire time và lỗi timeout** cần điều tra. Không tính tổng `active` của toàn cụm rồi chia `max` của một instance. Các vector trong phép chia phải có tập nhãn khớp theo cách scrape thực tế.
+High utilization alone is harmless if the workload uses the pool efficiently; high utilization **paired with pending waiters, rising acquire time, and timeouts** warrants investigation. Never sum `active` across the cluster and divide by one instance's `max`—vector labels on numerator and denominator must match scrape granularity.
 
-### 9.3. Executor queue và rejections
+### 9.3. Executor Queue and Rejections
 
 ~~~promql
-# Gauge tùy chỉnh từ mục 5; giữ phân tách theo pool.
+# Custom gauge from Section 5; kept split by pool.
 max_over_time(app_executor_queue_depth{
   pool="order-io"
 }[5m])
 ~~~
 
 ~~~promql
-# Counter tăng khi submit bị từ chối qua ObservedTaskSubmitter.
+# Counter incremented when ObservedTaskSubmitter rejects a task.
 sum(rate(app_executor_rejected_total{
   pool="order-io"
 }[5m]))
 ~~~
 
-Nếu `app.executor.rejected` được đăng ký dạng Micrometer Counter, Prometheus thường xuất với hậu tố `_total`. Counter cho biết sự kiện xảy ra giữa các lần scrape tốt hơn chỉ quan sát queue size. Cần bổ sung metric queue wait và task duration để phân biệt burst ngắn với backlog kéo dài.
+When `app.executor.rejected` is registered as a Micrometer Counter, Prometheus typically appends `_total`. Counters reveal rejections occurring between scrapes far better than polling queue size alone. Combine them with queue wait and task runtime metrics to separate transient bursts from sustained backlogs.
 
-### 9.4. Queue processing age và throughput
+### 9.4. Queue Processing Age and Throughput
 
-Với các metric **tùy chỉnh** giả định đã instrument:
+Assuming **custom** instrumented metrics:
 
 ~~~promql
 app_jobs_oldest_ready_age_seconds{queue="order-notification"}
@@ -505,21 +505,21 @@ sum(rate(app_jobs_completed_total{
 }[5m]))
 ~~~
 
-`app_jobs_oldest_ready_age_seconds` và `app_jobs_completed_total` không phải tên mặc định của Spring Boot; đội phát triển phải tự phát hành metric từ queue/worker. So sánh completed/s với enqueued/s cùng loại công việc và quan sát oldest age để biết backlog có thực sự được giải quyết. Nếu không còn job READY, bộ phát hành metric cần quy ước rõ giá trị 0 hoặc việc xóa series.
+`app_jobs_oldest_ready_age_seconds` and `app_jobs_completed_total` are not Spring Boot defaults; your team must instrument them from your queue/worker. Compare completed/s against enqueued/s per job type alongside oldest age to verify backlogs are draining. Define explicitly whether an empty `READY` queue emits 0 or omits the series.
 
-## 10. Cảnh báo theo SLO, không theo một ngưỡng chung
+## 10. Alerting by SLO, Not a Single Universal Threshold
 
-Chỉ số “pool sử dụng trên 80%” có thể phù hợp dịch vụ này nhưng vô nghĩa với dịch vụ khác. Hãy đặt alert dựa trên **trạng thái cần hành động**, độ kéo dài, baseline, SLO và tác động người dùng:
+"Pool > 80%" may fit one service and be completely meaningless for another. Base alerts on **actionable conditions**, persistence, baselines, SLOs, and user impact:
 
-| Mức | Ví dụ tín hiệu | Ý nghĩa / hành động |
+| Severity | Example Signal | Meaning / Action |
 | --- | --- | --- |
-| **Warning** | Hikari pending có xu hướng tăng cùng acquire wait | Điều tra query/transaction, pool và deploy mới |
-| **Warning** | Executor queue wait p95 tăng, oldest age gần SLA | Kiểm tra worker throughput/downstream, chuẩn bị hạn chế đầu vào |
-| **Critical** | Rejections/connection acquire timeouts kéo dài và 5xx tăng | Xử lý incident: giảm tải, khôi phục dependency hoặc rollback thay đổi |
-| **Critical** | Job cũ nhất vượt deadline nghiệp vụ, DLQ tăng | Công việc không hoàn tất dù HTTP đã trả 202; kích hoạt runbook bù/khôi phục |
-| **Capacity** | Arrival rate tăng bền vững, service rate không theo kịp | Đánh giá sizing, batching, scale consumer, tối ưu DB |
+| **Warning** | Rising Hikari pending alongside acquire wait | Inspect queries/transactions, pool sizing, recent deploys |
+| **Warning** | Rising executor queue wait p95, oldest age nearing SLA | Inspect worker throughput/downstreams, prepare load shedding |
+| **Critical** | Sustained rejections / acquire timeouts alongside rising 5xx | Handle incident: shed load, restore dependency, or roll back |
+| **Critical** | Oldest job past business deadline, growing DLQ | Work incomplete despite HTTP 202; trigger compensation/recovery runbook |
+| **Capacity** | Sustained arrival rate exceeding service rate | Evaluate sizing, batching, consumer scaling, and DB tuning |
 
-Một rule minh họa cho cảnh báo có pending connection (chưa đủ để paging riêng):
+Illustrative alert rule for persistent pending DB connections (insufficient to page on its own):
 
 ~~~yaml
 groups:
@@ -531,48 +531,48 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Có request đang chờ mượn connection DB"
+          summary: "Requests are waiting for DB connections"
 ~~~
 
-Không dùng nguyên rule này làm pager production nếu lượng pending nhỏ thường xuyên là bình thường; kết hợp thêm acquire latency, timeout counter và user-facing SLO. `for: 5m` có nghĩa điều kiện expression vẫn đúng trong thời gian quy định theo cách Prometheus đánh giá; nếu scrape bị mất, series vắng mặt có thể khiến alert không hoạt động đúng dự kiến. Bổ sung cảnh báo exporter/target down và kiểm tra recording rules khi cần.
+Do not page production on this rule alone if occasional tiny pending counts are normal; combine with acquire latency, timeout counters, and user-facing SLOs. `for: 5m` requires the expression to evaluate true continuously per Prometheus rules; during scrape outages, missing series can prevent expected firing. Add target-down/exporter alerts and recording rules where needed.
 
-### 10.1. Error budget và thời gian hoàn tất
+### 10.1. Error Budgets and Completion Deadlines
 
-Với API đồng bộ, SLO có thể là tỷ lệ request thành công dưới một ngưỡng latency. Với API trả `202 Accepted`, phải có **SLO hoàn tất job** (ví dụ phần lớn job xử lý xong trong khoảng đã cam kết) ngoài SLO tiếp nhận request. Không coi `202` là thành công cuối của nghiệp vụ.
+For synchronous APIs, latency SLOs measure the share of successful requests finishing under a threshold. For APIs returning `202 Accepted`, enforce a **job completion SLO** (e.g., target share completing within committed time) in addition to the acceptance SLO. Never equate `202` with business completion.
 
-Thời gian chờ queue thường chiếm phần lớn end-to-end latency khi worker bị nghẽn. Dashboard nên phân biệt:
+Queue wait often dominates end-to-end latency when workers fall behind. Dashboards should distinguish:
 
 ~~~text
 HTTP request latency
-    = thời gian nhận và xử lý request đồng bộ
+    = time to receive and process the synchronous HTTP request
 
 Async job end-to-end latency
-    = enqueue → đợi consumer → thực thi → hoàn tất/ghi trạng thái
+    = enqueue → consumer wait → execution → completion / state persistence
 ~~~
 
-Hai đại lượng không nhất thiết cộng trừ đơn giản: job có thể được tạo trong transaction, có retry, có nhiều consumer stage và được xử lý sau khi HTTP response đã trả. Quy ước timestamp và định nghĩa “hoàn tất” theo hợp đồng nghiệp vụ.
+These two do not simply add and subtract trivially: jobs can span transaction commits, retries, multi-stage consumers, and post-response execution. Standardize timestamps and "completed" definitions per business contract.
 
-## 11. Backpressure, bounded queue và HTTP status
+## 11. Backpressure, Bounded Queues, and HTTP Status Codes
 
-Quan sát chỉ thực sự có giá trị nếu hệ thống biết **phản ứng khi không còn năng lực nhận tải**. Một số chiến lược:
+Observability pays off only when the system **responds gracefully when capacity runs out**. Key defenses:
 
-1. **Bounded queue:** đặt giới hạn số task được nhận trong RAM; khi đầy, trả lỗi có kiểm soát hoặc chuyển sang cơ chế bền vững nếu đã thiết kế.
-2. **Timeout và deadline:** giới hạn đợi connection, request HTTP ngoài, DB query và thời gian tổng để một request không giữ thread mãi.
-3. **Bulkhead:** tách thread/connection pool cho dependency quan trọng nhằm tránh một đối tác chậm khóa toàn bộ API.
-4. **Rate limit:** giới hạn theo client/tenant phù hợp; không để một người dùng chiếm hết thread và queue.
-5. **Backoff/retry budget:** client và worker retry khi thực sự có lợi; ngừng retry nếu vượt deadline hoặc có nguy cơ duplicate side effect.
-6. **Scaling và tối ưu:** tăng worker/consumer khi downstream còn khả năng phục vụ; không scale mù làm database nghẽn thêm.
+1. **Bounded queues:** cap tasks buffered in RAM; when full, fail cleanly or persist durably by design.
+2. **Timeouts and deadlines:** bound connection waits, outbound HTTP calls, DB queries, and total budgets so stalled requests don't pin threads forever.
+3. **Bulkheads:** isolate thread/connection pools for critical dependencies so one slow partner cannot freeze the entire API.
+4. **Rate limits:** throttle per client/tenant so one caller cannot monopolize threads and queues.
+5. **Backoff and retry budgets:** clients and workers retry only when safe and worthwhile, stopping past deadlines or when risking duplicate side effects.
+6. **Targeted scaling and tuning:** scale workers/consumers only when downstream dependencies have headroom; never scale blindly into an overloaded database.
 
-### 11.1. 429, 503 và 202 nói gì với client?
+### 11.1. What `429`, `503`, and `202` Communicate to Clients
 
-| HTTP status | Dùng khi | Không nên dùng để |
+| HTTP Status | Use When | Never Use To |
 | --- | --- | --- |
-| `429 Too Many Requests` | Quota/rate limit áp dụng cho client, tenant hoặc chính sách lưu lượng | Che giấu một SQL bug hoặc connection leak |
-| `503 Service Unavailable` | Service tạm thời không nhận thêm request do quá tải/bảo trì/dependency không sẵn sàng | Trả thành công giả khi task chưa được persist |
-| `202 Accepted` | Yêu cầu đã được **ghi nhận bền vững** cho xử lý sau; có resource trạng thái hoặc cơ chế tra cứu | Hứa thao tác đã hoàn thành hoặc gửi job chỉ vào queue RAM có thể mất |
-| `504 Gateway Timeout` | Gateway không nhận được response kịp hạn từ upstream | Khẳng định upstream chắc chắn chưa commit |
+| `429 Too Many Requests` | Client, tenant, or traffic policy rate limit exceeded | Disguise a SQL bug or connection leak |
+| `503 Service Unavailable` | Service cannot accept load due to overload, maintenance, or down dependency | Return fake success when work wasn't persisted |
+| `202 Accepted` | Request **durably accepted** for async processing, with a status resource/lookup | Promise completion already happened or enqueue only to volatile RAM |
+| `504 Gateway Timeout` | Gateway did not receive a timely response from upstream | Guarantee the upstream did not commit |
 
-Ví dụ khi từ chối do overload:
+Overload rejection example:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -584,15 +584,15 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/overloaded",
   "title": "Service temporarily unavailable",
   "status": 503,
-  "detail": "Hệ thống đang bận, vui lòng thử lại sau."
+  "detail": "The system is busy; please try again later."
 }
 ~~~
 
-`Retry-After` là một **gợi ý** cho client, không buộc client phải retry. Với thao tác ghi như `POST /orders`, việc retry chỉ an toàn khi có **Idempotency-Key** hoặc hợp đồng tương đương, vì server có thể đã commit trước khi kết nối timeout. Trả 503 không tự rollback transaction nếu code phát sinh lỗi sau khi đã ghi dữ liệu.
+`Retry-After` is a **hint** to callers, not a guarantee. For write operations like `POST /orders`, retrying is safe only with **`Idempotency-Key`** or equivalent deduplication, since the server may have committed before timing out. Returning 503 does not roll back a transaction if an error happens after commit.
 
-### 11.2. Chuyển task rejection thành lỗi có kiểm soát
+### 11.2. Mapping Task Rejections to Controlled Errors
 
-Nếu controller submit một tác vụ không bắt buộc phải hoàn tất đồng bộ, có thể bắt `TaskRejectedException` tại ranh giới phù hợp, tăng counter và ánh xạ sang `503`. Ví dụ `ObservedTaskSubmitter` đã tăng `app.executor.rejected` rồi ném tiếp. Tại HTTP layer:
+When a controller submits optional non-synchronous work, catch `TaskRejectedException` at an appropriate boundary, count it, and map to `503`. Since `ObservedTaskSubmitter` already increments `app.executor.rejected` and rethrows, at the HTTP layer:
 
 ~~~java
 @RestControllerAdvice
@@ -602,7 +602,7 @@ public class OverloadErrors {
         ProblemDetail problem = ProblemDetail.forStatus(
             HttpStatus.SERVICE_UNAVAILABLE);
         problem.setTitle("Service temporarily unavailable");
-        problem.setDetail("Không thể nhận thêm công việc vào lúc này.");
+        problem.setDetail("Unable to accept additional work right now.");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
             .header(HttpHeaders.RETRY_AFTER, "5")
             .body(problem);
@@ -610,15 +610,15 @@ public class OverloadErrors {
 }
 ~~~
 
-Đây là **cách ánh xạ lỗi khi từ chối task trước khi tạo tác dụng phụ**. Không dùng cơ chế này để che lỗi sau khi transaction đã commit hoặc khi công việc bắt buộc phải được lưu bền vững. Với `@Async`, exception xảy ra trên worker và exception khi submit có đường truyền khác nhau; phải kiểm tra tình huống cụ thể. Nếu service cần bảo đảm thực hiện, hãy dùng outbox/job persisted và thiết kế `202` rõ ràng.
+This maps **rejections occurring before creating side effects**. Never use it to mask errors after a transaction committed or when work must be durably persisted. In `@Async`, exceptions inside workers propagate differently from submission-time exceptions; handle each path intentionally. When execution must be guaranteed, use a persisted job/outbox and a clear `202` contract.
 
-## 12. Kiểm thử và diễn tập tình huống bão hòa
+## 12. Testing and Rehearsing Saturation Scenarios
 
-Không cần tạo load quá lớn trên production để thử metric. Bắt đầu bằng unit/integration test có kích thước nhỏ và giới hạn rõ, sau đó load test chọn lọc ở môi trường có dữ liệu gần thật.
+You do not need to crush production to test metrics. Start with small, deterministic unit/integration tests, then run controlled load tests against realistic staging data.
 
-### 12.1. Test bounded executor và rejection
+### 12.1. Testing a Bounded Executor and Rejection
 
-Ví dụ JUnit 5 tạo executor có một thread và một ô queue. Dùng latch để buộc task đầu đang chạy, task thứ hai đang chờ, và task thứ ba bị từ chối:
+JUnit 5 test configuring an executor with 1 thread and 1 queue slot, using latches to keep task 1 running, task 2 queued, and task 3 rejected:
 
 ~~~java
 @Test
@@ -643,7 +643,7 @@ void rejectsWhenSingleWorkerAndQueueAreFull() throws Exception {
             }
         });
         assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
-        executor.execute(() -> {}); // Task thứ hai ở hàng chờ.
+        executor.execute(() -> {}); // Second task sits in the queue.
         assertThat(executor.getThreadPoolExecutor()
             .getQueue().size()).isEqualTo(1);
 
@@ -656,11 +656,11 @@ void rejectsWhenSingleWorkerAndQueueAreFull() throws Exception {
 }
 ~~~
 
-Test này dùng Spring `ThreadPoolTaskExecutor`, JUnit và AssertJ; import đã lược bớt. Latch làm trạng thái test quyết định hơn `Thread.sleep`. Đây là test **chính sách queue/rejection**, không chứng minh hiệu năng production. Khi muốn kiểm tra counter `app.executor.rejected`, gửi task qua `ObservedTaskSubmitter`, xác nhận Counter tăng và kiểm tra metric có tag `pool="order-io"`.
+This uses Spring's `ThreadPoolTaskExecutor`, JUnit, and AssertJ (imports omitted). Latches make state deterministic instead of flaky `Thread.sleep` calls. This tests **queue/rejection policy**, not production throughput. To test `app.executor.rejected`, submit through `ObservedTaskSubmitter` and assert the counter increments with tag `pool="order-io"`.
 
-### 12.2. Integration test metric với Micrometer
+### 12.2. Micrometer Metric Integration Test
 
-Khi có `MeterRegistry` và bean executor chạy thật, có thể xác minh meter đã được đăng ký:
+With `MeterRegistry` and the real executor bean wired, assert meter registration:
 
 ~~~java
 @SpringBootTest
@@ -678,86 +678,86 @@ class ExecutorMetricsIT {
 }
 ~~~
 
-Nếu dùng `SimpleMeterRegistry`, test kiểm tra instrumentation chứ **chưa** kiểm tra Prometheus exporter/scrape. Cần có test hoặc smoke check riêng tại môi trường triển khai để xác minh series xuất hiện đúng tên, tag và security policy. Để chứng minh gauge tăng khi queue có task, test phải tự tạo công việc bị block có kiểm soát, quan sát meter trong trạng thái đó rồi giải phóng latch; không chỉ assert meter tồn tại.
+With `SimpleMeterRegistry`, tests check instrumentation rather than the Prometheus exporter/scrape path. Add smoke checks in deployed environments verifying series names, tags, and endpoint security. To prove the gauge rises while tasks queue, hold work deterministically with a latch, assert the gauge value, then release the latch—don't merely assert the meter exists.
 
-### 12.3. Test Hikari saturation và queue backlog an toàn
+### 12.3. Safely Testing Hikari Saturation and Queue Backlogs
 
-- Với Hikari, dùng một datasource **test riêng** có `maximumPoolSize` nhỏ. Giữ một số connection bằng latch/transaction trong test có timeout, sau đó xác minh có pending/acquire wait; giải phóng connection trong `finally`. Không chiếm pool production hoặc gây deadlock chủ ý ngoài môi trường cách ly.
-- Với persisted job queue, seed số job `READY` được kiểm soát, dừng consumer trong môi trường test, xác minh depth/oldest age tăng; bật consumer lại và xác minh completion rate, queue drain và không tạo duplicate side effect.
-- Với HTTP client pool, mock upstream trả delay để kiểm tra pending acquire, timeout và circuit breaker, nhưng đảm bảo dừng mock server/giải phóng connection sau test.
-- Khi load test, tăng tải từng bước, ghi điểm bắt đầu nghẽn, latency, error rate, pool wait, DB resource và queue age; ngừng test theo ngưỡng an toàn. Không kết luận dựa trên throughput cực đại nếu p95/p99 hoặc số lượng lỗi đã vượt SLO.
+- For Hikari, use a dedicated **test datasource** with a small `maximumPoolSize`. Hold connections via a latch/transaction with a test timeout, assert pending/acquire waits, and release in `finally`. Never starve production pools or induce intentional deadlocks outside isolated environments.
+- For persisted job queues, seed controlled `READY` jobs with consumers paused in tests, assert depth/oldest age increase, then resume consumers and verify drain rates and zero duplicate side effects.
+- For HTTP client pools, stub slow downstreams to verify pending acquires, timeouts, and circuit breakers, shutting down mock servers and closing connections cleanly afterward.
+- During load tests, ramp load in steps, recording knee points for latency, error rate, pool waits, DB metrics, and queue age, stopping at defined safety bounds. Never celebrate peak RPS if p95/p99 or error budgets have already breached.
 
-### 12.4. Kịch bản HTTP theo trạng thái pool
+### 12.4. HTTP Outcomes by Pool State
 
-| Tình huống | Điều quan sát | Kỳ vọng HTTP/nghiệp vụ |
+| Scenario | Observable Signals | Expected HTTP / Business Outcome |
 | --- | --- | --- |
-| Load bình thường | Thread/connection có headroom, queue wait thấp | 2xx/4xx đúng contract, latency trong SLO |
-| Hikari hết connection tạm thời | Pending/acquire time tăng, có thể timeout | Lỗi ổn định, không lộ JDBC stack; transaction rollback phù hợp |
-| Executor full khi nhận task mới | Rejection counter tăng | `503` hoặc cơ chế durable `202` theo hợp đồng; không báo thành công giả |
-| Worker ngừng tiêu thụ queue | Oldest age và backlog tăng | `202` vẫn có thể đúng khi job đã persist, nhưng SLO hoàn tất bị vi phạm và phải alert |
-| Retry storm sau lỗi dependency | Outbound rate tăng, CPU/pool/queue bão hòa | Retry budget, rate limit/circuit breaker bảo vệ hệ thống |
-| Shutdown/redeploy | Pool đang đóng, job in-flight | Drain có giới hạn hoặc retry từ job persisted, không mất nghiệp vụ |
+| Normal load | Thread/connection headroom, low queue wait | Contract 2xx/4xx, latency within SLO |
+| Temporary Hikari exhaustion | Rising pending/acquire time, potential timeouts | Clean errors without leaking JDBC stacks; proper transaction rollbacks |
+| Executor full on new work | Rising rejection counter | `503` or durable `202` per contract; never fake success |
+| Worker stops draining queue | Rising oldest age and backlog | `202` may still be valid if persisted, yet completion SLO breaches and must alert |
+| Dependency retry storm | Surging outbound rate, saturated CPU/pools/queues | Retry budgets, rate limits, and circuit breakers protect stability |
+| Shutdown / redeploy | Pools draining, in-flight jobs | Bounded drain or persisted-job retry with zero lost business state |
 
-## 13. Runbook: xử lý một incident API chậm
+## 13. Runbook: Handling a Slow-API Incident
 
-Một quy trình ngắn, có thể diễn tập:
+A concise, drillable procedure:
 
-1. **Xác định tác động:** route nào bị ảnh hưởng, p95/p99, error budget, số lượng `429`/`503`/`504`, tenant/region nào bị ảnh hưởng; tránh dùng raw tenant ID làm metric label.
-2. **Kiểm tra pool tại thời điểm lỗi:** HTTP busy/max, executor active/queue/rejected, Hikari active/idle/pending/acquire, HTTP client pool pending.
-3. **So sánh arrival và service rate:** request vào có tăng? job completed/s có giảm? oldest queue age có tăng?
-4. **Tìm nguyên nhân bên dưới:** slow SQL, lock, long transaction, external API latency, DB CPU, GC pause, thread dump, retry storm, consumer rebalance.
-5. **Khoanh thay đổi mới:** deployment, feature flag, tăng số replicas, thay đổi pool size, schema, traffic pattern hoặc đối tác đang bảo trì.
-6. **Giảm tác động trước:** ngừng retry quá mức, giảm concurrency/tải đầu vào, bật circuit breaker, scale consumer khi downstream còn headroom, rollback deploy nếu có căn cứ.
-7. **Xác nhận phục hồi:** error rate và latency hạ xuống, pending/queue age giảm, completion bắt kịp arrival; kiểm tra các job bị backlog và dead-letter, không chỉ HTTP trở lại 200.
-8. **Hậu kiểm:** bổ sung metric bị thiếu, chỉnh alert có ý nghĩa, viết test tái hiện và lưu kinh nghiệm trong runbook.
+1. **Quantify impact:** affected routes, p95/p99, error budget, `429`/`503`/`504` counts, affected tenants/regions (without putting raw tenant IDs into metric labels).
+2. **Inspect pools at failure time:** HTTP busy/max, executor active/queue/rejected, Hikari active/idle/pending/acquire, HTTP client pool pending.
+3. **Compare arrival vs. service rate:** did ingress rise? Did job completion/s drop? Is oldest queue age climbing?
+4. **Locate underlying cause:** slow SQL, locks, long transactions, external API latency, DB CPU, GC pauses, thread dumps, retry storms, consumer rebalances.
+5. **Check recent changes:** deployments, feature flags, replica scaling, pool-size tweaks, schema changes, traffic shifts, or partner maintenance.
+6. **Mitigate first:** curb aggressive retries, shed/limit inbound concurrency, trip circuit breakers, scale consumers only if downstreams have headroom, or roll back justified changes.
+7. **Confirm recovery:** error rates and latency fall, pending and queue age drop, completion catches up with arrival—check backlogged and dead-letter jobs rather than stopping at HTTP 200.
+8. **Follow up:** fill missing metrics, refine alerts, add reproduction tests, and update the runbook.
 
-Không lấy thread dump, heap dump hoặc log SQL chứa dữ liệu nhạy cảm và chia sẻ công khai. Chúng có thể chứa URL, token, stack, parameter hoặc thông tin khách hàng; cần lưu ở nơi có phân quyền và thời hạn retention phù hợp.
+Never publish thread dumps, heap dumps, or SQL logs containing sensitive data in public channels: they can expose URLs, tokens, stacks, parameters, or customer data—store them only in access-controlled locations with bounded retention.
 
-## 14. Các lỗi quan sát phổ biến cần tránh
+## 14. Common Observability Pitfalls to Avoid
 
-1. **Tưởng CPU thấp nghĩa là server rảnh:** thread có thể bị block khi chờ DB/HTTP client.
-2. **Tăng HTTP thread để chữa Hikari pending:** làm thêm request chen vào hàng chờ, có thể khiến latency và tài nguyên xấu đi.
-3. **Chỉ nhìn active thread:** cần queue depth, wait time, rejection và throughput mới nhận biết saturation.
-4. **Chỉ nhìn queue depth:** queue nhỏ nhưng oldest age cao vẫn có thể vi phạm deadline nghiệp vụ.
-5. **Nhầm HTTP 202 với job hoàn tất:** phải đo end-to-end completion time và retry/DLQ.
-6. **Dùng queue không giới hạn để “không lỗi”:** tạo nợ xử lý và có nguy cơ cạn bộ nhớ.
-7. **Đặt tag theo request ID/user ID/job ID:** tạo cardinality bùng nổ, tốn bộ nhớ và chi phí lưu trữ.
-8. **Tính utilization toàn cụm sai mẫu số:** phải ghép từng pool/instance, sau đó tổng hợp theo mục tiêu.
-9. **Lấy trung bình latency để kết luận:** p95/p99 và những request bị timeout/rejected có thể bị che khuất.
-10. **Tin instrumentation mặc định có mọi metric:** các meter Tomcat/Netty/executor/queue phụ thuộc binder và cách cấu hình.
-11. **Chỉ tăng replica:** có thể đồng thời tăng tổng connection DB và gây bão hòa downstream.
-12. **Bật actuator công khai:** metric và các endpoint quản trị có thể lộ kiến trúc, workload, trạng thái hệ thống.
+1. **Assuming low CPU means an idle server:** threads may be blocked waiting on DB or HTTP clients.
+2. **Adding HTTP threads to fix Hikari pending:** adds more waiters to the queue and can worsen latency and memory pressure.
+3. **Watching only active threads:** queue depth, wait time, rejections, and throughput are needed to spot saturation.
+4. **Watching only queue depth:** a small queue with a high oldest age still violates business deadlines.
+5. **Confusing HTTP `202` with job completion:** track end-to-end completion time, retries, and DLQs.
+6. **Using unbounded queues to "avoid errors":** builds unbounded work debt and risks OOM crashes.
+7. **Tagging metrics by request ID, user ID, or job ID:** explodes cardinality, RAM, and storage cost.
+8. **Computing cluster utilization with the wrong denominator:** match per-pool/per-instance ratios first, then aggregate intentionally.
+9. **Relying on average latency:** hides p95/p99 tails as well as timed-out/rejected requests.
+10. **Assuming default instrumentation exports every meter:** Tomcat/Netty/executor/queue meters depend on binders and configuration.
+11. **Scaling replicas blindly:** multiplies total DB connections and can overwhelm downstreams.
+12. **Exposing Actuator publicly:** metrics and management endpoints leak architecture, load, and system state.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài tập 1 — Chẩn đoán bottleneck.** Một REST API có p95 latency tăng từ 200 ms lên 2 giây, CPU chỉ 30%, Hikari `active=max`, `pending=15` và acquisition time tăng. Hãy đưa ra ba giả thuyết có thể kiểm chứng, chỉ số cần bổ sung và lý do không nên tăng Tomcat threads ngay. So sánh với tình huống Hikari pending bằng 0 nhưng HTTP client pool pending cao.
+**Exercise 1 — Diagnosing bottlenecks.** A REST API's p95 climbs from 200 ms to 2 s while CPU sits at 30%, Hikari `active=max`, `pending=15`, and acquisition time rises. Propose three testable hypotheses, extra signals to collect, and why you should not raise Tomcat threads immediately. Contrast with a case where Hikari pending is 0 while HTTP client pool pending is high.
 
-**Bài tập 2 — Instrument executor.** Cấu hình `ThreadPoolTaskExecutor` với core 2, max 4 và queue capacity 8. Tạo Micrometer gauges cho active, pool size, queue depth/remaining; tạo counter cho rejected và timer cho queue wait. Viết test dùng latch ép pool bão hòa, xác minh giá trị meter thay đổi và task mới bị từ chối. Giải thích vì sao max thread có thể chưa tăng khi queue chưa đầy.
+**Exercise 2 — Instrumenting an executor.** Configure `ThreadPoolTaskExecutor` with core 2, max 4, and queue capacity 8. Add Micrometer gauges for active, pool size, and queue depth/remaining, a counter for rejections, and a timer for queue wait. Write a latch-based test saturating the pool and asserting meter changes and rejections. Explain why max threads may stay at 2 while the queue isn't full yet.
 
-**Bài tập 3 — Queue bền vững.** Thiết kế `POST /api/v1/reports` trả `202 Accepted`, ghi job vào database rồi xử lý async. Định nghĩa metric depth, oldest age, enqueued/processed/failed rate, retry và DLQ; viết tiêu chí test chứng minh job không mất khi worker restart. Trình bày cách client truy vấn trạng thái qua `GET /api/v1/jobs/{id}`.
+**Exercise 3 — Durable queues.** Design `POST /api/v1/reports` returning `202 Accepted`, persisting jobs to a database before async execution. Define metrics for depth, oldest age, enqueue/process/fail rates, retries, and DLQ, plus test criteria proving jobs survive worker restarts. Show how clients query `GET /api/v1/jobs/{id}`.
 
-**Bài tập 4 — Dashboard và alert.** Viết PromQL cho request rate, p95 latency của `POST /api/v1/orders`, tỷ lệ Hikari active/max, pending connection, executor rejection rate và oldest ready job age. Vẽ dashboard theo cùng timeline; đề xuất warning/critical gắn với SLO thay vì dùng một ngưỡng cố định cho mọi dịch vụ.
+**Exercise 4 — Dashboards and alerts.** Write PromQL for request rate and p95 latency of `POST /api/v1/orders`, Hikari `active/max`, pending connections, executor rejection rate, and oldest ready job age. Align them on one timeline and propose SLO-based warning/critical alerts instead of a single fixed threshold across all services.
 
-**Bài tập 5 — Diễn tập khôi phục.** Giả lập API gọi provider bị timeout và client retry nhiều lần. Theo dõi HTTP thread busy, outbound connection pending, executor queue depth, rejected requests và completion rate. Thiết kế timeout, circuit breaker, retry budget và mã HTTP để tránh retry storm; kiểm tra `Idempotency-Key` vẫn giữ nguyên cho request tạo đơn.
+**Exercise 5 — Recovery drill.** Simulate a downstream provider timing out while clients retry repeatedly. Track HTTP busy threads, outbound pending connections, executor queue depth, rejected requests, and completion rate. Design timeouts, circuit breakers, retry budgets, and HTTP statuses to prevent retry storms, verifying `Idempotency-Key` protection on order creation.
 
-**Bài tập 6 — Điều tra sau autoscale.** Mỗi replica Hikari tối đa 25 connections; deployment tăng từ 4 lên 12 replicas. Hãy tính tổng connection tiềm năng trước/sau, đối chiếu DB connection limit và giải thích vì sao throughput có thể giảm. Đề xuất cách đo DB CPU/locks/SQL latency trước khi tăng pool hoặc số replica.
+**Exercise 6 — Post-autoscale investigation.** Each replica allows up to 25 Hikari connections; deployment scales from 4 to 12 replicas. Compute max potential DB connections before and after, compare against DB limits, and explain why throughput might drop. Propose measuring DB CPU/locks/SQL latency before raising pools or replicas.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Một lời giải đạt yêu cầu cần (1) phân loại đúng thread/connection/job queue; (2) instrument được ít nhất một executor và HikariCP, có số liệu wait/rejection; (3) liên hệ được saturation với latency/status HTTP và bất biến nghiệp vụ; (4) chứng minh bằng test bão hòa có kiểm soát; (5) đề xuất alert gắn với SLO/tuổi job thay vì một ngưỡng chung; và (6) bảo vệ actuator, tag cardinality và thông tin nhạy cảm trong log/trace.
+A solid solution (1) separates thread, connection, and job queues accurately; (2) instruments at least one executor and HikariCP including wait and rejection signals; (3) connects saturation to HTTP latency/status and business invariants; (4) proves behavior via controlled saturation tests; (5) proposes SLO/job-age alerts instead of blanket thresholds; and (6) safeguards Actuator, tag cardinality, and sensitive data in logs and traces.
 
-## 16. Checklist trước khi vận hành REST API
+## 16. Pre-Operations REST API Checklist
 
-- [ ] Biết request HTTP đang chạy trên servlet worker hay event loop, các pool và queue thực tế được đặt tên rõ ràng.
-- [ ] Có request rate, error rate, latency p95/p99 và saturation theo đúng service/route.
-- [ ] Thread pool có active/pool size/max, queue depth/wait time, rejected counter và chính sách khi đầy.
-- [ ] HikariCP có active/idle/max/pending, acquire/usage time và timeout; DB cũng có slow query/lock/transaction telemetry.
-- [ ] HTTP client pool, timeout và retry được đo tách biệt khỏi JDBC pool.
-- [ ] Job queue có depth, oldest ready age, enqueue/complete rate, retry, DLQ và completion SLO.
-- [ ] Metric labels là tập hữu hạn; request ID/job ID được đặt trong log/trace thay vì metric label.
-- [ ] HTTP `429`, `503`, `202` và `Retry-After` phản ánh đúng overload, quota và tính bền vững của job.
-- [ ] Alert và dashboard có baseline, sự tương quan metric và runbook; không tự động tăng pool khi chưa biết bottleneck.
-- [ ] Actuator/exporter được giới hạn truy cập; credentials, headers, PII và dump không bị công khai.
-- [ ] Đã có load/integration test tái hiện bão hòa, timeout, task rejection, worker backlog và recovery.
+- [ ] Know whether HTTP runs on servlet workers or an event loop, with every pool and queue explicitly named.
+- [ ] Request rate, error rate, p95/p99 latency, and saturation are tracked per service and route.
+- [ ] Thread pools expose active/pool size/max, queue depth/wait time, rejection counters, and overflow policy.
+- [ ] HikariCP exposes active/idle/max/pending, acquire/usage times, and timeouts, paired with DB slow-query/lock/transaction telemetry.
+- [ ] HTTP client pools, timeouts, and retries are measured separately from JDBC pools.
+- [ ] Job queues track depth, oldest ready age, enqueue/complete rates, retries, DLQs, and completion SLOs.
+- [ ] Metric labels stay bounded; request IDs and job IDs live in logs/traces rather than metric tags.
+- [ ] HTTP `429`, `503`, `202`, and `Retry-After` truthfully reflect overload, quotas, and job durability.
+- [ ] Alerts and dashboards include baselines, correlated signals, and runbooks—never blindly enlarging pools before locating bottlenecks.
+- [ ] Actuator/exporter access is restricted; credentials, headers, PII, and dumps remain private.
+- [ ] Load/integration tests verify saturation, timeouts, task rejections, worker backlogs, and recovery.
 
-**Kết luận:** pool và queue là những nơi thể hiện sớm áp lực của REST API. Chỉ số hữu ích không dừng ở “còn bao nhiêu thread/connection”, mà phải cho biết **có bao nhiêu việc đang đến, bao nhiêu việc hoàn tất, mất bao lâu để được phục vụ và điều gì xảy ra khi năng lực cạn**. Khi kết hợp metric, trace, log, bounded queue, timeout và runbook, nhóm vận hành có thể phát hiện nghẽn trước khi nó trở thành lỗi hàng loạt và bảo vệ tính nhất quán nghiệp vụ của API.
+**Conclusion:** Pools and queues reveal REST API stress early. Useful telemetry goes beyond "how many threads or connections remain" to show **how much work arrives, how much finishes, how long work waits, and what happens when capacity runs dry**. Combining metrics, traces, logs, bounded queues, timeouts, and runbooks helps operations teams catch bottlenecks before cascading outages occur and preserves the API's business consistency.

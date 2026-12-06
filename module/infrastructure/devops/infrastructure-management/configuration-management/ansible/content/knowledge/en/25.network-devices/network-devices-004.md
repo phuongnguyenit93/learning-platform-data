@@ -1,73 +1,73 @@
-# Thu thập facts và sao lưu cấu hình thiết bị
+# Gathering Device Facts and Backing Up Configurations
 
-Tự động hóa hạ tầng mạng bằng Ansible không chỉ là gửi một loạt lệnh cấu hình đến switch hoặc router. Trước khi thay đổi VLAN, interface, routing hay chính sách truy cập, người vận hành cần **biết chính xác thiết bị đang ở trạng thái nào** và **lưu được cấu hình hiện tại** để đối chiếu, kiểm toán hoặc phục hồi khi cần. Đây là hai bước nền tảng của quản lý cấu hình thiết bị mạng.
+Automating network infrastructure with Ansible is not just about sending a list of configuration commands to a switch or router. Before modifying VLANs, interfaces, routing, or access policies, operators need to **know the exact current state of the device** and **capture the current configuration** for comparison, auditing, or recovery if needed. These are two foundational steps in network device configuration management.
 
-Bài học thuộc chương **Thiết bị mạng** của module quản lý cấu hình hạ tầng bằng Ansible, kết nối các khái niệm inventory, giao thức kết nối, playbook, module, biến Jinja2, roles/collections, Ansible Vault và quy trình kiểm tra thay đổi. Trọng tâm là:
+This lesson belongs to the **Network Devices** chapter of the Ansible infrastructure configuration management module, tying together inventory, connection protocols, playbooks, modules, Jinja2 variables, roles/collections, Ansible Vault, and pre-change verification workflows. The focus is on:
 
-1. **Thu thập facts:** lấy thông tin có cấu trúc như hostname, phiên bản hệ điều hành mạng, model, serial hoặc trạng thái interface bằng module phù hợp với nhà sản xuất.
-2. **Sao lưu cấu hình:** lấy bản cấu hình đang hoạt động (*running configuration*) và bảo quản an toàn trên control node.
-3. **Xác minh bằng chứng:** kiểm tra file sao lưu tồn tại, không rỗng, có checksum, gắn đúng host và mã thay đổi; sau đó mới thực hiện thao tác cấu hình có tác động.
+1. **Gathering facts:** retrieving structured information such as hostname, network OS version, model, serial number, or interface status using vendor-appropriate modules.
+2. **Backing up configuration:** capturing the active configuration (*running configuration*) and storing it securely on the control node.
+3. **Verifying evidence:** checking that the backup file exists, is non-empty, has a checksum, and is tagged with the right host and change ID before running impactful configuration changes.
 
-Trong ví dụ xuyên suốt, thiết bị dùng **Cisco IOS/IOS XE** qua kết nối **network_cli**. Cú pháp module, facts và cơ chế backup thay đổi theo nền tảng; không áp dụng nguyên xi ví dụ IOS cho Junos, EOS, NX-OS hoặc firewall khác.
+Throughout the examples, devices run **Cisco IOS/IOS XE** over the **network_cli** connection. Module syntax, facts, and backup mechanisms vary by platform; do not copy IOS examples verbatim onto Junos, EOS, NX-OS, or other firewalls.
 
-## 1. Facts và bản sao cấu hình khác nhau ở đâu?
+## 1. How Do Facts and Configuration Backups Differ?
 
-| Khía cạnh | Network facts | Configuration backup |
+| Aspect | Network Facts | Configuration Backup |
 | --- | --- | --- |
-| Mục đích | Mô tả thuộc tính, trạng thái thiết bị theo schema của module | Giữ bản sao cấu hình tại một thời điểm |
-| Dữ liệu thường có | Hostname, OS version, model, serial, interface facts | Các dòng cấu hình đang hoạt động |
-| Hình thức | Biến có cấu trúc trong kết quả Ansible | File văn bản hoặc artifact định dạng do thiết bị/module cung cấp |
-| Công cụ ví dụ | **cisco.ios.ios_facts** | **cisco.ios.ios_config** với **backup: true** |
-| Dùng để | Kiểm tra loại thiết bị, điều kiện hỗ trợ, baseline, báo cáo inventory | So sánh cấu hình, truy vết thay đổi, hỗ trợ quy trình khôi phục |
-| Giới hạn | Chỉ là dữ liệu được module hỗ trợ và thu thập | Không tự bảo đảm khôi phục được; có thể chứa secrets |
+| Purpose | Describe device attributes and status per module schema | Preserve a point-in-time snapshot of the configuration |
+| Typical data | Hostname, OS version, model, serial number, interface facts | Active configuration lines |
+| Format | Structured variables in Ansible task results | Text file or format artifact provided by the device/module |
+| Example tool | **cisco.ios.ios_facts** | **cisco.ios.ios_config** with **backup: true** |
+| Used for | Checking device type, support prerequisites, baselines, inventory reporting | Comparing configs, change tracking, supporting recovery workflows |
+| Limitations | Covers only data supported and collected by the module | Does not guarantee automated restore; may contain secrets |
 
-Một facts result không phải bản sao đầy đủ của cấu hình. Ngược lại, bản cấu hình có thể không cho biết chính xác tình trạng hoạt động tại thời điểm thu thập, chẳng hạn interface hiện đang up hay down hoặc thiết bị đang dùng image nào.
+A facts result is not a complete copy of the configuration. Conversely, a configuration file may not tell you the exact live operational status at collection time—for example, whether an interface is currently up or down, or which image the device booted from.
 
-### Running configuration và startup configuration
+### Running Configuration and Startup Configuration
 
-Trên nền tảng có khái niệm **running-config** và **startup-config**:
+On platforms with **running-config** and **startup-config** concepts:
 
-- **Running-config** là cấu hình đang được áp dụng trong bộ nhớ/thiết bị tại thời điểm đọc.
-- **Startup-config** là cấu hình được dùng khi khởi động lại, nếu nền tảng duy trì loại cấu hình này.
+- **Running-config** is the configuration currently active in device memory at read time.
+- **Startup-config** is the configuration loaded on reboot, if the platform maintains one.
 
-Hai bản có thể khác nhau nếu quản trị viên thay đổi running-config nhưng chưa lưu. Vì vậy, yêu cầu “sao lưu cấu hình” phải nói rõ **sao lưu loại nào**. Ví dụ dùng **ios_config backup: true** để lấy **running-config**; không được mặc định coi đó là bản startup-config hoặc một bản backup có thể khôi phục chỉ bằng một thao tác.
+The two may diverge if an administrator modified running-config without saving. Therefore, a requirement to "back up configuration" must specify **which type to back up**. For instance, **ios_config backup: true** captures **running-config**; never assume it is the startup-config or a one-click restorable backup.
 
-## 2. Điều kiện cần trước khi kết nối thiết bị
+## 2. Prerequisites Before Connecting to Devices
 
-Với thiết bị IOS/IOS XE, cần chuẩn bị:
+For IOS/IOS XE devices, prepare:
 
-- **Control node:** Ansible/ansible-core và các collection tương thích; cài **cisco.ios** và **ansible.netcommon** theo phiên bản được tổ chức kiểm thử.
-- **Kết nối:** đường quản trị cho phép SSH từ control node đến thiết bị; thiết bị hỗ trợ phiên CLI mà connection plugin dùng.
-- **Danh tính:** tài khoản có quyền đọc facts, đọc running-config và, nếu cần, nâng quyền vào enable mode.
-- **Inventory:** khai báo chính xác tên host, địa chỉ quản trị, **ansible_connection** và **ansible_network_os**.
-- **An toàn:** mật khẩu SSH và enable secret được lưu trong Vault hoặc credential manager; không ghi thẳng vào kho mã nguồn.
-- **Nơi lưu backup:** control node có thư mục dành riêng, quyền truy cập hạn chế, đủ dung lượng và chính sách lưu giữ.
+- **Control node:** compatible Ansible/`ansible-core` and collections; install **cisco.ios** and **ansible.netcommon** at versions tested by your organization.
+- **Connectivity:** management path permitting SSH from the control node to the device; device supports the CLI session used by the connection plugin.
+- **Identity:** an account authorized to read facts, read running-config, and escalate into enable mode if needed.
+- **Inventory:** accurate hostname, management address, **ansible_connection**, and **ansible_network_os**.
+- **Security:** SSH passwords and enable secrets stored in Vault or a credential manager; never commit them in source code.
+- **Backup storage:** dedicated control node directory with restricted access, sufficient disk space, and a retention policy.
 
-Ví dụ cài collections trong môi trường học tập:
+Example collection installation in a learning environment:
 
 ~~~bash
 ansible-galaxy collection install cisco.ios ansible.netcommon
 ansible-galaxy collection list
 ~~~
 
-Trong production, nên cố định phiên bản collection bằng tệp requirements và cài từ nguồn đã được phê duyệt. Sự tương thích giữa phiên bản **ansible-core**, collection, network OS và thiết bị cần được xác minh bằng ma trận kiểm thử của tổ chức; tên collection có thể tồn tại dù một bản cũ không hỗ trợ thiết bị đang dùng.
+In production, pin collection versions in a requirements file and install from an approved source. Compatibility across **ansible-core**, collections, network OS, and devices must be verified against your organization's test matrix; a collection may exist even if an older release does not support your device.
 
-### Cơ chế kết nối network_cli
+### The `network_cli` Connection Mechanism
 
-Thiết bị mạng chạy hệ điều hành chuyên dụng thường không có Python như máy chủ Linux. Vì thế, không nên mặc định dùng **ansible.builtin.setup** hoặc kết nối SSH thông thường rồi chạy module Python trên thiết bị.
+Network devices running specialized operating systems generally lack Python unlike Linux servers. Therefore, do not assume **ansible.builtin.setup** or standard SSH executing Python modules on the device will work.
 
-Đối với IOS qua CLI:
+For IOS over CLI:
 
 ~~~yaml
 ansible_connection: ansible.netcommon.network_cli
 ansible_network_os: cisco.ios.ios
 ~~~
 
-**network_cli** điều khiển phiên CLI qua kết nối mạng; **ansible_network_os** giúp Ansible chọn cách xử lý prompt, câu lệnh và đặc thù platform. Trên nền tảng hỗ trợ NETCONF/HTTPAPI, connection plugin và module phù hợp có thể khác.
+**network_cli** manages the CLI session over the network; **ansible_network_os** lets Ansible select how to handle prompts, commands, and platform quirks. On platforms supporting NETCONF/HTTPAPI, the appropriate connection plugin and modules may differ.
 
-## 3. Tổ chức inventory và credential cho nhóm thiết bị
+## 3. Organizing Inventory and Credentials for a Device Group
 
-Giả sử project có hai thiết bị mạng thử nghiệm:
+Suppose a project has two lab network devices:
 
 ~~~text
 network-automation/
@@ -97,7 +97,7 @@ all:
           ansible_host: 192.0.2.52
 ~~~
 
-Hai địa chỉ **192.0.2.x** chỉ dành cho tài liệu, không phải thiết bị thật. Tên **inventory_hostname** như **ios-sw01** được dùng nhất quán trong tên thư mục backup và báo cáo; **ansible_host** là đích quản trị thực tế.
+Both **192.0.2.x** addresses are reserved for documentation, not real devices. Use **inventory_hostname** such as **ios-sw01** consistently for backup directories and reports; **ansible_host** is the actual management endpoint.
 
 **inventories/lab/group_vars/ios/main.yml**:
 
@@ -110,47 +110,47 @@ ansible_become: true
 ansible_become_method: enable
 ~~~
 
-Với tài khoản đã ở đúng privilege level, tổ chức có thể không cần enable; hãy kiểm tra mô hình phân quyền thiết bị. Trên IOS, một số lệnh **show running-config** có thể cần quyền cao.
+If accounts are already granted the required privilege level, organizations may not need enable mode; verify your device authorization model. On IOS, commands like **show running-config** often require elevated privileges.
 
-**inventories/lab/group_vars/ios/vault.yml** chứa dữ liệu bí mật **sau khi mã hóa**, ví dụ các khóa:
+**inventories/lab/group_vars/ios/vault.yml** holds secrets **once encrypted**, using keys such as:
 
 ~~~yaml
-# Ví dụ tên biến, không phải secret thật
+# Variable name example only, not a real secret
 ---
 ansible_password: "DEMO_ONLY_CHANGE_ME"
 ansible_become_password: "DEMO_ONLY_CHANGE_ME"
 ~~~
 
-Đoạn trên chỉ minh họa **tên biến trước khi mã hóa** và dùng placeholder; trong project thật phải mã hóa tệp bằng Ansible Vault **trước khi lưu vào repository**, hoặc dùng nguồn secrets được quản lý. Không commit bất kỳ credential chưa mã hóa nào dù chỉ tồn tại trong một phiên bản lịch sử.
+The snippet above only illustrates **variable names before encryption** with placeholders; in real projects, encrypt the file with Ansible Vault **before saving to the repository**, or use a managed secrets source. Never commit any unencrypted credential, even in a single historical commit.
 
-Ví dụ mã hóa file mới được tạo với giá trị thử:
+Example encrypting a newly created file containing test values:
 
 ~~~bash
 ansible-vault encrypt inventories/lab/group_vars/ios/vault.yml \
   --vault-id net@prompt
 ~~~
 
-Khi chạy playbook, truyền **--vault-id net@prompt** để Ansible có thể giải mã nguồn biến. Vault bảo vệ secret trong file khi lưu trữ; nó không tự bảo vệ mật khẩu khỏi logging, output module hoặc file backup chứa thông tin nhạy cảm.
+When running the playbook, pass **--vault-id net@prompt** so Ansible can decrypt the variable file. Vault protects secrets at rest in the file; it does not automatically protect passwords from logging, module output, or backup files containing sensitive information.
 
-## 4. Thu thập network facts với cisco.ios.ios_facts
+## 4. Gathering Network Facts with `cisco.ios.ios_facts`
 
-Không sử dụng **gather_facts: true** như một play Linux thông thường. Thay vào đó, gọi network facts module phù hợp với hệ điều hành thiết bị:
+Do not use **gather_facts: true** like a standard Linux play. Instead, invoke the network facts module tailored to the device OS:
 
 ~~~yaml
 ---
-- name: Thu thập thông tin IOS
+- name: Gather IOS device information
   hosts: ios
   gather_facts: false
 
   tasks:
-    - name: Đọc facts cơ bản và phần cứng
+    - name: Read basic and hardware facts
       cisco.ios.ios_facts:
         gather_subset:
           - min
           - hardware
       register: device_facts
 
-    - name: In tóm tắt thông tin không nhạy cảm
+    - name: Print non-sensitive summary
       ansible.builtin.debug:
         msg:
           inventory_host: "{{ inventory_hostname }}"
@@ -159,67 +159,67 @@ Không sử dụng **gather_facts: true** như một play Linux thông thường
           model: "{{ device_facts.ansible_facts.ansible_net_model | default('unknown') }}"
 ~~~
 
-Ví dụ sử dụng hai subset **min** và **hardware** để tránh thu thập quá nhiều dữ liệu không cần thiết. Dữ liệu trả về có thể khác nhau tùy platform, phiên bản collection và quyền tài khoản; dùng **default** để xử lý trường không có. Với một module/platform không hỗ trợ subset đang chọn, phải điều chỉnh theo tài liệu của phiên bản collection thực tế.
+This example uses two subsets, **min** and **hardware**, to avoid collecting excessive unneeded data. Returned fields vary by platform, collection version, and account privileges; use **default** to handle missing fields. If a module/platform does not support the chosen subset, adjust according to the documentation of your installed collection version.
 
-### Network facts không đồng nghĩa với Ansible setup facts
+### Network Facts vs. Ansible Setup Facts
 
-**ansible.builtin.setup** hướng đến thu thập facts trên máy chủ có Python và hệ điều hành tương ứng. Còn **cisco.ios.ios_facts** gửi lệnh phù hợp IOS qua network connection để xây dựng dữ liệu mạng.
+**ansible.builtin.setup** targets hosts with Python and a supported OS. In contrast, **cisco.ios.ios_facts** sends IOS-specific commands over the network connection to build network facts.
 
-Một số thuộc tính thường được module facts công bố là:
+Commonly published attributes include:
 
-| Biến facts điển hình | Nội dung |
+| Typical Fact Variable | Content |
 | --- | --- |
-| **ansible_net_hostname** | Hostname do thiết bị báo |
-| **ansible_net_version** | Phiên bản network OS |
-| **ansible_net_model** | Dòng/model thiết bị |
-| **ansible_net_serialnum** | Serial number, nếu platform và quyền hỗ trợ |
-| **ansible_net_interfaces** | Dữ liệu interface nếu subset tương ứng được thu thập |
+| **ansible_net_hostname** | Hostname reported by the device |
+| **ansible_net_version** | Network OS version |
+| **ansible_net_model** | Device series/model |
+| **ansible_net_serialnum** | Serial number, if supported by platform and privileges |
+| **ansible_net_interfaces** | Interface data if the corresponding subset is gathered |
 
-Những trường trên là **ví dụ về schema**, không bảo đảm mọi phiên bản IOS/collection đều trả đủ. Khi cần kiểm tra interface, có thể dùng subset/resource module được collection hỗ trợ; nên chọn đúng nhóm facts, tránh **gather_subset: all** trên hàng trăm thiết bị khi không cần thiết.
+These fields are **schema examples**, not a guarantee that every IOS/collection version populates all of them. When checking interfaces, use subsets or resource modules supported by the collection; choose targeted subsets and avoid **gather_subset: all** across hundreds of devices unnecessarily.
 
-### Dùng facts để phát hiện sai inventory
+### Using Facts to Catch Inventory Mismatches
 
-Ví dụ hostname trả về khác với tên mong đợi:
+For example, detecting when the returned hostname differs from the expected name:
 
 ~~~yaml
-- name: Kiểm tra hostname thiết bị
+- name: Verify device hostname
   ansible.builtin.assert:
     that:
       - device_facts.ansible_facts.ansible_net_hostname is defined
       - device_facts.ansible_facts.ansible_net_hostname == inventory_hostname
     fail_msg: >-
-      Hostname thực tế không khớp inventory.
-      Dừng để kiểm tra địa chỉ quản trị hoặc quy ước đặt tên.
+      Actual hostname does not match inventory.
+      Stopping to verify management address or naming convention.
 ~~~
 
-Điều kiện này chỉ phù hợp nếu tổ chức quy định **inventory_hostname bằng hostname trên thiết bị**. Nếu inventory dùng alias, hãy so sánh với một biến **expected_device_hostname** được quản lý độc lập.
+This condition only fits if your organization enforces **inventory_hostname matching the device hostname**. If the inventory uses aliases, compare against an independently managed **expected_device_hostname** variable.
 
-Cần thận trọng khi in serial, địa chỉ quản trị, topology hoặc toàn bộ facts: chúng không nhất thiết là mật khẩu, nhưng vẫn có thể thuộc dữ liệu hạ tầng nhạy cảm.
+Be cautious when printing serial numbers, management addresses, topology, or full facts: they may not be passwords, yet can still constitute sensitive infrastructure data.
 
-## 5. Sao lưu running-config bằng cisco.ios.ios_config
+## 5. Backing Up `running-config` with `cisco.ios.ios_config`
 
-Đối với IOS/IOS XE, module **cisco.ios.ios_config** hỗ trợ **backup: true**, giúp thu thập cấu hình đang chạy và lưu thành file trên **control node**. Một thao tác backup không yêu cầu người dùng tự viết lệnh **show running-config** rồi copy stdout.
+For IOS/IOS XE, **cisco.ios.ios_config** supports **backup: true**, retrieving the active configuration and saving it to a file on the **control node**. A backup task does not require manually calling **show running-config** and copying stdout.
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~yaml
 ---
-- name: Sao lưu running-config thiết bị IOS
+- name: Back up IOS device running-config
   hosts: ios
   gather_facts: false
 
   tasks:
-    - name: Sao lưu cấu hình hiện tại
+    - name: Back up current configuration
       cisco.ios.ios_config:
         backup: true
       register: backup_result
       no_log: true
 ~~~
 
-Khi không chỉ định nơi lưu, module thường dùng thư mục backup mặc định theo ngữ cảnh playbook/role. Để phục vụ kiểm toán, nên khai báo **backup_options.dir** và **backup_options.filename** rõ ràng.
+When no destination is specified, the module uses a default backup folder relative to the playbook/role context. For auditability, explicitly specify **backup_options.dir** and **backup_options.filename**.
 
 ~~~yaml
-- name: Lưu running-config có tên nhất quán
+- name: Save running-config with consistent naming
   cisco.ios.ios_config:
     backup: true
     backup_options:
@@ -229,33 +229,33 @@ Khi không chỉ định nơi lưu, module thường dùng thư mục backup m�
   no_log: true
 ~~~
 
-**backup_options.dir** là nơi lưu **trên control node**, không phải đường dẫn trên switch/router. File được tạo có thể chứa local usernames, chuỗi xác thực, SNMP community, khóa hoặc dữ liệu cấu hình nhạy cảm. Để hạn chế rủi ro:
+**backup_options.dir** specifies a path **on the control node**, not on the switch/router. The generated file may contain local usernames, auth strings, SNMP communities, keys, or sensitive config details. To reduce risk:
 
-- Dùng thư mục có quyền truy cập chỉ dành cho tài khoản vận hành.
-- Chạy Ansible với chính sách file permission/umask phù hợp, và điều chỉnh mode của file backup sau khi tạo.
-- Không đưa backup thành artifact CI công khai hoặc tự động commit plaintext vào Git.
-- Dùng tên có **host + mã thay đổi/phiên backup**; hạn chế ghi đè bản cũ.
-- Kiểm tra checksum và chính sách lưu trữ mã hóa, vòng đời lưu giữ, phương án phục hồi.
+- Use a directory accessible only to operations accounts.
+- Run Ansible with an appropriate file permission policy/umask, and tighten permissions on the backup file after creation.
+- Never publish backups as public CI artifacts or commit plaintext automatically to Git.
+- Include **host + change ID/backup session** in filenames; avoid overwriting older snapshots.
+- Enforce checksums, encrypted storage policies, retention lifecycles, and tested recovery procedures.
 
-### Backup trước và sau thay đổi
+### Pre-Change and Post-Change Backups
 
-Cần phân biệt:
+Distinguish between:
 
-1. **Pre-change backup:** chạy trước khi tác động lên thiết bị, phục vụ đối chiếu và quy trình khôi phục.
-2. **Post-change backup:** sau khi đã áp dụng và xác nhận cấu hình đúng, chụp thêm trạng thái mới để tạo bằng chứng thay đổi.
+1. **Pre-change backup:** captured before touching the device, supporting comparison and recovery workflows.
+2. **Post-change backup:** captured after applying and verifying the configuration, providing evidence of the resulting state.
 
-Sử dụng tên file khác nhau, chẳng hạn **pre-CHG123.cfg** và **post-CHG123.cfg**. Nếu dùng lại đúng tên file, có thể ghi đè mất snapshot trước thay đổi. Nếu một deployment thay đổi đồng thời nhiều host, cần lưu mỗi host vào thư mục riêng và có mã chạy duy nhất.
+Use distinct filenames such as **pre-CHG123.cfg** and **post-CHG123.cfg**. Reusing the same filename risks overwriting the pre-change snapshot. When a deployment spans multiple hosts concurrently, store each host in its own directory with a unique run ID.
 
-**Chú ý:** **backup: true** lưu dữ liệu cấu hình; nó không tự kiểm tra cấu hình mới đúng, không tự tạo một restore point atomic và cũng không đồng nghĩa lưu running-config vào startup-config trên thiết bị.
+**Caution:** **backup: true** saves configuration text; it does not validate new configuration, create an atomic restore point, or copy running-config into startup-config on the device.
 
-## 6. Playbook tổng hợp: thu facts, backup, kiểm chứng artifact
+## 6. Combined Playbook: Gathering Facts, Backing Up, and Verifying Artifacts
 
-Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành một quy trình có kiểm tra kết quả. **change_id** là mã chạy phải duy nhất trong thư mục backup để tránh ghi đè. Với môi trường thật, nên lấy nó từ change request/CI run và kiểm tra tính duy nhất.
+The **collect-and-backup.yml** example below combines the previous steps into a verified workflow. **change_id** must be unique within the backup directory to prevent overwrites. In production, source it from a change request or CI run and validate uniqueness.
 
 ~~~yaml
 # collect-and-backup.yml
 ---
-- name: Inventory snapshot và backup thiết bị IOS
+- name: Inventory snapshot and IOS device backup
   hosts: ios
   gather_facts: false
   serial: 1
@@ -266,15 +266,15 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
     backup_root: "{{ playbook_dir }}/artifacts/device-config"
 
   tasks:
-    - name: Kiểm tra mã thay đổi hợp lệ
+    - name: Validate change ID format
       ansible.builtin.assert:
         that:
           - change_id is string
           - change_id is match('^[A-Za-z0-9._-]+$')
           - change_id | length > 0
-        fail_msg: change_id chỉ được chứa chữ, số, dấu chấm, gạch ngang hoặc gạch dưới.
+        fail_msg: change_id may only contain letters, digits, dots, hyphens, or underscores.
 
-    - name: Tạo thư mục backup riêng cho thiết bị trên control node
+    - name: Create per-device backup directory on control node
       ansible.builtin.file:
         path: "{{ backup_root }}/{{ inventory_hostname }}"
         state: directory
@@ -282,27 +282,27 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
       delegate_to: localhost
       become: false
 
-    - name: Ngăn ghi đè file backup của một lượt chạy cũ
+    - name: Prevent overwriting backup file from a previous run
       ansible.builtin.stat:
         path: "{{ backup_root }}/{{ inventory_hostname }}/running-{{ change_id }}.cfg"
       register: previous_backup
       delegate_to: localhost
       become: false
 
-    - name: Yêu cầu mã chạy chưa được dùng
+    - name: Require an unused change ID
       ansible.builtin.assert:
         that:
           - not previous_backup.stat.exists
-        fail_msg: File backup với change_id này đã tồn tại, cần dùng mã mới.
+        fail_msg: Backup file for this change_id already exists; use a new ID.
 
-    - name: Thu thập facts thiết bị
+    - name: Gather device facts
       cisco.ios.ios_facts:
         gather_subset:
           - min
           - hardware
       register: device_facts
 
-    - name: Sao lưu running-config về control node
+    - name: Back up running-config to control node
       cisco.ios.ios_config:
         backup: true
         backup_options:
@@ -311,14 +311,14 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
       register: backup_result
       no_log: true
 
-    - name: Xác nhận module đã trả đường dẫn backup
+    - name: Verify module returned backup path
       ansible.builtin.assert:
         that:
           - backup_result.backup_path is defined
           - backup_result.backup_path | length > 0
-        fail_msg: Không nhận được backup_path; cần kiểm tra module và quyền truy cập.
+        fail_msg: Missing backup_path; check module behavior and permissions.
 
-    - name: Giới hạn quyền của file backup
+    - name: Restrict backup file permissions
       ansible.builtin.file:
         path: "{{ backup_result.backup_path }}"
         state: file
@@ -326,7 +326,7 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
       delegate_to: localhost
       become: false
 
-    - name: Kiểm tra file backup trên control node
+    - name: Stat backup file on control node
       ansible.builtin.stat:
         path: "{{ backup_result.backup_path }}"
         checksum_algorithm: sha256
@@ -335,16 +335,16 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
       delegate_to: localhost
       become: false
 
-    - name: Xác nhận backup tồn tại, có dữ liệu và checksum
+    - name: Confirm backup exists, is non-empty, and has checksum
       ansible.builtin.assert:
         that:
           - backup_stat.stat.exists
           - backup_stat.stat.isreg
           - backup_stat.stat.size > 0
           - backup_stat.stat.checksum is defined
-        fail_msg: Backup không hợp lệ, không được coi là đã hoàn tất.
+        fail_msg: Invalid backup; do not mark backup as complete.
 
-    - name: Lưu manifest với metadata không chứa bản cấu hình
+    - name: Write manifest with metadata excluding config contents
       ansible.builtin.copy:
         dest: "{{ backup_root }}/{{ inventory_hostname }}/manifest-{{ change_id }}.json"
         mode: '0600'
@@ -365,7 +365,7 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
       delegate_to: localhost
       become: false
 
-    - name: Báo kết quả đã lọc thông tin nhạy cảm
+    - name: Report redacted verification summary
       ansible.builtin.debug:
         msg:
           host: "{{ inventory_hostname }}"
@@ -375,38 +375,38 @@ Ví dụ **collect-and-backup.yml** sau kết hợp các bước trước thành
           result: verified
 ~~~
 
-**Đọc quy trình:** các task tạo thư mục, kiểm tra file, đặt quyền, tính checksum và ghi manifest được **delegate_to: localhost** để chạy trên control node. Task **ios_facts** và **ios_config** chạy qua kết nối mạng tới thiết bị. **serial: 1** giảm số phiên thiết bị được xử lý đồng thời trong ví dụ; mức song song thực tế phải phụ thuộc giới hạn thiết bị và hệ thống quản trị.
+**Reading the workflow:** tasks that create directories, inspect files, set permissions, compute checksums, and write the manifest use **delegate_to: localhost** to execute on the control node. **ios_facts** and **ios_config** run over the network connection to the devices. **serial: 1** reduces concurrent device sessions in the example; actual concurrency should match device and management-system limits.
 
-**any_errors_fatal: true** là một lựa chọn để dừng theo phạm vi play khi có lỗi, phù hợp kịch bản thay đổi có kiểm soát. Với lịch sao lưu định kỳ trên hàng trăm thiết bị, có thể chọn chính sách tiếp tục các host độc lập và tổng hợp lỗi riêng; không nên tự coi mọi job backup là atomic.
+**any_errors_fatal: true** is an option to halt the play on failure, fitting controlled change workflows. For scheduled backups across hundreds of devices, you may prefer letting independent hosts continue and aggregating errors separately; never assume backup jobs are atomic.
 
-Phần manifest là tài liệu truy vết backup: tên host, mã lượt chạy, network OS, phiên bản, checksum và kích thước. Một file đã tồn tại, không rỗng và có checksum **chỉ chứng minh đã thu được dữ liệu**; muốn khẳng định nó đầy đủ hoặc khôi phục được, cần thêm kiểm tra nội dung/khả năng restore theo quy trình vendor cụ thể.
+The manifest serves as an audit trail: hostname, run ID, network OS, version, checksum, and size. An existing, non-empty file with a checksum **only proves data was captured**; proving it is complete or restorable requires content/restore checks following vendor-specific procedures.
 
-### Những giới hạn của ví dụ
+### Limitations of This Example
 
-- Mã **CHG-DEMO-001** cố định chỉ phù hợp một lần chạy minh họa. Các lượt chạy sau cần mã duy nhất; không tự xóa bản backup cũ.
-- Bước kiểm tra tên file giúp tránh ghi đè thông thường, nhưng không thay thế khóa/atomic write nếu nhiều pipeline cùng sử dụng **change_id** trên một host. Với môi trường đồng thời, cần cơ chế cấp ID và lưu artifact an toàn.
-- **backup_path** là giá trị do module trả về trên các phiên bản hỗ trợ backup; nếu module/collection đổi API, phải kiểm tra contract trước khi sử dụng.
-- Không gửi bản cấu hình vào **debug**, manifest hoặc output CI. **no_log** giúp giảm việc ghi dữ liệu nhạy cảm trong log task, nhưng vẫn cần bảo vệ artifact khi lưu trữ và sao lưu.
-- Việc áp dụng **file mode 0600** sau bước backup không thay thế **umask 077** hoặc policy quyền của control node trong khoảng thời gian file vừa được tạo.
+- A hardcoded **CHG-DEMO-001** works only for a single demonstration run. Subsequent runs need a unique ID; never delete older backups automatically.
+- Checking filename existence prevents casual overwrites, but does not replace locks/atomic writes if concurrent pipelines reuse the same **change_id** for one host. Concurrent environments require safe ID allocation and artifact storage.
+- **backup_path** is returned by modules supporting backup; if a module/collection API changes, verify the contract before relying on it.
+- Never send configuration contents to **debug**, manifests, or CI stdout. **no_log** reduces sensitive task output in logs, but artifacts still need protection at rest and in backup storage.
+- Setting **file mode 0600** after the backup step does not replace **umask 077** or control-node permissions during the window right after file creation.
 
-## 7. Thực thi kiểm tra trước khi kết nối và sao lưu
+## 7. Pre-Connection and Pre-Backup Checks
 
-Từ thư mục project, xác nhận danh sách thiết bị:
+From the project directory, confirm the device list:
 
 ~~~bash
-# Xem host và nhóm trong inventory
+# View hosts and groups in inventory
 ansible-inventory -i inventories/lab/hosts.yml --graph --vault-id net@prompt
 
-# Liệt kê các host playbook sẽ xử lý
+# List hosts targeted by the playbook
 ansible-playbook -i inventories/lab/hosts.yml \
   collect-and-backup.yml --list-hosts --vault-id net@prompt
 
-# Kiểm tra cú pháp playbook và module có thể phân giải
+# Verify playbook syntax and module resolution
 ansible-playbook -i inventories/lab/hosts.yml \
   collect-and-backup.yml --syntax-check --vault-id net@prompt
 ~~~
 
-Sau khi đã xác nhận đúng host, có quyền kết nối, thiết lập nơi lưu an toàn, chạy trên một thiết bị canary:
+Once target hosts, connection privileges, and secure storage are confirmed, run on a single canary device:
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -415,7 +415,7 @@ ansible-playbook -i inventories/lab/hosts.yml \
   --vault-id net@prompt
 ~~~
 
-Nếu canary thành công, mở rộng:
+If the canary succeeds, expand scope:
 
 ~~~bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -423,137 +423,137 @@ ansible-playbook -i inventories/lab/hosts.yml \
   --vault-id net@prompt
 ~~~
 
-Để chạy lặp lại trên toàn bộ thiết bị, **phải thay change_id bằng ID mới** hoặc dùng một nguồn ID do pipeline truyền vào. Nếu chạy lại ví dụ nguyên trạng, playbook sẽ cố ý FAIL khi thấy file cũ.
+To re-run across all devices, **you must supply a new change_id** or pass an ID generated by your pipeline. Re-running the example verbatim intentionally FAILS when the existing file is detected.
 
-**Không nên mặc định dùng --check như một bằng chứng đã sao lưu.** Check mode có thể mô phỏng hoặc bỏ qua thao tác tùy module; sau khi chạy với **--check**, cần xác nhận file artifact có thực sự được tạo hay không. Với yêu cầu backup, tiêu chí chính là file thật, checksum, nơi lưu và khả năng mở đọc/khôi phục trong môi trường kiểm soát.
+**Do not treat `--check` as proof that a backup succeeded.** Check mode may simulate or skip operations depending on the module; after running with **--check**, check whether the artifact file was actually created. For backup requirements, the true criteria are an actual file, checksum, secure storage location, and verified readability/restorability in a controlled environment.
 
-## 8. Sao lưu qua lệnh CLI khi nền tảng không có workflow backup tương ứng
+## 8. CLI-Based Backup When a Platform Lacks a Native Backup Workflow
 
-Không phải thiết bị nào cũng có module **\*_config** hỗ trợ tùy chọn **backup** giống IOS. Với nền tảng dùng network_cli, có thể dùng module **ansible.netcommon.cli_command** để đọc lệnh hiển thị cấu hình thích hợp, rồi lưu stdout vào file trên control node. Đây là **phương án thay thế**, không phải lý do để bỏ qua module network collection nếu đã có chức năng chuyên dụng.
+Not every device has a **\*_config** module supporting **backup** like IOS. On platforms using `network_cli`, you can use **ansible.netcommon.cli_command** to run an appropriate show-configuration command and save stdout to a file on the control node. This is a **fallback**, not a reason to bypass a collection module that already offers dedicated backup functionality.
 
-Ví dụ cách đọc output trên IOS:
+Example reading output on IOS:
 
 ~~~yaml
-- name: Đọc running-config qua CLI
+- name: Read running-config via CLI
   ansible.netcommon.cli_command:
     command: show running-config
   register: running_config_output
   no_log: true
 ~~~
 
-Muốn lưu lại, cần tạo thư mục an toàn rồi dùng **ansible.builtin.copy** với **delegate_to: localhost** và **content: "{{ running_config_output.stdout }}"**, đặt quyền 0600 và **no_log: true**. Cần kiểm tra chuỗi output có đầy đủ hay bị phân trang, cắt ngắn, thêm ký tự điều khiển hoặc header bất thường; tùy thiết bị có thể cần disable pagination trước khi lấy cấu hình.
+To save it, create a secure directory and use **ansible.builtin.copy** with **delegate_to: localhost**, **content: "{{ running_config_output.stdout }}"**, mode `0600`, and **no_log: true**. Verify that the captured string is complete rather than paginated, truncated, or polluted with control characters or unexpected headers; some devices require disabling pagination beforehand.
 
-**Quan trọng:** Không tự động áp dụng lệnh **show running-config** cho tất cả vendor. Một thiết bị khác có cú pháp, cơ chế phân quyền và định dạng backup riêng; một số chỉ cung cấp cấu hình qua NETCONF, HTTPAPI hoặc API management.
+**Important:** Never apply **show running-config** blindly across all vendors. Other devices have different syntax, privilege models, and backup formats; some expose configuration only through NETCONF, HTTPAPI, or management APIs.
 
-Có thể tham khảo các module fact tương ứng để hiểu cách chọn platform:
+Reference examples of facts modules for platform alignment:
 
-| Hệ thiết bị | Module facts ví dụ | Ghi chú |
+| Device Family | Example Facts Module | Notes |
 | --- | --- | --- |
-| Cisco IOS/IOS XE | **cisco.ios.ios_facts** | Ví dụ chính của bài |
-| Cisco NX-OS | **cisco.nxos.nxos_facts** | Kiểm tra connection và backup của NX-OS |
-| Arista EOS | **arista.eos.eos_facts** | Kiểm tra phiên bản EOS và collection tương ứng |
-| Juniper Junos | **junipernetworks.junos.junos_facts** | Thường dùng connection NETCONF và cơ chế backup khác |
+| Cisco IOS/IOS XE | **cisco.ios.ios_facts** | Primary example in this lesson |
+| Cisco NX-OS | **cisco.nxos.nxos_facts** | Verify NX-OS connection and backup options |
+| Arista EOS | **arista.eos.eos_facts** | Verify EOS version and corresponding collection |
+| Juniper Junos | **junipernetworks.junos.junos_facts** | Typically uses NETCONF and different backup mechanisms |
 
-Tên và tính năng cụ thể phải được xác nhận với collection/phiên bản đang cài; không suy rằng schema facts và thông số backup của mọi module giống nhau.
+Exact names and capabilities must be verified against the installed collection/version; do not assume all modules share identical facts schemas or backup parameters.
 
-## 9. Bảo vệ dữ liệu nhạy cảm và quản lý backup an toàn
+## 9. Protecting Sensitive Data and Managing Backups Safely
 
-**Running-config thường là dữ liệu nhạy cảm.** Nó có thể chứa địa chỉ nội bộ, hostname, cộng đồng SNMP, chính sách firewall, user account, các chuỗi xác thực hoặc cấu hình chứa secret có thể giải mã/khai thác theo hình thức khác. Đôi khi thiết bị chỉ lưu hash của password, nhưng không có nghĩa cấu hình được phép công khai.
+**Running-config is normally sensitive data.** It can contain internal addresses, hostnames, SNMP communities, firewall policies, user accounts, authentication strings, or secrets that can be cracked or abused. Even when a device stores password hashes, the configuration still must not be exposed publicly.
 
-| Rủi ro | Kiểm soát đề xuất |
+| Risk | Recommended Control |
 | --- | --- |
-| Password SSH/enable lưu trong Git | Ansible Vault hoặc secret manager, credential theo môi trường |
-| Running-config được in ra stdout | Không dùng debug full output, đặt **no_log** khi backup |
-| Backup nằm ở thư mục chia sẻ công khai | Folder mode 0700, file 0600, lưu trữ mã hóa và phân quyền đọc |
-| CI upload artifact toàn bộ | Chỉ lưu artifact ở kho kiểm soát, cấp quyền và thời hạn lưu giữ |
-| Backup bị sửa hoặc ghi đè | Định danh lượt chạy, checksum, policy bất biến/versioning |
-| Mất khóa/thiết bị và cần khôi phục | Lưu backup và khóa giải mã theo quy trình phục hồi riêng |
-| Có thay đổi ngoài Ansible | Định kỳ đo lại checksum, diff được kiểm duyệt, phát hiện drift |
-| Xóa snapshot quá sớm | Chính sách retention theo yêu cầu audit và khả năng rollback |
-| Backup file nằm trên máy không đáng tin | Dùng control node/runner được harden và giám sát truy cập |
+| SSH/enable passwords stored in Git | Ansible Vault or secret manager, per-environment credentials |
+| Running-config printed to stdout | Avoid debugging full output; set **no_log** during backups |
+| Backups stored in shared public folders | Directory mode 0700, file mode 0600, encrypted storage, access control |
+| CI uploading full artifacts | Store artifacts only in controlled storage with permissions and retention limits |
+| Backups altered or overwritten | Unique run identifiers, checksums, immutability/versioning policies |
+| Lost keys/devices requiring recovery | Store backups and decryption keys in an independent recovery workflow |
+| Out-of-band changes outside Ansible | Periodic checksums, reviewed diffs, drift detection |
+| Snapshots deleted too early | Retention policies aligned with audit and rollback requirements |
+| Backup files on untrusted hosts | Use hardened control nodes/runners with audited access |
 
-### Checksum không thay thế kiểm chứng cấu hình
+### Checksums Do Not Replace Configuration Verification
 
-SHA-256 giúp phát hiện thay đổi byte giữa hai artifact. Nếu hai backup khác checksum, cần biết nguyên nhân: thay đổi cấu hình thực sự, thứ tự dòng, comment, timestamp hoặc metadata do thiết bị đưa vào. Nếu checksum giống nhau, nội dung bytes giống nhau trong phạm vi thuật toán băm, nhưng điều đó không chứng minh routing đang ổn hoặc mọi phiên SSH đều thành công.
+SHA-256 detects byte-level changes between two artifacts. When checksums differ between two backups, determine why: real configuration edits, line ordering, comments, timestamps, or device-inserted metadata. Matching checksums confirm identical bytes within hash guarantees, but do not prove routing is healthy or SSH sessions work.
 
-Không công bố hash của dữ liệu chứa bí mật có entropy thấp vào nơi công khai nếu chính sách coi đó là rủi ro; metadata và checksum cũng cần phân quyền theo yêu cầu tổ chức.
+Do not publish hashes of low-entropy secrets publicly if policy considers that risky; metadata and checksums should also follow organizational access controls.
 
-### Có nên commit file backup vào Git?
+### Should You Commit Backup Files to Git?
 
-Đối với cấu hình thiết bị mạng thật, **không nên commit bản running-config plaintext** vào kho chia sẻ chỉ vì muốn dễ xem diff. Git giữ lịch sử, dễ nhân bản và khó xóa hoàn toàn bí mật đã lộ. Nếu tổ chức cần quản lý phiên bản cấu hình, dùng kho backup chuyên dụng, mã hóa khi lưu trữ, phân quyền, retention và cơ chế đối chiếu đã che secrets.
+For real network device configurations, **do not commit plaintext running-configs** to shared repositories just for convenient diffs. Git retains history, clones easily, and makes purging leaked secrets difficult. If versioned configuration management is needed, use a dedicated backup vault with encryption at rest, access control, retention policies, and secret-redacted diffing.
 
-**Ansible Vault** có thể mã hóa dữ liệu nhạy cảm được lưu cùng Ansible, nhưng không tự áp dụng mã hóa cho artifact do **ios_config backup** tạo. Muốn mã hóa backup khi lưu, cần thêm bước hoặc hệ thống lưu trữ bảo mật riêng, phù hợp chính sách quản lý khóa.
+**Ansible Vault** encrypts sensitive variables stored alongside Ansible, but does not automatically encrypt artifacts written by **ios_config backup**. To encrypt backups at rest, add an explicit encryption step or use a secure storage system aligned with your key management policy.
 
-## 10. Từ backup đến kiểm tra drift và chuẩn bị thay đổi
+## 10. From Backup to Drift Detection and Change Preparation
 
-Một quy trình an toàn cho thiết bị mạng:
+A safe workflow for network devices:
 
 ~~~mermaid
 flowchart TD
-    A[Chọn inventory và thiết bị mục tiêu] --> B[Xác minh OS, kết nối, quyền đọc]
-    B --> C[Thu network facts]
-    C --> D[Sao lưu running-config]
-    D --> E{Artifact hợp lệ và bảo quản an toàn?}
-    E -- Không --> F[Dừng và xử lý lỗi]
-    E -- Có --> G[Đối chiếu baseline và kế hoạch thay đổi]
-    G --> H[Áp dụng cấu hình có kiểm soát]
-    H --> I[Kiểm tra trạng thái kết nối và dịch vụ mạng]
-    I --> J[Sao lưu hậu thay đổi bằng tên mới]
-    J --> K[Ghi change ID, checksum, kết quả xác minh]
+    A[Select inventory and target devices] --> B[Verify OS, connection, read access]
+    B --> C[Gather network facts]
+    C --> D[Back up running-config]
+    D --> E{Valid artifact and stored safely?}
+    E -- No --> F[Stop and resolve error]
+    E -- Yes --> G[Compare against baseline and change plan]
+    G --> H[Apply controlled configuration]
+    H --> I[Verify connectivity and network services]
+    I --> J[Capture post-change backup under new name]
+    J --> K[Record change ID, checksum, verification results]
 ~~~
 
-Bản backup có thể đóng vai trò mốc trước thay đổi, nhưng còn cần:
+A backup serves as a pre-change checkpoint, alongside:
 
-- **Kiểm tra phạm vi:** đúng host, site, loại thiết bị và nhóm chức năng.
-- **Kiểm tra khác biệt dự kiến:** trước khi cấu hình, dùng cơ chế diff/check phù hợp với network module đang chọn; không coi hỗ trợ check mode là đồng nhất giữa mọi thiết bị.
-- **Kiểm tra liên thông:** thay đổi SSH, quản trị, VLAN/routing hay ACL có thể làm mất kết nối đến chính thiết bị đang cấu hình.
-- **Đường khôi phục ngoài băng (OOB):** có quyền truy cập console hoặc đường quản trị độc lập nếu thao tác có nguy cơ cắt kết nối.
-- **Phương án rollback theo vendor:** không giả định một file running-config có thể được đẩy ngược và khôi phục nguyên trạng trên mọi firmware; cần thử cách restore trước.
-- **Hậu kiểm:** interface, neighbor, route, reachability, dịch vụ hoặc trạng thái chính xác mà thay đổi tác động.
+- **Scope validation:** right host, site, device type, and functional group.
+- **Expected diff review:** before configuring, use the diff/check mechanism supported by the selected network module; do not assume check-mode behavior is uniform across devices.
+- **Reachability checks:** SSH, management, VLAN/routing, or ACL edits can sever access to the very device being configured.
+- **Out-of-band (OOB) recovery path:** console access or an independent management channel whenever an operation risks dropping connectivity.
+- **Vendor-specific rollback plan:** never assume a running-config file can be pushed back directly to restore state cleanly on every firmware; test restore methods beforehand.
+- **Post-checks:** interfaces, neighbors, routes, reachability, and the exact services impacted by the change.
 
-Để so sánh hai bản cấu hình, có thể dùng công cụ diff trong một môi trường hạn chế quyền, nhưng hãy **lọc dữ liệu nhạy cảm** trước khi dán vào ticket hoặc review công khai. Những thay đổi không mong đợi nên được xác minh nguyên nhân thay vì tự động ghi đè theo baseline.
+To compare two configurations, run diff tools in a restricted environment and **redact sensitive lines** before pasting into tickets or public reviews. Unexpected discrepancies should be investigated rather than blindly overwritten by a baseline.
 
-## 11. Lỗi thường gặp khi thu facts và backup
+## 11. Common Pitfalls When Gathering Facts and Backing Up
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Timeout khi SSH | Địa chỉ quản trị sai, ACL, routing, port SSH, quá tải thiết bị | Kiểm tra inventory, đường mạng, SSH và giới hạn kết nối |
-| Prompt không nhận diện được | Sai **ansible_network_os**, firmware/prompt không tương thích | Kiểm tra platform, plugin và collection version |
-| Lỗi privilege khi đọc config | Tài khoản thiếu quyền hoặc enable secret sai | Cấp quyền tối thiểu phù hợp, xem cấu hình become |
-| **gather_facts: true** lỗi như host Linux | Gọi cơ chế setup không phù hợp network device | Tắt gather_facts và dùng module network facts |
-| Facts thiếu model/interface | Subset chưa được lấy, platform không cung cấp | Chọn subset phù hợp, xử lý trường thiếu rõ ràng |
-| Backup ghi sai tên thiết bị | Inventory alias hoặc ansible_host sai | So sánh facts hostname với baseline, ghi cả inventory_hostname |
-| Backup file rỗng hoặc bị cắt | CLI bị phân trang, session timeout, module/transport lỗi | Kiểm tra size, checksum, nội dung và cảnh báo module |
-| Backup trước thay đổi bị ghi đè | Dùng lại filename/change_id | Tạo ID duy nhất và cơ chế ngăn ghi đè |
-| Backup xuất hiện trong CI logs | In stdout config hoặc debug register | no_log và giới hạn artifact/logging |
-| Backup đúng nhưng không thể restore | Không thử quy trình khôi phục, sai loại config | Lập kế hoạch restore riêng và thử trong lab |
-| Bản backup đã cũ | Có thay đổi ngoài Ansible sau thời điểm chụp | Thu snapshot mới trước một thay đổi tiếp theo |
-| Lệnh --check chạy xong nhưng không thấy backup | Module không thực thi thao tác trong check mode | Chạy backup thật và xác nhận artifact |
-| Có khác biệt giữa running/startup | Chưa lưu thay đổi vào startup-config | Ghi rõ loại cấu hình, kiểm tra chính sách lưu cấu hình |
+| SSH timeout | Wrong management IP, ACL, routing, SSH port, overloaded device | Check inventory, network path, SSH service, and concurrency limits |
+| Unrecognized prompt | Wrong **ansible_network_os**, incompatible firmware/prompt | Verify platform, plugins, and collection version |
+| Privilege error reading config | Account lacks permissions or wrong enable secret | Grant appropriate least privilege, verify become configuration |
+| **gather_facts: true** fails like a Linux host | Invoked setup mechanism incompatible with network device | Disable gather_facts and use a network facts module |
+| Facts missing model/interfaces | Subset not requested or not provided by platform | Select appropriate subset and handle missing fields cleanly |
+| Backup saved under wrong device name | Wrong inventory alias or ansible_host | Compare facts hostname with baseline and record inventory_hostname |
+| Backup file empty or truncated | CLI pagination, session timeout, module/transport error | Check file size, checksum, contents, and module warnings |
+| Pre-change backup overwritten | Reused filename/change_id | Enforce unique IDs and overwrite-prevention checks |
+| Backup leaked in CI logs | Printed config stdout or debugged registered var | Apply no_log and restrict artifact/logging access |
+| Backup valid yet cannot restore | Restore workflow untested or wrong config type | Establish a vendor restore procedure and test in lab |
+| Backup is stale | Out-of-band edits occurred after snapshot | Take a fresh snapshot before the next change |
+| `--check` finished with no backup created | Module skips side effects in check mode | Run real backup and verify the artifact |
+| Running/startup mismatch | Changes not persisted to startup-config | Document config type and verify save policy |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 – Facts hay cấu hình?** Cho ba yêu cầu: kiểm tra phiên bản IOS, lưu toàn bộ running-config trước bảo trì, và xác định một cổng đang up/down. Hãy chọn loại dữ liệu/module phù hợp và giải thích giới hạn của từng phép đo.
+**Exercise 1 – Facts or Configuration?** Given three requirements: checking the IOS version, saving the entire running-config before maintenance, and determining whether a port is up/down. Choose the right data type/module for each and explain the limitations of each measurement.
 
-**Bài 2 – Thiết kế inventory.** Viết inventory cho ba thiết bị IOS ở hai site; dùng group vars để đặt connection và network OS, dùng host vars để lưu địa chỉ quản trị. Chỉ ra cách cung cấp password/enable secret mà không ghi plaintext vào Git.
+**Exercise 2 – Inventory Design.** Write an inventory for three IOS devices across two sites; use group vars for connection and network OS, and host vars for management addresses. Show how to supply login/enable passwords without committing plaintext to Git.
 
-**Bài 3 – Thu thập facts có chọn lọc.** Viết task lấy **min** và **hardware** rồi in hostname, model, phiên bản OS. Thêm điều kiện kiểm tra loại hệ điều hành hoặc hostname dựa trên baseline được duyệt trước khi backup.
+**Exercise 3 – Selective Fact Gathering.** Write tasks collecting **min** and **hardware** subsets and print hostname, model, and OS version. Add an assertion verifying the OS type or hostname against an approved baseline before running backups.
 
-**Bài 4 – Backup tránh ghi đè.** Với hai lượt bảo trì **CHG001** và **CHG002**, thiết kế đường dẫn/thư mục cho từng thiết bị và mỗi lượt. Tính checksum sau backup và chỉ đánh dấu hoàn tất khi file tồn tại, không rỗng và có mã lượt chạy phù hợp.
+**Exercise 4 – Overwrite-Safe Backups.** For two maintenance windows **CHG001** and **CHG002**, design directory/file paths per device and per run. Compute a checksum after backup and mark completion only when the file exists, is non-empty, and matches the run ID.
 
-**Bài 5 – Phát hiện rủi ro secrets.** Một người thêm task debug toàn bộ **backup_result** và upload thư mục backup làm public CI artifact. Nêu các rủi ro, giải pháp hạn chế log, quyền file, lưu trữ mã hóa và retention.
+**Exercise 5 – Spotting Secret Risks.** Someone adds a task debugging the entire **backup_result** and uploads the backup folder as a public CI artifact. Identify the risks and propose controls for logs, file permissions, encrypted storage, and retention.
 
-**Bài 6 – Giải thích độ lệch.** Running-config và startup-config trên một router khác nhau sau thao tác cấu hình. Hãy giải thích nguyên nhân, bản nào cần sao lưu theo mục đích rollback, và vì sao phải mô tả rõ thao tác lưu trạng thái trên thiết bị.
+**Exercise 6 – Explaining Drift.** Running-config and startup-config on a router differ after a configuration task. Explain why, which one should be backed up for rollback purposes, and why save behavior on the device must be stated explicitly.
 
-**Bài 7 – Chuẩn bị rollback.** Một thay đổi ACL có nguy cơ cắt SSH từ control node. Lập quy trình gồm kiểm tra đường quản trị, backup trước thay đổi, xác nhận kết nối sau thay đổi và phương án console/OOB nếu không thể tự động revert.
+**Exercise 7 – Rollback Readiness.** An ACL edit risks cutting SSH from the control node. Outline a workflow covering management path verification, pre-change backup, post-change connectivity checks, and console/OOB recovery if automated revert is impossible.
 
-## 13. Ghi nhớ khi vận hành nhiều thiết bị
+## 13. Key Takeaways for Multi-Device Operations
 
-- **Facts mô tả thiết bị**; **backup bảo toàn bản cấu hình** tại thời điểm thu thập. Cần cả hai để có bối cảnh và dấu vết.
-- Với IOS/IOS XE, dùng **ansible.netcommon.network_cli** và **cisco.ios.ios_facts** để thu thông tin, **cisco.ios.ios_config backup: true** để lưu running-config.
-- Tổ chức inventory và Vault cho đúng platform, quyền truy cập và nhóm host; không đưa credential hoặc running-config plaintext vào log.
-- Tên file backup phải xác định **thiết bị, mã lượt chạy và loại snapshot**. Chỉ xác nhận hoàn tất sau khi kiểm tra artifact có dữ liệu và checksum.
-- Backup là điều kiện hỗ trợ rollback, **không phải một lệnh restore dùng chung cho mọi hãng thiết bị**. Cần thử quy trình khôi phục và duy trì đường quản trị an toàn.
-- Trước khi thay đổi hàng loạt, chạy kiểm tra trên một thiết bị canary, xác nhận health/network behavior, rồi mở rộng theo từng nhóm với bản backup trước và sau thay đổi.
+- **Facts describe the device**; **backups preserve configuration** at capture time. Both are needed for context and auditability.
+- For IOS/IOS XE, use **ansible.netcommon.network_cli** and **cisco.ios.ios_facts** to gather information, and **cisco.ios.ios_config backup: true** to save running-config.
+- Organize inventory and Vault by platform, privilege model, and host group; never output credentials or plaintext running-config to logs.
+- Backup filenames must identify the **device, run ID, and snapshot type**. Confirm completion only after verifying file existence, non-zero size, and checksum.
+- Backups support rollback, **not a universal cross-vendor restore command**. Test recovery procedures and maintain safe management access.
+- Before fleet-wide changes, validate on a canary device, confirm network health/behavior, and expand in controlled batches with pre-change and post-change backups.
 
-Kết hợp facts, sao lưu, kiểm tra artifact và vận hành có kiểm soát giúp Ansible quản lý cấu hình thiết bị mạng nhất quán, truy vết được lịch sử và giảm rủi ro khi thay đổi hạ tầng nhiều thiết bị.
+Combining facts, backups, artifact verification, and controlled execution enables Ansible to manage network device configurations consistently, maintain clear history, and reduce risk across multi-device infrastructure changes.

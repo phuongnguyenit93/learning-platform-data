@@ -1,34 +1,34 @@
-# Mã lỗi nghiệp vụ ổn định và trường mở rộng
+# Stable Business Error Codes and Extension Fields
 
-## 1. Tại sao API cần mã lỗi nghiệp vụ ổn định?
+## 1. Why Does an API Need Stable Business Error Codes?
 
-Khi một REST API từ chối tạo đơn hàng vì không đủ hàng tồn, phản hồi `409 Conflict` nói cho client biết yêu cầu **xung đột với trạng thái hiện tại của resource**. Tuy nhiên, `409` chưa đủ để client xác định nên gợi ý người dùng giảm số lượng, chọn sản phẩm khác hay tải lại đơn hàng. Một mã ứng dụng như `INSUFFICIENT_STOCK` bổ sung ý nghĩa đó.
+When a REST API rejects order creation due to insufficient inventory, a `409 Conflict` response tells the client the request **conflicts with the resource's current state**. However, `409` alone is not enough for the client to know whether to prompt the user to lower the quantity, pick another product, or reload the order. An application code like `INSUFFICIENT_STOCK` supplies that meaning.
 
-Tương tự, nhiều nguyên nhân khác nhau có thể cùng dẫn tới `422 Unprocessable Content`: địa chỉ giao hàng không hợp lệ, số lượng âm hoặc định dạng mã khuyến mại không phù hợp. Client có thể cần xử lý khác nhau, trong khi HTTP status vẫn giữ ngữ nghĩa chung.
+Similarly, different causes can all lead to `422 Unprocessable Content`: an invalid shipping address, a negative quantity, or a malformed promo code. Clients may need to handle each differently while the HTTP status maintains its general semantics.
 
-Một thiết kế lỗi tốt sử dụng **hai tầng bổ trợ**:
+A solid error design uses **two complementary layers**:
 
-- **HTTP status**: phản ánh kết quả xử lý yêu cầu theo chuẩn giao thức, giúp browser, HTTP client, gateway, cache, giám sát và cơ chế retry hiểu đúng tình huống.
-- **Mã lỗi nghiệp vụ ổn định**: là định danh có hợp đồng cho từng **loại vấn đề có ý nghĩa với consumer**, cho phép client hiển thị thông báo, hướng người dùng xử lý hoặc phân nhánh logic mà không phải đọc câu chữ `detail`.
+- **HTTP status:** reflects request handling outcomes per protocol standards, enabling browsers, HTTP clients, gateways, caches, monitoring, and retry mechanisms to interpret the situation accurately.
+- **Stable business error code:** a contracted identifier for each **consumer-meaningful problem type**, allowing clients to display messages, guide users, or branch logic without reading `detail` prose.
 
-Thường còn có **trường mở rộng** để cung cấp thông tin có cấu trúc: những trường không hợp lệ, trạng thái nghiệp vụ hợp lệ để chuyển tiếp, giới hạn số lượng hay correlation ID. Các trường này phải được định nghĩa và kiểm soát, không phải nơi đổ toàn bộ exception, đối tượng domain hay chi tiết cơ sở dữ liệu.
+There are often also **extension fields** to supply structured info: invalid fields, valid business states to transition to, quantity limits, or correlation IDs. These fields must be defined and controlled, never a dumping ground for entire exceptions, domain objects, or database details.
 
-Bài thuộc chương **Lỗi API** trong module **INTEGRATION_API_REST**. Nội dung kết nối trực tiếp việc thiết kế resource/URI, HTTP method và status với hợp đồng dữ liệu, idempotency, xác thực, phân quyền, OpenAPI, xử lý lỗi và kiểm thử trên Java/Spring hoặc nền tảng tương đương.
+This lesson belongs to the **API Errors** chapter in the **INTEGRATION_API_REST** module. Its content connects resource/URI, HTTP method, and status design directly with data contracts, idempotency, authentication, authorization, OpenAPI, error handling, and testing on Java/Spring or equivalent platforms.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **HTTP status**, **mã lỗi nghiệp vụ**, **Problem Details type URI**, **thông điệp hiển thị** và **trường mở rộng**.
-2. Xây dựng quy tắc đặt tên, tài liệu hóa và quản lý vòng đời mã lỗi sao cho client có thể phụ thuộc an toàn.
-3. Thiết kế response lỗi theo **RFC 9457 Problem Details** với extension phù hợp và không rò rỉ dữ liệu.
-4. Nhận diện thay đổi tương thích và breaking change khi thêm, đổi hoặc loại bỏ mã lỗi/trường mở rộng.
-5. Triển khai mapping lỗi với Spring MVC `ProblemDetail`, mô tả OpenAPI và kiểm thử hợp đồng.
-6. Kết hợp mã lỗi với trạng thái HTTP, chính sách retry, localization, quan sát hệ thống và bảo mật.
+1. Distinguish **HTTP status**, **business error code**, **Problem Details type URI**, **display message**, and **extension fields**.
+2. Establish naming, documentation, and lifecycle rules for error codes so clients can safely depend on them.
+3. Design error responses per **RFC 9457 Problem Details** with appropriate extensions and zero data leakage.
+4. Identify backward-compatible changes versus breaking changes when adding, modifying, or removing error codes/extension fields.
+5. Implement error mapping with Spring MVC `ProblemDetail`, OpenAPI descriptions, and contract tests.
+6. Combine error codes with HTTP statuses, retry policies, localization, observability, and security.
 
-## 2. Một ví dụ xuyên suốt: tạo đơn hàng không đủ tồn kho
+## 2. A Running Example: Creating an Order with Insufficient Stock
 
-Giả sử client gửi:
+Suppose the client sends:
 
 ```http
 POST /orders HTTP/1.1
@@ -43,7 +43,7 @@ Idempotency-Key: checkout-123
 }
 ```
 
-Tồn kho thực tế chỉ còn 3 sản phẩm. Nếu hợp đồng xem đây là xung đột với trạng thái kho hiện hành, response có thể là:
+Actual inventory only has 3 items left. If the contract treats this as a conflict with current inventory state, the response can be:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -54,7 +54,7 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/insufficient-stock",
   "title": "Insufficient stock",
   "status": 409,
-  "detail": "Không đủ số lượng sản phẩm để tạo đơn hàng.",
+  "detail": "Not enough product quantity available to create the order.",
   "instance": "/problems/occurrences/req-7d92",
   "code": "INSUFFICIENT_STOCK",
   "traceId": "req-7d92",
@@ -68,25 +68,25 @@ Cache-Control: no-store
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `409` ở HTTP response | Phản ánh xung đột trạng thái hiện tại khiến thao tác tạo đơn không thể hoàn thành |
-| `type` | URI ổn định định danh **loại vấn đề** và có thể dẫn đến tài liệu giải thích |
-| `title` | Tiêu đề ngắn cho loại vấn đề, thuận tiện cho con người |
-| `status` trong body | Mã HTTP tương ứng được lặp lại trong Problem Details, có tính thông tin |
-| `detail` | Mô tả cho lần lỗi cụ thể; có thể thay đổi văn bản hoặc ngôn ngữ |
-| `instance` | URI nhận diện lần phát sinh vấn đề; ví dụ là một định danh có thể truy vết |
-| `code` | **Extension do ứng dụng định nghĩa**, ổn định để client phân nhánh theo hợp đồng |
-| `traceId` | Extension giúp đối chiếu telemetry; không tiết lộ chi tiết hạ tầng |
-| `items` | Extension cung cấp dữ liệu có cấu trúc để client hiển thị hoặc đề xuất xử lý |
+| `409` in the HTTP response | Reflects a current-state conflict preventing the order creation operation from completing |
+| `type` | Stable URI identifying the **problem type**, optionally linking to explanatory docs |
+| `title` | Short title for the problem type, convenient for humans |
+| `status` in body | Matching HTTP code repeated inside Problem Details, informational |
+| `detail` | Description for the specific error occurrence; wording or language may change |
+| `instance` | URI identifying the problem occurrence; here a traceable identifier |
+| `code` | **Application-defined extension**, stable for clients to branch on per contract |
+| `traceId` | Extension aiding telemetry correlation; reveals no infrastructure details |
+| `items` | Extension supplying structured data for clients to display or suggest fixes |
 
-**Điểm an toàn quan trọng:** `availableQuantity` chỉ nên được trả khi người dùng có quyền biết thông tin tồn kho chính xác. Với API công khai, có thể chỉ trả `maxAllowedQuantity` nếu chính sách cho phép, hoặc không trả số lượng tồn thực tế.
+**Important security point:** `availableQuantity` should only be returned when the user is authorized to know exact inventory counts. For public APIs, you might return only `maxAllowedQuantity` if policy permits, or omit actual stock counts altogether.
 
-Response có thể dùng `422` nếu quy tắc nghiệp vụ của API xác định một yêu cầu với số lượng đó là nội dung không xử lý được. Không nên chọn tùy tiện giữa `409` và `422` theo từng request: cần **một quy tắc có căn cứ, công bố trong OpenAPI và áp dụng nhất quán**.
+The response could use `422` if the API's business rules define a request with that quantity as unprocessable content. Do not pick arbitrarily between `409` and `422` per request: you need **a justified rule, published in OpenAPI and applied consistently**.
 
-### Phản mẫu: status 200 chứa lỗi
+### Anti-pattern: status 200 containing an error
 
 ```http
 HTTP/1.1 200 OK
@@ -94,58 +94,58 @@ Content-Type: application/json
 
 {
   "success": false,
-  "message": "Không đủ hàng tồn",
+  "message": "Insufficient stock",
   "errorCode": "INSUFFICIENT_STOCK"
 }
 ```
 
-Client vẫn nhìn thấy code, nhưng lớp HTTP tuyên bố thành công. Retry, metric `5xx`, logging, cache và code generator có thể diễn giải không như mong muốn. Mã nghiệp vụ **bổ sung cho HTTP status**, không phải lý do để biến mọi kết quả thành `200`.
+The client still sees the code, yet the HTTP layer declares success. Retries, `5xx` metrics, logging, caches, and code generators may misinterpret the result. Business codes **complement HTTP statuses**, never excuse turning every outcome into `200`.
 
-## 3. Phân biệt những định danh và thông điệp trong lỗi
+## 3. Distinguishing Identifiers and Messages in Errors
 
-| Khái niệm | Dành cho ai? | Độ ổn định mong đợi | Client nên sử dụng thế nào? |
+| Concept | Intended for whom? | Expected stability | How should clients use it? |
 |---|---|---|---|
-| **HTTP status** (`409`) | Hạ tầng HTTP và client | Ổn định theo ngữ nghĩa API | Xử lý nhóm lỗi, auth, cache, retry, precondition |
-| **`type` URI** | Client và tài liệu về loại vấn đề | Nên ổn định về định danh/ngữ nghĩa | Nhận diện loại vấn đề, tra tài liệu; có thể dùng làm khóa phân nhánh |
-| **`code` extension** (`INSUFFICIENT_STOCK`) | Client ứng dụng và SDK | **Ổn định theo hợp đồng đã công bố** | Quyết định luồng UI/nghiệp vụ có kiểm soát |
-| **`title`** | Con người | Có thể được biên tập hoặc bản địa hóa | Hiển thị khi phù hợp, không parse |
-| **`detail`** | Con người, hỗ trợ vận hành | Có thể thay đổi theo ngữ cảnh/ngôn ngữ | Hiển thị có xử lý an toàn, không so sánh chuỗi |
-| **`instance`** | Hỗ trợ/quan sát | Mỗi lần lỗi có thể khác nhau | Truy dấu một lần phát sinh |
-| **`traceId`** | Hỗ trợ kỹ thuật/telemetry | Khác theo request hoặc trace | Gửi bộ phận hỗ trợ, đối chiếu log |
-| **`errors`**, `items` | Client cụ thể | Cấu trúc nên được version hóa khi trở thành hợp đồng | Đọc dữ liệu có kiểu và xử lý field thiếu |
+| **HTTP status** (`409`) | HTTP infrastructure and clients | Stable per API semantics | Handle error categories, auth, cache, retry, preconditions |
+| **`type` URI** | Integration clients and API docs | Should remain stable in identity/semantics | Identify problem type, look up docs; usable as branching key |
+| **`code` extension** (`INSUFFICIENT_STOCK`) | Application clients and SDKs | **Stable per published contract** | Drive UI/business flows in a controlled way |
+| **`title`** | Humans | May be edited or localized | Display when suitable, do not parse |
+| **`detail`** | Humans, operations support | May vary by context/language | Display safely, do not string-compare |
+| **`instance`** | Support/observability | May differ per error occurrence | Trace a single occurrence |
+| **`traceId`** | Technical support/telemetry | Varies per request or trace | Send to support, correlate logs |
+| **`errors`**, `items` | Specific clients | Structure should be versioned once contracted | Read typed fields and handle missing fields |
 
-Có hai cách nhận diện loại vấn đề phổ biến:
+There are two common ways to identify problem types:
 
-1. **Dùng `type` URI làm định danh máy có thẩm quyền** và để các client so sánh URI này. Điều đó phù hợp tinh thần Problem Details.
-2. **Dùng thêm `code` ngắn, ổn định** để ứng dụng và các SDK dễ sử dụng, trong khi `type` vẫn là URI xác định loại vấn đề/tài liệu.
+1. **Use the `type` URI as the authoritative machine identifier** and have clients compare that URI. This aligns with the spirit of Problem Details.
+2. **Add a short, stable `code`** so apps and SDKs are ergonomic, while `type` remains the URI identifying the problem type/documentation.
 
-Nếu chọn cách hai, phải **quy định quan hệ ổn định giữa `type` và `code`**; không tạo hai trường có ý nghĩa mâu thuẫn. Đặc biệt, `code` là **extension riêng của API**, không phải member chuẩn bắt buộc của RFC 9457.
+If choosing the second option, you must **define a stable relationship between `type` and `code`**; never create two fields with conflicting meanings. Notably, `code` is an **API-specific extension**, not a mandatory standard member of RFC 9457.
 
-### Vì sao không dùng message làm mã lỗi?
+### Why not use message as the error code?
 
-Một client như sau rất dễ hỏng:
+A client like this breaks easily:
 
 ```javascript
-if (response.detail === "Không đủ hàng tồn") {
+if (response.detail === "Insufficient stock") {
   showQuantitySelector();
 }
 ```
 
-Chỉ cần đội nội dung đổi thành “Số lượng vượt mức có thể đáp ứng”, thêm dấu câu hoặc hỗ trợ tiếng Anh, nhánh logic không còn chạy. Client nên đọc `code === "INSUFFICIENT_STOCK"` và chỉ dùng `detail` để hiển thị.
+As soon as the content team changes it to “Requested quantity exceeds available stock”, adjusts punctuation, or adds Vietnamese/English support, the branch stops running. Clients should inspect `code === "INSUFFICIENT_STOCK"` and use `detail` solely for display.
 
-## 4. Problem Details theo RFC 9457 là nền tảng mở rộng
+## 4. Problem Details per RFC 9457 as an Extensible Foundation
 
-RFC 9457 định nghĩa cách biểu diễn thông tin lỗi có cấu trúc cho HTTP API. Media type JSON thông dụng là `application/problem+json`. Đối tượng Problem Details có các thành viên chuẩn:
+RFC 9457 defines how to represent structured error info for HTTP APIs. The common JSON media type is `application/problem+json`. A Problem Details object has standard members:
 
-- **`type`**: URI tham chiếu loại vấn đề. Nếu vắng mặt, mặc định tương đương `about:blank`.
-- **`title`**: mô tả ngắn về loại vấn đề, được mong đợi ổn định trừ trường hợp localization.
-- **`status`**: mã HTTP do nguồn tạo Problem Details dùng cho trường hợp này; có tính gợi ý/thông tin trong phần body.
-- **`detail`**: giải thích vấn đề trong lần xuất hiện cụ thể, không nhất thiết ổn định.
-- **`instance`**: URI nhận diện một lần xuất hiện vấn đề cụ thể.
+- **`type`**: URI referencing the problem type. If absent, defaults equivalently to `about:blank`.
+- **`title`**: short description of the problem type, expected to stay stable except for localization.
+- **`status`**: HTTP status code used by the Problem Details generator for this case; advisory/informational inside the body.
+- **`detail`**: explanation of the problem in this specific occurrence, not guaranteed to stay stable.
+- **`instance`**: URI identifying a specific occurrence of the problem.
 
-Không phải tất cả trường trên đều **bắt buộc xuất hiện** theo RFC. Ứng dụng có thể đặt **quy tắc chặt hơn** (ví dụ luôn có `type`, `title`, `status`, `code`) nếu công bố rõ. Khi response còn nguyên HTTP, **mã HTTP thực tế mới là status cấp giao thức**; body không thể thay thế nó.
+Not all of these fields are **required to appear** by the RFC. An application may impose **stricter rules** (such as always including `type`, `title`, `status`, `code`) if clearly published. When the response is still HTTP, **the actual HTTP code is the protocol-level status**; the body cannot override it.
 
-Ví dụ vấn đề xác thực đơn giản:
+Example of a simple authentication problem:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -156,29 +156,29 @@ Content-Type: application/problem+json
   "type": "about:blank",
   "title": "Unauthorized",
   "status": 401,
-  "detail": "Cần thông tin xác thực hợp lệ."
+  "detail": "Valid authentication credentials are required."
 }
 ```
 
-Ở đây `about:blank` phù hợp vì loại vấn đề không cần mô tả chuyên biệt ngoài `401`. Khi client cần xử lý một lỗi nghiệp vụ cụ thể, ứng dụng có thể cấp `type` URI riêng và `code` mở rộng.
+Here `about:blank` fits because the problem type needs no specialized description beyond `401`. When clients need to handle a specific business failure, the application can provide a dedicated `type` URI and `code` extension.
 
-### Quy tắc extension
+### Extension rules
 
-RFC 9457 cho phép thêm những **extension members** ngoài các trường chuẩn. Tên và cấu trúc extension là phần **hợp đồng do API định nghĩa**, không nên giả định bất kỳ client chuẩn HTTP nào đều hiểu chúng. Một thành viên mở rộng hữu ích phải trả lời được:
+RFC 9457 permits adding **extension members** outside the standard fields. Extension names and structures are part of the **API-defined contract**; never assume generic HTTP clients understand them automatically. A useful extension member should answer:
 
-1. Nó phục vụ hành động hợp lệ nào của client?
-2. Kiểu dữ liệu là gì? Có thể vắng mặt hoặc `null` không?
-3. Khi nào được trả? Khi nào phải ẩn do quyền riêng tư?
-4. Client có thể tin và hiển thị giá trị đến mức nào?
-5. Khi thay đổi cấu trúc/ý nghĩa, ảnh hưởng tương thích ra sao?
+1. Which legitimate client action does it serve?
+2. What is its data type? Can it be absent or `null`?
+3. When is it returned? When must it be hidden for privacy?
+4. To what extent can the client trust and display the value?
+5. When its structure/meaning changes, what is the compatibility impact?
 
-## 5. Thiết kế danh mục mã lỗi nghiệp vụ
+## 5. Designing a Business Error Code Catalog
 
-Thay vì để mỗi controller tự nghĩ mã, nên có một **error catalog** với chủ sở hữu rõ ràng. Catalog có thể được quản lý cùng hợp đồng OpenAPI và kiểm thử.
+Instead of letting each controller invent codes, maintain an **error catalog** with clear ownership. The catalog can be managed alongside the OpenAPI contract and tests.
 
-### Quy ước đặt tên
+### Naming conventions
 
-Nên chọn một quy ước dễ đọc, ví dụ ký tự in hoa với dấu gạch dưới:
+Choose a readable convention, such as uppercase letters with underscores:
 
 ```text
 INVALID_REQUEST
@@ -194,92 +194,92 @@ DEPENDENCY_UNAVAILABLE
 INTERNAL_ERROR
 ```
 
-Đó chỉ là **ví dụ**, không phải bộ mã chuẩn áp dụng cho mọi API. Khi chọn namespace:
+These are merely **examples**, not a universal code set for every API. When picking a namespace:
 
-- Dùng mã **ổn định, ngắn và mô tả nguyên nhân mà consumer có thể hành động**, như `ORDER_STATE_CONFLICT`.
-- Phân tách theo miền nếu nhiều nhóm phụ trách, ví dụ tiền tố `ORDER_`, `PAYMENT_`, `ACCOUNT_`; tránh trùng nghĩa giữa services.
-- Không nhúng tên lớp exception, tên bảng, tên database, stack trace hoặc URL nội bộ vào mã công khai.
-- Không nhúng ngày, release, message bản địa hóa hay ID người dùng vào `code`.
-- Tránh tạo một mã mới cho mỗi giá trị trường. `VALIDATION_FAILED` có thể dùng danh sách `errors` để nêu rõ đường dẫn trường và quy tắc lỗi.
-- Không dùng `UNKNOWN_ERROR` cho mọi tình huống đã được biết và client có cách xử lý riêng.
+- Use **stable, concise codes describing a consumer-actionable cause**, like `ORDER_STATE_CONFLICT`.
+- Separate by domain when multiple teams own areas—for instance `ORDER_`, `PAYMENT_`, `ACCOUNT_` prefixes—to avoid colliding meanings across services.
+- Never embed exception class names, table names, database names, stack traces, or internal URLs into public codes.
+- Never embed dates, releases, localized messages, or user IDs into `code`.
+- Avoid minting a new code for every field value. `VALIDATION_FAILED` can use an `errors` list to pinpoint field paths and violated rules.
+- Never use `UNKNOWN_ERROR` for known situations where clients have specific handling.
 
-Một mã quá chung như `BAD_REQUEST` ít thêm giá trị so với HTTP 400; một mã quá cụ thể như `ORDER_123_SKU_09_LEFT_3` lại có độ biến thiên vô hạn. Mã lỗi nên nhận diện **loại vấn đề**, dữ liệu từng lần lỗi nằm ở extension đã kiểm soát.
+An overly broad code like `BAD_REQUEST` adds little beyond HTTP 400; an overly specific code like `ORDER_123_SKU_09_LEFT_3` has unbounded cardinality. Error codes should identify the **problem kind**, with per-occurrence data placed in controlled extensions.
 
-### Ví dụ catalog có thể duy trì
+### Example maintainable catalog
 
-| `code` | HTTP status dự kiến | `type` | Ý nghĩa | Hành động client gợi ý |
+| `code` | Expected HTTP status | `type` | Meaning | Suggested client action |
 |---|---:|---|---|---|
-| `VALIDATION_FAILED` | 422 hoặc 400, chọn một quy ước | `/problems/validation-failed` | Nội dung không vượt qua các quy tắc validation đã định nghĩa | Hiển thị lỗi từng trường |
-| `ORDER_NOT_FOUND` | 404 | `/problems/order-not-found` | Không tìm thấy đơn được phép truy xuất | Hiển thị trạng thái không tồn tại/không khả dụng |
-| `INSUFFICIENT_STOCK` | 409 | `/problems/insufficient-stock` | Tồn kho hiện tại không đáp ứng số lượng | Cho chọn lại số lượng hoặc sản phẩm |
-| `ORDER_STATE_CONFLICT` | 409 | `/problems/order-state-conflict` | Chuyển trạng thái không hợp lệ | Tải lại trạng thái, không retry mù |
-| `DISCOUNT_CODE_EXPIRED` | 422 | `/problems/discount-code-expired` | Mã ưu đãi không còn hợp lệ theo hợp đồng | Gỡ mã/nhập mã khác |
-| `RATE_LIMITED` | 429 | `/problems/rate-limited` | Quá số yêu cầu cho phép | Tôn trọng `Retry-After` và backoff |
-| `DEPENDENCY_UNAVAILABLE` | 503 | `/problems/dependency-unavailable` | Hệ thống tạm không sẵn sàng do dependency | Retry có giới hạn khi an toàn |
-| `INTERNAL_ERROR` | 500 | `/problems/internal-error` | Lỗi server không dự kiến | Thông báo chung, cung cấp trace ID |
+| `VALIDATION_FAILED` | 422 or 400, pick one convention | `/problems/validation-failed` | Content fails defined validation rules | Show per-field errors |
+| `ORDER_NOT_FOUND` | 404 | `/problems/order-not-found` | No accessible order found | Show missing/unavailable state |
+| `INSUFFICIENT_STOCK` | 409 | `/problems/insufficient-stock` | Current inventory cannot meet quantity | Let user adjust quantity or product |
+| `ORDER_STATE_CONFLICT` | 409 | `/problems/order-state-conflict` | Invalid state transition | Reload state, do not blindly retry |
+| `DISCOUNT_CODE_EXPIRED` | 422 | `/problems/discount-code-expired` | Promo code no longer valid per contract | Remove/enter another code |
+| `RATE_LIMITED` | 429 | `/problems/rate-limited` | Request quota exceeded | Honor `Retry-After` and back off |
+| `DEPENDENCY_UNAVAILABLE` | 503 | `/problems/dependency-unavailable` | System temporarily unavailable due to dependency | Bounded retry when safe |
+| `INTERNAL_ERROR` | 500 | `/problems/internal-error` | Unexpected server error | Generic notice, provide trace ID |
 
-Các `type` trong bảng được ghi dưới dạng đường dẫn cho ngắn; trong response JSON nên dùng URI đã công bố đầy đủ như `https://api.example.test/problems/insufficient-stock`. Nếu API chọn một mapping cố định cho `VALIDATION_FAILED`, cần tránh viết "422 hoặc 400" trong catalog sản xuất: **chốt một status cho từng tình huống đã xác định**.
+The `type` values in the table are shown as paths for brevity; JSON responses should use full published URIs like `https://api.example.test/problems/insufficient-stock`. Once an API chooses a fixed mapping for `VALIDATION_FAILED`, avoid writing “422 or 400” in the production catalog: **lock in one status for each defined scenario**.
 
-### Một mã lỗi có thể ánh xạ nhiều HTTP status không?
+### Can one error code map to multiple HTTP statuses?
 
-Có thể có thiết kế mà một loại vấn đề dẫn đến status khác nhau theo phương thức/ngữ cảnh, nhưng điều này khiến client khó suy luận và tài liệu khó kiểm chứng. Đối với **lỗi nghiệp vụ có ngữ nghĩa ổn định**, nên ưu tiên ánh xạ nhất quán; khi cần khác biệt thực sự, cân nhắc **hai loại vấn đề** khác nhau.
+Designs exist where one problem type leads to different statuses depending on method/context, but this makes clients harder to reason about and docs harder to verify. For **business errors with stable semantics**, prefer consistent mapping; when a genuine distinction is needed, consider **two separate problem types**.
 
-Ví dụ `ORDER_NOT_FOUND` phù hợp `404`. Không nên cùng lúc dùng `ORDER_NOT_FOUND` với `200` ở endpoint này và `500` ở endpoint khác chỉ vì hai nhóm backend dùng convention riêng. Với response đọc trạng thái một job có `"status":"FAILED"`, `GET` vẫn có thể trả **200** vì thao tác đọc thành công; đó là **trạng thái domain của resource**, không phải Problem Details.
+For example, `ORDER_NOT_FOUND` fits `404`. Never use `ORDER_NOT_FOUND` with `200` on one endpoint and `500` on another simply because two backend teams follow different conventions. When reading a job status resource containing `"status":"FAILED"`, `GET` can still return **200** because the read operation succeeded; that is the **resource's domain state**, not Problem Details.
 
-## 6. Phân biệt mã lỗi, nguyên nhân và hướng xử lý
+## 6. Separating Error Code, Cause, and Remediation Guidance
 
-Một mã ổn định nên trả lời "loại lỗi nào đã xảy ra", không cần bao gồm mọi hướng xử lý. Có thể tách:
+A stable code should answer “what kind of error happened?”, without packing every remediation instruction into the code name. You can separate:
 
-- **`code`**: danh tính vấn đề, ví dụ `INSUFFICIENT_STOCK`.
-- **`detail`**: mô tả dễ hiểu, có thể localize.
-- **`errors`/`items`**: dữ liệu cụ thể giúp client xử lý.
-- **`Retry-After`**: header HTTP nếu áp dụng cho tình huống có thể thử lại sau.
-- **`retryable`** *(tùy chọn)*: gợi ý ứng dụng về khả năng thử lại theo chính sách; không bảo đảm retry an toàn.
-- **Tài liệu `type`**: nguyên nhân, điều kiện xuất hiện, hướng xử lý và ví dụ.
+- **`code`**: problem identity, e.g. `INSUFFICIENT_STOCK`.
+- **`detail`**: human-friendly description, localizable.
+- **`errors`/`items`**: concrete data helping the client handle it.
+- **`Retry-After`**: HTTP header if applicable for retryable-later situations.
+- **`retryable`** *(optional)*: application hint on policy retryability; does not guarantee a retry is safe.
+- **`type` documentation**: causes, triggering conditions, remediation steps, and examples.
 
-Tránh encode gợi ý có thể thay đổi trong code:
+Avoid encoding mutable hints into codes:
 
 ```text
-SAI: INVENTORY_LOW_RETRY_IN_3_SECONDS
-ĐÚNG: INSUFFICIENT_STOCK
-      + detail phù hợp
-      + extension có kiểm soát nếu cần
+WRONG: INVENTORY_LOW_RETRY_IN_3_SECONDS
+RIGHT: INSUFFICIENT_STOCK
+       + appropriate detail
+       + controlled extensions if needed
 ```
 
-Không nên để client **tự động retry lệnh tạo thanh toán** chỉ vì body có `"retryable": true`. Phải xét HTTP method, idempotency key, trạng thái giao dịch đã xử lý, deadline và `Retry-After`.
+Never let clients **automatically retry a payment creation command** solely because the body contains `"retryable": true`. Always consider the HTTP method, idempotency key, processed transaction state, deadline, and `Retry-After`.
 
-## 7. Trường mở rộng nào đáng đưa vào response?
+## 7. Which Extension Fields Are Worth Putting in Responses?
 
-| Extension | Kiểu đề xuất | Tác dụng | Lưu ý |
+| Extension | Suggested type | Purpose | Notes |
 |---|---|---|---|
-| `code` | string | Định danh loại lỗi cho client | Bất biến sau công bố, không nhét ID vào |
-| `traceId` | string | Liên hệ support, nối trace/log | Không là secret/token |
-| `errors` | array object | Lỗi của các trường/đường dẫn trong payload | Giới hạn số phần tử; lọc giá trị nhạy cảm |
-| `resourceId` | string | Nêu resource cần xử lý tiếp | Chỉ khi client có quyền biết ID |
-| `currentState` | string | Nêu trạng thái hợp lệ mà client được phép thấy | Không tiết lộ workflow nội bộ |
-| `allowedTransitions` | array string | Cho phép UI gợi ý hành động khả dụng | Không thay thế authorization phía server |
-| `maxAllowedQuantity` | integer | Giúp chỉnh số lượng phù hợp | Chỉ nếu chính sách cho phép công khai |
-| `limits` | object | Mô tả hạn mức liên quan tới request | Phân biệt quota và dữ liệu nhạy cảm |
-| `retryable` | boolean | Gợi ý có thể cân nhắc thử lại | Phải phối hợp idempotency và HTTP status |
-| `documentationUrl` | string URI | Dẫn tới hướng xử lý | Có thể không cần khi `type` đã là tài liệu |
+| `code` | string | Identifies error type for clients | Immutable once published, no IDs embedded |
+| `traceId` | string | Contact support, correlate traces/logs | Never a secret/token |
+| `errors` | array of objects | Errors for payload fields/paths | Cap item count; filter sensitive values |
+| `resourceId` | string | Names the resource needing follow-up | Only when client is authorized to know the ID |
+| `currentState` | string | Shows valid state client is allowed to see | Do not expose internal workflows |
+| `allowedTransitions` | array of strings | Lets UI suggest available actions | Does not replace server-side authorization |
+| `maxAllowedQuantity` | integer | Helps adjust to a valid quantity | Only if policy allows disclosing |
+| `limits` | object | Describes quotas relevant to the request | Distinguish quotas from sensitive data |
+| `retryable` | boolean | Hint that retrying may be considered | Must align with idempotency and HTTP status |
+| `documentationUrl` | string URI | Links to remediation guide | Unnecessary when `type` already serves as docs |
 
-Một API không cần trả tất cả extension trên. Mỗi trường bổ sung làm tăng **kích thước payload, bề mặt bảo mật và gánh nặng tương thích**. Chỉ thêm khi có consumer/hành động rõ ràng.
+An API does not need to return all of these extensions. Every added field increases **payload size, security surface, and compatibility burden**. Add them only when there is a clear consumer and action.
 
-### Phân biệt trường bắt buộc và tùy chọn
+### Distinguishing required and optional fields
 
-Mẫu schema ứng dụng có thể chọn:
+An application schema pattern might pick:
 
-- Bắt buộc: `type`, `title`, `status`, `code`.
-- Tùy chọn: `detail`, `instance`, `traceId`, `errors`, `limits`.
-- Riêng từng `code`: yêu cầu một số extension có kiểu/điều kiện nhất quán, ví dụ `VALIDATION_FAILED` có thể luôn trả `errors` là array, kể cả rỗng trong vài trường hợp.
+- Required: `type`, `title`, `status`, `code`.
+- Optional: `detail`, `instance`, `traceId`, `errors`, `limits`.
+- Per `code`: require certain extensions with consistent types/conditions, e.g., `VALIDATION_FAILED` may always return `errors` as an array, even empty in some cases.
 
-Đây là **quy tắc của ứng dụng**, không phải yêu cầu bắt buộc của RFC 9457. Client nên có fallback khi extension tùy chọn vắng mặt và phải **bỏ qua member không biết** để giữ tương thích về sau.
+These are **application rules**, not mandatory RFC 9457 requirements. Clients should have fallbacks when optional extensions are absent and must **ignore unknown members** to remain forward-compatible.
 
-## 8. Thiết kế danh sách lỗi validation nhất quán
+## 8. Designing a Consistent Validation Error List
 
-Một request tạo đơn không hợp lệ có thể sai ở nhiều vị trí. Nếu chỉ trả `"detail":"Dữ liệu không hợp lệ"`, client phải gửi lại nhiều lần để biết từng vấn đề.
+An invalid order creation request can fail in multiple places. Returning only `"detail":"Invalid data"` forces clients to resubmit repeatedly to uncover each problem.
 
-Mẫu response:
+Sample response:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -290,116 +290,116 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/validation-failed",
   "title": "Validation failed",
   "status": 422,
-  "detail": "Hãy kiểm tra các trường được chỉ ra.",
+  "detail": "Please review the indicated fields.",
   "code": "VALIDATION_FAILED",
   "errors": [
     {
       "path": "/items/0/quantity",
       "code": "MIN_VALUE",
-      "message": "Số lượng phải lớn hơn 0.",
+      "message": "Quantity must be greater than 0.",
       "parameters": {"minimum": 1}
     },
     {
       "path": "/shippingAddress/postalCode",
       "code": "INVALID_FORMAT",
-      "message": "Mã bưu chính không đúng định dạng."
+      "message": "Postal code format is invalid."
     }
   ]
 }
 ```
 
-Ở đây `errors[].code` là **mã validation rule** thuộc phạm vi phần tử, khác `code` cấp lỗi tổng. Cần tài liệu hóa rõ hai không gian mã để consumer không nhầm. Ví dụ, một lỗi tổng `VALIDATION_FAILED` có thể chứa hai lỗi `MIN_VALUE` và `INVALID_FORMAT`.
+Here `errors[].code` is an **item-scoped validation rule code**, distinct from the top-level error `code`. Document both code spaces clearly so consumers do not confuse them. For instance, one top-level `VALIDATION_FAILED` error can contain two item errors `MIN_VALUE` and `INVALID_FORMAT`.
 
-### Quyết định thiết kế cụ thể
+### Specific design decisions
 
-- **`path`**: có thể dùng JSON Pointer theo RFC 6901; `/items/0/quantity` chỉ trường trong payload JSON. Nếu framework trả `items[0].quantity` thì đó là quy ước khác, cần thống nhất.
-- **`code`**: cho phép client chọn hiển thị/logic theo loại quy tắc, không parse `message`.
-- **`message`**: dành cho người dùng, có thể được bản địa hóa; không bảo đảm ổn định.
-- **`parameters`**: chỉ chứa giá trị an toàn cần thiết cho UI (ví dụ `minimum`, `maximum`), không chứa giá trị bí mật nhập vào.
-- **Thứ tự lỗi**: không nên để client phụ thuộc vào thứ tự trừ khi hợp đồng quy định.
-- **Số lỗi trả về**: nên giới hạn kích thước và thời gian validate; nếu cắt danh sách thì nêu rõ bằng extension (ví dụ `truncated: true`).
-- **Trường không hợp lệ sâu hoặc field đặc biệt**: JSON Pointer có escape `~0` và `~1`; cần dùng đúng nếu áp dụng.
+- **`path`**: can use JSON Pointer per RFC 6901; `/items/0/quantity` points to the field in the JSON payload. If a framework emits `items[0].quantity`, that is a different convention—standardize on one.
+- **`code`**: lets clients choose UI/logic by rule type without parsing `message`.
+- **`message`**: intended for users, localizable; not guaranteed stable.
+- **`parameters`**: contains only safe values needed by the UI (such as `minimum`, `maximum`), never secret rejected inputs.
+- **Error ordering**: clients should not depend on ordering unless promised by contract.
+- **Number of errors returned**: bound response size and validation time; if truncating the list, indicate it explicitly via an extension (such as `truncated: true`).
+- **Deeply nested or special field names**: JSON Pointer escapes `~0` and `~1`; apply properly when used.
 
-Một số API lựa chọn `400` cho tất cả validation request, một số phân biệt `400` (sai cú pháp) và `422` (nội dung hợp lệ cú pháp nhưng không xử lý được). **Chọn một convention và kiểm thử nhất quán**, tránh thay đổi theo controller.
+Some APIs choose `400` for all request validation, while others distinguish `400` (syntax errors) and `422` (syntactically valid content that cannot be processed). **Pick one convention and test it consistently**, avoiding variation across controllers.
 
-## 9. Khi nào extension làm lộ dữ liệu nhạy cảm?
+## 9. When Do Extensions Leak Sensitive Data?
 
-Nếu một khách hàng hỏi chi tiết đơn của người khác và API trả:
+If a customer queries details of someone else's order and the API returns:
 
 ```json
 {
   "code": "ORDER_ACCESS_DENIED",
-  "detail": "Đơn của customerId=c-987 đang ở trạng thái DELIVERED",
+  "detail": "Order for customerId=c-987 is currently in DELIVERED state",
   "resourceOwnerEmail": "other-user@example.test"
 }
 ```
 
-thì dù HTTP status là `403`, body vẫn làm lộ dữ liệu. Mã lỗi và trường mở rộng **không miễn trừ kiểm soát phân quyền**.
+then even with HTTP status `403`, the body leaks data. Error codes and extension fields **do not bypass authorization controls**.
 
-Nguyên tắc:
+Principles:
 
-1. **Authorize trước khi xây dựng extension** chứa thông tin tài nguyên. Với người không có quyền biết resource tồn tại, API có thể trả `404` hoặc một lỗi trung tính theo chính sách.
-2. **Không trả input nhạy cảm** như mật khẩu, OTP, access token, secret key hoặc dữ liệu tài chính đầy đủ trong `errors[].rejectedValue`.
-3. **Không lộ cấu trúc triển khai** như tên SQL table, hostname nội bộ, stack trace, DSN, đường dẫn file hoặc tên class exception vào `detail` hay extension.
-4. **Giới hạn cardinality và độ dài** extension, nhất là các mảng errors; bảo vệ tránh response quá lớn.
-5. **Dùng traceId an toàn** cho hỗ trợ vận hành; traceId không nên cho phép truy cập log trực tiếp nếu không qua cơ chế xác thực riêng.
-6. **Chọn cache policy thích hợp**, đặc biệt với thông tin tài khoản/đơn hàng; response lỗi có thể cần `Cache-Control: no-store`.
-7. **Đánh giá rủi ro timing/enumeration**: mã lỗi quá chi tiết có thể cho phép kẻ tấn công phân biệt tài khoản/email đã tồn tại hay chưa.
+1. **Authorize before constructing extensions** containing resource information. For callers unauthorized to know a resource exists, the API may return `404` or a neutral error per policy.
+2. **Never return sensitive inputs** such as passwords, OTPs, access tokens, secret keys, or full financial data in `errors[].rejectedValue`.
+3. **Never expose implementation details** like SQL table names, internal hostnames, stack traces, DSNs, file paths, or exception class names in `detail` or extensions.
+4. **Limit cardinality and length** of extensions, especially error arrays; guard against oversized responses.
+5. **Use a safe traceId** for operational support; a traceId must not grant direct log access without separate authentication.
+6. **Choose an appropriate cache policy**, especially for account/order info; error responses may need `Cache-Control: no-store`.
+7. **Assess timing/enumeration risks**: overly specific error codes may let attackers probe whether an account or email already exists.
 
-### Lỗi đăng nhập và lỗi tra cứu có thể cần thông điệp trung tính
+### Login and lookup errors may need neutral messages
 
-Ví dụ, nếu không được phép tiết lộ một email có đăng ký tài khoản, không nên có cặp mã công khai `USER_NOT_FOUND` và `PASSWORD_INCORRECT` giúp phân biệt hai trường hợp. Có thể công bố một loại `INVALID_CREDENTIALS` cho cả hai, trong khi log an toàn ghi nguyên nhân phục vụ điều tra.
+For example, if you must not reveal whether an email is registered, do not expose distinct public codes `USER_NOT_FOUND` and `PASSWORD_INCORRECT` that distinguish the two cases. Publish a single `INVALID_CREDENTIALS` type for both while secure internal logs record the real cause for investigation.
 
-Điều này **không có nghĩa mọi lỗi bảo mật phải dùng cùng mã**. Với client hợp lệ, `401`, `403` và `429` vẫn nên được chọn theo nghĩa HTTP và chính sách được công bố.
+This **does not mean every security error must share one code**. For valid clients, `401`, `403`, and `429` should still be chosen according to HTTP semantics and published policy.
 
-## 10. Mã lỗi ổn định nghĩa là ổn định những gì?
+## 10. What Does “Stable” Mean for Error Codes?
 
-**Ổn định** không đồng nghĩa “không bao giờ sửa chữ trong tài liệu”. Nó có nghĩa rằng khi consumer đã dựa vào mã/định danh được công bố, nhà cung cấp giữ nguyên **ý nghĩa**, **điều kiện xuất hiện** và **cách xử lý cốt lõi**, hoặc quản lý thay đổi theo lộ trình có phiên bản.
+**Stable** does not mean “never edit a word in documentation”. It means that once consumers rely on a published code/identifier, the provider preserves its **meaning**, **triggering conditions**, and **core handling semantics**, or manages changes through a versioned migration path.
 
-Các thành phần cần xét:
+Components to evaluate:
 
-| Thành phần | Thay đổi thường tương thích | Thay đổi có nguy cơ breaking |
+| Component | Usually compatible change | Potentially breaking change |
 |---|---|---|
-| `code` | Thêm mã mới cho tình huống mới khi client xử lý unknown code | Đổi/đặt lại tên mã cũ, tái sử dụng mã với nghĩa khác |
-| `type` | Bổ sung tài liệu tại URI hiện có | Đổi URI/ý nghĩa type mà không chuyển đổi hợp đồng |
-| HTTP status | Thêm response cho tình huống mới với tài liệu và consumer được nâng cấp | Đổi `409` thành `200` hoặc `500` khiến xử lý client khác đi |
-| `title/detail` | Sửa cách diễn đạt, bản địa hóa, làm rõ chi tiết không cấu trúc | Client sai thiết kế sẽ hỏng nếu đang parse text; cần sửa client |
-| Extension tùy chọn | Thêm thành viên mới; client bỏ qua unknown fields | Đổi kiểu `errors` từ array thành object, đổi nghĩa đơn vị đo |
-| Extension bắt buộc theo contract | Bổ sung dữ liệu không phá schema hiện hành | Xóa trường client dựa vào, thay đổi ngữ nghĩa hoặc nullable |
-| Cấu trúc validation | Thêm loại rule/đường dẫn hợp lệ với fallback | Đổi `path` từ JSON Pointer sang dot notation đột ngột |
+| `code` | Adding a new code for a new scenario when clients handle unknown codes | Renaming/changing an old code, reusing a code with a new meaning |
+| `type` | Expanding documentation at the existing URI | Changing type URI/meaning without a contract transition |
+| HTTP status | Adding a response for a new scenario with docs and upgraded consumers | Changing `409` to `200` or `500`, altering client flow |
+| `title/detail` | Rewording, localizing, clarifying unstructured prose | Poorly designed clients break if parsing text; fix those clients |
+| Optional extension | Adding a new member; clients ignore unknown fields | Changing `errors` type from array to object, changing measurement units |
+| Contract-required extension | Adding non-breaking data under current schema | Removing a field clients rely on, changing semantics or nullability |
+| Validation structure | Adding new rule types/valid paths with fallbacks | Abruptly switching `path` from JSON Pointer to dot notation |
 
-Lưu ý: **thêm mã mới** có thể vẫn ảnh hưởng client dùng exhaustive switch mà không có default. Vì vậy thiết kế SDK/client phải có **fallback cho mã không biết** ngay từ đầu. Nhà cung cấp vẫn cần ghi rõ mã mới trong changelog, test tương thích và lộ trình thông báo.
+Note: **adding a new code** can still impact clients using exhaustive switches without a default branch. Therefore SDKs/clients must include **unknown-code fallbacks** from day one. Providers must still document new codes in changelogs, compatibility tests, and release notices.
 
-### Những quy tắc nên đặt trong error catalog
+### Rules to put in the error catalog
 
-- Một mã lỗi đã phát hành **không được gán lại cho ý nghĩa khác**.
-- Mã có thể **deprecated** và ngừng phát sinh theo lộ trình; không xóa khỏi catalog lịch sử khi consumer còn phụ thuộc.
-- Nếu đổi cách phát hiện lỗi làm thay đổi mã trả về, cần đánh giá ảnh hưởng với client thực tế.
-- Khi dịch vụ nội bộ thay đổi exception/mô hình dữ liệu, **mapping API công khai vẫn giữ nguyên** nếu ý nghĩa lỗi không thay đổi.
-- Nếu đổi lớn về status/schema, dùng cơ chế versioning/cutover của API đã được thiết kế; không dùng `code_v2` tùy tiện cho mọi thay đổi.
-- Type URI và tài liệu lỗi phải được quản lý bằng **owner**, lịch sử thay đổi và ví dụ.
+- A published error code **must never be reassigned to a different meaning**.
+- Codes may be **deprecated** and phased out over a timeline; never erase historical entries while consumers still depend on them.
+- If changing error detection logic alters which code is returned, assess impact on real clients.
+- When internal services change exceptions or data models, **public API mappings remain unchanged** if error semantics haven't changed.
+- For major status/schema changes, use the API's designed versioning/cutover mechanism; do not tack `_v2` onto codes arbitrarily for every tweak.
+- Type URIs and error docs must be governed with an **owner**, change history, and examples.
 
-## 11. Ví dụ thay đổi tương thích và breaking change
+## 11. Examples of Compatible vs. Breaking Changes
 
-### Ví dụ A — Thay message, giữ identity
+### Example A — Changing message, keeping identity
 
-Trước:
-
-```json
-{"code":"INSUFFICIENT_STOCK","detail":"Không đủ hàng."}
-```
-
-Sau:
+Before:
 
 ```json
-{"code":"INSUFFICIENT_STOCK","detail":"Số lượng vượt mức có thể đặt."}
+{"code":"INSUFFICIENT_STOCK","detail":"Not enough stock."}
 ```
 
-Nếu client dựa vào `code`, đây thường là thay đổi tương thích về hợp đồng máy. Nếu client parse `detail`, client đó đang phụ thuộc vào văn bản không ổn định và có thể hỏng.
+After:
 
-### Ví dụ B — Thêm extension tùy chọn
+```json
+{"code":"INSUFFICIENT_STOCK","detail":"Quantity exceeds the available amount."}
+```
 
-Trước:
+If clients rely on `code`, this is usually a machine-contract-compatible change. If a client parses `detail`, it depends on unstable prose and may break.
+
+### Example B — Adding an optional extension
+
+Before:
 
 ```json
 {
@@ -408,7 +408,7 @@ Trước:
 }
 ```
 
-Sau:
+After:
 
 ```json
 {
@@ -418,24 +418,24 @@ Sau:
 }
 ```
 
-Thêm `items` có thể tương thích khi schema cho phép extension và client **bỏ qua trường không biết**. Khi client mới muốn dùng `items`, nó vẫn phải xử lý trường này **vắng mặt** trong response từ server phiên bản cũ.
+Adding `items` can be compatible when the schema permits extensions and clients **ignore unknown fields**. When a new client wants to use `items`, it must still handle its **absence** in responses from older server versions.
 
-### Ví dụ C — Đổi kiểu dữ liệu (breaking)
+### Example C — Changing data type (breaking)
 
 ```text
-Cũ: "retryAfterSeconds": 30
-Mới: "retryAfterSeconds": "30s"
+Old: "retryAfterSeconds": 30
+New: "retryAfterSeconds": "30s"
 ```
 
-Dù tên trường giữ nguyên, đổi từ số sang chuỗi làm hỏng client có schema/validation cũ. Muốn đổi biểu diễn, cần bổ sung field mới với version và lộ trình thay thế, hoặc đổi API version theo chính sách.
+Even though the field name stays the same, changing from number to string breaks clients with strict schemas/validation. To change representation, introduce a new versioned field with a deprecation path, or bump the API version per policy.
 
-### Ví dụ D — Trùng mã khác nghĩa (breaking về ngữ nghĩa)
+### Example D — Same code, different meaning (semantically breaking)
 
-Ban đầu `ORDER_STATE_CONFLICT` là "không thể hủy vì đã giao". Sau đó backend dùng cùng mã cho "database deadlock". Hai trường hợp cần hành động khác nhau: một cần người dùng xử lý trạng thái, trường hợp kia có thể cần retry. Việc **tái sử dụng mã** làm client xử lý sai dù JSON vẫn hợp lệ.
+Originally `ORDER_STATE_CONFLICT` meant “cannot cancel because shipped”. Later the backend reuses the same code for “database deadlock”. The two cases require different actions: one needs user state resolution, while the other may warrant a retry. **Reusing the code** causes clients to misbehave even though the JSON remains valid.
 
-## 12. Client nên xử lý unknown code như thế nào?
+## 12. How Should Clients Handle Unknown Codes?
 
-Một client không nên giả định mọi `code` của server đã nằm trong danh sách tại thời điểm biên dịch. Mẫu xử lý an toàn:
+A client must not assume every server `code` is known at compile time. Safe handling pattern:
 
 ```typescript
 type Problem = {
@@ -462,22 +462,22 @@ function handleApiProblem(httpStatus: number, problem: Problem) {
 }
 ```
 
-`genericActionForHttpStatus()` là hàm ứng dụng phải tự định nghĩa. Ví dụ, với `401` có thể hướng người dùng xác thực lại, `403` báo không đủ quyền, `429` tôn trọng giới hạn, `5xx` hiển thị tình trạng tạm gián đoạn và hỗ trợ thử lại **khi an toàn**. Không tự phát lại thanh toán chỉ vì nhận mã lạ.
+`genericActionForHttpStatus()` must be defined by the application. For instance, `401` can guide re-authentication, `403` reports missing permission, `429` respects rate limits, and `5xx` shows a temporary outage notice and supports retrying **when safe**. Never automatically replay a payment solely because an unfamiliar code arrived.
 
-Client phải dùng **HTTP status thực**, không tin mù quáng `problem.status` nếu hai giá trị mâu thuẫn. Khi không parse được Problem Details, vẫn phải xử lý lỗi theo status và cung cấp fallback hữu ích. Nếu `Content-Type` không phải `application/problem+json`, cần áp dụng parser phù hợp/giới hạn nội dung thay vì ép mọi body thành Problem Details.
+Clients must rely on the **actual HTTP status**, never blindly trusting `problem.status` if the two values conflict. When Problem Details cannot be parsed, still handle the error by status and provide a useful fallback. If `Content-Type` is not `application/problem+json`, apply an appropriate parser/size limit instead of forcing every body through Problem Details parsing.
 
-### Không bắt UI phụ thuộc trực tiếp vào cấu trúc nội bộ
+### Do not couple UI directly to internal structures
 
-Nên có một lớp adapter/SDK chuyển Problem Details sang hành động/giao diện của client. Ví dụ `INSUFFICIENT_STOCK` có thể dẫn tới UI chọn lại số lượng trong ứng dụng bán lẻ, nhưng cùng mã ở hệ thống quản trị có thể chỉ hiển thị cảnh báo. **Code là danh tính lỗi**, cách hiển thị là quyết định của consumer.
+Use an adapter/SDK layer translating Problem Details into client actions/UI states. For example, `INSUFFICIENT_STOCK` might open a quantity selector in a retail app, while the same code in an admin backoffice might simply display a warning. **Code is the error identity**; presentation is the consumer's decision.
 
-## 13. Localization: thông điệp thay đổi, mã vẫn giữ nguyên
+## 13. Localization: Messages Change, Codes Stay the Same
 
-API phục vụ nhiều ngôn ngữ thường muốn hiển thị `detail` và `errors[].message` theo ngôn ngữ người dùng. Có hai mô hình:
+Multilingual APIs often want to display `detail` and `errors[].message` in the user's language. Two models exist:
 
-- **Server-localized**: client gửi `Accept-Language`; server chọn bản dịch theo locale/policy và trả `detail`.
-- **Client-localized**: server trả mã ổn định và tham số có kiểu; client chọn bản dịch từ catalog giao diện.
+- **Server-localized:** the client sends `Accept-Language`; the server picks a translation per locale/policy and returns `detail`.
+- **Client-localized:** the server returns stable codes and typed parameters; the client looks up translations from its UI catalog.
 
-Cả hai đều hợp lý nếu mục tiêu và quyền sở hữu nội dung được làm rõ. Ví dụ cùng mã:
+Both are valid if goals and copy ownership are clear. Example with the same code:
 
 ```json
 {
@@ -487,7 +487,7 @@ Cả hai đều hợp lý nếu mục tiêu và quyền sở hữu nội dung đ
 }
 ```
 
-và ở một locale khác:
+and in another locale:
 
 ```json
 {
@@ -497,32 +497,32 @@ và ở một locale khác:
 }
 ```
 
-Client không cần biết text cụ thể để chọn hành vi như “đề nghị nhập mã khác”. Nếu server localize response có thể được cache, cần chính sách `Vary: Accept-Language` và privacy/cache thích hợp; không để bản dịch hoặc nội dung riêng của user này bị phát cho user khác.
+The client does not need specific prose to pick an action like “prompt for another code”. If a server-localized response is cacheable, configure `Vary: Accept-Language` and appropriate privacy/cache policies; never serve one user's translation or private content to another user.
 
-**Không dùng locale làm một phần của mã lỗi**, ví dụ `DISCOUNT_CODE_EXPIRED_VI`. Locale là chiều trình bày, không phải một loại vấn đề mới.
+**Never include locale as part of the error code**, such as `DISCOUNT_CODE_EXPIRED_VI`. Locale is a presentation dimension, not a new problem type.
 
-## 14. Retry và idempotency: mã nghiệp vụ không thay thế giao thức
+## 14. Retries and Idempotency: Business Codes Do Not Replace Protocol Semantics
 
-Giả sử client gửi `POST /payments`, server đã tạo thanh toán nhưng response bị timeout. Client không biết giao dịch đã thực hiện hay chưa. Một mã lỗi như `UPSTREAM_TIMEOUT` (nếu server có trả response) không đủ bảo đảm rằng yêu cầu có thể được gửi lại mà không phát sinh thu tiền hai lần.
+Suppose a client sends `POST /payments`, the server creates the payment, and the response times out. The client does not know whether the transaction succeeded. An error code like `UPSTREAM_TIMEOUT` (if the server did return a response) is not enough to guarantee the request can be resent without double-charging.
 
-### Quy tắc phối hợp
+### Coordination rules
 
-| Tình huống | Status thường gặp | Mã/extension hữu ích | Client nên làm gì? |
+| Scenario | Typical status | Useful code/extension | What should the client do? |
 |---|---|---|---|
-| Validation không hợp lệ | `400/422` | `VALIDATION_FAILED`, `errors` | Sửa dữ liệu |
-| Xung đột trạng thái | `409` | `ORDER_STATE_CONFLICT` | Tải lại trạng thái và lựa chọn |
-| ETag không khớp | `412` | Có thể dùng `PRECONDITION_FAILED` | GET bản mới, giải quyết conflict |
-| Không có quyền | `403/404` | Mã trung tính theo policy | Không retry y nguyên |
-| Quá rate limit | `429` | `RATE_LIMITED` | Backoff theo `Retry-After` |
-| Dịch vụ tạm quá tải | `503` | `SERVICE_UNAVAILABLE` | Retry/failover có giới hạn khi an toàn |
-| Lỗi không dự kiến | `500` | `INTERNAL_ERROR`, `traceId` | Báo lỗi, điều tra; thận trọng với POST |
-| Thanh toán đã xử lý cùng idempotency key | Theo hợp đồng request và kết quả ban đầu | Mã trạng thái giao dịch phù hợp, không tạo lần thứ hai | Hiển thị/truy xuất kết quả hiện có |
+| Invalid validation | `400/422` | `VALIDATION_FAILED`, `errors` | Fix input data |
+| State conflict | `409` | `ORDER_STATE_CONFLICT` | Reload state and choose next step |
+| ETag mismatch | `412` | May use `PRECONDITION_FAILED` | GET latest version, resolve conflict |
+| Unauthorized | `403/404` | Neutral code per policy | Do not retry identically |
+| Rate limited | `429` | `RATE_LIMITED` | Back off per `Retry-After` |
+| Service temporarily overloaded | `503` | `SERVICE_UNAVAILABLE` | Bounded retry/failover when safe |
+| Unexpected failure | `500` | `INTERNAL_ERROR`, `traceId` | Report error, investigate; cautious with POST |
+| Payment already processed for idempotency key | Per request contract and original outcome | Appropriate transaction status code, no duplicate creation | Display/retrieve existing result |
 
-Nếu API cung cấp extension `retryable`, cần định nghĩa **chính xác “có thể retry” trong điều kiện nào**: có idempotency key không, phải đợi bao lâu, request đã tạo side effect chưa, bao nhiêu lần được phép và tình huống nào không nên tự động retry.
+If the API exposes a `retryable` extension, define **precisely under what conditions retrying is allowed**: whether an idempotency key is required, how long to wait, whether side effects may have happened, how many attempts are permitted, and when not to auto-retry.
 
-`Retry-After` là header HTTP đã có ngữ nghĩa cho thời gian gợi ý thử lại; không nên bắt client chỉ đọc `retryAfterSeconds` từ body, trừ khi hợp đồng có nhu cầu bổ sung và hai thông tin không mâu thuẫn.
+`Retry-After` is already the standard HTTP header for retry delay hints; do not force clients to read `retryAfterSeconds` solely from the body unless the contract explicitly needs it and both values stay consistent.
 
-### Idempotency key là hợp đồng riêng
+### Idempotency keys are a separate contract
 
 ```http
 POST /payments HTTP/1.1
@@ -532,13 +532,13 @@ Idempotency-Key: checkout-c42-123
 {"orderId":"123","amountMinor":850000,"currency":"VND"}
 ```
 
-Server cần ghép key với phạm vi principal/tenant/thao tác và nội dung request; quản lý trạng thái in-progress/completed, lưu kết quả bền vững và xử lý retry sau crash. **Một HTTP status hoặc business error code không tự bảo đảm exactly-once** khi còn hệ thống thanh toán ngoài.
+The server must scope the key to principal/tenant/operation and request payload, manage in-progress/completed states, persist results durably, and handle retries after crashes. **An HTTP status or business error code alone never guarantees exactly-once execution** when external payment systems are involved.
 
-## 15. Quan sát hệ thống với mã lỗi ổn định
+## 15. Observing the System with Stable Error Codes
 
-Một error catalog ổn định cũng là nền tảng thống kê chất lượng API.
+A stable error catalog is also the foundation for measuring API quality.
 
-Ví dụ nhóm metric:
+Example metric series:
 
 ```text
 http_requests_total{route="/orders",method="POST",status="409"} 125
@@ -546,24 +546,24 @@ api_business_errors_total{route="/orders",code="INSUFFICIENT_STOCK"} 97
 api_business_errors_total{route="/orders",code="ORDER_STATE_CONFLICT"} 28
 ```
 
-Dữ liệu trên chỉ minh họa: 125 yêu cầu `409` có thể chia thành những nguyên nhân nghiệp vụ cụ thể. Đội vận hành nhìn được tác động business, trong khi HTTP metric vẫn hỗ trợ SLO/alert theo status.
+These numbers are illustrative: 125 `409` requests can be broken down into concrete business causes. Operations sees business impact while HTTP metrics continue supporting status-based SLOs/alerts.
 
-**Không đưa `detail`, `traceId`, email, order ID hoặc SKU động vào metric label**: chúng có cardinality cao, tăng chi phí và có nguy cơ lộ dữ liệu. Chỉ dùng tập mã lỗi có kiểm soát, nhóm resource/route dạng template và dimension được phê duyệt.
+**Never put `detail`, `traceId`, email, order ID, or dynamic SKUs into metric labels**: they have high cardinality, inflate costs, and risk leaking data. Use only a controlled set of error codes, templated resource/route groups, and approved dimensions.
 
-Nên tách:
+Separate:
 
-- **HTTP SLI**: tỷ lệ 5xx, latency, timeout, availability, rate limit.
-- **Business SLI**: lỗi nghiệp vụ theo code, số yêu cầu bị từ chối do thiếu tồn kho, số giao dịch thất bại vì quy tắc nghiệp vụ.
-- **Security signals**: lỗi authorization, dấu hiệu enumeration, quá hạn mức.
-- **Telemetry hỗ trợ**: trace ID, request ID, model/service revision (khi cần), không chứa bí mật.
+- **HTTP SLIs:** 5xx rate, latency, timeouts, availability, rate limits.
+- **Business SLIs:** business errors by code, rejections due to stockout, transactions failing business rules.
+- **Security signals:** authorization failures, enumeration patterns, quota breaches.
+- **Supporting telemetry:** trace ID, request ID, model/service revision (when needed), containing no secrets.
 
-Một lỗi validation do client gửi sai không mặc nhiên là lỗi khả dụng của server; một lỗi 500 không nên bị che thành 200 để đẹp SLO.
+A client-induced validation error is not automatically a server availability failure; a 500 error must never be disguised as 200 to make SLOs look better.
 
-## 16. Triển khai trong Java/Spring: mapping trung tâm từ domain sang HTTP
+## 16. Implementation in Java/Spring: Central Mapping from Domain to HTTP
 
-Trong Spring Framework 6/Spring Boot 3, `ProblemDetail` là mô hình hỗ trợ Problem Details. Một thiết kế dễ bảo trì đặt **mã lỗi và status trong catalog**, rồi dùng `@RestControllerAdvice` để chuyển domain exception sang response HTTP.
+In Spring Framework 6/Spring Boot 3, `ProblemDetail` provides Problem Details support. A maintainable design places **error codes and statuses in a catalog**, then uses `@RestControllerAdvice` to translate domain exceptions into HTTP responses.
 
-### 16.1 — Catalog kiểu enum
+### 16.1 — Enum-based catalog
 
 ```java
 import java.net.URI;
@@ -610,9 +610,9 @@ public enum ApiError {
 }
 ```
 
-`api.example.test` là miền ví dụ; production phải thay bằng miền có quyền kiểm soát và tài liệu ổn định. Catalog enum phù hợp hệ thống vừa/nhỏ; hệ thống nhiều team có thể dùng registry/schema định nghĩa tập trung và tạo mã từ hợp đồng khi có quy trình governance.
+`api.example.test` is an example domain; production must substitute a controlled domain with stable documentation. An enum catalog works well for small/medium systems; multi-team systems can use a centralized registry/schema definition and generate code from the contract under governance.
 
-### 16.2 — Domain exception mang mã, không mang status ngẫu nhiên
+### 16.2 — Domain exceptions carry codes, not ad-hoc statuses
 
 ```java
 public final class BusinessException extends RuntimeException {
@@ -629,7 +629,7 @@ public final class BusinessException extends RuntimeException {
 }
 ```
 
-Service nghiệp vụ quyết định **loại lỗi**:
+The business service decides the **error category**:
 
 ```java
 if (availableQuantity < requestedQuantity) {
@@ -637,9 +637,9 @@ if (availableQuantity < requestedQuantity) {
 }
 ```
 
-HTTP adapter quyết định representation. Không để mọi service tự trả `ResponseEntity.ok(Map.of("success", false, ...))`; điều đó tạo ra nhiều biến thể lỗi khó kiểm soát.
+The HTTP adapter decides the representation. Never let individual services return `ResponseEntity.ok(Map.of("success", false, ...))`; that spawns inconsistent error variants.
 
-### 16.3 — Exception handler tạo Problem Details
+### 16.3 — Exception handler producing Problem Details
 
 ```java
 import java.net.URI;
@@ -659,7 +659,7 @@ public class ApiProblemHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 error.httpStatus(),
-                "Không thể hoàn thành thao tác theo trạng thái hiện tại."
+                "Cannot complete the operation in the current state."
         );
 
         problem.setType(error.type());
@@ -682,13 +682,13 @@ public class ApiProblemHandler {
 }
 ```
 
-Mã trên minh họa **sự phân tách trách nhiệm**, không phải toàn bộ ứng dụng có thể chạy ngay: các lớp nằm ở package thích hợp, component logging/tracing phải được cấu hình, security và validation cần handler/chính sách riêng. Nếu dùng trace ID trong URI, cần bảo đảm giá trị đã được tạo và chuẩn hóa bởi thành phần đáng tin (không lấy nguyên văn một header client tự gửi), đúng cú pháp URI và không tiết lộ bí mật. Không tự khẳng định `instance` truy cập được nếu API chưa cung cấp cơ chế giải quyết URI đó; `instance` chỉ là định danh, không nhất thiết là URL công khai có thể gọi.
+The code above illustrates **separation of concerns**, not a complete runnable application: classes belong in proper packages, logging/tracing components must be configured, and security and validation need their own handlers/policies. When placing trace IDs in URIs, ensure the value was generated and normalized by a trusted component (never verbatim from an untrusted client header), has valid URI syntax, and leaks no secrets. Do not claim `instance` is dereferenceable if the API has not implemented a resolution endpoint for that URI; `instance` is purely an identifier, not necessarily a fetchable public URL.
 
-Trong Spring, các extension được thêm bằng `problem.setProperty(...)` thường được Jackson serialize cùng các trường chuẩn khi dùng cấu hình hỗ trợ `ProblemDetail`. Nên có **contract test với JSON response thực tế** để bảo đảm dạng wire phù hợp.
+In Spring, extensions added via `problem.setProperty(...)` are normally serialized by Jackson alongside standard fields when `ProblemDetail` support is configured. Write **contract tests against actual JSON responses** to verify the wire format.
 
-### 16.4 — Validation errors với extension có cấu trúc
+### 16.4 — Validation errors with structured extensions
 
-Nếu API chọn `422` cho semantic validation trong MVC, có thể map `MethodArgumentNotValidException` trong advice:
+If an API picks `422` for semantic validation in MVC, it can map `MethodArgumentNotValidException` in advice:
 
 ```java
 import java.net.URI;
@@ -706,7 +706,7 @@ public ResponseEntity<ProblemDetail> onValidation(
 
     ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.UNPROCESSABLE_ENTITY,
-            "Dữ liệu không đáp ứng các ràng buộc đã công bố."
+            "Data does not satisfy published constraints."
     );
 
     p.setType(URI.create(
@@ -730,30 +730,30 @@ public ResponseEntity<ProblemDetail> onValidation(
 }
 ```
 
-Đây là **một method minh họa nằm trong cùng hoặc một lớp `@RestControllerAdvice` thích hợp**, không phải một file Java độc lập. `field.getField()` trả đường dẫn field theo cách của Spring, **không phải JSON Pointer**; nếu API đã cam kết `path` theo RFC 6901 thì phải có hàm chuyển đổi và kiểm thử escaping/chỉ số mảng thay vì sao chép nguyên chuỗi. Đừng xuất `rejectedValue` từ binding errors vì có thể chứa secret/PII.
+This is an **illustrative method inside the same or a suitable `@RestControllerAdvice` class**, not a standalone Java file. `field.getField()` returns Spring's field path, **not a JSON Pointer**; if the API commits to RFC 6901 `path` values, build a converter and test escaping/array indices instead of copying the raw string. Never expose `rejectedValue` from binding errors, as it may contain secrets/PII.
 
-Nếu validation convention của API dùng `400`, hãy giữ `400` và document nhất quán; ví dụ `422` ở đây chỉ trình bày một thiết kế hợp lệ. Trong sản phẩm thật còn cần xử lý lỗi JSON parse, media type, authentication, authorization, `If-Match` và lỗi hạ tầng theo ngữ nghĩa riêng, không gom mọi exception vào `BusinessException`.
+If the API's validation convention uses `400`, keep `400` and document consistently; `422` here simply demonstrates one valid design. In production, also handle JSON parse errors, media types, authentication, authorization, `If-Match`, and infrastructure errors with their proper semantics—never lump every exception into `BusinessException`.
 
-## 17. Tránh những lỗi triển khai Spring thường gặp
+## 17. Avoiding Common Spring Implementation Mistakes
 
-| Phản mẫu | Vấn đề | Cách làm tốt hơn |
+| Anti-pattern | Problem | Better practice |
 |---|---|---|
-| Bắt mọi `Exception` rồi trả `200` | Che giấu 4xx/5xx, client và metric hiểu sai | Mapping status đúng; fallback 500 an toàn |
-| Dùng `ex.getMessage()` làm `code` | Message có thể thay đổi, lộ dữ liệu | Catalog mã ổn định |
-| Mỗi controller tự tạo body lỗi khác nhau | Client phải parse nhiều schema | Một problem mapper/advice dùng chung |
-| Đưa domain entity vào extension | Vô tình lộ trường, schema thay đổi theo entity | DTO extension có kiểm soát |
-| Bắt `SecurityException` rồi trả `400` | Sai ngữ nghĩa auth/forbidden, có thể bỏ qua filter | Tôn trọng Spring Security entry point/handler |
-| Đổi mọi validation thành `500` | Client không sửa được request, làm sai SLO | Phân biệt syntax và semantic validation |
-| Trả `status: 409` trong JSON nhưng HTTP là 200 | Hợp đồng mâu thuẫn | Đồng bộ actual HTTP status và body |
-| Đưa JSON Pointer nhưng lấy trực tiếp tên field Bean Validation | Sai định dạng với nested/array/property escaping | Chuẩn hóa đường dẫn và kiểm thử |
-| Dựa vào `traceId` trong header chưa kiểm tra | Có thể injection, sai logging/tracing | Chỉ dùng ID do hệ thống tracing đáng tin xác lập |
-| Handler tự bắt tất cả lỗi framework | Có thể thay đổi hành vi 401/403/405/415 | Xác định ranh giới handler, có integration tests |
+| Catching every `Exception` and returning `200` | Hides 4xx/5xx, misleads clients and metrics | Map accurate statuses; safe 500 fallback |
+| Using `ex.getMessage()` as `code` | Messages vary and leak details | Stable code catalog |
+| Each controller builds a different error body | Clients must parse multiple schemas | Shared problem mapper/advice |
+| Putting domain entities into extensions | Accidentally leaks fields, couples schema to entity | Controlled extension DTOs |
+| Catching `SecurityException` and returning `400` | Wrong auth/forbidden semantics, may bypass filters | Respect Spring Security entry point/handlers |
+| Turning every validation error into `500` | Clients cannot fix requests, distorts SLOs | Separate syntax and semantic validation |
+| Returning `status: 409` in JSON while HTTP is `200` | Contradictory contract | Align actual HTTP status and body |
+| Promising JSON Pointer while copying Bean Validation field names | Breaks on nested/array/escaped property names | Normalize paths and test |
+| Trusting `traceId` from unverified headers | Enables injection, corrupts logs/traces | Only use IDs set by trusted tracing systems |
+| Custom handler catches all framework errors | May alter 401/403/405/415 behavior | Define handler boundaries, write integration tests |
 
-Đối với các endpoint auth, chú ý một số lỗi `401/403` được sinh trong **security filter chain** trước khi tới controller. `@RestControllerAdvice` không mặc nhiên xử lý mọi lỗi này; cần cấu hình entry point/access denied handler khi muốn thống nhất representation, đồng thời giữ đúng `WWW-Authenticate` và quy tắc HTTP.
+For authenticated endpoints, note that some `401/403` errors originate in the **security filter chain** before reaching controllers. `@RestControllerAdvice` does not automatically handle all of them; configure entry point / access denied handlers for a consistent representation while preserving `WWW-Authenticate` and HTTP rules.
 
-## 18. OpenAPI: đưa mã và extension vào hợp đồng công khai
+## 18. OpenAPI: Bringing Codes and Extensions into the Public Contract
 
-Có thể mô tả **schema chung** cho Problem Details, sau đó quy định extension cho từng loại lỗi. Ví dụ OpenAPI 3.1 dưới đây là **trích đoạn**, không phải tài liệu hoàn chỉnh:
+Describe a **shared schema** for Problem Details, then specify extensions per error type. The OpenAPI 3.1 example below is an **excerpt**, not a complete specification:
 
 ```yaml
 openapi: 3.1.0
@@ -763,12 +763,12 @@ info:
 paths:
   /orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create order
       responses:
         "201":
-          description: Đơn hàng được tạo
+          description: Order created
         "409":
-          description: Không thể tạo do xung đột trạng thái
+          description: Cannot create due to state conflict
           content:
             application/problem+json:
               schema:
@@ -780,7 +780,7 @@ paths:
                     title: Insufficient stock
                     status: 409
                     code: INSUFFICIENT_STOCK
-                    detail: Không đủ hàng tồn.
+                    detail: Insufficient stock available.
 
 components:
   schemas:
@@ -804,7 +804,7 @@ components:
           format: uri-reference
         code:
           type: string
-          description: Mã lỗi máy ổn định theo error catalog
+          description: Stable machine error code per error catalog
         traceId:
           type: string
         errors:
@@ -821,43 +821,43 @@ components:
       additionalProperties: true
 ```
 
-Chú ý:
+Notes:
 
-- `required: [type,title,status,code]` là **lựa chọn riêng của API**; RFC 9457 không yêu cầu đủ bốn trường trong mọi representation.
-- `additionalProperties: true` cho phép extension mới; client phải bỏ qua thuộc tính không biết, nhưng vẫn validate những trường nó thực sự sử dụng.
-- Giới hạn `status` từ 400 đến 599 là thiết kế của **error schema** dùng cho 4xx/5xx; Problem Details không bắt buộc chỉ dùng cho các status này về mặt cấu trúc, dù thường dùng để mô tả lỗi.
-- Các response khác như `400`, `401`, `403`, `422`, `429`, `500` và schema request/response thành công, security schemes cần bổ sung theo endpoint thực tế.
-- Nếu `INSUFFICIENT_STOCK` bắt buộc có `items`, nên mô tả ràng buộc đó bằng schema chuyên biệt hoặc điều kiện schema tương ứng, không chỉ dựa vào ví dụ.
-- Mỗi `code` đã công bố cần tài liệu: status, type, điều kiện, extension và chiến lược xử lý của client.
+- `required: [type,title,status,code]` is **this API's own choice**; RFC 9457 does not require all four fields in every representation.
+- `additionalProperties: true` permits new extensions; clients must ignore unknown properties while still validating fields they actually consume.
+- Restricting `status` to 400–599 is a design choice for an **error schema** used on 4xx/5xx; structurally Problem Details is not strictly limited to these codes, though errors are its typical use.
+- Other responses like `400`, `401`, `403`, `422`, `429`, `500`, plus success request/response schemas and security schemes, must be added per real endpoint.
+- If `INSUFFICIENT_STOCK` always includes `items`, describe that constraint with a specialized schema or schema conditional rather than relying only on examples.
+- Each published `code` needs documentation: status, type, triggering conditions, extensions, and client handling strategy.
 
-### Catalog là hợp đồng, không chỉ tài liệu
+### The catalog is a contract, not mere documentation
 
-Có thể duy trì một bảng/cấu trúc chuẩn hóa cho error catalog và từ đó tạo tài liệu, enum và contract test. Tuy nhiên, không nhất thiết cần hệ thống code generation phức tạp cho API nhỏ. Quan trọng là tránh **định nghĩa mâu thuẫn** giữa Spring, OpenAPI và SDK.
+You can maintain a structured table/definition for the error catalog and derive docs, enums, and contract tests from it. However, small APIs do not need complex code-generation pipelines. What matters is avoiding **contradictory definitions** across Spring, OpenAPI, and SDKs.
 
-## 19. Kiểm thử hợp đồng lỗi ổn định
+## 19. Testing Stable Error Contracts
 
-Một test chỉ assert `status().isConflict()` vẫn chưa chứng minh consumer nhận được mã và extension như hợp đồng. Cần kiểm tra **status thực, media type, type/code ổn định, schema và điều kiện bảo mật**.
+A test asserting only `status().isConflict()` does not prove consumers receive the contracted code and extensions. Verify **actual status, media type, stable type/code, schema, and security conditions**.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Trường hợp | Status | Các assertion quan trọng |
+| Scenario | Status | Key assertions |
 |---|---|---|
-| Tạo đơn khi hết hàng | `409` | `code=INSUFFICIENT_STOCK`, `type` đúng, không tạo đơn |
-| Tạo đơn với số lượng âm | `422` theo convention | `code=VALIDATION_FAILED`, `errors` có path/rule đúng, không lộ rejected value |
-| Đọc đơn không tồn tại | `404` | `code=ORDER_NOT_FOUND`, không dùng `200 + success:false` |
-| Ghi với `If-Match` lỗi thời | `412` | Không ghi đè dữ liệu; error code/type nếu có nhất quán |
-| Thiếu token | `401` | `WWW-Authenticate` phù hợp, body không tiết lộ secret |
-| Không có quyền đọc đơn người khác | `403` hoặc `404` | Không lộ chủ sở hữu hay trạng thái đơn |
-| Quá rate limit | `429` | `Retry-After` nếu được công bố; `code=RATE_LIMITED` |
-| Lỗi dependency tạm thời | `503` nếu phù hợp | `code` ổn định, không stack trace, retry contract rõ |
-| Lỗi ngoài dự kiến | `500` | Không lộ SQL, hostname, thông tin nội bộ; trace ID có kiểm soát |
-| Bổ sung extension tùy chọn mới | Giữ status cũ | Client phiên bản cũ bỏ qua field mới |
-| Nhận `code` chưa biết | Theo HTTP | Client fallback không crash và không tự retry side effect |
-| Bản địa hóa thông điệp | Giữ status/code/type | `detail` đổi ngôn ngữ nhưng nhánh logic không đổi |
+| Create order when out of stock | `409` | `code=INSUFFICIENT_STOCK`, accurate `type`, no order created |
+| Create order with negative quantity | `422` per convention | `code=VALIDATION_FAILED`, `errors` has right path/rule, no rejected value leaked |
+| Read nonexistent order | `404` | `code=ORDER_NOT_FOUND`, never `200 + success:false` |
+| Write with stale `If-Match` | `412` | No data overwritten; consistent error code/type if present |
+| Missing token | `401` | Appropriate `WWW-Authenticate`, body reveals no secrets |
+| Unauthorized to read another user's order | `403` or `404` | Reveals neither owner nor order state |
+| Exceeding rate limit | `429` | `Retry-After` if published; `code=RATE_LIMITED` |
+| Temporary dependency failure | `503` when appropriate | Stable `code`, no stack trace, clear retry contract |
+| Unexpected failure | `500` | No SQL, hostname, internal info; controlled trace ID |
+| Adding a new optional extension | Preserves old status | Old client version ignores the new field |
+| Receiving an unknown `code` | Per HTTP | Client falls back without crashing or auto-retrying side effects |
+| Localized messages | Preserves status/code/type | `detail` changes language while logic branch stays unchanged |
 
-### Ví dụ Spring MockMvc
+### Spring MockMvc example
 
-Giả sử hệ thống test đã cung cấp `mockMvc` và fixture khiến tình huống hết hàng:
+Suppose the test setup provides `mockMvc` and a fixture triggering the out-of-stock case:
 
 ```java
 mockMvc.perform(post("/orders")
@@ -877,22 +877,22 @@ mockMvc.perform(post("/orders")
         "https://api.example.test/problems/insufficient-stock"));
 ```
 
-Test này chỉ minh họa assertion HTTP. Cần bổ sung kiểm tra repository hoặc integration fixture để xác nhận **không tạo đơn hàng** khi request bị từ chối, kiểm thử idempotency khi retry và kiểm tra không có dữ liệu nhạy cảm trong extension.
+This test only illustrates HTTP assertions. Add repository or integration fixture checks confirming **no order was created** on rejection, idempotency tests on retry, and checks that no sensitive data appears in extensions.
 
-### Contract tests có giá trị dài hạn
+### Long-term value contract tests
 
-- **Snapshot/golden tests**: phát hiện thay đổi ngoài ý muốn ở cấu trúc/kiểu trường; không khóa `detail` khi có localization.
-- **Schema tests**: kiểm tra optional/required, đường dẫn validation và extension đặc thù.
-- **Consumer contract tests**: thử SDK cũ với mã mới và field mới, đảm bảo fallback.
-- **Security tests**: không lộ tài liệu/đơn hàng thuộc tenant khác qua `detail` hay `items`.
-- **Resilience tests**: retry, timeout, xử lý request lặp, lỗi `429/503`.
-- **Documentation consistency tests**: những `code` do controller/advice trả có trong catalog/OpenAPI.
+- **Snapshot/golden tests:** detect unintended changes in field structure/types; do not pin `detail` when localization applies.
+- **Schema tests:** verify optional/required rules, validation paths, and type-specific extensions.
+- **Consumer contract tests:** run old SDKs against new codes and new fields to confirm fallback handling.
+- **Security tests:** ensure cross-tenant orders/documents never leak in `detail` or `items`.
+- **Resilience tests:** retries, timeouts, duplicate requests, `429/503` responses.
+- **Documentation consistency tests:** verify `code` values emitted by controllers/advice exist in the catalog/OpenAPI.
 
-Không nên viết test chỉ phản chiếu implementation hiện tại. Test có giá trị khi xác minh **hợp đồng bên ngoài** và những điều kiện làm client thực sự hỏng.
+Do not write tests that merely mirror the current implementation. Tests add value when verifying the **external contract** and conditions that actually break clients.
 
-## 20. Tình huống mở rộng: hệ thống nhiều dịch vụ và API Gateway
+## 20. Extended Scenario: Multi-Service Systems and API Gateways
 
-Khi yêu cầu đi qua gateway, Order Service, Inventory Service và Payment Service, mỗi tầng có exception và error code nội bộ riêng. Không nên để response công khai mang nguyên `JavaClassNotFoundException` hoặc mã riêng của nhà cung cấp phụ thuộc.
+When requests pass through a gateway, Order Service, Inventory Service, and Payment Service, each layer has its own internal exceptions and error codes. Public responses must never forward raw `JavaClassNotFoundException` or dependency-vendor-specific codes.
 
 ```mermaid
 sequenceDiagram
@@ -904,23 +904,23 @@ sequenceDiagram
   G->>O: Request + trusted identity
   O->>I: Reserve stock
   I-->>O: STOCK_TOO_LOW (internal)
-  O->>O: Map sang INSUFFICIENT_STOCK
+  O->>O: Map to INSUFFICIENT_STOCK
   O-->>G: 409 Problem Details + code
   G-->>C: 409 Problem Details + code
 ```
 
-### Quy tắc ở ranh giới tích hợp
+### Integration boundary rules
 
-1. Service nội bộ có thể dùng mã riêng; **API công khai sở hữu mã công khai và mapping**.
-2. Không tự động “pass-through” lỗi phụ thuộc nếu làm lộ chi tiết nội bộ, quyền truy cập hoặc phá hợp đồng đã cam kết.
-3. Gateway phải **giữ actual HTTP status**, header bắt buộc và schema lỗi hợp lệ; tránh rewrite mọi response lỗi thành 200.
-4. Khi gateway tự tạo lỗi (quota, auth, upstream unavailable), cần quyết định error catalog/Problem Details áp dụng tại biên và thống nhất correlation ID.
-5. Phân biệt lỗi **nội dung nghiệp vụ** (ví dụ hết tồn kho) với lỗi **hạ tầng upstream** (ví dụ timeout) khi chọn `409` hay `503/504` theo vai trò.
-6. Duy trì khả năng truy vết từ public `code/type` tới nguyên nhân nội bộ trong log an toàn mà không buộc consumer biết cấu trúc hệ thống.
+1. Internal services may use private codes; **the public API owns public codes and mappings**.
+2. Never blindly pass through dependency errors if doing so exposes internal details, permissions, or breaks the committed contract.
+3. The gateway must **preserve actual HTTP statuses**, required headers, and valid error schemas; avoid rewriting every error response to 200.
+4. When the gateway generates its own errors (quotas, auth, upstream unavailable), define the edge error catalog / Problem Details and unify correlation IDs.
+5. Distinguish **business content errors** (e.g., stockout) from **upstream infrastructure failures** (e.g., timeout) when picking `409` vs. `503/504` by role.
+6. Maintain traceability from public `code/type` to internal causes in secure logs without forcing consumers to know internal topology.
 
-## 21. Case study: nâng cấp API đang dùng mã lỗi tùy tiện
+## 21. Case Study: Upgrading an API Using Ad-Hoc Error Codes
 
-Giả sử hệ thống cũ đang trả:
+Suppose a legacy system returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -929,7 +929,7 @@ Content-Type: application/json
 {"ok":false,"message":"Stock not enough","error":1042}
 ```
 
-Một endpoint khác trả:
+Another endpoint returns:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -938,95 +938,94 @@ Content-Type: application/json
 {"errorCode":"LOW_STOCK","description":"Not enough stock"}
 ```
 
-Cùng một tình huống nhưng khác status và schema. Client phải kiểm tra nhiều trường; không có quy tắc ổn định để mở rộng.
+Same scenario, different statuses and schemas. Clients have to inspect multiple fields, with no stable extensibility rules.
 
-### Phương án thiết kế lại
+### Redesign plan
 
-1. **Khảo sát consumer**: thống kê ứng dụng nào đang kiểm tra số `1042`, text hay `400/200`; xác định mức độ rủi ro khi thay contract.
-2. **Định nghĩa loại lỗi công khai**: `INSUFFICIENT_STOCK`, HTTP 409 và type URI ổn định, extension chỉ chứa thông tin tồn kho được phép tiết lộ.
-3. **Chọn schema chuẩn**: `application/problem+json`; extension `code` cho client, `traceId` cho support, `items` khi hợp lý.
-4. **Tạo mapping ở API boundary**: exception/mã nội bộ được chuyển thành một Problem Details nhất quán; không để controller tùy tiện.
-5. **Tài liệu hóa**: cập nhật OpenAPI, error catalog và hướng nâng cấp SDK, kèm các ví dụ cho cả request/response.
-6. **Kế hoạch chuyển đổi tương thích**: thay 200 thành 409 là thay đổi client có thể nhận thấy; dùng versioning/cutover được phê duyệt hoặc nâng cấp có phối hợp, tránh chuyển âm thầm.
-7. **Kiểm thử và quan sát**: contract tests cho client cũ/mới, metric theo HTTP status và business code, theo dõi lỗi xử lý trong quá trình rollout.
-8. **Loại bỏ mapping lỗi cũ** khi không còn consumer, giữ lịch sử mã đã deprecated để phục vụ truy vết.
+1. **Survey consumers:** inventory which apps check number `1042`, prose text, or `400/200`; gauge risk of contract changes.
+2. **Define public error type:** `INSUFFICIENT_STOCK`, HTTP 409, and a stable type URI, with extensions exposing only authorized inventory details.
+3. **Adopt standard schema:** `application/problem+json`; `code` extension for clients, `traceId` for support, `items` where appropriate.
+4. **Create boundary mappings:** translate internal exceptions/codes into uniform Problem Details; eliminate ad-hoc controller shapes.
+5. **Document:** update OpenAPI, error catalog, and SDK upgrade guides with request/response examples.
+6. **Plan compatible migration:** changing 200 to 409 is observable to clients; use approved versioning/cutover or coordinated upgrades rather than silent flips.
+7. **Test and observe:** contract tests for old/new clients, metrics by HTTP status and business code, monitor parsing errors during rollout.
+8. **Remove legacy mappings** once consumers migrate, keeping deprecated codes in historical records for tracing.
 
-### Kết quả kỳ vọng
+### Expected outcome
 
-Client cũ có kế hoạch chuyển đổi rõ, client mới có thể:
+Legacy clients follow a clear transition plan, while new clients can:
 
-- Dựa vào HTTP `409` để biết request không thành công vì conflict.
-- Dựa vào `INSUFFICIENT_STOCK` để hiện bước chỉnh số lượng.
-- Dùng `items` nếu có quyền và được cung cấp, nhưng không crash nếu field vắng mặt.
-- Báo support bằng `traceId`, không cần đọc exception nội bộ.
+- Rely on HTTP `409` to recognize the request failed due to a conflict.
+- Rely on `INSUFFICIENT_STOCK` to present a quantity-adjustment step.
+- Use `items` if authorized and present, without crashing if omitted.
+- Contact support with `traceId`, without reading internal exceptions.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-### Bài A — Thiết kế catalog
+### Exercise A — Designing a catalog
 
-Với API thương mại điện tử, hãy tạo catalog cho các tình huống:
+For an e-commerce API, build a catalog covering these scenarios:
 
-1. Tạo đơn khi SKU không còn hàng.
-2. Cập nhật đơn đã giao sang trạng thái `PENDING`.
-3. Áp mã ưu đãi hết hạn.
-4. Gửi JSON sai cú pháp.
-5. Người dùng không có quyền đọc đơn.
-6. Gửi `POST /payments` với cùng idempotency key nhưng payload khác.
-7. API nhận quá nhiều request.
-8. Database tạm không sẵn sàng.
+1. Creating an order when an SKU is out of stock.
+2. Updating a shipped order back to `PENDING`.
+3. Applying an expired promo code.
+4. Sending malformed JSON.
+5. User lacks permission to read an order.
+6. Sending `POST /payments` with the same idempotency key but a different payload.
+7. API receives too many requests.
+8. Database is temporarily unavailable.
 
-Với mỗi tình huống, ghi **HTTP status, type URI, code, title, extension cần thiết, thông tin cấm trả và hành động client**. Chú ý không trùng mã với nghĩa khác nhau và không biến lỗi hạ tầng thành validation error.
+For each case, specify **HTTP status, type URI, code, title, needed extensions, forbidden disclosures, and client action**. Ensure codes never overlap across distinct meanings and infrastructure errors never masquerade as validation errors.
 
-### Bài B — Phân biệt tương thích
+### Exercise B — Identifying compatibility
 
-Xét các thay đổi và phân loại là tương thích, có rủi ro hay breaking; giải thích:
+Classify these changes as compatible, risky, or breaking, and explain why:
 
-- Thêm `traceId` tùy chọn vào Problem Details.
-- Đổi `code` từ `INSUFFICIENT_STOCK` thành `OUT_OF_STOCK`.
-- Đổi `detail` từ tiếng Việt sang tiếng Anh dựa theo `Accept-Language`.
-- Đổi `errors` từ array thành object map.
-- Thêm mã `DISCOUNT_CODE_REVOKED` cho một tình huống nghiệp vụ mới.
-- Đổi HTTP status từ `409` thành `200` trong khi giữ `code`.
-- Xóa một mã đã deprecated nhưng client cũ chưa được nâng cấp.
+- Adding an optional `traceId` to Problem Details.
+- Renaming `code` from `INSUFFICIENT_STOCK` to `OUT_OF_STOCK`.
+- Changing `detail` from Vietnamese to English based on `Accept-Language`.
+- Changing `errors` from an array to an object map.
+- Adding code `DISCOUNT_CODE_REVOKED` for a new business scenario.
+- Changing HTTP status from `409` to `200` while keeping `code`.
+- Deleting a deprecated code before old clients finish upgrading.
 
-**Gợi ý:** thêm field tùy chọn có thể tương thích nếu consumer bỏ qua unknown field; đổi tên mã hoặc kiểu trường thường phá hợp đồng; thay text không nên phá client đúng thiết kế; mã mới cần fallback; đổi 409 thành 200 là thay đổi lớn đối với HTTP behavior.
+**Hints:** adding optional fields can be compatible if consumers ignore unknown fields; renaming codes or changing field types usually breaks contracts; changing text should not break well-designed clients; new codes require fallbacks; changing 409 to 200 is a major change to HTTP behavior.
 
-### Bài C — Viết kiểm thử Spring
+### Exercise C — Writing Spring tests
 
-Bổ sung `@RestControllerAdvice` để:
+Extend `@RestControllerAdvice` to:
 
-1. Map `OrderNotFoundException` → `404` với `code=ORDER_NOT_FOUND`.
-2. Map `InsufficientStockException` → `409` với `code=INSUFFICIENT_STOCK` và `type` đúng.
-3. Map lỗi validation theo convention `400` hoặc `422` đã chọn, với `errors` dạng array.
-4. Tránh lộ `rejectedValue` nếu input có dữ liệu nhạy cảm.
-5. Dùng MockMvc assert **actual HTTP status**, `Content-Type`, `status` trong body, `code/type` và trạng thái repository không đổi khi lỗi.
+1. Map `OrderNotFoundException` → `404` with `code=ORDER_NOT_FOUND`.
+2. Map `InsufficientStockException` → `409` with `code=INSUFFICIENT_STOCK` and accurate `type`.
+3. Map validation errors per your chosen `400` or `422` convention, with `errors` as an array.
+4. Prevent leaking `rejectedValue` when input holds sensitive data.
+5. Use MockMvc to assert **actual HTTP status**, `Content-Type`, body `status`, `code/type`, and unchanged repository state on error.
 
-### Bài D — Thiết kế client chịu được thay đổi
+### Exercise D — Designing a resilient client
 
-Viết client xử lý ít nhất ba `code` đã biết; nếu gặp mã không biết thì fallback theo HTTP status và giữ `traceId` để báo hỗ trợ. Kiểm thử bằng response từ server phiên bản mới có thêm một extension không được client cũ biết, và bằng response thiếu `detail`.
+Write a client handling at least three known `code` values; for unknown codes, fall back to the HTTP status and retain `traceId` for support. Test with a response from a newer server adding an extension unknown to the old client, and with a response missing `detail`.
 
-## 23. Checklist trước khi công bố hợp đồng lỗi
+## 23. Checklist Before Publishing an Error Contract
 
-- [ ] Mỗi lỗi trả **HTTP status thật**, không đóng gói mọi thất bại trong HTTP 200.
-- [ ] Mã nghiệp vụ phản ánh **loại vấn đề có nghĩa với consumer**, không phải message, class exception hoặc ID động.
-- [ ] Catalog có owner, type URI, status, code, ý nghĩa, điều kiện phát sinh và hành động client.
-- [ ] `type`, `code` và HTTP status không mâu thuẫn; các trường chuẩn Problem Details được dùng đúng ngữ nghĩa.
-- [ ] Những trường extension có kiểu, điều kiện xuất hiện, phạm vi quyền và nullability rõ ràng.
-- [ ] Validation errors có cấu trúc path/rule thống nhất; không lộ rejected secrets.
-- [ ] Client bỏ qua extension lạ và fallback khi gặp `code` không biết.
-- [ ] Thông điệp bản địa hóa không làm thay đổi mã hoặc quy tắc phân nhánh.
-- [ ] Retry và `Retry-After` phối hợp với idempotency, không retry giao dịch có side effect mù quáng.
-- [ ] `traceId` hỗ trợ quan sát nhưng không phải credential và không đưa dữ liệu riêng tư vào metric labels.
-- [ ] Gateway, Spring handlers và downstream mapping giữ status/headers và schema nhất quán.
-- [ ] OpenAPI liệt kê response, Problem Details, mã lỗi, extension và ví dụ cần thiết.
-- [ ] Test xác minh actual HTTP status, body, type/code và **không có side effect** khi lỗi.
-- [ ] Thay đổi mã/schema/status có đánh giá compatibility, changelog và kế hoạch chuyển client.
-- [ ] Bảo mật kiểm tra thông tin trong `detail`, `errors`, `items` và log, không chỉ kiểm tra status.
-- [ ] Những mã đã ngừng phát sinh vẫn được quản lý lịch sử, không tái sử dụng cho nghĩa khác.
+- [ ] Every error returns a **real HTTP status**, never wrapping all failures inside HTTP 200.
+- [ ] Business codes represent **consumer-meaningful problem types**, not prose messages, exception classes, or dynamic IDs.
+- [ ] The catalog specifies owner, type URI, status, code, meaning, triggering conditions, and client action.
+- [ ] `type`, `code`, and HTTP status do not contradict; standard Problem Details fields follow proper semantics.
+- [ ] Extensions have explicit types, presence conditions, authorization scopes, and nullability rules.
+- [ ] Validation errors use consistent path/rule structures; never leak rejected secrets.
+- [ ] Clients ignore unknown extensions and fall back cleanly on unrecognized `code` values.
+- [ ] Localized messages do not alter codes or branching rules.
+- [ ] Retries and `Retry-After` coordinate with idempotency; never blindly retry operations with side effects.
+- [ ] `traceId` supports observability without acting as a credential or leaking private data into metric labels.
+- [ ] Gateways, Spring handlers, and downstream mappings preserve consistent statuses, headers, and schemas.
+- [ ] OpenAPI lists error responses, Problem Details, codes, extensions, and relevant examples.
+- [ ] Tests verify actual HTTP status, body, type/code, and **absence of side effects** on failure.
+- [ ] Changes to codes/schemas/statuses undergo compatibility reviews, changelogs, and migration planning.
+- [ ] Security checks inspect `detail`, `errors`, `items`, and logs—not merely status codes.
+- [ ] Retired codes remain documented in history and are never reused for different meanings.
 
-## 24. Ghi nhớ cốt lõi
+## 24. Core Takeaway
 
-**HTTP status trả lời “yêu cầu HTTP được xử lý như thế nào?”, mã lỗi nghiệp vụ trả lời “đã gặp loại vấn đề gì?”, còn extension cung cấp dữ liệu có cấu trúc giúp client xử lý trường hợp cụ thể.** Ba thành phần bổ trợ, không thay thế nhau.
+**HTTP status answers “how was the HTTP request handled?”, the business error code answers “what kind of problem occurred?”, and extensions provide structured data helping the client act on the specific case.** All three complement—never replace—each other.
 
-Để REST API dễ tích hợp và nâng cấp, hãy giữ `code/type` ổn định, để `title/detail` có thể được diễn đạt lại hoặc bản địa hóa, chuẩn hóa `errors` và các extension có quyền hạn rõ ràng, đồng thời duy trì fallback cho mã mới. Triển khai mapping tại ranh giới API bằng Spring ProblemDetail, công bố trong OpenAPI và kiểm thử hợp đồng cả status, dữ liệu và hành vi. Một mã lỗi chỉ thực sự có giá trị khi **consumer có thể phụ thuộc vào ý nghĩa của nó mà không bị bất ngờ bởi những thay đổi nội bộ**.
-
+To make a REST API easy to integrate and evolve, keep `code/type` stable, allow `title/detail` to be rephrased or localized, standardize `errors` and authorization-scoped extensions, and maintain fallbacks for new codes. Implement mappings at the API boundary using Spring `ProblemDetail`, publish them in OpenAPI, and contract-test statuses, payloads, and behavior. An error code is only truly valuable when **consumers can depend on its meaning without being surprised by internal changes**.

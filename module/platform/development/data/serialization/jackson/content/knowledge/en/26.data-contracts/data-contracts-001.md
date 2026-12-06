@@ -1,27 +1,27 @@
-# Xác định cấu trúc JSON công khai độc lập với lớp triển khai
+# Defining a Public JSON Structure Independent of Implementation Classes
 
-Một API có thể thay đổi cách tổ chức code nội bộ nhiều lần: đổi tên field Java, tách class, chuyển từ entity sang record, thay ORM, gom hoặc chia module, hay thay thư viện xử lý JSON. Những thay đổi đó không nên tự động làm thay đổi JSON mà client đang sử dụng.
+An API can change its internal code organization many times: renaming Java fields, splitting classes, switching from entities to records, replacing an ORM, merging or splitting modules, or changing JSON processing libraries. Those changes should not automatically alter the JSON that clients rely on.
 
-Muốn giữ hợp đồng ổn định, cần xác định **cấu trúc JSON công khai** như một phần riêng của thiết kế API. Cấu trúc đó mô tả tên property, kiểu dữ liệu, quy tắc null, định dạng ngày giờ, enum, object lồng nhau, cách biểu diễn lỗi và quy tắc tương thích. Lớp Java chỉ là một cách triển khai để đọc hoặc tạo ra cấu trúc đã công bố.
+To keep a contract stable, you need to define the **public JSON structure** as a dedicated part of API design. That structure specifies property names, data types, null rules, date-time formats, enums, nested objects, error representations, and compatibility rules. Java classes are simply an implementation mechanism for reading or producing the published structure.
 
-Trong Jackson, có thể thực hiện điều này bằng DTO/record dành riêng cho wire format, annotation như `@JsonProperty` và `@JsonCreator`, cấu hình serializer/deserializer, mix-in hoặc adapter mapping. Lựa chọn phụ thuộc mức độ cần tách biệt giữa hợp đồng và model nội bộ.
+In Jackson, this can be achieved using dedicated DTOs/records for the wire format, annotations such as `@JsonProperty` and `@JsonCreator`, serializer/deserializer configurations, mix-ins, or mapping adapters. The choice depends on how strongly the contract needs to be decoupled from the internal model.
 
-## 1. Hợp đồng JSON là gì?
+## 1. What Is a JSON Contract?
 
-Hợp đồng JSON là thỏa thuận giữa bên gửi và bên nhận về hình dạng, ý nghĩa và quy tắc của dữ liệu trao đổi. Nó trả lời các câu hỏi:
+A JSON contract is an agreement between the sender and the receiver on the shape, meaning, and rules of the exchanged data. It answers these questions:
 
-- Object có những property nào?
-- Tên property chính xác là gì?
-- Mỗi property có kiểu dữ liệu nào?
-- Property có bắt buộc không?
-- Giá trị null có được phép không?
-- Ngày giờ, số thập phân và enum được biểu diễn ra sao?
-- Object lồng nhau, collection và dữ liệu đa hình có hình dạng nào?
-- Client cũ sẽ xử lý thế nào khi server thêm property?
-- Server sẽ xử lý thế nào khi nhận property không biết?
-- Field nào chỉ được đọc, field nào client được gửi?
+- Which properties does an object have?
+- What are the exact property names?
+- What data type does each property have?
+- Is a property required?
+- Are null values allowed?
+- How are dates/times, decimals, and enums represented?
+- What is the shape of nested objects, collections, and polymorphic data?
+- How will older clients handle the server adding a property?
+- How will the server handle receiving an unknown property?
+- Which fields are read-only, and which fields can the client send?
 
-Ví dụ hợp đồng response:
+Example response contract:
 
 ```json
 {
@@ -32,20 +32,20 @@ Ví dụ hợp đồng response:
 }
 ```
 
-Hợp đồng có thể quy định:
+The contract can specify:
 
-| Property | Kiểu JSON | Bắt buộc | Ý nghĩa |
+| Property | JSON Type | Required | Meaning |
 | --- | --- | --- | --- |
-| customer_id | string | Có | Định danh khách hàng ổn định |
-| display_name | string | Có | Tên hiển thị |
-| status | string | Có | Mã trạng thái công khai |
-| created_at | string | Có | Thời điểm tạo theo ISO-8601 UTC |
+| customer_id | string | Yes | Stable customer identifier |
+| display_name | string | Yes | Display name |
+| status | string | Yes | Public status code |
+| created_at | string | Yes | Creation timestamp in ISO-8601 UTC |
 
-Các quy tắc này không nên phụ thuộc vào tên field Java, tên cột database hoặc class đang dùng trong service.
+These rules should not depend on Java field names, database column names, or the classes used inside a service.
 
-## 2. Vì sao không nên để JSON tự phản chiếu lớp triển khai?
+## 2. Why Shouldn't JSON Automatically Mirror Implementation Classes?
 
-Một cách nhanh là serialize trực tiếp domain entity:
+A quick approach is to serialize a domain entity directly:
 
 ```java
 public class CustomerEntity {
@@ -61,27 +61,27 @@ public class CustomerEntity {
 }
 ```
 
-Nếu trả entity trực tiếp, hình dạng JSON có thể bị ảnh hưởng bởi tất cả getter, field visibility, annotation, naming strategy và cấu hình Jackson hiện tại.
+If you return the entity directly, the JSON shape can be affected by all getters, field visibility, annotations, naming strategies, and the current Jackson configuration.
 
-Điều này tạo ra một số rủi ro:
+This introduces several risks:
 
-1. Đổi tên field Java có thể làm đổi tên JSON.
-2. Thêm field nội bộ có thể vô tình công khai dữ liệu.
-3. Thay entity ORM hoặc cấu trúc quan hệ có thể làm thay đổi JSON.
-4. Getter được thêm cho mục đích nội bộ có thể trở thành property JSON.
-5. Lazy relationship có thể khiến serialize truy vấn dữ liệu ngoài ý muốn hoặc tạo vòng tham chiếu.
-6. Cấu trúc persistence không nhất thiết phù hợp với nhu cầu của client.
-7. Các annotation Jackson rải trên entity khiến model nghiệp vụ phụ thuộc vào chi tiết giao tiếp.
+1. Renaming a Java field can rename the JSON property.
+2. Adding an internal field can accidentally expose data.
+3. Changing an ORM entity or relationship structure can alter the JSON.
+4. A getter added for internal purposes can become a JSON property.
+5. Lazy relationships can cause serialization to trigger unintended queries or create circular references.
+6. Persistence structures do not necessarily match client needs.
+7. Scattering Jackson annotations across entities couples the business model to transport details.
 
-Đặc biệt, serialize entity có thể vô tình lộ thông tin nhạy cảm như password hash, token nội bộ, cờ kiểm soát hoặc dữ liệu chỉ dành cho nhân viên.
+In particular, serializing entities can accidentally leak sensitive information such as password hashes, internal tokens, control flags, or staff-only data.
 
-Hợp đồng công khai cần được thiết kế có chủ đích. Không nên xem mọi property mà Jackson nhìn thấy là property mà API được phép công bố.
+A public contract must be designed intentionally. You should not treat every property visible to Jackson as a property the API is allowed to expose.
 
-## 3. Tách domain model khỏi wire model
+## 3. Decoupling the Domain Model from the Wire Model
 
-Một giải pháp phổ biến là dùng một DTO riêng cho request hoặc response. DTO này đại diện cho cấu trúc dữ liệu trên đường truyền, thường được gọi là wire model hoặc API model.
+A common solution is to use a dedicated DTO for requests or responses. This DTO represents the data structure on the wire and is often called a wire model or API model.
 
-Ví dụ domain model:
+Example domain model:
 
 ```java
 public class Customer {
@@ -119,7 +119,7 @@ CustomerResponse toResponse(Customer customer) {
 }
 ```
 
-Controller trả DTO:
+Controller returning the DTO:
 
 ```java
 @GetMapping("/customers/{id}")
@@ -129,23 +129,23 @@ public CustomerResponse getCustomer(@PathVariable String id) {
 }
 ```
 
-Domain model có thể đổi cách lưu trữ hoặc tên method mà JSON vẫn giữ nguyên. Chỉ mapper giữa domain và API model cần được cập nhật khi cách triển khai thay đổi.
+The domain model can change its storage representation or method names while the JSON stays the same. Only the mapper between the domain and API model needs to be updated when the implementation changes.
 
-Lợi ích của wire DTO:
+Benefits of a wire DTO:
 
-- **Ổn định**: tên và kiểu JSON được khai báo rõ.
-- **An toàn**: chỉ các field được chọn mới được xuất.
-- **Độc lập**: entity có thể đổi mà không buộc client đổi theo.
-- **Dễ kiểm thử**: có thể test JSON contract riêng.
-- **Dễ versioning**: mỗi API version có DTO hoặc adapter tương ứng.
-- **Rõ quyền ghi**: request DTO chỉ chứa field client được phép gửi.
-- **Dễ tài liệu hóa**: schema công khai không phải suy luận từ entity.
+- **Stability**: JSON names and types are declared explicitly.
+- **Safety**: only selected fields are emitted.
+- **Independence**: entities can change without forcing clients to change.
+- **Testability**: the JSON contract can be tested independently.
+- **Versioning**: each API version can have its own DTO or adapter.
+- **Clear write permissions**: request DTOs contain only fields the client is allowed to send.
+- **Documentation**: the public schema does not have to be inferred from entities.
 
-DTO không nhất thiết phải có một class cho mọi object. Hãy tạo kiểu riêng ở ranh giới nơi hợp đồng cần ổn định hoặc khác với model nội bộ. Những kiểu đơn giản, nội bộ và không được công bố có thể dùng model hiện có nếu điều đó không làm ràng buộc API.
+DTOs do not necessarily require a separate class for every object. Create dedicated types at boundaries where the contract needs to remain stable or differs from the internal model. Simple internal types that are not exposed publicly can reuse existing models if doing so does not constrain the API.
 
-## 4. Đặt tên JSON tường minh bằng @JsonProperty
+## 4. Explicit JSON Naming with @JsonProperty
 
-Tên field Java không nhất thiết phải giống tên JSON. Dùng `@JsonProperty` để khai báo tên công khai:
+Java field names do not have to match JSON names. Use `@JsonProperty` to declare the public name:
 
 ```java
 public record CustomerResponse(
@@ -155,7 +155,7 @@ public record CustomerResponse(
 ) {}
 ```
 
-JSON đầu ra:
+Output JSON:
 
 ```json
 {
@@ -165,15 +165,15 @@ JSON đầu ra:
 }
 ```
 
-Nếu sau này đổi component Java từ displayName thành label, tên JSON vẫn là display_name nếu annotation được giữ nguyên.
+If you later rename the Java component from displayName to label, the JSON name remains display_name as long as the annotation is preserved.
 
-`@JsonProperty` cũng có thể dùng trên field, getter, setter hoặc constructor parameter. Với record, annotation trên component giúp biểu đạt tên property ngay tại khai báo dữ liệu.
+`@JsonProperty` can also be placed on fields, getters, setters, or constructor parameters. With records, placing the annotation on a component expresses the property name directly at the data declaration.
 
-Không nên phụ thuộc hoàn toàn vào một naming strategy toàn cục để định nghĩa hợp đồng công khai quan trọng. Naming strategy hữu ích để áp dụng quy ước nhất quán, nhưng tên cụ thể của property công khai vẫn nên được xác nhận bằng contract test và schema.
+You should not rely solely on a global naming strategy to define a critical public contract. A naming strategy is useful for applying a consistent convention, but the exact names of public properties should still be verified by contract tests and schemas.
 
-## 5. Naming strategy và tên property công khai
+## 5. Naming Strategies and Public Property Names
 
-Jackson hỗ trợ các quy tắc đặt tên như camel case, snake case và kebab case. Có thể cấu hình:
+Jackson supports naming rules such as camel case, snake case, and kebab case. You can configure:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -181,7 +181,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Với DTO:
+With the DTO:
 
 ```java
 public record CustomerResponse(
@@ -191,7 +191,7 @@ public record CustomerResponse(
 ) {}
 ```
 
-mapper dùng snake case có thể tạo:
+a mapper using snake case can produce:
 
 ```json
 {
@@ -201,22 +201,22 @@ mapper dùng snake case có thể tạo:
 }
 ```
 
-Naming strategy tiện khi toàn bộ API dùng cùng quy ước. Tuy nhiên, nếu một property có tên ngoại lệ hoặc hợp đồng phải giữ nguyên một tên cũ, có thể khai báo tường minh bằng `@JsonProperty`.
+A naming strategy is convenient when the entire API follows the same convention. However, if a property has an exceptional name or the contract must preserve a legacy name, you can declare it explicitly with `@JsonProperty`.
 
-Cần nhớ naming strategy là cấu hình của mapper. Nếu một mapper khác được dùng cho message queue hoặc file export, output có thể khác. Vì vậy:
+Keep in mind that a naming strategy is a mapper configuration. If another mapper is used for a message queue or file export, the output may differ. Therefore:
 
-- Định nghĩa rõ mapper nào chịu trách nhiệm cho từng giao thức.
-- Không tạo mapper tùy tiện trong service.
-- Kiểm thử output bằng mapper thực tế mà ứng dụng sử dụng.
-- Ghi rõ các tên ngoại lệ trong DTO hoặc mix-in.
+- Clearly define which mapper is responsible for each protocol.
+- Avoid creating ad-hoc mappers inside services.
+- Test the output using the actual mapper the application uses.
+- Explicitly document exceptional names in DTOs or mix-ins.
 
-## 6. Request DTO và response DTO có trách nhiệm khác nhau
+## 6. Request DTOs and Response DTOs Have Different Responsibilities
 
-Không nên mặc định một DTO dùng cho cả đọc và ghi.
+You should not default to using a single DTO for both reading and writing.
 
-Response DTO mô tả dữ liệu server công bố. Request DTO mô tả dữ liệu client được phép gửi. Hai cấu trúc có thể khác nhau.
+A response DTO describes the data the server publishes. A request DTO describes the data the client is allowed to send. The two structures can differ.
 
-Ví dụ response:
+Example response:
 
 ```java
 public record CustomerResponse(
@@ -228,7 +228,7 @@ public record CustomerResponse(
 ) {}
 ```
 
-Request tạo khách hàng:
+Create-customer request:
 
 ```java
 public record CreateCustomerRequest(
@@ -237,7 +237,7 @@ public record CreateCustomerRequest(
 ) {}
 ```
 
-Request cập nhật tên:
+Rename-customer request:
 
 ```java
 public record RenameCustomerRequest(
@@ -245,19 +245,19 @@ public record RenameCustomerRequest(
 ) {}
 ```
 
-Client không được tự gửi id, status, createdAt hoặc field quản trị trong request tạo. Server tạo các giá trị đó theo quy tắc nghiệp vụ.
+The client must not supply id, status, createdAt, or administrative fields in the creation request. The server generates those values according to business rules.
 
-Dùng DTO riêng giúp tránh mass assignment: nếu nhận thẳng entity, client có thể gửi property mà endpoint không định cho phép thay đổi.
+Using separate DTOs helps prevent mass assignment: if you bind directly into an entity, a client could submit properties that the endpoint did not intend to allow changing.
 
 ### 6.1. @JsonProperty access
 
-Trong một số trường hợp, cùng một DTO cần property chỉ đọc hoặc chỉ ghi. Jackson hỗ trợ:
+In some cases, a single DTO needs read-only or write-only properties. Jackson supports:
 
-- `JsonProperty.Access.READ_ONLY`: property được serialize nhưng không được dùng để bind từ JSON input thông thường.
-- `JsonProperty.Access.WRITE_ONLY`: property được bind từ input nhưng không xuất trong JSON output.
-- `JsonProperty.Access.READ_WRITE`: property có thể đọc và ghi theo cả hai chiều.
+- `JsonProperty.Access.READ_ONLY`: the property is serialized, but is not bound from normal JSON input.
+- `JsonProperty.Access.WRITE_ONLY`: the property is bound from input, but is not emitted in JSON output.
+- `JsonProperty.Access.READ_WRITE`: the property can be read and written in both directions.
 
-Ví dụ:
+Example:
 
 ```java
 public class CredentialView {
@@ -269,13 +269,13 @@ public class CredentialView {
 }
 ```
 
-Đây là công cụ kiểm soát binding, nhưng không thay thế phân tách request/response khi hai hợp đồng có mục đích khác nhau. Với API công khai, DTO riêng thường dễ hiểu và an toàn hơn.
+This is a tool for controlling binding, but it does not replace separating request and response DTOs when the two contracts serve different purposes. For public APIs, separate DTOs are usually easier to understand and safer.
 
-## 7. Kiểm soát property được xuất
+## 7. Controlling Which Properties Are Emitted
 
-Có thể dùng annotation để xác định rõ property nào thuộc JSON contract.
+You can use annotations to explicitly define which properties belong to the JSON contract.
 
-`@JsonIgnore` loại property khỏi binding theo cấu hình annotation:
+`@JsonIgnore` excludes a property from binding according to annotation configuration:
 
 ```java
 public class InternalCustomerView {
@@ -287,7 +287,7 @@ public class InternalCustomerView {
 }
 ```
 
-`@JsonInclude` điều khiển property nào được đưa vào output dựa trên giá trị:
+`@JsonInclude` controls which properties are included in the output based on their values:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -298,7 +298,7 @@ public record CustomerResponse(
 ) {}
 ```
 
-Với cấu hình này, property null có thể bị bỏ khỏi JSON. Điều đó khác với việc serialize thành:
+With this configuration, a null property can be omitted from the JSON. That differs from serializing as:
 
 ```json
 {
@@ -306,30 +306,30 @@ Với cấu hình này, property null có thể bị bỏ khỏi JSON. Điều �
 }
 ```
 
-Hai hình dạng này có thể mang ý nghĩa khác nhau với client. Vì vậy, quyết định bỏ field null hay giữ field với null phải thuộc hợp đồng.
+These two shapes can carry different meanings for clients. Therefore, whether to omit null fields or include them with null must be part of the contract.
 
-Các lựa chọn thường gặp:
+Common options:
 
-| Cấu hình | Hành vi output |
+| Configuration | Output Behavior |
 | --- | --- |
-| ALWAYS | Luôn ghi property theo quy tắc serializer |
-| NON_NULL | Bỏ property có giá trị null |
-| NON_EMPTY | Bỏ giá trị rỗng theo định nghĩa của kiểu |
-| NON_DEFAULT | Bỏ giá trị được xem là mặc định |
-| NON_ABSENT | Bỏ giá trị absent như một số kiểu optional/reference |
+| ALWAYS | Always writes the property according to serializer rules |
+| NON_NULL | Omits properties with null values |
+| NON_EMPTY | Omits empty values as defined by the type |
+| NON_DEFAULT | Omits values considered defaults |
+| NON_ABSENT | Omits absent values such as certain optional/reference types |
 
-Không nên bật NON_DEFAULT toàn cục mà không hiểu tác động. Một giá trị false, 0 hoặc chuỗi rỗng có thể là dữ liệu có ý nghĩa trong hợp đồng.
+Do not enable NON_DEFAULT globally without understanding its impact. A value of false, 0, or an empty string may be meaningful data in the contract.
 
-## 8. Phân biệt missing, null và default
+## 8. Distinguishing Missing, Null, and Default
 
-Trong JSON, property có thể:
+In JSON, a property can:
 
-1. Không xuất hiện.
-2. Xuất hiện với giá trị null.
-3. Xuất hiện với một giá trị cụ thể.
-4. Bị bỏ khỏi output do serialization inclusion rule.
+1. Be absent.
+2. Appear with the value null.
+3. Appear with a specific value.
+4. Be omitted from output due to a serialization inclusion rule.
 
-Ví dụ:
+Examples:
 
 ```json
 {}
@@ -347,40 +347,40 @@ Ví dụ:
 }
 ```
 
-Các trạng thái này không tương đương. Khi thiết kế request, cần quy định rõ:
+These states are not equivalent. When designing a request, clearly specify:
 
-- Thiếu field có nghĩa là giữ giá trị, dùng default hay báo lỗi?
-- Null có được phép không?
-- Null có nghĩa xóa giá trị không?
-- Chuỗi rỗng có hợp lệ không?
-- Giá trị mặc định do server áp dụng ở đâu?
+- Does omitting a field mean keep the existing value, use a default, or return an error?
+- Is null allowed?
+- Does null mean clear the value?
+- Is an empty string valid?
+- Where does the server apply default values?
 
-Với DTO immutable, có thể dùng constructor/record và validation để yêu cầu field bắt buộc. Nếu cần phân biệt missing với null trong một partial update, một field nullable đơn giản có thể không đủ; cần presence wrapper, tree model hoặc một request model có trạng thái hiện diện rõ ràng.
+With immutable DTOs, you can use constructors/records and validation to require mandatory fields. If you need to distinguish missing from null in a partial update, a plain nullable field may not suffice; you need a presence wrapper, a tree model, or a request model with explicit presence state.
 
-Không nên dựa vào Java primitive để mô tả property optional nếu cần phân biệt “client không gửi” với “client gửi false/0”. Dùng wrapper hoặc kiểu biểu diễn presence phù hợp.
+Do not rely on Java primitives to represent optional properties if you need to distinguish "the client did not send it" from "the client sent false/0". Use wrappers or an appropriate presence-representing type.
 
-## 9. Quy định kiểu dữ liệu JSON, không để kiểu Java quyết định ngẫu nhiên
+## 9. Specifying JSON Data Types Instead of Letting Java Types Decide Arbitrarily
 
-JSON có các kiểu cơ bản: object, array, string, number, boolean và null. Java có nhiều kiểu phong phú hơn. Hợp đồng cần xác định ánh xạ rõ ràng.
+JSON has basic types: object, array, string, number, boolean, and null. Java has a richer type system. The contract must define an explicit mapping.
 
-| Dữ liệu nghiệp vụ | Biểu diễn JSON thường dùng | Điều cần quy định |
+| Business Data | Common JSON Representation | What Must Be Specified |
 | --- | --- | --- |
-| ID | string | Format, độ dài, phân biệt hoa thường |
-| Số lượng | number integer | Phạm vi và đơn vị |
-| Tiền | number hoặc string decimal | Độ chính xác, scale, rounding |
-| Ngày | string date | Format và timezone nếu có |
-| Enum | string code | Giá trị công khai ổn định |
-| Binary | string Base64 hoặc URL | Encoding, kích thước, cách tải |
-| Map | object | Quy tắc key và value |
-| Danh sách | array | Thứ tự, uniqueness, empty/null |
+| ID | string | Format, length, case sensitivity |
+| Quantity | number integer | Range and unit |
+| Money | number or decimal string | Precision, scale, rounding |
+| Date | string date | Format and timezone if applicable |
+| Enum | string code | Stable public values |
+| Binary | Base64 string or URL | Encoding, size, retrieval method |
+| Map | object | Key and value rules |
+| List | array | Ordering, uniqueness, empty/null |
 
-Không nên để Java implementation tự quyết định một cách vô tình. Ví dụ, BigDecimal có thể được ghi dưới dạng JSON number, nhưng hợp đồng cần nói rõ scale/precision và client có thể xử lý decimal chính xác đến đâu.
+Do not let the Java implementation decide implicitly by accident. For example, BigDecimal can be written as a JSON number, but the contract should specify scale/precision and how accurately clients can handle decimals.
 
-### 9.1. ID nên được xem là định danh, không phải số học
+### 9.1. IDs should be treated as identifiers, not arithmetic numbers
 
-Một mã như "000123" thường nên được biểu diễn thành string, ngay cả khi nó chỉ chứa chữ số. Nếu serialize thành number, các số 0 ở đầu có thể mất và client có thể coi nó là đại lượng để tính toán.
+A code like "000123" should usually be represented as a string, even if it contains only digits. If serialized as a number, leading zeros can be lost and clients might treat it as a quantity for calculations.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -388,13 +388,13 @@ Ví dụ:
 }
 ```
 
-Nếu ID là số thứ tự có ý nghĩa toán học và phạm vi rõ ràng, number có thể phù hợp. Hãy chọn dựa trên ý nghĩa của dữ liệu, không dựa trên việc Java field tình cờ là Long hay String.
+If an ID is a sequential number with mathematical meaning and a clear range, a number may be appropriate. Choose based on the meaning of the data, not on whether the Java field happens to be Long or String.
 
-## 10. Định dạng ngày giờ ổn định
+## 10. Stable Date and Time Formats
 
-Ngày giờ thường gây khác biệt giữa các hệ thống do timezone, precision và format.
+Dates and times often cause discrepancies between systems due to timezones, precision, and formatting.
 
-Một hợp đồng nên chọn định dạng rõ, ví dụ ISO-8601 UTC:
+A contract should choose an explicit format, such as ISO-8601 UTC:
 
 ```json
 {
@@ -402,16 +402,16 @@ Một hợp đồng nên chọn định dạng rõ, ví dụ ISO-8601 UTC:
 }
 ```
 
-Trong Java, dùng kiểu biểu diễn phù hợp:
+In Java, use the appropriate representation type:
 
-- Instant cho thời điểm tuyệt đối trên timeline.
-- OffsetDateTime nếu cần giữ offset được gửi.
-- LocalDate cho ngày lịch không gắn giờ.
-- LocalDateTime cho ngày giờ địa phương khi timezone được xác định bên ngoài.
+- Instant for an absolute point on the timeline.
+- OffsetDateTime if you need to preserve the submitted offset.
+- LocalDate for a calendar date without a time component.
+- LocalDateTime for a local date and time when the timezone is determined externally.
 
-Không dùng LocalDateTime để đại diện một thời điểm toàn cầu nếu không có timezone/offset. Hai hệ thống ở timezone khác nhau có thể hiểu cùng chuỗi theo thời điểm khác nhau.
+Do not use LocalDateTime to represent a global point in time without a timezone/offset. Two systems in different timezones can interpret the same string as different instants.
 
-Jackson thường cần module Java Time như jackson-datatype-jsr310 để xử lý các kiểu java.time:
+Jackson typically requires a Java Time module such as jackson-datatype-jsr310 to handle java.time types:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -420,11 +420,11 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Hãy xác nhận cấu hình thực tế và kiểm thử chuỗi output. Không để một môi trường ghi timestamp dạng number trong khi môi trường khác ghi ISO string.
+Verify the actual configuration and test the output string. Do not let one environment write numeric timestamps while another writes ISO strings.
 
-## 11. Enum công khai cần code ổn định
+## 11. Public Enums Need Stable Codes
 
-Serialize trực tiếp enum theo tên Java có thể làm hợp đồng phụ thuộc tên constant:
+Serializing an enum directly by its Java name couples the contract to constant names:
 
 ```java
 public enum CustomerStatus {
@@ -434,7 +434,7 @@ public enum CustomerStatus {
 }
 ```
 
-Nếu đổi SUSPENDED thành PAUSED, JSON cũng có thể đổi theo. Có thể giữ code công khai ổn định bằng DTO string hoặc enum có external code:
+If SUSPENDED is renamed to PAUSED, the JSON may change along with it. You can keep public codes stable using a DTO string or an enum with an external code:
 
 ```java
 public enum CustomerStatus {
@@ -454,7 +454,7 @@ public enum CustomerStatus {
 }
 ```
 
-Mapper chuyển status thành code:
+The mapper converts the status to its code:
 
 ```java
 CustomerResponse toResponse(Customer customer) {
@@ -467,15 +467,15 @@ CustomerResponse toResponse(Customer customer) {
 }
 ```
 
-Đối với request, cần ánh xạ code ngược và xử lý giá trị không biết theo chính sách rõ ràng. Không dùng enum ordinal làm hợp đồng JSON vì thứ tự constant có thể thay đổi.
+For requests, map the code back and handle unknown values according to a clear policy. Do not use enum ordinals as a JSON contract because constant order can change.
 
-Nếu dùng @JsonValue và @JsonCreator trên enum, cần kiểm thử cả serialize lẫn deserialize, đồng thời quy định cách xử lý code cũ hoặc không nhận diện được.
+If you use @JsonValue and @JsonCreator on an enum, test both serialization and deserialization, and specify how legacy or unrecognized codes are handled.
 
-## 12. Object lồng nhau và cấu trúc collection
+## 12. Nested Objects and Collection Structures
 
-Hợp đồng nên định nghĩa rõ object con thay vì để cấu trúc ORM quyết định.
+The contract should define child objects explicitly rather than letting ORM structures dictate them.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -489,7 +489,7 @@ Ví dụ:
 }
 ```
 
-DTO tương ứng:
+Corresponding DTOs:
 
 ```java
 public record AddressResponse(
@@ -505,22 +505,22 @@ public record CustomerResponse(
 ) {}
 ```
 
-Quy định thêm:
+Also specify:
 
-- address có bắt buộc không?
-- address: null khác với bỏ address như thế nào?
-- tags có thể là null không, hay luôn là array rỗng khi không có phần tử?
-- Thứ tự trong tags có ý nghĩa không?
-- Có cho phép tag trùng không?
-- Object con có được mở rộng trong phiên bản sau không?
+- Is address required?
+- How does address: null differ from omitting address?
+- Can tags be null, or is it always an empty array when there are no elements?
+- Is order in tags significant?
+- Are duplicate tags allowed?
+- Can child objects be extended in future versions?
 
-Không trả trực tiếp collection lazy hoặc entity relationship từ ORM. Chuyển thành DTO với dữ liệu cần thiết để kiểm soát số lượng property, tránh vòng tham chiếu và tránh truy vấn không mong muốn.
+Do not return lazy collections or ORM entity relationships directly. Convert them into DTOs containing only the necessary data to control the number of properties, avoid circular references, and prevent unwanted queries.
 
-## 13. Dữ liệu đa hình và type discriminator công khai
+## 13. Polymorphic Data and Public Type Discriminators
 
-Một property có thể chứa nhiều loại object. Hợp đồng cần cách phân biệt chúng.
+A property may hold multiple kinds of objects. The contract needs a way to distinguish them.
 
-Ví dụ một notification có thể là email hoặc SMS:
+For example, a notification can be either an email or an SMS:
 
 ```json
 {
@@ -530,7 +530,7 @@ Ví dụ một notification có thể là email hoặc SMS:
 }
 ```
 
-hoặc:
+or:
 
 ```json
 {
@@ -540,7 +540,7 @@ hoặc:
 }
 ```
 
-Có thể dùng discriminator ổn định:
+You can use a stable discriminator:
 
 ```java
 @JsonTypeInfo(
@@ -557,22 +557,22 @@ public sealed interface Notification
 }
 ```
 
-Không nên đưa tên class Java hoặc tên package vào JSON như một định danh type công khai. Tên class có thể đổi khi refactor, trong khi discriminator như "email" là một phần của hợp đồng.
+Do not put Java class names or package names into JSON as public type identifiers. Class names can change during refactoring, whereas a discriminator like "email" is part of the contract.
 
-Nếu API công khai nhận dữ liệu đa hình từ client, chỉ cho phép các subtype đã được xác định. Tránh cấu hình polymorphic typing quá rộng khiến dữ liệu bên ngoài có thể yêu cầu Jackson khởi tạo class tùy ý.
+If a public API accepts polymorphic data from clients, allow only explicitly defined subtypes. Avoid overly broad polymorphic typing configurations where external input could instruct Jackson to instantiate arbitrary classes.
 
-Với schema phức tạp hoặc client đa ngôn ngữ, có thể dùng DTO riêng cho từng subtype và tài liệu hóa discriminator cùng các field bắt buộc.
+For complex schemas or polyglot clients, you can define separate DTOs per subtype and document the discriminator along with required fields.
 
-## 14. Unknown property và khả năng tương thích tiến
+## 14. Unknown Properties and Forward Compatibility
 
-Khi server thêm một property mới, client cũ có thể không biết property đó. Hành vi phụ thuộc parser/client:
+When the server adds a new property, older clients may not recognize it. Behavior depends on the parser/client:
 
-- Client strict có thể từ chối field không biết.
-- Client lenient có thể bỏ qua.
-- Client dùng extension map có thể giữ lại field.
-- Client forward payload có thể cần bảo toàn dữ liệu lạ.
+- A strict client may reject unknown fields.
+- A lenient client may ignore them.
+- A client using an extension map may preserve them.
+- A client forwarding payloads may need to keep unrecognized data intact.
 
-Jackson có thể cấu hình bỏ qua property chưa biết:
+Jackson can be configured to ignore unknown properties:
 
 ```java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -582,7 +582,7 @@ public record CustomerResponse(
 ) {}
 ```
 
-Hoặc bật strict behavior để phát hiện payload sai:
+Or enable strict behavior to catch malformed payloads:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -590,33 +590,33 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Chọn chính sách theo vai trò:
+Choose the policy by role:
 
-- Với response client nhận từ server, khả năng bỏ qua field mới thường giúp tương thích tiến.
-- Với request server nhận từ client, strictness có thể giúp phát hiện lỗi tên field và payload sai hợp đồng.
-- Với message cần forward extension, có thể giữ unknown field trong Map/JsonNode.
+- For responses a client receives from a server, ignoring new fields typically aids forward compatibility.
+- For requests a server receives from a client, strictness can help catch misspelled field names and non-conforming payloads.
+- For messages that need to forward extensions, unknown fields can be preserved in a Map/JsonNode.
 
-Đừng bật hoặc tắt FAIL_ON_UNKNOWN_PROPERTIES một cách toàn cục mà không xem xét tất cả giao thức dùng mapper đó. Có thể cấu hình theo reader hoặc DTO khi cần.
+Do not enable or disable FAIL_ON_UNKNOWN_PROPERTIES globally without considering all protocols sharing that mapper. You can configure it per reader or per DTO as needed.
 
-## 15. Versioning và thay đổi tương thích
+## 15. Versioning and Compatible Changes
 
-Hợp đồng JSON sẽ phát triển. Mỗi thay đổi cần được đánh giá theo ảnh hưởng tới producer và consumer.
+A JSON contract will evolve. Every change should be evaluated for its impact on producers and consumers.
 
-| Thay đổi | Mức độ tương thích thường gặp | Ghi chú |
+| Change | Typical Compatibility Level | Notes |
 | --- | --- | --- |
-| Thêm optional property vào response | Thường tương thích tiến nếu client bỏ qua unknown | Client strict có thể lỗi |
-| Thêm required property vào request | Có thể phá client cũ | Client cũ không gửi field |
-| Đổi tên property | Thường breaking | Có thể hỗ trợ alias trong giai đoạn chuyển tiếp |
-| Xóa property | Có thể breaking | Client cũ có thể còn phụ thuộc |
-| Đổi kiểu string thành number | Breaking | Parser và logic client có thể lỗi |
-| Đổi enum code | Breaking | Client có thể không nhận diện |
-| Đổi null thành omitted | Có thể thay đổi semantics | Client có thể phân biệt hai trạng thái |
-| Đổi array thành object | Breaking | Cấu trúc hoàn toàn khác |
-| Thay đổi ý nghĩa field mà giữ tên | Nguy hiểm | Schema vẫn parse nhưng business logic sai |
+| Add an optional property to a response | Usually forward-compatible if clients ignore unknown properties | Strict clients may fail |
+| Add a required property to a request | Can break older clients | Older clients do not send the field |
+| Rename a property | Usually breaking | Aliases can be supported during a transition period |
+| Remove a property | Can be breaking | Older clients may still depend on it |
+| Change type from string to number | Breaking | Client parsers and logic may fail |
+| Change an enum code | Breaking | Clients may not recognize it |
+| Change null to omitted | Can change semantics | Clients may distinguish the two states |
+| Change array to object | Breaking | Completely different structure |
+| Change a field's meaning while keeping its name | Dangerous | Schema still parses, but business logic breaks |
 
-### 15.1. Alias để hỗ trợ tên cũ
+### 15.1. Aliases to support legacy names
 
-Nếu server cần đổi tên input property, @JsonAlias có thể nhận cả tên mới và tên cũ:
+If the server needs to rename an input property, @JsonAlias can accept both the new name and the old name:
 
 ```java
 public record CreateCustomerRequest(
@@ -626,30 +626,30 @@ public record CreateCustomerRequest(
 ) {}
 ```
 
-Đầu ra vẫn dùng tên chính thức theo @JsonProperty; alias chủ yếu hỗ trợ deserialize input. Đây có thể là bước chuyển tiếp để client nâng cấp dần.
+Output still uses the canonical name from @JsonProperty; aliases primarily support deserializing input. This can serve as a transition step allowing clients to upgrade gradually.
 
-Alias không tự giải quyết xung đột nếu payload gửi đồng thời cả hai tên. Hãy định nghĩa cách xử lý và kiểm thử trường hợp đó.
+Aliases do not automatically resolve conflicts if a payload sends both names simultaneously. Define how to handle that case and write tests for it.
 
-### 15.2. Versioning theo URL hoặc media type
+### 15.2. Versioning by URL or media type
 
-API có thể version theo URL:
+An API can be versioned by URL:
 
 ```text
 /api/v1/customers
 /api/v2/customers
 ```
 
-hoặc theo media type/header khi kiến trúc cần content negotiation.
+or by media type/header when the architecture requires content negotiation.
 
-Mỗi version cần hợp đồng có thể xác định và kiểm thử riêng. Có thể dùng CustomerV1Response và CustomerV2Response, hoặc adapter chuyển domain model sang từng wire DTO.
+Each version needs a contract that can be defined and tested independently. You can use CustomerV1Response and CustomerV2Response, or adapters converting the domain model into each wire DTO.
 
-Không nên đổi âm thầm ý nghĩa field trong cùng version chỉ vì code nội bộ đã thay đổi.
+Do not silently change the meaning of a field within the same version just because internal code changed.
 
-## 16. JSON Schema và OpenAPI là mô tả công khai
+## 16. JSON Schema and OpenAPI as Public Specifications
 
-DTO Java và annotation Jackson giúp triển khai mapping, nhưng client không nên phải đọc source code Java để biết hợp đồng.
+Java DTOs and Jackson annotations help implement the mapping, but clients should not have to read Java source code to learn the contract.
 
-Có thể mô tả schema bằng JSON Schema hoặc OpenAPI. Ví dụ JSON Schema rút gọn:
+You can describe the schema with JSON Schema or OpenAPI. Example concise JSON Schema:
 
 ```json
 {
@@ -682,22 +682,22 @@ Có thể mô tả schema bằng JSON Schema hoặc OpenAPI. Ví dụ JSON Schem
 }
 ```
 
-Schema có thể quy định type, required, enum, format như date-time, minimum, maximum, minLength, maxLength và additionalProperties.
+A schema can specify type, required, enum, formats such as date-time, minimum, maximum, minLength, maxLength, and additionalProperties.
 
-OpenAPI bổ sung mô tả endpoint, method, status code, request body, response và authentication. DTO Java có thể là một cách triển khai schema, nhưng không phải bản thân tài liệu công khai.
+OpenAPI adds endpoint descriptions, methods, status codes, request bodies, responses, and authentication. Java DTOs can be one way to implement the schema, but they are not the public documentation itself.
 
-Nếu sinh OpenAPI từ annotation, vẫn cần kiểm tra schema sinh ra có đúng ý nghĩa hợp đồng hay không. Annotation triển khai và tài liệu API có thể lệch nhau nếu cấu hình không đầy đủ.
+If generating OpenAPI from annotations, still verify that the generated schema matches the intended contract. Implementation annotations and API documentation can drift if configuration is incomplete.
 
-## 17. Dùng mix-in hoặc serializer riêng khi không thể sửa lớp
+## 17. Using Mix-Ins or Custom Serializers When You Cannot Modify a Class
 
-Đôi khi không thể thêm annotation lên class:
+Sometimes you cannot add annotations directly to a class:
 
-- Class đến từ thư viện bên ngoài.
-- Model được chia sẻ với nhiều ứng dụng.
-- Không muốn đặt annotation Jackson vào domain module.
-- Cùng một class cần hai hình dạng JSON cho hai giao thức.
+- The class comes from an external library.
+- The model is shared across multiple applications.
+- You do not want Jackson annotations inside the domain module.
+- The same class needs two different JSON shapes for two protocols.
 
-Jackson hỗ trợ mix-in để gắn annotation bên ngoài:
+Jackson supports mix-ins to attach annotations externally:
 
 ```java
 abstract class CustomerMixin {
@@ -710,7 +710,7 @@ abstract class CustomerMixin {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 ObjectMapper mapper = JsonMapper.builder()
@@ -718,15 +718,15 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ```
 
-Mix-in giúp giữ class gốc không phụ thuộc annotation Jackson. Tuy nhiên, nó vẫn là cấu hình theo class và mapper. Nếu cùng class cần nhiều wire shape, DTO/adapters riêng thường dễ kiểm soát hơn.
+Mix-ins keep the original class free of Jackson annotation dependencies. However, they are still configured per class and per mapper. If the same class requires multiple wire shapes, dedicated DTOs/adapters are usually easier to control.
 
-Custom serializer/deserializer phù hợp khi cấu trúc khác biệt đáng kể hoặc cần logic mapping đặc biệt. Không nên viết custom serializer chỉ để đổi một tên field đơn giản; @JsonProperty hoặc DTO thường dễ đọc hơn.
+Custom serializers/deserializers are appropriate when the structure differs significantly or requires specialized mapping logic. Do not write a custom serializer just to rename a simple field; @JsonProperty or a DTO is usually more readable.
 
-## 18. Kiểm thử hợp đồng JSON
+## 18. Testing the JSON Contract
 
-Contract test xác nhận JSON thực tế đúng với cấu trúc đã công bố, thay vì chỉ kiểm tra object Java có giá trị đúng.
+Contract tests verify that the actual JSON matches the published structure, rather than only checking that Java objects hold the expected values.
 
-Ví dụ serialize response:
+Example serializing a response:
 
 ```java
 @Test
@@ -753,9 +753,9 @@ void writesStableCustomerResponseContract() throws Exception {
 }
 ```
 
-Test này xác nhận tên JSON công khai. Nó không phụ thuộc component Java có tên customerId hay id.
+This test verifies the public JSON names. It does not depend on whether the Java component is named customerId or id.
 
-### 18.1. Kiểm thử deserialize request
+### 18.1. Testing request deserialization
 
 ```java
 @Test
@@ -775,9 +775,9 @@ void readsPublicRequestNames() throws Exception {
 }
 ```
 
-### 18.2. Kiểm thử không lộ field nội bộ
+### 18.2. Testing that internal fields are not exposed
 
-Có thể kiểm tra danh sách field JSON:
+You can check the list of JSON fields:
 
 ```java
 @Test
@@ -790,38 +790,38 @@ void doesNotExposeInternalFields() throws Exception {
 }
 ```
 
-Tốt hơn nữa là parse JSON thành tree và xác nhận các property nhạy cảm không xuất hiện. Test nên gắn với DTO response công khai.
+Even better is to parse the JSON into a tree and assert that sensitive properties do not appear. Tests should target the public response DTO.
 
-### 18.3. Snapshot test và semantic test
+### 18.3. Snapshot tests and semantic tests
 
-Snapshot test lưu JSON mẫu và so sánh output. Nó hữu ích để phát hiện mọi thay đổi nhưng có thể nhạy với whitespace hoặc thứ tự property.
+Snapshot tests store sample JSON and compare the output. They are useful for detecting any change, though they can be sensitive to whitespace or property order.
 
-Semantic contract test parse JSON rồi kiểm tra tên, kiểu, giá trị và presence. Nó thường ít phụ thuộc cách format hơn.
+Semantic contract tests parse the JSON and verify names, types, values, and presence. They are generally less sensitive to formatting details.
 
-Có thể kết hợp:
+You can combine:
 
-- Semantic tests cho các quy tắc quan trọng.
-- Snapshot/golden file cho các payload lớn và cần xem diff.
-- Schema validation để kiểm tra payload theo JSON Schema/OpenAPI.
-- Compatibility tests giữa phiên bản producer và consumer.
+- Semantic tests for critical rules.
+- Snapshot/golden files for large payloads where inspecting diffs is helpful.
+- Schema validation to check payloads against JSON Schema/OpenAPI.
+- Compatibility tests between producer and consumer versions.
 
-Không nên chỉ kiểm tra serialize rồi deserialize bằng cùng mapper. Nếu serializer và deserializer cùng mắc một lỗi, round-trip vẫn có thể thành công dù JSON không đúng hợp đồng bên ngoài.
+Do not rely solely on serializing and deserializing with the same mapper. If the serializer and deserializer share the same bug, a round-trip can still succeed even when the JSON violates the external contract.
 
-## 19. Tách mapper theo giao thức khi cần
+## 19. Separating Mappers by Protocol When Necessary
 
-Một ứng dụng có thể trao đổi nhiều loại JSON:
+An application may exchange multiple kinds of JSON:
 
-- HTTP API công khai.
-- Event message.
-- File export.
-- Cache payload.
-- Internal RPC.
+- Public HTTP APIs.
+- Event messages.
+- File exports.
+- Cache payloads.
+- Internal RPCs.
 
-Mỗi giao thức có thể có quy tắc khác nhau về naming, unknown property, date/time, polymorphism hoặc inclusion.
+Each protocol can have different rules for naming, unknown properties, date/time, polymorphism, or inclusion.
 
-Nếu dùng một mapper toàn cục với cấu hình thay đổi theo request, các giao thức có thể ảnh hưởng lẫn nhau. Có thể tạo mapper được cấu hình cố định cho từng giao thức, hoặc dùng ObjectReader/ObjectWriter chuyên biệt.
+If you use one global mapper whose configuration is mutated per request, protocols can interfere with one another. You can create fixedly configured mappers for each protocol, or use dedicated ObjectReader/ObjectWriter instances.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper apiMapper = JsonMapper.builder()
@@ -833,32 +833,32 @@ ObjectWriter compactApiWriter = apiMapper.writer()
     .without(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Hoàn tất cấu hình trước khi sử dụng mapper đồng thời. Không sửa naming strategy hoặc module trên mapper đang phục vụ request.
+Finish configuration before using the mapper concurrently. Do not modify naming strategies or modules on a mapper that is actively serving requests.
 
-Dù dùng một hay nhiều mapper, wire DTO và contract test vẫn là nguồn kiểm soát quan trọng. Mapper chỉ là cơ chế thực thi hợp đồng.
+Whether using one or multiple mappers, wire DTOs and contract tests remain the primary points of control. The mapper is only the mechanism enforcing the contract.
 
-## 20. Quy trình thiết kế JSON contract độc lập với lớp triển khai
+## 20. Workflow for Designing a JSON Contract Independent of Implementation Classes
 
-Khi xây dựng một API hoặc message schema mới:
+When building a new API or message schema:
 
-1. Xác định consumer và mục đích của payload.
-2. Viết ví dụ JSON công khai trước khi quyết định entity hoặc class Java.
-3. Định nghĩa tên property, kiểu, required, nullable, format và semantics.
-4. Tách request DTO và response DTO khi quyền ghi/đọc khác nhau.
-5. Dùng @JsonProperty cho tên công khai ổn định.
-6. Dùng mapping giữa domain model và wire DTO.
-7. Quy định enum code, date/time, decimal và polymorphic discriminator.
-8. Quyết định chính sách unknown property và additional properties.
-9. Công bố schema qua OpenAPI/JSON Schema hoặc tài liệu tương đương.
-10. Viết contract tests cho serialize và deserialize.
-11. Đánh giá mọi thay đổi theo backward/forward compatibility.
-12. Version hóa khi thay đổi không tương thích.
-13. Kiểm tra mapper thực tế, không chỉ mapper mới tạo trong unit test.
-14. Giữ dữ liệu nội bộ và field nhạy cảm ngoài public DTO.
+1. Identify the consumers and purpose of the payload.
+2. Write public JSON examples before deciding on Java entities or classes.
+3. Define property names, types, requiredness, nullability, formats, and semantics.
+4. Separate request DTOs and response DTOs when read/write permissions differ.
+5. Use @JsonProperty for stable public names.
+6. Use mapping between the domain model and wire DTOs.
+7. Specify enum codes, date/time, decimals, and polymorphic discriminators.
+8. Decide unknown-property and additional-properties policies.
+9. Publish the schema via OpenAPI/JSON Schema or equivalent documentation.
+10. Write contract tests for serialization and deserialization.
+11. Evaluate every change for backward/forward compatibility.
+12. Version when making incompatible changes.
+13. Test the actual mapper, not just a freshly created mapper in a unit test.
+14. Keep internal data and sensitive fields out of public DTOs.
 
-## 21. Bài thực hành tổng hợp
+## 21. Comprehensive Practice Exercise
 
-Xây dựng API khách hàng với domain model:
+Build a customer API with the domain model:
 
 ```java
 public class Customer {
@@ -873,7 +873,7 @@ public class Customer {
 }
 ```
 
-Thiết kế hợp đồng response:
+Design the response contract:
 
 ```json
 {
@@ -885,41 +885,41 @@ Thiết kế hợp đồng response:
 }
 ```
 
-Thực hiện:
+Steps to implement:
 
-1. Tạo CustomerResponse record có tên property đúng hợp đồng.
-2. Tạo CreateCustomerRequest chỉ gồm field client được phép gửi.
-3. Viết mapper từ Customer sang CustomerResponse.
-4. Đổi tên field nội bộ trong Customer nhưng giữ nguyên JSON output.
-5. Thêm internalNote vào entity và xác nhận response không công khai field này.
-6. Quy định enum code ổn định cho CustomerStatus.
-7. Cấu hình Java Time để created_at có định dạng date-time thống nhất.
-8. Xác định email nullable hay required và viết test tương ứng.
-9. Tạo JSON Schema cho response.
-10. Viết contract test xác nhận tên, kiểu và presence của các property.
-11. Thử thêm optional property và đánh giá ảnh hưởng với client strict/lenient.
-12. Thử đổi tên property và dùng alias để mô phỏng giai đoạn chuyển tiếp.
-13. Tạo version DTO thứ hai nếu cần một thay đổi breaking.
-14. Kiểm tra response không chứa field nội bộ hoặc thông tin không được phép.
+1. Create a CustomerResponse record with property names matching the contract.
+2. Create CreateCustomerRequest containing only fields the client is allowed to send.
+3. Write a mapper from Customer to CustomerResponse.
+4. Rename an internal field in Customer while keeping the JSON output unchanged.
+5. Add internalNote to the entity and verify that the response does not expose this field.
+6. Define stable enum codes for CustomerStatus.
+7. Configure Java Time so created_at has a consistent date-time format.
+8. Decide whether email is nullable or required and write corresponding tests.
+9. Create a JSON Schema for the response.
+10. Write contract tests verifying property names, types, and presence.
+11. Try adding an optional property and evaluate its impact on strict/lenient clients.
+12. Try renaming a property and using an alias to simulate a transition period.
+13. Create a second DTO version if a breaking change is needed.
+14. Verify that the response contains no internal fields or unauthorized information.
 
-Bài thực hành hoàn thành khi có thể thay đổi class triển khai mà JSON contract vẫn giữ nguyên, và mọi thay đổi JSON công khai đều được xem xét, tài liệu hóa và kiểm thử có chủ đích.
+The exercise is complete when implementation classes can change while the JSON contract stays intact, and any change to public JSON is deliberately reviewed, documented, and tested.
 
-## 22. Nguyên tắc ghi nhớ
+## 22. Key Takeaways
 
-- JSON công khai là hợp đồng giữa producer và consumer, không phải bản phản chiếu tự động của entity Java.
-- Hợp đồng cần định nghĩa tên, kiểu, required, nullable, format và semantics của property.
-- Dùng request/response DTO để kiểm soát dữ liệu đi qua ranh giới API.
-- @JsonProperty giữ tên JSON ổn định khi tên component Java thay đổi.
-- Naming strategy tiện cho quy ước chung nhưng phải được kiểm thử trên mapper thực tế.
-- @JsonIgnore, @JsonInclude và JsonProperty.Access kiểm soát binding/output; chúng không thay thế thiết kế DTO.
-- Missing, null, empty và default là các trạng thái khác nhau.
-- ID, decimal, date/time và enum cần format công khai ổn định.
-- Không công khai tên class Java làm discriminator type.
-- Unknown property policy cần phù hợp với request, response và message forwarding.
-- Thêm field, đổi tên, đổi kiểu hoặc đổi semantics có thể ảnh hưởng compatibility.
-- JSON Schema/OpenAPI mô tả hợp đồng cho consumer; annotation Java chỉ là một phần triển khai.
-- Mix-in hoặc custom serializer hữu ích khi không thể sửa class hoặc cần mapping đặc biệt.
-- Contract tests phải kiểm tra JSON thực tế, không chỉ round-trip trong cùng mapper.
-- Giữ field nội bộ, dữ liệu nhạy cảm và cấu trúc persistence ngoài public contract.
+- Public JSON is a contract between producer and consumer, not an automatic mirror of Java entities.
+- The contract must define property names, types, requiredness, nullability, formats, and semantics.
+- Use request/response DTOs to control data crossing the API boundary.
+- @JsonProperty keeps JSON names stable when Java component names change.
+- Naming strategies are convenient for shared conventions, but must be tested on the actual mapper.
+- @JsonIgnore, @JsonInclude, and JsonProperty.Access control binding/output; they do not replace DTO design.
+- Missing, null, empty, and default are distinct states.
+- IDs, decimals, date/time, and enums require stable public formats.
+- Do not expose Java class names as type discriminators.
+- Unknown property policies must fit requests, responses, and message forwarding.
+- Adding fields, renaming, changing types, or changing semantics can affect compatibility.
+- JSON Schema/OpenAPI describes the contract for consumers; Java annotations are only part of the implementation.
+- Mix-ins or custom serializers are useful when classes cannot be modified or require specialized mapping.
+- Contract tests must verify the actual JSON, not just round-trips within the same mapper.
+- Keep internal fields, sensitive data, and persistence structures out of the public contract.
 
-Hãy thiết kế JSON công khai trước, sau đó ánh xạ model nội bộ vào cấu trúc đó. Khi hợp đồng được biểu đạt bằng DTO/schema và được kiểm thử độc lập, việc đổi tên class, thay ORM hoặc tái cấu trúc domain không còn tự động làm thay đổi dữ liệu mà client đang phụ thuộc.
+Design the public JSON first, then map internal models onto that structure. When the contract is expressed through DTOs/schemas and tested independently, renaming classes, changing ORMs, or refactoring the domain no longer automatically changes the data clients depend on.

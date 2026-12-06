@@ -1,36 +1,36 @@
-# Quan hệ tự tham chiếu và mô hình cha con trong Hibernate ORM
+# Self-Referencing Associations and Parent–Child Models in Hibernate ORM
 
-Nhiều mô hình dữ liệu có cấu trúc phân cấp: **danh mục sản phẩm**, **cây phòng ban**, **các mục bình luận trả lời nhau**, **thư mục và thư mục con**, hoặc **nhân viên và người quản lý**. Trong các mô hình ấy, một thực thể có thể liên kết với **một thực thể khác cùng kiểu**. Mối quan hệ này được gọi là *self-referencing association* (quan hệ tự tham chiếu).
+Many data models have hierarchical structures: **product categories**, **department trees**, **nested comment threads**, **folders and subfolders**, or **employees and managers**. In these models, an entity can link to **another entity of the same type**. This relationship is called a *self-referencing association*.
 
-Ví dụ, danh mục “Máy tính xách tay” có thể thuộc danh mục “Máy tính”, trong khi “Máy tính” lại thuộc “Điện tử”:
+For example, the “Laptops” category may belong to “Computers”, while “Computers” belongs to “Electronics”:
 
 ```text
-Điện tử
-├── Máy tính
-│   ├── Máy tính xách tay
-│   └── Máy tính để bàn
-└── Điện thoại
+Electronics
+├── Computers
+│   ├── Laptops
+│   └── Desktops
+└── Phones
     ├── Android
     └── iOS
 ```
 
-Trong Java, một `Category` có thể giữ thuộc tính `parent` kiểu `Category` và tập `children` cũng chứa các đối tượng `Category`. Trong cơ sở dữ liệu quan hệ, cấu trúc này thường được biểu diễn bằng **khóa ngoại từ một hàng đến hàng khác trong cùng bảng**.
+In Java, a `Category` can hold a `parent` property of type `Category` and a `children` collection also holding `Category` objects. In a relational database, this structure is typically represented by **a foreign key from one row to another row in the same table**.
 
-Hibernate ORM giúp ánh xạ tham chiếu đó bằng `@ManyToOne` và `@OneToMany`. Tuy nhiên, khai báo annotation mới là bước đầu: muốn cây dữ liệu đúng đắn, cần hiểu **phía sở hữu khóa ngoại, đồng bộ hai chiều, vòng đời entity, truy vấn đệ quy, hiệu năng fetch, cascade, di chuyển nhánh và phòng tránh chu trình**.
+Hibernate ORM maps these references using `@ManyToOne` and `@OneToMany`. However, declaring annotations is only the first step: for a tree of data to remain valid, you must understand **foreign-key ownership, bidirectional synchronization, entity lifecycles, recursive queries, fetch performance, cascade, subtree moves, and cycle prevention**.
 
-## 1. Nhận diện cấu trúc cây và quan hệ tự tham chiếu
+## 1. Recognizing tree structures and self-referencing associations
 
-Một **cây có gốc** (*rooted tree*) thường có các tính chất:
+A **rooted tree** typically has these properties:
 
-- Mỗi nút có **tối đa một cha**.
-- Nút gốc không có cha.
-- Một nút có thể có nhiều con, hoặc không có con.
-- Không được có chu trình: một nút không thể trở thành cha hay hậu duệ của chính nó.
-- Nếu mô hình có nhiều gốc, toàn bộ dữ liệu là **rừng cây** (*forest*) thay vì chỉ một cây.
+- Each node has **at most one parent**.
+- A root node has no parent.
+- A node may have many children, or none.
+- There must be no cycles: a node cannot become its own parent or descendant.
+- If the model allows multiple roots, the entire dataset is a **forest** rather than a single tree.
 
-Mô hình cây là trường hợp đặc biệt của quan hệ tự tham chiếu. Bảng tự tham chiếu **không tự chứng minh** dữ liệu là một cây: chỉ có khóa ngoại thì vẫn có thể xuất hiện một vòng `A → B → C → A` nếu ứng dụng hoặc DB không ngăn.
+Tree models are a special case of self-referencing associations. A self-referencing table **does not automatically prove** the data forms a tree: with only a foreign key, a cycle `A → B → C → A` can still occur if the application or DB does not prevent it.
 
-Một quan hệ cha con đơn giản trong domain:
+A simple parent–child relationship in the domain:
 
 ```java
 public class Category {
@@ -39,40 +39,40 @@ public class Category {
 }
 ```
 
-Thuộc tính `parent` là quan hệ đơn trị (**many-to-one** nhìn từ nút con); `children` là quan hệ đa trị (**one-to-many** nhìn từ nút cha). Cả hai cùng liên hệ với **các hàng của một bảng**.
+The `parent` property is a single-valued association (**many-to-one** seen from the child node); `children` is a multi-valued association (**one-to-many** seen from the parent node). Both relate to **rows of the same table**.
 
-### Phân biệt cây và đồ thị tổng quát
+### Distinguishing trees from general graphs
 
-Nếu mỗi nút **có thể có nhiều cha** (ví dụ một tag nằm trong nhiều bộ sưu tập), dữ liệu không còn là cây cha–con đơn giản. Khi đó có thể cần quan hệ nhiều–nhiều qua bảng trung gian hoặc một entity liên kết. Không nên ép một mô hình đồ thị nhiều cha vào một cột `parent_id` duy nhất.
+If each node **can have multiple parents** (e.g., a tag appearing in multiple collections), the data is no longer a simple parent–child tree. That may require a many-to-many relationship through an intermediate table or an association entity. Do not force a multi-parent graph into a single `parent_id` column.
 
-Trong bài này, ta giả định mô hình danh mục có **tối đa một cha**, có thể có nhiều nút gốc và không cho phép chu trình.
+In this lesson, we assume a category model with **at most one parent**, allowing multiple root nodes and disallowing cycles.
 
-## 2. Lưu cấu trúc cây bằng adjacency list
+## 2. Storing trees with an adjacency list
 
-Cách lưu tự nhiên nhất là **adjacency list**: mỗi hàng giữ ID của cha gần nhất thông qua `parent_id`.
+The most natural storage approach is an **adjacency list**: each row keeps the ID of its immediate parent via `parent_id`.
 
-Ví dụ:
+Example:
 
 | id | name | parent_id |
 |---:|---|---:|
-| 1 | Điện tử | `NULL` |
-| 2 | Máy tính | 1 |
-| 3 | Điện thoại | 1 |
-| 4 | Máy tính xách tay | 2 |
-| 5 | Máy tính để bàn | 2 |
+| 1 | Electronics | `NULL` |
+| 2 | Computers | 1 |
+| 3 | Phones | 1 |
+| 4 | Laptops | 2 |
+| 5 | Desktops | 2 |
 | 6 | Android | 3 |
 | 7 | iOS | 3 |
 
-Các mũi tên là:
+The pointers are:
 
 ```text
-categories.id (khóa chính)
+categories.id (primary key)
        ^
        |
-categories.parent_id (khóa ngoại trỏ lại categories.id)
+categories.parent_id (foreign key pointing back to categories.id)
 ```
 
-DDL minh họa (cú pháp identity và kiểu dữ liệu cần điều chỉnh theo database):
+Illustrative DDL (identity syntax and data types must match your database):
 
 ```sql
 CREATE TABLE categories (
@@ -93,29 +93,29 @@ CREATE INDEX idx_categories_parent_id
     ON categories(parent_id);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `id`: định danh duy nhất của từng danh mục.
-- `parent_id = NULL`: danh mục gốc.
-- `parent_id = <id>`: nút có cha là hàng chứa ID đó.
-- Khóa ngoại ngăn việc trỏ đến **một ID cha không tồn tại** theo ràng buộc database.
-- `CHECK (parent_id <> id)` ngăn **tự trỏ trực tiếp**, nhưng không chặn được chu trình gồm nhiều hàng.
-- Chỉ mục `parent_id` hỗ trợ truy vấn lấy con trực tiếp của một nút.
-- `version` dành cho optimistic locking của entity khi nó được cập nhật; nó **không tự bảo đảm mọi phép di chuyển cây đồng thời đều an toàn**.
+- `id`: unique identifier of each category.
+- `parent_id = NULL`: root category.
+- `parent_id = <id>`: node whose parent is the row with that ID.
+- The foreign key prevents pointing to **a nonexistent parent ID** as a database constraint.
+- `CHECK (parent_id <> id)` blocks **direct self-referencing**, though it cannot block multi-row cycles.
+- The `parent_id` index helps queries fetching direct children of a node.
+- `version` provides entity optimistic locking when updated; it **does not automatically make all concurrent tree moves safe**.
 
-Một số hệ quản trị tự tạo index cho primary key nhưng **không tự tạo index ở phía khóa ngoại**. Vì truy vấn thường dùng `WHERE parent_id = ?`, chỉ mục `parent_id` là lựa chọn quan trọng cần cân nhắc.
+Some DBMSs automatically index primary keys but **do not automatically index foreign-key columns**. Because queries commonly use `WHERE parent_id = ?`, indexing `parent_id` is an important design choice to consider.
 
-### Vì sao dùng `NULL` cho nút gốc?
+### Why use `NULL` for root nodes?
 
-`NULL` biểu thị **không có cha**. Cách này nhất quán với ánh xạ quan hệ tùy chọn của JPA.
+`NULL` expresses **no parent**. This aligns cleanly with JPA's optional relationship mapping.
 
-Không nên dùng `parent_id = 0` hoặc tạo một nút “cha ảo” không có trong bảng chỉ để tránh `NULL`, trừ khi thiết kế đó có mục đích rõ ràng. Một giá trị 0 không có hàng tương ứng sẽ xung đột với ràng buộc khóa ngoại.
+Do not use `parent_id = 0` or invent a “dummy parent” missing from the table just to avoid `NULL`, unless the design specifically intends it. A value of 0 with no matching row will conflict with the foreign-key constraint.
 
-## 3. Ánh xạ entity Hibernate hai chiều
+## 3. Bidirectional Hibernate entity mapping
 
-Với adjacency list, phía **nút con** giữ khóa ngoại `parent_id`. Vì vậy, quan hệ `Category.parent` là phía sở hữu (*owning side*). Tập `Category.children` chỉ là phía tham chiếu ngược được ánh xạ bằng `mappedBy`.
+With an adjacency list, the **child node** holds the `parent_id` foreign key. Therefore, `Category.parent` is the **owning side**. `Category.children` is only the inverse reference mapped with `mappedBy`.
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 import jakarta.persistence.*;
@@ -155,7 +155,7 @@ public class Category {
     private long version;
 
     protected Category() {
-        // Dành cho JPA/Hibernate.
+        // For JPA/Hibernate.
     }
 
     public Category(String name) {
@@ -200,8 +200,8 @@ public class Category {
             );
         }
 
-        // Chặn trường hợp chuyển một nút xuống dưới hậu duệ của nó
-        // khi các quan hệ cha hiện tại được quan sát nhất quán.
+        // Prevent moving a node under one of its own descendants
+        // when current parent links are observed consistently.
         for (Category ancestor = newParent;
              ancestor != null;
              ancestor = ancestor.parent) {
@@ -230,20 +230,20 @@ public class Category {
 }
 ```
 
-Một số quyết định trong entity này là **có chủ ý**:
+Several decisions in this entity are **intentional**:
 
-1. `@ManyToOne(fetch = LAZY)` tránh tải toàn bộ chuỗi cha ngay khi lấy một nút.
-2. `@OneToMany(mappedBy = "parent")` ánh xạ tập con theo khóa ngoại do `parent` quản lý; không tạo bảng liên kết riêng cho mối quan hệ này.
-3. Chỉ cấu hình `cascade = PERSIST` để cho phép lưu cây mới theo thao tác `persist(root)`. Ví dụ **không** bật `REMOVE` hoặc `orphanRemoval`, vì ta còn muốn di chuyển con giữa các cha.
-4. `getChildren()` trả collection chỉ đọc ở API domain; thay đổi cấu trúc phải đi qua các helper đồng bộ hai phía.
-5. `moveUnder()` kiểm tra chu trình trên đường cha hiện đang nhìn thấy, nhưng không tự giải quyết tất cả trường hợp concurrency hoặc dữ liệu database bị sửa ngoài Hibernate.
-6. Ví dụ sử dụng IDENTITY để minh họa ánh xạ; chọn sequence hoặc UUID trong dự án thật tùy chiến lược định danh và khả năng batching.
+1. `@ManyToOne(fetch = LAZY)` avoids loading the entire ancestor chain whenever fetching a single node.
+2. `@OneToMany(mappedBy = "parent")` maps the child set using the FK managed by `parent`; it does not create a separate join table for this association.
+3. Only `cascade = PERSIST` is configured to allow saving a new tree via `persist(root)`. The example **does not** enable `REMOVE` or `orphanRemoval`, because we still want to move children between parents.
+4. `getChildren()` exposes a read-only collection in the domain API; structural edits must pass through bidirectional sync helpers.
+5. `moveUnder()` checks for cycles along the visible parent chain, though it does not by itself resolve all concurrency cases or database changes made outside Hibernate.
+6. The example uses IDENTITY to illustrate mapping; choose sequences or UUIDs in real projects based on identity strategy and batching requirements.
 
-Trong cùng một persistence context, Hibernate thường trả cùng Java instance cho cùng entity ID, nhờ đó các thao tác `parent.children.remove(this)` theo reference có thể dùng được trong cây managed được tải thống nhất. Ví dụ không override `equals()/hashCode()`. Nếu ứng dụng trộn entity từ nhiều Session, thao tác collection và so sánh identity cần được thiết kế cẩn thận hơn.
+Within a single persistence context, Hibernate normally returns the same Java instance for the same entity ID, allowing reference-based `parent.children.remove(this)` to work across a consistently loaded managed tree. The example does not override `equals()/hashCode()`. If the application mixes entities from multiple Sessions, collection operations and identity comparisons must be designed more carefully.
 
-## 4. Phía sở hữu quan hệ quyết định khóa ngoại
+## 4. The owning side determines the foreign key
 
-Đối với mapping:
+For the mapping:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -254,55 +254,55 @@ private Category parent;
 private List<Category> children;
 ```
 
-cột `parent_id` nằm trong **hàng của child**. Hibernate lấy thay đổi từ `child.parent` để xác định khóa ngoại cần ghi.
+the `parent_id` column sits in the **child's row**. Hibernate reads changes from `child.parent` to determine which foreign key to write.
 
-Ví dụ một thao tác thiếu đồng bộ:
+Example of an unsynchronized operation:
 
 ```java
 Category parent = em.find(Category.class, 1L);
 Category child = em.find(Category.class, 4L);
 
-// Chỉ thêm vào collection phía ngược:
+// Adding only to the inverse collection:
 parent.getChildren().add(child);
 ```
 
-Trong ví dụ entity của bài, lệnh cuối còn **không được phép** do `getChildren()` trả collection không chỉnh sửa. Nhưng giả sử trả collection có thể chỉnh sửa, việc chỉ thêm `child` vào phía `children` mà không đặt `child.parent = parent` sẽ tạo hai phía không nhất quán; `mappedBy` có nghĩa là phía collection **không sở hữu** cột FK.
+In this lesson's entity, the last line is also **disallowed** because `getChildren()` returns an unmodifiable collection. Even if it returned a mutable collection, adding `child` only to `children` without setting `child.parent = parent` leaves the two sides inconsistent; `mappedBy` means the collection side **does not own** the FK column.
 
-Cách đúng là dùng helper:
+The right way is using the helper:
 
 ```java
 Category parent = em.find(Category.class, 1L);
 Category child = em.find(Category.class, 4L);
 
 parent.addChild(child);
-// child.parent đổi; collection của cha cũ/cha mới được đồng bộ.
+// child.parent updates; old/new parent collections stay synchronized.
 ```
 
-Thay đổi khóa ngoại sẽ được Hibernate đồng bộ khi flush trong transaction hợp lệ. **Không cần gọi `persist(child)` lần nữa nếu child đã managed**.
+The foreign-key change is synchronized by Hibernate at flush inside a valid transaction. **No need to call `persist(child)` again if child is already managed.**
 
-### `mappedBy` phải trỏ tới tên thuộc tính Java
+### `mappedBy` must point to the Java property name
 
-`mappedBy = "parent"` tham chiếu **field/property `parent` trong entity Category**, không phải tên cột `parent_id`.
+`mappedBy = "parent"` references **the `parent` field/property in the Category entity**, not the SQL column name `parent_id`.
 
-Sai ý nghĩa:
+Wrong meaning:
 
 ```java
-@OneToMany(mappedBy = "parent_id") // Không phải tên field Java.
+@OneToMany(mappedBy = "parent_id") // Not a Java field name.
 private List<Category> children;
 ```
 
-Đúng:
+Right:
 
 ```java
 @OneToMany(mappedBy = "parent")
 private List<Category> children;
 ```
 
-Nếu tên field Java đổi thành `parentCategory` thì giá trị `mappedBy` cũng phải đổi theo.
+If the Java field name changes to `parentCategory`, the `mappedBy` value must change accordingly.
 
-### Nếu chỉ muốn quan hệ một chiều?
+### What if you only want a unidirectional relationship?
 
-Một mô hình có thể chỉ cần `Category.parent`:
+A model might only need `Category.parent`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -310,31 +310,31 @@ Một mô hình có thể chỉ cần `Category.parent`:
 private Category parent;
 ```
 
-Khi đó, truy vấn con theo `parent.id` và không cần khai báo `children`. Đây là lựa chọn hợp lệ, đôi khi đơn giản hơn và giúp tránh vô tình duyệt cả cây.
+Then you query children by `parent.id` and do not declare `children`. This is a valid choice, sometimes simpler and helping prevent accidental full-tree traversal.
 
-Ngược lại, chỉ khai báo một `@OneToMany` một chiều mà không có field `parent` ở child có thể khiến Hibernate/JPA mặc định dùng **join table** tùy mapping. Với adjacency list có `parent_id` ngay trên bảng `categories`, `@ManyToOne` ở child làm ownership tường minh và dễ quản lý hơn.
+Conversely, declaring only a unidirectional `@OneToMany` without a `parent` field on the child can make Hibernate/JPA default to a **join table** depending on mapping. For an adjacency list with `parent_id` right on `categories`, `@ManyToOne` on the child makes ownership explicit and easier to manage.
 
-## 5. Tạo cây mới bằng cascade PERSIST
+## 5. Creating a new tree using cascade PERSIST
 
-Giả sử cần tạo cây nhỏ:
+Suppose we need to create a small tree:
 
 ```text
-Đồ gia dụng
-├── Nhà bếp
-│   ├── Nồi
-│   └── Chảo
-└── Phòng khách
+Home Goods
+├── Kitchen
+│   ├── Pots
+│   └── Pans
+└── Living Room
 ```
 
-Code xây object graph:
+Code building the object graph:
 
 ```java
-Category home = new Category("Đồ gia dụng");
-Category kitchen = new Category("Nhà bếp");
-Category livingRoom = new Category("Phòng khách");
+Category home = new Category("Home Goods");
+Category kitchen = new Category("Kitchen");
+Category livingRoom = new Category("Living Room");
 
-Category pots = new Category("Nồi");
-Category pans = new Category("Chảo");
+Category pots = new Category("Pots");
+Category pans = new Category("Pans");
 
 home.addChild(kitchen);
 home.addChild(livingRoom);
@@ -342,7 +342,7 @@ kitchen.addChild(pots);
 kitchen.addChild(pans);
 ```
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -361,74 +361,74 @@ try {
 }
 ```
 
-Vì mapping có `cascade = CascadeType.PERSIST` trên `children`, khi `persist(home)`, thao tác persist lan tới các child được liên kết và tiếp tục xuống cây mới tương ứng. Hibernate cần sắp xếp việc insert để các khóa chính được cấp và khóa ngoại ở child tham chiếu đúng parent.
+Because the mapping has `cascade = CascadeType.PERSIST` on `children`, calling `persist(home)` propagates persist to linked children and continues down the new tree accordingly. Hibernate must order inserts so primary keys are allocated and child foreign keys reference the right parent.
 
-Ví dụ sử dụng `EntityTransaction` dành cho mô hình resource-local; với Spring hoặc JTA, transaction thường được quản lý bởi framework.
+The example uses `EntityTransaction` for a resource-local setup; with Spring or JTA, transactions are typically managed by the framework.
 
-**Cascade PERSIST chỉ là quy tắc lan thao tác persist.** Nó không có nghĩa:
+**Cascade PERSIST is only an operation-propagation rule.** It does not mean:
 
-- Hibernate tự xác định đúng cha nếu hai phía không đồng bộ.
-- Toàn bộ cây luôn được tải vào bộ nhớ sau một lần truy vấn.
-- Mọi thao tác xóa sẽ được cascade.
-- Hibernate kiểm tra được mọi chu trình dữ liệu.
-- Có thể duyệt cây vô hạn mà không ảnh hưởng hiệu năng.
+- Hibernate automatically determines the right parent if both sides are out of sync.
+- The entire tree is always loaded into memory after a query.
+- Delete operations will cascade.
+- Hibernate catches every data cycle.
+- You can traverse an arbitrarily deep tree without performance consequences.
 
-Với cây rất lớn, không nên xây hàng trăm nghìn entity rồi `persist(root)` trong một persistence context; cần phân lô và kiểm soát kích thước transaction, bộ nhớ, ID strategy và batching.
+For very large trees, do not build hundreds of thousands of entities and call `persist(root)` in one persistence context; batch appropriately and control transaction size, memory, ID strategy, and batching.
 
-## 6. Thêm một nút mới vào cây đã lưu
+## 6. Adding a new node to an already-saved tree
 
-Giả sử danh mục “Máy tính” đã tồn tại và muốn thêm “Phụ kiện”.
+Suppose the “Computers” category already exists and we want to add “Accessories”.
 
 ```java
 Category computers = em.find(Category.class, computersId);
-Category accessories = new Category("Phụ kiện");
+Category accessories = new Category("Accessories");
 
 computers.addChild(accessories);
 
 em.persist(accessories);
-// Chủ động persist child mới trong transaction hiện hành.
+// Explicitly persist the new child inside the active transaction.
 ```
 
-Trong ví dụ trên, `addChild` thiết lập cả `accessories.parent` lẫn `computers.children`. Lời gọi `persist(accessories)` giúp rõ ràng rằng entity mới cần được lưu. Cascading từ cha có thể cũng xử lý thao tác persist theo thời điểm và hành vi lifecycle tương ứng, nhưng khi thao tác trực tiếp với một child mới trong một unit of work, cách gọi tường minh dễ đọc hơn.
+Here `addChild` sets both `accessories.parent` and `computers.children`. Calling `persist(accessories)` makes it explicit that the new entity needs to be saved. Cascading from the parent could also handle persist depending on timing and lifecycle behavior, yet when working directly with a single new child in a unit of work, an explicit call is clearer to read.
 
-Một cách khác không cần collection của cha đã load là chỉ thiết lập tham chiếu parent trên child ở tầng domain thông qua helper phù hợp. Nếu ứng dụng chủ yếu thêm child mà không bao giờ cần sửa collection trong cùng transaction, ánh xạ một chiều chỉ có `parent` cũng là lựa chọn đáng cân nhắc.
+Another approach without needing the parent's collection loaded is setting only the parent reference on the child at the domain layer via an appropriate helper. If the application primarily appends children and never needs to modify the collection in the same transaction, a unidirectional mapping with only `parent` is also worth considering.
 
-### Dùng `getReference` khi biết trước parent ID
+### Using `getReference` when the parent ID is known in advance
 
-Trong một số use case, chỉ cần gán khóa ngoại của parent đã biết:
+In some use cases, you only need to assign the FK of a known parent:
 
 ```java
 Category parentRef = em.getReference(Category.class, parentId);
 ```
 
-`getReference` có thể cung cấp proxy mà chưa SELECT toàn bộ parent. Tuy nhiên, nếu helper `addChild` đọc hoặc thay đổi `parentRef.children`, collection có thể phải được khởi tạo và gây SQL. Muốn tối ưu thao tác gán quan hệ bằng ID, cần thiết kế method phù hợp với nhu cầu không cần duyệt collection.
+`getReference` can provide a proxy without SELECTing the entire parent immediately. However, if the `addChild` helper reads or mutates `parentRef.children`, the collection may still initialize and trigger SQL. To optimize assigning a relationship by ID, design a method matching the need to avoid traversing the collection.
 
-Ngoài ra, `getReference` không phải phép kiểm tra tồn tại hoặc quyền truy cập. Nếu parent ID không tồn tại, lỗi có thể xuất hiện khi truy cập proxy hoặc khi ràng buộc FK được kiểm tra.
+Additionally, `getReference` is not an existence or authorization check. If the parent ID does not exist, an error may occur when accessing the proxy or when the FK constraint is checked.
 
-## 7. Tải nút, tải cha và tải các con trực tiếp
+## 7. Loading a node, loading its parent, and loading direct children
 
-Với cây có nhiều cấp, **không nên mặc định tải toàn bộ cây** mỗi khi cần một danh mục.
+For multi-level trees, **do not load the entire tree by default** every time a single category is needed.
 
-### 7.1. Tải một nút
+### 7.1. Loading a node
 
 ```java
 Category category = em.find(Category.class, categoryId);
 String name = category.getName();
 ```
 
-Hibernate chỉ cần dữ liệu của `Category` hiện tại, trừ những yêu cầu fetch khác trong mapping hoặc query. `parent` được khai báo lazy; `children` cũng mặc định lazy đối với `@OneToMany`.
+Hibernate only needs the data of the current `Category`, barring other fetch requests in the mapping or query. `parent` is declared lazy; `children` also defaults to lazy for `@OneToMany`.
 
-### 7.2. Tải cha
+### 7.2. Loading the parent
 
 ```java
 Category parent = category.getParent();
 ```
 
-Nếu `parent_id` khác null, Hibernate thường có thể tạo tham chiếu lazy tới cha vì ID cha đã có trong hàng hiện tại. Gọi `parent.getName()` có thể khiến Hibernate tải trạng thái cha nếu nó chưa có trong persistence context/cache.
+If `parent_id` is non-null, Hibernate can usually create a lazy reference to the parent because the parent ID is already in the current row. Calling `parent.getName()` can trigger Hibernate to load parent state if not already in the persistence context/cache.
 
-Nếu `parent_id IS NULL`, `getParent()` trả `null`, tức nút gốc.
+If `parent_id IS NULL`, `getParent()` returns `null`, meaning a root node.
 
-### 7.3. Tải con trực tiếp
+### 7.3. Loading direct children
 
 ```java
 List<Category> children = em.createQuery("""
@@ -441,9 +441,9 @@ List<Category> children = em.createQuery("""
     .getResultList();
 ```
 
-Truy vấn này trả **một cấp con trực tiếp**. Nó thường phù hợp để hiển thị danh sách con hoặc triển khai giao diện mở rộng từng nhánh.
+This query returns **one direct level of children**. It usually fits displaying a child list or implementing an expand-by-branch UI.
 
-Nếu dùng `category.getChildren()`, Hibernate có thể phải initialize collection khi lần đầu duyệt. Ví dụ:
+If using `category.getChildren()`, Hibernate may have to initialize the collection on first iteration. Example:
 
 ```java
 for (Category child : category.getChildren()) {
@@ -451,9 +451,9 @@ for (Category child : category.getChildren()) {
 }
 ```
 
-Phải thực hiện khi Session/persistence context phù hợp còn hoạt động. Nếu entity đã detached và collection chưa initialized, Hibernate có thể ném `LazyInitializationException`.
+This must run while an appropriate Session/persistence context is active. If the entity is already detached and the collection is uninitialized, Hibernate can throw `LazyInitializationException`.
 
-### 7.4. Tìm các nút gốc
+### 7.4. Finding root nodes
 
 ```java
 List<Category> roots = em.createQuery("""
@@ -465,11 +465,11 @@ List<Category> roots = em.createQuery("""
     .getResultList();
 ```
 
-Đây là truy vấn rừng cây, không yêu cầu đệ quy.
+This is a forest-roots query requiring no recursion.
 
-## 8. Vì sao duyệt cả cây dễ gây N+1 và nhiều truy vấn lồng nhau?
+## 8. Why does traversing the whole tree easily cause N+1 and nested queries?
 
-Giả sử ứng dụng tải các nút gốc rồi gọi đệ quy:
+Suppose an application loads root nodes and recurses:
 
 ```java
 void printTree(Category node, int depth) {
@@ -481,7 +481,7 @@ void printTree(Category node, int depth) {
 }
 ```
 
-Phương thức trông đơn giản, nhưng mỗi lần gặp một collection `children` chưa được khởi tạo, Hibernate có thể gửi thêm truy vấn. Với cây có rất nhiều nút, số query có thể gần tương ứng số collection được truy cập.
+The method looks simple, yet each time it encounters an uninitialized `children` collection, Hibernate can issue another query. For a tree with many nodes, query count can approach the number of accessed collections.
 
 ```text
 SELECT roots
@@ -496,13 +496,13 @@ SELECT roots
          ...
 ```
 
-Chi phí có thể tăng mạnh theo số nút và độ sâu. Ngoài số lần truy vấn, đệ quy sâu còn có thể gây `StackOverflowError` ở Java nếu cây sâu bất thường hoặc dữ liệu chứa chu trình.
+Cost can grow sharply with node count and depth. Beyond query count, deep recursion can also cause a `StackOverflowError` in Java if the tree is unusually deep or contains a cycle.
 
-**Không nên biến `FetchType.EAGER` thành giải pháp chung.** Với cây tự tham chiếu, “eager toàn bộ con của con của con…” không có điểm dừng tự nhiên. Eager fetch sâu có thể khiến Hibernate tạo quá nhiều truy vấn hoặc object graph rất lớn.
+**Do not turn `FetchType.EAGER` into a general solution.** With a self-referencing tree, “eagerly load all children of children of children…” has no natural stopping point. Deep eager fetching can make Hibernate emit excessive queries or build massive object graphs.
 
-### Fetch join chỉ giải quyết số cấp cụ thể
+### Fetch join only resolves a fixed number of levels
 
-Ví dụ tải một cấp con cùng parent:
+Example loading one child level alongside roots:
 
 ```java
 List<Category> roots = em.createQuery("""
@@ -514,13 +514,13 @@ List<Category> roots = em.createQuery("""
     .getResultList();
 ```
 
-Truy vấn này yêu cầu tải collection `children` **một cấp** của các root. Nó không tự tải các cháu, chắt và mọi hậu duệ. `DISTINCT` trong JPQL có thể giúp diễn đạt ý định loại trùng entity root; số hàng SQL và cách Hibernate xử lý duplicate phụ thuộc phiên bản.
+This query requests loading the `children` collection **one level deep** for the roots. It does not automatically load grandchildren, great-grandchildren, and all descendants. `DISTINCT` in JPQL helps express deduplicating root entities; SQL row counts and how Hibernate deduplicates depend on version.
 
-Cẩn trọng khi phân trang cùng fetch join collection vì join có thể nhân số hàng; Hibernate có thể cần xử lý phân trang trong bộ nhớ hoặc cảnh báo/lỗi theo cấu hình.
+Be cautious when paginating alongside a collection fetch join because the join can multiply rows; Hibernate may have to paginate in memory or emit a warning/error depending on configuration.
 
 ### Batch fetching
 
-Hibernate có thể gom việc khởi tạo nhiều collection chưa tải thành các nhóm thông qua batch fetching. Annotation riêng:
+Hibernate can group loading multiple uninitialized collections into batches via batch fetching. Dedicated annotation:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -530,11 +530,11 @@ import org.hibernate.annotations.BatchSize;
 private List<Category> children = new ArrayList<>();
 ```
 
-Khi nhiều collection `children` thuộc các parent khác nhau đang chờ initialize trong cùng Session, batch fetching có thể giảm số SELECT. Đây là tối ưu phù hợp một số workload, nhưng không thay thế việc quyết định **bao nhiêu cấp cây thực sự cần tải**.
+When multiple `children` collections belonging to different parents are awaiting initialization in the same Session, batch fetching can reduce the number of SELECTs. This optimization fits certain workloads, yet does not replace deciding **how many tree levels actually need to be loaded**.
 
-### Tải cây qua DTO thay vì trả entity trực tiếp
+### Loading trees via DTO instead of returning entities directly
 
-Đối với API trả cây danh mục, thường nên truy vấn các cột cần thiết rồi xây DTO trong bộ nhớ:
+For APIs returning a category tree, it is usually better to query needed columns and assemble DTOs in memory:
 
 ```java
 public record CategoryRow(
@@ -544,7 +544,7 @@ public record CategoryRow(
 ) {}
 ```
 
-Ví dụ truy vấn (constructor projection):
+Query example (constructor projection):
 
 ```java
 List<CategoryRow> rows = em.createQuery("""
@@ -556,19 +556,19 @@ List<CategoryRow> rows = em.createQuery("""
     .getResultList();
 ```
 
-Ví dụ giả định `CategoryRow` nằm đúng package đã chỉ định và constructor/record tương ứng. Truy cập `c.parent.id` thường có thể được dịch thành giá trị FK theo mapping; cần quan sát SQL thực tế để kiểm tra hình dạng truy vấn. Khi chỉ cần metadata cây, việc dùng flat DTO giúp tránh initialize hàng loạt collection.
+This example assumes `CategoryRow` resides in the specified package with a matching constructor/record. Accessing `c.parent.id` can usually be translated into the FK value per mapping; inspect actual SQL to verify query shape. When only tree metadata is needed, flat DTOs avoid initializing dozens of collections.
 
-Từ danh sách flat, ứng dụng có thể tạo `Map<Long, CategoryNode>`, nối mỗi node vào danh sách con của node tương ứng và trả về các root. Nếu có thể có dữ liệu lỗi, thuật toán dựng cây cũng nên nhận biết chu trình/nút mồ côi thay vì đệ quy vô hạn.
+From the flat list, the application can build a `Map<Long, CategoryNode>`, link each node into its parent's child list, and return the roots. If corrupted data is possible, the tree-assembly algorithm should also detect cycles/orphan nodes rather than recursing infinitely.
 
-## 9. Truy vấn toàn bộ hậu duệ với recursive CTE
+## 9. Querying all descendants with a recursive CTE
 
-JPQL cơ bản thuận tiện cho quan hệ trực tiếp, nhưng việc lấy **toàn bộ hậu duệ ở độ sâu không biết trước** thường cần cơ chế truy vấn đệ quy của database hoặc tính năng HQL nâng cao được phiên bản Hibernate/dialect hỗ trợ.
+Basic JPQL works well for direct relationships, whereas fetching **all descendants to an unknown depth** typically requires database recursive query features or advanced HQL capabilities supported by your Hibernate/dialect version.
 
-Với PostgreSQL, có thể sử dụng `WITH RECURSIVE`:
+In PostgreSQL, `WITH RECURSIVE` can be used:
 
 ```sql
 WITH RECURSIVE subtree AS (
-    -- Nút bắt đầu.
+    -- Anchor node.
     SELECT
         c.id,
         c.parent_id,
@@ -580,7 +580,7 @@ WITH RECURSIVE subtree AS (
 
     UNION ALL
 
-    -- Lấy con của các nút đã tìm thấy.
+    -- Fetch children of already-found nodes.
     SELECT
         child.id,
         child.parent_id,
@@ -601,17 +601,17 @@ FROM subtree
 ORDER BY visited;
 ```
 
-Cách hoạt động:
+How it works:
 
-1. **Anchor query** chọn nút gốc theo ID.
-2. **Recursive query** tìm những hàng có `parent_id` bằng `id` của nút đã có.
-3. `depth` tăng dần giúp biết độ sâu tương đối.
-4. Mảng `visited` ghi lại các ID trong đường đi; điều kiện `NOT (child.id = ANY(parent.visited))` tránh quay lại nút đã đi qua trong cùng đường.
-5. `ORDER BY visited` đưa ra thứ tự dựa trên đường đi ID; nếu cần sắp theo tên hoặc thứ tự tùy biến, phải thiết kế khóa sort phù hợp.
+1. **Anchor query** selects the root node by ID.
+2. **Recursive query** finds rows whose `parent_id` equals an already-discovered node's `id`.
+3. Incrementing `depth` gives relative depth.
+4. The `visited` array records IDs along the path; `NOT (child.id = ANY(parent.visited))` avoids revisiting a node on the same path.
+5. `ORDER BY visited` orders by ID path; if sorting by name or custom order is needed, design an appropriate sort key.
 
-Đây là **SQL PostgreSQL**, sử dụng kiểu mảng và toán tử của PostgreSQL; không phải SQL/JPA di động nguyên vẹn sang mọi hệ quản trị.
+This is **PostgreSQL SQL**, using PostgreSQL array types and operators; it is not portable verbatim across every DBMS or JPA provider.
 
-Dùng từ Hibernate qua native query:
+Calling from Hibernate via native query:
 
 ```java
 List<?> result = em.createNativeQuery("""
@@ -639,32 +639,32 @@ List<?> result = em.createNativeQuery("""
     .getResultList();
 ```
 
-Kết quả mặc định có thể là hàng scalar/object-array tùy cấu hình, driver và cách mapping result. Khi đưa vào production, nên định nghĩa rõ cách map về DTO và kiểu dữ liệu JDBC tương ứng thay vì ép kiểu cứng vào `Long`/`Integer` ở mọi driver.
+Default results may be scalar rows/object arrays depending on configuration, driver, and result mapping. For production, explicitly define DTO mapping and matching JDBC types rather than hardcoding casts to `Long`/`Integer` across drivers.
 
-### Recursive CTE có thay thế mapping không?
+### Does a recursive CTE replace the entity mapping?
 
-Không. Entity `Category` vẫn có `parent` và `children` để thực hiện nghiệp vụ thông thường. Native recursive SQL phục vụ **những use case đọc nhiều cấp** mà việc truy cập object graph từng nút gây quá nhiều SELECT.
+No. The `Category` entity still has `parent` and `children` for regular business logic. Native recursive SQL serves **multi-level read use cases** where walking the object graph node by node would generate too many SELECTs.
 
-Các phiên bản Hibernate mới có hỗ trợ thêm cú pháp CTE trong HQL với khả năng phụ thuộc dialect; nếu muốn dùng HQL đệ quy, phải kiểm tra đúng phiên bản Hibernate và database đang chạy. Không nên giả định mọi bản JPQL đều hỗ trợ truy vấn đệ quy theo cùng cú pháp.
+Recent Hibernate versions also add CTE syntax support in HQL with dialect-dependent capabilities; if wanting recursive HQL, verify your exact Hibernate version and target database. Do not assume every JPA version supports recursive queries with identical syntax.
 
-### Giới hạn độ sâu và dữ liệu lỗi
+### Depth limits and corrupted data
 
-Nếu người dùng chỉ cần 3 cấp, có thể thêm điều kiện giới hạn depth vào recursive branch thay vì truy xuất mọi hậu duệ. Với dữ liệu rất sâu, nên cân nhắc cơ chế ngắt, giới hạn thời gian query và chỉ mục parent. Bảo vệ chu trình ở truy vấn giúp không lặp vô hạn, nhưng **không làm dữ liệu có chu trình trở thành cây hợp lệ**; nguồn dữ liệu vẫn cần được sửa.
+If users only need 3 levels, add a depth-limiting predicate in the recursive branch instead of fetching all descendants. For very deep data, consider circuit breakers, query timeouts, and parent indexing. Cycle protection in queries prevents infinite loops, yet **does not make cyclic data a valid tree**; the underlying data must still be repaired.
 
-## 10. Tìm đường đi từ một nút lên gốc
+## 10. Finding the path from a node up to the root
 
-Một nhu cầu phổ biến là breadcrumb:
+A common requirement is a breadcrumb:
 
 ```text
-Điện tử > Máy tính > Máy tính xách tay
+Electronics > Computers > Laptops
 ```
 
-Với mô hình cha con, có hai cách:
+With the parent–child model, there are two ways:
 
-- Duyệt `category.getParent()` liên tiếp trong Session: dễ viết, nhưng mỗi cấp chưa loaded có thể tạo một SELECT.
-- Dùng recursive CTE truy ngược theo `parent_id`: phù hợp khi đường đi có nhiều cấp hoặc cần lấy trong một lượt SQL.
+- Walk `category.getParent()` repeatedly inside a Session: easy to write, though each unloaded level can emit a SELECT.
+- Use a recursive CTE walking upward via `parent_id`: fits deep paths or single-round-trip SQL needs.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 WITH RECURSIVE ancestors AS (
@@ -685,92 +685,92 @@ FROM ancestors
 ORDER BY depth DESC;
 ```
 
-Truy vấn này giả định dữ liệu là cây không có chu trình. Nếu có khả năng tồn tại chu trình do dữ liệu legacy, cần bổ sung cơ chế theo dõi nút đã thăm hoặc giới hạn độ sâu. `ORDER BY depth DESC` trả gốc trước, rồi tới nút đang xét.
+This query assumes the data is an acyclic tree. If cycles could exist from legacy data, add visited-node tracking or a depth limit. `ORDER BY depth DESC` returns the root first, down to the target node.
 
-Với cây nhỏ, việc đi theo getter trong transaction có thể đủ. Với đường đi sâu hoặc endpoint throughput cao, cần đo số query và cân nhắc CTE/projection.
+For small trees, walking getters inside a transaction may suffice. For deep paths or high-throughput endpoints, measure query counts and consider CTEs/projections.
 
-## 11. Di chuyển một nhánh sang cha mới
+## 11. Moving a subtree to a new parent
 
-**Reparenting** là thao tác chuyển một node và toàn bộ hậu duệ của nó tới một cha khác.
+**Reparenting** moves a node and all its descendants under a different parent.
 
-Ví dụ:
+Example:
 
 ```text
-Trước:
-  Điện tử
-    ├── Máy tính
-    │   └── Phụ kiện
-    └── Điện thoại
+Before:
+  Electronics
+    ├── Computers
+    │   └── Accessories
+    └── Phones
 
-Sau:
-  Điện tử
-    ├── Máy tính
-    └── Điện thoại
-        └── Phụ kiện
+After:
+  Electronics
+    ├── Computers
+    └── Phones
+        └── Accessories
 ```
 
-Với adjacency list, thao tác chuyển một nhánh có thể chỉ cần đổi `parent_id` của **nút đầu nhánh**. Các hậu duệ vẫn giữ quan hệ cha trực tiếp vốn có, nên về mặt cấu trúc chúng đi theo nhánh.
+With an adjacency list, moving a subtree only requires changing the `parent_id` of **the subtree's top node**. Descendants keep their existing direct parent links, so structurally they move along with the subtree.
 
-Ví dụ trong một transaction:
+Example inside a transaction:
 
 ```java
 Category accessories = em.find(Category.class, accessoriesId);
 Category phones = em.find(Category.class, phonesId);
 
 accessories.moveUnder(phones);
-// Khi flush, Hibernate cập nhật khóa ngoại parent_id của accessories.
+// At flush, Hibernate updates the parent_id foreign key of accessories.
 ```
 
-Dù SQL có thể chỉ là một `UPDATE`, nghiệp vụ vẫn cần kiểm tra:
+Although the SQL may be just one `UPDATE`, business logic must still validate:
 
-1. Không di chuyển node thành cha của chính nó.
-2. Không đặt node dưới một **hậu duệ** của chính nó.
-3. Parent đích thực sự tồn tại và thuộc phạm vi được phép.
-4. Không vi phạm quy tắc miền như “không quá 8 cấp”, “không được chuyển nhánh đã khóa”.
-5. Không có thao tác đồng thời tạo chu trình hoặc làm mất cập nhật.
+1. Do not make a node its own parent.
+2. Do not place a node under one of its own **descendants**.
+3. The target parent actually exists and is within allowed scope.
+4. No domain rules are violated, such as “max 8 levels” or “cannot move a locked branch”.
+5. No concurrent operation creates a cycle or loses updates.
 
-Helper `moveUnder` đã kiểm tra chu trình bằng đường `parent` được quan sát trong bộ nhớ. Đây là bước kiểm tra hữu ích khi toàn bộ chuỗi cha được tải nhất quán, **chưa phải bảo đảm concurrency ở mức database**.
+The `moveUnder` helper checks for cycles along the in-memory `parent` path. That is a useful check when the full ancestor chain is loaded consistently, **not a concurrency guarantee at the database level**.
 
-### Vì sao hai transaction có thể đồng thời tạo chu trình?
+### Why can two transactions concurrently create a cycle?
 
-Giả sử ban đầu A và B là hai nút gốc:
+Suppose A and B are initially two root nodes:
 
 ```text
 Transaction T1:
-  kiểm tra B không phải hậu duệ của A
-  đặt A.parent = B
+  check B is not a descendant of A
+  set A.parent = B
 
 Transaction T2:
-  kiểm tra A không phải hậu duệ của B
-  đặt B.parent = A
+  check A is not a descendant of B
+  set B.parent = A
 ```
 
-Nếu hai transaction đọc trạng thái cũ và commit mà không có cơ chế đồng bộ phù hợp, kết quả có thể trở thành `A.parent = B` và `B.parent = A` — một chu trình. Khóa ngoại đơn giản không ngăn được điều này.
+If both transactions read stale state and commit without suitable synchronization, the result can become `A.parent = B` and `B.parent = A`—a cycle. A simple foreign key cannot prevent this.
 
-Tùy mức độ quan trọng, có thể cần **khóa trên các nút/nhánh liên quan, transaction isolation thích hợp, quy tắc khóa theo thứ tự, trigger/constraint chuyên biệt hoặc thao tác chuyển cây được tuần tự hóa**. Cần thiết kế bảo đảm an toàn ngay cả khi có nhiều instance ứng dụng.
+Depending on criticality, you may need **locks on the involved nodes/branches, appropriate transaction isolation, ordered locking rules, specialized triggers/constraints, or serialized tree-move operations**. Design for safety even across multiple application instances.
 
-### Optimistic locking có đủ không?
+### Is optimistic locking enough?
 
-`@Version` giúp phát hiện những cập nhật cạnh tranh trên **cùng entity row** trong các tình huống Hibernate update row đó. Nhưng ở ví dụ T1 sửa A và T2 sửa B, mỗi transaction có thể thay đổi một hàng khác nhau. **Version trên A và B không tự chặn chu trình xuyên nhiều hàng**.
+`@Version` detects concurrent updates on **the same entity row** when Hibernate updates that row. Yet in the T1-edits-A and T2-edits-B example, each transaction modifies a different row. **Version on A and B does not automatically block multi-row cycles.**
 
-Muốn bảo vệ invariant “không có chu trình” trong môi trường ghi đồng thời, phải xét đến tính nguyên tử và cô lập của **toàn bộ thao tác cấu trúc cây**, không chỉ một entity.
+To enforce the “acyclic” invariant under concurrent writes, consider atomicity and isolation over **the entire tree structural operation**, not just one entity.
 
-## 12. Xóa con, chuyển con và `orphanRemoval`
+## 12. Deleting children, moving children, and `orphanRemoval`
 
-Đây là khu vực rất dễ phát sinh mất dữ liệu nếu cấu hình cascade theo thói quen.
+This is an area where data loss easily occurs if cascades are configured by habit.
 
-### 12.1. Tách nút khỏi cha không đồng nghĩa xóa
+### 12.1. Detaching a node from its parent does not mean deleting it
 
-Với mapping của ví dụ **không bật `orphanRemoval`**:
+With this lesson's mapping **without `orphanRemoval`**:
 
 ```java
 Category child = em.find(Category.class, childId);
 child.moveUnder(null);
 ```
 
-Thao tác này biến child thành **nút gốc**, bởi `parent_id` được đặt thành `NULL`. Child và các hậu duệ của nó vẫn tồn tại.
+This operation turns the child into a **root node**, since `parent_id` is set to `NULL`. The child and its descendants remain intact.
 
-Nếu chuyển sang cha mới:
+If moving to a new parent:
 
 ```java
 Category child = em.find(Category.class, childId);
@@ -779,11 +779,11 @@ Category newParent = em.find(Category.class, newParentId);
 child.moveUnder(newParent);
 ```
 
-Về mặt database, đây là cập nhật `parent_id` của child; không phải lệnh xóa child.
+At the database level, this updates the child's `parent_id`; it does not delete the child.
 
-### 12.2. `orphanRemoval = true` có nghĩa khác
+### 12.2. `orphanRemoval = true` has a different meaning
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -794,46 +794,46 @@ Ví dụ:
 private List<Category> children = new ArrayList<>();
 ```
 
-Khi `orphanRemoval = true`, việc bỏ một child khỏi quan hệ cha–con có thể khiến Hibernate lên lịch **xóa entity child** theo semantics orphan removal. Điều này phù hợp khi child là thành phần có vòng đời hoàn toàn phụ thuộc cha, chẳng hạn các dòng chi tiết chỉ thuộc một aggregate, nhưng **nguy hiểm với cây có nhu cầu chuyển nhánh giữa các cha**.
+With `orphanRemoval = true`, removing a child from the parent–child relationship can cause Hibernate to schedule **deleting the child entity** per orphan-removal semantics. This fits children whose lifecycle belongs completely to the parent, such as line items inside a single aggregate, yet is **dangerous for trees that need to move branches across parents**.
 
-Đừng dùng phương thức `removeChild` với ý nghĩa “tách ra rồi gắn vào cha khác” trong cùng workflow nếu mapping bật orphan removal; Hibernate có thể hiểu node là orphan cần xóa, dù lập trình viên định chuyển node.
+Do not use `removeChild` to mean “detach and attach to another parent” in the same workflow if orphan removal is enabled; Hibernate may treat the node as an orphan to delete even though you intended to move it.
 
-**Phân biệt rõ các thao tác domain:**
+**Distinguish domain operations clearly:**
 
-| Thao tác | Ý nghĩa | Mapping thường phù hợp |
+| Operation | Meaning | Usually suitable mapping |
 |---|---|---|
-| Tạo child mới | Thêm một nút mới vào cây | `cascade = PERSIST` nếu cần persist theo cha |
-| Chuyển child sang cha khác | Đổi `parent_id`, giữ lại node và hậu duệ | Không dùng orphan removal để diễn đạt việc chuyển |
-| Biến child thành root | Đặt `parent_id = NULL` | Quan hệ cho phép null, không tự xóa child |
-| Xóa một node và mọi hậu duệ | Xóa dữ liệu toàn bộ subtree theo quy tắc nghiệp vụ | Logic xóa subtree riêng hoặc cascade có kiểm soát |
-| Xóa một node nhưng giữ con | Di chuyển/reparent các con trước khi xóa node | Transaction thực hiện điều chỉnh FK và xóa |
+| Create new child | Add a new node to the tree | `cascade = PERSIST` if persisting via parent is needed |
+| Move child to another parent | Change `parent_id`, keep node and descendants | Do not use orphan removal to express moves |
+| Turn child into root | Set `parent_id = NULL` | Nullable relationship, do not auto-delete child |
+| Delete a node and all descendants | Delete data of entire subtree per business rules | Dedicated subtree-delete logic or controlled cascade |
+| Delete a node while keeping children | Move/reparent children before deleting node | Transaction adjusts FKs and deletes |
 
-### 12.3. `CascadeType.REMOVE` dễ xóa cả nhánh
+### 12.3. `CascadeType.REMOVE` easily wipes an entire branch
 
-Nếu đặt `cascade = CascadeType.REMOVE` hoặc `CascadeType.ALL` trên `children`, khi gọi `em.remove(parent)`, Hibernate có thể lan thao tác xóa xuống các child theo graph mà nó quản lý.
+If `cascade = CascadeType.REMOVE` or `CascadeType.ALL` is placed on `children`, calling `em.remove(parent)` can propagate deletion down through managed children in the graph.
 
-Đây là hành vi mạnh: xóa một thư mục/danh mục gốc có thể kéo theo nhiều tầng dữ liệu. Với cây lớn, cascade ORM có thể tải hoặc duyệt nhiều entity, tạo nhiều thao tác SQL và làm transaction kéo dài.
+This is a potent behavior: deleting a root folder/category can cascade across many levels of data. On large trees, ORM cascade may load or traverse many entities, issue many SQL statements, and prolong transactions.
 
-Không bật `REMOVE` chỉ vì muốn tiện, nhất là khi danh mục được tham chiếu bởi các entity khác như `Product` hoặc đơn hàng. Chọn chính sách xóa phải dựa trên domain và constraints thực tế.
+Do not enable `REMOVE` merely for convenience, especially when categories are referenced by other entities such as `Product`s or orders. Choose deletion policies from the domain and real constraints.
 
-### 12.4. Khóa ngoại khi xóa parent
+### 12.4. Foreign keys when deleting a parent
 
-Nếu xóa một parent vẫn còn child và khóa ngoại database không có chính sách cascade phù hợp, database thường từ chối vì vi phạm FK.
+If deleting a parent that still has children while the database FK has no cascade policy, the database usually rejects it with an FK violation.
 
-Có những lựa chọn thiết kế:
+Design choices include:
 
-- **RESTRICT/NO ACTION:** buộc ứng dụng xử lý child trước khi xóa cha.
-- **ON DELETE CASCADE:** database tự xóa các hàng tham chiếu theo ràng buộc; cần hiểu ảnh hưởng toàn bộ nhánh.
-- **ON DELETE SET NULL:** child có thể trở thành root; phải đúng nghiệp vụ và schema cho phép null.
-- **Soft delete:** đánh dấu ẩn/đã xóa, nhưng vẫn cần xác định cách áp dụng với hậu duệ.
+- **RESTRICT/NO ACTION:** forces the application to handle children before deleting the parent.
+- **ON DELETE CASCADE:** database automatically deletes referencing rows per constraint; understand full-branch impact.
+- **ON DELETE SET NULL:** children can become roots; must fit business rules and nullable schema.
+- **Soft delete:** mark hidden/deleted, while still defining how descendants are handled.
 
-Quy tắc database `ON DELETE` và cascade/orphan removal của Hibernate là **hai cơ chế khác nhau**; một cơ chế ở DB, một cơ chế ở ORM. Khi kết hợp cần tránh giả định Hibernate luôn biết tất cả rows đã bị database tự xóa.
+Database `ON DELETE` rules and Hibernate cascade/orphan removal are **two separate mechanisms**; one lives in the DB, the other in the ORM. When combining them, do not assume Hibernate always knows every row deleted automatically by the database.
 
-## 13. Xóa một subtree trong mô hình adjacency list
+## 13. Deleting a subtree in the adjacency list model
 
-Nếu nghiệp vụ yêu cầu xóa toàn bộ một nhánh, cần xác định **những node nào thuộc subtree** trước khi thực hiện thao tác xóa.
+If business rules require deleting an entire branch, identify **which nodes belong to the subtree** before deleting.
 
-Cách đơn giản với cây nhỏ là duyệt hậu duệ theo **thứ tự sau** (*post-order*): xóa con/cháu trước, sau đó mới xóa cha để không vi phạm FK.
+A simple approach for small trees is **post-order** traversal: delete children/descendants first, then delete the parent so FKs are not violated.
 
 ```text
 delete(parent):
@@ -842,21 +842,21 @@ delete(parent):
     remove(parent)
 ```
 
-Tuy nhiên, cách đệ quy qua `getChildren()` có thể gây nhiều SQL và giữ nhiều entity trong persistence context. Khi subtree rất lớn, một giải pháp batch/native SQL dựa trên recursive CTE có thể phù hợp hơn, nhưng phải hiểu:
+However, recursing through `getChildren()` can emit many SQL statements and retain many entities in the persistence context. For very large subtrees, a batch/native SQL solution using a recursive CTE may fit better, provided you account for:
 
-- Thứ tự delete và khóa ngoại.
-- Dữ liệu ngoài bảng `categories` đang tham chiếu các node.
-- Cơ chế cascade DB nếu dùng.
-- Entity đã được Hibernate quản lý trong persistence context có thể trở nên **stale** sau một bulk/native delete.
-- Transaction, rollback và nhu cầu audit/soft delete.
+- Delete ordering and foreign keys.
+- Data outside the `categories` table referencing those nodes.
+- DB cascade mechanisms if used.
+- Entities already managed by Hibernate in the persistence context becoming **stale** after a bulk/native delete.
+- Transactions, rollbacks, and audit/soft-delete requirements.
 
-Các thao tác bulk DML không tự thực hiện toàn bộ vòng đời entity, listener hoặc orphan removal giống như gọi `em.remove` trên từng entity. Không nên thay bằng native delete mà bỏ qua semantics đang được ứng dụng dựa vào.
+Bulk DML operations do not run full entity lifecycles, listeners, or orphan removal the way calling `em.remove` on individual entities does. Do not swap in native deletes while ignoring semantics the application relies upon.
 
-## 14. Sắp xếp thứ tự các con
+## 14. Ordering children
 
-Cấu trúc cây thường có nhu cầu hiển thị child theo tên hoặc theo thứ tự do người dùng sắp xếp.
+Tree structures often need children displayed by name or in a user-chosen order.
 
-### 14.1. Sắp theo thuộc tính bằng `@OrderBy`
+### 14.1. Sorting by attribute with `@OrderBy`
 
 ```java
 @OneToMany(mappedBy = "parent")
@@ -864,18 +864,18 @@ Cấu trúc cây thường có nhu cầu hiển thị child theo tên hoặc the
 private List<Category> children = new ArrayList<>();
 ```
 
-`@OrderBy` sắp các child theo **thuộc tính entity** khi collection được tải. Không cần tạo thêm cột index thứ tự riêng. Tuy nhiên, thứ tự tên có thể thay đổi khi người dùng sửa tên, và nếu nhiều tên bằng nhau thì thứ tự giữa chúng không nhất thiết ổn định nếu không có tie-breaker.
+`@OrderBy` sorts children by **entity attribute** when loading the collection. No extra order index column is needed. However, alphabetical order changes when a user renames a node, and tied names have non-deterministic order without a tie-breaker.
 
-### 14.2. Thứ tự do người dùng điều chỉnh
+### 14.2. User-adjusted order
 
-Nếu cần “kéo thả lên xuống”, nên mô hình hóa một thuộc tính thứ tự rõ ràng, ví dụ:
+If “drag and drop up/down” is needed, model an explicit order attribute, for example:
 
 ```java
 @Column(name = "sort_position", nullable = false)
 private int sortPosition;
 ```
 
-Truy vấn:
+Query:
 
 ```java
 select c
@@ -884,54 +884,54 @@ where c.parent.id = :parentId
 order by c.sortPosition, c.id
 ```
 
-Lúc đó, ứng dụng chịu trách nhiệm cập nhật `sortPosition` khi reorder các sibling, đảm bảo không trùng thứ tự nếu có yêu cầu.
+Then the application is responsible for updating `sortPosition` when reordering siblings, ensuring unique positions if required.
 
-Jakarta Persistence còn có `@OrderColumn` để lưu vị trí của một collection list. Với quan hệ hai chiều tự tham chiếu, cần xem ai quản lý cột order, số lần `UPDATE` khi thêm/xóa/chuyển node và quy tắc của Hibernate. **Không nên chọn `@OrderColumn` chỉ vì field Java là `List`**; một `List` không có annotation order không tự bảo đảm thứ tự bền vững trong database.
+Jakarta Persistence also offers `@OrderColumn` to store the position of a list collection. With self-referencing bidirectional associations, evaluate who manages the order column, how many `UPDATE`s occur on add/remove/move, and Hibernate's rules. **Do not pick `@OrderColumn` merely because the Java field is a `List`**; a `List` without ordering annotations does not guarantee persisted order in the database.
 
-## 15. Điều kiện duy nhất trong cùng một cấp
+## 15. Uniqueness constraints within the same level
 
-Một quy tắc domain thường gặp là: trong **cùng một cha**, không được có hai danh mục trùng slug.
+A common domain rule is: under **the same parent**, no two categories may share the same slug.
 
-Ví dụ:
+Example:
 
 ```text
-Điện tử
-  ├── máy-tính     (hợp lệ)
-  └── điện-thoại   (hợp lệ)
+Electronics
+  ├── computers    (valid)
+  └── phones       (valid)
 
-Thời trang
-  └── máy-tính     (vẫn có thể hợp lệ, vì cha khác)
+Fashion
+  └── computers    (still valid, different parent)
 ```
 
-Có thể bổ sung cột `slug` và unique constraint kết hợp:
+You can add a `slug` column and a composite unique constraint:
 
 ```sql
 ALTER TABLE categories
     ADD COLUMN slug VARCHAR(160);
 
--- Sau khi dữ liệu được chuyển đổi, thêm NOT NULL/UNIQUE phù hợp.
+-- After migrating data, add appropriate NOT NULL/UNIQUE.
 CREATE UNIQUE INDEX uq_categories_sibling_slug
     ON categories(parent_id, slug);
 ```
 
-Với nhiều database, unique index chứa `parent_id NULL` **không chặn** các root cùng slug vì semantics của NULL. Nếu cần slug duy nhất giữa các root, có thể cần partial unique index dành riêng cho `parent_id IS NULL` hoặc một cơ chế ràng buộc tương đương tùy database.
+In many databases, a unique index containing `NULL parent_id` **does not block** root nodes from sharing the same slug due to NULL semantics. If slugs must also be unique among roots, you may need a partial unique index specifically for `parent_id IS NULL` or an equivalent database constraint.
 
-Ngoài ra, unique constraint ở DB vẫn quan trọng khi hai transaction cùng tạo sibling trùng slug; kiểm tra “đã tồn tại chưa?” ở tầng ứng dụng **không đủ** nếu có ghi đồng thời.
+Additionally, a DB unique constraint remains critical when two transactions concurrently create siblings with the same slug; checking “does it exist yet?” at the application layer is **not enough** under concurrent writes.
 
-## 16. Cây sâu, cây rộng và chi phí tải dữ liệu
+## 16. Wide trees, deep trees, and data loading costs
 
-Tùy use case, cấu trúc cây có thể rất khác:
+Depending on the use case, tree shapes vary widely:
 
-- **Cây rộng:** một parent có hàng chục nghìn child.
-- **Cây sâu:** một đường parent liên tiếp qua hàng trăm hoặc hàng nghìn cấp.
-- **Cây thay đổi thường xuyên:** nhiều thao tác chuyển, đổi thứ tự, xóa, phân quyền.
-- **Cây đọc thường xuyên, cập nhật ít:** menu, taxonomy, cấu trúc tổ chức.
+- **Wide tree:** one parent has tens of thousands of children.
+- **Deep tree:** a chain of parents spanning hundreds or thousands of levels.
+- **Frequently mutated tree:** many moves, reorders, deletes, permission updates.
+- **Read-heavy, rarely updated tree:** menus, taxonomies, org charts.
 
-Mỗi dạng có rủi ro khác nhau.
+Each shape carries different risks.
 
-### Cây rộng
+### Wide trees
 
-Nếu `root.getChildren()` trả 50.000 entity, truy vấn và persistence context có thể tiêu thụ bộ nhớ lớn. Nếu màn hình chỉ cần hiển thị 50 node đầu, hãy truy vấn con trực tiếp với phân trang:
+If `root.getChildren()` returns 50,000 entities, the query and persistence context can consume large amounts of memory. If the screen only displays the first 50 nodes, query direct children with pagination:
 
 ```java
 List<Category> page = em.createQuery("""
@@ -946,48 +946,48 @@ List<Category> page = em.createQuery("""
     .getResultList();
 ```
 
-Phân trang collection đã được initialize qua Java có thể vẫn tải cả collection rồi mới cắt; truy vấn trực tiếp với limit ở database rõ ràng hơn.
+Paginating an already-initialized collection in Java still loads the whole collection before slicing; querying directly with a database limit is far cleaner.
 
-### Cây sâu
+### Deep trees
 
-Duyệt đệ quy Java qua từng parent/children có thể tạo nhiều SELECT và gặp giới hạn stack. Khi dữ liệu có độ sâu lớn, dùng thuật toán lặp với stack/queue hoặc recursive CTE có giới hạn sẽ đáng tin cậy hơn.
+Recursive Java traversal through parent/children can issue many SELECTs and hit stack limits. When data is very deep, iterative algorithms with stacks/queues or depth-bounded recursive CTEs are more reliable.
 
-### Cây có nhiều cập nhật
+### Frequently updated trees
 
-Di chuyển nhánh có thể đơn giản ở DB nếu dùng adjacency list, nhưng cần bảo vệ invariants, quyền truy cập, thứ tự siblings, các cấu trúc cache và những dữ liệu suy diễn (đường dẫn, depth, ancestor list).
+Moving a branch can be simple in the DB using an adjacency list, yet you must protect invariants, permissions, sibling order, cache structures, and derived data (paths, depths, ancestor lists).
 
-**Hiệu năng không chỉ phụ thuộc số hàng trong bảng**, mà còn phụ thuộc tần suất đọc cấp nào, cập nhật cấu trúc ra sao và cache nào phải được làm mới sau thao tác.
+**Performance depends not only on row counts in the table**, but also on how often each level is read, how structure updates occur, and which caches must refresh afterward.
 
-## 17. Các mô hình lưu cây khác
+## 17. Alternative tree storage models
 
-Adjacency list là lựa chọn thường gặp với Hibernate, nhưng không phải lúc nào tối ưu cho truy vấn subtree lớn.
+Adjacency lists are common with Hibernate, though not always optimal for large subtree queries.
 
-| Mô hình | Cách lưu | Ưu điểm | Đánh đổi |
+| Model | Storage | Pros | Trade-offs |
 |---|---|---|---|
-| **Adjacency list** | Mỗi node có `parent_id` | Dễ mapping với `@ManyToOne`/`@OneToMany`, di chuyển node đơn giản | Truy vấn toàn bộ hậu duệ thường cần recursive CTE hoặc nhiều bước |
-| **Materialized path** | Node giữ đường dẫn như `/1/2/4/` | Truy vấn subtree theo prefix có thể đơn giản, lấy breadcrumb thuận lợi | Chuyển nhánh cần cập nhật path của nhiều hậu duệ; định dạng/index cần thiết kế |
-| **Closure table** | Bảng liên kết mọi cặp ancestor–descendant, thường có depth | Truy vấn hậu duệ/tổ tiên theo join đơn giản | Thêm/xóa/chuyển nhánh cần duy trì nhiều hàng |
-| **Nested set** | Mỗi node có khoảng `left`/`right` | Đọc subtree theo khoảng thuận lợi | Chèn/di chuyển nhánh thường cập nhật nhiều node |
-| **Cấu trúc đồ thị chuyên dụng** | Quan hệ được lưu theo mô hình graph | Phù hợp nhiều loại cạnh, nhiều cha, truy vấn graph đặc thù | Tăng phức tạp vận hành/tích hợp, không còn mapping cây quan hệ đơn giản |
+| **Adjacency list** | Each node holds `parent_id` | Easy mapping with `@ManyToOne`/`@OneToMany`, simple node moves | Querying all descendants usually needs recursive CTE or multiple steps |
+| **Materialized path** | Node stores path like `/1/2/4/` | Subtree queries by prefix can be simple; easy breadcrumbs | Moving a branch must update paths of many descendants; format/indexing need care |
+| **Closure table** | Link table for every ancestor–descendant pair, often with depth | Descendant/ancestor queries via simple joins | Adding/deleting/moving branches requires maintaining many rows |
+| **Nested set** | Each node holds `left`/`right` bounds | Reading subtrees by range is convenient | Inserts/branch moves often update many nodes |
+| **Specialized graph structure** | Links stored in a graph model | Suits multiple edge types, multiple parents, graph queries | Increases operational/integration complexity; no longer simple relational tree mapping |
 
-### Khi nào adjacency list thường phù hợp?
+### When does an adjacency list usually fit?
 
-- Đọc con trực tiếp và đường lên cha là thao tác chính.
-- Thêm, đổi cha, di chuyển nhánh xuất hiện thường xuyên.
-- Database hỗ trợ recursive CTE cho một số truy vấn toàn cây.
-- Muốn mapping ORM đơn giản, dễ hiểu và dễ bảo trì.
+- Reading direct children and parent paths are the main operations.
+- Adding, reparenting, and moving branches happen frequently.
+- The database supports recursive CTEs for occasional full-tree queries.
+- You want a simple, easy-to-understand, maintainable ORM mapping.
 
-### Khi nào nên cân nhắc closure table hoặc materialized path?
+### When should you consider a closure table or materialized path?
 
-- Gần như mọi request đều hỏi “tất cả hậu duệ của X” hoặc “toàn bộ ancestor của Y”.
-- Cây sâu, truy vấn subtree xuất hiện với tần suất cao.
-- Chấp nhận thêm chi phí duy trì dữ liệu suy diễn khi cây thay đổi.
+- Almost every request asks for “all descendants of X” or “all ancestors of Y”.
+- Deep trees with high-frequency subtree queries.
+- You accept the added cost of maintaining derived data when the tree changes.
 
-Không nên tạo closure table chỉ vì Hibernate có association tự tham chiếu. Hãy chọn mô hình từ **kiểu truy vấn và tần suất cập nhật**, rồi mới quyết định mapping ORM tương ứng.
+Do not build a closure table just because Hibernate supports self-referencing associations. Pick the storage model from **query patterns and update frequency**, then choose the matching ORM mapping.
 
-## 18. Quan hệ tự tham chiếu và JSON/API response
+## 18. Self-referencing associations and JSON/API responses
 
-Một entity hai chiều dễ tạo vòng tham chiếu khi serializer đi qua các getters:
+A bidirectional entity easily triggers reference cycles when a serializer walks getters:
 
 ```text
 Category A
@@ -997,7 +997,7 @@ Category A
   -> ...
 ```
 
-Nếu trả thẳng entity qua REST:
+If returning the entity directly from REST:
 
 ```java
 @GetMapping("/categories/{id}")
@@ -1006,15 +1006,15 @@ public Category getCategory(@PathVariable Long id) {
 }
 ```
 
-serializer có thể:
+the serializer can:
 
-- Đi từ parent sang children rồi ngược lại parent vô hạn.
-- Gây `StackOverflowError` hoặc lỗi JSON cyclic reference.
-- Kích hoạt nhiều truy vấn lazy ngoài ý muốn.
-- Gặp `LazyInitializationException` sau khi Session đóng.
-- Trả quá nhiều tầng cây hoặc dữ liệu không được phép công khai.
+- Walk from parent to children and back to parent infinitely.
+- Cause `StackOverflowError` or a JSON cyclic-reference error.
+- Trigger unintended lazy queries.
+- Hit `LazyInitializationException` after the Session closes.
+- Expose too many tree levels or unauthorized data.
 
-Thường nên tạo DTO phù hợp từng use case:
+Usually it is better to create DTOs tailored to each use case:
 
 ```java
 public record CategorySummary(
@@ -1025,7 +1025,7 @@ public record CategorySummary(
 ) {}
 ```
 
-Hoặc với endpoint trả cây, dùng DTO có cấu trúc tự lồng:
+Or for endpoints returning a tree, use a self-nesting DTO structure:
 
 ```java
 public record CategoryTreeNode(
@@ -1035,89 +1035,89 @@ public record CategoryTreeNode(
 ) {}
 ```
 
-Tầng service/query chịu trách nhiệm **chọn số cấp, tổng số node và quyền truy cập**, rồi chuyển dữ liệu sang DTO trước khi trả response. Không để JSON serializer quyết định tự do duyệt bao xa trong graph Hibernate.
+The service/query layer is responsible for **controlling depth, total node count, and authorization**, then mapping data to DTOs before returning responses. Do not let a JSON serializer freely decide how far into the Hibernate graph to walk.
 
-Nếu chỉ cần breadcrumb, trả một danh sách node từ gốc xuống hiện tại; nếu chỉ cần dropdown chọn cha, có thể dùng danh sách phẳng ID–parent ID thay vì nhúng cả object graph.
+If only a breadcrumb is needed, return a flat list of nodes from root down to current; if only a parent-selector dropdown is needed, a flat list of ID–parent ID pairs works better than embedding an entire object graph.
 
-## 19. Phân quyền, xóa mềm và trạng thái kế thừa
+## 19. Authorization, soft delete, and inherited state
 
-Cây thường gắn với quy tắc quyền và trạng thái.
+Trees often carry permission and status rules.
 
-Ví dụ: người quản lý phòng ban có quyền thấy mọi phòng ban con; một danh mục bị ẩn thì có ẩn toàn bộ danh mục con không?
+For example: a department manager can view all sub-departments; if a category is hidden, are all subcategories hidden too?
 
-Các quy tắc này cần được định nghĩa rõ:
+These rules must be defined explicitly:
 
-- **Quyền kế thừa từ cha:** khi kiểm tra node, có thể cần truy vấn ancestor chain.
-- **Xóa mềm:** node đánh dấu deleted/archived nhưng vẫn là parent vật lý; cần định nghĩa cách lọc children và ancestor.
-- **Chuyển nhánh:** quyền có thể thay đổi cho toàn bộ hậu duệ; cần cập nhật cache/chỉ mục tìm kiếm hoặc dữ liệu suy diễn.
-- **Tenant hoặc organization:** parent và child phải thuộc cùng phạm vi cho phép; chỉ có FK `parent_id` không tự đảm bảo bất biến cross-tenant.
+- **Inherited permissions from parent:** checking access to a node may require querying the ancestor chain.
+- **Soft delete:** a node marked deleted/archived remains a physical parent; define how children and ancestors are filtered.
+- **Moving branches:** permissions can change for all descendants; update caches, search indexes, or derived data.
+- **Tenant or organization:** parent and child must belong to the same permitted scope; `parent_id` FK alone does not enforce cross-tenant invariants.
 
-Nếu dùng `@Where` hoặc bộ lọc Hibernate để ẩn node đã xóa mềm, việc truy vấn cây và kiểm tra tồn tại có thể phức tạp hơn, vì một child vẫn có parent ở DB nhưng parent bị lọc khỏi truy vấn ORM. Cần giữ chính sách lọc nhất quán, đặc biệt trong traversal và quyền truy cập.
+When using `@Where` or Hibernate filters to hide soft-deleted nodes, tree queries and existence checks get subtler because a child still points to a parent row in the DB while the parent is filtered out of ORM queries. Keep filtering policies consistent, especially across traversals and authorization checks.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-### 20.1. Chỉ thêm vào `children` nhưng không đặt `parent`
+### 20.1. Adding only to `children` without setting `parent`
 
-**Hậu quả:** Java object graph có thể trông đúng, nhưng khóa ngoại DB không cập nhật như mong muốn.
+**Consequence:** the Java object graph may look right, yet the DB foreign key does not update as intended.
 
-**Cách xử lý:** thay đổi qua helper đặt field sở hữu `child.parent` và đồng bộ collection ngược.
+**Fix:** mutate through helpers that set the owning `child.parent` field and sync the inverse collection.
 
-### 20.2. Dùng `cascade = ALL` cho mọi quan hệ cha con
+### 20.2. Using `cascade = ALL` on every parent–child relationship
 
-**Hậu quả:** khi xóa node cha, Hibernate có thể xóa toàn bộ cây con; khi tách child với orphan removal, node có thể bị xóa ngoài ý muốn.
+**Consequence:** deleting a parent node can wipe the whole subtree; detaching a child with orphan removal can unintentionally delete the node.
 
-**Cách xử lý:** chọn cascade theo ownership của vòng đời domain, phân biệt `PERSIST`, `MERGE`, `REMOVE` và `orphanRemoval`; không dùng cascade theo thói quen.
+**Fix:** choose cascades according to domain lifecycle ownership, distinguishing `PERSIST`, `MERGE`, `REMOVE`, and `orphanRemoval`; never add cascades out of habit.
 
-### 20.3. Duyệt `getChildren()` đệ quy trong controller
+### 20.3. Recursing `getChildren()` inside a controller
 
-**Hậu quả:** N+1, query tăng theo số node, JSON quá lớn hoặc `LazyInitializationException`.
+**Consequence:** N+1 queries, query count scaling with nodes, oversized JSON, or `LazyInitializationException`.
 
-**Cách xử lý:** trả DTO có số cấp rõ ràng; với subtree lớn, cân nhắc recursive CTE, projection và giới hạn kết quả.
+**Fix:** return DTOs with explicit depth limits; for large subtrees, consider recursive CTEs, projections, and result bounds.
 
-### 20.4. Nghĩ rằng FK tự chặn mọi chu trình
+### 20.4. Assuming an FK automatically blocks all cycles
 
-**Hậu quả:** dữ liệu có thể chứa `A → B → C → A`; traversal gây vòng lặp.
+**Consequence:** data can contain `A → B → C → A`; traversal hits infinite loops.
 
-**Cách xử lý:** chặn tự trỏ trực tiếp bằng constraint và bảo vệ thao tác chuyển nhánh bằng kiểm tra ancestor cùng cơ chế đồng bộ transaction phù hợp. Với yêu cầu nghiêm ngặt, cần bảo vệ invariant tại database hoặc lớp điều phối ghi.
+**Fix:** block direct self-references with constraints and guard branch moves with ancestor checks plus appropriate transaction concurrency control. For strict guarantees, enforce invariants at the database or write-coordination layer.
 
-### 20.5. Dùng `Set<Category>` với `hashCode` theo ID sinh tự động
+### 20.5. Using `Set<Category>` with `hashCode` based on auto-generated ID
 
-**Hậu quả:** entity được thêm vào `HashSet` khi `id == null`, sau `persist` ID thay đổi làm hash thay đổi; có thể không tìm/remove được phần tử.
+**Consequence:** entity added to `HashSet` while `id == null` changes its hash after `persist` assigns an ID; lookups/removals can fail.
 
-**Cách xử lý:** thiết kế `equals()/hashCode()` ổn định, hoặc dùng List và quy tắc identity phù hợp. Không để Lombok `@Data` tự bao gồm parent/children trong equality.
+**Fix:** design stable `equals()/hashCode()`, or use List with appropriate identity rules. Do not let Lombok `@Data` include parent/children in equality.
 
-### 20.6. Nhầm `@OrderBy` với `@OrderColumn`
+### 20.6. Confusing `@OrderBy` with `@OrderColumn`
 
-**Hậu quả:** tưởng Hibernate lưu thứ tự kéo thả trong khi thực tế collection chỉ được sort theo thuộc tính.
+**Consequence:** expecting Hibernate to save drag-and-drop order while the collection is actually sorted by an attribute.
 
-**Cách xử lý:** nếu thứ tự là dữ liệu nghiệp vụ, mô hình hóa `sortPosition` hoặc cấu hình order column có chủ đích, hiểu chi phí update và ownership.
+**Fix:** if order is business data, model `sortPosition` or configure an order column intentionally, understanding update costs and ownership.
 
-### 20.7. Xóa parent mà không xử lý children
+### 20.7. Deleting a parent without handling children
 
-**Hậu quả:** FK violation hoặc xóa toàn bộ nhánh do cascade không mong đợi.
+**Consequence:** FK violation or unintended whole-branch deletion from cascade.
 
-**Cách xử lý:** định nghĩa chính sách “xóa nhánh”, “giữ con làm root” hoặc “chuyển con sang cha khác” trước khi thực hiện xóa.
+**Fix:** define a policy—“delete branch”, “promote children to roots”, or “reparent children”—before deleting.
 
-### 20.8. Dùng recursive SQL nhưng bỏ qua cache/persistence context
+### 20.8. Using recursive SQL while ignoring cache/persistence context
 
-**Hậu quả:** bulk update/delete thay đổi hàng database nhưng entity managed vẫn giữ `parent` hoặc `children` cũ.
+**Consequence:** bulk updates/deletes modify database rows while managed entities still hold stale `parent` or `children`.
 
-**Cách xử lý:** phối hợp transaction, flush/clear hoặc refresh thích hợp sau bulk DML; tránh dùng đồng thời object graph đã cũ để quyết định nghiệp vụ.
+**Fix:** coordinate transactions, flush/clear, or refresh appropriately after bulk DML; avoid making business decisions off stale object graphs.
 
-## 21. Một luồng nghiệp vụ hoàn chỉnh: chuyển danh mục
+## 21. A complete business flow: moving a category
 
-Giả sử API nhận yêu cầu chuyển danh mục A sang dưới B. Một luồng thiết kế ở mức service có thể là:
+Suppose an API receives a request to move category A under B. A service-level workflow might be:
 
-1. Bắt đầu transaction.
-2. Kiểm tra người dùng có quyền sửa A và chọn B làm cha không.
-3. Tải A và B trong persistence context.
-4. Kiểm tra B khác A và B không nằm trong subtree của A, bằng cơ chế phù hợp với quy mô và concurrency.
-5. Xác định chính sách khóa/điều phối concurrent move nếu invariant cây phải được bảo đảm nghiêm ngặt.
-6. Gọi `a.moveUnder(b)` hoặc một domain operation tương đương.
-7. Cập nhật thứ tự siblings/đường dẫn/cache nếu hệ thống lưu các dữ liệu suy diễn.
-8. Commit transaction và xử lý xung đột/ràng buộc nếu xảy ra.
+1. Start a transaction.
+2. Verify the user has permission to edit A and choose B as parent.
+3. Load A and B into the persistence context.
+4. Verify B differs from A and B is not inside A's subtree, using a mechanism suited to scale and concurrency.
+5. Apply the locking/coordination strategy for concurrent moves if tree invariants must be strictly guaranteed.
+6. Call `a.moveUnder(b)` or an equivalent domain operation.
+7. Update sibling positions/paths/caches if the system stores derived data.
+8. Commit the transaction and handle conflicts/constraint errors if they arise.
 
-Ví dụ service tối giản trong Spring:
+Minimal Spring service example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -1151,26 +1151,26 @@ public class CategoryMoveService {
         }
 
         category.moveUnder(newParent);
-        // Dirty checking đồng bộ parent_id khi transaction flush.
+        // Dirty checking synchronizes parent_id when the transaction flushes.
     }
 }
 ```
 
-Đây là **ví dụ về thao tác ORM**, không phải bản triển khai đầy đủ cho hệ thống có nhiều người dùng đồng thời. Ứng dụng thực tế cần thêm authorization, kiểm tra quy tắc domain, hạn chế độ sâu, xử lý cycle/race condition và audit theo yêu cầu.
+This is an **example of the ORM operation**, not a full implementation for high-concurrency multi-user systems. Real applications also need authorization, domain rule checks, depth bounds, cycle/race-condition handling, and auditing as required.
 
-Nếu thứ tự siblings, slug hoặc path là dữ liệu lưu sẵn, việc di chuyển còn cần điều chỉnh những giá trị đó một cách nhất quán trong cùng workflow.
+If sibling order, slug, or path are persisted data, moving must also adjust those values consistently within the same workflow.
 
-## 22. Ghi nhớ khi thiết kế quan hệ cha con
+## 22. Key takeaways when designing parent–child relationships
 
-- Quan hệ tự tham chiếu nghĩa là entity liên kết tới **entity cùng kiểu**; mô hình cây thường dùng một cha và nhiều con.
-- Với adjacency list, `categories.parent_id` là khóa ngoại trỏ về `categories.id`; nút gốc có `parent_id = NULL`.
-- `@ManyToOne` ở child giữ FK và là **owning side**; `@OneToMany(mappedBy = "parent")` chỉ là phía ngược.
-- Helper như `addChild`, `detachChild`, `moveUnder` giúp **đồng bộ hai phía** của quan hệ trong bộ nhớ.
-- Cascade cần được chọn theo nghiệp vụ. `orphanRemoval = true` hoặc `CascadeType.REMOVE` có thể **xóa node** trong tình huống chỉ định chuyển nhánh.
-- `LAZY` tránh tải cả cây ngay khi truy vấn một node, nhưng duyệt sâu từng `getChildren()` dễ tạo nhiều SQL.
-- Lấy con trực tiếp bằng JPQL; lấy toàn subtree/ancestor chain có thể dùng recursive CTE hoặc mô hình lưu cây khác.
-- Khóa ngoại chỉ bảo đảm parent ID tồn tại, **không tự bảo đảm cây không có chu trình**, đặc biệt khi có update đồng thời.
-- Index `parent_id`, quy tắc unique của siblings, transaction, quyền truy cập và thứ tự hiển thị đều là một phần của mô hình.
-- Trả DTO có độ sâu và số node được kiểm soát; tránh đưa entity hai chiều trực tiếp cho JSON serializer.
+- A self-referencing association means an entity links to **an entity of the same type**; tree models typically use one parent and many children.
+- With an adjacency list, `categories.parent_id` is a foreign key pointing to `categories.id`; root nodes have `parent_id = NULL`.
+- `@ManyToOne` on the child holds the FK and is the **owning side**; `@OneToMany(mappedBy = "parent")` is only the inverse side.
+- Helpers such as `addChild`, `detachChild`, and `moveUnder` **synchronize both sides** of the relationship in memory.
+- Choose cascades by business rules. `orphanRemoval = true` or `CascadeType.REMOVE` can **delete nodes** when only a branch move was intended.
+- `LAZY` avoids loading the whole tree when querying a node, yet walking `getChildren()` recursively easily generates many SQL queries.
+- Fetch direct children with JPQL; fetch full subtrees/ancestor chains with recursive CTEs or another tree storage model.
+- A foreign key only guarantees the parent ID exists; **it does not automatically guarantee the tree is acyclic**, especially under concurrent updates.
+- Indexing `parent_id`, sibling uniqueness rules, transactions, authorization, and display ordering are all part of the model.
+- Return DTOs with controlled depth and node counts; avoid handing bidirectional entities straight to JSON serializers.
 
-**Ý chính:** Hibernate ánh xạ cây cha con bằng những quan hệ ORM quen thuộc, nhưng độ đúng đắn của cấu trúc phân cấp nằm ở **quy tắc ownership, invariants của cây, cách thay đổi liên kết và lựa chọn truy vấn**. Khi thiết kế rõ các yếu tố ấy, adjacency list là mô hình đơn giản và linh hoạt; khi truy vấn đệ quy trở thành phần trọng yếu của ứng dụng, có thể kết hợp native recursive SQL hoặc một mô hình lưu trữ cây chuyên biệt.
+**Main takeaway:** Hibernate maps parent–child trees using familiar ORM associations, yet hierarchical correctness rests on **ownership rules, tree invariants, how links are mutated, and query choices**. When those pieces are designed clearly, an adjacency list is simple and flexible; once recursive queries become central to the application, combine it with native recursive SQL or a specialized tree storage model.

@@ -1,24 +1,24 @@
-# Lấy bộ khung bằng fetch:template và thay thế tham số
+# Fetching a Skeleton with fetch:template and Substituting Parameters
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Quy trình Scaffolder**, bạn có thể:
+After completing this lesson in the **Scaffolder Workflows** chapter, you will be able to:
 
-1. Giải thích vai trò của action `fetch:template` trong một Software Template.
-2. Tổ chức thư mục bộ khung (skeleton) và đặt nguồn template đúng vị trí.
-3. Khai báo tham số bằng JSON Schema trong `spec.parameters`.
-4. Truyền dữ liệu từ biểu mẫu vào `fetch:template` thông qua `values`.
-5. Thay thế biến trong nội dung file, tên file và tên thư mục bằng Nunjitsu.
-6. Giữ nguyên các file có cú pháp trùng với biểu thức Scaffolder, chẳng hạn GitHub Actions.
-7. Kiểm thử kết quả render, xử lý lỗi thường gặp và bảo vệ đầu vào khi tạo mã nguồn.
+1. Explain the role of the `fetch:template` action in a Software Template.
+2. Organize the skeleton directory and place the template source in the proper location.
+3. Declare parameters using JSON Schema in `spec.parameters`.
+4. Pass data from the form into `fetch:template` via `values`.
+5. Substitute variables in file contents, file names, and directory names using Nunjitsu.
+6. Preserve files that share syntax with Scaffolder expressions, such as GitHub Actions.
+7. Test rendered output, troubleshoot common errors, and protect inputs when generating source code.
 
-Trong mô-đun **DEVOPS_BACKSTAGE**, Software Templates giúp lập trình viên tạo service theo một bộ quy ước dùng chung. Thay vì sao chép repository cũ rồi sửa từng chỗ, nhóm Platform duy trì một skeleton và cho phép người dùng cung cấp những giá trị cần thay đổi. Action `fetch:template` lấy skeleton, thay thế tham số vào nội dung và đường dẫn, rồi đưa kết quả vào workspace của Scaffolder để các action tiếp theo có thể publish repository và đăng ký Component vào Catalog.
+In the **DEVOPS_BACKSTAGE** module, Software Templates enable developers to create services following shared conventions. Instead of copying an old repository and editing individual places, the Platform team maintains a skeleton and lets users supply the values that need to change. The `fetch:template` action retrieves the skeleton, substitutes parameters into contents and paths, and places the result into the Scaffolder workspace so subsequent actions can publish the repository and register the Component in the Catalog.
 
-## 1. fetch:template nằm ở đâu trong quy trình Scaffolder?
+## 1. Where Does fetch:template Fit in a Scaffolder Workflow?
 
-Một Software Template là entity `kind: Template` trong Software Catalog. Nó mô tả biểu mẫu đầu vào, danh sách action và kết quả hiển thị sau khi chạy. Khi người dùng chọn template ở trang `/create`, Scaffolder hiển thị các trường trong `spec.parameters`. Sau khi người dùng xác nhận, backend chạy các bước trong `spec.steps` theo thứ tự.
+A Software Template is a `kind: Template` entity in the Software Catalog. It describes the input form, list of actions, and results displayed after execution. When a user selects a template on the `/create` page, Scaffolder renders the fields in `spec.parameters`. After the user confirms, the backend executes the steps in `spec.steps` sequentially.
 
-`fetch:template` thường là bước đầu tiên tạo bộ mã nguồn:
+`fetch:template` is typically the first step that creates the source code base:
 
 ```mermaid
 sequenceDiagram
@@ -30,31 +30,31 @@ sequenceDiagram
   participant Publish as Publish Action
   participant Catalog as Catalog
 
-  Dev->>UI: Chọn Software Template
-  UI->>UI: Hiển thị parameters form
-  Dev->>UI: Nhập tên, mô tả, owner, repo
-  UI->>Backend: Tạo task với parameters
-  Backend->>Fetch: Gọi action và truyền values
-  Fetch->>Fetch: Lấy skeleton và render
-  Fetch->>Workspace: Ghi file/thư mục đã render
-  Backend->>Publish: Publish workspace lên SCM
-  Publish-->>Backend: Repository URL và nội dung repo
-  Backend->>Catalog: Đăng ký catalog-info.yaml
-  Catalog-->>UI: Entity được tạo và có thể mở trong Catalog
-  UI-->>Dev: Hiển thị kết quả và liên kết
+  Dev->>UI: Select Software Template
+  UI->>UI: Render parameters form
+  Dev->>UI: Enter name, description, owner, repo
+  UI->>Backend: Create task with parameters
+  Backend->>Fetch: Call action and pass values
+  Fetch->>Fetch: Fetch skeleton and render
+  Fetch->>Workspace: Write rendered files/directories
+  Backend->>Publish: Publish workspace to SCM
+  Publish-->>Backend: Repository URL and repo contents
+  Backend->>Catalog: Register catalog-info.yaml
+  Catalog-->>UI: Entity created and openable in Catalog
+  UI-->>Dev: Display results and links
 ```
 
-`fetch:template` thực hiện ba việc:
+`fetch:template` performs three tasks:
 
-- Đọc bộ khung từ một đường dẫn tương đối hoặc URL tuyệt đối.
-- Thay thế biến trong tên file, tên thư mục và nội dung file.
-- Ghi kết quả vào workspace của task, hoặc vào thư mục con được chỉ định bằng `targetPath`.
+- Reads the skeleton from a relative path or an absolute URL.
+- Substitutes variables in file names, directory names, and file contents.
+- Writes the output into the task workspace, or into a subdirectory specified by `targetPath`.
 
-Action này chưa tự tạo Git repository, chưa push mã nguồn và chưa đăng ký entity. Những việc đó thường do các action riêng như `publish:github`, `publish:gitlab` và `catalog:register` thực hiện sau đó.
+This action does not create a Git repository, push source code, or register an entity by itself. Those tasks are typically performed afterward by dedicated actions such as `publish:github`, `publish:gitlab`, and `catalog:register`.
 
-## 2. Phân biệt template.yaml và thư mục skeleton
+## 2. Distinguishing template.yaml and the Skeleton Directory
 
-Một template thường có cấu trúc:
+A template typically has the following structure:
 
 ```text
 node-service/
@@ -71,56 +71,56 @@ node-service/
             └── ci.yml
 ```
 
-Hai phần có trách nhiệm khác nhau:
+The two parts have different responsibilities:
 
-| Phần | Vai trò |
+| Part | Role |
 | --- | --- |
-| `template.yaml` | Khai báo metadata của Template, biểu mẫu `parameters`, danh sách `steps` và `output` |
-| `template/` | Chứa file và thư mục sẽ được sao chép, render để tạo project mới |
+| `template.yaml` | Declares Template metadata, `parameters` form, `steps` list, and `output` |
+| `template/` | Contains files and directories to be copied and rendered to create a new project |
 
-Trong `template.yaml`, bước fetch thường tham chiếu tới thư mục skeleton bằng đường dẫn tương đối:
+In `template.yaml`, the fetch step usually references the skeleton directory via a relative path:
 
 ```yaml
 steps:
   - id: fetchBase
-    name: Lấy bộ khung
+    name: Fetch skeleton
     action: fetch:template
     input:
       url: ./template
 ```
 
-Đường dẫn `./template` được phân giải tương đối theo vị trí nguồn của Software Template. Nếu Template được đọc từ một repository Git, skeleton thường nằm cạnh file `template.yaml` trong cùng repository. Action cũng hỗ trợ URL tuyệt đối tới thư mục nguồn mà UrlReader và SCM integration của Backstage có thể đọc.
+The path `./template` is resolved relative to the Software Template's source location. If the Template is read from a Git repository, the skeleton usually sits alongside `template.yaml` in the same repository. The action also supports absolute URLs pointing to source directories readable by Backstage's `UrlReader` and SCM integrations.
 
-Không đặt toàn bộ file ứng dụng vào `template.yaml`. Giữ định nghĩa workflow trong file này và để source code trong thư mục skeleton giúp nhóm dễ review, kiểm thử và tái sử dụng.
+Do not place all application files inside `template.yaml`. Keeping the workflow definition in this file and placing source code in the skeleton directory makes it easier for teams to review, test, and reuse.
 
-## 3. Khai báo tham số cho biểu mẫu
+## 3. Declaring Parameters for the Form
 
-`spec.parameters` được xây dựng dựa trên JSON Schema. Mỗi nhóm tham số có thể xuất hiện thành một bước trong wizard. Các thuộc tính như `required`, `type`, `default`, `enum`, `pattern`, `minLength` và `maxLength` giúp kiểm tra dữ liệu trước khi chạy action.
+`spec.parameters` is built on JSON Schema. Each parameter group can appear as a step in the wizard. Properties such as `required`, `type`, `default`, `enum`, `pattern`, `minLength`, and `maxLength` help validate data before running actions.
 
-Ví dụ khai báo tên service:
+Example of declaring a service name:
 
 ```yaml
 parameters:
-  - title: Thông tin service
+  - title: Service Information
     required:
       - componentName
       - description
       - owner
     properties:
       componentName:
-        title: Tên component
+        title: Component name
         type: string
-        description: Tên duy nhất dùng trong Catalog và repository
+        description: Unique name used in the Catalog and repository
         minLength: 3
         maxLength: 40
         pattern: '^[a-z][a-z0-9-]*$'
       description:
-        title: Mô tả
+        title: Description
         type: string
         minLength: 10
         maxLength: 160
       owner:
-        title: Nhóm sở hữu
+        title: Owning group
         type: string
         ui:field: OwnerPicker
         ui:options:
@@ -128,16 +128,16 @@ parameters:
             kind: Group
 ```
 
-Trong ví dụ:
+In this example:
 
-- `componentName` là chuỗi bắt buộc, giới hạn độ dài và chỉ nhận chữ thường, chữ số, dấu gạch ngang; ký tự đầu tiên phải là chữ.
-- `description` có giới hạn độ dài để giảm nguy cơ sinh metadata không hợp lệ.
-- `owner` dùng field extension `OwnerPicker` để chọn Group từ Catalog thay vì yêu cầu người dùng tự gõ một entity reference.
+- `componentName` is a required string with length limits, accepting only lowercase letters, digits, and hyphens; the first character must be a letter.
+- `description` has length limits to reduce the risk of generating invalid metadata.
+- `owner` uses the `OwnerPicker` field extension to select a Group from the Catalog instead of requiring users to manually type an entity reference.
 
-Có thể chia biểu mẫu thành nhiều trang để người dùng nhập thông tin service, chọn repository và cấu hình tùy chọn. Ví dụ chọn repository bằng `RepoUrlPicker`:
+The form can be split into multiple pages so users enter service information, select a repository, and configure options. Example of selecting a repository using `RepoUrlPicker`:
 
 ```yaml
-  - title: Vị trí repository
+  - title: Repository Location
     required:
       - repoUrl
     properties:
@@ -150,34 +150,34 @@ Có thể chia biểu mẫu thành nhiều trang để người dùng nhập th�
             - github.com
 ```
 
-`allowedHosts` giới hạn host mà picker cho phép. Có thể dùng `allowedOwners` và `allowedRepos` để giới hạn namespace hoặc repository cụ thể. Những giới hạn này giúp biểu mẫu dễ dùng và giảm khả năng publish nhầm nơi.
+`allowedHosts` restricts the hosts allowed by the picker. You can use `allowedOwners` and `allowedRepos` to restrict specific namespaces or repositories. These constraints make the form easier to use and reduce the chance of publishing to the wrong destination.
 
-### Các kiểu dữ liệu thường dùng
+### Common Data Types
 
-| Kiểu | Ví dụ sử dụng | Cách truyền vào skeleton |
+| Type | Example Usage | How Passed to Skeleton |
 | --- | --- | --- |
-| `string` | Tên service, mô tả, owner | `values.componentName` |
-| `boolean` | Bật Dockerfile, bật health endpoint | `values.enableHealth` |
-| `number` | Số replica, port, timeout | `values.port` |
-| `array` | Danh sách tag, môi trường triển khai | `values.environments` |
-| `object` | Cấu hình nhiều thuộc tính liên quan | `values.database` |
+| `string` | Service name, description, owner | `values.componentName` |
+| `boolean` | Enable Dockerfile, enable health endpoint | `values.enableHealth` |
+| `number` | Replica count, port, timeout | `values.port` |
+| `array` | Tag list, deployment environments | `values.environments` |
+| `object` | Configuration with multiple related properties | `values.database` |
 
-Giá trị `default` giúp người dùng có lựa chọn ban đầu; `enum` tạo danh sách lựa chọn; `uniqueItems` ngăn phần tử trùng trong array. Dùng JSON Schema để kiểm tra đầu vào trước khi template chạy thay vì chỉ dựa vào placeholder trong file.
+`default` values give users an initial selection; `enum` creates a list of choices; `uniqueItems` prevents duplicate items in an array. Use JSON Schema to validate inputs before the template runs rather than relying solely on placeholders in files.
 
-## 4. Truyền parameters vào fetch:template bằng values
+## 4. Passing Parameters into fetch:template via values
 
-Đây là điểm quan trọng nhất khi thay thế tham số:
+This is the most important point when substituting parameters:
 
-- Trong file `template.yaml`, dữ liệu người dùng nhập được đọc qua `parameters`.
-- Trong file thuộc skeleton, dữ liệu được đọc qua `values`.
-- `fetch:template` không tự động đưa toàn bộ parameters vào skeleton. Cần ánh xạ rõ ràng qua input `values`.
+- In `template.yaml`, user-entered data is read via `parameters`.
+- In skeleton files, data is read via `values`.
+- `fetch:template` does not automatically pass all `parameters` into the skeleton. They must be mapped explicitly through the `values` input.
 
-Ví dụ:
+Example:
 
 ```yaml
 steps:
   - id: fetchBase
-    name: Lấy bộ khung
+    name: Fetch skeleton
     action: fetch:template
     input:
       url: ./template
@@ -187,13 +187,13 @@ steps:
         owner: ${{ parameters.owner }}
 ```
 
-Sau khi action nhận dữ liệu, file trong skeleton có thể dùng `values.componentName`, `values.description` và `values.owner`.
+After the action receives the data, files in the skeleton can use `values.componentName`, `values.description`, and `values.owner`.
 
-Không dùng `parameters.componentName` trong file source code của skeleton. Biến `parameters` thuộc ngữ cảnh đánh giá của Template YAML; `values` là dữ liệu mà action render nhận được.
+Do not use `parameters.componentName` in skeleton source files. The `parameters` variable belongs to the Template YAML evaluation context; `values` is the data received by the rendering action.
 
-### Bảo toàn kiểu dữ liệu
+### Preserving Data Types
 
-Một biểu thức đơn lẻ như `${{ parameters.enableHealth }}` giữ kiểu dữ liệu gốc. Nếu người dùng chọn `false`, action nhận boolean `false`. Nếu biểu thức được ghép với chuỗi khác, kết quả sẽ trở thành chuỗi.
+A standalone expression like `${{ parameters.enableHealth }}` preserves its original data type. If the user selects `false`, the action receives boolean `false`. If the expression is concatenated with other text, the result becomes a string.
 
 ```yaml
 values:
@@ -202,17 +202,17 @@ values:
   versionLabel: v${{ parameters.version }}
 ```
 
-Trong ví dụ:
+In this example:
 
-- `enableHealth` giữ kiểu boolean.
-- `environments` giữ kiểu array.
-- `versionLabel` là chuỗi vì được ghép thêm tiền tố `v`.
+- `enableHealth` preserves its boolean type.
+- `environments` preserves its array type.
+- `versionLabel` is a string because it is prefixed with `v`.
 
-Không đặt dấu nháy quanh biểu thức boolean hoặc array nếu action cần nhận đúng kiểu. Với số phiên bản cần giữ định dạng như `1.10`, truyền dưới dạng string từ schema; nếu xử lý qua block template, giá trị số có thể mất số 0 cuối.
+Do not put quotes around boolean or array expressions if the action needs to receive the exact type. For version numbers that must preserve formatting like `1.10`, pass them as strings from the schema; if processed via template blocks, numeric values may lose trailing zeros.
 
-## 5. Thay thế biến trong nội dung file
+## 5. Substituting Variables in File Contents
 
-Giả sử skeleton có file `catalog-info.yaml`:
+Suppose the skeleton contains `catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -229,22 +229,22 @@ spec:
   owner: ${{ values.owner }}
 ```
 
-Khi người dùng nhập:
+When the user enters:
 
-| Tham số | Giá trị |
+| Parameter | Value |
 | --- | --- |
 | `componentName` | `invoice-api` |
-| `description` | `API quản lý hóa đơn nội bộ` |
+| `description` | `Internal invoice management API` |
 | `owner` | `group:default/team-billing` |
 
-File sau khi render có thể trở thành:
+The rendered file becomes:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: invoice-api
-  description: "API quản lý hóa đơn nội bộ"
+  description: "Internal invoice management API"
   tags:
     - nodejs
     - scaffolder
@@ -254,11 +254,11 @@ spec:
   owner: group:default/team-billing
 ```
 
-Filter `dump` chuyển giá trị thành dạng biểu diễn an toàn cho dữ liệu có cấu trúc như YAML/JSON. Điều này hữu ích khi giá trị có dấu hai chấm, dấu nháy hoặc ký tự đặc biệt. Không nội suy chuỗi tự do vào YAML/JSON mà không kiểm tra cách escape.
+The `dump` filter converts values into a safe representation for structured data like YAML/JSON. This is useful when values contain colons, quotes, or special characters. Do not interpolate arbitrary strings into YAML/JSON without checking escaping.
 
-### Thay thế trong source code
+### Substituting in Source Code
 
-File `src/index.ts` có thể dùng biến tương tự:
+A file `src/index.ts` can use variables similarly:
 
 ```ts
 export const serviceMetadata = {
@@ -271,9 +271,9 @@ export function health() {
 }
 ```
 
-Ví dụ này an toàn với `componentName` đã được giới hạn bằng pattern và `owner` được chọn từ OwnerPicker. Nếu nội suy chuỗi tự do vào source code, cần serialize/escape theo đúng ngôn ngữ đích và kiểm thử với dấu nháy, dấu xuống dòng, dấu gạch chéo và Unicode.
+This example is safe because `componentName` is constrained by a pattern and `owner` is selected via `OwnerPicker`. If interpolating free-form strings into source code, serialize/escape appropriately for the target language and test with quotes, newlines, slashes, and Unicode.
 
-### Thay thế trong README
+### Substituting in README
 
 ```markdown
 # ${{ values.componentName }}
@@ -287,11 +287,11 @@ Owner: ${{ values.owner }}
 Run the service locally with the documented development command.
 ```
 
-Mọi file được xử lý như template có thể dùng các biến và block Nunjitsu. Hãy giữ các biến đầu vào ở mức tối thiểu, đặt tên nhất quán và tránh lặp lại cùng một chuỗi literal ở nhiều nơi.
+Any file processed as a template can use Nunjitsu variables and blocks. Keep input variables minimal, name them consistently, and avoid repeating the same string literal in multiple places.
 
-## 6. Thay thế tên file và tên thư mục
+## 6. Substituting File Names and Directory Names
 
-`fetch:template` render cả đường dẫn file/thư mục. Vì vậy, skeleton có thể dùng tên component làm một phần của cấu trúc:
+`fetch:template` also renders file/directory paths. Therefore, the skeleton can use the component name as part of the structure:
 
 ```text
 template/
@@ -300,13 +300,13 @@ template/
         └── index.ts
 ```
 
-Với `componentName = invoice-api`, thư mục kết quả được đặt tên `invoice-api`. Kỹ thuật này hữu ích khi một skeleton chứa nhiều package hoặc module cần tên khác nhau theo lựa chọn người dùng.
+With `componentName = invoice-api`, the resulting directory is named `invoice-api`. This technique is useful when a skeleton contains multiple packages or modules that need different names based on user choices.
 
-Chỉ đưa các giá trị đã được xác thực vào đường dẫn. Không cho phép người dùng truyền trực tiếp đường dẫn tùy ý như `../../other-folder`. Dùng pattern chặt, độ dài giới hạn và lựa chọn cố định khi có thể. `targetPath` cũng nên được khai báo tĩnh trong Template thay vì nhận nguyên văn từ biểu mẫu.
+Only put validated values into paths. Do not allow users to pass arbitrary paths such as `../../other-folder`. Use strict patterns, length limits, and fixed choices whenever possible. `targetPath` should also be declared statically in the Template rather than accepted verbatim from the form.
 
-## 7. Dùng điều kiện và filter khi render
+## 7. Using Conditions and Filters During Rendering
 
-Nunjitsu hỗ trợ cú pháp tương thích một phần với Nunjucks. Trong skeleton có thể dùng block `if` để tạo nội dung khác nhau:
+Nunjitsu supports syntax partially compatible with Nunjucks. In the skeleton, `if` blocks can be used to generate different content:
 
 ```text
 {% if values.enableHealth %}
@@ -316,7 +316,7 @@ export function health() {
 {% endif %}
 ```
 
-Có thể dùng vòng lặp để sinh cấu hình từ một danh sách:
+Loops can be used to generate configuration from a list:
 
 ```yaml
 environments:
@@ -325,28 +325,28 @@ environments:
 {% endfor %}
 ```
 
-Các biểu thức thường dùng:
+Common expressions:
 
-| Cú pháp | Mục đích |
+| Syntax | Purpose |
 | --- | --- |
-| `${{ values.name }}` | Lấy một giá trị |
-| `{% if values.enabled %} ... {% endif %}` | Render nội dung có điều kiện |
-| `{% for item in values.items %} ... {% endfor %}` | Lặp qua danh sách |
-| `${{ values.name | lower }}` | Chuyển chuỗi thành chữ thường |
-| `${{ values.owner | parseEntityRef | pick('name') }}` | Phân tích entity reference và lấy tên |
-| `${{ values.repoUrl | projectSlug }}` | Lấy project slug từ repository URL |
-| `${{ values.description | dump }}` | Serialize giá trị theo định dạng an toàn |
+| `${{ values.name }}` | Retrieve a value |
+| `{% if values.enabled %} ... {% endif %}` | Conditionally render content |
+| `{% for item in values.items %} ... {% endfor %}` | Iterate over a list |
+| `${{ values.name | lower }}` | Convert string to lowercase |
+| `${{ values.owner | parseEntityRef | pick('name') }}` | Parse entity reference and extract name |
+| `${{ values.repoUrl | projectSlug }}` | Extract project slug from repository URL |
+| `${{ values.description | dump }}` | Serialize value in a safe format |
 
-Nunjitsu chỉ hỗ trợ một tập con cú pháp Nunjucks và được thiết kế để render an toàn. Không giả định mọi filter, loader, include, import hoặc template inheritance của Nunjucks đều dùng được. Khi cần filter riêng, nhóm Platform có thể đăng ký templating extension trong Scaffolder backend; template phải được kiểm thử với chính môi trường đó.
+Nunjitsu only supports a subset of Nunjucks syntax and is designed for safe rendering. Do not assume all Nunjucks filters, loaders, `include`, `import`, or template inheritance features are available. When custom filters are needed, the Platform team can register templating extensions in the Scaffolder backend; templates must be tested against that exact environment.
 
-### Điều kiện ở step và điều kiện trong file là hai nơi khác nhau
+### Step Conditions and File Conditions Are Two Different Places
 
-Trong Template YAML, thuộc tính `if` của step có thể bỏ qua cả action:
+In Template YAML, a step's `if` property can skip an entire action:
 
 ```yaml
 steps:
   - id: fetchDocker
-    name: Lấy cấu hình Docker tùy chọn
+    name: Fetch optional Docker config
     if: ${{ parameters.includeDocker }}
     action: fetch:template
     input:
@@ -356,13 +356,13 @@ steps:
         componentName: ${{ parameters.componentName }}
 ```
 
-Trong skeleton, block `{% if values.includeDocker %}` chỉ điều khiển phần nội dung được render trong file. Dùng điều kiện ở step khi cần bỏ qua toàn bộ action hoặc một nguồn skeleton tùy chọn; dùng block trong file khi chỉ cần thay đổi một phần nội dung.
+In the skeleton, `{% if values.includeDocker %}` only controls the rendered content inside a file. Use step-level conditions when skipping an entire action or an optional skeleton source; use in-file blocks when only part of the content needs to change.
 
-## 8. Xử lý cú pháp trùng với GitHub Actions
+## 8. Handling Syntax Collisions with GitHub Actions
 
-Một số file trong skeleton có cú pháp riêng trùng với cú pháp Scaffolder. Ví dụ GitHub Actions dùng `${{ github.sha }}`, `${{ secrets.GITHUB_TOKEN }}` hoặc `${{ matrix.node }}`. Nếu `fetch:template` cố render file workflow như một template, các biểu thức này có thể bị hiểu nhầm là biến của Scaffolder.
+Some skeleton files have their own syntax that overlaps with Scaffolder syntax. For example, GitHub Actions uses `${{ github.sha }}`, `${{ secrets.GITHUB_TOKEN }}`, or `${{ matrix.node }}`. If `fetch:template` tries to render the workflow file as a template, these expressions can be misinterpreted as Scaffolder variables.
 
-### Giữ nguyên nội dung bằng copyWithoutTemplating
+### Preserving Content with copyWithoutTemplating
 
 ```yaml
 steps:
@@ -377,34 +377,34 @@ steps:
         - .github/workflows/*.yaml
 ```
 
-Các file khớp glob sẽ được sao chép mà không render nội dung, nhưng đường dẫn của chúng vẫn được render. Đây là lựa chọn phù hợp khi muốn giữ nguyên biểu thức GitHub Actions.
+Files matching the glob are copied without rendering their content, while their paths are still rendered. This is the right option when preserving GitHub Actions expressions.
 
-### Chỉ render file có extension được chọn
+### Rendering Only Files with a Selected Extension
 
-Input `templateFileExtension` có thể giới hạn việc render nội dung vào một extension cụ thể; đặt `true` sẽ dùng extension mặc định `.njk`. Cách này hữu ích khi muốn chủ động đánh dấu file nào là template. Kiểm tra tên file đầu ra trong dry run để bảo đảm cấu trúc sau render đúng như dự kiến.
+The `templateFileExtension` input can restrict content rendering to a specific extension; setting it to `true` uses the default `.njk` extension. This approach is useful when you want to explicitly mark which files are templates. Verify output file names in a dry run to ensure the post-render structure matches expectations.
 
-`copyWithoutTemplating` và `templateFileExtension` giải quyết hai nhu cầu khác nhau. Chọn một quy ước thống nhất trong skeleton để người duy trì biết file nào được render.
+`copyWithoutTemplating` and `templateFileExtension` solve two different needs. Choose a consistent convention in the skeleton so maintainers know which files are rendered.
 
-Không dùng `copyWithoutRender` trong template mới. Tùy chọn cũ này đã được thay bằng `copyWithoutTemplating` và bị loại bỏ từ Backstage 1.40.
+Do not use `copyWithoutRender` in new templates. This legacy option was replaced by `copyWithoutTemplating` and removed in Backstage 1.40.
 
-## 9. Các tùy chọn quan trọng của fetch:template
+## 9. Important Options of fetch:template
 
-| Input | Công dụng | Khi nào dùng |
+| Input | Purpose | When to Use |
 | --- | --- | --- |
-| `url` | Đường dẫn tương đối hoặc URL tuyệt đối tới thư mục skeleton | Bắt buộc |
-| `values` | Dữ liệu truyền cho template engine | Khi skeleton cần thay thế tham số |
-| `targetPath` | Thư mục đích trong workspace; mặc định là root workspace | Khi muốn đặt skeleton vào thư mục con |
-| `copyWithoutTemplating` | Glob các file/thư mục cần giữ nguyên nội dung | File chứa cú pháp riêng như GitHub Actions |
-| `templateFileExtension` | Giới hạn file được render theo extension | Khi skeleton có quy ước file template riêng |
-| `replace` | Cho phép thay file đã tồn tại ở target path thay vì bỏ qua file trùng | Khi nhiều bước ghi vào cùng workspace và cần ghi đè có chủ đích |
-| `trimBlocks` | Bỏ newline đầu tiên sau block template | Khi cần kiểm soát khoảng trắng |
-| `lstripBlocks` | Loại bỏ khoảng trắng đầu dòng trước block | Khi block điều kiện/vòng lặp làm lệch indent |
-| `cookiecutterCompat` | Bật tương thích với một số template Cookiecutter cũ | Khi di chuyển template legacy |
-| `token` | Token tùy chọn dùng để xác thực khi đọc nguồn | Khi nguồn yêu cầu credential theo cấu hình |
+| `url` | Relative path or absolute URL to the skeleton directory | Required |
+| `values` | Data passed to the template engine | When the skeleton needs parameter substitution |
+| `targetPath` | Destination directory in workspace; defaults to workspace root | When placing skeleton into a subdirectory |
+| `copyWithoutTemplating` | Glob of files/directories whose content should be preserved as-is | Files containing native syntax such as GitHub Actions |
+| `templateFileExtension` | Restrict rendered files by extension | When the skeleton follows a dedicated template file convention |
+| `replace` | Allow replacing existing files at target path instead of skipping duplicates | When multiple steps write to the same workspace and deliberate overwrite is needed |
+| `trimBlocks` | Remove the first newline after a template block | When whitespace control is needed |
+| `lstripBlocks` | Strip leading whitespace before a block | When conditional/loop blocks skew indentation |
+| `cookiecutterCompat` | Enable compatibility with some legacy Cookiecutter templates | When migrating legacy templates |
+| `token` | Optional token used to authenticate when reading source | When source requires credentials per configuration |
 
-### targetPath và workspace
+### targetPath and Workspace
 
-Mặc định, file được ghi vào root workspace của task. Nếu đặt `targetPath: ./service`, kết quả được đặt trong thư mục `service` bên trong workspace. Những step sau có thể dùng chung workspace này.
+By default, files are written to the task workspace root. If `targetPath: ./service` is set, results are placed in the `service` directory inside the workspace. Subsequent steps can share this workspace.
 
 ```yaml
 steps:
@@ -417,11 +417,11 @@ steps:
         componentName: ${{ parameters.componentName }}
 ```
 
-Khi publish, hãy xác nhận action publish lấy đúng thư mục đã sinh. Đừng đặt target path tùy tiện nếu bước publish giả định file nằm ở root.
+When publishing, confirm that the publish action picks up the generated directory properly. Do not set `targetPath` arbitrarily if the publish step assumes files are at the root.
 
-### replace và nhiều bước fetch
+### replace and Multiple Fetch Steps
 
-Nếu hai step cùng ghi một đường dẫn, hãy kiểm tra xung đột file. Mặc định, file đã tồn tại có thể được giữ nguyên thay vì ghi đè. Chỉ bật `replace: true` khi chủ đích là thay file đích:
+If two steps write to the same path, check for file conflicts. By default, existing files may be preserved rather than overwritten. Only enable `replace: true` when the intent is to replace the target file:
 
 ```yaml
 - id: fetchOverrides
@@ -434,11 +434,11 @@ Nếu hai step cùng ghi một đường dẫn, hãy kiểm tra xung đột file
       componentName: ${{ parameters.componentName }}
 ```
 
-Ghi đè có thể làm mất nội dung đã được step trước tạo ra. Hãy kiểm tra thứ tự step, target path và file trùng trong dry run.
+Overwriting can erase content generated by an earlier step. Check step order, target paths, and duplicate files in a dry run.
 
-## 10. Ví dụ end-to-end cho Node.js service
+## 10. End-to-End Example for a Node.js Service
 
-Ví dụ sau kết hợp form, fetch skeleton, publish GitHub và đăng ký Catalog. Đây là một Template minh họa; các action publish cần module SCM tương ứng và integration credential được cấu hình trong Backstage.
+The following example combines the form, skeleton fetch, GitHub publish, and Catalog registration. This is an illustrative Template; publish actions require the corresponding SCM module and integration credentials configured in Backstage.
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
@@ -446,7 +446,7 @@ kind: Template
 metadata:
   name: node-service
   title: Node.js Service
-  description: Tạo service Node.js theo chuẩn Platform Engineering
+  description: Create a Node.js service following Platform Engineering standards
   tags:
     - nodejs
     - service
@@ -454,7 +454,7 @@ spec:
   owner: group:default/platform-engineering
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service Information
       required:
         - componentName
         - description
@@ -523,7 +523,7 @@ spec:
         entityRef: ${{ steps['register'].output.entityRef }}
 ```
 
-Trong thư mục `template/`, các file cần thay thế có thể dùng những biến đã ánh xạ:
+Inside `template/`, files needing substitution can use the mapped variables:
 
 ```text
 template/
@@ -537,7 +537,7 @@ template/
         └── ci.yml
 ```
 
-Ví dụ `catalog-info.yaml`:
+Example `catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -553,9 +553,9 @@ spec:
   owner: ${{ values.owner }}
 ```
 
-Trong một ứng dụng thực tế, annotation repository nên được tạo từ giá trị repository đã phân tích hoặc output của bước publish. Không suy ra GitHub project slug từ component name nếu quy ước repository của tổ chức cho phép owner hoặc repository name khác nhau.
+In a real-world application, repository annotations should be derived from parsed repository values or the output of the publish step. Do not infer a GitHub project slug from the component name if your organization's repository conventions allow owner or repository names to differ.
 
-Ví dụ `package.json`:
+Example `package.json`:
 
 ```json
 {
@@ -569,7 +569,7 @@ Ví dụ `package.json`:
 }
 ```
 
-Ví dụ `.github/workflows/ci.yml` có biểu thức GitHub Actions:
+Example `.github/workflows/ci.yml` containing a GitHub Actions expression:
 
 ```yaml
 name: CI
@@ -585,21 +585,21 @@ jobs:
         run: echo "Commit ${{ github.sha }}"
 ```
 
-Do file workflow nằm trong `copyWithoutTemplating`, biểu thức `${{ github.sha }}` được giữ nguyên cho GitHub Actions. Sau khi fetch, step publish tạo repository và step register dùng output repository để đăng ký file `catalog-info.yaml` vào Catalog.
+Because the workflow file is matched by `copyWithoutTemplating`, the `${{ github.sha }}` expression is preserved for GitHub Actions. After fetching, the publish step creates the repository, and the register step uses the repository output to register `catalog-info.yaml` in the Catalog.
 
-## 11. Bảo vệ dữ liệu đầu vào và bí mật
+## 11. Protecting Input Data and Secrets
 
-Các giá trị trong biểu mẫu có thể được người dùng kiểm soát. Khi chúng được ghi vào source code hoặc cấu hình, cần xử lý như dữ liệu không đáng tin cậy.
+Form values can be controlled by users. When they are written into source code or configuration, treat them as untrusted data.
 
-1. **Validate tên và đường dẫn:** dùng `pattern`, `minLength`, `maxLength`, enum hoặc picker; không nhận đường dẫn tùy ý cho `url` và `targetPath`.
-2. **Escape theo định dạng đích:** dùng serialization phù hợp cho YAML/JSON; không nối chuỗi tự do vào cấu trúc có dấu nháy hoặc ký tự điều khiển.
-3. **Không đưa secret vào values:** mọi giá trị trong `values` có thể được render vào file và sau đó publish lên SCM.
-4. **Dùng secret context cho credential:** secret field được khai báo qua cơ chế Secret hoặc secret schema và được truyền cho action bằng `secrets.*`; không đưa secret vào source file.
-5. **Giới hạn nguồn skeleton:** chỉ lấy skeleton từ repository/path được tin cậy và có review.
-6. **Kiểm soát quyền SCM:** cấp credential tối thiểu cho đọc skeleton và publish; khi yêu cầu user-provided credentials, kiểm tra cấu hình Scaffolder tương ứng.
-7. **Kiểm tra output trước publish:** bảo đảm không có token, password, private key hoặc dữ liệu nội bộ bị render vào file.
+1. **Validate names and paths:** use `pattern`, `minLength`, `maxLength`, `enum`, or pickers; do not accept arbitrary paths for `url` and `targetPath`.
+2. **Escape for the target format:** use proper serialization for YAML/JSON; do not concatenate arbitrary strings into structures containing quotes or control characters.
+3. **Do not put secrets into values:** any value in `values` can be rendered into files and subsequently published to SCM.
+4. **Use the secret context for credentials:** secret fields are declared via the Secret mechanism or secrets schema and passed to actions via `secrets.*`; do not put secrets into source files.
+5. **Restrict skeleton sources:** fetch skeletons only from trusted, reviewed repositories/paths.
+6. **Control SCM permissions:** grant least-privilege credentials for reading skeletons and publishing; when user-provided credentials are required, verify the corresponding Scaffolder configuration.
+7. **Inspect output before publishing:** ensure no tokens, passwords, private keys, or internal data are rendered into files.
 
-Ví dụ secret không được truyền qua `values`:
+Example of a secret not passed through `values`:
 
 ```yaml
 parameters:
@@ -618,121 +618,121 @@ steps:
       token: ${{ secrets.apiToken }}
 ```
 
-`example:configure` là action minh họa do tổ chức đăng ký; thay bằng action backend thực tế đã cài và kiểm tra.
+`example:configure` is an illustrative action registered by the organization; replace it with an actual backend action that is installed and tested.
 
-Secret chỉ nên được chuyển đến action cần sử dụng nó ở backend. Không đặt secret vào `catalog-info.yaml`, README, package manifest hoặc bất kỳ file nào sẽ publish.
+Secrets should only be passed to the backend action that needs them. Do not place secrets into `catalog-info.yaml`, README, package manifests, or any file that will be published.
 
-## 12. Kiểm thử kết quả render
+## 12. Testing Rendered Output
 
-Template cần được kiểm tra trước khi cung cấp cho developer. Backstage có Template Editor để tải thư mục template, xem biểu mẫu, chạy dry run và quan sát file kết quả cùng log từng action. Trang mặc định thường là `/create/edit`.
+Templates must be tested before being offered to developers. Backstage includes a Template Editor to load a template directory, preview the form, run a dry run, and inspect the resulting files along with per-action logs. The default route is usually `/create/edit`.
 
-Quy trình kiểm thử:
+Testing procedure:
 
-1. Mở Template Editor và nạp thư mục chứa `template.yaml` cùng skeleton.
-2. Kiểm tra các trang biểu mẫu, required field, default, pattern và picker.
-3. Chạy với một bộ tham số hợp lệ.
-4. Mở kết quả dry run, kiểm tra cây file và nội dung đã render.
-5. Kiểm tra tên file/thư mục có chứa giá trị đúng.
-6. Kiểm tra file workflow có giữ nguyên biểu thức GitHub Actions.
-7. Chạy với giá trị biên: tên tối đa, description có dấu hai chấm, dấu nháy, Unicode và giá trị boolean `false`.
-8. Chạy với dữ liệu không hợp lệ để xác nhận schema chặn trước khi tạo task.
-9. Kiểm tra không có placeholder Scaffolder chưa được thay thế, ngoại trừ cú pháp được cố ý giữ lại.
-10. Chỉ sau khi render đúng mới kiểm tra publish và Catalog registration.
+1. Open the Template Editor and load the directory containing `template.yaml` and the skeleton.
+2. Inspect the form pages, required fields, defaults, patterns, and pickers.
+3. Run with a valid set of parameters.
+4. Open the dry-run result and verify the file tree and rendered contents.
+5. Verify file/directory names contain the expected values.
+6. Verify workflow files preserve GitHub Actions expressions.
+7. Run with boundary values: max-length name, description containing colons, quotes, Unicode, and boolean `false`.
+8. Run with invalid data to confirm the schema blocks submission before creating a task.
+9. Verify no unreplaced Scaffolder placeholders remain, except intentionally preserved syntax.
+10. Only after rendering is verified should you test publishing and Catalog registration.
 
-### Ma trận kiểm thử gợi ý
+### Suggested Test Matrix
 
-| ID | Đầu vào/tình huống | Kết quả mong đợi |
+| ID | Input / Scenario | Expected Result |
 | --- | --- | --- |
-| FT-01 | Tên service hợp lệ `invoice-api` | Tên được thay vào file và đường dẫn |
-| FT-02 | Tên bắt đầu bằng số hoặc chứa dấu cách | Form validation từ chối |
-| FT-03 | Description chứa dấu hai chấm và dấu nháy | YAML đầu ra vẫn parse được |
-| FT-04 | Owner chọn Group có thật | `catalog-info.yaml` có owner reference đúng |
-| FT-05 | Boolean là `false` | Block điều kiện không render phần bật tính năng |
-| FT-06 | Array có nhiều môi trường | Vòng lặp tạo đủ các phần tử |
-| FT-07 | GitHub workflow chứa `${{ github.sha }}` | Biểu thức được giữ nguyên |
-| FT-08 | Hai step ghi trùng file | Kết quả đúng theo quy tắc replace/skip đã chọn |
-| FT-09 | Skeleton có file rỗng hoặc thiếu | Dry run thể hiện lỗi hoặc file thiếu để sửa |
-| FT-10 | Input chứa chuỗi giống đường dẫn traversal | Schema từ chối hoặc không thể ghi ra ngoài workspace |
-| FT-11 | Secret được nhập | Secret không xuất hiện trong file sinh ra hoặc log |
-| FT-12 | Nguồn skeleton không truy cập được | Task báo lỗi fetch, không publish output dở dang |
+| FT-01 | Valid service name `invoice-api` | Name is substituted into files and paths |
+| FT-02 | Name starting with a digit or containing spaces | Form validation rejects it |
+| FT-03 | Description containing colons and quotes | Output YAML still parses cleanly |
+| FT-04 | Owner selects an existing Group | `catalog-info.yaml` has the correct owner reference |
+| FT-05 | Boolean is `false` | Conditional block does not render the enabled feature section |
+| FT-06 | Array with multiple environments | Loop generates all items |
+| FT-07 | GitHub workflow containing `${{ github.sha }}` | Expression is preserved intact |
+| FT-08 | Two steps write to the same file | Result follows the chosen replace/skip rule |
+| FT-09 | Skeleton has an empty or missing file | Dry run shows error or missing file to fix |
+| FT-10 | Input contains path-traversal-like string | Schema rejects it or it cannot write outside workspace |
+| FT-11 | Secret is entered | Secret does not appear in generated files or logs |
+| FT-12 | Skeleton source is unreachable | Task reports fetch error and does not publish partial output |
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| File vẫn còn `${{ values.name }}` | Chưa truyền key tương ứng vào `values` hoặc sai tên biến | Đối chiếu mapping giữa Template YAML và skeleton |
-| Dùng `parameters.name` trong skeleton nhưng không được thay | Sai context | Dùng `values.name` trong file được fetch |
-| File YAML sau render không hợp lệ | Chuỗi có dấu nháy, dấu hai chấm hoặc xuống dòng chưa được serialize | Dùng filter phù hợp như `dump` và kiểm tra YAML output |
-| GitHub workflow bị lỗi expression | `fetch:template` đã xử lý cú pháp GitHub Actions | Dùng `copyWithoutTemplating` hoặc quy ước extension |
-| Tên file/thư mục không được thay | Giá trị path không đúng cú pháp hoặc path không nằm trong skeleton | Kiểm tra path thực tế và dry-run output |
-| File cũ không được ghi đè | File đã tồn tại ở targetPath và `replace` chưa bật | Sửa thứ tự step hoặc bật replace có chủ đích |
-| Không đọc được skeleton remote | SCM integration, token, host hoặc quyền đọc chưa đúng | Kiểm tra UrlReader và credential SCM |
-| Biểu mẫu không chấp nhận giá trị | JSON Schema required/pattern/enum không khớp | Kiểm tra schema và dữ liệu thực tế |
-| Action báo thiếu `values` | Template không ánh xạ tham số cần thiết | Bổ sung key trong input values |
-| Template Cookiecutter cũ render sai | Template dùng cú pháp hoặc biến tương thích Cookiecutter | Chỉ bật cookiecutterCompat khi đang migration và kiểm thử lại |
+| File still contains `${{ values.name }}` | Corresponding key was not passed into `values` or variable name typo | Cross-check mapping between Template YAML and skeleton |
+| Used `parameters.name` in skeleton and it was not replaced | Wrong context | Use `values.name` in fetched files |
+| Rendered YAML file is invalid | String with quotes, colons, or newlines was not serialized | Use an appropriate filter such as `dump` and check YAML output |
+| GitHub workflow has expression errors | `fetch:template` processed GitHub Actions syntax | Use `copyWithoutTemplating` or an extension convention |
+| File/directory name not replaced | Path expression syntax wrong or path not in skeleton | Check actual path and dry-run output |
+| Old file was not overwritten | File already exists at `targetPath` and `replace` is not enabled | Adjust step order or enable `replace` intentionally |
+| Cannot read remote skeleton | Incorrect SCM integration, token, host, or read permission | Check `UrlReader` and SCM credentials |
+| Form rejects value | JSON Schema `required`/`pattern`/`enum` mismatch | Check schema and actual data |
+| Action reports missing `values` | Template did not map required parameters | Add the missing keys in `input.values` |
+| Legacy Cookiecutter template renders incorrectly | Template uses Cookiecutter-compatible syntax or variables | Enable `cookiecutterCompat` only during migration and retest |
 
-Khi debug, nên kiểm tra lần lượt biểu mẫu, input của action, nguồn skeleton, nội dung render và workspace. Đừng bắt đầu bằng cách sửa file đã publish nếu lỗi xuất phát từ mapping hoặc skeleton nguồn.
+When debugging, inspect the form, action inputs, skeleton source, rendered content, and workspace in order. Do not start by patching already-published files if the error originates from the mapping or source skeleton.
 
-## 14. Quy trình phát triển và bảo trì skeleton
+## 14. Process for Developing and Maintaining Skeletons
 
-Một quy trình duy trì hiệu quả có thể gồm:
+An effective maintenance workflow can include:
 
-1. Xác định golden path: loại service, ngôn ngữ, cấu trúc repository và công cụ bắt buộc.
-2. Tách giá trị tùy biến khỏi phần chuẩn: tên, owner, mô tả, runtime option.
-3. Khai báo schema và validation cho mọi giá trị người dùng có thể nhập.
-4. Viết skeleton với biến nhất quán và quy ước file được render/giữ nguyên.
-5. Dùng Template Editor để dry run với bộ dữ liệu đại diện và dữ liệu biên.
-6. Review file sinh ra như review source code bình thường.
-7. Publish vào repository quản lý template và đăng ký Template entity trong Catalog.
-8. Theo dõi task failure, thời gian chạy, chất lượng repository được tạo và phản hồi developer.
-9. Phiên bản hóa thay đổi có ảnh hưởng tới repository mới được sinh ra.
-10. Cập nhật template theo cùng quy trình review, kiểm thử và phát hành của Platform Engineering.
+1. Define the golden path: service type, language, repository structure, and mandatory tooling.
+2. Separate customizable values from standard parts: name, owner, description, runtime options.
+3. Declare schema and validation for all values users can enter.
+4. Write the skeleton with consistent variables and a clear convention for rendered/preserved files.
+5. Use the Template Editor to dry run with representative and boundary datasets.
+6. Review generated files just like regular source code.
+7. Publish to the template management repository and register the Template entity in the Catalog.
+8. Monitor task failures, runtimes, quality of generated repositories, and developer feedback.
+9. Version changes that affect newly generated repositories.
+10. Update templates using the same Platform Engineering review, testing, and release workflow.
 
-Skeleton là hợp đồng tạo mã nguồn giữa nhóm Platform và các nhóm phát triển. Nếu đổi tên biến hoặc cấu trúc file, hãy đánh giá ảnh hưởng tới những Template YAML đang dùng skeleton đó.
+A skeleton is a code-generation contract between the Platform team and development teams. If renaming variables or restructuring files, assess the impact on all Template YAMLs using that skeleton.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-**Bối cảnh:** nhóm Platform Engineering muốn cung cấp Template tạo Node.js service. Developer nhập tên service, mô tả, owner và repository đích. Scaffolder phải tạo mã nguồn, Catalog descriptor và README theo dữ liệu nhập.
+**Context:** The Platform Engineering team wants to provide a Template to create a Node.js service. Developers enter the service name, description, owner, and target repository. Scaffolder must generate the source code, Catalog descriptor, and README from the inputs.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo thư mục Template với `template.yaml` và thư mục `template/` chứa `catalog-info.yaml`, `package.json`, `README.md`, source code và workflow CI.
-2. Khai báo JSON Schema cho `componentName`, `description`, `owner` và `repoUrl`.
-3. Thêm validation cho tên service bằng pattern và giới hạn độ dài.
-4. Dùng `OwnerPicker` và `RepoUrlPicker` cho các giá trị phù hợp.
-5. Viết step `fetch:template` với `url: ./template` và ánh xạ tất cả dữ liệu cần thiết qua `values`.
-6. Thay thế tham số trong nội dung `catalog-info.yaml`, `package.json` và `README.md`.
-7. Bổ sung ít nhất một ví dụ render tên thư mục theo `values.componentName`.
-8. Bảo vệ workflow GitHub Actions bằng `copyWithoutTemplating`.
-9. Chạy Template Editor dry run và xác minh cây file, nội dung, YAML/JSON và placeholder.
-10. Thêm bước publish và catalog register; kiểm tra output link repository và entity.
+1. Create a Template directory with `template.yaml` and a `template/` directory containing `catalog-info.yaml`, `package.json`, `README.md`, source code, and a CI workflow.
+2. Declare JSON Schema for `componentName`, `description`, `owner`, and `repoUrl`.
+3. Add validation for the service name using a `pattern` and length limits.
+4. Use `OwnerPicker` and `RepoUrlPicker` for the appropriate fields.
+5. Write a `fetch:template` step with `url: ./template` and map all needed data via `values`.
+6. Substitute parameters inside `catalog-info.yaml`, `package.json`, and `README.md`.
+7. Add at least one example of rendering a directory name using `values.componentName`.
+8. Protect the GitHub Actions workflow using `copyWithoutTemplating`.
+9. Run a Template Editor dry run and verify the file tree, contents, YAML/JSON validity, and placeholders.
+10. Add publish and catalog register steps; verify repository and entity output links.
 
-**Tiêu chí hoàn thành:** form validate đầu vào; skeleton được fetch đúng; giá trị parameters được truyền qua values; file và directory names được render; cú pháp GitHub Actions được giữ nguyên; không có secret bị ghi vào source; output có thể publish và đăng ký Catalog.
+**Completion Criteria:** The form validates input; the skeleton is fetched properly; parameter values are passed via `values`; file and directory names are rendered; GitHub Actions syntax is preserved; no secrets are written into source files; output can be published and registered in the Catalog.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. `fetch:template` thực hiện những công việc nào và không thực hiện công việc nào?
-2. Vì sao Template YAML dùng `parameters.*` còn file skeleton dùng `values.*`?
-3. Tham số từ biểu mẫu được truyền vào skeleton bằng input nào?
-4. Một biểu thức đơn lẻ có giữ kiểu boolean hoặc array không?
-5. `targetPath` ảnh hưởng tới vị trí file trong workspace ra sao?
-6. Khi nào nên dùng `copyWithoutTemplating`?
-7. Vì sao biểu thức GitHub Actions có thể bị Scaffolder xử lý nhầm?
-8. Vì sao không đưa secret vào `values`?
-9. `replace` ảnh hưởng thế nào khi nhiều step ghi cùng một workspace?
-10. Template Editor dry run giúp kiểm tra những gì trước khi publish?
+1. What tasks does `fetch:template` perform and what does it not perform?
+2. Why does Template YAML use `parameters.*` while skeleton files use `values.*`?
+3. Which input passes parameters from the form into the skeleton?
+4. Does a standalone expression preserve boolean or array types?
+5. How does `targetPath` affect file placement in the workspace?
+6. When should `copyWithoutTemplating` be used?
+7. Why can GitHub Actions expressions be mistakenly processed by Scaffolder?
+8. Why must secrets not be placed into `values`?
+9. How does `replace` affect multiple steps writing to the same workspace?
+10. What does the Template Editor dry run help verify before publishing?
 
-**Gợi ý:** fetch action lấy skeleton, render đường dẫn/nội dung và ghi workspace; nó không publish hoặc register; parameters thuộc Template YAML còn values thuộc skeleton; values là cầu nối; biểu thức đơn giữ kiểu; targetPath là thư mục đích; copyWithoutTemplating bảo toàn nội dung; GitHub Actions dùng cùng delimiter; values có thể bị ghi ra repository; replace cho phép ghi đè file đích; dry run hiển thị cây file và log action.
+**Hints:** The fetch action retrieves the skeleton, renders paths/contents, and writes to the workspace; it does not publish or register; `parameters` belongs to Template YAML while `values` belongs to the skeleton; `values` is the bridge; standalone expressions preserve type; `targetPath` is the destination directory; `copyWithoutTemplating` preserves content; GitHub Actions uses the same delimiter; `values` can be written out to the repository; `replace` allows overwriting target files; dry run displays the file tree and action logs.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage – Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — parameters, steps, values, output và cú pháp templating.
-- [Backstage – Adding your own Templates](https://backstage.io/docs/next/features/software-templates/adding-templates/) — cấu trúc Template entity, template.yaml và thư mục skeleton.
-- [Backstage – Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — các action fetch, publish và register.
-- [Backstage – fetch:template API](https://backstage.io/api/next/functions/_backstage_plugin-scaffolder-backend.index.createFetchTemplateAction.html) — input url, values, targetPath, copyWithoutTemplating, replace và các tùy chọn render.
-- [Backstage – Templating Extensions](https://backstage.io/docs/features/software-templates/templating-extensions/) — filter và global có sẵn, cách mở rộng Nunjitsu.
-- [Nunjitsu Compatibility](https://github.com/Rugvip/nunjitsu/blob/main/docs/compatibility.md) — cú pháp được hỗ trợ và giới hạn tương thích Nunjucks.
-- [Backstage – Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — SCM integration, secrets và cấu hình Scaffolder.
-- [Backstage v1.40 Release Notes](https://backstage.io/docs/releases/v1.40.0/) — loại bỏ tùy chọn copyWithoutRender và thay bằng copyWithoutTemplating.
+- [Backstage – Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/) — parameters, steps, values, output, and templating syntax.
+- [Backstage – Adding your own Templates](https://backstage.io/docs/next/features/software-templates/adding-templates/) — Template entity structure, `template.yaml`, and skeleton directory.
+- [Backstage – Built-in Actions](https://backstage.io/docs/features/software-templates/builtin-actions/) — fetch, publish, and register actions.
+- [Backstage – fetch:template API](https://backstage.io/api/next/functions/_backstage_plugin-scaffolder-backend.index.createFetchTemplateAction.html) — `url`, `values`, `targetPath`, `copyWithoutTemplating`, `replace`, and render options.
+- [Backstage – Templating Extensions](https://backstage.io/docs/features/software-templates/templating-extensions/) — built-in filters and globals, extending Nunjitsu.
+- [Nunjitsu Compatibility](https://github.com/Rugvip/nunjitsu/blob/main/docs/compatibility.md) — supported syntax and Nunjucks compatibility limits.
+- [Backstage – Software Template Configuration](https://backstage.io/docs/features/software-templates/configuration/) — SCM integrations, secrets, and Scaffolder configuration.
+- [Backstage v1.40 Release Notes](https://backstage.io/docs/releases/v1.40.0/) — removal of `copyWithoutRender` option in favor of `copyWithoutTemplating`.
 
-Ví dụ trong bài dùng cú pháp Template v1beta3 và action fetch:template hiện hành. Package, action, field extension và API có thể thay đổi theo release Backstage; hãy đối chiếu tài liệu đúng phiên bản trước khi đưa skeleton vào sử dụng.
+The examples in this lesson use current Template `v1beta3` syntax and the `fetch:template` action. Packages, actions, field extensions, and APIs may change across Backstage releases; check the documentation for your exact version before putting skeletons into production.

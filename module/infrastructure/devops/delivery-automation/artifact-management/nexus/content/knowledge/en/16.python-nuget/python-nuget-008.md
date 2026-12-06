@@ -1,38 +1,38 @@
-# Kiểm chứng tải phụ thuộc của Python và .NET từ môi trường sạch
+# Verifying Python and .NET Dependency Downloads from a Clean Environment
 
-## 1. Mục tiêu và tiêu chuẩn kiểm chứng
+## 1. Objectives and Verification Standards
 
-Sonatype Nexus Repository có thể làm điểm tập trung phân phối dependency cho nhiều hệ sinh thái. Với Python, Nexus thường cung cấp PyPI hosted/proxy/group; với .NET, Nexus có thể cung cấp NuGet hosted/proxy/group. Developer và CI cấu hình pip hoặc NuGet client để tải package qua endpoint được tổ chức phê duyệt.
+Sonatype Nexus Repository can serve as a centralized dependency distribution point across ecosystems. For Python, Nexus typically provides PyPI hosted/proxy/group repositories; for .NET, Nexus can provide NuGet hosted/proxy/group repositories. Developers and CI configure pip or NuGet clients to fetch packages through organization-approved endpoints.
 
-Một phép thử restore thành công trên máy developer chưa đủ chứng minh Nexus đang phục vụ dependency. Máy đó có thể đã có package trong cache, dùng cấu hình registry khác, hoặc restore trực tiếp từ nguồn công khai. Muốn xác minh đúng luồng, cần tạo **môi trường sạch có kiểm soát** và thu thập bằng chứng về nguồn tải.
+A successful restore test on a developer's machine is not enough to prove Nexus is serving dependencies. That machine may already have packages cached, use a different registry configuration, or restore directly from public sources. To verify the actual flow, you must create a **controlled clean environment** and collect evidence of the download source.
 
-Bài học này hướng dẫn:
-1. Phân biệt môi trường sạch, cache cục bộ và cache phía Nexus.
-2. Chuẩn bị PyPI và NuGet repository phù hợp trong Nexus.
-3. Cấu hình pip và NuGet source/feed tường minh.
-4. Chạy restore trong venv/container hoặc package cache mới.
-5. Xác minh version, source URL, checksum/integrity và dependency graph.
-6. Chẩn đoán authentication, TLS, 404, source mapping và cache.
-7. Đưa phép thử vào CI để phát hiện sớm việc bỏ qua Nexus.
+This lesson guides you through:
+1. Distinguishing a clean environment, local caches, and Nexus-side caches.
+2. Preparing appropriate PyPI and NuGet repositories in Nexus.
+3. Explicitly configuring pip and NuGet sources/feeds.
+4. Running restores in a fresh venv/container or package cache.
+5. Verifying versions, source URLs, checksums/integrity, and dependency graphs.
+6. Diagnosing authentication, TLS, 404, source mapping, and cache issues.
+7. Integrating verification tests into CI to detect Nexus bypass early.
 
-**Phạm vi:** Ví dụ dùng pip/Python và NuGet/.NET SDK với Nexus Repository 3. Tên repository, endpoint, phiên bản công cụ và cú pháp có thể thay đổi theo cấu hình/phiên bản. Các URL nexus.example.org và package minh họa là giả định; hãy dùng endpoint do quản trị Nexus cung cấp.
+**Scope:** Examples use pip/Python and NuGet/.NET SDK with Nexus Repository 3. Repository names, endpoints, tool versions, and syntax may vary by configuration/version. `nexus.example.org` URLs and sample packages are illustrative; use endpoints provided by your Nexus administrator.
 
-## 2. “Môi trường sạch” nghĩa là gì?
+## 2. What Does "Clean Environment" Mean?
 
-Môi trường sạch là môi trường thử nghiệm không mang theo trạng thái dependency có thể che khuất kết quả. Có thể dùng container mới, VM mới, runner ephemeral hoặc thư mục package cache tạm thời. Venv Python mới cô lập package đã cài; thư mục NuGet global packages mới giúp kiểm tra .NET restore từ đầu.
+A clean environment is a test environment carrying no prior dependency state that could mask results. You can use a fresh container, fresh VM, ephemeral runner, or a temporary package cache directory. A new Python venv isolates installed packages; a new NuGet global packages directory verifies .NET restores from scratch.
 
-Tuy nhiên, **môi trường sạch ở client không có nghĩa toàn bộ hệ thống chưa từng cache**. Nexus proxy có thể đã cache package từ upstream; DNS, HTTP proxy, CDN và upstream cũng có trạng thái riêng.
+However, **a clean client environment does not mean the entire system has never cached anything**. The Nexus proxy may already cache packages from upstream; DNS, HTTP proxies, CDNs, and upstreams also maintain their own state.
 
-| Mục tiêu | Cần cô lập hoặc quan sát |
+| Goal | What to Isolate or Observe |
 | --- | --- |
-| Kiểm tra client cài package từ đầu | venv mới và pip cache riêng hoặc tắt cache pip |
-| Kiểm tra .NET thực sự tải package | NuGet global packages directory riêng và HTTP cache được xử lý |
-| Kiểm tra client dùng Nexus | Index/source URL tường minh và log restore |
-| Kiểm tra Nexus proxy truy cập upstream | Nexus proxy logs/cache state và bằng chứng request outbound |
-| Kiểm tra byte đúng | Version, archive, hash/integrity và lockfile |
-| Kiểm tra tính tái lập CI | Runner mới, toolchain cố định và dependency lock/pin |
+| Verify client installs packages from scratch | Fresh venv and separate pip cache or disable pip cache |
+| Verify .NET actually downloads packages | Separate NuGet global packages directory and handled HTTP cache |
+| Verify client uses Nexus | Explicit index/source URL and restore logs |
+| Verify Nexus proxy reaches upstream | Nexus proxy logs/cache state and outbound request evidence |
+| Verify exact bytes | Version, archive, hash/integrity, and lockfile |
+| Verify CI reproducibility | Fresh runner, pinned toolchain, and dependency lock/pinning |
 
-### 2.1. Ba tầng cache
+### 2.1. Three Cache Layers
 
 ```mermaid
 flowchart TD
@@ -45,65 +45,65 @@ flowchart TD
     U --> UC["Upstream/CDN cache"]
 ```
 
-- **Client cache:** pip cache, NuGet global packages, NuGet HTTP cache và package đã cài.
-- **Nexus cache:** metadata, asset proxy đã lấy từ upstream và trạng thái negative cache theo sản phẩm.
-- **Upstream cache:** registry/CDN/mirror của nhà cung cấp.
+- **Client cache:** pip cache, NuGet global packages, NuGet HTTP cache, and installed packages.
+- **Nexus cache:** metadata, proxy assets already fetched from upstream, and product-specific negative cache state.
+- **Upstream cache:** vendor registry/CDN/mirror.
 
-Package đã nằm trong Nexus proxy cache vẫn có thể được phục vụ qua Nexus trong phép thử client sạch. Điều đó chứng minh client lấy qua endpoint Nexus, nhưng **không chứng minh lần thử phát sinh request mới tới upstream**.
+Packages already in the Nexus proxy cache can still be served via Nexus during a clean-client test. That proves the client retrieves through the Nexus endpoint, but **does not prove the test generated a new request to upstream**.
 
-### 2.2. Định nghĩa kết quả thành công
+### 2.2. Defining a Successful Result
 
-Một phép thử nên trả lời được: client dùng phiên bản Python/pip hoặc .NET SDK/NuGet nào; feed URL hiệu lực là gì; package/version nào được resolve; log có request tới Nexus không; có source nào ngoài dự kiến không; archive/hash có khớp lockfile hoặc baseline được duyệt không; cache nào đã được cô lập.
+A verification test should establish: which Python/pip or .NET SDK/NuGet version the client used; what the effective feed URL was; which packages/versions were resolved; whether logs show requests to Nexus; whether any unexpected sources appeared; whether archives/hashes match approved lockfiles or baselines; and which caches were isolated.
 
-Không kết luận “đã dùng Nexus” chỉ từ thông báo build/restore thành công.
+Never conclude "Nexus was used" solely from a build/restore success message.
 
-## 3. Chuẩn bị repository trong Nexus
+## 3. Preparing Repositories in Nexus
 
 ### 3.1. PyPI
 
-| Repository | Loại | Mục đích |
+| Repository | Type | Purpose |
 | --- | --- | --- |
-| pypi-hosted | PyPI hosted | Package Python nội bộ do CI publish |
-| pypi-proxy | PyPI proxy | Cache package từ upstream PyPI hoặc index được duyệt |
-| pypi-all | PyPI group | Endpoint đọc tổng hợp cho developer/CI |
+| pypi-hosted | PyPI hosted | Internal Python packages published by CI |
+| pypi-proxy | PyPI proxy | Caches packages from upstream PyPI or approved indexes |
+| pypi-all | PyPI group | Unified read endpoint for developers/CI |
 
-Tên và khả năng cụ thể tùy Nexus version/edition. Kiểm tra repository format PyPI có trong bản triển khai; không nhầm URL UI với Simple Index URL mà pip cần dùng.
+Exact names and capabilities depend on Nexus version/edition. Check available PyPI repository formats in your deployment; do not confuse the UI URL with the Simple Index URL pip requires.
 
-URL group minh họa:
+Example group URL:
 
 ```text
 https://nexus.example.org/repository/pypi-all/simple/
 ```
 
-Pip dùng Simple Repository API. Endpoint /simple thường là đường dẫn cần thiết cho index; hãy sao chép chính xác URL từ cấu hình/documentation của instance.
+pip uses the Simple Repository API. The `/simple` endpoint is typically the required index path; copy the exact URL from your instance's configuration/documentation.
 
 ### 3.2. NuGet
 
-| Repository | Loại | Mục đích |
+| Repository | Type | Purpose |
 | --- | --- | --- |
-| nuget-hosted | NuGet hosted | Package .NET nội bộ |
-| nuget.org-proxy | NuGet proxy | Cache package từ nuget.org |
-| nuget-all | NuGet group | Endpoint restore tổng hợp |
+| nuget-hosted | NuGet hosted | Internal .NET packages |
+| nuget.org-proxy | NuGet proxy | Caches packages from nuget.org |
+| nuget-all | NuGet group | Unified restore endpoint |
 
-Ví dụ NuGet v3 service index:
+Example NuGet v3 service index:
 
 ```text
 https://nexus.example.org/repository/nuget-all/v3/index.json
 ```
 
-Đây là URL minh họa; endpoint có thể khác theo repository/connector. Client cần service index phù hợp, không phải trang browse package trên UI.
+This is an illustrative URL; endpoints may vary by repository/connector. Clients need the appropriate service index, not the UI package browse page.
 
-### 3.3. Tách endpoint đọc và publish
+### 3.3. Separating Read and Publish Endpoints
 
-Group thường là endpoint đọc. CI publish package Python hoặc NuGet cần dùng hosted endpoint, service account có quyền ghi và policy riêng.
+Groups are normally read endpoints. CI publishing Python or NuGet packages must use hosted endpoints, a service account with write permissions, and dedicated policies.
 
-- pip install / NuGet restore: dùng group hoặc nguồn đọc được duyệt.
-- Python package publish: dùng PyPI hosted và cơ chế upload phù hợp.
-- NuGet push: dùng NuGet hosted endpoint.
-- Không cấp quyền publish vào proxy/group chỉ để sửa lỗi restore.
-- Account restore chỉ cần read; account publish có quyền add/push đúng repository.
+- `pip install` / NuGet restore: use the group or approved read sources.
+- Python package publish: use PyPI hosted and the appropriate upload mechanism.
+- NuGet push: use the NuGet hosted endpoint.
+- Never grant publish permissions on proxies/groups solely to fix restore errors.
+- Restore accounts need read only; publish accounts hold add/push rights on the specific repository.
 
-## 4. Ghi nhận toolchain và cấu hình
+## 4. Recording the Toolchain and Configuration
 
 ### Python
 
@@ -113,7 +113,7 @@ python -m pip --version
 python -m pip config debug
 ```
 
-pip config debug cho biết các tệp cấu hình được phát hiện và nguồn thiết lập. Output có thể chứa URL nội bộ hoặc thông tin xác thực; redaction trước khi lưu artifact CI hoặc chia sẻ.
+`pip config debug` shows detected configuration files and where settings originate. Output may include internal URLs or credentials; redact before storing CI artifacts or sharing.
 
 ### .NET
 
@@ -123,9 +123,9 @@ dotnet --list-sdks
 dotnet nuget list source
 ```
 
-Ghi .NET SDK, runtime, NuGet sources và OS/architecture. Nếu dùng global.json, xác nhận SDK được chọn đúng. NuGet có thể kế thừa cấu hình từ nhiều cấp; restore chịu ảnh hưởng từ cấu hình trong repository, user profile, machine hoặc tham số CLI.
+Record the .NET SDK, runtime, NuGet sources, and OS/architecture. If using `global.json`, confirm the intended SDK is selected. NuGet can inherit configuration across scopes; restores are influenced by repository, user profile, machine settings, or CLI parameters.
 
-Mẫu test record:
+Sample test record:
 
 ```text
 Test ID:
@@ -143,51 +143,51 @@ Start/end time:
 Result and log reference:
 ```
 
-Không ghi token, password, private key hoặc raw Authorization header.
+Never record tokens, passwords, private keys, or raw `Authorization` headers.
 
-## 5. Kiểm chứng Python/pip từ venv mới
+## 5. Verifying Python/pip from a Fresh venv
 
-### 5.1. Tạo virtual environment
+### 5.1. Creating a Virtual Environment
 
-Trong checkout sạch hoặc thư mục thử nghiệm:
+In a clean checkout or test directory:
 
 ```bash
 python -m venv .venv-nexus-test
 ```
 
-Kích hoạt trên Linux/macOS:
+Activate on Linux/macOS:
 
 ```bash
 . .venv-nexus-test/bin/activate
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\.venv-nexus-test\Scripts\Activate.ps1
 ```
 
-Dùng interpreter trong venv:
+Use the interpreter inside the venv:
 
 ```bash
 python -m pip --version
 python -m pip list
 ```
 
-Môi trường mới có thể vẫn chứa pip/setuptools/wheel tùy cách tạo venv. pip list giúp xác nhận trạng thái ban đầu.
+A fresh environment may still contain `pip`/`setuptools`/`wheel` depending on how the venv was created. `pip list` confirms the initial state.
 
-### 5.2. Dùng Nexus index tường minh
+### 5.2. Using the Nexus Index Explicitly
 
-Kiểm tra Simple API:
+Inspect Simple API:
 
 ```bash
 python -m pip index versions requests \
   --index-url https://nexus.example.org/repository/pypi-all/simple/
 ```
 
-Nếu pip version không hỗ trợ pip index hoặc option như ví dụ, dùng lệnh install/download và quan sát log.
+If your pip version does not support `pip index` or the option as shown, use install/download commands and inspect logs.
 
-Cài package qua Nexus:
+Install a package via Nexus:
 
 ```bash
 python -m pip install \
@@ -196,28 +196,28 @@ python -m pip install \
   requests==2.32.3
 ```
 
-Version là ví dụ pin; chọn package/version đã được phê duyệt. --no-cache-dir bỏ qua cache pip cho thao tác này, **không xóa và không bỏ qua Nexus proxy cache**.
+The version is an example pin; select approved packages/versions. `--no-cache-dir` bypasses pip's local cache for this run, **it does not clear or bypass the Nexus proxy cache**.
 
-Trong CI, URL yêu cầu authentication cần dùng credential mechanism được duyệt. Tránh nhúng username/password vào URL command line.
+In CI, URLs requiring authentication must use an approved credential mechanism. Avoid embedding usernames/passwords in command-line URLs.
 
-### 5.3. Kiểm chứng package nội bộ
+### 5.3. Verifying Internal Packages
 
-Một package riêng, ví dụ acme-payment-sdk==1.4.2, nên được kiểm tra qua Nexus group hoặc hosted theo thiết kế. Xác nhận package không vô tình lấy từ public PyPI khi namespace nội bộ bị thiếu.
+Private packages, such as `acme-payment-sdk==1.4.2`, should be tested via the Nexus group or hosted per design. Confirm the package does not accidentally resolve from public PyPI if the internal namespace is absent.
 
-Với package nội bộ cần có namespace thuộc quyền tổ chức, version pin, hosted source được kiểm soát, hash trong requirements/lockfile khi chính sách yêu cầu, kiểm thử cài đặt trong venv mới và log URL tải qua Nexus.
+Internal packages require organization-owned namespaces, pinned versions, controlled hosted sources, hashes in requirements/lockfiles when required by policy, clean-venv install tests, and logs showing download URLs through Nexus.
 
-Không dùng --extra-index-url như cách đơn giản để thêm private index mà không phân tích rủi ro. Pip có thể chọn candidates từ nhiều index theo resolver; package công khai trùng tên private package có thể dẫn tới dependency confusion. Ưu tiên một index tổng hợp được kiểm soát hoặc thiết kế namespace mapping rõ.
+Do not use `--extra-index-url` as a shortcut to add a private index without risk analysis. pip's resolver can select candidates from multiple indexes; a public package sharing the private package's name can lead to dependency confusion. Prefer a single controlled aggregated index or explicit namespace mapping.
 
-### 5.4. Hash và cài đặt có kiểm soát
+### 5.4. Hashes and Controlled Installation
 
-Ví dụ requirements:
+Example requirements:
 
 ```text
 requests==2.32.3 \
     --hash=sha256:REPLACE_WITH_APPROVED_HASH
 ```
 
-Placeholder không phải hash thật. Thay bằng SHA-256 xác minh từ nguồn tin cậy hoặc lockfile đã duyệt. Với wheel/sdist khác nhau hoặc nhiều platform, requirements cần liệt kê hash của artifact hợp lệ tương ứng.
+The placeholder is not a real hash. Replace it with a SHA-256 verified from a trusted source or approved lockfile. With different wheels/sdists or multiple platforms, requirements must list hashes for each valid artifact.
 
 ```bash
 python -m pip install \
@@ -227,9 +227,9 @@ python -m pip install \
   -r requirements.txt
 ```
 
---require-hashes yêu cầu dependency liên quan được pin/hash theo quy tắc pip; file requirements phải bao gồm dependency bắc cầu. Không tự tính hash từ một file không rõ nguồn rồi coi đó là baseline tin cậy.
+`--require-hashes` requires relevant dependencies to be pinned/hashed per pip rules; requirements files must include transitive dependencies. Never compute a hash from an unverified file of unknown origin and treat it as a trusted baseline.
 
-Kiểm tra sau cài:
+Post-install checks:
 
 ```bash
 python -m pip list
@@ -237,11 +237,11 @@ python -m pip check
 python -m pip freeze
 ```
 
-pip check phát hiện một số xung đột dependency; pip freeze ghi version thực tế. Chúng không tự chứng minh nguồn tải.
+`pip check` detects certain dependency conflicts; `pip freeze` records actual installed versions. Neither proves the download source on its own.
 
-## 6. Quan sát nguồn tải thực tế của pip
+## 6. Observing pip's Actual Download Source
 
-### 6.1. Verbose logging
+### 6.1. Verbose Logging
 
 ```bash
 python -m pip install -vvv \
@@ -250,42 +250,42 @@ python -m pip install -vvv \
   requests==2.32.3
 ```
 
-Log verbose thường hiển thị URL index, candidate và thao tác tải. Kiểm tra URL bắt đầu từ host Nexus dự kiến, không có index ngoài thiết kế, version chọn đúng và không có lỗi TLS/auth dẫn tới nguồn fallback.
+Verbose logs generally display index URLs, candidates, and download operations. Verify URLs start with the expected Nexus host, no unintended indexes appear, the selected version is right, and no TLS/auth failures caused fallback.
 
-Pip có thể request simple page, metadata, redirect và wheel/sdist. Nếu Nexus trả link artifact tới hostname khác, xác minh hostname thuộc kiến trúc được duyệt và là hành vi dự kiến của reverse proxy/object storage.
+pip may request simple pages, metadata, redirects, and wheels/sdists. If Nexus returns artifact links pointing to a different hostname, verify that hostname belongs to the approved architecture and represents expected reverse proxy/object storage behavior.
 
-### 6.2. pip cache và Nexus proxy cache
+### 6.2. pip Cache and Nexus Proxy Cache
 
 ```bash
 python -m pip cache dir
 python -m pip cache info
 ```
 
---no-cache-dir giúp không dùng pip cache. Dù vậy Nexus proxy vẫn có thể phục vụ từ cache server. Muốn xác minh Nexus lần đầu lấy từ upstream, quan sát Nexus proxy logs/cache state hoặc dùng package/version thử nghiệm chưa cache theo cách kiểm soát. Không xóa proxy cache production chỉ để tạo cold test.
+`--no-cache-dir` skips pip's client cache. Even so, the Nexus proxy can still serve from its server-side cache. To verify Nexus fetches from upstream on first request, observe Nexus proxy logs/cache state or test an uncached package/version in a controlled manner. Never wipe a production proxy cache merely to run a cold test.
 
-### 6.3. Xác minh cấu hình index
+### 6.3. Verifying Index Configuration
 
 ```bash
 python -m pip config list
 python -m pip config debug
 ```
 
-Ngoài file config, environment variables như PIP_INDEX_URL, PIP_EXTRA_INDEX_URL, PIP_CONFIG_FILE và CLI flags có thể ảnh hưởng. Xác định giá trị hiệu lực và redaction credential.
+Besides config files, environment variables such as `PIP_INDEX_URL`, `PIP_EXTRA_INDEX_URL`, `PIP_CONFIG_FILE`, and CLI flags can take effect. Determine effective values and redact credentials.
 
-## 7. Kiểm chứng .NET/NuGet từ package cache mới
+## 7. Verifying .NET/NuGet from a Fresh Package Cache
 
-### 7.1. Tạo package directory riêng
+### 7.1. Creating an Isolated Package Directory
 
-NuGet lưu package đã giải nén trong global packages folder. Dùng thư mục riêng:
+NuGet stores extracted packages in a global packages folder. Use a dedicated directory:
 
 ```powershell
 $env:NUGET_PACKAGES = Join-Path $PWD ".nuget-packages-nexus-test"
 dotnet nuget locals all --list
 ```
 
-NUGET_PACKAGES chỉ định global packages directory cho process và child process. NuGet còn có HTTP cache riêng; lệnh locals all --list hiển thị vị trí cache. Không xóa global cache dùng chung của máy hoặc runner khác.
+`NUGET_PACKAGES` sets the global packages directory for the process and child processes. NuGet also maintains an HTTP cache; `locals all --list` displays cache paths. Do not clear shared global caches on a machine or other runners.
 
-Tạo NuGet.Config thử nghiệm:
+Create a test `NuGet.Config`:
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -297,11 +297,11 @@ Tạo NuGet.Config thử nghiệm:
 </configuration>
 ```
 
-<clear /> giúp loại nguồn kế thừa trong section packageSources cho cấu hình thử. File NuGet.Config có thể chứa credentials; không commit secrets. Trên CI, tạo file tạm từ template và secret mechanism phù hợp.
+`<clear />` drops inherited sources within `packageSources` for the test config. `NuGet.Config` files can hold credentials; never commit secrets. In CI, generate temporary files from templates and proper secret mechanisms.
 
-### 7.2. Restore với source chỉ định
+### 7.2. Restoring with the Specified Source
 
-Trong project có PackageReference hoặc solution:
+In a project with `PackageReference` or a solution:
 
 ```bash
 dotnet restore ./MySolution.sln \
@@ -310,34 +310,34 @@ dotnet restore ./MySolution.sln \
   --verbosity normal
 ```
 
-Đường dẫn config phải là file test có source Nexus. --configfile dùng file NuGet.Config chỉ định cho restore; cần đưa vào file các source/settings cần thiết. --no-cache yêu cầu NuGet bỏ qua HTTP cache theo semantics của command/client version, nhưng global packages folder vẫn phải được cô lập qua NUGET_PACKAGES.
+The config path must point to the test file containing the Nexus source. `--configfile` instructs restore to use the specified `NuGet.Config`; include all needed sources/settings in it. `--no-cache` directs NuGet to bypass the HTTP cache per command/client semantics, while the global packages folder must still be isolated via `NUGET_PACKAGES`.
 
-Kiểm tra option với SDK đang chạy. Nếu dùng PowerShell, viết lệnh một dòng hoặc dùng continuation phù hợp PowerShell thay vì dấu nối dòng Bash.
+Verify options against the active SDK. In PowerShell, keep commands on one line or use PowerShell line continuation rather than Bash line-continuation backslashes.
 
-### 7.3. Quan sát source và dependency graph
+### 7.3. Observing Sources and Dependency Graph
 
 ```bash
 dotnet nuget list source
 dotnet list ./MySolution.sln package --include-transitive
 ```
 
-Lệnh list package cho biết version direct/transitive theo SDK hỗ trợ; nó không chứng minh nguồn tải. Dùng restore log để xác định NuGet truy cập service index/resource nào và host có phải Nexus dự kiến không.
+`list package` shows direct/transitive versions where supported by the SDK; it does not prove download origin. Use restore logs to inspect which service index/resources NuGet accessed and whether the host matches Nexus.
 
-Nếu restore không tạo request Nexus, kiểm tra project đã restore từ assets/cache sẵn chưa, có target nào không restore package không, và các setting bỏ qua source failure có ảnh hưởng không.
+If restore generates no requests to Nexus, check whether the project already restored from existing assets/caches, whether targets skip package restore, and whether settings ignoring source failures are active.
 
-## 8. NuGet.Config và Package Source Mapping
+## 8. NuGet.Config and Package Source Mapping
 
-### 8.1. Cấu hình nhiều cấp
+### 8.1. Multi-Level Configuration
 
-NuGet có thể đọc NuGet.Config từ các cấp như solution/project directory, user profile và machine-level config. Các giá trị được hợp nhất theo quy tắc NuGet; <clear /> trong section thích hợp giúp loại giá trị kế thừa cho phép thử.
+NuGet can read `NuGet.Config` from solution/project directories, user profiles, and machine-level configs. Values merge according to NuGet rules; `<clear />` in the relevant section removes inherited values for testing.
 
-Kiểm tra file trong repository, user-level config của runner, machine-level config, tham số --configfile, environment và credential provider. User profile CI thường khác developer; phải kiểm command restore và log thay vì suy nguồn hiệu lực từ file trong repo.
+Inspect repository files, runner user-level configs, machine-level configs, `--configfile` flags, environment variables, and credential providers. CI user profiles often differ from developer machines; check restore commands and logs instead of inferring effective sources solely from a repo file.
 
 ### 8.2. Package Source Mapping
 
-NuGet Package Source Mapping cho phép chỉ định package ID/pattern nào được resolve từ source nào trong các phiên bản client hỗ trợ. Đây là biện pháp quan trọng khi dùng private feed cùng nuget.org để tránh package nội bộ bị lấy từ public source.
+NuGet Package Source Mapping specifies which package IDs/patterns resolve from which sources on supported client versions. This is crucial when using private feeds alongside `nuget.org` to stop internal packages from being fetched from public sources.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```xml
 <configuration>
@@ -359,35 +359,35 @@ Ví dụ minh họa:
 </configuration>
 ```
 
-Đây là ví dụ để thảo luận, không phải cấu hình sao chép nguyên trạng. Pattern cần được thiết kế để không overlap ngoài ý định. Nếu Nexus group đã proxy nuget.org và policy yêu cầu một nguồn duy nhất, chỉ khai báo Nexus source có thể đơn giản hơn. Nếu buộc dùng nhiều source:
-- Package ID nội bộ chỉ resolve từ Nexus private source.
-- Package public được gán source cụ thể theo pattern hoặc proxy được duyệt.
-- Tránh pattern * mơ hồ trên nhiều source.
-- Kiểm tra ID/pattern tương tự và dependency bắc cầu.
-- Test internal-present và internal-missing/public-collision trong feed sandbox.
+This is a discussion example, not a copy-paste template. Patterns must be designed to avoid unintended overlaps. If the Nexus group already proxies `nuget.org` and policy mandates a single source, declaring only the Nexus source can be simpler. If multiple sources are unavoidable:
+- Internal package IDs resolve solely from the private Nexus source.
+- Public packages map to explicit sources by pattern or via an approved proxy.
+- Avoid ambiguous `*` patterns across multiple sources.
+- Check similar IDs/patterns and transitive dependencies.
+- Test both internal-present and internal-missing/public-collision cases in a sandbox feed.
 
-Không thêm nuget.org trực tiếp song song với Nexus chỉ để sửa package missing mà chưa xem policy. Nhiều source có thể tạo lựa chọn sai nguồn.
+Never add `nuget.org` directly alongside Nexus merely to work around missing packages without reviewing policy. Multiple sources can lead to wrong source selection.
 
-## 9. Xác minh version, hash và lock state
+## 9. Verifying Versions, Hashes, and Lock State
 
 ### 9.1. Python
 
-Project Python có thể khóa dependency bằng requirements pin/hash hoặc lockfile của công cụ được tổ chức chọn như pip-tools, Poetry hay uv. Phải dùng cùng toolchain và lockfile của pipeline chính thức.
+Python projects can lock dependencies via pinned/hashed requirements or tool lockfiles chosen by the organization such as pip-tools, Poetry, or uv. Use the exact toolchain and lockfile from the official pipeline.
 
-Ví dụ:
+Example:
 
 ```text
 urllib3==2.2.3 \
     --hash=sha256:REPLACE_WITH_APPROVED_HASH
 ```
 
-Placeholder hash phải được thay bằng giá trị xác minh. Với nhiều wheel/sdist/platform, lock cần chứa hash artifact hợp lệ tương ứng. Pin version mà không pin hash khóa phiên bản nhưng chưa chứng minh byte.
+Replace the placeholder hash with a verified value. Across multiple wheels/sdists/platforms, locks must contain hashes for all matching valid artifacts. Pinning versions without hashes locks the version without proving bytes.
 
-Sau cài, kiểm version bằng pip freeze/pip show, hash wheel/sdist khi cần, URL trong verbose log, dependency graph và pip check.
+After installing, inspect versions with `pip freeze`/`pip show`, wheel/sdist hashes when needed, URLs in verbose logs, dependency graph, and `pip check`.
 
 ### 9.2. .NET
 
-PackageReference và packages.lock.json có thể cố định dependency graph. Khi lock file đã được commit, restore locked mode có thể phát hiện graph thay đổi:
+`PackageReference` and `packages.lock.json` can pin the dependency graph. When a lock file is committed, locked-mode restore detects graph drift:
 
 ```bash
 dotnet restore ./MySolution.sln --locked-mode \
@@ -395,42 +395,42 @@ dotnet restore ./MySolution.sln --locked-mode \
   --no-cache
 ```
 
-Chỉ dùng --locked-mode khi repository có lock file phù hợp. Nó không thay thế source verification. Ghi package version, source feed và package content hash theo metadata/lockfile khi có.
+Use `--locked-mode` only when the repository contains a proper lock file. It does not replace source verification. Record package versions, source feeds, and package content hashes from metadata/lockfiles where available.
 
-NuGet global packages có thể chứa nupkg, nupkg.sha512, nuspec và nội dung giải nén. Không sửa cache trực tiếp để ép đúng version; dùng restore sạch và hash từ baseline tin cậy.
+NuGet global packages can contain `.nupkg`, `.nupkg.sha512`, `.nuspec`, and extracted contents. Never modify the cache manually to force a version; run a clean restore and compare hashes against a trusted baseline.
 
-## 10. Authentication và TLS từ môi trường sạch
+## 10. Authentication and TLS from a Clean Environment
 
-Runner mới thường không có credentials/certificate nội bộ giống máy developer. Điều này giúp phát hiện cấu hình phụ thuộc user profile.
+Fresh runners generally lack the internal credentials and certificates present on developer laptops. This surfaces hidden dependencies on user profiles.
 
-### 10.1. pip credentials
+### 10.1. pip Credentials
 
-Nếu Nexus PyPI yêu cầu auth, dùng secret manager, masked CI variables, pip config runtime hoặc credential helper được duyệt. Không ghi username/password vào requirements, không commit URL chứa token, không log toàn bộ config chưa redaction, không đưa credential vào image layer.
+If Nexus PyPI requires authentication, use a secret manager, masked CI variables, runtime pip config, or an approved credential helper. Never put usernames/passwords in requirements, commit URLs containing tokens, log unredacted configs, or bake credentials into image layers.
 
-Xác minh account có read trên group/proxy cần thiết. Read credential không nên có quyền publish/delete.
+Verify the account has read access on the needed group/proxy. Read credentials must not carry publish/delete privileges.
 
-### 10.2. NuGet credentials
+### 10.2. NuGet Credentials
 
-NuGet.Config có thể chứa credentials; khả năng encryption/credential providers khác nhau theo OS/client. Trên CI, ưu tiên credential provider được feed hỗ trợ hoặc secret injection runtime. Không commit password/token plain text.
+`NuGet.Config` can store credentials; encryption/credential provider support varies by OS and client. In CI, prefer feed-supported credential providers or runtime secret injection. Never commit plaintext passwords/tokens.
 
-Source mapping kiểm soát package/source; authentication kiểm soát user có quyền truy cập feed. Hai cơ chế không thay thế nhau.
+Source mapping controls package-to-source routing; authentication controls user access to feeds. The two mechanisms do not replace each other.
 
-### 10.3. TLS trust
+### 10.3. TLS Trust
 
-Nếu pip/NuGet báo certificate verify/SSL error:
-1. Xác minh hostname endpoint khớp certificate SAN.
-2. Kiểm tra CA chain trong trust store runner/container.
-3. Kiểm tra TLS inspection và CA proxy nội bộ.
-4. Xác minh runtime dùng trust store nào.
-5. Phân biệt TLS client tới Nexus và TLS Nexus proxy tới upstream.
+If pip/NuGet reports a certificate verification or SSL error:
+1. Verify the endpoint hostname matches the certificate SAN.
+2. Check the CA chain in the runner/container trust store.
+3. Check TLS inspection and internal proxy CAs.
+4. Identify which trust store the runtime uses.
+5. Distinguish client-to-Nexus TLS from Nexus-proxy-to-upstream TLS.
 
-Không dùng --trusted-host, curl -k hoặc tắt SSL verification làm giải pháp thường trực. Không hạ TLS trong CI production.
+Never use `--trusted-host`, `curl -k`, or disable SSL verification as a permanent fix. Never downgrade TLS in production CI.
 
-## 11. Chạy phép thử trong container/runner ephemeral
+## 11. Running Tests in Ephemeral Containers/Runners
 
-Container mới giúp chuẩn hóa OS/toolchain nhưng image base và package cache trong layer có thể vẫn gây nhiễu. Pin base image bằng version/digest đã duyệt.
+Fresh containers standardize OS and toolchains, yet base images and cached layers can still introduce artifacts. Pin base images by approved version/digest.
 
-Ví dụ Dockerfile test Python:
+Example Python test Dockerfile:
 
 ```docker
 FROM python:3.12-slim
@@ -443,123 +443,122 @@ RUN python -m pip install --no-cache-dir \
     -r requirements.txt
 ```
 
-Nếu build layer được cache, dùng CI cache policy phù hợp hoặc build no-cache khi cần kiểm chứng từ đầu; việc đó không xóa cache phía Nexus.
+If build layers are cached, apply appropriate CI cache policies or build with `--no-cache` when verifying from scratch; note that this does not clear Nexus-side caches.
 
-Với .NET, dùng SDK container đã pin và set NUGET_PACKAGES sang thư mục mới trước restore. Không mount global NuGet packages từ host nếu mục tiêu là test client clean.
+For .NET, use a pinned SDK container and set `NUGET_PACKAGES` to a fresh directory before restoring. Do not mount host global NuGet packages if the goal is a clean-client test.
 
-### 11.1. Hai phép thử khác nhau
+### 11.1. Two Distinct Tests
 
-- **Client-cold, Nexus-warm:** client cache rỗng, Nexus proxy có thể đã cache. Đây là phép thử phổ biến để xác minh runner tải qua endpoint nội bộ.
-- **Client-cold, Nexus-cold:** cả client và proxy cache chưa có package/version thử. Chỉ làm trong sandbox; quan sát outbound request. Chọn package thử nghiệm chưa cache ít tác động hơn xóa cache production.
+- **Client-cold, Nexus-warm:** client cache is empty while Nexus proxy may already cache items. This is the standard test to verify runners pull through the internal endpoint.
+- **Client-cold, Nexus-cold:** both client and proxy caches lack the test package/version. Run only in a sandbox; observe outbound requests. Selecting an uncached test package is far less disruptive than wiping production caches.
 
-## 12. Ghi log và chứng minh nguồn tải
+## 12. Logging and Proving Download Sources
 
-| Bằng chứng | Ý nghĩa | Giới hạn |
+| Evidence | Meaning | Limitations |
 | --- | --- | --- |
-| pip -vvv / NuGet diagnostic log | Client request URL/source nào | Phải redaction; redirect có thể đổi host |
-| pip index/NuGet service index config | Endpoint được cấu hình | Không chứng minh mọi package dùng endpoint đó |
-| Nexus request/access log | Nexus nhận request client | Chi tiết tùy cấu hình |
-| Nexus proxy log/metrics | Có thể chỉ outbound/upstream/cache | Không phải edition nào cũng có cùng telemetry |
-| Version/dependency graph | Package nào resolve | Không xác minh source một mình |
-| Hash/integrity/lock file | Byte/graph phù hợp baseline | Baseline phải đáng tin |
-| CI runner/image record | Môi trường thử nghiệm | Không tự chứng minh cache sạch |
+| `pip -vvv` / NuGet diagnostic log | Which URL/source the client requested | Must be redacted; redirects can change hosts |
+| `pip index` / NuGet service index config | Configured endpoints | Does not prove every package used that endpoint |
+| Nexus request/access log | Nexus received client requests | Granularity depends on configuration |
+| Nexus proxy log/metrics | May indicate outbound/upstream/cache hits | Not every edition exposes identical telemetry |
+| Version/dependency graph | Which packages resolved | Does not prove source on its own |
+| Hash/integrity/lock file | Bytes/graph match baseline | Baseline itself must be trustworthy |
+| CI runner/image record | Test environment | Does not automatically prove clean cache |
 
-Trước khi lưu log, redact token, Basic Auth, credential URL và private feed key; giữ timestamp/request ID/hostname; không dump toàn bộ environment.
+Before archiving logs, redact tokens, Basic Auth, credential URLs, and private feed keys; keep timestamps/request IDs/hostnames; never dump the entire environment.
 
-Ví dụ kết luận có bằng chứng: “Runner mới, pip cache riêng, cấu hình chỉ có Nexus group; verbose log cho thấy archive tải qua host Nexus; version và SHA-256 khớp file lock đã duyệt.” Câu này rõ hơn “pip install thành công”.
+Example evidence-backed conclusion: "Fresh runner, isolated pip cache, config points solely to Nexus group; verbose log shows archives downloaded from Nexus host; versions and SHA-256 match the approved lock file." This is far clearer than "pip install succeeded."
 
-## 13. Chẩn đoán lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Inspection Steps |
 | --- | --- | --- |
-| pip cài được laptop, CI 404 | Laptop có cache hoặc index khác | venv/cache mới, pip config debug, -vvv, Nexus URL |
-| pip gọi public PyPI | PIP_INDEX_URL, config hoặc extra index override | Giá trị hiệu lực, environment, config |
-| pip 401/403 | Credential/read privilege sai | Secret injection, URL, Nexus role |
-| pip TLS error | CA chain/hostname/proxy TLS | Trust store runner, Nexus certificate |
-| pip chọn package public trùng tên | Multi-index/dependency confusion | Một index group được kiểm soát, hash/pin, namespace |
-| NuGet dùng source ngoài Nexus | NuGet.Config nhiều cấp hoặc source CLI/project | list source, config chỉ định, restore log |
-| NuGet restore thành công nhưng không request mạng | Global packages/HTTP cache hoặc assets cũ | NUGET_PACKAGES mới, --no-cache, checkout sạch |
-| NuGet source mapping failure | Pattern không khớp hoặc overlap | Package ID, source key và mapping |
-| NuGet 401/403 | Feed credential hoặc URL | Credential provider, token và read role |
-| NU1301/service index error | URL v3 sai, DNS/TLS/auth/upstream | Service index, HTTP status, proxy logs |
-| Package nội bộ thiếu trong group | Group thiếu hosted member hoặc quyền | Membership, hosted path, read privilege |
-| Version khác giữa dev/CI | SDK/config/lockfile khác | Pin SDK, commit lock, source config |
-| Hash/integrity không khớp | Artifact khác baseline hoặc source bị thay | Dừng build/promote, kiểm source và provenance |
-| Restore chậm/timeout | Proxy/upstream/network/package lớn | Nexus health, upstream timeout, cache, runner |
-| Publish nhầm group/proxy | Endpoint write sai | Tách read URL và hosted publish URL |
+| pip works on laptop, 404 in CI | Laptop has cache or different index | Fresh venv/cache, `pip config debug`, `-vvv`, Nexus URL |
+| pip calls public PyPI | `PIP_INDEX_URL`, config, or extra index override | Effective values, environment, config |
+| pip 401/403 | Wrong credentials or read privilege | Secret injection, URL, Nexus roles |
+| pip TLS error | CA chain/hostname/proxy TLS | Runner trust store, Nexus certificate |
+| pip picks public package with same name | Multi-index/dependency confusion | Single controlled group index, hashes/pins, namespace |
+| NuGet uses source outside Nexus | Multi-level `NuGet.Config` or CLI/project sources | `list source`, explicit config, restore logs |
+| NuGet restore succeeds with no network requests | Global packages/HTTP cache or stale assets | Fresh `NUGET_PACKAGES`, `--no-cache`, clean checkout |
+| NuGet source mapping failure | Unmatched pattern or overlap | Package ID, source key, and mapping |
+| NuGet 401/403 | Feed credentials or URL | Credential provider, token, and read role |
+| `NU1301`/service index error | Wrong v3 URL, DNS/TLS/auth/upstream | Service index, HTTP status, proxy logs |
+| Internal package missing in group | Group missing hosted member or permissions | Membership, hosted path, read privileges |
+| Version mismatch between dev/CI | Different SDK/config/lockfile | Pin SDK, commit lock, source config |
+| Hash/integrity mismatch | Artifact differs from baseline or altered source | Halt build/promote, verify source and provenance |
+| Slow restore / timeout | Proxy/upstream/network/large package | Nexus health, upstream timeouts, caches, runner |
+| Accidentally published to group/proxy | Wrong write endpoint | Separate read URL and hosted publish URL |
 
 Runbook:
-1. Ghi toolchain, runner image, working directory và lệnh restore.
-2. Xác minh pip index/NuGet source hiệu lực; loại nguồn ngoài dự kiến.
-3. Tạo venv/package cache mới và restore có log.
-4. Xác định package/version và URL archive thực.
-5. Kiểm Nexus group membership, hosted/proxy role, auth và TLS.
-6. Đối chiếu version/hash với lockfile hoặc baseline duyệt.
-7. Nếu nghi proxy cache, xem log/policy trước refresh.
-8. Refresh/invalidate đúng repository khi có bằng chứng và quyền.
-9. Chạy lại từ client cache sạch và xác nhận.
-10. Lưu incident record đã redaction.
+1. Record toolchain, runner image, working directory, and restore command.
+2. Verify effective pip index / NuGet sources; remove unintended external sources.
+3. Create a fresh venv/package cache and restore with logging.
+4. Identify resolved packages/versions and actual archive URLs.
+5. Inspect Nexus group membership, hosted/proxy roles, auth, and TLS.
+6. Compare versions/hashes against lockfiles or approved baselines.
+7. If proxy caching is suspect, inspect logs/policies before refreshing.
+8. Refresh/invalidate the specific repository with proper evidence and authorization.
+9. Re-run from a clean client cache and confirm.
+10. Save a redacted incident record.
 
-## 14. Tình huống thực hành
+## 14. Practice Scenarios
 
-**Tình huống A.** Developer cài requests thành công khi offline, nhưng container mới cài thất bại.
+**Scenario A.** A developer installs `requests` successfully while offline, but a fresh container fails to install.
 
-**Đáp án:** Developer có thể đã có package trong venv/cache hoặc wheelhouse. Tạo venv mới, dùng --no-cache-dir, xác minh index và log. Nếu Nexus group trả 404, kiểm proxy/upstream và quyền.
+**Answer:** The developer likely had the package in a venv/cache or wheelhouse. Create a fresh venv, pass `--no-cache-dir`, and inspect the index and logs. If the Nexus group returns 404, inspect the proxy/upstream and permissions.
 
-**Tình huống B.** pip verbose log cho thấy index page qua Nexus nhưng tarball tải từ hostname object storage khác.
+**Scenario B.** `pip` verbose logs show the index page came from Nexus, but the tarball downloaded from a different object storage hostname.
 
-**Đáp án:** Kiểm tra URL redirect/link artifact do Nexus cung cấp. Xác minh hostname thuộc kiến trúc được duyệt, TLS hợp lệ và log chứng minh luồng. Không kết luận bypass chỉ từ hostname khác.
+**Answer:** Inspect URL redirects/artifact links returned by Nexus. Confirm the hostname belongs to an approved architecture, TLS is valid, and logs corroborate the flow. Do not conclude a bypass solely from a different hostname.
 
-**Tình huống C.** NuGet restore laptop thành công, CI báo NU1301.
+**Scenario C.** NuGet restore succeeds on a laptop, while CI reports `NU1301`.
 
-**Đáp án:** So sánh SDK, NuGet.Config hierarchy, service index, credential provider, CA trust và DNS runner. Dùng config có clear, NUGET_PACKAGES mới và --no-cache để khoanh vùng.
+**Answer:** Compare SDKs, `NuGet.Config` hierarchy, service index, credential providers, CA trust, and runner DNS. Use a config with `clear`, a fresh `NUGET_PACKAGES`, and `--no-cache` to isolate the cause.
 
-**Tình huống D.** CI restore từ Nexus nhưng package nội bộ trùng tên với package public.
+**Scenario D.** CI restores from Nexus, yet an internal package shares its name with a public package.
 
-**Đáp án:** Kiểm namespace và multi-source. Với pip, tránh nhiều index không có source policy rõ; với NuGet, dùng Package Source Mapping và source group được kiểm soát. Xác minh package/hash nội bộ.
+**Answer:** Check namespaces and multi-source settings. For pip, avoid multiple indexes without a clear source policy; for NuGet, use Package Source Mapping and a controlled group source. Verify the internal package and its hash.
 
-**Tình huống E.** NuGet diagnostic log không có request tải package nhưng restore thành công.
+**Scenario E.** NuGet diagnostic logs show zero package download requests, yet restore succeeds.
 
-**Đáp án:** Package có thể nằm trong global packages hoặc HTTP cache; assets cũ cũng có thể được dùng. Dùng checkout mới, NUGET_PACKAGES riêng và --no-cache.
+**Answer:** Packages may sit in global packages or HTTP caches, or stale assets may be reused. Use a clean checkout, dedicated `NUGET_PACKAGES`, and `--no-cache`.
 
-**Tình huống F.** Verbose log chứa thông tin nhạy cảm.
+**Scenario F.** Verbose logs contain sensitive information.
 
-**Đáp án:** Không lưu raw output công khai. Redact token, credential URL, Authorization header và private feed details; giữ URL/host/request ID cần cho chẩn đoán.
+**Answer:** Never save raw output publicly. Redact tokens, credential URLs, `Authorization` headers, and private feed details; retain URLs/hosts/request IDs needed for diagnostics.
 
-**Tình huống G.** Nhóm muốn xóa toàn bộ Nexus cache để mọi client tải lại.
+**Scenario G.** The team wants to clear the entire Nexus cache so all clients re-download.
 
-**Đáp án:** Không bắt đầu bằng thao tác diện rộng. Xác minh upstream, client và Nexus cache; chọn package thử chưa cache hoặc invalidate đúng repository/phạm vi theo quy trình. Tránh ảnh hưởng pipeline đang dùng proxy.
+**Answer:** Do not start with a broad wipe. Inspect upstream, clients, and Nexus caches; pick an uncached test package or invalidate only the specific repository/scope per procedure. Avoid disrupting active pipelines relying on the proxy.
 
-## 15. Đưa phép thử vào CI và nghiệm thu
+## 15. Integrating Checks into CI and Acceptance
 
-Một job định kỳ chạy trên runner ephemeral có thể:
-- Checkout source tại commit xác định.
-- Khởi tạo venv và thư mục NuGet global packages mới.
-- Nạp pip/NuGet config chỉ chứa endpoint Nexus được duyệt.
-- Chạy pip install và dotnet restore với log phù hợp.
-- Ghi version, dependency graph, package hash/integrity và toolchain.
-- Kiểm tra không có source ngoài Nexus nếu policy yêu cầu.
-- Xuất báo cáo đã redaction; không xuất token/credential.
+A periodic job running on an ephemeral runner can:
+- Check out source at a specific commit.
+- Initialize a fresh venv and NuGet global packages directory.
+- Load pip/NuGet configs containing only approved Nexus endpoints.
+- Run `pip install` and `dotnet restore` with appropriate logging.
+- Record versions, dependency graphs, package hashes/integrity, and toolchain details.
+- Verify no sources outside Nexus are contacted when required by policy.
+- Emit a redacted report; never emit tokens/credentials.
 
 Checklist:
-- [ ] Runner/container và checkout được xác định; client cache được cô lập.
-- [ ] Python/pip và .NET SDK/NuGet version được ghi nhận.
-- [ ] PyPI group URL dùng đúng Simple API endpoint.
-- [ ] NuGet source dùng đúng service index.
-- [ ] pip/NuGet config không có nguồn ngoài dự kiến.
-- [ ] Credentials được inject an toàn và chỉ có read trong phép thử.
-- [ ] pip dùng venv mới; NuGet restore dùng package directory mới.
-- [ ] Log chứng minh request tới Nexus host/endpoint dự kiến.
-- [ ] Client-cold được phân biệt với Nexus-cold.
-- [ ] Version, dependency graph và hash/integrity khớp baseline duyệt.
-- [ ] Package nội bộ không fallback sang public source ngoài policy.
-- [ ] TLS được xác minh từ runner thực, không bypass certificate.
-- [ ] Log được redaction trước lưu/chia sẻ.
-- [ ] Có cách chạy lại trên runner ephemeral và lưu test record.
+- [ ] Runner/container and checkout identified; client caches isolated.
+- [ ] Python/pip and .NET SDK/NuGet versions recorded.
+- [ ] PyPI group URL uses the right Simple API endpoint.
+- [ ] NuGet source uses the right service index.
+- [ ] pip/NuGet configs have no unintended external sources.
+- [ ] Credentials are injected securely with read-only access during tests.
+- [ ] pip uses a fresh venv; NuGet restore uses a fresh package directory.
+- [ ] Logs prove requests reach the expected Nexus host/endpoint.
+- [ ] Client-cold is distinguished from Nexus-cold.
+- [ ] Versions, dependency graphs, and hashes/integrity match approved baselines.
+- [ ] Internal packages do not fall back to public sources outside policy.
+- [ ] TLS is verified from the actual runner without bypassing certificates.
+- [ ] Logs are redacted before saving or sharing.
+- [ ] Process is repeatable on ephemeral runners with saved test records.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Kiểm chứng tải phụ thuộc từ môi trường sạch cần hơn một lệnh restore thành công. Phải cô lập **cache client**, chỉ định rõ **PyPI index hoặc NuGet feed**, quan sát URL request, đối chiếu version/hash và phân biệt cache Nexus proxy với upstream.
+Verifying dependency downloads from a clean environment requires more than a single successful restore command. You must isolate **client caches**, explicitly specify **PyPI indexes or NuGet feeds**, observe request URLs, verify versions/hashes, and distinguish Nexus proxy caches from upstreams.
 
-Với Python, dùng venv mới, pip index tường minh, --no-cache-dir, verbose log và requirements/lockfile có hash khi phù hợp. Với .NET, dùng NuGet.Config kiểm soát source, thư mục NUGET_PACKAGES mới, dotnet restore --no-cache, lock file và Package Source Mapping khi dùng nhiều feed. Nexus hosted/proxy/group cần đúng vai trò, credentials và quyền tối thiểu. Runner ephemeral giúp chứng minh dependency được tải qua nguồn Nexus được phê duyệt và có thể tái lập trong CI/CD.
-
+For Python, use a fresh venv, explicit pip index, `--no-cache-dir`, verbose logging, and hashed requirements/lockfiles where appropriate. For .NET, use controlled `NuGet.Config` sources, a fresh `NUGET_PACKAGES` directory, `dotnet restore --no-cache`, lock files, and Package Source Mapping when multiple feeds exist. Nexus hosted/proxy/group repositories require accurate roles, credentials, and least privilege. Ephemeral runners prove dependencies resolve through approved Nexus sources and remain reproducible in CI/CD.

@@ -1,59 +1,59 @@
-# Khai báo exchange, queue và binding đầu tiên bằng giao diện RabbitMQ
+# Declaring Your First Exchange, Queue, and Binding via the RabbitMQ UI
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objectives of This Lab
 
-Trong kiến trúc nhắn tin bất đồng bộ, ứng dụng thường **publish message vào exchange**, RabbitMQ **dựa trên binding để định tuyến vào queue**, rồi consumer mới lấy message để xử lý. Bài thực hành này xây dựng đường đi đó ngay trên **RabbitMQ Management UI**, giúp người học nhìn thấy topology trước khi viết publisher/consumer bằng Java hoặc Spring AMQP.
+In asynchronous messaging architectures, applications typically **publish messages to an exchange**, RabbitMQ **uses bindings to route them into queues**, and consumers then pull messages to process. This lab constructs that path directly in the **RabbitMQ Management UI**, helping you visualize the topology before writing publishers and consumers in Java or Spring AMQP.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-1. Đăng nhập giao diện quản trị RabbitMQ và chọn đúng **virtual host (vhost)**.
-2. Tạo một **direct exchange** có tên rõ ràng.
-3. Tạo một **queue** và hiểu các lựa chọn durable, auto-delete, type.
-4. Tạo **binding** từ exchange đến queue với binding key.
-5. Publish JSON test vào exchange, đối chiếu routing key và kiểm chứng message xuất hiện trong queue.
-6. Phân biệt lỗi do thiếu exchange/queue/binding, quyền truy cập hoặc thao tác lấy message trong giao diện.
+1. Log in to the RabbitMQ Management UI and select the right **virtual host (vhost)**.
+2. Create a clearly named **direct exchange**.
+3. Create a **queue** and understand the durable, auto-delete, and type options.
+4. Create a **binding** from the exchange to the queue with a binding key.
+5. Publish a test JSON message to the exchange, match the routing key, and verify the message appears in the queue.
+6. Diagnose errors caused by missing exchanges/queues/bindings, access permissions, or UI message-retrieval actions.
 
-**Phạm vi:** Đây là lab khám phá topology bằng giao diện. Các tính năng như publisher confirm, manual consumer acknowledgement, retry, dead-letter, quorum queue và vận hành cluster sẽ được triển khai sâu hơn ở các bài thực hành tương ứng. Khi cần đưa vào sản xuất, phải cấu hình các bảo đảm đó theo yêu cầu nghiệp vụ.
+**Scope:** This is a UI-based topology exploration lab. Features such as publisher confirms, manual consumer acknowledgements, retries, dead-lettering, quorum queues, and cluster operations are covered in depth in their dedicated labs. Before moving to production, configure those guarantees per your business requirements.
 
-## 2. Kết quả mong đợi: một đường đi thông điệp hoàn chỉnh
+## 2. Expected Outcome: One Complete Message Path
 
-Ta mô phỏng dịch vụ đơn hàng phát sự kiện khi tạo đơn. Hãy dùng **cùng một bộ tên** trong toàn bộ bài:
+We simulate an order service emitting an event when an order is created. Use **the exact same set of names** throughout the lab:
 
-| Thành phần | Giá trị trong lab | Vai trò |
+| Component | Lab Value | Role |
 |---|---|---|
-| Vhost | `/` (hoặc vhost lab mà giảng viên cung cấp) | Không gian tên chứa exchange, queue, binding và quyền. |
-| Exchange | `lab.orders.x` | Điểm publisher gửi vào. |
-| Exchange type | `direct` | So khớp routing key với binding key **chính xác**. |
-| Queue | `lab.orders.created.q` | Nơi giữ message chờ consumer xử lý. |
-| Binding key | `orders.created` | Quy tắc nối exchange với queue. |
-| Routing key khi publish | `orders.created` | Giá trị gửi kèm **lần publish** để broker định tuyến. |
-| Ví dụ payload | JSON chứa `eventId`, `orderId`, `eventType` | Nội dung nghiệp vụ được lưu trong queue. |
+| Vhost | `/` (or the lab vhost provided by your instructor) | Namespace holding exchanges, queues, bindings, and permissions. |
+| Exchange | `lab.orders.x` | Entry point where publishers send messages. |
+| Exchange type | `direct` | Matches routing key against binding key **exactly**. |
+| Queue | `lab.orders.created.q` | Holds messages waiting for consumer processing. |
+| Binding key | `orders.created` | Rule linking the exchange to the queue. |
+| Routing key on publish | `orders.created` | Value attached to **each publish** so the broker can route it. |
+| Sample payload | JSON containing `eventId`, `orderId`, `eventType` | Business content stored in the queue. |
 
 ```mermaid
 flowchart LR
     P["Management UI<br/>Publish message"] -->|"exchange=lab.orders.x<br/>routing key=orders.created"| X{"Direct exchange<br/>lab.orders.x"}
     X -->|"Binding key:<br/>orders.created"| Q[("Queue<br/>lab.orders.created.q")]
-    Q -->|"Get messages<br/>hoặc consumer Java"| C["Đọc / xử lý"]
+    Q -->|"Get messages<br/>or Java consumer"| C["Read / process"]
 ```
 
-Tại thời điểm đầu tiên, lab **chưa có consumer Java đang chạy**. Vì thế message được publish thành công và route đúng thường nằm ở trạng thái **Ready** trong queue. Dùng chức năng *Get messages* trên Management UI để xem payload là bước kiểm chứng trực quan.
+Initially, this lab has **no Java consumer running**. Therefore, a successfully published and routed message normally sits in the **Ready** state inside the queue. Using *Get messages* in the Management UI to inspect the payload provides visual verification.
 
-> **Quy tắc cốt lõi:** Với direct exchange, message có `routing key = orders.created` sẽ vào queue được bind bởi `binding key = orders.created`. Khai báo queue mà chưa có binding đến exchange **không tự tạo đường đi** cho message.
+> **Core rule:** With a direct exchange, a message with `routing key = orders.created` enters a queue bound with `binding key = orders.created`. Declaring a queue without binding it to an exchange **does not automatically create a path** for messages.
 
-## 3. Chuẩn bị môi trường quản trị
+## 3. Preparing the Management Environment
 
-### 3.1. Điều kiện cần có
+### 3.1. Prerequisites
 
-- RabbitMQ đã chạy và **management plugin/UI** được bật.
-- Trình duyệt có thể truy cập địa chỉ Management UI, thường là `http://localhost:15672` trong môi trường local. **Port 15672** phục vụ giao diện/API quản trị; **port 5672** thường phục vụ kết nối AMQP của ứng dụng.
-- Tài khoản RabbitMQ có quyền truy cập giao diện và đủ quyền **configure**, **write**, **read** trên vhost dùng trong lab.
-- Không có tài nguyên trùng tên với định nghĩa khác được tạo từ trước. Nếu đã có, kiểm tra chi tiết trước khi chỉnh sửa.
+- RabbitMQ is running with the **management plugin/UI** enabled.
+- A browser can reach the Management UI URL, usually `http://localhost:15672` locally. **Port 15672** serves the management UI/API; **port 5672** typically serves AMQP connections from applications.
+- A RabbitMQ account with UI access and sufficient **configure**, **write**, and **read** permissions on the lab vhost.
+- No pre-existing resources with the same names and conflicting definitions. If any already exist, inspect their settings before editing.
 
-Nếu đã có RabbitMQ do lớp học hoặc tổ chức cung cấp, dùng URL, tài khoản và vhost được cấp. Không cần tự khởi chạy thêm broker.
+If your class or organization already provides RabbitMQ, use the assigned URL, credentials, and vhost. You do not need to launch another broker.
 
-### 3.2. Tùy chọn: chạy RabbitMQ Management bằng Docker trên máy cá nhân
+### 3.2. Optional: Running RabbitMQ Management with Docker Locally
 
-Nếu máy đã cài Docker và chưa có RabbitMQ, có thể chạy một container phục vụ **lab cục bộ**:
+If Docker is installed and no RabbitMQ is running yet, you can launch a container for a **local lab**:
 
 ```powershell
 docker run -d --name rabbitmq-ui-lab `
@@ -64,90 +64,90 @@ docker run -d --name rabbitmq-ui-lab `
   rabbitmq:4-management
 ```
 
-Lệnh trên dùng cú pháp xuống dòng PowerShell bằng ký tự **backtick** ở cuối dòng và đặt mật khẩu minh họa **chỉ cho môi trường local**. Với Linux/macOS, có thể viết lệnh trên một dòng hoặc dùng ký tự nối dòng phù hợp shell. Mapping `127.0.0.1` hạn chế truy cập từ bên ngoài máy. Trong môi trường được chia sẻ, phải dùng secret riêng, TLS và phân quyền cụ thể; không sao chép mật khẩu minh họa vào hệ thống thực.
+This command uses PowerShell's **backtick** line continuation at the end of each line and sets a sample password **strictly for local use**. On Linux/macOS, write it on one line or use the appropriate shell line-continuation character. Mapping `127.0.0.1` restricts access from outside the machine. In shared environments, use proper secrets, TLS, and granular authorization; never copy sample passwords into real systems.
 
-Mở `http://localhost:15672` và đăng nhập bằng `labadmin` / `lab-local-password`. Nếu container chưa sẵn sàng, xem log bằng `docker logs rabbitmq-ui-lab` và thử truy cập lại sau khi broker khởi động hoàn toàn.
+Open `http://localhost:15672` and log in with `labadmin` / `lab-local-password`. If the container isn't ready yet, check logs with `docker logs rabbitmq-ui-lab` and retry once the broker finishes booting.
 
-**Lưu ý về dữ liệu:** Nếu không gắn volume lưu trữ, xóa container có thể làm mất topology và message của lab. Việc tắt/mở container không đồng nghĩa với xóa container; các hành động xóa cần được thực hiện có chủ đích.
+**Data note:** Without a mounted storage volume, removing the container will erase lab topology and messages. Stopping/starting a container is not the same as removing it; perform deletions deliberately.
 
-### 3.3. Định vị trên Management UI
+### 3.3. Navigating the Management UI
 
-Các phiên bản RabbitMQ có thể đặt nhãn hơi khác nhau, nhưng thường có các khu vực:
+Labels may differ slightly across RabbitMQ versions, though you will typically find these areas:
 
-| Khu vực giao diện | Tìm gì? | Dùng trong bước nào? |
+| UI Area | What to Look For | Used in Which Step? |
 |---|---|---|
-| **Overview** | Trạng thái broker, tổng số queue, connection và message. | Xác nhận broker hoạt động. |
-| **Exchanges** | Danh sách exchange, phần tạo exchange mới. | Bước 1 và publish test. |
-| **Queues and Streams** (hoặc **Queues**) | Danh sách queue, phần tạo queue mới, số message. | Bước 2 và kiểm chứng kết quả. |
-| **Admin** | Users, virtual hosts, permissions, policies khi tài khoản có quyền quản trị. | Xử lý vhost/quyền khi cần. |
+| **Overview** | Broker status, total queues, connections, and messages. | Confirm the broker is running. |
+| **Exchanges** | Exchange list, add new exchange section. | Step 1 and publish testing. |
+| **Queues and Streams** (or **Queues**) | Queue list, add new queue section, message counts. | Step 2 and result verification. |
+| **Admin** | Users, virtual hosts, permissions, policies if authorized. | Managing vhosts/permissions as needed. |
 
-Tài nguyên trong các bước sau phải ở **cùng một vhost**. Vhost `/` trong lab là tên vhost mặc định, **không phải dấu phân cách của đường dẫn URL**.
+Resources in the following steps must belong to the **same vhost**. The `/` vhost is the default vhost name, **not a URL path separator**.
 
-## 4. Bước 1 — Tạo exchange bằng giao diện
+## 4. Step 1 — Create the Exchange via the UI
 
-1. Chọn tab **Exchanges**.
-2. Tìm khu vực **Add a new exchange** hoặc nút tạo exchange mới.
-3. Chọn vhost `/` nếu giao diện hiển thị ô chọn vhost.
-4. Nhập các giá trị sau, giữ arguments mặc định trống và xác nhận bằng nút **Add exchange** / **Create**.
+1. Select the **Exchanges** tab.
+2. Locate **Add a new exchange** or the create-exchange button.
+3. Select vhost `/` if the form displays a vhost dropdown.
+4. Enter the values below, leave arguments blank, and confirm with **Add exchange** / **Create**.
 
-| Trường trong UI | Giá trị | Giải thích |
+| UI Field | Value | Explanation |
 |---|---|---|
-| **Name** | `lab.orders.x` | Tên exchange trong vhost đang chọn. |
-| **Type** | `direct` | So khớp routing key với binding key theo quy tắc bằng nhau. |
-| **Durability** / **Durable** | **Durable** / bật | Giữ định nghĩa exchange qua lần khởi động lại broker. |
-| **Auto delete** | Tắt | Không để exchange tự xóa do điều kiện auto-delete. |
-| **Internal** (nếu có) | Tắt | Cho phép publisher trực tiếp gửi đến exchange. |
-| **Arguments** | Trống | Lab chưa cần alternate exchange hay argument mở rộng. |
+| **Name** | `lab.orders.x` | Exchange name in the selected vhost. |
+| **Type** | `direct` | Matches routing key against binding key for equality. |
+| **Durability** / **Durable** | **Durable** / enabled | Preserves the exchange definition across broker restarts. |
+| **Auto delete** | Disabled | Prevents the exchange from deleting itself automatically. |
+| **Internal** (if shown) | Disabled | Allows publishers to send directly to this exchange. |
+| **Arguments** | Blank | This lab needs no alternate exchange or extended arguments. |
 
-**Kiểm chứng:** exchange `lab.orders.x` xuất hiện trong danh sách với **Type = direct** và **Durable** tương ứng. Bấm vào tên exchange để mở trang chi tiết. Lúc này phần **Bindings** chưa cần có binding tới queue của lab.
+**Verification:** `lab.orders.x` appears in the list with **Type = direct** and **Durable** set accordingly. Click the exchange name to open its details page. At this point **Bindings** does not yet need a binding to the lab queue.
 
-### Vì sao chọn direct?
+### Why Choose `direct`?
 
-Vì `orders.created` là một khóa xác định, direct exchange giúp quan sát quan hệ **một khóa publish khớp một binding key** mà không cần hiểu wildcard. Sau này có thể dùng `topic` cho các mẫu như `orders.*` hoặc `orders.#`, và dùng `fanout` khi muốn phát đến nhiều queue không xét routing key.
+Because `orders.created` is an exact key, a direct exchange demonstrates a **one publish key matches one binding key** relationship without introducing wildcards. Later you can use `topic` for patterns like `orders.*` or `orders.#`, and `fanout` to broadcast to multiple queues regardless of routing key.
 
-Exchange **không phải queue**: message được publish vào exchange, rồi broker quyết định queue đích. Tạo exchange thành công không có nghĩa đã có nơi lưu message.
+An exchange **is not a queue**: messages are published to an exchange, and the broker decides the target queue(s). Creating an exchange alone does not yet provide anywhere to store messages.
 
-## 5. Bước 2 — Tạo queue bằng giao diện
+## 5. Step 2 — Create the Queue via the UI
 
-1. Chọn **Queues and Streams** hoặc **Queues**.
-2. Tìm **Add a new queue** hoặc nút tạo queue mới.
-3. Chọn cùng vhost `/` đã dùng cho exchange.
-4. Khai báo queue theo bảng rồi chọn **Add queue** / **Create**.
+1. Select **Queues and Streams** or **Queues**.
+2. Locate **Add a new queue** or the create-queue button.
+3. Select the same `/` vhost used for the exchange.
+4. Declare the queue per the table and click **Add queue** / **Create**.
 
-| Trường trong UI | Giá trị lab | Giải thích |
+| UI Field | Lab Value | Explanation |
 |---|---|---|
-| **Name** | `lab.orders.created.q` | Queue chứa thông điệp đơn hàng mới. |
-| **Type** | **Classic**, nếu UI cho phép chọn | Dùng loại queue cơ bản để học routing; một số phiên bản dùng loại mặc định theo vhost. |
-| **Durability** / **Durable** | **Durable** / bật | Giữ định nghĩa queue khi broker restart. |
-| **Auto delete** | Tắt | Queue không tự xóa khi không còn consumer theo điều kiện auto-delete. |
-| **Exclusive** (nếu có) | Tắt | Không ràng buộc queue với một connection cụ thể. |
-| **Arguments** | Trống | Chưa thiết lập TTL, dead-letter hoặc độ dài tối đa. |
+| **Name** | `lab.orders.created.q` | Queue holding new order messages. |
+| **Type** | **Classic**, if UI prompts for type | Basic queue type for learning routing; some versions default based on vhost. |
+| **Durability** / **Durable** | **Durable** / enabled | Preserves queue definition on broker restart. |
+| **Auto delete** | Disabled | Queue does not auto-delete when consumers disconnect. |
+| **Exclusive** (if shown) | Disabled | Does not tie the queue to a single connection. |
+| **Arguments** | Blank | No TTL, dead-letter, or max-length limits configured yet. |
 
-Nếu UI cho chọn queue type và máy đang cấu hình vhost mặc định là loại khác, hãy **chọn Classic rõ ràng** để kết quả nhất quán. Nếu hệ thống quản trị không cho thay đổi loại hoặc cấm classic queue, dùng loại được giảng viên cung cấp và ghi nhận khác biệt. Không sửa queue đang hoạt động để ép đổi từ classic sang quorum: đây là thay đổi cần kế hoạch di chuyển riêng.
+If the UI offers a queue type selector and your environment defaults to another type, **explicitly choose Classic** for consistent behavior. If your admin environment forbids classic queues or locks the type, use the instructor-provided type and note any differences. Never try to force-convert a live classic queue into a quorum queue in place: that requires a proper migration plan.
 
-**Kiểm chứng:** `lab.orders.created.q` xuất hiện trong danh sách. Mở trang chi tiết để kiểm tra tên, vhost, độ bền và loại queue. Ở thời điểm chưa publish, số **Ready** thường bằng 0.
+**Verification:** `lab.orders.created.q` appears in the list. Open its details page to confirm name, vhost, durability, and type. Before publishing, **Ready** is normally 0.
 
-### Durable queue có đồng nghĩa message không mất?
+### Does a Durable Queue Mean Messages Cannot Be Lost?
 
-Không. `durable=true` chủ yếu yêu cầu **định nghĩa queue** tồn tại sau restart. Tính bền vững của các **message** còn liên quan đến message persistence (`delivery_mode=2` cho đường phát phù hợp), publisher confirms, cơ chế lưu trữ của loại queue và loại sự cố cần chịu được. Bài này tập trung việc dựng topology; không dùng một lần nhấn Publish trong UI để kết luận đã có bảo đảm end-to-end.
+No. `durable=true` primarily ensures the **queue definition** survives restarts. **Message** durability also depends on message persistence (`delivery_mode=2` for the relevant delivery path), publisher confirms, the queue type's storage engine, and the failure modes tolerated. This lesson focuses on building topology; never take a single UI Publish click as proof of end-to-end reliability.
 
-## 6. Bước 3 — Tạo binding từ exchange sang queue
+## 6. Step 3 — Create a Binding from the Exchange to the Queue
 
-Đây là bước quan trọng nhất để hoàn chỉnh đường đi.
+This is the crucial step that completes the route.
 
-1. Quay lại tab **Exchanges** và mở **`lab.orders.x`**.
-2. Tìm phần **Bindings** trên trang chi tiết exchange.
-3. Trong khu vực thêm binding (thường là **Add binding from this exchange**), chọn đích **To queue**.
-4. Điền thông tin sau rồi xác nhận **Bind**.
+1. Return to **Exchanges** and open **`lab.orders.x`**.
+2. Locate **Bindings** on the exchange details page.
+3. In the add-binding area (usually **Add binding from this exchange**), choose **To queue**.
+4. Enter the following details and click **Bind**.
 
-| Trường trong UI | Giá trị |
+| UI Field | Value |
 |---|---|
 | **Destination type** | `Queue` |
 | **Destination** / **To queue** | `lab.orders.created.q` |
 | **Routing key** / **Binding key** | `orders.created` |
-| **Arguments** | Để trống |
+| **Arguments** | Leave blank |
 
-Tùy phiên bản, cũng có thể mở trang chi tiết **queue** và tạo binding **from exchange** với cùng thông số. Hai cách biểu diễn cùng một quan hệ:
+Depending on the UI version, you can alternatively open the **queue** details page and add a binding **from exchange** with the exact same values. Both represent the same relationship:
 
 ```text
 exchange: lab.orders.x
@@ -155,22 +155,22 @@ exchange: lab.orders.x
 queue:    lab.orders.created.q
 ```
 
-**Kiểm chứng:** trong danh sách bindings của exchange hoặc queue xuất hiện liên kết từ `lab.orders.x` tới `lab.orders.created.q` với key `orders.created`. Đọc lại cả ba thành phần; chỉ giống tên queue nhưng khác vhost hoặc khác binding key vẫn làm kết quả sai.
+**Verification:** the bindings list on the exchange or queue shows a link from `lab.orders.x` to `lab.orders.created.q` with key `orders.created`. Verify all three parts; matching the queue name in a different vhost or with a different binding key will still fail.
 
-### Binding key không phải routing key của một message
+### A Binding Key Is Not a Per-Message Routing Key
 
-`orders.created` trên binding là **quy tắc đã lưu trong topology**. Khi publish, ta sẽ nhập `orders.created` vào ô **Routing key** của **message cụ thể**. RabbitMQ so khớp hai giá trị khi định tuyến; hai ô này không tự đồng bộ và có thể khác nhau. Với direct exchange, nếu publisher gửi `orders.cancelled` và không có binding key tương ứng thì message sẽ **không đến** queue lab.
+`orders.created` on the binding is a **topology rule stored on the broker**. When publishing, you enter `orders.created` into the **Routing key** field of a **specific message**. RabbitMQ compares the two during routing; they are not auto-synced and can differ. With a direct exchange, if a publisher sends `orders.cancelled` without a matching binding key, the message **will not reach** the lab queue.
 
-## 7. Bước 4 — Publish một message JSON ngay trên UI
+## 7. Step 4 — Publish a JSON Message Directly in the UI
 
-Sau khi đã thấy binding đúng, gửi một sự kiện giả lập:
+Once the binding is in place, send a simulated event:
 
-1. Mở **Exchanges → `lab.orders.x`**.
-2. Cuộn đến phần **Publish message**.
-3. Đặt ô **Routing key** là `orders.created`.
-4. Dán payload JSON bên dưới vào ô **Payload**.
-5. Nếu giao diện cho khai báo **Properties**, có thể đặt `content_type` tương ứng `application/json`. Có thể để phần này mặc định trong lần thử đầu để tập trung vào routing; JSON vẫn là chuỗi byte ứng dụng gửi.
-6. Nhấn **Publish message** một lần.
+1. Open **Exchanges → `lab.orders.x`**.
+2. Scroll to **Publish message**.
+3. Set **Routing key** to `orders.created`.
+4. Paste the JSON payload below into **Payload**.
+5. If the UI provides **Properties**, you may set `content_type` to `application/json`. You can leave properties at defaults on your first run to focus on routing; JSON is still just bytes sent by the application.
+6. Click **Publish message** once.
 
 ```json
 {
@@ -184,31 +184,31 @@ Sau khi đã thấy binding đúng, gửi một sự kiện giả lập:
 }
 ```
 
-**Kết quả mong đợi:** UI thông báo publish được thực hiện. Quay lại queue `lab.orders.created.q`, làm mới thông tin nếu cần; khi chưa có consumer khác, số lượng message **Ready** thường tăng thêm 1.
+**Expected result:** the UI reports that the publish succeeded. Return to `lab.orders.created.q` and refresh if needed; with no consumer running, the **Ready** message count typically increments by 1.
 
-> **Giới hạn của nút Publish:** Phản hồi thao tác giao diện không phải bằng chứng consumer đã xử lý message. Nếu binding không khớp, việc gửi đến một exchange đang tồn tại chưa chắc đồng nghĩa có message trong queue đích. Luôn kiểm tra queue và binding thực tế.
+> **Limitation of the Publish button:** A UI confirmation message is not proof that a consumer processed the message. If the binding does not match, sending to an existing exchange does not guarantee a message lands in the target queue. Always inspect the actual queue and bindings.
 
-### Thuộc tính message có thể bổ sung sau
+### Message Properties You Can Try Later
 
-Sau khi publish cơ bản thành công, bạn có thể thử các properties như `message_id`, `content_type`, `delivery_mode=2` theo định dạng form của phiên bản UI. Các giá trị này thuộc **từng message**, khác với `durable` của exchange/queue. Nếu phiên bản UI yêu cầu JSON object cho properties, nhập theo hướng dẫn ngay trên form; không sửa phần **Arguments** của exchange/queue để mô phỏng properties của message.
+Once basic publishing succeeds, you can experiment with properties such as `message_id`, `content_type`, and `delivery_mode=2` in the UI form's expected format. These apply to **each message**, unlike `durable` on an exchange or queue. If your UI version expects a JSON object for properties, follow the form's guidance; never edit exchange/queue **Arguments** to simulate message properties.
 
-## 8. Bước 5 — Kiểm tra message trong queue
+## 8. Step 5 — Inspect the Message in the Queue
 
-1. Mở tab **Queues and Streams/Queues**.
-2. Chọn **`lab.orders.created.q`**.
-3. Quan sát các số liệu **Ready**, **Unacked** và **Total** (tên hiển thị có thể khác).
-4. Tìm khu vực **Get messages**. Chỉ lấy **1 message** ở lần kiểm chứng đầu.
-5. Đọc kỹ lựa chọn **Ack mode** hoặc **Requeue** trước khi bấm **Get Message(s)**.
+1. Open **Queues and Streams/Queues**.
+2. Select **`lab.orders.created.q`**.
+3. Observe **Ready**, **Unacked**, and **Total** (exact labels may vary).
+4. Locate **Get messages**. Request **1 message** on your first check.
+5. Carefully review the **Ack mode** or **Requeue** dropdown before clicking **Get Message(s)**.
 
-| Cách lấy/xác nhận trong UI | Tác động cần hiểu |
+| Retrieval / Ack Option in UI | Effect to Understand |
 |---|---|
-| **Requeue** / chế độ yêu cầu đưa message trở lại queue | Thích hợp khi muốn xem payload rồi giữ lại message để consumer xử lý sau; có thể ảnh hưởng thứ tự phân phối và metadata redelivery. |
-| **Ack, không requeue** | Broker coi message được lấy là đã xác nhận và loại khỏi queue. Dùng khi muốn tiêu thụ message test. |
-| **Reject/Nack, không requeue** | Broker từ chối delivery; nếu có dead-letter topology phù hợp, message có thể được chuyển sang đó, nếu không có thể bị loại. |
+| **Requeue** / mode returning message to queue | Ideal when you want to peek at the payload and keep it for a consumer later; may affect delivery order and redelivery metadata. |
+| **Ack, no requeue** | Broker treats the retrieved message as acknowledged and removes it from the queue. Use to consume test messages. |
+| **Reject/Nack, no requeue** | Broker rejects the delivery; if a dead-letter topology is configured, the message may move there, otherwise it may be discarded. |
 
-Tên và tập hợp lựa chọn khác nhau theo phiên bản RabbitMQ Management UI. **Không chọn bừa một Ack mode**: nếu lab chỉ cần đọc nội dung, hãy chọn chế độ đưa lại queue nếu giao diện cung cấp, hoặc chấp nhận rằng lần đọc sẽ tiêu thụ message và publish lại khi cần.
+Exact labels and options vary by RabbitMQ Management UI version. **Do not pick an Ack mode randomly**: if you only want to read the payload, choose the requeue option if provided, or accept that reading will consume the message and republish when needed.
 
-Một lần lấy thành công sẽ cho thấy payload JSON, cùng các thông tin như routing key, exchange, headers/properties khi có. Có thể gặp:
+A successful retrieval shows the JSON payload along with metadata such as routing key, exchange, and headers/properties if present. Example:
 
 ```text
 Payload:
@@ -219,98 +219,98 @@ Routing key: orders.created
 Queue:       lab.orders.created.q
 ```
 
-**Quan sát quan trọng:** `Ready = 1` trước khi bấm Get và `Ready = 0` sau khi lấy với ack không requeue là hành vi đúng. Nếu chọn requeue, message có thể lại ở `Ready` sau thao tác. Đừng kết luận queue mất message chỉ dựa vào một ảnh chụp số liệu khi chưa biết chế độ Get đã dùng.
+**Important observation:** `Ready = 1` before clicking Get and `Ready = 0` after fetching with ack/no-requeue is normal behavior. If you choose requeue, the message may remain in `Ready` afterward. Never conclude a queue lost a message from a single metric snapshot without knowing which Get mode was used.
 
-### Ready và Unacked nói lên điều gì?
+### What Do Ready and Unacked Tell You?
 
-- **Ready:** số message đang ở queue và sẵn sàng được giao. Nếu có binding đúng nhưng không có consumer, message test thường nằm tại đây.
-- **Unacked:** số message đã giao cho consumer dùng manual acknowledgement nhưng chưa được xác nhận. Giá trị này thường tăng khi consumer đang xử lý, không nhất thiết tăng khi chỉ mở trang queue.
-- **Total:** thường phản ánh tổng số message trong hai nhóm trên, tùy cách UI hiển thị/thời điểm lấy mẫu.
+- **Ready:** messages sitting in the queue waiting to be delivered. With a valid binding and no consumer, test messages appear here.
+- **Unacked:** messages delivered to a consumer using manual acknowledgement that haven't been acknowledged yet. This typically rises while consumers are actively processing, not merely from viewing the queue page.
+- **Total:** typically reflects the sum of the two groups above, depending on UI display and sampling timing.
 
-Management UI cập nhật các chỉ số theo chu kỳ; dùng **Refresh** hoặc chức năng làm mới thích hợp và kiểm tra lại trước khi kết luận. Nếu một consumer Java/Spring AMQP đã chạy trên queue, nó có thể lấy và ack message nhanh khiến Ready về 0 ngay sau publish.
+The Management UI refreshes stats periodically; use **Refresh** and re-check before drawing conclusions. If a Java/Spring AMQP consumer is already running on the queue, it can fetch and ack messages fast enough that Ready drops to 0 immediately after publishing.
 
-## 9. Bài thử nhỏ: thay đổi routing key để thấy binding hoạt động
+## 9. Mini-Experiment: Changing the Routing Key to See Bindings in Action
 
-Khi đường đi chuẩn đã thành công, thử thêm **một lần publish khác**, giữ nguyên exchange `lab.orders.x` nhưng thay routing key:
+Once the happy path works, try **one more publish** to the same exchange `lab.orders.x`, changing only the routing key:
 
 ```text
 Routing key: orders.cancelled
 Payload:     {"eventId":"evt-lab-002","eventType":"OrderCancelled","orderId":"ORD-LAB-001"}
 ```
 
-Vì exchange là **direct** và chỉ có binding key `orders.created`, message `orders.cancelled` **không được định tuyến** vào `lab.orders.created.q`. Không nhất thiết có thông báo lỗi rõ ràng từ thao tác publish: kết quả phụ thuộc cờ mandatory/returned message và giao diện.
+Because the exchange is **direct** and only has binding key `orders.created`, the `orders.cancelled` message **is not routed** to `lab.orders.created.q`. There may not be a prominent error popup on publish: behavior depends on the mandatory flag/returned message settings and the UI.
 
-Sau đó có thể chọn một trong hai cách để kiểm chứng quy tắc:
+Next, verify the rule in either of two ways:
 
-1. **Đổi routing key của lần publish tiếp theo về `orders.created`**: message mới lại vào queue mà không cần sửa topology.
-2. **Thêm binding mới** từ exchange tới queue với binding key `orders.cancelled`, rồi publish thử lại message cancelled: lúc này queue cũng nhận được message cancelled.
+1. **Change the next publish's routing key back to `orders.created`**: the new message enters the queue without editing topology.
+2. **Add a new binding** from the exchange to the queue with binding key `orders.cancelled`, then re-publish the cancelled message: now the queue receives it too.
 
-Đây là thí nghiệm trực tiếp cho thấy **routing key nằm trong một lần publish**, còn **binding key là cấu hình định tuyến tồn tại trên broker**.
+This directly demonstrates that **the routing key belongs to a single publish**, whereas **the binding key is a routing configuration stored on the broker**.
 
-| Lần thử | Routing key | Binding hiện có | Dự kiến vào `lab.orders.created.q`? |
+| Attempt | Routing Key | Existing Bindings | Expected in `lab.orders.created.q`? |
 |---|---|---|---|
-| A | `orders.created` | `orders.created` | Có. |
-| B | `orders.cancelled` | Chỉ `orders.created` | Không. |
-| C | `orders.cancelled` | Thêm `orders.cancelled` | Có. |
+| A | `orders.created` | `orders.created` | Yes. |
+| B | `orders.cancelled` | Only `orders.created` | No. |
+| C | `orders.cancelled` | Added `orders.cancelled` | Yes. |
 
-Nếu muốn giữ lab ở trạng thái ban đầu, hãy xóa **binding bổ sung** `orders.cancelled` sau bài thử, nhưng giữ nguyên binding `orders.created`.
+To restore the lab to its initial state, remove the **extra binding** `orders.cancelled` after the experiment while keeping `orders.created`.
 
-## 10. Lỗi thường gặp và cách xác định nguyên nhân
+## 10. Common Errors and Root-Cause Identification
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hành động trên UI |
+| Symptom | Causes to Check | Action in the UI |
 |---|---|---|
-| Không truy cập được `localhost:15672` | Broker/container chưa chạy, plugin chưa bật, map port sai, port bận hoặc URL khác. | Kiểm tra trạng thái RabbitMQ/Docker, URL và port được cấp; không nhầm 5672 với 15672. |
-| Đăng nhập được nhưng không thấy queue/exchange | Chọn sai vhost hoặc danh sách đã lọc; quyền không đủ. | Xem vhost trong danh sách/chi tiết, lọc theo tên và kiểm tra quyền tài khoản. |
-| Không tạo được exchange hoặc queue | Thiếu quyền configure, tên trùng với định nghĩa không tương đương, tham số không hợp lệ. | Kiểm tra thông báo lỗi; đối chiếu Type, Durable và Arguments của tài nguyên đã tồn tại. |
-| Không tạo binding | Nhập sai tên queue, exchange khác vhost hoặc thiếu quyền liên quan. | Chọn đúng destination, xem lại cả hai tài nguyên trong cùng vhost. |
-| Publish báo thành công nhưng Ready vẫn 0 | Routing key không khớp; không có binding; consumer khác đã lấy; TTL/limit hoặc UI chưa cập nhật. | Xem Bindings, routing key của lần gửi, consumer và số liệu queue; publish lại một message có ID mới nếu cần. |
-| Có message nhưng Get không thấy | Get được thực hiện sai queue/vhost, message đã bị consumer khác lấy hoặc xử lý, hoặc chế độ get làm nó biến mất. | Mở đúng queue và đọc trạng thái trước/sau Get; xem consumer connections. |
-| Exchange/queue biến mất sau restart | Khai báo transient/auto-delete hoặc xóa tài nguyên/container. | Kiểm tra Durable, Auto delete, lifecycle của container và vhost. |
-| `PRECONDITION_FAILED` / lỗi 406 | Khai báo lại tài nguyên có thuộc tính không tương đương. | Đọc định nghĩa hiện có; xử lý thay đổi topology có kế hoạch, tránh xóa queue đang chứa dữ liệu thật. |
-| `ACCESS_REFUSED` / không có quyền | User thiếu configure/write/read hoặc quyền vhost. | Dùng tài khoản lab phù hợp; người quản trị kiểm tra permission chính xác. |
+| Cannot reach `localhost:15672` | Broker/container stopped, plugin disabled, wrong port map, port busy, or different URL. | Check RabbitMQ/Docker status, URL, and assigned port; do not confuse 5672 with 15672. |
+| Signed in, but queue/exchange missing | Wrong vhost selected or list filtered; insufficient permissions. | Check vhost selector/details, clear filters, and verify user permissions. |
+| Cannot create exchange or queue | Missing `configure` permission, duplicate name with mismatched properties, invalid arguments. | Read the error message; compare Type, Durable, and Arguments of existing resources. |
+| Cannot create binding | Typo in queue name, exchange in another vhost, or missing permissions. | Pick the right destination and confirm both resources live in the same vhost. |
+| Publish reports success, yet Ready stays 0 | Routing key mismatch; missing binding; another consumer consumed it; TTL/limit or stale UI. | Inspect Bindings, publish routing key, consumers, and queue metrics; publish a message with a new ID if needed. |
+| Message exists, yet Get shows nothing | Get ran on wrong queue/vhost, another consumer took it, or an earlier Get consumed it. | Open the right queue, check stats before/after Get, and inspect consumer connections. |
+| Exchange/queue vanishes after restart | Declared transient/auto-delete, or resource/container removed. | Check Durable, Auto delete, and container/vhost lifecycle. |
+| `PRECONDITION_FAILED` / 406 error | Redeclared a resource with non-matching attributes. | Inspect existing definition; plan topology migrations carefully instead of deleting queues with live data. |
+| `ACCESS_REFUSED` / unauthorized | User lacks configure/write/read or vhost access. | Use the proper lab account; have an admin check exact permissions. |
 
-**Trình tự chẩn đoán nhanh:** cùng vhost → exchange có tồn tại → queue có tồn tại → binding đúng → routing key lúc publish đúng → Ready/Unacked và consumer → chế độ Get/Ack. Cách kiểm tra này hữu ích hơn việc lập tức xóa và tạo lại queue.
+**Quick diagnostic sequence:** same vhost → exchange exists → queue exists → binding matches → publish routing key matches → Ready/Unacked and consumers → Get/Ack mode. Checking in this order beats immediately deleting and recreating the queue.
 
-### Một số hiểu nhầm cần tránh
+### Misconceptions to Avoid
 
-- **“Tạo queue là đủ để nhận message.”** Chưa đủ nếu publisher gửi vào một exchange riêng và chưa có binding phù hợp.
-- **“Exchange lưu message chờ xử lý.”** Exchange định tuyến; queue là nơi message được lưu và phân phối cho consumer theo semantics của RabbitMQ.
-- **“Binding key phải là một trường trong JSON body.”** Broker direct exchange so khớp routing key của lệnh publish với key của binding, không đọc trường tùy ý trong JSON để route.
-- **“Durable queue luôn làm message bất tử.”** Còn phụ thuộc persistence, confirms, policy, loại queue và cách xử lý của ứng dụng.
-- **“Get messages chỉ xem, không thay đổi trạng thái.”** Tùy Ack mode/Requeue, thao tác này có thể tiêu thụ hoặc từ chối message.
-- **“Publish trong UI tương đương một publisher production.”** UI thích hợp để học và kiểm thử thủ công; ứng dụng thực cần xử lý lỗi, confirm, retry, idempotency và quan sát.
+- **"Creating a queue is enough to receive messages."** Not if publishers send to a separate exchange and no matching binding exists.
+- **"Exchanges store messages waiting to be processed."** Exchanges route; queues store and deliver messages to consumers under RabbitMQ semantics.
+- **"The binding key must be a field inside the JSON body."** Direct exchanges match the publish's routing key against the binding key, not arbitrary fields inside the JSON payload.
+- **"A durable queue makes messages indestructible."** Durability also relies on message persistence, confirms, policies, queue type, and application handling.
+- **"Get messages is read-only and changes no state."** Depending on Ack mode/Requeue, it can consume or reject messages.
+- **"Publishing in the UI equals a production publisher."** The UI is great for learning and manual checks; real apps need error handling, confirms, retries, idempotency, and observability.
 
-## 11. Vận hành an toàn và dọn tài nguyên sau lab
+## 11. Safe Operations and Cleaning Up After the Lab
 
-### Bảo mật và quản trị
+### Security and Administration
 
-Trong lớp học, tài khoản lab có thể được cấp quyền rộng để khám phá UI; khi triển khai thực tế nên phân quyền theo vhost, tách quyền cấu hình topology với quyền publish/consume khi phù hợp, bật TLS và không dùng mật khẩu minh họa. UI quản trị có thể hiển thị payload và metadata chứa dữ liệu nghiệp vụ: chỉ dùng message giả lập không có thông tin khách hàng thật.
+In a classroom setting, lab accounts may have broad permissions for exploring the UI; in real deployments, scope permissions by vhost, separate topology-management rights from publish/consume rights where appropriate, enable TLS, and avoid demo passwords. Because the Management UI can display message payloads and metadata containing business data, use synthetic test payloads with zero real customer data.
 
-Nếu dùng RabbitMQ theo cụm, Management UI có thể được truy cập qua một node trong cluster; cần quan tâm trạng thái node/queue, cơ chế sao chép của **quorum queue**, việc giám sát memory/disk và các quyền tương ứng. Không lấy kết quả một lần publish thủ công làm phép kiểm thử khả năng chịu lỗi cluster.
+In a RabbitMQ cluster, the Management UI can be served from a cluster node; pay attention to node/queue status, **quorum queue** replication, memory/disk monitoring, and access permissions. Never treat one manual UI publish as a test of cluster fault tolerance.
 
-### Dọn tài nguyên có chủ đích
+### Deliberate Resource Cleanup
 
-Sau khi kiểm tra xong, bạn có thể giữ lại topology để dùng cho bài Java/Spring AMQP tiếp theo. Nếu giảng viên yêu cầu dọn lab, chỉ xóa các tài nguyên **đã tạo riêng cho lab** và chắc chắn không có dịch vụ khác đang dùng:
+Once finished, you may keep this topology for the upcoming Java/Spring AMQP lessons. If your instructor asks you to clean up the lab, delete only the resources **created specifically for this lab** after confirming no other service uses them:
 
-1. Trong **Exchanges** hoặc **Queues**, gỡ binding thử nghiệm nếu có.
-2. Kiểm tra queue `lab.orders.created.q` còn message hay consumer nào không. Xóa queue sẽ xóa những message còn trong nó.
-3. Xóa queue `lab.orders.created.q`, rồi xóa exchange `lab.orders.x` nếu không còn dùng.
-4. Nếu đã tự tạo container `rabbitmq-ui-lab`, chỉ xóa container khi đã xác nhận không cần giữ nội dung lab.
+1. Under **Exchanges** or **Queues**, remove test bindings if any remain.
+2. Check whether `lab.orders.created.q` still holds messages or consumers. Deleting a queue deletes any messages inside it.
+3. Delete queue `lab.orders.created.q`, then delete exchange `lab.orders.x` if no longer needed.
+4. If you created the `rabbitmq-ui-lab` container, remove it only once you're sure you don't need the lab state.
 
-Không xóa exchange mặc định của RabbitMQ hoặc tài nguyên dùng chung vì chúng không thuộc phạm vi của bài tập này. Nếu học trên một broker do tổ chức cung cấp, tuân thủ quy định của môi trường đó trước khi xóa.
+Never delete RabbitMQ's built-in default exchanges or shared resources, as they fall outside this exercise's scope. On an organization-provided broker, follow environment rules before deleting anything.
 
-## 12. Tự kiểm tra kết quả
+## 12. Self-Check Outcomes
 
-Đến cuối lab, bạn có thể trả lời và chứng minh bằng màn hình Management UI:
+By the end of this lab, you should be able to answer and demonstrate on the Management UI screen:
 
-| Kiểm tra | Tiêu chí đạt |
+| Check | Pass Criteria |
 |---|---|
-| Exchange | `lab.orders.x` tồn tại trong đúng vhost, type `direct`, durable. |
-| Queue | `lab.orders.created.q` tồn tại trong cùng vhost, durable; type phù hợp lab. |
-| Binding | Có liên kết từ `lab.orders.x` tới `lab.orders.created.q` với key `orders.created`. |
-| Publish | Gửi message JSON vào exchange với routing key `orders.created`. |
-| Route | Queue nhận được message khi chưa có consumer khác lấy; có thể xem bằng Get messages. |
-| Kiểm chứng | Nhận diện được payload, message properties (nếu khai báo) và hậu quả của Ack/Requeue. |
-| Thử sai key | Hiểu vì sao `orders.cancelled` không đi vào queue khi chưa có binding tương ứng. |
+| Exchange | `lab.orders.x` exists in the right vhost, type `direct`, durable. |
+| Queue | `lab.orders.created.q` exists in the same vhost, durable; type matches lab. |
+| Binding | Link exists from `lab.orders.x` to `lab.orders.created.q` with key `orders.created`. |
+| Publish | JSON message sent to exchange with routing key `orders.created`. |
+| Route | Queue receives the message with no competing consumer; visible via Get messages. |
+| Verify | Able to identify payload, message properties (if set), and effects of Ack/Requeue. |
+| Wrong-key test | Understand why `orders.cancelled` does not enter the queue without a matching binding. |
 
-**Kết luận thực hành:** Bạn đã tự tạo đường định tuyến **publisher → direct exchange → binding → queue** bằng giao diện RabbitMQ và gửi message thử qua đường đó. Khi chuyển sang Java hoặc Spring AMQP, ứng dụng sẽ sử dụng cùng các tên exchange/queue/routing key; công việc tiếp theo là xử lý consumer acknowledgement, publisher confirms, retry/dead-letter và các yêu cầu độ tin cậy của hệ thống thật.
+**Lab conclusion:** You have built a **publisher → direct exchange → binding → queue** routing path via the RabbitMQ UI and sent a test message along it. When moving to Java or Spring AMQP, your applications will target the same exchange/queue/routing key names; next up are consumer acknowledgements, publisher confirms, retries/dead-lettering, and production reliability requirements.

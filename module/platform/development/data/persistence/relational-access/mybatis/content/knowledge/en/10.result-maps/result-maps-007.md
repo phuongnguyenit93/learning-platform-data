@@ -1,23 +1,23 @@
-# Ánh xạ cấu trúc lồng nhau bằng association
+# Mapping Nested Structures with association
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách đưa kết quả về đối tượng Java. Nhiều mô hình đọc không chỉ gồm các thuộc tính phẳng: một đơn hàng có khách hàng, một nhân viên có phòng ban hoặc một hồ sơ có địa chỉ. Phần tử `<association>` trong `resultMap` giúp mô tả một thuộc tính nhận **một đối tượng liên quan**.
+In MYBATIS, the application writes SQL explicitly and declares how to map results back to Java objects. Many read models are not strictly flat properties: an order has a customer, an employee has a department, or a profile has an address. The `<association>` element inside a `resultMap` describes a property that receives **a single related object**.
 
-Bài học thuộc chương **resultMap**, tập trung vào ánh xạ cấu trúc lồng nhau bằng `association`, hai cách lấy dữ liệu quan hệ và cách biểu diễn quan hệ tùy chọn. Các nguyên tắc này liên quan trực tiếp đến Mapper, SqlSession, giao dịch, kiểm thử và tối ưu số lần truy vấn khi dùng MyBatis trong ứng dụng Java hoặc Spring Boot.
+This lesson belongs to the **resultMap** chapter and focuses on mapping nested structures with `association`, the two ways to fetch related data, and representing optional relationships. These principles relate directly to Mapper, SqlSession, transactions, testing, and optimizing query counts when using MyBatis in Java or Spring Boot applications.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một thuộc tính đối tượng dùng `association` với một danh sách dùng `collection`.
-- Ánh xạ dữ liệu join vào một đối tượng con.
-- Tái sử dụng resultMap con với `columnPrefix`.
-- Giữ đúng ý nghĩa `NULL` khi dùng `LEFT JOIN`.
-- Phân biệt nested results với nested select.
-- Nhận biết nguy cơ N+1 và lựa chọn cách lấy dữ liệu theo mục đích đọc.
+- Distinguish an object property using `association` from a list property using `collection`.
+- Map join data into a child object.
+- Reuse a child resultMap with `columnPrefix`.
+- Preserve `NULL` semantics when using `LEFT JOIN`.
+- Distinguish nested results from nested selects.
+- Recognize N+1 risks and choose a fetching strategy based on read needs.
 
-## 2. association mô tả một thuộc tính đối tượng
+## 2. association describes an object property
 
-Giả sử đích Java có hình dạng:
+Suppose the Java target has this shape:
 
 ```text
 OrderView
@@ -30,52 +30,52 @@ OrderView
         email
 ```
 
-`customer` là một thuộc tính có kiểu `CustomerView`, không phải một id vô hướng và cũng không phải danh sách khách hàng.
+`customer` is a property of type `CustomerView`, not a scalar id and not a list of customers.
 
-Khai báo tương ứng có dạng:
+The corresponding declaration takes the form:
 
 ```xml
 <association property="customer" ... />
 ```
 
-Các kiểu quan hệ thường gặp:
+Common relationship types:
 
-| Hình dạng thuộc tính Java | Cách biểu diễn thường dùng |
+| Java property shape | Common representation |
 | --- | --- |
-| `Long customerId` | `<result>` cho một giá trị khóa tham chiếu |
-| `CustomerView customer` | `<association>` cho một đối tượng liên quan |
-| `List<OrderLineView> lines` | `<collection>` cho nhiều đối tượng |
+| `Long customerId` | `<result>` for a foreign key value |
+| `CustomerView customer` | `<association>` for one related object |
+| `List<OrderLineView> lines` | `<collection>` for multiple objects |
 
-`association` phù hợp với quan hệ một–một hoặc nhiều–một xét từ đối tượng đang được ánh xạ. Một khách hàng có thể có nhiều đơn hàng, nhưng mỗi `OrderView.customer` trong mô hình này vẫn nhận tối đa một khách hàng.
+`association` fits one-to-one or many-to-one relationships from the perspective of the object being mapped. A customer can have many orders, yet each `OrderView.customer` in this model receives at most one customer.
 
-Collection bao ngoài của phương thức Mapper là chuyện khác. `List<OrderView>` có thể chứa nhiều đơn hàng, và mỗi phần tử vẫn có một association `customer`.
+An outer collection on the Mapper method is a separate matter. `List<OrderView>` can contain many orders, and each element still has one `customer` association.
 
-## 3. Hai cách cung cấp dữ liệu cho association
+## 3. Two ways to supply data for association
 
-MyBatis hỗ trợ hai hướng chính:
+MyBatis supports two main approaches:
 
 ```text
 Nested results
-    SQL join trả dữ liệu cha và con trong cùng ResultSet
-        → resultMap phân chia cột và dựng đối tượng lồng nhau
+    SQL join returns parent and child data in the same ResultSet
+        → resultMap splits columns and builds nested objects
 
 Nested select
-    SQL ngoài trả dữ liệu cha và khóa tham chiếu
-        → association gọi một statement khác để lấy đối tượng con
+    Outer SQL returns parent data and reference key
+        → association invokes another statement to fetch the child object
 ```
 
-| Tiêu chí | Nested results | Nested select |
+| Criterion | Nested results | Nested select |
 | --- | --- | --- |
-| Nguồn dữ liệu con | Các cột trong cùng ResultSet | Kết quả một truy vấn khác |
-| Cấu hình nổi bật | `resultMap` hoặc khai báo ánh xạ con trực tiếp | `select` và `column` |
-| Số lần truy vấn | Có thể lấy bằng một statement join | Có thể tăng theo số đối tượng cần quan hệ |
-| Việc cần kiểm soát | Alias, định danh, số dòng join | Tham số truyền, thời điểm tải, số truy vấn |
+| Child data source | Columns in the same ResultSet | Result of another query |
+| Notable configuration | `resultMap` or inline child mapping | `select` and `column` |
+| Query count | Can fetch in a single join statement | Can grow with the number of objects needing the relation |
+| What to control | Aliases, identifiers, join row count | Passed parameters, fetch timing, query count |
 
-Không có một cách tối ưu cho mọi tình huống. Trước hết cần biết phía đọc có luôn dùng đối tượng con hay không, dữ liệu có lớn không và một lần gọi sẽ trả bao nhiêu đối tượng cha.
+No single approach is optimal for every scenario. First determine whether the reader always needs the child object, how large the data is, and how many parent objects one call returns.
 
-## 4. Ví dụ hoàn chỉnh với dữ liệu join
+## 4. Complete example with join data
 
-### 4.1. Schema và dữ liệu
+### 4.1. Schema and data
 
 ```sql
 CREATE TABLE customer (
@@ -105,9 +105,9 @@ INSERT INTO purchase_order (id, order_number, status, customer_id)
 VALUES (101, 'ORD-101', 'DRAFT', NULL);
 ```
 
-Quan hệ khách hàng trong ví dụ là tùy chọn để làm rõ cách xử lý `NULL`. Ứng dụng thật có thể yêu cầu mọi đơn hàng phải có khách hàng và dùng ràng buộc chặt hơn.
+The customer relationship in the example is optional to illustrate `NULL` handling. Real applications may require every order to have a customer and enforce tighter constraints.
 
-### 4.2. JavaBean cho khách hàng
+### 4.2. JavaBean for customer
 
 ```java
 package com.example.order;
@@ -143,7 +143,7 @@ public class CustomerView {
 }
 ```
 
-### 4.3. JavaBean cho đơn hàng
+### 4.3. JavaBean for order
 
 ```java
 package com.example.order;
@@ -188,7 +188,7 @@ public class OrderView {
 }
 ```
 
-Hai lớp có thuộc tính ghi được để MyBatis tạo và điền dữ liệu. Không cần phía gọi tự `new CustomerView()` trước khi chạy truy vấn join này; ánh xạ lồng nhau chịu trách nhiệm dựng đối tượng con khi có dữ liệu phù hợp.
+Both classes have writable properties so MyBatis can instantiate and populate them. Callers do not need to call `new CustomerView()` before executing this join query; nested mapping is responsible for building the child object when matching data exists.
 
 ### 4.4. Mapper interface
 
@@ -202,7 +202,7 @@ public interface OrderMapper {
 }
 ```
 
-### 4.5. Mapper XML với resultMap con
+### 4.5. Mapper XML with a child resultMap
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -250,31 +250,31 @@ public interface OrderMapper {
 </mapper>
 ```
 
-## 5. Đọc cấu hình theo đường đi của dữ liệu
+## 5. Reading the configuration along the data flow
 
-### 5.1. Thuộc tính property ở association
+### 5.1. The property attribute on association
 
 ```xml
 property="customer"
 ```
 
-là tên thuộc tính của `OrderView`. Nó không phải tên bảng, tên alias SQL hoặc tên statement.
+is the property name on `OrderView`. It is not a table name, SQL alias, or statement name.
 
-Khi dựng kết quả, MyBatis gán một `CustomerView` vào `OrderView.customer`.
+When building the result, MyBatis assigns a `CustomerView` to `OrderView.customer`.
 
-### 5.2. resultMap xác định cách tạo đối tượng con
+### 5.2. resultMap specifies how to create the child object
 
 ```xml
 resultMap="customerViewMap"
 ```
 
-tham chiếu cấu hình mô tả `CustomerView`. Map con khai báo `type` và các cặp `column`–`property` tương ứng.
+references the configuration describing `CustomerView`. The child map declares `type` and the corresponding `column`–`property` pairs.
 
-Nhờ tách map con, những truy vấn khác cần cùng hình dạng khách hàng có thể dùng lại nó, miễn là hợp đồng nhãn và ý nghĩa dữ liệu phù hợp.
+By separating the child map, other queries needing the same customer shape can reuse it, provided the label contract and data semantics fit.
 
-### 5.3. columnPrefix chia vùng nhãn kết quả
+### 5.3. columnPrefix namespaces result labels
 
-Map con dùng các tên tương đối:
+The child map uses relative names:
 
 ```text
 id
@@ -282,7 +282,7 @@ full_name
 email
 ```
 
-Khi association có `columnPrefix="cust_"`, các nhãn thực tế được đọc là:
+When the association specifies `columnPrefix="cust_"`, the actual labels read are:
 
 ```text
 cust_id        → customer.id
@@ -290,21 +290,21 @@ cust_full_name → customer.fullName
 cust_email     → customer.email
 ```
 
-`columnPrefix` không sửa SQL hoặc tự thêm alias. Câu `SELECT` phải công bố đúng những nhãn đó.
+`columnPrefix` does not rewrite SQL or automatically add aliases. The `SELECT` statement must expose those exact labels.
 
-Không viết `column="cust_id"` trong map con rồi tiếp tục truyền prefix `cust_` như thể hai lần tiền tố sẽ tự bù cho nhau. Hãy thống nhất dùng tên tương đối trong map dùng chung.
+Do not write `column="cust_id"` inside the child map and also pass `columnPrefix="cust_"` as if duplicate prefixes will cancel out. Consistently use relative names in reusable child maps.
 
-### 5.4. id của cha và con có phạm vi riêng
+### 5.4. Parent and child ids have separate scopes
 
-`order_id` định danh đơn hàng, còn `cust_id` định danh khách hàng trong cấu trúc lồng nhau. Khai báo `<id>` giúp MyBatis nhận biết các đối tượng khi xử lý kết quả phức tạp.
+`order_id` identifies the order, while `cust_id` identifies the customer in the nested structure. Declaring `<id>` helps MyBatis recognize objects when processing complex results.
 
-Không dùng cùng một nhãn `id` cho cả hai rồi trông chờ association tự biết cột thuộc bảng nào. `resultMap.column` đọc tên/nhãn trong kết quả, không diễn giải lại biểu thức như `po.id` hoặc `c.id`.
+Do not use the same `id` label for both and expect association to figure out which table each column came from. `resultMap.column` reads column names/labels in the result; it does not interpret expressions like `po.id` or `c.id`.
 
-## 6. Quan hệ tùy chọn và notNullColumn
+## 6. Optional relationships and notNullColumn
 
-### 6.1. LEFT JOIN giữ đối tượng cha khi thiếu con
+### 6.1. LEFT JOIN preserves the parent when the child is absent
 
-Với đơn hàng `101`, các cột `cust_id`, `cust_full_name`, `cust_email` là `NULL`. Hợp đồng mong muốn:
+For order `101`, columns `cust_id`, `cust_full_name`, and `cust_email` are `NULL`. Desired contract:
 
 ```text
 OrderView
@@ -314,33 +314,33 @@ OrderView
     customer = null
 ```
 
-Một `CustomerView` có id bằng `0` hoặc mọi trường rỗng không đại diện cho khách hàng thật.
+A `CustomerView` with id `0` or all blank fields does not represent a real customer.
 
-### 6.2. Điều kiện hiện diện của đối tượng con
+### 6.2. Presence condition for the child object
 
 ```xml
 notNullColumn="id"
 ```
 
-trong association có prefix `cust_` kiểm tra cột định danh tương ứng `cust_id`. Đây là một cách công bố rõ rằng phải có dữ liệu nhận diện khách hàng thì đối tượng con mới hiện diện theo ánh xạ này.
+inside an association with prefix `cust_` checks the corresponding identifier column `cust_id`. This explicitly declares that customer-identifying data must exist for the child object to be created by this mapping.
 
-Khi khai báo nhiều cột trong `notNullColumn`, điều kiện xét sự hiện diện dựa trên việc có ít nhất một cột trong danh sách không null. Với mô hình có khóa định danh rõ, dùng cột khóa phù hợp thường dễ hiểu hơn việc dựa vào tên hoặc email.
+When multiple columns are listed in `notNullColumn`, the presence condition checks whether at least one column in the list is non-null. For models with a clear identifier key, checking the key column is usually clearer than checking name or email.
 
-### 6.3. Không xóa mất tín hiệu NULL
+### 6.3. Do not erase the NULL signal
 
-Cách viết:
+Writing:
 
 ```sql
 COALESCE(c.id, 0) AS cust_id
 ```
 
-có thể biến quan hệ vắng mặt thành một giá trị id giả. Nếu cấu hình kiểm tra `cust_id` để quyết định tạo đối tượng con, phép biến đổi này làm thay đổi hợp đồng.
+turns an absent relationship into a fake id value. If the configuration checks `cust_id` to decide whether to instantiate the child object, that transformation breaks the contract.
 
-Chỉ chuẩn hóa `NULL` khi ý nghĩa nghiệp vụ cho phép. Với định danh của một quan hệ tùy chọn, giữ `NULL` thường thể hiện rõ sự vắng mặt hơn.
+Normalize `NULL` only when business semantics permit. For the identifier of an optional relationship, preserving `NULL` expresses absence much more clearly.
 
-### 6.4. Điều kiện ở WHERE có thể thay đổi ý nghĩa LEFT JOIN
+### 6.4. WHERE conditions can alter LEFT JOIN semantics
 
-Ví dụ:
+For example:
 
 ```sql
 FROM purchase_order po
@@ -349,7 +349,7 @@ LEFT JOIN customer c
 WHERE c.status = 'ACTIVE'
 ```
 
-điều kiện `WHERE` loại cả những dòng không có khách hàng vì phía `c.status` là `NULL`. Nếu mục tiêu là giữ mọi đơn hàng và chỉ gắn khách hàng đang hoạt động, điều kiện có thể cần thuộc phần `ON`:
+the `WHERE` condition filters out rows with no customer because `c.status` is `NULL`. If the goal is to keep all orders and only attach active customers, the condition likely belongs in the `ON` clause:
 
 ```sql
 FROM purchase_order po
@@ -358,11 +358,11 @@ LEFT JOIN customer c
    AND c.status = 'ACTIVE'
 ```
 
-Hai cách có ý nghĩa khác nhau. Association không tự khôi phục đối tượng cha đã bị điều kiện SQL loại khỏi kết quả.
+The two approaches have different meanings. Association will not restore parent objects already filtered out by SQL.
 
-## 7. Khai báo association trực tiếp trong resultMap
+## 7. Declaring association inline inside resultMap
 
-Khi phần ánh xạ con chỉ dùng ở một nơi và ngắn, có thể khai báo trực tiếp thay vì tham chiếu map riêng:
+When a child mapping is short and used in only one place, it can be declared inline instead of referencing a separate map:
 
 ```xml
 <association property="customer"
@@ -374,21 +374,21 @@ Khi phần ánh xạ con chỉ dùng ở một nơi và ngắn, có thể khai b
 </association>
 ```
 
-Đây là phương án thay thế cho association dùng `resultMap` và `columnPrefix` trong ví dụ trước. Ở cách này, các `column` đã viết đầy đủ prefix, nên không thêm lại `columnPrefix="cust_"`.
+This is an alternative to the association using `resultMap` and `columnPrefix` in the previous example. Here, each `column` already includes the prefix, so do not add `columnPrefix="cust_"`.
 
-`javaType` mô tả lớp của đối tượng con. MyBatis có thể suy ra kiểu trong những cấu trúc JavaBean đủ rõ, nhưng khai báo tường minh giúp ví dụ dễ đọc.
+`javaType` specifies the child object's class. MyBatis can infer the type in clear JavaBean structures, but declaring it explicitly keeps the example readable.
 
-Chọn cách khai báo theo mức tái sử dụng:
+Choose the declaration style based on reuse:
 
-- Khai báo trực tiếp khi ánh xạ ngắn và chỉ có một nơi sở hữu.
-- Tách resultMap khi cần dùng lại, có nhiều vai trò hoặc cấu trúc con phức tạp.
-- Tránh tách quá nhiều map nhỏ khiến phải mở nhiều nơi mới hiểu một cấu trúc đơn giản.
+- Declare inline when the mapping is short and has a single owner.
+- Extract a resultMap when it needs reuse, multiple roles, or complex child structures.
+- Avoid extracting too many tiny maps that force readers to jump between places to understand a simple structure.
 
-## 8. Nested select: lấy đối tượng con bằng statement khác
+## 8. Nested select: fetching the child object with another statement
 
-Một phương án khác là câu truy vấn ngoài chỉ đọc dữ liệu đơn hàng cùng khóa tham chiếu. Association dùng khóa đó làm tham số cho câu truy vấn khách hàng.
+Another approach is having the outer query read only order data plus the foreign key. Association passes that key as a parameter to a customer query.
 
-Giữ `customerViewMap` đã khai báo ở phần trước, rồi dùng cấu hình thay thế:
+Keep `customerViewMap` from the previous section, and use this alternative configuration:
 
 ```xml
 <resultMap id="orderWithCustomerSelectMap"
@@ -426,26 +426,26 @@ Giữ `customerViewMap` đã khai báo ở phần trước, rồi dùng cấu h�
 </select>
 ```
 
-Đây là phương án thay thế cho statement `findById` dùng join, không khai báo đồng thời hai statement có cùng id.
+This is an alternative to the join-based `findById` statement; do not declare two statements with the same id simultaneously.
 
-Điểm khác biệt cần đọc đúng:
+Differences to read carefully:
 
-| Thuộc tính | Trong ví dụ nested select |
+| Attribute | In the nested select example |
 | --- | --- |
-| `property="customer"` | Nơi nhận đối tượng khách hàng |
-| `column="customer_id"` | Cột từ kết quả ngoài dùng làm đầu vào cho truy vấn con |
-| `select="selectCustomerById"` | Statement lấy dữ liệu khách hàng |
-| `fetchType="eager"` | Yêu cầu tải quan hệ theo cách eager cho association này |
+| `property="customer"` | Target property receiving the customer object |
+| `column="customer_id"` | Column from the outer result used as input to the child query |
+| `select="selectCustomerById"` | Statement fetching customer data |
+| `fetchType="eager"` | Requests eager loading for this association |
 
-Ở đây `column` không phải tên thuộc tính bên trong `CustomerView`. Nó là cột của kết quả ngoài được dùng để chuẩn bị tham số cho statement con.
+Here `column` is not a property name inside `CustomerView`. It is a column from the outer result used to prepare the parameter for the child statement.
 
-Statement con có thể chỉ được dùng nội bộ bởi association; không bắt buộc phải có một phương thức public riêng trong interface cho mọi statement được tham chiếu theo cách này.
+The child statement may be used purely internally by the association; there is no requirement to expose a separate public method on the interface for every referenced statement.
 
-Khi khóa tham chiếu là `NULL`, không có một khách hàng cần tra theo khóa đó trong hợp đồng này. Cần kiểm chứng rằng thuộc tính `customer` giữ đúng trạng thái vắng mặt thay vì tự thay bằng đối tượng mặc định.
+When the foreign key is `NULL`, there is no customer to look up for that key under this contract. Verify that the `customer` property retains its absent state instead of being replaced by a default object.
 
-### 8.1. Truyền nhiều thành phần khóa
+### 8.1. Passing multiple key components
 
-Nếu truy vấn con cần khóa ghép, `column` có thể mô tả nhiều giá trị đầu vào:
+If the child query needs a composite key, `column` can specify multiple input values:
 
 ```xml
 <association property="customer"
@@ -453,42 +453,42 @@ Nếu truy vấn con cần khóa ghép, `column` có thể mô tả nhiều giá
              select="selectCustomerByTenantAndId" />
 ```
 
-Statement con khi đó dùng các tham số có tên tương ứng như `#{tenantId}`, `#{customerId}`. Ví dụ này giả định kết quả ngoài có các cột đó và schema dùng định danh theo tenant.
+The child statement then uses parameters named `#{tenantId}` and `#{customerId}`. This example assumes the outer result has those columns and the schema uses tenant-scoped identifiers.
 
-Không chỉ truyền một phần khóa khi mô hình yêu cầu nhiều thành phần để xác định duy nhất khách hàng.
+Do not pass only part of the key when the model requires multiple components to identify a customer uniquely.
 
-## 9. N+1, tải trễ và vòng đời session
+## 9. N+1, lazy loading, and session lifecycle
 
-### 9.1. Vì sao nested select có thể tăng số truy vấn?
+### 9.1. Why can nested select increase query count?
 
-Nếu truy vấn ngoài trả 100 đơn hàng và mỗi đơn hàng cần một khách hàng khác nhau, việc tải ngay từng association có thể dẫn đến một truy vấn ngoài cộng nhiều truy vấn con, thường gọi là vấn đề N+1.
+If an outer query returns 100 orders and each order needs a different customer, eagerly loading each association can lead to one outer query plus many child queries—commonly called the N+1 problem.
 
-Số truy vấn thực tế còn phụ thuộc dữ liệu, cache và cách tải. Nhiều đơn hàng cùng tham chiếu một khách hàng có thể được hưởng lợi từ cơ chế cache phù hợp; không nên khẳng định mọi trường hợp luôn có đúng N+1 câu SQL.
+Actual query counts also depend on data, caching, and loading mode. Multiple orders referencing the same customer can benefit from appropriate caching; do not claim every case always executes exactly N+1 SQL statements.
 
-### 9.2. Lazy loading thay đổi thời điểm, không xóa chi phí
+### 9.2. Lazy loading changes timing, not total work
 
-MyBatis có hỗ trợ tải trễ cho các ánh xạ phù hợp. Nếu chọn `fetchType="lazy"`, thời điểm lấy dữ liệu quan hệ có thể được trì hoãn đến lúc đối tượng được truy cập theo cơ chế proxy và cấu hình liên quan.
+MyBatis supports lazy loading for appropriate mappings. If `fetchType="lazy"` is selected, fetching the related data can be deferred until the object is accessed via proxies and related settings.
 
-Điều đó có thể hữu ích khi nhiều quan hệ không được dùng. Nhưng nếu phía gọi cuối cùng truy cập mọi khách hàng, tổng chi phí truy vấn vẫn cần được đánh giá.
+This helps when many relationships go unused. However, if the caller ends up accessing every customer, the total query cost must still be evaluated.
 
-Cần làm rõ vòng đời SqlSession/giao dịch và những thao tác có thể kích hoạt tải, gồm cả việc chuyển đối tượng sang dạng phản hồi. Không để một thay đổi ở bước serialize vô tình quyết định hàng loạt lần truy vấn mà hợp đồng đọc chưa dự kiến.
+Make sure the `SqlSession`/transaction lifecycle and actions that trigger loading—including serializing objects into responses—are well understood. Do not let a change at the serialization step unintentionally trigger a cascade of queries never anticipated by the read contract.
 
-### 9.3. Chọn chiến lược theo nhu cầu
+### 9.3. Choosing a strategy by need
 
-| Nhu cầu | Hướng cần cân nhắc |
+| Need | Approach to consider |
 | --- | --- |
-| Luôn hiển thị khách hàng cho mọi đơn hàng trong danh sách | Join với nested results hoặc cách lấy theo tập phù hợp |
-| Chỉ đôi lúc cần một quan hệ, dữ liệu con lớn | Nested select/tải trễ nếu vòng đời và chi phí phù hợp |
-| Nhiều cha dùng chung một tập con | Lấy theo tập khóa và ghép có chủ đích có thể phù hợp |
-| Cần quan sát nhất quán qua nhiều truy vấn | Thiết kế giao dịch và mức cô lập thích hợp |
+| Always display customer for every order in a list | Join with nested results or an appropriate batch-fetch approach |
+| Relationship needed only occasionally, large child data | Nested select/lazy loading if lifecycle and cost fit |
+| Many parents share a subset of children | Batch-fetching by key set and explicit assembly may fit |
+| Need consistent snapshot across multiple queries | Appropriate transaction design and isolation level |
 
-Không dùng association như một lý do để bỏ qua SQL. Cấu trúc đối tượng giống nhau vẫn có thể được tạo bằng các chiến lược truy vấn với chi phí rất khác nhau.
+Do not use association as an excuse to ignore SQL. The same object structure can be produced by query strategies with vastly different costs.
 
-## 10. Mở rộng sang nhiều association hoặc nhiều tầng
+## 10. Extending to multiple associations or multiple levels
 
-### 10.1. Cùng một kiểu con ở nhiều vai trò
+### 10.1. Same child type in multiple roles
 
-Một đơn hàng có thể có người mua và người nhận, đều dùng cùng hình dạng `CustomerView`:
+An order can have a buyer and a recipient, both using the same `CustomerView` shape:
 
 ```xml
 <association property="buyer"
@@ -502,41 +502,41 @@ Một đơn hàng có thể có người mua và người nhận, đều dùng c
              notNullColumn="id" />
 ```
 
-Ví dụ mở rộng giả định DTO có các thuộc tính tương ứng và SQL trả đầy đủ các nhãn theo vai trò. Mỗi association dùng một vùng nhãn riêng; dùng chung resultMap không có nghĩa dùng chung nhãn trong cùng ResultSet.
+This extended example assumes the DTO has the corresponding properties and SQL returns all labels per role. Each association uses its own label namespace; sharing a resultMap does not mean sharing labels in the same ResultSet.
 
-### 10.2. Một đối tượng con lại có đối tượng con
+### 10.2. A child object that itself has a child object
 
-Nếu `CustomerView` có `address`, có thể tiếp tục cấu hình một association bên trong map khách hàng. Khi dùng nhiều tầng prefix, tên đầy đủ phải phù hợp với cách các prefix được ghép qua các tầng.
+If `CustomerView` has an `address`, you can configure another association inside the customer map. When stacking multiple prefix levels, full column names must match how prefixes concatenate across levels.
 
-Ví dụ, prefix ngoài `cust_` và prefix địa chỉ `address_` có thể dẫn đến những nhãn như `cust_address_id`. Hãy lập bảng nhãn đầy đủ trước khi viết SQL để tránh việc mỗi map nhìn riêng đều đúng nhưng khi ghép lại không tìm được cột.
+For example, an outer prefix `cust_` and an address prefix `address_` can produce labels such as `cust_address_id`. Write out a full table of labels before writing SQL to avoid having each map look right in isolation yet fail to match columns when combined.
 
-Chỉ mở rộng đồ thị đến mức use case cần. Một màn hình danh sách không nhất thiết phải tải khách hàng, địa chỉ, khu vực và mọi quan hệ sâu hơn chỉ vì mô hình Java cho phép biểu diễn chúng.
+Only expand the object graph as deep as the use case requires. A list screen does not need to load customer, address, region, and deeper relationships simply because the Java model allows representing them.
 
-## 11. Association không làm những việc gì?
+## 11. What does association NOT do?
 
-### 11.1. Không tự tạo join
+### 11.1. Does not generate joins
 
-Khai báo `association` dùng nested results không làm MyBatis tự thêm bảng vào SQL. Truy vấn phải trả đủ cột cho đối tượng con.
+Declaring `association` with nested results does not make MyBatis add tables to SQL. The query must return all columns needed for the child object.
 
-### 11.2. Không tự chọn một dòng khi dữ liệu có nhiều ứng viên
+### 11.2. Does not pick one row when data has multiple candidates
 
-Nếu một quan hệ được mô hình hóa thành một đối tượng nhưng SQL join tạo nhiều dòng con khác nhau cho một cha, association không phải chỉ dẫn “chọn bản ghi mới nhất”.
+If a relationship is modeled as a single object yet the SQL join produces multiple distinct child rows for one parent, association is not an instruction to "pick the latest record."
 
-Cần ràng buộc dữ liệu hoặc SQL để xác định duy nhất dòng liên quan theo nghiệp vụ. Nếu quan hệ thật sự có nhiều phần tử, có thể cần `collection`.
+Constrain the data or SQL to uniquely identify the single related row per business rules. If the relationship genuinely has multiple elements, `collection` may be needed.
 
-### 11.3. Không tự ghi lan truyền
+### 11.3. Does not cascade writes
 
-`association` trong resultMap mô tả cách đọc và dựng đối tượng. Nó không tự thêm/cập nhật khách hàng khi gọi một Mapper ghi đơn hàng, và không cung cấp cơ chế cascade ghi dữ liệu chỉ từ cấu hình này.
+`association` in a resultMap describes how to read and construct objects. It does not insert or update customers when calling an order write Mapper, and provides no write-cascading behavior from this configuration alone.
 
-### 11.4. Không thay thế ràng buộc schema
+### 11.4. Does not replace schema constraints
 
-Một khóa ngoại và một hợp đồng nhiều–một cần được thiết kế ở dữ liệu nếu ứng dụng yêu cầu. ResultMap không tự tạo khóa ngoại hoặc bảo đảm tính duy nhất của bảng được join.
+Foreign keys and many-to-one contracts must be designed at the data layer if required by the application. A resultMap does not create foreign keys or enforce uniqueness on joined tables.
 
-## 12. Kiểm chứng cấu trúc lồng nhau
+## 12. Verifying nested structures
 
-Các đoạn mã dưới đây là hướng dẫn thực hành, giả định dữ liệu và framework kiểm thử đã được chuẩn bị.
+The following snippets are practice guidelines, assuming data and a test framework are set up.
 
-### 12.1. Có khách hàng
+### 12.1. With a customer
 
 ```java
 OrderView order = mapper.findById(100L);
@@ -552,9 +552,9 @@ assertEquals("Nguyễn An", order.getCustomer().getFullName());
 assertEquals("an.nguyen@example.test", order.getCustomer().getEmail());
 ```
 
-Id cha và id con khác nhau giúp phát hiện nhầm nhãn. Không chỉ kiểm tra `order.getCustomer() != null` vì đối tượng con có thể được tạo nhưng điền sai thuộc tính.
+Using distinct parent and child ids helps detect swapped labels. Do not check only `order.getCustomer() != null`, as a child object might be created with wrong properties populated.
 
-### 12.2. Không có khách hàng
+### 12.2. Without a customer
 
 ```java
 OrderView order = mapper.findById(101L);
@@ -564,45 +564,45 @@ assertEquals(Long.valueOf(101L), order.getId());
 assertNull(order.getCustomer());
 ```
 
-### 12.3. Không có đơn hàng
+### 12.3. Without an order
 
 ```java
 assertNull(mapper.findById(999L));
 ```
 
-Với phương thức chọn một đối tượng trong ví dụ, không có dòng cha là trường hợp khác với có dòng cha nhưng association tùy chọn vắng mặt.
+For a single-object query method like this example, a missing parent row is a different case from an existing parent row whose optional association is absent.
 
-### 12.4. Kiểm tra số truy vấn khi chọn nested select
+### 12.4. Checking query count when choosing nested select
 
-Nếu hiệu năng của danh sách phụ thuộc số lần truy vấn, hãy quan sát SQL trong một ca tích hợp có dữ liệu đại diện. Xác định rõ cache/session đang ở trạng thái nào và quan hệ nào thực sự được truy cập.
+If list performance depends on query count, observe executed SQL in an integration test with representative data. Verify the state of caching/sessions and which relationships are actually accessed.
 
-Một ca chỉ có một đơn hàng không làm lộ chi phí lấy quan hệ cho hàng trăm đơn hàng. Ngược lại, chỉ đếm câu SQL mà không kiểm tra dữ liệu cũng chưa xác nhận association được ánh xạ đúng.
+A test with only one order will not expose the cost of fetching relationships for hundreds of orders. Conversely, counting SQL statements without verifying data does not confirm the association mapped properly.
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-### Bài tập 1: dựng quan hệ nhân viên–phòng ban
+### Exercise 1: building an employee–department relationship
 
-Cho `EmployeeView` có `id`, `fullName`, `DepartmentView department`. Viết:
+Given `EmployeeView` with `id`, `fullName`, and `DepartmentView department`. Write:
 
-1. JavaBean cho đối tượng phòng ban.
-2. ResultMap con và association trong map nhân viên.
-3. Câu SQL join có alias không trùng.
-4. Kỳ vọng khi nhân viên chưa thuộc phòng ban.
+1. The JavaBean for the department object.
+2. The child resultMap and association in the employee map.
+3. The SQL join query with non-conflicting aliases.
+4. Expected behavior when an employee does not belong to a department yet.
 
-### Bài tập 2: chuyển từ join sang nested select
+### Exercise 2: switching from join to nested select
 
-Với ví dụ đơn hàng trong bài, thay cách join bằng một statement lấy khách hàng riêng. Chỉ ra vai trò của `column` và `select` trong association, rồi giải thích khi nào phương án này có thể làm số truy vấn tăng mạnh.
+Using the order example in this lesson, replace the join approach with a separate statement fetching the customer. Point out the roles of `column` and `select` in the association, and explain when this approach can sharply increase query counts.
 
-### Bài tập 3: tìm lỗi prefix
+### Exercise 3: fixing a prefix mistake
 
-Map con dùng cột `cust_id`, nhưng association cũng khai báo `columnPrefix="cust_"`. Hãy sửa để map con dùng tên tương đối và liệt kê các alias SQL cần trả.
+A child map uses column `cust_id`, while the association also declares `columnPrefix="cust_"`. Fix it so the child map uses relative names and list the SQL aliases that must be returned.
 
-### Bài tập 4: đánh giá quan hệ thật sự
+### Exercise 4: evaluating the real relationship
 
-Một nhân viên có nhiều địa chỉ giao nhận nhưng DTO chỉ có `AddressView address`. Hãy xác định cần chọn một địa chỉ theo quy tắc nghiệp vụ hay đổi sang collection. Vì sao `association` không tự quyết định địa chỉ nào là địa chỉ chính?
+An employee has multiple shipping addresses, yet the DTO only has `AddressView address`. Determine whether to select one address according to a business rule or switch to a collection. Why doesn't `association` automatically decide which address is primary?
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-`association` ánh xạ một thuộc tính đối tượng liên quan. Với nested results, SQL join trả dữ liệu con trong cùng ResultSet; với nested select, một statement khác lấy dữ liệu con từ khóa của kết quả ngoài.
+`association` maps a single related object property. With nested results, a SQL join returns child data in the same ResultSet; with nested select, another statement fetches child data using keys from the outer result.
 
-Hãy giữ nhãn cột duy nhất, định danh đúng và ý nghĩa `NULL` rõ ràng. Chọn cách lấy quan hệ theo mục đích đọc, rồi kiểm chứng cả cấu trúc dữ liệu lẫn số lần truy vấn khi điều đó ảnh hưởng đến ứng dụng.
+Keep column labels unique, identifiers accurate, and `NULL` semantics clear. Choose the relationship-fetching strategy based on read needs, then verify both the data structure and query counts whenever performance matters to the application.

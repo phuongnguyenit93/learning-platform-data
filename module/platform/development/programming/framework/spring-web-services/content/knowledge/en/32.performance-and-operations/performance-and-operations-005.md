@@ -1,18 +1,18 @@
-# Tái sử dụng cấu hình client, JAXB context và nhóm kết nối
+# Reusing Client Configuration, JAXB Contexts, and Connection Pools
 
-Một SOAP client có thể gọi cùng service hàng nghìn lần trong vòng đời ứng dụng. Nếu mỗi invocation tạo WebServiceTemplate, JAXBContext hoặc HTTP connection manager mới, ứng dụng lãng phí CPU, bộ nhớ, socket và thời gian handshake. Khi tải tăng, chi phí khởi tạo lặp còn làm tăng latency và khiến số kết nối khó kiểm soát.
+A SOAP client may call the same service thousands of times over an application's lifetime. If every invocation creates a new `WebServiceTemplate`, `JAXBContext`, or HTTP connection manager, the application wastes CPU, memory, sockets, and handshake time. As load rises, repeated initialization costs also inflate latency and make connection counts hard to control.
 
-Trong **Spring Web Services (Spring-WS)**, cấu hình client nên được tạo một lần và tái sử dụng. Ba thành phần có vai trò khác nhau:
+In **Spring Web Services (Spring-WS)**, client configuration should be constructed once and reused. Three components play distinct roles:
 
-- **WebServiceTemplate** giữ cấu hình gửi/nhận SOAP, sender, marshaller, unmarshaller, interceptors và callbacks.
-- **Jaxb2Marshaller/JAXBContext** giữ metadata để chuyển đổi XML và Java object theo model/schema.
-- **HTTP connection pool** tái sử dụng TCP/TLS connections và giới hạn tài nguyên khi nhiều calls đồng thời.
+- **`WebServiceTemplate`** holds the SOAP send/receive setup, sender, marshaller, unmarshaller, interceptors, and callbacks.
+- **`Jaxb2Marshaller`/`JAXBContext`** holds metadata to convert between XML and Java objects per the model/schema.
+- **The HTTP connection pool** reuses TCP/TLS connections and bounds resources under concurrent calls.
 
-Mục tiêu không chỉ là dùng singleton, mà là xác định thành phần nào dùng chung, thành phần nào thuộc từng invocation, cách cấu hình timeout/pool, cách đóng resource và cách đo hiệu năng.
+The goal is not merely using singletons, but identifying which components are shared, which belong to each invocation, how timeouts and pools are configured, how resources are closed, and how performance is measured.
 
-> **Nguyên tắc:** dùng chung object cấu hình đã khởi tạo xong và an toàn cho concurrent access; giữ request/response data và mutable state riêng mỗi call. Pool phải có giới hạn, timeout và lifecycle rõ ràng.
+> **Principle:** share pre-initialized configuration objects that are safe for concurrent access; keep request/response data and mutable state isolated per call. Pools must have explicit limits, timeouts, and lifecycles.
 
-## 1. Vì sao cần tái sử dụng?
+## 1. Why Reuse Matters
 
 ```mermaid
 flowchart LR
@@ -28,29 +28,29 @@ flowchart LR
     B --> A
 ```
 
-Khởi tạo theo mỗi invocation có thể lặp chi phí tạo JAXB metadata, message factory, transformer, HTTP client, TCP connection và TLS handshake. Nó còn tạo nhiều socket, ephemeral ports, garbage collection pressure và nhiều pool nhỏ khó quản lý.
+Initializing per invocation repeats the cost of building JAXB metadata, message factories, transformers, HTTP clients, TCP connections, and TLS handshakes. It also creates excessive sockets, ephemeral port pressure, garbage collection churn, and fragmented mini-pools that are hard to manage.
 
-Tái sử dụng giúp giảm setup cost, tăng keep-alive reuse và tạo một nơi cấu hình timeout, security, logging, metrics nhất quán.
+Reuse cuts setup overhead, boosts keep-alive efficiency, and provides a single place to configure timeouts, security, logging, and metrics consistently.
 
-## 2. Thành phần nào dùng chung?
+## 2. Which Components Are Shared?
 
-| Thành phần | Cách dùng khuyến nghị | Lý do |
+| Component | Recommended Usage | Reason |
 | --- | --- | --- |
-| WebServiceTemplate đã cấu hình | Shared Spring bean | Cấu hình client ổn định |
-| Jaxb2Marshaller đã khởi tạo | Shared bean | Quản lý JAXB context |
-| JAXBContext | Tái sử dụng | Tạo context có chi phí |
-| Marshaller/Unmarshaller instance | Theo lifecycle implementation | Có mutable properties |
-| HTTP connection manager | Shared pool | Quản lý sockets |
-| SOAP request/response DTO | Theo invocation | Dữ liệu riêng |
-| SOAP Header/callback mutable | Theo invocation | Tránh rò state |
-| Security token/request ID | Theo request identity | Không dùng chung giữa calls |
+| Configured `WebServiceTemplate` | Shared Spring bean | Stable client configuration |
+| Initialized `Jaxb2Marshaller` | Shared bean | Manages the JAXB context |
+| `JAXBContext` | Reused | Context creation is expensive |
+| `Marshaller`/`Unmarshaller` instances | Per implementation lifecycle | Have mutable properties |
+| HTTP connection manager | Shared pool | Manages sockets |
+| SOAP request/response DTOs | Per invocation | Call-specific data |
+| Mutable SOAP Headers/callbacks | Per invocation | Avoid state leakage |
+| Security token/request ID | Per request identity | Never shared across calls |
 | Metrics registry | Shared | Aggregation |
 
-Không suy từ singleton rằng mọi field bên trong đều bất biến/thread-safe. Dựa vào API contract và không lưu request-specific state vào field của client bean.
+Do not infer from a singleton that every internal field is immutable or thread-safe. Rely on the API contract and never store request-specific state in fields of a client bean.
 
-## 3. Tái sử dụng WebServiceTemplate
+## 3. Reusing `WebServiceTemplate`
 
-WebServiceTemplate là entry point phổ biến của Spring-WS client. Cấu hình sender, marshaller, unmarshaller, default URI, interceptors và message factory một lần:
+`WebServiceTemplate` is the primary Spring-WS client entry point. Configure sender, marshaller, unmarshaller, default URI, interceptors, and message factory once:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -75,7 +75,7 @@ class OrdersSoapClientConfiguration {
 }
 ```
 
-Client inject template đã cấu hình:
+Clients inject the configured template:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -95,26 +95,26 @@ class OrdersSoapClient {
 }
 ```
 
-Mỗi remote service/binding có thể dùng một template bean riêng. Với nhiều endpoint, dùng bean name/qualifier rõ ràng. Không thay global default URI hoặc sender trong khi có calls đồng thời.
+Each remote service or binding can have its own template bean. With multiple endpoints, use explicit bean names and qualifiers. Never mutate the global default URI or sender while concurrent calls are in flight.
 
-### Cấu hình trước khi phục vụ traffic
+### Configure Before Serving Traffic
 
-Không thay marshaller, sender, message factory, interceptor list hoặc default URI sau khi client bắt đầu xử lý requests. Nếu URI thay đổi theo tenant/request, truyền URI theo invocation bằng API phù hợp thay vì mutate shared template.
+Do not alter the marshaller, sender, message factory, interceptor list, or default URI after the client begins serving requests. If the URI varies per tenant/request, pass the URI per invocation via the appropriate API instead of mutating a shared template.
 
-## 4. Thread safety và shared state
+## 4. Thread Safety and Shared State
 
-WebServiceTemplate đã cấu hình được thiết kế để tái sử dụng, nhưng thread safety của call path còn phụ thuộc sender, message factory, custom interceptor và callbacks.
+A configured `WebServiceTemplate` is designed for reuse, yet thread safety along the call path also depends on the sender, message factory, custom interceptors, and callbacks.
 
-- Không lưu request DTO vào field singleton.
-- Không sửa shared map/header template mà không đồng bộ.
-- Không dùng một mutable SOAP Header cho nhiều calls.
-- Không chia sẻ Marshaller/Unmarshaller instance giữa threads nếu implementation không bảo đảm.
-- Interceptor tránh mutable per-request fields.
-- Callback capture immutable data hoặc state theo invocation.
-- Connection manager phải hỗ trợ concurrency.
-- Credentials/certificate rotation phải có lifecycle rõ ràng.
+- Do not store request DTOs in singleton fields.
+- Do not modify a shared template map/header without synchronization.
+- Do not reuse a single mutable SOAP Header across multiple calls.
+- Do not share `Marshaller`/`Unmarshaller` instances across threads unless guaranteed by the implementation.
+- Keep mutable per-request fields out of interceptors.
+- Have callbacks capture immutable data or per-invocation state.
+- Ensure the connection manager supports concurrency.
+- Give credential/certificate rotation an explicit lifecycle.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 @Component
@@ -133,11 +133,11 @@ class UnsafeOrdersClient {
 }
 ```
 
-Hai thread có thể ghi đè currentRequest của nhau. Giữ request là local variable và truyền trực tiếp.
+Two threads can overwrite each other's `currentRequest`. Keep the request as a local variable and pass it directly.
 
-## 5. Tái sử dụng JAXBContext với Jaxb2Marshaller
+## 5. Reusing `JAXBContext` with `Jaxb2Marshaller`
 
-Xây dựng JAXBContext cần đọc generated classes và annotation metadata. Đây là thao tác tốn kém hơn một lần marshal/unmarshal. Spring OXM Jaxb2Marshaller quản lý việc khởi tạo JAXB infrastructure và thường được cấu hình như shared Spring bean.
+Constructing a `JAXBContext` requires scanning generated classes and annotation metadata. This is far more expensive than a single marshal/unmarshal call. Spring OXM's `Jaxb2Marshaller` manages JAXB infrastructure initialization and is normally configured as a shared Spring bean.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -156,16 +156,16 @@ class OrdersJaxbConfiguration {
 }
 ```
 
-Có thể dùng setClassesToBeBound(...) thay context path nếu muốn khai báo model classes rõ. Chọn cách phù hợp generated model và JAXB version; không trộn package contract không liên quan nếu lifecycle/version khác nhau.
+You can use `setClassesToBeBound(...)` instead of a context path when declaring model classes explicitly. Pick the option matching your generated model and JAXB version; do not mix unrelated contract packages if lifecycles or versions differ.
 
-Phân biệt:
-- **JAXBContext:** metadata binding XML/Java; theo JAXB API có thể được chia sẻ thread-safe.
-- **Marshaller:** Java object thành XML.
-- **Unmarshaller:** XML thành Java object.
+Distinguish:
+- **`JAXBContext`:** XML/Java binding metadata; per the JAXB API, it is thread-safe and shareable.
+- **`Marshaller`:** Java object to XML.
+- **`Unmarshaller`:** XML to Java object.
 
-Marshaller/Unmarshaller có mutable properties như listener, schema, adapter và event handler; không chia sẻ instance giữa threads trừ khi implementation cam kết. Spring Jaxb2Marshaller quản lý chi tiết việc tạo JAXB marshaller/unmarshaller theo lifecycle của nó.
+`Marshaller`/`Unmarshaller` have mutable properties such as listeners, schemas, adapters, and event handlers; never share an instance across threads unless the implementation explicitly guarantees it. Spring's `Jaxb2Marshaller` manages creating JAXB marshallers/unmarshallers within its lifecycle.
 
-## 6. Không tạo JAXBContext trên hot path
+## 6. Do Not Create `JAXBContext` on the Hot Path
 
 Anti-pattern:
 
@@ -176,11 +176,11 @@ Marshaller marshaller = context.createMarshaller();
 marshaller.marshal(request, output);
 ```
 
-Nếu model được gọi hàng nghìn lần, newInstance lặp metadata introspection. Dùng Jaxb2Marshaller do Spring quản lý hoặc cache JAXBContext theo model set/classloader nếu dùng JAXB API trực tiếp. Tránh static cache không giới hạn làm giữ classloader trong môi trường reload/plugin.
+If the model is invoked thousands of times, `newInstance` repeats metadata introspection. Use a Spring-managed `Jaxb2Marshaller`, or cache `JAXBContext` by model set/classloader if using the JAXB API directly. Avoid unbounded static caches that retain classloaders in reload/plugin environments.
 
-## 7. Cấu hình schema validation một lần
+## 7. Configure Schema Validation Once
 
-Nếu client cần validate XSD, cấu hình schema resources trên marshaller bean thay vì compile schema mỗi call:
+If the client requires XSD validation, configure schema resources on the marshaller bean rather than compiling schemas on every call:
 
 ```java
 @Bean
@@ -194,22 +194,22 @@ Jaxb2Marshaller ordersMarshaller() {
 }
 ```
 
-Ví dụ cần import ClassPathResource; cách dùng nhiều schema phụ thuộc imports/includes và Spring OXM version. Validation làm tăng CPU; đo với payload thật và không tắt validation nếu contract/security yêu cầu. Kiểm schema được đóng gói cùng artifact và imports resolve offline.
+This example requires importing `ClassPathResource`; handling multiple schemas depends on imports/includes and your Spring OXM version. Validation adds CPU overhead; measure with real payloads and never disable validation when contract/security requires it. Ensure schemas are packaged in the artifact and imports resolve offline.
 
-## 8. HTTP connection pooling
+## 8. HTTP Connection Pooling
 
-Với HTTP transport, mỗi SOAP invocation có thể mở một connection. Keep-alive reuse giảm TCP/TLS setup và latency. Pool quản lý connections đồng thời và chờ connection rảnh nếu đạt giới hạn.
+Over HTTP transport, each SOAP invocation can open a connection. Keep-alive reuse cuts TCP/TLS setup and latency. A pool manages concurrent connections and waits for a free connection when limits are reached.
 
-Các cấu hình:
+Key settings:
 - Maximum total connections.
 - Maximum connections per route/host.
-- Connection lease/request timeout: chờ lấy connection từ pool.
-- Connect timeout: thiết lập TCP connection.
-- Read/response timeout: chờ dữ liệu.
+- Connection lease/request timeout: waiting to acquire a connection from the pool.
+- Connect timeout: establishing the TCP connection.
+- Read/response timeout: waiting for data.
 - Idle/expired connection eviction.
 - Keep-alive/server idle timeout.
-- TLS trust, hostname verification, client certificate.
-- Connection manager ownership và shutdown.
+- TLS trust, hostname verification, client certificates.
+- Connection manager ownership and shutdown.
 
 ```mermaid
 flowchart TD
@@ -223,22 +223,22 @@ flowchart TD
     G --> H["Return connection to pool"]
 ```
 
-Pool nhỏ gây queueing/lease timeout; pool quá lớn làm tăng socket, backend pressure và memory. Sizing dựa workload, không chỉ tăng max connection để che latency.
+A small pool causes queueing and lease timeouts; an oversized pool increases socket counts, backend pressure, and memory usage. Size based on workload rather than raising max connections to mask latency.
 
-## 9. Sender và pooling implementation theo version
+## 9. Version-Specific Sender and Pooling Implementations
 
-Spring-WS có thể tích hợp HTTP sender dựa trên nhiều HTTP client implementations. API khác nhau tùy Spring-WS/Spring Framework và Apache HttpComponents generation:
-- HttpComponents 4.x và 5.x có package/API khác.
-- Spring-WS version hỗ trợ sender implementation nào.
-- Connection manager do sender hay external bean sở hữu.
-- TLS configuration và pooling settings khác nhau.
-- Timeout có thể là milliseconds, Duration hoặc request configuration riêng.
+Spring-WS integrates HTTP senders backed by various HTTP client implementations. APIs vary by Spring-WS/Spring Framework and Apache HttpComponents generation:
+- HttpComponents 4.x and 5.x have different packages/APIs.
+- Check which sender implementations your Spring-WS version supports.
+- Determine whether the connection manager is owned by the sender or an external bean.
+- TLS configuration and pooling settings differ across versions.
+- Timeouts may use milliseconds, `Duration`, or separate request configuration objects.
 
-Không copy code HttpComponentsMessageSender từ major version khác mà không kiểm compile/Javadoc. Preflight dependency tree, chọn sender được version hỗ trợ, xác định manager owner, cấu hình pool/timeout, xác minh bean close khi shutdown và test HTTP integration.
+Do not copy `HttpComponentsMessageSender` snippets from a different major version without checking compilation and Javadocs. Inspect your dependency tree, pick a version-supported sender, clarify manager ownership, configure pool/timeouts, verify bean closing on shutdown, and run HTTP integration tests.
 
-## 10. Minh họa cấu hình pooling
+## 10. Illustrative Pooling Configuration
 
-Đây là pseudocode; tên class/constructor cần điều chỉnh theo HttpComponents/Spring-WS version:
+This is pseudocode; adjust class and constructor names to match your HttpComponents/Spring-WS version:
 
 ```java
 ConnectionManager manager = createPoolingConnectionManager();
@@ -249,135 +249,135 @@ HttpClient httpClient = createHttpClient(manager);
 WebServiceMessageSender sender = createSpringWsSender(httpClient);
 ```
 
-Giá trị 100/20 chỉ là ví dụ, không phải default recommendation. Max per route phải đủ concurrency tới một SOAP host; max total tính mọi destinations dùng manager; pool phải finite. Evict idle/expired connections theo keep-alive của server/load balancer. Không tạo connection manager mới mỗi request. Nếu nhiều senders share manager, có một owner chịu trách nhiệm đóng.
+The values 100/20 are purely illustrative, not default recommendations. Max per route must cover concurrency to a single SOAP host; max total accounts for all destinations sharing the manager; pools must be finite. Evict idle/expired connections in line with server/load-balancer keep-alive settings. Never create a new connection manager per request. If multiple senders share a manager, assign a single owner responsible for closing it.
 
-## 11. Timeout có ngân sách rõ ràng
+## 11. Explicit Timeout Budgets
 
-| Timeout | Bắt đầu khi nào | Ngăn chặn |
+| Timeout | Starts When | Prevents |
 | --- | --- | --- |
-| Pool lease/request | Chờ lấy connection | Chờ pool vô hạn |
-| Connect | Mở TCP | Connect treo |
-| TLS handshake | Thương lượng TLS | Handshake quá lâu |
-| Read/response | Chờ response bytes | Downstream không trả |
-| Overall deadline | Từ đầu đến cuối call | Vượt SLA |
-| Caller timeout | Caller chờ kết quả | Giữ caller quá lâu |
+| Pool lease/request | Waiting to acquire a connection | Infinite pool wait |
+| Connect | Opening TCP socket | Hanging connect |
+| TLS handshake | Negotiating TLS | Stalled handshake |
+| Read/response | Waiting for response bytes | Unresponsive downstream |
+| Overall deadline | Start to finish of the call | SLA breach |
+| Caller timeout | Caller waiting for result | Holding caller too long |
 
-HTTP client version có thể không tách riêng tất cả timeout; xác minh semantics thực tế.
+An HTTP client version might not expose every timeout independently; verify actual semantics.
 
-Ví dụ SLA 3 giây: lease 200 ms, connect/TLS 500 ms, read 2 giây, phần còn lại cho serialization/scheduling. Đây chỉ là ví dụ budget. Retry phải dùng chung overall deadline, không cộng thêm thời gian vô hạn sau mỗi attempt.
+Example 3-second SLA: lease 200 ms, connect/TLS 500 ms, read 2 seconds, leaving the remainder for serialization and scheduling. This is only a budget illustration. Retries must share the overall deadline rather than adding unbounded time per attempt.
 
-## 12. Retry và connection pool
+## 12. Retries and the Connection Pool
 
-Retry có thể khuếch đại tải khi downstream chậm. 100 calls đồng thời timeout và mỗi call retry 3 lần có thể tạo tới 400 attempts. Retry không thay thế pool capacity/timeout policy.
+Retries can amplify load when downstream slows down. 100 concurrent calls timing out and retrying 3 times each can generate up to 400 attempts. Retries are no substitute for pool capacity or timeout policies.
 
-- Chỉ retry lỗi transient đã phân loại.
-- Không retry mọi SOAP Fault; business Sender/Client Fault thường không transient.
-- Giới hạn attempts, backoff và jitter.
-- Giữ overall deadline.
-- Không giữ connection trong backoff.
-- Đảm bảo request body gửi lại được.
-- Operation có side effect cần idempotency key.
-- Theo dõi retry rate và lease timeout.
+- Retry only classified transient failures.
+- Do not retry every SOAP Fault; business Sender/Client Faults are typically non-transient.
+- Cap attempts, backoff, and jitter.
+- Enforce the overall deadline.
+- Do not hold a connection during backoff.
+- Ensure request bodies are repeatable.
+- Side-effecting operations require idempotency keys.
+- Monitor retry rates and lease timeouts.
 
-Không tăng pool size để che retry storm. Dùng circuit breaker/bulkhead nếu có, đồng thời kiểm thứ tự kết hợp retry và connection acquisition.
+Do not enlarge the pool to absorb a retry storm. Use circuit breakers/bulkheads where appropriate, and check the ordering between retry wrappers and connection acquisition.
 
-## 13. Lifecycle và đóng connection manager
+## 13. Lifecycle and Closing the Connection Manager
 
-Connection manager sở hữu socket và có thể tạo eviction threads. Khi shutdown, manager cần giải phóng persistent connections, idle/expired sockets, background threads, TLS/session resources và executor nếu nó sở hữu.
+Connection managers own sockets and may spawn eviction threads. At shutdown, the manager must release persistent connections, idle/expired sockets, background threads, TLS/session resources, and any owned executors.
 
-Xác định **một owner**:
-- Nếu sender sở hữu manager, để sender đóng theo lifecycle.
-- Nếu manager là bean được inject/shared, cấu hình destroy method theo API.
-- Không để sender và application cùng quản lý lifecycle mơ hồ.
-- Không đóng pool sau từng SOAP call; điều đó triệt reuse và có thể gây race với in-flight calls.
+Establish **a single owner**:
+- If the sender owns the manager, let the sender close it via its lifecycle.
+- If the manager is an injected/shared bean, configure its destroy method per the API.
+- Avoid ambiguous dual management between sender and application.
+- Never close the pool after each SOAP call; that destroys reuse and risks racing with in-flight calls.
 
-## 14. Tách pool theo security identity và downstream
+## 14. Separating Pools by Security Identity and Downstream
 
-Một pool chung phù hợp khi calls cùng TLS/auth configuration và route. Cân nhắc tách khi mỗi partner có client certificate riêng, authentication state không được chia sẻ giữa tenants, downstream chậm không được chiếm connection của service khác, hoặc SLA/rate limit khác nhau.
+A shared pool works when calls share TLS/auth settings and routes. Consider separating pools when partners use distinct client certificates, authentication state must not cross tenants, a slow downstream must not starve connections for another service, or SLAs/rate limits differ.
 
-Nếu sender dùng connection-bound authentication hoặc mutable credentials, không chia sẻ pool bừa bãi giữa security identities. Kiểm tra connection context, credential scope và TLS key selection của HTTP client.
+If a sender uses connection-bound authentication or mutable credentials, do not blindly share pools across security identities. Verify the HTTP client's connection context, credential scope, and TLS key selection.
 
-## 15. Concurrency và backpressure
+## 15. Concurrency and Backpressure
 
-Pool max connections chỉ giới hạn transport connections, không phải toàn bộ concurrency. Khi pool đầy, threads có thể chờ lease timeout và giữ request context/buffers. Có thể dùng semaphore/bulkhead hoặc bounded executor để giới hạn outbound calls.
+Pool max connections only cap transport connections, not total concurrency. When the pool is full, threads can block up to the lease timeout while retaining request contexts and buffers. Use semaphores/bulkheads or bounded executors to cap outbound calls.
 
-Sizing cùng nhau:
+Size together:
 - Inbound/outbound concurrency.
-- Pool max total/per route.
+- Pool max total and per-route limits.
 - Queue/bulkhead capacity.
-- Downstream rate limit.
-- Timeout/deadline.
-- Payload size và memory mỗi request.
+- Downstream rate limits.
+- Timeouts/deadlines.
+- Payload size and per-request memory.
 
-Nếu mỗi request giữ 2 MB payload và 500 calls đồng thời, riêng payload buffers có thể chiếm khoảng 1 GB, chưa kể object graph/XML/HTTP buffers. Đo bằng workload thật.
+If each request holds a 2 MB payload and 500 calls run concurrently, payload buffers alone can occupy roughly 1 GB before object graphs/XML/HTTP buffers. Measure under real workloads.
 
-## 16. Metrics cần theo dõi
+## 16. Metrics to Monitor
 
-| Metric | Ý nghĩa | Dấu hiệu điều tra |
+| Metric | Meaning | Investigation Signal |
 | --- | --- | --- |
-| SOAP calls total | Invocation volume | Giảm bất thường |
-| Latency p50/p95/p99 | Phân bố thời gian | Tail latency tăng |
-| Pool leased/available/pending | Trạng thái pool | Pending cao, available zero |
-| Lease timeout count | Không lấy được connection | Pool starvation |
-| Connect/TLS handshake time | Chi phí connection mới | Network/certificate latency |
-| Read timeout count | Downstream chậm | Backend saturation |
-| SOAP Fault by code | Lỗi protocol/business | Fault tăng theo operation |
+| SOAP calls total | Invocation volume | Unexpected drop |
+| Latency p50/p95/p99 | Duration distribution | Tail latency rising |
+| Pool leased/available/pending | Pool state | High pending, zero available |
+| Lease timeout count | Failed to acquire connection | Pool starvation |
+| Connect/TLS handshake time | New connection overhead | Network/certificate latency |
+| Read timeout count | Slow downstream | Backend saturation |
+| SOAP Fault by code | Protocol/business errors | Fault spikes per operation |
 | Retry attempts | Amplification | Retry storm |
-| HTTP status by destination | Lỗi transport/server | 401/403/5xx/415 |
+| HTTP status by destination | Transport/server errors | 401/403/5xx/415 |
 | JAXB duration | XML conversion | Schema/payload cost |
 | In-flight requests | Concurrency | Saturation |
-| Connection reuse ratio | Keep-alive hiệu quả | Reconnect quá nhiều |
+| Connection reuse ratio | Keep-alive effectiveness | Excessive reconnects |
 
-Tag theo service/operation/destination group có cardinality hữu hạn. Không gắn request ID, customer ID hoặc URL có tenant parameter vào metric labels.
+Tag with low-cardinality fields like service/operation/destination group. Never attach request IDs, customer IDs, or URLs with tenant parameters as metric labels.
 
-## 17. Logging và tracing
+## 17. Logging and Tracing
 
-Log nên có trace/correlation ID theo policy, operation, destination group, duration, HTTP status, SOAP Fault code, retry attempt, timeout category, pool acquisition failure và contract version.
+Logs should include trace/correlation IDs per policy, operation, destination group, duration, HTTP status, SOAP Fault code, retry attempt, timeout category, pool acquisition failures, and contract version.
 
-Tránh log raw SOAP Body, WS-Security token, UsernameToken password, Authorization header, private key hoặc certificate secret. Nếu bật message logging trong test, mask dữ liệu và giới hạn size/retention.
+Avoid logging raw SOAP Bodies, WS-Security tokens, UsernameToken passwords, Authorization headers, private keys, or certificate secrets. If message logging is enabled in tests, mask data and enforce size/retention caps.
 
-Tracing tạo client span cho outbound SOAP, gắn operation/destination/status/timeout; không dùng request body làm span attribute.
+Tracing creates a client span for outbound SOAP calls with operation/destination/status/timeout; never put request bodies into span attributes.
 
-## 18. Memory và kích thước SOAP message
+## 18. Memory and SOAP Message Size
 
-JAXB marshalling và XML parsing có thể tạo object graph, buffer hoặc DOM. Pool reuse không giảm memory của payload.
+JAXB marshalling and XML parsing allocate object graphs, buffers, or DOM trees. Pool reuse does not reduce payload memory.
 
-- Giới hạn request/response size.
-- Không giữ DTO/DOM/XML string sau call nếu không cần.
-- Không log toàn message production.
-- Dùng streaming/attachments/MTOM khi contract và stack hỗ trợ.
-- Đo heap allocation và GC với payload đại diện.
-- Kiểm response parsing có tạo DOM toàn bộ không.
-- Giới hạn concurrency theo memory budget.
+- Cap request/response sizes.
+- Do not retain DTOs/DOMs/XML strings after the call if unneeded.
+- Do not log full messages in production.
+- Use streaming/attachments/MTOM when supported by the contract and stack.
+- Profile heap allocations and GC with representative payloads.
+- Check whether response parsing builds a full DOM.
+- Bound concurrency within the memory budget.
 
-Không bật MTOM chỉ vì payload lớn nếu partner contract không hỗ trợ; thay attachment representation là interoperability change.
+Do not enable MTOM just because payloads are large if partner contracts do not support it; changing attachment representation is an interoperability change.
 
-## 19. Load test và sizing pool
+## 19. Load Testing and Pool Sizing
 
-Quy trình sizing:
-1. Xác định throughput mục tiêu và concurrent calls.
-2. Đo baseline với WebServiceTemplate/Jaxb2Marshaller reuse.
-3. Thử pool nhỏ và quan sát queue/lease.
-4. Tăng max per route có kiểm soát, theo dõi downstream.
-5. Kiểm connect/read/overall timeout.
-6. Test slow server và error burst.
-7. Test TLS reuse/renewal.
-8. Test idle eviction/server keep-alive.
-9. Đo CPU, heap, GC, sockets và p95/p99.
-10. Chọn cấu hình không vượt capacity downstream.
+Sizing workflow:
+1. Define target throughput and concurrent call volume.
+2. Measure baseline with `WebServiceTemplate` and `Jaxb2Marshaller` reuse.
+3. Start with a modest pool and observe queueing/leases.
+4. Increase max per route in controlled steps while monitoring downstream health.
+5. Verify connect/read/overall timeouts.
+6. Test slow servers and error bursts.
+7. Test TLS session reuse and renewal.
+8. Test idle eviction and server keep-alive behavior.
+9. Measure CPU, heap, GC, sockets, and p95/p99.
+10. Pick settings that stay within downstream capacity.
 
-Little's Law ước lượng concurrency trung bình: L = λ × W. Ví dụ 40 requests/giây với service time 0,5 giây tương ứng khoảng 20 requests in-flight trung bình. Đây là trung bình; cần headroom và tail latency để sizing. Không đặt max threads bằng max connections một cách máy móc.
+Little's Law estimates average concurrency: L = λ × W. For example, 40 requests/sec with 0.5-second service time averages ~20 in-flight requests. This is an average; sizing still needs headroom for bursts and tail latency. Never set max threads equal to max connections mechanically.
 
-## 20. Nhiều SOAP services trong một application
+## 20. Multiple SOAP Services in One Application
 
-Nếu application gọi Orders, Payments và Customer:
-- Dùng named template/marshaller/sender rõ ràng.
-- Chia pool theo downstream/security identity khi cần isolation.
-- Tách timeout/retry theo SLA.
-- Dùng qualifiers để inject đúng template.
-- Có thể chia sẻ immutable JAXB model/context nếu namespace/model lifecycle phù hợp.
-- Theo dõi metrics theo destination group.
-- Không để Payment chậm chiếm hết capacity của Orders nếu cần isolation.
+If an application calls Orders, Payments, and Customer:
+- Use explicitly named templates, marshallers, and senders.
+- Split pools by downstream/security identity when isolation is required.
+- Separate timeouts/retries per SLA.
+- Use qualifiers to inject the right template.
+- Share immutable JAXB models/contexts only when namespaces and model lifecycles align.
+- Track metrics by destination group.
+- Prevent slow Payments calls from exhausting Orders capacity when isolation is needed.
 
 ```java
 @Bean("paymentsWebServiceTemplate")
@@ -393,139 +393,139 @@ WebServiceTemplate paymentsTemplate(
 }
 ```
 
-Bean names/URI chỉ minh họa; cấu hình thật lấy từ environment/configuration và secret management.
+Bean names and URIs are illustrative; load real settings from environment configuration and secret management.
 
-## 21. Test chứng minh reuse và concurrency
+## 21. Tests Proving Reuse and Concurrency Safety
 
-Không chỉ đọc config rồi kết luận pool đang dùng. Kiểm:
-- Nhiều calls dùng cùng WebServiceTemplate bean identity.
-- Marshaller được reuse và initialization không lặp mỗi call.
-- Pool reuse connections qua HTTP client metrics/test server.
-- Max total/per route được enforce.
-- Lease timeout khi pool cạn có behavior rõ.
-- Idle/expired connections được xử lý.
-- Parallel calls không rò request/header.
-- Fault/timeout không làm connection leak.
-- Application shutdown đóng manager.
-- TLS trust/hostname vẫn đúng khi reuse.
+Do not read configuration and assume pooling works. Verify:
+- Multiple calls share the same `WebServiceTemplate` bean identity.
+- The marshaller is reused and initialization does not repeat per call.
+- The pool reuses connections via HTTP client metrics or a test server.
+- Max total and per-route limits are enforced.
+- Lease timeout behavior when the pool is exhausted is deterministic.
+- Idle/expired connections are handled cleanly.
+- Parallel calls do not leak requests or headers.
+- Faults/timeouts do not leak connections.
+- Application shutdown closes the connection manager.
+- TLS trust/hostname checks remain valid across reused connections.
 
-Unit tests kiểm bean identity/config. Embedded HTTP server hoặc provider thật mới kiểm transport/pool semantics. Mock sender không chứng minh socket pooling hoạt động.
+Unit tests check bean identity/config. An embedded HTTP server or real provider is needed to verify transport and pool semantics. A mock sender does not prove socket pooling works.
 
-## 22. Ma trận 40 ca kiểm thử tái sử dụng và connection pool
+## 22. Matrix of 40 Reuse and Connection Pool Test Cases
 
-| Mã | Tình huống | Kết quả cần xác minh |
+| Code | Scenario | Expected Verification |
 | --- | --- | --- |
-| P01 | 100 calls cùng template | Template instance reuse |
-| P02 | 100 calls cùng JAXB model | JAXBContext không tạo lại mỗi call |
-| P03 | Client gọi từ nhiều threads | Không rò request state |
-| P04 | Requests khác nhau đồng thời | Payload không trộn |
-| P05 | Interceptor chia sẻ giữa threads | Không mutable state leak |
-| P06 | Header callback theo request | Header không rò |
-| P07 | Hai service templates riêng | Không inject nhầm endpoint |
-| P08 | HTTP pool keep-alive | Connection reuse |
-| P09 | Pool total max đạt | Không vượt giới hạn |
-| P10 | Per-route max đạt | Isolation theo policy |
-| P11 | Pool hết connection | Chờ/fail theo lease timeout |
-| P12 | Lease timeout | Error phân loại đúng |
-| P13 | Connect timeout | TCP failure đúng hạn |
-| P14 | Read timeout | Downstream chậm được giới hạn |
-| P15 | TLS handshake timeout | Không giữ request vô hạn |
-| P16 | Overall deadline | Không retry vượt deadline |
-| P17 | Server đóng idle connection | Reconnect theo policy |
-| P18 | Idle eviction | Connection quá idle bị loại |
-| P19 | Expired connection | Không reuse connection hết hạn |
-| P20 | HTTP keep-alive reuse | Giảm reconnect/handshake |
-| P21 | HTTP 500 | Connection return/close đúng |
-| P22 | SOAP Fault | Không leak connection |
-| P23 | Malformed XML response | Cleanup đúng |
-| P24 | Retry transient error | Attempts trong budget |
-| P25 | Business SOAP Fault | Không retry trái policy |
-| P26 | Retry burst đồng thời | Không retry storm |
-| P27 | Connection manager shutdown | Socket/threads đóng |
-| P28 | Shutdown còn request | In-flight policy rõ |
-| P29 | Hai tenants dùng cert riêng | TLS identity không lẫn |
-| P30 | Pool riêng cho downstream chậm | Không chiếm pool service khác |
-| P31 | JAXB schema validation bật | Validation đúng, cost đo được |
-| P32 | Invalid XML payload | Reject rõ |
-| P33 | Payload sát size limit | Memory/size policy áp dụng |
-| P34 | MTOM khi contract hỗ trợ | Attachment interoperability |
-| P35 | Ổn định dưới tải mục tiêu | p95/p99/error đạt SLA |
-| P36 | Burst vượt capacity | Backpressure/timeout kiểm soát |
-| P37 | Connection reuse qua TLS | Trust/hostname đúng |
-| P38 | Load balancer keep-alive ngắn | Stale connection được xử lý |
-| P39 | Pool leased/pending metrics | Saturation quan sát được |
-| P40 | Restart application lặp | Không sót pool thread/socket |
+| P01 | 100 calls on same template | Template instance reused |
+| P02 | 100 calls with same JAXB model | `JAXBContext` not recreated per call |
+| P03 | Client called from multiple threads | No request state leakage |
+| P04 | Different requests concurrently | Payloads do not mix |
+| P05 | Interceptor shared across threads | No mutable state leak |
+| P06 | Per-request header callback | Headers do not leak |
+| P07 | Two separate service templates | No mis-injected endpoints |
+| P08 | HTTP pool keep-alive | Connection reuse observed |
+| P09 | Pool total max reached | Limit never exceeded |
+| P10 | Per-route max reached | Isolation enforced per policy |
+| P11 | Pool exhausted | Waits/fails per lease timeout |
+| P12 | Lease timeout | Error categorized properly |
+| P13 | Connect timeout | TCP failure within budget |
+| P14 | Read timeout | Slow downstream bounded |
+| P15 | TLS handshake timeout | Request does not hang forever |
+| P16 | Overall deadline | Retries do not exceed deadline |
+| P17 | Server closes idle connection | Reconnects per policy |
+| P18 | Idle eviction | Over-idle connections evicted |
+| P19 | Expired connection | Expired connections not reused |
+| P20 | HTTP keep-alive reuse | Fewer reconnects/handshakes |
+| P21 | HTTP 500 | Connection returned/closed cleanly |
+| P22 | SOAP Fault | No connection leak |
+| P23 | Malformed XML response | Clean resource cleanup |
+| P24 | Retry transient error | Attempts stay within budget |
+| P25 | Business SOAP Fault | Not retried against policy |
+| P26 | Concurrent retry burst | No retry storm |
+| P27 | Connection manager shutdown | Sockets/threads closed |
+| P28 | Shutdown with in-flight requests | Clear in-flight policy |
+| P29 | Two tenants with distinct certs | TLS identities stay isolated |
+| P30 | Dedicated pool for slow downstream | Other service pools unaffected |
+| P31 | JAXB schema validation enabled | Validation works, cost measured |
+| P32 | Invalid XML payload | Rejected cleanly |
+| P33 | Payload near size limit | Memory/size policy enforced |
+| P34 | MTOM when contract supports it | Attachment interoperability |
+| P35 | Stability under target load | p95/p99/error rate meet SLA |
+| P36 | Burst beyond capacity | Backpressure/timeouts hold |
+| P37 | Connection reuse over TLS | Trust/hostname verified |
+| P38 | Short load-balancer keep-alive | Stale connections handled |
+| P39 | Pool leased/pending metrics | Saturation observable |
+| P40 | Repeated app restarts | No leftover pool threads/sockets |
 
-## 23. Chẩn đoán hiệu năng và connection pool
+## 23. Diagnosing Performance and Connection Pool Issues
 
-| Triệu chứng | Nguyên nhân có thể | Điều tra |
+| Symptom | Possible Cause | Investigation |
 | --- | --- | --- |
-| Latency tăng sau deploy | Template/JAXB tạo lặp | Bean lifecycle/allocation |
-| CPU marshal cao | JAXBContext/schema/model churn | JAXB config/profile |
-| Pool pending cao | Pool nhỏ hoặc downstream chậm | Lease/route metrics |
-| Lease timeout, backend khỏe | Pool capacity/leak | Leased/available/cleanup |
-| Nhiều TLS handshakes | Không keep-alive hoặc pool đóng | Reuse ratio |
-| Socket tăng liên tục | Client/manager lặp hoặc leak | Lifecycle/close |
-| Requests chéo dữ liệu | Mutable shared state | Client/interceptor fields |
-| Retry làm tải tăng | Retry storm | Classification/budget |
-| Chậm sau idle | Server đóng keep-alive, stale connection | Eviction/validation |
-| Service khác bị ảnh hưởng | Shared pool thiếu isolation | Pool topology |
-| OOM khi concurrency cao | Payload buffers/in-flight quá nhiều | Heap/size/bulkhead |
-| Shutdown treo | Eviction thread chưa đóng | Destroy lifecycle |
+| Latency jumps after deploy | Repeated template/JAXB creation | Bean lifecycle/allocations |
+| High marshalling CPU | `JAXBContext`/schema/model churn | JAXB config/profile |
+| High pool pending | Undersized pool or slow downstream | Lease/route metrics |
+| Lease timeouts, healthy backend | Pool sizing or connection leak | Leased/available/cleanup |
+| Frequent TLS handshakes | No keep-alive or closing pool | Reuse ratio |
+| Socket count climbs continuously | Repeated client/manager or leaks | Lifecycle/close paths |
+| Cross-request data mixing | Mutable shared state | Client/interceptor fields |
+| Retries amplify load | Retry storm | Classification/budget |
+| Slow after idle periods | Server closed keep-alive, stale conn | Eviction/validation |
+| Other service impacted | Shared pool lacks isolation | Pool topology |
+| OOM under high concurrency | Too many payload buffers/in-flight | Heap/size/bulkheads |
+| Shutdown hangs | Eviction threads not closed | Destroy lifecycle |
 
-Quy trình:
-1. Đo end-to-end latency và phase nếu có.
-2. Kiểm WebServiceTemplate/marshaller identity.
-3. Kiểm JAXB initialization có lặp sau startup không.
-4. Đọc pool leased/available/pending/max per route.
-5. Phân biệt lease, connect và read timeout.
-6. Kiểm connection reuse/TLS handshake rate.
-7. Tra retry và SOAP Fault classification.
-8. Kiểm manager ownership/close lifecycle.
-9. Profile heap/GC theo payload/concurrency thật.
-10. Chạy lại load test sau mỗi thay đổi cấu hình.
+Diagnostic sequence:
+1. Measure end-to-end latency and per-phase timing if available.
+2. Verify `WebServiceTemplate`/marshaller bean identity.
+3. Check whether JAXB initialization repeats after startup.
+4. Inspect pool leased/available/pending/max per route.
+5. Distinguish lease, connect, and read timeouts.
+6. Check connection reuse and TLS handshake rates.
+7. Review retry logic and SOAP Fault classification.
+8. Verify manager ownership and close lifecycle.
+9. Profile heap/GC under real payloads and concurrency.
+10. Re-run load tests after every configuration change.
 
-## 24. Bài tập: tối ưu SOAP client gọi ba service
+## 24. Exercise: Optimizing a SOAP Client Calling Three Services
 
-**Bối cảnh:** ứng dụng Spring-WS gọi Orders, Payments và Customer. Mỗi call tạo WebServiceTemplate, Jaxb2Marshaller và HTTP client mới. Khi 200 requests đồng thời, socket tăng, TLS handshake lặp, p99 cao và có timeout.
+**Context:** A Spring-WS application calls Orders, Payments, and Customer. Every call creates a new `WebServiceTemplate`, `Jaxb2Marshaller`, and HTTP client. At 200 concurrent requests, socket counts spike, TLS handshakes repeat, p99 climbs, and timeouts occur.
 
-**Yêu cầu:** thiết kế lại reuse và sizing.
+**Task:** Redesign reuse and sizing.
 
-**Hướng giải quyết:**
-1. Đưa WebServiceTemplate thành bean theo remote contract/binding và inject vào client.
-2. Tạo Jaxb2Marshaller bean theo model; reuse JAXBContext.
-3. Dùng HTTP sender tương thích Spring-WS/HttpComponents version.
-4. Dùng pooling connection manager có total/per-route limit.
-5. Đặt lease, connect, read và overall timeout theo SLA.
-6. Tách pool/bulkhead giữa Payments và Orders nếu SLA/security identity khác.
-7. Giữ request DTO, header và correlation ID theo invocation.
-8. Interceptor không lưu mutable request state.
-9. Xác định owner/shutdown lifecycle cho connection manager.
-10. Benchmark trước/sau với 200 concurrent calls, payload thật, Fault, slow response và TLS.
+**Solution Outline:**
+1. Promote `WebServiceTemplate` to beans per remote contract/binding and inject them into clients.
+2. Create `Jaxb2Marshaller` beans per model; reuse `JAXBContext`.
+3. Use an HTTP sender compatible with your Spring-WS/HttpComponents version.
+4. Use a pooling connection manager with total and per-route limits.
+5. Set lease, connect, read, and overall timeouts per SLA.
+6. Isolate pools/bulkheads between Payments and Orders if SLAs or security identities differ.
+7. Keep request DTOs, headers, and correlation IDs scoped per invocation.
+8. Keep mutable request state out of interceptors.
+9. Define explicit owner/shutdown lifecycles for connection managers.
+10. Benchmark before/after with 200 concurrent calls, realistic payloads, Faults, slow responses, and TLS.
 
-**Tiêu chí đạt:** không tạo template/JAXB context/manager mỗi call; socket và handshake giảm nhờ reuse; pool có giới hạn; p95/p99/error rate đo được; không rò state; shutdown giải phóng resource.
+**Pass Criteria:** No per-call template/JAXB context/manager creation; sockets and handshakes drop via reuse; pools are bounded; p95/p99/error rates measured; zero state leakage; shutdown releases resources cleanly.
 
-## 25. Checklist vận hành
+## 25. Operational Checklist
 
-1. **Tạo WebServiceTemplate như bean cấu hình một lần** cho mỗi contract/binding.
-2. **Tái sử dụng Jaxb2Marshaller/JAXBContext**, không tạo context trong hot path.
-3. **Không chia sẻ mutable Marshaller/Unmarshaller instance** giữa threads nếu implementation không bảo đảm.
-4. **Không lưu request/response/header state trong field singleton**.
-5. **Giữ interceptor/callback thread-safe** và tránh mutable request state.
-6. **Dùng HTTP connection pool có giới hạn total/per route**.
-7. **Đặt lease/connect/read/overall timeouts** rõ ràng.
-8. **Tính TLS handshake và keep-alive lifecycle** trong latency budget.
-9. **Cấu hình idle/expired connection eviction** theo server/load balancer.
-10. **Chốt owner và shutdown lifecycle** của connection manager.
-11. **Tách pool theo destination/security identity** khi cần isolation.
-12. **Giới hạn concurrency/backpressure** theo pool, memory và backend.
-13. **Phân loại SOAP Fault/transport errors** trước retry.
-14. **Giữ retry trong overall deadline** và dùng idempotency cho side effects.
-15. **Theo dõi pool pending/leased, p95/p99, timeouts, retry và TLS handshakes**.
-16. **Giới hạn payload/logging** và đánh giá streaming/MTOM theo contract.
-17. **Test parallel calls** để phát hiện state leak.
-18. **Load test với payload/concurrency thực tế** trước khi chốt sizing.
-19. **Pin Spring-WS, HttpComponents, JAXB và JDK versions**.
-20. **Ghi giới hạn guarantee:** pooling giảm setup cost, không sửa được downstream chậm hoặc backend capacity thấp.
+1. **Create `WebServiceTemplate` as a once-configured bean** per contract/binding.
+2. **Reuse `Jaxb2Marshaller`/`JAXBContext`**; never construct contexts on the hot path.
+3. **Never share mutable `Marshaller`/`Unmarshaller` instances** across threads without implementation guarantees.
+4. **Never store request/response/header state in singleton fields**.
+5. **Keep interceptors and callbacks thread-safe** without mutable request state.
+6. **Use an HTTP connection pool with total and per-route limits**.
+7. **Set explicit lease/connect/read/overall timeouts**.
+8. **Account for TLS handshakes and keep-alive lifecycles** in latency budgets.
+9. **Configure idle/expired connection eviction** aligned with servers/load balancers.
+10. **Assign clear ownership and shutdown lifecycles** for connection managers.
+11. **Separate pools by destination/security identity** when isolation is needed.
+12. **Bound concurrency and backpressure** to match pools, memory, and backends.
+13. **Classify SOAP Faults/transport errors** before retrying.
+14. **Keep retries within the overall deadline** and enforce idempotency for side effects.
+15. **Monitor pool pending/leased, p95/p99, timeouts, retries, and TLS handshakes**.
+16. **Limit payload size/logging** and evaluate streaming/MTOM per contract.
+17. **Test parallel calls** to catch state leakage.
+18. **Load test with realistic payloads and concurrency** before finalizing sizing.
+19. **Pin Spring-WS, HttpComponents, JAXB, and JDK versions**.
+20. **Document guarantee limits:** pooling eliminates setup overhead, not slow downstreams or low backend capacity.
 
-**Kết luận:** Tái sử dụng WebServiceTemplate và JAXB context giảm chi phí khởi tạo; HTTP connection pool giảm TCP/TLS setup và giới hạn số kết nối đồng thời. Hiệu quả chỉ xuất hiện khi object shared được cấu hình trước, an toàn cho concurrent calls và có lifecycle rõ ràng. Request-specific state phải nằm trong từng invocation; pool cần giới hạn, timeout, eviction và shutdown đúng. Đo latency, pool saturation, TLS handshake, JAXB cost, retry và memory dưới workload đại diện mới giúp chọn cấu hình phù hợp cho SOAP client chạy lâu dài.
+**Conclusion:** Reusing `WebServiceTemplate` and JAXB contexts eliminates repeated initialization overhead; HTTP connection pooling reduces TCP/TLS setup and bounds concurrent connections. Benefits materialize only when shared objects are pre-configured, safe for concurrent calls, and given clear lifecycles. Request-specific state belongs strictly inside each invocation; pools require bounds, timeouts, eviction, and proper shutdown. Measuring latency, pool saturation, TLS handshakes, JAXB costs, retries, and memory under representative workloads is what leads to a sound configuration for long-running SOAP clients.

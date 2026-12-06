@@ -1,57 +1,57 @@
-# Phân biệt khôi phục dịch vụ với hoàn tất khôi phục dữ liệu
+# Distinguishing Service Restoration from Data Recovery Completion
 
-Một dịch vụ có thể nhận request trở lại, health check xanh và người dùng đăng nhập được trong khi dữ liệu vẫn còn thiếu, cũ, trùng hoặc chưa được đối soát. Ngược lại, dữ liệu có thể đã được khôi phục và xác minh trên một môi trường cô lập nhưng dịch vụ vẫn chưa thể mở vì routing, quyền truy cập, capacity hoặc dependency chưa sẵn sàng. Hai trạng thái này liên quan chặt chẽ nhưng không đồng nghĩa.
+A service can accept requests again, pass health checks, and allow users to log in while underlying data remains missing, stale, duplicated, or unreconciled. Conversely, data may be fully restored and verified in an isolated environment while the service still cannot open because routing, permissions, capacity, or dependencies aren't ready. These two states relate closely yet are not synonymous.
 
-Trong quản lý sự cố, nếu tuyên bố incident đã resolved ngay khi API trả 200, đội có thể bỏ sót giao dịch đã ACK nhưng chưa xuất hiện, payment đã capture ở đối tác, event chưa được phát lại hoặc dữ liệu tenant chưa được xác minh. Nếu chờ mọi dữ liệu phụ và báo cáo hoàn tất mới cho phép bất kỳ hành trình nào hoạt động, tổ chức có thể kéo dài outage không cần thiết. Cần xác định rõ **mức dịch vụ nào đã phục hồi**, **dữ liệu nào đã được chứng minh đúng**, **phần nào còn bất định** và **ai chịu trách nhiệm cho phần tồn dư**.
+In incident management, declaring an incident resolved as soon as the API returns 200 risks overlooking ACKed-but-missing transactions, partner-captured payments, un-replayed events, or unverified tenant data. Waiting until every secondary dataset and report finishes before restoring any user journey can prolong an outage needlessly. The team must clearly define **which service level has been restored**, **which data has been proven right**, **what remains uncertain**, and **who owns residual work**.
 
-Bài thuộc chương **Sự cố dữ liệu** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn cách phân biệt service restoration với data recovery completion; tổ chức hai workstream có phối hợp; mở lại dịch vụ theo mức an toàn; đánh giá completeness, correctness, durability và freshness; quản lý giao dịch chưa rõ trạng thái; phân loại dữ liệu đã restore, rebuild, reconstruct, unknown hoặc accepted loss; xác nhận recovery gates; truyền thông chính xác; bàn giao monitoring và đóng incident có căn cứ.
+This lesson belongs to the **Data Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It teaches how to separate service restoration from data recovery completion; coordinate two aligned workstreams; reopen services in controlled tiers; verify completeness, correctness, durability, and freshness; manage uncertain transactions; classify restored, rebuilt, reconstructed, unknown, or accepted-loss data; pass recovery gates; communicate accurately; hand off monitoring; and close incidents on solid evidence.
 
-> **Nguyên tắc:** Khôi phục dịch vụ là chứng minh một hành trình được phép hoạt động với mức rủi ro đã chấp thuận. Hoàn tất khôi phục dữ liệu là chứng minh dữ liệu thuộc phạm vi đã xác định đạt các tiêu chí integrity, completeness, consistency và freshness đã cam kết. **Có thể mở một phần dịch vụ trước khi toàn bộ data recovery hoàn tất, nhưng phải ghi rõ phạm vi, giới hạn, rủi ro, owner và điều kiện dừng.**
+> **Principle:** Service restoration proves a journey is permitted to operate within accepted risk. Data recovery completion proves in-scope data satisfies committed integrity, completeness, consistency, and freshness criteria. **You may reopen parts of a service before all data recovery completes, provided you explicitly document scope, limits, risks, owners, and stop conditions.**
 
-Các mức severity, thời gian, dữ liệu và ví dụ trong bài là minh họa. Chúng không thay thế SLO, RPO/RTO, policy dữ liệu, nghĩa vụ pháp lý hoặc quyền phê duyệt của tổ chức. Mọi quyết định mở ghi, replay, repair, chấp nhận mất dữ liệu hay tuyên bố resolved phải theo thẩm quyền và có evidence/decision log.
+Severity levels, timestamps, datasets, and examples here are illustrations. They never replace SLOs, RPO/RTO, data policies, legal obligations, or organizational approval authorities. Any decision to enable writes, replay, repair, accept data loss, or declare resolved must follow proper authority with evidence and a decision log.
 
-## 1. Hai kết quả khác nhau: dịch vụ hoạt động và dữ liệu đáng tin cậy
+## 1. Two Distinct Outcomes: Working Service vs. Trustworthy Data
 
-### 1.1. Service restoration là gì?
+### 1.1. What Is Service Restoration?
 
-Service restoration là đưa một hoặc nhiều hành trình dịch vụ trở lại mức hoạt động được định nghĩa. Phạm vi có thể là toàn bộ dịch vụ hoặc chế độ degraded có kiểm soát.
+Service restoration brings one or more service journeys back to a defined operational level—either full service or controlled degraded mode.
 
-Bằng chứng thường gồm ingress, routing, authentication và authorization hoạt động; API hoặc worker xử lý được loại request được cho phép; database/dependency đáp ứng theo mức cần thiết; SLI như availability, latency, error rate trở lại ngưỡng; capacity, queue, connection pool và storage ổn định; user journey được kiểm tra end-to-end; giới hạn degraded mode được công bố cho người dùng và support.
+Typical evidence includes functioning ingress, routing, authentication, and authorization; APIs or workers processing permitted request types; databases/dependencies meeting required availability; SLIs (availability, latency, error rate) back within bounds; stable capacity, queues, connection pools, and storage; end-to-end user journey checks passing; and degraded-mode limits published to users and support.
 
-Service restoration trả lời: **Người dùng có thể thực hiện hành trình nào ngay lúc này, trong điều kiện nào và với giới hạn gì?**
+Service restoration answers: **Which journeys can users execute right now, under what conditions, and with what limitations?**
 
-### 1.2. Data recovery completion là gì?
+### 1.2. What Is Data Recovery Completion?
 
-Data recovery completion là kết luận rằng dữ liệu thuộc phạm vi incident đã được khôi phục hoặc tái dựng, kiểm tra theo contract và xử lý các sai lệch cần thiết.
+Data recovery completion concludes that data in incident scope has been restored or reconstructed, verified against contracts, and had discrepancies resolved.
 
-Bằng chứng thường gồm source of truth và recovery point đã được xác định; backup/replication/event lineage đủ tin cậy; giao dịch đã ACK và giao dịch uncertain được phân loại; key sets, versions, relationships và business invariants đạt; payment, object storage, queue, CDC và downstream được đối soát; missing, duplicate, mismatch, unknown và accepted loss được ghi rõ; thao tác repair/replay có audit và kiểm tra sau thao tác; phần chưa hoàn tất có owner, hạn và trigger tái escalation.
+Typical evidence includes identified system of record and recovery point; trustworthy backup/replication/event lineage; classified ACKed and uncertain transactions; passing key sets, versions, relationships, and business invariants; reconciled payments, object storage, queues, CDC, and downstreams; explicitly logged missing, duplicate, mismatch, unknown, and accepted-loss items; audited repairs/replays with post-action checks; and owners, deadlines, and re-escalation triggers for unfinished work.
 
-Data recovery completion trả lời: **Dữ liệu nào đã được xác minh, theo tiêu chí nào, còn phần nào chưa biết hoặc được chấp nhận rủi ro?**
+Data recovery completion answers: **Which data is verified, against what criteria, and what remains unknown or risk-accepted?**
 
-### 1.3. Bảng phân biệt
+### 1.3. Comparison Table
 
-| Khía cạnh | Service restoration | Data recovery completion |
+| Aspect | Service Restoration | Data Recovery Completion |
 |---|---|---|
-| Trọng tâm | Khả năng phục vụ hành trình | Tính đúng, đủ và có thể tin cậy của dữ liệu |
-| Chỉ số | Availability, latency, error rate, successful journey | Completeness, accuracy, consistency, durability, freshness |
-| Bằng chứng | Health, synthetic test, canary, route, capacity | Recovery point, key/version comparison, ledger, invariants |
-| Phạm vi | Có thể mở một số chức năng | Cần xác định tenant, bảng, event, transaction và thời gian |
-| Rủi ro chính | Outage tái diễn hoặc degraded mode gây lỗi | Mất/trùng/sai dữ liệu, side effect, audit không đầy đủ |
-| Chủ trì | IC và service/application/platform owner | Data owner, DBA, reconciliation lead, business owner |
-| Trạng thái kết thúc | Hành trình được phép hoạt động ổn định | Data scope đạt tiêu chí hoặc residual risk được chấp thuận |
+| Focus | Ability to serve user journeys | Accuracy, completeness, and trustworthiness of data |
+| Metrics | Availability, latency, error rate, successful journeys | Completeness, accuracy, consistency, durability, freshness |
+| Evidence | Health checks, synthetics, canaries, routes, capacity | Recovery points, key/version diffs, ledgers, invariants |
+| Scope | Can reopen selected features | Must specify tenants, tables, events, transactions, and time windows |
+| Primary risk | Outage recurrence or broken degraded mode | Lost/duplicated/corrupted data, side effects, incomplete audits |
+| Lead | IC and service/app/platform owners | Data owner, DBA, reconciliation lead, business owner |
+| End state | Permitted journeys running stably | Data scope meets criteria or residual risk formally accepted |
 
-Một service có thể được khôi phục một phần trong khi data recovery vẫn đang diễn ra. Nhưng không được diễn đạt một trạng thái thành trạng thái còn lại.
+A service can be partially restored while data recovery continues. Never misrepresent one state as the other.
 
-## 2. Mô hình hai workstream trong cùng incident
+## 2. Two-Workstream Model Within One Incident
 
-### 2.1. Chia trách nhiệm, giữ một Incident Commander
+### 2.1. Split Responsibilities, Keep One Incident Commander
 
-Một incident lớn thường cần hai luồng công việc chạy song song:
+Major data incidents typically run two parallel workstreams:
 
-- **Service restoration workstream:** khống chế lỗi, khôi phục hạ tầng, route traffic, mở degraded mode, xác minh user journey và ổn định SLI.
-- **Data recovery workstream:** bảo toàn chứng cứ, chọn recovery point, restore/replay, reconciliation, sửa dữ liệu, xác nhận business invariants và quản lý residual data risk.
+- **Service restoration workstream:** contain faults, restore infra, route traffic, open degraded modes, verify user journeys, and stabilize SLIs.
+- **Data recovery workstream:** preserve evidence, select recovery points, restore/replay, reconcile, repair data, verify business invariants, and manage residual data risks.
 
-Incident Commander (IC) điều phối cả hai, duy trì một timeline và một decision log. Mỗi workstream có lead riêng và cập nhật trạng thái theo cùng nhịp.
+One Incident Commander (IC) coordinates both, keeping one unified timeline and decision log. Each workstream has its own lead updating on the same cadence.
 
 ```mermaid
 flowchart TD
@@ -72,312 +72,312 @@ flowchart TD
     G --> H["Monitoring / handoff / resolution"]
 ```
 
-Hai workstream không có nghĩa hai incident độc lập. Một thay đổi ở service có thể tạo thêm dữ liệu; một repair dữ liệu có thể làm thay đổi hành vi service. IC phải giữ một bức tranh chung.
+Two workstreams do not mean two independent incidents. A service change can generate new data; a data repair can alter service behavior. The IC maintains the shared picture.
 
-### 2.2. Không để một workstream tự tuyên bố hoàn tất cho cả hai
+### 2.2. Never Let One Workstream Declare Completion for Both
 
-Service lead có thể xác nhận API, routing và user journey đã đạt tiêu chí. Data lead có thể xác nhận một tập bảng/tenant đã đối soát. IC dùng hai kết quả này để quyết định chuyển trạng thái incident theo policy.
+The service lead can confirm APIs, routing, and user journeys pass criteria. The data lead can confirm a set of tables/tenants is reconciled. The IC combines both inputs to update incident state per policy.
 
-Ví dụ:
+Example:
 
-- Service: checkout đã hoạt động ở chế độ chỉ đọc lịch sử và tạo đơn mới qua queue bền vững.
-- Data: giao dịch trong cửa sổ outage còn 12 payment intent uncertain; chưa thể kết luận ledger đầy đủ.
+- Service: checkout is operating in read-only history mode with new orders queued durably.
+- Data: outage-window transactions still leave 12 payment intents uncertain; ledger completeness cannot yet be concluded.
 
-Cách báo đúng là **checkout đã phục hồi có giới hạn; đối soát 12 payment intent vẫn mở**. Không báo “toàn bộ dữ liệu đã khôi phục”.
+Accurate reporting says **checkout restored with limits; reconciliation of 12 payment intents remains open**. Never say "all data recovered."
 
-### 2.3. Trạng thái nên được theo dõi riêng
+### 2.3. Track States Separately
 
-| Service state | Data state | Ý nghĩa |
+| Service State | Data State | Meaning |
 |---|---|---|
-| Down | At risk | Outage và dữ liệu có thể bị ảnh hưởng |
-| Degraded | Investigating | Một số hành trình hoạt động; data scope đang xác định |
-| Restored with limits | Recovering | Service có thể dùng; restore/replay/reconciliation đang tiếp tục |
-| Stable | Partially verified | SLI ổn định; một số miền dữ liệu đã xác minh |
-| Stable | Residual reconciliation | Service ổn định; còn giao dịch/consumer/tenant cần xử lý |
-| Restored | Verified for defined scope | Dịch vụ và phạm vi dữ liệu xác định đều đạt |
-| Restored | Unknown/accepted risk | Service hoạt động nhưng còn khoảng trống chứng cứ được quản lý |
+| Down | At risk | Outage active and data may be impacted |
+| Degraded | Investigating | Some journeys work; data scope being defined |
+| Restored with limits | Recovering | Service usable; restore/replay/reconciliation ongoing |
+| Stable | Partially verified | SLIs stable; some data domains verified |
+| Stable | Residual reconciliation | Service stable; specific transactions/consumers/tenants need work |
+| Restored | Verified for defined scope | Both service and defined data scope pass |
+| Restored | Unknown / accepted risk | Service running while managed evidence gaps persist |
 
-Không ép cả hai trạng thái vào một nhãn xanh/đỏ. Ghi rõ state, scope, confidence, owner và next review.
+Never collapse both into one green/red indicator. Log state, scope, confidence, owner, and next review.
 
-## 3. Vì sao service có thể hoạt động khi dữ liệu chưa hoàn tất?
+## 3. Why Can a Service Work Before Data Is Complete?
 
-### 3.1. Service chỉ dùng một phần dữ liệu
+### 3.1. Services Touch Only a Slice of Data
 
-Một API có thể phục vụ login và đọc hồ sơ trong khi payment ledger hoặc analytics chưa được đối soát. Hành trình hoạt động không chứng minh mọi miền dữ liệu đã đúng.
+An API may serve logins and profile views while payment ledgers or analytics remain unreconciled. Working journeys do not prove every data domain is right.
 
-### 3.2. Cache và read model có thể che giấu lỗi dữ liệu
+### 3.2. Caches and Read Models Can Mask Data Errors
 
-Cache có thể trả giá trị cũ nhưng hợp lệ trong một cửa sổ ngắn; search index có thể chưa rebuild; dashboard có thể vẫn hiển thị dữ liệu trước incident. Health check không nhất thiết đọc source of truth.
+Caches may serve valid-looking stale values briefly; search indexes may lag rebuilding; dashboards may still show pre-incident snapshots. Health checks rarely read the system of record.
 
-### 3.3. Eventual consistency
+### 3.3. Eventual Consistency
 
-CDC hoặc queue có thể cần thời gian để bắt kịp. Nếu freshness nằm trong contract, service có thể hoạt động với nhãn dữ liệu stale và giới hạn rõ. Nếu event bị skip hoặc vượt freshness SLO, đó là vấn đề dữ liệu cần xử lý.
+CDC or queues take time to catch up. If freshness fits the contract, the service may run with explicit stale-data labels and limits. If events were skipped or exceeded freshness SLOs, that is a data defect needing resolution.
 
-### 3.4. External side effects không nằm trong DB
+### 3.4. External Side Effects Sit Outside the DB
 
-Payment provider có thể đã capture, email đã gửi hoặc shipment đã tạo dù database restore quay về trước giao dịch. Service có thể hoạt động trong khi side effects vẫn cần reconciliation.
+Payment providers may have captured funds, emails sent, or shipments booked even if DB restore rolled back prior to those actions. The service runs while side effects await reconciliation.
 
-### 3.5. Dữ liệu mới được tạo trong degraded mode
+### 3.5. New Data Created During Degraded Mode
 
-Nếu service cho phép nhận ghi mới vào queue bền vững, những ý định mới cần được liên kết với recovery point cũ. Khi mở lại database, phải xác định thứ tự replay và tránh trùng với giao dịch đã tồn tại ở nguồn cũ.
+When a service accepts new writes into durable queues, new intents must tie cleanly to the old recovery point. Upon reopening the DB, establish replay ordering and prevent collisions with old-source transactions.
 
-## 4. Vì sao dữ liệu có thể khôi phục nhưng service vẫn chưa thể mở?
+## 4. Why Can Data Be Recovered While the Service Still Cannot Open?
 
-Các ví dụ phổ biến:
+Common scenarios:
 
-- Database đã restore nhưng application version không tương thích schema;
-- Data integrity đạt nhưng DNS/proxy/connection pool chưa trỏ đúng;
-- Credentials, KMS key, certificate hoặc authorization chưa sẵn sàng;
-- Queue/CDC có backlog lớn và mở traffic sẽ gây overload;
-- Capacity của database/volume chưa đủ tải production;
-- Read path hoạt động nhưng write path chưa có fencing hoặc transaction boundary;
-- Payment/object/identity dependency chưa xác minh;
-- Security containment chưa cho phép kết nối lại;
-- Synthetic test chưa đạt hoặc user journey còn lỗi.
+- DB restored, yet app versions are schema-incompatible;
+- Data integrity passes, yet DNS, proxies, or connection pools point wrongly;
+- Credentials, KMS keys, certificates, or authorization lack readiness;
+- Huge queue/CDC backlogs would overload systems if traffic opens;
+- Target DB/volume capacity cannot handle full production load;
+- Read paths work, yet write paths lack fencing or transaction boundaries;
+- Payment, object, or identity dependencies remain unverified;
+- Security containment forbids reconnecting yet;
+- Synthetic tests or user journeys still fail.
 
-Đây là lý do cần hai bộ recovery gates. **Data integrity đạt không tự cấp quyền mở service**, cũng như service health xanh không chứng minh data integrity.
+That is why two gate sets are needed. **Passing data integrity does not auto-authorize opening the service**, just as green service health never proves data integrity.
 
-## 5. Phân cấp trạng thái service restoration
+## 5. Tiering Service Restoration States
 
-### 5.1. Bốn mức service state minh họa
+### 5.1. Four Illustrative Service State Levels
 
-| Mức | Mô tả | Hành động được phép |
+| Level | Description | Permitted Actions |
 |---|---|---|
-| **S0 — Unavailable** | Hành trình không đáp ứng | Containment, thông báo, recovery preparation |
-| **S1 — Degraded** | Một số hành trình hoạt động với giới hạn | Read-only, queue, giới hạn tenant/feature theo policy |
-| **S2 — Restored with guardrails** | Hành trình ưu tiên hoạt động, có canary/giới hạn tải | Mở dần theo stop condition và monitoring |
-| **S3 — Stable service** | SLI và user journey ổn định theo cửa sổ đã định nghĩa | Handoff vận hành và tiếp tục data workstream |
+| **S0 — Unavailable** | Journeys unresponsive | Containment, comms, recovery prep |
+| **S1 — Degraded** | Subset of journeys work with limits | Read-only, queuing, tenant/feature limits per policy |
+| **S2 — Restored with guardrails** | Priority journeys active under canaries/load caps | Gradual expansion tied to stop conditions and monitoring |
+| **S3 — Stable service** | SLIs and user journeys stable over defined window | Operational handoff while data workstream continues |
 
-Đây là mô hình minh họa; tổ chức phải ánh xạ với severity và service state nội bộ.
+This model is illustrative; map it to your organization's severity and service-state definitions.
 
-### 5.2. Định nghĩa hành trình được phục hồi
+### 5.2. Defining a Restored Journey
 
-Không ghi “service restored” nếu chỉ một endpoint hoạt động. Nêu rõ hành trình: login, xem lịch sử, tạo đơn, thanh toán, hoàn tiền, tải tệp; phạm vi tenant, region, customer segment; chế độ read-only, write-queued, limited write hoặc normal; dữ liệu freshness real-time, delayed hoặc snapshot as-of time; hạn chế chức năng, quota, retry, manual review; stop trigger duplicate, mismatch, SLI breach, queue age; owner và thời điểm review.
+Never log "service restored" just because one endpoint works. Specify journeys (login, history lookup, order creation, payment, refund, file download); tenant/region/customer scope; operating mode (read-only, write-queued, limited write, normal); data freshness (real-time, delayed, snapshot as-of time); feature/quota/retry/manual-review restrictions; stop triggers (duplicates, mismatches, SLI breaches, queue age); and owner plus review time.
 
-### 5.3. Read-only không phải trạng thái vô hại
+### 5.3. Read-Only Is Not a Harmless State
 
-Read-only có thể vẫn gây hiểu nhầm nếu hiển thị số dư, tồn kho hoặc quyền đã stale. Cần chỉ rõ thời điểm dữ liệu, không cho người dùng suy ra số liệu hiện tại khi chưa được xác minh, và không cung cấp thao tác quyết định dựa trên snapshot cũ nếu nghiệp vụ không cho phép.
+Read-only mode can mislead users if balances, inventory, or permissions are stale. Show explicit as-of timestamps, prevent users from treating unverified numbers as live truth, and block decisions relying on stale snapshots when business rules forbid it.
 
-## 6. Phân cấp trạng thái data recovery
+## 6. Tiering Data Recovery States
 
-### 6.1. Các trạng thái dữ liệu nên tách biệt
+### 6.1. Data States to Track Separately
 
-| Data state | Ý nghĩa | Bằng chứng/việc cần làm |
+| Data State | Meaning | Evidence / Actions Needed |
 |---|---|---|
-| **At risk** | Có thể bị ảnh hưởng nhưng phạm vi chưa rõ | Bảo toàn log, backup, audit, xác định blast radius |
-| **Recovering** | Đang restore, replay hoặc rebuild | Ghi recovery point, input manifest, owner và tiến độ |
-| **Technically restored** | Database/storage đã mở và qua kiểm tra kỹ thuật cơ bản | Schema, permissions, index, engine/recovery state |
-| **Partially verified** | Một phần scope đã đối soát | Ghi tenant/bảng/transaction đã so và coverage |
-| **Reconstructed** | Dữ liệu được dựng lại từ ledger/event/partner | Ghi nguồn, phương pháp, version và phê duyệt |
-| **Verified for scope** | Phạm vi xác định đạt completeness/correctness/invariants | Evidence, cutoff, confidence và người xác minh |
-| **Residual/unknown** | Còn phần thiếu chứng cứ hoặc chưa xử lý | Owner, deadline, impact, trigger tái escalation |
-| **Accepted loss/risk** | Phần mất hoặc bất định được chấp nhận theo thẩm quyền | Business approval, impact, remediation/notice |
+| **At risk** | Potentially impacted; scope unclear | Preserve logs, backups, audits; bound blast radius |
+| **Recovering** | Restore, replay, or rebuild underway | Log recovery point, input manifest, owner, progress |
+| **Technically restored** | DB/storage booted and passed basic technical checks | Schemas, permissions, indexes, engine/recovery state |
+| **Partially verified** | Slice of scope reconciled | Record checked tenants/tables/transactions and coverage |
+| **Reconstructed** | Rebuilt from ledgers/events/partners | Log sources, methods, versions, approvals |
+| **Verified for scope** | Defined scope passes completeness/correctness/invariants | Evidence, cutoffs, confidence, verifier |
+| **Residual / unknown** | Evidence gaps or unfinished items remain | Owner, deadline, impact, re-escalation trigger |
+| **Accepted loss / risk** | Losses or uncertainties formally accepted under authority | Business approval, impact, remediation/notice |
 
-Không dùng technically restored thay cho verified for scope. Không chuyển unknown thành accepted loss chỉ để đóng incident; phải có người có thẩm quyền chấp nhận.
+Never substitute technically restored for verified for scope. Never reclassify unknown as accepted loss just to close an incident—authorized sign-off is mandatory.
 
-### 6.2. Khôi phục dữ liệu có thể gồm nhiều phương pháp
+### 6.2. Data Recovery Can Combine Multiple Methods
 
-- Restore từ backup/PITR;
-- Rebuild projection/index/cache;
-- Replay event có idempotency;
-- Reconstruct từ ledger hoặc nguồn độc lập;
-- Reconcile với payment provider/đối tác;
-- Selective repair có allowlist và version guard;
-- Manual review hoặc compensation theo nghiệp vụ.
+- Backup/PITR restore;
+- Projection/index/cache rebuild;
+- Idempotent event replay;
+- Reconstruction from ledgers or independent sources;
+- Payment-provider/partner reconciliation;
+- Selective repair with allowlists and version guards;
+- Manual review or business compensation.
 
-Ghi phương pháp cho từng data domain. Một số domain có thể verified trong khi domain khác vẫn recovering.
+Record the method per data domain. One domain may be verified while another stays recovering.
 
-### 6.3. Phân biệt complete với acceptable
+### 6.3. Separating Complete from Acceptable
 
-Có thể có residual data issue không ngăn service hoạt động, nhưng tổ chức phải ghi phạm vi và số lượng/giá trị bị ảnh hưởng; tác động đến khách hàng, tài chính, compliance và báo cáo; tại sao không thể hoàn tất ngay; rủi ro còn lại; người có quyền chấp nhận; kế hoạch khắc phục và deadline; điều kiện tái mở incident.
+Residual data issues might not block service operations, provided the organization documents affected scope and counts/values; impact on customers, finances, compliance, and reporting; why immediate completion is impossible; remaining risk; who holds risk-acceptance authority; remediation plan and deadline; and incident-reopen triggers.
 
-**Accepted risk không đồng nghĩa data fully recovered.** Hai trạng thái này cần được báo cáo riêng.
+**Accepted risk does not equal data fully recovered.** Report them separately.
 
-## 7. Định nghĩa data recovery completion theo phạm vi
+## 7. Defining Data Recovery Completion by Scope
 
-### 7.1. Mỗi miền dữ liệu cần một contract hoàn tất
+### 7.1. Each Data Domain Needs a Completion Contract
 
-| Miền | Ví dụ tiêu chí hoàn tất |
+| Domain | Example Completion Criteria |
 |---|---|
-| **Orders** | Key set đầy đủ tới cutoff; lifecycle state hợp lệ; không duplicate order ngoài contract |
-| **Payments/ledger** | Intent, capture, refund, ledger entry và provider reference đối soát; uncertain transactions được xử lý |
-| **Inventory** | Reservation, shipment, on-hand và allocation khớp quy tắc |
-| **Customer/profile** | Owner/tenant đúng; các update đã ACK được xác minh |
-| **Object/file** | Metadata, object ID, version, hash/size và retention khớp |
-| **Identity/access** | Quyền cấp/thu hồi và policy version đúng; không khôi phục quyền đã revoke |
-| **CDC/search/cache** | Checkpoint, event sequence, freshness và sink state đạt contract |
-| **Analytics/reporting** | Cutoff, late events, transform version và reconciliation với source transaction rõ |
+| **Orders** | Complete key set up to cutoff; valid lifecycle states; zero out-of-contract duplicates |
+| **Payments / ledgers** | Intents, captures, refunds, ledger postings, and provider references reconciled; uncertain transactions resolved |
+| **Inventory** | Reservations, shipments, on-hand, and allocations match rules |
+| **Customer / profiles** | Accurate owners/tenants; ACKed updates verified |
+| **Objects / files** | Metadata, object IDs, versions, hashes/sizes, and retention match |
+| **Identity / access** | Grants/revocations and policy versions accurate; revoked rights never restored |
+| **CDC / search / caches** | Checkpoints, event sequences, freshness, and sink states meet contracts |
+| **Analytics / reports** | Cutoffs, late events, transform versions, and source-transaction reconciliation clear |
 
-Tiêu chí phải do data/business owner xác nhận. Không có một ngưỡng completeness chung cho mọi dữ liệu.
+Criteria require data/business owner confirmation. No single completeness threshold fits all data.
 
-### 7.2. Phân biệt complete với acceptable
+### 7.2. Separating Complete from Acceptable
 
-Có thể có residual data issue không ngăn service hoạt động, nhưng tổ chức phải ghi phạm vi và số lượng/giá trị bị ảnh hưởng; tác động đến khách hàng, tài chính, compliance và báo cáo; tại sao không thể hoàn tất ngay; rủi ro còn lại; người có quyền chấp nhận; kế hoạch khắc phục và deadline; điều kiện tái mở incident.
+Residual data issues may remain while service runs, yet require logging affected scope and counts/values; impact on customers, finances, compliance, and reporting; why completion waits; remaining risk; authorized risk acceptor; remediation plan and deadline; and reopen conditions.
 
-**Accepted risk không đồng nghĩa data fully recovered.** Hai trạng thái này cần được báo cáo riêng.
+**Accepted risk never means data fully recovered.** Report both states separately.
 
-### 7.3. Không lấy tỷ lệ trung bình che miền trọng yếu
+### 7.3. Never Hide Critical Domains Behind Averages
 
-99,99% record khớp có thể vẫn để sót một giao dịch thanh toán giá trị cao, một tenant quan trọng hoặc một quyền truy cập bị khôi phục sai. Báo cáo theo số lượng phải đi cùng mức trọng yếu và hậu quả.
+99.99% record match can still miss one high-value payment, one VIP tenant, or a wrongly restored access grant. Pair percentages with materiality and consequence breakdowns.
 
-## 8. RPO/RTO không thay thế tiêu chí integrity
+## 8. RPO/RTO Do Not Replace Integrity Criteria
 
-### 8.1. RPO nói về điểm dữ liệu; integrity nói về tính đúng
+### 8.1. RPO Covers Recovery Point; Integrity Covers Accuracy
 
-RPO là mục tiêu về lượng dữ liệu có thể mất theo thời gian trong kịch bản xác định. Nó không chứng minh mọi transaction đã ACK đều tồn tại, cũng không chứng minh dữ liệu được phục hồi không bị corruption.
+RPO measures acceptable time-span of data loss under a defined scenario. It proves neither that every ACKed transaction survived nor that recovered data is corruption-free.
 
-Ví dụ recovery point nằm trong RPO 15 phút nhưng một payment đã ACK trước mốc đó lại không xuất hiện. Về thời gian, target có thể đạt; về durability/business correctness, vẫn có mismatch cần điều tra.
+For example, a recovery point sits inside a 15-minute RPO, yet a payment ACKed earlier is absent. Time-wise the target passed; for durability and business correctness, a mismatch still requires investigation.
 
-### 8.2. RTO nói về thời gian service; data completion có thể lâu hơn
+### 8.2. RTO Covers Service Time; Data Completion May Take Longer
 
-Nếu RTO được định nghĩa theo hành trình ưu tiên, service có thể đạt RTO khi mở degraded mode và vẫn cần nhiều giờ đối soát ledger hoặc CDC. Điều đó chỉ hợp lệ nếu định nghĩa RTO và service scope cho phép.
+If RTO targets priority journeys, a service may hit RTO in degraded mode while ledger or CDC reconciliation takes hours more. That is valid only when RTO definitions and service scope permit it.
 
-Không sửa định nghĩa RTO sau incident để biến một lần miss thành pass. Ghi actual RTO theo contract và báo riêng thời điểm data recovery completion.
+Never alter RTO definitions post-incident to turn a miss into a pass. Log actual RTO per contract alongside separate timestamps for data recovery completion.
 
-### 8.3. Bốn mốc thời gian cần ghi
+### 8.3. Four Timestamps to Record
 
-- **T_service_restored:** thời điểm hành trình đạt tiêu chí service restoration;
-- **T_data_verified:** thời điểm data scope bắt buộc đạt validation;
-- **T_residual_closed:** thời điểm phần residual được khắc phục hoặc chấp nhận chính thức;
-- **T_incident_resolved:** thời điểm IC/approver đóng incident theo policy.
+- **`T_service_restored`:** when journeys pass service restoration criteria;
+- **`T_data_verified`:** when mandatory data scope passes validation;
+- **`T_residual_closed`:** when residuals are fixed or formally accepted;
+- **`T_incident_resolved`:** when IC/approvers close the incident per policy.
 
-Các mốc có thể khác nhau. Nếu data residual được chuyển thành problem/follow-up work, ghi liên kết, owner và thời hạn.
+These timestamps often differ. If residual data tasks spin off into problem/follow-up tracking, record links, owners, and deadlines.
 
-## 9. Xác nhận service restoration
+## 9. Verifying Service Restoration
 
-### 9.1. Technical gates
+### 9.1. Technical Gates
 
-- Ingress, DNS, proxy, service discovery và certificate đúng;
-- Authentication/authorization và secrets hoạt động;
-- App/DB version tương thích;
-- Database role, pool và connection budget đúng;
-- Queue, worker, CDC và scheduler ở trạng thái đã phê duyệt;
-- CPU, memory, I/O, storage, network và capacity ổn định;
-- Không còn writer cũ hoặc route bypass ngoài thiết kế;
-- Monitoring, logs, traces và alert có coverage.
+- Ingress, DNS, proxies, service discovery, and certificates accurate;
+- Authentication/authorization and secrets functional;
+- App/DB versions compatible;
+- DB roles, pools, and connection budgets sound;
+- Queues, workers, CDC, and schedulers in approved states;
+- CPU, memory, I/O, storage, network, and capacity stable;
+- Zero legacy writers or unintended bypass routes;
+- Monitoring, logs, traces, and alerts have coverage.
 
-### 9.2. User journey gates
+### 9.2. User Journey Gates
 
-Synthetic test phải phản ánh hành trình thực tế và có kiểm soát side effect: login và quyền truy cập; đọc dữ liệu có hiển thị freshness/cutoff đúng; tạo request/đơn ở chế độ được phép; read-after-write theo contract; payment hoặc thao tác nhạy cảm chỉ thử qua test/sandbox đã phê duyệt; upload/download file nếu thuộc scope; support/admin workflow và audit.
+Synthetic tests must reflect real journeys with controlled side effects: logins and access checks; data reads showing accurate freshness/cutoffs; request/order creation in permitted modes; read-after-write per contract; payments or sensitive operations tested only via approved test/sandbox paths; file upload/download if in scope; and support/admin workflows plus audits.
 
-Một health endpoint trả 200 không thay thế end-to-end journey.
+A lone health endpoint returning 200 never substitutes for end-to-end journeys.
 
-### 9.3. Stability window
+### 9.3. Stability Window
 
-Chọn cửa sổ theo traffic, loại workload và policy. Theo dõi latency, error, saturation, queue age, retry, storage, replication, cache hit và customer signals. Không đặt một số phút chung cho mọi dịch vụ.
+Pick windows aligned with traffic, workload types, and policy. Track latency, errors, saturation, queue age, retries, storage, replication, cache hit rates, and customer signals. Avoid one rigid minute count for all services.
 
-Nếu service chỉ ổn định khi tải thấp, chưa thể kết luận đã phục hồi về capacity bình thường.
+Stability under low off-peak load does not prove recovery at normal capacity.
 
-## 10. Xác nhận data recovery
+## 10. Verifying Data Recovery
 
-### 10.1. Technical data gates
+### 10.1. Technical Data Gates
 
-- Backup chain, WAL/log lineage và recovery point hợp lệ;
-- Database/schema/extension/permissions đúng;
-- Index, constraint và integrity checks đạt;
-- Replication/CDC có checkpoint, sequence và DLQ được kiểm tra;
-- Key/tenant mapping và partition coverage đúng;
-- Snapshot consistency và cutoff rõ;
-- Audit/transaction evidence được bảo toàn.
+- Backup chains, WAL/log lineages, and recovery points valid;
+- DBs, schemas, extensions, and permissions accurate;
+- Indexes, constraints, and integrity checks pass;
+- Replication/CDC checkpoints, sequences, and DLQs inspected;
+- Key/tenant mappings and partition coverage verified;
+- Snapshot consistency and cutoffs clear;
+- Audit/transaction evidence preserved.
 
-### 10.2. Business data gates
+### 10.2. Business Data Gates
 
-- Key-set completeness và duplicate checks;
-- Version/order/sequence hợp lệ;
-- Business invariants đạt;
-- Payment/order/inventory/identity/object references được đối soát;
-- Giao dịch ACK và uncertain có kết quả phân loại;
-- External side effects có owner xử lý;
-- Phần unknown/lost/reconstructed được ghi và phê duyệt;
-- User-visible data phản ánh đúng trạng thái và freshness.
+- Key-set completeness and duplicate checks pass;
+- Versions, ordering, and sequences valid;
+- Business invariants hold;
+- Payment, order, inventory, identity, and object references reconciled;
+- ACKed and uncertain transactions classified;
+- External side effects assigned owners;
+- Unknown, lost, and reconstructed sets logged and approved;
+- User-visible data shows right states and freshness.
 
-### 10.3. Coverage và confidence
+### 10.3. Coverage and Confidence
 
-Ghi theo tenant, bảng, partition, thời gian, transaction class, event stream, object version và business invariant. Mỗi kết luận cần source, consistency point, phương pháp, số lượng expected/compared/mismatch/unknown, telemetry freshness và verifier.
+Log by tenant, table, partition, time window, transaction class, event stream, object version, and business invariant. Each conclusion cites source, consistency point, method, expected/compared/mismatch/unknown counts, telemetry freshness, and verifier.
 
-Không nói “100% data recovered” nếu chưa định nghĩa mẫu số và chưa bao phủ mọi data domain trong scope.
+Never claim "100% data recovered" without a defined denominator covering every in-scope domain.
 
-## 11. Quản lý ghi mới trong lúc data recovery còn mở
+## 11. Managing New Writes While Data Recovery Remains Open
 
-### 11.1. Các chế độ có thể dùng
+### 11.1. Available Operating Modes
 
-| Chế độ | Khi phù hợp | Điều kiện |
+| Mode | Fits When | Conditions |
 |---|---|---|
-| **Read-only** | Write path chưa an toàn | Dữ liệu đọc có freshness label; không cho hành động phụ thuộc giá trị stale |
-| **Durable write queue** | Có thể nhận ý định nhưng DB chính chưa sẵn sàng | Queue bền vững, idempotency, quota, ordering và replay plan |
-| **Limited writes** | Một số hành trình/domain đã được xác minh | Allowlist operation/tenant, guardrails và reconciliation |
-| **Normal writes** | Source, writer và data contract đã đạt gate | Single writer, backup, monitoring và end-to-end validation |
-| **Manual processing** | Khối lượng nhỏ, nghiệp vụ có thể kiểm soát | Audit, dual control, reconciliation và giới hạn rõ |
+| **Read-only** | Write path unsafe | Reads carry freshness labels; block actions relying on stale data |
+| **Durable write queue** | Can capture intents while main DB isn't ready | Durable queues, idempotency, quotas, ordering, replay plans |
+| **Limited writes** | Specific journeys/domains verified | Operation/tenant allowlists, guardrails, reconciliation |
+| **Normal writes** | Sources, writers, and data contracts pass gates | Single writer, backups, monitoring, end-to-end validation |
+| **Manual processing** | Low volume controllable by operations | Audits, dual control, reconciliation, strict caps |
 
-Không mở ghi chỉ vì người dùng cần service ngay. Xem xét dữ liệu mới sẽ nhập vào đâu, thứ tự với recovery point và cách tránh duplicate.
+Never reopen writes just because users demand immediate access. Verify where new data lands, how it orders against the recovery point, and how duplicates are prevented.
 
-### 11.2. Liên kết queue mới với recovery point
+### 11.2. Linking New Queues to the Recovery Point
 
-Nếu service nhận request vào queue trong khi database restore, cần lưu business intent ID, idempotency key, received timestamp, schema version và thứ tự. Khi replay queue, so với transaction đã tồn tại ở nguồn cũ/đối tác để không xử lý hai lần.
+When queuing requests while restoring a DB, capture business intent IDs, idempotency keys, receipt timestamps, schema versions, and sequence numbers. When replaying the queue, check against transactions already in the old source or partners to avoid double processing.
 
-### 11.3. Không cho hai writer hoạt động không kiểm soát
+### 11.3. Never Allow Uncontrolled Dual Writers
 
-Trước khi mở write path, xác minh writer cũ bị fence, endpoint mới là nguồn chuẩn, jobs/workers/proxy route đúng và các credential bypass được xử lý. DNS flip hoặc pod restart không tự chứng minh fencing.
+Before opening write paths, confirm old writers are fenced, new endpoints hold authority, jobs/workers/proxies route cleanly, and bypass credentials are handled. DNS flips or pod restarts do not prove fencing.
 
-## 12. Xử lý giao dịch uncertain và side effects
+## 12. Handling Uncertain Transactions and Side Effects
 
-### 12.1. Phân loại transaction
+### 12.1. Transaction Classification
 
-| Trạng thái | Ý nghĩa | Xử lý |
+| State | Meaning | Handling |
 |---|---|---|
-| **Confirmed committed** | Có bằng chứng commit/ledger/provider | Phải hiện diện hoặc có kế hoạch reconcile được duyệt |
-| **Confirmed failed before commit** | Có bằng chứng rollback/từ chối trước effect | Không replay như success |
-| **Uncertain** | Timeout/reset hoặc thiếu ACK/receipt | Kiểm tra transaction ID, idempotency key, provider |
-| **Reconstructed** | Dựng lại từ event/ledger/đối tác | Kiểm tra thứ tự, version, side effects |
-| **Accepted loss** | Mất dữ liệu được chấp nhận theo policy | Ghi impact, approver, notice và remediation |
+| **Confirmed committed** | Evidence via commits/ledgers/providers | Must exist or follow approved reconciliation plan |
+| **Confirmed failed before commit** | Evidence of rollback/rejection pre-effect | Do not replay as success |
+| **Uncertain** | Timeouts/resets or missing ACKs/receipts | Check transaction IDs, idempotency keys, providers |
+| **Reconstructed** | Rebuilt from events/ledgers/partners | Verify ordering, versions, side effects |
+| **Accepted loss** | Data loss approved per policy | Log impact, approver, notice, remediation |
 
-### 12.2. Side effects ngoài database
+### 12.2. Side Effects Outside the Database
 
-Payment capture, refund, email/SMS, shipment, webhook, entitlement và file upload không tự rollback khi database được restore. Với từng side effect, xác định provider reference, trạng thái, owner, action đã xảy ra, action pending và phương án no-op/reversal/compensation/replay.
+Payment captures, refunds, emails/SMS, shipments, webhooks, entitlements, and file uploads do not roll back with DB restores. For each, gather provider references, statuses, owners, completed actions, pending actions, and choose no-op, reversal, compensation, or replay.
 
-Không retry payment chỉ vì local DB không có row. Không gửi lại email hoặc shipment nếu chưa biết lần đầu đã hoàn tất chưa.
+Never retry payments simply because a local DB row is absent. Never resend emails or shipments without verifying whether the first attempt finished.
 
-### 12.3. Reconciliation sau khi service đã mở
+### 12.3. Reconciliation After Service Reopens
 
-Data workstream có thể tiếp tục sau khi service restored, nhưng cần theo dõi transaction IDs còn uncertain; DLQ và queue backlog; event bị skip/duplicate; payment/partner settlement; object metadata và object existence; tenant/permission mismatches; cache/search/report freshness; manual actions đã thực hiện trong degraded mode.
+The data workstream can continue after service restoration while tracking uncertain transaction IDs; DLQs and queue backlogs; skipped/duplicate events; payment/partner settlements; object metadata vs. existence; tenant/permission mismatches; cache/search/report freshness; and manual degraded-mode actions.
 
-Đặt cadence và owner. Nếu phát hiện mismatch vượt ngưỡng hoặc ảnh hưởng trọng yếu, tái mở/escalate incident theo policy.
+Set cadence and owners. If mismatches breach thresholds or hit critical data, reopen or escalate the incident per policy.
 
-## 13. Chỉ số cần theo dõi riêng
+## 13. Metrics to Monitor Separately
 
-### 13.1. Service metrics
+### 13.1. Service Metrics
 
-- Availability theo hành trình và tenant;
-- Latency p50/p95/p99;
-- Error rate và timeout;
+- Availability by journey and tenant;
+- p50/p95/p99 latency;
+- Error rates and timeouts;
 - Saturation: CPU, memory, I/O, connections;
-- Queue age/backlog và retry rate;
-- Successful synthetic/user journey;
-- Degraded feature/traffic share;
-- Support contacts và customer impact.
+- Queue age/backlogs and retry rates;
+- Successful synthetics/user journeys;
+- Degraded feature/traffic shares;
+- Support contacts and customer impact.
 
-### 13.2. Data metrics
+### 13.2. Data Metrics
 
-- Expected vs compared key count;
-- Missing/extra/duplicate/value/version mismatch;
-- Transaction ACK/uncertain/reconstructed;
-- Recovery point và achieved RPO;
-- CDC/replication watermark, DLQ, skipped events;
+- Expected vs. compared key counts;
+- Missing, extra, duplicate, value, and version mismatches;
+- ACKed, uncertain, and reconstructed transactions;
+- Recovery points and achieved RPO;
+- CDC/replication watermarks, DLQs, skipped events;
 - Business invariant violations;
-- Object missing/hash mismatch;
-- Coverage/confidence theo domain;
-- Residual unknown/lost/accepted risk;
-- Data freshness theo contract.
+- Missing objects / hash mismatches;
+- Domain-level coverage and confidence;
+- Residual unknown, lost, and accepted-risk items;
+- Contract-defined data freshness.
 
-### 13.3. Không trộn hai dashboard thành một tín hiệu
+### 13.3. Never Blend Both Dashboards into One Signal
 
-Một dashboard tổng hợp có thể hiển thị hai nhóm chỉ số cạnh nhau, nhưng không nên lấy service availability làm proxy cho data integrity hoặc lấy data validation pass làm proxy cho service readiness.
+A combined dashboard can display both metric groups side by side, yet never use service availability as a proxy for data integrity, or passing data validation as a proxy for service readiness.
 
-## 14. PostgreSQL: truy vấn đọc để theo dõi hai trạng thái
+## 14. PostgreSQL: Read-Only Queries to Track Both States
 
-Các ví dụ là SQL đọc trên snapshot/view giám sát được cấp quyền. Tên bảng/cột giả định. Cần giới hạn phạm vi và tài nguyên; không chạy full scan trên production đang quá tải.
+Examples use read-only SQL over authorized monitoring snapshots/views with assumed schemas. Bound scope and load; never run full scans on strained production systems.
 
-### 14.1. Tiến độ data recovery theo domain
+### 14.1. Data Recovery Progress by Domain
 
 ```sql
 SELECT
@@ -390,9 +390,9 @@ GROUP BY data_domain, recovery_state
 ORDER BY data_domain, recovery_state;
 ```
 
-Bảng minh họa. Nếu mỗi work item có trọng số khác nhau, COUNT không đại diện phần trăm hoàn tất; cần tính theo scope/criticality.
+Illustrative table. When work items vary in weight, counts alone do not reflect % completion—weight by scope and criticality.
 
-### 14.2. Các giao dịch còn uncertain
+### 14.2. Remaining Uncertain Transactions
 
 ```sql
 SELECT
@@ -406,9 +406,9 @@ GROUP BY domain_name
 ORDER BY uncertain_count DESC;
 ```
 
-Không chỉ đếm; các giao dịch trọng yếu cần được ưu tiên theo value, customer impact và nghĩa vụ.
+Do not merely count; prioritize critical transactions by monetary value, customer impact, and obligations.
 
-### 14.3. Service journey theo chế độ vận hành
+### 14.3. Service Journeys by Operating Mode
 
 ```sql
 SELECT
@@ -421,9 +421,9 @@ FROM service_journey_status_snapshot
 ORDER BY observed_at DESC, journey_name;
 ```
 
-Dữ liệu snapshot cần đi cùng SLI/telemetry chính thức. Không coi bảng trạng thái là bằng chứng độc lập nếu nó được cập nhật bởi chính thành phần đang lỗi.
+Pair snapshot tables with official SLIs/telemetry. Never trust a status table updated solely by the failing component itself as independent proof.
 
-### 14.4. Data mismatch theo phân loại
+### 14.4. Data Mismatches by Category
 
 ```sql
 SELECT
@@ -437,227 +437,227 @@ GROUP BY data_domain, mismatch_type
 ORDER BY data_domain, mismatch_count DESC;
 ```
 
-Query này chỉ hiển thị findings đã ghi nhận; không phát hiện mismatch ngoài coverage. Báo cáo cần expected scope và coverage denominator.
+Shows recorded findings only; it cannot spot mismatches outside coverage. Reports require expected scope and coverage denominators.
 
-## 15. Incident Command, vai trò và quyền quyết định
+## 15. Incident Command, Roles, and Decision Authority
 
-### 15.1. Phân vai
+### 15.1. Role Assignment
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| **Incident Commander (IC)** | Severity, ưu tiên, điều phối hai workstream, quyết định state/handoff theo policy |
-| **Service Restoration Lead** | Hạ tầng, routing, capacity, degraded mode, SLI và user journeys |
-| **Data Recovery Lead** | Recovery point, restore/replay, reconciliation, coverage và residual data risk |
-| **Database/Platform Owner** | Writer authority, backup/replication, schema, storage và technical integrity |
-| **Data/Business Owner** | Source of truth, invariants, transaction acceptance, data loss/risk approval |
-| **Application/Integration Owner** | Idempotency, queue, CDC, side effects, client behavior và compatibility |
-| **Security/Privacy Owner** | Access, tenant isolation, key, audit và notification obligations |
-| **Communications Lead/Scribe** | Decision log, status update, known/unknown và handoff |
+| **Incident Commander (IC)** | Severity, priorities, coordinating both workstreams, state/handoff decisions per policy |
+| **Service Restoration Lead** | Infra, routing, capacity, degraded modes, SLIs, user journeys |
+| **Data Recovery Lead** | Recovery points, restore/replay, reconciliation, coverage, residual data risks |
+| **Database / Platform Owner** | Writer authority, backups/replication, schemas, storage, technical integrity |
+| **Data / Business Owner** | Systems of record, invariants, transaction acceptance, data-loss/risk approvals |
+| **Application / Integration Owner** | Idempotency, queues, CDC, side effects, client behavior, compatibility |
+| **Security / Privacy Owner** | Access, tenant isolation, keys, audits, notification obligations |
+| **Communications Lead / Scribe** | Decision log, status updates, knowns/unknowns, handoffs |
 
-### 15.2. Quyết định cần ghi riêng
+### 15.2. Decisions to Log Separately
 
-- Service có được mở read-only, limited write hay normal write;
-- Hành trình/tenant nào nằm trong scope mở lại;
-- Recovery point và RPO trade-off;
-- Data domain nào verified, partial, unknown hoặc accepted loss;
-- Giao dịch nào được replay/repair/compensate;
-- Ai chấp nhận residual risk;
-- Khi nào chuyển monitoring và khi nào incident resolved;
-- Điều kiện tái mở/escalation.
+- Whether the service opens read-only, limited-write, or normal-write;
+- Which journeys/tenants sit in reopen scope;
+- Recovery points and RPO trade-offs;
+- Which data domains are verified, partial, unknown, or accepted-loss;
+- Which transactions are replayed, repaired, or compensated;
+- Who accepted residual risks;
+- When to transition to monitoring and when the incident resolves;
+- Reopen and re-escalation conditions.
 
-IC không tự thay thế business/data owner trong việc chấp nhận mất dữ liệu hoặc sai lệch nghiệp vụ.
+The IC never substitutes for business/data owners when accepting data loss or business discrepancies.
 
-### 15.3. Decision log tối thiểu
+### 15.3. Minimum Decision Log
 
-Mỗi quyết định cần timestamp/timezone, evidence ID, phạm vi, state trước/sau, lựa chọn và trade-off, người đề xuất/phê duyệt/thực thi/xác minh, điều kiện dừng, next review và người nhận handoff.
+Every decision needs timezone-aware timestamps, evidence IDs, scope, before/after state, evaluated options and trade-offs, proposer/approver/operator/verifier, stop conditions, next review, and handoff recipient.
 
-## 16. Truyền thông: không gọi service restored là data recovered
+## 16. Communication: Never Call "Service Restored" "Data Recovered"
 
-### 16.1. Cách diễn đạt
+### 16.1. Phrasing
 
-| Không nên nói | Nên nói |
+| Avoid Saying | Say Instead |
 |---|---|
-| “Hệ thống đã phục hồi hoàn toàn” khi chỉ API hoạt động | “Các hành trình A/B đã hoạt động trở lại; đối soát dữ liệu domain C vẫn tiếp tục” |
-| “Dữ liệu an toàn vì database healthy” | “Database đã qua health check; completeness và business reconciliation đang được xác minh” |
-| “RPO đạt nên không mất dữ liệu” | “Recovery point nằm trong target RPO; các giao dịch ACK/uncertain vẫn được đối chiếu” |
-| “Đã xử lý xong queue” | “Queue đã xử lý tới watermark; đang kiểm tra DLQ, duplicate và business effects” |
-| “Incident resolved” khi còn unknown không có owner | “Service ổn định; residual data findings còn mở với owner và thời hạn” |
-| “Chưa thấy lỗi” | “Trong phạm vi đã kiểm tra chưa thấy mismatch; coverage và phần chưa xác minh được nêu rõ” |
+| "System fully recovered" when APIs return | "Journeys A/B are operating again; domain C data reconciliation continues" |
+| "Data is safe because DB is healthy" | "Database passed health checks; completeness and business reconciliation are under verification" |
+| "RPO met so zero data lost" | "Recovery point sits inside target RPO; ACKed/uncertain transactions remain under reconciliation" |
+| "Queue fully processed" | "Queue drained to watermark; checking DLQs, duplicates, and business effects" |
+| "Incident resolved" with unowned unknowns | "Service stable; residual data findings stay open with assigned owners and deadlines" |
+| "Zero errors seen" | "No mismatches within checked scope; coverage and unverified areas stated separately" |
 
-### 16.2. Mẫu cập nhật nội bộ
+### 16.2. Internal Update Template
 
-> **16:20 ICT — INC-DATA-RECOVERY-EXAMPLE — Service restored with limits**
+> **16:20 ICT — INC-DATA-RECOVERY-EXAMPLE — Service Restored with Limits**
 >
-> **Service:** Login, xem lịch sử và tạo yêu cầu mới qua durable queue đã hoạt động ở hai region. Payment capture vẫn bị giới hạn; latency và error rate nằm trong ngưỡng canary.
+> **Service:** Login, history lookup, and new request submission via durable queue active across two regions. Payment capture remains capped; latency and error rates within canary bounds.
 >
-> **Data:** Database đã restore và qua technical validation. Order domain đã đối soát tới cutoff 15:45 ICT; payment domain còn 7 transaction uncertain; object storage còn 23 metadata reference cần xác minh.
+> **Data:** DB restored and technically validated. Orders domain reconciled up to 15:45 ICT cutoff; payments domain holds 7 uncertain transactions; object storage holds 23 metadata references under check.
 >
-> **Rủi ro:** Không có kết luận toàn bộ dữ liệu đã phục hồi. Giao dịch payment uncertain chưa được retry/capture lại.
+> **Risks:** Full data recovery not concluded. Uncertain payment transactions have not been retried or re-captured.
 >
-> **Hành động:** Data owner và payment owner đối soát 7 transaction; storage owner xác minh 23 object; service lead theo dõi canary và queue age.
+> **Actions:** Data and payment owners reconciling the 7 transactions; storage owner checking 23 objects; service lead watching canaries and queue age.
 >
-> **Trạng thái:** Service restoration đạt cho các hành trình được liệt kê; data recovery vẫn in progress cho các domain còn lại.
+> **Status:** Service restoration achieved for listed journeys; data recovery remains in progress for remaining domains.
 >
-> **Cập nhật tiếp:** Sau khi có kết quả transaction reconciliation và object verification.
+> **Next update:** Following transaction reconciliation and object verification results.
 
-### 16.3. Thông báo khách hàng
+### 16.3. Customer Communications
 
-Nêu chức năng nào đã hoạt động, chức năng nào còn giới hạn, dữ liệu nào có thể chậm/chưa xác minh nếu điều đó ảnh hưởng người dùng, hành động an toàn họ nên thực hiện theo hướng dẫn đã duyệt và thời điểm cập nhật tiếp. Không công bố chi tiết dữ liệu nhạy cảm hoặc khẳng định không mất dữ liệu khi chưa có bằng chứng.
+Specify which features work, which remain limited, which data may lag or await verification if user-impacting, safe user actions per approved guidance, and next update time. Never expose sensitive details or claim zero data loss before proof arrives.
 
-## 17. Bàn giao khi service ổn định nhưng data workstream còn mở
+## 17. Handoff When Service Stabilizes While Data Workstream Continues
 
-### 17.1. Handoff record
+### 17.1. Handoff Record
 
-Một handoff đủ dùng cần incident ID và liên kết timeline/decision log; service state, hành trình/tenant/region đã mở; degraded mode và giới hạn còn hiệu lực; data state theo từng domain; recovery point/cutoff và RPO thực tế đã xác minh; danh sách transaction/record/object uncertain; findings đã xác minh, findings đang điều tra; owner, deadline, next review và escalation trigger; monitoring dashboard/alert và kênh liên lạc; điều kiện quay lại incident bridge; người nhận bàn giao xác nhận.
+A solid handoff includes incident ID and links to timeline/decision log; service state and reopened journeys/tenants/regions; active degraded modes and caps; per-domain data states; verified recovery points/cutoffs and actual RPO; lists of uncertain transactions/records/objects; verified vs. open findings; owners, deadlines, next reviews, and escalation triggers; monitoring dashboards/alerts and contact channels; conditions to reconvene the incident bridge; and incoming recipient confirmation.
 
-### 17.2. Handoff không phải đóng việc
+### 17.2. Handoff Is Not Closure
 
-Service operations có thể tiếp quản việc giữ SLI và guardrails. Data owner tiếp tục reconciliation, repair và business sign-off. Problem management theo dõi remediation dài hạn. Mỗi việc cần một owner cụ thể, không chỉ ghi “Data team follow up”.
+Service operations can take over SLI and guardrail maintenance. Data owners continue reconciliation, repairs, and business sign-offs. Problem management tracks long-term remediation. Every item needs a named owner—never just "Data team to follow up."
 
-### 17.3. Khi nào phải tái mở incident?
+### 17.3. When Must the Incident Reopen?
 
-- Mismatch ảnh hưởng payment, balance, access hoặc dữ liệu trọng yếu;
-- Duplicate external side effect hoặc transaction ACK bị thiếu;
-- Data recovery phát hiện blast radius lớn hơn dự kiến;
-- Service degraded mode gây lỗi hoặc vượt ngưỡng;
-- Queue replay tạo dữ liệu mới sai;
-- Writer cũ hoặc stale consumer tiếp tục ghi;
-- Residual risk không được owner nhận hoặc deadline/trigger bị vi phạm.
+- Mismatches impact payments, balances, access, or critical data;
+- Duplicate external side effects or missing ACKed transactions surface;
+- Data recovery uncovers a wider blast radius than expected;
+- Service degraded mode errors out or breaches caps;
+- Queue replays write corrupted new data;
+- Old writers or stale consumers keep writing;
+- Residual risks lack an accepting owner or breach deadlines/triggers.
 
-## 18. Tám tình huống để luyện phân biệt hai trạng thái
+## 18. Eight Scenarios for Practicing the Two-State Distinction
 
-### Tình huống A — API xanh nhưng payment chưa đối soát
+### Scenario A — Green APIs While Payments Unreconciled
 
-**Quan sát:** Checkout endpoint trả 200, đơn mới được tạo; 15 payment intent trước outage còn timeout và provider status chưa rõ.
+**Observation:** Checkout returns 200 and new orders create cleanly; 15 pre-outage payment intents timed out with unclear provider state.
 
-**Service state:** Có thể restored with limits nếu checkout không capture trùng và payment flow được giới hạn theo policy.
+**Service state:** Can be restored with limits if checkout avoids duplicate captures and payment flows follow policy caps.
 
-**Data state:** Payment domain chưa verified; 15 intent uncertain.
+**Data state:** Payments domain unverified; 15 uncertain intents.
 
-**Quyết định:** Không retry capture tự động. Payment owner đối soát provider reference, ledger và idempotency; IC thông báo chính xác phạm vi service.
+**Decision:** Block automatic capture retries. Payment owner reconciles provider references, ledgers, and idempotency; IC communicates exact service scope.
 
-### Tình huống B — Database đã restore nhưng routing chưa sẵn sàng
+### Scenario B — DB Restored Yet Routing Unready
 
-**Quan sát:** Recovery target qua technical và business validation; DNS/proxy vẫn trỏ endpoint cũ.
+**Observation:** Recovery target passes technical and business validation; DNS/proxies still point to old endpoints.
 
-**Service state:** Chưa restored.
+**Service state:** Not yet restored.
 
-**Data state:** Có thể verified for defined scope.
+**Data state:** Potentially verified for defined scope.
 
-**Quyết định:** Service lead hoàn tất route/canary gates; giữ data target ổn định, không nhầm data completion với service readiness.
+**Decision:** Service lead finishes route/canary gates while keeping the data target protected—never mistake data completion for service readiness.
 
-### Tình huống C — Read-only hoạt động nhưng số dư có thể stale
+### Scenario C — Read-Only Works Yet Balances May Be Stale
 
-**Quan sát:** Người dùng xem được số dư snapshot; ledger reconciliation còn backlog.
+**Observation:** Users view snapshot balances; ledger reconciliation still carries backlog.
 
-**Service state:** Degraded/read-only nếu policy cho phép hiển thị as-of timestamp và không cho quyết định giao dịch dựa trên số liệu stale.
+**Service state:** Degraded/read-only if policy permits showing as-of timestamps while blocking transactions relying on stale balances.
 
-**Data state:** Partially verified hoặc recovering.
+**Data state:** Partially verified or recovering.
 
-**Quyết định:** Hiển thị freshness rõ, giới hạn thao tác, ưu tiên đối soát ledger.
+**Decision:** Display freshness clearly, restrict actions, prioritize ledger reconciliation.
 
-### Tình huống D — Queue nhận request mới trong lúc restore
+### Scenario D — Queue Accepts New Writes During Restore
 
-**Quan sát:** API nhận 2.000 intent vào durable queue; database restore tới cutoff trước outage.
+**Observation:** API accepts 2,000 intents into a durable queue while DB restores to pre-outage cutoff.
 
-**Service state:** Có thể restored in queued-write mode nếu queue bền vững và UX rõ.
+**Service state:** Can be restored in queued-write mode if queues are durable and UX is clear.
 
-**Data state:** Chưa complete cho tới khi replay queue theo thứ tự, idempotency và so với nguồn cũ.
+**Data state:** Not complete until queues replay in order with idempotency checked against old-source records.
 
-**Quyết định:** Giữ manifest/sequence, kiểm tra duplicate trước khi apply; theo dõi queue age và customer status.
+**Decision:** Preserve manifests/sequences, dedupe prior to applying, watch queue age and customer status.
 
-### Tình huống E — Data verified nhưng service capacity chưa đủ
+### Scenario E — Data Verified Yet Service Capacity Insufficient
 
-**Quan sát:** Order/ledger/object đã đối soát; database target chưa đủ IOPS cho peak traffic.
+**Observation:** Orders/ledgers/objects reconciled; target DB lacks IOPS for peak load.
 
-**Service state:** Degraded hoặc unavailable theo hành trình.
+**Service state:** Degraded or unavailable per journey.
 
 **Data state:** Verified for scope.
 
-**Quyết định:** Infrastructure owner tăng capacity hoặc giới hạn traffic; không mở rộng chỉ vì data gate đạt.
+**Decision:** Infra owner adds capacity or throttles traffic; never open full traffic merely because data gates passed.
 
-### Tình huống F — Search index stale nhưng transaction DB đúng
+### Scenario F — Search Index Stale While Transaction DB Is Right
 
-**Quan sát:** Database và ledger đúng; search index còn thiếu event sau cutoff.
+**Observation:** DB and ledgers match; search index misses post-cutoff events.
 
-**Service state:** Có thể mở giao dịch nếu hành trình không phụ thuộc search hoặc search được gắn nhãn stale/giới hạn.
+**Service state:** Can open transactional journeys if they don't rely on search, or if search carries stale/limited notices.
 
 **Data state:** Transaction domain verified; search projection recovering.
 
-**Quyết định:** Rebuild projection side-effect-free, giữ freshness alert và không gọi toàn bộ data recovery complete nếu search nằm trong scope bắt buộc.
+**Decision:** Rebuild projection side-effect-free, keep freshness alerts active, and avoid calling full data recovery complete if search is in required scope.
 
-### Tình huống G — 99,99% khớp nhưng một giao dịch high-value unknown
+### Scenario G — 99.99% Match With One High-Value Payment Unknown
 
-**Quan sát:** Hầu hết records đã khớp; một payment lớn chưa xác định được capture status.
+**Observation:** Nearly all records align; one major payment's capture status remains unknown.
 
-**Service state:** Có thể hoạt động ở mức được policy cho phép.
+**Service state:** Can run within policy-approved limits.
 
-**Data state:** Payment domain chưa verified; residual high-impact unknown.
+**Data state:** Payments domain unverified; high-impact residual unknown.
 
-**Quyết định:** Escalate business/finance owner; không dùng tỷ lệ trung bình để che rủi ro.
+**Decision:** Escalate to business/finance owners; never mask risk behind an average percentage.
 
-### Tình huống H — Service ổn định, residual được chuyển sang problem management
+### Scenario H — Service Stable; Residual Handed Off to Problem Management
 
-**Quan sát:** Hành trình ưu tiên ổn định; dữ liệu báo cáo analytics còn thiếu một khoảng không ảnh hưởng giao dịch và có nguồn rebuild.
+**Observation:** Priority journeys stable; analytics reports lack a non-transactional window with a valid rebuild source.
 
 **Service state:** Stable.
 
-**Data state:** Transaction domains verified; analytics residual có owner và plan.
+**Data state:** Transactional domains verified; analytics residual owned with a plan.
 
-**Quyết định:** Chỉ chuyển residual nếu policy cho phép, owner nhận việc, deadline/trigger rõ và thông điệp không gọi analytics đã hoàn tất.
+**Decision:** Transfer residual only if policy allows, an owner accepts it, deadlines/triggers are clear, and comms avoid claiming analytics finished.
 
-## 19. Diễn tập và postmortem không đổ lỗi
+## 19. Drills and Blameless Postmortems
 
-### 19.1. Sáu bài tabletop
+### 19.1. Six Tabletop Drills
 
-**Bài tập A — API xanh, ledger chưa đối soát.** Nhóm phải viết status update tách service state và data state, quyết định chức năng nào có thể mở.
+**Exercise A — Green API, Unreconciled Ledger.** Draft status updates separating service and data states and decide which features can open.
 
-**Bài tập B — Data restore xong nhưng service route lỗi.** Nhóm xác định service gates còn thiếu, giữ data target an toàn và không tuyên bố service restored.
+**Exercise B — Data Restored Yet Service Routes Broken.** Identify missing service gates, protect the data target, and avoid declaring service restored.
 
-**Bài tập C — Degraded mode tạo queue mới.** Nhóm lập manifest, idempotency, ordering và cách reconcile request trong queue với transaction nguồn cũ.
+**Exercise C — Degraded Mode Builds New Queue.** Define manifests, idempotency, ordering, and reconciliation between queued requests and old-source transactions.
 
-**Bài tập D — Một payment high-value unknown trong coverage 99,99%.** Nhóm phân tầng rủi ro, xác định approver và cách truyền thông.
+**Exercise D — One High-Value Unknown Payment Inside 99.99% Coverage.** Stratify risk, identify approvers, and draft comms.
 
-**Bài tập E — Search stale nhưng transaction DB đúng.** Nhóm xác định service journey phụ thuộc search, freshness label, rebuild plan và data completion scope.
+**Exercise E — Search Stale While Transaction DB Accurate.** Identify search-dependent journeys, freshness labels, rebuild plans, and data completion scope.
 
-**Bài tập F — Service operations nhận bàn giao khi data workstream còn mở.** Nhóm tạo handoff record, owner/deadline, alert và trigger tái mở incident.
+**Exercise F — Service Operations Accepts Handoff While Data Workstream Stays Open.** Write handoff records, owners/deadlines, alerts, and incident-reopen triggers.
 
-### 19.2. Câu hỏi postmortem
+### 19.2. Postmortem Questions
 
-- Vì sao health check hoặc API success bị dùng làm bằng chứng data recovery?
-- Service restoration criteria có định nghĩa theo journey, mode và tenant không?
-- Data completion criteria có source of truth, cutoff, coverage và invariants?
-- Hai workstream có lead và cadence rõ không?
-- Giao dịch ACK/uncertain và external side effects có được phân loại?
-- Degraded mode có tạo thêm dữ liệu hoặc queue chưa được kiểm soát?
-- Người dùng có biết dữ liệu stale/chưa xác minh?
-- Residual unknown có owner, deadline và escalation trigger?
-- RPO/RTO target có được báo riêng với achieved values?
-- Handoff có người nhận xác nhận và dashboard/alert?
-- Khi nào incident được chuyển monitoring, resolved hoặc reopened?
-- Có dashboard tách service SLI và data integrity signals?
+- Why were health checks or API 200s treated as proof of data recovery?
+- Were service restoration criteria defined per journey, mode, and tenant?
+- Did data completion criteria define systems of record, cutoffs, coverage, and invariants?
+- Did both workstreams have clear leads and cadences?
+- Were ACKed/uncertain transactions and external side effects classified?
+- Did degraded mode generate unbridled new data or queues?
+- Were users informed of stale or unverified data?
+- Did residual unknowns get owners, deadlines, and escalation triggers?
+- Were target RPO/RTO reported separately from achieved values?
+- Did handoffs have explicit recipient sign-offs and dashboards/alerts?
+- When did the incident shift to monitoring, resolve, or reopen?
+- Did dashboards separate service SLIs from data integrity signals?
 
-Hành động cải tiến nên có owner, deadline và tiêu chí nghiệm thu: service/data status model, recovery gates theo domain, dashboard hai workstream, degraded-mode contract, transaction reconciliation automation, data freshness alerts, handoff template, residual-risk policy và tabletop định kỳ. Mục tiêu là cải thiện hệ thống/quy trình, không quy lỗi cho cá nhân.
+Improvements should carry owners, deadlines, and acceptance criteria: dual service/data status models, domain recovery gates, two-workstream dashboards, degraded-mode contracts, transaction reconciliation automation, freshness alerts, handoff templates, residual-risk policies, and regular tabletops. Focus on fixing systems and processes, never blaming individuals.
 
-## 20. Checklist phân biệt service restoration và data recovery completion
+## 20. Checklist for Separating Service Restoration and Data Recovery Completion
 
-- [ ] Đã xác định rõ **service state** và **data state** riêng.
-- [ ] Có Incident Commander điều phối hai workstream với lead và cadence rõ.
-- [ ] Service restoration định nghĩa theo hành trình, tenant, region và operating mode.
-- [ ] Technical gates gồm routing, auth, dependency, capacity, writer và observability.
-- [ ] User journey được kiểm tra; health endpoint đơn lẻ không được dùng làm bằng chứng.
-- [ ] Degraded/read-only/queued-write mode có giới hạn, freshness label và stop conditions.
-- [ ] Data recovery có source of truth, recovery point, cutoff và scope.
-- [ ] Completeness, accuracy, consistency, durability, uniqueness và freshness được kiểm tra theo domain.
-- [ ] Giao dịch ACK/uncertain, external side effects và queue mới được đối soát.
-- [ ] Missing/duplicate/mismatch/unknown/reconstructed/accepted loss được phân loại.
-- [ ] RPO và RTO được báo riêng với data integrity và data completion time.
-- [ ] Không tuyên bố toàn bộ data recovered khi mới đạt technical restore hoặc service health.
-- [ ] Residual risk có impact, approver, owner, deadline và trigger.
-- [ ] Dashboard service metrics và data metrics được theo dõi riêng.
-- [ ] Handoff có người nhận, work items, monitoring và điều kiện tái mở.
-- [ ] Incident closure dựa trên policy, recovery gates và residual-risk acceptance.
-- [ ] Truyền thông phân biệt hành trình đã mở với dữ liệu đã xác minh.
-- [ ] Postmortem tạo cải tiến có owner và tiêu chí nghiệm thu.
+- [ ] Tracked **service state** and **data state** separately.
+- [ ] Assigned one IC coordinating both workstreams with clear leads and cadences.
+- [ ] Defined service restoration by journey, tenant, region, and operating mode.
+- [ ] Checked technical gates: routing, auth, dependencies, capacity, writers, observability.
+- [ ] Tested user journeys directly; never relied on lone health endpoints.
+- [ ] Degraded/read-only/queued-write modes enforce caps, freshness labels, and stop conditions.
+- [ ] Data recovery defines systems of record, recovery points, cutoffs, and scope.
+- [ ] Checked completeness, accuracy, consistency, durability, uniqueness, and freshness per domain.
+- [ ] Reconciled ACKed/uncertain transactions, external side effects, and new queues.
+- [ ] Classified missing, duplicate, mismatch, unknown, reconstructed, and accepted-loss items.
+- [ ] Reported RPO and RTO separately from data integrity and data completion timestamps.
+- [ ] Never declared all data recovered based solely on technical restore or service health.
+- [ ] Residual risks document impact, approvers, owners, deadlines, and triggers.
+- [ ] Dashboards monitor service metrics and data metrics independently.
+- [ ] Handoffs include recipient confirmation, work items, monitoring, and reopen triggers.
+- [ ] Incident closure obeys policy, recovery gates, and formal residual-risk acceptance.
+- [ ] Communications distinguish reopened journeys from verified data.
+- [ ] Postmortem drives owned improvement actions with acceptance criteria.
 
-**Ghi nhớ:** Service restored nghĩa là những hành trình được chỉ định đã hoạt động trong điều kiện được chấp thuận. Data recovered nghĩa là phạm vi dữ liệu được chỉ định đã qua kiểm tra completeness, correctness, consistency và các bất biến nghiệp vụ. Có thể mở dịch vụ có giới hạn trong khi đối soát tiếp, nhưng phải tách trạng thái, minh bạch unknown, giao owner và giữ trigger tái escalation. Chỉ tuyên bố từng kết quả khi có đúng loại bằng chứng cho kết quả đó.
+**Remember:** Service restored means designated journeys operate within approved conditions. Data recovered means designated data scopes passed completeness, correctness, consistency, and business invariant checks. Services can reopen with limits while reconciliation continues, provided states stay separated, unknowns stay transparent, owners are assigned, and re-escalation triggers remain active. Claim each outcome only with the exact evidence that proves it.

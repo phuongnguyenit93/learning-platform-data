@@ -1,73 +1,73 @@
-# Định dạng số theo locale trong Spring Web Flow
+# Locale-Based Number Formatting in Spring Web Flow
 
-Một biểu mẫu báo giá có thể giữ giá trị `1234567.89` trong model Java. Nhưng người dùng ở Hoa Kỳ thường đọc số đó là `1,234,567.89`, người dùng ở Đức quen với `1.234.567,89`, còn giao diện tiếng Việt thường dùng dấu chấm phân nhóm và dấu phẩy thập phân. Nếu ứng dụng luôn hiển thị cùng một chuỗi số cho mọi người, biểu mẫu trở nên khó đọc; nếu parse chuỗi theo locale sai, số tiền có thể bị hiểu thành một giá trị hoàn toàn khác.
+A quotation form may hold the value `1234567.89` in its Java model. Yet users in the United States typically read that number as `1,234,567.89`, users in Germany are accustomed to `1.234.567,89`, and Vietnamese interfaces usually use dots for grouping and a comma for the decimal separator. If an application always renders the same number string for everyone, forms become hard to read; if a string is parsed under the wrong locale, a monetary amount can be interpreted as an entirely different value.
 
-Trong Spring Web Flow (`SPRING_WEB_FLOW`), dữ liệu form đi qua **data binding**: request gửi chuỗi, Web Flow chuyển chuỗi thành kiểu Java của model; khi render, model lại được chuyển thành chuỗi để hiển thị. **Định dạng số theo locale** quyết định dấu thập phân, dấu phân nhóm, kiểu tiền tệ và phần trăm trong hai chiều đó. Web Flow sử dụng hệ thống **Spring Conversion và Formatting**, nên ta có thể dùng `@NumberFormat`, các formatter có sẵn hoặc formatter riêng, đồng thời chia sẻ cấu hình với Spring MVC.
+In Spring Web Flow (`SPRING_WEB_FLOW`), form data passes through **data binding**: the request sends strings, Web Flow converts those strings into the model's Java types; upon rendering, the model is converted back into strings for display. **Locale-based number formatting** governs decimal separators, grouping separators, currency style, and percentages across both directions. Web Flow uses **Spring Conversion and Formatting**, so you can use `@NumberFormat`, built-in formatters, or custom formatters while sharing configuration with Spring MVC.
 
-Bài học thuộc chương **Chuyển đổi và định dạng**. Sau khi hoàn thành, bạn có thể:
+This lesson belongs to the **Conversion and Formatting** chapter. After completing it, you will be able to:
 
-- Phân biệt `Locale`, giá trị số trong model và chuỗi số hiển thị trên form.
-- Giải thích cách dấu thập phân và dấu phân nhóm thay đổi giữa các locale.
-- Dùng `@NumberFormat` với kiểu số, tiền tệ và phần trăm.
-- Chọn `NumberStyleFormatter`, `CurrencyStyleFormatter`, `PercentStyleFormatter` hoặc pattern phù hợp.
-- Cấu hình `ConversionService` để Spring MVC và Spring Web Flow dùng chung formatter.
-- Chọn `LocaleResolver`, hiểu vai trò của `LocaleContextHolder` và thay đổi ngôn ngữ theo người dùng.
-- Xử lý lỗi parse, precision của `BigDecimal`, nhập liệu HTML và kiểm thử nhiều locale.
+- Distinguish `Locale`, numeric values stored in the model, and numeric strings displayed in the form.
+- Explain how decimal and grouping separators vary across locales.
+- Use `@NumberFormat` with number, currency, and percent styles.
+- Choose `NumberStyleFormatter`, `CurrencyStyleFormatter`, `PercentStyleFormatter`, or an appropriate pattern.
+- Configure `ConversionService` so Spring MVC and Spring Web Flow share formatters.
+- Select a `LocaleResolver`, understand the role of `LocaleContextHolder`, and switch user languages dynamically.
+- Handle parse errors, `BigDecimal` precision, HTML inputs, and multi-locale testing.
 
-## 1. Locale quyết định cách đọc số, không thay đổi giá trị số
+## 1. Locale Governs How Numbers Are Read, Not the Numeric Value
 
-`Locale` mô tả quy ước ngôn ngữ và vùng lãnh thổ mà ứng dụng dùng khi trình bày dữ liệu. Với số, locale có thể quyết định:
+`Locale` describes the language and regional conventions an application uses when presenting data. For numbers, a locale can determine:
 
-- Dấu thập phân: dấu chấm `.` hoặc dấu phẩy `,`.
-- Dấu phân nhóm hàng nghìn: dấu phẩy, dấu chấm, khoảng trắng hoặc ký tự khoảng trắng đặc biệt.
-- Cách đặt ký hiệu tiền tệ trước hay sau số.
-- Số chữ số thập phân thường dùng cho kiểu hiển thị.
-- Dấu cách giữa số và ký hiệu phần trăm/tiền tệ.
+- Decimal separator: dot `.` or comma `,`.
+- Thousands grouping separator: comma, dot, space, or a special whitespace character.
+- Whether the currency symbol appears before or after the number.
+- Typical number of fractional digits for display styles.
+- Spacing between the number and the percent/currency symbol.
 
-Ví dụ, cùng một giá trị `BigDecimal("1234567.89")` có thể được hiển thị theo những quy ước thường gặp như sau:
+For example, the same `BigDecimal("1234567.89")` value can be displayed under common conventions as follows:
 
-| Locale | Ví dụ hiển thị | Quy ước |
+| Locale | Display example | Convention |
 | --- | --- | --- |
-| `en-US` | `1,234,567.89` | Phẩy phân nhóm, chấm thập phân |
-| `de-DE` | `1.234.567,89` | Chấm phân nhóm, phẩy thập phân |
-| `vi-VN` | `1.234.567,89` | Thường gặp trong giao diện tiếng Việt |
-| `fr-FR` | `1 234 567,89` | Có thể dùng khoảng trắng hẹp không ngắt dòng để phân nhóm |
+| `en-US` | `1,234,567.89` | Comma grouping, dot decimal |
+| `de-DE` | `1.234.567,89` | Dot grouping, comma decimal |
+| `vi-VN` | `1.234.567,89` | Common in Vietnamese interfaces |
+| `fr-FR` | `1 234 567,89` | May use a narrow non-breaking space for grouping |
 
-Các chuỗi trên là **ví dụ minh họa**. Kết quả thực tế còn phụ thuộc dữ liệu locale của JDK/CLDR, phiên bản runtime và kiểu formatter. Không nên dùng một chuỗi hiển thị làm định dạng trao đổi dữ liệu cố định giữa các hệ thống.
+The strings above are **illustrative examples**. Actual output also depends on JDK/CLDR locale data, runtime version, and formatter style. Do not use display-formatted strings as a fixed inter-system data exchange format.
 
-### Giá trị trong model và chuỗi hiển thị là hai lớp khác nhau
+### Model Values and Display Strings Are Two Separate Layers
 
 ```text
-Model Java
+Java Model
   amount = BigDecimal("1234567.89")
            |
            | Formatter.print(value, locale)
            v
-View cho en-US: "1,234,567.89"
-View cho de-DE: "1.234.567,89"
-View cho vi-VN: "1.234.567,89"
+View for en-US: "1,234,567.89"
+View for de-DE: "1.234.567,89"
+View for vi-VN: "1.234.567,89"
 
-Request từ form
-  amount = chuỗi người dùng nhập theo quy ước đã chọn
+Request from form
+  amount = user-entered string under chosen convention
            |
            | Formatter.parse(text, locale)
            v
-Model Java
+Java Model
   amount = BigDecimal("1234567.89")
 ```
 
-Locale không biến `BigDecimal` thành một giá trị khác. Nó chỉ điều khiển cách **in** và **đọc** chuỗi ở biên giao diện. Giá trị nghiệp vụ vẫn phải được lưu dưới kiểu số phù hợp, không lưu chuỗi đã thêm dấu phân nhóm chỉ để hiển thị.
+Locale does not turn `BigDecimal` into a different value. It only controls how strings are **printed** and **parsed** at the UI boundary. Business values must still be stored in an appropriate numeric type, never as strings with grouping separators added solely for display.
 
-### Vì sao chuỗi `1,234` có thể nguy hiểm?
+### Why Can the String `1,234` Be Dangerous?
 
-- Theo `en-US`, `1,234` thường có nghĩa là một nghìn hai trăm ba mươi bốn.
-- Theo locale dùng dấu phẩy thập phân như `de-DE`, dấu phẩy có thể biểu thị phần thập phân; cùng chuỗi đó có thể được hiểu thành một phẩy hai ba bốn.
+- Under `en-US`, `1,234` normally means one thousand two hundred thirty-four.
+- Under comma-decimal locales like `de-DE`, the comma represents the decimal mark; the exact same string can be interpreted as one point two three four.
 
-Nếu người dùng nhập theo một locale nhưng server parse theo locale khác, ứng dụng có thể nhận một giá trị hợp lệ về mặt cú pháp nhưng sai nghiệp vụ. Vì vậy, **locale dùng để render form và locale dùng để parse postback phải nhất quán**.
+If a user enters data under one locale while the server parses under another, the application can accept a syntactically valid value that is completely wrong in business terms. Therefore, **the locale used to render the form and the locale used to parse the postback must match**.
 
-## 2. Web Flow chuyển đổi số ở đâu trong lifecycle?
+## 2. Where Does Web Flow Convert Numbers in Its Lifecycle?
 
-Một `view-state` có thể khai báo model:
+A `view-state` can declare a model:
 
 ```xml
 <view-state id="enterQuote"
@@ -80,44 +80,44 @@ Một `view-state` có thể khai báo model:
 </view-state>
 ```
 
-Khi người dùng gửi event `next`, Web Flow thực hiện binding các tham số request vào thuộc tính model. Nếu thuộc tính Java là `BigDecimal` nhưng request gửi một chuỗi, framework cần **type conversion** để chuyển chuỗi đó thành số. Khi render view, chiều chuyển đổi ngược biến giá trị trong model thành chuỗi để hiển thị.
+When a user submits the `next` event, Web Flow binds request parameters onto model properties. If the Java property is `BigDecimal` while the request sends a string, the framework needs **type conversion** to turn that string into a number. When rendering the view, the reverse direction converts the model value back into a string for display.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant V as JSP / View
     participant W as Spring Web Flow
     participant C as ConversionService
     participant M as Form model
-    U->>V: Nhập "1.234,50" theo locale de-DE
+    U->>V: Enter "1.234,50" in de-DE locale
     V->>W: POST execution URL + event next + amount
     W->>C: parse(String, BigDecimal, locale)
     C-->>W: BigDecimal("1234.50")
-    W->>M: Gán amount
-    W->>W: Validation model
-    W-->>V: Render bước tiếp theo hoặc lỗi
-    Note over W,C: Khi render form, formatter.print() tạo chuỗi theo locale hiện tại
+    W->>M: Assign amount
+    W->>W: Validate model
+    W-->>V: Render next step or errors
+    Note over W,C: When rendering form, formatter.print() builds string for current locale
 ```
 
-Quá trình có hai hướng:
+The process is bidirectional:
 
-| Hướng | Đầu vào | Kết quả | Thành phần liên quan |
+| Direction | Input | Output | Involved components |
 | --- | --- | --- | --- |
-| Parse/binding | Chuỗi request | Giá trị Java như `BigDecimal`, `Integer` | `Parser`, `Formatter`, `ConversionService` |
-| Print/render | Giá trị Java | Chuỗi theo locale để view hiển thị | `Printer`, `Formatter`, `ConversionService` |
+| Parse/binding | Request string | Java value such as `BigDecimal`, `Integer` | `Parser`, `Formatter`, `ConversionService` |
+| Print/render | Java value | Locale-formatted string for the view | `Printer`, `Formatter`, `ConversionService` |
 
-Nếu parse thất bại, binding không hoàn tất; Web Flow có thể render lại view để người dùng sửa. Event không đi tiếp như khi binding thành công. Đây là lỗi **chuyển đổi kiểu**, khác với lỗi validation như số âm hoặc vượt giới hạn cho phép.
+If parsing fails, binding does not complete; Web Flow can re-render the view so the user can fix the input. The event does not proceed as it would on successful binding. This is a **type conversion** error, distinct from validation errors such as negative numbers or values exceeding allowed limits.
 
-## 3. Chọn đúng công cụ: Converter hay Formatter?
+## 3. Choosing the Right Tool: Converter or Formatter?
 
-Spring cung cấp hai SPI có mục đích gần nhau nhưng không giống nhau:
+Spring offers two SPIs with related but distinct purposes:
 
-| SPI | Trách nhiệm | Ví dụ |
+| SPI | Responsibility | Example |
 | --- | --- | --- |
-| `Converter<S, T>` | Chuyển một kiểu đối tượng sang kiểu khác | `String → CurrencyCode`, `Long → CustomerId` |
-| `Formatter<T>` | In một đối tượng thành chuỗi và parse chuỗi theo locale | `BigDecimal ↔ "1.234,50"` |
+| `Converter<S, T>` | Converts one object type to another | `String → CurrencyCode`, `Long → CustomerId` |
+| `Formatter<T>` | Prints an object to a string and parses strings by locale | `BigDecimal ↔ "1.234,50"` |
 
-`Formatter<T>` kết hợp hai hợp đồng:
+`Formatter<T>` combines two contracts:
 
 ```java
 public interface Printer<T> {
@@ -132,21 +132,21 @@ public interface Formatter<T> extends Printer<T>, Parser<T> {
 }
 ```
 
-Đối với biểu mẫu web, `Formatter` thường phù hợp hơn khi chuỗi người dùng nhập phải được đọc theo locale. `ConversionService` cung cấp một API chung để Web Flow và Spring MVC sử dụng các converter/formatter đã đăng ký.
+For web forms, `Formatter` is usually a better fit whenever user-entered strings must be interpreted by locale. `ConversionService` exposes a common API for Web Flow and Spring MVC to use registered converters and formatters.
 
-### Các formatter số có sẵn
+### Built-in Number Formatters
 
-| Formatter | Cách tạo định dạng | Trường hợp dùng |
+| Formatter | Formatting basis | Use case |
 | --- | --- | --- |
-| `NumberStyleFormatter` | Dựa trên `NumberFormat.getNumberInstance(locale)` | Số lượng, trọng lượng, giá trị thập phân thông thường |
-| `CurrencyStyleFormatter` | Dựa trên `NumberFormat.getCurrencyInstance(locale)` | Hiển thị tiền tệ theo locale |
-| `PercentStyleFormatter` | Dựa trên `NumberFormat.getPercentInstance(locale)` | Tỷ lệ và phần trăm |
+| `NumberStyleFormatter` | Based on `NumberFormat.getNumberInstance(locale)` | Quantities, weights, general decimal values |
+| `CurrencyStyleFormatter` | Based on `NumberFormat.getCurrencyInstance(locale)` | Locale-based currency display |
+| `PercentStyleFormatter` | Based on `NumberFormat.getPercentInstance(locale)` | Ratios and percentages |
 
-Các formatter số của Spring hỗ trợ parse `BigDecimal` để giữ độ chính xác thập phân, thay vì buộc giá trị qua `double`. Đây là lựa chọn phù hợp cho giá tiền và số thập phân nghiệp vụ khi cấu hình đúng.
+Spring's number formatters support parsing into `BigDecimal` to preserve decimal precision instead of forcing values through `double`. This is the right choice for monetary amounts and business decimals when configured properly.
 
-## 4. Dùng `@NumberFormat` trên form model
+## 4. Using `@NumberFormat` on the Form Model
 
-`@NumberFormat` cho phép khai báo cách hiển thị/parse ngay trên thuộc tính số của model. Annotation nằm trong package `org.springframework.format.annotation`.
+`@NumberFormat` lets you declare display/parse formatting directly on numeric model properties. The annotation resides in `org.springframework.format.annotation`.
 
 ```java
 package com.example.quote;
@@ -193,15 +193,15 @@ public class QuoteForm implements Serializable {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `quantity` dùng kiểu số thông thường theo locale.
-- `unitPrice` dùng pattern `#,##0.00`: hiển thị tối thiểu hai chữ số thập phân, có nhóm hàng nghìn.
-- `discountRate` dùng kiểu phần trăm. Giá trị model `0.125` thường hiển thị là `12.5%` trong locale dùng dấu chấm thập phân, hoặc `12,5 %` theo quy ước khác.
+- `quantity` uses standard locale-based numeric formatting.
+- `unitPrice` uses pattern `#,##0.00`: displays at least two decimal digits with thousand grouping.
+- `discountRate` uses percentage style. Model value `0.125` typically renders as `12.5%` in dot-decimal locales, or `12,5 %` under other conventions.
 
-### Chọn style hay pattern?
+### Choosing Style or Pattern?
 
-`@NumberFormat` hỗ trợ style và pattern:
+`@NumberFormat` supports both style and pattern:
 
 ```java
 @NumberFormat(style = NumberFormat.Style.NUMBER)
@@ -217,72 +217,72 @@ private BigDecimal ratio;
 private BigDecimal unitPrice;
 ```
 
-| Cấu hình | Kết quả mong muốn |
+| Configuration | Expected output |
 | --- | --- |
-| `Style.NUMBER` | Định dạng số thông thường của locale |
-| `Style.CURRENCY` | Định dạng tiền tệ gắn với locale |
-| `Style.PERCENT` | Định dạng phần trăm của locale |
-| `pattern = "#,##0.00"` | Kiểm soát số chữ số và cấu trúc nhóm, còn ký hiệu thập phân/phân nhóm theo locale |
+| `Style.NUMBER` | Standard number formatting for the locale |
+| `Style.CURRENCY` | Locale-specific currency formatting |
+| `Style.PERCENT` | Locale-specific percentage formatting |
+| `pattern = "#,##0.00"` | Controls digit counts and grouping structure while decimal/grouping symbols follow the locale |
 
-Chọn một trong hai `style` hoặc `pattern` cho một annotation. Khi khai báo pattern, pattern được ưu tiên. Pattern `#,##0.00` dùng dấu chấm và dấu phẩy như ký hiệu cú pháp của `DecimalFormat`; khi hiển thị, ký hiệu thực tế được thay theo locale.
+Choose either `style` or `pattern` on a single annotation. When `pattern` is declared, the pattern takes precedence. The pattern `#,##0.00` uses dot and comma as `DecimalFormat` pattern syntax; at display time, the actual symbols are substituted according to the locale.
 
-### Lưu ý về Expression Language của Web Flow
+### Note on Web Flow's Expression Language
 
-Web Flow hỗ trợ cả **Spring EL** và **Unified EL**. Theo tài liệu Web Flow, khả năng tự phát hiện kiểu generic và sử dụng formatting annotations như `@NumberFormat` được hỗ trợ **chỉ với Spring EL**. Nếu ứng dụng chủ động thay expression parser mặc định bằng Unified EL, hãy kiểm tra lại việc nhận annotation định dạng; không suy ra rằng biểu thức flow vẫn chạy được thì annotation cũng chắc chắn được áp dụng. Khi cần dùng formatting annotations, ưu tiên Spring EL theo cấu hình được tài liệu Web Flow khuyến nghị.
+Web Flow supports both **Spring EL** and **Unified EL**. According to the Web Flow documentation, automatic generic type discovery and support for formatting annotations such as `@NumberFormat` are supported **only with Spring EL**. If an application explicitly replaces the default expression parser with Unified EL, verify annotation-based formatting behavior; do not assume that because flow expressions still evaluate, formatting annotations are necessarily applied. When formatting annotations are needed, prefer Spring EL as recommended by the Web Flow documentation.
 
-Đây là một điểm dễ bị bỏ sót khi nâng cấp ứng dụng cũ: form có thể vẫn render, nhưng formatter theo annotation không được áp dụng như mong muốn do expression parser đã được thay đổi từ trước.
+This is easy to overlook when upgrading legacy applications: forms may still render, yet annotation-driven formatters fail to activate because the expression parser was swapped earlier.
 
-### Đừng nhầm phần trăm với số phần trăm đã nhân
+### Do Not Confuse Fractional Ratios with Multiplied Percentages
 
-Với `PercentStyleFormatter`, model thường giữ tỷ lệ ở dạng phân số:
+With `PercentStyleFormatter`, models typically store ratios as fractions:
 
-| Giá trị trong model | Chuỗi hiển thị thường gặp |
+| Model value | Typical displayed string |
 | --- | --- |
 | `0.05` | `5%` |
 | `0.125` | `12.5%` |
 | `1.0` | `100%` |
 
-Nếu model đã lưu `12.5` để đại diện cho 12,5%, rồi tiếp tục dùng `Style.PERCENT`, giao diện có thể hiển thị `1,250%`. Hãy thống nhất hợp đồng dữ liệu: **lưu tỷ lệ hay lưu số phần trăm**, rồi chỉ dùng một quy ước xuyên suốt.
+If a model stores `12.5` to represent 12.5% and then applies `Style.PERCENT`, the UI could display `1,250%`. Agree on a single data contract—**store fractions or store whole percentage numbers**—and apply one convention consistently throughout.
 
-## 5. Tiền tệ: locale không quyết định đồng tiền nghiệp vụ
+## 5. Currency: Locale Does Not Determine Business Currency
 
-`Style.CURRENCY` dùng quy ước tiền tệ của locale hiện tại. Điều này hữu ích cho giao diện cá nhân hóa, nhưng cần cẩn trọng trong hệ thống có nhiều loại tiền:
+`Style.CURRENCY` uses the currency convention of the active locale. That is convenient for personalized UIs, but requires care in multi-currency systems:
 
-- Người dùng chọn giao diện `en-US` không có nghĩa mọi số tiền của họ đều là USD.
-- Một đơn hàng có thể được định giá bằng VND, trong khi người xem chọn giao diện tiếng Anh.
-- Đổi locale không được tự ý đổi giá trị hoặc mã tiền tệ của giao dịch.
+- A user selecting the `en-US` interface does not mean every monetary figure is in USD.
+- An order might be priced in VND while the viewer picks an English UI.
+- Changing locale must never silently alter transaction values or currency codes.
 
-Với nghiệp vụ tiền tệ, nên lưu **giá trị số và mã tiền tệ riêng biệt**, ví dụ `BigDecimal amount` và `currencyCode = "VND"`. Nếu cần hiển thị theo đồng tiền đã xác định, hãy dùng formatter biết rõ mã tiền tệ đó hoặc một kiểu `Money` chứa cả amount và currency; không chỉ dựa vào `Locale` để đoán tiền tệ.
+For monetary workflows, store **the numeric amount and currency code separately**, e.g., `BigDecimal amount` and `currencyCode = "VND"`. When rendering in a known currency, use a formatter aware of that currency code or a `Money` type carrying both amount and currency; do not rely solely on `Locale` to guess currency.
 
-Ví dụ minh họa mô hình:
+Illustrative model example:
 
 ```java
 public class MoneyValue {
     private BigDecimal amount;
-    private String currencyCode; // Ví dụ: VND, USD, EUR
+    private String currencyCode; // e.g. VND, USD, EUR
 
-    // Getter/setter và kiểm tra mã tiền tệ theo nghiệp vụ.
+    // Getters/setters and business currency code checks.
 }
 ```
 
-Không dùng `double` cho tiền cần độ chính xác thập phân. Dùng `BigDecimal`, xác định scale/rounding rule ở tầng nghiệp vụ và kiểm tra lại khi commit. Formatter chỉ kiểm soát cách parse/print; nó không thay thế quy tắc làm tròn kế toán hoặc chính sách quy đổi ngoại tệ.
+Never use `double` for money needing decimal precision. Use `BigDecimal`, define `scale` and rounding rules in the business layer, and re-verify at commit time. A formatter only controls parsing and printing; it does not replace accounting rounding rules or foreign exchange policies.
 
-## 6. Locale được lấy từ đâu?
+## 6. Where Does Locale Come From?
 
-Trong ứng dụng Spring MVC, `DispatcherServlet` sử dụng một **`LocaleResolver`** để xác định locale của request. Spring đưa locale hiện hành vào ngữ cảnh của request; các formatter có thể nhận `Locale` trực tiếp trong `print`/`parse`, hoặc một số factory của Web Flow dùng `LocaleContextHolder.getLocale()` khi không được gán locale riêng.
+In a Spring MVC application, `DispatcherServlet` uses a **`LocaleResolver`** to determine the request locale. Spring places the active locale into the request context; formatters can receive `Locale` directly in `print`/`parse`, or certain Web Flow factories consult `LocaleContextHolder.getLocale()` when no explicit locale is assigned.
 
-Các lựa chọn thường gặp:
+Common choices:
 
-| Cơ chế | Nguồn locale | Khi phù hợp |
+| Mechanism | Locale source | When appropriate |
 | --- | --- | --- |
-| `AcceptHeaderLocaleResolver` | Header `Accept-Language` của browser | Muốn dùng ngôn ngữ trình duyệt làm mặc định |
-| `CookieLocaleResolver` | Cookie do ứng dụng lưu | Người dùng có thể chọn ngôn ngữ và muốn giữ lựa chọn |
-| `SessionLocaleResolver` | Thuộc tính trong `HttpSession` | Lựa chọn ngôn ngữ chỉ cần giữ trong phiên đăng nhập |
-| `LocaleChangeInterceptor` | Tham số request như `?lang=vi-VN` | Cho phép thay locale qua một thao tác trong giao diện |
+| `AcceptHeaderLocaleResolver` | Browser `Accept-Language` header | Want to default to the browser's language |
+| `CookieLocaleResolver` | Application-managed cookie | Users can pick a language and persist their choice |
+| `SessionLocaleResolver` | Attribute in `HttpSession` | Language choice only needs to last for the signed-in session |
+| `LocaleChangeInterceptor` | Request parameter like `?lang=vi-VN` | Allow switching locale via a UI action |
 
-Ví dụ, khi người dùng chọn tiếng Đức, request tiếp theo được giải quyết thành `de-DE`; khi submit form Web Flow, formatter phải parse chuỗi theo cùng locale đó. Nếu giao diện hiển thị bằng `de-DE` nhưng postback parse bằng `en-US`, các dấu chấm/phẩy có thể bị hiểu sai.
+For example, when a user chooses German, subsequent requests resolve to `de-DE`; when submitting a Web Flow form, the formatter must parse the string under that same locale. If the UI renders in `de-DE` while postback parses in `en-US`, dots and commas will be misread.
 
-### Ví dụ cấu hình locale bằng Java
+### Java Locale Configuration Example
 
 ```java
 @Configuration
@@ -309,23 +309,23 @@ public class WebLocaleConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Đây là cấu hình minh họa cho ứng dụng dùng Spring MVC. Interceptor phải được gắn vào handler mapping xử lý request của flow; kiểm tra cấu hình mapping thực tế nếu URL Web Flow đi qua một handler mapping riêng. Với `AcceptHeaderLocaleResolver`, người dùng không thể thay locale bằng `setLocale` như resolver dựa trên cookie/session; hãy chọn resolver phù hợp với UX mong muốn.
+This is an illustrative configuration for a Spring MVC application. The interceptor must be attached to the handler mapping serving flow requests; check actual mapping configuration if Web Flow URLs route through a dedicated handler mapping. With `AcceptHeaderLocaleResolver`, users cannot change locale via `setLocale` like cookie/session resolvers; choose a resolver that fits your UX requirements.
 
-### Vai trò của `LocaleContextHolder`
+### Role of `LocaleContextHolder`
 
-Một số formatter/factory có thể lấy locale từ `LocaleContextHolder` khi không truyền locale cố định. Ví dụ `org.springframework.binding.format.AbstractNumberFormatFactory` của Web Flow dùng locale gắn với thread hiện tại nếu thuộc tính locale riêng chưa được đặt.
+Some formatters/factories pull the locale from `LocaleContextHolder` when no fixed locale is passed. For example, Web Flow's `org.springframework.binding.format.AbstractNumberFormatFactory` uses the thread-bound locale if no explicit locale property is set.
 
-Điều đó giúp formatter hoạt động theo locale của request mà không cần hardcode `Locale.US` hoặc `Locale.forLanguageTag("vi-VN")` trong mọi lần format. Tuy nhiên, khi chạy xử lý ngoài request hoặc trên thread bất đồng bộ, không nên giả định ngữ cảnh locale của request vẫn tồn tại; hãy truyền locale một cách tường minh nếu công việc cần phụ thuộc nó.
+This lets formatters honor the request's locale without hardcoding `Locale.US` or `Locale.forLanguageTag("vi-VN")` on every format call. However, when running code outside a request or on asynchronous threads, never assume the request locale context still exists; pass the `Locale` explicitly whenever work depends on it.
 
-## 7. Nối ConversionService của Spring MVC và Spring Web Flow
+## 7. Bridging Spring MVC and Spring Web Flow ConversionServices
 
-Một điểm quan trọng trong kiến trúc: Spring MVC và Web Flow có thể được tạo với **các ConversionService khác nhau**. Khi ứng dụng chỉ dùng formatter mặc định, khác biệt này có thể chưa dễ nhận thấy. Khi đăng ký formatter riêng, MVC có thể parse đúng nhưng form Web Flow lại báo `typeMismatch` nếu hai nơi không dùng cùng cấu hình.
+An important architectural detail: Spring MVC and Web Flow can be initialized with **different `ConversionService` instances**. When an app relies solely on default formatters, this discrepancy can go unnoticed. Once custom formatters are registered, MVC may parse cleanly while a Web Flow form throws `typeMismatch` if the two sides do not share the same configuration.
 
-Spring Web Flow cho phép cấu hình `DefaultConversionService` của flow builder và delegate tới một Spring `FormattingConversionService`. Nhờ đó, cùng formatter có thể được sử dụng ở cả controller MVC và view-state của flow.
+Spring Web Flow lets you configure the flow builder's `DefaultConversionService` and delegate to a Spring `FormattingConversionService`. That enables the exact same formatters to serve both MVC controllers and flow view-states.
 
-### 7.1. Tạo formatter riêng khi quy tắc cần dùng chung
+### 7.1. Writing a Custom Formatter for Shared Rules
 
-Ví dụ formatter cho `BigDecimal` dùng pattern có nhóm hàng nghìn và hai chữ số thập phân:
+Example formatter for `BigDecimal` using a pattern with thousand grouping and two decimal places:
 
 ```java
 package com.example.config;
@@ -361,9 +361,9 @@ public final class AmountFormatter implements Formatter<BigDecimal> {
 }
 ```
 
-`NumberStyleFormatter` parse giá trị số thành `BigDecimal`, giúp tránh mất độ chính xác do chuyển qua `double`. Formatter trên chỉ là ví dụ cho một kiểu dữ liệu có quy ước hiển thị riêng; nếu muốn để từng thuộc tính tự chọn style/pattern, `@NumberFormat` thường gọn hơn.
+`NumberStyleFormatter` parses numeric values into `BigDecimal`, avoiding precision loss from going through `double`. The formatter above is only an example for a type with a dedicated display convention; if you want individual fields to choose their own style/pattern, `@NumberFormat` is usually cleaner.
 
-### 7.2. Đăng ký formatter trong FormattingConversionService
+### 7.2. Registering Formatters in FormattingConversionService
 
 ```java
 package com.example.config;
@@ -381,19 +381,19 @@ public class ApplicationConversionServiceFactoryBean
 }
 ```
 
-Lớp này là factory bean đăng ký formatter. Nếu đăng ký formatter theo kiểu `BigDecimal` toàn cục, nó sẽ ảnh hưởng mọi thuộc tính `BigDecimal` phù hợp với formatter đó. Với ứng dụng có nhiều quy tắc số khác nhau, hãy cân nhắc `@NumberFormat`, custom annotation hoặc kiểu domain riêng thay vì áp một pattern cho mọi trường.
+This class is a factory bean registering formatters. Registering a formatter globally for `BigDecimal` affects all matching `BigDecimal` properties. In applications with multiple distinct numeric rules, consider `@NumberFormat`, custom annotations, or dedicated domain types instead of applying one pattern everywhere.
 
-### 7.3. Cấu hình dùng chung cho MVC và Web Flow
+### 7.3. Shared Configuration for MVC and Web Flow
 
 ```xml
 <bean id="applicationConversionService"
       class="com.example.config.ApplicationConversionServiceFactoryBean" />
 
-<!-- Spring MVC dùng FormattingConversionService này -->
+<!-- Spring MVC uses this FormattingConversionService -->
 <mvc:annotation-driven
         conversion-service="applicationConversionService" />
 
-<!-- Web Flow dùng DefaultConversionService delegate tới cùng service -->
+<!-- Web Flow uses DefaultConversionService delegating to the same service -->
 <bean id="flowConversionService"
       class="org.springframework.binding.convert.service.DefaultConversionService">
     <constructor-arg ref="applicationConversionService" />
@@ -404,13 +404,13 @@ Lớp này là factory bean đăng ký formatter. Nếu đăng ký formatter the
         conversion-service="flowConversionService" />
 ```
 
-Flow registry phải tham chiếu `flowBuilderServices` này, ví dụ thông qua thuộc tính `flow-builder-services` theo cấu hình registry của ứng dụng. Đoạn XML trên là phần cấu hình cốt lõi, không phải toàn bộ file Spring context; cần có namespace/schema của `mvc`, `webflow` và bean flow registry/executor phù hợp.
+The flow registry must reference this `flowBuilderServices`, e.g., via the `flow-builder-services` attribute per your application's registry configuration. The XML above is the core configuration snippet, not an entire Spring context file; it requires `mvc` and `webflow` namespaces/schemas and appropriate flow registry/executor beans.
 
-Nếu ứng dụng đã dùng Java configuration, Web Flow cũng cho phép gán `ConversionService` vào `FlowBuilderServices` qua builder API. Hãy cấu hình **một nguồn quy tắc định dạng nhất quán** để form MVC và form Web Flow không diễn giải cùng chuỗi theo hai cách khác nhau.
+If the application already uses Java configuration, Web Flow also lets you set `ConversionService` on `FlowBuilderServices` via its builder API. Configure **one consistent source of formatting rules** so MVC forms and Web Flow forms never interpret the same string in two different ways.
 
-## 8. Gắn formatter với form trong một flow
+## 8. Binding Formatters to Forms in a Flow
 
-Ví dụ flow báo giá:
+Example quotation flow:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -440,68 +440,68 @@ Ví dụ flow báo giá:
 </flow>
 ```
 
-Trong `QuoteForm`, các field `quantity` và `unitPrice` có thể dùng `@NumberFormat`. Khi view render, Spring form tag đọc model và formatter để tạo giá trị hiển thị. Khi postback, Web Flow dùng ConversionService để parse giá trị theo locale request và cập nhật model trước khi transition.
+In `QuoteForm`, `quantity` and `unitPrice` can use `@NumberFormat`. When the view renders, Spring form tags read the model and formatter to produce display values. On postback, Web Flow uses `ConversionService` to parse values per the request locale and updates the model before transitioning.
 
-Ví dụ JSP:
+JSP example:
 
 ```jsp
 <form:form method="post"
            modelAttribute="quoteForm"
            action="${flowExecutionUrl}">
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <form:input path="quantity" id="quantity" type="text" />
     <form:errors path="quantity" />
 
-    <label for="unitPrice">Đơn giá</label>
+    <label for="unitPrice">Unit price</label>
     <form:input path="unitPrice" id="unitPrice"
                 type="text" inputmode="decimal" />
     <form:errors path="unitPrice" />
 
     <button type="submit" name="_eventId_next" value="1">
-        Xem lại
+        Review
     </button>
 </form:form>
 ```
 
-`flowExecutionUrl` gửi form về đúng execution đang chạy. Với trường nhập theo định dạng locale, `type="text"` cùng `inputmode="decimal"` thường phù hợp hơn khi server mong nhận chuỗi như `1.234,50` hoặc `1,234.50`. Đây vẫn là đầu vào không đáng tin cậy: cần parse, validation và kiểm tra nghiệp vụ ở server.
+`flowExecutionUrl` submits the form back to the active execution. For locale-formatted numeric inputs, `type="text"` paired with `inputmode="decimal"` is usually preferable when the server expects strings such as `1.234,50` or `1,234.50`. This remains untrusted input: always parse, validate, and run business checks on the server.
 
-### Input type number có phải luôn dùng formatter locale không?
+### Does `input type="number"` Always Use Locale Formatters?
 
-Không nên mặc định như vậy. Theo HTML Standard, định dạng trình bày trong giao diện của điều khiển số có thể được bản địa hóa, nhưng **giá trị dùng trong markup và gửi lên server được chuẩn hóa theo cú pháp số của HTML**, độc lập với locale. Trình duyệt có thể cho người dùng nhập theo dấu thập phân địa phương rồi chuẩn hóa thành chuỗi có dấu chấm trước khi submit.
+Never assume so. Per the HTML Standard, the UI presentation of a number input can be localized, yet **the value used in markup and submitted to the server is serialized in HTML's canonical number syntax**, independent of locale. A browser may let users type a localized decimal mark and then normalize it to a dot-decimal string before submitting.
 
-Điều này có thể không khớp với formatter đang mong đợi chuỗi locale đầy đủ. Hãy chọn rõ một trong hai hợp đồng:
+That can clash with a formatter expecting full locale strings. Pick one clear contract:
 
-- **Chuỗi đã bản địa hóa:** dùng text input, cho formatter Spring parse theo locale request.
-- **Giá trị số chuẩn hóa theo HTML:** dùng `type="number"`, cấu hình server nhận cú pháp số chuẩn hóa phù hợp; không giả định request chứa dấu phân nhóm và dấu thập phân theo locale.
+- **Localized strings:** use a text input and let Spring formatters parse using the request locale.
+- **HTML-normalized numeric strings:** use `type="number"` and configure the server to accept canonical numeric syntax; never assume the request contains locale-specific grouping and decimal separators.
 
-Không tự nối chuỗi, thay dấu phẩy bằng dấu chấm hoặc xóa dấu phân nhóm bằng JavaScript mà không hiểu locale. Ví dụ `1,234` có thể là một nghìn hai trăm ba mươi bốn hoặc một phẩy hai ba bốn tùy locale.
+Never concatenate strings, replace commas with dots, or strip grouping separators in JavaScript without understanding locale. For instance, `1,234` could mean one thousand two hundred thirty-four or one point two three four depending on locale.
 
-## 9. Phân biệt lỗi chuyển đổi với lỗi validation
+## 9. Distinguishing Conversion Errors from Validation Errors
 
-Khi người dùng gửi một form số, có hai nhóm lỗi thường gặp:
+When users submit a numeric form, two error categories commonly arise:
 
-| Nhóm lỗi | Ví dụ | Kết quả |
+| Error category | Example | Result |
 | --- | --- | --- |
-| Binding/type conversion | Nhập `abc` vào trường `BigDecimal` | Chuỗi không parse được thành số; binding error `typeMismatch` |
-| Validation | Nhập `-10` trong trường chỉ cho phép số dương | Parse thành công, nhưng constraint/nghiệp vụ từ chối giá trị |
-| Business validation | Đơn giá parse được nhưng vượt hạn mức được phép | Service/domain từ chối theo quy tắc nghiệp vụ |
+| Binding/type conversion | Entering `abc` in a `BigDecimal` field | String fails to parse into a number; binding error `typeMismatch` |
+| Validation | Entering `-10` where only positive numbers are allowed | Parse succeeds, but constraint/business rule rejects the value |
+| Business validation | Unit price parses cleanly but exceeds allowed limit | Service/domain rejects according to business rules |
 
-**Conversion xảy ra trước validation model.** Nếu chuỗi không parse được, validator không thể xử lý nó như một `BigDecimal` hợp lệ. Web Flow giữ view-state và hiển thị lỗi binding để người dùng sửa.
+**Conversion happens before model validation.** If a string fails to parse, the validator cannot inspect it as a valid `BigDecimal`. Web Flow stays on the `view-state` and displays the binding error so the user can fix it.
 
-### Thông điệp lỗi typeMismatch
+### `typeMismatch` Error Messages
 
-Web Flow ánh xạ lỗi chuyển đổi sang message code. Có thể khai báo thông điệp chung trong message bundle:
+Web Flow maps conversion errors to message codes. You can define general messages in a message bundle:
 
 ```properties
-typeMismatch=Vui lòng nhập một số theo định dạng đang hiển thị.
-typeMismatch.java.math.BigDecimal=Giá trị phải là số thập phân hợp lệ.
+typeMismatch=Please enter a number in the displayed format.
+typeMismatch.java.math.BigDecimal=Value must be a valid decimal number.
 ```
 
-Ứng dụng có thể khai báo message cụ thể hơn cho model/property theo quy ước message code mà Web Flow tạo ra. Ví dụ tài liệu Web Flow minh họa khóa dạng `booking.checkinDate.typeMismatch`; hãy xác minh tên model/property thực tế và thứ tự lookup khi cấu hình message bundle.
+Applications can declare more specific messages per model/property following the message code conventions generated by Web Flow. For instance, Web Flow docs illustrate keys like `booking.checkinDate.typeMismatch`; verify actual model/property names and lookup order when configuring your message bundles.
 
-### Kiểm tra miền giá trị sau khi parse
+### Checking Value Ranges After Parsing
 
-Với form báo giá, ngoài định dạng số có thể dùng Bean Validation:
+In a quotation form, alongside number formatting you can apply Bean Validation:
 
 ```java
 @DecimalMin("0.01")
@@ -510,111 +510,111 @@ Với form báo giá, ngoài định dạng số có thể dùng Bean Validation
 private BigDecimal unitPrice;
 ```
 
-Các annotation validation cần import namespace tương ứng với phiên bản ứng dụng (`jakarta.validation` ở stack Jakarta mới, hoặc `javax.validation` ở stack cũ). `@NumberFormat` không thay thế `@DecimalMin`/`@Digits`; ngược lại, validation cũng không quyết định dấu phân nhóm hoặc cách hiển thị số.
+Validation annotations must be imported from the namespace matching your stack (`jakarta.validation` on modern Jakarta stacks, or `javax.validation` on older stacks). `@NumberFormat` does not replace `@DecimalMin`/`@Digits`; conversely, validation does not dictate grouping separators or display formatting.
 
-## 10. Độ chính xác, làm tròn và an toàn dữ liệu
+## 10. Precision, Rounding, and Data Safety
 
-Định dạng số chỉ nên tác động đến **chuỗi giao diện**. Không dùng số đã làm tròn để ghi đè giá trị nghiệp vụ nếu chưa có quy tắc làm tròn được xác định.
+Number formatting should affect only **UI strings**. Never use rounded display numbers to overwrite business values unless an explicit rounding policy exists.
 
-### Dùng BigDecimal cho tiền và số thập phân cần độ chính xác
+### Use `BigDecimal` for Money and High-Precision Decimals
 
-- Dùng `BigDecimal` cho số tiền, tỷ lệ tính toán hoặc đại lượng cần giữ chính xác thập phân.
-- Tránh khởi tạo từ `double` khi cần biểu diễn số thập phân chính xác; ưu tiên chuỗi thập phân hoặc dữ liệu đã parse an toàn.
-- Xác định `scale` và `RoundingMode` ở tầng nghiệp vụ khi tính toán/ghi dữ liệu.
-- Chỉ định formatter để hiển thị số chữ số thập phân; không nhầm số chữ số hiển thị với độ chính xác được lưu.
+- Use `BigDecimal` for monetary amounts, calculated rates, or quantities requiring exact decimal precision.
+- Avoid constructing from `double` when exact decimal values matter; prefer decimal strings or safely parsed inputs.
+- Define `scale` and `RoundingMode` in the business layer when computing or persisting values.
+- Use formatters only to control how many decimal digits are shown; never confuse display digits with stored precision.
 
-Ví dụ, model có `BigDecimal("12.3456")` nhưng view dùng pattern hai chữ số thập phân có thể hiển thị `12,35` ở locale dùng dấu phẩy. Điều đó **không có nghĩa** model đã đổi thành `12.35`. Nếu nghiệp vụ yêu cầu làm tròn thành hai chữ số, service phải thực hiện phép tính và quy tắc làm tròn rõ ràng.
+For example, a model may hold `BigDecimal("12.3456")` while the view uses a two-decimal pattern showing `12,35` in a comma-decimal locale. That **does not mean** the model changed to `12.35`. If business rules require rounding to two decimals, the service must execute the calculation and explicit rounding policy.
 
-### Kiểm soát lenient parsing
+### Controlling Lenient Parsing
 
-Một parser quá dễ dãi có thể chấp nhận chuỗi có dấu phân nhóm sai hoặc phần thừa mà người dùng không dự kiến. Với các trường quan trọng, cân nhắc formatter có chế độ parse nghiêm ngặt, kiểm tra toàn bộ chuỗi và kiểm thử những dạng đầu vào bất thường. `NumberStyleFormatter` có hỗ trợ cấu hình `setLenient(false)`.
+An overly lenient parser can accept strings with misplaced grouping separators or unexpected trailing text. For critical fields, consider a formatter with strict parsing, validate the entire string, and test malformed inputs. `NumberStyleFormatter` supports `setLenient(false)`.
 
-Không tự viết parser bằng cách xóa tất cả dấu chấm, dấu phẩy hoặc khoảng trắng: ký tự đó có thể là dấu thập phân của locale hiện tại. Cũng không cho phép ký tự định dạng ẩn, dấu âm hoặc ký hiệu tiền tệ ngoài hợp đồng nhập liệu nếu nghiệp vụ không chấp nhận.
+Do not write custom parsers that strip all dots, commas, or spaces: those characters could be the decimal separator of the active locale. Likewise, disallow hidden formatting characters, negative signs, or currency symbols outside the input contract when business rules forbid them.
 
-## 11. Những điểm cần chú ý khi triển khai đa locale
+## 11. Key Points When Implementing Multi-Locale Support
 
-| Vấn đề | Rủi ro | Hướng xử lý |
+| Issue | Risk | Mitigation |
 | --- | --- | --- |
-| Locale khác nhau giữa GET và POST | Parse sai dấu thập phân/phân nhóm | Dùng LocaleResolver ổn định và giữ lựa chọn locale nhất quán |
-| Currency style theo locale | Hiển thị sai đồng tiền nghiệp vụ | Lưu mã tiền tệ riêng, format theo currency thực |
-| Dùng `double` cho tiền | Sai số nhị phân | Dùng `BigDecimal` |
-| Pattern không thống nhất | MVC và Web Flow render khác nhau | Chia sẻ ConversionService/FormatterRegistry |
-| `type="number"` và formatter locale | Chuỗi gửi lên có thể theo chuẩn HTML chứ không theo chuỗi hiển thị | Chọn hợp đồng nhập liệu rõ ràng và kiểm tra request thực tế |
-| Pattern quá cứng | Không thích nghi locale | Pattern kiểm soát cấu trúc; để locale quyết định ký hiệu thập phân/phân nhóm |
-| JDK/CLDR thay đổi | Style-based output có thể đổi giữa runtime | Test trên JDK đích; dùng pattern có kiểm soát khi cần ổn định |
-| Formatter giữ NumberFormat dùng chung | `NumberFormat` không thread-safe | Tạo formatter/NumberFormat an toàn theo từng lần gọi; không chia sẻ instance mutable |
-| Thay locale trong khi wizard đang mở | Giá trị form cũ có thể khác quy ước postback mới | Xác định rõ locale áp dụng cho mỗi request và kiểm thử chuyển locale giữa các bước |
+| Different locale between GET and POST | Mis-parsed decimal/grouping marks | Use a stable `LocaleResolver` and keep locale selection consistent |
+| Locale-based currency style | Displays wrong business currency | Store currency code separately and format per actual currency |
+| Using `double` for money | Binary floating-point error | Use `BigDecimal` |
+| Inconsistent patterns | MVC and Web Flow render differently | Share `ConversionService`/`FormatterRegistry` |
+| `type="number"` with locale formatter | Submitted string follows HTML standard rather than display format | Choose a clear input contract and inspect actual request payloads |
+| Overly rigid patterns | Does not adapt to locale | Let patterns control structure and locale decide decimal/grouping symbols |
+| JDK/CLDR changes | Style-based output can shift across runtimes | Test on target JDK; use controlled patterns when stability is vital |
+| Formatter sharing a `NumberFormat` | `NumberFormat` is not thread-safe | Create formatters/`NumberFormat` safely per call; never share mutable instances |
+| Switching locale mid-wizard | Older form values may conflict with new postback conventions | Define per-request locale rules clearly and test mid-flow locale switches |
 
-### Lưu ý JDK 20 trở lên
+### Note on JDK 20 and Later
 
-Spring ghi nhận các formatter dựa trên style của locale có thể có thay đổi khi chạy trên JDK 20 trở lên do dữ liệu locale/CLDR. Nếu giao diện phụ thuộc chính xác vào một pattern đã thống nhất, hãy khai báo pattern cụ thể và kiểm thử trên JDK triển khai. Pattern vẫn sử dụng ký hiệu thập phân/phân nhóm theo locale; nếu cần định dạng trao đổi hoàn toàn bất biến, hãy dùng một định dạng máy đọc được riêng thay vì chuỗi giao diện.
+Spring notes that locale-style formatters can change behavior on JDK 20+ due to CLDR/locale data updates. If a UI depends strictly on an agreed pattern, declare an explicit pattern and test on the deployment JDK. Patterns still use locale-specific decimal/grouping characters; if a completely invariant machine exchange format is required, use a dedicated machine-readable format instead of UI display strings.
 
-## 12. Kiểm thử định dạng số theo locale
+## 12. Testing Locale-Based Number Formatting
 
-Không chỉ test `print()` mà cần test cả chiều `parse()`, form postback và lỗi binding.
+Do not test `print()` alone—test `parse()`, form postbacks, and binding errors too.
 
-| Ca kiểm thử | Locale / dữ liệu | Kỳ vọng |
+| Test case | Locale / data | Expectation |
 | --- | --- | --- |
-| Số nguyên | `en-US`, `1234567` | Hiển thị có phân nhóm theo locale |
-| Số thập phân | `en-US`, `1234.50` | Parse thành `BigDecimal("1234.50")` |
-| Dấu thập phân phẩy | `de-DE`, `1.234,50` | Parse thành cùng giá trị `1234.50` |
-| Dấu nhóm khoảng trắng | `fr-FR`, chuỗi có khoảng trắng hẹp | Parser nhận đúng ký tự phân nhóm được locale dùng |
-| Locale Việt | `vi-VN` | Hiển thị/parse theo dữ liệu locale của JDK triển khai |
-| Tiền tệ | `en-US`, `de-DE`, `vi-VN` | Kiểm tra vị trí ký hiệu, chữ số thập phân và mã tiền tệ |
-| Phần trăm | `0.125` với percent style | Hiển thị khoảng 12,5% theo locale |
-| Chuỗi sai | `abc`, `12,3,4` | Binding error; không đi tiếp transition |
-| Dữ liệu âm | `-10` | Parse có thể thành công, validation nghiệp vụ từ chối |
-| Vượt precision | Số có nhiều chữ số thập phân | Không âm thầm mất precision; kiểm tra quy tắc scale |
-| Đổi locale giữa bước | GET bằng `vi-VN`, POST bằng `en-US` | Hành vi đúng chính sách; không parse theo locale không rõ ràng |
-| MVC và Web Flow | Cùng form model, cùng locale | Hai nơi hiển thị/parse nhất quán khi dùng chung service |
-| HTML number input | Browser hiển thị địa phương hóa | Server nhận chuỗi số chuẩn hóa theo HTML |
-| Nhiều người dùng đồng thời | Hai request với hai locale | Formatter không rò rỉ locale giữa các request |
+| Integer | `en-US`, `1234567` | Renders with locale grouping |
+| Decimal | `en-US`, `1234.50` | Parses to `BigDecimal("1234.50")` |
+| Comma decimal | `de-DE`, `1.234,50` | Parses to the same `1234.50` value |
+| Space grouping | `fr-FR`, string with narrow space | Parser accepts the grouping character used by the locale |
+| Vietnamese locale | `vi-VN` | Renders/parses per target JDK's locale data |
+| Currency | `en-US`, `de-DE`, `vi-VN` | Verify symbol placement, decimals, and currency code |
+| Percentage | `0.125` with percent style | Displays around 12.5% per locale |
+| Invalid string | `abc`, `12,3,4` | Binding error; transition does not proceed |
+| Negative input | `-10` | Parsing may succeed, business validation rejects |
+| Exceeding precision | Number with many decimal places | Does not silently drop precision; check scale rules |
+| Mid-step locale switch | GET in `vi-VN`, POST in `en-US` | Matches policy; does not parse under an ambiguous locale |
+| MVC and Web Flow | Same form model, same locale | Both render and parse consistently when sharing service |
+| HTML number input | Browser displays localized UI | Server receives HTML-normalized number string |
+| Concurrent users | Two requests with two locales | Formatter never leaks locale across requests |
 
-### Kiểm thử round-trip
+### Round-Trip Testing
 
-Với một giá trị `BigDecimal`, kiểm tra:
+For a `BigDecimal` value, verify:
 
-1. `print(value, locale)` tạo chuỗi phù hợp locale.
-2. `parse(renderedText, locale)` trả về giá trị bằng giá trị ban đầu theo precision yêu cầu.
-3. Locale khác nhau tạo chuỗi khác nhau nhưng vẫn biểu diễn cùng giá trị.
-4. Chuỗi sai hoặc locale không khớp tạo binding error, không bị biến thành một số khác hợp lệ.
+1. `print(value, locale)` produces a locale-appropriate string.
+2. `parse(renderedText, locale)` returns a value equal to the original at the required precision.
+3. Different locales produce different strings while still representing the exact same value.
+4. Invalid strings or mismatched locales trigger binding errors rather than turning into another valid number.
 
-Trong test Web Flow, launch flow, gửi event ở `view-state`, kiểm tra model và message context; không chỉ unit test formatter độc lập. Trong kiểm thử tích hợp MVC, xác minh `LocaleResolver` thật sự áp dụng locale cho request.
+In Web Flow tests, launch the flow, send events at the `view-state`, and inspect both the model and message context; do not rely solely on standalone formatter unit tests. In MVC integration tests, confirm `LocaleResolver` actually applies the locale to requests.
 
-## 13. Bài tập thực hành: wizard báo giá đa ngôn ngữ
+## 13. Hands-On Exercise: Multilingual Quotation Wizard
 
-Xây dựng flow `quote` có các bước `enterItems`, `review`, `confirm`:
+Build a `quote` flow with steps `enterItems`, `review`, `confirm`:
 
-1. Tạo `QuoteForm` với `quantity`, `unitPrice`, `discountRate` dùng `BigDecimal`.
-2. Gắn `@NumberFormat` phù hợp: số lượng kiểu NUMBER, đơn giá theo pattern hai chữ số thập phân, tỷ lệ giảm giá kiểu PERCENT.
-3. Cấu hình locale mặc định `vi-VN`, cho người dùng đổi sang `en-US` hoặc `de-DE` qua cookie/session và locale change interceptor.
-4. Cấu hình một `FormattingConversionService` dùng chung giữa Spring MVC và Web Flow qua `flow-builder-services`.
-5. Tạo form nhập số có hiển thị lỗi parse; thử nhập `1.234,50` ở locale `de-DE` và `1,234.50` ở locale `en-US`.
-6. So sánh `input type="text" inputmode="decimal"` với `input type="number"`; xem dữ liệu thực tế trong Network Form Data.
-7. Kiểm tra `unitPrice` không âm, giới hạn số chữ số và chính sách làm tròn bằng validation/service.
-8. Nếu báo giá có thể bằng VND hoặc USD, lưu mã tiền tệ tách biệt với locale giao diện; chứng minh đổi ngôn ngữ không đổi đồng tiền giao dịch.
-9. Viết test round-trip cho ít nhất ba locale, test lỗi parse, hai người dùng đồng thời và postback sau khi locale được đổi.
+1. Create `QuoteForm` with `quantity`, `unitPrice`, and `discountRate` using `BigDecimal`.
+2. Annotate appropriately with `@NumberFormat`: `quantity` as `NUMBER`, `unitPrice` with a two-decimal pattern, and `discountRate` as `PERCENT`.
+3. Configure default locale `vi-VN` and allow switching to `en-US` or `de-DE` via cookie/session and a locale change interceptor.
+4. Configure a shared `FormattingConversionService` between Spring MVC and Web Flow via `flow-builder-services`.
+5. Create a numeric input form displaying parse errors; test entering `1.234,50` under `de-DE` and `1,234.50` under `en-US`.
+6. Compare `input type="text" inputmode="decimal"` against `input type="number"`; inspect actual submitted values in Network Form Data.
+7. Enforce non-negative `unitPrice`, digit limits, and rounding policies via validation and services.
+8. If quotes can be in VND or USD, store the currency code separately from UI locale; prove that changing UI language does not change the transaction currency.
+9. Write round-trip tests for at least three locales, parse error tests, two concurrent users, and postbacks after switching locales.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- Vì sao cùng `BigDecimal("1234.50")` có thể được render thành hai chuỗi khác nhau?
-- `NumberStyleFormatter` khác `Converter<String, BigDecimal>` ở điểm nào?
-- `@NumberFormat(style = CURRENCY)` lấy quy ước tiền tệ từ đâu? Vì sao không luôn phù hợp cho giao dịch đa tiền tệ?
-- Tại sao cần cấu hình Web Flow dùng cùng ConversionService với Spring MVC khi có formatter tùy chỉnh?
-- Khi parse thất bại, Web Flow có thể hiển thị lỗi gì và transition có đi tiếp không?
-- Tại sao `type="number"` có thể không phù hợp nếu server đang mong chuỗi đã bản địa hóa?
-- Vì sao dùng `BigDecimal` và quy tắc làm tròn nghiệp vụ quan trọng hơn chỉ định dạng hai chữ số?
-- Điều gì có thể thay đổi khi JDK cập nhật dữ liệu locale/CLDR?
+- Why can the same `BigDecimal("1234.50")` render as two different strings?
+- How does `NumberStyleFormatter` differ from `Converter<String, BigDecimal>`?
+- Where does `@NumberFormat(style = CURRENCY)` get its currency conventions from, and why is it not always suitable for multi-currency transactions?
+- Why must Web Flow be configured to share Spring MVC's `ConversionService` when custom formatters are used?
+- When parsing fails, what errors can Web Flow show and does the transition continue?
+- Why might `type="number"` be unsuitable if the server expects localized strings?
+- Why are `BigDecimal` and business rounding rules more important than merely formatting two decimal places?
+- What can change when the JDK updates its locale/CLDR data?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring Web Flow 4.0.2 Reference — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/current/reference/): cách Web Flow dùng Spring type conversion/formatting, cấu hình `flow-builder-services` và liên kết với Spring MVC.
-- [Spring Web Flow 2.5.1 Reference — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): lịch sử tích hợp Conversion/Formatting từ Web Flow 2.1 và cách cấu hình legacy.
+- [Spring Web Flow 4.0.2 Reference — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/current/reference/): how Web Flow uses Spring type conversion/formatting, configuring `flow-builder-services`, and integrating with Spring MVC.
+- [Spring Web Flow 2.5.1 Reference — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): history of Conversion/Formatting integration since Web Flow 2.1 and legacy configuration.
 - [Spring Framework — Spring Field Formatting](https://docs.spring.io/spring/reference/core/validation/format.html): `Formatter`, `NumberStyleFormatter`, `CurrencyStyleFormatter`, `PercentStyleFormatter`, `@NumberFormat`.
-- [Spring Framework — NumberFormat API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/format/annotation/NumberFormat.html): style và pattern của annotation.
-- [Spring Framework — Locale trong Spring MVC](https://docs.spring.io/spring/reference/7.0/web/webmvc/mvc-servlet/localeresolver.html): `LocaleResolver`, cookie/session resolver và `LocaleChangeInterceptor`.
-- [HTML Standard — Number state và localization](https://html.spec.whatwg.org/multipage/input.html#number-state-(type=number)): khác biệt giữa cách browser trình bày số và giá trị số được gửi.
+- [Spring Framework — NumberFormat API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/format/annotation/NumberFormat.html): annotation styles and patterns.
+- [Spring Framework — Locale in Spring MVC](https://docs.spring.io/spring/reference/7.0/web/webmvc/mvc-servlet/localeresolver.html): `LocaleResolver`, cookie/session resolvers, and `LocaleChangeInterceptor`.
+- [HTML Standard — Number state and localization](https://html.spec.whatwg.org/multipage/input.html#number-state-(type=number)): differences between how browsers present numbers and the serialized numeric values submitted.
 
-## Ghi nhớ
+## Key Takeaways
 
-Định dạng số theo locale là quá trình **parse chuỗi request thành số trong model và print số thành chuỗi phù hợp người dùng**. Spring Web Flow dùng hệ thống Spring Conversion/Formatting; `@NumberFormat` và các formatter số có sẵn đáp ứng phần lớn nhu cầu. Để form MVC và Web Flow nhất quán, hãy chia sẻ cấu hình `ConversionService`, dùng LocaleResolver ổn định và kiểm thử cả hai chiều parse/print. Giữ số tiền bằng `BigDecimal`, tách mã tiền tệ khỏi locale, phân biệt chuỗi nhập đã bản địa hóa với giá trị chuẩn hóa của HTML và để tầng nghiệp vụ quyết định precision, rounding và tính hợp lệ của giao dịch.
+Locale-based number formatting is the process of **parsing request strings into model numbers and printing numbers as user-friendly strings**. Spring Web Flow leverages Spring Conversion/Formatting; `@NumberFormat` and built-in number formatters handle most needs. To keep MVC and Web Flow forms consistent, share `ConversionService` configuration, use a stable `LocaleResolver`, and test both parse and print directions. Store money in `BigDecimal`, separate currency codes from UI locale, distinguish localized text inputs from HTML-normalized numeric inputs, and let the business layer govern precision, rounding, and transaction validity.

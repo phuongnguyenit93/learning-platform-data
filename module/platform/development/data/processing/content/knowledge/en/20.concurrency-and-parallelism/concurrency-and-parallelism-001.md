@@ -1,175 +1,175 @@
-# Phân biệt đồng thời, song song và bất đồng bộ
+# Distinguishing Concurrency, Parallelism, and Asynchrony
 
-> **Chương:** Đồng thời và song song  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Concurrency and Parallelism  
+> **Module:** `DATA_PROCESSING` — Design data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API; distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Nêu đúng ý nghĩa của **đồng thời (concurrency)**, **song song (parallelism)** và **bất đồng bộ (asynchrony)**; tránh dùng ba từ như những từ đồng nghĩa.
-2. Phân biệt **đang có nhiều công việc tiến triển**, **đang thực thi đồng thời trên nhiều đơn vị xử lý** và **lời gọi không phải chờ ngay kết quả**.
-3. Giải thích sự khác biệt giữa **synchronous/asynchronous** và **blocking/non-blocking**, bao gồm trường hợp API bất đồng bộ nhưng worker vẫn thực hiện I/O chặn luồng.
-4. Viết Java 17 dùng `ExecutorService`, `Future` và `CompletableFuture`; so sánh kết quả với cách làm tuần tự, không phụ thuộc thứ tự task hoàn thành.
-5. Nhận diện công đoạn phù hợp với concurrency kiểu I/O-bound hay parallelism kiểu CPU-bound, và chọn giới hạn worker/in-flight/rate theo tài nguyên.
-6. Phòng tránh race condition, deadlock, mất cập nhật, queue không giới hạn, retry cộng trùng, thay đổi thứ tự và lỗi xuất báo cáo dở dang.
-7. Vận dụng trong batch, streaming và xử lý phân tán với trạng thái, checkpoint, backpressure và phép đối soát kết quả.
+1. State the exact meaning of **concurrency**, **parallelism**, and **asynchrony**; avoid using the three terms as synonyms.
+2. Distinguish between **having multiple tasks making progress**, **executing simultaneously on multiple processing units**, and **a call that does not wait immediately for the result**.
+3. Explain the difference between **synchronous/asynchronous** and **blocking/non-blocking**, including the case where an asynchronous API still has a worker performing thread-blocking I/O.
+4. Write Java 17 using `ExecutorService`, `Future`, and `CompletableFuture`; compare results with the sequential approach without depending on task completion order.
+5. Identify stages suited for I/O-bound concurrency versus CPU-bound parallelism, and choose worker/in-flight/rate limits based on resources.
+6. Prevent race conditions, deadlocks, lost updates, unbounded queues, duplicate-adding retries, order changes, and incomplete report emission errors.
+7. Apply these concepts in batch, streaming, and distributed processing with state, checkpoints, backpressure, and result reconciliation.
 
-## 2. Đặt vấn đề: pipeline làm giàu giao dịch
+## 2. Problem Statement: Transaction Enrichment Pipeline
 
-Giả sử một job xử lý một triệu giao dịch `PAID`. Mỗi bản ghi cần:
+Suppose a job processes one million `PAID` transactions. Each record needs to:
 
-1. Parse và kiểm tra `amount`, `customerId`, `eventTime`.
-2. Lấy `customerTier` từ dịch vụ hồ sơ khách hàng.
-3. Chuyển đổi dữ liệu và cộng `SUM/COUNT` theo `(businessDay,customerTier)`.
-4. Ghi báo cáo vào sink sau khi kiểm chứng.
+1. Parse and validate `amount`, `customerId`, and `eventTime`.
+2. Fetch `customerTier` from the customer profile service.
+3. Transform the data and accumulate `SUM/COUNT` by `(businessDay,customerTier)`.
+4. Write the report to the sink after verification.
 
 ```mermaid
 flowchart LR
-    S[(Nguồn giao dịch)] --> V["Parse / validate"]
-    V --> L["Tra cứu hồ sơ khách hàng"]
+    S[(Transaction source)] --> V["Parse / validate"]
+    V --> L["Customer profile lookup"]
     L --> T["Transform / groupBy"]
     T --> M["Merge / finalize"]
-    M --> O[(Sink báo cáo)]
-    L --- A[(Dịch vụ ngoài)]
+    M --> O[(Report sink)]
+    L --- A[(External service)]
 ```
 
-Nếu mỗi lần gọi dịch vụ ngoài mất 100 mili giây và chương trình chờ xong bản ghi trước khi chuyển sang bản ghi kế tiếp, thời gian chờ mạng có thể chiếm phần lớn công việc. Ta có thể quản lý nhiều yêu cầu tra cứu đang tiến hành để tận dụng lúc request khác đang đợi.
+If each external service call takes 100 milliseconds and the program waits for one record to finish before moving to the next, network wait time can dominate most of the work. We can manage multiple lookup requests in flight to utilize the time while other requests are waiting.
 
-Nếu bước parse/transform rất nặng CPU, nhiều lõi xử lý có thể chia tập bản ghi thành các chunk và tính cùng lúc. Nếu API tra cứu có thể trả một đối tượng đại diện cho **kết quả sẽ có trong tương lai**, luồng điều phối không cần đứng chờ ngay tại dòng gọi.
+If the parse/transform step is very CPU-heavy, multiple processing cores can split the record set into chunks and compute them at the same time. If the lookup API can return an object representing **a result that will be available in the future**, the coordinating thread does not need to wait immediately at the call site.
 
-Đó là ba vấn đề liên quan nhưng **không giống nhau**: concurrency, parallelism và asynchrony.
+Those are three related—but **not identical**—concerns: concurrency, parallelism, and asynchrony.
 
-## 3. Ba khái niệm cốt lõi
+## 3. Three Core Concepts
 
-| Khái niệm | Câu hỏi mà nó trả lời | Đặc trưng |
+| Concept | Question it answers | Characteristic |
 |---|---|---|
-| **Đồng thời — concurrency** | Hệ thống có thể quản lý và làm tiến triển **nhiều tác vụ trong cùng một giai đoạn** không? | Các tác vụ có thể xen kẽ nhau; không nhất thiết chạy cùng một tích tắc |
-| **Song song — parallelism** | Nhiều tác vụ có **thực thi cùng lúc** trên các đơn vị xử lý khác nhau không? | Có thực thi trùng thời gian; thường tận dụng nhiều lõi CPU/thiết bị |
-| **Bất đồng bộ — asynchrony** | Người gọi có phải **chờ kết quả tại điểm gọi** hay có thể tiếp tục và nhận kết quả sau? | Lời gọi khởi tạo công việc rồi trả về; kết quả có thể được báo qua future, callback hoặc event |
+| **Concurrency** | Can the system manage and make progress on **multiple tasks within the same period**? | Tasks may interleave; they do not necessarily run at the exact same instant |
+| **Parallelism** | Do multiple tasks **execute at the same time** on different processing units? | Overlapping execution in time; typically utilizes multiple CPU cores/devices |
+| **Asynchrony** | Must the caller **wait for the result at the call site**, or can it continue and receive the result later? | The call initiates the work and returns; the result can be delivered via a future, callback, or event |
 
-**Đồng thời** là cách tổ chức để nhiều hoạt động có thể cùng tồn tại và tiến triển. Một CPU đơn lõi có thể xen kẽ các tác vụ: lúc xử lý A, lúc xử lý B, hoặc chuyển sang B trong khi A đợi I/O.
+**Concurrency** is a way of structuring work so that multiple activities can coexist and make progress. A single-core CPU can interleave tasks: sometimes processing A, sometimes processing B, or switching to B while A waits for I/O.
 
-**Song song** là tình huống có nhiều hoạt động thực sự được thực thi trùng thời gian. Trên một máy nhiều lõi, hai task tính toán có thể chạy trên hai lõi khác nhau. Song song là một cách thực hiện concurrency, nhưng concurrency không bảo đảm song song.
+**Parallelism** is the situation where multiple activities actually execute at the same time. On a multi-core machine, two computation tasks can run on two different cores. Parallelism is one way to achieve concurrency, but concurrency does not guarantee parallelism.
 
-**Bất đồng bộ** là đặc tính **tương tác giữa người gọi và kết quả**. Hàm có thể trả `CompletableFuture` ngay sau khi gửi yêu cầu, trong khi công việc tiếp tục ở nơi khác. Bản thân việc dùng kiểu `Future` không chứng minh có nhiều lõi đang tính cùng lúc hoặc I/O là non-blocking.
+**Asynchrony** is a property of the **interaction between the caller and the result**. A function can return a `CompletableFuture` right after sending a request, while the work continues elsewhere. Using a `Future` type by itself does not prove that multiple cores are computing simultaneously or that the I/O is non-blocking.
 
-### Một câu ghi nhớ
+### One-sentence takeaways
 
-- **Concurrency:** nhiều việc **đang được tiến hành**.
-- **Parallelism:** nhiều việc **đang thực thi đồng thời thật sự**.
-- **Asynchrony:** người gọi **nhận kết quả sau, không phải chờ ngay lúc khởi tạo**.
+- **Concurrency:** multiple tasks are **in progress**.
+- **Parallelism:** multiple tasks are **truly executing simultaneously**.
+- **Asynchrony:** the caller **receives the result later, without waiting immediately upon initiation**.
 
-Không nên khẳng định mọi thuật toán có nhiều thread đều nhanh hơn, mọi API async đều chạy đa lõi hoặc mọi pipeline có nhiều partition đều được chạy song song.
+Do not claim that every multi-threaded algorithm is faster, every async API runs on multiple cores, or every pipeline with multiple partitions executes in parallel.
 
-## 4. Nhìn qua trục thời gian
+## 4. Timeline View
 
-### 4.1. Tuần tự: làm xong A mới đến B
+### 4.1. Sequential: finish A before starting B
 
 ```text
-Thời gian →
-Luồng chính: [ Task A CPU / chờ I/O ][ Task B CPU / chờ I/O ]
-            A hoàn tất              B bắt đầu
+Time →
+Main thread: [ Task A CPU / I/O wait ][ Task B CPU / I/O wait ]
+             A completes              B starts
 ```
 
-Đây là một luồng xử lý tuần tự và thường là **đồng bộ** nếu hàm A chỉ trả về sau khi có kết quả cuối.
+This is a sequential processing flow and is typically **synchronous** if function A only returns after producing the final result.
 
-### 4.2. Đồng thời bằng xen kẽ trên một đơn vị thực thi
+### 4.2. Concurrency via interleaving on a single execution unit
 
 ```text
-Thời gian →
+Time →
 CPU/Core 1: [A1][B1][A2][B2][A3][B3]
              ↑       ↑
-           chuyển giữa các tác vụ
+           switching between tasks
 ```
 
-A và B cùng nằm trong giai đoạn công việc của hệ thống nhưng không phải đang chạy trên CPU ở cùng một tích tắc. Xen kẽ có thể đến từ scheduler hoặc cơ chế event loop/cooperative scheduling tùy runtime.
+A and B are both within the system's active work window, but they are not running on the CPU at the exact same instant. Interleaving may come from the scheduler or an event-loop/cooperative-scheduling mechanism depending on the runtime.
 
-### 4.3. Song song trên nhiều đơn vị xử lý
+### 4.3. Parallelism across multiple processing units
 
 ```text
-Thời gian →
+Time →
 CPU/Core 1: [ A1 ][ A2 ][ A3 ][ A4 ]
 CPU/Core 2: [ B1 ][ B2 ][ B3 ][ B4 ]
-             |    hai CPU cùng làm    |
+             | two CPUs work together |
 ```
 
-Thực tế runtime/OS có thể di chuyển task giữa lõi, tạm dừng thread hoặc giới hạn tài nguyên. Vì vậy thấy có hai `Thread` trong Java **không đủ** chứng minh hai task đã thực sự chạy song song ở mọi thời điểm.
+In practice, the runtime/OS can migrate tasks across cores, pause threads, or throttle resources. Therefore, seeing two `Thread`s in Java is **not enough** to prove that two tasks actually ran in parallel at every moment.
 
-### 4.4. Bất đồng bộ: bắt đầu rồi nhận kết quả sau
+### 4.4. Asynchrony: initiate now and receive the result later
 
 ```text
-Thời gian →
-Caller: [gửi yêu cầu A] [làm việc B] [...chờ nếu cần] [đọc kết quả A]
-Service:            [ xử lý A ... trả kết quả ]
+Time →
+Caller:  [send request A] [do work B] [...wait if needed] [read result A]
+Service:             [ process A ... return result ]
 ```
 
-Người gọi có thể tiếp tục công việc độc lập trong lúc A chưa xong. Nếu gọi `join()` ngay sau `supplyAsync()` và không làm gì khác, chương trình vẫn **chặn luồng gọi tại join**; nó không khai thác được nhiều lợi ích của cách tổ chức bất đồng bộ.
+The caller can continue independent work while A is not yet finished. If you call `join()` immediately after `supplyAsync()` and do nothing else, the program still **blocks the calling thread at `join`**; it does not exploit much of the benefit of an asynchronous structure.
 
-## 5. Bốn trục dễ nhầm: đồng bộ, bất đồng bộ, blocking, non-blocking
+## 5. Four Easily Confused Axes: Synchronous, Asynchronous, Blocking, Non-blocking
 
-**Synchronous/asynchronous** nói về **cách người gọi nhận kết quả**. **Blocking/non-blocking** nói về việc một thao tác có khiến **luồng đang gọi phải chờ** hay không. Hai trục có liên hệ nhưng không đồng nhất.
+**Synchronous/asynchronous** describes **how the caller receives the result**. **Blocking/non-blocking** describes whether an operation forces **the calling thread to wait**. The two axes are related but not identical.
 
-| Tình huống | Giao diện gọi | Có chặn luồng nào? | Điều cần chú ý |
+| Situation | Calling interface | Is any thread blocked? | What to watch out for |
 |---|---|---|---|
-| `profileClient.get(id)` chờ HTTP response rồi trả profile | Đồng bộ | Luồng gọi bị chặn trong lúc đợi | Dễ viết, throughput có thể bị I/O chi phối |
-| `CompletableFuture.supplyAsync(() -> blockingGet(id), pool)` | Bất đồng bộ với caller | **Worker trong pool vẫn bị chặn** bởi `blockingGet` | Async wrapper không biến thư viện I/O thành non-blocking |
-| HTTP client non-blocking trả `CompletableFuture` | Bất đồng bộ | Có thể không giữ một worker riêng chờ cả thời gian request | Vẫn có lúc caller chặn nếu gọi `get()`/`join()` |
-| Event loop nhận event và chạy callback ngắn | Bất đồng bộ theo event | Thread event loop không nên bị chặn lâu | CPU/blocking callback dài có thể làm tắc mọi event khác |
+| `profileClient.get(id)` waits for HTTP response and returns profile | Synchronous | The calling thread is blocked while waiting | Easy to write; throughput can be dominated by I/O |
+| `CompletableFuture.supplyAsync(() -> blockingGet(id), pool)` | Asynchronous to the caller | **The worker in the pool is still blocked** by `blockingGet` | An async wrapper does not turn an I/O library into non-blocking |
+| Non-blocking HTTP client returning `CompletableFuture` | Asynchronous | May not hold a dedicated worker waiting for the entire request duration | The caller can still block if it calls `get()`/`join()` |
+| Event loop receives events and runs short callbacks | Event-driven asynchronous | The event-loop thread must not be blocked for long | Long CPU/blocking callbacks can stall all other events |
 
-**Ví dụ:** `Thread.sleep(100)` không dùng CPU để tính toán trong 100 ms, nhưng thread đang ngủ **không thể thực hiện công việc khác** cho đến khi được đánh thức. Một cơ chế I/O bất đồng bộ thực sự có thể đăng ký completion rồi để thread phục vụ những việc khác.
+**Example:** `Thread.sleep(100)` does not use CPU for computation during 100 ms, yet the sleeping thread **cannot perform other work** until it wakes up. A truly asynchronous I/O mechanism can register a completion handler and leave the thread free to serve other tasks.
 
-### “Non-blocking” còn có nhiều nghĩa
+### "Non-blocking" also has multiple meanings
 
-Trong API I/O, non-blocking thường nghĩa là thao tác không cần giữ thread chờ dữ liệu. Trong thuật toán concurrent, **non-blocking algorithm** (lock-free/wait-free) lại liên quan đến bảo đảm tiến triển khi có tranh chấp, không đồng nghĩa với “gọi HTTP async”. Khi thảo luận thiết kế, nên nói rõ đang dùng nghĩa nào.
+In I/O APIs, non-blocking usually means the operation does not need to hold a thread waiting for data. In concurrent algorithms, a **non-blocking algorithm** (lock-free/wait-free) refers to progress guarantees under contention, not "making an async HTTP call." When discussing design, clarify which meaning is intended.
 
-## 6. Chọn cách thực thi theo bản chất CPU-bound hay I/O-bound
+## 6. Choosing Execution Strategy Based on CPU-bound vs. I/O-bound Nature
 
-| Công đoạn | Ví dụ | Nút thắt thường gặp | Hướng thiết kế |
+| Stage | Example | Common bottleneck | Design direction |
 |---|---|---|---|
-| **CPU-bound** | Parse phức tạp, mã hóa, tính hash, transform nặng | CPU/lõi xử lý | Chia dữ liệu độc lập, parallel reduction, số worker có kiểm soát |
-| **I/O-bound** | Đọc DB, gọi API hồ sơ, chờ file/network | Latency và connection/quota | Async I/O hoặc concurrency có giới hạn, batch/cache/backpressure |
-| **Memory-bound** | `groupBy` hàng triệu khóa, dedup toàn cục | Heap, GC, băng thông bộ nhớ | Partial aggregation, partition, spill; không chỉ tăng thread |
-| **Disk-bound** | Sort ngoài bộ nhớ, ghi nhiều run | IOPS và throughput đĩa | Điều tiết I/O, tăng batch phù hợp, đo spill |
-| **Sink-bound** | Ghi database/remote API chậm | Transaction/connection/write latency | Bounded queue, batch write, idempotent publish |
+| **CPU-bound** | Complex parsing, encryption, hashing, heavy transform | CPU / processing cores | Independent data partitioning, parallel reduction, controlled worker count |
+| **I/O-bound** | DB reads, profile API calls, file/network waits | Latency and connections/quota | Async I/O or bounded concurrency, batching/caching/backpressure |
+| **Memory-bound** | `groupBy` on millions of keys, global dedup | Heap, GC, memory bandwidth | Partial aggregation, partitioning, spill; do not just add threads |
+| **Disk-bound** | External sort, writing many runs | IOPS and disk throughput | Throttle I/O, tune batch sizes, measure spill |
+| **Sink-bound** | Slow database/remote API writes | Transaction/connection/write latency | Bounded queue, batch writes, idempotent publish |
 
-Một pipeline có thể chứa **nhiều loại nút thắt trong các stage khác nhau**. Chọn số worker cho parse CPU-bound khác chọn số request in-flight cho HTTP I/O-bound. Không đặt một “parallelism=100” rồi kỳ vọng mọi stage đều tốt hơn.
+A single pipeline can have **multiple bottleneck types across different stages**. Choosing the worker count for CPU-bound parsing differs from choosing the in-flight request count for I/O-bound HTTP calls. Do not set a single `parallelism=100` and expect every stage to improve.
 
-### Vì sao I/O và CPU cần được đo riêng?
+### Why should I/O and CPU be measured separately?
 
-Nếu phép tính chỉ mất 1 ms nhưng network request mất 100 ms, 10 request có thể có lợi khi overlap thời gian đợi (nếu dịch vụ và client hỗ trợ). Ngược lại, nếu mỗi task mất 100 ms **CPU thật sự**, thêm nhiều task hơn số lõi có thể làm tăng tranh chấp và giảm hiệu suất.
+If computation takes only 1 ms while a network request takes 100 ms, 10 requests can benefit from overlapping wait times (if both service and client support it). Conversely, if each task takes 100 ms of **actual CPU**, adding more tasks than cores can increase contention and reduce performance.
 
-Chạy đồng thời không làm latency của **một** request tự giảm. Nó chủ yếu cho phép **nhiều request cùng ở trạng thái đang xử lý/chờ**, tăng throughput đến khi gặp giới hạn tài nguyên.
+Concurrent execution does not automatically reduce the latency of **a single** request. It primarily allows **multiple requests to be in processing/waiting states simultaneously**, increasing throughput until a resource limit is reached.
 
-## 7. Các công cụ Java 17 và ngữ nghĩa chính
+## 7. Java 17 Tools and Key Semantics
 
-| Công cụ | Vai trò | Điều không tự bảo đảm |
+| Tool | Role | What it does NOT guarantee by itself |
 |---|---|---|
-| `Thread` | Đơn vị thực thi do runtime/OS lập lịch | Không bảo đảm CPU core riêng hoặc tốc độ tốt hơn |
-| `ExecutorService` | Quản lý nhóm worker và submit task | Queue luôn có giới hạn; tự chống lỗi trùng/commit |
-| `Future<T>` | Đại diện kết quả một task, cho phép kiểm tra/chờ/hủy | Chaining bất đồng bộ tiện lợi hoặc không chặn nếu gọi `get()` |
-| `CompletableFuture<T>` | Đại diện kết quả và pipeline xử lý completion/callback | I/O bên trong worker non-blocking; an toàn khi share mutable state |
-| `CompletionStage` | Giao diện mô tả các bước xử lý khi kết quả hoàn tất | Cách executor/scheduler hoạt động như một giao thức checkpoint |
-| `parallelStream()` | Cho phép Stream API xử lý các phần nguồn có thể chia | Đảm bảo speedup, an toàn side effects hoặc thứ tự trong `forEach` |
-| `ForkJoinPool` | Executor tối ưu cho một số kiểu task chia nhỏ và work-stealing | Tự phù hợp với tác vụ blocking I/O kéo dài |
-| `Semaphore`/bounded queue | Giới hạn tài nguyên dùng đồng thời | Rate limit theo giây hoặc chống dữ liệu nguồn trùng |
-| `AtomicLong`/`ConcurrentHashMap` | Cập nhật một số trạng thái chia sẻ an toàn hơn | Tính nguyên tử cho toàn bộ nhiều trường và mọi giao dịch nghiệp vụ |
+| `Thread` | Execution unit scheduled by the runtime/OS | Dedicated CPU core or better speed |
+| `ExecutorService` | Manages worker pool and task submission | Bounded queues by default; protection against duplicate/commit failures |
+| `Future<T>` | Represents a task's result; allows checking/waiting/canceling | Convenient async chaining or non-blocking if `get()` is called |
+| `CompletableFuture<T>` | Represents a result and completion/callback processing pipeline | Non-blocking I/O inside workers; safety when sharing mutable state |
+| `CompletionStage` | Interface describing processing steps upon result completion | How the executor/scheduler behaves as a checkpoint protocol |
+| `parallelStream()` | Allows the Stream API to process splittable source chunks | Guaranteed speedup, side-effect safety, or ordering in `forEach` |
+| `ForkJoinPool` | Executor optimized for certain divide-and-conquer and work-stealing tasks | Suitability for long blocking I/O tasks |
+| `Semaphore` / bounded queue | Limits concurrent resource usage | Per-second rate limiting or protection against duplicate source data |
+| `AtomicLong` / `ConcurrentHashMap` | Safer updates for certain shared state | Atomicity across multiple fields or entire business transactions |
 
-Trong Java 17, `ExecutorService` thường có lifecycle riêng; nên đóng tài nguyên bằng `shutdown` và theo dõi việc chấm dứt. `ExecutorService` chưa phải là một `AutoCloseable` có `close()` theo cách viết `try (var pool = ...)` ở các phiên bản Java mới hơn: **không sao chép ví dụ Java 21+ mà mặc định chạy được trên Java 17**.
+In Java 17, `ExecutorService` typically has an explicit lifecycle; close resources with `shutdown` and monitor termination. `ExecutorService` is not yet an `AutoCloseable` with `close()` for `try (var pool = ...)` syntax as in newer Java versions: **do not copy Java 21+ examples assuming they work on Java 17**.
 
-## 8. Ví dụ Java 17 đầy đủ: tuần tự, concurrent tasks và async future
+## 8. Complete Java 17 Example: Sequential, Concurrent Tasks, and Async Future
 
-Chương trình bên dưới mô phỏng tra cứu tier khách hàng bằng một hàm **blocking**. Nó không gọi API thật: `Thread.sleep` chỉ tạo khoảng chờ minh họa để thấy các cách tổ chức yêu cầu.
+The program below simulates customer tier lookup using a **blocking** function. It does not call a real API: `Thread.sleep` merely creates a synthetic wait to illustrate the different ways of organizing requests.
 
-Hợp đồng:
+Contract:
 
-- Ba khóa khách hàng đã được validate và không có bản ghi trùng.
-- Kết quả theo khóa là **xác định**, không phụ thuộc cách lập lịch.
-- Output danh sách cần giữ đúng **thứ tự input** dù task chạy/hoàn thành khác thứ tự.
-- Phần “async” trả `CompletableFuture` cho caller; bên trong vẫn dùng worker thread và sleep, nên **không phải non-blocking I/O thật**.
-- `parallelStream()` minh họa phép reduction CPU đơn giản; runtime có thể có nhiều hoặc ít lõi CPU.
+- Three customer keys are already validated and contain no duplicate records.
+- Results per key are **deterministic**, independent of scheduling.
+- The output list must preserve **input order** even if tasks run/complete out of order.
+- The "async" part returns a `CompletableFuture` to the caller; internally it still uses worker threads and sleep, so **it is not true non-blocking I/O**.
+- `parallelStream()` illustrates a simple CPU reduction; the runtime may have many or few CPU cores.
 
-Lưu thành `ConcurrencyParallelAsyncExample.java` và chạy với Java 17:
+Save as `ConcurrencyParallelAsyncExample.java` and run with Java 17:
 
 ```java
 import java.util.ArrayList;
@@ -184,14 +184,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.LongStream;
 
 public class ConcurrencyParallelAsyncExample {
-    // Mô phỏng một lời gọi mạng chặn thread đang thực hiện.
+    // Simulates a network call that blocks the executing thread.
     static String blockingLookup(String customerId)
             throws InterruptedException {
         Thread.sleep(80);
         return customerId + ":GOLD";
     }
 
-    // 1. Tuần tự: caller chờ từng kết quả trước khi gọi tiếp.
+    // 1. Sequential: caller waits for each result before making the next call.
     static List<String> sequential(List<String> ids)
             throws InterruptedException {
         List<String> results = new ArrayList<>();
@@ -201,8 +201,8 @@ public class ConcurrencyParallelAsyncExample {
         return List.copyOf(results);
     }
 
-    // 2. Nhiều task: submit hết, rồi lấy Future theo thứ tự input.
-    // Pool có thể chạy task đồng thời hoặc song song tùy số thread/core.
+    // 2. Multiple tasks: submit all, then retrieve Futures in input order.
+    // The pool may run tasks concurrently or in parallel depending on threads/cores.
     static List<String> concurrent(
             List<String> ids, ExecutorService pool)
             throws InterruptedException, ExecutionException {
@@ -213,12 +213,12 @@ public class ConcurrencyParallelAsyncExample {
 
         List<String> results = new ArrayList<>();
         for (Future<String> future : pending) {
-            results.add(future.get()); // Caller chặn tại đây nếu chưa xong.
+            results.add(future.get()); // Caller blocks here if not yet done.
         }
         return List.copyOf(results);
     }
 
-    // 3. Bất đồng bộ với caller: trả future cho cả danh sách.
+    // 3. Asynchronous to the caller: returns a future for the entire list.
     static CompletableFuture<List<String>> asynchronous(
             List<String> ids, ExecutorService pool) {
         List<CompletableFuture<String>> pending = ids.stream()
@@ -251,17 +251,17 @@ public class ConcurrencyParallelAsyncExample {
         try {
             List<String> fromTasks = concurrent(ids, pool);
 
-            // Lời gọi trả về future; chưa yêu cầu caller chờ kết quả.
+            // Call returns a future; does not yet force the caller to wait for the result.
             CompletableFuture<List<String>> pending =
                 asynchronous(ids, pool);
 
-            // Caller có thể làm việc độc lập trong lúc lookup đang chạy.
+            // Caller can do independent work while lookups are running.
             long cpuSequential =
                 LongStream.rangeClosed(1, 10_000).sum();
             long cpuParallel =
                 LongStream.rangeClosed(1, 10_000).parallel().sum();
 
-            // Chỉ tại đây caller mới chờ, với deadline tường minh.
+            // Only here does the caller wait, with an explicit deadline.
             List<String> fromAsync = pending.get(3, TimeUnit.SECONDS);
 
             if (!baseline.equals(fromTasks)
@@ -278,13 +278,13 @@ public class ConcurrencyParallelAsyncExample {
             System.out.println("Reconciled: true");
         } finally {
             pool.shutdownNow();
-            // Trong production: bổ sung cơ chế chờ kết thúc và log task.
+            // In production: add termination waiting and task logging.
         }
     }
 }
 ```
 
-Đầu ra nghiệp vụ dự kiến:
+Expected business output:
 
 ```text
 Sequential: [c-01:GOLD, c-02:GOLD, c-03:GOLD]
@@ -294,30 +294,30 @@ CPU sum: 50005000
 Reconciled: true
 ```
 
-**Không đưa ra một thời gian chạy cố định** cho ví dụ: thời gian phụ thuộc scheduler, CPU và tải môi trường. Kết quả cần giống nhau về **giá trị** nhưng thời điểm task bắt đầu/kết thúc có thể thay đổi. Trường hợp CPU parallel dùng nhiều task vẫn có thể không nhanh hơn xử lý tuần tự do overhead.
+**Do not state a fixed runtime duration** for the example: timing depends on the scheduler, CPU, and environment load. Results must match in **value**, though task start/finish times can vary. For CPU-parallel work, using multiple tasks can still be no faster than sequential processing due to overhead.
 
-### Điều gì xảy ra khi chỉ có một worker?
+### What happens with only one worker?
 
-Nếu thay `newFixedThreadPool(2)` bằng `newFixedThreadPool(1)`, các task vẫn được **submit độc lập** và có `Future` đại diện, nhưng các `blockingLookup` do cùng một worker xử lý lần lượt. Caller có thể không chờ ngay khi submit, nhưng **không có hai hàm lookup cùng thực thi trên hai worker của pool đó**.
+If you replace `newFixedThreadPool(2)` with `newFixedThreadPool(1)`, tasks are still **submitted independently** with representing `Future`s, but the `blockingLookup` calls are processed one by one by the same worker. The caller may not wait immediately at submission time, yet **no two lookup functions execute simultaneously on two workers of that pool**.
 
-Vì vậy `submit` và `CompletableFuture` thể hiện cách **điều phối và nhận kết quả**, còn số lõi/worker và đặc điểm thao tác quyết định mức độ overlap và song song thực tế.
+Thus `submit` and `CompletableFuture` express how **coordination and result retrieval** work, while the number of cores/workers and operation characteristics determine the actual degree of overlap and parallelism.
 
-## 9. Đọc đúng ý nghĩa của `Future` và `CompletableFuture`
+## 9. Reading the True Meaning of `Future` and `CompletableFuture`
 
-### `Future.get()` không phải “non-blocking”
+### `Future.get()` is not "non-blocking"
 
-`ExecutorService.submit` thường trả `Future` ngay. Nhưng:
+`ExecutorService.submit` usually returns a `Future` immediately. However:
 
 ```java
 Future<String> future = pool.submit(() -> blockingLookup("c-01"));
-String result = future.get(); // Có thể block caller đến khi xong.
+String result = future.get(); // Can block the caller until done.
 ```
 
-Nếu không có việc nào khác trong caller, việc lấy ngay `get()` trên từng submission có thể biến luồng điều phối thành “submit một task, chờ xong, submit task tiếp”, làm giảm khả năng overlap.
+If the caller has no other work, calling `get()` immediately after each submission turns the coordinating thread into "submit one task, wait for completion, submit the next task," reducing overlap potential.
 
-### Chain của `CompletableFuture`
+### `CompletableFuture` chaining
 
-Thay vì lấy kết quả ngay, có thể đăng ký công đoạn tiếp theo:
+Instead of fetching the result immediately, you can register the next stage:
 
 ```java
 CompletableFuture<String> enriched =
@@ -325,27 +325,27 @@ CompletableFuture<String> enriched =
         () -> "c-01:GOLD", pool
     ).thenApply(value -> value + ":ENRICHED");
 
-// thenApply chạy sau khi future nguồn hoàn thành.
-// Không nhất thiết chạy trên một thread mới.
+// thenApply runs after the source future completes.
+// It does not necessarily run on a new thread.
 ```
 
-`thenApply` có thể chạy ngay trên thread hoàn thành công đoạn trước, hoặc thread gọi hàm khi future đã xong; **không cam kết luôn có thread riêng**. `thenApplyAsync` thường lịch một công việc qua executor; nếu không truyền executor, hành vi phụ thuộc cơ chế mặc định của `CompletableFuture`. Khi cần giới hạn tài nguyên và đo đạc, nên truyền executor tường minh cho công đoạn nặng.
+`thenApply` can run directly on the thread that completed the previous stage, or on the calling thread if the future is already done; **it does not guarantee a separate thread**. `thenApplyAsync` typically schedules work via an executor; if no executor is passed, behavior depends on `CompletableFuture`'s default mechanism. When resource limits and instrumentation are needed, pass an explicit executor for heavy stages.
 
-### Kết hợp phụ thuộc và độc lập
+### Combining dependent and independent tasks
 
-| Trường hợp | Phép kết hợp phù hợp | Ý nghĩa |
+| Case | Suitable combinator | Meaning |
 |---|---|---|
-| B cần kết quả A | `thenApply`/`thenCompose` | Bắt đầu B sau khi A thành công |
-| A và B độc lập, cần cả hai | `thenCombine`/`allOf` | Không ép thực thi tuần tự nếu không cần |
-| A hoặc B hoàn tất trước và đủ dùng | `applyToEither`/`anyOf` với hợp đồng rõ | Cần quyết định xử lý future còn lại |
-| Một bước lỗi | `handle`/`exceptionally`/`whenComplete` | Phân biệt phục hồi, biến đổi lỗi và chỉ quan sát |
-| Cần kết quả cuối ở boundary | `get(timeout)` hoặc `join()` | Đây có thể là **điểm chặn** của caller |
+| B needs A's result | `thenApply`/`thenCompose` | Start B after A succeeds |
+| A and B are independent; both needed | `thenCombine`/`allOf` | Do not force sequential execution unnecessarily |
+| Whichever of A or B finishes first suffices | `applyToEither`/`anyOf` with clear contract | Decide how to handle the remaining future |
+| A step fails | `handle`/`exceptionally`/`whenComplete` | Distinguish recovery, error transformation, and observation only |
+| Need final result at a boundary | `get(timeout)` or `join()` | This can be a **blocking point** for the caller |
 
-Không nhầm `allOf` với “kết quả tự được gom lại thành danh sách”: `allOf` trả `CompletableFuture<Void>`, cần đọc kết quả từ các future thành phần sau khi tất cả hoàn tất.
+Do not confuse `allOf` with "results are automatically collected into a list": `allOf` returns `CompletableFuture<Void>`, so you must read results from the individual component futures after all complete.
 
-## 10. Bất đồng bộ không đồng nghĩa non-blocking I/O
+## 10. Asynchronous Does Not Mean Non-blocking I/O
 
-Trong ví dụ Java đầy đủ:
+In the complete Java example:
 
 ```java
 CompletableFuture.supplyAsync(
@@ -353,14 +353,14 @@ CompletableFuture.supplyAsync(
 );
 ```
 
-Caller không chờ `blockingLookup`, nhưng **một worker trong pool bị giữ 80 ms**. Nếu gửi 50.000 request vào pool 2 thread, queue có thể tăng rất lớn và timeout hàng loạt. Async wrapper không tạo thêm năng lực vô hạn.
+The caller does not wait for `blockingLookup`, but **a worker in the pool is held for 80 ms**. If 50,000 requests are submitted to a 2-thread pool, the queue can grow huge and cause mass timeouts. An async wrapper does not create infinite capacity.
 
-### Với HTTP client bất đồng bộ thật
+### With a truly asynchronous HTTP client
 
-Java 17 cung cấp `java.net.http.HttpClient`, có thể dùng `sendAsync` để nhận `CompletableFuture<HttpResponse<T>>`. Ví dụ minh họa **chữ ký API**:
+Java 17 provides `java.net.http.HttpClient`, where `sendAsync` returns `CompletableFuture<HttpResponse<T>>`. Example illustrating the **API signature**:
 
 ```java
-// request và client phải được cấu hình trước.
+// request and client must be configured beforehand.
 CompletableFuture<HttpResponse<String>> response =
     client.sendAsync(
         request,
@@ -368,13 +368,13 @@ CompletableFuture<HttpResponse<String>> response =
     );
 ```
 
-Trong mã thực cần import `java.net.http.HttpClient`, `HttpRequest`, `HttpResponse`, xử lý timeout/status code/body, cancellation, rate limit, dữ liệu nhạy cảm và nguồn cấp credentials. `sendAsync` giúp không chặn caller tại điểm gửi nhưng response handling và callback vẫn tiêu thụ tài nguyên; không có nghĩa backend không bị quá tải.
+Production code must import `java.net.http.HttpClient`, `HttpRequest`, `HttpResponse`, and handle timeouts/status codes/bodies, cancellation, rate limits, sensitive data, and credential provisioning. `sendAsync` avoids blocking the caller at send time, but response handling and callbacks still consume resources; it does not mean the backend cannot be overloaded.
 
-Đừng dùng `Thread.sleep` trong event loop hoặc trên thread xử lý completion của nhiều request để “giãn nhịp” mà không có kế hoạch: nó giữ thread và có thể trì hoãn những callback khác. Rate limiting nên được thiết kế như một lớp điều tiết riêng.
+Do not use `Thread.sleep` inside an event loop or on a completion-handling thread for multiple requests as an ad-hoc "pacing" mechanism: it holds the thread and can delay other callbacks. Rate limiting should be designed as a dedicated throttling layer.
 
-## 11. Chạy song song CPU bằng Java Stream API
+## 11. CPU Parallelism with the Java Stream API
 
-Phép tổng hợp trên các phần **độc lập** có thể tận dụng `parallel()`:
+Aggregations over **independent** parts can leverage `parallel()`:
 
 ```java
 long sequentialSum =
@@ -390,95 +390,95 @@ if (sequentialSum != parallelSum) {
 }
 ```
 
-`parallel()` là **yêu cầu thực thi có thể chia việc**, không phải mệnh lệnh bảo đảm mọi lúc có N lõi đang chạy. Với tập nhỏ như 10.000 số, overhead chia/ghép có thể lớn hơn lợi ích.
+`parallel()` is a **request for splittable execution**, not a command guaranteeing N cores are always running. For a small set like 10,000 numbers, splitting/merging overhead may exceed the benefit.
 
-### Điều kiện để phép reduction đúng
+### Conditions for a correct reduction
 
-Với `reduce(identity, accumulator, combiner)`, `identity` phải là phần tử trung hòa và phép kết hợp phải tương thích, có tính kết hợp theo yêu cầu Stream API. Ví dụ tổng số nguyên `long` với miền không tràn số có tính kết hợp/giao hoán theo số học chính xác.
+With `reduce(identity, accumulator, combiner)`, `identity` must be a neutral element and the combining operation must be compatible and associative per the Stream API contract. For example, summing `long` integers without overflow is associative and commutative under exact arithmetic.
 
-Với `BigDecimal` dùng để cộng tiền, phép cộng chính xác phù hợp cho partial aggregation; cần giữ scale/rounding theo hợp đồng. Với `double`, thay đổi cách chia và thứ tự cộng có thể làm kết quả khác ở chữ số cuối do sai số floating-point.
+With `BigDecimal` used to sum money, exact addition is suitable for partial aggregation; keep scale/rounding per the contract. With `double`, changing how parts are split and the addition order can alter the last digits due to floating-point rounding error.
 
-### Phản ví dụ: side effect lên `ArrayList` dùng chung
+### Counterexample: side effects on a shared `ArrayList`
 
 ```java
-// SAI: ArrayList không an toàn với nhiều thread ghi đồng thời.
+// WRONG: ArrayList is not safe for concurrent writes from multiple threads.
 List<Long> unsafe = new ArrayList<>();
 LongStream.range(0, 10_000)
     .parallel()
     .forEach(unsafe::add);
 ```
 
-Lỗi có thể biểu hiện bằng thiếu phần tử, thay đổi thứ tự, trạng thái không nhất quán, hoặc đôi khi test tình cờ chạy đúng. Nên dùng **collector/reduction thích hợp**, thay vì sửa một collection mutable dùng chung.
+Bugs may manifest as missing elements, altered order, inconsistent state, or tests occasionally passing by chance. Use an **appropriate collector/reduction** instead of mutating a shared mutable collection.
 
 ```java
 List<Long> safe = LongStream.range(0, 10_000)
     .parallel()
     .boxed()
     .toList();
-// Với nguồn có encounter order như LongStream.range,
-// toList() giữ thứ tự encounter order trong kết quả.
+// With a source that has an encounter order like LongStream.range,
+// toList() preserves encounter order in the result.
 ```
 
-**Chú ý:** thứ tự của `forEach` trên parallel stream không được đảm bảo theo encounter order; `forEachOrdered` có thể giữ thứ tự nhưng có thêm ràng buộc phối hợp, giảm lợi ích song song cho một số công đoạn.
+**Note:** `forEach` order on a parallel stream is not guaranteed to follow encounter order; `forEachOrdered` can preserve order but adds coordination constraints, reducing parallel speedup for some stages.
 
-## 12. Race condition, state chia sẻ và tính nguyên tử nghiệp vụ
+## 12. Race Conditions, Shared State, and Business Atomicity
 
-Một **race condition** xuất hiện khi tính đúng phụ thuộc lịch xen kẽ các truy cập không được đồng bộ tới state chia sẻ.
+A **race condition** occurs when correctness depends on the interleaving schedule of unsynchronized accesses to shared state.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Ý tưởng sai: nhiều task cùng thực hiện read-modify-write.
+// Wrong idea: multiple tasks perform read-modify-write together.
 long current = total;
 total = current + amount;
 ```
 
-Hai task có thể cùng đọc giá trị cũ, cùng tính tổng mới rồi ghi đè nhau, làm mất một lần cộng. `volatile` chỉ giải quyết các bảo đảm nhất định về hiển thị/thứ tự bộ nhớ, **không làm phép đọc–cộng–ghi ở trên tự động nguyên tử**.
+Two tasks can read the same old value, compute the same new total, and overwrite each other, losing one addition. `volatile` only solves certain visibility/memory-ordering guarantees; it **does not automatically make the read–add–write sequence above atomic**.
 
-### Chọn đúng mô hình sở hữu state
+### Choosing the right state ownership model
 
-| Mô hình | Cách dùng | Lợi ích / giới hạn |
+| Model | Usage | Benefits / Limitations |
 |---|---|---|
-| **Thread confinement** | Mỗi worker tạo `Map<Key,Stats>` riêng rồi trả partial | Dễ kiểm chứng; cần merge và quản lý số khóa |
-| **Keyed ownership** | Các update của cùng `paymentId` hoặc `customerId` đến cùng state owner | Phù hợp cho dedup, CDC và per-key ordering; chú ý skew |
-| **Immutable state** | `record` hoặc object không sửa sau khi tạo | Dễ truyền qua task; nhiều state vẫn cần commit nguyên tử |
-| **Atomic counter** | `AtomicLong`/`LongAdder` cho một metric đơn giản | Không thay transaction nhiều trường hoặc group update |
-| **Concurrent collection** | `ConcurrentHashMap` cho truy cập đồng thời được thiết kế | Hàm phối hợp nhiều key/field cần giao thức riêng |
-| **Lock/transaction** | Đồng bộ một vùng cập nhật trạng thái phức tạp | Có thể gây contention/deadlock, phải xác định thứ tự lock |
+| **Thread confinement** | Each worker builds its own `Map<Key,Stats>` and returns a partial | Easy to verify; requires merging and managing key cardinality |
+| **Keyed ownership** | Updates for the same `paymentId` or `customerId` go to the same state owner | Fits dedup, CDC, and per-key ordering; watch out for skew |
+| **Immutable state** | `record` or object not modified after creation | Easy to pass across tasks; multiple states still need atomic commit |
+| **Atomic counter** | `AtomicLong`/`LongAdder` for a single simple metric | Does not replace multi-field transactions or group updates |
+| **Concurrent collection** | `ConcurrentHashMap` for designed concurrent access | Coordinating across multiple keys/fields requires its own protocol |
+| **Lock/transaction** | Synchronize a complex state-update region | Can cause contention/deadlock; lock ordering must be defined |
 
-**Trong pipeline tổng hợp `SUM/COUNT`**, lựa chọn dễ kiểm chứng thường là state riêng theo worker rồi merge:
+**In a `SUM/COUNT` aggregation pipeline**, the easiest option to verify is usually per-worker local state followed by a merge:
 
 ```text
 Worker A: Map<Key, (sum,count)>  \
-                                 → merge theo Key → output
+                                 → merge by Key → output
 Worker B: Map<Key, (sum,count)>  /
 ```
 
-Nếu source thay đổi (UPSERT/DELETE), cần before/after image, version và cập nhật cả khóa cũ–mới. Không thể bảo đảm đúng chỉ bằng `ConcurrentHashMap` nếu một correction phải đồng thời trừ nhóm A và cộng nhóm B.
+If the source mutates (`UPSERT/DELETE`), you need before/after images, versions, and updates for both old and new keys. `ConcurrentHashMap` alone cannot guarantee correctness if a correction must simultaneously subtract from group A and add to group B.
 
-### Khi nào có nguy cơ deadlock?
+### When is there a risk of deadlock?
 
-Nếu task A giữ khóa X rồi chờ khóa Y, trong khi task B giữ khóa Y rồi chờ khóa X, cả hai có thể không tiến triển. Tương tự, một task trong pool nhỏ gọi `Future.get()` để chờ một task khác **cũng đang xếp hàng trong chính pool đầy kín** có thể tự làm hệ thống kẹt.
+If task A holds lock X and waits for lock Y, while task B holds lock Y and waits for lock X, neither can make progress. Similarly, a task in a small pool calling `Future.get()` to wait on another task **queued in the same saturated pool** can deadlock the system.
 
-Giảm nguy cơ bằng thứ tự khóa cố định, không gọi I/O lâu khi đang giữ lock, tránh blocking wait trên executor không đủ khả năng chạy dependency, và đo deadlock/thread dump khi có triệu chứng.
+Reduce risk by using a fixed lock order, avoiding long I/O while holding locks, avoiding blocking waits on an executor lacking capacity to run dependencies, and inspecting deadlocks/thread dumps when symptoms appear.
 
-## 13. Bounded concurrency: kiểm soát việc đang chạy và đang chờ
+## 13. Bounded Concurrency: Controlling What Is Running and Waiting
 
-**Nhiều tác vụ đang tiến hành không có nghĩa có thể giữ vô hạn tác vụ.** Nếu source tạo 10.000 batch/giây nhưng pool chỉ xử lý được 1.000 batch/giây, hàng đợi tăng theo chênh lệch cho tới khi thiếu RAM hoặc trễ vượt SLA.
+**Having multiple tasks in progress does not mean you can hold unlimited tasks.** If a source produces 10,000 batches/sec while the pool processes 1,000 batches/sec, the queue grows by the difference until RAM is exhausted or latency violates SLA.
 
-Ba hạn mức khác nhau:
+Three distinct limits:
 
-| Hạn mức | Ý nghĩa | Ví dụ |
+| Limit | Meaning | Example |
 |---|---|---|
-| **Worker count** | Số tác vụ thực sự được pool chạy đồng thời | 4 thread xử lý |
-| **Max in-flight** | Số task đã gửi nhưng chưa được nhận kết quả, gồm cả chờ | Tối đa 8 task |
-| **Rate limit** | Số request hoặc quota cho mỗi đơn vị thời gian | 20 request/giây |
+| **Worker count** | Number of tasks actually executed concurrently by the pool | 4 worker threads |
+| **Max in-flight** | Number of tasks submitted but not yet collected, including queued ones | At most 8 tasks |
+| **Rate limit** | Number of requests or quota per unit of time | 20 requests/second |
 
-Giới hạn worker **không tự giới hạn queue**: `Executors.newFixedThreadPool` dùng queue không giới hạn theo cấu hình mặc định. Giới hạn in-flight **không tự giới hạn rate/giây** nếu task hoàn tất rất nhanh.
+Limiting workers **does not automatically bound the queue**: `Executors.newFixedThreadPool` uses an unbounded queue by default. Limiting in-flight tasks **does not automatically limit rate/sec** if tasks finish very quickly.
 
-### Mẫu xử lý chunk hữu hạn với `CompletionService`
+### Bounded chunk processing pattern with `CompletionService`
 
-Đoạn sau là **phác thảo**, giả định ứng dụng đã định nghĩa `Chunk`, `Partial`, `chunks`, `processChunk` và `merge`:
+The snippet below is an **outline**, assuming the application has already defined `Chunk`, `Partial`, `chunks`, `processChunk`, and `merge`:
 
 ```java
 ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -504,63 +504,63 @@ try {
 }
 ```
 
-Đoạn này chỉ minh họa **bounded submission** trong một job hữu hạn, không phải chương trình tự chạy độc lập. Trong hệ thực phải thêm deadline, cancellation, cách xử lý `ExecutionException`, `InterruptedException`, chờ executor chấm dứt, giới hạn byte của chunk và staging/commit kết quả.
+This snippet illustrates **bounded submission** in a finite job, not a standalone runnable program. A real system must add deadlines, cancellation, handling of `ExecutionException` and `InterruptedException`, waiting for executor termination, chunk byte limits, and result staging/commit.
 
-`done.take()` là thao tác **blocking** khi chưa có task hoàn tất. Điều này không mâu thuẫn việc các task chạy concurrently trong pool: coordinator có thể chủ động chặn để **áp backpressure** cho nguồn, không tạo thêm hàng chờ vô hạn.
+`done.take()` is a **blocking** operation when no task has completed yet. This does not contradict running tasks concurrently in the pool: the coordinator can deliberately block to **apply backpressure** to the source without building an unbounded queue.
 
 ### Backpressure
 
-`Backpressure` là cách giảm/tạm dừng việc nhận thêm đầu vào khi downstream không theo kịp. Với pipeline dữ liệu:
+`Backpressure` is the mechanism of slowing down or pausing incoming data intake when downstream cannot keep up. For a data pipeline:
 
 ```mermaid
 flowchart LR
     S[(Source)] --> Q["Bounded queue / admission"]
     Q --> W["Worker pool"]
     W --> M["Merge / sink"]
-    M -. "khi chậm" .-> B["Backpressure"]
-    B -. "giảm tốc đọc" .-> S
+    M -. "when slow" .-> B["Backpressure"]
+    B -. "slow down reading" .-> S
 ```
 
-Không dùng `Thread.sleep` trong worker để giả làm backpressure nếu queue upstream vẫn tăng không giới hạn. Cần kiểm soát tại điểm nhận công việc, queue, số byte, connection và tốc độ của cả nguồn lẫn sink.
+Do not use `Thread.sleep` inside workers to fake backpressure if the upstream queue keeps growing without bound. Control must be applied at admission points, queues, byte counts, connections, and both source and sink rates.
 
-## 14. Thứ tự hoàn thành khác thứ tự nghiệp vụ
+## 14. Completion Order Differs from Business Order
 
-Giả sử ba giao dịch được đọc từ file theo thứ tự `e-01, e-02, e-03`. Các task tra cứu hoàn thành theo thứ tự `e-03, e-01, e-02`. Nếu ghi kết quả ngay khi callback chạy, file output có thể bị đảo.
+Suppose three transactions are read from a file in order `e-01, e-02, e-03`. The lookup tasks complete in order `e-03, e-01, e-02`. If results are written immediately as callbacks run, the output file can become scrambled.
 
-Chính sách phụ thuộc hợp đồng:
+Policy depends on the contract:
 
-- **Đầu ra là bản đồ tổng theo khóa:** thứ tự các partial thường không quan trọng nếu phép merge chính xác và không có replay trùng.
-- **Đầu ra yêu cầu giữ thứ tự nguồn:** gắn `sourceOrdinal`, `chunkIndex` hoặc offset; sau khi xử lý, sắp/tái phát theo thứ tự này với **bộ đệm có giới hạn**.
-- **First-wins/last-wins:** chọn theo thứ tự/version nghiệp vụ, **không** chọn “future nào hoàn thành trước”.
-- **Top K:** dùng comparator đầy đủ, có tie-break ổn định để tránh kết quả thay đổi giữa các lần chạy.
-- **Báo cáo thời gian:** gán tumbling window theo `eventTime`, không theo completion time của task.
+- **Output is a keyed sum map:** partial order usually does not matter if the merge operation is correct and there is no duplicate replay.
+- **Output requires preserving source order:** attach `sourceOrdinal`, `chunkIndex`, or offset; after processing, sort/re-emit by this order using a **bounded buffer**.
+- **First-wins/last-wins:** choose by business order/version, **not** by "whichever future completes first."
+- **Top K:** use a total comparator with a deterministic tie-breaker so results do not vary across runs.
+- **Time-based reports:** assign tumbling windows by `eventTime`, not by task completion time.
 
-Nếu một task đầu tiên quá chậm nhưng hàng nghìn task sau đã hoàn thành, reorder buffer có thể tăng nhanh. Vì vậy giữ thứ tự đầu ra đồng thời với concurrency cần **giới hạn số tác vụ/byte đang chờ** và chính sách timeout/skip/error.
+If the first task is very slow while thousands of subsequent tasks finish, a reorder buffer can grow rapidly. Therefore, preserving output order alongside concurrency requires **bounding pending tasks/bytes** and defining a timeout/skip/error policy.
 
-### `CompletableFuture.allOf` và thứ tự output
+### `CompletableFuture.allOf` and output order
 
-Trong ví dụ mục 8, danh sách future được tạo theo thứ tự input; sau khi `allOf` hoàn tất, code duyệt **danh sách future ban đầu**. Vì vậy kết quả không phụ thuộc vào thứ tự các future hoàn tất. Nếu thay bằng cơ chế emit ngay trong mỗi `whenComplete`, cần tự quản lý thứ tự khi nghiệp vụ yêu cầu.
+In the Section 8 example, the list of futures is created in input order; after `allOf` completes, the code iterates over **the original list of futures**. Thus the result does not depend on the order in which futures finish. If you replace that with emitting immediately inside each `whenComplete`, you must manage ordering explicitly when the business logic requires it.
 
-## 15. Lỗi, timeout, cancellation và retry
+## 15. Errors, Timeouts, Cancellation, and Retries
 
-Một pipeline đồng thời có nhiều điểm lỗi hơn một vòng lặp tuần tự đơn giản: mỗi task có thể timeout riêng, nguồn có thể phát lại, sink có thể ghi dở và callback có thể ném exception.
+A concurrent pipeline has more failure points than a simple sequential loop: each task can time out individually, the source can replay, the sink can partially write, and callbacks can throw exceptions.
 
-| Tình huống | Phản ứng cần cân nhắc |
+| Situation | Response to consider |
 |---|---|
-| `Future.get()` gặp `ExecutionException` | Xác định lỗi gốc ở task; không coi task thành công |
-| `CompletableFuture.join()` gặp `CompletionException` | Truy vết nguyên nhân, không âm thầm chuyển thành giá trị nghiệp vụ |
-| `get(timeout)` gặp `TimeoutException` | Deadline đã hết ở caller; tác vụ phía sau **không nhất thiết tự dừng** |
-| `cancel(true)` trên `Future` | Gửi yêu cầu hủy/ngắt khi được hỗ trợ; worker cần hợp tác xử lý interruption |
-| `CompletableFuture.cancel` | Future bị đánh dấu hủy theo contract; **không bảo đảm** tác vụ bên dưới/remote request bị ngắt hoặc hủy |
-| HTTP `429`/`503` | Backoff + jitter, giảm tải, retry budget; tôn trọng quota |
-| Task gửi output xong rồi crash | Retry có thể ghi lặp; cần idempotency key/transaction |
-| Một partial bị lỗi | Fail toàn batch hoặc side output theo chính sách, không công bố kết quả thiếu như đã hoàn tất |
+| `Future.get()` throws `ExecutionException` | Identify the root error in the task; do not treat the task as succeeded |
+| `CompletableFuture.join()` throws `CompletionException` | Trace the cause; do not silently convert it into a business value |
+| `get(timeout)` throws `TimeoutException` | The deadline expired at the caller; the background task **does not necessarily stop automatically** |
+| `cancel(true)` on `Future` | Sends a cancel/interrupt request when supported; the worker must cooperate with interruption |
+| `CompletableFuture.cancel` | Marks the future as canceled per contract; **does not guarantee** the underlying task/remote request is interrupted or aborted |
+| HTTP `429`/`503` | Backoff + jitter, load shedding, retry budget; respect quotas |
+| Task writes output then crashes | Retries can double-write; idempotency keys/transactions are needed |
+| One partial fails | Fail the whole batch or route to side output per policy; never publish incomplete results as complete |
 
-### Không dùng fallback để che lỗi nghiệp vụ
+### Do not use fallbacks to hide business/operational errors
 
-Ví dụ làm giàu `customerTier` thất bại vì dịch vụ trả 503. Tự gán `tier="UNKNOWN"` rồi cộng doanh thu vào nhóm UNKNOWN có thể làm sai báo cáo. **Không tìm thấy khách hàng** và **không thể tra cứu do lỗi mạng** là hai tình huống khác nhau.
+For example, enriching `customerTier` fails because the service returns 503. Automatically assigning `tier="UNKNOWN"` and adding revenue into the UNKNOWN group can corrupt the report. **Customer not found** and **unable to look up due to network error** are two different situations.
 
-### Async composition và xử lý lỗi
+### Async composition and error handling
 
 ```java
 CompletableFuture<String> checked =
@@ -573,216 +573,216 @@ CompletableFuture<String> checked =
         return value;
     });
 
-// handle/exceptionally có thể bổ sung xử lý lỗi theo hợp đồng.
-// Không nên trả giá trị mặc định nếu thất bại làm sai số liệu.
+// handle/exceptionally can add error handling per contract.
+// Do not return a default value if failure would skew metrics.
 ```
 
-Đừng gọi `exceptionally(ex -> "GOLD")` chỉ để job luôn xanh khi không có quy tắc hợp lệ cho fallback đó. Một báo cáo “thành công” nhưng dữ liệu sai thường nguy hiểm hơn một job có lỗi được quan sát rõ.
+Do not call `exceptionally(ex -> "GOLD")` just to keep the job green when there is no valid rule for that fallback. A "successful" report with wrong numbers is usually more dangerous than a job with an observable failure.
 
-## 16. Batch, streaming và phân tán: áp dụng ba khái niệm ra sao?
+## 16. Batch, Streaming, and Distributed: How Do the Three Concepts Apply?
 
-| Tiêu chí | Batch một JVM | Streaming | Hệ phân tán nhiều máy |
+| Criterion | Single-JVM Batch | Streaming | Multi-machine Distributed |
 |---|---|---|---|
-| **Concurrency** | Nhiều chunk/task được quản lý bởi executor | Nhiều event/partition/window đang tiến triển | Nhiều task và network transfer cùng tiến triển |
-| **Parallelism** | Nhiều chunk CPU chạy trên các lõi | Nhiều operator/partition tính đồng thời | Nhiều node/core thực thi task thật sự |
-| **Asynchrony** | Tra cứu API trả `Future`, coordinator xử lý kết quả sau | Async I/O, callback, event-driven operator | RPC/shuffle/checkpoint/completion không chặn caller ở điểm gọi |
-| State | Partial map rồi merge | Keyed/window state, TTL, watermark | Partition state, checkpoint, shuffle |
-| Rủi ro | Race, queue lớn, partial thiếu | Backpressure, late event, replay, out-of-order | Network, skew, node failure, duplicate attempt |
-| Kiểm chứng | So với chạy tuần tự cùng snapshot | So theo window, lateness và changelog | So partial/global và checkpoint/sink nhất quán |
+| **Concurrency** | Multiple chunks/tasks managed by executor | Multiple events/partitions/windows progressing | Multiple tasks and network transfers progressing together |
+| **Parallelism** | Multiple CPU chunks running across cores | Multiple operators/partitions computing simultaneously | Multiple nodes/cores truly executing tasks |
+| **Asynchrony** | API lookups return `Future`; coordinator handles results later | Async I/O, callbacks, event-driven operators | RPC/shuffle/checkpoint/completion without blocking caller at call site |
+| State | Partial maps then merge | Keyed/window state, TTL, watermark | Partition state, checkpoint, shuffle |
+| Risks | Races, large queues, missing partials | Backpressure, late events, replay, out-of-order | Network, skew, node failure, duplicate attempts |
+| Verification | Compare against sequential run on same snapshot | Compare by window, lateness, and changelog | Compare partial/global and checkpoint/sink consistency |
 
 ### Batch
 
-Một nguồn hữu hạn có thể chia thành chunk `[start,end)`, xử lý đồng thời qua `ExecutorService` rồi merge. Để đúng, mỗi record được gán đúng một chunk, mọi worker dùng cùng schema và quy tắc, phép merge bảo toàn ngữ nghĩa. Nếu file rất lớn, không `collect(toList())` toàn bộ trước khi chia chỉ để có thể gọi `parallelStream()`.
+A finite source can be split into `[start,end)` chunks, processed concurrently via `ExecutorService`, and then merged. For correctness, each record must belong to exactly one chunk, all workers must use the same schema and rules, and the merge operation must preserve semantics. If the file is very large, do not `collect(toList())` everything first just so you can call `parallelStream()`.
 
 ### Streaming
 
-Một stream vô hạn không có điểm “đã đọc hết”. Concurrency có thể diễn ra qua nhiều partition, key hoặc cửa sổ thời gian; asynchronous I/O giúp overlap lúc chờ hồ sơ khách hàng; parallelism qua nhiều operator/task.
+An unbounded stream has no "finished reading everything" point. Concurrency can occur across partitions, keys, or time windows; asynchronous I/O helps overlap customer profile wait times; parallelism spans multiple operators/tasks.
 
-Nhưng cửa sổ `[10:00,10:05)` phải dùng **event time và watermark** theo hợp đồng. Request enrich hoàn thành muộn **không được tự biến** một event 10:04 thành event thuộc cửa sổ 10:06. Async I/O có thể làm đổi thứ tự hoàn thành và tăng thời gian chờ trước watermark hoặc checkpoint, nên cần quản lý in-flight và state.
+However, the `[10:00,10:05)` window must use **event time and watermarks** per contract. An enrichment request finishing late **must not turn** a 10:04 event into a 10:06 window event. Async I/O can alter completion order and extend wait times before watermarks or checkpoints, so in-flight items and state must be managed.
 
-### Hệ phân tán
+### Distributed systems
 
-Nhiều máy cùng thực thi đúng nghĩa song song, nhưng cũng tăng những vấn đề **không có trong một vòng lặp đơn máy**: độ trễ mạng, retry do node chết, data shuffle, partition skew và trạng thái không cùng thời điểm.
+Multiple machines truly execute in parallel, while also amplifying problems **absent in a single-machine loop**: network latency, retries due to node death, data shuffle, partition skew, and unsynchronized state across nodes.
 
-Một worker chạy 20 request/giây có thể an toàn, nhưng 30 worker chạy cùng quota có thể tạo **600 request/giây** đến dịch vụ hồ sơ. Giới hạn concurrency và rate limit cần xem xét **toàn cụm**, không chỉ theo thread pool trên một node.
+One worker running 20 requests/sec may be safe, but 30 workers sharing the same quota can generate **600 requests/sec** against the profile service. Concurrency and rate limits must be evaluated **cluster-wide**, not just per thread pool on a single node.
 
-Không đồng nhất `parallelStream()` của Java với Spark/Flink hay một engine phân tán: Java Stream không tự cung cấp global shuffle, checkpoint, event-time watermark hoặc giao thức commit xuyên máy.
+Do not equate Java's `parallelStream()` with Spark/Flink or a distributed engine: Java Streams do not automatically provide global shuffle, checkpoints, event-time watermarks, or cross-machine commit protocols.
 
-## 17. Định lượng hiệu quả: latency, throughput và giới hạn tăng tốc
+## 17. Quantifying Effectiveness: Latency, Throughput, and Speedup Limits
 
-### Latency không phải throughput
+### Latency is not throughput
 
-- **Latency:** mất bao lâu để một bản ghi/yêu cầu có kết quả.
-- **Throughput:** xử lý được bao nhiêu bản ghi/yêu cầu trên một đơn vị thời gian.
-- **Concurrency / in-flight:** có bao nhiêu tác vụ đang chạy hoặc đang chờ hoàn tất.
-- **Utilization:** CPU/connection/disk/bộ nhớ được sử dụng tới mức nào.
+- **Latency:** how long it takes for a single record/request to produce a result.
+- **Throughput:** how many records/requests are processed per unit of time.
+- **Concurrency / in-flight:** how many tasks are currently running or waiting to complete.
+- **Utilization:** how heavily CPU/connections/disk/memory are used.
 
-Ví dụ một request lookup có thời gian đợi trung bình `L=0,1 giây`. Một worker blocking tuần tự có thể hoàn tất xấp xỉ 10 request/giây trong điều kiện lý tưởng. Nếu có 4 request in-flight được phục vụ độc lập, throughput lý thuyết có thể cao hơn, nhưng sẽ bị giới hạn bởi rate limit, network, server, xử lý callback, queue và nguồn. **Không suy từ “4 worker” ra latency của từng request giảm bốn lần**.
+For example, a lookup request has an average wait time `L=0.1 seconds`. One sequential blocking worker can complete roughly 10 requests/sec under ideal conditions. With 4 in-flight requests served independently, theoretical throughput can be higher, but it will be bounded by rate limits, network, server, callback handling, queues, and source. **Do not infer from "4 workers" that individual request latency drops by four times.**
 
-Theo một cách nhìn gần đúng trong trạng thái ổn định:
+From a steady-state approximation:
 
 \[
 \text{inFlight}\approx \text{throughput}\times\text{latency}.
 \]
 
-Đây là quan hệ thường gắn với **Little's law** khi định nghĩa cùng tập việc và cùng khoảng đo ổn định, không phải công thức cho phép tạo queue vô hạn. Nếu latency tăng khi quá tải, tăng in-flight có thể gây vòng lặp xấu: queue lớn hơn, deadline nhiều hơn và retry càng đẩy tải lên.
+This relationship is commonly associated with **Little's law** when measured over the same work set and steady-state interval—not a formula allowing unbounded queues. If latency rises under overload, increasing in-flight tasks can trigger a vicious cycle: larger queues, more missed deadlines, and retries pushing load even higher.
 
-### Amdahl và phần tuần tự
+### Amdahl's law and the sequential fraction
 
-Nếu tỷ lệ `f` công việc bắt buộc tuần tự và phần còn lại có thể chia đều lý tưởng cho `P` lõi:
+If a fraction `f` of the work is strictly sequential and the rest can be split evenly across `P` cores ideally:
 
 \[
 \operatorname{Speedup}(P)\le
 \frac{1}{f+(1-f)/P}.
 \]
 
-Với `f=0,2` và `P=4`:
+With `f=0.2` and `P=4`:
 
 \[
 \operatorname{Speedup}(4)\le
-\frac{1}{0,2+0,8/4}=2,5.
+\frac{1}{0.2+0.8/4}=2.5.
 \]
 
-Đây là **giới hạn lý tưởng** chưa tính scheduling, serialize, merge, GC và I/O. Nếu pipeline dành 20% thời gian cho phần tuần tự hoặc sink không thể song song, bốn lõi không tự làm toàn bộ job nhanh gấp bốn.
+This is an **ideal upper bound** before accounting for scheduling, serialization, merging, GC, and I/O. If a pipeline spends 20% of its time in a sequential section or a non-parallelizable sink, four cores will not make the entire job four times faster.
 
-### Đo trước khi tăng concurrency
+### Measure before increasing concurrency
 
-Nên ghi `records_in/s`, `records_out/s`, `p50/p95/p99_latency`, `active_workers`, `in_flight`, `queue_depth`, `CPU_utilization`, `GC_pause`, `rate_limit_rejected`, `retry_count`, `sink_commit_latency` và `result_mismatch_count`.
+Record `records_in/s`, `records_out/s`, `p50/p95/p99_latency`, `active_workers`, `in_flight`, `queue_depth`, `CPU_utilization`, `GC_pause`, `rate_limit_rejected`, `retry_count`, `sink_commit_latency`, and `result_mismatch_count`.
 
-Chạy benchmark trên **cùng dữ liệu, cùng quy tắc lọc, cùng snapshot tham chiếu**; báo cáo cả kết quả chính xác và chi phí. Một cấu hình throughput cao nhưng tạo sai lệch nhóm do race/retry không được coi là tối ưu.
+Run benchmarks on **the same data, same filter rules, and same reference snapshot**; report both result accuracy and cost. A high-throughput configuration that introduces group discrepancies from races/retries does not count as optimized.
 
-## 18. Checklist thiết kế an toàn
+## 18. Safe Design Checklist
 
-| Câu hỏi | Cần trả lời trước khi triển khai |
+| Question | Must be answered before implementation |
 |---|---|
-| Stage chậm vì CPU hay chờ I/O? | Dùng số liệu đo thay vì suy đoán |
-| Đầu vào có chia độc lập được không? | Chunk/partition bao phủ nguồn, dedup và khóa rõ |
-| Phần nào cần giữ thứ tự? | Chốt source order, tie-break, window/event time |
-| State thuộc về ai? | Task-local, keyed owner hoặc concurrent data structure |
-| Phép merge có đúng không? | `SUM/COUNT`, `AVG(sum,count)`, distinct/join/top K có quy tắc riêng |
-| Task bất đồng bộ chặn thread nào? | Caller, worker, event loop và điểm `get()/join()` |
-| Có giới hạn tổng tác vụ không? | Worker, in-flight, queue bytes, timeout |
-| Có giới hạn quota của hệ ngoài không? | Rate limit, connection, retry budget toàn cụm |
-| Một tác vụ lỗi thì sao? | Fail, retry, quarantine, partial result và timeout |
-| Task bị hủy có thực sự dừng không? | Interruption/cancellation/cooperative cleanup |
-| Retry có tạo kết quả trùng không? | Idempotency key, partial ID, checkpoint, transaction |
-| Khi nào output được công bố? | Chỉ khi đủ task, đối soát PASS và commit đúng |
-| Có thể tái lập không? | Input snapshot, schema/version, timezone, reference snapshot |
+| Is the stage slow due to CPU or I/O wait? | Use measured metrics rather than guesses |
+| Can the input be split independently? | Chunks/partitions covering the source, dedup, and clear keys |
+| Which part must preserve order? | Lock down source order, tie-break, window/event time |
+| Who owns the state? | Task-local, keyed owner, or safe concurrent data structure |
+| Is the merge operation correct? | `SUM/COUNT`, `AVG(sum,count)`, distinct/join/top K each have specific rules |
+| Which thread does an async task block? | Caller, worker, event loop, and `get()/join()` points |
+| Is total task count bounded? | Workers, in-flight, queue bytes, timeouts |
+| Are external system quotas bounded? | Rate limit, connections, cluster-wide retry budget |
+| What happens when a task fails? | Fail, retry, quarantine, partial results, and timeouts |
+| Does a canceled task actually stop? | Interruption/cancellation/cooperative cleanup |
+| Can retries produce duplicate results? | Idempotency keys, partial IDs, checkpoints, transactions |
+| When is output published? | Only when all tasks finish, reconciliation PASSes, and commit succeeds |
+| Is it reproducible? | Input snapshot, schema/version, timezone, reference snapshot |
 
-**Mẫu tư duy:** chọn **mô hình thực thi** trước, sau đó chốt **giới hạn tài nguyên**, **sở hữu state**, **hợp đồng lỗi** và **phép đối soát**. Không bắt đầu bằng số thread rồi suy ra kiến trúc.
+**Mental model:** choose the **execution model** first, then lock down **resource limits**, **state ownership**, **error contracts**, and **reconciliation checks**. Do not start with a thread count and work backward to architecture.
 
-## 19. Các lỗi tư duy thường gặp
+## 19. Common Misconceptions
 
-| Nhận định sai | Vì sao sai? | Cách hiểu đúng |
+| Wrong claim | Why it is wrong | Correct understanding |
 |---|---|---|
-| “Có nhiều thread tức là song song.” | OS có thể chỉ chạy một thread tại một thời điểm | Nhiều thread tạo khả năng concurrency; parallelism còn phụ thuộc lõi và scheduling |
-| “Async luôn non-blocking.” | `supplyAsync` có thể chỉ đẩy blocking I/O sang worker | Caller không block ngay, nhưng worker có thể vẫn block |
-| “Gọi `Future.get()` là async.” | `get()` có thể block caller | Future là handle của kết quả; async benefit tùy cách sử dụng |
-| “`parallelStream()` luôn nhanh hơn.” | Overhead và tài nguyên có thể vượt lợi ích | Benchmark trên tải thực và đúng phép reduction |
-| “`HashMap` local của mỗi task vẫn nguy hiểm.” | Không có hai thread cùng sửa thì không có race trên chính map đó | Thread confinement thường đơn giản và an toàn |
-| “`volatile` biến `count++` thành atomic.” | Đọc–cộng–ghi là nhiều thao tác | Dùng atomic update hoặc owner duy nhất phù hợp |
-| “`ConcurrentHashMap` bảo đảm mọi update nghiệp vụ nguyên tử.” | Hai khóa/field có thể cần transaction | Thiết kế atomicity theo toàn bộ thay đổi nghiệp vụ |
-| “Thứ tự task hoàn thành chính là thứ tự input.” | Latency mỗi task khác nhau | Gắn ordinal/chunkId và reorder khi cần |
-| “4 thread thì tối đa 4 task trong bộ nhớ.” | Queue của pool có thể không giới hạn | Cần max in-flight/queue cap riêng |
-| “Retry request đọc vô hại nên không cần kiểm soát.” | Vẫn có thể vượt quota và làm tăng lỗi | Backoff, deadline và retry budget |
-| “Một task thành công nghĩa là báo cáo đủ.” | Chunk khác có thể lỗi/chưa xong | Chờ đủ task và đối soát trước commit |
-| “Streaming song song giống batch song song.” | Stream còn lateness, window và replay | Quản lý event time, watermark, checkpoint và state |
+| "Having multiple threads means parallel execution." | The OS may run only one thread at a time | Multiple threads enable concurrency; parallelism also depends on cores and scheduling |
+| "Async is always non-blocking." | `supplyAsync` may just offload blocking I/O to a worker | The caller does not block immediately, but the worker may still block |
+| "Calling `Future.get()` is async." | `get()` can block the caller | A Future is a result handle; async benefit depends on how it is used |
+| "`parallelStream()` is always faster." | Overhead and resource limits can outweigh gains | Benchmark on real load with a valid reduction |
+| "A task-local `HashMap` is still dangerous." | If no two threads mutate it concurrently, there is no race on that map | Thread confinement is often simple and safe |
+| "`volatile` makes `count++` atomic." | Read–add–write is multiple operations | Use atomic updates or a suitable single owner |
+| "`ConcurrentHashMap` guarantees all business updates are atomic." | Two keys/fields may require a transaction | Design atomicity around the entire business change |
+| "Task completion order equals input order." | Latency varies per task | Attach ordinal/chunkId and reorder when needed |
+| "4 threads means at most 4 tasks in memory." | The pool's queue may be unbounded | Enforce separate max in-flight/queue caps |
+| "Retrying read requests is harmless so no control is needed." | It can still exhaust quotas and amplify errors | Use backoff, deadlines, and a retry budget |
+| "One task succeeding means the report is complete." | Other chunks may fail or still be running | Wait for all required tasks and reconcile before commit |
+| "Parallel streaming is like parallel batch." | Streams also involve lateness, windows, and replays | Manage event time, watermarks, checkpoints, and state |
 
-## 20. Ma trận kiểm thử khi chuyển từ tuần tự sang concurrent/async
+## 20. Verification Matrix When Moving from Sequential to Concurrent/Async
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Input rỗng | Trả kết quả rỗng đúng; không gửi request thừa |
-| Một record | Chạy đúng khi concurrency=1; không có deadlock |
-| N record, worker=1 vs worker=2/4 | Giá trị nghiệp vụ bằng nhau |
-| Completion đảo thứ tự | Output giữ đúng order nếu contract yêu cầu |
-| Hai record cùng khóa | Merge/dedup theo khóa đúng, không mất update |
-| Task ném exception | Không coi một phần output là thành công |
-| Task treo/quá deadline | Job có đường timeout, không chiếm tài nguyên vô hạn |
-| `Future.cancel` không dừng remote call | Không giả định task đã dừng; xử lý completion muộn |
-| Queue nhiều hơn năng lực worker | Backpressure giữ hạn mức in-flight và byte |
-| `429`/`503` | Retry có giới hạn, không tạo retry storm |
-| Sink commit xong trước khi checkpoint | Replay không ghi trùng delta |
-| Multi-key update | Giao thức atomic/transaction không để trạng thái nửa cũ nửa mới |
-| `SUM/AVG` khi chia chunk | Kết quả theo từng khóa bằng oracle một lượt |
-| `COUNT(DISTINCT)` xuyên chunk | Không cộng distinct count cục bộ sai |
-| Event time đến sai thứ tự | Gán cửa sổ theo timestamp, không theo completion |
-| Worker thay đổi timezone/default locale | Quy tắc parse và group không đổi |
-| Worker tăng lên nhiều node | Quota tổng và idempotency vẫn được giữ |
-| Chạy lại cùng snapshot | Kết quả canonical theo khóa không đổi |
+| Empty input | Returns empty result properly; sends no unnecessary requests |
+| Single record | Runs properly at concurrency=1; no deadlock |
+| N records, worker=1 vs. worker=2/4 | Business values match |
+| Out-of-order completion | Output preserves order if required by contract |
+| Two records with same key | Keyed merge/dedup is accurate; no lost updates |
+| Task throws exception | Partial output is never treated as a completed success |
+| Task hangs / exceeds deadline | Job has a timeout path; does not hold resources indefinitely |
+| `Future.cancel` does not stop remote call | Do not assume task stopped; handle late completions |
+| Queue exceeds worker capacity | Backpressure enforces in-flight and byte limits |
+| `429`/`503` | Bounded retries; no retry storm |
+| Sink commits before checkpoint | Replay does not double-write deltas |
+| Multi-key update | Atomic/transactional protocol avoids half-old/half-new state |
+| `SUM/AVG` across chunks | Per-key results match single-pass oracle |
+| `COUNT(DISTINCT)` across chunks | Do not wrongly sum local distinct counts |
+| Out-of-order event times | Assign windows by timestamp, not completion time |
+| Worker changes timezone/default locale | Parsing and grouping rules remain unchanged |
+| Workers scale across multiple nodes | Global quota and idempotency still hold |
+| Re-run on same snapshot | Canonical per-key results remain unchanged |
 
-### Đối soát theo pipeline, không chỉ theo tổng cuối
+### Pipeline-wide reconciliation, not just final totals
 
-Giả sử nguồn có `recordsRead` bản ghi, được validate và phân tuyến hoàn toàn:
+Suppose the source has `recordsRead` records, completely validated and routed:
 
 \[
 \mathrm{recordsRead}
 =\mathrm{recordsAccepted}+\mathrm{recordsRejected}.
 \]
 
-Nếu `recordsAccepted` chứa các payment đã dedup, sau khi lọc:
+If `recordsAccepted` contains deduplicated payments, after filtering:
 
 \[
 \mathrm{recordsAcceptedUnique}
 =\mathrm{recordsPaid}+\mathrm{recordsOther}.
 \]
 
-Với phép group theo khách mà mỗi payment PAID đóng góp đúng một nhóm:
+For grouping by customer where each PAID payment contributes to exactly one group:
 
 \[
 \sum_k \mathrm{groupCount}[k]=\mathrm{recordsPaid}.
 \]
 
-Nếu chuyển sang xử lý đồng thời, phải giữ những bất biến này **bất kể số worker hoặc thứ tự hoàn thành**. Khi có replay, correction hoặc join một-nhiều, cần điều chỉnh phạm vi và phương trình cho đúng nghiệp vụ.
+When moving to concurrent processing, these invariants must hold **regardless of worker count or completion order**. With replays, corrections, or one-to-many joins, adjust scope and equations to fit the business logic.
 
-### Property-based/metamorphic testing
+### Property-based / metamorphic testing
 
-Với tập đầu vào hợp lệ `R`, chia thành `R_1,...,R_n` không chồng lặp rồi so:
+Given a valid input set `R`, split it into non-overlapping `R_1,...,R_n` and compare:
 
 \[
 \mathrm{Direct}(R)
 =\mathrm{Merge}(\mathrm{Partial}(R_1),...,\mathrm{Partial}(R_n)).
 \]
 
-Đổi chunk size, worker count, thứ tự hoàn thành và thứ tự merge (khi phép merge giao hoán) vẫn phải cho cùng kết quả. Nếu yêu cầu first-wins hoặc sort ổn định, phép kiểm thử phải giữ thêm ordinal/tie-break, không chỉ so `SUM`.
+Changing chunk size, worker count, completion order, and merge order (when merging is commutative) must still yield the same result. If first-wins or stable sorting is required, tests must also preserve ordinals/tie-breakers rather than comparing `SUM` alone.
 
-## 21. Quy trình lựa chọn mô hình thực thi
+## 21. Process for Choosing an Execution Model
 
-1. **Xác định nghiệp vụ:** khóa nhóm, thứ tự, kết quả, độ trễ và tính đầy đủ yêu cầu.
-2. **Đo bottleneck:** CPU, chờ I/O, queue, network, memory, GC, sink.
-3. **Chia dữ liệu đúng:** xác định task/partition/chunk độc lập và phụ thuộc cần merge.
-4. **Chọn concurrency:** nhiều task được điều phối cùng giai đoạn nếu phù hợp với nguồn và deadline.
-5. **Chọn parallelism:** tăng worker cho CPU-bound khi có đủ lõi và phép tính có thể chia an toàn.
-6. **Chọn asynchrony:** dùng future/callback/non-blocking I/O khi caller có việc hữu ích khác hoặc cần overlap nhiều I/O; nhận diện điểm blocking ẩn.
-7. **Giới hạn tài nguyên:** worker, in-flight, byte queue, connection, rate, timeout và retry toàn cụm.
-8. **Sở hữu state rõ:** task-local + merge, per-key owner hoặc giao thức concurrent update an toàn.
-9. **Thiết kế lỗi/khôi phục:** cancellation, idempotent retries, staging/checkpoint và chỉ publish khi đủ điều kiện.
-10. **Đối soát trước khi tối ưu:** so với phiên bản tuần tự/oracle, kiểm tra kết quả theo khóa và benchmark end-to-end.
+1. **Define business requirements:** grouping keys, ordering, outputs, latency, and completeness needs.
+2. **Measure bottlenecks:** CPU, I/O wait, queues, network, memory, GC, sink.
+3. **Partition data properly:** identify independent tasks/partitions/chunks and dependencies needing a merge.
+4. **Choose concurrency:** coordinate multiple tasks in the same stage when suitable for source and deadlines.
+5. **Choose parallelism:** increase workers for CPU-bound work when cores are available and computation splits safely.
+6. **Choose asynchrony:** use futures/callbacks/non-blocking I/O when the caller has other useful work or needs to overlap multiple I/O operations; spot hidden blocking points.
+7. **Bound resources:** workers, in-flight, queue bytes, connections, rates, timeouts, and cluster-wide retries.
+8. **Clarify state ownership:** task-local + merge, per-key owner, or safe concurrent update protocol.
+9. **Design failure/recovery:** cancellation, idempotent retries, staging/checkpoints, and publish only when all conditions are met.
+10. **Reconcile before optimizing:** compare against a sequential/oracle version, verify per-key results, and benchmark end-to-end.
 
-Kết quả của bước thiết kế nên là một sơ đồ thực thi, ranh giới task, quy tắc state/merge, các hạn mức, chính sách lỗi và các chỉ số xác minh. **Đừng bắt đầu bằng câu hỏi “cần bao nhiêu thread?” khi chưa biết đang muốn giải quyết chờ I/O hay tải CPU.**
+The output of the design step should be an execution diagram, task boundaries, state/merge rules, limits, failure policies, and verification metrics. **Do not start by asking "how many threads do we need?" before knowing whether you are addressing I/O wait or CPU load.**
 
-## 22. Bài tập vận dụng
+## 22. Practice Exercises
 
-**Bài 1 — Phân loại khái niệm.** Một chương trình chạy trên một lõi CPU và xen kẽ xử lý ba request; một chương trình khác chia phép mã hóa thành bốn chunk chạy trên bốn lõi; một API trả `CompletableFuture` nhưng dùng worker gọi HTTP chặn. Với mỗi trường hợp, hãy chỉ rõ concurrency, parallelism, asynchrony và loại thread bị chặn.
+**Exercise 1 — Concept Classification.** One program runs on a single CPU core and interleaves three requests; another splits encryption into four chunks running on four cores; an API returns a `CompletableFuture` but uses a worker making a blocking HTTP call. For each case, identify concurrency, parallelism, asynchrony, and which thread is blocked.
 
-**Bài 2 — Java 17 và hiệu năng.** Chạy `ConcurrencyParallelAsyncExample` với pool 1, 2 và 4 worker, đo thời gian từ lúc bắt đầu đến khi có cùng kết quả. Giải thích tại sao kết quả không đổi nhưng thời gian biến động; thêm một API giả lập có độ trễ không đều mà vẫn giữ đúng thứ tự output.
+**Exercise 2 — Java 17 and Performance.** Run `ConcurrencyParallelAsyncExample` with pools of 1, 2, and 4 workers, measuring total time from start to identical output. Explain why the output stays constant while runtime varies; add a simulated API with uneven latencies while still preserving output order.
 
-**Bài 3 — Async composition.** Hai request độc lập lấy `CustomerProfile` và `RiskLevel`, request thứ ba chỉ được thực hiện sau khi có cả hai. Hãy dùng `thenCombine`/`thenCompose` để diễn đạt phụ thuộc và thêm timeout, xử lý `404` khác `503`. Không tự chuyển lỗi tra cứu thành dữ liệu hợp lệ.
+**Exercise 3 — Async Composition.** Two independent requests fetch `CustomerProfile` and `RiskLevel`; a third request may only run after both arrive. Use `thenCombine`/`thenCompose` to express the dependency, add timeouts, and handle `404` differently from `503`. Never turn a lookup failure into valid data.
 
-**Bài 4 — Race condition.** Dùng `parallelStream().forEach` cập nhật một `HashMap<String, BigDecimal>` chung. Tạo bộ kiểm thử chứng minh kết quả có nguy cơ sai. Thay bằng `Collectors.toMap` có hàm merge hoặc partial map riêng, rồi so với bản tuần tự theo từng khách hàng.
+**Exercise 4 — Race Condition.** Use `parallelStream().forEach` to update a shared `HashMap<String, BigDecimal>`. Build a test demonstrating the risk of wrong results. Replace it with `Collectors.toMap` using a merge function or worker-local partial maps, then compare per customer against the sequential version.
 
-**Bài 5 — Bounded concurrency.** Source tạo 5.000 task/giây, worker pool xử lý được 3.000 task/giây. Tính tốc độ tăng backlog nếu queue không giới hạn. Thiết kế max in-flight, backpressure và timeout; làm rõ tại sao bốn thread không tự khống chế queue.
+**Exercise 5 — Bounded Concurrency.** A source generates 5,000 tasks/sec while a worker pool processes 3,000 tasks/sec. Calculate the backlog growth rate if the queue is unbounded. Design max in-flight, backpressure, and timeouts; explain why four threads do not automatically cap the queue.
 
-**Bài 6 — CPU-bound vs I/O-bound.** Một bước parse mất 4 ms CPU/record, bước tra cứu API chờ 100 ms và có quota 50 request/giây. Đề xuất sơ đồ với số worker/queue/rate limit có lý do, chỉ ra vị trí nên batch/cache và vị trí cần parallel reduction. Không giả định tăng concurrency có thể vượt quota.
+**Exercise 6 — CPU-bound vs. I/O-bound.** A parsing step takes 4 ms CPU/record, while an API lookup waits 100 ms with a quota of 50 requests/sec. Propose a diagram with justified worker/queue/rate limits, indicating where to batch/cache and where to apply parallel reduction. Do not assume higher concurrency can bypass the quota.
 
-**Bài 7 — Streaming và event time.** Một event thanh toán có `eventTime=10:04` nhưng yêu cầu async lookup chỉ hoàn tất lúc 10:08. Cửa sổ tumbling 5 phút nào cần nhận event này? Mô tả cách watermark, late event, async in-flight và checkpoint tương tác; xử lý nếu window đã chốt.
+**Exercise 7 — Streaming and Event Time.** A payment event has `eventTime=10:04`, but its async lookup only finishes at 10:08. Which 5-minute tumbling window should receive this event? Describe how watermarks, late events, async in-flight items, and checkpoints interact; handle the case where the window has already finalized.
 
-**Bài 8 — Retry và đúng một lần ở sink.** Chunk A ghi một partial `sum=100` rồi worker chết trước checkpoint. Task mới chạy lại và gửi cùng partial. Hãy phân biệt concurrency với idempotency, thiết kế `chunkId/attemptId` và cơ chế commit sao cho báo cáo cuối không cộng 200.
+**Exercise 8 — Retries and Exactly-Once at the Sink.** Chunk A writes a partial `sum=100` and then the worker crashes before checkpointing. A new task retries and sends the same partial. Distinguish concurrency from idempotency, and design `chunkId/attemptId` plus a commit protocol so the final report does not add 200.
 
-**Bài 9 — Tính số học song song.** Cho ba giá trị dấu phẩy động `1e16`, `-1e16` và `1`. So sánh hai cách đặt ngoặc khi cộng `double`, rồi đề xuất cách tổng hợp số tiền bằng `BigDecimal`; giải thích điều kiện để kết quả độc lập cách chia partition.
+**Exercise 9 — Parallel Arithmetic.** Given three floating-point values `1e16`, `-1e16`, and `1`. Compare both parenthesizations when adding as `double`, then propose summing money with `BigDecimal`; explain the condition for results to be independent of partitioning.
 
-**Bài 10 — Đọc dấu hiệu deadlock.** Một task trong pool một thread submit một task con **vào cùng pool**, rồi gọi `Future.get()` đợi task con. Giải thích vì sao có thể kẹt, sau đó đề xuất cách bỏ blocking wait, thay cấu trúc phụ thuộc hoặc dùng executor phù hợp.
+**Exercise 10 — Reading Deadlock Signs.** A task in a single-thread pool submits a child task **to the same pool**, then calls `Future.get()` waiting for the child. Explain why it can hang, then propose removing the blocking wait, restructuring dependencies, or using an appropriate executor.
 
-### Ghi nhớ
+### Summary
 
-**Đồng thời** là tổ chức nhiều tác vụ cùng tiến triển; **song song** là thực thi nhiều tác vụ thật sự cùng lúc; **bất đồng bộ** là khởi tạo công việc mà không phải chờ kết quả ngay tại điểm gọi. Chúng có thể kết hợp nhưng không thay thế nhau. Trong `DATA_PROCESSING`, cần chọn cách làm theo bản chất CPU/I/O, giữ trạng thái và phép merge đúng, hạn chế in-flight/queue, quản lý thứ tự–timeout–retry và đối soát kết quả trước khi kết luận pipeline đã được tối ưu an toàn.
+**Concurrency** is structuring multiple tasks to make progress together; **parallelism** is truly executing multiple tasks at the same time; **asynchrony** is initiating work without waiting immediately for the result at the call site. They can be combined, but they do not replace one another. In `DATA_PROCESSING`, choose execution strategies based on CPU/I/O characteristics, keep state and merge operations sound, bound in-flight work and queues, manage ordering–timeouts–retries, and reconcile results before concluding that a pipeline has been safely optimized.

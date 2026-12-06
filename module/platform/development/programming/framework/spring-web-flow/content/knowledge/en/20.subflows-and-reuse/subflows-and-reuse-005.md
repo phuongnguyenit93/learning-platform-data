@@ -1,90 +1,90 @@
-# Nhận output và sự kiện kết quả từ flow con
+# Receiving Outputs and Result Events from a Child Flow
 
-Trong **Spring Web Flow**, một flow cha có thể ủy quyền một phần hành trình cho flow con (*subflow*). Flow con tự xử lý các màn hình, event, validation và action của nó. Khi hoàn tất, flow con trả về một **sự kiện kết quả** và có thể mang theo **các giá trị output** để flow cha tiếp tục công việc.
+In **Spring Web Flow**, a parent flow can delegate part of a journey to a child flow (*subflow*). The child flow handles its own screens, events, validation, and actions. When finished, the child flow returns a **result event** and can carry **output values** so the parent flow can continue its work.
 
-Ví dụ, flow thanh toán đơn hàng gọi flow con `payment`. Flow con hiển thị phương thức thanh toán, kiểm tra thông tin, gọi dịch vụ thanh toán và kết thúc theo một trong các kết quả: `paymentApproved`, `paymentDeclined`, `paymentCancelled` hoặc `paymentTemporarilyUnavailable`. Flow cha cần biết **kết quả nào đã xảy ra** và, nếu thành công, nhận **mã tham chiếu thanh toán** để hoàn tất đơn hàng.
+For example, an order checkout flow calls a `payment` child flow. The child flow displays payment methods, validates details, calls the payment service, and terminates with one of the following outcomes: `paymentApproved`, `paymentDeclined`, `paymentCancelled`, or `paymentTemporarilyUnavailable`. The parent flow needs to know **which outcome occurred** and, if successful, receive a **payment reference code** to complete the order.
 
-Bài này thuộc chương **Subflow và tái sử dụng** của module **SPRING_WEB_FLOW**. Trọng tâm là cơ chế trao đổi dữ liệu qua ranh giới flow: khai báo input ở flow con, ánh xạ input từ flow cha, khai báo output ở end-state, nhận output trong event của `subflow-state` và chọn transition tiếp theo. Nội dung cũng kết nối với state/event/transition, scope, validation, Spring MVC, transaction, bảo mật và kiểm thử.
+This lesson belongs to the **Subflows and Reuse** chapter of the **SPRING_WEB_FLOW** module. The focus is on the data exchange mechanism across flow boundaries: declaring inputs in the child flow, mapping inputs from the parent flow, declaring outputs on an end-state, receiving outputs in the `subflow-state` event, and selecting the next transition. The content also connects to states/events/transitions, scopes, validation, Spring MVC, transactions, security, and testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ID của end-state** (sự kiện kết quả) với **output attribute** (dữ liệu kết quả).
-2. Khai báo input cho flow con và truyền dữ liệu từ flow cha bằng `<input>`.
-3. Khai báo output ở `<end-state>` và đọc chúng qua `currentEvent.attributes` trong flow cha.
-4. Thiết kế nhiều kết quả như thành công, từ chối, hủy và lỗi tạm thời.
-5. Giữ đúng dữ liệu qua `flowScope`, không phụ thuộc vào scope nội bộ của flow con sau khi nó kết thúc.
-6. Kiểm thử cả tên event, giá trị output, trường hợp thiếu output và việc xử lý lặp an toàn.
+1. Distinguish the **end-state ID** (result event) from an **output attribute** (result data).
+2. Declare inputs for a child flow and pass data from a parent flow using `<input>`.
+3. Declare outputs on `<end-state>` and read them via `currentEvent.attributes` in the parent flow.
+4. Design multiple outcomes such as approved, declined, cancelled, and temporarily unavailable.
+5. Preserve data properly via `flowScope` without relying on the child flow's internal scope after it ends.
+6. Test event names, output values, missing-output scenarios, and safe retry handling.
 
-## 1. Flow con kết thúc bằng một kết quả có ý nghĩa
+## 1. A Child Flow Ends with a Meaningful Outcome
 
-Giả sử flow cha `checkout` đang xử lý đơn hàng. Trước khi hoàn tất, nó gọi flow con `payment` để thu thập thông tin thanh toán.
+Suppose the parent flow `checkout` is processing an order. Before completing, it invokes the `payment` child flow to collect payment details.
 
-Flow con có thể kết thúc theo nhiều đường:
+The child flow can terminate along multiple paths:
 
-| End-state ID trong flow con | Ý nghĩa nghiệp vụ | Dữ liệu có thể trả về |
+| End-State ID in Child Flow | Business Meaning | Data That Can Be Returned |
 | --- | --- | --- |
-| `paymentApproved` | Thanh toán được xác nhận | Mã tham chiếu giao dịch, thời điểm xác nhận |
-| `paymentDeclined` | Nhà cung cấp từ chối thanh toán | Thông báo an toàn cho người dùng, mã lý do công khai |
-| `paymentCancelled` | Người dùng chủ động hủy bước thanh toán | Thường không cần dữ liệu |
-| `paymentTemporarilyUnavailable` | Dịch vụ thanh toán tạm thời chưa thể xử lý | Thời gian thử lại gợi ý hoặc mã trạng thái an toàn |
+| `paymentApproved` | Payment was confirmed | Transaction reference code, approval timestamp |
+| `paymentDeclined` | Provider declined the payment | Safe user message, public reason code |
+| `paymentCancelled` | User actively cancelled the payment step | Usually no data needed |
+| `paymentTemporarilyUnavailable` | Payment service is temporarily unable to process | Suggested retry delay or safe status code |
 
-Trong Web Flow, khi flow con đi tới một `end-state`, ID của end-state đó trở thành **event kết quả** mà `subflow-state` ở flow cha nhận được. Flow cha dùng tên event trong `<transition on="...">` để chọn nhánh tiếp theo.
+In Web Flow, when a child flow reaches an `end-state`, that end-state's ID becomes the **result event** received by the parent flow's `subflow-state`. The parent flow uses the event name in `<transition on="...">` to select the next branch.
 
-Ngoài event ID, end-state có thể khai báo một hoặc nhiều `<output>`. Những output này được gắn vào **attributes của event kết quả**. Trong transition tương ứng của flow cha, có thể đọc chúng qua `currentEvent.attributes.<tên-output>`.
+In addition to the event ID, an end-state can declare one or more `<output>` elements. These outputs are attached to the **attributes of the result event**. Inside the parent flow's matching transition, you can read them via `currentEvent.attributes.<output-name>`.
 
-Hai phần có vai trò khác nhau:
+The two pieces play distinct roles:
 
-- **Event ID trả lời:** flow con đã kết thúc theo kết quả nào?
-- **Output trả lời:** kết quả đó mang theo dữ liệu gì?
+- **Event ID answers:** which outcome did the child flow finish with?
+- **Output answers:** what data accompanies that outcome?
 
-Ví dụ: `paymentApproved` là event ID; `paymentReference` là output attribute. Không nên dùng một chuỗi duy nhất như `"APPROVED:TX-123"` để vừa mã hóa loại kết quả vừa nhét dữ liệu vào đó.
+For example, `paymentApproved` is the event ID; `paymentReference` is an output attribute. Do not pack both the outcome type and data into a single string such as `"APPROVED:TX-123"`.
 
-## 2. Sơ đồ trao đổi giữa flow cha và flow con
+## 2. Exchange Diagram Between Parent Flow and Child Flow
 
 ```mermaid
 sequenceDiagram
-    participant P as Flow cha: checkout
-    participant S as Flow con: payment
-    participant U as Người dùng
+    participant P as Parent flow: checkout
+    participant S as Child flow: payment
+    participant U as User
     participant G as Payment Service
 
-    P->>S: Gọi subflow, truyền orderId và amount
-    S->>U: Hiển thị phương thức thanh toán
-    U->>S: Xác nhận
-    S->>G: Yêu cầu authorize
-    G-->>S: Kết quả thanh toán
-    alt Được chấp nhận
-        S->>S: Đi tới end-state paymentApproved
+    P->>S: Invoke subflow, pass orderId and amount
+    S->>U: Display payment method
+    U->>S: Confirm
+    S->>G: Request authorization
+    G-->>S: Payment result
+    alt Approved
+        S->>S: Go to end-state paymentApproved
         S-->>P: Event paymentApproved + paymentReference
-        P->>P: Lưu reference và tiếp tục hoàn tất đơn
-    else Bị từ chối
-        S->>S: Đi tới end-state paymentDeclined
+        P->>P: Save reference and continue completing order
+    else Declined
+        S->>S: Go to end-state paymentDeclined
         S-->>P: Event paymentDeclined + publicMessage
-        P->>P: Hiển thị hướng xử lý phù hợp
-    else Người dùng hủy
-        S->>S: Đi tới end-state paymentCancelled
+        P->>P: Show appropriate next action
+    else User cancelled
+        S->>S: Go to end-state paymentCancelled
         S-->>P: Event paymentCancelled
-        P->>P: Quay về bước phù hợp
+        P->>P: Return to appropriate step
     end
 ```
 
-Luồng này cho thấy flow cha **không cần biết từng view-state nội bộ** của flow con. Nó chỉ cần biết hợp đồng kết thúc mà flow con công bố: những end-state nào có thể xảy ra và output nào đi kèm từng kết quả.
+This flow shows that the parent flow **does not need to know any internal view-states** of the child flow. It only needs to know the completion contract published by the child flow: which end-states can occur and which outputs accompany each outcome.
 
-Sự tách biệt đó giúp tái sử dụng flow con. Một flow `payment` có thể được gọi từ nhiều flow cha khác nhau nếu các bên thống nhất cùng một hợp đồng input/output/outcome.
+That separation enables child flow reuse. A `payment` flow can be invoked from different parent flows as long as all callers agree on the same input/output/outcome contract.
 
-## 3. Phân biệt input, event kết quả và output
+## 3. Distinguishing Input, Result Event, and Output
 
-| Thành phần | Hướng dữ liệu | Được khai báo ở đâu? | Ví dụ |
+| Element | Data Direction | Where Declared? | Example |
 | --- | --- | --- | --- |
-| Input | Flow cha → flow con | `<input>` ở flow con và mapping `<input>` trong `<subflow-state>` của cha | `orderId`, `amount` |
-| Event kết quả | Flow con → flow cha | ID của `<end-state>` con; transition cha khớp ID đó | `paymentApproved` |
-| Output | Flow con → flow cha | `<output>` trong end-state con | `paymentReference` |
-| Transition cha | Phản ứng với kết quả | `<transition on="paymentApproved">` trong subflow-state cha | Đi tới `orderCompleted` |
+| Input | Parent flow → child flow | `<input>` in child flow and `<input>` mapping in parent's `<subflow-state>` | `orderId`, `amount` |
+| Result event | Child flow → parent flow | Child's `<end-state>` ID; parent transition matches that ID | `paymentApproved` |
+| Output | Child flow → parent flow | `<output>` inside child's end-state | `paymentReference` |
+| Parent transition | Reaction to outcome | `<transition on="paymentApproved">` in parent's subflow-state | Go to `orderCompleted` |
 
-Ví dụ hợp đồng:
+Contract example:
 
 ```xml
-<!-- Trong payment-flow.xml -->
+<!-- Inside payment-flow.xml -->
 <flow>
     <input name="orderId" type="java.lang.String"/>
     <input name="amount" type="java.math.BigDecimal"/>
@@ -98,10 +98,10 @@ Ví dụ hợp đồng:
 </flow>
 ```
 
-Flow cha truyền input:
+Parent flow passing inputs:
 
 ```xml
-<!-- Trong checkout-flow.xml -->
+<!-- Inside checkout-flow.xml -->
 <subflow-state id="pay" subflow="payment">
     <input name="orderId" value="flowScope.orderId"/>
     <input name="amount" value="flowScope.totalAmount"/>
@@ -113,15 +113,15 @@ Flow cha truyền input:
 </subflow-state>
 ```
 
-Khi flow con kết thúc ở `paymentApproved`, flow cha nhận event cùng attribute `paymentReference`. Transition có thể sao chép output đó vào flow scope của cha trước khi tiếp tục.
+When the child flow terminates at `paymentApproved`, the parent flow receives the event along with the `paymentReference` attribute. The transition can copy that output into the parent's flow scope before proceeding.
 
-**Output không phải input của flow cha tự động được cập nhật ở mọi nơi.** Nó xuất hiện trên event kết quả của subflow; flow cha phải chủ động đọc và đặt vào biến mà các state tiếp theo sử dụng.
+**An output is not a parent flow variable automatically updated everywhere.** It arrives on the subflow's result event; the parent flow must actively read it and place it into a variable used by subsequent states.
 
-## 4. Đăng ký flow con trong FlowDefinitionRegistry
+## 4. Registering the Child Flow in FlowDefinitionRegistry
 
-Thuộc tính `subflow` của `<subflow-state>` tham chiếu tới **flow ID** được registry nhận diện. Vì vậy, flow con cần được đăng ký như một flow definition.
+The `subflow` attribute of `<subflow-state>` references a **flow ID** recognized by the registry. Therefore, the child flow must be registered as a flow definition.
 
-Ví dụ Spring XML:
+Spring XML example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -136,16 +136,16 @@ Ví dụ Spring XML:
 </webflow:flow-registry>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `checkout` là flow cha.
-- `payment` là flow con.
-- `path` là vị trí file định nghĩa flow trong ứng dụng.
-- `subflow="payment"` ở flow cha phải trùng với ID registry `payment`.
+- `checkout` is the parent flow.
+- `payment` is the child flow.
+- `path` is the location of the flow definition file in the application.
+- `subflow="payment"` in the parent flow must match the registry ID `payment`.
 
-Cấu hình thực tế có thể dùng namespace XML hoặc Java configuration tùy phiên bản. Điều cần giữ nhất quán là **ID flow được tham chiếu** và **định nghĩa flow được registry nạp**. Một file XML nằm trong thư mục dự án nhưng chưa được registry phát hiện không tự động trở thành subflow có thể gọi.
+Actual configuration may use XML namespaces or Java configuration depending on the version. What must stay consistent is **the referenced flow ID** and **the flow definition loaded by the registry**. An XML file sitting in a project directory that has not been discovered by the registry does not automatically become a callable subflow.
 
-Bố cục ví dụ:
+Example layout:
 
 ```text
 WEB-INF/
@@ -156,11 +156,11 @@ WEB-INF/
       payment-flow.xml
 ```
 
-Không gọi trực tiếp URL file XML từ trình duyệt. Flow cha gọi flow con qua `subflow-state`; registry và `FlowExecutor` quản lý việc tạo/tiếp tục execution.
+Do not call the XML file URL directly from the browser. The parent flow invokes the child flow via `subflow-state`; the registry and `FlowExecutor` manage creating and resuming executions.
 
-## 5. Khai báo input ở flow con
+## 5. Declaring Inputs in the Child Flow
 
-Flow con công bố những dữ liệu nó cần từ caller bằng `<input>` ở cấp root `<flow>`:
+The child flow publishes the data it requires from callers using `<input>` at the root `<flow>` level:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -181,27 +181,27 @@ Flow con công bố những dữ liệu nó cần từ caller bằng `<input>` �
 </flow>
 ```
 
-Các input là **hợp đồng đầu vào** của flow con. Trong biểu thức của flow con, các giá trị input có thể được tham chiếu theo tên đã khai báo; nếu cần đưa chúng vào một object khác hoặc chuẩn hóa, hãy thực hiện ở action phù hợp.
+Inputs form the child flow's **inbound contract**. In child flow expressions, input values can be referenced by their declared names; if they need to be copied into another object or normalized, do so in an appropriate action.
 
-Ví dụ, flow con cần `orderId` để hiển thị mã đơn và `amount` để cho người dùng xác nhận số tiền. Nó không cần biết flow cha đặt tên biến tổng tiền là `totalAmount` hay `checkoutTotal`; việc ánh xạ tên cha sang tên input con thuộc trách nhiệm của `<subflow-state>`.
+For example, the child flow needs `orderId` to display the order number and `amount` so the user can confirm the total. It does not need to know whether the parent flow names its total variable `totalAmount` or `checkoutTotal`; mapping parent names to child input names is the responsibility of `<subflow-state>`.
 
-### Chọn input tối thiểu
+### Choosing Minimal Inputs
 
-Chỉ truyền dữ liệu mà flow con thật sự cần. Ví dụ thanh toán chỉ cần:
+Pass only the data the child flow truly needs. For example, payment only needs:
 
-- Mã đơn hàng.
-- Số tiền và đơn vị tiền tệ đã được server tính.
-- Mã định danh yêu cầu logic để đối chiếu idempotency nếu contract yêu cầu.
+- The order ID.
+- The server-calculated amount and currency.
+- A logical request identifier for idempotency checks if required by the contract.
 
-Không truyền toàn bộ object session, toàn bộ đơn hàng hoặc thông tin nhạy cảm không liên quan. Nếu flow con cần nhiều trường, cân nhắc một DTO input có cấu trúc rõ ràng thay vì danh sách tham số rời rạc.
+Do not pass the entire session object, the entire order graph, or unrelated sensitive data. If the child flow needs many fields, consider a cleanly structured input DTO rather than a scattered list of parameters.
 
-### Kiểu dữ liệu và kiểm tra input
+### Data Types and Input Validation
 
-`type` giúp khai báo kiểu dự kiến cho input. Flow cha cần truyền giá trị tương thích; nếu không, quá trình khởi chạy subflow có thể thất bại do chuyển đổi/kiểu dữ liệu. Dù input đã được khai báo kiểu, flow con vẫn phải kiểm tra các bất biến nghiệp vụ và quyền truy cập cần thiết. Không coi dữ liệu đến từ flow cha là đáng tin tuyệt đối chỉ vì nó không đến trực tiếp từ một form ở flow con.
+`type` declares the expected type for an input. The parent flow must pass a compatible value; otherwise, launching the subflow may fail due to conversion or type mismatch. Even when an input has a declared type, the child flow must still enforce business invariants and authorization checks. Do not treat data coming from a parent flow as unconditionally trusted just because it did not come directly from a form inside the child flow.
 
-## 6. Ánh xạ input trong subflow-state của flow cha
+## 6. Mapping Inputs in the Parent Flow's subflow-state
 
-Trong flow cha, `<subflow-state>` gọi flow con và ánh xạ từng input:
+In the parent flow, `<subflow-state>` calls the child flow and maps each input:
 
 ```xml
 <subflow-state id="pay" subflow="payment">
@@ -220,34 +220,34 @@ Trong flow cha, `<subflow-state>` gọi flow con và ánh xạ từng input:
 </subflow-state>
 ```
 
-Quy tắc đọc:
+How to read this:
 
-- `name` phải khớp tên input mà flow con khai báo.
-- `value` là biểu thức lấy dữ liệu từ ngữ cảnh flow cha.
-- Mỗi `<input>` truyền một giá trị vào flow con.
-- Các transition trong subflow-state chờ **event kết thúc của flow con**, không phải mọi event nội bộ trong view-state con.
+- `name` must match the input name declared by the child flow.
+- `value` is an expression pulling data from the parent flow's context.
+- Each `<input>` passes one value into the child flow.
+- Transitions in `subflow-state` wait for **child flow completion events**, not every internal event in child view-states.
 
-Không nên viết:
+Do not write:
 
 ```xml
-<!-- Sai hợp đồng: tên input không khớp khai báo ở flow con. -->
+<!-- Contract mismatch: input name does not match child flow declaration. -->
 <input name="total" value="flowScope.totalAmount"/>
 ```
 
-nếu flow con chỉ khai báo `<input name="amount" .../>`. Khi tên không khớp, input bắt buộc có thể không được cấp đúng và flow con có thể lỗi lúc khởi tạo hoặc không nhận được giá trị mong đợi.
+if the child flow only declares `<input name="amount" .../>`. When names do not match, required inputs may not be supplied properly and the child flow may fail on startup or miss expected values.
 
-### Input là tham chiếu hay bản sao?
+### Is Input a Reference or a Copy?
 
-Khi truyền một object mutable làm input, không nên giả định Web Flow luôn deep-copy object. Tùy biểu thức, kiểu dữ liệu và cách mapping, flow con có thể nhận cùng object reference. Nếu flow con sửa object đó, flow cha có thể quan sát thay đổi. Để tránh side effect khó đoán:
+When passing a mutable object as an input, do not assume Web Flow always deep-copies the object. Depending on the expression, data type, and mapping configuration, the child flow may receive the same object reference. If the child flow mutates that object, the parent flow may observe the changes. To avoid unpredictable side effects:
 
-- Ưu tiên truyền ID hoặc DTO input bất biến.
-- Nếu cần chỉnh sửa, tạo bản nháp riêng trong flow con.
-- Chỉ đưa kết quả cần thiết trở lại qua output.
-- Viết test để xác minh hành vi chia sẻ object nếu cố ý dùng chung reference.
+- Prefer passing IDs or immutable input DTOs.
+- If edits are needed, create a separate draft inside the child flow.
+- Return only necessary results via outputs.
+- Write tests to verify object-sharing behavior if sharing a reference intentionally.
 
-## 7. Khai báo output trong end-state của flow con
+## 7. Declaring Outputs in the Child Flow's end-state
 
-Một `end-state` có thể công bố dữ liệu trả về qua các phần tử `<output>`:
+An `end-state` can publish returned data through `<output>` elements:
 
 ```xml
 <end-state id="paymentApproved">
@@ -258,14 +258,14 @@ Một `end-state` có thể công bố dữ liệu trả về qua các phần t�
 </end-state>
 ```
 
-Khi flow con kết thúc tại state này:
+When the child flow ends at this state:
 
-- Event ID là `paymentApproved`.
-- Event attribute `paymentReference` chứa giá trị từ biểu thức đã khai báo.
-- Event attribute `approvedAt` chứa thời điểm xác nhận.
-- Flow cha có thể đọc các giá trị này trong transition xử lý event `paymentApproved`.
+- The event ID is `paymentApproved`.
+- Event attribute `paymentReference` holds the value from the declared expression.
+- Event attribute `approvedAt` holds the approval timestamp.
+- The parent flow can read these values in the transition handling the `paymentApproved` event.
 
-Một end-state khác có thể trả output khác:
+Another end-state can return different outputs:
 
 ```xml
 <end-state id="paymentDeclined">
@@ -278,13 +278,13 @@ Một end-state khác có thể trả output khác:
 <end-state id="paymentCancelled"/>
 ```
 
-`paymentCancelled` không khai báo output vì caller chỉ cần biết người dùng đã hủy. Không cần trả một chuỗi rỗng để thay cho output không tồn tại.
+`paymentCancelled` declares no outputs because the caller only needs to know the user cancelled. There is no need to return an empty string as a placeholder for an absent output.
 
-**Chọn output có chủ đích:** chỉ công bố dữ liệu mà flow cha cần. Không trả số thẻ, CVV, access token, stack trace, thông tin nội bộ của nhà cung cấp hoặc toàn bộ object thanh toán nếu chỉ cần một mã tham chiếu.
+**Choose outputs intentionally:** publish only the data the parent flow needs. Do not return card numbers, CVVs, access tokens, stack traces, internal provider details, or the entire payment object if only a reference code is needed.
 
-## 8. Output được nhận như event attributes ở flow cha
+## 8. Receiving Outputs as Event Attributes in the Parent Flow
 
-Giả sử flow con kết thúc bằng:
+Suppose the child flow terminates with:
 
 ```xml
 <end-state id="paymentApproved">
@@ -293,7 +293,7 @@ Giả sử flow con kết thúc bằng:
 </end-state>
 ```
 
-Flow cha khai báo transition tương ứng:
+The parent flow declares the matching transition:
 
 ```xml
 <subflow-state id="pay" subflow="payment">
@@ -307,14 +307,14 @@ Flow cha khai báo transition tương ứng:
 </subflow-state>
 ```
 
-Ở đây:
+Here:
 
-- `on="paymentApproved"` khớp ID end-state của flow con.
-- `currentEvent` là event kết quả đang được flow cha xử lý.
-- `currentEvent.attributes.paymentReference` lấy output có tên `paymentReference`.
-- `<set>` lưu output vào flow scope của flow cha để các state tiếp theo sử dụng.
+- `on="paymentApproved"` matches the child flow's end-state ID.
+- `currentEvent` is the result event currently being handled by the parent flow.
+- `currentEvent.attributes.paymentReference` retrieves the output named `paymentReference`.
+- `<set>` stores the output in the parent flow's flow scope for subsequent states to use.
 
-Có thể đọc nhiều output trong cùng transition:
+You can read multiple outputs in the same transition:
 
 ```xml
 <transition on="paymentApproved" to="completeOrder">
@@ -325,7 +325,7 @@ Có thể đọc nhiều output trong cùng transition:
 </transition>
 ```
 
-Hoặc dùng `<evaluate>` khi cần gọi logic chuyển đổi:
+Or use `<evaluate>` when transformation logic is needed:
 
 ```xml
 <transition on="paymentApproved" to="completeOrder">
@@ -334,15 +334,15 @@ Hoặc dùng `<evaluate>` khi cần gọi logic chuyển đổi:
 </transition>
 ```
 
-`paymentMapper` là bean do ứng dụng định nghĩa. Nếu dùng mapper, hãy kiểm tra output bắt buộc trước khi tạo receipt; không biến thiếu attribute thành một kết quả thành công giả.
+`paymentMapper` is an application-defined bean. If you use a mapper, validate required outputs before building the receipt; never turn missing attributes into a fake success result.
 
-### Output không tự động nằm trong flowScope của cha
+### Outputs Are Not Automatically Placed in the Parent's flowScope
 
-Một hiểu nhầm thường gặp là sau khi subflow kết thúc, mọi biến trong `flowScope` của nó được gộp vào flow cha. Điều này không phải hợp đồng nên dựa vào. **Chỉ các output được khai báo ở end-state** được công bố cho caller theo cách có chủ đích. Flow cha đọc event attributes và tự lưu những giá trị cần dùng.
+A common misconception is that after a subflow ends, all variables in its `flowScope` get merged into the parent flow. That is not a contract to rely on. **Only outputs declared on the end-state** are intentionally published to the caller. The parent flow reads the event attributes and explicitly saves whichever values it needs.
 
-## 9. Flow con hoàn chỉnh: thanh toán với nhiều kết quả
+## 9. Complete Child Flow: Payment with Multiple Outcomes
 
-Ví dụ `payment-flow.xml`. Các class `PaymentDraft`, `PaymentResult` và bean `paymentService` là thành phần ứng dụng cần cung cấp.
+Example `payment-flow.xml`. The `PaymentDraft`, `PaymentResult` classes and `paymentService` bean are application-supplied components.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -424,13 +424,13 @@ Ví dụ `payment-flow.xml`. Các class `PaymentDraft`, `PaymentResult` và bean
 </flow>
 ```
 
-Flow con có bốn kết quả công bố. Bên trong nó có hai view-state và một action-state, nhưng flow cha không cần biết các state đó. Caller chỉ nhận event khi flow con đi đến một trong các end-state.
+The child flow publishes four outcomes. Internally it has two view-states and an action-state, yet the parent flow does not need to know any of those states. The caller only receives an event when the child flow reaches one of its end-states.
 
-**Lưu ý về ví dụ:** expression gọi service được xuống dòng để dễ đọc; trong file XML thật, có thể viết biểu thức trên một dòng nếu parser/schema hoặc cấu hình expression language của phiên bản đang dùng yêu cầu. Phương thức service phải trả DTO có các property tương ứng và xử lý lỗi theo contract.
+**Note on the example:** the service call expression is wrapped across lines for readability; in a real XML file, you may write the expression on a single line if required by the parser/schema or expression language configuration of your version. The service method must return a DTO with the corresponding properties and handle errors per the contract.
 
-### Có thể dùng action-state trực tiếp thay vì decision-state không?
+### Can an action-state Be Used Directly Instead of decision-state?
 
-Có. Nếu action/service trả về một event đã phân loại, có thể dùng transition từ action-state tới end-state tương ứng. Ví dụ:
+Yes. If the action or service returns a pre-classified event, you can transition directly from the action-state to the corresponding end-state. For example:
 
 ```xml
 <action-state id="authorize">
@@ -440,11 +440,11 @@ Có. Nếu action/service trả về một event đã phân loại, có thể d�
 </action-state>
 ```
 
-Đây là **phương án thay thế**. Ví dụ chính chọn lưu `PaymentResult` rồi dùng decision-state để làm rõ việc phân loại kết quả. Chọn một mô hình nhất quán; không cần vừa phát event outcome từ action vừa phân loại lại cùng kết quả trong decision-state.
+This is an **alternative approach**. The main example stores `PaymentResult` and uses a `decision-state` to make result classification explicit. Pick one consistent model; there is no need to both emit outcome events from the action and re-classify the same result in a `decision-state`.
 
-## 10. Flow cha nhận event và output để tiếp tục đơn hàng
+## 10. Parent Flow Receiving Events and Outputs to Continue the Order
 
-Ví dụ `checkout-flow.xml`:
+Example `checkout-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -509,49 +509,49 @@ Ví dụ `checkout-flow.xml`:
 </flow>
 ```
 
-Cách hoạt động:
+How it works:
 
-1. `reviewOrder` nhận event `pay` và chuyển tới `subflow-state` `pay`.
-2. Web Flow tạo/khởi chạy flow con có ID `payment` trong registry.
-3. Các phần tử `<input>` lấy dữ liệu từ `flowScope.order` của cha và cấp cho input tương ứng ở flow con.
-4. Flow con xử lý giao diện và nghiệp vụ thanh toán.
-5. Khi flow con đi đến end-state, event ID của end-state được trả về `pay`.
-6. Transition của cha khớp event ID và đọc các output qua `currentEvent.attributes`.
-7. Flow cha lưu các output cần giữ vào `flowScope.order` hoặc biến khác rồi chuyển state.
+1. `reviewOrder` receives the `pay` event and transitions to `subflow-state` `pay`.
+2. Web Flow creates and launches the child flow with ID `payment` from the registry.
+3. The `<input>` elements extract data from the parent's `flowScope.order` and supply them to the child flow's inputs.
+4. The child flow handles the payment UI and business logic.
+5. When the child flow reaches an end-state, that end-state's event ID is returned to `pay`.
+6. The parent's transition matches the event ID and reads outputs via `currentEvent.attributes`.
+7. The parent flow saves the outputs it wants to keep into `flowScope.order` or other variables, then transitions states.
 
-Nếu flow con trả `paymentDeclined`, flow cha đi tới `paymentRejected`; nếu trả `paymentCancelled`, flow cha đi tới `cancelled`. Một event không có transition tương ứng sẽ không được xử lý theo nhánh mong muốn; hãy định nghĩa rõ tất cả outcome mà subflow có thể trả.
+If the child flow returns `paymentDeclined`, the parent moves to `paymentRejected`; if it returns `paymentCancelled`, the parent moves to `cancelled`. An event without a matching transition will not follow the expected branch; explicitly define transitions for every outcome the subflow can return.
 
-### Vì sao lưu output vào order trong flow cha?
+### Why Save Outputs into `order` in the Parent Flow?
 
-`paymentReference` là dữ liệu cần cho bước hoàn tất đơn và có thể cần hiển thị ở trang kết quả. `currentEvent.attributes` chỉ là nơi nhận dữ liệu của event hiện tại; lưu vào model cha làm cho state tiếp theo có một vị trí dữ liệu rõ ràng. Không cần sao chép mọi output nếu parent chỉ dùng nó một lần.
+`paymentReference` is needed for the order completion step and may need to be displayed on the result page. `currentEvent.attributes` only holds the payload for the current event; saving it into the parent's model gives subsequent states a clear data location. There is no need to copy every output if the parent only uses it once.
 
-## 11. Hợp đồng output: tên, kiểu, tính bắt buộc và dữ liệu an toàn
+## 11. Output Contract: Names, Types, Requiredness, and Safe Data
 
-Output là API giữa hai flow. Vì vậy cần thiết kế như một hợp đồng có version và được kiểm thử.
+Outputs are an API between two flows. Therefore, design them like a versioned and tested contract.
 
-| Output | Kiểu gợi ý | Có bắt buộc? | Mục đích |
+| Output | Suggested Type | Required? | Purpose |
 | --- | --- | --- | --- |
-| `paymentReference` | `String` | Có nếu approved | Tham chiếu giao dịch |
-| `approvedAt` | `Instant` hoặc kiểu thời gian phù hợp | Theo contract | Thời điểm xác nhận |
-| `publicMessage` | `String` | Có nếu declined | Thông điệp an toàn |
-| `retryAfterSeconds` | `Integer` | Có nếu retryable | Gợi ý thời gian chờ |
-| `internalProviderResponse` | Không công bố | Không | Dữ liệu nội bộ không cần cho caller |
+| `paymentReference` | `String` | Yes if approved | Transaction reference |
+| `approvedAt` | `Instant` or suitable time type | Per contract | Approval timestamp |
+| `publicMessage` | `String` | Yes if declined | Safe user message |
+| `retryAfterSeconds` | `Integer` | Yes if retryable | Suggested wait duration |
+| `internalProviderResponse` | Do not publish | No | Internal data unnecessary for callers |
 
-Một vài quy tắc:
+A few rules:
 
-- Dùng tên output ổn định, mô tả ý nghĩa thay vì chi tiết implementation.
-- Chỉ công bố output ở end-state cần nó; không bắt mọi end-state phải trả cùng một tập field.
-- Ghi rõ field nào bắt buộc cho mỗi event outcome.
-- Dùng DTO/kiểu dữ liệu có thể lưu/khôi phục theo cơ chế execution nếu output được giữ trong scope.
-- Không trả dữ liệu bí mật hoặc thông tin nội bộ của provider.
-- Nếu output là object mutable, quy định rõ ai sở hữu và ai được phép sửa.
-- Nếu contract thay đổi, cập nhật flow cha, flow con và test tương ứng cùng lúc.
+- Use stable output names that describe business meaning rather than implementation details.
+- Publish outputs only on the end-states that need them; do not force every end-state to return the same set of fields.
+- Document which fields are required for each event outcome.
+- Use DTOs/types compatible with the execution persistence/restoration mechanism if outputs are kept in scope.
+- Never return secrets or internal provider data.
+- If an output is a mutable object, specify who owns it and who may mutate it.
+- If the contract changes, update the parent flow, child flow, and tests together.
 
-### Output không có giá trị
+### Outputs Without a Value
 
-Nếu biểu thức output trả `null` hoặc output không được khai báo ở end-state, parent có thể không nhận được dữ liệu cần thiết. Đừng coi null là một giá trị thành công hợp lệ nếu contract yêu cầu payment reference.
+If an output expression evaluates to `null` or an output is omitted from the end-state, the parent may fail to receive essential data. Never treat null as a valid success value when the contract requires a payment reference.
 
-Có thể kiểm tra output trước khi gọi action hoàn tất đơn:
+You can validate outputs before calling the order-completion action:
 
 ```xml
 <transition on="paymentApproved" to="validatePaymentOutput">
@@ -566,120 +566,120 @@ Có thể kiểm tra output trước khi gọi action hoàn tất đơn:
 </decision-state>
 ```
 
-Đây là ví dụ kiểm tra phòng vệ. Trong thực tế, có thể xác thực kiểu và tính hợp lệ trong mapper/action thay vì rải điều kiện vào XML. Nếu thiếu output bắt buộc, cần xem đó là lỗi tích hợp/contract và log để điều tra, không tự tạo mã giao dịch giả.
+This is an example of defensive checking. In practice, you can validate types and validity inside a mapper or action instead of scattering conditions across XML. If a required output is missing, treat it as an integration/contract bug and log it for investigation rather than fabricating a dummy transaction code.
 
-## 12. Event kết quả không phải event nội bộ của flow con
+## 12. Result Events Are Not Internal Child Flow Events
 
-Giả sử flow con có:
+Suppose the child flow has:
 
-- `enterPayment` với event `confirm`.
-- `reviewPayment` với event `authorize`.
-- `authorize` action-state với event `success`.
+- `enterPayment` with event `confirm`.
+- `reviewPayment` with event `authorize`.
+- `authorize` action-state with event `success`.
 - End-state `paymentApproved`.
 
-Flow cha **không** nhận trực tiếp `confirm`, `authorize` hay `success`. Những event đó được xử lý bên trong flow con. Chỉ khi child đi tới end-state, event kết quả của subflow mới được trả cho caller.
+The parent flow **does not** directly receive `confirm`, `authorize`, or `success`. Those events are handled inside the child flow. Only when the child reaches an end-state is the subflow's result event returned to the caller.
 
-| Event hoặc state | Nơi xử lý | Flow cha nhìn thấy? |
+| Event or State | Where Handled | Visible to Parent Flow? |
 | --- | --- | --- |
-| `confirm` từ form payment | View-state trong child | Không |
-| `authorize` từ màn review | View-state trong child | Không |
-| `success` từ action-state child | Nội bộ child, dẫn tới decision | Không |
-| `paymentApproved` | End-state child | Có, như event kết quả |
-| `paymentDeclined` | End-state child | Có |
-| `paymentCancelled` | End-state child | Có |
+| `confirm` from payment form | View-state inside child | No |
+| `authorize` from review screen | View-state inside child | No |
+| `success` from child action-state | Internal to child, leads to decision | No |
+| `paymentApproved` | Child end-state | Yes, as result event |
+| `paymentDeclined` | Child end-state | Yes |
+| `paymentCancelled` | Child end-state | Yes |
 
-Không nên viết transition trong parent `on="confirm"` với kỳ vọng nó bắt nút xác nhận của child. Parent chỉ xử lý các outcome được child công bố. Cách phân tầng này giúp flow cha không phụ thuộc vào cách child bố trí view hoặc tên event nội bộ.
+Do not write `on="confirm"` transitions in the parent expecting them to catch the child's confirm button. The parent only handles outcomes published by the child. This layering keeps the parent flow decoupled from the child's view layout or internal event names.
 
-## 13. Phân biệt outcome nghiệp vụ với exception kỹ thuật
+## 13. Distinguishing Business Outcomes from Technical Exceptions
 
-Một flow con có thể kết thúc theo kết quả nghiệp vụ đã định nghĩa:
+A child flow can terminate with well-defined business outcomes:
 
-- Thanh toán được chấp nhận.
-- Thanh toán bị từ chối.
-- Người dùng hủy.
-- Dịch vụ đang tạm thời không sẵn sàng nhưng đã được phân loại.
+- Payment approved.
+- Payment declined.
+- User cancelled.
+- Service temporarily unavailable, already categorized.
 
-Các trường hợp này có thể là end-state/outcome rõ ràng. Trong khi đó, exception chưa xử lý như lỗi cấu hình, bug hoặc lỗi hạ tầng không nên tự động biến thành `paymentDeclined`.
+These cases can be explicit end-states/outcomes. Meanwhile, unhandled exceptions such as configuration bugs or infrastructure failures should not automatically turn into `paymentDeclined`.
 
-| Tình huống | Cách biểu diễn phù hợp |
+| Scenario | Appropriate Representation |
 | --- | --- |
-| Nhà cung cấp từ chối thẻ theo kết quả nghiệp vụ | End-state `paymentDeclined` |
-| Người dùng bấm Hủy | End-state `paymentCancelled` |
-| Provider timeout nhưng có chính sách retry an toàn | Outcome `paymentTemporarilyUnavailable` nếu service đã phân loại |
-| Timeout sau khi provider có thể đã thu tiền | Trạng thái chưa xác định; tra cứu theo idempotency key trước khi retry |
-| Lỗi cấu hình bean hoặc `NullPointerException` | Exception handling/ghi log; không giả thành decline |
-| Input amount không hợp lệ | Validation hoặc lỗi hợp đồng input trước khi authorize |
+| Provider declines card per business rules | End-state `paymentDeclined` |
+| User clicks Cancel | End-state `paymentCancelled` |
+| Provider times out with a safe retry policy | Outcome `paymentTemporarilyUnavailable` if categorized by service |
+| Timeout after provider may have captured funds | Indeterminate state; look up by idempotency key before retrying |
+| Bean configuration error or `NullPointerException` | Exception handling/logging; do not disguise as a decline |
+| Invalid input amount | Validation or input contract error before authorizing |
 
-Không bắt mọi exception rồi chuyển thành end-state “paymentDeclined”. Việc đó che giấu lỗi kỹ thuật và khiến flow cha đưa ra thông báo sai. Nếu child cần chuyển lỗi đã phân loại thành outcome, hãy bắt đúng loại exception và bảo đảm service đã xác định trạng thái giao dịch.
+Do not catch every exception and route to an end-state named `paymentDeclined`. Doing so hides technical errors and causes the parent flow to display misleading messages. If the child needs to convert categorized errors into an outcome, catch only the specific exception types and ensure the service has determined transaction status.
 
-### Kết quả chưa xác định sau timeout
+### Indeterminate Results After Timeouts
 
-Đặc biệt với thanh toán, timeout không đồng nghĩa giao dịch chưa được xử lý. Nếu provider đã thu tiền nhưng response bị mất, retry bằng một idempotency key mới có thể thu tiền lần thứ hai.
+Especially with payments, a timeout does not mean the transaction was never processed. If the provider already charged the card but the response was lost, retrying with a new idempotency key could charge the customer twice.
 
-Thiết kế an toàn:
+Safe design:
 
-1. Flow cha truyền một mã yêu cầu logic ổn định vào child.
-2. Child giữ mã đó qua các lần thử.
-3. Payment service gửi cùng idempotency key tới provider nếu provider hỗ trợ.
-4. Khi retry, service tra cứu kết quả trước hoặc lặp lại cùng key theo contract.
-5. Chỉ trả `paymentApproved` khi có bằng chứng kết quả thành công.
-6. Nếu chưa thể xác định, trả trạng thái phục hồi phù hợp hoặc để exception handler xử lý; không tuyên bố đã từ chối.
+1. The parent flow passes a stable logical request ID into the child.
+2. The child preserves that ID across attempts.
+3. The payment service sends the same idempotency key to the provider if supported.
+4. On retry, the service queries the prior result or replays the same key per contract.
+5. Only return `paymentApproved` when there is verified evidence of success.
+6. If still indeterminate, return an appropriate recovery state or let an exception handler handle it; do not falsely claim it was declined.
 
-## 14. Scope của flow cha và flow con sau khi subflow kết thúc
+## 14. Scopes of Parent and Child Flows After the Subflow Ends
 
-Flow cha và flow con có execution context riêng. Dữ liệu nội bộ child không tự động trở thành dữ liệu parent.
+Parent and child flows have separate execution contexts. Child-internal data does not automatically become parent data.
 
-| Dữ liệu | Nơi lưu trong lúc child chạy | Sau khi child kết thúc |
+| Data | Where Stored While Child Runs | After Child Ends |
 | --- | --- | --- |
-| `paymentDraft` | Flow scope của child | Không truy cập trực tiếp như model đang hoạt động của parent |
-| `paymentResult` | Flow scope của child | Chỉ giá trị được khai báo trong output được công bố qua event |
-| `orderId`, `amount` | Input của child | Parent vẫn giữ dữ liệu gốc của nó |
-| `paymentReference` | Output event attribute | Parent có thể copy vào flow scope của mình |
-| `order` | Flow scope của parent | Vẫn tồn tại khi parent tiếp tục |
-| Payment record đã commit | Database/provider | Tồn tại ngoài cả hai flow |
+| `paymentDraft` | Child's flow scope | Not directly accessible as an active parent model |
+| `paymentResult` | Child's flow scope | Only values declared as outputs are exposed via the event |
+| `orderId`, `amount` | Child's inputs | Parent still retains its original data |
+| `paymentReference` | Output event attribute | Parent can copy it into its own flow scope |
+| `order` | Parent's flow scope | Remains available as parent continues |
+| Committed payment record | Database/provider | Persists outside both flows |
 
-Nếu child cần chia sẻ dữ liệu với flow cha/con theo một conversation rộng hơn, có thể cân nhắc `conversationScope` khi đúng mô hình. Nhưng **input/output tường minh thường dễ kiểm thử và ít phụ thuộc hơn** cho hợp đồng giữa hai flow. Đừng sử dụng conversation scope như cách chia sẻ mọi biến mà không xác định ai sở hữu dữ liệu.
+If the child needs to share data with parent/child flows across a broader conversation, `conversationScope` can be considered when it fits the model. However, **explicit inputs/outputs are usually easier to test and less coupled** for a contract between two flows. Never use conversation scope as a dumping ground for variables without clear ownership.
 
-### Đối tượng output có mutable không?
+### Are Output Objects Mutable?
 
-Nếu output trả một DTO mutable, parent và child có thể cùng tham chiếu tới object đó tùy cách mapping. Một DTO bất biến hoặc một bản sao dữ liệu đơn giản giúp giảm rủi ro parent vô tình sửa kết quả mà child đã tạo. Đặc biệt không đưa entity JPA đang gắn persistence context, connection hoặc resource đang mở qua ranh giới subflow.
+If an output returns a mutable DTO, parent and child may reference the same object depending on how mapping works. An immutable DTO or a simple data copy reduces the risk of the parent accidentally mutating results produced by the child. In particular, never pass a JPA entity attached to a persistence context, a connection, or an open resource across a subflow boundary.
 
-## 15. Flow lồng nhau và hợp đồng nhiều tầng
+## 15. Nested Flows and Multi-Layer Contracts
 
-Flow cha có thể gọi flow con, và flow con có thể tiếp tục gọi một subflow khác. Ví dụ:
+A parent flow can call a child flow, and the child flow can in turn call another subflow. For example:
 
 ```mermaid
 flowchart TD
     A["checkout"] --> B["payment"]
     B --> C["verifyIdentity"]
     C --> D["End-state verified"]
-    D --> E["payment tiếp tục authorize"]
+    D --> E["payment continues authorization"]
     E --> F["paymentApproved + paymentReference"]
-    F --> G["checkout nhận event và output"]
+    F --> G["checkout receives event and output"]
     G --> H["completeOrder"]
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `verifyIdentity` trả outcome và output cho `payment`.
-- `payment` dùng kết quả xác minh để quyết định có tiếp tục authorize không.
-- Khi `payment` kết thúc, `checkout` chỉ nhận contract mà `payment` công bố.
-- Output của flow cháu không tự nhảy qua hai ranh giới để xuất hiện trong flow ông. Mỗi tầng cần nhận rồi công bố lại những giá trị mà caller tiếp theo cần.
+- `verifyIdentity` returns an outcome and outputs to `payment`.
+- `payment` uses the verification result to decide whether to proceed with authorization.
+- When `payment` finishes, `checkout` only sees the contract published by `payment`.
+- Outputs from a grandchild flow do not automatically jump across two boundaries into the grandparent flow. Each layer must receive and re-publish any values needed by the next caller.
 
-Ví dụ, nếu `verifyIdentity` trả `identityVerified` với output `verificationId`, flow `payment` có thể lưu nó trong scope của mình. Nếu `checkout` cũng cần biết verificationId, `payment` phải đưa giá trị đó vào output của end-state thích hợp. Điều này giữ mỗi flow có API rõ ràng.
+For example, if `verifyIdentity` returns `identityVerified` with output `verificationId`, the `payment` flow can store it in its own scope. If `checkout` also needs `verificationId`, `payment` must include that value in the output of the appropriate end-state. This keeps each flow's API clean.
 
-### Tránh để flow cha phụ thuộc chi tiết nội bộ
+### Avoid Letting the Parent Depend on Child Internal Details
 
-Không để parent kiểm tra `paymentDraft.methodToken` hoặc state ID `enterPayment` của child. Nếu child thay giao diện hoặc cách xác thực, caller không nên phải sửa. Parent chỉ dựa vào:
+Do not let the parent inspect `paymentDraft.methodToken` or the child's `enterPayment` state ID. If the child changes its UI or authentication mechanism, callers should not have to change. The parent should rely solely on:
 
-- Input được công bố.
-- Các event kết quả được công bố.
-- Các output attribute được công bố trên từng event.
-- Quy tắc bảo đảm về tính nhất quán của kết quả.
+- Published inputs.
+- Published result events.
+- Published output attributes on each event.
+- Result consistency guarantees.
 
-## 16. Xử lý nhiều output và nhiều nhánh trong flow cha
+## 16. Handling Multiple Outputs and Multiple Branches in the Parent Flow
 
-Một subflow có thể có nhiều end-state, mỗi state trả tập output riêng. Parent phải định nghĩa transition cho từng outcome mà caller cần xử lý.
+A subflow can have several end-states, each returning its own set of outputs. The parent must define transitions for every outcome the caller needs to handle.
 
 ```xml
 <subflow-state id="pay" subflow="payment">
@@ -708,50 +708,50 @@ Một subflow có thể có nhiều end-state, mỗi state trả tập output ri
 </subflow-state>
 ```
 
-Không nên dùng một transition chung cho mọi outcome nếu các nhánh cần xử lý khác nhau. Ví dụ, `paymentDeclined` có thể cho đổi phương thức, `paymentCancelled` có thể hủy checkout, còn `paymentTemporarilyUnavailable` cần thông báo chờ và retry có kiểm soát.
+Do not use a single catch-all transition for every outcome when branches require different behavior. For example, `paymentDeclined` may allow choosing another method, `paymentCancelled` may cancel checkout, and `paymentTemporarilyUnavailable` needs a wait message and controlled retry.
 
-Nếu một outcome không cần output, transition không phải đọc attribute. Nếu output bắt buộc bị thiếu, hãy đưa execution vào nhánh lỗi tích hợp hoặc handler có log rõ ràng.
+If an outcome requires no outputs, the transition does not need to read any attributes. If a required output is missing, route execution to an integration error branch or handler with clear logging.
 
-## 17. Bảo mật, transaction và dữ liệu nhạy cảm
+## 17. Security, Transactions, and Sensitive Data
 
-Output từ child là dữ liệu server-side, nhưng vẫn phải tuân thủ nguyên tắc bảo mật:
+Outputs from a child flow are server-side data, yet they must still follow security principles:
 
-- **Input:** không tin dữ liệu chỉ vì flow cha truyền vào. Child/service cần kiểm tra amount, order ownership, currency và quyền thanh toán.
-- **Output:** chỉ trả mã tham chiếu, trạng thái và thông tin caller cần. Không đưa token thanh toán, số thẻ đầy đủ, CVV hoặc raw provider response vào event attributes.
-- **Authorization:** service kiểm tra người dùng có quyền thao tác trên order được truyền vào.
-- **Transaction:** ranh giới transaction của child/service phải được thiết kế rõ; việc child kết thúc không tự đảm bảo các side effect bên ngoài đã commit theo cùng một transaction với parent.
-- **Idempotency:** retry/re-enter subflow không được tạo giao dịch trùng. Giữ request ID ổn định cho cùng một yêu cầu logic.
-- **Logging:** log event ID, correlation ID và loại lỗi; tránh log thông tin thanh toán nhạy cảm.
-- **Output rendering:** escape dữ liệu hiển thị ở JSP/Facelets và không đưa nội dung provider chưa tin cậy thẳng vào HTML.
+- **Inputs:** do not trust data merely because the parent flow passed it. The child/service must validate amount, order ownership, currency, and payment authorization.
+- **Outputs:** return only reference codes, statuses, and data the caller needs. Never put payment tokens, full card numbers, CVVs, or raw provider responses into event attributes.
+- **Authorization:** services verify the user has permission to operate on the passed order.
+- **Transactions:** transaction boundaries for child/services must be designed explicitly; a child ending does not automatically guarantee external side effects committed in the same transaction as the parent.
+- **Idempotency:** retrying or re-entering a subflow must not create duplicate charges. Keep request IDs stable for the same logical request.
+- **Logging:** log event IDs, correlation IDs, and error categories; avoid logging sensitive payment details.
+- **Output rendering:** escape displayed data in JSP/Facelets and never inject untrusted provider content directly into HTML.
 
-Đặc biệt, parent không nên đánh dấu đơn hàng hoàn tất chỉ vì nhận event có tên `paymentApproved` nếu output bắt buộc như `paymentReference` thiếu hoặc service hoàn tất đơn chưa thành công. Hãy xác minh contract ở điểm nhận.
+In particular, the parent should never mark an order complete solely because it received an event named `paymentApproved` if a required output like `paymentReference` is missing or the order completion service has not succeeded. Verify the contract at the receiving point.
 
-## 18. Kiểm thử hợp đồng input/output/outcome
+## 18. Testing the Input/Output/Outcome Contract
 
-Kiểm thử cần xác nhận cả **event ID** lẫn **attributes**. Chỉ assert parent đã tới state `completeOrder` chưa chứng minh mã tham chiếu được truyền đúng.
+Tests must verify both the **event ID** and the **attributes**. Simply asserting that the parent reached `completeOrder` does not prove the reference code was passed properly.
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T1 | Registry nạp parent và child | ID `checkout` và `payment` tồn tại |
-| T2 | Parent gọi `pay` | Child nhận đúng `orderId`, `amount`, `currency` |
-| T3 | Child đi tới `paymentApproved` | Parent nhận event ID đúng |
-| T4 | Approved có output | `currentEvent.attributes.paymentReference` có giá trị |
-| T5 | Parent lưu output | `flowScope.order.paymentReference` đúng |
-| T6 | Child đi tới `paymentDeclined` | Parent đi tới `paymentRejected` |
-| T7 | Declined có public message | Parent nhận đúng message an toàn |
-| T8 | Người dùng hủy child | Parent xử lý `paymentCancelled` |
-| T9 | Child trả retryable | Parent hiển thị hướng retry |
-| T10 | End-state thiếu output bắt buộc | Không hoàn tất đơn giả; phát hiện lỗi contract |
-| T11 | Tên output ở parent sai | Test phát hiện attribute không có |
-| T12 | Child không kết thúc | Parent vẫn ở subflow-state, không nhận outcome sớm |
-| T13 | Exception không dự kiến trong child | Đi theo exception handling, không giả thành decline |
-| T14 | Input amount sai/âm | Bị từ chối ở validation/service |
-| T15 | Retry cùng yêu cầu thanh toán | Không thu tiền/ghi giao dịch hai lần |
-| T16 | Hai parent execution khác nhau | Input/output không bị trộn |
-| T17 | Output chứa dữ liệu nhạy cảm | Không công bố field ngoài contract |
-| T18 | Flow con lồng thêm flow cháu | Output chỉ truyền qua từng tầng đã khai báo |
+| T1 | Registry loads parent and child | IDs `checkout` and `payment` exist |
+| T2 | Parent invokes `pay` | Child receives accurate `orderId`, `amount`, `currency` |
+| T3 | Child reaches `paymentApproved` | Parent receives the right event ID |
+| T4 | Approved includes output | `currentEvent.attributes.paymentReference` has value |
+| T5 | Parent saves output | `flowScope.order.paymentReference` is accurate |
+| T6 | Child reaches `paymentDeclined` | Parent transitions to `paymentRejected` |
+| T7 | Declined includes public message | Parent receives the right safe message |
+| T8 | User cancels child | Parent handles `paymentCancelled` |
+| T9 | Child returns retryable | Parent shows retry instructions |
+| T10 | End-state missing required output | Does not falsely complete order; contract error caught |
+| T11 | Wrong output name in parent | Test catches missing attribute |
+| T12 | Child has not finished | Parent stays at subflow-state, receives no premature outcome |
+| T13 | Unexpected exception in child | Follows exception handling, not disguised as decline |
+| T14 | Invalid/negative input amount | Rejected by validation/service |
+| T15 | Retrying same payment request | Does not charge or record transaction twice |
+| T16 | Two distinct parent executions | Inputs/outputs do not leak across runs |
+| T17 | Output contains sensitive data | Fields outside contract are not published |
+| T18 | Child nests grandchild flow | Outputs propagate only through explicitly declared layers |
 
-### Pseudocode kiểm thử flow cha
+### Parent Flow Testing Pseudocode
 
 ```text
 startFlow("checkout")
@@ -773,101 +773,101 @@ completeChildAt("paymentApproved")
   -> parentFlowScope.approvedAt == fixedInstant
 ```
 
-Đây là pseudocode mô tả assertion, không phải API test chạy trực tiếp. Có thể dùng test support của Spring Web Flow để khởi chạy parent flow, điều khiển subflow/event và kiểm tra scope. Với service thanh toán, cần unit/integration test riêng cho transaction, idempotency và việc không lộ dữ liệu nhạy cảm.
+This is pseudocode describing assertions, not a runnable test API. You can use Spring Web Flow's test support to launch the parent flow, drive subflows/events, and inspect scopes. For payment services, write dedicated unit/integration tests for transactions, idempotency, and ensuring sensitive data is not exposed.
 
-### Kiểm thử trực tiếp end-state output
+### Directly Testing End-State Outputs
 
-Một test child flow nên xác minh:
+A child flow test should verify:
 
-1. Input được nhận đúng tên và kiểu.
-2. Action tạo kết quả có trạng thái approved.
-3. Flow con đi tới `paymentApproved`.
-4. End-state công bố `paymentReference` và `approvedAt`.
-5. Parent transition đọc đúng tên output.
-6. Khi kết quả declined, end-state khác không vô tình trả output approved.
-7. Khi thiếu giá trị bắt buộc, test phát hiện thay vì chấp nhận null.
+1. Inputs are received with the right names and types.
+2. Actions produce a result with an approved status.
+3. The child flow reaches `paymentApproved`.
+4. The end-state publishes `paymentReference` and `approvedAt`.
+5. The parent transition reads the exact output names.
+6. When declined, other end-states do not accidentally emit approved outputs.
+7. When a required value is missing, the test fails rather than accepting null.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhầm event ID với output name | Parent transition không khớp outcome | Event ID lấy từ end-state ID |
-| Khai báo output ở view-state thay vì end-state | Caller không nhận được output theo contract mong muốn | Khai báo `<output>` tại end-state |
-| Flow cha không khai báo transition cho một end-state | Outcome không có nhánh xử lý | Liệt kê mọi end-state công khai và định nghĩa transition |
-| Input name không trùng tên ở child | Child thiếu dữ liệu hoặc lỗi khởi chạy | Đối chiếu `<input>` hai phía |
-| Đọc `paymentReference` trực tiếp như biến parent | Giá trị không tồn tại trong scope của parent | Đọc `currentEvent.attributes.paymentReference` |
-| Nghĩ mọi flowScope của child tự gộp vào parent | Parent phụ thuộc dữ liệu nội bộ child | Chỉ dùng end-state output |
-| Output null nhưng parent vẫn hoàn tất | Dữ liệu giao dịch thiếu | Kiểm tra output bắt buộc trước khi hoàn tất |
-| Truyền object mutable và sửa trong child | Parent bị side effect ngoài dự kiến | Dùng DTO/ID và output tường minh |
-| Dùng event nội bộ child trong parent | Parent không nhận event đó | Chỉ transition theo end-state outcome |
-| Bắt mọi exception thành paymentDeclined | Che lỗi hạ tầng/bug, thông báo sai | Phân loại exception và outcome riêng |
-| Retry tạo request ID mới | Có thể tạo giao dịch trùng | Giữ idempotency key ổn định |
-| Output chứa provider response thô | Lộ dữ liệu nội bộ/nhạy cảm | Dùng DTO công khai tối thiểu |
+| Confusing event ID with output name | Parent transition fails to match outcome | Event ID comes from the `end-state` ID |
+| Declaring output on view-state instead of end-state | Caller never receives expected contract output | Declare `<output>` on the `end-state` |
+| Parent omits transition for an end-state | Outcome has no handling branch | List all public end-states and define transitions |
+| Input name does not match child name | Child lacks data or fails on startup | Reconcile `<input>` on both sides |
+| Reading `paymentReference` directly as a parent variable | Value does not exist in parent scope | Read `currentEvent.attributes.paymentReference` |
+| Assuming child's `flowScope` merges into parent | Parent couples to child internals | Use only end-state outputs |
+| Output is null yet parent still completes | Transaction data is missing | Validate required outputs before completing |
+| Passing mutable object and modifying it in child | Unexpected side effects in parent | Use DTOs/IDs and explicit outputs |
+| Handling internal child events in parent | Parent never receives those events | Transition only on end-state outcomes |
+| Catching all exceptions as `paymentDeclined` | Hides infrastructure bugs, shows wrong message | Separate exception handling from outcomes |
+| Retries generate new request IDs | Risk of duplicate charges | Keep idempotency key stable |
+| Outputs contain raw provider responses | Leaks internal/sensitive data | Use minimal public DTOs |
 
-### Chẩn đoán theo thứ tự
+### Diagnostic Checklist in Order
 
-Khi parent không nhận được kết quả mong đợi, hãy kiểm tra:
+When the parent does not receive the expected result, check:
 
-1. Flow con đã được registry đăng ký với đúng ID chưa?
-2. `subflow="..."` có trùng ID đó không?
-3. Input name và type hai phía có khớp không?
-4. Flow con có thực sự đi tới end-state không?
-5. End-state ID có trùng `transition on` của parent không?
-6. Output được khai báo ở end-state nào?
-7. Tên attribute mà parent đọc có trùng `<output name>` không?
-8. Transition action có lưu giá trị vào scope của parent không?
-9. Output có null hoặc sai kiểu không?
-10. Lỗi có phải exception kỹ thuật thay vì outcome nghiệp vụ không?
+1. Is the child flow registered in the registry under the right ID?
+2. Does `subflow="..."` match that ID?
+3. Do input names and types match on both sides?
+4. Did the child flow actually reach an end-state?
+5. Does the end-state ID match the parent's `transition on`?
+6. On which end-state was the output declared?
+7. Does the attribute name read by the parent match `<output name>`?
+8. Did the transition action save the value into the parent's scope?
+9. Is the output null or the wrong type?
+10. Is the failure a technical exception rather than a business outcome?
 
-## 20. Bài thực hành: flow con xác minh địa chỉ giao hàng
+## 20. Practice Exercise: Shipping Address Verification Child Flow
 
-Hãy xây dựng flow cha `checkout` gọi flow con `addressVerification` trước khi tạo vận đơn.
+Build a `checkout` parent flow that calls an `addressVerification` child flow before creating a shipment.
 
-**Input của flow con:**
+**Child flow inputs:**
 
-- `orderId`: mã đơn hàng.
-- `postalCode`: mã bưu chính người dùng đã nhập.
-- `addressDraft`: DTO địa chỉ cần xác minh, nếu contract yêu cầu.
+- `orderId`: order identifier.
+- `postalCode`: postal code entered by the user.
+- `addressDraft`: address DTO to verify, if required by the contract.
 
-**Các end-state của flow con:**
+**Child flow end-states:**
 
-| End-state | Ý nghĩa | Output |
+| End-State | Meaning | Output |
 | --- | --- | --- |
-| `addressVerified` | Địa chỉ được xác minh | `normalizedAddress`, `verificationId` |
-| `addressRejected` | Địa chỉ không hợp lệ/không phục vụ | `publicMessage` |
-| `addressCancelled` | Người dùng hủy | Không bắt buộc |
-| `verificationUnavailable` | Dịch vụ xác minh tạm thời không khả dụng | `retryAfterSeconds` |
+| `addressVerified` | Address verified | `normalizedAddress`, `verificationId` |
+| `addressRejected` | Address invalid / unserviceable | `publicMessage` |
+| `addressCancelled` | User cancelled | None required |
+| `verificationUnavailable` | Verification service temporarily unavailable | `retryAfterSeconds` |
 
-Flow cha cần:
+The parent flow needs to:
 
-1. Truyền input qua `<subflow-state>`.
-2. Chờ event ID kết quả từ flow con.
-3. Khi `addressVerified`, đọc `currentEvent.attributes.normalizedAddress` và `verificationId`, lưu vào flow scope cha.
-4. Khi `addressRejected`, hiển thị lý do an toàn và cho sửa địa chỉ.
-5. Khi `addressCancelled`, quay lại bước phù hợp.
-6. Khi `verificationUnavailable`, hiển thị hướng retry có giới hạn.
-7. Chỉ tạo vận đơn sau khi service kiểm tra lại địa chỉ và quyền truy cập.
-8. Kiểm thử trường hợp output thiếu, input sai tên, execution hết hạn và hai checkout chạy song song.
+1. Pass inputs via `<subflow-state>`.
+2. Wait for the result event ID from the child flow.
+3. On `addressVerified`, read `currentEvent.attributes.normalizedAddress` and `verificationId` and store them in the parent's flow scope.
+4. On `addressRejected`, display a safe reason and allow editing the address.
+5. On `addressCancelled`, return to the appropriate step.
+6. On `verificationUnavailable`, show bounded retry instructions.
+7. Only create the shipment after the service re-validates the address and access permissions.
+8. Test missing output, mismatched input name, expired execution, and two concurrent checkouts.
 
-Đầu ra mong đợi gồm sơ đồ parent/child, flow XML hai phía, bảng input/output/outcome, mã DTO/action, và test xác nhận cả event lẫn attributes.
+Expected deliverables include a parent/child diagram, flow XML for both sides, an input/output/outcome table, DTO/action code, and tests verifying both events and attributes.
 
-## 21. Checklist trước khi hoàn tất
+## 21. Pre-Completion Checklist
 
-- [ ] Flow con được đăng ký trong registry với ID ổn định.
-- [ ] `subflow-state` tham chiếu đúng ID flow con.
-- [ ] Input được khai báo ở root flow con.
-- [ ] Mapping `<input>` ở parent có đúng tên và biểu thức nguồn.
-- [ ] Flow con kiểm tra input và quyền ở tầng thích hợp.
-- [ ] Mỗi kết quả công khai có end-state riêng với ID rõ nghĩa.
-- [ ] Output được khai báo trong đúng end-state.
-- [ ] Parent transition `on` khớp ID end-state.
-- [ ] Parent đọc output qua `currentEvent.attributes`.
-- [ ] Output cần dùng sau transition được lưu vào scope của parent.
-- [ ] Không giả định scope nội bộ child tự động gộp vào parent.
-- [ ] Các nhánh declined/cancelled/retryable được xử lý riêng.
-- [ ] Exception không dự kiến không bị giả thành outcome nghiệp vụ.
-- [ ] Output không chứa thông tin nhạy cảm hoặc dữ liệu nội bộ không cần thiết.
-- [ ] Retry dùng cùng idempotency key cho cùng yêu cầu logic.
-- [ ] Có test input mapping, event ID, output attributes, null output và exception.
+- [ ] Child flow is registered in the registry with a stable ID.
+- [ ] `subflow-state` references the exact child flow ID.
+- [ ] Inputs are declared at the root of the child flow.
+- [ ] Parent `<input>` mappings have matching names and source expressions.
+- [ ] Child flow validates inputs and permissions at the appropriate layer.
+- [ ] Each public result has its own end-state with a meaningful ID.
+- [ ] Outputs are declared in the appropriate end-state.
+- [ ] Parent `transition on` matches the end-state ID.
+- [ ] Parent reads outputs via `currentEvent.attributes`.
+- [ ] Outputs needed beyond the transition are saved into the parent's scope.
+- [ ] No assumption that child internal scope automatically merges into parent.
+- [ ] Declined/cancelled/retryable branches are handled separately.
+- [ ] Unexpected exceptions are not disguised as business outcomes.
+- [ ] Outputs contain no sensitive information or unnecessary internal data.
+- [ ] Retries use the same idempotency key for the same logical request.
+- [ ] Tests cover input mapping, event IDs, output attributes, null outputs, and exceptions.
 
-**Kết luận:** giao tiếp giữa flow cha và flow con trong Spring Web Flow nên được thiết kế như một hợp đồng tường minh. **Input** cho biết child cần gì; **end-state ID** cho biết child kết thúc theo kết quả nào; **end-state output** mang dữ liệu kết quả về dưới dạng event attributes; và **transition của parent** quyết định cách tiếp tục. Khi các phần này được đặt tên nhất quán và kiểm thử ở cả hai phía, subflow có thể tái sử dụng mà không khiến flow cha phụ thuộc vào state hoặc biến nội bộ của flow con.
+**Conclusion:** communication between a parent flow and a child flow in Spring Web Flow should be designed as an explicit contract. **Inputs** state what the child needs; **end-state IDs** state which outcome the child finished with; **end-state outputs** carry result data back as event attributes; and **parent transitions** decide how to continue. When these parts are consistently named and tested on both sides, subflows can be reused without coupling parent flows to the child's internal states or variables.

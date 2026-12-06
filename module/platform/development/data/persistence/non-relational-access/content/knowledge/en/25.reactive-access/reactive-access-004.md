@@ -1,37 +1,37 @@
-# Thời điểm lời gọi thực sự được thực thi và nguy cơ đăng ký xử lý nhiều lần
+# When Calls Actually Execute and the Risk of Multiple Subscriptions
 
-## 1. Một lệnh ghi nhưng hai lần tác động: chuyện gì đã xảy ra?
+## 1. One Write Command, Two Effects: What Happened?
 
-Giả sử Java Order Service nhận sự kiện `OrderPaid` và lưu một dòng timeline vào MongoDB bằng một API reactive. Lập trình viên muốn log kết quả nên tự gọi `subscribe()`, sau đó trả chính `Mono` đó cho Spring WebFlux:
+Suppose a Java Order Service receives an `OrderPaid` event and persists a timeline entry to MongoDB using a reactive API. The developer wants to log the result, so they manually call `subscribe()`, and then return that same `Mono` to Spring WebFlux:
 
 ~~~java
-// PHẢN VÍ DỤ: không dùng trong một handler ghi thực tế.
+// ANTI-PATTERN: never use in a real write handler.
 Mono<OrderEvent> write = reactiveMongoTemplate.insert(event);
 write.subscribe(saved -> log.info("Inserted {}", saved.getEventId()));
 return write;
 ~~~
 
-Nếu nguồn `write` là **cold publisher**, lời gọi `subscribe()` trong handler tạo **một subscription**; khi WebFlux xử lý response, framework tạo **subscription khác**. Vì mỗi subscription có thể khởi chạy một thao tác insert mới, ứng dụng có thể cố ghi **hai lần** dù mã nguồn chỉ thấy một lời gọi `insert(event)`.
+If the `write` source is a **cold publisher**, calling `subscribe()` in the handler creates **one subscription**; when WebFlux processes the response, the framework creates **another subscription**. Because each subscription can launch a new insert operation, the application may attempt to write **twice** even though the source code shows only one `insert(event)` call.
 
-Nếu có unique constraint trên `eventId`, một lần ghi có thể thành công và lần còn lại nhận duplicate-key error. Nếu không có identity ổn định, có thể phát sinh hai bản ghi. Nếu thay lệnh insert bằng tăng counter Redis, cả hai subscriptions có thể **tăng số đếm hai lần** mà không phát hiện bằng duplicate key.
+If there is a unique constraint on `eventId`, one write may succeed while the other receives a duplicate-key error. Without a stable identity, two records may be inserted. If the insert were instead a Redis counter increment, both subscriptions could **increment the counter twice** with no duplicate-key error to warn you.
 
-**Vấn đề không phải “Reactor tự lỗi”**, mà là hợp đồng thực thi của pipeline: *khi nào tạo mô tả công việc, khi nào đăng ký một người tiêu thụ, và mỗi lần đăng ký có kích hoạt lại I/O hay không?*
+**The problem is not that "Reactor is buggy"**, but the pipeline's execution contract: *when is the work description assembled, when is a consumer subscribed, and does each subscription re-trigger I/O?*
 
-Bài thuộc chương **Bất đồng bộ và phản ứng** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát cách ứng dụng Java truy cập NoSQL theo mô hình document, key–value, wide-column và graph, thực hành MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá driver, truy vấn, nhất quán, giao dịch, mở rộng và xử lý lỗi. Ở đây trọng tâm là **thời điểm thực thi và số lần thực thi** khi dùng `Mono`, `Flux`, `CompletionStage` hoặc reactive driver; không coi reactive là sự đảm bảo giao dịch hay exactly-once.
+This lesson belongs to the **Asynchronous and Reactive** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module explores how Java applications access NoSQL across document, key–value, wide-column, and graph models using MongoDB, Redis, Cassandra, and Neo4j, while evaluating drivers, queries, consistency, transactions, scaling, and error handling. Here the focus is on **execution timing and execution count** when using `Mono`, `Flux`, `CompletionStage`, or reactive drivers; never treat reactive as a transaction or exactly-once guarantee.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt **assembly**, **subscription**, **request/demand**, **I/O**, **emission** và **terminal signal**.
-- Nhận diện **cold/hot source**, cùng sự khác nhau giữa Java `CompletableFuture` và Reactor `Mono.defer`.
-- Giải thích vì sao **mỗi subscription có thể tạo một DB operation** và tại sao `retry`/`repeat` cũng có thể chạy lại.
-- Tránh `subscribe()`, `block()`, `toFuture()` hoặc logging/metrics đặt sai vị trí trong WebFlux service.
-- Thiết kế reactive access tới MongoDB, Redis, Neo4j và cầu nối Cassandra async đúng lifecycle.
-- Bảo vệ các tác vụ ghi bằng **stable identity, conditional write, idempotency, transaction và outbox**.
-- Viết test với StepVerifier/virtual time để đo chính xác số subscriptions, I/O attempts và hậu quả khi cancel/retry.
+- Distinguish **assembly**, **subscription**, **request/demand**, **I/O**, **emission**, and **terminal signals**.
+- Identify **cold/hot sources**, along with the difference between Java `CompletableFuture` and Reactor `Mono.defer`.
+- Explain why **each subscription can issue a DB operation** and why `retry`/`repeat` can also re-execute work.
+- Avoid misplaced `subscribe()`, `block()`, `toFuture()`, or logging/metrics in a WebFlux service.
+- Design reactive access to MongoDB, Redis, Neo4j, and async Cassandra bridges with proper lifecycles.
+- Protect write operations using **stable identity, conditional writes, idempotency, transactions, and outbox**.
+- Write tests with `StepVerifier`/virtual time to measure exact subscription counts, I/O attempts, and cancellation/retry consequences.
 
-## 2. “Gọi một method” có thể mang nhiều nghĩa
+## 2. "Calling a Method" Can Mean Several Things
 
-Xét các bước sau:
+Consider these steps:
 
 ~~~mermaid
 sequenceDiagram
@@ -39,52 +39,52 @@ sequenceDiagram
     participant P as Publisher Pipeline
     participant S as Subscriber / WebFlux
     participant D as NoSQL Driver
-    H->>P: Assembly: tạo Mono/Flux
-    Note over P: Thường chưa I/O với cold source
+    H->>P: Assembly: build Mono/Flux
+    Note over P: Usually no I/O yet for a cold source
     H-->>S: Return Publisher
     S->>P: subscribe()
     P-->>S: onSubscribe(Subscription)
     S->>P: request(n)
-    P->>D: Thực hiện DB operation theo nguồn/driver
-    D-->>P: Kết quả hoặc lỗi
-    P-->>S: onNext(value) nếu có
+    P->>D: Execute DB operation per source/driver
+    D-->>P: Result or error
+    P-->>S: onNext(value) if present
     P-->>S: onComplete / onError
 ~~~
 
-Đây là **mô hình điển hình** với cold source. Thời điểm gửi packet thực tế có thể phụ thuộc driver và demand: một số publisher bắt đầu việc khi subscribe, số khác đợi `request(n)`; một số nguồn **eager/hot** có thể bắt đầu trước khi có subscriber. Không suy thứ tự chính xác từ chữ `Mono` hoặc `Flux` một mình.
+This is the **typical model** for a cold source. Exact packet-dispatch timing can depend on driver and demand: some publishers start work on subscribe, others wait for `request(n)`; some **eager/hot** sources can start before any subscriber arrives. Never infer exact execution order from the type name `Mono` or `Flux` alone.
 
-### 2.1. Sáu khái niệm cần tách bạch
+### 2.1. Six Concepts to Keep Separate
 
-| Giai đoạn/khái niệm | Điều đang xảy ra | Ngộ nhận phổ biến |
+| Phase / Concept | What Is Happening | Common Misconception |
 |---|---|---|
-| **Assembly** | Tạo/ghép các operator: `map`, `flatMap`, `then`, `retry` | “Đã thực thi DB query” |
-| **Subscription** | Một subscriber gắn vào publisher, tạo một chuỗi xử lý | “Chỉ có một subscription trên mỗi publisher object” |
-| **Demand/request(n)** | Subscriber yêu cầu số lượng signal/data | “Lúc gọi subscribe là chắc chắn đã lấy mọi hàng” |
-| **I/O** | Driver gửi request/thực hiện DB operation | “Mọi nguồn reactive đều bắt đầu I/O cùng thời điểm” |
-| **Emission** | Phát `onNext` và terminal `onComplete`/`onError` | “Mono<Void> không phát value nên không làm gì” |
-| **Cancellation** | Downstream báo không còn cần nhận signal | “Database chắc chắn rollback hoặc lệnh chưa được áp dụng” |
+| **Assembly** | Building/chaining operators: `map`, `flatMap`, `then`, `retry` | "Already executed the DB query" |
+| **Subscription** | A subscriber attaches to a publisher, creating an execution chain | "Only one subscription per publisher object" |
+| **Demand/`request(n)`** | Subscriber requests a count of signals/items | "Calling subscribe definitely fetched all rows" |
+| **I/O** | Driver sends request / runs DB operation | "Every reactive source starts I/O at the same moment" |
+| **Emission** | Emits `onNext` and terminal `onComplete`/`onError` | "`Mono<Void>` emits no value so it does nothing" |
+| **Cancellation** | Downstream signals it no longer needs signals | "Database definitely rolled back or command never applied" |
 
-### 2.2. Mono và Flux không tự chứa transaction
+### 2.2. `Mono` and `Flux` Do Not Inherently Contain Transactions
 
-`Mono<T>` biểu diễn 0–1 giá trị; `Flux<T>` biểu diễn 0–N giá trị. Chúng là **abstraction của luồng tín hiệu**, không phải kiểu dữ liệu chứng minh server đã commit hay có exactly-once behavior. `Mono<Void>` có thể thực hiện một lệnh xóa hoặc ghi rồi **chỉ phát onComplete**, nên không được bỏ subscription vì thấy “không có giá trị”.
+`Mono<T>` represents 0–1 values; `Flux<T>` represents 0–N values. They are **signal-stream abstractions**, not types proving the server committed or guaranteeing exactly-once behavior. `Mono<Void>` can execute a delete or write and **emit only `onComplete`**, so never skip subscribing just because it carries "no value."
 
-### 2.3. Java method chạy rồi vẫn có thể trả pipeline chưa chạy
+### 2.3. A Java Method Can Execute Code Yet Return an Unexecuted Pipeline
 
 ~~~java
 Mono<String> operation() {
-    System.out.println("Method called"); // Chạy ngay khi gọi method.
+    System.out.println("Method called"); // Runs immediately when method is invoked.
     return Mono.fromSupplier(() -> {
-        System.out.println("Supplier invoked"); // Theo từng subscription.
+        System.out.println("Supplier invoked"); // Runs per subscription.
         return "done";
     });
 }
 ~~~
 
-Khi gọi `Mono<String> p = operation();`, dòng `Method called` xuất hiện **ngay**. Nếu subscribe hai lần thì `Supplier invoked` thường in **hai lần**. Do đó câu “reactive không chạy trước subscribe” chỉ chính xác cho **phần công việc được defer đúng cách trong cold publisher**, không đúng với mọi code đã thực thi lúc assembly.
+When calling `Mono<String> p = operation();`, `Method called` prints **immediately**. Subscribing twice normally prints `Supplier invoked` **twice**. Thus "reactive does not run before subscribe" is accurate only for **work properly deferred inside a cold publisher**, not for arbitrary code executed at assembly time.
 
-## 3. Cold publisher: mỗi subscription là một lần thực thi nguồn
+## 3. Cold Publishers: Each Subscription Runs the Source Again
 
-Một **cold publisher** tạo chuỗi dữ liệu/công việc **riêng cho mỗi subscriber**. Cùng một đối tượng `Mono` được subscribe hai lần vẫn có thể gọi supplier/driver hai lần.
+A **cold publisher** creates a separate sequence of data/work **for each subscriber**. Subscribing twice to the same `Mono` object can invoke the supplier/driver twice.
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -102,23 +102,23 @@ System.out.println("attempts = " + attempts.get());
 // attempts = 2
 ~~~
 
-Trong ví dụ đồng bộ trên, `Mono.fromSupplier` gọi supplier mỗi lần có subscription và demand. Đây **không phải Java memoization**.
+In the synchronous example above, `Mono.fromSupplier` invokes the supplier on every subscription with demand. This is **not Java memoization**.
 
-### 3.1. Cold không có nghĩa luôn “nhanh” hoặc “không tốn tài nguyên”
+### 3.1. Cold Does Not Mean "Fast" or "Zero-Cost"
 
-Nếu supplier thực hiện blocking I/O, mỗi subscription có thể block thread. Nếu gọi driver reactive, mỗi subscription có thể tạo một DB operation, connection/session activity hoặc server cursor. Sự “lười thực thi” chỉ thay đổi **thời điểm**, không làm chi phí biến mất.
+If the supplier performs blocking I/O, every subscription can block a thread. If it calls a reactive driver, every subscription can trigger a DB operation, connection/session activity, or server cursor. "Lazy execution" changes only **timing**, not eliminating cost.
 
-### 3.2. Cold read thường phù hợp; cold write cần thận trọng
+### 3.2. Cold Reads Are Usually Fine; Cold Writes Need Care
 
-`findById` được gọi hai lần có thể tạo hai DB reads và quan sát hai states khác nhau. Với một số use case đây là điều bình thường. Nhưng `insert`, `INCR`, `CREATE relationship`, publish message hoặc gửi email **không được mặc định an toàn khi thực hiện lại**.
+`findById` called twice may execute two DB reads and observe two states. For some use cases that is fine. However, `insert`, `INCR`, `CREATE relationship`, publishing messages, or sending email **must never be assumed safe to re-run**.
 
-### 3.3. Lập trình viên không sở hữu subscriber duy nhất trong ứng dụng framework
+### 3.3. Developers Do Not Own the Sole Subscriber in Framework Apps
 
-Trong Spring WebFlux, khi controller trả một `Mono<ResponseEntity<?>>` hoặc `Flux<T>`, tầng framework **tiêu thụ publisher để tạo HTTP response**. Bạn thường **không cần tự subscribe**. Một `subscribe()` do service tự gọi tạo ra **một đường thực thi riêng** không được framework quản lý giống pipeline được return.
+In Spring WebFlux, when a controller returns `Mono<ResponseEntity<?>>` or `Flux<T>`, the framework **consumes the publisher to build the HTTP response**. You usually **do not subscribe manually**. Calling `subscribe()` inside a service creates a **separate execution path** unmanaged by the framework unlike the returned pipeline.
 
-## 4. Hot publisher, giá trị eager và chia sẻ kết quả
+## 4. Hot Publishers, Eager Values, and Sharing Results
 
-Một **hot source** có thể phát dữ liệu mà không đợi subscriber, hoặc chia sẻ một nguồn giữa subscribers. Hai subscribers có thể nhận một phần khác nhau, hoặc cùng được replay một giá trị đã phát; điều này phụ thuộc loại source/operator.
+A **hot source** can emit data without waiting for subscribers, or share a source across subscribers. Two subscribers may receive different slices, or replay a previously emitted value, depending on the source/operator.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -130,9 +130,9 @@ eagerValue.subscribe(System.out::println);
 eagerValue.subscribe(System.out::println);
 ~~~
 
-Lời gọi `expensiveValue()` chạy **trước khi `Mono.just` được tạo**, vì Java phải đánh giá argument. `Mono.just` chỉ giữ/replay **giá trị đã có**, không chạy lại `expensiveValue()` theo mỗi subscriber.
+`expensiveValue()` runs **before `Mono.just` is created**, because Java must evaluate method arguments. `Mono.just` only retains/replays the **already computed value**, rather than re-running `expensiveValue()` per subscriber.
 
-**Đối chiếu:**
+**Contrast:**
 
 ~~~java
 Mono<String> lazyValue = Mono.fromSupplier(
@@ -140,30 +140,30 @@ Mono<String> lazyValue = Mono.fromSupplier(
 );
 ~~~
 
-Giờ `expensiveValue()` được gọi **mỗi lần subscribe**, không phải lúc assembly. Nếu `expensiveValue()` có side effect, cách thứ hai **không đảm bảo chỉ gọi đúng một lần**. Nó chỉ defer side effect tới thời điểm subscription.
+Now `expensiveValue()` is called **on every subscribe**, not at assembly time. If `expensiveValue()` has side effects, the second approach **does not guarantee calling it only once**. It merely defers the side effect until subscription time.
 
-### 4.1. Hot/cold không hoàn toàn là nhãn cố định của một kiểu
+### 4.1. Hot/Cold Is Not a Fixed Label per Return Type
 
-Không nói “mọi Mono cold” hoặc “mọi Flux hot”. `Mono.just` eager capture, `Mono.defer` cold factory, `Mono.cache` memoize signals, `Flux.share` multicast trong lifecycle của nó, `Sinks.Many` có thể được feed từ producer độc lập. Hành vi phải được suy từ **source/operator** và lifecycle, không suy từ return type.
+Never say "every `Mono` is cold" or "every `Flux` is hot." `Mono.just` eagerly captures, `Mono.defer` is a cold factory, `Mono.cache` memoizes signals, `Flux.share` multicasts within its lifecycle, and `Sinks.Many` can be fed by an independent producer. Behavior must be deduced from the **source/operator** and lifecycle, not the return type.
 
-## 5. Các operator tạo nguồn: biết thời điểm nào chạy
+## 5. Source-Creation Operators: Know When Code Runs
 
-| Mẫu Reactor | Thời điểm code người dùng chạy | Đặc tính lặp |
+| Reactor Pattern | When User Code Executes | Repetition Characteristic |
 |---|---|---|
-| `Mono.just(run())` | `run()` chạy ngay khi xây Mono | Subscribe nhiều lần replay giá trị |
-| `Mono.fromSupplier(() -> run())` | Chạy khi subscribe/demand | Mỗi subscription gọi lại |
-| `Mono.fromCallable(() -> run())` | Chạy khi subscribe/demand; có thể ném checked exception | Mỗi subscription gọi lại |
-| `Mono.fromRunnable(() -> action())` | Runnable chạy theo subscription, phát complete rỗng | Mỗi subscription gọi lại |
-| `Mono.defer(() -> createMono())` | Tạo một source Mono mới theo subscription | Mỗi subscription tạo lại |
-| `Mono.deferContextual(ctx -> ...)` | Tạo source theo Context của subscription | Mỗi subscription có context riêng |
-| `Mono.fromFuture(existingFuture)` | Future có thể **đã chạy** trước khi bọc | Không restart Future bằng subscribe |
-| `Mono.fromFuture(() -> startFuture())` | Future được **tạo theo subscription** | Mỗi subscription có thể gọi dịch vụ lại |
-| `Mono.cache()` | Subscribe đầu kích hoạt source rồi cache signal | Subsequent subscribers thường không resubscribe source |
-| `Flux.share()` | Multicast nguồn đang hoạt động | Behavior khi subscribers đến/mất tùy lifecycle |
+| `Mono.just(run())` | `run()` executes immediately when building `Mono` | Multiple subscriptions replay the value |
+| `Mono.fromSupplier(() -> run())` | Runs at subscribe/demand | Each subscription calls again |
+| `Mono.fromCallable(() -> run())` | Runs at subscribe/demand; can throw checked exceptions | Each subscription calls again |
+| `Mono.fromRunnable(() -> action())` | Runnable runs on subscription, emits empty complete | Each subscription calls again |
+| `Mono.defer(() -> createMono())` | Creates a fresh source `Mono` per subscription | Each subscription rebuilds it |
+| `Mono.deferContextual(ctx -> ...)` | Builds source using subscription `Context` | Each subscription gets its own context |
+| `Mono.fromFuture(existingFuture)` | Future may **already be running** before wrapping | Subscribing does not restart the `Future` |
+| `Mono.fromFuture(() -> startFuture())` | Future is **created per subscription** | Each subscription can call the service again |
+| `Mono.cache()` | First subscribe triggers source and caches signal | Subsequent subscribers usually do not resubscribe source |
+| `Flux.share()` | Multicasts an active source | Behavior as subscribers arrive/leave depends on lifecycle |
 
-**Lưu ý:** `retry`/`repeat`, `cache` và pooling là các operator ảnh hưởng nguồn/đăng ký; đây không phải chính sách database transaction.
+**Note:** `retry`/`repeat`, `cache`, and pooling are operators affecting sources/subscriptions; they are not database transaction policies.
 
-### 5.1. defer giúp đúng thời điểm, không giúp exactly-once
+### 5.1. `defer` Fixes Timing, Not Exactly-Once
 
 ~~~java
 Mono<String> operation = Mono.defer(() -> {
@@ -173,12 +173,12 @@ Mono<String> operation = Mono.defer(() -> {
 
 operation.subscribe();
 operation.subscribe();
-// Construct DB operation now -> hai lần.
+// Construct DB operation now -> twice.
 ~~~
 
-`defer` rất hữu ích khi mỗi subscriber cần transaction, context hoặc resource **riêng**, nhưng nó **không chống subscription lặp**. Nếu “operation” là charge tiền, tạo event hoặc counter increment thì vẫn cần idempotency ở tầng nghiệp vụ.
+`defer` is very useful when each subscriber needs its **own** transaction, context, or resource, yet it **does not prevent duplicate subscriptions**. If "operation" charges money, emits an event, or increments a counter, business-layer idempotency is still required.
 
-## 6. Đừng nhầm assembly callback với subscription callback
+## 6. Do Not Confuse Assembly Callbacks with Subscription Callbacks
 
 ~~~java
 Mono<String> source = Mono.fromSupplier(() -> "value");
@@ -191,19 +191,19 @@ Mono<String> pipeline = source
     .doFinally(signal -> System.out.println("Finally " + signal));
 
 System.out.println("Assembly ends");
-// Tới đây chưa có "Subscribed", "Received", "Finally".
+// Until here, no "Subscribed", "Received", or "Finally".
 pipeline.subscribe();
 ~~~
 
-Với cold pipeline, các callbacks `doOnSubscribe`, `doOnNext` và `doFinally` gắn với lifecycle một subscription. `doOnSubscribe` có thể chạy trước khi DB thực hiện xong; nó **không phải thông báo ghi thành công**. `doOnNext` là value emission, không thay cho xác nhận commit nếu protocol còn có cleanup/transaction work phải hoàn tất. `doFinally` thấy cả cancel, complete và error — nó phục vụ cleanup/metrics, không tự rollback DB.
+In a cold pipeline, `doOnSubscribe`, `doOnNext`, and `doFinally` attach to one subscription's lifecycle. `doOnSubscribe` can run before the DB finishes; it is **not a write-success notification**. `doOnNext` is a value emission, not a substitute for commit confirmation if the protocol still has cleanup/transaction work to finalize. `doFinally` observes cancel, complete, and error — it serves cleanup/metrics and does not automatically roll back the DB.
 
-### 6.1. doOnSuccess và Mono.empty()
+### 6.1. `doOnSuccess` and `Mono.empty()`
 
-`Mono.doOnSuccess` có thể được gọi với **null** khi Mono hoàn thành rỗng. Không dùng `doOnSuccess(value -> value.getId())` mà không kiểm tra null khi pipeline có thể trả empty; và đừng gán “Mono hoàn thành rỗng” thành “không có hoạt động DB”.
+`Mono.doOnSuccess` can be called with **null** when the `Mono` completes empty. Never write `doOnSuccess(value -> value.getId())` without a null check when empty is possible; and do not equate "Mono completed empty" with "no DB activity occurred."
 
-### 6.2. Context và ThreadLocal
+### 6.2. `Context` and `ThreadLocal`
 
-Reactor `Context` được gắn **theo subscription**, không tự động giống Java `ThreadLocal` trên toàn luồng xử lý bất đồng bộ. Nếu tenant/trace/correlation ID được lấy từ ThreadLocal lúc assembly hoặc trong callback chạy trên thread khác, có thể xảy ra mất hoặc nhầm context.
+Reactor `Context` is attached **per subscription**, not automatically behaving like Java `ThreadLocal` across an asynchronous execution flow. If a tenant/trace/correlation ID is read from `ThreadLocal` at assembly time or inside a callback running on another thread, context can be lost or mixed up.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -217,11 +217,11 @@ Mono<String> requestScoped = forTenant
     .contextWrite(c -> c.put("tenantId", "T-01"));
 ~~~
 
-Trong production, **tenantId phải được xác định từ principal/authorization server-side** và đưa vào context bởi boundary tin cậy. `deferContextual` chỉ đọc context đúng subscription; nó không tự cấp quyền cho tenant hoặc giải quyết correlation xuyên message broker.
+In production, **`tenantId` must be determined from the server-side principal/authorization** and inserted into context by a trusted boundary. `deferContextual` only reads the subscription's context; it does not grant tenant permissions or solve correlation across message brokers.
 
-## 7. CompletableFuture khác Mono lạnh: công việc có thể đã chạy
+## 7. `CompletableFuture` Differs from a Cold `Mono`: Work May Already Be Running
 
-Một số Java drivers cung cấp API bất đồng bộ dạng `CompletionStage<T>` hoặc `CompletableFuture<T>`. Nhiều phương thức `executeAsync(...)` **bắt đầu lên lịch/gửi I/O ngay khi được gọi**, sau đó trả một đối tượng future đại diện cho kết quả. Việc **bọc future vào Mono** không làm lời gọi đã phát trở nên lazy.
+Some Java drivers provide async APIs returning `CompletionStage<T>` or `CompletableFuture<T>`. Many `executeAsync(...)` methods **begin scheduling/sending I/O as soon as called**, then return a future representing the result. **Wrapping that future in a `Mono` does not make the already-dispatched call lazy.**
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -234,12 +234,12 @@ CompletableFuture<String> started =
     });
 
 Mono<String> observable = Mono.fromFuture(started);
-// Tới đây work có thể đã bắt đầu hoặc hoàn tất, dù chưa subscribe.
+// By this point work may already have started or finished, even without subscribe.
 ~~~
 
-`Mono.fromFuture(started)` chỉ theo dõi **future đã tồn tại**. Khi hai người subscribe vào Mono này, cả hai quan sát **cùng một future**, không tạo lại supplier/future. Điều này khác hẳn `Mono.defer(() -> Mono.fromFuture(startNewFuture()))`.
+`Mono.fromFuture(started)` merely observes an **existing future**. When two subscribers subscribe to this `Mono`, both observe the **same future**, without re-invoking the supplier/future. This differs completely from `Mono.defer(() -> Mono.fromFuture(startNewFuture()))`.
 
-### 7.1. Cách tạo Future theo mỗi subscription
+### 7.1. How to Create a `Future` per Subscription
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -247,7 +247,7 @@ import reactor.core.publisher.Mono;
 
 final class AsyncWrites {
     CompletableFuture<String> sendAsync(String key) {
-        // Ví dụ: gọi SDK async thật ở đây.
+        // Example: call real async SDK here.
         return CompletableFuture.completedFuture("ok:" + key);
     }
 
@@ -257,9 +257,9 @@ final class AsyncWrites {
 }
 ~~~
 
-Với overload `Mono.fromFuture(Supplier<CompletableFuture<T>>)` trong Reactor hiện hành, supplier được gọi **mỗi khi subscribe**. `Mono.fromCompletionStage(Supplier<CompletionStage<T>>)` có mục đích tương tự với API không trả `CompletableFuture` trực tiếp.
+With the `Mono.fromFuture(Supplier<CompletableFuture<T>>)` overload in current Reactor, the supplier is invoked **on every subscribe**. `Mono.fromCompletionStage(Supplier<CompletionStage<T>>)` serves the same purpose for APIs that do not return `CompletableFuture` directly.
 
-### 7.2. So sánh retry trên Future đã tạo và Future supplier
+### 7.2. Comparing Retry on an Existing `Future` vs a `Future` Supplier
 
 ~~~java
 CompletableFuture<String> eagerFuture = asyncWrites.sendAsync("K-1");
@@ -273,28 +273,28 @@ Mono<String> retriedEager = eager.retry(2);
 Mono<String> retriedLazy = lazy.retry(2);
 ~~~
 
-Nếu future lỗi:
+If the future fails:
 
-- `retriedEager` chỉ **resubscribe vào chính Future đã thất bại**; thường không gửi request mới. `retry(2)` ở đây không phải retry I/O thật.
-- `retriedLazy` mỗi lần resubscribe có thể **gọi lại sendAsync**; nếu gửi write thì phải xét idempotency.
+- `retriedEager` simply **re-subscribes to the same already-failed Future**; usually no new request is sent. `retry(2)` here is not a real I/O retry.
+- `retriedLazy` can **call `sendAsync` again** on each resubscription; if sending a write, idempotency must be evaluated.
 
-**Không chuyển máy móc từ callback/future sang Reactor rồi thêm `retry` mà chưa xác minh nguồn được tạo ở thời điểm nào.**
+**Never mechanically migrate from callbacks/futures to Reactor and tack on `retry` without verifying when the source is created.**
 
-### 7.3. Bảng “đếm lời gọi thật”
+### 7.3. "Real Call Count" Table
 
-| Đoạn code | Tạo Future/driver call | Hai subscriptions có thể tạo mấy calls? |
+| Code Snippet | When Future/Driver Call Is Created | How Many Calls Can Two Subscriptions Make? |
 |---|---|---|
-| `var f = client.executeAsync(); Mono.fromCompletionStage(f)` | Lúc gọi `executeAsync` | **Một** call/future đã tạo |
-| `Mono.fromCompletionStage(() -> client.executeAsync())` | Theo subscription | **Hai** calls |
-| `Mono.defer(() -> Mono.fromCompletionStage(client.executeAsync()))` | Theo subscription | **Hai** calls |
-| `Mono.just(client.execute())` | Blocking `execute` ngay tại assembly | **Một** call, nhưng đã block |
-| `Mono.fromCallable(() -> client.execute())` | Theo subscription | **Hai** calls, blocking nếu không chuyển scheduler |
+| `var f = client.executeAsync(); Mono.fromCompletionStage(f)` | When `executeAsync` is called | **One** already-created call/future |
+| `Mono.fromCompletionStage(() -> client.executeAsync())` | Per subscription | **Two** calls |
+| `Mono.defer(() -> Mono.fromCompletionStage(client.executeAsync()))` | Per subscription | **Two** calls |
+| `Mono.just(client.execute())` | Blocking `execute` right at assembly | **One** call, but already blocked |
+| `Mono.fromCallable(() -> client.execute())` | Per subscription | **Two** calls, blocking unless scheduler-shifted |
 
-Cách viết trong bảng là schematic; những phương thức `executeAsync/execute` cần parameters theo driver cụ thể. **Không tự động kết luận** `CompletionStage` nào cũng khởi chạy ngay khi được tạo, nhưng với SDK Java async thông thường, **lời gọi client** mới là thời điểm tạo operation, không phải thời điểm `Mono.fromFuture` subscribe.
+The snippets in the table are schematic; `executeAsync`/`execute` require driver-specific parameters. **Never assume** every `CompletionStage` starts immediately when constructed, though with typical async Java SDKs, the **client invocation**—not `Mono.fromFuture` subscription—initiates the operation.
 
-## 8. Cassandra: executeAsync là async nhưng không phải reactive publisher lạnh
+## 8. Cassandra: `executeAsync` Is Async, Not a Cold Reactive Publisher
 
-Với Apache Cassandra Java Driver 4.x:
+With Apache Cassandra Java Driver 4.x:
 
 ~~~java
 import java.util.concurrent.CompletionStage;
@@ -306,9 +306,9 @@ CompletionStage<AsyncResultSet> stage =
     session.executeAsync(boundStatement);
 ~~~
 
-Lời gọi `executeAsync` tạo **operation bất đồng bộ**; stage đại diện cho kết quả. Bọc nó sau đó bằng `Mono.fromCompletionStage(stage)` không làm DB call hoãn tới subscription.
+Calling `executeAsync` initiates an **asynchronous operation**; the stage represents the result. Wrapping it afterward in `Mono.fromCompletionStage(stage)` does not defer the DB call until subscription.
 
-### 8.1. Adapter lazy cho Cassandra
+### 8.1. Lazy Adapter for Cassandra
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -331,25 +331,25 @@ final class CassandraReactiveAdapter {
 }
 ~~~
 
-**Hai subscriptions** vào kết quả `executeLazily(statement)` có thể gửi **hai requests**. Với `SELECT`, đó có thể chỉ là tốn thêm I/O; với `INSERT`, counter update, LWT hoặc lệnh có external effect, phải xác định tính idempotent và semantics ghi.
+**Two subscriptions** to the result of `executeLazily(statement)` can send **two requests**. For `SELECT`, that may merely mean extra I/O; for `INSERT`, counter updates, LWTs, or commands with external effects, verify idempotency and write semantics.
 
-### 8.2. Một stage không phải kết quả nhiều trang
+### 8.2. One Stage Is Not Multi-Page Results
 
-`AsyncResultSet.currentPage()` chỉ trả trang hiện tại. `fetchNextPage()` tạo thêm **lời gọi bất đồng bộ** khi được kích hoạt; không coi việc xây Mono bằng `executeAsync` là đã fetch toàn bộ rows. Khi viết `Flux` đọc nhiều trang, cần kiểm soát request demand, max pages, bytes, timeouts và concurrent fetches.
+`AsyncResultSet.currentPage()` returns only the current page. `fetchNextPage()` creates an additional **asynchronous call** when triggered; do not assume wrapping `executeAsync` in `Mono` fetched all rows. When writing a multi-page `Flux`, control request demand, max pages, bytes, timeouts, and concurrent fetches.
 
-### 8.3. Cancellation không đồng nghĩa Cassandra transaction rollback
+### 8.3. Cancellation Does Not Mean Cassandra Transaction Rollback
 
-Cancel một `Mono` theo dõi `CompletionStage` có thể ngăn phát kết quả cho subscriber và trong một số tình huống cố hủy future. Điều đó **không chứng minh** Cassandra chưa xử lý lệnh. Một write timeout/cancel sau khi request đã tới server có thể thuộc nhóm **UNKNOWN_OUTCOME**; dùng eventId/version và reconciliation thay vì gửi lại increment mù.
+Canceling a `Mono` observing a `CompletionStage` can stop delivering results downstream and in some cases attempt to cancel the future. That **does not prove** Cassandra did not process the command. A write timeout/cancel after a request reached the server may fall under **UNKNOWN_OUTCOME**; use `eventId`/version and reconciliation instead of blindly re-sending increments.
 
-### 8.4. Giới hạn concurrency vẫn cần thiết
+### 8.4. Concurrency Bounds Are Still Necessary
 
-`flatMap(..., 8)` giới hạn concurrent inner operations **trong một pipeline**, không tự giới hạn 1.000 HTTP requests chạy đồng thời trên nhiều instances. Cần global/per-tenant admission control, driver throttler, giới hạn paging và metrics pool stream IDs; tạo Future theo subscription không tự giải quyết overload.
+`flatMap(..., 8)` bounds concurrent inner operations **inside one pipeline**, not automatically bounding 1,000 concurrent HTTP requests across multiple instances. Global/per-tenant admission control, driver throttlers, paging bounds, and pool stream-ID metrics are still needed; creating Futures per subscription does not fix overload by itself.
 
-## 9. MongoDB reactive: insert/save/find khác nhau khi subscribe lại
+## 9. Reactive MongoDB: `insert`/`save`/`find` Differ on Re-Subscription
 
-Với `ReactiveMongoTemplate` của Spring Data MongoDB, các thao tác reactive thông thường trả về `Mono`/`Flux` để **thực thi khi được subscribe**. Đó là **đường truy cập khác** với blocking `MongoTemplate`.
+With Spring Data MongoDB's `ReactiveMongoTemplate`, typical reactive operations return `Mono`/`Flux` that **execute upon subscription**. That is a **different access path** from blocking `MongoTemplate`.
 
-### 9.1. Một event được insert hai lần
+### 9.1. An Event Inserted Twice
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -392,37 +392,37 @@ final class MongoEventWriter {
 
 ~~~java
 Mono<OrderEvent> write = writer.insertEvent(event);
-write.subscribe();  // Subscription #1: có thể insert.
-write.subscribe();  // Subscription #2: có thể insert lần nữa.
+write.subscribe();  // Subscription #1: may insert.
+write.subscribe();  // Subscription #2: may insert again.
 ~~~
 
-Nếu `eventId` là ổn định và ánh xạ làm MongoDB `_id`, lần hai có thể nhận **duplicate-key error** sau lần đầu thành công; không có gì bảo đảm hai subscriptions được tuần tự hóa trừ khi code xếp thứ tự. Nếu dùng auto-generated ID hoặc mỗi attempt tự sinh ID, hai lần có thể tạo **hai events khác nhau**.
+If `eventId` is stable and mapped as MongoDB `_id`, the second attempt may receive a **duplicate-key error** after the first succeeds; nothing guarantees the two subscriptions are serialized unless code orders them. If an auto-generated ID is used or each attempt generates a fresh ID, two attempts can create **two distinct events**.
 
-### 9.2. insert khác save
+### 9.2. `insert` Differs from `save`
 
-`insert` cố tạo document mới; `save` có thể thay/upsert document theo `_id` và mapping semantics. Dùng `save` để “khỏi duplicate error” **không tự làm command idempotent**: một snapshot cũ có thể ghi đè dữ liệu mới, field mapping có thể thay đổi và mất bản ghi khác khi thay cả document.
+`insert` attempts to create a new document; `save` may replace/upsert the document by `_id` and mapping semantics. Using `save` to "avoid duplicate errors" **does not automatically make commands idempotent**: an older snapshot can overwrite newer data, field mappings can change, and full-document replacement can lose concurrent fields.
 
-Với event replay, xác định ý định:
+For event replay, define the intent:
 
-- **Append-only event:** ID ổn định, unique constraint, xử lý duplicate theo event payload.
-- **Latest-state projection:** version guard/conditional update theo `sourceVersion`.
-- **Counter/aggregate:** mỗi event ID cần dedup hoặc thao tác atomic có điều kiện, không đơn giản `save` snapshot cũ.
+- **Append-only event:** stable ID, unique constraint, handle duplicates by event payload.
+- **Latest-state projection:** version guard/conditional update on `sourceVersion`.
+- **Counter/aggregate:** each event ID needs dedup or conditional atomic updates, never blindly `save` stale snapshots.
 
-### 9.3. Reactive query cũng có thể chạy lại và đọc khác
+### 9.3. Reactive Queries Can Also Re-Run and Read Different Data
 
 ~~~java
 Mono<OrderEvent> find =
     template.findById("evt-42", OrderEvent.class);
 
-// Hai subscriptions có thể tạo hai DB reads,
-// không nhất thiết quan sát cùng một version của document.
+// Two subscriptions can issue two DB reads,
+// not necessarily observing the same document version.
 ~~~
 
-Không giả định một `Mono<OrderEvent>` được lưu vào biến là “giá trị immutable đã fetch”. Nó thường là **mô tả phép đọc**; muốn chia sẻ một snapshot cho những consumer cần đúng cùng dữ liệu, phải chọn chia sẻ/cache có lifetime rõ.
+Do not assume a `Mono<OrderEvent>` stored in a variable is a "fetched immutable value." It is normally a **description of a read**; to share a single snapshot across consumers needing the exact same data, choose sharing/caching with an explicit lifetime.
 
-## 10. Redis reactive: hai subscriptions có thể tăng counter hai lần
+## 10. Reactive Redis: Two Subscriptions Can Increment a Counter Twice
 
-Với `ReactiveRedisTemplate`, các thao tác key–value thường trả `Mono`/`Flux`; mỗi subscription vào nguồn lạnh có thể thực hiện lại lệnh Redis.
+With `ReactiveRedisTemplate`, key–value operations usually return `Mono`/`Flux`; each subscription to a cold source can re-execute the Redis command.
 
 ~~~java
 import org.springframework.data.redis.core.ReactiveRedisTemplate;
@@ -445,31 +445,31 @@ final class RedisViewCounter {
 Mono<Long> increment = counters.incrementViews("views:product:BOOK-01");
 increment.subscribe(v -> log.info("views={}", v));
 increment.subscribe(v -> log.info("again={}", v));
-// Hai subscriptions có thể gửi hai lệnh INCR riêng.
+// Two subscriptions may send two separate INCR commands.
 ~~~
 
-`INCR` là nguyên tử ở Redis **cho một lần thực thi**, nhưng không idempotent khi cùng business event bị xử lý hai lần. Atomicity **không đồng nghĩa exactly-once**.
+`INCR` is atomic in Redis **for a single execution**, yet not idempotent when the same business event is processed twice. Atomicity **does not mean exactly-once**.
 
-### 10.1. Redis SET NX và idempotency cần thiết kế atomic
+### 10.1. Redis `SET NX` and Idempotency Need Atomic Design
 
-Nếu dùng `SET NX` một receipt key trước khi `INCR`:
+If you run `SET NX` on a receipt key before `INCR`:
 
 ~~~text
 SET processed:eventId 1 NX
 INCR views:product:BOOK-01
 ~~~
 
-Hai lệnh **rời nhau** có cửa sổ crash: receipt đã được ghi nhưng counter chưa tăng; hoặc một logic ngược có thể tăng rồi chưa ghi receipt. Nếu cần cả “đánh dấu đã xử lý” và “tăng một lần” trong Redis, có thể dùng **Lua script/transaction** nguyên tử trong đúng Redis keyspace/cluster slot mà thiết kế hỗ trợ, đồng thời xem TTL/retention của receipt.
+Two **separate** commands have a crash window: the receipt was written yet the counter did not increment; or in reverse order, the counter incremented without writing the receipt. When both "mark processed" and "increment once" are needed in Redis, use an atomic **Lua script/transaction** within the Redis keyspace/cluster slot supported by your design, alongside receipt TTL/retention.
 
-Khi Redis chỉ là cache/read model, giải pháp an toàn hơn có thể tính counter từ event ledger nguồn hoặc aggregate có version, rồi cập nhật cache idempotent.
+When Redis is merely a cache/read model, a safer approach is computing counters from the authoritative event ledger or versioned aggregate, then updating cache idempotently.
 
-### 10.2. Redis Pub/Sub là hot stream có ngữ nghĩa khác
+### 10.2. Redis Pub/Sub Is a Hot Stream with Different Semantics
 
-Một `Flux` đến từ Redis Pub/Sub có thể biểu diễn những thông điệp **đang xuất hiện từ lúc đăng ký**, không phải phép đọc lại toàn bộ lịch sử. Hai subscribers không nhất thiết nhận các messages cũ giống nhau; dùng shared `Flux`/container nếu cần chia sẻ connection/subscription. **Không dùng Pub/Sub như event log bền để đảm bảo replay**, trừ khi có cơ chế lưu bền khác như Streams/broker theo contract.
+A `Flux` from Redis Pub/Sub represents messages **arriving from the moment of subscription**, rather than replaying historical events. Two subscribers do not necessarily receive identical past messages; use a shared `Flux`/container if sharing connections/subscriptions. **Never use Pub/Sub as a durable event log guaranteeing replay**, unless backed by durable mechanisms such as Streams or a broker per contract.
 
-## 11. WebFlux: framework subscribe, service trả pipeline
+## 11. WebFlux: The Framework Subscribes, the Service Returns the Pipeline
 
-Đối với một controller dạng:
+For a controller like:
 
 ~~~java
 import org.springframework.http.ResponseEntity;
@@ -495,19 +495,19 @@ final class OrderController {
 }
 ~~~
 
-Trong WebFlux, **return publisher** cho framework để nó gắn subscription và tạo HTTP response. `OrderReadService`/`OrderSummary` là domain interfaces/types ở service, không phải imports từ SDK. Không gọi `service.find(id).subscribe()` trong controller rồi lại trả `service.find(id)`; đó sẽ là hai reads độc lập.
+In WebFlux, **return the publisher** to the framework so it attaches the subscription and produces the HTTP response. `OrderReadService`/`OrderSummary` are service domain interfaces/types, not SDK imports. Never call `service.find(id).subscribe()` in the controller and also return `service.find(id)`; that causes two independent reads.
 
-### 11.1. Reactive handler không làm mọi code bên trong non-blocking
+### 11.1. A Reactive Handler Does Not Make Internal Code Non-Blocking
 
 ~~~java
-// PHẢN VÍ DỤ: blocking MongoTemplate trên event-loop
+// ANTI-PATTERN: blocking MongoTemplate on the event-loop
 Mono<OrderSummary> get(String id) {
     OrderSummary result = blockingRepository.find(id);
     return Mono.just(result);
 }
 ~~~
 
-Blocking I/O đã xảy ra **trước** khi `Mono.just` được tạo. Nếu phải tích hợp blocking dependency:
+Blocking I/O already happened **before** `Mono.just` was created. When integrating an unavoidable blocking dependency:
 
 ~~~java
 Mono<OrderSummary> get(String id) {
@@ -516,19 +516,19 @@ Mono<OrderSummary> get(String id) {
 }
 ~~~
 
-Đây là giải pháp cô lập tạm thời cho **blocking dependency**, không biến blocking driver thành reactive database driver, không cung cấp backpressure tới DB và vẫn cần giới hạn concurrency/timeout. Với MongoDB/Redis có reactive driver thực, ưu tiên dùng adapter không blocking trên critical path.
+This is a temporary isolation workaround for a **blocking dependency**; it does not turn a blocking driver into a reactive database driver, provides no backpressure to the DB, and still requires concurrency limits and timeouts. For MongoDB/Redis where real reactive drivers exist, prefer non-blocking adapters on the critical path.
 
-### 11.2. Không tự subscribe để “làm chắc chắn write đã chạy”
+### 11.2. Never Self-Subscribe to "Make Sure the Write Ran"
 
 ~~~java
-// PHẢN VÍ DỤ:
+// ANTI-PATTERN:
 Mono<OrderReceipt> submit(OrderCommand command) {
-    commandService.execute(command).subscribe(); // side effect bị tách.
-    return commandService.execute(command);      // chạy thêm lần nữa.
+    commandService.execute(command).subscribe(); // detached side effect.
+    return commandService.execute(command);      // executes a second time.
 }
 ~~~
 
-Nếu cần ghi trước khi trả response, chỉ **return một pipeline** kết thúc sau khi write/transaction hoàn thành:
+If writing must precede returning the response, simply **return one pipeline** finishing after the write/transaction completes:
 
 ~~~java
 Mono<OrderReceipt> submit(OrderCommand command) {
@@ -536,29 +536,29 @@ Mono<OrderReceipt> submit(OrderCommand command) {
 }
 ~~~
 
-Không để ngoại lệ của đường subscribe đầu bị log rồi bỏ qua trong khi HTTP response đến từ subscription thứ hai với kết quả khác.
+Never let exceptions from a first manual subscription get logged and ignored while the HTTP response comes from a second subscription with a different outcome.
 
-## 12. Neo4j reactive: session có lifecycle, không phải một field giữ mãi
+## 12. Reactive Neo4j: Sessions Have Lifecycles, Not Forever Fields
 
-Neo4j Java Driver có các API reactive cho truy vấn và transaction. Một truy vấn có thể được **đăng ký để chạy** và trả `Publisher`; publisher là mô tả công việc, không có nghĩa query đã chạy tới kết thúc. Khi Neo4j session được tạo **ngoài** reactive pipeline rồi không có subscriber, session có thể giữ tài nguyên không cần thiết.
+The Neo4j Java Driver provides reactive APIs for queries and transactions. A query can be **registered to execute** returning a `Publisher`; the publisher describes work, not that the query already finished. When a Neo4j session is created **outside** the reactive pipeline and nobody subscribes, the session can leak resources unnecessarily.
 
-### 12.1. Phản ví dụ: tạo session trước khi có nhu cầu
+### 12.1. Anti-Pattern: Creating a Session Before Demand Exists
 
 ~~~java
-// PHẢN VÍ DỤ về lifecycle:
+// Lifecycle ANTI-PATTERN:
 ReactiveSession rxSession =
     driver.session(ReactiveSession.class);
 
 Mono<ReactiveResult> result =
     Mono.fromDirect(rxSession.run("RETURN 1 AS n"));
 
-// Không có subscriber nào, nhưng session đã được tạo.
-// Không có cleanup chain chắc chắn gắn với completion/cancel.
+// No subscriber yet, yet the session is already created.
+// No guaranteed cleanup chain tied to completion/cancel.
 ~~~
 
-Ở đây `ReactiveSession`/`ReactiveResult` là các API của Neo4j Java Driver reactive-streams variant. Những phiên bản driver mới cũng có các kiểu `java.util.concurrent.Flow.Publisher`; **phải dùng adapter và namespace tương thích với phiên bản thực tế**, không ép `Flow.Publisher` trực tiếp vào Reactor khi không tương thích.
+Here `ReactiveSession`/`ReactiveResult` belong to Neo4j Java Driver's reactive-streams variant. Newer driver releases also expose `java.util.concurrent.Flow.Publisher` types; **use adapters and namespaces matching your actual version**, never forcing `Flow.Publisher` directly into Reactor when incompatible.
 
-### 12.2. Mẫu usingWhen gắn session với subscription
+### 12.2. `usingWhen` Pattern Binding Session to Subscription
 
 ~~~java
 import java.util.Map;
@@ -604,29 +604,29 @@ final class ReactiveNeo4jReader {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `Mono.fromSupplier` tạo session **khi có subscription**, thay vì tạo ngay khi service method được gọi.
-- `Flux.usingWhen` quản lý session trong resource lifecycle và chạy cleanup khi pipeline kết thúc/cancel.
-- `executeRead` là **managed read transaction** của Neo4j; kết quả cuối phải được tiêu thụ đúng và transaction đóng.
-- Một lần subscribe có session riêng; hai subscriptions có thể tạo hai sessions/queries. Điều này **đúng cho đọc** khi caller muốn hai reads; có thể là lỗi nếu cùng logic được dùng để `CREATE` hai lần.
-- `ReactiveResult::records` được tiêu thụ **trong phạm vi transaction**, không trả `ReactiveResult` sống vượt transaction.
+- `Mono.fromSupplier` creates the session **at subscription time**, rather than when the service method is called.
+- `Flux.usingWhen` manages the session inside a resource lifecycle and runs cleanup when the pipeline completes/errors/cancels.
+- `executeRead` is Neo4j's **managed read transaction**; final results must be consumed properly and the transaction closed.
+- One subscription gets its own session; two subscriptions can create two sessions/queries. That is **fine for reads** when the caller wants two reads; it can be a bug if the same pattern is used to `CREATE` twice.
+- `ReactiveResult::records` is consumed **within the transaction scope**, rather than returning a `ReactiveResult` outliving the transaction.
 
-Ví dụ là khung sử dụng Reactor với **reactive-streams API** mà hướng dẫn Neo4j hiện hành mô tả. Khi dùng dòng driver `Flow.Publisher` mới, cần chọn module/adapter tương ứng và kiểm tra chữ ký `ReactiveSession` trước khi copy.
+This example is a Reactor skeleton using the **reactive-streams API** documented in current Neo4j manuals. When using the newer `Flow.Publisher` driver line, choose matching modules/adapters and verify `ReactiveSession` signatures before copying.
 
-### 12.3. Không share Session giữa các subscribers độc lập
+### 12.3. Do Not Share a Session Across Independent Subscribers
 
-Một `ReactiveSession` không phải tài nguyên để nhiều transactions concurrent tùy ý dùng chung. Nếu có hai subscribers vào cùng publisher query nhưng session được tạo ngoài pipeline, có thể gặp sử dụng đồng thời sai, session đóng sớm hoặc pool leak. Hãy đảm bảo **mỗi đơn vị làm việc có resource scope riêng**, transaction ngắn và bounded concurrency.
+A `ReactiveSession` is not a resource meant for arbitrary concurrent transactions. If two subscribers attach to the same query publisher backed by an externally created session, you risk unsafe concurrent access, premature closing, or pool leaks. Ensure **each unit of work owns its resource scope**, keeping transactions short and concurrency bounded.
 
-### 12.4. Retry của managed transaction còn tạo một tầng lặp nữa
+### 12.4. Managed Transaction Retries Add Another Repetition Layer
 
-Neo4j managed transaction có thể tự retry callback trên lỗi transient. Nếu ngoài đó còn `retryWhen` ở Reactor, tổng số attempts có thể lớn hơn dự kiến. **Không đặt external side effect** như gửi email, charge tiền, ghi Redis counter trong callback có thể thực thi lại. Bookmark/causal consistency cũng **không ngăn business command bị áp dụng hai lần**.
+Neo4j managed transactions can automatically retry callbacks on transient errors. If an outer Reactor `retryWhen` also exists, total attempts can exceed expectations. **Never place external side effects** like sending emails, charging money, or incrementing Redis counters inside a retryable callback. Bookmarks/causal consistency also **do not prevent a business command from being applied twice**.
 
-## 13. Operator chain có thể giấu nhiều subscriptions
+## 13. Operator Chains Can Hide Multiple Subscriptions
 
-Không chỉ `subscribe()` tường minh gây lặp. `retry`, `repeat`, một số phép kết hợp hoặc nhiều lời gọi test cũng có thể tạo thêm subscriptions.
+Explicit `subscribe()` is not the only cause of repetition. `retry`, `repeat`, certain combinators, or multiple test calls can also create extra subscriptions.
 
-### 13.1. zip với cùng cold source hai lần
+### 13.1. `zip` with the Same Cold Source Twice
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -639,40 +639,40 @@ Mono<reactor.util.function.Tuple2<Integer, Integer>> both =
     Mono.zip(read, read);
 
 both.subscribe(tuple -> System.out.println(tuple));
-// Đây là hai subscriptions vào cùng cold source.
-// calls có thể bằng 2.
+// These are two subscriptions to the same cold source.
+// calls can equal 2.
 ~~~
 
-Nếu `read` là một lệnh `incrementViews` thay vì supplier demo, `Mono.zip(increment, increment)` có thể tạo **hai lần tăng counter**. Nếu muốn đọc hai dữ liệu độc lập, tạo hai nguồn có ý nghĩa riêng; nếu muốn dùng **một giá trị** ở hai nơi, dùng `map` hoặc `flatMap` trên cùng emission, không zip cùng source.
+If `read` were an `incrementViews` command instead of a demo supplier, `Mono.zip(increment, increment)` could cause **two counter increments**. To read two independent pieces of data, create two distinct sources; to reuse **one value** in two places, use `map` or `flatMap` on the same emission rather than zipping the same source.
 
-### 13.2. Mono.when không phải “chỉ một lần”
+### 13.2. `Mono.when` Does Not Mean "Only Once"
 
 ~~~java
 Mono<Void> write =
     reactiveMongoTemplate.insert(event).then();
 
 Mono<Void> twice = Mono.when(write, write);
-// Khi subscribe vào twice, cả hai branch có thể subscribe
-// vào write: hai thao tác ghi, không phải “đợi một thao tác”.
+// When subscribing to twice, both branches can subscribe
+// to write: two write operations, not "await one operation."
 ~~~
 
-`Mono.when` dùng khi cần đợi **nhiều nguồn độc lập** hoàn tất, không phải để hợp nhất **hai tham chiếu đến cùng command** và mong nó chạy một lần. Nếu một branch lỗi, những branch khác có thể đã khởi chạy/tác động; `when` không biến nhiều stores thành một distributed transaction.
+`Mono.when` awaits **multiple independent sources**, not merging **two references to the same command** expecting it to run once. If one branch fails, other branches may already have started/mutated state; `when` does not turn multiple stores into a distributed transaction.
 
-### 13.3. toFuture và block cũng tạo subscription
+### 13.3. `toFuture` and `block` Also Create Subscriptions
 
 ~~~java
 Mono<String> cold = Mono.fromSupplier(() -> "value");
 
-String one = cold.block();                 // Một subscription.
-String two = cold.block();                 // Subscription khác.
-var future = cold.toFuture();              // Đăng ký để nhận kết quả.
+String one = cold.block();                 // One subscription.
+String two = cold.block();                 // Another subscription.
+var future = cold.toFuture();              // Subscribes to obtain result.
 ~~~
 
-Trong ứng dụng WebFlux, `block()` còn có thể khóa event-loop hoặc bị từ chối ở thread không cho blocking. Chỉ dùng trong tool/test/boundary được phép và có timeout rõ, không chèn vào reactive service để “chờ chắc kết quả”.
+In WebFlux applications, `block()` can also freeze the event loop or be rejected on non-blocking threads. Use only in tools/tests/allowed boundaries with explicit timeouts, never inside reactive services to "be sure of the result."
 
-### 13.4. Logging không cần subscribe
+### 13.4. Logging Does Not Require Subscribing
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 Mono<OrderEvent> saved = template.insert(event);
@@ -680,7 +680,7 @@ saved.subscribe(v -> log.info("Saved {}", v.getEventId()));
 return saved;
 ~~~
 
-**Đúng khi chỉ cần log cùng pipeline:**
+**Right when merely logging the same pipeline:**
 
 ~~~java
 return template.insert(event)
@@ -688,11 +688,11 @@ return template.insert(event)
     .doOnError(e -> log.warn("Save failed", e));
 ~~~
 
-`doOnNext` và `doOnError` quan sát **pipeline đang được tiêu thụ**, không tạo subscription phụ. Tuy nhiên **nếu chính pipeline ấy bị subscribe nhiều lần**, log và I/O vẫn lặp; `doOnNext` không phải cơ chế exactly-once hoặc audit bền.
+`doOnNext` and `doOnError` observe **the pipeline currently being consumed**, without creating an extra subscription. Still, **if that pipeline itself is subscribed multiple times**, logs and I/O still repeat; `doOnNext` is not an exactly-once mechanism or durable audit.
 
-## 14. retry, repeat và resubscription: biết rõ khi nào command chạy lại
+## 14. `retry`, `repeat`, and Resubscription: Know Exactly When Commands Re-Run
 
-### 14.1. retry chỉ chạy khi source phát onError
+### 14.1. `retry` Runs Only When the Source Emits `onError`
 
 ~~~java
 import java.time.Duration;
@@ -710,16 +710,16 @@ Mono<OrderEvent> bounded = saved.retryWhen(
 );
 ~~~
 
-`isTransientInfrastructureFailure` là **phương thức của adapter** do ứng dụng tự viết, không phải built-in Reactor API. Ví dụ minh họa tối đa **2 lần retry sau attempt đầu** khi xảy ra lỗi được coi là tạm thời; phải có overall request deadline và giới hạn SDK-level retries.
+`isTransientInfrastructureFailure` is an **application-written adapter method**, not a built-in Reactor API. The example illustrates at most **2 retries after the initial attempt** for errors deemed transient; enforce an overall request deadline and bound SDK-level retries as well.
 
-**Không đánh dấu mọi lỗi là transient:**
+**Do not mark all errors transient:**
 
-- Duplicate-key có thể là replay hoặc business conflict, cần tra ID/payload.
-- Validation/authorization failures không tự hồi phục bằng retry.
-- Timeout sau khi gửi write có thể là **unknown outcome**, không chứng minh “lần trước chưa ghi”.
-- Redis `INCR` và Cassandra counter update không an toàn khi retry mù.
+- Duplicate-key errors can signal replays or business conflicts; inspect ID/payload.
+- Validation/authorization failures do not self-heal on retry.
+- A timeout after sending a write can be an **unknown outcome**, not proof "the prior attempt did not write."
+- Redis `INCR` and Cassandra counter updates are unsafe for blind retries.
 
-### 14.2. repeat chạy khi nguồn hoàn tất thành công
+### 14.2. `repeat` Runs When the Source Completes Successfully
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -729,65 +729,65 @@ AtomicInteger count = new AtomicInteger();
 Mono<Integer> once = Mono.fromSupplier(count::incrementAndGet);
 
 once.repeat(1).collectList()
-    .subscribe(System.out::println); // Có thể in [1, 2].
+    .subscribe(System.out::println); // May print [1, 2].
 ~~~
 
-`repeat(1)` tạo **thêm một subscription sau khi nguồn hoàn thành**, tổng cộng **hai attempts** (ở ví dụ không lỗi). Nếu `once` là write, `repeat` nhân side effect ngay cả khi lần đầu thành công. `repeat()` vô hạn chỉ hợp lý cho vòng lặp có điều kiện/dừng rõ, không dùng với write command không idempotent.
+`repeat(1)` creates **one additional subscription after completion**, totaling **two attempts** (in the error-free case). If `once` is a write, `repeat` multiplies side effects even when the first run succeeded. Unbounded `repeat()` makes sense only for loops with explicit stop conditions, never for non-idempotent write commands.
 
-### 14.3. Retry sau timeout còn nguy hiểm hơn retry sau lỗi trước gửi
+### 14.3. Retrying After Timeout Is Riskier Than Retrying Pre-Send Failures
 
 ~~~mermaid
 sequenceDiagram
     participant C as Reactor subscriber
     participant D as NoSQL server
     C->>D: WRITE eventId=evt-42
-    D->>D: Commit thành công
-    D--xC: Mất ACK
-    Note over C: timeout hoặc connection reset
-    C->>D: retry cùng command
-    Note over D: Có thể là lần ghi thứ hai
+    D->>D: Commit succeeds
+    D--xC: ACK lost
+    Note over C: timeout or connection reset
+    C->>D: retry same command
+    Note over D: May become a second write
 ~~~
 
-Nếu write là **MongoDB insert với stable `_id`**, lần retry có thể nhận duplicate-key sau lần commit đầu. Với `SET status=PAID` idempotent theo key/field, lặp có thể ít nguy hiểm hơn (vẫn phải xét version/order). Với `INCR` hoặc payment side effect, lặp có thể gây sai số/thiệt hại thật.
+If the write is a **MongoDB `insert` with a stable `_id`**, the retry may receive a duplicate-key error after the first commit. With an idempotent `SET status=PAID` per key/field, repeating may be less hazardous (though version/ordering still matters). With `INCR` or payment side effects, repeating causes real miscounts or financial damage.
 
-**Quy tắc:** retry read phù hợp với deadline/overload; retry write phải chứng minh idempotency hoặc có điều kiện và đối soát.
+**Rule:** retry reads within deadlines/overload limits; retry writes only with proven idempotency or conditional guards and reconciliation.
 
-### 14.4. Retry tầng driver và tầng Reactor có thể nhân nhau
+### 14.4. Driver-Layer and Reactor-Layer Retries Can Multiply
 
-Nếu driver đã retry 3 attempts, Reactor lại `retry(2)`, tổng số lần gọi hoặc network attempts có thể lớn hơn dự kiến; không cộng một cách máy móc vì chính sách nội bộ khác nhau, nhưng phải đo cả **logical operation attempts** và **driver request attempts**. Retry storm có thể tăng tải đúng lúc Cassandra/Redis/MongoDB đang yếu.
+If the driver retries 3 attempts and Reactor adds `retry(2)`, total calls or network attempts can exceed expectations; do not multiply mechanically since internal policies differ, but measure both **logical operation attempts** and **driver request attempts**. Retry storms can spike load right when Cassandra/Redis/MongoDB are weakest.
 
-## 15. Cancellation và timeout: ngừng nhận kết quả không có nghĩa ngừng DB write
+## 15. Cancellation and Timeouts: Stopping Result Delivery Does Not Stop DB Writes
 
-Một người dùng đóng tab hoặc gateway hủy HTTP request. WebFlux có thể propagate cancellation tới publisher. Tuy nhiên:
+A user closes a browser tab or a gateway aborts an HTTP request. WebFlux can propagate cancellation to the publisher. However:
 
-- Cancel trước khi cold source được subscribe có thể ngăn **khởi tạo I/O**.
-- Cancel trong lúc driver đang xử lý có thể chỉ dừng **đợi/nhận signal**; server có thể vẫn commit.
-- `Mono.fromFuture` mặc định có cơ chế chuyển cancellation tới `CompletableFuture` tùy overload và kiểu future; điều đó không đảm bảo rollback lệnh đã gửi.
-- Một số nguồn/resource có thể vẫn chạy sau khi downstream cancel, cần cleanup/timeout và quan sát đúng.
-- Với `Mono.cache`, nguồn đã kích hoạt có semantics chia sẻ và cancellation khác cold publisher thuần.
+- Canceling before a cold source is subscribed may prevent **starting I/O**.
+- Canceling while the driver is processing may stop only **waiting/receiving signals**; the server can still commit.
+- `Mono.fromFuture` by default propagates cancellation to `CompletableFuture` depending on overload and future type; that does not guarantee rolling back a dispatched command.
+- Some sources/resources may continue running after downstream cancels, requiring proper cleanup, timeouts, and observation.
+- With `Mono.cache`, an activated source has different sharing and cancellation semantics from a pure cold publisher.
 
-### 15.1. Timeout là một signal của pipeline
+### 15.1. Timeout Is a Pipeline Signal
 
 ~~~java
 Mono<OrderReceipt> command = commandService.execute(cmd)
     .timeout(java.time.Duration.ofSeconds(2));
 ~~~
 
-Nếu timeout xảy ra sau khi request write đã được gửi, subscriber nhận lỗi timeout nhưng backend **có thể đã áp dụng command**. Không trả HTTP “chắc chắn chưa ghi” khi không có cơ sở. Thiết kế API có thể dùng `commandId` trả trạng thái pending/unknown, cho client tra cứu `GET /commands/{commandId}` và đối soát.
+If timeout occurs after a write request was sent, the subscriber receives a timeout error yet the backend **may have applied the command**. Never return HTTP "definitely not written" without basis. APIs can use `commandId` to return a pending/unknown status, allowing clients to query `GET /commands/{commandId}` and reconcile.
 
-### 15.2. Cleanup resource không thay thế compensation
+### 15.2. Resource Cleanup Does Not Replace Compensation
 
-`doFinally` và `usingWhen` giúp đóng session/connection, dừng tiêu thụ hoặc xử lý cleanup theo terminal signal. Chúng **không tự thực hiện rollback xuyên MongoDB, Redis, Cassandra, Neo4j**. Nếu nghiệp vụ cần compensation, phải thiết kế saga/workflow riêng với idempotency và điều kiện theo version.
+`doFinally` and `usingWhen` close sessions/connections, stop consumption, or run cleanup on terminal signals. They **do not automatically roll back across MongoDB, Redis, Cassandra, and Neo4j**. When business compensation is needed, design an explicit saga/workflow with idempotency and versioned conditions.
 
-### 15.3. Future cancellation và suppressCancel
+### 15.3. Future Cancellation and `suppressCancel`
 
-Reactor hiện hành cung cấp overload `Mono.fromFuture(future, suppressCancel)` hoặc supplier tương ứng. `suppressCancel=true` ngăn Reactor propagate cancellation tới future; nó **không phải** một tùy chọn “bảo đảm commit”, cũng không ngăn client ngừng quan sát kết quả. Chỉ dùng khi hiểu rõ lifecycle và cần thao tác tiếp tục ngoài subscriber; với command bền, tốt hơn đưa nó vào **queue/outbox/workflow có giám sát** thay vì dựa vào future sống trong memory.
+Current Reactor provides `Mono.fromFuture(future, suppressCancel)` or supplier overloads. `suppressCancel=true` stops Reactor from propagating cancellation to the future; it **is not** a "commit guarantee" option, nor does it keep the client observing the result. Use only when you understand the lifecycle and need work to continue beyond the subscriber; for durable commands, place work into a **monitored queue/outbox/workflow** instead of relying on an in-memory future.
 
-## 16. Reactive transaction: mỗi subscription có thể tạo một transaction mới
+## 16. Reactive Transactions: Each Subscription Can Start a New Transaction
 
-Spring hỗ trợ giao dịch reactive bằng `ReactiveTransactionManager` và `TransactionalOperator`, gắn transaction context với **Reactor Context/subscription**. Khác với imperative `ThreadLocal` transaction, một pipeline reactive có thể chuyển threads nhưng vẫn bảo toàn transaction context khi được kết hợp đúng.
+Spring supports reactive transactions via `ReactiveTransactionManager` and `TransactionalOperator`, tying transaction context to **Reactor Context/subscription**. Unlike imperative `ThreadLocal` transactions, a reactive pipeline can switch threads while preserving transaction context when composed properly.
 
-### 16.1. Một transaction nguồn gồm thay đổi Order và outbox
+### 16.1. A Source Transaction Updating Order and Outbox
 
 ~~~java
 import org.springframework.data.mongodb.core.ReactiveMongoTemplate;
@@ -818,18 +818,18 @@ final class ReactiveOrderCommand {
 }
 ~~~
 
-Đây là ví dụ **khung Java**: `Order`/`OutboxEvent` là application/persistence models, `TransactionalOperator` phải được cấu hình với `ReactiveMongoTransactionManager` và deployment MongoDB hỗ trợ transactions theo topology. Với versioning, `template.save(next)` cần được thay/bao bởi **conditional update** nếu có concurrent writers; transaction không tự khiến dữ liệu snapshot cũ trở nên đúng.
+This is a **Java skeleton**: `Order`/`OutboxEvent` are application/persistence models, `TransactionalOperator` must be configured with `ReactiveMongoTransactionManager`, and the MongoDB deployment topology must support transactions. With versioning, `template.save(next)` should be replaced/guarded by a **conditional update** when concurrent writers exist; transactions alone do not make stale snapshot data valid.
 
-**Điểm chính:** một subscription thực thi một transaction scope cho chuỗi thao tác; subscription thứ hai vào **cùng Mono** có thể mở **transaction khác** và chạy lại `save` cùng `insert outbox`. Transaction atomic bảo vệ **một attempt**, không bảo vệ exactly-once **giữa attempts**.
+**Key point:** one subscription executes one transaction scope for the chain; a second subscription to the **same `Mono`** can open **another transaction** and re-run both `save` and `insert outbox`. Atomic transactions protect **one attempt**, not exactly-once **across attempts**.
 
-### 16.2. Hai subscriptions có thể khiến outbox bị ghi trùng
+### 16.2. Two Subscriptions Can Duplicate Outbox Entries
 
-Nếu `OutboxEvent` có eventId ổn định và unique key, attempt thứ hai có thể bị từ chối; nếu eventId được tạo ngẫu nhiên **mỗi lần subscription**, có thể xuất hiện hai events đại diện cho cùng command. Hãy sinh `commandId/eventId` tại **business request boundary** và giữ nguyên qua retries/consumer redelivery. Không tự dùng `UUID.randomUUID()` bên trong `Mono.defer` cho mỗi attempt của **một command duy nhất**.
+If `OutboxEvent` has a stable `eventId` and unique index, a second attempt may be rejected; if `eventId` is generated randomly **per subscription**, two events representing the same command can appear. Generate `commandId`/`eventId` at the **business request boundary** and keep it constant across retries and consumer redeliveries. Never call `UUID.randomUUID()` inside `Mono.defer` for each attempt of a **single command**.
 
-### 16.3. Không ghép Redis/Neo4j vào MongoDB transaction rồi mong atomic
+### 16.3. Do Not Put Redis/Neo4j Inside a MongoDB Transaction Expecting Atomicity
 
 ~~~java
-// PHẢN VÍ DỤ: MongoDB transaction không rollback Redis.
+// ANTI-PATTERN: a MongoDB transaction does not roll back Redis.
 return tx.transactional(
     template.save(order)
         .flatMap(saved ->
@@ -838,13 +838,13 @@ return tx.transactional(
 );
 ~~~
 
-Redis increment có thể hoàn tất rồi MongoDB transaction rollback hoặc callback được retry. Đặt outbox trong MongoDB transaction và để downstream projectors cập nhật Redis/Cassandra/Neo4j bằng eventId/version và cơ chế retry độc lập.
+The Redis increment can succeed and then the MongoDB transaction can roll back, or the callback can be retried. Write the outbox inside the MongoDB transaction and let downstream projectors update Redis/Cassandra/Neo4j using `eventId`/version and independent retry mechanisms.
 
-## 17. Backpressure, concurrency và sự khác biệt với “một lần”
+## 17. Backpressure, Concurrency, and the Difference from "Once"
 
-Reactive Streams có protocol `request(n)` để downstream thông báo mức demand. Đây là nền tảng của **backpressure**, nhưng không phải lời hứa rằng backend sẽ chỉ nhận đúng `n` network requests hoặc rằng lệnh ghi không bị gửi lại.
+Reactive Streams defines `request(n)` so downstream communicates demand. That is the basis of **backpressure**, yet it is not a promise that the backend receives strictly `n` network requests or that write commands are never re-sent.
 
-### 17.1. flatMap tạo nhiều subscriptions bên trong
+### 17.1. `flatMap` Creates Multiple Inner Subscriptions
 
 ~~~java
 import java.util.List;
@@ -865,41 +865,41 @@ final class ParallelOrderReader {
 }
 ~~~
 
-`ReactiveOrderReader.findById` là interface ứng dụng trả `Mono<OrderSummary>`. `flatMap(..., 8)` giới hạn **tối đa khoảng tám inner subscriptions đồng thời trong một subscription của pipeline**, tùy hành vi và prefetch. Nếu ứng dụng xử lý **100 HTTP requests cùng lúc**, mỗi request có thể phát tới tám DB operations — tổng số calls có thể lớn hơn tám rất nhiều.
+`ReactiveOrderReader.findById` is an application interface returning `Mono<OrderSummary>`. `flatMap(..., 8)` caps **around eight concurrent inner subscriptions within one pipeline subscription**, depending on behavior and prefetch. If the application serves **100 concurrent HTTP requests**, each can issue up to eight DB operations — far more than eight in total.
 
-### 17.2. Những operator có tác động khác nhau
+### 17.2. Operators Have Different Effects
 
-| Operator | Đặc tính chính | Không tự bảo đảm |
+| Operator | Primary Characteristic | Does Not Automatically Guarantee |
 |---|---|---|
-| `flatMap(mapper, concurrency)` | Nhiều inner subscriptions song song, có giới hạn | Thứ tự output ban đầu, global DB limit |
-| `concatMap(mapper)` | Xử lý inner sources lần lượt | Exactly-once khi có retry/HTTP replay |
-| `flatMapSequential(mapper, concurrency)` | Có thể khởi chạy song song nhưng phát theo thứ tự nguồn | Loại bỏ concurrent side effects |
-| `limitRate(n)` | Điều tiết request demand lên upstream | Giới hạn tổng network requests toàn cluster |
-| `publishOn(scheduler)` | Chuyển nơi tiêu thụ/tín hiệu | Chuyển blocking I/O thành non-blocking |
-| `subscribeOn(scheduler)` | Điều phối subscription và upstream signal | Xử lý server overload hoặc CAS |
-| `buffer(n)` | Gom items thành batches | Giới hạn tổng memory nếu downstream không được kiểm soát |
+| `flatMap(mapper, concurrency)` | Multiple bounded concurrent inner subscriptions | Original output order, global DB limit |
+| `concatMap(mapper)` | Processes inner sources sequentially | Exactly-once under retries/HTTP replays |
+| `flatMapSequential(mapper, concurrency)` | Can run concurrently while emitting in source order | Eliminating concurrent side effects |
+| `limitRate(n)` | Shapes upstream request demand | Cluster-wide total network request cap |
+| `publishOn(scheduler)` | Switches execution thread for downstream signals | Turning blocking I/O into non-blocking |
+| `subscribeOn(scheduler)` | Schedules subscription and upstream signals | Handling server overload or CAS |
+| `buffer(n)` | Collects items into batches | Bounding total memory if downstream is uncontrolled |
 
-Nếu một stream xử lý event cùng aggregate theo thứ tự, `flatMap` có thể gây reorder ngay cả khi list input đã được sắp. Chọn **partitioning theo aggregate và per-key serialization** hoặc **version guard**; `concatMap` toàn global stream có thể đúng thứ tự nhưng làm mất throughput.
+If a stream processes ordered events for the same aggregate, `flatMap` can reorder them even if the input list was sorted. Use **per-aggregate partitioning with per-key serialization** or **version guards**; global `concatMap` preserves order at the expense of throughput.
 
-### 17.3. Một subscription vào outer Flux có thể sinh hàng trăm inner subscriptions
+### 17.3. One Subscription to an Outer `Flux` Can Spawn Hundreds of Inner Subscriptions
 
-Một subscriber HTTP gắn vào `Flux<OrderEvent>` không có nghĩa chỉ một DB request: mỗi `flatMap` có thể tạo một network request, mỗi cursor page có thể fetch thêm và `retry` lại resubscribe. Đếm **subscription vào nguồn I/O thực** chứ không chỉ `subscribe` của controller.
+An HTTP subscriber attached to `Flux<OrderEvent>` does not imply a single DB request: each `flatMap` can trigger a network call, each cursor page can fetch again, and `retry` re-subscribes. Count **subscriptions on actual I/O sources**, not just controller `subscribe` calls.
 
-### 17.4. Global admission control
+### 17.4. Global Admission Control
 
-Cho workload write/scan nhiều partitions, có thể dùng:
+For workloads writing/scanning across many partitions, use:
 
-- Semaphore/admission gate ở Java adapter cho số logical in-flight operations.
-- Driver/connection pool limits, Cassandra driver throttler.
-- Quota theo tenant, request body size, maximum pages/rows và deadlines.
-- Bounded queues/consumer backpressure tới broker.
-- Giám sát traffic từ **tất cả service instances** và retries/speculative attempts.
+- Semaphores/admission gates in the Java adapter for logical in-flight operations.
+- Driver/connection pool limits, Cassandra driver throttlers.
+- Per-tenant quotas, request body size caps, max pages/rows, and deadlines.
+- Bounded queues/consumer backpressure toward brokers.
+- Monitoring traffic across **all service instances** including retries/speculative attempts.
 
-Nếu một pipeline bị cancel nhưng DB request vẫn đang chạy, **không trả permit quá sớm** để ngay lập tức phát thêm work khi backend chưa giải phóng capacity. Resource/permit lifetime phải phản ánh request thực, không chỉ downstream observer.
+If a pipeline cancels while a DB request is still running, **do not release the permit prematurely** and immediately admit more work before the backend frees capacity. Resource/permit lifetimes should reflect real requests, not just the downstream observer.
 
-## 18. Cache, share và replay: chia sẻ nguồn không đồng nghĩa chỉ ghi một lần mãi mãi
+## 18. `cache`, `share`, and `replay`: Sharing a Source Does Not Mean Writing Once Forever
 
-Khi hai subscriber muốn **cùng một read result**, Reactor cung cấp cách chia sẻ:
+When two subscribers want **the same read result**, Reactor provides sharing operators:
 
 ~~~java
 import java.time.Duration;
@@ -910,102 +910,102 @@ Mono<OrderSummary> readOnceForShortWindow =
         .cache(Duration.ofSeconds(2));
 ~~~
 
-Theo tài liệu Reactor, `Mono.cache(Duration)` giúp các subscribers cùng nhận signal đã được cache trong khoảng TTL; khi cache trống/hết hạn, subscription tiếp theo có thể kích hoạt source trở lại. Các `onComplete(empty)` và `onError` cũng có thể được cache tùy overload/TTL.
+Per Reactor documentation, `Mono.cache(Duration)` lets subscribers share cached signals within a TTL window; once empty or expired, the next subscription can re-activate the source. `onComplete(empty)` and `onError` can also be cached depending on overload/TTL.
 
-### 18.1. Khi cache một read là hợp lý
+### 18.1. When Caching a Read Makes Sense
 
-Trong một workflow đọc nhiều projection views cho **cùng aggregate/version và cùng quyền**, nếu cần dùng cùng snapshot, có thể để một lần đọc trả value rồi dùng `flatMap`/`map`. `cache` hữu ích khi nhiều subscribers độc lập thực sự cần một read tốn kém và chấp nhận lifetime/freshness rõ.
+In a workflow reading multiple projection views for **the same aggregate/version and permissions**, if you need the same snapshot, read once and branch via `flatMap`/`map`. `cache` helps when independent subscribers truly need an expensive read and accept explicit lifetime/freshness bounds.
 
-**Đừng đặt Mono được cache lâu dài trong singleton service nếu nó đóng băng tenant/query/authorization của request đầu.** Một `Mono<OrderSummary>` cache theo `O-1024` không tự an toàn để dùng cho tenant khác, người dùng khác hoặc trạng thái thay đổi.
+**Never keep a long-lived cached `Mono` in a singleton service if it freezes the first request's tenant/query/authorization.** A `Mono<OrderSummary>` cached by `O-1024` is not automatically safe for another tenant, another user, or mutated state.
 
-### 18.2. cache trên lệnh ghi không phải giải pháp idempotency bền
+### 18.2. `cache` on Writes Is Not Durable Idempotency
 
 ~~~java
-// PHẢN VÍ DỤ khi coi cache là biên đúng nghiệp vụ:
+// ANTI-PATTERN when treating cache as a business correctness boundary:
 Mono<PaymentReceipt> payment =
     paymentClient.charge(request).cache();
 ~~~
 
-Điều này có thể giúp **những subscribers của cùng một Mono object** chia sẻ một signal, nhưng:
+This helps **subscribers to the same `Mono` object** share one signal, yet:
 
-- Request khác tạo object Mono mới → có thể charge thêm.
-- Process restart → cache trong RAM mất.
-- Cache error/empty có thể làm những lần thử hợp lệ tiếp theo nhận stale failure.
-- Nếu producer đã chạy trước assembly, cache không thay đổi chuyện request đã gửi.
-- Cancellation/lifecycle khác cold source và không bảo vệ distributed commands.
+- Another request creates a new `Mono` object → can charge again.
+- Process restart → in-memory cache vanishes.
+- Caching error/empty can serve stale failures to subsequent valid attempts.
+- If the producer already ran before assembly, `cache` does not undo the sent request.
+- Cancellation/lifecycle differs from cold sources and does not protect distributed commands.
 
-Exactly-once **business effect** cần idempotency key/receipt hoặc conditional state transition tại owner/đối tác, không dựa vào cache Mono trong một JVM.
+Exactly-once **business effects** require idempotency keys/receipts or conditional state transitions at the owner/partner, not an in-JVM cached `Mono`.
 
-### 18.3. share, publish/refCount và hot streams
+### 18.3. `share`, `publish/refCount`, and Hot Streams
 
-`Flux.share()`, `publish().refCount(n)` hoặc `Sinks.Many` cho phép nhiều subscribers quan sát **cùng nguồn phát** trong thời gian nhất định. Khác với cold query, late subscriber có thể **bỏ lỡ emissions đã qua** nếu không có replay. Với streams sự kiện dùng để rebuild/recovery, chỉ hot multicast trong RAM là không đủ; cần durable log/offset/retention.
+`Flux.share()`, `publish().refCount(n)`, or `Sinks.Many` let multiple subscribers observe **the same active emission source** over a window. Unlike cold queries, late subscribers can **miss past emissions** without replay. For event streams used in rebuilding or recovery, in-memory hot multicasting is insufficient; use durable logs/offsets/retention.
 
-**Chọn operator theo câu hỏi:** cần “mỗi subscriber tự thực thi một read”, “nhiều subscriber chia sẻ một read”, hay “nhiều subscriber nghe event stream hiện tại”? Không thay đổi operator chỉ vì muốn giảm duplicate writes mà chưa sửa business invariant.
+**Pick the operator by the question:** do you want "each subscriber runs its own read," "multiple subscribers share one read," or "multiple subscribers listen to a live event stream"? Never swap operators just to reduce duplicate writes without fixing business invariants.
 
-## 19. Sự kiện lặp đến từ nhiều nguồn, không chỉ double subscribe
+## 19. Duplicate Events Come from Many Sources, Not Just Double Subscribes
 
-Ngay cả khi controller chỉ có đúng một subscriber và không gọi `retry`, **cùng command** có thể tới server hai lần do:
+Even if a controller has strictly one subscriber and no `retry`, the **same command** can reach the server twice due to:
 
-1. HTTP client retry sau network timeout.
-2. Gateway/load balancer resend idempotent requests theo policy.
-3. Broker consumer redelivery khi crash trước ACK.
-4. Scheduler job restart hoặc worker failover.
-5. Multiple service instances xử lý cùng aggregate/key.
-6. Operator resubscription trong reactive pipeline.
-7. Driver-level retry/speculative requests.
-8. Manual reprocessing/DLQ replay/reindex.
+1. HTTP client retries after network timeouts.
+2. Gateway/load balancer resending idempotent requests per policy.
+3. Broker consumer redelivery when crashing before ACK.
+4. Scheduled job restarts or worker failovers.
+5. Multiple service instances processing the same aggregate/key.
+6. Operator resubscriptions inside a reactive pipeline.
+7. Driver-level retries/speculative executions.
+8. Manual reprocessing/DLQ replay/reindexing.
 
-**Do đó, “kiểm tra số subscription bằng 1” không đủ để bảo đảm hiệu ứng nghiệp vụ chỉ xảy ra một lần.** Mỗi effect cần hợp đồng idempotency/uniqueness/ordering ở nơi thực thi có thẩm quyền.
+**Therefore, "verifying subscription count == 1" is not enough to guarantee a business effect happens once.** Each effect needs idempotency/uniqueness/ordering contracts at the authoritative executor.
 
-### 19.1. Phân biệt ba loại “đã làm một lần”
+### 19.1. Distinguishing Three Levels of "Done Once"
 
-| Mức độ | Câu hỏi | Biện pháp |
+| Level | Question | Mechanism |
 |---|---|---|
-| **Một subscription trong process** | Có gọi DB adapter hai lần từ code branch không? | Composition và tests |
-| **Một lần áp dụng trong một database** | Retry/concurrent writers có tạo bản thứ hai? | Unique constraint, conditional write, CAS, LWT |
-| **Một lần tác động nghiệp vụ xuyên hệ** | Event bị giao lặp có charge/cộng điểm hai lần? | Idempotency key, receipts, outbox, reconciliation |
+| **One subscription in-process** | Did a code branch invoke the DB adapter twice? | Composition and tests |
+| **Applied once in one database** | Can retries/concurrent writers create a second row? | Unique constraints, conditional writes, CAS, LWT |
+| **One business effect across systems** | Will a replayed event double-charge/double-credit? | Idempotency keys, receipts, outbox, reconciliation |
 
-Một transaction MongoDB bảo vệ atomicity của một attempt. `MERGE` Neo4j bảo vệ một pattern trong điều kiện phù hợp. Cassandra `INSERT` vào cùng full primary key có upsert semantics, nhưng không bảo vệ duplicate **counter**. Redis `INCR` nguyên tử nhưng có thể tăng hai lần. Các biện pháp phải gắn đúng tầng.
+A MongoDB transaction protects atomicity of one attempt. Neo4j `MERGE` protects a pattern under proper constraints. Cassandra `INSERT` on the same full primary key has upsert semantics, yet does not protect duplicate **counters**. Redis `INCR` is atomic yet can increment twice. Safeguards must sit at the right layer.
 
-## 20. Bản đồ side effects khi thay đổi số subscription
+## 20. Side-Effect Map When Subscription Count Changes
 
-| Thao tác | Hai lần thực thi thường gây gì? | Giảm rủi ro |
+| Operation | What Two Executions Usually Cause | Risk Mitigation |
 |---|---|---|
-| MongoDB `findById` | Hai reads, có thể quan sát hai revisions | Cùng snapshot khi cần, giới hạn I/O |
-| MongoDB `insert` với stable `_id` | Lần sau có thể duplicate key | Unique ID + phân loại already applied |
-| MongoDB `save` cùng ID | Có thể ghi đè snapshot mới hoặc upsert | CAS/sourceVersion và optimistic locking |
-| Redis `GET` | Hai network reads | Cache/compose khi phù hợp |
-| Redis `INCR` | Counter tăng hai lần | Event dedup + atomic receipt/increment hoặc aggregate nguồn |
-| Redis `SET key value` | Có thể ghi cùng value; vẫn có TTL/race considerations | Stable value + version guard khi cần |
-| Cassandra `SELECT` | Hai DB requests | Rate-limit/paging, share read trong workflow |
-| Cassandra `INSERT` cùng full key | Upsert cùng key, có thể thay payload theo timestamp | Stable event ID/time, schema/version policy |
-| Cassandra counter update | Có thể cộng hai lần | Avoid blind retry; event-driven reconciliation |
-| Cassandra LWT `IF NOT EXISTS` | Một lần applied, lần sau not applied | Parse `wasApplied()`, không coi falsy là network error |
-| Neo4j `CREATE` | Có thể tạo hai nodes/edges | Stable identity + uniqueness/`MERGE` đúng pattern |
-| Neo4j `MERGE` + `ON MATCH SET count=count+1` | Count có thể tăng khi replay | Receipt/idempotent event accounting |
-| Payment/email/API bên ngoài | Có thể charge/gửi hai lần | Provider idempotency key/outbox |
+| MongoDB `findById` | Two reads, possibly observing two revisions | Share snapshot when needed, bound I/O |
+| MongoDB `insert` with stable `_id` | Second may hit duplicate key | Unique ID + classify already-applied |
+| MongoDB `save` with same ID | May overwrite newer snapshot or upsert | CAS/`sourceVersion` and optimistic locking |
+| Redis `GET` | Two network reads | Cache/compose when suitable |
+| Redis `INCR` | Counter increments twice | Event dedup + atomic receipt/increment or source aggregate |
+| Redis `SET key value` | Writes same value; TTL/race considerations | Stable value + version guard when needed |
+| Cassandra `SELECT` | Two DB requests | Rate-limit/paging, share read within workflow |
+| Cassandra `INSERT` with full key | Upsert on same key, may replace payload by timestamp | Stable event ID/time, schema/version policy |
+| Cassandra counter update | Can add twice | Avoid blind retries; event-driven reconciliation |
+| Cassandra LWT `IF NOT EXISTS` | First applied, second not applied | Parse `wasApplied()`, never treat false as network error |
+| Neo4j `CREATE` | Can create duplicate nodes/edges | Stable identity + uniqueness/`MERGE` on sound pattern |
+| Neo4j `MERGE` + `ON MATCH SET count=count+1` | Count increments on replay | Receipt/idempotent event accounting |
+| External payment/email/API | Can double-charge/double-send | Provider idempotency key/outbox |
 
-**Không cố biến mọi operation thành một cache hit.** Điều phải giữ là **nghĩa nghiệp vụ trước và sau retries**, không chỉ số network calls.
+**Do not try to turn every operation into a cache hit.** What must be preserved is **business semantics across retries**, not merely the number of network calls.
 
-## 21. Một mẫu idempotent projection với MongoDB nguồn và nhiều kho đọc
+## 21. An Idempotent Projection Pattern with Authoritative MongoDB and Multiple Read Stores
 
-Giả sử Order Service xác nhận `OrderPaid` trong MongoDB với `aggregateVersion=8` và tạo outbox event `evt-42` trong cùng transaction. Consumer nhận event có thể bị gọi lại do subscribe, broker redelivery hoặc retry.
+Suppose Order Service confirms `OrderPaid` in MongoDB with `aggregateVersion=8` and inserts outbox event `evt-42` in the same transaction. Consumers receiving the event can be invoked again due to subscriptions, broker redeliveries, or retries.
 
 ~~~mermaid
 flowchart LR
-    H["HTTP Handler trả một Mono command"] --> M[("MongoDB Order + Outbox")]
+    H["HTTP Handler returns one command Mono"] --> M[("MongoDB Order + Outbox")]
     M --> B["Relay / durable broker"]
     B --> C["Reactive projection consumer"]
     C --> R[("Redis cache/status")]
     C --> CA[("Cassandra event timeline")]
     C --> N[("Neo4j graph")]
     C --> S[("Search index")]
-    C -. "ACK sau effect an toàn" .-> B
+    C -. "ACK after safe effect" .-> B
 ~~~
 
-Các projection paths thực tế có thể được tách thành nhiều consumers độc lập; sơ đồ gộp để thấy **một nguồn có thẩm quyền, nhiều đích có thể lặp**.
+In real deployments, projection paths may be split into independent consumers; the diagram combines them to show **one authoritative source, multiple replayable targets**.
 
-### 21.1. Java consumer trả Mono để caller điều khiển subscription
+### 21.1. Java Consumer Returning `Mono` So Caller Controls Subscription
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -1030,34 +1030,34 @@ final class OrderProjectionHandler {
 }
 ~~~
 
-`OrderEventEnvelope` là record của application có `eventId`/`aggregateVersion`/`aggregateId`; `log` là logger đã được cấu hình. Đây là **skeleton**, chưa cung cấp broker adapter/ACK. Nó thể hiện **không tự subscribe trong handler**: adapter sở hữu execution từ broker/consumer framework sẽ **subscribe và chỉ ACK khi pipeline được xác nhận thành công** theo delivery contract.
+`OrderEventEnvelope` is an application record carrying `eventId`/`aggregateVersion`/`aggregateId`; `log` is a configured logger. This is a **skeleton**, omitting the broker adapter/ACK. It demonstrates **not subscribing inside the handler**: the broker/consumer adapter owning execution will **subscribe and ACK only when the pipeline confirms success** per the delivery contract.
 
-### 21.2. Side effect mỗi kho có invariant riêng
+### 21.2. Each Projection Store Has Its Own Invariants
 
-| Projection | Cách triển khai lặp an toàn hơn |
+| Projection | Safer Idempotent Replay Implementation |
 |---|---|
-| Redis | SET snapshot với sourceVersion guard/Lua, tránh cộng counter mù |
-| Cassandra | Prepared INSERT cùng full primary key và stable event ID/timestamp; không replay counter update vô điều kiện |
-| Neo4j | MERGE node/relationship theo immutable key/eventId, unique constraints, version guard |
-| Search | Stable document ID, external sourceVersion, deletion ledger và conflict reconciliation |
+| Redis | `SET` snapshot with `sourceVersion` guard/Lua; avoid blind counter increments |
+| Cassandra | Prepared `INSERT` with full primary key and stable event ID/timestamp; never replay counter updates unconditionally |
+| Neo4j | `MERGE` node/relationship by immutable key/`eventId`, unique constraints, version guards |
+| Search | Stable document ID, external `sourceVersion`, deletion ledger, and conflict reconciliation |
 
-### 21.3. ACK consumer và việc thực thi bền
+### 21.3. Consumer ACK and Durable Execution
 
-Nếu consumer **ACK trước khi DB write hoàn tất**, crash có thể làm mất effect. Nếu consumer **ACK sau khi commit** rồi crash trước ACK, broker có thể phát event lại. Do đó hãy thiết kế **at-least-once delivery + idempotent effect** và giữ cursor/receipt có trách nhiệm, không tin rằng `Mono.then()` tự tạo exactly-once message processing.
+If a consumer **ACKs before the DB write completes**, a crash can lose the effect. If a consumer **ACKs after commit** and crashes before ACKing, the broker can redeliver the event. Therefore, design for **at-least-once delivery + idempotent effects** and maintain responsible cursors/receipts, rather than believing `Mono.then()` creates exactly-once message processing.
 
-## 22. Observability: đếm subscription khác đếm attempt và commit
+## 22. Observability: Counting Subscriptions Differs from Counting Attempts and Commits
 
-Một hệ thống có thể hiển thị “HTTP requests = 1” nhưng “DB statements = 3” do retry/paging hoặc nhiều inner sources. Để chẩn đoán, nên phân biệt:
+A system may report "HTTP requests = 1" while showing "DB statements = 3" due to retries, paging, or multiple inner sources. To diagnose, distinguish:
 
-- **Logical commands** nhận từ user/broker.
-- **Subscriptions vào command publisher**.
-- **DB adapter invocations** khởi tạo I/O.
-- **Driver network attempts** (bao gồm retries/speculative).
-- **DB acknowledgments/commits** (chỉ khi chắc chắn).
-- **Business effects applied** theo stable command/event ID.
-- **Timeout, cancellation, errors, duplicate/already-applied outcomes**.
+- **Logical commands** received from users/brokers.
+- **Subscriptions** to the command publisher.
+- **DB adapter invocations** initiating I/O.
+- **Driver network attempts** (including retries/speculative executions).
+- **DB acknowledgments/commits** (only when confirmed).
+- **Business effects applied** per stable command/event ID.
+- **Timeouts, cancellations, errors, duplicate/already-applied outcomes**.
 
-### 22.1. Vị trí đặt doOnSubscribe ảnh hưởng số đo
+### 22.1. Placement of `doOnSubscribe` Affects Measurements
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1071,91 +1071,91 @@ Mono<String> source = Mono.defer(() -> Mono.just("ok"))
 Mono<String> pipeline = source.retry(2);
 ~~~
 
-Nếu source phát lỗi rồi được retry, hook **trước `retry`** có thể chạy theo mỗi resubscription. Nhưng `pipeline.doOnSubscribe(...)` đặt **sau retry** thường chỉ quan sát subscription tới pipeline ngoài, không nói lên số source attempts bên trong.
+If `source` emits an error and gets retried, a hook **before `retry`** runs on each resubscription. By contrast, `pipeline.doOnSubscribe(...)` placed **after `retry`** typically observes only the outer pipeline subscription, hiding inner source attempts.
 
-Không đếm `doOnNext` như một commit: một read có thể emit nhiều rows; một write có thể return `Mono<Void>` không emit; callback có thể chạy trên retries và cancellation. Commit metrics phải đo theo **driver/server outcome có căn cứ**.
+Do not count `doOnNext` as a commit: a read can emit many rows; a write returning `Mono<Void>` emits none; callbacks can run on retries and cancellations. Commit metrics must reflect **verified driver/server outcomes**.
 
-### 22.2. Đề xuất metrics
+### 22.2. Recommended Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| `logical_commands_total` | Tổng command/request do application nhận |
-| `source_subscriptions_total` | Resubscriptions ở I/O source cần giám sát |
-| `db_operation_attempts_total` | Driver calls thật theo store/operation |
-| `driver_retries_total` | Số attempts nội bộ khi SDK hỗ trợ đo |
-| `business_effect_applied_total` | Hiệu ứng được xác nhận theo outcome |
-| `already_applied_total` | Replay idempotent được nhận diện |
-| `unknown_outcome_total` | Write có kết quả không chắc chắn |
-| `publisher_cancel_total` | Cancellation của pipeline |
-| `publisher_timeout_total` | Timeout ở subscription |
-| `inflight_db_operations` | Tải đang xử lý thực |
-| `projection_consumer_lag_seconds` | Độ trễ read model so với source |
+| `logical_commands_total` | Total commands/requests received by application |
+| `source_subscriptions_total` | Resubscriptions at I/O sources requiring monitoring |
+| `db_operation_attempts_total` | Actual driver calls per store/operation |
+| `driver_retries_total` | Internal retry attempts when supported by SDK |
+| `business_effect_applied_total` | Confirmed effects by outcome |
+| `already_applied_total` | Detected idempotent replays |
+| `unknown_outcome_total` | Writes with uncertain outcomes |
+| `publisher_cancel_total` | Pipeline cancellations |
+| `publisher_timeout_total` | Subscription timeouts |
+| `inflight_db_operations` | Real active load in flight |
+| `projection_consumer_lag_seconds` | Read-model lag behind authoritative source |
 
-Các tên trên là **metrics đề xuất của ứng dụng**, không khẳng định Spring/driver đều có sẵn. Giữ labels hữu hạn như `store`, `operation`, `outcome`, `tenantTier`; không đưa PII, raw query, token, eventId hoặc orderId vào Prometheus labels.
+These names are **application metric suggestions**, not guarantees that Spring/drivers expose them out of the box. Keep labels bounded such as `store`, `operation`, `outcome`, `tenantTier`; never put PII, raw queries, tokens, `eventId`, or `orderId` into Prometheus labels.
 
-### 22.3. Trace và Reactor Context
+### 22.3. Tracing and Reactor Context
 
-Truyền correlation ID/tenant context qua reactive operators và trace hooks đúng phiên bản. Nếu log dùng MDC/ThreadLocal, kiểm tra context-propagation integration để không trộn thông tin giữa requests trên cùng event loop. **Một log “subscribe started” không phải bằng chứng HTTP request đã commit**; phải ghi trạng thái transaction/broker ACK ở đúng boundary.
+Propagate correlation IDs/tenant context through reactive operators and version-appropriate trace hooks. If logs rely on MDC/`ThreadLocal`, verify context-propagation integration so requests sharing an event loop never mix data. **A "subscribe started" log is not proof an HTTP request committed**; record transaction/broker ACK states at the proper boundary.
 
-## 23. Quy trình điều tra khi DB bị gọi nhiều hơn một lần
+## 23. Investigation Runbook When the DB Is Called More Than Once
 
 ~~~mermaid
 flowchart TD
-    A["Một command nhưng DB thấy nhiều operations"] --> B{"Có subscribe/block/toFuture thủ công?"}
-    B -- "Có" --> C["Bỏ subscription phụ, return/composition trong một pipeline"]
-    B -- "Không" --> D{"Có retry/repeat/zip/when cùng cold source?"}
-    D -- "Có" --> E["Đếm resubscriptions, xác định read/write effect"]
-    D -- "Không" --> F{"Future được tạo eager hay lazy?"}
-    F --> G["Đo actual driver invocations"]
+    A["One command yet DB sees multiple operations"] --> B{"Manual subscribe/block/toFuture present?"}
+    B -- "Yes" --> C["Remove extra subscription; return/compose in one pipeline"]
+    B -- "No" --> D{"retry/repeat/zip/when on same cold source?"}
+    D -- "Yes" --> E["Count resubscriptions; classify read/write effect"]
+    D -- "No" --> F{"Is Future created eagerly or lazily?"}
+    F --> G["Measure actual driver invocations"]
     E --> G
     C --> G
-    G --> H{"Request xuất hiện từ broker/gateway/client lần nữa?"}
-    H -- "Có" --> I["Kiểm tra commandId/eventId + consumer ACK"]
-    H -- "Không" --> J["Kiểm tra driver retries, pagination, speculative attempts"]
-    I --> K["Xác nhận business effect và reconciliation"]
+    G --> H{"Did request re-arrive from broker/gateway/client?"}
+    H -- "Yes" --> I["Inspect commandId/eventId + consumer ACK"]
+    H -- "No" --> J["Inspect driver retries, paging, speculative attempts"]
+    I --> K["Verify business effect and reconciliation"]
     J --> K
 ~~~
 
-**Hướng dẫn điều tra:**
+**Investigation steps:**
 
-1. Phân biệt **số logical commands**, **subscriptions**, **I/O calls**, **network attempts** và **committed effects**.
-2. Tìm những `subscribe()`, `block()`, `toFuture()` tự thêm ở controller/service/logging/tests.
-3. Kiểm tra nơi tạo `Future` trước hay sau `Mono.fromFuture`/`fromCompletionStage`.
-4. Kiểm tra `retryWhen`, `repeat`, `zip`, `when`, `flatMap` và các nhánh dùng chung một cold publisher.
-5. Xác minh driver/SDK có retry tự động và có nhiều concurrent workers/instances không.
-6. Đối chiếu eventId/commandId với unique keys/receipt để thấy có hai attempts hay hai **business effects**.
-7. Không sửa sự cố bằng cách cache tất cả commands; sửa **publisher composition** lẫn **business idempotency**.
+1. Separate counts of **logical commands**, **subscriptions**, **I/O calls**, **network attempts**, and **committed effects**.
+2. Search for manually added `subscribe()`, `block()`, and `toFuture()` in controllers, services, loggers, and tests.
+3. Check whether `Future` is created before or inside `Mono.fromFuture`/`fromCompletionStage`.
+4. Audit `retryWhen`, `repeat`, `zip`, `when`, `flatMap`, and branches sharing one cold publisher.
+5. Check whether the driver/SDK has automatic retries and whether multiple concurrent workers/instances exist.
+6. Cross-check `eventId`/`commandId` against unique keys/receipts to distinguish multiple attempts from multiple **business effects**.
+7. Do not fix the bug by caching every command; fix both **publisher composition** and **business idempotency**.
 
-### 23.1. Trường hợp hoàn toàn ngược lại: không có subscription nào
+### 23.1. The Opposite Bug: Zero Subscriptions
 
-Nếu Java method xây:
+If a Java method does:
 
 ~~~java
 void saveWithoutSubscription(OrderEvent event) {
     reactiveMongoTemplate.insert(event);
-    // Không return, không subscribe: cold source bị bỏ.
+    // Not returned, not subscribed: cold source is discarded.
 }
 ~~~
 
-Thì thường **không có lệnh insert nào được thực hiện**. Sự cố này dễ gặp khi developer chuyển từ `MongoTemplate` imperative sang `ReactiveMongoTemplate` rồi vẫn xử lý return value như void.
+Then normally **no insert executes at all**. This mistake happens easily when developers switch from imperative `MongoTemplate` to `ReactiveMongoTemplate` and still treat the return value like `void`.
 
-**Cách sửa:** trả `Mono<OrderEvent>` để caller/framework chịu trách nhiệm subscribe; hoặc tổ chức command ở một managed consumer/scheduler có owner rõ, không dùng `subscribe()` vô chủ trong helper.
+**Fix:** return `Mono<OrderEvent>` so the caller/framework owns subscribing; or run commands via a managed consumer/scheduler with a clear owner rather than unowned `subscribe()` in helpers.
 
-### 23.2. Không dùng “fire-and-forget” khi cần có kết quả bền
+### 23.2. Never Use "Fire-and-Forget" When Durable Results Are Required
 
 ~~~java
 void accept(OrderCommand c) {
-    service.write(c).subscribe(); // Lỗi không về HTTP/broker ACK boundary.
+    service.write(c).subscribe(); // Errors never reach HTTP/broker ACK boundary.
 }
 ~~~
 
-Nếu mục đích thực sự là background work, dùng **durable queue/outbox/job runner** và thiết kế ACK, retry, DLQ, timeout, shutdown/drain. Một subscription trả về `Disposable` trong process không tự tạo durability; khi JVM crash, task có thể mất, còn DB có thể đã commit.
+If work is genuinely meant for the background, use a **durable queue/outbox/job runner** with ACKs, retries, DLQs, timeouts, and shutdown/drain handling. An in-process subscription returning `Disposable` provides no durability; on a JVM crash, the task may vanish while the DB may or may not have committed.
 
-## 24. Unit test: StepVerifier cho thấy chính xác số lần subscribe
+## 24. Unit Tests: `StepVerifier` Reveals Exact Subscription Counts
 
-`reactor-test` cung cấp `StepVerifier` để kiểm tra signals và kích hoạt subscription theo test. Những test dưới đây **chỉ minh họa**; chưa được chạy ở bước viết nội dung.
+`reactor-test` provides `StepVerifier` to verify signals and trigger subscriptions in tests. The tests below are **illustrative only**; they were not executed while authoring this content.
 
-### 24.1. Hai subscriptions vào cold Mono
+### 24.1. Two Subscriptions to a Cold `Mono`
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1172,7 +1172,7 @@ class ColdPublisherTest {
         Mono<Integer> source =
             Mono.fromSupplier(sourceCalls::incrementAndGet);
 
-        assertEquals(0, sourceCalls.get()); // assembly: chưa chạy
+        assertEquals(0, sourceCalls.get()); // assembly: not run yet
 
         StepVerifier.create(source)
             .expectNext(1)
@@ -1187,9 +1187,9 @@ class ColdPublisherTest {
 }
 ~~~
 
-Hai `StepVerifier.create(...).verifyComplete()` là **hai subscriptions**, không chỉ “một test đọc hai lần từ biến”. Điều này giúp tái hiện lỗi được tạo bởi controller/logger tự subscribe.
+Two `StepVerifier.create(...).verifyComplete()` calls perform **two subscriptions**, not just "one test reading a variable twice." This reproduces bugs caused by controllers/loggers self-subscribing.
 
-### 24.2. Future eager khác Supplier lazy
+### 24.2. Eager `Future` vs Lazy `Supplier`
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -1208,7 +1208,7 @@ class FutureBoundaryTest {
             CompletableFuture.completedFuture(invocations.incrementAndGet());
         Mono<Integer> observable = Mono.fromFuture(existing);
 
-        assertEquals(1, invocations.get()); // trước subscribe
+        assertEquals(1, invocations.get()); // before subscribe
         StepVerifier.create(observable).expectNext(1).verifyComplete();
         StepVerifier.create(observable).expectNext(1).verifyComplete();
         assertEquals(1, invocations.get());
@@ -1229,9 +1229,9 @@ class FutureBoundaryTest {
 }
 ~~~
 
-Đây là test bằng `completedFuture` nên kiểm tra **thời điểm tạo Future**, không đo network I/O thực; với Cassandra async/HTTP client thật, instrument chính lời gọi `executeAsync`.
+Because this test uses `completedFuture`, it checks **when the Future is created**, not real network I/O; with real async Cassandra/HTTP clients, instrument `executeAsync` itself.
 
-### 24.3. Retry là resubscription của cold source
+### 24.3. `retry` Is Resubscription of a Cold Source
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1264,9 +1264,9 @@ class RetrySubscriptionTest {
 }
 ~~~
 
-Đây là ví dụ **retry hợp lệ cho một source demo**. Trong production, retry phải lọc exception, backoff/deadline, và với write phải xét unknown outcome/idempotency; không thêm `retry(1)` bừa bãi cho counter increment.
+This illustrates a **valid retry on a demo source**. In production, retries must filter exceptions, apply backoff/deadlines, and evaluate unknown outcomes/idempotency for writes; never attach `retry(1)` indiscriminately to a counter increment.
 
-### 24.4. Cancellation được phát hiện nhưng chưa chứng minh rollback
+### 24.4. Cancellation Is Detected, Not Rollback Proven
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1292,87 +1292,87 @@ class CancellationTest {
 }
 ~~~
 
-Test này chỉ khẳng định **Reactor cancel hook** đã chạy, không khẳng định MongoDB/Cassandra/Neo4j operation rollback. Muốn biết tác động server, cần integration test có trạng thái nguồn/transaction cụ thể.
+This test confirms only that the **Reactor cancel hook** ran, not that MongoDB/Cassandra/Neo4j rolled back an operation. Observing server impact requires integration tests inspecting authoritative state/transactions.
 
-### 24.5. Vì sao StepVerifier kiểm tra signal vẫn chưa đủ?
+### 24.5. Why Signal-Checking `StepVerifier` Alone Is Insufficient
 
-Một test `expectNext("ok")` có thể pass nhưng DB đã ghi hai lần nếu mock trả cùng response. Kết hợp **attempt counter**, verification của mock client, **integration unique constraint** và kiểm tra trạng thái nguồn. Với các lệnh `Mono<Void>`, `verifyComplete()` không tự nói rõ bao nhiêu events đã được áp dụng ở ngoài process.
+An `expectNext("ok")` test can pass even if the DB wrote twice when a mock returns the same response. Combine **attempt counters**, mock client verifications, **integration unique constraints**, and source state checks. For `Mono<Void>` commands, `verifyComplete()` does not tell you how many external events were applied out-of-process.
 
-## 25. Ma trận tích hợp và thử lỗi cho NoSQL reactive access
+## 25. Integration and Fault-Testing Matrix for Reactive NoSQL Access
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What Must Be Confirmed |
 |---|---|
-| Xây `Mono.fromSupplier` nhưng không subscribe | Chưa thực thi supplier |
-| Cùng cold Mono subscribe hai lần | Hai source executions |
-| `Mono.just(blockingCall())` | Blocking call đã chạy ở assembly |
-| `Mono.fromFuture(existingFuture)` | Future không được tạo lại trên subscribe |
-| `Mono.fromFuture(() -> future())` | Future được tạo theo subscription |
-| `retry(2)` trên eager failed Future | Không tạo RPC mới chỉ vì resubscribe |
-| `retry(2)` trên future supplier | Có thể tạo RPC mới (cần idempotency) |
-| `repeat(1)` sau completion | Tổng hai source subscriptions |
-| `Mono.zip(write, write)` | Có hai inner subscriptions |
-| WebFlux handler tự subscribe rồi return Mono | Có hai independent executions |
-| Controller trả Mono không tự subscribe | Framework tiêu thụ pipeline đúng boundary |
-| Redis `INCR` subscribe/retry hai lần | Đếm tăng nhiều lần nếu không dedup |
-| MongoDB `insert` replay cùng `_id` | Duplicate-key và correct event outcome |
-| MongoDB `save` snapshot stale | Có nguy cơ overwrite nếu thiếu version guard |
-| Cassandra `executeAsync` stage tạo trước Mono | RPC không chờ subscription |
-| Cassandra lazy `fromCompletionStage(Supplier)` | RPC phát khi subscribed |
-| Cassandra LWT cùng key | `wasApplied=false` không phải network failure |
-| Neo4j session ngoài pipeline | Nguy cơ session tồn tại không được dùng/đóng |
-| Neo4j `usingWhen` | Session được tạo/cleanup theo subscription |
-| Reactive Mongo transaction subscribe hai lần | Có thể tạo hai separate transactions |
-| WebFlux cancel giữa DB write | Chưa thể khẳng định chưa commit |
-| `Mono.cache` trên read | Có TTL và có thể cache error/empty |
-| `Mono.cache` trên command | Không đủ bảo vệ replay xuyên requests/restarts |
-| 100 HTTP requests, `flatMap` concurrency 8 | Tổng số DB calls có thể tới hàng trăm |
-| Broker redelivery cùng eventId | Chỉ một business effect được áp dụng |
-| Source v8 rồi v7 | Projection không lùi sourceVersion |
-| Cross-store outbox → Redis/Neo4j/Cassandra | ACK/retry/consistency contract đúng |
+| Build `Mono.fromSupplier` without subscribing | Supplier never ran |
+| Subscribe twice to same cold `Mono` | Two source executions |
+| `Mono.just(blockingCall())` | Blocking call ran at assembly time |
+| `Mono.fromFuture(existingFuture)` | Future is not recreated on subscribe |
+| `Mono.fromFuture(() -> future())` | Future is created per subscription |
+| `retry(2)` on eager failed `Future` | No new RPC created merely by resubscribing |
+| `retry(2)` on future supplier | Can create new RPCs (requires idempotency) |
+| `repeat(1)` after completion | Two source subscriptions total |
+| `Mono.zip(write, write)` | Two inner subscriptions |
+| WebFlux handler manually subscribes then returns `Mono` | Two independent executions |
+| Controller returns `Mono` without manual subscribe | Framework consumes pipeline at proper boundary |
+| Redis `INCR` subscribed/retried twice | Counter increments multiple times without dedup |
+| MongoDB `insert` replay with same `_id` | Duplicate-key and proper event outcome |
+| MongoDB `save` stale snapshot | Overwrite risk without version guard |
+| Cassandra `executeAsync` stage created before `Mono` | RPC does not wait for subscription |
+| Cassandra lazy `fromCompletionStage(Supplier)` | RPC sent upon subscription |
+| Cassandra LWT same key | `wasApplied=false` is not a network failure |
+| Neo4j session outside pipeline | Risk of unused/unclosed session lingering |
+| Neo4j `usingWhen` | Session created/cleaned up per subscription |
+| Reactive Mongo transaction subscribed twice | Can create two separate transactions |
+| WebFlux cancel mid-DB-write | Cannot claim write did not commit |
+| `Mono.cache` on read | Has TTL and can cache errors/empty |
+| `Mono.cache` on command | Insufficient replay protection across requests/restarts |
+| 100 HTTP requests, `flatMap` concurrency 8 | Total DB calls can reach hundreds |
+| Broker redelivery with same `eventId` | Only one business effect applied |
+| Source v8 then v7 | Projection never regresses `sourceVersion` |
+| Cross-store outbox → Redis/Neo4j/Cassandra | Proper ACK/retry/consistency contract |
 
-### 25.1. Cần môi trường thử thật để chứng minh điều gì?
+### 25.1. What Real Test Environments Must Prove
 
-- MongoDB test replica set phù hợp nếu kiểm tra transaction; kiểm thử unique index/conditional update.
-- Redis sandbox/test instance cho `INCR`, Lua/script receipt, reconnect.
-- Cassandra test cluster cho async driver, pagination, timeout after write, LWT, admission control.
-- Neo4j test instance/cluster cho session lifecycle, transaction retry, duplicate relationships.
-- Broker/test fixture hoặc synthetic redelivery cho consumer ACK, crash và offset.
+- A MongoDB test replica set where transactions are tested; verify unique indexes/conditional updates.
+- A Redis sandbox/test instance for `INCR`, Lua/script receipts, and reconnects.
+- A Cassandra test cluster for async drivers, pagination, post-write timeouts, LWTs, and admission control.
+- A Neo4j test instance/cluster for session lifecycles, transaction retries, and duplicate relationships.
+- A broker/test fixture or synthetic redelivery for consumer ACKs, crashes, and offsets.
 
-Không dùng phép thử phá hủy hoặc tắt cluster trên production để chứng minh double subscription. Bước tạo knowledge **chỉ viết test kế hoạch và ví dụ**, chưa chạy bất kỳ project test nào.
+Never run destructive tests or kill clusters in production to demonstrate double subscriptions. The knowledge-authoring step **only writes test plans and examples**, without running any project tests.
 
-## 26. Tối ưu vận hành: không chỉ sửa double subscribe
+## 26. Operational Tuning: Do Not Stop at Fixing Double Subscribe
 
-Sửa code để chỉ tạo một subscription trong HTTP handler giúp giảm I/O lặp không cần thiết, nhưng hệ thống vẫn cần kiểm soát:
+Fixing code to create only one subscription in an HTTP handler eliminates unnecessary duplicate I/O, yet the system still needs controls for:
 
-- **Timeout budget** bao gồm HTTP request, acquisition/queue, driver retry và DB response.
-- **Concurrency ceiling** theo store/instance/tenant, không chỉ `flatMap` concurrency từng request.
-- **Backpressure** tới consumer/broker; không nhận vô hạn sự kiện rồi giữ Mono trong heap.
-- **Idempotency** theo commandId/eventId và dữ liệu nguồn; xử lý duplicate/stale/unknown outcome.
-- **Reactive transaction scope** và việc commit/ACK đúng thời điểm.
-- **Context propagation** cho authorization/correlation; tránh ThreadLocal leak.
-- **Resource cleanup** khi onComplete/onError/cancel, nhất là Neo4j sessions/cursors.
-- **Reconciliation** với MongoDB nguồn nếu Redis/Cassandra/Neo4j projection thiếu hoặc lệch.
+- **Timeout budgets** covering HTTP request, acquisition/queueing, driver retries, and DB response.
+- **Concurrency ceilings** per store/instance/tenant, not just per-request `flatMap` concurrency.
+- **Backpressure** to consumers/brokers; never pull unbounded events and retain `Mono`s in heap.
+- **Idempotency** by `commandId`/`eventId` and source data; handling duplicates, stale events, and unknown outcomes.
+- **Reactive transaction scope** and accurate commit/ACK timing.
+- **Context propagation** for authorization/correlation; avoiding `ThreadLocal` leaks.
+- **Resource cleanup** on `onComplete`/`onError`/`cancel`, especially Neo4j sessions/cursors.
+- **Reconciliation** against authoritative MongoDB if Redis/Cassandra/Neo4j projections lag or diverge.
 
-### 26.1. Runbook khi p99 tăng sau khi “chuyển sang reactive”
+### 26.1. Runbook When p99 Spikes After "Going Reactive"
 
 ~~~text
-1. Kiểm tra số HTTP logical requests và source DB attempts.
-2. Tìm subscribe() thủ công, fromFuture eager/lazy, retry/repeat/zip.
-3. Đo in-flight calls và queue/pool usage theo store.
-4. Xác minh event loop có gọi block()/blocking MongoTemplate hay không.
-5. Kiểm tra retry storm, hot keys/partitions, paging không giới hạn.
-6. So business effect IDs, xác minh duplicate hoặc unknown outcomes.
-7. Giảm fan-out/backpressure, thêm admission và điều chỉnh deadline.
-8. Chạy lại integration/load test trên workload đại diện và theo dõi p99.
+1. Compare HTTP logical request count vs source DB attempt count.
+2. Search for manual subscribe(), eager/lazy fromFuture, retry/repeat/zip.
+3. Measure in-flight calls and queue/pool usage per store.
+4. Verify whether the event loop calls block()/blocking MongoTemplate.
+5. Check retry storms, hot keys/partitions, and unbounded paging.
+6. Compare business effect IDs to spot duplicates or unknown outcomes.
+7. Lower fan-out/backpressure, add admission control, and align deadlines.
+8. Re-run integration/load tests on representative workloads and monitor p99.
 ~~~
 
-Nếu bỏ double subscribe làm request giảm một nửa nhưng p99 vẫn cao, có thể do query/index/partition design ở DB, pool waits hoặc retry. Reactive là **cách tổ chức I/O và concurrency**, không thay thế capacity planning hay thiết kế truy vấn.
+If removing double subscriptions cuts requests in half yet p99 stays high, the root cause may be DB query/index/partition design, pool waits, or retries. Reactive is **a way of organizing I/O and concurrency**, not a substitute for capacity planning or query design.
 
-## 27. Bài tập thực hành: tìm chỗ công việc bắt đầu và số lần thực hiện
+## 27. Hands-On Exercises: Find Where Work Starts and How Often It Runs
 
-**Bối cảnh:** Java Commerce Service dùng Spring WebFlux, MongoDB giữ Order và transactional outbox; Redis cache trạng thái, Cassandra lưu event timeline, Neo4j lưu quan hệ mua hàng. Một worker chuyển đổi sang reactive để giảm blocked threads nhưng sau deployment, Redis counters tăng nhanh bất thường, Cassandra request count tăng và vài Order events xuất hiện hai lần.
+**Context:** A Java Commerce Service uses Spring WebFlux, with MongoDB storing Orders and a transactional outbox; Redis caches status, Cassandra stores an event timeline, and Neo4j stores purchase relationships. A developer converted the service to reactive to reduce blocked threads, yet after deployment Redis counters climb unusually fast, Cassandra request counts jump, and some Order events appear twice.
 
-### Bài A — Điều gì in ra, vào lúc nào?
+### Exercise A — What Prints, and When?
 
 ~~~java
 Mono<Integer> p = Mono.fromSupplier(() -> {
@@ -1384,9 +1384,9 @@ p.subscribe(System.out::println);
 p.subscribe(System.out::println);
 ~~~
 
-**Yêu cầu:** xác định thứ tự output trong ví dụ đồng bộ này, số lần `SOURCE` xuất hiện, và thay `fromSupplier` bằng `just(expensiveCall())` sẽ thay đổi điều gì.
+**Tasks:** determine output order in this synchronous example, how many times `SOURCE` prints, and how replacing `fromSupplier` with `just(expensiveCall())` changes behavior.
 
-### Bài B — Double subscribe trong WebFlux
+### Exercise B — Double Subscribe in WebFlux
 
 ~~~java
 Mono<OrderEvent> write = template.insert(event);
@@ -1394,14 +1394,14 @@ write.subscribe(v -> audit.log(v));
 return write;
 ~~~
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định hai subscriptions và ai sở hữu chúng.
-2. Vì sao `audit.log(v)` có thể chạy cho một subscription, còn HTTP response đến từ subscription khác?
-3. Viết lại pipeline chỉ có **một** đường thực thi do WebFlux subscribe.
-4. Nếu audit phải bền, nên ghi nó vào đâu thay vì chỉ doOnNext logger?
+1. Identify the two subscriptions and who owns each.
+2. Explain why `audit.log(v)` can run for one subscription while the HTTP response comes from another.
+3. Rewrite the pipeline so there is **one** execution path subscribed by WebFlux.
+4. If the audit must be durable, where should it be recorded instead of only a `doOnNext` logger?
 
-### Bài C — Future Cassandra eager
+### Exercise C — Eager Cassandra Future
 
 ~~~java
 CompletionStage<AsyncResultSet> stage =
@@ -1410,18 +1410,18 @@ Mono<AsyncResultSet> result = Mono.fromCompletionStage(stage);
 Mono<AsyncResultSet> retried = result.retry(2);
 ~~~
 
-**Yêu cầu:** xác định lúc nào `executeAsync` đã được gọi; `retry(2)` có tạo thêm Cassandra requests không? Viết phiên bản lazy bằng `Mono.fromCompletionStage(() -> ...)` và giải thích nguy cơ retry một counter increment.
+**Tasks:** identify when `executeAsync` was invoked; does `retry(2)` send additional Cassandra requests? Write a lazy version using `Mono.fromCompletionStage(() -> ...)` and explain the risk of retrying a counter increment.
 
-### Bài D — Redis INCR và repeat
+### Exercise D — Redis `INCR` and `repeat`
 
 ~~~java
 Mono<Long> increment = redis.opsForValue().increment("views:BOOK-01");
 Mono<Long> twice = increment.repeat(1).next();
 ~~~
 
-**Yêu cầu:** phân tích vì sao việc thêm `repeat(1)` có thể gây lặp side effect, nhưng `next()` có thể hủy chuỗi sau giá trị đầu và làm cho test quan sát không thấy lần hai. Viết một test phù hợp **không dùng `next()`** để đếm chính xác số increments. Thiết kế idempotency khi event được redeliver.
+**Tasks:** analyze why adding `repeat(1)` can duplicate side effects, yet `next()` can cancel the chain after the first value and hide the second run in tests. Write a proper test **without `next()`** to count increments accurately. Design idempotency for redelivered events.
 
-### Bài E — zip một nguồn ghi
+### Exercise E — Zipping a Write Source
 
 ~~~java
 Mono<OrderReceipt> payment = payments.charge(command);
@@ -1429,15 +1429,15 @@ Mono<Tuple2<OrderReceipt, OrderReceipt>> both =
     Mono.zip(payment, payment);
 ~~~
 
-**Yêu cầu:** vì sao đây không phải cách lấy hai bản copy của một receipt an toàn? Phân biệt khi `payments.charge` trả cold Mono với khi nó tạo Future eager đã bắt đầu. Nếu muốn cùng một receipt dùng cho nhiều phép biến đổi, hãy thiết kế một đường `flatMap/map` sau khi đã nhận receipt, không tạo hai subscriptions vào charge.
+**Tasks:** why is this an unsafe way to get two copies of a receipt? Contrast when `payments.charge` returns a cold `Mono` vs an already-started eager `Future`. If you want to reuse one receipt across multiple transformations, design a `flatMap`/`map` flow after receiving the receipt without subscribing twice to `charge`.
 
-### Bài F — Chặn duplicate mà không che lỗi
+### Exercise F — Blocking Duplicates Without Masking Errors
 
-MongoDB có unique `eventId`. Lần insert thứ nhất thành công nhưng client timeout; lần retry nhận duplicate-key. 
+MongoDB has unique `eventId`. The first insert succeeds yet the client times out; the retry receives duplicate-key.
 
-**Yêu cầu:** trình bày điều kiện nào cho phép phân loại `ALREADY_APPLIED`, khi nào phải trả `DATA_CONFLICT`, vì sao không thể catch mọi duplicate và trả success, và phương án reconciliation với source document/event payload.
+**Tasks:** state the conditions under which you may classify `ALREADY_APPLIED`, when you must return `DATA_CONFLICT`, why you cannot catch every duplicate and return success, and a reconciliation strategy against the source document/event payload.
 
-### Bài G — TransactionalOperator và outbox
+### Exercise G — `TransactionalOperator` and Outbox
 
 ~~~java
 Mono<Order> transaction = tx.transactional(
@@ -1448,9 +1448,9 @@ Mono<Order> transaction = tx.transactional(
 );
 ~~~
 
-**Yêu cầu:** một subscription có thể mở một transaction; hai subscriptions sẽ xảy ra chuyện gì? Tại sao transaction không khiến cả hai attempts thành một? Nơi nào phải tạo commandId/eventId và vì sao không sinh ngẫu nhiên trong `Mono.defer` khi retry cùng command?
+**Tasks:** one subscription can open one transaction; what happens with two subscriptions? Why does a transaction not merge two separate attempts into one? Where must `commandId`/`eventId` be generated, and why must it not be randomly generated inside `Mono.defer` when retrying the same command?
 
-### Bài H — Neo4j reactive session
+### Exercise H — Reactive Neo4j Session
 
 ~~~java
 ReactiveSession session =
@@ -1459,11 +1459,11 @@ Mono<ReactiveResult> result =
     Mono.fromDirect(session.run("RETURN 1 AS n"));
 ~~~
 
-**Yêu cầu:** nêu rủi ro resource lifecycle nếu không có subscriber hoặc subscriber cancel. Viết lại bằng `Flux.usingWhen`/`Mono.fromSupplier`, đảm bảo session đóng sau query/transaction và có session riêng cho mỗi subscription.
+**Tasks:** identify the resource lifecycle risks if nobody subscribes or a subscriber cancels. Rewrite using `Flux.usingWhen`/`Mono.fromSupplier`, ensuring the session closes after the query/transaction and each subscription gets its own session.
 
-### Bài I — 50 HTTP requests, mỗi request flatMap 8
+### Exercise I — 50 HTTP Requests, Each Using `flatMap` 8
 
-Mỗi GET /orders gọi:
+Each `GET /orders` calls:
 
 ~~~java
 return Flux.fromIterable(orderIds)
@@ -1471,123 +1471,123 @@ return Flux.fromIterable(orderIds)
     .collectList();
 ~~~
 
-**Yêu cầu:** ước lượng số DB operations có thể đồng thời khi có 50 requests đang chạy, phân biệt limit 8 **per subscription** với limit toàn instance; đề xuất admission gate, paging cap, timeout và query budgets. Nếu `reader.findById` blocking, chỉ đổi thành Mono có đủ không?
+**Tasks:** estimate how many DB operations can run concurrently with 50 active requests, contrasting a limit of 8 **per subscription** vs an instance-wide limit; propose admission gates, paging caps, timeouts, and query budgets. If `reader.findById` blocks, is merely changing its return type to `Mono` enough?
 
-### Bài J — Cancel sau khi write đã gửi
+### Exercise J — Cancel After Write Dispatch
 
-Một `Mono<OrderReceipt>` timeout sau 2 giây, trong khi MongoDB có thể đã commit ở 1,9 giây nhưng ACK mất.
+A `Mono<OrderReceipt>` times out after 2 seconds while MongoDB may have committed at 1.9 seconds with a lost ACK.
 
-**Yêu cầu:** API nên trả trạng thái nào, caller retry ra sao, có nên tự chạy bù `DELETE` ngay lúc cancel không, và vì sao signal cancellation không là bằng chứng rollback?
+**Tasks:** what status should the API return, how should the caller retry, should a compensating `DELETE` run immediately upon cancellation, and why is cancellation not proof of rollback?
 
-### Bài K — Cache command như một giải pháp “đảm bảo một lần”
+### Exercise K — Caching Commands as a "Once" Guarantee
 
-Một developer đề xuất:
+A developer proposes:
 
 ~~~java
 Mono<PaymentReceipt> chargeOnce =
     payments.charge(cmd).cache();
 ~~~
 
-**Yêu cầu:** giải thích lợi ích **trong phạm vi một Mono object**, các giới hạn khi có request khác/process khác, cách cache errors/empty và giải pháp idempotency key/provider receipt.
+**Tasks:** explain its benefit **within a single `Mono` object**, its limits across other requests/processes, how errors/empty are cached, and an idempotency key/provider receipt solution.
 
-### Bài L — Phân biệt read model với owner
+### Exercise L — Distinguishing Read Models from the Owner
 
-OrderPaid v8 đã commit ở MongoDB, nhưng Redis cache còn v7 và Cassandra timeline chưa có event. WebFlux handler muốn “gọi lại tất cả projectors bằng cách subscribe hai lần”.
+`OrderPaid` v8 committed in MongoDB, yet Redis cache still shows v7 and Cassandra timeline lacks the event. The WebFlux handler tries to "re-trigger all projectors by subscribing twice."
 
-**Yêu cầu:** giải thích vì sao double subscribe không giải quyết tính đúng, đề xuất outbox/consumer replay/offset và version guard, phân biệt projection lag với reactive publisher chưa được subscribe.
+**Tasks:** explain why double subscribing fails to fix correctness, propose outbox/consumer replay/offsets and version guards, and distinguish projection lag from an unsubscribed reactive publisher.
 
-## 28. Hướng giải ngắn và ma trận quyết định
+## 28. Concise Solutions and Decision Matrix
 
-| Bài | Kết luận bắt buộc |
+| Exercise | Mandatory Conclusion |
 |---|---|
-| A | Assembly chạy trước; supplier theo mỗi subscribe; `just` đánh giá argument ngay |
-| B | Bỏ `subscribe()` thủ công; trả một Mono; audit bền nằm trong source/outbox hoặc system có delivery guarantee |
-| C | Stage `executeAsync` thường đã bắt đầu; retry vào cùng stage không phát request mới; supplier tạo stage theo attempt |
-| D | `repeat` resubscribe khi complete, nhưng `next` có thể cancel sớm; test cần consume cả sequence |
-| E | `zip(source,source)` tạo hai subscriptions vào cold source; payment effect cần idempotency thật |
-| F | So `eventId` và payload/command contract; duplicate sau unknown commit không đồng nghĩa lúc nào cũng success |
-| G | Một subscription là một transaction attempt; subscribe lại có thể tạo transaction khác |
-| H | Tạo/đóng session trong resource-aware pipeline, không giữ session được tạo sớm |
-| I | 50 × 8 có thể là khoảng **400** operations đồng thời trong trường hợp đủ dữ liệu/demand; cần global limit |
-| J | Timeout/cancel có thể là unknown outcome; dùng commandId/receipt/reconcile, không bù mù |
-| K | Cache chỉ chia sẻ signal trong một lifecycle; không chống distributed replay |
-| L | Chỉ owner là truth; projections catch up qua outbox, idempotent consumer và version guard |
+| A | Assembly runs first; supplier runs per subscribe; `just` evaluates its argument immediately |
+| B | Remove manual `subscribe()`; return one `Mono`; durable audit lives in source/outbox or a guaranteed-delivery system |
+| C | `executeAsync` stage usually already started; retrying the same stage sends no new request; supplier creates a stage per attempt |
+| D | `repeat` re-subscribes on complete, yet `next` can cancel early; tests must consume the whole sequence |
+| E | `zip(source,source)` creates two subscriptions on a cold source; payment effects need real idempotency |
+| F | Compare `eventId` and payload/command contract; duplicate after unknown commit does not always mean success |
+| G | One subscription is one transaction attempt; re-subscribing can open another transaction |
+| H | Create/close sessions inside a resource-aware pipeline; never hold an eagerly created session |
+| I | 50 × 8 can reach around **400** concurrent operations given enough items/demand; a global cap is needed |
+| J | Timeout/cancel can leave an unknown outcome; use `commandId`/receipt/reconcile rather than blind compensation |
+| K | Cache shares signals only within one lifecycle; it does not stop distributed replays |
+| L | Only the owner is truth; projections catch up via outbox, idempotent consumers, and version guards |
 
-### 28.1. Cách chọn pipeline theo mục đích
+### 28.1. Choosing a Pipeline by Intent
 
 ~~~mermaid
 flowchart TD
-    A["Có một Java API cần dùng trong reactive pipeline"] --> B{"API trả kiểu gì?"}
-    B -- "Publisher lạnh từ reactive driver" --> C["Compose và return; không subscribe phụ"]
-    B -- "CompletionStage/Future eager" --> D["Xem công việc đã bắt đầu khi gọi API"]
-    B -- "Blocking result" --> E["Đổi sang reactive driver hoặc defer + boundedElastic"]
-    D --> F{"Cần tạo lại mỗi subscription?"}
-    F -- "Có" --> G["fromCompletionStage/fromFuture Supplier"]
-    F -- "Không" --> H["Theo dõi existing Future, không kỳ vọng retry tạo request"]
-    C --> I{"Write có thể lặp do retry/redelivery?"}
+    A["A Java API must be used in a reactive pipeline"] --> B{"What type does the API return?"}
+    B -- "Cold Publisher from reactive driver" --> C["Compose and return; no extra subscribe"]
+    B -- "Eager CompletionStage/Future" --> D["Treat work as started when API was called"]
+    B -- "Blocking result" --> E["Switch to reactive driver or defer + boundedElastic"]
+    D --> F{"Must recreate per subscription?"}
+    F -- "Yes" --> G["fromCompletionStage/fromFuture Supplier"]
+    F -- "No" --> H["Observe existing Future; do not expect retry to re-issue request"]
+    C --> I{"Can writes repeat via retry/redelivery?"}
     G --> I
     H --> I
     E --> I
-    I -- "Có" --> J["Idempotency key, CAS, receipt và reconciliation"]
-    I -- "Không" --> K["Vẫn cần deadline, concurrency và error mapping"]
-    J --> L["Đo actual attempts + confirmed effects"]
+    I -- "Yes" --> J["Idempotency key, CAS, receipt, and reconciliation"]
+    I -- "No" --> K["Still enforce deadlines, concurrency, and error mapping"]
+    J --> L["Measure actual attempts + confirmed effects"]
     K --> L
 ~~~
 
-### 28.2. Ba quy tắc khi code review
+### 28.2. Three Rules During Code Review
 
-1. **Xác định thời điểm I/O thật.** Điều gì chạy trước subscription, điều gì theo subscription, điều gì do SDK gọi lại?
-2. **Xác định số attempts có thể có.** Một subscription, nhiều inner subscriptions, retry/repeat, broker redelivery hay SDK retries?
-3. **Bảo vệ business effect.** Sau tất cả attempts, domain có còn đúng không nếu một lần commit thành công nhưng phản hồi bị mất?
+1. **Pinpoint when real I/O occurs.** What runs before subscription, what runs per subscription, and what does the SDK retry internally?
+2. **Determine maximum possible attempts.** One subscription, multiple inner subscriptions, `retry`/`repeat`, broker redelivery, or SDK retries?
+3. **Protect the business effect.** After all attempts, does the domain remain valid if one attempt committed while its response was lost?
 
-Nếu không trả lời được ba câu đó, chưa nên khẳng định pipeline reactive có semantics giống imperative implementation cũ.
+If you cannot answer those three questions, do not claim the reactive pipeline shares the same semantics as the old imperative implementation.
 
-## 29. Checklist triển khai production
+## 29. Production Implementation Checklist
 
-1. **Assembly:** các hàm có side effect tại lúc tạo `Mono/Flux` đã được xác định?
-2. **Cold/hot:** mỗi publisher source có behavior rõ, không suy từ return type?
-3. **Future boundary:** `fromFuture(existing)` và `fromFuture(Supplier)` được dùng đúng mục đích?
-4. **No hidden I/O:** `Mono.just(blockingCall())` không làm blocking ở assembly trên event loop?
-5. **Subscription owner:** controller/service trả pipeline; WebFlux/broker adapter sở hữu subscription ở boundary?
-6. **No manual subscribe:** không có `subscribe()` để logging/audit hoặc fire-and-forget vô chủ?
-7. **No block:** không có `block()`/`join()` trên event-loop hoặc driver I/O callback?
-8. **Mono<Void>:** kết quả không phát value vẫn phải được compose/subscribe để công việc thực thi?
-9. **Operator review:** `zip`/`when` có vô tình nhận cùng cold write hai lần?
-10. **Retry:** `retryWhen` lọc lỗi đúng, bounded attempts/backoff/jitter/deadline và business effect idempotent?
-11. **Repeat:** `repeat` chỉ có trên stream đọc/polling có guard, không lặp blind writes?
-12. **Future retry:** Retry trên stage eager không bị hiểu nhầm là retry driver call?
-13. **Cache/share:** `cache/share` có TTL, scope, security, freshness và không bị dùng thay idempotency?
-14. **Transaction:** reactive transaction scope gắn với subscription/Context; hai subscriptions là hai attempts?
-15. **MongoDB:** `insert/save`, stable `_id` và sourceVersion/unique constraints được phân biệt?
-16. **Redis:** `INCR`/counter receipt không bị nhân qua subscribe, retry hoặc reconnect?
-17. **Cassandra:** `executeAsync`/`CompletionStage`, paging/LWT/counter idempotency có chính sách riêng?
-18. **Neo4j:** reactive session tạo và đóng đúng lifecycle; `CREATE/MERGE` không tạo trùng unintended?
-19. **Cross-store:** MongoDB owner/outbox, Redis/Cassandra/Neo4j projections có consumer idempotent?
-20. **Cancellation:** không suy cancel/timeout là chắc chắn rollback hoặc chưa gửi?
-21. **UNKNOWN_OUTCOME:** API có commandId/receipt/status lookup hoặc reconciliation?
-22. **Resource cleanup:** `usingWhen`/doFinally xử lý đúng complete/error/cancel mà không làm bù mù?
-23. **Backpressure:** flux demand/paging, max pages/bytes và bounded queue phù hợp workload?
-24. **Concurrency:** `flatMap` limit không bị nhầm là global limit trên nhiều requests/instances?
-25. **Driver capacity:** có throttler/pool configuration, admission gate và metrics?
-26. **Context:** principal/tenant/correlation ID được truyền theo Reactor Context đúng, không tin client tự ghi?
-27. **Observability:** đo subscriptions, I/O attempts, SDK retries, commits, already-applied và cancel riêng?
-28. **Error taxonomy:** duplicate, stale, conditional-not-met, timeout, overload và authorization không bị gộp?
-29. **Tests:** có StepVerifier kiểm tra 0/1/2 subscriptions, eager/lazy, retry/repeat, timeout/cancel?
-30. **Integration:** test MongoDB/Redis/Cassandra/Neo4j thật, broker redelivery và concurrent writers?
-31. **Security:** logging/metric labels không làm lộ orderId, token, PII hoặc query payload nhạy cảm?
-32. **Rollout:** có kế hoạch rollback/reconciliation khi đổi từ imperative sang reactive và số attempts tăng?
+1. **Assembly:** are functions with side effects at `Mono`/`Flux` construction time identified?
+2. **Cold/hot:** is each publisher source's behavior explicit rather than guessed from return types?
+3. **Future boundary:** are `fromFuture(existing)` and `fromFuture(Supplier)` used appropriately?
+4. **No hidden I/O:** does `Mono.just(blockingCall())` avoid assembly-time blocking on the event loop?
+5. **Subscription owner:** do controllers/services return pipelines while WebFlux/broker adapters own subscribing at boundaries?
+6. **No manual subscribe:** are there zero `subscribe()` calls for logging/auditing or unowned fire-and-forget?
+7. **No block:** are there zero `block()`/`join()` calls on event-loops or driver I/O callbacks?
+8. **`Mono<Void>`:** are value-less pipelines still composed/subscribed so work actually runs?
+9. **Operator review:** do `zip`/`when` accidentally pass the same cold write twice?
+10. **Retry:** does `retryWhen` filter errors properly, bound attempts/backoff/jitter/deadlines, and protect idempotent effects?
+11. **Repeat:** is `repeat` restricted to guarded read/polling streams rather than repeating blind writes?
+12. **Future retry:** is retrying an eager stage never mistaken for retrying a driver call?
+13. **`cache`/`share`:** do `cache`/`share` enforce TTL, scope, security, freshness, and avoid replacing idempotency?
+14. **Transactions:** are reactive transaction scopes bound to subscription/Context, recognizing two subscriptions are two attempts?
+15. **MongoDB:** are `insert`/`save`, stable `_id`, and `sourceVersion`/unique constraints clearly distinguished?
+16. **Redis:** are `INCR`/counter receipts protected from duplication via subscribe, retry, or reconnect?
+17. **Cassandra:** do `executeAsync`/`CompletionStage`, paging/LWT/counter idempotency have explicit policies?
+18. **Neo4j:** are reactive sessions created/closed in proper lifecycles, and do `CREATE`/`MERGE` avoid unintended duplicates?
+19. **Cross-store:** do MongoDB owner/outbox and Redis/Cassandra/Neo4j projections use idempotent consumers?
+20. **Cancellation:** is cancel/timeout never treated as proof of rollback or non-dispatch?
+21. **UNKNOWN_OUTCOME:** does the API expose `commandId`/receipt/status lookup or reconciliation?
+22. **Resource cleanup:** do `usingWhen`/`doFinally` handle complete/error/cancel properly without blind compensation?
+23. **Backpressure:** do flux demand/paging, max pages/bytes, and bounded queues match the workload?
+24. **Concurrency:** is `flatMap` concurrency never mistaken for a global cap across requests/instances?
+25. **Driver capacity:** are throttlers/pool configs, admission gates, and metrics in place?
+26. **Context:** are principal/tenant/correlation IDs passed via Reactor Context properly without trusting client-supplied headers?
+27. **Observability:** are subscriptions, I/O attempts, SDK retries, commits, already-applied, and cancellations measured separately?
+28. **Error taxonomy:** are duplicates, stale updates, conditional-not-met, timeouts, overloads, and authorization kept distinct?
+29. **Tests:** do `StepVerifier` tests check 0/1/2 subscriptions, eager/lazy, `retry`/`repeat`, and timeout/cancel?
+30. **Integration:** are real MongoDB/Redis/Cassandra/Neo4j, broker redelivery, and concurrent writers tested?
+31. **Security:** do logs/metric labels avoid leaking `orderId`, tokens, PII, or sensitive query payloads?
+32. **Rollout:** is there a rollback/reconciliation plan when migrating from imperative to reactive and attempt behavior shifts?
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-**Tạo một `Mono` hoặc `Flux` không nhất thiết thực thi I/O.** Với cold source, **subscription** thường là bước kích hoạt công việc; subscribe lại, `retry` hoặc `repeat` có thể chạy lại. Nhưng Java code lúc assembly, `Mono.just(operation())` và những `CompletableFuture`/`CompletionStage` đã được khởi tạo có thể **bắt đầu công việc trước subscription**. Vì vậy phải truy vết **nguồn thực** chứ không chỉ nhìn return type.
+**Creating a `Mono` or `Flux` does not necessarily execute I/O.** With cold sources, **subscription** typically triggers work; subscribing again, `retry`, or `repeat` can re-run it. Yet assembly-time Java code, `Mono.just(operation())`, and already-initiated `CompletableFuture`/`CompletionStage` instances can **start work before subscription**. Therefore trace the **actual source**, not merely the return type.
 
-Trong Spring WebFlux, hãy **compose và return publisher**, để framework/consumer boundary quản lý subscription; không tự `subscribe()` chỉ để log hoặc “đảm bảo đã lưu”. Khi tích hợp Cassandra async, dùng `Mono.fromCompletionStage(() -> session.executeAsync(...))` nếu thực sự cần tạo operation theo subscription; với Neo4j reactive, gắn tạo/đóng session vào `usingWhen`; với MongoDB/Redis reactive, cẩn thận insert/counter chạy lại.
+In Spring WebFlux, **compose and return the publisher**, letting the framework or consumer boundary own subscription; never manually `subscribe()` just to log or "make sure it saved." When integrating async Cassandra, use `Mono.fromCompletionStage(() -> session.executeAsync(...))` when per-subscription creation is truly wanted; with reactive Neo4j, tie session creation/closing to `usingWhen`; with reactive MongoDB/Redis, guard against repeated inserts/counters.
 
-**Một subscription không đảm bảo một hiệu ứng nghiệp vụ.** HTTP retries, broker redelivery, SDK retry, transaction callback retry và nhiều workers vẫn có thể cùng tác động. Hãy dùng **stable commandId/eventId, unique constraint, conditional write/version guard, idempotent receipt, transactional outbox và reconciliation**. Backpressure/concurrency/timeout giúp hệ thống chịu tải; chúng không thay thế các invariant.
+**One subscription does not guarantee one business effect.** HTTP retries, broker redeliveries, SDK retries, transaction callback retries, and concurrent workers can all act together. Use **stable `commandId`/`eventId`, unique constraints, conditional writes/version guards, idempotent receipts, transactional outboxes, and reconciliation**. Backpressure, concurrency limits, and timeouts help systems survive load; they do not replace invariants.
 
-Một thiết kế reactive đúng phải trả lời được **khi nào I/O được khởi động, ai đăng ký và nhận kết quả, bao nhiêu lần thao tác có thể xảy ra, và điều gì chứng minh hiệu ứng nghiệp vụ vẫn đúng khi thao tác lặp**.
+A sound reactive design must answer **when I/O starts, who subscribes and consumes results, how many times an operation can run, and what proves the business effect stays valid under repetition**.
 
-### Tài liệu chính thức để đối chiếu phiên bản
+### Official Documentation for Version Verification
 
 - [Project Reactor — Hot versus Cold](https://projectreactor.io/docs/core/release/reference/advancedFeatures/reactor-hotCold.html)
 - [Project Reactor — Mono API: defer, fromFuture, cache, retry](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html)

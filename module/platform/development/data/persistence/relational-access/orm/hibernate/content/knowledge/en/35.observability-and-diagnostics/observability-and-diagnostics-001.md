@@ -1,10 +1,10 @@
-# Log SQL và log giá trị tham số với giới hạn dữ liệu nhạy cảm trong Hibernate
+# SQL Logging and Parameter Value Logging with Sensitive Data Boundaries in Hibernate
 
-## 1. Vì sao quan sát SQL phải đi cùng kiểm soát dữ liệu?
+## 1. Why Must SQL Observability Come with Data Controls?
 
-Một màn hình tìm kiếm đơn hàng chạy chậm. Đội phát triển bật log Hibernate để xem ứng dụng đang gửi câu SQL nào, có JOIN thừa không, có tạo N+1 queries không và tham số lọc có được truyền đúng không. Vấn đề là **câu SQL và giá trị được bind vào câu SQL là hai loại thông tin khác nhau**.
+An order search screen is running slowly. The development team enables Hibernate logging to inspect which SQL statements the application is sending, whether there are unnecessary JOINs, whether N+1 queries are occurring, and whether filter parameters are being passed properly. The problem is that **the SQL statement and the values bound to it are two different kinds of information**.
 
-Một câu SQL có thể tương đối an toàn khi chỉ cho thấy cấu trúc:
+An SQL statement can be relatively safe when it only shows structure:
 
 ```sql
 select c.id, c.email, c.status
@@ -13,37 +13,37 @@ where c.email = ?
   and c.status = ?;
 ```
 
-Nhưng log giá trị bind có thể biến nó thành một bản ghi về dữ liệu người dùng:
+However, bind-value logging can turn it into a record of user data:
 
 ```text
 binding parameter (1:VARCHAR) <- [demo@example.test]
 binding parameter (2:VARCHAR) <- [ACTIVE]
 ```
 
-Hai dòng trên chỉ dùng **dữ liệu giả**. Trong production, cùng cách ghi log có thể làm lộ email thật, số điện thoại, địa chỉ, thông tin thanh toán, token đăng nhập, mã OTP, nội dung hồ sơ hoặc dữ liệu của tenant khác.
+Those two lines above only use **fake data**. In production, the same logging mechanism can expose real emails, phone numbers, addresses, payment details, login tokens, OTP codes, profile contents, or another tenant's data.
 
-**Nguyên tắc xuyên suốt bài:** chỉ bật loại quan sát tối thiểu đủ để trả lời câu hỏi chẩn đoán. Để hiểu hình dạng SQL, thường không cần log giá trị bind. Để đo hiệu năng, thường không cần lưu từng câu SQL. Nếu thực sự cần quan sát bind values trong môi trường kiểm thử, hãy dùng dữ liệu tổng hợp và một cấu hình có giới hạn phạm vi/thời gian, không bật TRACE tràn lan trên production.
+**Core principle throughout this lesson:** enable only the minimum level of observability sufficient to answer the diagnostic question. To understand SQL shape, bind-value logging is usually unnecessary. To measure performance, storing every SQL statement is usually unnecessary. If you genuinely need to observe bind values in a test environment, use synthetic data and a scope/time-bounded configuration—never enable TRACE indiscriminately in production.
 
-Bài này nằm trong chủ đề **Quan sát và chẩn đoán** của Hibernate: mục tiêu là phân biệt đúng các tầng logging, hiểu thông tin nào có thể bị lộ, và xây một quy trình debug có thể áp dụng trong Spring Boot hoặc ứng dụng Hibernate Java SE.
+This lesson belongs to the **Observability and Diagnostics** topic in Hibernate: the goal is to distinguish logging layers accurately, understand what information may be leaked, and build a diagnostic workflow applicable in Spring Boot or Java SE Hibernate applications.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt log câu SQL, log JDBC bind values, log JDBC extracted values và application logs.
-2. Cấu hình đúng các logging categories của Hibernate 6, đồng thời nhận diện tên logger Hibernate 5.
-3. Hiểu khác nhau giữa `hibernate.show_sql` và `org.hibernate.SQL=DEBUG`.
-4. Đọc SQL có `?` placeholder, kiểm tra parameter order/type mà không phụ thuộc vào việc ghi giá trị thật.
-5. Dùng Spring Boot logging profiles, Logback và thông số Hibernate cho debug **có giới hạn**.
-6. Biết vì sao SQL log đôi khi vẫn chứa literal/PII dù không bật bind TRACE.
-7. Phân biệt diagnostics bằng query statistics, slow-query logging, query comments và APM/tracing.
-8. Thiết kế an toàn cho MDC, query IDs, retention, redaction và incident response.
-9. Viết integration test chứng minh số lượng truy vấn mà không phải ghi dữ liệu nhạy cảm.
-10. Chọn được công cụ quan sát phù hợp với sự cố N+1, sai kiểu bind, query chậm, lỗi transaction và batching.
+1. Distinguish SQL statement logs, JDBC bind-value logs, JDBC extracted-value logs, and application logs.
+2. Configure Hibernate 6 logging categories properly while recognizing Hibernate 5 logger names.
+3. Understand the difference between `hibernate.show_sql` and `org.hibernate.SQL=DEBUG`.
+4. Read SQL with `?` placeholders and verify parameter order/types without relying on logging real values.
+5. Use Spring Boot logging profiles, Logback, and Hibernate properties for **bounded** debugging.
+6. Know why SQL logs can still contain literals/PII even without bind TRACE enabled.
+7. Distinguish diagnostics via query statistics, slow-query logging, query comments, and APM/tracing.
+8. Design safely for MDC, query IDs, retention, redaction, and incident response.
+9. Write integration tests proving query counts without logging sensitive data.
+10. Choose the right observability tool for N+1 issues, bind type mismatches, slow queries, transaction failures, and batching.
 
-## 2. Từ Java tới SQL: các điểm có thể phát sinh log
+## 2. From Java to SQL: Where Logs Can Originate
 
-Xét code:
+Consider this code:
 
 ```java
 List<Customer> customers = entityManager.createQuery(
@@ -60,28 +60,28 @@ List<Customer> customers = entityManager.createQuery(
     .getResultList();
 ```
 
-Luồng xử lý khái niệm:
+Conceptual processing flow:
 
 ```mermaid
 flowchart TD
     A["Java Service / Repository"] --> B["HQL/JPQL + named parameters"]
     B --> C["Hibernate query plan / SQL generation"]
-    C --> D["PreparedStatement với dấu ?"]
+    C --> D["PreparedStatement with ? placeholders"]
     D --> E["JDBC bind: index, type, value"]
     E --> F[("Database")]
     F --> G["JDBC result extraction"]
     G --> H["Entity / DTO"]
     C -.-> L1["SQL shape log"]
-    E -.-> L2["Bind-value log: rất nhạy cảm"]
-    G -.-> L3["Extracted-value log: rất nhạy cảm"]
+    E -.-> L2["Bind-value log: highly sensitive"]
+    G -.-> L3["Extracted-value log: highly sensitive"]
     A -.-> L4["Application / trace metrics"]
 ```
 
-Đây là mô hình khái niệm. Tùy ORM, driver, dialect, batch và caching, số lượt gọi thực tế khác nhau.
+This is a conceptual model. Depending on the ORM, driver, dialect, batching, and caching, the actual number of calls varies.
 
-### 2.1. SQL text log
+### 2.1. SQL Text Log
 
-Hibernate thường log câu SQL được tạo với các placeholder `?`:
+Hibernate typically logs the generated SQL with `?` placeholders:
 
 ```sql
 select c1_0.id,c1_0.email,c1_0.status
@@ -89,87 +89,87 @@ from customers c1_0
 where c1_0.email=? and c1_0.status=?
 ```
 
-Thông tin hữu ích:
+Useful information:
 
-- Bảng nào được truy vấn.
-- Điều kiện WHERE, JOIN, ORDER BY.
-- Có phân trang và giới hạn kết quả không.
-- Có phát N SELECT cho N entities không.
-- Các câu UPDATE/INSERT/DELETE được tạo khi flush.
-- Câu SQL có đúng với mapping và dialect không.
+- Which tables are queried.
+- WHERE, JOIN, and ORDER BY conditions.
+- Whether pagination and result limits exist.
+- Whether N SELECTs are issued for N entities.
+- UPDATE/INSERT/DELETE statements generated on flush.
+- Whether the SQL matches the mapping and dialect.
 
-**Giới hạn:** chỉ nhìn SQL text thường không biết giá trị chính xác của tham số. Nhưng một số câu SQL chứa *literals được viết trực tiếp*, comments hoặc native SQL được nối chuỗi; khi đó SQL text vẫn có thể lộ dữ liệu nhạy cảm. Vì vậy SQL logging chỉ **ít rủi ro hơn**, không hoàn toàn an toàn.
+**Limitation:** looking at SQL text alone usually does not reveal exact parameter values. However, some SQL statements contain *hardcoded literals*, comments, or string-concatenated native SQL; in those cases, SQL text can still expose sensitive data. Therefore, SQL logging is only **lower risk**, not completely safe.
 
-### 2.2. JDBC bind-value log
+### 2.2. JDBC Bind-Value Log
 
-Khi Hibernate gọi `PreparedStatement.setString(...)`, `setLong(...)`, `setTimestamp(...)` hoặc binding API tương ứng, logger bind có thể ghi:
+When Hibernate calls `PreparedStatement.setString(...)`, `setLong(...)`, `setTimestamp(...)`, or the corresponding binding API, the bind logger can record:
 
 ```text
 binding parameter (1:VARCHAR) <- [demo@example.test]
 binding parameter (2:VARCHAR) <- [ACTIVE]
 ```
 
-Hình thức log cụ thể khác theo phiên bản và kiểu dữ liệu. Điều cốt lõi là có thể thấy **vị trí, JDBC type và giá trị**.
+The exact log format differs by version and data type. The essential point is that **position, JDBC type, and value** become visible.
 
-Thông tin này hữu ích khi debug:
+This information is useful when debugging:
 
-- Sai parameter index/order.
-- Sai Java type so với JDBC type.
-- `null` bind sai.
-- Enum mapping sai.
-- Ngày giờ/timezone bị truyền ngoài kỳ vọng.
-- `LIKE` wildcard hoặc `IN` parameters không như ý định.
+- Incorrect parameter index/order.
+- Mismatched Java type versus JDBC type.
+- Incorrectly bound `null`.
+- Incorrect enum mapping.
+- Unexpected date/time or timezone values.
+- Unintended `LIKE` wildcards or `IN` parameters.
 
-Nhưng đồng thời đây là loại log có nguy cơ **phơi bày dữ liệu đầu vào** cao nhất trong ORM diagnostics.
+At the same time, this is the log type with the highest risk of **exposing input data** in ORM diagnostics.
 
-### 2.3. JDBC result extraction log
+### 2.3. JDBC Result Extraction Log
 
-Hibernate còn có logging category cho các giá trị **được trích từ ResultSet**, ví dụ dữ liệu email, tên người, địa chỉ hoặc thông tin nội bộ trả về từ database.
+Hibernate also has a logging category for values **extracted from a ResultSet**, such as emails, personal names, addresses, or internal data returned from the database.
 
-Đừng chỉ tắt `jdbc.bind` mà quên `jdbc.extract`: một truy vấn đọc dữ liệu nhạy cảm vẫn có thể làm lộ giá trị nếu extractor được bật TRACE.
+Do not just disable `jdbc.bind` and forget `jdbc.extract`: a query reading sensitive data can still expose values if the extractor is enabled at TRACE.
 
-### 2.4. Application logs, exceptions và tracing
+### 2.4. Application Logs, Exceptions, and Tracing
 
-Ngoài Hibernate còn có:
+Beyond Hibernate, there are also:
 
-- `log.info("customer={}", customer)`, có thể gọi `toString()` và lộ PII.
-- `log.debug("search filters={}", request)`, có thể lộ form fields hoặc token.
-- `SQLException` message, stack traces hoặc framework error handlers có thể chứa SQL hay giá trị.
-- JDBC proxy, P6Spy, datasource-proxy hoặc APM agents có thể log/reconstruct câu SQL với bindings.
-- Database server log hoặc slow-query log có thể chứa câu SQL nguyên văn.
+- `log.info("customer={}", customer)`, which may call `toString()` and leak PII.
+- `log.debug("search filters={}", request)`, which may expose form fields or tokens.
+- `SQLException` messages, stack traces, or framework error handlers that may include SQL or values.
+- JDBC proxies, P6Spy, datasource-proxy, or APM agents that may log/reconstruct SQL with bindings.
+- Database server logs or slow-query logs that may contain verbatim SQL statements.
 
-**Một hệ thống log an toàn phải xét toàn bộ đường đi của dữ liệu, không chỉ một Hibernate logger.**
+**A safe logging system must evaluate the entire data path, not just a single Hibernate logger.**
 
-## 3. Cấu hình Hibernate 6: ba logging categories quan trọng
+## 3. Configuring Hibernate 6: Key Logging Categories
 
-Với Hibernate ORM 6.x, các category được sử dụng phổ biến:
+For Hibernate ORM 6.x, commonly used categories include:
 
-| Logger/category | Mức thường dùng khi bật | Nội dung quan sát | Rủi ro |
+| Logger/category | Typical level when enabled | Observed content | Risk |
 |---|---|---|---|
-| `org.hibernate.SQL` | `DEBUG` | SQL statement text do Hibernate phát | Có thể chứa SQL literals/comments/schema |
-| `org.hibernate.orm.jdbc.bind` | `TRACE` | JDBC parameter type và giá trị được bind | **Rất cao**, có thể lộ đầu vào |
-| `org.hibernate.orm.jdbc.extract` | `TRACE` | Các giá trị được đọc từ JDBC ResultSet | **Rất cao**, có thể lộ dữ liệu đã lưu |
-| `org.hibernate.orm.jdbc.batch` | `TRACE` | Thông tin liên quan JDBC batching | Độ chi tiết lớn; cần kiểm soát production |
-| `org.hibernate.stat` / session metrics | Theo backend/version | Thống kê ORM/session | Thường ít nhạy cảm hơn bind values, nhưng vẫn phải xét log message |
+| `org.hibernate.SQL` | `DEBUG` | SQL statement text emitted by Hibernate | May contain SQL literals/comments/schema |
+| `org.hibernate.orm.jdbc.bind` | `TRACE` | JDBC parameter types and bound values | **Very high**, can leak inputs |
+| `org.hibernate.orm.jdbc.extract` | `TRACE` | Values read from JDBC ResultSet | **Very high**, can leak stored data |
+| `org.hibernate.orm.jdbc.batch` | `TRACE` | JDBC batching-related information | High verbosity; needs production control |
+| `org.hibernate.stat` / session metrics | Varies by backend/version | ORM/session statistics | Usually less sensitive than bind values, but log messages still need review |
 
-### 3.1. Cấu hình SQL text logger
+### 3.1. Configuring the SQL Text Logger
 
-Trong Spring Boot `application.properties`:
+In Spring Boot `application.properties`:
 
 ```properties
 spring.jpa.show-sql=false
 logging.level.org.hibernate.SQL=DEBUG
 
-# Không bật ghi giá trị thực nếu không có quy trình phê duyệt.
+# Do not enable logging real values without an approval process.
 logging.level.org.hibernate.orm.jdbc.bind=OFF
 logging.level.org.hibernate.orm.jdbc.extract=OFF
 ```
 
-Với cấu hình này, SQL được gửi qua logging backend của ứng dụng ở `DEBUG`, thay vì dùng `show_sql` để in trực tiếp ra console.
+With this configuration, SQL is sent through the application's logging backend at `DEBUG`, instead of using `show_sql` to print directly to console.
 
-### 3.2. Bind logger chỉ dành cho kiểm thử có dữ liệu giả
+### 3.2. Bind Logger Only for Tests with Fake Data
 
-Trong một **local test profile** riêng, có thể tạm bật:
+In a dedicated **local test profile**, you can temporarily enable:
 
 ```properties
 # application-local-sql-debug.properties
@@ -179,9 +179,9 @@ logging.level.org.hibernate.orm.jdbc.bind=TRACE
 logging.level.org.hibernate.orm.jdbc.extract=OFF
 ```
 
-**Cảnh báo:** `TRACE` ở `org.hibernate.orm.jdbc.bind` ghi giá trị bind thật do Hibernate gửi. Chỉ chạy với dữ liệu **synthetic** hoặc dữ liệu đã được tạo riêng cho test, không dùng bản sao database production chứa thông tin thực. Không commit cấu hình này như cấu hình mặc định của một môi trường có dữ liệu khách hàng.
+**Warning:** `TRACE` on `org.hibernate.orm.jdbc.bind` writes real bound values sent by Hibernate. Run only with **synthetic** data or data created specifically for testing—never against a production database copy containing real information. Do not commit this configuration as the default for any environment holding customer data.
 
-### 3.3. Cấu hình bằng application.yml
+### 3.3. Configuration with application.yml
 
 ```yaml
 spring:
@@ -200,11 +200,11 @@ logging:
     org.hibernate.orm.jdbc.extract: OFF
 ```
 
-Trong YAML, `logging` là key **cấp cao nhất**, không phải con của `spring`. Ở ví dụ này `format_sql` giúp dễ đọc SQL khi output qua cấu hình tương ứng, còn `highlight_sql=false` tránh mã màu ANSI gây nhiễu log aggregator.
+In YAML, `logging` is a **top-level** key, not a child of `spring`. In this example, `format_sql` improves SQL readability when output through the corresponding configuration, while `highlight_sql=false` avoids ANSI color codes that clutter log aggregators.
 
-### 3.4. Cấu hình Java SE / persistence.xml
+### 3.4. Java SE / persistence.xml Configuration
 
-Nếu không dùng Spring Boot, có thể đặt Hibernate properties:
+If not using Spring Boot, you can set Hibernate properties:
 
 ```xml
 <persistence-unit name="catalogPU"
@@ -216,47 +216,47 @@ Nếu không dùng Spring Boot, có thể đặt Hibernate properties:
 </persistence-unit>
 ```
 
-Nhưng `logging.level.org.hibernate.SQL` là cấu hình của **logging backend/Spring Boot**, không phải thuộc tính chuẩn của JPA `persistence.xml`. Với Java SE, hãy cấu hình SLF4J backend như Logback hoặc Log4j2 tương ứng. Không trộn hai loại cấu hình mà mặc định mọi property có hiệu lực.
+However, `logging.level.org.hibernate.SQL` is a **logging backend/Spring Boot** setting, not a standard JPA `persistence.xml` property. For Java SE, configure the SLF4J backend such as Logback or Log4j2 accordingly. Do not mix the two configuration mechanisms and assume every property takes effect.
 
-### 3.5. Hibernate 5 khác Hibernate 6
+### 3.5. Hibernate 5 Differs from Hibernate 6
 
-Trong các dự án Hibernate 5, log bind parameter thường được cấu hình qua:
+In Hibernate 5 projects, bind parameter logging was typically configured via:
 
 ```properties
 logging.level.org.hibernate.type.descriptor.sql.BasicBinder=TRACE
 ```
 
-Đây là cách làm **cũ**, không phải category khuyến nghị cho Hibernate 6. Với Hibernate 6 nên dùng:
+This is the **legacy** approach and not the recommended category for Hibernate 6. For Hibernate 6, use:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Trước khi áp hướng dẫn lấy từ blog cũ, hãy xác nhận Hibernate Core version và logging backend thực tế. Spring Boot 3 thường đi với Hibernate 6/Jakarta Persistence, còn Spring Boot 2 thường đi với Hibernate 5/javax.persistence, nhưng phải xem dependency thực tế thay vì chỉ suy luận từ major version của Boot.
+Before applying advice from older blog posts, verify the actual Hibernate Core version and logging backend. Spring Boot 3 typically pairs with Hibernate 6/Jakarta Persistence, while Spring Boot 2 typically pairs with Hibernate 5/`javax.persistence`, though you should check actual dependencies rather than inferring solely from the Boot major version.
 
-## 4. `show_sql` và logger `org.hibernate.SQL` không giống nhau
+## 4. `show_sql` and the `org.hibernate.SQL` Logger Are Not the Same
 
 ### 4.1. `hibernate.show_sql=true`
 
 ```properties
 spring.jpa.show-sql=true
-# Tương đương bật thuộc tính:
+# Equivalent to enabling the property:
 # hibernate.show_sql=true
 ```
 
-Hibernate có thể in SQL trực tiếp ra console/stdout, thường có tiền tố như:
+Hibernate may print SQL directly to console/stdout, typically prefixed like:
 
 ```text
 Hibernate: select c1_0.id,c1_0.email from customers c1_0 where c1_0.id=?
 ```
 
-Đây là tiện ích khi học hoặc debug nhanh, nhưng **không phải lựa chọn tốt nhất cho log quản trị tập trung**:
+This is convenient for learning or quick debugging, but **it is not the best choice for centrally managed logs**:
 
-- Output đi trực tiếp tới console, có thể không đi qua pipeline xử lý log như appender có kiểm soát.
-- Khó gắn structured fields/trace ID nhất quán.
-- Dễ bị trùng với `org.hibernate.SQL=DEBUG`.
-- Có thể đi vào container stdout và được hệ thống thu log mặc định gửi lên dịch vụ khác.
-- Khi log có SQL literals, masking ở appender không nhất thiết xử lý được dữ liệu đã in ra stdout.
+- Output goes directly to console and may bypass controlled log processing pipelines such as appenders.
+- Hard to consistently attach structured fields/trace IDs.
+- Easily duplicates `org.hibernate.SQL=DEBUG`.
+- May go into container stdout and be shipped to another service by default log collectors.
+- When logs contain SQL literals, appender-level masking may not process data already printed to stdout.
 
 ### 4.2. `org.hibernate.SQL=DEBUG`
 
@@ -265,30 +265,30 @@ spring.jpa.show-sql=false
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Câu SQL được ghi theo logging framework mà ứng dụng đã cấu hình, thuận lợi hơn cho:
+SQL statements are written through the application's configured logging framework, making it easier to:
 
-- Phân tuyến output theo môi trường.
-- Logging format có timestamp/trace ID.
-- Chính sách appender và quyền truy cập.
-- Giới hạn log level.
-- Tắt/bật có kiểm soát trong một phiên chẩn đoán.
+- Route output per environment.
+- Include timestamps/trace IDs in log formatting.
+- Enforce appender policies and access permissions.
+- Restrict log levels.
+- Enable/disable cleanly in a controlled diagnostic session.
 
-**Nhưng logger framework không tự làm SQL an toàn.** Nội dung SQL do Hibernate hoặc code tạo vẫn có thể chứa literals/comments; và các appenders có khả năng redact cũng không nên được xem là bảo đảm duy nhất.
+**However, a logging framework does not automatically make SQL safe.** SQL content generated by Hibernate or application code may still contain literals/comments; and appenders capable of redaction should not be treated as the sole guarantee.
 
-### 4.3. `format_sql` và `highlight_sql`
+### 4.3. `format_sql` and `highlight_sql`
 
 ```properties
 spring.jpa.properties.hibernate.format_sql=true
 spring.jpa.properties.hibernate.highlight_sql=false
 ```
 
-`format_sql` thay đổi cách trình bày câu SQL cho dễ đọc; nó **không làm thay đổi nghĩa truy vấn** và không che giá trị nhạy cảm. `highlight_sql` thêm ANSI colors trong môi trường phù hợp; đôi khi làm log ingestion khó parse hoặc tạo escape sequences không cần thiết.
+`format_sql` changes SQL formatting for readability; it **does not change query semantics** and does not mask sensitive values. `highlight_sql` adds ANSI colors in suitable environments; this sometimes makes log ingestion harder to parse or generates unnecessary escape sequences.
 
-Khi cần debug trong CI logs, nhiều dòng SQL format đẹp có thể làm log volume tăng; hãy chọn cấu hình theo mục đích.
+When debugging in CI logs, multi-line formatted SQL can inflate log volume; choose configuration according to purpose.
 
-## 5. Ví dụ HQL: log SQL khác log bind thế nào?
+## 5. HQL Example: How Does SQL Logging Differ from Bind Logging?
 
-### 5.1. Entity và repository method
+### 5.1. Entity and Repository Method
 
 ```java
 @Entity
@@ -332,7 +332,7 @@ public List<Invoice> findInvoices(
 }
 ```
 
-### 5.2. SQL shape log
+### 5.2. SQL Shape Log
 
 ```sql
 select i1_0.id,i1_0.issued_date,i1_0.reference_code,i1_0.total
@@ -341,48 +341,48 @@ where i1_0.issued_date>=? and i1_0.total>=?
 order by i1_0.issued_date,i1_0.id
 ```
 
-Từ đây đã có thể quan sát:
+From this alone you can observe:
 
-- Hibernate dùng cột `issued_date` và `total`.
-- Có hai JDBC placeholders `?`.
-- Query có ORDER BY ổn định theo ngày và ID.
-- Có thể xem index phù hợp với predicate/sort.
+- Hibernate uses columns `issued_date` and `total`.
+- There are two JDBC placeholders `?`.
+- The query has a deterministic ORDER BY on date and ID.
+- You can evaluate indexes suited to the predicate/sort.
 
-Không cần log ngày phát hành hoặc số tiền thực của khách hàng để phát hiện vấn đề join/order.
+You do not need to log real customer issue dates or invoice totals to spot join/ordering issues.
 
-### 5.3. Bind log chỉ trong local test
+### 5.3. Bind Log Only in Local Tests
 
-Với dữ liệu test giả định:
+With synthetic test data:
 
 ```text
 binding parameter (1:DATE) <- [2026-01-01]
 binding parameter (2:NUMERIC) <- [100.00]
 ```
 
-Dòng log này cho phép xác nhận thứ tự và kiểu bind. Nhưng trong production, giá trị minTotal có thể lộ chiến lược định giá, truy vấn nội bộ hoặc dữ liệu cá nhân tùy use case.
+These log lines confirm bind order and types. In production, however, `minTotal` values might expose pricing strategy, internal queries, or personal data depending on the use case.
 
-Không coi vì một giá trị là số/boolean thì nó chắc chắn an toàn. Ví dụ `tenant_id`, `account_id`, `fraud_score` hoặc một flag phản ánh trạng thái sức khỏe vẫn có thể mang thông tin nhạy cảm.
+Do not assume a value is safe just because it is numeric or boolean. For example, `tenant_id`, `account_id`, `fraud_score`, or a flag reflecting health status can still carry sensitive information.
 
-### 5.4. Named parameter khác JDBC position
+### 5.4. Named Parameters Differ from JDBC Positions
 
-HQL dùng:
+HQL uses:
 
 ```hql
 where i.issuedDate >= :fromDate
   and i.total >= :minTotal
 ```
 
-SQL đã dịch dùng `?` theo thứ tự Hibernate bind. Khi HQL chứa điều kiện lặp, `IN` lists, joins hoặc SQL function expansions, thứ tự/ số placeholder không nhất thiết trùng danh sách named parameter ban đầu.
+Translated SQL uses `?` in the order Hibernate binds them. When HQL contains repeated conditions, `IN` lists, joins, or SQL function expansions, placeholder order and count do not necessarily match the original named parameter list.
 
-Vì vậy việc map “bind parameter thứ 3 là named parameter X” chỉ bằng nhìn source HQL là không đáng tin cho mọi query. Hãy đọc SQL shape, số placeholder và log binding trong **môi trường được phép**.
+Therefore, mapping "the 3rd bind parameter is named parameter X" purely by reading HQL source is unreliable across queries. Read the SQL shape, placeholder count, and binding logs in an **authorized environment**.
 
-## 6. Vì sao SQL log vẫn có thể chứa PII khi không bật bind TRACE?
+## 6. Why Can SQL Logs Still Contain PII Without Bind TRACE Enabled?
 
-Một hiểu nhầm nguy hiểm là: “Tôi chỉ bật `org.hibernate.SQL`, nên log chắc chắn không có dữ liệu”.
+A dangerous misconception is: "I only enabled `org.hibernate.SQL`, so the logs definitely contain no data."
 
-### 6.1. SQL literal xuất hiện trực tiếp trong query
+### 6.1. SQL Literals Appearing Directly in the Query
 
-Ví dụ không nên viết:
+An anti-pattern you should not write:
 
 ```java
 String hql = "from Customer c where c.email = '" + email + "'";
@@ -392,7 +392,7 @@ List<Customer> result = em.createQuery(
     .getResultList();
 ```
 
-Ngoài nguy cơ injection, HQL/SQL có thể chứa email literal và bị ghi ra SQL logs hoặc statement comments. Phải dùng binding:
+Beyond injection risk, the HQL/SQL may contain the email literal and be written to SQL logs or statement comments. Always use binding:
 
 ```java
 List<Customer> result = em.createQuery(
@@ -403,79 +403,78 @@ List<Customer> result = em.createQuery(
     .getResultList();
 ```
 
-### 6.2. Native SQL được nối chuỗi
+### 6.2. String-Concatenated Native SQL
 
 ```java
-// Không nên:
+// Do not do this:
 String sql = "select * from customers where email = '"
         + input + "'";
 ```
 
-Với native SQL, dùng named/positional parameters qua JPA Query hoặc PreparedStatement. Parameter binding vừa tăng tính an toàn vừa giúp SQL log thường chỉ chứa placeholders.
+For native SQL, use named/positional parameters via JPA Query or PreparedStatement. Parameter binding both improves query safety and ensures SQL logs usually contain only placeholders.
 
-### 6.3. SQL comments hoặc query hints chứa thông tin động
+### 6.3. SQL Comments or Query Hints Containing Dynamic Data
 
-Nếu dùng:
+If you use:
 
 ```java
 query.unwrap(org.hibernate.query.Query.class)
      .setComment("find customer " + email);
 ```
 
-và bật SQL comments, email có thể xuất hiện trong SQL log hoặc database-side logs. Chỉ đưa **hằng số truy vấn/operation name** vào comment, ví dụ:
+and SQL comments are enabled, the email can appear in SQL logs or database-side logs. Put only **static query/operation names** in comments, for example:
 
 ```java
 query.unwrap(org.hibernate.query.Query.class)
      .setComment("CustomerReadRepository.findByEmail");
 ```
 
-Không cho client điều khiển nội dung comment, tags hay SQL hints.
+Never let clients control the content of comments, tags, or SQL hints.
 
-### 6.4. Query được in đầy đủ trong exception
+### 6.4. Full Queries Printed in Exceptions
 
-Một số thông báo lỗi database, SQLGrammarException, constraint violation hoặc query API exception có thể kèm SQL text, parameter metadata hoặc các giá trị liên quan. Khi thiết kế exception handler và error monitoring, không tự động gửi mọi exception message chứa SQL tới client hoặc logging sink có phạm vi truy cập rộng.
+Some database error messages, `SQLGrammarException`, constraint violations, or query API exceptions may include SQL text, parameter metadata, or related values. When designing exception handlers and error monitoring, do not automatically forward all exception messages containing SQL to clients or broadly accessible logging sinks.
 
-### 6.5. JSON/array/literal mapping và driver plugins
+### 6.5. JSON/Array/Literal Mappings and Driver Plugins
 
-Một số SQL function, native mapping hoặc thư viện SQL instrumentation có thể in lại biểu thức với literal/JSON. Logging JDBC proxy có thể dựng SQL đã thay dấu `?` bằng dữ liệu bind. Đừng giả định “câu SQL từ ORM” có cùng mức bảo vệ với một PreparedStatement nguyên bản.
+Some SQL functions, native mappings, or SQL instrumentation libraries may reprint expressions with literals/JSON. A logging JDBC proxy may reconstruct SQL with `?` replaced by bound data. Do not assume "SQL from the ORM" carries the same protection as a raw PreparedStatement.
 
-**Kết luận:** parameter binding là nền tảng tốt, nhưng SQL logging vẫn cần chính sách phân loại và kiểm soát truy cập.
+**Conclusion:** parameter binding is a strong foundation, but SQL logging still requires classification policies and access controls.
 
+## 7. Types of Data That Should Not Appear in SQL/Bind/Extract Logs
 
-## 7. Những loại dữ liệu không nên xuất hiện trong SQL/bind/extract logs
+### 7.1. Data Categories Requiring Protection
 
-### 7.1. Nhóm dữ liệu cần bảo vệ
-
-| Loại dữ liệu | Ví dụ | Vì sao log nguy hiểm |
+| Data category | Examples | Why logging is dangerous |
 |---|---|---|
-| Credentials | Password, refresh token, API key, cookie, OAuth code | Có thể bị tái sử dụng để truy cập |
-| One-time secrets | OTP, reset-password token, magic link | Có giá trị trong một khoảng thời gian |
-| Thông tin cá nhân | Email, điện thoại, địa chỉ, tên đầy đủ, ngày sinh | Lộ danh tính hoặc profile khách hàng |
-| Dữ liệu tài chính | Tài khoản ngân hàng, số thẻ, giao dịch, hạn mức | Lộ tài chính; có nghĩa vụ tuân thủ riêng |
-| Dữ liệu nhạy cảm đặc biệt | Hồ sơ sức khỏe, định danh pháp lý, private notes | Rủi ro riêng tư và pháp lý cao |
-| Dữ liệu tenant | Tenant ID, organization ID, internal object IDs | Có thể tiết lộ cấu trúc và liên kết dữ liệu |
-| Nội dung nghiệp vụ | SQL với giá thầu, kế hoạch giá, đánh giá nhân viên | Có thể lộ bí mật thương mại |
-| LOB/JSON payloads | Document text, metadata JSON, large binary | Log volume lớn và khó che dữ liệu bên trong |
-| Kết quả truy vấn | Các hàng trả từ DB qua extract logger | Có thể lộ dữ liệu ngay cả khi input không nhạy cảm |
+| Credentials | Passwords, refresh tokens, API keys, cookies, OAuth codes | Can be reused to gain access |
+| One-time secrets | OTPs, password-reset tokens, magic links | Valid within a time window |
+| Personal data | Email, phone, address, full name, date of birth | Exposes identity or customer profile |
+| Financial data | Bank accounts, card numbers, transactions, limits | Financial exposure; specific compliance obligations |
+| Special sensitive data | Health records, legal identifiers, private notes | High privacy and legal risk |
+| Tenant data | Tenant ID, organization ID, internal object IDs | Can reveal structure and link data |
+| Business content | SQL with bid prices, pricing plans, employee reviews | Can leak trade secrets |
+| LOB/JSON payloads | Document text, JSON metadata, large binaries | High log volume and hard to redact inner data |
+| Query results | Rows returned from DB via extract logger | Can leak data even when inputs are non-sensitive |
 
-Ngay cả hashed passwords hoặc masked tokens cũng không nên được đưa vào logs tùy tiện. Hashed values có thể cho phép kiểm tra trùng lặp, phân tích dictionary hoặc tái định danh; masked value vẫn có thể nguy hiểm nếu quy tắc che quá lỏng.
+Even hashed passwords or masked tokens should not be placed in logs casually. Hashed values can permit duplicate checking, dictionary analysis, or re-identification; masked values can remain risky if masking rules are too permissive.
 
-### 7.2. Rò rỉ còn xảy ra ở môi trường phát triển
+### 7.2. Leaks Also Happen in Development Environments
 
-Local environment vẫn có thể:
+A local environment can still:
 
-- Dùng database snapshot lấy từ production chưa được khử danh tính.
-- Có file log được đồng bộ vào cloud drive.
-- Được chia sẻ qua màn hình hỗ trợ hoặc ticket.
-- Gửi logs tới shared APM/tracing.
-- Chạy dưới CI có artifacts tồn tại nhiều ngày.
-- Ghi stdout vào Docker/Kubernetes log collector.
+- Use a production database snapshot that has not been anonymized.
+- Have log files synced to a cloud drive.
+- Be shared via screen sharing or support tickets.
+- Ship logs to shared APM/tracing.
+- Run under CI with artifacts retained for days.
+- Write stdout to a Docker/Kubernetes log collector.
 
-Do đó “chỉ dùng để debug” không đủ làm lý do bật bind TRACE. Phải bảo đảm **dataset thật sự là dữ liệu giả/được phép sử dụng** và đường lưu log được kiểm soát.
+Therefore, "just for debugging" is not sufficient justification to enable bind TRACE. Ensure the **dataset is genuinely fake/approved for use** and log storage paths are controlled.
 
-### 7.3. Dữ liệu giả phải được tạo có chủ đích
+### 7.3. Fake Data Must Be Deliberately Generated
 
-Ví dụ tốt:
+Good example:
 
 ```text
 customer_id = 1001
@@ -485,30 +484,30 @@ invoice_ref = DEMO-INVOICE-001
 access_token = dummy-token-not-valid
 ```
 
-Không dùng tài khoản test nhưng có thể đăng nhập thật, API key sandbox vẫn còn hiệu lực, hoặc dữ liệu người dùng thật chỉ được thay tên hiển thị. Token “test” có quyền thực cũng là secret.
+Do not use test accounts that can actually log in, sandbox API keys that are still active, or real user data with only display names changed. A "test" token with real permissions is still a secret.
 
-### 7.4. Tránh log trực tiếp object entity
+### 7.4. Avoid Logging Entity Objects Directly
 
 ```java
 log.debug("Customer entity = {}", customer);
 ```
 
-Nếu `toString()` sinh bởi Lombok `@Data` hoặc tự viết liệt kê email, address, token hoặc lazy associations, câu log gây hai vấn đề: rò rỉ dữ liệu và kích hoạt SQL bổ sung/N+1.
+If `toString()` generated by Lombok `@Data` or written manually prints email, address, token, or lazy associations, this log statement causes two issues: data leakage and triggering additional SQL/N+1 queries.
 
-Tốt hơn:
+Better:
 
 ```java
 log.debug("Loaded Customer entity; queryKey={}",
           "customers.by-id");
 ```
 
-Trong một số trường hợp cần correlation key, dùng request/trace ID do hệ thống tạo hoặc pseudonymous token được phê duyệt; không mặc định ghi entity ID khi nó có thể được liên kết với dữ liệu cá nhân.
+In cases requiring a correlation key, use a system-generated request/trace ID or an approved pseudonymous token; do not log entity IDs by default when they can be linked to personal data.
 
-## 8. Profile cấu hình theo môi trường
+## 8. Configuration Profiles by Environment
 
-Một chính sách thực tế nên tách ba mức quan sát.
+A practical policy should separate three observability tiers.
 
-### 8.1. Production mặc định: không log SQL text/bind
+### 8.1. Production Default: No SQL Text/Bind Logging
 
 ```properties
 # application-prod.properties
@@ -517,16 +516,16 @@ logging.level.org.hibernate.SQL=WARN
 logging.level.org.hibernate.orm.jdbc.bind=OFF
 logging.level.org.hibernate.orm.jdbc.extract=OFF
 
-# Cân nhắc tắt query comments trong production
-# nếu chưa kiểm soát nội dung comment của toàn bộ ứng dụng.
+# Consider disabling query comments in production
+# if comment content across the entire application is not yet controlled.
 spring.jpa.properties.hibernate.use_sql_comments=false
 ```
 
-Đây là baseline bảo thủ; production vẫn có thể dùng metrics và slow-query diagnostics được kiểm soát để điều tra hiệu năng mà không stream mọi SQL.
+This is a conservative baseline; production can still use metrics and controlled slow-query diagnostics to investigate performance without streaming every SQL statement.
 
-**Không đặt `root=TRACE` hoặc bật cả `org.hibernate=TRACE`** trên production: phạm vi đó có thể rộng hơn nhiều so với một SQL logger cụ thể.
+**Do not set `root=TRACE` or enable `org.hibernate=TRACE`** in production: that scope is far broader than a specific SQL logger.
 
-### 8.2. Staging có dữ liệu synthetic: SQL text được phép trong thời gian ngắn
+### 8.2. Staging with Synthetic Data: SQL Text Permitted Short-Term
 
 ```properties
 # application-staging-sql.properties
@@ -537,9 +536,9 @@ logging.level.org.hibernate.orm.jdbc.extract=OFF
 spring.jpa.properties.hibernate.format_sql=true
 ```
 
-Dùng để kiểm tra JOIN, pagination, SQL schema và query count. Nếu staging chứa production-like dữ liệu cá nhân thì không được tự động coi cấu hình này an toàn; SQL text vẫn có thể chứa literals/comments và schema sensitive.
+Used to inspect JOINs, pagination, SQL schema, and query counts. If staging contains production-like personal data, do not automatically treat this configuration as safe; SQL text can still expose literals/comments and sensitive schemas.
 
-### 8.3. Local isolated: bind TRACE có điều kiện
+### 8.3. Isolated Local: Conditional Bind TRACE
 
 ```properties
 # application-local-synthetic.properties
@@ -549,29 +548,29 @@ logging.level.org.hibernate.orm.jdbc.bind=TRACE
 logging.level.org.hibernate.orm.jdbc.extract=OFF
 ```
 
-Chỉ bật khi:
+Enable only when:
 
-- Dữ liệu là synthetic, không có credentials có giá trị.
-- Log output chỉ lưu local/ephemeral theo chính sách.
-- Không tự đồng bộ hoặc upload logs.
-- Bật trong một khoảng chẩn đoán cụ thể.
-- Đã xác định cách tắt và dọn artifacts sau test.
+- Data is synthetic, with no valid credentials.
+- Log output is stored only locally/ephemerally per policy.
+- Logs are not auto-synced or uploaded.
+- Enabled for a specific diagnostic window.
+- A clear procedure exists to disable it and clean up artifacts after testing.
 
-Đừng biến bind TRACE thành “mặc định local cho cả đội” nếu mọi developer dùng nhiều loại database khác nhau.
+Do not turn bind TRACE into a "team-wide local default" if developers connect to varied database environments.
 
-### 8.4. Spring profiles không phải cơ chế security
+### 8.4. Spring Profiles Are Not a Security Mechanism
 
-`application-local-synthetic.properties` được kích hoạt qua profile là công cụ cấu hình. Nếu một deployment production vô tình bật profile local, bind TRACE vẫn có thể chạy.
+`application-local-synthetic.properties` activated via a profile is a configuration mechanism. If a production deployment accidentally activates the local profile, bind TRACE can still run.
 
-Hãy có các lớp bảo vệ bổ sung: cấu hình phân tầng, CI config validation, deployment policy, secret management, RBAC của log sinks và cảnh báo khi level không phù hợp.
+Maintain additional safeguards: layered configuration, CI config validation, deployment policies, secret management, RBAC on log sinks, and alerts on inappropriate log levels.
 
-### 8.5. Không đặt giá trị nhạy cảm vào environment logs
+### 8.5. Do Not Dump Sensitive Values into Environment Logs
 
-Ngay cả file cấu hình cũng có thể chứa secret JDBC password; không log nguyên object `Environment`, datasource configuration, connection URLs có credentials, hoặc toàn bộ application properties khi debug. Dùng secret store và loại các key nhạy cảm khỏi output.
+Configuration files themselves can contain secret JDBC passwords; do not log the raw `Environment` object, datasource configuration, connection URLs with credentials, or full application properties when debugging. Use secret stores and exclude sensitive keys from output.
 
-## 9. Logback ví dụ: điều khiển logger nhưng không hứa che bind values
+## 9. Logback Example: Controlling Loggers Without Promising Bind-Value Masking
 
-Spring Boot thường dùng Logback theo dependency mặc định. Một đoạn `logback-spring.xml` minh họa các mức logger:
+Spring Boot typically uses Logback by default. A `logback-spring.xml` snippet illustrates logger levels:
 
 ```xml
 <configuration>
@@ -587,39 +586,39 @@ Spring Boot thường dùng Logback theo dependency mặc định. Một đoạn
         <logger name="org.hibernate.orm.jdbc.extract" level="OFF"/>
     </springProfile>
 
-    <!-- Các appenders/root loggers phải do ứng dụng
-         cấu hình theo chính sách lưu trữ và truy cập. -->
+    <!-- Appenders/root loggers must be configured by the application
+         according to retention and access policies. -->
 </configuration>
 ```
 
-Đây là đoạn **logger-level configuration**, không phải file Logback đầy đủ gồm appender/root. Nếu triển khai, cần có appenders và retention policy phù hợp.
+This is a **logger-level configuration** snippet, not a complete Logback file with appenders/root. In deployment, proper appenders and retention policies are required.
 
-### 9.1. Vì sao không dựa hoàn toàn vào regex masking?
+### 9.1. Why Not Rely Solely on Regex Masking?
 
-Một appender có thể dùng regex thay email, số tài khoản hoặc token bằng `[REDACTED]`. Nhưng dữ liệu nhạy cảm có vô số kiểu biểu diễn:
+An appender can use regex to replace emails, account numbers, or tokens with `[REDACTED]`. However, sensitive data takes countless forms:
 
-- JSON escaped, URL encoded, base64.
-- UUID, numeric IDs, IBAN, chuỗi Unicode.
+- Escaped JSON, URL encoding, base64.
+- UUIDs, numeric IDs, IBANs, Unicode strings.
 - Truncated/multiline values.
-- SQL string literal chứa quote/escape.
-- JDBC driver log với format khác Hibernate.
-- Stack traces và exception messages có cùng dữ liệu.
+- SQL string literals containing quotes/escapes.
+- JDBC driver logs in a format different from Hibernate.
+- Stack traces and exception messages carrying the same data.
 
-Regex có thể bỏ sót dữ liệu hoặc che nhầm đoạn SQL vô hại. Nó cũng có thể không xử lý output `hibernate.show_sql=true` đi thẳng stdout hoặc log do database/APM ghi ở sink khác.
+Regex can miss sensitive data or mistakenly redact harmless SQL segments. It may also miss `hibernate.show_sql=true` output going straight to stdout or logs written by the database/APM to other sinks.
 
-**Ưu tiên ngăn nguồn phát log dữ liệu nhạy cảm**, coi redaction ở sink là một lớp bảo vệ bổ sung, không phải lý do bật bind TRACE trên production.
+**Prioritize preventing sensitive data emission at the source**; treat sink-side redaction as an additional defense layer, never as a justification to enable bind TRACE in production.
 
-### 9.2. Chỉ một appender “an toàn” không đủ
+### 9.2. One "Safe" Appender Is Not Enough
 
-Nếu có ConsoleAppender, FileAppender và remote TCP appender, một filter chỉ áp trên FileAppender không bảo vệ console hoặc remote sink. Structured logging pipelines, sidecar collectors và error reporting phải có chính sách thống nhất.
+If you have a ConsoleAppender, FileAppender, and remote TCP appender, a filter applied only to FileAppender does not protect the console or remote sink. Structured logging pipelines, sidecar collectors, and error reporting must share a unified policy.
 
-### 9.3. JSON structured logs cũng có thể làm lộ dữ liệu
+### 9.3. JSON Structured Logs Can Still Leak Data
 
-Structured format giúp tìm kiếm dễ hơn, nhưng nếu field `jdbc.bind.value` chứa token thì rủi ro cao hơn vì data dễ query/export. Không coi JSON logs mặc nhiên ít nhạy cảm hơn plaintext.
+Structured formats make searching easier, so if a field like `jdbc.bind.value` contains a token, the risk is even higher because the data is easy to query/export. Never assume JSON logs are inherently less sensitive than plaintext.
 
-## 10. Thiết kế application logs an toàn: log metadata, không log giá trị
+## 10. Designing Safe Application Logs: Log Metadata, Not Values
 
-Thay vì log:
+Instead of logging:
 
 ```java
 log.info(
@@ -628,7 +627,7 @@ log.info(
 );
 ```
 
-có thể log:
+you can log:
 
 ```java
 log.debug(
@@ -639,13 +638,13 @@ log.debug(
 );
 ```
 
-Đây là ví dụ về **metadata có kiểm soát**:
+This is an example of **controlled metadata**:
 
-- `queryKey`: tên operation cố định, không chứa PII.
-- `filterCount`: số lượng điều kiện chung, không chứa giá trị.
-- `pageSize`: số lượng tối đa; cân nhắc cardinality và privacy tùy nghiệp vụ.
+- `queryKey`: a fixed operation name containing no PII.
+- `filterCount`: a generic count of criteria without values.
+- `pageSize`: maximum size; consider cardinality and privacy depending on the domain.
 
-Nếu cần biết một filter có được cung cấp không, có thể log boolean **chỉ khi nó không tiết lộ thông tin nhạy cảm theo context**:
+If you need to know whether a filter was provided, you can log a boolean **only when it does not reveal sensitive context**:
 
 ```java
 log.debug("queryKey={} hasStatusFilter={}",
@@ -653,11 +652,11 @@ log.debug("queryKey={} hasStatusFilter={}",
           status != null);
 ```
 
-Không đưa tên field nhạy cảm vào log theo cách tự tiết lộ business event (ví dụ “hasHivDiagnosis=true” hoặc một permission flag bí mật). Việc có/không của một field đôi khi cũng là dữ liệu nhạy cảm.
+Do not put sensitive field names into logs in a way that itself reveals a business event (e.g., `"hasHivDiagnosis=true"` or a confidential permission flag). The presence or absence of a field can itself be sensitive data.
 
-### 10.1. Query ID/operation name nên có cardinality thấp
+### 10.1. Query ID/Operation Name Should Have Low Cardinality
 
-Tốt:
+Good:
 
 ```text
 query_key=OrderRepository.findRecent
@@ -665,61 +664,61 @@ query_key=InvoiceRepository.findByPeriod
 query_key=CustomerRepository.countActive
 ```
 
-Không tốt:
+Bad:
 
 ```text
 query_key=find_customer_email_demo@example.test
 query_key=sql_ + raw_user_input
 ```
 
-Giá trị query key nên nằm trong danh sách hữu hạn do developer định nghĩa, không phát sinh từ request values.
+Query key values should belong to a finite list defined by developers, not generated from request values.
 
-### 10.2. Đếm kết quả cũng cần cân nhắc
+### 10.2. Result Counts Also Require Consideration
 
-`resultCount` và `durationMs` thường hữu ích và ít nhạy cảm hơn bind values, nhưng ở những hệ thống nhạy cảm, số kết quả cho một cá nhân hoặc một nhóm nhỏ có thể suy ra thông tin riêng tư. Dùng aggregate metrics ở đủ kích thước, sampling và access controls nếu cần.
+`resultCount` and `durationMs` are usually useful and less sensitive than bind values, but in sensitive systems, the number of results for an individual or small group can allow private information inference. Use sufficiently aggregated metrics, sampling, and access controls when necessary.
 
-## 11. MDC, trace ID và correlation an toàn
+## 11. MDC, Trace IDs, and Safe Correlation
 
-Một request đi qua Controller → Service → Repository có thể phát nhiều SQL queries. Muốn biết chúng thuộc cùng request nào, logging backend có thể chèn **trace ID** hoặc **request correlation ID**:
+A request passing through Controller → Service → Repository can issue multiple SQL queries. To know which request they belong to, the logging backend can inject a **trace ID** or **request correlation ID**:
 
 ```text
 traceId=9f3d... component=OrderQueryService queryKey=orders.list
 traceId=9f3d... component=HibernateSQL select ... from orders ...
 ```
 
-Ví dụ này chỉ minh họa trace ID synthetic. Trace ID nên được tạo/chuẩn hóa bởi tracing infrastructure đáng tin; không cần lấy email/username làm correlation ID.
+This example only illustrates a synthetic trace ID. Trace IDs should be generated/standardized by trusted tracing infrastructure; do not use email or username as a correlation ID.
 
-### 11.1. Đừng đưa raw request body vào MDC
+### 11.1. Do Not Put Raw Request Bodies into MDC
 
-MDC thường được đính kèm vào **mọi dòng log trong cùng execution context**. Nếu cho vào MDC trường như email, account ID có tính định danh hoặc JWT, một lần ghi cũng có thể nhân dữ liệu đó ra hàng trăm SQL logs.
+MDC is typically attached to **every log line within the same execution context**. Putting fields like email, identifying account IDs, or JWTs into MDC means a single write can replicate that data across hundreds of SQL logs.
 
-Ưu tiên metadata:
+Prefer metadata:
 
 - Trace/span ID.
 - Service/component name.
-- Query key cố định.
-- Mã lỗi đã phân loại.
-- Thông tin environment không bí mật.
+- Fixed query key.
+- Classified error code.
+- Non-secret environment info.
 
-### 11.2. Thread pools và MDC propagation
+### 11.2. Thread Pools and MDC Propagation
 
-Trong Spring `@Async`, thread pool hoặc Reactor context, MDC không phải lúc nào tự truyền và dọn đúng. Một ThreadLocal không được clear có thể làm request sau mang nhãn của request trước, gây **sai correlation** và thậm chí rò dữ liệu nếu context có fields nhạy cảm.
+In Spring `@Async`, thread pools, or Reactor contexts, MDC does not always propagate and clear automatically. An uncleared ThreadLocal can cause a subsequent request to carry the previous request's labels, causing **incorrect correlation** and even data leaks if the context holds sensitive fields.
 
-Dùng tracing integration được hỗ trợ, try/finally hoặc scope APIs của logging/tracing library; không sao chép raw security context vào log.
+Use supported tracing integrations, `try/finally`, or scope APIs provided by the logging/tracing library; never copy raw security contexts into logs.
 
-### 11.3. Trace IDs không thay quyền truy cập
+### 11.3. Trace IDs Do Not Override Access Controls
 
-Có trace ID không cho phép log mọi payload. Tracing chỉ giúp nối các observations; policy không ghi secrets vẫn được ưu tiên.
+Having a trace ID does not permit logging every payload. Tracing merely connects observations; the policy against logging secrets still takes precedence.
 
-## 12. Query comments: định vị SQL, nhưng tránh dữ liệu đầu vào
+## 12. Query Comments: Locating SQL Without Input Data
 
-Hibernate hỗ trợ thêm SQL comments:
+Hibernate supports adding SQL comments:
 
 ```properties
 spring.jpa.properties.hibernate.use_sql_comments=true
 ```
 
-Query-level comment có thể được đặt bằng Hibernate `Query#setComment(...)`:
+Query-level comments can be set using Hibernate `Query#setComment(...)`:
 
 ```java
 org.hibernate.query.Query<Customer> query =
@@ -735,7 +734,7 @@ query.setParameter("status", CustomerStatus.ACTIVE);
 List<Customer> rows = query.getResultList();
 ```
 
-SQL có thể chứa comment nhận diện nơi tạo query:
+SQL may include the comment identifying the query origin:
 
 ```sql
 /* CustomerReadRepository.findActive */
@@ -744,69 +743,68 @@ from customers c1_0
 where c1_0.status=?
 ```
 
-### 12.1. Rủi ro của use_sql_comments
+### 12.1. Risks of `use_sql_comments`
 
-Hibernate có thể prepend nội dung HQL hoặc custom comment tùy cấu hình. HQL chứa literals, comments tùy biến hoặc user-generated string có thể dẫn tới lộ dữ liệu.
+Hibernate may prepend HQL content or custom comments depending on configuration. HQL containing literals, dynamic comments, or user-generated strings can lead to data exposure.
 
-Đừng viết:
+Do not write:
 
 ```java
 query.setComment("Find by email " + email);
 ```
 
-Hãy dùng tên operation tĩnh và xét có nên bật comments trong production hay không.
+Use static operation names and evaluate whether comments should be enabled in production.
 
-### 12.2. Comments có thể xuất hiện ở database-side telemetry
+### 12.2. Comments Can Appear in Database-Side Telemetry
 
-SQL comments không chỉ dành cho application logs; chúng có thể đi vào database query logs, monitoring agents, execution plan capture hoặc audit tooling. Vì thế phải coi comments là dữ liệu được chia sẻ nhiều sink, không được chứa secrets.
+SQL comments are not limited to application logs; they can enter database query logs, monitoring agents, execution plan captures, or audit tooling. Therefore, treat comments as multi-sink shared data that must never contain secrets.
 
-### 12.3. Comments không thay trace spans
+### 12.3. Comments Do Not Replace Trace Spans
 
-Một query comment có thể giúp truy ngược method, nhưng nó không mang đầy đủ trace lifecycle hay transaction context. Nên kết hợp query key/trace ID có giới hạn và metrics thay vì nhét một JSON payload vào SQL comment.
+A query comment can help trace back to a method, but it does not carry the full trace lifecycle or transaction context. Combine bounded query keys/trace IDs and metrics rather than stuffing a JSON payload into an SQL comment.
 
+## 13. Monitoring Slow Queries Without Enabling Bind TRACE
 
-## 13. Theo dõi query chậm mà không bật bind TRACE
-
-Để tìm SQL chậm, không nhất thiết phải xem từng giá trị tham số. Hibernate có tùy chọn:
+To find slow SQL, inspecting every parameter value is not required. Hibernate has an option:
 
 ```properties
 spring.jpa.properties.hibernate.log_slow_query=500
 ```
 
-Trong Hibernate 6.6, `hibernate.log_slow_query` đặt ngưỡng thời gian thực thi (millisecond) để ghi nhận query chậm ở mức logging thích hợp. Ví dụ trên dùng ngưỡng **500 ms**.
+In Hibernate 6.6, `hibernate.log_slow_query` sets an execution time threshold (in milliseconds) to log slow queries at the appropriate logging level. The example above uses a **500 ms** threshold.
 
-**Lưu ý:** slow-query log có thể chứa SQL text. Nếu SQL chứa literals/comments hoặc statement text nhạy cảm, rủi ro vẫn còn. Không bật ngưỡng này trước khi xem nội dung và tuyến lưu log.
+**Note:** slow-query logs may contain SQL text. If the SQL contains sensitive literals/comments or sensitive statement text, risk remains. Do not enable this threshold before reviewing log content and routing.
 
-### 13.1. Slow query khác query chạy nhiều lần
+### 13.1. Slow Queries Differ from Repeated Queries
 
-Một query mỗi lần mất 8 ms nhưng thực thi 400 lần trong một request có thể gây latency cao do **N+1**. Ngược lại, một query chạy một lần mất 700 ms là vấn đề slow query.
+A query taking 8 ms per call but executed 400 times in one request can cause high latency due to **N+1**. Conversely, a query running once for 700 ms is a slow-query issue.
 
-Cần quan sát cả:
+Observe all of:
 
-- Thời gian một statement/query.
-- Số lần thực thi.
-- Tổng thời gian trong request.
-- Số rows và dữ liệu được xử lý.
+- Single statement/query duration.
+- Execution count.
+- Total time within a request.
+- Number of rows and data processed.
 - Connection pool saturation/locks.
-- Cache hit/miss và transaction boundaries.
+- Cache hits/misses and transaction boundaries.
 
-### 13.2. Chậm ở database hay chậm trong application?
+### 13.2. Slow in Database or Slow in Application?
 
-Một request có thể mất 2 giây vì deserialize response, mapping DTO, gọi API ngoài hoặc chờ connection pool, dù SQL execution chỉ chiếm 30 ms. Slow-query log không thay APM spans và request traces; cần đo cả application layer.
+A request can take 2 seconds due to response deserialization, DTO mapping, external API calls, or waiting on the connection pool, even if SQL execution took only 30 ms. Slow-query logs do not replace APM spans and request traces; measure the application layer as well.
 
-### 13.3. Đừng thay slow-query threshold bằng bind logs
+### 13.3. Do Not Replace Slow-Query Thresholds with Bind Logs
 
-Khi query chạy chậm, bước đầu là xác định SQL shape và execution plan; thường không cần giá trị PII. Nếu query plan phụ thuộc parameter selectivity, có thể dùng **giá trị synthetic đại diện** trên staging hoặc statistics/histograms ở database để tái hiện, không phải copy production secrets vào log/ticket.
+When a query is slow, the first step is identifying the SQL shape and execution plan; real PII values are usually unnecessary. If the query plan depends on parameter selectivity, use **representative synthetic values** on staging or database statistics/histograms to reproduce—never copy production secrets into logs or tickets.
 
-## 14. Hibernate Statistics: đo số truy vấn mà không log giá trị
+## 14. Hibernate Statistics: Counting Queries Without Logging Values
 
-Bật Hibernate Statistics trong môi trường thử nghiệm:
+Enable Hibernate Statistics in a test environment:
 
 ```properties
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Dùng `SessionFactory`:
+Using `SessionFactory`:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -818,7 +816,7 @@ Statistics stats = sf.getStatistics();
 stats.setStatisticsEnabled(true);
 stats.clear();
 
-// Chạy use case cần quan sát.
+// Execute the use case to observe.
 
 System.out.println(
     "Prepared statements = " + stats.getPrepareStatementCount()
@@ -831,40 +829,40 @@ System.out.println(
 );
 ```
 
-### 14.1. Các số đo này khác nhau
+### 14.1. These Measurements Differ
 
-- `getPrepareStatementCount()` phản ánh số prepared statements được tạo theo thống kê Hibernate, **không phải số network packets** hoặc tổng số physical SQL rows.
-- `getQueryExecutionCount()` phản ánh các query executions do Hibernate thống kê; **không phải bộ đếm mọi JDBC SELECT/UPDATE trong mọi code path**, và không nhất thiết bằng số log `org.hibernate.SQL`.
-- `getEntityLoadCount()` nói về load entity, không phải số database queries.
-- `getSecondLevelCacheHitCount()`/`getSecondLevelCacheMissCount()` cho biết hoạt động L2 cache, không phải câu SQL đã chạy.
+- `getPrepareStatementCount()` reflects the number of prepared statements created per Hibernate statistics, **not the number of network packets** or total physical SQL rows.
+- `getQueryExecutionCount()` reflects query executions recorded by Hibernate statistics; it is **not a counter of every JDBC SELECT/UPDATE across all code paths**, nor does it necessarily equal the number of `org.hibernate.SQL` log lines.
+- `getEntityLoadCount()` reports entity loads, not the number of database queries.
+- `getSecondLevelCacheHitCount()`/`getSecondLevelCacheMissCount()` indicate L2 cache activity, not executed SQL statements.
 
-Không đối chiếu một số đếm duy nhất rồi kết luận có/không N+1 trong mọi tình huống.
+Do not rely on a single counter to conclude the presence or absence of N+1 in all situations.
 
-### 14.2. Thống kê trên SessionFactory có phạm vi toàn ứng dụng
+### 14.2. SessionFactory Statistics Are Application-Wide
 
-Trong test chạy song song hoặc production có nhiều requests, số đếm có thể bị nhiễu. Khi dùng `stats.clear()` phải bảo đảm bạn không làm hỏng một hệ thống monitoring đang cần số liệu liên tục. Thường nên đo trên test suite cô lập, datasource proxy hoặc metrics gắn với span/request.
+In parallel tests or production with concurrent requests, counts can suffer interference. When using `stats.clear()`, ensure you do not disrupt a monitoring system requiring continuous data. Prefer measuring in an isolated test suite, datasource proxy, or metrics tied to spans/requests.
 
-### 14.3. Slow query statistics
+### 14.3. Slow Query Statistics
 
-Ở Hibernate 6.3+ có API thống kê slow queries như `getSlowQueries()` khi tính năng slow-query logging được bật; chi tiết API cần đối chiếu phiên bản. Không cần xuất toàn bộ raw SQL map ra log production vì bản thân key chứa câu SQL có thể có literals/comments.
+In Hibernate 6.3+, there are slow-query statistics APIs such as `getSlowQueries()` when slow-query logging is enabled; verify API details for your version. Do not dump the entire raw SQL map to production logs because the SQL keys themselves can contain literals/comments.
 
-### 14.4. Metrics nên ưu tiên mẫu số, thời gian, tỷ lệ
+### 14.4. Metrics Should Prefer Counts, Durations, and Ratios
 
-Có thể thu:
+You can collect:
 
-- `db.query.duration` histogram theo tên operation được phê duyệt.
-- `db.query.count` theo bounded query key.
+- `db.query.duration` histogram by approved operation name.
+- `db.query.count` by bounded query key.
 - Transaction duration.
 - Connection pool wait/use/timeout.
 - Cache hit/miss rates.
 - HTTP endpoint p50/p95/p99 latency.
-- Error counts theo loại exception.
+- Error counts by exception type.
 
-Không dùng raw SQL text hoặc parameter values làm metric labels: chúng có thể tiết lộ dữ liệu và tạo **high cardinality**, làm hệ thống quan sát tốn tài nguyên.
+Do not use raw SQL text or parameter values as metric labels: they can expose data and create **high cardinality**, consuming excessive observability resources.
 
-## 15. Tìm N+1 bằng SQL shape và query count
+## 15. Detecting N+1 via SQL Shape and Query Count
 
-Giả sử:
+Suppose:
 
 ```java
 List<Order> orders = em.createQuery(
@@ -878,21 +876,21 @@ for (Order order : orders) {
 }
 ```
 
-Nếu association `customer` LAZY, log SQL có thể hiện:
+If the `customer` association is LAZY, SQL logs may show:
 
 ```sql
 select o.id,o.customer_id from orders o;
 select c.id,c.name from customers c where c.id=?;
 select c.id,c.name from customers c where c.id=?;
 select c.id,c.name from customers c where c.id=?;
--- lặp thêm...
+-- more repeats...
 ```
 
-Không cần nhìn giá trị `customer_id` thực để thấy query shape tải Customer lặp lại.
+You do not need to see real `customer_id` values to spot the repeated Customer-loading query shape.
 
-### 15.1. Sửa bằng fetch plan, không bằng log values
+### 15.1. Fix via Fetch Plan, Not Value Logging
 
-Tùy use case:
+Depending on the use case:
 
 ```hql
 select o
@@ -900,7 +898,7 @@ from Order o
 join fetch o.customer
 ```
 
-hoặc constructor DTO projection:
+or constructor DTO projection:
 
 ```hql
 select new com.example.orders.OrderRow(
@@ -909,38 +907,38 @@ select new com.example.orders.OrderRow(
 from Order o
 ```
 
-Sử dụng EntityGraph, batch fetching hoặc query phân trang parent + children khi phù hợp. `@Transactional` giúp Session còn hoạt động nhưng không tự xóa N+1.
+Use EntityGraph, batch fetching, or paginated parent + children queries when appropriate. `@Transactional` keeps the Session active but does not eliminate N+1 on its own.
 
-### 15.2. So sánh trước và sau
+### 15.2. Before-and-After Comparison
 
-Trong test với data giả:
+In a test with fake data:
 
-1. Seed 50 orders thuộc nhiều customers.
-2. Mở persistence context mới để tránh cache warm-up che vấn đề.
-3. Đo `getPrepareStatementCount()` hoặc JDBC proxy.
-4. Chạy query cũ và ghi số SQL statements.
-5. Áp fetch plan.
-6. Chạy lại trên fixture tương đương.
-7. Kiểm tra query count không tăng tuyến tính theo N.
+1. Seed 50 orders belonging to multiple customers.
+2. Open a fresh persistence context to prevent cache warm-up from hiding the issue.
+3. Measure `getPrepareStatementCount()` or a JDBC proxy.
+4. Run the old query and record the SQL statement count.
+5. Apply the fetch plan.
+6. Re-run on an equivalent fixture.
+7. Verify query count does not grow linearly with N.
 
-Việc này tạo chứng cứ chẩn đoán mà **không phải bật bind TRACE trên dữ liệu thật**.
+This produces diagnostic evidence **without enabling bind TRACE on real data**.
 
-## 16. Điều tra lỗi tham số bind mà không ghi giá trị thực
+## 16. Investigating Bind Parameter Errors Without Logging Real Values
 
-Các lỗi cần xem tham số thường gồm:
+Errors requiring parameter inspection typically include:
 
 - `could not determine data type of parameter`.
 - `Parameter value ... did not match expected type`.
-- DATE/TIMESTAMP hay timezone không khớp.
+- DATE/TIMESTAMP or timezone mismatches.
 - Enum mapping `STRING` vs `ORDINAL`.
-- Null/empty collection trong `IN`.
-- BigDecimal scale hoặc JDBC numeric type.
-- Boolean mapping khác giữa dialects.
+- Null/empty collections in `IN`.
+- BigDecimal scale or JDBC numeric type issues.
+- Dialect differences in boolean mapping.
 - UUID/JSON/custom `UserType` binding.
 
-### 16.1. Kiểm tra type tại code boundary
+### 16.1. Validate Types at the Code Boundary
 
-Thay vì log `birthDate` hoặc token, kiểm tra programmatically:
+Instead of logging `birthDate` or tokens, validate programmatically:
 
 ```java
 Objects.requireNonNull(fromDate, "fromDate");
@@ -951,14 +949,14 @@ if (fromDate.isAfter(toDate)) {
 }
 ```
 
-Có thể log một mã lỗi chung `INVALID_DATE_RANGE` mà không đưa ngày thật vào logs.
+You can log a generic error code like `INVALID_DATE_RANGE` without putting real dates into logs.
 
-### 16.2. Unit/integration test với giá trị synthetic
+### 16.2. Unit/Integration Tests with Synthetic Values
 
 ```java
 @Test
 void bindsNullAndEnumCorrectly() {
-    // Dữ liệu fixture do test tạo, không phải copy production.
+    // Fixture data created by test, not copied from production.
     List<Order> rows = repository.findByStatus(
         OrderStatus.PENDING
     );
@@ -966,25 +964,25 @@ void bindsNullAndEnumCorrectly() {
 }
 ```
 
-Nếu cần quan sát raw bind values, chạy test dưới local synthetic profile, bật TRACE ngắn hạn rồi tắt. Đừng copy dòng log chứa dữ liệu thật vào pull request hoặc issue.
+If raw bind values must be inspected, run tests under a local synthetic profile, enable TRACE briefly, and turn it off. Never paste log lines containing real data into pull requests or issues.
 
-### 16.3. Thông báo lỗi vẫn có thể chứa value
+### 16.3. Error Messages Can Still Contain Values
 
-Không log `exception.getMessage()` một cách vô điều kiện lên kênh công cộng nếu exception message của driver có chứa SQL/values. Ưu tiên structured error code, query key và trace ID; stack trace chi tiết chỉ trong sink có quyền truy cập phù hợp sau khi kiểm tra redaction.
+Do not log `exception.getMessage()` unconditionally to public channels if driver exception messages include SQL/values. Prefer structured error codes, query keys, and trace IDs; detailed stack traces belong only in appropriately restricted sinks after redaction checks.
 
-### 16.4. Không tự “sanitize” bằng nối chuỗi thay cho parameter binding
+### 16.4. Do Not "Sanitize" via String Concatenation Instead of Parameter Binding
 
 ```java
 String sql = "select ... where email = '" + escape(email) + "'";
 ```
 
-Không nên làm cách này để tiện log. Dùng prepared parameterization cho an toàn truy vấn. Escaping thủ công không cung cấp bảo vệ tương đương và dễ để lọt giá trị literal vào SQL logs.
+Do not do this for logging convenience. Use prepared parameterization for query safety. Manual escaping does not offer equivalent protection and easily leaks literal values into SQL logs.
 
-## 17. `StatementInspector`: xem/chỉnh SQL text, không đọc bind values
+## 17. `StatementInspector`: Inspecting/Modifying SQL Text, Not Reading Bind Values
 
-Hibernate cung cấp `org.hibernate.resource.jdbc.spi.StatementInspector`. Đây là extension point có thể quan sát SQL **trước khi JDBC statement được prepare**, và tùy implement có thể trả SQL đã được chỉnh sửa.
+Hibernate provides `org.hibernate.resource.jdbc.spi.StatementInspector`. This extension point can observe SQL **before the JDBC statement is prepared** and optionally return modified SQL.
 
-Ví dụ minh họa quan sát metadata:
+Example illustrating metadata observation:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -999,192 +997,191 @@ public final class QueryShapeInspector
 
     @Override
     public String inspect(String sql) {
-        // Không log nguyên sql hoặc parameter values.
+        // Do not log raw sql or parameter values.
         LOG.trace("Hibernate prepared a JDBC statement");
-        return sql; // Không sửa SQL.
+        return sql; // Do not modify SQL.
     }
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```properties
 spring.jpa.properties.hibernate.session_factory.statement_inspector=com.example.logging.QueryShapeInspector
 ```
 
-Tên property `hibernate.session_factory.statement_inspector` dùng trong Hibernate 6. Không phải JPA standard API.
+The property name `hibernate.session_factory.statement_inspector` is used in Hibernate 6. It is not a standard JPA API.
 
-### 17.1. Giới hạn quan trọng
+### 17.1. Important Limitations
 
-`StatementInspector.inspect(String sql)` nhận **SQL text**, không cung cấp an toàn một object map tất cả bind parameter values. Nó **không phải** nơi đáng tin để ẩn giá trị đang được log bởi `org.hibernate.orm.jdbc.bind`.
+`StatementInspector.inspect(String sql)` receives **SQL text** and does not safely provide an object map of all bound parameter values. It is **not** a reliable place to hide values logged by `org.hibernate.orm.jdbc.bind`.
 
-Nếu gắn một inspector để xóa email khỏi SQL text, bind TRACE vẫn có thể ghi email đó ở sink khác. Muốn ngăn leakage, phải tắt logger nguồn hoặc bảo vệ toàn bộ instrumentation.
+If you attach an inspector to strip emails from SQL text, bind TRACE can still write those emails to another sink. To prevent leakage, disable the source logger or protect the entire instrumentation pipeline.
 
-### 17.2. Đừng tự xây SQL fingerprint bằng regex tùy tiện
+### 17.2. Do Not Build Ad-Hoc SQL Fingerprinting with Naive Regex
 
-SQL có comments, quoted literals, dialect syntax, JSON paths, string escape, CTE, window functions và vendor-specific constructs. Một regex đơn giản “thay chuỗi trong quote thành ?” không thể đảm bảo loại hết data-sensitive literals và đôi khi làm biến đổi query semantics.
+SQL contains comments, quoted literals, dialect syntax, JSON paths, string escapes, CTEs, window functions, and vendor-specific constructs. A simple regex "replace quoted strings with ?" cannot guarantee removal of all data-sensitive literals and can occasionally alter query semantics.
 
-Để nhóm truy vấn, ưu tiên query key do developer định nghĩa hoặc DB/APM tooling có normalization được chứng minh phù hợp, không lưu raw statement làm metric label.
+To group queries, prefer developer-defined query keys or DB/APM tooling with proven normalization, rather than storing raw statements as metric labels.
 
-### 17.3. StatementInspector có thể ảnh hưởng hiệu năng
+### 17.3. StatementInspector Can Impact Performance
 
-Inspector chạy khi Hibernate chuẩn bị statements. Nếu làm parse SQL nặng, IO blocking hoặc gọi logger với SQL dài cho mọi statement, nó có thể tăng latency toàn hệ thống. Không dùng inspector như nơi gửi SQL đi network trực tiếp trong production.
+The inspector runs whenever Hibernate prepares statements. Heavy SQL parsing, blocking I/O, or logging long SQL for every statement can increase system-wide latency. Never use an inspector to ship SQL directly over the network in production.
 
+## 18. JDBC Proxies, P6Spy, Database Logs, and APM: Other Leak Sources
 
-## 18. JDBC proxy, P6Spy, database logs và APM: các nguồn rò rỉ khác
+### 18.1. Datasource Proxy / P6Spy
 
-### 18.1. Datasource proxy / P6Spy
+JDBC-intercepting tools are very useful for measuring:
 
-Những công cụ intercept JDBC thường rất hữu ích để đo:
-
-- Số statements.
-- Execution time.
+- Statement counts.
+- Execution times.
 - Batch sizes.
 - Connection usage.
 - Query patterns.
 
-Nhưng một số cấu hình có thể **in SQL đã thay placeholders bằng values** hoặc log parameter sets riêng. Trước khi cài/bật, đọc đúng cấu hình masking của tool/version và kiểm tra output trên dữ liệu fake.
+However, some configurations can **print SQL with placeholders replaced by values** or log parameter sets separately. Before installing/enabling them, read the tool/version's masking settings and verify output on fake data.
 
-Không coi việc tắt Hibernate bind TRACE là đủ nếu một JDBC proxy khác vẫn log values.
+Do not assume disabling Hibernate bind TRACE is enough if a JDBC proxy is still logging values.
 
-### 18.2. Database server slow-query logs
+### 18.2. Database Server Slow-Query Logs
 
-Database có thể ghi text statement, execution time, plan và đôi khi bind values theo DB settings. DBA/ops cần cùng biết chính sách dữ liệu nhạy cảm. Một SQL comment chứa email có thể xuất hiện trong database logs ngay cả khi app logging đã tắt.
+The database can record statement text, execution time, plans, and sometimes bind values depending on DB settings. DBAs and ops must align on sensitive data policies. An SQL comment containing an email can appear in database logs even when app logging is off.
 
-### 18.3. Distributed tracing/APM
+### 18.3. Distributed Tracing/APM
 
-Một APM agent có thể thu thập `db.statement`/SQL text, query parameters hoặc metadata khác tùy cấu hình và semantic conventions đang dùng. Trước khi bật “record SQL”, cần xác nhận:
+An APM agent may collect `db.statement`/SQL text, query parameters, or other metadata depending on configuration and semantic conventions. Before enabling "record SQL", verify:
 
-- Có loại bỏ literals/values không?
-- Có query normalization không?
-- Ai đọc được traces?
-- Traces có được export tới bên thứ ba không?
-- Retention là bao lâu?
-- Có sampling và giới hạn payload size không?
-- Headers/query params HTTP có bị capture cùng trace không?
+- Are literals/values stripped?
+- Is query normalization applied?
+- Who can read traces?
+- Are traces exported to third parties?
+- What is the retention period?
+- Are sampling and payload size limits configured?
+- Are HTTP headers/query params captured alongside traces?
 
-Không cho rằng “traces không phải logs” thì dữ liệu không nhạy cảm.
+Do not assume "traces aren't logs" means the data is non-sensitive.
 
-### 18.4. Error monitoring và tickets
+### 18.4. Error Monitoring and Tickets
 
-Một developer có thể copy log TRACE vào ticket kèm stack trace, screenshots hoặc alert channels; từ đó dữ liệu được sao chép sang nhiều hệ thống có retention khác nhau. Khi cần chia sẻ chẩn đoán, hãy tạo **reproduction synthetic** và chỉ kèm query shape/metric.
+A developer might paste TRACE logs into tickets alongside stack traces, screenshots, or alert channels, replicating data across systems with differing retention policies. When sharing diagnostics, create a **synthetic reproduction** and attach only query shapes/metrics.
 
-### 18.5. Container stdout là một sink thật
+### 18.5. Container Stdout Is a Real Sink
 
-Trong Docker/Kubernetes, stdout/stderr thường được thu gom tự động. Bật `show_sql=true` hoặc `System.out.println` không làm log “chỉ nằm trên màn hình của tôi”; nó có thể đi tới centralized log platform với retention dài.
+In Docker/Kubernetes, stdout/stderr are usually collected automatically. Enabling `show_sql=true` or `System.out.println` does not keep logs "only on my screen"; they can flow into a centralized log platform with long retention.
 
-## 19. Logging và JDBC batching
+## 19. Logging and JDBC Batching
 
-Một import 5.000 records có thể dùng:
+An import of 5,000 records might use:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
 spring.jpa.properties.hibernate.order_inserts=true
 ```
 
-Nhưng khi bật `org.hibernate.SQL=DEBUG`, ta có thể vẫn thấy rất nhiều INSERT lines. Điều đó không tự chứng minh mỗi INSERT là một network round-trip. Với JDBC batching, Hibernate có thể queue parameter sets rồi execute batches.
+Even with `org.hibernate.SQL=DEBUG`, you may still see many INSERT lines. That alone does not prove each INSERT is a separate network round-trip. With JDBC batching, Hibernate can queue parameter sets and execute batches.
 
-### 19.1. Có thể xem batch logger khi nào?
+### 19.1. When to Inspect the Batch Logger?
 
-Hibernate 6 có logging category `org.hibernate.orm.jdbc.batch`. Trong local/staging synthetic, có thể bật phù hợp:
+Hibernate 6 has the logging category `org.hibernate.orm.jdbc.batch`. In synthetic local/staging environments, it can be enabled appropriately:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.batch=TRACE
 ```
 
-Nhưng phải xem version-specific logger behavior và output; đừng tự khẳng định mỗi log line là một batch execution hay mọi driver rewrite behavior đều được phản ánh.
+Check version-specific logger behavior and output; do not assert every log line represents a batch execution or reflects all driver rewrite behavior.
 
-### 19.2. Dùng measurement ngoài SQL logger
+### 19.2. Measure Beyond the SQL Logger
 
-Để đo batching:
+To measure batching:
 
-- Số rows insert thực tế.
-- Số JDBC batch executions và batch sizes qua datasource instrumentation.
-- Thời gian transaction.
-- Số lần lấy sequence IDs.
-- Throughput rows/s, CPU, DB IO.
+- Actual inserted row counts.
+- JDBC batch executions and batch sizes via datasource instrumentation.
+- Transaction duration.
+- Number of sequence ID fetches.
+- Throughput in rows/s, CPU, DB I/O.
 - Driver/dialect behavior.
 
-Không bật bind TRACE cho 5.000 INSERT chỉ để đếm statements; nó có thể tạo khối lượng lớn PII trong log và còn khiến benchmark chậm đi.
+Do not enable bind TRACE for 5,000 INSERTs just to count statements; it can flood logs with PII and slow down the benchmark itself.
 
-### 19.3. Logging làm thay đổi đối tượng đo
+### 19.3. Logging Alters What You Measure
 
-TRACE logging có chi phí format string, tạo message, IO và throughput của logging backend. Nếu đang benchmark SQL performance, đo trong cấu hình quan sát nhẹ tương đương production; chỉ dùng TRACE khi cần debug một ca nhỏ có dữ liệu giả.
+TRACE logging incurs string formatting, message creation, I/O, and logging backend throughput overhead. When benchmarking SQL performance, measure under lightweight observability matching production; reserve TRACE for small-scale debugging on fake data.
 
-## 20. Theo dõi transaction/flush để hiểu thời điểm SQL phát ra
+## 20. Tracking Transaction/Flush to Understand SQL Emission Timing
 
-Một service:
+A service:
 
 ```java
 @Transactional
 public void renameCustomer(Long id, String newName) {
     Customer c = entityManager.find(Customer.class, id);
     c.rename(newName);
-    // Hibernate dirty checking ở flush/commit.
+    // Hibernate dirty checking occurs on flush/commit.
 }
 ```
 
-SQL UPDATE có thể xuất hiện lúc flush hoặc commit, không nhất thiết tại dòng `c.rename(...)`. Vì vậy một câu app log `"rename called"` và câu SQL UPDATE có thể cách nhau về thời gian.
+The SQL UPDATE may appear at flush or commit, not necessarily on the `c.rename(...)` line. Thus an app log `"rename called"` and the SQL UPDATE can be separated in time.
 
-### 20.1. Đừng đoán chỉ dựa vào thứ tự hai dòng log
+### 20.1. Do Not Guess Solely from the Order of Two Log Lines
 
-Trong ứng dụng nhiều requests/threads:
+In multi-request/multi-threaded applications:
 
-- Các dòng Hibernate SQL và bind events của nhiều requests có thể xen kẽ.
-- Một query có nhiều JDBC statements do lazy loading.
-- Batch execution có thể gom các statements.
-- Auto flush có thể xảy ra trước một query.
-- Session/transaction events có thể không theo thứ tự đơn giản như business method calls.
+- Hibernate SQL lines and bind events from multiple requests can interleave.
+- One query can trigger multiple JDBC statements due to lazy loading.
+- Batch execution can group statements.
+- Auto-flush can happen before a query.
+- Session/transaction events may not follow the simple order of business method calls.
 
-Không liên kết một giá trị bind với một SQL statement chỉ bằng việc chúng nằm sát nhau trong một file log lớn. Cần context/correlation đúng hoặc test cô lập.
+Do not link a bind value to an SQL statement solely because they sit next to each other in a large log file. Proper context/correlation or isolated tests are required.
 
-### 20.2. Query execution khác transaction completion
+### 20.2. Query Execution Differs from Transaction Completion
 
-Một SELECT có thể chạy trong transaction read-only; UPDATE có thể bị flush rồi rollback. Log SQL cho biết statement được gửi/chuẩn bị, **không chứng minh thay đổi đã commit**.
+A SELECT can run in a read-only transaction; an UPDATE can flush and then roll back. SQL logs indicate a statement was prepared/sent, **not that changes were committed**.
 
-Nếu điều tra “người dùng báo đã đổi tên nhưng DB không đổi”, cần thêm transaction outcome, exception path, affected row count và dữ liệu trạng thái sau commit.
+When investigating "the user reported renaming succeeded, but the DB did not update," check transaction outcome, exception paths, affected row counts, and post-commit database state.
 
-### 20.3. Rollback logs có thể vẫn chứa dữ liệu
+### 20.3. Logs from Rolled-Back Transactions Still Retain Data
 
-Một request cuối cùng rollback vẫn có thể đã bind secret và ghi TRACE logs. Rollback DB **không xóa log**. Đây là lý do phải chặn dữ liệu nhạy cảm ngay từ nguồn thay vì dựa vào kết quả transaction.
+A request that ultimately rolls back may still have bound secrets and written TRACE logs. Database rollback **does not delete logs**. This is why sensitive data must be blocked at the source rather than relying on transaction outcomes.
 
-## 21. Điều tra các loại sự cố bằng công cụ tối thiểu
+## 21. Investigating Incident Types with Minimal Tooling
 
-| Vấn đề | Quan sát nên bắt đầu bằng | Có cần bind values thật không? |
+| Issue | Start observing with | Are real bind values needed? |
 |---|---|---|
-| N+1 SELECT | SQL shape + query count | Không |
-| JOIN sai/nhiều rows | SQL shape + execution plan + result count | Thường không |
-| Query chậm | Metrics, slow-query threshold, DB plan | Thường không |
-| Sai alias/cột mapping | SQL text + exception type | Không |
-| `LazyInitializationException` | Transaction boundary và fetch plan | Không |
-| Enum/bind type mismatch | Type metadata + synthetic test | Không dùng dữ liệu thật |
-| Parameter ordering bug | Local synthetic bind TRACE | Chỉ dữ liệu giả |
-| JDBC batching không hoạt động | Batch instrumentation/statistics | Không |
-| Transaction rollback bất ngờ | Trace outcome + exception category | Không |
-| Tenant isolation issue | Authorization tests synthetic và query predicates | Không ghi tenant data thật |
-| Cache hit/miss bất thường | Cache statistics | Không |
-| SQL injection nghi ngờ | Code review parameterization + security test | Không log payload độc hại thật |
-| Query trả dữ liệu sai | Reproduction synthetic, SQL semantics | Không mặc định |
-| Lỗi timezone | Unit/integration test với ngày giờ giả | Không |
-| Data breach từ log | Incident response/security review | **Dừng tăng verbosity** |
+| N+1 SELECTs | SQL shape + query count | No |
+| Wrong JOIN / excessive rows | SQL shape + execution plan + result count | Usually no |
+| Slow query | Metrics, slow-query threshold, DB plan | Usually no |
+| Wrong alias/column mapping | SQL text + exception type | No |
+| `LazyInitializationException` | Transaction boundary and fetch plan | No |
+| Enum/bind type mismatch | Type metadata + synthetic test | No real data |
+| Parameter ordering bug | Local synthetic bind TRACE | Fake data only |
+| JDBC batching not working | Batch instrumentation/statistics | No |
+| Unexpected transaction rollback | Trace outcome + exception category | No |
+| Tenant isolation issue | Synthetic authorization tests and query predicates | Do not log real tenant data |
+| Unusual cache hit/miss | Cache statistics | No |
+| Suspected SQL injection | Parameterization code review + security tests | Do not log real malicious payloads |
+| Query returning wrong data | Synthetic reproduction, SQL semantics | Not by default |
+| Timezone bug | Unit/integration tests with fake dates/times | No |
+| Data breach via logs | Incident response/security review | **Stop increasing verbosity** |
 
-Điểm chung: có thể chẩn đoán phần lớn vấn đề bằng shape, counts, type, metrics và test fixtures mà không thu thập các giá trị của người dùng.
+Common thread: most issues can be diagnosed using shapes, counts, types, metrics, and test fixtures without collecting user values.
 
-## 22. Quy trình bật logging tạm thời có kiểm soát
+## 22. Runbook for Controlled Temporary Logging
 
-Khi một sự cố khó tái hiện đòi thêm chi tiết, nên có runbook thay vì bảo nhau “bật TRACE toàn bộ Hibernate”.
+When a hard-to-reproduce issue demands more detail, use a runbook rather than saying "turn on TRACE for all of Hibernate."
 
-### Bước 1 — xác định câu hỏi kỹ thuật
+### Step 1 — Define the Technical Question
 
-Ví dụ: “Một request tìm kiếm tạo 101 SELECT thay vì 2” hoặc “JDBC bind của enum ở test bị loại sai”. Không bật log nếu chưa biết câu hỏi cần trả lời.
+For example: "A search request issues 101 SELECTs instead of 2" or "JDBC enum binding fails with the wrong type in tests." Never turn on logging before knowing what question you need answered.
 
-### Bước 2 — chọn môi trường và dữ liệu
+### Step 2 — Choose Environment and Data
 
-Ưu tiên local/staging với **synthetic dataset**. Nếu production-only, cân nhắc metrics/query shape/DB plan trước; việc thu bind values của traffic thật cần quy trình phê duyệt và biện pháp bảo vệ đặc biệt, không phải thao tác mặc định.
+Prefer local/staging with a **synthetic dataset**. If production-only, consider metrics/query shapes/DB plans first; capturing bind values from live traffic requires an approval workflow and special safeguards, never as a default action.
 
-### Bước 3 — bật đúng logger nhỏ nhất
+### Step 3 — Enable the Smallest Applicable Logger
 
-Ví dụ cần SQL shape:
+For example, if you need SQL shape:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
@@ -1192,34 +1189,34 @@ logging.level.org.hibernate.orm.jdbc.bind=OFF
 logging.level.org.hibernate.orm.jdbc.extract=OFF
 ```
 
-Không bật root TRACE.
+Never enable root TRACE.
 
-### Bước 4 — giới hạn thời gian, phạm vi và lưu trữ
+### Step 4 — Bound Time, Scope, and Storage
 
-- Chỉ phục vụ một reproduction scenario.
-- Cấu hình log level có thời hạn hoặc thao tác revert rõ.
-- Giới hạn ai có thể xem logs.
-- Kiểm tra console/container/CI/APM có thu output không.
-- Không giữ log vô hạn; retention theo chính sách.
-- Đảm bảo redaction policies được thử với dữ liệu giả.
+- Target a single reproduction scenario.
+- Configure time-boxed log levels or explicit revert actions.
+- Restrict who can view logs.
+- Verify whether console/container/CI/APM captures the output.
+- Do not retain logs indefinitely; follow retention policies.
+- Ensure redaction policies are tested against fake data.
 
-### Bước 5 — tái hiện và thu bằng chứng tối thiểu
+### Step 5 — Reproduce and Collect Minimal Evidence
 
-Thu query key, SQL shape đã được rà soát, số statements, timings, trace ID không nhạy cảm và test fixture. Không chụp toàn bộ dữ liệu của người dùng hoặc copy toàn bộ bind logs lên issue.
+Collect query keys, reviewed SQL shapes, statement counts, timings, non-sensitive trace IDs, and test fixtures. Do not capture full user data or paste full bind logs into issues.
 
-### Bước 6 — tắt/rollback cấu hình
+### Step 6 — Disable/Rollback Configuration
 
-Khôi phục log levels. Nếu đã dùng runtime logging controls, xác nhận mọi node đã tắt; cấu hình ở một node không nhất thiết thay đổi các node khác.
+Restore log levels. If runtime logging controls were used, confirm every node has reverted; configuring one node does not necessarily update others.
 
-### Bước 7 — xóa/giảm quyền truy cập artifacts theo quy định
+### Step 7 — Delete/Restrict Access to Artifacts per Policy
 
-Dọn logs từ local file, CI artifacts hoặc temporary debug storage theo chính sách. Không tự ý xóa evidence của incident/security investigation; nếu phát hiện đã lộ secrets, phải theo quy trình incident response.
+Clean up logs from local files, CI artifacts, or temporary debug storage according to policy. Do not arbitrarily delete evidence during an active incident/security investigation; if secret exposure is discovered, follow the incident response procedure.
 
-## 23. Runtime log-level change và Spring Boot Actuator
+## 23. Runtime Log-Level Changes and Spring Boot Actuator
 
-Spring Boot Actuator có thể quản lý logging levels runtime nếu endpoint logging được cấu hình và được phép truy cập.
+Spring Boot Actuator can manage logging levels at runtime if the loggers endpoint is configured and accessible.
 
-Ví dụ HTTP request dạng ý tưởng:
+Conceptual HTTP request example:
 
 ```http
 POST /actuator/loggers/org.hibernate.SQL
@@ -1228,7 +1225,7 @@ Content-Type: application/json
 {"configuredLevel":"DEBUG"}
 ```
 
-Trả về baseline:
+Returning to baseline:
 
 ```http
 POST /actuator/loggers/org.hibernate.SQL
@@ -1237,60 +1234,60 @@ Content-Type: application/json
 {"configuredLevel":"WARN"}
 ```
 
-**Cảnh báo vận hành:**
+**Operational warnings:**
 
-- Không expose actuator logging endpoint công khai.
-- Chỉ cấp quyền cho operators được xác thực/ủy quyền.
-- Runtime log level có thể không bền qua restart và không tự áp cho mọi node.
-- Bật bind TRACE bằng actuator trên production có thể thu dữ liệu thật ngay lập tức.
-- Cần audit ai thay đổi level và khi nào.
-- Không coi một bước revert thủ công là đủ nếu có nhiều instances hoặc autoscaling.
+- Never expose the actuator loggers endpoint publicly.
+- Restrict access to authenticated/authorized operators only.
+- Runtime log levels may not survive restarts and do not automatically apply across all nodes.
+- Enabling bind TRACE via actuator in production can immediately capture real data.
+- Audit who changed the level and when.
+- Do not rely on a single manual revert step across multiple instances or autoscaling groups.
 
-Hướng này chỉ mô tả khả năng vận hành. Trong môi trường chứa dữ liệu thật, khuyến nghị vẫn là **không bật bind/extract TRACE**, thay bằng reproduction synthetic và instrumentation an toàn.
+This illustrates operational capability only. In environments containing real data, the recommendation remains **do not enable bind/extract TRACE**, relying instead on synthetic reproduction and safe instrumentation.
 
-## 24. Chính sách redaction và pseudonymization
+## 24. Redaction and Pseudonymization Policies
 
-### 24.1. Giảm dữ liệu từ thiết kế
+### 24.1. Data Minimization by Design
 
-Thứ tự ưu tiên thường là:
+The typical priority order is:
 
-1. **Không log giá trị nhạy cảm**.
-2. Chỉ log query shape/operation metadata.
-3. Dùng test data giả khi cần giá trị cụ thể.
-4. Nếu business thực sự cần một identifier cho correlation, chọn cơ chế pseudonymization có đánh giá bảo mật.
-5. Dùng appender/collector redaction như lớp phòng thủ bổ sung.
-6. Bảo vệ sink: encryption, access audit, retention và export controls.
+1. **Do not log sensitive values**.
+2. Log only query shape/operation metadata.
+3. Use fake test data when concrete values are needed.
+4. If business requirements truly demand a correlation identifier, choose a security-reviewed pseudonymization mechanism.
+5. Use appender/collector redaction as an extra defense layer.
+6. Protect sinks: encryption, access auditing, retention, and export controls.
 
-### 24.2. Hash thông thường không luôn bảo vệ danh tính
+### 24.2. Simple Hashing Does Not Always Protect Identity
 
-Một hash của email hoặc số điện thoại có thể bị brute-force/dictionary nếu không gian dữ liệu nhỏ hoặc có danh sách ứng viên. Không mặc định `SHA-256(email)` là hoàn toàn ẩn danh.
+A hash of an email or phone number can be brute-forced/dictionary-attacked if the input space is small or candidate lists exist. Never assume `SHA-256(email)` is fully anonymous.
 
-Nếu có yêu cầu correlation bí danh, cân nhắc HMAC với secret được quản lý, rotation và giới hạn quyền truy cập; vẫn xem token đó như dữ liệu có khả năng liên kết cá nhân theo policy. Không tự triển khai một “anonymizer” bằng hash trong Hibernate logger cho mọi giá trị bind.
+If pseudonymous correlation is required, consider HMAC with managed secrets, key rotation, and access restrictions; still treat the resulting token as linkable personal data under policy. Do not build a custom "anonymizer" hashing every bind value in a Hibernate logger.
 
-### 24.3. Masking partial identifiers vẫn có trade-off
+### 24.3. Partial Identifier Masking Still Has Trade-Offs
 
-`****1234` của tài khoản có thể đủ cho support trong một số nghiệp vụ, nhưng vẫn là thông tin có thể liên kết và có rủi ro khi ghép với các fields khác. Không log nhiều masked fragments rồi tin rằng kết quả chắc chắn không thể tái định danh.
+`****1234` for an account may suffice for support in some workflows, yet it remains linkable information carrying risk when combined with other fields. Do not log multiple masked fragments assuming re-identification is impossible.
 
-### 24.4. Log data minimization và retention
+### 24.4. Log Data Minimization and Retention
 
-Một debug log bị giữ 365 ngày không giống một log được tạo tạm trong 30 phút. Xác định thời gian lưu, mục đích, owner và quyền truy cập; áp policy cho cả local, CI, cloud logging và backups.
+A debug log retained for 365 days is fundamentally different from one kept temporarily for 30 minutes. Define retention period, purpose, owner, and access rights; apply policies across local, CI, cloud logging, and backups.
 
-### 24.5. Nếu đã vô tình log credentials
+### 24.5. If Credentials Are Accidentally Logged
 
-Không chỉ “xóa dòng log”:
+Do not just "delete the log line":
 
-- Ngừng nguồn log và tắt mức verbosity gây lộ.
-- Hạn chế quyền truy cập và xác định phạm vi phát tán.
-- Rotate/revoke tokens/credentials có nguy cơ lộ.
-- Theo quy trình security incident của tổ chức để bảo toàn bằng chứng, điều tra và xử lý dữ liệu.
-- Rà soát các sink thứ cấp: collector, APM, CI artifacts, tickets, snapshots.
-- Bổ sung preventive controls để tránh lặp lại.
+- Stop the logging source and turn off the exposing verbosity level.
+- Restrict access and determine the blast radius.
+- Rotate/revoke exposed tokens/credentials.
+- Follow your organization's security incident process to preserve evidence, investigate, and handle data.
+- Review secondary sinks: collectors, APM, CI artifacts, tickets, snapshots.
+- Add preventive controls to avoid recurrence.
 
-Không tự cam kết có thể xóa sạch mọi bản sao logs khi chúng đã được gửi tới nhiều hệ thống.
+Never promise that every copy of logs can be purged once shipped to multiple systems.
 
-## 25. Kiểm thử logging không làm lộ dữ liệu
+## 25. Testing That Logging Does Not Leak Data
 
-Một integration test cho security logging nên dùng dữ liệu giả có sentinel dễ nhận diện:
+An integration test for logging security should use fake data with an easily recognizable sentinel:
 
 ```java
 String fakeEmail = "synthetic-secret-123@invalid.test";
@@ -1300,16 +1297,16 @@ entityManager.persist(c);
 entityManager.flush();
 ```
 
-Nếu bài test thu Logback events từ một appender test, có thể assert output **không chứa** sentinel này khi ở production-like logging profile.
+If the test captures Logback events from a test appender, it can assert that output **does not contain** this sentinel under a production-like logging profile.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 @Test
 void productionLoggingDoesNotIncludeBindValues() {
     String sentinel = "synthetic-secret-123@invalid.test";
 
-    // Cấu hình prod-like logger levels, chỉ dùng dữ liệu giả.
+    // Configure prod-like logger levels using only fake data.
     persistAndQueryCustomer(sentinel);
 
     String captured = testLogCollector.getMessages();
@@ -1318,22 +1315,22 @@ void productionLoggingDoesNotIncludeBindValues() {
 }
 ```
 
-`testLogCollector`, `persistAndQueryCustomer` là test helpers của dự án, không phải classes có sẵn của Hibernate. Bài test phải thu đúng sinks (framework logger, stdout nếu có, JDBC proxy nếu dùng), tránh đánh đồng “appender A không thấy” với “mọi hệ thống không thấy”.
+`testLogCollector` and `persistAndQueryCustomer` are project test helpers, not built-in Hibernate classes. The test must capture all relevant sinks (framework logger, stdout if used, JDBC proxy if used), avoiding equating "appender A didn't see it" with "no system saw it."
 
-### 25.1. Một phép test cụ thể cho SQL-only mode
+### 25.1. Concrete Checks for SQL-Only Mode
 
-- Chạy query có parameter synthetic.
-- Kiểm tra log có SQL shape được phép.
-- Kiểm tra giá trị synthetic không xuất hiện.
-- Kiểm tra `hibernate.show_sql=false` để tránh stdout bypass.
-- Kiểm tra `org.hibernate.orm.jdbc.bind` và `extract` đang OFF.
-- Kiểm tra SQL comments/query string không chứa giá trị synthetic.
+- Run a query with a synthetic parameter.
+- Verify logs contain the permitted SQL shape.
+- Verify the synthetic value does not appear.
+- Verify `hibernate.show_sql=false` to avoid stdout bypass.
+- Verify `org.hibernate.orm.jdbc.bind` and `extract` are OFF.
+- Verify SQL comments/query strings do not contain the synthetic value.
 
-Không dùng user/production data để chứng minh chính sách an toàn.
+Never use real user/production data to prove a security policy.
 
-### 25.2. Integration tests cho N+1 không cần bind TRACE
+### 25.2. Integration Tests for N+1 Without Bind TRACE
 
-Một test kiểm tra số prepared statements:
+A test checking prepared statement count:
 
 ```java
 SessionFactory sf = emf.unwrap(SessionFactory.class);
@@ -1347,149 +1344,149 @@ assertThat(stats.getPrepareStatementCount())
     .isLessThanOrEqualTo(3);
 ```
 
-Phải bật `generate_statistics`, seed/commit fixtures tách phần measurement và cô lập test để tránh requests khác làm nhiễu. Ngưỡng 3 chỉ là mục tiêu minh họa cho use case cụ thể, không phải bảo đảm chung.
+Ensure `generate_statistics` is enabled, fixtures are seeded/committed separately from measurement, and the test is isolated to avoid noise from concurrent requests. The threshold of 3 is an illustrative target for a specific use case, not a universal guarantee.
 
-## 26. Lỗi thường gặp khi cấu hình log
+## 26. Common Logging Configuration Mistakes
 
-| Hiện tượng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Không thấy SQL dù set `show_sql=false` | Chưa bật `org.hibernate.SQL` ở backend đúng | Bật DEBUG tại logging backend khi được phép |
-| Có hai dòng giống nhau | Vừa `show_sql=true` vừa SQL logger DEBUG | Chọn một cách; ưu tiên logger |
-| Chỉ thấy `?`, không thấy giá trị | Đang xem SQL text, không phải bind | Đây là mặc định tốt; chỉ dùng bind TRACE với dữ liệu synthetic |
-| Không thấy bind khi dùng Hibernate 6 | Đặt logger BasicBinder của Hibernate 5 | Dùng `org.hibernate.orm.jdbc.bind` |
-| Log JDBC chứa email dù bind logger OFF | JDBC proxy/APM/extract logger khác đang bật | Kiểm kê tất cả sinks/categories |
-| TRACE quá nhiều, ứng dụng chậm | Bật quá rộng hoặc log binding của batch lớn | Tắt TRACE, dùng metrics/query count |
-| SQL vẫn chứa email dù có placeholder | Native concatenation/comment/HQL literal | Parameterize, tránh dynamic comments |
-| Log có ANSI escape codes | `highlight_sql` bật | Tắt highlight cho aggregator |
-| SQL logs không có trace ID | Logging pattern/MDC/tracing chưa tích hợp | Dùng correlation an toàn, không chèn PII |
-| Dòng bind từ hai requests trộn nhau | Threads đồng thời | Test cô lập hoặc trace context phù hợp |
-| Có nhiều SQL sau gọi setter | Flush/dirty checking/cascade | Phân tích transaction boundary |
-| Không thấy UPDATE dù entity đã sửa | Chưa flush, detached entity hoặc transaction rollback | Kiểm tra lifecycle/transaction |
-| Chỉ thấy một SQL nhưng API chậm | Bottleneck ngoài DB / result mapping / pool | APM spans, DB metrics, profiling |
-| SQL log nhiều INSERT nhưng batching có thể đang chạy | Log SQL không phản ánh executeBatch calls | JDBC batch instrumentation |
-| Logs production lộ secrets | Bind/extract TRACE hoặc third-party tool | Tắt nguồn, incident response và prevention |
-| Regex masking bỏ sót JSON | Dữ liệu nhiều encoding/format | Không log raw values; áp controls tại nguồn |
-| SQL logs tăng size quá mạnh | `format_sql`, TRACE, bulk operations | Giới hạn level, sampling và retention |
-| Mất log sau restart | Runtime level qua actuator không persistent | Dùng config-as-code và runbook revert |
-| Không thể reproduce SQL mismatch | Database/schema/dialect khác | Dùng staging synthetic tương đương |
-| Query cache hit khiến không thấy SELECT | Dữ liệu được phục vụ từ persistence context/cache | Đo cache metrics và dùng context mới khi test |
+| No SQL visible despite setting `show_sql=false` | `org.hibernate.SQL` not enabled on the right backend | Enable DEBUG in the logging backend when authorized |
+| Duplicate SQL lines appear | Both `show_sql=true` and SQL logger DEBUG enabled | Choose one; prefer the logger |
+| Only `?` shown, no values | Viewing SQL text, not bind logs | Good default; use bind TRACE only with synthetic data |
+| No bind logs in Hibernate 6 | Configured Hibernate 5 `BasicBinder` logger | Use `org.hibernate.orm.jdbc.bind` |
+| JDBC logs contain email even with bind logger OFF | Another JDBC proxy/APM/extract logger is active | Audit all sinks and categories |
+| Too much TRACE output, slow app | Enabled too broadly or logging large batch binds | Disable TRACE; use metrics/query counts |
+| SQL still contains email despite placeholders | Native concatenation/comment/HQL literal | Parameterize; avoid dynamic comments |
+| Logs contain ANSI escape codes | `highlight_sql` enabled | Disable highlighting for aggregators |
+| SQL logs lack trace ID | Logging pattern/MDC/tracing not integrated | Use safe correlation without PII |
+| Bind lines from two requests interleaved | Concurrent threads | Isolate tests or use proper trace context |
+| Many SQL statements after calling a setter | Flush/dirty checking/cascades | Analyze transaction boundaries |
+| No UPDATE visible despite modifying entity | Not flushed yet, detached entity, or rolled back | Inspect lifecycle/transaction |
+| Only one SQL statement, yet API is slow | Non-DB bottleneck / result mapping / pool wait | APM spans, DB metrics, profiling |
+| SQL logs many INSERTs though batching may be active | SQL log does not reflect `executeBatch` calls | JDBC batch instrumentation |
+| Production logs leak secrets | Bind/extract TRACE or third-party tool | Stop source, run incident response and prevention |
+| Regex masking misses JSON | Multiple data encodings/formats | Stop logging raw values; apply source controls |
+| SQL log volume explodes | `format_sql`, TRACE, bulk operations | Bound levels, sampling, and retention |
+| Log settings lost after restart | Runtime level via actuator is non-persistent | Use config-as-code and a revert runbook |
+| Cannot reproduce SQL mismatch | Different database/schema/dialect | Use an equivalent synthetic staging environment |
+| Query cache hit hides SELECT | Data served from persistence context/cache | Measure cache metrics and test with a fresh context |
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercises
 
-**Bài 1 — SQL text.** Bật `org.hibernate.SQL=DEBUG` trên H2/PostgreSQL test với dữ liệu synthetic. Chạy `findByEmail` có named parameter và mô tả SQL shape.
+**Exercise 1 — SQL text.** Enable `org.hibernate.SQL=DEBUG` on H2/PostgreSQL tests with synthetic data. Run `findByEmail` with a named parameter and describe the SQL shape.
 
-**Bài 2 — Bind values.** Trong local test cô lập, bật `org.hibernate.orm.jdbc.bind=TRACE`. Quan sát parameter index/type cho DATE, VARCHAR và BigDecimal, sau đó tắt TRACE.
+**Exercise 2 — Bind values.** In an isolated local test, enable `org.hibernate.orm.jdbc.bind=TRACE`. Observe parameter index/types for DATE, VARCHAR, and BigDecimal, then turn TRACE off.
 
-**Bài 3 — Extract values.** Đọc tài liệu category `jdbc.extract`, giải thích vì sao nó nhạy cảm ngay cả khi SELECT không có WHERE. Không dùng database thật để demo.
+**Exercise 3 — Extract values.** Read documentation for the `jdbc.extract` category and explain why it is sensitive even when a SELECT has no WHERE clause. Do not use a real database to demonstrate.
 
-**Bài 4 — show_sql.** So sánh `hibernate.show_sql=true` với SQL logger DEBUG trong Logback; quan sát output, duplication và quyền kiểm soát appenders.
+**Exercise 4 — show_sql.** Compare `hibernate.show_sql=true` with DEBUG SQL logger in Logback; observe output, duplication, and appender control.
 
-**Bài 5 — Hibernate 5/6.** Giải thích vì sao cấu hình `BasicBinder` trong blog Hibernate 5 không phải cách chuẩn cho Hibernate 6.
+**Exercise 5 — Hibernate 5/6.** Explain why configuring `BasicBinder` from a Hibernate 5 blog is not the standard approach for Hibernate 6.
 
-**Bài 6 — HQL literal.** Viết một truy vấn nối chuỗi chứa email giả, xem rủi ro logging/injection, rồi chuyển sang parameter binding.
+**Exercise 6 — HQL literal.** Write a string-concatenated query with a fake email, observe logging/injection risks, then convert it to parameter binding.
 
-**Bài 7 — N+1.** Tạo 50 Orders và 50 Customers giả, đo query count trước/sau fetch join hoặc DTO projection mà không log customer names.
+**Exercise 7 — N+1.** Create 50 fake Orders and 50 fake Customers; measure query count before and after fetch join or DTO projection without logging customer names.
 
-**Bài 8 — Slow query.** Bật `hibernate.log_slow_query` tại một ngưỡng trên staging, kiểm tra message không có dynamic comments hoặc literals.
+**Exercise 8 — Slow query.** Enable `hibernate.log_slow_query` at a threshold on staging; verify the message contains no dynamic comments or literals.
 
-**Bài 9 — Statistics.** Đo `getPrepareStatementCount`, `getQueryExecutionCount` và entity load counts. Giải thích vì sao chúng không bằng nhau.
+**Exercise 9 — Statistics.** Measure `getPrepareStatementCount`, `getQueryExecutionCount`, and entity load counts. Explain why they are not equal.
 
-**Bài 10 — SQL comments.** Đặt query comment cố định như `OrderRepository.findRecent`; thử dùng email giả trong comment để thấy tại sao phải cấm động.
+**Exercise 10 — SQL comments.** Set a fixed query comment like `OrderRepository.findRecent`; test with a fake email in the comment to see why dynamic values must be forbidden.
 
-**Bài 11 — StatementInspector.** Tạo inspector chỉ đếm SQL statements hoặc log thông báo cố định. Chứng minh nó không nhìn được JDBC bind values theo API `inspect(String sql)`.
+**Exercise 11 — StatementInspector.** Create an inspector that only counts SQL statements or logs a fixed message. Demonstrate that it cannot see JDBC bind values via the `inspect(String sql)` API.
 
-**Bài 12 — Test confidentiality.** Dùng sentinel fake trong integration test; assert production-like logs không chứa sentinel, đồng thời kiểm tra không có `show_sql` bypass.
+**Exercise 12 — Test confidentiality.** Use a fake sentinel in an integration test; assert production-like logs do not contain the sentinel, and check there is no `show_sql` bypass.
 
-**Bài 13 — JDBC proxy.** Dùng datasource proxy trên test, so cấu hình đếm statements với cấu hình reconstruct query values. Đề xuất policy an toàn.
+**Exercise 13 — JDBC proxy.** Use a datasource proxy in tests, comparing a statement-counting configuration with one that reconstructs query values. Propose a safe policy.
 
-**Bài 14 — MDC.** Tạo trace ID synthetic xuyên Service/Repository. Giải thích vì sao không cho email hoặc raw JWT vào MDC.
+**Exercise 14 — MDC.** Create a synthetic trace ID across Service/Repository. Explain why email or raw JWTs must not go into MDC.
 
-**Bài 15 — Runtime log levels.** Lập runbook cho phép một operator bật SQL DEBUG có thời hạn trên staging, có người phê duyệt và bước revert.
+**Exercise 15 — Runtime log levels.** Write a runbook allowing an operator to enable time-boxed SQL DEBUG on staging, including approver and revert steps.
 
-**Bài 16 — Incident response.** Giả lập một token không có hiệu lực bị log trong CI artifact. Lập các bước xác định nguồn, thu hồi artifacts và chặn tái diễn; phân biệt với sự cố token thật.
+**Exercise 16 — Incident response.** Simulate an invalid dummy token being logged in a CI artifact. Outline steps to identify the source, purge artifacts, and prevent recurrence; contrast with a real token incident.
 
-**Bài 17 — PII taxonomy.** Phân loại fields trong một schema Customer/Payment: field nào tuyệt đối không log, field nào chỉ metadata và field nào có thể dùng trong synthetic test.
+**Exercise 17 — PII taxonomy.** Classify fields in a Customer/Payment schema: which fields must never be logged, which are metadata-only, and which can be used in synthetic tests.
 
-**Bài 18 — Batching.** Persist 100 rows với JDBC batch size 25. So SQL logger output với JDBC batch executions và giải thích vì sao không thể lấy số SQL lines làm số network round-trips.
+**Exercise 18 — Batching.** Persist 100 rows with JDBC batch size 25. Compare SQL logger output with JDBC batch executions and explain why SQL log lines cannot be treated as network round-trips.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-**1. SQL logger Hibernate 6 phổ biến là gì?**
+**1. What is the standard Hibernate 6 SQL logger?**
 
-`org.hibernate.SQL` ở mức `DEBUG`.
+`org.hibernate.SQL` at `DEBUG`.
 
-**2. Category log JDBC bind values trong Hibernate 6 là gì?**
+**2. What is the category for logging JDBC bind values in Hibernate 6?**
 
-`org.hibernate.orm.jdbc.bind` thường ở `TRACE` khi cần debug.
+`org.hibernate.orm.jdbc.bind`, typically at `TRACE` when debugging is required.
 
-**3. Vì sao extract logger nhạy cảm?**
+**3. Why is the extract logger sensitive?**
 
-Vì nó có thể ghi các giá trị đọc từ database, kể cả PII không xuất hiện trong query parameters.
+Because it can log values read from the database, including PII that does not appear in query parameters.
 
-**4. `hibernate.show_sql=true` có lợi thế gì và rủi ro gì?**
+**4. What are the advantages and risks of `hibernate.show_sql=true`?**
 
-Dễ xem SQL tại console nhưng output khó quản trị tập trung, có thể bypass appenders và bị log collectors thu thập.
+Easy to view SQL in console, but output is hard to manage centrally, may bypass appenders, and gets captured by log collectors.
 
-**5. SQL chứa `?` có chắc không lộ PII không?**
+**5. Does SQL containing `?` guarantee no PII leakage?**
 
-Không. SQL literals, native concatenation hoặc comments vẫn có thể chứa dữ liệu nhạy cảm.
+No. SQL literals, native concatenation, or comments can still contain sensitive data.
 
-**6. Khi nào mới cân nhắc bind TRACE?**
+**6. When should bind TRACE even be considered?**
 
-Trong local/staging synthetic được kiểm soát, có mục tiêu rõ, thời hạn ngắn và không có dữ liệu thật.
+In controlled synthetic local/staging environments, with a clear goal, short duration, and no real data.
 
-**7. SQL logging có tự sửa N+1 không?**
+**7. Does SQL logging fix N+1 by itself?**
 
-Không. Nó giúp quan sát; sửa bằng fetch plan/projection/batch fetching phù hợp.
+No. It provides visibility; fix it using an appropriate fetch plan, projection, or batch fetching.
 
-**8. Slow-query logging khác SQL DEBUG như thế nào?**
+**8. How does slow-query logging differ from SQL DEBUG?**
 
-Nó tập trung vào những query vượt ngưỡng thời gian, không ghi mọi statement theo mặc định.
+It focuses on queries exceeding a time threshold rather than logging every statement by default.
 
-**9. `StatementInspector` có che được bind logs không?**
+**9. Can `StatementInspector` mask bind logs?**
 
-Không. Nó nhận SQL text, không phải mọi bound values; tắt bind/extract logger tại nguồn mới là trọng tâm.
+No. It receives SQL text, not all bound values; disabling the bind/extract logger at the source is key.
 
-**10. Tại sao không dùng raw SQL làm metric label?**
+**10. Why shouldn't raw SQL be used as a metric label?**
 
-Dễ lộ literals/schema và tạo high cardinality; dùng query key hữu hạn.
+It easily leaks literals/schema and causes high cardinality; use bounded query keys.
 
-**11. Tại sao log của transaction rollback vẫn nguy hiểm?**
+**11. Why are logs from a rolled-back transaction still dangerous?**
 
-Log đã được ghi ra ngoài DB, rollback không thu hồi thông tin khỏi các sinks.
+Logs have already been written outside the DB; rollback does not retract data from log sinks.
 
-**12. Pseudonymization bằng hash email thông thường có luôn an toàn không?**
+**12. Is pseudonymization with a simple email hash always safe?**
 
-Không. Email có thể bị dictionary attack hoặc tái liên kết; cần đánh giá bảo mật riêng.
+No. Emails can be dictionary-attacked or re-linked; a dedicated security review is required.
 
-**13. Cần xem gì nếu Hibernate bind logger OFF nhưng logs vẫn lộ value?**
+**13. What should you check if Hibernate's bind logger is OFF yet logs still expose values?**
 
-JDBC proxies, APM agents, extract loggers, application logs, SQL comments, driver/database logs và exceptions.
+JDBC proxies, APM agents, extract loggers, application logs, SQL comments, driver/database logs, and exceptions.
 
-**14. Vì sao logging làm sai benchmark?**
+**14. Why does logging skew benchmarks?**
 
-TRACE formatting và IO tốn CPU/memory/throughput, có thể làm latency tăng.
+TRACE formatting and I/O consume CPU/memory/throughput, increasing latency.
 
-**15. Khi cần chẩn đoán production, nên bắt đầu từ đâu?**
+**15. Where should production diagnostics start?**
 
-Metrics, slow-query observation có kiểm soát, query shape/correlation và reproduction synthetic; không mặc định bật bind TRACE.
+Metrics, controlled slow-query observation, query shapes/correlation, and synthetic reproduction—never by enabling bind TRACE by default.
 
-## 29. Ghi nhớ
+## 29. Key Takeaways
 
-- **SQL text, bind values và extracted values là ba lớp quan sát khác nhau**. Bật SQL DEBUG không tự đòi bind TRACE.
-- Hibernate 6 thường dùng `org.hibernate.SQL=DEBUG`, `org.hibernate.orm.jdbc.bind=TRACE` và `org.hibernate.orm.jdbc.extract=TRACE`. Bind/extract có rủi ro riêng tư rất cao.
-- `hibernate.show_sql` in SQL ra console; trong ứng dụng có quản trị log, thường ưu tiên logger backend và để `show_sql=false`.
-- **Dấu `?` không bảo đảm SQL không chứa dữ liệu**: query literals, native string concatenation và SQL comments có thể làm lộ PII.
-- Parameter binding giúp an toàn truy vấn và giảm khả năng giá trị nằm trong SQL text; không có nghĩa bound values an toàn để log.
-- Chẩn đoán N+1, JOIN, pagination và batching thường cần **SQL shape + statistics**, không cần values thật.
-- `hibernate.log_slow_query` và Hibernate Statistics giúp đo hiệu năng có chọn lọc, nhưng slow-query SQL cũng phải được đánh giá về tính nhạy cảm.
-- `StatementInspector` nhìn SQL text, không phải công cụ xóa mọi JDBC bind-value logs.
-- JDBC proxies, APM/tracing, database logs, exceptions, console và CI artifacts đều có thể trở thành kênh rò rỉ dù Hibernate logger đã tắt.
-- Dùng **synthetic data, query key cố định, trace ID không nhạy cảm, cấu hình profile an toàn, RBAC, retention và runbook revert**.
-- Regex masking, hash đơn giản hoặc appender redaction không thay thế nguyên tắc **không log secrets ngay từ nguồn**.
-- Nếu phát hiện leak credentials hoặc dữ liệu cá nhân trong logs, dừng nguồn, giới hạn phạm vi và thực hiện quy trình security incident/rotation phù hợp.
+- **SQL text, bind values, and extracted values are three distinct observability layers**. Enabling SQL DEBUG does not require enabling bind TRACE.
+- Hibernate 6 commonly uses `org.hibernate.SQL=DEBUG`, `org.hibernate.orm.jdbc.bind=TRACE`, and `org.hibernate.orm.jdbc.extract=TRACE`. Bind/extract carry very high privacy risks.
+- `hibernate.show_sql` prints SQL to console; in applications with managed logging, prefer the logging backend and keep `show_sql=false`.
+- **Placeholders `?` do not guarantee SQL is data-free**: query literals, native string concatenation, and SQL comments can leak PII.
+- Parameter binding improves query safety and reduces the likelihood of values appearing in SQL text; it does not make bound values safe to log.
+- Diagnosing N+1, JOINs, pagination, and batching usually requires **SQL shape + statistics**, not real values.
+- `hibernate.log_slow_query` and Hibernate Statistics enable selective performance measurement, but slow-query SQL must still be evaluated for sensitivity.
+- `StatementInspector` sees SQL text; it is not a tool to scrub all JDBC bind-value logs.
+- JDBC proxies, APM/tracing, database logs, exceptions, console, and CI artifacts can all become leak channels even when Hibernate loggers are off.
+- Use **synthetic data, fixed query keys, non-sensitive trace IDs, safe profile configs, RBAC, retention, and revert runbooks**.
+- Regex masking, simple hashing, or appender redaction do not replace the rule **never log secrets at the source**.
+- If credentials or personal data are found in logs, stop the source, limit blast radius, and execute appropriate security incident/rotation procedures.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM 6.6 — Logging generated SQL and JDBC values](https://docs.hibernate.org/orm/6.6/introduction/html_single/#logging)
 - [Hibernate ORM 6.6 — Logging categories](https://docs.hibernate.org/orm/6.6/logging/logging.html)
@@ -1501,4 +1498,3 @@ Metrics, slow-query observation có kiểm soát, query shape/correlation và re
 - [Spring Boot Actuator — Loggers endpoint](https://docs.spring.io/spring-boot/reference/actuator/loggers.html)
 - [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
 - [OpenTelemetry — Semantic conventions for database spans](https://opentelemetry.io/docs/specs/semconv/database/)
-

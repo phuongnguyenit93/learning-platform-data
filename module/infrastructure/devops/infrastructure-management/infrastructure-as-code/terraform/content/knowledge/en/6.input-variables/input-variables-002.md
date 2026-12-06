@@ -1,66 +1,66 @@
-# Truyền giá trị bằng terraform.tfvars và tệp .auto.tfvars
+# Passing Values with terraform.tfvars and .auto.tfvars Files
 
-Input variable giúp một cấu hình Terraform có thể chạy ở nhiều môi trường mà không phải sửa trực tiếp các file `.tf`. Người viết khai báo tên, kiểu dữ liệu và các quy tắc của biến trong cấu hình; giá trị thực tế được truyền khi chạy Terraform. Hai cách phổ biến để cung cấp giá trị là file `terraform.tfvars` và các file có hậu tố `.auto.tfvars`.
+Input variables allow a Terraform configuration to run across multiple environments without directly editing `.tf` files. Authors declare variable names, data types, and rules in the configuration; actual values are supplied when running Terraform. Two common ways to provide values are the `terraform.tfvars` file and files with the `.auto.tfvars` suffix.
 
-Hiểu cách Terraform tự nạp các file này, cách chúng được kết hợp với biến môi trường và tham số dòng lệnh sẽ giúp tránh triển khai nhầm môi trường hoặc ghi đè giá trị ngoài dự kiến. Bài học cũng hướng dẫn cách tổ chức file theo môi trường, xử lý dữ liệu nhạy cảm và làm cho quy trình CI/CD có thể lặp lại.
+Understanding how Terraform automatically loads these files and how they combine with environment variables and command-line arguments helps prevent deploying to the wrong environment or unexpectedly overriding values. This lesson also covers organizing files by environment, handling sensitive data, and making CI/CD workflows repeatable.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt khai báo `variable` trong file `.tf` với việc gán giá trị trong file `.tfvars`.
-- Tạo và sử dụng `terraform.tfvars`, `terraform.tfvars.json`, `*.auto.tfvars` và `*.auto.tfvars.json`.
-- Giải thích thứ tự ưu tiên khi một biến nhận giá trị từ nhiều nguồn.
-- Chọn giữa file tự nạp, `-var-file`, `-var` và biến môi trường `TF_VAR_`.
-- Tổ chức giá trị theo môi trường mà không vô tình nạp đồng thời cấu hình development và production.
-- Truyền input từ root module xuống child module.
-- Bảo vệ giá trị nhạy cảm và kiểm tra biến trước khi chạy `plan` hoặc `apply`.
+- Distinguish between declaring a `variable` in a `.tf` file and assigning values in a `.tfvars` file.
+- Create and use `terraform.tfvars`, `terraform.tfvars.json`, `*.auto.tfvars`, and `*.auto.tfvars.json`.
+- Explain the precedence order when a variable receives values from multiple sources.
+- Choose between auto-loaded files, `-var-file`, `-var`, and `TF_VAR_` environment variables.
+- Organize values by environment without accidentally loading development and production configurations simultaneously.
+- Pass inputs from a root module down to a child module.
+- Protect sensitive values and inspect variables before running `plan` or `apply`.
 
-## 2. Khai báo biến và truyền giá trị là hai việc khác nhau
+## 2. Declaring Variables and Passing Values Are Two Separate Tasks
 
-Trong Terraform, khối `variable` khai báo một input mà module chấp nhận. File `.tfvars` cung cấp giá trị cho các input đã khai báo. File giá trị không tạo ra biến mới và không thay thế phần khai báo kiểu dữ liệu.
+In Terraform, a `variable` block declares an input that a module accepts. A `.tfvars` file provides values for the declared inputs. Variable value files do not create new variables and do not replace type declarations.
 
-Ví dụ khai báo trong `variables.tf`:
+Example declaration in `variables.tf`:
 
 ```hcl
 variable "region" {
   type        = string
-  description = "Region triển khai tài nguyên"
+  description = "Region where resources are deployed"
 }
 
 variable "instance_type" {
   type        = string
-  description = "Loại máy ảo cần tạo"
+  description = "Virtual machine type to create"
   default     = "t3.micro"
 }
 
 variable "instance_count" {
   type        = number
-  description = "Số lượng máy ảo"
+  description = "Number of virtual machines"
   default     = 1
 }
 
 variable "availability_zones" {
   type        = list(string)
-  description = "Các availability zone được sử dụng"
+  description = "Availability zones to use"
 }
 
 variable "common_tags" {
   type        = map(string)
-  description = "Tags áp dụng cho tài nguyên"
+  description = "Tags applied to resources"
   default     = {}
 }
 ```
 
-Các biến `region` và `availability_zones` không có `default`, vì vậy người chạy phải cung cấp giá trị. `instance_type`, `instance_count` và `common_tags` có mặc định, nên cấu hình vẫn có giá trị nếu không có nguồn input nào ghi đè.
+The variables `region` and `availability_zones` do not have a `default`, so the operator must provide values. `instance_type`, `instance_count`, and `common_tags` have defaults, so the configuration still has values if no other input source overrides them.
 
-Giá trị được gán trong file biến phải tương thích với kiểu đã khai báo. Terraform có thể chuyển đổi một số kiểu tương thích, nhưng nên viết rõ kiểu mong muốn, đặc biệt với `number`, `bool`, `list`, `set`, `map` và `object` để tránh kết quả khó đoán.
+Values assigned in a variable file must be compatible with the declared type. Terraform can convert some compatible types, but it is best to write the intended type explicitly—especially for `number`, `bool`, `list`, `set`, `map`, and `object`—to avoid unpredictable results.
 
-## 3. File `terraform.tfvars`
+## 3. The `terraform.tfvars` File
 
-### 3.1. Tên file và cách tự động nạp
+### 3.1. Filename and Automatic Loading
 
-Terraform tự động đọc file `terraform.tfvars` nếu file đó tồn tại trong thư mục root module đang chạy. File này dùng cú pháp gán giá trị của HCL. Mỗi mục là tên một input variable và giá trị tương ứng:
+Terraform automatically reads `terraform.tfvars` if it exists in the running root module directory. This file uses HCL value assignment syntax. Each entry is an input variable name and its corresponding value:
 
 ```hcl
 region        = "ap-southeast-1"
@@ -79,13 +79,13 @@ common_tags = {
 }
 ```
 
-Không viết khối `variable {}` trong file `.tfvars`; chỉ gán giá trị. Các tên bên trái dấu `=` phải trùng với tên biến được khai báo trong root module. Nếu file gán một tên chưa được khai báo, Terraform có thể cảnh báo rằng giá trị đó không được sử dụng.
+Do not write `variable {}` blocks in a `.tfvars` file; only assign values. The names on the left side of `=` must match the variable names declared in the root module. If the file assigns an undeclared name, Terraform may warn that the value is unused.
 
-File `terraform.tfvars` được nạp tự động khi chạy `plan`, `apply` và các lệnh Terraform cần input trong root module đó. Vì vậy, nếu file chứa giá trị riêng của development, không nên dùng nguyên file đó cho một root module production.
+The `terraform.tfvars` file is automatically loaded when running `plan`, `apply`, and other Terraform commands that require inputs in that root module. Therefore, if the file contains development-specific values, do not use that same file as-is for a production root module.
 
-### 3.2. File `terraform.tfvars.json`
+### 3.2. The `terraform.tfvars.json` File
 
-Có thể dùng JSON thay cho cú pháp HCL bằng tên `terraform.tfvars.json`. Terraform cũng tự động nạp file này từ thư mục root module:
+You can use JSON instead of HCL syntax by naming the file `terraform.tfvars.json`. Terraform also loads this file automatically from the root module directory:
 
 ```json
 {
@@ -104,21 +104,21 @@ Có thể dùng JSON thay cho cú pháp HCL bằng tên `terraform.tfvars.json`.
 }
 ```
 
-File JSON phải tuân thủ cú pháp JSON chuẩn: tên thuộc tính và chuỗi dùng dấu nháy kép, không có dấu phẩy thừa ở cuối danh sách hoặc object và không có comment. Dùng JSON khi hệ thống sinh file tự động hoặc khi nhóm muốn chuẩn hóa dữ liệu đầu vào bằng công cụ xử lý JSON.
+A JSON file must follow standard JSON syntax: property names and strings use double quotes, there are no trailing commas at the end of lists or objects, and there are no comments. Use JSON when files are generated automatically by a system or when a team standardizes input data with JSON tooling.
 
-### 3.3. Nếu có cả hai file mặc định
+### 3.3. If Both Default Files Exist
 
-Khi cả `terraform.tfvars` và `terraform.tfvars.json` cùng tồn tại, Terraform nạp cả hai theo thứ tự: `terraform.tfvars` trước, sau đó `terraform.tfvars.json`. Nếu cùng gán một biến, giá trị trong file JSON được nạp sau sẽ ghi đè giá trị trước đó.
+When both `terraform.tfvars` and `terraform.tfvars.json` exist, Terraform loads both in order: `terraform.tfvars` first, then `terraform.tfvars.json`. If both assign the same variable, the value in the JSON file loaded later overrides the earlier value.
 
-Để tránh gây nhầm lẫn khi review, thông thường một root module nên có một nguồn file mặc định chính. Chỉ giữ đồng thời hai file nếu nhóm có lý do rõ ràng và hiểu các biến nào đang bị ghi đè.
+To avoid confusion during reviews, a root module should normally have one primary default file source. Only keep both files simultaneously if the team has a clear reason and understands which variables are being overridden.
 
-## 4. Các file `*.auto.tfvars`
+## 4. `*.auto.tfvars` Files
 
-### 4.1. Quy tắc tự động nạp
+### 4.1. Auto-Loading Rules
 
-Ngoài hai tên mặc định, Terraform tự động nạp mọi file trong thư mục root module có tên kết thúc bằng `.auto.tfvars` hoặc `.auto.tfvars.json`. Các file này được xử lý theo thứ tự từ điển (lexical order) của tên file.
+In addition to the two default filenames, Terraform automatically loads every file in the root module directory whose name ends with `.auto.tfvars` or `.auto.tfvars.json`. These files are processed in lexical order of their filenames.
 
-Ví dụ:
+Example:
 
 ```text
 terraform-project/
@@ -156,71 +156,71 @@ common_tags = {
 }
 ```
 
-Vì `20-environment.auto.tfvars` được nạp sau `00-common.auto.tfvars`, giá trị `common_tags` trong file sau thay thế toàn bộ giá trị map trước đó. Terraform không tự động gộp hai map cùng biến thành một map duy nhất. Nếu muốn kết hợp các map, hãy khai báo các biến riêng rồi dùng `merge()` trong cấu hình Terraform, hoặc đặt map hoàn chỉnh trong một file.
+Because `20-environment.auto.tfvars` is loaded after `00-common.auto.tfvars`, the `common_tags` value in the later file replaces the entire previous map value. Terraform does not automatically merge two maps for the same variable into a single map. If you want to combine maps, declare separate variables and use `merge()` in the Terraform configuration, or place the complete map in one file.
 
-### 4.2. Dùng tiền tố để thể hiện thứ tự
+### 4.2. Using Prefixes to Show Order
 
-Tiền tố số như `00-`, `10-`, `20-` giúp người đọc nhận biết thứ tự nạp và mục đích từng file. Đây là quy ước đặt tên, không phải cú pháp bắt buộc. Nếu hai file cùng gán một biến, file có tên đứng sau theo thứ tự từ điển sẽ có giá trị cuối cùng.
+Numeric prefixes such as `00-`, `10-`, and `20-` help readers recognize the loading order and purpose of each file. This is a naming convention, not a required syntax. If two files assign the same variable, the file whose name comes later in lexical order provides the final value.
 
-Không nên dựa vào thứ tự tên file để tạo một hệ thống cấu hình quá phức tạp. Khi nhiều file cùng gán một biến, việc tìm nguồn giá trị cuối cùng sẽ khó hơn. Hãy giữ mỗi biến ở một nguồn chính nếu có thể và chỉ override khi có lý do được ghi rõ.
+Avoid relying on filename ordering to build an overly complex configuration system. When multiple files assign the same variable, tracing the source of the final value becomes harder. Keep each variable in a single primary source if possible and only override when there is a clearly documented reason.
 
-### 4.3. Cẩn thận khi có nhiều file môi trường
+### 4.3. Be Careful When Having Multiple Environment Files
 
-Các file `.auto.tfvars` trong cùng root module đều được nạp. Nếu repository chứa cả `dev.auto.tfvars` và `prod.auto.tfvars` trong cùng thư mục, Terraform sẽ đọc cả hai; file đứng sau theo thứ tự tên sẽ ghi đè biến trùng tên. Điều này dễ dẫn đến chạy nhầm môi trường.
+All `.auto.tfvars` files in the same root module are loaded. If a repository contains both `dev.auto.tfvars` and `prod.auto.tfvars` in the same directory, Terraform will read both; the file appearing later alphabetically will override variables with the same name. This can easily lead to running against the wrong environment.
 
-Với các cấu hình môi trường loại trừ lẫn nhau, nên dùng một trong hai cách:
+For mutually exclusive environment configurations, use one of two approaches:
 
-- Tách mỗi môi trường thành một root module/thư mục làm việc riêng, mỗi thư mục có file giá trị riêng.
-- Lưu file như `dev.tfvars` và `prod.tfvars` rồi chỉ định chính xác một file bằng `-var-file` khi chạy.
+- Separate each environment into its own root module/working directory, each with its own value file.
+- Store files such as `dev.tfvars` and `prod.tfvars` and explicitly specify a single file with `-var-file` when running.
 
-Không đổi tên tất cả file môi trường thành `.auto.tfvars` trong cùng thư mục với hy vọng Terraform tự chọn đúng môi trường. Terraform không có quy tắc tự nhận biết môi trường theo tên file.
+Do not rename all environment files to `.auto.tfvars` in the same directory hoping Terraform will automatically pick the right environment. Terraform has no rule to detect the environment from filenames.
 
-## 5. So sánh các cách cung cấp input
+## 5. Comparing Ways to Provide Inputs
 
-| Nguồn | Cách sử dụng | Tự động nạp? |
+| Source | How It Is Used | Auto-Loaded? |
 |---|---|---|
-| Giá trị `default` | Khai báo trong khối `variable` | Có, khi không có nguồn khác ghi đè |
-| Biến môi trường `TF_VAR_name` | Đặt biến môi trường trước khi chạy Terraform | Có |
-| `terraform.tfvars` | File HCL có tên mặc định | Có |
-| `terraform.tfvars.json` | File JSON có tên mặc định | Có |
-| `*.auto.tfvars` | File HCL có hậu tố `.auto.tfvars` | Có, theo thứ tự từ điển |
-| `*.auto.tfvars.json` | File JSON có hậu tố `.auto.tfvars.json` | Có, theo thứ tự từ điển |
-| `-var-file` | `terraform plan -var-file="staging.tfvars"` | Không, phải chỉ định |
-| `-var` | `terraform plan -var="region=ap-southeast-1"` | Không, phải chỉ định |
+| `default` value | Declared in the `variable` block | Yes, when no other source overrides it |
+| `TF_VAR_name` environment variable | Set as an environment variable before running Terraform | Yes |
+| `terraform.tfvars` | HCL file with the default name | Yes |
+| `terraform.tfvars.json` | JSON file with the default name | Yes |
+| `*.auto.tfvars` | HCL file with the `.auto.tfvars` suffix | Yes, in lexical order |
+| `*.auto.tfvars.json` | JSON file with the `.auto.tfvars.json` suffix | Yes, in lexical order |
+| `-var-file` | `terraform plan -var-file="staging.tfvars"` | No, must be specified |
+| `-var` | `terraform plan -var="region=ap-southeast-1"` | No, must be specified |
 
-File `dev.tfvars` hoặc `staging.tfvars` không tự động được nạp chỉ vì nó có đuôi `.tfvars`. Chỉ những tên mặc định và file có hậu tố `.auto.tfvars` hoặc `.auto.tfvars.json` mới được tự nạp.
+Files such as `dev.tfvars` or `staging.tfvars` are not auto-loaded merely because they have the `.tfvars` extension. Only the default names and files ending in `.auto.tfvars` or `.auto.tfvars.json` are auto-loaded.
 
-## 6. Thứ tự ưu tiên khi nhiều nguồn cùng gán một biến
+## 6. Precedence Order When Multiple Sources Assign the Same Variable
 
-Terraform có thể nhận giá trị cho cùng một biến từ nhiều nguồn. Nguồn được nạp sau có độ ưu tiên cao hơn và ghi đè giá trị trước đó. Theo thứ tự từ thấp đến cao:
+Terraform can receive a value for the same variable from multiple sources. A source loaded later has higher precedence and overrides earlier values. From lowest to highest precedence:
 
-1. Giá trị `default` trong khai báo `variable`.
-2. Biến môi trường có tiền tố `TF_VAR_`.
-3. File `terraform.tfvars`.
-4. File `terraform.tfvars.json`.
-5. Các file `*.auto.tfvars` và `*.auto.tfvars.json`, theo thứ tự từ điển.
-6. Các tham số `-var` và `-var-file` trên dòng lệnh, theo thứ tự được truyền vào.
+1. `default` value in the `variable` declaration.
+2. Environment variables prefixed with `TF_VAR_`.
+3. The `terraform.tfvars` file.
+4. The `terraform.tfvars.json` file.
+5. `*.auto.tfvars` and `*.auto.tfvars.json` files, in lexical order.
+6. `-var` and `-var-file` flags on the command line, in the order they are passed.
 
-Ví dụ, giả sử `instance_type` có `default = "t3.micro"`, biến môi trường đặt thành `t3.small`, `terraform.tfvars` đặt thành `t3.medium`, `10-prod.auto.tfvars` đặt thành `t3.large`, và lệnh chạy thêm `-var="instance_type=t3.xlarge"`. Giá trị cuối cùng là `t3.xlarge` vì tham số dòng lệnh được xử lý sau các nguồn còn lại.
+For example, suppose `instance_type` has `default = "t3.micro"`, the environment variable sets `t3.small`, `terraform.tfvars` sets `t3.medium`, `10-prod.auto.tfvars` sets `t3.large`, and the command adds `-var="instance_type=t3.xlarge"`. The final value is `t3.xlarge` because command-line flags are processed after all other sources.
 
-Bảng minh họa:
+Illustrative table:
 
-| Nguồn | Giá trị `instance_type` |
+| Source | `instance_type` Value |
 |---|---|
 | `default` | `t3.micro` |
 | `TF_VAR_instance_type` | `t3.small` |
 | `terraform.tfvars` | `t3.medium` |
 | `10-prod.auto.tfvars` | `t3.large` |
-| `-var` trên dòng lệnh | `t3.xlarge` |
-| **Giá trị Terraform sử dụng** | **`t3.xlarge`** |
+| `-var` on the command line | `t3.xlarge` |
+| **Value Terraform uses** | **`t3.xlarge`** |
 
-Khi nhiều tham số `-var` hoặc `-var-file` cùng gán một biến, tham số xuất hiện sau cùng trong lệnh sẽ thắng. Vì thế, thứ tự trong script CI/CD là một phần của hành vi cấu hình và cần được review.
+When multiple `-var` or `-var-file` flags assign the same variable, the flag appearing last in the command wins. Therefore, ordering in CI/CD scripts is part of configuration behavior and must be reviewed.
 
-## 7. Dùng `-var-file` và `-var`
+## 7. Using `-var-file` and `-var`
 
-### 7.1. Chọn một file theo môi trường
+### 7.1. Selecting a File per Environment
 
-Với file có tên không thuộc nhóm tự động nạp, truyền rõ ràng bằng `-var-file`:
+For files whose names are not in the auto-loaded group, pass them explicitly with `-var-file`:
 
 ```text
 terraform-project/
@@ -232,19 +232,19 @@ terraform-project/
     prod.tfvars
 ```
 
-Ví dụ chạy plan với staging:
+Example running plan for staging:
 
 ```bash
 terraform plan -var-file="environments/staging.tfvars"
 ```
 
-Áp dụng cũng có thể dùng cùng file:
+Apply can also use the same file:
 
 ```bash
 terraform apply -var-file="environments/staging.tfvars"
 ```
 
-Khi cần một plan có thể review trước, lưu plan cùng lần chạy đã chỉ định file biến:
+When a reviewable plan is needed beforehand, save the plan during the run where the variable file was specified:
 
 ```bash
 terraform plan -var-file="environments/staging.tfvars" -out=staging.tfplan
@@ -252,11 +252,11 @@ terraform show staging.tfplan
 terraform apply staging.tfplan
 ```
 
-Plan đã lưu chứa các giá trị input đã được sử dụng tại thời điểm tạo plan. Bảo vệ file plan như một artifact nhạy cảm và áp dụng đúng plan đã review trong cùng môi trường.
+A saved plan contains the input values used at plan creation time. Protect the plan file as a sensitive artifact and apply the exact reviewed plan in the same environment.
 
-### 7.2. Ghi đè một giá trị bằng `-var`
+### 7.2. Overriding a Value with `-var`
 
-`-var` phù hợp cho một vài giá trị cần thay đổi nhanh hoặc cho tham số được pipeline truyền trực tiếp:
+`-var` is suited for a few values that need quick adjustment or parameters passed directly by a pipeline:
 
 ```bash
 terraform plan \
@@ -264,21 +264,21 @@ terraform plan \
   -var="instance_count=3"
 ```
 
-Ví dụ này lấy phần lớn giá trị từ file staging và ghi đè `instance_count` thành `3`. Khi truyền chuỗi có dấu cách, dấu nháy hoặc cấu trúc phức tạp, cách quote phụ thuộc shell. Với danh sách hoặc object, dùng file biến thường dễ đọc và ít lỗi hơn.
+This example takes most values from the staging file and overrides `instance_count` to `3`. When passing strings with spaces, quotes, or complex structures, quoting rules depend on the shell. For lists or objects, using a variable file is usually more readable and less error-prone.
 
-### 7.3. Không dựa vào prompt trong CI
+### 7.3. Do Not Rely on Interactive Prompts in CI
 
-Nếu một biến bắt buộc không có default và không được cung cấp từ bất kỳ nguồn nào, Terraform có thể hỏi người chạy nhập giá trị. Trong pipeline tự động, dùng `-input=false` để Terraform không chờ nhập tương tác:
+If a required variable has no default and is not supplied by any source, Terraform may prompt the user to enter a value. In automated pipelines, use `-input=false` so Terraform does not wait for interactive input:
 
 ```bash
 terraform plan -input=false -var-file="environments/staging.tfvars"
 ```
 
-Nếu thiếu biến bắt buộc, lệnh sẽ báo lỗi thay vì dừng chờ nhập. Điều này giúp pipeline thất bại sớm và tránh dùng giá trị nhập thủ công ngoài quy trình.
+If a required variable is missing, the command will fail with an error rather than pausing for input. This helps pipelines fail fast and avoids out-of-band manual input.
 
-## 8. Cung cấp giá trị qua biến môi trường `TF_VAR_`
+## 8. Providing Values via `TF_VAR_` Environment Variables
 
-Tên biến môi trường có dạng `TF_VAR_<tên_biến>`. Ví dụ, input `region` có thể nhận giá trị từ `TF_VAR_region`:
+Environment variable names follow the pattern `TF_VAR_<variable_name>`. For example, input `region` can receive its value from `TF_VAR_region`:
 
 ```bash
 # Linux/macOS shell
@@ -287,7 +287,7 @@ export TF_VAR_instance_count=2
 terraform plan
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:TF_VAR_region = "ap-southeast-1"
@@ -295,15 +295,15 @@ $env:TF_VAR_instance_count = "2"
 terraform plan
 ```
 
-Biến môi trường tiện lợi khi CI lấy giá trị từ secret store hoặc khi công cụ chạy Terraform đã quản lý environment variables. Tuy nhiên, biến môi trường có độ ưu tiên thấp hơn các file tfvars tự động nạp và tham số dòng lệnh. Một file `.auto.tfvars` có thể ghi đè giá trị `TF_VAR_` mà người chạy tưởng đang được sử dụng.
+Environment variables are convenient when CI fetches values from a secret store or when the Terraform runner already manages environment variables. However, environment variables have lower precedence than auto-loaded tfvars files and command-line flags. An `.auto.tfvars` file can override a `TF_VAR_` value that the operator assumed was being used.
 
-Với kiểu phức hợp, giá trị `TF_VAR_` cần được biểu diễn theo cú pháp mà Terraform có thể phân tích. Ví dụ một danh sách có thể được truyền dưới dạng chuỗi biểu thức HCL. Do việc quote và escape khác nhau giữa shell, nên dùng file biến cho cấu trúc phức tạp nếu quy trình cho phép.
+For complex types, the `TF_VAR_` value must be formatted in syntax Terraform can parse. For example, a list can be passed as an HCL expression string. Because quoting and escaping differ across shells, prefer variable files for complex structures when the workflow allows.
 
-## 9. Tổ chức file biến theo môi trường
+## 9. Organizing Variable Files by Environment
 
-### 9.1. Một root module cho mỗi môi trường
+### 9.1. One Root Module per Environment
 
-Một cách dễ kiểm soát là đặt mỗi môi trường trong thư mục riêng, mỗi thư mục có root module và backend tương ứng:
+A well-controlled approach is placing each environment in its own directory, with its own root module and backend:
 
 ```text
 infrastructure/
@@ -327,11 +327,11 @@ infrastructure/
       terraform.tfvars
 ```
 
-Mỗi thư mục môi trường có thể gọi module dùng chung từ `../../modules/application`, nhưng có file biến, provider và backend riêng. Chạy Terraform từ đúng thư mục môi trường giúp file `terraform.tfvars` và các file `.auto.tfvars` được nạp trong phạm vi dự kiến.
+Each environment directory can call the shared module from `../../modules/application`, while keeping its own variable file, provider configuration, and backend. Running Terraform from the appropriate environment directory ensures `terraform.tfvars` and `.auto.tfvars` files are loaded within the intended scope.
 
-### 9.2. Một root module với file biến được chọn rõ ràng
+### 9.2. One Root Module with Explicitly Selected Variable Files
 
-Với dự án nhỏ hoặc cấu trúc repository đã thống nhất, có thể dùng một root module và nhiều file biến bên ngoài:
+For smaller projects or repositories with a unified structure, you can use a single root module and multiple external variable files:
 
 ```text
 infrastructure/
@@ -343,40 +343,40 @@ infrastructure/
     prod.tfvars
 ```
 
-Khi chạy, chỉ định đúng file cần dùng bằng `-var-file`. Đây là cách minh bạch khi các môi trường loại trừ nhau. Tránh đặt tất cả các file môi trường dưới tên `.auto.tfvars` trong cùng thư mục root vì Terraform sẽ nạp tất cả.
+When running, explicitly specify the file to use with `-var-file`. This is a transparent approach when environments are mutually exclusive. Avoid putting all environment files under `.auto.tfvars` names in the same root directory, because Terraform will load all of them.
 
-### 9.3. Không trộn file ví dụ với file tự nạp
+### 9.3. Do Not Mix Example Files with Auto-Loaded Files
 
-File `terraform.tfvars.example` hoặc `dev.tfvars.example` thường được commit để minh họa các biến cần thiết. Các tên này không khớp quy tắc tự động nạp, vì vậy người dùng phải sao chép thành tên phù hợp hoặc chỉ định bằng `-var-file` sau khi điền giá trị.
+Files like `terraform.tfvars.example` or `dev.tfvars.example` are often committed to illustrate the required variables. These names do not match the auto-loading rules, so users must copy them to an appropriate name or specify them with `-var-file` after filling in values.
 
-Không đặt một file mẫu có hậu tố `.auto.tfvars` trong thư mục làm việc đang chạy. File mẫu phải có tên không bị Terraform tự động nạp, ví dụ `terraform.tfvars.example`.
+Do not place a template file with an `.auto.tfvars` suffix inside the active working directory. Template files must have names that Terraform does not auto-load, such as `terraform.tfvars.example`.
 
-## 10. Biến nhạy cảm và quản lý bí mật
+## 10. Sensitive Variables and Secret Management
 
-Các file `.tfvars` là file văn bản thuần. Terraform không tự mã hóa nội dung của chúng. Nếu file chứa mật khẩu, token, private key hoặc thông tin truy cập, bất kỳ người nào có quyền đọc file đều có thể đọc giá trị đó.
+`.tfvars` files are plain text files. Terraform does not encrypt their contents automatically. If a file contains passwords, tokens, private keys, or access credentials, anyone with read access to the file can read those values.
 
-Đánh dấu biến `sensitive = true` để hạn chế hiển thị giá trị trong một số đầu ra của CLI:
+Mark variables with `sensitive = true` to restrict displaying values in certain CLI outputs:
 
 ```hcl
 variable "database_password" {
   type        = string
-  description = "Mật khẩu kết nối database"
+  description = "Database connection password"
   sensitive   = true
 }
 ```
 
-`sensitive` không mã hóa file `.tfvars`, không xóa giá trị khỏi state và không bảo đảm giá trị không xuất hiện trong mọi log hoặc artifact. Cần bảo vệ cả nguồn cấp giá trị, state, file plan và hệ thống CI.
+`sensitive` does not encrypt `.tfvars` files, does not remove values from state, and does not guarantee values never appear in any logs or artifacts. You must protect the value source, state, plan files, and CI system alike.
 
-Các thực hành nên áp dụng:
+Practices to apply:
 
-- Không commit file `.tfvars` chứa bí mật vào Git.
-- Dùng secret manager hoặc cơ chế secrets của CI để cung cấp giá trị khi chạy.
-- Giới hạn quyền đọc file biến, log, state và artifact plan.
-- Dùng danh tính ngắn hạn hoặc cơ chế federation khi nền tảng hỗ trợ.
-- Không in biến nhạy cảm ra output, debug log hoặc lệnh shell.
-- Xoay vòng bí mật nếu file hoặc log đã bị đưa vào nơi không được phép.
+- Do not commit `.tfvars` files containing secrets to Git.
+- Use a secret manager or CI secrets mechanism to supply values at runtime.
+- Restrict read permissions on variable files, logs, state, and plan artifacts.
+- Use short-lived identities or federation mechanisms where the platform supports them.
+- Do not print sensitive variables to outputs, debug logs, or shell commands.
+- Rotate secrets if files or logs have been exposed to unauthorized locations.
 
-Ví dụ `.gitignore` cơ bản:
+Basic `.gitignore` example:
 
 ```gitignore
 *.tfvars
@@ -389,13 +389,13 @@ Ví dụ `.gitignore` cơ bản:
 .terraform/
 ```
 
-File mẫu có thể commit nếu chỉ chứa giá trị giả lập, không nhạy cảm. Hãy kiểm tra các ngoại lệ `.gitignore` phù hợp với cách nhóm đặt tên file thực tế.
+Template files can be committed if they only contain dummy, non-sensitive values. Verify `.gitignore` exceptions match the team's actual file naming conventions.
 
-## 11. Input variable trong child module
+## 11. Input Variables in Child Modules
 
-File `terraform.tfvars` và các file tự nạp cung cấp giá trị cho input variable của root module đang chạy. Chúng không tự động gán giá trị cho input variable của mọi child module.
+`terraform.tfvars` and auto-loaded files provide values for the input variables of the currently executing root module. They do not automatically assign values to the input variables of every child module.
 
-Ví dụ root module có biến `region` và `instance_type`, rồi truyền chúng cho child module:
+Example of a root module with `region` and `instance_type` variables passing them to a child module:
 
 ```hcl
 variable "region" {
@@ -417,30 +417,30 @@ module "application" {
 }
 ```
 
-Child module cần khai báo các biến mà nó nhận trong file `.tf` của chính nó. Root module quyết định giá trị truyền xuống thông qua các thuộc tính trong khối `module`. Nếu child module có `default`, giá trị đó được sử dụng khi root module không truyền input tương ứng.
+A child module must declare the variables it accepts in its own `.tf` files. The root module decides which values to pass down through the arguments in the `module` block. If the child module has a `default`, that value is used when the root module does not pass the corresponding input.
 
-Không đặt file `terraform.tfvars` bên trong child module với kỳ vọng Terraform tự nạp file đó khi root module chạy. Muốn cấu hình child module, hãy truyền input từ root module hoặc gọi nó như một root module độc lập trong một lần chạy khác.
+Do not place a `terraform.tfvars` file inside a child module expecting Terraform to auto-load it when the root module runs. To configure a child module, pass inputs from the root module or invoke it as a standalone root module in a separate run.
 
-## 12. Kiểm tra giá trị được Terraform sử dụng
+## 12. Verifying the Values Used by Terraform
 
-Khi một biến có thể được gán từ nhiều nguồn, cần xác minh giá trị cuối cùng trước khi áp dụng thay đổi.
+When a variable can be assigned from multiple sources, verify the final value before applying changes.
 
-Các bước kiểm tra cơ bản:
+Basic verification steps:
 
-1. Tìm khai báo `variable` để biết kiểu, default, validation và liệu biến có nhạy cảm không.
-2. Liệt kê file tự nạp trong đúng thư mục root module: `terraform.tfvars`, `terraform.tfvars.json` và mọi `*.auto.tfvars*` phù hợp.
-3. Kiểm tra tên file và thứ tự từ điển của các file `.auto.tfvars`.
-4. Kiểm tra script hoặc pipeline có truyền `-var`, `-var-file` hay `TF_VAR_` không.
-5. Chạy `terraform plan` và đọc phần input ảnh hưởng đến thay đổi dự kiến; không suy đoán từ tên file.
+1. Locate the `variable` declaration to check its type, default, validation, and whether it is sensitive.
+2. List auto-loaded files in the exact root module directory: `terraform.tfvars`, `terraform.tfvars.json`, and any matching `*.auto.tfvars*`.
+3. Check the filenames and lexical order of `.auto.tfvars` files.
+4. Check whether scripts or pipelines pass `-var`, `-var-file`, or `TF_VAR_`.
+5. Run `terraform plan` and read how inputs affect the planned changes; do not guess from filenames.
 
-Có thể dùng `terraform console` để đánh giá một biểu thức tham chiếu biến trong cấu hình, hoặc dùng output không nhạy cảm để quan sát giá trị đã chuẩn hóa. Không tạo output debug cho bí mật chỉ để kiểm tra input.
+You can use `terraform console` to evaluate an expression referencing a variable in the configuration, or use non-sensitive outputs to observe normalized values. Do not create debug outputs for secrets just to inspect inputs.
 
-## 13. Quy trình đề xuất cho nhóm và CI/CD
+## 13. Recommended Workflow for Teams and CI/CD
 
-Một quy trình có thể lặp lại nên xác định rõ root module, file biến, backend và danh tính được dùng:
+A repeatable workflow should clearly specify the root module, variable file, backend, and identity used:
 
 ```bash
-# Ví dụ trong pipeline staging
+# Example in a staging pipeline
 terraform init
 terraform fmt -check -recursive
 terraform validate
@@ -450,70 +450,70 @@ terraform plan -input=false \
 terraform show "staging.tfplan"
 ```
 
-Sau khi plan được review và phê duyệt, pipeline áp dụng đúng file plan đã lưu trong cùng workspace và backend:
+After the plan is reviewed and approved, the pipeline applies the exact saved plan file in the same workspace and backend:
 
 ```bash
 terraform apply -input=false "staging.tfplan"
 ```
 
-Không tạo plan với file biến của một môi trường rồi áp dụng sang môi trường khác. Không chỉnh sửa file biến giữa bước plan và apply rồi kỳ vọng plan cũ tự cập nhật. Nếu input, state hoặc cấu hình thay đổi, hãy tạo plan mới và review lại.
+Do not generate a plan with one environment's variable file and apply it to another environment. Do not edit variable files between `plan` and `apply` expecting the old plan to update automatically. If inputs, state, or configuration change, generate a new plan and review it again.
 
-Trong CI, dùng `-input=false` để ngăn prompt và cấu hình rõ ràng file biến cần dùng. Không dựa vào file `.auto.tfvars` tình cờ có trên runner vì điều đó làm kết quả phụ thuộc vào trạng thái thư mục. Giữ phiên bản provider trong lock file và dùng backend/locking để tránh các job cùng ghi một state.
+In CI, use `-input=false` to prevent prompts and explicitly configure the variable file to use. Do not rely on `.auto.tfvars` files that happen to sit on the runner, as that makes results dependent on directory state. Keep provider versions in the lock file and use a backend with locking to prevent concurrent jobs from writing to the same state.
 
-## 14. Các lỗi thường gặp
+## 14. Common Errors
 
-| Tình huống | Nguyên nhân | Cách khắc phục |
+| Situation | Cause | Resolution |
 |---|---|---|
-| `dev.tfvars` không được tự nạp | Tên file không phải tên mặc định và không có hậu tố `.auto.tfvars` | Truyền bằng `-var-file` hoặc đổi tên theo quy ước có chủ đích |
-| File `prod.auto.tfvars` ghi đè biến development | Mọi file `.auto.tfvars` trong root module đều được nạp | Tách root module hoặc dùng file môi trường với `-var-file` |
-| Giá trị `TF_VAR_` không có hiệu lực | File tfvars hoặc tham số CLI có độ ưu tiên cao hơn | Kiểm tra toàn bộ nguồn input theo thứ tự ưu tiên |
-| Map trong file sau làm mất key ở file trước | Giá trị biến map bị ghi đè toàn bộ, không tự merge | Dùng `merge()` trong cấu hình hoặc đặt map hoàn chỉnh ở một nguồn |
-| Biến trong child module vẫn dùng default | File tfvars chỉ gán biến của root module | Truyền giá trị qua thuộc tính của khối `module` |
-| CI chờ nhập biến | Biến bắt buộc chưa được cung cấp và input tương tác vẫn bật | Cung cấp file/giá trị và dùng `-input=false` |
-| File tfvars chứa bí mật bị commit | File văn bản thuần không tự bảo vệ dữ liệu | Thêm ignore, dùng secret manager và kiểm tra lịch sử Git |
-| File mẫu bị nạp ngoài ý muốn | File mẫu được đặt tên khớp quy tắc tự nạp | Dùng tên `.tfvars.example` không khớp `.auto.tfvars` |
+| `dev.tfvars` is not auto-loaded | Filename is not a default name and lacks the `.auto.tfvars` suffix | Pass with `-var-file` or rename intentionally according to convention |
+| `prod.auto.tfvars` overrides development variables | Every `.auto.tfvars` file in the root module is loaded | Separate root modules or use environment files with `-var-file` |
+| `TF_VAR_` value has no effect | A tfvars file or CLI flag has higher precedence | Inspect all input sources according to the precedence order |
+| A map in a later file drops keys from an earlier file | Map variable values are replaced entirely, not merged automatically | Use `merge()` in the configuration or define the complete map in one source |
+| Child module variable still uses its default | tfvars files only assign root module variables | Pass the value via the `module` block arguments |
+| CI hangs waiting for variable input | Required variable is missing and interactive input is still enabled | Provide the file/value and use `-input=false` |
+| A tfvars file with secrets is committed | Plain text files do not protect data on their own | Add gitignore rules, use a secret manager, and check Git history |
+| Template file is loaded unintentionally | Template file was named to match auto-loading rules | Use a `.tfvars.example` name that does not match `.auto.tfvars` |
 
-## 15. Lộ trình thực hành
+## 15. Practice Path
 
-Có thể luyện tập theo các bước sau trong một root module sandbox:
+You can practice following these steps in a sandbox root module:
 
-| Chặng | Thực hành | Kết quả cần xác nhận |
+| Stage | Exercise | Expected Result |
 |---|---|---|
-| 1. Khai báo input | Tạo biến string, number, bool, list và map | `terraform validate` nhận cấu hình hợp lệ |
-| 2. Tạo file mặc định | Gán giá trị trong `terraform.tfvars` | Plan sử dụng đúng các giá trị đã khai báo |
-| 3. Thử file JSON | Tạo `terraform.tfvars.json` và quan sát thứ tự ghi đè | Hiểu file HCL mặc định và JSON mặc định được nạp ra sao |
-| 4. Thử auto files | Tạo hai file `.auto.tfvars` có tiền tố thứ tự | Xác định được file nào cung cấp giá trị cuối |
-| 5. Thử CLI override | Truyền `-var-file` và `-var` | Giá trị dòng lệnh có độ ưu tiên cao nhất |
-| 6. Thử môi trường | Đặt `TF_VAR_region` rồi so sánh với tfvars | Giải thích được vì sao file có thể ghi đè biến môi trường |
-| 7. Tách môi trường | Tạo dev và staging với file được chọn rõ ràng | Không nạp nhầm hai bộ giá trị trong cùng một root module |
-| 8. Thử child module | Truyền biến root xuống module con | Module con nhận đúng input và output mong muốn |
+| 1. Declare inputs | Create string, number, bool, list, and map variables | `terraform validate` accepts the configuration as valid |
+| 2. Create default file | Assign values in `terraform.tfvars` | Plan uses the exact declared values |
+| 3. Test JSON file | Create `terraform.tfvars.json` and observe override order | Understand how the default HCL and JSON files are loaded |
+| 4. Test auto files | Create two `.auto.tfvars` files with ordering prefixes | Determine which file provides the final value |
+| 5. Test CLI override | Pass `-var-file` and `-var` | Command-line values have the highest precedence |
+| 6. Test environment vars | Set `TF_VAR_region` and compare against tfvars | Explain why files can override environment variables |
+| 7. Separate environments | Create dev and staging with explicitly selected files | Avoid accidentally loading two value sets in one root module |
+| 8. Test child module | Pass root variables down to a child module | Child module receives the expected inputs and outputs |
 
-Khi thực hành, dùng `plan` và các giá trị không nhạy cảm để quan sát kết quả. Không cần tạo tài nguyên thật chỉ để xác nhận quy tắc nạp file biến.
+During practice, use `plan` and non-sensitive values to observe results. There is no need to create real resources just to verify variable file loading rules.
 
-## 16. Checklist trước khi chạy plan/apply
+## 16. Pre-Plan/Apply Checklist
 
-- [ ] Đang chạy từ đúng thư mục root module.
-- [ ] Các input variable được khai báo với type, description, default và validation phù hợp.
-- [ ] Đã biết file `terraform.tfvars` hoặc `terraform.tfvars.json` nào được tự nạp.
-- [ ] Đã kiểm tra tất cả file `.auto.tfvars` và thứ tự từ điển của chúng.
-- [ ] Không đặt file dev và prod tự động nạp cạnh nhau trong cùng root module nếu chúng loại trừ nhau.
-- [ ] Các file có tên tùy chọn được chỉ định rõ bằng `-var-file`.
-- [ ] Đã kiểm tra biến môi trường `TF_VAR_` và các tham số `-var`/`-var-file` trong script.
-- [ ] Đã hiểu nguồn nào ghi đè nguồn nào nếu một biến xuất hiện nhiều lần.
-- [ ] Input của child module được truyền tường minh từ root module.
-- [ ] File chứa bí mật, state và plan được bảo vệ; file mẫu không có dữ liệu thật.
-- [ ] CI dùng `-input=false` và chọn file biến theo môi trường một cách rõ ràng.
-- [ ] Đã review plan trước khi apply.
+- [ ] Running from the correct root module directory.
+- [ ] Input variables are declared with appropriate types, descriptions, defaults, and validations.
+- [ ] Aware of which `terraform.tfvars` or `terraform.tfvars.json` files are auto-loaded.
+- [ ] Checked all `.auto.tfvars` files and their lexical order.
+- [ ] Auto-loaded dev and prod files are not placed side-by-side in the same root module if mutually exclusive.
+- [ ] Custom-named files are explicitly specified with `-var-file`.
+- [ ] Checked `TF_VAR_` environment variables and `-var`/`-var-file` flags in scripts.
+- [ ] Understood which source overrides which if a variable appears multiple times.
+- [ ] Child module inputs are explicitly passed from the root module.
+- [ ] Files containing secrets, state, and plans are protected; template files have no real data.
+- [ ] CI uses `-input=false` and explicitly selects the variable file per environment.
+- [ ] Reviewed the plan before applying.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Khối `variable` và file `terraform.tfvars` có trách nhiệm khác nhau như thế nào?
-2. Những tên file nào được Terraform tự động nạp trong root module?
-3. Vì sao `dev.tfvars` không tự được nạp nhưng `dev.auto.tfvars` lại được nạp?
-4. Nếu hai file `.auto.tfvars` cùng gán `region`, Terraform chọn giá trị nào?
-5. Thứ tự ưu tiên giữa `TF_VAR_region`, `terraform.tfvars`, `.auto.tfvars` và `-var` là gì?
-6. Vì sao không nên đặt cả `dev.auto.tfvars` và `prod.auto.tfvars` trong cùng một root module?
-7. Làm thế nào để truyền giá trị từ root module xuống child module?
-8. Đánh dấu `sensitive = true` có đủ để bảo vệ bí mật trong file tfvars và state không? Vì sao?
+1. How do the responsibilities of a `variable` block and a `terraform.tfvars` file differ?
+2. Which filenames are automatically loaded by Terraform in a root module?
+3. Why is `dev.tfvars` not auto-loaded while `dev.auto.tfvars` is?
+4. If two `.auto.tfvars` files both assign `region`, which value does Terraform choose?
+5. What is the precedence order among `TF_VAR_region`, `terraform.tfvars`, `.auto.tfvars`, and `-var`?
+6. Why should `dev.auto.tfvars` and `prod.auto.tfvars` not be placed in the same root module?
+7. How do you pass values from a root module down to a child module?
+8. Is marking `sensitive = true` enough to protect secrets in tfvars files and state? Why or why not?
 
-Người học sẵn sàng cho bài thực hành tiếp theo khi có thể dự đoán chính xác giá trị cuối cùng của từng input variable, giải thích nguồn tạo ra giá trị đó và cấu hình một lần chạy riêng cho môi trường mong muốn.
+Learners are ready for the next lab when they can accurately predict the final value of each input variable, explain the source producing that value, and configure an isolated run for the target environment.

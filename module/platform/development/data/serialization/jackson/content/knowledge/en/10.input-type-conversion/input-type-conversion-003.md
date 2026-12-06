@@ -1,12 +1,12 @@
-# Xử lý số được gửi vào trường kiểu chuỗi hoặc boolean
+# Handling Numbers Sent to String or Boolean Fields
 
-JSON có kiểu dữ liệu riêng: string, number, boolean, object, array và null. Khi Jackson ánh xạ JSON vào Java, kiểu của giá trị đầu vào đôi khi khác kiểu của thuộc tính đích. Ví dụ, payload gửi số `123` vào thuộc tính Java `String`, hoặc gửi số `1` vào thuộc tính Java `boolean`.
+JSON has its own data types: string, number, boolean, object, array, and null. When Jackson maps JSON into Java, the type of an input value sometimes differs from the type of the target property. For example, a payload may send the number `123` to a Java `String` property, or send the number `1` to a Java `boolean` property.
 
-Jackson có thể thực hiện một số chuyển đổi scalar (scalar coercion) để hỗ trợ những dữ liệu như vậy. Tuy nhiên, chuyển đổi tự động có thể che giấu lỗi hợp đồng API hoặc làm thay đổi ý nghĩa dữ liệu. Cần hiểu rõ sự khác nhau giữa JSON number và JSON string, biết khi nào Jackson cho phép coercion và cấu hình chế độ nghiêm ngặt khi hệ thống yêu cầu đúng kiểu.
+Jackson can perform certain scalar coercions to support such data. However, automatic conversion can mask API contract errors or alter the meaning of data. It is important to understand the difference between JSON numbers and JSON strings, know when Jackson permits coercion, and configure strict mode when the system requires exact types.
 
-## 1. Kiểu JSON và kiểu Java không giống nhau
+## 1. JSON Types and Java Types Are Not the Same
 
-Xét hai payload:
+Consider this payload:
 
 ```json
 {
@@ -15,14 +15,14 @@ Xét hai payload:
 }
 ```
 
-Trong JSON:
+In JSON:
 
-- `123` là number.
-- `1` cũng là number.
-- Chúng không phải string vì không có dấu ngoặc kép.
-- `true` và `false` mới là hai giá trị boolean của JSON.
+- `123` is a number.
+- `1` is also a number.
+- Neither is a string because there are no quotation marks.
+- `true` and `false` are the two JSON boolean values.
 
-Nếu lớp Java khai báo:
+If the Java class declares:
 
 ```java
 public class FeatureRequest {
@@ -47,25 +47,25 @@ public class FeatureRequest {
 }
 ```
 
-thì kiểu đích không khớp hoàn toàn với kiểu JSON đầu vào:
+then the target types do not strictly match the input JSON types:
 
-| JSON đầu vào | Kiểu Java đích | Có chuyển đổi không? |
+| Input JSON | Target Java type | Does it convert? |
 |---|---|---|
-| `123` (number) | `String` | Jackson thường có thể chuyển scalar number thành chuỗi |
-| `12.5` (number) | `String` | Jackson thường có thể chuyển scalar number thành chuỗi |
-| `1` (integer) | `Boolean` | Có thể được coercion theo cấu hình/version |
-| `0` (integer) | `Boolean` | Có thể được coercion theo cấu hình/version |
-| `true` (boolean) | `Boolean` | Ánh xạ trực tiếp |
-| `"123"` (string) | `String` | Ánh xạ trực tiếp |
-| `"1"` (string) | `Boolean` | Có thể được coercion theo cấu hình/version |
+| `123` (number) | `String` | Jackson can normally convert scalar numbers to strings |
+| `12.5` (number) | `String` | Jackson can normally convert scalar numbers to strings |
+| `1` (integer) | `Boolean` | May be coerced depending on configuration/version |
+| `0` (integer) | `Boolean` | May be coerced depending on configuration/version |
+| `true` (boolean) | `Boolean` | Direct mapping |
+| `"123"` (string) | `String` | Direct mapping |
+| `"1"` (string) | `Boolean` | May be coerced depending on configuration/version |
 
-Điểm quan trọng là Jackson đang chuyển đổi kiểu trong lúc data binding. Payload JSON ban đầu vẫn chứa number; nó không tự biến thành string trong hợp đồng JSON.
+The key point is that Jackson performs type conversion during data binding. The original JSON payload still contains a number; it does not magically become a string in the JSON contract.
 
-## 2. Số JSON được ánh xạ vào String
+## 2. JSON Numbers Mapped to String
 
-Jackson có thể đọc giá trị scalar number và đưa biểu diễn văn bản của nó vào thuộc tính Java kiểu `String`.
+Jackson can read a scalar number value and place its textual representation into a Java `String` property.
 
-Ví dụ:
+Example:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -100,32 +100,32 @@ public class StringNumberExample {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 12345
 ```
 
-Trong ví dụ, JSON number `12345` được gán vào `productCode` dưới dạng chuỗi Java `"12345"`.
+In this example, the JSON number `12345` is assigned to `productCode` as the Java string `"12345"`.
 
-### 2.1. Serialize lại sẽ phát ra JSON string
+### 2.1. Re-serializing emits a JSON string
 
-Sau khi đã đọc số vào thuộc tính String, nếu ghi object trở lại JSON:
+After reading a number into a String property, if you write the object back out to JSON:
 
 ```java
 String output = mapper.writeValueAsString(request);
 System.out.println(output);
 ```
 
-Kết quả có dạng:
+The result looks like:
 
 ```json
 {"productCode":"12345"}
 ```
 
-Đầu vào dùng number, nhưng đầu ra dùng string vì kiểu Java của property là `String`. Việc coercion vì thế có thể làm thay đổi kiểu JSON khi dữ liệu đi qua ứng dụng.
+The input used a number, but the output uses a string because the Java property type is `String`. Coercion can therefore change the JSON type as data passes through the application.
 
-Nếu API yêu cầu `productCode` luôn là chuỗi, client nên gửi:
+If the API requires `productCode` to always be a string, clients should send:
 
 ```json
 {
@@ -133,13 +133,13 @@ Nếu API yêu cầu `productCode` luôn là chuỗi, client nên gửi:
 }
 ```
 
-Cách này thể hiện đúng hợp đồng và tránh phụ thuộc vào coercion.
+This reflects the contract accurately and avoids relying on coercion.
 
-### 2.2. Không dùng coercion để định nghĩa quy tắc mã định danh
+### 2.2. Do not use coercion to define identifier rules
 
-Các giá trị như mã khách hàng, mã sản phẩm, số điện thoại, số tài khoản hoặc mã bưu chính thường nhìn giống số nhưng có ý nghĩa là định danh, không phải đại lượng để tính toán.
+Values such as customer codes, product codes, phone numbers, account numbers, or postal codes often look like numbers, yet serve as identifiers rather than quantities for arithmetic.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -147,7 +147,7 @@ Ví dụ:
 }
 ```
 
-Nếu gửi thành number:
+If sent as a number:
 
 ```json
 {
@@ -155,21 +155,21 @@ Nếu gửi thành number:
 }
 ```
 
-thì các số 0 ở đầu đã mất ngay từ payload. Jackson không thể khôi phục thông tin đó khi chuyển number thành String.
+then the leading zeros are already lost in the payload. Jackson cannot recover that information when converting a number to a String.
 
-Vì vậy, nếu dữ liệu có thể chứa số 0 ở đầu, ký tự chữ hoặc không tham gia phép tính, hãy định nghĩa nó là JSON string ngay từ phía gửi.
+Therefore, if data can contain leading zeros, letters, or does not participate in arithmetic, define it as a JSON string right at the sender.
 
-Đối với số thập phân, định dạng văn bản có thể có khác biệt như `12.50`, `12.5` hoặc dạng số mũ. Không nên dựa vào việc chuyển number sang String để bảo toàn định dạng gốc của dữ liệu nghiệp vụ. Nếu định dạng có ý nghĩa, hãy gửi dữ liệu dưới dạng string theo một quy ước được công bố.
+For decimal numbers, textual representations may differ, such as `12.50`, `12.5`, or scientific notation. Do not rely on number-to-String conversion to preserve the original formatting of business data. If formatting carries meaning, send the data as a string following a published convention.
 
-## 3. Số nguyên JSON được ánh xạ vào Boolean
+## 3. JSON Integers Mapped to Boolean
 
-Trong một số cấu hình Jackson 2.x, scalar coercion cho phép số nguyên được chuyển thành boolean. Quy ước thường gặp là:
+In some Jackson 2.x configurations, scalar coercion allows integers to be converted to booleans. The common convention is:
 
-- `0` được hiểu là `false`.
-- `1` được hiểu là `true`.
-- Một số đường coercion permissive có thể xem số nguyên khác 0 là true.
+- `0` is interpreted as `false`.
+- `1` is interpreted as `true`.
+- Some permissive coercion paths may treat any non-zero integer as true.
 
-Ví dụ với JSON:
+Example with JSON:
 
 ```json
 {
@@ -178,7 +178,7 @@ Ví dụ với JSON:
 }
 ```
 
-và lớp Java:
+and Java class:
 
 ```java
 public class Flags {
@@ -203,20 +203,20 @@ public class Flags {
 }
 ```
 
-Khi cấu hình Jackson cho phép coercion tương ứng, kết quả có thể là:
+When Jackson configuration allows the corresponding coercion, the result can be:
 
 ```text
 enabled = true
 archived = false
 ```
 
-Đây là hành vi chuyển đổi của thư viện, không phải kiểu boolean của JSON. JSON chuẩn biểu diễn boolean bằng `true` và `false`; việc dùng `1` và `0` là quy ước riêng của một số hệ thống cũ.
+This is a library conversion behavior, not the JSON boolean type. Standard JSON represents booleans with `true` and `false`; using `1` and `0` is a legacy convention of certain systems.
 
-### 3.1. Phân biệt số nguyên và số thập phân
+### 3.1. Distinguishing integers and floating-point numbers
 
-Không nên giả định mọi JSON number đều có thể chuyển thành Boolean. Các parser và cấu hình Jackson có quy tắc riêng cho token integer và float; một số phiên bản/configuration cho phép integer coercion nhưng vẫn từ chối float-to-boolean.
+Do not assume every JSON number can convert to Boolean. Jackson parsers and configurations have separate rules for integer and float tokens; some versions/configurations allow integer coercion while still rejecting float-to-boolean.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -224,7 +224,7 @@ Ví dụ:
 }
 ```
 
-không nên được xem là tương đương với:
+should not be treated as equivalent to:
 
 ```json
 {
@@ -232,18 +232,18 @@ không nên được xem là tương đương với:
 }
 ```
 
-nếu hợp đồng dùng cờ số nguyên 0/1. Hãy kiểm thử token thực tế mà hệ thống gửi và không dựa vào việc mọi biểu diễn số đều được chuyển đổi như nhau.
+if the contract uses 0/1 integer flags. Test the actual token sent by the system and do not assume all numeric representations convert identically.
 
-### 3.2. Boolean primitive và Boolean wrapper
+### 3.2. Primitive boolean and Boolean wrapper
 
-Java có hai kiểu thường dùng:
+Java has two commonly used types:
 
-| Kiểu | Có thể nhận null? | Giá trị mặc định khi field không được gán |
+| Type | Can hold null? | Default value when field is unassigned |
 |---|---|---|
-| `boolean` | Không | `false` |
-| `Boolean` | Có | `null` |
+| `boolean` | No | `false` |
+| `Boolean` | Yes | `null` |
 
-Ví dụ:
+Example:
 
 ```java
 public class Request {
@@ -252,15 +252,15 @@ public class Request {
 }
 ```
 
-Nếu JSON không có key `active`, field primitive có thể giữ giá trị mặc định `false`. Nếu JSON không có key `verified`, field wrapper có thể giữ `null`.
+If the JSON omits the `active` key, the primitive field may keep its default value `false`. If the JSON omits the `verified` key, the wrapper field may remain `null`.
 
-Khi JSON có key với giá trị `null`, cách xử lý lại là một trường hợp riêng. Với primitive, Jackson có thể chuyển thành giá trị mặc định hoặc báo lỗi tùy feature; với wrapper, giá trị null có thể được giữ lại.
+When JSON contains the key with a `null` value, handling is a separate case. For primitives, Jackson may convert it to the default value or throw an error depending on features; for wrappers, the null value can be preserved.
 
-Nếu ứng dụng cần phân biệt rõ ba trạng thái "không gửi", "gửi false" và "gửi true", kiểu `Boolean` thường phù hợp hơn `boolean`, nhưng vẫn cần quy định riêng cách xử lý null.
+If the application needs to distinguish clearly among "not sent", "sent false", and "sent true", `Boolean` is generally more suitable than `boolean`, though null handling must still be specified.
 
-## 4. Phân biệt JSON number với chuỗi chứa chữ số
+## 4. Distinguishing JSON Numbers from Digit-Containing Strings
 
-Hai payload sau không giống nhau:
+The following two payloads are not the same:
 
 ```json
 {"enabled": 1}
@@ -270,11 +270,11 @@ Hai payload sau không giống nhau:
 {"enabled": "1"}
 ```
 
-Trường hợp đầu là JSON integer token. Trường hợp sau là JSON string token chứa ký tự `1`.
+The first case is a JSON integer token. The second case is a JSON string token containing the character `1`.
 
-Jackson có các đường coercion khác nhau cho từng input shape. Với một số cấu hình scalar coercion, chuỗi `"true"`, `"false"`, `"1"` hoặc `"0"` có thể được chuyển thành Boolean. Nhưng không nên xem tất cả các dạng này là hợp đồng ổn định nếu chưa quy định rõ phiên bản và cấu hình mapper.
+Jackson has different coercion paths for each input shape. Under some scalar coercion configurations, strings `"true"`, `"false"`, `"1"`, or `"0"` may convert to Boolean. However, do not treat all these forms as a stable contract without explicitly specifying the version and mapper configuration.
 
-Đối với API mới, nên yêu cầu boolean JSON thực sự:
+For new APIs, require actual JSON booleans:
 
 ```json
 {
@@ -282,15 +282,15 @@ Jackson có các đường coercion khác nhau cho từng input shape. Với m�
 }
 ```
 
-Nếu phải tích hợp với hệ thống legacy gửi `0`/`1`, hãy định nghĩa rõ mapping và chỉ chấp nhận các giá trị được phép.
+If integrating with a legacy system sending `0`/`1`, explicitly define the mapping and accept only the allowed values.
 
-## 5. Vì sao coercion tự động có thể nguy hiểm?
+## 5. Why Automatic Coercion Can Be Dangerous
 
-Coercion giúp tương thích với dữ liệu không đồng nhất, nhưng cũng có thể che giấu lỗi từ phía client.
+Coercion aids compatibility with inconsistent data, but it can also hide client-side errors.
 
-### 5.1. Che giấu sai kiểu trong hợp đồng
+### 5.1. Masking type mismatches in the contract
 
-Giả sử API yêu cầu:
+Suppose an API expects:
 
 ```json
 {
@@ -298,7 +298,7 @@ Giả sử API yêu cầu:
 }
 ```
 
-Nhưng client gửi:
+Yet the client sends:
 
 ```json
 {
@@ -306,27 +306,27 @@ Nhưng client gửi:
 }
 ```
 
-Nếu mapper tự chuyển số thành chuỗi, request vẫn có thể được xử lý. Client không nhận ra rằng mình đang gửi sai kiểu theo hợp đồng.
+If the mapper automatically converts the number to a string, the request may still succeed. The client never realizes it is sending the wrong type per the contract.
 
-### 5.2. Làm mất ý nghĩa hoặc định dạng
+### 5.2. Losing meaning or formatting
 
-Mã định danh, số điện thoại, mã vùng và mã sản phẩm có thể có số 0 đầu hoặc định dạng riêng. Chuyển number sang String không khôi phục được các ký tự đã mất.
+Identifiers, phone numbers, area codes, and product codes may have leading zeros or special formatting. Converting a number to a String cannot restore lost characters.
 
-### 5.3. Boolean từ số không rõ ý nghĩa nghiệp vụ
+### 5.3. Booleans from numbers lacking clear business meaning
 
-Nếu hệ thống chấp nhận mọi số khác 0 là true, giá trị `2`, `-1` hoặc `99` có thể bị hiểu thành cùng một trạng thái. Điều đó có thể che giấu dữ liệu lỗi hoặc lỗi mapping từ hệ thống nguồn.
+If the system accepts any non-zero number as true, values like `2`, `-1`, or `99` may be interpreted as the same state. That can conceal corrupted data or mapping bugs from the source system.
 
-Nếu hợp đồng chỉ cho phép 0 và 1, cần kiểm tra chính xác hai giá trị này thay vì chấp nhận quy tắc "khác 0 là true".
+If the contract allows only 0 and 1, validate exactly those two values rather than accepting a "non-zero is true" rule.
 
-### 5.4. Đầu ra có thể khác kiểu đầu vào
+### 5.4. Output may differ in type from input
 
-Một số được đọc vào String và serialize lại sẽ thành chuỗi có dấu ngoặc kép. Một số nguyên được đọc vào Boolean và serialize lại sẽ thành `true` hoặc `false`. Vì vậy, không nên mặc định rằng đọc rồi ghi JSON sẽ bảo toàn nguyên vẹn kiểu token ban đầu.
+A number read into a String and re-serialized becomes a quoted string. An integer read into a Boolean and re-serialized becomes `true` or `false`. Therefore, do not assume reading and writing JSON preserves the original token types intact.
 
-## 6. Cấu hình strict coercion trong Jackson 2.12+
+## 6. Configuring Strict Coercion in Jackson 2.12+
 
-Từ Jackson 2.12, hệ thống coercion configuration cho phép kiểm soát chuyển đổi theo kiểu logic và hình dạng input. Đây là cách rõ ràng để từ chối number khi đích là String hoặc Boolean.
+Starting in Jackson 2.12, the coercion configuration system allows controlling conversions by logical type and input shape. This is a clear way to reject numbers when the target is String or Boolean.
 
-Ví dụ cấu hình mapper:
+Example mapper configuration:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -337,30 +337,30 @@ import com.fasterxml.jackson.databind.type.LogicalType;
 
 ObjectMapper mapper = JsonMapper.builder().build();
 
-// Không chấp nhận JSON integer/float cho thuộc tính String.
+// Reject JSON integer/float for String properties.
 mapper.coercionConfigFor(LogicalType.Textual)
     .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 
-// Chỉ nhận boolean đúng kiểu JSON cho thuộc tính Boolean.
+// Accept only true JSON booleans for Boolean properties.
 mapper.coercionConfigFor(LogicalType.Boolean)
     .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ```
 
-Sau cấu hình:
+After configuration:
 
-- `{"code": 123}` vào thuộc tính String sẽ bị từ chối.
-- `{"enabled": 1}` vào thuộc tính Boolean sẽ bị từ chối.
-- `{"enabled": "true"}` cũng bị từ chối vì input là string.
-- `{"enabled": true}` vẫn được chấp nhận vì JSON token đã là boolean.
+- `{"code": 123}` for a String property will be rejected.
+- `{"enabled": 1}` for a Boolean property will be rejected.
+- `{"enabled": "true"}` will also be rejected because the input is a string.
+- `{"enabled": true}` is still accepted because the JSON token is already boolean.
 
-Coercion config ở trên áp dụng theo logical type, nên ảnh hưởng tới các thuộc tính tương ứng được mapper xử lý. Nếu chỉ một field cần quy tắc khác biệt, cân nhắc custom deserializer hoặc một DTO đầu vào riêng để giới hạn phạm vi chính sách.
+The coercion config above applies by logical type, so it affects corresponding properties handled by the mapper. If only a single field needs a different rule, consider a custom deserializer or a separate input DTO to limit the policy scope.
 
-### 6.1. Strict coercion chỉ cho String, vẫn cho phép boolean string
+### 6.1. Strict coercion only for numbers, still allowing boolean strings
 
-Nếu API muốn từ chối số vào Boolean nhưng vẫn chấp nhận `"true"` và `"false"` dưới dạng string, chỉ cấu hình các input shape số:
+If the API wants to reject numbers into Boolean while still accepting `"true"` and `"false"` as strings, configure only the numeric input shapes:
 
 ```java
 mapper.coercionConfigFor(LogicalType.Boolean)
@@ -368,23 +368,23 @@ mapper.coercionConfigFor(LogicalType.Boolean)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 ```
 
-Cấu hình này thể hiện chính sách hẹp hơn. Cần test cả token number lẫn token string vì chúng là hai input shape khác nhau.
+This configuration expresses a narrower policy. Test both number tokens and string tokens since they are two different input shapes.
 
-### 6.2. Phiên bản cũ hơn
+### 6.2. Older versions
 
-Coercion configuration theo `LogicalType` có từ Jackson 2.12. Nếu ứng dụng dùng phiên bản cũ hơn, API này có thể không có sẵn. Khi đó có thể:
+Coercion configuration by `LogicalType` arrived in Jackson 2.12. If the application uses an older version, this API may not be available. In that case, you can:
 
-- Nâng Jackson lên một phiên bản phù hợp với framework.
-- Dùng custom deserializer cho kiểu hoặc field cần kiểm soát.
-- Nhận giá trị vào DTO trung gian có kiểu phù hợp rồi xác thực/chuyển đổi tường minh ở tầng mapping.
+- Upgrade Jackson to a version compatible with the framework.
+- Use a custom deserializer for the type or field requiring control.
+- Receive the value in an intermediate DTO with the appropriate type, then validate and convert explicitly at the mapping layer.
 
-Không nên nâng riêng một module Jackson mà không kiểm tra version alignment với Core, Databind và framework đang quản lý dependency.
+Do not upgrade a single Jackson module independently without checking version alignment across Core, Databind, and the framework managing dependencies.
 
-## 7. Chuyển đổi tường minh cho cờ số 0/1
+## 7. Explicit Conversion for 0/1 Numeric Flags
 
-Nếu hệ thống nguồn bắt buộc gửi số nguyên 0 hoặc 1, có thể nhận vào kiểu số nguyên rồi tự chuyển đổi sau khi xác thực.
+If a source system is required to send integers 0 or 1, receive them as an integer type and convert explicitly after validation.
 
-DTO đầu vào:
+Input DTO:
 
 ```java
 public class LegacyFeatureRequest {
@@ -400,7 +400,7 @@ public class LegacyFeatureRequest {
 }
 ```
 
-Mapper nghiệp vụ:
+Business mapper:
 
 ```java
 public boolean toBooleanFlag(Integer value) {
@@ -418,20 +418,20 @@ public boolean toBooleanFlag(Integer value) {
 }
 ```
 
-Cách làm này có lợi ích:
+This approach provides benefits:
 
-- Chỉ chấp nhận hai giá trị đã định nghĩa.
-- Không vô tình hiểu `2` hoặc `-1` là true.
-- Có thể trả lỗi validation cụ thể.
-- Quy tắc legacy nằm ở ranh giới tích hợp, không lan vào domain model.
+- Accepts only the two defined values.
+- Does not accidentally treat `2` or `-1` as true.
+- Can return specific validation errors.
+- Keeps legacy rules at the integration boundary rather than leaking into the domain model.
 
-Nếu field là số thập phân hoặc dữ liệu có thể đến dưới dạng string, hãy xác định riêng có cho phép các dạng đó không. Đừng âm thầm parse mọi kiểu về số nguyên.
+If the field is a decimal number or data can arrive as a string, decide explicitly whether those forms are allowed. Do not silently parse arbitrary types into integers.
 
-## 8. Dùng custom deserializer khi cần quy tắc riêng
+## 8. Using a Custom Deserializer for Custom Rules
 
-Nếu API cần nhận nhiều dạng nhưng muốn kiểm soát chính xác, có thể viết deserializer riêng.
+If the API needs to accept multiple shapes while maintaining precise control, you can write a custom deserializer.
 
-Ví dụ chỉ nhận JSON boolean hoặc integer 0/1:
+Example accepting only JSON booleans or integers 0/1:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -484,7 +484,7 @@ public class StrictBooleanDeserializer
 }
 ```
 
-Gắn deserializer vào field:
+Attach the deserializer to the field:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -503,13 +503,13 @@ public class FeatureRequest {
 }
 ```
 
-Trong ví dụ này, JSON boolean và integer 0/1 được chấp nhận. Số nguyên khác, số thập phân và string đều bị từ chối. Nếu field bắt buộc, cần kiểm tra thêm trường hợp key bị thiếu; `getNullValue` ở trên chỉ mô tả cách xử lý token null, không tự biến một property bị thiếu thành lỗi.
+In this example, JSON booleans and integers 0/1 are accepted. Other integers, decimal numbers, and strings are rejected. If the field is required, also check for a missing key; `getNullValue` above only specifies how a null token is handled and does not turn a missing property into an error.
 
-Custom deserializer phù hợp khi quy tắc chỉ áp dụng cho một field hoặc một kiểu domain cụ thể. Với chính sách chung cho mọi String/Boolean, coercion configuration thường dễ quản lý hơn.
+A custom deserializer is suitable when rules apply to a single field or domain type. For general policies across all Strings/Booleans, coercion configuration is usually easier to manage.
 
-## 9. Kiểm tra token trước khi ánh xạ bằng JsonNode
+## 9. Inspecting Tokens Before Mapping with JsonNode
 
-Khi cấu trúc JSON thay đổi giữa các nguồn hoặc cần báo lỗi cụ thể theo kiểu token, có thể đọc thành `JsonNode` trước:
+When JSON structure varies across sources or token-specific error messages are needed, you can read into a `JsonNode` first:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -532,13 +532,13 @@ if (enabledNode.isBoolean()) {
 }
 ```
 
-Cách này cho phép phân biệt rõ token boolean, integer, float, string, null và missing. Đổi lại, ứng dụng phải tự quản lý việc kiểm tra và ánh xạ các trường. Với DTO ổn định, deserializer hoặc coercion config thường gọn hơn.
+This approach clearly distinguishes boolean, integer, float, string, null, and missing tokens. The trade-off is that the application must manage field checks and mapping manually. For stable DTOs, a deserializer or coercion config is usually cleaner.
 
-## 10. Kiểm thử các trường hợp coercion
+## 10. Testing Coercion Cases
 
-Nên kiểm tra không chỉ payload hợp lệ mà cả những kiểu token không được phép.
+Verify not only valid payloads, but also disallowed token types.
 
-Ví dụ với cấu hình strict coercion ở mục 6:
+Example with the strict coercion configuration in section 6:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -611,28 +611,27 @@ class ScalarCoercionTest {
 }
 ```
 
-Trong test hoàn chỉnh, `createStrictMapper()` cần trả về mapper đã cấu hình coercion như mục 6. Có thể bổ sung test cho float, chuỗi `"1"`, null và property bị thiếu để bảo đảm chính sách được thực thi nhất quán.
+In a complete test, `createStrictMapper()` must return the mapper configured with coercion as shown in section 6. Additional tests can be added for floats, the string `"1"`, null, and missing properties to ensure the policy is enforced consistently.
 
-## 11. Chọn chính sách theo hợp đồng API
+## 11. Choosing Policies Based on API Contract
 
-| Nhu cầu | Cách xử lý phù hợp |
+| Requirement | Appropriate approach |
 |---|---|
-| Mã định danh phải là chuỗi | Yêu cầu JSON string và từ chối number-to-string |
-| Số lượng, giá tiền là số | Dùng kiểu số phù hợp; không đổi sang String chỉ để nhận dữ liệu dễ hơn |
-| Cờ trạng thái theo JSON chuẩn | Dùng `true`/`false` và từ chối numeric coercion |
-| Hệ thống cũ gửi cờ 0/1 | Nhận Integer, xác thực chỉ 0/1, rồi chuyển thành Boolean |
-| Chỉ một field có quy tắc đặc biệt | Dùng custom deserializer hoặc DTO trung gian |
-| Toàn ứng dụng cần strict typing | Cấu hình coercion theo logical type và kiểm thử contract |
+| Identifiers must be strings | Require JSON strings and reject number-to-string |
+| Quantities and prices are numbers | Use an appropriate numeric type; do not switch to String just to accept data more easily |
+| Standard JSON status flags | Use `true`/`false` and reject numeric coercion |
+| Legacy system sends 0/1 flags | Receive Integer, validate strictly 0/1, then convert to Boolean |
+| Only one field has special rules | Use a custom deserializer or intermediate DTO |
+| Entire application needs strict typing | Configure coercion by logical type and run contract tests |
 
-Nguyên tắc nên áp dụng là kiểu Java của DTO phản ánh đúng ý nghĩa dữ liệu. `String` dành cho văn bản hoặc định danh; `Boolean` dành cho trạng thái hai giá trị; kiểu số dành cho đại lượng có thể tính toán. Nếu một nguồn legacy gửi kiểu khác, chuyển đổi tại ranh giới tích hợp và xác thực rõ ràng.
+The guiding principle is that the DTO's Java type should reflect the true semantics of the data. `String` is for text or identifiers; `Boolean` is for two-state flags; numeric types are for computable quantities. If a legacy source sends a different type, convert at the integration boundary and validate explicitly.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- JSON number `123` khác JSON string `"123"`; dấu ngoặc kép quyết định kiểu token.
-- Jackson có thể chuyển number vào String; khi serialize lại, property String sẽ được ghi thành JSON string.
-- Một số cấu hình Jackson cho phép integer coercion sang Boolean, thường dùng quy ước 0=false và 1=true; không nên dựa vào coercion rộng cho hợp đồng mới.
-- Phân biệt integer token với float token và numeric token với string chứa chữ số.
-- Từ Jackson 2.12, dùng `CoercionConfig` để từ chối input shape không mong muốn theo logical type.
-- Nếu hệ thống legacy gửi 0/1, nhận số nguyên và xác thực chính xác hai giá trị trước khi chuyển đổi.
-- Phân biệt field bị thiếu, null và giá trị false; dùng `Boolean` khi cần biểu diễn trạng thái chưa được cung cấp.
-
+- JSON number `123` differs from JSON string `"123"`; quotation marks determine the token type.
+- Jackson can convert numbers into String; when re-serialized, a String property will be written as a JSON string.
+- Some Jackson configurations allow integer coercion to Boolean, typically using 0=false and 1=true; do not rely on broad coercion for new contracts.
+- Distinguish integer tokens from float tokens and numeric tokens from digit-containing strings.
+- From Jackson 2.12, use `CoercionConfig` to reject unwanted input shapes by logical type.
+- If a legacy system sends 0/1, receive an integer and validate those exact two values before converting.
+- Distinguish missing fields, null, and false values; use `Boolean` when an unprovided state needs to be represented.

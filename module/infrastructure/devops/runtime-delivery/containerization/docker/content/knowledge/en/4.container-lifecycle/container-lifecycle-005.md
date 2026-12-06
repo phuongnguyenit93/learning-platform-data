@@ -1,25 +1,25 @@
-# Dừng, khởi động lại và kết thúc cưỡng bức container
+# Stopping, Restarting, and Force-Terminating Containers
 
-Một container có thể đang phục vụ lưu lượng, đang tạm dừng, đã kết thúc hoặc đang được Docker khởi động lại theo chính sách. Khi cần bảo trì, phát hành phiên bản mới hoặc xử lý sự cố, việc chọn đúng thao tác **dừng (`stop`), chạy lại (`start`/`restart`) hay kết thúc cưỡng bức (`kill`)** quyết định ứng dụng có kịp đóng kết nối, hoàn tất công việc và lưu dữ liệu hay không.
+A container may be serving traffic, paused, exited, or being restarted by Docker according to a policy. When performing maintenance, releasing a new version, or handling incidents, choosing the right operation—**stop (`stop`), start/restart (`start`/`restart`), or force-terminate (`kill`)**—determines whether the application has time to close connections, finish work, and persist data.
 
-Bài học thuộc chương **Vòng đời container** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nó nối kiến thức về Docker Engine, image, container, network và volume với kỹ năng triển khai an toàn, kiểm soát tài nguyên, quan sát hệ thống và khắc phục lỗi. Trọng tâm là vòng đời **container do Docker Engine quản lý**, nhất là Linux container; các tín hiệu hệ điều hành và timeout có thể khác trên Windows containers hoặc runtime khác.
+This lesson belongs to the **Container Lifecycle** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. It bridges knowledge of Docker Engine, images, containers, networks, and volumes with safe deployment practices, resource control, system observability, and troubleshooting. The focus is on the lifecycle of **containers managed by Docker Engine**, especially Linux containers; OS signals and timeouts may differ on Windows containers or other runtimes.
 
-## 1. Hiểu đúng trạng thái và vòng đời container
+## 1. Understanding Container State and Lifecycle Correctly
 
-**Image** là khuôn mẫu dùng để tạo container. **Container** là thực thể có ID, cấu hình chạy, lớp filesystem ghi được, các mount, network và trạng thái. Docker tạo container khi `docker create` hoặc `docker run` được gọi; dừng một container không đồng nghĩa xóa đối tượng container đó.
+An **image** is a template used to create containers. A **container** is an instance with an ID, runtime configuration, writable filesystem layer, mounts, networks, and state. Docker creates a container when `docker create` or `docker run` is called; stopping a container does not mean deleting that container object.
 
-Các trạng thái thường thấy khi kiểm tra bằng `docker ps -a` và `docker inspect` gồm:
+Common states observed via `docker ps -a` and `docker inspect` include:
 
-| Trạng thái | Ý nghĩa thường gặp | Hướng xử lý |
+| State | Common meaning | Action to take |
 | --- | --- | --- |
-| `created` | Container đã được tạo nhưng tiến trình chính chưa chạy | Dùng `docker start` để chạy |
-| `running` | Tiến trình chính của container đang chạy | Quan sát, `stop`, `restart` hoặc gửi signal nếu cần |
-| `paused` | Tiến trình đang bị tạm đóng băng bằng cơ chế runtime/cgroup | Dùng `docker unpause` trước khi tiếp tục xử lý thông thường |
-| `restarting` | Docker đang thực hiện việc khởi động lại theo cơ chế quản lý của nó | Kiểm tra exit code, log và restart policy |
-| `exited` | Tiến trình chính đã kết thúc và container hiện không chạy | Xem lý do, `start` lại hoặc `rm` nếu không cần |
-| `dead` | Trạng thái lỗi còn tồn đọng khiến Docker chưa dọn dẹp hoàn chỉnh | Điều tra daemon/runtime và thử quy trình khôi phục phù hợp |
+| `created` | Container has been created, but the main process has not run | Use `docker start` to launch it |
+| `running` | The container's main process is running | Observe, `stop`, `restart`, or send signals if needed |
+| `paused` | Processes are temporarily frozen by the runtime/cgroup mechanism | Use `docker unpause` before resuming normal handling |
+| `restarting` | Docker is executing a restart under its management mechanism | Check exit code, logs, and restart policy |
+| `exited` | Main process has terminated and the container is currently not running | Inspect reason, `start` again, or `rm` if unneeded |
+| `dead` | Residual error state where Docker has not fully cleaned up the container | Investigate daemon/runtime and follow appropriate recovery steps |
 
-Trạng thái `running` chỉ nói tiến trình chính còn hoạt động; nó **không đảm bảo ứng dụng khỏe mạnh**. Nếu có healthcheck, trường `State.Health.Status` (ví dụ `healthy`, `unhealthy`, `starting`) thể hiện lớp trạng thái khác và không tự động quyết định vòng đời container trong Docker Engine độc lập.
+The `running` state only indicates the main process is alive; it **does not guarantee the application is healthy**. If a healthcheck exists, `State.Health.Status` (e.g., `healthy`, `unhealthy`, `starting`) reflects a separate layer of status and does not automatically drive container lifecycle transitions in standalone Docker Engine.
 
 ```mermaid
 stateDiagram-v2
@@ -27,84 +27,84 @@ stateDiagram-v2
     Created --> Running: docker start
     Running --> Exited: stop / kill / process exit
     Exited --> Running: docker start
-    Running --> Running: docker restart\n(dừng rồi chạy cùng container)
+    Running --> Running: docker restart\n(stop then run same container)
     Running --> Paused: docker pause
     Paused --> Running: docker unpause
     Exited --> [*]: docker rm
 ```
 
-Sơ đồ khái quát các chuyển trạng thái chính; `docker run` là thao tác tạo rồi chạy, còn `docker restart` có thể khởi động cả container đã dừng. Docker cũng có các trạng thái chuyển tiếp và lỗi không thể hiện hết trên sơ đồ.
+The diagram outlines the main transitions; `docker run` combines create and start, while `docker restart` can also start a stopped container. Docker also has transitional and error states not all depicted here.
 
-### Những lệnh dễ nhầm
+### Frequently Confused Commands
 
-| Lệnh | Tác dụng | Có xóa container? | Có tạo container mới? |
+| Command | Effect | Deletes container? | Creates new container? |
 | --- | --- | --- | --- |
-| `docker create IMAGE` | Tạo container chưa chạy | Không | Có |
-| `docker run IMAGE` | Tạo và khởi động container mới | Không (trừ khi thêm `--rm` sau khi kết thúc) | Có |
-| `docker stop CONTAINER` | Yêu cầu dừng có thời gian chờ | Không | Không |
-| `docker start CONTAINER` | Chạy container đã có và đang dừng | Không | Không |
-| `docker restart CONTAINER` | Dừng và chạy lại container hiện có; cũng có thể start container đang dừng | Không | Không |
-| `docker kill CONTAINER` | Gửi signal đến tiến trình chính; mặc định là `SIGKILL` trên Linux | Không | Không |
-| `docker pause CONTAINER` | Đóng băng tiến trình khi container đang chạy | Không | Không |
-| `docker rm CONTAINER` | Xóa đối tượng container đã dừng | Có | Không |
-| `docker rm -f CONTAINER` | Buộc kết thúc container đang chạy và xóa | Có | Không |
+| `docker create IMAGE` | Creates a container without running it | No | Yes |
+| `docker run IMAGE` | Creates and starts a new container | No (unless `--rm` is added, after exit) | Yes |
+| `docker stop CONTAINER` | Requests stop with a grace timeout | No | No |
+| `docker start CONTAINER` | Runs an existing stopped container | No | No |
+| `docker restart CONTAINER` | Stops and restarts an existing container; can also start a stopped one | No | No |
+| `docker kill CONTAINER` | Sends a signal to the main process; defaults to `SIGKILL` on Linux | No | No |
+| `docker pause CONTAINER` | Freezes processes while container is running | No | No |
+| `docker rm CONTAINER` | Removes a stopped container object | Yes | No |
+| `docker rm -f CONTAINER` | Force-terminates a running container and removes it | Yes | No |
 
-Điểm cốt lõi: **`restart` không phải `recreate`**. Khởi động lại cùng container giữ ID và phần lớn cấu hình đã được gán khi tạo. Nếu build lại image hoặc đổi cấu hình chạy, cần xem xét tạo lại container theo quy trình phát hành.
+Core takeaway: **`restart` is not `recreate`**. Restarting the same container preserves its ID and most configuration assigned at creation. If you rebuild the image or change runtime configuration, consider recreating the container according to your release workflow.
 
-## 2. `docker stop`: dừng có thời gian để ứng dụng dọn dẹp
+## 2. `docker stop`: Stopping with Time for Cleanup
 
-Ví dụ:
+Example:
 
 ```bash
 docker stop my-api
 ```
 
-Trong Docker Engine dành cho Linux, luồng dừng thông thường:
+In Docker Engine for Linux, the normal stop flow is:
 
-1. Docker gửi **stop signal** đến tiến trình chính của container (PID 1 trong PID namespace riêng). Mặc định thường là `SIGTERM`; tín hiệu này có thể được thay đổi qua `STOPSIGNAL` trong Dockerfile hoặc `--stop-signal` khi tạo container.
-2. Docker chờ tối đa khoảng thời gian cho phép để ứng dụng tự kết thúc.
-3. Nếu tiến trình chính vẫn chưa thoát sau khi hết hạn, Docker thực hiện kết thúc cưỡng bức, thường bằng `SIGKILL` trên Linux.
-4. Container chuyển sang trạng thái kết thúc; Docker ghi nhận exit code và thông tin trạng thái.
+1. Docker sends the **stop signal** to the container's main process (PID 1 in its isolated PID namespace). By default this is usually `SIGTERM`; it can be changed via `STOPSIGNAL` in the Dockerfile or `--stop-signal` when creating the container.
+2. Docker waits up to the configured grace period for the application to exit on its own.
+3. If the main process has not exited once the timeout expires, Docker forces termination, usually via `SIGKILL` on Linux.
+4. The container transitions to a stopped state; Docker records the exit code and state metadata.
 
 ```mermaid
 sequenceDiagram
-    participant Operator as Người vận hành
+    participant Operator as Operator
     participant Engine as Docker Engine
-    participant App as Tiến trình chính (PID 1)
+    participant App as Main process (PID 1)
     Operator->>Engine: docker stop my-api
-    Engine->>App: Stop signal (thường SIGTERM)
-    alt Ứng dụng dọn dẹp và thoát kịp thời
+    Engine->>App: Stop signal (usually SIGTERM)
+    alt App cleans up and exits in time
         App-->>Engine: Exit code
-        Engine-->>Operator: Container đã dừng
-    else Hết thời gian chờ
-        Engine->>App: Buộc kết thúc (thường SIGKILL)
-        Engine-->>Operator: Container đã dừng cưỡng bức
+        Engine-->>Operator: Container stopped
+    else Timeout expires
+        Engine->>App: Force terminate (usually SIGKILL)
+        Engine-->>Operator: Container force-stopped
     end
 ```
 
-Thời gian chờ mặc định của `docker stop` phụ thuộc nền tảng và cấu hình. Trên Linux thường là **10 giây**; Windows containers có thể có mặc định khác, thường **30 giây**. Nên đặt timeout rõ khi thời gian dọn dẹp có ý nghĩa với hệ thống.
+The default wait time for `docker stop` depends on the platform and configuration. On Linux it is typically **10 seconds**; Windows containers may have a different default, often **30 seconds**. Set an explicit timeout whenever cleanup duration matters to your system.
 
 ```bash
-# Cho ứng dụng tối đa 30 giây để đóng công việc
+# Give the application up to 30 seconds to wrap up work
 docker stop --timeout 30 my-api
 
-# Cách viết ngắn tương đương
+# Equivalent shorthand
 docker stop -t 30 my-api
 ```
 
-`--timeout` là **thời gian chờ trước khi dùng cơ chế cưỡng bức**, không phải hẹn giờ để container chỉ dừng sau đủ 30 giây. Nếu tiến trình thoát trong 1 giây, lệnh sẽ hoàn tất sớm. Ở Docker CLI hỗ trợ, giá trị `-1` có thể dùng để chờ vô hạn, nhưng có nguy cơ khiến thao tác bị treo nếu ứng dụng không bao giờ thoát.
+`--timeout` is the **wait duration before using forced termination**, not a delay timer forcing the container to wait a full 30 seconds. If the process exits in 1 second, the command finishes early. On Docker CLI versions supporting it, `-1` waits indefinitely, though this risks hanging the operation if the application never exits.
 
-Với ứng dụng HTTP, một quá trình dừng êm thường gồm: ngừng nhận request mới, cho request đang xử lý thời gian hoàn tất, đóng listener, ngừng worker, flush buffer/log cần thiết và giải phóng kết nối. Các thao tác này **phải được ứng dụng triển khai**; Docker chỉ gửi signal và chờ.
+For an HTTP application, a graceful shutdown typically includes: stopping acceptance of new requests, allowing in-flight requests time to finish, closing listeners, stopping workers, flushing necessary buffers/logs, and releasing connections. These actions **must be implemented by the application**; Docker only sends the signal and waits.
 
-### Tín hiệu dừng có thể tùy chỉnh
+### Custom stop signals
 
-Dockerfile có thể khai báo:
+A Dockerfile can declare:
 
 ```dockerfile
 STOPSIGNAL SIGTERM
 ```
 
-Khi tạo container, có thể chọn signal khác nếu ứng dụng thật sự thiết kế để xử lý:
+At container creation, you can specify another signal if the application is genuinely designed to handle it:
 
 ```bash
 docker run -d \
@@ -114,191 +114,191 @@ docker run -d \
   my-api-image:1.0
 ```
 
-`--stop-signal` và `--stop-timeout` là cấu hình gắn với container khi tạo. Cần xác minh signal ứng dụng hỗ trợ; dùng một tên signal bất kỳ không làm ứng dụng tự biết cách shutdown êm.
+`--stop-signal` and `--stop-timeout` are settings bound to the container at creation time. Verify which signal the application handles; specifying an arbitrary signal name does not automatically teach the application how to shut down gracefully.
 
-### Vì sao PID 1 đặc biệt quan trọng?
+### Why PID 1 matters so much
 
-Trong container Linux thông dụng có PID namespace riêng, Docker gửi stop signal đến **tiến trình chính**, thường mang PID 1 bên trong container. Nếu Dockerfile dùng **exec form**:
+In typical Linux containers with their own PID namespace, Docker sends the stop signal to the **main process**, usually PID 1 inside the container. If the Dockerfile uses **exec form**:
 
 ```dockerfile
 CMD ["node", "server.js"]
 ```
 
-thì tiến trình Node.js thường là tiến trình chính và nhận signal trực tiếp. Với **shell form**:
+then the Node.js process is typically the main process and receives the signal directly. With **shell form**:
 
 ```dockerfile
 CMD node server.js
 ```
 
-Docker có thể khởi chạy `/bin/sh -c ...` làm tiến trình chính; shell không phải lúc nào cũng chuyển tiếp signal đến tiến trình con. Vì vậy, việc nhận `SIGTERM` và dọn dẹp có thể không diễn ra như mong đợi.
+Docker may launch `/bin/sh -c ...` as the main process; shells do not always forward signals to child processes. Consequently, receiving `SIGTERM` and cleaning up may not occur as expected.
 
-Nếu cần script khởi động, một cách thường gặp là dùng `exec` để shell nhường vị trí cho tiến trình ứng dụng:
+If a startup script is required, a common pattern is using `exec` so the shell hands over its slot to the application process:
 
 ```sh
 #!/bin/sh
 set -e
 
-# Chuẩn bị cấu hình hoặc dữ liệu cần thiết...
+# Prepare required configs or data...
 exec node server.js
 ```
 
-Những ứng dụng tự tạo nhiều tiến trình con còn cần xử lý reaping/zombie và chuyển tiếp tín hiệu. Với trường hợp phù hợp, `docker run --init` bổ sung một tiến trình init nhỏ để hỗ trợ chuyển tiếp tín hiệu và thu gom tiến trình con.
+Applications that spawn multiple child processes also need zombie reaping and signal forwarding. Where appropriate, `docker run --init` adds a tiny init process to handle signal forwarding and child reaping.
 
-## 3. `docker start` và `docker restart`: chạy lại cùng container
+## 3. `docker start` and `docker restart`: Re-running the Same Container
 
-**`docker start`** dùng khi container đã tồn tại và đang ở trạng thái có thể khởi động:
+**`docker start`** is used when a container already exists and is in a startable state:
 
 ```bash
 docker start my-api
 
-# Xem các container đang chạy và đã dừng
+# View running and stopped containers
 docker ps -a
 ```
 
-Lệnh này dùng lại **ID container, cấu hình khởi tạo, mount, cổng và lớp ghi** hiện có. Tiến trình mới bắt đầu theo `ENTRYPOINT`/`CMD` đã gắn với container khi tạo. Một volume được mount vẫn có vòng đời riêng; dữ liệu trên volume thường còn sau khi container dừng.
+This command reuses the existing **container ID, creation configuration, mounts, ports, and writable layer**. A new process starts per the `ENTRYPOINT`/`CMD` attached when the container was created. Mounted volumes retain their own lifecycle; data on a volume normally persists after the container stops.
 
-**`docker restart`** có thể được dùng để làm mới tiến trình ứng dụng, ví dụ sau khi dịch vụ rơi vào trạng thái không đáp ứng hoặc khi cần đóng và mở lại kết nối:
+**`docker restart`** can refresh an application process, for example after a service becomes unresponsive or when connections need to be closed and reopened:
 
 ```bash
 docker restart my-api
 
-# Đặt thời gian chờ cho giai đoạn dừng
+# Set timeout for the stop phase
 docker restart --timeout 25 my-api
 ```
 
-Với container đang chạy, Docker thực hiện dừng rồi khởi động lại **chính container đó**; không phải tạo ID mới. Với container đã dừng, Docker có thể khởi động nó. Lệnh chỉ đảm bảo thao tác của Docker hoàn tất theo điều kiện của Engine, **không chứng minh API đã sẵn sàng nhận traffic**. Cần kiểm tra log, healthcheck hoặc endpoint readiness theo đặc tính ứng dụng.
+For a running container, Docker stops and then starts **that exact container**; it does not assign a new ID. For a stopped container, Docker can start it. The command only guarantees Docker's operation completed under Engine rules—**it does not prove the API is ready for traffic**. Verify logs, healthchecks, or readiness endpoints according to application characteristics.
 
-### Restart không cập nhật image hay cấu hình mới
+### Restart does not apply a new image or new configuration
 
-Giả sử `my-api` được tạo từ image `my-api-image:1.0`. Sau đó CI build image mới và gắn lại cùng tag `my-api-image:1.0`. Lệnh:
+Suppose `my-api` was created from `my-api-image:1.0`. Later, CI builds a new image and re-tags it with the same `my-api-image:1.0`. Running:
 
 ```bash
 docker restart my-api
 ```
 
-vẫn khởi động container cũ với nội dung image đã dùng khi tạo container đó, cùng cấu hình khi tạo. Docker **không tự thay thế filesystem và metadata của container theo tag vừa đổi**.
+still starts the old container with the image contents used when that container was created, along with its creation-time config. Docker **does not automatically swap the container's filesystem and metadata just because a tag changed**.
 
-Để dùng image/bản cấu hình mới, cần **tạo container mới** theo chiến lược triển khai phù hợp; trong Compose có thể dùng `docker compose up -d --build` và kiểm tra thay đổi đã khiến service được tạo lại hay chưa, hoặc yêu cầu tạo lại với `--force-recreate` khi có lý do. Trước khi thay container có trạng thái, phải bảo đảm dữ liệu quan trọng nằm ở volume hoặc kho lưu trữ bên ngoài.
+To adopt a new image or configuration, you must **create a new container** following an appropriate deployment strategy; in Compose you can use `docker compose up -d --build` and verify whether changes caused the service to be recreated, or force recreation with `--force-recreate` when warranted. Before replacing a stateful container, ensure critical data lives in a volume or external storage.
 
-### Start/restart và dữ liệu
+### Start/restart and data
 
-| Loại dữ liệu/cấu hình | Sau `docker stop` + `docker start` hoặc `docker restart` | Sau khi xóa container và tạo container mới |
+| Data or config type | After `docker stop` + `docker start` or `docker restart` | After deleting the container and creating a new one |
 | --- | --- | --- |
-| **Lớp ghi của container** | Thường được giữ vì cùng container | Mất khi container cũ bị xóa |
-| **Named volume** | Còn và tiếp tục dùng nếu vẫn mount | Thường còn nếu không xóa volume; phải mount lại đúng volume |
-| **Bind mount** | Dữ liệu ở host vẫn hiện diện, phụ thuộc quyền và đường dẫn | Dữ liệu host vẫn còn, nếu không bị thao tác khác xóa |
-| **Port, env, mount, giới hạn thiết lập khi tạo** | Giữ cấu hình container cũ | Có thể thay đổi ở container mới |
-| **Image dùng khi tạo** | Giữ image/lớp cơ sở gắn với container cũ | Container mới dùng image được chọn tại thời điểm tạo |
+| **Container writable layer** | Usually preserved because it is the same container | Lost when the old container is deleted |
+| **Named volume** | Persists and continues to be used if still mounted | Usually persists unless volume is deleted; must be mounted to the new container |
+| **Bind mount** | Host data remains, subject to permissions and path | Host data remains unless deleted externally |
+| **Ports, env, mounts, limits set at creation** | Retains old container configuration | Can be changed in the new container |
+| **Image used at creation** | Retains base image/layers bound to the old container | New container uses the image selected at creation time |
 
-Không nhầm dữ liệu còn trên lớp ghi của **container cũ** với tính bền vững mong muốn cho production. Dữ liệu cần khôi phục, backup và di chuyển giữa phiên bản nên sử dụng lưu trữ được thiết kế rõ ràng.
+Do not confuse data remaining in an **old container's** writable layer with the durability required for production. Data needing recovery, backup, and migration across releases should use explicitly designed storage.
 
-## 4. `docker kill`: gửi signal và kết thúc cưỡng bức
+## 4. `docker kill`: Sending Signals and Force-Termination
 
-Trong Linux container:
+In Linux containers:
 
 ```bash
 docker kill my-api
 ```
 
-Docker gửi **`SIGKILL` mặc định** đến tiến trình chính. Kernel không cho ứng dụng bắt, bỏ qua hay trì hoãn `SIGKILL`, nên ứng dụng thường không kịp hoàn tất thao tác dọn dẹp như khi nhận `SIGTERM`.
+Docker sends **`SIGKILL` by default** to the main process. The kernel does not allow applications to catch, ignore, or delay `SIGKILL`, so the application typically cannot finish cleanup tasks as it would when receiving `SIGTERM`.
 
-Lệnh `docker kill` thực chất có nghĩa **gửi một signal**, không phải mọi cách gọi đều là cưỡng bức ngay lập tức. Ví dụ:
+The `docker kill` command literally means **send a signal**; not every invocation is an immediate forced kill. For example:
 
 ```bash
-# Gửi SIGTERM bằng docker kill; ứng dụng có thể bắt và xử lý
+# Send SIGTERM via docker kill; the application can catch and handle it
 docker kill --signal SIGTERM my-api
 
-# Yêu cầu kết thúc ngay trên Linux
+# Request immediate termination on Linux
 docker kill --signal SIGKILL my-api
 ```
 
-Nếu gửi `SIGTERM` qua `docker kill`, Docker không tự thực hiện cùng một cơ chế **chờ rồi SIGKILL** như `docker stop`; lệnh gửi signal và tiến trình xử lý theo thiết kế của ứng dụng. Vì vậy, `docker stop` thường thích hợp hơn khi mục đích là dừng có giới hạn thời gian.
+When sending `SIGTERM` via `docker kill`, Docker does not execute the same **wait-then-SIGKILL** sequence as `docker stop`; it sends the signal and the process reacts per application design. Hence, `docker stop` is usually preferable when a time-bounded stop is desired.
 
-**Nên dùng `docker kill` khi nào?** Khi tiến trình không phản hồi với stop signal, bị kẹt và yêu cầu khôi phục nhanh, hoặc khi quy trình xử lý sự cố đã xác nhận phải kết thúc ngay. Trước đó nên lưu log, kiểm tra tiến trình, kết nối và rủi ro mất công việc đang thực thi nếu tình hình cho phép.
+**When should `docker kill` be used?** When a process ignores the stop signal, is wedged and requires rapid recovery, or when incident response procedures confirm immediate termination is required. When circumstances permit, save logs and check processes, connections, and the risk of losing in-flight work beforehand.
 
-### `docker rm -f` khác `docker kill`
+### `docker rm -f` vs. `docker kill`
 
 ```bash
 docker kill my-api
 ```
 
-Kết thúc tiến trình; **đối tượng container thường vẫn tồn tại** để xem log, trạng thái và có thể `start` lại.
+Terminates the process; **the container object generally remains** for viewing logs, inspecting status, and potentially running `start` again.
 
 ```bash
 docker rm -f my-api
 ```
 
-Buộc kết thúc container nếu đang chạy **và xóa đối tượng container**. Hành động này có thể làm mất lớp ghi của container; vì thế không dùng như cách thử đầu tiên nếu cần chẩn đoán hoặc bảo toàn dữ liệu. Named volume không mặc định bị xóa bởi `docker rm -f`; các tùy chọn xóa volume có hệ quả khác và cần kiểm tra riêng.
+Force-terminates the container if running **and removes the container object**. This can discard the container's writable layer; therefore, do not use it as a first resort if diagnostics or data preservation are needed. Named volumes are not removed by default by `docker rm -f`; volume-removal flags carry different consequences and should be checked separately.
 
-Nếu container đã dừng và không còn cần thiết:
+If a container is already stopped and no longer needed:
 
 ```bash
 docker rm my-api
 ```
 
-Lệnh này xóa container cũ. Việc xóa không phải phần bắt buộc của thao tác dừng.
+This removes the old container. Deletion is not a mandatory part of stopping.
 
-## 5. Chọn thao tác theo tình huống
+## 5. Choosing the Right Operation by Scenario
 
-| Tình huống | Thao tác khuyến nghị | Giải thích |
+| Scenario | Recommended action | Explanation |
 | --- | --- | --- |
-| Bảo trì có kế hoạch, cần hoàn tất request | `docker stop --timeout N` | Cho tiến trình thời gian shutdown êm |
-| Container đã dừng, muốn chạy lại cấu hình cũ | `docker start` | Dùng cùng container |
-| Cần làm mới tiến trình nhưng không đổi image/config | `docker restart --timeout N` | Dừng rồi chạy lại cùng container |
-| Tiến trình không phản hồi và cần dừng ngay | `docker kill` sau khi đánh giá ảnh hưởng | Gửi `SIGKILL` mặc định; không chờ dọn dẹp |
-| Muốn đóng băng tạm thời mà không cho ứng dụng thoát | `docker pause` / `docker unpause` | Khác với dừng; không chạy lại tiến trình từ đầu |
-| Vừa phát hành image/config mới | Triển khai **container mới** | `restart` không thay image hay metadata của container cũ |
-| Container đã dừng, cần xóa đối tượng | `docker rm` | Giải phóng container, lưu ý lớp ghi |
-| Cần ép xóa cả container đang chạy | `docker rm -f` với quyết định có chủ đích | Buộc dừng và xóa; khó điều tra hiện trạng sau đó |
+| Planned maintenance, need to finish in-flight requests | `docker stop --timeout N` | Gives the process time for graceful shutdown |
+| Container is stopped, want to run old configuration again | `docker start` | Reuses the same container |
+| Need to refresh the process without changing image/config | `docker restart --timeout N` | Stops and restarts the same container |
+| Process is unresponsive and must stop immediately | `docker kill` after assessing impact | Sends `SIGKILL` by default; no wait for cleanup |
+| Want to freeze temporarily without letting the app exit | `docker pause` / `docker unpause` | Differs from stopping; does not restart the process from scratch |
+| Just released a new image/configuration | Deploy a **new container** | `restart` does not swap the old container's image or metadata |
+| Container is stopped, need to delete the object | `docker rm` | Releases the container, mindful of its writable layer |
+| Need to force-delete even a running container | `docker rm -f` as an intentional decision | Force-stops and deletes; harder to inspect state afterward |
 
-Đối với hệ thống phục vụ người dùng, còn phải xét **traffic**: một `docker stop` thành công không có nghĩa load balancer đã ngừng chuyển request mới. Cần quy trình readiness, drain connection, thời gian chờ request và khả năng phục hồi ở client phù hợp.
+For user-facing systems, also account for **traffic**: a successful `docker stop` does not mean a load balancer stopped sending new requests. You need proper readiness checks, connection draining, request timeouts, and client retry handling.
 
-## 6. Đọc bằng chứng: trạng thái, exit code, log và thời gian
+## 6. Reading Evidence: Status, Exit Code, Logs, and Timestamps
 
-### 6.1. Xem trạng thái
+### 6.1. Viewing status
 
 ```bash
-# Container đang chạy
+# Running containers
 docker ps
 
-# Bao gồm container đã dừng
+# Include stopped containers
 docker ps -a
 
-# Chỉ xem container có tên xác định
+# Filter for a specific container name
 docker ps -a --filter "name=^/my-api$"
 
-# Xem thông tin trạng thái ở dạng có cấu trúc
+# View structured status information
 docker inspect --format \
   'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' \
   my-api
 ```
 
-Trong định dạng Go template, `ExitCode` cho biết mã kết thúc được Docker ghi nhận, `OOMKilled` là dấu hiệu Engine ghi nhận sự kiện bị OOM kill, `StartedAt` và `FinishedAt` giúp xác định thời điểm. Với container đang chạy, exit code có thể chưa phản ánh lần kết thúc cuối vì tiến trình chưa kết thúc.
+In the Go template output, `ExitCode` shows the exit code recorded by Docker, `OOMKilled` flags whether the Engine recorded an OOM kill event, and `StartedAt`/`FinishedAt` help establish timing. For a running container, the exit code may not reflect the latest run because the process has not exited yet.
 
-### 6.2. Đọc log và sự kiện
+### 6.2. Reading logs and events
 
 ```bash
-# Log của container vẫn có thể xem khi container đã dừng, nếu logging driver hỗ trợ
+# Container logs remain readable after stopping, if supported by the logging driver
 docker logs --timestamps --tail 100 my-api
 
-# Theo dõi sự kiện liên quan đến container trong một terminal khác
+# Watch container-related events in another terminal
 docker events --filter "container=my-api"
 ```
 
-Docker logs giúp xác định ứng dụng có in thông báo `SIGTERM`, thực hiện cleanup, đóng listener hoặc gặp lỗi khi shutdown hay không. `docker events` có thể hỗ trợ theo dõi stop, die, restart và các thay đổi trạng thái; nó chủ yếu quan sát các sự kiện phát sinh trong khi bạn đang theo dõi, không thay thế một hệ thống lưu trữ audit dài hạn.
+Docker logs help determine whether the application logged `SIGTERM`, performed cleanup, closed listeners, or hit shutdown errors. `docker events` helps track stop, die, restart, and state changes; it primarily observes events occurring while you watch and does not replace a long-term audit log system.
 
-### 6.3. Diễn giải exit code đúng mức
+### 6.3. Interpreting exit codes properly
 
-| Giá trị thường gặp | Ý nghĩa gợi ý trên Linux | Cần xác minh |
+| Common value | Suggested meaning on Linux | What to verify |
 | --- | --- | --- |
-| `0` | Tiến trình kết thúc thành công theo quy ước của ứng dụng | Có thực sự hoàn tất công việc cần thiết hay không |
-| `1` hoặc mã khác 0 | Tiến trình tự thoát vì lỗi hoặc trả mã không thành công | Log ứng dụng và quy ước exit code riêng |
-| `137` (`128+9`) | Thường liên quan tiến trình bị kết thúc bởi `SIGKILL` | Bị `docker kill`, hết hạn `stop`, OOM hay sự kiện khác? |
-| `143` (`128+15`) | Thường liên quan `SIGTERM` | Ứng dụng có bắt signal và tự chọn mã thoát khác không? |
+| `0` | Process exited successfully per application convention | Did it actually finish required work? |
+| `1` or other non-zero code | Process exited due to error or returned a failure code | Application logs and custom exit code conventions |
+| `137` (`128+9`) | Typically related to process termination by `SIGKILL` | Was it `docker kill`, `stop` timeout, OOM, or another event? |
+| `143` (`128+15`) | Typically related to `SIGTERM` | Did the app catch the signal and pick a different exit code? |
 
-`137` **không đủ để kết luận container bị OOM**. Kiểm tra `.State.OOMKilled`, cgroup memory events, log kernel và quan sát tài nguyên theo quyền truy cập. Ngược lại, một ứng dụng có handler `SIGTERM` có thể chủ động thoát mã `0`; do đó mã thoát không tự chứng minh cách dừng.
+`137` is **not sufficient to conclude the container hit OOM**. Check `.State.OOMKilled`, cgroup memory events, kernel logs, and resource metrics where access permits. Conversely, an app with a `SIGTERM` handler can intentionally exit with `0`; thus the exit code alone does not prove how it stopped.
 
-Khi container bị restart liên tục, xem thêm `RestartCount`, `State.Error`, `State.OOMKilled`, log và tài nguyên:
+When a container keeps restarting, also check `RestartCount`, `State.Error`, `State.OOMKilled`, logs, and resources:
 
 ```bash
 docker inspect --format \
@@ -308,15 +308,15 @@ docker inspect --format \
 docker stats --no-stream my-api
 ```
 
-Kết quả `docker stats` thể hiện tài nguyên ở thời điểm lấy mẫu, không tự chứng minh mức tiêu thụ tại thời điểm lỗi trước đó.
+`docker stats` reflects resource usage at the moment of sampling and does not prove consumption at the time of an earlier failure.
 
-## 7. Thực hành: nhận `SIGTERM`, dừng êm và ép kết thúc
+## 7. Hands-On Lab: Handling `SIGTERM`, Graceful Shutdown, and Forced Termination
 
-Phần này tạo **một container thử nghiệm** có chương trình Python nhỏ biết xử lý signal. Bạn có thể chạy trên Docker Engine hỗ trợ Linux containers, từ terminal có quyền dùng Docker. Các bước chỉ thao tác với container do bài tập tạo ra; không dùng tên này nếu đã có container quan trọng cùng tên.
+This section creates **a test container** running a small Python program that handles signals. You can run it on a Docker Engine supporting Linux containers from a terminal with Docker permissions. Steps only operate on the container created by the exercise; do not reuse this name if an important container already holds it.
 
-### 7.1. Chuẩn bị mã ứng dụng
+### 7.1. Prepare the application code
 
-Tạo một thư mục riêng, bên trong có file `app.py`:
+Create a separate directory containing `app.py`:
 
 ```python
 import signal
@@ -327,27 +327,27 @@ stopping = False
 
 def request_shutdown(signum, frame):
     global stopping
-    print(f"Nhận signal {signum}; bắt đầu dừng êm", flush=True)
+    print(f"Received signal {signum}; starting graceful shutdown", flush=True)
     stopping = True
 
 
 signal.signal(signal.SIGTERM, request_shutdown)
 signal.signal(signal.SIGINT, request_shutdown)
 
-print("Ứng dụng đang chạy; chờ tín hiệu", flush=True)
+print("Application running; waiting for signal", flush=True)
 
 while not stopping:
     time.sleep(0.2)
 
-# Tượng trưng cho đóng kết nối, flush buffer hoặc hoàn tất công việc.
-print("Đang dọn dẹp...", flush=True)
+# Simulate closing connections, flushing buffers, or finishing tasks.
+print("Cleaning up...", flush=True)
 time.sleep(2)
-print("Đã hoàn tất dọn dẹp; thoát mã 0", flush=True)
+print("Cleanup complete; exiting with code 0", flush=True)
 ```
 
-Chương trình nhận `SIGTERM` hoặc `SIGINT` bằng handler, chờ tối đa vài nhịp vòng lặp rồi thực hiện bước cleanup mẫu trong 2 giây. Đây là ví dụ minh họa; ứng dụng thật phải quản lý request, giao dịch và thời hạn shutdown của riêng nó.
+The program catches `SIGTERM` or `SIGINT` via a handler, waits at most one loop tick, and runs a 2-second sample cleanup step. This is an illustrative example; real applications must manage in-flight requests, transactions, and their own shutdown deadlines.
 
-Tạo `Dockerfile` trong cùng thư mục:
+Create a `Dockerfile` in the same directory:
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -355,11 +355,11 @@ FROM python:3.12-alpine
 WORKDIR /app
 COPY app.py /app/app.py
 
-# Exec form để Python là tiến trình chính và nhận signal trực tiếp.
+# Exec form so Python is the main process and receives signals directly.
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-### 7.2. Build và chạy container
+### 7.2. Build and run the container
 
 ```bash
 docker build -t lifecycle-demo:1 .
@@ -373,9 +373,9 @@ docker ps --filter "name=^/lifecycle-demo$"
 docker logs lifecycle-demo
 ```
 
-Với ứng dụng này, `--stop-timeout 5` đủ lớn hơn thời gian cleanup giả định khoảng 2 giây. Bạn sẽ thấy log “Ứng dụng đang chạy; chờ tín hiệu”.
+For this app, `--stop-timeout 5` is comfortably larger than the ~2-second simulated cleanup time. You should see the log "Application running; waiting for signal".
 
-### 7.3. Dừng êm và xác nhận trạng thái
+### 7.3. Stop gracefully and verify state
 
 ```bash
 docker stop --timeout 5 lifecycle-demo
@@ -387,9 +387,9 @@ docker inspect --format \
   lifecycle-demo
 ```
 
-Kết quả mong đợi là log “Nhận signal 15”, “Đang dọn dẹp...” rồi “Đã hoàn tất dọn dẹp; thoát mã 0”; trạng thái `exited` với exit code `0`. Cách diễn giải dựa trên Linux và chương trình thử nghiệm này; không phải mọi ứng dụng đều thoát mã `0` sau `SIGTERM`.
+Expected output includes logs "Received signal 15", "Cleaning up...", and "Cleanup complete; exiting with code 0"; status `exited` with exit code `0`. This interpretation is based on Linux and this test program; not every application exits with `0` after `SIGTERM`.
 
-### 7.4. Khởi động lại cùng container
+### 7.4. Restart the same container
 
 ```bash
 docker start lifecycle-demo
@@ -402,9 +402,9 @@ docker restart --timeout 5 lifecycle-demo
 docker logs --tail 15 lifecycle-demo
 ```
 
-`docker start` làm chương trình Python chạy lại trong container cũ. `docker restart` dừng tiến trình bằng signal và sau đó chạy tiến trình mới **trong cùng đối tượng container**. Log có thể chứa nhiều lần “Ứng dụng đang chạy” và “Đang dọn dẹp” từ các lần chạy trước.
+`docker start` re-runs the Python program inside the existing container. `docker restart` stops the process with a signal and then starts a new process **inside the same container object**. Logs may contain multiple "Application running" and "Cleaning up" lines from previous runs.
 
-### 7.5. So sánh với kết thúc cưỡng bức
+### 7.5. Compare with forced termination
 
 ```bash
 docker kill --signal SIGKILL lifecycle-demo
@@ -416,43 +416,43 @@ docker inspect --format \
 docker logs --tail 20 lifecycle-demo
 ```
 
-Sau `SIGKILL`, chương trình thường **không in các dòng cleanup cho lần chạy vừa bị kill** vì không nhận cơ hội xử lý signal. Trên Linux, exit code thường là `137`, `OOMKilled` thường là `false` nếu thao tác do bạn gọi chứ không phải kernel OOM.
+After `SIGKILL`, the program typically **does not print cleanup lines for the killed run** because it gets no opportunity to handle the signal. On Linux, the exit code is usually `137`, and `OOMKilled` is usually `false` when triggered manually rather than by kernel OOM.
 
-Cần lưu ý log chứa lịch sử: dòng cleanup của lần `restart` trước có thể vẫn còn. Hãy đối chiếu thời điểm/từng lần bắt đầu để tránh hiểu nhầm rằng `SIGKILL` đã cho chương trình dọn dẹp.
+Remember that logs retain history: cleanup lines from an earlier `restart` may still appear. Correlate timestamps/runs carefully to avoid mistakenly thinking `SIGKILL` allowed the program to clean up.
 
-### 7.6. Dọn dẹp đúng tài nguyên thử nghiệm
+### 7.6. Properly clean up test resources
 
 ```bash
-# Container đã dừng; xóa đối tượng container
+# Container is stopped; remove the container object
 docker rm lifecycle-demo
 
-# Image thử nghiệm có thể xóa khi không còn cần
+# Test image can be removed when no longer needed
 docker image rm lifecycle-demo:1
 ```
 
-Nếu container chưa dừng vì một lệnh trước thất bại, kiểm tra bằng `docker ps -a` và xử lý đúng container thử nghiệm. Không áp dụng thao tác cưỡng bức lên container khác của hệ thống.
+If the container has not stopped because an earlier command failed, check with `docker ps -a` and handle only the test container. Never apply forced operations to other system containers.
 
-## 8. Graceful shutdown và giới hạn thời gian trong triển khai
+## 8. Graceful Shutdown and Timeouts in Deployment
 
-Một hệ thống gồm web API, worker nền, message queue và database thường cần cách dừng khác nhau. Dù đều dùng Docker, thời gian chờ đủ hay không phụ thuộc hành vi ứng dụng:
+A system with web APIs, background workers, message queues, and databases often needs different shutdown handling per component. Even though all use Docker, whether a timeout suffices depends on application behavior:
 
-| Loại workload | Việc cần làm khi nhận stop signal | Hệ quả nếu `SIGKILL` quá sớm |
+| Workload type | Work needed on stop signal | Consequence of premature `SIGKILL` |
 | --- | --- | --- |
-| Web API | Ngừng nhận request mới, hoàn tất request đang xử lý, đóng listener | Mất response, ngắt kết nối giữa chừng |
-| Queue consumer | Ngừng nhận job mới, hoàn tất hoặc trả lại job cho queue | Job bị chạy lại, công việc dở dang |
-| Batch job | Lưu checkpoint hoặc trạng thái tiến độ | Phải chạy lại từ đầu hoặc xử lý dữ liệu một phần |
-| Database | Flush journal/buffer theo cơ chế của DB, đóng kết nối | Tăng thời gian recovery, có thể mất dữ liệu chưa bền vững tùy cấu hình |
-| Reverse proxy | Drain connection và dừng nhận traffic mới | Người dùng bị reset kết nối |
+| Web API | Stop accepting new requests, finish in-flight requests, close listener | Lost responses, mid-flight connection drops |
+| Queue consumer | Stop pulling new jobs, finish or requeue active job | Duplicate job execution, incomplete work |
+| Batch job | Save checkpoint or progress state | Must restart from scratch or leave partial data |
+| Database | Flush journals/buffers per DB engine rules, close connections | Longer recovery times, possible loss of unpersisted data depending on config |
+| Reverse proxy | Drain connections and stop accepting new traffic | Users experience connection resets |
 
-Thời gian chờ không nên “càng dài càng tốt” một cách máy móc. Nếu timeout rất dài, phiên triển khai và khôi phục sự cố có thể bị trì hoãn; nếu quá ngắn, ứng dụng không kịp đảm bảo nhất quán dữ liệu. Chọn thời gian dựa trên timeout request, đặc tính công việc, tải đỉnh và thử nghiệm shutdown.
+Timeouts should not be set "as long as possible" blindly. Excessively long timeouts delay deployments and incident recovery; overly short timeouts prevent applications from ensuring data consistency. Choose timeouts based on request timeouts, workload nature, peak load, and shutdown testing.
 
-Trong hệ thống có cân bằng tải, quy trình thường gồm: **đánh dấu không sẵn sàng → ngừng nhận request mới → đợi connection/job hoàn tất → gửi signal dừng → xác minh trạng thái**. Docker Engine không tự phối hợp toàn bộ quy trình drain với mọi load balancer ngoài hệ thống.
+In load-balanced systems, the workflow usually follows: **mark unhealthy/not ready → stop routing new traffic → wait for active connections/jobs to finish → send stop signal → verify state**. Docker Engine does not automatically coordinate full traffic draining with external load balancers.
 
-## 9. Restart policy: Docker tự chạy lại khi nào?
+## 9. Restart Policy: When Does Docker Restart Automatically?
 
-`docker restart` là **lệnh thủ công**; **restart policy** là cấu hình để Docker Engine quyết định có tự khởi động container sau những tình huống nhất định hay không.
+`docker restart` is a **manual command**; a **restart policy** is a configuration telling Docker Engine whether to automatically start a container under specific conditions.
 
-Ví dụ tạo container có chính sách:
+Example creating a container with a policy:
 
 ```bash
 docker run -d \
@@ -461,30 +461,30 @@ docker run -d \
   my-worker-image:1.0
 ```
 
-Hoặc cập nhật chính sách cho container hiện có:
+Or updating the policy on an existing container:
 
 ```bash
 docker update --restart unless-stopped worker-demo
 ```
 
-| Policy | Mục đích | Cần hiểu |
+| Policy | Purpose | Things to understand |
 | --- | --- | --- |
-| `no` | Không tự khởi động lại (mặc định nếu không cấu hình khác) | Tự thực hiện `start` khi cần |
-| `on-failure[:max-retries]` | Chạy lại khi tiến trình kết thúc mã khác 0, có thể giới hạn số lần | Không tự khởi động lại chỉ vì daemon được restart; phù hợp một số workload xử lý lỗi |
-| `always` | Docker cố khởi động lại container khi dừng, theo quy tắc của policy | Dừng thủ công thường tạm vô hiệu policy cho đến khi container hoặc daemon được khởi động lại theo cơ chế tương ứng |
-| `unless-stopped` | Tương tự `always` nhưng tôn trọng trạng thái dừng thủ công qua lần khởi động lại daemon | Phù hợp service muốn duy trì chạy sau reboot trừ khi đã chủ động dừng |
+| `no` | Do not auto-restart (default if unset) | Run `start` manually when needed |
+| `on-failure[:max-retries]` | Restart when the process exits non-zero, optionally capped | Does not auto-start merely because the daemon restarted; fits certain error-handling workloads |
+| `always` | Docker attempts to restart the container whenever it stops, per policy rules | Manual stop generally suppresses the policy until the container or daemon is restarted per matching behavior |
+| `unless-stopped` | Similar to `always` but respects manual stops across daemon restarts | Fits services meant to stay running across reboots unless explicitly stopped |
 
-**Lưu ý trạng thái thủ công:** Khi người vận hành gọi `docker stop` cho container có restart policy, Docker không nhất thiết lập tức chạy lại container theo policy. Việc tự chạy lại sau khi daemon restart phụ thuộc policy; `always` khác `unless-stopped` về hành vi với container từng được dừng thủ công.
+**Note on manual state:** When an operator calls `docker stop` on a container with a restart policy, Docker does not immediately restart it via the policy. Automatic startup upon daemon restart depends on the policy; `always` differs from `unless-stopped` in how it treats containers that were manually stopped.
 
-Restart policy **không thay healthcheck** và cũng không tự sửa một ứng dụng vẫn `running` nhưng không đáp ứng. Một container khởi động lại liên tiếp do lỗi cấu hình, thiếu secret, mất database hay OOM có thể tạo **restart loop**. Hãy quan sát `RestartCount`, exit code, log và các dependency; không chỉ nâng số lần retry.
+Restart policies **do not replace healthchecks** and cannot fix an app that stays `running` while unresponsive. A container repeatedly restarting due to misconfiguration, missing secrets, lost database connectivity, or OOM creates a **restart loop**. Inspect `RestartCount`, exit codes, logs, and dependencies; do not simply raise retry counts.
 
-Nếu container có thể tự chạy lại theo policy, tránh thí nghiệm `docker kill` trên service production mà không tính đến khả năng Docker khởi chạy lại và thay đổi hiện trạng chẩn đoán. Trong bài thực hành mục 7, chúng ta không thiết lập restart policy nên quan sát đơn giản hơn.
+If a container can auto-restart by policy, avoid running `docker kill` experiments on production services without accounting for Docker restarting it and altering diagnostic evidence. In the Section 7 lab, we omitted a restart policy so observation remained straightforward.
 
-## 10. Các thao tác tương đương trong Docker Compose
+## 10. Equivalent Operations in Docker Compose
 
-Với hệ thống nhiều service, Compose cung cấp thao tác ở cấp **project/service**, nhưng về bản chất vẫn quản lý vòng đời các container trên Docker Engine đang chọn.
+For multi-service systems, Compose provides **project/service**-level operations, while still managing container lifecycles on the selected Docker Engine underneath.
 
-Ví dụ `compose.yaml`:
+Example `compose.yaml`:
 
 ```yaml
 services:
@@ -497,50 +497,50 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-Trong ví dụ, `stop_signal` cấu hình tín hiệu gửi khi dừng, `stop_grace_period` cho ứng dụng khoảng thời gian dọn dẹp, còn `restart` là **restart policy của container** theo cách Compose biểu đạt. Đây là cấu hình mẫu; image `my-api-image:1.0` và cổng thực phải được thay bằng ứng dụng phù hợp.
+In this example, `stop_signal` sets the stop signal, `stop_grace_period` grants cleanup time, and `restart` expresses the **container restart policy** in Compose syntax. This is a sample config; `my-api-image:1.0` and actual ports must match your real application.
 
-| Lệnh Compose | Tác dụng chính | Có áp dụng image/config mới tự động? |
+| Compose command | Primary effect | Automatically applies new image/config? |
 | --- | --- | --- |
-| `docker compose stop` | Dừng service container nhưng giữ container | Không |
-| `docker compose start` | Khởi động các service container đã được tạo và đang dừng | Không |
-| `docker compose restart` | Dừng rồi chạy lại service container hiện có | Không; các thay đổi trong `compose.yaml` có thể chưa được áp dụng |
-| `docker compose kill` | Gửi signal, mặc định dùng `SIGKILL` trên Linux | Không |
-| `docker compose up -d` | Tạo/khởi chạy service, tạo lại khi cấu hình hoặc image thay đổi theo cơ chế Compose | Có thể |
-| `docker compose up -d --build` | Build image trước khi khởi chạy/cập nhật service | Có thể |
-| `docker compose down` | Dừng và xóa container cùng network do project tạo (theo quy tắc Compose) | Không phải thao tác restart |
+| `docker compose stop` | Stops service containers while keeping container objects | No |
+| `docker compose start` | Starts already-created, stopped service containers | No |
+| `docker compose restart` | Stops and restarts existing service containers | No; edits in `compose.yaml` may not be applied |
+| `docker compose kill` | Sends a signal, defaulting to `SIGKILL` on Linux | No |
+| `docker compose up -d` | Creates/starts services and recreates when config or image changes per Compose rules | Potentially |
+| `docker compose up -d --build` | Builds images before starting/updating services | Potentially |
+| `docker compose down` | Stops and removes project containers and networks (per Compose rules) | Not a restart operation |
 
-Ví dụ dừng và khởi động lại riêng service `api`:
+Example stopping and restarting only the `api` service:
 
 ```bash
 docker compose stop api
 docker compose start api
 
-# Restart service theo cấu hình đang có
+# Restart the service using its current configuration
 docker compose restart api
 ```
 
-Nếu bạn vừa đổi biến môi trường, image hoặc mount trong `compose.yaml`, hãy dùng quy trình cập nhật/tạo lại container:
+If you just modified environment variables, image, or mounts in `compose.yaml`, run the update/recreate workflow:
 
 ```bash
 docker compose up -d --build api
 
-# Khi cần bảo đảm tạo lại service này theo chủ đích
+# When you need to explicitly ensure this service is recreated
 docker compose up -d --force-recreate api
 ```
 
-`docker compose down` có thể tác động tới các service khác trong project và xóa network liên quan. Named volume thường không bị xóa mặc định nhưng sẽ bị ảnh hưởng nếu dùng tùy chọn xóa volume tương ứng. Vì vậy không dùng `down` như cách mặc định để “restart nhanh” một service đang phục vụ người dùng.
+`docker compose down` can affect other services in the project and remove associated networks. Named volumes are not removed by default, though they will be affected if volume-removal flags are passed. Therefore, do not use `down` as a default shortcut to "quickly restart" a user-facing service.
 
-Compose sử dụng daemon và context mà CLI đang chọn. Nếu context trỏ đến Engine từ xa, các container bị dừng/restart/kill **nằm trên Engine từ xa**, nên phải xác minh endpoint trước khi vận hành.
+Compose targets whichever daemon and context the CLI has selected. If the context points to a remote Engine, containers stopped/restarted/killed **reside on that remote Engine**, so verify the endpoint before operating.
 
-## 11. Xử lý sự cố khi container dừng hoặc khởi động lại liên tục
+## 11. Troubleshooting When Containers Stop or Restart Repeatedly
 
-### Tình huống A: `docker stop` chờ hết timeout
+### Scenario A: `docker stop` waits until timeout expires
 
-**Dấu hiệu:** lệnh chờ gần hết thời gian cấu hình, sau đó container kết thúc với mã thường gợi ý `SIGKILL`.
+**Symptom:** command hangs for nearly the entire configured wait time, then the container terminates with a code commonly suggesting `SIGKILL`.
 
-**Khả năng:** ứng dụng không nhận `SIGTERM`; PID 1 là shell không forward signal; handler treo do đợi lock hoặc request quá lâu; thời gian cleanup lớn hơn stop timeout.
+**Possibilities:** application does not catch `SIGTERM`; PID 1 is a shell that does not forward signals; handler hangs waiting on a lock or long request; cleanup takes longer than the stop timeout.
 
-**Kiểm tra:**
+**Checks:**
 
 ```bash
 docker inspect --format \
@@ -550,21 +550,21 @@ docker inspect --format \
 docker logs --timestamps --tail 100 my-api
 ```
 
-**Hướng xử lý:** kiểm tra `CMD`/`ENTRYPOINT` dạng exec, handler signal, log shutdown, deadline cho request và thời gian chờ phù hợp. Nếu cần đổi `--stop-timeout` được cấu hình lúc tạo, cân nhắc tạo lại container có cấu hình đúng; có thể chỉ định timeout trực tiếp cho lệnh `docker stop` cần thực hiện ngay.
+**Resolution:** verify exec-form `CMD`/`ENTRYPOINT`, signal handlers, shutdown logs, request deadlines, and appropriate grace periods. If you need to change `--stop-timeout` baked in at creation, consider recreating the container with updated settings; you can also specify a timeout directly on an immediate `docker stop` command.
 
-### Tình huống B: `docker restart` báo thành công nhưng dịch vụ vẫn lỗi
+### Scenario B: `docker restart` succeeds yet the service remains broken
 
-**Khả năng:** ứng dụng có lỗi cấu hình hoặc phụ thuộc ngoài; server chưa ready; healthcheck thất bại; giới hạn bộ nhớ quá nhỏ; image cũ đang được dùng.
+**Possibilities:** application has a configuration or external dependency error; server is not ready; healthcheck is failing; memory limit is too small; an old image is still in use.
 
-**Kiểm tra:** `docker inspect`, `docker logs`, healthcheck, tài nguyên, image ID được container sử dụng và request thử tới endpoint readiness.
+**Checks:** `docker inspect`, `docker logs`, healthcheck, resources, image ID used by the container, and test requests to the readiness endpoint.
 
-**Hướng xử lý:** sửa nguyên nhân, cập nhật image/cấu hình, tạo lại container nếu cần. Lặp `docker restart` trên cùng cấu hình không đảm bảo sửa được lỗi.
+**Resolution:** fix the root cause, update image/configuration, and recreate the container if needed. Repeating `docker restart` on the same config will not fix underlying errors.
 
-### Tình huống C: container tự khởi động lại liên tục
+### Scenario C: container keeps restarting automatically
 
-**Khả năng:** restart policy kết hợp với ứng dụng kết thúc lỗi; secret thiếu; xung đột cổng; khởi động thất bại; OOM hoặc lỗi dependency.
+**Possibilities:** restart policy combined with an erroring exit; missing secrets; port conflict; startup failure; OOM or dependency failure.
 
-**Kiểm tra:**
+**Checks:**
 
 ```bash
 docker inspect --format \
@@ -578,19 +578,19 @@ docker inspect --format \
 docker logs --tail 100 my-api
 ```
 
-**Hướng xử lý:** điều tra nguyên nhân khiến tiến trình thoát. Trong thời gian sửa lỗi có thể chủ động dừng container theo quy trình và bảo đảm chính sách tự khởi động không làm nhiễu quá trình kiểm tra.
+**Resolution:** investigate why the process is exiting. While fixing the bug, you may intentionally stop the container per procedure so auto-restart behavior does not interfere with inspection.
 
-### Tình huống D: container không dừng được ngay cả với `SIGKILL`
+### Scenario D: container does not stop even with `SIGKILL`
 
-Thông thường `SIGKILL` buộc tiến trình Linux kết thúc, nhưng tiến trình đang ở trạng thái ngủ không thể ngắt (`D`, thường đợi một số thao tác I/O kernel) có thể chưa được dọn ngay. Sự cố runtime/daemon, hệ thống tệp, storage driver hoặc host cũng có thể khiến lệnh Docker trả lỗi.
+Normally `SIGKILL` forces Linux processes to terminate, yet a process in uninterruptible sleep (`D` state, often waiting on certain kernel I/O operations) may not be cleaned up immediately. Runtime/daemon bugs, filesystem issues, storage driver failures, or host problems can also cause Docker commands to error.
 
-**Hướng xử lý:** kiểm tra daemon, log kernel, trạng thái tiến trình và tình trạng storage/host theo quyền quản trị. Không giả định mọi trường hợp có thể khắc phục bằng cách lặp `docker kill`, và không khởi động lại host khi chưa đánh giá tác động đến các workload khác.
+**Resolution:** inspect daemon status, kernel logs, process states, and storage/host health per administrative privileges. Do not assume every case is fixed by repeating `docker kill`, and do not reboot the host without evaluating impact on other workloads.
 
-### Tình huống E: lệnh tác động nhầm container/host
+### Scenario E: command targets the wrong container/host
 
-Nếu người dùng có nhiều Docker context hoặc Docker Desktop/remote Engine, một lệnh `docker stop api` có thể dừng container tên `api` ở môi trường khác mong muốn.
+If a user has multiple Docker contexts or Docker Desktop/remote Engines, running `docker stop api` might stop a container named `api` in an unintended environment.
 
-Trước thay đổi:
+Before making changes:
 
 ```bash
 docker context show
@@ -599,36 +599,36 @@ docker info
 docker ps --filter "name=^/my-api$"
 ```
 
-Khi làm việc trên môi trường nhạy cảm, chỉ rõ context:
+When working in sensitive environments, specify the context explicitly:
 
 ```bash
 docker --context staging ps
 docker --context staging stop my-api
 ```
 
-Lệnh minh họa tác động đến container trên Engine `staging`; chỉ thực hiện nếu đã xác nhận đây đúng môi trường và container được phép dừng.
+This example targets a container on the `staging` Engine; run only after confirming it is the intended environment and the container is authorized to be stopped.
 
-## 12. Checklist vận hành trước và sau khi dừng container
+## 12. Operational Checklist Before and After Stopping Containers
 
-Trước khi dừng, hãy xác nhận **daemon/context, container ID, ứng dụng và lý do thao tác**. Đánh giá dữ liệu chưa hoàn tất, người dùng đang kết nối, restart policy và cơ chế chuyển traffic. Nếu có thể, thu thập log, chỉ số tài nguyên và trạng thái sẵn sàng trước khi thay đổi.
+Before stopping, verify **daemon/context, container ID, application, and reason for the action**. Assess uncompleted data, connected users, restart policies, and traffic routing. Where possible, collect logs, resource metrics, and readiness state before making changes.
 
-Khi thực hiện, ưu tiên `docker stop` với timeout đủ cho shutdown; dùng `docker restart` nếu cần chạy lại cùng container; dùng `docker kill` chỉ khi có lý do cần cưỡng bức. Với thay đổi image/config, triển khai container mới để bảo đảm phiên bản áp dụng đúng.
+During execution, prefer `docker stop` with a timeout sufficient for shutdown; use `docker restart` when you need to re-run the same container; use `docker kill` only when forced termination is justified. For image/config changes, deploy a new container so the intended version takes effect.
 
-Sau thao tác, kiểm tra `docker ps -a`, `docker inspect`, `docker logs`, healthcheck/readiness và hành vi thực tế của dịch vụ. Đối với sự cố lặp lại, ghi nhận exit code, nguyên nhân OOM hay signal, thời gian dừng và hành động khắc phục để lần triển khai sau có cơ sở điều chỉnh.
+Afterward, inspect `docker ps -a`, `docker inspect`, `docker logs`, healthcheck/readiness, and actual service behavior. For recurring incidents, document the exit code, OOM or signal cause, stop duration, and remediation so future deployments can adjust accordingly.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `docker stop` được ưu tiên hơn `docker kill` khi bảo trì một web API đang xử lý request?
-2. Khi gọi `docker stop --timeout 30`, Docker có luôn đợi đủ 30 giây không? Điều gì xảy ra khi ứng dụng chưa thoát đúng hạn?
-3. Vì sao PID 1 và exec-form `CMD`/`ENTRYPOINT` ảnh hưởng đến khả năng nhận signal của ứng dụng?
-4. `docker start`, `docker restart` và `docker run` khác nhau về việc tạo container mới và giữ container ID như thế nào?
-5. Sau khi build lại image cùng tag, tại sao `docker restart` vẫn có thể chạy mã cũ?
-6. `docker kill --signal SIGTERM` có hành vi giống hệt `docker stop` không?
-7. Exit code `137` có đủ chứng minh container bị kernel OOM kill không? Phải kiểm tra thêm bằng chứng gì?
-8. Lớp ghi container, bind mount và named volume tồn tại ra sao sau `stop`, `restart` và xóa container?
-9. `restart: unless-stopped` trong Compose khác lệnh thủ công `docker compose restart` như thế nào?
-10. Khi một container ở trạng thái `running` nhưng healthcheck `unhealthy`, việc `docker restart` có chắc giải quyết lỗi không?
-11. Với worker đọc message queue, dừng ngay bằng `SIGKILL` có thể gây vấn đề xử lý công việc nào? Thiết kế nào giảm rủi ro?
-12. Vì sao phải kiểm tra Docker context trước khi dùng `stop`, `kill` hoặc `rm -f` trong môi trường nhiều máy chủ?
+1. Why is `docker stop` preferred over `docker kill` during maintenance of a web API processing live requests?
+2. When running `docker stop --timeout 30`, does Docker always wait a full 30 seconds? What happens if the app has not exited by the deadline?
+3. Why do PID 1 and exec-form `CMD`/`ENTRYPOINT` affect an application's ability to receive signals?
+4. How do `docker start`, `docker restart`, and `docker run` differ regarding creating new containers and preserving container IDs?
+5. After rebuilding an image with the same tag, why can `docker restart` still run old code?
+6. Does `docker kill --signal SIGTERM` behave identically to `docker stop`?
+7. Is exit code `137` enough to prove a container was OOM-killed by the kernel? What additional evidence should you check?
+8. How do a container's writable layer, bind mounts, and named volumes behave across `stop`, `restart`, and container removal?
+9. How does `restart: unless-stopped` in Compose differ from manually running `docker compose restart`?
+10. When a container is `running` yet healthcheck is `unhealthy`, will `docker restart` definitely fix the error?
+11. For a worker reading a message queue, what job-processing issues can immediate termination with `SIGKILL` cause? What design reduces that risk?
+12. Why must you check Docker context before using `stop`, `kill`, or `rm -f` in multi-host environments?
 
-**Ghi nhớ:** `docker stop` gửi stop signal và cho ứng dụng thời gian dọn dẹp; `docker start` chạy lại container đã có; `docker restart` dừng và chạy lại **cùng container**; `docker kill` gửi signal và mặc định cưỡng bức bằng `SIGKILL` trên Linux. Quản lý vòng đời an toàn đòi hỏi xử lý signal đúng trong ứng dụng, timeout phù hợp, hiểu restart policy, bảo toàn dữ liệu và xác minh trạng thái thực tế của dịch vụ.
+**Takeaway:** `docker stop` sends a stop signal and gives the application time to clean up; `docker start` runs an existing container; `docker restart` stops and re-runs the **same container**; `docker kill` sends a signal and defaults to forcing termination with `SIGKILL` on Linux. Safe lifecycle management requires proper signal handling in the application, appropriate timeouts, understanding restart policies, protecting data, and verifying actual service health.

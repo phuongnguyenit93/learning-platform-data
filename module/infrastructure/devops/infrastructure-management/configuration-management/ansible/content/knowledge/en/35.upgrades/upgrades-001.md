@@ -1,27 +1,27 @@
-# Kiểm kê ansible-core, Python, collections và plugin đang sử dụng
+# Inventorying ansible-core, Python, collections, and plugins in use
 
-Trước khi nâng cấp Ansible, câu hỏi đầu tiên không phải “cài phiên bản mới nhất bằng lệnh nào?” mà là **“hệ thống hiện đang chạy những thành phần nào, từ nguồn nào, ở đâu và dùng vào việc gì?”**. Cùng một repository playbook có thể chạy thành công trên laptop nhưng thất bại trong CI hoặc AWX vì Python khác phiên bản, collection ở đường dẫn khác, connection plugin bị đổi hoặc execution environment (EE) chưa có dependency cần thiết. Nếu chưa lập bản kiểm kê, việc nâng cấp dễ trở thành thử–sai trực tiếp trên hạ tầng.
+Before upgrading Ansible, the first question is not "what command installs the latest version?" but **"what components is the system currently running, from which sources, where are they located, and what are they used for?"**. The same playbook repository may succeed on a laptop yet fail in CI or AWX because Python has a different version, a collection resides in a different path, a connection plugin changed, or an execution environment (EE) lacks a required dependency. Without establishing an inventory first, an upgrade easily becomes trial-and-error directly on infrastructure.
 
-Bài thuộc chương **Nâng cấp** trong lộ trình tự động hóa cấu hình hạ tầng bằng Ansible. Nội dung kết nối inventory, kết nối, playbook, modules, Jinja2, roles, collections, Ansible Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy nhất quán. Trọng tâm là tạo một **baseline có thể kiểm chứng** cho `ansible-core`, Python, collections và các loại plugin đang thực sự được dùng, rồi sử dụng baseline ấy để đánh giá nâng cấp và phát hiện sai lệch giữa các môi trường.
+This lesson belongs to the **Upgrades** chapter in the Ansible infrastructure configuration automation track. The content connects inventory, connections, playbooks, modules, Jinja2, roles, collections, Ansible Vault, pre-run change checking, and consistent multi-host operations. The focus is on creating a **verifiable baseline** for `ansible-core`, Python, collections, and the plugin types actually in use, and then using that baseline to evaluate upgrades and detect drift across environments.
 
-> **Nguyên tắc:** Phải tách **“đang cài”**, **“có thể được Ansible tìm thấy”**, **“được mã nguồn tham chiếu”** và **“đã thực sự được nạp/chạy trong một job”**. Bốn trạng thái này không đồng nghĩa.
+> **Principle:** You must separate **"installed"**, **"discoverable by Ansible"**, **"referenced in source code"**, and **"actually loaded/executed in a job"**. These four states are not synonymous.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định đúng `ansible-core`, Python executable, virtual environment, file `ansible.cfg` và collection paths của **môi trường thực thi thật**.
-- Phân biệt `ansible-core` với gói cộng đồng `ansible` và với các Ansible collections.
-- Lập danh sách collections đã cài cùng **phiên bản và vị trí cài đặt**, sau đó xác định collection nào thực sự cần cho project.
-- Phân loại và tra cứu các plugin **module/action, connection, inventory, callback, lookup, filter, test, strategy, cache, become và vars**.
-- Dùng `ansible-doc` và `ansible-config` để xác minh plugin FQCN, nguồn phân giải và các cấu hình liên quan.
-- Kiểm tra Python ở **control node/EE** khác với Python trên **Linux managed node**; hiểu khác biệt với Windows hoặc thiết bị mạng.
-- Viết manifest baseline không chứa bí mật, ghi lại dependency và ma trận tương thích trước nâng cấp.
-- Chạy các bước xác minh an toàn, so sánh kết quả trước–sau, xác định lỗi và lên kế hoạch rollback.
+- Accurately identify `ansible-core`, Python executable, virtual environment, `ansible.cfg` file, and collection paths of the **actual execution environment**.
+- Distinguish `ansible-core` from the community `ansible` package and from Ansible collections.
+- List installed collections along with their **versions and installation locations**, then identify which collections are actually required for the project.
+- Classify and look up **module/action, connection, inventory, callback, lookup, filter, test, strategy, cache, become, and vars** plugins.
+- Use `ansible-doc` and `ansible-config` to verify plugin FQCNs, resolution sources, and related settings.
+- Check Python on the **control node/EE** separately from Python on **Linux managed nodes**; understand differences for Windows or network devices.
+- Write a secret-free baseline manifest recording dependencies and a pre-upgrade compatibility matrix.
+- Run safe verification steps, compare before-and-after results, identify errors, and plan rollbacks.
 
-## 2. Vì sao cần kiểm kê trước khi nâng cấp?
+## 2. Why inventory before upgrading?
 
-Nâng `ansible-core` hoặc một collection có thể ảnh hưởng tới nhiều lớp:
+Upgrading `ansible-core` or a collection can affect multiple layers:
 
 ```mermaid
 flowchart LR
@@ -32,43 +32,43 @@ flowchart LR
     R --> N
 ```
 
-| Thành phần thay đổi | Rủi ro thường gặp |
+| Changed component | Common risk |
 | --- | --- |
-| `ansible-core` | Thay đổi Python support, plugin API, behavior của modules builtin, deprecations |
-| Python trên controller | Package hoặc extension không tương thích, interpreter trong virtualenv khác |
-| Collections | Module/plugin bị đổi tên, chuyển namespace, bỏ tham số, thêm dependency |
-| Connection plugins | SSH, WinRM, NETCONF hoặc API authentication khác hành vi |
-| Inventory plugins | Host/group được tạo khác, cache hoặc biến kết nối thay đổi |
-| Filter/lookup plugins | Jinja2 expression hoặc dependency Python bị lỗi tại runtime |
-| Callback/strategy plugins | Log, event, vòng chạy host/task hoặc CI output thay đổi |
-| Python trên managed node | Module remote không chạy được dù controller vẫn khởi động |
-| EE image hoặc AWX job | Job dùng image khác với môi trường laptop đã kiểm thử |
+| `ansible-core` | Changes in Python support, plugin API, builtin module behavior, deprecations |
+| Python on controller | Incompatible package or extension, different interpreter in virtualenv |
+| Collections | Module/plugin renamed, moved to another namespace, removed parameters, added dependencies |
+| Connection plugins | SSH, WinRM, NETCONF, or API authentication behaves differently |
+| Inventory plugins | Hosts/groups created differently, cache or connection variables change |
+| Filter/lookup plugins | Jinja2 expression or Python dependency fails at runtime |
+| Callback/strategy plugins | Logs, events, host/task execution loop, or CI output change |
+| Python on managed node | Remote module fails to run even though controller still starts |
+| EE image or AWX job | Job uses a different image from the environment tested on a laptop |
 
-Ví dụ một role dùng `community.general.json_query`. Trên laptop, filter chạy được vì `community.general` và `jmespath` đã có. Trong EE mới, collection có thể được cài nhưng Python không có `jmespath`; playbook chỉ thất bại ở task thực sự dùng filter. Nếu kiểm kê chỉ nhìn dòng `ansible --version`, nhóm vận hành sẽ bỏ sót nguyên nhân.
+For example, a role uses `community.general.json_query`. On a laptop, the filter runs because `community.general` and `jmespath` are present. In a new EE, the collection might be installed, but Python lacks `jmespath`; the playbook only fails at the task that actually uses the filter. If the inventory only looks at the `ansible --version` line, the operations team will miss the root cause.
 
-## 3. Phân biệt các lớp phải ghi nhận
+## 3. Distinguishing the layers to record
 
-| Lớp | Kiểm kê những gì? | Quan sát bằng gì? |
+| Layer | What to inventory? | How to observe? |
 | --- | --- | --- |
 | **Controller runtime** | `ansible-core`, Python executable/version, venv, config file | `ansible --version`, Python, `ansible-config` |
-| **Ansible distribution** | Gói `ansible` nếu có, gói `ansible-core` và nguồn cài | `python -m pip show`, package metadata |
-| **Collections** | Tên `namespace.name`, version, install path, FQCN đang gọi | `ansible-galaxy collection list`, `ansible-doc`, rà Git |
-| **Plugins** | Loại, FQCN, file nguồn, điều kiện kích hoạt | `ansible-doc -t ...`, `-F`, config/playbook |
-| **Python dependencies** | Gói như `jmespath`, `boto3`, `pywinrm`, `ncclient` | `python -m pip show` trong runtime |
-| **System dependencies** | SSH client, Kerberos tools, thư viện hệ thống | Package manager/kiểm tra executable trong EE |
-| **Inventory và kết nối** | Inventory source/plugin, host groups, connection vars | `ansible-inventory`, `ansible-config` |
-| **Managed nodes** | OS, Python/PowerShell, connection và version runtime của host | `setup`, `raw`, công cụ của hệ điều hành |
-| **Điều phối job** | AWX/Controller job, EE image digest, SCM revision, credentials | AWX Job Details/API và metadata triển khai |
+| **Ansible distribution** | `ansible` package if present, `ansible-core` package, install source | `python -m pip show`, package metadata |
+| **Collections** | `namespace.name`, version, install path, invoked FQCNs | `ansible-galaxy collection list`, `ansible-doc`, Git search |
+| **Plugins** | Type, FQCN, source file, activation conditions | `ansible-doc -t ...`, `-F`, config/playbook |
+| **Python dependencies** | Packages such as `jmespath`, `boto3`, `pywinrm`, `ncclient` | `python -m pip show` inside runtime |
+| **System dependencies** | SSH client, Kerberos tools, system libraries | Package manager / check executable inside EE |
+| **Inventory and connections** | Inventory source/plugin, host groups, connection vars | `ansible-inventory`, `ansible-config` |
+| **Managed nodes** | OS, Python/PowerShell, connection and host runtime version | `setup`, `raw`, OS tools |
+| **Job orchestration** | AWX/Controller job, EE image digest, SCM revision, credentials | AWX Job Details/API and deployment metadata |
 
-`ansible-core` là engine Ansible. Gói `ansible` của cộng đồng có thể phân phối engine cùng một tập collection, nhưng **không phải mọi bản `ansible-core` đều cài kèm các collection bên ngoài `ansible.builtin`**. Collection có vòng đời phiên bản độc lập; không được suy version collection từ version `ansible-core`.
+`ansible-core` is the Ansible engine. The community `ansible` package may distribute the engine along with a set of collections, but **not every `ansible-core` installation includes collections outside `ansible.builtin`**. Collections have independent release lifecycles; do not infer a collection version from the `ansible-core` version.
 
-## 4. Môi trường nào mới là môi trường đang dùng?
+## 4. Which environment is actually in use?
 
-Khi một tổ chức có laptop, CI và AWX, việc chạy lệnh `ansible --version` trên laptop chỉ chứng minh **laptop đang dùng gì**.
+When an organization has laptops, CI, and AWX, running `ansible --version` on a laptop only proves **what the laptop is using**.
 
 ```mermaid
 flowchart TD
-    A["Mã playbook trong Git"] --> L["Laptop developer<br/>venv A"]
+    A["Playbook code in Git"] --> L["Developer laptop<br/>venv A"]
     A --> C["CI runner<br/>EE image B"]
     A --> W["AWX Controller<br/>EE image C"]
     L --> H["Managed hosts"]
@@ -76,23 +76,23 @@ flowchart TD
     W --> H
 ```
 
-Trước khi kiểm kê, hãy xác định:
+Before inventorying, determine:
 
-1. Playbook **được thực thi ở đâu**: local shell, Python virtualenv, CI container, AWX execution node hay EE image?
-2. Python process nào đang chạy Ansible?
-3. Repo được checkout ở commit nào, inventory nào được nạp?
-4. Collections được tìm theo những đường dẫn nào; có thư mục collection của project ghi đè bản toàn hệ thống không?
-5. Module chạy trực tiếp trên controller hay chạy từ xa trên managed node?
+1. **Where the playbook is executed**: local shell, Python virtualenv, CI container, AWX execution node, or EE image?
+2. Which Python process is running Ansible?
+3. Which commit is the repo checked out at, and which inventory is loaded?
+4. Which paths are searched for collections; is there a project collection directory overriding the system-wide one?
+5. Does the module run directly on the controller or remotely on the managed node?
 
-### Chú ý `delegate_to: localhost`
+### Note on `delegate_to: localhost`
 
-Một task được delegate tới `localhost` có thể thực thi ở **bên trong EE container** nếu job đang chạy bằng EE. Cài Python package ở máy vật lý ngoài container sẽ không tự bổ sung dependency cho task đó. Ngược lại, một module Python chạy qua SSH trên Linux managed node có thể cần Python ở **managed node** dù controller đã có đầy đủ package.
+A task delegated to `localhost` may execute **inside the EE container** if the job is running with an EE. Installing a Python package on the physical host outside the container will not automatically provide the dependency to that task. Conversely, a Python module running over SSH on a Linux managed node may require Python on the **managed node** even if the controller already has all packages.
 
-Với Windows managed node, các module Windows phổ biến dùng PowerShell và kết nối WinRM/PSRP; không được áp yêu cầu Python remote Linux cho mọi Windows host. Với thiết bị mạng, nhiều module/plugin chạy logic ở controller và giao tiếp qua CLI, NETCONF hoặc HTTP API. **Danh mục dependencies phải ghi rõ vị trí sử dụng**.
+For Windows managed nodes, common Windows modules use PowerShell and WinRM/PSRP connections; do not apply Linux remote Python requirements to all Windows hosts. For network devices, many modules/plugins run logic on the controller and communicate via CLI, NETCONF, or HTTP API. **The dependency inventory must clearly record where each dependency is used.**
 
-## 5. Kiểm kê `ansible-core` và Python tại controller
+## 5. Inventorying `ansible-core` and Python on the controller
 
-Trên **đúng môi trường thực thi**, bắt đầu bằng các lệnh chỉ đọc:
+On the **exact execution environment**, start with read-only commands:
 
 ```bash
 ansible --version
@@ -101,7 +101,7 @@ python3 --version
 python3 -m pip --version
 ```
 
-Một phần output `ansible --version` thường chứa:
+Part of the `ansible --version` output typically contains:
 
 ```text
 ansible [core <VERSION>]
@@ -113,38 +113,38 @@ ansible [core <VERSION>]
   python version = <VERSION> (<PYTHON_EXECUTABLE>)
 ```
 
-Các chuỗi trong dấu góc là **placeholder**, không phải kết quả của một môi trường thật. Tên trường/định dạng có thể thay đổi theo phiên bản Ansible.
+The strings inside angle brackets are **placeholders**, not results from a real environment. Field names/formats may change depending on the Ansible version.
 
-**Ghi lại tối thiểu:** version `ansible-core`, executable `ansible`, đường dẫn Python mà Ansible sử dụng, config file, module/collection search paths và loại runtime (venv, container, EE). Nếu `python3` trên shell trỏ tới interpreter khác với `python version` trong output của Ansible, phải dùng đúng interpreter của Ansible để điều tra dependency.
+**Record at minimum:** `ansible-core` version, `ansible` executable, the Python path Ansible uses, config file, module/collection search paths, and runtime type (venv, container, EE). If `python3` in the shell points to a different interpreter than `python version` in Ansible's output, you must use Ansible's exact interpreter to investigate dependencies.
 
-### Kiểm tra Python thật trong một virtualenv
+### Checking actual Python inside a virtualenv
 
 ```bash
 python3 -c 'import sys; print(sys.version); print(sys.executable)'
 python3 -m pip show ansible-core ansible
 ```
 
-Trong môi trường virtualenv mà `ansible` dùng Python riêng, nên kích hoạt đúng virtualenv **trước** khi chạy các lệnh trên. `pip show` chỉ cho biết gói có trong interpreter được gọi, không xác nhận Ansible của một EE khác đang sử dụng nó.
+In a virtualenv environment where `ansible` uses its own Python, activate the right virtualenv **before** running the commands above. `pip show` only tells you packages present in the invoked interpreter; it does not confirm that Ansible in another EE is using it.
 
-Với một hệ có nhiều phiên bản Python, có thể kiểm tra qua Python tương ứng:
+On a system with multiple Python versions, you can check through the corresponding Python binary:
 
 ```bash
-# Chỉ là ví dụ nếu môi trường có python3.12:
+# Example only if the environment has python3.12:
 python3.12 -m pip show ansible-core
 ```
 
-Không tự cài thêm hoặc nâng `ansible-core` trong quá trình **kiểm kê**. Các lệnh `pip install --upgrade` phải thuộc một bước nâng cấp riêng đã qua review.
+Do not install or upgrade `ansible-core` during **inventorying**. Any `pip install --upgrade` commands must belong to a separate reviewed upgrade step.
 
-## 6. Phân biệt Python controller và Python managed node
+## 6. Distinguishing controller Python and managed node Python
 
-| Vị trí | Python dùng làm gì? | Cần ghi nhận |
+| Location | What is Python used for? | What to record |
 | --- | --- | --- |
-| Controller/EE | Chạy Ansible, filter/lookup/action/connection plugins, API clients | Interpreter, version, packages cần cho plugins |
-| Linux managed node | Chạy nhiều Ansible modules qua SSH | `ansible_python_interpreter`, Python version, OS |
-| Windows managed node | Windows modules qua PowerShell/WinRM/PSRP | Windows/PowerShell version và remoting requirements |
-| Network device | CLI/NETCONF/API theo collection và plugin | Network OS, firmware và dependency phía controller |
+| Controller/EE | Running Ansible, filter/lookup/action/connection plugins, API clients | Interpreter, version, packages required by plugins |
+| Linux managed node | Running many Ansible modules over SSH | `ansible_python_interpreter`, Python version, OS |
+| Windows managed node | Windows modules via PowerShell/WinRM/PSRP | Windows/PowerShell version and remoting requirements |
+| Network device | CLI/NETCONF/API per collection and plugin | Network OS, firmware, and controller-side dependencies |
 
-Trên một **Linux lab host** đã kết nối được và có Python phù hợp:
+On a reachable **Linux lab host** with a suitable Python:
 
 ```bash
 ansible -i inventories/lab/hosts.yml linux_lab \
@@ -152,9 +152,9 @@ ansible -i inventories/lab/hosts.yml linux_lab \
   -a 'filter=ansible_python*'
 ```
 
-Các dữ liệu thường cho biết Python executable/version phía managed host. Nếu muốn kiểm tra thêm distribution, sử dụng `ansible.builtin.setup` với filter phù hợp hoặc playbook đọc `ansible_facts.distribution`. Việc chạy `setup` cần connection, credentials và một Python remote đủ tương thích.
+The data typically indicates the Python executable/version on the managed host. If you want to check the distribution as well, use `ansible.builtin.setup` with an appropriate filter or a playbook reading `ansible_facts.distribution`. Running `setup` requires a connection, credentials, and a sufficiently compatible remote Python.
 
-Nếu chính việc **thiếu Python** làm module `setup` thất bại, một lệnh `ansible.builtin.raw` có thể hỗ trợ bước chẩn đoán ban đầu trên **Linux/Unix host qua SSH**:
+If **missing Python** itself causes the `setup` module to fail, an `ansible.builtin.raw` command can assist initial diagnostics on a **Linux/Unix host over SSH**:
 
 ```bash
 ansible -i inventories/lab/hosts.yml linux_lab \
@@ -163,20 +163,20 @@ ansible -i inventories/lab/hosts.yml linux_lab \
   -b
 ```
 
-`raw` không phụ thuộc Python module subsystem trên target theo cách các module thông thường cần. Tuy nhiên lệnh này vẫn cần shell/connection và quyền tương ứng; `-b` chỉ dùng khi thật sự cần nâng quyền, không phải yêu cầu bắt buộc. **Không áp dụng nguyên xi cho Windows/thiết bị mạng.**
+`raw` does not depend on the Python module subsystem on the target in the way regular modules do. However, this command still needs a shell/connection and appropriate privileges; `-b` is only used when privilege escalation is genuinely needed, not as a mandatory requirement. **Do not apply this verbatim to Windows/network devices.**
 
-Trong inventory có thể đặt:
+In inventory, you may set:
 
 ```yaml
 ---
 ansible_python_interpreter: /usr/bin/python3
 ```
 
-Đây là **đường dẫn trên managed node**, không phải đường dẫn Python bên trong EE. Đặt cứng interpreter không tồn tại sẽ khiến remote modules thất bại dù controller có Python mới. Khi không có lý do đặc biệt, để Ansible tự phát hiện interpreter là một lựa chọn, nhưng vẫn cần xác minh trên OS cũ và sau nâng cấp.
+This is a **path on the managed node**, not the Python path inside the EE. Hardcoding a nonexistent interpreter will cause remote modules to fail even when the controller has a new Python. When there is no special reason, letting Ansible auto-discover the interpreter is an option, though it still needs verification on older OSes and after upgrades.
 
-## 7. Đọc cấu hình Ansible đang có hiệu lực
+## 7. Reading the effective Ansible configuration
 
-Cùng một máy có thể chứa nhiều `ansible.cfg`; Ansible chọn file cấu hình theo thứ tự tìm kiếm và có thể bị ảnh hưởng bởi `ANSIBLE_CONFIG` hoặc biến môi trường khác. Vì vậy, trước khi kết luận plugin path hoặc inventory source:
+The same machine may contain multiple `ansible.cfg` files; Ansible chooses the configuration file according to a search order and can be influenced by `ANSIBLE_CONFIG` or other environment variables. Therefore, before concluding on plugin paths or inventory sources:
 
 ```bash
 ansible --version
@@ -184,34 +184,34 @@ ansible-config view
 ansible-config dump --only-changed
 ```
 
-- `ansible-config view` hiển thị nội dung file config được chọn theo runtime hiện tại.
-- `ansible-config dump --only-changed` cho thấy những thiết lập không ở mặc định và thường cung cấp thông tin về nguồn cấu hình.
-- `ansible --version` giúp kiểm tra config path/collection paths và Python mà Ansible đang dùng.
+- `ansible-config view` displays the contents of the config file selected by the current runtime.
+- `ansible-config dump --only-changed` shows settings not at defaults and usually provides information about the configuration source.
+- `ansible --version` helps check config path/collection paths and the Python Ansible is using.
 
-**Lưu ý bảo mật:** file cấu hình hoặc output có thể chứa URL nội bộ, đường dẫn secret hoặc giá trị nhạy cảm nếu tổ chức đã cấu hình không đúng chỗ. Không đăng nguyên output lên issue công khai; kiểm tra và lược bỏ thông tin nhạy cảm trước khi lưu artifact.
+**Security note:** configuration files or output may contain internal URLs, secret paths, or sensitive values if an organization configured them in the wrong place. Do not post raw output to public issues; inspect and redact sensitive information before saving artifacts.
 
-Các thiết lập đáng rà soát gồm:
+Settings worth reviewing include:
 
-| Nhóm | Điều cần xác minh |
+| Group | What to verify |
 | --- | --- |
-| Config selection | `ANSIBLE_CONFIG`, current working directory, config file đang nạp |
-| Inventory | `inventory` mặc định, `enable_plugins`, inventory plugin options và cache |
-| Collections | Collection search paths, custom collections trong project/EE |
-| Plugin paths | Các đường dẫn module, callback, filter, lookup, action, vars plugins |
+| Config selection | `ANSIBLE_CONFIG`, current working directory, config file being loaded |
+| Inventory | Default `inventory`, `enable_plugins`, inventory plugin options and cache |
+| Collections | Collection search paths, custom collections in project/EE |
+| Plugin paths | Module, callback, filter, lookup, action, vars plugin paths |
 | Runtime behavior | `stdout_callback`, `strategy`, `forks`, timeout, fact caching |
 | Security | Host key checking, privilege escalation, Vault identity sources |
 
-Không dựa vào **tên khóa cấu hình truyền miệng** nếu version khác nhau; `ansible-config list` giúp tra các option đang được phiên bản đó chấp nhận.
+Do not rely on **word-of-mouth configuration key names** when versions differ; `ansible-config list` helps look up options accepted by that version.
 
-## 8. Kiểm kê collections đã cài
+## 8. Inventorying installed collections
 
-Trên controller hoặc **bên trong EE thực thi job**:
+On the controller or **inside the EE executing the job**:
 
 ```bash
 ansible-galaxy collection list
 ```
 
-Đầu ra thường nhóm theo **đường dẫn cài đặt** rồi liệt kê collection và version. Ví dụ minh họa:
+The output is typically grouped by **install path**, followed by the collection and version. Illustrative example:
 
 ```text
 # /home/runner/.ansible/collections/ansible_collections
@@ -222,99 +222,99 @@ community.general   <INSTALLED_VERSION>
 community.docker    <INSTALLED_VERSION>
 ```
 
-**Không chép các placeholders vào báo cáo như số phiên bản thật.** Chỉ điền version đã được lệnh chạy trong môi trường tương ứng xác nhận.
+**Do not copy placeholders into reports as real version numbers.** Only fill in versions confirmed by commands run in the corresponding environment.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. Collection `namespace.name` nào được cài?
-2. Nó nằm ở đường dẫn nào: system-wide, user profile, project-local, EE image?
-3. Có **nhiều bản cùng tên trong các collection paths khác nhau** không?
-4. Bộ engine `ansible-core` hiện tại có nằm trong phạm vi hỗ trợ của collection không?
-5. Collection có dependencies đến collections khác hoặc Python/system packages nào?
-6. Repository có thực sự tham chiếu module/plugin từ collection đó không?
+1. Which `namespace.name` collections are installed?
+2. Which path are they in: system-wide, user profile, project-local, EE image?
+3. Are there **multiple copies of the same name across different collection paths**?
+4. Is the current `ansible-core` engine within the collection's supported range?
+5. Does the collection depend on other collections or Python/system packages?
+6. Does the repository actually reference modules/plugins from that collection?
 
-Ansible có thể tìm collection theo các paths được cấu hình. **Một collection xuất hiện trong danh sách nhưng không nằm trên đường tìm kiếm thực của job** có thể không được sử dụng. Nếu có nhiều bản ở nhiều paths, thứ tự phân giải có thể khiến job nạp bản khác với bản người vận hành nghĩ đã nâng cấp.
+Ansible searches for collections along configured paths. **A collection appearing in the list but not on the job's actual search path** may not be used. If multiple copies exist across paths, resolution order may cause the job to load a different version than the operator thought was upgraded.
 
-### Kiểm tra chính xác một collection
+### Checking a specific collection
 
 ```bash
 ansible-galaxy collection list community.general
 ansible-galaxy collection list ansible.posix
 ```
 
-Muốn biết một module từ collection có thể được Ansible giải quyết hay không:
+To know whether a module from a collection can be resolved by Ansible:
 
 ```bash
 ansible-doc community.general.json_query
 ansible-doc ansible.posix.authorized_key
 ```
 
-**Lưu ý:** `community.general.json_query` là **filter plugin**, không phải module. Do đó cần gọi đúng loại plugin:
+**Note:** `community.general.json_query` is a **filter plugin**, not a module. Therefore you must specify the right plugin type:
 
 ```bash
 ansible-doc -t filter community.general.json_query
 ansible-doc -t module ansible.posix.authorized_key
 ```
 
-Nếu lệnh `ansible-doc -t filter ...` tìm thấy plugin, mới kết luận Ansible trong môi trường đó có thể phân giải FQCN filter; điều này vẫn **không chứng minh Python `jmespath` đã sẵn sàng** hoặc filter đã thực thi trong một job thật.
+If `ansible-doc -t filter ...` finds the plugin, you can only conclude that Ansible in that environment can resolve the filter FQCN; it still **does not prove Python `jmespath` is ready** or that the filter has executed in a real job.
 
-## 9. Plugin là gì, khác module và collection ra sao?
+## 9. What is a plugin, and how does it differ from a module and collection?
 
-**Collection** là gói phân phối nội dung Ansible. **Plugin** là thành phần mở rộng một hành vi cụ thể của Ansible. **Module** là đơn vị tác vụ Ansible có thể gọi trong playbook; một số loại plugin (như action, connection, filter) phối hợp với module để thực thi.
+A **collection** is a distribution package for Ansible content. A **plugin** is a component that extends a specific Ansible behavior. A **module** is the task unit Ansible can invoke in a playbook; several plugin types (such as action, connection, filter) cooperate with modules to execute.
 
-| Loại | Dùng để làm gì? | Ví dụ FQCN hoặc tên |
+| Type | What is it used for? | Example FQCN or name |
 | --- | --- | --- |
-| **Module** | Quản lý trạng thái file, package, service, API | `ansible.builtin.copy`, `ansible.builtin.apt` |
-| **Action** | Xử lý logic điều phối task phía controller | `ansible.builtin.copy` có action plugin tương ứng |
-| **Connection** | Chọn cách kết nối host | `ansible.builtin.ssh`, `ansible.builtin.local`, `ansible.builtin.winrm` |
-| **Inventory** | Đọc/tạo hosts và groups | `ansible.builtin.ini`, `ansible.builtin.yaml`, `ansible.builtin.auto` |
-| **Callback** | Định dạng/ghi nhận sự kiện Ansible | `ansible.builtin.default` |
-| **Strategy** | Quyết định cách phối hợp tasks và hosts | `ansible.builtin.linear`, `ansible.builtin.free` |
-| **Lookup** | Đọc dữ liệu ở controller trong Jinja2 | `ansible.builtin.env`, `ansible.builtin.file` |
-| **Filter** | Biến đổi dữ liệu trong Jinja2 | `ansible.builtin.combine`, `community.general.json_query` |
-| **Test** | Kiểm tra điều kiện trong Jinja2 | `ansible.builtin.defined`, `ansible.builtin.match` |
-| **Become** | Thực hiện nâng quyền | `ansible.builtin.sudo` |
-| **Cache** | Lưu facts hoặc dữ liệu plugin theo cơ chế caching | `ansible.builtin.jsonfile` |
-| **Vars** | Nạp/biến đổi nguồn variables | `ansible.builtin.host_group_vars` |
+| **Module** | Manage file, package, service, API state | `ansible.builtin.copy`, `ansible.builtin.apt` |
+| **Action** | Handle controller-side task orchestration logic | `ansible.builtin.copy` has a corresponding action plugin |
+| **Connection** | Choose how to connect to a host | `ansible.builtin.ssh`, `ansible.builtin.local`, `ansible.builtin.winrm` |
+| **Inventory** | Read/generate hosts and groups | `ansible.builtin.ini`, `ansible.builtin.yaml`, `ansible.builtin.auto` |
+| **Callback** | Format/record Ansible events | `ansible.builtin.default` |
+| **Strategy** | Decide how tasks and hosts are coordinated | `ansible.builtin.linear`, `ansible.builtin.free` |
+| **Lookup** | Read data on controller inside Jinja2 | `ansible.builtin.env`, `ansible.builtin.file` |
+| **Filter** | Transform data in Jinja2 | `ansible.builtin.combine`, `community.general.json_query` |
+| **Test** | Evaluate conditions in Jinja2 | `ansible.builtin.defined`, `ansible.builtin.match` |
+| **Become** | Perform privilege escalation | `ansible.builtin.sudo` |
+| **Cache** | Store facts or plugin data via caching | `ansible.builtin.jsonfile` |
+| **Vars** | Load/transform variable sources | `ansible.builtin.host_group_vars` |
 
-Mỗi plugin có một **loại** và tên. Vì vậy chỉ biết chuỗi `default` hoặc `file` là chưa đủ: có thể có nhiều plugin cùng tên thuộc các loại khác nhau. **Ghi FQCN cộng với loại plugin**, không chỉ tên ngắn, sẽ giúp đối chiếu khi nâng cấp.
+Every plugin has a **type** and a name. Therefore, knowing only the string `default` or `file` is not enough: there can be multiple plugins with the same name belonging to different types. **Recording the FQCN plus the plugin type**, rather than only a short name, helps cross-reference during upgrades.
 
-Một playbook ghi:
+A playbook writes:
 
 ```yaml
-- name: Kiểm tra kết nối Linux
+- name: Check Linux connectivity
   hosts: linux
   tasks:
     - name: Verify Python module execution
       ansible.builtin.ping:
 ```
 
-`ansible.builtin.ping` là **module**, không phải connection plugin. Nó chạy qua connection plugin mà inventory/play đã chọn, thường là SSH với Linux. Đổi connection plugin có thể khiến module không hoạt động dù bản thân module không thay đổi.
+`ansible.builtin.ping` is a **module**, not a connection plugin. It runs over the connection plugin chosen by the inventory/play, usually SSH for Linux. Changing the connection plugin can break the module even when the module itself did not change.
 
-## 10. Liệt kê và xem nguồn plugin bằng `ansible-doc`
+## 10. Listing and inspecting plugin sources with `ansible-doc`
 
-Công cụ `ansible-doc` cho phép tra **module và nhiều loại plugin** trong đúng môi trường Ansible đang dùng.
+The `ansible-doc` tool lets you look up **modules and many plugin types** within the exact Ansible environment in use.
 
 ```bash
-# Liệt kê module (danh sách có thể rất dài).
+# List modules (the list can be very long).
 ansible-doc -t module -l
 
-# Liệt kê connection và inventory plugins.
+# List connection and inventory plugins.
 ansible-doc -t connection -l
 ansible-doc -t inventory -l
 
-# Liệt kê filter, lookup và callback plugins.
+# List filter, lookup, and callback plugins.
 ansible-doc -t filter -l
 ansible-doc -t lookup -l
 ansible-doc -t callback -l
 
-# Liệt kê strategy, become và cache plugins.
+# List strategy, become, and cache plugins.
 ansible-doc -t strategy -l
 ansible-doc -t become -l
 ansible-doc -t cache -l
 ```
 
-Để tra **một plugin cụ thể**:
+To look up **a specific plugin**:
 
 ```bash
 ansible-doc -t connection ansible.builtin.ssh
@@ -324,7 +324,7 @@ ansible-doc -t lookup ansible.builtin.env
 ansible-doc -t strategy ansible.builtin.linear
 ```
 
-Để xem tên plugin và file nguồn:
+To view plugin names and source files:
 
 ```bash
 ansible-doc -t connection -F
@@ -332,56 +332,56 @@ ansible-doc -t filter -F
 ansible-doc -t inventory -F
 ```
 
-Tùy chọn `-F` (hay `--list_files`) giúp định vị file plugin được tìm thấy trong các đường dẫn search hiện tại. Nó hữu ích khi có plugin custom cùng tên trong project hoặc nhiều collection paths. **File có thể được tìm thấy không có nghĩa đã được nạp hoặc thực thi**; muốn chứng minh đã dùng, cần quan sát task và cấu hình runtime.
+The `-F` (or `--list_files`) option locates plugin files found in current search paths. It is useful when there are custom plugins with the same name in a project or across multiple collection paths. **Being able to find a file does not mean it has been loaded or executed**; to prove usage, you need to observe tasks and runtime configuration.
 
-Nếu Ansible báo không tìm thấy plugin, kiểm tra:
+If Ansible reports a plugin is not found, check:
 
-- Loại `-t` có đúng không (module khác filter)?
-- FQCN có đúng namespace và tên plugin?
-- Collection có được cài trong runtime/EE này không?
-- Plugin đang bị đổi tên/deprecate/redirect theo release notes?
-- Search path hoặc cấu hình `enable_plugins` có cho phép plugin đó không?
+- Is the `-t` type correct (module vs filter)?
+- Does the FQCN have the right namespace and plugin name?
+- Is the collection installed in this runtime/EE?
+- Was the plugin renamed/deprecated/redirected according to release notes?
+- Do the search path or `enable_plugins` settings allow that plugin?
 
-## 11. Chỉ liệt kê plugin có sẵn chưa đủ để biết plugin đang dùng
+## 11. Listing available plugins is not enough to know which plugins are used
 
-Ví dụ một EE có 250 modules và 15 connection plugins, nhưng playbook chỉ gọi một phần nhỏ. Khi nâng cấp, cần lập danh sách theo **mức độ bằng chứng**:
+For example, an EE has 250 modules and 15 connection plugins, yet playbooks invoke only a small subset. When upgrading, build the inventory by **evidence level**:
 
-| Mức | Bằng chứng | Có thể kết luận |
+| Level | Evidence | What can be concluded |
 | --- | --- | --- |
-| A | `ansible-doc -l` liệt kê plugin | Plugin **có thể được tìm thấy** |
-| B | `git grep` thấy FQCN/cấu hình plugin | Project **tham chiếu** plugin trong mã nguồn |
-| C | `--syntax-check` hoặc `--list-tasks` giải quyết cấu trúc | Một phần cấu trúc **có thể được phân tích** |
-| D | Job staging thực thi task/connection/filter và pass | Plugin **đã được sử dụng trong một tình huống thực** |
-| E | AWX/CI production job có revision, inventory, EE digest và events | Có bằng chứng plugin thuộc **luồng chạy cụ thể** |
+| A | `ansible-doc -l` lists the plugin | Plugin **can be found** |
+| B | `git grep` finds FQCN/plugin configuration | Project **references** the plugin in source code |
+| C | `--syntax-check` or `--list-tasks` resolves structure | Part of the structure **can be parsed** |
+| D | Staging job executes the task/connection/filter and passes | Plugin **was used in a real scenario** |
+| E | AWX/CI production job has revision, inventory, EE digest, and events | Evidence that plugin belongs to a **specific execution flow** |
 
-Các hạn chế quan trọng:
+Important limitations:
 
-- `--list-tasks` không nhất thiết liệt kê đầy đủ tasks được nạp động bằng `include_tasks`/`include_role`.
-- `when`, tags, host groups và runtime variables khiến một plugin có thể chỉ được gọi ở một nhánh hiếm.
-- FQCN có thể nằm trong role, inventory plugin YAML, collection metadata, template Jinja2 hoặc một plugin khác.
-- Plugin custom có thể được gọi bằng **tên ngắn**, nên `git grep` theo FQCN không tìm thấy.
-- Một plugin có thể được chọn **ngầm định** từ mặc định của Ansible hoặc file `ansible.cfg`.
+- `--list-tasks` does not necessarily list all tasks dynamically loaded via `include_tasks`/`include_role`.
+- `when`, tags, host groups, and runtime variables can cause a plugin to be called only on a rare branch.
+- FQCNs can live inside roles, inventory plugin YAML, collection metadata, Jinja2 templates, or another plugin.
+- Custom plugins may be called by **short name**, so `git grep` by FQCN will miss them.
+- A plugin may be selected **implicitly** from Ansible defaults or `ansible.cfg`.
 
-Vì vậy baseline nên có hai cột khác nhau: **“installed/resolved”** và **“referenced/executed”**.
+Therefore, the baseline should have two separate columns: **"installed/resolved"** and **"referenced/executed"**.
 
-## 12. Dò nguồn plugin và module từ repository
+## 12. Tracing plugin and module sources from the repository
 
-Trong **repository của dự án mà bạn được phép kiểm tra**:
+Within the **project repository you are authorized to inspect**:
 
 ```bash
-# Tìm những namespace và FQCN thường gặp.
+# Search for common namespaces and FQCNs.
 git grep -n 'ansible.builtin\|ansible.posix\|community.general' -- .
 
-# Tìm cấu hình connection/strategy/callback/inventory.
+# Search for connection/strategy/callback/inventory settings.
 git grep -n 'ansible_connection\|ansible_network_os\|strategy:\|plugin:' -- .
 
-# Tìm template/filter/lookup và các câu gọi roles động.
+# Search for templates/filters/lookups and dynamic role calls.
 git grep -n 'lookup(\|query(\|include_role:\|include_tasks:' -- .
 ```
 
-**Giới hạn:** `git grep` chỉ tìm nội dung được Git theo dõi. Nó không thấy secrets hoặc extra vars từ AWX, dynamic inventory nhận từ API, tasks tải động ngoài repository, file untracked hoặc cấu hình runtime bên ngoài project. Ngoài ra, đây là tìm theo chuỗi ký tự, không phải parser hiểu mọi cấu trúc YAML/Jinja2.
+**Limitation:** `git grep` only searches content tracked by Git. It does not see secrets or extra vars from AWX, dynamic inventory fetched from APIs, dynamically loaded tasks outside the repository, untracked files, or runtime configuration outside the project. Furthermore, it is a string search, not a parser that understands all YAML/Jinja2 constructs.
 
-Đối với một playbook có sẵn trong repo, kiểm tra sơ bộ:
+For an existing playbook in the repo, run preliminary checks:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -394,26 +394,26 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --list-tasks
 ```
 
-Các file `inventories/staging/hosts.yml` và `playbooks/site.yml` ở đây **là tên minh họa**, chỉ chạy được nếu project của bạn thật sự có chúng. Cần kiểm tra inventory không vô tình nhắm tới production. Các lệnh trên không phải phép thử đầy đủ cho plugin được nạp động khi chạy.
+The files `inventories/staging/hosts.yml` and `playbooks/site.yml` here **are illustrative names**, runnable only if your project actually has them. Verify that the inventory does not accidentally target production. These commands are not a complete test for plugins loaded dynamically at runtime.
 
-### Đọc log để đối chiếu nguồn phân giải
+### Reading logs to cross-reference resolution sources
 
-Khi cần chẩn đoán trên **lab/staging**:
+When diagnostics on **lab/staging** are needed:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/site.yml --limit lab-host-01 -vv
 ```
 
-Mức verbosity cao có thể cung cấp gợi ý về plugin, connection, task và module path. Tuy nhiên, **log không phải bản kê plugin hoàn chỉnh** và có thể chứa đường dẫn nội bộ, hostname, token hoặc dữ liệu nhạy cảm. Không chuyển `-vvvv` thành mặc định CI để “thu thập mọi thứ”.
+Higher verbosity can provide clues about plugins, connections, tasks, and module paths. However, **logs are not a complete plugin inventory** and may contain internal paths, hostnames, tokens, or sensitive data. Do not make `-vvvv` the CI default to "collect everything".
 
-## 13. Kiểm kê inventory plugins và connection plugins
+## 13. Inventorying inventory plugins and connection plugins
 
-Hai loại plugin này đặc biệt dễ bị bỏ sót vì một project có thể **không gọi chúng trong danh sách tasks**.
+These two plugin types are especially easy to miss because a project may **not invoke them in the task list**.
 
 ### Inventory plugin
 
-Một file inventory động có thể chứa:
+A dynamic inventory file might contain:
 
 ```yaml
 ---
@@ -425,20 +425,20 @@ keyed_groups:
     prefix: env
 ```
 
-Đây là ví dụ cấu hình inventory AWS EC2, **không tự truy cập cloud nếu chưa có credentials, collection và API access**. Nó yêu cầu `amazon.aws` và Python/API dependencies theo phiên bản plugin. Một inventory dạng `plugin: ...` cho thấy **chủng loại plugin đang được cấu hình**.
+This is an example AWS EC2 inventory configuration; **it does not access the cloud on its own without credentials, the collection, and API access**. It requires `amazon.aws` and Python/API dependencies per the plugin version. A `plugin: ...` style inventory shows the **plugin type being configured**.
 
-Kiểm tra:
+Check:
 
 ```bash
 ansible-doc -t inventory amazon.aws.aws_ec2
 ansible-inventory -i inventories/staging/aws_ec2.yml --graph
 ```
 
-Vì `ansible-inventory` có thể thực sự gọi cloud API/đọc inventory động, chỉ dùng credentials và phạm vi được phép. Lệnh `--list` hoặc `--host` có thể in hostnames, network addresses và biến nhạy cảm, nên tránh lưu dump không được kiểm soát.
+Because `ansible-inventory` can actually call cloud APIs / read dynamic inventory, only use authorized credentials and scope. `--list` or `--host` may print hostnames, network addresses, and sensitive variables, so avoid storing uncontrolled dumps.
 
 ### Connection plugin
 
-Các host có thể dùng connection khác nhau:
+Hosts can use different connections:
 
 ```yaml
 ---
@@ -461,52 +461,52 @@ all:
         ansible_winrm_scheme: https
 ```
 
-Các IP là **địa chỉ ví dụ trong tài liệu**, không phải đích có thể kết nối. Windows còn cần remoting, TLS/cert và authentication đúng.
+The IPs are **documentation example addresses**, not reachable targets. Windows also requires remoting, TLS/certs, and proper authentication.
 
-Kiểm tra metadata plugin:
+Check plugin metadata:
 
 ```bash
 ansible-doc -t connection ansible.builtin.ssh
 ansible-doc -t connection ansible.builtin.winrm
 ```
 
-**Quan trọng:** trong thực tế `ansible_connection` có thể đến từ group_vars/host_vars, play vars, extra vars hoặc plugin inventory. Đọc file inventory ban đầu chưa bảo đảm bạn biết **giá trị hiệu lực tại task**; khi điều tra, phải xem precedence và job launch variables tương ứng.
+**Important:** in practice `ansible_connection` can come from `group_vars`/`host_vars`, play vars, extra vars, or an inventory plugin. Reading the initial inventory file does not guarantee you know the **effective value at the task**; when investigating, inspect precedence and the corresponding job launch variables.
 
-## 14. Kiểm kê filter, lookup và action plugins
+## 14. Inventorying filter, lookup, and action plugins
 
 ### Filter plugin
 
-Ví dụ task:
+Example task:
 
 ```yaml
-- name: Đọc tên host từ dữ liệu có cấu trúc
+- name: Read host names from structured data
   ansible.builtin.set_fact:
     names: "{{ servers | community.general.json_query('[].name') }}"
 ```
 
-Các thành phần liên quan gồm:
+Involved components include:
 
-- `ansible.builtin.set_fact`: module/action được task gọi.
+- `ansible.builtin.set_fact`: module/action invoked by the task.
 - `community.general.json_query`: filter plugin.
-- `jmespath`: Python library filter có thể yêu cầu trên **controller/EE**.
+- `jmespath`: Python library the filter may require on the **controller/EE**.
 
-Chỉ kiểm tra `ansible-doc -t module ansible.builtin.set_fact` sẽ không phát hiện dependency `jmespath`; phải xem toàn bộ Jinja expression và `ansible-doc -t filter community.general.json_query`.
+Checking only `ansible-doc -t module ansible.builtin.set_fact` will not detect the `jmespath` dependency; you must inspect the full Jinja expression and `ansible-doc -t filter community.general.json_query`.
 
 ### Lookup plugin
 
 ```yaml
-- name: Chỉ minh họa đọc biến môi trường không bí mật
+- name: Illustrate reading a non-secret environment variable only
   ansible.builtin.debug:
     msg: "{{ lookup('ansible.builtin.env', 'LANG', default='unset') }}"
 ```
 
-`ansible.builtin.env` là lookup ở môi trường Ansible controller/EE. Nó không tự đọc biến môi trường của remote Linux host. Trong môi trường có secret, **không dùng debug để in toàn bộ môi trường**.
+`ansible.builtin.env` is a lookup in the Ansible controller/EE environment. It does not automatically read environment variables of a remote Linux host. In environments with secrets, **do not use debug to print the entire environment**.
 
 ### Action plugin
 
-Action plugin có thể điều phối hoạt động ở **phía controller**, ngay cả khi module có tác động trên managed node. Ví dụ `ansible.builtin.copy` có quá trình xử lý file từ controller đến remote. Khi thay đổi phiên bản collection hoặc plugin custom, lỗi có thể xảy ra ở action/connection layer chứ không phải module Python bên remote.
+Action plugins can orchestrate work on the **controller side**, even when the module has effects on the managed node. For example, `ansible.builtin.copy` handles transferring files from the controller to the remote host. When changing collection versions or custom plugins, errors may occur at the action/connection layer rather than in the remote Python module.
 
-Trong bản kiểm kê, ghi rõ **module FQCN**, action plugin liên quan (nếu cần), kết nối, và dependency/path. Với một nhiệm vụ phức tạp, biểu đồ phụ thuộc có thể là:
+In the inventory, clearly note the **module FQCN**, related action plugin (if needed), connection, and dependencies/paths. For a complex task, the dependency graph might look like:
 
 ```text
 playbook task
@@ -514,12 +514,12 @@ playbook task
     ├── connection: ansible.builtin.ssh
     ├── privilege escalation: ansible.builtin.sudo
     ├── controller runtime: ansible-core + Python
-    └── target: Linux + Python + quyền filesystem
+    └── target: Linux + Python + filesystem permissions
 ```
 
-## 15. Xây dựng một lab kiểm kê an toàn và có thể tái tạo
+## 15. Building a safe and reproducible inventory lab
 
-Tổ chức một project minh họa:
+Organize an illustrative project:
 
 ```text
 ansible-upgrade-audit/
@@ -533,7 +533,7 @@ ansible-upgrade-audit/
     └── smoke-local.yml
 ```
 
-Lab này chỉ chạy với **localhost**, giúp người học kiểm tra controller runtime và plugin mà không cần mở kết nối đến production.
+This lab runs only against **localhost**, helping learners inspect the controller runtime and plugins without opening connections to production.
 
 ### `ansible.cfg`
 
@@ -559,7 +559,7 @@ all:
 
 ```yaml
 ---
-- name: Kiểm tra controller-side plugins cơ bản
+- name: Check basic controller-side plugins
   hosts: local_test
   gather_facts: false
 
@@ -574,7 +574,7 @@ all:
         level: debug
 
   tasks:
-    - name: Ghép dictionary bằng builtin filter
+    - name: Merge dictionary using builtin filter
       ansible.builtin.set_fact:
         effective_config: >-
           {{
@@ -582,21 +582,21 @@ all:
             | ansible.builtin.combine(overrides, recursive=True)
           }}
 
-    - name: Xác minh filter trả dữ liệu đúng
+    - name: Verify filter returns expected data
       ansible.builtin.assert:
         that:
           - effective_config.port == 8080
           - effective_config.logging.level == 'debug'
           - effective_config.logging.format == 'json'
 
-    - name: Xem biến môi trường không nhạy cảm
+    - name: View non-sensitive environment variable
       ansible.builtin.debug:
         msg: "LANG={{ lookup('ansible.builtin.env', 'LANG', default='unset') }}"
 ```
 
-Smoke test này xác nhận các builtin plugins và Ansible runtime có thể xử lý một playbook đơn giản. **Nó không kiểm tra SSH đến managed nodes, WinRM, network device plugins, collection ngoài, secrets hoặc toàn bộ role của project**.
+This smoke test confirms that builtin plugins and the Ansible runtime can process a simple playbook. **It does not test SSH to managed nodes, WinRM, network device plugins, external collections, secrets, or all project roles.**
 
-### Chạy lab
+### Running the lab
 
 ```bash
 ansible --version
@@ -611,39 +611,39 @@ ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/smoke-local.yml
 ```
 
-Chạy từ **thư mục gốc project** để đường dẫn trong `ansible.cfg` và inventory tương ứng. Nếu `ansible.cfg` khác được ưu tiên qua `ANSIBLE_CONFIG`, hãy xác minh runtime trước. Đây là ví dụ học tập, không phải lời khẳng định playbook đã được thực thi trong workspace của người đọc.
+Run from the **project root directory** so the paths in `ansible.cfg` and inventory match. If a different `ansible.cfg` takes precedence via `ANSIBLE_CONFIG`, verify the runtime first. This is an educational example, not a claim that the playbook has already been executed in the reader's workspace.
 
-## 16. Từ “đang cài” tới “đang dùng”: lập dependency map
+## 16. From "installed" to "in use": building a dependency map
 
-Sau khi rà mã nguồn và các jobs đại diện, xây dựng ma trận:
+After scanning source code and representative jobs, build a matrix:
 
-| Nhu cầu trong playbook | Module/plugin | Nằm ở đâu? | Phụ thuộc thêm | Bằng chứng |
+| Need in playbook | Module/plugin | Where is it? | Additional dependencies | Evidence |
 | --- | --- | --- | --- | --- |
-| Quản lý file Linux | `ansible.builtin.copy` | `ansible-core` | Python remote phù hợp | Role + job staging |
-| Thao tác SSH | `ansible.builtin.ssh` | `ansible-core` | SSH client, credentials | Inventory/config + connection logs |
-| Quản lý firewall | `ansible.posix.firewalld` | `ansible.posix` | Dependencies module trên remote OS | Role + test host |
-| Lọc JSON bằng JMESPath | `community.general.json_query` | `community.general` | `jmespath` trong controller/EE | Jinja expression + runtime task |
-| Dynamic AWS inventory | `amazon.aws.aws_ec2` | `amazon.aws` | AWS SDK/credentials phù hợp | Inventory config + inventory sync |
-| Quản lý Windows | `ansible.windows.win_service` | `ansible.windows` | PowerShell/WinRM và client deps | Windows play + AWX job |
-| Network CLI | `ansible.netcommon.network_cli` | `ansible.netcommon` | SSH/terminal plugin theo platform | Inventory + network job |
+| Linux file management | `ansible.builtin.copy` | `ansible-core` | Suitable remote Python | Role + staging job |
+| SSH operations | `ansible.builtin.ssh` | `ansible-core` | SSH client, credentials | Inventory/config + connection logs |
+| Firewall management | `ansible.posix.firewalld` | `ansible.posix` | Module dependencies on remote OS | Role + test host |
+| JSON filtering with JMESPath | `community.general.json_query` | `community.general` | `jmespath` in controller/EE | Jinja expression + runtime task |
+| Dynamic AWS inventory | `amazon.aws.aws_ec2` | `amazon.aws` | Suitable AWS SDK/credentials | Inventory config + inventory sync |
+| Windows management | `ansible.windows.win_service` | `ansible.windows` | PowerShell/WinRM and client deps | Windows play + AWX job |
+| Network CLI | `ansible.netcommon.network_cli` | `ansible.netcommon` | SSH/terminal plugin per platform | Inventory + network job |
 
-Các dòng là **mẫu minh họa**, không chứng minh project cụ thể đã cài hoặc sử dụng chúng. Với mỗi dòng thực tế, phải xác nhận phiên bản và loại dependency đúng theo **module/plugin documentation của collection đang dùng**.
+The rows are **illustrative samples**, not proof that a specific project has installed or uses them. For each actual row, confirm the exact version and dependency type against the **module/plugin documentation of the collection in use**.
 
-### Cách ghi mức độ chắc chắn
+### How to record confidence levels
 
-Một cột `evidence_level` có thể nhận:
+An `evidence_level` field can take:
 
-- `installed`: collection/plugin có trong môi trường.
-- `resolved`: `ansible-doc` tìm thấy với FQCN/path đúng.
-- `referenced`: mã nguồn/config dự án tham chiếu.
-- `executed_staging`: đã thực thi trên lab/staging.
-- `executed_production`: có Job ID/revision/EE image và bằng chứng runtime.
+- `installed`: collection/plugin exists in the environment.
+- `resolved`: `ansible-doc` finds it with the right FQCN/path.
+- `referenced`: project source code/config references it.
+- `executed_staging`: executed on lab/staging.
+- `executed_production`: has Job ID/revision/EE image and runtime evidence.
 
-Không nâng mức độ từ `installed` lên `executed_production` chỉ vì tên plugin xuất hiện trong báo cáo liệt kê plugins.
+Do not promote the level from `installed` to `executed_production` merely because a plugin name appears in a plugin listing report.
 
-## 17. Lưu baseline thành bản ghi có cấu trúc
+## 17. Saving the baseline as a structured record
 
-Một bản kiểm kê đủ dùng cho review nâng cấp có thể là YAML:
+An inventory sufficient for upgrade review can be written in YAML:
 
 ```yaml
 ---
@@ -683,13 +683,13 @@ baseline:
       evidence: "REPLACE_WITH_JOB_ID"
 ```
 
-**Lưu ý:** toàn bộ chuỗi `REPLACE_WITH_...` là placeholders. Không chép chúng vào hồ sơ rồi gọi là baseline thật. Thời điểm `2030-01-15` chỉ là dữ liệu ví dụ; dùng timestamp thực tế của lần thu thập. Nếu không dùng EE, ghi đúng `runtime: virtualenv` hoặc môi trường thật thay vì điền một image digest không tồn tại.
+**Note:** all `REPLACE_WITH_...` strings are placeholders. Do not copy them into records and call it a real baseline. The date `2030-01-15` is example data only; use the actual timestamp of the collection capture. If not using an EE, record `runtime: virtualenv` or the real environment rather than filling in a nonexistent image digest.
 
-Nên tách bản **manifest metadata** khỏi các artifacts nhạy cảm. Trong manifest, tránh lưu mật khẩu, raw inventory dump, SSH private keys, Vault password, tokens hoặc toàn bộ environment variables. Nếu cần lưu kết quả máy đích, chỉ ghi dữ liệu kỹ thuật tối thiểu theo chính sách bảo mật.
+Keep **manifest metadata** separate from sensitive artifacts. In the manifest, avoid storing passwords, raw inventory dumps, SSH private keys, Vault passwords, tokens, or full environment variables. If target machine results must be saved, record only minimal technical data per security policy.
 
-## 18. Khóa version và quản lý nguồn dependency
+## 18. Locking versions and managing dependency sources
 
-Sau khi biết chính xác những thành phần **đang dùng**, tạo hoặc cập nhật một file `collections/requirements.yml`:
+Once you know the exact components **in use**, create or update a `collections/requirements.yml` file:
 
 ```yaml
 ---
@@ -700,61 +700,61 @@ collections:
     version: "==A.B.C"
 ```
 
-`X.Y.Z` và `A.B.C` là **ký hiệu thay thế**: phải thay bằng version có thật, phù hợp với `ansible-core` và đã được kiểm thử. Không thể cài một manifest còn placeholders. Với môi trường thực, có thể dùng:
+`X.Y.Z` and `A.B.C` are **placeholder symbols**: replace them with real versions compatible with `ansible-core` and already tested. You cannot install a manifest that still contains placeholders. In a real environment, you can use:
 
 ```bash
 ansible-galaxy collection install -r collections/requirements.yml
 ansible-galaxy collection list
 ```
 
-**Nhưng đây là hành động cài đặt/thay đổi môi trường**, không phải bước kiểm kê chỉ đọc. Chỉ chạy nó khi chuẩn bị môi trường mới hoặc trong phase nâng cấp đã được phê duyệt.
+**However, this is an installation/environment-modifying action**, not a read-only inventory step. Only run it when preparing a new environment or during an approved upgrade phase.
 
-Các thành phần khác cần khóa riêng:
+Other components to lock separately:
 
-| Dependency | Nơi quản lý |
+| Dependency | Where managed |
 | --- | --- |
-| `ansible-core` và `ansible-runner` | Python requirements hoặc EE definition |
+| `ansible-core` and `ansible-runner` | Python requirements or EE definition |
 | Collections | `collections/requirements.yml` |
-| Python libraries | `requirements.txt`, project/collection metadata, lockfile phù hợp |
-| System packages | Dockerfile/Containerfile, `bindep.txt` hoặc OS package policy |
-| Base image | EE/Containerfile, tag/digest theo registry |
-| Roles ngoài collections | Roles requirements, version/tag/commit được duyệt |
+| Python libraries | `requirements.txt`, project/collection metadata, appropriate lockfile |
+| System packages | Dockerfile/Containerfile, `bindep.txt`, or OS package policy |
+| Base image | EE/Containerfile, tag/digest per registry |
+| Roles outside collections | Roles requirements, approved version/tag/commit |
 | Host OS/Python | Asset inventory, golden image, OS lifecycle policy |
-| Plugins custom | Git revision/artifact và path của chính plugin |
+| Custom plugins | Git revision/artifact and the plugin's own path |
 
-**Pin chỉ tên collection chưa đủ.** Cần xét cả transitive dependencies, base image, Python interpreter và package repository. Một bản collection mới có thể yêu cầu `ansible-core` cao hơn; một Python mới có thể không còn được `ansible-core` cũ hỗ trợ.
+**Pinning collection names alone is not enough.** Consider transitive dependencies, base image, Python interpreter, and package repositories as well. A new collection release may require a newer `ansible-core`; a new Python may no longer be supported by an older `ansible-core`.
 
-## 19. Đối chiếu ma trận tương thích trước khi nâng cấp
+## 19. Cross-checking the compatibility matrix before upgrading
 
-Trang **Releases and maintenance** chính thức của Ansible cung cấp vòng đời `ansible-core` và bảng Python hỗ trợ cho **control node và target node**. Các con số thay đổi theo release, nên tra đúng tài liệu cho **phiên bản nguồn** và **phiên bản muốn nâng**.
+Ansible's official **Releases and maintenance** page provides the `ansible-core` lifecycle and Python support tables for the **control node and target node**. Numbers change per release, so consult the exact documentation for the **source version** and **target upgrade version**.
 
-Ví dụ những câu hỏi bắt buộc:
+Mandatory questions include:
 
-1. Phiên bản `ansible-core` mục tiêu còn được bảo trì không?
-2. Python hiện có trong EE hoặc virtualenv có được engine mục tiêu hỗ trợ không?
-3. Python của các **Linux managed nodes** có thuộc phạm vi target Python được hỗ trợ không?
-4. Collections trong dự án có công bố hỗ trợ phiên bản `ansible-core` mới không?
-5. Các module/connection plugins có deprecation, thay đổi tham số hoặc loại bỏ tính năng không?
-6. Network OS/Windows/Cloud API có còn tương thích với collection và authentication method không?
-7. Execution Environment Builder/Runner hoặc nền tảng AWX có yêu cầu riêng về EE image không?
+1. Is the target `ansible-core` version still maintained?
+2. Is the Python currently in the EE or virtualenv supported by the target engine?
+3. Is Python on **Linux managed nodes** within the supported target Python range?
+4. Do the project's collections declare support for the new `ansible-core` version?
+5. Do modules/connection plugins have deprecations, parameter changes, or removed features?
+6. Are Network OS/Windows/Cloud APIs still compatible with the collection and authentication methods?
+7. Do Execution Environment Builder/Runner or the AWX platform have specific EE image requirements?
 
-### Mẫu bảng compatibility
+### Sample compatibility table
 
-| Thành phần | Baseline | Candidate | Bằng chứng phải kiểm tra |
+| Component | Baseline | Candidate | Evidence to verify |
 | --- | --- | --- | --- |
-| `ansible-core` | Phiên bản quan sát được | Phiên bản mục tiêu | Release notes, porting guide |
-| Controller Python | Interpreter/version thật | Interpreter/version mới | Official support matrix |
-| Target Python | Theo từng nhóm OS/host | Giữ nguyên hoặc nâng | Target support matrix |
-| `community.general` | Version đang dùng | Version dự kiến | Collection documentation/changelog |
-| `ansible.posix` | Version đang dùng | Version dự kiến | Module compatibility và requirements |
-| Connection plugin | SSH/WinRM/NETCONF đang dùng | Phiên bản/plugin mới | Plugin docs và thực thi staging |
-| EE/CI | Image digest đang dùng | Image digest ứng viên | Build log, smoke test, job ID |
+| `ansible-core` | Observed version | Target version | Release notes, porting guide |
+| Controller Python | Actual interpreter/version | New interpreter/version | Official support matrix |
+| Target Python | Per OS/host group | Kept or upgraded | Target support matrix |
+| `community.general` | Current version | Planned version | Collection documentation/changelog |
+| `ansible.posix` | Current version | Planned version | Module compatibility and requirements |
+| Connection plugin | Current SSH/WinRM/NETCONF | New version/plugin | Plugin docs and staging execution |
+| EE/CI | Current image digest | Candidate image digest | Build log, smoke test, job ID |
 
-Không nâng tất cả các lớp cùng lúc nếu khó cô lập nguyên nhân. Một cách giảm rủi ro là giữ nguyên inventory và playbook, dựng **EE image ứng viên** có version mới, chạy cùng bộ tests, đối chiếu kết quả trước khi thay EE đang phục vụ production.
+Do not upgrade all layers at once if isolating root causes would be hard. One way to reduce risk is to keep the inventory and playbooks unchanged, build a **candidate EE image** with the new versions, run the same test suite, and compare results before replacing the EE serving production.
 
-## 20. Kiểm kê plugin custom và plugin bị redirect/deprecated
+## 20. Inventorying custom plugins and redirected/deprecated plugins
 
-Nhiều dự án có các thư mục plugin riêng như:
+Many projects have custom plugin directories such as:
 
 ```text
 project/
@@ -766,39 +766,39 @@ project/
 └── collections/
 ```
 
-Đây là các vị trí **thường gặp**, không phải danh sách đầy đủ hay bắt buộc của mọi project. Plugin có thể nằm trong role hoặc collection và được phân phối bằng artifact riêng.
+These are **common** locations, not an exhaustive or mandatory list for every project. Plugins can reside inside roles or collections and be distributed via separate artifacts.
 
-Trước nâng cấp, cần ghi:
+Before upgrading, record:
 
-- File nguồn và Git revision của plugin custom.
-- Plugin type, tên/FQCN và nơi được gọi.
-- Python imports, Ansible plugin APIs hoặc cấu hình mà plugin dựa vào.
-- Có plugin builtin/collection trùng tên và cạnh tranh search path hay không.
-- Có tên alias/redirect/deprecation được khai báo trong collection metadata hay không.
+- Source file and Git revision of the custom plugin.
+- Plugin type, name/FQCN, and where it is called.
+- Python imports, Ansible plugin APIs, or configurations the plugin relies on.
+- Whether a builtin/collection plugin shares the same name and competes on the search path.
+- Whether alias/redirect/deprecation entries are declared in collection metadata.
 
-`ansible-doc -F` và `ansible-doc -t ...` giúp tìm plugin ở runtime đã cài; cần phối hợp đọc cấu hình project và kiểm thử thật để xác nhận plugin nào được chọn. Một plugin custom hoạt động ở `ansible-core` cũ có thể thất bại ở phiên bản mới nếu API nội bộ thay đổi.
+`ansible-doc -F` and `ansible-doc -t ...` help locate plugins in the installed runtime; combine them with reading project configuration and real testing to confirm which plugin gets selected. A custom plugin that works in an older `ansible-core` may fail in a newer version if internal APIs change.
 
-**Không chỉ thay FQCN trong YAML vì tên plugin mới trông tương tự**. Đọc porting guide và documentation để kiểm tra thay đổi ngữ nghĩa, đặc biệt với network, cloud, security và custom callbacks.
+**Do not replace an FQCN in YAML merely because the new plugin name looks similar**. Read the porting guide and documentation to check semantic changes, especially for network, cloud, security, and custom callbacks.
 
-## 21. Kiểm kê AWX/Controller và Execution Environment
+## 21. Inventorying AWX/Controller and Execution Environments
 
-Trong AWX/Automation Controller, **Job Details** mới là nơi cho biết lần thực thi cụ thể dùng project, inventory, credentials và EE nào. Bản cài Ansible ở máy phát triển không đại diện cho môi trường này.
+In AWX/Automation Controller, **Job Details** is where you see which project, inventory, credentials, and EE a specific execution used. The Ansible installation on a developer workstation does not represent this environment.
 
-Với mỗi job quan trọng, cần thu:
+For each important job, collect:
 
-- **Job ID**, thời điểm, Job Template/Workflow.
-- **SCM revision** và Project sync state; tránh nhầm commit trên laptop.
-- **Inventory** và nhóm host thật sự chạy; xác định `--limit`/launch variables nếu có quyền.
-- **Execution Environment image/tag/digest** hoặc runtime được Controller chỉ định.
-- **`ansible-core` và Python bên trong image**, collections và plugin sources.
-- **Credentials** theo loại/phạm vi, không thu giá trị secret.
-- **Task/host events**, các lỗi modules, deprecation warnings và kết quả health.
+- **Job ID**, timestamp, Job Template/Workflow.
+- **SCM revision** and Project sync state; avoid confusing it with a laptop commit.
+- **Inventory** and the host groups actually targeted; identify `--limit`/launch variables if authorized.
+- **Execution Environment image/tag/digest** or runtime assigned by Controller.
+- **`ansible-core` and Python inside the image**, collections, and plugin sources.
+- **Credentials** by type/scope, without capturing secret values.
+- **Task/host events**, module errors, deprecation warnings, and health results.
 
-Một EE image có thể chứa nhiều collection không được job sử dụng. Ngược lại một job có thể dùng plugin tự động thông qua inventory configuration mà không có FQCN xuất hiện trong playbook. Vì vậy nên giữ thông tin của **job thực tế** cạnh manifest của image.
+An EE image may contain many collections unused by the job. Conversely, a job can automatically use a plugin via inventory configuration without any FQCN appearing in the playbook. Therefore, keep **actual job information** alongside the image manifest.
 
-### Kiểm tra trực tiếp bên trong EE image
+### Inspecting directly inside an EE image
 
-Nếu máy có Podman và image được cho phép chạy:
+If the machine has Podman and running the image is permitted:
 
 ```bash
 podman run --rm --entrypoint /bin/sh \
@@ -806,32 +806,32 @@ podman run --rm --entrypoint /bin/sh \
   -c 'ansible --version && ansible-galaxy collection list'
 ```
 
-Image `localhost/ansible-ee-lab:0.1` là ví dụ; cần thay bằng tag/digest thật của runtime đang khảo sát. Lệnh này **chỉ kiểm tra image mà bạn chỉ định**, không chứng minh Controller job đã dùng đúng image đó. Cũng phải kiểm tra runtime env/volume mounts/collection paths khi khởi chạy job.
+The image `localhost/ansible-ee-lab:0.1` is an example; replace it with the real tag/digest of the runtime under inspection. This command **only checks the image you specify**; it does not prove a Controller job used that exact image. You must also inspect runtime env/volume mounts/collection paths when the job launches.
 
-Không mount SSH private key, Vault password hoặc production credential vào container chỉ để kiểm tra version.
+Do not mount SSH private keys, Vault passwords, or production credentials into a container merely to check versions.
 
-## 22. Kiểm tra trước–sau nâng cấp
+## 22. Before-and-after upgrade checks
 
-Một bộ kiểm tra nên tăng dần mức độ tác động:
+A verification suite should escalate in impact level:
 
-| Mức | Thao tác | Mục tiêu |
+| Level | Action | Goal |
 | --- | --- | --- |
-| 1 | `ansible --version`, Python, collection list | Runtime đã dùng đúng phiên bản candidate? |
-| 2 | `ansible-config dump --only-changed` | Config/plugin paths có thay đổi ngoài ý muốn không? |
-| 3 | `ansible-doc -t ...` cho FQCN trọng yếu | Module/plugin còn được phân giải không? |
-| 4 | `ansible-playbook --syntax-check` | Playbook có lỗi phân tích/syntax/deprecation rõ ràng không? |
-| 5 | `--list-hosts` và `--list-tasks` | Có thay đổi phạm vi host/tasks dự kiến không? |
-| 6 | Smoke test localhost | Builtin filters/lookup/action tối thiểu còn hoạt động không? |
-| 7 | Molecule/unit/integration tests | Role và plugin có hành vi mong đợi không? |
-| 8 | `--check --diff` khi an toàn | Dự đoán thay đổi trên staging |
-| 9 | Canary/staging run thật | Kết nối, package, service và API có hoạt động không? |
-| 10 | Rollout có giới hạn, health checks | Candidate an toàn trên môi trường rộng hơn không? |
+| 1 | `ansible --version`, Python, collection list | Is the runtime using the exact candidate versions? |
+| 2 | `ansible-config dump --only-changed` | Did config/plugin paths change unexpectedly? |
+| 3 | `ansible-doc -t ...` for key FQCNs | Are modules/plugins still resolved? |
+| 4 | `ansible-playbook --syntax-check` | Are there clear parsing/syntax/deprecation errors in playbooks? |
+| 5 | `--list-hosts` and `--list-tasks` | Did expected host/task scope change? |
+| 6 | Localhost smoke test | Do minimal builtin filters/lookups/actions still work? |
+| 7 | Molecule/unit/integration tests | Do roles and plugins behave as expected? |
+| 8 | `--check --diff` when safe | Predict changes on staging |
+| 9 | Real canary/staging run | Do connections, packages, services, and APIs work? |
+| 10 | Limited rollout, health checks | Is the candidate safe in a broader environment? |
 
-**Giới hạn của `--check`:** không phải module nào cũng hỗ trợ check mode, và có task đặt `check_mode: false` có thể thực thi thật ngay cả khi chạy `--check`. `--diff` có thể để lộ nội dung cấu hình nhạy cảm. Không dùng các tùy chọn đó trên production như một phép thử “không có rủi ro” nếu chưa đọc playbook và chính sách của tổ chức.
+**Limitations of `--check`:** not every module supports check mode, and tasks with `check_mode: false` can execute for real even during `--check`. `--diff` can expose sensitive configuration content. Do not use those options in production as a "risk-free" test without reading the playbook and organizational policy.
 
-### Lưu bằng chứng so sánh
+### Saving comparison evidence
 
-Một biên bản nên chứa:
+A record should contain:
 
 ```text
 Change ID / PR:
@@ -848,157 +848,157 @@ Rollback image/version:
 Reviewer and approval:
 ```
 
-Chỉ ghi **thực tế được quan sát**. Nếu chưa chạy staging, để trạng thái “chưa kiểm chứng”, không điền “PASS” theo dự đoán.
+Record only **what was actually observed**. If staging has not been run yet, mark the status as "unverified" rather than filling in "PASS" by assumption.
 
-## 23. Tình huống chẩn đoán: lỗi sau khi đổi EE
+## 23. Diagnostic scenario: failure after switching EE
 
-Giả sử team thay EE cũ bằng image mới. Các playbook Linux bình thường vẫn chạy, nhưng một job dùng `community.general.json_query` thất bại khi xử lý dữ liệu API.
+Suppose the team replaces the old EE with a new image. Normal Linux playbooks still run, but a job using `community.general.json_query` fails while processing API data.
 
-### Đường điều tra đề xuất
+### Recommended investigation path
 
-1. Lấy AWX Job ID, SCM revision và **digest EE của job thất bại**.
-2. Trong **image cũ và image mới**, ghi `ansible --version`, `python --version` và collection list.
-3. Dùng `ansible-doc -t filter community.general.json_query` để xác định filter được phân giải ở image mới.
-4. Kiểm tra Python interpreter trong image và dependency `jmespath` bằng cách import trong cùng Python.
-5. Nếu thiếu package hoặc version không tương thích, sửa `requirements.txt`/EE definition, xây image ứng viên mới; không pip install trực tiếp trong container job production.
-6. Chạy smoke test chứa Jinja filter và assertions ở staging.
-7. Đưa candidate vào rollout có kiểm soát, giữ khả năng quay lại digest trước đó.
+1. Retrieve the AWX Job ID, SCM revision, and **EE digest of the failed job**.
+2. In both the **old image and new image**, record `ansible --version`, `python --version`, and the collection list.
+3. Use `ansible-doc -t filter community.general.json_query` to confirm the filter resolves in the new image.
+4. Check the Python interpreter in the image and the `jmespath` dependency by importing it in that exact Python.
+5. If the package is missing or incompatible, update `requirements.txt`/EE definition and build a new candidate image; do not run `pip install` directly inside a production job container.
+6. Run a smoke test containing the Jinja filter and assertions in staging.
+7. Roll out the candidate in a controlled manner, keeping the ability to revert to the previous digest.
 
-### Bảng phân biệt bằng chứng
+### Evidence distinction table
 
-| Quan sát | Kết luận hợp lý |
+| Observation | Valid conclusion |
 | --- | --- |
-| Collection có trong `ansible-galaxy collection list` | Collection được cài/tìm thấy ở một path |
-| `ansible-doc -t filter ...` chạy được | FQCN filter được phân giải và có tài liệu |
-| `import jmespath` chạy được trong Python EE | Python dependency có ở interpreter được kiểm tra |
-| Smoke test với `json_query` pass | Filter hoạt động với dữ liệu thử nghiệm |
-| Job staging thật pass | Plugin đã hoạt động trong tình huống staging |
-| Job production pass và có health check | Có bằng chứng tốt hơn về luồng vận hành cụ thể |
+| Collection appears in `ansible-galaxy collection list` | Collection is installed/found on a path |
+| `ansible-doc -t filter ...` succeeds | Filter FQCN resolves and has documentation |
+| `import jmespath` succeeds in EE Python | Python dependency exists in the tested interpreter |
+| Smoke test with `json_query` passes | Filter works with test data |
+| Real staging job passes | Plugin worked in the staging scenario |
+| Production job passes with health checks | Stronger evidence for that specific operational flow |
 
-Không suy ra “mọi collection đều tương thích” chỉ từ một smoke test duy nhất; cần kiểm tra những nhánh và nền tảng thực sự nằm trong phạm vi nâng cấp.
+Do not infer that "all collections are compatible" from a single smoke test; verify the branches and platforms actually within the upgrade scope.
 
-## 24. Những lỗi kiểm kê thường gặp
+## 24. Common inventorying pitfalls
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Laptop báo Ansible mới, AWX job vẫn dùng cũ | AWX đang chạy EE khác | Kiểm tra image/tag/digest trong Job Details |
-| `python3 -m pip show ansible-core` không thấy nhưng `ansible` chạy được | `ansible` dùng interpreter/venv khác | Xem `ansible --version`, executable và Python path |
-| `ansible-galaxy collection list` thấy collection nhưng `ansible-doc` không giải quyết | Search path, namespace/version hoặc runtime khác | Kiểm tra đúng môi trường và paths |
-| `ansible-doc community.general.json_query` báo không có module | Filter bị tra nhầm loại plugin | Dùng `ansible-doc -t filter ...` |
-| Plugin tìm được nhưng task fail import Python | Thiếu package hoặc sai Python interpreter | Kiểm tra dependencies trong đúng runtime |
-| Collection version khác giữa hai CI runners | Requirements không pin, cache/EE khác | Dùng cùng artifact/version/digest |
-| `ansible-inventory` cho nhóm host khác | Inventory plugin, cache, source order, credentials | Đối chiếu nguồn/plugin và configuration |
-| `ansible_user`/connection khác dự kiến | Biến inventory/extra vars có precedence cao | Kiểm tra biến hiệu lực và launch inputs |
-| Remote module lỗi syntax Python | Target Python cũ ngoài phạm vi hỗ trợ | Đọc target Python support matrix, chuẩn bị host |
-| Bộ lọc Jinja chạy ở laptop nhưng fail trên EE | Python/filter collections khác | Chạy smoke test bên trong EE |
-| Callback output khác sau nâng cấp | Callback plugin/deprecation/config thay đổi | Ghi phiên bản và `stdout_callback` |
-| Bật verbosity cao làm lộ bí mật | Log chứa vars/module output nhạy cảm | Lược bỏ dữ liệu, bảo vệ log và `no_log` |
+| Laptop reports new Ansible, AWX job still uses old | AWX runs a different EE | Check image/tag/digest in Job Details |
+| `python3 -m pip show ansible-core` finds nothing yet `ansible` runs | `ansible` uses a different interpreter/venv | Check `ansible --version`, executable, and Python path |
+| `ansible-galaxy collection list` shows collection but `ansible-doc` cannot resolve | Different search path, namespace/version, or runtime | Check the exact environment and paths |
+| `ansible-doc community.general.json_query` reports no such module | Filter queried under the wrong plugin type | Use `ansible-doc -t filter ...` |
+| Plugin found but task fails Python import | Missing package or wrong Python interpreter | Check dependencies in the exact runtime |
+| Collection version differs between two CI runners | Unpinned requirements, different cache/EE | Use identical artifacts/versions/digests |
+| `ansible-inventory` returns different host groups | Inventory plugin, cache, source order, credentials | Compare sources/plugins and configuration |
+| `ansible_user`/connection differs from expected | Inventory/extra vars have higher precedence | Check effective variables and launch inputs |
+| Remote module fails with Python syntax error | Target Python too old for supported range | Read target Python support matrix, prepare host |
+| Jinja filter works on laptop but fails in EE | Different Python/filter collections | Run smoke test inside the EE |
+| Callback output differs after upgrade | Callback plugin/deprecation/config changed | Record version and `stdout_callback` |
+| High verbosity exposes secrets | Logs contain sensitive vars/module output | Redact data, protect logs, and use `no_log` |
 
-## 25. Bảo mật và phạm vi khi lập baseline
+## 25. Security and scope when establishing a baseline
 
-Một bản kiểm kê kỹ thuật có thể chứa hostnames, địa chỉ IP, tài khoản, đường dẫn keys, endpoint nội bộ và log kết nối. Cần:
+A technical inventory may contain hostnames, IP addresses, accounts, key paths, internal endpoints, and connection logs. You must:
 
-- Chỉ kiểm kê **môi trường đã được phép quản lý** và giới hạn command theo inventory/lab.
-- Không chạy `pip install --upgrade`, `ansible-galaxy collection install` hoặc sửa `ansible.cfg` trong bước quan sát.
-- Không ghi Vault password, SSH key, API token, extra vars chứa secret hoặc nội dung đầy đủ của inventory vào artifact.
-- Dùng `no_log: true` cho tasks nhạy cảm; tránh in `hostvars[inventory_hostname]` hoặc toàn bộ môi trường.
-- Lưu manifest trong nơi có phân quyền, tách metadata khỏi evidence có dữ liệu nhạy cảm.
-- Khi chạy `-vvv`/`-vvvv`, xem trước nguy cơ lộ credential và hạn chế artifact logs.
-- Kiểm tra nguồn/phát hành của collection và image, đặc biệt khi nâng plugin kết nối hoặc cloud API.
+- Only inventory **authorized environments** and scope commands to lab/approved inventory.
+- Never run `pip install --upgrade`, `ansible-galaxy collection install`, or modify `ansible.cfg` during the observation step.
+- Never record Vault passwords, SSH keys, API tokens, extra vars containing secrets, or full inventory contents in artifacts.
+- Use `no_log: true` for sensitive tasks; avoid printing `hostvars[inventory_hostname]` or the entire environment.
+- Store manifests in access-controlled locations, separating metadata from evidence that contains sensitive data.
+- When running `-vvv`/`-vvvv`, review credential exposure risks beforehand and restrict artifact logs.
+- Verify collection and image sources/publishers, especially when upgrading connection plugins or cloud APIs.
 
-**Không cần có credential production để biết `ansible-core` hoặc collection version của một EE image.** Dùng lệnh chỉ đọc trong image. Muốn chứng minh plugin hoạt động ở production, chọn nguồn evidence theo RBAC và chính sách của tổ chức.
+**You do not need production credentials to find the `ansible-core` or collection versions of an EE image.** Use read-only commands inside the image. To prove a plugin works in production, select evidence sources according to RBAC and organizational policy.
 
-## 26. Bài tập thực hành
+## 26. Practice exercises
 
-### Bài tập A — Hai Python khác nhau
+### Exercise A — Two different Pythons
 
-Một CI runner có:
+A CI runner shows:
 
 ```text
 python3 --version            → Python A
 ansible --version            → ansible-core X; Python B
-python3 -m pip show jmespath → package tồn tại
+python3 -m pip show jmespath → package exists
 ```
 
-Nhưng task `community.general.json_query` báo không tìm thấy `jmespath`.
+Yet the task `community.general.json_query` reports `jmespath` cannot be found.
 
-**Câu hỏi:** có thể kết luận filter hỏng không?
+**Question:** Can you conclude the filter is broken?
 
-**Gợi ý đáp án:** Chưa. Python A và B khác nhau; dependency có ở Python A không bảo đảm Python B thấy nó. Kiểm tra interpreter của Ansible trong EE/venv, import `jmespath` ở chính interpreter ấy, và FQCN filter bằng `ansible-doc -t filter`.
+**Suggested answer:** Not yet. Python A and B are different; a dependency present in Python A is not guaranteed to be visible to Python B. Check Ansible's interpreter in the EE/venv, import `jmespath` in that exact interpreter, and verify the filter FQCN with `ansible-doc -t filter`.
 
-### Bài tập B — Collection cài nhưng chưa dùng
+### Exercise B — Installed but unused collection
 
-`ansible-galaxy collection list` cho thấy `community.docker`, nhưng repository hiện chỉ quản lý cấu hình Linux qua `ansible.builtin.copy` và `ansible.builtin.service`.
+`ansible-galaxy collection list` shows `community.docker`, yet the repository currently manages only Linux configurations via `ansible.builtin.copy` and `ansible.builtin.service`.
 
-**Câu hỏi:** ghi `community.docker` vào mục “đang sử dụng” được không?
+**Question:** Can you list `community.docker` under "in use"?
 
-**Gợi ý đáp án:** Chỉ có thể ghi **installed**. Cần xem mã nguồn/roles/CI jobs có tham chiếu hoặc dùng `community.docker` không, và nếu có thì mức evidence tương ứng. Một collection được cài không tự chứng minh nó cần thiết cho dự án.
+**Suggested answer:** You can only record it as **installed**. Check whether source code/roles/CI jobs reference or use `community.docker`, and if so, record the corresponding evidence level. An installed collection does not prove the project needs it.
 
-### Bài tập C — Plugin được tìm thấy ở hai đường dẫn
+### Exercise C — Plugin found in two paths
 
-Một máy có hai bản `ansible.posix` ở hai collection paths; sau nâng cấp lệnh `ansible-galaxy collection list` vẫn thấy bản mới, nhưng job chạy giống bản cũ.
+A machine has two copies of `ansible.posix` across two collection paths; after an upgrade, `ansible-galaxy collection list` shows the new version, yet jobs behave like the old version.
 
-**Câu hỏi:** kiểm tra gì?
+**Question:** What should you check?
 
-**Gợi ý đáp án:** Xác minh **runtime thật** (EE/laptop), thứ tự collection paths, FQCN được giải quyết và file nguồn qua `ansible-doc -F` nếu phù hợp; ghi version/path thực và thử lại trên cùng môi trường của job. Không chỉ dựa vào bản mới xuất hiện ở một vị trí cài đặt.
+**Suggested answer:** Verify the **actual runtime** (EE/laptop), collection path order, resolved FQCN, and source file via `ansible-doc -F` if applicable; record the actual version/path and retest in the job's exact environment. Do not rely solely on the new version appearing in one install path.
 
-### Bài tập D — Managed host Python quá cũ
+### Exercise D — Managed host Python too old
 
-Controller nâng `ansible-core` thành công và syntax-check pass. Một số máy Linux cũ không chạy được `ansible.builtin.setup`.
+The controller upgrades `ansible-core` successfully and syntax-check passes. Some older Linux hosts fail to run `ansible.builtin.setup`.
 
-**Câu hỏi:** sao việc nâng Python controller chưa đủ?
+**Question:** Why wasn't upgrading controller Python enough?
 
-**Gợi ý đáp án:** Remote Linux modules cần Python phù hợp **ở managed node**. Xem Python target support matrix của version `ansible-core` mới, dùng `raw` trên lab nếu phù hợp để quan sát Python hiện có, sau đó chuẩn bị interpreter/OS theo kế hoạch. Syntax-check không thực thi remote module.
+**Suggested answer:** Remote Linux modules need compatible Python **on the managed node**. Check the target Python support matrix for the new `ansible-core` version, use `raw` in the lab if appropriate to observe available Python, then plan interpreter/OS remediation. Syntax-check does not execute remote modules.
 
-### Bài tập E — Callback và inventory plugin
+### Exercise E — Callback and inventory plugin
 
-Sau khi đổi EE, AWX hiển thị output khác và inventory từ cloud thiếu một nhóm host.
+After switching EE, AWX displays different output and cloud inventory is missing a host group.
 
-**Câu hỏi:** kiểm kê bổ sung những gì?
+**Question:** What additional items should be inventoried?
 
-**Gợi ý đáp án:** Callback plugin và `stdout_callback`, inventory plugin FQCN/version, inventory plugin configuration, cache và Python/cloud SDK dependencies, cùng EE digest/SCM revision của job. Kiểm tra inventory sync và events thật; không tự kết luận lỗi do `ansible-core`.
+**Suggested answer:** Callback plugin and `stdout_callback`, inventory plugin FQCN/version, inventory plugin configuration, cache and Python/cloud SDK dependencies, plus the job's EE digest/SCM revision. Inspect real inventory sync and events; do not jump to blaming `ansible-core`.
 
-## 27. Checklist kiểm kê trước khi phê duyệt nâng cấp
+## 27. Pre-upgrade approval inventory checklist
 
-- [ ] Xác định **đúng runtime thực thi job**: laptop/venv/CI/EE/AWX.
-- [ ] Ghi version `ansible-core`, Python executable và Python version trong runtime.
-- [ ] Ghi `ansible.cfg` hiệu lực, config/collection/plugin paths, environment overrides.
-- [ ] Phân biệt gói `ansible` và `ansible-core`, xác định nguồn phân phối.
-- [ ] Có danh sách collections **tên, version, path** từ môi trường thật.
-- [ ] Có danh sách FQCN thực sự được project tham chiếu, không đánh đồng với các plugins có sẵn.
-- [ ] Đã dùng `ansible-doc` để xác minh module và đúng plugin type.
-- [ ] Đã rà connection, inventory, filter, lookup, callback, strategy, become và custom plugins.
-- [ ] Đã xác định các Python/system dependencies của module/plugin quan trọng.
-- [ ] Đã kiểm kê Python/OS ở **Linux managed nodes** và yêu cầu PowerShell/network OS ở các nền tảng khác.
-- [ ] Đã ghi inventory sources, host groups, config/vars plugin và nguồn extra vars của AWX/CI.
-- [ ] Có SCM revision, EE image digest, Job ID và kết quả smoke/integration tests đại diện.
-- [ ] Đã đối chiếu source/candidate versions với support matrix và porting guides chính thức.
-- [ ] Đã pin phiên bản phù hợp trong requirements/EE definition, phân biệt baseline với candidate.
-- [ ] Đã kiểm tra syntax, host list, smoke tests và các nhánh quan trọng trên staging.
-- [ ] Có kế hoạch rollback image/version và xử lý những host/plugin không tương thích.
-- [ ] Không thu thập hoặc đăng secrets, inventory dumps hay verbose logs không được bảo vệ.
-- [ ] Báo cáo phản ánh **bằng chứng thật**, ghi rõ trường chưa xác nhận thay vì suy đoán.
+- [ ] Identified the **exact job execution runtime**: laptop/venv/CI/EE/AWX.
+- [ ] Recorded `ansible-core` version, Python executable, and Python version in the runtime.
+- [ ] Recorded effective `ansible.cfg`, config/collection/plugin paths, and environment overrides.
+- [ ] Distinguished the `ansible` package from `ansible-core`, and identified the distribution source.
+- [ ] Listed collections with **name, version, path** from the real environment.
+- [ ] Listed FQCNs actually referenced by the project, without equating them with available plugins.
+- [ ] Used `ansible-doc` to verify modules and exact plugin types.
+- [ ] Reviewed connection, inventory, filter, lookup, callback, strategy, become, and custom plugins.
+- [ ] Identified Python/system dependencies of critical modules/plugins.
+- [ ] Inventoried Python/OS on **Linux managed nodes** and PowerShell/network OS requirements on other platforms.
+- [ ] Recorded inventory sources, host groups, config/vars plugins, and AWX/CI extra var sources.
+- [ ] Captured SCM revision, EE image digest, Job ID, and representative smoke/integration test results.
+- [ ] Cross-checked source/candidate versions against official support matrices and porting guides.
+- [ ] Pinned appropriate versions in requirements/EE definitions, distinguishing baseline from candidate.
+- [ ] Checked syntax, host lists, smoke tests, and critical branches on staging.
+- [ ] Prepared an image/version rollback plan and remediation for incompatible hosts/plugins.
+- [ ] Avoided collecting or publishing secrets, inventory dumps, or unprotected verbose logs.
+- [ ] Report reflects **real evidence**, explicitly marking unverified fields rather than guessing.
 
-## Ghi nhớ
+## Key takeaways
 
-- **Kiểm kê trước khi nâng cấp** phải bao gồm `ansible-core`, Python, collections và **các plugin đang sử dụng**, không chỉ lệnh `ansible --version`.
-- **Nơi thực thi quyết định dependencies**: Python/collections trong controller/EE khác với Python trên remote Linux hoặc PowerShell trên Windows.
-- **Installed, resolved, referenced và executed là bốn mức bằng chứng khác nhau**.
-- `ansible-galaxy collection list` giúp thấy tên/version/path, `ansible-doc -t` giúp tra đúng loại plugin, `-F` giúp tìm file nguồn.
-- **Connection, inventory, filter và callback plugins có thể hoạt động mà không hiện như module task**; phải rà cấu hình, inventory và các biểu thức Jinja2.
-- **Baseline có revision/digest/Job ID và manifest** giúp so sánh trước–sau nâng cấp; pin version và thử trên staging giúp giảm rủi ro.
-- **Không nhầm syntax-check với kiểm chứng runtime**, và không đưa secrets vào báo cáo kiểm kê.
+- **Pre-upgrade inventory** must cover `ansible-core`, Python, collections, and **plugins in use**, not just `ansible --version`.
+- **Execution location determines dependencies**: Python/collections in the controller/EE differ from Python on remote Linux or PowerShell on Windows.
+- **Installed, resolved, referenced, and executed are four distinct levels of evidence**.
+- `ansible-galaxy collection list` shows names/versions/paths, `ansible-doc -t` looks up the exact plugin type, and `-F` locates source files.
+- **Connection, inventory, filter, and callback plugins can operate without appearing as module tasks**; review configuration, inventory, and Jinja2 expressions.
+- **A baseline with revision/digest/Job ID and manifest** enables before-and-after comparison; pinning versions and testing on staging reduce risk.
+- **Do not confuse syntax-check with runtime verification**, and do not include secrets in inventory reports.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible — ansible command-line tool](https://docs.ansible.com/projects/ansible/latest/cli/ansible.html): version, config file, Python và module search path.
-- [Ansible — ansible-doc](https://docs.ansible.com/projects/ansible/latest/cli/ansible-doc.html): tra module/plugin theo type, `--list` và `--list_files`.
-- [Ansible — ansible-galaxy](https://docs.ansible.com/projects/ansible/latest/cli/ansible-galaxy.html): `collection list`, cài collection và tùy chọn CLI.
-- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): `requirements.yml`, version constraints và collection paths.
-- [Ansible — ansible-config](https://docs.ansible.com/projects/ansible/latest/cli/ansible-config.html): đọc cấu hình và thiết lập đang có hiệu lực.
-- [Ansible — Releases and maintenance](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html): Python support matrix cho controller/target và vòng đời `ansible-core`.
-- [Ansible — Connection plugins](https://docs.ansible.com/projects/ansible/latest/plugins/connection.html): plugin selection và `ansible-doc -t connection`.
-- [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html): inventory plugin types, caching và `ansible-doc -t inventory`.
-- [Ansible — Plugin overview](https://docs.ansible.com/projects/ansible/latest/plugins/plugins.html): plugin types, tên và cách sử dụng.
-- [Ansible — Execution Environments](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/): runtime dependencies và EE images.
-- [Ansible — Validating tasks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): giới hạn check/diff mode.
+- [Ansible — ansible command-line tool](https://docs.ansible.com/projects/ansible/latest/cli/ansible.html): version, config file, Python, and module search path.
+- [Ansible — ansible-doc](https://docs.ansible.com/projects/ansible/latest/cli/ansible-doc.html): look up modules/plugins by type, `--list`, and `--list_files`.
+- [Ansible — ansible-galaxy](https://docs.ansible.com/projects/ansible/latest/cli/ansible-galaxy.html): `collection list`, installing collections, and CLI options.
+- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): `requirements.yml`, version constraints, and collection paths.
+- [Ansible — ansible-config](https://docs.ansible.com/projects/ansible/latest/cli/ansible-config.html): reading active configuration and settings.
+- [Ansible — Releases and maintenance](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html): Python support matrix for controller/target and `ansible-core` lifecycle.
+- [Ansible — Connection plugins](https://docs.ansible.com/projects/ansible/latest/plugins/connection.html): plugin selection and `ansible-doc -t connection`.
+- [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html): inventory plugin types, caching, and `ansible-doc -t inventory`.
+- [Ansible — Plugin overview](https://docs.ansible.com/projects/ansible/latest/plugins/plugins.html): plugin types, naming, and usage.
+- [Ansible — Execution Environments](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/): runtime dependencies and EE images.
+- [Ansible — Validating tasks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): check/diff mode limitations.

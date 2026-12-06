@@ -1,23 +1,23 @@
-# Rolling deployment, canary và tương thích dữ liệu khi chạy nhiều phiên bản
+# Rolling Deployments, Canaries, and Multi-Version Data Compatibility
 
-Triển khai phiên bản mới của một REST API hiếm khi là thao tác thay thế tức thì tất cả máy chủ. Trong vài phút hoặc vài giờ, cùng một hệ thống có thể có **pod chạy phiên bản V1**, **pod chạy phiên bản V2**, **job nền chạy code cũ**, **client chưa nâng cấp**, và một **cơ sở dữ liệu dùng chung**. Nếu V2 đổi cách đọc bảng hoặc ghi ra trạng thái mà V1 không hiểu, những request đi qua hai phiên bản có thể lỗi dù cả hai bản đều chạy tốt khi kiểm thử riêng.
+Deploying a new REST API version is rarely an instantaneous swap of every server. For minutes or hours, the same system can simultaneously run **V1 pods**, **V2 pods**, **background jobs running old code**, **un-upgraded clients**, and a **shared database**. If V2 alters table access or writes state that V1 cannot understand, requests crossing versions can fail even though each version passed isolated testing.
 
-Bài học thuộc chương **Triển khai và vận hành** của module **INTEGRATION_API_REST**. Người học thiết kế REST API có hợp đồng dữ liệu rõ ràng, triển khai an toàn với **rolling deployment**, thử nghiệm **canary**, thực hiện **expand–migrate–contract** cho dữ liệu, đồng thời kiểm chứng khả năng rollback bằng Java/Spring, PostgreSQL và Kubernetes hoặc công nghệ tương đương.
+This lesson belongs to the **Deployment and Operations** chapter of the **INTEGRATION_API_REST** module. Learners design REST APIs with explicit data contracts, deploy safely via **rolling deployments**, validate **canaries**, execute **expand–migrate–contract** for data, and verify rollback using Java/Spring, PostgreSQL, and Kubernetes or equivalent technologies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rolling deployment, canary, blue–green và hiểu lúc nào hai phiên bản phải chạy đồng thời.
-2. Thiết lập readiness, liveness, graceful shutdown và chính sách rollout để giảm lỗi khi thay pod.
-3. Đánh giá tính tương thích của HTTP request/response, OpenAPI, database schema, event, cache và cấu hình giữa V1/V2.
-4. Lập kế hoạch thay đổi database theo các pha **expand → migrate → contract**, có kiểm thử việc đọc và ghi qua lại giữa hai phiên bản.
-5. Xác định điều kiện tăng/giảm phần trăm canary, tiêu chí dừng rollout và giới hạn của rollback.
-6. Viết test contract và integration test có dữ liệu do phiên bản khác tạo ra; lập runbook triển khai và phục hồi có thể thực hiện được.
+1. Distinguish rolling deployments, canaries, and blue–green deployments, and recognize when two versions run concurrently.
+2. Configure readiness, liveness, graceful shutdown, and rollout strategies to minimize errors during pod replacement.
+3. Evaluate compatibility across HTTP requests/responses, OpenAPI, database schemas, events, caches, and configs between V1 and V2.
+4. Plan database changes in **expand → migrate → contract** phases with cross-version read/write verification.
+5. Define canary percentage step-ups, rollout halt criteria, and the limits of rollback.
+6. Write contract tests and integration tests using data created by another version; author actionable deployment and recovery runbooks.
 
-## 2. Hiểu vấn đề tương thích trong một đợt triển khai
+## 2. Understanding Compatibility During a Rollout
 
-Giả sử hệ thống quản lý đơn hàng:
+Consider an order management system:
 
 ```text
 Client / Mobile / Partner
@@ -35,28 +35,28 @@ Client / Mobile / Partner
      Workers V1/V2
 ```
 
-Một request `POST /orders` có thể vào V2, tạo dữ liệu trong PostgreSQL, rồi request `GET /orders/{id}` tiếp theo được gateway gửi tới V1. Người dùng không quan tâm request do pod nào xử lý; họ kỳ vọng cùng một contract và trạng thái nhất quán.
+A `POST /orders` may hit V2, persist data to PostgreSQL, and the follow-up `GET /orders/{id}` may be routed by the gateway to V1. Users do not care which pod handled which call; they expect a unified contract and consistent state.
 
-Các **hướng tương thích** phải xét độc lập:
+Evaluate each **compatibility direction** independently:
 
-| Thành phần | Câu hỏi trong thời gian chạy nhiều phiên bản |
+| Surface | Question while multiple versions coexist |
 |---|---|
-| Client cũ → V2 API | V2 còn chấp nhận request cũ, header cũ, enum cũ không? |
-| Client mới → V1 API | Client mới có gọi endpoint hoặc gửi field mà V1 chưa hiểu không? |
-| V1 đọc dữ liệu V2 ghi | V2 có tạo giá trị/định dạng mà V1 parser, entity hoặc constraint không chấp nhận? |
-| V2 đọc dữ liệu V1 ghi | V2 có dựa vào cột mới luôn có giá trị dù V1 không biết và không ghi cột đó? |
-| V1/V2 cùng ghi | Có cơ chế nào tránh ghi đè mất dữ liệu hoặc phá bất biến nghiệp vụ không? |
-| Worker cũ ↔ event mới | Event schema, topic, enum và idempotency có tương thích không? |
-| Cache/session/job | Key và dữ liệu serialize có đọc được qua hai phiên bản? |
-| Rollback | Sau khi V2 đã ghi dữ liệu thật, V1 có còn hoạt động đúng khi quay lại không? |
+| Old client → V2 API | Does V2 still accept old requests, old headers, and old enums? |
+| New client → V1 API | Can a new client hit an endpoint or send a field V1 does not understand? |
+| V1 reads V2 writes | Does V2 write values/formats rejected by V1 parsers, entities, or constraints? |
+| V2 reads V1 writes | Does V2 assume a new column is always populated even when V1 never writes it? |
+| Concurrent V1/V2 writes | Is there protection against lost updates or broken business invariants? |
+| Old worker ↔ new events | Are event schemas, topics, enums, and idempotency compatible? |
+| Cache/session/jobs | Are keys and serialized payloads readable across both versions? |
+| Rollback | Once V2 has written real data, can V1 still operate accurately if traffic returns? |
 
-**Build thành công và application health xanh không đủ chứng minh khả năng tương thích**. Một hệ thống có thể vượt qua readiness probe nhưng trả lỗi tại một endpoint hiếm dùng hoặc gặp lỗi khi V1 đọc row mới do V2 tạo.
+**Green builds and passing application health do not prove compatibility.** A deployment can pass readiness probes yet fail on a rare endpoint or crash when V1 reads a new row written by V2.
 
-## 3. Rolling deployment, canary và blue–green khác nhau thế nào?
+## 3. How Do Rolling, Canary, and Blue–Green Deployments Differ?
 
-### 3.1. Rolling deployment
+### 3.1. Rolling Deployment
 
-Rolling deployment thay dần instance cũ bằng instance mới. Ví dụ có bốn replica:
+Rolling deployment gradually replaces old instances with new ones. For example, with four replicas:
 
 ```mermaid
 flowchart LR
@@ -66,13 +66,13 @@ flowchart LR
     S4 --> S5["4 V2"]
 ```
 
-Kubernetes đánh giá tính sẵn sàng của pod mới trước khi giảm số pod cũ theo chiến lược đã cấu hình. Trong giai đoạn chuyển tiếp, mọi pod `Ready` có thể nhận traffic nếu cùng được Service chọn. Rolling deployment **không mặc nhiên chỉ định chính xác 5% request vào phiên bản mới**, cũng không đủ để đánh giá tác động trên một nhóm người dùng được chọn.
+Kubernetes checks new pod readiness before scaling down old pods per the configured strategy. During the overlap, every `Ready` pod selected by the Service can receive traffic. Rolling deployment **does not natively send exactly 5% of requests to the new version**, nor does it isolate evaluation to a chosen user cohort.
 
-Ưu điểm là cơ chế triển khai tương đối đơn giản và thường dùng cùng một Deployment. Đổi lại, V1/V2 bắt buộc tương thích ở mọi thời điểm có overlap, và rollback bằng image cũ chỉ an toàn nếu dữ liệu, cache, job và schema vẫn tương thích.
+Its strength is operational simplicity within a single Deployment. The trade-off is that V1/V2 must stay compatible throughout the entire overlap window, and rolling back via the old image is safe only if data, caches, jobs, and schemas remain compatible.
 
-### 3.2. Canary deployment
+### 3.2. Canary Deployment
 
-Canary cho phép một phần lưu lượng thật đi vào phiên bản mới trước khi mở rộng. Chẳng hạn:
+Canary sends a small slice of real traffic to the new version before widening exposure. For example:
 
 ```mermaid
 flowchart LR
@@ -83,31 +83,31 @@ flowchart LR
     V2 --> DB
 ```
 
-Tỷ lệ 95/5 chỉ đạt đúng theo cách định tuyến được cấu hình và đặc tính traffic; trên số lượng request nhỏ, phân bổ quan sát thực tế có thể lệch. Có thể route theo trọng số request, tenant allowlist, cookie, header nội bộ hoặc nhóm người dùng thử nghiệm. Mỗi cách có thiên lệch quan sát riêng.
+The 95/5 split holds only according to routing implementation and traffic patterns; at low request volumes, observed splits can drift. Traffic can be routed by request weights, tenant allowlists, cookies, internal headers, or beta cohorts, each carrying its own sampling bias.
 
-Canary thích hợp khi cần đo error rate, latency, tính đúng đắn và các chỉ số nghiệp vụ của phiên bản mới bằng traffic thật, rồi quyết định tăng 5% → 25% → 50% → 100% theo cổng kiểm soát. Nhưng vì dùng **cùng database và hệ thống phụ thuộc**, lỗi ghi dữ liệu từ 5% canary vẫn có thể ảnh hưởng 95% request V1. Canary không phải một sandbox dữ liệu riêng.
+Canary works well to measure error rates, latencies, correctness, and business KPIs under real traffic before ramping 5% → 25% → 50% → 100% across gates. Yet because both share **the same database and dependencies**, bad writes from the 5% canary can still break the 95% V1 traffic. A canary is not an isolated data sandbox.
 
-### 3.3. Blue–green và feature flag
+### 3.3. Blue–Green and Feature Flags
 
-**Blue–green** giữ hai môi trường phục vụ (blue hiện tại, green mới), chuyển routing từ blue sang green khi green đủ điều kiện. Phương pháp này có thể chuyển traffic nhanh và giúp quay lại routing cũ, nhưng **database dùng chung** vẫn cần tương thích và có thể làm rollback khó.
+**Blue–green** maintains two serving environments (live blue, new green), switching routing from blue to green once green passes verification. This allows rapid traffic switches and routing reversal, though the **shared database** still requires compatibility and can complicate rollbacks.
 
-**Feature flag** giúp deploy code trước và bật hành vi sau. Ví dụ V2 hỗ trợ một trường response mới nhưng chưa phát trạng thái nghiệp vụ mới cho đến khi toàn bộ consumer đã nâng cấp. Flag cần có owner, giới hạn đối tượng bật, giám sát và khả năng tắt nhanh; không dùng flag để tạm vô hiệu hóa xác thực hoặc phân quyền.
+**Feature flags** decouple code deployment from behavior activation. For instance, V2 may support a new response field while holding off new business states until every consumer upgrades. Flags need owners, targeted audiences, monitoring, and fast kill switches; never use flags to disable authentication or authorization.
 
-| Tiêu chí | Rolling | Canary | Blue–green |
+| Criterion | Rolling | Canary | Blue–green |
 |---|---|---|---|
-| Mục tiêu chính | Thay dần replica | Kiểm soát rủi ro bằng traffic nhỏ và số đo | Chuyển traffic giữa hai môi trường |
-| Cần đồng thời V1/V2? | Có trong quá trình rollout | Có trong giai đoạn đánh giá | Có khi chuẩn bị/chuyển đổi |
-| Điều khiển traffic theo %/cohort | Không có sẵn trong Deployment thông thường | Có, cần gateway/service mesh/công cụ hỗ trợ | Thường chuyển phần lớn hoặc toàn bộ |
-| Khả năng quay lại nhanh | Có thể đổi image/revision nếu còn tương thích | Giảm canary về 0 nếu dữ liệu còn an toàn | Chuyển routing về blue nếu phụ thuộc còn tương thích |
-| Database shared có rủi ro? | Có | Có | Có |
+| Primary goal | Gradually replace replicas | Control risk using small traffic slices and metrics | Switch traffic between two environments |
+| V1/V2 overlap required? | Yes during rollout | Yes during evaluation | Yes during prep/cutover |
+| %/cohort traffic control | Not built into standard Deployment | Yes, requires gateway/service mesh/rollout tool | Typically switches most or all traffic |
+| Fast reversal | Swap image/revision if still compatible | Drop canary to 0 if data remains safe | Shift routing back to blue if dependencies match |
+| Shared database risk? | Yes | Yes | Yes |
 
-Trong thực tế có thể kết hợp: rolling để cập nhật các pod bên trong Deployment canary, canary để tăng phần trăm traffic, và feature flag để trì hoãn kích hoạt hành vi nghiệp vụ.
+In practice these combine: rolling updates inside a canary Deployment, canary weights to ramp traffic, and feature flags to defer activating new business behavior.
 
-## 4. Rolling với Kubernetes và Spring Boot
+## 4. Rolling Updates with Kubernetes and Spring Boot
 
-### 4.1. Cấu hình Deployment minh họa
+### 4.1. Illustrative Deployment Configuration
 
-Giả sử Spring Boot có Spring Boot Actuator và endpoint health probe. Ví dụ YAML:
+Assume Spring Boot includes Actuator and health probe endpoints. Example YAML:
 
 ```yaml
 apiVersion: apps/v1
@@ -161,19 +161,19 @@ spec:
               memory: "768Mi"
 ```
 
-Đây là cấu hình minh họa, không phải manifest triển khai cho mọi cluster. `maxSurge: 1` cho phép thêm tối đa một pod vượt số replica mong muốn trong rollout; `maxUnavailable: 0` đặt mục tiêu duy trì số replica sẵn sàng theo cơ chế rollout. Cluster phải có năng lực chạy thêm pod; nếu thiếu CPU, quota hoặc capacity, rollout có thể dừng dù cấu hình không cho giảm sẵn sàng.
+This is an illustrative config, not a universal manifest for every cluster. `maxSurge: 1` permits at most one extra pod above desired replicas during rollout; `maxUnavailable: 0` aims to preserve available replicas throughout. The cluster must have capacity for the extra pod; lacking CPU, quotas, or capacity stalls the rollout even when unavailability is set to zero.
 
-Cần kiểm tra giới hạn tài nguyên, thời gian startup và graceful termination bằng kết quả đo thực tế. Nếu traffic được chia theo một Service chung, Kubernetes load balancing không bảo đảm pod mới nhận đúng tỷ lệ mong muốn để thay thế một canary controller.
+Validate resource limits, startup durations, and graceful termination using real measurements. When traffic flows through a single Service, Kubernetes load balancing does not guarantee exact percentage splits to replace a proper canary controller.
 
-### 4.2. Health probe có trách nhiệm riêng
+### 4.2. Separate Responsibilities for Health Probes
 
-| Probe | Câu hỏi | Không nên làm |
+| Probe | Question | What not to do |
 |---|---|---|
-| `startupProbe` | Ứng dụng đã khởi động đủ để bắt đầu kiểm tra thường xuyên? | Giết ứng dụng khởi động chậm trước khi warmup hợp lý |
-| `readinessProbe` | Instance **có thể nhận traffic mới** ở thời điểm này? | Báo ready trước khi chuẩn bị tài nguyên thiết yếu |
-| `livenessProbe` | Process đang ở trạng thái cần restart hay vẫn phục hồi được? | Cho liveness phụ thuộc DB/HTTP provider, gây restart hàng loạt khi downstream lỗi |
+| `startupProbe` | Has the app started enough to begin regular checks? | Kill slow-starting apps before reasonable warmup |
+| `readinessProbe` | Can this instance **accept new traffic** right now? | Report ready before essential resources initialize |
+| `livenessProbe` | Is the process stuck needing a restart, or still recoverable? | Couple liveness to DB/HTTP providers, causing cluster-wide restarts on downstream outages |
 
-Với Spring Boot Actuator, ví dụ cấu hình:
+With Spring Boot Actuator, example config:
 
 ```yaml
 management:
@@ -190,87 +190,87 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Spring Boot có thể hỗ trợ các health group tại `/actuator/health/liveness` và `/actuator/health/readiness` khi cấu hình tương ứng. Đường dẫn và việc mở management port phụ thuộc cài đặt thực tế; nếu Actuator chạy ở port khác hoặc base path khác thì phải điều chỉnh probe. Không để actuator management endpoint nhạy cảm công khai ra Internet.
+Spring Boot exposes `/actuator/health/liveness` and `/actuator/health/readiness` when configured accordingly. Exact paths and management ports depend on deployment config; adjust probes if Actuator runs on another port or base path. Never expose sensitive Actuator management endpoints to the Internet.
 
-Readiness cần phản ánh các điều kiện **thực sự bắt buộc để nhận request**, nhưng đưa mọi dependency không ổn định vào readiness có thể làm toàn bộ pod đồng loạt rời Service và khiến sự cố nặng hơn. Liveness nên đánh giá khả năng process tự tiến triển, không dùng để kiểm tra sự sống của PostgreSQL hoặc payment provider.
+Readiness should reflect conditions **truly required to handle requests**, yet pulling every flaky dependency into readiness can eject all pods from the Service simultaneously and worsen outages. Liveness should check local process progress, not PostgreSQL or payment provider availability.
 
-### 4.3. Graceful shutdown và request đang xử lý
+### 4.3. Graceful Shutdown and In-Flight Requests
 
-Khi pod bị xóa, Kubernetes bắt đầu quá trình kết thúc; app cần ngừng nhận request mới, cho request đang chạy thời gian kết thúc và đóng tài nguyên hợp lý. `server.shutdown=graceful` hỗ trợ cách xử lý này trong Spring Boot tùy embedded server và phiên bản.
+When a pod is deleted, Kubernetes starts termination; the app must stop taking new requests, give active requests time to finish, and close resources cleanly. `server.shutdown=graceful` supports this in Spring Boot depending on embedded server and version.
 
-Điều cần thử bằng tải thật:
+Verify under real load:
 
-1. Pod bị đánh dấu terminating và dần bị loại khỏi routing khi endpoint/Service cập nhật.
-2. Request mới được gửi tới pod sẵn sàng khác; vẫn có khoảng trễ lan truyền trạng thái giữa proxy/ingress/service mesh.
-3. Request đang xử lý có thời gian hoàn thành trong giới hạn termination; long-running request cần deadline/thiết kế async.
-4. Worker background và consumer queue ngừng nhận việc mới, hoàn thành hoặc trả lại công việc bằng cơ chế retry/idempotency phù hợp.
-5. Khi hết `terminationGracePeriodSeconds`, process có thể bị buộc kết thúc; không giả định mọi request đều hoàn thành.
+1. Pod is marked terminating and gradually removed from routing as endpoints/Services update.
+2. New requests route to other ready pods; status propagation across proxies/ingresses/meshes still has lag.
+3. Active requests get time to complete within termination limits; long-running work needs deadlines or async designs.
+4. Background workers and queue consumers stop claiming new jobs, finish or return incomplete work using retries/idempotency.
+5. Once `terminationGracePeriodSeconds` expires, the process can be force-killed; never assume every request finishes.
 
-Nếu một thao tác thanh toán đã commit tại provider nhưng client mất response do pod bị kill, client sẽ retry; API cần **idempotency**, kiểm tra trạng thái và audit log, không chỉ tăng grace period.
+If a payment committed at the provider while the client lost the response due to a killed pod, the client will retry; the API needs **idempotency**, status lookup, and audit logs—not merely a longer grace period.
 
-## 5. REST API phải tương thích theo hợp đồng HTTP
+## 5. REST API Compatibility Under the HTTP Contract
 
-Phần lớn sự cố rollout không nằm ở file triển khai, mà ở **contract khác nhau giữa các phiên bản**.
+Most rollout failures come not from deployment manifests, but from **contract divergence across versions**.
 
-### 5.1. Những thay đổi thường có thể triển khai cộng dồn
+### 5.1. Changes Usually Safe for Incremental Rollout
 
-| Thay đổi | Điều kiện để tương thích |
+| Change | Compatibility condition |
 |---|---|
-| Thêm endpoint mới | Client cũ không bị ảnh hưởng; client mới chỉ gọi khi V2 đã phủ đủ hoặc được định tuyến tới V2 |
-| Thêm field **tùy chọn** vào response | Client cũ phải chấp nhận unknown field; cần test cả mobile/SDK strict parser |
-| Thêm request field tùy chọn | V2 có default khi client cũ không gửi; V1 phải xử lý request của client mới nếu có khả năng đi vào V1 |
-| Thêm mã lỗi có cấu trúc | Client vẫn hiểu status HTTP, không giả định chỉ có một error code |
-| Thêm header mới | Proxy và client không bị đổi cách xử lý bất ngờ |
-| Tăng khả năng xử lý nội bộ không đổi contract | Cần test behavior, latency, error và state side effect |
+| Add a new endpoint | Old clients are unaffected; new clients call only once V2 covers traffic or routes explicitly to V2 |
+| Add an **optional** response field | Old clients must ignore unknown fields; test strict mobile/SDK parsers |
+| Add an optional request field | V2 applies a default when old clients omit it; V1 must handle new clients if traffic can hit V1 |
+| Add a structured error code | Clients still honor HTTP status codes rather than expecting only one error code |
+| Add a new header | Proxies and clients do not alter behavior unexpectedly |
+| Internal refactor keeping contract intact | Still test behavior, latency, errors, and state side effects |
 
-Không nên tuyên bố "thêm field JSON luôn backward-compatible". Một số client dùng JSON decoder cấu hình fail on unknown properties, schema validation nghiêm ngặt hoặc switch trên enum không có default. Tương thích phải được xác minh với **consumer thực**, không chỉ dựa vào HTTP/JSON cho phép thêm thuộc tính về mặt cú pháp.
+Never claim "adding a JSON field is always backward-compatible". Some clients configure JSON decoders to fail on unknown properties, enforce strict schema validation, or switch on enums without a default branch. Verify compatibility with **real consumers**, not just because JSON allows extra keys syntactically.
 
-### 5.2. Những thay đổi dễ phá vỡ client cũ
+### 5.2. Changes Likely to Break Older Clients
 
-- Đổi tên hoặc xóa field, đổi kiểu dữ liệu (`amount` từ số sang chuỗi), đổi ý nghĩa trường.
-- Biến request field đang tùy chọn thành **bắt buộc**.
-- Thêm giá trị enum mà client cũ dùng exhaustive switch không có nhánh unknown.
-- Đổi mã trạng thái `200` sang `202` khi client vẫn coi request đã hoàn thành đồng bộ.
-- Đổi response body, content type, semantics của pagination/cursor hoặc lỗi `400/409/422`.
-- Đổi đường dẫn, HTTP method, authentication scope hoặc policy phân quyền mà chưa nâng cấp client.
-- Thay đổi idempotency key semantics, thời gian lưu key hoặc cách xử lý retry.
+- Renaming or removing fields, changing data types (`amount` from number to string), changing field semantics.
+- Turning an optional request field into **required**.
+- Adding enum values when older clients use exhaustive switches without an unknown fallback.
+- Changing HTTP `200` to `202` when clients expect synchronous completion.
+- Altering response bodies, content types, pagination/cursor semantics, or `400/409/422` errors.
+- Changing paths, HTTP methods, auth scopes, or authorization policies before upgrading clients.
+- Altering idempotency key semantics, retention windows, or retry behavior.
 
-Ví dụ V2 muốn thêm `deliveryNote` vào đơn hàng:
+Suppose V2 adds `deliveryNote` to orders:
 
 ```json
 {
   "id": "11111111-1111-4111-8111-111111111111",
   "status": "PAID",
   "amount": 150000,
-  "deliveryNote": "Gọi trước khi giao"
+  "deliveryNote": "Call before delivery"
 }
 ```
 
-Nếu V1 client chỉ mong `id/status/amount` và bỏ qua field không biết, response này tương thích. Nếu client giải mã bằng schema cấm field lạ, cần điều chỉnh client trước, dùng serializer có hợp đồng mềm dẻo hoặc version API thích hợp.
+If V1 clients expect `id/status/amount` and ignore unknown fields, this response is compatible. If clients validate with strict schemas banning extra properties, update clients first, use flexible deserializers, or version the API appropriately.
 
-**Hai chiều lưu lượng:** Trong rolling rollout, V2 client có thể gửi `deliveryNote` tới V1 server. Nếu V1 không biết field đó, request có thể bị từ chối hoặc bị bỏ qua. Không cho client phụ thuộc vào tính năng mới cho đến khi routing/rollout bảo đảm request sẽ đến server hiểu tính năng đó; feature flag hoặc version routing là lựa chọn.
+**Bidirectional traffic:** During a rolling rollout, a V2 client may send `deliveryNote` to a V1 server. If V1 rejects or silently drops the field, requests fail or lose intent. Never let clients rely on new features until routing/rollout ensures requests reach servers supporting them; feature flags or versioned routing are options.
 
-### 5.3. API versioning không loại bỏ bài toán overlap
+### 5.3. API Versioning Does Not Eliminate Overlap
 
-Có thể dùng `/v1/orders` và `/v2/orders`, hoặc version qua media type/header theo hợp đồng. Điều này phân tách client contract, nhưng **database, event, cache và background worker vẫn dùng chung** nếu kiến trúc không tách chúng. Giữ một endpoint `/v1` ổn định không có nghĩa V2 có thể drop cột database mà binary cũ còn đọc.
+You can expose `/v1/orders` and `/v2/orders`, or version via media types/headers per contract. That separates client contracts, yet **databases, events, caches, and background workers remain shared** unless explicitly split. Keeping `/v1` stable does not mean V2 can drop a database column still read by old binaries.
 
-OpenAPI nên xuất bản rõ contract mỗi version. Sử dụng kiểm tra diff để phát hiện xóa/đổi kiểu field, request required mới, enum hoặc response status mới; sau đó chạy **consumer-driven contract tests** với client/SDK quan trọng. OpenAPI diff hữu ích nhưng không thể tự xác minh ý nghĩa nghiệp vụ hay logic đồng thời.
+Publish clear OpenAPI contracts per version. Run diff checks to catch removed/retyped fields, new required request fields, new enums, or changed response statuses; follow with **consumer-driven contract tests** for key clients/SDKs. OpenAPI diffs help yet cannot verify business semantics or concurrency rules.
 
-## 6. Tương thích dữ liệu: Nguyên tắc expand–migrate–contract
+## 6. Data Compatibility: The Expand–Migrate–Contract Principle
 
-Schema database là nơi V1 và V2 có thể va chạm trực tiếp. Một thay đổi schema được coi là an toàn trong rollout khi **tất cả phiên bản đang hoạt động có thể đọc/ghi dữ liệu theo schema ở thời điểm đó** và các bất biến nghiệp vụ vẫn được giữ.
+The database schema is where V1 and V2 collide directly. A schema change is rollout-safe only when **every active version can read and write data under the schema at that point in time** while business invariants hold.
 
 ```mermaid
 flowchart LR
-    E["EXPAND<br/>Thêm schema tương thích"] --> M["MIGRATE<br/>Đổi code, backfill, quan sát"]
-    M --> C["CONTRACT<br/>Bỏ schema cũ khi không còn consumer"]
+    E["EXPAND<br/>Add compatible schema"] --> M["MIGRATE<br/>Update code, backfill, observe"]
+    M --> C["CONTRACT<br/>Drop old schema once zero consumers remain"]
 ```
 
-Ba pha này **không nhất thiết là ba migration SQL liên tiếp trong một deployment**. Chúng thường trải qua nhiều lần release, đặc biệt khi phải duy trì khả năng rollback.
+These three phases are **not three consecutive SQL statements in one deployment**. They typically span multiple releases, especially when rollback capability must be preserved.
 
-### 6.1. Thay đổi cộng dồn: thêm cột tùy chọn
+### 6.1. Additive Change: Adding an Optional Column
 
-V1 có bảng:
+V1 has table:
 
 ```sql
 CREATE TABLE orders (
@@ -281,47 +281,47 @@ CREATE TABLE orders (
 );
 ```
 
-V2 cần thêm ghi chú giao hàng. Bước expand:
+V2 needs delivery notes. Expand step:
 
 ```sql
 ALTER TABLE orders
     ADD COLUMN delivery_note text;
 ```
 
-Cột mới nullable, V1 không cần biết đến nó. V2 phải đọc khi `delivery_note IS NULL` và xử lý không có ghi chú. Tránh ngay lập tức thêm `NOT NULL` không có default phù hợp, hoặc làm V1 `INSERT` không còn hợp lệ.
+The new column is nullable; V1 ignores it. V2 must handle `delivery_note IS NULL` gracefully without a note. Never immediately add `NOT NULL` without a safe default, or break V1 `INSERT` statements.
 
-Bước migrate: chạy cả V1 và V2, quan sát V1 đọc record do V2 tạo; V2 trả behavior hợp lệ với record V1 tạo không có `delivery_note`. Nếu cần dữ liệu mặc định, thực hiện backfill theo batch có giám sát.
+Migrate step: run V1 and V2 together, verify V1 reads rows written by V2, and verify V2 behaves properly on V1 rows lacking `delivery_note`. If historical defaults are needed, run monitored batch backfills.
 
-Bước contract: chỉ đặt constraint chặt hoặc xóa cơ chế fallback sau khi xác nhận tất cả writers và dữ liệu lịch sử đáp ứng invariant. Thêm column là trường hợp đơn giản; **đổi tên hoặc đổi ý nghĩa cột** thường cần nhiều release hơn.
+Contract step: tighten constraints or remove fallback code only after confirming all writers and historical rows satisfy invariants. Adding a column is simple; **renaming or changing a column's semantics** takes more releases.
 
-### 6.2. Đổi tên cột không được làm bằng một lệnh khi V1 còn chạy
+### 6.2. Never Rename a Column in One Statement While V1 Runs
 
-Giả sử V1 dùng `customers.name` và V3 muốn dùng `customers.display_name`. Lệnh trực tiếp sau có thể phá V1 ngay:
+Suppose V1 uses `customers.name` and V3 wants `customers.display_name`. This direct statement immediately breaks V1:
 
 ```sql
 ALTER TABLE customers
     RENAME COLUMN name TO display_name;
 ```
 
-V1 vẫn gửi SQL đọc/ghi `name` nên lỗi `column does not exist`. Một lộ trình an toàn hơn:
+V1 queries referencing `name` fail with `column does not exist`. A safer progression:
 
-| Pha/release | Database | Code chạy trong pha | Invariant cần giữ |
+| Phase/release | Database | Code running in phase | Invariant to preserve |
 |---|---|---|---|
-| **E1 — Expand** | Thêm `display_name nullable`, giữ `name NOT NULL` | Chỉ V1 hoặc V1+V2 | V1 vẫn hoạt động bình thường |
-| **E2 — V2** | Cả hai cột | V2 **đọc `name` làm nguồn chuẩn**, ghi **cả `name` và `display_name`** trong cùng transaction | V1 vẫn đọc/ghi `name`; V2 không phụ thuộc giá trị mới |
-| **M1 — Backfill** | Đồng bộ `display_name` từ `name` theo batch | Chỉ sau khi **toàn bộ V1 writer** đã ngừng hoặc có cơ chế đồng bộ cột chặt hơn | Không để V1 cập nhật `name` làm `display_name` lỗi thời sau backfill |
-| **M2 — V3** | Cả hai cột có dữ liệu đúng | V3 đọc `display_name` (fallback nếu chính sách cho phép), vẫn dual-write hai cột | Rollback về V2 vẫn đọc được `name` đúng |
-| **C1 — V4** | Trước khi bỏ ghi `name`, gỡ `NOT NULL` của cột cũ và xác minh cột mới đã được backfill | Chỉ khi V1/V2 và mọi reader `name` đã hết, V4 mới ghi `display_name` duy nhất | Không còn nhu cầu rollback về version cũ cần `name`; V3 nếu còn song song phải chịu được `name IS NULL` |
-| **C2 — Contract** | Xác minh trước khi drop `name`; thêm constraint/index cần thiết | Chỉ V4+ hiểu `display_name` | Không còn binary, job, migration, report hay consumer dùng `name` |
+| **E1 — Expand** | Add `display_name nullable`, keep `name NOT NULL` | V1 only or V1+V2 | V1 continues operating normally |
+| **E2 — V2** | Both columns | V2 **reads `name` as source of truth**, writes **both `name` and `display_name`** in the same transaction | V1 still reads/writes `name`; V2 does not depend on the new value yet |
+| **M1 — Backfill** | Sync `display_name` from `name` in batches | Only after **all V1 writers** stopped or strict column sync exists | Prevent V1 updates to `name` from leaving `display_name` stale post-backfill |
+| **M2 — V3** | Both columns hold valid data | V3 reads `display_name` (fallback if policy allows), still dual-writes both columns | Rollback to V2 still reads accurate `name` |
+| **C1 — V4** | Before dropping writes to `name`, drop `NOT NULL` on old column and confirm new column is backfilled | Only once V1/V2 and all `name` readers are gone, V4 writes `display_name` only | No rollback needed to versions reading `name`; any concurrent V3 tolerates `name IS NULL` |
+| **C2 — Contract** | Verify before dropping `name`; add needed constraints/indexes | Only V4+ knows `display_name` | Zero binaries, jobs, migrations, reports, or consumers reference `name` |
 
-Nếu backfill chạy trong lúc V1 vẫn có thể cập nhật `name`, V2 đọc tên cũ chính xác nhưng `display_name` có thể không còn đồng bộ. **Không chuyển V3 sang đọc cột mới khi chưa có bảo đảm đồng bộ**. Có thể dùng database trigger được thiết kế cẩn thận, cơ chế CDC hoặc trì hoãn cutover đến khi V1 ngừng ghi; ví dụ bảng trên chọn phương án trì hoãn để dễ kiểm chứng.
+If backfill runs while V1 still updates `name`, V2 reads the accurate old name yet `display_name` drifts out of sync. **Never switch V3 to read the new column without synchronization guarantees.** Carefully engineered database triggers, CDC, or deferring cutover until V1 stops writing are options; the table above defers cutover for simpler verification.
 
-Trước khi V4 ngừng ghi `name`, cần nới ràng buộc bắt buộc của cột cũ, ví dụ `ALTER TABLE customers ALTER COLUMN name DROP NOT NULL;`, nếu không các lệnh `INSERT` chỉ có `display_name` sẽ vẫn lỗi. Phải bảo đảm V3 còn phục vụ, nếu có, đọc an toàn khi `name` là `NULL` (kể cả mapper/validation), và kiểm chứng rollback V4 → V3 trên dữ liệu V4 mới tạo. Nếu không bảo đảm được điều này, tiếp tục **dual-write** ở V4 và trì hoãn chuyển đổi; tuyệt đối không rollback về V1/V2 chỉ đọc `name` sau khi V4 đã tạo các dòng thiếu cột cũ.
+Before V4 stops writing `name`, relax the old column's `NOT NULL` constraint (e.g., `ALTER TABLE customers ALTER COLUMN name DROP NOT NULL;`), otherwise V4 `INSERT`s omitting `name` fail. Ensure any remaining V3 safely reads `name = NULL` (including mappers/validators), and verify V4 → V3 rollback on V4-created rows. If you cannot guarantee that, keep **dual-writing** in V4 and delay the switch; never roll back to V1/V2 reading `name` once V4 creates rows missing the old column.
 
-Backfill có thể chạy theo từng batch có giới hạn thay vì một `UPDATE` toàn bảng gây transaction kéo dài:
+Run backfill in bounded batches rather than a single table-wide `UPDATE` holding long locks:
 
 ```sql
--- PostgreSQL: ví dụ cập nhật một batch theo khóa chính.
+-- PostgreSQL: example updating one primary-key-ordered batch.
 WITH batch AS (
     SELECT id
     FROM customers
@@ -336,11 +336,11 @@ FROM batch
 WHERE c.id = batch.id;
 ```
 
-Chạy lặp với tiến độ/giới hạn tải cho đến khi không còn dòng lệch; cần logic xác nhận đã hoàn tất và phát hiện writer cũ còn chạy. `SKIP LOCKED` ở đây chỉ là một kỹ thuật để nhiều worker không chờ cùng row, không thay thế việc kiểm soát consistency hay tránh race với các writer khác. Thực hiện trong các transaction ngắn, đo lock wait, WAL, replication lag.
+Loop with pacing/load caps until zero rows differ; verify completion and detect lingering old writers. `SKIP LOCKED` only prevents workers from blocking on each other's rows—it does not replace consistency checks or guard against competing writers. Execute in short transactions while monitoring lock waits, WAL, and replication lag.
 
-### 6.3. V2 Java/Spring dual-write minh họa
+### 6.3. Illustrative V2 Java/Spring Dual-Write
 
-V2 vẫn đọc cột cũ vì có thể còn V1 writer:
+V2 still reads the old column while V1 writers may remain:
 
 ```java
 @Service
@@ -357,12 +357,12 @@ public class CustomerNameService {
             .orElseThrow(() -> new EntityNotFoundException(
                 "Customer not found"));
 
-        // Pha V2: name là nguồn chuẩn trong lúc V1 còn hoạt động.
+        // V2 phase: name stays authoritative while V1 still runs.
         customer.setName(newName);
         customer.setDisplayName(newName);
 
-        // Cùng một DB transaction để cập nhật hai field.
-        // Cần @Version hoặc điều kiện cập nhật để tránh lost update.
+        // Single DB transaction updates both fields.
+        // Add @Version or conditional update to prevent lost updates.
     }
 
     @Transactional(readOnly = true)
@@ -374,29 +374,29 @@ public class CustomerNameService {
 }
 ```
 
-Mẫu code giả định entity đã ánh xạ cả hai cột và repository có hỗ trợ JPA. Điều kiện cốt lõi là **đọc nguồn còn được V1 cập nhật** và dual-write trong cùng transaction; không dựa vào việc `save()` là commit. Với transaction ghi đồng thời, thêm optimistic locking hoặc khóa phù hợp để bảo vệ dữ liệu.
+This snippet assumes the entity maps both columns and the repository supports JPA. The core requirement is **reading the source still updated by V1** and dual-writing within the same transaction; never assume `save()` equals `commit`. Under concurrent writes, add optimistic locking or proper locks to protect data.
 
-Cần kiểm tra tất cả writer: REST controller, scheduled job, message consumer, import tool, batch script và administrative SQL. Chỉ kiểm tra số pod HTTP V1 bằng 0 chưa đủ nếu worker V1 hoặc cron cũ vẫn sửa `name`.
+Audit every writer: REST controllers, scheduled jobs, message consumers, import tools, batch scripts, and admin SQL. Checking that zero V1 HTTP pods remain is not enough if V1 workers or old cron jobs still modify `name`.
 
-### 6.4. Những thay đổi dữ liệu nguy hiểm khác
+### 6.4. Other Risky Data Changes
 
-| Thay đổi | Nguy cơ trong mixed-version | Cách mở đường tương thích |
+| Change | Risk during mixed-version | Compatible path |
 |---|---|---|
-| Drop/rename column | V1 query lỗi lập tức | Expand với cột mới; cập nhật mọi consumer; contract sau |
-| Add `NOT NULL`/unique constraint | Writer V1 chưa gửi field hoặc dữ liệu cũ không hợp lệ | Backfill + sửa writer, kiểm chứng vi phạm trước khi enforce |
-| Đổi kiểu field | JDBC/JPA mapper cũ không parse hoặc tràn số | Thêm cột/version mới, chuyển đổi có kiểm chứng |
-| Thêm enum/status mới | V1 `switch` không biết `RETURNING`/`REFUNDED` | Deploy reader hiểu unknown trước; bật writer phát status sau |
-| Đổi khóa/định danh | Cache, FK, idempotency, client reference cũ sai | Dùng mapping/double-read và cutover nhiều pha |
-| Xóa giá trị hoặc gom trạng thái | V1 còn dựa vào ý nghĩa cũ | Thiết kế state machine chung và quy tắc ánh xạ |
-| Thêm index | Tăng tải I/O, WAL và thời gian migration | Đo dung lượng, xây ngoài giờ cao điểm; PostgreSQL `CONCURRENTLY` nếu thích hợp |
+| Drop/rename column | V1 queries fail immediately | Expand with new column; migrate all consumers; contract later |
+| Add `NOT NULL`/unique constraint | V1 writers omit field or legacy data violates rule | Backfill + update writers, verify zero violations before enforcing |
+| Change field type | Old JDBC/JPA mappers fail to parse or overflow | Add new column/version, convert with verification |
+| Add new enum/status | V1 `switch` rejects `RETURNING`/`REFUNDED` | Deploy unknown-tolerant readers first; enable producers later |
+| Change keys/identifiers | Old caches, FKs, idempotency, client references break | Use mapping/double-read and multi-phase cutover |
+| Remove values or merge states | V1 still depends on old semantics | Design shared state machine and mapping rules |
+| Add index | Raises I/O, WAL, and migration time | Measure size, build off-peak; PostgreSQL `CONCURRENTLY` where appropriate |
 
-Đặc biệt, migration xóa dữ liệu hoặc làm mất thông tin thường **không thể rollback** đơn giản bằng đổi image ứng dụng. Nếu cần đảo thay đổi có mất mát, phải có backup/snapshot, kiểm chứng khả năng restore và quy trình khôi phục được phê duyệt; không giả định script `down` tạo lại được dữ liệu đã xóa.
+In particular, migrations that delete or lose data usually **cannot be rolled back** simply by swapping app images. Reversible loss-risk operations require verified backups/snapshots, tested restores, and approved recovery procedures; never assume a `down` script recreates deleted data.
 
-## 7. Migration phải có thứ tự với rolling/canary
+## 7. Migrations Must Be Ordered Around Rolling/Canary
 
-Không triển khai một phiên bản mới cần cột `display_name` trước khi migration expand tạo cột đó. Ngược lại, không xóa `name` khi V1 còn chạy.
+Never deploy a new version requiring `display_name` before the expand migration adds it. Conversely, never drop `name` while V1 still runs.
 
-Một thứ tự triển khai an toàn:
+A safe deployment order:
 
 ```mermaid
 sequenceDiagram
@@ -417,86 +417,86 @@ sequenceDiagram
     P->>D: Contract only after rollback window
 ```
 
-Các bước quan trọng:
+Key rules:
 
-- Migration schema chạy **một lần theo điều phối**, không để mỗi pod đồng thời tự thực hiện một migration phá vỡ khi startup. Flyway/Liquibase có thể hỗ trợ lock và lịch sử migration, nhưng cần quy hoạch nơi/khi nào chạy, giám sát lỗi và xử lý lâu.
-- DDL có thể giữ lock hoặc ảnh hưởng query trong production. Đo trước trên dữ liệu đại diện, dùng timeout hợp lý, tránh lệnh rewrite hàng lớn không có kế hoạch.
-- Sau mỗi pha cần **điều kiện chấp nhận đo được**: cột tồn tại, writers cũ vẫn chạy, tỷ lệ row đã backfill, không có consumer cũ, rollback path còn hoạt động.
-- Tạm dừng hoặc rollback **application traffic** không tự đảo schema. Migration expand tương thích thường được **giữ lại** khi rollback app.
-- Chỉ chạy contract/drop sau khi hết thời hạn rollback cần thiết và xác nhận mọi dependency đã nâng cấp.
+- Run schema migrations **once via orchestration**, never letting every pod race on destructive migrations at startup. Flyway/Liquibase provide locking and history, yet still need clear execution ownership, failure monitoring, and handling for long DDL.
+- DDL can acquire locks or disrupt production queries. Benchmark against representative data, set lock timeouts, and avoid unscheduled massive table rewrites.
+- After each phase, enforce **measurable acceptance criteria**: column exists, old writers still succeed, backfill percentage, zero old consumers, working rollback path.
+- Pausing or rolling back **application traffic** does not revert the schema. Compatible expand migrations normally **stay in place** during an app rollback.
+- Run contract/drop only after the required rollback window expires and every dependency has upgraded.
 
-### 7.1. Bảng tương thích nên lập trước khi bấm Deploy
+### 7.1. Build a Compatibility Matrix Before Pressing Deploy
 
-Ví dụ:
+Example:
 
-| App version | DB S0 (chỉ `name`) | DB S1 (`name` + `display_name`) | DB S2 (chỉ `display_name`) |
+| App version | DB S0 (`name` only) | DB S1 (`name` + `display_name`) | DB S2 (`display_name` only) |
 |---|---|---|---|
-| V1 đọc/ghi `name` | Được | Được | **Không** |
-| V2 đọc `name`, dual-write | Không (thiếu cột mới) | Được | **Không** |
-| V3 đọc mới, dual-write | Không | Được sau backfill/sync | **Không** |
-| V4 chỉ đọc/ghi `display_name` | Không | Được **sau khi** gỡ `name NOT NULL` và hết reader cũ | Được |
+| V1 reads/writes `name` | Works | Works | **Broken** |
+| V2 reads `name`, dual-writes | Broken (missing new column) | Works | **Broken** |
+| V3 reads new, dual-writes | Broken | Works after backfill/sync | **Broken** |
+| V4 reads/writes `display_name` only | Broken | Works **after** dropping `name NOT NULL` and zero old readers | Works |
 
-Vì V2 cần DB S1 trước khi deploy, pipeline phải chạy expand rồi mới tăng phiên bản. Vì V1 không dùng được DB S2, drop `name` chỉ hợp lệ sau khi V1/V2/V3 đã bị loại bỏ và phương án rollback về chúng không còn yêu cầu.
+Because V2 requires DB S1 before deploy, the pipeline must run expand before bumping the app. Because V1 breaks on DB S2, dropping `name` is valid only after V1/V2/V3 are gone and rollback to them is no longer needed.
 
-Ma trận phải tính cả **app binary, worker, migration job, reporting query và consumer ngoại vi**. Nếu một báo cáo SQL ngoài hệ thống vẫn SELECT `name`, contract migration còn nguy hiểm dù HTTP API toàn bộ là V4.
+The matrix must cover **app binaries, workers, migration jobs, reporting queries, and external consumers**. If an external SQL report still SELECTs `name`, contracting remains dangerous even when 100% of HTTP APIs run V4.
 
-## 8. Canary: thiết kế traffic và cổng tăng tỷ lệ
+## 8. Canary: Traffic Design and Step-Up Gates
 
-Một luồng ví dụ với gateway/service mesh hỗ trợ weighted routing:
+Illustrative flow with a gateway/service mesh supporting weighted routing:
 
 ```text
-B0: V1 100%, V2 0%  → expand schema + readiness
-B1: V1 99%, V2 1%   → smoke test và cohort nội bộ
-B2: V1 95%, V2 5%   → đánh giá latency/error chức năng chính
-B3: V1 75%, V2 25%  → kiểm tra capacity và đa dạng endpoint/tenant
-B4: V1 50%, V2 50%  → so sánh dưới tải đủ lớn
-B5: V1 0%, V2 100%  → giám sát sau rollout, tiếp tục rollback window
+S0: V1 100%, V2 0%  → expand schema + readiness
+S1: V1 99%, V2 1%   → smoke tests and internal cohort
+S2: V1 95%, V2 5%   → evaluate core latency/error behavior
+S3: V1 75%, V2 25%  → check capacity and endpoint/tenant diversity
+S4: V1 50%, V2 50%  → compare under substantial load
+S5: V1 0%, V2 100%  → post-rollout monitoring, maintain rollback window
 ```
 
-Đây là **lịch ví dụ**, không phải tỷ lệ/độ dài chuẩn cho mọi hệ thống. Mỗi lần tăng phải có thời gian quan sát và lượng request đủ để phát hiện lỗi trọng yếu. Một canary 1% với 20 requests/phút có thể không chạm endpoint hiếm hoặc tenant có dữ liệu lớn.
+This is an **illustrative schedule**, not universal percentages/durations for every system. Each step needs adequate observation time and sample size to detect critical regressions. A 1% canary at 20 requests/min might never touch rare endpoints or large-data tenants.
 
-### 8.1. Những metric bắt buộc theo phiên bản
+### 8.1. Mandatory Per-Version Metrics
 
-| Nhóm | So sánh V2 canary với V1 baseline |
+| Group | Compare V2 canary against V1 baseline |
 |---|---|
-| HTTP | Request rate theo route/method/status; tỷ lệ `5xx`, `429`, `4xx` ngoài dự kiến |
-| Độ trễ | p50/p95/p99 theo endpoint và luồng quan trọng; tránh chỉ nhìn latency trung bình |
-| Tài nguyên | CPU, memory, GC, thread pool, connection pool, pod restart, saturation |
-| Database | Query duration, lock wait, deadlock, lỗi schema/SQL, replication lag, WAL |
-| Business | Tỷ lệ tạo đơn thành công, thanh toán thành công, duplicate operations, state transition lỗi |
-| Phụ thuộc | Timeout, circuit breaker open, retry attempts, backlog queue/outbox |
-| Dữ liệu | Parse error, enum unknown, deserialization fail, số row chưa backfill |
-| Bảo mật | `401/403` bất thường, cross-tenant access denial, JWT/JWKS validation errors |
+| HTTP | Request rate by route/method/status; unexpected `5xx`, `429`, `4xx` rates |
+| Latency | p50/p95/p99 per key endpoint/flow; never look only at averages |
+| Resources | CPU, memory, GC, thread pools, connection pools, pod restarts, saturation |
+| Database | Query durations, lock waits, deadlocks, schema/SQL errors, replication lag, WAL |
+| Business | Order success rate, payment success, duplicate operations, invalid state transitions |
+| Dependencies | Timeouts, open circuit breakers, retry attempts, queue/outbox backlogs |
+| Data | Parse errors, unknown enums, deserialization failures, unbackfilled row counts |
+| Security | Unusual `401/403`, cross-tenant access denials, JWT/JWKS validation errors |
 
-Mỗi request nên có metric/log/tracing cho **service version/build** bằng nhãn có cardinality hữu hạn. Tránh nhãn metric gồm raw user ID, request ID, order ID, tenant ID hàng trăm nghìn giá trị. Khi điều tra một case cụ thể, sử dụng trace/log có quyền truy cập phù hợp.
+Tag metrics/logs/traces with **service version/build** using bounded-cardinality labels. Avoid high-cardinality metric labels like raw user IDs, request IDs, order IDs, or hundreds of thousands of tenant IDs. Use access-controlled traces/logs to investigate individual cases.
 
-Không kết luận V2 kém hơn chỉ vì error rate canary cao nếu route/tenant distribution khác V1. Nên **phân tầng theo route, mức tải, nhóm tenant và release cohort**. Với dữ liệu mỏng, ghi rõ độ không chắc chắn; có thể dùng synthetic smoke test hoặc giữ canary lâu hơn trước khi mở rộng.
+Never conclude V2 is worse solely from a higher canary error rate if route/tenant distributions differ from V1. **Stratify by route, load tier, tenant group, and release cohort**. Under thin samples, explicitly note uncertainty; use synthetic smoke tests or hold the canary longer before expanding.
 
-### 8.2. Cổng quyết định tăng/dừng/rollback
+### 8.2. Step-Up, Pause, and Rollback Gates
 
-Ví dụ chính sách vận hành được điều chỉnh theo SLO:
+Illustrative SLO-aligned operational policy:
 
-- **Tiếp tục:** readiness ổn định, không có lỗi dữ liệu/authorization, error rate và latency ở giới hạn chấp nhận, các nghiệp vụ chính đã chạy đủ mẫu kiểm thử.
-- **Tạm dừng:** traffic quá ít để kết luận, metric thiếu, xuất hiện lệch nhẹ chưa phân loại được, migration/backfill chưa đạt invariant.
-- **Giảm traffic hoặc rollback:** tăng lỗi `5xx`/p95 vượt ngưỡng, pod crash loop, DB deadlock/lock wait tăng, cross-tenant data leak, duplicate charge, schema incompatibility hoặc sự cố nghiêm trọng khác.
+- **Proceed:** stable readiness, zero data/authorization errors, error rate and latency within bounds, sufficient sample coverage across core workflows.
+- **Pause:** insufficient traffic to decide, missing metrics, minor unclassified anomalies, migration/backfill invariants incomplete.
+- **Reduce traffic or roll back:** `5xx`/p95 exceeds thresholds, pod crash loops, rising DB deadlocks/lock waits, cross-tenant leaks, duplicate charges, schema incompatibilities, or other severe incidents.
 
-Ngưỡng cụ thể phải dựa SLO và độ nhạy nghiệp vụ. Các sự cố **đúng đắn dữ liệu và bảo mật** nên có cổng dừng riêng, không đợi đủ số lượng request như với lỗi hiệu năng.
+Exact thresholds come from SLOs and business sensitivity. **Data correctness and security failures** deserve dedicated hard-stop gates rather than waiting for statistical sample thresholds like latency alerts.
 
-Có thể tự động hóa promotion/rollback qua rollout controller, nhưng **cấu hình metric sai hoặc chỉ dựa trên HTTP 2xx có thể cho bản lỗi đi tiếp**. Runbook cần nêu ai có quyền dừng và cách kiểm chứng rollback.
+Promotion/rollback can be automated via a rollout controller, yet **bad metric queries or checking HTTP 2xx alone can promote a broken release**. Runbooks must state who holds abort authority and how rollback is verified.
 
-### 8.3. Sticky routing, session và canary khó đo
+### 8.3. Sticky Routing, Sessions, and Hard-to-Measure Canaries
 
-Nếu client có stateful session hoặc phiên bản mới dùng cookie/session format khác, route ngẫu nhiên giữa V1 và V2 có thể làm request 1 thành công, request 2 thất bại. Sticky sessions có thể hạn chế một số lỗi nhưng khiến 5% request không tương đương 5% user, gây thiên lệch khi so metric; cũng không bảo vệ workers và dữ liệu DB khỏi tình trạng mixed-version.
+If clients hold stateful sessions or a new version changes cookie/session formats, random routing between V1 and V2 can let request 1 pass and request 2 fail. Sticky sessions reduce some errors yet make 5% of requests unequal to 5% of users, skewing metrics; they also fail to protect workers and shared DB data from mixed-version writes.
 
-Ưu tiên service stateless hoặc session lưu theo định dạng tương thích, token/JWT validation đồng nhất và contract chung. Khi dùng cohort theo tenant/user, bảo đảm không dùng header do client công khai tự khai để vượt qua phân quyền hoặc truy cập tính năng chưa cho phép.
+Prefer stateless services or compatible shared session storage, uniform token/JWT validation, and shared contracts. When routing cohorts by tenant/user, ensure public client-supplied headers cannot bypass authorization or access unreleased features.
 
-## 9. Dữ liệu event, cache và tác vụ bất đồng bộ
+## 9. Events, Caches, and Async Tasks
 
-Một ứng dụng REST thường không dừng ở HTTP + database. Khi chạy nhiều phiên bản, **consumer cũ có thể gặp message do producer mới tạo**.
+REST apps rarely stop at HTTP + database. Under mixed versions, **old consumers can receive messages emitted by new producers**.
 
-### 9.1. Event và queue
+### 9.1. Events and Queues
 
-Ví dụ V2 phát:
+Suppose V2 emits:
 
 ```json
 {
@@ -505,50 +505,50 @@ Ví dụ V2 phát:
   "schemaVersion": 2,
   "orderId": "11111111-1111-4111-8111-111111111111",
   "status": "RETURNING",
-  "deliveryNote": "Gọi trước khi giao"
+  "deliveryNote": "Call before delivery"
 }
 ```
 
-Nếu consumer V1 chỉ chấp nhận `PAID`, `PENDING`, `CANCELLED`, giá trị `RETURNING` có thể làm parser/enum switch lỗi. Thêm `schemaVersion` **không tự làm consumer hiểu schema mới**. Chiến lược an toàn thường là:
+If V1 consumers only accept `PAID`, `PENDING`, and `CANCELLED`, receiving `RETURNING` can break parsers or enum switches. Adding `schemaVersion` **does not teach old consumers new schemas**. The safe order is usually:
 
-1. Deploy reader/consumer có khả năng xử lý field không biết và status mở rộng phù hợp trước.
-2. Quan sát các consumer cũ đã hết hoặc route event được phân phiên bản.
-3. Chỉ khi tương thích được xác nhận mới bật producer V2 phát giá trị/trường mới.
-4. Đảm bảo retry/DLQ không nhân đôi tác động: dùng event ID, idempotency và transaction boundary rõ ràng.
+1. Deploy readers/consumers capable of handling unknown fields and expanded statuses first.
+2. Verify old consumers have drained or route versioned events separately.
+3. Only after compatibility is confirmed, allow V2 producers to emit new fields/values.
+4. Ensure retries/DLQs never duplicate effects: use event IDs, idempotency, and clear transaction boundaries.
 
-Nếu thay cả ý nghĩa event hoặc yêu cầu xử lý cũ khác hẳn, cân nhắc version event/topic có chủ đích thay vì ép schema cũ chứa hai ý nghĩa mâu thuẫn.
+When event semantics fundamentally change or old processing differs sharply, consider explicit versioned events/topics instead of forcing conflicting meanings into one schema.
 
-### 9.2. Cache, serialized data và session
+### 9.2. Caches, Serialized Data, and Sessions
 
-Trong rolling/canary, hai phiên bản có thể cùng dùng Redis/HTTP cache. Những lỗi điển hình:
+During rolling/canary deployments, both versions may share Redis/HTTP caches. Typical pitfalls:
 
-- V2 ghi giá trị cache dạng mới, V1 deserializer không đọc được.
-- Key thiếu version khi semantics đổi; V1 nhận dữ liệu từ cách tính của V2.
-- Cache response cho tenant A bị dùng lại cho tenant B khi partition key hoặc quyền không đúng.
-- V2 chỉ giữ field mới trong cache, sau rollback V1 gặp `null` hoặc lỗi parse.
+- V2 writes a new cached shape that V1's deserializer cannot parse.
+- Unversioned keys when semantics change; V1 receives values computed under V2 rules.
+- Cached responses for tenant A served to tenant B due to missing partition keys or authorization checks.
+- V2 stores only new fields in cache; after rollback, V1 hits `null` or parse failures.
 
-Dùng schema tương thích hoặc version key namespace khi semantics thay đổi, TTL hữu hạn, phương án invalidation và kiểm thử đọc chéo. Cache key versioning phải cân nhắc giai đoạn V1/V2 cùng chạy, khả năng warmup và tốn dung lượng. Cache không được trở thành nguồn phân quyền tin cậy nếu quyền đã bị thu hồi; mỗi request vẫn phải tuân thủ authorization.
+Use compatible schemas or versioned key namespaces on semantic changes, bounded TTLs, invalidation plans, and cross-read tests. Cache key versioning must account for V1/V2 coexistence, warmup, and memory footprint. Caches must never override authorization if permissions were revoked; enforce authorization per request.
 
-### 9.3. Background job và scheduler
+### 9.3. Background Jobs and Schedulers
 
-Pod V1 có thể tiếp tục chạy scheduler sau khi V2 nhận HTTP traffic. Nếu cả hai phiên bản đều bật scheduler độc lập, một công việc có thể bị xử lý hai lần hoặc code cũ ghi lại format cũ.
+V1 pods may keep running schedulers after V2 takes HTTP traffic. If both versions run independent schedulers, jobs can execute twice or old code can write legacy formats.
 
-Dùng job ownership rõ ràng: worker deployment riêng, distributed lock/lease, queue claim, idempotency key và fencing token khi cần. Khi draining, đảm bảo job đang chạy được hoàn thành hoặc có thể chạy lại an toàn. Kiểm kê cả cron, outbox publisher, CDC consumer, batch import và admin script trước khi contract migration.
+Enforce explicit job ownership: dedicated worker deployments, distributed locks/leases, queue claims, idempotency keys, and fencing tokens where needed. During draining, finish active jobs or make them safely retryable. Inventory all crons, outbox publishers, CDC consumers, batch imports, and admin scripts before contract migrations.
 
-## 10. Tính đúng đắn khi V1 và V2 cùng ghi
+## 10. Correctness Under Concurrent V1 and V2 Writes
 
-Ví dụ hai API cùng cập nhật đơn hàng:
+Suppose two APIs update the same order:
 
 ```text
-T0: V1 đọc Order(id=O1, status=PAID, version=7)
-T1: V2 đọc cùng Order version=7
-T2: V2 cập nhật deliveryNote, version=8
-T3: V1 ghi toàn bộ entity cũ, version=7 → nguy cơ ghi đè note mới
+T0: V1 reads Order(id=O1, status=PAID, version=7)
+T1: V2 reads same Order version=7
+T2: V2 updates deliveryNote, version=8
+T3: V1 writes full stale entity, version=7 → risk overwriting new note
 ```
 
-Nếu dùng optimistic locking với `version` và cập nhật theo phiên bản, thao tác của V1 ở T3 phải bị từ chối hoặc xử lý xung đột thích hợp. Nếu ORM ghi toàn bộ cột với snapshot cũ và không có kiểm soát concurrency, V1 có thể ghi đè giá trị mới của V2, kể cả khi schema không bị phá.
+Using optimistic locking on `version`, V1's write at T3 must be rejected or resolved via conflict handling. If an ORM updates every column from a stale snapshot without concurrency control, V1 silently overwrites V2's new value even without breaking schema.
 
-Ví dụ SQL cập nhật có điều kiện:
+Conditional SQL update example:
 
 ```sql
 UPDATE orders
@@ -559,63 +559,63 @@ WHERE id = :orderId
   AND version = :expectedVersion;
 ```
 
-Ứng dụng kiểm tra số row cập nhật; `0` có thể là không tồn tại, sai tenant/quyền hoặc stale version và phải xử lý theo contract, không retry mù quáng. Với Hibernate có thể dùng `@Version`, nhưng cần kiểm tra mọi đường cập nhật, kể cả native SQL, batch và jobs.
+The application checks the updated row count; `0` can indicate missing record, wrong tenant/permission, or stale version, handled per contract rather than retried blindly. Hibernate supports `@Version`, yet you must audit every update path including native SQL, batch updates, and jobs.
 
-**Chú ý:** optimistic locking không tự giải quyết trường hợp V1 **không biết field mới** nhưng vẫn ghi nguyên entity bằng đường SQL khác hoặc cùng record không có version. Cần kiểm thử update từ hai phiên bản và thống nhất quy tắc ghi partial update, semantics của null và trạng thái.
+**Caution:** optimistic locking alone does not protect against V1 **ignoring a new field** and overwriting full rows via separate SQL or unversioned records. Test cross-version updates and standardize partial updates, null semantics, and state transitions.
 
-### 10.1. Idempotency xuyên phiên bản
+### 10.1. Cross-Version Idempotency
 
-Với `POST /payments` hoặc `POST /orders`, client có thể timeout ở V2 rồi retry sang V1. Nếu idempotency key chỉ lưu trong bộ nhớ pod, request lần hai có thể tạo giao dịch trùng.
+For `POST /payments` or `POST /orders`, a client may time out on V2 and retry onto V1. If idempotency keys reside in pod memory, the retry creates a duplicate transaction.
 
-Thiết kế:
+Design:
 
-- Idempotency record lưu trong backend chung bền vững, key gắn với tenant/actor, endpoint và payload fingerprint.
-- V1 và V2 thống nhất namespace, ý nghĩa key, TTL, trạng thái đang xử lý và kết quả replay.
-- Transaction ghi idempotency record và thay đổi nghiệp vụ phải có cách bảo đảm atomic hoặc cơ chế phục hồi đã thiết kế.
-- Không tự động retry thao tác không idempotent sau timeout nếu provider ngoài có thể đã thực hiện; tra trạng thái hoặc dùng provider idempotency key ổn định.
-- Audit ghi một business event đã commit theo operation, dù có nhiều HTTP attempts qua nhiều pod.
+- Store idempotency records in a shared durable backend, scoped by tenant/actor, endpoint, and payload fingerprint.
+- V1 and V2 share identical namespaces, key semantics, TTLs, in-progress states, and replay results.
+- Persisting idempotency records and business state must have atomicity guarantees or designed recovery workflows.
+- Never auto-retry non-idempotent calls after timeouts when external providers may have executed them; query status or use stable provider idempotency keys.
+- Audit records one committed business event per operation across multiple HTTP attempts and pods.
 
-Canary 5% đủ gây double charge nếu policy idempotency bị thay đổi không tương thích. Đây là lý do phải test luồng retry qua **V2 → V1** trước khi tăng traffic.
+Even a 5% canary causes double charges if idempotency policies diverge incompatibly. Always test **V2 → V1** retry paths before widening traffic.
 
-## 11. Bảo mật và phân quyền khi phối hợp phiên bản
+## 11. Security and Authorization Across Coordinating Versions
 
-Rolling deployment không chỉ là thay binary. Những thay đổi an ninh cần xem như thay đổi contract:
+Rolling deployments are not merely binary swaps. Treat security changes as contract changes:
 
-| Thay đổi | Rủi ro trong overlap | Cách kiểm chứng |
+| Change | Overlap risk | Verification |
 |---|---|---|
-| JWT/JWKS key rotation | V1 không nhận `kid` mới, request từ client thất bại ngẫu nhiên | Cả V1/V2 tin các public key cần thiết trước khi IdP phát token mới |
-| Thêm scope/action | V1 thiếu policy hoặc V2 yêu cầu scope client chưa có | Kiểm thử `401/403` và quyền theo route/tenant |
-| Dữ liệu tenant mới | V1 truy vấn thiếu cột/phạm vi tenant | Integration test cross-tenant, list/detail/write |
-| Bật tính năng admin mới | V1 route khác hoặc bỏ kiểm tra quyền | Feature flag + server authorization, test theo mọi phiên bản |
-| Token/session serialization | V1 không giải mã token/cookie do V2 tạo | Kiểm thử đăng nhập và request liên tiếp V1↔V2 |
-| Secret/config rotation | Pod cũ và mới dùng secret không giao nhau | Giai đoạn chấp nhận đồng thời, theo dõi và thu hồi sau |
+| JWT/JWKS key rotation | V1 lacks new `kid`, causing sporadic client failures | Both V1/V2 trust required public keys before IdP signs with new key |
+| New scope/action | V1 lacks policy or V2 demands scope clients lack | Test `401/403` and route/tenant permissions |
+| New tenant data model | V1 queries omit tenant column/scope | Cross-tenant integration tests across list/detail/write |
+| New admin features | V1 exposes mismatched route or skips auth check | Feature flag + server authorization tested per version |
+| Token/session serialization | V1 cannot decode V2 tokens/cookies | Test login and alternating V1↔V2 requests |
+| Secret/config rotation | Old and new pods hold disjoint secrets | Overlap acceptance period, monitor, then revoke |
 
-Không dùng canary cohort/route override từ client như một cách mặc nhiên vượt quyền. Header định tuyến phải được gateway tin cậy chuẩn hóa hoặc giới hạn trong luồng kiểm thử nội bộ. Sau khi rollback, đừng quay lại một phiên bản có lỗ hổng bảo mật nghiêm trọng chỉ để khôi phục traffic; cần phương án giảm tải hoặc hotfix tương thích.
+Never allow client-supplied canary cohort/route headers to bypass authorization. Routing headers must be normalized by trusted gateways or restricted to internal test flows. On rollback, never revert to a version carrying a severe security vulnerability just to restore traffic; use load shedding or a compatible hotfix instead.
 
-## 12. Kiểm thử trước khi triển khai nhiều phiên bản
+## 12. Testing Before Deploying Multiple Versions
 
-Một phiên bản chạy riêng chưa thể hiện các trường hợp quan trọng. Cần ít nhất một bộ kiểm thử **version matrix**:
+Testing one version in isolation misses critical overlap cases. Run at least a **version matrix** test suite:
 
-| Test | Hệ thống | Điều phải chứng minh |
+| Test | System under test | What must hold |
 |---|---|---|
-| V1 + expanded DB | V1 trên schema mới | Query cũ vẫn đọc/ghi bình thường |
-| V2 + expanded DB | V2 trên schema mới | V2 đọc được row cũ thiếu field mới |
-| V2 write → V1 read | V1/V2 + shared DB | V1 hiểu dữ liệu do V2 ghi |
-| V1 write → V2 read | V1/V2 + shared DB | V2 không giả định field mới luôn có |
-| Đồng thời V1/V2 write | Hai phiên bản cập nhật cùng resource | Không lost update, trạng thái không vi phạm invariant |
-| V2 canary → rollback V1 | V2 ghi dữ liệu, chuyển routing về V1 | V1 vẫn đọc/ghi/đối soát được |
-| Retry đổi phiên bản | Request lần 1 vào V2, lần 2 vào V1 | Idempotency không tạo hai effect |
-| JWT/scope/tenant | Token và dữ liệu đa tenant | Không tăng `401/403` bất thường hoặc rò dữ liệu |
-| Async consumer | V2 publish, V1 consume | Không crash vì field/status chưa biết |
-| Cache/session | V2 write, V1 read và ngược lại | Không deserialization error hoặc tenant leak |
-| Pod draining | Kill pod lúc đang có request/job | Không mất nghiệp vụ, retry an toàn, mức lỗi trong SLO |
-| Migration fail halfway | DDL/backfill lỗi giữa chừng | Có checkpoint, retry tiếp được, không phá V1 |
+| V1 + expanded DB | V1 on new schema | Old queries still read/write normally |
+| V2 + expanded DB | V2 on new schema | V2 handles legacy rows lacking new fields |
+| V2 write → V1 read | V1/V2 + shared DB | V1 parses V2-written data cleanly |
+| V1 write → V2 read | V1/V2 + shared DB | V2 does not assume new fields are always populated |
+| Concurrent V1/V2 writes | Both versions update same resource | Zero lost updates, invariants intact |
+| V2 canary → rollback V1 | V2 writes data, traffic reverts to V1 | V1 still reads/writes/reconciles cleanly |
+| Cross-version retry | Attempt 1 hits V2, attempt 2 hits V1 | Idempotency causes zero duplicate effects |
+| JWT/scope/tenant | Multi-tenant tokens and data | Zero unexpected `401/403` spikes or data leaks |
+| Async consumers | V2 publishes, V1 consumes | Never crashes on unknown fields/statuses |
+| Cache/session | V2 writes, V1 reads and vice versa | Zero deserialization errors or tenant leaks |
+| Pod draining | Kill pod mid-request/job | Zero lost work, safe retries, errors within SLO |
+| Migration fail halfway | Mid-flight DDL/backfill error | Checkpointed, safely resumable, never breaks V1 |
 
-Tạo fixture gồm: nhiều tenant, dữ liệu có `NULL` ở cột mới, dữ liệu do V1 tạo, record do V2 tạo, enum/status ở biên, requests lặp, các job chưa hoàn tất. Với PostgreSQL, nên dùng môi trường Testcontainers hoặc DB staging có tính năng đúng production để kiểm tra DDL/transaction/locking.
+Seed fixtures with multiple tenants, `NULL` in new columns, V1-created rows, V2-created rows, boundary enums/statuses, duplicate requests, and incomplete jobs. For PostgreSQL, use Testcontainers or production-like staging DBs to validate DDL/transactions/locking.
 
-### 12.1. Kiểm thử REST contract bằng Java/Spring
+### 12.1. REST Contract Testing with Java/Spring
 
-Ví dụ kiểm tra V2 vẫn chấp nhận request V1 không có trường mới:
+Example verifying V2 still accepts V1 requests omitting the new field:
 
 ```java
 @SpringBootTest
@@ -647,134 +647,134 @@ class OrdersBackwardCompatibilityIT {
 }
 ```
 
-Ví dụ này giả định endpoint `POST /api/orders` trả `201 Created`, dữ liệu khách hàng và sản phẩm đã được seed, và ứng dụng có cấu hình Spring Security phù hợp; đây là khung cần bổ sung fixture và imports. `jwt()` của Spring Security Test tạo principal giả để kiểm tra authorization, **không chứng minh JWT thật được verify signature/issuer/audience**; nhóm test auth riêng vẫn cần.
+This example assumes `POST /api/orders` returns `201 Created`, customer and product fixtures are seeded, and Spring Security is configured; it is a skeleton needing fixtures and imports. Spring Security Test's `jwt()` mocks a principal to test authorization, **without verifying real JWT signatures/issuers/audiences**; separate auth tests remain required.
 
-Bài test trên chỉ chứng minh **một hướng** client V1 → API V2. Để chứng minh V2 writes → V1 reads, cần khởi chạy binary V1 và V2 (ví dụ hai container cùng trỏ database test), thực hiện thao tác qua URL từng container và assert dữ liệu. Unit test chỉ chạy class V2 không mô phỏng được consumer/parser V1.
+The test above verifies only **one direction**: V1 client → V2 API. To prove V2 writes → V1 reads, run both V1 and V2 binaries (e.g., two containers pointing to the same test DB), send calls to each container's URL, and assert data integrity. Unit tests on V2 classes alone cannot emulate V1 consumers/parsers.
 
-### 12.2. Kiểm thử PostgreSQL migration
+### 12.2. Testing PostgreSQL Migrations
 
-Một kịch bản cần có:
+Required scenario:
 
 ```text
-1. Start database schema S0 và ứng dụng V1.
-2. Seed record lịch sử qua API V1; xác nhận contract V1.
-3. Apply migration expand S1; V1 tiếp tục hoạt động.
-4. Start V2 cùng DB; tạo/sửa record qua V2.
-5. Đọc/sửa những record đó qua V1; kiểm tra dữ liệu không hỏng.
-6. Dừng V1 writer/worker; chạy backfill có kiểm tra tiến độ.
-7. Start V3 reader mới; xác nhận đọc cả dữ liệu cũ và mới.
-8. Rollback thử V3 → V2 khi còn trong rollback window.
-9. Chỉ sau khi mọi consumer dùng cột cũ biến mất mới thử contract.
+1. Start database at schema S0 and app V1.
+2. Seed historical rows via V1 API; verify V1 contract.
+3. Apply expand migration S1; V1 keeps working.
+4. Start V2 against same DB; create/update rows via V2.
+5. Read/update those rows via V1; verify zero data corruption.
+6. Stop V1 writers/workers; run monitored backfill.
+7. Start new-reader V3; verify it reads both old and new data.
+8. Test V3 → V2 rollback within rollback window.
+9. Test contract only after zero consumers of the old column remain.
 ```
 
-Nếu dùng Flyway/Liquibase, kiểm thử migration từ **schema sản xuất của phiên bản trước** chứ không chỉ tạo schema mới tinh ở version hiện tại. Cần test migration có thể được chạy lại an toàn hoặc có state/checkpoint rõ ràng sau lỗi; không sửa migration đã phát hành một cách tùy tiện.
+With Flyway/Liquibase, test migrating from the **previous production schema**, not solely initializing fresh schemas from scratch. Test that migrations are safely rerunnable or have clear failure checkpoints; never arbitrarily edit released migrations.
 
-### 12.3. Load test và fault injection
+### 12.3. Load Testing and Fault Injection
 
-Mô phỏng một lượng request tương đương production trong lúc rolling:
+Simulate production-like load during rolling updates:
 
-- Cài `maxSurge/maxUnavailable`, hạ pod cũ khi đang có HTTP requests.
-- Cố ý làm V2 startup chậm, readiness thất bại hoặc provider ngoài timeout.
-- So sánh p95/p99 latency, `5xx`, pool saturation, CPU, GC và số request bị timeout.
-- Kiểm tra min available capacity khi pod V2 warmup và cache cold.
-- Gửi request ghi có idempotency key, cố ý ngắt kết nối sau khi DB commit, rồi retry qua pod phiên bản khác.
-- Mô phỏng schema lỗi hoặc event mới không tương thích; chứng minh gate canary chặn tăng traffic.
+- Configure `maxSurge/maxUnavailable`, terminate old pods while HTTP requests are in flight.
+- Inject slow V2 startup, failing readiness, or external provider timeouts.
+- Compare p95/p99 latency, `5xx`, pool saturation, CPU, GC, and timed-out requests.
+- Verify minimum available capacity while V2 pods warm up with cold caches.
+- Send write requests with idempotency keys, drop connections right after DB commit, and retry against pods of the other version.
+- Inject bad schemas or incompatible events; confirm canary gates block traffic step-up.
 
-Không dùng thử nghiệm lỗi có thể gây thu tiền thật hoặc truy cập dữ liệu nhạy cảm trong production nếu không có cơ chế cách ly phù hợp; dùng sandbox/fixture cho nghiệp vụ có side effect mạnh.
+Never run fault tests risking real charges or exposing sensitive production data without proper isolation; use sandboxes/fixtures for heavy side effects.
 
-## 13. Runbook triển khai và rollback
+## 13. Deployment and Rollback Runbook
 
-Một runbook tốt đưa ra **thứ tự thao tác, bằng chứng và điều kiện quyết định**, thay vì chỉ ghi “nếu lỗi thì rollback”.
+A solid runbook states **exact action sequences, evidence, and decision gates**, instead of merely "if broken, roll back".
 
-### Trước rollout
+### Before Rollout
 
-1. Chốt phiên bản image bất biến, cấu hình và danh sách schema migration.
-2. Xem OpenAPI diff, consumer contract và version matrix V1/V2; kiểm tra các breaking changes có cách tương thích.
-3. Xác nhận expand schema tương thích V1, đã thử với dữ liệu sản xuất mô phỏng; có backup/restore plan khi migration có rủi ro.
-4. Kiểm tra capacity thêm pod, readiness/liveness/startup/graceful shutdown, timeout, resource limit và dashboard release labels.
-5. Xác nhận người chịu trách nhiệm giám sát, cổng promotion, tiêu chí dừng, quyền rollback và liên hệ khi có sự cố.
+1. Lock immutable image version, configs, and schema migration list.
+2. Review OpenAPI diffs, consumer contracts, and the V1/V2 version matrix; verify compatibility handling for any breaking changes.
+3. Confirm expand schema is V1-compatible and tested on production-like data; prepare backup/restore plans for risky migrations.
+4. Check extra pod capacity, readiness/liveness/startup/graceful shutdown, timeouts, resource limits, and release-labeled dashboards.
+5. Confirm monitoring owner, promotion gates, abort criteria, rollback authority, and incident contacts.
 
-### Trong rollout
+### During Rollout
 
-1. Chạy **expand migration** trước, kiểm tra query/health của V1.
-2. Khởi chạy V2, đợi readiness; thực hiện synthetic smoke test theo endpoint trọng yếu.
-3. Route canary nhỏ, đối chiếu metric với V1 và kiểm thử dữ liệu đọc chéo.
-4. Tăng traffic theo gate chỉ khi có đủ bằng chứng, quan sát DB, queue, auth, latency và business KPI.
-5. Kiểm kê worker V1, scheduler và consumer trước khi tắt các đường đọc/ghi cũ.
-6. Sau 100% V2 vẫn giữ cửa sổ giám sát và rollback đã định.
+1. Run **expand migration** first; verify V1 queries and health.
+2. Start V2, wait for readiness; run synthetic smoke tests across critical endpoints.
+3. Route a small canary, compare metrics against V1, and test cross-version data reads.
+4. Step up traffic at gates only with evidence, watching DB, queues, auth, latency, and business KPIs.
+5. Inventory V1 workers, schedulers, and consumers before disabling legacy read/write paths.
+6. Even at 100% V2, maintain the defined monitoring and rollback window.
 
-### Khi phải dừng hoặc rollback
+### When Halting or Rolling Back
 
-1. Dừng promotion và giảm canary traffic về 0 hoặc rollback image/revision theo phương án hệ thống.
-2. Xác minh V1 có thể đọc **dữ liệu đã được V2 ghi**, không có enum/status/column format mới gây lỗi.
-3. **Không tự động chạy down-migration** xóa cột hoặc khôi phục dữ liệu khi chưa kiểm chứng tác động. Expand schema an toàn thường nên giữ.
-4. Tắt feature flag đã kích hoạt behavior mới nếu flag có thể làm V1 không đọc được dữ liệu.
-5. Kiểm tra backlog, công việc đang xử lý, payment/outbox/idempotency, và đối soát những request có kết quả chưa xác định.
-6. Ghi nhận incident, phát hiện bug qua version metrics/traces, chỉ rollout lại sau khi sửa và test regression.
+1. Halt promotion and drop canary traffic to 0% or roll back image/revision per system strategy.
+2. Verify V1 can read **data written by V2**, with zero incompatible enums/statuses/column formats.
+3. **Never auto-run down-migrations** dropping columns or restoring data without impact verification. Safe expand schemas should normally stay.
+4. Disable feature flags that turned on new behavior if they create V1-unreadable data.
+5. Inspect backlogs, in-flight jobs, payment/outbox/idempotency tables, and reconcile requests with ambiguous outcomes.
+6. Record the incident, isolate bugs via versioned metrics/traces, and re-rollout only after fixing and adding regression tests.
 
-### Sau rollout
+### After Rollout
 
-Kiểm tra không còn dependency version cũ, hoàn tất backfill/consistency validation, đo lại SLO, dọn flag hết hạn. Chỉ lên lịch contract migration sau khi đã rút hết consumer của schema cũ và hết cửa sổ rollback về phiên bản không tương thích.
+Verify zero legacy dependencies remain, complete backfill/consistency validation, re-measure SLOs, and clean up expired flags. Schedule contract migrations only after retiring every legacy schema consumer and passing the incompatible-rollback window.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Rename/drop cột trong cùng release rollout V2 | V1 query lỗi khi còn đang phục vụ | Expand–migrate–contract qua nhiều release |
-| V2 chỉ đọc field mới `NOT NULL` | Record cũ do V1 ghi bị lỗi | Dùng nullable/default/fallback, backfill trước khi enforce |
-| Canary 5% được coi là cô lập hệ thống | V2 ghi vào shared DB, làm V1 lỗi | Test cross-version data và kiểm soát producer behavior |
-| Tăng traffic chỉ khi `/health` xanh | Lỗi nghiệp vụ/authorization không bị phát hiện | Canary metrics + contract + business checks |
-| Rollback image và coi hệ thống đã quay về trạng thái cũ | Data/schema/event V2 vẫn tồn tại | Kiểm tra rollback compatibility, tách database contract |
-| Client mới dùng field mới khi V1 còn nhận traffic | Request bị ignore/reject hoặc sai nghiệp vụ | Phân tuyến đúng version, flag và staged client rollout |
-| Thêm enum/status mới ngay khi V2 deploy | V1 reader/worker deserialization fail | Reader-first, producer-later |
-| Chỉ đếm pod HTTP V1 | Job/consumer cũ vẫn ghi dữ liệu | Kiểm kê mọi writers/consumers |
-| Dùng liveness phụ thuộc database | Outage DB dẫn tới restart storm | Giữ liveness độc lập, readiness cân nhắc phụ thuộc |
-| Không draining worker khi scale down | Job bị mất hoặc xử lý trùng không kiểm soát | Lease, idempotency, retry và graceful shutdown |
-| Gắn canary bằng header do client tự chọn mà không xác thực | Có thể truy cập feature chưa cấp quyền | Gateway trust boundary và authorization độc lập |
-| Giữ fallback/dual-write mãi mãi | Tăng độ phức tạp và nguy cơ lệch dữ liệu | Theo dõi owner, deadline, điều kiện contract rõ |
+| Rename/drop column in same release as V2 rollout | V1 queries fail while still serving | Expand–migrate–contract across releases |
+| V2 reads new field assuming `NOT NULL` | Old rows written by V1 crash | Nullable/default/fallback, backfill before enforcing |
+| Treating 5% canary as system isolation | V2 writes into shared DB, breaking V1 | Test cross-version data and control producer behavior |
+| Ramping traffic purely on green `/health` | Business/authorization errors go unnoticed | Canary metrics + contract + business checks |
+| Rolling back image and assuming state reverted | V2 data/schema/events persist | Verify rollback compatibility, decouple DB contracts |
+| New clients send new fields while V1 still serves | Requests ignored/rejected or corrupted | Version routing, flags, staged client rollout |
+| Emit new enums/statuses as soon as V2 deploys | V1 readers/workers fail deserialization | Reader-first, producer-later |
+| Counting only V1 HTTP pods | Old jobs/consumers still mutate data | Inventory all writers/consumers |
+| Coupling liveness to the database | DB blip causes restart storm | Keep liveness independent, tune readiness carefully |
+| Skipping worker drain on scale-down | Lost jobs or uncontrolled duplicate work | Leases, idempotency, retries, graceful shutdown |
+| Controlling canary via unauthenticated client headers | Unauthorized access to unreleased features | Gateway trust boundary and independent authorization |
+| Keeping fallbacks/dual-writes forever | Growing complexity and drift risk | Track owners, deadlines, and explicit contract gates |
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập 1 — Phân biệt rolling và canary
+### Exercise 1 — Distinguish Rolling and Canary
 
-Một REST API có 6 replica V1, chuẩn bị V2. Chọn `maxSurge=2` và `maxUnavailable=1`. Hãy mô tả giới hạn capacity và các trạng thái có thể xảy ra trong rollout. Cần thêm thành phần gì nếu mục tiêu là chỉ 5% request tới V2 trong 30 phút, rồi tăng theo metric? Vì sao chỉ tăng số replica V2 không bảo đảm chính xác 5% request?
+A REST API has 6 V1 replicas preparing for V2. You set `maxSurge=2` and `maxUnavailable=1`. Describe capacity bounds and intermediate states during rollout. What component is needed if the goal is sending exactly 5% of requests to V2 for 30 minutes before stepping up on metrics? Why does pod replica ratio not guarantee an exact 5% request split?
 
-*Gợi ý:* rolling strategy điều khiển pod replica availability; trọng số request cần gateway/service mesh hoặc một controller tương ứng. Tỷ lệ pod không luôn là tỷ lệ traffic khi sticky sessions, connection reuse hoặc routing khác nhau.
+*Hint:* rolling strategies control pod replica availability; weighted request splitting requires a gateway/service mesh or rollout controller. Pod ratios diverge from traffic splits due to sticky sessions, connection reuse, and routing behavior.
 
-### Bài tập 2 — Viết migration ba pha
+### Exercise 2 — Author a Three-Phase Migration
 
-V1 đang dùng `users.full_name NOT NULL`, V2 muốn dùng `users.display_name`. Thiết kế các release để thêm cột, dual-write, chọn nguồn đọc chuẩn, backfill, dừng writer cũ, chuyển reader và cuối cùng drop cột cũ. Nêu rõ giai đoạn nào có thể rollback về V1/V2; khi nào không thể nữa.
+V1 uses `users.full_name NOT NULL`; V2 wants `users.display_name`. Design the releases to add the column, dual-write, pick the authoritative read source, backfill, drain old writers, switch readers, and finally drop the old column. State clearly during which phases rollback to V1/V2 works and when it no longer does.
 
-*Tiêu chí tự đánh giá:* không có lúc nào V1 đọc cột đã bị xóa, không chuyển reader sang `display_name` khi dữ liệu còn stale, không ngừng ghi cột cũ trước khi hết reader/rollback phụ thuộc, mọi backfill có kiểm soát tải và lỗi.
+*Self-evaluation criteria:* V1 never queries a dropped column, readers never switch to `display_name` while stale, old column writes never stop before readers/rollbacks retire, and backfills bound load and errors.
 
-### Bài tập 3 — Kiểm tra JSON/API contract
+### Exercise 3 — Verify JSON/API Contracts
 
-V2 thêm `deliveryNote` và trạng thái đơn `RETURNING`. Giả sử V1 client cho phép unknown response fields nhưng không biết enum `RETURNING`. Đề xuất staged rollout với reader-first/producer-later, feature flag, contract test và điều kiện bật producer. Viết ít nhất 5 test HTTP/JSON để xác minh khi có request cũ, request mới, response mới và retry.
+V2 adds `deliveryNote` and order status `RETURNING`. Suppose V1 clients tolerate unknown response fields yet break on the `RETURNING` enum. Propose a staged reader-first/producer-later rollout using feature flags, contract tests, and producer activation criteria. Write at least 5 HTTP/JSON tests covering old requests, new requests, new responses, and retries.
 
-### Bài tập 4 — Canary có error rate cao
+### Exercise 4 — Canary with Elevated Latency
 
-V2 nhận 5% traffic, p95 latency cao hơn V1 40% ở endpoint `GET /orders`, nhưng tổng số request canary thấp và chủ yếu đến từ một tenant có dữ liệu lớn. Bạn có tăng lên 25% không? Hãy định nghĩa dữ liệu bổ sung cần thu, cách chia theo tenant/endpoint, gate tạm dừng và phép thử xác định lỗi index/query ở V2 hay do cơ cấu traffic.
+V2 receives 5% traffic, and p95 latency on `GET /orders` is 40% higher than V1, yet canary request count is small and comes mostly from one large-data tenant. Do you ramp to 25%? Specify extra data to collect, tenant/endpoint stratification, pause gates, and experiments to determine whether V2 has a query/index bug or traffic skew.
 
-*Gợi ý:* không tăng khi chưa hiểu nguyên nhân; cần sample đủ và so sánh có cùng phân bố workload, đồng thời kiểm tra correctness và các chỉ số DB.
+*Hint:* never ramp before understanding the cause; gather adequate samples comparing matched workload distributions while checking correctness and DB metrics.
 
-### Bài tập 5 — Rollback sau ghi dữ liệu
+### Exercise 5 — Rollback After Writing Data
 
-V2 đã phát event `OrderStatusChanged(status=RETURNING)`, V1 worker không hiểu. Sau 10 phút, canary bị rollback. Thiết kế thủ tục khôi phục event backlog, consumer routing/schema compatibility, idempotency và cách tránh lặp side effect. Phân biệt rollback traffic ứng dụng với việc khôi phục trạng thái nghiệp vụ đã phát sinh.
+V2 emitted `OrderStatusChanged(status=RETURNING)`, which V1 workers cannot parse. After 10 minutes, the canary rolls back. Design recovery procedures for event backlogs, consumer routing/schema compatibility, idempotency, and duplicate side-effect prevention. Contrast application traffic rollback against recovering already-emitted business state.
 
-## 16. Checklist phát hành an toàn
+## 16. Safe Release Checklist
 
-- [ ] Có ma trận V1/V2 ↔ schema, REST contract, event, cache và worker khi chạy đồng thời.
-- [ ] DDL expand chạy trước code cần schema mới; cột/constraint mới tương thích writer cũ.
-- [ ] Quy tắc đọc/ghi và backfill được định nghĩa; không chuyển sang nguồn dữ liệu mới khi V1 còn có thể ghi nguồn cũ làm lệch.
-- [ ] Contract/drop chỉ chạy sau khi hết mọi consumer cũ và rollback window.
-- [ ] REST/OpenAPI diff và consumer contract test xác minh request/response/status/enum qua các phiên bản.
-- [ ] Readiness, liveness, startup, graceful termination và capacity khi maxSurge hoạt động đã được kiểm tra.
-- [ ] Canary có chiến lược route rõ ràng, phân tầng metric và gate promotion/rollback.
-- [ ] Feature flag cho behavior mới có điều kiện bật/tắt, owner và thời hạn dọn.
-- [ ] HTTP writes, outbox, job và thanh toán giữ idempotency xuyên pod/phiên bản.
-- [ ] Cache, queue, session, JWT/JWKS, background workers và tenant authorization đều có test tương thích.
-- [ ] Có test từ V1 → V2 và V2 → V1, test concurrent updates, timeout, retry và rollback sau khi V2 đã ghi data.
-- [ ] Runbook chỉ rõ cách dừng traffic mới, giữ schema expand, đối soát backlog và xử lý sự cố khi rollback.
-- [ ] Quan sát sau rollout đủ lâu và có bằng chứng trước khi thực hiện contract migration.
+- [ ] Built V1/V2 coexistence matrix across schema, REST contracts, events, caches, and workers.
+- [ ] Expand DDL runs before code needing the new schema; new columns/constraints stay compatible with old writers.
+- [ ] Read/write rules and backfills defined; never switch to new data sources while V1 can still update old ones out of sync.
+- [ ] Contract/drop runs only after zero old consumers remain and the rollback window closes.
+- [ ] REST/OpenAPI diffs and consumer contract tests verify requests/responses/statuses/enums across versions.
+- [ ] Readiness, liveness, startup, graceful termination, and `maxSurge` headroom verified.
+- [ ] Canary defines explicit routing strategy, stratified metrics, and promotion/rollback gates.
+- [ ] Feature flags for new behavior have activation rules, owners, and cleanup deadlines.
+- [ ] HTTP writes, outboxes, jobs, and payments preserve idempotency across pods/versions.
+- [ ] Caches, queues, sessions, JWT/JWKS, background workers, and tenant authorization have compatibility tests.
+- [ ] Tested V1 → V2 and V2 → V1, concurrent updates, timeouts, retries, and rollback after V2 wrote data.
+- [ ] Runbook specifies halting new traffic, preserving expanded schemas, reconciling backlogs, and rollback recovery.
+- [ ] Post-rollout observation runs long enough with evidence before executing contract migrations.
 
-**Nguyên tắc cần nhớ:** Trong rolling deployment hoặc canary, **phiên bản cũ và mới là các tác nhân cùng đọc/ghi một hệ thống đang sống**. Triển khai an toàn đòi hỏi *contract tương thích trước*, *schema mở rộng trước*, *tăng traffic theo bằng chứng*, và *chỉ thu hẹp/xóa giao diện cũ sau khi không còn người dùng nó*. Rollback ứng dụng chỉ thực sự an toàn khi dữ liệu và side effect do phiên bản mới tạo vẫn được xử lý đúng.
+**Principle to remember:** During rolling deployments or canaries, **old and new versions are active actors concurrently reading and writing a live system**. Safe deployment demands *compatible contracts first*, *expanded schemas first*, *evidence-gated traffic ramps*, and *narrowing/removing legacy interfaces only once zero callers remain*. Application rollback is genuinely safe only when data and side effects already created by the newer version continue to be handled accurately.

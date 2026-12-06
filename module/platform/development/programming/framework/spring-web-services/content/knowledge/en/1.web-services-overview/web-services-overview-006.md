@@ -1,42 +1,42 @@
-# Vì sao mô hình đối tượng Java không ánh xạ hoàn toàn sang XML
+# Why the Java Object Model Does Not Map Completely to XML
 
-Trong một ứng dụng Java thông thường, dữ liệu được tổ chức thành đối tượng, thuộc tính, collection và quan hệ giữa các đối tượng. Trong một dịch vụ SOAP, thông điệp được biểu diễn thành XML và thường phải tuân theo một hợp đồng XML Schema (XSD) được công bố qua WSDL. Hai cách mô hình hóa này có nhiều điểm tương đồng, nhưng **không tương đương hoàn toàn về cấu trúc, kiểu dữ liệu, ràng buộc và ngữ nghĩa**.
+In a typical Java application, data is organized into objects, properties, collections, and relationships between objects. In a SOAP service, messages are represented as XML and usually must conform to an XML Schema (XSD) contract published via WSDL. These two modeling worlds share many similarities, yet **they are not fully equivalent in structure, data types, constraints, or semantics**.
 
-Đây là lý do quan trọng để học Spring Web Services (Spring-WS) theo hướng **contract-first**: thiết kế hợp đồng XSD/WSDL trước, sinh hoặc liên kết lớp Java qua JAXB, rồi chủ động xử lý những khác biệt ở ranh giới tích hợp. JAXB giúp chuyển đổi đối tượng và XML, nhưng không biến mô hình đối tượng Java thành bản sao đầy đủ của XML Schema.
+This is a key reason to learn Spring Web Services (Spring-WS) using a **contract-first** approach: design the XSD/WSDL contract first, generate or bind Java classes via JAXB, and intentionally handle the differences at the integration boundary. JAXB converts between objects and XML, but it does not turn the Java object model into a complete mirror of XML Schema.
 
-## 1. Hai mô hình phục vụ hai mục đích khác nhau
+## 1. Two models serve two different purposes
 
-**Mô hình đối tượng Java** ưu tiên biểu diễn trạng thái và hành vi bên trong chương trình:
+**The Java object model** prioritizes representing state and behavior inside a program:
 
-- Một lớp định nghĩa field, method, constructor và các quan hệ kế thừa.
-- Một đối tượng có danh tính (identity); nhiều biến có thể cùng tham chiếu đến một đối tượng.
-- Kiểu dữ liệu được kiểm tra qua hệ thống kiểu của Java, generic và các điều kiện do lập trình viên viết.
-- Collection thể hiện nhiều phần tử, nhưng bản thân kiểu như `List<T>` không mô tả đầy đủ số lượng tối thiểu/tối đa theo một giao thức trao đổi dữ liệu.
-- Một tham chiếu có thể mang giá trị `null`, nhưng Java không có sẵn khái niệm “phần tử XML hoàn toàn vắng mặt” tách biệt với “phần tử XML có `xsi:nil`”.
+- A class defines fields, methods, constructors, and inheritance relationships.
+- An object has identity; multiple variables can reference the same object instance.
+- Data types are checked through Java's type system, generics, and developer-written validations.
+- Collections hold multiple elements, yet a type like `List<T>` alone does not fully express minimum/maximum occurrences under a data-exchange protocol.
+- A reference can be `null`, yet Java has no built-in concept distinguishing "an XML element completely absent" from "an XML element carrying `xsi:nil`".
 
-**Mô hình XML/XSD** ưu tiên biểu diễn một tài liệu và các quy tắc để những hệ thống độc lập hiểu tài liệu đó:
+**The XML/XSD model** prioritizes representing a document and rules so independent systems can interpret that document:
 
-- XML là cây nút gồm element, attribute, text, namespace và thứ tự con.
-- Tên element được xác định bằng **QName**: cặp namespace URI và local name.
-- XSD mô tả element/attribute, kiểu đơn/kiểu phức, thứ tự, lựa chọn, số lần xuất hiện, khả năng `nil` và các ràng buộc về giá trị.
-- SOAP/WSDL còn xác định cấu trúc thông điệp và thao tác dịch vụ để các bên không dùng Java vẫn có thể trao đổi.
+- XML is a tree of elements, attributes, text, namespaces, and child ordering.
+- Element names are identified by **QName**: a namespace URI and local name pair.
+- XSD describes elements/attributes, simple/complex types, sequences, choices, occurrence bounds, `nil` capability, and value restrictions.
+- SOAP/WSDL additionally defines message structure and service operations so non-Java systems can exchange data.
 
-Một field Java và một element XML có thể chứa giá trị giống nhau, nhưng chưa chắc mang cùng ý nghĩa trong hợp đồng.
+A Java field and an XML element may hold the same value without carrying the same meaning in the contract.
 
-| Góc nhìn | Java | XML/XSD |
+| Perspective | Java | XML/XSD |
 |---|---|---|
-| Tên và phạm vi | Tên class/field, package | Element/attribute và namespace URI |
-| Hình dạng dữ liệu | Đồ thị tham chiếu đối tượng | Cây XML có thứ tự |
-| Giá trị thiếu | Thường dùng `null` hoặc wrapper | Vắng mặt, có mặt, `xsi:nil`, rỗng |
-| Nhiều phần tử | Array, `List<T>`, `Set<T>` | `minOccurs`, `maxOccurs`, `xs:sequence`, `xs:choice` |
-| Ràng buộc giá trị | Kiểu Java và logic kiểm tra | `pattern`, `minInclusive`, `maxLength`, `totalDigits`... |
-| Kiểu thời gian | `LocalDate`, `Instant`, `OffsetDateTime`... | `xs:date`, `xs:dateTime`, quy tắc lexical và múi giờ |
-| Mở rộng | Kế thừa, interface, generic | `xs:extension`, `xs:restriction`, substitution group, wildcard |
-| Tính tương thích | Phụ thuộc API và runtime Java | Phụ thuộc XSD/WSDL và cấu trúc XML trao đổi |
+| Names and scope | Class/field names, packages | Elements/attributes and namespace URIs |
+| Data shape | Graph of object references | Ordered XML tree |
+| Missing values | Typically `null` or wrappers | Absent, present, `xsi:nil`, empty |
+| Multiple items | Arrays, `List<T>`, `Set<T>` | `minOccurs`, `maxOccurs`, `xs:sequence`, `xs:choice` |
+| Value constraints | Java types and validation logic | `pattern`, `minInclusive`, `maxLength`, `totalDigits`, etc. |
+| Time types | `LocalDate`, `Instant`, `OffsetDateTime`, etc. | `xs:date`, `xs:dateTime`, lexical and timezone rules |
+| Extensibility | Inheritance, interfaces, generics | `xs:extension`, `xs:restriction`, substitution groups, wildcards |
+| Compatibility | Depends on Java APIs and runtime | Depends on XSD/WSDL and exchanged XML structure |
 
-## 2. Ví dụ: hợp đồng XML có nhiều thông tin hơn một DTO Java
+## 2. Example: an XML contract holds more information than a Java DTO
 
-Giả sử hệ thống đặt hàng công bố một yêu cầu gửi đơn. Một phần XSD của hợp đồng có dạng:
+Suppose an ordering system publishes an order submission request. Part of the contract's XSD looks like:
 
 ~~~xml
 <xs:schema
@@ -72,7 +72,7 @@ Giả sử hệ thống đặt hàng công bố một yêu cầu gửi đơn. M�
 </xs:schema>
 ~~~
 
-Một XML hợp lệ theo cấu trúc trên có thể là:
+A valid XML instance matching that structure could be:
 
 ~~~xml
 <ord:SubmitOrderRequest
@@ -87,7 +87,7 @@ Một XML hợp lệ theo cấu trúc trên có thể là:
 </ord:SubmitOrderRequest>
 ~~~
 
-Nếu chỉ quan tâm nghiệp vụ, ta dễ viết một DTO:
+Focusing only on business data, one might easily write a DTO:
 
 ~~~java
 public record SubmitOrder(
@@ -104,31 +104,31 @@ public record OrderItem(
 ) {}
 ~~~
 
-DTO này có thể hữu ích cho tầng nghiệp vụ, nhưng **tự nó không mô tả chính xác hợp đồng XML**:
+This DTO can be useful for the business layer, yet **by itself it does not accurately describe the XML contract**:
 
-1. `externalId` nằm ở **attribute**; `customerId`, `deliveryNote`, `item` là **element** có thứ tự. Java record không chứa quy tắc đó.
-2. `item` phải xuất hiện **ít nhất một lần**. `List<OrderItem>` vẫn có thể rỗng hoặc `null`.
-3. `quantity` phải là số nguyên **lớn hơn 0**. `int` vẫn chấp nhận 0 và số âm.
-4. `deliveryNote` cho phép **vắng mặt** hoặc **hiện diện với `xsi:nil="true"`**. Một `String` nullable không phân biệt rõ cả hai.
-5. Tên element gốc có namespace `urn:example:orders:v1`. Tên class Java không xác định duy nhất QName này.
-6. `xs:decimal` có quy tắc biểu diễn XML riêng; chọn `BigDecimal` giúp giữ độ chính xác, nhưng vẫn cần kiểm soát quy ước tiền tệ, làm tròn và validation nếu nghiệp vụ yêu cầu.
+1. `externalId` sits on an **attribute**; `customerId`, `deliveryNote`, and `item` are ordered **elements**. Java records encode no such rule.
+2. `item` must appear **at least once**. `List<OrderItem>` can still be empty or `null`.
+3. `quantity` must be an integer **greater than 0**. `int` still accepts 0 and negative numbers.
+4. `deliveryNote` allows **absence** or **presence with `xsi:nil="true"`**. A single nullable `String` does not clearly distinguish the two.
+5. The root element name carries namespace `urn:example:orders:v1`. A Java class name does not uniquely establish this QName.
+6. `xs:decimal` has its own XML representation rules; picking `BigDecimal` preserves precision, yet currency conventions, rounding, and business validations still require control.
 
-Do đó, không thể suy ra toàn bộ hợp đồng XSD chỉ từ chữ ký của DTO. Ngược lại, khi sinh Java từ XSD, nhiều quy tắc của XSD sẽ nằm trong annotation, lớp bổ trợ hoặc chỉ còn được kiểm tra bởi XML Schema validator.
+Consequently, the entire XSD contract cannot be inferred from the DTO's signature alone. Conversely, when generating Java from XSD, many XSD rules live in annotations, helper classes, or are enforced solely by the XML Schema validator.
 
-## 3. Những khác biệt không thể bỏ qua
+## 3. Differences you cannot ignore
 
-### 3.1. Element, attribute và namespace không phải field Java
+### 3.1. Elements, attributes, and namespaces are not Java fields
 
-Trong XML, hai tên cùng local name nhưng khác namespace là hai tên khác nhau:
+In XML, two names sharing a local name in different namespaces are distinct names:
 
 ~~~xml
 <a:status xmlns:a="urn:example:order">PAID</a:status>
 <b:status xmlns:b="urn:example:shipment">PAID</b:status>
 ~~~
 
-Một field Java tên `status` không mang đủ thông tin về namespace. JAXB phải dựa vào metadata như `@XmlRootElement`, `@XmlElement`, `@XmlAttribute`, `@XmlType`, `@XmlSchema` hoặc `JAXBElement`/QName để chọn đúng biểu diễn XML.
+A Java field named `status` carries insufficient namespace information. JAXB must rely on metadata such as `@XmlRootElement`, `@XmlElement`, `@XmlAttribute`, `@XmlType`, `@XmlSchema`, or `JAXBElement`/QName to select the right XML representation.
 
-Tương tự, Java không có sự phân biệt sẵn giữa attribute và child element:
+Similarly, Java has no built-in distinction between an attribute and a child element:
 
 ~~~xml
 <ord:order xmlns:ord="urn:example:orders:v1" externalId="EXT-1042">
@@ -136,21 +136,21 @@ Tương tự, Java không có sự phân biệt sẵn giữa attribute và child
 </ord:order>
 ~~~
 
-Trong đoạn này, `externalId` là attribute không có namespace theo cách khai báo trên; `customerId` là element thuộc namespace của hợp đồng. Hai giá trị có thể cùng là `String` trong Java, nhưng có vị trí và QName khác nhau trong XML.
+In this snippet, `externalId` is an unqualified attribute under the declaration above; `customerId` is an element in the contract namespace. Both values may be `String` in Java, yet they occupy different positions and QNames in XML.
 
-**Hệ quả:** Đổi package hay tên field không tự động là một thay đổi tương thích của SOAP contract. Khi sửa XSD, cần kiểm tra QName, element/attribute và namespace chứ không chỉ so sánh tên property Java.
+**Consequence:** Renaming a package or field is not automatically a compatible SOAP contract change. When modifying XSDs, verify QNames, element/attribute placement, and namespaces rather than comparing Java property names alone.
 
-### 3.2. Vắng mặt, `xsi:nil` và chuỗi rỗng là ba trạng thái khác nhau
+### 3.2. Absent, `xsi:nil`, and empty string are three distinct states
 
-Với `deliveryNote minOccurs="0" nillable="true"`, có ít nhất ba cách biểu diễn hợp lệ:
+With `deliveryNote minOccurs="0" nillable="true"`, there are at least three valid representations:
 
-**Không gửi phần tử:**
+**Omitting the element:**
 
 ~~~xml
-<!-- Không xuất hiện deliveryNote -->
+<!-- deliveryNote does not appear -->
 ~~~
 
-**Gửi phần tử nhưng đánh dấu nil:**
+**Sending the element marked nil:**
 
 ~~~xml
 <ord:deliveryNote
@@ -159,27 +159,27 @@ Với `deliveryNote minOccurs="0" nillable="true"`, có ít nhất ba cách bi�
     xsi:nil="true"/>
 ~~~
 
-**Gửi phần tử có chuỗi rỗng:**
+**Sending the element with an empty string:**
 
 ~~~xml
 <ord:deliveryNote xmlns:ord="urn:example:orders:v1"></ord:deliveryNote>
 ~~~
 
-Trong nghiệp vụ, ba trường hợp có thể mang ba ý nghĩa khác nhau, chẳng hạn: không cập nhật ghi chú, chủ động xóa ghi chú, hoặc đặt ghi chú thành chuỗi rỗng.
+In business logic, these three cases can carry three different meanings—such as leaving the note unchanged, explicitly clearing the note, or setting the note to an empty string.
 
-Nếu chỉ ánh xạ sang `String deliveryNote`, cả **vắng mặt** và **nil** thường dễ bị gom về `null`; còn chuỗi rỗng có thể là `""`. Với trường cần bảo toàn sự phân biệt, JAXB có thể dùng `JAXBElement<String>` hoặc một cấu trúc theo dõi việc element có xuất hiện hay không. Cách mã JAXB thực tế được sinh ra phụ thuộc XSD và cấu hình binding, vì vậy cần đọc lớp sinh ra và kiểm thử round-trip.
+If mapped simply to `String deliveryNote`, both **absent** and **nil** tend to collapse into `null`, while the empty string becomes `""`. For fields needing to preserve this distinction, JAXB can use `JAXBElement<String>` or a structure tracking element presence. How actual JAXB code is generated depends on the XSD and binding config, so inspect the generated classes and test round-trips.
 
-**Phân biệt thêm:**
+**Further distinction:**
 
-- `minOccurs="0"`: element có thể **không xuất hiện**.
-- `nillable="true"`: element **đã xuất hiện** có thể mang `xsi:nil="true"`.
-- `required=true` trong một annotation JAXB diễn tả metadata ánh xạ; không thay thế việc chạy XML Schema validation đầy đủ ở runtime.
+- `minOccurs="0"`: the element may be **omitted**.
+- `nillable="true"`: an element **that is present** may carry `xsi:nil="true"`.
+- `required=true` in a JAXB annotation expresses mapping metadata; it does not replace running full XML Schema validation at runtime.
 
-### 3.3. Thứ tự, số lượng và lựa chọn trong XSD không tự động được bảo vệ bởi kiểu Java
+### 3.3. XSD ordering, cardinality, and choice are not automatically guarded by Java types
 
-Trong `xs:sequence`, phần tử phải có thứ tự khai báo: `customerId`, rồi `deliveryNote` nếu có, sau đó là `item`. Java object không đặt ra thứ tự tự nhiên cho field theo quy tắc XSD.
+In `xs:sequence`, elements must appear in the declared order: `customerId`, then `deliveryNote` if present, followed by `item`. Java objects impose no inherent field order matching XSD rules.
 
-XSD còn có `xs:choice`, nghĩa là chọn một trong các nhánh:
+XSD also provides `xs:choice`, meaning select one of the branches:
 
 ~~~xml
 <xs:choice>
@@ -188,7 +188,7 @@ XSD còn có `xs:choice`, nghĩa là chọn một trong các nhánh:
 </xs:choice>
 ~~~
 
-Một DTO viết tay như sau không bảo đảm quy tắc “chọn đúng một”:
+A hand-written DTO like the following does not enforce the "choose exactly one" rule:
 
 ~~~java
 public class CustomerIdentity {
@@ -197,13 +197,13 @@ public class CustomerIdentity {
 }
 ~~~
 
-DTO này cho phép cả hai thuộc tính đều có giá trị, hoặc cả hai đều `null`. Trong khi đó, `xs:choice` ở ví dụ yêu cầu đúng một nhánh khi xuất hiện. JAXB có thể biểu diễn choice bằng nhiều cấu trúc khác nhau (ví dụ property được gắn `@XmlElements`, một kiểu chung hoặc `JAXBElement`), nhưng **người sử dụng mô hình Java vẫn phải bảo đảm trạng thái hợp lệ**.
+This DTO allows both properties to be populated, or both to be `null`. Meanwhile, `xs:choice` in the example requires exactly one branch when present. JAXB can represent a choice in several ways (e.g., a property annotated with `@XmlElements`, a shared type, or `JAXBElement`), yet **consumers of the Java model must still enforce valid state**.
 
-Với `maxOccurs="unbounded"`, JAXB thường dùng `List<T>`, nhưng `List<T>` không thể hiện `minOccurs="1"` trong hệ thống kiểu. Quy tắc này phải được kiểm tra qua XSD validator hoặc validation nghiệp vụ thích hợp.
+For `maxOccurs="unbounded"`, JAXB typically uses `List<T>`, yet `List<T>` cannot express `minOccurs="1"` in the type system. That constraint must be enforced via an XSD validator or appropriate business validation.
 
-### 3.4. Ràng buộc XSD phong phú hơn kiểu Java
+### 3.4. XSD constraints are richer than Java types
 
-XSD có thể mô tả:
+XSD can express:
 
 ~~~xml
 <xs:simpleType name="ProductCode">
@@ -226,81 +226,81 @@ XSD có thể mô tả:
 </xs:simpleType>
 ~~~
 
-Khi ánh xạ sang `String`, `BigInteger` hoặc `BigDecimal`, kiểu Java tương ứng **không tự biết** pattern, giới hạn 100, tổng số chữ số hoặc số chữ số thập phân. Một đối tượng Java có thể được khởi tạo thành công nhưng không thỏa XSD.
+When mapped to `String`, `BigInteger`, or `BigDecimal`, the corresponding Java types **do not automatically know** about regex patterns, the 100 cap, total digits, or decimal scale. A Java object can be instantiated cleanly while violating the XSD.
 
-Ví dụ: `new BigDecimal("12.345")` là giá trị Java hợp lệ, nhưng có thể vi phạm `fractionDigits=2` theo quy tắc XSD của contract. Tương tự, `new BigInteger("0")` hợp lệ trong Java nhưng vi phạm `xs:positiveInteger`.
+For example, `new BigDecimal("12.345")` is a valid Java value, yet may violate `fractionDigits=2` in the contract's XSD. Likewise, `new BigInteger("0")` is valid in Java yet violates `xs:positiveInteger`.
 
-Điều này làm rõ sự khác nhau giữa **ánh xạ kiểu** và **xác thực hợp đồng**. JAXB chịu trách nhiệm chuyển đổi biểu diễn; việc bảo đảm XML hợp lệ theo toàn bộ XSD cần được cấu hình kiểm tra schema và bổ sung quy tắc nghiệp vụ nếu cần.
+This clarifies the difference between **type mapping** and **contract validation**. JAXB handles representation conversion; ensuring XML complies with the entire XSD requires configuring schema validation and adding business rules as needed.
 
-### 3.5. Đồ thị đối tượng Java khác cây XML
+### 3.5. Java object graphs differ from XML trees
 
-Trong Java, hai field có thể tham chiếu cùng một instance:
+In Java, two fields can reference the exact same instance:
 
 ~~~java
-Address shared = new Address("Hà Nội");
+Address shared = new Address("Hanoi");
 customer.setBillingAddress(shared);
 customer.setShippingAddress(shared);
 
-// Hai field cùng tham chiếu một đối tượng:
+// Both fields reference the same object:
 boolean same = customer.getBillingAddress() == customer.getShippingAddress();
 ~~~
 
-XML thông thường có cấu trúc cây. Nếu ta tuần tự hóa hai địa chỉ thành hai nhánh con riêng, tài liệu có thể giữ **giá trị** nhưng không bảo toàn quan hệ “cùng một instance”. Một đồ thị có vòng tham chiếu cũng không thể được trải vô hạn vào một cây XML hữu hạn.
+XML normally has a tree structure. Serializing both addresses into two separate child branches preserves **values**, yet loses the "same instance" relationship. A graph with reference cycles also cannot be unrolled infinitely into a finite XML tree.
 
-XML/XSD có cơ chế tham chiếu như `xs:ID`, `xs:IDREF`; JAXB có hỗ trợ `@XmlID`, `@XmlIDREF`. Tuy nhiên, để dùng chúng cần chủ động thiết kế contract và quy tắc nhận dạng. Không phải mọi quan hệ Java đều tự trở thành tham chiếu XML có ý nghĩa tương đương.
+XML/XSD provides reference mechanisms like `xs:ID` and `xs:IDREF`; JAXB supports `@XmlID` and `@XmlIDREF`. However, using them requires deliberately designing the contract and identity rules. Not every Java reference automatically becomes an equivalent XML reference.
 
-**Hệ quả:** Tránh coi payload SOAP là ảnh chụp toàn bộ domain object graph. Hợp đồng tích hợp thường nên diễn đạt dữ liệu cần trao đổi bằng cấu trúc rõ ràng, giới hạn và ổn định.
+**Consequence:** Avoid treating SOAP payloads as snapshots of an entire domain object graph. Integration contracts should express the data to be exchanged using explicit, bounded, and stable structures.
 
-### 3.6. Kế thừa Java và đa hình XML/XSD không đồng nhất
+### 3.6. Java inheritance and XML/XSD polymorphism are not uniform
 
-Java có class inheritance, interface và polymorphism ở runtime. XSD có `xs:extension`, `xs:restriction`, `xsi:type`, substitution group và những giới hạn xuất hiện trong content model.
+Java has class inheritance, interfaces, and runtime polymorphism. XSD has `xs:extension`, `xs:restriction`, `xsi:type`, substitution groups, and occurrence constraints inside content models.
 
-Ví dụ, một XML có thể dùng `xsi:type` để chỉ định kiểu phái sinh hợp lệ theo XSD. Điều đó không đồng nghĩa mọi đối tượng implement cùng Java interface đều có thể đưa vào vị trí đó. Ngược lại, substitution group có thể cho phép nhiều **tên element khác nhau** thay thế một head element, trong khi Java kế thừa chủ yếu nói về quan hệ giữa các **kiểu**.
+For instance, XML may use `xsi:type` to specify an XSD-valid derived type. That does not mean any object implementing the same Java interface can be placed there. Conversely, substitution groups allow multiple **different element names** to substitute for a head element, whereas Java inheritance speaks primarily about relationships between **types**.
 
-JAXB có thể hỗ trợ nhiều cách biểu diễn đa hình, nhưng cần đủ thông tin về QName, `@XmlSeeAlso`, `@XmlElementRef`, `@XmlElements` hoặc binding tương ứng. Không nên mặc định một sơ đồ class inheritance là hợp đồng XML tương đương.
+JAXB supports several ways of representing polymorphism, provided sufficient metadata on QNames, `@XmlSeeAlso`, `@XmlElementRef`, `@XmlElements`, or binding configs is present. Never assume a class inheritance hierarchy translates straight into an equivalent XML contract.
 
-### 3.7. Mixed content, wildcard và extension point không có đối ứng đơn giản
+### 3.7. Mixed content, wildcards, and extension points lack simple equivalents
 
-XML có thể xen kẽ text và element:
+XML can interleave text and elements:
 
 ~~~xml
 <description xmlns="urn:example:catalog">
-    Sách <emphasis>Spring-WS</emphasis> dành cho tích hợp.
+    Book <emphasis>Spring-WS</emphasis> for integration.
 </description>
 ~~~
 
-Một `String description` chỉ giữ văn bản, khó bảo toàn đầy đủ thứ tự giữa các đoạn text và các element con. JAXB có thể dùng `@XmlMixed` và danh sách nội dung hỗn hợp, nhưng API Java nhận được thường phức tạp hơn nhiều so với một DTO thông thường.
+A plain `String description` preserves only text and struggles to keep the exact interleaving between text segments and child elements. JAXB can use `@XmlMixed` and mixed-content lists, yet the resulting Java API is typically far more complex than an ordinary DTO.
 
-XSD còn cho phép `xs:any`, `xs:anyAttribute` để chừa điểm mở rộng. Phần XML chưa biết trước có thể được giữ dưới dạng DOM node hoặc `Object`/cấu trúc JAXB phù hợp. Không phải mọi extension element đều có class Java đã biết khi biên dịch.
+XSD also allows `xs:any` and `xs:anyAttribute` for extension points. Unanticipated XML fragments may be retained as DOM nodes or `Object`/suitable JAXB wrappers. Not every extension element has a known Java class at compile time.
 
-Với dữ liệu đặc biệt giàu cấu trúc XML, đôi khi giữ `Element`, `Source` hoặc XML fragment ở ranh giới là hợp lý hơn ép mọi thứ vào các field nghiệp vụ.
+For structurally rich XML data, keeping `Element`, `Source`, or an XML fragment at the boundary is sometimes cleaner than forcing everything into business fields.
 
-### 3.8. Kiểu thời gian và biểu diễn lexical không phải lúc nào cũng tương đương
+### 3.8. Date/time types and lexical representations are not always equivalent
 
-XML Schema phân biệt `xs:date`, `xs:time`, `xs:dateTime` và các quy tắc về timezone. Trong khi đó, Java có `LocalDate`, `LocalDateTime`, `OffsetDateTime`, `ZonedDateTime`, `Instant` và nhiều API khác.
+XML Schema distinguishes `xs:date`, `xs:time`, `xs:dateTime`, and timezone rules. Meanwhile, Java has `LocalDate`, `LocalDateTime`, `OffsetDateTime`, `ZonedDateTime`, `Instant`, and more.
 
-Chẳng hạn:
+For example:
 
 ~~~xml
 <createdAt>2026-11-27T09:30:00+07:00</createdAt>
 ~~~
 
-Giá trị này có offset `+07:00`. Với một số trường hợp `xs:dateTime`, dữ liệu XML còn có thể **không cung cấp timezone**. Vì vậy, ép mọi `xs:dateTime` thành `Instant` mà không quy định timezone có thể làm mất thông tin hoặc tạo ra giả định sai.
+This value has a `+07:00` offset. In some `xs:dateTime` cases, XML payloads may **omit the timezone altogether**. Therefore, forcing every `xs:dateTime` into `Instant` without specifying timezone handling can lose information or introduce false assumptions.
 
-JAXB sinh từ XSD thường dùng `XMLGregorianCalendar` cho một số kiểu lịch/thời gian; có thể dùng `XmlAdapter` để chuyển sang kiểu `java.time` khi phù hợp. Cần quyết định rõ cách xử lý timezone, precision và thời điểm không có offset.
+JAXB generated from XSD often uses `XMLGregorianCalendar` for calendar/time types; `XmlAdapter` can convert to `java.time` types when appropriate. Decide explicitly how to handle timezones, precision, and offset-less timestamps.
 
-Ngoài ra, chuyển đổi kiểu giá trị không bảo toàn nhất thiết hình thức văn bản gốc. Ví dụ, hai cách viết số hoặc datetime khác nhau có thể biểu thị cùng giá trị đã chuẩn hóa. **Round-trip về mặt giá trị** không có nghĩa là khôi phục chính xác từng byte XML, prefix namespace hoặc cách định dạng nguồn.
+Furthermore, value-level conversion does not necessarily preserve the original text form. For example, two different lexical representations of a number or datetime may denote the same normalized value. **Value-level round-tripping** does not imply reproducing exact XML bytes, namespace prefixes, or source formatting.
 
-## 4. JAXB làm được gì và ranh giới của JAXB nằm ở đâu?
+## 4. What can JAXB do and where are JAXB's limits?
 
-JAXB (Jakarta XML Binding trong hệ Spring-WS hiện đại) có thể:
+JAXB (Jakarta XML Binding in modern Spring-WS stacks) can:
 
-- Ánh xạ nhiều kiểu XSD phổ biến sang kiểu Java thích hợp.
-- Sinh lớp Java từ XSD thông qua công cụ hỗ trợ JAXB/XJC.
-- Dựa trên annotation và metadata để marshal đối tượng thành XML, unmarshal XML thành đối tượng.
-- Xử lý element/attribute, namespace, thứ tự, collection, một phần đa hình và một số cấu trúc đặc thù XML.
+- Map many common XSD types to appropriate Java types.
+- Generate Java classes from XSD via JAXB/XJC tooling.
+- Marshal objects to XML and unmarshal XML to objects using annotations and metadata.
+- Handle elements/attributes, namespaces, ordering, collections, partial polymorphism, and certain XML-specific constructs.
 
-Ví dụ, một kiểu do JAXB sinh ra hoặc được khai báo tương đương có thể chứa:
+For instance, a JAXB-generated or equivalent declared type may contain:
 
 ~~~java
 @XmlAccessorType(XmlAccessType.FIELD)
@@ -319,52 +319,52 @@ public class OrderItemType {
     @XmlElement(required = true)
     protected BigDecimal unitPrice;
 
-    // Getter/setter lược bỏ để tập trung vào ý chính.
+    // Getters/setters omitted to focus on the main point.
 }
 ~~~
 
-Các annotation và kiểu Java giúp JAXB tạo XML đúng vị trí, nhưng **không đủ để kết luận `quantity > 0` hoặc `unitPrice` đáp ứng mọi facet của XSD**. JAXB runtime có cơ chế gắn `Schema` cho `Marshaller`/`Unmarshaller` khi ứng dụng cần XML Schema validation; nếu không cấu hình, không nên giả định toàn bộ ràng buộc XSD sẽ tự được kiểm tra.
+Annotations and Java types help JAXB emit XML in the right positions, yet **are not sufficient to guarantee `quantity > 0` or that `unitPrice` satisfies every XSD facet**. The JAXB runtime provides hooks to attach a `Schema` to `Marshaller`/`Unmarshaller` when XML Schema validation is needed; without configuring it, do not assume all XSD constraints are automatically enforced.
 
-Một cách nhìn hữu ích là phân chia bốn lớp trách nhiệm:
+A helpful perspective is separating four responsibility layers:
 
-| Lớp | Cần bảo đảm điều gì? | Công cụ/biện pháp |
+| Layer | What must be ensured? | Tools/mechanisms |
 |---|---|---|
-| Hợp đồng | Tên message, QName, cấu trúc XML, số lần xuất hiện, kiểu và facet | XSD/WSDL |
-| Chuyển đổi | Chuyển XML sang đối tượng và ngược lại | JAXB, annotation, `JAXBElement`, adapter |
-| Kiểm tra thông điệp | Payload có tuân theo XSD không? | XML Schema validation, interceptor |
-| Nghiệp vụ | Khách hàng có tồn tại? đơn hàng có thể tạo? giá có hợp lệ theo quy định? | Service/domain validation |
+| Contract | Message names, QNames, XML structure, occurrences, types, and facets | XSD/WSDL |
+| Conversion | Converting XML to objects and vice versa | JAXB, annotations, `JAXBElement`, adapters |
+| Message validation | Does the payload conform to the XSD? | XML Schema validation, interceptors |
+| Business logic | Does the customer exist? Can the order be created? Is the price valid by policy? | Service/domain validation |
 
-Bốn lớp phối hợp với nhau. Không lớp nào tự thay thế hoàn toàn lớp còn lại.
+These four layers work together. No single layer fully replaces the others.
 
-## 5. Áp dụng trong Spring Web Services theo contract-first
+## 5. Applying contract-first in Spring Web Services
 
-Spring-WS đặt XML message và hợp đồng dịch vụ ở vị trí trung tâm. Một luồng thiết kế phổ biến là:
+Spring-WS places XML messages and the service contract at the center. A common design flow is:
 
 ~~~mermaid
 flowchart LR
-    A["Thiết kế XSD"] --> B["Công bố WSDL / SOAP contract"]
-    A --> C["Sinh Java binding bằng JAXB"]
-    D["SOAP XML từ client"] --> E["Kiểm tra XSD"]
+    A["Design XSD"] --> B["Publish WSDL / SOAP contract"]
+    A --> C["Generate Java bindings with JAXB"]
+    D["SOAP XML from client"] --> E["XSD validation"]
     E --> F["JAXB unmarshal"]
     F --> G["Spring-WS @Endpoint"]
-    G --> H["Ánh xạ domain & xử lý nghiệp vụ"]
-    H --> I["Tạo response JAXB"]
-    I --> J["Marshal XML & trả SOAP"]
+    G --> H["Domain mapping & business logic"]
+    H --> I["Build JAXB response"]
+    I --> J["Marshal XML & return SOAP"]
 ~~~
 
-### Bước 1: Thiết kế hợp đồng trước đối tượng nội bộ
+### Step 1: Design the contract before internal objects
 
-Xác định element gốc cho request/response, QName, thứ tự, cardinality, `nillable`, kiểu tiền tệ/thời gian, khả năng mở rộng và cách biểu diễn lỗi. Thiết kế xuất phát từ dữ liệu trao đổi và yêu cầu tương thích của các bên tích hợp, không mặc định công bố nguyên trạng entity JPA hoặc domain object.
+Define root elements for requests/responses, QNames, element order, cardinality, `nillable`, monetary/time types, extensibility, and error representation. Design from the exchanged data and partner compatibility needs rather than exposing JPA entities or domain objects as-is.
 
-### Bước 2: Sinh JAXB binding và đọc hiểu các lớp được tạo ra
+### Step 2: Generate JAXB bindings and understand the generated classes
 
-Từ XSD, công cụ JAXB/XJC có thể sinh `ObjectFactory`, các class kiểu phức, package-level `@XmlSchema` và các `JAXBElement` cần thiết. Việc xuất hiện một kiểu như `XMLGregorianCalendar`, `BigInteger`, `JAXBElement<String>` hoặc live `List<T>` thường phản ánh đặc điểm của XSD.
+From the XSD, JAXB/XJC tooling can produce `ObjectFactory`, complex-type classes, package-level `@XmlSchema`, and necessary `JAXBElement`s. Types like `XMLGregorianCalendar`, `BigInteger`, `JAXBElement<String>`, or live `List<T>` usually reflect specific features of the XSD.
 
-Không sửa trực tiếp mã sinh tự động để “làm đẹp” mô hình. Nếu cần API nghiệp vụ gọn hơn, ánh xạ từ binding class sang domain model riêng.
+Do not edit generated code directly to "clean up" the model. If you want a cleaner business API, map from the binding classes to a dedicated domain model.
 
-### Bước 3: Dùng endpoint để chuyển giao giữa XML contract và nghiệp vụ
+### Step 3: Use endpoints to bridge the XML contract and business logic
 
-Một endpoint Spring-WS định tuyến dựa trên payload root, tức QName của request:
+A Spring-WS endpoint routes based on the payload root, i.e., the request's QName:
 
 ~~~java
 @Endpoint
@@ -392,13 +392,13 @@ public class SubmitOrderEndpoint {
 }
 ~~~
 
-Ví dụ này minh họa cách định tuyến và ranh giới xử lý, giả định binding Java đã có kiểu root request/response tương ứng, được JAXB nhận diện và application service trả về response phù hợp. Với một XSD khác, công cụ có thể sinh `JAXBElement<SubmitOrderRequestType>` thay cho lớp root có `@XmlRootElement`; lúc đó chữ ký endpoint và cách marshal phải điều chỉnh theo lớp thực sự được sinh ra.
+This example illustrates routing and the processing boundary, assuming Java bindings already provide matching root request/response types recognized by JAXB and the application service returns the matching response. For a different XSD, tooling might generate `JAXBElement<SubmitOrderRequestType>` instead of a root class with `@XmlRootElement`; in that case, adjust the endpoint signature and marshalling to match the actually generated classes.
 
-Endpoint nên chuyển dữ liệu sang model nghiệp vụ sau khi request hợp lệ, xử lý lệnh và ánh xạ kết quả trở lại response của hợp đồng.
+The endpoint should translate data into the business model once the request is valid, execute the command, and map the result back to the contract's response.
 
-### Bước 4: Kiểm tra XSD ở biên SOAP
+### Step 4: Validate XSD at the SOAP boundary
 
-Một cách cấu hình Spring-WS là đăng ký `PayloadValidatingInterceptor` để xác thực payload theo schema:
+One way to configure Spring-WS is registering `PayloadValidatingInterceptor` to validate payloads against the schema:
 
 ~~~java
 @Configuration
@@ -425,13 +425,13 @@ public class WebServiceConfig implements WsConfigurer {
 }
 ~~~
 
-Đoạn mã minh họa giả định `XsdSchema` đã được tạo thành Spring bean và các import Spring-WS tương ứng đã có. Với dịch vụ thực tế, cấu hình schema có thể gồm nhiều XSD import/include; cần bảo đảm validator nắm đủ tập schema của contract.
+The snippet assumes `XsdSchema` is registered as a Spring bean and appropriate Spring-WS imports are present. In real services, schema configuration may span multiple imported/included XSDs; ensure the validator loads the full set of contract schemas.
 
-Khi payload sai cấu trúc hoặc vi phạm XSD, cần xử lý nhất quán bằng cơ chế SOAP Fault/phản hồi lỗi phù hợp. Schema validation bổ sung cho kiểm tra nghiệp vụ; ví dụ XSD có thể biết `quantity > 0`, nhưng không tự biết SKU còn hàng hay khách hàng được phép đặt hàng.
+When a payload is malformed or violates the XSD, handle it consistently via the appropriate SOAP Fault/error response mechanism. Schema validation complements business checks; for instance, XSD can verify `quantity > 0`, yet cannot know on its own whether the SKU is in stock or the customer is permitted to order.
 
-### Bước 5: Tách SOAP binding khỏi domain model
+### Step 5: Decouple SOAP bindings from the domain model
 
-Một kiến trúc thường dễ duy trì hơn:
+A more maintainable architecture typically looks like:
 
 ~~~text
 SOAP XML / WSDL / XSD
@@ -445,43 +445,43 @@ Application service
   Domain model
 ~~~
 
-Cách tách này cho phép domain model dùng những kiểu Java phù hợp (`Instant`, value object, enum nghiệp vụ...) trong khi lớp SOAP binding giữ đúng ý nghĩa XML cần trao đổi. Nếu schema cần versioning, ảnh hưởng có thể được cô lập ở endpoint, mapper và lớp binding.
+This separation lets the domain model use idiomatic Java types (`Instant`, value objects, business enums, etc.) while the SOAP binding layer preserves the exact XML semantics required for exchange. If the schema needs versioning, the impact can be isolated to the endpoint, mappers, and binding classes.
 
-## 6. Các tình huống dễ gặp lỗi khi tích hợp
+## 6. Common integration pitfalls
 
-| Tình huống | Hiểu nhầm phổ biến | Cách xử lý |
+| Scenario | Common misconception | How to handle |
 |---|---|---|
-| Element `minOccurs="0" nillable="true"` | Cứ dùng một field `String` là đủ | Quy định rõ ý nghĩa absent/nil/empty; chọn binding giữ được trạng thái nếu nghiệp vụ cần |
-| `xs:positiveInteger` | Java `int`/ `BigInteger` luôn phù hợp | Xác thực XSD; kiểm tra thêm giới hạn nghiệp vụ |
-| `xs:sequence` / `xs:choice` | Property Java có thể tùy ý kết hợp | Dựa trên schema, cấu trúc JAXB và kiểm thử từng nhánh |
-| `xs:decimal` | Dùng `double` cho mọi số | Ưu tiên `BigDecimal` với tiền; định nghĩa scale/rounding phù hợp |
-| `xs:dateTime` | Mọi datetime đều là `Instant` | Xác định có timezone hay không; dùng adapter rõ ràng khi cần |
-| Hai object cùng identity | XML tự lưu được shared reference | Thiết kế `ID`/`IDREF` khi cần; tránh lộ nguyên object graph |
-| `xs:any` / mixed content | Mọi nội dung đều có class Java cố định | Dùng cơ chế DOM/extension phù hợp và xác định chính sách xử lý |
-| Đổi class/package Java | WSDL tự tương thích | So sánh QName/XSD/WSDL và kiểm thử từ SOAP client độc lập |
-| JAXB marshal thành công | XML chắc chắn hợp XSD và nghiệp vụ | Bật validation; bổ sung domain validation; test trường hợp sai |
+| Element `minOccurs="0" nillable="true"` | A single `String` field is enough | Define explicit absent/nil/empty semantics; choose bindings that preserve presence if needed |
+| `xs:positiveInteger` | Java `int`/`BigInteger` always suffices | Validate against XSD; enforce business bounds additionally |
+| `xs:sequence` / `xs:choice` | Java properties can be combined arbitrarily | Follow schema, JAXB structures, and test every branch |
+| `xs:decimal` | Use `double` for all numbers | Prefer `BigDecimal` for money; define explicit scale/rounding |
+| `xs:dateTime` | Every datetime is an `Instant` | Clarify whether timezone is present; use explicit adapters when needed |
+| Two objects with same identity | XML preserves shared references automatically | Design `ID`/`IDREF` when needed; avoid exposing raw object graphs |
+| `xs:any` / mixed content | All content maps to fixed Java classes | Use appropriate DOM/extension mechanisms and define handling policies |
+| Changing Java classes/packages | WSDL stays compatible automatically | Compare QNames/XSD/WSDL and test with an independent SOAP client |
+| JAXB marshals successfully | XML must satisfy XSD and business rules | Enable validation; add domain validation; test negative cases |
 
-Một lỗi thực tế đặc biệt khó tìm là **schema hợp lệ nhưng dữ liệu bị mất nghĩa**. Ví dụ request cập nhật có `deliveryNote` vắng mặt để giữ nguyên giá trị, nhưng mapper biến nó thành `null` rồi service hiểu là “xóa ghi chú”. XML có thể hoàn toàn hợp lệ và unmarshalling vẫn thành công, trong khi kết quả nghiệp vụ lại sai. Đây là lý do phải kiểm tra ngữ nghĩa, không chỉ kiểm tra XML parse được.
+A particularly elusive real-world bug is **schema-valid XML whose meaning gets lost**. For instance, an update request omits `deliveryNote` to keep the existing value, yet a mapper turns it into `null` and the service interprets that as "clear the note." The XML is completely valid and unmarshalling succeeds, while the business outcome is wrong. That is why semantics must be tested, not just XML parsing.
 
-## 7. Cách kiểm thử để phát hiện khoảng cách ánh xạ
+## 7. How to test to catch mapping gaps
 
-Với một SOAP contract quan trọng, nên có các kiểm thử tối thiểu sau:
+For an important SOAP contract, include at least the following tests:
 
-1. **Contract validation:** Kiểm tra XML request/response với XSD được công bố, gồm cả mẫu hợp lệ và không hợp lệ (thiếu element bắt buộc, sai thứ tự, sai facet, sai QName).
-2. **Phân biệt absent/nil/empty:** Tạo ba SOAP payload cho trường optional-nillable; xác nhận binding và nghiệp vụ xử lý theo đúng ý nghĩa đã chọn.
-3. **Cardinality và choice:** Test danh sách rỗng, một phần tử, nhiều phần tử; test từng nhánh `xs:choice` và tình huống xuất hiện đồng thời nhiều nhánh.
-4. **Kiểu số/thời gian:** Test số thập phân có precision lớn, timezone có/không có offset, các mốc thời gian biên.
-5. **Round-trip theo ngữ nghĩa:** Marshal rồi unmarshal và so sánh dữ liệu có ý nghĩa; không yêu cầu XML giống từng byte nếu contract không bắt buộc dạng lexical.
-6. **Tương thích đa nền tảng:** Dùng sample SOAP hoặc client độc lập với Java để xác nhận QName, namespace, cấu trúc và SOAP Fault; tránh chỉ kiểm thử hai phía đều dùng cùng lớp JAXB sinh ra.
-7. **Thay đổi hợp đồng:** Khi nâng version XSD/WSDL, chạy lại các contract test với client hiện hữu hoặc bộ thông điệp đại diện.
+1. **Contract validation:** Validate XML requests/responses against the published XSD, covering both valid and invalid samples (missing required elements, wrong order, facet violations, wrong QName).
+2. **Absent/nil/empty distinction:** Craft three SOAP payloads for optional-nillable fields; verify bindings and business logic act according to the chosen semantics.
+3. **Cardinality and choice:** Test empty lists, single-item lists, multi-item lists; test each `xs:choice` branch as well as simultaneous branches.
+4. **Numeric/time types:** Test high-precision decimals, timezones with/without offsets, and boundary timestamps.
+5. **Semantic round-trip:** Marshal then unmarshal and compare meaningful data; do not require byte-identical XML unless the contract mandates lexical form.
+6. **Cross-platform compatibility:** Use sample SOAP messages or a non-Java/independent client to verify QNames, namespaces, structure, and SOAP Faults; avoid testing only when both sides share the exact same generated JAXB classes.
+7. **Contract changes:** When bumping XSD/WSDL versions, re-run contract tests against existing clients or representative message suites.
 
-Đối với XML từ bên ngoài, cũng cần cấu hình parser và pipeline SOAP an toàn (chẳng hạn hạn chế truy xuất thực thể ngoài và tài nguyên ngoài theo chính sách bảo mật), cùng những yêu cầu chữ ký/chứng chỉ/WS-Security nếu hệ thống tích hợp đòi hỏi. Các biện pháp này nằm ngoài bài toán Java–XML mapping, nhưng góp phần làm contract-first SOAP service vận hành ổn định.
+For external XML, also configure safe parsers and SOAP pipelines (such as restricting external entities and external resource resolution per security policy), alongside any signature/certificate/WS-Security requirements mandated by the integration. These measures sit outside the Java–XML mapping problem itself, yet help keep contract-first SOAP services reliable in operation.
 
-## 8. Khi nào ánh xạ gần như trực tiếp là đủ?
+## 8. When is near-direct mapping enough?
 
-Với XML đơn giản, chỉ gồm các element có kiểu cơ bản, cây không có vòng tham chiếu, không dùng mixed content/choice phức tạp, và không yêu cầu phân biệt nhiều trạng thái optional, JAXB thường cho trải nghiệm gần như ánh xạ trực tiếp.
+For simple XML consisting solely of basic-typed elements, cycle-free trees, no complex mixed content/choices, and no need to distinguish multiple optional states, JAXB typically provides a near-direct mapping experience.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <GetBalanceRequest xmlns="urn:example:account:v1">
@@ -489,15 +489,15 @@ Ví dụ:
 </GetBalanceRequest>
 ~~~
 
-Một lớp binding với `accountId` kiểu `String` có thể thể hiện khá trọn vẹn phần payload liên quan. Tuy nhiên, ngay trong ví dụ đơn giản này, QName `{urn:example:account:v1}GetBalanceRequest`, quy tắc có mặt của `accountId`, và các yêu cầu bên ngoài payload (SOAP operation, fault, bảo mật) vẫn thuộc về hợp đồng XML/WSDL.
+A binding class with a `String` `accountId` can capture the relevant payload quite well. Yet even in this simple example, the QName `{urn:example:account:v1}GetBalanceRequest`, the presence rule of `accountId`, and requirements outside the payload (SOAP operations, faults, security) still belong to the XML/WSDL contract.
 
-Khi mô hình phức tạp hơn, sự khác biệt tăng lên. Lúc đó hãy giữ XSD/WSDL làm nguồn sự thật cho giao diện SOAP, dùng JAXB để chuyển đổi, validate ở biên và chủ động ánh xạ sang model Java phù hợp với nghiệp vụ.
+As the model grows more complex, the gap widens. Keep XSD/WSDL as the source of truth for the SOAP interface, use JAXB for conversion, validate at the boundary, and deliberately map into Java models suited to the business domain.
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- **Java object model** mô tả đối tượng, tham chiếu và hành vi; **XML/XSD** mô tả tài liệu, QName, thứ tự, số lần xuất hiện, nil và các ràng buộc dữ liệu.
-- **JAXB là công cụ binding**, không phải bằng chứng rằng mọi trạng thái Java tương ứng một-một với một trạng thái XML hợp lệ.
-- Những điểm cần kiểm soát rõ nhất là **namespace/QName**, **absent–nil–empty**, **sequence/choice/cardinality**, **schema facets**, **object identity**, **polymorphism** và **kiểu thời gian/số**.
-- Với Spring-WS, hướng **contract-first + JAXB binding + XML Schema validation + mapping sang domain model + interoperability test** giúp hạn chế lỗi tích hợp khó phát hiện giữa các hệ thống doanh nghiệp.
+- **The Java object model** describes objects, references, and behavior; **XML/XSD** describes documents, QNames, ordering, occurrences, nil, and data constraints.
+- **JAXB is a binding tool**, not proof that every Java state corresponds one-to-one with a valid XML state.
+- The most critical points to control explicitly are **namespaces/QNames**, **absent–nil–empty**, **sequence/choice/cardinality**, **schema facets**, **object identity**, **polymorphism**, and **time/numeric types**.
+- In Spring-WS, following **contract-first + JAXB bindings + XML Schema validation + domain model mapping + interoperability tests** prevents subtle integration bugs across enterprise systems.
 
-Câu hỏi tự kiểm tra: *Nếu một SOAP request có element `deliveryNote` mang `minOccurs="0" nillable="true"`, bạn sẽ thiết kế lớp binding và phép ánh xạ nghiệp vụ thế nào để phân biệt “không thay đổi ghi chú”, “xóa ghi chú” và “đặt ghi chú thành chuỗi rỗng”?*
+Self-check question: *If a SOAP request includes a `deliveryNote` element with `minOccurs="0" nillable="true"`, how would you design the binding class and business mapping to distinguish "do not change note", "clear note", and "set note to empty string"?*

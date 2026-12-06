@@ -1,58 +1,58 @@
-# Quan sát consumer group và offset bằng công cụ dòng lệnh
+# Observing Consumer Groups and Offsets with Command-Line Tools
 
-Kafka cung cấp công cụ dòng lệnh để kiểm tra consumer group đang hoạt động, thành viên nào đang sở hữu partition và consumer đã commit đến offset nào. Lệnh quan trọng nhất là `kafka-consumer-groups`. Kết quả `--describe` giúp đối chiếu offset đã commit với log end offset để ước lượng consumer lag.
+Kafka provides command-line tools to inspect active consumer groups, see which member owns each partition, and check which offset a consumer has committed. The most important command is `kafka-consumer-groups`. The `--describe` output lets you compare committed offsets with log end offsets to estimate consumer lag.
 
-Trong bài thực hành này, bạn tạo một topic, chạy console consumer với một group ID, gửi một số sự kiện rồi quan sát trạng thái group và offset từ terminal. Các ví dụ dùng broker tại `localhost:9092` và topic `orders`; hãy thay địa chỉ broker, tên topic và group ID theo môi trường của bạn.
+In this lab, you create a topic, run a console consumer with a group ID, send several events, and inspect group state and offsets from a terminal. The examples use a broker at `localhost:9092` and topic `orders`; substitute the broker address, topic name, and group ID for your environment.
 
-## 1. Chuẩn bị môi trường
+## 1. Environment Preparation
 
-Bạn cần có:
+You need:
 
-- Một Kafka cluster đang chạy và có thể kết nối bằng địa chỉ bootstrap server.
-- Kafka command-line tools cùng phiên bản tương thích với môi trường đang sử dụng.
-- Quyền đọc metadata và consumer group. Các lệnh xem group cần truy cập broker và group coordinator; cluster bảo mật có thể yêu cầu file cấu hình client.
-- Ba cửa sổ terminal để chạy consumer, producer và lệnh quan sát.
+- A running Kafka cluster reachable via a bootstrap server address.
+- Kafka command-line tools compatible with your environment's version.
+- Permissions to read metadata and consumer groups. Group inspection commands need access to brokers and the group coordinator; secured clusters may require a client config file.
+- Three terminal windows to run the consumer, producer, and inspection commands.
 
-Các ví dụ dưới đây dùng Kafka local một broker, vì vậy replication factor của topic là 1. Với cluster có nhiều broker, hãy chọn replication factor không vượt quá số broker đang hoạt động.
+The examples below use a single-broker local Kafka instance, so the topic's replication factor is 1. With multi-broker clusters, pick a replication factor that does not exceed the number of active brokers.
 
-Tên script tùy hệ điều hành:
+Script names by operating system:
 
-| Hệ điều hành | Script |
+| Operating System | Scripts |
 |---|---|
 | Linux/macOS | `bin/kafka-topics.sh`, `bin/kafka-console-producer.sh`, `bin/kafka-console-consumer.sh`, `bin/kafka-consumer-groups.sh` |
 | Windows | `bin\windows\kafka-topics.bat`, `bin\windows\kafka-console-producer.bat`, `bin\windows\kafka-console-consumer.bat`, `bin\windows\kafka-consumer-groups.bat` |
 
-Các lệnh trong phần thực hành dùng tên script Linux/macOS để dễ đọc. Trên Windows PowerShell, chạy script tương ứng trong `bin\windows`, ví dụ:
+Commands in the lab section use Linux/macOS script names for readability. On Windows PowerShell, run the corresponding script in `bin\windows`, for example:
 
 ```powershell
 .\bin\windows\kafka-consumer-groups.bat --bootstrap-server localhost:9092 --list
 ```
 
-Nếu cluster dùng TLS hoặc SASL, tạo file cấu hình client theo hướng dẫn quản trị của cluster rồi truyền `--command-config client.properties` cho lệnh quản trị. Không đưa mật khẩu hoặc secret trực tiếp vào lịch sử terminal hay tài liệu dùng chung.
+If the cluster uses TLS or SASL, create a client configuration file per cluster administration guidance and pass `--command-config client.properties` to administrative commands. Never put passwords or secrets directly into terminal history or shared documentation.
 
-## 2. Tạo topic và kiểm tra topic
+## 2. Creating and Inspecting the Topic
 
-Tạo topic có ba partition để quan sát cách group phân phối partition:
+Create a topic with three partitions to observe how the group distributes partitions:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 \
   --create --topic orders --partitions 3 --replication-factor 1
 ```
 
-Xác nhận topic đã tồn tại và xem partition:
+Confirm the topic exists and inspect its partitions:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic orders
 ```
 
-Kết quả thường có thông tin partition, leader, replica và ISR. Trong bài này, phần cần quan tâm là topic có ba partition. Mỗi partition là một log độc lập và có dãy offset riêng bắt đầu từ offset của log hiện có; không có một offset toàn cục duy nhất cho cả topic.
+Output usually includes partition, leader, replica, and ISR details. In this lesson, the focus is that the topic has three partitions. Each partition is an independent log with its own offset sequence starting from the current log's offset; there is no single global offset across the entire topic.
 
-Nếu topic đã tồn tại, không cần tạo lại. Hãy dùng topic thử nghiệm riêng nếu bạn không chắc dữ liệu hiện tại có thể được dùng cho bài thực hành.
+If the topic already exists, do not recreate it. Use a separate test topic if you are unsure whether existing data can be used for this lab.
 
-## 3. Khởi chạy consumer thuộc một group
+## 3. Starting a Consumer in a Group
 
-Mở terminal thứ nhất và chạy console consumer:
+Open the first terminal and start the console consumer:
 
 ```bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -65,28 +65,28 @@ bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-Ý nghĩa các tham số:
+Parameter meanings:
 
-- `--group orders-observer-lab`: consumer tham gia group có ID này. Group ID là khóa để Kafka lưu và truy xuất offset đã commit của consumer group.
-- `auto.offset.reset=earliest`: nếu group chưa có offset hợp lệ, consumer bắt đầu từ offset sớm nhất còn tồn tại. Cấu hình này không tua một group đã có offset commit về đầu topic.
-- `enable.auto.commit=true`: Kafka client tự động commit vị trí đọc theo chu kỳ.
-- `auto.commit.interval.ms=1000`: đặt chu kỳ auto commit là một giây cho bài thực hành.
-- `print.partition=true` và `print.offset=true`: hiển thị partition và offset của bản ghi được console consumer in ra.
+- `--group orders-observer-lab`: the consumer joins the group with this ID. The group ID is the key Kafka uses to store and look up the consumer group's committed offsets.
+- `auto.offset.reset=earliest`: if the group has no valid committed offset, the consumer starts from the earliest available offset. This setting does not rewind a group that already has committed offsets back to the start of the topic.
+- `enable.auto.commit=true`: the Kafka client periodically commits read positions automatically.
+- `auto.commit.interval.ms=1000`: sets the auto-commit interval to one second for this lab.
+- `print.partition=true` and `print.offset=true`: prints the partition and offset of each record output by the console consumer.
 
-Giữ terminal này mở. Consumer sẽ tham gia group và nhận assignment sau quá trình group coordination. Với group mới, offset có thể chưa xuất hiện ngay trong kết quả mô tả cho đến khi client đã đọc và commit.
+Keep this terminal open. The consumer joins the group and receives partition assignments after group coordination completes. For a new group, offsets may not appear immediately in describe output until the client has read and committed.
 
-> Auto commit phù hợp để quan sát trong lab. Với ứng dụng nghiệp vụ, cần chọn chiến lược commit dựa trên thời điểm xử lý hoàn tất. Auto commit có thể ghi nhận vị trí đọc trước khi tác vụ bên ngoài đã được lưu bền vững.
+> Auto commit is convenient for lab observation. For business applications, choose a commit strategy based on when processing finishes. Auto commit can record a read position before external side effects have been durably persisted.
 
-## 4. Gửi sự kiện vào topic
+## 4. Sending Events to the Topic
 
-Mở terminal thứ hai và chạy console producer:
+Open the second terminal and start the console producer:
 
 ```bash
 bin/kafka-console-producer.sh --bootstrap-server localhost:9092 \
   --topic orders
 ```
 
-Nhập một số dòng, mỗi dòng là một bản ghi:
+Enter several lines, each representing one record:
 
 ```text
 order-1001
@@ -97,7 +97,7 @@ order-1005
 order-1006
 ```
 
-Quan sát terminal consumer. Mỗi dòng được in kèm partition và offset, ví dụ:
+Watch the consumer terminal. Each line is printed with its partition and offset, for example:
 
 ```text
 Partition:2    Offset:0    order-1001
@@ -105,30 +105,30 @@ Partition:0    Offset:0    order-1002
 Partition:1    Offset:0    order-1003
 ```
 
-Đây là ví dụ minh họa; partition được chọn phụ thuộc partitioner và trạng thái batch của producer. Không giả định các bản ghi sẽ được chia đều cho ba partition. Offset tăng độc lập trong từng partition, vì vậy có thể thấy nhiều partition cùng có bản ghi offset 0.
+This is illustrative output; the chosen partition depends on the partitioner and producer batching state. Do not assume records will be split evenly across the three partitions. Offsets increase independently within each partition, so multiple partitions can each have a record at offset 0.
 
-## 5. Liệt kê consumer group
+## 5. Listing Consumer Groups
 
-Mở terminal thứ ba. Liệt kê các group mà cluster đang biết:
+Open the third terminal. List groups known to the cluster:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --list
 ```
 
-Nếu consumer đã tham gia group, bạn sẽ thấy `orders-observer-lab` trong danh sách. Một số group chỉ xuất hiện sau khi có metadata hoặc offset được lưu, tùy trạng thái group và phiên bản Kafka.
+If the consumer has joined the group, you will see `orders-observer-lab` in the list. Some groups appear only after metadata or offsets have been stored, depending on group state and Kafka version.
 
-Lệnh này chỉ liệt kê ID. Để xem partition, offset và lag, dùng `--describe`.
+This command lists group IDs only. To view partitions, offsets, and lag, use `--describe`.
 
-## 6. Xem offset đã commit và consumer lag
+## 6. Inspecting Committed Offsets and Consumer Lag
 
-Chạy:
+Run:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-observer-lab
 ```
 
-Một kết quả minh họa:
+Illustrative output:
 
 ```text
 GROUP               TOPIC   PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG
@@ -137,71 +137,71 @@ orders-observer-lab orders  1          3               3               0
 orders-observer-lab orders  2          1               4               3
 ```
 
-Các cột chính:
+Key columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `GROUP` | ID của consumer group |
-| `TOPIC` | Topic mà group đang đọc |
-| `PARTITION` | Partition cụ thể của topic |
-| `CURRENT-OFFSET` | Offset đã commit của group, tức vị trí tiếp tục đọc |
-| `LOG-END-OFFSET` | Vị trí cuối của log tại thời điểm truy vấn, tức offset kế tiếp sau dữ liệu hiện có trong log |
-| `LAG` | Chênh lệch giữa log end offset và committed offset |
+| `GROUP` | Consumer group ID |
+| `TOPIC` | Topic the group is reading |
+| `PARTITION` | Specific partition of the topic |
+| `CURRENT-OFFSET` | Committed offset of the group, i.e., the position from which reading resumes |
+| `LOG-END-OFFSET` | End position of the log at query time, i.e., the next offset after currently available log data |
+| `LAG` | Difference between log end offset and committed offset |
 
-Trong ví dụ, partition 0 có committed offset 2 và log end offset 5, nên lag là 3. Consumer group đã commit vị trí 2 và còn khoảng ba offset phía sau vị trí đó trong log. Partition 1 có lag bằng 0 tại thời điểm truy vấn. Partition 2 còn lag 3.
+In the example, partition 0 has committed offset 2 and log end offset 5, so lag is 3. The consumer group has committed position 2 and is roughly three offsets behind the end of the log. Partition 1 has lag 0 at query time. Partition 2 has lag 3.
 
-Offset commit là vị trí kế tiếp cần đọc, không phải offset của bản ghi cuối cùng đã xử lý. Ví dụ, committed offset bằng 5 thường có nghĩa consumer sẽ tiếp tục từ offset 5; với quá trình đọc tuần tự, bản ghi cuối cùng trước đó là offset 4.
+The committed offset is the next position to read, not the offset of the last processed record. For example, a committed offset of 5 normally means the consumer will resume at offset 5; with sequential reads, the previously processed record was offset 4.
 
-Nếu `CURRENT-OFFSET` hoặc `LAG` hiển thị dấu gạch ngang (`-`), group chưa có committed offset cho partition đó hoặc broker chưa có giá trị offset để báo cáo. Hãy kiểm tra consumer đã đọc bản ghi và đã commit chưa. `auto.offset.reset` chỉ quyết định vị trí bắt đầu khi không có offset hợp lệ; bản thân cấu hình này không commit offset.
+If `CURRENT-OFFSET` or `LAG` displays a dash (`-`), the group has no committed offset for that partition yet or the broker has no offset value to report. Verify whether the consumer has read records and committed. `auto.offset.reset` only decides where to start when no valid offset exists; that setting itself does not commit offsets.
 
-Lag là chỉ số chênh lệch hữu ích để theo dõi tiến độ, nhưng không phải lúc nào cũng bằng chính xác số bản ghi mà ứng dụng có thể xử lý ngay. Log compaction, giao dịch chưa được commit, isolation level và thay đổi log trong lúc truy vấn có thể ảnh hưởng cách diễn giải. Khi điều tra production, đối chiếu lag với tốc độ xử lý, thời gian xử lý và metric của ứng dụng.
+Lag is a useful delta metric for tracking progress, though it does not always equal the exact number of records the application can immediately process. Log compaction, uncommitted transactions, isolation levels, and log changes during the query can affect interpretation. During production investigations, correlate lag with processing throughput, processing latency, and application metrics.
 
-## 7. Xem trạng thái group
+## 7. Inspecting Group State
 
-Trong khi console consumer vẫn chạy, xem trạng thái group:
+While the console consumer is still running, check group state:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-observer-lab --state
 ```
 
-Kết quả thường thể hiện coordinator, assignment strategy, state và số thành viên. Tên cột chi tiết có thể thay đổi theo phiên bản Kafka và group protocol.
+Output typically shows the coordinator, assignment strategy, state, and member count. Exact column names may vary by Kafka version and group protocol.
 
-Một số trạng thái thường gặp:
+Common group states:
 
-| Trạng thái | Cách hiểu |
+| State | Meaning |
 |---|---|
-| `Stable` | Group đã ổn định và các thành viên đã nhận assignment |
-| `PreparingRebalance` | Group đang chuẩn bị phân phối lại partition |
-| `CompletingRebalance` | Group đang hoàn tất quá trình rebalance |
-| `Empty` | Không còn consumer đang hoạt động trong group; offset đã commit có thể vẫn được lưu |
-| `Dead` | Metadata của group đã bị loại bỏ |
-| `Unknown` | Broker hoặc công cụ không xác định được trạng thái cụ thể |
+| `Stable` | Group is stable and members have received assignments |
+| `PreparingRebalance` | Group is preparing to redistribute partitions |
+| `CompletingRebalance` | Group is completing the rebalance |
+| `Empty` | No active consumers remain in the group; committed offsets may still be retained |
+| `Dead` | Group metadata has been removed |
+| `Unknown` | Broker or tool could not determine a specific state |
 
-Trạng thái rebalance trong thời gian ngắn có thể là bình thường khi consumer tham gia hoặc rời group. Nếu group liên tục chuyển trạng thái và không ổn định, hãy kiểm tra consumer restart, heartbeat, thời gian xử lý, timeout và lỗi kết nối.
+Brief rebalance states can be normal when consumers join or leave a group. If a group repeatedly transitions and fails to stabilize, check consumer restarts, heartbeats, processing duration, timeouts, and connection errors.
 
-Dừng console consumer bằng Ctrl+C rồi chạy lại lệnh `--state`. Group thường chuyển sang `Empty` sau khi broker nhận biết thành viên đã rời. Offset đã commit vẫn có thể được giữ lại để lần chạy sau tiếp tục.
+Stop the console consumer with Ctrl+C and rerun `--state`. The group normally transitions to `Empty` once the broker detects the member has left. Committed offsets can remain stored for the next run to resume.
 
-## 8. Xem thành viên và partition assignment
+## 8. Inspecting Members and Partition Assignments
 
-Khi consumer đang chạy, dùng:
+While the consumer is running, run:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group orders-observer-lab --members --verbose
 ```
 
-Lệnh này hiển thị các thành viên, client ID, host, số partition được gán và assignment chi tiết. Một consumer có thể sở hữu nhiều partition. Trong cùng một group, mỗi partition được gán cho tối đa một consumer tại một thời điểm; các group khác vẫn có thể đọc cùng partition độc lập.
+This command shows members, client IDs, hosts, assigned partition counts, and detailed assignments. One consumer can own multiple partitions. Within a single group, each partition is assigned to at most one consumer at a time; other groups can still read the same partitions independently.
 
-Để quan sát việc chia tải:
+To observe load sharing:
 
-1. Giữ consumer đầu tiên chạy.
-2. Mở terminal khác và khởi chạy thêm một console consumer với cùng topic và cùng group ID.
-3. Chạy lại lệnh `--members --verbose`.
-4. Quan sát số thành viên và danh sách partition được gán cho từng thành viên.
-5. Dừng một consumer rồi quan sát group rebalance và assignment mới.
+1. Keep the first consumer running.
+2. Open another terminal and launch a second console consumer with the same topic and same group ID.
+3. Rerun `--members --verbose`.
+4. Observe the member count and the partition list assigned to each member.
+5. Stop one consumer and observe the group rebalance and new assignments.
 
-Ví dụ lệnh cho consumer thứ hai:
+Example command for the second consumer:
 
 ```bash
 bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -214,30 +214,30 @@ bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-Cả hai consumer phải dùng cùng group ID để chia sẻ partition. Nếu dùng group ID khác, chúng tạo thành hai group độc lập và mỗi group có vị trí đọc riêng.
+Both consumers must use the same group ID to share partitions. If they use different group IDs, they form two independent groups, each with its own read position.
 
-Nếu số consumer nhiều hơn số partition, một số consumer sẽ không nhận partition nào. Tăng số consumer vượt số partition không làm tăng mức song song đọc của topic đó trong group.
+If the number of consumers exceeds the number of partitions, some consumers receive zero partitions. Adding consumers beyond the partition count does not increase read parallelism for that topic within the group.
 
-## 9. Theo dõi offset khi consumer dừng và khởi động lại
+## 9. Tracking Offsets Across Consumer Stop and Restart
 
-Thực hiện thí nghiệm sau để thấy sự khác nhau giữa offset đã commit và log end offset:
+Perform this experiment to see the difference between committed offsets and log end offsets:
 
-1. Khi consumer đang chạy, gửi thêm vài bản ghi từ producer.
-2. Chờ consumer in các bản ghi và chờ lâu hơn chu kỳ auto commit đã cấu hình.
-3. Dừng consumer bằng Ctrl+C.
-4. Chạy `--describe --group orders-observer-lab` để ghi lại committed offset và lag.
-5. Khởi động lại consumer với cùng group ID.
-6. Quan sát consumer tiếp tục từ vị trí đã commit thay vì tự động đọc lại toàn bộ topic.
+1. While the consumer is running, send a few more records from the producer.
+2. Wait for the consumer to print the records and wait longer than the configured auto-commit interval.
+3. Stop the consumer with Ctrl+C.
+4. Run `--describe --group orders-observer-lab` to record committed offsets and lag.
+5. Restart the consumer with the same group ID.
+6. Observe that the consumer resumes from the committed position rather than automatically re-reading the whole topic.
 
-Nếu consumer được khởi động lại trước khi có lần commit phù hợp, một số bản ghi có thể được đọc lại. Đây là lý do ứng dụng cần hiểu rõ commit timing và thiết kế thao tác xử lý có tính idempotent.
+If a consumer restarts before an appropriate commit occurs, some records may be re-read. This is why applications must understand commit timing and design idempotent processing logic.
 
-Thử đổi group ID thành `orders-observer-second` rồi chạy consumer mới. Nếu group mới chưa có offset, `auto.offset.reset=earliest` cho phép nó đọc từ offset sớm nhất còn tồn tại. Hai group có thể đọc cùng một dữ liệu mà không ảnh hưởng committed offset của nhau.
+Try changing the group ID to `orders-observer-second` and running a new consumer. Since the new group has no committed offsets yet, `auto.offset.reset=earliest` lets it read from the earliest available offset. Two groups can read the same data without affecting each other's committed offsets.
 
-## 10. Xem trước thao tác reset offset
+## 10. Previewing Offset Resets
 
-Kafka CLI có thể đề xuất vị trí offset mới cho group. Đây là thao tác quản trị có thể khiến consumer đọc lại hoặc bỏ qua dữ liệu. Trước tiên, dừng tất cả consumer thuộc group cần reset; lệnh reset yêu cầu group không có thành viên hoạt động.
+The Kafka CLI can propose new offset positions for a group. This is an administrative operation that can cause consumers to re-read or skip data. First, stop all consumers belonging to the target group; the reset command requires the group to have no active members.
 
-Xem trước việc đưa offset của topic về đầu log:
+Preview resetting topic offsets to the start of the log:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -246,7 +246,7 @@ bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --dry-run
 ```
 
-`--dry-run` chỉ hiển thị các offset dự kiến, không áp dụng thay đổi. Đọc kỹ kết quả theo từng partition và xác nhận topic/group đích trước khi thực hiện. Nếu có chủ đích cho consumer đọc lại dữ liệu từ đầu log, mới chạy lại lệnh với `--execute`:
+`--dry-run` only previews the proposed offsets without applying changes. Carefully verify the output per partition and confirm the target topic/group before executing. Only if you intentionally want consumers to replay data from the beginning of the log, rerun the command with `--execute`:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -255,53 +255,52 @@ bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --execute
 ```
 
-Sau khi reset, khi consumer thuộc group khởi động lại, nó có thể đọc lại các bản ghi từ vị trí mới. `to-earliest` là đầu log hiện còn được lưu, không nhất thiết là offset 0 nếu dữ liệu cũ đã bị retention xóa. Không chạy `--execute` trên group production chỉ để thử nghiệm; reset offset có thể làm phát sinh xử lý lại hoặc bỏ qua dữ liệu theo vị trí mới.
+After the reset, when consumers in the group restart, they can read records starting from the new positions. `to-earliest` refers to the earliest currently retained log position, not necessarily offset 0 if older data has been deleted by retention. Do not run `--execute` on production groups just to experiment; resetting offsets can trigger reprocessing or skip data depending on the new position.
 
-Một số tùy chọn reset thường dùng:
+Common reset options:
 
-| Tùy chọn | Vị trí mới |
+| Option | New Position |
 |---|---|
-| `--to-earliest` | Offset sớm nhất còn tồn tại |
-| `--to-latest` | Cuối log tại thời điểm reset |
-| `--to-offset N` | Offset cụ thể N |
-| `--shift-by N` | Dịch chuyển vị trí hiện tại thêm N |
-| `--to-datetime YYYY-MM-DDTHH:mm:SS.sss` | Offset tương ứng với thời điểm chỉ định |
-| `--by-duration PT1H` | Dịch vị trí về trước theo khoảng thời gian ISO-8601 |
+| `--to-earliest` | Earliest still-retained offset |
+| `--to-latest` | End of the log at reset time |
+| `--to-offset N` | Specific offset N |
+| `--shift-by N` | Shifts current position by N |
+| `--to-datetime YYYY-MM-DDTHH:mm:SS.sss` | Offset corresponding to the specified timestamp |
+| `--by-duration PT1H` | Shifts position backward by an ISO-8601 duration |
 
-Luôn bắt đầu bằng `--dry-run`, kiểm tra từng partition rồi mới cân nhắc `--execute`.
+Always start with `--dry-run`, inspect every partition, and only then consider `--execute`.
 
-## 11. Một số tình huống chẩn đoán thường gặp
+## 11. Common Diagnostic Scenarios
 
-| Quan sát | Nguyên nhân có thể | Việc nên kiểm tra |
+| Observation | Possible Cause | What to Check |
 |---|---|---|
-| Group không xuất hiện trong `--list` | Consumer chưa tham gia, group chưa có metadata hoặc đang dùng sai cluster | Bootstrap server, group ID, trạng thái tiến trình consumer |
-| `CURRENT-OFFSET` là `-` | Chưa có offset commit cho partition | Consumer đã đọc chưa, auto commit có bật không, commit có lỗi không |
-| Lag tăng liên tục | Producer ghi nhanh hơn consumer xử lý hoặc consumer bị nghẽn | Tốc độ vào/ra, thời gian xử lý, số partition, lỗi gọi dịch vụ ngoài |
-| State liên tục rebalance | Consumer restart, mất kết nối hoặc không poll đúng hạn | Log consumer, heartbeat, `max.poll.interval.ms`, `session.timeout.ms` |
-| Một số consumer có 0 partition | Số consumer lớn hơn số partition hoặc assignment hiện tại không chia đều | Số partition và output `--members --verbose` |
-| Consumer khởi động lại đọc lại dữ liệu | Lần xử lý trước chưa commit offset tương ứng | Commit timing, auto commit, lỗi commit và tính idempotent |
-| Consumer không đọc lại từ đầu dù đặt `earliest` | Group đã có committed offset hợp lệ | Group ID, offset hiện tại; reset offset chỉ khi có chủ đích |
+| Group does not appear in `--list` | Consumer has not joined yet, group has no metadata yet, or pointing at the wrong cluster | Bootstrap server, group ID, consumer process state |
+| `CURRENT-OFFSET` is `-` | No committed offset for the partition | Whether the consumer has read records, auto commit is enabled, or commits are failing |
+| Lag grows continuously | Producer writes faster than consumer processes, or consumer is blocked | In/out rates, processing time, partition count, external service call errors |
+| State repeatedly rebalances | Consumer restarts, disconnects, or fails to poll in time | Consumer logs, heartbeats, `max.poll.interval.ms`, `session.timeout.ms` |
+| Some consumers have 0 partitions | More consumers than partitions, or uneven current assignment | Partition count and `--members --verbose` output |
+| Consumer re-reads data on restart | Previous run did not commit corresponding offsets | Commit timing, auto commit, commit failures, and idempotency |
+| Consumer does not replay from start despite `earliest` | Group already has valid committed offsets | Group ID, current offsets; reset offsets only when intended |
 
-Để xem mọi group và offset trong cluster, có thể dùng:
+To inspect all groups and offsets in the cluster, you can use:
 
 ```bash
 bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --all-groups
 ```
 
-Lệnh này hữu ích khi kiểm tra tổng quan, nhưng trên cluster lớn có thể trả về nhiều dữ liệu. Nên lọc theo group ID khi điều tra một ứng dụng cụ thể. Với cluster bảo mật, thêm `--command-config client.properties` vào các lệnh quản trị tương ứng.
+This command is useful for cluster-wide checks, though on large clusters it can return extensive output. Filter by group ID when investigating a specific application. On secured clusters, add `--command-config client.properties` to the corresponding admin commands.
 
-## 12. Hoàn thành bài thực hành
+## 12. Completing the Lab
 
-Bạn đã hoàn thành khi có thể thực hiện và giải thích được các điểm sau:
+You are done when you can perform and explain the following:
 
-- Liệt kê group bằng `--list`.
-- Xem committed offset, log end offset và lag bằng `--describe --group`.
-- Phân biệt committed offset với offset của bản ghi vừa được in ra.
-- Xem trạng thái group bằng `--state`.
-- Xem consumer member và partition assignment bằng `--members --verbose`.
-- Giải thích vì sao group mới có thể bắt đầu từ earliest, còn group đã có offset thì tiếp tục từ committed offset.
-- Dùng `--reset-offsets --dry-run` để xem trước thay đổi và hiểu tác động của `--execute`.
+- List groups with `--list`.
+- Inspect committed offsets, log end offsets, and lag with `--describe --group`.
+- Distinguish committed offsets from the offset of a record just printed.
+- Check group state with `--state`.
+- Inspect consumer members and partition assignments with `--members --verbose`.
+- Explain why a new group can start at earliest while a group with existing offsets resumes from its committed offsets.
+- Use `--reset-offsets --dry-run` to preview changes and understand the effect of `--execute`.
 
-Các lệnh quan sát này là bước đầu để vận hành Kafka. Khi lag tăng hoặc group rebalance bất thường, hãy kết hợp kết quả CLI với log ứng dụng, metric consumer và thời gian xử lý thực tế để xác định nguyên nhân.
-
+These inspection commands are the first step in operating Kafka. When lag rises or groups rebalance abnormally, combine CLI outputs with application logs, consumer metrics, and actual processing times to pinpoint the root cause.

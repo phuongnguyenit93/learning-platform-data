@@ -1,49 +1,49 @@
-# Giữ release bất biến và xác định quy tắc cập nhật snapshot trong Sonatype Nexus Repository
+# Keeping Releases Immutable and Defining Snapshot Update Rules in Sonatype Nexus Repository
 
-## 1. Mục tiêu: phát hành có thể tái lập, thử nghiệm có thể cập nhật
+## 1. Goal: Reproducible Releases, Updatable Testing Builds
 
-Trong chuỗi build và phát hành, **Sonatype Nexus Repository** nhận artifact do CI/CD publish vào hosted repository, phân phối chúng cho developer hoặc môi trường triển khai, đồng thời có thể cung cấp dependency bên ngoài qua proxy và group repository. Đối với Maven, hai nhóm artifact quan trọng nhất có vòng đời khác nhau:
+In the build and release pipeline, **Sonatype Nexus Repository** receives artifacts published by CI/CD into hosted repositories, distributes them to developers or deployment environments, and can provide external dependencies through proxy and group repositories. For Maven, the two most important artifact classes have distinct lifecycles:
 
-- **Release** là phiên bản đã được phê duyệt để sử dụng ổn định, ví dụ `com.example:payment-api:2.4.0`. Cùng một tọa độ release phải luôn trỏ tới **cùng nội dung đã phát hành**; muốn sửa lỗi phải phát hành phiên bản mới.
-- **Snapshot** là phiên bản đang phát triển, ví dụ `com.example:payment-api:2.5.0-SNAPSHOT`. Tọa độ logic này có thể được publish nhiều lần để phản ánh các build mới; Maven thường sử dụng metadata để xác định bản snapshot timestamped tương ứng.
+- **Release** is a version approved for stable use, such as `com.example:payment-api:2.4.0`. The same release coordinates must always point to **the exact same published content**; fixing bugs requires releasing a new version.
+- **Snapshot** is an in-development version, such as `com.example:payment-api:2.5.0-SNAPSHOT`. These logical coordinates can be published repeatedly to reflect newer builds; Maven typically uses metadata to resolve the corresponding timestamped snapshot.
 
-Bài học **Quy trình xuất bản** tập trung vào cách thiết kế ranh giới này trong Nexus và trong pipeline, sao cho bản release không bị thay đổi âm thầm nhưng nhóm phát triển vẫn có thể cập nhật snapshot khi cần.
+This **Publishing Workflow** lesson focuses on designing this boundary in Nexus and in the pipeline so releases cannot be silently altered while development teams can still update snapshots as needed.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tọa độ release bất biến với tọa độ snapshot có thể thay đổi theo lần build.
-2. Cấu hình Maven hosted repository, **Version policy** và **Deployment policy** phù hợp trong Nexus.
-3. Viết cấu hình Maven `distributionManagement` và `settings.xml` để đưa release/snapshot tới đúng kho.
-4. Xác định quy tắc ai được publish, thời điểm được cập nhật snapshot và cách quản lý cache Maven.
-5. Thiết kế kiểm tra CI/CD, lưu bằng chứng checksum, giữ khả năng rollback và đặt chính sách retention.
-6. Chẩn đoán lỗi redeploy, 401/403, 400/409, metadata snapshot cũ hoặc mất artifact sau cleanup.
+1. Distinguish immutable release coordinates from snapshot coordinates that change across builds.
+2. Configure Maven hosted repositories, **Version policy**, and **Deployment policy** appropriately in Nexus.
+3. Write Maven `distributionManagement` and `settings.xml` configurations to route releases/snapshots to the right repositories.
+4. Define rules for who can publish, when snapshots can be updated, and how to manage Maven caches.
+5. Design CI/CD checks, store checksum evidence, preserve rollback capability, and set retention policies.
+6. Diagnose redeploy errors, 401/403, 400/409, stale snapshot metadata, or artifacts missing after cleanup.
 
-> **Phạm vi và giả định:** Các ví dụ lấy Maven 2 hosted repository trên Nexus Repository 3 với tên `maven-releases` và `maven-snapshots`. URL `https://nexus.example.org`, tên nhóm và phiên bản chỉ là minh họa. Tên lựa chọn UI, mã lỗi, cơ chế giữ/xóa nội dung và khả năng của từng format thay đổi theo phiên bản/edition Nexus; cần đối chiếu hệ thống thực tế khi triển khai.
+> **Scope and assumptions:** Examples use Maven 2 hosted repositories on Nexus Repository 3 named `maven-releases` and `maven-snapshots`. The URL `https://nexus.example.org`, group names, and versions are illustrative only. UI option names, error codes, retention/deletion mechanics, and per-format capabilities vary by Nexus version/edition; verify against your actual system when deploying.
 
-## 2. Release bất biến khác snapshot cập nhật được như thế nào?
+## 2. How Do Immutable Releases Differ from Updatable Snapshots?
 
-| Tiêu chí | Release | Snapshot |
+| Criterion | Release | Snapshot |
 | --- | --- | --- |
-| Tọa độ ví dụ | `com.example:payment-api:2.4.0` | `com.example:payment-api:2.5.0-SNAPSHOT` |
-| Mục đích | Mốc phát hành đã duyệt, có thể truy vết và rollback | Chia sẻ kết quả build đang phát triển |
-| Hành vi mong muốn | Cùng version không bị publish lại với byte khác | Nhiều lần publish trong vòng đời phát triển |
-| Repository khuyến nghị | Maven hosted `maven-releases` | Maven hosted `maven-snapshots` |
+| Example coordinates | `com.example:payment-api:2.4.0` | `com.example:payment-api:2.5.0-SNAPSHOT` |
+| Purpose | Approved release milestone, traceable and rollback-ready | Share in-development build outputs |
+| Desired behavior | Same version is never republished with different bytes | Multiple publishes throughout the development lifecycle |
+| Recommended repository | Maven hosted `maven-releases` | Maven hosted `maven-snapshots` |
 | Version policy | **Release** | **Snapshot** |
-| Deployment policy thường dùng | **Disable redeploy** | **Allow redeploy** để cập nhật metadata/asset khi cần |
-| Quyền CI | Chỉ job phát hành được ủy quyền | Job snapshot được ủy quyền, giới hạn branch/project |
-| Consumer | Pin version cụ thể, kiểm tra checksum | Có thể thấy build mới theo update policy/metadata |
-| Retention | Giữ theo chính sách phát hành, rollback và tuân thủ | Dọn bản thử cũ theo thời gian/số bản, trừ bản cần điều tra |
-| Sử dụng trong production | Phù hợp sau khi phê duyệt | Thường không phù hợp làm mốc triển khai dài hạn |
+| Typical deployment policy | **Disable redeploy** | **Allow redeploy** to update metadata/assets when needed |
+| CI permissions | Authorized release jobs only | Authorized snapshot jobs, scoped by branch/project |
+| Consumer | Pins specific version, verifies checksum | Can pick up new builds per update policy/metadata |
+| Retention | Retained per release, rollback, and compliance policies | Clean up old trial builds by age/count, except builds under investigation |
+| Production usage | Suitable after approval | Generally unsuitable as a long-term deployment target |
 
-**Bất biến (immutability)** nghĩa là một artifact đã phát hành với cùng danh tính không bị thay byte âm thầm. Đây là **yêu cầu về quy trình và quyền**, không chỉ là một nhãn `RELEASE` trên tên tệp. Nếu người quản trị có quyền xóa rồi upload lại artifact, nếu blob store bị sửa thủ công, hoặc nếu client resolve sai repository, kết quả vẫn có thể khác dự kiến.
+**Immutability** means an artifact published under the same identity does not have its bytes silently altered. This is a **process and permissions requirement**, not just a `RELEASE` label on a filename. If an administrator has rights to delete and re-upload an artifact, if the blob store is manually modified, or if clients resolve from the wrong repository, results can still diverge from expectations.
 
-Vì vậy, muốn giữ release bất biến phải có **nhiều lớp bảo vệ**: deployment policy ở repository, RBAC/credential CI, quy trình duyệt phát hành, bằng chứng build, checksum và backup/giám sát. Trong khi đó, snapshot phải được cập nhật **có quy tắc**, không phải cho phép mọi người ghi đè tùy ý.
+Therefore, keeping releases immutable requires **defense in depth**: repository deployment policies, CI RBAC/credentials, release approval workflows, build evidence, checksums, and backup/monitoring. Meanwhile, snapshots must be updated **under clear rules**, not by allowing everyone to overwrite arbitrarily.
 
-## 3. Hai loại định danh: Maven coordinates và byte artifact
+## 3. Two Identifier Types: Maven Coordinates and Artifact Bytes
 
-### 3.1. Release: danh tính cố định cho một bộ artifact
+### 3.1. Release: Fixed Identity for an Artifact Set
 
-Một release Maven thường bao gồm một component logic với nhiều asset:
+A Maven release usually consists of one logical component with multiple assets:
 
 ```text
 Repository: maven-releases
@@ -52,26 +52,26 @@ Component:  com.example:payment-api:2.4.0
 Assets:
   com/example/payment-api/2.4.0/payment-api-2.4.0.pom
   com/example/payment-api/2.4.0/payment-api-2.4.0.jar
-  com/example/payment-api/2.4.0/payment-api-2.4.0-sources.jar  (nếu publish)
+  com/example/payment-api/2.4.0/payment-api-2.4.0-sources.jar  (if published)
 ```
 
-Trong một lần phát hành chuẩn, mỗi asset có path và checksum riêng. Nếu `payment-api-2.4.0.jar` ở buổi sáng khác byte so với buổi chiều, dù Maven coordinates không đổi, khả năng tái lập và truy vết bản release bị phá vỡ.
+In a proper release, each asset has its own path and checksum. If `payment-api-2.4.0.jar` in the morning has different bytes than in the afternoon—even with unchanged Maven coordinates—reproducibility and traceability of the release are broken.
 
-Lệnh `mvn deploy` có thể xuất nhiều asset (POM, JAR, sources, javadoc, signature khi cấu hình). Đừng đánh giá “release đã thành công” chỉ bằng một file JAR xuất hiện: cần xác nhận đủ asset mà consumer cần và checksum tương ứng.
+`mvn deploy` can output multiple assets (POM, JAR, sources, javadoc, signatures when configured). Do not judge "release succeeded" just because one JAR file appears: confirm all assets required by consumers and their corresponding checksums.
 
-### 3.2. Snapshot: tọa độ logic có thể trỏ sang bản timestamped mới
+### 3.2. Snapshot: Logical Coordinates Pointing to New Timestamped Builds
 
-Trong Maven, phiên bản `2.5.0-SNAPSHOT` là một **base version** đang phát triển. Khi Maven deploy snapshot theo cách timestamped thông dụng, Nexus nhận các asset có tên chứa thời gian và build number, ví dụ minh họa:
+In Maven, `2.5.0-SNAPSHOT` is an in-development **base version**. When Maven deploys snapshots using the common timestamped layout, Nexus receives assets with names containing timestamps and build numbers, as illustrated below:
 
 ```text
 Repository: maven-snapshots
 Logical version: 2.5.0-SNAPSHOT
 
-Lần publish A:
+Publish A:
   payment-api-2.5.0-20261130.083000-1.pom
   payment-api-2.5.0-20261130.083000-1.jar
 
-Lần publish B:
+Publish B:
   payment-api-2.5.0-20261130.101500-2.pom
   payment-api-2.5.0-20261130.101500-2.jar
 
@@ -79,35 +79,35 @@ Metadata:
   .../2.5.0-SNAPSHOT/maven-metadata.xml
 ```
 
-Các timestamp/build number phía trên **chỉ minh họa**, không phải tên file đã được sinh bởi hệ thống cụ thể. Maven metadata có thể cho client biết timestamped snapshot hiện có và bản phù hợp với yêu cầu. Cùng tọa độ `2.5.0-SNAPSHOT` có thể resolve thành **byte khác nhau ở các thời điểm khác nhau**.
+The timestamps/build numbers above are **illustrative only**, not filenames generated by a specific system. Maven metadata tells clients which timestamped snapshots exist and which matches their request. The same `2.5.0-SNAPSHOT` coordinate can resolve to **different bytes at different times**.
 
-Như vậy cần phân biệt:
+Thus, distinguish:
 
-- **Bất biến của một bản build cụ thể:** timestamped artifact và checksum giúp xác định kết quả của một lần build. Điều này không có nghĩa Nexus không thể xóa hoặc sửa nội dung nếu quyền/chính sách cho phép.
-- **Tính động của alias snapshot:** `2.5.0-SNAPSHOT` có thể chuyển sang bản mới thông qua metadata. Đây là hành vi được mong đợi khi phát triển, không phù hợp để làm khóa truy vết production dài hạn.
+- **Immutability of a specific build:** timestamped artifacts and checksums identify the output of one build run. This does not mean Nexus cannot delete or modify content if permissions/policies allow.
+- **Dynamism of the snapshot alias:** `2.5.0-SNAPSHOT` can shift to a newer build via metadata. This is expected during development, and unsuitable as a long-term production traceability key.
 
-Một snapshot **không nên được coi như release chỉ vì build đã qua unit test**. Chỉ phiên bản release có quy trình duyệt, danh tính rõ và chính sách không redeploy mới đảm nhiệm vai trò đó.
+A snapshot **should not be treated as a release just because the build passed unit tests**. Only a release version with an approval workflow, clear identity, and a no-redeploy policy fulfills that role.
 
-### 3.3. Vì sao cả metadata cũng quan trọng?
+### 3.3. Why Metadata Matters Too
 
-`maven-metadata.xml` và các metadata liên quan giúp Maven tìm bản snapshot cần tải. Trong thực tế, một lần deploy snapshot có thể tạo **asset timestamped mới đồng thời cập nhật metadata ở cùng path**. Vì vậy repository snapshot thường cần **Allow redeploy** cho các thao tác cập nhật phù hợp, thay vì áp dụng máy móc policy của release.
+`maven-metadata.xml` and related metadata help Maven locate which snapshot to download. In practice, deploying a snapshot can create **new timestamped assets while updating metadata at the same path**. That is why snapshot repositories usually need **Allow redeploy** for legitimate update operations, rather than mechanically applying release policies.
 
-Không tự chỉnh `maven-metadata.xml` hoặc file blob trong Nexus để “ép” Maven chọn build mới. Hãy để Maven deploy plugin và Nexus quản lý đúng giao thức, rồi kiểm tra trạng thái repository, checksum và metadata bằng các API/UI được hỗ trợ.
+Never manually edit `maven-metadata.xml` or blob files in Nexus to "force" Maven to pick a new build. Let the Maven deploy plugin and Nexus manage the protocol properly, then verify repository state, checksums, and metadata via supported APIs/UI.
 
-## 4. Thiết kế repository và luồng phát hành
+## 4. Repository Design and Release Flow
 
-### 4.1. Hai Maven hosted repository với hai chính sách
+### 4.1. Two Maven Hosted Repositories with Two Policies
 
-Thiết kế điển hình:
+Typical design:
 
 ```mermaid
 flowchart TD
-    G["Git commit / tag"] --> CI["CI build + tests + kiểm tra chính sách"]
-    CI --> D{"Version có -SNAPSHOT?"}
-    D -- "Có" --> S["maven-snapshots (hosted)"]
-    D -- "Không" --> A["Release approval + tag đã bảo vệ"]
+    G["Git commit / tag"] --> CI["CI build + tests + policy checks"]
+    CI --> D{"Version has -SNAPSHOT?"}
+    D -- "Yes" --> S["maven-snapshots (hosted)"]
+    D -- "No" --> A["Release approval + protected tag"]
     A --> R["maven-releases (hosted)"]
-    S --> B[("Blob store / metadata Nexus")]
+    S --> B[("Nexus blob store / metadata")]
     R --> B
     DEV["Maven client / CI read"] --> GR["maven-public (group)"]
     GR --> R
@@ -116,64 +116,64 @@ flowchart TD
     P --> UP["Maven Central upstream"]
 ```
 
-Group `maven-public` ở đây là ví dụ **có chứa cả snapshot**. Trong thực tế, để hạn chế môi trường production vô tình tải snapshot, tổ chức có thể cấu hình **group release riêng** chỉ gồm các kho release và proxy được phê duyệt; developer/CI phát triển có group khác được đọc snapshot.
+The `maven-public` group here is an example **containing snapshots**. In practice, to prevent production environments from accidentally pulling snapshots, organizations can configure a **dedicated release group** containing only approved release and proxy repos, while developers/dev CI use another group authorized to read snapshots.
 
-**Hosted** là nơi nhận publish, **proxy** tải upstream, **group** là điểm đọc tổng hợp; không được publish release trực tiếp vào group hoặc proxy.
+**Hosted** receives publishes, **proxy** fetches upstream, and **group** is a unified read endpoint; never publish releases directly to a group or proxy.
 
-### 4.2. Cấu hình Maven 2 hosted trên Nexus
+### 4.2. Configuring Maven 2 Hosted in Nexus
 
-Trong UI quản trị Nexus Repository 3, vào khu vực **Administration → Repository → Repositories** rồi tạo repository **maven2 (hosted)** (tên mục có thể khác theo phiên bản).
+In the Nexus Repository 3 admin UI, navigate to **Administration → Repository → Repositories** and create a **maven2 (hosted)** repository (menu names may vary by version).
 
-Đối với `maven-releases`:
+For `maven-releases`:
 
-| Trường | Giá trị hướng tới |
+| Field | Target value |
 | --- | --- |
 | Name | `maven-releases` |
 | Format/type | Maven 2 hosted |
 | Version policy | **Release** |
 | Deployment policy | **Disable redeploy** |
-| Blob store | Blob store bền vững được phê duyệt |
-| Online | Enabled khi phục vụ publish/read |
-| Quyền publish | Chỉ release CI/service account được duyệt |
+| Blob store | Approved persistent blob store |
+| Online | Enabled when serving publish/read |
+| Publish permissions | Approved release CI/service accounts only |
 
-Đối với `maven-snapshots`:
+For `maven-snapshots`:
 
-| Trường | Giá trị hướng tới |
+| Field | Target value |
 | --- | --- |
 | Name | `maven-snapshots` |
 | Format/type | Maven 2 hosted |
 | Version policy | **Snapshot** |
-| Deployment policy | **Allow redeploy** trong luồng snapshot cần cập nhật |
-| Blob store | Blob store bền vững được phê duyệt |
-| Online | Enabled khi phục vụ publish/read |
-| Quyền publish | Chỉ snapshot CI/service account theo phạm vi |
-| Retention | Cleanup policy có kiểm soát, không giữ snapshot vô hạn |
+| Deployment policy | **Allow redeploy** in snapshot workflows requiring updates |
+| Blob store | Approved persistent blob store |
+| Online | Enabled when serving publish/read |
+| Publish permissions | Scoped snapshot CI/service accounts only |
+| Retention | Controlled cleanup policy; do not keep snapshots indefinitely |
 
-Tên policy thường gặp trong Nexus là **Allow redeploy**, **Disable redeploy**, và **Read-only**. Ý nghĩa tổng quát:
+Common Nexus policy names are **Allow redeploy**, **Disable redeploy**, and **Read-only**. General meaning:
 
-- **Allow redeploy:** cho phép ghi/cập nhật lại nội dung phù hợp với quyền và format. Không đồng nghĩa mọi thao tác trên repository đều được phép, vì còn cần quyền và validation.
-- **Disable redeploy:** ngăn upload ghi đè nội dung đã tồn tại theo cơ chế Nexus hỗ trợ. Đây là hàng rào quan trọng cho release.
-- **Read-only:** hạn chế publish vào repository, phù hợp với trường hợp cần đóng băng luồng ghi. Không phải chế độ mặc định cho pipeline snapshot đang hoạt động.
+- **Allow redeploy:** allows writing/updating content subject to permissions and format rules. Does not mean all repository actions are permitted, as permissions and validation still apply.
+- **Disable redeploy:** blocks uploads that overwrite existing content via Nexus-supported enforcement. This is a critical safeguard for releases.
+- **Read-only:** restricts publishing to the repository, suitable for freezing writes. Not the default mode for active snapshot pipelines.
 
-**Version policy không phải deployment policy.** “Release” quyết định loại version được chấp nhận trong Maven hosted, còn “Disable redeploy” giới hạn khả năng publish lại asset đã có. Chỉ chọn một trong hai không đủ đạt mục tiêu bất biến.
+**Version policy is not deployment policy.** "Release" determines which version types are accepted in a Maven hosted repo, whereas "Disable redeploy" restricts republishing existing assets. Picking only one is insufficient for immutability.
 
-### 4.3. Kiểm soát cả quyền xóa và quyền quản trị
+### 4.3. Controlling Delete and Admin Permissions Too
 
-“Disable redeploy” không nên được hiểu là không một ai có thể xóa component/asset hoặc thay đổi cấu hình bằng quyền quản trị cao. Do đó phải:
+"Disable redeploy" should not be assumed to prevent anyone from deleting components/assets or changing settings with high administrative privileges. Therefore, you must:
 
-- Tách **tài khoản đọc**, **snapshot publisher**, **release publisher** và **repository admin**.
-- Tránh cấp `delete`, `edit` hay quyền cấu hình repository rộng cho CI thông thường; chỉ cấp quyền thật sự cần theo format/hành động.
-- Hạn chế thay deployment policy hoặc xóa release qua quy trình thay đổi có duyệt, log và bằng chứng.
-- Không cấp `nx-all` hoặc tài khoản `admin` để khắc phục nhanh lỗi deploy.
-- Ghi nhận repository và blob store liên quan trong kế hoạch backup/restore.
+- Separate **read accounts**, **snapshot publishers**, **release publishers**, and **repository admins**.
+- Avoid granting `delete`, `edit`, or broad repository configuration permissions to regular CI jobs; grant only permissions genuinely needed per format/action.
+- Restrict changing deployment policies or deleting releases to an approved change process with logs and evidence.
+- Never grant `nx-all` or the `admin` account as a quick fix for deploy errors.
+- Include the repositories and their blob stores in backup/restore plans.
 
-Bên cạnh quyền ứng dụng, cần bảo vệ filesystem/object storage chứa blob để không ai tự ghi/xóa file ngoài cơ chế Nexus.
+Beyond application privileges, protect the filesystem/object storage holding blobs so no one can write/delete files outside Nexus mechanisms.
 
-## 5. Cấu hình Maven để publish đúng repository
+## 5. Configuring Maven to Publish to the Right Repository
 
-### 5.1. Tọa độ artifact trong POM
+### 5.1. Artifact Coordinates in the POM
 
-Với một Maven project:
+For a Maven project:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -187,13 +187,13 @@ Với một Maven project:
 </project>
 ```
 
-Khi chuyển sang phát hành, đổi version thành bản release mới, ví dụ `2.5.0`, theo quy trình quản lý phiên bản. Không sửa mã và build lại với `2.4.0` nếu tọa độ release đó đã được phát hành.
+When moving to release, update the version to a new release version, e.g., `2.5.0`, following your versioning process. Never modify code and rebuild under `2.4.0` if those release coordinates have already been published.
 
-Một số tổ chức dùng Maven Versions Plugin hoặc release automation để đặt version; pipeline vẫn phải kiểm tra version thực tế tại thời điểm publish, tránh bước deploy chạy với giá trị từ một POM phụ thuộc profile không đúng.
+Some organizations use the Maven Versions Plugin or release automation to set versions; the pipeline must still verify the effective version at publish time to avoid deploying with values from an unintended profile-dependent POM.
 
-### 5.2. Khai báo distributionManagement
+### 5.2. Declaring `distributionManagement`
 
-Trong POM (hoặc parent POM được tổ chức kiểm soát):
+In the POM (or an organization-controlled parent POM):
 
 ```xml
 <distributionManagement>
@@ -208,13 +208,13 @@ Trong POM (hoặc parent POM được tổ chức kiểm soát):
 </distributionManagement>
 ```
 
-Maven Deploy Plugin thường chọn `snapshotRepository` khi project version có hậu tố `-SNAPSHOT` và `repository` với release. Vì vậy một POM có hai endpoint rõ ràng giúp tránh CI vô tình upload snapshot vào release hosted.
+Maven Deploy Plugin normally selects `snapshotRepository` when the project version ends in `-SNAPSHOT` and `repository` for releases. Having both endpoints explicitly defined in the POM helps prevent CI from accidentally uploading snapshots into the release hosted repo.
 
-**Không thay `distributionManagement` bằng mirror:** mirror trong `settings.xml` định tuyến các repository dùng để **đọc/resolve**, còn `distributionManagement` khai báo **đích triển khai**. Một build có thể đọc từ Nexus group nhưng publish tới hosted khác với credential khác.
+**Do not replace `distributionManagement` with a mirror:** mirrors in `settings.xml` route repositories used for **reading/resolving**, whereas `distributionManagement` declares **deployment targets**. A build can read from a Nexus group while publishing to a separate hosted repo with different credentials.
 
-### 5.3. Credentials qua settings.xml
+### 5.3. Credentials via `settings.xml`
 
-Ví dụ `settings.xml` dành cho CI dùng Nexus group để đọc và service account tương ứng để deploy:
+Example `settings.xml` for CI using a Nexus group to read and dedicated service accounts to deploy:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -245,55 +245,55 @@ Ví dụ `settings.xml` dành cho CI dùng Nexus group để đọc và service 
 </settings>
 ```
 
-Ví dụ dùng biến môi trường trong Maven settings, phải được cấp từ secret manager và chỉ cho phép job cần quyền tương ứng nhận secret. **Không lưu cả ba nhóm credential trong mọi pipeline nếu job chỉ được phép đọc**; cấu hình thực tế nên tách settings/secret theo loại job. Không commit mật khẩu vào Git, không log toàn bộ settings đã nội suy, không dùng account admin làm service account.
+This example uses environment variables in Maven settings, which must be injected from a secret manager and provided only to jobs authorized for those permissions. **Do not store all three credential sets in every pipeline if a job only needs read access**; split settings/secrets by job type in production. Never commit passwords to Git, never log interpolated settings, and never use the admin account as a service account.
 
-ID trong `<server>` phải khớp ID mà Maven dùng: mirror ID cho **đọc**, `distributionManagement` ID cho **deploy**. Nếu gặp 401, kiểm tra ID trước khi mở rộng role.
+`<server>` IDs must match the IDs Maven uses: the mirror ID for **reading**, and `distributionManagement` IDs for **deploying**. On a 401, check ID matching before broadening roles.
 
-### 5.4. Lệnh build và deploy
+### 5.4. Build and Deploy Commands
 
-Trên project đã cấu hình Maven và có `settings.xml` tương ứng:
+On a configured Maven project with the appropriate `settings.xml`:
 
 ```bash
 mvn -B -ntp -s ci/settings.xml clean verify
 mvn -B -ntp -s ci/settings.xml deploy
 ```
 
-Đây là ví dụ tách hai bước để dễ quan sát; trong thực tế `mvn deploy` chạy các phase trước đó của Maven lifecycle theo packaging và plugin bindings. Nếu pipeline thực hiện `verify` ở job khác rồi chạy `deploy` riêng, phải bảo đảm artifact được publish đúng **output đã được kiểm thử**, không rebuild từ source/trạng thái khác mà không có kiểm soát.
+This example separates two steps for visibility; in practice `mvn deploy` runs preceding Maven lifecycle phases according to packaging and plugin bindings. If a pipeline runs `verify` in one job and `deploy` in a separate job, ensure it publishes the exact **tested output**, rather than rebuilding from uncontrolled source/state.
 
-Không dùng `-DskipTests` để “ép publish” chỉ vì build lỗi. Release phải qua test/security gates theo chính sách; snapshot cũng cần mức kiểm tra phù hợp với mục đích của môi trường sử dụng.
+Do not use `-DskipTests` to "force a publish" just because tests fail. Releases must pass test/security gates per policy; snapshots also need verification appropriate for their target environment.
 
-## 6. Quy trình CI/CD cho release bất biến
+## 6. CI/CD Workflow for Immutable Releases
 
-### 6.1. Mô hình công việc
+### 6.1. Workflow Model
 
-Một release đáng tin cậy thường có các bước:
+A reliable release typically includes:
 
-1. **Chọn nguồn:** lấy đúng commit, branch/tag được bảo vệ; không dùng workspace không xác định.
-2. **Kiểm tra version:** bản release không mang hậu tố `-SNAPSHOT`, thuộc chính sách version của tổ chức và chưa được publish ở đích.
-3. **Build và test:** chạy kiểm thử, quét/phân tích phù hợp; cố định dependency/plugin và môi trường build đủ để truy vết.
-4. **Duyệt phát hành:** kiểm tra changelog, quyền phê duyệt và release gate cần thiết.
-5. **Publish một lần:** CI dùng credential release chỉ trên job đã được phê duyệt, deploy vào hosted `maven-releases`.
-6. **Xác minh:** có đúng POM/JAR/asset đính kèm; tính hoặc đối chiếu checksum; tải artifact qua endpoint consumer thật.
-7. **Ghi provenance:** lưu version, Git commit SHA, pipeline run, thời gian, repository URL, checksum/signature hoặc SBOM khi áp dụng.
-8. **Bảo vệ và giám sát:** release không được ghi đè; cảnh báo nếu có thao tác cấu hình/xóa không hợp lệ.
+1. **Select source:** check out exact commit on a protected branch/tag; avoid indeterminate workspaces.
+2. **Validate version:** release version has no `-SNAPSHOT` suffix, conforms to organizational version policy, and has not been published at the target.
+3. **Build and test:** run tests and appropriate scans/analyses; pin dependencies/plugins and build environment sufficiently for traceability.
+4. **Release approval:** verify changelog, approver authorization, and required release gates.
+5. **Publish once:** CI uses release credentials only on an approved job, deploying to hosted `maven-releases`.
+6. **Verify:** confirm expected POM/JAR/attached assets; compute or compare checksums; download the artifact through a real consumer endpoint.
+7. **Record provenance:** save version, Git commit SHA, pipeline run, timestamp, repository URL, checksum/signature, or SBOM where applicable.
+8. **Protect and monitor:** ensure the release is not overwritten; alert on unauthorized config changes or deletions.
 
 ```mermaid
 flowchart TD
-    G["Protected Git tag / commit"] --> V["Kiểm tra version và release gate"]
+    G["Protected Git tag / commit"] --> V["Verify version and release gates"]
     V --> T["Build, tests, policy checks"]
-    T --> D{"Gates đạt?"}
-    D -- Không --> F["Dừng, không publish"]
-    D -- Có --> C["CI lấy release credential tối thiểu"]
+    T --> D{"Gates pass?"}
+    D -- No --> F["Stop, do not publish"]
+    D -- Yes --> C["CI fetches minimal release credentials"]
     C --> P["mvn deploy -> maven-releases hosted"]
-    P --> E{"Repository chấp nhận?"}
-    E -- Không --> X["Điều tra version trùng, policy, quyền"]
-    E -- Có --> K["Xác minh assets và checksum"]
-    K --> R["Ghi build provenance / cho phép triển khai"]
+    P --> E{"Repository accepts?"}
+    E -- No --> X["Investigate duplicate version, policy, permissions"]
+    E -- Yes --> K["Verify assets and checksum"]
+    K --> R["Record build provenance / allow deployment"]
 ```
 
-### 6.2. Kiểm tra version trước khi deploy
+### 6.2. Checking Version Before Deploy
 
-Ví dụ đoạn Bash dùng Maven Help Plugin để lấy version:
+Example Bash snippet using Maven Help Plugin to extract the version:
 
 ```bash
 set -eu
@@ -301,7 +301,7 @@ set -eu
 VERSION="$(mvn -q -DforceStdout help:evaluate -Dexpression=project.version)"
 case "$VERSION" in
   ""|*"SNAPSHOT"*)
-    echo "Release job yêu cầu version ổn định, không phải SNAPSHOT"
+    echo "Release job requires a stable version, not SNAPSHOT"
     exit 1
     ;;
 esac
@@ -309,60 +309,60 @@ esac
 printf 'Preparing release version: %s\n' "$VERSION"
 ```
 
-Đây là **một lớp kiểm tra sớm**, không thay thế chính sách bất biến ở Nexus. Trong pipeline thực tế, phải bảo đảm Maven project/module đúng và output version được parser xử lý đáng tin cậy, không bị lẫn log/plugin warning. Nên kiểm tra thêm release tag khớp version, commit được phê duyệt và trạng thái version đã phát hành.
+This is an **early check layer**, not a replacement for Nexus immutability policies. In real pipelines, ensure the right Maven project/module is targeted and version output is parsed reliably without log/plugin warnings mixed in. Also verify that the release tag matches the version, the commit is approved, and the version has not already been released.
 
-Có thể kiểm tra trước xem asset/version đã tồn tại qua API/HTTP được Nexus hỗ trợ, nhưng **kiểm tra trước không chống được race condition** nếu hai job cùng publish. Chính **Disable redeploy tại repository** là chốt bảo vệ cuối cùng; một job trùng version phải thất bại an toàn.
+You can pre-check whether an asset/version already exists via Nexus-supported API/HTTP, but **pre-checks do not prevent race conditions** if two jobs publish simultaneously. **Disable redeploy at the repository** is the final backstop; a duplicate-version job must fail safely.
 
-### 6.3. Nếu phát hiện lỗi sau khi release
+### 6.3. If a Defect Is Found After Release
 
-Không “sửa nóng” byte của `2.4.0`. Thay vào đó:
+Never "hotfix" the bytes of `2.4.0`. Instead:
 
-1. Triage lỗi, xác định release bị ảnh hưởng và phạm vi người dùng.
-2. Phát hành bản mới, ví dụ `2.4.1`, từ commit đã sửa và qua lại các bước kiểm tra.
-3. Cập nhật consumer hoặc deployment manifest để dùng bản mới (hoặc quay về version release trước đó nếu cần rollback).
-4. Ghi chú bản lỗi bị ngừng khuyến nghị, chặn promote nếu policy yêu cầu; **không tự xóa artifact phục vụ audit/forensics**.
-5. Nếu tổ chức bắt buộc gỡ bản release nguy hiểm, dùng quy trình quản trị có phê duyệt, ghi log và đánh giá tác động cache/rollback.
+1. Triage the bug, identifying affected releases and consumer scope.
+2. Release a new version, e.g., `2.4.1`, from a fixed commit passing through checks again.
+3. Update consumers or deployment manifests to use the new version (or revert to a prior release version if rollback is needed).
+4. Mark the defective version as deprecated/not recommended and block promotion if policy requires; **do not delete artifacts needed for audit/forensics**.
+5. If the organization must remove a dangerous release, follow an approved administrative process, log it, and assess cache/rollback impact.
 
-Điều này giữ ý nghĩa của một Maven coordinate: người dùng đã tải `2.4.0` hôm qua và hôm nay không nhận hai sản phẩm khác nhau mang cùng tên.
+This preserves the meaning of a Maven coordinate: someone downloading `2.4.0` yesterday and today will not receive two different artifacts with the same name.
 
-## 7. Quy tắc cập nhật snapshot trong CI/CD
+## 7. Snapshot Update Rules in CI/CD
 
-### 7.1. Thế nào là một quy tắc snapshot tốt?
+### 7.1. What Makes a Good Snapshot Rule?
 
-Snapshot phục vụ nhóm phát triển, nhưng vẫn cần quy định:
+Snapshots serve development teams, yet still require governance:
 
-| Chính sách | Ví dụ hướng triển khai |
+| Policy | Implementation example |
 | --- | --- |
-| Nguồn được publish | Chỉ branch nội bộ đã được tin cậy, hoặc nhánh tích hợp được chỉ định |
-| Đích publish | `maven-snapshots`, không dùng `maven-releases` |
-| Quyền | Service account snapshot, không có quyền release/admin |
-| Tọa độ version | `2.5.0-SNAPSHOT` hoặc qualifier snapshot theo branch khi cần tránh xung đột |
-| Tần suất | Mỗi merge vào nhánh tích hợp, hoặc các mốc đã định; tránh mọi thao tác thử cục bộ |
-| Điều kiện | Build/tests tối thiểu đạt; không publish artifact chưa kiểm chứng |
-| Truy vết | Log commit SHA, CI run, timestamped artifact, checksum |
-| Consumer | Chỉ nhóm/môi trường chấp nhận cập nhật động |
-| Lưu giữ | Dọn build cũ theo thời gian/số bản, chừa cửa sổ điều tra và dependency test |
-| Quản lý sự cố | Có thể pin bản timestamped hoặc build ID khi điều tra; không dùng alias snapshot làm mốc production |
+| Allowed publish source | Trusted internal branches only, or designated integration branch |
+| Publish target | `maven-snapshots`, never `maven-releases` |
+| Permissions | Snapshot service account, with no release/admin rights |
+| Version coordinates | `2.5.0-SNAPSHOT` or branch-qualified snapshot when avoiding collisions |
+| Frequency | On merge to integration branch, or scheduled milestones; avoid ad-hoc local pushes |
+| Conditions | Minimum build/tests pass; do not publish unverified artifacts |
+| Traceability | Log commit SHA, CI run, timestamped artifact, checksum |
+| Consumers | Only teams/environments accepting dynamic updates |
+| Retention | Clean up old builds by age/count, leaving a window for debugging and dependency tests |
+| Incident handling | Pin timestamped version or build ID during investigation; never use snapshot alias as a production baseline |
 
-Số ngày giữ snapshot không có một giá trị đúng cho mọi hệ thống. Ví dụ **14–30 ngày** là giả định để thảo luận trong lab, **không phải khuyến nghị mặc định của Sonatype**; tổ chức phải tính dựa trên số CI runs, dung lượng, thời gian điều tra, độ dài nhánh và khả năng tái tạo.
+There is no single right number of snapshot retention days for every system. For example, **14–30 days** is an assumption for lab discussion, **not a Sonatype default recommendation**; organizations must calculate based on CI run volume, storage capacity, investigation windows, branch lifetime, and rebuildability.
 
-### 7.2. Snapshot không có nghĩa ai cũng được ghi đè
+### 7.2. Snapshot Does Not Mean Everyone Can Overwrite
 
-Một snapshot hosted có **Allow redeploy** phục vụ metadata và vòng đời phát triển, nhưng cần **giới hạn publisher và nguồn**. Nếu mọi branch đều deploy `2.5.0-SNAPSHOT` vào cùng repository, các build có thể xen kẽ, metadata trỏ tới lần khác dự kiến hoặc consumer khó biết bản nào đã được test.
+A snapshot hosted repo has **Allow redeploy** to support metadata and development lifecycles, yet **publishers and sources must still be restricted**. If every branch deploys `2.5.0-SNAPSHOT` into the same repository, builds can interleave, metadata can point to unexpected runs, or consumers cannot tell which build was tested.
 
-Các phương án giảm xung đột:
+Ways to reduce collisions:
 
-- Publish snapshot chung từ **một nhánh tích hợp** sau khi merge/kiểm thử.
-- Với nhánh cần dùng chung artifact, dùng version qualifier riêng, ví dụ `2.5.0-feature-payments-SNAPSHOT`, bảo đảm chuỗi version hợp lệ theo Maven và naming rule của tổ chức.
-- Không cấp secret snapshot publish cho pull request không tin cậy hoặc fork ngoài; tách job build/test khỏi job publish.
-- Chặn nhiều publisher đồng thời cho cùng tọa độ khi có yêu cầu; hoặc dùng hàng đợi/lock theo repository/component trong pipeline.
-- Ghi timestamped version, SHA-256 và build ID khi downstream cần reproducibility.
+- Publish shared snapshots from **a single integration branch** after merge/testing.
+- For branches needing shared artifacts, use distinct version qualifiers, e.g., `2.5.0-feature-payments-SNAPSHOT`, ensuring valid Maven version syntax and compliance with organizational naming rules.
+- Do not grant snapshot publish secrets to untrusted pull requests or external forks; separate build/test jobs from publish jobs.
+- Block concurrent publishers for the same coordinates when needed; or use per-repository/component queues/locks in the pipeline.
+- Record timestamped version, SHA-256, and build ID when downstream consumers need reproducibility.
 
-Không dùng version snapshot cho hợp đồng artifact lâu dài giữa các đội nếu consumer không có chiến lược pin hoặc xác minh phiên bản thực đã được kiểm thử.
+Do not use snapshot versions for long-lived inter-team artifact contracts unless consumers have a strategy to pin or verify the exact tested build.
 
-### 7.3. Ví dụ snapshot job
+### 7.3. Snapshot Job Example
 
-Giả sử POM có version `2.5.0-SNAPSHOT`, CI đã cấp tài khoản snapshot phù hợp và URL `distributionManagement.snapshotRepository` chính xác:
+Assuming the POM has version `2.5.0-SNAPSHOT`, CI provides an appropriate snapshot account, and `distributionManagement.snapshotRepository` URL is correct:
 
 ```bash
 set -eu
@@ -370,23 +370,23 @@ set -eu
 VERSION="$(mvn -q -DforceStdout help:evaluate -Dexpression=project.version)"
 case "$VERSION" in
   *-SNAPSHOT) echo "Publishing snapshot: $VERSION" ;;
-  *) echo "Snapshot job chỉ nhận version -SNAPSHOT"; exit 1 ;;
+  *) echo "Snapshot job accepts -SNAPSHOT versions only"; exit 1 ;;
 esac
 
 mvn -B -ntp -s ci/settings-snapshot.xml clean deploy
 ```
 
-Hệ thống cần kiểm tra Maven version đọc được, loại branch, mức độ tin cậy của nguồn và điều kiện build thực tế. Lệnh chỉ minh họa phần routing và lifecycle; secret không được in ra log và job chỉ có quyền phù hợp với `maven-snapshots`.
+The system must verify the read Maven version, branch type, source trustworthiness, and actual build conditions. The commands illustrate routing and lifecycle only; secrets must not be printed in logs, and the job must only hold permissions scoped to `maven-snapshots`.
 
-### 7.4. Snapshot timestamped có thay thế release không?
+### 7.4. Do Timestamped Snapshots Replace Releases?
 
-Không. Timestamped snapshot giúp truy vết **một lần publish**, nhưng repository có thể cleanup bản cũ, phụ thuộc metadata và chính sách lưu giữ khác release. Một môi trường cần khôi phục sau nhiều tháng nên tham chiếu **release bất biến** hoặc một artifact đã được tổ chức lưu giữ/bảo vệ theo chính sách, chứ không dựa vào alias snapshot mới nhất.
+No. Timestamped snapshots help trace **a single publish**, but the repository can clean up old builds, and they depend on metadata and different retention policies than releases. An environment needing recovery months later should reference an **immutable release** or an artifact preserved/protected under policy, not the latest snapshot alias.
 
-## 8. Consumer thấy snapshot mới khi nào? Maven cache và updatePolicy
+## 8. When Do Consumers See New Snapshots? Maven Cache and `updatePolicy`
 
-### 8.1. Maven dùng metadata, không nhất thiết tải mới ở mọi build
+### 8.1. Maven Uses Metadata and Does Not Necessarily Re-Download on Every Build
 
-Khi consumer khai báo:
+When a consumer declares:
 
 ```xml
 <dependency>
@@ -396,9 +396,9 @@ Khi consumer khai báo:
 </dependency>
 ```
 
-Maven có thể dùng local repository `~/.m2/repository` và metadata của repository đã cấu hình để quyết định có kiểm tra lại snapshot không. Trong một số trường hợp, dù CI đã publish bản snapshot mới, consumer vẫn dùng bản cũ do **update policy** hoặc local cache.
+Maven uses the local repository `~/.m2/repository` and configured repository metadata to decide whether to re-check snapshots. In some cases, even though CI published a new snapshot, consumers still use the old one due to **`updatePolicy`** or local caching.
 
-Một phần cấu hình repository với chính sách update snapshot có thể như sau:
+A partial repository configuration with a snapshot update policy might look like:
 
 ```xml
 <repositories>
@@ -414,63 +414,63 @@ Một phần cấu hình repository với chính sách update snapshot có thể
 </repositories>
 ```
 
-Cấu hình này là ví dụ **nếu Maven client thực sự sử dụng repository trực tiếp**. Nếu tổ chức dùng mirror/group trong `settings.xml`, phải xác nhận policy và repository được áp dụng hiệu lực tương ứng, thay vì chỉ nhìn vào POM.
+This configuration is an example **if the Maven client actually uses that repository directly**. If the organization uses mirrors/groups in `settings.xml`, verify the effective repository and policy applied rather than looking solely at the POM.
 
-Maven thường nhận các giá trị `always`, `daily`, `interval:X` (phút), `never` cho update policy. Lựa chọn nào phù hợp phụ thuộc mức độ cần nhận snapshot mới, tải CI và độ ổn định nguồn. Không đặt `always` cho mọi job nếu tổ chức không cần kiểm tra lại liên tục.
+Maven commonly accepts `always`, `daily`, `interval:X` (minutes), and `never` for `updatePolicy`. The right choice depends on how fast new snapshots are needed, CI load, and source stability. Do not set `always` on every job if continuous re-checking is unnecessary.
 
-### 8.2. Vai trò của mvn -U
+### 8.2. Role of `mvn -U`
 
-Lệnh:
+The command:
 
 ```bash
 mvn -B -ntp -U -s ci/settings.xml verify
 ```
 
-có thể yêu cầu Maven kiểm tra các bản snapshot cập nhật và các trường hợp metadata/download thất bại theo cơ chế Maven. Tuy nhiên **-U không bảo đảm artifact sẽ là bản mới nhất** nếu request đi qua Nexus group/proxy với cache chính sách khác, repository chưa đồng bộ metadata, quyền bị từ chối, hoặc snapshot chưa được publish thành công.
+forces Maven to check for updated snapshots and retry prior metadata/download failures per Maven rules. However, **`-U` does not guarantee the latest artifact** if requests traverse a Nexus group/proxy with other cache policies, repository metadata is out of sync, permissions are denied, or the snapshot publish never succeeded.
 
-Hai tầng cache cần phân biệt:
+Distinguish two cache layers:
 
-1. **Maven local cache:** trên máy developer/CI runner, có metadata và các artifact đã tải; Maven kiểm soát bằng update policy và flags như `-U`.
-2. **Nexus proxy cache:** có thể cache nội dung từ upstream bên ngoài theo TTL/negative cache; lệnh `-U` ở client **không tự xóa** negative cache ở Nexus.
+1. **Maven local cache:** on the developer machine/CI runner, holding metadata and downloaded artifacts; Maven controls it with update policies and flags like `-U`.
+2. **Nexus proxy cache:** can cache external upstream content based on TTL/negative caches; `-U` on the client **does not clear** negative caches on Nexus.
 
-Với snapshot do tổ chức publish trực tiếp vào **hosted repository**, không nên mặc định lỗi hiển thị bản cũ là do proxy cache. Hãy kiểm tra maven-metadata, group member, client settings và policy trước.
+For snapshots published directly by the organization into a **hosted repository**, do not assume stale results are caused by a proxy cache. Check `maven-metadata`, group members, client settings, and policies first.
 
-### 8.3. Quy trình chẩn đoán khi consumer không nhận snapshot mới
+### 8.3. Diagnostic Procedure When Consumers Do Not Receive New Snapshots
 
-1. Kiểm tra CI publish đã **thành công**, đúng version `-SNAPSHOT` và đúng hosted.
-2. Duyệt asset và `maven-metadata.xml` qua UI/API được Nexus hỗ trợ; xác định bản timestamped mới thực sự có.
-3. Kiểm tra URL Maven client dùng: group nào, hosted nào, policy snapshot có bật không?
-4. Xác minh `settings.xml`, mirror ID, profile và `help:effective-settings`/`help:effective-pom` nếu cần.
-5. Xem local Maven cache; thử ở một **local repo cô lập** thay vì xóa cache của các job khác.
-6. Dùng `-U` khi phù hợp rồi đối chiếu request/log; nếu qua proxy, kiểm tra metadata TTL và cache server.
-7. So sánh **checksum** artifact nhận được với build ID/timestamped artifact dự kiến.
+1. Verify CI publish **succeeded**, used the `-SNAPSHOT` version, and targeted the right hosted repo.
+2. Inspect assets and `maven-metadata.xml` via Nexus-supported UI/API; verify the new timestamped build actually exists.
+3. Check the URL the Maven client uses: which group, which hosted repo, and whether snapshot policy is enabled.
+4. Verify `settings.xml`, mirror IDs, profiles, and `help:effective-settings`/`help:effective-pom` if needed.
+5. Check the local Maven cache; test with an **isolated local repo** instead of wiping caches shared by other jobs.
+6. Use `-U` when appropriate and correlate requests/logs; if traversing a proxy, inspect metadata TTL and cache servers.
+7. Compare the received artifact's **checksum** against the expected build ID/timestamped artifact.
 
-Không sửa metadata trực tiếp trong blob store hoặc xóa hàng loạt proxy cache production chỉ để kiểm tra một snapshot.
+Never edit metadata directly in the blob store or bulk-clear production proxy caches just to check one snapshot.
 
-## 9. Xác minh release hoặc snapshot sau publish
+## 9. Verifying a Release or Snapshot After Publish
 
-### 9.1. Kiểm tra version và các asset kỳ vọng
+### 9.1. Verify Version and Expected Assets
 
-Một Maven component có thể chứa POM, JAR, sources, javadoc hoặc chữ ký. Sau publish:
+A Maven component may contain POM, JAR, sources, javadoc, or signatures. After publish:
 
-- Mở đúng hosted repository; xác nhận tọa độ `groupId:artifactId:version`.
-- Kiểm tra POM/JAR cần thiết đã có; không suy từ việc thấy một component là mọi asset đầy đủ.
-- Lấy `downloadUrl` và checksum bằng giao diện/API Nexus được phiên bản hỗ trợ.
-- Thử tải với service account **chỉ có quyền read**, tức cùng kiểu credential mà consumer dùng.
-- Ghi lại Git SHA, CI run và digest/hash ở hệ thống release.
+- Open the target hosted repository; verify coordinates `groupId:artifactId:version`.
+- Check that required POM/JAR files exist; do not infer from seeing one component that all assets are complete.
+- Retrieve `downloadUrl` and checksum via the Nexus UI/API supported by your version.
+- Test downloading with a **read-only** service account—the same credential type consumers use.
+- Record Git SHA, CI run, and digest/hash in the release system.
 
-Khi cần xem qua REST API Nexus Repository 3, các endpoint danh sách thường dùng ở mức component/asset là:
+When inspecting via the Nexus Repository 3 REST API, common component/asset listing endpoints are:
 
 ```http
 GET /service/rest/v1/components?repository=maven-releases
 GET /service/rest/v1/assets?repository=maven-releases
 ```
 
-Đối với snapshot, thay tên repository tương ứng. Phản hồi có thể phân trang bằng `continuationToken`; tên trường JSON và cách biểu diễn theo format/version cần đối chiếu thực tế. Không đồng nhất component ID/asset ID của REST API với blob ID nội bộ.
+For snapshots, substitute the corresponding repository name. Responses may paginate with `continuationToken`; actual JSON field names and representations depend on format/version. Do not equate REST API component IDs/asset IDs with internal blob IDs.
 
-### 9.2. Thử tải lại bản release đã publish
+### 9.2. Re-Downloading the Published Release
 
-Ví dụ URL POM release:
+Example release POM URL:
 
 ```bash
 curl --fail --show-error --location \
@@ -478,57 +478,57 @@ curl --fail --show-error --location \
   'https://nexus.example.org/repository/maven-releases/com/example/payment-api/2.4.0/payment-api-2.4.0.pom'
 ```
 
-Nếu endpoint cần xác thực, sử dụng cách phù hợp để nhập credential an toàn (ví dụ `curl --user USERNAME` và nhập password khi có prompt), không đưa mật khẩu vào URL hoặc log. Tải lại POM/JAR để xác minh nội dung, kiểm tra checksum theo quy trình.
+If the endpoint requires authentication, supply credentials securely (e.g., `curl --user USERNAME` with password prompt), never putting passwords in URLs or logs. Download the POM/JAR to verify content and check checksums per procedure.
 
-Cần chú ý rằng **một lần HTTP 200 không chứng minh chính sách Disable redeploy đang hoạt động**. Chính sách bất biến phải được kiểm tra qua cấu hình và một phép thử được phép trong sandbox, không bằng cách cố tình upload đè lên release production.
+Note that **a single HTTP 200 does not prove `Disable redeploy` is active**. Immutability policy must be verified via configuration and an authorized test in a sandbox—not by intentionally attempting to overwrite a production release.
 
-### 9.3. Kiểm thử chặn redeploy an toàn
+### 9.3. Safely Testing Redeploy Blocking
 
-Trong một **Maven release hosted sandbox riêng** có policy tương đương production và asset thử không nhạy cảm:
+In a **dedicated Maven release hosted sandbox** with policies matching production and non-sensitive test assets:
 
-1. Publish version demo chưa tồn tại và xác minh thành công.
-2. Giữ nguyên version, thay nội dung build thử và cố publish lại bằng service account được cấp cho sandbox.
-3. Xác nhận Nexus **từ chối** ghi đè theo deployment policy; mã HTTP/lỗi chi tiết phụ thuộc version/plugin và server.
-4. Kiểm tra artifact tải về vẫn có checksum của lần publish đầu.
-5. Dọn dữ liệu thử theo quy trình sandbox, không tự đổi policy production.
+1. Publish a non-existent demo version and verify success.
+2. Keep the same version, alter the test build content, and attempt to republish using the sandbox service account.
+3. Confirm Nexus **rejects** the overwrite per deployment policy; exact HTTP code/error details depend on plugin/version and server.
+4. Verify the downloaded artifact still has the checksum from the first publish.
+5. Clean up test data per sandbox procedures; never alter production policies.
 
-Không dùng release thật hoặc endpoint do nhóm khác sở hữu để làm thử nghiệm phá hủy.
+Never use real releases or endpoints owned by other teams for destructive testing.
 
-## 10. Retention, cleanup và khả năng rollback
+## 10. Retention, Cleanup, and Rollback Capability
 
-### 10.1. Vì sao snapshot thường cần cleanup?
+### 10.1. Why Do Snapshots Usually Need Cleanup?
 
-Mỗi lần publish snapshot có thể sinh asset timestamped mới và cập nhật metadata. CI chạy liên tục trên nhiều branch sẽ làm tăng số component/asset và dung lượng blob store. Nếu giữ mọi snapshot không giới hạn, chi phí lưu trữ, backup và thời gian bảo trì có thể tăng nhanh.
+Each snapshot publish can create new timestamped assets and update metadata. Continuous CI across many branches grows component/asset counts and blob store usage. Keeping every snapshot indefinitely can rapidly inflate storage costs, backup sizes, and maintenance times.
 
-Thiết kế retention nên trả lời:
+Retention design should answer:
 
-- Các nhánh đang phát triển cần giữ bao nhiêu build gần nhất để điều tra?
-- Một build snapshot có đang được environment test, QA hoặc khách hàng thử nghiệm tham chiếu không?
-- Thời gian hoàn thành test end-to-end và cửa sổ rollback của nhóm phát triển là bao lâu?
-- Có yêu cầu pháp lý/kiểm toán hay incident cần giữ một bản cụ thể không?
-- Blob store có dung lượng dự phòng và task bảo trì/compaction phù hợp không?
+- How many recent builds do active branches need kept for investigation?
+- Is a snapshot build currently referenced by test environments, QA, or trial customers?
+- How long are end-to-end tests and the team's rollback window?
+- Are there legal/audit requirements or open incidents requiring a specific build to be kept?
+- Does the blob store have spare capacity and appropriate maintenance/compaction tasks?
 
-Nexus hỗ trợ các cơ chế cleanup policy/task tùy phiên bản và format. Cần kiểm tra **điều kiện chọn nội dung**, lịch task và tác động tới asset/version thực tế; không mặc định một cleanup rule sẽ giữ chính xác “3 bản gần nhất” nếu bản Nexus không có tiêu chí tương ứng.
+Nexus supports cleanup policies/tasks depending on version and format. Check **content selection criteria**, task schedules, and impact on real assets/versions; never assume a cleanup rule keeps exactly "the last 3 builds" unless your Nexus version explicitly provides that criterion.
 
-### 10.2. Release không đồng nghĩa không bao giờ có thể xóa
+### 10.2. Release Does Not Mean Never Deletable
 
-Release bất biến nghĩa là **không ghi đè cùng danh tính**, không nhất thiết toàn bộ release phải giữ vô hạn bất kể luật và ngân sách. Quyết định xóa một release cũ thuộc chính sách retention, audit, rollback, bảo mật và tuân thủ của tổ chức; không được quyết định ngẫu hứng từ nhu cầu giảm dung lượng.
+An immutable release means **not overwriting the same identity**, not necessarily keeping every release forever regardless of law or budget. Decisions to delete old releases belong to organizational retention, audit, rollback, security, and compliance policies—never ad-hoc impulses to free disk space.
 
-Nếu một release phải được giữ để rollback, pháp lý hoặc điều tra, cấu hình backup/retention phải bảo vệ đúng asset và metadata tương ứng. Nếu cần gỡ một bản bị phát hiện rủi ro, dùng quy trình quản trị có duyệt và lưu bằng chứng.
+If a release must be kept for rollback, legal, or investigation purposes, backup/retention settings must protect those exact assets and metadata. If a risky release must be removed, follow an approved administrative process and preserve evidence.
 
-### 10.3. Dung lượng blob store không giảm ngay
+### 10.3. Blob Store Usage Does Not Drop Immediately
 
-Xóa component/asset qua Nexus có thể tạo trạng thái xóa logic; giải phóng byte vật lý tùy backend, task bảo trì và chức năng compact. Không truy cập trực tiếp thư mục/bucket để xóa blob theo tên file Maven; việc đó có thể làm mất nhất quán giữa metadata và nội dung.
+Deleting components/assets through Nexus may perform a logical delete; reclaiming physical bytes depends on the backend, maintenance tasks, and compaction. Never access storage directories/buckets directly to delete blobs by Maven filename; doing so breaks consistency between metadata and content.
 
-Backup cũng phải **nhất quán giữa metadata/database và blob store**. Khôi phục chỉ một phía có thể khiến artifact xuất hiện trong danh sách nhưng không tải được, hoặc blob vẫn tồn tại mà metadata không còn tham chiếu. Hãy thử restore trên môi trường riêng, xác nhận checksum và luồng Maven resolve/deploy.
+Backups must also be **consistent between metadata/database and blob store**. Restoring only one side can leave artifacts listed in the UI but un-downloadable, or orphaned blobs without metadata references. Test restores in an isolated environment, verifying checksums and Maven resolve/deploy flows.
 
-## 11. Rollback và chứng minh đúng bản được triển khai
+## 11. Rollback and Proving the Exact Deployed Version
 
-### 11.1. Rollback release bằng cách đổi tham chiếu phiên bản
+### 11.1. Rolling Back Releases by Changing Version References
 
-Một ứng dụng đang dùng release `payment-api:2.4.1` gặp lỗi. Nếu release `2.4.0` vẫn còn và được phê duyệt, rollback có thể đổi dependency/deployment manifest sang `2.4.0`.
+An application running release `payment-api:2.4.1` hits a defect. If release `2.4.0` is still present and approved, rollback can switch the dependency/deployment manifest back to `2.4.0`.
 
-Với artifact Maven thông thường, ví dụ:
+For a typical Maven artifact, e.g.:
 
 ```xml
 <dependency>
@@ -538,127 +538,126 @@ Với artifact Maven thông thường, ví dụ:
 </dependency>
 ```
 
-Điều này khác hẳn việc **upload lại byte 2.4.0 vào tọa độ 2.4.1**. Tên version không đổi có thể trở thành chứng cứ lịch sử đáng tin nếu mỗi release bất biến.
+This is completely different from **re-uploading 2.4.0's bytes under coordinates 2.4.1**. Unchanged version names serve as reliable historical evidence when every release is immutable.
 
-Đối với rollback hệ thống đang chạy, còn cần xác định image, cấu hình, migration database và dependency ngoài Maven tương ứng. Bất biến Maven artifact là một điều kiện quan trọng, **không tự đảm bảo toàn bộ deployment có thể rollback**.
+For rolling back a running system, you must also identify the matching container image, configuration, database migrations, and non-Maven dependencies. Maven artifact immutability is a vital prerequisite, **not by itself a guarantee that an entire deployment can roll back cleanly**.
 
-### 11.2. Cần lưu những gì trong release record?
+### 11.2. What Should Be Stored in the Release Record?
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Maven coordinates | Danh tính gói phát hành |
-| Hosted repository URL | Nơi lưu và phân phối bản release |
-| Asset paths | Danh sách POM/JAR/sources/signature cần kiểm chứng |
-| SHA-256/checksum | So sánh byte artifact giữa build, publish và download |
-| Git commit SHA, Git tag | Nguồn code tạo bản release |
-| Pipeline ID / build run | Ai, khi nào và qua gates nào đã build/publish |
-| Toolchain và dependency info | Hỗ trợ phân tích khả năng tái lập |
-| Thời điểm duyệt/phát hành | Phục vụ quy trình audit |
-| Retention/backup location | Bảo đảm còn khả năng lấy lại artifact |
+| Maven coordinates | Identity of the released package |
+| Hosted repository URL | Where the release is stored and distributed |
+| Asset paths | List of POM/JAR/sources/signatures to verify |
+| SHA-256/checksum | Compare artifact bytes across build, publish, and download |
+| Git commit SHA, Git tag | Source code that produced the release |
+| Pipeline ID / build run | Who, when, and which gates built/published |
+| Toolchain and dependency info | Aids reproducibility analysis |
+| Approval/release timestamp | Supports audit processes |
+| Retention/backup location | Ensures the artifact remains retrievable |
 
-Không được thay checksum lưu trong hồ sơ phát hành chỉ để “khớp” byte mới được upload. Nếu checksum thay đổi ngoài chủ đích, cần dừng promote/deploy và điều tra.
+Never alter the checksum stored in the release record just to "match" newly uploaded bytes. If a checksum changes unexpectedly, halt promotion/deployment and investigate.
 
-## 12. Snapshot trong group và rủi ro trùng nguồn
+## 12. Snapshots in Groups and Source Collision Risks
 
-Một group Maven có thể chứa cả `maven-releases`, `maven-snapshots` và `maven-central-proxy`. Khi consumer tải gói, thứ tự member và chính sách có thể ảnh hưởng asset nào được trả về nếu **cùng một Maven coordinate** xuất hiện ở nhiều nơi.
+A Maven group may contain `maven-releases`, `maven-snapshots`, and `maven-central-proxy`. When consumers download packages, member order and policies can affect which asset is returned if **the same Maven coordinate** appears in multiple places.
 
-Các biện pháp:
+Safeguards:
 
-- Giữ namespace `groupId` nội bộ dưới quyền tổ chức; tránh trùng gói ngoài (dependency confusion).
-- Không publish release từ hai pipeline độc lập dùng cùng version.
-- Không publish bản `-SNAPSHOT` vào repository release do lựa chọn sai version policy.
-- Dùng group release-only cho consumer yêu cầu ổn định, group có snapshot chỉ cho môi trường phù hợp.
-- Kiểm tra version và checksum ở consumer/CI, thay vì phụ thuộc vào một thứ tự group member không được ghi lại.
-- Khi có proxy bên ngoài, phân biệt metadata cache của proxy với metadata snapshot hosted nội bộ.
+- Keep internal `groupId` namespaces under organizational control to prevent external collisions (dependency confusion).
+- Never publish releases from two independent pipelines using the same version.
+- Never publish `-SNAPSHOT` builds into a release repository due to a misconfigured version policy.
+- Use a release-only group for consumers requiring stability, and snapshot-enabled groups only for appropriate environments.
+- Validate version and checksum in consumers/CI rather than relying on undocumented group member ordering.
+- When an external proxy exists, distinguish proxy metadata caching from internal hosted snapshot metadata.
 
-Nếu group vô tình chứa hai bản release cùng coordinates nhưng nội dung khác nhau, đó là **sự cố nguồn artifact và tính toàn vẹn**, không chỉ là một cache miss.
+If a group accidentally contains two releases with identical coordinates but different content, that is an **artifact provenance and integrity incident**, not merely a cache miss.
 
-## 13. Đối chiếu Maven với npm và Docker registry
+## 13. Comparing Maven with npm and Docker Registry
 
-Nguyên tắc release bất biến cũng quan trọng với các format khác Nexus quản lý, nhưng **cách biểu diễn version và tính năng thực thi khác Maven**.
+Immutable release principles matter across other formats Nexus manages, though **version representation and enforcement features differ from Maven**.
 
-| Format | Danh tính người dùng thường thấy | Điểm cần chú ý |
+| Format | Identity consumers typically see | Key points to watch |
 | --- | --- | --- |
-| **Maven** | `groupId:artifactId:version` | `-SNAPSHOT` và metadata timestamped; hosted version/deployment policies |
-| **npm** | `@scope/name@version` hoặc dist-tag | Version package và dist-tag là hai khái niệm khác; dist-tag có thể chuyển trỏ theo luồng release |
-| **Docker/OCI** | Image `repo/name:tag` hoặc `repo/name@sha256:digest` | **Tag có thể bị trỏ lại** theo khả năng registry/chính sách; digest xác định nội dung manifest |
-| **Raw hoặc format khác** | File path/version tự đặt | Tính bất biến cần được thiết kế bằng quy ước, RBAC và khả năng backend |
+| **Maven** | `groupId:artifactId:version` | `-SNAPSHOT` and timestamped metadata; hosted version/deployment policies |
+| **npm** | `@scope/name@version` or dist-tag | Package version and dist-tag are distinct; dist-tags can be reassigned across releases |
+| **Docker/OCI** | Image `repo/name:tag` or `repo/name@sha256:digest` | **Tags can be repointed** depending on registry/policy; digest identifies manifest content |
+| **Raw or other formats** | Custom file paths/versions | Immutability must be designed via conventions, RBAC, and backend capabilities |
 
-Ví dụ Docker image tag `service:prod` không tương đương hoàn toàn Maven release version `2.4.0`: tag có thể thay đổi mục tiêu ở nhiều registry, còn manifest digest cung cấp tham chiếu nội dung. Với npm, không suy rằng mọi policy Maven `Disable redeploy` sẽ được áp dụng với ngữ nghĩa giống hệt cho npm tarball hay dist-tag. Phải kiểm tra Nexus version/format, quyền, API và quy trình publish của từng hệ sinh thái.
+For instance, Docker image tag `service:prod` is not strictly equivalent to Maven release version `2.4.0`: tags can change targets in many registries, whereas the manifest digest provides a content reference. With npm, do not assume every Maven `Disable redeploy` policy applies with identical semantics to npm tarballs or dist-tags. Verify Nexus version/format behavior, permissions, APIs, and publish workflows for each ecosystem.
 
-Một chiến lược chung là **bản phát hành đã phê duyệt phải có định danh và checksum/digest rõ**, còn các nhãn động như snapshot, npm dist-tag hoặc Docker channel/tag cần chính sách cập nhật và kiểm toán.
+A general strategy is that **approved releases must have clear identifiers and checksums/digests**, while dynamic labels like snapshots, npm dist-tags, or Docker channels/tags require update policies and auditing.
 
-## 14. Chẩn đoán các lỗi publish và update
+## 14. Diagnosing Publish and Update Failures
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra ưu tiên |
+| Symptom | Possible cause | Priority checks |
 | --- | --- | --- |
-| Deploy lại release bị từ chối | `Disable redeploy` hoạt động, tọa độ/asset đã tồn tại | Kiểm tra version trước đó, checksum, CI job trùng; **không mở Allow redeploy** để vượt lỗi |
-| Release version có `-SNAPSHOT` bị từ chối | Version policy Release của hosted | Kiểm tra POM/effective version, phân luồng tới snapshot hosted |
-| Snapshot deploy thất bại khi metadata cập nhật | Snapshot repo `Disable redeploy`, read-only hoặc quyền không phù hợp | Kiểm tra deployment policy và quyền được duyệt |
-| Publish trả 401 | Credential thiếu/sai hoặc `server id` không khớp `distributionManagement` | Maven settings, secret injection, realm, endpoint |
-| Publish trả 403 | Account thiếu privilege hoặc policy ngăn thao tác | Role hiệu lực, add/edit/deploy policy, branch gate |
-| Publish trả 400/409 hoặc lỗi conflict | Version, metadata, redeploy/policy hoặc request không hợp lệ | Đọc log Nexus/Maven để xác định nguyên nhân thật; mã HTTP phụ thuộc bản/đường đi |
-| CI báo thành công nhưng consumer không thấy snapshot mới | Metadata/cache, Maven updatePolicy, group member, sai endpoint | Kiểm tra asset timestamped, maven-metadata, `-U` và local repo cô lập |
-| Hai branch dùng cùng `x.y.z-SNAPSHOT` | Tọa độ bị nhiều job cập nhật, consumer khó xác định build | Đặt naming/branch isolation, giảm publisher và lưu build provenance |
-| Release tải được hôm qua nhưng nay checksum khác | Artifact bị thay ngoài ý muốn hoặc đọc nhầm nguồn/URL | Tạm dừng deploy, kiểm tra logs, permissions, group source và backup |
-| Snapshot cũ biến mất | Cleanup/retention đã xóa asset hoặc quyền/path thay đổi | Kiểm tra cleanup policy, task/log, nhu cầu giữ snapshot và backup |
-| Xóa nhiều snapshot nhưng disk chưa giảm | Blob store thu hồi dung lượng chưa hoàn tất | Xem compaction/maintenance, không xóa blob trực tiếp |
-| Maven verify tốt nhưng deploy vào group lỗi | Group là endpoint đọc, deploy target sai | Sửa `distributionManagement` sang hosted |
-| CI release xuất bản trước khi qua test gate | Pipeline tách job không kiểm tra artifact provenance | Chặn publish, ràng buộc commit/build ID, chỉ phát hành từ artifact đã kiểm thử |
+| Release redeploy rejected | `Disable redeploy` active; coordinates/assets exist | Check prior version, checksum, duplicate CI job; **never enable Allow redeploy** to bypass |
+| Release version with `-SNAPSHOT` rejected | Hosted Release version policy | Check POM/effective version; route to snapshot hosted |
+| Snapshot deploy fails updating metadata | Snapshot repo set to `Disable redeploy`, read-only, or wrong permissions | Check deployment policy and authorized roles |
+| Publish returns 401 | Missing/wrong credentials or `server id` mismatches `distributionManagement` | Maven settings, secret injection, realm, endpoint |
+| Publish returns 403 | Account lacks privilege or policy blocks action | Effective roles, add/edit/deploy policy, branch gate |
+| Publish returns 400/409 or conflict error | Invalid version, metadata, redeploy/policy, or malformed request | Read Nexus/Maven logs for true cause; HTTP codes vary by version/path |
+| CI reports success but consumer misses new snapshot | Metadata/cache, Maven `updatePolicy`, group member, wrong endpoint | Check timestamped assets, `maven-metadata`, `-U`, and isolated local repo |
+| Two branches share `x.y.z-SNAPSHOT` | Coordinates overwritten by multiple jobs; consumers unsure which build | Isolate naming/branches, limit publishers, record build provenance |
+| Release downloaded yesterday has different checksum today | Unintended artifact modification or reading wrong source/URL | Pause deploy, inspect logs, permissions, group sources, and backups |
+| Old snapshot disappeared | Cleanup/retention removed asset or permissions/path changed | Check cleanup policy, task/logs, retention needs, and backups |
+| Deleted many snapshots but disk hasn't shrunk | Blob store reclamation incomplete | Check compaction/maintenance; never delete blobs directly |
+| Maven verify passes, deploy to group fails | Group is a read endpoint; wrong deploy target | Point `distributionManagement` to hosted |
+| CI release published before passing test gate | Split-job pipeline did not verify artifact provenance | Block publish, bind commit/build ID, release only tested artifacts |
 
-Quy trình điều tra gợi ý: **POM version → Maven effective settings/distributionManagement → CI job và quyền → Nexus hosted/version/deployment policy → asset/metadata → blob store và cache của consumer**. Tránh sửa policy hoặc xóa dữ liệu trước khi phân loại lỗi.
+Suggested investigation order: **POM version → Maven effective settings/`distributionManagement` → CI job and permissions → Nexus hosted/version/deployment policy → assets/metadata → blob store and consumer cache**. Avoid changing policies or deleting data before classifying the error.
 
-## 15. Tình huống thực hành có đáp án
+## 15. Practice Scenarios with Answers
 
-**Tình huống A.** Job A đã publish `com.example:payment-api:2.4.0`. Job B chạy từ một commit khác nhưng dùng cùng version và Nexus trả lỗi redeploy.
+**Scenario A.** Job A published `com.example:payment-api:2.4.0`. Job B runs from a different commit using the same version and Nexus returns a redeploy error.
 
-**Đáp án:** Đây là hành vi mong muốn nếu `maven-releases` có `Disable redeploy`. Không bật Allow redeploy để “chạy cho xong”. Cần xác định vì sao hai commit dùng chung version, chọn version release mới và bảo vệ job/tag.
+**Answer:** This is expected behavior if `maven-releases` has `Disable redeploy`. Do not enable Allow redeploy just to "get it through." Determine why two commits shared a version, pick a new release version, and protect jobs/tags.
 
-**Tình huống B.** Repository `maven-snapshots` có Version policy Snapshot nhưng Deployment policy Disable redeploy. Lần snapshot thứ hai thất bại khi cần cập nhật metadata.
+**Scenario B.** Repository `maven-snapshots` has Version policy Snapshot but Deployment policy Disable redeploy. The second snapshot fails when updating metadata.
 
-**Đáp án:** Version policy chỉ cho phép loại version; deployment policy đang chặn một phần luồng ghi cập nhật. Kiểm tra yêu cầu snapshot và cân nhắc `Allow redeploy` cho hosted snapshot, kèm RBAC và kiểm soát CI.
+**Answer:** Version policy only permits the version type; deployment policy is blocking part of the update write flow. Review snapshot requirements and consider `Allow redeploy` for snapshot hosted, combined with RBAC and CI controls.
 
-**Tình huống C.** CI publish `2.5.0-SNAPSHOT` thành công hai lần, nhưng consumer vẫn nhận build cũ.
+**Scenario C.** CI publishes `2.5.0-SNAPSHOT` twice successfully, yet consumers still receive the old build.
 
-**Đáp án:** Kiểm tra timestamped assets, maven-metadata ở hosted, group membership, Maven local cache/updatePolicy và mirror. Thử `-U`/local repo cô lập khi phù hợp; không xóa cache server hàng loạt ngay.
+**Answer:** Check timestamped assets, `maven-metadata` on hosted, group membership, Maven local cache/`updatePolicy`, and mirrors. Test `-U`/isolated local repo as appropriate; do not bulk-wipe server caches right away.
 
-**Tình huống D.** Hai nhánh phát triển cùng publish `2.5.0-SNAPSHOT`. QA không biết build nào đã được test.
+**Scenario D.** Two feature branches both publish `2.5.0-SNAPSHOT`. QA cannot tell which build was tested.
 
-**Đáp án:** Xác lập một publisher cho snapshot chung hoặc dùng branch qualifier hợp lệ; lưu CI run, commit SHA, timestamped artifact/checksum tại thời điểm QA kiểm tra.
+**Answer:** Designate one publisher for shared snapshots or use valid branch qualifiers; record CI run, commit SHA, and timestamped artifact/checksum at QA test time.
 
-**Tình huống E.** Một deployment production tham chiếu `2.5.0-SNAPSHOT` trong nhiều tháng. Sau cleanup, bản cần rollback không còn.
+**Scenario E.** A production deployment referenced `2.5.0-SNAPSHOT` for months. After cleanup, the version needed for rollback is gone.
 
-**Đáp án:** Alias snapshot động và retention ngắn không phù hợp làm mốc production lâu dài. Dùng release đã phê duyệt, bất biến, được giữ theo chính sách; hoặc thiết kế bảo vệ đúng artifact theo yêu cầu đặc biệt.
+**Answer:** Dynamic snapshot aliases and short retention are unsuitable as long-term production baselines. Use approved, immutable releases retained per policy, or protect specific artifacts per special requirements.
 
-**Tình huống F.** Nhóm đề xuất đổi Docker tag `stable` và npm dist-tag `latest` giống như `2.4.0` Maven release bất biến.
+**Scenario F.** A team proposes treating Docker tag `stable` and npm dist-tag `latest` like an immutable Maven release `2.4.0`.
 
-**Đáp án:** Các nhãn động có semantics riêng và có thể thay đổi tham chiếu. Cần phân biệt **nhãn/channel** với artifact version/digest cố định, dùng chính sách ứng với từng format và lưu bằng chứng nguồn.
+**Answer:** Dynamic labels have distinct semantics and can change targets. Distinguish **labels/channels** from fixed artifact versions/digests, apply format-appropriate policies, and retain source evidence.
 
-**Tình huống G.** Một release lỗi bảo mật nghiêm trọng; nhóm muốn upload JAR đã sửa lại cùng Maven version để mọi consumer tự có bản vá.
+**Scenario G.** A release has a critical security bug; the team wants to upload a patched JAR under the same Maven version so all consumers pick up the patch automatically.
 
-**Đáp án:** Không ghi đè release. Cần tạo release version mới, thông báo lỗ hổng, kiểm soát dừng dùng bản cũ và triển khai version mới. Nếu phải thu hồi bản cũ, thực hiện theo quy trình bảo mật và audit.
+**Answer:** Never overwrite a release. Create a new release version, issue a vulnerability notice, stop usage of the old version, and roll out the new version. If the old version must be withdrawn, follow security and audit procedures.
 
-## 16. Checklist triển khai và nghiệm thu
+## 16. Implementation and Acceptance Checklist
 
-- [ ] Nexus có hai Maven hosted repository với **Version policy** Release/Snapshot phù hợp.
-- [ ] `maven-releases` có **Disable redeploy**; `maven-snapshots` có policy cho phép luồng update snapshot được phê duyệt.
-- [ ] CI release và snapshot dùng credential tách biệt; không dùng account admin hoặc role quá rộng.
-- [ ] `distributionManagement` trỏ đúng hosted; mirror đọc không bị nhầm với đích publish.
-- [ ] Release job có version gate, protected tag/commit, test/security approval và chống publish trùng.
-- [ ] Snapshot job giới hạn nguồn/branch, kiểm soát collision, lưu build ID và checksum.
-- [ ] Đã biết snapshot timestamped và maven-metadata ảnh hưởng cách Maven resolve `-SNAPSHOT`.
-- [ ] Quy tắc Maven updatePolicy và `-U` được hiểu đúng, không coi chúng là thao tác invalidate Nexus cache.
-- [ ] Release sau publish được xác minh đủ POM/JAR/asset; checksum được ghi cùng provenance.
-- [ ] Snapshot cleanup/retention có người phụ trách và không xóa những build đang được dùng để điều tra.
-- [ ] Release retention, backup và rollback có phương án thử khôi phục nhất quán metadata/blob store.
-- [ ] Mọi phép thử redeploy bị chặn được thực hiện ở sandbox, không tác động release production.
-- [ ] Có quy trình xử lý 401/403, version policy, redeploy conflict, snapshot cũ và blob store.
+- [ ] Nexus has two Maven hosted repositories with matching **Release/Snapshot Version policies**.
+- [ ] `maven-releases` uses **Disable redeploy**; `maven-snapshots` has a policy permitting approved snapshot updates.
+- [ ] Release and snapshot CI use separate credentials; no admin accounts or overly broad roles.
+- [ ] `distributionManagement` points to the right hosted repos; read mirrors are not confused with publish targets.
+- [ ] Release jobs enforce version gates, protected tags/commits, test/security approvals, and duplicate publish protection.
+- [ ] Snapshot jobs restrict sources/branches, manage collisions, and record build IDs and checksums.
+- [ ] Team understands how timestamped snapshots and `maven-metadata` affect Maven `-SNAPSHOT` resolution.
+- [ ] Maven `updatePolicy` and `-U` rules are properly understood and not mistaken for Nexus cache invalidation.
+- [ ] Post-publish releases are verified for complete POM/JAR/assets; checksums are recorded alongside provenance.
+- [ ] Snapshot cleanup/retention has an owner and does not delete builds needed for ongoing investigations.
+- [ ] Release retention, backup, and rollback have consistent metadata/blob store restore test plans.
+- [ ] Any blocked-redeploy tests are performed in a sandbox without affecting production releases.
+- [ ] Procedures exist for handling 401/403, version policy errors, redeploy conflicts, stale snapshots, and blob stores.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Release bất biến** nghĩa là một Maven version đã được công bố không bị thay byte âm thầm: Nexus hosted dùng **Version policy Release** cùng **Disable redeploy**, CI có release gate và quyền tối thiểu, còn mỗi bản phát hành được lưu checksum và nguồn build để tái lập, kiểm toán và rollback.
+**Immutable releases** mean a published Maven version cannot have its bytes silently changed: Nexus hosted uses **Version policy Release** with **Disable redeploy**, CI enforces release gates and least privilege, and every release records its checksum and build source for reproducibility, auditing, and rollback.
 
-**Snapshot có thể cập nhật** nghĩa là tọa độ `-SNAPSHOT` có thể chỉ tới các bản timestamped mới qua metadata, nên hosted snapshot thường dùng **Version policy Snapshot** và **Allow redeploy** kết hợp giới hạn publisher, branch, tần suất và retention. Maven consumer còn chịu ảnh hưởng từ local cache và update policy; vì vậy cần kiểm chứng bản timestamped thực, không chỉ nhìn alias snapshot.
+**Updatable snapshots** mean `-SNAPSHOT` coordinates can resolve to newer timestamped builds via metadata, so snapshot hosted repos typically use **Version policy Snapshot** and **Allow redeploy**, paired with limits on publishers, branches, frequency, and retention. Maven consumers are also affected by local caches and update policies; verify the actual timestamped build rather than relying solely on the snapshot alias.
 
-Khi phân biệt đúng hai vòng đời này, tổ chức có thể vận hành Nexus như nguồn artifact đáng tin cho Maven và mở rộng các nguyên tắc truy vết, bất biến, quyền và cập nhật nhãn động sang npm, Docker registry và các pipeline CI/CD khác.
-
+By cleanly separating these two lifecycles, an organization can operate Nexus as a reliable artifact source for Maven and extend traceability, immutability, access control, and dynamic-label rules to npm, Docker registries, and other CI/CD pipelines.

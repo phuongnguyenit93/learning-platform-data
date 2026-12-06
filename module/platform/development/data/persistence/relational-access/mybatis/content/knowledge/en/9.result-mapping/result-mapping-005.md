@@ -1,74 +1,74 @@
-# Xác định kiểu phần tử khi phương thức trả collection
+# Determining the Element Type When a Method Returns a Collection
 
-Trong MYBATIS, lập trình viên chủ động viết SQL và khai báo cách ánh xạ kết quả về Java. Khi một truy vấn trả nhiều dòng, phương thức Mapper thường trả `List<T>`, `Set<T>` hoặc một dạng collection khác. Điều quan trọng là phân biệt **kiểu của collection chứa kết quả** với **kiểu của từng phần tử mà MyBatis phải tạo từ dữ liệu SQL**.
+In MYBATIS, developers explicitly write SQL and declare how results map back to Java. When a query returns multiple rows, a Mapper method typically returns `List<T>`, `Set<T>`, or another collection type. It is essential to distinguish **the type of the collection holding the results** from **the type of each element MyBatis must construct from SQL data**.
 
-Bài học thuộc chương **Ánh xạ kết quả**, tập trung vào cách xác định kiểu phần tử trong chữ ký Mapper, `resultType`, `resultMap` và annotation. Nắm rõ hợp đồng này giúp dùng Mapper, SqlSession, truy vấn động và tích hợp Spring Boot nhất quán, đồng thời tránh những lỗi chỉ xuất hiện khi phía gọi lấy phần tử ra khỏi danh sách.
+This lesson belongs to the **Result Mapping** chapter and focuses on specifying element types in Mapper signatures, `resultType`, `resultMap`, and annotations. Mastering this contract keeps Mappers, `SqlSession`, dynamic queries, and Spring Boot integration consistent while preventing errors that only surface when callers pull elements out of a list.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `List<ProductSummary>` với `ProductSummary` trong cấu hình ánh xạ.
-- Chọn `resultType` là kiểu phần tử, không phải kiểu collection bao ngoài.
-- Dùng `resultMap` để khai báo một kiểu đối tượng rồi trả nhiều đối tượng qua Mapper.
-- Nhận biết sự khác nhau giữa danh sách DTO, danh sách giá trị đơn và danh sách Map.
-- Phân biệt collection kết quả của phương thức với thuộc tính collection bên trong một đối tượng.
-- Kiểm tra kiểu và dữ liệu của phần tử thay vì chỉ kiểm tra danh sách không rỗng.
+- Distinguish `List<ProductSummary>` from `ProductSummary` in mapping configuration.
+- Choose `resultType` as the element type, not the outer collection type.
+- Use `resultMap` to declare one object type and return multiple objects via the Mapper.
+- Recognize the differences among lists of DTOs, lists of scalars, and lists of Maps.
+- Distinguish a method's result collection from a collection property inside an object.
+- Verify element types and field data rather than only checking that a list is non-empty.
 
-## 2. Hai tầng kiểu trong một kết quả nhiều dòng
+## 2. Two Type Layers in a Multi-Row Result
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<ProductSummary> findByStatus(String status);
 ```
 
-Có hai tầng:
+There are two layers:
 
 ```text
 List<ProductSummary>
 |    |
-|    +-- Kiểu của mỗi phần tử: ProductSummary
-+------- Kiểu bao ngoài: List
+|    +-- Type of each element: ProductSummary
++------- Outer container type: List
 ```
 
-Luồng xử lý cơ bản:
+Basic processing flow:
 
 ```text
-Các dòng trong ResultSet
+Rows in ResultSet
         |
         v
-Ánh xạ từng dòng / kết quả theo cấu hình
+Map each row / result per configuration
         |
         v
 ProductSummary, ProductSummary, ProductSummary
         |
         v
-Tập kết quả trả cho phương thức Mapper
+Result collection returned for Mapper method
         |
         v
 List<ProductSummary>
 ```
 
-Với truy vấn phẳng trong bài học, mỗi dòng tương ứng một đối tượng. Với ánh xạ quan hệ lồng nhau, nhiều dòng SQL có thể được hợp nhất vào một đồ thị đối tượng; khi đó không thể suy ra số phần tử ngoài chỉ bằng số dòng SQL. Dù ở trường hợp nào, kiểu đối tượng được ánh xạ vẫn phải được xác định rõ.
+With the flat queries in this lesson, each row corresponds to one object. With nested relationship mapping, multiple SQL rows can be merged into one object graph; in that case, the outer element count cannot be deduced solely from the SQL row count. In either scenario, the mapped object type must still be clearly specified.
 
-Trong XML, khai báo thông thường là:
+In XML, the standard declaration is:
 
 ```xml
 resultType="com.example.product.ProductSummary"
 ```
 
-không phải:
+not:
 
 ```xml
 resultType="java.util.List"
 ```
 
-`resultType` trả lời “đối tượng kết quả có kiểu gì?”, không phải “phương thức dùng loại hộp chứa nào?”.
+`resultType` answers "what type is a mapped result object?", not "what container type does the method use?".
 
-## 3. Ví dụ hoàn chỉnh với List<DTO>
+## 3. Complete Example with `List<DTO>`
 
-### 3.1. Schema minh họa
+### 3.1. Illustrative schema
 
 ```sql
 CREATE TABLE product (
@@ -80,9 +80,9 @@ CREATE TABLE product (
 );
 ```
 
-Một màn hình danh sách chỉ cần id, mã sản phẩm, tên và giá. Không nhất thiết phải trả toàn bộ mô hình nghiệp vụ có nhiều thuộc tính khác.
+A list screen only needs id, SKU, name, and price. It does not necessarily have to return the entire domain model with many other properties.
 
-### 3.2. DTO phần tử
+### 3.2. Element DTO
 
 ```java
 package com.example.product;
@@ -142,9 +142,9 @@ public interface ProductMapper {
 }
 ```
 
-Generic `ProductSummary` cho phía gọi biết mỗi phần tử có kiểu gì. `@Param("status")` đặt tên rõ cho tham số SQL.
+The generic `ProductSummary` informs callers of each element's type. `@Param("status")` explicitly names the SQL parameter.
 
-### 3.4. Mapper XML dùng resultType
+### 3.4. Mapper XML using `resultType`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -169,11 +169,11 @@ Generic `ProductSummary` cho phía gọi biết mỗi phần tử có kiểu gì
 </mapper>
 ```
 
-`ProductSummary` là kiểu của một phần tử. Các nhãn `id`, `sku`, `name`, `price` phù hợp với thuộc tính Java để ánh xạ tự động theo cấu hình thông thường sử dụng nhãn cột.
+`ProductSummary` is the type of one element. The labels `id`, `sku`, `name`, and `price` align with Java properties for auto-mapping under typical configuration using column labels.
 
-MyBatis nhận biết đây là một phương thức trả nhiều kết quả qua kiểu trả về của Mapper. Không cần khai báo thêm một lớp `ListProductSummary` chỉ để chứa các dòng của truy vấn.
+MyBatis recognizes this as a multi-result method via the Mapper return type. There is no need to declare an extra `ListProductSummary` class just to hold query rows.
 
-### 3.5. Sử dụng kết quả
+### 3.5. Using the result
 
 ```java
 List<ProductSummary> products = mapper.findByStatus("ACTIVE");
@@ -183,11 +183,11 @@ for (ProductSummary product : products) {
 }
 ```
 
-Với truy vấn collection thông thường không có dòng phù hợp, kết quả là collection rỗng. Vòng lặp xử lý được trường hợp đó mà không cần dùng `null` làm dấu hiệu “không có phần tử”.
+With standard collection queries that find no matching rows, the result is an empty collection. The loop handles that case cleanly without using `null` to signal "no elements".
 
-## 4. resultMap cũng mô tả kiểu phần tử
+## 4. `resultMap` Also Describes the Element Type
 
-Nếu muốn khai báo tường minh quan hệ giữa tên cột và thuộc tính, thay phần `select` bằng một `resultMap`:
+If you want to declare column-to-property relationships explicitly, replace the `select` with a `resultMap`:
 
 ```xml
 <resultMap id="productSummaryMap"
@@ -211,38 +211,38 @@ Nếu muốn khai báo tường minh quan hệ giữa tên cột và thuộc tí
 </select>
 ```
 
-Đây là phương án thay thế cho statement cùng `id` ở ví dụ trước, không định nghĩa trùng cả hai.
+This is an alternative to the statement with the same `id` in the previous example; do not define both.
 
-Các tầng kiểu vẫn giữ nguyên:
+The type layers remain unchanged:
 
 ```text
 resultMap.type = ProductSummary
-Mapper trả về = List<ProductSummary>
+Mapper returns = List<ProductSummary>
 ```
 
-Không khai báo:
+Do not declare:
 
 ```xml
 <resultMap id="wrongMap" type="java.util.List">
-    <!-- Các thuộc tính id, sku, name không mô tả một List -->
+    <!-- Properties id, sku, name do not describe a List -->
 </resultMap>
 ```
 
-`type` của `resultMap` là đối tượng mà các khai báo `property` đang mô tả. Trong ví dụ này, đó là một sản phẩm tóm tắt, không phải danh sách sản phẩm.
+The `type` of `resultMap` is the object described by the `property` declarations. Here, that is a product summary, not a list of products.
 
-Một `resultMap` có thể được nhiều truy vấn tham chiếu nếu chúng trả cùng hình dạng dữ liệu. Mỗi phương thức có thể chọn một đối tượng hoặc nhiều đối tượng làm kiểu trả về, nhưng hợp đồng số dòng phải phù hợp với cách gọi.
+One `resultMap` can be referenced by multiple queries if they return the same data shape. Each method can choose a single object or multiple objects as its return type, provided the row multiplicity contract matches how it is called.
 
-## 5. Các kiểu phần tử thường gặp
+## 5. Common Element Types
 
-| Kết quả Java | Kiểu phần tử cần ánh xạ | Cấu hình điển hình |
+| Java result | Element type to map | Typical configuration |
 | --- | --- | --- |
-| `List<ProductSummary>` | `ProductSummary` | `resultType` DTO hoặc `resultMap` có `type` DTO |
+| `List<ProductSummary>` | `ProductSummary` | DTO `resultType` or `resultMap` with DTO `type` |
 | `List<Long>` | `Long` | `resultType="java.lang.Long"` |
 | `List<String>` | `String` | `resultType="java.lang.String"` |
-| `List<Map<String, Object>>` | Một Map biểu diễn một dòng | `resultType="java.util.Map"` |
-| `Set<ProductSummary>` | `ProductSummary` | Vẫn ánh xạ DTO; cần xét quy tắc tập hợp |
+| `List<Map<String, Object>>` | One Map representing one row | `resultType="java.util.Map"` |
+| `Set<ProductSummary>` | `ProductSummary` | Still maps DTO; must consider set semantics |
 
-### 5.1. Danh sách giá trị đơn
+### 5.1. List of scalar values
 
 Mapper:
 
@@ -261,9 +261,9 @@ XML:
 </select>
 ```
 
-Mỗi phần tử là một giá trị `Long`, không phải một `ProductSummary` chỉ có trường id.
+Each element is a `Long` value, not a `ProductSummary` with only its `id` field populated.
 
-Với `List<String>`, cũng nên viết một cột có ý nghĩa rõ ràng:
+With `List<String>`, also select one clearly intended column:
 
 ```xml
 <select id="findNamesByStatus" resultType="java.lang.String">
@@ -274,11 +274,11 @@ Với `List<String>`, cũng nên viết một cột có ý nghĩa rõ ràng:
 </select>
 ```
 
-Cần có phương thức `List<String> findNamesByStatus(...)` tương ứng khi sử dụng statement này.
+A matching `List<String> findNamesByStatus(...)` method is required when using this statement.
 
-Không chọn nhiều cột rồi kỳ vọng `resultType="java.lang.String"` tự ghép chúng thành một chuỗi hoặc tạo một DTO. Khi một phần tử cần nhiều thuộc tính, hãy định nghĩa kiểu phần tử phù hợp.
+Do not select multiple columns and expect `resultType="java.lang.String"` to concatenate them into one string or create a DTO. When an element needs multiple properties, define an appropriate element type.
 
-### 5.2. Danh sách Map, một Map cho một dòng
+### 5.2. List of Maps, one Map per row
 
 Mapper:
 
@@ -303,35 +303,35 @@ XML:
 </select>
 ```
 
-Kiểu bao ngoài là `List`. Mỗi phần tử là một `Map` chứa dữ liệu một dòng. Các khóa Map phụ thuộc nhãn cột và cách metadata được xử lý; kiểu giá trị phụ thuộc dữ liệu và driver, không phải mọi giá trị đều là `String`.
+The outer type is `List`. Each element is a `Map` holding one row's data. Map keys depend on column labels and how metadata is handled; value types depend on the data and driver—not every value is a `String`.
 
-Map có thể hữu ích với hình dạng dữ liệu linh hoạt, nhưng phía gọi phải truy cập bằng chuỗi và xử lý kiểu giá trị rõ ràng. DTO giúp kiểm tra tên thuộc tính và cách sử dụng dữ liệu tốt hơn ở thời điểm biên dịch.
+Maps can be helpful for flexible shapes, but callers must access fields via string keys and handle value types explicitly. DTOs provide better compile-time checking of property names and data usage.
 
-Một phép ép kiểu như:
+A cast like:
 
 ```java
 Long id = (Long) row.get("product_id");
 ```
 
-cần dựa vào hợp đồng đã kiểm chứng với driver, không chỉ dựa vào tên cột. Khi có yêu cầu kiểu dữ liệu ổn định trong nghiệp vụ, DTO với ánh xạ thích hợp thường rõ hơn.
+must rely on a contract verified with the driver, not just the column name. When business logic needs stable data types, a DTO with proper mapping is usually clearer.
 
-### 5.3. Set không tự giải quyết lỗi join
+### 5.3. `Set` does not automatically fix join bugs
 
-Với:
+For:
 
 ```java
 Set<ProductSummary> findDistinctProducts();
 ```
 
-kiểu phần tử vẫn là `ProductSummary`. Tuy nhiên, tính duy nhất của phần tử trong Set phụ thuộc `equals` và `hashCode` của đối tượng cùng loại tập hợp được tạo.
+the element type is still `ProductSummary`. However, element uniqueness inside a `Set` depends on the object's `equals` and `hashCode` as well as the instantiated collection type.
 
-JavaBean ví dụ chưa ghi đè `equals`/`hashCode`; hai instance khác nhau có cùng id không mặc nhiên được coi là cùng một sản phẩm theo ngữ nghĩa nghiệp vụ.
+The example JavaBean does not override `equals`/`hashCode`; two separate instances with the same `id` are not automatically considered the same product by domain semantics.
 
-Không đổi `List` thành `Set` để che việc truy vấn join trả lặp dòng. Cần xác định dữ liệu muốn lấy, viết SQL hoặc cấu hình ánh xạ quan hệ đúng, rồi chọn collection phù hợp. Nếu thứ tự có ý nghĩa, cũng không suy ra Set bất kỳ sẽ bảo toàn thứ tự SQL.
+Do not swap `List` for `Set` to hide a join query returning duplicate rows. Determine the data you want, write proper SQL or relationship mapping, and then pick an appropriate collection. If ordering matters, do not assume an arbitrary `Set` preserves SQL order.
 
-## 6. Map kết quả theo khóa khác với List<Map>
+## 6. Key-Indexed Result Map Differs from `List<Map>`
 
-Hai chữ ký sau không cùng ý nghĩa:
+The following two signatures do not mean the same thing:
 
 ```java
 List<Map<String, Object>> findRows();
@@ -341,9 +341,9 @@ List<Map<String, Object>> findRows();
 Map<Long, ProductSummary> findProductsById();
 ```
 
-Chữ ký thứ nhất trả nhiều Map, mỗi Map là một dòng. Chữ ký thứ hai muốn một Map ngoài cùng, có id làm khóa và đối tượng sản phẩm làm giá trị.
+The first signature returns multiple Maps, each representing a row. The second expects one outer Map with `id` as key and a product object as value.
 
-Với nhu cầu thứ hai, MyBatis hỗ trợ `@MapKey`:
+For the second need, MyBatis supports `@MapKey`:
 
 ```java
 import java.util.Map;
@@ -353,7 +353,7 @@ import org.apache.ibatis.annotations.MapKey;
 Map<Long, ProductSummary> findProductsById();
 ```
 
-XML vẫn ánh xạ phần tử thành DTO:
+XML still maps elements to the DTO:
 
 ```xml
 <select id="findProductsById" resultMap="productSummaryMap">
@@ -366,19 +366,19 @@ XML vẫn ánh xạ phần tử thành DTO:
 </select>
 ```
 
-Ở đây:
+Here:
 
-- `productSummaryMap` tạo từng `ProductSummary`.
-- `@MapKey("id")` chỉ thuộc tính dùng làm khóa của Map ngoài cùng.
-- Kiểu giá trị của Map là `ProductSummary`.
+- `productSummaryMap` constructs each `ProductSummary`.
+- `@MapKey("id")` specifies the property used as the key of the outer Map.
+- The Map's value type is `ProductSummary`.
 
-Đừng đổi `resultType` thành `java.util.Map` chỉ vì kiểu bao ngoài là Map. Điều đó sẽ mô tả một dạng phần tử khác.
+Do not change `resultType` to `java.util.Map` just because the outer type is `Map`. That would describe a different element shape.
 
-Khóa Map ngoài phải phù hợp với dữ liệu. Nếu nhiều kết quả có cùng giá trị khóa, Map không thể giữ độc lập mọi kết quả dưới cùng một khóa; cần thiết kế rõ trước khi dùng cấu trúc này.
+The outer Map key must fit the data. If multiple results share the same key value, a plain Map cannot hold all results independently under that key; design clearly before using this structure.
 
-## 7. Annotation và khả năng suy ra kiểu phần tử
+## 7. Annotations and Inferring the Element Type
 
-Với Mapper annotation và chữ ký generic cụ thể, MyBatis có thể xác định kiểu phần tử để ánh xạ kết quả:
+With annotated Mappers and concrete generic signatures, MyBatis can determine the element type for result mapping:
 
 ```java
 package com.example.product;
@@ -403,11 +403,11 @@ public interface ProductMapper {
 }
 ```
 
-Text block yêu cầu phiên bản Java hỗ trợ. Với phiên bản cũ hơn, chuyển SQL sang cách viết chuỗi tương ứng.
+Text blocks require a supporting Java version. For older versions, convert the SQL to standard string literals.
 
-Đây là phương án thay thế cho statement XML cùng phương thức. Nếu muốn tái sử dụng một `resultMap` đã định nghĩa, có thể tham chiếu bằng `@ResultMap` theo quy ước cấu hình của dự án.
+This is an alternative to an XML statement for the same method. To reuse an already-defined `resultMap`, you can reference it with `@ResultMap` according to project configuration conventions.
 
-Generic cụ thể như `List<ProductSummary>` giúp thể hiện kiểu phần tử. Những chữ ký raw type hoặc generic chưa được xác định làm hợp đồng kém rõ:
+Concrete generics such as `List<ProductSummary>` help express the element type. Raw types or unresolved generics make the contract unclear:
 
 ```java
 List findByStatus(String status);
@@ -417,19 +417,19 @@ List findByStatus(String status);
 List<Object> findByStatus(String status);
 ```
 
-Không dùng `Object` chỉ để tránh chọn mô hình dữ liệu. Nếu truy vấn trả một hình dạng ổn định, hãy công bố đúng kiểu phần tử.
+Do not use `Object` just to avoid choosing a data model. If a query returns a stable shape, publish the exact element type.
 
-Với Mapper kế thừa generic hoặc cấu trúc trừu tượng phức tạp, cần xác nhận kiểu được giải quyết đúng theo phiên bản và cấu hình đang dùng. Ghi rõ `resultMap`/`resultType` phù hợp trong XML là một cách giữ hợp đồng dễ đọc khi cần.
+With generic inherited Mappers or complex abstract hierarchies, verify that types resolve properly for the version and configuration in use. Explicitly specifying `resultMap`/`resultType` in XML is one way to keep the contract readable when needed.
 
-## 8. Vì sao generic Java không tự sửa cấu hình ánh xạ sai?
+## 8. Why Java Generics Do Not Fix Broken Mapping Config
 
-Giả sử interface khai báo:
+Suppose the interface declares:
 
 ```java
 List<ProductSummary> findByStatus(@Param("status") String status);
 ```
 
-nhưng XML lại dùng:
+while the XML uses:
 
 ```xml
 <select id="findByStatus" resultType="java.util.Map">
@@ -439,9 +439,9 @@ nhưng XML lại dùng:
 </select>
 ```
 
-Cấu hình đang yêu cầu tạo Map cho mỗi dòng, còn chữ ký công bố `ProductSummary`. Hai phía đã lệch nhau.
+The configuration asks to build a `Map` for each row, whereas the signature declares `ProductSummary`. The two sides conflict.
 
-Do generic Java được xóa phần lớn thông tin kiểu ở runtime, một đối tượng `List` có thể đi qua ranh giới gọi trước khi từng phần tử được ép về kiểu mà phía gọi kỳ vọng. Lỗi có thể xuất hiện khi duyệt danh sách:
+Because Java generics undergo type erasure at runtime, a `List` instance can cross the call boundary before individual elements are cast to what the caller expects. Errors may surface while iterating the list:
 
 ```java
 for (ProductSummary product : mapper.findByStatus("ACTIVE")) {
@@ -449,38 +449,38 @@ for (ProductSummary product : mapper.findByStatus("ACTIVE")) {
 }
 ```
 
-Không giải quyết bằng ép kiểu mạnh hơn hoặc bỏ cảnh báo biên dịch. Hãy làm cho kiểu phần tử do MyBatis tạo khớp kiểu mà Mapper công bố.
+Do not try to solve this with stronger casts or suppressing compiler warnings. Make the element type produced by MyBatis match the type declared by the Mapper.
 
-Tương tự, khai báo `resultType="java.util.List"` không yêu cầu MyBatis “trả nhiều DTO”. Nó đưa sai loại đối tượng vào vai trò phần tử và có thể gây lỗi khi khởi tạo hoặc ánh xạ.
+Similarly, declaring `resultType="java.util.List"` does not instruct MyBatis to "return multiple DTOs." It puts the wrong object class in the element role and can cause errors during instantiation or mapping.
 
-## 9. Collection kết quả và thuộc tính collection bên trong đối tượng
+## 9. Result Collections vs. Collection Properties Inside an Object
 
-Cần phân biệt hai bài toán:
+Distinguish two problems:
 
 ```java
 List<DepartmentView> findDepartments();
 ```
 
-và:
+and:
 
 ```java
 class DepartmentView {
     private Long id;
     private String name;
     private List<EmployeeView> employees;
-    // Getter/setter tương ứng
+    // Corresponding getters/setters
 }
 ```
 
-Ở đây có hai tầng collection mang ý nghĩa khác nhau:
+There are two collection layers with different meanings:
 
 ```text
-List<DepartmentView>                  ← collection kết quả của phương thức
+List<DepartmentView>                  ← method's result collection
     DepartmentView
-        employees: List<EmployeeView> ← collection thuộc tính bên trong
+        employees: List<EmployeeView> ← inner property collection
 ```
 
-Một `resultMap` quan hệ có thể thể hiện hai kiểu đối tượng:
+A relationship `resultMap` can describe both object types:
 
 ```xml
 <resultMap id="departmentMap"
@@ -498,64 +498,64 @@ Một `resultMap` quan hệ có thể thể hiện hai kiểu đối tượng:
 </resultMap>
 ```
 
-Ví dụ là phần mở rộng về hình dạng ánh xạ, giả định có các lớp Java và một truy vấn join trả đúng các nhãn cột đã khai báo.
+This example illustrates the mapping shape, assuming the Java classes exist and a join query returns the declared column labels.
 
-Đọc từng thuộc tính:
+Reading each attribute:
 
-| Cấu hình | Kiểu đang mô tả |
+| Configuration | Type being described |
 | --- | --- |
-| `resultMap type="DepartmentView"` | Đối tượng ngoài cùng được ánh xạ |
-| Mapper `List<DepartmentView>` | Tập các đối tượng ngoài cùng trả cho phía gọi |
-| `collection property="employees"` | Thuộc tính chứa nhiều phần tử trong mỗi phòng ban |
-| `ofType="EmployeeView"` | Kiểu của từng phần tử trong thuộc tính đó |
+| `resultMap type="DepartmentView"` | Outermost mapped object |
+| Mapper `List<DepartmentView>` | Collection of outermost objects returned to caller |
+| `collection property="employees"` | Property holding multiple elements inside each department |
+| `ofType="EmployeeView"` | Type of each element inside that property |
 
-Không dùng `ofType` ở `<select>` để khai báo kiểu phần tử của `List<DepartmentView>`. Đây là thuộc tính phục vụ cấu hình `<collection>` trong ánh xạ quan hệ.
+Do not use `ofType` on `<select>` to declare the element type of `List<DepartmentView>`. That attribute is for `<collection>` configuration in relationship mappings.
 
-Cũng không đặt `resultMap.type` là `List<DepartmentView>`; XML cần tên lớp/type alias của đối tượng ánh xạ, không phải cú pháp generic Java.
+Nor should `resultMap.type` be set to `List<DepartmentView>`; XML expects the class name or type alias of the mapped object, not Java generic syntax.
 
-## 10. Chọn kiểu theo hình dạng và số lượng kết quả
+## 10. Choosing Types by Result Shape and Multiplicity
 
-### 10.1. Một dòng khác với nhiều dòng
+### 10.1. One row differs from multiple rows
 
 ```java
 ProductSummary findById(Long id);
 ```
 
-công bố một sản phẩm. Trong cách gọi Mapper thông thường, truy vấn tương ứng không nên trả tùy ý nhiều sản phẩm; nhiều kết quả cho một phương thức chọn một đối tượng sẽ vi phạm kỳ vọng.
+declares one product. Under normal Mapper invocation, the corresponding query should not return arbitrarily many products; multiple results for a single-object method violate expectations.
 
 ```java
 List<ProductSummary> findByStatus(String status);
 ```
 
-công bố nhiều sản phẩm. Không có kết quả là danh sách rỗng, không phải một đối tượng có mọi trường `null`.
+declares multiple products. No results yields an empty list, not an object with all `null` fields.
 
-Tên `resultType` giống nhau không quyết định số lượng phần tử ngoài cùng. Nó xác định kiểu phần tử; chữ ký Mapper và cơ chế gọi quyết định cách nhận một hay nhiều kết quả.
+Having the same `resultType` name does not decide the outer multiplicity. It defines the element type; the Mapper signature and invocation mechanism determine whether one or multiple results are received.
 
-### 10.2. Đừng dùng List<List<T>> để thay một mô hình dữ liệu
+### 10.2. Do not use `List<List<T>>` as a substitute for a data model
 
-Nếu một màn hình cần nhóm sản phẩm theo danh mục, chỉ đổi chữ ký thành `List<List<ProductSummary>>` không khiến MyBatis tự hiểu cách nhóm. Cần một đối tượng nhóm có định danh rõ hoặc một bước xử lý thích hợp theo nghiệp vụ.
+If a screen needs products grouped by category, merely changing the signature to `List<List<ProductSummary>>` does not teach MyBatis how to group. You need a grouping object with a clear identifier or an explicit processing step matching business logic.
 
-Một kiểu như:
+A type such as:
 
 ```java
 class CategoryProducts {
     private Long categoryId;
     private List<ProductSummary> products;
-    // Getter/setter tương ứng
+    // Corresponding getters/setters
 }
 ```
 
-thể hiện cấu trúc rõ hơn nếu đây là hình dạng kết quả cần có. Cách truy vấn và ánh xạ quan hệ phải được thiết kế tương ứng.
+expresses the structure much more clearly if that is the required result shape. Queries and relationship mappings must be designed accordingly.
 
-### 10.3. Wrapper phân trang không phải phần tử
+### 10.3. Pagination wrappers are not elements
 
-Các wrapper như `Page<ProductSummary>` hoặc `SearchResult<ProductSummary>` có thể chứa tổng số dòng, số trang và danh sách dữ liệu. MyBatis cơ bản không tự tạo mọi wrapper nghiệp vụ chỉ từ chữ ký đó.
+Wrappers such as `Page<ProductSummary>` or `SearchResult<ProductSummary>` can hold total row counts, page numbers, and data lists. Core MyBatis does not automatically build arbitrary business wrappers from that signature alone.
 
-Thông thường cần một lớp dịch vụ hoặc cơ chế/plugin được cấu hình để kết hợp dữ liệu và metadata. Dù dùng giải pháp nào, kiểu mỗi dòng dữ liệu vẫn là `ProductSummary`, không phải toàn bộ wrapper.
+Typically a service layer or configured mechanism/plugin is needed to combine data and metadata. Regardless of the solution, each data row's type is still `ProductSummary`, not the entire wrapper.
 
-## 11. Khi gọi SqlSession trực tiếp
+## 11. When Calling `SqlSession` Directly
 
-Có thể gọi statement không qua interface:
+Statements can be invoked without an interface:
 
 ```java
 List<ProductSummary> products = session.selectList(
@@ -564,7 +564,7 @@ List<ProductSummary> products = session.selectList(
 );
 ```
 
-Ví dụ này minh họa lời gọi trực tiếp dùng một giá trị chuỗi làm tham số. Với statement đang thiết kế theo tham số có tên, có thể truyền Map để thể hiện tên đó rõ ràng:
+This snippet illustrates a direct call passing a single string value as parameter. For statements designed with named parameters, a `Map` can be passed to express those names clearly:
 
 ```java
 java.util.Map<String, Object> parameters =
@@ -576,15 +576,15 @@ List<ProductSummary> products = session.selectList(
 );
 ```
 
-Kiểu generic ở biến nhận không thay đổi cấu hình `resultType` hoặc `resultMap` của statement. Nếu statement tạo Map cho mỗi dòng, việc khai báo biến là `List<ProductSummary>` không làm chúng tự chuyển thành DTO.
+The generic type on the receiving variable does not alter the statement's `resultType` or `resultMap` configuration. If the statement creates a `Map` per row, declaring the variable as `List<ProductSummary>` does not automatically convert them into DTOs.
 
-Mapper interface có generic cụ thể giúp đặt hợp đồng gần nơi sử dụng. Khi gọi bằng chuỗi statement id, người viết cần giữ sự nhất quán giữa tên statement, tham số và kiểu phần tử một cách cẩn thận hơn.
+A Mapper interface with concrete generics places the contract close to the point of use. When invoking by string statement ID, authors must take extra care to keep statement names, parameters, and element types consistent.
 
-## 12. Kiểm chứng kiểu phần tử và dữ liệu
+## 12. Verifying Element Types and Data
 
-Đây là hướng dẫn kiểm thử cho ứng dụng học tập. Một kiểm thử tích hợp cần chuẩn bị dữ liệu, gọi Mapper thật và kiểm tra phần tử được tạo từ kết quả JDBC.
+This is a testing guide for learning applications. An integration test should prepare data, call the real Mapper, and inspect elements created from JDBC results.
 
-Một ca cơ bản:
+A basic case:
 
 ```java
 List<ProductSummary> products = mapper.findByStatus("ACTIVE");
@@ -602,9 +602,9 @@ assertEquals(
 );
 ```
 
-Ví dụ giả định dữ liệu đã được nạp và `ORDER BY id` làm thứ tự rõ ràng. Các hàm assert thuộc framework kiểm thử đang dùng.
+The example assumes data is loaded and `ORDER BY id` makes order deterministic. Assertions belong to the test framework in use.
 
-Nếu đang chẩn đoán một cấu hình bị lệch kiểu, có thể quan sát phần tử mà chưa ép về DTO:
+When diagnosing a type-mismatched configuration, you can inspect elements without casting to the DTO:
 
 ```java
 List<?> products = mapper.findByStatus("ACTIVE");
@@ -613,30 +613,30 @@ assertFalse(products.isEmpty());
 assertInstanceOf(ProductSummary.class, products.get(0));
 ```
 
-Kiểm tra kiểu là một bước chẩn đoán; kiểm tra đúng trường dữ liệu vẫn cần thiết. Một đối tượng đúng lớp nhưng `name` chưa được ánh xạ không đáp ứng hợp đồng của truy vấn.
+Type checking is a diagnostic step; checking field data is still necessary. An object of the right class whose `name` is unmapped fails the query contract.
 
-Các ca cần có theo phạm vi sử dụng:
+Cases to cover based on usage scope:
 
-- Không có dòng phù hợp: collection rỗng.
-- Có một dòng: một phần tử với đủ dữ liệu mong đợi.
-- Có nhiều dòng: đúng số phần tử và đúng thứ tự nếu truy vấn công bố thứ tự.
-- Nhãn cột khác thuộc tính: kiểm tra alias hoặc `resultMap` đã nối đúng.
-- Giá trị có thể `NULL`: chọn kiểu Java và kỳ vọng phù hợp.
-- Với Set hoặc Map ngoài cùng: kiểm tra tính duy nhất và hành vi khi có khóa/phần tử trùng theo hợp đồng đã chọn.
+- No matching rows: empty collection.
+- One row: one element with full expected data.
+- Multiple rows: exact element count and order if the query guarantees ordering.
+- Column labels differing from properties: verify aliases or `resultMap` connect properly.
+- Nullable values: choose Java types and expectations accordingly.
+- For `Set` or outer `Map`: check uniqueness and duplicate key/element behavior per chosen contract.
 
-Không chỉ assert danh sách khác `null`. Điều đó chưa xác nhận kiểu phần tử, số lượng hay chất lượng ánh xạ.
+Do not only assert the list is non-null. That verifies neither element type, count, nor mapping quality.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1: sửa kiểu cấu hình
+### Exercise 1: Fix configuration type
 
-Cho Mapper:
+Given the Mapper:
 
 ```java
 List<ProductSummary> findAll();
 ```
 
-và XML:
+and XML:
 
 ```xml
 <select id="findAll" resultType="java.util.ArrayList">
@@ -645,50 +645,50 @@ và XML:
 </select>
 ```
 
-Hãy:
+Tasks:
 
-1. Chỉ ra tầng kiểu nào đã bị khai báo nhầm.
-2. Viết lại bằng `resultType` đúng và alias phù hợp.
-3. Viết một phương án khác dùng `resultMap`.
+1. Identify which type layer was misdeclared.
+2. Rewrite using the proper `resultType` and suitable aliases.
+3. Write an alternative version using `resultMap`.
 
-### Bài tập 2: đổi hình dạng phần tử
+### Exercise 2: Change element shapes
 
-Cùng bảng `product`, hãy viết riêng ba phương thức và statement:
+On the same `product` table, write three separate methods and statements:
 
-1. `List<Long>` chỉ trả id.
-2. `List<ProductSummary>` trả dữ liệu danh sách sản phẩm.
-3. `List<Map<String, Object>>` trả từng dòng dạng Map.
+1. `List<Long>` returning only IDs.
+2. `List<ProductSummary>` returning product list data.
+3. `List<Map<String, Object>>` returning each row as a Map.
 
-Giải thích vì sao `resultType` của ba truy vấn không giống nhau dù tất cả đều trả nhiều dòng.
+Explain why the `resultType` of the three queries differs even though all return multiple rows.
 
-### Bài tập 3: phân biệt Map ngoài và Map phần tử
+### Exercise 3: Distinguish outer Map and element Map
 
-So sánh:
+Compare:
 
 ```java
 List<Map<String, Object>> findRows();
 ```
 
-và:
+and:
 
 ```java
 @MapKey("id")
 Map<Long, ProductSummary> findByIdAsMap();
 ```
 
-Chỉ rõ collection/map ngoài cùng, kiểu của một kết quả được ánh xạ và cách phía gọi lấy một sản phẩm ở mỗi phương án.
+Specify the outermost collection/map, the type of a single mapped result, and how the caller retrieves one product in each option.
 
-### Bài tập 4: collection lồng nhau
+### Exercise 4: Nested collections
 
-Một phương thức trả `List<DepartmentView>`, mỗi `DepartmentView` có `List<EmployeeView> employees`. Hãy xác định:
+A method returns `List<DepartmentView>`, and each `DepartmentView` has `List<EmployeeView> employees`. Identify:
 
-1. `type` của resultMap ngoài cùng.
-2. `property` của `<collection>`.
-3. `ofType` của phần tử bên trong.
-4. Vì sao không dùng `java.util.List` làm `type` của resultMap ngoài cùng.
+1. `type` of the outermost `resultMap`.
+2. `property` of `<collection>`.
+3. `ofType` of the inner elements.
+4. Why `java.util.List` is not used as `type` of the outermost `resultMap`.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Khi phương thức trả `List<T>` hoặc collection tương tự, hãy xác định rõ **T là gì**. Trong ánh xạ kết quả thông thường, `resultType` hoặc `resultMap.type` mô tả đối tượng phần tử; collection bao ngoài thuộc về cách phương thức nhận tập kết quả.
+When a method returns `List<T>` or a similar collection, clearly identify **what `T` is**. In standard result mapping, `resultType` or `resultMap.type` describes the element object; the outer collection belongs to how the method receives the result collection.
 
-Giữ chữ ký Mapper, SQL, nhãn cột và cấu hình ánh xạ thống nhất. Generic Java giúp công bố hợp đồng, còn kiểm thử qua Mapper xác nhận những phần tử thực tế có đúng kiểu và đúng dữ liệu như hợp đồng đó hay không.
+Keep Mapper signatures, SQL, column labels, and mapping configuration consistent. Java generics publish the contract, while testing through the Mapper verifies whether actual elements match that contract in both type and data.

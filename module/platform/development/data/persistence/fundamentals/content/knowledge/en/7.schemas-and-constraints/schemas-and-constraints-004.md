@@ -1,49 +1,49 @@
-# Khóa chính, khóa ngoại và kiểm tra điều kiện
+# Primary Keys, Foreign Keys, and Check Conditions
 
-Một hệ thống có thể viết đúng câu lệnh `INSERT` và `UPDATE` nhưng vẫn lưu dữ liệu sai: hai đơn hàng trùng mã, một đơn hàng tham chiếu khách hàng không tồn tại, hoặc một dòng hàng có số lượng âm. **Ràng buộc dữ liệu (constraints)** đặt những điều kiện bắt buộc ngay tại ranh giới lưu trữ, giúp bảo vệ dữ liệu cả khi có nhiều chương trình, nhiều luồng hoặc nhiều phiên giao dịch cùng ghi.
+A system can write valid `INSERT` and `UPDATE` statements yet still store bad data: two orders with duplicate codes, an order referencing a non-existent customer, or an order line with a negative quantity. **Data constraints** enforce mandatory conditions directly at the storage boundary, helping protect data even when multiple programs, threads, or transaction sessions write concurrently.
 
-Trong chương **Lược đồ và ràng buộc** của `DATA_PERSISTENCE_FUNDAMENTALS`, bài học tập trung vào ba nhóm nền tảng của cơ sở dữ liệu quan hệ: **khóa chính (PRIMARY KEY)** định danh bản ghi, **khóa ngoại (FOREIGN KEY)** bảo vệ quan hệ giữa các bản ghi và **điều kiện kiểm tra (CHECK)** giới hạn giá trị hợp lệ. Những ràng buộc này cần được thiết kế cùng với kiểu dữ liệu, `NOT NULL`, `UNIQUE`, giao dịch, chỉ mục và ranh giới persistence trong ứng dụng Java.
+In the **Schemas and Constraints** chapter of `DATA_PERSISTENCE_FUNDAMENTALS`, this lesson focuses on three foundational pillars of relational databases: **primary keys (`PRIMARY KEY`)** that identify records, **foreign keys (`FOREIGN KEY`)** that protect relationships between records, and **check conditions (`CHECK`)** that restrict valid values. These constraints must be designed alongside data types, `NOT NULL`, `UNIQUE`, transactions, indexes, and the persistence boundary in Java applications.
 
-Các ví dụ SQL sử dụng **PostgreSQL** để minh họa cụ thể. Ý tưởng áp dụng rộng rãi cho cơ sở dữ liệu quan hệ, nhưng cú pháp, khả năng trì hoãn kiểm tra ràng buộc, cách xử lý `NULL` và thao tác thay đổi schema có thể khác giữa PostgreSQL, MySQL, SQL Server, Oracle hoặc SQLite.
+SQL examples use **PostgreSQL** for concrete illustration. The concepts apply broadly to relational databases, though syntax, deferrable constraint checking, `NULL` handling, and schema alteration operations can differ across PostgreSQL, MySQL, SQL Server, Oracle, or SQLite.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích ý nghĩa và phạm vi bảo đảm của `PRIMARY KEY`, `FOREIGN KEY`, `CHECK`, `UNIQUE` và `NOT NULL`.
-- Chọn khóa tự nhiên, khóa thay thế hoặc khóa ghép phù hợp với dữ liệu và thao tác truy cập.
-- Xác định quan hệ cha–con, các hành vi khi xóa/cập nhật bản ghi cha và chỉ mục cần thiết.
-- Viết ràng buộc `CHECK` đúng với ngữ nghĩa ba giá trị của SQL, đặc biệt khi trường có thể nhận `NULL`.
-- Phân biệt bất biến trong một hàng với bất biến xuyên hàng/bảng cần giao dịch hoặc cơ chế bổ sung.
-- Đưa lỗi ràng buộc về phản hồi nghiệp vụ an toàn trong Java và triển khai thay đổi schema trên dữ liệu đang tồn tại.
+- Explain the meaning and guarantee scope of `PRIMARY KEY`, `FOREIGN KEY`, `CHECK`, `UNIQUE`, and `NOT NULL`.
+- Choose natural, surrogate, or composite keys suited to the data and access patterns.
+- Define parent–child relationships, parent delete/update behaviors, and required indexes.
+- Write `CHECK` constraints correctly under SQL three-valued logic, especially when fields allow `NULL`.
+- Distinguish single-row invariants from cross-row/cross-table invariants requiring transactions or additional mechanisms.
+- Translate constraint errors into safe business responses in Java and roll out schema changes on live data.
 
-## 1. Vì sao phải kiểm tra dữ liệu ngay trong cơ sở dữ liệu?
+## 1. Why Validate Data Inside the Database?
 
-Giả sử API kiểm tra khách hàng tồn tại trước khi tạo đơn:
+Suppose an API checks whether a customer exists before creating an order:
 
 ```text
-Yêu cầu A: SELECT customer WHERE id = 42  → có khách hàng
-Yêu cầu B: DELETE customer WHERE id = 42  → xóa khách hàng
-Yêu cầu A: INSERT order(customer_id = 42)  → dữ liệu mồ côi nếu không có FK
+Request A: SELECT customer WHERE id = 42  → customer exists
+Request B: DELETE customer WHERE id = 42  → deletes customer
+Request A: INSERT order(customer_id = 42) → orphan data without an FK
 ```
 
-Đoạn logic "kiểm tra rồi ghi" ở ứng dụng có **khoảng trống đồng thời** (*time-of-check to time-of-use*). Một dịch vụ khác, job nhập dữ liệu hoặc phiên giao dịch song song có thể thay đổi dữ liệu ở giữa hai bước. Dựa riêng vào validation của DTO hoặc ORM không bảo đảm dữ liệu giữ được tính đúng đắn ở mọi đường ghi.
+"Check-then-write" logic in the application has a **concurrency gap** (*time-of-check to time-of-use*). Another service, import job, or parallel transaction session can change the data between the two steps. Relying solely on DTO or ORM validation does not guarantee data remains valid across all write paths.
 
-Ràng buộc ở cơ sở dữ liệu giúp bảo vệ **data integrity** trong phạm vi mà hệ quản trị hỗ trợ, kể cả khi có cập nhật đồng thời. Tuy nhiên, chúng không thay thế mọi quy tắc nghiệp vụ, kiểm tra quyền, tính đúng đắn khi tích hợp nhiều dịch vụ hay chiến lược phục hồi khi mất kết nối.
+Database constraints help protect **data integrity** within the scope supported by the DBMS, even under concurrent updates. However, they do not replace all business rules, authorization checks, multi-service integration correctness, or connection-loss recovery strategies.
 
-Có thể hình dung ba câu hỏi cốt lõi:
+Think in terms of core questions:
 
-| Ràng buộc | Câu hỏi nó trả lời | Ví dụ |
+| Constraint | Question It Answers | Example |
 |---|---|---|
-| `PRIMARY KEY` | Bản ghi này là bản ghi **nào**, và có bị trùng định danh không? | `orders.order_id` |
-| `FOREIGN KEY` | Bản ghi được tham chiếu có **tồn tại hợp lệ** không? | `orders.customer_id → customers.customer_id` |
-| `CHECK` | Giá trị của **hàng này** có thỏa điều kiện hợp lệ không? | `order_items.quantity > 0` |
-| `NOT NULL` | Trường bắt buộc đã có giá trị chưa? | `orders.customer_id IS NOT NULL` |
-| `UNIQUE` | Giá trị hoặc tổ hợp giá trị có bị trùng không? | `products.sku` |
+| `PRIMARY KEY` | **Which** record is this, and does its identifier collide? | `orders.order_id` |
+| `FOREIGN KEY` | Does the referenced record **validly exist**? | `orders.customer_id → customers.customer_id` |
+| `CHECK` | Do the values on **this row** satisfy validity conditions? | `order_items.quantity > 0` |
+| `NOT NULL` | Has the required field been given a value? | `orders.customer_id IS NOT NULL` |
+| `UNIQUE` | Is the value or combination of values duplicated? | `products.sku` |
 
-## 2. Khóa chính (PRIMARY KEY): định danh một hàng
+## 2. Primary Keys (PRIMARY KEY): Identifying a Row
 
-**Khóa chính** là một cột hoặc nhóm cột có giá trị xác định duy nhất mỗi hàng trong bảng. Trong hệ quan hệ thông thường, khóa chính đồng thời bảo đảm **duy nhất** và **không `NULL`**. Mỗi bảng có nhiều nhất một ràng buộc `PRIMARY KEY`, nhưng khóa đó có thể gồm nhiều cột.
+A **primary key** is a column or group of columns whose values uniquely identify each row in a table. In standard relational systems, a primary key guarantees both **uniqueness** and **non-`NULL`** values. Each table has at most one `PRIMARY KEY` constraint, though that key may span multiple columns.
 
 ```sql
 CREATE TABLE customers (
@@ -55,35 +55,35 @@ CREATE TABLE customers (
 );
 ```
 
-Trong ví dụ này, `customer_id` là khóa chính được hệ quản trị sinh giá trị, còn `email` là **khóa ứng viên/định danh nghiệp vụ được yêu cầu duy nhất**. Một khách hàng đổi email vẫn giữ nguyên `customer_id`, vì vậy các đơn hàng đã tạo không cần thay khóa tham chiếu. Ví dụ cố ý đơn giản hóa chính sách chuẩn hóa email; phân biệt chữ hoa/chữ thường, địa chỉ quốc tế và quy tắc trùng email là quyết định nghiệp vụ riêng, không được suy ra chỉ từ `UNIQUE(email)`.
+In this example, `customer_id` is a DBMS-generated primary key, while `email` is a **candidate key / business identifier required to be unique**. A customer changing their email retains the same `customer_id`, so existing orders do not need referencing keys updated. The example intentionally simplifies email normalization policy; case sensitivity, internationalized addresses, and email collision rules are separate business decisions and cannot be inferred solely from `UNIQUE(email)`.
 
-### Khóa tự nhiên, khóa thay thế và khóa ghép
+### Natural, Surrogate, and Composite Keys
 
-| Kiểu khóa | Ví dụ | Điểm mạnh | Lưu ý |
+| Key Style | Example | Strengths | Notes |
 |---|---|---|---|
-| Khóa tự nhiên (*natural key*) | Mã SKU ổn định do nghiệp vụ quản lý | Dễ hiểu, có ý nghĩa với nghiệp vụ | Có thể thay đổi, bị tái sử dụng hoặc chịu quy tắc chuẩn hóa phức tạp |
-| Khóa thay thế (*surrogate key*) | `customer_id` số tự tăng, UUID | Ổn định, ít phụ thuộc thông tin nghiệp vụ | Vẫn cần `UNIQUE` cho giá trị nghiệp vụ không được trùng |
-| Khóa ghép (*composite key*) | `(order_id, line_no)` | Diễn đạt sự duy nhất **trong phạm vi cha** | Mọi tham chiếu đến hàng con có thể cần nhiều cột |
+| Natural key | Stable business-managed SKU code | Easy to understand, carries business meaning | Can change, be reused, or require complex normalization rules |
+| Surrogate key | Auto-increment `customer_id`, UUID | Stable, decoupled from business attributes | Still needs `UNIQUE` on business values that cannot collide |
+| Composite key | `(order_id, line_no)` | Expresses uniqueness **within a parent scope** | Every reference to child rows may require multiple columns |
 
-Khóa thay thế **không tự động chống trùng nghiệp vụ**. Chẳng hạn, có thể tạo hai sản phẩm khác `product_id` nhưng cùng `sku` nếu không bổ sung ràng buộc `UNIQUE(sku)`.
+A surrogate key **does not automatically prevent business duplicates**. For example, you could create two products with different `product_id`s but the same `sku` unless you add a `UNIQUE(sku)` constraint.
 
-Khóa ghép hữu ích khi một giá trị chỉ duy nhất bên trong một ngữ cảnh. Dòng số 1 của đơn hàng A và dòng số 1 của đơn hàng B là hai bản ghi khác nhau; khóa `(order_id, line_no)` thể hiện đúng điều đó.
+Composite keys are useful when a value is unique only within a context. Line 1 of order A and line 1 of order B are distinct records; the key `(order_id, line_no)` captures that accurately.
 
-### Khóa chính và chỉ mục
+### Primary Keys and Indexes
 
-Trong PostgreSQL, khai báo `PRIMARY KEY` tạo chỉ mục B-tree duy nhất để thực thi ràng buộc. Điều này giúp tra cứu theo khóa, nhưng **không có nghĩa mọi truy vấn đều được tối ưu**. Truy vấn thường xuyên lọc theo `customer_id` và sắp `created_at` có thể cần một chỉ mục khác. Cũng không nên đồng nhất thứ tự khóa chính với thứ tự vật lý cố định của hàng trên đĩa.
+In PostgreSQL, declaring a `PRIMARY KEY` creates a unique B-tree index to enforce the constraint. This speeds up key lookups, but **does not mean every query is optimized**. Queries frequently filtering by `customer_id` and sorting by `created_at` may need a separate index. Nor should primary key order be equated with fixed physical row ordering on disk.
 
-## 3. Khóa ngoại (FOREIGN KEY): bảo vệ tính toàn vẹn tham chiếu
+## 3. Foreign Keys (FOREIGN KEY): Protecting Referential Integrity
 
-**Khóa ngoại** là một cột hoặc nhóm cột ở bảng con tham chiếu đến khóa phù hợp ở bảng cha, thường là `PRIMARY KEY` hoặc `UNIQUE`. Khi giá trị tham chiếu **khác `NULL`** và ràng buộc được áp dụng, hệ quản trị không cho tồn tại quan hệ trỏ đến hàng cha không hợp lệ.
+A **foreign key** is a column or group of columns in a child table referencing an eligible key in a parent table, typically a `PRIMARY KEY` or `UNIQUE`. When the referencing value is **non-`NULL`** and the constraint is enforced, the DBMS forbids relationships pointing to invalid parent rows.
 
-Trong hệ thống đặt hàng:
+In an ordering system:
 
 ```mermaid
 erDiagram
-    CUSTOMERS ||--o{ ORDERS : "có đơn hàng"
-    ORDERS ||--o{ ORDER_ITEMS : "có dòng hàng"
-    PRODUCTS ||--o{ ORDER_ITEMS : "được đặt"
+    CUSTOMERS ||--o{ ORDERS : "has orders"
+    ORDERS ||--o{ ORDER_ITEMS : "has order lines"
+    PRODUCTS ||--o{ ORDER_ITEMS : "ordered in"
     CUSTOMERS {
         bigint customer_id PK
         text email UK
@@ -105,33 +105,33 @@ erDiagram
     }
 ```
 
-Một khách hàng có thể có nhiều đơn, một đơn có nhiều dòng, và một sản phẩm có thể xuất hiện trong nhiều dòng của nhiều đơn. Ký hiệu `PK,FK` của `order_id` trong `ORDER_ITEMS` cho thấy cùng một cột có thể vừa là **thành phần khóa chính ghép** vừa là **khóa ngoại**.
+One customer can have many orders, one order can have many lines, and one product can appear in many lines across many orders. The `PK,FK` notation on `order_id` in `ORDER_ITEMS` shows that the same column can serve as both **part of a composite primary key** and a **foreign key**.
 
-### Hành vi khi xóa hoặc cập nhật bản ghi cha
+### Behavior When Deleting or Updating a Parent Record
 
-Ràng buộc khóa ngoại cần chính sách khi hàng cha được `DELETE` hoặc khóa cha được `UPDATE`:
+A foreign key constraint needs a policy when a parent row is `DELETE`d or a parent key is `UPDATE`d:
 
-| Hành vi | Ý nghĩa | Khi nào nên cân nhắc |
+| Behavior | Meaning | When to Consider |
 |---|---|---|
-| `NO ACTION` | Không cho phép vi phạm tham chiếu tại thời điểm kiểm tra; ở PostgreSQL có thể được trì hoãn nếu constraint được khai báo `DEFERRABLE` | Mặc định hợp lý khi muốn kiểm soát quan hệ trong giao dịch |
-| `RESTRICT` | Chặn thao tác gây mất tham chiếu; trong PostgreSQL không thể trì hoãn tác động này | Không cho xóa khách hàng còn đơn hàng cần lưu giữ |
-| `CASCADE` | Xóa/cập nhật khóa cha kéo theo thay đổi tương ứng ở hàng con | Dữ liệu con hoàn toàn phụ thuộc vòng đời cha và việc xóa là có chủ đích |
-| `SET NULL` | Gán khóa ngoại con về `NULL` sau khi xóa/cập nhật cha | Quan hệ là tùy chọn và cột cho phép `NULL` |
-| `SET DEFAULT` | Đặt giá trị mặc định cho khóa ngoại con | Giá trị mặc định vẫn phải đáp ứng quan hệ tham chiếu |
+| `NO ACTION` | Disallows referential violations at check time; in PostgreSQL can be deferred if declared `DEFERRABLE` | Reasonable default when controlling relationships inside a transaction |
+| `RESTRICT` | Blocks operations breaking the reference; in PostgreSQL this cannot be deferred | Prevent deleting a customer who still has orders to retain |
+| `CASCADE` | Propagates parent key delete/update to matching child rows | Child data depends entirely on parent lifecycle and deletion is intentional |
+| `SET NULL` | Sets child foreign key columns to `NULL` after parent delete/update | Relationship is optional and the column permits `NULL` |
+| `SET DEFAULT` | Sets child foreign key to its default value | The default value must still satisfy the referential relationship |
 
-**Cẩn trọng với `ON DELETE CASCADE` trong dữ liệu nghiệp vụ.** Xóa một khách hàng không nên mặc nhiên xóa lịch sử đơn hàng hoặc hóa đơn chỉ vì thuận tiện khi viết SQL. Chính sách lưu giữ và yêu cầu kiểm toán phải được xác định trước. `SET NULL` không phù hợp nếu `customer_id` được khai báo `NOT NULL`. Với dữ liệu đã được lập hóa đơn hoặc thanh toán, nhiều hệ thống dùng hủy/ẩn theo trạng thái thay vì xóa vật lý.
+**Be cautious with `ON DELETE CASCADE` on business data.** Deleting a customer should not silently erase order history or invoices just for SQL convenience. Retention policies and audit requirements must be decided beforehand. `SET NULL` is invalid if `customer_id` is declared `NOT NULL`. For invoiced or paid data, many systems cancel or hide via status rather than physically deleting.
 
-Trong PostgreSQL, một khóa ngoại có thể dùng `NO ACTION DEFERRABLE INITIALLY DEFERRED` khi cần trì hoãn kiểm tra đến cuối giao dịch. Khả năng này có giới hạn riêng theo sản phẩm: không nên hiểu mọi loại ràng buộc hoặc mọi hành vi `ON DELETE` đều trì hoãn được.
+In PostgreSQL, a foreign key can use `NO ACTION DEFERRABLE INITIALLY DEFERRED` when checks must wait until transaction end. This capability has product-specific limits: do not assume every constraint type or every `ON DELETE` action is deferrable.
 
-### Có khóa ngoại là đã có chỉ mục trên bảng con?
+### Does Having a Foreign Key Mean the Child Table Has an Index?
 
-**Không nhất thiết.** PostgreSQL yêu cầu khóa ở bảng được tham chiếu đủ điều kiện duy nhất và có cấu trúc hỗ trợ kiểm tra, nhưng **không tự động tạo chỉ mục trên cột khóa ngoại ở bảng con**. Khi xóa/cập nhật cha, hoặc khi `JOIN` và lọc theo khóa ngoại, thiếu chỉ mục ở bảng con có thể khiến hệ quản trị phải đọc nhiều hàng.
+**Not necessarily.** PostgreSQL requires the referenced parent key to meet uniqueness requirements and have a supporting structure, yet **does not automatically create an index on foreign key columns in the child table**. When deleting/updating parents, or when `JOIN`ing and filtering by the foreign key, missing child indexes can force the DBMS to scan many rows.
 
-Ví dụ, nếu thường tra đơn theo khách hàng và thời gian, chỉ mục `(customer_id, created_at DESC)` trên `orders` có ích. Với `order_items`, khóa chính `(order_id, line_no)` đã bắt đầu bằng `order_id`, nên một chỉ mục bổ sung chỉ cho `order_id` có thể dư thừa; còn lọc theo `product_id` có thể cần chỉ mục riêng. Cần kiểm tra kế hoạch thực thi và tác động đến ghi trước khi thêm chỉ mục.
+For example, if you frequently look up orders by customer and timestamp, an index `(customer_id, created_at DESC)` on `orders` helps. For `order_items`, the primary key `(order_id, line_no)` already leads with `order_id`, so an extra index solely on `order_id` may be redundant; filtering by `product_id`, however, may need its own index. Inspect execution plans and write impact before adding indexes.
 
-## 4. CHECK: giới hạn điều kiện hợp lệ trên hàng
+## 4. CHECK: Restricting Valid Conditions on a Row
 
-`CHECK` buộc một biểu thức điều kiện phải thỏa quy tắc của SQL khi thêm hoặc sửa hàng. Trong PostgreSQL, hàng bị từ chối khi biểu thức `CHECK` cho kết quả **FALSE**; kết quả **TRUE** hoặc **UNKNOWN** (`NULL` trong phép so sánh) đều không vi phạm `CHECK`.
+`CHECK` enforces that a condition expression satisfies SQL rules when rows are inserted or updated. In PostgreSQL, a row is rejected when the `CHECK` expression evaluates to **FALSE**; **TRUE** or **UNKNOWN** (`NULL` in comparisons) does not violate `CHECK`.
 
 ```sql
 CREATE TABLE products (
@@ -146,11 +146,11 @@ CREATE TABLE products (
 );
 ```
 
-`CHECK (available_qty >= 0)` bảo đảm một hàng sản phẩm không lưu tồn kho âm. `numeric(14,2)` biểu diễn số thập phân chính xác ở mức độ phù hợp để lưu tiền với hai chữ số sau dấu thập phân trong ví dụ; ứng dụng phải có quy tắc tiền tệ, thuế, làm tròn và dải giá trị riêng.
+`CHECK (available_qty >= 0)` ensures a product row cannot store negative stock. `numeric(14,2)` represents exact decimals suitable for storing money with two decimal places in the example; the application must define its own currency, tax, rounding, and range rules.
 
-### Cạm bẫy: `CHECK` không đồng nghĩa với `NOT NULL`
+### Pitfall: `CHECK` Is Not Synonymous with `NOT NULL`
 
-Xét bảng sau:
+Consider this table:
 
 ```sql
 CREATE TABLE check_demo (
@@ -158,29 +158,29 @@ CREATE TABLE check_demo (
     CONSTRAINT ck_quantity_positive CHECK (quantity > 0)
 );
 
--- Lệnh này được chấp nhận trong PostgreSQL:
+-- This statement is accepted in PostgreSQL:
 INSERT INTO check_demo (quantity) VALUES (NULL);
 ```
 
-Vì `NULL > 0` cho kết quả **UNKNOWN**, `CHECK` không chặn hàng đó. Nếu số lượng là bắt buộc, phải viết:
+Because `NULL > 0` evaluates to **UNKNOWN**, `CHECK` does not block that row. If quantity is required, you must write:
 
 ```sql
 quantity integer NOT NULL CHECK (quantity > 0)
 ```
 
-Đồng thời phân biệt `0`, `NULL`, chuỗi rỗng và giá trị không có trường; chúng có ý nghĩa khác nhau tùy kiểu dữ liệu và nghiệp vụ. Ví dụ `CHECK (status IN ('DRAFT', 'PAID'))` cũng cho phép `NULL` nếu `status` không có `NOT NULL`.
+Also distinguish `0`, `NULL`, empty strings, and omitted values; they carry different meanings depending on data type and business rules. For instance, `CHECK (status IN ('DRAFT', 'PAID'))` also permits `NULL` unless `status` is `NOT NULL`.
 
-### CHECK làm tốt và không làm tốt việc gì?
+### What CHECK Does Well—and Does Not Do Well
 
-`CHECK` thích hợp cho bất biến **trong một hàng**, ví dụ số lượng dương, giá không âm, `started_at < ended_at` hay trạng thái thuộc tập được phép. Nó **không phải công cụ trực tiếp** để kiểm tra tổng tiền của một đơn bằng tổng các dòng hàng khác, kiểm tra số ghế đã bán ở nhiều hàng hoặc xác thực sự tồn tại của khóa ở bảng khác.
+`CHECK` excels at **single-row** invariants, such as positive quantities, non-negative prices, `started_at < ended_at`, or status within an allowed set. It is **not a direct tool** for verifying that an order's total equals the sum of other order lines, checking seats sold across multiple rows, or validating key existence in another table.
 
-Trong PostgreSQL, biểu thức `CHECK` được thiết kế để phụ thuộc vào dữ liệu của chính hàng; không dùng truy vấn con để kiểm tra các hàng khác. Tránh phụ thuộc vào hàm tùy ý có kết quả thay đổi theo thời gian hoặc dữ liệu ngoài hàng: PostgreSQL giả định biểu thức kiểm tra ổn định với cùng dữ liệu, và dữ liệu cũ có thể không được tự kiểm tra lại khi hành vi hàm thay đổi.
+In PostgreSQL, `CHECK` expressions are designed to depend on the current row's data; do not use subqueries to inspect other rows. Avoid depending on arbitrary functions whose results vary over time or external data: PostgreSQL assumes check expressions are immutable/stable for the same row data, and existing rows are not automatically re-checked when function behavior changes.
 
-Ví dụ lịch hẹn muốn bảo đảm `starts_at < ends_at` dùng `CHECK` hợp lý; nhưng điều kiện **không có hai lịch hẹn trùng giờ trong cùng một phòng** cần thiết kế khác, như ràng buộc `EXCLUDE` trên khoảng thời gian của PostgreSQL nếu phù hợp, hoặc chiến lược khóa/giao dịch. Chỉ dùng `CHECK` cho thời gian bắt đầu/kết thúc không giải quyết việc trùng lịch giữa nhiều hàng.
+For example, an appointment schedule ensuring `starts_at < ends_at` uses `CHECK` appropriately; however, the rule **no two appointments overlap in the same room** needs another mechanism, such as PostgreSQL's `EXCLUDE` constraint over time ranges if suitable, or locking/transaction strategies. Using `CHECK` on start/end times alone will not prevent overlapping schedules across rows.
 
-## 5. Thiết kế lược đồ đơn hàng hoàn chỉnh
+## 5. Designing a Complete Order Schema
 
-Giả sử ứng dụng cần: một khách hàng đặt nhiều đơn; mỗi đơn chứa nhiều dòng hàng; dòng hàng ghi sản phẩm, số lượng và giá tại thời điểm mua. Dùng khóa thay thế cho `customers`, `products`, `orders`, khóa ghép `(order_id, line_no)` cho `order_items`. Chúng ta đã tạo `customers` và `products` ở trên; phần tiếp theo tạo `orders` và `order_items`:
+Suppose an application requires: a customer places many orders; each order contains many lines; lines record product, quantity, and price at purchase time. Use surrogate keys for `customers`, `products`, `orders`, and composite key `(order_id, line_no)` for `order_items`. We already created `customers` and `products` above; next come `orders` and `order_items`:
 
 ```sql
 CREATE TABLE orders (
@@ -219,42 +219,42 @@ CREATE INDEX idx_order_items_product
     ON order_items (product_id);
 ```
 
-Các quyết định quan trọng:
+Key decisions:
 
-1. `orders.order_id` là định danh ổn định, độc lập với khách hàng và ngày đặt.
-2. `orders.customer_id NOT NULL` cùng `fk_orders_customer` buộc mọi đơn có một khách hàng hợp lệ. Nếu cho phép đơn của khách vãng lai, phải thiết kế chủ đơn hoặc quan hệ tùy chọn rõ ràng thay vì bỏ `NOT NULL` tùy tiện.
-3. `order_items` có **khóa chính ghép**: một đơn không có hai dòng cùng `line_no`, nhưng nhiều đơn có thể có dòng số 1.
-4. `unit_price` lưu **ảnh chụp giá bán của dòng hàng**. `products.list_price` có thể thay đổi sau khi đặt đơn; khóa ngoại đến sản phẩm không thay thế dữ liệu lịch sử này.
-5. `ON DELETE RESTRICT` thể hiện quyết định giữ lịch sử. Xóa một đơn đang có dòng hàng hoặc một sản phẩm từng được mua sẽ bị chặn; quy trình xóa, ẩn hoặc lưu trữ dữ liệu cần được xây riêng.
+1. `orders.order_id` is a stable identifier, independent of customer and order date.
+2. `orders.customer_id NOT NULL` paired with `fk_orders_customer` requires every order to belong to a valid customer. If guest orders are permitted, model an explicit owner or optional relationship deliberately rather than dropping `NOT NULL` carelessly.
+3. `order_items` uses a **composite primary key**: one order cannot have two lines with the same `line_no`, while multiple orders can each have line number 1.
+4. `unit_price` captures a **snapshot of the line's selling price**. `products.list_price` can change after ordering; the product foreign key does not replace this historical data.
+5. `ON DELETE RESTRICT` reflects the decision to preserve history. Deleting an order with lines or a previously purchased product is blocked; deletion, hiding, or archiving workflows must be built separately.
 
-`CHECK` ở `orders.status` chỉ giới hạn **tập giá trị**, không bảo đảm trình tự chuyển trạng thái. Ví dụ, `PAID → DRAFT` vẫn có thể được database chấp nhận nếu chỉ có constraint này. Quy tắc chuyển trạng thái cần lệnh nghiệp vụ có điều kiện, trigger hoặc một cơ chế nhất quán khác.
+`CHECK` on `orders.status` only restricts the **set of values**, not the transition order. For instance, `PAID → DRAFT` could still be accepted by the database if this is the only constraint. State transition rules require conditional business commands, triggers, or another consistency mechanism.
 
-### Kết quả khi vi phạm ràng buộc
+### Outcomes When Constraints Are Violated
 
-Giả sử đã có đơn `order_id = 100` và sản phẩm `product_id = 20` trong dữ liệu thử nghiệm:
+Assume order `order_id = 100` and product `product_id = 20` already exist in test data:
 
 ```sql
--- Sai CHECK: số lượng phải dương.
+-- Fails CHECK: quantity must be positive.
 INSERT INTO order_items
     (order_id, line_no, product_id, quantity, unit_price)
 VALUES (100, 1, 20, -2, 750000.00);
 
--- Sai FK nếu product_id = 999999 không tồn tại.
+-- Fails FK if product_id = 999999 does not exist.
 INSERT INTO order_items
     (order_id, line_no, product_id, quantity, unit_price)
 VALUES (100, 2, 999999, 1, 750000.00);
 
--- Sai PK nếu (100, 1) đã tồn tại.
+-- Fails PK if (100, 1) already exists.
 INSERT INTO order_items
     (order_id, line_no, product_id, quantity, unit_price)
 VALUES (100, 1, 20, 1, 750000.00);
 ```
 
-Ba lệnh trên là **các tình huống kiểm tra độc lập**, không phải một script có thể chạy nối tiếp mà không xử lý lỗi. PostgreSQL sẽ đặt transaction vào trạng thái lỗi sau một câu lệnh thất bại bên trong transaction, cần `ROLLBACK` hoặc `ROLLBACK TO SAVEPOINT` trước khi thử câu kế tiếp. Lệnh thứ ba chỉ vi phạm khóa chính nếu tổ hợp `(100,1)` đã thực sự có hàng; thứ tự kiểm tra lỗi có thể phụ thuộc dữ liệu hiện tại.
+These three statements are **independent test cases**, not a script to run sequentially without error handling. PostgreSQL puts a transaction into an aborted state after a failed statement inside a transaction, requiring `ROLLBACK` or `ROLLBACK TO SAVEPOINT` before trying the next statement. The third statement only violates the primary key if `(100,1)` already has a row; error check ordering may depend on existing data.
 
-## 6. Quan hệ nhiều cột và dữ liệu đa khách hàng (multi-tenant)
+## 6. Multi-Column Relationships and Multi-Tenant Data
 
-Trong ứng dụng có nhiều tổ chức dùng chung cơ sở dữ liệu, mỗi dự án có thể dùng `project_id` chỉ duy nhất trong phạm vi tổ chức. Viết FK chỉ trên `project_id` có thể tham chiếu nhầm dự án của tổ chức khác, ngay cả khi bản thân dự án có tồn tại.
+In an application where multiple organizations share a database, each project might use a `project_id` that is unique only within its organization. Defining an FK solely on `project_id` could mistakenly reference another organization's project, even if that project exists.
 
 ```sql
 CREATE TABLE tenant_projects (
@@ -276,47 +276,47 @@ CREATE TABLE tenant_tasks (
 );
 ```
 
-Nhờ khóa ngoại **ghép** `(tenant_id, project_id)`, một task trong tổ chức A không thể trỏ đến dự án chỉ có trong tổ chức B. Dù vậy, FK **không kiểm tra người dùng có quyền truy cập tổ chức A hay không**. Phân quyền vẫn phải được áp dụng ở API/query và, nếu thích hợp, chính sách bảo mật cấp hàng như PostgreSQL Row Level Security.
+With the **composite** foreign key `(tenant_id, project_id)`, a task in organization A cannot point to a project belonging only to organization B. Still, the FK **does not verify whether a user is authorized to access organization A**. Authorization must still be enforced in the API/queries and, where appropriate, via row-level policies such as PostgreSQL Row Level Security.
 
-Trong khóa ngoại ghép cho phép `NULL`, PostgreSQL mặc định dùng `MATCH SIMPLE`: nếu bất kỳ thành phần khóa tham chiếu là `NULL`, hàng có thể không phải đối chiếu đầy đủ với hàng cha. Vì vậy, ví dụ dùng `NOT NULL` cho cả hai thành phần; các quan hệ tùy chọn cần quy tắc rõ ràng, có thể cân nhắc `MATCH FULL` tùy mô hình.
+For nullable composite foreign keys, PostgreSQL defaults to `MATCH SIMPLE`: if any referencing key column is `NULL`, the row may skip full matching against the parent row. Hence the example uses `NOT NULL` on both components; optional relationships need explicit rules, possibly considering `MATCH FULL` depending on the model.
 
-## 7. Ranh giới của ràng buộc và vai trò giao dịch
+## 7. Constraint Boundaries and the Role of Transactions
 
-Một constraint chỉ bảo vệ điều nó được khai báo. Ví dụ, `CHECK (available_qty >= 0)` giữ tồn kho không âm, nhưng không tự bảo đảm đơn hàng đã đặt đúng số hàng hoặc không bị trừ kho hai lần.
+A constraint only protects what it declares. For example, `CHECK (available_qty >= 0)` prevents negative inventory, but does not by itself ensure an order reserved the right quantity or did not deduct stock twice.
 
-### Cập nhật tồn kho có điều kiện
+### Conditional Inventory Update
 
-Ứng dụng nhận yêu cầu mua 3 đơn vị sản phẩm. Tránh mô hình “đọc số lượng 5 về Java, trừ 3 và ghi lại 2” khi có nhiều luồng cùng đặt, vì cả hai luồng có thể đều đọc 5 và ghi đè nhau. Có thể dùng một lệnh SQL kiểm tra và cập nhật trên cùng hàng:
+The application receives a request to buy 3 units of a product. Avoid "read quantity 5 into Java, subtract 3, and write back 2" when multiple threads order concurrently, because both threads could read 5 and overwrite each other. Use a single SQL statement that checks and updates the same row:
 
 ```sql
--- Câu lệnh minh họa; 42 là product_id ví dụ.
+-- Illustrative statement; 42 is an example product_id.
 UPDATE products
 SET available_qty = available_qty - 3
 WHERE product_id = 42
   AND available_qty >= 3;
 ```
 
-Ứng dụng cần kiểm tra **số hàng được cập nhật**: `0` nghĩa là không tìm thấy sản phẩm hoặc số lượng còn lại không đủ; `1` nghĩa là thao tác thành công trên hàng đó. Trong hệ quan hệ hỗ trợ transaction phù hợp, lệnh cập nhật có điều kiện được đồng bộ với các thay đổi đồng thời theo cơ chế khóa/MVCC của hệ quản trị. Khi thao tác đặt hàng còn tạo đơn và dòng hàng, hãy đặt các bước cần nhất quán **trong cùng transaction**, có chiến lược xử lý deadlock, timeout và retry cho đúng tính chất của lệnh.
+The application must check the **updated row count**: `0` means the product was not found or remaining stock is insufficient; `1` means the operation succeeded on that row. In a relational DBMS supporting proper transactions, conditional updates synchronize with concurrent changes via the engine's locking/MVCC mechanisms. When ordering also creates an order and order lines, keep the steps needing consistency **in the same transaction**, with deadlock, timeout, and retry handling appropriate to the command.
 
-### Những bất biến không thể biểu diễn bằng CHECK một hàng
+### Invariants That Cannot Be Expressed with a Single-Row CHECK
 
-| Quy tắc nghiệp vụ | Vì sao PK/FK/CHECK đơn giản chưa đủ | Cơ chế thường cần thêm |
+| Business Rule | Why Simple PK/FK/CHECK Is Insufficient | Mechanisms Usually Needed |
 |---|---|---|
-| Tổng tiền đơn = tổng giá × số lượng các dòng | So sánh dữ liệu ở nhiều hàng | Tính toán trong giao dịch, lock/version, hoặc trigger nhất quán |
-| Một phòng không có hai lịch đặt trùng giờ | Phải so sánh các khoảng thời gian ở nhiều hàng | Exclusion constraint phù hợp (PostgreSQL) hoặc chiến lược khóa/giao dịch |
-| Đơn `PAID` không được quay về `DRAFT` | `CHECK` trên trạng thái hiện tại không biết trạng thái trước | `UPDATE ... WHERE status = ...`, state machine, kiểm soát đồng thời |
-| Không cho bán vượt tồn kho | Nhiều giao dịch cùng trừ số lượng | Cập nhật số lượng có điều kiện hoặc đặt chỗ với locking phù hợp |
-| Một đơn phải có ít nhất một dòng khi xác nhận | Hàng cha phải kiểm tra tập hàng con | Quy trình xác nhận trong transaction; trigger nếu thực sự cần |
+| Order total = sum of line price × quantity | Compares data across multiple rows | Compute inside transaction, lock/version, or consistency trigger |
+| A room cannot have two overlapping bookings | Must compare intervals across multiple rows | Appropriate exclusion constraint (PostgreSQL) or locking/transaction strategy |
+| `PAID` order cannot revert to `DRAFT` | `CHECK` on current state does not know prior state | `UPDATE ... WHERE status = ...`, state machine, concurrency control |
+| Prevent overselling inventory | Concurrent transactions decrementing stock | Conditional quantity update or reservation with proper locking |
+| An order must have at least one line when confirmed | Parent row must check child row set | Confirmation workflow inside transaction; trigger if truly needed |
 
-`UNIQUE` cũng là ràng buộc quan trọng để loại bỏ một dạng lỗi đồng thời: hai phiên cùng kiểm tra “email chưa tồn tại” rồi cùng `INSERT`. Một chỉ mục/constraint duy nhất của cơ sở dữ liệu sẽ ngăn trùng, còn logic **kiểm tra trước** ở ứng dụng vẫn hữu ích để đưa thông báo sớm nhưng không thay thế được `UNIQUE`.
+`UNIQUE` is also an important constraint for eliminating another concurrency bug: two sessions both checking "email does not exist" and then both running `INSERT`. A database unique index/constraint prevents duplicates, while **pre-check** logic in the application remains useful for early error messages without replacing `UNIQUE`.
 
-Đối với hệ thống phân tán, FK của một cơ sở dữ liệu không tự mở rộng qua hai dịch vụ hoặc hai database độc lập. Khi đơn hàng nằm ở service A còn khách hàng nằm ở service B, cần xác định danh tính nguồn, quy tắc xác thực tham chiếu, xử lý sự kiện cập nhật/xóa và cơ chế đối soát khi dữ liệu đến trễ. Không thể dùng FK nội bộ làm bằng chứng rằng trạng thái ngoài database luôn nhất quán.
+In distributed systems, an FK in one database does not automatically span two independent services or databases. When orders live in service A and customers in service B, define source identity, reference validation rules, update/delete event handling, and reconciliation mechanisms for late-arriving data. A local FK cannot prove external state is always consistent.
 
-## 8. Tích hợp Java: để database kiểm tra, ứng dụng giải thích lỗi
+## 8. Java Integration: Let the Database Enforce, Let the Application Explain Errors
 
-Trong Java, validation ở API và domain vẫn có tác dụng phát hiện sớm các lỗi dễ hiểu như số lượng bằng 0. Tuy nhiên, kết quả ghi vào database mới là điểm quyết định cuối cùng khi có nhiều tác nhân cùng thao tác. **Không được coi `SELECT` kiểm tra tồn tại là thay thế cho FK/UNIQUE**.
+In Java, API and domain validation remain useful for catching simple errors early, such as quantity equal to 0. However, the database write outcome is the final arbiter when multiple actors operate concurrently. **Never treat an existence `SELECT` as a substitute for FK/UNIQUE**.
 
-Ví dụ JDBC với PostgreSQL, giả sử `customers` và `products` đã có bản ghi hợp lệ. Phương thức sau tạo đơn nháp và một dòng hàng trong **một transaction**:
+JDBC example with PostgreSQL, assuming `customers` and `products` already contain valid records. The method below creates a draft order and one line in **a single transaction**:
 
 ```java
 import java.math.BigDecimal;
@@ -336,9 +336,9 @@ final class OrderWriter {
     long createDraftOrder(
         long customerId, long productId, int quantity, BigDecimal unitPrice
     ) throws SQLException {
-        // Kiểm tra sớm để thông báo rõ; DB vẫn thực thi CHECK/FK cuối cùng.
+        // Early check for clear messaging; DB still enforces CHECK/FK last.
         if (quantity <= 0 || unitPrice == null || unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -352,7 +352,7 @@ final class OrderWriter {
                     statement.setLong(1, customerId);
                     try (ResultSet rows = statement.executeQuery()) {
                         if (!rows.next()) {
-                            throw new SQLException("Không nhận được order_id");
+                            throw new SQLException("Did not receive order_id");
                         }
                         orderId = rows.getLong(1);
                     }
@@ -386,91 +386,91 @@ final class OrderWriter {
 }
 ```
 
-Đoạn này dùng `RETURNING order_id` của PostgreSQL; nếu đổi database, cần thay bằng cú pháp trả khóa được hỗ trợ hoặc API lấy generated keys. `PreparedStatement` gắn tham số theo kiểu dữ liệu, tránh ghép SQL từ đầu vào người dùng. Transaction được `commit` khi cả hai `INSERT` thành công; nếu có lỗi SQL thì rollback để không tạo đơn nháp thiếu dòng. Ứng dụng production còn cần xác thực người dùng, giới hạn số lượng, timeout, retry có kiểm soát và quản lý trạng thái connection trong pool.
+This snippet uses PostgreSQL's `RETURNING order_id`; when switching databases, replace with the supported key-returning syntax or generated-keys API. `PreparedStatement` binds typed parameters, avoiding SQL concatenation from user input. The transaction is committed when both `INSERT`s succeed; on SQL error, it rolls back so no draft order is created without its line. Production applications also need user authentication, quantity bounds, timeouts, controlled retries, and connection pool state management.
 
-### Diễn giải lỗi ràng buộc thành lỗi nghiệp vụ
+### Translating Constraint Errors into Business Errors
 
-PostgreSQL có **SQLSTATE** cho các nhóm lỗi toàn vẹn:
+PostgreSQL provides **SQLSTATE** codes for integrity error categories:
 
-| SQLSTATE | Loại lỗi | Phản hồi nghiệp vụ điển hình |
+| SQLSTATE | Error Type | Typical Business Response |
 |---|---|---|
-| `23505` | Vi phạm `UNIQUE` hoặc `PRIMARY KEY` | Mã/giá trị đã tồn tại; xử lý trùng hoặc xung đột |
-| `23503` | Vi phạm `FOREIGN KEY` | Thực thể được tham chiếu không tồn tại hoặc không thể xóa cha |
-| `23514` | Vi phạm `CHECK` | Giá trị không thuộc miền hợp lệ |
-| `23502` | Vi phạm `NOT NULL` | Thiếu thông tin bắt buộc |
+| `23505` | `UNIQUE` or `PRIMARY KEY` violation | Code/value already exists; handle duplicate or conflict |
+| `23503` | `FOREIGN KEY` violation | Referenced entity does not exist or parent cannot be deleted |
+| `23514` | `CHECK` violation | Value outside valid domain |
+| `23502` | `NOT NULL` violation | Missing required information |
 
-Trong Java có thể đọc `SQLException.getSQLState()` để phân nhóm, sau đó kiểm tra **tên constraint** hoặc ngữ cảnh thao tác để ánh xạ đúng trường và lỗi; cùng SQLSTATE `23503` có thể xuất hiện khi tạo đơn với khách hàng không tồn tại hoặc khi xóa khách hàng còn đơn. Một số driver cho phép lấy thêm thông tin có cấu trúc về constraint; tránh phụ thuộc vào việc cắt chuỗi thông báo lỗi do database trả về. Trả thông báo an toàn cho API, không công khai SQL hoặc dữ liệu nhạy cảm trong thông báo cho khách hàng.
+In Java you can read `SQLException.getSQLState()` to categorize, then inspect the **constraint name** or operation context to map accurately to the field and error; the same SQLSTATE `23503` can occur when creating an order with a non-existent customer or deleting a customer who still has orders. Some drivers expose structured metadata about the constraint; avoid fragile substring parsing on database error text. Return safe messages to the API without leaking SQL or sensitive data to customers.
 
-Không phải mọi lỗi JDBC đều có thể thử lại: lỗi `CHECK`, `UNIQUE`, `NOT NULL` do dữ liệu sai sẽ không được chữa bằng cách gửi lại y hệt. Lỗi deadlock/serialization hoặc mất kết nối cần quy tắc riêng; nếu client không biết lần ghi trước đã commit hay chưa, phải dùng khóa idempotency hoặc kiểm tra trạng thái trước khi phát lại thao tác có tác dụng phụ.
+Not all JDBC errors are retryable: `CHECK`, `UNIQUE`, and `NOT NULL` errors caused by bad data will not be fixed by resending the exact same request. Deadlock/serialization errors or connection losses require separate rules; if the client does not know whether the prior write committed, use an idempotency key or status lookup before re-issuing side-effecting operations.
 
-## 9. Tiến hóa schema trên dữ liệu đang hoạt động
+## 9. Schema Evolution on Live Data
 
-Tạo constraint ở bảng mới tương đối đơn giản; thêm ràng buộc vào bảng có hàng triệu bản ghi cần kế hoạch riêng. Nếu dữ liệu hiện có vi phạm, lệnh thêm constraint có thể thất bại hoặc phải kiểm tra dữ liệu rất lâu.
+Creating constraints on a brand-new table is straightforward; adding constraints to a table with millions of rows requires a dedicated plan. If existing data violates the rule, adding the constraint can fail or scan data for a very long time.
 
-Quy trình thay đổi nên gồm:
+The change process should include:
 
-1. **Khảo sát dữ liệu hiện tại.** Tìm khóa trùng, khóa ngoại mồ côi, trường `NULL`, giá trị vượt giới hạn hoặc trạng thái lạ. Đo số lượng và phân loại nguyên nhân, không sửa mù quáng.
-2. **Thống nhất hợp đồng mới.** Quy định từ phiên bản ứng dụng nào sẽ ghi dữ liệu hợp lệ; đồng bộ cấu hình, validation và migration.
-3. **Chọn cách bổ sung constraint phù hợp engine.** Với bảng lớn cần cân nhắc thời gian khóa, tải ghi và khả năng chạy lặp lại an toàn.
-4. **Làm sạch dữ liệu cũ.** Dùng quy trình có log, kiểm tra và khả năng khôi phục; giữ lịch sử khi nghiệp vụ yêu cầu.
-5. **Xác minh và giám sát.** Kiểm tra constraint đã được xác thực và truy vấn thường gặp không bị chậm bất thường; theo dõi lỗi phát sinh sau triển khai.
+1. **Survey current data.** Look for duplicate keys, orphan foreign keys, `NULL` fields, out-of-range values, or unexpected statuses. Quantify and classify root causes rather than fixing blindly.
+2. **Agree on the new contract.** Specify from which application version valid data will be written; align configuration, validation, and migrations.
+3. **Choose an engine-appropriate constraint rollout.** For large tables, weigh lock duration, write load, and safe re-runnability.
+4. **Clean up legacy data.** Use a logged, verifiable, and recoverable process; preserve history where the business requires it.
+5. **Verify and monitor.** Confirm the constraint is validated and common queries do not slow unexpectedly; monitor post-deployment errors.
 
-### Ví dụ PostgreSQL: thêm CHECK theo hai bước
+### PostgreSQL Example: Two-Step CHECK Addition
 
-Giả sử giới hạn nghiệp vụ mới là mỗi dòng hàng đặt tối đa 1.000 sản phẩm, còn bảng `order_items` đã có dữ liệu. Có thể dùng `NOT VALID` cho `CHECK` để thêm ràng buộc trước, sau đó sửa dữ liệu cũ và xác thực:
+Suppose a new business limit caps each order line at 1,000 units, while `order_items` already holds data. You can use `NOT VALID` for `CHECK` to add the constraint first, clean old rows, and then validate:
 
 ```sql
 ALTER TABLE order_items
 ADD CONSTRAINT ck_order_items_quantity_upper_bound
 CHECK (quantity <= 1000) NOT VALID;
 
--- Tìm các hàng cũ đang vi phạm chính sách mới.
+-- Find legacy rows violating the new policy.
 SELECT order_id, line_no, quantity
 FROM order_items
 WHERE quantity > 1000;
 
--- Sau khi xử lý các trường hợp cũ theo quy tắc nghiệp vụ:
+-- After resolving legacy cases per business rules:
 ALTER TABLE order_items
 VALIDATE CONSTRAINT ck_order_items_quantity_upper_bound;
 ```
 
-Trong PostgreSQL, constraint `CHECK ... NOT VALID` vẫn được áp dụng cho các hàng **mới hoặc được cập nhật** sau khi thêm; bước `VALIDATE CONSTRAINT` kiểm tra các hàng cũ và sẽ thất bại nếu còn vi phạm. Cách này cũng có thể dùng với **một số khóa ngoại**; không có nghĩa `NOT VALID` áp dụng như nhau cho mọi loại constraint. Đặc biệt, xây `UNIQUE`/`PRIMARY KEY` trên dữ liệu cũ đòi hỏi xử lý trùng và cơ chế triển khai riêng, có thể liên quan đến tạo index và thời gian khóa.
+In PostgreSQL, a `CHECK ... NOT VALID` constraint still applies to **new or updated** rows immediately after creation; `VALIDATE CONSTRAINT` checks legacy rows and fails if any still violate it. This approach also applies to **certain foreign keys**; do not assume `NOT VALID` applies identically to every constraint type. In particular, adding `UNIQUE`/`PRIMARY KEY` on existing data requires resolving duplicates and using dedicated rollout steps, which may involve index creation and lock windows.
 
-Với FK trên bảng lớn, cần kiểm tra chỉ mục ở **bảng tham chiếu** và các truy vấn thực tế, đồng thời quản lý đúng thứ tự chuyển đổi ứng dụng và dữ liệu. Không nên tắt ràng buộc tùy tiện khi nhập dữ liệu rồi để dữ liệu sai tồn tại trong hệ thống hoạt động.
+For FKs on large tables, check indexes on the **referencing table** and actual queries, and manage the rollout ordering of application and data changes properly. Never disable constraints casually during imports and leave invalid data sitting in a live system.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Thiết kế hoặc giả định | Điều có thể xảy ra | Cách xử lý |
+| Design or Assumption | What Can Happen | Remedy |
 |---|---|---|
-| Chỉ dùng `id` tự sinh, bỏ `UNIQUE` cho mã nghiệp vụ | Hai sản phẩm cùng SKU hoặc hai yêu cầu tạo cùng một mã | Khai báo uniqueness cho định danh nghiệp vụ thực sự phải duy nhất |
-| `CHECK (quantity > 0)` nhưng cho `NULL` | Hàng `quantity = NULL` vẫn qua kiểm tra | Kết hợp `NOT NULL` với `CHECK` |
-| Tin rằng FK luôn tạo index ở bảng con | `JOIN`/xóa cha chậm khi con có nhiều hàng | Xem execution plan và tạo index có ích trên cột FK |
-| `ON DELETE CASCADE` với dữ liệu lịch sử | Xóa cha kéo theo xóa đơn/hóa đơn ngoài ý muốn | Chọn chính sách vòng đời, thường là `RESTRICT` hoặc lưu trữ mềm |
-| Kiểm tra tồn tại hoặc trùng bằng `SELECT` trước rồi mới `INSERT` | Hai transaction chạy đồng thời vượt qua kiểm tra | Dùng constraint, xử lý lỗi và transaction đúng |
-| Dùng `CHECK` để bảo vệ số liệu nhiều hàng | Tổng tiền, tồn kho hoặc lịch phòng vẫn sai | Dùng cơ chế giao dịch/lock và constraint phù hợp |
-| FK chỉ trên `project_id` trong hệ multi-tenant | Có thể trỏ đến dự án thuộc tenant khác | Dùng khóa tham chiếu ghép `(tenant_id, project_id)` phù hợp |
-| Thay đổi constraint trực tiếp mà chưa kiểm tra dữ liệu cũ | Migration thất bại hoặc khóa bảng quá lâu | Khảo sát dữ liệu, triển khai theo giai đoạn, đo ảnh hưởng |
+| Only using auto-generated `id`, omitting `UNIQUE` on business codes | Two products share an SKU or two requests create the same code | Declare uniqueness on business identifiers that must not duplicate |
+| `CHECK (quantity > 0)` while allowing `NULL` | A row with `quantity = NULL` passes the check | Combine `NOT NULL` with `CHECK` |
+| Assuming an FK always creates an index on the child table | Slow `JOIN`s or parent deletes when child has many rows | Check execution plans and create helpful indexes on FK columns |
+| `ON DELETE CASCADE` on historical data | Deleting a parent unexpectedly erases orders/invoices | Choose lifecycle policy, typically `RESTRICT` or soft-archiving |
+| Checking existence or duplicates with `SELECT` before `INSERT` | Two concurrent transactions pass the check | Use constraints, error handling, and proper transactions |
+| Using `CHECK` to protect multi-row figures | Totals, stock, or room schedules still break | Use transaction/locking mechanisms and appropriate constraints |
+| FK solely on `project_id` in a multi-tenant system | Can point to a project belonging to another tenant | Use composite referencing keys like `(tenant_id, project_id)` |
+| Changing constraints directly without checking legacy data | Migration fails or locks the table too long | Survey data, roll out in phases, measure impact |
 
-## 11. Bài tập vận dụng
+## 11. Applied Exercise
 
-Hệ thống quản lý phòng họp cần lưu `rooms`, `bookings` và `users`. Mỗi phòng thuộc một văn phòng, mỗi booking ghi người đặt, phòng, thời gian bắt đầu/kết thúc, số người và trạng thái. Các yêu cầu:
+A meeting-room management system needs to store `rooms`, `bookings`, and `users`. Each room belongs to an office, and each booking records the booker, room, start/end timestamps, attendee count, and status. Requirements:
 
-- Mỗi booking có ID riêng; mỗi phòng có mã phòng duy nhất **trong cùng văn phòng**.
-- Booking phải tham chiếu người đặt và phòng còn hợp lệ.
-- `starts_at` phải trước `ends_at`; `attendee_count` phải dương.
-- Không được có hai booking đang có hiệu lực chồng lấn thời gian trong cùng phòng.
-- Khi nhân viên nghỉ việc, hệ thống vẫn phải giữ lịch sử booking cho mục đích kiểm toán.
+- Each booking has its own ID; each room has a room code unique **within the same office**.
+- A booking must reference a valid booker and room.
+- `starts_at` must precede `ends_at`; `attendee_count` must be positive.
+- No two active bookings may overlap in time for the same room.
+- When an employee leaves the company, the system must still retain booking history for audit purposes.
 
-Hãy thực hiện các bước:
+Complete the following steps:
 
-1. Đề xuất `PRIMARY KEY` của mỗi bảng, một hoặc nhiều `UNIQUE` cần thiết và lý do dùng khóa tự nhiên hay khóa thay thế.
-2. Viết `FOREIGN KEY` từ `bookings` sang `rooms` và `users`; chọn `ON DELETE` và giải thích tại sao.
-3. Viết `NOT NULL` và `CHECK` cho khoảng thời gian, số người và trạng thái.
-4. Chỉ ra quy tắc **không chồng lấn booking** có thể giải quyết bằng `CHECK` đơn giản hay không. Đề xuất cơ chế bổ sung phù hợp với PostgreSQL hoặc transaction có kiểm soát đồng thời.
-5. Giả sử bảng đã có 20 triệu booking, mô tả cách bổ sung quy tắc mới `attendee_count <= 100` mà vẫn kiểm soát được dữ liệu cũ và tải hệ thống.
+1. Propose a `PRIMARY KEY` for each table, one or more needed `UNIQUE` constraints, and your rationale for natural vs. surrogate keys.
+2. Write `FOREIGN KEY` constraints from `bookings` to `rooms` and `users`; choose `ON DELETE` behaviors and explain why.
+3. Write `NOT NULL` and `CHECK` constraints for the time interval, attendee count, and status.
+4. State whether the **non-overlapping booking** rule can be solved with a simple `CHECK`. Propose an appropriate additional mechanism using PostgreSQL or concurrency-controlled transactions.
+5. Assuming the table already has 20 million bookings, describe how to add a new rule `attendee_count <= 100` while controlling legacy data and system load.
 
-**Gợi ý tự kiểm tra:** `(office_id, room_code)` là ứng viên `UNIQUE` cho mã phòng theo văn phòng. `CHECK (starts_at < ends_at)` chỉ so sánh trường của **một** booking. Giữ lịch sử người đặt có thể cần `ON DELETE RESTRICT`, cơ chế vô hiệu hóa tài khoản hoặc thông tin snapshot, tùy chính sách dữ liệu. Khi chọn giải pháp chống chồng lấn, luôn kiểm tra trường hợp **hai người đặt cùng lúc**.
+**Self-check hints:** `(office_id, room_code)` is a `UNIQUE` candidate for room code per office. `CHECK (starts_at < ends_at)` only compares fields on **one** booking. Preserving booker history may require `ON DELETE RESTRICT`, account deactivation, or snapshot fields, depending on data policy. When selecting an overlap-prevention solution, always test the case where **two people book simultaneously**.
 
-## Ghi nhớ
+## Key Takeaways
 
-`PRIMARY KEY` xác định duy nhất một hàng, `FOREIGN KEY` giữ quan hệ tham chiếu hợp lệ, còn `CHECK` giới hạn các giá trị hợp lệ của từng hàng. `NOT NULL` và `UNIQUE` bổ sung những bảo đảm thiết yếu mà ba ràng buộc trên không luôn thay thế được. Chúng là một phần của **hợp đồng persistence**: cần chọn khóa theo nghiệp vụ, hiểu tác động khi xóa cha, bảo vệ các bất biến xuyên hàng bằng giao dịch hoặc cơ chế phù hợp, xử lý vi phạm rõ ràng trong Java và triển khai thay đổi schema theo cách kiểm chứng được trên dữ liệu đang hoạt động.
+`PRIMARY KEY` uniquely identifies a row, `FOREIGN KEY` keeps referential relationships valid, and `CHECK` bounds valid values per row. `NOT NULL` and `UNIQUE` provide essential guarantees that those three constraints do not always replace. They form part of the **persistence contract**: choose keys by business semantics, understand parent-delete consequences, protect cross-row invariants with transactions or suitable mechanisms, handle violations clearly in Java, and roll out schema changes verifiably on live data.

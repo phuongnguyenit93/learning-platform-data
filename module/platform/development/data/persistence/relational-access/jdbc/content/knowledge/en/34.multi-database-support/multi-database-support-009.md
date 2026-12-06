@@ -1,87 +1,87 @@
-# Lập ma trận năng lực theo driver và hệ quản trị
+# Building a Driver and DBMS Capability Matrix
 
-## 1. Vì sao ứng dụng JDBC đa hệ quản trị cần ma trận năng lực?
+## 1. Why does a multi-DBMS JDBC application need a capability matrix?
 
-**JDBC** cung cấp các API chuẩn để Java truy cập cơ sở dữ liệu quan hệ: ứng dụng lấy `Connection` từ `DataSource`, gửi SQL qua `PreparedStatement`, duyệt `ResultSet`, thực thi CRUD, transaction và batch theo hợp đồng `java.sql`. Từ đó dễ nảy sinh một giả định sai: *đã có JDBC driver thì mọi tính năng JDBC sẽ vận hành giống nhau trên mọi hệ quản trị*.
+**JDBC** provides standard APIs for Java to access relational databases: applications borrow a `Connection` from a `DataSource`, send SQL through `PreparedStatement`, iterate `ResultSet`, and execute CRUD, transactions, and batches under the `java.sql` contract. This often invites a false assumption: *having a JDBC driver means every JDBC feature works identically on every DBMS*.
 
-Trong thực tế, cùng một đoạn Java có thể chạy trên PostgreSQL, MySQL, SQL Server hoặc Oracle nhưng gặp khác biệt ở:
+In practice, the same Java code running on PostgreSQL, MySQL, SQL Server, or Oracle can diverge in:
 
-- Khả năng hỗ trợ savepoint, kiểu isolation, batch update và generated keys.
-- Khả năng cuộn/cập nhật `ResultSet`, trả nhiều result set từ stored procedure.
-- Cú pháp phân trang, UPSERT, trả giá trị từ `INSERT` và cách trích xuất JSON/ARRAY.
-- Cách ánh xạ `BOOLEAN`, `TIMESTAMP WITH TIME ZONE`, `DECIMAL` và large object.
-- SQLState, vendor error code, timeout, cancel và hành vi sau khi connection bị đứt.
-- Hiệu quả tối ưu hóa SQL, giới hạn tham số, kích thước batch và cơ chế khóa.
+- Support for savepoints, isolation levels, batch updates, and generated keys.
+- Scrollable/updatable `ResultSet`s and multiple result sets from stored procedures.
+- Syntax for pagination, UPSERT, returning values from `INSERT`, and JSON/ARRAY extraction.
+- Mapping of `BOOLEAN`, `TIMESTAMP WITH TIME ZONE`, `DECIMAL`, and large objects.
+- SQLState, vendor error codes, timeouts, cancellations, and post-disconnect behavior.
+- SQL optimizer behavior, parameter limits, batch sizing, and locking mechanisms.
 
-Ngay cả **cùng DB** nhưng nâng phiên bản **JDBC driver**, thay cấu hình URL/connection pool, quyền tài khoản hoặc cấu hình server có thể làm hành vi khác đi. Vì thế, thay vì rải những câu `if (isPostgres)` hoặc `try/catch` khắp repository, ta cần một **ma trận năng lực có bằng chứng** (*capability matrix*).
+Even on the **same DB**, upgrading a **JDBC driver**, changing URL/pool properties, modifying user privileges, or changing server configuration can alter behavior. Rather than scattering `if (isPostgres)` or `try/catch` blocks throughout repositories, build an **evidence-backed capability matrix**.
 
-Ma trận trả lời các câu hỏi:
+The matrix answers:
 
-1. Tổ hợp DB + driver + cấu hình **nào** đã được kiểm thử?
-2. Tính năng **nào** cần cho nghiệp vụ, và mức hỗ trợ cụ thể đến đâu?
-3. Bằng chứng đến từ `DatabaseMetaData`, test tích hợp hay tài liệu đã xác minh?
-4. Nếu tính năng không khả dụng thì **fallback** có giữ nguyên tính đúng đắn không?
-5. Ai sở hữu, kiểm tra, cập nhật ma trận khi nâng cấp hoặc thay môi trường?
+1. **Which** DB + driver + configuration combinations have been tested?
+2. **Which** features are needed by the domain, and to what exact extent are they supported?
+3. Does evidence come from `DatabaseMetaData`, integration tests, or verified documentation?
+4. When a feature is unavailable, does the **fallback** preserve correctness?
+5. Who owns, reviews, and updates the matrix upon upgrades or environment changes?
 
-**Mục tiêu bài học:** xây dựng ma trận có trạng thái, điều kiện và bằng chứng; thu thập thông tin bằng `DatabaseMetaData`; kiểm thử các năng lực quan trọng bằng JDBC thật; xác định chiến lược fallback và biến kết quả thành điều kiện kiểm thử/triển khai.
+**Lesson goal:** build a capability matrix with explicit statuses, conditions, and evidence; gather initial data via `DatabaseMetaData`; test critical capabilities against real JDBC connections; define safe fallbacks; and turn results into automated test/release gates.
 
-> **Nguyên tắc:** một câu trả lời `supportsXxx() == true` chỉ là *tín hiệu khả năng được driver công bố*, chưa chứng minh toàn bộ đường nghiệp vụ hoạt động đúng trên schema, phiên bản và cấu hình đang chạy.
+> **Principle:** `supportsXxx() == true` is only a *driver-reported capability claim*—never proof that the entire business path works on your live schema, version, and configuration.
 
-## 2. Đơn vị của ma trận là một tổ hợp triển khai, không chỉ tên database
+## 2. The matrix unit is a deployment combination, not just a database name
 
-Ma trận kiểu:
+A simplistic table like:
 
 ```text
-PostgreSQL : có transaction, có batch, có generated keys
-MySQL      : có transaction, có batch, có generated keys
-SQL Server : có transaction, có batch, có generated keys
+PostgreSQL : has transactions, has batch, has generated keys
+MySQL      : has transactions, has batch, has generated keys
+SQL Server : has transactions, has batch, has generated keys
 ```
 
-quá chung để làm cơ sở quyết định vận hành. Nó không cho biết **driver nào**, phiên bản nào, storage engine nào, tài khoản có quyền gì hay các tính năng đã thật sự được test chưa.
+is far too vague for operational decisions. It omits **which driver**, which versions, which storage engine, what privileges the account holds, and whether features were actually tested.
 
-Một hàng ma trận đáng tin hơn cần mô tả **fingerprint môi trường**:
+A trustworthy matrix row captures an **environment fingerprint**:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `environment_id` | Mã môi trường test/production do hệ thống cấp; không cần hostname hoặc secret thô |
-| `dbms`, `dbms_version` | Tên và phiên bản hệ quản trị; tính cả cấu hình engine quan trọng |
-| `jdbc_driver`, `driver_version` | Implementation và phiên bản driver |
-| `jdbc_api_version` | Mức JDBC mà driver thông báo qua metadata |
-| `java_version` | Phiên bản JDK chạy ứng dụng |
-| `connection_profile` | Profile cấu hình đã kiểm duyệt: TLS, pool, charset, timezone, fetch/cursor mode |
-| `schema_revision` | Phiên bản schema/migration được áp dụng |
-| `db_role` | Primary, read replica, proxy route hoặc vai trò có ảnh hưởng khả năng ghi |
-| `db_privilege_profile` | Tài khoản read-only, read-write, migration... |
-| `tested_at`, `test_suite_revision` | Thời điểm và phiên bản bộ test tạo bằng chứng |
+| `environment_id` | System-assigned test/production environment ID; omits raw hostnames or secrets |
+| `dbms`, `dbms_version` | DBMS name and version, including critical engine settings |
+| `jdbc_driver`, `driver_version` | Driver implementation and version |
+| `jdbc_api_version` | JDBC spec level reported via metadata |
+| `java_version` | JDK version running the application |
+| `connection_profile` | Approved config profile: TLS, pool, charset, time zone, fetch/cursor mode |
+| `schema_revision` | Applied schema/migration version |
+| `db_role` | Primary, read replica, proxy route, or role affecting write capability |
+| `db_privilege_profile` | Read-only, read-write, migration account, etc. |
+| `tested_at`, `test_suite_revision` | Timestamp and test-suite revision producing the evidence |
 
-Không ghi username/password, toàn bộ JDBC URL chứa credential, private key hoặc token vào ma trận. Nếu cần phân biệt cấu hình, dùng tên profile có kiểm soát và liên kết tới nơi lưu cấu hình an toàn.
+Never store usernames, passwords, full JDBC URLs with credentials, private keys, or tokens in the matrix. Use controlled profile names linked to secure config storage.
 
-### Tại sao phiên bản và cấu hình là bắt buộc?
+### Why are versions and configuration mandatory?
 
-Ví dụ một driver báo hỗ trợ batch nhưng trên đường kết nối qua proxy nào đó, cách xử lý timeout hoặc gói tin có thể khác. Một `SELECT` cập nhật được trên bảng có khóa chính có thể trở thành chỉ đọc khi thay bằng truy vấn `JOIN`. Một hệ DB hỗ trợ transaction nhưng bảng được tạo bằng engine/cấu hình không đáp ứng giả định của ứng dụng sẽ có kết quả khác. Một feature có sẵn trên server nhưng tài khoản không có quyền vẫn **không dùng được** với nghiệp vụ.
+For example, a driver may report batch support, yet behind a proxy, timeout handling or packet framing may differ. A `SELECT` that is updatable on a single table with a primary key becomes read-only when changed to a `JOIN`. A DB supporting transactions behaves differently if a table uses a non-transactional storage engine or mismatched config. Even when a server supports a feature, an unprivileged account still **cannot use it** at runtime.
 
-Ma trận nên gắn với **hành vi của ứng dụng trên môi trường được kiểm thử**, không phải lời hứa chung cho mọi chế độ của một sản phẩm.
+Tie the matrix to **actual application behavior in the tested environment**, not broad promises about every mode of a database product.
 
-## 3. Thiết kế trạng thái và mức bằng chứng
+## 3. Designing statuses and evidence levels
 
-Để tránh nhầm “driver có báo hỗ trợ” với “đã kiểm thử thành công”, nên dùng các trạng thái tách bạch:
+To avoid confusing "driver claims support" with "verified working," separate statuses explicitly:
 
-| Trạng thái ma trận | Ý nghĩa | Được bật tính năng sản phẩm chưa? |
+| Matrix Status | Meaning | Safe to Enable in Product? |
 |---|---|---|
-| `VERIFIED` | Bài test tích hợp với schema/cấu hình tương ứng đã chạy và xác nhận hành vi cần thiết | Có thể bật nếu đủ các yêu cầu khác |
-| `CONDITIONAL` | Chỉ hỗ trợ dưới điều kiện ghi rõ (loại SQL, privilege, cấu hình, giới hạn) | Chỉ bật khi điều kiện được đáp ứng |
-| `UNSUPPORTED` | Driver báo không hỗ trợ hoặc test xác nhận không dùng được | Không; dùng fallback đã duyệt |
-| `UNVERIFIED` | Chưa kiểm thử, bằng chứng thiếu hoặc metadata không khả dụng | Không suy rằng hỗ trợ |
-| `REGRESSION` | Trước đây đã đạt, nay test không còn đạt | Chặn phát hành hoặc điều tra trước khi bật |
+| `VERIFIED` | Integration tests with matching schema/config ran and confirmed required behavior | Yes, if other criteria pass |
+| `CONDITIONAL` | Supported only under documented conditions (SQL shape, privileges, settings, limits) | Enable only when conditions hold |
+| `UNSUPPORTED` | Driver reports unsupported or tests confirm it cannot be used | No; use approved fallback |
+| `UNVERIFIED` | Untested, missing evidence, or metadata unavailable | Never assume support |
+| `REGRESSION` | Previously passed, now fails tests | Block release or investigate before enabling |
 
-Đây là **quy ước của dự án**, không phải enum hay API JDBC tiêu chuẩn.
+These are **project conventions**, not standard JDBC enums or APIs.
 
-Mỗi ô nên có **hai lớp thông tin**:
+Each cell should hold **two layers of information**:
 
-- **Driver claim:** `REPORTED_YES`, `REPORTED_NO` hoặc `UNKNOWN`, thường lấy từ `DatabaseMetaData`.
-- **Observed result:** `PASS`, `FAIL`, `NOT_RUN`, `INCONCLUSIVE`, thu từ test thực tế và theo dõi ticket/CI.
+- **Driver claim:** `REPORTED_YES`, `REPORTED_NO`, or `UNKNOWN`, typically from `DatabaseMetaData`.
+- **Observed result:** `PASS`, `FAIL`, `NOT_RUN`, or `INCONCLUSIVE`, from live tests and CI tracking.
 
-Ví dụ:
+Example:
 
 ```text
 feature_id          = generated-keys.single-insert.v1
@@ -94,70 +94,70 @@ fallback            = DB-specific RETURNING/OUTPUT when implemented & tested
 owner               = data-platform
 ```
 
-Đừng chuyển `UNKNOWN` thành `UNSUPPORTED` chỉ vì `DatabaseMetaData` ném lỗi; không có bằng chứng khác với bằng chứng phủ định. Cũng không được tự động coi `REPORTED_YES` là `VERIFIED`.
+Never turn `UNKNOWN` into `UNSUPPORTED` merely because `DatabaseMetaData` threw an error; lack of evidence differs from negative evidence. Conversely, never automatically upgrade `REPORTED_YES` to `VERIFIED`.
 
-## 4. Khung ma trận tham chiếu cho nhiều DB và driver
+## 4. Reference matrix template across multiple DBs and drivers
 
-Trước khi chạy test, ma trận nên bắt đầu ở trạng thái **chưa xác minh**, không tô xanh mặc định. Ví dụ minh họa dưới đây có ba **profile giả định**, chưa phải kết quả đo hay kết luận về một phiên bản driver thực:
+Before running tests, initialize every cell as **unverified**, never green by default. The example below uses three **hypothetical profiles**, not real benchmark results or claims about specific driver versions:
 
 | `feature_id` | PostgreSQL + pgJDBC, profile A | MySQL + Connector/J, profile B | SQL Server + Microsoft JDBC, profile C |
 |---|---|---|---|
-| `tx.local-commit-rollback` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `tx.savepoint` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `tx.isolation.repeatable-read` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `dml.batch-updates` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `dml.generated-keys.single-insert` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `resultset.scroll-insensitive` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `resultset.updatable-single-table` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `procedure.out-parameter` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `procedure.multiple-results` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `sql.pagination.keyset` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `sql.upsert` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `data.timestamp-offset-roundtrip` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
-| `error.timeout-cancel` | Chưa kiểm thử | Chưa kiểm thử | Chưa kiểm thử |
+| `tx.local-commit-rollback` | Unverified | Unverified | Unverified |
+| `tx.savepoint` | Unverified | Unverified | Unverified |
+| `tx.isolation.repeatable-read` | Unverified | Unverified | Unverified |
+| `dml.batch-updates` | Unverified | Unverified | Unverified |
+| `dml.generated-keys.single-insert` | Unverified | Unverified | Unverified |
+| `resultset.scroll-insensitive` | Unverified | Unverified | Unverified |
+| `resultset.updatable-single-table` | Unverified | Unverified | Unverified |
+| `procedure.out-parameter` | Unverified | Unverified | Unverified |
+| `procedure.multiple-results` | Unverified | Unverified | Unverified |
+| `sql.pagination.keyset` | Unverified | Unverified | Unverified |
+| `sql.upsert` | Unverified | Unverified | Unverified |
+| `data.timestamp-offset-roundtrip` | Unverified | Unverified | Unverified |
+| `error.timeout-cancel` | Unverified | Unverified | Unverified |
 
-Sau khi chạy test trên từng profile, thay các ô bằng `VERIFIED`, `CONDITIONAL`, `UNSUPPORTED`, `UNVERIFIED` hoặc `REGRESSION` và đính kèm evidence cụ thể.
+After testing each profile, replace cells with `VERIFIED`, `CONDITIONAL`, `UNSUPPORTED`, `UNVERIFIED`, or `REGRESSION` and attach concrete evidence.
 
-**Vì sao không chèn một bảng “PostgreSQL có/MySQL không” cố định?** Khả năng phụ thuộc phiên bản server/driver, schema, engine, quyền và các thuộc tính kết nối; một bảng tổng quát có thể nhanh chóng trở thành dữ liệu sai, nhất là các hành vi có tính tùy biến của driver. Mẫu trên là **khung kiểm thử**, không phải tuyên bố sản phẩm nào hỗ trợ hay không hỗ trợ.
+**Why not include a static "PostgreSQL Yes / MySQL No" table?** Capabilities depend on server/driver versions, schemas, engines, privileges, and connection properties; a static generalization quickly goes stale, especially for configurable driver behaviors. The template above is a **testing framework**, not a compatibility claim for any product.
 
-### Cấu trúc mỗi ô khi mở rộng
+### Expanded cell structure
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | `feature_id` | `resultset.updatable-single-table` |
 | `status` | `CONDITIONAL` |
-| `conditions` | Chỉ thử trên SELECT một bảng, có primary key, privilege UPDATE |
+| `conditions` | Tested only on single-table SELECT with primary key and UPDATE privilege |
 | `driver_claim` | `REPORTED_YES` |
 | `test_case` | `UpdatableResultSetIT#singleTable` |
-| `observed_at` | Ngày CI chạy test; ghi theo UTC |
+| `observed_at` | CI run date, recorded in UTC |
 | `fallback_id` | `sql.update-with-where` |
-| `severity` | `REQUIRED`, `OPTIONAL` hoặc `EXPERIMENTAL` theo nhu cầu ứng dụng |
+| `severity` | `REQUIRED`, `OPTIONAL`, or `EXPERIMENTAL` per application needs |
 
-`severity` là **mức quan trọng đối với ứng dụng**, không phải mức hỗ trợ của DB. Có tính năng tồn tại nhưng không cần sử dụng; ngược lại, một tính năng thiết yếu không thể bật bằng giả định thiếu bằng chứng.
+`severity` reflects **application criticality**, not DB support level. Some DB features exist that you do not need; conversely, a required feature cannot be enabled on unproven assumptions.
 
-## 5. Dùng DatabaseMetaData để thu thập thông tin ban đầu
+## 5. Using DatabaseMetaData for initial discovery
 
-`java.sql.DatabaseMetaData` là API JDBC chuẩn, được lấy từ `Connection.getMetaData()`. Nó cung cấp tên DB, tên driver, phiên bản và nhiều phương thức `supportsXxx()`.
+`java.sql.DatabaseMetaData` is the standard JDBC API obtained from `Connection.getMetaData()`. It exposes DB name, driver name, versions, and many `supportsXxx()` methods.
 
-Các phương thức đặc biệt hữu ích cho ma trận:
+Particularly useful metadata calls for the matrix:
 
-| Năng lực cần kiểm tra | API metadata | Giới hạn |
+| Capability to Check | Metadata API | Limitation |
 |---|---|---|
-| Transaction | `supportsTransactions()` | Không xác nhận mọi bảng/engine/SQL đều transactional |
-| Savepoint | `supportsSavepoints()` | Cần transaction thật và kiểm tra rollback tới savepoint |
-| Batch DML | `supportsBatchUpdates()` | Không khẳng định tốc độ hoặc số dòng cập nhật trả chính xác |
-| Khóa sinh | `supportsGetGeneratedKeys()` | Không bảo đảm câu INSERT và dạng khóa cụ thể hoạt động |
-| Isolation | `supportsTransactionIsolationLevel(level)` | Không mô tả toàn bộ ngữ nghĩa snapshot/locking của DB |
-| ResultSet có thể cuộn | `supportsResultSetType(type)` | Driver có thể downgrade tùy statement |
-| ResultSet cập nhật được | `supportsResultSetConcurrency(type, concurrency)` | Khả năng thực tế phụ thuộc SELECT, key và privilege |
-| Stored procedure | `supportsStoredProcedures()` | Không chứng minh OUT, function, REF_CURSOR đều giống nhau |
-| Nhiều kết quả | `supportsMultipleResultSets()` | Không bảo đảm có nhiều result set mở đồng thời |
-| Nhiều kết quả cùng mở | `supportsMultipleOpenResults()` | Độc lập với khả năng có nhiều result set nối tiếp |
-| Cú pháp SQL và định danh | `getIdentifierQuoteString()`, `getSearchStringEscape()` | Không thay thế kiểm thử SQL dialect hay bind parameter |
+| Transactions | `supportsTransactions()` | Does not confirm every table/engine/SQL is transactional |
+| Savepoints | `supportsSavepoints()` | Requires a live transaction and rollback-to-savepoint test |
+| Batch DML | `supportsBatchUpdates()` | Does not guarantee speed or exact affected row counts |
+| Generated keys | `supportsGetGeneratedKeys()` | Does not guarantee specific INSERT forms or key types work |
+| Isolation | `supportsTransactionIsolationLevel(level)` | Does not describe full DB snapshot/locking semantics |
+| Scrollable ResultSet | `supportsResultSetType(type)` | Driver may downgrade depending on statement |
+| Updatable ResultSet | `supportsResultSetConcurrency(type, concurrency)` | Actual support depends on query, keys, and privileges |
+| Stored procedures | `supportsStoredProcedures()` | Does not mean OUT, functions, and `REF_CURSOR` behave alike |
+| Multiple results | `supportsMultipleResultSets()` | Does not guarantee multiple simultaneously open result sets |
+| Multiple open results | `supportsMultipleOpenResults()` | Independent of sequential multiple result sets |
+| SQL syntax & identifiers | `getIdentifierQuoteString()`, `getSearchStringEscape()` | Does not replace testing SQL dialects or parameter binding |
 
-### 5.1. Ví dụ chương trình khảo sát tự chứa
+### 5.1. Self-contained discovery program example
 
-Mã sau chỉ gọi `DataSource` và metadata; nó không chèn dữ liệu và không ghi cấu hình kết nối có thể chứa bí mật. Các phép kiểm tra có thể trả trạng thái `UNKNOWN` khi driver ném `SQLException`, thay vì âm thầm ghi `false`.
+This code uses only `DataSource` and metadata; it inserts no data and never logs connection strings that might hold secrets. Failing checks record `UNKNOWN` rather than silently reporting `false`.
 
 ```java
 import java.sql.Connection;
@@ -193,8 +193,8 @@ public final class JdbcCapabilityProbe {
         try {
             claims.put(id, check.run() ? "REPORTED_YES" : "REPORTED_NO");
         } catch (SQLException unavailable) {
-            // UNKNOWN không đồng nghĩa tính năng không được hỗ trợ.
-            // Kênh xử lý lỗi riêng có thể ghi SQLState class đã kiểm duyệt.
+            // UNKNOWN does not mean unsupported.
+            // A separate error channel can log sanitized SQLState classes.
             claims.put(id, "UNKNOWN");
         }
     }
@@ -245,29 +245,29 @@ public final class JdbcCapabilityProbe {
 }
 ```
 
-Sử dụng từ tầng test hoặc công cụ quản trị:
+Usage from tests or admin tooling:
 
 ```java
 JdbcCapabilityProbe.MetadataSnapshot info =
         JdbcCapabilityProbe.inspect(dataSource);
 
-// Có thể ghi một artifact có quyền truy cập vào CI, sau khi
-// kiểm tra metadata không chứa thông tin nhạy cảm theo chính sách.
+// May be written to an access-controlled CI artifact after verifying
+// metadata contains no sensitive info per policy.
 String batchClaim = info.claims().get("dml.batch");
 ```
 
-Lưu ý:
+Notes:
 
-1. `dataSource` do ứng dụng/test cung cấp, đã cấu hình driver, chứng chỉ server, quyền truy cập và pool phù hợp.
-2. `MetadataSnapshot` là **khảo sát**. Một phép gọi metadata thất bại được đánh dấu `UNKNOWN`; nếu chính `getConnection()`/`getMetaData()` thất bại, toàn phép khảo sát ném `SQLException`.
-3. Việc bắt `SQLException` riêng cho từng feature chỉ phù hợp cho **thu thập thông tin**; đừng nuốt lỗi kết nối trong đường CRUD rồi tiếp tục ghi dữ liệu như bình thường.
-4. `getDatabaseProductVersion()` và `getDriverVersion()` là chuỗi do driver cung cấp, cần chuẩn hóa nếu định dùng làm nhãn metrics có cardinality thấp.
-5. Không log `DatabaseMetaData.getURL()` hay `getUserName()` một cách vô điều kiện. URL có thể tiết lộ host, database name, tùy chọn kết nối hoặc credential tùy cách sử dụng.
-6. Nếu ứng dụng có nhiều `DataSource`, phải khảo sát từng nguồn riêng. Một bean kết nối tới replica/read-only không thay cho bằng chứng về primary có quyền ghi.
+1. `dataSource` is provided by the application/test with driver, server certificates, credentials, and pool configured.
+2. `MetadataSnapshot` is a **probe**. Individual failing metadata calls are marked `UNKNOWN`; if `getConnection()` or `getMetaData()` fails, the whole inspection throws `SQLException`.
+3. Catching `SQLException` per feature is appropriate only for **discovery**; never swallow connection errors on CRUD write paths and continue normally.
+4. `getDatabaseProductVersion()` and `getDriverVersion()` are driver-supplied strings; normalize them if used as low-cardinality metric labels.
+5. Never unconditionally log `DatabaseMetaData.getURL()` or `getUserName()`. URLs can expose hosts, database names, options, or credentials depending on usage.
+6. If the application uses multiple `DataSource`s, inspect each separately. A bean pointing to a read-only replica is no evidence for a writable primary.
 
-## 6. Metadata là lời khai; test tích hợp là bằng chứng hành vi
+## 6. Metadata is a claim; integration tests are behavioral proof
 
-Hai loại thông tin cần đặt cạnh nhau:
+Place both pieces of evidence side by side:
 
 ```text
 DatabaseMetaData.supportsBatchUpdates() = true
@@ -276,7 +276,7 @@ DatabaseMetaData.supportsBatchUpdates() = true
            DRIVER_CLAIM = REPORTED_YES
                        |
                        v
-Chạy batch INSERT/UPDATE thật trên schema test + rollback
+Run real batch INSERT/UPDATE on test schema + rollback
                        |
                  +-----+-----+
                  |           |
@@ -285,31 +285,31 @@ Chạy batch INSERT/UPDATE thật trên schema test + rollback
               VERIFIED    REGRESSION/CONDITIONAL
 ```
 
-Một feature chỉ nên được coi là đã xác minh nếu test dùng **đúng workload nghiệp vụ tương ứng**:
+Mark a feature verified only when tests exercise **the matching business workload**:
 
-- Batch: không chỉ gọi `supportsBatchUpdates()` mà còn gửi nhiều bộ tham số, kiểm tra update counts, rollback và lỗi giữa batch.
-- Generated keys: không chỉ kiểm tra `supportsGetGeneratedKeys()` mà còn thực hiện `INSERT`, gọi `getGeneratedKeys()` và đối chiếu hàng được chèn.
-- Isolation: không chỉ báo hỗ trợ cấp độ mà còn chạy hai transaction cạnh tranh và quan sát hành vi.
-- Updatable ResultSet: không chỉ báo `CONCUR_UPDATABLE` mà còn tạo `SELECT` được hỗ trợ, gọi `updateXxx()/updateRow()`, kiểm tra commit hoặc rollback.
-- Timeout/cancel: không chỉ set được cấu hình mà còn kiểm chứng driver và database thực sự phản hồi thế nào khi truy vấn chậm.
+- Batch: do not stop at `supportsBatchUpdates()`; send multiple parameter sets, verify update counts, rollback, and mid-batch failures.
+- Generated keys: do not stop at `supportsGetGeneratedKeys()`; execute `INSERT`, call `getGeneratedKeys()`, and verify the inserted row.
+- Isolation: do not rely on claimed levels; run two concurrent transactions and observe behavior.
+- Updatable `ResultSet`: do not stop at `CONCUR_UPDATABLE`; test a real supported `SELECT`, invoke `updateXxx()/updateRow()`, and test commit/rollback.
+- Timeout/cancel: do not just call setters; verify how the driver and database actually react on slow queries.
 
-**Không thực thi các test có tác dụng phụ trên production chỉ để cập nhật ma trận.** Dùng DB thử nghiệm cùng họ/version/cấu hình hợp lý và schema riêng; chỉ triển khai probe read-only tối thiểu trên production nếu đã được phép và đã đánh giá rủi ro.
+**Never run side-effecting probes on production just to populate a matrix.** Use test databases matching product/version/configuration with dedicated schemas; run minimal read-only probes on production only when authorized and risk-assessed.
 
-## 7. Nhóm transaction: commit, rollback, savepoint và isolation
+## 7. Transaction group: commit, rollback, savepoints, and isolation
 
-Đây là nhóm feature thường liên quan trực tiếp tới tính đúng đắn của CRUD.
+These features directly govern CRUD correctness.
 
-| `feature_id` | Metadata cần xem | Bài kiểm tra thực tế | Điều kiện và rủi ro |
+| `feature_id` | Metadata to Inspect | Live Test | Conditions & Risks |
 |---|---|---|---|
-| `tx.local-commit-rollback` | `supportsTransactions()` | Chèn hàng trong transaction, rollback và kiểm tra hàng không tồn tại | Bảng/engine phải transactional |
-| `tx.savepoint` | `supportsSavepoints()` | DML A, tạo savepoint, DML B, rollback về savepoint; xác nhận A còn, B mất | Savepoint chỉ tồn tại trong transaction phù hợp |
-| `tx.isolation.repeatable-read` | `supportsTransactionIsolationLevel(...)` | Hai connection đọc/ghi đồng thời, đối chiếu snapshot/hành vi khóa | Ngữ nghĩa cụ thể phụ thuộc DB |
-| `tx.isolation.serializable` | Metadata theo mức `SERIALIZABLE` | Kiểm thử write skew/phantom hoặc conflict được thiết kế rõ | Có thể block hoặc trả serialization failure cần retry |
-| `tx.ddl-atomicity` | `dataDefinitionCausesTransactionCommit()`, `supportsDataDefinitionAndDataManipulationTransactions()` | DDL trong transaction test rồi rollback | Một số DB có implicit commit hoặc hạn chế DDL |
+| `tx.local-commit-rollback` | `supportsTransactions()` | Insert row in tx, roll back, verify row absent | Table/engine must be transactional |
+| `tx.savepoint` | `supportsSavepoints()` | DML A, set savepoint, DML B, roll back to savepoint; confirm A remains, B gone | Savepoints exist only within active transactions |
+| `tx.isolation.repeatable-read` | `supportsTransactionIsolationLevel(...)` | Two concurrent read/write connections; check snapshots and locks | Exact semantics vary by DB |
+| `tx.isolation.serializable` | Metadata for `SERIALIZABLE` | Explicit write-skew/phantom or conflict test | May block or raise serialization failures needing retry |
+| `tx.ddl-atomicity` | `dataDefinitionCausesTransactionCommit()`, `supportsDataDefinitionAndDataManipulationTransactions()` | DDL in test tx then roll back | Some DBs implicitly commit or restrict DDL |
 
-### 7.1. Probe savepoint có kiểm soát
+### 7.1. Controlled savepoint probe
 
-Ví dụ logic test (cú pháp bảng test được chuẩn bị riêng theo DB):
+Illustrative test logic (test table DDL prepared per DB):
 
 ```java
 import java.sql.Connection;
@@ -318,7 +318,7 @@ import java.sql.ResultSet;
 import java.sql.Savepoint;
 import java.sql.SQLException;
 
-// Trong test đã mở connection chuyên dụng, ở auto-commit = false:
+// Inside a test with a dedicated open connection and autoCommit = false:
 try (PreparedStatement add = connection.prepareStatement(
         "INSERT INTO capability_probe(marker) VALUES (?)")) {
     add.setString(1, "before-savepoint");
@@ -333,28 +333,28 @@ try (PreparedStatement add = connection.prepareStatement(
 }
 
 connection.rollback(point);
-// Trong cùng transaction: SELECT xác minh before còn,
-// after đã bị hoàn tác, sau đó rollback toàn bộ test fixture.
+// In the same transaction: SELECT verifies before remains and
+// after was undone, then roll back the entire test fixture.
 ```
 
-Đoạn này **không phải phương thức hoàn chỉnh**; connection do test sở hữu, bảng `capability_probe` do fixture tạo và có cột `marker`. Chỉ gọi trong transaction thử nghiệm có `autoCommit = false`, không dùng `commit()` cho dữ liệu test. Trong `finally`, toàn transaction phải được rollback; nếu rollback thất bại, connection cần được xem là không an toàn và xử lý theo pool/driver.
+This snippet is **not a standalone method**; the test owns `connection`, and the fixture creates `capability_probe` with a `marker` column. Run only inside a test transaction with `autoCommit = false`—never `commit()` test rows. In `finally`, roll back the whole transaction; if rollback fails, treat the connection as unsafe per pool/driver policy.
 
-### 7.2. Metadata isolation không mô tả hết MVCC
+### 7.2. Isolation metadata does not capture all MVCC details
 
-`supportsTransactionIsolationLevel(Connection.TRANSACTION_REPEATABLE_READ)` có thể trả `true` trong nhiều hệ DB, nhưng **không đủ** để khẳng định các hệ có cùng snapshot/lock semantics. Ví dụ, cách xử lý phantom, snapshot cho nhiều câu `SELECT` hoặc lỗi serialization có thể khác nhau theo DB.
+`supportsTransactionIsolationLevel(Connection.TRANSACTION_REPEATABLE_READ)` may return `true` across several DBs, yet it is **insufficient** to assume identical snapshot or locking semantics. Phantom handling, multi-`SELECT` snapshots, and serialization errors vary by engine.
 
-Với nghiệp vụ tránh lost update, vẫn phải thử `UPDATE ... WHERE version = ?`, kiểm tra `executeUpdate() == 1`, ranh giới `commit()` và policy retry. Không dùng một ô “isolation có” để thay thế kiểm thử đồng thời.
+To prevent lost updates, still test `UPDATE ... WHERE version = ?`, verify `executeUpdate() == 1`, check `commit()` boundaries, and enforce retry policies. Never replace concurrency testing with a green "isolation supported" cell.
 
-## 8. Nhóm batch, generated keys và update count
+## 8. Batching, generated keys, and update counts
 
-### 8.1. Batch update
+### 8.1. Batch updates
 
 ```java
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 
-// connection nằm trong transaction test, không auto-commit.
+// connection is inside a test transaction, not auto-commit.
 try (PreparedStatement ps = connection.prepareStatement(
         "UPDATE capability_probe SET flag = ? WHERE id = ?")) {
     for (long id : new long[]{101L, 102L, 103L}) {
@@ -369,24 +369,24 @@ try (PreparedStatement ps = connection.prepareStatement(
             throw new IllegalStateException("Batch item failed");
         }
         if (count == Statement.SUCCESS_NO_INFO) {
-            // Thành công nhưng driver không cung cấp số hàng chính xác.
+            // Succeeded, but driver did not provide exact row count.
         }
     }
 }
 ```
 
-Đoạn mã chỉ minh họa hạt nhân một bài test; fixture cần có các ID đó và cột `flag`, đồng thời transaction owner phải rollback sau phép đo.
+This snippet illustrates the core of a test; the fixture must seed those IDs and `flag`, and the transaction owner must roll back afterward.
 
-**Các điểm cần ghi vào ma trận:**
+**Items to record in the matrix:**
 
-- Driver có báo hỗ trợ batch không (`supportsBatchUpdates()`)?
-- Có thể chạy `executeBatch()` trên đúng DML mà ứng dụng dùng không?
-- Driver trả `1`, `0`, `Statement.SUCCESS_NO_INFO` (`-2`) hay `Statement.EXECUTE_FAILED` (`-3`) khi có lỗi?
-- Khi một phần tử lỗi, batch dừng hay tiếp tục, và `BatchUpdateException.getUpdateCounts()` thể hiện phần nào?
-- Có thể rollback toàn batch khi nằm trong một transaction không? Có DDL hoặc statement đặc biệt làm implicit commit không?
-- Giới hạn kích thước batch, độ dài tham số, packet và memory có cho phép khối lượng nghiệp vụ không?
+- Does the driver claim batch support (`supportsBatchUpdates()`)?
+- Does `executeBatch()` work for the exact DML shapes your application runs?
+- Does the driver return `1`, `0`, `Statement.SUCCESS_NO_INFO` (`-2`), or `Statement.EXECUTE_FAILED` (`-3`) on error?
+- When one element fails, does the batch stop or continue, and what does `BatchUpdateException.getUpdateCounts()` show?
+- Can an entire batch roll back inside a transaction? Does any DDL or special statement trigger an implicit commit?
+- Do batch sizes, parameter counts, packet sizes, and memory limits support business volumes?
 
-`SUCCESS_NO_INFO` **không xác nhận đúng một hàng** dù driver có thể đã thực thi thành công. Nếu nghiệp vụ đòi hỏi kiểm tra ảnh hưởng đúng từng hàng, cần fallback DML đơn lẻ hoặc cơ chế đối soát khác.
+`SUCCESS_NO_INFO` **does not prove one row was affected** even when execution succeeded. If business logic requires verifying per-row impact, fall back to single-row DML or another verification check.
 
 ### 8.2. Generated keys
 
@@ -397,8 +397,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 
-// Bảng capability_probe đã có cột id do database sinh
-// theo cú pháp/kiểu dữ liệu của chính DB đang kiểm thử.
+// capability_probe already has a DB-generated id column
+// matching the syntax/type of the tested DB.
 try (PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO capability_probe(marker) VALUES (?)",
         Statement.RETURN_GENERATED_KEYS)) {
@@ -414,22 +414,22 @@ try (PreparedStatement ps = connection.prepareStatement(
         if (keys.wasNull() || id <= 0 || keys.next()) {
             throw new SQLException("Unexpected generated keys result");
         }
-        // Dùng SELECT cùng transaction để đối chiếu id + marker.
+        // Use SELECT in the same tx to cross-check id + marker.
     }
 }
 ```
 
-Phải ghi rõ trong matrix: `SINGLE_ROW` hay `MULTI_ROW`, có khai báo tên cột khóa không, driver trả một hay nhiều cột, kiểu khóa `long` hay UUID, tính bền vững sau commit và sự khác biệt giữa các dạng INSERT. Một test đơn hàng thành công **không chứng minh** batch INSERT sẽ trả khóa theo thứ tự đã gửi.
+Record explicitly in the matrix: `SINGLE_ROW` vs. `MULTI_ROW`, whether key column names were specified, whether the driver returns one or multiple columns, `long` vs. UUID key types, durability across commit, and differences among INSERT variants. Passing a single-row test **never proves** batch INSERTs return keys in submission order.
 
-Nếu DB có `RETURNING`, `OUTPUT` hoặc cú pháp tương đương, đó là **tính năng SQL riêng của hệ quản trị** cần hàng ma trận khác. Không giả định mọi driver ánh xạ cùng dạng result về `getGeneratedKeys()`.
+When a DB offers `RETURNING`, `OUTPUT`, or equivalent syntax, track that as a **DBMS-specific SQL feature** in a separate matrix row. Never assume all drivers expose those clauses identically through `getGeneratedKeys()`.
 
-Nếu thiếu khóa sinh mà INSERT đang ở auto-commit, ném ngoại lệ **không tự rollback hàng đã ghi**. Với test mà không được phép để lại dữ liệu, hãy dùng transaction chủ động và rollback toàn bộ.
+If generated keys are missing under auto-commit, throwing an exception **does not roll back the inserted row**. In tests that must leave no data behind, use explicit transactions and roll back completely.
 
-## 9. Nhóm ResultSet, metadata cột và thủ tục lưu trữ
+## 9. ResultSets, column metadata, and stored procedures
 
-### 9.1. Cuộn/cập nhật ResultSet
+### 9.1. Scrollable / updatable ResultSets
 
-Các cặp cần phân biệt:
+Pairs to distinguish:
 
 ```java
 ResultSet.TYPE_FORWARD_ONLY
@@ -439,9 +439,9 @@ ResultSet.CONCUR_READ_ONLY
 ResultSet.CONCUR_UPDATABLE
 ```
 
-Một DB/driver có thể hỗ trợ `TYPE_SCROLL_INSENSITIVE` nhưng không hỗ trợ `CONCUR_UPDATABLE` với kiểu đó, hoặc có khả năng tổng quát nhưng **từ chối SQL cụ thể** (join, aggregate, thiếu khóa chính, read-only connection).
+A DB/driver may support `TYPE_SCROLL_INSENSITIVE` without supporting `CONCUR_UPDATABLE` for that cursor type, or support it generally while **rejecting specific queries** (joins, aggregates, missing primary keys, read-only connections).
 
-Thử trực tiếp:
+Test directly:
 
 ```java
 String sql = """
@@ -467,39 +467,39 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Hãy xem đây là **test riêng** có bảng/schema và quyền `UPDATE` phù hợp; sau đó rollback transaction. Driver có thể downgrade mức concurrency hoặc báo lỗi ngay khi prepare/query. `updateRow()` không thay `commit()`, và cursor cập nhật được không tự bảo vệ khỏi lost update.
+Treat this as a **dedicated test** with a properly keyed table and `UPDATE` privileges, followed by transaction rollback. Drivers may silently downgrade concurrency or fail on prepare/query. `updateRow()` does not replace `commit()`, and updatable cursors do not automatically prevent lost updates.
 
-### 9.2. Stored procedure và nhiều kết quả
+### 9.2. Stored procedures and multiple results
 
-Ma trận nên có các hàng riêng:
+The matrix should maintain distinct rows:
 
-| `feature_id` | Test cần có |
+| `feature_id` | Required Test |
 |---|---|
-| `procedure.call` | `CallableStatement` gọi một procedure thực sự |
-| `procedure.in-out` | `registerOutParameter()` và đọc OUT/INOUT qua getter phù hợp |
+| `procedure.call` | `CallableStatement` invoking a real procedure |
+| `procedure.in-out` | `registerOutParameter()` and reading OUT/INOUT with proper getters |
 | `procedure.multiple-results` | `execute()`, `getResultSet()`, `getUpdateCount()`, `getMoreResults()` |
-| `procedure.multiple-open-results` | Test khả năng giữ nhiều `ResultSet` mở nếu nghiệp vụ thật sự yêu cầu |
+| `procedure.multiple-open-results` | Keeping multiple `ResultSet`s open if genuinely needed by the domain |
 
-Kể cả khi metadata báo hỗ trợ stored procedure, **cú pháp `CALL`**, phân biệt function/procedure, cursor trả về, cách đọc nhiều result set và thứ tự update count có thể khác. Không “giả lập” kết quả của một procedure dựa trên chức năng metadata.
+Even when metadata advertises stored procedure support, **`CALL` syntax**, function vs. procedure distinctions, returned cursors, multi-result consumption, and update-count ordering can differ. Never "infer" stored procedure support solely from metadata.
 
-Trong vòng lặp `getMoreResults()`, cần xử lý cả `getUpdateCount() == -1` để xác nhận đã hết kết quả; chỉ gọi `getMoreResults()` một lần rồi kết luận thủ tục chỉ có một kết quả là sai.
+In a `getMoreResults()` loop, handle `getUpdateCount() == -1` to detect the true end of results; calling `getMoreResults()` once and assuming only one result exists is wrong.
 
-### 9.3. ResultSetMetaData, ParameterMetaData và các giới hạn
+### 9.3. ResultSetMetaData, ParameterMetaData, and limitations
 
-`ResultSetMetaData` giúp kiểm tra nhãn cột, JDBC type, precision, scale và nullability của kết quả. `ParameterMetaData` có thể báo kiểu và số tham số của `PreparedStatement`, nhưng **không phải driver nào cũng cung cấp đầy đủ hoặc chính xác trước khi thực thi**.
+`ResultSetMetaData` inspects result column labels, JDBC types, precision, scale, and nullability. `ParameterMetaData` can report parameter types and counts on a `PreparedStatement`, yet **not every driver supplies complete or accurate info before execution**.
 
-Vì vậy, nếu ứng dụng bắt buộc dùng `ParameterMetaData.getParameterType(index)`, hãy tạo feature test riêng. Không mặc định mọi dấu `?` đều có thể xác định kiểu một cách độc lập với SQL/context của database.
+Therefore, if your application depends on `ParameterMetaData.getParameterType(index)`, create a dedicated feature test for it. Never assume every `?` placeholder can have its type resolved independently of the SQL and database context.
 
-## 10. Nhóm SQL dialect: điều JDBC không tự chuẩn hóa
+## 10. SQL dialect group: what JDBC does not normalize automatically
 
-Một vấn đề thường bị bỏ qua là `DatabaseMetaData` mô tả **khả năng của driver/DB**, còn SQL mà ứng dụng viết vẫn chịu ảnh hưởng của hệ quản trị. JDBC không tự biến mọi cú pháp PostgreSQL thành cú pháp SQL Server hoặc Oracle.
+An easily overlooked point: `DatabaseMetaData` describes **driver/DB capabilities**, whereas the SQL your application writes remains bound to the target engine. JDBC does not translate PostgreSQL syntax into SQL Server or Oracle syntax.
 
-### 10.1. Phân trang
+### 10.1. Pagination
 
-Ví dụ truy vấn lấy 50 đơn hàng tiếp theo có ID lớn hơn `lastId`:
+Example fetching the next 50 orders after `lastId`:
 
 ```sql
--- PostgreSQL / MySQL (minh họa)
+-- PostgreSQL / MySQL (illustrative)
 SELECT id, status
 FROM orders
 WHERE id > ?
@@ -508,7 +508,7 @@ LIMIT ?;
 ```
 
 ```sql
--- SQL Server (minh họa)
+-- SQL Server (illustrative)
 SELECT id, status
 FROM orders
 WHERE id > ?
@@ -517,7 +517,7 @@ OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY;
 ```
 
 ```sql
--- Oracle trong những phiên bản hỗ trợ row-limiting clause
+-- Oracle in versions supporting row-limiting clause
 SELECT id, status
 FROM orders
 WHERE id > ?
@@ -525,54 +525,54 @@ ORDER BY id
 FETCH FIRST ? ROWS ONLY;
 ```
 
-Đây là **ví dụ cú pháp**; khả năng bind biến ở `LIMIT`/`FETCH`, tên schema, kế hoạch thực thi và cách hỗ trợ trên phiên bản cụ thể vẫn phải được kiểm thử. Nếu một driver không chấp nhận bind page size ở vị trí đó, không được nối trực tiếp giá trị tùy ý từ client; cần validate giới hạn rồi dùng cú pháp/adapter phù hợp.
+These are **syntax examples**; parameter binding in `LIMIT`/`FETCH`, schema naming, execution plans, and exact version support still require testing. If a driver rejects binding page size in that position, never concatenate arbitrary client values—validate bounds and use a suitable syntax/adapter.
 
-Đặt `ORDER BY` có tie-breaker duy nhất, ví dụ `ORDER BY created_at, id`, mới là điều kiện giúp keyset pagination có thứ tự xác định. Không coi “truy vấn hợp lệ” đồng nghĩa đã giải quyết vấn đề dữ liệu thay đổi giữa các trang.
+`ORDER BY` with a unique tie-breaker, such as `ORDER BY created_at, id`, is what makes keyset pagination deterministic. Never equate "valid SQL syntax" with solving concurrent page drift.
 
-### 10.2. UPSERT không có một cú pháp dùng chung
+### 10.2. UPSERT has no single universal syntax
 
-Một số cách làm theo từng DB:
+Common per-DB patterns:
 
-| DB / họ cú pháp | Hình thức thường gặp | Cần kiểm thử gì? |
+| DB / Syntax Family | Common Form | What to Test |
 |---|---|---|
-| PostgreSQL | `INSERT ... ON CONFLICT ... DO UPDATE` | Unique constraint, update count, dữ liệu trả về, concurrency |
-| MySQL | `INSERT ... ON DUPLICATE KEY UPDATE` | Khóa trùng nào kích hoạt, update count, semantics khi không đổi giá trị |
-| SQL Server | Transactional `UPDATE` rồi `INSERT` có bảo vệ tranh chấp, hoặc cơ chế phù hợp | Khóa/race khi hai worker cùng tạo, constraint violation |
-| Oracle | `MERGE` hoặc logic khác theo phiên bản | Điều kiện match, thao tác đồng thời, trigger, update count |
+| PostgreSQL | `INSERT ... ON CONFLICT ... DO UPDATE` | Unique constraints, update counts, returned rows, concurrency |
+| MySQL | `INSERT ... ON DUPLICATE KEY UPDATE` | Which colliding key triggers it, update counts, unchanged-value counts |
+| SQL Server | Transactional `UPDATE` then `INSERT` with race protection, or suitable mechanism | Locks/races under concurrent inserts, constraint violations |
+| Oracle | `MERGE` or version-appropriate logic | Match conditions, concurrency, triggers, update counts |
 
-Mục đích của bảng là **định hướng lựa chọn test**, không phải khẳng định các cú pháp có ngữ nghĩa tuyệt đối tương đương. Ví dụ `MERGE` của một DB có thể có giới hạn hoặc rủi ro tranh chấp khác với `ON CONFLICT`.
+This table **guides test selection** rather than claiming identical semantics across syntaxes. For example, `MERGE` in one engine may have concurrency hazards or restrictions different from `ON CONFLICT`.
 
-Nếu nghiệp vụ yêu cầu idempotent INSERT, hàng ma trận phải ghi rõ:
+When idempotent `INSERT` is required, the matrix row must document:
 
-- Unique key hoặc constraint nào tạo cơ sở chống trùng.
-- Hai transaction cạnh tranh có thể cùng kết thúc thành công không?
-- Trong trường hợp xung đột, giá trị trả về/số dòng ảnh hưởng có thống nhất không?
-- Cách retry sau deadlock hoặc serialization failure là gì?
-- Sửa cùng hàng theo version/`WHERE` có ngăn lost update hay không?
+- Which unique key or constraint prevents duplicates.
+- Whether two competing transactions can both finish cleanly.
+- Whether returned values/affected row counts are consistent under conflict.
+- How retries work after deadlocks or serialization failures.
+- Whether conditional `WHERE version = ?` updates prevent lost updates.
 
-### 10.3. Cú pháp tạo khóa, trả kết quả và đối tượng DB
+### 10.3. Key generation, returning clauses, and DB objects
 
-`IDENTITY`, `AUTO_INCREMENT`, sequence, `RETURNING`, `OUTPUT`, JSON expressions, array operators, full-text search, stored functions và temporary tables có thể dùng cơ chế khác nhau. Chúng cần những hàng **SQL dialect capability** với test tương ứng; đừng gộp mọi thứ vào một ô “JDBC chuẩn”.
+`IDENTITY`, `AUTO_INCREMENT`, sequences, `RETURNING`, `OUTPUT`, JSON expressions, array operators, full-text search, stored functions, and temporary tables can all differ. Give them explicit **SQL dialect capability** rows with matching tests rather than lumping them under "standard JDBC."
 
-Các metadata như `supportsANSI92EntryLevelSQL()` hoặc `getSQLKeywords()` có thể giúp khảo sát SQL dialect, nhưng không thay thế test thực thi câu SQL mục tiêu và đối chiếu ý nghĩa thực tế.
+Metadata like `supportsANSI92EntryLevelSQL()` or `getSQLKeywords()` helps survey SQL dialects, but never replaces executing your target SQL and verifying semantic results.
 
-## 11. Nhóm kiểu dữ liệu: một tên JDBC type chưa chứng minh round-trip đúng
+## 11. Data types group: one JDBC type name does not prove round-trip accuracy
 
-Các API `PreparedStatement.setXxx()` và `ResultSet.getXxx()` giúp làm việc với kiểu Java, nhưng cách driver ánh xạ tới kiểu SQL cụ thể có thể khác.
+`PreparedStatement.setXxx()` and `ResultSet.getXxx()` work with Java types, while driver mappings to concrete SQL types vary.
 
-| Tính năng | Câu hỏi cần kiểm thử | Chú ý |
+| Feature | Questions to Test | Notes |
 |---|---|---|
-| `BigDecimal` ↔ `DECIMAL/NUMERIC` | Precision/scale có được giữ đúng khi ghi và đọc? | Không dùng `double` cho tiền |
-| `Boolean` ↔ boolean/bit/tinyint | `NULL` khác `false` thế nào? | `ResultSet.getBoolean()` cần `wasNull()` khi cột nullable |
-| `LocalDate`/`LocalDateTime` | Ngày, timestamp và precision round-trip? | Không ngầm hiểu timezone của `LocalDateTime` |
-| `OffsetDateTime` | Driver và SQL type có giữ instant/offset theo hợp đồng? | Có DB chuẩn hóa offset; so sánh theo yêu cầu nghiệp vụ |
-| `UUID` | Có bind/`getObject(..., UUID.class)` ổn định? | Có DB dùng UUID native, DB khác dùng chuỗi/byte |
-| JSON | Kiểu cột, bind và đọc có tương thích? | Có thể cần kiểu vendor-specific hoặc chuỗi |
-| ARRAY | `Connection.createArrayOf()` có dùng được không? | Cơ chế và type name tùy DB |
-| BLOB/CLOB | Stream, độ dài, memory, `free()`, null handling | Driver có thể buffer, không bảo đảm RAM cố định |
-| String/Unicode | Dấu tiếng Việt, emoji, collation, chuẩn hóa | Charset/collation ở DB và kết nối đều quan trọng |
+| `BigDecimal` ↔ `DECIMAL/NUMERIC` | Are precision and scale preserved on write/read? | Never use `double` for money |
+| `Boolean` ↔ boolean/bit/tinyint | How is `NULL` distinguished from `false`? | `ResultSet.getBoolean()` needs `wasNull()` for nullable columns |
+| `LocalDate`/`LocalDateTime` | Do date, timestamp, and precision survive round-trip? | Never assume an implicit time zone on `LocalDateTime` |
+| `OffsetDateTime` | Do driver and SQL type preserve instant/offset per contract? | Some DBs normalize offsets; compare by business requirement |
+| `UUID` | Does binding/`getObject(..., UUID.class)` work reliably? | Some DBs use native UUID, others string/binary |
+| JSON | Are column type, binding, and reading compatible? | May require vendor-specific types or strings |
+| ARRAY | Does `Connection.createArrayOf()` work? | Mechanisms and SQL type names are DB-specific |
+| BLOB/CLOB | Streams, lengths, memory, `free()`, null handling | Drivers may buffer; constant RAM is not guaranteed |
+| String/Unicode | Vietnamese accents, emojis, collation, normalization | Both DB and connection charset/collation matter |
 
-### Ví dụ kiểm tra chính xác số tiền
+### Monetary accuracy test example
 
 ```java
 import java.math.BigDecimal;
@@ -600,58 +600,58 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Ví dụ là **thân test** chạy trên connection/transaction và bảng fixture đã định nghĩa; sau phép thử phải rollback. `compareTo()` kiểm tra giá trị số, không yêu cầu scale của hai đối tượng `BigDecimal` giống nhau. Nếu ứng dụng bắt buộc giữ scale chính xác, thêm assertion `scale()` riêng.
+This snippet is a **test body** running inside a defined connection/transaction and fixture table; roll back afterward. `compareTo()` checks numerical equality without requiring matching `BigDecimal` scales. If exact scale preservation is required, add a separate `scale()` assertion.
 
-### Kiểu thời gian cần thử cả ranh giới
+### Temporal types need boundary testing
 
-Chỉ kiểm thử một timestamp “hôm nay” chưa đủ. Bộ dữ liệu thử nên có:
+Testing one timestamp for "today" is insufficient. Test suites should cover:
 
-- Ngày gần ranh giới tháng/năm; leap day khi hợp lệ.
-- Thời điểm chuyển DST nếu ứng dụng làm việc với vùng có daylight saving.
-- Precision cao hơn mili giây nếu nghiệp vụ đòi hỏi.
-- Cột SQL nullable và giá trị Java `null`.
-- Các phiên bản/driver khác nhau khi dùng `setObject()`, `getObject(..., OffsetDateTime.class)`.
+- Month/year boundaries and leap days where valid.
+- DST transitions if the application serves DST-observing regions.
+- Sub-millisecond precision if required by the domain.
+- Nullable SQL columns and Java `null` values.
+- Driver/version behavior for `setObject()` and `getObject(..., OffsetDateTime.class)`.
 
-Không mặc định `TIMESTAMP WITHOUT TIME ZONE` là một thời điểm UTC. Ma trận nên ghi rõ **mô hình thời gian của ứng dụng** và vùng múi giờ cấu hình cho session/driver nếu ảnh hưởng kết quả.
+Never assume `TIMESTAMP WITHOUT TIME ZONE` represents a UTC instant. The matrix should document the **application's temporal model** and any session/driver time-zone settings affecting output.
 
-## 12. Nhóm lỗi, timeout, cancel và bảo mật kết nối
+## 12. Errors, timeouts, cancellation, and connection security
 
-Một tính năng có vẻ không liên quan schema nhưng rất quan trọng khi vận hành đa DB là cách driver báo lỗi và phản ứng khi mạng hoặc statement bị hủy.
+Operational behaviors unrelated to schema are equally critical across multiple DBs: how drivers report errors and react when networks drop or statements cancel.
 
-| `feature_id` | Kịch bản test | Bằng chứng cần ghi |
+| `feature_id` | Test Scenario | Evidence to Record |
 |---|---|---|
-| `error.unique-violation` | Chèn bản ghi trùng unique | SQLState, vendor code, transaction còn dùng được? |
-| `error.deadlock-retryable` | Hai transaction tạo tranh chấp có kiểm soát | Phân loại lỗi, rollback và khả năng retry toàn transaction |
-| `error.query-timeout` | `setQueryTimeout()` và câu SQL chậm | Loại `SQLException`, thời gian, trạng thái connection |
-| `error.statement-cancel` | Thread khác gọi `Statement.cancel()` | SQL đã dừng hay chưa, race, cleanup |
-| `error.network-drop` | Network proxy ngắt kết nối test | Driver thoát blocking I/O, pool loại connection lỗi |
-| `error.commit-unknown` | Mất phản hồi sau/đang commit | Quy trình đối soát/idempotency, không suy rollback |
-| `security.server-identity` | TLS với CA đúng/sai và SAN đúng/sai | Kết nối sai chứng chỉ phải bị từ chối |
+| `error.unique-violation` | Insert duplicate unique value | SQLState, vendor code, is transaction still usable? |
+| `error.deadlock-retryable` | Two transactions create controlled contention | Error classification, rollback, full-tx retryability |
+| `error.query-timeout` | `setQueryTimeout()` on slow SQL | `SQLException` type, elapsed time, connection health |
+| `error.statement-cancel` | Another thread calls `Statement.cancel()` | Did server SQL stop, races, cleanup |
+| `error.network-drop` | Test proxy severs connection | Driver exits blocking I/O; pool evicts dead connection |
+| `error.commit-unknown` | Lost response during/after commit | Reconciliation/idempotency flow; never assume rollback |
+| `security.server-identity` | TLS with valid/invalid CA and matching/mismatched SAN | Bad certificates must be rejected |
 
-Không gom tất cả `SQLException` vào một mã lỗi “RETRYABLE”. Ví dụ lỗi unique constraint có thể là xung đột nghiệp vụ, trong khi mất kết nối trong lúc commit có thể dẫn đến **kết quả chưa xác định**. SQLState `08` thường nói về lỗi kết nối; `40` thường liên quan transaction rollback, nhưng mã và hành vi cụ thể phải được kiểm thử đúng driver.
+Never lump every `SQLException` into one generic "RETRYABLE" bucket. A unique-constraint failure is a business conflict, while losing a connection during commit yields an **unknown outcome**. SQLState `08` typically covers connection errors and `40` transaction rollbacks, yet exact codes and behavior must be tested on the real driver.
 
-**Quan trọng:** `Thread.interrupt()` hoặc `Future.cancel(true)` không bảo đảm SQL trên server đã bị hủy. `Statement.cancel()` và `setQueryTimeout()` cũng có giới hạn và race. Hàng ma trận phải bao gồm kiểm chứng worker/statement chấm dứt, transaction được xử lý và pool không rò connection.
+**Important:** `Thread.interrupt()` or `Future.cancel(true)` does not guarantee server-side SQL stops executing. `Statement.cancel()` and `setQueryTimeout()` also have limitations and races. Matrix rows should verify worker/statement termination, transaction cleanup, and zero leaked pool connections.
 
-### TLS là một phần của năng lực kết nối
+### TLS is part of connection capability
 
-Một kết nối được mã hóa **chưa chắc đã xác minh server**. Khi xây dựng ma trận, không ghi `security.tls = yes` chung chung; thay bằng tiêu chí `TLS_REQUIRED_AND_HOSTNAME_VERIFIED`, có negative test dùng CA không tin cậy, chứng chỉ hết hạn hoặc hostname không khớp. Các thuộc tính SSL/TLS là **riêng driver**, không được lấy cấu hình PostgreSQL áp dụng máy móc cho SQL Server/MySQL.
+An encrypted connection **is not necessarily server-authenticated**. In the matrix, avoid vague `security.tls = yes` entries; require `TLS_REQUIRED_AND_HOSTNAME_VERIFIED`, backed by negative tests with untrusted CAs, expired certificates, and mismatched hostnames. SSL/TLS driver properties are **vendor-specific**—never copy PostgreSQL settings verbatim onto SQL Server or MySQL.
 
-## 13. Thiết kế fallback theo năng lực, không rải if/else trong nghiệp vụ
+## 13. Designing capability-driven fallbacks instead of scattering if/else in business logic
 
-Ma trận chỉ có ích nếu ứng dụng biết **lựa chọn đường thực thi đúng** khi năng lực khác nhau. Có thể tổ chức một lớp `SqlDialect` hoặc `DatabaseCapabilities` được tạo lúc khởi động từ cấu hình đã phê duyệt và kết quả kiểm thử.
+A matrix only pays off when the application selects the **right execution path** cleanly. Organize a `SqlDialect` or `DatabaseCapabilities` component instantiated at startup from approved config and verified test results.
 
 ```mermaid
 flowchart TD
-    Deploy["Triển khai với DB + driver + cấu hình đã định"] --> Fingerprint["Nhận diện phiên bản và profile"]
-    Fingerprint --> Matrix["Tra ma trận cùng bằng chứng test"]
-    Matrix --> Required{"REQUIRED features đã VERIFIED?"}
-    Required -->|Không| Block["Chặn feature/deployment hoặc dùng fallback đã duyệt"]
-    Required -->|Có| Configure["Chọn SqlDialect / capability adapter"]
-    Configure --> Repository["Repository dùng PreparedStatement"]
+    Deploy["Deploy with configured DB + driver + profile"] --> Fingerprint["Identify version and profile"]
+    Fingerprint --> Matrix["Consult matrix with test evidence"]
+    Matrix --> Required{"Are REQUIRED features VERIFIED?"}
+    Required -->|No| Block["Block feature/deployment or use approved fallback"]
+    Required -->|Yes| Configure["Select SqlDialect / capability adapter"]
+    Configure --> Repository["Repository uses PreparedStatement"]
     Repository --> DB["Database"]
 ```
 
-### 13.1. Ranh giới API rõ ràng
+### 13.1. Clear API boundaries
 
 ```java
 import java.sql.Connection;
@@ -687,27 +687,27 @@ final class OffsetFetchDialect implements SqlDialect {
 }
 ```
 
-Hai adapter cùng yêu cầu ba tham số `(tenantId, lastId, pageSize)` và cùng thứ tự kết quả; khác biệt được cô lập trong dialect. Các câu SQL này chỉ là mẫu; ứng dụng vẫn cần test bind page size, kiểu dữ liệu và execution plan trên profile DB/driver được chọn.
+Both adapters accept the same three parameters `(tenantId, lastId, pageSize)` and return the same result ordering; differences stay encapsulated in the dialect. These SQL strings are templates only; still verify page-size parameter binding, data types, and execution plans on your chosen DB/driver profile.
 
-Đối với các hành vi phức tạp hơn, adapter có thể có `insertReturningId(...)` hoặc `upsert(...)` với **hợp đồng nghiệp vụ giống nhau**, nhưng implementation dùng SQL riêng theo DB.
+For more complex behaviors, an adapter can expose `insertReturningId(...)` or `upsert(...)` with **identical business contracts** backed by DB-specific SQL implementations.
 
-### 13.2. Tránh fallback thay đổi ý nghĩa dữ liệu
+### 13.2. Avoid fallbacks that alter business semantics
 
-| Tính năng không có | Fallback có thể xem xét | Điều không được phép |
+| Unavailable Feature | Viable Fallback to Consider | Disallowed Shortcut |
 |---|---|---|
-| Updatable ResultSet | `UPDATE ... WHERE id = ? AND version = ?` | Bỏ kiểm tra version và gây lost update |
-| Batch update | Nhiều lệnh `executeUpdate()` trong cùng transaction | Mặc định mỗi lệnh auto-commit khi nghiệp vụ cần nguyên tử |
-| Generated keys | Cơ chế `RETURNING`/`OUTPUT` được DB hỗ trợ và test | Dùng `SELECT MAX(id)` để đoán ID vừa sinh |
-| Savepoint | Transaction nhỏ độc lập hoặc thay đổi quy trình nghiệp vụ | Giả vờ rollback được một phần khi thực tế chỉ có full rollback |
-| ParameterMetaData | Bind kiểu SQL/JDBC tường minh từ schema/domain mapping | Dò loại tham số bằng giá trị null không đáng tin |
-| Query timeout | Server-side statement/lock timeout, network timeout bổ sung | Tin `Future.cancel(true)` tự dừng SQL |
-| SQL UPSERT | Transaction + unique constraint + retry có kiểm soát | Dùng `SELECT rồi INSERT` không bảo vệ race đồng thời |
+| Updatable `ResultSet` | `UPDATE ... WHERE id = ? AND version = ?` | Dropping version check and causing lost updates |
+| Batch updates | Multiple `executeUpdate()` calls inside one transaction | Defaulting each statement to auto-commit when atomicity is required |
+| Generated keys | Tested DB-supported `RETURNING`/`OUTPUT` mechanism | Using `SELECT MAX(id)` to guess newly generated IDs |
+| Savepoints | Smaller independent transactions or workflow adjustments | Pretending partial rollback works when only full rollback exists |
+| `ParameterMetaData` | Explicit SQL/JDBC type binding from schema/domain mapping | Probing parameter types unreliably with nulls |
+| Query timeout | Server-side statement/lock timeouts plus network timeouts | Trusting `Future.cancel(true)` to stop server SQL |
+| SQL UPSERT | Transaction + unique constraint + controlled retry | Using `SELECT` then `INSERT` without concurrency protection |
 
-Một fallback đúng là **phương án giữ nguyên hợp đồng nghiệp vụ và giới hạn bảo mật**, không chỉ là đoạn code khiến thao tác “không còn ném lỗi”.
+A sound fallback **preserves business contracts and security invariants**, rather than merely suppressing exceptions.
 
-## 14. Biến ma trận thành artifact có phiên bản và thể kiểm chứng
+## 14. Turning the matrix into a versioned, verifiable artifact
 
-Không cần một định dạng chung cho mọi tổ chức, nhưng mỗi kết quả nên có thể **liên kết ngược về bộ test và cấu hình** đã chạy. Ví dụ mẫu YAML nằm ngay trong tài liệu này để minh họa, **không phải file cấu hình đã được tạo trên workspace**:
+No single format fits every organization, yet every result should **trace back to the exact test suite and configuration** that produced it. The YAML sample below lives inline in this document for illustration—**it is not a config file created in the workspace**:
 
 ```yaml
 matrix_schema_version: 1
@@ -742,54 +742,54 @@ features:
     fallback: "Single-row INSERT until verified"
 ```
 
-**Các giá trị trên hoàn toàn là mẫu dữ liệu**, không khẳng định đã chạy CI và không phản ánh kết quả thật của pgJDBC. Trong artifact thực tế, mọi `observed: PASS` phải có bằng chứng kiểm thử tương ứng.
+**These values are sample placeholders only**, making no claim of an actual CI run or real pgJDBC outcomes. In real artifacts, every `observed: PASS` must link to real test evidence.
 
-### Quy tắc kiểm soát chất lượng của ma trận
+### Matrix quality-control rules
 
-1. Không có `VERIFIED` nếu `observed` không phải `PASS` hoặc không có test case/bằng chứng.
-2. Không được thay `NOT_RUN` bằng `PASS` chỉ dựa trên `DatabaseMetaData`.
-3. Bất kỳ thay đổi driver/database/schema/profile quan trọng nào đều yêu cầu xem lại các ô bị ảnh hưởng.
-4. `CONDITIONAL` phải ghi điều kiện kiểm chứng được, không chỉ viết “tùy DB”.
-5. Khi `REPORTED_NO` nhưng test có vẻ chạy được, đánh dấu mâu thuẫn để điều tra; đừng tự sửa metadata hoặc bôi bỏ bằng chứng.
-6. Khi `REPORTED_YES` nhưng test fail, không được lặng lẽ bật tính năng.
-7. Tính năng `REQUIRED` mà không có fallback đúng thì phải chặn đường triển khai sử dụng tính năng đó.
-8. Không lưu raw credential/JDBC URL chứa password vào artifact CI.
+1. Never mark `VERIFIED` unless `observed` is `PASS` with linked test-case evidence.
+2. Never replace `NOT_RUN` with `PASS` based solely on `DatabaseMetaData`.
+3. Any significant driver, database, schema, or profile change requires re-evaluating affected cells.
+4. `CONDITIONAL` entries must record testable conditions, never vague notes like "depends on DB."
+5. When `REPORTED_NO` appears yet tests seem to pass, flag the discrepancy for investigation; never alter metadata or conceal evidence.
+6. When `REPORTED_YES` appears yet tests fail, never silently enable the feature.
+7. A `REQUIRED` feature without a sound fallback must block deployment paths that depend on it.
+8. Never store raw credentials or JDBC URLs containing passwords in CI artifacts.
 
-## 15. Kế hoạch kiểm thử liên DB trên CI
+## 15. Cross-DB CI testing plan
 
-Một bộ test nên được tổ chức theo **feature contract** thay vì theo tên driver trong mã nghiệp vụ.
+Organize test suites by **feature contract** rather than driver names in business code.
 
-| Nhóm test | Ví dụ test name | Dữ liệu/fixture cần có |
+| Test Group | Example Test Name | Required Data / Fixture |
 |---|---|---|
-| Metadata/fingerprint | `DatabaseProfileIT#reportsVersion` | Kết nối read-only test |
-| Transaction | `TransactionIT#rollbackAtomic` | Hai bảng transactional |
-| Savepoint | `SavepointIT#partialRollback` | Các hàng test và connection riêng |
-| Isolation | `IsolationIT#repeatableRead` | Hai session, latch, quy tắc thời điểm |
-| Batch | `BatchIT#countsAndRollback` | Nhiều ID và một phần tử gây lỗi |
-| Generated keys | `GeneratedKeysIT#singleInsert` | Bảng sinh ID đúng theo DB |
-| ResultSet | `CursorIT#updatableSingleTable` | Khóa chính, UPDATE privilege, isolation phù hợp |
-| Stored procedure | `ProcedureIT#outAndMultipleResults` | Procedure riêng được tạo theo dialect |
-| SQL dialect | `PaginationIT#seekPage` | Dữ liệu có ID/created_at trùng để thử tie-breaker |
-| Kiểu dữ liệu | `TypeMappingIT#moneyAndTime` | DECIMAL, timestamp, null, Unicode |
-| Timeout/cancel | `CancelIT#cancelsLongQuery` | Test DB, query chậm, worker đồng bộ |
-| Network/TLS | `ConnectionIT#rejectsWrongHostname` | Proxy/cert thử nghiệm cách ly |
+| Metadata/fingerprint | `DatabaseProfileIT#reportsVersion` | Read-only test connection |
+| Transactions | `TransactionIT#rollbackAtomic` | Two transactional tables |
+| Savepoints | `SavepointIT#partialRollback` | Test rows and dedicated connection |
+| Isolation | `IsolationIT#repeatableRead` | Two sessions, latches, timing rules |
+| Batching | `BatchIT#countsAndRollback` | Multiple IDs plus one failing item |
+| Generated keys | `GeneratedKeysIT#singleInsert` | DB-appropriate auto-ID table |
+| ResultSets | `CursorIT#updatableSingleTable` | Primary key, UPDATE privilege, matching isolation |
+| Stored procedures | `ProcedureIT#outAndMultipleResults` | Per-dialect test procedure |
+| SQL dialect | `PaginationIT#seekPage` | Rows with duplicate `created_at`/IDs to test tie-breakers |
+| Data types | `TypeMappingIT#moneyAndTime` | DECIMAL, timestamps, nulls, Unicode |
+| Timeout/cancel | `CancelIT#cancelsLongQuery` | Test DB, slow query, coordinated worker |
+| Network/TLS | `ConnectionIT#rejectsWrongHostname` | Isolated test proxy/certificates |
 
-### 15.1. Điều phối nhiều database test
+### 15.1. Orchestrating multiple test databases
 
-Có thể sử dụng các container dịch vụ trong CI hoặc DB staging cách ly, với các bước:
+Use CI service containers or isolated staging DBs with these steps:
 
-1. Khởi tạo profile DB và driver trong ma trận tương ứng.
-2. Tạo schema bằng migration phù hợp dialect; tạo fixture/seed độc lập cho từng test.
-3. Thu thập metadata ban đầu; xác nhận phiên bản, vai trò và quyền.
-4. Chạy các bài test hợp đồng giống nhau; khác biệt SQL được đóng trong fixture/dialect.
-5. Chạy nhóm test hành vi đồng thời và fault injection ở môi trường riêng có timeout tổng.
-6. Rollback hoặc cleanup dữ liệu; xác nhận không còn session/lock/test job chạy treo.
-7. Kết xuất kết quả với trạng thái và evidence ID; so sánh với ma trận được phê duyệt.
-8. Nếu có regression ở feature required, chặn phát hành hoặc chọn fallback đã xác minh.
+1. Provision the DB and driver profile from the matrix.
+2. Create schemas via dialect-appropriate migrations; isolate fixtures/seeds per test.
+3. Capture initial metadata; verify versions, roles, and privileges.
+4. Run identical contract tests; encapsulate SQL differences in fixtures/dialects.
+5. Run concurrency and fault-injection suites in isolated environments with global timeouts.
+6. Roll back or clean up data; verify no hung sessions, locks, or test jobs remain.
+7. Emit results with statuses and evidence IDs; compare against the approved matrix.
+8. If a required feature regresses, block release or switch to a verified fallback.
 
-Không chỉ chạy trên database nhúng rồi suy rằng PostgreSQL/MySQL/SQL Server sẽ giống nhau. Database nhúng hữu ích cho unit test/mapping nhưng thường không chứng minh đầy đủ SQL dialect, transaction isolation hoặc lỗi mạng của hệ DB đích.
+Never run only embedded databases and assume PostgreSQL/MySQL/SQL Server behave alike. Embedded DBs help unit and mapping tests, yet rarely verify target SQL dialects, isolation behavior, or network failures faithfully.
 
-### 15.2. Ví dụ JUnit 5 kiểm tra metadata và hợp đồng thử nghiệm
+### 15.2. JUnit 5 example verifying metadata and experimental contracts
 
 ```java
 import javax.sql.DataSource;
@@ -800,7 +800,7 @@ final class CapabilityMetadataIT {
     private final DataSource dataSource;
 
     CapabilityMetadataIT(DataSource dataSource) {
-        this.dataSource = dataSource; // Test harness cung cấp DataSource.
+        this.dataSource = dataSource; // Test harness provides DataSource.
     }
 
     @Test
@@ -814,123 +814,123 @@ final class CapabilityMetadataIT {
         assertFalse(snapshot.driverName().isBlank());
         assertTrue(snapshot.claims().containsKey("tx.local"));
 
-        // Không assert "tx.local == YES" khi chưa xác định
-        // profile/requirement; snapshot không thay thế test transaction.
+        // Do not assert "tx.local == YES" before confirming
+        // profile/requirements; snapshot does not replace transaction tests.
     }
 }
 ```
 
-Lớp test trên là **khung minh họa**: phải có JUnit extension, factory hoặc test fixture tạo `DataSource` và truyền vào constructor; JUnit không tự tiêm `DataSource` vào constructor tùy ý. Trong Spring Boot có thể sử dụng test context và `@Autowired`, hoặc viết factory/setup riêng. Không đưa test này vào production flow và không suy từ assertion metadata rằng DML/transaction đã được kiểm chứng.
+This test class is an **illustrative skeleton**: you need a JUnit extension, factory, or test fixture supplying `DataSource` to the constructor, as JUnit does not inject arbitrary parameters automatically. In Spring Boot, use a test context with `@Autowired` or a custom factory/setup. Never put this test in production flows, and never infer from metadata assertions that DML/transactions are verified.
 
-### 15.3. Không viết test phụ thuộc thời gian cố định để xác nhận concurrency
+### 15.3. Never write timing-dependent concurrency assertions
 
-Thử transaction isolation hoặc cancel phải đồng bộ hai worker bằng `CountDownLatch` hoặc cơ chế giám sát server có bằng chứng. `Thread.sleep(100)` chỉ đoán lúc server đã bắt đầu, có thể khiến test thất bại ngẫu nhiên trên CI. Mọi test gây lỗi mạng hoặc giữ khóa phải có `finally` giải phóng tài nguyên và một **hạn mức thời gian tổng**.
+Isolation or cancellation tests should synchronize workers with `CountDownLatch` or verifiable server-state checks. `Thread.sleep(100)` merely guesses when the server started, causing flaky CI failures. Every test triggering network faults or holding locks must clean up resources in `finally` under an **overall timeout**.
 
-## 16. Quy trình cập nhật ma trận khi thay driver hoặc DB
+## 16. Process for updating the matrix when drivers or DBs change
 
-Một ma trận có giá trị là ma trận **được duy trì theo vòng đời phát hành**.
+A capability matrix stays valuable only when **maintained across the release lifecycle**.
 
 ```mermaid
 flowchart TD
-    Change["Thay JDBC driver / DB version / connection profile"] --> Impact["Xác định feature contracts có thể bị ảnh hưởng"]
-    Impact --> CI["Chạy metadata + integration + negative tests"]
-    CI --> Result{"Có regression trên feature REQUIRED?"}
-    Result -->|Có| Hold["Chặn triển khai hoặc sửa adapter/fallback"]
-    Result -->|Không| Review["Duyệt evidence & cập nhật version matrix"]
-    Review --> Deploy["Triển khai canary / quan sát telemetry"]
-    Deploy --> Feedback["Thu thập sự cố/hành vi thực tế"]
+    Change["Upgrade JDBC driver / DB version / connection profile"] --> Impact["Identify affected feature contracts"]
+    Impact --> CI["Run metadata + integration + negative tests"]
+    CI --> Result{"Any regression on REQUIRED features?"}
+    Result -->|Yes| Hold["Block deployment or update adapter/fallback"]
+    Result -->|No| Review["Approve evidence & update version matrix"]
+    Review --> Deploy["Canary rollout / monitor telemetry"]
+    Deploy --> Feedback["Collect real incidents & runtime behavior"]
     Feedback --> Impact
 ```
 
-Các thay đổi thường cần kích hoạt kiểm tra:
+Changes that should trigger verification:
 
-- Nâng JDBC driver, Java runtime hoặc thư viện `DataSource`/pool.
-- Nâng DB server hoặc đổi cấu hình isolation, timezone, encoding, storage engine.
-- Chuyển từ primary sang replica, qua proxy/SSL termination hoặc thay TLS/certificate profile.
-- Thay migration schema, loại cột sinh khóa, trigger, unique constraint hoặc stored procedure.
-- Đổi chiến lược batch, query timeout, fetch size hoặc cursor type.
-- Chuyển sang một driver khác cùng hỗ trợ một DB, hoặc thay nhà cung cấp DB managed service.
+- Upgrading the JDBC driver, Java runtime, or `DataSource`/pool library.
+- Upgrading the DB server or changing isolation, time zone, encoding, or storage-engine settings.
+- Moving from primary to replica, adding proxies/SSL termination, or changing TLS/certificate profiles.
+- Altering schema migrations, key-generation types, triggers, unique constraints, or stored procedures.
+- Changing batching strategies, query timeouts, fetch sizes, or cursor types.
+- Switching between two drivers for the same DB, or changing managed DB providers.
 
-Khi phát hiện khác biệt chỉ trên production, không vội “sửa ma trận thành PASS” dựa trên một lần thao tác thành công. Ghi tình huống, tái hiện trong môi trường an toàn, phân loại **feature contract** và bổ sung test hồi quy.
+When a discrepancy appears only in production, never quickly "flip the matrix cell to PASS" from a single successful operation. Document the case, reproduce safely, classify the **feature contract**, and add a regression test.
 
-### Quan sát sau triển khai
+### Post-deployment observability
 
-Telemetry nên dùng `feature_id`/`query_id` có số lượng hữu hạn, nhóm lỗi `SQLState`, thời lượng, số lần fallback và kết quả transaction. Không ghi password, raw bind values, SQL có literal hoặc dữ liệu `ResultSet` vào log để khảo sát driver.
+Telemetry should use bounded `feature_id`/`query_id` tags, `SQLState` error categories, durations, fallback counts, and transaction outcomes. Never log passwords, raw bind values, SQL with inline literals, or `ResultSet` payloads just to debug drivers.
 
-Một feature đã `VERIFIED` trên CI vẫn có thể gặp lỗi vận hành vì mạng, tải, quyền hoặc config drift; ma trận là **bằng chứng tương thích của cấu hình đã test**, không phải cam kết hệ thống không bao giờ thất bại.
+Even a feature marked `VERIFIED` in CI can hit operational errors from networks, load, permissions, or config drift; the matrix is **compatibility proof for tested configurations**, not a promise of zero runtime failures.
 
-## 17. Những lỗi thường gặp khi lập ma trận năng lực
+## 17. Common mistakes when building a capability matrix
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Ghi “DB X hỗ trợ JDBC” chung chung | Che khác biệt theo driver/version/config | Gắn fingerprint đầy đủ |
-| Coi `supportsXxx() == true` là bảo đảm sản phẩm | Một câu SQL hoặc schema vẫn không chạy | Cần test hành vi đúng workload |
-| Coi metadata ném lỗi là `false` | Đánh mất thông tin chưa biết | Ghi `UNKNOWN`/`UNVERIFIED` |
-| Tô xanh mọi feature theo tài liệu marketing | Không có bằng chứng trên môi trường thật | Lưu test case và CI run tương ứng |
-| Trộn khả năng engine với quyền user | Test môi trường admin PASS, app account FAIL | Dùng privilege profile giống runtime |
-| Test generated keys với một INSERT rồi suy sang batch | Batch có thể trả khóa/ordering khác | Tạo feature ID riêng theo use case |
-| Dùng `TYPE_SCROLL_INSENSITIVE` để suy `CONCUR_UPDATABLE` | Cursor thực tế chỉ đọc | Test từng cặp type/concurrency và SQL |
-| Tin `REPEATABLE_READ` đồng nghĩa snapshot như nhau | Sai logic concurrency ở DB khác | Test isolation thực tế với hai session |
-| Dùng một cú pháp `LIMIT` trên mọi DB | SQL syntax error khi đổi driver/DB | Cô lập SQL dialect và test bind |
-| Fallback về `SELECT MAX(id)` cho generated key | Có thể lấy ID do transaction khác tạo | Dùng cơ chế trả khóa đã test |
-| Fallback batch bằng auto-commit nhiều lệnh | Mất tính nguyên tử khi phần giữa lỗi | Giữ transaction nếu nghiệp vụ yêu cầu |
-| Bỏ qua kiểu decimal/timezone/null | Sai tiền, thời gian hoặc mất `NULL` | Test round-trip với giá trị biên |
-| Chỉ chạy unit test mock JDBC | Không kiểm tra driver/network/DB semantics | Thêm integration suite trên DB thật |
-| Lưu JDBC URL hoặc credential trong báo cáo | Rò bí mật/hạ tầng | Dùng profile ID đã kiểm duyệt |
-| Không version hóa ma trận | Kết quả cũ bị áp dụng cho driver mới | Gắn revision và chạy lại test theo thay đổi |
-| Coi `getMoreResults()` hoạt động một lần là đủ | Bỏ sót update counts/result sets | Lặp đúng giao thức nhiều kết quả |
-| Chỉ thử timeout/cancel bằng `Future.cancel(true)` | Server SQL có thể vẫn chạy | Quan sát statement/worker và dọn tài nguyên |
-| Đánh đồng `executeUpdate() == 1` với commit bền vững | Ghi nhận thành công sai khi commit fail | Đối chiếu transaction outcome |
+| Writing broadly "DB X supports JDBC" | Hides driver, version, and config differences | Attach full environment fingerprints |
+| Treating `supportsXxx() == true` as a production guarantee | Specific SQL or schemas still fail | Test behavior on the real workload |
+| Treating metadata exceptions as `false` | Loses unknown-state information | Record `UNKNOWN`/`UNVERIFIED` |
+| Marking everything green from marketing docs | Zero proof in your real environment | Link test cases and CI runs |
+| Mixing engine capability with user privileges | Admin tests pass, app runtime account fails | Test using runtime privilege profiles |
+| Testing single-row generated keys and extrapolating to batches | Batches may differ in keys or ordering | Create separate feature IDs per use case |
+| Inferring `CONCUR_UPDATABLE` from `TYPE_SCROLL_INSENSITIVE` | Cursors silently downgrade to read-only | Test every type/concurrency pair with real SQL |
+| Assuming `REPEATABLE_READ` gives identical snapshots everywhere | Broken concurrency logic on other DBs | Test real isolation across two sessions |
+| Using one `LIMIT` syntax across all DBs | Syntax errors when switching drivers/DBs | Isolate SQL dialects and test parameter binding |
+| Falling back to `SELECT MAX(id)` for generated keys | Picks up IDs from concurrent transactions | Use tested key-retrieval mechanisms |
+| Falling back from batching to auto-commit single statements | Loses atomicity on mid-stream failure | Preserve transactions when required |
+| Ignoring decimal, time-zone, or null edge cases | Corrupted money, drifted times, or lost `NULL`s | Run boundary round-trip tests |
+| Running only mock JDBC unit tests | Fails to test driver, network, or DB semantics | Add integration suites on real DBs |
+| Saving raw JDBC URLs or credentials in reports | Leaks secrets and infrastructure | Reference approved profile IDs |
+| Failing to version the matrix | Stale results applied to new drivers | Track revisions and re-run on changes |
+| Calling `getMoreResults()` once and stopping | Drops update counts or subsequent result sets | Implement the full multi-result loop |
+| Testing timeout/cancel only via `Future.cancel(true)` | Server SQL may keep running | Observe statement/worker completion and cleanup |
+| Equating `executeUpdate() == 1` with durable commit | False success on failed commits | Reconcile actual transaction outcomes |
 
-## 18. Bài thực hành: xây dựng ma trận cho hai môi trường JDBC
+## 18. Practice exercise: building a matrix for two JDBC environments
 
-**Bối cảnh:** một dịch vụ Java phải hỗ trợ hai profile DB, ví dụ một môi trường PostgreSQL và một môi trường MySQL. Mỗi profile có driver tương ứng, `DataSource`, một account read-write và schema test riêng. Không dùng tài khoản production hoặc dữ liệu thật.
+**Context:** a Java service must support two DB profiles—for instance, one PostgreSQL environment and one MySQL environment. Each profile has its driver, `DataSource`, read-write account, and dedicated test schema. Never use production accounts or real customer data.
 
-### Thực hành A — Thu metadata và fingerprint
+### Lab A — Collecting metadata and fingerprints
 
-1. Khởi tạo `JdbcCapabilityProbe.inspect(dataSource)` cho mỗi profile.
-2. Lưu tên DB, phiên bản DB, tên driver, phiên bản driver và JDBC API version.
-3. Thu các claim `transactions`, `savepoints`, `batch`, `generatedKeys`, `ResultSet`, `storedProcedures`, `isolation`.
-4. Xuất báo cáo dưới dạng các giá trị `REPORTED_YES`, `REPORTED_NO`, `UNKNOWN`; **chưa** gọi ô nào là `VERIFIED`.
-5. So sánh fingerprint với profile mong đợi; giải thích vì sao không nên lưu raw connection string có password.
+1. Run `JdbcCapabilityProbe.inspect(dataSource)` for each profile.
+2. Record DB name, DB version, driver name, driver version, and JDBC API version.
+3. Capture claims for `transactions`, `savepoints`, `batch`, `generatedKeys`, `ResultSet`, `storedProcedures`, and `isolation`.
+4. Output statuses as `REPORTED_YES`, `REPORTED_NO`, or `UNKNOWN`; **do not** mark any cell `VERIFIED` yet.
+5. Compare fingerprints against expected profiles; explain why raw connection strings with passwords must never be stored.
 
-### Thực hành B — Kiểm tra transaction, batch và khóa sinh
+### Lab B — Testing transactions, batching, and generated keys
 
-1. Tạo fixture có bảng transactional, khóa chính tự sinh và unique constraint phù hợp từng DB.
-2. Với hai `Connection`, thử rollback, savepoint và một tình huống isolation có đồng bộ thời điểm.
-3. Chạy batch 3–5 lệnh, thử cả thành công và lỗi ở phần tử giữa; kiểm tra update counts và rollback.
-4. `INSERT` một hàng, đọc `getGeneratedKeys()` và đối chiếu bằng `SELECT`.
-5. Nếu một phép thử không chạy được, ghi `UNSUPPORTED` hoặc `CONDITIONAL` với bằng chứng; không sửa production code bằng phỏng đoán.
+1. Provision fixtures with transactional tables, auto-generated primary keys, and per-DB unique constraints.
+2. Using two `Connection`s, test rollback, savepoints, and a synchronized isolation scenario.
+3. Run batches of 3–5 commands covering both success and a mid-batch violation; inspect update counts and rollback.
+4. `INSERT` one row, read `getGeneratedKeys()`, and verify via `SELECT`.
+5. If any probe fails, record `UNSUPPORTED` or `CONDITIONAL` with evidence rather than guessing in production code.
 
-### Thực hành C — SQL dialect và kiểu dữ liệu
+### Lab C — SQL dialects and data types
 
-1. Thực hiện cùng một yêu cầu phân trang theo ID qua adapter `LimitDialect`/adapter phù hợp DB.
-2. Thử ID trùng timestamp và xác nhận `ORDER BY created_at, id` ổn định.
-3. Thử một lệnh UPSERT tương đương trong từng DB với khóa unique và hai worker cạnh tranh.
-4. Ghi/đọc số tiền `BigDecimal("123456.78")`, Unicode tiếng Việt, null và timestamp có timezone theo hợp đồng.
-5. Tạo bản ghi ma trận riêng cho những kiểu không thể round-trip đúng trên một profile.
+1. Execute the same ID-based pagination request via `LimitDialect`/per-DB adapters.
+2. Seed rows sharing timestamps to confirm `ORDER BY created_at, id` stability.
+3. Test equivalent UPSERT commands per DB with a unique key and two competing workers.
+4. Write/read `BigDecimal("123456.78")`, Vietnamese Unicode, nulls, and timestamps with time zones per contract.
+5. Create dedicated matrix entries for any types failing round-trip on a profile.
 
-### Thực hành D — CI, fallback và hồi quy
+### Lab D — CI, fallbacks, and regressions
 
-1. Gán `REQUIRED` cho transaction rollback, xác minh TLS server và generated key single-row nếu nghiệp vụ bắt buộc.
-2. Giả lập `supportsGetGeneratedKeys()` có nhưng test không trả khóa; trạng thái cần giữ `UNVERIFIED`/`REGRESSION` cho đến khi xử lý.
-3. Cấu hình fallback dùng `RETURNING`/SQL tương đương **chỉ khi adapter đã được kiểm thử**; nếu không, chặn feature chèn yêu cầu khóa.
-4. Nâng một phiên bản driver trong môi trường thử nghiệm, chạy lại test, so sánh các ô trước và sau.
-5. Thiết kế báo cáo release thể hiện profile được chứng thực, feature required, bằng chứng test, fallback và rủi ro còn lại.
+1. Mark transaction rollback, TLS server verification, and single-row generated keys `REQUIRED` if business-critical.
+2. Simulate `supportsGetGeneratedKeys()` returning true while tests fail to return keys; keep status `UNVERIFIED`/`REGRESSION` until fixed.
+3. Configure a fallback using `RETURNING`/equivalent SQL **only after testing the adapter**; otherwise block features needing keys.
+4. Upgrade a driver version in the test environment, re-run tests, and diff cells before vs. after.
+5. Produce a release report listing certified profiles, required features, test evidence, fallbacks, and residual risks.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-- Tại sao “DBMS hỗ trợ JDBC” không đủ để kết luận mọi tính năng hoạt động?
-- `DatabaseMetaData.supportsBatchUpdates() == true` chứng minh điều gì, và chưa chứng minh điều gì?
-- Làm sao phân biệt `REPORTED_NO`, `UNKNOWN`, `UNVERIFIED` và `REGRESSION`?
-- Tại sao generated keys cho single-row INSERT và batch INSERT cần hai feature test riêng?
-- `supportsResultSetConcurrency()` có đủ chứng minh mọi câu `SELECT JOIN` cập nhật được không?
-- Một mức isolation giống tên ở hai DB có bảo đảm cùng hành vi phantom/snapshot không?
-- Nếu database không hỗ trợ `LIMIT ?`, phương án thích hợp hơn việc nối thẳng page size từ request là gì?
-- Vì sao đổi từ `BatchUpdate` sang nhiều câu auto-commit có thể làm thay đổi tính đúng đắn?
-- Khi JDBC driver được nâng phiên bản, bằng chứng `VERIFIED` cũ cần được xử lý thế nào?
-- Vì sao status của một tính năng **không được** suy từ một test mock thay vì test tích hợp?
+- Why is "DBMS supports JDBC" insufficient to conclude every feature works?
+- What does `DatabaseMetaData.supportsBatchUpdates() == true` prove, and what does it leave unproven?
+- How do `REPORTED_NO`, `UNKNOWN`, `UNVERIFIED`, and `REGRESSION` differ?
+- Why do single-row INSERT and batch INSERT generated keys need separate feature tests?
+- Is `supportsResultSetConcurrency()` enough to prove every `SELECT JOIN` is updatable?
+- Does matching isolation level names across two DBs guarantee identical phantom/snapshot behavior?
+- If a database lacks `LIMIT ?`, what is a safer approach than concatenating request page sizes?
+- Why can switching from `BatchUpdate` to multiple auto-commit statements break correctness?
+- When upgrading a JDBC driver, how must prior `VERIFIED` evidence be treated?
+- Why must feature statuses **never** rely on mock unit tests instead of integration tests?
 
-### Ghi nhớ
+### Summary
 
-**Ma trận năng lực JDBC là bản đồ có bằng chứng của tổ hợp DB + driver + phiên bản + cấu hình + quyền + workload**, không phải danh sách “có/không” cho tên một hệ quản trị. `DatabaseMetaData` giúp khảo sát các khả năng transaction, savepoint, batch, generated keys, ResultSet và stored procedure, nhưng chỉ **test tích hợp** mới xác nhận hành vi thực tế của SQL, kiểu dữ liệu, isolation, timeout và lỗi. Hãy phân biệt driver claim với observed result; ghi `VERIFIED`, `CONDITIONAL`, `UNSUPPORTED`, `UNVERIFIED` và `REGRESSION` một cách có chứng cứ. Dùng adapter/dialect và fallback **không làm mất tính đúng đắn nghiệp vụ**, kiểm tra feature bắt buộc trong CI và cập nhật ma trận mỗi lần nâng driver, DB, schema hoặc cấu hình kết nối. Nhờ đó, ứng dụng vẫn tận dụng JDBC chuẩn mà không giả định mọi hệ quản trị đều có cùng ngữ nghĩa.
+**A JDBC capability matrix is an evidence-backed map of a specific DB + driver + version + configuration + privilege + workload combination**, never a simple yes/no table per database brand. `DatabaseMetaData` helps survey transaction, savepoint, batch, generated-key, `ResultSet`, and stored-procedure claims, yet only **integration tests** verify real SQL, data types, isolation, timeouts, and error behavior. Separate driver claims from observed results; record `VERIFIED`, `CONDITIONAL`, `UNSUPPORTED`, `UNVERIFIED`, and `REGRESSION` strictly from evidence. Design adapters and fallbacks that **preserve business correctness**, enforce required features in CI, and update the matrix on every driver, DB, schema, or connection-profile change. That lets applications leverage standard JDBC without falsely assuming all engines share identical semantics.

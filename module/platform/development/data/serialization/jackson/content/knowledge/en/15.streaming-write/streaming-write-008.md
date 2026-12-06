@@ -1,42 +1,42 @@
-# Xử lý lỗi khi đã ghi một phần đầu ra
+# Handling Errors After Partial Output Has Been Written
 
-Khi ghi JSON bằng Jackson Streaming API hoặc `ObjectMapper`, thao tác xuất dữ liệu không phải lúc nào cũng thành công trọn vẹn. Serializer có thể phát hiện lỗi sau khi đã ghi một số field; `OutputStream` có thể ném `IOException` giữa lúc ghi; kết nối HTTP có thể bị ngắt; hoặc lỗi chỉ xuất hiện khi generator flush hay close.
+When writing JSON using the Jackson Streaming API or `ObjectMapper`, export operations do not always succeed cleanly from start to finish. A serializer can fail after some fields have already been written; an `OutputStream` can throw an `IOException` mid-write; an HTTP connection can drop; or an error can surface only when the generator flushes or closes.
 
-Điểm quan trọng là **một khi một phần byte đã rời khỏi buffer và được ghi vào đích, ứng dụng không thể mặc định hoàn tác chúng**. Nếu đang ghi một JSON document duy nhất, phần đầu ra còn lại có thể không tạo thành JSON hoàn chỉnh. Cách xử lý phụ thuộc loại đích:
+The crucial point is that **once some bytes have left the buffer and been written to the target, the application cannot roll them back by default**. When writing a single JSON document, the remaining output may not form complete JSON. How to handle this depends on the target type:
 
-- Với tệp, ghi vào tệp tạm rồi thay thế tệp đích sau khi hoàn tất.
-- Với HTTP response, kiểm tra response đã commit hay chưa; sau khi đã gửi một phần body, thường không thể đổi status hoặc thay body thành JSON lỗi khác.
-- Với luồng sự kiện hoặc log, dùng framing như NDJSON để mỗi record hoàn chỉnh có thể được xử lý độc lập.
-- Với mọi đích, xác định rõ quyền sở hữu tài nguyên, xử lý lỗi ở `write`, `flush` và `close`, đồng thời thiết kế retry để không tạo dữ liệu trùng.
+- For files, write to a temporary file and replace the target file only after completion.
+- For HTTP responses, check whether the response has already committed; once part of the body has been sent, you usually cannot change the status code or replace the body with a different error JSON.
+- For event or log streams, use framing such as NDJSON so each complete record can be processed independently.
+- For all targets, define resource ownership clearly, handle errors across `write`, `flush`, and `close`, and design retries to avoid producing duplicate data.
 
-## 1. Một lần ghi JSON có thể thất bại ở nhiều thời điểm
+## 1. A JSON Write Can Fail at Multiple Points
 
-Jackson thường chuyển object Java thành các token JSON thông qua serializer và `JsonGenerator`. Generator ghi token vào buffer nội bộ, sau đó chuyển byte hoặc ký tự xuống `OutputStream`/`Writer`. Target có thể tiếp tục có buffer riêng hoặc là một kết nối mạng do framework quản lý.
+Jackson typically converts Java objects into JSON tokens through serializers and `JsonGenerator`. The generator writes tokens into an internal buffer, then pushes bytes or characters down to an `OutputStream`/`Writer`. The target itself may have its own buffer or be a framework-managed network connection.
 
 ```mermaid
 flowchart TD
-    A[Đối tượng Java] --> B[Serializer]
+    A[Java Object] --> B[Serializer]
     B --> C[JsonGenerator buffer]
-    C --> D[OutputStream hoặc Writer]
-    D --> E[Đích: tệp, socket, HTTP response]
-    B --> F{Lỗi ánh xạ hoặc serializer?}
-    C --> G{Lỗi khi flush/close?}
-    D --> H{Lỗi I/O hoặc kết nối?}
+    C --> D[OutputStream or Writer]
+    D --> E["Target: file, socket, HTTP response"]
+    B --> F{Mapping or serializer error?}
+    C --> G{Error during flush/close?}
+    D --> H{I/O or connection error?}
 ```
 
-Các điểm thất bại thường gặp:
+Common failure points:
 
-1. **Trước khi ghi:** kiểm tra dữ liệu hoặc khởi tạo serializer thất bại trước khi có byte nào được phát ra.
-2. **Trong lúc serialize:** custom serializer ném exception khi xử lý một thuộc tính; các field trước đó có thể đã được ghi.
-3. **Trong lúc ghi target:** `OutputStream.write()` hoặc `Writer.write()` ném `IOException`, có thể sau khi một phần dữ liệu đã được chấp nhận.
-4. **Khi flush:** buffer của generator hoặc buffer phía dưới không thể đẩy tiếp dữ liệu.
-5. **Khi close:** generator hoàn tất cấu trúc JSON và flush dữ liệu còn lại; lỗi I/O vẫn có thể xảy ra ở bước cuối.
+1. **Before writing:** data validation or serializer initialization fails before any bytes are emitted.
+2. **During serialization:** a custom serializer throws an exception while processing a property; earlier fields may already have been written.
+3. **During target write:** `OutputStream.write()` or `Writer.write()` throws `IOException`, possibly after some data has already been accepted.
+4. **During flush:** the generator buffer or an underlying buffer fails to push remaining data.
+5. **During close:** the generator finalizes the JSON structure and flushes remaining data; I/O errors can still occur at this final step.
 
-Do buffer, lỗi không nhất thiết xuất hiện đúng tại lời gọi ghi field gây ra vấn đề. Một lời gọi `writeStringField()` có thể chỉ ghi vào buffer; lỗi mạng hoặc lỗi đĩa chỉ xuất hiện ở lần flush tiếp theo.
+Because of buffering, the error does not necessarily surface at the exact call that wrote the problematic field. A `writeStringField()` call may write only to a buffer; a network or disk error may surface only on the subsequent flush.
 
-## 2. Vì sao không thể giả định đầu ra đã được hoàn tác?
+## 2. Why You Cannot Assume Output Was Rolled Back
 
-Giả sử serializer ghi object:
+Suppose a serializer writes an object:
 
 ```json
 {
@@ -48,37 +48,37 @@ Giả sử serializer ghi object:
 }
 ```
 
-Sau khi ghi `id` và `name`, serializer của `details` phát sinh lỗi. Tùy buffer và target, một phần hoặc toàn bộ prefix của JSON có thể đã được gửi đi. Jackson không có cơ chế tổng quát để thu hồi byte đã ghi vào socket hoặc tệp.
+After writing `id` and `name`, the serializer for `details` throws an error. Depending on buffering and target behavior, part or all of the JSON prefix may already have been sent. Jackson has no general mechanism to recall bytes already written to a socket or file.
 
-Ngay cả khi generator còn giữ một phần token trong buffer nội bộ, ứng dụng không nên dựa vào việc có thể khôi phục chính xác trạng thái trước lỗi. Một lỗi serializer hoặc I/O có thể khiến cấu trúc document chưa hoàn chỉnh và target có thể đã nhận một phần nội dung.
+Even if the generator still holds some tokens in an internal buffer, the application should not rely on being able to recover the exact pre-error state. A serializer or I/O error can leave the document structure incomplete, and the target may already have received partial content.
 
-Ví dụ, tệp có thể kết thúc ở:
+For instance, a file may end at:
 
 ```text
 {"id":42,"name":"An","details":{
 ```
 
-Đây là prefix của JSON object, chưa phải một JSON document hoàn chỉnh. Nếu ứng dụng tiếp tục ghi một object lỗi khác vào cùng stream, kết quả thường là nội dung hỏng hoặc hai document nối liền không đúng giao thức.
+This is a prefix of a JSON object, not a complete JSON document. If the application subsequently writes another error object to the same stream, the result is typically corrupted content or two concatenated documents violating the protocol.
 
-**Quy tắc thực hành:** khi việc ghi một document thất bại sau khi bắt đầu phát dữ liệu, hãy xem document đó là không hoàn chỉnh. Dừng ghi document hiện tại, giải phóng tài nguyên và áp dụng chiến lược phục hồi theo loại target.
+**Rule of practice:** when writing a document fails after emitting data has begun, treat that document as incomplete. Stop writing the current document, release resources, and apply a recovery strategy suited to the target type.
 
-## 3. Phân biệt lỗi ánh xạ và lỗi I/O
+## 3. Distinguishing Mapping Errors from I/O Errors
 
-Lỗi trong quá trình ghi JSON thường xuất hiện dưới dạng ngoại lệ thuộc nhánh `IOException`, nhưng nguyên nhân có thể khác nhau.
+Errors during JSON writing often surface under the `IOException` hierarchy, yet their root causes differ.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Examples | Handling approach |
 |---|---|---|
-| Lỗi dữ liệu/ánh xạ | Custom serializer không xử lý được một kiểu hoặc giá trị | Sửa dữ liệu, serializer hoặc hợp đồng JSON; không retry y nguyên vô hạn. |
-| Lỗi I/O | Tệp hết dung lượng, quyền ghi bị từ chối, socket đóng | Kiểm tra target và hạ tầng; xác định có thể retry hay không. |
-| Lỗi khi flush/close | Buffer không ghi được phần cuối | Xem lần xuất là thất bại; không đánh dấu file/record hoàn tất. |
-| Client ngắt kết nối | HTTP response hoặc socket bị đóng giữa body | Dừng ghi, giải phóng tài nguyên; không cố gửi thêm response trên kết nối đó. |
-| Lỗi khi thay thế tệp | Atomic move không được hỗ trợ hoặc tệp đích bị khóa | Giữ tệp cũ nếu có thể, xử lý tệp tạm và báo lỗi. |
+| Data/mapping error | Custom serializer cannot handle a type or value | Fix data, serializer, or JSON contract; do not retry verbatim infinitely. |
+| I/O error | Disk full, permission denied, closed socket | Inspect target and infrastructure; determine whether retry is safe. |
+| Flush/close error | Buffer cannot write the final segment | Treat the export as failed; do not mark the file/record complete. |
+| Client disconnect | HTTP response or socket closed mid-body | Stop writing, release resources; do not attempt sending another response on that connection. |
+| File replacement error | Atomic move unsupported or target file locked | Preserve the old file if possible, clean up temp file, and report the error. |
 
-Jackson mapping exception và lỗi I/O có thể cùng được khai báo qua API `IOException`. Hãy bắt ngoại lệ ở ranh giới phù hợp, giữ nguyên nguyên nhân và tránh nuốt lỗi rồi trả về kết quả thành công giả.
+Jackson mapping exceptions and I/O exceptions can both be surfaced through `IOException` APIs. Catch exceptions at appropriate boundaries, preserve the root cause, and avoid swallowing errors to return a false success.
 
-## 4. Quản lý generator khi có lỗi
+## 4. Managing the Generator When Errors Occur
 
-`JsonGenerator` là tài nguyên có trạng thái. Khi đã ghi một phần object hoặc array, không nên tiếp tục sử dụng generator sau một lỗi không được thiết kế để phục hồi. Hãy đóng generator trong `try-with-resources` để giải phóng buffer và target theo chính sách sở hữu đã chọn.
+`JsonGenerator` is a stateful resource. Once part of an object or array has been written, do not continue reusing the generator after an unrecoverable error. Close the generator in `try-with-resources` to release buffers and handle the target according to your ownership policy.
 
 ```java
 try (JsonGenerator generator = mapper.getFactory().createGenerator(output)) {
@@ -86,11 +86,11 @@ try (JsonGenerator generator = mapper.getFactory().createGenerator(output)) {
 }
 ```
 
-Nếu serialize thất bại, try-with-resources vẫn gọi `close()`. Tuy nhiên, close không thể bảo đảm sửa một document đã ghi dở. Feature `AUTO_CLOSE_JSON_CONTENT` có thể tự ghi token đóng object/array còn mở khi close, nhưng điều đó không khôi phục field bị thiếu hoặc bảo đảm dữ liệu đúng nghiệp vụ. Nếu lỗi đã xảy ra giữa quá trình ghi, không nên xem việc close thành công là bằng chứng document hợp lệ.
+If serialization fails, try-with-resources still calls `close()`. However, closing cannot fix a half-written document. The `AUTO_CLOSE_JSON_CONTENT` feature may automatically write closing tokens for open objects/arrays on close, but that does not restore missing fields or ensure business completeness. If an error occurred mid-write, never treat a successful close as proof that the document is valid.
 
-### 4.1. Ai sở hữu target?
+### 4.1. Who owns the target?
 
-Mặc định, `JsonGenerator` có thể đóng target khi generator được đóng thông qua feature `AUTO_CLOSE_TARGET`. Nếu stream do caller hoặc framework quản lý, có thể tắt feature này:
+By default, `JsonGenerator` may close the target when the generator closes via `AUTO_CLOSE_TARGET`. If the stream is managed by a caller or framework, disable this feature:
 
 ```java
 JsonGenerator generator = mapper.getFactory().createGenerator(output);
@@ -99,28 +99,28 @@ generator.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
 try (generator) {
     mapper.writeValue(generator, value);
 }
-// Caller vẫn chịu trách nhiệm đóng output.
+// The caller remains responsible for closing output.
 ```
 
-Hãy chọn một nơi chịu trách nhiệm đóng `OutputStream`/`Writer`. Nếu generator không sở hữu target, tắt `AUTO_CLOSE_TARGET` và để caller đóng stream. Nếu generator được tạo cùng target trong cùng một phạm vi và được giao quyền sở hữu, có thể giữ mặc định.
+Pick one place responsible for closing `OutputStream`/`Writer`. If the generator does not own the target, disable `AUTO_CLOSE_TARGET` and let the caller close the stream. If the generator and target are created in the same scope and ownership is delegated, the default can be kept.
 
-### 4.2. Lỗi trong lúc close
+### 4.2. Errors during close
 
-`close()` có thể flush buffer còn lại và do đó cũng có thể ném `IOException`. Với try-with-resources, nếu thân `try` đã ném một exception rồi close cũng thất bại, lỗi close thường được gắn vào exception ban đầu dưới dạng *suppressed exception*.
+`close()` can flush remaining buffers and therefore can also throw `IOException`. With try-with-resources, if the `try` body already threw an exception and `close()` fails too, the close error is normally attached to the original exception as a *suppressed exception*.
 
-Khi log lỗi, cần giữ cả exception chính và các suppressed exception để không mất thông tin về việc cleanup cũng thất bại. Không nên bắt lỗi rồi bỏ qua chỉ vì nó xuất hiện khi đóng tài nguyên.
+When logging errors, record both the primary exception and any suppressed exceptions so you do not lose information indicating cleanup failed as well. Never catch and ignore errors solely because they occurred while closing resources.
 
-## 5. Ghi tệp an toàn bằng tệp tạm và thay thế sau khi hoàn tất
+## 5. Writing Files Safely with a Temporary File and Post-Completion Replacement
 
-Với tệp JSON cần giữ phiên bản cũ cho đến khi bản mới được ghi hoàn chỉnh, không nên ghi đè trực tiếp lên tệp đích. Nếu serialize thất bại giữa chừng, tệp cũ có thể đã bị truncate hoặc chứa JSON dở dang.
+For JSON files where the previous version must be preserved until the new version is written completely, do not overwrite the target file directly. If serialization fails mid-way, the old file may already be truncated or contain half-written JSON.
 
-Một mẫu phổ biến là:
+A common pattern is:
 
-1. Tạo tệp tạm trong cùng thư mục với tệp đích.
-2. Ghi toàn bộ JSON vào tệp tạm.
-3. Đóng generator và stream thành công.
-4. Thay thế tệp đích bằng tệp tạm thông qua `Files.move()` với `ATOMIC_MOVE` nếu hệ thống tệp hỗ trợ.
-5. Nếu bất kỳ bước nào thất bại trước khi thay thế, xóa tệp tạm và giữ nguyên tệp đích hiện tại.
+1. Create a temporary file in the same directory as the target file.
+2. Write the entire JSON to the temporary file.
+3. Close the generator and stream successfully.
+4. Replace the target file with the temporary file via `Files.move()` with `ATOMIC_MOVE` if supported by the filesystem.
+5. If any step fails before replacement, delete the temporary file and leave the existing target file untouched.
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -162,7 +162,7 @@ public final class SafeJsonFileWriter {
                     StandardOpenOption.WRITE,
                     StandardOpenOption.TRUNCATE_EXISTING
             ); JsonGenerator generator = mapper.getFactory().createGenerator(output)) {
-                // OutputStream do phương thức quản lý; generator chỉ quản lý buffer JSON.
+                // OutputStream is managed by the method; generator only manages the JSON buffer.
                 generator.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET);
                 mapper.writeValue(generator, value);
             }
@@ -190,19 +190,19 @@ public final class SafeJsonFileWriter {
 }
 ```
 
-Trong ví dụ, generator được đóng trước output stream vì thứ tự đóng của try-with-resources là ngược thứ tự khai báo. `AUTO_CLOSE_TARGET` bị tắt để generator không đóng stream mà phương thức đang quản lý. Chỉ sau khi cả generator và stream đóng thành công, chương trình mới thay thế tệp đích.
+In this example, the generator is closed before the output stream because try-with-resources closes resources in reverse declaration order. `AUTO_CLOSE_TARGET` is disabled so the generator does not close the stream managed by the method. Only after both the generator and stream close successfully does the program replace the target file.
 
-`ATOMIC_MOVE` phụ thuộc hệ thống tệp và vị trí tệp. Đặt tệp tạm trong cùng thư mục giúp tăng khả năng thao tác thay thế nguyên tử. Theo hợp đồng Java NIO, khi yêu cầu `ATOMIC_MOVE`, các tùy chọn move khác có thể bị bỏ qua; nếu tệp đích đã tồn tại, provider quyết định việc thay thế hay báo lỗi. Vì vậy, cần kiểm tra hành vi trên hệ thống tệp triển khai thực tế. Nếu hệ thống không hỗ trợ atomic move, ví dụ chủ động báo lỗi thay vì âm thầm fallback sang move thông thường. Nếu ứng dụng cho phép fallback, cần ghi rõ rằng tính nguyên tử không còn được bảo đảm.
+`ATOMIC_MOVE` depends on the filesystem and file location. Placing the temporary file in the same directory increases the likelihood that atomic replacement is supported. Per the Java NIO contract, when `ATOMIC_MOVE` is requested, other move options may be ignored; if the target file already exists, the provider determines whether replacement succeeds or fails. Therefore, test behavior on the actual deployment filesystem. If the filesystem does not support atomic move, this example explicitly throws an error rather than silently falling back to a regular move. If the application permits fallback, document clearly that atomicity is no longer guaranteed.
 
-### 5.1. Atomic move khác với durability
+### 5.1. Atomic move vs. durability
 
-Thay thế nguyên tử giúp người đọc quan sát tệp cũ hoặc tệp mới hoàn chỉnh, thay vì thấy một tệp đang được ghi dở. Nhưng atomic move không tự động bảo đảm byte đã được đồng bộ bền vững xuống thiết bị lưu trữ sau mất điện.
+Atomic replacement ensures readers observe either the old complete file or the new complete file, rather than a partially written file. However, an atomic move does not automatically guarantee bytes have been durably synced to storage across power loss.
 
-Nếu yêu cầu độ bền cao, cần thiết kế thêm việc đồng bộ nội dung tệp, ví dụ dùng `FileChannel.force(true)` sau khi ghi và trước khi thay thế, đồng thời cân nhắc đồng bộ metadata thư mục theo khả năng của nền tảng. Mức bảo đảm cuối cùng vẫn phụ thuộc hệ điều hành, hệ thống tệp và thiết bị.
+If high durability is required, design additional file content synchronization—such as calling `FileChannel.force(true)` after writing and before replacing, and considering directory metadata syncing where supported by the platform. Final guarantees still depend on the operating system, filesystem, and storage hardware.
 
-## 6. Vì sao không nên ghi JSON trực tiếp vào tệp đích?
+## 6. Why Avoid Writing JSON Directly to the Target File?
 
-Giả sử `data.json` đang chứa một bản dữ liệu hợp lệ. Nếu mở tệp bằng `TRUNCATE_EXISTING`, tệp cũ bị xóa nội dung ngay khi mở. Nếu serializer sau đó ném exception, ứng dụng có thể để lại một tệp rỗng hoặc JSON dở dang.
+Suppose `data.json` holds a valid dataset. If you open the file with `TRUNCATE_EXISTING`, the old contents are wiped as soon as it opens. If the serializer then throws an exception, the application can leave behind an empty file or partial JSON.
 
 ```java
 try (OutputStream output = Files.newOutputStream(
@@ -215,54 +215,54 @@ try (OutputStream output = Files.newOutputStream(
 }
 ```
 
-Đoạn code này phù hợp khi không cần giữ bản cũ và có thể chấp nhận tệp hỏng nếu ghi thất bại. Với cấu hình lưu trữ quan trọng, hãy ghi tệp tạm rồi thay thế. Nếu tệp đích có thể được nhiều tiến trình cập nhật, cần thêm cơ chế khóa hoặc kiểm soát phiên bản để tránh hai lần ghi đồng thời thay thế kết quả của nhau.
+This snippet fits cases where preserving the old copy is unnecessary and a corrupted file on write failure is acceptable. For important stored data or configuration, write to a temporary file and replace it. If the target file can be updated by multiple processes, add locking or version control to prevent concurrent writes from overwriting each other's results.
 
-## 7. Xử lý lỗi khi ghi HTTP response
+## 7. Handling Errors When Writing HTTP Responses
 
-HTTP response có vòng đời khác với tệp. Server có thể thiết lập status/header và ghi body vào buffer của servlet container. Trước khi response được commit, container vẫn có thể cho phép reset buffer hoặc thay đổi response. Sau khi header/body đã được gửi xuống client, response đã commit và server không thể đổi status hoặc thay thế body đã gửi.
+An HTTP response has a different lifecycle from a file. The server can set status/headers and write body bytes into the servlet container's buffer. Before the response is committed, the container may still allow resetting the buffer or changing the response. Once headers/body bytes have been sent to the client, the response is committed and the server cannot alter the status code or replace already-sent body content.
 
-Một luồng ghi JSON có thể diễn ra như sau:
+A JSON write flow may unfold as follows:
 
 ```mermaid
 flowchart TD
-    A[Controller bắt đầu ghi JSON] --> B[Container giữ response trong buffer]
-    B --> C{Response đã commit?}
-    C -->|Chưa| D[Lỗi xảy ra]
-    D --> E[Có thể reset buffer và trả lỗi nếu framework cho phép]
-    C -->|Đã commit| F[Lỗi xảy ra sau một phần body]
-    F --> G[Không thể thay status/body đã gửi]
-    G --> H[Dừng ghi và kết thúc kết nối/stream]
+    A[Controller starts writing JSON] --> B[Container holds response in buffer]
+    B --> C{Response committed?}
+    C -->|No| D[Error occurs]
+    D --> E[Can reset buffer and return error if framework allows]
+    C -->|Yes| F[Error occurs after partial body]
+    F --> G[Cannot change status or sent body]
+    G --> H[Stop writing and close connection/stream]
 ```
 
-### 7.1. Trước khi response commit
+### 7.1. Before the response commits
 
-Nếu chưa có byte nào được commit, framework có thể xử lý exception và tạo response lỗi khác. Trong Servlet API, `HttpServletResponse.isCommitted()` cho biết response đã commit hay chưa. `resetBuffer()` có thể xóa body đang được buffer nhưng giữ status/header; `reset()` đặt lại cả buffer, status và header theo hợp đồng Servlet.
+If no bytes have been committed yet, the framework can handle the exception and produce a different error response. In the Servlet API, `HttpServletResponse.isCommitted()` indicates whether the response has committed. `resetBuffer()` clears the buffered body while keeping status/headers; `reset()` clears buffer, status, and headers per the Servlet contract.
 
-Việc reset phải được thực hiện trước commit và theo đúng quyền sở hữu response của framework. Trong Spring MVC, nên để exception handler hoặc cơ chế xử lý lỗi của framework quản lý response; không tự reset response ở nhiều tầng khác nhau.
+Resetting must occur before commit and respect the framework's response ownership. In Spring MVC, let the exception handler or framework error-handling mechanism manage the response; avoid resetting the response across multiple layers.
 
-### 7.2. Sau khi response commit
+### 7.2. After the response commits
 
-Nếu một phần JSON đã được gửi cho client, không thể đổi status thành `500` rồi gửi một JSON lỗi mới trên cùng response. Việc nối thêm:
+If part of the JSON has already been sent to the client, you cannot change the status to `500` and send a new error JSON on the same response. Appending:
 
 ```json
 {"error":"serialization failed"}
 ```
 
-vào cuối prefix JSON trước đó thường tạo body không hợp lệ. Hãy dừng ghi, giải phóng tài nguyên và để client nhận biết response bị cắt cụt thông qua lỗi đọc/parse hoặc kết nối bị đóng.
+to the end of the earlier JSON prefix typically yields an invalid body. Stop writing, release resources, and let the client detect the truncated response through a read/parse error or closed connection.
 
-Với response streaming, cần xác định giao thức có cho phép từng phần dữ liệu độc lập hay không. Nếu chỉ là một JSON array/document duy nhất, client thường không thể coi toàn bộ document là hoàn tất cho đến khi nhận được token đóng cuối cùng.
+For streaming responses, determine whether the protocol allows independent partial chunks. If it is just a single JSON array/document, the client normally cannot consider the document complete until receiving the final closing token.
 
-### 7.3. Không tự đóng stream do container sở hữu
+### 7.3. Do not close container-owned streams manually
 
-Output stream của HTTP response thường do servlet container quản lý. Controller hoặc serializer không nên đóng stream đó tùy tiện. Hãy để framework điều phối vòng đời response; nếu tạo `JsonGenerator` trực tiếp, cấu hình `AUTO_CLOSE_TARGET` phù hợp hoặc dùng API/framework abstraction đã quản lý stream.
+The HTTP response output stream is normally managed by the servlet container. Controllers or serializers should not close that stream arbitrarily. Let the framework coordinate the response lifecycle; if creating a `JsonGenerator` directly, configure `AUTO_CLOSE_TARGET` appropriately or use framework abstractions that already manage the stream.
 
-`flush()` có thể khiến container commit response sớm hơn. Vì vậy, chỉ flush giữa chừng khi giao thức streaming thật sự cần client nhận dữ liệu ngay. Flush thường xuyên làm giảm khả năng thay thế response trước commit và có thể tăng overhead truyền tải.
+`flush()` can cause the container to commit the response earlier. Therefore, flush mid-way only when a streaming protocol truly needs the client to receive data immediately. Frequent flushing reduces the ability to replace the response before commit and can increase transmission overhead.
 
-## 8. Thiết kế giao thức để một phần đầu ra vẫn có ý nghĩa
+## 8. Designing Protocols So Partial Output Remains Meaningful
 
-Nếu ứng dụng cần truyền nhiều bản ghi liên tiếp, một JSON document duy nhất có thể không phải framing phù hợp. NDJSON (Newline Delimited JSON) là một lựa chọn: mỗi dòng là một JSON document độc lập.
+When an application must transmit many consecutive records, a single JSON document may not be the right framing. NDJSON (Newline Delimited JSON) is one option: each line is an independent JSON document.
 
-Ví dụ:
+Example:
 
 ```text
 {"sequence":1,"event":"STARTED"}
@@ -270,9 +270,9 @@ Ví dụ:
 {"sequence":3,"event":"COMPLETED"}
 ```
 
-Nếu lỗi xảy ra khi đang ghi dòng thứ ba, hai dòng đầu vẫn là các record JSON hoàn chỉnh. Consumer có thể xử lý các dòng hoàn chỉnh và bỏ dòng cuối bị cắt cụt. Điều này không tự động giải quyết việc retry hoặc trùng lặp, nhưng ranh giới record rõ ràng hơn một array JSON lớn chưa đóng.
+If an error occurs while writing the third line, the first two lines remain complete JSON records. The consumer can process complete lines and discard the truncated last line. This does not automatically solve retries or duplicates, yet record boundaries are far clearer than a large unclosed JSON array.
 
-### 8.1. Ghi từng record và flush theo lô
+### 8.1. Writing record by record and batch flushing
 
 ```java
 public static void writeEvents(
@@ -289,25 +289,25 @@ public static void writeEvents(
 }
 ```
 
-Ở đây mỗi event được serialize thành byte array trước khi ghi, nên lỗi serializer của event đó xảy ra trước khi bắt đầu ghi dòng. Tuy vậy, `output.write(line)` hoặc ghi newline vẫn có thể thất bại giữa chừng; dòng hiện tại có thể bị cắt cụt. Consumer cần xử lý dòng cuối chưa hoàn chỉnh.
+Here each event is serialized into a byte array before writing, so serialization errors for that event occur before starting to write the line. Still, `output.write(line)` or writing the newline can fail mid-way, truncating the current line. The consumer must handle an incomplete trailing line.
 
-Với số lượng record lớn, có thể flush theo lô hoặc theo thời điểm mà consumer cần dữ liệu. Flush sau từng record giảm độ trễ nhưng có thể làm tăng số lần I/O; flush theo lô thường cải thiện throughput. Quyết định này phụ thuộc yêu cầu độ trễ và khả năng buffer của giao thức.
+For large record counts, flush in batches or whenever the consumer needs data. Flushing after every record lowers latency but increases I/O operations; batch flushing usually improves throughput. This trade-off depends on latency requirements and protocol buffering capabilities.
 
-### 8.2. Thêm sequence ID và idempotency key
+### 8.2. Adding sequence IDs and idempotency keys
 
-Khi truyền theo luồng, có thể xảy ra tình huống server đã gửi record nhưng không nhận được xác nhận từ client. Nếu server retry, client có thể nhận record trùng. Hãy cân nhắc:
+During streaming, the server might send a record without receiving acknowledgment from the client. If the server retries, the client may receive duplicate records. Consider:
 
-- Mỗi record có `eventId` duy nhất.
-- Mỗi luồng có số thứ tự tăng dần (`sequence`).
-- Client lưu checkpoint của record cuối đã xử lý thành công.
-- Client xử lý idempotent dựa trên `eventId` hoặc khóa nghiệp vụ.
-- Server chỉ đánh dấu hoàn tất sau khi đạt điều kiện xác nhận của giao thức.
+- Giving each record a unique `eventId`.
+- Maintaining an incrementing `sequence` number per stream.
+- Having the client persist a checkpoint of the last successfully processed record.
+- Ensuring the client processes records idempotently using `eventId` or a business key.
+- Having the server mark completion only after protocol acknowledgment conditions are met.
 
-Không thể suy ra client đã xử lý dữ liệu chỉ vì server gọi `flush()` thành công. Flush chỉ đẩy dữ liệu qua buffer của server/target theo hợp đồng API; xác nhận nghiệp vụ cần giao thức riêng.
+You cannot infer that the client has processed data just because the server's `flush()` succeeded. Flushing only pushes data through server/target buffers per the API contract; business confirmation requires its own protocol.
 
-## 9. Serialize vào bộ nhớ trước khi gửi khi payload có giới hạn
+## 9. Serializing into Memory Before Sending When Payload Size Is Bounded
 
-Với payload nhỏ hoặc vừa và có giới hạn kích thước rõ ràng, có thể serialize hoàn chỉnh vào `byte[]` trước khi ghi target:
+For small or medium payloads with a well-bounded size, you can serialize completely into a `byte[]` before writing to the target:
 
 ```java
 byte[] jsonBytes = mapper.writeValueAsBytes(value);
@@ -317,88 +317,88 @@ try (OutputStream output = Files.newOutputStream(target)) {
 }
 ```
 
-Ưu điểm là lỗi mapping/serializer xuất hiện trước khi mở hoặc ghi target. Khi byte array đã tạo thành công, ứng dụng có một JSON document hoàn chỉnh trong bộ nhớ.
+The advantage is that mapping/serializer errors surface before opening or writing to the target. Once the byte array is built successfully, the application has a complete JSON document in memory.
 
-Tuy nhiên, việc ghi `byte[]` xuống target vẫn có thể thất bại một phần do lỗi I/O. Cách này cũng cần bộ nhớ tỷ lệ với kích thước JSON, có thể gây áp lực heap hoặc tăng độ trễ nếu payload lớn. Với file cần bảo vệ bản cũ, vẫn nên kết hợp tệp tạm và atomic move. Với HTTP, việc tạo byte array trước có thể giảm khả năng lỗi serializer sau khi response commit, nhưng không thể bảo đảm mạng không bị ngắt giữa body.
+However, writing `byte[]` to the target can still fail partially due to an I/O error. This approach also consumes memory proportional to the JSON size, which can cause heap pressure or latency spikes for large payloads. For files that need the previous copy protected, still combine this with a temporary file and atomic move. For HTTP, pre-building the byte array reduces the chance of serializer failure after response commit, though it cannot prevent network drops mid-body.
 
-## 10. Không tiếp tục dùng generator sau lỗi như thể chưa có gì xảy ra
+## 10. Do Not Continue Using the Generator After an Error as If Nothing Happened
 
-Khi serializer hoặc target ném exception, generator có thể đang ở giữa một object/array. Việc bắt lỗi rồi tiếp tục ghi field khác thường không an toàn:
+When a serializer or target throws an exception, the generator may be in the middle of an object/array. Catching the error and continuing to write another field is usually unsafe:
 
 ```java
 try {
     generator.writeObjectField("payload", value);
 } catch (IOException ex) {
-    // Không nên giả định generator vẫn ở trạng thái có thể tiếp tục.
+    // Do not assume the generator is still in a continuable state.
     generator.writeStringField("status", "ERROR");
 }
 ```
 
-Nếu `payload` đã ghi được một phần, field `status` có thể được ghi vào giữa một cấu trúc chưa hoàn chỉnh. Nếu target đã lỗi, lần ghi tiếp theo có thể tiếp tục thất bại hoặc tạo ra output không thể phân tích.
+If `payload` was partially written, the `status` field can be written into the middle of an incomplete structure. If the target failed, subsequent writes may continue failing or produce unparseable output.
 
-Một mô hình an toàn hơn là để exception thoát khỏi phạm vi ghi document, đóng generator và xử lý lỗi ở tầng sở hữu target:
+A safer pattern is letting the exception escape the document-writing scope, closing the generator, and handling the error at the layer owning the target:
 
 ```java
 try (JsonGenerator generator = mapper.getFactory().createGenerator(output)) {
     mapper.writeValue(generator, value);
 } catch (IOException ex) {
-    // Đánh dấu lần ghi thất bại và xử lý target theo loại tài nguyên.
+    // Mark the write as failed and handle the target according to resource type.
     throw ex;
 }
 ```
 
-Nếu cần ghi một thông báo lỗi, hãy ghi nó vào một target/response mới hoặc theo một framing độc lập được thiết kế từ trước. Không ghép một JSON error object vào giữa document đã bắt đầu.
+If an error message must be written, write it to a new target/response or using a pre-designed independent framing format. Never splice a JSON error object into the middle of an already-started document.
 
-## 11. Retry phải xét loại lỗi và tính idempotent
+## 11. Retries Must Account for Error Type and Idempotency
 
-Không phải lỗi ghi nào cũng nên retry ngay.
+Not every write error should be retried immediately.
 
-| Tình huống | Có nên retry? | Điều kiện |
+| Scenario | Should retry? | Conditions |
 |---|---|---|
-| Serializer không hỗ trợ kiểu hoặc dữ liệu không hợp lệ | Không retry y nguyên | Sửa dữ liệu hoặc serializer trước. |
-| Tệp tạm ghi thất bại do dung lượng/quyền | Chỉ sau khi khắc phục nguyên nhân | Xóa tệp tạm dở dang; giữ tệp đích cũ. |
-| Kết nối HTTP bị ngắt giữa body | Có thể gửi lại request ở lần kết nối mới | Endpoint và thao tác phải an toàn khi lặp hoặc có idempotency key. |
-| Consumer không xác nhận đã xử lý record | Có thể phát lại từ checkpoint | Consumer phải nhận diện record trùng. |
-| Lỗi chỉ xảy ra khi close/flush | Xem lần ghi là thất bại | Không đánh dấu dữ liệu hoàn tất chỉ vì phần lớn body đã được ghi. |
+| Serializer does not support type or invalid data | Do not retry verbatim | Fix data or serializer first. |
+| Temporary file write failed due to disk/permissions | Only after fixing root cause | Delete partial temp file; keep old target file. |
+| HTTP connection dropped mid-body | Can resend request on a new connection | Endpoint and operation must be safe to repeat or use an idempotency key. |
+| Consumer did not acknowledge processed record | Can replay from checkpoint | Consumer must recognize duplicate records. |
+| Error occurred only on close/flush | Treat write as failed | Do not mark data complete just because most of the body was written. |
 
-Với HTTP POST tạo giao dịch, retry có thể tạo bản ghi trùng nếu server đã xử lý nghiệp vụ nhưng response bị đứt giữa chừng. Hãy dùng idempotency key hoặc cơ chế tra cứu trạng thái trước khi thực hiện lại. Đối với tải tệp, client có thể tải lại toàn bộ nếu server hỗ trợ; với upload lớn, cần giao thức resumable có offset/chunk ID rõ ràng.
+For HTTP POST requests creating transactions, retries can create duplicate records if the server already processed the business logic before the response dropped mid-way. Use an idempotency key or status-lookup mechanism before retrying. For file downloads, the client can re-download the whole file if supported by the server; for large uploads, use a resumable protocol with explicit offsets or chunk IDs.
 
-## 12. Ghi log và quan sát lỗi một phần
+## 12. Logging and Observing Partial Failures
 
-Khi một lần ghi thất bại, log nên cung cấp đủ ngữ cảnh để điều tra mà không làm lộ nội dung nhạy cảm.
+When a write fails, logs should provide enough context for investigation without exposing sensitive content.
 
-Thông tin hữu ích có thể gồm:
+Useful information may include:
 
-- Loại target: file, HTTP response, socket, message stream.
-- Mã request, event hoặc batch.
-- Tên thao tác và kiểu dữ liệu đang serialize.
-- Giai đoạn lỗi: serialize, write, flush, close hay move.
-- Loại exception và nguyên nhân gốc (`cause`).
-- Số record đã hoàn tất nếu dùng framing record.
-- Trạng thái response đã commit hay chưa, nếu có.
-- Đường dẫn tệp tạm hoặc mã giao dịch lưu trữ, nếu cần theo dõi cleanup.
+- Target type: file, HTTP response, socket, message stream.
+- Request, event, or batch identifier.
+- Operation name and data type being serialized.
+- Failure stage: serialize, write, flush, close, or move.
+- Exception class and root cause (`cause`).
+- Number of completed records when using record framing.
+- Whether the response was already committed, if applicable.
+- Temporary file path or storage transaction ID, if needed for tracking cleanup.
 
-Không ghi toàn bộ JSON body vào log theo mặc định. Payload có thể chứa mật khẩu, token, dữ liệu cá nhân hoặc thông tin nghiệp vụ nhạy cảm. Nếu cần chẩn đoán, hãy log metadata đã lọc hoặc một checksum/ID tương quan.
+Do not log the entire JSON body by default. Payloads can contain passwords, tokens, personal data, or sensitive business information. If diagnostics are needed, log sanitized metadata or a correlation ID/checksum.
 
-## 13. Checklist thiết kế theo loại target
+## 13. Design Checklist by Target Type
 
-| Target | Cách giảm rủi ro | Hành động khi ghi thất bại |
+| Target | Risk mitigation | Action on write failure |
 |---|---|---|
-| Tệp cấu hình/dữ liệu cần giữ bản cũ | Ghi tệp tạm cùng thư mục, đóng thành công, atomic move | Xóa tệp tạm; giữ tệp đích cũ; báo lỗi. |
-| Tệp tạm hoặc dữ liệu có thể tái tạo | Có thể ghi trực tiếp nếu chấp nhận mất nội dung dở dang | Xóa hoặc đánh dấu file không hoàn chỉnh. |
-| HTTP JSON response thông thường | Validate trước, tránh flush sớm, để framework quản lý response | Trước commit: framework có thể trả lỗi; sau commit: dừng body và kết thúc stream. |
-| HTTP streaming | Dùng framing rõ ràng như NDJSON/SSE và ID record | Kết thúc stream; client bỏ record cuối dở dang và resume theo checkpoint. |
-| Message broker/socket | Dùng message boundary, sequence và acknowledgement | Retry theo chính sách delivery; consumer xử lý idempotent. |
-| Ghi vào kho dữ liệu có transaction | Serialize và ghi trong ranh giới transaction phù hợp | Rollback transaction nếu hệ thống hỗ trợ; không báo thành công trước commit. |
+| Config/data file needing old copy preserved | Write temp file in same directory, close cleanly, atomic move | Delete temp file; keep old target file; report error. |
+| Temp file or reproducible data | Can write directly if partial loss is acceptable | Delete or mark file as incomplete. |
+| Standard HTTP JSON response | Validate first, avoid early flush, let framework manage response | Before commit: framework returns error; after commit: stop body and close stream. |
+| HTTP streaming | Use explicit framing like NDJSON/SSE and record IDs | Terminate stream; client discards incomplete trailing record and resumes from checkpoint. |
+| Message broker/socket | Use message boundaries, sequences, and acknowledgements | Retry per delivery policy; consumer handles idempotently. |
+| Writing to transactional datastore | Serialize and write within appropriate transaction boundaries | Roll back transaction if supported; do not report success before commit. |
 
-## 14. Chọn chiến lược theo yêu cầu
+## 14. Choosing a Strategy by Requirement
 
-- **Cần bảo toàn tệp hiện tại:** serialize vào tệp tạm, đóng thành công rồi thay thế bằng atomic move. Không ghi trực tiếp đè lên tệp đang dùng.
-- **Cần response JSON thông thường:** kiểm tra dữ liệu trước khi bắt đầu ghi, hạn chế flush sớm và để framework quản lý vòng đời response.
-- **Đã commit HTTP response rồi mới phát sinh lỗi:** không cố thay status/body; dừng ghi, giải phóng tài nguyên và để client nhận biết body bị cắt cụt.
-- **Cần truyền nhiều record độc lập:** dùng NDJSON hoặc framing tương đương, thêm event ID/sequence và quy tắc resume.
-- **Payload nhỏ, serializer phức tạp:** cân nhắc serialize vào byte array trước khi ghi target để phát hiện lỗi ánh xạ sớm; vẫn xử lý khả năng I/O thất bại một phần.
-- **Cần retry:** phân biệt lỗi dữ liệu với lỗi hạ tầng và bảo đảm thao tác có tính idempotent hoặc có idempotency key.
-- **Cần bảo đảm dữ liệu bền vững:** phân biệt flush, close, atomic replacement và cơ chế đồng bộ storage như `FileChannel.force()`; chúng giải quyết các tầng khác nhau.
+- **Must preserve the existing file:** serialize to a temporary file, close successfully, and replace via atomic move. Do not overwrite active files directly.
+- **Need a standard HTTP JSON response:** validate data before starting writes, limit early flushing, and let the framework manage the response lifecycle.
+- **Error occurs after HTTP response has committed:** do not attempt to alter status/body; stop writing, release resources, and let the client detect the truncated body.
+- **Need to stream multiple independent records:** use NDJSON or equivalent framing, add event IDs/sequences, and define resume rules.
+- **Small payload, complex serializer:** consider serializing into a byte array before writing to the target to catch mapping errors early; still handle partial I/O failure.
+- **Need retries:** distinguish data errors from infrastructure errors and ensure operations are idempotent or protected by an idempotency key.
+- **Need data durability:** distinguish flush, close, atomic replacement, and storage sync mechanisms such as `FileChannel.force()`; they solve problems at different layers.
 
-Khi Jackson đã ghi một phần đầu ra, không có một thao tác rollback chung cho mọi `OutputStream`, file hoặc HTTP response. Hãy xem document hiện tại là không hoàn chỉnh nếu serialize/flush/close thất bại, đóng generator đúng quyền sở hữu, và phục hồi theo đặc tính của target. Tệp cần được bảo vệ bằng ghi tạm và thay thế sau khi hoàn tất; HTTP response đã commit không thể đổi nội dung; luồng nhiều record nên có framing và cơ chế xác nhận riêng. Thiết kế ranh giới ghi, cleanup và retry ngay từ đầu sẽ giúp ứng dụng không nhầm một lần ghi dở dang với dữ liệu đã được lưu hoặc gửi thành công.
+Once Jackson has written partial output, there is no universal rollback operation across every `OutputStream`, file, or HTTP response. Treat the current document as incomplete if serialize/flush/close fails, close the generator according to ownership, and recover based on target characteristics. Files should be protected with temporary writes and post-completion replacement; committed HTTP responses cannot change their content; multi-record streams need dedicated framing and acknowledgement mechanisms. Designing write boundaries, cleanup, and retries upfront keeps applications from mistaking a half-finished write for successfully saved or delivered data.

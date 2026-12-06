@@ -1,31 +1,31 @@
-# Kiểm chứng khóa trả về khi insert nhiều bản ghi hoặc chạy batch
+# Verifying Returned Keys on Multi-Row Inserts and Batch Execution
 
-Trong MYBATIS, ứng dụng chủ động viết SQL, ánh xạ tham số và đưa kết quả về đối tượng Java. Với một lần thêm một dòng, kiểm tra khóa sinh thường bắt đầu bằng việc đọc `entity.getId()`. Khi thêm nhiều dòng hoặc dùng executor batch, chỉ kiểm tra một id khác `null` chưa đủ: ứng dụng cần xác nhận **mỗi đối tượng nhận đúng khóa của dòng mà nó đã tạo**.
+In MYBATIS, applications explicitly write SQL, map parameters, and bring results back into Java objects. For a single-row insert, checking the generated key typically starts with reading `entity.getId()`. When inserting multiple rows or using the batch executor, merely checking that an id is non-`null` is not enough: the application must verify that **each object receives the exact key of the row it created**.
 
-Bài học thuộc chương **Khóa sinh**, tập trung vào cách kiểm chứng hợp đồng này qua Mapper, JDBC driver và cơ sở dữ liệu thực tế. Nội dung nối với SqlSession, giao dịch, batch và kiểm thử tích hợp; khi dùng Spring Boot, các nguyên tắc kiểm chứng vẫn giữ nguyên dù vòng đời session và giao dịch do Spring quản lý.
+This lesson belongs to the **Key Generation** chapter and focuses on verifying this contract across the Mapper, JDBC driver, and actual database. The material connects with SqlSession, transactions, batching, and integration testing; when using Spring Boot, the same verification principles apply even though Spring manages session and transaction lifecycles.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt một câu `INSERT` nhiều dòng với nhiều statement chạy bằng `ExecutorType.BATCH`.
-- Xác định thời điểm kiểm tra khóa theo cơ chế thực thi.
-- Kiểm tra đủ số khóa, tính duy nhất và quan hệ đúng giữa khóa với dữ liệu đầu vào.
-- Đọc kết quả batch mà không nhầm số dòng tác động thành định danh.
-- Phân biệt flush, commit và rollback khi kiểm chứng dữ liệu.
-- Thiết kế ca kiểm thử phát hiện thiếu khóa, hoán đổi khóa và khác biệt giữa các driver.
+- Distinguish a single multi-row `INSERT` statement from multiple statements executed via `ExecutorType.BATCH`.
+- Identify when to inspect keys based on the execution mechanism.
+- Verify key completeness, uniqueness, and accurate correlation between keys and input data.
+- Read batch results without mistaking affected row counts for identifiers.
+- Distinguish flush, commit, and rollback when verifying data.
+- Design test cases that detect missing keys, swapped keys, and driver differences.
 
-## 2. Một tập khóa hợp lệ cần những điều kiện nào?
+## 2. What Conditions Must a Valid Key Set Satisfy?
 
-Giả sử có ba đối tượng sản phẩm:
+Suppose we have three product objects:
 
 ```text
-A: requestKey = req-A, name = Bàn phím
-B: requestKey = req-B, name = Chuột
-C: requestKey = req-C, name = Màn hình
+A: requestKey = req-A, name = Keyboard
+B: requestKey = req-B, name = Mouse
+C: requestKey = req-C, name = Monitor
 ```
 
-Sau thao tác ghi, ứng dụng nhận:
+After the write operation, the application receives:
 
 ```text
 A.id = 701
@@ -33,30 +33,30 @@ B.id = 702
 C.id = 703
 ```
 
-Nhìn các id khác `null` chưa chứng minh được việc ánh xạ đúng. Cần đối chiếu cơ sở dữ liệu:
+Seeing non-`null` ids does not prove accurate mapping. You must cross-check the database:
 
 ```text
 id    request_key    product_name
-701   req-A          Bàn phím
-702   req-B          Chuột
-703   req-C          Màn hình
+701   req-A          Keyboard
+702   req-B          Mouse
+703   req-C          Monitor
 ```
 
-Nếu `A.id = 702` và `B.id = 701`, số lượng khóa vẫn đủ, các khóa vẫn khác nhau, nhưng liên kết giữa đối tượng và dòng đã sai.
+If `A.id = 702` and `B.id = 701`, the key count is still complete and all keys are distinct, yet the link between objects and rows is wrong.
 
-Một hợp đồng kiểm chứng đủ cho ví dụ này gồm:
+A sufficient verification contract for this example includes:
 
-1. Mỗi đối tượng đầu vào có một khóa sau thời điểm thực thi thích hợp.
-2. Các khóa của những dòng mới là duy nhất theo ràng buộc khóa chính.
-3. Có đúng các dòng mong đợi trong cơ sở dữ liệu.
-4. Mỗi khóa được gán trỏ đến đúng dòng chứa dữ liệu của đối tượng tương ứng.
-5. Nếu kiểm tra lưu bền vững, dữ liệu còn được đọc thấy sau commit qua một session mới.
+1. Every input object has a key after the appropriate execution point.
+2. Keys of the newly inserted rows are unique per the primary key constraint.
+3. Exactly the expected rows exist in the database.
+4. Each assigned key points to the exact row holding that object's data.
+5. When verifying durability, the data can be read back after commit through a new session.
 
-Tính liên tiếp của các id không nằm trong hợp đồng này. Khóa sinh có thể có khoảng trống; một bộ id `701`, `708`, `711` vẫn có thể hoàn toàn đúng.
+Contiguity of ids is not part of this contract. Generated keys may have gaps; a key set of `701`, `708`, `711` can be completely valid.
 
-## 3. Hai cơ chế “thêm nhiều” khác nhau
+## 3. Two Different "Insert Many" Mechanisms
 
-### 3.1. Một INSERT có nhiều bộ giá trị
+### 3.1. One INSERT with Multiple Value Tuples
 
 ```sql
 INSERT INTO product (request_key, product_name)
@@ -66,34 +66,34 @@ VALUES
     (?, ?);
 ```
 
-Đây là một statement thêm nhiều dòng. Nếu dùng generated keys, driver cần cung cấp tập khóa phù hợp với statement đó, và MyBatis cần gán chúng trở lại các phần tử đầu vào.
+This is a single statement inserting multiple rows. If using generated keys, the driver must supply a key set matching that statement, and MyBatis must assign them back onto the input elements.
 
-### 3.2. Nhiều INSERT trong ExecutorType.BATCH
+### 3.2. Multiple INSERTs in ExecutorType.BATCH
 
 ```text
-mapper.insertOne(A)  → xếp statement vào batch
-mapper.insertOne(B)  → xếp statement vào batch
-mapper.insertOne(C)  → xếp statement vào batch
-flushStatements()   → thực thi batch
+mapper.insertOne(A)  → queue statement into batch
+mapper.insertOne(B)  → queue statement into batch
+mapper.insertOne(C)  → queue statement into batch
+flushStatements()    → execute batch
 ```
 
-Các lần gọi Mapper có thể chưa thực thi SQL ngay. Việc xử lý khóa sinh gắn với lúc batch được thực thi.
+Mapper calls may not execute SQL immediately. Generated-key handling is tied to when the batch executes.
 
-| Đặc điểm | Một INSERT nhiều dòng | ExecutorType.BATCH |
+| Characteristic | Single Multi-Row INSERT | ExecutorType.BATCH |
 | --- | --- | --- |
-| Cấu trúc SQL | Một câu với nhiều bộ giá trị | Nhiều lần gọi statement, có thể được gom nhóm |
-| Giá trị trả về ngay từ Mapper | Thường là số dòng tác động khi thực thi thông thường | Không dùng như số dòng thực tế của từng lần gọi |
-| Thời điểm kiểm tra khóa | Sau khi statement đã thực thi | Sau flush thích hợp |
-| Tập kết quả cần xem | Khóa gán cho danh sách đầu vào | Khóa gán cho đối tượng và các `BatchResult` |
-| Điểm phụ thuộc môi trường | Hỗ trợ generated keys cho lệnh nhiều dòng | Hỗ trợ batch và generated keys của driver |
+| SQL structure | One statement with multiple value tuples | Multiple statement calls, which may be grouped |
+| Immediate return value from Mapper | Usually the affected row count in standard execution | Must not be used as actual row count per call |
+| When to verify keys | After the statement has executed | After an appropriate flush |
+| Result sets to inspect | Keys assigned onto input list | Keys assigned onto objects and `BatchResult` instances |
+| Environmental dependency | Generated-keys support for multi-row statements | Driver support for batching and batch generated keys |
 
-Không kiểm thử một cơ chế rồi xem đó là bằng chứng cho cơ chế còn lại. Cũng không nên bắt đầu bằng cách kết hợp cả hai, chẳng hạn batch nhiều statement mà mỗi statement lại chứa nhiều dòng, khi chưa kiểm chứng từng hợp đồng riêng.
+Do not test one mechanism and treat it as proof for the other. Nor should you start by combining both—such as batching multiple statements where each statement inserts multiple rows—before verifying each contract individually.
 
-## 4. Chuẩn bị dữ liệu có thể đối chiếu được
+## 4. Preparing Correlatable Data
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative Schema
 
-Ví dụ sử dụng bảng có cột identity theo cú pháp PostgreSQL:
+The example uses a table with an identity column in PostgreSQL syntax:
 
 ```sql
 CREATE TABLE product (
@@ -103,13 +103,13 @@ CREATE TABLE product (
 );
 ```
 
-Khi dùng hệ quản trị khác, thay phần tạo khóa theo cơ chế tương ứng. Khả năng trả khóa cần được kiểm chứng với đúng driver, không chỉ dựa vào việc DDL có cột tự sinh.
+When using another DBMS, adapt the key-generation clause accordingly. Key-return capability must be verified with the exact driver, not inferred solely from the DDL having an auto-generated column.
 
-`request_key` là dấu nhận diện đầu vào để kiểm thử và có thể tương ứng với một mã nghiệp vụ hoặc mã yêu cầu trong ứng dụng. Nó cho phép tìm lại dòng mà không dùng chính id đang cần kiểm chứng.
+`request_key` acts as an input correlation marker for testing and can correspond to a business code or request ID in an application. It lets you look up rows without relying on the very id under test.
 
-Nếu truy vấn chỉ theo id được gán rồi khẳng định “có một dòng”, lỗi hoán đổi id giữa các sản phẩm vẫn có thể bị bỏ sót. Cần đối chiếu cả dữ liệu nhận diện và nội dung.
+If you query solely by the assigned id and assert "a row exists," swapped ids across products will go unnoticed. You must cross-check both correlation data and payload content.
 
-### 4.2. JavaBean nhận khóa
+### 4.2. Key-Receiving JavaBean
 
 ```java
 package com.example.product;
@@ -153,10 +153,10 @@ public class ProductRow {
 }
 ```
 
-Mỗi dòng phải có một đối tượng riêng. Không sửa rồi thêm lặp lại cùng một instance vào danh sách:
+Each row must have its own distinct object. Do not mutate and repeatedly add the same instance to a list:
 
 ```java
-// Ví dụ sai về mô hình dữ liệu đầu vào
+// Wrong input data-modeling example
 ProductRow shared = new ProductRow();
 
 shared.setRequestKey("req-A");
@@ -166,25 +166,25 @@ shared.setRequestKey("req-B");
 rows.add(shared);
 ```
 
-Cả hai phần tử đang trỏ tới cùng đối tượng. Việc ánh xạ khóa vào một instance dùng chung không thể đại diện độc lập cho hai sản phẩm.
+Both list elements point to the same object. Mapping keys onto a shared instance cannot represent two products independently.
 
-### 4.3. Bộ dữ liệu phân biệt rõ
+### 4.3. Distinct Test Dataset
 
 ```java
 String runId = java.util.UUID.randomUUID().toString();
 
 java.util.List<ProductRow> rows = java.util.List.of(
-    new ProductRow(runId + "-A", "Bàn phím"),
-    new ProductRow(runId + "-B", "Chuột"),
-    new ProductRow(runId + "-C", "Màn hình")
+    new ProductRow(runId + "-A", "Keyboard"),
+    new ProductRow(runId + "-B", "Mouse"),
+    new ProductRow(runId + "-C", "Monitor")
 );
 ```
 
-Danh sách không thay đổi số phần tử trong ví dụ, nhưng các JavaBean bên trong vẫn có thể nhận `id`. Tiền tố riêng theo lần chạy giúp tách dữ liệu kiểm thử và tránh dựa vào một bảng luôn trống.
+The list size is fixed in the example, yet the JavaBeans inside can still receive `id`. A per-run prefix isolates test data and avoids relying on an always-empty table.
 
-Đừng dùng cùng một tên và cùng một mã cho mọi dòng. Dữ liệu khác biệt giúp phát hiện lỗi hoán đổi hoặc ghi nhầm thuộc tính.
+Do not use the same name and code for every row. Distinct data catches swapped values or misassigned properties.
 
-## 5. Mapper hỗ trợ hai hình thức ghi và đọc lại
+## 5. Mapper Supporting Both Write Forms and Re-Reading
 
 ### 5.1. Interface
 
@@ -273,21 +273,21 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Các chi tiết cần đối chiếu:
+Details to cross-check:
 
-- `insertOne` nhận một JavaBean trực tiếp, nên dùng `keyProperty="id"`.
-- `insertMany` đặt tên danh sách là `rows` bằng `@Param`, nên đích gán được thể hiện là `rows.id`.
-- `rows.id` mô tả việc gán khóa về thuộc tính `id` của các phần tử trong danh sách tham số, không phải thuộc tính của lớp `List`.
-- `keyColumn="id"` chỉ cột khóa trong cơ sở dữ liệu; nó khác với đường dẫn thuộc tính Java.
-- Danh sách `rows` và `keys` phải không rỗng trước khi gọi các statement tương ứng. SQL ví dụ không tạo một thao tác hợp lệ cho danh sách rỗng.
+- `insertOne` takes a direct JavaBean, so it uses `keyProperty="id"`.
+- `insertMany` names the list `rows` via `@Param`, so the target is expressed as `rows.id`.
+- `rows.id` describes assigning keys onto the `id` property of elements in the parameter list, not a property of the `List` class.
+- `keyColumn="id"` specifies the database key column; it differs from the Java property path.
+- Both `rows` and `keys` must be non-empty before calling the corresponding statements. The sample SQL does not produce a valid operation for an empty list.
 
-`useGeneratedKeys` yêu cầu môi trường hỗ trợ lấy khóa qua JDBC cho hình dạng SQL đang chạy. Khai báo đúng XML là điều kiện cần; nó chưa thay thế cho kiểm thử driver.
+`useGeneratedKeys` requires environmental support for retrieving keys via JDBC for the executed SQL shape. Correct XML declaration is a necessary condition; it does not replace driver testing.
 
-## 6. Viết phép kiểm chứng chung cho khóa và dữ liệu
+## 6. Writing a Shared Verification Helper for Keys and Data
 
-Một helper kiểm thử nên đọc lại theo `request_key`, tạo ánh xạ theo mã đó và đối chiếu với từng đối tượng đầu vào. Không dựa vào vị trí các dòng trong kết quả `SELECT`, vì truy vấn không có `ORDER BY` không bảo đảm thứ tự trả về.
+A test helper should read rows back by `request_key`, build a map keyed by that code, and compare against every input object. Do not rely on row positions in the `SELECT` result, because a query without `ORDER BY` makes no ordering guarantees.
 
-Ví dụ dưới đây dùng các hàm assert của JUnit Jupiter:
+The example below uses JUnit Jupiter assertions:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -318,14 +318,14 @@ private static void assertKeysMatchStoredRows(
     Set<Long> assignedIds = new HashSet<>();
 
     for (ProductRow row : input) {
-        assertNotNull(row.getId(), "Thiếu khóa: " + row.getRequestKey());
+        assertNotNull(row.getId(), "Missing key: " + row.getRequestKey());
         assertTrue(
             assignedIds.add(row.getId()),
-            "Khóa bị gán trùng cho nhiều đối tượng"
+            "Duplicate key assigned across multiple objects"
         );
 
         ProductRow actual = storedByRequestKey.get(row.getRequestKey());
-        assertNotNull(actual, "Thiếu dòng: " + row.getRequestKey());
+        assertNotNull(actual, "Missing row: " + row.getRequestKey());
         assertEquals(row.getId(), actual.getId());
         assertEquals(
             expectedNames.get(row.getRequestKey()),
@@ -337,7 +337,7 @@ private static void assertKeysMatchStoredRows(
 }
 ```
 
-Trước khi ghi, chụp lại dữ liệu kỳ vọng:
+Before writing, capture expected data:
 
 ```java
 Map<String, String> expectedNames = rows.stream()
@@ -351,21 +351,21 @@ for (ProductRow row : rows) {
 }
 ```
 
-`expectedNames` giữ tên dự kiến từ trước thao tác. Phép tạo map cũng làm lộ đầu vào bị trùng `requestKey` thay vì âm thầm giữ một giá trị.
+`expectedNames` preserves expected names from before the operation. Building the map also exposes duplicate `requestKey` entries in the input instead of silently overwriting one.
 
-Helper kiểm tra được cả ba lỗi quan trọng:
+The helper catches all three critical bugs:
 
-| Lỗi | Dấu hiệu |
+| Bug | Symptom |
 | --- | --- |
-| Chỉ một số đối tượng nhận khóa | Một `row.id` còn `null` |
-| Một khóa bị gán cho nhiều đối tượng | Không thêm được id mới vào tập `assignedIds` |
-| Hai đối tượng nhận nhầm khóa của nhau | Id trên đối tượng khác id của dòng tìm theo `requestKey` |
+| Only some objects received keys | A `row.id` remains `null` |
+| One key was assigned to multiple objects | Adding the id to `assignedIds` returns false |
+| Two objects received each other's keys | Id on the object differs from the id of the row looked up by `requestKey` |
 
-Kiểm tra số lượng id khác `null` chỉ phát hiện được phần đầu của hợp đồng. Đối chiếu dữ liệu theo dấu nhận diện mới xác nhận đúng tương quan.
+Checking only the count of non-`null` ids catches only the first part of the contract. Cross-checking data by correlation key verifies proper alignment.
 
-## 7. Kiểm thử một INSERT nhiều dòng
+## 7. Testing a Single Multi-Row INSERT
 
-Ví dụ phương thức kiểm thử dưới đây giả định `sessionFactory` đã được cấu hình với schema, Mapper và JDBC driver của môi trường cần kiểm tra; `rows` và `expectedNames` được chuẩn bị như phần trước.
+The example test snippet below assumes `sessionFactory` is configured with the schema, Mapper, and JDBC driver for the target environment; `rows` and `expectedNames` are prepared as above.
 
 ```java
 try (org.apache.ibatis.session.SqlSession session =
@@ -386,9 +386,9 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Kiểm tra `affectedRows == rows.size()` ở đây áp dụng cho câu `INSERT` thông thường trong ví dụ, không có `IGNORE`, upsert hoặc logic làm thay đổi ý nghĩa số dòng tác động. Nếu dùng những dạng SQL khác, phải định nghĩa lại kỳ vọng tương ứng.
+Checking `affectedRows == rows.size()` here applies to the standard `INSERT` statement in this example, without `IGNORE`, upserts, or logic altering affected row count semantics. If using those SQL forms, redefine expectations accordingly.
 
-Sau commit, kiểm tra tiếp từ một session mới:
+After commit, verify again from a new session:
 
 ```java
 try (org.apache.ibatis.session.SqlSession verificationSession =
@@ -404,18 +404,18 @@ try (org.apache.ibatis.session.SqlSession verificationSession =
 }
 ```
 
-Hai lần kiểm tra giải quyết hai câu hỏi khác nhau:
+The two checks answer two different questions:
 
-- Trong giao dịch ghi: khóa đã được gán đúng với dòng vừa thêm chưa?
-- Sau commit qua session mới: dữ liệu đã được lưu và đọc lại theo hợp đồng chưa?
+- Within the write transaction: were keys assigned accurately to the newly inserted rows?
+- After commit via a new session: was the data persisted and readable according to contract?
 
-Đừng chỉ dùng một truy vấn đếm tổng số dòng của bảng. Các dòng từ lần chạy khác hoặc dữ liệu có sẵn có thể làm phép kiểm tra đó thiếu chính xác.
+Do not rely solely on a query counting total rows in the table. Rows from other runs or pre-existing data make that check inaccurate.
 
-## 8. Kiểm thử ExecutorType.BATCH
+## 8. Testing ExecutorType.BATCH
 
-### 8.1. Xếp các lần ghi, rồi flush tường minh
+### 8.1. Queue Writes, Then Flush Explicitly
 
-Với batch executor, không dùng số trả về của từng lần gọi `insertOne` để kết luận số dòng thực tế. MyBatis có thể trả giá trị phục vụ cơ chế xếp batch trong khi SQL chưa chạy.
+With the batch executor, do not use the return value of individual `insertOne` calls to deduce actual row counts. MyBatis may return a value for batch queueing while the SQL has not executed yet.
 
 ```java
 import java.sql.Statement;
@@ -439,7 +439,7 @@ try (SqlSession session =
             for (int count : result.getUpdateCounts()) {
                 assertTrue(
                     count == 1 || count == Statement.SUCCESS_NO_INFO,
-                    "Update count không phù hợp với insert một dòng: " + count
+                    "Update count inconsistent with single-row insert: " + count
                 );
             }
         }
@@ -453,171 +453,171 @@ try (SqlSession session =
 }
 ```
 
-Phép kiểm tra update count được viết cho mỗi statement thêm một dòng thông thường như `insertOne` ở trên. Một driver có thể trả `Statement.SUCCESS_NO_INFO`: statement thành công nhưng không có số dòng cụ thể. Vì vậy, không coi giá trị này là thất bại chỉ vì nó không bằng `1`.
+The update-count check is written for each standard single-row statement like `insertOne` above. A driver may return `Statement.SUCCESS_NO_INFO`: the statement succeeded without reporting a specific row count. Therefore, do not treat that value as a failure simply because it is not `1`.
 
-`Statement.EXECUTE_FAILED` biểu thị lỗi của một phần tử trong kết quả batch theo cơ chế JDBC. Nhiều trường hợp lỗi khiến MyBatis ném exception trước khi chương trình nhận được một tập `BatchResult` thành công để duyệt; không chỉ dựa vào vòng lặp đếm để phát hiện mọi lỗi.
+`Statement.EXECUTE_FAILED` indicates failure of an element in a batch result per JDBC. In many failure cases, MyBatis throws an exception before the program receives a completed `BatchResult` list to iterate over; do not rely solely on the update-count loop to catch all errors.
 
-### 8.2. Vì sao flush phải đứng trước helper đọc lại?
+### 8.2. Why Must Flush Precede the Re-Read Helper?
 
-Một truy vấn được thực hiện qua batch executor có thể làm các statement đang chờ được flush. Nếu gọi helper ngay sau vòng lặp ghi mà không flush tường minh, chính câu `SELECT` dùng để kiểm tra có thể làm batch chạy.
+Executing a query through a batch executor can trigger pending statements to flush. If you call the helper right after the write loop without an explicit flush, the verification `SELECT` itself may trigger the batch execution.
 
-Khi đó, một phép kiểm thử có vẻ đang kiểm tra “ngay sau lời gọi Mapper” thực chất đã kiểm tra sau một lần thực thi gián tiếp.
+In that case, a test that appears to check "right after Mapper calls" is actually checking after an indirect flush.
 
-Đặt:
+Placing:
 
 ```java
 session.flushStatements();
 ```
 
-trước bước kiểm chứng làm thời điểm thực thi rõ ràng và giúp kết quả có thể giải thích được.
+before verification makes execution timing explicit and keeps results explainable.
 
-### 8.3. BatchResult không phải danh sách khóa
+### 8.3. BatchResult Is Not a Key List
 
-`BatchResult` cung cấp thông tin statement, tham số và update count của các nhóm batch. Số phần tử `BatchResult` không nhất thiết bằng số đối tượng đầu vào: nhiều lần gọi cùng statement và SQL có thể được gom vào một nhóm; SQL động thay đổi hình dạng có thể tạo các nhóm khác.
+`BatchResult` provides statement, parameter, and update-count info for batch groups. The number of `BatchResult` elements does not necessarily equal the number of input objects: multiple calls with the same statement and SQL can be grouped together; dynamic SQL changing shape can split into separate groups.
 
-Không dùng:
+Do not use:
 
 ```java
 results.size() == rows.size()
 ```
 
-như một điều kiện tổng quát để xác nhận mỗi dòng có khóa. Cũng không lấy phần tử đầu tiên trong update count làm id. Khóa cần được kiểm tra trên đối tượng đích và đối chiếu với dòng dữ liệu.
+as a general condition to verify every row has a key. Nor should you treat the first element of update counts as an id. Keys must be checked on target objects and cross-checked against stored rows.
 
-### 8.4. Flush vẫn chưa phải commit
+### 8.4. Flush Is Still Not Commit
 
-Sau flush, các statement có thể đã chạy, khóa có thể đã được gán, nhưng giao dịch vẫn có thể rollback. Muốn kiểm chứng lưu bền vững, hãy mở session mới sau commit và dùng lại phép đối chiếu theo `requestKey`.
+After flushing, statements may have run and keys may have been assigned, yet the transaction can still roll back. To verify durability, open a new session after commit and re-run the `requestKey`-based check.
 
-Trong ứng dụng Spring, kiểm thử cần theo ranh giới giao dịch Spring thực tế. Một kiểm thử tự rollback ở cuối có thể xác nhận ánh xạ trong giao dịch nhưng chưa chứng minh được nhánh commit được kiểm tra đúng.
+In Spring applications, tests must follow real Spring transaction boundaries. A test that rolls back at the end can verify mapping inside the transaction, yet does not prove the commit path was tested properly.
 
-## 9. Ca lỗi: batch chỉ thành công một phần trước khi rollback
+## 9. Failure Case: Batch Succeeds Partially Before Rollback
 
-Batch không tự bảo đảm toàn bộ thao tác là một đơn vị nguyên tử độc lập với cấu hình giao dịch. Nếu một phần tử gặp lỗi, một số statement trước đó có thể đã được thực thi; driver có thể dừng hoặc tiếp tục xử lý phần còn lại theo cách của nó.
+Batching does not by itself guarantee atomicity independent of transaction configuration. If one element fails, earlier statements may have already executed; the driver may stop or continue processing remaining items in its own way.
 
-Một ca kiểm thử hữu ích:
+A useful test case:
 
-1. Tạo nhiều `ProductRow` có mã riêng cho lần chạy.
-2. Cố ý cho hai dòng trùng `request_key` để vi phạm `UNIQUE`.
-3. Thực hiện batch với auto-commit tắt.
-4. Khi flush báo lỗi, rollback giao dịch.
-5. Mở session mới và xác nhận không còn các dòng của nhóm thử nghiệm, với điều kiện cơ sở dữ liệu và bảng hỗ trợ giao dịch như thiết kế.
+1. Create multiple `ProductRow` objects with per-run codes.
+2. Intentionally give two rows duplicate `request_key` values to violate `UNIQUE`.
+3. Execute the batch with auto-commit disabled.
+4. When flush throws an error, roll back the transaction.
+5. Open a new session and assert none of the test group's rows remain, assuming the database and table support transactions as designed.
 
-Khi kiểm tra sau lỗi, không yêu cầu mọi `id` trong Java phải trở lại `null`. Một số khóa có thể đã được gán trước lúc lỗi xảy ra; rollback cơ sở dữ liệu không hoàn nguyên tự động thuộc tính của các đối tượng Java.
+When checking after failure, do not require every `id` in Java to revert to `null`. Some keys may have been assigned before the failure occurred; database rollback does not automatically reset Java object properties.
 
-Cũng không yêu cầu lần thêm kế tiếp phải dùng lại một id đã bị bỏ qua. Identity hoặc sequence có thể đã tiêu thụ giá trị dù giao dịch không giữ dòng dữ liệu.
+Also do not require subsequent inserts to reuse skipped ids. Identity or sequences may have consumed values even though the transaction did not retain the rows.
 
-Nếu cần thử lại, phải kiểm soát trạng thái đối tượng và tính lặp an toàn của thao tác theo yêu cầu nghiệp vụ. Không suy ra “id khác null nên không cần thử lại” hoặc “Mapper ném lỗi nên chắc chắn chưa có gì được ghi” mà bỏ qua trạng thái giao dịch.
+If retrying, manage object state and operation idempotency per business requirements. Do not deduce "id is non-null so no retry needed" or "Mapper threw an error so nothing was written" while ignoring transaction state.
 
-## 10. Các trường hợp dễ làm kiểm thử sai lệch
+## 10. Pitfalls That Skew Tests
 
-### 10.1. Chỉ kiểm tra id đầu tiên
+### 10.1. Checking Only the First id
 
-Driver có thể trả một phần khóa hoặc cấu hình có thể chỉ ánh xạ một phần kết quả. Một kiểm thử chỉ nhìn `rows.get(0).getId()` bỏ sót những đối tượng còn lại.
+A driver may return partial keys or configuration may map only partial results. A test inspecting only `rows.get(0).getId()` misses the remaining objects.
 
-Hãy kiểm tra toàn bộ danh sách. Không mặc định rằng thư viện luôn ném lỗi cho mọi dạng thiếu khóa; phép kiểm tra ở mức ứng dụng vẫn cần xác nhận đủ đích nhận.
+Check the entire list. Do not assume the library always throws an exception for every form of missing keys; application-level checks still need to confirm every target received its key.
 
-### 10.2. Kiểm tra đủ số khóa nhưng không đối chiếu dòng
+### 10.2. Checking Key Count Without Cross-Checking Rows
 
-Ba khóa không null và khác nhau vẫn có thể bị gán nhầm thứ tự. Đọc lại theo `requestKey` và so sánh id mới phát hiện lỗi này.
+Three non-null, distinct keys can still be assigned out of order. Re-reading by `requestKey` and comparing ids is what catches this bug.
 
-### 10.3. Dựa vào ORDER BY id để ghép với danh sách đầu vào
+### 10.3. Relying on ORDER BY id to Pair with the Input List
 
-Sắp xếp kết quả theo id không tự chứng minh dòng đầu tiên tương ứng với đối tượng đầu tiên. Tính đồng thời, quy tắc cấp khóa hoặc cách driver trả kết quả có thể khác giả định.
+Sorting results by id does not prove the first row corresponds to the first input object. Concurrency, key-allocation rules, or how the driver returns results can differ from assumptions.
 
-Hãy ghép bằng dữ liệu nhận diện độc lập thay vì ghép hai danh sách theo vị trí.
+Match by independent correlation data rather than pairing two lists by index.
 
-### 10.4. Suy ra khóa bằng phép cộng
+### 10.4. Deducing Keys by Addition
 
-Không lấy khóa đầu tiên rồi gán `firstId + i` cho các dòng còn lại. Cách cấp khóa có thể có bước nhảy, khoảng trống hoặc quy tắc khác. Nếu driver không trả đủ thông tin, cần chọn một chiến lược lấy khóa khác được hỗ trợ.
+Do not take the first key and assign `firstId + i` to the remaining rows. Key allocation may have increments, gaps, or custom rules. If the driver does not return enough information, choose another supported key-retrieval strategy.
 
-### 10.5. Dùng id đã có từ lần chạy trước
+### 10.5. Reusing Objects with IDs from a Previous Run
 
-Nếu tái sử dụng các đối tượng với `id` cũ, kiểm tra `id != null` có thể thành công dù lần ghi mới không gán gì. Chuẩn bị đối tượng mới với id ban đầu rõ ràng cho mỗi ca kiểm thử.
+If reusing objects carrying old `id` values, checking `id != null` can pass even when the new write assigned nothing. Prepare fresh objects with clear initial ids for each test case.
 
-### 10.6. Lấy một “khóa cuối cùng” rồi xem là tập khóa
+### 10.6. Treating a "Last Key" as a Key Set
 
-Một câu `selectKey AFTER` như `SELECT LAST_INSERT_ID()` trong môi trường phù hợp chỉ có ngữ nghĩa theo SQL và hệ quản trị đó. Nó không tự trả một khóa riêng cho từng đối tượng của mọi batch.
+A `selectKey AFTER` statement such as `SELECT LAST_INSERT_ID()` in a suitable environment only has the semantics defined by that SQL and DBMS. It does not return a separate key for every object in a batch.
 
-Tương tự, một lần gọi sequence với `selectKey BEFORE` không tự lặp để cấp khóa cho mọi phần tử trong một câu `INSERT` nhiều dòng. Nếu chọn cấp trước, hãy bảo đảm mỗi đối tượng thật sự nhận được khóa riêng theo chiến lược đã thiết kế.
+Similarly, a single sequence call with `selectKey BEFORE` does not automatically repeat to issue keys for every element in a multi-row `INSERT`. If choosing pre-allocation, ensure each object actually receives its own key under the designed strategy.
 
-### 10.7. Kiểm thử bằng cơ sở dữ liệu khác rồi kết luận cho production
+### 10.7. Testing on a Different Database and Concluding for Production
 
-Một cơ sở dữ liệu nhúng có thể hỗ trợ cú pháp tương tự nhưng khác cách trả generated keys. Khả năng JDBC batch, cột được trả, kiểu giá trị và thiết lập driver đều có thể khác.
+An embedded database may support similar syntax yet differ in how it returns generated keys. JDBC batch capability, returned columns, value types, and driver options can all differ.
 
-Mock hoặc cơ sở dữ liệu thay thế hữu ích cho một số kiểm thử, nhưng hợp đồng nhận khóa cần ít nhất một kiểm thử tích hợp với môi trường tương thích với nơi ứng dụng chạy.
+Mocks or substitute databases are useful for certain tests, yet the key-retrieval contract needs at least one integration test on an environment matching where the application runs.
 
-## 11. Chọn tập ca kiểm thử theo rủi ro thực tế
+## 11. Selecting Test Cases Based on Real Risks
 
-Một ma trận nhỏ giúp tránh kiểm tra lặp lại cùng một điều mà bỏ sót khác biệt quan trọng:
+A small matrix avoids testing the same thing repeatedly while missing critical differences:
 
-| Chiều kiểm tra | Ca nên có | Điều cần xác nhận |
+| Test Dimension | Recommended Cases | What to Verify |
 | --- | --- | --- |
-| Số lượng | Một dòng, vài dòng, nhóm theo kích thước sử dụng thực tế | Đủ khóa và đúng tương quan |
-| Cách ghi | `insertMany`, batch `insertOne` | Hai hình thức được xác nhận riêng |
-| Giao dịch | Commit, rollback sau lỗi | Phân biệt dữ liệu đã giữ và trạng thái trong Java |
-| Đầu vào | Đối tượng mới, mã nhận diện khác nhau | Không bị id cũ hoặc dữ liệu giống nhau che lỗi |
-| Hình dạng SQL | SQL cố định, biến thể SQL động nếu có | Gom nhóm batch không làm mất tương quan |
-| Môi trường | Driver và cấu hình được ứng dụng sử dụng | Không suy rộng kết quả từ driver khác |
-| Kích thước lô | Qua ranh giới chia lô | Khóa được gán đúng cho từng phần và toàn tập |
+| Cardinality | One row, several rows, chunks matching production batch size | Complete keys and accurate correlation |
+| Write mode | `insertMany`, batched `insertOne` | Both modes verified independently |
+| Transaction | Commit, rollback after error | Separate persisted data from Java state |
+| Input | Fresh objects, distinct correlation keys | Not masked by stale ids or identical payloads |
+| SQL shape | Static SQL, dynamic SQL variants if any | Batch grouping does not break correlation |
+| Environment | Driver and settings used by the application | Do not extrapolate from a different driver |
+| Chunk size | Crossing chunk boundaries | Keys assigned accurately per chunk and overall |
 
-Nếu ứng dụng chia `rows` thành nhiều nhóm, hãy kiểm tra cả từng nhóm sau thời điểm thực thi lẫn tập kết quả cuối cùng. Tránh tạo một `Set<Long>` mới cho từng nhóm rồi bỏ qua khả năng trùng id giữa các nhóm; hợp đồng toàn bộ thao tác vẫn cần được xác nhận.
+If the application splits `rows` into multiple chunks, verify both each chunk after execution and the combined final set. Avoid creating a fresh `Set<Long>` per chunk and overlooking duplicate ids across chunks; the whole operation's contract must still be verified.
 
-Một số driver có tùy chọn viết lại batch hoặc tối ưu lệnh nhiều dòng. Nếu môi trường triển khai bật tùy chọn ảnh hưởng đến cách thực thi, hãy chạy ca tích hợp với cấu hình đó. Không bật một tùy chọn chỉ để kiểm thử nếu ứng dụng thực tế không dùng nó.
+Some drivers have options for batch rewriting or multi-row optimization. If the deployment environment enables options affecting execution, run integration tests with those exact settings. Do not enable an option solely for tests if the real application does not use it.
 
-## 12. Từ kiểm thử đến quyết định thiết kế
+## 12. From Verification to Design Decisions
 
-Nếu kiểm chứng cho thấy môi trường không trả đủ khóa hoặc không ánh xạ đáng tin cậy cho chiến lược đã chọn, các lựa chọn cần cân nhắc gồm:
+If verification reveals the environment does not return complete keys or map reliably for the chosen strategy, options to consider include:
 
-- Dùng generated keys với dạng statement được driver hỗ trợ tốt hơn.
-- Cấp khóa trước cho từng đối tượng bằng sequence hoặc chiến lược định danh của ứng dụng.
-- Dùng khả năng trả dữ liệu của SQL theo hệ quản trị với một cách ánh xạ phù hợp.
-- Tách thao tác hoặc thay đổi kích thước lô nếu giới hạn đến từ hình dạng SQL và driver.
+- Using generated keys with a statement form better supported by the driver.
+- Pre-allocating keys per object using sequences or an application identification strategy.
+- Using the DBMS's SQL data-returning capability with an appropriate mapping.
+- Splitting operations or changing chunk sizes if limits stem from SQL shape and the driver.
 
-Không sửa kết quả kiểm thử bằng cách bỏ phần đối chiếu tương quan hoặc tự điền id suy đoán. Mục đích là xác định một hợp đồng nhận khóa có thể dựa vào khi triển khai.
+Do not patch failing tests by dropping correlation checks or filling in guessed ids. The purpose is to establish a key-retrieval contract you can rely on in production.
 
-Nếu cần truy vấn đọc lại để tìm khóa theo mã nghiệp vụ, mã đó phải có tính duy nhất được bảo đảm trong phạm vi phù hợp. Một trường tên không duy nhất không đủ để tìm chính xác dòng vừa ghi.
+If re-querying to find keys by a business code is needed, that code must have guaranteed uniqueness within the appropriate scope. A non-unique name field is insufficient to locate the exact newly written row.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1: phát hiện hoán đổi khóa
+### Exercise 1: Detecting Key Swaps
 
-Cho dữ liệu:
+Given:
 
 ```text
-Đầu vào sau ghi:
+Input after write:
 A(requestKey=req-A, id=10)
 B(requestKey=req-B, id=11)
 
-Trong cơ sở dữ liệu:
+In the database:
 id=10, request_key=req-B
 id=11, request_key=req-A
 ```
 
-Hãy chỉ ra vì sao các kiểm tra sau đều có thể vượt qua:
+Explain why all three checks below could pass:
 
-1. Có hai id khác `null`.
-2. Hai id khác nhau.
-3. Bảng có đủ hai dòng.
+1. Two non-`null` ids exist.
+2. The two ids are distinct.
+3. The table has two rows.
 
-Sau đó viết phép kiểm tra giúp phát hiện lỗi tương quan.
+Then write the verification check that catches the correlation bug.
 
-### Bài tập 2: batch chưa flush
+### Exercise 2: Unflushed Batch
 
-Một kiểm thử gọi `insertOne` ba lần bằng batch executor, kiểm tra id còn `null`, rồi gọi `findByRequestKeys` và thấy dữ liệu xuất hiện. Giải thích vì sao truy vấn đọc có thể làm thay đổi thời điểm thực thi của batch và sửa kiểm thử để bước flush được thể hiện rõ.
+A test calls `insertOne` three times with a batch executor, sees ids are still `null`, then calls `findByRequestKeys` and sees the data appear. Explain why the read query can alter when the batch executes, and fix the test so the flush step is explicit.
 
-### Bài tập 3: rollback và đối tượng
+### Exercise 3: Rollback and Objects
 
-Tạo một ca batch có lỗi trùng `request_key`. Sau rollback:
+Create a batch case with a duplicate `request_key` error. After rollback:
 
-1. Kiểm tra bằng session mới rằng các dòng của giao dịch không còn được giữ lại.
-2. Quan sát id trong từng đối tượng.
-3. Giải thích vì sao hai kết quả này không bắt buộc cùng trở về trạng thái ban đầu.
+1. Verify with a new session that none of the transaction's rows were retained.
+2. Inspect the id on each object.
+3. Explain why these two outcomes do not have to revert to initial state together.
 
-### Bài tập 4: chia lô
+### Exercise 4: Chunking
 
-Với 25 sản phẩm và kích thước mỗi lô là 10, xây dựng kiểm tra cho ba nhóm `10`, `10`, `5`. Xác nhận đủ 25 khóa, không trùng trên toàn tập và mỗi khóa trỏ đến đúng `request_key` sau commit.
+With 25 products and a chunk size of 10, build verification for three chunks of `10`, `10`, and `5`. Verify all 25 keys are present, unique across the entire set, and each key points to the exact `request_key` after commit.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Khóa trả về đúng nghĩa là **đủ khóa, đúng đối tượng và đúng dòng dữ liệu**. Kiểm tra khác `null` chỉ là một phần của hợp đồng.
+Correctly returned keys mean **complete keys, right objects, and matching database rows**. Checking non-`null` is only part of the contract.
 
-Với một câu `INSERT` nhiều dòng, kiểm tra sau khi statement thực thi. Với executor batch, làm rõ bước flush rồi mới đối chiếu khóa. Cuối cùng, tách việc khóa đã được gán trong bộ nhớ khỏi việc giao dịch đã commit và dữ liệu có thể đọc lại qua một session mới.
+With a multi-row `INSERT` statement, verify after the statement executes. With the batch executor, make the flush step explicit before cross-checking keys. Finally, separate keys assigned in memory from a committed transaction whose data can be read back through a new session.

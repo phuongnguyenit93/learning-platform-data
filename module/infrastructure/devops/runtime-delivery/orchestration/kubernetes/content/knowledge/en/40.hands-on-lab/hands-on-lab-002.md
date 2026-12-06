@@ -1,38 +1,38 @@
-# Triển khai ứng dụng Java bằng Deployment và Service nội bộ
+# Deploying a Java Application with a Deployment and Internal Service
 
-Trong bài thực hành này, bạn sẽ tự tạo một ứng dụng HTTP nhỏ bằng **Java 21**, đóng gói thành container image, chạy **ba Pod** do một **Deployment** quản lý và truy cập chúng thông qua một **Service loại ClusterIP**. Bạn sẽ kiểm chứng từ nhiều góc độ: image có chạy được không, Kubernetes có giữ đúng số replica không, Service có tìm được các Pod Ready không, và chuyện gì xảy ra khi cập nhật cấu hình hoặc xóa thử một Pod?
+In this hands-on lab, you will build a small HTTP application in **Java 21**, package it into a container image, run **three Pods** managed by a **Deployment**, and access them through a **ClusterIP Service**. You will verify the setup from multiple angles: does the image run, does Kubernetes maintain the desired replica count, does the Service discover Ready Pods, and what happens when you update configuration or delete a Pod?
 
-Điểm quan trọng là không chỉ làm cho `kubectl apply` báo thành công. Bạn phải quan sát **trạng thái mong muốn** (`spec.replicas`), **trạng thái thực tế** (`availableReplicas`, Pod Ready, EndpointSlice), đường mạng **client trong cluster → Service → Pod**, cũng như cách Deployment tự khôi phục và rolling update. Mọi thay đổi đều được thực hiện trên **cluster lab**, không đòi hỏi public Ingress, LoadBalancer hay cơ sở dữ liệu bên ngoài.
+The key point is not merely getting `kubectl apply` to report success. You must observe **desired state** (`spec.replicas`), **actual state** (`availableReplicas`, Pod Ready, EndpointSlice), the **in-cluster client → Service → Pod** network path, as well as how Deployments self-heal and perform rolling updates. All changes are performed on a **lab cluster**, requiring no public Ingress, LoadBalancer, or external database.
 
-## 1. Kết quả học tập và sản phẩm cuối cùng
+## 1. Learning Outcomes and Final Deliverables
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-1. Biên dịch một ứng dụng Java HTTP không cần framework ngoài, cung cấp endpoint nghiệp vụ và health checks.
-2. Xây dựng image nhiều giai đoạn với JDK ở bước biên dịch, JRE ở bước chạy; thực thi ứng dụng bằng user không có quyền root.
-3. Viết manifest Kubernetes gồm Namespace, ConfigMap, Deployment và Service nội bộ.
-4. Giải thích quan hệ giữa `Deployment`, `ReplicaSet`, `Pod`, readiness/liveness/startup probes và container resource requests/limits.
-5. Chứng minh `Service.type: ClusterIP` chọn đúng Pod thông qua labels và EndpointSlice, và phân biệt truy cập nội bộ với port-forward để kiểm thử.
-6. Thực hiện scale, cập nhật Pod template, xem rollout history và rollback có kiểm soát.
-7. Chẩn đoán `ImagePullBackOff`, Pod Pending, `CrashLoopBackOff`, readiness thất bại và Service không có endpoint.
-8. Dọn dẹp an toàn sau lab mà không xóa tài nguyên dùng chung.
+1. Compile a Java HTTP application without external frameworks, exposing business endpoints and health checks.
+2. Build a multi-stage image with JDK at build time and JRE at runtime; run the application as a non-root user.
+3. Write Kubernetes manifests including a Namespace, ConfigMap, Deployment, and internal Service.
+4. Explain the relationship between `Deployment`, `ReplicaSet`, `Pod`, readiness/liveness/startup probes, and container resource requests/limits.
+5. Demonstrate that `Service.type: ClusterIP` selects the right Pods via labels and EndpointSlices, and distinguish internal access from port-forwarding for testing.
+6. Perform scaling, Pod template updates, inspect rollout history, and perform controlled rollbacks.
+7. Diagnose `ImagePullBackOff`, Pending Pods, `CrashLoopBackOff`, readiness failures, and Services without endpoints.
+8. Clean up safely after the lab without deleting shared resources.
 
-**Đầu ra mong đợi** là một thư mục chứa mã Java, Dockerfile và các manifest có thể render/apply độc lập, cùng bằng chứng rằng ứng dụng trả kết quả qua Service nội bộ. Lab được xây dựng có thể chạy với **kind + Docker** hoặc một Kubernetes cluster khác có khả năng truy cập image.
+**Expected deliverables** include a directory containing the Java source code, Dockerfile, and standalone manifests, along with evidence that the application returns responses through the internal Service. The lab is designed to run on **kind + Docker** or another Kubernetes cluster able to access the image.
 
-## 2. Sơ đồ kiến trúc bạn sẽ triển khai
+## 2. Architecture Diagram You Will Deploy
 
 ```mermaid
 flowchart TD
-    Client["Pod kiểm thử HTTP<br/>trong namespace java-lab"] --> DNS["CoreDNS<br/>java-http.java-lab.svc"]
+    Client["HTTP test Pod<br/>in namespace java-lab"] --> DNS["CoreDNS<br/>java-http.java-lab.svc"]
     DNS --> SVC["Service/java-http<br/>ClusterIP:80"]
-    SVC --> ES["EndpointSlice<br/>các endpoint Ready"]
+    SVC --> ES["EndpointSlice<br/>Ready endpoints"]
     subgraph Cluster["Kubernetes cluster"]
         CM["ConfigMap/java-http-config"]
         DEP["Deployment/java-http<br/>replicas: 3"]
         DEP --> RS["ReplicaSet"]
-        RS --> P1["Pod Java 1<br/>container:8080"]
-        RS --> P2["Pod Java 2<br/>container:8080"]
-        RS --> P3["Pod Java 3<br/>container:8080"]
+        RS --> P1["Java Pod 1<br/>container:8080"]
+        RS --> P2["Java Pod 2<br/>container:8080"]
+        RS --> P3["Java Pod 3<br/>container:8080"]
         CM -.-> P1
         CM -.-> P2
         CM -.-> P3
@@ -42,37 +42,37 @@ flowchart TD
     end
 ```
 
-Client trong cluster gọi **Service DNS**. Service có một địa chỉ ClusterIP và `port: 80`, nhưng ứng dụng Java nghe cổng `8080` trong container. Trường `targetPort` ánh xạ giữa hai cổng. Service không trực tiếp quản lý số replica; **Deployment** quản lý Pod, còn Service chọn Pod bằng **label selector**.
+In-cluster clients call the **Service DNS**. The Service has a ClusterIP address and `port: 80`, while the Java application listens on port `8080` inside the container. The `targetPort` field maps between the two ports. A Service does not directly manage replica counts; the **Deployment** manages Pods, while the Service selects Pods via a **label selector**.
 
-Trong bài:
+Components in this lab:
 
-| Thành phần | Giá trị mẫu | Mục đích |
+| Component | Sample value | Purpose |
 |---|---|---|
- Namespace | `java-lab` | Cô lập tài nguyên thực hành |
- Java | JDK/JRE 21 | Biên dịch và chạy HTTP server |
- Image | `java-http-demo:v1` | Image local để nạp vào kind |
- Deployment | `java-http` | Duy trì ba Pod Java |
- Pod label | `app: java-http` | Liên kết Deployment và Service |
- ConfigMap | `java-http-config` | Cung cấp câu chào qua biến môi trường |
- Container port | `8080` / tên `http` | Cổng ứng dụng lắng nghe |
- ClusterIP Service | `java-http`, port `80` | Điểm truy cập ổn định trong cluster |
- Health endpoints | `/health/live`, `/health/ready` | Probes cho kubelet |
- API demo | `/api/hello` | Quan sát version và Pod đang xử lý |
+ Namespace | `java-lab` | Isolates lab resources |
+ Java | JDK/JRE 21 | Compiles and runs the HTTP server |
+ Image | `java-http-demo:v1` | Local image to load into kind |
+ Deployment | `java-http` | Maintains three Java Pods |
+ Pod label | `app: java-http` | Links Deployment and Service |
+ ConfigMap | `java-http-config` | Supplies greeting via environment variable |
+ Container port | `8080` / name `http` | Port the application listens on |
+ ClusterIP Service | `java-http`, port `80` | Stable access point inside the cluster |
+ Health endpoints | `/health/live`, `/health/ready` | Probes for kubelet |
+ Demo API | `/api/hello` | Observes version and handling Pod |
 
-**Phạm vi chủ động giới hạn:** Không có database, PVC, public Ingress, HPA hoặc quyền cluster-admin dành cho ứng dụng. Chúng là các hướng mở rộng ở cuối bài, không phải điều kiện bắt buộc để hoàn thành lab.
+**Intentionally limited scope:** No database, PVC, public Ingress, HPA, or cluster-admin privileges for the application. Those are extension paths at the end of the lab, not prerequisites for completing it.
 
-## 3. Yêu cầu trước khi bắt đầu
+## 3. Prerequisites
 
-Bạn cần một môi trường lab với:
+You need a lab environment with:
 
-- **JDK 21** nếu muốn chạy Java trực tiếp trên máy; nếu chỉ build qua Docker, bước compile sẽ dùng JDK trong build stage.
-- **Docker** và Docker daemon hoạt động để build image. Có thể dùng công cụ container tương đương nếu cluster hỗ trợ, nhưng câu lệnh mẫu dùng Docker.
-- **kubectl** tương thích với Kubernetes API Server theo version skew được hỗ trợ.
-- **kind** nếu tự tạo cluster trên máy. Nếu đã có cluster thử nghiệm, bỏ qua bước tạo kind và đảm bảo cluster kéo được image từ registry.
-- Quyền tạo Namespace, ConfigMap, Deployment, Service và Pod trong môi trường học tập.
-- Kết nối tải base images `eclipse-temurin:21-jdk` / `eclipse-temurin:21-jre` và image kiểm thử `curlimages/curl`, hoặc image mirror được tổ chức cho phép.
+- **JDK 21** if you want to run Java directly on your machine; if building only via Docker, the compile step uses the JDK in the build stage.
+- **Docker** and a running Docker daemon to build images. Equivalent container tools may be used if your cluster supports them, though example commands use Docker.
+- **kubectl** compatible with the Kubernetes API Server under supported version skew.
+- **kind** if creating a local cluster on your machine. If you already have a test cluster, skip kind creation and ensure the cluster can pull images from your registry.
+- Permissions to create Namespaces, ConfigMaps, Deployments, Services, and Pods in the learning environment.
+- Connectivity to pull base images `eclipse-temurin:21-jdk` / `eclipse-temurin:21-jre` and the test image `curlimages/curl`, or organization-approved mirrors.
 
-Các kiểm tra ban đầu (chỉ đọc):
+Initial checks (read-only):
 
 ```bash
 java -version
@@ -82,19 +82,19 @@ kind version
 kubectl config get-contexts
 ```
 
-Nếu không có lệnh `kind`, bạn vẫn có thể làm lab trên cluster Kubernetes sẵn có; điều chỉnh phần **đưa image vào cluster** ở mục 7. Không tự ý triển khai lên cluster sản xuất chỉ vì `kubectl config current-context` đang trỏ tới đó.
+If `kind` is unavailable, you can still perform the lab on an existing Kubernetes cluster; adjust the **loading the image into the cluster** section in Section 7. Do not deploy to a production cluster just because `kubectl config current-context` points to it.
 
-### Tránh thao tác nhầm context
+### Avoiding Wrong-Context Operations
 
 ```bash
 kubectl config current-context
 ```
 
-Trước mỗi lệnh thay đổi trạng thái, xác nhận context và namespace. Các ví dụ sử dụng tên **`java-lab`** và image **`java-http-demo:v1`**; nếu tổ chức có quy ước trùng tên, chọn tên lab riêng và cập nhật đồng bộ mọi tham chiếu.
+Before every state-changing command, verify the context and namespace. Examples use **`java-lab`** and image **`java-http-demo:v1`**; if your organization has naming conflicts, pick a distinct lab name and update all references consistently.
 
-## 4. Cấu trúc thư mục lab
+## 4. Lab Directory Structure
 
-Tạo cấu trúc sau trên máy phát triển:
+Create the following structure on your development machine:
 
 ```text
 java-k8s-lab/
@@ -106,13 +106,13 @@ java-k8s-lab/
     └── 02-app.yaml
 ```
 
-Ở phần sau, mọi lệnh `docker build` và `kubectl apply -f k8s/...` giả định bạn đang đứng trong thư mục **`java-k8s-lab/`**. Nếu chạy từ thư mục khác, phải điều chỉnh đường dẫn.
+In the steps below, all `docker build` and `kubectl apply -f k8s/...` commands assume you are inside **`java-k8s-lab/`**. If running from another directory, adjust paths accordingly.
 
-Mã Java dùng `com.sun.net.httpserver.HttpServer` thuộc JDK, không cần Spring Boot, Maven hay thư viện tải từ bên thứ ba. Điều đó giúp làm rõ cơ chế Kubernetes mà không bị phân tán vào framework. Khi chuyển sang Spring Boot hoặc Quarkus, cách triển khai Deployment và Service về cơ bản tương tự, nhưng đường health check, image và yêu cầu tài nguyên phải được thay theo ứng dụng thật.
+The Java code uses `com.sun.net.httpserver.HttpServer` from the JDK, requiring no Spring Boot, Maven, or third-party libraries. This keeps Kubernetes mechanics clear without framework distractions. When moving to Spring Boot or Quarkus, Deployment and Service patterns remain largely similar, though health check paths, images, and resource requirements must be adjusted to match the real application.
 
-## 5. Viết ứng dụng Java 21
+## 5. Writing the Java 21 Application
 
-Tạo tệp `Main.java`:
+Create `Main.java`:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -179,25 +179,25 @@ public class Main {
 }
 ```
 
-### Các điểm kỹ thuật cần hiểu
+### Technical Details to Understand
 
-- `HttpServer` bind `0.0.0.0`, không chỉ `127.0.0.1`. Nếu chỉ nghe loopback, Pod khác hoặc Service có thể không kết nối được tới Pod IP.
-- `PORT` được đọc từ environment và mặc định `8080`. Cổng này phải khớp với `containerPort`, `targetPort` và health probes.
-- `/api/hello` trả câu chào, phiên bản cấu hình và tên Pod, giúp phân biệt request đang được xử lý ở đâu.
-- `POD_NAME` do Kubernetes Downward API truyền vào qua manifest; app không phải gọi Kubernetes API để biết tên Pod.
-- `/health/live` và `/health/ready` đang trả 200 khi process HTTP server có thể đáp ứng. Chúng **chưa kiểm tra database hoặc dependency** vì lab không có dependency ngoài.
-- Shutdown hook dừng HTTP server và thread pool khi JVM nhận tín hiệu kết thúc thông thường. Production app cần thêm quan tâm đến kết nối đang xử lý, draining và shutdown timeout.
+- `HttpServer` binds to `0.0.0.0`, not just `127.0.0.1`. Listening only on loopback prevents other Pods or Services from connecting to the Pod IP.
+- `PORT` is read from the environment and defaults to `8080`. This port must match `containerPort`, `targetPort`, and health probes.
+- `/api/hello` returns the greeting, configured version, and Pod name, helping identify where requests are being handled.
+- `POD_NAME` is injected via Kubernetes Downward API in the manifest; the app does not need to call the Kubernetes API to learn its Pod name.
+- `/health/live` and `/health/ready` currently return 200 whenever the HTTP server process can respond. They **do not check databases or dependencies** because the lab has no external dependencies.
+- The shutdown hook stops the HTTP server and thread pool when the JVM receives a normal termination signal. Production apps need additional handling for in-flight connections, draining, and shutdown timeouts.
 
-**Giới hạn của demo:** Liveness và readiness đều đơn giản, không có graceful readiness drain, JSON serialization, xác thực hoặc observability nâng cao. Không dùng mã HTTP server này như template ứng dụng production có dữ liệu nhạy cảm.
+**Demo limitations:** Both liveness and readiness are simple, lacking graceful readiness draining, JSON serialization, authentication, or advanced observability. Do not use this HTTP server code as a template for production applications handling sensitive data.
 
-### Chạy trực tiếp bằng JDK (tùy chọn)
+### Running Directly with JDK (Optional)
 
 ```bash
 javac --release 21 Main.java
 java Main
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/api/hello
@@ -205,7 +205,7 @@ curl -fsS http://127.0.0.1:8080/health/live
 curl -fsS http://127.0.0.1:8080/health/ready
 ```
 
-Kết quả ví dụ:
+Example output:
 
 ```text
 Xin chao | version=v1 | pod=local
@@ -213,31 +213,31 @@ live
 ready
 ```
 
-Kết thúc tiến trình Java bằng `Ctrl+C` trước khi chạy container dùng cùng cổng. Nếu câu lệnh compile báo không thấy module `jdk.httpserver`, hãy kiểm tra đang sử dụng **bản JDK đầy đủ có module HTTP server**, thay vì một runtime Java đã được jlink cắt giảm.
+Stop the Java process with `Ctrl+C` before running a container on the same port. If compile reports missing module `jdk.httpserver`, verify you are using a **full JDK distribution containing the HTTP server module**, rather than a jlink-trimmed Java runtime.
 
-## 6. Đóng gói ứng dụng vào container image
+## 6. Packaging the Application into a Container Image
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
-# Stage 1: biên dịch với JDK 21.
+# Stage 1: compile with JDK 21.
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY Main.java .
 RUN mkdir -p /out && javac --release 21 -d /out Main.java
 
-# Stage 2: runtime chỉ dùng JRE 21.
+# Stage 2: runtime using only JRE 21.
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 COPY --from=build /out/Main.class /app/Main.class
 
-# User ID/GID không đặc quyền; container chỉ nghe cổng 8080.
+# Non-privileged UID/GID; container listens only on port 8080.
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["java", "-cp", "/app", "Main"]
 ```
 
-Tạo `.dockerignore` để tránh đưa file không cần thiết vào build context:
+Create `.dockerignore` to avoid sending unnecessary files into the build context:
 
 ```text
 .git/
@@ -247,16 +247,16 @@ k8s/
 README*
 ```
 
-Image được build từ JDK nhưng chạy bằng JRE để giảm thành phần runtime so với việc dùng nguyên image JDK. Đây là minh họa về **multi-stage build**, không phải chứng nhận image đã an toàn: trong production cần pin **image digest**, kiểm soát nguồn base image, quét lỗ hổng, áp dụng SBOM và chính sách ký/xác minh image phù hợp.
+The image is built with the JDK but runs on the JRE to reduce runtime components compared to shipping the full JDK image. This illustrates a **multi-stage build**, not a guarantee that the image is secure: production requires pinning **image digests**, controlling base image sources, vulnerability scanning, SBOMs, and appropriate image signing/verification policies.
 
-Chạy:
+Run:
 
 ```bash
 docker build -t java-http-demo:v1 .
 docker image ls java-http-demo
 ```
 
-Thử container trên máy (không liên quan Kubernetes):
+Test the container locally (unrelated to Kubernetes):
 
 ```bash
 docker run --rm -p 8080:8080 \
@@ -265,55 +265,55 @@ docker run --rm -p 8080:8080 \
   java-http-demo:v1
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/api/hello
 ```
 
-Kỳ vọng nhận `Chao tu Docker | version=v1 | pod=local`. Nếu container không chạy, xử lý lỗi Java/image/port **trước** khi triển khai Kubernetes. Dừng container bằng `Ctrl+C`.
+Expect `Chao tu Docker | version=v1 | pod=local`. If the container fails to run, fix Java/image/port issues **before** deploying to Kubernetes. Stop the container with `Ctrl+C`.
 
-## 7. Tạo cluster thử nghiệm và đưa image vào Node
+## 7. Creating a Test Cluster and Loading the Image onto Nodes
 
-### Lựa chọn A — kind trên máy cá nhân
+### Option A — kind on Your Local Machine
 
-Nếu chưa có cluster riêng cho lab, có thể tạo kind:
+If you do not already have a dedicated lab cluster, create one with kind:
 
 ```bash
 kind create cluster --name java-demo --wait 120s
 
-# Xác minh context, Node và quyền trước khi apply.
+# Verify context, Nodes, and permissions before applying.
 kubectl config current-context
 kubectl get nodes -o wide
 ```
 
-Context thường được tạo với tên `kind-java-demo`. Nếu đã có cluster tên `java-demo`, không tự tạo trùng; xác minh cluster hiện có thuộc quyền sở hữu của bạn. Không dùng `kind delete cluster` trên cluster không phải do bạn tạo.
+The context is typically created as `kind-java-demo`. If a cluster named `java-demo` already exists, do not create a duplicate; verify the existing cluster belongs to you. Never run `kind delete cluster` on a cluster you did not create.
 
-Đưa image local vừa build vào Node kind:
+Load the newly built local image into kind Nodes:
 
 ```bash
 kind load docker-image java-http-demo:v1 --name java-demo
 ```
 
-Lúc này kubelet của kind có thể tìm thấy image theo tag `java-http-demo:v1` nếu image đã được load đúng vào các Node liên quan. `imagePullPolicy: IfNotPresent` trong Deployment sẽ ưu tiên image có sẵn, thay vì luôn cố kéo từ registry không có image này.
+Now kind's kubelet can locate the image by tag `java-http-demo:v1` once loaded onto the relevant Nodes. `imagePullPolicy: IfNotPresent` in the Deployment prefers the local image instead of always trying to pull from a registry that lacks it.
 
-### Lựa chọn B — cluster Kubernetes khác
+### Option B — Another Kubernetes Cluster
 
-Với managed cluster hoặc cluster remote, lệnh `docker build` trên laptop **không làm image xuất hiện trên Node**. Cần tag/push image tới registry mà các Node được phép pull, ví dụ:
+With a managed or remote cluster, running `docker build` on your laptop **does not make the image appear on Nodes**. You must tag/push the image to a registry Nodes are permitted to pull from, for example:
 
 ```bash
-# Ví dụ tên registry placeholder; không copy nguyên vào production.
+# Placeholder registry name example; do not copy verbatim into production.
 docker tag java-http-demo:v1 registry.example.com/team/java-http-demo:v1
 docker push registry.example.com/team/java-http-demo:v1
 ```
 
-Sau đó sửa `spec.template.spec.containers[].image` trong Deployment thành tag/digest hợp lệ và cấu hình `imagePullSecrets` hoặc workload identity nếu registry riêng yêu cầu. Với production, nên pin image theo digest để tránh một tag bị gán lại nội dung khác.
+Then update `spec.template.spec.containers[].image` in the Deployment to the valid tag/digest and configure `imagePullSecrets` or workload identity if the private registry requires authentication. In production, pin images by digest to prevent a tag from being reassigned to different content.
 
-**Không đặt `imagePullPolicy: Never` theo thói quen**: điều đó làm Pod thất bại trên Node không có image, đặc biệt khi autoscaler thêm Node mới. Ở lab kind, `IfNotPresent` là lựa chọn phù hợp khi image đã được nạp.
+**Do not set `imagePullPolicy: Never` out of habit**: it causes Pods to fail on Nodes without the image, especially when an autoscaler adds new Nodes. In a kind lab, `IfNotPresent` is appropriate once the image is loaded.
 
-## 8. Tạo Namespace cho lab
+## 8. Creating the Lab Namespace
 
-Tệp `k8s/01-namespace.yaml`:
+File `k8s/01-namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -324,18 +324,18 @@ metadata:
     app.kubernetes.io/part-of: java-k8s-hands-on
 ```
 
-Tạo namespace trước để phân biệt rõ tài nguyên học tập:
+Create the namespace first to clearly separate learning resources:
 
 ```bash
 kubectl apply -f k8s/01-namespace.yaml
 kubectl get namespace java-lab
 ```
 
-Namespace giúp nhóm tài nguyên, quota, policy và RBAC theo phạm vi, nhưng **không phải** ranh giới bảo mật tuyệt đối của mạng/runtime nếu cluster không có chính sách bổ sung. Lab sẽ đặt `metadata.namespace: java-lab` rõ ràng cho ConfigMap, Deployment và Service.
+Namespaces group resources, quotas, policies, and RBAC by scope, but are **not** an absolute network/runtime security boundary unless the cluster enforces additional policies. This lab explicitly sets `metadata.namespace: java-lab` on the ConfigMap, Deployment, and Service.
 
-## 9. Tạo manifest ConfigMap, Deployment và Service
+## 9. Creating ConfigMap, Deployment, and Service Manifests
 
-Tạo tệp `k8s/02-app.yaml` chứa **ba YAML documents** ngăn cách bằng `---`:
+Create `k8s/02-app.yaml` containing **three YAML documents** separated by `---`:
 
 ```yaml
 apiVersion: v1
@@ -460,30 +460,30 @@ spec:
       targetPort: http
 ```
 
-Đây là một ví dụ có thể triển khai ở cluster hỗ trợ các tính năng Kubernetes phổ biến. Nếu môi trường có chính sách Pod Security, quota, admission hoặc quy định image riêng, manifest có thể cần điều chỉnh theo chính sách thực tế.
+This is a deployable example for clusters supporting common Kubernetes features. If your environment enforces Pod Security policies, quotas, admission controls, or image rules, adjust the manifest according to actual policies.
 
-### Đọc các trường trong Deployment
+### Reading Deployment Fields
 
-| Trường | Ý nghĩa và tác động |
+| Field | Meaning and impact |
 |---|---|
- `replicas: 3` | Desired state: Deployment muốn ba Pod thích hợp |
- `selector.matchLabels.app` | Controller chọn Pod/ReplicaSet thuộc Deployment; nên giữ ổn định, vì selector Deployment phần lớn không thể cập nhật tại chỗ |
- `template.metadata.labels.app` | Label thật trên Pod; phải khớp với Deployment selector và Service selector |
- `image` | Image Java đã build và load/push, tag `v1` phải tồn tại đúng registry/Node |
- `requests` | Cơ sở để scheduler chọn Node có tài nguyên phù hợp |
- `limits` | Giới hạn tài nguyên container; memory limit quá thấp có thể gây OOMKilled |
- `startupProbe` | Cho ứng dụng thời gian khởi động trước khi liveness/readiness probe được thực hiện theo cơ chế startup probe |
- `readinessProbe` | Pod chỉ trở thành endpoint sẵn sàng khi HTTP `/health/ready` thành công và các điều kiện khác đạt |
- `livenessProbe` | Kubelet có thể khởi động lại container khi probe thất bại kéo dài |
- `runAsNonRoot` / `capabilities.drop` | Giảm quyền của process; không làm ứng dụng cần quyền cluster-admin |
- `automountServiceAccountToken: false` | Không tự mount token API vào Pod vì ứng dụng không cần gọi Kubernetes API |
- `readOnlyRootFilesystem: true` | Không cho ghi vào filesystem image; `emptyDir` ở `/tmp` làm chỗ ghi tạm khi cần |
+ `replicas: 3` | Desired state: Deployment wants three matching Pods |
+ `selector.matchLabels.app` | Controller selects Pods/ReplicaSets belonging to the Deployment; keep stable since Deployment selectors are generally immutable in place |
+ `template.metadata.labels.app` | Actual label on Pods; must match Deployment selector and Service selector |
+ `image` | Built and loaded/pushed Java image; tag `v1` must exist in the right registry/Node |
+ `requests` | Basis for the scheduler to choose Nodes with sufficient resources |
+ `limits` | Container resource cap; too low a memory limit can trigger OOMKilled |
+ `startupProbe` | Gives the application time to start before liveness/readiness probes run per startup probe rules |
+ `readinessProbe` | Pod only becomes a ready endpoint when HTTP `/health/ready` succeeds and other conditions are met |
+ `livenessProbe` | Kubelet may restart the container if this probe fails persistently |
+ `runAsNonRoot` / `capabilities.drop` | Reduces process privileges; do not grant apps cluster-admin privileges |
+ `automountServiceAccountToken: false` | Does not auto-mount an API token into the Pod since the app does not call the Kubernetes API |
+ `readOnlyRootFilesystem: true` | Disallows writes to the image filesystem; `emptyDir` at `/tmp` provides scratch space if needed |
 
-**Resource requests/limits trong lab** là điểm bắt đầu để thử scheduling, không phải số đo tải production. Khi chạy Java framework lớn, heap, metaspace, native memory và overhead phải được đo rồi điều chỉnh. Môi trường Node quá nhỏ có thể cần thay requests/limits sau khi kiểm tra năng lực.
+**Resource requests/limits in the lab** are a starting point to test scheduling, not production load measurements. For larger Java frameworks, heap, metaspace, native memory, and overhead must be measured and tuned. Very small Nodes may require adjusting requests/limits after checking capacity.
 
-### Vì sao Service dùng targetPort là tên?
+### Why Does the Service Use a Named targetPort?
 
-Service khai báo:
+The Service declares:
 
 ```yaml
 ports:
@@ -492,17 +492,17 @@ ports:
     targetPort: http
 ```
 
-Trong Pod, container khai báo `name: http`, `containerPort: 8080`. Kubernetes ánh xạ **Service port 80 → container port tên http (8080)**. Nếu viết `targetPort: 8080` cũng có thể hoạt động, nhưng đặt tên cổng giúp đồng nhất khi port number thay đổi giữa các Pod version.
+In the Pod, the container declares `name: http`, `containerPort: 8080`. Kubernetes maps **Service port 80 → container port named `http` (8080)**. Writing `targetPort: 8080` also works, but using named ports keeps things consistent if port numbers change across Pod versions.
 
-`containerPort` là metadata hữu ích về cổng mà ứng dụng dùng; nó không tự làm process Java mở cổng. Chính dòng `HttpServer.create(... port)` khiến Java lắng nghe 8080. Đổi `containerPort` mà quên đổi `PORT` hoặc Service target có thể làm probe/network thất bại.
+`containerPort` is useful metadata about the port the app uses; it does not make the Java process open the port. It is `HttpServer.create(... port)` that makes Java listen on 8080. Changing `containerPort` while forgetting to update `PORT` or the Service target will break probes or networking.
 
-### Vì sao Service không có NodePort hay Ingress?
+### Why Doesn't the Service Use NodePort or Ingress?
 
-`type: ClusterIP` tạo endpoint **trong mạng cluster**, không tự xuất bản cổng ra internet. Nó phù hợp cho microservice nội bộ như API, worker backend hoặc service được một gateway khác trong cluster gọi. Truy cập từ bên ngoài trong lab qua `kubectl port-forward` là một đường hầm phục vụ kiểm thử, **không** biến Service thành LoadBalancer công khai.
+`type: ClusterIP` creates an endpoint **inside the cluster network** without publishing ports to the internet. It is suitable for internal microservices such as APIs, backend workers, or services called by an in-cluster gateway. External access in the lab via `kubectl port-forward` is a testing tunnel and **does not** turn the Service into a public LoadBalancer.
 
-## 10. Kiểm tra manifest và triển khai
+## 10. Validating and Deploying the Manifest
 
-Trước khi tạo tài nguyên, xác minh context, Namespace và trạng thái image:
+Before creating resources, verify the context, Namespace, and image status:
 
 ```bash
 kubectl config current-context
@@ -510,15 +510,15 @@ kubectl get namespace java-lab
 docker image ls java-http-demo
 ```
 
-Với kind, kiểm tra bạn đã chạy `kind load docker-image` đúng tên cluster. Với remote cluster, đảm bảo `image` trong YAML được sửa thành đường dẫn registry đã push.
+With kind, verify you ran `kind load docker-image` for the right cluster name. With a remote cluster, make sure `image` in YAML points to the pushed registry path.
 
-Thử server-side dry-run để kiểm tra schema/admission phù hợp:
+Run a server-side dry-run to check schema/admission compatibility:
 
 ```bash
 kubectl apply --dry-run=server -f k8s/02-app.yaml
 ```
 
-Sau khi không có lỗi:
+Once free of errors:
 
 ```bash
 kubectl apply -f k8s/02-app.yaml
@@ -527,7 +527,7 @@ kubectl -n java-lab rollout status \
   deployment/java-http --timeout=180s
 ```
 
-Kết quả mong đợi gần giống:
+Expected output is similar to:
 
 ```text
 configmap/java-http-config created
@@ -536,11 +536,11 @@ service/java-http created
 deployment "java-http" successfully rolled out
 ```
 
-Nếu object đã tồn tại, `kubectl apply` có thể báo `configured` hoặc `unchanged` thay vì `created`. Đây là hành vi bình thường của **declarative apply**: lệnh đưa tài nguyên về trạng thái tương ứng manifest, không bắt buộc tạo lại từ đầu.
+If objects already existed, `kubectl apply` may report `configured` or `unchanged` instead of `created`. This is normal **declarative apply** behavior: the command reconciles resources toward the manifest rather than recreating them from scratch.
 
-## 11. Xác minh Deployment đã đạt desired state
+## 11. Verifying the Deployment Reached Desired State
 
-Chạy:
+Run:
 
 ```bash
 kubectl -n java-lab get deployment java-http -o wide
@@ -549,49 +549,49 @@ kubectl -n java-lab get pods -l app=java-http -o wide
 kubectl -n java-lab describe deployment java-http
 ```
 
-Khi mọi Pod đã ổn định:
+Once all Pods stabilize:
 
 ```text
 NAME        READY   UP-TO-DATE   AVAILABLE   AGE
 java-http   3/3     3            3           ...
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `READY 3/3`: ba replica mong muốn đang đáp ứng điều kiện Ready.
-- `UP-TO-DATE 3`: ba replica thuộc Pod template mới nhất.
-- `AVAILABLE 3`: ba Pod đạt tiêu chí availability của Deployment.
-- `age` không phải thời gian phản hồi ứng dụng.
+- `READY 3/3`: three desired replicas satisfy the Ready condition.
+- `UP-TO-DATE 3`: three replicas belong to the latest Pod template.
+- `AVAILABLE 3`: three Pods meet the Deployment's availability criteria.
+- `age` is not application response time.
 
-Số Pod có thể **tạm lớn hơn ba** trong một rolling update vì `maxSurge: 1`, hoặc nhỏ hơn ba khi cluster thiếu tài nguyên hay Pod chưa Ready. Đừng kết luận lỗi từ một ảnh chụp giữa rollout; xem trạng thái controller và Events.
+The Pod count can **temporarily exceed three** during a rolling update because of `maxSurge: 1`, or drop below three when the cluster lacks resources or Pods are not Ready. Do not diagnose a failure from a single mid-rollout snapshot; check controller status and Events.
 
-### Đọc field theo JSONPath
+### Reading Fields with JSONPath
 
 ```bash
 kubectl -n java-lab get deployment java-http \
   -o jsonpath='{.spec.replicas}{" desired, "}{.status.readyReplicas}{" ready, "}{.status.availableReplicas}{" available\n"}'
 ```
 
-Trong giai đoạn chưa có Pod Ready, một số trường `status.*Replicas` có thể trống. Đó là tín hiệu cần đọc chi tiết, không phải bằng chứng ứng dụng đã đạt desired state.
+While no Pods are Ready yet, some `status.*Replicas` fields may be empty. That is a signal to inspect details, not evidence that the app reached desired state.
 
-## 12. Kiểm tra Service, EndpointSlice và label selector
+## 12. Inspecting Service, EndpointSlice, and Label Selector
 
-Một Service khỏe cần:
+A healthy Service requires:
 
-1. Service có `selector` thực sự khớp với **labels của Pod**.
-2. Có Pod đã được tạo, còn tồn tại và đạt điều kiện Ready.
-3. EndpointSlice có địa chỉ Pod/port tương ứng.
-4. Đường mạng và DNS trong cluster không bị chính sách chặn.
-5. Process bên trong container nghe đúng `targetPort`.
+1. The Service has a `selector` that actually matches **Pod labels**.
+2. Pods have been created, exist, and satisfy the Ready condition.
+3. The EndpointSlice contains corresponding Pod addresses/ports.
+4. Cluster networking and DNS are not blocked by policies.
+5. The process inside the container listens on the right `targetPort`.
 
-Kiểm tra:
+Verify:
 
 ```bash
 kubectl -n java-lab get service java-http -o wide
 kubectl -n java-lab describe service java-http
 kubectl -n java-lab get pods -l app=java-http --show-labels
 
-# EndpointSlice là API phổ biến hiện nay để quan sát backend Service.
+# EndpointSlice is the modern API for inspecting Service backends.
 kubectl -n java-lab get endpointslices \
   -l kubernetes.io/service-name=java-http
 
@@ -599,31 +599,31 @@ kubectl -n java-lab get endpointslices \
   -l kubernetes.io/service-name=java-http -o yaml
 ```
 
-Kỳ vọng Service có **ClusterIP** và port `80/TCP`; EndpointSlice phản ánh các Pod của ứng dụng. Nếu một Pod chưa Ready, EndpointSlice có thể vẫn liệt kê endpoint với `conditions.ready: false`, và đường cân bằng tải thông thường sẽ tránh chọn endpoint chưa sẵn sàng. Cần kiểm tra cả địa chỉ và điều kiện Ready, không chỉ đếm số dòng.
+Expect the Service to have a **ClusterIP** and port `80/TCP`; the EndpointSlice reflects the application's Pods. If a Pod is not Ready, the EndpointSlice may still list it with `conditions.ready: false`, and standard load balancing avoids selecting unready endpoints. Check both addresses and the Ready condition rather than just counting lines.
 
-### Cơ chế selector
+### How Selectors Work
 
 ```mermaid
 flowchart LR
     SVC["Service/java-http<br/>selector: app=java-http"] -->|match labels| P1["Pod A<br/>app=java-http"]
     SVC -->|match labels| P2["Pod B<br/>app=java-http"]
     SVC -->|match labels| P3["Pod C<br/>app=java-http"]
-    SVC -.- X["Pod khác<br/>app=worker"]
+    SVC -.- X["Other Pod<br/>app=worker"]
 ```
 
-Service **không chọn Deployment theo tên**. Nó chọn các Pod khớp label selector, kể cả Pod được tạo bởi controller khác nếu dùng chung nhãn. Vì vậy trong production nên dùng bộ label đủ đặc hiệu, bảo đảm selector Service không vô tình chọn Pod của phiên bản hoặc ứng dụng không liên quan.
+A Service **does not select a Deployment by name**. It selects Pods matching its label selector, even Pods created by another controller if they share the same labels. Therefore, in production use sufficiently specific label sets so a Service selector cannot accidentally pick up Pods from unrelated versions or apps.
 
-## 13. Gửi HTTP request từ một Pod trong cluster
+## 13. Sending HTTP Requests from an In-Cluster Pod
 
-Đây là phần chứng minh Service thực sự hoạt động **nội bộ**. Từ một Pod HTTP client trong namespace `java-lab`, gọi:
+This proves the Service genuinely works **internally**. From an HTTP client Pod in namespace `java-lab`, call:
 
 ```text
 http://java-http.java-lab.svc:80/api/hello
 ```
 
-Kubernetes DNS thường giải tên Service từ trong cluster. Tên đầy đủ có thể là `java-http.java-lab.svc.cluster.local`, nhưng **cluster domain không bắt buộc luôn là `cluster.local`**, nên dùng tên ngắn `java-http.java-lab.svc` cho bài lab.
+Kubernetes DNS resolves Service names from inside the cluster. The full name can be `java-http.java-lab.svc.cluster.local`, though **the cluster domain is not guaranteed to always be `cluster.local`**, so using the shorter `java-http.java-lab.svc` works well for the lab.
 
-Ví dụ tạo một Pod kiểm thử tạm thời bằng image `curlimages/curl`:
+Example creating a temporary test Pod with `curlimages/curl`:
 
 ```bash
 kubectl -n java-lab run curl-check \
@@ -634,17 +634,17 @@ kubectl -n java-lab run curl-check \
   http://java-http.java-lab.svc:80/api/hello
 ```
 
-Khi thành công, đầu ra có dạng:
+When successful, output resembles:
 
 ```text
 Xin chao tu Java tren Kubernetes | version=v1 | pod=java-http-...-...
 ```
 
-`--rm` dọn Pod kiểm thử khi lệnh kết thúc theo cơ chế `kubectl run`; nếu phiên kết nối bị ngắt bất thường, kiểm tra và dọn `Pod/curl-check` trước khi chạy lại. Trong môi trường hạn chế registry, có thể cần một image client nội bộ được tổ chức cho phép. Nếu Pod client không được cấp quyền tạo, nhờ môi trường lab cấp quyền phù hợp thay vì nâng quyền lên cluster-admin.
+`--rm` cleans up the test Pod when the command finishes per `kubectl run` behavior; if the session disconnects abnormally, check and clean up `Pod/curl-check` before rerunning. In restricted-registry environments, you may need an organization-approved internal client image. If creating a client Pod is unauthorized, ask the lab administrator for appropriate permissions rather than escalating to cluster-admin.
 
-### Kiểm tra kết nối nhiều lần
+### Testing Multiple Connections
 
-Bạn có thể cho client gọi nhiều request trong cùng một Pod:
+You can send multiple requests from within a single Pod:
 
 ```bash
 kubectl -n java-lab run curl-loop \
@@ -654,30 +654,30 @@ kubectl -n java-lab run curl-loop \
   sh -c 'for i in 1 2 3 4 5; do curl -fsS --max-time 5 http://java-http.java-lab.svc/api/hello; done'
 ```
 
-Bạn **có thể** thấy tên Pod khác nhau qua các lần gọi, nhưng **không được xem đó là tiêu chí bắt buộc**: phân phối endpoint phụ thuộc cơ chế Service, kết nối TCP/HTTP keep-alive, session affinity và đường mạng. Cần dùng EndpointSlice, Pod Ready và quan sát request để đánh giá routing; không suy luận rằng Service “hỏng” chỉ vì vài request liên tiếp vào cùng một Pod.
+You **may** see different Pod names across calls, but **do not treat that as a mandatory pass criterion**: endpoint distribution depends on the Service mechanism, TCP/HTTP keep-alive, session affinity, and network path. Use EndpointSlice, Pod Ready state, and request observations to evaluate routing; do not assume the Service is "broken" simply because several consecutive requests hit the same Pod.
 
-## 14. Port-forward chỉ để kiểm thử từ máy phát triển
+## 14. Port-Forward Only for Local Development Testing
 
-Service ClusterIP không cung cấp public IP. Khi muốn xem response từ laptop, dùng port-forward:
+A ClusterIP Service does not expose a public IP. When you want to inspect responses from your laptop, use port-forward:
 
 ```bash
 kubectl -n java-lab port-forward service/java-http 8080:80
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://127.0.0.1:8080/api/hello
 curl -fsS http://127.0.0.1:8080/health/ready
 ```
 
-**Lưu ý quan trọng:** `kubectl port-forward service/java-http` thường chọn một Pod phù hợp để thiết lập tunnel, **không phải phép kiểm thử cơ chế load balancing ClusterIP**. Nó cũng yêu cầu phiên `kubectl` đang chạy và kết nối tới API Server. Dừng bằng `Ctrl+C`. Nếu cổng 8080 trên máy đã bị chiếm, dùng ví dụ `18080:80` và truy cập `localhost:18080`.
+**Important note:** `kubectl port-forward service/java-http` typically selects one matching Pod to establish a tunnel and **is not a test of ClusterIP load balancing**. It also requires an active `kubectl` session connected to the API Server. Stop with `Ctrl+C`. If local port 8080 is already in use, use e.g. `18080:80` and access `localhost:18080`.
 
-Không triển khai Ingress/LoadBalancer chỉ để thử Service nội bộ; như vậy sẽ mở thêm đường mạng và chi phí ngoài phạm vi bài.
+Do not deploy an Ingress/LoadBalancer merely to test an internal Service; doing so opens additional network paths and costs outside the scope of this lab.
 
-## 15. Thực hành mở rộng số replica
+## 15. Practicing Replica Scaling
 
-Deployment là controller giữ số Pod theo **desired state**. Để thử cơ chế mở rộng, tăng tạm lên bốn replica:
+A Deployment is a controller maintaining Pod count per **desired state**. To test scaling, temporarily scale up to four replicas:
 
 ```bash
 kubectl -n java-lab scale deployment/java-http --replicas=4
@@ -686,45 +686,45 @@ kubectl -n java-lab get deployment java-http
 kubectl -n java-lab get pods -l app=java-http -o wide
 ```
 
-Quan sát `4/4` Ready nếu Node đủ capacity. Nếu Pod thứ tư Pending, đọc Events để biết có thiếu CPU/memory, quota, node affinity hay lỗi image không. **Không mặc định tăng quota hoặc xóa Pod khác** để ép bài lab thành công.
+Observe `4/4` Ready if Nodes have sufficient capacity. If the fourth Pod is Pending, read Events to see whether CPU/memory, quotas, node affinity, or image errors are the cause. **Do not blindly raise quotas or delete other Pods** just to force the lab to pass.
 
-### Imperative scale và declarative state
+### Imperative Scale vs. Declarative State
 
-Trong `k8s/02-app.yaml`, `replicas` vẫn là **3**. Lệnh `kubectl scale --replicas=4` thay đổi live state trên API, nhưng không sửa file manifest. Lần `kubectl apply -f k8s/02-app.yaml` hoặc reconcile GitOps sau đó có thể đưa replicas trở lại 3, tùy ownership và cơ chế apply.
+In `k8s/02-app.yaml`, `replicas` is still **3**. Running `kubectl scale --replicas=4` changes live state on the API, not the manifest file. A subsequent `kubectl apply -f k8s/02-app.yaml` or GitOps reconcile may revert replicas back to 3, depending on field ownership and apply behavior.
 
-Đưa lab về trạng thái ban đầu:
+Return the lab to its initial state:
 
 ```bash
 kubectl -n java-lab scale deployment/java-http --replicas=3
 kubectl -n java-lab rollout status deployment/java-http --timeout=180s
 ```
 
-Trong vận hành dài hạn, sửa nguồn manifest/GitOps để thay đổi desired replicas một cách có kiểm soát. HPA (nếu dùng) lại điều chỉnh `scale` dựa trên metric, nên cần tránh nhiều hệ thống cùng cố ghi replica count trái ngược nhau.
+In long-term operations, update the source manifest/GitOps repository to change desired replicas in a controlled manner. HPA (if used) adjusts `scale` based on metrics, so avoid multiple systems fighting to overwrite replica counts.
 
-## 16. Thực hành khả năng tự khôi phục của Deployment
+## 16. Practicing Deployment Self-Healing
 
-Deployment/ReplicaSet controller liên tục đối chiếu số Pod mong muốn và số Pod hiện có. Nếu một Pod được xóa, controller có thể tạo Pod khác để bù.
+The Deployment/ReplicaSet controller continuously reconciles desired vs. actual Pod counts. If a Pod is deleted, the controller creates a replacement Pod.
 
-**Chỉ làm trong namespace lab** và chỉ chọn Pod có label `app=java-http`:
+**Perform this only in the lab namespace** and only select Pods labeled `app=java-http`:
 
 ```bash
 kubectl -n java-lab get pods -l app=java-http
 ```
 
-Chọn chính xác tên một Pod mà bạn sở hữu:
+Pick the exact name of one Pod you own:
 
 ```bash
-# Thay <pod-name> bằng một tên thật từ kết quả lệnh phía trên.
+# Replace <pod-name> with an actual name from the output above.
 kubectl -n java-lab delete pod <pod-name>
 ```
 
-Quan sát:
+Observe:
 
 ```bash
 kubectl -n java-lab get pods -l app=java-http -w
 ```
 
-Dừng watch bằng `Ctrl+C`; sau đó:
+Stop watching with `Ctrl+C`; then:
 
 ```bash
 kubectl -n java-lab get deployment java-http
@@ -732,21 +732,21 @@ kubectl -n java-lab get endpointslices \
   -l kubernetes.io/service-name=java-http
 ```
 
-Kỳ vọng một Pod mới được tạo để trở lại ba replica Ready sau thời gian khởi động. Trong khoảng Pod mới chưa Ready, Service chỉ định tuyến tới những endpoint đáp ứng readiness. Nếu cluster chỉ có một Node, bài lab chứng minh **khôi phục Pod**, **không chứng minh high availability khi Node hoặc AZ mất**. Muốn kiểm tra failure domain cần nhiều Node/zone, topology spread và năng lực dự phòng.
+Expect a new Pod to be created, returning to three Ready replicas after startup. While the new Pod is not yet Ready, the Service routes only to endpoints meeting readiness. On a single-Node cluster, this lab demonstrates **Pod recovery**, **not high availability upon Node or AZ failure**. Testing failure domains requires multiple Nodes/zones, topology spread, and spare capacity.
 
-## 17. Thực hành rolling update bằng thay đổi Pod template
+## 17. Practicing Rolling Updates by Changing the Pod Template
 
-Trong tệp `k8s/02-app.yaml`, sửa:
+In `k8s/02-app.yaml`, edit:
 
 ```yaml
-# Trích đoạn env trong Deployment.
+# Excerpt of env inside Deployment.
 - name: APP_VERSION
   value: "v2"
 ```
 
-**Chỉ** sửa giá trị `APP_VERSION` từ `v1` sang `v2` ở Deployment, không đổi name/selector của Deployment hoặc Service. App đọc environment khi process khởi động, nên Pod mới sẽ trả `version=v2`.
+**Only** change `APP_VERSION` from `v1` to `v2` in the Deployment; do not change the name or selector of the Deployment or Service. The app reads environment variables at process startup, so new Pods will return `version=v2`.
 
-Xem diff rồi apply:
+Review the diff and apply:
 
 ```bash
 kubectl diff -f k8s/02-app.yaml
@@ -757,101 +757,101 @@ kubectl -n java-lab rollout history deployment/java-http
 kubectl -n java-lab get replicasets -l app=java-http
 ```
 
-Khi dùng `kubectl diff`, exit code **1** có thể chỉ nghĩa là có diff, không phải lỗi thực thi. Cần xem nội dung diff và xử lý exit code đúng trong pipeline CI.
+When using `kubectl diff`, exit code **1** simply means there is a diff, not an execution error. Inspect the diff output and handle exit codes properly in CI pipelines.
 
-### Điều gì xảy ra bên trong?
+### What Happens Under the Hood?
 
 ```mermaid
 sequenceDiagram
-    participant Dev as Người vận hành / GitOps
+    participant Dev as Operator / GitOps
     participant API as Kubernetes API
     participant Deploy as Deployment controller
     participant RS as ReplicaSets
     participant Svc as Service / EndpointSlice
     Dev->>API: Apply Deployment APP_VERSION=v2
-    API-->>Deploy: Pod template thế hệ mới
-    Deploy->>RS: Tạo ReplicaSet v2, scale theo strategy
-    RS-->>Svc: Pod v2 Ready trở thành endpoint
-    Deploy->>RS: Giảm replica cũ theo readiness
-    Svc-->>Dev: Service vẫn có endpoint Ready
+    API-->>Deploy: New generation Pod template
+    Deploy->>RS: Create ReplicaSet v2, scale per strategy
+    RS-->>Svc: Ready v2 Pods become endpoints
+    Deploy->>RS: Scale down old replicas based on readiness
+    Svc-->>Dev: Service maintains Ready endpoints
 ```
 
-Với `maxSurge: 1`, Deployment có thể tạm tạo **tối đa một Pod trên số replica mong muốn** trong quá trình rollout; với `maxUnavailable: 1`, có thể chấp nhận thiếu tạm một Pod Available. Đó là ràng buộc điều phối rollout, **không phải bảo đảm tuyệt đối request không lỗi**: readiness có thể quá đơn giản, app đang xử lý request dài, Node không đủ tài nguyên hoặc dependency khác hỏng.
+With `maxSurge: 1`, the Deployment may temporarily create **at most one Pod above desired replicas** during rollout; with `maxUnavailable: 1`, it may tolerate temporarily having one fewer Available Pod. These are rollout scheduling bounds, **not an absolute zero-error guarantee**: readiness may be overly simplistic, the app may hold long-lived requests, Nodes may lack capacity, or external dependencies may fail.
 
-Gọi lại Service từ Pod curl hoặc port-forward để quan sát `version=v2`. Trong thời gian rolling update, có thể thấy cả v1 và v2 tùy endpoint đang Ready; sau khi rollout hoàn tất, những Pod thuộc template mới sẽ trả v2.
+Call the Service again from the curl Pod or port-forward to observe `version=v2`. Mid-rollout, both v1 and v2 may appear depending on Ready endpoints; once the rollout finishes, Pods from the new template return v2.
 
-### Quay lại phiên bản trước
+### Rolling Back to the Previous Version
 
-Nếu chỉ thay Pod template và revision trước còn trong lịch sử:
+If only the Pod template changed and the prior revision remains in history:
 
 ```bash
 kubectl -n java-lab rollout undo deployment/java-http
 kubectl -n java-lab rollout status deployment/java-http --timeout=180s
 ```
 
-Điều này đưa live Deployment Pod template về revision trước. **File `k8s/02-app.yaml` vẫn chứa `APP_VERSION: "v2"`**, nên phải sửa lại thành v1 hoặc cập nhật Git để nguồn khai báo khớp với trạng thái mong muốn; nếu không, lần apply tiếp theo có thể đưa v2 trở lại.
+This reverts the live Deployment Pod template to the previous revision. **The file `k8s/02-app.yaml` still contains `APP_VERSION: "v2"`**, so you must revert it back to v1 or update Git so the declarative source matches desired state; otherwise, the next apply will reintroduce v2.
 
-`rollout undo` không khôi phục được dữ liệu database, ConfigMap/Secret đã xóa hay tài nguyên ngoài Deployment. Đừng dùng nó như cơ chế disaster recovery tổng quát.
+`rollout undo` does not roll back database data, deleted ConfigMaps/Secrets, or resources outside the Deployment. Do not treat it as a general disaster recovery mechanism.
 
-## 18. Thực hành cập nhật ConfigMap và quan sát giới hạn env var
+## 18. Practicing ConfigMap Updates and Observing Env Var Limits
 
-Đổi:
+Change:
 
 ```yaml
 data:
   APP_GREETING: "Cau chao moi"
 ```
 
-trong ConfigMap của `k8s/02-app.yaml`, rồi apply:
+in the ConfigMap inside `k8s/02-app.yaml`, then apply:
 
 ```bash
 kubectl apply -f k8s/02-app.yaml
 kubectl -n java-lab get configmap java-http-config -o yaml
 ```
 
-**Điểm cần quan sát:** ConfigMap đổi `data` nhưng Pod đã chạy có `APP_GREETING` lấy qua **environment variable**, nên tiến trình Java cũ **không tự nhận giá trị mới**. Nếu Deployment Pod template không đổi, rollout không nhất thiết xảy ra.
+**What to observe:** The ConfigMap `data` changed, but running Pods injected `APP_GREETING` via an **environment variable**, so existing Java processes **do not automatically pick up the new value**. Because the Deployment Pod template did not change, a rollout does not happen automatically.
 
-Trong lab, để kiểm chứng Pod mới nhận ConfigMap đã cập nhật, có thể tạo rollout có chủ đích:
+In the lab, to verify new Pods pick up the updated ConfigMap, you can trigger a deliberate rollout:
 
 ```bash
 kubectl -n java-lab rollout restart deployment/java-http
 kubectl -n java-lab rollout status deployment/java-http --timeout=180s
 ```
 
-Gọi `/api/hello` để thấy `Cau chao moi`. Tuy nhiên, `rollout restart` là thao tác thay đổi live object; một hệ GitOps có thể xử lý annotations/field ownership khác nhau. Trong production, nên thiết kế **checksum/config hash vào Pod template**, generator có tên hash hoặc controller reload rõ ràng để nguồn Git giải thích được lý do restart.
+Call `/api/hello` to see `Cau chao moi`. Note that `rollout restart` mutates the live object; GitOps systems may handle annotations/field ownership differently. In production, use a **checksum/config hash in the Pod template**, hash-suffixed generators, or a deliberate reload controller so Git history explains why a restart occurred.
 
-**So sánh:** Khi ConfigMap được mount qua volume thông thường, kubelet có thể cập nhật file sau một khoảng thời gian, nhưng ứng dụng vẫn phải đọc lại file. Khi mount bằng `subPath`, cập nhật tự động theo cơ chế ConfigMap volume thông thường không xảy ra. Khi dùng env var, cần Pod mới.
+**Comparison:** When a ConfigMap is mounted via a normal volume, kubelet refreshes the file after a sync delay, though the app must still re-read it. When mounted using `subPath`, standard automatic ConfigMap volume updates do not occur. When using environment variables, new Pods are required.
 
-## 19. Readiness, liveness và startup probes khác nhau thế nào?
+## 19. How Do Readiness, Liveness, and Startup Probes Differ?
 
-| Probe | Khi thất bại | Vai trò trong lab |
+| Probe | On failure | Role in the lab |
 |---|---|---|
- **Startup** | Trong giai đoạn chờ startup, kubelet chưa dùng liveness/readiness; nếu vượt ngưỡng thất bại, container có thể bị restart | Cho ứng dụng Java thời gian khởi động hợp lý |
- **Readiness** | Pod không còn được xem là endpoint sẵn sàng để Service định tuyến theo điều kiện Ready | Ngăn gửi request tới app chưa sẵn sàng |
- **Liveness** | Nếu thất bại đủ số lần, kubelet có thể restart container | Phát hiện tiến trình không còn đáp ứng theo phép thử đã thiết kế |
+ **Startup** | While startup is pending, kubelet holds off liveness/readiness; if failure threshold is exceeded, the container may be restarted | Gives the Java app reasonable startup time |
+ **Readiness** | Pod is no longer considered a ready endpoint for Service routing per Ready condition | Prevents sending requests to an unready app |
+ **Liveness** | After sufficient consecutive failures, kubelet may restart the container | Detects an unresponsive process per the configured check |
 
-Với lab hiện tại, `/health/ready` luôn trả 200 nếu HTTP server còn hoạt động. Với ứng dụng có database hoặc queue, readiness thường cần kiểm tra điều kiện sẵn sàng **thực sự ảnh hưởng khả năng phục vụ**, nhưng cũng tránh probe quá nặng hoặc làm bão request tới dependency. Liveness không nên dùng để restart cả ứng dụng chỉ vì một dịch vụ ngoài tạm chậm.
+In the current lab, `/health/ready` always returns 200 if the HTTP server is up. For applications with databases or queues, readiness should verify conditions **truly affecting ability to serve**, while avoiding overly heavy probes or request storms against dependencies. Liveness should not restart the entire application merely because an external service is temporarily slow.
 
-Probe cần cấu hình đồng bộ giữa **HTTP path**, **named port**, **thời gian khởi động** và giới hạn tài nguyên. Nếu `readinessProbe.path` sai, Pod có thể Running nhưng `0/1 Ready`; Service thiếu endpoint Ready dù Java đang lắng nghe ở cổng khác.
+Probes must align **HTTP path**, **named port**, **startup time**, and resource limits. If `readinessProbe.path` is wrong, Pods may be Running yet `0/1 Ready`; the Service lacks Ready endpoints even though Java is listening.
 
-## 20. Security, RBAC và ServiceAccount trong lab
+## 20. Security, RBAC, and ServiceAccount in the Lab
 
-Ứng dụng HTTP này **không gọi Kubernetes API**. Manifest đặt `automountServiceAccountToken: false` để không tự đưa token API vào filesystem container. Nó chạy UID/GID 10001, hạn chế capabilities, không cho privilege escalation, dùng seccomp RuntimeDefault và root filesystem read-only.
+This HTTP application **does not call the Kubernetes API**. The manifest sets `automountServiceAccountToken: false` so API tokens are not mounted into the container filesystem. It runs as UID/GID 10001, drops capabilities, disallows privilege escalation, uses RuntimeDefault seccomp, and mounts a read-only root filesystem.
 
-Những biện pháp này giảm rủi ro, nhưng không thay thế:
+These measures reduce risk, but do not replace:
 
-- Kiểm soát nguồn và digest của image, quét lỗ hổng và chu kỳ vá base image.
-- NetworkPolicy để hạn chế nguồn kết nối nếu namespace/cluster yêu cầu.
-- TLS/mTLS hoặc authentication khi một Service nội bộ mang dữ liệu nhạy cảm.
-- RBAC tối thiểu cho người/CI áp dụng Namespace, ConfigMap, Deployment và Service.
-- ResourceQuota/LimitRange, Pod Security Admission và audit/change management của môi trường.
-- Không lưu mật khẩu/API token trong ConfigMap: dùng Secret và kho bảo mật phù hợp.
+- Controlling image sources and digests, vulnerability scanning, and base-image patching cycles.
+- NetworkPolicies to restrict traffic sources if required by the namespace/cluster.
+- TLS/mTLS or authentication when an internal Service carries sensitive data.
+- Least-privilege RBAC for humans/CI applying Namespaces, ConfigMaps, Deployments, and Services.
+- ResourceQuota/LimitRange, Pod Security Admission, and environment audit/change management.
+- Keeping passwords/API tokens out of ConfigMaps: use Secrets and appropriate secret stores.
 
-**Service ClusterIP không có nghĩa “chỉ Pod của ứng dụng này gọi được”**: nhiều Pod khác trong cluster có thể kết nối nếu mạng/chính sách cho phép. Một API nội bộ nhạy cảm vẫn cần ranh giới mạng và xác thực phù hợp.
+**A ClusterIP Service does not mean "only Pods of this app can call it"**: other Pods in the cluster can connect if networking/policies permit. Sensitive internal APIs still need network boundaries and authentication.
 
-### Những quyền người học cần
+### Permissions Needed by the Learner
 
-Nếu namespace `java-lab` đã được quản trị viên tạo, người học có thể chỉ cần quyền namespaced để quản lý `configmaps`, `deployments`, `services` và `pods` trong namespace đó. Quyền tạo Namespace là quyền cấp cluster và không phải mặc định ai cũng có.
+If the `java-lab` namespace was pre-created by an administrator, the learner may only need namespaced permissions to manage `configmaps`, `deployments`, `services`, and `pods` within that namespace. Creating a Namespace is a cluster-scoped permission that not everyone has by default.
 
 ```bash
 kubectl auth can-i create namespace
@@ -861,38 +861,38 @@ kubectl auth can-i create configmaps -n java-lab
 kubectl auth can-i create pods -n java-lab
 ```
 
-`kubectl auth can-i` kiểm tra authorization, không xác minh được image có thể pull, quota có đủ, admission policy có cho phép hoặc ứng dụng có hoạt động. Không mở rộng quyền lên `cluster-admin` chỉ để tránh phân tích một lỗi `Forbidden`.
+`kubectl auth can-i` checks authorization; it does not verify that images can be pulled, quotas are sufficient, admission policies allow the Pod, or the app works. Do not escalate permissions to `cluster-admin` just to avoid analyzing a `Forbidden` error.
 
-## 21. Bảng chẩn đoán lỗi thực hành
+## 21. Lab Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước kiểm tra |
+| Symptom | Common causes | Where to check |
 |---|---|---|
- `ImagePullBackOff` / `ErrImagePull` | Image chưa được load vào kind, tag sai, registry không truy cập được, thiếu imagePullSecret | `kubectl describe pod`, Events, image/tag và cấu hình registry |
- `CrashLoopBackOff` | JVM lỗi lúc chạy, cấu hình `PORT` không hợp lệ, process exit hoặc liveness thất bại | `kubectl logs --previous`, `describe pod`, probe và limits |
- Pod `Pending` | Không đủ CPU/memory, quota, taints/affinity hoặc Node chưa Ready | `kubectl describe pod`, scheduler Events, `kubectl get nodes` |
- Pod `Running` nhưng `0/1 Ready` | Readiness URL/port sai, HTTP server chưa sẵn sàng, timeout | `describe pod`, logs, `/health/ready` |
- Service không có endpoint Ready | Service selector không khớp Pod labels hoặc Pod chưa Ready | `get svc -o yaml`, `get pods --show-labels`, EndpointSlice |
- Curl tới Service nhận `Connection refused` | App không nghe 8080, Service targetPort sai, Pod đang restart | Logs, port mapping, `describe svc`, Pod Ready |
- DNS không giải tên | Sai namespace/tên Service, CoreDNS/network lỗi, cluster domain giả định sai | `kubectl get svc`, thử `java-http.java-lab.svc`, log DNS nếu có quyền |
- Laptop không truy cập trực tiếp ClusterIP | ClusterIP không được công bố như public endpoint | Curl từ Pod nội bộ hoặc dùng `kubectl port-forward` |
- Curl báo `403` / `401` từ ứng dụng khác | Có auth, proxy hoặc policy của ứng dụng | Xác định lớp trả response; không nhầm với Kubernetes RBAC |
- `kubectl apply` báo `Forbidden` | Thiếu quyền RBAC cho người/CI, hoặc admission policy chặn | Error body, `kubectl auth can-i`, policy/audit |
- `CreateContainerConfigError` | ConfigMap không có, thiếu key, Secret ref sai | `describe pod`, ConfigMap/Secret trong cùng namespace |
- `OOMKilled` | Memory limit thấp hoặc app tiêu thụ quá nhiều memory | `describe pod`, memory metrics, JVM heap/native memory |
- Pod mới lỗi khi rollout v2 | Pod template/cấu hình lỗi, readiness fail, image không có | `rollout status`, `describe deployment`, Events và logs |
- `kubectl get endpointslices` không có kết quả | Service chưa có, permission bị thiếu hoặc selector không khớp | `get svc`, `describe svc`, API permission và Pod labels |
+ `ImagePullBackOff` / `ErrImagePull` | Image not loaded into kind, wrong tag, unreachable registry, missing imagePullSecret | `kubectl describe pod`, Events, image/tag, and registry config |
+ `CrashLoopBackOff` | JVM runtime error, invalid `PORT` config, process exit, or liveness failure | `kubectl logs --previous`, `describe pod`, probes, and limits |
+ Pod `Pending` | Insufficient CPU/memory, quota, taints/affinity, or Node not Ready | `kubectl describe pod`, scheduler Events, `kubectl get nodes` |
+ Pod `Running` but `0/1 Ready` | Wrong readiness URL/port, HTTP server not ready yet, timeout | `describe pod`, logs, `/health/ready` |
+ Service has no Ready endpoints | Service selector mismatches Pod labels, or Pods are not Ready | `get svc -o yaml`, `get pods --show-labels`, EndpointSlice |
+ Curl to Service gets `Connection refused` | App not listening on 8080, wrong Service `targetPort`, Pod restarting | Logs, port mapping, `describe svc`, Pod Ready |
+ DNS does not resolve | Wrong namespace/Service name, CoreDNS/network error, wrong assumed cluster domain | `kubectl get svc`, test `java-http.java-lab.svc`, DNS logs if permitted |
+ Laptop cannot reach ClusterIP directly | ClusterIP is not published as a public endpoint | Curl from an in-cluster Pod or use `kubectl port-forward` |
+ Curl returns `403` / `401` from another app | Application auth, proxy, or policy in path | Identify which layer responded; do not confuse with Kubernetes RBAC |
+ `kubectl apply` returns `Forbidden` | Missing RBAC permissions for user/CI, or blocked by admission policy | Error body, `kubectl auth can-i`, policy/audit |
+ `CreateContainerConfigError` | Missing ConfigMap, missing key, bad Secret ref | `describe pod`, ConfigMap/Secret in same namespace |
+ `OOMKilled` | Memory limit too low or app consumes too much memory | `describe pod`, memory metrics, JVM heap/native memory |
+ New Pods fail during v2 rollout | Broken Pod template/config, readiness failing, missing image | `rollout status`, `describe deployment`, Events, and logs |
+ `kubectl get endpointslices` returns empty | Service missing, missing permissions, or selector mismatch | `get svc`, `describe svc`, API permissions, and Pod labels |
 
-### Runbook ngắn khi rollout thất bại
+### Short Runbook for Rollout Failures
 
 ```bash
 kubectl -n java-lab get deployments,replicasets,pods
 kubectl -n java-lab describe deployment java-http
 kubectl -n java-lab get events --sort-by=.lastTimestamp
 
-# Logs của một Pod được chọn từ Deployment (hoặc chỉ định Pod rõ ràng).
+# Logs from one Pod chosen from the Deployment (or specify exact Pod).
 kubectl -n java-lab logs deployment/java-http --tail=100
 
-# Khi restart nhiều lần, xem log container trước đó của Pod cụ thể.
+# After multiple restarts, inspect logs of the previous container instance.
 kubectl -n java-lab logs <pod-name> --previous --tail=100
 
 kubectl -n java-lab get service java-http -o yaml
@@ -900,129 +900,129 @@ kubectl -n java-lab get endpointslices \
   -l kubernetes.io/service-name=java-http -o yaml
 ```
 
-Đọc theo thứ tự: **Pod có được schedule? → image có chạy? → probe có pass? → EndpointSlice có Pod Ready? → DNS/network có chuyển đến process đúng port? → ứng dụng có trả response đúng?** Tránh tăng replica vô hạn hoặc xóa Pod liên tục khi nguyên nhân là sai image, thiếu ConfigMap hoặc probe path.
+Read in order: **Was the Pod scheduled? → Did the image run? → Did probes pass? → Does EndpointSlice have Ready Pods? → Does DNS/network reach the process on the right port? → Does the app return the expected response?** Avoid endlessly raising replicas or deleting Pods when the root cause is a bad image, missing ConfigMap, or wrong probe path.
 
-## 22. Các lỗi có thể tự tạo an toàn trên lab
+## 22. Safe Failure Experiments You Can Run in the Lab
 
-Chỉ làm khi có thời gian quan sát, có thể áp dụng lại manifest đúng và namespace `java-lab` là môi trường riêng:
+Perform only when you have time to observe, can reapply the valid manifest, and `java-lab` is an isolated environment:
 
-| Thử nghiệm | Thao tác có kiểm soát | Quan sát kỳ vọng | Phục hồi |
+| Experiment | Controlled action | Expected observation | Recovery |
 |---|---|---|---|
- Tham chiếu ConfigMap sai | Đổi `configMapKeyRef.name` sang tên không tồn tại trong manifest lab | Pod mới có thể `CreateContainerConfigError`; Deployment chưa đủ Ready | Khôi phục tên `java-http-config` và apply lại |
- Readiness path sai | Đổi `/health/ready` thành `/wrong-path` | Pod Running nhưng NotReady; endpoint giảm | Sửa path và apply lại |
- Sai image tag | Đổi tag sang tag không tồn tại trong môi trường lab | `ErrImagePull`/`ImagePullBackOff` khi tạo Pod mới | Đưa image/tag đúng vào Node/registry |
- Thay replica count | Từ 3 lên 4 rồi về 3 | Deployment tự tạo/xóa Pod để theo desired count | Khôi phục replicas trong manifest |
- Xóa một Pod | Xóa đúng một Pod do lab sở hữu | ReplicaSet tạo Pod mới | Quan sát đến khi Ready, không cần sửa controller |
+ Wrong ConfigMap reference | Change `configMapKeyRef.name` to a non-existent name in lab manifest | New Pods may hit `CreateContainerConfigError`; Deployment lacks Ready replicas | Restore `java-http-config` and reapply |
+ Wrong readiness path | Change `/health/ready` to `/wrong-path` | Pods Running but NotReady; endpoints drop | Fix path and reapply |
+ Wrong image tag | Change tag to one absent from the lab environment | `ErrImagePull`/`ImagePullBackOff` on new Pods | Provide valid image/tag on Nodes/registry |
+ Change replica count | From 3 to 4 then back to 3 | Deployment creates/deletes Pods to match desired count | Restore replicas in manifest |
+ Delete one Pod | Delete a single lab-owned Pod | ReplicaSet creates a replacement Pod | Wait until Ready; do not touch controller |
 
-**Không cố tình xóa Namespace dùng chung, Node, CNI hoặc thành phần control plane để thử.** Lab này minh họa reconciliation và mạng Service; sự cố hạ tầng cần một môi trường và runbook riêng.
+**Do not intentionally delete shared Namespaces, Nodes, CNI, or control-plane components to experiment.** This lab illustrates reconciliation and Service networking; infrastructure failures require a separate environment and runbook.
 
-## 23. Kiểm tra kết quả: bài đạt khi nào?
+## 23. Verification: When Is the Lab Complete?
 
-Bạn chỉ đánh dấu hoàn thành nếu có bằng chứng cho từng tiêu chí sau:
+Mark the lab complete only when you have evidence for each criterion:
 
-| Tiêu chí | Cách chứng minh |
+| Criterion | How to prove |
 |---|---|
- Java container chạy độc lập | `docker run` và curl `/api/hello` thành công |
- Deployment có desired replicas = 3 | `kubectl get deployment` báo `3/3` Ready/Available khi ổn định |
- Pod thuộc ReplicaSet/Deployment mong muốn | `get replicasets,pods -l app=java-http` và `describe deployment` |
- Pod health probes hoạt động | Pod Ready, Events không có liveness/readiness failures kéo dài |
- Service có type ClusterIP | `get service java-http -o wide` cho `ClusterIP` và `80/TCP` |
- Selector/endpoint đúng | Pod label `app=java-http`, EndpointSlice chứa backend Ready |
- HTTP nội bộ hoạt động | Curl từ Pod trong cluster đến `http://java-http.java-lab.svc/api/hello` thành công |
- Pod tự khôi phục | Xóa một Pod trong lab, Deployment tạo Pod thay thế |
- Rolling update hoạt động | Sửa `APP_VERSION` trong Pod template, rollout v2 thành công |
- Rollback/source state nhất quán | Có thể rollback, sau đó chỉnh nguồn YAML về version mong muốn |
- Không có public exposure ngoài ý muốn | Không tạo NodePort/LoadBalancer/Ingress cho app |
- Dọn lab có kiểm soát | Chỉ xóa những tài nguyên do lab sở hữu |
+ Java container runs standalone | `docker run` and curl `/api/hello` succeed |
+ Deployment has desired replicas = 3 | `kubectl get deployment` shows `3/3` Ready/Available once stable |
+ Pods belong to expected ReplicaSet/Deployment | `get replicasets,pods -l app=java-http` and `describe deployment` |
+ Pod health probes work | Pods Ready, Events show no persistent liveness/readiness failures |
+ Service is type ClusterIP | `get service java-http -o wide` shows `ClusterIP` and `80/TCP` |
+ Selector/endpoints match | Pod label `app=java-http`, EndpointSlice lists Ready backends |
+ Internal HTTP works | Curl from an in-cluster Pod to `http://java-http.java-lab.svc/api/hello` succeeds |
+ Pod self-heals | Deleting a lab Pod triggers Deployment replacement |
+ Rolling update works | Editing `APP_VERSION` in Pod template rolls out v2 cleanly |
+ Rollback/source state consistent | Rollback works and source YAML is updated to match desired version |
+ No unintended public exposure | No NodePort/LoadBalancer/Ingress created for the app |
+ Controlled lab cleanup | Only lab-owned resources deleted |
 
-Nếu một tiêu chí chưa đạt, ghi **đầu ra lệnh, thời điểm, context, ảnh hưởng và giả thuyết**. Không chỉ chụp màn hình Pod Running: Pod có thể Running nhưng NotReady hoặc Service selector sai.
+If any criterion fails, record **command output, timestamp, context, impact, and hypothesis**. Do not rely solely on a screenshot of Pods `Running`: a Pod can be Running while NotReady or with a broken Service selector.
 
-## 24. Dọn tài nguyên sau khi thực hành
+## 24. Cleaning Up After the Lab
 
-Trước khi dọn:
+Before cleaning up:
 
 ```bash
 kubectl config current-context
 kubectl -n java-lab get deployments,services,configmaps,pods
 ```
 
-Nếu namespace `java-lab` **chỉ dành riêng cho lab này**, có thể xóa các tài nguyên trong manifest:
+If namespace `java-lab` **is exclusively for this lab**, you can delete the resources in the app manifest:
 
 ```bash
 kubectl delete -f k8s/02-app.yaml
 ```
 
-Sau đó chỉ xóa Namespace nếu bạn **đã tạo riêng cho lab và xác minh không có tài nguyên của người khác**:
+Then delete the Namespace only if you **created it specifically for this lab and verified no one else's resources reside in it**:
 
 ```bash
 kubectl delete -f k8s/01-namespace.yaml
 ```
 
-Việc xóa Namespace sẽ xóa các tài nguyên namespaced bên trong theo vòng đời Kubernetes và có thể kéo theo dữ liệu nếu có PVC; **không áp dụng trên namespace dùng chung**. Với cluster kind riêng do bạn tạo, có thể dọn cả cluster nếu không còn bài lab nào khác phụ thuộc:
+Deleting a Namespace deletes all namespaced resources inside it per Kubernetes lifecycle rules and can destroy data if PVCs exist; **never apply this on a shared namespace**. For a dedicated kind cluster you created, you may delete the whole cluster if no other labs depend on it:
 
 ```bash
-# Chỉ khi chắc chắn kind cluster java-demo được tạo riêng cho lab.
+# Only when certain the java-demo kind cluster was created solely for this lab.
 kind delete cluster --name java-demo
 ```
 
-Nếu muốn giữ môi trường để luyện tập nhiều lần, chỉ dọn Pod curl tạm thời, Deployment/Service/ConfigMap theo nhu cầu. Image Docker local không tự bị xóa khi xóa Kubernetes objects; quản lý disk/image cache bằng công cụ container riêng theo quy trình của bạn.
+If you want to keep the environment for repeated practice, remove only temporary curl Pods or specific Deployment/Service/ConfigMap objects as needed. Local Docker images are not automatically removed when Kubernetes objects are deleted; manage local disk/image caches with container tools per your workflow.
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-**1.** Tại sao cần cả Deployment lẫn Service, không thể chỉ tạo ba Pod Java?  
-**Đáp án:** Deployment duy trì desired replica count, rolling update và khôi phục Pod; Service cung cấp DNS/ClusterIP ổn định để client không phải biết địa chỉ IP thay đổi của từng Pod.
+**1.** Why do we need both a Deployment and a Service instead of just creating three Java Pods?  
+**Answer:** A Deployment maintains desired replica counts, rolling updates, and Pod recovery; a Service provides a stable DNS name and ClusterIP so clients do not need to track changing Pod IPs.
 
-**2.** Service khai báo `port: 80`, `targetPort: http`, Pod khai báo `name: http` và `containerPort: 8080`. Client trong cluster gọi cổng nào?  
-**Đáp án:** Client gọi Service port **80**; Kubernetes chuyển đến container port **8080** theo named targetPort.
+**2.** Service declares `port: 80`, `targetPort: http`; Pod declares `name: http` and `containerPort: 8080`. Which port do in-cluster clients call?  
+**Answer:** Clients call Service port **80**; Kubernetes forwards traffic to container port **8080** via the named `targetPort`.
 
-**3.** Nếu `Service.selector.app: java-api` nhưng tất cả Pod có `app: java-http`, điều gì xảy ra?  
-**Đáp án:** Service không chọn được những Pod đó; EndpointSlice không có endpoint Ready cho ứng dụng, nên truy cập Service có thể thất bại.
+**3.** If `Service.selector.app: java-api` while all Pods have `app: java-http`, what happens?  
+**Answer:** The Service selects none of those Pods; the EndpointSlice has no Ready endpoints for the app, so Service requests fail.
 
-**4.** Vì sao `kubectl port-forward service/java-http` không chứng minh Service đã cân bằng tải giữa cả ba Pod?  
-**Đáp án:** Port-forward thường thiết lập tunnel tới một Pod được chọn, không đi qua cơ chế load balancing ClusterIP theo cách client nội bộ thông thường.
+**4.** Why doesn't `kubectl port-forward service/java-http` prove the Service load-balances across all three Pods?  
+**Answer:** Port-forward typically establishes a tunnel to a single selected Pod rather than going through the ClusterIP load-balancing path used by internal clients.
 
-**5.** Bạn sửa ConfigMap cùng tên, nhưng Java vẫn trả lời câu chào cũ. Nguyên nhân hợp lý?  
-**Đáp án:** `APP_GREETING` được nạp vào **environment** lúc container khởi động; Pod đang chạy không tự cập nhật env var. Cần Pod mới/rollout hoặc một kiến trúc reload khác.
+**5.** You edited the ConfigMap of the same name, yet Java still returns the old greeting. What is the likely cause?  
+**Answer:** `APP_GREETING` is loaded into the **environment** at container startup; running Pods do not refresh env vars automatically. A new Pod/rollout or a reload-capable architecture is required.
 
-**6.** Khi tăng replicas từ 3 lên 4, Pod thứ tư Pending với `Insufficient memory`. Có phải Service hoặc DNS lỗi không?  
-**Đáp án:** Không. Scheduler không tìm thấy Node đủ memory requests; cần xem capacity, quota, requests và Node, không sửa DNS/Service.
+**6.** Scaling replicas from 3 to 4 leaves the fourth Pod Pending with `Insufficient memory`. Is this a Service or DNS error?  
+**Answer:** No. The scheduler could not find a Node with enough memory for the Pod's requests; inspect capacity, quotas, requests, and Nodes instead of modifying DNS/Service.
 
-**7.** Readiness probe thất bại, nhưng liveness probe vẫn thành công. Pod có được Service chọn không?  
-**Đáp án:** Pod không Ready thường không được chọn như endpoint phục vụ traffic mới; tiến trình không nhất thiết bị restart chỉ do readiness thất bại.
+**7.** Readiness probe fails while liveness probe continues succeeding. Will the Service select the Pod?  
+**Answer:** Unready Pods are normally excluded from serving new Service traffic; the process is not automatically restarted solely due to readiness failures.
 
-**8.** Vì sao không nên dùng `kubectl rollout undo` mà quên sửa lại Git/YAML?  
-**Đáp án:** Rollback thay live Deployment, còn manifest nguồn vẫn khai báo version mới; lần reconcile/apply tiếp theo có thể đưa version lỗi trở lại.
+**8.** Why shouldn't you run `kubectl rollout undo` and forget to update Git/YAML?  
+**Answer:** Rollback updates the live Deployment, whereas the source manifest still declares the new version; the next reconcile/apply may redeploy the broken version.
 
-**9.** Chạy image bằng UID 10001 và `automountServiceAccountToken: false` có khiến Service ClusterIP không hoạt động không?  
-**Đáp án:** Không. Ứng dụng chỉ cần nghe HTTP, không phải gọi Kubernetes API; Service routing do hạ tầng Kubernetes thực hiện. Phải bảo đảm image không cần quyền ghi vào root filesystem hoặc đặc quyền khác.
+**9.** Does running the image as UID 10001 with `automountServiceAccountToken: false` break ClusterIP Services?  
+**Answer:** No. The app only serves HTTP and does not call the Kubernetes API; Service routing is handled by Kubernetes infrastructure. You just need to ensure the image does not require root-filesystem writes or elevated privileges.
 
-**10.** Cluster kind chỉ có một Node nhưng có ba Pod Ready. Điều đó chứng minh chịu được hỏng Node chưa?  
-**Đáp án:** Chưa. Cả ba Pod cùng nằm trên một Node và mất Node có thể làm mất toàn bộ ứng dụng. Cần nhiều Node/failure domain, placement và dự phòng để bàn về HA hạ tầng.
+**10.** A kind cluster has only one Node with three Ready Pods. Does that prove Node failure tolerance?  
+**Answer:** No. All three Pods sit on the same Node, so losing that Node takes down the entire application. Discussing infrastructure HA requires multiple Nodes/failure domains, placement rules, and headroom.
 
-## 26. Hướng mở rộng sau lab
+## 26. Next Steps Beyond the Lab
 
-Khi đã hoàn thành bài cơ bản, có thể thực hành tiếp theo thứ tự tăng dần:
+Once the basics are complete, you can progress in increasing order of complexity:
 
-1. **Kustomize base/overlay:** tách môi trường `dev` và `staging`, sinh ConfigMap theo hash để thay đổi cấu hình kéo theo Deployment rollout.
-2. **NetworkPolicy:** giới hạn chỉ những Pod có label client phù hợp được gọi Service; kiểm chứng CNI có thực thi NetworkPolicy.
-3. **ResourceQuota và LimitRange:** áp dụng cho namespace riêng để học cách scheduler/admission phản hồi khi hết quota.
-4. **Topology spread/Pod anti-affinity:** chạy kind cluster nhiều Node, chia Pod qua các Node để tránh cùng một host, quan sát tác động khi Node thiếu capacity.
-5. **HPA:** cài Metrics Server phù hợp với lab rồi autoscale Deployment theo CPU; hiểu rằng HPA và Node capacity là hai vấn đề khác nhau.
-6. **Prometheus/metrics:** thêm quan sát HTTP latency, error rate và JVM memory; đừng dựa vào Pod Ready làm chỉ báo duy nhất cho SLO.
-7. **Ingress/Gateway và TLS:** chỉ khi cần truy cập ngoài cluster và đã hiểu chính sách exposure, DNS, xác thực, chứng chỉ.
-8. **Spring Boot hoặc Quarkus:** thay server mẫu bằng ứng dụng Java thực, dùng health/readiness endpoints tương ứng và đo resource consumption.
+1. **Kustomize base/overlay:** separate `dev` and `staging` environments, generating hashed ConfigMaps so configuration changes automatically trigger Deployment rollouts.
+2. **NetworkPolicy:** restrict access so only Pods with matching client labels can call the Service; verify whether your CNI enforces NetworkPolicy.
+3. **ResourceQuota and LimitRange:** apply to a dedicated namespace to observe how the scheduler and admission respond when quotas are exhausted.
+4. **Topology spread / Pod anti-affinity:** run a multi-Node kind cluster, spread Pods across Nodes to avoid co-location on one host, and observe behavior when a Node lacks capacity.
+5. **HPA:** install a lab-compatible Metrics Server and autoscale the Deployment on CPU; understand that HPA and Node capacity are separate concerns.
+6. **Prometheus/metrics:** monitor HTTP latency, error rate, and JVM memory; do not rely on Pod Ready as the sole SLO indicator.
+7. **Ingress/Gateway and TLS:** only when external access is needed and exposure policies, DNS, authentication, and certificates are understood.
+8. **Spring Boot or Quarkus:** replace the sample server with a real Java application, configure appropriate health/readiness endpoints, and measure actual resource consumption.
 
-## 27. Tổng kết
+## 27. Summary
 
-- **Deployment** quyết định số Pod mong muốn và quản lý cập nhật. **ReplicaSet** tạo/duy trì Pod; **kubelet** chạy container trên Node được scheduler chọn.
-- **Service ClusterIP** cho ứng dụng Java một tên DNS/địa chỉ nội bộ ổn định. Nó **không** tự expose ứng dụng ra internet và **không** chọn Pod dựa trên tên Deployment.
-- **Pod Ready** là điều kiện quan trọng để Service chọn endpoint. Probes phải phản ánh ứng dụng; một HTTP server trả 200 đơn giản chưa phải readiness đầy đủ cho production.
-- **Image phải có trên Node hoặc pull được từ registry**. Docker image chỉ nằm trên laptop không tự xuất hiện trên managed cluster.
-- **Cấu hình qua environment không tự refresh** trong Pod đang chạy. Thay đổi Pod template, checksum hoặc controller reload phải được thiết kế rõ.
-- **Trạng thái mong muốn khác trạng thái hiện tại**: hãy kiểm tra Deployment replicas, ReplicaSet, Pod, EndpointSlice, HTTP request và logs trước khi tuyên bố rollout thành công.
-- **Rollback và cleanup phải có ranh giới**: khôi phục manifest nguồn sau rollback, chỉ xóa tài nguyên thuộc namespace lab và không coi một cluster single-node là kiến trúc HA.
+- **Deployment** governs desired Pod count and manages updates. **ReplicaSet** creates/maintains Pods; **kubelet** runs containers on scheduler-assigned Nodes.
+- **ClusterIP Service** gives a Java app a stable internal DNS name and address. It does **not** expose the app to the internet and does **not** select Pods by Deployment name.
+- **Pod Ready** is critical for Service endpoint selection. Probes must reflect application state; a trivial HTTP 200 server is not full production readiness.
+- **Images must exist on Nodes or be pullable from a registry.** A Docker image sitting only on a laptop will not magically appear on a managed cluster.
+- **Environment-based configuration does not auto-refresh** inside running Pods. Changes require Pod template updates, checksums, or explicit reload controllers.
+- **Desired state differs from actual state:** check Deployment replicas, ReplicaSet, Pods, EndpointSlices, HTTP requests, and logs before declaring a rollout successful.
+- **Rollbacks and cleanup need clear boundaries:** align source manifests after rollback, delete only lab-owned resources, and never treat a single-node cluster as HA.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 - [Kubernetes — Service](https://kubernetes.io/docs/concepts/services-networking/service/)

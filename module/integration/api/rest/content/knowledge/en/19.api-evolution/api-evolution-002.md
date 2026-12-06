@@ -1,10 +1,10 @@
-# Thêm trường, thêm enum và client không chấp nhận dữ liệu lạ
+# Adding Fields, Adding Enums, and Clients That Reject Unknown Data
 
-> **Module:** `INTEGRATION_API_REST` — chương **Tiến hóa API**. Bài học phân tích khả năng tương thích của REST API khi mở rộng JSON response: thêm property mới, thêm giá trị enum mới và cách client xử lý dữ liệu chưa biết. Người học thực hành thiết kế hợp đồng resource, URI, HTTP status, OpenAPI và Java/Spring; kết hợp bảo mật, chiến lược rollout và kiểm thử consumer. Mục tiêu là **phát triển API mà không âm thầm làm hỏng client đã triển khai**.
+> **Module:** `INTEGRATION_API_REST` — **API Evolution** chapter. This lesson analyzes REST API compatibility when extending JSON responses: adding new properties, adding new enum values, and how clients handle unknown data. Learners practice designing resource contracts, URIs, HTTP status codes, OpenAPI, and Java/Spring; combined with security, rollout strategies, and consumer testing. The goal is to **evolve an API without silently breaking deployed clients**.
 
-## 1. Tình huống: backend thêm một field, ứng dụng cũ ngừng hoạt động
+## 1. Scenario: Backend Adds a Field, Old App Stops Working
 
-Một ứng dụng mobile đã phát hành gọi `GET /v1/orders/ord_916`. Representation ban đầu:
+A released mobile app calls `GET /v1/orders/ord_916`. Initial representation:
 
 ~~~json
 {
@@ -15,7 +15,7 @@ Một ứng dụng mobile đã phát hành gọi `GET /v1/orders/ord_916`. Repre
 }
 ~~~
 
-Backend triển khai tính năng dự kiến giao hàng và bổ sung `estimatedDeliveryAt`:
+The backend rolls out estimated delivery tracking and adds `estimatedDeliveryAt`:
 
 ~~~json
 {
@@ -27,9 +27,9 @@ Backend triển khai tính năng dự kiến giao hàng và bổ sung `estimated
 }
 ~~~
 
-Client chỉ đọc field đã biết vẫn chạy được; SDK bật `FAIL_ON_UNKNOWN_PROPERTIES` hoặc validator đóng schema lại có thể ném lỗi và làm hỏng màn hình.
+Clients that only read known fields keep working; an SDK with `FAIL_ON_UNKNOWN_PROPERTIES` enabled or a closed-schema validator may throw an error and break the screen.
 
-Vấn đề tương tự xuất hiện khi backend mở thêm trạng thái:
+A similar issue occurs when the backend introduces a new state:
 
 ~~~json
 {
@@ -40,54 +40,54 @@ Vấn đề tương tự xuất hiện khi backend mở thêm trạng thái:
 }
 ~~~
 
-Đây là **giá trị mới của field cũ**. Client có thể parse lỗi vì enum đóng, hoặc rơi vào nhánh mặc định xử lý như `PAID` và đề nghị thao tác sai.
+This is a **new value for an existing field**. A client might fail to parse due to a closed enum, or fall into a default branch treating it like `PAID` and offering incorrect actions.
 
-**Thông điệp:** “chỉ thêm” trên wire format **không tự động đồng nghĩa** “tương thích với mọi client”. Phải xét parser, code sinh từ OpenAPI, nghiệp vụ, tính bắt buộc của field, cách hiển thị và quyền.
+**Takeaway:** "additive-only" on the wire format **does not automatically mean** "compatible with every client". You must account for parsers, OpenAPI-generated code, business logic, field requiredness, UI display, and permissions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể đánh giá **backward/forward compatibility**, viết Java tolerant reader với enum fallback an toàn; thiết kế request DTO chặt chẽ trong Spring, OpenAPI phản ánh enum mở/đóng và kiểm thử rollout nhiều phiên bản.
+After this lesson, learners can evaluate **backward/forward compatibility**, write a Java tolerant reader with safe enum fallback, design strict request DTOs in Spring, author OpenAPI specs reflecting open/closed enums, and test multi-version rollouts.
 
-## 2. Tương thích không có một chiều duy nhất
+## 2. Compatibility Does Not Have Only One Direction
 
-Giả sử server `S1` đang chạy, client `C1` đã phát hành. Sau đó lần lượt có `S2` và `C2`:
+Suppose server `S1` is running and client `C1` is already released. Later, `S2` and `C2` arrive:
 
-| Câu hỏi | Ví dụ kiểm chứng |
+| Question | Verification example |
 |---|---|
-| **Client cũ dùng server mới?** | `C1` đọc response của `S2` đã thêm `estimatedDeliveryAt` và trạng thái mới |
-| **Client mới dùng server cũ?** | `C2` hoạt động khi `S1` chưa có field mới |
-| **Hai phiên bản chạy cùng lúc?** | Mobile cũ, web mới và nhiều replica server triển khai không đồng bộ |
-| **Dữ liệu cũ vẫn hợp lệ?** | JSON, event, cache hoặc snapshot lưu từ trước |
+| **Old client against new server?** | `C1` reads `S2`'s response that added `estimatedDeliveryAt` and a new status |
+| **New client against old server?** | `C2` operates when `S1` does not yet have the new field |
+| **Two versions running concurrently?** | Old mobile apps, new web app, and multiple server replicas deployed asynchronously |
+| **Old persisted data still valid?** | Previously stored JSON, events, caches, or snapshots |
 
-Triển khai cần hỗ trợ **giai đoạn trộn phiên bản**; mobile không cập nhật đồng thời với backend.
+Deployments must support a **mixed-version period**; mobile apps do not update simultaneously with the backend.
 
-### 2.1. Tolerant reader là gì?
+### 2.1. What Is a Tolerant Reader?
 
-*Tolerant reader* chỉ giải mã **dữ liệu thực sự cần**, không yêu cầu representation có đúng một tập property cố định khi schema công bố cho phép mở rộng. Ví dụ client hiển thị `id` và `status` có thể bỏ qua `estimatedDeliveryAt` mà nó chưa hỗ trợ.
+A *tolerant reader* decodes **only the data it actually needs**, without requiring a representation to contain an exact fixed set of properties when the published schema permits extension. For instance, a client displaying `id` and `status` can ignore `estimatedDeliveryAt` if it does not support it yet.
 
-**Response:** chấp nhận field mới theo hợp đồng nhưng kiểm tra field thiết yếu. **Enum mới:** có fallback an toàn, không suy thành trạng thái cũ. **Request:** server có thể từ chối field lạ để tránh mass assignment hoặc lỗi gõ tên.
+**Response:** accept new fields per contract while validating essential fields. **New enums:** provide a safe fallback without guessing an old state. **Request:** the server may reject unknown fields to prevent mass assignment or typos.
 
-Đó không phải quy tắc “bỏ qua mọi dữ liệu lạ ở mọi nơi”. Mức độ linh hoạt phải **theo hướng trao đổi dữ liệu và rủi ro nghiệp vụ**.
+It is not a blanket rule to "ignore all unknown data everywhere." Flexibility must match **the data flow direction and business risk**.
 
-### 2.2. Phân biệt thay đổi ở response và request
+### 2.2. Distinguishing Response Changes from Request Changes
 
-| Thay đổi | Tương thích thường gặp | Điều kiện |
+| Change | Typical compatibility | Conditions |
 |---|---|---|
-| Thêm property **tùy chọn** trong response | Thường có thể tương thích | Client đọc linh hoạt; không làm đổi nghĩa field cũ |
-| Thêm property **bắt buộc** trong request | **Breaking** đối với client cũ | Client cũ không biết gửi field |
-| Thêm property **tùy chọn** trong request | Thường tương thích với client cũ | Có default an toàn, không đổi nghĩa request cũ |
-| Thêm giá trị enum trong response | **Có rủi ro breaking** | Client không dùng enum đóng hoặc có xử lý giá trị lạ |
-| Thêm giá trị enum được chấp nhận trong request | Có thể tương thích với request cũ | Server vẫn hiểu giá trị cũ; contract và auth rõ |
-| Đổi tên hoặc xóa property cũ | Thường breaking | Client cũ còn phụ thuộc field |
-| Đổi kiểu `"250000"` sang số `250000` | Breaking với parser nghiêm | Thay đổi wire type |
-| Đổi field từ luôn có giá trị sang có thể `null` | Có rủi ro breaking | Client không null-safe có thể lỗi |
-| Đổi semantics của một trạng thái cũ | **Breaking về nghiệp vụ** | Dù JSON không đổi |
+| Add **optional** property in response | Often compatible | Client reads flexibly; does not alter meaning of old fields |
+| Add **required** property in request | **Breaking** for old clients | Old clients do not know to send the field |
+| Add **optional** property in request | Usually compatible with old clients | Safe default exists, does not change old request meaning |
+| Add enum value in response | **Breaking risk** | Client avoids closed enum or handles unknown values safely |
+| Add accepted enum value in request | Can be compatible with old requests | Server still understands old values; contract and auth are clear |
+| Rename or remove old property | Usually breaking | Old clients still rely on the field |
+| Change type `"250000"` to number `250000` | Breaking for strict parsers | Wire type changed |
+| Change field from always present to nullable | Breaking risk | Non-null-safe clients may crash |
+| Change semantics of an old state | **Business breaking** | Even if JSON stays identical |
 
-Vẫn phải kiểm thử **consumer thực tế**: `additionalProperties: false`, SDK enum đóng hoặc constraint mới có thể biến thay đổi tưởng là additive thành breaking.
+You still must test **real consumers**: `additionalProperties: false`, closed-enum SDKs, or new constraints can turn a seemingly additive change into a breaking one.
 
-## 3. Thêm field: “optional” là điều kiện cần, chưa đủ
+## 3. Adding a Field: "Optional" Is Necessary, Not Sufficient
 
-Giả sử backend muốn trả thêm:
+Suppose the backend wants to add:
 
 ~~~json
 {
@@ -103,18 +103,18 @@ Giả sử backend muốn trả thêm:
 }
 ~~~
 
-### 3.1. Giữ bất biến của trường cũ
+### 3.1. Preserve Invariants of Existing Fields
 
-Khi mở rộng response:
+When extending a response:
 
-- Không đổi `id` từ string sang number, không đổi `totalAmount` từ chuỗi decimal sang kiểu float chỉ vì client mới hỗ trợ.
-- Không đổi đơn vị hoặc múi giờ ngầm; `estimatedDeliveryAt` cần mô tả timestamp theo RFC 3339, và có thể chưa xác định được.
-- Không làm `status` mang nghĩa khác với trước. Nếu bắt đầu hoàn tiền mà vẫn trả `PAID` nhưng đổi ý nghĩa của `totalAmount`, có thể phá logic dù schema vẫn hợp lệ.
-- Không tự thêm field nhạy cảm (`internalRiskScore`, địa chỉ người khác, token) với lý do “client cũ sẽ bỏ qua”.
+- Do not change `id` from string to number, or `totalAmount` from decimal string to float simply because new clients support it.
+- Do not silently shift units or timezones; `estimatedDeliveryAt` should specify an RFC 3339 timestamp and may be undetermined.
+- Do not make `status` carry a different meaning than before. Starting a refund while still returning `PAID` and altering `totalAmount`'s meaning can break client logic even with a valid schema.
+- Do not add sensitive fields (`internalRiskScore`, someone else's address, tokens) assuming "old clients will ignore them."
 
-### 3.2. Phân biệt **vắng mặt**, **null** và **giá trị**
+### 3.2. Distinguish **Absent**, **Null**, and **Value**
 
-Các JSON sau không nhất thiết tương đương:
+The following JSON payloads are not necessarily equivalent:
 
 ~~~json
 {"id":"ord_916","status":"PAID"}
@@ -128,78 +128,78 @@ Các JSON sau không nhất thiết tương đương:
 {"id":"ord_916","status":"PAID","estimatedDeliveryAt":"2026-11-21T10:00:00Z"}
 ~~~
 
-Định nghĩa rõ:
+Define clearly:
 
-| Trạng thái property | Ý nghĩa đề xuất |
+| Property state | Suggested meaning |
 |---|---|
-| Không có property | Server cũ chưa hỗ trợ hoặc tính năng không được trả trong representation đó |
-| `null` | Server hỗ trợ field nhưng **chưa có giá trị xác định** |
-| Có timestamp | Dự kiến giao tại thời điểm cụ thể |
+| Property absent | Old server does not support it or feature is omitted in that representation |
+| `null` | Server supports the field, but **no determined value exists yet** |
+| Timestamp present | Expected delivery at a specific time |
 
-Nếu chọn coi vắng mặt và null tương đương, phải ghi rõ trong contract.
+If you choose to treat absent and null as equivalent, document that explicitly in the contract.
 
-### 3.3. Field mới và cache / ETag
+### 3.3. New Fields and Cache / ETag
 
-Nếu representation trả thêm field, body của cùng resource đã thay đổi. Với strong `ETag`, phải đánh giá lại validator để nó phản ánh **representation được chọn**; không giữ validator cũ trong khi byte representation đã đổi. Client gọi GET với `If-None-Match` có thể cần nhận `200` và ETag mới; client gửi `If-Match` để chỉnh sửa cũng phải tuân thủ precondition đúng.
+If a representation returns additional fields, the body of the same resource has changed. With a strong `ETag`, you must recalculate the validator so it reflects **the selected representation**; do not keep the old validator when the representation bytes changed. Clients calling GET with `If-None-Match` may need to receive `200` and the new ETag; clients sending `If-Match` to update must also adhere to the proper precondition.
 
-Không dùng trường mới trong ETag để lén phá mọi lần chỉnh sửa nếu API không thiết kế validator nhất quán giữa các biến thể representation; cần phân biệt **thay đổi representation** với **version business state**, và công bố chính sách conditional requests.
+Do not use a new field inside an ETag in a way that breaks edits if the API has not designed consistent validators across representation variants; distinguish **representation changes** from **business state versions**, and publish conditional request policies.
 
-## 4. Thêm enum: rủi ro lớn hơn thêm property
+## 4. Adding Enums: Higher Risk Than Adding Properties
 
-Ban đầu `status` chỉ có:
+Initially `status` only had:
 
 ~~~text
 PENDING_PAYMENT | PAID | SHIPPED | DELIVERED | CANCELLED
 ~~~
 
-Backend thêm `AWAITING_VERIFICATION` để chờ xác minh gian lận. Những client cũ có thể không biết đây là trạng thái tạm thời, và **không nên cho phép hủy/đổi địa chỉ/thanh toán** chỉ vì trạng thái không nằm trong danh sách cũ.
+The backend adds `AWAITING_VERIFICATION` for fraud review. Old clients may not recognize this as a temporary state, and **must not allow cancelling/changing address/paying** just because the status is not in the old list.
 
-### 4.1. Enum đóng và enum mở có kỳ vọng khác nhau
+### 4.1. Closed vs. Open Enums Carry Different Expectations
 
-- **Closed enum:** tài liệu nói chỉ có các giá trị đã liệt kê, client được phép xử lý đầy đủ chúng bằng `switch` không có nhánh unknown. Thêm giá trị là breaking change trong mô hình này.
-- **Open/extensible enum:** tài liệu công bố các giá trị **đang biết**, đồng thời nói giá trị mới có thể xuất hiện. Client phải có nhánh unknown an toàn. Dù vậy, API vẫn kiểm soát tập giá trị hợp lệ phía producer.
+- **Closed enum:** documentation states only the listed values exist, allowing clients to handle them exhaustively with a `switch` lacking an unknown branch. Adding a value is a breaking change under this model.
+- **Open/extensible enum:** documentation lists **currently known** values while stating new values may appear. Clients must provide a safe unknown branch. Even so, the API still validates valid producer-side values.
 
-Không thể vừa hứa “enum đóng” vừa bổ sung giá trị tùy ý vào response rồi nói đó là thay đổi hoàn toàn tương thích.
+You cannot promise a "closed enum," arbitrarily add values to the response, and call it a fully compatible change.
 
-### 4.2. Chính sách xử lý trạng thái lạ
+### 4.2. Policy for Handling Unknown States
 
 ~~~mermaid
 flowchart TD
-    A["Nhận GET /orders/{id}"] --> B{"Parse JSON cấu trúc chính?"}
-    B -- "Sai kiểu / thiếu dữ liệu thiết yếu" --> X["Báo lỗi hợp đồng; không thực thi action"]
-    B -- "Đúng" --> C{"Status đã biết?"}
-    C -- "Có" --> D["Áp dụng logic của status đã biết"]
-    C -- "Không" --> E["UNKNOWN: hiển thị thông báo trung tính"]
-    E --> F["Tắt thao tác nguy hiểm; có thể refresh/cập nhật client"]
-    D --> G["Kiểm tra quyền và affordance hiện hành"]
+    A["Receive GET /orders/{id}"] --> B{"Core JSON structure parses?"}
+    B -- "Wrong type / missing essential data" --> X["Report contract error; do not execute action"]
+    B -- "Valid" --> C{"Known status?"}
+    C -- "Yes" --> D["Apply logic for known status"]
+    C -- "No" --> E["UNKNOWN: show neutral message"]
+    E --> F["Disable dangerous actions; offer refresh/client update"]
+    D --> G["Check permissions and current affordances"]
     F --> G
 ~~~
 
-**Không** viết:
+**Do not** write:
 
 ~~~java
-// Phản mẫu: giả định mọi giá trị khác CANCELLED đều có thể thanh toán.
+// Anti-pattern: assuming every value other than CANCELLED can be paid.
 boolean canPay = status != OrderStatus.CANCELLED;
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~java
-// Chỉ chủ động cho phép trường hợp đã biết và đủ điều kiện.
+// Explicitly allow only known, eligible cases.
 boolean canPay = status == OrderStatus.PENDING_PAYMENT
     && hasPayPermission
     && serverOffersPaymentAction;
 ~~~
 
-Client vẫn là tầng UX; **server phải kiểm lại quyền và trạng thái** tại thời điểm POST thanh toán. Khi gặp `UNKNOWN`, mặc định **không phát lệnh có tác động** và đưa thông báo trung tính như “Trạng thái đang được xử lý; vui lòng cập nhật ứng dụng hoặc thử lại sau”.
+The client remains a UX layer; **the server must re-verify permissions and state** at the moment payment is POSTed. When encountering `UNKNOWN`, default to **not issuing side-effecting commands** and display a neutral message such as "Status is being processed; please update the app or try again later."
 
-### 4.3. Vì sao fallback “UNKNOWN” không giải quyết mọi việc?
+### 4.3. Why an "UNKNOWN" Fallback Does Not Solve Everything
 
-Với enum quyết định quyền, hoàn tiền hoặc hành động nhạy cảm, client có thể **hiển thị thông tin an toàn nhưng chặn action**. Nếu không thể xử lý hợp lệ thì phải dùng capability/version contract riêng. Giá trị mới là **chuỗi enum chưa biết**; field thiếu, null hoặc sai kiểu là **lỗi cấu trúc**, không được âm thầm coi là enum tương lai.
+For enums governing permissions, refunds, or sensitive actions, clients can **display safe information while blocking actions**. If valid handling is impossible, use a separate capability/version contract. A new value is an **unknown enum string**; a missing, null, or wrongly typed field is a **structural error** and must never be silently treated as a future enum value.
 
-## 5. Java 17 + Jackson: tolerant reader có giới hạn
+## 5. Java 17 + Jackson: Bounded Tolerant Reader
 
-### 5.1. Phản mẫu: DTO đóng cứng toàn bộ response
+### 5.1. Anti-Pattern: DTO Strictly Closing the Entire Response
 
 ~~~java
 public record OrderResponse(
@@ -214,9 +214,9 @@ public enum OrderStatus {
 }
 ~~~
 
-Với một `ObjectMapper` cấu hình `FAIL_ON_UNKNOWN_PROPERTIES=true`, JSON có `estimatedDeliveryAt` sẽ bị từ chối. Ngay cả khi bỏ qua property mới, mapper vẫn có thể ném lỗi khi enum nhận `AWAITING_VERIFICATION`.
+With an `ObjectMapper` configured with `FAIL_ON_UNKNOWN_PROPERTIES=true`, JSON containing `estimatedDeliveryAt` is rejected. Even when ignoring new properties, the mapper still throws if the enum receives `AWAITING_VERIFICATION`.
 
-### 5.2. Client DTO chỉ nhận các field đã biết
+### 5.2. Client DTO Accepting Only Known Fields
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonEnumDefaultValue;
@@ -264,16 +264,16 @@ final class OrderJson {
 }
 ~~~
 
-Hai quyết định độc lập:
+Two independent decisions:
 
-1. `@JsonIgnoreProperties(ignoreUnknown = true)` cho phép **property response mới** bị bỏ qua tại lớp `OrderView`.
-2. `@JsonEnumDefaultValue UNKNOWN` cùng `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` ánh xạ **enum string mới** sang một giá trị fallback có thể xử lý.
+1. `@JsonIgnoreProperties(ignoreUnknown = true)` allows **new response properties** to be ignored at the `OrderView` level.
+2. `@JsonEnumDefaultValue UNKNOWN` together with `READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE` maps **new enum strings** to a handleable fallback value.
 
-Một trong hai **không thay** cái còn lại. Không bật `READ_UNKNOWN_ENUM_VALUES_AS_NULL` như cách né lỗi dễ dãi: việc âm thầm biến trạng thái không biết thành null có thể tạo NullPointerException hoặc nhánh nghiệp vụ sai. Nếu response có **nested DTO**, chúng cũng cần chính sách unknown-field phù hợp; annotation trên lớp ngoài không tự làm mọi đối tượng lồng nhau tolerant.
+One **does not replace** the other. Do not enable `READ_UNKNOWN_ENUM_VALUES_AS_NULL` as a lazy workaround: silently turning unknown states into null invites NullPointerExceptions or wrong business branches. If the response contains **nested DTOs**, they also need appropriate unknown-field policies; an annotation on the outer class does not automatically make nested objects tolerant.
 
-**Giới hạn:** snippet minh họa deserialization, chưa validate chi tiết cú pháp decimal, currency hay schema. Ứng dụng thật phải giới hạn size/depth JSON, kiểu của field đã biết, kiểu thời gian và quyền truy cập. Parser chỉ nên bỏ qua property chưa biết **theo hợp đồng được phép mở rộng**, không bỏ qua lỗi cấu trúc của field thiết yếu.
+**Limitations:** this snippet illustrates deserialization and does not yet validate detailed decimal syntax, currency, or schema. Production apps must enforce JSON size/depth limits, types of known fields, date/time formats, and access controls. A parser should only ignore unknown properties **within an explicitly extensible contract**, never ignore structural errors on essential fields.
 
-### 5.3. Hành động theo enum chỉ cho phép khi đã biết
+### 5.3. Allow Enum-Driven Actions Only When Known
 
 ~~~java
 public final class OrderActions {
@@ -287,33 +287,33 @@ public final class OrderActions {
 
     public static String statusText(OrderStatus status) {
         return switch (status) {
-            case PENDING_PAYMENT -> "Chờ thanh toán";
-            case PAID -> "Đã thanh toán";
-            case SHIPPED -> "Đang giao hàng";
-            case DELIVERED -> "Đã giao";
-            case CANCELLED -> "Đã hủy";
-            case UNKNOWN -> "Trạng thái mới, chưa được hỗ trợ đầy đủ";
+            case PENDING_PAYMENT -> "Awaiting payment";
+            case PAID -> "Paid";
+            case SHIPPED -> "Shipped";
+            case DELIVERED -> "Delivered";
+            case CANCELLED -> "Cancelled";
+            case UNKNOWN -> "New status, not yet fully supported";
         };
     }
 }
 ~~~
 
-Không bao giờ dùng `case UNKNOWN -> executeDefaultAction()`. Đặc biệt, client phải tránh suy diễn “không phải CANCELLED nghĩa là trả tiền được”. Server là nơi cuối cùng quyết định quyền và trạng thái; kể cả client mới gửi action sai vẫn phải bị từ chối với mã HTTP phù hợp, chẳng hạn `409 Conflict` hoặc `403 Forbidden`.
+Never write `case UNKNOWN -> executeDefaultAction()`. In particular, clients must avoid inferring "not CANCELLED means payable." The server remains the final authority on permissions and state; even if a new client sends an invalid action, it must still be rejected with an appropriate HTTP code such as `409 Conflict` or `403 Forbidden`.
 
-## 6. Spring API: response mở rộng, request phải được kiểm soát
+## 6. Spring API: Extensible Responses, Controlled Requests
 
-Client linh hoạt khi **đọc output** không có nghĩa backend nên bỏ qua mọi field trong **input**. Giả sử endpoint tạo đơn nhận:
+A flexible client when **reading output** does not mean the backend should ignore arbitrary fields in **input**. Suppose an order creation endpoint accepts:
 
 ~~~json
 {
   "shippingAddressId": "addr_11",
-  "note": "Giao sau 18 giờ"
+  "note": "Deliver after 6 PM"
 }
 ~~~
 
-Một client gõ nhầm `shippingAdressId` hoặc gửi thêm `isPaid: true`. Nếu server lặng lẽ bỏ qua cả hai, client có thể tưởng đã lưu đúng; nếu bind thẳng JPA entity thì `isPaid` còn có nguy cơ thành **mass assignment**.
+A client mistypes `shippingAdressId` or appends `isPaid: true`. If the server silently ignores both, the client may think everything saved properly; if bound directly to a JPA entity, `isPaid` creates a **mass assignment** vulnerability.
 
-### 6.1. DTO request tách biệt với entity và response
+### 6.1. Separate Request DTOs from Entities and Responses
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -324,7 +324,7 @@ public record CreateOrderRequest(
     @Size(max = 500) String note
 ) {}
 
-// DTO response: có thể thêm field tùy chọn độc lập.
+// Response DTO: optional fields can be added independently.
 public record OrderResponse(
     String id,
     String status,
@@ -334,11 +334,11 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Phía server **không** nhận `status`, `totalAmount`, `tenantId` hoặc `isPaid` từ request DTO. Giá/tenant/trạng thái phải do service tính từ dữ liệu và danh tính đáng tin cậy. DTO response có thể chứa thêm property, nhưng cần bảo đảm policy không vô tình tiết lộ thông tin nội bộ.
+The server **does not** accept `status`, `totalAmount`, `tenantId`, or `isPaid` from the request DTO. Prices, tenant, and status must be computed by the service from trusted data and identity. The response DTO may include additional properties, provided policies ensure internal details are not accidentally leaked.
 
-### 6.2. Kiểm tra unknown input field
+### 6.2. Rejecting Unknown Input Fields
 
-Với Spring Boot dùng Jackson, có thể cấu hình:
+With Spring Boot using Jackson, you can configure:
 
 ~~~yaml
 spring:
@@ -347,7 +347,7 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Khi đó JSON request có key ngoài `CreateOrderRequest` sẽ không được chấp nhận nếu không có annotation hoặc cấu hình riêng ghi đè. Cần `@Valid` để kiểm tra ràng buộc của **field đã biết**; Jackson không tự thay thế Bean Validation.
+Then JSON requests containing keys outside `CreateOrderRequest` are rejected unless overridden by annotations or custom configuration. `@Valid` is still required to validate constraints on **known fields**; Jackson does not automatically replace Bean Validation.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -369,8 +369,8 @@ class OrderController {
     ResponseEntity<OrderResponse> create(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody CreateOrderRequest request) {
-        // Service phải xác thực/kiểm quyền, kiểm tra địa chỉ thuộc
-        // principal/tenant và tính giá ở server.
+        // Service must authenticate/authorize, verify address belongs to
+        // principal/tenant, and compute pricing server-side.
         OrderResponse created =
             service.createAuthorized(jwt.getSubject(), request);
         return ResponseEntity
@@ -386,13 +386,13 @@ interface OrderService {
 }
 ~~~
 
-**Chú ý:** đây là skeleton, cần Spring Security/JWT validation, repository và xử lý lỗi thực tế. Tenant không được tin từ request body. Thay đổi field ở response không cho phép client tự ghi field đó trở lại. Nếu một ứng dụng Spring vừa đóng vai server vừa là HTTP consumer, **đừng áp dụng cùng một `ObjectMapper` strict cho mọi hướng dữ liệu một cách vô thức**: nên có mapper/decoder cho client response với chính sách tolerant riêng, còn endpoint nhận request tuân thủ allowlist.
+**Attention:** this is a skeleton; it requires Spring Security/JWT validation, repositories, and real error handling. Tenant must never be trusted from the request body. Adding a field to a response does not entitle clients to write that field back. If a Spring application acts as both an HTTP server and an HTTP consumer, **do not blindly apply the same strict `ObjectMapper` to both data directions**: configure a dedicated tolerant mapper/decoder for client responses, while keeping request endpoints on a strict allowlist.
 
-Có thể trả `400 Bad Request` với `application/problem+json` cho key không nhận diện hoặc sai cú pháp; `422 Unprocessable Content` có thể dùng cho ràng buộc nghiệp vụ theo contract. Không phản chiếu nội dung nhạy cảm của request trong Problem Details.
+Return `400 Bad Request` with `application/problem+json` for unrecognized keys or syntax errors; `422 Unprocessable Content` may be used for business constraints per contract. Do not echo sensitive request content in Problem Details.
 
-## 7. HTTP contract: dữ liệu mới không nên thay đổi ý nghĩa kết quả
+## 7. HTTP Contract: New Data Must Not Alter Result Semantics
 
-Ví dụ server mở rộng response nhưng giữ ngữ nghĩa GET:
+Example where the server extends the response while preserving GET semantics:
 
 ~~~http
 GET /v1/orders/ord_916 HTTP/1.1
@@ -416,17 +416,17 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`200 OK` nghĩa là GET thành công, **không** phải trạng thái nghiệp vụ được client cũ hỗ trợ. Đừng biến unknown enum thành `500` phía server hoặc đổi thành `404` để che lỗi phiên bản khi quyền đọc vẫn hợp lệ. Nếu client không hiểu workflow, nó có thể hiển thị an toàn hoặc thông báo cập nhật ứng dụng.
+`200 OK` means the GET succeeded, **not** that the business state is supported by old clients. Do not turn an unknown enum into a server `500` or return `404` to mask version mismatch when read authorization is valid. If the client does not understand the workflow, it can display safely or prompt for an app update.
 
-Khi người dùng dựa trên dữ liệu cũ để chỉnh đơn, việc thêm field và thay representation có thể ảnh hưởng ETag. Với `If-Match`, điều kiện thất bại trả `412 Precondition Failed` thay vì âm thầm bỏ kiểm tra version. Tuy nhiên **một bộ điều kiện mới không được tự ý đổi ngữ nghĩa một command cũ**; nếu yêu cầu xử lý đã khác về nghiệp vụ thì phải tiến hóa hợp đồng đúng cách.
+When users edit an order based on stale data, adding fields and changing representations can affect ETags. With `If-Match`, a failed precondition returns `412 Precondition Failed` rather than silently skipping version checks. However, **new preconditions must not arbitrarily change the semantics of an old command**; if processing requirements have changed in business terms, evolve the contract properly.
 
-### 7.1. Khi không thể phục vụ an toàn cho client cũ
+### 7.1. When Old Clients Cannot Be Served Safely
 
-Không được “dịch” `AWAITING_VERIFICATION` thành `PAID` để lừa parser cũ. Có thể khóa action nguy hiểm, yêu cầu cập nhật hoặc thương lượng capability/media type khác. **Không cần version mới cho mọi field tùy chọn**; chỉ tách hợp đồng khi không thể duy trì semantics an toàn.
+Never "translate" `AWAITING_VERIFICATION` into `PAID` to fool an old parser. You may lock dangerous actions, require an upgrade, or negotiate a different capability/media type. **A new version is not needed for every optional field**; split contracts only when safe semantics cannot be preserved.
 
-## 8. OpenAPI 3.1: mô tả response mở rộng và request chặt chẽ
+## 8. OpenAPI 3.1: Describing Extensible Responses and Strict Requests
 
-Một nguồn gây lỗi phổ biến là dùng **cùng một schema đóng** cho cả JSON server trả về và JSON client gửi lên. Để tiến hóa an toàn, cần tách hợp đồng theo **hướng dữ liệu** và **mức độ mở của enum**.
+A common source of bugs is using **the same closed schema** for both server output JSON and client input JSON. To evolve safely, separate contracts by **data direction** and **enum openness**.
 
 ~~~yaml
 openapi: 3.1.0
@@ -436,7 +436,7 @@ info:
 paths:
   /v1/orders/{id}:
     get:
-      summary: Đọc thông tin đơn hàng
+      summary: Read order details
       security: [{bearerAuth: []}]
       parameters:
         - name: id
@@ -445,16 +445,16 @@ paths:
           schema: {type: string}
       responses:
         '200':
-          description: Response có thể bổ sung property trong tương lai
+          description: Response may add properties in the future
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
-        '401': {description: Chưa xác thực}
-        '404': {description: Không tìm thấy hoặc không công bố đơn}
+        '401': {description: Unauthenticated}
+        '404': {description: Not found or not disclosed}
   /v1/orders:
     post:
-      summary: Tạo đơn; chỉ chấp nhận trường đầu vào đã hỗ trợ
+      summary: Create order; only documented input fields accepted
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -464,7 +464,7 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn được tạo
+          description: Order created
           headers:
             Location:
               schema: {type: string, format: uri-reference}
@@ -472,8 +472,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OrderResponse'
-        '400': {description: JSON hoặc input field không hợp lệ}
-        '403': {description: Không có quyền tạo}
+        '400': {description: Invalid JSON or input field}
+        '403': {description: Forbidden to create}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
@@ -481,16 +481,16 @@ components:
     OrderResponse:
       type: object
       required: [id, status, currency, totalAmount]
-      # Nêu rõ ý định mở rộng của response:
+      # Explicitly declare intent for extensible responses:
       additionalProperties: true
       properties:
         id: {type: string}
         status:
           type: string
           description: |
-            Các giá trị hiện biết được liệt kê bên dưới.
-            Server có thể bổ sung giá trị; client phải xử lý
-            unknown bằng cách không thực thi action nguy hiểm.
+            Currently known values are listed below.
+            The server may add values; clients must handle
+            unknown values by withholding dangerous actions.
           examples: [PENDING_PAYMENT, PAID, SHIPPED, DELIVERED, CANCELLED]
           x-extensible-enum:
             - PENDING_PAYMENT
@@ -503,7 +503,7 @@ components:
         estimatedDeliveryAt:
           type: [string, 'null']
           format: date-time
-          description: Thời gian dự kiến, có thể vắng hoặc null
+          description: Estimated delivery time; may be absent or null
     CreateOrderRequest:
       type: object
       required: [shippingAddressId]
@@ -513,54 +513,54 @@ components:
         note: {type: string, maxLength: 500}
 ~~~
 
-**Các điểm cần hiểu rõ:**
+**Key points to understand:**
 
-- `additionalProperties: true` trên response công bố chủ đích **cho phép field bổ sung**. Bỏ hẳn từ khóa này cũng không mặc nhiên cấm extras trong JSON Schema; dùng `false` mới đóng schema.
-- `additionalProperties: false` trên request nhằm chặn field ngoài contract; **server phải thực thi validation/deserialization tương ứng**. OpenAPI không tự ngăn mass assignment.
-- `x-extensible-enum` là **vendor extension**, không phải thuộc tính chuẩn yêu cầu mọi OpenAPI generator phải hiểu. Công cụ không hỗ trợ có thể bỏ qua extension. Dùng `type: string` + documentation rõ để tránh phát sinh client enum đóng ngoài ý muốn.
-- Nếu thay `status` bằng `enum: [...]` trong chuẩn JSON Schema, schema sẽ coi **chỉ các giá trị liệt kê là hợp lệ**. Không thể đồng thời hứa enum mở mà bắt mọi client validate theo danh sách đóng.
-- `examples` giúp mô tả giá trị hiện biết, không giới hạn giá trị hợp lệ. Provider vẫn cần kiểm tra domain để không phát ra chuỗi rác.
+- `additionalProperties: true` on the response explicitly states the intent to **allow extra fields**. Omitting this keyword also does not forbid extras in JSON Schema; `false` is what closes a schema.
+- `additionalProperties: false` on the request aims to block out-of-contract fields; **the server must enforce matching validation/deserialization**. OpenAPI alone does not prevent mass assignment.
+- `x-extensible-enum` is a **vendor extension**, not a standard property every OpenAPI generator must understand. Unsupported tools may ignore it. Use `type: string` + clear documentation to avoid unintentionally generating closed client enums.
+- Replacing `status` with standard JSON Schema `enum: [...]` means the schema treats **only the listed values as valid**. You cannot promise an open enum while forcing every client to validate against a closed list.
+- `examples` illustrates known values without restricting valid ones. The provider must still enforce domain checks so garbage strings are never emitted.
 
-Trường hợp use case thật sự chỉ cho tập giá trị cố định — ví dụ `deliveryMethod` trong **request** được giới hạn `HOME` hoặc `PICKUP` — hãy dùng `enum` đóng và từ chối input không nằm trong tập đó. **Mở enum response** không phải quyết định mở mọi enum của API.
+When a use case genuinely admits only a fixed set of values—for example `deliveryMethod` in a **request** restricted to `HOME` or `PICKUP`—use a closed `enum` and reject inputs outside that set. **Opening a response enum** does not mean opening every enum in the API.
 
-## 9. Triển khai an toàn qua nhiều phiên bản client
+## 9. Safe Rollout Across Multiple Client Versions
 
-### Kế hoạch thực dụng
+### Pragmatic Plan
 
-1. **Kiểm kê consumer:** mobile, web, SDK/đối tác và phản ứng thực tế khi có unknown fields/enums.
-2. **Công bố contract:** optional/absent/null, enum đóng hay mở và action phải fail-closed.
-3. **Chuẩn bị client:** parser tolerant, fallback an toàn, mock response tương lai, telemetry theo version.
-4. **Triển khai field mới:** đánh giá PII, cache/ETag, generated SDK và chạy consumer tests.
-5. **Bật enum mới theo canary/feature flag:** đo lỗi deserialize và tỷ lệ UNKNOWN; không phát cho client chưa thể xử lý an toàn.
-6. **Nếu breaking:** dùng capability/version hợp lý, thời hạn hỗ trợ client cũ và kế hoạch rollback.
+1. **Inventory consumers:** mobile, web, SDKs/partners, and their actual behavior on unknown fields/enums.
+2. **Publish the contract:** optional/absent/null rules, closed vs. open enums, and fail-closed actions.
+3. **Prepare clients:** tolerant parsers, safe fallbacks, future-response mocks, per-version telemetry.
+4. **Roll out new fields:** evaluate PII, cache/ETag, generated SDKs, and run consumer tests.
+5. **Enable new enums behind canary/feature flags:** track deserialization errors and UNKNOWN rates; withhold from clients that cannot handle them safely.
+6. **If breaking:** use an appropriate capability/version, support windows for old clients, and a rollback plan.
 
-Mobile có thể không cập nhật nhiều tháng; **không được ngụy trang enum mới thành trạng thái cũ sai nghĩa** để vượt qua parser.
+Mobile apps may go un-updated for months; **never disguise a new enum as an inaccurate old state** just to pass an old parser.
 
-## 10. Bảo mật: linh hoạt khi đọc không được nới quyền
+## 10. Security: Flexible Reading Must Not Loosen Authorization
 
-Ba rủi ro thực tế:
+Three practical risks:
 
-- **Mass assignment:** client GET rồi POST/PUT lại toàn bộ response. Field mới như `approvalLevel` có thể bị ghi trở lại nếu backend bind thẳng entity. Giải pháp: request DTO allowlist, business validation và policy ở server.
-- **Unknown trạng thái quyết định quyền:** code kiểm `status != CANCELLED` rồi cho thanh toán/xóa. Khi thêm `AWAITING_VERIFICATION`, logic sai. Giải pháp: chỉ allow hành động ở **trạng thái đã xác định**, luôn xác thực và phân quyền ở backend.
-- **Rò dữ liệu qua field mới:** dù client cũ bỏ qua `internalFraudScore`, JSON vẫn đã truyền đến người dùng và có thể xuất hiện trong proxy/log/cache. Giải pháp: response projection theo principal/tenant, phân loại dữ liệu, kiểm thử field-level authorization.
+- **Mass assignment:** a client GETs and then POSTs/PUTs back the full response. A new field like `approvalLevel` could be written back if the backend binds directly to entities. Mitigation: request DTO allowlists, business validation, and server-side policies.
+- **Unknown state governing permissions:** code checks `status != CANCELLED` and allows payment or deletion. When `AWAITING_VERIFICATION` is added, the logic breaks. Mitigation: allow actions only on **explicitly known states**, and always authenticate/authorize on the backend.
+- **Data leakage via new fields:** even if old clients ignore `internalFraudScore`, the JSON was still transmitted to the user and may appear in proxies, logs, or caches. Mitigation: response projection per principal/tenant, data classification, and field-level authorization tests.
 
-**Không** coi tolerant reader là “bỏ qua validation hoàn toàn”: nếu `id` bị thiếu, `totalAmount` đổi kiểu, `status` không phải chuỗi hay HTTP body vượt ngưỡng, client phải báo lỗi cấu trúc phù hợp. Server không dựa vào UI để bảo vệ các thao tác thay đổi trạng thái.
+**Do not** treat tolerant reading as "skip validation completely": if `id` is missing, `totalAmount` changes type, `status` is not a string, or the HTTP body exceeds limits, the client must raise an appropriate structural error. The server never relies on the UI to protect state-changing operations.
 
-## 11. Kiểm thử tương thích ở hai phía hợp đồng
+## 11. Compatibility Testing on Both Sides of the Contract
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expectation |
 |---|---|
-| Client cũ đọc JSON có `estimatedDeliveryAt` | Parse thành công, field cũ không đổi |
-| `status=AWAITING_VERIFICATION` | Parse `UNKNOWN` hoặc báo không hỗ trợ có kiểm soát, không crash |
-| `status=UNKNOWN` | Không hiển thị nút thanh toán/hủy nguy hiểm |
-| `status` vắng hoặc null | Báo response không hợp lệ; không coi như trạng thái mới hợp lệ |
-| Request có `shippingAdressId` viết sai | `400`; không tạo đơn im lặng |
-| Request có `isPaid`/`tenantId` tự gán | Từ chối hoặc bảo đảm không có mass assignment |
-| Consumer đọc response server cũ chưa có field mới | Tính năng hiển thị fallback, không NPE |
-| Cùng URI nhưng representation đổi | ETag/conditional GET xử lý đúng; không trả body cũ sai |
-| Deploy hỗn hợp S1/S2 và C1/C2 | Hành trình quan trọng chạy đúng theo ma trận tương thích |
+| Old client reads JSON with `estimatedDeliveryAt` | Parses successfully, old fields unchanged |
+| `status=AWAITING_VERIFICATION` | Parses as `UNKNOWN` or shows controlled unsupported notice without crashing |
+| `status=UNKNOWN` | Dangerous pay/cancel buttons hidden |
+| `status` absent or null | Reports invalid response; does not treat as a valid new state |
+| Request with misspelled `shippingAdressId` | `400`; does not silently create an order |
+| Request attempts to set `isPaid`/`tenantId` | Rejected or proven free of mass assignment |
+| Consumer reads old server response lacking new field | Feature displays fallback, no NPE |
+| Same URI, changed representation | ETag/conditional GET works properly; no stale wrong body |
+| Mixed deployment of S1/S2 and C1/C2 | Critical user journeys pass across the compatibility matrix |
 
-### 11.1. JUnit kiểm tra client tolerant
+### 11.1. JUnit Verification of a Tolerant Client
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonMappingException;
@@ -604,30 +604,30 @@ class OrderJsonTest {
 }
 ~~~
 
-Đây là unit test minh họa dựa trên các lớp ở mục 5; cần đúng phiên bản Jackson/JUnit và build configuration của dự án. Với server, dùng MockMvc gửi `POST` có field lạ và xác nhận `400`, đồng thời kiểm tra database **không tạo đơn**. Consumer-driven contract tests nên chạy trên phiên bản SDK/ứng dụng còn được hỗ trợ; chỉ test OpenAPI schema phía producer không chứng minh client thực tế dùng được.
+These are illustrative unit tests based on the classes in section 5; match your project's Jackson/JUnit versions and build configuration. On the server side, use MockMvc to send a `POST` with an unknown field, assert `400`, and verify the database **did not create an order**. Consumer-driven contract tests should run against supported SDK/app versions; testing OpenAPI schemas solely on the producer side does not prove real clients work.
 
-### 11.2. Quan sát khi triển khai
+### 11.2. Deployment Observability
 
-Theo dõi `response_deserialization_errors`, tỷ lệ client báo unknown status, tỷ lệ bỏ hành động vì unsupported state, kết quả tạo đơn thất bại do unknown input và phân bố client version. Ghi metric theo **nhóm status/version**, không log nguyên payload chứa PII hoặc đưa ID đơn/user vào metric có cardinality cao.
+Monitor `response_deserialization_errors`, rate of clients reporting unknown statuses, rate of withheld actions due to unsupported states, order creation failures caused by unknown input, and client version distribution. Tag metrics by **status/version group**—do not log raw payloads containing PII or put high-cardinality order/user IDs into metrics.
 
-## 12. Bài thực hành: thêm trạng thái rà soát vào API đơn hàng
+## 12. Exercise: Adding a Review State to the Orders API
 
-**Đề bài:** API đang trả `status=PAID` và bốn field cố định. Nhóm backend muốn thêm `riskReviewAt` tùy chọn và trạng thái mới `AWAITING_VERIFICATION`. Đã có web client mới, mobile client cũ dùng Java/Jackson strict, một đối tác dùng OpenAPI generator sinh enum đóng. Một số trạng thái cho phép thanh toán/hủy, còn trạng thái rà soát **không được thực hiện hai hành động đó**.
+**Prompt:** An API currently returns `status=PAID` and four fixed fields. The backend team wants to add an optional `riskReviewAt` field and a new status `AWAITING_VERIFICATION`. There is a new web client, an old mobile client using strict Java/Jackson, and a partner using an OpenAPI generator producing closed enums. Certain statuses allow payment/cancellation, whereas the review status **must prohibit both actions**.
 
-Hãy thực hiện:
+Tasks:
 
-1. Phân loại từng thay đổi theo chiều tương thích: field response mới, enum response mới, field request mới bắt buộc (giả định).
-2. Viết JSON cũ/mới, phân biệt `riskReviewAt` vắng, null và có timestamp.
-3. Sửa DTO/parser của mobile để bỏ qua field mới nhưng giữ ràng buộc field cũ, xử lý unknown status fail-closed.
-4. Viết OpenAPI mô tả response mở rộng; giải thích `enum` chuẩn khác `x-extensible-enum`.
-5. Tạo request DTO Spring không nhận `riskReviewAt` và `isPaid` từ client; test unknown input.
-6. Lập kế hoạch triển khai C1/C2 và S1/S2, giải pháp nếu đối tác không thể cập nhật enum đóng.
-7. Thiết kế ít nhất tám test (parser, schema, action, authorization, rollback và ETag).
+1. Classify each change by compatibility direction: new response field, new response enum, hypothetical new required request field.
+2. Write old/new JSON distinguishing `riskReviewAt` as absent, null, and timestamped.
+3. Update the mobile DTO/parser to ignore the new field while keeping constraints on old fields and handling unknown statuses fail-closed.
+4. Author OpenAPI describing an extensible response; explain how standard `enum` differs from `x-extensible-enum`.
+5. Create a Spring request DTO that rejects `riskReviewAt` and `isPaid` from clients; test unknown inputs.
+6. Plan a C1/C2 and S1/S2 rollout, plus a solution if the partner cannot update its closed enum.
+7. Design at least eight tests covering parsers, schemas, actions, authorization, rollback, and ETag.
 
-**Gợi ý đáp án:** thêm `riskReviewAt` thường có thể tương thích nếu chỉ là output tùy chọn và không lộ thông tin nhạy cảm. `AWAITING_VERIFICATION` có thể phá client enum đóng; không thể tuyên bố hoàn toàn tương thích nếu chưa kiểm chứng. Client fallback `UNKNOWN` nên hiển thị thông tin an toàn và chặn action; server vẫn kiểm tra trạng thái thực. Nếu đối tác không hiểu giá trị mới và cần quyết định nghiệp vụ, hãy phân tách capability/contract hoặc kế hoạch nâng cấp, **không ngụy trang** trạng thái thành `PAID`.
+**Suggested answers:** adding `riskReviewAt` is usually compatible if it is optional output-only and leaks no sensitive data. `AWAITING_VERIFICATION` can break closed-enum clients; full compatibility cannot be claimed without verification. Clients falling back to `UNKNOWN` should render safe info and block actions; the server still verifies real state. If a partner cannot understand the new value and needs business decisions, split capability/contract or plan an upgrade—**do not disguise** the state as `PAID`.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Thêm một property JSON thường dễ hơn thay đổi hoặc mở rộng **enum điều khiển hành vi**, nhưng cả hai đều có thể gây breaking change đối với client giải mã nghiêm ngặt. Thiết kế bền vững cần **response reader linh hoạt trong phạm vi đã công bố**, **request allowlist chặt chẽ**, fallback enum an toàn, hợp đồng OpenAPI đúng kỳ vọng và kiểm thử trên các client thực tế.
+Adding a JSON property is generally easier than altering or extending **behavior-driving enums**, yet both can become breaking changes for strictly decoding clients. Sustainable design requires **flexible response readers within published bounds**, **strict request allowlists**, safe enum fallbacks, OpenAPI contracts matching actual expectations, and testing against real clients.
 
-Khả năng tương thích không chỉ là JSON parse thành công: một client phải tiếp tục **hiểu đúng ý nghĩa và không thực hiện hành động nguy hiểm** khi dữ liệu mới xuất hiện. Nếu điều đó không thể bảo đảm, hãy thay đổi contract/version hoặc cơ chế thương lượng năng lực thay vì âm thầm phát dữ liệu mà client cũ không thể xử lý.
+Compatibility is not just successful JSON parsing: a client must continue to **understand meaning accurately and avoid dangerous actions** when new data arrives. Whenever that guarantee cannot be upheld, change the contract/version or use capability negotiation rather than silently emitting data old clients cannot safely process.

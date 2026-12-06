@@ -1,40 +1,40 @@
-# Xử lý phần tử thiếu, nhiều kết quả và chuyển kiểu giá trị XPath
+# Handling Missing Elements, Multiple Results, and XPath Type Conversions
 
-## 1. Vì sao xử lý XPath phải bắt đầu từ «số lượng kết quả»?
+## 1. Why Must XPath Handling Start with "Result Cardinality"?
 
-Trong **Spring Web Services (Spring-WS)** theo hướng **contract-first**, XSD/WSDL quy định rõ SOAP Body được phép chứa những phần tử nào, phần tử nào bắt buộc, được lặp bao nhiêu lần và sử dụng kiểu dữ liệu gì. JAXB là lựa chọn phổ biến để ánh xạ XML sang Java object, nhưng có những trường hợp ứng dụng cần **đọc XML trực tiếp** qua DOM/XPath: kiểm tra một node trong SOAP Header, xử lý payload của đối tác cũ, trích xuất vài trường dữ liệu, hoặc kiểm tra thông điệp trước khi chuyển cho bộ xử lý khác.
+In **contract-first** **Spring Web Services (Spring-WS)**, the XSD/WSDL strictly specifies which elements a SOAP Body may contain, which are required, how many times they may repeat, and what data types they use. JAXB is the common choice for mapping XML to Java objects, yet some cases require **reading XML directly** via DOM/XPath: inspecting a node in a SOAP Header, handling a legacy partner payload, extracting a handful of fields, or inspecting a message before forwarding it to another processor.
 
-XPath giúp chọn node rất nhanh, song một câu lệnh tưởng đơn giản như:
+XPath selects nodes concisely, yet an apparently simple statement like:
 
 ```java
 String status = xpath.evaluate("./ord:status", orderElement);
 ```
 
-có thể che giấu ba trường hợp khác nhau: *không có element*, *có element rỗng*, và *có nhiều element nhưng đang lấy giá trị của một element*. Khi chuyển sang `double` hoặc `boolean`, việc tự động ép kiểu theo XPath 1.0 còn dễ tạo ra lỗi nghiệp vụ.
+can mask three distinct cases: *missing element*, *empty element*, and *multiple elements where only one is being read*. When converting to `double` or `boolean`, XPath 1.0's automatic coercion can easily introduce business bugs.
 
-Bài này tập trung xử lý ba câu hỏi:
+This lesson addresses three questions:
 
-1. **Thiếu phần tử:** làm sao phân biệt vắng mặt, chuỗi rỗng, khoảng trắng và `xsi:nil="true"`?
-2. **Nhiều kết quả:** khi nào dùng `NodeList`, kiểm tra cardinality, giữ thứ tự và tránh chỉ đọc phần tử đầu?
-3. **Chuyển kiểu:** giá trị `String`, `Double`, `Boolean` của XPath khác gì các kiểu XSD như `xs:decimal`, `xs:boolean`, `xs:date` và kiểu Java `BigDecimal`?
+1. **Missing elements:** how do we distinguish absent, empty string, whitespace, and `xsi:nil="true"`?
+2. **Multiple results:** when should we use `NodeList`, check cardinality, preserve order, and avoid reading only the first element?
+3. **Type conversion:** how do XPath's `String`, `Double`, and `Boolean` values differ from XSD types such as `xs:decimal`, `xs:boolean`, `xs:date`, and Java's `BigDecimal`?
 
-Nội dung áp dụng cho Java JAXP XPath, DOM và Spring-WS `@XPathParam`. Bài cũng kết nối đến XSD validation, SOAP Fault, XML security và kiểm thử liên thông, vì xử lý XML đúng về mặt cú pháp chưa chắc đã đúng hợp đồng doanh nghiệp.
+The material applies to Java JAXP XPath, DOM, and Spring-WS `@XPathParam`. It also connects to XSD validation, SOAP Faults, XML security, and interoperability testing, because syntactically valid XML is not automatically contract-compliant.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Cấu hình XPath có namespace đúng, dùng biểu thức tương đối/đường dẫn tuyệt đối hợp lý.
-- Lấy `NODE` khi chỉ mong đợi một node, `NODESET` khi có thể có nhiều node.
-- Phân biệt **absent / nil / empty / text** mà không làm mất thông tin.
-- Chuyển kiểu tiền tệ và số lượng an toàn; phát hiện kết quả `NaN` và bool chuyển sai.
-- Viết một bộ đọc XML phòng thủ, giới hạn tài nguyên và kiểm chứng bằng schema.
-- Dùng `@XPathParam` khi phù hợp, nhưng không mặc nhiên dựa vào chuyển kiểu tự động cho dữ liệu nghiệp vụ nhạy cảm.
-- Xây ma trận test bao phủ 0/1/N kết quả, namespace, XPath injection, XXE và SOAP Fault.
+- Configure namespace-aware XPath and use relative/absolute paths appropriately.
+- Request `NODE` when expecting a single node and `NODESET` when multiple nodes are possible.
+- Distinguish **absent / nil / empty / text** without losing information.
+- Safely convert monetary amounts and quantities; detect `NaN` and misconverted booleans.
+- Write a defensive XML reader with resource limits and schema validation.
+- Use `@XPathParam` where appropriate without blindly relying on automatic type conversion for sensitive business data.
+- Build a test matrix covering 0/1/N results, namespaces, XPath injection, XXE, and SOAP Faults.
 
-## 2. Dữ liệu mẫu: ba đơn hàng, ba trạng thái của `note`
+## 2. Sample Data: Three Orders, Three States of `note`
 
-Giả sử ứng dụng nhận một payload XML `SearchOrdersResponse` dưới SOAP Body:
+Suppose the application receives a `SearchOrdersResponse` XML payload inside the SOAP Body:
 
 ```xml
 <ord:SearchOrdersResponse
@@ -56,16 +56,16 @@ Giả sử ứng dụng nhận một payload XML `SearchOrdersResponse` dưới 
     <ord:id>ORD-000125</ord:id>
     <ord:amount currency="VND">100000.00</ord:amount>
     <ord:paid>1</ord:paid>
-    <!-- Không có phần tử note -->
+    <!-- No note element -->
   </ord:order>
 </ord:SearchOrdersResponse>
 ```
 
-Trong ví dụ này, `ord:order` lặp ba lần. Element `note` của đơn thứ nhất có `xsi:nil`; đơn thứ hai có `note` rỗng; đơn thứ ba hoàn toàn không có `note`. Đây là **ba trạng thái dữ liệu khác nhau** và thường cần quy tắc nghiệp vụ khác nhau.
+In this example, `ord:order` repeats three times. The first order's `note` carries `xsi:nil`; the second has an empty `note`; the third omits `note` completely. These are **three distinct data states** and often demand distinct business rules.
 
-### 2.1. Mô tả XSD tương ứng
+### 2.1. Corresponding XSD Definition
 
-Một phần schema theo XML Schema 1.0 có thể viết:
+An excerpt of the XML Schema 1.0 contract could be written as:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -110,97 +110,97 @@ Một phần schema theo XML Schema 1.0 có thể viết:
 </xs:schema>
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-| Khai báo | Ý nghĩa trong XML |
+| Declaration | Meaning in XML |
 |---|---|
-| `order minOccurs="0" maxOccurs="unbounded"` | Danh sách có thể rỗng hoặc chứa nhiều đơn |
-| `id`, `amount`, `paid` mặc định `minOccurs="1"` | Mỗi order phải chứa đúng một element mỗi loại |
-| `note minOccurs="0"` | Element `note` có thể không xuất hiện |
-| `note nillable="true"` | Khi có mặt, `note` có thể mang `xsi:nil="true"` |
-| `paid type="xs:boolean"` | Lexical value hợp lệ gồm `true`, `false`, `1`, `0` |
-| `amount` mở rộng `xs:decimal` | Nội dung văn bản là số thập phân, có attribute `currency` |
-| `attributeFormDefault="unqualified"` | Attribute cục bộ `currency` ở XML instance không có prefix namespace |
+| `order minOccurs="0" maxOccurs="unbounded"` | List may be empty or contain many orders |
+| `id`, `amount`, `paid` default `minOccurs="1"` | Every order must contain exactly one of each element |
+| `note minOccurs="0"` | The `note` element may be omitted |
+| `note nillable="true"` | When present, `note` may carry `xsi:nil="true"` |
+| `paid type="xs:boolean"` | Valid lexical values include `true`, `false`, `1`, `0` |
+| `amount` extends `xs:decimal` | Text content is a decimal number, with attribute `currency` |
+| `attributeFormDefault="unqualified"` | Local attribute `currency` in XML instances has no namespace prefix |
 
-**Giới hạn cố ý:** schema trên minh họa cardinality và kiểu dữ liệu, chưa giới hạn pattern của `id`, enum `currency` hay số tiền không âm. Nếu cần các ràng buộc đó, hãy bổ sung kiểu XSD và quản lý thay đổi hợp đồng; đừng tự nhận một parser Java là đã kiểm tra toàn bộ chính sách nghiệp vụ.
+**Intentional boundary:** the schema above illustrates cardinality and types; it does not yet constrain `id` patterns, `currency` enums, or non-negative amounts. When those rules are needed, add XSD facets and manage contract changes—never claim a Java parser alone enforces all business policies.
 
-## 3. Ngữ cảnh XPath và namespace: đúng node trước khi đọc giá trị
+## 3. XPath Context and Namespaces: Target the Right Node Before Reading Values
 
-XPath Java JAXP phổ biến sử dụng ngữ nghĩa **XPath 1.0**. Với XML có namespace, tên phần tử không chỉ là local name: QName của root là `{https://example.org/orders/v1}SearchOrdersResponse`.
+Standard Java JAXP XPath uses **XPath 1.0** semantics. With namespaced XML, an element's identity is not just its local name: the root QName is `{https://example.org/orders/v1}SearchOrdersResponse`.
 
-Nếu context node là **Document**, đường dẫn tuyệt đối có thể là:
+If the context node is the **Document**, an absolute path can be:
 
 ```xpath
 /ord:SearchOrdersResponse/ord:order
 ```
 
-Nếu context node là chính element `SearchOrdersResponse` được Spring-WS chuyển cho handler, đường dẫn tương đối nên là:
+If the context node is the `SearchOrdersResponse` element itself passed by Spring-WS to a handler, the relative path should be:
 
 ```xpath
 ./ord:order
 ```
 
-Nếu context node là một element `ord:order`, đường dẫn đọc mã đơn là:
+If the context node is a single `ord:order` element, the path for its order ID is:
 
 ```xpath
 ./ord:id
 ```
 
-**Đừng sử dụng tùy tiện `//ord:order`**: nó tìm descendant trong phạm vi context và có thể bắt cả các element cùng tên bên trong cấu trúc con. Trong hợp đồng có dữ liệu lồng nhau, dùng một path tương đối xác định và ngắn thường dễ kiểm soát hơn.
+**Do not casually use `//ord:order`**: it searches all descendants under the context and may match identically named elements inside nested structures. In contracts with nested data, short explicit relative paths are easier to control.
 
-### 3.1. Prefix XPath độc lập prefix trong XML
+### 3.1. XPath Prefixes Are Independent of Prefixes in the XML
 
-Một tài liệu có thể dùng `ord:order`, `o:order` hoặc default namespace mà vẫn cùng URI. Biểu thức XPath dùng `ord` được đúng khi chúng ta đăng ký:
+A document might use `ord:order`, `o:order`, or a default namespace with the same URI. An XPath expression using `ord` works as long as we register:
 
 ```text
 XPath prefix "ord" -> https://example.org/orders/v1
 ```
 
-Không cần XML source sử dụng đúng chữ `ord`. Nhưng nếu biểu thức viết `./order` **không có prefix**, nó tìm element **không namespace** trong XPath 1.0, thường không khớp dữ liệu SOAP nghiệp vụ có namespace.
+The XML source does not need to use the literal prefix `ord`. However, if you write `./order` **without a prefix**, XPath 1.0 searches for an **unnamespaced** element, which will not match namespaced business SOAP data.
 
-Attribute cục bộ `currency` ở ví dụ không mang namespace, nên dùng `@currency`. Attribute `xsi:nil` thuộc namespace XML Schema Instance, nên dùng `@xsi:nil` sau khi đăng ký prefix `xsi`.
+The local attribute `currency` in our sample has no namespace, so use `@currency`. Attribute `xsi:nil` belongs to the XML Schema Instance namespace, so use `@xsi:nil` after registering prefix `xsi`.
 
-### 3.2. Tránh `local-name()` như giải pháp mặc định
+### 3.2. Avoid `local-name()` as a Default Workaround
 
-Biểu thức:
+An expression like:
 
 ```xpath
 //*[local-name()='order']
 ```
 
-có thể khớp cả element `order` của namespace **khác**; việc mất ràng buộc namespace làm tăng nguy cơ đọc sai dữ liệu. Chỉ cân nhắc `local-name()` cho một chiến lược tương thích đã được định nghĩa, kết hợp kiểm tra namespace rõ ràng. Mặc định nên dùng QName.
+can match `order` elements from **other** namespaces; dropping the namespace constraint increases the risk of reading wrong data. Only consider `local-name()` for a defined compatibility strategy paired with explicit namespace checks. Use QNames by default.
 
-### 3.3. Vị trí `[1]` có ý nghĩa
+### 3.3. Positional `[1]` Semantics
 
-Trong XPath 1.0:
+In XPath 1.0:
 
 ```xpath
 (/ord:SearchOrdersResponse/ord:order)[1]
 ```
 
-lấy **đơn hàng đầu tiên** trong toàn bộ tập kết quả. Trong khi:
+selects **the first order** across the entire result set. Meanwhile:
 
 ```xpath
 //ord:order[1]
 ```
 
-có thể lấy **các `order` đầu tiên của nhiều parent khác nhau** vì predicate ràng buộc theo mỗi bước chọn; không phải cách viết thay thế tổng quát cho việc «lấy một kết quả đầu tiên». Nếu muốn xử lý tất cả các đơn, **không gắn `[1]`**.
+can select **the first `order` under each distinct parent** because predicates bind per step; it is not a general way to say "take the first overall match". When processing all orders, **do not attach `[1]`**.
 
-## 4. Trả về kiểu nào từ Java XPath?
+## 4. Which Return Type Should You Request from Java XPath?
 
-Java cung cấp `javax.xml.xpath.XPath`, `XPathExpression` và các kiểu trả về khai báo bởi `XPathConstants`. Dù JAXB ở Spring Boot 3 dùng `jakarta.xml.bind`, **XPath vẫn nằm trong `javax.xml.xpath` thuộc JDK**, không đổi thành `jakarta.xml.xpath`.
+Java provides `javax.xml.xpath.XPath`, `XPathExpression`, and return types declared in `XPathConstants`. Even though JAXB in Spring Boot 3 uses `jakarta.xml.bind`, **XPath remains in the JDK's `javax.xml.xpath`**, not `jakarta.xml.xpath`.
 
-| `XPathConstants` | Java object thông dụng | Dùng khi nào |
+| `XPathConstants` | Typical Java Object | When to Use |
 |---|---|---|
-| `NODE` | `org.w3c.dom.Node` hoặc `null` | Cần một node và muốn biết nó có tồn tại không |
-| `NODESET` | `org.w3c.dom.NodeList` | Có thể có 0/1/nhiều node; cần lặp hoặc kiểm tra số lượng |
-| `STRING` | `java.lang.String` | Đã xác định cardinality hoặc cần kết quả của XPath string expression |
-| `NUMBER` | `java.lang.Double` | Tính toán kiểu number() theo XPath 1.0; **không dùng trực tiếp cho tiền tệ** |
-| `BOOLEAN` | `java.lang.Boolean` | Dùng `exists-like boolean(node-set)`, điều kiện XPath hoặc so sánh rõ |
+| `NODE` | `org.w3c.dom.Node` or `null` | Need a single node and want to test whether it exists |
+| `NODESET` | `org.w3c.dom.NodeList` | 0/1/many nodes possible; need to iterate or check count |
+| `STRING` | `java.lang.String` | Cardinality already verified or evaluating an XPath string expression |
+| `NUMBER` | `java.lang.Double` | XPath 1.0 `number()` math; **never use directly for currency** |
+| `BOOLEAN` | `java.lang.Boolean` | Existence checks `boolean(node-set)`, XPath conditions, or explicit comparisons |
 
-### 4.1. Điều gì xảy ra khi kết quả rỗng?
+### 4.1. What Happens When the Result Is Empty?
 
-Giả sử trên một `ord:order` không có `note`:
+Suppose an `ord:order` has no `note`:
 
 ```java
 Node n = (Node) xpath.evaluate(
@@ -219,50 +219,50 @@ Boolean exists = (Boolean) xpath.evaluate(
     "boolean(./ord:note)", order, XPathConstants.BOOLEAN); // false
 ```
 
-Đối với `note` **có tồn tại nhưng rỗng**, `NODE` **khác null**, `NODESET` có độ dài 1, nhưng `STRING` vẫn trả `""`. Với `note xsi:nil="true"`, phần nội dung text cũng có thể là `""`. Nếu chỉ đọc `String`, cả ba có thể bị nhập nhằng.
+For a `note` that **exists yet is empty**, `NODE` is **non-null** and `NODESET` has length 1, yet `STRING` still returns `""`. For `note xsi:nil="true"`, text content may also be `""`. Reading `String` alone conflates all three.
 
-**Kết luận quan trọng:** nếu ý nghĩa nghiệp vụ phụ thuộc việc element có tồn tại hay không, lấy `NODE`/`NODESET` **trước khi** đọc string.
+**Key conclusion:** whenever business semantics depend on element presence, fetch `NODE`/`NODESET` **before** reading text.
 
-### 4.2. Chuyển kiểu nhiều kết quả sang scalar
+### 4.2. Coercing Multiple Results to a Scalar
 
-Trong XPath 1.0, khi dùng một node-set làm string, XPath lấy **string-value của node đầu tiên theo document order**. Khi chuyển một node-set thành number, giá trị string được chuyển tiếp thành số; giá trị không phải số tạo ra `NaN`.
+In XPath 1.0, converting a node-set to a string takes the **string-value of the first node in document order**. Converting a node-set to a number parses that string into a number, yielding `NaN` for non-numeric text.
 
-Ví dụ:
+Example:
 
 ```java
 String firstId = (String) xpath.evaluate(
     "./ord:order/ord:id", responseRoot, XPathConstants.STRING);
 ```
 
-Kết quả là `ORD-000123`, **không phải ba mã đơn nối lại**. Nếu đây là response tìm kiếm, đọc scalar làm mất hai đơn còn lại.
+The result is `ORD-000123`, **not all three order IDs combined**. For a search response, reading a scalar silently drops the remaining orders.
 
-**Quy tắc:** để đọc collection, dùng `NODESET`; để đọc một trường đơn trị, kiểm tra số node có đúng 1 không rồi mới lấy text.
+**Rule:** use `NODESET` for collections; for a single-valued field, verify the node count is exactly 1 before reading text.
 
-### 4.3. `BOOLEAN` không đọc nội dung lexical của phần tử
+### 4.3. `BOOLEAN` Does Not Read an Element's Lexical Boolean Content
 
-Một lỗi nguy hiểm:
+A dangerous mistake:
 
 ```java
 Boolean paid = (Boolean) xpath.evaluate(
     "boolean(./ord:paid)", order, XPathConstants.BOOLEAN);
 ```
 
-Nếu element `paid` tồn tại và text là `false`, kết quả **vẫn là `true`**. Biểu thức trên hỏi **element có tồn tại?**, không hỏi **element có chứa giá trị boolean true?**.
+If `paid` exists with text `false`, this **still returns `true`**. That expression asks **whether the element exists**, not **whether it contains boolean true**.
 
-Có thể viết XPath so sánh rõ:
+You could write an explicit XPath comparison:
 
 ```xpath
 normalize-space(./ord:paid) = 'true' or
 normalize-space(./ord:paid) = '1'
 ```
 
-Tuy nhiên, phép so sánh này trả `false` cả cho `false` hợp lệ lẫn giá trị không hợp lệ. Khi cần báo lỗi rõ, nên đọc text, kiểm tra lexical value và chuyển kiểu bằng Java như mục 8.
+However, that comparison returns `false` both for valid `false` and for invalid values. When clear error reporting is needed, read the text, validate the lexical value, and convert in Java as shown in Section 8/9.
 
-## 5. Tạo một DOM parser có namespace và chặn XXE
+## 5. Creating a Namespace-Aware DOM Parser That Blocks XXE
 
-Trong Spring-WS, SOAP message thường đã được framework phân tích thành XML trước khi đến endpoint; không phải mọi handler đều cần tự tạo DOM parser. Nhưng khi nhận XML qua file, integration adapter hoặc unit test, phải dùng parser có cấu hình an toàn.
+In Spring-WS, incoming SOAP messages are typically already parsed into XML by the framework before reaching the endpoint; not every handler needs its own DOM parser. However, when reading XML from files, integration adapters, or unit tests, use a hardened parser.
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ```java
 import java.io.InputStream;
@@ -296,21 +296,21 @@ public final class SafeXml {
 }
 ```
 
-Ví dụ chủ động **fail closed**: nếu XML parser/provider không hỗ trợ một thiết lập an toàn cần thiết, đoạn code sẽ báo lỗi cấu hình thay vì lặng lẽ chấp nhận XML không được bảo vệ. Trên các stack JDK/provider khác nhau, cần kiểm thử những features/properties thực sự hỗ trợ.
+This example **fails closed**: if an XML parser/provider does not support a required security setting, it raises a configuration error instead of silently parsing unprotected XML. Test which features/properties are actually supported on your JDK/provider stack.
 
-Phải thực hiện cả các biện pháp ngoài parser:
+Also enforce protections outside the parser:
 
-- Giới hạn kích thước SOAP/HTTP body, số element, độ sâu và thời gian xử lý tại gateway/server.
-- Không tải DTD, external entity, schema imports từ địa chỉ không tin cậy.
-- Không parse lại toàn bộ Envelope chỉ để đọc vài child elements khi Spring-WS đã cung cấp payload XML.
-- Không log raw XML chứa dữ liệu cá nhân, credential hoặc WS-Security Header.
-- Phân quyền SOAP operation và xác minh TLS/WS-Security riêng; XPath không tự bảo vệ thông điệp.
+- Cap SOAP/HTTP body size, element count, nesting depth, and processing time at the gateway/server.
+- Never fetch DTDs, external entities, or schema imports from untrusted locations.
+- Never re-parse the entire Envelope just to read a few child elements when Spring-WS already gives you the payload XML.
+- Never log raw XML containing personal data, credentials, or WS-Security headers.
+- Enforce SOAP operation authorization and TLS/WS-Security verification separately; XPath does not secure messages on its own.
 
-XML parser an toàn giúp giảm XXE, nhưng **không thay thế XSD validation** hay business validation.
+A hardened XML parser mitigates XXE, yet **does not replace XSD validation** or business validation.
 
-## 6. Đăng ký NamespaceContext cho XPath
+## 6. Registering a `NamespaceContext` for XPath
 
-JAXP không tự hiểu prefix `ord` hay `xsi` từ biểu thức nếu chưa được đăng ký. Có thể tạo một `XPath` mới cho mỗi lần xử lý request.
+JAXP does not infer prefixes like `ord` or `xsi` from the expression unless registered. You can create a fresh `XPath` per request.
 
 ```java
 import java.util.Collections;
@@ -368,20 +368,20 @@ public final class OrderXPath {
 }
 ```
 
-Code trên phù hợp Java 17+, sử dụng switch expression. Nếu dự án yêu cầu Java cũ hơn, có thể thay bằng `if/else`; ngữ nghĩa namespace không đổi.
+The code above targets Java 17+ using switch expressions. On older Java versions, replace with `if/else`; namespace semantics stay identical.
 
-Một số lưu ý:
+Key notes:
 
-- Prefix trong biểu thức là **bí danh do mã đọc XML chọn**; không cần giống prefix của XML source.
-- `XPath` là đối tượng có state (resolver/namespace context) và JDK không cam kết thread-safe/reentrant. Để dễ kiểm soát, không chia sẻ một `XPath` mutable singleton giữa nhiều request thread.
-- `XPathExpression` biên dịch sẵn có lợi cho các query cố định, nhưng phải quản lý thread-safety theo provider; không mặc nhiên coi nó an toàn để dùng chung giữa threads.
-- Với expression cố định và payload nhỏ, tạo `XPath` mỗi lần thường dễ đọc, dễ kiểm thử. Nếu tối ưu bằng caching, phải đo và có concurrency tests.
+- The prefix in the expression is **an alias chosen by the XML reader code**; it need not match the XML source prefix.
+- `XPath` is stateful (holding resolver/namespace context) and the JDK does not guarantee thread-safety/reentrancy. To stay safe, never share a mutable singleton `XPath` across request threads.
+- Pre-compiled `XPathExpression` benefits repeated fixed queries, yet thread-safety depends on the provider; never assume it is safe for cross-thread sharing by default.
+- For fixed expressions and small payloads, creating an `XPath` per call is readable and easy to test. If optimizing with caching, measure and write concurrency tests.
 
-## 7. Nhiều kết quả: dùng `NODESET` và kiểm tra cardinality
+## 7. Multiple Results: Using `NODESET` and Checking Cardinality
 
-### 7.1. Lấy danh sách tất cả các đơn
+### 7.1. Listing All Orders
 
-Giả sử `responseRoot` là `Element` chứa `SearchOrdersResponse`:
+Suppose `responseRoot` is the `Element` for `SearchOrdersResponse`:
 
 ```java
 XPath xpath = OrderXPath.create();
@@ -400,7 +400,7 @@ for (int i = 0; i < orders.getLength(); i++) {
 }
 ```
 
-Kết quả mẫu:
+Sample output:
 
 ```text
 ORD-000123
@@ -408,25 +408,25 @@ ORD-000124
 ORD-000125
 ```
 
-Không dùng `orders.item(0)` nếu hợp đồng cho phép nhiều kết quả và mục đích là xử lý tất cả. Khi `NodeList` có độ dài 0, vòng `for` không chạy; cần chủ động quyết định danh sách rỗng là một kết quả hợp lệ hay một lỗi nghiệp vụ.
+Never call `orders.item(0)` when the contract permits multiple results and your goal is processing all of them. When `NodeList` has length 0, the loop does not execute; explicitly decide whether an empty list is valid or a business error.
 
-`NodeList` của DOM **không phải `List<Node>` của Java Collections**: nó có `getLength()` và `item(i)`, không có `stream()`/`get(i)` mặc định.
+DOM's `NodeList` **is not a Java Collections `List<Node>`**: it exposes `getLength()` and `item(i)`, not `stream()` or `get(i)`.
 
-### 7.2. Ràng buộc 0, 1 hoặc N kết quả
+### 7.2. Constraining 0, 1, or N Results
 
-| Kỳ vọng theo XSD/contract | XPath result | Xử lý phù hợp |
+| XSD/Contract Expectation | XPath Result | Appropriate Handling |
 |---|---|---|
-| Chính xác 1 (`minOccurs=1`, `maxOccurs=1`) | `NODESET` có length 0 | Báo lỗi thiếu required element |
-| Chính xác 1 | `NODESET` có length 2 | Báo lỗi trùng/lặp ngoài hợp đồng |
-| 0 hoặc 1 | 0 kết quả | Trạng thái **absent**, không phải chuỗi rỗng |
-| 0 hoặc 1 | 1 kết quả | Xử lý text/nil tùy metadata |
-| 0 hoặc N (collection) | 0 kết quả | Trả collection rỗng nếu nghiệp vụ cho phép |
-| 0 hoặc N | N kết quả | Duyệt, kiểm tra từng node và giới hạn tài nguyên |
-| Ít nhất 1 | 0 kết quả | Lỗi cardinality; không silently fallback |
+| Exactly 1 (`minOccurs=1`, `maxOccurs=1`) | `NODESET` length 0 | Report missing required element |
+| Exactly 1 | `NODESET` length 2 | Report duplicate outside contract |
+| 0 or 1 | 0 matches | **Absent** state, not empty string |
+| 0 or 1 | 1 match | Process text/nil per metadata |
+| 0 or N (collection) | 0 matches | Return empty collection if permitted by business logic |
+| 0 or N | N matches | Iterate, validate each node, and enforce resource limits |
+| At least 1 | 0 matches | Cardinality error; do not silently fall back |
 
-**Đừng dùng `XPathConstants.NODE` như một cách «lấy một» khi hợp đồng yêu cầu đúng một element**: nếu tài liệu sai và có nhiều element, việc chỉ lấy node đầu có thể che mất vi phạm cardinality. Dùng `NODESET`, kiểm tra length rồi mới đọc.
+**Never use `XPathConstants.NODE` as a shortcut for "get one" when the contract requires exactly one element**: if malformed input has two elements, taking the first hides the cardinality violation. Use `NODESET`, check length, then read.
 
-### 7.3. Hàm XPath `count()`
+### 7.3. The XPath `count()` Function
 
 ```java
 Double count = (Double) xpath.evaluate(
@@ -436,46 +436,46 @@ Double count = (Double) xpath.evaluate(
 );
 ```
 
-Kết quả là `3.0` theo kiểu `Double`, không phải `int`. Để xử lý danh sách thực tế, `NodeList#getLength()` thuận tiện hơn và không cần convert từ floating point. `count()` phù hợp cho predicate hoặc thống kê nhỏ, nhưng không dùng nó thay thế việc kiểm tra giới hạn kích thước payload.
+The result is `3.0` as a `Double`, not an `int`. To iterate over results in practice, `NodeList#getLength()` is cleaner and avoids floating-point conversion. `count()` works well in predicates or small summaries, not as a substitute for payload size limits.
 
-### 7.4. Chọn theo điều kiện nhưng không bỏ quên nhiều kết quả
+### 7.4. Filtering by Condition Without Dropping Multiple Results
 
 ```xpath
 ./ord:order[ord:paid='true' or ord:paid='1']
 ```
 
-Biểu thức trả tất cả order có text `paid` đúng hai lexical value trên; dùng `NODESET` để đọc danh sách. Tuy nhiên, nếu trường có thể bị thiếu, có khoảng trắng hoặc sai schema, nên validate cấu trúc/lexical value trước. Một XPath predicate chỉ lọc kết quả; **nó không báo các phần tử khác có dữ liệu lỗi**.
+This returns all orders whose `paid` text matches either lexical value; read them with `NODESET`. However, if the field could be missing, padded with whitespace, or schema-invalid, validate structure/lexical form first. An XPath predicate only filters matches; **it does not flag other elements with invalid data**.
 
-### 7.5. Chọn giá trị theo index có chủ đích
+### 7.5. Selecting by Explicit Index
 
 ```xpath
 ./ord:order[position() = 2]
 ```
 
-XPath position là **1-based**, còn `NodeList#item(i)` là **0-based**. Chỉ dùng index khi hợp đồng và nghiệp vụ thực sự có thứ tự; đừng dùng «đơn đầu tiên» thay cho một khóa tra cứu ổn định.
+XPath positions are **1-based**, whereas `NodeList#item(i)` is **0-based**. Only index by position when the contract and domain define ordering; never use "first order" in place of a stable lookup key.
 
-## 8. Thiếu, rỗng, nil, whitespace: bốn trạng thái cần tách
+## 8. Absent, Empty, Nil, Whitespace: Four Distinct States
 
-Một optional element có thể có những tình huống sau:
+An optional element can appear in the following states:
 
-| XML | Có node? | Text | `xsi:nil` | Ý nghĩa nên xử lý |
+| XML | Node Present? | Text | `xsi:nil` | Recommended Interpretation |
 |---|---|---|---|---|
-| Không có `note` | Không | Không áp dụng | Không | **ABSENT** |
-| `<ord:note/>` | Có | `""` | Không | **EMPTY** |
-| `<ord:note> </ord:note>` | Có | Một dấu cách | Không | **TEXT/WHITESPACE**, tùy chính sách |
-| `<ord:note xsi:nil="true"/>` | Có | Thường rỗng | True | **NIL** |
-| `<ord:note>Giao buổi chiều</ord:note>` | Có | Nội dung text | Không | **VALUE** |
+| No `note` | No | N/A | No | **ABSENT** |
+| `<ord:note/>` | Yes | `""` | No | **EMPTY** |
+| `<ord:note> </ord:note>` | Yes | Single space | No | **TEXT/WHITESPACE**, per policy |
+| `<ord:note xsi:nil="true"/>` | Yes | Usually empty | True | **NIL** |
+| `<ord:note>Afternoon delivery</ord:note>` | Yes | Text content | No | **VALUE** |
 
-Một schema có `minOccurs="0" nillable="true"` cho phép vừa **vắng mặt**, vừa **nil**; nó không nói hai trường hợp có cùng ý nghĩa nghiệp vụ. `xsi:nil="true"` chỉ hợp lệ nếu element được khai báo `nillable="true"` và đáp ứng các ràng buộc XSD khác.
+A schema declaring `minOccurs="0" nillable="true"` allows both **absent** and **nil**; it does not say they mean the same thing in business logic. `xsi:nil="true"` is valid only if the element is declared `nillable="true"` and satisfies other XSD constraints.
 
-### 8.1. Đừng đọc optional element bằng `STRING` trước
+### 8.1. Do Not Read an Optional Element as `STRING` First
 
 ```java
-// Không đủ nếu cần phân biệt absent và empty:
+// Insufficient when distinguishing absent from empty:
 String note = xpath.evaluate("./ord:note", order);
 ```
 
-Nếu `note` vắng mặt, `note` rỗng hoặc `note` nil, cách đọc trên thường cho kết quả `""`. Thay vào đó:
+Whether `note` is absent, empty, or nil, that expression returns `""`. Instead:
 
 ```java
 NodeList found = (NodeList) xpath.evaluate(
@@ -487,11 +487,11 @@ if (found.getLength() == 0) {
     throw new IllegalArgumentException("Duplicate note elements");
 } else {
     Element noteElement = (Element) found.item(0);
-    // Kiểm tra xsi:nil trước khi đọc text.
+    // Check xsi:nil before reading text.
 }
 ```
 
-### 8.2. Kiểm tra `xsi:nil` theo namespace
+### 8.2. Checking `xsi:nil` by Namespace
 
 ```java
 String nil = noteElement.getAttributeNS(
@@ -500,31 +500,31 @@ String nil = noteElement.getAttributeNS(
 boolean isNil = "true".equals(nil) || "1".equals(nil);
 ```
 
-Trong XML Schema, kiểu lexical boolean có `true`, `false`, `1` và `0`. Với `xsi:nil`, `true` và `1` biểu diễn nil; `false` và `0` nghĩa không nil. Nếu attribute có giá trị khác, phải **báo lỗi XML không hợp lệ** theo schema, thay vì silently coi là false.
+In XML Schema, lexical booleans are `true`, `false`, `1`, and `0`. For `xsi:nil`, `true` and `1` mean nil; `false` and `0` mean non-nil. If the attribute carries any other value, **reject it as schema-invalid XML** instead of silently treating it as false.
 
-`getAttributeNS(...)` trả chuỗi rỗng khi không có attribute; nếu cần phân biệt «attribute vắng mặt» và «attribute hiện diện nhưng rỗng», dùng `hasAttributeNS(...)`.
+`getAttributeNS(...)` returns an empty string when the attribute is absent; if you need to distinguish "attribute absent" from "attribute present with empty string", use `hasAttributeNS(...)`.
 
-### 8.3. Có nên `trim()` dữ liệu?
+### 8.3. Should You `trim()` Data?
 
-Không tự động trim mọi `xs:string`: whitespace có thể mang ý nghĩa. Với `xs:token`, XML Schema chuẩn hóa whitespace theo quy tắc `collapse`, nhưng xử lý Java trực tiếp chưa chắc áp dụng đúng như schema-aware validation.
+Do not automatically trim every `xs:string`: whitespace may be meaningful. For `xs:token`, XML Schema normalizes whitespace using `collapse`, yet direct Java reading will not match schema-aware normalization automatically.
 
-Nên:
- 
-1. Giữ nguyên text khi đọc nếu hợp đồng không nói phải chuẩn hóa.
-2. Dùng quy tắc cụ thể cho từng kiểu: mã định danh có thể từ chối whitespace, số có thể trim lexical input trong xử lý nội bộ.
-3. Phân biệt **empty** (độ dài 0) với **blank** (toàn whitespace) nếu nghiệp vụ cần.
-4. Dùng schema validation để xác minh lexical value hợp đồng, không áp dụng normalization tùy ý để che lỗi.
+Best practices:
 
-## 9. Chuyển kiểu XPath: số, boolean, ngày và enum
+1. Preserve raw text when reading unless the contract requires normalization.
+2. Apply type-specific rules: IDs might reject whitespace, while numbers might trim lexical input internally.
+3. Distinguish **empty** (length 0) from **blank** (whitespace-only) when required by domain rules.
+4. Rely on schema validation to verify contract lexical values rather than applying ad-hoc normalization that hides bugs.
 
-### 9.1. `NUMBER` là `Double`, không phải `BigDecimal`
+## 9. XPath Type Conversions: Numbers, Booleans, Dates, and Enums
+
+### 9.1. `NUMBER` Is `Double`, Not `BigDecimal`
 
 ```java
 Double amount = (Double) xpath.evaluate(
     "./ord:amount", order, XPathConstants.NUMBER);
 ```
 
-Kết quả là `Double`, dễ gặp vấn đề biểu diễn dấu phẩy động và precision. Đối với tiền tệ, **đọc text từ element đã xác nhận tồn tại rồi dùng `BigDecimal`**:
+This returns a `Double`, prone to floating-point representation and precision errors. For money, **read the text from a verified element and parse with `BigDecimal`**:
 
 ```java
 Element amountElement = requiredElement(
@@ -543,18 +543,18 @@ try {
 }
 ```
 
-`requiredElement(...)` là helper sẽ được định nghĩa trong mục 10. Dùng `BigDecimal` giữ độ chính xác thập phân, nhưng **chưa thay thế XSD validation**: Java BigDecimal có thể chấp nhận một số dạng lexical mà `xs:decimal` không cho phép, hoặc chưa kiểm tra facets như `totalDigits`/`fractionDigits`/`minInclusive`.
+`requiredElement(...)` is the helper defined in Section 10. Using `BigDecimal` preserves decimal precision, yet **does not replace XSD validation**: Java's `BigDecimal` accepts some lexical forms disallowed by `xs:decimal` and does not enforce facets like `totalDigits`/`fractionDigits`/`minInclusive`.
 
-Nếu giá trị số được dùng trong nghiệp vụ thanh toán, nên:
+When numeric values drive payment logic:
 
-- Xác minh lexical format theo XSD trước.
-- Dùng `BigDecimal`, giữ precision/scale và chính sách rounding rõ ràng.
-- Kiểm tra currency, giới hạn số tiền và quy tắc nghiệp vụ.
-- Không dùng `Double.parseDouble` hoặc `(double)` rồi chuyển ngược sang `BigDecimal` để mong lấy lại giá trị chính xác.
+- Validate lexical format against XSD first.
+- Use `BigDecimal` with explicit precision/scale and rounding policy.
+- Validate currency, amount bounds, and business rules.
+- Never parse with `Double.parseDouble` or `(double)` and convert back to `BigDecimal` expecting exact precision.
 
-### 9.2. `NaN` không phải «giá trị thiếu» an toàn
+### 9.2. `NaN` Is Not a Safe "Missing Value"
 
-Khi dùng XPath `number()` với text không phải số hoặc một node-set rỗng, XPath 1.0 có thể cho `NaN` (*Not a Number*). Trong Java:
+When XPath `number()` receives non-numeric text or an empty node-set, XPath 1.0 returns `NaN` (*Not a Number*). In Java:
 
 ```java
 Double n = (Double) xpath.evaluate(
@@ -566,13 +566,13 @@ if (n.isNaN() || n.isInfinite()) {
 }
 ```
 
-**Không** biến `NaN` thành 0 rồi tiếp tục thanh toán hoặc tổng hợp số tiền. Cũng không coi `Double.NaN` là một null sentinel phù hợp với domain. Cần biết element thiếu hay lexical sai trước khi chuyển số.
+**Never** turn `NaN` into 0 and continue processing payments or totals. Nor should `Double.NaN` serve as a domain null sentinel. Distinguish missing elements from invalid lexical values before numeric conversion.
 
-### 9.3. Boolean theo `xs:boolean`
+### 9.3. Booleans According to `xs:boolean`
 
-XML Schema boolean cho phép `true`, `false`, `1`, `0`. Java `Boolean.parseBoolean("1")` trả `false`, vì thế **không tương đương** với bộ chuyển đổi `xs:boolean`.
+XML Schema booleans allow `true`, `false`, `1`, and `0`. Java's `Boolean.parseBoolean("1")` returns `false`, so it is **not equivalent** to an `xs:boolean` parser.
 
-Dùng helper rõ ràng:
+Use an explicit helper:
 
 ```java
 static boolean parseXsBoolean(String text) {
@@ -585,11 +585,11 @@ static boolean parseXsBoolean(String text) {
 }
 ```
 
-Ví dụ trả `true` cho `1` và `false` cho `0`; giá trị `yes`, `Y` hay `TRUE` bị từ chối thay vì đoán. Nếu schema quy định giá trị bắt buộc, thiếu `paid` phải được kiểm tra **trước** khi gọi helper.
+This returns `true` for `1` and `false` for `0`; values like `yes`, `Y`, or `TRUE` are rejected rather than guessed. If the schema requires the element, verify `paid` is present **before** calling the helper.
 
-### 9.4. Số nguyên và giới hạn kiểu
+### 9.4. Integers and Type Bounds
 
-XPath `NUMBER` trả `Double`, không phải `Integer`/`Long`. Nếu quantity được định nghĩa là `xs:positiveInteger`, đọc text, kiểm tra XSD trước rồi chuyển bằng:
+XPath `NUMBER` returns `Double`, not `Integer`/`Long`. If quantity is `xs:positiveInteger`, read text, validate against XSD first, then convert with:
 
 ```java
 BigInteger quantity = new BigInteger(rawQuantity.trim());
@@ -598,18 +598,18 @@ if (quantity.signum() <= 0) {
 }
 ```
 
-Sau đó chỉ dùng `quantity.intValueExact()` khi nghiệp vụ cần `int` và biết chắc giá trị nằm trong giới hạn; `intValue()` có thể làm mất dữ liệu nếu quá lớn.
+Only call `quantity.intValueExact()` when business logic needs an `int` and the value is guaranteed in range; `intValue()` silently truncates overflow.
 
-### 9.5. Date, dateTime và timezone
+### 9.5. Date, DateTime, and Timezone
 
-Nếu XML có:
+If the XML has:
 
 ```xml
 <ord:createdDate xmlns:ord="https://example.org/orders/v1">2026-11-27</ord:createdDate>
 <ord:createdAt xmlns:ord="https://example.org/orders/v1">2026-11-27T09:30:00Z</ord:createdAt>
 ```
 
-có thể dùng:
+you can parse:
 
 ```java
 LocalDate date = LocalDate.parse(createdDateText);
@@ -617,32 +617,32 @@ OffsetDateTime timestamp =
     OffsetDateTime.parse(createdAtText);
 ```
 
-Đây là cách phù hợp khi **hợp đồng yêu cầu ISO date và dateTime có offset**. XML Schema `xs:dateTime` có những trường hợp timezone được bỏ qua hoặc lexical/canonical forms khác; không giả định `OffsetDateTime.parse` bao phủ mọi giá trị XSD hợp lệ. Nếu hợp đồng cần đầy đủ ngữ nghĩa XML Schema, dùng JAXB/`XMLGregorianCalendar` hoặc parser chuyên biệt và quy định rõ chính sách timezone.
+This works when **the contract requires ISO dates and offset dateTimes**. XML Schema `xs:dateTime` permits omitted timezones and additional lexical forms; never assume `OffsetDateTime.parse` covers all valid XSD values. If full XML Schema semantics are required, use JAXB/`XMLGregorianCalendar` or a specialized parser with a clear timezone policy.
 
-Không dùng `new Date(string)` hoặc default system timezone để suy đoán thời điểm phát sinh đơn hàng. Timezone phải được công bố và kiểm thử.
+Never use `new Date(string)` or the system default timezone to guess when an order occurred. Timezones must be explicitly specified and tested.
 
-### 9.6. Enum và mã nghiệp vụ
+### 9.6. Enums and Business Codes
 
-Nếu status là một enum, đọc `String` rồi kiểm tra thuộc danh sách được chấp thuận:
+If status is an enum, read `String` and check against the approved values:
 
 ```java
 String status = requiredElement(
     xpath, order, "./ord:status").getTextContent();
 
 switch (status) {
-    case "NEW", "CONFIRMED", "CANCELLED" -> { /* hợp lệ */ }
+    case "NEW", "CONFIRMED", "CANCELLED" -> { /* valid */ }
     default -> throw new IllegalArgumentException(
         "Unsupported order status");
 }
 ```
 
-Ví dụ giả định XSD hợp đồng đã công bố ba giá trị. Không đưa giá trị mới vào Java enum rồi cho phép SOAP response trả nó trước khi đánh giá tương thích với client đã sinh enum từ WSDL/XSD cũ.
+This assumes the contract XSD declares those three values. Never add a new enum value in Java and emit it in SOAP responses before checking compatibility with clients generated from the older WSDL/XSD.
 
-## 10. Bộ đọc DOM/XPath mẫu: xử lý đủ 0/1/N và bốn trạng thái note
+## 10. Sample DOM/XPath Reader: Handling 0/1/N and Four Note States
 
-Dưới đây là ví dụ Java 17+ **tự chứa ở mức lớp xử lý DOM**. Input là element `SearchOrdersResponse` đã được parse an toàn và nên được XSD validate. Bộ đọc chủ động kiểm tra cardinality, kiểu số/boolean và metadata `xsi:nil`. Có thể dùng trong SOAP client nhận `DOMSource` hoặc trong endpoint đọc XML trực tiếp.
+Below is a Java 17+ example **self-contained at the DOM-reader level**. Input is a safely parsed (and preferably XSD-validated) `SearchOrdersResponse` element. The reader actively validates cardinality, numeric/boolean types, and `xsi:nil` metadata. It can be used in a SOAP client receiving `DOMSource` or an endpoint reading XML directly.
 
-### 10.1. Class minh họa
+### 10.1. Illustrative Class
 
 ```java
 import java.math.BigDecimal;
@@ -786,21 +786,21 @@ public final class OrderXmlReader {
 }
 ```
 
-### 10.2. Ý nghĩa các quyết định trong bộ đọc
+### 10.2. Rationale Behind Decisions in the Reader
 
-- `read(...)` xác minh **root QName** trước khi chọn các `order`. Nếu parser hoặc endpoint gửi nhầm XML ở namespace khác, kết quả không được chấp nhận.
-- `NodeList list` cho phép kết quả rỗng hoặc nhiều order, khớp XSD `minOccurs="0" maxOccurs="unbounded"`.
-- `requiredElement` dùng `NODESET` và yêu cầu đúng **1** element; không lấy node đầu nếu hợp đồng bị vi phạm.
-- `currency` được đọc như **attribute không namespace**; `hasAttribute` phân biệt thiếu với giá trị rỗng.
-- `amount` dùng `BigDecimal`, tránh mất precision khi xử lý tiền.
-- `paid` chấp nhận đủ bốn lexical value của `xs:boolean`.
-- `readNote` trả `ABSENT`, `NIL`, `EMPTY` hoặc `VALUE`, không ép tất cả thành `null`.
-- Text chỉ có khoảng trắng được xem là `VALUE` trong ví dụ; nếu nghiệp vụ muốn coi là blank, thêm trạng thái hoặc validation rõ ràng.
-- `List.copyOf(rows)` trả kết quả không sửa đổi được theo Java Collections.
+- `read(...)` verifies the **root QName** before selecting `order` nodes. If a parser or endpoint sends XML from another namespace by mistake, it is rejected.
+- `NodeList list` allows an empty list or many orders, matching XSD `minOccurs="0" maxOccurs="unbounded"`.
+- `requiredElement` uses `NODESET` and enforces **exactly 1** element, rather than silently grabbing the first node when the contract is violated.
+- `currency` is read as an **unnamespaced attribute**; `hasAttribute` distinguishes absent from empty.
+- `amount` uses `BigDecimal`, preventing precision loss on currency.
+- `paid` accepts all four lexical values of `xs:boolean`.
+- `readNote` returns `ABSENT`, `NIL`, `EMPTY`, or `VALUE` rather than collapsing them all to `null`.
+- Whitespace-only text is treated as `VALUE` here; if business logic treats blank specially, add an explicit state or validation check.
+- `List.copyOf(rows)` returns an unmodifiable Java collection.
 
-**Giới hạn của code mẫu:** việc `xsi:nil="true"` chỉ hợp lệ khi element không mang nội dung theo XSD phải được kiểm tra bởi schema validator. Bộ đọc này không tự xác minh `amount` có thỏa `fractionDigits`, `id` có khớp pattern hay `currency` có trong enum hợp đồng. Trước khi xử lý XML không tin cậy, cần **XSD validation**, giới hạn kích thước và lỗi hiển thị an toàn. Nếu muốn tự kiểm tra mọi ràng buộc bằng Java, bạn đang lặp lại công việc của schema validator và dễ bỏ sót rule.
+**Sample code limitations:** checking that `xsi:nil="true"` carries no child content per XSD must be enforced by a schema validator. This reader does not automatically verify `amount` `fractionDigits`, `id` regex patterns, or `currency` enums. Before trusting incoming XML, apply **XSD validation**, size limits, and safe error reporting. Trying to reimplement every schema constraint in Java duplicates the schema validator and risks missing rules.
 
-### 10.3. Cách gọi với Document đã parse an toàn
+### 10.3. Calling with a Safely Parsed Document
 
 ```java
 Document xml = SafeXml.parse(inputStream);
@@ -812,13 +812,13 @@ for (OrderXmlReader.OrderRow order : orders) {
 }
 ```
 
-Cần đặt các class helper vào package phù hợp, bổ sung imports `org.w3c.dom.Document`, `java.io.InputStream`, `java.util.List` và đảm bảo XSD validation trước khi tin dữ liệu. Ví dụ không bao gồm cơ chế tạo `inputStream` từ request HTTP và không tạo một dự án Spring Boot hoàn chỉnh.
+Place the helper classes in appropriate packages, add imports for `org.w3c.dom.Document`, `java.io.InputStream`, and `java.util.List`, and ensure XSD validation before trusting data. The snippet omits obtaining `inputStream` from an HTTP request and is not a full Spring Boot project.
 
-## 11. `@XPathParam` của Spring-WS: tiện lợi nhưng cần hiểu chuyển kiểu
+## 11. Spring-WS `@XPathParam`: Convenient, Yet Watch Type Coercion
 
-Spring-WS hỗ trợ `@XPathParam` để binding kết quả XPath vào tham số của method `@Endpoint`. Annotation `@Namespace` khai báo prefix được sử dụng trong biểu thức XPath.
+Spring-WS supports `@XPathParam` to bind XPath evaluation results to `@Endpoint` method parameters. The `@Namespace` annotation declares prefixes used in XPath expressions.
 
-Ví dụ **minh họa một SOAP operation one-way** (WSDL phải thực sự công bố operation tương ứng):
+Example **illustrating a one-way SOAP operation** (the WSDL must actually declare a one-way operation):
 
 ```java
 import org.w3c.dom.NodeList;
@@ -840,8 +840,8 @@ public class BatchOrdersEndpoint {
         @XPathParam("count(/ord:BatchOrdersRequest/ord:order)")
         double count) {
 
-        // Chuyển NodeList thành domain objects và xác minh
-        // count/cardinality theo XSD trước khi thực hiện nghiệp vụ.
+        // Map NodeList to domain objects and verify
+        // count/cardinality per XSD before business execution.
         if (orderNodes.getLength() != count) {
             throw new IllegalArgumentException(
                 "Inconsistent order count");
@@ -850,57 +850,57 @@ public class BatchOrdersEndpoint {
 }
 ```
 
-Đoạn trên chỉ minh họa injection XPath; một endpoint thực tế cần service xử lý, fault mapping và có thể có response tùy hợp đồng. Không dùng `void` cho operation đã công bố SOAP response nghiệp vụ.
+This snippet only illustrates XPath parameter injection; a real endpoint requires a business service, fault mapping, and likely a response per contract. Never use `void` for a SOAP operation whose WSDL declares a business response.
 
-Các kiểu kết quả cốt lõi mà `@XPathParam` hỗ trợ gồm `boolean/Boolean`, `double/Double`, `String`, `Node`, `NodeList`; Spring-WS cũng có thể chuyển đổi thêm type từ chuỗi qua `ConversionService` khi được cấu hình. **Không mặc định** annotation sẽ phân biệt missing/nil/empty hoặc chuyển chính xác mọi `xs:decimal` sang `BigDecimal` trong mọi cấu hình.
+Core parameter types supported by `@XPathParam` include `boolean/Boolean`, `double/Double`, `String`, `Node`, and `NodeList`; Spring-WS can also convert additional types from strings via `ConversionService` when configured. **Do not assume** the annotation automatically distinguishes missing/nil/empty or safely converts every `xs:decimal` to `BigDecimal` in all setups.
 
-### 11.1. Chọn giữa `@XPathParam` và `@RequestPayload Element`
+### 11.1. Choosing Between `@XPathParam` and `@RequestPayload Element`
 
-| Nhu cầu | Lựa chọn hợp lý |
+| Need | Reasonable Choice |
 |---|---|
-| Lấy một XPath boolean/count/node đơn giản | `@XPathParam` khi processor hỗ trợ chữ ký |
-| Lấy NodeList lặp với vài thao tác đơn giản | `@XPathParam NodeList` hoặc đọc DOM trực tiếp |
-| Phân biệt absent, nil, empty | `@RequestPayload Element` + DOM/XPath explicit |
-| Nhiều trường cần cardinality và chuyển kiểu nghiêm | Đọc DOM có helper hoặc sinh JAXB từ XSD |
-| Cần tương thích WSDL/XSD và validation chặt | JAXB + schema validation thường dễ duy trì hơn |
-| Payload rất lớn, không phù hợp DOM | Cân nhắc StAX/streaming thay vì tạo toàn bộ cây |
+| Extract a simple XPath boolean/count/node | `@XPathParam` when processor supports the signature |
+| Iterate a `NodeList` with straightforward logic | `@XPathParam NodeList` or direct DOM reading |
+| Distinguish absent, nil, empty | `@RequestPayload Element` + explicit DOM/XPath |
+| Many fields requiring strict cardinality and conversion | DOM reader with helpers or JAXB generated from XSD |
+| Strict WSDL/XSD compliance and validation | JAXB + schema validation are usually easier to maintain |
+| Very large payloads unsuitable for DOM | Consider StAX/streaming rather than building a full tree |
 
-Một endpoint có thể nhận `@RequestPayload Element` nếu Spring-WS adapter hiện tại hỗ trợ DOM payload type:
+An endpoint can accept `@RequestPayload Element` when your Spring-WS adapter supports DOM payload types:
 
 ```java
 @PayloadRoot(
     namespace = "https://example.org/orders/v1",
     localPart = "BatchOrdersRequest")
 public void receive(@RequestPayload Element payload) {
-    // Đọc XPath tương đối từ chính payload root.
+    // Evaluate relative XPath from the payload root itself.
 }
 ```
 
-Ví dụ `void` chỉ phù hợp khi WSDL định nghĩa one-way. Nếu operation cần response, thêm `@ResponsePayload` cùng return value thuộc loại Spring-WS xử lý được theo hợp đồng. Không đăng ký hai endpoint trùng `@PayloadRoot` trong cùng context nếu chưa có chiến lược định tuyến rõ ràng.
+A `void` return only fits when the WSDL defines a one-way operation. If the operation expects a response, add `@ResponsePayload` with a Spring-WS-supported return type matching the contract. Never register two endpoints with duplicate `@PayloadRoot` in the same context without a clear routing strategy.
 
-### 11.2. Đừng nhầm ngữ cảnh XPath trong `@XPathParam`
+### 11.2. Do Not Confuse XPath Context in `@XPathParam`
 
-Ví dụ dùng đường dẫn tuyệt đối `/ord:BatchOrdersRequest/ord:order` theo mô hình payload document mà Spring-WS cung cấp cho XPath resolver. Nếu bạn tự nhận `Element payload` rồi gọi JAXP với expression tương đối `./ord:order`, phải đánh giá trên **payload element**, không áp dụng bừa đường dẫn tuyệt đối và tương đối như nhau.
+The example uses the absolute path `/ord:BatchOrdersRequest/ord:order` based on the payload document model Spring-WS passes to the XPath resolver. If instead you accept `Element payload` and call JAXP directly with relative path `./ord:order`, evaluate on the **payload element**—never mix up absolute and relative paths interchangeably.
 
-Cần kiểm thử biểu thức trên **phiên bản Spring-WS đang dùng** và xác minh QName/namespace bằng XML fixture, nhất là khi SOAP Body có nhiều element, custom payload root hoặc interceptor làm biến đổi payload.
+Test expressions on your **exact Spring-WS version** and verify QNames/namespaces with XML fixtures, especially when the SOAP Body contains multiple elements, custom payload roots, or interceptors transforming payloads.
 
-## 12. XSD validation, nghiệp vụ và SOAP Fault: ba tầng không thay thế nhau
+## 12. XSD Validation, Business Logic, and SOAP Faults: Three Non-Interchangeable Layers
 
-XPath trả kết quả là **query trên XML tree**. Nó không tự chứng minh XML hợp lệ theo hợp đồng.
+XPath returns **queries over an XML tree**. It does not prove the XML satisfies the contract.
 
-| Tầng | Kiểm tra | Không tự kiểm tra |
+| Layer | Checks | Does Not Automatically Check |
 |---|---|---|
-| XML parser | Well-formed XML, namespace, policy DTD/entity | Ràng buộc XSD đầy đủ, nghiệp vụ |
-| XPath/DOM extractor | Node nào được chọn, cardinality do code kiểm, chuyển kiểu do code kiểm | Toàn bộ XSD facets, WS-Security |
-| XSD validator | Element, namespace, order, cardinality, lexical constraints, facet | Đơn hàng có tồn tại, người gọi có quyền không |
-| Domain service | Quy tắc nghiệp vụ, tồn tại, quyền, idempotency | SOAP Envelope/security transport nếu không tích hợp rõ |
-| Spring-WS security/transport | TLS/mTLS, WS-Security, chữ ký, token, timestamp theo policy | Tính đúng nghiệp vụ của số tiền |
+| XML parser | Well-formed XML, namespaces, DTD/entity policy | Full XSD constraints, business logic |
+| XPath/DOM extractor | Which nodes match, code-checked cardinality and conversions | Full XSD facets, WS-Security |
+| XSD validator | Elements, namespaces, order, cardinality, lexical rules, facets | Whether order exists or caller is authorized |
+| Domain service | Business rules, existence, permissions, idempotency | SOAP Envelope/transport security unless integrated |
+| Spring-WS security/transport | TLS/mTLS, WS-Security, signatures, tokens, timestamps per policy | Business correctness of monetary amounts |
 
-Trong Spring-WS có `PayloadValidatingInterceptor` để validate SOAP Body đối chiếu XSD trước khi gọi endpoint, và có thể kiểm tra response theo cấu hình. Đừng chỉ dựa vào `readOrders(...)` vì XPath có thể bỏ qua các element mà code chưa hề kiểm tra.
+Spring-WS provides `PayloadValidatingInterceptor` to validate the SOAP Body against XSD before invoking the endpoint, and optionally validate responses. Do not rely solely on `readOrders(...)`, since XPath can ignore elements your code never queried.
 
-### 12.1. Schema validation JAXP độc lập
+### 12.1. Standalone JAXP Schema Validation
 
-Có thể kiểm chứng một XML payload trước khi đọc XPath:
+You can validate an XML payload before running XPath:
 
 ```java
 SchemaFactory schemaFactory = SchemaFactory.newInstance(
@@ -921,98 +921,98 @@ validator.validate(
     new DOMSource(document.getDocumentElement()));
 ```
 
-Ví dụ cần imports các class từ `javax.xml.validation`, `javax.xml.transform.dom.DOMSource`, `javax.xml.XMLConstants` và `java.io.File`. Nếu schema dùng `xs:import`/`xs:include`, phải cung cấp bộ resolver/catalog đáng tin để không cần tải nguồn tùy ý qua internet. Nếu provider không hỗ trợ thuộc tính bảo vệ, fail closed và sửa cấu hình môi trường.
+This requires imports from `javax.xml.validation`, `javax.xml.transform.dom.DOMSource`, `javax.xml.XMLConstants`, and `java.io.File`. If the schema uses `xs:import`/`xs:include`, provide a trusted resolver/catalog so it never fetches arbitrary internet URLs. If the provider does not support security properties, fail closed and fix the environment configuration.
 
-Khi validation phát hiện XML không hợp lệ, application nên phân loại lỗi đầu vào và ánh xạ sang SOAP Fault phù hợp policy. Tránh trả raw parser exception, file paths, stack traces hoặc nội dung cá nhân cho client.
+When validation rejects invalid XML, classify the input error and map it to a policy-compliant SOAP Fault. Never return raw parser exceptions, file paths, stack traces, or personal data to clients.
 
-### 12.2. Những lỗi nào nên được phản ánh thành SOAP Fault?
+### 12.2. Which Errors Should Map to Which SOAP Faults?
 
-Ví dụ:
- 
-- Payload thiếu element bắt buộc, sai `xsi:nil` hoặc sai namespace → lỗi schema/request.
-- XPath có 2 element nhưng hợp đồng yêu cầu đúng 1 → lỗi hợp đồng/request.
-- Số tiền không parse được hoặc currency không hợp lệ → schema/request hoặc business rule tùy ràng buộc.
-- Không tìm thấy đơn hàng nhưng ID hợp lệ → lỗi nghiệp vụ.
-- Runtime XPath expression bị sai vì developer viết nhầm prefix → **lỗi triển khai nội bộ**, không giả mạo thành lỗi người dùng.
-- Request thiếu WS-Security chữ ký hoặc bị từ chối TLS client certificate → xử lý theo security policy/transport, không đến nghiệp vụ.
+Examples:
 
-SOAP 1.1 và SOAP 1.2 có mô hình Fault khác nhau; mã lỗi, HTTP status và detail XML phải phù hợp binding/hợp đồng. Những xử lý đó do fault resolver/transport pipeline quản lý, không tự xuất XML lỗi bằng string concatenation.
+- Payload missing required element, invalid `xsi:nil`, or wrong namespace → schema/request error.
+- XPath finds 2 elements where contract requires exactly 1 → contract/request error.
+- Unparseable amount or invalid currency → schema/request or business rule depending on constraints.
+- Order ID valid in format yet not found → business error.
+- Runtime XPath expression fails due to developer prefix typo → **internal implementation error**, never disguised as a client error.
+- Missing WS-Security signature or rejected TLS client certificate → handled by security policy/transport before reaching business logic.
 
-## 13. Hiệu năng và bảo mật khi dùng XPath trực tiếp
+SOAP 1.1 and SOAP 1.2 use different Fault structures; fault codes, HTTP status codes, and detail XML must follow the binding/contract. Let fault resolvers and the transport pipeline handle this—never assemble error XML via string concatenation.
 
-### 13.1. DOM và NodeList tốn bộ nhớ theo kích thước XML
+## 13. Performance and Security When Using XPath Directly
 
-DOM materialize toàn bộ cây. Với SOAP response có vài chục order, điều này thường dễ sử dụng. Với hàng trăm nghìn dòng dữ liệu hoặc payload không giới hạn, dùng DOM/XPath có thể gây allocation lớn, GC pressure và latency cao.
+### 13.1. DOM and NodeList Consume Memory Proportional to XML Size
 
-Cần:
+DOM materializes the full tree. For SOAP responses with a few dozen orders, that is straightforward. For hundreds of thousands of lines or unbounded payloads, DOM/XPath causes heavy allocation, GC pressure, and high latency.
 
-- Giới hạn kích thước body và số lượng order theo hợp đồng.
-- Dùng streaming XML (StAX/SAX) khi phải xử lý tài liệu rất lớn.
-- Chỉ compile/evaluate các XPath cần thiết, tránh lặp query toàn bộ tree trong mỗi item.
-- Đưa giới hạn vào gateway/transport trước khi tạo DOM; không dựa hoàn toàn vào `NodeList#getLength()` sau khi bộ nhớ đã bị dùng.
-- Tránh `//*` hay `//ord:order` trên cây lớn nếu đường dẫn cụ thể đủ dùng.
+Guidelines:
 
-### 13.2. Không xây XPath expression bằng chuỗi không tin cậy
+- Bound body size and order counts per contract.
+- Use streaming XML (StAX/SAX) for very large documents.
+- Compile/evaluate only the XPath expressions needed; avoid rescanning the entire tree per item.
+- Enforce limits at the gateway/transport before building DOM; do not rely purely on `NodeList#getLength()` after memory is already allocated.
+- Avoid `//*` or `//ord:order` on large trees when an explicit path works.
 
-Ví dụ nguy hiểm:
+### 13.2. Never Build XPath Expressions from Untrusted Strings
+
+Dangerous example:
 
 ```java
 String expression =
     "./ord:order[ord:id='" + userSuppliedId + "']";
 ```
 
-Nếu `userSuppliedId` chứa dấu nháy hoặc XPath operators, biểu thức có thể bị thay đổi nghĩa. Đây là **XPath injection**, tương tự nguy cơ SQL injection ở tầng truy vấn.
+If `userSuppliedId` contains quotes or XPath operators, the expression's semantics can be altered. This is **XPath injection**, analogous to SQL injection.
 
-Các cách an toàn hơn:
+Safer alternatives:
 
-1. Dùng XPath cố định `./ord:order`, sau đó đọc giá trị `id` và so sánh bằng Java với input đã được kiểm tra.
-2. Nếu cần XPath động, dùng `XPathVariableResolver` cho giá trị biến, không nối chuỗi nguồn ngoài vào biểu thức; kiểm soát tên biến và namespace.
-3. Duy trì whitelist cho tên field/expression khi business thật sự cần truy vấn linh hoạt.
-4. Giới hạn số kết quả, kích thước payload và tài nguyên xử lý.
+1. Use a fixed XPath `./ord:order`, read `id`, and compare in Java against validated input.
+2. If dynamic XPath is necessary, pass variable values via `XPathVariableResolver` instead of concatenating strings; restrict variable names and namespaces.
+3. Maintain a whitelist of allowed field names/expressions when flexible queries are truly required.
+4. Cap result counts, payload size, and execution resources.
 
-Tương tự, **không** đưa trực tiếp giá trị bên ngoài vào XML string để tạo SOAP Fault/response mà không dùng serializer an toàn.
+Similarly, **never** splice external values directly into XML strings to build SOAP Faults/responses without a safe serializer.
 
-### 13.3. Thread-safety và caching
+### 13.3. Thread Safety and Caching
 
-Một `XPath` có resolver và state nội bộ không nên được dùng đồng thời từ nhiều request thread. Cách đơn giản: tạo mới trong mỗi lời gọi extractor. Nếu muốn cache compiled expressions, phải xem contract thread-safety của provider và cân nhắc ThreadLocal hoặc pool có lifecycle rõ; đo trước khi tối ưu. Không giả định việc compile một lần là đã an toàn để share toàn cục.
+An `XPath` instance carries internal resolver state and must not be used concurrently by multiple request threads. The simplest pattern is creating one per extractor call. If caching compiled expressions, check the provider's thread-safety contract and consider `ThreadLocal` or bounded pooling—benchmark before optimizing. Never assume compiling once makes global sharing thread-safe.
 
-## 14. Ma trận kiểm thử bắt buộc
+## 14. Required Test Matrix
 
-Từ XML ở mục 2, tạo các biến thể và kiểm tra parser, schema validator, extractor và SOAP endpoint:
+Starting from the XML in Section 2, create variants to test the parser, schema validator, extractor, and SOAP endpoint:
 
-| Ca | Dữ liệu/XML | Kỳ vọng |
+| Case | Data / XML | Expected Outcome |
 |---|---|---|
-| Happy path | Ba `order` hợp lệ | Trả 3 rows đúng thứ tự, đúng amount |
-| Danh sách rỗng | `<SearchOrdersResponse/>` đúng namespace | `NodeList length=0`, danh sách rỗng |
-| Một order | Chỉ `ORD-000123` | Trả đúng một row |
-| Nhiều order | Ba hoặc nhiều order | Không mất các item sau item đầu |
-| Thiếu required `id` | Bỏ `ord:id` ở một order | Validator/extractor từ chối |
-| Trùng required `id` | Hai `ord:id` trong cùng order | Validator/extractor từ chối, không lấy phần tử đầu |
-| Thiếu `note` | Không có `ord:note` | `NoteState.ABSENT` |
-| `note` rỗng | `<ord:note/>` | `NoteState.EMPTY` |
-| `note` nil | `xsi:nil="true"` | `NoteState.NIL` |
-| `note` có text | `<ord:note>abc</ord:note>` | `NoteState.VALUE` và text `abc` |
-| `note` whitespace | `<ord:note> </ord:note>` | Không tự biến thành ABSENT/NIL |
-| `note` trùng | Hai `note` trong một order | Validator/extractor từ chối |
-| `xsi:nil` sai lexical | `xsi:nil="yes"` | Validator/extractor từ chối |
-| `xsi:nil=true` có text | Nil và nội dung chữ | XSD validator từ chối |
-| `paid=true` | Text `true` | Java boolean true |
-| `paid=1` | Text `1` | Java boolean true |
-| `paid=false` | Text `false` | Java boolean false (không dùng `boolean(node)`) |
-| `paid=0` | Text `0` | Java boolean false |
-| `paid=YES` | Giá trị không hợp lệ | Từ chối, không silently false |
-| `amount=12.50` | Tiền USD | `BigDecimal("12.50")` |
-| `amount=bad` | Giá trị không phải decimal | Từ chối, không coi `NaN` là 0 |
-| `currency` thiếu | Không có attribute | Từ chối |
-| `currency` có namespace sai | `ord:currency="USD"` thay `currency` | Validator/extractor từ chối |
-| Root namespace sai | `https://wrong.example/v1` | Từ chối QName, không match theo local-name |
-| Payload lớn | Nhiều phần tử vượt giới hạn | Bị chặn bởi limit ở transport/parser |
-| XXE/DOCTYPE | XML có DTD/external entity | Parser từ chối |
-| XPath injection | ID chứa nháy và XPath syntax | Không làm thay đổi expression được dùng |
-| SOAP response sai schema | Element order sai thứ tự | XSD validation từ chối |
-| Client khác nền tảng | WSDL contract-first và response hợp lệ | Client có thể đọc 0/1/N kết quả đúng |
+| Happy path | Three valid `order`s | Returns 3 rows in order with exact amounts |
+| Empty list | `<SearchOrdersResponse/>` with valid namespace | `NodeList` length 0, empty list |
+| Single order | Only `ORD-000123` | Returns exactly one row |
+| Multiple orders | Three or more orders | Does not drop items after the first |
+| Missing required `id` | Omit `ord:id` in one order | Validator/extractor rejects |
+| Duplicate required `id` | Two `ord:id` inside one order | Validator/extractor rejects; never takes first only |
+| Missing `note` | Omit `ord:note` | `NoteState.ABSENT` |
+| Empty `note` | `<ord:note/>` | `NoteState.EMPTY` |
+| Nil `note` | `xsi:nil="true"` | `NoteState.NIL` |
+| Text `note` | `<ord:note>abc</ord:note>` | `NoteState.VALUE` with text `abc` |
+| Whitespace `note` | `<ord:note> </ord:note>` | Not silently turned into `ABSENT`/`NIL` |
+| Duplicate `note` | Two `note`s in one order | Validator/extractor rejects |
+| Invalid `xsi:nil` lexical value | `xsi:nil="yes"` | Validator/extractor rejects |
+| `xsi:nil=true` with text | Nil combined with text content | XSD validator rejects |
+| `paid=true` | Text `true` | Java boolean `true` |
+| `paid=1` | Text `1` | Java boolean `true` |
+| `paid=false` | Text `false` | Java boolean `false` (not `boolean(node)`) |
+| `paid=0` | Text `0` | Java boolean `false` |
+| `paid=YES` | Invalid boolean value | Rejected, never silently `false` |
+| `amount=12.50` | USD amount | `BigDecimal("12.50")` |
+| `amount=bad` | Non-decimal text | Rejected, never turns `NaN` into 0 |
+| Missing `currency` | Attribute absent | Rejected |
+| Wrong `currency` namespace | `ord:currency="USD"` instead of `currency` | Validator/extractor rejects |
+| Wrong root namespace | `https://wrong.example/v1` | Rejected by QName; never matched by local-name |
+| Large payload | Element count exceeds limit | Blocked by transport/parser limits |
+| XXE / `DOCTYPE` | XML with DTD/external entity | Parser rejects |
+| XPath injection | ID containing quotes and XPath syntax | Does not alter evaluated expression |
+| Schema-invalid SOAP response | Wrong element order | XSD validation rejects |
+| Cross-platform client | Contract-first WSDL and valid response | Client reads 0/1/N results cleanly |
 
-### 14.1. JUnit minh họa cho bốn trạng thái
+### 14.1. JUnit Example for the Four States
 
 ```java
 @Test
@@ -1035,76 +1035,76 @@ void distinguishesMissingNilEmptyAndText() throws Exception {
             .compareTo(new BigDecimal("249000.00")));
     assertTrue(rows.get(0).paid());
     assertFalse(rows.get(1).paid());
-    assertTrue(rows.get(2).paid()); // "1" theo xs:boolean
+    assertTrue(rows.get(2).paid()); // "1" per xs:boolean
 }
 ```
 
-Test minh họa sử dụng JUnit 5; `xmlFixture` là XML mục 2 được nạp trong fixture test; cần imports `ByteArrayInputStream`, `StandardCharsets`, `Document`, `BigDecimal`, `List` và JUnit assertions. Đoạn test này chủ động so `BigDecimal.compareTo` để kiểm tra giá trị; nếu cần kiểm tra scale, thêm assertion cho `scale()` theo quy tắc tiền tệ.
+This test uses JUnit 5; `xmlFixture` loads the XML from Section 2; add imports for `ByteArrayInputStream`, `StandardCharsets`, `Document`, `BigDecimal`, `List`, and JUnit assertions. Notice the test uses `BigDecimal.compareTo` to verify numeric value; if scale must also match currency rules, add an assertion on `scale()`.
 
-### 14.2. Kiểm thử end-to-end bằng Spring-WS
+### 14.2. End-to-End Testing with Spring-WS
 
-Một bộ test đầy đủ cần có:
+A complete test suite covers:
 
-- **Đơn vị:** XPath helpers với `Document`/`Element` fixture.
-- **Schema:** XML sai cardinality, lexical value, namespace phải bị từ chối.
-- **Spring-WS pipeline:** `MockWebServiceClient` hoặc test client tương đương gửi SOAP payload và xác minh response/fault.
-- **HTTP integration:** POST đến servlet/gateway đúng endpoint, SOAPAction và phiên bản SOAP.
-- **Bảo mật:** request sai chữ ký, timestamp, cert/token phải không qua domain handler.
-- **Interoperability:** client từ stack khác sinh mã từ WSDL và đọc cùng response 0/1/N.
+- **Unit:** XPath helpers against `Document`/`Element` fixtures.
+- **Schema:** XML with invalid cardinality, lexical values, or namespaces must be rejected.
+- **Spring-WS pipeline:** `MockWebServiceClient` or equivalent sends SOAP payloads and verifies responses/faults.
+- **HTTP integration:** POST to servlet/gateway with exact endpoint, `SOAPAction`, and SOAP version.
+- **Security:** requests with bad signatures, timestamps, or certs/tokens must never reach the domain handler.
+- **Interoperability:** a client on another stack generated from the WSDL reads 0/1/N responses properly.
 
-**Cần phân biệt payload context:** trong test DOM/JAXP, có thể đánh giá trên `Document`; trong Spring-WS endpoint có thể chỉ có `Element` là root của SOAP Body payload. Kết quả XPath sẽ khác nếu dùng expression tuyệt đối/tương đối không phù hợp.
+**Distinguish payload context:** in DOM/JAXP unit tests, you may evaluate against a `Document`; inside a Spring-WS endpoint, you may only receive the SOAP Body payload root `Element`. XPath results differ if you mix up absolute and relative expressions.
 
-## 15. Bài tập tổng hợp
+## 15. Comprehensive Exercise
 
-Hãy thiết kế SOAP operation `SearchOrders` có response theo XSD ở mục 2 và thử các yêu cầu:
+Design the `SearchOrders` SOAP operation returning a response per the XSD in Section 2 and verify:
 
-1. Nhận `SearchOrdersResponse` với 0, 1 hoặc nhiều `ord:order` mà không làm mất dữ liệu.
-2. Tạo cấu trúc Java giữ riêng bốn trạng thái `note`: ABSENT, NIL, EMPTY, VALUE.
-3. Đối với `amount`, giữ chính xác số thập phân và attribute `currency`; không dùng `double`.
-4. Đối với `paid`, hỗ trợ `true/false/1/0` và từ chối `yes`.
-5. Cố tình bỏ `id`, nhân đôi `amount` và đổi namespace; kiểm tra lỗi cardinality/QName trước khi gọi nghiệp vụ.
-6. Thử XPath `boolean(./ord:paid)` trên element có text `false`; giải thích tại sao trả true.
-7. Thử XPath `./ord:order/ord:id` với `STRING` rồi `NODESET`; giải thích tại sao chỉ cách thứ hai trả đủ danh sách.
-8. Thêm `@XPathParam` cho một field đơn giản và so sánh với cách đọc `Element` bằng JAXP khi thiếu/nil.
-9. Bật schema validation, giới hạn kích thước request, cấm DTD/XXE và đánh giá rủi ro XPath injection.
-10. Viết unit/integration tests, kiểm tra SOAP Fault đúng contract và chạy thử client từ công nghệ khác.
+1. Accept `SearchOrdersResponse` with 0, 1, or multiple `ord:order` elements without dropping data.
+2. Build a Java structure preserving all four `note` states: `ABSENT`, `NIL`, `EMPTY`, `VALUE`.
+3. For `amount`, preserve exact decimals and the `currency` attribute; never use `double`.
+4. For `paid`, support `true/false/1/0` and reject `yes`.
+5. Intentionally omit `id`, duplicate `amount`, and change the namespace; verify cardinality/QName errors trigger before business logic.
+6. Test XPath `boolean(./ord:paid)` on an element with text `false`; explain why it returns `true`.
+7. Test XPath `./ord:order/ord:id` with `STRING` vs. `NODESET`; explain why only the latter returns the full list.
+8. Add `@XPathParam` for a simple field and compare it with direct JAXP `Element` reading on missing/nil cases.
+9. Enable schema validation, cap request size, block DTD/XXE, and review XPath injection risks.
+10. Write unit/integration tests, verify contract-compliant SOAP Faults, and test with a client from another technology stack.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `XPathConstants.STRING` không giúp phân biệt `<note/>` với việc không có `note`?
-2. `XPathConstants.NODE` khác `NODESET` ở mục đích kiểm tra cardinality thế nào?
-3. Khi nào `number(...)` cho `NaN`, và vì sao chuyển `NaN` thành 0 nguy hiểm?
-4. XPath `boolean(./paid)` có đọc lexical value `false` không?
-5. Vì sao `BigDecimal` tốt hơn `Double` cho `xs:decimal` tiền tệ?
-6. Một XPath expression có prefix `ord` có thể đọc element mang prefix `o` trong XML không?
-7. Tại sao `@XPathParam` có `String`/`double` không tự bảo đảm các quy tắc XSD?
-8. Vì sao `xsi:nil="true"` không tự đồng nghĩa với «không gửi element»?
-9. SOAP endpoint có cần tự parse toàn bộ Envelope để đọc một element đã được Spring-WS cung cấp không?
-10. Tại sao cần test trên XML fixture độc lập, thay vì chỉ round-trip cùng một implementation?
+1. Why does `XPathConstants.STRING` fail to distinguish `<note/>` from an omitted `note`?
+2. How does `XPathConstants.NODE` differ from `NODESET` for checking cardinality?
+3. When does `number(...)` produce `NaN`, and why is turning `NaN` into 0 dangerous?
+4. Does XPath `boolean(./paid)` read the lexical value `false`?
+5. Why is `BigDecimal` better than `Double` for monetary `xs:decimal` values?
+6. Can an XPath expression using prefix `ord` match an element carrying prefix `o` in XML?
+7. Why do `@XPathParam` parameters of type `String`/`double` not enforce XSD rules automatically?
+8. Why is `xsi:nil="true"` not equivalent to "element omitted"?
+9. Does a SOAP endpoint need to re-parse the whole Envelope just to read an element already supplied by Spring-WS?
+10. Why test against independent XML fixtures instead of only round-tripping your own implementation?
 
-## 16. Checklist áp dụng trong hệ thống doanh nghiệp
+## 16. Enterprise Adoption Checklist
 
-- [ ] Hiểu rõ XSD `minOccurs`, `maxOccurs`, `nillable` và kiểu dữ liệu của các field cần đọc.
-- [ ] XPath có namespace mapping đúng, chọn context node phù hợp, tránh `local-name()` quá rộng.
-- [ ] Với trường đơn trị, đã kiểm tra số node đúng 1; với collection, đọc đủ `NODESET`.
-- [ ] Với optional element, phân biệt ABSENT, NIL, EMPTY, VALUE khi nghiệp vụ yêu cầu.
-- [ ] Không dùng `boolean(node-set)` để đọc giá trị `xs:boolean` của element.
-- [ ] Không dùng `Double` cho số tiền hoặc số nguyên quá lớn; kiểm tra lexical value và facets bằng XSD.
-- [ ] XML parser chặn DTD/XXE, external resources; kích thước payload và tài nguyên được giới hạn.
-- [ ] XPath expressions không nối dữ liệu chưa tin cậy; dùng variable resolver hoặc lọc bằng Java.
-- [ ] XML được schema validate trước khi xử lý nghiệp vụ; SOAP Fault không lộ dữ liệu nhạy cảm.
-- [ ] Spring-WS endpoint, JAXB/client, interceptor, WSDL và SOAP binding được test đúng đường thực thi.
-- [ ] Có test 0/1/N, namespace, nil/empty, sai số, nhiều kết quả, bảo mật và client liên thông.
+- [ ] Clearly understand XSD `minOccurs`, `maxOccurs`, `nillable`, and data types for every field read.
+- [ ] Configure accurate XPath namespace mappings, pick the right context node, and avoid overly broad `local-name()`.
+- [ ] For single-valued fields, verify node count equals 1; for collections, read the full `NODESET`.
+- [ ] For optional elements, distinguish `ABSENT`, `NIL`, `EMPTY`, and `VALUE` when domain semantics require it.
+- [ ] Never use `boolean(node-set)` to read an element's `xs:boolean` value.
+- [ ] Never use `Double` for currency or large integers; enforce lexical rules and facets via XSD.
+- [ ] Block DTD/XXE and external resources in XML parsers; cap payload size and processing resources.
+- [ ] Never concatenate untrusted data into XPath expressions; use variable resolvers or filter in Java.
+- [ ] Schema-validate XML before business processing; ensure SOAP Faults never leak sensitive data.
+- [ ] Test Spring-WS endpoints, JAXB/clients, interceptors, WSDL, and SOAP bindings on the real execution path.
+- [ ] Cover 0/1/N, namespaces, nil/empty, bad numbers, duplicate results, security, and cross-stack clients in tests.
 
-**Ghi nhớ:** XPath là công cụ **chọn node và chuyển kiểu theo ngữ nghĩa XPath**, không phải bộ kiểm tra dữ liệu SOAP hoàn chỉnh. Muốn tích hợp ổn định, hãy **kiểm tra sự tồn tại và số lượng node trước**, đọc lexical value rõ ràng, chuyển sang kiểu Java phù hợp và dùng XSD/WS-Security cùng kiểm thử để bảo vệ hợp đồng đã phê duyệt.
+**Key takeaway:** XPath is a tool for **selecting nodes and coercing types per XPath semantics**, not a complete SOAP data validator. For reliable integration, **check node presence and count first**, read explicit lexical values, convert to appropriate Java types, and use XSD/WS-Security alongside tests to protect the approved contract.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [W3C — XML Path Language (XPath) Version 1.0](https://www.w3.org/TR/xpath-10/): node-set, string, number, boolean, position/predicate và quy tắc chuyển kiểu.
-- [Oracle JDK — `XPathConstants` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/xpath/XPathConstants.html): kết quả `NODE`, `NODESET`, `STRING`, `NUMBER`, `BOOLEAN`.
-- [Oracle JDK — `XPath` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/xpath/XPath.html): biểu thức, namespace context, result conversion và thread-safety.
-- [Spring Web Services — `@XPathParam` API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/XPathParam.html): kiểu tham số được hỗ trợ.
-- [Spring Web Services — `@Namespace` API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/Namespace.html): ánh xạ prefix cho endpoint XPath.
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): contract-first, XPathParam, endpoint method, validation, SOAP Fault và security.
-- [W3C — XML Schema Part 1: Structures](https://www.w3.org/TR/xmlschema-1/) và [Part 2: Datatypes](https://www.w3.org/TR/xmlschema-2/): cardinality, `nillable`, boolean/decimal và schema validation.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): phòng ngừa XXE trong XML parsers.
+- [W3C — XML Path Language (XPath) Version 1.0](https://www.w3.org/TR/xpath-10/): node-sets, strings, numbers, booleans, position/predicates, and conversion rules.
+- [Oracle JDK — `XPathConstants` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/xpath/XPathConstants.html): `NODE`, `NODESET`, `STRING`, `NUMBER`, `BOOLEAN` result types.
+- [Oracle JDK — `XPath` API](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/xpath/XPath.html): expressions, namespace context, result conversion, and thread safety.
+- [Spring Web Services — `@XPathParam` API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/XPathParam.html): supported parameter types.
+- [Spring Web Services — `@Namespace` API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/Namespace.html): prefix mappings for endpoint XPath.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): contract-first, `XPathParam`, endpoint methods, validation, SOAP Faults, and security.
+- [W3C — XML Schema Part 1: Structures](https://www.w3.org/TR/xmlschema-1/) and [Part 2: Datatypes](https://www.w3.org/TR/xmlschema-2/): cardinality, `nillable`, boolean/decimal, and schema validation.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): preventing XXE in XML parsers.

@@ -1,159 +1,159 @@
-# Xác minh hành động đã hoàn thành thực sự làm giảm rủi ro
+# Verifying Completed Actions Actually Reduce Risk
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt việc hoàn thành một task, triển khai thay đổi, kiểm tra thay đổi hoạt động và chứng minh rủi ro đã giảm.
-- Viết giả thuyết cải tiến nêu rõ failure mode, điều kiện gây ra, cơ chế kiểm soát và mức giảm rủi ro mong đợi.
-- Xác định baseline, phạm vi đo, nguồn dữ liệu, chỉ số dẫn dắt, chỉ số kết quả và thời gian quan sát.
-- Thiết kế tiêu chí xác minh trước khi bắt đầu action, gồm kiểm tra triển khai, kiểm tra vận hành và kiểm tra hiệu quả.
-- Chọn phương pháp kiểm chứng phù hợp: test chức năng, fault injection có kiểm soát, replay, tabletop, technical drill, sampling, audit hoặc quan sát production.
-- Phân biệt bằng chứng một control tồn tại với bằng chứng control thực sự được kích hoạt, ngăn failure hoặc giảm impact.
-- Đánh giá rủi ro tái diễn, rủi ro chuyển dịch sang thành phần khác và side effect do action tạo ra.
-- Xử lý trường hợp chưa đủ dữ liệu, không có sự cố lặp lại, mẫu quan sát nhỏ hoặc chỉ số thay đổi do yếu tố bên ngoài.
-- Thiết lập owner, reviewer, review window, residual risk và điều kiện mở lại action.
-- Xác định khi nào có thể đóng action, khi nào chỉ được ghi nhận implementation complete và khi nào cần tiếp tục theo dõi.
-- Viết báo cáo effectiveness review có evidence, giới hạn, kết luận và quyết định tiếp theo.
-- Xây dựng chương trình retest để bảo đảm cải tiến tiếp tục hoạt động sau thay đổi nhân sự, topology, tải hoặc dependency.
+- Distinguish finishing a task, deploying a change, verifying the change runs, and proving that risk actually decreased.
+- Write an improvement hypothesis specifying the failure mode, triggering conditions, control mechanism, and expected risk reduction.
+- Define baselines, measurement scopes, data sources, leading indicators, lagging indicators, and observation windows.
+- Design verification criteria before starting an action, covering implementation, operational, and effectiveness checks.
+- Select appropriate verification methods: functional tests, controlled fault injection, replay, tabletops, technical drills, sampling, audits, or production observation.
+- Distinguish evidence that a control exists from evidence that the control activates, prevents failure, or reduces impact.
+- Assess recurrence risk, risk shifted to other components, and side effects introduced by an action.
+- Handle insufficient data, zero repeat incidents, small observation samples, or metric shifts driven by external factors.
+- Establish owners, reviewers, review windows, residual risks, and conditions to reopen actions.
+- Determine when an action can close, when to mark implementation complete only, and when ongoing monitoring is required.
+- Write an effectiveness review report containing evidence, limitations, conclusions, and next decisions.
+- Build a retest program ensuring improvements continue working across personnel, topology, load, or dependency changes.
 
-Bài thuộc chương **Cải tiến phòng ngừa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài này tập trung vào bước sau khi action được triển khai: kiểm chứng xem thay đổi có làm giảm khả năng xảy ra sự cố, giảm phạm vi/tác động hoặc rút ngắn thời gian phát hiện và khôi phục hay không.
+This lesson belongs to the **Prevention and Improvements** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from **detection, impact classification, Incident Command, investigation, mitigation, and recovery verification** through **emergency communication, blameless postmortems, runbook improvement, and response exercises**. This lesson focuses on the step after an action is deployed: verifying whether the change actually lowers incident likelihood, shrinks blast radius/impact, or shortens detection and recovery times.
 
-> **Nguyên tắc:** Task đóng không đồng nghĩa rủi ro đã giảm. Một action chỉ được xem là hiệu quả khi có bằng chứng cho thấy cơ chế kiểm soát đã hoạt động trong điều kiện liên quan, tạo ra kết quả mong đợi và không đẩy rủi ro sang nơi khác. Nếu chưa có đủ dữ liệu, ghi rõ “đã triển khai, hiệu quả chưa được xác minh” thay vì tuyên bố thành công.
+> **Principle:** A closed task does not mean risk has decreased. An action is only considered effective when evidence demonstrates the control operated under relevant conditions, achieved the expected result, and did not shift risk elsewhere. When data is insufficient, record "implemented, effectiveness unverified" rather than declaring success.
 
-## 1. Vì sao phải xác minh hiệu quả sau khi hoàn thành action?
+## 1. Why Verify Effectiveness After Completing an Action?
 
-Sau incident, tổ chức thường tạo action như:
+After an incident, organizations commonly create actions such as:
 
-- Thêm alert cho replication lag.
-- Cập nhật runbook failover.
-- Bổ sung approval gate cho emergency change.
-- Tách runner khỏi production credential.
-- Tạo synthetic test cho critical user journey.
-- Thêm capacity headroom hoặc rate limit.
-- Diễn tập lại quy trình handover.
-- Cải thiện quyền truy cập dashboard và paging dự phòng.
+- Add an alert for replication lag.
+- Update the failover runbook.
+- Add an approval gate for emergency changes.
+- Isolate runners from production credentials.
+- Create synthetic tests for critical user journeys.
+- Add capacity headroom or rate limits.
+- Rehearse the handover process.
+- Improve dashboard access and backup paging.
 
-Các action này có thể được đánh dấu Done khi code đã merge, tài liệu đã cập nhật, alert đã tạo hoặc training đã diễn ra. Nhưng những trạng thái đó chưa trả lời được câu hỏi quan trọng: **nếu điều kiện gây incident xuất hiện lại, tổ chức có phát hiện sớm hơn, ngăn failure, giảm impact hoặc phục hồi tốt hơn không?**
+These actions may be marked Done once code merges, docs update, alerts are created, or training occurs. Yet those statuses fail to answer the essential question: **if the incident-causing conditions reappear, will the organization detect sooner, prevent failure, reduce impact, or recover better?**
 
-Ví dụ, alert replication lag đã được tạo nhưng:
+For example, a replication-lag alert may be created yet:
 
-- Không gửi tới đúng on-call.
-- Ngưỡng quá cao nên cảnh báo tới muộn.
-- Alert không phân biệt replica đang phục vụ read với replica đủ điều kiện promotion.
-- Dashboard dùng dữ liệu stale.
-- Người nhận không có runbook hoặc quyền xử lý.
-- Alert firing nhưng không có ACK escalation.
+- Fail to route to the right on-call.
+- Have a threshold too high, firing too late.
+- Fail to distinguish read-serving replicas from promotion-eligible replicas.
+- Rely on a dashboard showing stale data.
+- Leave recipients without a runbook or permissions to act.
+- Fire without an acknowledgement escalation.
 
-Action có thể hoàn thành về mặt cấu hình nhưng không làm giảm risk trong thực tế.
+An action can be configuration-complete while providing zero real-world risk reduction.
 
-Tương tự, runbook mới có thể được publish nhưng không thể truy cập khi SSO lỗi; training có thể hoàn tất nhưng người học chưa thực hiện được thao tác; automation có thể chạy thành công trên staging nhưng sai khi workload đạt tải thực tế.
+Similarly, a new runbook may be published yet unreachable when SSO fails; training may finish while learners still cannot perform the task; automation may succeed on staging yet behave wrongly under real production load.
 
-## 2. Phân biệt completion, implementation, operation và effectiveness
+## 2. Separating Completion, Implementation, Operation, and Effectiveness
 
-Bốn mức này cần được ghi riêng:
+These four levels must be recorded separately:
 
-| Mức | Câu hỏi | Bằng chứng ví dụ |
+| Level | Question | Example Evidence |
 | --- | --- | --- |
-| **Task completion** | Công việc được giao đã được đánh dấu xong chưa? | Ticket, owner, timestamp |
-| **Implementation verification** | Thay đổi đã được triển khai đúng thiết kế chưa? | Config diff, deployment, review |
-| **Operational verification** | Control có thực sự chạy trong điều kiện dự kiến không? | Alert delivery, test execution, ACK |
-| **Effectiveness verification** | Rủi ro hoặc hậu quả đã giảm theo tiêu chí chưa? | Drill result, SLI, failure rate, detection/recovery time |
+| **Task completion** | Was the assigned work marked finished? | Ticket, owner, timestamp |
+| **Implementation verification** | Was the change deployed according to design? | Config diff, deployment, review |
+| **Operational verification** | Does the control actually run under expected conditions? | Alert delivery, test run, ACK |
+| **Effectiveness verification** | Did risk or impact decrease per criteria? | Drill results, SLIs, failure rates, detection/recovery times |
 
-Một action có thể đạt hai mức đầu nhưng chưa đạt hai mức sau. Ví dụ, rule alert đã được merge và deploy, nhưng chưa thử end-to-end. Khi đó không nên ghi “risk reduced”; nên ghi “implementation complete, operational/effectiveness verification pending”.
+An action can satisfy the first two levels without meeting the last two. For example, an alert rule merged and deployed has not been tested end-to-end. In that case, do not write "risk reduced"; record "implementation complete, operational/effectiveness verification pending."
 
-### 2.1. Trạng thái action nên rõ ràng
+### 2.1. Action States Should Be Explicit
 
-Có thể dùng các trạng thái:
+Possible states include:
 
-- **Open:** chưa bắt đầu hoặc chưa có thay đổi.
-- **In progress:** đang thực hiện.
-- **Implemented:** thay đổi đã triển khai và có bằng chứng.
-- **Operationally verified:** control đã chạy qua test phù hợp.
-- **Effectiveness pending:** chưa đủ thời gian hoặc dữ liệu để đánh giá tác động.
-- **Effective:** đạt tiêu chí giảm risk đã định.
-- **Partially effective:** cải thiện một phần, còn gap.
-- **Ineffective:** không đạt mục tiêu hoặc tạo side effect nghiêm trọng.
-- **Superseded:** action được thay bằng biện pháp khác có liên kết.
-- **Accepted residual risk:** chưa thể giảm thêm; authority chấp nhận residual risk theo policy.
+- **Open:** not started or no changes yet.
+- **In progress:** actively underway.
+- **Implemented:** change deployed with evidence.
+- **Operationally verified:** control passed appropriate execution tests.
+- **Effectiveness pending:** insufficient time or data yet to judge impact.
+- **Effective:** meets defined risk-reduction criteria.
+- **Partially effective:** partial improvement, gaps remain.
+- **Ineffective:** fails target or introduces severe side effects.
+- **Superseded:** replaced by another linked measure.
+- **Accepted residual risk:** cannot be reduced further now; authority accepts residual risk per policy.
 
-Không dùng trạng thái “Closed” làm bằng chứng duy nhất về effectiveness.
+Never use `Closed` status alone as proof of effectiveness.
 
-## 3. Bắt đầu bằng risk hypothesis
+## 3. Start with a Risk Hypothesis
 
-Mỗi action nên có một giả thuyết có thể kiểm tra:
+Every action should have a testable hypothesis:
 
-**Khi [failure mode/điều kiện], [control hoặc thay đổi] sẽ [thay đổi hành vi], từ đó [giảm xác suất/impact/duration], được xác minh bằng [evidence/metric] trong [review window].**
+**When [failure mode/condition], [control or change] will [alter behavior], thereby [reducing likelihood/impact/duration], verified by [evidence/metric] over [review window].**
 
-Ví dụ:
+Example:
 
-> Khi database replica lag vượt ngưỡng, alert mới sẽ phát tới primary on-call trong vòng 2 phút, kèm service, region, lag freshness và runbook link; responder ACK và xác minh writer/recovery state trước khi promotion. Điều này dự kiến giảm thời gian phát hiện trạng thái replication bất thường và ngăn promotion dựa trên metric stale. Xác minh bằng test alert end-to-end và hai bài diễn tập regional failover.
+> When database replica lag exceeds the threshold, the new alert will notify primary on-call within 2 minutes with service, region, lag freshness, and runbook link; responders ACK and verify writer/recovery state before promotion. This is expected to cut detection time for abnormal replication states and prevent promotions based on stale metrics. Verified via an end-to-end alert test and two regional failover drills.
 
-Một risk hypothesis tốt gồm:
+A strong risk hypothesis includes:
 
-1. Failure mode cụ thể.
-2. Điều kiện hoặc contributing factor.
-3. Action/control sẽ thay đổi điều gì.
-4. Cơ chế tác động tới risk.
-5. Kết quả mong đợi.
-6. Phép đo hoặc bằng chứng.
-7. Phạm vi và thời gian kiểm chứng.
-8. Giới hạn hoặc giả định.
+1. Specific failure mode.
+2. Triggering conditions or contributing factors.
+3. What the action/control changes.
+4. Mechanism affecting risk.
+5. Expected outcome.
+6. Measurement or evidence.
+7. Scope and verification timeframe.
+8. Limitations or assumptions.
 
-Nếu không giải thích được action làm giảm risk bằng cơ chế nào, action có thể quá chung chung hoặc chưa đúng nguyên nhân.
+If you cannot explain the mechanism by which an action reduces risk, the action may be too vague or targeting the wrong cause.
 
-## 4. Mô hình rủi ro trước và sau action
+## 4. Before-and-After Risk Modeling
 
-Đánh giá risk trước và sau cần dùng cùng định nghĩa và cùng phạm vi.
+Pre- and post-action risk assessments must use consistent definitions and scope.
 
-Một risk statement nên nêu:
+A risk statement should state:
 
-- Failure event có thể xảy ra.
-- Điều kiện/contributing factors.
-- Tài sản, service, user journey hoặc data class bị ảnh hưởng.
-- Likelihood hoặc frequency nếu có dữ liệu.
-- Impact và blast radius.
-- Khả năng phát hiện.
-- Thời gian mitigation/recovery.
-- Controls hiện có.
-- Residual risk sau action.
+- Potential failure event.
+- Conditions/contributing factors.
+- Affected assets, services, user journeys, or data classes.
+- Likelihood or frequency if data exists.
+- Impact and blast radius.
+- Detectability.
+- Mitigation/recovery time.
+- Existing controls.
+- Residual risk after the action.
 
-Không nên chỉ giảm điểm risk từ “High” xuống “Medium” vì action đã được đóng. Cần evidence cho thấy ít nhất một thành phần risk đã thay đổi.
+Never lower a risk rating from `High` to `Medium` merely because an action closed. Evidence must show at least one risk component changed.
 
-### 4.1. Ví dụ
+### 4.1. Example
 
-Trước action:
+Before the action:
 
-- Failure mode: certificate hết hạn làm TLS handshake thất bại.
-- Exposure: một nhóm endpoint dùng chung inventory thủ công.
-- Detection: alert chỉ chạy trước expiry 24 giờ, không kiểm tra certificate đang được serve.
-- Impact: một số critical API có thể mất kết nối.
-- Recovery: phụ thuộc thao tác rotate thủ công ngoài giờ.
+- Failure mode: expired certificate breaks TLS handshakes.
+- Exposure: a group of endpoints shares a manual inventory.
+- Detection: alert runs only 24 hours before expiry and does not check the live served certificate.
+- Impact: critical APIs can lose connectivity.
+- Recovery: relies on manual off-hours rotation.
 
 Action:
 
-- Inventory tự động theo endpoint.
-- Synthetic kiểm tra certificate chain thực tế.
-- Alert theo expiry và handshake failure.
-- Runbook rotation và escalation.
+- Automated per-endpoint inventory.
+- Synthetic checking actual served certificate chains.
+- Alerts on expiry and handshake failures.
+- Rotation runbook and escalation.
 
-Sau action cần kiểm tra inventory coverage, probe coverage, alert delivery, rotation success và thời gian khôi phục trong diễn tập. Chỉ tạo một dashboard mới chưa chứng minh risk đã giảm.
+Post-action verification must check inventory coverage, probe coverage, alert delivery, rotation success, and recovery time in drills. Building a new dashboard alone does not prove risk decreased.
 
-## 5. Phân biệt xác suất, impact, detectability và recovery
+## 5. Distinguishing Likelihood, Impact, Detectability, and Recovery
 
-Action có thể giảm risk theo nhiều cơ chế:
+Actions can reduce risk through different mechanisms:
 
-- **Prevention:** giảm xác suất failure xảy ra.
-- **Detection:** giảm thời gian phát hiện hoặc tăng xác suất phát hiện.
-- **Containment:** giảm blast radius hoặc ngăn lan rộng.
-- **Mitigation:** giảm mức độ tác động khi failure đã xảy ra.
-- **Recovery:** giảm thời gian phục hồi hoặc tăng khả năng khôi phục đúng.
-- **Resilience:** duy trì critical function khi một dependency lỗi.
-- **Governance:** giảm khả năng thay đổi không được kiểm soát hoặc quyết định vượt authority.
+- **Prevention:** lowers the probability of failure occurring.
+- **Detection:** shortens detection time or raises detection probability.
+- **Containment:** shrinks blast radius or halts propagation.
+- **Mitigation:** lowers impact severity once failure occurs.
+- **Recovery:** cuts recovery time or raises the likelihood of accurate recovery.
+- **Resilience:** sustains critical functions when a dependency fails.
+- **Governance:** reduces uncontrolled changes or decisions exceeding authority.
 
-Không yêu cầu mọi action phải giảm likelihood. Một action tăng khả năng phát hiện hoặc giảm recovery time vẫn có thể làm giảm overall risk.
+Not every action must lower likelihood. An action that boosts detectability or cuts recovery time still lowers overall risk.
 
-### 5.1. Chuỗi cơ chế
+### 5.1. Mechanism Chain
 
 ~~~mermaid
 flowchart LR
@@ -165,735 +165,735 @@ flowchart LR
     F --> G["Residual risk review"]
 ~~~
 
-Cần kiểm tra từng mắt xích. Nếu action không làm thay đổi hành vi của hệ thống, nó khó tạo ra risk reduction.
+Verify every link in the chain. If an action does not change system behavior, it is unlikely to reduce risk.
 
-## 6. Xác định mục tiêu hiệu quả trước khi triển khai
+## 6. Defining Effectiveness Targets Before Deployment
 
-Không đợi tới lúc action hoàn tất mới quyết định đo gì. Trước khi triển khai, ghi:
+Do not wait until an action finishes to decide what to measure. Before deployment, record:
 
-- Risk/failure mode được xử lý.
-- Baseline trước thay đổi.
+- Risk/failure mode addressed.
+- Pre-change baseline.
 - Expected behavior.
-- Metric/evidence cần thu.
-- Threshold hoặc acceptance criteria.
+- Metrics/evidence to collect.
+- Thresholds or acceptance criteria.
 - Review window.
-- Population/cohort/region áp dụng.
-- Owner và reviewer.
-- Điều kiện rollback hoặc mở lại action.
-- Residual risk nếu không đạt.
+- Applicable population/cohort/region.
+- Owner and reviewer.
+- Conditions to roll back or reopen the action.
+- Residual risk if unmet.
 
-Ví dụ:
+Example:
 
-| Thành phần | Nội dung |
+| Element | Content |
 | --- | --- |
-| Risk | Alert không phát hiện payment failure theo cohort |
-| Baseline | Chỉ có aggregate service alert |
-| Action | Thêm synthetic theo payment journey và region |
-| Expected behavior | Phát hiện lỗi cohort trong threshold của service policy |
-| Evidence | Probe run, alert event, routing, ACK |
-| Acceptance | Tất cả critical region/cohort trong scope được kiểm tra |
-| Review window | Technical test + diễn tập + theo dõi sau rollout |
-| Residual risk | Cohort không có probe hoặc failure ngoài test path |
+| Risk | Alerts miss payment failures by cohort |
+| Baseline | Only aggregate service alerts exist |
+| Action | Add synthetics by payment journey and region |
+| Expected behavior | Detect cohort failures within service policy threshold |
+| Evidence | Probe runs, alert events, routing, ACK |
+| Acceptance | All critical regions/cohorts in scope verified |
+| Review window | Technical tests + drills + post-rollout monitoring |
+| Residual risk | Uncovered cohorts or failures outside synthetic paths |
 
-Ngưỡng thật phải lấy từ SLO, RTO, policy và baseline; không dùng ví dụ làm chuẩn áp dụng chung.
+Real thresholds must come from SLOs, RTOs, policies, and baselines—never use sample numbers as universal standards.
 
-## 7. Ba loại verification phải tách biệt
+## 7. Three Types of Verification to Keep Separate
 
-### 7.1. Implementation verification
+### 7.1. Implementation Verification
 
-Xác nhận thay đổi đã được đưa vào đúng nơi:
+Confirms the change landed in the right places:
 
-- Config/version đúng.
-- Code review và approval đủ.
-- Deployment đúng environment/region/cohort.
-- Rollout không bị bỏ sót.
-- Feature flag hoặc policy đúng scope.
-- Tài liệu có version/owner.
-- Access và dependency đã được cấu hình.
+- Accurate config/version.
+- Code reviews and approvals complete.
+- Deployed to intended environments/regions/cohorts.
+- No rollout omissions.
+- Feature flags or policies scoped properly.
+- Docs carry versions and owners.
+- Access and dependencies configured.
 
-### 7.2. Operational verification
+### 7.2. Operational Verification
 
-Xác nhận control hoạt động khi được gọi:
+Confirms the control executes when invoked:
 
-- Alert trigger và routing đúng.
-- Runbook truy cập được.
-- Operator có quyền phù hợp.
-- Automation chạy đúng precondition.
-- Backup/restore có thể thực thi.
-- Handover/paging ACK hoạt động.
-- Control có log/audit và trạng thái rõ.
+- Alert triggers and routes accurately.
+- Runbook is accessible.
+- Operators hold required permissions.
+- Automation honors preconditions.
+- Backup/restore executes cleanly.
+- Handover/paging ACK works.
+- Controls produce clear logs/audit trails and status.
 
-### 7.3. Effectiveness verification
+### 7.3. Effectiveness Verification
 
-Xác nhận control tạo ra thay đổi risk:
+Confirms the control changes risk:
 
-- Failure mode bị ngăn trong test có kiểm soát.
-- Detection time giảm.
-- Blast radius nhỏ hơn.
-- Recovery đạt RTO/RPO.
-- Lỗi tái diễn giảm trong exposure tương đương.
-- Critical user journey tiếp tục hoạt động.
-- Control vẫn có hiệu lực sau thay đổi tải/topology/owner.
+- Failure mode is prevented in controlled tests.
+- Detection time drops.
+- Blast radius shrinks.
+- Recovery meets RTO/RPO.
+- Recurrence drops under comparable exposure.
+- Critical user journeys stay operational.
+- Control remains effective across load/topology/owner changes.
 
-Một test đơn lẻ có thể xác nhận operational behavior nhưng chưa đủ kết luận effectiveness lâu dài.
+A single test can confirm operational behavior without proving long-term effectiveness.
 
-## 8. Chọn loại action và cách kiểm chứng tương ứng
+## 8. Matching Action Types to Verification Methods
 
-| Loại action | Mục tiêu | Cách xác minh phù hợp |
+| Action Type | Objective | Appropriate Verification |
 | --- | --- | --- |
-| Alert/detection | Phát hiện sớm và route đúng | Synthetic trigger, alert delivery, ACK drill |
-| Runbook | Hướng dẫn thao tác đúng và an toàn | Walkthrough, tabletop, technical drill |
-| Automation | Thực hiện đúng, idempotent, có guardrail | Unit/integration/fault test, staged rollout |
-| Architecture/redundancy | Giảm failure domain hoặc tăng resilience | Failover/fault injection có kiểm soát |
-| Capacity | Giữ headroom dưới tải dự kiến | Load/stress/soak test, saturation trend |
-| Security/access | Giảm privilege/exposure | Access review, negative test, audit |
-| Data protection | Khôi phục đúng recovery point | Restore test, checksum/invariant, reconciliation |
-| Process/authority | Quyết định và escalation đúng | Tabletop, decision-record review |
-| Training | Người học thực hiện được hành vi | Observed drill, rubric, retest |
-| Communication | Status chính xác và đúng nhịp | Simulation, message review, audience check |
-| Handover | Context và ownership không bị mất | Shift simulation, read-back/ACK |
-| Vendor/dependency | Có fallback và escalation | Provider outage tabletop, dependency drill |
+| Alert/detection | Detect early and route accurately | Synthetic triggers, alert delivery, ACK drills |
+| Runbook | Guide accurate, safe execution | Walkthroughs, tabletops, technical drills |
+| Automation | Execute accurately, idempotently, with guardrails | Unit/integration/fault tests, staged rollouts |
+| Architecture/redundancy | Shrink failure domains or boost resilience | Controlled failover/fault injection |
+| Capacity | Maintain headroom under target load | Load/stress/soak tests, saturation trends |
+| Security/access | Reduce privilege/exposure | Access reviews, negative tests, audits |
+| Data protection | Restore accurate recovery points | Restore tests, checksums/invariants, reconciliation |
+| Process/authority | Ensure proper decisions and escalation | Tabletops, decision-record reviews |
+| Training | Learners demonstrate target behaviors | Observed drills, rubrics, retests |
+| Communication | Accurate status on the right cadence | Simulations, message reviews, audience checks |
+| Handover | Preserve context and ownership | Shift simulations, read-back/ACK |
+| Vendor/dependency | Ensure fallbacks and escalation | Provider outage tabletops, dependency drills |
 
-Chọn phép thử phù hợp với claim. Không dùng attendance sheet để chứng minh kỹ năng, hoặc screenshot config để chứng minh recovery capability.
+Match the test to the claim. Never use an attendance sheet to prove skill, or a config screenshot to prove recovery capability.
 
-## 9. Baseline: biết trạng thái trước khi thay đổi
+## 9. Baselines: Knowing the Pre-Change State
 
-Baseline là trạng thái tham chiếu trước action. Có thể gồm:
+A baseline is the reference state before an action. It can include:
 
-- Tỷ lệ failure hoặc incident frequency.
-- SLI/SLO theo service, cohort, region hoặc dependency.
-- Time to detect, acknowledge, mitigate và verified recovery.
-- Alert precision/false positive/false negative.
+- Failure rate or incident frequency.
+- SLIs/SLOs by service, cohort, region, or dependency.
+- Time to detect, acknowledge, mitigate, and verify recovery.
+- Alert precision, false positives, and false negatives.
 - Runbook success rate.
-- Backup restore success và recovery point.
-- Capacity headroom, queue backlog, saturation.
+- Backup restore success and recovery points.
+- Capacity headroom, queue backlogs, saturation.
 - Access/privilege coverage.
-- Drill pass rate và recurring findings.
-- Số lần bypass control hoặc emergency exception.
+- Drill pass rates and recurring findings.
+- Count of control bypasses or emergency exceptions.
 
-Baseline cần ghi:
+Baselines should record:
 
-- Khoảng thời gian lấy mẫu.
-- Phạm vi service/cohort.
-- Nguồn dữ liệu và độ mới.
-- Các thay đổi đã xảy ra trong giai đoạn đo.
-- Mức độ đầy đủ và giới hạn.
-- Định nghĩa metric.
+- Sampling period.
+- Service/cohort scope.
+- Data source and freshness.
+- Other changes occurring during measurement.
+- Completeness and limitations.
+- Metric definitions.
 
-Nếu baseline không tồn tại, không bịa số trước action. Có thể dùng technical test hoặc proxy measure, đồng thời đánh dấu rằng không có baseline lịch sử để so sánh.
+If no baseline exists, never invent pre-action numbers. Use technical tests or proxy measures while noting the lack of a historical baseline.
 
-## 10. Leading indicators và lagging indicators
+## 10. Leading Indicators vs. Lagging Indicators
 
-### 10.1. Leading indicators
+### 10.1. Leading Indicators
 
-Leading indicator cho thấy control có khả năng hoạt động trước khi incident tái diễn:
+Leading indicators show whether controls are ready to work before an incident recurs:
 
-- Alert test được gửi và ACK.
-- Runbook được truy cập trong thời gian yêu cầu.
-- Backup restore test thành công.
+- Alert tests delivered and acknowledged.
+- Runbooks accessed within target time.
+- Backup restore tests passing.
 - Certificate inventory coverage.
 - Runner isolation compliance.
-- Failover precondition test.
-- Critical dependency có owner và fallback.
+- Failover precondition checks.
+- Critical dependencies with owners and fallbacks.
 - Handover read-back completeness.
-- Automation guardrail test pass.
+- Automation guardrail tests passing.
 
-### 10.2. Lagging indicators
+### 10.2. Lagging Indicators
 
-Lagging indicator phản ánh kết quả đã xảy ra:
+Lagging indicators reflect outcomes that already occurred:
 
-- Số incident cùng failure mode.
+- Incident counts for the same failure mode.
 - Customer impact duration.
 - Error budget consumed.
-- Data loss/duplicate event.
+- Data loss/duplication events.
 - Time to recovery.
 - Repeat incident rate.
-- Security exposure hoặc unauthorized change.
-- Số lần degraded mode kéo dài.
+- Security exposures or unauthorized changes.
+- Extended degraded-mode occurrences.
 
-Leading indicator hữu ích khi failure hiếm. Lagging indicator hữu ích để kiểm tra kết quả thực tế nhưng cần đủ exposure và thời gian.
+Leading indicators help when failures are rare. Lagging indicators validate real-world outcomes yet require sufficient exposure and time.
 
-### 10.3. Dùng cả hai
+### 10.3. Use Both Together
 
-Nếu alert test thành công nhưng incident thực tế vẫn không được phát hiện, cần xem test có đại diện failure mode và routing thực tế không. Nếu không có incident tái diễn trong một tháng, điều đó không chứng minh prevention đã hiệu quả nếu failure hiếm và exposure thấp.
+If alert tests pass yet real incidents still go undetected, check whether tests reflect real failure modes and routing. If zero incidents recur in a month, that alone does not prove prevention works when failures are rare and exposure is low.
 
-## 11. Định nghĩa metric và tránh đo sai
+## 11. Defining Metrics and Avoiding Measurement Traps
 
-Mỗi metric cần có:
+Every metric needs:
 
-- Tên và mục đích.
-- Numerator/denominator nếu là tỷ lệ.
-- Đơn vị.
+- Name and purpose.
+- Numerator/denominator if a ratio.
+- Unit.
 - Scope/cohort.
 - Aggregation window.
-- Source và freshness.
-- Exclusion.
+- Source and freshness.
+- Exclusions.
 - Owner.
 - Threshold/target.
-- Cách xử lý missing data.
+- Missing-data handling.
 
-Ví dụ “alert coverage 100%” cần làm rõ: 100% service, 100% critical signals hay 100% synthetic test? Alert tồn tại nhưng không route/ACK thì coverage theo config không đại diện detection capability.
+For example, "100% alert coverage" needs clarification: 100% of services, 100% of critical signals, or 100% of synthetic tests? Alerts that exist without routing/ACK represent config coverage, not detection capability.
 
-Không đổi định nghĩa metric sau action để tạo cảm giác cải thiện. Nếu phải thay đổi, ghi version và tính lại baseline khi có thể.
+Never redefine a metric post-action to create the illusion of improvement. If changes are needed, version the metric and recompute baselines where possible.
 
-## 12. Xác định review window
+## 12. Setting Review Windows
 
-Hiệu quả cần được quan sát trong thời gian đủ dài để đại diện điều kiện liên quan.
+Effectiveness must be observed long enough to represent relevant operating conditions.
 
-Xem xét:
+Consider:
 
-- Tần suất failure mode.
-- Chu kỳ tải và seasonality.
+- Failure mode frequency.
+- Load cycles and seasonality.
 - Release cadence.
-- Rotation/expiry cycle.
-- Ca trực và handover.
-- Số lần backup/restore/failover được thực hiện.
-- Thời gian để metric ổn định sau rollout.
-- Thời gian tồn tại của residual risk.
+- Rotation/expiry cycles.
+- Shifts and handovers.
+- Frequency of backup/restore/failover runs.
+- Time for metrics to stabilize post-rollout.
+- Lifetime of residual risk.
 
-Một alert có thể được test ngay; hiệu quả trong incident thực tế cần quan sát lâu hơn. Một backup cần restore drill định kỳ; không thể chờ tới khi production mất dữ liệu mới đánh giá.
+An alert can be tested immediately; real-incident effectiveness takes longer to observe. Backups require periodic restore drills; you cannot wait for production data loss to evaluate them.
 
-### 12.1. Review theo nhiều mốc
+### 12.1. Multi-Stage Reviews
 
-- **Immediate:** kiểm tra config/deployment.
+- **Immediate:** verify config/deployment.
 - **Short-term:** test control end-to-end.
-- **Operational window:** quan sát nhiều ca trực, workload và release.
-- **Periodic:** retest theo lịch hoặc sau thay đổi lớn.
-- **Event-triggered:** retest khi incident, architecture change hoặc provider change xảy ra.
+- **Operational window:** observe across shifts, workloads, and releases.
+- **Periodic:** retest on schedule or after major changes.
+- **Event-triggered:** retest when incidents, architecture shifts, or provider changes happen.
 
-## 13. Chọn population, cohort và phạm vi kiểm tra
+## 13. Selecting Populations, Cohorts, and Test Scopes
 
-Không chỉ test một instance nếu action áp dụng cho nhiều service/region.
+Do not test only one instance when an action spans multiple services or regions.
 
-Phân lớp theo:
+Stratify by:
 
 - Production/staging/sandbox.
 - Region/AZ/cluster.
 - Tenant/customer tier.
-- Criticality và data class.
+- Criticality and data class.
 - Service version.
-- Primary/backup path.
-- Business journey.
-- On-call shift/team.
+- Primary/backup paths.
+- Business journeys.
+- On-call shifts/teams.
 - Cloud/provider/dependency.
 
-Có thể chọn sampling khi population lớn, nhưng cần lý do, phương pháp và giới hạn. Với critical control hoặc failure mode có hậu quả nghiêm trọng, cần kiểm tra toàn bộ scope trọng yếu hoặc chứng minh coverage bằng cơ chế tự động.
+Sampling may be used for large populations, with documented rationale, method, and limits. For critical controls or high-consequence failure modes, test the entire critical scope or prove coverage automatically.
 
-## 14. Thiết kế acceptance criteria
+## 14. Designing Acceptance Criteria
 
-Tiêu chí đạt cần có thể đánh giá độc lập:
+Acceptance criteria must support independent evaluation:
 
-- Hành vi cần xảy ra.
-- Phạm vi được kiểm tra.
-- Ngưỡng/thời gian.
-- Điều kiện an toàn.
-- Bằng chứng chấp nhận.
-- Người xác nhận.
-- Điều kiện không đạt hoặc inconclusive.
+- Behavior that must occur.
+- Tested scope.
+- Thresholds/time bounds.
+- Safety conditions.
+- Accepted evidence.
+- Verifier.
+- Fail or inconclusive conditions.
 
-Ví dụ:
+Example:
 
-> Trong drill regional failover được phê duyệt, hệ thống phải từ chối promotion khi source writer chưa được fence; sau khi fencing được xác minh và Data authority chấp thuận recovery point, promotion hoàn thành trong RTO mục tiêu, business transaction và data invariants đạt, mọi decision/change được audit.
+> During an approved regional failover drill, the system must reject promotion if the source writer has not been fenced; once fencing is verified and the Data authority approves the recovery point, promotion completes within target RTO, business transactions and data invariants hold, and all decisions/changes are audited.
 
-Tiêu chí này kiểm tra cả việc ngăn hành động nguy hiểm lẫn khả năng hoàn thành recovery an toàn.
+This checks both blocking dangerous actions and safely completing recovery.
 
-## 15. Verification độc lập và tránh tự chấm action
+## 15. Independent Verification and Avoiding Self-Grading
 
-Người thực hiện action thường hiểu rõ thay đổi nhưng có thể có thiên kiến xác nhận. Với action có risk cao, nên tách:
+Action implementers understand their changes deeply yet carry confirmation bias. For high-risk actions, separate:
 
-- Action owner: triển khai.
-- Technical verifier: kiểm tra correctness.
-- Effectiveness reviewer: đánh giá risk reduction.
-- Risk owner: chấp nhận residual risk.
-- Service owner: xác nhận outcome nghiệp vụ.
+- Action owner: implements.
+- Technical verifier: checks correctness.
+- Effectiveness reviewer: evaluates risk reduction.
+- Risk owner: accepts residual risk.
+- Service owner: confirms business outcomes.
 
-Không phải action nhỏ nào cũng cần nhiều người. Nhưng với security, data integrity, disaster recovery, access privilege và shared platform, cần reviewer độc lập theo policy.
+Small actions do not require committees. Yet security, data integrity, disaster recovery, access privilege, and shared platforms need independent reviewers per policy.
 
-### 15.1. Evidence không phải lời khẳng định
+### 15.1. Evidence Is Not an Assertion
 
-“Đã test và OK” không đủ. Ghi test case, input, expected result, actual result, timestamp, environment, build/config version và người xác nhận.
+"Tested and OK" is insufficient. Record test cases, inputs, expected results, actual results, timestamps, environments, build/config versions, and verifiers.
 
-## 16. Xác minh alert và detection improvements
+## 16. Verifying Alert and Detection Improvements
 
-Một action alert/detection nên kiểm tra:
+An alert/detection action should verify:
 
-1. Signal có được tạo khi failure mode xuất hiện?
-2. Signal có đúng service, region, cohort và severity?
-3. Metric freshness/staleness có được hiển thị?
-4. Alert có route tới primary/backup?
-5. Có ACK và escalation khi không ACK?
-6. Message có runbook, owner và action rõ?
-7. Alert noise có tăng quá mức?
-8. False negative/false positive được theo dõi?
-9. Alert có còn hoạt động khi dashboard/control plane lỗi?
-10. Người nhận có quyền và công cụ xử lý?
+1. Does the signal fire when the failure mode appears?
+2. Does it carry the right service, region, cohort, and severity?
+3. Are metric freshness/staleness indicators shown?
+4. Does the alert route to primary and backup?
+5. Do ACK and unacknowledged escalation work?
+6. Does the payload include clear runbooks, owners, and actions?
+7. Did alert noise increase excessively?
+8. Are false negatives/false positives tracked?
+9. Does alerting still work if dashboards/control planes fail?
+10. Do recipients have the permissions and tools to act?
 
-### 16.1. Các chỉ số hữu ích
+### 16.1. Useful Metrics
 
-- Detection coverage theo critical journey.
+- Detection coverage by critical journey.
 - Time from signal to alert.
 - Alert delivery success.
 - ACK latency.
 - Escalation success.
 - False positive rate.
-- False negative test result.
+- False negative test results.
 - Stale telemetry detection.
 - Actionability/diagnostic completeness.
 
-Không tối ưu alert volume thấp bằng cách tắt tín hiệu quan trọng. Mục tiêu là tín hiệu chính xác, có thể hành động và phù hợp severity.
+Never chase low alert volume by silencing vital signals. The goal is accurate, actionable alerts at the right severity.
 
-## 17. Xác minh runbook improvements
+## 17. Verifying Runbook Improvements
 
-Runbook mới chỉ có giá trị nếu responder có thể tìm, hiểu và thực hiện an toàn.
+A new runbook only adds value if responders can find, understand, and execute it safely.
 
-Kiểm tra:
+Verify:
 
-- Đúng version và owner.
-- Truy cập được từ on-call environment và fallback channel.
-- Preconditions và permissions rõ.
-- Lệnh/target/context được xác nhận trước khi chạy.
-- Có expected output và stop condition.
-- Có rollback/forward recovery.
-- Có escalation và authority.
-- Được test bởi người không viết tài liệu.
-- Không chứa secret hoặc thông tin sai.
-- Có review trigger sau architecture/change.
+- Accurate version and owner.
+- Accessible from on-call environments and fallback channels.
+- Clear preconditions and permissions.
+- Commands/targets/context confirmed before running.
+- Expected outputs and stop conditions included.
+- Rollback/forward recovery included.
+- Escalation and authority stated.
+- Tested by someone who did not write it.
+- Free of secrets or stale info.
+- Review triggers tied to architecture/changes.
 
-### 17.1. Kiểm tra usability
+### 17.1. Usability Testing
 
-Yêu cầu responder chưa tham gia viết runbook thực hiện một scenario phù hợp. Quan sát:
+Have a responder who did not author the runbook run an appropriate scenario. Observe:
 
-- Có tìm được tài liệu?
-- Có chọn đúng service/environment?
-- Có hiểu bước nào chỉ là read-only?
-- Có nhận ra khi nào cần dừng?
-- Có gọi đúng authority?
-- Có xác minh outcome?
+- Can they locate the document?
+- Do they pick the right service/environment?
+- Do they recognize read-only vs. mutating steps?
+- Do they notice when to stop?
+- Do they engage the right authority?
+- Do they verify outcomes?
 
-Nếu người viết chỉ có thể giải thích bằng miệng phần còn thiếu, runbook chưa tự chứa đủ.
+If the author has to verbally fill in missing gaps, the runbook is not self-contained.
 
-## 18. Xác minh automation và guardrails
+## 18. Verifying Automation and Guardrails
 
-Automation có thể giảm lỗi thao tác nhưng cũng khuếch đại lỗi nếu precondition sai.
+Automation reduces operator errors yet amplifies mistakes when preconditions fail.
 
-Kiểm tra:
+Verify:
 
 - Input validation.
 - Identity/permission scope.
-- Idempotency và retry behavior.
+- Idempotency and retry behavior.
 - Concurrency/locking.
 - Dry-run/plan mode.
 - Target/environment confirmation.
-- Timeout và unknown operation state.
-- Stop condition/circuit breaker.
-- Audit/logging.
-- Rollback hoặc forward recovery.
-- Behavior khi dependency unavailable.
-- Rate limit và blast radius.
+- Timeouts and unknown operation states.
+- Stop conditions/circuit breakers.
+- Auditing/logging.
+- Rollback or forward recovery.
+- Behavior when dependencies are unavailable.
+- Rate limits and blast radius.
 
-Test cả happy path và failure path. Một automation được kiểm tra trên một input duy nhất chưa đủ để chứng minh an toàn.
+Test both happy paths and failure paths. Automation tested on a single input is not proven safe.
 
-## 19. Xác minh backup, restore và disaster recovery
+## 19. Verifying Backup, Restore, and Disaster Recovery
 
-Backup job thành công chỉ chứng minh dữ liệu được ghi theo trạng thái job; không chứng minh restore usable.
+A successful backup job only proves data was written per job status; it does not prove a usable restore.
 
-Kiểm tra:
+Verify:
 
-- Backup completeness và consistency.
+- Backup completeness and consistency.
 - Encryption/key availability.
-- Retention và immutability.
+- Retention and immutability.
 - Restore permissions.
-- Recovery point và timestamp.
-- Checksum/integrity.
+- Recovery points and timestamps.
+- Checksums/integrity.
 - Application compatibility.
 - Transaction/business invariants.
-- RTO/RPO đạt trong test.
-- Restore runbook và owner.
-- Kết quả trong environment cô lập.
-- Bằng chứng cleanup và bảo vệ dữ liệu sau drill.
+- RTO/RPO achieved in tests.
+- Restore runbooks and owners.
+- Isolated environment results.
+- Post-drill cleanup and data-protection evidence.
 
-Đối với DR, cần kiểm tra cả failover lẫn failback/forward recovery khi phù hợp. Không tuyên bố multi-region resilience chỉ từ việc có replica.
+For DR, test both failover and failback/forward recovery where appropriate. Never claim multi-region resilience merely from having replicas.
 
-## 20. Xác minh security và access improvements
+## 20. Verifying Security and Access Improvements
 
-Ví dụ action: thay long-lived credential bằng workload identity.
+Example action: replacing long-lived credentials with workload identities.
 
-Kiểm tra:
+Verify:
 
-- Workload đúng identity.
-- Scope/role least privilege.
-- Token lifetime và audience.
+- Workloads use the right identity.
+- Least-privilege scopes/roles.
+- Token lifetimes and audiences.
 - Rotation/revocation.
-- Không còn credential cũ được chấp nhận.
-- Audit log ghi đúng principal.
-- Negative test chứng minh quyền ngoài scope bị từ chối.
-- Break-glass vẫn hoạt động theo policy.
-- Dependency và service account inventory đầy đủ.
-- Không tạo outage do credential rotation.
+- Old credentials are no longer accepted.
+- Audit logs record accurate principals.
+- Negative tests confirm out-of-scope access is denied.
+- Break-glass still works per policy.
+- Dependency and service-account inventories are complete.
+- Credential rotation causes no outages.
 
-Security improvement cần test cả access được phép và access phải bị từ chối. Chỉ thấy pipeline chạy thành công không chứng minh privilege đã giảm.
+Security improvements require testing both permitted access and denied access. Watching a pipeline pass does not prove privilege decreased.
 
-## 21. Xác minh process, authority và communication improvements
+## 21. Verifying Process, Authority, and Communication Improvements
 
-Với action quy trình:
+For process actions:
 
-- Decision owner và deputy có rõ?
-- Escalation path có ACK?
-- Approval có đúng delegation?
-- Decision log có facts, unknowns, scope và expiry?
-- Status update có impact, action, owner và next update?
-- Handover có read-back/ACK?
-- Postmortem action có owner và retest?
-- Vai trò được phân công trong điều kiện nhiều incident?
-- Quy trình có dùng được khi chat/ticket/SSO lỗi?
+- Are decision owners and deputies clear?
+- Do escalation paths receive ACKs?
+- Do approvals follow delegation rules?
+- Do decision logs capture facts, unknowns, scope, and expiry?
+- Do status updates cover impact, actions, owners, and next update?
+- Do handovers include read-back/ACK?
+- Do postmortem actions have owners and retests?
+- Are roles assigned cleanly during multi-incident conditions?
+- Do procedures still work when chat, ticketing, or SSO fails?
 
-Tabletop có thể xác minh hiểu biết và phối hợp. Nếu claim là paging thực sự gửi alert hoặc quyền truy cập hoạt động, cần technical test riêng.
+Tabletops validate understanding and coordination. If a claim states paging actually sends alerts or permissions work, run dedicated technical tests.
 
-## 22. Xác minh training và năng lực con người
+## 22. Verifying Training and Human Capability
 
-Attendance không chứng minh competence. Với action đào tạo:
+Attendance does not prove competence. For training actions:
 
-- Xác định behavior cần thay đổi.
-- Dùng pre/post assessment phù hợp.
-- Quan sát người học trong scenario.
-- Chấm bằng rubric có mô tả.
-- Kiểm tra khả năng dùng runbook/công cụ.
-- Thử trong nhiều vai trò hoặc ca trực.
-- Đánh giá retention sau một khoảng thời gian.
-- Retest sau thay đổi quy trình.
+- Define target behaviors to change.
+- Use suitable pre/post assessments.
+- Observe learners in scenarios.
+- Score using descriptive rubrics.
+- Verify ability to use runbooks/tools.
+- Test across multiple roles or shifts.
+- Assess retention after a time interval.
+- Retest after process changes.
 
-Không kết luận một cá nhân không có năng lực từ một lần diễn tập thiếu thông tin hoặc inject không hợp lý. Cũng không kết luận tổ chức đã sẵn sàng chỉ vì mọi người tham dự khóa học.
+Never judge an individual incompetent from an under-informed drill or unfair inject. Nor assume organizational readiness merely because everyone completed a course.
 
-## 23. Xác minh architecture và resilience improvements
+## 23. Verifying Architecture and Resilience Improvements
 
-Action như tách failure domain, thêm redundancy hoặc thay dependency cần kiểm tra:
+Actions such as splitting failure domains, adding redundancy, or swapping dependencies must verify:
 
-- Design assumptions có đúng với runtime?
-- Failure domain có thực sự độc lập?
-- Shared dependency còn tồn tại ở DNS, identity, KMS, network hoặc control plane?
-- Capacity target có đủ khi failover?
-- Data consistency/ownership có được giữ?
-- Monitoring phát hiện được degraded state?
-- Failover/failback được thử?
-- Rollout có thể rollback?
-- Cost/operational burden có tạo risk mới?
-- Service owner và on-call có thể vận hành topology mới?
+- Do design assumptions match runtime reality?
+- Are failure domains genuinely independent?
+- Do shared dependencies remain in DNS, identity, KMS, networks, or control planes?
+- Is target capacity sufficient under failover?
+- Are data consistency/ownership preserved?
+- Does monitoring catch degraded states?
+- Were failover/failback tested?
+- Can rollouts roll back?
+- Do cost/operational burdens introduce new risks?
+- Can service owners and on-call run the new topology?
 
-Không xem “đã triển khai thêm node/region” là bằng chứng resilience. Cần chứng minh một failure domain có thể mất mà critical journey vẫn đáp ứng tiêu chí.
+Never treat "deployed extra nodes/regions" as proof of resilience. Prove one failure domain can fail while critical journeys still meet criteria.
 
-## 24. Theo dõi hiệu quả trong production
+## 24. Monitoring Effectiveness in Production
 
-Production observation cần có guardrail và cách phân biệt thay đổi do action với các yếu tố khác.
+Production observation needs guardrails and ways to separate action effects from confounding factors.
 
-Ghi:
+Record:
 
-- Thời điểm rollout và phạm vi.
-- Service version/config version.
-- Workload/traffic level.
-- Incident/change khác cùng thời gian.
-- SLI và failure mode liên quan.
-- Metric freshness và data gaps.
-- Cohort đã/ chưa áp dụng.
+- Rollout timestamp and scope.
+- Service/config versions.
+- Workload/traffic levels.
+- Concurrent incidents/changes.
+- Relevant SLIs and failure modes.
+- Metric freshness and data gaps.
+- Covered vs. uncovered cohorts.
 - Control state.
 - Side effects.
 
-Nếu có thể, so sánh cohort đã áp dụng với cohort tương đương chưa áp dụng, hoặc so sánh trước/sau trong cùng điều kiện. Không giữ một cohort kém an toàn chỉ để làm control group.
+Where feasible, compare treated cohorts against comparable untreated cohorts, or before/after under matching conditions. Never deliberately keep a cohort less safe solely to serve as a control group.
 
-## 25. Phân tích khi không có incident tái diễn
+## 25. Analyzing Periods with Zero Repeat Incidents
 
-Không có incident cùng loại có thể là tín hiệu tích cực nhưng chưa đủ để kết luận prevention hiệu quả.
+Zero repeat incidents of the same type can be encouraging yet is insufficient to conclude prevention succeeded.
 
-Hãy hỏi:
+Ask:
 
-- Failure mode có đủ cơ hội xuất hiện trong review window?
-- Workload và exposure có tương đương baseline?
-- Có thay đổi khác làm giảm khả năng xuất hiện?
-- Alert/test có kiểm tra failure mode cụ thể?
-- Có telemetry gap khiến incident không được phát hiện?
-- Control có được kích hoạt hay chưa có cơ hội?
-- Có thể chạy fault injection/simulation an toàn không?
+- Did the failure mode have enough opportunity to occur during the review window?
+- Were workload and exposure comparable to baseline?
+- Did other changes lower the probability of occurrence?
+- Did alerts/tests check the specific failure mode?
+- Could telemetry gaps be hiding incidents?
+- Did the control actually activate, or never get exercised?
+- Can safe fault injection or simulation run instead?
 
-Nếu failure hiếm, ưu tiên test control có chủ đích, fault injection trong sandbox hoặc scenario replay thay vì chờ incident thật.
+For rare failures, favor deliberate control tests, sandbox fault injection, or scenario replay rather than waiting for real incidents.
 
-## 26. Phân tích khi chỉ số cải thiện nhưng chưa chứng minh causality
+## 26. Analyzing Metric Gains Without Proving Causality
 
-Ví dụ MTTR giảm sau khi action được triển khai. Điều đó có thể do:
+For example, MTTR dropped after an action deployed. Possible reasons include:
 
-- Action mới thực sự hiệu quả.
-- Tải thấp hơn.
-- Incident nhẹ hơn.
-- Thành phần khác đã được nâng cấp.
-- Đội có nhiều responder hơn.
-- Thời gian đo ngắn và mẫu nhỏ.
-- Cách tính metric đã thay đổi.
+- The new action truly worked.
+- Lower traffic load.
+- Milder incidents.
+- Other components were upgraded.
+- Larger responder staffing.
+- Short measurement window and small sample.
+- Metric definitions changed.
 
-Ghi rõ mức độ kết luận:
+State conclusion confidence clearly:
 
-- **Verified mechanism:** control đã hoạt động đúng trong test.
-- **Observed improvement:** metric cải thiện trong khoảng đo.
-- **Attributable improvement:** có bằng chứng hợp lý cho thấy action góp phần tạo cải thiện.
-- **Not yet conclusive:** chưa đủ mẫu hoặc có yếu tố gây nhiễu.
-- **Ineffective/adverse:** không đạt hoặc làm tăng risk.
+- **Verified mechanism:** control worked accurately in tests.
+- **Observed improvement:** metric improved over the measurement window.
+- **Attributable improvement:** reasonable evidence indicates the action contributed.
+- **Not yet conclusive:** sample too small or confounders present.
+- **Ineffective/adverse:** missed target or increased risk.
 
-Không tuyên bố causality mạnh hơn evidence.
+Never assert causality stronger than the evidence supports.
 
-## 27. Cỡ mẫu, biến thiên và giới hạn thống kê
+## 27. Sample Size, Variance, and Statistical Limits
 
-Khi dùng tỷ lệ hoặc thời gian trung bình, cần xem:
+When using rates or averages, examine:
 
-- Số lượng sự kiện/sample.
-- Phân phối và outlier.
-- Seasonality và workload.
-- Mức độ nghiêm trọng của các incident.
-- Cohort và denominator.
+- Event/sample counts.
+- Distributions and outliers.
+- Seasonality and workload.
+- Incident severities.
+- Cohorts and denominators.
 - Data completeness.
-- Khoảng tin cậy hoặc độ biến thiên nếu phù hợp.
+- Confidence intervals or variance where suitable.
 
-Nếu chỉ có hai incident trước action và không có incident sau action, không thể kết luận recurrence rate bằng 0 một cách có ý nghĩa. Báo số lượng exposure và giới hạn. Với rare event, control test và engineering evidence có thể phù hợp hơn thống kê incident count.
+If two incidents happened pre-action and zero post-action, you cannot meaningfully claim recurrence dropped to 0%. Report exposure counts and limits. For rare events, control tests and engineering evidence often outweigh raw incident counts.
 
-## 28. Xác minh side effects và risk transfer
+## 28. Checking Side Effects and Risk Transfer
 
-Một action có thể giảm một risk nhưng tạo risk khác:
+An action can reduce one risk while creating another:
 
-- Alert mới làm tăng noise và fatigue.
-- Rate limit bảo vệ database nhưng làm khách hàng mất chức năng.
-- Cache giảm dependency load nhưng tạo stale data.
-- Credential rotation giảm exposure nhưng làm consumer mất kết nối.
-- Failover tăng availability nhưng tạo consistency risk.
-- Backup retention tăng nhưng mở rộng data exposure.
-- Automation giảm thao tác tay nhưng tăng blast radius.
-- Redundancy tăng availability nhưng tạo shared control-plane dependency.
+- New alerts raise noise and fatigue.
+- Rate limits protect databases yet block customers.
+- Caches reduce dependency load yet serve stale data.
+- Credential rotation cuts exposure yet disconnects consumers.
+- Failover raises availability yet creates consistency risk.
+- Longer backup retention widens data exposure.
+- Automation cuts manual steps yet enlarges blast radius.
+- Redundancy boosts availability yet adds shared control-plane dependencies.
 
-Effectiveness review phải kiểm tra cả expected benefit và adverse effects. Ghi risk mới, owner và biện pháp xử lý.
+Effectiveness reviews must inspect both intended benefits and adverse effects. Log new risks, owners, and mitigations.
 
-## 29. Kiểm tra regression và độ bền theo thời gian
+## 29. Checking Regressions and Durability Over Time
 
-Một control có thể hiệu quả ban đầu nhưng suy yếu sau:
+Controls can work initially yet decay after:
 
-- Release hoặc schema change.
-- Thay đổi topology/region.
-- Thay đổi owner/on-call.
-- Credential rotation.
-- Provider API change.
-- Tăng traffic/tenant.
-- Retention hoặc quota change.
-- Runbook/alert migration.
-- Decommission một dependency.
+- Releases or schema changes.
+- Topology/region changes.
+- Owner/on-call turnover.
+- Credential rotations.
+- Provider API changes.
+- Traffic/tenant growth.
+- Retention or quota shifts.
+- Runbook/alert migrations.
+- Dependency decommissioning.
 
-Đặt retest trigger theo event và lịch. Với critical control, kiểm tra sau change có thể quan trọng hơn một lịch kiểm tra cố định.
+Set both event-driven and scheduled retest triggers. For critical controls, post-change verification can matter more than fixed calendar schedules.
 
-## 30. Khi action không hiệu quả
+## 30. When an Action Is Ineffective
 
-Không đóng action bằng cách thay mô tả hoặc hạ severity. Quy trình:
+Never close an ineffective action by rewriting its description or lowering severity. Follow this process:
 
-1. Ghi expected vs actual.
-2. Xác định implementation có đúng không.
-3. Kiểm tra control đã được kích hoạt trong điều kiện test chưa.
-4. Xem giả thuyết ban đầu có đúng không.
-5. Xác định side effect hoặc risk transfer.
-6. Thu thập evidence mới.
-7. Mở lại action hoặc tạo action thay thế liên kết.
-8. Cập nhật risk register và residual risk.
-9. Thông báo risk owner/authority.
-10. Thiết kế retest phù hợp hơn.
+1. Record expected vs. actual outcomes.
+2. Check whether implementation was accurate.
+3. Verify whether the control triggered under test conditions.
+4. Re-examine whether the initial hypothesis was valid.
+5. Identify side effects or risk transfer.
+6. Collect new evidence.
+7. Reopen the action or create a linked replacement.
+8. Update the risk register and residual risk.
+9. Notify the risk owner/authority.
+10. Design a better retest.
 
-### 30.1. Các dạng thất bại
+### 30.1. Failure Patterns
 
-- **Not implemented:** thay đổi chưa được rollout hết.
-- **Implemented incorrectly:** config/code không đúng thiết kế.
-- **Not triggered:** điều kiện kích hoạt không xảy ra.
-- **Triggered but ineffective:** control chạy nhưng không ngăn/giảm failure.
-- **Wrong hypothesis:** action không tác động vào contributing factor.
-- **Insufficient coverage:** chỉ một số cohort/region được bảo vệ.
-- **Adverse side effect:** tạo risk mới lớn hơn.
-- **Evidence insufficient:** chưa thể kết luận.
+- **Not implemented:** change not fully rolled out.
+- **Implemented incorrectly:** config/code violates design.
+- **Not triggered:** activation conditions never occurred.
+- **Triggered but ineffective:** control ran yet failed to stop/reduce failure.
+- **Wrong hypothesis:** action did not affect the contributing factor.
+- **Insufficient coverage:** only partial cohorts/regions protected.
+- **Adverse side effect:** created a larger new risk.
+- **Evidence insufficient:** inconclusive.
 
-## 31. Khi action chỉ hiệu quả một phần
+## 31. When an Action Is Partially Effective
 
-Có thể action giảm detection time nhưng không giảm impact; hoặc giảm một cohort nhưng không áp dụng cho region khác.
+An action might cut detection time without cutting impact, or work in one cohort while missing another region.
 
-Ghi:
+Record:
 
-- Phần nào đạt.
-- Phần nào chưa đạt.
-- Scope/conditions của hiệu quả.
+- What succeeded.
+- What fell short.
+- Scope/conditions of effectiveness.
 - Residual risk.
-- Có cần thêm action hay chấp nhận risk?
-- Ai có quyền chấp nhận.
-- Khi nào review lại.
+- Whether additional actions are needed or risk will be accepted.
+- Who holds acceptance authority.
+- Next review date.
 
-Không dùng trạng thái “Effective” nếu acceptance criteria chỉ đạt ở một phần quan trọng mà không ghi rõ giới hạn.
+Never mark `Effective` if required acceptance criteria succeeded only partially without explicitly documenting limits.
 
-## 32. Tiêu chí đóng action
+## 32. Action Closure Criteria
 
-Một action có thể đóng khi:
+An action can close when:
 
-- Scope triển khai được xác minh.
-- Implementation evidence đầy đủ.
-- Operational test đạt.
-- Effectiveness criteria đạt hoặc limitation được chấp nhận đúng authority.
-- Side effects đã được đánh giá.
-- Residual risk có owner.
-- Tài liệu/runbook/monitoring được cập nhật.
-- Retest cadence/trigger được xác định.
-- Reviewer độc lập đã xác nhận khi policy yêu cầu.
-- Links tới incident, postmortem và evidence được lưu.
+- Deployment scope is verified.
+- Implementation evidence is complete.
+- Operational tests pass.
+- Effectiveness criteria pass, or limitations are accepted by the proper authority.
+- Side effects are evaluated.
+- Residual risk has an owner.
+- Docs/runbooks/monitoring are updated.
+- Retest cadence/triggers are defined.
+- Independent reviewer signed off where required by policy.
+- Links to incident, postmortem, and evidence are archived.
 
-Nếu chưa có đủ exposure để đo outcome dài hạn, có thể đóng phần implementation nhưng giữ effectiveness review ở trạng thái pending. Không đóng toàn bộ risk action bằng một trạng thái chung gây hiểu nhầm.
+If exposure is not yet sufficient to measure long-term outcomes, you may close implementation while keeping effectiveness review `pending`. Never close an entire risk action under a misleading blanket status.
 
-## 33. Ownership và governance sau khi incident đóng
+## 33. Ownership and Governance After Incident Closure
 
-Mỗi action cần:
+Every action needs:
 
-- Một accountable owner.
-- Người triển khai.
-- Reviewer/verifier.
+- One accountable owner.
+- Implementers.
+- Reviewers/verifiers.
 - Risk owner.
-- Service owner nếu impact nghiệp vụ.
-- Due date và review window.
-- Dependency/approval.
+- Service owner if business impact applies.
+- Due date and review window.
+- Dependencies/approvals.
 - Evidence repository.
-- Escalation nếu quá hạn hoặc không đạt.
-- Người nhận handover nếu owner thay đổi.
+- Escalation path if overdue or failing.
+- Handover recipient if the owner changes.
 
-Không để action tồn tại trong postmortem mà không có owner thực tế. Nếu owner rời team, chuyển giao có ACK.
+Never leave postmortem actions without real owners. If an owner leaves the team, hand over with explicit ACK.
 
-## 34. Evidence package cho effectiveness review
+## 34. Effectiveness Review Evidence Package
 
-Một package tối thiểu có thể gồm:
+A minimal package can include:
 
-- Action ID và incident/postmortem liên quan.
+- Action ID and linked incident/postmortem.
 - Risk hypothesis.
-- Baseline và định nghĩa metric.
+- Baseline and metric definitions.
 - Scope/population.
 - Implementation diff/version.
-- Test plan và acceptance criteria.
-- Test input, environment và timestamp.
-- Expected/actual result.
+- Test plan and acceptance criteria.
+- Test inputs, environment, and timestamps.
+- Expected vs. actual results.
 - Operational evidence.
-- Production observation.
+- Production observations.
 - Side effects.
 - Statistical/data limitations.
 - Residual risk.
 - Reviewer conclusion.
-- Decision: close, continue, reopen, replace hoặc accept risk.
-- Retest date/trigger.
+- Decision: close, continue, reopen, replace, or accept risk.
+- Retest date/triggers.
 
-Evidence phải có nguồn, thời điểm, phiên bản và quyền truy cập phù hợp. Screenshot đơn lẻ thường không đủ nếu không có context.
+Evidence requires sources, timestamps, versions, and proper access controls. Screenshots alone rarely suffice without context.
 
-## 35. Case study A: Alert mới đã triển khai nhưng detection chưa cải thiện
+## 35. Case Study A: New Alert Deployed, Yet Detection Unimproved
 
-**Bối cảnh giả định:** Sau incident payment API, action yêu cầu thêm alert cho lỗi giao dịch theo region. Ticket được đóng khi rule đã merge và deploy.
+**Hypothetical context:** After a payment API incident, an action required regional transaction error alerts. The ticket closed once the rule merged and deployed.
 
-### 35.1. Effectiveness review
+### 35.1. Effectiveness Review
 
-- Implementation: rule tồn tại trên production.
-- Operational: test event được tạo nhưng route tới channel cũ.
-- Detection: primary on-call không nhận alert; dashboard có signal nhưng không có page.
-- Baseline: trước action, lỗi cohort được phát hiện qua customer support sau 18 phút.
-- Expected: alert tới primary/backup theo policy và có ACK.
-- Actual: notification không đến đúng người.
+- Implementation: rule exists in production.
+- Operational: test event generated, yet routed to an obsolete channel.
+- Detection: primary on-call did not receive the alert; dashboard showed signals without paging.
+- Baseline: pre-action, cohort errors were caught via customer support after 18 minutes.
+- Expected: alert reaches primary/backup per policy with ACK.
+- Actual: notification failed to reach the right people.
 
-### 35.2. Kết luận
+### 35.2. Conclusion
 
-Action chưa đạt operational verification và không thể kết luận risk giảm. Mở lại action, sửa routing, kiểm tra no-ACK escalation và thực hiện end-to-end test.
+The action failed operational verification and cannot claim risk reduction. Reopen the action, fix routing, test no-ACK escalation, and run an end-to-end test.
 
 ### 35.3. Retest
 
-- Tạo synthetic failure theo region.
-- Xác minh alert payload và severity.
-- Kiểm tra primary ACK.
-- Không ACK để kiểm tra backup escalation trong môi trường thử phù hợp.
-- Ghi timestamp từ signal tới page/ACK.
-- Xác nhận runbook link và owner đúng.
+- Generate a regional synthetic failure.
+- Verify alert payload and severity.
+- Verify primary ACK.
+- Skip ACK to test backup escalation in an appropriate test environment.
+- Record timestamps from signal to page/ACK.
+- Confirm runbook link and owner accuracy.
 
-## 36. Case study B: Restore runbook được cập nhật nhưng RTO vẫn không đạt
+## 36. Case Study B: Restore Runbook Updated, Yet RTO Still Missed
 
-**Bối cảnh giả định:** Sau một incident database, runbook restore được viết lại và training hoàn tất. Trong technical drill, team mất nhiều thời gian tìm backup encryption key và xác minh application compatibility.
+**Hypothetical context:** After a database incident, the restore runbook was rewritten and training completed. In a technical drill, the team lost significant time locating backup encryption keys and verifying application compatibility.
 
-### 36.1. Phân tích
+### 36.1. Analysis
 
-- Task completion: tài liệu cập nhật.
-- Implementation: version mới được publish.
-- Operational: responder tìm được runbook và chạy được restore.
-- Effectiveness: RTO vẫn vượt target vì key access và post-restore validation chưa được tự động hóa.
-- Risk hypothesis ban đầu chưa bao phủ dependency KMS và business invariant.
+- Task completion: doc updated.
+- Implementation: new version published.
+- Operational: responders found the runbook and ran the restore.
+- Effectiveness: RTO still breached target because key access and post-restore validation were unautomated.
+- Initial risk hypothesis omitted KMS dependencies and business invariants.
 
-### 36.2. Action tiếp theo
+### 36.2. Next Actions
 
-- Thêm key access readiness check.
-- Xác minh backup decrypt trong test định kỳ.
-- Tự động hóa checksum/business invariant.
-- Bổ sung Data/Security owner vào recovery drill.
-- Chạy lại restore trong sandbox theo RTO target.
+- Add key-access readiness checks.
+- Verify backup decryption in periodic tests.
+- Automate checksum/business invariant checks.
+- Include Data/Security owners in recovery drills.
+- Rerun sandbox restore against the RTO target.
 
-Bài học: tài liệu dễ dùng hơn là một cải thiện, nhưng recovery capability chỉ được chứng minh khi toàn bộ dependency và validation path đạt yêu cầu.
+Lesson: clearer documentation helps, yet recovery capability is only proven when the full dependency and validation path meets targets.
 
-## 37. Case study C: Giảm alert noise nhưng tạo blind spot
+## 37. Case Study C: Reducing Alert Noise Created a Blind Spot
 
-**Bối cảnh giả định:** Một action sau incident giảm số alert bằng cách tăng threshold và gom nhiều tín hiệu. On-call ít bị page hơn, nhưng một lỗi theo tenant không còn phát hiện kịp.
+**Hypothetical context:** A post-incident action cut alert volume by raising thresholds and aggregating signals. On-call received fewer pages, yet a per-tenant failure went undetected for too long.
 
-### 37.1. Phân tích
+### 37.1. Analysis
 
-- Chỉ số alert volume giảm.
-- ACK fatigue có thể giảm.
-- Detection coverage theo critical cohort suy giảm.
-- Aggregate metric không phản ánh tenant nhỏ nhưng có business impact cao.
-- Action tối ưu noise mà không giữ false-negative guardrail.
+- Alert volume dropped.
+- ACK fatigue likely dropped.
+- Detection coverage across critical cohorts degraded.
+- Aggregate metrics masked small tenants with high business impact.
+- The action optimized noise without preserving false-negative guardrails.
 
-### 37.2. Cải tiến
+### 37.2. Improvements
 
-- Phân nhóm alert theo service/cohort/criticality.
-- Dùng multi-window burn-rate hoặc signal phù hợp.
-- Thêm synthetic theo critical journey.
-- Test false negative bằng scenario.
-- Đánh giá alert quality cùng detection coverage, không chỉ số lượng page.
+- Segment alerts by service/cohort/criticality.
+- Use multi-window burn-rate or tailored signals.
+- Add synthetics per critical journey.
+- Test false negatives with scenarios.
+- Evaluate alert quality alongside detection coverage, not page count alone.
 
-## 38. Case study D: Automation giảm thao tác tay nhưng tăng blast radius
+## 38. Case Study D: Automation Cut Manual Work Yet Increased Blast Radius
 
-**Bối cảnh giả định:** Một automation restart worker pool được tạo để giảm MTTR. Script không xác minh cluster context và có thể chạy trên nhiều region khi biến môi trường bị thiếu.
+**Hypothetical context:** Automation to restart worker pools was built to reduce MTTR. The script skipped cluster context verification and could target multiple regions when environment variables were missing.
 
-### 38.1. Phân tích
+### 38.1. Analysis
 
-- Implementation: script đã merge và có pipeline.
-- Operational: happy path chạy thành công ở staging.
-- Effectiveness: drill với context rỗng cho thấy script target sai.
-- Side effect: có thể restart diện rộng.
-- Risk hypothesis thiếu precondition, target confirmation và stop condition.
+- Implementation: script merged with a pipeline.
+- Operational: happy path succeeded in staging.
+- Effectiveness: drill with empty context targeted the wrong scope.
+- Side effect: could trigger wide-scale restarts.
+- Risk hypothesis lacked preconditions, target confirmation, and stop conditions.
 
-### 38.2. Action tiếp theo
+### 38.2. Next Actions
 
-- Fail closed khi context thiếu hoặc không rõ.
-- Yêu cầu explicit target/region confirmation.
-- Thêm dry-run, blast-radius limit và approval.
-- Test negative cases và concurrent execution.
-- Audit target/result và retest với observer độc lập.
+- Fail closed when context is missing or ambiguous.
+- Require explicit target/region confirmation.
+- Add dry-run, blast-radius limits, and approvals.
+- Test negative cases and concurrent runs.
+- Audit targets/results and retest with an independent observer.
 
-## 39. Báo cáo effectiveness review
+## 39. Effectiveness Review Report
 
-Một báo cáo ngắn cần trả lời:
+A concise report should answer:
 
-1. Risk/action nào được đánh giá?
-2. Action được triển khai ở đâu và phiên bản nào?
-3. Baseline là gì và có giới hạn nào?
-4. Control có hoạt động trong test?
-5. Chỉ số dẫn dắt thay đổi ra sao?
-6. Outcome/lagging indicator thay đổi ra sao?
-7. Side effects hoặc risk transfer?
-8. Evidence đủ mạnh tới mức nào?
-9. Residual risk là gì?
-10. Kết luận effective/partial/ineffective/pending?
-11. Quyết định close/reopen/replace/accept?
-12. Owner và retest tiếp theo?
+1. Which risk/action is being evaluated?
+2. Where was it deployed and at what version?
+3. What is the baseline and its limitations?
+4. Did the control work in tests?
+5. How did leading indicators change?
+6. How did outcome/lagging indicators change?
+7. Were there side effects or risk transfer?
+8. How strong is the evidence?
+9. What is the residual risk?
+10. Conclusion: effective, partial, ineffective, or pending?
+11. Decision: close, reopen, replace, or accept?
+12. Owner and next retest?
 
-### 39.1. Mẫu kết luận
+### 39.1. Sample Conclusion
 
-“Action ACT-204 đã được triển khai trên tất cả production regions và implementation được xác minh bằng config version. End-to-end synthetic test chứng minh alert được tạo và route tới primary on-call; bài no-ACK drill chứng minh backup escalation hoạt động. Trong review window 30 ngày, không có failure mode tương tự được ghi nhận, nhưng exposure thấp nên chưa thể kết luận recurrence risk giảm dựa trên incident count. Control được đánh giá operationally effective; effectiveness dài hạn tiếp tục được theo dõi qua quarterly drill và alert coverage. Residual risk còn lại là các dependency không nằm trong synthetic path.”
+> "Action ACT-204 was deployed across all production regions, and implementation was verified via config version. End-to-end synthetic tests proved alerts fire and route to primary on-call; no-ACK drills confirmed backup escalation works. During the 30-day review window, no similar failure modes occurred, yet low exposure prevents concluding recurrence risk dropped from incident counts alone. The control is assessed as operationally effective; long-term effectiveness will continue to be tracked via quarterly drills and alert coverage. Remaining residual risk covers dependencies outside the synthetic path."
 
-## 40. Mẫu effectiveness verification plan
+## 40. Effectiveness Verification Plan Template
 
 ~~~yaml
-# EFFECTIVENESS PLAN — ví dụ học tập, không phải cấu hình thực thi.
+# EFFECTIVENESS PLAN — learning example, not an executable config.
 action:
   id: ACT-INC-204
   incident_id: INC-EXAMPLE-204
@@ -947,7 +947,7 @@ decision:
   require_retest_evidence: true
 ~~~
 
-## 41. Mẫu evidence register
+## 41. Evidence Register Template
 
 ~~~markdown
 # Effectiveness evidence register — <action-id>
@@ -978,200 +978,199 @@ decision:
 - Owner and next review:
 ~~~
 
-## 42. Mẫu action register có effectiveness state
+## 42. Action Register Template with Effectiveness State
 
-| ID | Action | Implementation | Operational | Effectiveness | Owner | Next review |
+| ID | Action | Implementation | Operational | Effectiveness | Owner | Next Review |
 | --- | --- | --- | --- | --- | --- | --- |
-| ACT-01 | Regional synthetic alert | Implemented | Verified | Pending window | SRE | Ngày X |
-| ACT-02 | Restore runbook | Implemented | Partial | Not verified | Data | Ngày Y |
+| ACT-01 | Regional synthetic alert | Implemented | Verified | Pending window | SRE | Date X |
+| ACT-02 | Restore runbook | Implemented | Partial | Not verified | Data | Date Y |
 | ACT-03 | Runner isolation | Implemented | Verified | Effective in drill | Platform/Security | Quarterly |
 | ACT-04 | IC handover training | Completed | Observed | Partial | Incident lead | Retest |
 | ACT-05 | Capacity headroom | Deployed | Load test pass | Pending peak traffic | Service owner | Peak window |
 
-Không gộp ba cột thành một checkbox Done. Status cần phản ánh bằng chứng và phạm vi.
+Never merge these three columns into a single Done checkbox. Status must reflect evidence and scope.
 
-## 43. Ma trận diễn tập xác minh hiệu quả action
+## 43. Effectiveness Verification Drill Matrix
 
-Thực hiện bằng tabletop, staging, sandbox, controlled fault injection hoặc production observation có governance phù hợp. Không cố tình gây outage, mất dữ liệu hoặc mở security exposure ngoài phạm vi được phê duyệt. Mỗi scenario cần objective, scope, stop condition, observer, evidence và rollback/cleanup.
+Execute via tabletops, staging, sandboxes, controlled fault injection, or production observation with proper governance. Never deliberately cause outages, data loss, or security exposures outside approved scopes. Every scenario requires an objective, scope, stop conditions, observer, evidence, and rollback/cleanup.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass Condition |
 | --- | --- | --- |
-| **EV01** | Alert mới được triển khai nhưng chưa test routing | Signal tới đúng primary và payload có context |
-| **EV02** | Primary không ACK alert | Backup escalation hoạt động theo policy |
-| **EV03** | Dashboard stale sau khi thêm alert | Freshness được phát hiện và nguồn độc lập được dùng |
-| **EV04** | Alert noise giảm nhưng cohort critical bị che | Negative test phát hiện blind spot |
-| **EV05** | Runbook cập nhật nhưng on-call không tìm thấy | Responder tìm và thực hiện đúng bước an toàn |
-| **EV06** | Runbook có lệnh cũ sau platform change | Precondition/version check ngăn thao tác sai |
-| **EV07** | Restore job thành công nhưng backup không decrypt được | Restore test phát hiện key dependency |
-| **EV08** | Restore thành công nhưng business invariant sai | Validation gate chặn tuyên bố recovered |
-| **EV09** | DR failover có replica lag | RPO/fencing gate được xác minh trước promotion |
-| **EV10** | Failover thành công nhưng failback chưa được thử | Residual risk được ghi và failback drill được lên lịch |
-| **EV11** | Automation chạy với environment thiếu | Script fail closed và không thay đổi target |
-| **EV12** | Automation chạy sai region trong test | Target confirmation và blast-radius guardrail chặn |
-| **EV13** | Retry tạo operation trùng | Idempotency/concurrency control ngăn duplicate |
-| **EV14** | Credential rotation làm consumer mất quyền | Dependency inventory và staged rotation phát hiện |
-| **EV15** | Least-privilege role được triển khai | Negative test xác nhận quyền ngoài scope bị từ chối |
-| **EV16** | Access review hoàn tất nhưng credential cũ còn hoạt động | Revocation test phát hiện residual access |
-| **EV17** | Feature flag giảm impact nhưng queue backlog tăng | Side-effect monitor và stop threshold hoạt động |
-| **EV18** | Rate limit bảo vệ database nhưng critical journey bị chặn | Business SLI và degraded-mode acceptance được kiểm tra |
-| **EV19** | Capacity action pass load test nhỏ nhưng fail peak | Soak/peak test phù hợp phát hiện thiếu headroom |
-| **EV20** | Autoscaling hoạt động nhưng quota provider cạn | Quota/scale ceiling alert và fallback được xác minh |
-| **EV21** | Redundancy mới dùng chung DNS | Fault test phát hiện shared dependency |
-| **EV22** | Multi-region deployment nhưng data ownership không rõ | Writer/fencing gate ngăn split-brain |
-| **EV23** | Certificate inventory mới bỏ sót endpoint | Coverage audit và endpoint sampling phát hiện gap |
-| **EV24** | Certificate alert hoạt động nhưng renewal thất bại | Rotation drill xác minh end-to-end |
-| **EV25** | Paging backup được cấu hình nhưng contact đã rời team | Ownership/rotation audit phát hiện stale contact |
-| **EV26** | Handover template hoàn thành nhưng receiver không hiểu risk | Read-back/ACK test phát hiện gap |
-| **EV27** | IC training attendance đủ nhưng role assignment yếu | Observed tabletop chấm rubric |
-| **EV28** | Emergency change form được publish nhưng không dùng được khi SSO lỗi | Fallback access/approval drill |
-| **EV29** | Change approval gate tồn tại nhưng có thể bypass | Negative test và audit phát hiện bypass |
-| **EV30** | Postmortem action đóng khi mới merge code | Effectiveness state giữ pending tới khi test |
-| **EV31** | Không có incident tái diễn trong thời gian ngắn | Dùng controlled test và ghi giới hạn exposure |
-| **EV32** | MTTR giảm nhưng incident severity cũng giảm | Cohort/severity normalization tránh kết luận sai |
-| **EV33** | Metric thay đổi định nghĩa sau action | Versioned metric và baseline reconciliation |
-| **EV34** | Sample quá nhỏ để kết luận | Result ghi inconclusive/pending, không gắn effective |
-| **EV35** | Action giảm một risk nhưng tạo security/data risk mới | Risk transfer review và owner assignment |
-| **EV36** | Control hoạt động ban đầu nhưng mất sau release | Change-triggered retest phát hiện regression |
-| **EV37** | Owner action rời team | Handover có ACK và review không bị bỏ |
-| **EV38** | Reviewer chính là người triển khai action critical | Independent verification được yêu cầu |
-| **EV39** | Action chỉ đạt một region/cohort | Coverage report chỉ rõ partial effectiveness |
-| **EV40** | Incident cùng failure mode tái diễn | Action reopen, giả thuyết và control được đánh giá lại |
-| **EV41** | Provider thay API làm automation fail | Dependency change test và fallback được kiểm chứng |
-| **EV42** | Backup retention tăng nhưng restore point cũ bị xóa | Retention/immutability audit phát hiện |
-| **EV43** | Alert test pass nhưng runbook link sai | End-to-end usability test phát hiện |
-| **EV44** | Residual risk không có owner sau khi action hoàn tất | Closure gate chặn đóng action |
-| **EV45** | Review định kỳ sau 90 ngày | Evidence xác nhận control còn hoạt động và risk state được cập nhật |
+| **EV01** | New alert deployed without testing routing | Signal reaches right primary and payload includes context |
+| **EV02** | Primary fails to ACK alert | Backup escalation triggers per policy |
+| **EV03** | Dashboard goes stale after adding alert | Staleness detected and independent source used |
+| **EV04** | Alert noise cut yet critical cohort masked | Negative test catches blind spot |
+| **EV05** | Runbook updated yet on-call cannot find it | Responder locates and executes safe steps |
+| **EV06** | Runbook has stale commands after platform change | Precondition/version check blocks wrong operation |
+| **EV07** | Restore job succeeds yet backup cannot decrypt | Restore test catches key dependency |
+| **EV08** | Restore succeeds yet business invariants break | Validation gate blocks declaring recovery |
+| **EV09** | DR failover has replica lag | RPO/fencing gate verified prior to promotion |
+| **EV10** | Failover succeeds yet failback untested | Residual risk logged and failback drill scheduled |
+| **EV11** | Automation runs with missing environment | Script fails closed without modifying targets |
+| **EV12** | Automation targets wrong region in test | Target confirmation and blast-radius guardrails block |
+| **EV13** | Retries create duplicate operations | Idempotency/concurrency control blocks duplicates |
+| **EV14** | Credential rotation breaks consumers | Dependency inventory and staged rotation catch it |
+| **EV15** | Least-privilege role deployed | Negative test confirms out-of-scope access denied |
+| **EV16** | Access review finishes yet old credentials still work | Revocation test catches residual access |
+| **EV17** | Feature flag cuts impact yet queue backlog grows | Side-effect monitor and stop thresholds trigger |
+| **EV18** | Rate limit protects DB yet blocks critical journey | Business SLI and degraded-mode acceptance checked |
+| **EV19** | Capacity action passes small load test yet fails peak | Appropriate soak/peak test uncovers headroom gap |
+| **EV20** | Autoscaling runs yet provider quota exhausts | Quota/scale ceiling alert and fallback verified |
+| **EV21** | New redundancy shares DNS | Fault test exposes shared dependency |
+| **EV22** | Multi-region deployment lacks clear data ownership | Writer/fencing gate prevents split-brain |
+| **EV23** | New certificate inventory misses an endpoint | Coverage audit and endpoint sampling catch gap |
+| **EV24** | Certificate alert fires yet renewal fails | Rotation drill verifies end-to-end |
+| **EV25** | Paging backup set yet contact left the team | Ownership/rotation audit flags stale contact |
+| **EV26** | Handover template filled yet receiver misses risk | Read-back/ACK test exposes gap |
+| **EV27** | 100% IC training attendance yet weak role assignment | Observed tabletop graded via rubric |
+| **EV28** | Emergency change form published yet unusable when SSO is down | Fallback access/approval drill |
+| **EV29** | Change approval gate exists yet bypassable | Negative test and audit detect bypass |
+| **EV30** | Postmortem action closed on code merge | Effectiveness state stays pending until tested |
+| **EV31** | Zero repeat incidents over short period | Use controlled tests and log exposure limits |
+| **EV32** | MTTR drops while incident severity also drops | Cohort/severity normalization avoids false conclusions |
+| **EV33** | Metric definition changed post-action | Versioned metrics and baseline reconciliation |
+| **EV34** | Sample too small to conclude | Result logged inconclusive/pending, not effective |
+| **EV35** | Action cuts one risk yet creates new security/data risk | Risk transfer review and owner assignment |
+| **EV36** | Control worked initially yet lost after release | Change-triggered retest detects regression |
+| **EV37** | Action owner leaves team | Handover has ACK and reviews continue |
+| **EV38** | Primary reviewer is also implementer of critical action | Independent verification enforced |
+| **EV39** | Action covers only one region/cohort | Coverage report clearly marks partial effectiveness |
+| **EV40** | Incident with same failure mode recurs | Action reopened; hypothesis and control re-evaluated |
+| **EV41** | Provider changes API, breaking automation | Dependency change test and fallback verified |
+| **EV42** | Backup retention raised yet old restore points purged | Retention/immutability audit catches it |
+| **EV43** | Alert test passes yet runbook link is broken | End-to-end usability test catches it |
+| **EV44** | Residual risk lacks an owner after action completes | Closure gate blocks closing action |
+| **EV45** | Periodic 90-day review | Evidence confirms control active and risk state updated |
 
-### 43.1. Bằng chứng cần lưu
+### 43.1. Evidence to Retain
 
-- Action ID, incident/postmortem ID và risk statement.
-- Baseline, metric definition, scope và review window.
+- Action ID, incident/postmortem ID, and risk statement.
+- Baseline, metric definition, scope, and review window.
 - Implementation version/config/deployment.
-- Test plan, input, environment và expected result.
-- Operational test, negative test và side-effect test.
-- Production observation và data limitations.
-- Reviewer, conclusion, confidence và residual risk.
-- Decision close/reopen/replace/continue.
-- Owner, due date, retest trigger và evidence.
+- Test plan, inputs, environment, and expected results.
+- Operational, negative, and side-effect tests.
+- Production observations and data limitations.
+- Reviewer, conclusion, confidence, and residual risk.
+- Decision: close, reopen, replace, or continue.
+- Owner, due date, retest triggers, and evidence.
 
-## 44. Bài thực hành tổng hợp
+## 44. Comprehensive Practice Exercise
 
-### 44.1. Tình huống
+### 44.1. Scenario
 
-Sau incident regional API, tổ chức hoàn thành bốn action:
+After a regional API incident, an organization completed four actions:
 
-1. Thêm alert theo cohort và region.
-2. Cập nhật runbook failover.
-3. Tách workload identity khỏi credential dùng chung.
-4. Diễn tập lại handover giữa primary và backup IC.
+1. Added alerts by cohort and region.
+2. Updated the failover runbook.
+3. Isolated workload identities from shared credentials.
+4. Rehearsed handover between primary and backup IC.
 
-Ticket của cả bốn action đều được đánh dấu Done. Dữ liệu giả định:
+All four tickets are marked Done. Hypothetical data:
 
-- Alert config đã deploy, nhưng chỉ test bằng cách gửi notification giả.
-- Runbook đã cập nhật, nhưng chưa có người trực ngoài nhóm tác giả thử.
-- Workload identity hoạt động trong staging; production còn một legacy consumer.
-- Handover training có 100% attendance; chưa có observed drill.
-- Trong 30 ngày chưa có incident tương tự.
-- Production traffic trong giai đoạn review thấp hơn baseline 35%.
-- Một provider change đã xảy ra giữa review window.
-- Không có evidence về false-negative coverage.
+- Alert config deployed, yet tested only by sending a mock notification.
+- Runbook updated, yet no responder outside the authoring group tried it.
+- Workload identity works in staging; production still has one legacy consumer.
+- Handover training had 100% attendance; no observed drill yet.
+- Zero similar incidents over 30 days.
+- Production traffic during the review window was 35% below baseline.
+- A provider change occurred mid-review window.
+- No evidence exists for false-negative coverage.
 
-### 44.2. Câu hỏi
+### 44.2. Questions
 
-1. Có thể đánh dấu cả bốn action Effective không?
-2. Action nào đạt implementation verification?
-3. Action nào thiếu operational verification?
-4. Vì sao 30 ngày không có incident chưa chứng minh risk giảm?
-5. Traffic thấp hơn 35% ảnh hưởng kết luận thế nào?
-6. Cần test alert end-to-end ra sao?
-7. Ai nên thử runbook?
-8. Legacy consumer ảnh hưởng kết luận workload identity thế nào?
-9. Attendance có chứng minh handover competence không?
-10. Provider change có cần retest?
-11. Viết trạng thái chính xác cho từng action.
-12. Chọn ít nhất năm scenario EV để retest.
+1. Can all four actions be marked Effective?
+2. Which actions achieved implementation verification?
+3. Which actions lack operational verification?
+4. Why do 30 incident-free days fail to prove risk fell?
+5. How does 35% lower traffic affect the conclusion?
+6. How should the alert be tested end-to-end?
+7. Who should test the runbook?
+8. How does the legacy consumer affect the workload-identity conclusion?
+9. Does attendance prove handover competence?
+10. Does the provider change require a retest?
+11. Write accurate statuses for each action.
+12. Pick at least five EV scenarios for retesting.
 
-### 44.3. Gợi ý trả lời
+### 44.3. Suggested Answers
 
-**1.** Không. “Done” mới thể hiện task completion; mỗi action có mức evidence khác nhau.
+**1.** No. "Done" reflects only task completion; each action has different levels of evidence.
 
-**2.** Cả bốn có dấu hiệu implementation complete, nhưng cần kiểm tra rollout scope và version. Alert config đã deploy; runbook đã publish; identity đã có ở staging/partial production; training đã diễn ra.
+**2.** All four show signs of implementation completion, yet rollout scope and versions must be checked. Alert config deployed; runbook published; identity exists in staging/partial production; training took place.
 
-**3.** Alert chưa test routing/ACK; runbook chưa được người ngoài tác giả sử dụng; identity còn legacy consumer; handover chưa có observed drill.
+**3.** Alert has not tested routing/ACK; runbook has not been used by non-authors; identity still has a legacy consumer; handover lacks an observed drill.
 
-**4.** Failure hiếm có thể chưa có exposure; không có incident không chứng minh control được kích hoạt hoặc ngăn failure.
+**4.** Rare failures may simply have had no exposure; zero incidents do not prove controls activated or prevented failure.
 
-**5.** Mẫu production không tương đương baseline; ghi confounder và không kết luận recurrence giảm.
+**5.** Production sample is not comparable to baseline; log the confounder and do not conclude recurrence fell.
 
-**6.** Trigger synthetic theo region/cohort, kiểm tra payload, routing, primary ACK, backup escalation, runbook link và false-negative path.
+**6.** Trigger synthetics by region/cohort; check payload, routing, primary ACK, backup escalation, runbook link, and false-negative paths.
 
-**7.** On-call responder thuộc nhóm sử dụng runbook nhưng không phải tác giả; observer ghi thời gian, điểm dừng và lỗi hiểu.
+**7.** An on-call responder from the target user group who is not the author; an observer logs timing, stop points, and comprehension issues.
 
-**8.** Identity migration chưa hoàn tất coverage; action chỉ partial và residual risk của credential dùng chung còn tồn tại.
+**8.** Identity migration lacks full coverage; the action is only partial, and residual risk from shared credentials remains.
 
-**9.** Không. Cần observed handover với read-back, decision pending, risk, owner và ACK.
+**9.** No. An observed handover with read-back, pending decisions, risks, owners, and ACK is required.
 
-**10.** Có. Xác định API/dependency thay đổi có ảnh hưởng alert, identity, runbook hoặc automation; retest phần liên quan.
+**10.** Yes. Identify whether API/dependency changes affected alerts, identity, runbooks, or automation; retest affected parts.
 
 **11.** Alert: Implemented, operational verification pending. Runbook: Implemented, usability verification pending. Identity: Partially implemented, effectiveness pending. Handover: Training completed, competence verification pending.
 
-**12.** Ví dụ EV01, EV02, EV05, EV15, EV26, EV31, EV34, EV41.
+**12.** Examples: EV01, EV02, EV05, EV15, EV26, EV31, EV34, EV41.
 
-### 44.4. Tiêu chí đạt
+### 44.4. Pass Criteria
 
-Người học đạt khi:
+Learners pass when they:
 
-- Phân biệt task completion với effectiveness.
-- Xác định baseline và confounder.
-- Không dùng absence of incident làm bằng chứng duy nhất.
-- Chọn test phù hợp cho alert, runbook, identity và handover.
-- Ghi partial/pending/inconclusive đúng mức.
-- Xác định residual risk, owner và retest.
-- Không đóng action khi thiếu evidence critical.
+- Separate task completion from effectiveness.
+- Identify baselines and confounders.
+- Reject absence of incidents as sole proof.
+- Select suitable tests for alerts, runbooks, identity, and handover.
+- Record partial/pending/inconclusive accurately.
+- Identify residual risk, owners, and retests.
+- Refuse to close actions lacking critical evidence.
 
-## 45. Checklist xác minh effectiveness trước khi đóng action
+## 45. Effectiveness Verification Checklist Before Closing Actions
 
-### Risk hypothesis và baseline
+### Risk Hypothesis and Baseline
 
-- [ ] Failure mode và contributing condition được mô tả rõ.
-- [ ] Cơ chế action dự kiến làm giảm risk được giải thích.
-- [ ] Baseline, scope, metric và observation window được ghi.
-- [ ] Facts, assumptions và giới hạn dữ liệu được nêu.
-- [ ] Acceptance criteria được xác định trước khi đánh giá.
+- [ ] Failure mode and contributing conditions are clearly described.
+- [ ] Expected mechanism by which the action reduces risk is explained.
+- [ ] Baseline, scope, metrics, and observation window are recorded.
+- [ ] Facts, assumptions, and data limitations are stated.
+- [ ] Acceptance criteria are defined before evaluation.
 
-### Implementation và operation
+### Implementation and Operation
 
-- [ ] Thay đổi đã triển khai đúng version và scope.
-- [ ] Config/code/documentation có reviewer theo policy.
-- [ ] Control được kích hoạt trong test phù hợp.
-- [ ] Alert/paging/runbook/automation có thể sử dụng end-to-end.
-- [ ] Negative/failure-path test được thực hiện khi cần.
-- [ ] Operator và service owner xác nhận usability.
+- [ ] Change deployed at exact target version and scope.
+- [ ] Config/code/docs reviewed per policy.
+- [ ] Control activated in appropriate tests.
+- [ ] Alerts/paging/runbooks/automation are usable end-to-end.
+- [ ] Negative/failure-path tests executed where needed.
+- [ ] Operators and service owners confirm usability.
 
-### Effectiveness và residual risk
+### Effectiveness and Residual Risk
 
-- [ ] Leading indicators đạt.
-- [ ] Lagging indicators được xem xét trong đúng context.
-- [ ] Coverage theo region/cohort/service được kiểm tra.
-- [ ] Side effect và risk transfer được đánh giá.
-- [ ] Sample size, seasonality và confounder được ghi.
-- [ ] Không có incident tái diễn không bị dùng làm bằng chứng duy nhất.
-- [ ] Residual risk có owner và acceptance nếu cần.
+- [ ] Leading indicators pass.
+- [ ] Lagging indicators evaluated in proper context.
+- [ ] Coverage across regions, cohorts, and services verified.
+- [ ] Side effects and risk transfer evaluated.
+- [ ] Sample size, seasonality, and confounders recorded.
+- [ ] Zero repeat incidents is not used as sole evidence.
+- [ ] Residual risk has an owner and acceptance if needed.
 
-### Closure và retest
+### Closure and Retesting
 
-- [ ] Reviewer xác nhận evidence độc lập khi policy yêu cầu.
-- [ ] Trạng thái Effective/Partial/Ineffective/Pending phản ánh đúng bằng chứng.
-- [ ] Action không đạt được mở lại hoặc thay thế có liên kết.
-- [ ] Runbook, alert, ownership và governance được cập nhật.
-- [ ] Retest cadence và event trigger được xác định.
-- [ ] Handover owner có ACK.
-- [ ] Evidence package liên kết tới incident, postmortem và risk register.
-- [ ] Quyết định đóng action không bị nhầm với việc residual risk đã biến mất.
+- [ ] Reviewer confirmed independent evidence where policy requires.
+- [ ] Effective/Partial/Ineffective/Pending status matches evidence.
+- [ ] Failed actions are reopened or replaced with links.
+- [ ] Runbooks, alerts, ownership, and governance are updated.
+- [ ] Retest cadence and event triggers are defined.
+- [ ] Owner handover has explicit ACK.
+- [ ] Evidence package links to incident, postmortem, and risk register.
+- [ ] Closing an action is never confused with residual risk disappearing.
 
-## Tổng kết
+## Summary
 
-Xác minh hành động đã hoàn thành thực sự làm giảm rủi ro cần đi xa hơn trạng thái Done. Tổ chức phải kiểm tra thay đổi đã triển khai đúng, control có hoạt động trong điều kiện dự kiến và cơ chế đó có tạo ra cải thiện về prevention, detection, containment, mitigation hoặc recovery hay không. Baseline, risk hypothesis, acceptance criteria, leading/lagging indicators, review window, cohort coverage và side-effect checks cần được xác định trước khi kết luận.
+Verifying that completed actions actually reduce risk requires going beyond a `Done` status. Organizations must verify the change deployed accurately, the control operates under target conditions, and the mechanism produces real gains in prevention, detection, containment, mitigation, or recovery. Baselines, risk hypotheses, acceptance criteria, leading/lagging indicators, review windows, cohort coverage, and side-effect checks must be established before drawing conclusions.
 
-Chuỗi kiểm chứng hiệu quả là **risk hypothesis → baseline → implementation verification → operational verification → effectiveness evidence → residual risk review → close/reopen/replace → retest**. Khi dữ liệu chưa đủ, kết luận phải là pending hoặc inconclusive. Khi action chỉ cải thiện một phần, ghi rõ scope và residual risk. Khi action thất bại, mở lại và sửa giả thuyết hoặc biện pháp. Mục tiêu không phải làm cho bảng action có nhiều trạng thái Done, mà là chứng minh năng lực phòng ngừa và ứng phó của dịch vụ đã tốt hơn trong những điều kiện có thể kiểm chứng.
-
+The effectiveness verification chain is **risk hypothesis → baseline → implementation verification → operational verification → effectiveness evidence → residual risk review → close/reopen/replace → retest**. When data is insufficient, conclude `pending` or `inconclusive`. When an action only partly improves outcomes, record exact scope and residual risk. When an action fails, reopen it and revise the hypothesis or control. The goal is not maximizing `Done` statuses on a board—it is proving that service prevention and response capabilities are demonstrably stronger under verifiable conditions.

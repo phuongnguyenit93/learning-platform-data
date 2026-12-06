@@ -1,155 +1,155 @@
-# Đo chi phí truy vấn và ánh xạ trong toàn bộ yêu cầu
+# Measuring Query and Mapping Costs Across the Entire Request
 
-Một câu SQL chạy nhanh trên công cụ quản trị chưa bảo đảm API dùng MyBatis trả lời nhanh. Yêu cầu còn chờ kết nối, tạo SQL động, bind tham số, truyền dữ liệu qua mạng, đọc `ResultSet`, chuyển kiểu, tạo đối tượng, tải quan hệ và serialize phản hồi. Nếu chỉ đo một đoạn SQL, ứng dụng có thể tối ưu sai phần đang chiếm thời gian.
+A SQL query that runs fast in an administration tool does not guarantee that an API using MyBatis will respond quickly. A request also spends time waiting for a connection, building dynamic SQL, binding parameters, transferring data over the network, reading the `ResultSet`, converting types, instantiating objects, loading associations, and serializing the response. If you only measure a single SQL snippet, the application may optimize the wrong part of the workload.
 
-Trong chương **Hiệu năng** của module **MYBATIS**, bài học này xây dựng cách đo từ ranh giới yêu cầu đến chi tiết truy cập dữ liệu. Mục tiêu là tách được số lần truy vấn, lượng dữ liệu và chi phí ánh xạ, đồng thời hiểu các khoảng đo nào lồng nhau để không cộng trùng.
+In the **Performance** chapter of the **MYBATIS** module, this lesson establishes a measurement approach from the request boundary down to data-access details. The goal is to separate query count, data volume, and mapping cost, while understanding which measurement intervals are nested so you do not double-count them.
 
-## 1. Bắt đầu từ câu hỏi mà phép đo phải trả lời
+## 1. Start from the Question the Measurement Must Answer
 
-Ví dụ: “API danh sách đơn hàng có p95 cao; phần chậm nằm ở database, chờ connection pool hay tạo đồ thị đối tượng?”
+For example: “The order list API has a high p95; is the slowness in the database, waiting on the connection pool, or building the object graph?”
 
-Câu hỏi này khác với “method mapper mất bao nhiêu mili giây?”. Một timer mapper có ích nhưng không đủ xác định nguyên nhân.
+This question is different from “how many milliseconds does the mapper method take?”. A mapper timer is useful, but it is not enough to identify the root cause.
 
-Một bộ đo ban đầu nên trả lời:
+An initial measurement set should answer:
 
-- Mỗi yêu cầu thực hiện bao nhiêu truy vấn và thao tác ghi?
-- Tổng thời gian chờ dữ liệu trên đường thực thi quan trọng là bao nhiêu?
-- Có chờ lấy kết nối trước khi SQL được chạy không?
-- Database xử lý hoặc trả dữ liệu chậm, hay ứng dụng tiêu tốn thời gian đọc và ánh xạ?
-- Bao nhiêu hàng, cột và đối tượng được tạo để trả về bao nhiêu dữ liệu hữu ích?
-- Có truy vấn phát sinh muộn do lazy loading hoặc serializer không?
+- How many queries and write operations does each request perform?
+- What is the total time spent waiting on data along the critical execution path?
+- Is there waiting to acquire a connection before SQL runs?
+- Is the database slow to process or return data, or is the application spending time reading and mapping?
+- How many rows, columns, and objects are created to return how much useful data?
+- Are extra queries triggered late by lazy loading or a serializer?
 
-Đơn vị điều tra nên là một use case cụ thể, với kích thước trang, điều kiện lọc và tải đồng thời xác định. “MyBatis chậm” chưa phải một giả thuyết có thể kiểm chứng.
+The unit of investigation should be a specific use case, with a defined page size, filter conditions, and concurrent load. “MyBatis is slow” is not yet a testable hypothesis.
 
-## 2. Mô hình chi phí trong một yêu cầu
+## 2. Cost Model Within a Request
 
-Với luồng thực thi đồng bộ, có thể hình dung:
+For a synchronous execution flow, you can visualize it as:
 
 ```text
-Nhận yêu cầu
-  -> xác thực và xử lý nghiệp vụ
-  -> lấy connection
-  -> tạo SQL và bind tham số
-  -> thực thi / nhận kết quả ban đầu
-  -> fetch hàng, chuyển kiểu và ánh xạ
-  -> truy vấn bổ sung nếu có
-  -> tạo DTO, serialize và gửi phản hồi
+Receive request
+  -> authentication and business processing
+  -> acquire connection
+  -> build SQL and bind parameters
+  -> execute / receive initial results
+  -> fetch rows, convert types, and map
+  -> additional queries if any
+  -> build DTO, serialize, and send response
 ```
 
-Các phần này không phải lúc nào cũng tách rời hoàn toàn:
+These parts are not always completely separate:
 
-- Driver có thể buffer nhiều hoặc ít dữ liệu ngay trong `executeQuery()`.
-- Fetch dữ liệu và ánh xạ từng hàng thường xen kẽ.
-- Server database có thể còn làm việc khi ứng dụng tiếp tục nhận hàng.
-- Nested select có thể chạy trong quá trình ánh xạ đối tượng gốc.
-- Lazy load có thể xảy ra trong service hoặc khi serializer đọc getter.
+- The driver may buffer more or less data right inside `executeQuery()`.
+- Fetching data and mapping row by row often interleave.
+- The database server may still be working while the application continues receiving rows.
+- Nested selects may run during mapping of the parent object.
+- Lazy loading may occur in the service or when the serializer invokes getters.
 
-Vì vậy, mô hình là bản đồ đặt phép đo, không phải công thức cộng mọi timer thành tổng thời gian.
+Therefore, the model is a map for placing measurements, not a formula for summing every timer into total time.
 
-### Wall time và CPU time khác nhau
+### Wall Time and CPU Time Are Different
 
-Wall time đo thời gian trôi qua mà người gọi phải chờ. CPU time đo thời gian CPU thực sự thực hiện công việc của một luồng hoặc tác vụ.
+Wall time measures the elapsed time that the caller has to wait. CPU time measures the time the CPU actually spends executing work for a thread or task.
 
-Một khoảng ánh xạ có wall time cao có thể gồm chờ fetch qua mạng, chờ lịch chạy hoặc tác động của GC; chưa thể kết luận toàn bộ là CPU do reflection. Muốn kết luận chi phí CPU/allocations, cần profiler hoặc phương pháp đo phù hợp.
+A mapping interval with high wall time may include waiting on network fetches, scheduling delays, or GC impact; you cannot conclude that all of it is reflection CPU cost. To conclude CPU or allocation costs, you need a profiler or an appropriate measurement method.
 
-### Yêu cầu có song song phải xét đường quan trọng
+### Requests With Concurrency Must Consider the Critical Path
 
-Hai truy vấn chạy đồng thời, mỗi truy vấn 100 ms, không nhất thiết làm yêu cầu chờ 200 ms. Tổng thời gian các span có thể lớn hơn thời gian yêu cầu. Với tracing, hãy xem đường thực thi quyết định thời điểm phản hồi hoàn tất, cùng mức chồng lấn và thời gian chờ giữa các bước.
+Two queries running concurrently, each taking 100 ms, do not necessarily make the request wait 200 ms. The sum of span durations can exceed the request duration. With tracing, examine the execution path that determines when the response completes, along with overlap and wait time between steps.
 
-## 3. Các lớp quan sát và ý nghĩa của từng timer
+## 3. Observation Layers and the Meaning of Each Timer
 
-| Điểm đo | Thường bao gồm | Không nên suy ra trực tiếp |
+| Measurement Point | Typically Includes | Should Not Infer Directly |
 | --- | --- | --- |
-| HTTP hoặc tác vụ ngoài cùng | Toàn bộ xử lý trong ranh giới đã chọn | Mọi thời gian đều là database |
-| Service/use case | Điều phối, truy cập dữ liệu, tạo DTO trong method | Bao gồm cả serialize nếu serialize diễn ra sau method |
-| Method mapper | Proxy và phần truy cập MyBatis của lời gọi | Database chỉ xử lý đúng từng ấy thời gian |
-| `Executor.query` | Nhiều công việc MyBatis, có thể gồm cache, connection, SQL và ánh xạ | Luôn có một round trip JDBC |
-| `Statement.execute...` | Thực thi driver và nhận kết quả theo hành vi driver | Toàn bộ dữ liệu đã được đọc hết |
-| `ResultSetHandler.handleResultSets` | Đọc ResultSet, chuyển kiểu, ánh xạ và có thể nested select | Toàn bộ là CPU ánh xạ thuần |
-| Connection pool | Chờ connection, số connection active/idle/pending | SQL cụ thể là nguyên nhân duy nhất |
-| Database | Kế hoạch, thời gian server, lock/wait, lượng hàng | Bao gồm mọi chi phí của Java và mạng |
+| HTTP or outermost task | All processing within the chosen boundary | That all time is database time |
+| Service/use case | Orchestration, data access, DTO creation within the method | Includes serialization if serialization happens after the method |
+| Mapper method | Proxy and the MyBatis access portion of the call | That the database processed for exactly that duration |
+| `Executor.query` | Much of MyBatis work, potentially including cache, connection, SQL, and mapping | That there is always one JDBC round trip |
+| `Statement.execute...` | Driver execution and receiving results per driver behavior | That all data has already been read |
+| `ResultSetHandler.handleResultSets` | Reading ResultSet, type conversion, mapping, and possibly nested selects | That all of it is pure mapping CPU |
+| Connection pool | Waiting for a connection, active/idle/pending connection counts | That a specific SQL query is the sole cause |
+| Database | Plan, server time, locks/waits, row counts | That it includes all Java and network costs |
 
-Tên timer phải mô tả ranh giới thực tế. Nếu đo `handleResultSets`, đặt tên như `resultset.handle.duration` sẽ chính xác hơn gọi ngay là `pure.mapping.cpu`.
+Timer names must describe the actual boundary. If you measure `handleResultSets`, naming it something like `resultset.handle.duration` is more accurate than calling it `pure.mapping.cpu` right away.
 
-## 4. Không cộng trùng các khoảng đo lồng nhau
+## 4. Do Not Double-Count Nested Measurement Intervals
 
-Giả sử một trace của một lời gọi đồng bộ có các khoảng minh họa:
+Suppose a trace of a synchronous call has the following illustrative intervals:
 
-| Khoảng | Thời gian giả định |
+| Interval | Hypothetical Duration |
 | --- | ---: |
-| Toàn yêu cầu | 210 ms |
+| Entire request | 210 ms |
 | Mapper call | 175 ms |
-| Chờ connection trong mapper | 48 ms |
-| Thực thi statement ban đầu | 72 ms |
-| Đọc và ánh xạ kết quả sau đó | 51 ms |
-| Công việc còn lại trong mapper | 4 ms |
+| Connection wait inside mapper | 48 ms |
+| Initial statement execution | 72 ms |
+| Subsequent result reading and mapping | 51 ms |
+| Remaining work inside mapper | 4 ms |
 
-175 ms đã chứa 48 + 72 + 51 + 4 ms trong ví dụ này. Không cộng tiếp chúng vào 210 ms.
+In this example, 175 ms already contains 48 + 72 + 51 + 4 ms. Do not add them again on top of 210 ms.
 
-Chênh lệch 35 ms giữa yêu cầu và mapper là thời gian ngoài khoảng mapper trong trường hợp đồng bộ đơn giản đó, không tự động là serialize. Cần timer của các đoạn liên quan để gán đúng trách nhiệm.
+The 35 ms difference between the request and the mapper is the time outside the mapper interval in that simple synchronous case, not automatically serialization. You need timers for the relevant segments to assign responsibility accurately.
 
-Trong thực tế, nếu một timer `StatementHandler.query` đã bao gồm xử lý `ResultSet`, thì timer đó chồng lấn với `ResultSetHandler.handleResultSets`. Không lấy hai giá trị rồi coi chúng là hai phần rời nhau.
+In practice, if a `StatementHandler.query` timer already includes `ResultSet` processing, then that timer overlaps with `ResultSetHandler.handleResultSets`. Do not take the two values and treat them as disjoint parts.
 
-Khi tính thời gian độc quyền của một span, phải trừ hợp các khoảng con phù hợp, không đơn giản trừ tổng nếu các khoảng con có thể chồng lấn. Tracing hoặc profiler hỗ trợ việc này tốt hơn phép trừ thủ công từ log rời rạc.
+When computing the exclusive time of a span, you must subtract the union of the appropriate child intervals, rather than simply subtracting their sum if child intervals can overlap. Tracing or a profiler handles this better than manual subtraction from disconnected logs.
 
-## 5. Đếm truy vấn trước khi tối ưu từng truy vấn
+## 5. Count Queries Before Optimizing Individual Queries
 
-Một API có thể chậm vì 51 truy vấn nhỏ thay vì một truy vấn lớn.
+An API can be slow because of 51 small queries instead of one large query.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-1 truy vấn lấy 50 đơn hàng
-50 truy vấn lấy thông tin khách hàng theo từng đơn
+1 query fetching 50 orders
+50 queries fetching customer details for each order
 ```
 
-Nếu chỉ nhìn truy vấn đầu, có thể thấy nó rất nhanh. Nhưng thời gian toàn yêu cầu chịu thêm nhiều round trip và ánh xạ lặp.
+If you only look at the first query, it may appear very fast. However, the total request time suffers from many round trips and repeated mapping.
 
-Cần ghi nhận cho mỗi yêu cầu:
+For each request, record:
 
-- Số lời gọi mapper/statement theo loại thao tác.
-- Số lần thực thi JDBC thực tế khi có cơ chế quan sát phù hợp.
-- Số lần cùng một statement lặp lại.
-- Truy vấn nào phát sinh từ nested select hoặc lazy loading.
+- Number of mapper/statement calls by operation type.
+- Number of actual JDBC executions when an appropriate observation mechanism is available.
+- How many times the same statement repeats.
+- Which queries originate from nested selects or lazy loading.
 
-Số lời gọi `Executor.query` không nhất thiết bằng số lần chạy SQL ở database, vì cache có thể phục vụ kết quả. Ngược lại, đo chỉ một dạng lời gọi mapper có thể bỏ sót truy vấn do cơ chế khác hoặc tác vụ nền. Hãy đặt tên bộ đếm theo đúng sự kiện đang đếm.
+The number of `Executor.query` calls does not necessarily equal the number of SQL executions on the database, because caching may serve results. Conversely, measuring only one type of mapper call may miss queries triggered by another mechanism or background tasks. Name counters after the exact event being counted.
 
-Với N+1, phương án sửa có thể là truy vấn gom theo tập id, JOIN hoặc projection khác. Cần đo lại số hàng và chi phí ánh xạ: JOIN có thể giảm round trip nhưng làm số hàng lặp và băng thông tăng mạnh nếu kết hợp nhiều collection.
+For N+1, a fix may be batching queries by a set of IDs, using a JOIN, or using a different projection. You must re-measure row counts and mapping cost: a JOIN can reduce round trips, yet sharply increase duplicate rows and bandwidth when combining multiple collections.
 
-## 6. Đo lượng dữ liệu và công việc ánh xạ
+## 6. Measure Data Volume and Mapping Work
 
-Thời gian truy vấn chịu ảnh hưởng của cả số hàng lẫn độ rộng hàng. Một truy vấn trả 100 hàng với cột văn bản lớn khác nhiều so với 100 hàng chỉ có id và trạng thái.
+Query duration is affected by both row count and row width. A query returning 100 rows with large text columns is very different from 100 rows containing only an ID and status.
 
-Các đại lượng hữu ích:
+Useful quantities:
 
-| Đại lượng | Giúp phát hiện |
+| Quantity | Helps Detect |
 | --- | --- |
-| Số hàng JDBC đọc | Phép JOIN phình dữ liệu hoặc phân trang chưa hiệu quả |
-| Số đối tượng gốc trả về | Hình dạng dữ liệu nghiệp vụ |
-| Số đối tượng con tạo ra | Chi phí đồ thị đối tượng |
-| Số cột và kiểu dữ liệu lớn | Truyền dữ liệu thừa, chuyển đổi tốn kém |
-| Kích thước phản hồi | Tỷ lệ dữ liệu đọc so với dữ liệu dùng |
-| Allocation rate và GC | Áp lực bộ nhớ của quá trình materialize |
-| CPU profile của TypeHandler/mapper | Chuyển kiểu, parse hoặc logic tùy chỉnh tốn CPU |
+| JDBC rows read | Row-multiplying JOINs or ineffective pagination |
+| Root objects returned | Business data shape |
+| Child objects created | Object graph cost |
+| Column count and large data types | Transferring unnecessary data, expensive conversions |
+| Response size | Ratio of data read to data used |
+| Allocation rate and GC | Memory pressure from materialization |
+| CPU profile of TypeHandler/mapper | CPU-intensive type conversion, parsing, or custom logic |
 
-Một `List.size()` chỉ cho biết số phần tử ở danh sách đó. Nó không đếm số hàng JDBC đã đọc khi `resultMap` gom nhiều hàng JOIN thành một đối tượng gốc, và không đếm toàn bộ đối tượng con.
+A `List.size()` only tells you the number of elements in that list. It does not count the JDBC rows read when a `resultMap` collapses multiple JOIN rows into one root object, nor does it count all child objects.
 
-Nếu muốn đếm hàng, cần chọn điểm quan sát phù hợp, chẳng hạn cơ chế bọc JDBC hoặc công cụ profiling được kiểm soát. Không thêm một lượt duyệt `ResultSet` để đếm rồi mong MyBatis vẫn đọc nguyên vẹn như trước.
+If you want to count rows, choose an appropriate observation point, such as a JDBC wrapper mechanism or controlled profiling tooling. Do not add an extra traversal of `ResultSet` to count rows and expect MyBatis to still read it intact as before.
 
-### Những nguồn chi phí ánh xạ thường cần kiểm chứng
+### Mapping Cost Sources That Commonly Need Verification
 
-- `resultMap` có nhiều association/collection lồng nhau.
-- JOIN tạo lượng hàng trung gian lớn.
-- TypeHandler parse JSON, ngày giờ hoặc định dạng tùy chỉnh cho mỗi hàng.
-- Constructor/setter thực hiện thêm logic đáng kể.
-- DTO chứa cột không cần cho use case.
-- Tạo nhiều đối tượng tạm khi chuyển sang DTO phản hồi.
+- A `resultMap` with multiple nested associations/collections.
+- A JOIN producing a large number of intermediate rows.
+- A TypeHandler parsing JSON, dates/times, or custom formats for every row.
+- Constructors/setters performing significant extra logic.
+- DTOs containing columns unnecessary for the use case.
+- Creating many temporary objects when converting to the response DTO.
 
-Không kết luận reflection là nút thắt chỉ từ việc ứng dụng dùng MyBatis. Kết luận cần dựa vào profile và dữ liệu có hình dạng thực tế.
+Do not conclude that reflection is the bottleneck merely because the application uses MyBatis. Conclusions must be based on profiles and data with realistic shape.
 
-## 7. Một interceptor tối thiểu để đo ranh giới Executor
+## 7. A Minimal Interceptor to Measure the Executor Boundary
 
-Ví dụ sau đo các lời gọi `Executor.query` dạng bốn tham số và `Executor.update`. Nó phù hợp làm một lớp quan sát cơ bản cho truy vấn materialize thông thường; không thay thế trace JDBC hoặc profiler ánh xạ.
+The following example measures four-argument `Executor.query` calls and `Executor.update` calls. It is suitable as a basic observation layer for standard materializing queries; it does not replace JDBC tracing or a mapping profiler.
 
 ```java
 import java.util.Properties;
@@ -180,7 +180,7 @@ import org.apache.ibatis.session.RowBounds;
 })
 public final class ExecutorTimingInterceptor implements Interceptor {
     public interface TimingSink {
-        // Implementation cần nhẹ, an toàn đồng thời và không ném lỗi.
+        // Implementation needs to be lightweight, thread-safe, and non-throwing.
         void record(String statementId, long elapsedNanos, boolean success);
     }
 
@@ -216,142 +216,142 @@ public final class ExecutorTimingInterceptor implements Interceptor {
 
     @Override
     public void setProperties(Properties properties) {
-        // Không cần thuộc tính trong ví dụ này.
+        // No properties needed in this example.
     }
 }
 ```
 
-Đăng ký một instance theo cơ chế cấu hình của ứng dụng, chẳng hạn thêm interceptor vào `Configuration` khi tự tạo factory hoặc dùng cơ chế đăng ký plugin của cấu hình Spring Boot tương ứng. Vì ví dụ có constructor nhận `TimingSink`, không giả định có thể khai báo tên class trong XML và MyBatis sẽ tự tạo dependency đó.
+Register an instance according to the application's configuration mechanism, such as adding the interceptor to `Configuration` when manually building the factory or using the corresponding Spring Boot plugin registration mechanism. Because the example has a constructor taking `TimingSink`, do not assume you can declare the class name in XML and have MyBatis instantiate that dependency automatically.
 
-Các giới hạn phải được ghi rõ khi dùng số đo:
+Limitations that must be documented when using the measurements:
 
-- Khoảng đo có thể bao gồm kết quả từ cache, không chỉ SQL chạy ở database.
-- Mẫu không chặn riêng overload `query` sáu tham số, `queryCursor` hay flush batch.
-- Lời gọi nội bộ trên cùng đối tượng không nhất thiết đi qua plugin proxy; không coi đây là bộ đếm hoàn chỉnh của mọi nested query.
-- Thứ tự plugin và các plugin khác có thể thay đổi phần công việc được bao trong khoảng đo.
-- `success` chỉ nghĩa là lời gọi được đo trả về bình thường, không chứng minh giao dịch đã commit.
+- The interval may include results served from cache, not only SQL executed on the database.
+- The sample does not separately intercept the six-argument `query` overload, `queryCursor`, or batch flushes.
+- Internal calls on the same object do not necessarily pass through the plugin proxy; do not treat this as a complete counter for all nested queries.
+- Plugin ordering and other plugins can change how much work is included within the measured interval.
+- `success` only means the intercepted call returned normally; it does not prove the transaction committed.
 
-Nếu mở rộng để chặn nhiều overload hoặc nhiều tầng, cần cơ chế tương quan và tránh đếm trùng. Đặc biệt với batch, thời gian gọi `update` có thể chủ yếu là đưa công việc vào batch, trong khi thực thi thật xảy ra lúc flush hoặc commit.
+If extended to intercept multiple overloads or multiple layers, a correlation mechanism is needed to avoid double-counting. Especially with batching, the time spent calling `update` may mostly be queuing work into the batch, while actual execution occurs during flush or commit.
 
-`System.nanoTime()` phù hợp để đo khoảng thời gian trong JVM. Không dùng giá trị tuyệt đối của nó để đối chiếu đồng hồ giữa hai máy.
+`System.nanoTime()` is suitable for measuring elapsed time within the JVM. Do not use its absolute value to compare clocks across two machines.
 
-## 8. Cursor phải đo cả quá trình tiêu thụ
+## 8. Cursors Must Measure the Entire Consumption Process
 
-Method trả `Cursor` thường hoàn tất trước khi mọi hàng được đọc. Timer quanh lời gọi mapper có thể rất nhỏ dù việc duyệt kéo dài nhiều giây.
+A method returning `Cursor` typically finishes before all rows are read. A timer around the mapper call can be very small even if iteration takes many seconds.
 
-Cần đo riêng:
+Measure separately:
 
 ```text
-Mở truy vấn/cursor
-  -> thời gian đến hàng đầu
-  -> toàn bộ quá trình duyệt
-  -> đóng cursor
+Open query/cursor
+  -> time to first row
+  -> entire iteration process
+  -> close cursor
 ```
 
-Trong khoảng duyệt, phân biệt công việc xử lý mỗi hàng của ứng dụng với việc MyBatis/driver cung cấp hàng nếu cần điều tra sâu hơn. Không đo vòng lặp có gửi mạng hoặc ghi tệp rồi gán toàn bộ thời gian đó cho ánh xạ.
+During the iteration interval, distinguish application per-row processing from MyBatis/driver row delivery if deeper investigation is needed. Do not time a loop that performs network sends or file writes and attribute all of that duration to mapping.
 
-Cũng cần ghi số hàng đã xử lý và trường hợp kết thúc sớm. Một cursor chỉ đọc 10 hàng rồi dừng không thể so trực tiếp với một list đọc 100.000 hàng để kết luận chiến lược nào nhanh hơn.
+Also record the number of rows processed and any early termination cases. A cursor that reads only 10 rows and stops cannot be directly compared with a list that reads 100,000 rows to conclude which strategy is faster.
 
-Phạm vi session/giao dịch phải bao trùm việc duyệt. Một thử nghiệm làm cursor đóng sớm là lỗi vòng đời, chưa phải số đo hiệu năng hợp lệ.
+The session/transaction scope must span the iteration. A test that causes the cursor to close prematurely is a lifecycle bug, not a valid performance measurement.
 
-## 9. Lazy loading và serialize có thể tạo chi phí ngoài service
+## 9. Lazy Loading and Serialization Can Create Costs Outside the Service
 
-Ví dụ service trả danh sách có quan hệ lazy. Service timer kết thúc sau 30 ms, nhưng serializer gọi getter và phát sinh thêm 20 truy vấn, làm HTTP mất 300 ms.
+For example, a service returns a list with lazy associations. The service timer ends after 30 ms, but the serializer calls getters and triggers 20 more queries, making the HTTP call take 300 ms.
 
-Nếu chỉ đo service, phần chậm biến mất khỏi báo cáo truy cập dữ liệu. Cần liên kết các truy vấn với cùng trace và giữ span yêu cầu đến ranh giới phản hồi phù hợp.
+If you only measure the service, the slow part disappears from data-access reports. You must link those queries to the same trace and keep the request span open until the appropriate response boundary.
 
-Một số framework phân biệt thời gian đến khi response bắt đầu được gửi, đến khi controller trả về và đến khi gửi xong body. Chọn định nghĩa rõ và dùng cùng định nghĩa khi so sánh.
+Some frameworks distinguish time until the response begins sending, until the controller returns, and until the body finishes sending. Choose a clear definition and use the same definition when comparing.
 
-Để xác định tác động của lazy loading:
+To determine the impact of lazy loading:
 
-1. Quan sát thời điểm SQL phát sinh so với mốc service trả về.
-2. Đếm statement lặp trong cùng yêu cầu.
-3. Kiểm tra getter hoặc serializer nào kích hoạt tải.
-4. Thử mapper trả DTO chỉ có dữ liệu cần thiết, rồi đo lại cùng workload.
+1. Observe when SQL is emitted relative to when the service returns.
+2. Count repeated statements within the same request.
+3. Check which getter or serializer triggers loading.
+4. Try having the mapper return a DTO containing only the necessary data, then re-measure under the same workload.
 
-Thành công về mặt exception không chứng minh lazy load vẫn cùng giao dịch ban đầu. Cần kiểm tra cả tính nhất quán dữ liệu khi thay đổi chiến lược tải để tối ưu.
+Succeeding without exceptions does not prove lazy loading still ran within the original transaction. You must also check data consistency when changing loading strategies for optimization.
 
-## 10. Quan sát connection pool và database cùng lúc
+## 10. Observe the Connection Pool and the Database Together
 
-Một yêu cầu có thể dành 80 ms chờ connection và chỉ 5 ms chạy SQL. Tối ưu câu SQL thêm 1 ms không giải quyết được phần chờ chính.
+A request may spend 80 ms waiting for a connection and only 5 ms running SQL. Shaving 1 ms off the SQL query does not solve the main wait time.
 
-Theo dõi đồng thời:
+Monitor simultaneously:
 
-- Thời gian lấy connection.
-- Số connection đang sử dụng, còn rỗi và số tác vụ đang chờ.
-- Thời gian giữ connection của giao dịch.
-- Timeout và lỗi lấy connection.
-- CPU, I/O, lock/wait và truy vấn đang chạy ở database.
+- Connection acquisition time.
+- Number of active, idle, and pending connections.
+- How long transactions hold connections.
+- Timeouts and connection acquisition errors.
+- CPU, I/O, locks/waits, and running queries on the database.
 
-Không tăng kích thước pool ngay khi thấy pending cao. Pool lớn hơn có thể làm database quá tải và tăng thời gian mọi truy vấn. Cần kiểm tra giao dịch giữ kết nối quá lâu, tác vụ chậm bên ngoài database trong giao dịch và giới hạn xử lý của server.
+Do not immediately increase pool size when seeing high pending counts. A larger pool can overload the database and slow down every query. Check for transactions holding connections too long, slow external tasks inside transactions, and server processing limits.
 
-Với SQL chậm, dùng kế hoạch thực thi và quan sát server trên tham số đại diện. Thời gian trong công cụ quản trị có thể khác ứng dụng vì dữ liệu cache, kế hoạch, fetch, mạng, session settings hoặc lượng kết quả được công cụ thực sự đọc.
+For slow SQL, use execution plans and server-side observation with representative parameters. Times in an administration tool can differ from the application due to cached data, plans, fetching, network, session settings, or how much of the result the tool actually reads.
 
-## 11. Thiết kế phép so sánh trước và sau
+## 11. Design Before-and-After Comparisons
 
-Một phép so sánh có ích phải giữ các điều kiện quan trọng tương đương:
+A useful comparison must keep key conditions equivalent:
 
-| Yếu tố | Cần kiểm soát |
+| Factor | Must Control |
 | --- | --- |
-| Dữ liệu | Quy mô, phân bố, độ chọn lọc và quan hệ |
-| Đầu vào | Trang nhỏ/lớn, bộ lọc phổ biến và trường hợp nặng |
-| Tải | Số yêu cầu đồng thời và tốc độ đưa yêu cầu vào |
-| Môi trường | JVM, driver, database, cấu hình pool và tài nguyên máy |
-| Trạng thái cache | Ghi rõ lạnh/ấm ở các lớp đang xét |
-| Phép đo | Cùng ranh giới timer và cùng cách tính percentile |
-| Tính đúng | Kết quả, thứ tự, phân trang và giao dịch vẫn đúng |
+| Data | Scale, distribution, selectivity, and relationships |
+| Inputs | Small/large pages, common filters, and heavy cases |
+| Load | Concurrency level and arrival rate of requests |
+| Environment | JVM, driver, database, pool configuration, and machine resources |
+| Cache state | State clearly whether cold or warm at the layers under consideration |
+| Measurement | Same timer boundaries and same percentile calculation |
+| Correctness | Results, ordering, pagination, and transactions remain correct |
 
-Warm-up JVM và trạng thái cache có thể thay đổi đáng kể số đo đầu. Không lấy một lần chạy sau khi restart so với một lần đã chạy nhiều lần rồi quy kết toàn bộ khác biệt cho thay đổi mapper.
+JVM warm-up and cache state can significantly alter early measurements. Do not compare one run right after a restart against one that has already run many times and attribute all the difference to a mapper change.
 
-Đo nhiều lần và báo phân phối như p50, p95/p99 cùng throughput, tỷ lệ lỗi và kích thước mẫu. Trung bình thấp có thể che một nhóm yêu cầu rất chậm; percentile từ quá ít mẫu cũng không đáng tin.
+Measure multiple runs and report distributions such as p50 and p95/p99 alongside throughput, error rate, and sample size. A low average can hide a group of very slow requests; percentiles from too few samples are also unreliable.
 
-Không cộng p95 của từng statement để suy ra p95 yêu cầu. Các percentile có thể đến từ những yêu cầu khác nhau. Muốn giải thích một yêu cầu chậm, xem trace cụ thể; muốn mô tả phân phối, tính trên đúng tập mẫu tương ứng.
+Do not sum the p95 of individual statements to deduce the request p95. Those percentiles can come from different requests. To explain a slow request, inspect its specific trace; to describe a distribution, compute it over the corresponding sample set.
 
-Nếu tối ưu làm hệ thống xử lý được nhiều yêu cầu hơn, cần kiểm tra cả độ trễ ở cùng tải và khả năng chịu tải mới. So sánh hai lần chạy có tải khác nhau mà không nêu rõ sẽ dễ gây hiểu sai.
+If an optimization allows the system to handle more requests, check both latency at the same load and the new capacity limit. Comparing two runs with different loads without stating it clearly easily leads to misinterpretation.
 
-## 12. Ví dụ kết luận dựa trên bằng chứng
+## 12. Example of an Evidence-Based Conclusion
 
-Giả sử một báo cáo minh họa cho API danh sách có các quan sát:
+Suppose an illustrative report for a list API has these observations:
 
 ```text
-- p95 yêu cầu cao khi kích thước trang tăng.
-- Số statement không tăng theo số phần tử.
-- Chờ connection thấp trong tải đang kiểm tra.
-- Số hàng JOIN tăng nhanh theo số quan hệ con.
-- ResultSet handling và allocation tăng tương ứng.
+- Request p95 is high as page size increases.
+- Statement count does not increase with item count.
+- Connection wait is low under the tested load.
+- JOIN row count grows rapidly with the number of child relations.
+- ResultSet handling and allocations increase accordingly.
 ```
 
-Giả thuyết hợp lý là lượng dữ liệu trung gian và việc tạo đồ thị đối tượng đang đóng góp đáng kể. Chưa đủ căn cứ nói cần tăng pool hoặc bật cache.
+A reasonable hypothesis is that intermediate data volume and object graph construction are contributing significantly. There is not yet enough basis to say the pool needs to be enlarged or caching needs to be enabled.
 
-Thử nghiệm có thể là tách truy vấn gốc đã phân trang và truy vấn gom quan hệ con theo id, hoặc trả DTO gọn hơn. Sau thay đổi, đo lại:
+An experiment could be separating the paginated root query from a batched child query by IDs, or returning a leaner DTO. After the change, re-measure:
 
-- Số round trip có tăng trong mức chấp nhận được không?
-- Tổng số hàng và dữ liệu truyền có giảm không?
-- CPU/allocations và thời gian xử lý ResultSet có giảm không?
-- p95 toàn yêu cầu có cải thiện ở cùng tải không?
-- Kết quả và tính nhất quán có giữ đúng hợp đồng không?
+- Did round trips increase within an acceptable range?
+- Did total row count and data transferred decrease?
+- Did CPU/allocations and ResultSet handling time decrease?
+- Did overall request p95 improve at the same load?
+- Do results and consistency still satisfy the contract?
 
-Đây là một vòng giả thuyết và kiểm chứng. Không có một chiến lược JOIN, nested select, cache hay cursor tối ưu cho mọi hình dạng dữ liệu.
+This is a cycle of hypothesis and verification. There is no single JOIN, nested select, cache, or cursor strategy that is optimal for every data shape.
 
-## 13. Giữ chi phí quan sát ở mức hợp lý
+## 13. Keep Observation Overhead Reasonable
 
-Không bật log SQL và toàn bộ tham số cho mọi yêu cầu production chỉ để có nhiều thông tin. Logging đồng bộ, định dạng chuỗi lớn và xuất dữ liệu có thể tự làm thay đổi kết quả đo.
+Do not enable SQL and full parameter logging for every production request just to get more information. Synchronous logging, formatting large strings, and exporting data can themselves skew measurement results.
 
-Dùng metric tổng hợp cho xu hướng, trace lấy mẫu cho đường thực thi và profiler trong điều kiện kiểm soát cho CPU/allocations. Khi cần log chi tiết, giới hạn phạm vi và thời gian, đồng thời áp dụng chính sách dữ liệu của hệ thống.
+Use aggregated metrics for trends, sampled traces for execution paths, and a profiler under controlled conditions for CPU/allocations. When detailed logging is needed, limit scope and duration, and follow the system's data policies.
 
-Tag nên có số lượng giá trị được kiểm soát, như statement id, loại thao tác và kết quả thành công/thất bại. Không dùng user id, SQL đã thay literal hoặc mọi tập tham số làm tag metric vì cardinality có thể tăng rất lớn.
+Tags should have bounded cardinality, such as statement ID, operation type, and success/failure outcome. Do not use user ID, SQL with substituted literals, or arbitrary parameter sets as metric tags because cardinality can grow very large.
 
-Cơ chế đo không được che ngoại lệ gốc, thay đổi giao dịch hoặc giữ tham chiếu đến cả tập kết quả lâu hơn cần thiết. Với interceptor, sink phải nhẹ, an toàn đồng thời và có cách xử lý lỗi quan sát riêng để không làm hỏng đường nghiệp vụ.
+Measurement mechanisms must not swallow original exceptions, alter transactions, or retain references to entire result sets longer than necessary. With an interceptor, the sink must be lightweight, thread-safe, and handle observation errors separately so it does not break the business path.
 
-## 14. Checklist thực hành
+## 14. Practical Checklist
 
-1. Chọn một use case và định nghĩa rõ thời gian yêu cầu cần đo.
-2. Gắn mã tương quan cho service, mapper, JDBC và hoạt động liên quan.
-3. Đo số statement, thời gian chờ connection và khoảng truy cập dữ liệu trước.
-4. Quan sát lượng hàng/cột, truy vấn lặp và lazy load ngoài dự kiến.
-5. Nếu cần, đo ResultSet handling và profile CPU/allocations để tách giả thuyết ánh xạ.
-6. Kiểm tra timer lồng nhau, cursor, batch và cache trước khi diễn giải số liệu.
-7. Đưa ra một thay đổi có mục tiêu rồi so sánh ở cùng điều kiện.
-8. Xác nhận cả độ trễ toàn yêu cầu, throughput, lỗi và tính đúng của dữ liệu.
+1. Choose one use case and clearly define the request duration to measure.
+2. Attach correlation IDs across service, mapper, JDBC, and related activities.
+3. Measure statement count, connection wait time, and data-access intervals first.
+4. Observe row/column volume, repeated queries, and unexpected lazy loading.
+5. If needed, measure ResultSet handling and profile CPU/allocations to isolate mapping hypotheses.
+6. Check for nested timers, cursors, batching, and caching before interpreting numbers.
+7. Make one targeted change and compare under the same conditions.
+8. Verify end-to-end request latency, throughput, errors, and data correctness.
 
-Đo hiệu năng MyBatis có ích khi nối được SQL với toàn bộ yêu cầu. Thời gian database, dữ liệu truyền và công việc ánh xạ cần được quan sát cùng nhau; chỉ khi đó mới biết nên sửa truy vấn, giảm dữ liệu, đổi mapping hay điều chỉnh cách sử dụng tài nguyên.
+MyBatis performance measurement is useful when it connects SQL to the entire request. Database time, data transferred, and mapping work must be observed together; only then do you know whether to fix the query, reduce data, change the mapping, or adjust resource usage.

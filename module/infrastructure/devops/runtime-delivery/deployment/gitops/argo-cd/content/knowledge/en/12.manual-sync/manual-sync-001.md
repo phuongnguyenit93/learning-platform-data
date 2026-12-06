@@ -1,44 +1,44 @@
-# Xem trước phạm vi và revision trước khi chạy sync
+# Previewing scope and revision before running sync
 
-Một lần sync thủ công cần trả lời rõ hai câu hỏi: “Argo CD sẽ lấy cấu hình nào?” và “Những resource nào sẽ chịu tác động?”. Nút Sync hoặc lệnh `argocd app sync` chỉ là điểm bắt đầu operation. Quyết định triển khai phải dựa trên Application, nguồn đã render, revision cụ thể, trạng thái sống và các lựa chọn thực thi.
+A manual sync must clearly answer two questions: “Which configuration will Argo CD fetch?” and “Which resources will be affected?”. The Sync button or the `argocd app sync` command is only the starting point of an operation. A deployment decision must be based on the Application, the rendered source, the specific revision, the live state, and the execution options.
 
-Trong bài này, bạn xây dựng quy trình xem trước cho một Application thử nghiệm, từ xác minh môi trường tới đọc diff, chốt revision và kiểm tra lựa chọn sync. Trọng tâm là làm cho việc sắp thực hiện có thể mô tả được bằng bằng chứng. Những lệnh có thể bắt đầu operation được tách khỏi phần chỉ đọc để người thực hành biết chính xác mình đang ở bước nào.
+In this lesson, you will build a preview workflow for a test Application, from verifying the environment to reading the diff, locking down the revision, and checking sync options. The focus is on making what is about to be executed describable with evidence. Commands that can initiate an operation are separated from read-only steps so practitioners know exactly which stage they are in.
 
-## 1. Hiểu phạm vi của việc xem trước
+## 1. Understanding the scope of a preview
 
-Trước sync, cần xác định ít nhất các thông tin sau:
+Before syncing, at least the following information must be determined:
 
-| Nhóm thông tin | Câu hỏi cần trả lời |
+| Information group | Questions to answer |
 | --- | --- |
-| Danh tính | Đúng Argo CD server, Application và project chưa? |
-| Đích triển khai | Cluster nào, namespace nào, có resource cấp cluster không? |
-| Nguồn | Repository, path hoặc chart nào đang sinh manifest? |
-| Revision | Branch/tag đang trỏ tới đâu, commit hoặc phiên bản nào sẽ được dùng? |
-| Dữ liệu render | Helm values, parameter override, Kustomize overlay có đúng không? |
-| Resource | Tạo mới, cập nhật, có thể prune những đối tượng nào? |
-| Cách thực thi | Có hook, wave, replace, force hay lựa chọn đặc biệt nào không? |
+| Identity | Is this the right Argo CD server, Application, and project? |
+| Deployment target | Which cluster, which namespace, and are there cluster-scoped resources? |
+| Source | Which repository, path, or chart is generating the manifests? |
+| Revision | Where is the branch/tag pointing, and which commit or version will be used? |
+| Rendered data | Are Helm values, parameter overrides, and Kustomize overlays correct? |
+| Resources | Which objects will be created, updated, or potentially pruned? |
+| Execution method | Are there hooks, waves, replace, force, or any special options? |
 
-Một lần xem trước tốt có thể mô tả ngắn gọn: “Đồng bộ toàn bộ catalog-dev vào cluster dev, namespace catalog-dev, từ commit X của repository Y; cập nhật image Deployment và một ConfigMap; không prune; có một PreSync Job kiểm tra tương thích”.
+A good preview can be stated concisely: “Sync all of catalog-dev to cluster dev, namespace catalog-dev, from commit X of repository Y; update the Deployment image and one ConfigMap; no prune; includes one PreSync Job checking compatibility”.
 
-Mô tả “đưa bản mới nhất lên dev” còn thiếu revision, phạm vi resource và hành vi thực thi. Khi có sự cố, cũng khó xác định “mới nhất” là thời điểm nào.
+A description like “deploy the latest version to dev” lacks the revision, resource scope, and execution behavior. When an incident occurs, it is also hard to determine what point in time “latest” referred to.
 
-## 2. Chuẩn bị môi trường thực hành
+## 2. Preparing the practice environment
 
-Sử dụng một Application thử nghiệm đã được tạo và có quyền đọc nguồn, đọc resource cùng quyền sync phù hợp. Ví dụ trong bài dùng:
+Use a test Application that has already been created and has appropriate source-read, resource-read, and sync permissions. The examples in this lesson use:
 
 ~~~text
 Application: catalog-dev
-Namespace chứa Application: argocd
-Namespace workload: catalog-dev
-Nguồn: một Git repository chứa manifest hoặc overlay
-Revision: một commit đầy đủ đã tồn tại trong repository
+Application namespace: argocd
+Workload namespace: catalog-dev
+Source: a Git repository containing manifests or overlays
+Revision: a full commit that already exists in the repository
 ~~~
 
-Tên Application và namespace trong ví dụ chỉ là giá trị minh họa. Thay bằng giá trị thật của môi trường thử nghiệm; bài không cung cấp một repository công khai để chạy nguyên trạng.
+The Application name and namespaces in the example are illustrative values only. Replace them with the real values of your test environment; this lesson does not provide a public repository to run as-is.
 
-Với bài thực hành đồng bộ thủ công, nên dùng Application được cấu hình cho quy trình thủ công, không có operation khác đang chạy. Nếu auto-sync đang hoạt động, controller có thể triển khai revision mới trong khi bạn đang xem diff. Ghi nhận chính sách đó và phối hợp cách thực hành trong môi trường phù hợp; không mặc định rằng việc bạn chưa bấm Sync giữ nguyên toàn bộ cluster.
+For a manual sync practice lab, you should use an Application configured for a manual workflow, with no other operation running. If auto-sync is active, the controller may deploy a new revision while you are inspecting the diff. Record that policy and coordinate your practice approach in an appropriate environment; do not assume that not clicking Sync keeps the entire cluster unchanged.
 
-Kiểm tra phiên bản CLI và server, rồi xem trợ giúp của các lệnh sử dụng:
+Check the CLI and server versions, then view the help for the commands you will use:
 
 ~~~shell
 argocd version
@@ -48,113 +48,113 @@ argocd app manifests --help
 argocd app sync --help
 ~~~
 
-Các cờ và cách hiển thị có thể thay đổi theo phiên bản. Đặc biệt, hãy kiểm tra khả năng chọn revision cho nhiều nguồn, tùy chọn preview và những giá trị mặc định mà bản cài đặt áp dụng.
+Flags and display formats can vary by version. In particular, check support for selecting revisions across multiple sources, preview options, and the default values applied by your installation.
 
-## 3. Xác minh đúng Argo CD và đúng Application
+## 3. Verifying the right Argo CD instance and the right Application
 
-Đầu tiên xem các context Argo CD đã cấu hình:
+First, list the configured Argo CD contexts:
 
 ~~~shell
 argocd context
 ~~~
 
-Context Argo CD xác định nơi CLI gửi yêu cầu. Nó khác với kube-context của `kubectl`. Chuyển kube-context không tự chứng minh CLI Argo CD đang trỏ tới server tương ứng. Lệnh `argocd context` hỗ trợ liệt kê và chuyển context; có thể dùng `--argocd-context` để chỉ định context cho một lệnh khi cần. [Tham chiếu argocd context](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/)
+An Argo CD context specifies where the CLI sends requests. It is different from `kubectl`'s kube-context. Switching kube-context does not prove that the Argo CD CLI is pointing to the corresponding server. The `argocd context` command supports listing and switching contexts; you can use `--argocd-context` to specify a context for a single command when needed. [argocd context reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_context/)
 
-Đọc Application cụ thể:
+Read the specific Application:
 
 ~~~shell
 argocd app get catalog-dev --app-namespace argocd -o yaml
 ~~~
 
-Trong kết quả, kiểm tra:
+In the output, check:
 
-- `metadata.name` và `metadata.namespace`: danh tính của Application.
-- `spec.project`: project áp dụng quyền và ràng buộc.
-- `spec.destination`: cluster đích và namespace mặc định.
-- `spec.source` hoặc `spec.sources`: một nguồn hay nhiều nguồn.
-- `spec.syncPolicy`: auto-sync, retry và các sync option.
-- `operation` cùng `status.operationState` nếu có: đang có yêu cầu hay operation nào liên quan.
+- `metadata.name` and `metadata.namespace`: the identity of the Application.
+- `spec.project`: the project applying permissions and constraints.
+- `spec.destination`: the target cluster and default namespace.
+- `spec.source` or `spec.sources`: a single source or multiple sources.
+- `spec.syncPolicy`: auto-sync, retry, and sync options.
+- `operation` and `status.operationState` if present: whether there is an active request or related operation.
 
-Đừng suy ra môi trường từ hậu tố `-dev` trong tên. Một Application tên dev vẫn có thể được cấu hình trỏ nhầm cluster hoặc dùng values của production.
+Do not infer the environment from a `-dev` suffix in the name. An Application named dev can still be misconfigured to point to the wrong cluster or use production values.
 
-Namespace chứa Application cũng khác namespace workload. Cờ `--app-namespace argocd` định danh đối tượng Application; nó không giới hạn mọi resource được triển khai vào namespace `argocd`.
+The namespace containing the Application is also different from the workload namespace. The `--app-namespace argocd` flag identifies the Application object; it does not restrict all deployed resources to the `argocd` namespace.
 
-## 4. Đọc các revision theo đúng ngữ cảnh
+## 4. Reading revisions in the right context
 
-Trong Application có thể đồng thời xuất hiện nhiều trường liên quan tới revision. Chúng trả lời những câu hỏi khác nhau:
+Multiple revision-related fields can appear simultaneously in an Application. They answer different questions:
 
-| Vị trí thường gặp | Ý nghĩa cần đọc |
+| Common location | Meaning to read |
 | --- | --- |
-| `spec.source.targetRevision` | Revision mà cấu hình Application yêu cầu theo dõi |
-| `status.sync.revision` | Revision được dùng trong lần so sánh trạng thái tương ứng |
-| `status.sync.comparedTo` | Cấu hình nguồn/đích gắn với phép so sánh |
-| `operation.sync.revision` | Revision của yêu cầu operation đang được ghi nhận, nếu có |
-| `status.operationState.syncResult.revision` | Revision gắn với kết quả operation đang xem |
-| `status.history` | Thông tin các lần triển khai được lưu trong lịch sử |
+| `spec.source.targetRevision` | The revision the Application configuration requests to track |
+| `status.sync.revision` | The revision used in the corresponding state comparison |
+| `status.sync.comparedTo` | The source/destination configuration tied to the comparison |
+| `operation.sync.revision` | The revision of a recorded pending operation request, if any |
+| `status.operationState.syncResult.revision` | The revision associated with the operation result being viewed |
+| `status.history` | Information about deployments stored in history |
 
-Không lấy revision của operation cũ rồi gắn cho spec vừa được sửa. Cũng không xem `status.sync.revision` như bằng chứng rằng toàn bộ tài nguyên sống đã triển khai thành công revision ấy. Đây là thông tin của phép so sánh; phải đọc thêm sync status, operation và resource cụ thể.
+Do not take an old operation's revision and attribute it to a newly edited spec. Nor should you treat `status.sync.revision` as proof that all live resources have successfully deployed that revision. That is comparison metadata; you must also inspect sync status, operation state, and the specific resources.
 
-Với nhiều nguồn, các trường tương ứng thường là danh sách `revisions` và `sources`. Cần giữ ánh xạ giữa revision và đúng nguồn của cùng lần so sánh hoặc operation.
+With multiple sources, the corresponding fields are typically lists of `revisions` and `sources`. Keep the mapping between each revision and the exact source from the same comparison or operation.
 
-Ví dụ, `targetRevision: main` nói Application theo dõi branch main. Trạng thái so sánh có thể đã phân giải main thành commit A, trong khi operation gần nhất từng triển khai commit B. Cả hai cùng xuất hiện là điều có thể giải thích được; phải xác định bạn đang xem hiện tại hay lịch sử.
+For example, `targetRevision: main` indicates the Application tracks the main branch. The comparison state might have resolved main to commit A, while the most recent operation deployed commit B. Both appearing at the same time is explainable; you must determine whether you are looking at current state or history.
 
-## 5. Nhận diện revision có thể thay đổi
+## 5. Identifying mutable revisions
 
-Branch là một tham chiếu có thể di chuyển. Tag cũng có thể được chuyển nếu repository cho phép. Phiên bản chart là tên phiên bản của chart, không phải Git commit của repository chứa values.
+A branch is a moving reference. A tag can also be moved if the repository allows it. A chart version is the version name of a chart, not a Git commit of a repository holding values.
 
-Xét tình huống:
+Consider this scenario:
 
 ~~~text
-09:00  Bạn xem diff với main -> commit A
-09:03  Một pull request được merge, main -> commit B
-09:05  Bạn chạy sync với main
+09:00  You inspect the diff against main -> commit A
+09:03  A pull request is merged, main -> commit B
+09:05  You run sync against main
 ~~~
 
-Nếu operation phân giải main thành B, phần xem trước ở 09:00 không còn mô tả đúng manifest sẽ được dùng. Việc đã xem diff không khóa branch hoặc ngăn người khác merge.
+If the operation resolves main to B, the preview at 09:00 no longer accurately describes the manifests that will be used. Having viewed the diff does not lock the branch or prevent others from merging.
 
-Khi cần triển khai đúng nội dung đã xem, dùng cùng một Git commit đầy đủ cho các bước render, diff, dry-run và sync. Git commit pinning cố định nội dung trong repository ở commit đó, nhưng các parameter override của Application vẫn có thể ảnh hưởng kết quả. [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
+When you need to deploy the exact content you previewed, use the same full Git commit across render, diff, dry-run, and sync steps. Git commit pinning fixes the repository content at that commit, though Application parameter overrides can still affect the result. [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/)
 
-Cờ `--revision` của một operation không phải cách sửa vĩnh viễn `spec.source.targetRevision`. Sau operation, Application vẫn có thể tiếp tục theo dõi branch đang khai báo. Nếu mục tiêu là thay đổi nguồn trạng thái mong muốn lâu dài, sửa định nghĩa Application tại nguồn đang quản lý nó và xem xét lại chính sách đối soát.
+The `--revision` flag of a single operation is not a permanent way to modify `spec.source.targetRevision`. After the operation, the Application may continue tracking the declared branch. If the goal is to change the desired state source long-term, edit the Application definition at the source that manages it and review the reconciliation policy.
 
-Một commit cố định cũng chưa đóng băng mọi phụ thuộc: image tag có thể đổi nội dung, remote base có thể chưa pin, plugin có thể gọi nguồn ngoài hoặc chart dependency chưa được quản lý ổn định. Vì vậy, cần xem manifest render thực tế và những đầu vào liên quan.
+Even a pinned commit does not freeze every dependency: an image tag can change contents, a remote base might be unpinned, a plugin might call an external source, or a chart dependency might not be stably managed. Therefore, inspect the actual rendered manifests and related inputs.
 
-## 6. Chốt bộ đầu vào sinh manifest
+## 6. Locking down the manifest-generation input set
 
-Revision chỉ có ý nghĩa khi đi cùng nguồn và các tham số render. Với một Application Git, bộ thông tin tối thiểu thường gồm:
+A revision only makes sense together with the source and render parameters. For a Git-based Application, the minimum input set usually consists of:
 
 ~~~text
 repoURL + revision + path
-+ cấu hình Helm/Kustomize/plugin
-+ giá trị override
-+ destination và thông tin môi trường render có liên quan
++ Helm/Kustomize/plugin configuration
++ override values
++ destination and relevant render environment information
 ~~~
 
-Với chart từ Helm repository, kiểm tra `repoURL`, `chart` và `targetRevision` của chart. Với chart nằm trong Git, kiểm tra repository, commit và path tới chart. Đừng điền chart version vào chỗ cần Git SHA hoặc dùng Git branch làm phiên bản chart chỉ vì cả hai cùng nằm ở `targetRevision`.
+For a chart from a Helm repository, check the chart's `repoURL`, `chart`, and `targetRevision`. For a chart stored in Git, check the repository, commit, and path to the chart. Do not put a chart version where a Git SHA is needed, or use a Git branch as a chart version just because both use `targetRevision`.
 
-Các điểm thường gây xem trước nhầm:
+Common causes of misleading previews:
 
-| Cấu hình | Ví dụ sai lệch |
+| Configuration | Example mismatch |
 | --- | --- |
-| Path/overlay | Dùng `overlays/prod` trong Application dev |
-| Helm valueFiles | Đọc đúng chart nhưng chọn file values khác môi trường |
-| valuesObject/parameters | Override trên Application làm giá trị trong Git không còn là kết quả cuối |
-| Kustomize images/patches | Image hoặc replicas được thay ở lớp khác |
-| Plugin | Kết quả phụ thuộc biến môi trường hoặc nguồn ngoài |
-| Multiple sources | Chart và values lấy từ hai revision không cùng đợt thay đổi |
+| Path/overlay | Using `overlays/prod` in a dev Application |
+| Helm valueFiles | Reading the right chart but selecting a values file for another environment |
+| valuesObject/parameters | Overrides on the Application prevent Git values from being the final result |
+| Kustomize images/patches | Image or replicas modified at another layer |
+| Plugin | Output depends on environment variables or external sources |
+| Multiple sources | Chart and values taken from two revisions not from the same change set |
 
-Có thể dùng `argocd app get catalog-dev --show-params` để xem những tham số CLI hỗ trợ hiển thị, nhưng vẫn cần đọc cấu hình Application đầy đủ. Một màn hình parameters không thay thế toàn bộ nguồn render. [Tham chiếu argocd app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
+You can use `argocd app get catalog-dev --show-params` to see parameters the CLI supports displaying, but you still need to read the full Application configuration. A parameters view does not replace the complete rendered source. [argocd app get reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/)
 
-## 7. Cập nhật dữ liệu và xem manifest sẽ dùng
+## 7. Refreshing data and inspecting the manifests to be used
 
-Yêu cầu cập nhật thông tin Application trước khi đọc kết quả:
+Request an Application data refresh before reading the results:
 
 ~~~shell
 argocd app get catalog-dev --app-namespace argocd --refresh --show-operation
 ~~~
 
-Refresh phục vụ cập nhật đánh giá. Nó không đồng nghĩa bắt đầu một sync thủ công. Trong Application có auto-sync, controller vẫn có thể phản ứng theo chính sách tự động sau khi phát hiện thay đổi; đây là lý do phải biết chính sách đang hoạt động.
+Refresh updates the evaluation. It does not mean starting a manual sync. In an Application with auto-sync enabled, the controller may still react according to its automated policy after detecting changes; this is why you must know which policy is active.
 
-Chọn một commit thật từ repository triển khai. Các ví dụ PowerShell sau dùng biến để giữ cùng giá trị giữa các bước:
+Choose a real commit from the deployment repository. The following PowerShell examples use variables to keep the same value consistent across steps:
 
 ~~~powershell
 $application = 'catalog-dev'
@@ -162,54 +162,54 @@ $applicationNamespace = 'argocd'
 $revision = 'YOUR_FULL_GIT_COMMIT_SHA'
 
 if ($revision -eq 'YOUR_FULL_GIT_COMMIT_SHA') {
-    throw 'Hay thay revision bang commit day du co that trong repository'
+    throw 'Please replace revision with a real full commit in the repository'
 }
 
 argocd app manifests $application --app-namespace $applicationNamespace --revision $revision
 ~~~
 
-`argocd app manifests` mặc định hiển thị manifest nguồn, có cờ chọn revision; lệnh cũng hỗ trợ chọn nguồn live hoặc các revision của nhiều source. [Tham chiếu argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
+`argocd app manifests` displays source manifests by default, with a flag to choose the revision; the command also supports selecting the live source or revisions for multiple sources. [argocd app manifests reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/)
 
-Đọc manifest đã render để trả lời:
+Read the rendered manifests to answer:
 
-- Tên, kind, namespace của resource có đúng ý định không?
-- Image, replicas, cổng và selector có đúng không?
-- ConfigMap/Secret reference có khớp đối tượng đã tồn tại hoặc sẽ được tạo không?
-- Có Namespace, CRD, ClusterRole hay resource dùng chung nào không?
-- Có annotation hook, wave hoặc sync option trên từng resource không?
+- Are the resource names, kinds, and namespaces as intended?
+- Are the images, replicas, ports, and selectors correct?
+- Do ConfigMap/Secret references match existing objects or objects that will be created?
+- Are there any Namespaces, CRDs, ClusterRoles, or shared resources?
+- Are there hook, wave, or sync-option annotations on individual resources?
 
-Nếu lưu manifest làm bằng chứng, dùng nơi lưu phù hợp với nội dung thực tế. Manifest có thể chứa Secret hoặc cấu hình nhạy cảm; không đưa nguyên output vào một ghi chú công khai chỉ vì lệnh mang tính đọc.
+If you save manifests as evidence, store them in a location appropriate to their actual sensitivity. Manifests can contain Secrets or sensitive configuration; do not paste raw output into a public note just because the command is read-only.
 
-## 8. Đọc diff theo tác động cụ thể
+## 8. Reading the diff by concrete impact
 
-Với cùng biến revision:
+Using the same revision variable:
 
 ~~~powershell
 argocd app diff $application --app-namespace $applicationNamespace --revision $revision
 ~~~
 
-Diff so sánh desired state ở revision đã chọn với live state theo cơ chế so sánh của Argo CD. Nó không phải phép so sánh hai commit Git. Một thay đổi trong diff có thể do commit mới, drift trực tiếp trong cluster hoặc cấu hình render thay đổi.
+Diff compares the desired state at the selected revision against the live state using Argo CD's comparison mechanism. It is not a diff between two Git commits. A change in the diff can come from a new commit, direct drift in the cluster, or a change in render configuration.
 
-Phân loại từng đối tượng:
+Classify each object:
 
-| Loại khác biệt | Cần xác minh |
+| Difference type | What to verify |
 | --- | --- |
-| Chỉ có desired | Resource sẽ được tạo nếu thuộc phạm vi sync |
-| Có cả hai, nội dung khác | Trường nào sẽ được cập nhật và tác động tới runtime |
-| Chỉ có live, thuộc quản lý Application | Có phải ứng viên prune khi bật prune không? |
-| Không thấy diff | Có đúng revision, đúng nguồn và đúng quy tắc so sánh không? |
+| Desired only | Will the resource be created if within the sync scope? |
+| Both exist, content differs | Which fields will be updated and what is the runtime impact? |
+| Live only, managed by Application | Is it a prune candidate when pruning is enabled? |
+| No diff shown | Are the revision, source, and comparison rules correct? |
 
-Một bản diff image từ `catalog:1.4` sang `catalog:1.5` khác về tác động với diff selector của Service, quyền của ClusterRole hoặc kích thước volume. Đếm số dòng thay đổi không mô tả được mức ảnh hưởng.
+An image diff from `catalog:1.4` to `catalog:1.5` has a different impact than a diff to a Service selector, ClusterRole permissions, or volume size. Counting changed lines does not describe impact.
 
-Lệnh diff có mã thoát riêng cho “có khác biệt”; đó không tự động là lỗi render hay lỗi kết nối. Có thể chọn mã riêng bằng `--diff-exit-code` để script phân biệt kết quả. Tham chiếu CLI cũng ghi rằng Kubernetes Secret được bỏ qua trong output diff này; diff rỗng không chứng minh Secret không thay đổi. [Tham chiếu argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/)
+The diff command has a distinct exit code for “differences found”; that is not automatically a render or connection error. You can specify a custom code with `--diff-exit-code` so scripts can distinguish outcomes. The CLI reference also notes that Kubernetes Secrets are skipped in this diff output; an empty diff does not prove Secrets have not changed. [argocd app diff reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/)
 
-Không dùng kết quả diff như một danh sách đầy đủ mọi thao tác sẽ xảy ra. Hook, chính sách sync và việc áp dụng lại resource còn cần được đọc riêng.
+Do not treat diff output as a complete list of every action that will occur. Hooks, sync policies, and resource re-application still need to be inspected separately.
 
-## 9. Xử lý mã thoát diff trong PowerShell
+## 9. Handling diff exit codes in PowerShell
 
-Nếu quy trình có script, không coi mọi mã khác 0 là “không nên có khác biệt”. Với một đợt triển khai, có diff thường là kết quả đang mong đợi.
+If your workflow uses scripts, do not treat every non-zero exit code as “there must be no differences”. For a deployment, having a diff is usually the expected result.
 
-Ví dụ đặt mã “có diff” thành 10, rồi kiểm tra ngay mã của lệnh:
+For example, set the “diff found” exit code to 10, then immediately check the command's exit code:
 
 ~~~powershell
 argocd app diff $application --app-namespace $applicationNamespace --revision $revision --diff-exit-code 10
@@ -217,34 +217,34 @@ $diffExitCode = $LASTEXITCODE
 
 switch ($diffExitCode) {
     0 {
-        Write-Output 'Khong thay khac biet theo phep so sanh nay'
+        Write-Output 'No differences found under this comparison'
     }
     10 {
-        Write-Output 'Co khac biet; can doc va xac nhan pham vi'
+        Write-Output 'Differences found; review and confirm scope'
     }
     default {
-        throw "Khong the hoan tat diff. Exit code: $diffExitCode"
+        throw "Could not complete diff. Exit code: $diffExitCode"
     }
 }
 ~~~
 
-Đoạn này chỉ phân loại kết quả. Nó không tự xác nhận nội dung phù hợp và không gọi sync. Vẫn phải đọc output cùng các đầu vào đã ghi nhận.
+This snippet only classifies the outcome. It does not automatically validate the content and does not trigger a sync. You still need to read the output along with the recorded inputs.
 
-Nếu CLI đang dùng không hỗ trợ `--diff-exit-code` như ví dụ, xem trợ giúp của phiên bản đó và điều chỉnh cách xử lý. Không bỏ qua một mã lỗi chung rồi tiếp tục triển khai với giả định rằng “chắc chỉ là có diff”.
+If the CLI version you are using does not support `--diff-exit-code` as shown, check that version's help and adjust your handling. Do not ignore a generic error code and proceed with deployment assuming “it is probably just a diff”.
 
-## 10. Xem phạm vi resource ngoài namespace mặc định
+## 10. Checking resource scope beyond the default namespace
 
-`spec.destination.namespace` là thông tin quan trọng nhưng không phải rào chắn bảo đảm Application chỉ tác động một namespace. Manifest có thể chỉ rõ namespace khác; resource cấp cluster vốn không thuộc namespace.
+`spec.destination.namespace` is important metadata, but it is not a guardrail guaranteeing the Application only affects one namespace. Manifests can explicitly specify another namespace; cluster-scoped resources do not belong to any namespace.
 
-Đọc danh sách resource của Application:
+List the Application's resources:
 
 ~~~shell
 argocd app resources catalog-dev --app-namespace argocd
 ~~~
 
-Đối chiếu với manifest mục tiêu, vì danh sách hiện tại có thể khác với những đối tượng mới được thêm ở revision sắp triển khai. Xác định resource bằng group, kind, namespace và name; chỉ tên ngắn có thể bị trùng giữa nhiều namespace hoặc kind.
+Cross-check against the target manifests, because the current list may differ from new objects added in the revision about to be deployed. Identify resources by group, kind, namespace, and name; short names alone can collide across namespaces or kinds.
 
-Ví dụ:
+For example:
 
 ~~~text
 apps / Deployment / catalog-dev / catalog-api
@@ -253,13 +253,13 @@ apps / Deployment / catalog-dev / catalog-api
 rbac.authorization.k8s.io / ClusterRole / <cluster> / catalog-reader
 ~~~
 
-Cập nhật ClusterRole có thể ảnh hưởng nhiều workload đang dùng quyền đó. Tạo Namespace hay sửa CRD cũng có phạm vi khác với thay một ConfigMap riêng của ứng dụng.
+Updating a ClusterRole can affect multiple workloads using those permissions. Creating a Namespace or modifying a CRD also has a very different scope than changing an application-specific ConfigMap.
 
-Một lần sync toàn Application thường có phạm vi lớn hơn những resource đang hiển thị OutOfSync. Cần kiểm tra lựa chọn chỉ áp dụng resource khác biệt, các sync option và hook đang có. Đừng tự suy ra rằng “chỉ Deployment đỏ” nghĩa là operation chỉ chạm Deployment.
+A full-Application sync usually has a broader scope than just the resources showing OutOfSync. You need to check options that apply only differing resources, sync options, and existing hooks. Do not assume “only the Deployment is red” means the operation will only touch the Deployment.
 
-## 11. Đọc hook, wave và các phụ thuộc
+## 11. Reading hooks, waves, and dependencies
 
-Tìm các annotation sau trong manifest render:
+Look for the following annotations in the rendered manifests:
 
 ~~~yaml
 metadata:
@@ -268,63 +268,63 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 ~~~
 
-Một PreSync Job có thể chạy kiểm tra hoặc migration trước workload chính. Một PostSync Job có thể kiểm tra sau khi các điều kiện của phase trước hoàn tất. Vì vậy, scope phải tính cả hành vi của Job, chẳng hạn truy cập cơ sở dữ liệu hay gọi dịch vụ khác, không chỉ resource Kubernetes được tạo.
+A PreSync Job may run checks or migrations before the main workload. A PostSync Job may run checks after the conditions of earlier phases complete. Therefore, scope must account for the Job's behavior—such as accessing a database or calling another service—not just the Kubernetes resource created.
 
-Hook và wave xác định thứ tự thực hiện. PreSync chạy trước phần sync chính; PostSync có điều kiện chờ các bước trước và tài nguyên đạt sức khỏe theo quy trình. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
+Hooks and waves determine execution order. PreSync runs before the main sync phase; PostSync waits for prior steps and resources to reach health according to the workflow. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/)
 
-Nếu người dùng chọn riêng một vài resource trong hộp thoại hoặc dùng `--resource`, đó là selective sync. Theo tài liệu, selective sync không chạy hook và không được ghi như một lần sync có thể rollback trong history. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
+If a user selects a subset of resources in the dialog or uses `--resource`, that is selective sync. According to the documentation, selective sync does not run hooks and is not recorded as a rollback-eligible sync in history. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/)
 
-Ví dụ cú pháp chọn resource, chỉ dùng khi đã xác định cần phạm vi ấy:
+Example resource-selection syntax, to be used only when that scope has been deliberately decided:
 
 ~~~shell
 argocd app sync catalog-dev --resource apps:Deployment:catalog-dev/catalog-api
 ~~~
 
-Đây là lệnh bắt đầu sync, không phải lệnh xem trước. Nó được đưa ở đây để nhận diện phạm vi khi đọc một kế hoạch hoặc lệnh do người khác đề xuất.
+This command starts a sync, not a preview. It is shown here so you can recognize its scope when reviewing a plan or command proposed by someone else.
 
-Chọn riêng Deployment có thể bỏ mất ConfigMap, Secret hoặc hook migration mà bản phát hành cần. Thu hẹp số resource không tự bảo đảm sự nhất quán. Cũng không đồng nhất lựa chọn resource thủ công với `ApplyOutOfSyncOnly`: hành vi hook và lịch sử cần đọc theo tài liệu của đúng phiên bản, không suy ra chỉ từ chữ “only”.
+Selecting only the Deployment can omit a ConfigMap, Secret, or migration hook required by the release. Narrowing the resource count does not automatically guarantee consistency. Also do not equate manual resource selection with `ApplyOutOfSyncOnly`: check hook and history behavior in the documentation for your exact version rather than inferring from the word “only”.
 
-## 12. Kiểm tra các lựa chọn làm đổi cách sync
+## 12. Checking options that alter sync behavior
 
-Có thể có tùy chọn ở cấp Application, annotation trên resource và cờ của lệnh. Đọc toàn bộ cấu hình liên quan trước khi kết luận kế hoạch thực thi.
+Options can exist at the Application level, in resource annotations, and as command flags. Read all relevant configuration before finalizing the execution plan.
 
-| Lựa chọn | Điều cần xác minh trước operation |
+| Option | What to verify before the operation |
 | --- | --- |
-| Prune | Resource live nào không còn trong desired và có thể bị xóa? |
-| Replace | Vì sao cần create/replace thay vì cách apply đang dùng? |
-| Force | Resource nào có thể phải xóa và tạo lại theo cấu hình tương ứng? |
-| Server-side apply | Quyền sở hữu trường và hành vi áp dụng có thay đổi không? |
-| ApplyOutOfSyncOnly | Phần nào được giới hạn; hook có hành vi gì ở bản đang chạy? |
-| RespectIgnoreDifferences | Trường bị bỏ qua khi diff có được bảo toàn lúc sync không? |
-| Retry và refresh khi retry | Có thay revision hoặc đầu vào trong lúc thử lại không? |
+| Prune | Which live resources are no longer in desired and may be deleted? |
+| Replace | Why is create/replace needed instead of the current apply method? |
+| Force | Which resources might be deleted and recreated under the corresponding configuration? |
+| Server-side apply | Do field ownership and apply behavior change? |
+| ApplyOutOfSyncOnly | What is restricted; how do hooks behave in the running version? |
+| RespectIgnoreDifferences | Are fields ignored during diff preserved during sync? |
+| Retry and refresh on retry | Can the revision or inputs change during retries? |
 
-Không dùng force hoặc replace như cách mặc định để “cho sync chắc thành công”. Tài liệu Argo CD mô tả replace và force có thể dẫn tới việc tạo lại resource; cách áp dụng còn phụ thuộc tổ hợp sync option. Cùng tài liệu cũng phân biệt `ignoreDifferences` dùng cho so sánh với `RespectIgnoreDifferences` dùng khi đồng bộ. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+Do not use force or replace as a default way to “make sure the sync succeeds”. Argo CD documentation notes that replace and force can lead to resource recreation; the exact behavior also depends on the combination of sync options. The same documentation distinguishes `ignoreDifferences` used for comparison from `RespectIgnoreDifferences` used during syncing. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-Giá trị mặc định cần được kiểm tra theo phiên bản và cấu hình. Chẳng hạn, mã nguồn hiện tại có cơ chế `syncPolicy.manualDefaults` cho một số lựa chọn sync thủ công; sự tồn tại trong nhánh phát triển không chứng minh bản của bạn đã hỗ trợ. Không suy luận “không gõ cờ” luôn đồng nghĩa một lựa chọn bị tắt. [Xử lý yêu cầu sync tại API server](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go)
+Default values must be verified against your version and configuration. For example, the current codebase has a `syncPolicy.manualDefaults` mechanism for certain manual sync options; its presence in the development branch does not prove your installed version supports it. Do not infer that “not passing a flag” always means an option is disabled. [Sync request handling in the API server](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go)
 
-Trong ví dụ thực hành không prune, bài sẽ chỉ rõ `--prune=false`. Điều đó kiểm soát lựa chọn prune của operation, nhưng không phủ nhận khả năng resource bị tạo lại do force/replace, bị hook thay đổi hoặc bị controller khác xử lý. Vẫn phải đọc các mục còn lại.
+In the non-pruning practice example, the lesson explicitly specifies `--prune=false`. That controls the operation's prune option, but it does not eliminate the possibility of resources being recreated due to force/replace, modified by hooks, or acted upon by another controller. You still need to inspect the remaining items.
 
-## 13. Phân biệt diff, dry-run và preview-changes
+## 13. Distinguishing diff, dry-run, and preview-changes
 
-Ba công cụ có mục đích khác nhau:
+These three tools serve different purposes:
 
-| Công cụ | Giúp trả lời |
+| Tool | Helps answer |
 | --- | --- |
-| `argocd app diff` | Desired và live khác nhau ở đâu theo phép so sánh? |
-| `argocd app sync --dry-run` | Operation xem trước việc apply cho ra kết quả gì? |
-| `argocd app sync --preview-changes` | Hiển thị diff trước rồi chờ người dùng quyết định có tiếp tục sync không? |
+| `argocd app diff` | Where do desired and live differ under comparison? |
+| `argocd app sync --dry-run` | What result does previewing the apply operation produce? |
+| `argocd app sync --preview-changes` | Shows the diff first and waits for the user to decide whether to proceed with sync? |
 
-Dry-run không phải một lần triển khai workload thành công. Nó không chứng minh image tải được, readiness đạt, migration chạy đúng hay dịch vụ ngoài phản hồi được. Nó cũng không khóa live state cho một lần chạy sau.
+Dry-run is not a successful workload deployment. It does not prove an image can be pulled, readiness passes, migrations succeed, or external services respond. Nor does it lock live state for a subsequent run.
 
-Cần xem dry-run là yêu cầu thuộc luồng sync của Argo CD. Nó có thể tạo thông tin operation, cần quyền hoặc bị các ràng buộc sync chặn; không nên coi nó giống một lệnh chỉ in file tại máy cá nhân. Ý nghĩa xem trước việc apply của cờ và hành vi preview được mô tả trong [tham chiếu argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+Treat dry-run as a request in Argo CD's sync flow. It can create operation info, require permissions, or be blocked by sync constraints; do not treat it like a command that only prints local files. The flag's apply-preview semantics and preview behavior are described in the [argocd app sync reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-`--preview-changes` là lệnh có thể dẫn tới sync thật sau khi người dùng tiếp tục. Nó không phải lựa chọn để chạy vô tư trong một script chỉ khảo sát. Trong một số phiên bản, nếu không tìm thấy diff thì luồng preview có thể kết thúc mà không khởi động operation; kiểm tra output thực tế thay vì mặc định operation đã chạy.
+`--preview-changes` is a command that can lead to a real sync once the user continues. It is not an option to run carelessly inside an exploratory read-only script. In some versions, if no diff is found, the preview flow may exit without starting an operation; inspect actual output rather than assuming an operation ran.
 
-Ngay cả có bước hỏi xác nhận, preview cũng không phải giao dịch khóa Git, Application và cluster. Revision cố định cùng việc kiểm tra lại spec và scope giúp giảm sai lệch; trạng thái sống vẫn có thể thay đổi trong khoảng chờ.
+Even with a confirmation prompt, preview is not a transaction locking Git, the Application, and the cluster. A pinned revision along with re-checking the spec and scope helps reduce drift; live state can still change during the wait.
 
-## 14. Thực hiện một lượt xem trước có thể đối chiếu
+## 14. Performing a verifiable preview pass
 
-Dùng lại biến của phần trước. Trước hết đọc dữ liệu Application mới nhất và giữ một bản ghi nội bộ về revision, source, destination và option:
+Reuse the variables from the earlier section. First fetch the latest Application data and keep an internal record of revision, source, destination, and options:
 
 ~~~powershell
 argocd app get $application --app-namespace $applicationNamespace --refresh --show-operation
@@ -333,43 +333,43 @@ argocd app manifests $application --app-namespace $applicationNamespace --revisi
 argocd app diff $application --app-namespace $applicationNamespace --revision $revision
 ~~~
 
-Nếu đọc được toàn bộ kết quả và phạm vi đã rõ, có thể thực hiện dry-run trong Application thử nghiệm theo lựa chọn không prune:
+Once all outputs have been read and the scope is clear, you can run a dry-run on the test Application with pruning disabled:
 
 ~~~powershell
 argocd app sync $application --app-namespace $applicationNamespace --revision $revision --dry-run --prune=false
 ~~~
 
-Đọc từng resource, thông báo lỗi và revision của operation dry-run. Sau đó kiểm tra lại Application để phân biệt operation dry-run với lần sync thật trước đó:
+Inspect every resource, error message, and revision of the dry-run operation. Then inspect the Application again to distinguish the dry-run operation from any previous real sync:
 
 ~~~powershell
 argocd app get $application --app-namespace $applicationNamespace --show-operation -o yaml
 ~~~
 
-Không lấy phase Succeeded của một dry-run làm bằng chứng workload đã được cập nhật. Kiểm tra thuộc tính dry-run của operation và nguồn revision đi kèm.
+Do not treat the Succeeded phase of a dry-run as proof that the workload was updated. Check the operation's dry-run attribute and the associated source revision.
 
-Chỉ khi bước tiếp theo đã là triển khai thật trong môi trường được sử dụng cho bài thực hành, dùng lệnh sau với cùng revision và lựa chọn đã xem:
+Only when the next step is a real deployment in the practice environment, use the following command with the same reviewed revision and options:
 
 ~~~powershell
 argocd app sync $application --app-namespace $applicationNamespace --revision $revision --prune=false --dry-run=false --preview-changes
 ~~~
 
-Lệnh này có thể áp dụng thay đổi sau bước tương tác. Đọc lại phần hiển thị; nếu revision, Application, scope hoặc tùy chọn khác với hồ sơ đã chuẩn bị, dừng luồng thực hành và xem lại đầu vào. Không thêm `--assumeYes` khi mục tiêu của bước này là xem và quyết định dựa trên nội dung cụ thể.
+This command can apply changes after the interactive prompt. Re-read what is displayed; if the revision, Application, scope, or options differ from your prepared record, stop the practice flow and review the inputs. Do not add `--assumeYes` when the goal of this step is to review and decide based on the specific content.
 
-Nếu bài chỉ yêu cầu lập kế hoạch sync, kết thúc sau khi ghi nhận kết quả xem trước và không chạy lệnh triển khai thật. Sản phẩm của bước xem trước là kế hoạch có bằng chứng, không phải bắt buộc tạo thêm một operation.
+If the exercise only requires producing a sync plan, finish after recording the preview results and do not run the real deployment command. The deliverable of a preview step is an evidence-backed plan, not necessarily creating another operation.
 
-## 15. Với Application có nhiều nguồn
+## 15. Working with multi-source Applications
 
-Một Git SHA không đủ mô tả Application ghép chart với values từ repository khác. Lập bảng ánh xạ trước:
+A single Git SHA is insufficient to describe an Application that combines a chart with values from another repository. Build a mapping table first:
 
-| Vị trí source | Danh tính | Revision phải ghi nhận |
+| Source position | Identity | Revision to record |
 | --- | --- | --- |
-| 1 | Repository/chart cung cấp tài nguyên | Chart version hoặc Git commit phù hợp loại nguồn |
-| 2 | Repository values dùng `ref` | Git commit đầy đủ |
-| 3, nếu có | Nguồn manifest bổ sung | Revision cụ thể của chính nguồn đó |
+| 1 | Repository/chart providing resources | Chart version or Git commit matching source type |
+| 2 | Values repository using `ref` | Full Git commit |
+| 3, if present | Additional manifest source | Specific revision of that source itself |
 
-Vị trí trong cờ `--source-positions` bắt đầu từ 1. Nếu thứ tự `spec.sources` bị thay đổi, phải lập lại ánh xạ; không dùng nguyên số vị trí từ một bản ghi cũ.
+Positions in the `--source-positions` flag are 1-based. If the order of `spec.sources` changes, you must rebuild the mapping; do not reuse position numbers from an old record.
 
-Ví dụ PowerShell xem trước hai nguồn, sau khi thay các giá trị giả định bằng revision thật:
+PowerShell example for previewing two sources after replacing the placeholders with real revisions:
 
 ~~~powershell
 $chartRevision = 'YOUR_CHART_VERSION'
@@ -380,79 +380,79 @@ argocd app manifests $application --app-namespace $applicationNamespace --revisi
 argocd app diff $application --app-namespace $applicationNamespace --revisions $chartRevision --source-positions 1 --revisions $valuesRevision --source-positions 2
 ~~~
 
-Để dry-run cùng bộ nguồn:
+To dry-run the same source set:
 
 ~~~powershell
 argocd app sync $application --app-namespace $applicationNamespace --revisions $chartRevision --source-positions 1 --revisions $valuesRevision --source-positions 2 --dry-run --prune=false
 ~~~
 
-Nếu chỉ cố định source 1 và bỏ source 2 đang theo dõi main, values vẫn có thể thay đổi giữa xem trước và sync. Ghi nhận toàn bộ bộ revision liên quan; không dùng một trường `revision` đơn để kết luận cả Application đã được cố định.
+If you only pin source 1 and leave source 2 tracking main, values can still change between preview and sync. Record the entire set of relevant revisions; do not rely on a single `revision` field to conclude the whole Application is pinned.
 
-Các cờ chọn nhiều source có trong các tham chiếu [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/) và [app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/). Với bản CLI khác, xác nhận cú pháp trước khi dùng. Thêm nguồn thứ ba thì quy trình phải theo dõi cả nguồn đó, thay vì giữ nguyên ví dụ hai nguồn.
+Multi-source selection flags are documented in the [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/) and [app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/) references. With a different CLI version, verify the syntax before use. If a third source is added, the workflow must track that source too rather than keeping the two-source example unchanged.
 
-## 16. Đọc hộp thoại Sync trong giao diện
+## 16. Reading the Sync dialog in the UI
 
-Tên tab và cách bố trí có thể khác theo phiên bản, nhưng trình tự kiểm tra vẫn tương tự:
+Tab names and layout can vary by version, but the verification sequence remains similar:
 
-1. Mở đúng Application và đọc project, cluster đích, namespace cùng nguồn.
-2. Cập nhật thông tin khi cần, xem diff và manifest của revision dự kiến.
-3. Mở hộp thoại Sync, kiểm tra revision của từng source.
-4. Kiểm tra đang chọn toàn Application hay một tập resource.
-5. Đọc trạng thái các lựa chọn prune, force, replace, apply và các option khác được hiển thị.
-6. Đối chiếu resource sẽ tạo, cập nhật hoặc xóa với kế hoạch đã ghi.
-7. Chỉ bắt đầu operation khi các giá trị đang hiển thị khớp phạm vi đã xác định.
+1. Open the right Application and read the project, target cluster, namespace, and sources.
+2. Refresh data if needed, inspect the diff and manifests for the intended revision.
+3. Open the Sync dialog and check the revision for each source.
+4. Check whether the entire Application or a subset of resources is selected.
+5. Read the state of prune, force, replace, apply, and other displayed options.
+6. Cross-check the resources to be created, updated, or deleted against the recorded plan.
+7. Start the operation only when all displayed values match the determined scope.
 
-Không chỉ nhìn trạng thái một checkbox. Một tùy chọn có thể được đặt ở Application hoặc annotation resource mà hộp thoại không trình bày toàn bộ chi tiết. Vì vậy, bước đọc manifest và cấu hình vẫn cần thiết.
+Do not look only at the state of one checkbox. An option may be set at the Application level or on resource annotations without the dialog showing every detail. Therefore, reading manifests and configuration remains necessary.
 
-Nếu thay revision trong hộp thoại, phần diff bạn xem trước đó có thể không còn tương ứng. Xem lại dữ liệu theo revision vừa chọn thay vì dựa vào ảnh chụp diff của giá trị cũ.
+If you change the revision inside the dialog, the diff you looked at earlier may no longer correspond. Re-inspect the data for the newly selected revision rather than relying on a snapshot of the old diff.
 
-Nếu quyền sync hoặc sync window chặn thao tác, đọc thông báo và chính sách project. Sync windows có thể ảnh hưởng cả sync thủ công; quyền thực hiện thủ công trong một cửa sổ phải được cấu hình tương ứng. Không coi thao tác từ UI là đường bỏ qua các ràng buộc đó. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
+If sync permissions or a sync window block the action, read the message and project policy. Sync windows can affect manual syncs as well; permission to run manually during a window must be configured accordingly. Do not treat UI actions as a way to bypass those constraints. [Sync Windows](https://argo-cd.readthedocs.io/en/stable/user-guide/sync_windows/)
 
-## 17. Xác minh revision sau khi operation chạy
+## 17. Verifying the revision after the operation runs
 
-Xem trước giúp định nghĩa ý định; sau sync vẫn cần đối chiếu kết quả. Đọc lại:
+Previewing defines intent; after syncing, you still need to verify the outcome. Read again:
 
 ~~~shell
 argocd app get catalog-dev --app-namespace argocd --show-operation -o yaml
 ~~~
 
-Trong kết quả operation vừa thực hiện, kiểm tra revision, nguồn, lựa chọn dry-run/prune, phase, thời gian và thông báo resource. Với nhiều nguồn, đối chiếu cả danh sách revisions và sources của cùng operation.
+In the resulting operation, check the revision, source, dry-run/prune options, phase, timestamps, and resource messages. For multiple sources, check both the `revisions` and `sources` lists of that same operation.
 
-Không dựa riêng vào trạng thái Synced ở đầu màn hình để chứng minh đã triển khai commit đã chọn. Nếu Application tiếp tục theo dõi branch đang di chuyển, phép so sánh mới có thể hướng tới revision khác ngay sau operation. Giữ riêng bằng chứng operation và trạng thái so sánh hiện tại.
+Do not rely solely on the `Synced` status at the top of the screen as proof that the chosen commit was deployed. If the Application continues tracking a moving branch, a new comparison right after the operation may already point to another revision. Keep operation evidence separate from current comparison state.
 
-Có thể chờ sức khỏe với lệnh hỗ trợ bởi phiên bản đang dùng:
+You can wait for health using the command supported by your version:
 
 ~~~shell
 argocd app wait catalog-dev --app-namespace argocd --health --timeout 300
 ~~~
 
-Lệnh wait giúp chờ điều kiện health, còn kết quả operation và kiểm thử ứng dụng vẫn cần được kiểm tra riêng. [Tham chiếu argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
+The wait command waits for health conditions, while operation results and application testing still need to be checked separately. [argocd app wait reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
 
-Nếu operation thành công nhưng còn resource cần prune trong khi bạn chủ động tắt prune, Application có thể tiếp tục OutOfSync. Điều đó cần được giải thích từ kế hoạch, không tự bật prune để làm trạng thái chuyển xanh. Xem lại resource thừa, quan hệ sở hữu và quyết định xử lý phù hợp.
+If the operation succeeded while resources needing pruning remain because you intentionally disabled prune, the Application may remain OutOfSync. That should be explained from the plan rather than turning prune on just to make the status turn green. Review the extra resources, ownership, and the appropriate handling decision.
 
-## 18. Bài thực hành và tiêu chí hoàn thành
+## 18. Practice exercise and completion criteria
 
-Thực hành với một thay đổi nhỏ trong repository thử nghiệm, chẳng hạn đổi một image đã được xác nhận tồn tại và sửa một giá trị ConfigMap. Không thêm force, replace hoặc hook có tác động ngoài để hoàn thành bài cơ bản.
+Practice with a small change in your test repository, such as changing an image confirmed to exist and editing a ConfigMap value. Do not add force, replace, or hooks with external side effects to complete the basic exercise.
 
-Thực hiện các bước sau:
+Perform these steps:
 
-1. Ghi nhận Application, namespace chứa Application, project và destination.
-2. Chọn commit đầy đủ; ghi lại nguồn và các override ảnh hưởng render.
-3. Xem manifest và diff ở đúng commit đó.
-4. Liệt kê từng resource dự kiến tạo, cập nhật và có thể prune.
-5. Xác nhận có hook, wave hoặc resource cấp cluster nào không.
-6. Thực hiện dry-run nếu môi trường thực hành cho phép, đọc đúng operation dry-run.
-7. Nếu có bước triển khai thật, chạy với cùng revision và lựa chọn đã ghi.
-8. Đối chiếu revision operation, trạng thái resource và sức khỏe sau khi chạy.
+1. Record the Application, Application namespace, project, and destination.
+2. Choose a full commit; record the source and overrides affecting rendering.
+3. Inspect manifests and diff at that exact commit.
+4. List each resource expected to be created, updated, and potentially pruned.
+5. Confirm whether there are any hooks, waves, or cluster-scoped resources.
+6. Run a dry-run if the practice environment permits, and inspect the exact dry-run operation.
+7. If performing a real deployment step, run it with the same recorded revision and options.
+8. Cross-check the operation revision, resource statuses, and health afterward.
 
-Hoàn thành bài khi bạn có thể đưa cho một người khác bản ghi ngắn gồm nguồn/revision cụ thể, resource chịu tác động, các option thực thi và bằng chứng xem trước. Người đọc bản ghi phải phân biệt được branch được theo dõi, commit được chọn và revision của operation thực tế.
+The exercise is complete when you can hand someone else a short record containing the specific source/revision, affected resources, execution options, and preview evidence. The reader must be able to distinguish the tracked branch, the selected commit, and the actual operation revision.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Nếu main có commit mới sau khi xem diff, lệnh sync hiện tại sẽ lấy commit nào?
-- Nếu chỉ chọn Deployment, những phụ thuộc hoặc hook nào bị bỏ qua?
-- Nếu diff không hiển thị Secret, bằng chứng nào còn cần đọc?
-- Nếu đã dry-run thành công, điều gì vẫn phải kiểm chứng khi triển khai thật?
-- Nếu bỏ prune, vì sao vẫn phải đọc force/replace và hành vi hook?
+- If main receives a new commit after you view the diff, which commit will the current sync command pick up?
+- If only the Deployment is selected, which dependencies or hooks are skipped?
+- If the diff does not display Secrets, what other evidence still needs to be read?
+- If a dry-run succeeded, what still has to be verified during a real deployment?
+- If prune is disabled, why do you still need to inspect force/replace and hook behavior?
 
-Khi trả lời được bằng dữ liệu của Application đang làm việc, thao tác sync thủ công trở thành một quyết định triển khai có phạm vi rõ ràng và có thể kiểm chứng sau đó.
+When you can answer these using data from the Application you are working on, manual sync becomes a clearly scoped deployment decision that can be verified afterward.

@@ -1,185 +1,185 @@
-# Thiết kế xử lý bù trừ và xác nhận kết quả ở hệ thống đích
+# Designing Compensating Actions and Verifying Results in Target Systems
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Software Template trong Backstage có thể tạo repository, khởi tạo cấu hình CI/CD, cấp namespace Kubernetes, triển khai workload, đăng ký entity vào Software Catalog và gọi API của các nền tảng nội bộ. Những thao tác này tác động tới nhiều hệ thống độc lập. Một workflow có thể tạo repository thành công nhưng triển khai Kubernetes thất bại; deployment có thể đã được tạo nhưng request trả về timeout; Catalog có thể nhận đăng ký nhưng entity chưa được xử lý xong.
+A Software Template in Backstage can create repositories, initialize CI/CD configs, provision Kubernetes namespaces, deploy workloads, register entities in the Software Catalog, and call internal platform APIs. These operations affect multiple independent systems. A workflow might create a repository successfully yet fail during Kubernetes deployment; a deployment might have been created while the request timed out; the Catalog might accept a registration before entity processing finishes.
 
-Scaffolder thực thi các action theo thứ tự. Khi một step thất bại, các step tiếp theo mặc định bị bỏ qua và task được đánh dấu thất bại. Những thay đổi đã xảy ra ở Git provider, cloud hoặc Kubernetes không tự động được hoàn tác. Vì vậy, template có side effect cần thiết kế rõ:
+Scaffolder executes actions sequentially. When a step fails, subsequent steps are skipped by default and the task is marked failed. Changes already made on the Git provider, cloud, or Kubernetes are not automatically undone. Therefore, templates with side effects must explicitly design:
 
-- **Hành động tiến (forward action):** tạo hoặc thay đổi tài nguyên ở hệ thống đích.
-- **Xác nhận (verification):** đọc lại trạng thái từ hệ thống đích để chứng minh kết quả mong muốn đã thực sự tồn tại.
-- **Hành động bù trừ (compensation):** sửa trạng thái hoặc hoàn tác tác động của các bước đã thành công khi workflow không thể hoàn tất.
-- **Đối soát (reconciliation):** xử lý những trường hợp kết quả chưa rõ, thao tác bù trừ thất bại hoặc task bị dừng giữa chừng.
+- **Forward actions:** create or modify resources in target systems.
+- **Verification:** read state back from target systems to prove the desired outcome actually exists.
+- **Compensation:** repair state or undo impacts of already-succeeded steps when the workflow cannot finish.
+- **Reconciliation:** handle cases with unknown outcomes, failed compensations, or tasks halted mid-flight.
 
-Bài học thuộc chương **Quy trình Scaffolder** của module `DEVOPS_BACKSTAGE`. Nội dung sử dụng mô hình Saga để thiết kế workflow nhiều hệ thống, kết hợp `failure()`, `always()`, custom actions, checkpoints và xác nhận trạng thái ở hệ thống đích.
+This lesson belongs to the **Scaffolder Workflows** chapter of the `DEVOPS_BACKSTAGE` module. It applies the Saga pattern to design multi-system workflows combining `failure()`, `always()`, custom actions, checkpoints, and target-system state verification.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Scaffolder không cung cấp transaction phân tán bao trùm Git, Kubernetes, cloud và Catalog.
-2. Xây dựng chuỗi forward action và compensation theo thứ tự phụ thuộc.
-3. Dùng `failure()` cho các bước bù trừ và `always()` cho hậu xử lý.
-4. Thiết kế action idempotent để task recovery hoặc retry không tạo tài nguyên trùng.
-5. Phân biệt API chấp nhận request với trạng thái tài nguyên đã sẵn sàng.
-6. Xác nhận kết quả bằng cách đọc lại trạng thái từ API có thẩm quyền của hệ thống đích.
-7. Xử lý timeout, partial success, cancellation và compensation thất bại.
+1. Explain why Scaffolder does not provide distributed transactions spanning Git, Kubernetes, cloud, and Catalog.
+2. Build sequences of forward actions and compensations in dependency order.
+3. Use `failure()` for compensating steps and `always()` for post-processing.
+4. Design idempotent actions so task recovery or retries do not duplicate resources.
+5. Distinguish API request acceptance from resource readiness.
+6. Verify results by reading state back from authoritative target system APIs.
+7. Handle timeouts, partial successes, cancellations, and failed compensations.
 
-## 2. Vì sao cần compensation?
+## 2. Why Is Compensation Needed?
 
-### 2.1. Scaffolder chạy các step tuần tự
+### 2.1. Scaffolder Runs Steps Sequentially
 
-Template mô tả một danh sách `spec.steps`. Mỗi step gọi một action, truyền input và có thể nhận output để step sau sử dụng. Ví dụ cơ bản:
+Templates declare a `spec.steps` list. Each step invokes an action, passes inputs, and may produce outputs consumed by later steps. Basic example:
 
 ```yaml
 steps:
   - id: fetch
-    name: Tạo nội dung ban đầu
+    name: Create initial contents
     action: fetch:template
     input:
       url: ./skeleton
 
   - id: publish
-    name: Tạo repository
+    name: Create repository
     action: publish:github
     input:
       repoUrl: ${{ parameters.repoUrl }}
 
   - id: register
-    name: Đăng ký Catalog entity
+    name: Register Catalog entity
     action: catalog:register
     input:
       repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
       catalogInfoPath: /catalog-info.yaml
 ```
 
-Nếu `publish` thành công nhưng `register` thất bại, repository vẫn tồn tại trên Git provider. Task thất bại không có nghĩa repository tự biến mất. Tương tự, nếu một step đã tạo namespace hoặc cloud resource rồi step sau lỗi, tài nguyên đó vẫn có thể tồn tại.
+If `publish` succeeds but `register` fails, the repository still exists on the Git provider. Task failure does not make the repository vanish. Likewise, if a step created a namespace or cloud resource before a later step errored, that resource may still remain.
 
-Scaffolder có thể dừng chuỗi step, ghi log và cho phép người dùng xem hoặc retry task. Những khả năng này không thay thế quy trình hoàn tác tác động bên ngoài.
+Scaffolder can stop the step chain, record logs, and let users view or retry the task. These capabilities do not replace procedures for undoing external impacts.
 
-### 2.2. Không có một transaction chung cho nhiều hệ thống
+### 2.2. There Is No Shared Transaction Across Multiple Systems
 
-Một workflow có thể gọi:
+A workflow may call:
 
-| Hệ thống | Side effect ví dụ | Cách xác nhận |
+| System | Example Side Effect | How to Verify |
 | --- | --- | --- |
-| Git provider | Tạo repository, branch hoặc pull request | Đọc repository qua API và kiểm tra default branch/commit |
-| Kubernetes | Tạo namespace, apply Deployment | Đọc object và trạng thái rollout từ Kubernetes API |
-| Cloud provider | Tạo database, bucket hoặc IAM binding | Đọc resource ID và trạng thái provisioning từ cloud API |
-| Software Catalog | Đăng ký Location hoặc entity | Truy vấn Catalog để xác nhận entity đã được xử lý |
-| CI/CD platform | Tạo pipeline hoặc khởi chạy deployment | Đọc pipeline run và trạng thái kết thúc từ API |
+| Git provider | Create repository, branch, or pull request | Read repository via API and check default branch/commit |
+| Kubernetes | Create namespace, apply Deployment | Read object and rollout status from Kubernetes API |
+| Cloud provider | Create database, bucket, or IAM binding | Read resource ID and provisioning status from cloud API |
+| Software Catalog | Register Location or entity | Query Catalog to confirm entity was processed |
+| CI/CD platform | Create pipeline or trigger deployment | Read pipeline run and terminal status from API |
 
-Các hệ thống có API, thời gian xử lý và semantics lỗi khác nhau. Một request có thể thành công ở hệ thống A nhưng thất bại ở hệ thống B. Backstage không thể dùng một lệnh rollback duy nhất để đưa mọi hệ thống trở lại trạng thái ban đầu.
+Systems have different APIs, processing latencies, and error semantics. A request can succeed in system A yet fail in system B. Backstage cannot use a single rollback command to restore every system to its original state.
 
-### 2.3. Compensation là thao tác nghiệp vụ, không phải nút Undo
+### 2.3. Compensation Is a Business Operation, Not an Undo Button
 
-Compensation thường là một thao tác mới nhằm đưa hệ thống về trạng thái chấp nhận được. Nó không nhất thiết là nghịch đảo hoàn hảo của thao tác ban đầu:
+Compensation is typically a new operation aimed at bringing systems back to an acceptable state. It is not necessarily a perfect inverse of the initial operation:
 
-- Tạo namespace mới có thể được bù trừ bằng xóa namespace nếu namespace được tạo riêng cho task và chưa chứa dữ liệu cần giữ.
-- Triển khai phiên bản mới có thể được bù trừ bằng rollback về revision trước.
-- Cấp quyền có thể được bù trừ bằng thu hồi quyền vừa cấp.
-- Tạo repository có thể được bù trừ bằng archive hoặc delete theo chính sách của tổ chức.
-- Gửi email hoặc phát thông báo không thể thu hồi; có thể gửi thông báo đính chính hoặc ghi nhận sự cố.
+- Creating a new namespace can be compensated by deleting the namespace if it was created solely for the task and holds no data to keep.
+- Deploying a new version can be compensated by rolling back to the previous revision.
+- Granting permissions can be compensated by revoking the newly granted permissions.
+- Creating a repository can be compensated by archiving or deleting it according to organizational policy.
+- Sending emails or notifications cannot be unsent; you can send a correction notice or log an incident.
 
-Trước khi viết template, hãy xác định hành động bù trừ an toàn cho từng side effect. Với tài nguyên dùng chung hoặc đã tồn tại trước task, compensation thường phải khôi phục trạng thái trước đó hoặc bỏ qua, không xóa tài nguyên.
+Before writing a template, define a safe compensating action for each side effect. For shared resources or resources existing prior to the task, compensation must usually restore the prior state or skip, never delete the resource.
 
-## 3. Thiết kế workflow theo mô hình Saga
+## 3. Designing Workflows with the Saga Pattern
 
-### 3.1. Các pha của một workflow có side effect
+### 3.1. Phases of a Side-Effecting Workflow
 
-Một workflow tự phục vụ có thể chia thành các pha:
+A self-service workflow can be split into phases:
 
-1. **Preflight:** kiểm tra input, quyền, quota, host, tên tài nguyên và điều kiện tiên quyết.
-2. **Execute:** thực hiện lần lượt các forward action và ghi lại định danh tài nguyên.
-3. **Verify:** đọc trạng thái từ hệ thống đích, chờ trạng thái bất đồng bộ hoàn tất và kiểm tra điều kiện mong đợi.
-4. **Finalize:** đăng ký metadata, tạo liên kết Catalog và công bố output đã được xác nhận.
-5. **Compensate:** nếu một bước thất bại, thực hiện các thao tác bù trừ theo thứ tự ngược với các phụ thuộc đã tạo.
-6. **Audit/Reconcile:** ghi nhận kết quả và tạo đầu mối xử lý thủ công nếu không thể bù trừ hoàn toàn.
+1. **Preflight:** check inputs, permissions, quotas, hosts, resource names, and prerequisites.
+2. **Execute:** run forward actions sequentially and record resource identifiers.
+3. **Verify:** read state from target systems, wait for asynchronous state transitions, and check expected conditions.
+4. **Finalize:** register metadata, create Catalog links, and publish verified outputs.
+5. **Compensate:** if a step fails, execute compensating actions in reverse order of created dependencies.
+6. **Audit/Reconcile:** record outcomes and create manual follow-up tracks if full compensation is not possible.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ```mermaid
 flowchart TD
-    A["Nhận input từ Software Template"] --> B["Preflight: kiểm tra điều kiện"]
-    B --> C["Forward actions: tạo repository / namespace / deployment"]
-    C --> D["Verify: đọc lại trạng thái từ hệ thống đích"]
-    D --> E{"Đạt trạng thái mong đợi?"}
-    E -->|Có| F["Finalize: đăng ký Catalog và công bố kết quả"]
-    E -->|Không hoặc timeout| G["Task thất bại"]
-    C -->|Một action lỗi| G
-    F --> H["Audit: hoàn tất"]
-    G --> I["Compensation theo thứ tự ngược"]
-    I --> J{"Bù trừ hoàn tất?"}
-    J -->|Có| K["Audit: đã rollback"]
-    J -->|Không| L["Ghi nhận cần reconciliation"]
-    L --> M["Vận hành xử lý phần còn lại"]
+    A["Receive input from Software Template"] --> B["Preflight: check conditions"]
+    B --> C["Forward actions: create repository / namespace / deployment"]
+    C --> D["Verify: read state back from target system"]
+    D --> E{"Desired state reached?"}
+    E -->|Yes| F["Finalize: register Catalog and publish results"]
+    E -->|No or timeout| G["Task failed"]
+    C -->|An action errors| G
+    F --> H["Audit: completed"]
+    G --> I["Compensation in reverse order"]
+    I --> J{"Compensation complete?"}
+    J -->|Yes| K["Audit: rolled back"]
+    J -->|No| L["Record reconciliation needed"]
+    L --> M["Operations handles remainder"]
 ```
 
-### 3.2. Ghi nhận trạng thái và quyền sở hữu tài nguyên
+### 3.2. Recording Resource State and Ownership
 
-Mỗi forward action nên trả về hoặc lưu lại:
+Each forward action should return or persist:
 
-- ID ổn định của tài nguyên ở hệ thống đích.
-- Tên/namespace/project/repository cần cho bước tiếp theo.
-- Revision hoặc version trước và sau thay đổi nếu có.
-- Task ID tạo ra thay đổi.
-- Tài nguyên được tạo mới hay đã tồn tại trước task.
-- Trạng thái xác nhận và thời điểm xác nhận.
+- Stable ID of the resource in the target system.
+- Name/namespace/project/repository needed by subsequent steps.
+- Revision or version before and after changes if applicable.
+- Task ID that initiated the change.
+- Whether the resource was newly created or pre-existing before the task.
+- Verified status and verification timestamp.
 
-Task ID của Scaffolder có thể truy cập trong template bằng `context.task.id` và trong custom action bằng `ctx.task.id` ở các phiên bản hỗ trợ trường này (được bổ sung từ Backstage 1.35.0). Có thể gắn task ID vào label, annotation hoặc idempotency key để xác định tài nguyên thuộc lần chạy nào.
+The Scaffolder Task ID is accessible in templates via `context.task.id` and in custom actions via `ctx.task.id` in versions supporting this field (added in Backstage 1.35.0). You can attach the task ID to labels, annotations, or idempotency keys to identify which run owns a resource.
 
-Không chỉ dựa vào tên tài nguyên để quyết định xóa. Một namespace có thể đã tồn tại trước khi task chạy; compensation xóa theo tên mà không kiểm tra quyền sở hữu có thể làm mất tài nguyên của nhóm khác.
+Never rely solely on resource names when deciding to delete. A namespace may have existed before the task ran; deleting by name without checking ownership can destroy another team's resources.
 
-### 3.3. Thực hiện compensation theo thứ tự ngược
+### 3.3. Executing Compensation in Reverse Order
 
-Nếu workflow tạo repository, sau đó tạo namespace, rồi triển khai workload, các phụ thuộc thường có dạng:
+If a workflow creates a repository, then a namespace, and then deploys a workload, dependencies typically follow:
 
 ```text
 Repository -> Namespace -> Deployment
 ```
 
-Khi rollback, xử lý theo chiều ngược:
+When rolling back, process in reverse order:
 
-1. Rollback hoặc xóa Deployment.
-2. Xóa namespace nếu task đã tạo namespace đó và namespace đủ điều kiện xóa.
-3. Archive hoặc xóa repository nếu chính task tạo repository và chính sách cho phép.
+1. Roll back or delete the Deployment.
+2. Delete the namespace if the task created it and it qualifies for deletion.
+3. Archive or delete the repository if the task created it and policy allows.
 
-Thứ tự ngược giúp tránh xóa một tài nguyên nền trong khi tài nguyên phía trên vẫn còn phụ thuộc. Compensation phải được thiết kế độc lập và idempotent để có thể chạy lại khi một lần rollback bị gián đoạn.
+Reverse order avoids deleting a foundational resource while dependent resources above it still exist. Compensations must be designed independently and idempotently so they can re-run if a rollback is interrupted.
 
-## 4. Dùng failure() và always() trong Software Template
+## 4. Using failure() and always() in Software Templates
 
-### 4.1. Hành vi mặc định sau khi một step thất bại
+### 4.1. Default Behavior After a Step Fails
 
-Mặc định, khi một step thất bại, các step phía sau bị bỏ qua và task được đánh dấu failed. Một điều kiện boolean thông thường không làm step chạy tiếp sau lỗi.
+By default, when a step fails, subsequent steps are skipped and the task is marked `failed`. A standard boolean condition will not cause later steps to run after an error.
 
-Scaffolder cung cấp hai status-check function:
+Scaffolder provides two status-check functions:
 
-| Hàm | Hành vi |
+| Function | Behavior |
 | --- | --- |
-| `failure()` | Chạy step khi một step trước đó đã thất bại |
-| `always()` | Chạy step bất kể các step trước đó thành công hay thất bại |
+| `failure()` | Runs the step when an earlier step has failed |
+| `always()` | Runs the step regardless of whether earlier steps succeeded or failed |
 
-Sau khi đã có lỗi, Scaffolder chỉ cố chạy các step tiếp theo có `if` gọi `failure()` hoặc `always()`. Hai hàm phải nằm trong biểu thức template ở trường `if`.
+Once an error has occurred, Scaffolder only attempts to run subsequent steps whose `if` calls `failure()` or `always()`. Both functions must reside inside a template expression in the `if` field.
 
-### 4.2. failure() dành cho compensation
+### 4.2. failure() for Compensation
 
-Ví dụ tối giản:
+Minimal example:
 
 ```yaml
 steps:
   - id: createRepo
-    name: Tạo repository
+    name: Create repository
     action: publish:github
     input:
       repoUrl: ${{ parameters.repoUrl }}
 
   - id: deploy
-    name: Triển khai ứng dụng
+    name: Deploy application
     action: acme:kubernetes:deployment:apply
     input:
       namespace: ${{ parameters.namespace }}
       name: ${{ parameters.name }}
 
   - id: cleanupRepo
-    name: Bù trừ: xóa repository do task tạo
+    name: Compensate: delete task-created repository
     action: acme:scm:repository:delete
     if: ${{ failure() }}
     input:
@@ -187,15 +187,15 @@ steps:
       taskId: ${{ context.task.id }}
 ```
 
-Nếu `deploy` thất bại, `cleanupRepo` được chạy để bù trừ repository đã tạo. Action `acme:scm:repository:delete` trong ví dụ là custom action của tổ chức; nó cần xác minh repository thuộc task hiện tại trước khi xóa và phải xử lý trường hợp repository chưa tồn tại như một no-op an toàn.
+If `deploy` fails, `cleanupRepo` runs to compensate for the created repository. `acme:scm:repository:delete` in the example is an organization custom action; it must verify the repository belongs to the current task before deleting and treat an absent repository as a safe no-op.
 
-### 4.3. always() dành cho audit và hậu xử lý
+### 4.3. always() for Auditing and Post-Processing
 
-Dùng `always()` cho những công việc cần thực hiện dù task thành công hay thất bại:
+Use `always()` for tasks that must run whether the task succeeds or fails:
 
 ```yaml
 - id: audit
-  name: Ghi nhận kết quả workflow
+  name: Record workflow outcome
   action: acme:workflow:audit
   if: ${{ always() }}
   input:
@@ -204,104 +204,104 @@ Dùng `always()` cho những công việc cần thực hiện dù task thành c�
     repository: ${{ parameters.repoUrl }}
 ```
 
-Audit action nên ghi task ID, template, người khởi tạo nếu có, tài nguyên liên quan, kết quả từng compensation và correlation ID. Không ghi token, private key, secret hoặc payload nhạy cảm vào log.
+The audit action should record task ID, template, initiator if available, involved resources, individual compensation results, and correlation ID. Never log tokens, private keys, secrets, or sensitive payloads.
 
-Không dùng `always()` cho hành động xóa/rollback thông thường, vì chúng cũng chạy khi workflow thành công. Hãy dành `failure()` cho compensation và `always()` cho audit, thông báo hoặc ghi nhận trạng thái cuối.
+Do not use `always()` for routine deletion/rollback actions, because they will also execute when the workflow succeeds. Reserve `failure()` for compensation and `always()` for auditing, notifications, or recording final state.
 
-### 4.4. Cancellation không đồng nghĩa với failure
+### 4.4. Cancellation Is Not Equivalent to Failure
 
-Khi người dùng hủy task, Scaffolder gửi abort signal tới task và không chạy các step tiếp theo. Step hiện tại chỉ dừng nếu action đó hỗ trợ hủy. Vì vậy, không giả định rằng các step `failure()` sẽ luôn chạy khi task bị cancel.
+When a user cancels a task, Scaffolder sends an abort signal to the task and does not execute subsequent steps. The current step stops only if that action supports cancellation. Thus, do not assume `failure()` steps will always run when a task is cancelled.
 
-Với action có thời gian chạy dài hoặc tạo tài nguyên bên ngoài, cần:
+For long-running actions or actions creating external resources:
 
-- Thiết kế action để xử lý cancellation và dọn phần tài nguyên nó vừa tạo nếu có thể.
-- Gửi task ID/idempotency key tới hệ thống đích để có thể truy vết.
-- Có cơ chế reconciliation bên ngoài Scaffolder cho những thao tác bị dừng giữa chừng.
-- Không dựa vào `always()` như một khối `finally` có thể bảo đảm chạy sau mọi kiểu shutdown hoặc process crash.
+- Design the action to handle cancellation and clean up any resource it just created if feasible.
+- Pass task ID/idempotency key to target systems for traceability.
+- Maintain external reconciliation outside Scaffolder for operations halted mid-way.
+- Do not rely on `always()` as a `finally` block guaranteed to run across every shutdown or process crash.
 
-## 5. Nguyên tắc thiết kế compensation an toàn
+## 5. Principles for Designing Safe Compensation
 
-### 5.1. Chỉ bù trừ tài nguyên do workflow sở hữu
+### 5.1. Compensate Only Workflow-Owned Resources
 
-Trước khi xóa hoặc rollback, action phải xác định tài nguyên có thực sự được task hiện tại tạo hoặc thay đổi hay không. Một số cách đánh dấu:
+Before deleting or rolling back, the action must verify whether the resource was actually created or modified by the current task. Ways to mark ownership:
 
-- Gắn label/annotation như `backstage.io/scaffolder-task-id` với giá trị task ID.
-- Lưu bản ghi operation trong một ledger nội bộ gồm task ID, resource ID, owner và trạng thái.
-- Dùng idempotency key được hệ thống đích hỗ trợ.
-- Lưu revision trước khi thay đổi để có thể khôi phục chính xác.
+- Attach a label/annotation such as `backstage.io/scaffolder-task-id` with the task ID value.
+- Store operation records in an internal ledger containing task ID, resource ID, owner, and status.
+- Use target-supported idempotency keys.
+- Record the prior revision before changing so it can be restored accurately.
 
-Nếu tài nguyên đã tồn tại trước task, không xóa nó chỉ vì step sau thất bại. Action có thể trả trạng thái `alreadyExists` và bỏ qua thao tác tạo; khi đó compensation chỉ khôi phục phần mà workflow thực sự thay đổi.
+If a resource already existed before the task, never delete it simply because a later step failed. Actions can return an `alreadyExists` status and skip creation; compensation then only restores what the workflow actually altered.
 
-### 5.2. Compensation phải idempotent
+### 5.2. Compensation Must Be Idempotent
 
-Compensation có thể được chạy lại do task retry, thao tác vận hành lặp lại hoặc lỗi mạng khiến kết quả lần chạy trước chưa rõ. Hãy thiết kế để:
+Compensations may run multiple times due to task retries, repeated operator actions, or network errors obscuring previous outcomes. Design so that:
 
-- Xóa một resource đã xóa trả về kết quả thành công/no-op nếu chính sách cho phép.
-- Rollback về revision đã áp dụng không làm thay đổi thêm nếu resource đã ở revision đó.
-- Thu hồi một quyền đã thu hồi không tạo lỗi nghiệp vụ mới.
-- Unregister một location không tồn tại không xóa nhầm location khác.
-- Chỉ thao tác trên tài nguyên có task ID hoặc operation ID khớp.
+- Deleting an already-deleted resource returns success/no-op if policy permits.
+- Rolling back to an already-applied revision makes no extra changes if the resource is already at that revision.
+- Revoking an already-revoked permission does not produce a new business error.
+- Unregistering a nonexistent location does not accidentally delete a different location.
+- Only resources matching the task ID or operation ID are touched.
 
-Không nuốt mọi exception rồi báo rollback thành công. Nếu không thể xác minh trạng thái cuối, action cần ghi rõ lỗi và để workflow hoặc quy trình reconciliation biết rằng còn việc phải xử lý.
+Never swallow every exception and claim rollback succeeded. If final state cannot be confirmed, the action must clearly report an error so the workflow or reconciliation process knows work remains.
 
-### 5.3. Bù trừ theo thứ tự ngược và tách từng hành động
+### 5.3. Compensate in Reverse Order and Separate Individual Actions
 
-Mỗi forward action nên có compensation tương ứng, hoặc có giải thích vì sao không thể bù trừ. Không gom mọi thao tác xóa vào một action lớn khó kiểm tra. Các bước riêng giúp:
+Each forward action should have a matching compensation or a documented reason why it cannot be compensated. Do not lump all deletions into one monolithic action that is hard to inspect. Separate steps allow:
 
-- Nhìn thấy step nào rollback thành công/thất bại trong task log.
-- Tiếp tục cleanup các tài nguyên khác khi một compensation gặp lỗi.
-- Retry đúng compensation còn thiếu.
-- Giữ thứ tự phụ thuộc rõ ràng.
+- Seeing which rollback steps succeeded or failed in task logs.
+- Continuing cleanup of other resources if one compensation fails.
+- Retrying only the missing compensation.
+- Keeping dependency ordering clear.
 
-Khi một compensation thất bại, các step cleanup tiếp theo vẫn nên được thiết kế để chạy nếu còn an toàn. Các step có `failure()` tiếp tục được xét sau lỗi; do đó, một cleanup action thất bại không nhất thiết ngăn các cleanup action sau chạy.
+When one compensation fails, subsequent cleanup steps should still be designed to run if safe. Steps with `failure()` continue to be evaluated after errors; hence one failed cleanup action does not necessarily block later cleanup actions from running.
 
-### 5.4. Dùng input ổn định cho bước cleanup
+### 5.4. Use Stable Inputs for Cleanup Steps
 
-Step `failure()` có thể chạy dù step tạo tài nguyên chưa từng chạy hoặc đã thất bại trước khi trả output. Vì vậy, không nên phụ thuộc duy nhất vào `steps.create.output.resourceId` cho mọi cleanup. Ưu tiên:
+A `failure()` step may run even if the resource-creation step never executed or failed before returning outputs. Therefore, do not rely exclusively on `steps.create.output.resourceId` for every cleanup. Prefer:
 
-- Tên resource/namespace/repository đã được xác định từ parameter.
-- Task ID hoặc idempotency key có thể tái tạo.
-- Một ledger bên ngoài có thể tra cứu theo task ID.
-- Action cleanup có thể kiểm tra tài nguyên tồn tại và quyền sở hữu trước khi thực hiện.
+- Resource/namespace/repository names deterministically derived from parameters.
+- Reconstructible task ID or idempotency key.
+- An external ledger queryable by task ID.
+- Cleanup actions checking resource existence and ownership before acting.
 
-Nếu cần dùng output của step trước, action phải xử lý trường hợp output chưa có và trả về no-op an toàn thay vì xóa nhầm hoặc làm hỏng toàn bộ chuỗi compensation.
+If prior step output is needed, the action must handle missing outputs and return a safe no-op instead of deleting the wrong target or breaking the rest of the compensation chain.
 
-## 6. Idempotency, checkpoint và Task Recovery
+## 6. Idempotency, Checkpoints, and Task Recovery
 
-### 6.1. Vì sao một action có thể chạy nhiều lần?
+### 6.1. Why Might an Action Run Multiple Times?
 
-Scaffolder hỗ trợ Task Recovery để khôi phục task đang xử lý khi worker restart hoặc crash. Khi bật recovery:
+Scaffolder supports Task Recovery to resume `processing` tasks after a worker restart or crash. When recovery is enabled:
 
-- Task có heartbeat cũ có thể được đưa về trạng thái có thể tiếp tục.
-- Các step đã hoàn tất được bỏ qua.
-- Output của step đã hoàn tất được khôi phục cho step sau.
-- Step chưa được ghi nhận hoàn tất có thể được thực thi lại.
+- Tasks with stale heartbeats can be returned to a resumable state.
+- Completed steps are skipped.
+- Outputs from completed steps are restored for subsequent steps.
+- Steps not yet recorded as completed may be re-executed.
 
-Có một cửa sổ lỗi quan trọng: action có thể đã tạo tài nguyên ở hệ thống đích nhưng tiến trình dừng trước khi Scaffolder ghi nhận step hoàn tất. Khi task chạy lại, action đó có thể được gọi lần nữa. Nếu mỗi lần gọi đều tạo một tài nguyên mới, retry sẽ sinh bản sao.
+There is a critical failure window: an action may have created a resource in the target system, yet the process stops before Scaffolder records step completion. When the task resumes, that action may be called again. If every call creates a new resource, retries produce duplicates.
 
-### 6.2. Dùng idempotency key ở hệ thống đích
+### 6.2. Using Idempotency Keys at Target Systems
 
-Với API hỗ trợ idempotency key, hãy gửi một khóa ổn định cho cùng một thao tác:
+For APIs supporting idempotency keys, send a stable key for the same operation:
 
 ```text
 scaffolder:<task-id>:namespace.create:v1
 ```
 
-Hệ thống đích nên trả lại cùng operation/resource khi nhận lại key đó, thay vì tạo thêm resource. Nếu API không hỗ trợ idempotency key, có thể dùng tên xác định, label task ID và thao tác read-before-create:
+The target system should return the same operation/resource upon receiving that key again, rather than creating another resource. If the API lacks idempotency keys, use deterministic names, task ID labels, and read-before-create:
 
-1. Tìm resource theo tên/operation ID.
-2. Nếu resource tồn tại và được đánh dấu thuộc task hiện tại, trả lại ID hiện có.
-3. Nếu resource tồn tại nhưng thuộc owner/task khác, dừng với lỗi xung đột.
-4. Nếu chưa tồn tại, tạo resource và gắn marker sở hữu.
-5. Đọc lại resource để xác nhận.
+1. Look up the resource by name/operation ID.
+2. If it exists and is marked as owned by the current task, return the existing ID.
+3. If it exists and belongs to another owner/task, fail with a conflict error.
+4. If absent, create the resource and attach the ownership marker.
+5. Read back the resource to confirm.
 
-Read-before-create cần kết hợp ràng buộc uniqueness hoặc idempotency phía hệ thống đích để xử lý race condition giữa hai request đồng thời.
+Read-before-create should be combined with target-side uniqueness constraints or idempotency to handle race conditions between concurrent requests.
 
-### 6.3. Dùng ctx.checkpoint trong custom action
+### 6.3. Using ctx.checkpoint in Custom Actions
 
-Custom action có thể dùng `ctx.checkpoint` để Scaffolder lưu kết quả của một thao tác đã hoàn tất. Khi task recovery chạy lại và checkpoint đó đã thành công, callback được bỏ qua và kết quả đã lưu được trả lại.
+Custom actions can use `ctx.checkpoint` so Scaffolder persists the result of a completed operation. When task recovery re-runs and that checkpoint has already succeeded, the callback is skipped and the stored result is returned.
 
-Ví dụ rút gọn cho action tạo namespace:
+Abbreviated example for a namespace creation action:
 
 ```typescript
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -360,13 +360,13 @@ export const createNamespaceAction = (client: KubernetesClient) =>
   });
 ```
 
-`KubernetesClient`, `z` và các kiểu trả về trong ví dụ là phần phụ thuộc do module thực tế cung cấp; cần thay bằng client/schema tương ứng. Điểm quan trọng là checkpoint lưu kết quả, còn idempotency key và marker ở hệ thống đích bảo vệ cửa sổ lỗi giữa side effect và lúc checkpoint được ghi nhận.
+`KubernetesClient`, `z`, and return types in the example are dependencies supplied by the actual module; replace them with the corresponding client/schemas. The key insight is that checkpoints persist results, while idempotency keys and markers at the target system guard the failure window between the side effect and checkpoint persistence.
 
-Checkpoint key phải duy nhất trong phạm vi task. Khi thay đổi kiểu dữ liệu trả về hoặc semantics của checkpoint, hãy đổi version của key, ví dụ từ `namespace.create.v1` sang `namespace.create.v2`.
+Checkpoint keys must be unique within the task scope. When changing return data types or checkpoint semantics, bump the key version, e.g., from `namespace.create.v1` to `namespace.create.v2`.
 
-### 6.4. Cấu hình Task Recovery
+### 6.4. Configuring Task Recovery
 
-Có thể bật recovery trong `app-config.yaml`:
+Recovery can be enabled in `app-config.yaml`:
 
 ```yaml
 scaffolder:
@@ -376,54 +376,54 @@ scaffolder:
       seconds: 30
 ```
 
-Task Recovery không tự động bảo đảm workspace file được lưu qua lần restart. Nếu workflow cần file trong `ctx.workspacePath` tồn tại sau khi worker dừng, phải cài và cấu hình workspace provider phù hợp. Tài liệu Backstage hiện có provider database và GCS; provider database có giới hạn dung lượng và được khuyến nghị chủ yếu cho development.
+Task Recovery does not automatically guarantee workspace files survive restarts. If a workflow needs files in `ctx.workspacePath` to persist after a worker stops, install and configure an appropriate workspace provider. Current Backstage documentation lists database and GCS providers; the database provider has size limits and is recommended primarily for development.
 
-Ngay cả khi không bật Task Recovery, người dùng vẫn có thể chạy lại template hoặc thao tác tạo tương tự. Vì vậy, idempotency vẫn cần được thiết kế ở custom action và hệ thống đích, không chỉ dựa vào checkpoint.
+Even when Task Recovery is off, users can still re-run templates or perform similar creation actions. Thus, idempotency must still be designed into custom actions and target systems rather than relying solely on checkpoints.
 
-## 7. Xác nhận kết quả ở hệ thống đích
+## 7. Verifying Results in Target Systems
 
-### 7.1. Phân biệt request được chấp nhận với tài nguyên đã sẵn sàng
+### 7.1. Distinguishing Request Acceptance from Resource Readiness
 
-Một API trả `200`, `201` hoặc `202` chỉ nói lên điều mà API contract quy định:
+An API returning `200`, `201`, or `202` only states what the API contract specifies:
 
-- `201 Created` thường cho biết resource đã được tạo, nhưng chưa chứng minh workload đã healthy.
-- `202 Accepted` thường cho biết hệ thống đã nhận operation bất đồng bộ, chưa chứng minh operation hoàn tất.
-- Một action kết thúc không lỗi có thể chỉ xác nhận request được gửi thành công.
+- `201 Created` typically indicates the resource was created, not that the workload is healthy.
+- `202 Accepted` typically indicates the system accepted an asynchronous operation, not that it finished.
+- An action completing without error may only confirm the request was sent successfully.
 
-Ví dụ, Kubernetes API chấp nhận Deployment manifest không có nghĩa Pod đã Ready. Cloud API trả operation ID không có nghĩa database đã có thể nhận kết nối. Catalog nhận Location không có nghĩa entity đã xuất hiện ở trạng thái được xử lý thành công.
+For example, the Kubernetes API accepting a Deployment manifest does not mean Pods are Ready. A cloud API returning an operation ID does not mean a database can accept connections yet. The Catalog accepting a Location does not mean the entity has appeared in a successfully processed state.
 
-Do đó, hãy xác định **trạng thái đích cần đạt** trước khi viết action. Ví dụ:
+Therefore, define the **target state to reach** before writing the action. Example:
 
-| Tác vụ | Điều kiện xác nhận |
+| Task | Verification Criteria |
 | --- | --- |
-| Tạo repository | Repository có thể đọc được, đúng owner/name, branch mặc định tồn tại và commit khởi tạo đã được ghi |
-| Triển khai Kubernetes | Deployment quan sát được đúng namespace/name, generation đã cập nhật và số replica sẵn sàng đạt yêu cầu |
-| Tạo database | Resource có trạng thái ready/available và kiểm tra kết nối thành công |
-| Tạo pipeline | Run tồn tại, đã kết thúc và kết quả là success |
-| Đăng ký Catalog | Entity reference truy vấn được và trạng thái processing không có lỗi cần xử lý |
+| Create repository | Repository is readable, owner/name match, default branch exists, and initial commit is recorded |
+| Kubernetes deployment | Deployment observed in exact namespace/name, generation updated, and ready replicas meet requirement |
+| Create database | Resource status is ready/available and connection check passes |
+| Create pipeline | Run exists, has finished, and outcome is success |
+| Register Catalog | Entity reference is queryable and processing status has no actionable errors |
 
-### 7.2. Đọc lại từ API có thẩm quyền
+### 7.2. Reading Back from Authoritative APIs
 
-Action xác nhận nên truy vấn hệ thống đích sau khi action tạo/cập nhật kết thúc. Không dùng riêng:
+A verification action should query the target system after the create/update action completes. Do not rely solely on:
 
-- Log “request sent”.
-- Output do action tạo tài nguyên tự khai báo mà chưa đọc lại.
-- Một URL được ghép từ parameter.
+- "Request sent" logs.
+- Self-reported outputs from the creation action without reading back.
+- A URL assembled from parameters.
 - Task status `completed`.
 
-Hãy lấy ID, generation, revision hoặc trạng thái thực tế từ API đích. Với hệ thống eventual consistency, có thể cần chờ một khoảng thời gian trước khi dữ liệu đọc lại phản ánh thay đổi mới.
+Retrieve the actual ID, generation, revision, or status from the target API. For eventually consistent systems, waiting briefly may be required before read-back reflects the new change.
 
-### 7.3. Poll có giới hạn và phân loại lỗi
+### 7.3. Bounded Polling and Error Classification
 
-Với operation bất đồng bộ, verification action nên:
+For asynchronous operations, a verification action should:
 
-1. Gửi hoặc nhận operation ID từ bước tạo.
-2. Poll endpoint trạng thái bằng operation ID.
-3. Dùng deadline/timeout tổng thể.
-4. Tăng khoảng nghỉ giữa các lần poll (backoff) và tôn trọng rate limit.
-5. Dừng sớm nếu trạng thái là terminal failure.
-6. Chỉ trả thành công khi các điều kiện mong đợi đều đúng.
-7. Khi timeout, báo rõ kết quả là chưa xác nhận; không tự kết luận rằng hệ thống đích chưa tạo resource.
+1. Submit or receive the operation ID from the creation step.
+2. Poll the status endpoint using the operation ID.
+3. Enforce an overall deadline/timeout.
+4. Increase wait intervals between polls (backoff) and respect rate limits.
+5. Stop early if status reaches a terminal failure.
+6. Return success only when all expected criteria are true.
+7. On timeout, explicitly report the outcome as unverified; do not assume the target system never created the resource.
 
 Pseudo-code:
 
@@ -458,44 +458,44 @@ while (Date.now() < deadline) {
 throw new Error('Timed out before the target deployment became ready');
 ```
 
-Đây là pseudo-code minh họa; cấu trúc status thực tế phụ thuộc API/client của hệ thống đích. Trong custom action production, cần giới hạn số lần gọi, xử lý HTTP 429/5xx, phân biệt lỗi xác thực với lỗi terminal và dùng cơ chế chờ có thể hủy khi phù hợp.
+This is illustrative pseudo-code; actual status structures depend on the target system's API/client. In production custom actions, bound call counts, handle HTTP 429/5xx responses, distinguish authentication errors from terminal errors, and use cancellable waits when appropriate.
 
-### 7.4. Timeout có thể là kết quả chưa rõ
+### 7.4. Timeouts Can Represent Unknown Outcomes
 
-Nếu request tạo resource bị timeout, có hai khả năng:
+If a resource-creation request times out, two possibilities exist:
 
-- Hệ thống chưa nhận hoặc chưa thực hiện thao tác.
-- Hệ thống đã thực hiện thao tác nhưng response bị mất trên đường về.
+- The system never received or executed the operation.
+- The system executed the operation but the response was lost on the return path.
 
-Đừng lập tức gửi lại lệnh tạo hoặc xóa theo suy đoán. Hãy truy vấn bằng idempotency key, operation ID, tên xác định hoặc task label. Nếu tìm thấy resource thuộc task hiện tại, tiếp tục từ trạng thái đã tồn tại. Nếu không thể xác định, ghi nhận trạng thái `unknown` để reconciliation xử lý.
+Do not immediately re-send the create command or delete speculatively. Query using the idempotency key, operation ID, deterministic name, or task label. If a resource belonging to the current task is found, proceed from the existing state. If it cannot be determined, record status `unknown` for reconciliation to resolve.
 
-### 7.5. Chỉ công bố output sau khi xác nhận
+### 7.5. Publish Outputs Only After Verification
 
-`ctx.output` nên chứa dữ liệu lấy từ hệ thống đích sau bước verification, ví dụ:
+`ctx.output` should contain data read from the target system after verification, such as:
 
 - Resource ID/UID.
-- URL thực tế của repository hoặc dashboard.
-- Revision/generation đã quan sát.
-- Số replica Ready hoặc trạng thái operation.
-- Entity reference đã đọc được từ Catalog.
+- Actual repository or dashboard URL.
+- Observed revision/generation.
+- Ready replica count or operation status.
+- Entity reference read from the Catalog.
 
-Phần `spec.output` của template có thể tạo liên kết tới repository hoặc Catalog entity bằng output của step publish/register. Để tránh hiển thị một kết quả chưa sẵn sàng như thành công, hãy đặt bước verify trước khi tạo output cuối hoặc chỉ tạo output sau khi verification action trả thành công.
+A template's `spec.output` can generate links to the repository or Catalog entity using outputs from publish/register steps. To avoid presenting an unready result as successful, place verification steps before building final outputs or publish outputs only after verification actions succeed.
 
-## 8. Ví dụ workflow nhiều hệ thống có compensation
+## 8. Multi-System Workflow Example with Compensation
 
-### 8.1. Kịch bản
+### 8.1. Scenario
 
-Một template tạo dịch vụ mới theo thứ tự:
+A template creates a new service in order:
 
-1. Kiểm tra trước điều kiện và quyền.
-2. Tạo repository trên SCM.
-3. Tạo namespace Kubernetes.
-4. Triển khai workload.
-5. Đọc lại Deployment cho đến khi đủ replica Ready.
-6. Đăng ký entity vào Software Catalog.
-7. Đọc lại Catalog để xác nhận entity đã xuất hiện.
+1. Preflight check for preconditions and permissions.
+2. Create repository on SCM.
+3. Create Kubernetes namespace.
+4. Deploy workload.
+5. Read back Deployment until sufficient replicas are Ready.
+6. Register entity in the Software Catalog.
+7. Read back Catalog to confirm entity appeared.
 
-Các action có tiền tố `acme:` dưới đây là custom action minh họa, cần được triển khai và đăng ký trong Scaffolder backend. Chúng phải lưu task ID/operation ID và xác định rõ tài nguyên nào do task tạo.
+Actions prefixed with `acme:` below are illustrative custom actions that must be implemented and registered in the Scaffolder backend. They must persist task IDs/operation IDs and clearly identify which resources were created by the task.
 
 ### 8.2. Template YAML
 
@@ -504,14 +504,14 @@ apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-service-with-rollback
-  title: Tạo service có xác nhận và xử lý bù trừ
-  description: Tạo repository, deploy Kubernetes và đăng ký Catalog.
+  title: Create service with verification and compensation
+  description: Create repository, deploy Kubernetes, and register Catalog.
 spec:
   owner: group:default/platform-team
   type: service
 
   parameters:
-    - title: Thông tin service
+    - title: Service Information
       required:
         - name
         - namespace
@@ -519,7 +519,7 @@ spec:
         - repoUrl
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
         namespace:
           title: Kubernetes namespace
@@ -537,7 +537,7 @@ spec:
 
   steps:
     - id: preflight
-      name: Kiểm tra điều kiện tiên quyết
+      name: Check prerequisites
       action: acme:workflow:preflight
       input:
         name: ${{ parameters.name }}
@@ -545,22 +545,22 @@ spec:
         repoUrl: ${{ parameters.repoUrl }}
 
     - id: publishRepo
-      name: Tạo repository
+      name: Create repository
       action: acme:scm:repository:create
       input:
         repoUrl: ${{ parameters.repoUrl }}
         taskId: ${{ context.task.id }}
-        description: Service ${{ parameters.name }} được tạo từ Backstage
+        description: Service ${{ parameters.name }} created from Backstage
 
     - id: createNamespace
-      name: Tạo namespace
+      name: Create namespace
       action: acme:kubernetes:namespace:create
       input:
         name: ${{ parameters.namespace }}
         taskId: ${{ context.task.id }}
 
     - id: deploy
-      name: Triển khai workload
+      name: Deploy workload
       action: acme:kubernetes:deployment:apply
       input:
         namespace: ${{ parameters.namespace }}
@@ -569,7 +569,7 @@ spec:
         taskId: ${{ context.task.id }}
 
     - id: verifyDeployment
-      name: Xác nhận Deployment sẵn sàng
+      name: Verify Deployment readiness
       action: acme:kubernetes:deployment:verify
       input:
         namespace: ${{ parameters.namespace }}
@@ -578,7 +578,7 @@ spec:
         timeoutSeconds: 180
 
     - id: registerCatalog
-      name: Đăng ký Catalog entity
+      name: Register Catalog entity
       action: acme:catalog:location:register
       input:
         repoUrl: ${{ parameters.repoUrl }}
@@ -586,15 +586,15 @@ spec:
         taskId: ${{ context.task.id }}
 
     - id: verifyCatalog
-      name: Xác nhận entity trong Catalog
+      name: Verify entity in Catalog
       action: acme:catalog:entity:verify
       input:
         entityRef: ${{ steps.registerCatalog.output.entityRef }}
         timeoutSeconds: 120
 
-    # Compensation chạy theo thứ tự ngược với các forward action.
+    # Compensations run in reverse order of forward actions.
     - id: unregisterCatalog
-      name: Bù trừ đăng ký Catalog
+      name: Compensate Catalog registration
       action: acme:catalog:location:unregister
       if: ${{ failure() }}
       input:
@@ -603,7 +603,7 @@ spec:
         taskId: ${{ context.task.id }}
 
     - id: rollbackDeployment
-      name: Bù trừ Deployment
+      name: Compensate Deployment
       action: acme:kubernetes:deployment:rollback
       if: ${{ failure() }}
       input:
@@ -612,7 +612,7 @@ spec:
         taskId: ${{ context.task.id }}
 
     - id: deleteNamespace
-      name: Bù trừ namespace
+      name: Compensate namespace
       action: acme:kubernetes:namespace:delete
       if: ${{ failure() }}
       input:
@@ -620,7 +620,7 @@ spec:
         taskId: ${{ context.task.id }}
 
     - id: deleteRepository
-      name: Bù trừ repository
+      name: Compensate repository
       action: acme:scm:repository:delete
       if: ${{ failure() }}
       input:
@@ -628,7 +628,7 @@ spec:
         taskId: ${{ context.task.id }}
 
     - id: auditSuccess
-      name: Ghi nhận workflow thành công
+      name: Record workflow success
       action: acme:workflow:audit
       if: ${{ !failure() }}
       input:
@@ -636,7 +636,7 @@ spec:
         outcome: succeeded
 
     - id: auditFailure
-      name: Ghi nhận workflow thất bại
+      name: Record workflow failure
       action: acme:workflow:audit
       if: ${{ failure() }}
       input:
@@ -651,177 +651,177 @@ spec:
         entityRef: ${{ steps.registerCatalog.output.entityRef }}
     text:
       - title: Deployment verification
-        content: Deployment đã đạt trạng thái Ready theo kết quả xác nhận của action verify.
+        content: Deployment reached Ready status per verification action result.
 ```
 
-### 8.3. Trách nhiệm của từng custom action
+### 8.3. Responsibilities of Each Custom Action
 
-| Action | Trách nhiệm cần có |
+| Action | Required Responsibilities |
 | --- | --- |
-| `acme:workflow:preflight` | Kiểm tra quyền, quota, tên trùng, kết nối và các điều kiện tiên quyết; chưa tạo side effect |
-| `acme:scm:repository:create` | Tạo hoặc tìm repository theo idempotency key; ghi task ID vào ledger/metadata và trả URL/ID |
-| `acme:kubernetes:namespace:create` | Tạo namespace, gắn task ID, trả UID và phân biệt resource mới với resource có sẵn |
-| `acme:kubernetes:deployment:apply` | Apply manifest, lưu revision/operation ID và task ID |
-| `acme:kubernetes:deployment:verify` | Đọc trạng thái Deployment từ Kubernetes API, kiểm tra generation và replica Ready trong thời hạn |
-| `acme:catalog:location:register` | Đăng ký location, lưu dấu nguồn đăng ký và task ID để cleanup xác định đúng location |
-| `acme:catalog:entity:verify` | Poll Catalog API đến khi entity reference truy vấn được và không có processing error cần xử lý |
-| Các action rollback/delete/unregister | Chỉ bù trừ resource do task sở hữu; no-op khi chưa tạo hoặc đã được bù trừ |
-| `acme:workflow:audit` | Ghi task ID, outcome, resource IDs, compensation result và correlation ID; không ghi secret |
+| `acme:workflow:preflight` | Check permissions, quotas, name conflicts, connectivity, and prerequisites; create no side effects |
+| `acme:scm:repository:create` | Create or look up repository by idempotency key; record task ID in ledger/metadata and return URL/ID |
+| `acme:kubernetes:namespace:create` | Create namespace, attach task ID, return UID, and distinguish new vs. pre-existing resource |
+| `acme:kubernetes:deployment:apply` | Apply manifest, store revision/operation ID and task ID |
+| `acme:kubernetes:deployment:verify` | Read Deployment status from Kubernetes API, verify generation and Ready replicas within timeout |
+| `acme:catalog:location:register` | Register location, record registration origin and task ID so cleanup identifies the right location |
+| `acme:catalog:entity:verify` | Poll Catalog API until entity reference is queryable without actionable processing errors |
+| Rollback/delete/unregister actions | Compensate only task-owned resources; no-op when never created or already compensated |
+| `acme:workflow:audit` | Log task ID, outcome, resource IDs, compensation results, and correlation ID; never log secrets |
 
-Các action cleanup được gọi bằng input ổn định từ parameters và task ID, nên vẫn có thể chạy nếu step tạo tài nguyên thất bại trước khi trả output. Chúng phải tự kiểm tra ledger/marker và không xóa resource không thuộc task.
+Cleanup actions are invoked with stable inputs from parameters and task ID, so they can still run if a resource-creation step failed before producing outputs. They must check the ledger/markers themselves and avoid deleting resources not owned by the task.
 
-### 8.4. Vì sao cleanup Catalog chạy trước?
+### 8.4. Why Does Catalog Cleanup Run First?
 
-Forward flow đăng ký Catalog sau khi Deployment đã được xác nhận. Nếu Catalog registration hoặc bước verify Catalog thất bại, compensation cần bỏ đăng ký Location trước, rồi rollback workload, xóa namespace và cuối cùng xử lý repository. Thứ tự này tránh để Catalog tiếp tục tham chiếu tới một dịch vụ đã bị dọn.
+The forward flow registers the Catalog after Deployment verification. If Catalog registration or Catalog verification fails, compensation must unregister the Location first, then roll back the workload, delete the namespace, and finally handle the repository. This order prevents the Catalog from continuing to reference a cleaned-up service.
 
-Trong ví dụ, unregister là custom action có ledger để chỉ gỡ Location do task hiện tại tạo. Nếu dùng built-in `catalog:register`, cần thiết kế cơ chế ownership tương đương trước khi viết cleanup; không nên unregister một Location chỉ dựa trên URL nếu URL đó có thể đã được một nhóm khác đăng ký từ trước.
+In the example, `unregister` is a custom action backed by a ledger so it only removes Locations created by the current task. If using built-in `catalog:register`, design an equivalent ownership mechanism before writing cleanup; never unregister a Location solely by URL if another team could have registered that URL beforehand.
 
-### 8.5. Audit thành công và thất bại
+### 8.5. Auditing Success and Failure
 
-`auditSuccess` dùng điều kiện `!failure()` để chỉ chạy khi chưa có step thất bại. `auditFailure` dùng `failure()` để chạy sau lỗi. Nếu cần một sự kiện chung bất kể kết quả, có thể thêm một step với `if: ${{ always() }}` chỉ ghi nhận task đã đi tới bước hậu xử lý.
+`auditSuccess` uses `!failure()` so it runs only when no step has failed. `auditFailure` uses `failure()` to run after errors. If a single general event is needed regardless of outcome, add a step with `if: ${{ always() }}` that solely records that the task reached post-processing.
 
-Nếu một compensation thất bại, task vẫn cần được xem là thất bại và audit phải ghi rõ resource nào chưa được dọn. Không chuyển task thành thành công chỉ vì các bước cleanup đã chạy.
+If a compensation fails, the task must still be considered failed and the audit must explicitly record which resources remain uncleaned. Never turn the task into a success just because cleanup steps ran.
 
-## 9. Khi compensation không hoàn tất
+## 9. When Compensation Does Not Complete
 
-### 9.1. Phân biệt task thất bại và rollback hoàn tất
+### 9.1. Distinguishing Task Failure from Complete Rollback
 
-Task có trạng thái `failed` chỉ cho biết workflow không hoàn thành bình thường. Nó không chứng minh mọi side effect đã được hoàn tác. Cần theo dõi riêng:
+A task with `failed` status only indicates the workflow did not complete normally. It does not prove every side effect was undone. Track separately:
 
-- Kết quả của forward action.
-- Kết quả xác nhận ở hệ thống đích.
-- Từng compensation đã chạy hay chưa.
-- Compensation thành công, thất bại hay không cần thực hiện.
-- Tài nguyên nào vẫn còn tồn tại và ai đang sở hữu.
+- Results of forward actions.
+- Results of target system verification.
+- Whether each compensation ran.
+- Whether compensation succeeded, failed, or was unnecessary.
+- Which resources still exist and who owns them.
 
-Ví dụ một ledger đơn giản:
+Example of a simple ledger:
 
-| Task | Resource | Forward state | Compensation state |
+| Task | Resource | Forward State | Compensation State |
 | --- | --- | --- | --- |
 | `task-123` | `repo:payments-api` | created | deleted |
 | `task-123` | `namespace:payments-dev` | created | deleted |
 | `task-123` | `deployment:payments-api` | apply accepted | rollback failed |
 
-Trong ví dụ này, task vẫn failed và cần reconciliation cho Deployment. Không được ghi nhận “rollback thành công” chỉ vì repository và namespace đã được dọn.
+In this example, the task remains `failed` and requires reconciliation for the Deployment. Do not record "rollback succeeded" merely because the repository and namespace were cleaned up.
 
-### 9.2. Reconciliation cho phần còn lại
+### 9.2. Reconciling the Remainder
 
-Khi compensation thất bại:
+When compensation fails:
 
-1. Ghi task ID, resource ID, lỗi và thời điểm lỗi vào ledger/audit.
-2. Giữ lại đủ thông tin để xác định tài nguyên và chủ sở hữu.
-3. Tạo cảnh báo hoặc ticket cho nhóm vận hành nếu tài nguyên còn ảnh hưởng hệ thống.
-4. Cho phép chạy lại riêng compensation còn thiếu.
-5. Sau khi đọc lại trạng thái hệ thống đích, đánh dấu ledger đã được reconcile.
+1. Record task ID, resource ID, error, and timestamp in the ledger/audit.
+2. Retain sufficient information to identify the resource and owner.
+3. Generate an alert or ticket for the operations team if the remaining resource impacts the system.
+4. Allow re-running only the missing compensation.
+5. After reading back target system state, mark the ledger entry as reconciled.
 
-Không retry vô hạn một thao tác có thể phá hủy dữ liệu. Hãy phân loại lỗi tạm thời (network, rate limit, 5xx) với lỗi cần can thiệp (permission denied, resource ownership conflict, policy block).
+Never retry a potentially data-destructive operation indefinitely. Separate transient errors (network, rate limits, 5xx) from errors requiring intervention (permission denied, resource ownership conflict, policy block).
 
-### 9.3. Không nhầm task status với target status
+### 9.3. Do Not Confuse Task Status with Target Status
 
-Scaffolder Task API và event stream giúp xem trạng thái task, step log, cancel/retry và output. Chúng phản ánh quá trình chạy của Scaffolder. Trạng thái của Kubernetes, cloud, Git provider hoặc Catalog vẫn phải được đọc từ API của hệ thống đó.
+The Scaffolder Task API and event stream show task status, step logs, cancel/retry state, and outputs. They reflect Scaffolder's execution. The state of Kubernetes, cloud, Git providers, or the Catalog must still be read from those systems' APIs.
 
-Một task `completed` là bằng chứng rằng các step đã chạy xong theo logic của template; chất lượng xác nhận phụ thuộc vào việc template có thật sự đọc lại trạng thái đích hay không. Một task `failed` cũng không cho biết tài nguyên đã được rollback nếu template không có compensation hoặc reconciliation.
+A `completed` task proves steps finished according to template logic; verification quality depends on whether the template genuinely read back target state. Similarly, a `failed` task does not indicate resources were rolled back if the template lacks compensation or reconciliation.
 
-## 10. Bảo mật và quyền khi chạy action bù trừ
+## 10. Security and Permissions When Running Compensating Actions
 
-Compensation thường có quyền xóa repository, namespace, deployment hoặc thu hồi IAM. Vì vậy:
+Compensations often hold privileges to delete repositories, namespaces, or deployments, or revoke IAM bindings. Therefore:
 
-- Dùng credential backend có quyền tối thiểu cần thiết cho từng hệ thống.
-- Giới hạn action cleanup vào resource ID/task ID được ghi nhận trong ledger.
-- Xác minh owner/marker trước khi delete hoặc unregister.
-- Không cho người dùng truyền tùy ý endpoint, cluster hoặc resource selector có thể mở rộng phạm vi xóa.
-- Kiểm tra permission trước forward action và cả compensation nếu policy của tổ chức yêu cầu.
-- Không ghi token, secret hoặc private key vào `ctx.logger`, task output hay audit payload.
-- Tách quyền đọc/verify với quyền tạo/xóa nếu nền tảng hỗ trợ credential riêng.
+- Use backend credentials with least privilege required for each system.
+- Restrict cleanup actions to resource IDs/task IDs recorded in the ledger.
+- Verify owner/markers before deleting or unregistering.
+- Never allow users to pass arbitrary endpoints, clusters, or resource selectors that expand deletion scope.
+- Check permissions before forward actions and also before compensations if organizational policy requires.
+- Never log tokens, secrets, or private keys in `ctx.logger`, task outputs, or audit payloads.
+- Separate read/verify permissions from create/delete permissions when platforms support distinct credentials.
 
-Nếu dùng `scaffolder.requireScmUserCredentials`, các built-in SCM mutation actions được hỗ trợ sẽ yêu cầu token do người dùng cung cấp. Custom action cần tự xác định cách nhận và xác thực credential; cấu hình này không tự động bảo vệ custom action.
+If using `scaffolder.requireScmUserCredentials`, supported built-in SCM mutation actions require user-supplied tokens. Custom actions must define how they accept and validate credentials themselves; this setting does not automatically protect custom actions.
 
-Compensation không nên dựa vào input không đáng tin cậy do client gửi lại. Hãy lấy resource ID và owner từ ledger/target API, đối chiếu với task hiện tại rồi mới thực hiện thao tác phá hủy.
+Compensations should not rely on untrusted client-submitted inputs. Fetch resource IDs and owners from the ledger/target API, match them against the current task, and only then execute destructive operations.
 
-## 11. Kiểm thử workflow và custom action
+## 11. Testing Workflows and Custom Actions
 
-### 11.1. Unit test cho custom action
+### 11.1. Unit Testing Custom Actions
 
-Backstage cung cấp `createMockActionContext` trong package `@backstage/plugin-scaffolder-node-test-utils` để tạo context giả lập khi kiểm thử handler. Với action tạo tài nguyên, cần kiểm tra:
+Backstage provides `createMockActionContext` in `@backstage/plugin-scaffolder-node-test-utils` to create a mock context when testing handlers. For resource-creating actions, test:
 
-- Tạo mới thành công và output đúng resource ID.
-- Gọi lại cùng task ID trả về resource cũ, không tạo bản sao.
-- Resource tồn tại nhưng thuộc task khác thì action dừng với lỗi xung đột.
-- Compensation gặp resource đã xóa thì trả no-op an toàn.
-- Compensation không xóa resource không có marker ownership phù hợp.
-- API đích trả timeout sau khi side effect có thể đã thành công thì action tìm lại resource trước khi retry.
+- Fresh creation succeeds and outputs the correct resource ID.
+- Calling again with the same task ID returns the existing resource without creating a duplicate.
+- Resource exists but belongs to a different task, so the action fails with a conflict error.
+- Compensation encountering an already-deleted resource returns a safe no-op.
+- Compensation does not delete resources lacking the matching ownership marker.
+- Target API times out after the side effect may have succeeded, so the action looks up the resource before retrying.
 
-### 11.2. Kiểm thử workflow theo từng điểm lỗi
+### 11.2. Testing Workflows at Each Failure Point
 
-Không chỉ kiểm thử happy path. Hãy chủ động làm từng forward action thất bại để xác nhận chuỗi bù trừ:
+Do not test only the happy path. Intentionally force each forward action to fail to verify the compensation chain:
 
-| Điểm lỗi giả lập | Kết quả cần kiểm tra |
+| Simulated Failure Point | Verification Needed |
 | --- | --- |
-| Preflight thất bại | Không có side effect nào được tạo |
-| Tạo repository thất bại | Cleanup repository no-op an toàn; không xóa tài nguyên có sẵn |
-| Tạo namespace thất bại | Repository được bù trừ; không xóa namespace thuộc task khác |
-| Deploy thất bại | Namespace và repository được bù trừ |
-| Verify Deployment timeout | Đọc lại trạng thái; nếu task sở hữu resource thì rollback theo chính sách |
-| Register Catalog thất bại | Unregister no-op nếu chưa tạo location; cleanup các tài nguyên trước đó |
-| Verify Catalog thất bại | Gỡ location do task tạo, rollback deployment, xóa namespace và repository |
-| Compensation đầu tiên thất bại | Các compensation sau vẫn được thử nếu an toàn; audit ghi phần còn lại |
-| Task recovery/retry | Action không tạo bản sao và output được khôi phục đúng |
-| Người dùng cancel task | Action đang chạy xử lý cancellation; reconciliation tìm side effect còn sót |
+| Preflight fails | No side effects are created |
+| Create repository fails | Repository cleanup is a safe no-op; pre-existing resources are untouched |
+| Create namespace fails | Repository is compensated; namespaces owned by other tasks are untouched |
+| Deploy fails | Namespace and repository are compensated |
+| Verify Deployment times out | Read back state; if task owns the resource, roll back per policy |
+| Register Catalog fails | Unregister is no-op if location was not created; clean up prior resources |
+| Verify Catalog fails | Remove task-created location, roll back deployment, delete namespace and repository |
+| First compensation fails | Subsequent compensations still execute if safe; audit records remainder |
+| Task recovery/retry | Action creates no duplicates and outputs are restored properly |
+| User cancels task | Running action handles cancellation; reconciliation locates leftover side effects |
 
-### 11.3. Kiểm thử xác nhận ở hệ thống đích
+### 11.3. Testing Verification in Target Systems
 
-Với mỗi verification action, cần có test cho:
+For every verification action, include tests for:
 
-- Trạng thái mong đợi đã xuất hiện.
-- Trạng thái chưa sẵn sàng nhưng vẫn có thể tiến triển.
-- Trạng thái terminal failure.
-- Hết timeout.
-- API trả lỗi tạm thời/rate limit.
-- Resource tồn tại nhưng thuộc task hoặc owner khác.
-- API chấp nhận thao tác nhưng resource chưa đạt trạng thái Ready.
+- Desired state has appeared.
+- State is not ready yet but still progressing.
+- Terminal failure state.
+- Timeout reached.
+- API returns transient errors/rate limits.
+- Resource exists but belongs to a different task or owner.
+- API accepts operation while resource has not yet reached Ready state.
 
-Trong integration test, dùng sandbox project/namespace/repository riêng. Không chạy test compensation trên tài nguyên production hoặc tài nguyên dùng chung mà test không sở hữu.
+In integration tests, use dedicated sandbox projects/namespaces/repositories. Never run compensation tests against production or shared resources that the test does not own.
 
 ## 12. Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Task failed nhưng repository vẫn tồn tại | Không có compensation hoặc step cleanup không được thực thi | Kiểm tra `failure()` và action cleanup |
-| Cleanup step bị bỏ qua sau lỗi | `if` không gọi status-check function hoặc đặt sai vị trí | Dùng điều kiện `failure()` cho compensation |
-| Cleanup chạy cả khi workflow thành công | Dùng `always()` cho hành động rollback | Chuyển sang `failure()` |
-| Repository/namespace bị tạo trùng khi retry | Action không idempotent hoặc không có idempotency key | Dùng task ID, checkpoint và read-before-create |
-| Task completed nhưng workload chưa Ready | Chỉ kiểm tra API apply trả thành công | Thêm verification action đọc Kubernetes API |
-| Verify timeout nhưng resource thực tế đã được tạo | Response/operation bất đồng bộ chưa được quan sát | Query theo operation ID/task label trước khi retry hoặc cleanup |
-| Xóa nhầm tài nguyên dùng chung | Cleanup chỉ dựa vào tên resource | Kiểm tra task ownership và ledger trước khi delete |
-| Entity Catalog chưa xuất hiện sau register | Catalog processing bất đồng bộ hoặc có lỗi | Poll Catalog API và kiểm tra processing errors |
-| Task recovery lặp lại action tạo tài nguyên | Side effect thành công nhưng step chưa được ghi nhận hoàn tất | Dùng `ctx.checkpoint` cùng idempotency ở hệ thống đích |
-| Cancellation để lại resource | Action không hỗ trợ abort hoặc task không chạy cleanup step tiếp theo | Thiết kế cancellation handling và reconciliation bên ngoài |
-| Compensation thất bại nhưng task bị coi là rollback xong | Action nuốt lỗi hoặc audit không ghi từng kết quả | Trả lỗi rõ ràng, lưu trạng thái compensation và tạo reconciliation |
+| Task failed yet repository still exists | No compensation or cleanup step did not execute | Check `failure()` and cleanup action |
+| Cleanup step skipped after error | `if` did not call status-check function or misplaced condition | Use `failure()` condition for compensation |
+| Cleanup runs even when workflow succeeds | Used `always()` for rollback action | Switch to `failure()` |
+| Repository/namespace duplicated on retry | Action is not idempotent or lacks idempotency key | Use task ID, checkpoints, and read-before-create |
+| Task completed yet workload not Ready | Only checked that apply API returned success | Add a verification action reading the Kubernetes API |
+| Verify timed out yet resource was created | Asynchronous response/operation was not observed | Query by operation ID/task label before retrying or cleaning up |
+| Accidentally deleted shared resource | Cleanup relied solely on resource name | Check task ownership and ledger before deleting |
+| Catalog entity absent after register | Catalog processing asynchronous or errored | Poll Catalog API and inspect processing errors |
+| Task recovery repeats resource creation | Side effect succeeded before step completion was recorded | Use `ctx.checkpoint` paired with target-system idempotency |
+| Cancellation leaves resources behind | Action lacks abort support or task skipped subsequent cleanup | Design cancellation handling and external reconciliation |
+| Compensation failed yet task marked rolled back | Action swallowed errors or audit did not log per-step outcomes | Propagate explicit errors, persist compensation state, and trigger reconciliation |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Một Software Template tạo dịch vụ `inventory-api` với các tài nguyên:
+A Software Template creates the `inventory-api` service with these resources:
 
-- Repository Git.
-- Namespace Kubernetes.
-- Deployment gồm hai replica.
-- Catalog entity có owner và System.
+- Git repository.
+- Kubernetes namespace.
+- Deployment with two replicas.
+- Catalog entity with owner and System.
 
-Yêu cầu thiết kế workflow:
+Workflow design requirements:
 
-1. Liệt kê forward action và trạng thái đích phải xác nhận sau mỗi side effect.
-2. Đề xuất compensation tương ứng, xác định trường hợp được phép delete và trường hợp phải restore/skip.
-3. Viết thứ tự compensation theo chiều ngược với forward flow.
-4. Dùng `failure()` cho cleanup và `always()` cho audit.
-5. Thiết kế custom action tạo namespace idempotent bằng task ID và checkpoint.
-6. Viết verification action poll Kubernetes API đến khi hai replica Ready hoặc timeout.
-7. Mô tả cách xác nhận Catalog entity đã được xử lý và cách gỡ Location nếu workflow thất bại.
-8. Thiết kế ledger ghi forward state, compensation state và resource ownership.
-9. Liệt kê test case cho timeout sau khi API đã tạo resource, retry task và cancellation.
+1. List forward actions and the target state that must be verified after each side effect.
+2. Propose corresponding compensations, identifying when deletion is permitted and when restoring/skipping is required.
+3. Write the compensation sequence in reverse order of the forward flow.
+4. Use `failure()` for cleanup and `always()` for auditing.
+5. Design an idempotent custom action to create namespaces using task ID and checkpoints.
+6. Write a verification action polling the Kubernetes API until two replicas are Ready or timeout occurs.
+7. Describe how to verify the Catalog entity was processed and how to remove the Location if the workflow fails.
+8. Design a ledger recording forward state, compensation state, and resource ownership.
+9. List test cases for timeout after the API already created a resource, task retry, and cancellation.
 
-**Tiêu chí hoàn thành:** workflow không để side effect ngoài dự kiến sau lỗi, compensation chỉ tác động tài nguyên do task sở hữu, retry không tạo bản sao, output chỉ công bố sau khi xác nhận hệ thống đích và trường hợp rollback không hoàn tất được ghi nhận để reconciliation.
+**Completion Criteria:** the workflow leaves no unexpected side effects after errors, compensations act only on task-owned resources, retries create no duplicates, outputs are published only after verifying target systems, and incomplete rollbacks are recorded for reconciliation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Backstage – Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/)
 - [Backstage – Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/)

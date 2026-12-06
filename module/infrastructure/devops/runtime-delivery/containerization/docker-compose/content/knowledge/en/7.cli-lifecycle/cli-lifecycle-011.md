@@ -1,54 +1,54 @@
-# Kiểm tra phạm vi project trước mọi thao tác dừng hoặc xóa
+# Checking Project Scope Before Any Stop or Remove Operation
 
-Trong chương **Vòng đời và lệnh CLI** của module **DEVOPS_DOCKER_COMPOSE**, các lệnh như `docker compose stop`, `docker compose rm` và `docker compose down` giúp quản lý một stack nhiều container. Nhưng các lệnh này chỉ an toàn khi ta biết chắc chúng đang tác động đến **Docker Engine nào, project Compose nào và tập service nào**.
+In the **CLI and Lifecycle** chapter of the **DEVOPS_DOCKER_COMPOSE** module, commands like `docker compose stop`, `docker compose rm`, and `docker compose down` help manage a multi-container stack. However, these commands are only safe when you know for certain **which Docker Engine, which Compose project, and which service set** they affect.
 
-Giả sử bạn đang chạy hai môi trường kiểm thử dùng cùng file `compose.yaml`. Nếu vô tình dùng lại tên project, chạy từ nhầm thư mục hoặc thiếu file override, một lệnh dừng/xóa có thể tác động đến container khác với dự định. Ngay cả khi lệnh hoàn tất thành công, dữ liệu trên named volume, network dùng chung hoặc orphan container có thể còn lại ngoài dự kiến.
+Suppose you are running two test environments using the same `compose.yaml` file. If you accidentally reuse a project name, run from the wrong directory, or omit an override file, a stop/remove command can affect different containers than intended. Even when the command completes cleanly, data on named volumes, shared networks, or orphan containers may remain unexpectedly.
 
-Mục tiêu bài học: xây dựng thói quen **xác định đúng phạm vi trước mọi thao tác dừng hoặc xóa**, đặc biệt ở môi trường phát triển/kiểm thử tích hợp có service, network, volume, biến môi trường, healthcheck và secrets.
+Lesson goal: build the habit of **confirming the exact scope before any stop or remove operation**, especially in development/integration-testing environments with services, networks, volumes, environment variables, healthchecks, and secrets.
 
-## 1. “Phạm vi” của một lệnh Compose gồm những gì?
+## 1. What Makes Up the “Scope” of a Compose Command?
 
-Một lệnh `docker compose` không chỉ phụ thuộc vào tên lệnh. Kết quả còn được quyết định bởi các yếu tố sau:
+A `docker compose` command does not depend solely on the command name. The outcome is also determined by:
 
-1. **Docker context/Engine**: CLI đang gửi yêu cầu tới Docker Engine nào — máy cá nhân, máy ảo hay daemon ở xa?
-2. **Project name**: nhóm tài nguyên Compose mà lệnh quản lý. Hai project khác tên có các container và tài nguyên mặc định riêng, ngay cả khi dùng chung cấu hình.
-3. **Bộ file Compose và cấu hình hiệu lực**: `compose.yaml`, các file `-f` bổ sung, biến môi trường và các thiết lập nội suy có thể thay đổi tập service/tài nguyên.
-4. **Profile và service được chọn**: có thể bạn chỉ kích hoạt một số service hoặc chỉ nhắm đến `web` thay vì toàn bộ stack.
-5. **Loại tài nguyên và tùy chọn xóa**: container, network, image, named/anonymous volume, tài nguyên external và orphan chịu các quy tắc vòng đời khác nhau.
+1. **Docker context/Engine**: which Docker Engine is the CLI targeting — local laptop, VM, or remote daemon?
+2. **Project name**: the Compose resource namespace managed by the command. Two differently named projects have separate default containers and resources, even when sharing the same configuration.
+3. **Compose file set and effective configuration**: `compose.yaml`, extra `-f` files, environment variables, and interpolation settings can alter the service/resource set.
+4. **Selected profiles and services**: you may only enable certain services or target `web` rather than the entire stack.
+5. **Resource types and deletion flags**: containers, networks, images, named/anonymous volumes, external resources, and orphans follow different lifecycle rules.
 
 ```mermaid
 flowchart TD
-    A["Lệnh: docker compose ..."] --> B["Docker context / Engine"]
-    B --> C["Project name hiệu lực"]
-    C --> D["File -f, .env, profile, service mục tiêu"]
-    D --> E["Tài nguyên được quản lý"]
-    E --> F["Container"]
-    E --> G["Network"]
-    E --> H["Volume"]
-    E --> I["Image"]
-    F --> J{"Thao tác stop / rm / down?"}
+    A["Command: docker compose ..."] --> B["Docker context / Engine"]
+    B --> C["Effective project name"]
+    C --> D["-f files, .env, profiles, target services"]
+    D --> E["Managed resources"]
+    E --> F["Containers"]
+    E --> G["Networks"]
+    E --> H["Volumes"]
+    E --> I["Images"]
+    F --> J{"stop / rm / down action?"}
     G --> J
     H --> J
     I --> J
 ```
 
-**Nguyên tắc vận hành:** Không suy ra phạm vi chỉ từ tên thư mục hoặc từ container đang hiển thị trên màn hình. Trước khi dừng/xóa, kiểm tra **đúng context, đúng project, đúng cấu hình và đúng service**.
+**Operational rule:** Never infer scope solely from a folder name or containers visible on screen. Before stopping/removing, verify **the right context, right project, right config, and right services**.
 
-## 2. Xác định project name hiệu lực
+## 2. Determining the Effective Project Name
 
-Docker Compose sử dụng **project name** làm không gian tên để gom tài nguyên. Thứ tự ưu tiên thường gặp khi xác định tên project:
+Docker Compose uses the **project name** as a namespace to group resources. Common precedence order for determining the project name:
 
-| Mức ưu tiên | Cách đặt tên | Ví dụ |
+| Priority | Naming Method | Example |
 |---|---|---|
-| 1 — cao nhất | Tùy chọn `-p`/`--project-name` trên dòng lệnh | `docker compose -p test-blue ps` |
-| 2 | Biến môi trường `COMPOSE_PROJECT_NAME` | `COMPOSE_PROJECT_NAME=test-blue` |
-| 3 | Trường `name:` ở cấp cao nhất của Compose config | `name: myapp` |
-| 4 | Tên cơ sở của thư mục project theo cách Compose xác định | Thư mục `app-lab` |
-| 5 | Tên cơ sở thư mục làm việc hiện tại trong trường hợp không có nguồn tên khác | Thư mục nơi thực thi lệnh |
+| 1 — highest | `-p`/`--project-name` CLI flag | `docker compose -p test-blue ps` |
+| 2 | `COMPOSE_PROJECT_NAME` environment variable | `COMPOSE_PROJECT_NAME=test-blue` |
+| 3 | Top-level `name:` field in Compose config | `name: myapp` |
+| 4 | Base name of the project directory as resolved by Compose | Directory `app-lab` |
+| 5 | Base name of the current working directory if no other name source exists | Directory where command runs |
 
-Khi dùng nhiều file `-f` chứa `name:`, cấu hình được hợp nhất theo thứ tự file; giá trị từ file áp dụng sau có thể ghi đè giá trị trước. Tùy chọn `--project-directory` có thể thay đổi thư mục project được Compose dùng, nên cũng ảnh hưởng đến cách tìm file/giải quyết đường dẫn và tên dự phòng.
+When using multiple `-f` files containing `name:`, configurations merge in file order; values from later files can override earlier ones. `--project-directory` can change the project directory Compose uses, thereby also affecting file lookup/path resolution and fallback naming.
 
-Ví dụ file `compose.yaml` có:
+Suppose `compose.yaml` has:
 
 ```yaml
 name: demo-app
@@ -58,7 +58,7 @@ services:
     image: nginx:stable-alpine
 ```
 
-Ba lệnh sau **không nhất thiết trỏ tới cùng project**:
+These three commands **do not necessarily point to the same project**:
 
 ```bash
 docker compose up -d
@@ -66,43 +66,43 @@ docker compose -p demo-a up -d
 docker compose -p demo-b up -d
 ```
 
-Nếu không có biến môi trường ưu tiên cao hơn, lệnh đầu dùng project `demo-app`; hai lệnh sau dùng `demo-a` và `demo-b`. Chúng có thể tạo **ba nhóm container khác nhau**. Nếu lần khởi động dùng `-p demo-a` nhưng khi dừng lại quên `-p`, lệnh dừng sẽ nhắm vào project `demo-app` thay vì `demo-a`.
+Without a higher-priority environment variable, the first command uses project `demo-app`; the latter two use `demo-a` and `demo-b`. They can create **three separate groups of containers**. If startup used `-p demo-a` yet stopping forgot `-p`, the stop command will target `demo-app` instead of `demo-a`.
 
-### Nhãn Compose hữu ích hơn việc đoán tên container
+### Compose Labels Are More Useful Than Guessing Container Names
 
-Docker Compose thường gắn nhãn:
+Docker Compose typically attaches labels:
 
-- `com.docker.compose.project`: tên project của container/network/volume mà Compose quản lý.
-- `com.docker.compose.service`: tên service của container (ví dụ `web` hoặc `db`).
+- `com.docker.compose.project`: project name of the container/network/volume managed by Compose.
+- `com.docker.compose.service`: service name of the container (e.g., `web` or `db`).
 
-Container Compose V2 thường có tên tương tự `demo-a-web-1`, nhưng tên có thể thay đổi bởi cấu hình hoặc phiên bản. **Nhãn project và service đáng tin cậy hơn việc phân tích tên bằng mắt**. `container_name:` cũng không thay thế project name và không nên dùng làm dấu hiệu duy nhất để quyết định xóa.
+Compose V2 containers typically have names like `demo-a-web-1`, yet names can vary by config or version. **Project and service labels are far more reliable than eyeballing container names**. Fixed `container_name:` also does not replace project name and should not be used as the sole signal to decide deletion.
 
-## 3. Bộ lệnh kiểm tra trước khi dừng/xóa
+## 3. Pre-Stop / Pre-Remove Verification Command Set
 
-Với project giả định `test-blue`, nên thực hiện một vòng **đọc và đối chiếu**.
+For a hypothetical project `test-blue`, perform a **read-and-reconcile** pass.
 
-### 3.1. Bước 1 — Xác nhận Docker context
+### 3.1. Step 1 — Confirm Docker Context
 
 ```bash
 docker context show
 docker context ls
 ```
 
-`docker context show` cho biết context đang được chọn theo cấu hình CLI; `docker context ls` giúp nhận diện context local/remote. Một số tùy chọn/biến môi trường như `--context`, `DOCKER_CONTEXT` hay `DOCKER_HOST` cũng có thể thay đổi nơi lệnh Docker kết nối. Vì vậy, hãy kiểm tra lại câu lệnh thực tế/pipeline nếu nó chỉ định endpoint riêng.
+`docker context show` prints the currently CLI-selected context; `docker context ls` identifies local/remote contexts. Options/environment variables like `--context`, `DOCKER_CONTEXT`, or `DOCKER_HOST` can also change where Docker connects. Therefore, check the actual command/pipeline if it specifies a custom endpoint.
 
-**Hệ quả:** Cùng một tên project `test-blue` trên hai Docker Engine là **hai nhóm tài nguyên khác nhau**. Ngược lại, nhầm context trỏ tới máy chủ dùng chung có thể khiến lệnh vốn dành cho dev tác động tới môi trường khác.
+**Consequence:** The same project name `test-blue` on two Docker Engines represents **two distinct resource groups**. Conversely, accidentally pointing context at a shared server can cause a dev-intended command to hit another environment.
 
-### 3.2. Bước 2 — Xem các project mà Engine đang biết
+### 3.2. Step 2 — View Projects Known to the Engine
 
 ```bash
 docker compose ls --all
 ```
 
-Lệnh liệt kê những project Compose được nhận diện, kể cả project đã dừng nếu phiên bản Compose hỗ trợ tùy chọn `--all`. Kiểm tra tên, trạng thái và đường dẫn file cấu hình được hiển thị. Danh sách này là **gợi ý để kiểm chứng**, không phải cam kết rằng mọi container của một project đều sẽ bị xóa bởi một lệnh `down` bất kỳ.
+This lists recognized Compose projects, including stopped projects if your Compose version supports `--all`. Inspect names, statuses, and displayed config file paths. This list is a **prompt for verification**, not a guarantee that every container of a project will be deleted by any arbitrary `down` command.
 
-### 3.3. Bước 3 — Cố định tên project và file cấu hình
+### 3.3. Step 3 — Lock In Project Name and Config Files
 
-Khi kiểm tra project `test-blue` từ đúng thư mục chứa `compose.yaml`, dùng:
+When inspecting project `test-blue` from the directory containing `compose.yaml`, run:
 
 ```bash
 docker compose -p test-blue -f compose.yaml config --quiet
@@ -110,30 +110,30 @@ docker compose -p test-blue -f compose.yaml config --services
 docker compose -p test-blue -f compose.yaml ps --all
 ```
 
-- `config --quiet` kiểm tra cấu hình Compose có phân tích được hay không. Nó **không** kiểm tra service đang chạy tốt.
-- `config --services` cho biết tên service trong cấu hình hiệu lực được Compose xử lý; cần xét thêm profile được kích hoạt khi quyết định service nào thực sự là mục tiêu chạy.
-- `ps --all` cho thấy các container service gắn với project (kể cả container đã dừng trong phạm vi Compose hiển thị).
+- `config --quiet` checks whether Compose config parses cleanly. It **does not** verify services are running well.
+- `config --services` shows service names in the effective Compose config; also factor in active profiles when deciding which services are real targets.
+- `ps --all` shows service containers tied to the project (including stopped containers within Compose's visible scope).
 
-Nếu dự án dùng nhiều file, **lặp lại toàn bộ chuỗi `-f`, đúng thứ tự**, ví dụ:
+If the project uses multiple files, **repeat the entire `-f` chain in the exact order**, e.g.:
 
 ```bash
 docker compose -p test-blue -f compose.yaml -f compose.test.yaml config --services
 docker compose -p test-blue -f compose.yaml -f compose.test.yaml ps --all
 ```
 
-Hai dòng trên chỉ có ý nghĩa nếu dự án thực sự có `compose.test.yaml`. Khi thao tác thật, dùng đúng các file, profile và biến môi trường đã dùng để chạy stack; đừng sao chép tên file ví dụ vào dự án không có file đó.
+Those two lines only apply if the project actually has `compose.test.yaml`. In real operations, use the exact files, profiles, and environment variables used to run the stack; never copy illustrative filenames into projects that lack them.
 
-**Lưu ý secrets:** `docker compose config` có thể xuất cấu hình đã nội suy, bao gồm giá trị nhạy cảm nếu truyền qua `environment`. Với bước kiểm tra thường ngày, ưu tiên `config --quiet` hoặc `config --services` và không đăng output cấu hình chứa mật khẩu lên log chia sẻ.
+**Secrets note:** `docker compose config` can print interpolated config, including sensitive values passed via `environment`. For routine checks, prefer `config --quiet` or `config --services` and never post config output containing passwords into shared logs.
 
-### 3.4. Bước 4 — Kiểm tra container theo project label
+### 3.4. Step 4 — Inspect Containers by Project Label
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=test-blue"
 ```
 
-Khác với việc chỉ nhìn `docker compose ps`, bộ lọc nhãn ở mức Docker Engine giúp tìm cả container đã dừng và container còn nhãn project cũ dù service của chúng đã bị đổi/xóa trong file hiện tại (orphan).
+Unlike looking only at `docker compose ps`, filtering labels at the Docker Engine level finds both stopped containers and containers still carrying an old project label whose services were renamed/removed in the current file (orphans).
 
-Để tìm container của riêng service `web` trong project:
+To find containers for only service `web` in the project:
 
 ```bash
 docker ps -a \
@@ -141,37 +141,37 @@ docker ps -a \
   --filter "label=com.docker.compose.service=web"
 ```
 
-Dấu `\` để nối dòng trên phù hợp shell kiểu Bash. Trên **PowerShell**, viết trên một dòng:
+`\` line continuation suits Bash-style shells. On **PowerShell**, put it on one line:
 
 ```powershell
 docker ps -a --filter "label=com.docker.compose.project=test-blue" --filter "label=com.docker.compose.service=web"
 ```
 
-Đối chiếu tên container, trạng thái, cổng và nhãn với service bạn định dừng. Nếu thấy một container `worker` nhưng `config --services` chỉ có `web`/`db`, hãy tìm nguyên nhân file/profile/đổi tên service trước khi dùng `--remove-orphans`.
+Compare container names, statuses, ports, and labels against the service you intend to stop. If you see a `worker` container while `config --services` only lists `web`/`db`, investigate files/profiles/renames before using `--remove-orphans`.
 
-### 3.5. Bước 5 — Kiểm tra network, volume và các phần bên ngoài project
+### 3.5. Step 5 — Check Networks, Volumes, and External Parts
 
-Với network/volume do Compose tạo và có nhãn project, có thể bắt đầu bằng:
+For Compose-created networks/volumes carrying project labels, start with:
 
 ```bash
 docker network ls --filter "label=com.docker.compose.project=test-blue"
 docker volume ls --filter "label=com.docker.compose.project=test-blue"
 ```
 
-Những lệnh này **không đủ để kết luận danh sách tài nguyên sẽ bị xóa**:
+These commands are **not enough to determine the full list of resources that will be deleted**:
 
-- Network hoặc volume khai báo `external: true` thường không được Compose tạo/gắn nhãn theo project; dù container có sử dụng, lệnh `down` không xóa các tài nguyên external đó.
-- Bind mount là file/thư mục nằm trên host, không nằm trong danh sách named volume của Docker; việc xóa container không đồng nghĩa xóa file host.
-- Named volume có thể giữ database hoặc state của integration test; `down --volumes` khác rất xa `down` thông thường.
-- Network hay volume có tên đặt tường minh (ví dụ `name: shared-db`) có thể được thiết kế để dùng giữa nhiều stack. Kiểm tra mức độ dùng chung trước khi dọn tài nguyên.
+- Networks or volumes declared `external: true` are usually not created/labeled per project by Compose; even if containers use them, `down` will not remove external resources.
+- Bind mounts are host files/directories outside Docker's named volume list; deleting containers does not delete host files.
+- Named volumes may store databases or integration-test state; `down --volumes` differs drastically from plain `down`.
+- Explicitly named networks or volumes (e.g., `name: shared-db`) may be designed for sharing across multiple stacks. Check sharing level before cleaning up resources.
 
-Để xem mount thực tế, chọn **đúng tên hoặc ID container** từ `docker ps -a`, sau đó dùng `docker inspect <container>` và xem mục `Mounts`. Dấu `<container>` là chỗ thay bằng ID thực tế, không phải đoạn lệnh nguyên văn cần chạy.
+To view actual mounts, pick the **exact container name or ID** from `docker ps -a`, then run `docker inspect <container>` and check `Mounts`. `<container>` is a placeholder for the real ID, not literal text to run.
 
-## 4. Thực hành: cùng cấu hình, hai project riêng
+## 4. Hands-On: Same Config, Two Separate Projects
 
-Ta tạo một file Compose nhỏ gồm Nginx và Redis để chứng minh chỉ thay `-p` có thể tạo hai nhóm tài nguyên. Ví dụ này **không công bố cổng host**, giúp tránh xung đột khi chạy hai bản sao đồng thời. Nginx chỉ là service minh họa; nó không sử dụng Redis trong bài này.
+We create a small Compose file with Nginx and Redis to show that changing only `-p` creates two resource groups. This example **publishes no host ports**, avoiding collisions when running two copies concurrently. Nginx is just a demo service; it does not use Redis in this lesson.
 
-Tạo thư mục `scope-lab` và file `compose.yaml`:
+Create directory `scope-lab` and `compose.yaml`:
 
 ```yaml
 name: scope-default
@@ -201,11 +201,11 @@ volumes:
   cache_data:
 ```
 
-`web` và `cache` cùng kết nối network nội bộ `app_net`; Redis ghi dữ liệu AOF vào named volume `cache_data`. Khi Compose tạo hai project, các container, network và named volume **mặc định được đặt tên theo từng project**. Tên dự phòng `scope-default` trong file sẽ bị `-p` ghi đè.
+`web` and `cache` share internal network `app_net`; Redis writes AOF data to named volume `cache_data`. When Compose creates two projects, containers, networks, and named volumes **are named per project by default**. The fallback name `scope-default` in the file is overridden by `-p`.
 
-### 4.1. Tạo hai project độc lập
+### 4.1. Create Two Independent Projects
 
-Từ thư mục chứa `compose.yaml`:
+From the directory containing `compose.yaml`:
 
 ```bash
 docker compose -p lab-a up -d
@@ -215,14 +215,14 @@ docker compose -p lab-a ps --all
 docker compose -p lab-b ps --all
 ```
 
-Quan sát: cùng service `web` và `cache` nhưng container ở `lab-a` và `lab-b` thuộc hai nhóm nhãn project khác nhau.
+Observe: identical `web` and `cache` services, yet containers in `lab-a` and `lab-b` belong to two separate project label groups.
 
 ```bash
 docker ps -a --filter "label=com.docker.compose.project=lab-a"
 docker ps -a --filter "label=com.docker.compose.project=lab-b"
 ```
 
-Kiểm tra dữ liệu Redis của từng project:
+Check Redis data for each project:
 
 ```bash
 docker compose -p lab-a exec cache redis-cli SET lesson:scope alpha
@@ -230,18 +230,18 @@ docker compose -p lab-a exec cache redis-cli GET lesson:scope
 docker compose -p lab-b exec cache redis-cli GET lesson:scope
 ```
 
-Trong điều kiện cả hai volume ban đầu đều mới, kết quả của `lab-a` là `"alpha"` và `lab-b` là `(nil)`. Hai project độc lập có các volume Redis riêng; tuy nhiên **phân lập mặc định không áp dụng cho tài nguyên external hoặc tài nguyên host dùng chung**.
+Assuming both volumes started fresh, `lab-a` returns `"alpha"` and `lab-b` returns `(nil)`. Two independent projects have separate Redis volumes; however, **default isolation does not apply to external or shared host resources**.
 
-### 4.2. Kiểm tra phạm vi trước khi stop
+### 4.2. Check Scope Before `stop`
 
-Xem trước service của `lab-a`:
+Preview services of `lab-a`:
 
 ```bash
 docker compose -p lab-a config --services
 docker compose -p lab-a ps --all
 ```
 
-Sau khi xác nhận đúng project, chỉ dừng `web` của `lab-a`:
+After confirming the right project, stop only `web` in `lab-a`:
 
 ```bash
 docker compose -p lab-a stop web
@@ -249,15 +249,15 @@ docker compose -p lab-a ps --all
 docker compose -p lab-b ps --all
 ```
 
-Kết quả mong đợi: `web` thuộc `lab-a` đã dừng; `cache` của `lab-a` và cả hai service ở `lab-b` vẫn chạy. Khởi động lại đúng container:
+Expected outcome: `web` in `lab-a` stopped; `cache` in `lab-a` and both services in `lab-b` remain running. Start the right container back up:
 
 ```bash
 docker compose -p lab-a start web
 ```
 
-### 4.3. Kiểm tra phạm vi trước khi down
+### 4.3. Check Scope Before `down`
 
-Khi cần tháo riêng môi trường `lab-a`:
+When needing to tear down only environment `lab-a`:
 
 ```bash
 docker compose -p lab-a ps --all
@@ -266,168 +266,168 @@ docker compose -p lab-a down
 docker compose -p lab-b ps --all
 ```
 
-`down` dừng và xóa container/network do Compose quản lý của **`lab-a`**. `lab-b` tiếp tục chạy; volume `lab-a_cache_data` **được giữ** theo mặc định. Dựng lại `lab-a` và xác minh dữ liệu:
+`down` stops and removes Compose-managed containers/networks for **`lab-a`**. `lab-b` stays running; volume `lab-a_cache_data` **is kept** by default. Bring `lab-a` back up and verify data:
 
 ```bash
 docker compose -p lab-a up -d
 docker compose -p lab-a exec cache redis-cli GET lesson:scope
 ```
 
-Bạn vẫn phải dùng cùng project name để tái sử dụng volume mặc định mang tiền tố `lab-a`. Nếu thay bằng `-p lab-c`, Redis sẽ thường dùng một volume khác; cảm giác “mất dữ liệu” có thể do **đang chạy sai project**, không phải volume cũ đã bị xóa.
+You must still pass the same project name to reuse the default `lab-a`-prefixed volume. If you swap to `-p lab-c`, Redis will normally use a different volume; the impression of “lost data” can stem from **running the wrong project**, not the old volume being deleted.
 
-### 4.4. Dọn môi trường thực hành
+### 4.4. Clean Up the Lab Environment
 
-Khi kết thúc, dọn hai project riêng:
+When done, clean up both projects separately:
 
 ```bash
 docker compose -p lab-a down
 docker compose -p lab-b down
 ```
 
-Hai lệnh trên giữ lại các named volume để có thể kiểm tra lại dữ liệu sau này. Chỉ khi dữ liệu này chắc chắn có thể bỏ, bạn mới nên cân nhắc cách xóa volume đúng phạm vi; ví dụ `docker compose -p lab-a down --volumes` chỉ nên chạy khi đã hiểu và chấp nhận xóa volume khai báo của `lab-a`.
+Both commands preserve named volumes so data can be checked again later. Only when this data can definitely be discarded should you consider scoped volume deletion; for example, `docker compose -p lab-a down --volumes` should run only once you understand and accept deleting `lab-a`'s declared volumes.
 
-## 5. Những yếu tố làm phạm vi thay đổi âm thầm
+## 5. Factors That Silently Shift Scope
 
-### 5.1. Chạy nhầm thư mục hoặc quên -p
+### 5.1. Wrong Directory or Forgotten `-p`
 
-Một repo có `name: app-a` nhưng pipeline truyền `-p ci-1042`. Khi người vận hành chạy `docker compose down` mà không lặp lại `-p ci-1042`, Compose có thể nhắm tới **`app-a`**, không phải `ci-1042`.
+A repo has `name: app-a`, yet the pipeline passes `-p ci-1042`. When an operator runs `docker compose down` without repeating `-p ci-1042`, Compose can target **`app-a`** instead of `ci-1042`.
 
-**Biện pháp:** ghi rõ và dùng lại chính xác `-p` trong mọi lệnh `up`, `ps`, `logs`, `stop`, `rm` và `down`; với CI, đặt project name riêng cho từng job khi cần tránh chồng lấn.
+**Measure:** specify and consistently reuse exact `-p` across every `up`, `ps`, `logs`, `stop`, `rm`, and `down` command; in CI, assign a distinct project name per job when overlap must be avoided.
 
-### 5.2. Thiếu file override hoặc đổi thứ tự -f
+### 5.2. Missing Override File or Altered `-f` Order
 
-Ban đầu stack được khởi chạy bằng:
+Initially the stack started with:
 
 ```bash
 docker compose -p ci-app -f compose.yaml -f compose.ci.yaml up -d
 ```
 
-Sau đó nếu dùng:
+Later, if someone runs:
 
 ```bash
 docker compose -p ci-app -f compose.yaml down
 ```
 
-tập service/tài nguyên mà Compose đang xét có thể khác. Một service chỉ có trong `compose.ci.yaml` có thể trở thành **orphan** so với cấu hình hiện tại. `down` không phải “công tắc xóa sạch mọi thứ có cùng tên project” trong mọi cấu hình; kết quả phụ thuộc file/nhóm service đang xét và cách xử lý orphan.
+the service/resource set Compose evaluates may differ. A service defined only in `compose.ci.yaml` can appear as an **orphan** relative to the current configuration. `down` is not a “delete everything sharing this project name” switch across arbitrary configs; results depend on the evaluated files/services and orphan handling.
 
-**Biện pháp:** tái sử dụng cùng bộ `-f` và thứ tự file khi kiểm tra lẫn khi thao tác. Khi cần xử lý orphan, kiểm tra tất cả container theo nhãn project rồi mới cân nhắc `--remove-orphans`.
+**Measure:** reuse the exact `-f` set and file order both when inspecting and when acting. When handling orphans, inspect all containers by project label before considering `--remove-orphans`.
 
-### 5.3. Profile và biến môi trường
+### 5.3. Profiles and Environment Variables
 
-`COMPOSE_PROFILES` hoặc tùy chọn `--profile` có thể thay đổi tập service được kích hoạt. Các biến từ shell, file `.env` và biến `COMPOSE_PROJECT_NAME` có thể thay đổi tên project hoặc nội dung cấu hình hiệu lực. Hãy biết chính xác biến nào đang được dùng tại thời điểm chạy lệnh.
+`COMPOSE_PROFILES` or `--profile` flags can change the active service set. Variables from the shell, `.env` files, and `COMPOSE_PROJECT_NAME` can alter the project name or effective configuration. Know precisely which variables are active when commands execute.
 
-Với project chứa dịch vụ debug/test được bật qua profile, việc chúng vắng mặt trong lần gọi lệnh hiện tại **không tự chứng minh chúng có thể bị xóa an toàn**.
+In projects containing debug/test services enabled via profiles, their absence in the current command invocation **does not automatically prove they are safe to delete**.
 
-### 5.4. Tài nguyên external hoặc tên cố định
+### 5.4. External Resources or Fixed Names
 
-Project name khác nhau không bảo đảm cách ly tuyệt đối nếu cấu hình dùng:
+Different project names do not guarantee complete isolation if the configuration uses:
 
-- `external: true` để cùng truy cập network/volume đã có.
-- `name: shared-data` cho volume/network có tên tường minh.
-- Bind mount cùng thư mục host hoặc cùng cơ sở dữ liệu bên ngoài.
-- `ports` công bố cùng cổng host; các project khác nhau vẫn có thể xung đột cổng.
-- `container_name` đặt cố định; hai project có thể xung đột tên container.
+- `external: true` to share existing networks/volumes.
+- `name: shared-data` for explicitly named volumes/networks.
+- Bind mounts to the same host directory or shared external databases.
+- `ports` publishing the same host port; different projects can still collide on ports.
+- Fixed `container_name`; two projects can collide on container names.
 
-Đặc biệt, các lệnh Compose chỉ tác động đúng phạm vi quản lý của nó; điều này **không thay thế** quản lý dữ liệu trong dịch vụ bên ngoài, backup hoặc secret store.
+In particular, Compose commands only act within Compose's managed scope; this **does not replace** managing data in external services, backups, or secret stores.
 
-### 5.5. Docker context thay đổi
+### 5.5. Changed Docker Context
 
-Một terminal đang dùng Docker Desktop local trong khi terminal khác có `DOCKER_HOST` trỏ tới máy chủ nhóm. Cùng một lệnh và `-p` có thể tác động tới những tài nguyên khác nhau. Trước thao tác dừng/xóa, hãy đối chiếu context/endpoint thực tế, nhất là khi chạy script CI/CD hoặc dùng Docker daemon remote.
+One terminal points to local Docker Desktop while another has `DOCKER_HOST` pointing to a team server. Identical commands and `-p` flags can act on completely different resources. Before stopping/removing, verify the actual context/endpoint, especially in CI/CD scripts or when using remote Docker daemons.
 
-## 6. Hiểu đúng phạm vi tác động của các lệnh dừng và xóa
+## 6. Understanding the Exact Impact Scope of Stop and Remove Commands
 
-| Thao tác | Phạm vi theo project/service | Tài nguyên bị ảnh hưởng | Cảnh báo khi thao tác |
+| Operation | Project/Service Scope | Affected Resources | Operational Warning |
 |---|---|---|---|
-| `docker compose stop [SERVICE...]` | Các service được chọn trong cấu hình project hiện tại; không chỉ định thì nhắm đến các service thuộc phạm vi lệnh. | Dừng tiến trình; giữ container, network, volume và image. | Chọn sai project có thể làm gián đoạn service khác dù chưa xóa dữ liệu. |
-| `docker compose restart [SERVICE...]` | Service được chọn hoặc phạm vi project hiện tại. | Khởi động lại container hiện có; không tạo lại để áp dụng cấu hình mới. | Restart database có thể ngắt kết nối của ứng dụng khác. |
-| `docker compose rm [SERVICE...]` | Container đã dừng của service trong project, có thể chọn lọc. | Xóa container; mặc định giữ network, image và named volume. | `-s` dừng trước khi xóa; `-f` bỏ xác nhận, không có nghĩa tự dừng. |
-| `docker compose down` | Stack theo project và cấu hình Compose của lần chạy. | Dừng/xóa container và network được Compose quản lý; mặc định giữ named volume/image. | Có thể còn orphan; `--remove-orphans` mở rộng phạm vi xóa. |
-| `docker compose down --volumes` | Như `down`, thêm volume trong phạm vi quản lý của Compose. | Có thể xóa named volume khai báo và anonymous volume gắn với container. | Dữ liệu database/kiểm thử có thể mất; không dùng để “dọn cho sạch” nếu chưa kiểm tra. |
+| `docker compose stop [SERVICE...]` | Selected services in current project config; omitting targets services in command scope. | Stops processes; keeps containers, networks, volumes, and images. | Picking the wrong project can disrupt other services even without deleting data. |
+| `docker compose restart [SERVICE...]` | Selected services or current project scope. | Restarts existing containers; does not recreate to apply new config. | Restarting a database can drop connections of other apps. |
+| `docker compose rm [SERVICE...]` | Stopped service containers in project, selectable individually. | Removes containers; keeps networks, images, and named volumes by default. | `-s` stops before removing; `-f` skips confirmation, does not mean auto-stop. |
+| `docker compose down` | Stack per project and Compose configuration of that run. | Stops/removes Compose-managed containers and networks; keeps named volumes/images by default. | Orphans may remain; `--remove-orphans` widens removal scope. |
+| `docker compose down --volumes` | Same as `down`, plus volumes within Compose management scope. | Can delete declared named volumes and container-attached anonymous volumes. | Database/test data may be lost; do not use merely to “clean up” without checking first. |
 
-Lưu ý `docker compose rm -v` chỉ dọn **anonymous volume gắn với container được rm**, không mặc định xóa named volume của dự án. Với `down --volumes`, Compose không xóa volume `external: true`. Dữ liệu nằm trong writable layer của container bị xóa vẫn có thể mất ngay cả khi không dùng cờ xóa volume.
+Note that `docker compose rm -v` only cleans **anonymous volumes attached to the `rm`'d containers**, not project named volumes by default. With `down --volumes`, Compose does not delete `external: true` volumes. Data inside removed containers' writable layers can still be lost even without volume flags.
 
-### Kiểm tra trước khi thêm --remove-orphans
+### Check Before Adding `--remove-orphans`
 
-Orphan container là container mang nhãn project đang xét nhưng có nhãn service không còn trong tập service Compose của lệnh hiện tại. Orphan có thể do đổi tên/xóa service, thiếu file `-f` hoặc thay đổi profile. Vì vậy:
+An orphan container carries the target project label yet has a service label no longer present in the current command's Compose service set. Orphans can result from renaming/deleting services, omitting `-f` files, or changing profiles. Therefore:
 
-1. Liệt kê `docker ps -a --filter "label=com.docker.compose.project=..."` và so sánh nhãn service.
-2. Xác minh container cũ không chạy worker/job quan trọng hoặc gắn tài nguyên dữ liệu cần giữ.
-3. Chỉ khi chắc chắn mới dùng `docker compose ... --remove-orphans`.
+1. List `docker ps -a --filter "label=com.docker.compose.project=..."` and compare service labels.
+2. Verify old containers are not running important workers/jobs or holding data resources that must remain.
+3. Only once certain, run `docker compose ... --remove-orphans`.
 
-**Không mặc định dùng `down --remove-orphans --volumes` ở môi trường chia sẻ.** Đây là tổ hợp có khả năng xóa rộng, cần kiểm tra cả orphan và volume trước.
+**Do not use `down --remove-orphans --volumes` by default in shared environments.** This combination has broad deletion power, requiring inspection of both orphans and volumes beforehand.
 
-## 7. Checklist trước thao tác dừng hoặc xóa
+## 7. Pre-Stop / Pre-Remove Checklist
 
-Áp dụng tuần tự cho cả chạy tay và script tự động:
+Apply sequentially for both manual runs and automated scripts:
 
-| Bước | Kiểm tra | Câu hỏi cần trả lời |
+| Step | Check | Question to Answer |
 |---|---|---|
-| 1. Engine | `docker context show`, endpoint do CLI/script đặt | Mình đang kết nối đúng máy/daemon chưa? |
-| 2. Project | `docker compose ls --all` và `-p`/`COMPOSE_PROJECT_NAME`/`name:` | Project hiệu lực có đúng tên đã dùng lúc `up` không? |
-| 3. File và profile | Cùng bộ `-f`, thứ tự, `--profile`/`COMPOSE_PROFILES` | Cấu hình này có thiếu service hoặc override so với lúc chạy không? |
-| 4. Service | `docker compose ... config --services` | Tôi muốn dừng/xóa một service hay tất cả service trong cấu hình? |
-| 5. Container thực tế | `docker compose ... ps --all`, `docker ps -a` theo nhãn project | Có container lạ, đã dừng, đang chạy hoặc orphan không? |
-| 6. Network/volume | `docker network ls`, `docker volume ls`, inspect mount | Có tài nguyên external, bind mount, named volume hoặc dữ liệu dùng chung không? |
-| 7. Lệnh cuối | `stop`/`rm`/`down` và các cờ `-s`, `-f`, `--remove-orphans`, `--volumes` | Chính xác tài nguyên nào sẽ bị dừng hoặc xóa? |
+| 1. Engine | `docker context show`, endpoint set by CLI/script | Am I connected to the right machine/daemon? |
+| 2. Project | `docker compose ls --all` and `-p`/`COMPOSE_PROJECT_NAME`/`name:` | Does the effective project match the name used during `up`? |
+| 3. Files & profiles | Same `-f` set, order, `--profile`/`COMPOSE_PROFILES` | Does this config miss services or overrides compared to startup? |
+| 4. Services | `docker compose ... config --services` | Do I intend to stop/remove one service or all services in config? |
+| 5. Actual containers | `docker compose ... ps --all`, `docker ps -a` by project label | Are there unexpected, stopped, running, or orphan containers? |
+| 6. Networks/volumes | `docker network ls`, `docker volume ls`, inspect mounts | Are there external resources, bind mounts, named volumes, or shared data? |
+| 7. Final command | `stop`/`rm`/`down` and flags `-s`, `-f`, `--remove-orphans`, `--volumes` | Exactly which resources will be stopped or deleted? |
 
-Sau khi thao tác, **đọc lại trạng thái** bằng các lệnh `ps --all` và bộ lọc nhãn project thay vì chỉ dựa vào exit code. Với hệ thống có healthcheck, kiểm tra cả trạng thái `healthy` và luồng nghiệp vụ sau khi khởi động lại; healthcheck không thay thế cơ chế retry khi service phụ thuộc bị gián đoạn.
+After acting, **re-read state** using `ps --all` and project-label filters instead of trusting exit codes alone. For systems with healthchecks, verify both `healthy` status and business flows after restarts; healthchecks do not replace retry logic when dependent services are interrupted.
 
-## 8. Áp dụng trong CI và kiểm thử tích hợp
+## 8. Application in CI and Integration Testing
 
-Một pipeline có thể chạy nhiều build song song trên cùng Docker Engine. Nếu dùng chung project name, job mới có thể làm thay đổi container của job trước; bước cleanup của một job có thể dừng môi trường của job khác. Do đó, mỗi job nên có **định danh project riêng**, đủ ổn định để dùng lại trong cả chuỗi khởi động, test và cleanup.
+A pipeline may run multiple builds concurrently on the same Docker Engine. Sharing a project name lets new jobs alter an earlier job's containers, and one job's cleanup step can tear down another job's environment. Hence every job should receive a **unique project identifier**, stable enough to reuse across startup, testing, and cleanup.
 
-Ví dụ với một job cụ thể đặt tên `ci-1042`:
+Example for a specific job named `ci-1042`:
 
 ```bash
 docker compose -p ci-1042 -f compose.yaml config --quiet
 docker compose -p ci-1042 -f compose.yaml up -d
 docker compose -p ci-1042 -f compose.yaml ps --all
-# Chạy integration test và kiểm tra service/healthcheck ở đây.
+# Run integration tests and verify services/healthchecks here.
 docker compose -p ci-1042 -f compose.yaml down
 ```
 
-Trong pipeline thực tế, bước `down` cần chạy cả khi test thất bại (ví dụ cleanup/finally của hệ thống CI). Với dữ liệu test dùng named volume, cân nhắc xóa volume có chủ đích sau khi chắc chắn job không cần nữa; không xóa nhầm volume bên ngoài. Nếu pipeline dùng secret, file `.env` hoặc credential, tránh in cấu hình đã nội suy vào log công khai.
+In real pipelines, the `down` step must run even when tests fail (e.g., CI cleanup/`finally` step). For test data using named volumes, consider removing volumes deliberately once certain the job no longer needs them; avoid deleting external volumes accidentally. If the pipeline uses secrets, `.env` files, or credentials, avoid printing interpolated configuration into public logs.
 
-## 9. Tình huống lỗi và cách suy luận
+## 9. Failure Scenarios and Reasoning
 
-### “docker compose ps không thấy container, nhưng docker ps vẫn thấy”
+### “`docker compose ps` shows no containers, yet `docker ps` shows them”
 
-Kiểm tra: đang dùng sai `-p`, sai Docker context, sai bộ file `-f` hoặc container là orphan so với cấu hình hiện tại? Lọc `docker ps -a` theo nhãn project của container thực tế và so sánh với tên project hiệu lực.
+Check: wrong `-p`, wrong Docker context, wrong `-f` file set, or are containers orphans relative to the current configuration? Filter `docker ps -a` by the actual container's project label and compare with the effective project name.
 
-### “Chạy down xong vẫn còn container”
+### “Containers remain after running `down`”
 
-Có thể container thuộc project khác, service đã bị xóa khỏi cấu hình (orphan) hoặc container không do Compose tạo. **Không dùng `docker system prune` như phản xạ đầu tiên**; thao tác này có phạm vi rộng hơn project và có thể ảnh hưởng tài nguyên khác. Xác định nhãn và quyền sở hữu trước.
+Those containers may belong to another project, represent services removed from config (orphans), or were not created by Compose. **Do not run `docker system prune` as a knee-jerk reaction**; its scope goes far beyond one project and can wipe unrelated resources. Check labels and ownership first.
 
-### “Chuyển thư mục rồi chạy up, dữ liệu database như bị mất”
+### “Switched directory and ran `up`, database data looks lost”
 
-Project name mặc định hoặc cấu hình volume có thể đã đổi, dẫn tới một named volume khác. Xem `docker volume ls`, nhãn và tên project. Đừng vội chạy `down --volumes` vì có thể làm mất dữ liệu đang còn nguyên trên volume cũ.
+The default project name or volume config may have changed, creating a different named volume. Inspect `docker volume ls`, labels, and project names. Do not rush to run `down --volumes`, as it could destroy data still intact on the old volume.
 
-### “Hai project riêng nhưng vẫn xung đột”
+### “Two separate projects still collide”
 
-Kiểm tra các cổng host được publish, `container_name` cố định, đường dẫn bind mount và tài nguyên `external`. Tách project name giúp cô lập tài nguyên Compose mặc định, không tự tạo hai Docker Engine hay hai host độc lập.
+Check published host ports, fixed `container_name`, bind-mount paths, and `external` resources. Separating project names isolates default Compose resources, not creating two separate Docker Engines or two independent hosts.
 
-### “Muốn dừng một service nhưng giữ database chạy”
+### “Want to stop one service while keeping the database running”
 
-Xác minh service name bằng `config --services`, xem `ps --all`, rồi dùng `docker compose -p <project> stop web` với tên project thực tế. Đây là thao tác hẹp hơn `down`. Khi database/queue có dependency, ứng dụng vẫn cần xử lý reconnect nếu bạn dừng thành phần mà nó phụ thuộc.
+Verify the service name via `config --services`, inspect `ps --all`, then run `docker compose -p <project> stop web` with the real project name. This is narrower than `down`. When databases/queues have dependents, applications still need reconnect handling if you stop a component they depend on.
 
-## 10. Bài thực hành tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1 — Phạm vi project:** Với file `compose.yaml` có `name: scope-default`, giải thích vì sao `docker compose -p lab-a up -d` và `docker compose -p lab-b up -d` tạo hai project. Dùng lệnh nào để xác nhận hai nhóm container theo nhãn?
+**Exercise 1 — Project scope:** Given `compose.yaml` with `name: scope-default`, explain why `docker compose -p lab-a up -d` and `docker compose -p lab-b up -d` create two projects. Which command verifies both container groups by label?
 
-**Bài 2 — Dừng có chọn lọc:** Từ ví dụ `lab-a`/`lab-b`, chỉ dừng service `web` của `lab-a`. Xác nhận các container khác vẫn chạy và trả lời vì sao `docker compose down` không phù hợp cho mục tiêu này.
+**Exercise 2 — Selective stop:** Using the `lab-a`/`lab-b` example, stop only `web` in `lab-a`. Confirm other containers keep running and explain why `docker compose down` is unsuitable for this goal.
 
-**Bài 3 — Sai tên project:** Một người khởi động với `-p ci-1042` rồi chạy `docker compose down` không có `-p`. Nêu hai hậu quả có thể xảy ra: không dọn được môi trường dự định và có thể đụng tới một project khác nếu cấu hình chọn tên khác.
+**Exercise 3 — Wrong project name:** Someone starts with `-p ci-1042` and then runs `docker compose down` without `-p`. State two possible consequences: failing to clean up the intended environment and potentially hitting a different project if config selects another name.
 
-**Bài 4 — Orphan:** Ban đầu chạy `compose.yaml + compose.debug.yaml`, sau đó chỉ dùng `compose.yaml`. Nếu thấy orphan `debug-ui`, cần kiểm tra gì trước khi chạy `--remove-orphans`? **Gợi ý:** bộ file đang dùng, profile, nhãn project/service và nhu cầu tiếp tục dùng service debug.
+**Exercise 4 — Orphans:** Initially ran `compose.yaml + compose.debug.yaml`, then ran only `compose.yaml`. Seeing orphan `debug-ui`, what should you check before passing `--remove-orphans`? **Hint:** active file set, profiles, project/service labels, and whether the debug service is still needed.
 
-**Bài 5 — Giữ dữ liệu:** Vì sao `docker compose -p lab-a down` rồi `up -d` vẫn đọc được Redis key từ `cache_data`? Nếu đổi thành `-p lab-c`, vì sao key có thể không xuất hiện dù volume `lab-a` còn tồn tại?
+**Exercise 5 — Preserving data:** Why does `docker compose -p lab-a down` followed by `up -d` still read Redis keys from `cache_data`? If switched to `-p lab-c`, why might keys not appear even though the `lab-a` volume still exists?
 
-**Bài 6 — Quyết định trước khi xóa:** Một pipeline báo lỗi vì container cũ giữ cổng host. Hãy trình bày các bước xác định Docker context, project name, nhãn container, file/profile và mount trước khi quyết định dùng `rm`, `down` hay `--remove-orphans`.
+**Exercise 6 — Decision before deletion:** A pipeline fails because an old container occupies a host port. Outline the steps to verify Docker context, project name, container labels, files/profiles, and mounts before choosing `rm`, `down`, or `--remove-orphans`.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Phạm vi thao tác Compose = Engine/context + project name + file/profile + service mục tiêu + tùy chọn tài nguyên.**
-- **Lặp lại `-p` và `-f` khi kiểm tra lẫn thao tác.** Tên thư mục hay tên container hiển thị không đủ để suy ra chính xác phạm vi.
-- **Dựa vào nhãn `com.docker.compose.project` và `com.docker.compose.service`** để tìm container thực tế, kể cả container đã dừng hoặc orphan.
-- **`stop` giữ container; `rm` xóa container service đã dừng; `down` xóa container/network của stack.** `--remove-orphans` và `--volumes` mở rộng phạm vi xóa.
-- **Network, volume, bind mount và secret có vòng đời riêng.** Kiểm tra dữ liệu và tài nguyên external/dùng chung trước khi dừng hoặc xóa để giữ môi trường phát triển và kiểm thử tích hợp tái tạo được.
+- **Compose operation scope = Engine/context + project name + files/profiles + target services + resource flags.**
+- **Repeat `-p` and `-f` both when checking and when acting.** Folder names or displayed container names alone are insufficient to deduce exact scope.
+- **Rely on `com.docker.compose.project` and `com.docker.compose.service` labels** to find real containers, including stopped or orphan ones.
+- **`stop` keeps containers; `rm` removes stopped service containers; `down` removes stack containers/networks.** `--remove-orphans` and `--volumes` widen deletion scope.
+- **Networks, volumes, bind mounts, and secrets have independent lifecycles.** Verify data and external/shared resources before stopping or removing to keep development and integration-testing environments reproducible.

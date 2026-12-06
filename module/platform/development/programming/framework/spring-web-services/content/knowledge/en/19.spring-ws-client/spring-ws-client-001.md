@@ -1,78 +1,78 @@
-# WebServiceTemplate và vòng đời một lời gọi SOAP đồng bộ
+# WebServiceTemplate and the Lifecycle of a Synchronous SOAP Call
 
-## 1. Tình huống tích hợp: ứng dụng Java gọi hệ thống SOAP của đối tác
+## 1. Integration scenario: a Java application calling a partner SOAP system
 
-Giả sử một ứng dụng quản lý kho viết bằng Spring Boot phải tra cứu trạng thái đơn hàng từ hệ thống ERP của đối tác. ERP chỉ công bố **SOAP/WSDL**, không có REST API. Bên đối tác cung cấp:
+Suppose an inventory management application written in Spring Boot must look up order status from a partner's ERP system. The ERP only exposes **SOAP/WSDL**, with no REST API. The partner provides:
 
-- WSDL mô tả operation `GetOrder` và binding SOAP 1.1 qua HTTPS.
-- XSD mô tả `GetOrderRequest`, `GetOrderResponse` và một số loại lỗi nghiệp vụ.
-- Địa chỉ service, yêu cầu `SOAPAction`, timeout và chính sách bảo mật.
-- Có thể yêu cầu xác thực mTLS, WS-Security UsernameToken hoặc XML Signature.
+- A WSDL describing the `GetOrder` operation and SOAP 1.1 binding over HTTPS.
+- An XSD describing `GetOrderRequest`, `GetOrderResponse`, and several business error types.
+- The service address, `SOAPAction` requirement, timeouts, and security policy.
+- Possibly mTLS authentication, WS-Security UsernameToken, or XML Signature requirements.
 
-Ứng dụng cần tạo một SOAP request hợp lệ, gửi đi, chờ response, chuyển XML thành Java object rồi trả kết quả cho application service. Một cách tiếp cận là tự nối XML và gọi HTTP client; nhưng cách đó dễ sai namespace, SOAP Envelope, HTTP headers, Fault, certificate và xử lý XML.
+The application needs to create a valid SOAP request, send it, wait for the response, convert the XML into a Java object, and return the result to the application service. One approach is concatenating XML manually and calling an HTTP client; however, that approach easily breaks namespaces, SOAP Envelopes, HTTP headers, Faults, certificates, and XML handling.
 
-**`WebServiceTemplate`** của **Spring Web Services (Spring-WS)** giải quyết phần lớn vòng đời đó. Nó là API client đồng bộ điều phối **message factory, marshaller, transport, callback, interceptor, response extraction và SOAP Fault handling**.
+**`WebServiceTemplate`** in **Spring Web Services (Spring-WS)** handles most of that lifecycle. It is the synchronous client API that orchestrates **message factory, marshaller, transport, callback, interceptor, response extraction, and SOAP Fault handling**.
 
-Ví dụ một lời gọi ở tầng ứng dụng có thể trông như:
+For example, a call at the application layer might look like:
 
 ```java
 OrderSnapshot order = orderGateway.getOrder("ORD-1001");
 ```
 
-Phía sau `orderGateway`, SOAP client dùng generated JAXB request/response theo hợp đồng, chứ domain service không cần tự tạo `<soap:Envelope>`.
+Behind `orderGateway`, the SOAP client uses contract-generated JAXB request/response classes, so the domain service does not need to build `<soap:Envelope>` manually.
 
-Trong module **SPRING_WEB_SERVICES**, bài thuộc chương **Máy khách Spring-WS**. Trọng tâm là **`WebServiceTemplate và vòng đời một lời gọi SOAP đồng bộ`**, liên hệ trực tiếp với thiết kế XSD/WSDL theo hướng contract-first, ánh xạ JAXB, endpoint phía server, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích để tích hợp doanh nghiệp ổn định.
+In the **SPRING_WEB_SERVICES** module, this lesson belongs to the **Spring-WS Client** chapter. Its focus is **`WebServiceTemplate` and the lifecycle of a synchronous SOAP call**, connecting directly to contract-first XSD/WSDL design, JAXB mapping, server-side endpoints, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing for reliable enterprise integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích một lời gọi `marshalSendAndReceive(...)` từ lúc tạo request đến khi đọc response hoặc lỗi.
-2. Cấu hình `WebServiceTemplate` cùng JAXB marshaller, `SaajSoapMessageFactory`, URI và HTTP message sender.
-3. Phân biệt callback, `ClientInterceptor`, transport, marshaller/unmarshaller và fault resolver.
-4. Cấu hình SOAPAction/namespace/SOAP version đúng WSDL, không ghép XML tùy tiện.
-5. Xử lý SOAP Fault, lỗi HTTP/TLS, timeout và vấn đề retry/idempotency một cách tường minh.
-6. Kiểm thử client bằng `MockWebServiceServer` và bổ sung kiểm thử HTTP/WS-Security thực tế.
+1. Trace a `marshalSendAndReceive(...)` call from request creation to reading the response or error.
+2. Configure `WebServiceTemplate` with a JAXB marshaller, `SaajSoapMessageFactory`, URI, and HTTP message sender.
+3. Distinguish between callbacks, `ClientInterceptor`, transport, marshaller/unmarshaller, and fault resolver.
+4. Configure SOAPAction/namespace/SOAP version to match the WSDL without ad-hoc XML concatenation.
+5. Handle SOAP Faults, HTTP/TLS errors, timeouts, and retry/idempotency explicitly.
+6. Test the client using `MockWebServiceServer` and supplement with real HTTP/WS-Security tests.
 
-## 2. `WebServiceTemplate` là gì và không phải là gì?
+## 2. What `WebServiceTemplate` is and is not
 
-`org.springframework.ws.client.core.WebServiceTemplate` là thành phần client phía **Spring-WS**. Nó hỗ trợ nhiều kiểu gọi SOAP, phổ biến nhất:
+`org.springframework.ws.client.core.WebServiceTemplate` is the client-side component of **Spring-WS**. It supports several SOAP invocation styles, most commonly:
 
-- Gửi object Java bằng JAXB/OXM rồi nhận lại object Java với `marshalSendAndReceive(...)`.
-- Gửi XML payload dưới dạng `Source` và nhận kết quả vào `Result` khi cần kiểm soát XML trực tiếp.
-- Dùng callback và response extractor để can thiệp ở mức SOAP message.
+- Sending a Java object using JAXB/OXM and receiving a Java object back with `marshalSendAndReceive(...)`.
+- Sending an XML payload as a `Source` and receiving the result into a `Result` when direct XML control is needed.
+- Using callbacks and response extractors to intervene at the SOAP message level.
 
-Nó xử lý **một lần trao đổi thông điệp đồng bộ trên thread gọi**, không tự trở thành một client bất đồng bộ hoặc reactive chỉ vì ứng dụng dùng Spring Boot.
+It executes **a single synchronous message exchange on the calling thread**; it does not automatically become an asynchronous or reactive client just because the application uses Spring Boot.
 
-| Thành phần | Trách nhiệm | Không nên giao nhầm |
+| Component | Responsibility | Should not be misused for |
 |---|---|---|
-| `WebServiceTemplate` | Điều phối request–response SOAP từ client | Không tự định nghĩa hợp đồng XSD/WSDL |
-| `WebServiceMessageFactory` | Tạo và đọc thông điệp SOAP | Không thực thi nghiệp vụ, không tự kiểm tra quyền |
-| `SaajSoapMessageFactory` | Implementation message factory dùng SAAJ | Không phải JAXB marshaller |
-| `Jaxb2Marshaller` | Java object ↔ XML payload bằng JAXB | Không tự tạo HTTP connection hay xác thực mTLS |
-| `WebServiceMessageSender` | Kết nối/gửi/nhận thông điệp qua transport | Không đổi payload sang domain object |
-| `WebServiceMessageCallback` | Chỉnh request message trước khi gửi | Không phải callback chạy nền sau response |
-| `ClientInterceptor` | Logic xuyên suốt trước/sau lời gọi và khi có Fault | Không thay thế việc validate nghiệp vụ |
-| `FaultMessageResolver` | Diễn giải SOAP Fault phía client | Không xử lý mọi lỗi TCP/DNS/TLS |
-| Mapper/domain gateway | Chuyển generated SOAP DTO ↔ model ứng dụng | Không phụ thuộc vào prefix SOAP Envelope |
+| `WebServiceTemplate` | Orchestrates client-side SOAP request–response | Does not define the XSD/WSDL contract itself |
+| `WebServiceMessageFactory` | Creates and reads SOAP messages | Does not execute business logic or perform authorization checks |
+| `SaajSoapMessageFactory` | Message factory implementation using SAAJ | Not a JAXB marshaller |
+| `Jaxb2Marshaller` | Java object ↔ XML payload via JAXB | Does not create HTTP connections or perform mTLS authentication |
+| `WebServiceMessageSender` | Connects/sends/receives messages over transport | Does not convert payload to domain objects |
+| `WebServiceMessageCallback` | Modifies the request message before sending | Not a background callback running after the response |
+| `ClientInterceptor` | Cross-cutting logic before/after the call and on Fault | Does not replace business validation |
+| `FaultMessageResolver` | Interprets SOAP Faults on the client side | Does not handle all TCP/DNS/TLS errors |
+| Mapper/domain gateway | Converts generated SOAP DTO ↔ application model | Should not depend on SOAP Envelope prefixes |
 
-Một `WebServiceTemplate` **không tự sinh các Java classes từ WSDL**. Đối với thiết kế contract-first, nhóm có thể dùng XJC/JAXB generate classes từ XSD, hoặc dùng `Source` khi không cần JAXB. Thông tin SOAP version, endpoint và action phải xuất phát từ **WSDL binding và policy của đối tác**.
+A `WebServiceTemplate` **does not generate Java classes from WSDL by itself**. For contract-first design, teams can use XJC/JAXB to generate classes from XSD, or use `Source` when JAXB is unnecessary. SOAP version, endpoint, and action details must come from the **partner's WSDL binding and policy**.
 
-### 2.1. Vì sao gọi là “Template”?
+### 2.1. Why is it called a “Template”?
 
-Theo kiểu thiết kế *template*, thư viện sở hữu trình tự chung:
+Following the *template* design pattern, the library owns the overall sequence:
 
-1. Chuẩn bị message.
-2. Điền payload và thông tin giao thức.
-3. Cho interceptor xử lý.
-4. Mở/ sử dụng connection để gửi.
-5. Nhận response.
-6. Phân loại response, Fault hoặc lỗi.
-7. Đọc nội dung và giải phóng tài nguyên kết nối.
+1. Prepare the message.
+2. Populate the payload and protocol details.
+3. Let interceptors process it.
+4. Open/use the connection to send.
+5. Receive the response.
+6. Classify the response, Fault, or error.
+7. Read the content and release connection resources.
 
-Ứng dụng chỉ cần cung cấp phần thay đổi theo use case, ví dụ JAXB object, URI, callback hoặc response extractor.
+The application only supplies the parts that vary by use case, such as the JAXB object, URI, callback, or response extractor.
 
-## 3. Hợp đồng mẫu: tra cứu đơn hàng qua SOAP 1.1
+## 3. Sample contract: querying an order over SOAP 1.1
 
-Trước khi viết client, cần biết **chính xác XML payload** mà đối tác chấp nhận. Giả sử một XSD đã được review:
+Before writing the client, you need to know the **exact XML payload** the partner accepts. Suppose an XSD has been reviewed:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -101,7 +101,7 @@ Trước khi viết client, cần biết **chính xác XML payload** mà đối 
 </xs:schema>
 ```
 
-SOAP request minh họa:
+Illustrative SOAP request:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -130,12 +130,12 @@ SOAP response:
 </soap:Envelope>
 ```
 
-Với request–response thông thường, **SOAP Body chỉ chứa phần tử nghiệp vụ đã được công bố** hoặc một Fault khi có lỗi. Application không cần ghép Envelope thủ công nếu dùng `Jaxb2Marshaller` và `WebServiceTemplate`.
+For normal request–response exchanges, **the SOAP Body contains only the published business element** or a Fault on error. The application does not need to assemble the Envelope manually when using `Jaxb2Marshaller` and `WebServiceTemplate`.
 
-### 3.1. Một phần WSDL binding liên quan trực tiếp đến client
+### 3.1. Part of the WSDL binding directly relevant to the client
 
 ```xml
-<!-- Đoạn trích minh họa, không phải WSDL hoàn chỉnh. -->
+<!-- Illustrative snippet, not a complete WSDL. -->
 <wsdl:binding name="OrdersSoap11Binding" type="tns:OrdersPortType">
   <soap:binding style="document"
                 transport="http://schemas.xmlsoap.org/soap/http"/>
@@ -147,13 +147,13 @@ Với request–response thông thường, **SOAP Body chỉ chứa phần tử 
 </wsdl:binding>
 ```
 
-Đoạn này giả định `wsdl` là `http://schemas.xmlsoap.org/wsdl/`, `soap` là `http://schemas.xmlsoap.org/wsdl/soap/` và `tns` là namespace của WSDL. Nó cho biết **operation là document/literal SOAP 1.1** và có action `urn:example:orders:GetOrder`. Đây là **URI minh họa**: client thực tế phải dùng action được công bố.
+This snippet assumes `wsdl` is `http://schemas.xmlsoap.org/wsdl/`, `soap` is `http://schemas.xmlsoap.org/wsdl/soap/`, and `tns` is the WSDL namespace. It indicates that **the operation is document/literal SOAP 1.1** with action `urn:example:orders:GetOrder`. This is an **illustrative URI**: a real client must use the published action.
 
-**Hợp đồng cần đọc đủ cả hai phần:** XSD quyết định QName/data type của Body, WSDL binding quyết định giao thức, SOAP action, endpoint và các Fault. Chỉ nhìn generated Java getter không đủ để cấu hình một client tương thích.
+**You must read both parts of the contract:** XSD determines the Body QName/data types, while the WSDL binding determines the protocol, SOAP action, endpoint, and Faults. Looking only at generated Java getters is not enough to configure a compatible client.
 
-## 4. Vòng đời đầy đủ của một lần `marshalSendAndReceive`
+## 4. Full lifecycle of a `marshalSendAndReceive` call
 
-Giả sử application gọi:
+Suppose the application calls:
 
 ```java
 Object result = webServiceTemplate.marshalSendAndReceive(
@@ -161,7 +161,7 @@ Object result = webServiceTemplate.marshalSendAndReceive(
         new SoapActionCallback("urn:example:orders:GetOrder"));
 ```
 
-Ở mức khái niệm, Spring-WS thực hiện các bước:
+Conceptually, Spring-WS performs the following steps:
 
 ```mermaid
 sequenceDiagram
@@ -175,60 +175,60 @@ sequenceDiagram
     A->>T: marshalSendAndReceive(request)
     T->>M: createWebServiceMessage()
     M-->>T: SOAP request message
-    T->>J: marshal request thành payload
+    T->>J: marshal request into payload
     J-->>T: XML Body payload
     T->>T: WebServiceMessageCallback (SOAPAction/Header)
     T->>I: handleRequest(messageContext)
-    I-->>T: tiếp tục hoặc chặn theo policy
-    T->>H: send request tới URI
+    I-->>T: continue or block per policy
+    T->>H: send request to URI
     H->>S: HTTP/TLS + SOAP Envelope
     S-->>H: SOAP response / Fault / transport error
     H-->>T: response bytes
-    T->>M: đọc response thành SOAP message
-    alt SOAP response thành công
+    T->>M: read response into SOAP message
+    alt Successful SOAP response
         T->>I: handleResponse(...)
-        T->>J: unmarshal payload response
+        T->>J: unmarshal response payload
         J-->>T: JAXB response object
-        T-->>A: object Java
+        T-->>A: Java object
     else SOAP Fault
         T->>I: handleFault(...)
         T-->>A: fault resolver / exception
-    else Lỗi transport
+    else Transport error
         T-->>A: transport/IO exception
     end
 ```
 
-Đây là **sơ đồ trách nhiệm**, không ràng buộc từng lệnh nội bộ của mọi phiên bản Spring-WS. Connection có thể được chuẩn bị ở giai đoạn sớm hơn việc marshal, response/fault/error có nhánh riêng và interceptor có hook kết thúc. Khi debug phải dựa trên version framework đang sử dụng.
+This is a **responsibility diagram**, not a strict prescription of every internal call across all Spring-WS versions. The connection may be prepared earlier than marshalling, response/fault/error have distinct branches, and interceptors have completion hooks. When debugging, rely on the exact framework version in use.
 
-### 4.1. Bước 1 — Chọn URI đích
+### 4.1. Step 1 — Select the target URI
 
-`WebServiceTemplate` có thể dùng:
+`WebServiceTemplate` can use:
 
-- `setDefaultUri("https://partner.example.org/soap")` để cung cấp địa chỉ mặc định.
-- Overload có tham số URI như `marshalSendAndReceive(String uri, Object request, WebServiceMessageCallback callback)` để chọn đích cụ thể cho lời gọi.
+- `setDefaultUri("https://partner.example.org/soap")` to provide a default address.
+- A URI-parameterized overload such as `marshalSendAndReceive(String uri, Object request, WebServiceMessageCallback callback)` to select a specific target for that call.
 
-`defaultUri` là **địa chỉ gửi**, không thay thế `targetNamespace` của XSD. URI ở cấu hình HTTP và namespace URI trong XML có thể rất khác nhau.
+`defaultUri` is the **destination address**, not a replacement for the XSD `targetNamespace`. The HTTP configuration URI and the XML namespace URI can be completely different.
 
-Không dùng URI do client cuối trực tiếp cung cấp để gọi tùy ý; điều đó có thể tạo rủi ro **SSRF**. Nếu cần nhiều partner, quản lý danh sách endpoint được cho phép theo cấu hình và identity đã xác minh.
+Do not use a URI supplied directly by an end client to make arbitrary calls; doing so creates an **SSRF** risk. If multiple partners are needed, manage an allowlist of endpoints via configuration and verified identity.
 
-### 4.2. Bước 2 — Tạo SOAP request message
+### 4.2. Step 2 — Create the SOAP request message
 
-`WebServiceTemplate` sử dụng `WebServiceMessageFactory` (ví dụ `SaajSoapMessageFactory`) để có một message rỗng phù hợp SOAP 1.1/1.2. Message factory quyết định cấu trúc Envelope/Header/Body và hỗ trợ các thao tác cấp SOAP.
+`WebServiceTemplate` uses a `WebServiceMessageFactory` (for example `SaajSoapMessageFactory`) to obtain an empty message matching SOAP 1.1/1.2. The message factory determines the Envelope/Header/Body structure and supports SOAP-level operations.
 
-Không nên đưa `<soap:Envelope>` vào JAXB request DTO: JAXB sẽ marshal DTO như **payload**, còn message factory bao nó trong Body.
+Do not put `<soap:Envelope>` into a JAXB request DTO: JAXB marshals the DTO as the **payload**, while the message factory wraps it inside the Body.
 
-### 4.3. Bước 3 — Marshal request Java sang XML payload
+### 4.3. Step 3 — Marshal the Java request to XML payload
 
-`Jaxb2Marshaller` chuyển `GetOrderRequest` thành XML đúng QName, namespace và element structure mà generated JAXB binding thể hiện.
+`Jaxb2Marshaller` converts `GetOrderRequest` into XML with the exact QName, namespace, and element structure represented by the generated JAXB binding.
 
-Ví dụ:
+For example:
 
 ```java
 GetOrderRequest request = new GetOrderRequest();
 request.setOrderId("ORD-1001");
 ```
 
-Chỉ khi JAXB class/binding phù hợp, XML mới có dạng:
+Only when the JAXB class/binding matches will the XML look like:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -236,31 +236,31 @@ Chỉ khi JAXB class/binding phù hợp, XML mới có dạng:
 </ord:GetOrderRequest>
 ```
 
-Việc marshal thành công **không đảm bảo XSD facets đã được kiểm tra**, trừ khi schema validation đã được cấu hình/áp dụng. Khi integration với bên ngoài, nên validate theo hợp đồng hoặc thực hiện validation phù hợp ở boundary.
+Successful marshalling **does not guarantee that XSD facets have been checked**, unless schema validation has been configured/applied. When integrating with external parties, validate against the contract or perform appropriate validation at the boundary.
 
-### 4.4. Bước 4 — Chạy request callback
+### 4.4. Step 4 — Execute the request callback
 
-`WebServiceMessageCallback` cho phép sửa message **trước khi gửi**: đặt SOAPAction, tạo một SOAP Header theo hợp đồng hoặc gắn correlation ID. Callback không tự gửi HTTP.
+`WebServiceMessageCallback` lets you modify the message **before sending**: set the SOAPAction, create a contract-defined SOAP Header, or attach a correlation ID. The callback does not send HTTP itself.
 
-Một số tác vụ request callback thường gặp:
+Common request callback tasks include:
 
-- `new SoapActionCallback("...")`: đặt action theo cơ chế của Spring-WS.
-- Viết SOAP Header như `CorrelationId` hoặc WS-Addressing metadata.
-- Gắn thông tin request-local cần cho chính message hiện tại.
+- `new SoapActionCallback("...")`: sets the action using Spring-WS's mechanism.
+- Writing SOAP Headers such as `CorrelationId` or WS-Addressing metadata.
+- Attaching request-local information needed for the current message.
 
-Nếu message có XML Signature, thứ tự **marshal → thêm Header → ký → gửi** phải phù hợp security policy. Không thay đổi nội dung đã ký sau bước ký.
+If the message uses XML Signature, the order **marshal → add Header → sign → send** must match the security policy. Do not alter signed content after the signing step.
 
-### 4.5. Bước 5 — Các `ClientInterceptor` xử lý request
+### 4.5. Step 5 — `ClientInterceptor`s process the request
 
-Các interceptor có thể thêm logging an toàn, metrics, policy hoặc WS-Security xử lý outbound. Thứ tự đăng ký quan trọng, đặc biệt khi một interceptor biến đổi payload còn một interceptor ký XML.
+Interceptors can add safe logging, metrics, policy checks, or outbound WS-Security processing. Registration order matters, especially when one interceptor transforms the payload and another signs the XML.
 
-Không coi một interceptor chỉ là đối tượng "được gọi trước API". Nó có thể có các hook cho response, SOAP Fault và cleanup; trong đường đi bình thường client-side interceptor được áp dụng theo quy tắc chain của Spring-WS.
+Do not treat an interceptor merely as something "called before the API". It can have hooks for response, SOAP Fault, and cleanup; on the normal path, client-side interceptors are applied according to Spring-WS's chain rules.
 
-### 4.6. Bước 6 — Transport gửi HTTP/TLS
+### 4.6. Step 6 — Transport sends over HTTP/TLS
 
-`WebServiceMessageSender` quản lý kết nối tới server. Với SOAP over HTTP, sender quyết định cách xử lý HTTP connection, timeout và TLS tùy implementation. `WebServiceTemplate` không phải một HTTP connection pool.
+`WebServiceMessageSender` manages the connection to the server. For SOAP over HTTP, the sender determines how HTTP connections, timeouts, and TLS are handled depending on the implementation. `WebServiceTemplate` is not an HTTP connection pool.
 
-Ví dụ SOAP 1.1 qua HTTP:
+Example SOAP 1.1 over HTTP:
 
 ```http
 POST /soap HTTP/1.1
@@ -278,36 +278,36 @@ SOAPAction: "urn:example:orders:GetOrder"
 </soap:Envelope>
 ```
 
-HTTP metadata do stack gửi thực tế có thể khác ở thứ tự, prefix và charset. Quan trọng là **media type/Envelope/action phải khớp với binding**.
+The actual HTTP metadata sent by the stack may differ in header ordering, prefixes, and charset. What matters is that **media type/Envelope/action match the binding**.
 
-### 4.7. Bước 7 — Nhận và phân loại response
+### 4.7. Step 7 — Receive and classify the response
 
-Response có thể là:
+The response can be:
 
-1. SOAP response bình thường chứa `GetOrderResponse`.
-2. SOAP Fault chứa `soap:Fault`.
-3. HTTP error không phải SOAP, ví dụ HTML từ API gateway hoặc `415 Unsupported Media Type`.
-4. Không nhận được response do timeout, mất kết nối, lỗi TLS/DNS.
+1. A normal SOAP response containing `GetOrderResponse`.
+2. A SOAP Fault containing `soap:Fault`.
+3. A non-SOAP HTTP error, such as HTML from an API gateway or `415 Unsupported Media Type`.
+4. No response received due to timeout, dropped connection, or TLS/DNS failure.
 
-Không phải mọi HTTP 500 đều là cùng một exception. SOAP over HTTP có thể trả Fault với HTTP 500, trong khi gateway cũng có thể trả HTTP 500 không có SOAP Body. Client cần phân biệt **Fault thuộc protocol** và **lỗi transport**.
+Not every HTTP 500 yields the same exception. SOAP over HTTP can return a Fault with HTTP 500, while a gateway can also return HTTP 500 without a SOAP Body. The client must distinguish **protocol-level Faults** from **transport errors**.
 
-### 4.8. Bước 8 — Unmarshal response hoặc ném lỗi
+### 4.8. Step 8 — Unmarshal the response or throw an error
 
-Khi message là response bình thường, unmarshaller đọc payload XML và tạo JAXB result. Nếu là SOAP Fault, fault resolver của template thường xử lý theo chính sách đã cấu hình, ví dụ mặc định tạo `SoapFaultClientException`.
+When the message is a normal response, the unmarshaller reads the XML payload and produces the JAXB result. If it is a SOAP Fault, the template's fault resolver typically handles it according to the configured policy—by default creating a `SoapFaultClientException`.
 
-Lời gọi **đồng bộ** hoàn tất bằng một trong các cách:
+The **synchronous** call completes in one of the following ways:
 
-- Trả một JAXB/domain object.
-- Trả `null` trong một số API/trường hợp response không có payload.
-- Ném exception được caller xử lý.
+- Returning a JAXB/domain object.
+- Returning `null` in certain APIs/cases where the response has no payload.
+- Throwing an exception handled by the caller.
 
-Thread caller chờ qua các bước mạng/parse/unmarshal tương ứng; với API request–response này không có `CompletableFuture` được trả tự động.
+The calling thread waits across the corresponding network/parse/unmarshal steps; with this request–response API, no `CompletableFuture` is returned automatically.
 
-## 5. Cài đặt và cấu hình cơ bản trong Spring Boot
+## 5. Installation and basic configuration in Spring Boot
 
-Đối với stack Spring Boot hiện đại, một project thường dùng **`spring-boot-starter-web-services`**, JAXB runtime/provider và các generated classes tương thích với Spring-WS. Không nên trộn API JAXB `javax.xml.bind.*` của các stack cũ với runtime Jakarta `jakarta.xml.bind.*` trong các phiên bản mới.
+For a modern Spring Boot stack, a project typically uses **`spring-boot-starter-web-services`**, a JAXB runtime/provider, and generated classes compatible with Spring-WS. Do not mix legacy `javax.xml.bind.*` JAXB APIs with Jakarta `jakarta.xml.bind.*` runtimes in newer versions.
 
-Một cách tổ chức:
+One way to organize the project:
 
 ```text
 src/main/
@@ -327,9 +327,9 @@ target/generated-sources/jaxb/
     ObjectFactory.java
 ```
 
-Đây là cấu trúc minh họa. Folder generated sources là **output của build**, không nơi để chỉnh sửa setter/annotation thủ công. Nếu thay XSD hoặc JAXB binding, regenerate và chạy contract tests.
+This is an illustrative layout. The generated sources folder is **build output**, not a place to manually edit setters or annotations. If you change the XSD or JAXB bindings, regenerate and run contract tests.
 
-### 5.1. Cấu hình JAXB và message factory
+### 5.1. Configuring JAXB and the message factory
 
 ```java
 package com.example.orders.integration.soap;
@@ -349,7 +349,7 @@ public class OrderSoapBindingConfiguration {
         Jaxb2Marshaller marshaller = new Jaxb2Marshaller();
         marshaller.setContextPath(
                 "com.example.orders.soap.generated.v1");
-        // Chỉ bật khi schema và import/include được đóng gói an toàn.
+        // Enable only when schemas and imports/includes are packaged safely.
         marshaller.setSchema(new ClassPathResource(
                 "contracts/orders/v1/orders.xsd"));
         return marshaller;
@@ -364,13 +364,13 @@ public class OrderSoapBindingConfiguration {
 }
 ```
 
-Các bean được Spring quản lý vòng đời khởi tạo. Nếu tạo `SaajSoapMessageFactory` thủ công bên ngoài container, phải bảo đảm quy trình initialization của factory trước khi sử dụng.
+Beans have their initialization lifecycle managed by Spring. If you create a `SaajSoapMessageFactory` manually outside the container, you must ensure the factory's initialization step completes before use.
 
-`Jaxb2Marshaller#setContextPath(...)` kỳ vọng generated package có metadata JAXB cần thiết, thường là `ObjectFactory` hoặc `jaxb.index`. Nếu classpath/generator thay đổi, cần kiểm tra generated output thực tế thay vì chỉ đổi chuỗi package.
+`Jaxb2Marshaller#setContextPath(...)` expects the generated package to contain the required JAXB metadata, usually `ObjectFactory` or `jaxb.index`. If the classpath or generator changes, inspect the actual generated output rather than just changing the package string.
 
-**Lưu ý về XSD:** khi bật `marshaller.setSchema(...)`, schema cần truy cập được và resolver external schema/DTD phải được kiểm soát. Runtime không nên tự tải `xs:import` từ URL tùy ý; nếu có nhiều XSD, đóng gói đầy đủ và cấu hình resource resolution đúng.
+**Note on XSD:** when enabling `marshaller.setSchema(...)`, the schema must be accessible and external schema/DTD resolution must be controlled. The runtime should not fetch `xs:import` from arbitrary URLs; if multiple XSDs exist, package them completely and configure resource resolution properly.
 
-### 5.2. Tạo `WebServiceTemplate`
+### 5.2. Creating `WebServiceTemplate`
 
 ```java
 package com.example.orders.integration.soap;
@@ -402,27 +402,27 @@ public class OrderSoapClientConfiguration {
 }
 ```
 
-Địa chỉ chỉ là ví dụ; ứng dụng thật lấy từ configuration đã được kiểm soát. Với nhiều partner, đặt tên/qualifier cho `WebServiceTemplate` và marshaller theo hợp đồng riêng để tránh tiêm nhầm SOAP version, package JAXB hoặc URI.
+The address is just an example; a real application reads it from controlled configuration. With multiple partners, name/qualify the `WebServiceTemplate` and marshaller per contract to avoid injecting the wrong SOAP version, JAXB package, or URI.
 
-Ở môi trường production, cần cấu hình thêm **HTTP sender, timeout, TLS/mTLS, authentication và interceptors**. Việc chỉ khởi tạo template đủ để minh họa luồng, chưa thể coi là cấu hình client production.
+In production, you also need to configure **HTTP sender, timeouts, TLS/mTLS, authentication, and interceptors**. Merely instantiating the template is enough to illustrate the flow, not a production-ready client configuration.
 
-### 5.3. Không để bean cấu hình trở thành nơi giữ dữ liệu của lời gọi
+### 5.3. Do not let a configuration bean hold per-call data
 
-`WebServiceTemplate` có thể được chia sẻ giữa các request Java **sau khi đã cấu hình xong**, theo cách sử dụng thông thường của Spring-WS. Các cấu hình như message factory, marshaller, URI và interceptor list nên ổn định sau initialization.
+A `WebServiceTemplate` can be shared across Java requests **after configuration is complete**, following normal Spring-WS usage. Settings such as the message factory, marshaller, URI, and interceptor list should remain stable after initialization.
 
-Tránh:
+Avoid:
 
 ```java
-// ANTI-PATTERN: một template dùng chung bị đổi đích tùy lời gọi.
+// ANTI-PATTERN: a shared template whose target is mutated per call.
 webServiceTemplate.setDefaultUri(uriOfCurrentPartner);
 Object reply = webServiceTemplate.marshalSendAndReceive(request);
 ```
 
-Khi hai thread đổi `defaultUri`, request có thể bị gửi nhầm hệ thống. Nếu phải chọn đích khác, dùng overload có URI **đã được allowlist** cho từng invocation hoặc tạo adapter/template cấu hình cố định theo partner. Không đưa header/request-specific token vào mutable field của singleton gateway/interceptor.
+When two threads change `defaultUri`, requests can be routed to the wrong system. If you must select a different target, use an overload taking an **allowlisted** URI per invocation or create dedicated partner-configured adapters/templates. Do not store headers or request-specific tokens in mutable fields of a singleton gateway or interceptor.
 
-## 6. Viết một SOAP gateway và mapper độc lập nghiệp vụ
+## 6. Writing a business-independent SOAP gateway and mapper
 
-### 6.1. Domain model không phụ thuộc JAXB
+### 6.1. Domain model independent of JAXB
 
 ```java
 package com.example.orders.domain;
@@ -436,9 +436,9 @@ public record OrderSnapshot(
 }
 ```
 
-Ứng dụng chỉ cần biết `OrderSnapshot`; không cần import `SoapMessage`, `JAXBElement` hoặc `XMLGregorianCalendar`.
+The application only needs to know `OrderSnapshot`; it does not need to import `SoapMessage`, `JAXBElement`, or `XMLGregorianCalendar`.
 
-### 6.2. Mapper JAXB response sang domain
+### 6.2. Mapping the JAXB response to the domain
 
 ```java
 package com.example.orders.integration.soap;
@@ -473,11 +473,11 @@ public class OrderSoapMapper {
 }
 ```
 
-Hợp đồng ví dụ giả định `updatedAt` bắt buộc có offset. XSD `xs:dateTime` trong XSD 1.0 nói chung **có thể không có timezone**; nếu policy nghiệp vụ bắt buộc offset, phải ghi rõ và kiểm tra trong schema/rule hoặc validator. Không chuyển thời gian thiếu offset bằng `ZoneId.systemDefault()`.
+The example contract assumes `updatedAt` must have an offset. In general, XSD 1.0 `xs:dateTime` **may omit a timezone**; if business policy requires an offset, document it explicitly and enforce it in the schema/rules or validator. Do not convert offset-less timestamps using `ZoneId.systemDefault()`.
 
-`XMLGregorianCalendar` vẫn thuộc package `javax.xml.datatype` của JDK ngay cả trong stack Jakarta JAXB. Nó không phải bằng chứng rằng project đang trộn hai hệ JAXB.
+`XMLGregorianCalendar` still belongs to the JDK `javax.xml.datatype` package even in a Jakarta JAXB stack. Its presence is not evidence that the project is mixing two JAXB systems.
 
-### 6.3. Client adapter sử dụng template
+### 6.3. Client adapter using the template
 
 ```java
 package com.example.orders.integration.soap;
@@ -526,15 +526,15 @@ public class OrderSoapGateway {
 }
 ```
 
-Trong hệ thống thật, `GetOrderRequest` có thể được sinh dưới dạng root class có `@XmlRootElement` hoặc cần `ObjectFactory` bọc vào `JAXBElement<GetOrderRequest>`; response cũng có thể cần unwrap. Chữ ký minh họa giả định generated root classes từ XSD ở phần 3. **Hãy đọc mã XJC sinh ra**, đừng sửa tay generated Java để ép nó hợp với ví dụ.
+In a real system, `GetOrderRequest` may be generated as a root class with `@XmlRootElement` or may require `ObjectFactory` wrapping in `JAXBElement<GetOrderRequest>`; the response may also require unwrapping. The illustrative signature assumes root classes generated from the XSD in section 3. **Read the XJC-generated code** rather than hand-editing generated Java files to force them to match the example.
 
-Phần mapper và gateway chịu trách nhiệm chuyển đổi tại **SOAP boundary**, giữ application/domain độc lập đối tác. Một gateway khác có thể dùng SOAP v2 với JAXB package khác mà vẫn trả cùng `OrderSnapshot` khi semantics tương thích.
+The mapper and gateway are responsible for translation at the **SOAP boundary**, keeping the application/domain independent of the partner. Another gateway could use SOAP v2 with a different JAXB package while still returning the same `OrderSnapshot` when semantics are compatible.
 
-### 6.4. Vì sao không trả JAXB DTO trực tiếp cho application?
+### 6.4. Why not return JAXB DTOs directly to the application?
 
-Nếu application phụ thuộc `GetOrderResponse` generated, thay đổi XSD có thể lan tới nhiều business service. Ngoài ra, xử lý `XMLGregorianCalendar`, namespace, optional/nil và Fault sẽ bị phân tán.
+If the application depends on generated `GetOrderResponse`, XSD changes can ripple across many business services. Moreover, handling `XMLGregorianCalendar`, namespaces, optional/nil values, and Faults gets scattered.
 
-Kiến trúc rõ ràng:
+Clean architecture:
 
 ```mermaid
 flowchart LR
@@ -547,23 +547,23 @@ flowchart LR
     D --> A
 ```
 
-## 7. `marshalSendAndReceive` và các API gửi/nhận khác
+## 7. `marshalSendAndReceive` and other send/receive APIs
 
-`WebServiceTemplate` có các lựa chọn dựa trên mức trừu tượng cần dùng.
+`WebServiceTemplate` offers choices based on the level of abstraction needed.
 
-| API/kiểu gọi | Input | Output | Khi nào dùng |
+| API/call style | Input | Output | When to use |
 |---|---|---|---|
-| `marshalSendAndReceive(request)` | JAXB/OXM object | Unmarshalled object | Hợp đồng rõ, DTO được sinh từ XSD |
-| `marshalSendAndReceive(request, callback)` | JAXB object + callback | Object | Cần SOAPAction hoặc SOAP Header theo hợp đồng |
-| `marshalSendAndReceive(uri, request, callback)` | JAXB object + URI per-call | Object | Nhiều endpoint được allowlist |
-| `sendSourceAndReceiveToResult(...)` | `Source` XML payload | Ghi response vào `Result` | Chuyển XML trực tiếp, XSLT hoặc gateway |
-| `sendAndReceive(callback, extractor)` | Callback chỉnh SOAP message | Giá trị do extractor trả | Cần kiểm soát SOAP Header/Body/Fault chi tiết |
+| `marshalSendAndReceive(request)` | JAXB/OXM object | Unmarshalled object | Clear contract, DTOs generated from XSD |
+| `marshalSendAndReceive(request, callback)` | JAXB object + callback | Object | Need contract-defined SOAPAction or SOAP Header |
+| `marshalSendAndReceive(uri, request, callback)` | JAXB object + per-call URI | Object | Multiple allowlisted endpoints |
+| `sendSourceAndReceiveToResult(...)` | `Source` XML payload | Writes response to `Result` | Direct XML handling, XSLT, or gateway |
+| `sendAndReceive(callback, extractor)` | Callback modifying SOAP message | Value returned by extractor | Need fine-grained control over SOAP Header/Body/Fault |
 
-Tùy overload cụ thể và bản Spring-WS, API có các kiểu checked exception/generic khác nhau; nên dựa trên Javadoc chính xác của dependency đã khóa. Các dạng gọi trên đều hoạt động trong mô hình **đồng bộ** khi dùng `WebServiceTemplate`.
+Depending on the specific overload and Spring-WS version, APIs differ in checked exceptions and generic types; rely on the exact Javadoc of your locked dependency. All of these call forms operate in the **synchronous** model when using `WebServiceTemplate`.
 
-### 7.1. Dùng `Source` khi cần xử lý XML trực tiếp
+### 7.1. Using `Source` when direct XML handling is needed
 
-Với một đối tác legacy không muốn generate JAXB DTO hoặc cần XSLT, có thể gửi payload XML như `Source`:
+For a legacy partner where you do not want to generate JAXB DTOs or where XSLT is required, you can send an XML payload as a `Source`:
 
 ```java
 import org.springframework.xml.transform.StringResult;
@@ -581,34 +581,34 @@ boolean received = template.sendSourceAndReceiveToResult(
 
 if (received) {
     String responseXml = reply.toString();
-    // Parse/validate response XML an toàn, không dùng xử lý chuỗi ad-hoc.
+    // Parse/validate response XML safely; do not use ad-hoc string processing.
 }
 ```
 
-`sendSourceAndReceiveToResult` xử lý **payload**, không yêu cầu cung cấp `soap:Envelope` trong `StringSource`. Ví dụ này là một đoạn lệnh được đặt trong class/method có sẵn `template`. Với dữ liệu không tin cậy, phải áp dụng XML parser hardening và schema validation; cách tạo `StringSource` không tự chứng minh an toàn XXE.
+`sendSourceAndReceiveToResult` operates on the **payload** and does not require `soap:Envelope` inside `StringSource`. This snippet represents code inside a class/method that already has `template`. With untrusted data, you must apply XML parser hardening and schema validation; constructing a `StringSource` does not by itself prove XXE safety.
 
-Nếu cần thao tác XML phức tạp, cân nhắc JAXB + mapper hoặc một transformer đã được kiểm chứng, thay vì nối chuỗi XML từ dữ liệu do user nhập.
+If complex XML manipulation is needed, consider JAXB + mapper or a vetted transformer rather than concatenating XML strings from user input.
 
-### 7.2. Callback và extractor khác gì nhau?
+### 7.2. How do callbacks and extractors differ?
 
-`WebServiceMessageCallback` nhận **request SOAP message** và có thể chỉnh nó trước khi gửi. `WebServiceMessageExtractor<T>` nhận **response message** sau khi đã nhận; nó tạo một giá trị kết quả theo nhu cầu.
+`WebServiceMessageCallback` receives the **request SOAP message** and can modify it before sending. `WebServiceMessageExtractor<T>` receives the **response message** after it arrives and produces a result value as needed.
 
-Ví dụ callback có thể gắn header, trong khi extractor đọc SOAP Header từ response. Không nên dùng một callback request như một cơ chế nhận kết quả tương lai; request/response vẫn xảy ra trong chính lần gọi đồng bộ.
+For instance, a callback can attach a header, while an extractor reads a SOAP Header from the response. Do not treat a request callback as a mechanism for receiving a future result; request and response still occur within the same synchronous call.
 
-### 7.3. Có cần `WebServiceGatewaySupport` không?
+### 7.3. Do you need `WebServiceGatewaySupport`?
 
-Spring-WS còn có `WebServiceGatewaySupport` cho cách viết client kế thừa một lớp hỗ trợ chứa `WebServiceTemplate`. Cả hai cách đều hợp lệ:
+Spring-WS also provides `WebServiceGatewaySupport` for writing clients that extend a support base class holding a `WebServiceTemplate`. Both approaches are valid:
 
-- **Inject `WebServiceTemplate` trực tiếp:** dễ test, ít inheritance, phù hợp cấu trúc gateway theo interface.
-- **Extend `WebServiceGatewaySupport`:** tiện trong các codebase dùng sẵn quy ước đó.
+- **Inject `WebServiceTemplate` directly:** easier to test, less inheritance, fits interface-based gateway design.
+- **Extend `WebServiceGatewaySupport`:** convenient in codebases already following that convention.
 
-Chúng không làm thay đổi giao thức hay semantics: phần quan trọng vẫn là message factory, URI, marshaller, sender, interceptor và cách xử lý lỗi.
+They do not change protocol behavior or semantics: what still matters is the message factory, URI, marshaller, sender, interceptors, and error handling.
 
-## 8. SOAPAction, SOAP Header và WS-Addressing
+## 8. SOAPAction, SOAP Headers, and WS-Addressing
 
-### 8.1. SOAPAction của SOAP 1.1
+### 8.1. SOAPAction in SOAP 1.1
 
-Với WSDL SOAP 1.1 có `soapAction="urn:example:orders:GetOrder"`, callback:
+For a SOAP 1.1 WSDL specifying `soapAction="urn:example:orders:GetOrder"`, the callback:
 
 ```java
 import org.springframework.ws.soap.client.core.SoapActionCallback;
@@ -616,29 +616,29 @@ import org.springframework.ws.soap.client.core.SoapActionCallback;
 new SoapActionCallback("urn:example:orders:GetOrder");
 ```
 
-cung cấp cách đặt action cho `WebServiceTemplate`. Việc truyền action hợp lệ phải kiểm tra cùng SOAP version và binding; **tên Java method `getOrder` không tự suy ra action**.
+provides the way to set the action on `WebServiceTemplate`. Sending the proper action must be verified alongside the SOAP version and binding; **the Java method name `getOrder` does not automatically imply the action**.
 
-### 8.2. SOAP 1.2 khác SOAP 1.1 ở transport
+### 8.2. How SOAP 1.2 differs from SOAP 1.1 on the transport
 
-| Yếu tố | SOAP 1.1 | SOAP 1.2 |
+| Aspect | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
-| Namespace Envelope | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP Content-Type thường gặp | `text/xml` | `application/soap+xml` |
-| Action | `SOAPAction` HTTP header theo SOAP 1.1 binding | Thường qua tham số `action` của `application/soap+xml` theo binding |
+| Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Common HTTP Content-Type | `text/xml` | `application/soap+xml` |
+| Action | `SOAPAction` HTTP header per SOAP 1.1 binding | Usually via the `action` parameter of `application/soap+xml` per binding |
 | Fault | `faultcode`, `faultstring` | `Code`, `Reason`, `Detail` |
 
-Chọn SOAP 1.2 bằng factory phù hợp, ví dụ:
+Select SOAP 1.2 via the appropriate factory, for example:
 
 ```java
 SaajSoapMessageFactory factory = new SaajSoapMessageFactory();
 factory.setSoapVersion(SoapVersion.SOAP_12);
 ```
 
-Trong mã nguồn thực tế, cần import `SaajSoapMessageFactory` và `SoapVersion`; factory được Spring quản lý initialization. **Đổi một factory mà không cập nhật WSDL binding/client action/transport là chưa đủ**. Nếu ứng dụng gọi nhiều đối tác SOAP 1.1 và SOAP 1.2, hãy cấu hình template riêng cho từng hợp đồng.
+In real source code, import `SaajSoapMessageFactory` and `SoapVersion`; the factory's initialization is managed by Spring. **Changing only the factory without updating the WSDL binding/client action/transport is not enough.** If the application calls multiple SOAP 1.1 and SOAP 1.2 partners, configure separate templates for each contract.
 
-### 8.3. SOAP Header không phải HTTP header
+### 8.3. A SOAP Header is not an HTTP header
 
-Giả sử đối tác yêu cầu một `CorrelationId` trong SOAP Header:
+Suppose the partner requires a `CorrelationId` in the SOAP Header:
 
 ```xml
 <soap:Header xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
@@ -647,7 +647,7 @@ Giả sử đối tác yêu cầu một `CorrelationId` trong SOAP Header:
 </soap:Header>
 ```
 
-Callback có thể viết header:
+A callback can write the header:
 
 ```java
 import java.util.UUID;
@@ -673,48 +673,48 @@ WebServiceMessageCallback callback = message -> {
 Object result = template.marshalSendAndReceive(request, callback);
 ```
 
-Đây là ví dụ khi code nằm trong method có `request`/`template` tương ứng. Tạo correlation ID **mới theo invocation**, không lưu nó trong instance field singleton. SOAP Header có thể cần `mustUnderstand` hoặc role/actor theo hợp đồng; không tự ý gắn các thuộc tính đó khi đối tác không yêu cầu.
+This example assumes the code sits inside a method with `request` and `template` available. Generate a **fresh correlation ID per invocation**; do not store it in a singleton instance field. SOAP Headers may require `mustUnderstand` or role/actor attributes per the contract; do not add those attributes arbitrarily when the partner does not require them.
 
-**Header không phải identity:** một `PartnerId` do client điền không được tin làm thông tin xác thực nếu chưa được ký/kiểm tra qua security policy. Correlation ID cũng không phải idempotency key hoặc WS-Security timestamp.
+**Headers are not identity:** a `PartnerId` populated by the client must not be trusted as authentication unless signed/verified through a security policy. A Correlation ID is also not an idempotency key or a WS-Security timestamp.
 
-### 8.4. `wsa:Action` khác SOAPAction
+### 8.4. `wsa:Action` differs from SOAPAction
 
-Nếu đối tác sử dụng WS-Addressing, họ có thể yêu cầu `wsa:Action` trong SOAP Header. Nó khác vị trí với HTTP `SOAPAction` hoặc tham số `action` của SOAP 1.2 media type. Nhiều policy yêu cầu chúng tương thích về giá trị, nhưng không thể cho rằng một callback đặt SOAPAction tự sinh đầy đủ WS-Addressing headers.
+If the partner uses WS-Addressing, they may require `wsa:Action` inside the SOAP Header. Its location differs from the HTTP `SOAPAction` header or the SOAP 1.2 media type `action` parameter. Many policies require their values to be compatible, but you cannot assume a callback that sets SOAPAction automatically generates full WS-Addressing headers.
 
-Khi tích hợp WS-Addressing, cần cấu hình rõ `To`, `Action`, `MessageID` và tham chiếu response theo WSDL/policy, sử dụng extension/client interceptor phù hợp.
+When integrating WS-Addressing, explicitly configure `To`, `Action`, `MessageID`, and response references according to the WSDL/policy using the appropriate extension or client interceptor.
 
-## 9. `ClientInterceptor` và những điểm mở rộng trong pipeline
+## 9. `ClientInterceptor` and pipeline extension points
 
-`org.springframework.ws.client.support.interceptor.ClientInterceptor` cung cấp các hook xử lý request, response và SOAP Fault phía **client**. Nó khác `EndpointInterceptor` phía server.
+`org.springframework.ws.client.support.interceptor.ClientInterceptor` provides hooks for handling requests, responses, and SOAP Faults on the **client** side. It differs from the server-side `EndpointInterceptor`.
 
-Một interceptor có thể:
+An interceptor can:
 
-- Gắn/đọc correlation metadata hoặc các trường theo contract.
-- Ghi số liệu thời gian, counter, metrics.
-- Áp dụng WS-Security outbound/inbound theo policy.
-- Quan sát SOAP Fault và phân loại lỗi ở mức hạ tầng.
+- Attach or read correlation metadata or contract-defined fields.
+- Record timing metrics and counters.
+- Apply outbound/inbound WS-Security according to policy.
+- Observe SOAP Faults and classify errors at the infrastructure level.
 
-### 9.1. Vòng đời interceptor
+### 9.1. Interceptor lifecycle
 
 ```mermaid
 flowchart TD
-    A["Request đã được marshal"] --> B["ClientInterceptor.handleRequest"]
-    B --> C{"Cho phép tiếp tục?"}
-    C -->|Có| D["Transport gửi request"]
-    C -->|Không| E["Kết thúc/chặn theo chain"]
-    D --> F["Nhận SOAP message"]
+    A["Request marshalled"] --> B["ClientInterceptor.handleRequest"]
+    B --> C{"Allow to proceed?"}
+    C -->|Yes| D["Transport sends request"]
+    C -->|No| E["Terminate/block per chain"]
+    D --> F["Receive SOAP message"]
     F --> G{"Fault?"}
-    G -->|Không| H["ClientInterceptor.handleResponse"]
-    G -->|Có| I["ClientInterceptor.handleFault"]
+    G -->|No| H["ClientInterceptor.handleResponse"]
+    G -->|Yes| I["ClientInterceptor.handleFault"]
     H --> J["Unmarshal/response extractor"]
     I --> K["FaultMessageResolver"]
-    J --> L["Trả kết quả"]
-    K --> M["Exception hoặc xử lý tùy cấu hình"]
+    J --> L["Return result"]
+    K --> M["Exception or configured handling"]
 ```
 
-Chú ý: xử lý lỗi transport có thể xảy ra trước khi nhận được SOAP message, nên **không được giả định `handleFault` luôn chạy khi HTTP request thất bại**. Hook lỗi SOAP khác với lỗi không kết nối được server.
+Note: transport error handling can happen before any SOAP message is received, so **do not assume `handleFault` always runs when an HTTP request fails**. The SOAP fault hook is distinct from failing to connect to the server.
 
-### 9.2. Đăng ký interceptor vào template
+### 9.2. Registering interceptors on the template
 
 ```java
 import org.springframework.ws.client.support.interceptor.ClientInterceptor;
@@ -725,41 +725,41 @@ template.setInterceptors(new ClientInterceptor[] {
 });
 ```
 
-Hai biến trên là các interceptor đã được tạo theo project. `setInterceptors(...)` thay danh sách interceptor của template trong giai đoạn cấu hình; không nên mutate mảng/danh sách hoặc các interceptor dùng chung ngay giữa nhiều lời gọi.
+The two variables above represent interceptors created for the project. `setInterceptors(...)` sets the template's interceptor list during configuration; do not mutate the array/list or shared interceptors between concurrent calls.
 
-**Thứ tự có tác động hai chiều.** Khi có interceptor biến đổi payload và interceptor ký SOAP, phải chắc chắn body đã được marshal/chuyển đổi trước khi ký và chữ ký được verify đúng thời điểm bên nhận. Các hook response/fault có quy tắc thứ tự riêng của chain; kiểm tra qua test integration của bản Spring-WS đang chạy.
+**Order affects both directions.** When one interceptor transforms the payload and another signs the SOAP message, make sure the body is marshalled/transformed before signing and the signature is verified at the right point on receipt. Response/fault hooks follow the chain's ordering rules; verify via integration tests on the Spring-WS version you run.
 
-### 9.3. Singleton interceptor phải stateless theo request
+### 9.3. Singleton interceptors must be stateless per request
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 @Component
 class UnsafeClientInterceptor {
-    private String currentCorrelationId; // SAI: shared request data
+    private String currentCorrelationId; // WRONG: shared request data
 }
 ```
 
-Nếu hai request đồng thời dùng template chung, correlation ID có thể bị trộn. Hãy giữ metadata trong biến local, callback theo invocation, `MessageContext` của invocation hoặc object bất biến truyền qua adapter. Với MDC/ThreadLocal phục vụ logging, cần cleanup và context propagation đúng nếu có async.
+If two concurrent requests share the same template, correlation IDs can get mixed up. Keep metadata in local variables, per-invocation callbacks, the invocation's `MessageContext`, or immutable objects passed through the adapter. With MDC/ThreadLocal for logging, ensure proper cleanup and context propagation if async work is involved.
 
-## 10. Cấu hình HTTP connection, timeout và TLS
+## 10. Configuring HTTP connections, timeouts, and TLS
 
-`WebServiceTemplate` điều phối SOAP; **message sender** quyết định cách kết nối mạng. Một stack có thể dùng sender dựa trên `HttpURLConnection`, Apache HttpClient hoặc implementation khác tùy version/dependencies.
+`WebServiceTemplate` orchestrates SOAP; the **message sender** determines how network connections are made. A stack may use a sender based on `HttpURLConnection`, Apache HttpClient, or another implementation depending on version and dependencies.
 
-### 10.1. Hai timeout dễ bị nhầm
+### 10.1. Two easily confused timeouts
 
-| Timeout | Ý nghĩa thực tế |
+| Timeout | Practical meaning |
 |---|---|
-| **Connect timeout** | Giới hạn thời gian thiết lập kết nối tới endpoint, bao gồm các bước liên quan theo sender |
-| **Read/response timeout** | Giới hạn chờ dữ liệu phản hồi hoặc đọc từ connection |
-| **Connection pool acquisition timeout** | Có thể cần nếu sender sử dụng pool HTTP connections |
-| **End-to-end deadline** | Giới hạn tổng thời gian một operation theo SLO, có thể gồm retries và nhiều network calls |
+| **Connect timeout** | Time limit to establish a connection to the endpoint, including related steps per sender |
+| **Read/response timeout** | Time limit waiting for response data or reading from the connection |
+| **Connection pool acquisition timeout** | May be needed if the sender uses an HTTP connection pool |
+| **End-to-end deadline** | Total time limit for an operation per SLO, possibly spanning retries and multiple network calls |
 
-**Connect timeout + read timeout không tự tạo end-to-end deadline tuyệt đối.** Nếu client có retry, DNS, TLS handshake, nhiều redirects hoặc nhiều lần đọc, tổng thời gian có thể dài hơn một phép cộng đơn giản.
+**Connect timeout + read timeout does not automatically form a hard end-to-end deadline.** If the client performs retries, DNS lookups, TLS handshakes, redirects, or multiple reads, total elapsed time can exceed a simple sum.
 
-### 10.2. Cấu hình sender theo phiên bản thư viện
+### 10.2. Configuring the sender for your library version
 
-Ví dụ về ý tưởng wiring:
+Wiring concept example:
 
 ```java
 @Bean
@@ -778,9 +778,9 @@ public WebServiceTemplate ordersTemplate(
 }
 ```
 
-`ordersSender` là một bean được cấu hình riêng cho sender implementation đang dùng. Các setter cụ thể cho timeout/proxy/SSL **khác nhau giữa `HttpUrlConnectionMessageSender`, Apache HttpClient 4/5 và các phiên bản Spring-WS**. Không copy tên setter hoặc đơn vị millisecond từ một stack khác mà chưa kiểm tra Javadoc; dùng cấu hình được hỗ trợ trong phiên bản đã khóa.
+`ordersSender` is a bean configured specifically for the sender implementation in use. Exact setters for timeouts/proxy/SSL **vary across `HttpUrlConnectionMessageSender`, Apache HttpClient 4/5, and Spring-WS versions**. Do not copy setter names or millisecond units from another stack without checking the Javadoc; use the configuration supported in your locked version.
 
-Một profile cấu hình minh họa:
+An illustrative configuration profile:
 
 ```yaml
 partner:
@@ -788,41 +788,41 @@ partner:
     uri: https://partner.example.org/soap
     connect-timeout: 3s
     read-timeout: 10s
-    # Chứng chỉ/secret được tham chiếu qua secret manager;
-    # không commit password/private key vào file này.
+    # Certificates/secrets are referenced via a secret manager;
+    # do not commit passwords/private keys into this file.
 ```
 
-Các tên property `partner.orders.*` **là cấu hình tùy chỉnh của ứng dụng**, không phải auto-config keys mặc định của Spring-WS. Cần code đọc/bind các property này rồi áp dụng vào sender phù hợp.
+The `partner.orders.*` property names **are custom application configuration**, not default Spring-WS auto-configuration keys. You need code to bind/read these properties and apply them to the appropriate sender.
 
-### 10.3. HTTPS, truststore và mTLS
+### 10.3. HTTPS, truststores, and mTLS
 
-Với HTTPS:
+For HTTPS:
 
-1. Client phải kiểm tra **chứng chỉ server**, trust chain và hostname.
-2. Nếu đối tác yêu cầu **mTLS**, client cần certificate/private key hợp lệ và thiết lập client authentication trong HTTP sender/TLS stack.
-3. Chứng chỉ X.509 dùng để **ký SOAP XML** trong WS-Security có thể là cùng hoặc khác với chứng chỉ mTLS; đây là hai lớp bảo vệ độc lập.
-4. Tránh dùng trust-all certificate manager hoặc tắt hostname verification để “cho chạy”; như vậy làm mất bảo đảm xác thực máy chủ.
-5. Quản lý key/truststore bằng cơ chế secrets an toàn, rotation và test expiry/revocation theo chính sách.
+1. The client must verify the **server certificate**, trust chain, and hostname.
+2. If the partner requires **mTLS**, the client needs a valid certificate/private key and client authentication configured on the HTTP sender/TLS stack.
+3. The X.509 certificate used for **signing SOAP XML** in WS-Security may be the same as or different from the mTLS certificate; these are two independent security layers.
+4. Avoid using a trust-all certificate manager or disabling hostname verification "just to make it work"; doing so defeats server authentication guarantees.
+5. Manage keystores/truststores via secure secret mechanisms, with rotation and expiry/revocation testing per policy.
 
-SOAP version cũng độc lập TLS version: **SOAP 1.2 không tự mang HTTPS bảo mật hơn SOAP 1.1**.
+The SOAP version is also independent of the TLS version: **SOAP 1.2 does not inherently provide more secure HTTPS than SOAP 1.1**.
 
-### 10.4. Kết nối HTTP không tạo idempotency
+### 10.4. HTTP connections do not provide idempotency
 
-Một timeout đọc phản hồi không cho biết chắc request đã được xử lý hay chưa. Server có thể đã ghi đơn hàng vào database, nhưng response bị rớt trên đường về.
+A response read timeout does not tell you whether the request was processed or not. The server may already have written the order to its database while the response was lost on the way back.
 
-Nếu client retry operation tạo/sửa dữ liệu, cần:
+If the client retries an operation that creates or modifies data, you need:
 
-- Idempotency key do **hợp đồng nghiệp vụ** quy định.
-- Server lưu kết quả xử lý theo key và xử lý request lặp lại nhất quán.
-- Chính sách retry theo loại lỗi, không retry vô hạn.
-- Timeout/deadline và số lần thử được giới hạn.
-- Correlation ID để tracing, không dùng thay idempotency key nếu không có thỏa thuận.
+- An idempotency key defined by the **business contract**.
+- Server-side storage of processing results by key and consistent handling of duplicate requests.
+- Error-aware retry policies—never retry unconditionally.
+- Bounded timeouts/deadlines and attempt counts.
+- A Correlation ID for tracing, not as a substitute for an idempotency key unless agreed upon.
 
-Với query chỉ đọc như `GetOrder`, retry có thể ít nguy cơ side effect hơn, nhưng vẫn phải kiểm tra rate limit và tính nhất quán. `WebServiceTemplate` không tự bảo đảm mọi operation SOAP an toàn để thử lại.
+For read-only queries like `GetOrder`, retrying carries lower risk of side effects, though you must still consider rate limits and consistency. `WebServiceTemplate` does not automatically guarantee that any SOAP operation is safe to retry.
 
-## 11. SOAP Fault và ngoại lệ phía client
+## 11. SOAP Faults and client-side exceptions
 
-Khi server trả:
+When the server returns:
 
 ```xml
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -840,19 +840,19 @@ Khi server trả:
 </soap:Envelope>
 ```
 
-đó là **SOAP Fault**, không phải `GetOrderResponse` bình thường. `WebServiceTemplate` có thể nhận diện Fault và dùng `FaultMessageResolver` để xử lý.
+that is a **SOAP Fault**, not a normal `GetOrderResponse`. `WebServiceTemplate` detects the Fault and uses a `FaultMessageResolver` to handle it.
 
-### 11.1. Ba nhóm lỗi cần tách
+### 11.1. Three error categories to separate
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Examples | Handling approach |
 |---|---|---|
-| **SOAP Fault** | `ORDER_NOT_FOUND`, request không hợp lệ, security fault | Đọc Fault code/reason/detail, map sang exception domain/integration phù hợp |
-| **Lỗi transport** | DNS, TCP reset, timeout, TLS trust error, HTTP response không phải SOAP | Theo dõi hạ tầng, retry có điều kiện, không coi là business Fault |
-| **Lỗi mapping/contract** | XML response sai QName, thiếu field, unmarshalling fail | Dừng/đánh dấu incompatibility, không tự làm mất dữ liệu |
+| **SOAP Fault** | `ORDER_NOT_FOUND`, invalid request, security fault | Inspect Fault code/reason/detail, map to an appropriate domain/integration exception |
+| **Transport error** | DNS, TCP reset, timeout, TLS trust error, non-SOAP HTTP response | Monitor infrastructure, retry conditionally, do not treat as a business Fault |
+| **Mapping/contract error** | Wrong XML response QName, missing field, unmarshalling failure | Stop/flag incompatibility, do not silently drop data |
 
-`SoapFaultClientException` là exception phổ biến từ fault resolver mặc định trong Spring-WS; transport có thể tạo các loại `WebServiceIOException` hoặc transport exception khác. Các kiểu exception và cách phát hiện cụ thể phụ thuộc API/version đang dùng.
+`SoapFaultClientException` is the common exception thrown by Spring-WS's default fault resolver; transport failures can produce `WebServiceIOException` or other transport exceptions. Specific exception types and detection details depend on the API and version in use.
 
-### 11.2. Ví dụ xử lý Fault có kiểm soát
+### 11.2. Controlled Fault handling example
 
 ```java
 import org.springframework.ws.soap.client.SoapFaultClientException;
@@ -862,48 +862,48 @@ public OrderSnapshot getOrderSafely(String orderId) {
     try {
         return gateway.getOrder(orderId);
     } catch (SoapFaultClientException fault) {
-        // Đọc code/reason và typed detail theo WSDL, không chỉ faultstring.
+        // Read code/reason and typed detail per WSDL, not just faultstring.
         throw new PartnerSoapFaultException(
                 "Partner returned SOAP Fault", fault);
     } catch (WebServiceIOException transport) {
-        // Có thể request đã được xử lý: cân nhắc retry/idempotency.
+        // The request may already have been processed: evaluate retry/idempotency.
         throw new PartnerCommunicationException(
                 "Partner SOAP transport failed", transport);
     }
 }
 ```
 
-`PartnerSoapFaultException` và `PartnerCommunicationException` là exception **do ứng dụng tự định nghĩa**. Đoạn này là khung để phân loại, không phải implementation parser fault detail đầy đủ.
+`PartnerSoapFaultException` and `PartnerCommunicationException` are **application-defined** exceptions. This snippet is a classification skeleton, not a complete fault-detail parser implementation.
 
-**Không nên** biến tất cả Fault thành `OrderSnapshot(null, "FAILED", null)` hoặc trả một giá trị mặc định trông giống thành công. Điều đó che lỗi và có thể làm application tiếp tục thao tác nghiệp vụ trên dữ liệu không đáng tin.
+**Do not** turn every Fault into `OrderSnapshot(null, "FAILED", null)` or return a default object that looks like success. That hides errors and can cause the application to keep executing business actions on untrusted data.
 
-### 11.3. Khi cần typed SOAP Fault
+### 11.3. When typed SOAP Faults are needed
 
-Một đối tác có thể công bố fault detail schema, ví dụ mã `ORDER_NOT_FOUND` và `retryable=false`. Client cần đọc QName/detail theo WSDL/XSD, tránh chỉ tìm text trong `faultstring` hoặc `Reason`.
+A partner may publish a fault detail schema, such as error code `ORDER_NOT_FOUND` and `retryable=false`. The client should inspect QName/detail according to the WSDL/XSD rather than only searching text in `faultstring` or `Reason`.
 
-Có thể cấu hình `FaultMessageResolver` riêng hoặc xử lý `SoapFaultClientException` một cách có cấu trúc. Dù chọn cách nào, cần:
+You can configure a custom `FaultMessageResolver` or process `SoapFaultClientException` structurally. Either way, ensure you:
 
-- Bảo vệ chống XML parser/XXE khi đọc detail.
-- Không log raw token/headers.
-- Phân loại business retryable và non-retryable dựa trên contract.
-- Test SOAP 1.1 và SOAP 1.2 Fault đúng với binding thực tế.
+- Protect against XML parser/XXE risks when reading fault details.
+- Never log raw tokens/headers.
+- Classify business retryable vs. non-retryable faults based on the contract.
+- Test both SOAP 1.1 and SOAP 1.2 Faults matching the actual binding.
 
-## 12. HTTP status, Content-Type và lỗi trước SOAP
+## 12. HTTP status, Content-Type, and pre-SOAP errors
 
-Không nên coi HTTP status là toàn bộ kết quả SOAP.
+Do not treat the HTTP status code as the entire SOAP outcome.
 
-| Quan sát | Ý nghĩa có thể |
+| Observation | Possible meaning |
 |---|---|
-| HTTP 200 + response SOAP bình thường | Operation thành công ở lớp SOAP; vẫn cần kiểm tra nghiệp vụ |
-| HTTP 500 + `soap:Fault` | SOAP Fault hợp lệ theo binding, resolver có thể xử lý |
-| HTTP 400/415 + HTML hoặc text | Gateway/servlet từ chối trước SOAP endpoint |
-| HTTP 200 + Envelope sai version | Transport thành công nhưng protocol/contract không tương thích |
-| HTTP 502/503/504 từ proxy | Lỗi upstream/gateway, có thể không có SOAP Envelope |
-| Không nhận response sau send | Trạng thái xử lý phía server **không chắc chắn** |
+| HTTP 200 + normal SOAP response | Operation succeeded at the SOAP layer; business checks are still required |
+| HTTP 500 + `soap:Fault` | Valid SOAP Fault per binding; the resolver can handle it |
+| HTTP 400/415 + HTML or text | Gateway/servlet rejected the request before reaching the SOAP endpoint |
+| HTTP 200 + wrong Envelope version | Transport succeeded, but protocol/contract is incompatible |
+| HTTP 502/503/504 from proxy | Upstream/gateway failure, possibly without a SOAP Envelope |
+| No response after send | Server processing state is **uncertain** |
 
-### 12.1. Kiểm tra SOAP version trên cả request và response
+### 12.1. Checking SOAP version on both request and response
 
-Với SOAP 1.1:
+For SOAP 1.1:
 
 ```text
 Envelope:     http://schemas.xmlsoap.org/soap/envelope/
@@ -911,41 +911,41 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction:   "urn:example:orders:GetOrder"
 ```
 
-Với SOAP 1.2:
+For SOAP 1.2:
 
 ```text
 Envelope:     http://www.w3.org/2003/05/soap-envelope
 Content-Type: application/soap+xml; charset=utf-8; action="..."
 ```
 
-Media type có tham số; đừng so nguyên chuỗi `Content-Type == "application/soap+xml"`. Với MTOM/XOP, outer Content-Type có thể là `multipart/related` và cần kiểm tra root MIME part cùng binding.
+Media types carry parameters; do not compare the raw string `Content-Type == "application/soap+xml"`. With MTOM/XOP, the outer Content-Type may be `multipart/related`, requiring inspection of the root MIME part and binding.
 
-Việc chuyển SOAP 1.1 sang 1.2 không chỉ là thay `SoapVersion` ở client; phải có WSDL binding tương ứng và test response/Fault với đối tác.
+Switching from SOAP 1.1 to 1.2 is not just changing `SoapVersion` on the client; there must be a matching WSDL binding, and both responses and Faults must be tested with the partner.
 
-## 13. XML security và WS-Security trên SOAP client
+## 13. XML security and WS-Security on the SOAP client
 
-`WebServiceTemplate` không phải một security appliance. Nó có thể tích hợp các interceptor/transport thích hợp, nhưng **nếu không cấu hình**, một client gọi SOAP vẫn có thể thiếu các yêu cầu bảo mật quan trọng.
+`WebServiceTemplate` is not a security appliance. It can integrate appropriate interceptors and transports, but **without configuration**, a SOAP client can still miss critical security controls.
 
-### 13.1. Các lớp cần phân biệt
+### 13.1. Layers to distinguish
 
-| Lớp | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| HTTPS/mTLS | Mã hóa kênh, kiểm tra server certificate và tùy policy xác thực client certificate |
-| XML parser security | Chặn external entities/DTD không cần, giới hạn XML size/depth và entity expansion |
-| JAXB/XSD validation | Xác minh payload tuân các ràng buộc XSD |
-| WS-Security | XML Signature, encryption, UsernameToken, timestamp, anti-replay theo policy |
-| Authorization | Server quyết định client/partner có quyền đối với order nào |
-| Application resilience | Timeout, retry policy, idempotency, circuit breaking và observability |
+| HTTPS/mTLS | Channel encryption, server certificate verification, and optional client certificate authentication |
+| XML parser security | Blocking unnecessary external entities/DTDs, limiting XML size/depth and entity expansion |
+| JAXB/XSD validation | Verifying payload conformance against XSD constraints |
+| WS-Security | XML Signature, encryption, UsernameToken, timestamp, and anti-replay per policy |
+| Authorization | Server decides which orders the client/partner is permitted to access |
+| Application resilience | Timeouts, retry policies, idempotency, circuit breaking, and observability |
 
-**`wsu:Timestamp`** trong SOAP Header dùng cho security freshness; nó không tự đồng nghĩa với `updatedAt` của đơn hàng. **Chữ ký XML** có thể bảo vệ body và một số headers theo policy, nhưng không tự cấp quyền thao tác nghiệp vụ.
+**`wsu:Timestamp`** in the SOAP Header serves security freshness; it is not synonymous with an order's `updatedAt`. **XML Signatures** can protect the body and selected headers per policy, but do not by themselves grant business authorization.
 
-### 13.2. Thứ tự xử lý thông điệp được ký
+### 13.2. Processing order for signed messages
 
-Ở phía outbound, payload JAXB và các header liên quan cần hoàn thiện **trước khi ký**. Ở inbound, signature phải được kiểm tra trước khi client tin nội dung response theo policy.
+Outbound, the JAXB payload and relevant headers must be finalized **before signing**. Inbound, the signature must be verified before the client trusts the response content per policy.
 
 ```mermaid
 flowchart LR
-    A["JAXB request payload"] --> B["Callback thêm SOAP Header"]
+    A["JAXB request payload"] --> B["Callback adds SOAP Header"]
     B --> C["WS-Security sign/encrypt"]
     C --> D["Transport HTTPS/mTLS"]
     D --> E["Partner"]
@@ -954,81 +954,81 @@ flowchart LR
     G --> H["JAXB unmarshal / domain mapper"]
 ```
 
-Đây là một **trình tự bảo mật mong muốn**, không khẳng định mọi interceptor đều thực hiện đúng các bước đó theo mặc định. Cần cấu hình WSS4J/interceptors, certificate/truststore, policy và thứ tự, sau đó test chữ ký/timestamp thực tế.
+This is a **desired security order**, not a guarantee that every interceptor performs these steps out of the box. You must configure WSS4J/interceptors, certificates/truststores, policy, and ordering, then test actual signatures and timestamps.
 
-Nếu có request callback sửa SOAP Body sau khi security interceptor ký, chữ ký có thể sai. Hãy kiểm tra pipeline thực tế thay vì sửa node XML sau khi ký để “chữa” sai namespace.
+If a request callback modifies the SOAP Body after the security interceptor signs it, signature verification can fail. Inspect the actual pipeline rather than mutating XML nodes after signing to "patch" namespace mismatches.
 
-### 13.3. Parser XML và XXE
+### 13.3. XML parsers and XXE
 
-Khi đọc SOAP response từ đối tác, dữ liệu XML vẫn là **dữ liệu bên ngoài**. Hãy:
+When reading a SOAP response from a partner, XML data is still **external data**. Ensure you:
 
-- Cập nhật dependency Spring-WS, JAXB, SAAJ và XML parser phù hợp.
-- Cấu hình chặn DTD/external entities ở lớp parser/provider thực sự sử dụng.
-- Không mở `ACCESS_EXTERNAL_DTD` hay external schema resolution chỉ để “cho parse chạy”.
-- Giới hạn kích thước response, attachment và timeout.
-- Validate XSD và các giá trị nghiệp vụ sau unmarshalling.
-- Không đưa XML chưa kiểm chứng vào code XPath/XSLT cho phép `document()`/external URI tùy ý.
+- Keep Spring-WS, JAXB, SAAJ, and XML parser dependencies up to date.
+- Disable DTDs/external entities at the parser/provider layer actually in use.
+- Never enable `ACCESS_EXTERNAL_DTD` or external schema resolution just "to make parsing pass".
+- Limit response sizes, attachment sizes, and timeouts.
+- Validate against XSD and business rules after unmarshalling.
+- Do not pass unverified XML into XPath/XSLT code that permits arbitrary `document()` or external URIs.
 
-Không có một thuộc tính duy nhất của `WebServiceTemplate` bảo đảm phòng chống toàn bộ XXE/DoS. Phải kiểm tra provider, HTTP ingress/egress và thử payload độc hại trong môi trường cách ly.
+No single property on `WebServiceTemplate` guarantees full protection against XXE/DoS. You must inspect the provider, HTTP ingress/egress, and test malicious payloads in an isolated environment.
 
-## 14. Đồng bộ, thread safety và quản lý trạng thái per-call
+## 14. Synchronicity, thread safety, and per-call state management
 
-Một lời gọi `marshalSendAndReceive` thường **chặn thread gọi** trong khi chờ network response. Nếu application chạy trên servlet worker thread, những SOAP calls lâu có thể chiếm thread và ảnh hưởng throughput.
+A `marshalSendAndReceive` call typically **blocks the calling thread** while waiting for the network response. If the application runs on servlet worker threads, slow SOAP calls can tie up threads and hurt throughput.
 
-### 14.1. Các nguyên tắc an toàn khi dùng chung template
+### 14.1. Safe practices for sharing a template
 
-1. Cấu hình `WebServiceTemplate`, message factory, marshaller và interceptor trước khi nhận request; tránh thay đổi setter trong runtime.
-2. Tạo JAXB request object mới theo lời gọi; không tái sử dụng một object mutable cho nhiều thread.
-3. Không giữ `currentOrderId`, `currentPartner` hoặc `currentCorrelationId` trong field singleton client.
-4. Dùng callback theo invocation để ghi SOAP Header cần thiết.
-5. Nếu dùng các instance HTTP sender có pool, chọn pool sizing và max concurrent connections phù hợp, không mặc định pooled theo tên template.
-6. Phân biệt application request deadline và riêng read/connect timeout.
+1. Configure `WebServiceTemplate`, the message factory, marshaller, and interceptors before serving requests; avoid mutating setters at runtime.
+2. Create a fresh JAXB request object per call; do not reuse a mutable object across threads.
+3. Do not store `currentOrderId`, `currentPartner`, or `currentCorrelationId` in singleton client fields.
+4. Use per-invocation callbacks to write required SOAP Headers.
+5. If using pooled HTTP sender instances, size the pool and max concurrent connections appropriately; do not assume pooling solely from the template's name.
+6. Distinguish the application request deadline from individual read/connect timeouts.
 
-`Jaxb2Marshaller` của Spring được thiết kế để sử dụng như một bean chia sẻ sau khi cấu hình; trong quá trình marshal/unmarshal, implementation quản lý các instance JAXB marshaller/unmarshaller phù hợp. Tuy nhiên mọi custom JAXB adapter, listener hay interceptor tự viết vẫn phải tuân thủ thread safety.
+Spring's `Jaxb2Marshaller` is designed to be used as a shared bean after configuration; during marshal/unmarshal, the implementation manages underlying JAXB marshaller/unmarshaller instances safely. However, any custom JAXB adapter, listener, or interceptor you write must still maintain thread safety.
 
-### 14.2. Synchronous call trong application flow
+### 14.2. Synchronous calls in the application flow
 
 ```mermaid
 flowchart TD
-    A["REST/SOAP request vào ứng dụng"] --> B["Application service"]
+    A["Incoming REST/SOAP request"] --> B["Application service"]
     B --> C["OrderSoapGateway.getOrder()"]
     C --> D["WebServiceTemplate: synchronous send/receive"]
-    D --> E["Partner SOAP call qua mạng"]
+    D --> E["Partner SOAP call over network"]
     E --> D
-    D --> F["OrderSnapshot / lỗi"]
+    D --> F["OrderSnapshot / error"]
     F --> B
-    B --> G["Trả response cho caller ban đầu"]
+    B --> G["Return response to original caller"]
 ```
 
-Nếu ERP mất 8 giây để trả lời, application thread có thể chờ gần 8 giây cộng các chi phí liên quan. Đo thời gian end-to-end và kích thước thread pool. Cân nhắc bulkhead/circuit breaker/queue khi kiến trúc thực sự cần, nhưng **đừng tự biến một SOAP command chưa có idempotency thành thao tác retry nền không kiểm soát**.
+If the ERP takes 8 seconds to respond, the application thread may wait nearly 8 seconds plus overhead. Measure end-to-end latency and size thread pools accordingly. Consider bulkheads, circuit breakers, or queues when the architecture genuinely needs them, but **do not turn a non-idempotent SOAP command into uncontrolled background retries**.
 
-### 14.3. Timeout không chứng minh server chưa xử lý
+### 14.3. A timeout does not prove the server did not process the request
 
-Giả sử client gửi `SubmitOrderRequest` rồi timeout khi chờ response. Server có thể đã tạo order thành công. Nếu caller gửi lại một request khác thiếu idempotency key, có thể tạo trùng.
+Suppose the client sends `SubmitOrderRequest` and times out waiting for the response. The server may have successfully created the order. If the caller resends another request without an idempotency key, duplicates may be created.
 
-Phân biệt:
+Distinguish:
 
-- `correlationId`: nhận dạng luồng log/tracing.
-- `clientRequestId`/idempotency key: nhận dạng một command logic qua retry.
-- `orderId`: nhận dạng entity nghiệp vụ.
-- `wsu:Timestamp`: metadata bảo mật trong message.
+- `correlationId`: identifies a flow for logs/tracing.
+- `clientRequestId`/idempotency key: identifies one logical command across retries.
+- `orderId`: identifies the business entity.
+- `wsu:Timestamp`: security metadata in the message.
 
-Chính sách xử lý lỗi mạng phải xuất phát từ ngữ nghĩa operation, không chỉ từ exception class.
+Network error handling policies must come from operation semantics, not solely from exception classes.
 
-## 15. Kiểm thử client bằng `MockWebServiceServer`
+## 15. Testing the client with `MockWebServiceServer`
 
-Spring-WS cung cấp **`MockWebServiceServer`** trong `spring-ws-test` để mô phỏng một server SOAP phía đối tác mà không gửi HTTP thật. Nó gắn với `WebServiceTemplate` của client và xác minh:
+Spring-WS provides **`MockWebServiceServer`** in `spring-ws-test` to simulate a partner SOAP server without sending real HTTP traffic. It attaches to the client's `WebServiceTemplate` and verifies:
 
-- Payload XML được gửi có đúng QName/nội dung không.
-- SOAP action/header có được thiết lập theo kỳ vọng không (nếu matcher được hỗ trợ/cấu hình).
-- Client unmarshalling response và trả domain object đúng không.
-- Khi đối tác trả Fault, client có phân loại lỗi đúng không.
+- Whether the outgoing XML payload matches the expected QName/content.
+- Whether the SOAP action/headers are set as expected (when supported/configured matchers are used).
+- Whether the client unmarshals the response and returns the domain object properly.
+- Whether the client classifies errors properly when the partner returns a Fault.
 
-**Phân biệt:** `MockWebServiceClient` dùng để kiểm thử **inbound Spring-WS @Endpoint**, còn `MockWebServiceServer` dùng để kiểm thử **outbound WebServiceTemplate**. Dùng đúng công cụ để kiểm tra nơi cần.
+**Distinction:** `MockWebServiceClient` tests **inbound Spring-WS `@Endpoint`s**, whereas `MockWebServiceServer` tests **outbound `WebServiceTemplate`s**. Use the right tool for the layer under test.
 
-### 15.1. Happy-path test có payload request/response
+### 15.1. Happy-path test with request/response payloads
 
-Ví dụ test giả định có bean `OrderSoapGateway`, `ordersWebServiceTemplate` và JAXB classes của phần 3:
+Example test assuming `OrderSoapGateway`, `ordersWebServiceTemplate`, and the JAXB classes from section 3 exist:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1088,17 +1088,17 @@ class OrderSoapGatewayTest {
 }
 ```
 
-Điểm cần lưu ý:
+Key points to note:
 
-1. `MockWebServiceServer` kiểm tra **SOAP payload**, không yêu cầu cung cấp cả Envelope trong `StringSource`.
-2. JAXB XML prefix có thể khác `o`; matcher XML-aware theo khả năng thư viện, không nên viết assert dựa chỉ vào byte prefix.
-3. XSD ở ví dụ định nghĩa `updatedAt` bắt buộc, mapper yêu cầu offset; test dùng dữ liệu phù hợp.
-4. Đây là test tích hợp với Spring context, giả định các bean/fixture đầy đủ; không phải ví dụ chạy độc lập khi thiếu generated sources.
-5. `MockWebServiceServer` không khẳng định TLS, HTTP Content-Type hoặc timeout thực vì **không có network round-trip thật**.
+1. `MockWebServiceServer` inspects the **SOAP payload** and does not require the full Envelope in `StringSource`.
+2. JAXB XML prefixes may differ from `o`; XML-aware matchers account for this as supported by the library, so do not write assertions relying on exact byte prefixes.
+3. The sample XSD defines `updatedAt` as required and the mapper requires an offset; the test uses matching data.
+4. This is an integration test with a Spring context assuming full beans/fixtures; it will not run standalone without generated sources.
+5. `MockWebServiceServer` does not verify TLS, HTTP Content-Type, or real timeouts because **there is no actual network round-trip**.
 
 ### 15.2. Fault test
 
-Client phải có bài test cho SOAP Fault, không chỉ response thành công.
+The client must have tests for SOAP Faults, not just successful responses.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1128,11 +1128,11 @@ void propagatesPartnerFault() {
 }
 ```
 
-Đây là **phần trích của một test method** đặt trong class `OrderSoapGatewayTest` ở phần trước, nơi đã có các field `template` và `gateway`. Các imports cho `MockWebServiceServer`, `StringSource`, `RequestMatchers.payload` và `@Test` được dùng lại từ class đó. Tùy SOAP version, Fault code có thể khác: SOAP 1.1 dùng `Server`, SOAP 1.2 dùng `Receiver`.
+This is an **excerpt of a test method** placed inside the `OrderSoapGatewayTest` class from the previous section, which already provides the `template` and `gateway` fields. Imports for `MockWebServiceServer`, `StringSource`, `RequestMatchers.payload`, and `@Test` are reused from that class. Depending on the SOAP version, the Fault code varies: SOAP 1.1 uses `Server`, while SOAP 1.2 uses `Receiver`.
 
-### 15.3. Test callback SOAPAction
+### 15.3. Testing the SOAPAction callback
 
-Nên kiểm tra action bằng matcher của `spring-ws-test` khi phiên bản cung cấp `soapAction(...)` hoặc bằng message-level callback verification. Ví dụ về ý định:
+Verify the action using `spring-ws-test`'s `soapAction(...)` matcher when provided by your version, or via message-level callback verification. Intent example:
 
 ```text
 Expected SOAPAction: urn:example:orders:GetOrder
@@ -1140,29 +1140,29 @@ Expected payload QName: {urn:example:orders:v1}GetOrderRequest
 Expected response QName: {urn:example:orders:v1}GetOrderResponse
 ```
 
-**Không suy ra action từ payload QName.** Hai giá trị được quy định ở hai phần khác nhau của WSDL binding. Nếu đối tác yêu cầu giá trị action rỗng, test phải phản ánh hợp đồng thật chứ không dùng action ví dụ.
+**Do not infer the action from the payload QName.** The two values are defined in separate parts of the WSDL binding. If the partner requires an empty action value, tests should reflect the real contract rather than an example action.
 
-## 16. Test HTTP/TLS/interoperability ngoài mock
+## 16. Testing HTTP/TLS/interoperability beyond mocks
 
-Mock server rất hữu ích cho phần JAXB/gateway logic nhưng không thể thay thế kiểm thử network với hệ thống thực hoặc môi trường đối tác.
+A mock server is great for JAXB/gateway logic, but cannot replace network testing against a real system or partner environment.
 
-### 16.1. Ma trận kiểm thử các lớp
+### 16.1. Layered testing matrix
 
-| Mức test | Cần xác nhận |
+| Test level | What to verify |
 |---|---|
-| Mapper unit test | `XMLGregorianCalendar` → `Instant` đúng offset; missing data bị từ chối |
-| JAXB schema test | Request/response đúng QName và XSD; không chỉ well-formed |
-| `MockWebServiceServer` | Payload, SOAPAction, normal response, SOAP Fault và client adapter |
-| Local HTTP test | `Content-Type`, SOAP version, HTTP headers, error status, timeouts |
+| Mapper unit test | `XMLGregorianCalendar` → `Instant` with valid offset; missing data is rejected |
+| JAXB schema test | Request/response match QName and XSD; not merely well-formed |
+| `MockWebServiceServer` | Payload, SOAPAction, normal response, SOAP Fault, and client adapter |
+| Local HTTP test | `Content-Type`, SOAP version, HTTP headers, error statuses, timeouts |
 | TLS/mTLS test | Truststore, hostname verification, client certificate, rotation/expiry |
-| WS-Security test | Signature, timestamp, encryption, UsernameToken theo policy |
-| WSDL interop | Client Java/.NET khác công nghệ đọc WSDL và trao đổi payload/Fault |
+| WS-Security test | Signature, timestamp, encryption, UsernameToken per policy |
+| WSDL interop | Java/.NET clients on different stacks reading the WSDL and exchanging payloads/Faults |
 | Load test | Throughput, pool exhaustion, heap, GC, p95/p99 latency, retry load |
-| Negative XML test | XXE/external entity, namespace sai, payload quá lớn, invalid schema |
+| Negative XML test | XXE/external entities, wrong namespaces, oversized payloads, invalid schemas |
 
-### 16.2. Dùng curl quan sát SOAP request qua HTTP ở môi trường thử nghiệm
+### 16.2. Using curl to inspect a SOAP request over HTTP in a test environment
 
-Lưu payload SOAP 1.1 vào `get-order-soap11.xml` rồi:
+Save the SOAP 1.1 payload to `get-order-soap11.xml`, then run:
 
 ```bash
 curl -i --request POST "http://localhost:8080/ws" \
@@ -1171,116 +1171,116 @@ curl -i --request POST "http://localhost:8080/ws" \
   --data-binary @get-order-soap11.xml
 ```
 
-Lệnh này dùng để quan sát **raw HTTP** trên endpoint thử nghiệm; nó không chạy `WebServiceTemplate`. Có thể đối chiếu headers/body với request được Java client tạo. Với HTTPS/mTLS, cần dùng chứng chỉ test hợp lệ và không tắt xác minh server certificate.
+This command observes **raw HTTP** against a test endpoint; it does not run `WebServiceTemplate`. You can compare its headers/body with the requests produced by the Java client. With HTTPS/mTLS, use valid test certificates and do not disable server certificate verification.
 
-`curl -i` hiển thị status, headers và body. Nếu HTTP response là HTML từ gateway, không được cố JAXB-unmarshal nó như một SOAP response.
+`curl -i` prints status, headers, and body. If the HTTP response is HTML from a gateway, do not attempt to JAXB-unmarshal it as a SOAP response.
 
-### 16.3. WSDL công bố qua proxy
+### 16.3. WSDL exposed behind a proxy
 
-Địa chỉ nội bộ của backend có thể khác public URL của đối tác. Hãy đọc WSDL tại chính URL public và kiểm tra `soap:address`, binding, action, XSD imports và certificate trust. `setDefaultUri` của client phải trỏ đúng địa chỉ truy cập, không mặc định dùng URL minh họa trong tài liệu.
+The backend's internal address may differ from the partner's public URL. Read the WSDL at the exact public URL and verify `soap:address`, bindings, actions, XSD imports, and certificate trust. The client's `setDefaultUri` must point to the actual reachable address, not default to an illustrative URL from documentation.
 
-## 17. Chẩn đoán sự cố theo từng giai đoạn vòng đời
+## 17. Troubleshooting by lifecycle stage
 
-| Triệu chứng | Giai đoạn thường liên quan | Hướng kiểm tra |
+| Symptom | Typically affected stage | What to check |
 |---|---|---|
-| `No SAAJ provider` | Tạo message factory | Kiểm tra API/provider Jakarta SAAJ và dependency runtime |
-| `JAXBException`: class không được nhận diện | Marshal request | Kiểm tra context path, `ObjectFactory`, JAXB runtime/generator |
-| Request XML có namespace sai | JAXB/XML payload | So generated binding với targetNamespace XSD |
-| Đối tác báo 415 | HTTP transport | SOAP 1.1/1.2, `Content-Type`, MTOM root MIME |
-| Endpoint đối tác không nhận operation | WSDL action/QName | So `SOAPAction`, WSDL binding và payload QName |
-| TLS handshake thất bại | HTTP sender/TLS | Trust chain, hostname, cipher/protocol, mTLS cert |
-| Timeout nhưng ERP có thể đã cập nhật | Network/read timeout | Kiểm tra idempotency, trạng thái server và retry policy |
-| HTTP 500 nhưng client không thấy SOAP Fault | Gateway hoặc parser | Phân biệt raw HTTP error với SOAP Fault envelope |
-| `SoapFaultClientException` | SOAP Fault resolver | Parse fault code/reason/detail, map theo contract |
-| Unmarshal trả sai type | JAXB response | Xem `JAXBElement`, context package và QName response |
-| Response có ngày giờ lệch | Domain mapper | Offset/timezone, `xs:dateTime` semantics |
-| Request B gửi tới URI của A | Shared template mutated | Không `setDefaultUri` per call, chọn URI có allowlist |
-| Correlation Header của A xuất hiện ở B | Singleton callback/interceptor giữ state | Context per-call, immutable values, không shared mutable field |
-| Signature mismatch | Security pipeline | Chỉnh payload/header sau khi ký, sai canonicalization/policy |
-| Tăng đột biến heap/latency | SOAP/JAXB/HTTP | SAAJ DOM, attachments, HTTP connection pool, validation/logging |
-| Mock test pass, production fail | Network/security ngoài mock | Test TLS, HTTP headers, proxy, WSDL và provider thực |
+| `No SAAJ provider` | Message factory creation | Check Jakarta SAAJ API/provider and runtime dependencies |
+| `JAXBException`: class not recognized | Request marshalling | Check context path, `ObjectFactory`, JAXB runtime/generator |
+| Request XML has wrong namespace | JAXB/XML payload | Compare generated binding against XSD `targetNamespace` |
+| Partner returns 415 | HTTP transport | SOAP 1.1/1.2, `Content-Type`, MTOM root MIME |
+| Partner endpoint rejects operation | WSDL action/QName | Compare `SOAPAction`, WSDL binding, and payload QName |
+| TLS handshake fails | HTTP sender/TLS | Trust chain, hostname, cipher/protocol, mTLS cert |
+| Timeout yet ERP may have updated | Network/read timeout | Check idempotency, server state, and retry policy |
+| HTTP 500 without a SOAP Fault | Gateway or parser | Distinguish raw HTTP error from SOAP Fault envelope |
+| `SoapFaultClientException` | SOAP Fault resolver | Parse fault code/reason/detail and map per contract |
+| Unmarshal returns wrong type | JAXB response | Check `JAXBElement`, context package, and response QName |
+| Response timestamps are shifted | Domain mapper | Offset/timezone, `xs:dateTime` semantics |
+| Request B goes to A's URI | Shared template mutated | Never call `setDefaultUri` per call; select from an allowlist |
+| A's Correlation Header appears on B | Stateful singleton callback/interceptor | Per-call context, immutable values, no shared mutable fields |
+| Signature mismatch | Security pipeline | Payload/header mutated after signing, wrong canonicalization/policy |
+| Sudden heap/latency spike | SOAP/JAXB/HTTP | SAAJ DOM, attachments, HTTP connection pool, validation/logging |
+| Mock tests pass, production fails | Network/security beyond mocks | Test TLS, HTTP headers, proxies, WSDL, and real provider |
 
-### 17.1. Một quy trình debug có hiệu quả
+### 17.1. An effective debugging workflow
 
-Đi theo thứ tự thay vì sửa ngẫu nhiên code:
+Proceed in order rather than randomly changing code:
 
-1. **Kiểm tra hợp đồng:** WSDL binding, XSD, action và SOAP version.
-2. **Kiểm tra Java payload:** generated request type, JAXB context, root QName.
-3. **Kiểm tra outbound message:** SOAPAction, Header, Envelope namespace, XML validation.
-4. **Kiểm tra HTTP/TLS:** Content-Type, URI, certificates, timeout, proxy/gateway.
-5. **Kiểm tra inbound response:** HTTP status, SOAP Envelope/Fault, security verification.
-6. **Kiểm tra unmarshal và domain mapping:** null/nil, offset, enum, schema version.
-7. **Kiểm tra retry/concurrency:** idempotency key, pooled connections, shared mutable state.
+1. **Check the contract:** WSDL binding, XSD, action, and SOAP version.
+2. **Check the Java payload:** generated request type, JAXB context, root QName.
+3. **Check the outbound message:** SOAPAction, Headers, Envelope namespace, XML validation.
+4. **Check HTTP/TLS:** Content-Type, URI, certificates, timeouts, proxy/gateway.
+5. **Check the inbound response:** HTTP status, SOAP Envelope/Fault, security verification.
+6. **Check unmarshalling and domain mapping:** null/nil, offset, enums, schema version.
+7. **Check retry/concurrency:** idempotency key, pooled connections, shared mutable state.
 
-Ghi log **metadata** như operation, correlation ID, SOAP version, endpoint alias, status, latency và fault category. Không ghi raw UsernameToken, private key, HTTP Authorization, WS-Security signatures hoặc dữ liệu cá nhân trong payload.
+Log **metadata** such as operation, correlation ID, SOAP version, endpoint alias, status, latency, and fault category. Never log raw UsernameTokens, private keys, HTTP Authorization headers, WS-Security signatures, or personal data inside payloads.
 
-## 18. Những sai lầm thiết kế thường gặp
+## 18. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Right approach |
 |---|---|---|
-| Tự dựng SOAP Envelope bằng nối chuỗi | Sai namespace, escaping, header, Fault | JAXB `marshalSendAndReceive` hoặc Source API phù hợp |
-| Dùng DTO JAXB làm domain model | XSD thay đổi lan sang business code | Dùng gateway/mapper sang domain model |
-| Sửa file generated JAXB để thêm setter | Mất thay đổi khi regenerate | Dùng XJB/XmlAdapter/mapper đúng tầng |
-| Gọi SOAP 1.2 bằng factory SOAP 1.1 | VersionMismatch/415 | Đồng bộ factory, WSDL, Envelope và media type |
-| Không đặt SOAPAction theo WSDL | Đối tác từ chối operation | Dùng callback theo action đã công bố |
-| Cấu hình template nhưng quên sender/timeouts | Request chờ dài hoặc TLS sai | Cấu hình transport riêng và end-to-end deadline |
-| Tin XML response vì unmarshalling thành công | Facets/security có thể chưa được kiểm | Bật XSD validation, xác minh WS-Security và domain rules |
-| Retry mọi exception | Tạo duplicate command | Idempotency key, bounded retry và phân loại lỗi |
-| Xóa/hạ thấp lỗi Fault bằng default object | Business xử lý trên trạng thái giả | Map Fault sang lỗi rõ ràng |
-| Ghi token hoặc SOAP raw vào log | Lộ dữ liệu nhạy cảm | Redaction và observability metadata |
-| Lưu current URI/partner/correlation trong singleton | Trộn request khi chạy đồng thời | Callback và data per invocation |
-| Chỉ test mock server | Bỏ qua TLS, HTTP headers, proxy | Bổ sung live HTTP/security/interop |
-| Không kiểm tra SOAP Fault schema | Client cũ không parse typed fault | Contract test cả response và Fault |
-| Bỏ qua `JAXBElement` | ClassCastException / unexpected response | Dựa trên generated binding thực tế |
+| Building SOAP Envelopes via string concatenation | Wrong namespaces, escaping, headers, Faults | JAXB `marshalSendAndReceive` or appropriate Source API |
+| Using JAXB DTOs as domain models | XSD changes leak into business code | Use a gateway/mapper to a domain model |
+| Editing generated JAXB files to add setters | Edits lost on regeneration | Use XJB/XmlAdapter/mapper at the proper layer |
+| Calling SOAP 1.2 with a SOAP 1.1 factory | VersionMismatch/415 | Align factory, WSDL, Envelope, and media type |
+| Omitting SOAPAction from WSDL | Partner rejects the operation | Use a callback with the published action |
+| Configuring template without sender/timeouts | Hanging requests or broken TLS | Configure dedicated transport and end-to-end deadlines |
+| Trusting XML response just because unmarshal succeeded | Facets/security may remain unchecked | Enable XSD validation, verify WS-Security and domain rules |
+| Retrying every exception | Creates duplicate commands | Idempotency keys, bounded retries, and error classification |
+| Masking Faults with a default object | Business logic acts on fake state | Map Faults to explicit errors |
+| Logging tokens or raw SOAP messages | Leaks sensitive data | Redaction and metadata observability |
+| Storing current URI/partner/correlation in a singleton | Requests mix under concurrency | Per-invocation callbacks and data |
+| Testing only with a mock server | Misses TLS, HTTP headers, proxies | Add live HTTP/security/interop tests |
+| Ignoring the SOAP Fault schema | Older client fails to parse typed faults | Contract-test both responses and Faults |
+| Overlooking `JAXBElement` | `ClassCastException` / unexpected response | Rely on actual generated bindings |
 
-## 19. Quy trình triển khai client SOAP đồng bộ trong dự án
+## 19. Workflow for implementing a synchronous SOAP client in a project
 
 ```mermaid
 flowchart TD
-    A["Nhận WSDL/XSD và policy của đối tác"] --> B["Chốt SOAP version, operation, action, Fault"]
-    B --> C["Generate JAXB classes / lựa chọn XML Source"]
-    C --> D["Config SoapMessageFactory + Jaxb2Marshaller"]
-    D --> E["Config WebServiceTemplate + HTTP sender / URI"]
-    E --> F["Thêm callback, ClientInterceptor, WS-Security khi cần"]
-    F --> G["Tạo SOAP gateway và mapper domain"]
+    A["Receive partner WSDL/XSD and policies"] --> B["Confirm SOAP version, operation, action, Faults"]
+    B --> C["Generate JAXB classes / choose XML Source"]
+    C --> D["Configure SoapMessageFactory + Jaxb2Marshaller"]
+    D --> E["Configure WebServiceTemplate + HTTP sender / URI"]
+    E --> F["Add callbacks, ClientInterceptor, WS-Security as needed"]
+    F --> G["Build SOAP gateway and domain mapper"]
     G --> H["MockWebServiceServer: request/response/Fault"]
-    H --> I["HTTP/TLS/interop test với partner"]
-    I --> J["Timeout, idempotency, metrics, release"]
+    H --> I["HTTP/TLS/interop tests with partner"]
+    I --> J["Timeouts, idempotency, metrics, release"]
 ```
 
-Một quy trình thực dụng:
+A pragmatic workflow:
 
-1. **Lấy WSDL/XSD chính thức:** lưu version, operation, action, fault detail và security policy.
-2. **Xác định nhu cầu ứng dụng:** chỉ đọc/query hay tạo command có side effect, đồng bộ bao lâu, timeout bao nhiêu.
-3. **Generate JAXB** theo toolchain tương thích; không sửa generated classes.
-4. **Cấu hình message factory** theo SOAP 1.1/1.2 và JAXB marshaller đúng package/schema.
-5. **Cấu hình template/sender:** endpoint URI theo môi trường, timeout, TLS/mTLS, proxy/pool khi cần.
-6. **Thêm callback/interceptors:** SOAPAction, header, WS-Security theo policy; giữ data per-call.
-7. **Viết SOAP gateway:** một operation rõ ràng, tạo request mới, map response sang domain và phân loại lỗi.
+1. **Obtain official WSDL/XSD:** record version, operation, action, fault details, and security policy.
+2. **Determine application needs:** read-only query or side-effecting command, acceptable synchronous duration, timeout budgets.
+3. **Generate JAXB** using a compatible toolchain; never edit generated classes.
+4. **Configure the message factory** for SOAP 1.1/1.2 and the JAXB marshaller with the right package/schema.
+5. **Configure template/sender:** environment-specific endpoint URI, timeouts, TLS/mTLS, proxy/pool as required.
+6. **Add callbacks/interceptors:** SOAPAction, headers, WS-Security per policy; keep data per-call.
+7. **Write the SOAP gateway:** clear operations, fresh requests, domain response mapping, and error classification.
 8. **Mock tests:** payload, header/action, SOAP Fault, invalid XML, unexpected JAXB type.
-9. **Kiểm thử thật:** HTTPS, WSDL binding, chứng chỉ, interop, timeout/partial failure và load.
-10. **Đưa vào vận hành:** correlation/metrics an toàn, alert timeout/fault, rotation certificate và đánh giá retry/idempotency.
+9. **Real integration tests:** HTTPS, WSDL binding, certificates, interop, timeout/partial failure, and load.
+10. **Operate safely:** safe correlation/metrics, timeout/fault alerts, certificate rotation, and retry/idempotency reviews.
 
-### Checklist trước khi kết nối production
+### Pre-production connection checklist
 
-- [ ] WSDL/XSD và SOAP action lấy từ hợp đồng đã được duyệt, không đoán.
-- [ ] Generated JAXB package, root element, `ObjectFactory` và namespace khớp XSD.
-- [ ] `SaajSoapMessageFactory` đúng SOAP 1.1/1.2 của đối tác.
-- [ ] `Jaxb2Marshaller`/unmarshaller được cấu hình đúng và có validation theo policy.
-- [ ] `WebServiceTemplate` có URI hợp lệ, sender và timeout phù hợp.
-- [ ] URI per call không lấy từ đầu vào không tin cậy; không mutate singleton template.
-- [ ] SOAP Header, correlation và SOAPAction đúng binding.
-- [ ] TLS/mTLS, truststore, hostname verification và WS-Security đúng policy.
-- [ ] SOAP Fault, HTTP error, timeout và JAXB errors được phân loại rõ.
-- [ ] Retry chỉ thực hiện khi an toàn; command có idempotency key theo hợp đồng.
-- [ ] Có `MockWebServiceServer` tests và HTTP/security/interoperability tests.
-- [ ] Log không tiết lộ token, chứng chỉ riêng tư, payload nhạy cảm.
+- [ ] WSDL/XSD and SOAP action come from an approved contract, never guessed.
+- [ ] Generated JAXB package, root elements, `ObjectFactory`, and namespaces match the XSD.
+- [ ] `SaajSoapMessageFactory` matches the partner's SOAP 1.1/1.2 version.
+- [ ] `Jaxb2Marshaller`/unmarshaller is configured properly with policy-aligned validation.
+- [ ] `WebServiceTemplate` has a valid URI, appropriate sender, and timeouts.
+- [ ] Per-call URIs never come from untrusted input; singleton template is never mutated.
+- [ ] SOAP Headers, correlation, and SOAPAction match the binding.
+- [ ] TLS/mTLS, truststore, hostname verification, and WS-Security follow policy.
+- [ ] SOAP Faults, HTTP errors, timeouts, and JAXB errors are cleanly separated.
+- [ ] Retries occur only when safe; commands carry contract-defined idempotency keys.
+- [ ] Both `MockWebServiceServer` tests and HTTP/security/interoperability tests exist.
+- [ ] Logs never expose tokens, private certificates, or sensitive payloads.
 
-## 20. Bài tập thực hành
+## 20. Hands-on exercises
 
-### Bài tập 1 — Vẽ vòng đời lời gọi
+### Exercise 1 — Diagram the call lifecycle
 
-Cho lời gọi:
+Given the call:
 
 ```java
 GetOrderResponse reply = (GetOrderResponse)
@@ -1289,39 +1289,39 @@ GetOrderResponse reply = (GetOrderResponse)
                 new SoapActionCallback("urn:example:orders:GetOrder"));
 ```
 
-Hãy vẽ sơ đồ từ `GetOrderRequest` Java đến `GetOrderResponse` Java, đánh dấu:
+Draw a diagram from the Java `GetOrderRequest` to the Java `GetOrderResponse`, marking:
 
-- Tạo SOAP message bằng factory.
-- Marshal JAXB request.
-- Request callback và client interceptors.
+- SOAP message creation by the factory.
+- JAXB request marshalling.
+- Request callback and client interceptors.
 - HTTP sender/TLS.
-- Đọc response, phân loại Fault, unmarshal và trả kết quả.
+- Reading the response, Fault classification, unmarshalling, and returning the result.
 
-Giải thích vì sao lời gọi là **đồng bộ**, và trường hợp timeout không cho biết chắc server đã thực hiện command chưa.
+Explain why the call is **synchronous**, and why a timeout does not tell you for certain whether the server executed the command.
 
-### Bài tập 2 — Viết SOAP gateway không để rò JAXB vào domain
+### Exercise 2 — Write a SOAP gateway without leaking JAXB into the domain
 
-Dựa trên XSD ở phần 3, tạo `OrderSoapGateway` và `OrderSoapMapper`:
+Based on the XSD in section 3, build `OrderSoapGateway` and `OrderSoapMapper`:
 
-1. Trả `OrderSnapshot` thay cho JAXB `GetOrderResponse`.
-2. Kiểm tra `updatedAt` phải có offset trước khi chuyển `Instant`.
-3. Từ chối response thiếu `orderId`.
-4. Xử lý trường hợp XJC dùng `JAXBElement`.
-5. Không lưu `currentOrderId` hoặc `currentPartner` trong field singleton.
+1. Return `OrderSnapshot` instead of JAXB `GetOrderResponse`.
+2. Verify `updatedAt` has an offset before converting to `Instant`.
+3. Reject responses missing `orderId`.
+4. Handle cases where XJC uses `JAXBElement`.
+5. Never store `currentOrderId` or `currentPartner` in singleton fields.
 
-### Bài tập 3 — Kiểm thử bằng `MockWebServiceServer`
+### Exercise 3 — Test with `MockWebServiceServer`
 
-Tạo ba kịch bản:
+Create three scenarios:
 
-- Happy path: gửi `GetOrderRequest` và nhận `GetOrderResponse`, assert domain value.
-- SOAP Fault: ERP trả `ORDER_NOT_FOUND` hoặc `Server` Fault; assert error được phân loại đúng.
-- Response không tương thích: sai QName hoặc thiếu `updatedAt`; assert gateway không trả object thành công giả.
+- Happy path: send `GetOrderRequest` and receive `GetOrderResponse`, asserting domain values.
+- SOAP Fault: ERP returns `ORDER_NOT_FOUND` or a `Server` Fault; assert errors are properly classified.
+- Incompatible response: wrong QName or missing `updatedAt`; assert the gateway never returns a fake success object.
 
-Thêm test SOAPAction theo API matcher phù hợp version đã chọn. Giải thích tại sao test mock không đủ chứng minh Content-Type/mTLS/HTTPS.
+Add a SOAPAction test using the matcher API suited to your chosen version. Explain why mock tests alone cannot prove Content-Type/mTLS/HTTPS behavior.
 
-### Bài tập 4 — Cấu hình hai đối tác khác SOAP version
+### Exercise 4 — Configure two partners with different SOAP versions
 
-Đối tác A dùng SOAP 1.1, đối tác B dùng SOAP 1.2. Thiết kế hai bộ:
+Partner A uses SOAP 1.1, Partner B uses SOAP 1.2. Design two setups covering:
 
 - Message factory.
 - JAXB context/schema.
@@ -1329,33 +1329,33 @@ Thêm test SOAPAction theo API matcher phù hợp version đã chọn. Giải th
 - SOAPAction/action policy.
 - Gateway/domain mapper.
 
-Kiểm tra không đổi `setSoapVersion` hay `setDefaultUri` trên singleton template trong lúc nhiều request chạy đồng thời.
+Verify that `setSoapVersion` or `setDefaultUri` is never mutated on a singleton template while concurrent requests run.
 
-### Bài tập 5 — Timeout, retry và idempotency
+### Exercise 5 — Timeouts, retries, and idempotency
 
-Đối tác nhận operation `CreateOrder` nhưng response có thể bị mất sau khi commit. Thiết kế:
+A partner accepts a `CreateOrder` operation, yet the response can be lost after commit. Design:
 
-1. `clientRequestId` bền vững cho cùng command logic.
-2. Timeout và retry có giới hạn, có logging correlation.
-3. Quy tắc xử lý response thành công, SOAP Fault retryable và non-retryable.
-4. Cách truy vấn trạng thái sau timeout để tránh tạo trùng đơn.
-5. Kiểm thử hai request retry đồng thời với cùng idempotency key.
+1. A durable `clientRequestId` for the same logical command.
+2. Bounded timeouts and retries with correlation logging.
+3. Handling rules for successful responses, retryable SOAP Faults, and non-retryable SOAP Faults.
+4. How to query status after a timeout to prevent creating duplicate orders.
+5. Testing two concurrent retry requests sharing the same idempotency key.
 
-### Bài tập 6 — Security và interop
+### Exercise 6 — Security and interoperability
 
-Thiết lập môi trường test có HTTPS/mTLS và WS-Security theo policy, thực hiện:
+Set up a test environment with HTTPS/mTLS and WS-Security per policy, and verify:
 
-- Client với chứng chỉ hợp lệ/không hợp lệ.
-- SOAP Header/WS-Security có chữ ký hợp lệ và signature sai.
-- Timestamp hết hạn hoặc message bị phát lại theo chính sách.
-- SOAP request sai XSD hoặc namespace.
-- SOAP Fault có detail đúng contract.
-- Kiểm tra không có password, token, private key hoặc dữ liệu cá nhân trong log.
+- Clients with valid vs. invalid certificates.
+- SOAP Header/WS-Security with valid vs. invalid signatures.
+- Expired timestamps or replayed messages per policy.
+- SOAP requests violating XSD or namespaces.
+- SOAP Faults with contract-compliant details.
+- Ensuring no passwords, tokens, private keys, or personal data appear in logs.
 
-## 21. Tổng kết
+## 21. Summary
 
-**`WebServiceTemplate` là trung tâm của SOAP client đồng bộ trong Spring-WS:** nó tạo message qua factory, marshal payload, chạy callback/interceptors, gửi request bằng transport, nhận response, xử lý Fault và unmarshal kết quả. Một lời gọi `marshalSendAndReceive` trông ngắn gọn nhưng thực chất đi qua nhiều lớp có trách nhiệm rõ ràng.
+**`WebServiceTemplate` is at the heart of synchronous SOAP clients in Spring-WS:** it creates messages through a factory, marshals payloads, runs callbacks/interceptors, sends requests over a transport, receives responses, handles Faults, and unmarshals results. A `marshalSendAndReceive` call looks concise, yet actually traverses multiple layers with clear responsibilities.
 
-Với hướng **contract-first**, giữ **XSD/WSDL là nguồn hợp đồng**, dùng **JAXB** cho payload XML, cấu hình đúng **SOAP version, action, sender, HTTPS và WS-Security**, rồi đưa kết quả qua **gateway/mapper** sang domain. Kiểm thử cả response bình thường, SOAP Fault, lỗi mạng, timeout và concurrency; không coi việc mock pass là đủ cho tương thích liên hệ thống.
+With a **contract-first** approach, treat **XSD/WSDL as the source of the contract**, use **JAXB** for XML payloads, properly configure **SOAP version, action, sender, HTTPS, and WS-Security**, and translate results through a **gateway/mapper** into the domain. Test normal responses, SOAP Faults, network failures, timeouts, and concurrency; never assume passing mocks alone guarantees cross-system interoperability.
 
-Khi vòng đời request–response được hiểu tường minh và mọi lỗi được phân loại đúng, một SOAP client Java có thể tích hợp ổn định với ERP, ngân hàng hoặc các hệ thống doanh nghiệp khác mà không làm rò chi tiết SOAP vào nghiệp vụ.
+When the request–response lifecycle is clearly understood and every error is properly classified, a Java SOAP client can integrate reliably with ERPs, banks, or other enterprise systems without leaking SOAP details into business logic.

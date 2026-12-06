@@ -1,81 +1,81 @@
-# Ẩn thông tin xác thực, cookie và dữ liệu cá nhân trong bằng chứng chẩn đoán
+# Redacting Credentials, Cookies, and Personal Data in Diagnostic Evidence
 
-> **Chương:** Quan sát và chẩn đoán  
-> **Phạm vi:** HTTP request-response và các bằng chứng dùng để điều tra lỗi giữa client, proxy, gateway và server.
+> **Chapter:** Observability and Diagnostics  
+> **Scope:** HTTP request–response exchanges and diagnostic evidence used to investigate errors across client, proxy, gateway, and server.
 
-Một yêu cầu hỗ trợ kỹ thuật thường bắt đầu bằng câu “Hãy gửi request/response, ảnh Network hoặc log để xem lỗi”. Những bằng chứng đó rất hữu ích để phân tích URL, method, status code, header, body, phiên bản HTTP, redirect, cache và lỗi truyền tải. Nhưng chúng cũng có thể chứa **mật khẩu, access token, session cookie, thông tin cá nhân và dữ liệu nghiệp vụ**. Nếu sao chép nguyên trạng vào issue, email, công cụ theo dõi lỗi hoặc nhóm chat, người nhận có thể vô tình được trao quyền truy cập tài khoản hay dữ liệu mà họ không cần.
+A technical support request often starts with "Please send the request/response, Network screenshot, or logs to inspect the error." That evidence is vital for analyzing URLs, methods, status codes, headers, bodies, HTTP versions, redirects, caching, and transport errors. Yet it can also contain **passwords, access tokens, session cookies, personal data, and business payloads**. Pasting it verbatim into an issue, email, bug tracker, or chat channel can inadvertently grant recipients access to accounts or data they should not see.
 
-Bài học này hướng dẫn cách **giữ lại tín hiệu kỹ thuật cần thiết để chẩn đoán HTTP** trong khi loại bỏ hoặc thay thế giá trị nhạy cảm trước khi lưu trữ hoặc chia sẻ. Mục tiêu không phải xóa hết mọi thứ: một bằng chứng tốt vẫn cho biết request nào gặp lỗi, ở bước nào, lỗi HTTP hay lỗi mạng, và có liên quan đến header, body, redirect, content negotiation hoặc cache hay không.
+This lesson explains how to **retain the technical signals needed for HTTP diagnostics** while removing or replacing sensitive values before storing or sharing evidence. The goal is not to erase everything: good evidence still shows which request failed, at which step, whether the fault is HTTP or network, and whether headers, body, redirects, content negotiation, or caching are involved.
 
-## 1. Bằng chứng chẩn đoán HTTP là gì và vì sao có rủi ro?
+## 1. What Is HTTP Diagnostic Evidence and Why Is It Risky?
 
-**Bằng chứng chẩn đoán** là dữ liệu ghi lại một phần hoạt động của request-response để điều tra sự cố, ví dụ:
+**Diagnostic evidence** is any data recorded from a request–response interaction to investigate an incident, such as:
 
-- Request/response thô: request line, status line, header và body.
-- Log của ứng dụng Java, client HTTP, servlet filter, reverse proxy, API gateway hoặc load balancer.
-- Bản xuất **HAR** (HTTP Archive) và mục **Network** trong Developer Tools của trình duyệt.
-- Lệnh `curl` sao chép từ trình duyệt, kết quả `curl -v`, `curl --trace`, Postman hoặc công cụ thử API.
-- Trace/span phân tán, log APM, dữ liệu thu từ OpenTelemetry, báo cáo lỗi và ảnh chụp màn hình.
-- Bản ghi gói tin hoặc dữ liệu tại proxy có khả năng giải mã TLS trong môi trường được cấp phép.
+- Raw request/response data: request line, status line, headers, and body.
+- Logs from a Java application, HTTP client, servlet filter, reverse proxy, API gateway, or load balancer.
+- **HAR** (HTTP Archive) exports and the browser Developer Tools **Network** panel.
+- `curl` commands copied from the browser, `curl -v` or `curl --trace` output, Postman exports, or API testing tools.
+- Distributed traces/spans, APM logs, OpenTelemetry telemetry, error reports, and screenshots.
+- Packet captures or TLS-decrypted proxy data collected in an authorized environment.
 
-Mỗi nguồn có cách ghi khác nhau. Có công cụ chỉ lưu metadata, nhưng cũng có công cụ lưu **toàn bộ request/response header, query string, cookie hoặc body**. Không nên suy luận rằng dữ liệu “chỉ để debug” nên mặc nhiên an toàn.
+Each source records data differently. Some tools log only metadata, whereas others record **entire request/response headers, query strings, cookies, or bodies**. Never assume data marked "debug only" is automatically safe.
 
-Ví dụ: request `GET /v1/profile` trả `401 Unauthorized`. Người hỗ trợ chỉ cần biết endpoint, status, thời điểm tương đối, loại xác thực được dùng và request ID. Họ **không cần giá trị** của access token hoặc cookie. Nếu file HAR chứa những giá trị đó, việc đính kèm HAR chưa kiểm tra có thể gây lộ phiên đăng nhập.
+For example, a `GET /v1/profile` request returns `401 Unauthorized`. Support only needs the endpoint, status, approximate timestamp, authentication scheme used, and request ID. They **do not need the value** of the access token or cookie. If a HAR file contains those values, attaching an unvetted HAR can leak active login sessions.
 
-### Cần phân biệt ba thao tác
+### Distinguish Three Practices
 
-| Thao tác | Ý nghĩa | Hệ quả khi chia sẻ |
+| Practice | Meaning | Effect when sharing |
 |---|---|---|
-| **Không thu thập** (*data minimization*) | Tránh ghi dữ liệu nhạy cảm ngay từ đầu | Ưu tiên cao nhất: dữ liệu không tồn tại trong log sẽ không bị lộ từ log |
-| **Ẩn hoặc loại bỏ** (*redaction*) | Thay giá trị bằng dấu đại diện hoặc bỏ trường trước khi xuất bản bằng chứng | Phù hợp khi không cần biết giá trị ban đầu |
-| **Thay bằng mã giả** (*pseudonymization*) | Dùng định danh thay thế để liên kết các sự kiện mà không hiển thị giá trị gốc | Vẫn có thể liên kết đến cá nhân; không đồng nghĩa dữ liệu đã ẩn danh hoàn toàn |
+| **Do not collect** (*data minimization*) | Avoid recording sensitive data in the first place | Highest priority: data absent from logs cannot leak from logs |
+| **Hide or strip** (*redaction*) | Replace values with placeholders or drop fields before publishing evidence | Appropriate when the original value is not needed |
+| **Pseudonymization** | Use substitute identifiers to correlate events without revealing the original value | Still linkable to individuals; not equivalent to full anonymization |
 
-Trong thực tế, **không thu thập** thường an toàn hơn **thu thập rồi mới xóa**. Bản log gốc, bản sao trong bộ nhớ đệm, file tạm hoặc ảnh chụp màn hình vẫn có thể chứa thông tin chưa được làm sạch.
+In practice, **not collecting** is safer than **collecting and redacting later**. Raw log archives, cached copies, temporary files, or screenshots may still retain uncleaned data.
 
-## 2. Nhận diện thông tin nhạy cảm ở mọi phần của HTTP
+## 2. Identifying Sensitive Data Across All Parts of HTTP
 
-Không chỉ header `Authorization` mới nguy hiểm. Cùng một giá trị bí mật có thể xuất hiện nhiều lần: trong URL, header, body, response, redirect và log được nối chuỗi từ nhiều nguồn.
+The `Authorization` header is not the only hazard. The same secret can appear multiple times: in URLs, headers, bodies, responses, redirects, and concatenated logs from multiple sources.
 
-| Vị trí trong thông điệp | Ví dụ thường gặp | Vì sao cần kiểm soát |
+| Location in message | Common examples | Why it must be controlled |
 |---|---|---|
-| **URL — query string** | `?access_token=...`, `?api_key=...`, `?email=...`, mã khôi phục hoặc mã ủy quyền | URL dễ xuất hiện trong log, lịch sử, analytics, `Referer` hoặc ảnh |
-| **URL — path** | `/users/123456789`, `/customers/user@example.test`, số đơn hàng | Định danh cá nhân hoặc mã nghiệp vụ có thể bị ghi nguyên dạng |
-| **Request headers** | `Authorization`, `Proxy-Authorization`, `X-API-Key`, `Cookie`, custom secret header | Có thể chứa thông tin dùng để xác thực hoặc chiếm phiên |
-| **Response headers** | `Set-Cookie`, `Location` mang mã/token, custom token header | Server có thể cấp phiên mới hoặc đưa bí mật vào URL redirect |
-| **Request body** | `password`, `otp`, JSON, form, GraphQL variables, XML, multipart upload | Chứa thông tin xác thực, dữ liệu cá nhân hoặc file đính kèm |
-| **Response body** | Hồ sơ khách hàng, địa chỉ, mã xác minh, thông tin thanh toán, dữ liệu lỗi trả lại input | Có thể chứa dữ liệu nhạy cảm dù status là `200`, `400` hoặc `500` |
-| **Metadata và trace** | IP, `X-Forwarded-For`, `Forwarded`, user ID, thiết bị, thời gian, `baggage` | Có thể giúp xác định, định vị hoặc liên kết hoạt động của một cá nhân |
-| **Ảnh và file xuất** | HAR, ảnh Network, “Copy as cURL”, file trace, CSV, log nén | Có thể bao gồm các phần bị khuất trên màn hình hoặc metadata ẩn |
+| **URL — query string** | `?access_token=...`, `?api_key=...`, `?email=...`, recovery or authorization codes | URLs readily appear in logs, history, analytics, `Referer`, or screenshots |
+| **URL — path** | `/users/123456789`, `/customers/user@example.test`, order numbers | Personal identifiers or business IDs can be recorded verbatim |
+| **Request headers** | `Authorization`, `Proxy-Authorization`, `X-API-Key`, `Cookie`, custom secret headers | May carry credentials used to authenticate or hijack sessions |
+| **Response headers** | `Set-Cookie`, `Location` carrying codes/tokens, custom token headers | Server may issue new sessions or place secrets in redirect URLs |
+| **Request body** | `password`, `otp`, JSON, forms, GraphQL variables, XML, multipart uploads | Contains credentials, personal data, or attached files |
+| **Response body** | Customer profiles, addresses, verification codes, payment details, echoed input in errors | Can contain sensitive data regardless of `200`, `400`, or `500` status |
+| **Metadata and traces** | IP, `X-Forwarded-For`, `Forwarded`, user ID, device, timestamps, `baggage` | Can identify, locate, or link an individual's activity |
+| **Screenshots and exports** | HAR, Network screenshots, "Copy as cURL", trace files, CSV, compressed logs | Can capture off-screen fields or hidden metadata |
 
-**Token phải được coi như mật khẩu trong phạm vi quyền mà token cấp.** Với HTTP Basic, chuỗi Base64 chỉ là cách mã hóa có thể giải ngược, **không phải mã hóa bảo mật**. Với Bearer token, JWT hoặc session ID, không nên cho rằng có thể công khai vì chuỗi trông ngẫu nhiên hoặc có chữ ký. JWT có thể chứa claim nhạy cảm trong phần payload có thể giải mã; dù claim không nhạy cảm, **toàn bộ token** vẫn có thể được dùng để truy cập API cho đến khi hết hạn hoặc bị thu hồi.
+**Tokens must be treated like passwords within the scope of the permissions they grant.** For HTTP Basic, Base64 strings are reversible encoding, **not security encryption**. For Bearer tokens, JWTs, or session IDs, never assume they are safe to publish just because they look random or are signed. A JWT can contain sensitive claims in its decodable payload; even when claims are non-sensitive, **the whole token** can still be replayed to access the API until it expires or is revoked.
 
-**Cookie cũng là thông tin xác thực tiềm năng.** Cờ `HttpOnly` giúp JavaScript trên trang không đọc được cookie theo cách thông thường; nó không khiến giá trị cookie an toàn khi được xuất hiện trong bản HAR, request HTTP hay log server. Cờ `Secure` và `SameSite` cũng không thay thế việc che cookie trước khi chia sẻ bằng chứng.
+**Cookies are also potential credentials.** The `HttpOnly` flag prevents page JavaScript from reading the cookie via normal DOM APIs; it does not make the cookie value safe inside a HAR file, HTTP request dump, or server log. `Secure` and `SameSite` flags likewise do not replace redacting cookies before sharing evidence.
 
-Dữ liệu cá nhân bao gồm thông tin nhận diện trực tiếp (họ tên, email, điện thoại, địa chỉ) và thông tin có thể liên kết gián tiếp (IP, tài khoản, mã đơn hàng, định danh thiết bị, vị trí, lịch sử thao tác). Một chuỗi `request_id` hoặc `trace_id` có thể cần để đối chiếu log, nhưng vẫn phải hạn chế người xem và thời gian lưu vì nó có thể mở đường đến dữ liệu khác.
+Personal data includes direct identifiers (full name, email, phone, address) and indirectly linkable data (IP address, account, order ID, device ID, location, activity history). A `request_id` or `trace_id` may be necessary to correlate logs, yet viewer access and retention still need limits because it can lead to other records.
 
-## 3. Giữ được gì khi không thể chia sẻ giá trị gốc?
+## 3. What Can You Keep Without Sharing Raw Values?
 
-Khi điều tra lỗi HTTP, hãy xác định **câu hỏi kỹ thuật trước**, sau đó chỉ thu bằng chứng cần để trả lời nó.
+When investigating an HTTP failure, define the **technical question first**, then collect only the evidence needed to answer it.
 
-| Câu hỏi chẩn đoán | Bằng chứng thường đủ dùng | Thông tin nên tránh ghi nguyên giá trị |
+| Diagnostic question | Usually sufficient evidence | Information to avoid logging verbatim |
 |---|---|---|
-| Client gọi đúng API chưa? | Method, hostname được phép công bố, **route template** như `/v1/orders/{orderId}` | URL có query token, email, ID thật |
-| Vì sao nhận `401` hoặc `403`? | Status, loại cơ chế xác thực, `auth_present=true`, mã lỗi không nhạy cảm, request ID | Mật khẩu, `Authorization`, cookie phiên, mã OTP |
-| Cache có dùng lại phản hồi sai? | `Cache-Control`, `ETag` hoặc `Vary` đã được xem xét, status `304`, diễn biến cache | `ETag` có nhúng định danh/token hoặc nội dung cá nhân |
-| Redirect đi sai đâu? | Số lần redirect, status `301`/`302`/`307`/`308`, scheme/host/path **đã làm sạch** | Query `code`, `state`, token trong `Location` |
-| Content negotiation bị lỗi? | `Accept`, `Content-Type`, `Accept-Encoding`, status `406`/`415` | Request body, custom header mang thông tin khách hàng |
-| Client/server không trao đổi được? | Phân loại DNS/TLS/timeout/reset, giao thức HTTP, thời gian xử lý, correlation ID thích hợp | Bản trace chứa cookie, payload hoặc URL bí mật |
-| Dịch vụ trả body không đúng schema? | JSON schema, tên field cho phép, loại dữ liệu, kích thước, bản ghi tổng hợp hoặc fixture giả | JSON thật chứa email, địa chỉ, thông tin thanh toán |
+| Did the client call the right API? | Method, publishable hostname, **route template** such as `/v1/orders/{orderId}` | URLs with query tokens, emails, real IDs |
+| Why did it return `401` or `403`? | Status, auth scheme type, `auth_present=true`, non-sensitive error code, request ID | Passwords, `Authorization`, session cookies, OTP codes |
+| Did cache serve the wrong response? | Inspected `Cache-Control`, `ETag`, or `Vary`, status `304`, cache flow | `ETag` embedding user IDs/tokens or personal content |
+| Where did the redirect go wrong? | Redirect count, `301`/`302`/`307`/`308` status, **sanitized** scheme/host/path | `code`, `state`, tokens inside `Location` query |
+| Did content negotiation fail? | `Accept`, `Content-Type`, `Accept-Encoding`, `406`/`415` status | Request body, custom headers holding customer info |
+| Why couldn't client/server communicate? | DNS/TLS/timeout/reset classification, HTTP protocol, duration, correlation ID | Traces carrying cookies, payloads, or secret URLs |
+| Did the service return an invalid schema body? | JSON schema, allowed field names, data types, sizes, summary or synthetic fixture | Real JSON containing emails, addresses, payment details |
 
-**Route template** là dạng mẫu của endpoint, ví dụ `/v1/users/{userId}`. Nó khác với đường dẫn thực `/v1/users/83924`. Chỉ ghi mẫu khi thực sự có mẫu đã được hệ thống định nghĩa; đổi tên path tùy tiện sau khi ghi mà không kiểm tra có thể làm mất tín hiệu lỗi routing.
+A **route template** is the endpoint pattern, such as `/v1/users/{userId}`. It differs from the concrete path `/v1/users/83924`. Only record a template when an actual system-defined pattern exists; arbitrarily rewriting paths post-hoc without checking can obscure routing bugs.
 
-Ngay cả dữ liệu có vẻ vô hại như hostname nội bộ, địa chỉ IP, timestamp chính xác đến mili giây, một trace ID hay `ETag` cũng cần cân nhắc theo phạm vi chia sẻ. Với đối tượng ngoài nhóm vận hành, có thể cần làm mờ thêm các thành phần này.
+Even seemingly harmless data—internal hostnames, IP addresses, millisecond-precision timestamps, a trace ID, or an `ETag`—must be evaluated against the sharing audience. For audiences outside the operations team, further masking may be warranted.
 
-## 4. Ví dụ làm sạch một HTTP request và response
+## 4. Example of Sanitizing an HTTP Request and Response
 
-Tình huống giả định: frontend đặt hàng, nhận lỗi sau một request có token, cookie và email. Đoạn dưới chỉ là dữ liệu **minh họa**, không chứa thông tin xác thực thật.
+Hypothetical scenario: the frontend places an order and receives an error after sending a request with a token, cookie, and email. The snippets below are **illustrative data** containing no real credentials.
 
-### 4.1. Bằng chứng thô không nên chuyển tiếp
+### 4.1. Raw Evidence That Must Not Be Forwarded
 
 ```http
 POST /v1/orders?campaign=autumn&customerEmail=demo%40example.test HTTP/1.1
@@ -95,9 +95,9 @@ Set-Cookie: session=EXAMPLE_NEW_SESSION; HttpOnly; Secure; SameSite=Lax
 Cache-Control: no-store
 ```
 
-Dù đây là ví dụ giả, một log thực có cùng cấu trúc có thể cho người đọc thấy **token, session cookie, email, địa chỉ giao hàng và mã dùng một lần trên redirect**.
+Even in a synthetic example, real logs structured like this would expose **tokens, session cookies, email addresses, delivery addresses, and one-time redirect codes**.
 
-### 4.2. Bằng chứng đã che cho việc trao đổi kỹ thuật
+### 4.2. Redacted Evidence Safe for Technical Discussion
 
 ```http
 POST /v1/orders?campaign=autumn&customerEmail=[REDACTED_EMAIL] HTTP/1.1
@@ -117,23 +117,23 @@ Set-Cookie: [REDACTED_COOKIE]
 Cache-Control: no-store
 ```
 
-Dấu `[REDACTED_*]` cho biết **đã có trường nhưng giá trị bị loại bỏ**. Trong thực tế có thể dùng ký hiệu nhất quán như `[REDACTED]`, `<TOKEN_REMOVED>`, miễn là không khiến người đọc tưởng đây là giá trị HTTP thật có thể gửi lại. Đoạn đã che là **tài liệu phục vụ chẩn đoán**, không phải request có thể chạy nguyên văn.
+The `[REDACTED_*]` markers show that **the field was present, while its value was removed**. In practice, use consistent markers such as `[REDACTED]` or `<TOKEN_REMOVED>`, as long as readers cannot mistake them for replayable HTTP values. A redacted snippet is **diagnostic documentation**, not a verbatim replayable request.
 
-Các tín hiệu còn giữ được:
+Signals still preserved:
 
-1. Request dùng `POST`, HTTP/1.1, `Content-Type: application/json`.
-2. Yêu cầu có header xác thực và cookie; có thể ghi thêm `authorization_present=true`, `cookie_present=true` mà không nêu giá trị.
-3. Server trả `302`, chuyển hướng sang callback và có thiết lập cookie mới.
-4. Response có `Cache-Control: no-store` — chi tiết có thể quan trọng khi phân tích hành trình đăng nhập hoặc thanh toán.
-5. `X-Request-Id` minh họa cách liên kết một request với log phía server; trong môi trường thật, chia sẻ ID này theo đúng phạm vi được cấp.
+1. The request used `POST`, HTTP/1.1, and `Content-Type: application/json`.
+2. Both an authorization header and cookie were present; you can also note `authorization_present=true`, `cookie_present=true` without exposing values.
+3. The server returned `302`, redirected to the callback, and set a new cookie.
+4. The response included `Cache-Control: no-store`—a detail that can be vital when analyzing login or checkout flows.
+5. `X-Request-Id` illustrates how to tie a request to server logs; in real environments, share this ID only within authorized scopes.
 
-Khi chỉnh body, phải kiểm tra tính nhất quán của metadata: `Content-Length` cũ không còn đúng với body đã thay; `Content-Encoding`, checksum, chữ ký, `Digest` hoặc header toàn vẹn có thể không còn phù hợp. Với **bằng chứng đã chỉnh sửa để giải thích**, nên bỏ các header không còn đáng tin hoặc chú thích rõ “body đã được thay đổi”. Không đem bản đã che dùng làm dữ liệu đối chứng byte-for-byte khi phân tích chữ ký hay lỗi nén.
+When modifying a body, check metadata consistency: the old `Content-Length` no longer matches the modified body; `Content-Encoding`, checksums, signatures, `Digest`, or integrity headers may no longer apply. For **edited explanatory evidence**, drop stale headers or note explicitly "body modified." Never use a redacted sample for byte-for-byte comparison when debugging signatures or compression bugs.
 
-## 5. Quy tắc che dữ liệu theo vị trí
+## 5. Redaction Rules by Location
 
-### 5.1. Request và response header
+### 5.1. Request and Response Headers
 
-**Mặc định loại bỏ toàn bộ giá trị** của header xác thực, kể cả khi tên header được viết khác chữ hoa/chữ thường:
+**Strip the full value by default** for authentication headers, regardless of header name casing:
 
 ```text
 Authorization: [REDACTED]
@@ -143,32 +143,32 @@ Set-Cookie: [REDACTED]
 X-API-Key: [REDACTED]
 ```
 
-Danh sách này không đầy đủ: ứng dụng có thể dùng `X-Auth-Token`, `Api-Key`, `X-Session-Id` hoặc header tự thiết kế. Xây quy tắc từ **schema và hợp đồng API thực tế**, không chỉ một regex tìm chữ “password”. Nếu cần chứng minh đã có header hay chưa, lưu **tên header** và một cờ Boolean, không lưu giá trị.
+This list is non-exhaustive: applications may use `X-Auth-Token`, `Api-Key`, `X-Session-Id`, or custom headers. Build rules from the **actual API schema and contract**, not just a regex matching the word "password." If you need to prove a header existed, record the **header name** and a boolean presence flag, not its value.
 
-Có thể giữ các header mang ngữ nghĩa HTTP như `Accept`, `Content-Type`, `Cache-Control`, `Vary`, `Content-Encoding` sau khi xem xét chúng có chứa định danh hoặc thông tin nội bộ không. Riêng `Location`, `Referer`, `Forwarded`, `X-Forwarded-For`, `Content-Disposition` và custom response header cần kiểm tra vì có thể nhúng URL, IP hoặc tên file có dữ liệu cá nhân.
+You may retain HTTP semantic headers such as `Accept`, `Content-Type`, `Cache-Control`, `Vary`, and `Content-Encoding` after confirming they do not contain identifiers or internal secrets. Inspect `Location`, `Referer`, `Forwarded`, `X-Forwarded-For`, `Content-Disposition`, and custom response headers closely, as they can embed URLs, IPs, or filenames containing personal data.
 
-### 5.2. URL, query và đường dẫn
+### 5.2. URLs, Queries, and Paths
 
-URL cần được phân tích thành **scheme, host, port, path và từng cặp query key/value** trước khi làm sạch. Không chỉ tìm `token=` trong chuỗi nguyên trạng.
+Parse URLs into **scheme, host, port, path, and individual query key/value pairs** before sanitizing. Do not merely search for `token=` in raw strings.
 
-- Với query key bí mật như `access_token`, `api_key`, `code`, `password`, `refresh_token`, `signature`: bỏ giá trị; tùy chính sách có thể bỏ luôn cặp key/value.
-- Với email, điện thoại, số định danh trong query: thay giá trị bằng dấu đại diện. Kiểm tra cả query key lặp và cách viết khác nhau như `customer_email`, `emailAddress`.
-- Với định danh trong path: dùng route template có sẵn hoặc thay riêng segment nhạy cảm.
-- Với URL nhúng trong header `Location` và `Referer`: áp dụng **cùng quy tắc** như URL ở request line.
-- Không bỏ qua fragment, URL chứa `user:password@host`, hoặc URL được mã hóa URL-encoding/Base64 rồi đặt trong tham số khác.
+- For secret query keys such as `access_token`, `api_key`, `code`, `password`, `refresh_token`, `signature`: remove the value; depending on policy, drop the entire key/value pair.
+- For emails, phone numbers, or identifiers in query parameters: replace values with placeholders. Check for repeated keys and naming variants like `customer_email` or `emailAddress`.
+- For identifiers in paths: use an existing route template or replace only the sensitive segment.
+- For URLs embedded in `Location` and `Referer` headers: apply the **same rules** as the request-line URL.
+- Do not overlook fragments, URLs containing `user:password@host`, or URLs URL-encoded/Base64-encoded inside another parameter.
 
-Ví dụ:
+Example:
 
 ```text
-Trước: GET /v1/accounts/83924?email=demo%40example.test&debug=true
-Sau:   GET /v1/accounts/{accountId}?email=[REDACTED]&debug=true
+Before: GET /v1/accounts/83924?email=demo%40example.test&debug=true
+After:  GET /v1/accounts/{accountId}?email=[REDACTED]&debug=true
 ```
 
-Trong hệ thống ghi log mới, lưu riêng `http.route=/v1/accounts/{accountId}` hoặc trường tương đương thường tốt hơn ghi `url.full` rồi sửa về sau.
+In new logging setups, recording `http.route=/v1/accounts/{accountId}` (or equivalent) directly is usually better than logging `url.full` and trying to scrub it afterward.
 
-### 5.3. Body JSON, form, XML và multipart
+### 5.3. JSON, Form, XML, and Multipart Bodies
 
-Nếu cần giữ cấu trúc để điều tra serialization hoặc content negotiation, hãy **phân tích cú pháp theo định dạng**, rồi loại bỏ field nhạy cảm ở mọi cấp lồng nhau:
+If you need to preserve structure to debug serialization or content negotiation, **parse according to the format** and strip sensitive fields at all nesting levels:
 
 ```json
 {
@@ -184,26 +184,26 @@ Nếu cần giữ cấu trúc để điều tra serialization hoặc content neg
 }
 ```
 
-Cũng phải xét JSON array, GraphQL `variables`, key động, form `application/x-www-form-urlencoded`, multipart có file, XML attribute và text node. Với nội dung không rõ cấu trúc hoặc file nhị phân, mặc định **không đính kèm body**; có thể ghi `body_present=true`, MIME type, kích thước hoặc schema/fixture giả nếu thực sự phục vụ điều tra.
+Account for JSON arrays, GraphQL `variables`, dynamic keys, `application/x-www-form-urlencoded` forms, multipart uploads with files, and XML attributes/text nodes. For unstructured payloads or binary files, **omit the body by default**; record `body_present=true`, MIME type, size, or a synthetic schema/fixture if truly useful for debugging.
 
-Không bao giờ xem thông báo lỗi là tự động an toàn. Server đôi khi phản hồi lại email, body gốc, tên file, token hoặc một đoạn stack trace có dữ liệu riêng tư khi trả `400` hoặc `500`. Log response cần được kiểm soát như log request.
+Never treat error responses as automatically safe. Servers sometimes echo back emails, original bodies, filenames, tokens, or stack traces containing private data on `400` or `500`. Control response logging with the same rigor as request logging.
 
-### 5.4. Ảnh chụp, HAR và bản xuất công cụ
+### 5.4. Screenshots, HARs, and Tool Exports
 
-Trong DevTools, một request có thể có nhiều tab: **Headers**, **Payload**, **Preview**, **Response**, **Cookies**. Che một chỗ trên màn hình không có nghĩa bản xuất HAR sạch, vì HAR có thể lưu các trường khác không đang hiển thị.
+In DevTools, a single request spans multiple tabs: **Headers**, **Payload**, **Preview**, **Response**, **Cookies**. Hiding one area on screen does not make a HAR export clean, because HAR saves fields that are not currently visible.
 
-Trước khi chia sẻ:
+Before sharing:
 
-1. Ưu tiên ảnh chỉ hiển thị phần có liên quan, hoặc tạo bản xuất metadata đã cho phép.
-2. Nếu cần ảnh, **cắt bỏ vùng không cần thiết**; với dữ liệu nhạy cảm còn lại, che kín bằng hình chữ nhật đặc rồi xuất thành ảnh phẳng. Kiểm tra file cuối để chắc chắn không còn lớp văn bản hoặc thông tin phụ đính kèm.
-3. Với HAR/JSON/log, kiểm tra toàn bộ file và các bản ghi liên quan, không chỉ dòng đang xem. Có thể có cả `request.cookies`, `response.cookies`, `postData`, `text`, `headers` và URL.
-4. Mở lại **chính file sẽ gửi** để xem nó còn chứa token, cookie, email, số điện thoại, file upload hoặc URL có bí mật không.
+1. Prefer screenshots showing only the relevant section, or export only approved metadata.
+2. When screenshots are needed, **crop out unnecessary regions**; cover remaining sensitive data with solid opaque rectangles and flatten the image. Inspect the final file to ensure no text layers or embedded metadata remain.
+3. For HAR/JSON/log files, check the entire file and related entries, not just the visible line—including `request.cookies`, `response.cookies`, `postData`, `text`, `headers`, and URLs.
+4. Re-open **the exact file you are about to send** to verify no tokens, cookies, emails, phone numbers, uploads, or secret URLs remain.
 
-**“Copy as cURL” không an toàn theo mặc định**: lệnh sao chép có thể bao gồm `Authorization`, `Cookie` và body. Dán lệnh đó vào issue, tài liệu hoặc terminal được ghi lịch sử có thể làm lộ thông tin xác thực. Cần che trước khi chia sẻ và cân nhắc nơi lệnh được lưu. Tương tự, các chế độ `curl -v` hoặc `curl --trace` có thể đưa header và nội dung truyền tải vào output tùy phiên bản và cấu hình; không mặc định coi chúng là bản log sạch.
+**"Copy as cURL" is unsafe by default:** the copied command often includes `Authorization`, `Cookie`, and the body. Pasting it into an issue, document, or shell history can expose credentials. Redact before sharing and be mindful of where the command is stored. Likewise, `curl -v` or `curl --trace` can emit headers and payload bytes depending on version and options; never assume they produce clean logs.
 
-## 6. Thu thập có chủ đích thay vì log toàn bộ request
+## 6. Intentional Collection Instead of Logging Full Requests
 
-Một bản ghi chẩn đoán cho lỗi HTTP thường có thể thu gọn thành thông tin như sau:
+A diagnostic record for an HTTP failure can often be condensed to fields like:
 
 ```json
 {
@@ -220,15 +220,15 @@ Một bản ghi chẩn đoán cho lỗi HTTP thường có thể thu gọn thàn
 }
 ```
 
-Đây là **ví dụ cấu trúc log**, không phải thông tin liên hệ hay định danh thật. Nó cho biết giao thức, method, route, mã lỗi, thời gian, content type và có hay không cơ chế xác thực, trong khi không ghi token, cookie, query và body.
+This is an **illustrative log structure**, not real contact or identity data. It captures protocol, method, route, error code, duration, content type, and whether auth was present, without storing tokens, cookies, query strings, or bodies.
 
-Với ứng dụng Java, một helper quan sát có thể được thiết kế chỉ nhận metadata đã được kiểm soát:
+In a Java application, an observability helper can be designed to accept only controlled metadata:
 
 ```java
 public final class HttpDiagnosticLog {
     private HttpDiagnosticLog() {}
 
-    // routeTemplate phải đến từ danh sách route cho phép, không lấy nguyên URL/path.
+    // routeTemplate must come from an allowed route list, never raw URL/path.
     public static void record(
             String method,
             String routeTemplate,
@@ -242,21 +242,21 @@ public final class HttpDiagnosticLog {
 }
 ```
 
-Hàm minh họa cố ý **không nhận** `HttpRequest`, request headers, body hoặc URL đầy đủ, nhờ đó người gọi khó vô tình ghi toàn bộ dữ liệu. Nhưng giá trị `routeTemplate` và `correlationId` vẫn phải được hệ thống cấp và kiểm tra; đưa raw user input vào hai tham số này vẫn có thể lộ dữ liệu hoặc gây log injection. Với log sản xuất nên dùng structured logging, encoding an toàn và quy tắc kiểm soát truy cập thay vì nối chuỗi đầu vào không tin cậy.
+This illustrative method intentionally **does not accept** `HttpRequest`, request headers, body, or full URL, making accidental full-payload logging harder. However, `routeTemplate` and `correlationId` must still be system-supplied and validated; passing raw user input into either parameter can still leak data or allow log injection. In production, use structured logging, safe encoding, and access controls instead of formatting untrusted strings.
 
-Trong ứng dụng thực tế, logging interceptor/filter nên tập trung vào:
+In real applications, logging interceptors/filters should focus on:
 
-- **Method và route template** thay cho URL đầy đủ có query.
-- **Status code, lỗi mạng đã phân loại, HTTP version, thời gian xử lý**.
-- **Header cho phép** hoặc dấu hiệu có/không có header nhạy cảm, thay cho toàn bộ map headers.
-- **Kích thước** hoặc schema thay cho body, trừ lúc có lý do rõ ràng để thu thêm.
-- **Trace/correlation ID có chính sách** để truy vết giữa client, gateway và service.
+- **Method and route template** rather than full URLs with queries.
+- **Status code, categorized network error, HTTP version, and processing duration.**
+- **Allowlisted headers** or presence flags for sensitive headers, rather than the entire header map.
+- **Size** or schema instead of body content, unless there is a clear, authorized reason to collect more.
+- **Policy-governed trace/correlation IDs** for cross-referencing client, gateway, and service.
 
-Cần tránh gắn thông tin bí mật vào `span attributes` hoặc `baggage` của trace; một trường trong trace có thể được truyền qua nhiều dịch vụ và lưu ở hệ thống quan sát khác.
+Avoid attaching secrets to trace `span attributes` or `baggage`; trace attributes can propagate across multiple services and land in separate observability backends.
 
-### Ví dụ gọi curl với đầu ra tối thiểu
+### Minimal-Output `curl` Example
 
-Khi chỉ cần xác nhận status và thời gian cho một endpoint có thể kiểm tra công khai hoặc đã được phép, không cần in body hay header:
+When you only need to confirm status and timing for a public or authorized test endpoint without printing body or headers:
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -264,120 +264,120 @@ curl --silent --show-error --output /dev/null \
   'https://api.example.test/health'
 ```
 
-Lệnh trên giúp đo một số tín hiệu cơ bản. Nó **không tạo bộ chứng cứ đầy đủ** cho mọi lỗi: nếu đang điều tra redirect, TLS hay content negotiation, có thể cần thêm metadata đã chọn. Tránh in URL thực khi URL có token, hoặc xuất trọn verbose/trace rồi gửi đi. Không đưa secret thẳng vào lệnh chia sẻ vì command history, process listing và log terminal có thể lưu chuỗi đó.
+This measures basic signals. It **does not create a complete evidence bundle** for every failure: investigating redirects, TLS, or content negotiation may require selected metadata. Avoid printing real URLs containing tokens or sharing full verbose/trace output. Never embed secrets directly into shared commands, as shell history, process listings, and terminal logs can persist them.
 
-## 7. Thiết kế quy trình redaction đáng tin cậy
+## 7. Designing a Reliable Redaction Pipeline
 
-Một quy trình che thông tin đáng tin cậy nên có **nhiều lớp**:
+A reliable redaction workflow should be **layered**:
 
 ```mermaid
 flowchart TD
-  A[Phát sinh HTTP request/response] --> B{Có cần ghi nội dung thô?}
-  B -->|Không| C[Chỉ thu metadata đã cho phép]
-  B -->|Có, được phê duyệt| D[Thu tối thiểu ở vùng bảo vệ]
-  D --> E[Phân tích URL, header, body theo cấu trúc]
-  E --> F[Loại bỏ credential, cookie, PII và trường riêng]
-  F --> G[Kiểm tra bản xuất cuối cùng]
+  A[HTTP request/response occurs] --> B{Need raw content?}
+  B -->|No| C[Collect approved metadata only]
+  B -->|Yes, approved| D[Collect minimally in protected zone]
+  D --> E[Parse URL, headers, body structurally]
+  E --> F[Strip credentials, cookies, PII, private fields]
+  F --> G[Inspect final export]
   C --> G
-  G --> H{Còn dữ liệu nhạy cảm?}
-  H -->|Có| E
-  H -->|Không| I[Chia sẻ theo phạm vi và thời hạn phù hợp]
+  G --> H{Sensitive data remains?}
+  H -->|Yes| E
+  H -->|No| I[Share with appropriate scope and retention]
 ```
 
-**Bước 1 — Xác định mục đích.** Ví dụ: tìm vì sao `POST` nhận `415 Unsupported Media Type`. Khi đó `Content-Type` và format payload mẫu thường cần hơn nội dung hồ sơ khách hàng thật.
+**Step 1 — Define the goal.** Example: finding why `POST` receives `415 Unsupported Media Type`. Here `Content-Type` and a synthetic payload format are more useful than real customer records.
 
-**Bước 2 — Dùng allowlist làm mặc định.** Xác định trước trường được phép ghi. Một danh sách chỉ chặn `password` và `token` sẽ bỏ sót các trường mới như `sessionKey`, `clientSecret`, `loginCode` hoặc header tự thiết kế.
+**Step 2 — Default to allowlisting.** Specify allowed fields upfront. A blocklist covering only `password` and `token` misses new fields such as `sessionKey`, `clientSecret`, `loginCode`, or custom headers.
 
-**Bước 3 — Phân tích dữ liệu theo cấu trúc.** Parse HTTP header không phân biệt hoa/thường ở tên; parse URL theo thành phần; parse JSON, form, XML theo kiểu dữ liệu. Cần lưu ý giá trị được encode, key lặp, dữ liệu lồng nhau, escape sequence và header do proxy thêm vào. Chỉ dùng regex trên toàn bộ file là biện pháp bổ trợ, **không đủ để bảo đảm che sạch**.
+**Step 3 — Parse structurally.** Parse HTTP headers case-insensitively by name; parse URLs by component; parse JSON, forms, and XML according to their data models. Watch out for encoded values, repeated keys, nested fields, escape sequences, and proxy-injected headers. Plain regex across an entire file is only a secondary safeguard, **insufficient to guarantee complete redaction**.
 
-**Bước 4 — Kiểm tra cả hai chiều.** Request và response có thể cùng chứa bí mật, đặc biệt là `Authorization` ở request và `Set-Cookie`, `Location` ở response. Error body và redirect response cũng nằm trong phạm vi cần kiểm tra.
+**Step 4 — Check both directions.** Both request and response can carry secrets—especially `Authorization` in requests and `Set-Cookie` and `Location` in responses. Error bodies and redirect responses are also in scope.
 
-**Bước 5 — Kiểm tra bằng mẫu giả lập.** Thử các tình huống token trong header, query, JSON lồng nhau, key viết hoa khác nhau, cookie nhiều cặp, request lặp lại qua redirect, và giá trị đã URL-encode. Dùng token giả, không dùng phiên đăng nhập thật khi thử cơ chế che dữ liệu.
+**Step 5 — Test with synthetic fixtures.** Test tokens in headers, queries, nested JSON, mixed-case keys, multi-pair cookies, values carried across redirects, and URL-encoded strings. Use fake tokens, never real login sessions, when testing redaction logic.
 
-**Bước 6 — Chỉ chia sẻ bản đã kiểm tra.** Mở lại file/ảnh cuối cùng và xác minh không còn giá trị thật. Giới hạn người truy cập, thời gian lưu và nơi xuất dữ liệu theo chính sách tổ chức. Bản ghi thô, nếu buộc phải giữ để điều tra, cần nằm ở vùng riêng có quyền truy cập hạn chế; không đính kèm cùng bản đã làm sạch.
+**Step 6 — Share only verified exports.** Re-open the final file or image and verify no real values remain. Limit audience, retention, and export destinations per organizational policy. If raw records must be kept for investigation, store them separately under restricted access; never attach them alongside the sanitized copy.
 
-### Cẩn thận với việc thay token bằng hash
+### Caution When Replacing Tokens with Hashes
 
-Nếu cần biết hai request có dùng **cùng một** định danh hay không, có thể cân nhắc mã giả ổn định có kiểm soát, ví dụ HMAC với khóa bảo mật do hệ thống quản lý:
+If you need to know whether two requests used **the same** identifier, consider a controlled, keyed pseudonym—such as HMAC with a system-managed secret key:
 
 ```text
-userId thật       -> pseudonym có kiểm soát
-request thứ nhất   -> actor_7f3c...
-request thứ hai    -> actor_7f3c...
+real userId     -> controlled pseudonym
+first request   -> actor_7f3c...
+second request  -> actor_7f3c...
 ```
 
-Chỉ dùng cách này khi có nhu cầu tương quan và phạm vi lưu trữ rõ ràng. Hash thông thường như `SHA-256(email)` **không tự động ẩn danh an toàn**: email, số điện thoại và các giá trị có không gian dự đoán nhỏ dễ bị dò bằng từ điển. Mã giả vẫn là dữ liệu có khả năng liên kết; người có quyền với khóa/ánh xạ có thể khôi phục quan hệ danh tính. Nếu không cần tương quan, thay bằng `[REDACTED]` thường phù hợp hơn.
+Only use this when correlation is necessary and storage scope is clearly defined. Plain unsalted hashes like `SHA-256(email)` **do not automatically anonymize safely**: emails, phone numbers, and low-entropy spaces are vulnerable to dictionary/rainbow lookup. Pseudonyms remain linkable data; anyone with access to the key or mapping can recover identity links. When correlation is unnecessary, `[REDACTED]` is usually preferable.
 
-## 8. Các lỗi thường gặp khi che dữ liệu
+## 8. Common Redaction Mistakes
 
-| Cách làm tưởng an toàn | Vấn đề thực tế | Cách xử lý |
+| Seemingly safe practice | Actual problem | How to handle it |
 |---|---|---|
-| Chỉ che header `Authorization` | Cookie, query token, request body hoặc response vẫn chứa bí mật | Xác định đầy đủ bề mặt request **và** response |
-| Chỉ che phần đang thấy trong Network tab | File HAR hoặc “Copy as cURL” chứa thêm giá trị không hiển thị | Kiểm tra file xuất cuối cùng |
-| Thay vài ký tự cuối của access token rồi giữ phần còn lại | Một phần token, claim JWT hoặc tiền tố có thể tiết lộ thông tin; cũng khó kiểm chứng mức an toàn | Loại toàn bộ giá trị trừ khi có chính sách chuyên biệt |
-| Ghi URL đầy đủ cho mọi request | URL có thể chứa email, mật khẩu, mã xác thực hoặc query bí mật | Ghi route template và query key được phép |
-| Log mọi body khi có lỗi `5xx` | Nhánh lỗi cũng mang thông tin cá nhân, đôi khi nhiều hơn nhánh thành công | Thu schema, kích thước, loại lỗi; chỉ mở rộng có kiểm soát |
-| Dùng regex tìm `password` | Bỏ sót tên field khác, nested object, URL encoding và header custom | Allowlist + parser cấu trúc + kiểm tra bổ sung |
-| Lưu hash email rồi coi như hoàn toàn vô danh | Có thể dò từ điển hoặc liên kết nhiều bản ghi | Dùng pseudonym có kiểm soát, giới hạn quyền và mục đích |
-| Che một ô bằng lớp phủ trong tài liệu có thể chỉnh sửa | Dữ liệu gốc có thể nằm dưới lớp phủ hoặc trong metadata | Cắt/làm sạch từ nguồn và kiểm tra bản xuất phẳng |
-| Có hệ thống logging an toàn nhưng bật debug tạm thời và quên tắt | Log có thể bắt đầu ghi lại raw header/body trong thời gian dài | Giới hạn quyền, phạm vi, thời hạn; tắt và rà soát sau khi chẩn đoán |
+| Redacting only the `Authorization` header | Cookies, query tokens, request bodies, or responses still hold secrets | Cover the full request **and** response surface |
+| Masking only what is visible in the Network tab | HAR exports or "Copy as cURL" include hidden fields | Inspect the actual final exported file |
+| Masking only the last few characters of an access token | Partial tokens, JWT claims, or prefixes can still leak info and are hard to verify safe | Strip the entire value unless a specialized policy specifies otherwise |
+| Logging full URLs for every request | URLs may contain emails, passwords, auth codes, or secret queries | Log route templates and allowlisted query keys |
+| Logging full bodies on `5xx` errors | Error paths carry personal data too—sometimes more than success paths | Capture schema, size, and error type; expand only under tight control |
+| Regex matching only `password` | Misses other field names, nested objects, URL encoding, and custom headers | Allowlists + structural parsers + verification |
+| Storing email hashes as "anonymous" | Susceptible to dictionary attacks or cross-record linkage | Use controlled keyed pseudonyms with strict access and purpose limits |
+| Covering cells with an overlay in an editable document | Underlying text or metadata remains intact beneath the overlay | Remove/sanitize at the source and flatten/verify the export |
+| Leaving temporary debug logging enabled | Logs may record raw headers/bodies indefinitely | Restrict permissions, scope, and TTL; disable and audit after debugging |
 
-**Đặc biệt lưu ý:** `401`/`403` là lỗi xác thực/phân quyền thường khiến người phát triển muốn in token để so sánh; trong hầu hết trường hợp chỉ cần biết loại token, thời điểm cấp/hết hạn (đã làm tròn hoặc không nhận diện được người dùng), tên claim/schema phù hợp và lý do kiểm tra thất bại từ phía hệ thống xác thực. Không sao chép bearer token thật vào ticket để người khác thử.
+**Special note:** `401`/`403` authentication and authorization failures often tempt developers into printing tokens to compare them; in most cases, all you need is token type, rounded/non-identifying issued/expiry timestamps, claim/schema names, and the verifier's safe failure reason. Never paste real bearer tokens into tickets for others to replay.
 
-## 9. Nếu lỡ chia sẻ bằng chứng chưa che thì làm gì?
+## 9. What to Do If Unredacted Evidence Is Accidentally Shared
 
-Một giá trị đã xuất hiện trong nhóm chat, issue, tài liệu hoặc hệ thống log có thể đã được sao lưu, lập chỉ mục hoặc sao chép. **Xóa một tin nhắn hiển thị không đảm bảo bản sao và quyền truy cập đã biến mất.**
+Once a value appears in a chat channel, issue tracker, document, or logging system, it may have been backed up, indexed, or copied. **Deleting a visible message does not guarantee copies and access are gone.**
 
-Các bước thực tế, theo mức độ phù hợp với sự cố:
+Practical response steps proportional to the incident:
 
-1. **Ngừng chia sẻ thêm** và xác định loại thông tin bị lộ, nơi đã gửi, ai có thể xem và khoảng thời gian có thể truy cập.
-2. Nếu lộ access token, API key, cookie phiên hoặc mật khẩu, **thu hồi hoặc xoay vòng** thông tin xác thực theo cơ chế của hệ thống; kết thúc phiên bị ảnh hưởng nếu cần. Không dựa vào việc token “có vẻ sắp hết hạn”.
-3. Thông báo cho người vận hành bảo mật/phụ trách dữ liệu theo quy trình nội bộ; xem xét log truy cập và dấu hiệu sử dụng bất thường trong phạm vi được phép.
-4. Hạn chế hoặc gỡ bằng chứng ở các nơi có thể, bao gồm bản đính kèm, bản sao log, liên kết công khai và hệ thống có cơ chế retention riêng.
-5. Thay bằng **bản đã làm sạch**, ghi nhận nguyên nhân bị lộ để bổ sung quy tắc thu thập, redaction và kiểm tra trước chia sẻ.
+1. **Stop further sharing** and determine what data was exposed, where it was sent, who could view it, and the exposure window.
+2. If an access token, API key, session cookie, or password leaked, **revoke or rotate** the credentials using the system's mechanism; terminate affected sessions if needed. Do not rely on a token "looking like it will expire soon."
+3. Notify security/data stewards per internal incident procedures; review access logs and anomalous usage within authorized bounds.
+4. Restrict or purge the evidence wherever possible, including attachments, log copies, public links, and systems with separate retention stores.
+5. Replace with a **sanitized version**, and record the root cause to strengthen collection, redaction, and pre-share review rules.
 
-Với thông tin cá nhân, việc xử lý cần tuân thủ yêu cầu bảo mật và quy trình ứng phó sự cố của tổ chức. Không nên tự đặt thời hạn giữ log hoặc tự kết luận không phải sự cố chỉ vì dữ liệu ở môi trường thử nghiệm: môi trường thử nghiệm đôi khi vẫn chứa tài khoản hoặc dữ liệu thật.
+For personal data, handling must follow your organization's privacy and incident response requirements. Never assign arbitrary retention timelines or dismiss an exposure as non-critical solely because it occurred in a test environment: test environments sometimes contain real accounts or data.
 
-## 10. Bài thực hành: tìm tín hiệu đủ để chẩn đoán
+## 10. Practice: Finding Sufficient Diagnostic Signals
 
-### Tình huống A: HTTP 401 sau khi triển khai frontend
+### Scenario A: HTTP 401 After Frontend Deployment
 
-Có các dữ kiện: endpoint, method, request ID, status `401`, `Authorization: Bearer ...`, cookie phiên và response body giải thích lỗi.
+Available data: endpoint, method, request ID, status `401`, `Authorization: Bearer ...`, session cookie, and error response body.
 
-**Nên chia sẻ:** method, route template, status, thời gian, request ID có kiểm soát, `authorization_present=true`, mã lỗi server đã rà soát. **Không chia sẻ:** Bearer token, cookie và body có thể lặp lại dữ liệu người dùng. Nếu nghi ngờ token thiếu scope, báo tên scope/loại kiểm tra thiếu khi không chứa dữ liệu riêng; không gửi token thật.
+**Safe to share:** method, route template, status, timestamp, controlled request ID, `authorization_present=true`, reviewed server error code. **Do not share:** Bearer token, cookies, or bodies that may echo user data. If a missing scope is suspected, report the missing scope/check name without private data; never send the real token.
 
-### Tình huống B: Redirect 302 khiến callback thất bại
+### Scenario B: 302 Redirect Causes Callback Failure
 
-Header `Location` có dạng `/callback?code=...&state=...`. Việc giữ nguyên `Location` có an toàn không?
+The `Location` header looks like `/callback?code=...&state=...`. Is keeping `Location` verbatim safe?
 
-**Đáp án:** Không. Mã ủy quyền và `state` có thể là giá trị nhạy cảm hoặc phục vụ bảo mật quy trình đăng nhập. Giữ status `302`, đích callback ở dạng đã xử lý, **tên** tham số cần phân tích và trạng thái “có mặt/không có mặt”, nhưng loại giá trị thật. Nếu cần kiểm tra tính khớp, thực hiện ở môi trường kiểm soát bằng phép so sánh phía server, không công khai chuỗi.
+**Answer:** No. Authorization `code` and `state` can be sensitive or protect login flow integrity. Keep status `302`, sanitized callback destination, the **names** of relevant parameters, and present/absent flags, while stripping real values. If matching checks are needed, perform server-side comparisons in a controlled environment rather than exposing raw strings.
 
-### Tình huống C: API báo 415 Unsupported Media Type
+### Scenario C: API Returns 415 Unsupported Media Type
 
-Client gửi `Content-Type: text/plain`, server mong đợi `application/json`. Có cần chia sẻ body chứa thông tin khách hàng không?
+The client sent `Content-Type: text/plain`, while the server expected `application/json`. Do you need to share the body containing customer details?
 
-**Đáp án:** Thường không. `Content-Type`, status `415`, method và schema/fixture giả có thể đủ để tìm lỗi content negotiation. Chỉ thu payload thật nếu thực sự không có cách tái hiện bằng dữ liệu giả và đã được cấp phép xử lý an toàn.
+**Answer:** Usually no. `Content-Type`, status `415`, method, and a synthetic schema/fixture are enough to identify the content negotiation bug. Only collect real payloads if synthetic reproduction genuinely fails and secure handling is authorized.
 
-### Tình huống D: Cần so sánh hai yêu cầu có cùng người dùng hay không
+### Scenario D: Comparing Whether Two Requests Belong to the Same User
 
-Có nên đưa email hoặc `SHA-256(email)` lên dashboard chung?
+Should you put email or `SHA-256(email)` on a shared dashboard?
 
-**Đáp án:** Không nên mặc định làm vậy. Trước hết xét có thể dùng session correlation ID được kiểm soát, request ID hoặc mã giả ngắn hạn hay không. Nếu bắt buộc liên kết người dùng, thiết kế pseudonym có khóa được quản lý, giới hạn quyền và retention. Hash email thông thường có thể bị dò và liên kết.
+**Answer:** Not by default. First check whether a controlled session correlation ID, request ID, or short-lived pseudonym suffices. If user linkage is strictly required, design a keyed pseudonym with restricted access and retention. Unsalted email hashes can be reversed via dictionary lookup and linked.
 
-### Tình huống E: Sau khi chụp ảnh Network và che cookie, bản HAR có an toàn?
+### Scenario E: After Taking a Network Screenshot and Masking Cookies, Is the HAR Safe?
 
-**Đáp án:** Không thể suy ra. HAR là file dữ liệu độc lập có thể chứa cookie, request/response headers, query và body, kể cả dữ liệu không hiển thị trên ảnh. Cần làm sạch **bản HAR thực tế**, rồi mở lại bản xuất để kiểm tra; tốt hơn là chỉ trích xuất metadata cần dùng.
+**Answer:** You cannot assume so. A HAR is an independent data file that may hold cookies, request/response headers, query strings, and bodies—including values not visible in the screenshot. Sanitize the **actual HAR file**, then re-open the exported file to inspect it; better yet, extract only the metadata you need.
 
-## 11. Danh sách kiểm tra trước khi đưa bằng chứng ra khỏi phạm vi làm việc
+## 11. Pre-Share Checklist Before Moving Evidence Outside Your Working Scope
 
-- [ ] Tôi biết câu hỏi HTTP cần giải đáp và đã chọn ít dữ liệu nhất để trả lời.
-- [ ] URL, path, query và mọi `Location`/`Referer` đã được kiểm tra, che giá trị bí mật hoặc định danh.
-- [ ] `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API key và header tùy biến đã được loại giá trị.
-- [ ] Request **và** response body, kể cả lỗi `4xx`/`5xx`, đã được rà soát; file đính kèm được xử lý riêng.
-- [ ] IP, tên người dùng, email, số điện thoại, địa chỉ, ID và dữ liệu có thể liên kết đã được xử lý đúng phạm vi chia sẻ.
-- [ ] Bằng chứng vẫn giữ method, status, header ngữ nghĩa, thông tin redirect/cache, phiên bản giao thức và phân loại lỗi cần thiết.
-- [ ] Nếu đã thay body, các header về kích thước, mã hóa và tính toàn vẹn đã được cập nhật, bỏ hoặc chú thích.
-- [ ] Tôi đã **mở lại bản xuất cuối cùng** (HAR, ảnh, log, cURL, tài liệu), không chỉ xem bản nháp.
-- [ ] Quyền truy cập, thời gian lưu và kênh chia sẻ phù hợp; bản thô nếu có được giữ riêng trong môi trường được bảo vệ.
+- [ ] I know the exact HTTP question to answer and selected the minimal data needed to answer it.
+- [ ] URLs, paths, queries, and all `Location`/`Referer` headers were checked and secrets/identifiers redacted.
+- [ ] `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, API keys, and custom secret headers had their values stripped.
+- [ ] Request **and** response bodies, including `4xx`/`5xx` errors, were reviewed; attachments were handled separately.
+- [ ] IPs, usernames, emails, phone numbers, addresses, IDs, and linkable data were handled appropriately for the sharing scope.
+- [ ] Evidence still retains method, status, semantic headers, redirect/cache details, protocol version, and needed error classifications.
+- [ ] If the body was altered, size, encoding, and integrity headers were updated, removed, or annotated.
+- [ ] I **re-opened the final exported artifact** (HAR, image, log, cURL, document), not just the draft.
+- [ ] Access permissions, retention, and sharing channels are appropriate; raw records, if any, remain isolated in a protected environment.
 
-**Ghi nhớ:** Bằng chứng HTTP tốt nhất không phải bản dump dài nhất. Nó là bản ghi **đủ để xác định bước lỗi trong hành trình request-response** — URL/route, method, status, header ngữ nghĩa, body/schema khi cần, redirect, cache, giao thức và kết nối — trong khi **không làm lộ token, cookie hoặc dữ liệu cá nhân**.
+**Key takeaway:** The best HTTP diagnostic evidence is not the longest dump. It is the record **sufficient to pinpoint the failing step in the request–response journey**—URL/route, method, status, semantic headers, body/schema when needed, redirects, caching, protocol, and connection—while **never exposing tokens, cookies, or personal data**.

@@ -1,52 +1,52 @@
-# Xác thực Git bằng HTTPS token, SSH key hoặc GitHub App khi hỗ trợ
+# Authenticating Git with HTTPS Tokens, SSH Keys, or GitHub Apps When Supported
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chọn phương thức xác thực Git phù hợp cho Argo CD, hiểu các field credential trong repository Secret, tách xác thực khỏi kiểm tra danh tính máy chủ và chẩn đoán lỗi truy cập nguồn mà không nhầm với quyền triển khai Kubernetes.
+After this lesson, you can choose an appropriate Git authentication method for Argo CD, understand the credential fields in a repository Secret, separate authentication from server identity verification, and diagnose source access errors without confusing them with Kubernetes deployment permissions.
 
-Bài thuộc chương **Nguồn triển khai** của module `DEVOPS_ARGO_CD`. GitOps cần Argo CD đọc được nguồn cấu hình một cách có kiểm soát; credential của người dùng trên laptop không tự trở thành credential của repo-server.
+This lesson belongs to the **Deployment Sources** chapter of the `DEVOPS_ARGO_CD` module. GitOps requires Argo CD to read configuration sources in a controlled way; user credentials on a laptop do not automatically become the repo-server's credentials.
 
-## 1. Xác thực Git nằm ở đâu trong luồng triển khai?
+## 1. Where Does Git Authentication Sit in the Deployment Flow?
 
 ```mermaid
 flowchart LR
-    APP[Application: repoURL, revision, path] --> ARGO[Argo CD lấy và render source]
-    CREDS[Credential được quản lý cho repository] --> ARGO
-    TRUST[Trust TLS hoặc SSH host key] --> ARGO
+    APP[Application: repoURL, revision, path] --> ARGO[Argo CD fetches and renders source]
+    CREDS[Managed credential for repository] --> ARGO
+    TRUST[TLS trust or SSH host key] --> ARGO
     ARGO --> GIT[Git server]
-    GIT --> MAN[Manifest mong muốn]
-    MAN --> SYNC[Luồng đối soát và sync Kubernetes]
+    GIT --> MAN[Desired manifests]
+    MAN --> SYNC[Kubernetes reconciliation and sync flow]
 ```
 
-Có ít nhất ba câu hỏi riêng:
+There are at least three separate questions:
 
-| Câu hỏi | Lớp xử lý |
+| Question | Handling layer |
 | --- | --- |
-| Có kết nối tới Git server không? | DNS, mạng, proxy và endpoint |
-| Máy chủ có đúng danh tính được tin cậy không? | TLS certificate hoặc SSH host key |
-| Argo CD được đọc repository không? | Credential, quyền và chính sách của Git provider |
+| Can it reach the Git server? | DNS, network, proxy, and endpoint |
+| Does the server have the expected trusted identity? | TLS certificate or SSH host key |
+| Is Argo CD allowed to read the repository? | Credential, permissions, and Git provider policy |
 
-Sau khi lấy source thành công, AppProject và quyền Kubernetes vẫn phải cho phép triển khai. Token đọc Git không tự cấp quyền tạo Deployment; quyền Kubernetes rộng cũng không sửa được token Git hết hạn.
+After fetching the source successfully, the AppProject and Kubernetes permissions must still allow deployment. A Git read token does not grant permission to create a Deployment; broad Kubernetes permissions likewise cannot fix an expired Git token.
 
-Argo CD hỗ trợ HTTPS và SSH Git credentials, cùng GitHub App cho những nguồn GitHub phù hợp. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+Argo CD supports HTTPS and SSH Git credentials, as well as GitHub Apps for eligible GitHub sources. [Private Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-## 2. Chọn phương thức theo loại nguồn và trách nhiệm quản lý
+## 2. Choosing a Method by Source Type and Management Responsibility
 
-| Phương thức | Credential chính | Phù hợp khi | Điểm cần vận hành |
+| Method | Primary credential | Suitable when | Operational considerations |
 | --- | --- | --- | --- |
-| HTTPS token | Username theo provider và access token | Hạ tầng cho phép HTTPS, có cơ chế cấp token phù hợp | Phạm vi repository/quyền, hạn dùng và chủ sở hữu token |
-| SSH key | Private key của danh tính/deploy key | Git provider hỗ trợ SSH và mô hình key phù hợp | Public key ở provider, private key và known hosts |
-| GitHub App | App ID, installation và private key của App | GitHub.com hoặc GitHub Enterprise có hỗ trợ và đã cài App | Quyền App, tập repo được cài và vòng đời khóa/token |
+| HTTPS token | Provider-specific username and access token | Infrastructure allows HTTPS and has an appropriate token issuance mechanism | Repository/permission scope, expiration, and token owner |
+| SSH key | Private key of an identity/deploy key | Git provider supports SSH and the key model fits | Public key at provider, private key, and known hosts |
+| GitHub App | App ID, installation, and App private key | GitHub.com or supported GitHub Enterprise with the App installed | App permissions, installed repo set, and key/token lifecycle |
 
-Với Argo CD chỉ đọc cấu hình, bắt đầu từ quyền đọc những repository cần thiết. Công cụ khác ghi ngược vào Git, chẳng hạn một luồng cập nhật image, có nhu cầu quyền khác; không cấp quyền ghi cho mọi kết nối chỉ vì cùng tham gia GitOps.
+When Argo CD only reads configuration, start with read access to the required repositories. Other tools that write back to Git, such as an image update flow, have different permission needs; do not grant write access to every connection merely because they all participate in GitOps.
 
-GitHub phân biệt PAT gắn với người tạo và GitHub App cho tích hợp tổ chức/lâu dài. Fine-grained PAT có thể giới hạn repository và quyền, nhưng còn phụ thuộc khả năng hỗ trợ và chính sách tổ chức. [Quản lý PAT trên GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
+GitHub distinguishes a PAT tied to its creator from a GitHub App for long-lived/organizational integrations. Fine-grained PATs can restrict repositories and permissions, though this depends on provider support and organizational policy. [Managing PATs on GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
 
-Không có phương thức tự phù hợp mọi provider. GitHub App không phải credential chung cho mọi máy chủ Git chỉ vì repository dùng HTTPS.
+No single method automatically fits every provider. A GitHub App is not a universal credential for every Git server simply because a repository uses HTTPS.
 
-## 3. Argo CD lưu repository credential theo khai báo thế nào?
+## 3. How Does Argo CD Store Repository Credentials Declaratively?
 
-Repository có thể được cấu hình bằng Secret trong namespace quản lý Argo CD. Label sau cho Argo CD biết loại cấu hình:
+A repository can be configured using a Secret in the namespace managing Argo CD. The following label tells Argo CD the configuration type:
 
 ```yaml
 metadata:
@@ -54,20 +54,20 @@ metadata:
     argocd.argoproj.io/secret-type: repository
 ```
 
-Các field như URL, loại repository và credential nằm trong dữ liệu Secret theo schema được hỗ trợ. [Declarative Setup cho repository](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/).
+Fields such as URL, repository type, and credentials live in the Secret data according to the supported schema. [Declarative Setup for repositories](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/).
 
-Trong các mẫu bên dưới:
+In the examples below:
 
-- Namespace minh họa là `argocd`.
-- Domain/repository và ID là giá trị ví dụ.
-- Những giá trị `REPLACE_WITH_...` phải được cấp từ cơ chế quản lý bí mật của bạn; mẫu chưa phải credential hoạt động.
-- Không commit file chứa token hoặc private key thật dạng rõ vào repository cấu hình.
+- The illustrative namespace is `argocd`.
+- Domains/repositories and IDs are example values.
+- `REPLACE_WITH_...` values must be provisioned from your secret management mechanism; the samples are not working credentials yet.
+- Do not commit files containing real plaintext tokens or private keys to a configuration repository.
 
-`stringData` giúp nhập chuỗi khi tạo Secret, nhưng không mã hóa bảo mật dữ liệu. Base64 trong field `data` cũng không biến token thành dữ liệu có thể công khai. Cần dùng cơ chế quản lý Secret phù hợp với môi trường và quyền truy cập Kubernetes.
+`stringData` makes entering strings easier when creating a Secret, but does not securely encrypt the data. Base64 in the `data` field also does not turn a token into data safe to publish. Use a Secret management mechanism suited to your environment and Kubernetes access controls.
 
-## 4. HTTPS token: tách URL và thông tin xác thực
+## 4. HTTPS Token: Separating the URL and Authentication Details
 
-Source của Application chỉ cần URL repository:
+The Application source only needs the repository URL:
 
 ```yaml
 source:
@@ -76,7 +76,7 @@ source:
   path: environments/dev
 ```
 
-Credential có thể được quản lý riêng:
+Credentials can be managed separately:
 
 ```yaml
 apiVersion: v1
@@ -94,35 +94,35 @@ stringData:
   password: REPLACE_WITH_READ_ONLY_TOKEN
 ```
 
-Tên `password` là field credential của Argo CD; giá trị có thể là token theo cách Git provider yêu cầu, không mặc định là mật khẩu đăng nhập tài khoản trên web.
+The name `password` is Argo CD's credential field; the value can be a token as required by the Git provider, not necessarily a web login password.
 
-Các bước chuẩn bị:
+Preparation steps:
 
-1. Xác định tài khoản/danh tính hoặc loại token được tổ chức cho phép.
-2. Chọn repository và quyền cần thiết để đọc nội dung Git.
-3. Thiết lập hạn dùng, phê duyệt hoặc điều kiện tổ chức nếu có.
-4. Cấp credential vào Argo CD bằng cơ chế được quản lý.
-5. Kiểm tra kết nối và khả năng tạo manifest của Application.
+1. Identify the account/identity or token type allowed by the organization.
+2. Select the repository and permissions needed to read Git content.
+3. Configure expiration, approval, or organization conditions if any.
+4. Provision the credential into Argo CD via a managed mechanism.
+5. Verify the connection and the Application's ability to generate manifests.
 
-Không đặt token trong URL kiểu `https://token@...` rồi lưu vào Application. URL nên mô tả nguồn; bí mật nên đi qua kênh credential.
+Do not embed a token in a URL like `https://token@...` and save it into an Application. The URL should describe the source; secrets should go through the credential channel.
 
-Một token còn hiệu lực vẫn có thể không đọc được repository nếu người sở hữu mất quyền, token không được duyệt hoặc phạm vi repo chưa đúng. Trên GitHub, token không tạo thêm quyền vượt quá quyền của người sở hữu. [Hành vi và quyền PAT](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
+A valid, unexpired token can still fail to read a repository if the owner loses access, the token is not approved, or the repo scope is wrong. On GitHub, a token does not grant permissions beyond those of its owner. [PAT behavior and permissions](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
 
-Với GitLab hoặc provider khác, username đặc biệt và phạm vi token có thể khác. Dùng tài liệu provider tương ứng thay vì sao chép máy móc username của GitHub.
+With GitLab or other providers, special usernames and token scopes may differ. Follow the corresponding provider documentation instead of mechanically copying a GitHub username.
 
-## 5. SSH key: public key ở provider, private key ở Argo CD
+## 5. SSH Key: Public Key at the Provider, Private Key at Argo CD
 
-Với SSH, Git server xác thực dựa vào khóa. Argo CD cần private key tương ứng với public key đã được cấp quyền.
+With SSH, the Git server authenticates based on keys. Argo CD needs the private key matching the authorized public key.
 
 ```text
-Public key  → đăng ký ở Git provider theo mô hình danh tính/deploy key
-Private key → cấp riêng cho Argo CD qua cơ chế Secret
-Host key    → danh tính Git server được Argo CD tin cậy
+Public key  → registered at the Git provider under an identity/deploy key model
+Private key → provisioned exclusively to Argo CD via a Secret mechanism
+Host key    → Git server identity trusted by Argo CD
 ```
 
-Public key và SSH host key là hai loại khóa khác nhau. Public key của client cho phép server xác thực Argo CD; host key giúp client xác thực server.
+A client public key and an SSH host key are two different types of keys. The client's public key lets the server authenticate Argo CD; the host key helps the client authenticate the server.
 
-Mẫu repository Secret:
+Sample repository Secret:
 
 ```yaml
 apiVersion: v1
@@ -140,34 +140,34 @@ stringData:
     REPLACE_WITH_SUPPORTED_SSH_PRIVATE_KEY
 ```
 
-Khi cấp key thật, giữ đúng định dạng và xuống dòng; dùng thuật toán/định dạng được phiên bản Argo CD và Git server hỗ trợ. Nếu key cần cơ chế giải mã hoặc tương tác đặc biệt, phải kiểm tra khả năng hỗ trợ trước khi chọn cho automation.
+When supplying a real key, preserve exact formatting and line breaks; use an algorithm/format supported by your Argo CD version and Git server. If a key requires decryption or special interaction, verify support before choosing it for automation.
 
-Trên GitHub, deploy key gắn public key trực tiếp với một repository; có thể dùng mô hình chỉ đọc khi chỉ cần lấy cấu hình. Private key phải được quản lý tại bên sử dụng. [Managing Deploy Keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys).
+On GitHub, a deploy key attaches a public key directly to a single repository; a read-only model can be used when only fetching configuration. The private key must be managed on the consumer side. [Managing Deploy Keys](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys).
 
-Với server dùng cổng SSH không tiêu chuẩn, dùng URL thể hiện cổng rõ ràng, chẳng hạn:
+For servers using a non-standard SSH port, use a URL that specifies the port explicitly, for example:
 
 ```text
 ssh://git@git.example.com:2222/platform/catalog-deploy.git
 ```
 
-Dạng scp `git@host:path` không có vị trí biểu diễn port như URL trên. Phải chọn URL phù hợp với kết nối thực tế.
+The scp form `git@host:path` has no slot to express a port like the URL above. Choose a URL that matches the actual connection.
 
-## 6. GitHub App: quyền theo installation thay vì một mật khẩu cá nhân
+## 6. GitHub App: Permissions by Installation Instead of a Personal Password
 
-Argo CD có thể sử dụng GitHub App cho repository trên GitHub.com hoặc GitHub Enterprise khi cấu hình được hỗ trợ. Quyền tối thiểu được tài liệu Argo CD nêu cho việc đọc Git là `Contents: Read-only`; App còn phải được cài với quyền truy cập repository cần dùng. [GitHub App Credential](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+Argo CD can use a GitHub App for repositories on GitHub.com or GitHub Enterprise when supported by the configuration. The minimum permission noted in Argo CD documentation for reading Git is `Contents: Read-only`; the App must also be installed with access to the required repositories. [GitHub App Credential](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-Những thành phần cần phân biệt:
+Components to distinguish:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| App ID | Định danh GitHub App |
-| Installation ID | Định danh một lần cài App trên tài khoản/tổ chức |
-| Private key của App | Cho phép xác thực với tư cách App để lấy credential phù hợp |
-| Installation access token | Token dùng với quyền và repository của installation |
+| App ID | Identifier of the GitHub App |
+| Installation ID | Identifier of an App installation on an account/organization |
+| App private key | Enables authenticating as the App to obtain the corresponding credential |
+| Installation access token | Token used with the permissions and repositories of the installation |
 
-GitHub hỗ trợ dùng installation access token cho Git qua HTTP và token có thời hạn. Argo CD tích hợp phương thức App để thực hiện luồng xác thực phù hợp; private key của App vẫn là bí mật cần quản lý. [Authentication as a GitHub App installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
+GitHub supports using installation access tokens for Git over HTTP, and those tokens are short-lived. Argo CD integrates the App method to run the proper authentication flow; the App's private key remains a secret that must be managed. [Authentication as a GitHub App installation](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
 
-Mẫu Secret:
+Sample Secret:
 
 ```yaml
 apiVersion: v1
@@ -187,36 +187,36 @@ stringData:
     REPLACE_WITH_GITHUB_APP_PRIVATE_KEY
 ```
 
-Các ID chỉ để minh họa định dạng, không dùng để kết nối thật. Khóa App khác SSH private key của deploy key; không thay chúng cho nhau vì cùng là chuỗi PEM/key.
+The IDs only illustrate the format and cannot be used for real connections. An App key is different from a deploy key's SSH private key; do not swap them merely because both are PEM/key blocks.
 
-Với GitHub Enterprise, có thể cần thêm base API URL đúng, ví dụ field:
+With GitHub Enterprise, you may also need the right base API URL, for example the field:
 
 ```yaml
 githubAppEnterpriseBaseUrl: https://ghe.example.com/api/v3
 ```
 
-Địa chỉ API khác với URL repository. Kiểm tra phiên bản, provider và cấu hình proxy/CA nếu enterprise dùng hạ tầng nội bộ. [Các field GitHub App theo khai báo](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/).
+The API address is different from the repository URL. Check version, provider, and proxy/CA settings if enterprise uses internal infrastructure. [Declarative GitHub App fields](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/).
 
-Một App tạo thành công nhưng chưa cài cho repository hoặc chưa được cấp đúng quyền vẫn không đọc source được. App ID, installation và private key phải thuộc cùng cấu hình hợp lệ.
+A successfully created App that has not been installed on the repository or lacks the required permissions still cannot read the source. The App ID, installation, and private key must belong to the same valid configuration.
 
-## 7. Trust TLS và SSH host key không được thay bằng credential
+## 7. TLS Trust and SSH Host Keys Cannot Be Replaced by Credentials
 
-| Giao thức | Danh tính server được kiểm tra bằng | Credential client giải quyết việc gì? |
+| Protocol | Server identity verified by | What does the client credential solve? |
 | --- | --- | --- |
-| HTTPS | Chứng chỉ và CA/hostname | Quyền đọc repository |
-| SSH | Known hosts và host key | Quyền client sử dụng private key để đọc repo |
+| HTTPS | Certificate and CA/hostname | Repository read permission |
+| SSH | Known hosts and host key | Client's right to use the private key to read the repo |
 
-Nếu HTTPS báo chứng chỉ không được tin cậy, thay token khác chưa chắc giúp được. Nếu SSH báo host key không được chấp nhận, tạo lại client key cũng chưa giải quyết đúng vấn đề.
+If HTTPS reports an untrusted certificate, swapping to another token will likely not help. If SSH reports an unacceptable host key, regenerating the client key likewise does not address the real issue.
 
-Argo CD có các cấu hình trust tương ứng, như cấu hình CA cho Git qua HTTPS và dữ liệu SSH known hosts. Với CA nội bộ hoặc host key mới, lấy thông tin từ nguồn được xác minh của tổ chức/provider rồi cập nhật qua quy trình quản lý.
+Argo CD provides corresponding trust configurations, such as CA configuration for HTTPS Git and SSH known hosts data. For an internal CA or new host key, obtain the details from a verified source of your organization/provider and update via a managed process.
 
-Không coi kết quả thu thập host key từ một kết nối mạng bất kỳ là bằng chứng tự xác thực. Cần đối chiếu danh tính mong muốn trước khi tin cậy.
+Do not treat host keys collected from an arbitrary network connection as self-verifying proof. Cross-check the expected identity before trusting it.
 
-Bỏ kiểm tra TLS hoặc SSH host key có thể làm lệnh kết nối qua được nhưng làm mất bảo đảm về danh tính server. Trong vận hành, xử lý đúng trust của nguồn thay vì biến ngoại lệ chẩn đoán thành cấu hình lâu dài.
+Disabling TLS or SSH host key verification may let a connection command pass, but removes assurance of server identity. In operations, fix source trust properly instead of turning diagnostic workarounds into permanent configuration.
 
-## 8. Credential templates cho nhiều repository
+## 8. Credential Templates for Multiple Repositories
 
-Khi nhiều repository dùng cùng một credential, có thể dùng Secret kiểu `repo-creds` với URL prefix thay vì chép bí mật vào từng bản ghi:
+When multiple repositories share the same credential, you can use a `repo-creds` Secret with a URL prefix instead of copying the secret into every entry:
 
 ```yaml
 apiVersion: v1
@@ -234,92 +234,92 @@ stringData:
   password: REPLACE_WITH_SCOPED_TOKEN
 ```
 
-Prefix cần khớp URL repository. Repository đã cấu hình credential riêng sẽ không mặc nhiên được template ghi đè; khi có nhiều prefix phù hợp, cấu hình khớp cụ thể hơn có thể được chọn. [Credential templates](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+The prefix must match the repository URL. A repository already configured with its own credentials is not automatically overridden by a template; when multiple prefixes match, the more specific match may be chosen. [Credential templates](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-Ví dụ, template HTTPS không tự khớp URL SSH `git@github.com:...`. Trước khi chẩn đoán token, kiểm tra Argo CD thực sự đang chọn credential nào theo URL và cấu hình hiện có.
+For instance, an HTTPS template does not automatically match an SSH URL `git@github.com:...`. Before diagnosing a token, check which credential Argo CD is actually selecting based on the URL and existing configuration.
 
-Prefix quá rộng cũng có thể chia sẻ cùng credential cho nhiều nguồn ngoài dự định. Phạm vi của credential ở provider vẫn cần giới hạn phù hợp; prefix không tự cấp quyền Git mới.
+An overly broad prefix can also share the same credential across unintended sources. The credential's scope at the provider still needs proper bounds; a prefix does not grant new Git permissions.
 
-## 9. Kiểm tra kết nối và luồng render
+## 9. Verifying Connection and Render Flow
 
-Sau khi credential được cấp qua quy trình của bạn, kiểm tra kết nối trong khu vực quản lý repository của UI hoặc CLI:
+After the credential has been provisioned via your workflow, check the connection in the repository management area of the UI or via CLI:
 
 ```bash
 argocd repo list
 ```
 
-Khi có Application dùng nguồn đó:
+When an Application uses that source:
 
 ```bash
 argocd app get catalog-dev --refresh
 argocd app manifests catalog-dev
 ```
 
-Nếu cần cập nhật lại cả target manifests cache khi điều tra, có thể dùng hard refresh theo mục đích. Refresh không trực tiếp là yêu cầu sync, nhưng Application có auto-sync vẫn có thể tiếp tục triển khai khi phát hiện thay đổi theo policy.
+If you also need to refresh the target manifests cache while investigating, you can use a hard refresh intentionally. Refresh is not directly a sync request, though an Application with auto-sync may still proceed to deploy when a change is detected under its policy.
 
-Kết quả kiểm tra tốt cần chứng minh nhiều hơn một nhãn kết nối:
+A good verification result needs to prove more than a connection badge:
 
-- Argo CD đọc được đúng repository.
-- Revision và path được resolve đúng.
-- Manifest được render với các dependency cần thiết.
-- Credential đang dùng có phạm vi và vòng đời đúng mong muốn.
+- Argo CD can read the right repository.
+- Revision and path resolve properly.
+- Manifests render together with required dependencies.
+- The active credential has the expected scope and lifecycle.
 
-Repository chính đọc được không chứng minh Git submodule, Kustomize remote base hoặc Helm dependency cũng truy cập được. Các nguồn phụ có quy tắc credential và trust riêng cần được kiểm tra theo công cụ tương ứng.
+Being able to read the main repository does not prove that Git submodules, Kustomize remote bases, or Helm dependencies are accessible too. Secondary sources have their own credential and trust rules and must be checked using the corresponding tools.
 
-Không cần xuất toàn bộ Secret để chứng minh kết nối thành công. Kiểm tra tên, label, URL và trạng thái bằng cách không đưa giá trị bí mật vào kết quả chia sẻ.
+You do not need to dump the entire Secret to prove a connection succeeded. Inspect the name, labels, URL, and status without exposing secret values in shared output.
 
-## 10. Chẩn đoán theo lớp lỗi
+## 10. Diagnosing by Error Layer
 
-| Triệu chứng | Kiểm tra trước |
+| Symptom | Check first |
 | --- | --- |
-| DNS hoặc timeout | Endpoint và mạng từ Argo CD, proxy/firewall |
-| TLS certificate error | CA, hostname, certificate chain và trust |
-| SSH host key error | Known hosts và danh tính server đã xác minh |
-| Authentication required/failed | Phương thức và credential thực sự được chọn |
-| Permission denied/repository not found | Tập repo và quyền của token/key/installation; provider có thể che sự tồn tại repo |
-| GitHub App lỗi | App ID, installation, key, quyền Contents, repository được cài và Enterprise API URL |
-| Credential template không áp dụng | Prefix, giao thức URL và credential riêng đang có |
-| Redirect khi lấy Git | URL clone và hậu tố `.git` khi provider yêu cầu |
-| Repo đọc được nhưng render lỗi nguồn phụ | Credential/trust cho submodule, remote base hoặc dependency |
-| Source đọc được nhưng sync Forbidden | Chuyển sang kiểm tra project và quyền Kubernetes |
+| DNS or timeout | Endpoint and networking from Argo CD, proxy/firewall |
+| TLS certificate error | CA, hostname, certificate chain, and trust |
+| SSH host key error | Known hosts and verified server identity |
+| Authentication required/failed | Method and the credential actually selected |
+| Permission denied/repository not found | Repo set and permissions of token/key/installation; provider may mask repo existence |
+| GitHub App error | App ID, installation, key, Contents permission, installed repositories, and Enterprise API URL |
+| Credential template not applied | Prefix, URL scheme, and existing repository-specific credential |
+| Redirect when fetching Git | Clone URL and `.git` suffix when required by provider |
+| Repo readable but secondary source render fails | Credentials/trust for submodule, remote base, or dependency |
+| Source readable but sync Forbidden | Shift to checking project and Kubernetes permissions |
 
-Một số Git host, như GitLab trong cấu hình liên quan, có thể yêu cầu hậu tố `.git`; Argo CD không tự đi theo mọi HTTP redirect của URL repository. [Lưu ý về URL repository](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
+Some Git hosts, such as GitLab in relevant setups, may require the `.git` suffix; Argo CD does not automatically follow every HTTP redirect on a repository URL. [Notes on repository URLs](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/).
 
-Đừng kết luận token hết hạn chỉ từ một lỗi chung. Ghi nhận thời điểm, URL đã che thông tin nhạy cảm, phương thức và thông báo lỗi để xác định đúng lớp.
+Do not conclude a token is expired solely from a generic error. Record the timestamp, redacted URL, method, and error message to pinpoint the right layer.
 
-## 11. Luân chuyển và thu hồi credential
+## 11. Rotating and Revoking Credentials
 
-Một quy trình luân chuyển nên có:
+A rotation procedure should include:
 
-1. Xác định repository và Application dùng credential hiện tại.
-2. Cấp credential mới có quyền phù hợp.
-3. Cập nhật nguồn Secret được quản lý.
-4. Kiểm tra kết nối và việc lấy/render source bằng cấu hình mới.
-5. Thu hồi credential cũ sau khi đã xác nhận chuyển đổi thành công.
-6. Ghi nhận người sở hữu, hạn dùng và lần kiểm tra tiếp theo theo quy trình vận hành.
+1. Identify repositories and Applications using the current credential.
+2. Issue a new credential with appropriate scope.
+3. Update the managed Secret source.
+4. Verify connection and source fetch/render using the new configuration.
+5. Revoke the old credential after confirming the switchover succeeded.
+6. Record the owner, expiration, and next check date per operational procedures.
 
-Với PAT, thay đổi quyền tài khoản có thể ảnh hưởng tích hợp. Với SSH, quản lý cả public key ở provider và private key phía Argo CD. Với GitHub App, quản lý installation/repository access, private key và khả năng lấy token mới.
+With PATs, account permission changes can affect integrations. With SSH, manage both the public key at the provider and the private key on the Argo CD side. With GitHub Apps, manage installation/repository access, the private key, and the ability to obtain new tokens.
 
-Nếu credential được sinh bởi hệ thống bí mật hoặc một controller khác, cập nhật ở nguồn đó. Sửa trực tiếp Secret rồi để controller ghi lại giá trị cũ sẽ làm việc khắc phục không bền vững.
+If the credential is generated by a secrets system or another controller, update it at that source. Editing the Secret directly only for the controller to overwrite it with the old value makes the fix non-durable.
 
-Quyền đọc repository có thể ảnh hưởng tới dữ liệu cấu hình nhạy cảm. Đồng thời, quyền ghi vào repository được Argo CD tin cậy có thể tác động đến tài nguyên triển khai. Cần quản lý cả hai phía của quan hệ tin cậy. [Git repositories và bảo mật Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/).
+Repository read access can expose sensitive configuration data. At the same time, write access to a repository trusted by Argo CD can impact deployed resources. Both sides of the trust relationship must be managed. [Git repositories and Argo CD security](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/).
 
-## 12. Bài tập chọn và kiểm chứng phương thức
+## 12. Method Selection and Verification Exercise
 
-Một đội có ba tình huống:
+A team has three scenarios:
 
-1. Một repository lab trên Git provider chỉ cho HTTPS token.
-2. Một repository nội bộ có SSH, CA/host key được đội hạ tầng quản lý.
-3. Nhiều repository GitHub của tổ chức muốn tích hợp không gắn lâu dài với PAT của một cá nhân.
+1. A lab repository on a Git provider that only allows HTTPS tokens.
+2. An internal repository with SSH where CA/host keys are managed by the infrastructure team.
+3. Multiple organizational GitHub repositories wanting integration not tied long-term to an individual's PAT.
 
-Hãy đề xuất cho từng tình huống:
+For each scenario, propose:
 
-- Credential nào được cấp và ai sở hữu?
-- URL source có dạng nào?
-- Trust server cần chuẩn bị ra sao?
-- Quyền đọc repository và hạn dùng/luân chuyển được xác định thế nào?
-- Kiểm tra gì để chứng minh repo-server đọc và render được source?
+- Which credential is issued and who owns it?
+- What form does the source URL take?
+- How must server trust be prepared?
+- How are repository read permissions and expiration/rotation defined?
+- What checks prove the repo-server can read and render the source?
 
-Sau đó giải thích vì sao “clone được trên laptop” chưa đủ, vì sao token/key không thay thế CA/known hosts và vì sao một GitHub App chưa cài đúng repository vẫn không có quyền đọc.
+Then explain why “can clone on a laptop” is not enough, why a token/key does not replace CA/known hosts, and why a GitHub App not installed on the right repository still lacks read access.
 
-Hoàn thành bài khi bạn tách được **kết nối mạng, trust server, danh tính client và quyền repository**, rồi cấu hình đúng phương thức HTTPS/SSH/GitHub App được môi trường hỗ trợ. Đây là cơ sở để nguồn GitOps truy cập được và có vòng đời credential rõ ràng.
+You have completed the lesson when you can separate **network connectivity, server trust, client identity, and repository permissions**, and configure the right HTTPS/SSH/GitHub App method supported by your environment. This establishes accessible GitOps sources with a clear credential lifecycle.

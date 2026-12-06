@@ -1,54 +1,54 @@
-# Tích hợp Maven hoặc Gradle với GitHub Actions
+# Integrating Maven or Gradle with GitHub Actions
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-GitHub Actions có thể build, kiểm thử và phát hành Java artifact tới Sonatype Nexus Repository. Để pipeline an toàn và tái lập, cần tách job kiểm thử pull request khỏi job publish release, cấu hình Maven/Gradle trỏ đúng Hosted repository, quản lý credential qua GitHub Secrets/Environments và xác minh artifact sau khi upload.
+GitHub Actions can build, test, and publish Java artifacts to Sonatype Nexus Repository. To keep the pipeline secure and reproducible, you must separate pull request testing jobs from release publishing jobs, configure Maven/Gradle to point to the correct Hosted repository, manage credentials via GitHub Secrets/Environments, and verify artifacts after upload.
 
-Bài học thuộc chương **CI/CD**, tập trung **tích hợp Maven hoặc Gradle với GitHub Actions**. Nội dung gồm mô hình repository, Maven distributionManagement và settings.xml, Gradle maven-publish, workflow YAML, bảo vệ release environment, User Tokens, permissions, versioning, checksum, troubleshooting và vận hành.
+This lesson belongs to the **CI/CD** chapter, focusing on **integrating Maven or Gradle with GitHub Actions**. Contents include the repository model, Maven `distributionManagement` and `settings.xml`, Gradle `maven-publish`, workflow YAML, protecting release environments, User Tokens, permissions, versioning, checksums, troubleshooting, and operations.
 
-Sau bài học, bạn có thể chọn Nexus Hosted làm đích publish và Group làm endpoint consume; cấu hình Maven server ID khớp distributionManagement; cấu hình Gradle maven-publish với credential environment; viết workflow PR/release; dùng Environment secrets/protection; bảo vệ secrets trước fork PR; quản lý snapshot/release và xác minh checksum; xử lý lỗi HTTP/TLS/deployment policy.
+After this lesson, you will be able to choose Nexus Hosted as the publish target and Group as the consume endpoint; configure Maven server IDs to match `distributionManagement`; configure Gradle `maven-publish` with environment credentials; write PR/release workflows; use Environment secrets/protection; protect secrets against fork PRs; manage snapshots/releases and verify checksums; and troubleshoot HTTP/TLS/deployment policy errors.
 
-> **Phạm vi ví dụ:** Nexus Repository 3 self-hosted hoặc Cloud có Maven Hosted; GitHub repository dùng GitHub Actions; Maven hoặc Gradle chạy trên GitHub-hosted runner. Thay URL, repository name, version, Java distribution và entitlement theo môi trường thật.
+> **Example scope:** Nexus Repository 3 self-hosted or Cloud with Maven Hosted; GitHub repository using GitHub Actions; Maven or Gradle running on GitHub-hosted runners. Replace URLs, repository names, versions, Java distributions, and entitlements according to your actual environment.
 
-## 2. Kiến trúc pipeline
+## 2. Pipeline Architecture
 
 ~~~mermaid
 flowchart TD
-    A["Developer mở Pull Request"] --> B["GitHub Actions: checkout + build + test"]
+    A["Developer opens Pull Request"] --> B["GitHub Actions: checkout + build + test"]
     B --> C{"Checks pass?"}
     C -->|No| D["Fail PR checks"]
-    C -->|Yes| E["Merge vào protected branch"]
+    C -->|Yes| E["Merge into protected branch"]
     E --> F["Release tag / approved deployment"]
     F --> G["Protected GitHub Environment"]
-    G --> H["Nexus token từ Environment secrets"]
+    G --> H["Nexus token from Environment secrets"]
     H --> I["Maven/Gradle publish"]
     I --> J["Nexus Maven Hosted"]
     J --> K["Verify version/checksum"]
-    K --> L["Consumer resolve qua Maven Group"]
+    K --> L["Consumer resolves via Maven Group"]
 ~~~
 
-Tách ba luồng:
+Separate three flows:
 
-| Luồng | Trigger | Nexus credential | Kết quả |
+| Flow | Trigger | Nexus Credential | Result |
 |---|---|---|---|
-| PR validation | pull_request | Không cần publish token | Build/test/package |
-| Snapshot/integration | Push vào branch tin cậy | Token chỉ ghi Snapshot Hosted nếu cần | Snapshot có thể thay đổi theo policy |
-| Release | Protected tag hoặc workflow dispatch có approval | Token release scope hẹp | Publish version mới vào Release Hosted |
+| PR validation | `pull_request` | No publish token needed | Build/test/package |
+| Snapshot/integration | Push to trusted branch | Token writing only to Snapshot Hosted if needed | Snapshots may change per policy |
+| Release | Protected tag or workflow dispatch with approval | Narrowly scoped release token | Publish new version to Release Hosted |
 
-Không cần credential publish để chạy unit test hoặc package local. Chỉ job thực sự upload artifact mới nhận Nexus token.
+No publish credential is needed to run unit tests or local packaging. Only jobs that actually upload artifacts receive a Nexus token.
 
-## 3. Chuẩn bị Nexus Repository
+## 3. Preparing Nexus Repositories
 
-### 3.1. Tạo Hosted repository
+### 3.1. Create Hosted Repositories
 
-| Repository | Mục đích | Deployment policy gợi ý |
+| Repository | Purpose | Recommended Deployment Policy |
 |---|---|---|
-| maven-snapshots | Artifact phát triển, version kết thúc bằng -SNAPSHOT | Allow redeploy theo nhu cầu |
-| maven-releases | Artifact release có version bất biến | Disable redeploy |
+| `maven-snapshots` | Development artifacts, versions ending with `-SNAPSHOT` | Allow redeploy as needed |
+| `maven-releases` | Release artifacts with immutable versions | Disable redeploy |
 
-Tên trên chỉ là ví dụ. Maven Hosted cần chọn version policy phù hợp (Snapshot/Release/Mixed nếu recipe hỗ trợ) và deployment policy theo quy trình phát hành.
+The names above are examples. Maven Hosted requires selecting the appropriate version policy (Snapshot/Release/Mixed if supported by the recipe) and deployment policy matching the release process.
 
-### 3.2. Tạo Group cho consumer
+### 3.2. Create a Group for Consumers
 
 ~~~text
 maven-public
@@ -57,22 +57,22 @@ maven-public
   └── maven-central-proxy
 ~~~
 
-Developer/CI build resolve dependencies qua Group. Publish luôn vào Hosted cụ thể, không deploy vào Group.
+Developers/CI builds resolve dependencies through the Group. Always publish to a specific Hosted repository; never deploy to a Group.
 
-### 3.3. Quyền tối thiểu
+### 3.3. Minimum Permissions
 
-| Principal | Quyền cần có | Không cấp |
+| Principal | Required Permissions | Do Not Grant |
 |---|---|---|
-| PR build | Không cần Nexus write token; nếu cần private dependency thì chỉ read Group | Add/edit/delete |
-| Snapshot publisher | Add vào Snapshot Hosted; chỉ thêm edit nếu client/repository yêu cầu và đã test | Delete, repository admin |
-| Release publisher | Add vào Release Hosted | Delete, redeploy override, repository admin |
-| Consumer | Read/browse maven-public | Publish |
+| PR build | No Nexus write token needed; if private dependencies are required, only read Group | Add/edit/delete |
+| Snapshot publisher | Add to Snapshot Hosted; add edit only if required by client/repository and tested | Delete, repository admin |
+| Release publisher | Add to Release Hosted | Delete, redeploy override, repository admin |
+| Consumer | Read/browse `maven-public` | Publish |
 
-Một số Nexus entitlement hỗ trợ User Tokens. Sonatype khuyến nghị dùng token thay plain username/password cho client tools như Maven. Tính năng User Tokens chỉ có trong licensed entitlements phù hợp; xác minh edition/license trước khi thiết kế credential. [Sonatype User Tokens](https://help.sonatype.com/en/user-tokens.html).
+Some Nexus entitlements support User Tokens. Sonatype recommends using tokens instead of plain username/password for client tools like Maven. User Tokens are only available in eligible licensed entitlements; verify edition/license before designing credentials. [Sonatype User Tokens](https://help.sonatype.com/en/user-tokens.html).
 
-### 3.4. Kiểm tra URL và quyền
+### 3.4. Verify URLs and Permissions
 
-Ghi lại Nexus public Base URL, Maven Hosted URL, Maven Group URL, token name/passcode của service account và role/privilege hiệu lực của publisher.
+Record the Nexus public Base URL, Maven Hosted URL, Maven Group URL, service account token name/passcode, and effective publisher roles/privileges.
 
 ~~~text
 https://repo.example.com/repository/maven-releases/
@@ -80,11 +80,11 @@ https://repo.example.com/repository/maven-snapshots/
 https://repo.example.com/repository/maven-public/
 ~~~
 
-Kiểm thử bằng credential publisher trên staging trước khi cấu hình GitHub Secrets. Nếu push trả 403, kiểm tra role/privilege trên Hosted thay vì cấp nx-admin.
+Test with publisher credentials on staging before configuring GitHub Secrets. If a push returns 403, check roles/privileges on Hosted instead of granting `nx-admin`.
 
-## 4. Thiết kế Maven project
+## 4. Designing the Maven Project
 
-### 4.1. Chọn version
+### 4.1. Choose Versions
 
 ~~~xml
 <groupId>com.acme.platform</groupId>
@@ -93,11 +93,11 @@ Kiểm thử bằng credential publisher trên staging trước khi cấu hình 
 <packaging>jar</packaging>
 ~~~
 
-Release dùng version cố định, ví dụ 1.4.0. Snapshot dùng dạng 1.5.0-SNAPSHOT trên Snapshot Hosted. Không publish nội dung khác dưới cùng release version khi deployment policy đã khóa redeploy.
+Releases use fixed versions, such as `1.4.0`. Snapshots use formats like `1.5.0-SNAPSHOT` on Snapshot Hosted. Do not publish different content under the same release version when the deployment policy locks redeploys.
 
-### 4.2. Cấu hình distributionManagement
+### 4.2. Configure distributionManagement
 
-Trong pom.xml:
+In `pom.xml`:
 
 ~~~xml
 <distributionManagement>
@@ -114,11 +114,11 @@ Trong pom.xml:
 </distributionManagement>
 ~~~
 
-Hai server ID nexus-releases và nexus-snapshots phải trùng ID trong Maven settings.xml. URL phải là Hosted endpoint dành cho publish. Dependency resolution có thể khai báo Group trong repositories hoặc Maven mirror. Không trỏ distributionManagement vào Group.
+The two server IDs `nexus-releases` and `nexus-snapshots` must match the IDs in Maven `settings.xml`. URLs must be Hosted endpoints intended for publishing. Dependency resolution can declare the Group in `repositories` or a Maven mirror. Do not point `distributionManagement` to a Group.
 
-### 4.3. Cấu hình settings.xml không chứa credential
+### 4.3. Configure Credential-Free settings.xml
 
-Trong ~/.m2/settings.xml, khai báo server ID và đọc credential từ environment:
+In `~/.m2/settings.xml`, declare server IDs and read credentials from the environment:
 
 ~~~xml
 <settings>
@@ -137,9 +137,9 @@ Trong ~/.m2/settings.xml, khai báo server ID và đọc credential từ environ
 </settings>
 ~~~
 
-Maven lấy server theo ID; nếu ID không trùng distributionManagement, request có thể không gửi credential dù username/password đã có trong file. Nếu dùng User Token, đặt token name vào NEXUS_USERNAME và passcode vào NEXUS_PASSWORD. Không dùng token admin.
+Maven matches servers by ID; if the ID does not match `distributionManagement`, requests may omit credentials even when username/password are present in the file. When using a User Token, put the token name in `NEXUS_USERNAME` and the passcode in `NEXUS_PASSWORD`. Do not use admin tokens.
 
-### 4.4. Tạo settings trong workflow
+### 4.4. Generate Settings in the Workflow
 
 ~~~yaml
 - name: Configure Maven credentials
@@ -159,13 +159,13 @@ Maven lấy server theo ID; nếu ID không trùng distributionManagement, reque
     EOF
 ~~~
 
-Không echo hoặc cat nội dung secret ra log. Dọn file tạm khi job kết thúc nếu runner được tái sử dụng; GitHub-hosted runner thông thường bị hủy sau job nhưng self-hosted runner cần cleanup.
+Do not echo or `cat` secret contents into logs. Clean up temporary files when the job finishes if runners are reused; GitHub-hosted runners are normally destroyed after a job, whereas self-hosted runners require cleanup.
 
-## 5. Thiết kế Gradle project
+## 5. Designing the Gradle Project
 
-### 5.1. Khai báo plugin và publishing
+### 5.1. Declare Plugins and Publishing
 
-Ví dụ build.gradle.kts:
+Example `build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -209,9 +209,9 @@ publishing {
 }
 ~~~
 
-Đây là ví dụ cơ bản cho project Java. Project multi-module, Android, custom artifact hoặc publication có POM metadata riêng cần điều chỉnh theo cấu trúc thực tế.
+This is a basic example for a Java project. Multi-module projects, Android, custom artifacts, or publications with custom POM metadata need adjustment to fit the actual structure.
 
-### 5.2. Chọn repository theo version
+### 5.2. Select Repository by Version
 
 ~~~kotlin
 publishing {
@@ -234,43 +234,43 @@ publishing {
 }
 ~~~
 
-Nếu build chạy PR từ fork, không truyền credential và không gọi publishing task. Có thể build/test độc lập; publication task chỉ chạy trong release job được bảo vệ.
+If a build runs a PR from a fork, do not pass credentials and do not invoke the publishing task. Build/test can run independently; the publication task runs only in a protected release job.
 
-### 5.3. Gradle properties qua environment
+### 5.3. Gradle Properties via Environment
 
-Gradle hỗ trợ cung cấp credentials qua properties, environment variables và các cơ chế property khác. Với PasswordCredentials, base property names có thể được ánh xạ tự động khi dùng Gradle publishing DSL; xem [Gradle Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html).
+Gradle supports providing credentials via properties, environment variables, and other property mechanisms. With `PasswordCredentials`, base property names can be mapped automatically when using the Gradle publishing DSL; see [Gradle Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html).
 
-Không commit gradle.properties có credential. Lưu cấu hình không nhạy cảm trong project, còn secret chỉ đưa vào environment của job publish.
+Do not commit `gradle.properties` containing credentials. Keep non-sensitive configuration in the project, and supply secrets only in the publish job's environment.
 
-## 6. GitHub Actions: thiết kế workflow an toàn
+## 6. GitHub Actions: Designing a Secure Workflow
 
-### 6.1. Trigger và quyền mặc định
+### 6.1. Triggers and Default Permissions
 
-Workflow thường cần:
+Workflows typically need:
 
-- pull_request: compile/test; không cần Nexus publish secret.
-- push vào branch chính: build/test và có thể publish snapshot nếu policy cho phép.
-- Tag release: chạy publish release sau khi tag được bảo vệ.
-- workflow_dispatch: dùng cho release có kiểm soát nếu cần.
+- `pull_request`: compile/test; no Nexus publish secret needed.
+- `push` to main branch: build/test and optionally publish snapshots if policy allows.
+- Release tag: run release publish after the tag is protected.
+- `workflow_dispatch`: use for controlled releases if needed.
 
-Đặt permissions tối thiểu. Nếu không cần ghi vào repository, dùng contents: read; không cấp write-all.
+Set minimal permissions. If writing to the repository is unnecessary, use `contents: read`; do not grant `write-all`.
 
-### 6.2. Secrets và Environments
+### 6.2. Secrets and Environments
 
-Tạo GitHub Environment như nexus-release hoặc production-release, sau đó khai báo:
+Create a GitHub Environment such as `nexus-release` or `production-release`, then declare:
 
-| Secret | Giá trị |
+| Secret | Value |
 |---|---|
-| NEXUS_USERNAME | Nexus User Token name hoặc service username |
-| NEXUS_PASSWORD | User Token passcode hoặc service password |
+| `NEXUS_USERNAME` | Nexus User Token name or service username |
+| `NEXUS_PASSWORD` | User Token passcode or service password |
 
-Nên đặt secrets ở Environment thay vì Repository-wide khi chỉ release job cần chúng. Bật required reviewers, deployment branch/tag rules và environment protection phù hợp.
+Place secrets at the Environment level rather than Repository-wide when only release jobs need them. Enable required reviewers, deployment branch/tag rules, and appropriate environment protections.
 
-GitHub xác nhận secrets (ngoại trừ GITHUB_TOKEN) không được chuyển cho workflow pull_request từ fork. Không phá vỡ bảo vệ này bằng cách đổi sang pull_request_target rồi checkout/chạy mã PR không tin cậy với secret; GitHub cảnh báo mô hình đó có thể cho phép attacker lấy secret hoặc token. [GitHub: Using secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets), [Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+GitHub confirms that secrets (except `GITHUB_TOKEN`) are not passed to `pull_request` workflows from forks. Do not bypass this protection by switching to `pull_request_target` and checking out/running untrusted PR code with secrets; GitHub warns that this pattern can allow attackers to steal secrets or tokens. [GitHub: Using secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets), [Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
 
-## 7. Workflow Maven hoàn chỉnh
+## 7. Complete Maven Workflow
 
-Ví dụ .github/workflows/maven-ci.yml:
+Example `.github/workflows/maven-ci.yml`:
 
 ~~~yaml
 name: Maven CI and Release
@@ -344,9 +344,9 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress deploy
 ~~~
 
-Workflow này giả định POM đã có distributionManagement với server ID nexus-releases. Job verify chạy trên PR mà không cần Nexus write secret; job publish chỉ chạy khi ref là tag v*, và dùng protected Environment.
+This workflow assumes the POM already has `distributionManagement` with server ID `nexus-releases`. The `verify` job runs on PRs without Nexus write secrets; the `publish` job runs only when the ref is a `v*` tag and uses a protected Environment.
 
-### 7.1. Quy tắc tag và version
+### 7.1. Tag and Version Rules
 
 ~~~text
 Git tag:       v1.4.0
@@ -354,11 +354,11 @@ Maven version: 1.4.0
 Nexus path:    com/acme/platform/orders-service/1.4.0/
 ~~~
 
-Có thể bổ sung step kiểm tra POM version trước publish để tránh tag v1.4.0 nhưng POM ghi 1.3.9. Tag release nên được bảo vệ bằng repository ruleset/tag protection và chỉ maintainer có thẩm quyền tạo.
+A step can be added to check the POM version before publishing to prevent tag `v1.4.0` from publishing a POM stating `1.3.9`. Release tags should be protected with repository rulesets/tag protection and created only by authorized maintainers.
 
-## 8. Workflow Gradle hoàn chỉnh
+## 8. Complete Gradle Workflow
 
-Ví dụ .github/workflows/gradle-ci.yml:
+Example `.github/workflows/gradle-ci.yml`:
 
 ~~~yaml
 name: Gradle CI and Release
@@ -385,6 +385,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: maven
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -412,6 +413,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: maven
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -420,23 +422,23 @@ jobs:
         run: ./gradlew --no-daemon publish
 ~~~
 
-Build script Gradle phải có publication tương ứng và URL Release Hosted. Job chỉ gắn Environment nexus-release ở publish nên secrets không cần có mặt trong verify job.
+The Gradle build script must include the corresponding publication and Release Hosted URL. Because only `publish` attaches the `nexus-release` Environment, secrets do not need to exist in the `verify` job.
 
-**Lưu ý về phiên bản action:** ví dụ dùng major tags để dễ đọc. Production có thể pin action vào full commit SHA đã review; cập nhật định kỳ theo chính sách dependency và action supply-chain của tổ chức.
+**Note on action versions:** examples use major tags for readability. Production setups can pin actions to reviewed full commit SHAs; update periodically per the organization's dependency and action supply-chain policy.
 
-## 9. Snapshot pipeline riêng
+## 9. Separate Snapshot Pipeline
 
-Nếu cần publish snapshot sau mỗi merge vào main, tạo Hosted riêng và service token chỉ có quyền add vào Snapshot repository. Tránh dùng Release token cho job chạy thường xuyên.
+If snapshots need to be published after every merge to `main`, create a separate Hosted repository and a service token with only add permissions on the Snapshot repository. Avoid using the Release token for frequently running jobs.
 
-Ví dụ Maven command:
+Example Maven command:
 
 ~~~bash
 mvn --batch-mode --no-transfer-progress deploy
 ~~~
 
-POM version phải kết thúc bằng -SNAPSHOT, và distributionManagement.snapshotRepository phải trỏ maven-snapshots.
+The POM version must end with `-SNAPSHOT`, and `distributionManagement.snapshotRepository` must point to `maven-snapshots`.
 
-Với Gradle, version có thể lấy từ branch/build number, nhưng phải tạo version không đụng nhau nếu nhiều build chạy song song:
+With Gradle, the version can derive from the branch/build number, but must produce non-colliding versions if multiple builds run concurrently:
 
 ~~~text
 1.5.0-SNAPSHOT
@@ -444,89 +446,89 @@ Với Gradle, version có thể lấy từ branch/build number, nhưng phải t�
 1.5.0-branch-feature-x.1842
 ~~~
 
-Chọn convention tương thích Maven repository metadata và consumer. Không dùng version release bất biến cho snapshot job.
+Choose a convention compatible with Maven repository metadata and consumers. Do not use immutable release versions for snapshot jobs.
 
-## 10. Xác minh artifact sau publish
+## 10. Post-Publish Artifact Verification
 
-Publish command thành công chỉ chứng minh client nhận response thành công. Cần xác minh repository và artifact:
+A successful publish command only proves the client received a success response. You must verify the repository and artifact:
 
-1. Xác nhận build log có tọa độ GAV và target Hosted.
-2. Truy vấn Nexus Search API hoặc component UI bằng read-only account.
-3. Kiểm tra POM, JAR, sources/javadoc/signature nếu dự án phát hành các asset này.
-4. Tính SHA-256 local và so với asset tải lại từ Nexus.
-5. Thử resolve đúng version qua Maven Group trong một clean job.
-6. Ghi release manifest gồm Git commit, tag, GAV, repository, timestamp, SHA-256 và workflow run.
+1. Confirm the build log shows the GAV coordinates and target Hosted repository.
+2. Query the Nexus Search API or component UI using a read-only account.
+3. Check the POM, JAR, sources/javadoc/signatures if the project publishes those assets.
+4. Compute local SHA-256 and compare it against the asset re-downloaded from Nexus.
+5. Attempt to resolve that exact version through the Maven Group in a clean job.
+6. Record a release manifest containing the Git commit, tag, GAV, repository, timestamp, SHA-256, and workflow run.
 
-Ví dụ tính checksum:
+Example checksum calculation:
 
 ~~~bash
 sha256sum target/orders-service-1.4.0.jar
 ~~~
 
-Consumer verification phải dùng Group URL. Pipeline upload sử dụng Hosted URL.
+Consumer verification must use the Group URL. The upload pipeline uses the Hosted URL.
 
-### 10.1. Release manifest
+### 10.1. Release Manifest
 
-Nên lưu metadata cho mỗi release:
+Store metadata for each release:
 
-| Field | Ví dụ |
+| Field | Example |
 |---|---|
-| Source commit | SHA của commit được tag |
-| Git tag | v1.4.0 |
-| Maven coordinates | com.acme.platform:orders-service:1.4.0 |
-| Nexus repository | maven-releases |
-| Artifact URL | URL tải component từ Nexus |
-| SHA-256 | Checksum của JAR |
+| Source commit | SHA of the tagged commit |
+| Git tag | `v1.4.0` |
+| Maven coordinates | `com.acme.platform:orders-service:1.4.0` |
+| Nexus repository | `maven-releases` |
+| Artifact URL | Component download URL from Nexus |
+| SHA-256 | Checksum of the JAR |
 | Workflow run | GitHub Actions run ID/URL |
 | Published by | Release service account |
 | Approval | Environment review/change reference |
 
-Manifest giúp truy nguyên release, tái lập deployment và điều tra khi digest thay đổi.
+The manifest enables release traceability, reproducible deployments, and investigation if a digest changes.
 
-## 11. Bảo vệ GitHub Actions và Nexus secrets
+## 11. Protecting GitHub Actions and Nexus Secrets
 
-### 11.1. Không đưa secrets vào PR code
+### 11.1. Do Not Expose Secrets to PR Code
 
-- Job pull_request từ fork không cần Nexus publish token.
-- Không expose secret ở workflow chạy mã do contributor ngoài kiểm soát.
-- Không dùng pull_request_target để checkout và chạy mã PR không tin cậy trong job có secret.
-- Dùng Environment secrets chỉ ở publish job.
-- Yêu cầu reviewer/protected branch/tag trước khi cấp environment.
-- Không in environment, settings.xml hoặc command line chứa token ra log.
+- `pull_request` jobs from forks do not need Nexus publish tokens.
+- Do not expose secrets in workflows executing code controlled by external contributors.
+- Do not use `pull_request_target` to check out and run untrusted PR code in a job with secrets.
+- Use Environment secrets only in publish jobs.
+- Require reviewers/protected branches/tags before granting environments.
+- Do not print environments, `settings.xml`, or command lines containing tokens to logs.
 
-### 11.2. Nexus token
+### 11.2. Nexus Tokens
 
-User Token có hai phần: token name và passcode. Với HTTP Basic, token name là username và passcode là password. Token chỉ có trong một số licensed Nexus entitlements; nếu không có tính năng token, dùng dedicated service account credential được bảo vệ và cấp quyền tối thiểu.
+A User Token has two parts: token name and passcode. For HTTP Basic, the token name is the username and the passcode is the password. Tokens are available only in certain licensed Nexus entitlements; if token features are unavailable, use protected, least-privilege dedicated service account credentials.
 
-Tạo token cho publisher riêng; đặt expiry/rotation và revoke khi runner hoặc workflow bị xâm phạm. Không sử dụng tài khoản admin.
+Create separate tokens for publishers; set expiry/rotation and revoke if a runner or workflow is compromised. Do not use admin accounts.
 
-### 11.3. GitHub workflow token
+### 11.3. GitHub Workflow Token
 
-GITHUB_TOKEN phục vụ thao tác GitHub API, không phải Nexus authentication. Chỉ cấp contents: read nếu workflow không cần ghi repository. Nếu cần tạo release/comment/package trên GitHub, cấp quyền cụ thể ở đúng job; không nâng quyền toàn workflow theo mặc định. [GitHub Workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
+`GITHUB_TOKEN` serves GitHub API operations, not Nexus authentication. Grant only `contents: read` if the workflow does not need to write to the repository. If creating GitHub releases/comments/packages is required, grant specific permissions on the exact job; do not elevate workflow-wide permissions by default. [GitHub Workflow permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax).
 
-## 12. Tách build, publish và release approval
+## 12. Separating Build, Publish, and Release Approval
 
-Một workflow có thể tổ chức:
+A workflow can be organized as:
 
-| Job | Việc làm | Credentials |
+| Job | Task | Credentials |
 |---|---|---|
-| verify | Compile, test, static analysis | Không có Nexus write secret |
-| package | Tạo JAR/POM và checksum | Không có Nexus write secret |
-| publish-snapshot | Deploy Snapshot | Snapshot token |
-| publish-release | Deploy Release từ protected tag | Release Environment token |
-| verify-consumer | Download qua Group và so checksum | Read-only token hoặc endpoint read policy |
+| `verify` | Compile, test, static analysis | No Nexus write secret |
+| `package` | Build JAR/POM and checksums | No Nexus write secret |
+| `publish-snapshot` | Deploy Snapshot | Snapshot token |
+| `publish-release` | Deploy Release from protected tag | Release Environment token |
+| `verify-consumer` | Download via Group and compare checksums | Read-only token or endpoint read policy |
 
-Có thể lưu package giữa các job bằng GitHub Actions artifacts, nhưng kiểm tra artifact retention và không coi workflow artifact của GitHub thay thế Nexus release repository. Nexus là nơi quản trị artifact/version cho consumer; GitHub Actions artifact chủ yếu truyền output giữa job hoặc lưu workflow output tạm thời.
+Packages can be passed between jobs using GitHub Actions artifacts, but check artifact retention and do not treat GitHub workflow artifacts as a replacement for a Nexus release repository. Nexus manages versioned artifacts and policies for consumers; GitHub Actions artifacts mainly transfer outputs between jobs or store temporary workflow outputs.
 
-## 13. Maven và Gradle dependency resolution qua Nexus Group
+## 13. Maven and Gradle Dependency Resolution via Nexus Group
 
-Không chỉ publish, build còn cần lấy dependency ổn định từ Nexus Proxy/Group:
+Beyond publishing, builds also need reliable dependency resolution from a Nexus Proxy/Group:
 
 ~~~text
 https://repo.example.com/repository/maven-public/
 ~~~
 
-Với Maven có thể cấu hình mirror trong settings.xml:
+With Maven, a mirror can be configured in `settings.xml`:
 
 ~~~xml
 <settings>
@@ -540,142 +542,142 @@ Với Maven có thể cấu hình mirror trong settings.xml:
 </settings>
 ~~~
 
-Với Gradle, khai báo repository trong settings/build script theo policy dependency repositories. Nếu Group yêu cầu authentication, dùng read-only credential riêng; không tái sử dụng publisher token.
+With Gradle, declare repositories in settings/build scripts per dependency repository policy. If the Group requires authentication, use a separate read-only credential; do not reuse publisher tokens.
 
-Kiểm tra repository order/content filtering để tránh dependency confusion. Không đưa private package namespace lên public upstream mà không có policy rõ.
+Check repository ordering/content filtering to avoid dependency confusion. Do not leak private package namespaces to public upstreams without explicit policy.
 
-## 14. Release promotion và không ghi đè
+## 14. Release Promotion and No Overwrites
 
-Release Hosted nên dùng Disable redeploy khi workflow và format hỗ trợ. Nếu publish thất bại một phần:
+Release Hosted should use `Disable redeploy` when supported by the workflow and format. If publishing partially fails:
 
-1. Kiểm tra component/asset đã tạo đến đâu.
-2. Xem log và checksum.
-3. Không tự động delete/redeploy version đã tồn tại.
-4. Nếu artifact hoàn chỉnh và đúng, không publish lại.
-5. Nếu nội dung sai, tạo version mới hoặc dùng quy trình ngoại lệ có approval.
+1. Check how many components/assets were created.
+2. Inspect logs and checksums.
+3. Do not automatically delete/redeploy an existing version.
+4. If the artifact is complete and valid, do not republish it.
+5. If the content is wrong, create a new version or follow an approved exception process.
 
-Tách quyền publisher khỏi delete. Job release không nên có quyền xóa component hoặc thay đổi repository deployment policy.
+Separate publisher permissions from delete permissions. Release jobs should not have permission to delete components or alter repository deployment policies.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Maven deploy 401 | Credential thiếu/sai, token hết hạn, server ID không khớp nên Maven không gửi credential | Kiểm tra settings.xml, token, ID trong POM |
-| Maven deploy 403 | User đã xác thực nhưng thiếu add privilege trên Hosted | Kiểm tra role/privilege repository-scoped |
-| Maven deploy 400/409 | Version/redeploy policy hoặc POM metadata không hợp lệ | Kiểm tra deployment policy, version và server response |
-| Maven upload vào Group thất bại | Group chỉ dùng consume, không phải publish target | Dùng Hosted URL trong distributionManagement |
-| Gradle publish thiếu credentials | Environment chưa được set hoặc provider không resolve | Xác minh job env và credentials block |
-| Gradle 401 | Token sai hoặc client gửi credential sai | So Nexus User Token name/passcode và TLS |
-| Gradle 403 | Thiếu add/edit privilege hoặc role mapping | Cấp đúng quyền Hosted, không nx-admin |
-| GitHub secret rỗng trong job | Secret ở sai scope/Environment hoặc event không được cấp secret | Kiểm tra job environment, event và secret access policy |
-| PR fork không publish được | GitHub không chuyển secrets cho fork PR | Đây là hành vi bảo vệ; PR job chỉ verify |
-| Job publish không chạy | Tag không khớp condition hoặc verify job fail | Kiểm tra ref refs/tags/v*, needs và branch/tag protection |
-| Checksum khác | Artifact bị thay đổi, build không deterministic hoặc tải sai asset | So local artifact, GAV, asset path và pipeline provenance |
-| TLS handshake fail | Runner không trust certificate chain của Nexus | Cấu hình CA trust đúng trên runner; không tắt verify |
-| Snapshot ghi đè không đúng | Hosted policy hoặc version convention chưa đúng | Kiểm tra -SNAPSHOT, repository policy và concurrent builds |
+| Maven deploy 401 | Missing/wrong credentials, expired token, or server ID mismatch so Maven omits credentials | Check `settings.xml`, token, and ID in POM |
+| Maven deploy 403 | User authenticated but lacks add privilege on Hosted | Check repository-scoped roles/privileges |
+| Maven deploy 400/409 | Version/redeploy policy violation or invalid POM metadata | Check deployment policy, version, and server response |
+| Maven upload to Group fails | Group is for consumption only, not a publish target | Use Hosted URL in `distributionManagement` |
+| Gradle publish missing credentials | Environment unset or provider fails to resolve | Verify job env and `credentials` block |
+| Gradle 401 | Wrong token or client sends wrong credentials | Compare Nexus User Token name/passcode and TLS |
+| Gradle 403 | Missing add/edit privilege or role mapping | Grant proper Hosted permissions, not `nx-admin` |
+| GitHub secret empty in job | Secret in wrong scope/Environment or event not granted secrets | Check job environment, event, and secret access policy |
+| Fork PR cannot publish | GitHub does not pass secrets to fork PRs | Expected protective behavior; PR job only verifies |
+| Publish job does not run | Tag does not match condition or verify job failed | Check `refs/tags/v*` ref, `needs`, and branch/tag protection |
+| Checksum mismatch | Artifact altered, non-deterministic build, or wrong asset downloaded | Compare local artifact, GAV, asset path, and pipeline provenance |
+| TLS handshake failure | Runner does not trust Nexus certificate chain | Configure CA trust properly on runner; do not disable verification |
+| Incorrect snapshot overwrite | Wrong Hosted policy or version convention | Check `-SNAPSHOT`, repository policy, and concurrent builds |
 
-### 15.1. Chẩn đoán theo thứ tự
+### 15.1. Ordered Diagnostic Procedure
 
-1. Xác nhận workflow trigger, ref và job condition.
-2. Xác nhận job có Environment đúng và secret được cấp.
-3. Kiểm tra Nexus URL, DNS, TLS và endpoint Hosted.
-4. Kiểm tra Maven server ID hoặc Gradle credentials provider.
-5. Phân biệt 401 với 403.
-6. Kiểm tra user token/expiry và effective privileges.
-7. Kiểm tra version policy/redeploy và component đã tồn tại.
-8. Xác minh artifact bằng checksum sau publish.
+1. Confirm workflow trigger, ref, and job condition.
+2. Confirm the job has the right Environment and secrets are populated.
+3. Check Nexus URL, DNS, TLS, and Hosted endpoint.
+4. Check Maven server ID or Gradle credentials provider.
+5. Distinguish 401 from 403.
+6. Check user token/expiry and effective privileges.
+7. Check version/redeploy policy and whether the component already exists.
+8. Verify the artifact via checksum after publishing.
 
-Không in token hoặc settings.xml chứa secret để debug. Có thể log tên server ID, repository URL không nhạy cảm, version và HTTP status.
+Do not print tokens or `settings.xml` containing secrets when debugging. You may log server IDs, non-sensitive repository URLs, versions, and HTTP statuses.
 
-## 16. Bài thực hành: phát hành Maven và Gradle từ GitHub Actions
+## 16. Lab Exercise: Releasing Maven and Gradle from GitHub Actions
 
-**Bối cảnh:** một nhóm Java có hai project độc lập: Maven service và Gradle library. Nexus có maven-snapshots, maven-releases, maven-public. GitHub repository dùng branch main và tag release dạng vX.Y.Z.
+**Scenario:** a Java team has two independent projects: a Maven service and a Gradle library. Nexus has `maven-snapshots`, `maven-releases`, and `maven-public`. The GitHub repository uses the `main` branch and release tags formatted `vX.Y.Z`.
 
-### Nhiệm vụ A — Nexus
+### Task A — Nexus
 
-1. Tạo Hosted Snapshot và Release.
-2. Tạo Group đọc gồm Hosted và Maven Central Proxy.
-3. Tạo service account gha-maven-snapshot chỉ có add vào Snapshot Hosted.
-4. Tạo gha-maven-release chỉ có add vào Release Hosted.
-5. Cấu hình Disable redeploy ở Release Hosted.
-6. Tạo read-only consumer account cho verify step.
+1. Create Snapshot and Release Hosted repositories.
+2. Create a read Group containing Hosted and Maven Central Proxy.
+3. Create service account `gha-maven-snapshot` with add only on Snapshot Hosted.
+4. Create `gha-maven-release` with add only on Release Hosted.
+5. Configure `Disable redeploy` on Release Hosted.
+6. Create a read-only consumer account for the verify step.
 
-### Nhiệm vụ B — Maven
+### Task B — Maven
 
-1. Khai báo distributionManagement với ID nexus-releases và nexus-snapshots.
-2. Cấu hình settings.xml dùng environment variables.
-3. Tạo GitHub Environment nexus-release, thêm token secrets.
-4. Viết job verify chạy trên pull_request không có publisher secret.
-5. Viết job publish chỉ chạy khi tag v* và verify pass.
-6. Publish thử version mới vào staging/release test Hosted.
+1. Declare `distributionManagement` with IDs `nexus-releases` and `nexus-snapshots`.
+2. Configure `settings.xml` using environment variables.
+3. Create GitHub Environment `nexus-release` and add token secrets.
+4. Write a `verify` job running on `pull_request` without publisher secrets.
+5. Write a `publish` job running only on `v*` tags after `verify` passes.
+6. Test publishing a new version to staging/release test Hosted.
 
-### Nhiệm vụ C — Gradle
+### Task C — Gradle
 
-1. Áp dụng maven-publish.
-2. Tạo MavenPublication từ Java component.
-3. Cấu hình Hosted URL và credentials lấy từ environment.
-4. Dùng version tag làm version artifact.
-5. Tạo workflow verify và publish theo cùng ranh giới bảo vệ.
+1. Apply `maven-publish`.
+2. Create a `MavenPublication` from the Java component.
+3. Configure Hosted URL and credentials sourced from the environment.
+4. Use the version tag as the artifact version.
+5. Create `verify` and `publish` workflows with the same protection boundaries.
 
-### Nhiệm vụ D — xác minh
+### Task D — Verification
 
-- Pull request từ branch nội bộ: verify pass; không có release token.
-- Pull request từ fork: verify chạy theo policy; không có Nexus publish secret.
-- Tag v1.4.0: release workflow chạy sau protected Environment approval.
-- Maven deploy: POM/JAR nằm trong Release Hosted.
-- Gradle publish: POM/JAR nằm trong Release Hosted.
-- Consumer job: tải artifact qua maven-public.
-- Checksum local và downloaded asset khớp.
-- Publisher token không thể delete component hoặc thay repository config.
-- Publish lại cùng version bị từ chối theo immutable release policy.
+- Pull request from internal branch: verify passes; no release token present.
+- Pull request from fork: verify runs per policy; no Nexus publish secret present.
+- Tag `v1.4.0`: release workflow runs after protected Environment approval.
+- Maven deploy: POM/JAR reside in Release Hosted.
+- Gradle publish: POM/JAR reside in Release Hosted.
+- Consumer job: downloads artifacts via `maven-public`.
+- Local and downloaded asset checksums match.
+- Publisher token cannot delete components or modify repository configs.
+- Republishing the same version is rejected under immutable release policy.
 
-### Kết quả cần nộp
+### Deliverables
 
-| Bằng chứng | Nội dung |
+| Evidence | Content |
 |---|---|
-| Nexus repository design | Hosted/Group và deployment policies |
-| Role matrix | Snapshot/release/consumer principals và privileges |
-| Maven config | POM distributionManagement + settings template |
-| Gradle config | Publishing block và credentials provider |
+| Nexus repository design | Hosted/Group and deployment policies |
+| Role matrix | Snapshot/release/consumer principals and privileges |
+| Maven config | POM `distributionManagement` + settings template |
+| Gradle config | `publishing` block and credentials provider |
 | GitHub workflow | PR verify, protected release publish |
-| Security evidence | Fork PR không nhận secret, token không lộ log |
-| Publish evidence | Nexus component, version và asset |
-| Integrity evidence | SHA-256 match và consumer resolve thành công |
+| Security evidence | Fork PR receives no secrets, tokens absent from logs |
+| Publish evidence | Nexus component, version, and assets |
+| Integrity evidence | SHA-256 match and successful consumer resolve |
 
-**Tiêu chí đạt:** Maven và Gradle build/test tự động trên PR; release chỉ publish từ trigger tin cậy và Environment được bảo vệ; Nexus nhận đúng GAV vào Hosted; consumer tải qua Group; publisher không có quyền destructive; không có secret trong repository hoặc logs.
+**Passing criteria:** Maven and Gradle build/test automatically on PRs; releases publish only from trusted triggers and protected Environments; Nexus receives exact GAVs into Hosted; consumers download via Group; publishers lack destructive permissions; no secrets exist in repositories or logs.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] Nexus Maven Hosted Snapshot và Release đã tách đúng purpose.
-- [ ] Group endpoint chỉ dùng để resolve dependencies.
-- [ ] Maven distributionManagement trỏ Hosted, không trỏ Group.
-- [ ] Maven server ID khớp chính xác settings.xml server ID.
-- [ ] Gradle publication dùng đúng group/artifact/version và Hosted URL.
-- [ ] Nexus publisher account có quyền add tối thiểu trên repository cụ thể.
-- [ ] Delete và repository administration không nằm trong publisher role.
-- [ ] User Token entitlement/expiration/rotation đã xác minh.
-- [ ] Nexus secrets nằm trong GitHub Environment/secret scope phù hợp.
-- [ ] PR validation không nhận publisher token.
-- [ ] Không checkout/chạy mã PR không tin cậy trong job có secret.
-- [ ] Release trigger/tag được bảo vệ và version khớp POM/Gradle.
-- [ ] Environment có approval/branch protection theo yêu cầu.
-- [ ] GITHUB_TOKEN permissions tối thiểu, thường chỉ contents: read.
-- [ ] Release Hosted disable redeploy theo policy.
-- [ ] Publish xong có read-back qua Group và checksum verification.
-- [ ] Có release manifest/build ID/source commit.
-- [ ] CI token có expiry/rotation/revocation và owner.
-- [ ] Action dependencies được pin/review theo chính sách tổ chức.
-- [ ] Workflow logs không chứa secrets, Authorization header hoặc settings có password.
+- [ ] Nexus Maven Hosted Snapshot and Release are separated for their respective purposes.
+- [ ] Group endpoint is used only for dependency resolution.
+- [ ] Maven `distributionManagement` points to Hosted, not Group.
+- [ ] Maven server IDs match `settings.xml` server IDs exactly.
+- [ ] Gradle publication uses the right group/artifact/version and Hosted URL.
+- [ ] Nexus publisher accounts have minimal `add` privileges on specific repositories.
+- [ ] Delete and repository administration are excluded from publisher roles.
+- [ ] User Token entitlement/expiration/rotation are verified.
+- [ ] Nexus secrets reside in appropriate GitHub Environments/secret scopes.
+- [ ] PR validation receives no publisher tokens.
+- [ ] Untrusted PR code is never checked out/executed in jobs holding secrets.
+- [ ] Release triggers/tags are protected and versions match POM/Gradle.
+- [ ] Environments have required approvals/branch protections.
+- [ ] `GITHUB_TOKEN` permissions are minimal, typically `contents: read`.
+- [ ] Release Hosted disables redeploy per policy.
+- [ ] Post-publish includes read-back via Group and checksum verification.
+- [ ] Release manifest/build ID/source commit are recorded.
+- [ ] CI tokens have expiry/rotation/revocation and an owner.
+- [ ] Action dependencies are pinned/reviewed per organizational policy.
+- [ ] Workflow logs contain no secrets, Authorization headers, or settings with passwords.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-1. [Sonatype — User Tokens](https://help.sonatype.com/en/user-tokens.html): token authentication cho Maven/build clients, entitlement và lifecycle.
-2. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven Hosted/Proxy/Group, releases và snapshots.
-3. [Sonatype — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): Maven deploy lifecycle và repository distribution.
-4. [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): MavenPublication, repositories và publishing task.
-5. [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): credentials và environment/property-backed configuration.
-6. [GitHub — Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): repository/environment secrets và giới hạn fork PR.
-7. [GitHub — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): events, jobs, permissions, environments và conditions.
-8. [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): rủi ro chạy mã PR không tin cậy với quyền/secret cao.
+1. [Sonatype — User Tokens](https://help.sonatype.com/en/user-tokens.html): token authentication for Maven/build clients, entitlements, and lifecycle.
+2. [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html): Maven Hosted/Proxy/Group, releases, and snapshots.
+3. [Sonatype — Maven Deploy Plugin](https://maven.apache.org/plugins/maven-deploy-plugin/): Maven deploy lifecycle and repository distribution.
+4. [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `MavenPublication`, repositories, and publishing tasks.
+5. [Gradle — Supported Repository Protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): credentials and environment/property-backed configuration.
+6. [GitHub — Using secrets in GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): repository/environment secrets and fork PR restrictions.
+7. [GitHub — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): events, jobs, permissions, environments, and conditions.
+8. [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target): risks of running untrusted PR code with elevated permissions/secrets.
 
-**Ghi nhớ:** build và test trên PR không cần Nexus write token. Publish Maven/Gradle phải dùng Hosted endpoint và credential được cấp đúng; Maven server ID phải khớp settings.xml, Gradle credentials lấy từ environment. Chỉ job release từ tag/branch tin cậy mới nhận token qua protected GitHub Environment. Dùng Nexus User Token khi entitlement hỗ trợ, giữ quyền publisher ở mức add tối thiểu, disable redeploy cho release, xác minh checksum sau upload và bảo đảm không có secret trong source hoặc log.
+**Key takeaway:** building and testing on PRs does not require a Nexus write token. Maven/Gradle publishing must use Hosted endpoints and properly scoped credentials; Maven server IDs must match `settings.xml`, and Gradle credentials should come from the environment. Only release jobs from trusted tags/branches receive tokens via a protected GitHub Environment. Use Nexus User Tokens when supported by entitlement, keep publisher permissions to minimal `add`, disable redeploy for releases, verify checksums after upload, and ensure no secrets appear in source or logs.

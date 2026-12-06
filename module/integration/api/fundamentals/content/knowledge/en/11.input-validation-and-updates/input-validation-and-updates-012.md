@@ -1,16 +1,16 @@
-# Giới hạn kích thước request, số phần tử và khối lượng thao tác đầu vào
+# Limiting Request Size, Item Counts, and Input Workload
 
-Một API có thể nhận được JSON đúng cú pháp, các trường đúng kiểu và người gọi có quyền truy cập, nhưng vẫn không thể xử lý an toàn. Ví dụ, một request chứa 100.000 dòng cập nhật tồn kho có thể làm quá tải bộ nhớ, khóa nhiều bản ghi hoặc kích hoạt hàng trăm nghìn lần gọi tới dịch vụ phía sau. Ngược lại, một file nén chỉ vài kilobyte có thể nở ra thành hàng trăm megabyte khi giải nén.
+An API can receive syntactically valid JSON with correctly typed fields from an authorized caller and still fail to process it safely. For example, a request containing 100,000 inventory adjustment lines can exhaust memory, lock thousands of records, or trigger hundreds of thousands of downstream service calls. Conversely, a compressed file of just a few kilobytes can expand into hundreds of megabytes upon decompression.
 
-Vì thế, **giới hạn đầu vào là một phần của hợp đồng API**, tương tự cấu trúc request, mã trạng thái HTTP và quy tắc cập nhật. Client cần biết có thể gửi bao nhiêu dữ liệu và bao nhiêu thao tác trong một lần; server phải kiểm tra giới hạn trước khi đầu vào tiêu thụ tài nguyên vượt khả năng kiểm soát.
+Therefore, **input limits are part of the API contract**, alongside request structure, HTTP status codes, and update rules. Clients need to know how much data and how many operations they can submit at once; servers must enforce limits before inputs consume resources beyond control.
 
-Bài thuộc chương **Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật** của module **INTEGRATION_API_FUNDAMENTALS**. Nội dung đặt trong bối cảnh API là hợp đồng giao tiếp giữa các hệ thống, đồng thời cân nhắc **bảo mật, độ tin cậy, hiệu năng và khả năng tương thích** khi tích hợp.
+This lesson belongs to the **Input Handling, Validation, and Updates** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. It frames APIs as communication contracts between systems while addressing **security, reliability, performance, and compatibility** during integration.
 
-Sau bài học, người học có thể xác định giới hạn phù hợp theo từng endpoint, phân biệt byte với số phần tử và chi phí xử lý, thiết kế phản hồi HTTP nhất quán, lựa chọn chiến lược xử lý theo lô và xây dựng kiểm thử các trường hợp biên.
+After this lesson, learners will be able to define appropriate per-endpoint limits, distinguish bytes from item counts and processing costs, design consistent HTTP responses, select batch-processing strategies, and build boundary tests.
 
-## 1. Tại sao một giới hạn duy nhất là chưa đủ?
+## 1. Why a Single Limit Is Not Enough
 
-Xét endpoint nhận nhiều điều chỉnh tồn kho:
+Consider an endpoint accepting multiple inventory adjustments:
 
 ```http
 POST /v1/inventory-adjustment-batches HTTP/1.1
@@ -27,115 +27,115 @@ Idempotency-Key: inventory-batch-20261127-001
 }
 ```
 
-Nếu chỉ giới hạn JSON tối đa 1 MiB, client vẫn có thể gửi hàng nghìn object rất ngắn. Nếu chỉ giới hạn 100 object, mỗi object có thể chứa một chuỗi `reason` dài hàng megabyte. Và dù body nhỏ, mỗi dòng vẫn có thể yêu cầu kiểm tra phân quyền, đọc tồn kho, ghi cơ sở dữ liệu và phát sự kiện.
+If you cap only JSON size at 1 MiB, a client can still send thousands of tiny objects. If you cap only at 100 objects, each object could hold a multi-megabyte `reason` string. And even with a small body, each line may trigger permission checks, stock reads, database writes, and event publishing.
 
-Do đó phải tách ít nhất ba **chiều giới hạn**:
+Thus you must separate at least three **limit dimensions**:
 
-| Chiều | Đo điều gì? | Mục tiêu |
+| Dimension | What does it measure? | Goal |
 |---|---|---|
-| **Kích thước dữ liệu** | Byte của body khi truyền, byte sau giải mã hoặc giải nén | Bảo vệ băng thông, bộ đệm, parser, bộ nhớ |
-| **Số lượng và độ phức tạp cấu trúc** | Số phần tử mảng, số thuộc tính, chiều sâu lồng nhau, độ dài từng trường | Giữ việc parse, validate và duyệt dữ liệu trong phạm vi hợp lý |
-| **Khối lượng thao tác** | Số ghi DB, số truy vấn, số lời gọi dịch vụ, số bản ghi bị ảnh hưởng, thời gian CPU | Tránh khuếch đại một request thành khối lượng xử lý quá lớn |
+| **Data size** | Body bytes on the wire, bytes after decoding or decompression | Protect bandwidth, buffers, parsers, memory |
+| **Count and structural complexity** | Array element count, property count, nesting depth, per-field length | Keep parsing, validation, and traversal within reasonable bounds |
+| **Operation workload** | DB writes, queries, service calls, affected rows, CPU time | Prevent one request from amplifying into excessive work |
 
-Ngoài ba chiều trên, cần có **giới hạn tổng tải theo thời gian và số request đồng thời**. Ví dụ, mỗi request có 50 phần tử vẫn có thể gây quá tải nếu 1.000 request đến cùng lúc.
+Beyond these three dimensions, you also need **aggregate load limits over time and concurrent request caps**. For instance, 50-item requests can still overload the system if 1,000 arrive simultaneously.
 
-### Cùng một payload, các lớp bảo vệ khác nhau
+### Same Payload, Different Defensive Layers
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B["Gateway/edge: giới hạn header, body, tốc độ"]
-    B -->|Vượt giới hạn truyền tải| X["413 / 431 / 429 theo nguyên nhân"]
-    B --> C["Giải mã / giải nén có giới hạn"]
-    C -->|Body giải mã quá lớn| X413["413 Content Too Large"]
-    C --> D["Parse JSON có giới hạn độ sâu và tài nguyên"]
-    D -->|Sai cú pháp| X400["400 Bad Request"]
-    D --> E["Validate schema: items, thuộc tính, độ dài, giá trị"]
-    E -->|Vi phạm schema| X422["400 hoặc 422 theo hợp đồng"]
-    E --> F["Xác thực, phân quyền và ước lượng công việc"]
-    F -->|Không đủ quyền hoặc vượt ngân sách xử lý| Y["Lỗi phù hợp với nguyên nhân"]
-    F --> G["Điều phối DB, service, queue với hạn mức"]
-    G --> H["Phản hồi hoặc trạng thái job"]
+    A["Client sends HTTP request"] --> B["Gateway/edge: header, body, rate limits"]
+    B -->|Exceeds transport limit| X["413 / 431 / 429 by cause"]
+    B --> C["Bounded decoding / decompression"]
+    C -->|Decoded body too large| X413["413 Content Too Large"]
+    C --> D["Parse JSON with depth and resource caps"]
+    D -->|Malformed syntax| X400["400 Bad Request"]
+    D --> E["Validate schema: items, properties, lengths, values"]
+    E -->|Schema violation| X422["400 or 422 per contract"]
+    E --> F["Authenticate, authorize, and estimate work"]
+    F -->|Unauthorized or over work budget| Y["Error matching cause"]
+    F --> G["Coordinate DB, services, queues within quotas"]
+    G --> H["Response or job status"]
 ```
 
-Sơ đồ minh họa **các hàng rào kiểm soát**, không bắt buộc thứ tự xác thực phải nằm sau validation. Trong triển khai thật, xác thực và phân quyền thường được thực hiện sớm hơn để tránh lộ thông tin và lãng phí tài nguyên. Điểm quan trọng là mọi đường đi của request đều phải chịu các giới hạn tương ứng.
+This diagram illustrates **control gates**, not a rigid rule forcing authentication after validation. In real deployments, authentication and authorization often run earlier to prevent data leaks and wasted work. What matters is that every request path passes through the corresponding limits.
 
-## 2. Xác định chính xác “kích thước request” đang đo
+## 2. Define Exactly Which “Request Size” Is Measured
 
-Cụm “request tối đa 1 MB” dễ gây hiểu lầm nếu không nói rõ phần nào của request và đơn vị nào.
+Phrases like “max 1 MB request” cause confusion unless you state which part of the request and which unit.
 
-### 2.1. Byte của body, không đồng nghĩa toàn bộ HTTP request
+### 2.1. Body Bytes, Not Necessarily the Entire HTTP Request
 
-Một request gồm request line/pseudo-headers, header, body và có thể thêm phần bao gói ở tầng truyền tải. Khi công bố “body tối đa 1 MiB”, nên làm rõ đó là **phần nội dung HTTP**, không bao gồm header.
+A request consists of the request line/pseudo-headers, headers, body, and possible transport framing. When publishing “max 1 MiB body”, clarify that it refers to **the HTTP payload body**, excluding headers.
 
-- **1 kB** theo hệ thập phân = 1.000 byte.
-- **1 KiB** theo hệ nhị phân = 1.024 byte.
-- **1 MiB** = 1.048.576 byte.
+- **1 kB** in decimal = 1,000 bytes.
+- **1 KiB** in binary = 1,024 bytes.
+- **1 MiB** = 1,048,576 bytes.
 
-Chênh lệch đơn vị có thể tạo lỗi ngay tại biên nếu tài liệu và hệ thống đo khác nhau.
+Unit mismatches cause boundary failures if documentation and enforcement count differently.
 
-Ví dụ một chính sách minh họa cho endpoint tồn kho:
+Example illustrative policy for the inventory endpoint:
 
-| Giới hạn | Giá trị ví dụ | Ý nghĩa |
+| Limit | Example value | Meaning |
 |---|---:|---|
-| Body được truyền đã mã hóa (encoded) | 256 KiB | Chặn tải truyền quá lớn ngay ở tầng nhận |
-| Body sau giải mã/giải nén (decoded) | 1 MiB | Chặn dữ liệu nở quá mức trước khi parse |
-| Mỗi chuỗi `reason` | 250 ký tự Unicode | Giữ dữ liệu nghiệp vụ gọn và dễ kiểm tra |
-| Số dòng `adjustments` | 100 | Kiểm soát quy mô lô |
-| Độ sâu JSON tối đa | 10 cấp | Ngăn cấu trúc lồng nhau bất thường |
+| Encoded body on the wire | 256 KiB | Block oversized transfers right at ingress |
+| Decoded/decompressed body | 1 MiB | Block excessive expansion before parsing |
+| Each `reason` string | 250 Unicode characters | Keep business text compact and easy to validate |
+| `adjustments` line count | 100 | Control batch size |
+| Max JSON nesting depth | 10 levels | Prevent abnormal nesting structures |
 
-**Các con số trên là minh họa, không phải chuẩn chung cho mọi API.** Giới hạn thực tế phụ thuộc vào endpoint, kích thước dữ liệu bình thường, hạ tầng, SLO, độ trễ, chiến lược xử lý và năng lực hệ thống phía sau.
+**These numbers are illustrative, not universal standards for all APIs.** Real limits depend on the endpoint, typical payload sizes, infrastructure, SLOs, latency targets, processing strategy, and downstream capacity.
 
-### 2.2. Không dựa riêng vào `Content-Length`
+### 2.2. Do Not Rely Solely on `Content-Length`
 
-`Content-Length` là thông tin hữu ích để từ chối sớm một request quá lớn **khi nó có mặt và hợp lệ**, nhưng không phải là rào chắn đầy đủ:
+`Content-Length` is helpful for rejecting oversized requests early **when present and valid**, yet it is not a complete safeguard:
 
-- Request có thể được truyền theo phương thức framing không khai báo trước tổng độ dài body.
-- Client không đáng tin có thể cung cấp metadata sai; các tầng HTTP phải kiểm tra và xử lý framing hợp lệ.
-- Có thể có khác biệt giữa byte truyền và byte sau giải mã nội dung.
+- Requests can arrive using framing that does not declare total body length upfront.
+- Untrusted clients can supply inaccurate metadata; HTTP tiers must validate and handle framing properly.
+- Wire bytes can differ from decoded payload bytes.
 
-Vì thế, **đếm byte thực tế trong khi đọc stream**. Nếu vượt giới hạn, ngừng tiếp nhận/xử lý theo cơ chế HTTP và framework thích hợp; không đọc toàn bộ body vào bộ nhớ rồi mới đo kích thước.
+Therefore, **count actual bytes while streaming the body**. Once exceeded, stop reading/processing per HTTP and framework mechanics; never buffer the entire body into memory before measuring size.
 
-### 2.3. Body nén và nguy cơ giải nén khuếch đại
+### 2.3. Compressed Bodies and Decompression Amplification Risks
 
-Nếu API cho phép `Content-Encoding: gzip` cho request, cần giới hạn cả dữ liệu **trước** và **sau** giải nén. Một body gzip nhỏ có thể tạo ra lượng dữ liệu giải nén rất lớn.
+If an API allows `Content-Encoding: gzip` on requests, cap both **compressed** and **decompressed** sizes. A tiny gzip body can expand into an enormous payload.
 
-Ví dụ:
+Example:
 
 ```text
-Body gửi qua mạng:       40 KiB gzip
-Body sau giải nén:       15 MiB JSON
-Giới hạn decoded body:    1 MiB
-Kết quả:                  từ chối khi vượt 1 MiB sau giải nén
+Wire body:               40 KiB gzip
+Decompressed body:       15 MiB JSON
+Decoded body limit:      1 MiB
+Result:                  reject once exceeding 1 MiB during decompression
 ```
 
-Giải nén phải được giới hạn theo dòng dữ liệu hoặc qua bộ giải mã có quota; đừng giải nén toàn bộ thành một buffer lớn rồi mới kiểm tra. Cũng cần giới hạn CPU và thời gian, vì dữ liệu nén có thể gây chi phí xử lý đáng kể.
+Decompression must be stream-bounded or run through a quota-enforcing decoder; never decompress into one giant buffer before checking size. Also bound CPU and execution time, as crafted compressed data can incur heavy processing costs.
 
-Nếu endpoint **không hỗ trợ** content encoding do client yêu cầu, có thể từ chối theo chính sách với `415 Unsupported Media Type` theo ngữ nghĩa HTTP về biểu diễn không được hỗ trợ. Hợp đồng phải nêu rõ request encoding nào được nhận.
+If an endpoint **does not support** a client-sent content encoding, reject per policy with `415 Unsupported Media Type` under HTTP semantics for unsupported content codings. The contract must state which request encodings are accepted.
 
-### 2.4. JSON, UTF-8 và kích thước ký tự
+### 2.4. JSON, UTF-8, and Character Sizes
 
-`maxLength` trong JSON Schema giới hạn độ dài chuỗi theo số ký tự Unicode được xác định bởi chuẩn schema, **không phải số byte UTF-8**. Ví dụ một chuỗi tiếng Việt có dấu có thể chiếm nhiều byte hơn số ký tự. Vì vậy cần hai lớp độc lập:
+`maxLength` in JSON Schema caps string length by Unicode characters as defined by the schema spec, **not UTF-8 byte count**. For example, accented Vietnamese strings can take more bytes than characters. Thus two independent layers are needed:
 
-- Giới hạn `maxLength` để bảo đảm ý nghĩa của dữ liệu trường.
-- Giới hạn byte của toàn body để bảo vệ bộ nhớ và chi phí truyền/parse.
+- `maxLength` to enforce semantic field length.
+- Whole-body byte limits to protect memory and transfer/parse costs.
 
-Ngoài ra, ký tự có thể biểu diễn bằng escape như `"\u0061"`; kích thước byte của JSON trên dây không nhất thiết bằng kích thước chuỗi sau parse. Không nên dùng ước lượng `length × 1 byte` để giới hạn payload.
+Furthermore, characters can be written as escapes like `"\u0061"`; JSON wire bytes do not necessarily equal post-parse string length. Never estimate payload limits with `length × 1 byte`.
 
-### 2.5. Tệp đính kèm và multipart
+### 2.5. Attachments and Multipart
 
-Với `multipart/form-data`, cần kiểm soát **tổng body**, **số phần**, **kích thước từng file**, **kích thước trường văn bản** và **tổng dung lượng dữ liệu được lưu/giải mã**. Chỉ đặt max size cho từng file chưa bảo vệ được trường hợp gửi hàng nghìn file nhỏ.
+For `multipart/form-data`, control **total body size**, **part count**, **individual file size**, **text field size**, and **total stored/decoded volume**. Capping only individual files fails against requests packing thousands of tiny files.
 
-Nếu phục vụ tệp lớn, nên cân nhắc luồng tải lên chuyên biệt, có thể dùng upload trực tiếp vào object storage qua URL hoặc token giới hạn quyền và thời gian, sau đó xác nhận metadata qua API. Giới hạn dung lượng, định dạng, thời gian, quyền truy cập và quét nội dung phù hợp vẫn cần thực thi.
+For large files, consider a dedicated upload workflow—such as direct-to-object-storage uploads via scoped, short-lived URLs or tokens followed by metadata confirmation via API. Size, format, expiration, access control, and content scanning limits still apply.
 
-Đưa file lớn vào JSON bằng Base64 thường làm body lớn hơn khoảng một phần ba so với dữ liệu nhị phân trước khi tính thêm chi phí của JSON và bộ đệm; nên tránh khi không có nhu cầu cụ thể.
+Embedding large files inside JSON via Base64 expands body size by roughly one-third over raw binary before counting JSON and buffering overhead; avoid it unless specifically needed.
 
-## 3. Giới hạn số phần tử, chiều sâu và độ phức tạp cấu trúc
+## 3. Limiting Element Counts, Depth, and Structural Complexity
 
-Body dưới ngưỡng byte vẫn có thể gây tốn tài nguyên trong parser và validator.
+A body under the byte threshold can still overwhelm parsers and validators.
 
-### 3.1. Số lượng phần tử của mảng
+### 3.1. Array Element Counts
 
-Trong JSON Schema, `minItems` và `maxItems` kiểm soát số phần tử mảng:
+In JSON Schema, `minItems` and `maxItems` bound array lengths:
 
 ```json
 {
@@ -148,38 +148,38 @@ Trong JSON Schema, `minItems` và `maxItems` kiểm soát số phần tử mản
 }
 ```
 
-Với API xử lý theo lô, nên định nghĩa giới hạn này ngay trong **schema request** và tài liệu endpoint. Hạn mức có thể khác giữa các operation: đọc danh sách phân trang, cập nhật hàng loạt, import dữ liệu và upload thường có mức chịu tải khác nhau.
+For batch APIs, define these limits directly in the **request schema** and endpoint documentation. Caps may differ across operations: paginated reads, bulk updates, data imports, and uploads typically have different tolerances.
 
-Không dùng duy nhất số phần tử cho toàn hệ thống. Ví dụ 100 dòng chỉ cập nhật một cột có thể rẻ hơn 100 dòng mỗi dòng kích hoạt gửi email và gọi ba dịch vụ khác.
+Never use a single item count across the entire platform. For instance, 100 rows updating one column are far cheaper than 100 rows each sending emails and calling three external services.
 
-### 3.2. Số thuộc tính, độ sâu và tổng số nút
+### 3.2. Property Counts, Depth, and Total Nodes
 
-JSON có thể lồng object và array nhiều cấp. Các ràng buộc hữu ích gồm:
+JSON can nest objects and arrays many levels deep. Useful constraints include:
 
-- `maxProperties`: giới hạn số thuộc tính trong object theo schema.
-- `maxItems`: giới hạn số phần tử tại từng mảng.
-- `maxLength`: giới hạn trường chuỗi.
-- **Độ sâu tối đa** và **tổng số nút/token parse**: thường phải cấu hình ở parser hoặc kiểm tra ngoài JSON Schema thuần khi cần hạn mức toàn tài liệu.
+- `maxProperties`: caps property count in an object per schema.
+- `maxItems`: caps element count per array.
+- `maxLength`: caps string fields.
+- **Max depth** and **total parsed nodes/tokens**: typically configured on the parser or checked outside plain JSON Schema when whole-document caps are needed.
 
-Ví dụ, mỗi array có tối đa 100 phần tử nhưng 5 tầng lồng nhau vẫn có thể tạo số nút rất lớn nếu không có quy tắc tổng. Cần đánh giá cấu trúc được cho phép và không mở rộng mức lồng nhau chỉ vì “request vẫn nhỏ”.
+For instance, arrays capped at 100 items nested 5 levels deep can still generate massive node counts without an overall limit. Evaluate allowed shapes and avoid expanding nesting depth merely because “typical requests are small”.
 
-### 3.3. Trùng lặp và chi phí kiểm tra tính duy nhất
+### 3.3. Duplicates and the Cost of Uniqueness Checks
 
-`uniqueItems: true` trong JSON Schema yêu cầu các phần tử mảng khác nhau về giá trị, nhưng việc kiểm tra tính duy nhất của cấu trúc phức tạp có thể tốn tài nguyên tùy validator. Nó cũng **không tự hiểu** rằng hai object có cùng `sku` nhưng khác `reason` là trùng mã sản phẩm.
+`uniqueItems: true` in JSON Schema requires array elements to differ by value, yet uniqueness checks over complex objects can be expensive depending on the validator. Nor does it **automatically know** that two objects with the same `sku` and different `reason` represent a duplicate product SKU.
 
-Với batch điều chỉnh tồn kho, quy tắc nghiệp vụ có thể cấm lặp `sku` trong cùng batch. Hệ thống nên kiểm tra bằng cấu trúc dữ liệu có chi phí dự đoán được, ví dụ một tập hợp khóa đã thấy, và tài liệu hóa cách xử lý bản ghi trùng.
+For an inventory adjustment batch, business rules may forbid duplicate `sku` entries within one batch. The system should check this using a predictable-cost structure, such as a seen-keys set, and document how duplicate entries are handled.
 
-### 3.4. Độ phức tạp của chuỗi và biểu thức chính quy
+### 3.4. String Complexity and Regular Expressions
 
-Một trường dưới 250 ký tự vẫn có thể gây chậm nếu validator dùng pattern có nguy cơ **catastrophic backtracking**. Chọn pattern đơn giản, giới hạn độ dài trước khi áp dụng regex, dùng công cụ/thư viện phù hợp và kiểm thử đầu vào đối kháng.
+A field under 250 characters can still stall if a validator uses a pattern prone to **catastrophic backtracking**. Pick simple patterns, enforce length limits before applying regexes, use safe regex engines/libraries, and test adversarial inputs.
 
-Đừng cho client gửi biểu thức regex, XPath, JSONPath hoặc bộ lọc truy vấn tùy ý rồi thực thi không giới hạn. Với API có tìm kiếm nâng cao, hợp đồng cần ràng buộc số phép toán, độ sâu biểu thức, chi phí truy vấn và phạm vi dữ liệu.
+Never let clients submit arbitrary regexes, XPath, JSONPath, or filter expressions for unbounded execution. For advanced search APIs, the contract must bound operator counts, expression depth, query cost, and data scope.
 
-## 4. Ví dụ JSON Schema cho endpoint cập nhật tồn kho theo lô
+## 4. JSON Schema Example for a Batch Inventory Update Endpoint
 
-Giả sử nghiệp vụ cho phép từ 1 đến 100 điều chỉnh tồn kho mỗi request, SKU và lý do có độ dài giới hạn, số thay đổi trong khoảng ±1.000 đơn vị và không được bằng 0.
+Suppose business rules allow 1 to 100 inventory adjustments per request, bounded SKU and reason lengths, and deltas within ±1,000 units excluding 0.
 
-Schema minh họa theo **JSON Schema Draft 2020-12**:
+Illustrative **JSON Schema Draft 2020-12**:
 
 ```json
 {
@@ -221,7 +221,7 @@ Schema minh họa theo **JSON Schema Draft 2020-12**:
 }
 ```
 
-Một payload hợp lệ theo schema:
+A schema-valid payload:
 
 ```json
 {
@@ -232,73 +232,73 @@ Một payload hợp lệ theo schema:
 }
 ```
 
-Các trường hợp không hợp lệ:
+Invalid cases:
 
-| Giá trị gửi vào | Vấn đề | Lớp kiểm tra |
+| Submitted input | Problem | Check layer |
 |---|---|---|
-| `"adjustments": []` | Mảng rỗng | `minItems: 1` |
-| 101 dòng | Vượt số dòng tối đa | `maxItems: 100` |
-| `"delta": 0` | Không có thay đổi thực tế | `not: {"const": 0}` |
-| `"delta": "5"` | Sai kiểu, chuỗi thay vì số nguyên | `type: "integer"` |
-| `reason` dài 300 ký tự | Vượt độ dài trường | `maxLength: 250` |
-| Hai object dùng cùng `sku` | Có thể làm cập nhật nhập nhằng | Kiểm tra nghiệp vụ riêng |
-| Body JSON vượt 1 MiB sau giải nén | Vượt dung lượng request | Giới hạn body ngoài schema |
-| 80 dòng, mỗi dòng gọi 5 dịch vụ ngoài | Có thể vượt ngân sách xử lý dù đúng schema | Kiểm tra chi phí/fan-out phía server |
+| `"adjustments": []` | Empty array | `minItems: 1` |
+| 101 lines | Exceeds max items | `maxItems: 100` |
+| `"delta": 0` | No actual change | `not: {"const": 0}` |
+| `"delta": "5"` | Wrong type, string instead of integer | `type: "integer"` |
+| 300-character `reason` | Exceeds field length | `maxLength: 250` |
+| Two objects sharing `sku` | May make updates ambiguous | Separate business check |
+| JSON body > 1 MiB decoded | Exceeds request size | Body limit outside schema |
+| 80 lines, each calling 5 external services | Exceeds processing budget despite schema validity | Server-side cost/fan-out check |
 
-**Schema không thay thế kiểm tra nghiệp vụ:** SKU phải tồn tại và thuộc phạm vi tổ chức mà người gọi quản lý; giá trị tồn kho phải thỏa chính sách; quyền điều chỉnh tồn kho phải được kiểm tra ở mức đối tượng. Không được tin `tenantId`, quyền truy cập hay các hệ số chi phí do client tự khai.
+**Schema does not replace business checks:** SKUs must exist and belong to the caller's organization scope; inventory counts must satisfy policy; adjustment permissions must be enforced at the object level. Never trust client-declared `tenantId`, access rights, or cost weights.
 
-**Ý nghĩa giới hạn:** `maxItems: 100` là điều kiện hợp đồng cố định trong ví dụ; giới hạn body/độ sâu và số thao tác downstream cần cấu hình bổ sung và đồng bộ với thiết kế hạ tầng.
+**Meaning of limits:** `maxItems: 100` is a fixed contract constraint in this example; body/depth limits and downstream operation caps must be configured alongside and aligned with infrastructure design.
 
-## 5. “Khối lượng thao tác đầu vào” khác “số phần tử” như thế nào?
+## 5. How Does “Input Workload” Differ from “Item Count”?
 
-Một dòng input có thể tạo ra nhiều đơn vị công việc:
+A single input row can generate many units of work:
 
 ```text
 1 adjustment
-  → kiểm tra quyền đối với kho
-  → đọc bản ghi tồn kho
-  → kiểm tra điều kiện nghiệp vụ
-  → cập nhật DB và lịch sử thay đổi
-  → phát sự kiện cho hệ thống đồng bộ
-  → có thể cập nhật số liệu tổng hợp
+  → check warehouse permission
+  → read inventory record
+  → check business preconditions
+  → update DB and audit history
+  → emit event to sync systems
+  → possibly update aggregate metrics
 ```
 
-Với 100 dòng, chi phí không chỉ là 100 phép validate JSON. Có thể phát sinh 100 lần truy vấn, 100 lần ghi, nhiều lock và hàng trăm sự kiện. Nếu dùng vòng lặp gọi dịch vụ ngoài lần lượt, độ trễ còn có thể tăng tuyến tính theo số dòng; nếu gọi đồng thời không giới hạn, một request có thể làm bão hòa hệ thống phụ thuộc.
+With 100 rows, the cost is not just 100 JSON validations. It can mean 100 queries, 100 writes, multiple locks, and hundreds of events. Calling external services sequentially in a loop increases latency linearly with row count; firing them all concurrently without bounds can saturate downstream dependencies.
 
-### 5.1. Lập ngân sách xử lý theo “đơn vị công việc”
+### 5.1. Budgeting Work in “Work Units”
 
-Để giải thích cách tính, giả sử một hệ thống đặt trọng số ước lượng:
+To illustrate the calculation, suppose a system assigns estimated weights:
 
-| Loại việc | Trọng số ví dụ |
+| Work type | Example weight |
 |---|---:|
-| Kiểm tra một dòng điều chỉnh | 1 |
-| Đọc và khóa một bản ghi tồn kho | 2 |
-| Ghi một bản ghi và lịch sử | 3 |
-| Phát một sự kiện nội bộ | 1 |
+| Validate one adjustment row | 1 |
+| Read and lock one inventory record | 2 |
+| Write one record and history | 3 |
+| Emit one internal event | 1 |
 
-Một dòng điều chỉnh sẽ có chi phí ước tính `1 + 2 + 3 + 1 = 7` đơn vị. Batch 80 dòng có chi phí dự kiến `80 × 7 = 560`. Nếu ngân sách đồng bộ cho một request là 500 đơn vị, batch này **đúng số lượng 100 nhưng vượt ngân sách xử lý**.
+One adjustment row carries an estimated cost of `1 + 2 + 3 + 1 = 7` units. An 80-row batch has an estimated cost of `80 × 7 = 560`. If the synchronous budget per request is 500 units, this batch **fits the 100-item limit yet exceeds the processing budget**.
 
-Các trọng số chỉ là mô hình minh họa để ra quyết định. Hệ thống thực phải hiệu chỉnh theo số liệu đo CPU, DB, độ trễ, fan-out và SLO; không tồn tại một đơn vị chi phí chuẩn dùng chung mọi API.
+These weights are an illustrative decision model. Real systems must calibrate from measured CPU, DB, latency, fan-out, and SLOs; no universal cost unit fits all APIs.
 
-Đối với thao tác phức tạp, cần đặt hạn mức theo cả **số lượng** và **công việc ước tính**. Khi khối lượng quá lớn, API có thể yêu cầu chia lô, giới hạn tùy chọn đầu vào hoặc chuyển sang xử lý bất đồng bộ.
+For complex operations, cap both **item counts** and **estimated work**. When volume is too high, the API can require splitting batches, restricting expensive input options, or switching to async processing.
 
-### 5.2. Phân biệt giới hạn từng request và hạn mức theo thời gian
+### 5.2. Distinguish Per-Request Limits from Time-Window Quotas
 
-Giả sử mỗi request được tối đa 100 dòng và mỗi phút một client gửi 500 request. Khối lượng đầu vào tối đa có thể là 50.000 dòng/phút dù không request nào vượt `maxItems`.
+Suppose each request allows up to 100 rows and a client sends 500 requests per minute. Peak input volume reaches 50,000 rows/minute even though no single request exceeds `maxItems`.
 
-Do đó nên phối hợp:
+Combine:
 
-- Giới hạn số phần tử/khối lượng trong một request.
-- **Rate limit** theo danh tính, ứng dụng, tenant hoặc loại thao tác.
-- Giới hạn **concurrency** cho các tác vụ nặng và fan-out đến hệ thống phụ thuộc.
-- Hạn mức công việc dài hạn và quota nếu nghiệp vụ có giới hạn tài nguyên.
-- Backpressure, queue hoặc chuyển xử lý bất đồng bộ khi tải tăng.
+- Per-request item/workload caps.
+- **Rate limits** by trusted identity, application, tenant, or operation type.
+- **Concurrency** caps for heavy tasks and downstream fan-out.
+- Longer-term work quotas when business resources are constrained.
+- Backpressure, queueing, or async offloading under load spikes.
 
-Các hạn mức theo thời gian phải dùng khóa nhận diện đáng tin, không dựa vào một header `userId` do người gọi tự điền.
+Time-window limits must key off trusted identities, never a self-declared `userId` header.
 
-### 5.3. Không để client quyết định độ nặng bằng tham số tự do
+### 5.3. Never Let Clients Dictate Heavy Work via Free Parameters
 
-Ví dụ một endpoint nhận:
+For example, an endpoint receives:
 
 ```json
 {
@@ -310,29 +310,29 @@ Ví dụ một endpoint nhận:
 }
 ```
 
-Body rất nhỏ nhưng yêu cầu `expandDepth` có thể kéo theo hàng nghìn truy vấn hoặc cấu trúc dữ liệu lớn. Cần giới hạn mức mở rộng, số quan hệ, số trường, độ sâu bộ lọc và chi phí ước lượng. Với API phân trang, giới hạn `pageSize` và tổng số bản ghi được xuất; với API báo cáo, kiểm soát khoảng thời gian, số nhóm và số bản ghi quét.
+The body is tiny, yet `expandDepth` could trigger thousands of queries or huge data trees. Cap expansion depth, relation counts, field counts, filter depth, and estimated query cost. For paginated APIs, bound `pageSize` and total exportable rows; for report APIs, bound date ranges, grouping dimensions, and scanned rows.
 
-## 6. Thiết kế nhiều hàng rào giới hạn dọc đường xử lý
+## 6. Designing Multiple Limit Gates Along the Processing Path
 
-Một giải pháp tốt không phụ thuộc vào một validator duy nhất.
+A sound solution does not rely on a single validator.
 
-| Lớp | Kiểm soát | Vì sao cần |
+| Layer | Controls | Why needed |
 |---|---|---|
-| Edge/load balancer/API gateway | Tổng header, body truyền, tốc độ, timeout, kết nối | Ngăn tải quá mức trước khi vào ứng dụng |
-| Bộ đọc body và giải mã | Đếm byte thực tế, giới hạn encoded/decoded, chống giải nén khuếch đại | Tránh chiếm bộ nhớ trước khi parse |
-| Parser | JSON hợp lệ, độ sâu, số token và thời gian xử lý | Tránh cấu trúc bất thường hoặc parser quá tải |
-| Schema validator | Kiểu, `maxItems`, `maxLength`, `maxProperties` | Thực thi hợp đồng trường và cấu trúc |
-| Lớp nghiệp vụ | Trùng SKU, quyền tenant, số thao tác, chi phí, trạng thái | Giới hạn hiệu ứng thực tế trên dữ liệu |
-| DB, queue, downstream services | Transaction, concurrency, batch I/O, timeout | Tránh một request chiếm tài nguyên chung |
-| Giám sát và quota | Theo dõi số request từ chối, bytes, items, thời gian, CPU | Điều chỉnh hạn mức theo sử dụng thực tế |
+| Edge/load balancer/API gateway | Total headers, wire body, rate, timeouts, connections | Block excess load before entering app code |
+| Body reader and decoder | Real byte counting, encoded/decoded caps, anti-decompression-bomb | Avoid allocating memory before parsing |
+| Parser | Valid JSON, depth, token count, parse timeout | Stop pathological shapes or parser overload |
+| Schema validator | Types, `maxItems`, `maxLength`, `maxProperties` | Enforce field and structural contract |
+| Business layer | Duplicate SKUs, tenant scope, op count, work cost, state | Bound actual data impact |
+| DB, queue, downstream services | Transactions, concurrency, batch I/O, timeouts | Prevent one request from starving shared resources |
+| Monitoring and quotas | Track rejections, bytes, items, duration, CPU | Tune thresholds from observed traffic |
 
-**Các tầng phải có chính sách nhất quán:** nếu tài liệu công bố body tối đa 1 MiB nhưng gateway chỉ nhận 256 KiB, client sẽ bị chặn trước khi ứng dụng có thể trả lỗi như mô tả. Có thể đặt mức giới hạn ở gateway chặt hơn vì lý do bảo vệ, nhưng đó phải là giới hạn được công bố cho endpoint, và các lớp phía sau vẫn cần kiểm tra.
+**Tiers must align policies:** if documentation states a 1 MiB body limit while the gateway allows only 256 KiB, clients get blocked before the app can return the documented error. You may set tighter gateway limits for protection, provided that tighter limit is what the endpoint contract publishes and downstream tiers still validate.
 
-Không nên khai báo một con số khổng lồ “để dự phòng” mà chưa đo khả năng phục vụ. Cũng không nên siết hạn mức đến mức các request hợp lệ thường gặp luôn phải chia quá nhiều lô, làm tăng độ trễ và chi phí tích hợp. Mức tối đa là một quyết định sản phẩm và vận hành, cần dữ liệu thực nghiệm.
+Do not publish an enormous number “just in case” without measuring capacity. Nor should you tighten caps so severely that ordinary valid traffic must split into excessive batches, inflating latency and integration overhead. Maximums are a product and operational decision backed by empirical data.
 
-## 7. Mẫu xử lý bounded body và batch
+## 7. Bounded Body and Batch Processing Pattern
 
-Đây là **mã giả** minh họa ý tưởng, không phải code sản xuất cho một framework cụ thể:
+This **pseudocode** illustrates the control points, not production code for a specific framework:
 
 ```javascript
 const LIMITS = {
@@ -344,34 +344,34 @@ const LIMITS = {
 };
 
 async function createInventoryBatch(req, principal) {
-  // Kiểm tra authentication/authorization tại ranh giới phù hợp.
+  // Check authentication/authorization at the appropriate boundary.
   requirePermission(principal, "inventory.adjust");
 
-  // Đọc theo stream và ngừng ngay khi vượt giới hạn.
+  // Stream-read and abort immediately if threshold exceeded.
   const encoded = await readBodyBounded(
     req.bodyStream,
     LIMITS.encodedBytes
   );
 
-  // Nếu hỗ trợ Content-Encoding, giải mã với giới hạn output.
+  // If Content-Encoding is supported, decode with bounded output.
   const decoded = await decodeBodyBounded(
     encoded,
     req.headers["content-encoding"],
     LIMITS.decodedBytes
   );
 
-  // Parser phải có giới hạn độ sâu và các quota cấu trúc.
+  // Parser must enforce depth limits and structural quotas.
   const input = parseJsonBounded(decoded, {
     maxDepth: LIMITS.maxDepth
   });
 
-  validateRequestSchema(input); // minItems/maxItems, kiểu, length...
+  validateRequestSchema(input); // minItems/maxItems, types, lengths...
 
   if (input.adjustments.length > LIMITS.maxItems) {
     throw validationError("TOO_MANY_ITEMS");
   }
 
-  // Chặn trùng SKU và kiểm tra chính sách tenant/đối tượng.
+  // Reject duplicate SKUs and check tenant/object scope.
   validateUniqueSku(input.adjustments);
   validateInventoryScope(principal, input.adjustments);
 
@@ -380,37 +380,37 @@ async function createInventoryBatch(req, principal) {
     throw validationError("WORK_LIMIT_EXCEEDED");
   }
 
-  // Hạn chế concurrency và xử lý transaction theo chính sách.
+  // Bound concurrency and execute transactions per policy.
   return processBatchWithBudget(input.adjustments, principal);
 }
 ```
 
-Đoạn này minh họa các chốt chặn và **không định nghĩa** cách hiện thực các hàm như `readBodyBounded`, `decodeBodyBounded`, `parseJsonBounded` hay `processBatchWithBudget`. Trong triển khai thật, thư viện/framework có thể đã giải mã nội dung và tiêu thụ body trước middleware tùy vị trí cài đặt; phải bảo đảm quota được thực thi **trước hoặc trong khi** công việc tốn kém diễn ra.
+This snippet illustrates checkpoints and **does not define** implementations of `readBodyBounded`, `decodeBodyBounded`, `parseJsonBounded`, or `processBatchWithBudget`. In real frameworks, body decoding and buffering may run before middleware depending on setup; ensure quotas run **before or during** expensive work.
 
-Với môi trường xử lý body lớn, cần dùng giải mã dạng stream có bộ đếm đầu ra và kiểm soát bộ nhớ. Ví dụ mã giả trên cho phép giữ phần body đã bị giới hạn trong bộ nhớ vì các mức tối đa nhỏ; với upload lớn nên dùng streaming thực sự và tránh gom toàn bộ vào RAM.
+For large bodies, use streaming decoders with output counters and bounded memory. The pseudocode above holds bounded bodies in memory because thresholds are small; for large uploads, stream end-to-end without buffering into RAM.
 
-### Thứ tự kiểm tra và bảo mật
+### Check Ordering and Security
 
-Nếu request chưa có danh tính hợp lệ, server có thể từ chối trước khi cung cấp thông tin lỗi về schema hoặc giới hạn chi tiết. Tuy nhiên giới hạn byte, timeout và khả năng bảo vệ parser thường phải tồn tại ở tầng tiếp nhận dù xác thực chưa hoàn tất. Tài liệu và kiểm thử cần phản ánh thứ tự lỗi có thể quan sát được khi một request vừa thiếu xác thực vừa sai cấu trúc.
+If a request lacks valid identity, the server may reject it before exposing detailed schema or limit errors. Still, byte limits, timeouts, and parser protections must exist at ingress even prior to authentication. Documentation and tests should reflect the observable error order when a request is both unauthenticated and malformed.
 
-## 8. Chọn mã trạng thái HTTP phù hợp khi vượt giới hạn
+## 8. Choosing Appropriate HTTP Status Codes When Limits Are Exceeded
 
-Không có một mã HTTP duy nhất cho mọi lỗi “quá nhiều”.
+No single HTTP status fits every “too much” error.
 
-| Tình huống | Mã HTTP thường dùng | Ý nghĩa |
+| Situation | Common HTTP status | Meaning |
 |---|---|---|
-| Body lớn hơn giới hạn server sẵn sàng xử lý | **`413 Content Too Large`** | Kích thước nội dung request vượt ngưỡng chấp nhận |
-| JSON hợp cú pháp nhưng `adjustments` có 101 phần tử (giới hạn 100) | **`400` hoặc `422`** theo hợp đồng | Vi phạm quy tắc đầu vào/schema |
-| JSON sai cú pháp | **`400 Bad Request`** | Không đọc được biểu diễn JSON hợp lệ |
-| Content-Type hoặc Content-Encoding không được hỗ trợ | **`415 Unsupported Media Type`** khi phù hợp | Kiểu/biểu diễn request không được hỗ trợ |
-| Tổng header vượt giới hạn | **`431 Request Header Fields Too Large`** | Header request không thể được chấp nhận |
-| Caller gửi quá nhiều request trong khoảng thời gian quy định | **`429 Too Many Requests`** | Vượt rate limit |
-| Server quá tải tạm thời | Có thể **`503 Service Unavailable`** | Dịch vụ chưa thể xử lý do điều kiện vận hành |
-| Thao tác nền được nhận nhưng chưa hoàn tất | **`202 Accepted`** | Đã chấp nhận xử lý bất đồng bộ, chưa khẳng định thành công |
+| Body larger than server is willing to process | **`413 Content Too Large`** | Request content size exceeds accepted limit |
+| Valid JSON syntax yet `adjustments` has 101 items (limit 100) | **`400` or `422`** per contract | Violates input/schema rules |
+| Invalid JSON syntax | **`400 Bad Request`** | Unable to read valid JSON representation |
+| Unsupported Content-Type or Content-Encoding | **`415 Unsupported Media Type`** when applicable | Request type/coding unsupported |
+| Total headers exceed limit | **`431 Request Header Fields Too Large`** | Request headers cannot be accepted |
+| Caller sends too many requests within time window | **`429 Too Many Requests`** | Rate limit exceeded |
+| Server temporarily overloaded | Possibly **`503 Service Unavailable`** | Service cannot process due to operational conditions |
+| Background job accepted yet unfinished | **`202 Accepted`** | Accepted for async work, not yet claiming completion |
 
-**Phân biệt quan trọng:** `413` nói về **dung lượng nội dung**, `422` (hoặc `400`) nói về **đầu vào vi phạm hợp đồng**, còn `429` nói về **tần suất/quota request**. Nếu input đúng schema nhưng khối lượng công việc ước tính vượt giới hạn cố định của endpoint, có thể từ chối bằng lỗi đầu vào `422` hoặc `400` với mã ứng dụng riêng được tài liệu hóa. Nếu bị chặn bởi quota tốc độ/khối lượng theo cửa sổ thời gian, `429` có thể phù hợp theo chính sách. Không tự ý đổi giữa các mã mà không cập nhật hợp đồng client.
+**Crucial distinction:** `413` is about **content size**, `422` (or `400`) is about **contract-violating input**, and `429` is about **request rate/quota**. If an input is schema-valid yet estimated work exceeds a fixed per-request endpoint budget, rejecting with `422` or `400` and a documented application code works well. If blocked by a windowed rate/volume quota, `429` fits per policy. Never switch status codes arbitrarily without updating the client contract.
 
-### 8.1. Ví dụ body quá lớn: 413
+### 8.1. Example Oversized Body: 413
 
 ```http
 HTTP/1.1 413 Content Too Large
@@ -426,9 +426,9 @@ Cache-Control: no-store
 }
 ```
 
-Mẫu lỗi dùng **Problem Details (RFC 9457)**; `maxDecodedBodyBytes` là trường mở rộng tùy chọn do API tự định nghĩa. Chỉ công bố giới hạn cụ thể nếu an toàn và hữu ích cho client. Một tầng gateway có thể trả định dạng lỗi khác, nên cần đồng bộ hóa khi hợp đồng yêu cầu response nhất quán.
+This error uses **Problem Details (RFC 9457)**; `maxDecodedBodyBytes` is an optional API-defined extension field. Only expose specific limits when safe and helpful for clients. A gateway tier might return a different error format, so harmonize formats if the contract requires uniform responses.
 
-### 8.2. Ví dụ mảng vượt số phần tử: 422
+### 8.2. Example Array Exceeding Item Count: 422
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -450,9 +450,9 @@ Cache-Control: no-store
 }
 ```
 
-Client có thể chia lô thành những request nhỏ hơn **nếu nghiệp vụ cho phép chia lô**. Không được mặc định tự chia khi thao tác đòi hỏi tính nguyên tử trên toàn tập, ví dụ cần chuyển đồng thời nhiều mục trong một giao dịch.
+Clients can split the batch into smaller requests **if business rules allow splitting**. Never split automatically when the operation requires all-or-nothing atomicity across the whole set, such as transferring multiple items in one transaction.
 
-### 8.3. Ví dụ vượt rate limit: 429
+### 8.3. Example Rate Limit Exceeded: 429
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -468,41 +468,41 @@ Cache-Control: no-store
 }
 ```
 
-`Retry-After: 30` là chỉ dẫn chờ 30 giây trước khi thử lại; header này cũng có thể mang giá trị HTTP-date. Client cần áp dụng backoff và tránh retry đồng loạt. Đây là ví dụ tần suất, không phải cách yêu cầu client “chờ 30 giây rồi gửi lại body 10 MiB” khi giới hạn body cố định chỉ 1 MiB.
+`Retry-After: 30` advises waiting 30 seconds before retrying; this header can also carry an HTTP-date. Clients must apply backoff and avoid synchronized retry storms. This is a rate example—not a way to tell a client “wait 30 seconds and resend a 10 MiB body” when the fixed body cap is 1 MiB.
 
-Với `413`, HTTP cho phép server dùng `Retry-After` nếu việc không sẵn sàng nhận kích thước đó là tạm thời, nhưng client không nên mặc định retry cùng body. Trong đa số trường hợp giới hạn cố định, phải **giảm kích thước hoặc thay đổi cách gửi**.
+For `413`, HTTP permits servers to send `Retry-After` if refusal of that size is temporary, yet clients should not blindly retry the same body. In most fixed-limit cases, **reduce payload size or change the submission method**.
 
-## 9. Thiết kế batch: chia lô, tính nguyên tử và idempotency
+## 9. Batch Design: Splitting, Atomicity, and Idempotency
 
-Khi số phần tử của một tác vụ lớn hơn giới hạn request, có ba hướng chính:
+When a task has more items than one request allows, three main options exist:
 
-| Hướng | Thích hợp khi | Ràng buộc cần mô tả |
+| Approach | Suitable when | Constraints to document |
 |---|---|---|
-| Chia thành nhiều request nhỏ | Các mục xử lý độc lập và có thể tổng hợp kết quả | Thứ tự, idempotency, khả năng retry, kết quả từng lô |
-| Một batch đồng bộ trong giới hạn | Nhiều mục cần cùng một transaction hoặc phản hồi tức thời | Số phần tử, tổng chi phí, timeout, atomicity |
-| Job bất đồng bộ | Khối lượng lớn, xử lý dài hoặc cần fan-out | Tạo job, trạng thái, tiến độ, kết quả, hủy và thời hạn lưu |
+| Split into multiple small requests | Items are independent and results can be aggregated | Ordering, idempotency, retryability, per-batch results |
+| One synchronous batch within limits | Items need a single transaction or immediate response | Item count, total cost, timeout, atomicity |
+| Asynchronous job | Huge volume, long processing, or high fan-out | Job creation, status, progress, results, cancellation, retention TTL |
 
-### 9.1. Atomic hay partial success?
+### 9.1. Atomic or Partial Success?
 
-Một batch có 50 bản ghi nhưng dòng thứ 31 sai quyền sẽ xử lý thế nào?
+In a 50-item batch where row 31 fails authorization, what happens?
 
-- **Atomic (all-or-nothing):** hoặc mọi thay đổi được xác nhận, hoặc không thay đổi nào được commit. Phù hợp khi yêu cầu nhất quán chặt.
-- **Partial success:** từng mục có thể thành công/thất bại độc lập; phản hồi phải cho phép client liên hệ kết quả với từng mục và retry có kiểm soát.
-- **Best-effort bất đồng bộ:** tiếp nhận tác vụ rồi xử lý dần; phải cung cấp trạng thái rõ để không nhầm “đã nhận” với “đã hoàn tất”.
+- **Atomic (all-or-nothing):** either every change commits, or zero changes commit. Fits strict consistency needs.
+- **Partial success:** items can succeed/fail independently; responses must map outcomes back to each item for controlled retries.
+- **Best-effort async:** accepts the task and processes gradually; must expose clear statuses so “accepted” is never mistaken for “completed”.
 
-Một endpoint không nên chuyển từ atomic sang partial success một cách âm thầm khi tăng kích thước lô. Đây là **thay đổi ngữ nghĩa hợp đồng**, có thể ảnh hưởng dữ liệu và quy trình đối soát của hệ thống tích hợp.
+An endpoint must never silently switch from atomic to partial success when batch limits grow. That is a **breaking contract semantics change**, affecting data integrity and integrator reconciliation.
 
-### 9.2. Idempotency khi client phải chia lô và retry
+### 9.2. Idempotency When Clients Must Split Batches and Retry
 
-Giả sử client cần điều chỉnh 250 SKU, giới hạn 100 mục/request. Client chia thành ba lô: 100, 100, 50. Nếu lô thứ hai đã được xử lý nhưng phản hồi thất lạc, retry không kiểm soát có thể **điều chỉnh tồn kho hai lần**.
+Suppose a client must adjust 250 SKUs with a 100-item request cap. It splits into three batches: 100, 100, 50. If the second batch succeeded yet the response was lost, unguarded retries can **adjust stock twice**.
 
-API nên có cơ chế idempotency phù hợp, chẳng hạn một `Idempotency-Key` cho mỗi lô, lưu fingerprint của request và kết quả trong khoảng thời gian công bố. Khi cùng key và cùng yêu cầu được gửi lại, server phải xử lý nhất quán; khi key cũ được dùng với payload khác, cần trả lỗi theo hợp đồng.
+APIs need appropriate idempotency—such as one `Idempotency-Key` per batch, storing request fingerprints and outcomes for a published window. Replays with the same key and request must behave consistently; reusing an old key with a different payload must return a contract conflict error.
 
-Idempotency key chỉ giúp nếu được **thực thi đúng ở server**. Việc client tự gửi header không làm thao tác tự động idempotent.
+Idempotency keys only work if **enforced properly on the server**. Merely sending the header from the client does not make operations idempotent.
 
-### 9.3. Khi cần chuyển sang 202 Accepted
+### 9.3. When to Switch to 202 Accepted
 
-Với import 100.000 bản ghi, API có thể nhận một file qua cơ chế upload chuyên biệt, tạo job và trả:
+For importing 100,000 records, the API can accept a file via a dedicated upload mechanism, create a job, and return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -516,15 +516,15 @@ Location: /v1/import-jobs/job_204
 }
 ```
 
-`202 Accepted` chỉ nói rằng yêu cầu **đã được chấp nhận để xử lý**, không bảo đảm job cuối cùng thành công. API cần định nghĩa trạng thái như `queued`, `running`, `succeeded`, `failed`, kết quả hoặc lỗi theo từng bản ghi, chính sách retry/hủy, và thời hạn truy vấn kết quả.
+`202 Accepted` only states the request **was accepted for processing**, not that the job will succeed. Define states such as `queued`, `running`, `succeeded`, and `failed`, per-record outcomes or errors, retry/cancel policies, and result retention TTLs.
 
-Hệ thống vẫn phải giới hạn file, số bản ghi, khối lượng job đồng thời, dung lượng lưu và chi phí xử lý. **Chuyển sang bất đồng bộ không loại bỏ nhu cầu giới hạn tài nguyên**; nó chỉ thay đổi cách phân phối công việc và cách client theo dõi.
+The system must still bound file sizes, record counts, concurrent jobs, storage usage, and processing cost. **Moving to async does not eliminate resource limits**; it changes work distribution and how clients monitor progress.
 
-## 10. Tương tác với cập nhật PUT/PATCH và hiệu ứng khuếch đại
+## 10. Interaction with PUT/PATCH Updates and Amplification Effects
 
-Giới hạn số phần tử không chỉ áp dụng cho thao tác tạo. Các endpoint cập nhật có thể chứa một danh sách thay đổi rất lớn hoặc một chỉ dẫn gây ảnh hưởng trên diện rộng.
+Item count limits apply beyond creation endpoints. Update endpoints can carry huge change lists or instructions with broad impact.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -536,84 +536,84 @@ Ví dụ:
 }
 ```
 
-Payload này nhỏ nhưng có thể chọn hàng triệu bản ghi. Nếu API cho phép cập nhật theo bộ lọc, cần giới hạn:
+This payload is tiny yet could select millions of records. If an API supports filter-based updates, bound:
 
-- Số bản ghi được chọn và số bản ghi thực sự cập nhật.
-- Khả năng phân trang hoặc chạy job có giới hạn.
-- Quy tắc xác nhận cho thao tác diện rộng.
-- Quyền đối với tập dữ liệu mục tiêu; không được dựa vào bộ lọc do client khai để bỏ qua phân quyền.
-- Thời gian transaction, phạm vi khóa và số sự kiện sinh ra.
+- Matched record counts and actually updated record counts.
+- Pagination or bounded job execution.
+- Confirmation rules for wide-impact operations.
+- Authorization over the target dataset; never rely on client-supplied filters to bypass permissions.
+- Transaction duration, lock scope, and emitted event counts.
 
-Với JSON Patch, một body có 10.000 thao tác `replace` có thể lớn về chi phí dù chỉ cập nhật một tài nguyên. Cần giới hạn **số operation**, độ sâu JSON Pointer và kích thước giá trị thay thế. Với JSON Merge Patch, cần giới hạn kích thước và độ sâu object để tránh cập nhật ngoài ý muốn.
+With JSON Patch, a body of 10,000 `replace` operations can be costly even when updating a single resource. Cap **operation counts**, JSON Pointer depth, and replacement value sizes. With JSON Merge Patch, cap object size and depth to avoid unintended bulk changes.
 
-Một request vượt giới hạn ở bước nào thì server nên trả lỗi **trước khi tạo tác dụng phụ**, khi khả thi. Với xử lý từng phần có chủ đích, phải công bố rõ ràng những gì đã áp dụng và cơ chế đối soát hoặc phục hồi.
+Whenever a request exceeds limits at any stage, the server should reject **before causing side effects** where feasible. With intentional partial processing, clearly report what applied and provide reconciliation or recovery mechanisms.
 
-## 11. Hiệu năng, độ tin cậy và bảo mật dưới tải lớn
+## 11. Performance, Reliability, and Security Under Heavy Load
 
-### Tránh tiêu thụ tài nguyên trước khi kiểm tra
+### Avoid Consuming Resources Before Checking
 
-Nếu code làm `JSON.parse` trên body 50 MiB rồi mới kiểm tra `maxItems`, request đã tiêu thụ nhiều RAM và CPU trước khi bị từ chối. Tương tự, nếu truy vấn DB cho từng SKU rồi mới kiểm tra số phần tử thì một request sai hợp đồng vẫn gây tải thực tế.
+If code runs `JSON.parse` on a 50 MiB body before checking `maxItems`, the request already burned substantial RAM and CPU prior to rejection. Likewise, querying the DB per SKU before checking item counts lets contract-invalid requests inflict real load.
 
-Áp dụng giới hạn **càng sớm càng hợp lý**:
+Enforce limits **as early as reasonable**:
 
-1. Từ chối sớm Content-Length vượt ngưỡng khi có thể.
-2. Đếm byte khi nhận body, giới hạn sau giải nén.
-3. Parse với quota phù hợp, dừng khi vượt độ sâu/số token.
-4. Validate schema và số phần tử trước khi fan-out.
-5. Ước lượng chi phí và kiểm tra quyền trước khi thực hiện thao tác đắt tiền.
-6. Áp dụng concurrency/backpressure với DB và dịch vụ liên quan.
+1. Reject oversized `Content-Length` upfront when available.
+2. Count bytes while reading the body; cap post-decompression bytes.
+3. Parse with quotas, aborting on excessive depth/tokens.
+4. Validate schemas and item counts before fan-out.
+5. Estimate work cost and verify permissions before expensive execution.
+6. Apply concurrency/backpressure controls toward DBs and downstream services.
 
-### Giới hạn theo tenant, người dùng và hệ thống phụ thuộc
+### Limits by Tenant, User, and Dependent Systems
 
-Khi 20 tenant cùng gửi batch gần mức tối đa, giới hạn body theo request là chưa đủ. Cần hạn mức tổng tải để không một khách hàng gây mất khả năng phục vụ của khách hàng khác. Các tác vụ đắt tiền có thể cần hàng đợi riêng, giới hạn số job đang chạy và mức ưu tiên/độ công bằng phù hợp.
+When 20 tenants simultaneously send near-max batches, per-request body limits are insufficient. Enforce aggregate load quotas so one tenant cannot deny service to others. Expensive tasks may require dedicated queues, active-job caps, and fair scheduling.
 
-Hạn mức phân theo tenant cần được áp dụng nhất quán trên nhiều instance; nếu mỗi instance giữ bộ đếm riêng thì tổng khả năng chấp nhận có thể tăng ngoài dự định. Với hệ thống phân tán, cần thiết kế cách thực thi quota có độ chính xác phù hợp với rủi ro.
+Per-tenant quotas must be coordinated consistently across instances; if each instance maintains isolated counters, aggregate accepted load can exceed intended bounds. In distributed systems, design quota enforcement with accuracy proportional to risk.
 
-### Phòng chống khuếch đại công việc
+### Preventing Work Amplification
 
-Các dạng khuếch đại phổ biến gồm:
+Common amplification patterns include:
 
-- Một request tạo ra hàng nghìn truy vấn N+1.
-- Một phần tử kích hoạt nhiều webhook hoặc email.
-- Một bộ lọc nhỏ quét nhiều dữ liệu.
-- Một file nén nhỏ nở thành dữ liệu rất lớn.
-- Một mảng lồng nhau tạo số lượng phần tử theo cấp số nhân.
-- Một pattern/phép biến đổi tốn CPU khi gặp đầu vào đối kháng.
+- One request triggering thousands of N+1 queries.
+- One item firing multiple webhooks or emails.
+- One small filter scanning huge datasets.
+- One tiny archive decompressing into massive payloads.
+- Nested arrays causing exponential item counts.
+- Pathological patterns/transforms burning CPU on adversarial inputs.
 
-Giới hạn đầu vào, rate limit, quota thao tác và cách triển khai hiệu quả bổ trợ cho nhau. Chỉ “tăng giới hạn body” khi client gặp `413` có thể làm lộ lỗi thiết kế xử lý theo lô.
+Input limits, rate limits, work quotas, and efficient implementations reinforce one another. Simply “raising the body limit” whenever clients hit `413` can expose flawed batch-processing designs.
 
-### Quan sát để điều chỉnh ngưỡng
+### Observability for Tuning Thresholds
 
-Nên đo và tổng hợp theo endpoint, tenant/tầng dịch vụ và loại tác vụ ở mức an toàn:
+Measure and aggregate safely by endpoint, tenant/tier, and operation type:
 
-| Chỉ số | Tác dụng |
+| Metric | Purpose |
 |---|---|
-| Dung lượng encoded/decoded theo phân vị | Chọn ngưỡng dựa trên phân bố request thực tế |
-| Số phần tử batch, độ sâu và số trường | Phát hiện payload bất thường hoặc nhu cầu chính đáng |
-| Số DB read/write, fan-out, thời gian thực thi | Hiệu chỉnh mô hình chi phí |
-| Tỷ lệ `413`, `422`, `429` | Phân biệt client gửi quá lớn, sai hợp đồng hoặc bị throttling |
-| Latency và lỗi downstream theo kích thước lô | Phát hiện ngưỡng gây giảm SLO |
-| Job đang chờ, job quá hạn, retry và trùng lặp | Đánh giá xử lý bất đồng bộ và idempotency |
+| Encoded/decoded size percentiles | Pick limits based on real payload distributions |
+| Batch item counts, depths, field counts | Spot anomalous payloads or legitimate growth |
+| DB read/write counts, fan-out, execution time | Calibrate cost models |
+| `413`, `422`, `429` rates | Distinguish oversized payloads, contract errors, and throttling |
+| Downstream latency and errors by batch size | Spot thresholds degrading SLOs |
+| Queued jobs, overdue jobs, retries, duplicates | Evaluate async processing and idempotency |
 
-Log lỗi nên ghi `requestId`, endpoint, mã lỗi, giới hạn và kích thước/đếm số đã quan sát; **không ghi nguyên body chứa dữ liệu cá nhân, token hay bí mật** chỉ để phân tích giới hạn.
+Error logs should record `requestId`, endpoint, error code, limit, and observed sizes/counts; **never log full bodies containing personal data, tokens, or secrets** just to analyze limits.
 
-## 12. Công bố giới hạn như một phần của hợp đồng
+## 12. Publishing Limits as Part of the Contract
 
-Client tích hợp cần biết giới hạn **trước khi gọi**. Tài liệu endpoint nên nói rõ ít nhất:
+Integrating clients need to know limits **before calling**. Endpoint docs should state at least:
 
-- Giới hạn số byte và cách tính (encoded, decoded, multipart, đơn vị KiB/MiB).
-- Giới hạn số phần tử, độ sâu, chuỗi, số operation và số bản ghi bị tác động khi liên quan.
-- Định dạng hỗ trợ, encoding nén có được nhận không.
-- Chính sách khi vượt giới hạn: HTTP status, mã lỗi, cấu trúc response, có `Retry-After` hay không.
-- Có cho phép chia batch không; batch có atomic không; cách retry/idempotency thế nào.
-- Khi nào cần dùng import/job bất đồng bộ thay cho request đồng bộ.
-- Hạn mức theo thời gian/concurrency và cách theo dõi khả năng gửi lại nếu được công bố.
+- Byte limits and how they are measured (encoded, decoded, multipart, KiB/MiB units).
+- Item, depth, string, operation, and affected-record limits where relevant.
+- Supported formats and whether compressed request encodings are accepted.
+- Exceeded-limit policies: HTTP status, error codes, response structure, whether `Retry-After` applies.
+- Whether batch splitting is allowed; whether batches are atomic; retry/idempotency rules.
+- When to use async imports/jobs instead of synchronous requests.
+- Time-window/concurrency quotas and retry guidance if published.
 
-Ví dụ một đoạn mô tả hợp đồng:
+Example contract snippet:
 
 ```yaml
-# Minh họa chính sách của endpoint, không phải cấu trúc chuẩn
-# tự động được OpenAPI thực thi.
+# Illustrates endpoint policy, not a standard structure
+# automatically enforced by OpenAPI.
 endpoint: POST /v1/inventory-adjustment-batches
 requestContentType: application/json
 limits:
@@ -631,82 +631,82 @@ onError:
   rateLimited: 429
 ```
 
-Đây là **YAML mô tả chính sách minh họa**, không phải các trường hợp lệ của OpenAPI Specification. Trong OpenAPI thật, cần biểu diễn giới hạn schema bằng các keyword có hỗ trợ và đưa các hạn mức vận hành vào phần mô tả hoặc extension `x-*` được thống nhất; gateway và backend phải được cấu hình riêng để thực thi.
+This is **illustrative policy YAML**, not valid OpenAPI Specification fields. In real OpenAPI, express schema limits with supported keywords and place operational caps in descriptions or agreed `x-*` extensions; configure gateways and backends separately to enforce them.
 
-Các số giới hạn có thể cần thay đổi khi tải tăng. Nếu giảm từ 100 phần tử xuống 20, các client hiện đang gửi 50 phần tử sẽ bị lỗi dù payload trước đó hợp lệ. Đây là **thay đổi hợp đồng có khả năng phá tương thích**; cần thông báo, giai đoạn chuyển tiếp và kiểm thử SDK.
+Limits may need adjustment as traffic grows. Lowering a cap from 100 items to 20 will break active clients sending 50 items even though those payloads were previously valid. This is a **potentially breaking contract change**; give notice, provide a transition period, and test SDKs.
 
-## 13. Kiểm thử các trường hợp biên
+## 13. Testing Boundary Cases
 
-Tập test cần bao gồm các giá trị sát ngưỡng và các đường đi dễ bị bỏ sót.
+Test suites must cover values right at thresholds and easily overlooked paths.
 
-| Nhóm | Ca kiểm thử | Kỳ vọng |
+| Category | Test case | Expectation |
 |---|---|---|
-| Byte body | Ít hơn ngưỡng 1 byte, đúng ngưỡng, hơn ngưỡng 1 byte | Chấp nhận hoặc từ chối đúng quy ước byte |
-| Body không có `Content-Length` | Truyền theo framing hợp lệ của protocol | Vẫn được đếm byte thực tế, không bỏ qua giới hạn |
-| Nén | Encoded nhỏ, decoded vượt giới hạn | Từ chối trong khi giải nén, không tạo buffer vô hạn |
-| Unicode | Chuỗi nhiều byte UTF-8 nhưng ít ký tự | Kiểm tra byte và `maxLength` đúng mục đích |
-| Mảng | 0, 1, 100, 101 phần tử | `minItems` và `maxItems` hoạt động |
-| JSON lồng nhau | Độ sâu ở ngưỡng và vượt ngưỡng | Parser/validator kết thúc có kiểm soát |
-| Nhiều thuộc tính | Object chứa rất nhiều khóa ngoài schema | Bị từ chối theo chính sách |
-| Trùng SKU | Hai dòng dùng cùng SKU | Theo quy tắc nghiệp vụ đã công bố |
-| Chi phí | 80 dòng hợp schema nhưng dự kiến vượt work budget | Từ chối sớm hoặc chuyển đúng luồng |
-| Fan-out | Nhiều lời gọi downstream, có lỗi/timeout | Không mở concurrency vô hạn, có kiểm soát phục hồi |
-| Tần suất | Nhiều request nhỏ liên tiếp | Rate limit phát huy tác dụng dù từng request hợp lệ |
-| Song song | Nhiều tenant tạo batch đồng thời | Không làm hỏng tính cô lập và quota |
-| Retry | Client gửi lại cùng batch sau mất phản hồi | Không áp dụng thao tác hai lần nếu hợp đồng có idempotency |
-| Atomic batch | Một mục lỗi trong lô | Không commit một phần nếu cam kết atomic |
-| Partial batch | Một mục lỗi nhưng lô cho phép partial | Trả trạng thái từng mục đủ để đối soát |
-| Job bất đồng bộ | Tạo job, job thất bại hoặc hủy | Client biết `202` chưa phải hoàn thành |
-| PUT/PATCH | Nhiều thao tác cập nhật hoặc filter rộng | Giới hạn số thay đổi thực tế và quyền truy cập |
-| Thứ tự lỗi | Vừa thiếu quyền vừa vượt giới hạn | Hành vi theo chính sách bảo mật đã xác định |
-| Hạ tầng | Gateway và app đặt giới hạn khác nhau | Không có sự không nhất quán không được công bố |
+| Body bytes | 1 byte under limit, exact limit, 1 byte over limit | Accepted or rejected strictly per byte rule |
+| Body without `Content-Length` | Sent via valid protocol framing | Actual bytes still counted; limits never bypassed |
+| Compression | Small encoded size, decoded exceeds limit | Rejected during decompression without unbounded buffering |
+| Unicode | Multi-byte UTF-8 string with few characters | Byte limits and `maxLength` both serve their intended roles |
+| Arrays | 0, 1, 100, 101 items | `minItems` and `maxItems` enforced |
+| Nested JSON | At depth limit and over depth limit | Parser/validator exits cleanly |
+| Excessive properties | Object with many extra keys outside schema | Rejected per policy |
+| Duplicate SKUs | Two rows sharing the same SKU | Handled per published business rule |
+| Work cost | 80 schema-valid rows exceeding work budget | Rejected early or routed properly |
+| Fan-out | Multiple downstream calls with failures/timeouts | Concurrency remains bounded; controlled recovery |
+| Rate | Rapid small requests back to back | Rate limits engage even when every request is valid |
+| Concurrency | Multiple tenants submitting batches simultaneously | Tenant isolation and quotas hold |
+| Retries | Client resends same batch after lost response | Does not apply twice if contract guarantees idempotency |
+| Atomic batch | One failing item in batch | No partial commit if atomic is promised |
+| Partial batch | One failing item when partial is allowed | Per-item statuses enable reconciliation |
+| Async jobs | Create job, job fails or cancels | Clients distinguish `202` from completion |
+| PUT/PATCH | Many update ops or broad filters | Actual modification counts and access rights capped |
+| Error order | Both unauthorized and over-limit | Behavior matches defined security policy |
+| Infrastructure | Gateway and app configured differently | No undocumented mismatches |
 
-Đối với kiểm thử hiệu năng, cần quan sát độ trễ, sử dụng RAM/CPU, DB locks, số kết nối và trạng thái dịch vụ phụ thuộc trong điều kiện gần mức tối đa. Với kiểm thử giới hạn 413, xác minh rằng server **không tiêu thụ toàn bộ body quá lớn** trước khi phản hồi.
+For performance testing, monitor latency, RAM/CPU usage, DB locks, connections, and dependency health near maximum limits. For `413` limit tests, verify the server **does not consume the entire oversized body** before responding.
 
-## 14. Những lỗi thiết kế phổ biến
+## 14. Common Design Mistakes
 
-**Chỉ dùng `maxItems` mà không giới hạn byte.** Mỗi phần tử vẫn có thể rất lớn; cần hạn mức body và độ dài trường.
+**Using only `maxItems` without byte limits.** Individual elements can still be huge; cap body bytes and field lengths.
 
-**Chỉ giới hạn byte mà không kiểm soát số phần tử.** Hàng nghìn object nhỏ vẫn tạo nhiều công việc, lock và sự kiện.
+**Using only byte limits without item caps.** Thousands of tiny objects still generate heavy work, locks, and events.
 
-**Đo kích thước sau khi đã đọc/giải nén toàn bộ.** Lỗi này khiến hàng rào an toàn hoạt động quá muộn.
+**Measuring size after buffering/decompressing everything.** Safety gates fire too late.
 
-**Giả định mọi request nhỏ đều rẻ.** Bộ lọc hoặc thao tác `recalculate` có thể khuếch đại thành truy vấn diện rộng; cần ngân sách xử lý.
+**Assuming every small request is cheap.** Filters or `recalculate` commands can amplify into massive scans; budget processing work.
 
-**Sử dụng `429` cho mọi dữ liệu vượt giới hạn.** Client có thể chờ và retry một payload vĩnh viễn sai. Hãy phân biệt kích thước, validation và rate limiting.
+**Returning `429` for every limit breach.** Clients may wait and retry a permanently invalid payload. Separate size, validation, and rate limiting.
 
-**Tự động chia batch mà không xét tính nguyên tử.** Nhiều request độc lập có thể tạo trạng thái một phần khác với một transaction lớn.
+**Auto-splitting batches without considering atomicity.** Multiple independent requests produce partial states unlike one large transaction.
 
-**Retry thao tác ghi mà thiếu idempotency.** Khi timeout hoặc mất kết nối, client không chắc thao tác đã commit; retry mù quáng có thể nhân đôi tác dụng.
+**Retrying write batches without idempotency.** On timeouts or drops, clients cannot tell if the commit ran; blind retries double the effect.
 
-**Cấu hình gateway và backend không thống nhất.** Client nhận 413 ở mức nhỏ hơn con số tài liệu công bố, hoặc gateway cho phép dữ liệu quá lớn đi sâu vào app.
+**Mismatched gateway and backend settings.** Clients hit 413 below documented limits, or gateways let oversized payloads deep into app servers.
 
-**Đưa hạn mức thành chi tiết không có phiên bản.** Hạ mức tối đa mà không đánh giá client làm phá luồng tích hợp đang chạy.
+**Treating limits as unversioned trivia.** Lowering caps without consumer impact analysis breaks live integrations.
 
-**Ghi nguyên payload vào log lỗi.** Chỉ số byte và số phần tử đủ cho đa số phân tích; không cần sao chép dữ liệu nhạy cảm.
+**Logging entire payloads on limit errors.** Byte counts and item counts suffice for most debugging without copying sensitive data.
 
-## 15. Checklist trước khi phát hành endpoint
+## 15. Pre-Release Endpoint Checklist
 
-- [ ] Đã định nghĩa giới hạn byte body, đơn vị và cách tính encoded/decoded.
-- [ ] Đã giới hạn header, stream, giải nén và parser ở các lớp phù hợp.
-- [ ] Mảng, object, chuỗi, độ sâu và số operation có ràng buộc phù hợp.
-- [ ] Có ngân sách cho công việc DB/downstream và giới hạn concurrency/fan-out.
-- [ ] Có rate limit/quota theo danh tính hoặc tenant đáng tin cậy.
-- [ ] Đã chọn cách xử lý batch: atomic, partial success hoặc async job.
-- [ ] Đã tài liệu hóa idempotency và hành vi retry cho thao tác có tác dụng phụ.
-- [ ] `413`, `400/422`, `429` và các lỗi liên quan có ý nghĩa và response nhất quán.
-- [ ] Client có thể biết giới hạn trước khi gửi và có hướng chia lô an toàn khi cần.
-- [ ] Gateway, ứng dụng và hạ tầng phía sau được cấu hình theo hợp đồng.
-- [ ] Đã kiểm thử giá trị sát ngưỡng, payload nén, mảng lồng nhau và request có chi phí cao.
-- [ ] Có metric và log an toàn để điều chỉnh giới hạn khi tải thay đổi.
-- [ ] Đã đánh giá ảnh hưởng tương thích khi thay đổi con số giới hạn.
+- [ ] Defined body byte limits, units, and encoded/decoded measurement rules.
+- [ ] Bounded headers, streams, decompression, and parsers at appropriate layers.
+- [ ] Arrays, objects, strings, depth, and operation counts have suitable constraints.
+- [ ] Budgeted DB/downstream work and bounded concurrency/fan-out.
+- [ ] Rate limits/quotas keyed on trusted identities or tenants.
+- [ ] Selected batch strategy: atomic, partial success, or async job.
+- [ ] Documented idempotency and retry rules for side-effecting operations.
+- [ ] `413`, `400/422`, `429`, and related errors have consistent meanings and responses.
+- [ ] Clients can discover limits upfront and have safe splitting guidance when needed.
+- [ ] Gateway, application, and downstream infrastructure are configured per contract.
+- [ ] Tested near-threshold values, compressed payloads, nested arrays, and high-cost requests.
+- [ ] Metrics and safe logs exist to tune thresholds as traffic shifts.
+- [ ] Compatibility impact assessed before changing limit values.
 
-Hợp đồng API tốt không chỉ mô tả **một request hợp lệ có hình dạng gì**, mà còn xác định **khối lượng dữ liệu và công việc tối đa mà hệ thống sẵn sàng nhận**. Giới hạn byte bảo vệ đường truyền và bộ nhớ; giới hạn cấu trúc bảo vệ parser và validator; giới hạn khối lượng thao tác bảo vệ cơ sở dữ liệu, các dịch vụ phụ thuộc và độ tin cậy chung. Khi các giới hạn được công bố, thực thi nhất quán và kiểm thử sát ngưỡng, cả client lẫn server đều có thể tích hợp an toàn mà không phải phỏng đoán khả năng chịu tải.
+A solid API contract does not merely describe **what shape a valid request has**, but also defines **how much data and work the system is willing to accept**. Byte limits protect bandwidth and memory; structural limits protect parsers and validators; workload limits protect databases, downstream services, and overall reliability. When limits are published, consistently enforced, and boundary-tested, both clients and servers integrate safely without guessing load capacity.
 
-### Tài liệu chuẩn để đối chiếu
+### Reference Standards
 
-- **RFC 9110 — HTTP Semantics**, các mã `413 Content Too Large`, `415 Unsupported Media Type`, `422 Unprocessable Content` và `503 Service Unavailable`: https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 6585 — Additional HTTP Status Codes**, các mã `429 Too Many Requests` và `431 Request Header Fields Too Large`: https://www.rfc-editor.org/rfc/rfc6585
-- **JSON Schema Draft 2020-12**, giới hạn `maxItems`, `maxProperties`, `maxLength` và các từ khóa validation: https://json-schema.org/draft/2020-12
-- **RFC 9457 — Problem Details for HTTP APIs**, mô hình phản hồi lỗi: https://www.rfc-editor.org/rfc/rfc9457
-- **OWASP API Security Top 10 (2023) — API4: Unrestricted Resource Consumption**, các rủi ro tài nguyên API: https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/
+- **RFC 9110 — HTTP Semantics**, codes `413 Content Too Large`, `415 Unsupported Media Type`, `422 Unprocessable Content`, and `503 Service Unavailable`: https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 6585 — Additional HTTP Status Codes**, codes `429 Too Many Requests` and `431 Request Header Fields Too Large`: https://www.rfc-editor.org/rfc/rfc6585
+- **JSON Schema Draft 2020-12**, limits `maxItems`, `maxProperties`, `maxLength`, and validation keywords: https://json-schema.org/draft/2020-12
+- **RFC 9457 — Problem Details for HTTP APIs**, error response model: https://www.rfc-editor.org/rfc/rfc9457
+- **OWASP API Security Top 10 (2023) — API4: Unrestricted Resource Consumption**, API resource risks: https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/

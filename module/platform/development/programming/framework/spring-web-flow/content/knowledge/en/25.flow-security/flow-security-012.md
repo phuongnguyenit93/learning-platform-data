@@ -1,65 +1,65 @@
-# Xử lý thay đổi đăng nhập, đăng xuất và hết phiên giữa hành trình
+# Handling Login Changes, Logout, and Session Expiration Mid-Journey
 
-> **Chương:** Bảo vệ flow  
+> **Chapter:** Flow Security  
 > **Module:** SPRING_WEB_FLOW
 
-Trong module **SPRING_WEB_FLOW**, bạn học cách mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; tổ chức form binding, validation, scope và phiên; tích hợp Spring MVC; đồng thời kiểm thử và phục hồi luồng khi có lỗi. Một hành trình nhiều bước thường kéo dài qua nhiều request. Trong thời gian đó, người dùng có thể đăng nhập, đăng xuất, đổi tài khoản, bị khóa hoặc để phiên hết hạn. Flow cần kiểm tra lại danh tính và quyền trước các thao tác quan trọng để không tiếp tục bằng thông tin xác thực cũ.
+In the **SPRING_WEB_FLOW** module, you learn how to model multi-step web journeys using states, events, transitions, and subflows; organize form binding, validation, scopes, and sessions; integrate Spring MVC; and test and recover flows on error. A multi-step journey often spans many requests. During that time, the user may log in, log out, switch accounts, get locked, or let the session expire. Flows must re-verify identity and permissions before critical operations so they never continue with stale credentials.
 
-Bài học này tập trung vào cách phối hợp vòng đời flow với Spring Security và HTTP session. Bạn sẽ phân biệt trạng thái đăng nhập với trạng thái thực thi flow, thiết kế các nhánh xử lý khi xác thực thay đổi, bảo vệ dữ liệu tạm và khôi phục công việc sau khi phiên kết thúc.
+This lesson focuses on coordinating the flow lifecycle with Spring Security and the HTTP session. You will distinguish login state from flow execution state, design branches for authentication changes, protect temporary data, and recover work after a session ends.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao flow còn tồn tại không có nghĩa người dùng vẫn đang đăng nhập.
-- Kiểm tra Authentication hiện tại từ Spring Security ở mỗi request hoặc transition nhạy cảm.
-- Phân biệt người dùng ẩn danh, người dùng đã đăng nhập, người dùng bị từ chối quyền và tài khoản không còn hợp lệ.
-- Phát hiện trường hợp tài khoản hiện tại khác với người đã khởi chạy flow.
-- Thiết kế hành vi phù hợp khi đăng xuất hoặc session bị vô hiệu hóa.
-- Phục hồi hành trình bằng bản nháp nghiệp vụ được lưu an toàn thay vì phụ thuộc vào dữ liệu phiên đã mất.
-- Kiểm thử đăng nhập, đăng xuất, đổi tài khoản, session timeout và flow execution hết hạn.
+- Explain why an existing flow does not mean the user is still logged in.
+- Re-check current `Authentication` from Spring Security on each request or sensitive transition.
+- Distinguish anonymous users, logged-in users, permission-denied users, and invalid accounts.
+- Detect when the current account differs from the user who launched the flow.
+- Design proper behavior upon logout or session invalidation.
+- Recover journeys via safely persisted business drafts instead of relying on lost session data.
+- Test login, logout, account switching, session timeouts, and expired flow executions.
 
-## 1. Hai vòng đời cần theo dõi riêng
+## 1. Two Lifecycles to Track Separately
 
-Một flow nhiều bước có thể tồn tại trong một khoảng thời gian dài hơn một request HTTP. Spring Web Flow quản lý trạng thái thực thi của flow; Spring Security quản lý danh tính và quyền của request. Hai cơ chế có liên hệ nhưng không đồng nhất.
+A multi-step flow can outlive a single HTTP request. Spring Web Flow manages flow execution state; Spring Security manages request identity and permissions. The two mechanisms are related but not identical.
 
-| Thành phần | Quản lý điều gì? | Có thể thay đổi khi nào? |
+| Component | What Does It Manage? | When Can It Change? |
 |---|---|---|
-| **Flow execution** | State hiện tại, dữ liệu flow, lịch sử và thông tin tiếp tục flow | Khi flow nhận event, kết thúc hoặc execution hết hạn. |
-| **HTTP session** | Dữ liệu gắn với phiên trình duyệt phía máy chủ | Khi hết thời gian không hoạt động, logout hoặc ứng dụng vô hiệu hóa session. |
-| **SecurityContext** | Authentication được dùng để xác định người dùng của request | Khi đăng nhập, đăng xuất, xác thực lại hoặc thay đổi cơ chế lưu context. |
-| **Business draft** | Dữ liệu nghiệp vụ đã được lưu bền vững để tiếp tục công việc | Theo chính sách lưu, hết hạn và xóa của ứng dụng. |
+| **Flow execution** | Current state, flow data, history, and continuation metadata | When the flow receives an event, finishes, or the execution expires. |
+| **HTTP session** | Server-side data tied to the browser session | Upon inactivity timeout, logout, or application session invalidation. |
+| **SecurityContext** | `Authentication` identifying the request's user | Upon login, logout, re-authentication, or context storage changes. |
+| **Business draft** | Persisted business data for resuming work | Per the app's retention, expiration, and deletion policies. |
 
-Một flow execution có thể còn được lưu trong session trong khi người dùng vừa bị đăng xuất ở một tab khác. Ngược lại, người dùng có thể vẫn đăng nhập nhưng một flow execution cụ thể đã hết hạn hoặc bị loại khỏi repository.
+A flow execution may still sit in the session while the user just logged out in another tab. Conversely, a user may remain logged in while a specific flow execution has expired or been evicted from the repository.
 
-Do đó, không dùng việc tải được flow execution làm bằng chứng người dùng đã xác thực. Cũng không xem việc còn Authentication là bằng chứng flow cũ vẫn hợp lệ.
+Therefore, never treat loading a flow execution as proof the user is authenticated. Nor treat a present `Authentication` as proof an old flow remains valid.
 
 ~~~mermaid
 flowchart TD
-    A[Request tiếp tục flow] --> B[Đọc Authentication hiện tại]
-    B --> C{Đã xác thực?}
-    C -->|Chưa| D[Yêu cầu đăng nhập hoặc kết thúc flow]
-    C -->|Rồi| E{Đúng chủ sở hữu flow?}
-    E -->|Không| F[Từ chối và đóng đường đi cũ]
-    E -->|Có| G{Có quyền với tài nguyên?}
-    G -->|Không| H[Access denied]
-    G -->|Có| I[Tiếp tục xử lý state]
+    A[Request continues flow] --> B[Read current Authentication]
+    B --> C{Authenticated?}
+    C -->|No| D[Require login or end flow]
+    C -->|Yes| E{Same flow owner?}
+    E -->|No| F[Deny and close old path]
+    E -->|Yes| G{Has resource permission?}
+    G -->|No| H[Access denied]
+    G -->|Yes| I[Continue processing state]
 ~~~
 
-Các bước kiểm tra này cần được thực hiện ở phía máy chủ. Việc ẩn nút hoặc chuyển người dùng sang một view khác chỉ là hỗ trợ giao diện, không phải cơ chế bảo vệ.
+These checks must run on the server. Hiding buttons or routing users to another view is merely UI support, not a security mechanism.
 
-## 2. Authentication hiện tại đến từ đâu?
+## 2. Where Does Current Authentication Come From?
 
-Trong ứng dụng tích hợp Spring Security, request đã xác thực thường có Authentication trong SecurityContext. Ứng dụng có thể đọc thông tin này qua SecurityContextHolder:
+In Spring Security-integrated apps, authenticated requests typically hold an `Authentication` in `SecurityContext`. The application can read it via `SecurityContextHolder`:
 
 ~~~java
 Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 ~~~
 
-Không nên giả định Authentication luôn là một người dùng thật. Tùy cấu hình, request ẩn danh cũng có thể có một Authentication đại diện cho anonymous user. Hãy kiểm tra null, trạng thái xác thực và loại anonymous theo cơ chế của ứng dụng.
+Never assume `Authentication` always represents a real user. Depending on configuration, anonymous requests can also carry an `Authentication` representing an anonymous user. Check null, authentication status, and anonymous type according to your app's configuration.
 
-Ví dụ provider trả về một thông tin nhận diện tối thiểu:
+Example provider returning minimal identity info:
 
 ~~~java
 @Component
@@ -89,21 +89,21 @@ public class CurrentUserProvider {
 }
 ~~~
 
-AppUserPrincipal là kiểu principal do ứng dụng định nghĩa. Nếu dự án sử dụng UserDetails hoặc một principal khác, hãy chuyển đổi đúng kiểu thực tế. Không ép kiểu mọi principal thành lớp người dùng nội bộ.
+`AppUserPrincipal` is an application-defined principal type. If your project uses `UserDetails` or another principal, cast to the actual type in use. Never blindly cast every principal to an internal user class.
 
-Provider nên cung cấp các trường tối thiểu cần thiết, chẳng hạn user id và tên hiển thị. Không đưa mật khẩu, access token, refresh token hoặc toàn bộ đối tượng Authentication vào flow scope để dùng lại ở các state sau.
+The provider should expose only minimal required fields, such as user ID and display name. Never place passwords, access tokens, refresh tokens, or the entire `Authentication` object into flow scope for reuse in later states.
 
-### Kiểm tra ở thời điểm thực thi
+### Checking at Execution Time
 
-Một số flow có thể lưu user id vào flow scope khi bắt đầu:
+Some flows store the user ID in flow scope at startup:
 
 ~~~java
 context.getFlowScope().put("flowOwnerId", currentUser.getId());
 ~~~
 
-Giá trị này hữu ích để ràng buộc flow với người đã khởi chạy. Nhưng đó chỉ là bản ghi chủ sở hữu lúc bắt đầu, không phải bằng chứng xác thực còn hiệu lực.
+This value is useful for binding the flow to whoever launched it. However, it is only a record of the starting owner, not proof that authentication remains valid.
 
-Ở mỗi transition nhạy cảm, hãy lấy lại Authentication hiện tại rồi so sánh:
+At every sensitive transition, re-read current `Authentication` and compare:
 
 ~~~java
 String ownerId =
@@ -120,11 +120,11 @@ if (!current.getId().equals(ownerId)) {
 }
 ~~~
 
-Cách kiểm tra này ngăn một flow được khởi chạy bởi tài khoản A tiếp tục thao tác dưới tài khoản B nếu hai tài khoản lần lượt đăng nhập trong cùng trình duyệt. Với dữ liệu quan trọng, service vẫn cần kiểm tra quyền sở hữu tài nguyên trực tiếp trước khi đọc hoặc ghi.
+This check prevents a flow launched by account A from continuing under account B if both accounts log in sequentially in the same browser. For critical data, services still must check resource ownership directly before reading or writing.
 
-## 3. Xây dựng action kiểm tra danh tính và quyền
+## 3. Building an Identity and Permission Checking Action
 
-Có thể gom các kiểm tra thường dùng vào một action để flow có các event kết quả rõ ràng. Ví dụ, action kiểm tra người dùng hiện tại có được tiếp tục xem đơn đặt chỗ hay không:
+Common checks can be grouped into an action so the flow receives clear outcome events. For instance, an action verifying whether the current user may continue viewing a booking:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -172,7 +172,7 @@ public class CheckFlowAccessAction extends AbstractAction {
 }
 ~~~
 
-Flow dùng các event để quyết định nhánh tiếp theo:
+The flow uses those events to choose the next branch:
 
 ~~~xml
 <action-state id="checkFlowAccess">
@@ -184,140 +184,140 @@ Flow dùng các event để quyết định nhánh tiếp theo:
 </action-state>
 ~~~
 
-Ví dụ minh họa cách tổ chức action và transition. Tên bean, kiểu principal và service phải được thay bằng thành phần của ứng dụng. Quan trọng là kiểm tra danh tính và quyền được thực hiện ở máy chủ trước khi action tiếp theo đọc hoặc cập nhật tài nguyên.
+This example illustrates structuring actions and transitions. Bean names, principal types, and services must be replaced with your application's components. Crucially, identity and permission checks happen on the server before subsequent actions read or update resources.
 
-Không dựa vào một biến role hoặc user id được gửi từ form. Giá trị đó do client kiểm soát. Service phải xác định người dùng hiện tại từ ngữ cảnh bảo mật và kiểm tra quyền trên đúng booking hoặc tài nguyên cần thao tác.
+Never rely on a role or user ID variable submitted from a form. Those values are client-controlled. The service must identify the current user from the security context and verify permissions on the target booking or resource.
 
-## 4. Khi người dùng đăng nhập giữa hành trình
+## 4. When the User Logs In Mid-Journey
 
-Có hai trường hợp thường gặp:
+Two common scenarios occur:
 
-- Người dùng bắt đầu flow ở trạng thái anonymous, sau đó đăng nhập để tiếp tục.
-- Người dùng mở một flow đã yêu cầu xác thực nhưng phiên đăng nhập hết hạn, rồi đăng nhập lại.
+- The user starts the flow anonymously, then logs in to continue.
+- The user opens a flow requiring authentication, their session expires, and then they log back in.
 
-Spring Security có thể chuyển request chưa xác thực đến trang login theo cấu hình entry point. Sau khi đăng nhập thành công, success handler hoặc cơ chế saved request có thể đưa người dùng về URL trước đó. Tuy nhiên, URL đó có thể là URL tiếp tục một flow execution đã hết hạn hoặc đã mất cùng session.
+Spring Security may route unauthenticated requests to a login page per its entry point configuration. After successful login, the success handler or saved-request mechanism may send the user back to the prior URL. However, that URL might point to a flow execution that already expired or vanished with the session.
 
-Vì vậy, cần xác định rõ hành vi tiếp tục:
+Therefore, define continuation behavior explicitly:
 
-1. Nếu flow execution vẫn tồn tại và ứng dụng xác minh được chủ sở hữu, trạng thái nghiệp vụ và quyền, có thể tiếp tục flow.
-2. Nếu execution không còn tồn tại, hãy khởi chạy flow mới từ một bản nháp đã lưu bền vững.
-3. Nếu không có bản nháp hợp lệ, hướng dẫn người dùng bắt đầu lại.
-4. Nếu người đăng nhập không phải chủ sở hữu của bản nháp, từ chối truy cập.
+1. If the flow execution still exists and the app verifies owner, business state, and permissions, the flow may continue.
+2. If the execution no longer exists, launch a fresh flow from a durably persisted draft.
+3. If no valid draft exists, guide the user to start over.
+4. If the logged-in user does not own the draft, deny access.
 
-Không mặc định việc Spring Security quay lại URL đã lưu đồng nghĩa flow được khôi phục. Saved request chỉ giúp điều hướng sau xác thực; nó không bảo đảm trạng thái flow hoặc dữ liệu form vẫn còn.
+Do not assume Spring Security returning to a saved URL guarantees the flow was restored. Saved requests only aid post-authentication navigation; they do not guarantee flow state or form data survived.
 
-### Không đặt credential vào flow để chờ đăng nhập
+### Do Not Store Credentials in the Flow While Waiting for Login
 
-Không lưu mật khẩu, mã xác thực, token hoặc đối tượng Authentication vào flow scope để tiếp tục sau login. Hãy để Spring Security quản lý xác thực. Khi request mới đến, provider đọc lại SecurityContext hiện tại.
+Never store passwords, verification codes, tokens, or `Authentication` objects in flow scope to resume after login. Let Spring Security manage authentication. When the next request arrives, the provider re-reads the current `SecurityContext`.
 
-Nếu cần tiếp tục công việc, chỉ lưu một draft id ngẫu nhiên hoặc mã tham chiếu không đủ quyền truy cập độc lập. Máy chủ phải xác minh draft id gắn với user id đã xác thực, còn hiệu lực và được phép tiếp tục.
+If work must be resumed, store only a random draft ID or reference code carrying no standalone access grant. The server must verify that the draft ID belongs to the authenticated user ID, remains valid, and is eligible to resume.
 
-## 5. Khi người dùng đăng xuất giữa flow
+## 5. When the User Logs Out Mid-Flow
 
-Logout thường xóa SecurityContext và có thể vô hiệu hóa HTTP session. Với cấu hình Spring Security mặc định phổ biến, endpoint logout được xử lý bằng POST khi CSRF protection đang bật; cấu hình thực tế có thể tùy chỉnh URL và phương thức.
+Logout typically clears `SecurityContext` and may invalidate the HTTP session. Under standard Spring Security defaults, the logout endpoint is handled via POST when CSRF protection is active; actual configs can customize URLs and methods.
 
-Ví dụ form đăng xuất với Thymeleaf:
+Example logout form with Thymeleaf:
 
 ~~~html
 <form th:action="@{/logout}" method="post">
     <input type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}"/>
-    <button type="submit">Đăng xuất</button>
+    <button type="submit">Log out</button>
 </form>
 ~~~
 
-Nếu ứng dụng dùng cấu hình CSRF hoặc logout endpoint khác, form phải tuân theo cấu hình đó. Tránh tạo liên kết GET tùy tiện để thực hiện logout khi ứng dụng yêu cầu POST và CSRF token.
+If the application uses a different CSRF or logout endpoint configuration, the form must match it. Avoid creating arbitrary GET links for logout when the app expects POST and a CSRF token.
 
-Sau logout, các request tiếp tục flow phải được coi là chưa xác thực. Không để một tab khác tiếp tục thao tác chỉ vì nó còn giữ URL execution cũ hoặc hiển thị nội dung đã cache.
+After logout, requests continuing the flow must be treated as unauthenticated. Never allow another tab to continue operations merely because it still holds an old execution URL or displays cached content.
 
-Một số hành vi nên được thiết kế rõ:
+Design explicit behaviors:
 
-- Chặn thao tác đọc hoặc ghi yêu cầu đăng nhập.
-- Hiển thị thông báo phiên đã kết thúc.
-- Cho phép người dùng đăng nhập lại nếu nghiệp vụ hỗ trợ.
-- Xác minh lại user id sau khi đăng nhập.
-- Hủy hoặc bỏ qua bản nháp nếu đã hết hạn hoặc không còn thuộc người dùng hiện tại.
+- Block reads or writes requiring authentication.
+- Display a message that the session has ended.
+- Allow the user to log back in if supported by the business workflow.
+- Re-verify user ID after login.
+- Discard or ignore drafts that have expired or no longer belong to the current user.
 
-Nếu logout đã vô hiệu hóa session, flow execution lưu trong session có thể không còn truy cập được. Không dựa vào flow scope để hoàn tác logout hoặc tự khôi phục Authentication.
+If logout invalidated the session, session-stored flow executions may no longer be accessible. Never rely on flow scope to undo logout or self-restore `Authentication`.
 
-## 6. Khi session hết hạn
+## 6. When the Session Expires
 
-HTTP session thường hết hạn sau một khoảng không hoạt động hoặc bị ứng dụng vô hiệu hóa. Container không nhất thiết thông báo cho trang đang mở ngay khi thời hạn kết thúc. Người dùng có thể vẫn nhìn thấy màn hình cũ, nhưng request tiếp theo không còn session ban đầu.
+An HTTP session typically expires after an inactivity period or is invalidated by the application. The container does not necessarily notify open browser pages the instant expiration occurs. The user may still see the old screen, yet the next request no longer has the original session.
 
-Nếu flow execution repository lưu execution trong HTTP session, việc session bị hủy có thể khiến execution đó không thể tiếp tục. Hành vi cụ thể phụ thuộc cấu hình repository, session strategy và phiên bản framework. Không nên hứa rằng người dùng sẽ tiếp tục đúng state cũ sau session timeout.
+If the flow execution repository stores executions in the HTTP session, session destruction can render that execution unresumable. Exact behavior depends on repository configuration, session strategy, and framework version. Never promise users they will always resume at the exact old state after a session timeout.
 
-Một luồng phục hồi phù hợp:
+A sound recovery flow:
 
 ~~~mermaid
 flowchart TD
-    A[Request tiếp tục flow] --> B{Session và execution còn hợp lệ?}
-    B -->|Có| C[Kiểm tra Authentication và quyền]
-    B -->|Không| D[Hiển thị phiên đã hết hạn]
-    D --> E{Có business draft hợp lệ?}
-    E -->|Không| F[Khởi chạy hành trình mới]
-    E -->|Có| G[Đăng nhập lại]
-    G --> H{Đúng chủ sở hữu draft?}
-    H -->|Không| I[Từ chối truy cập]
-    H -->|Có| J[Tải draft và khởi chạy flow mới]
-    C --> K[Tiếp tục state]
+    A[Request continues flow] --> B{Session and execution still valid?}
+    B -->|Yes| C[Check Authentication and permissions]
+    B -->|No| D[Show session expired]
+    D --> E{Valid business draft exists?}
+    E -->|No| F[Start new journey]
+    E -->|Yes| G[Log in again]
+    G --> H{Correct draft owner?}
+    H -->|No| I[Deny access]
+    H -->|Yes| J[Load draft and launch new flow]
+    C --> K[Continue state]
 ~~~
 
-Thông báo hết phiên nên giúp người dùng hiểu điều gì đã xảy ra và họ có thể làm gì tiếp theo. Nếu dữ liệu chưa lưu chỉ tồn tại trong flow scope, có thể không thể phục hồi sau khi session bị hủy. Với quy trình dài hoặc có giá trị cao, hãy cân nhắc lưu bản nháp định kỳ vào kho dữ liệu bền vững.
+Expiration notices should help users understand what happened and what they can do next. If unsaved data lived only in flow scope, it may be unrecoverable once the session is destroyed. For long or high-value workflows, consider periodically saving drafts to durable storage.
 
-### Phân biệt ba loại hết hạn
+### Distinguishing Three Types of Expiration
 
-| Loại hết hạn | Điều gì có thể mất? | Hướng xử lý |
+| Expiration Type | What Can Be Lost? | Handling Approach |
 |---|---|---|
-| HTTP session timeout | Session và dữ liệu gắn với session; execution session-backed có thể không còn | Xác thực lại và phục hồi từ bản nháp bền vững nếu có. |
-| Flow execution timeout hoặc cleanup | Một execution cụ thể không còn trong repository | Báo execution hết hạn và khởi chạy flow mới khi đủ điều kiện. |
-| Business draft expiration | Bản nháp nghiệp vụ đã hết thời gian tiếp tục | Yêu cầu tạo yêu cầu mới hoặc thực hiện quy trình gia hạn theo nghiệp vụ. |
+| HTTP session timeout | Session and session-bound data; session-backed executions may vanish | Re-authenticate and recover from a durable draft if available. |
+| Flow execution timeout or cleanup | A specific execution is gone from the repository | Report execution expired and launch a new flow when eligible. |
+| Business draft expiration | Business draft exceeded its continuation window | Require creating a new request or follow business renewal rules. |
 
-Ba thời hạn này có thể được cấu hình độc lập. Không suy ra flow execution vẫn tồn tại chỉ vì HTTP session chưa hết hạn, hoặc bản nháp còn hợp lệ chỉ vì người dùng vẫn đăng nhập.
+These three timeouts can be configured independently. Never infer that a flow execution still exists just because the HTTP session hasn't expired, or that a draft remains valid just because the user is still logged in.
 
-## 7. Đổi tài khoản trong cùng trình duyệt
+## 7. Switching Accounts in the Same Browser
 
-Một rủi ro đặc biệt xuất hiện khi người dùng A đăng xuất rồi người dùng B đăng nhập trên cùng trình duyệt. Tab cũ của A có thể vẫn giữ URL flow execution hoặc hiển thị một trang từ cache.
+A distinct risk arises when user A logs out and user B logs in on the same browser. A's old tab may still hold a flow execution URL or display a cached page.
 
-Ở request kế tiếp, SecurityContext phản ánh người dùng B. Nếu action chỉ kiểm tra rằng có Authentication mà không so sánh với chủ sở hữu flow, B có thể tiếp tục một hành trình được tạo bởi A.
+On the next request, `SecurityContext` reflects user B. If the action only checks that an `Authentication` exists without comparing against the flow owner, B could continue a journey started by A.
 
-Hãy ràng buộc flow với user id lúc khởi chạy:
+Bind the flow to the user ID at launch:
 
 ~~~java
 context.getFlowScope().put("flowOwnerId", currentUser.getId());
 ~~~
 
-Trước mỗi thao tác nhạy cảm, so sánh user id hiện tại với flowOwnerId và kiểm tra quyền tài nguyên qua service. Nếu không khớp, trả về event riêng như differentUser rồi đưa người dùng đến trang thông báo hoặc đóng flow theo chính sách.
+Before every sensitive operation, compare the current user ID with `flowOwnerId` and verify resource permissions via the service. On mismatch, return a dedicated event such as `differentUser` and direct the user to an explanatory page or close the flow per policy.
 
-Không dùng session id làm mã chủ sở hữu nghiệp vụ. Session có thể được thay đổi khi đăng nhập do cơ chế bảo vệ session fixation; user id và quyền sở hữu tài nguyên phải đến từ hệ thống danh tính và dữ liệu nghiệp vụ.
+Never use the session ID as a business owner identifier. Session IDs can rotate upon login due to session fixation protection; user IDs and resource ownership must come from the identity system and business records.
 
-### Session fixation và đổi session id
+### Session Fixation and Session ID Rotation
 
-Spring Security thường có cơ chế bảo vệ session fixation khi xác thực thành công. Tùy servlet container và cấu hình, session id có thể được thay đổi trong khi thuộc tính session được di chuyển, hoặc session mới được tạo. Vì thế:
+Spring Security typically enforces session fixation protection upon successful authentication. Depending on servlet container and configuration, the session ID may change while session attributes migrate, or a brand-new session may be created. Therefore:
 
-- Không giả định session id giữ nguyên sau login.
-- Không dùng session id để ràng buộc chủ sở hữu flow.
-- Không tự lưu session id trong flow scope hoặc database.
-- Kiểm thử flow execution có còn hoạt động sau đăng nhập theo đúng cấu hình triển khai hay không.
-- Dù execution còn tồn tại, vẫn kiểm tra Authentication và owner id trước khi tiếp tục.
+- Never assume the session ID stays unchanged after login.
+- Never use the session ID to bind flow ownership.
+- Never manually store session IDs in flow scope or the database.
+- Test whether flow executions continue working across login under your deployment configuration.
+- Even if an execution survives, still verify `Authentication` and owner ID before continuing.
 
-## 8. Lưu bản nháp để phục hồi an toàn
+## 8. Saving Drafts for Safe Recovery
 
-Nếu dữ liệu chỉ nằm trong flow scope, session timeout có thể làm mất dữ liệu đó. Với hành trình quan trọng, hãy tạo business draft ở tầng service và lưu vào kho dữ liệu.
+If data resides only in flow scope, session timeout can wipe it out. For important journeys, create a business draft in the service layer and persist it to a data store.
 
-Một bản nháp nên có ít nhất:
+A draft should contain at least:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| draftId | Định danh bản nháp ngẫu nhiên, không phải credential. |
-| ownerId | Người dùng sở hữu bản nháp. |
-| status | Trạng thái như DRAFT, SUBMITTED, EXPIRED hoặc CANCELLED. |
-| payload | Dữ liệu nghiệp vụ đã được kiểm soát và cần để tiếp tục. |
-| createdAt / updatedAt | Theo dõi thời điểm tạo và cập nhật. |
-| expiresAt | Giới hạn thời gian có thể tiếp tục. |
-| version | Hỗ trợ phát hiện cập nhật đồng thời nếu cần. |
+| `draftId` | Random draft identifier, not a credential. |
+| `ownerId` | User owning the draft. |
+| `status` | Status such as `DRAFT`, `SUBMITTED`, `EXPIRED`, or `CANCELLED`. |
+| `payload` | Validated business data needed to resume. |
+| `createdAt` / `updatedAt` | Track creation and modification timestamps. |
+| `expiresAt` | Window limit during which resuming is allowed. |
+| `version` | Supports detecting concurrent updates if needed. |
 
-Ví dụ service tạo và tải bản nháp:
+Example service creating and loading drafts:
 
 ~~~java
 public Draft createDraft(String ownerId, BookingForm form) {
@@ -343,105 +343,105 @@ public Draft loadDraftForUser(String draftId, String currentUserId) {
 }
 ~~~
 
-Các kiểu exception và phương thức trong ví dụ là minh họa cho service của ứng dụng. Điểm quan trọng là kiểm tra owner, hạn sử dụng và trạng thái trước khi trả dữ liệu. Không tải bản nháp chỉ dựa trên draftId do client gửi.
+Exception types and methods in this example illustrate an application service. The essential point is checking owner, expiration, and status before returning data. Never load a draft solely from a client-supplied `draftId`.
 
-Khi khôi phục, hãy tạo một flow execution mới từ bản nháp đã được xác minh. Việc này giúp tránh phụ thuộc vào snapshot cũ và cho phép ứng dụng áp dụng lại quy tắc hiện hành. Trước khi tiếp tục, service nên kiểm tra lại giá, tồn kho, trạng thái tài nguyên và quyền vì những thông tin này có thể đã thay đổi kể từ lúc bản nháp được lưu.
+When recovering, start a fresh flow execution from the verified draft. This avoids relying on stale snapshots and lets the application re-apply current rules. Before continuing, the service should re-check pricing, inventory, resource status, and permissions, as these may have changed since the draft was saved.
 
-Không lưu credential, session cookie, CSRF token hoặc access token trong payload của bản nháp.
+Never store credentials, session cookies, CSRF tokens, or access tokens inside a draft's payload.
 
-## 9. Xử lý thay đổi trạng thái tài khoản và quyền
+## 9. Handling Account Status and Permission Changes
 
-Người dùng có thể vẫn đăng nhập nhưng tài khoản bị khóa, bị thu hồi vai trò hoặc mất quyền với tài nguyên giữa hành trình. Chỉ kiểm tra Authentication tồn tại là chưa đủ.
+A user might remain logged in while their account is locked, a role is revoked, or resource access is removed mid-journey. Checking only that `Authentication` exists is insufficient.
 
-Ở thao tác quan trọng, hãy xác minh:
+At critical operations, verify:
 
-1. Principal hiện tại có hợp lệ theo chính sách tài khoản không.
-2. Tài khoản có đang hoạt động và không bị khóa không.
-3. Người dùng có quyền thực hiện thao tác hiện tại không.
-4. Người dùng có quyền trên đúng tài nguyên được tham chiếu không.
-5. Trạng thái nghiệp vụ có còn cho phép chuyển tiếp không.
+1. Is the current principal valid per account policy?
+2. Is the account active and unlocked?
+3. Does the user have permission for the current operation?
+4. Does the user have permission on the specific referenced resource?
+5. Does business state still permit advancing?
 
-Ví dụ, người dùng mở form xác nhận đơn hàng khi còn quyền, nhưng quản trị viên thu hồi quyền trước khi họ bấm Xác nhận. Action xác nhận phải kiểm tra quyền mới nhất qua service. Không dùng một danh sách role đã copy vào flow scope từ lúc bắt đầu để thay thế kiểm tra hiện tại.
+For example, a user opens an order confirmation form while authorized, yet an administrator revokes their permission before they click Confirm. The confirmation action must check fresh permissions via the service. Never use a role list copied into flow scope at startup as a substitute for live checks.
 
-Có thể phân biệt các event:
+You can distinguish events:
 
-- **authenticationRequired:** không có người dùng đã xác thực.
-- **accountDisabled:** tài khoản hiện tại không còn hoạt động.
-- **differentUser:** người đang đăng nhập không phải chủ sở hữu flow.
-- **accessDenied:** người dùng đã xác thực nhưng không có quyền.
-- **draftExpired:** bản nháp không còn được tiếp tục.
-- **allowed:** có thể tiếp tục bước hiện tại sau khi các kiểm tra đạt.
+- **authenticationRequired:** no authenticated user present.
+- **accountDisabled:** current account is no longer active.
+- **differentUser:** logged-in user is not the flow owner.
+- **accessDenied:** authenticated user lacks permission.
+- **draftExpired:** draft can no longer be resumed.
+- **allowed:** current step may proceed after checks pass.
 
-Tên event cần khớp với transition trong flow definition. Không đưa chi tiết nhạy cảm về lý do khóa tài khoản hoặc dữ liệu của chủ sở hữu khác vào thông báo hiển thị.
+Event names must match transitions in the flow definition. Never expose sensitive lock reasons or another owner's data in displayed messages.
 
-## 10. Kiểm thử thay đổi đăng nhập và hết phiên
+## 10. Testing Login Changes and Session Expiration
 
-Hãy kiểm thử ở cả tầng action/service, flow execution và trình duyệt. Các tình huống nên bao gồm:
+Test across actions/services, flow execution, and the browser. Scenarios should include:
 
-| Kịch bản | Cách thực hiện | Kết quả mong đợi |
+| Scenario | How to Execute | Expected Result |
 |---|---|---|
-| Đang đăng nhập, tiếp tục flow | Khởi chạy flow với tài khoản A và gửi event tiếp theo | Action đọc Authentication hiện tại và kiểm tra quyền trước khi xử lý. |
-| Anonymous truy cập flow cần đăng nhập | Mở URL flow khi chưa đăng nhập | Chuyển đến login hoặc nhánh authenticationRequired. |
-| Login giữa hành trình | Bắt đầu ở trạng thái anonymous rồi đăng nhập | Chỉ tiếp tục execution nếu execution còn hợp lệ và owner được xác minh; nếu không thì khôi phục từ draft hoặc bắt đầu mới. |
-| Logout ở tab khác | Mở flow ở tab A, đăng xuất ở tab B rồi gửi request từ tab A | Request tab A bị yêu cầu xác thực lại hoặc bị chặn. |
-| Đổi tài khoản | Tài khoản A khởi chạy flow, logout rồi tài khoản B login và mở tab cũ | B không thể tiếp tục flow của A. |
-| Session timeout | Để session hết hạn rồi gửi request tiếp theo | Hiển thị thông báo hết phiên và phục hồi theo chính sách. |
-| Flow execution hết hạn | Giữ session nhưng dùng execution đã hết hạn | Báo execution không còn hợp lệ; không giả định flow scope còn nguyên. |
-| Draft thuộc người khác | Đăng nhập B và gửi draftId của A | Service từ chối truy cập. |
-| Draft đã hết hạn | Tiếp tục draft sau expiresAt | Không khôi phục; yêu cầu tạo hành trình mới. |
-| Quyền bị thu hồi | Thu hồi quyền sau khi mở form rồi gửi event confirm | Service từ chối thao tác tại thời điểm thực thi. |
-| Submit lặp sau login | Gửi lại request sau redirect hoặc refresh | Nghiệp vụ không bị thực hiện hai lần. |
+| Logged in, continuing flow | Launch flow as account A and send next event | Action reads current `Authentication` and checks permissions before processing. |
+| Anonymous accesses login-required flow | Open flow URL without logging in | Routed to login or `authenticationRequired` branch. |
+| Login mid-journey | Start anonymously then log in | Resumes execution only if valid and owner verified; otherwise recovers from draft or starts fresh. |
+| Logout in another tab | Open flow in tab A, log out in tab B, submit from tab A | Tab A's request prompts re-authentication or is blocked. |
+| Account switch | Account A starts flow, logs out, account B logs in and opens old tab | B cannot continue A's flow. |
+| Session timeout | Let session expire then send next request | Displays session-expired message and recovers per policy. |
+| Flow execution expired | Keep session alive but use expired execution | Reports execution invalid; does not assume flow scope remains intact. |
+| Another user's draft | Log in as B and submit A's `draftId` | Service denies access. |
+| Expired draft | Resume draft past `expiresAt` | Refuses recovery; requires starting a new journey. |
+| Revoked permission | Revoke permission after opening form, then send `confirm` | Service denies operation at execution time. |
+| Duplicate submit after login | Resubmit request after redirect or refresh | Business action does not execute twice. |
 
-### Kiểm thử action
+### Testing Actions
 
-Mock CurrentUserProvider hoặc thiết lập SecurityContext trong test để kiểm tra:
+Mock `CurrentUserProvider` or populate `SecurityContext` in tests to check:
 
-- Authentication không tồn tại.
-- Authentication anonymous.
-- Principal hợp lệ.
-- Principal không đúng kiểu ứng dụng hỗ trợ.
-- User id hiện tại khác flowOwnerId.
-- Service xác nhận người dùng không còn quyền.
+- Missing `Authentication`.
+- Anonymous `Authentication`.
+- Valid principal.
+- Principal of unsupported type.
+- Current user ID differs from `flowOwnerId`.
+- Service confirms user no longer has permission.
 
-Xác nhận action trả về đúng event id và không gọi service ghi dữ liệu khi kiểm tra thất bại.
+Verify the action returns the expected event ID and does not invoke write services when checks fail.
 
-### Kiểm thử flow và trình duyệt
+### Testing Flows and Browsers
 
-Kiểm thử tích hợp flow để xác nhận mỗi event dẫn đến state dự kiến. Kiểm thử đầu cuối trên trình duyệt để xác nhận redirect login, logout, session cookie, nhiều tab, Back và URL execution cũ.
+Write flow integration tests confirming each event leads to the expected state. Run end-to-end browser tests verifying login redirects, logout, session cookies, multiple tabs, Back navigation, and old execution URLs.
 
-Không chỉ kiểm tra trang login xuất hiện. Hãy xác nhận sau login người dùng không thể tiếp tục execution của tài khoản khác và mọi thao tác ghi đều được kiểm tra lại.
+Do not stop at verifying the login page appears. Confirm that after logging in, a user cannot resume another account's execution and every write operation re-checks permissions.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Flow tiếp tục dù người dùng đã logout | Action chỉ kiểm tra flow execution còn tồn tại | Đọc lại Authentication ở mỗi request hoặc transition nhạy cảm. |
-| Người dùng B thấy dữ liệu flow của A | Không ràng buộc owner id với flow hoặc draft | So sánh principal hiện tại với owner và kiểm tra quyền tài nguyên. |
-| Login thành công nhưng URL cũ báo lỗi | Execution nằm trong session đã mất hoặc không còn trong repository | Khôi phục từ draft đã xác minh hoặc khởi chạy flow mới. |
-| Login xong bị quay về trang bắt đầu | Saved request hoặc flow execution cũ không còn hợp lệ | Xử lý riêng URL trở về và trạng thái nghiệp vụ; không hứa khôi phục snapshot cũ. |
-| Dữ liệu form mất sau timeout | Dữ liệu chỉ nằm trong flow scope/session | Lưu draft bền vững theo chính sách phù hợp nếu nghiệp vụ cần phục hồi. |
-| Session id thay đổi sau login làm flow lỗi | Giả định session id hoặc repository giữ execution theo cách cố định | Kiểm tra session fixation strategy và repository của phiên bản đang dùng. |
-| Tài khoản bị khóa nhưng flow vẫn xác nhận được | Quyền hoặc trạng thái tài khoản chỉ được kiểm tra lúc khởi chạy | Kiểm tra lại tại thao tác nhạy cảm trong service. |
-| Draft id bị dùng để đọc dữ liệu người khác | Service không xác minh owner id | Ràng buộc draft với principal hiện tại ở phía máy chủ. |
-| Logout không hoạt động hoặc bị từ chối | Sai endpoint, method hoặc CSRF token | Kiểm tra Spring Security logout configuration và form gửi request. |
-| Request từ tab cũ gây lỗi execution | Tab giữ URL hoặc snapshot đã hết hạn | Hiển thị hướng dẫn bắt đầu lại hoặc phục hồi từ draft. |
+| Flow continues after user logs out | Action only checks flow execution exists | Re-read `Authentication` on every request or sensitive transition. |
+| User B sees User A's flow data | Owner ID not bound to flow or draft | Compare current principal against owner and check resource permissions. |
+| Login succeeds but old URL errors out | Execution lived in lost session or left repository | Recover from verified draft or launch a fresh flow. |
+| Sent back to start page after login | Saved request or old execution invalid | Handle return URL and business state explicitly; never promise old snapshot restoration. |
+| Form data lost after timeout | Data lived only in flow scope/session | Persist durable drafts per policy if recovery is required. |
+| Session ID rotation after login breaks flow | Assuming fixed session ID or rigid execution binding | Verify session fixation strategy and repository behavior for your version. |
+| Locked account still confirms flow | Permissions or account status checked only at launch | Re-check at sensitive operations inside services. |
+| `draftId` used to read another user's data | Service failed to verify owner ID | Bind draft to current principal on the server. |
+| Logout fails or is rejected | Wrong endpoint, method, or CSRF token | Check Spring Security logout config and form submission. |
+| Request from stale tab triggers execution error | Tab holds expired URL or snapshot | Show restart guidance or recover from draft. |
 
-## 12. Checklist bảo vệ flow
+## 12. Flow Protection Checklist
 
-- [ ] Flow owner được ghi nhận bằng user id lấy từ principal đã xác thực.
-- [ ] Authentication được đọc lại từ SecurityContext trong request hiện tại.
-- [ ] Anonymous được phân biệt với người dùng đã xác thực.
-- [ ] Mỗi thao tác nhạy cảm kiểm tra quyền trên đúng tài nguyên.
-- [ ] Flow không giữ mật khẩu, token, cookie hoặc toàn bộ Authentication trong scope.
-- [ ] Người dùng khác không thể tiếp tục flow hoặc draft của chủ sở hữu trước.
-- [ ] Logout xử lý đúng endpoint, method và CSRF policy.
-- [ ] Session timeout và flow execution timeout được xử lý riêng.
-- [ ] Có thông báo rõ ràng khi phiên hoặc execution đã hết hạn.
-- [ ] Bản nháp cần phục hồi được lưu bền vững, có owner và expiresAt.
-- [ ] Khôi phục tạo flow mới sau khi xác minh draft và quyền.
-- [ ] Trạng thái tài khoản, quyền và dữ liệu nghiệp vụ được kiểm tra lại trước khi ghi.
-- [ ] Đã kiểm thử nhiều tab, đổi tài khoản, logout, timeout, Back và submit lặp.
+- [ ] Flow owner recorded using user ID from authenticated principal.
+- [ ] `Authentication` re-read from `SecurityContext` on current request.
+- [ ] Anonymous users distinguished from authenticated users.
+- [ ] Every sensitive operation checks permissions on the target resource.
+- [ ] Flows never store passwords, tokens, cookies, or full `Authentication` in scope.
+- [ ] Other users cannot resume a previous owner's flow or draft.
+- [ ] Logout adheres to endpoint, method, and CSRF policies.
+- [ ] Session timeout and flow execution timeout handled separately.
+- [ ] Clear feedback shown when session or execution has expired.
+- [ ] Recoverable drafts persisted durably with owner and `expiresAt`.
+- [ ] Recovery launches a fresh flow after verifying draft and permissions.
+- [ ] Account status, permissions, and business data re-checked before writes.
+- [ ] Tested across multiple tabs, account switching, logout, timeouts, Back navigation, and duplicate submits.
 
-## Kết luận
+## Conclusion
 
-Spring Web Flow quản lý hành trình và snapshot của flow execution; Spring Security xác định người dùng của request; HTTP session có vòng đời riêng. Khi đăng nhập, đăng xuất, đổi tài khoản hoặc hết phiên giữa hành trình, hãy đọc lại Authentication, so sánh chủ sở hữu flow, kiểm tra quyền trên tài nguyên và xử lý execution cũ theo chính sách phục hồi. Với quy trình cần tiếp tục sau timeout, lưu một bản nháp nghiệp vụ có chủ sở hữu và thời hạn rõ ràng rồi khởi chạy flow mới từ bản nháp đã được xác minh.
+Spring Web Flow manages journey progress and execution snapshots; Spring Security identifies the request's user; the HTTP session has its own lifecycle. When login state changes, logout occurs, accounts switch, or sessions expire mid-journey, re-read `Authentication`, compare against the flow owner, check resource permissions, and handle old executions according to an explicit recovery policy. For workflows that must survive timeouts, persist a business draft with clear ownership and expiration, then start a new flow from the verified draft.

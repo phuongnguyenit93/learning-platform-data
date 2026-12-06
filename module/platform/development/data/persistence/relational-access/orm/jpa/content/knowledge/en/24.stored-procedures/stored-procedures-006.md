@@ -1,18 +1,18 @@
-# Làm việc với REF_CURSOR khi hệ quản trị và provider hỗ trợ
+# Working with REF_CURSOR When Supported by the DBMS and Provider
 
-Khi ứng dụng Java dùng JPA gọi **thủ tục lưu trữ** (*stored procedure*), kết quả không nhất thiết là một tham số số nguyên hoặc chuỗi. Một thủ tục có thể trả về **một tập hàng dữ liệu** thông qua tham số kiểu **`REF_CURSOR`**. Với database và JPA provider hỗ trợ cơ chế này, Jakarta Persistence cung cấp `StoredProcedureQuery` cùng `ParameterMode.REF_CURSOR` để truy cập kết quả ở mức JPA.
+When a Java application using JPA calls a **stored procedure**, the result does not have to be an integer or string parameter. A procedure can return **a set of data rows** through a **`REF_CURSOR`** parameter. For databases and JPA providers supporting this mechanism, Jakarta Persistence provides `StoredProcedureQuery` with `ParameterMode.REF_CURSOR` to access results at the JPA level.
 
-Ví dụ một hệ thống bán hàng có thủ tục nhận trạng thái đơn hàng và trả một cursor đến các đơn phù hợp:
+For example, an order system has a procedure taking an order status and returning a cursor to matching orders:
 
 ```sql
--- Oracle PL/SQL: ví dụ chữ ký thủ tục.
+-- Oracle PL/SQL: example procedure signature.
 PROCEDURE list_orders_by_status(
     p_status IN VARCHAR2,
     p_rows   OUT SYS_REFCURSOR
 );
 ```
 
-Ở phía Java:
+On the Java side:
 
 ```java
 StoredProcedureQuery procedure =
@@ -29,20 +29,20 @@ procedure.setParameter("p_status", "PAID");
 List<?> rows = procedure.getResultList();
 ```
 
-Đoạn mã nêu được ý tưởng chính, nhưng **chưa đủ để bảo đảm chạy ở mọi hệ quản trị**. Khả năng đăng ký `REF_CURSOR`, tên/kiểu tham số, cách gọi procedure hoặc function, ánh xạ hàng, quản lý transaction và thời gian tồn tại của cursor đều phụ thuộc **database + JDBC driver + JPA provider + phiên bản**.
+This snippet illustrates the main idea, but **is not enough to guarantee it runs on every DBMS**. Support for registering `REF_CURSOR`, parameter names/types, calling procedures vs functions, row mapping, transaction management, and cursor lifetime all depend on **database + JDBC driver + JPA provider + version**.
 
-**Mục tiêu bài học:** hiểu REF_CURSOR thực chất là gì, lúc nào cần dùng, cách gọi và nhận kết quả qua `StoredProcedureQuery`, cách ánh xạ entity/DTO, xử lý nhiều cursor, sự khác nhau giữa Oracle và PostgreSQL, những giới hạn portability, vòng đời transaction và cursor, tối ưu dữ liệu lớn, bảo mật, kiểm thử và xử lý lỗi.
+**Lesson objectives:** understand what `REF_CURSOR` actually is, when to use it, how to call and retrieve results via `StoredProcedureQuery`, how to map entities/DTOs, handling multiple cursors, differences between Oracle and PostgreSQL, portability limits, transaction and cursor lifecycles, large-dataset optimization, security, testing, and troubleshooting.
 
-## 1. REF_CURSOR là gì?
+## 1. What is `REF_CURSOR`?
 
-Trong nhiều hệ quản trị, một **cursor** đại diện cho trạng thái truy cập một tập kết quả truy vấn. Thay vì trả một số lượng cố định giá trị scalar, thủ tục có thể **mở cursor** cho câu `SELECT` và chuyển một **tham chiếu cursor** cho caller.
+In many DBMSs, a **cursor** represents state for accessing a query result set. Instead of returning a fixed number of scalar values, a procedure can **open a cursor** for a `SELECT` statement and pass a **cursor reference** back to the caller.
 
-Ý tưởng:
+Concept:
 
 ```text
 Java application
     |
-    | Gọi procedure với p_status = "PAID"
+    | Call procedure with p_status = "PAID"
     v
 Database stored procedure
     |
@@ -52,37 +52,37 @@ Database stored procedure
     v
 REF_CURSOR output parameter
     |
-    | Driver/provider đọc các rows
+    | Driver/provider reads the rows
     v
-List<PurchaseOrder> hoặc ResultSet
+List<PurchaseOrder> or ResultSet
 ```
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-- **Cursor** là cơ chế truy cập tập kết quả, thường có state gắn với database session/connection.
-- **REF_CURSOR** là một tham chiếu tới cursor được truyền qua tham số hoặc giá trị trả về theo khả năng của DB.
-- **JDBC `ResultSet`** là giao diện Java đọc hàng từ một kết quả; driver có thể biểu diễn dữ liệu cursor qua `ResultSet`.
-- **JPA `getResultList()`** là giao diện nhận danh sách kết quả ánh xạ; nó không đồng nghĩa giữ nguyên một server-side cursor mở để Java đọc từng dòng.
+- A **Cursor** is a result-set access mechanism, usually stateful and tied to a database session/connection.
+- **`REF_CURSOR`** is a reference to a cursor passed via a parameter or return value depending on DB capabilities.
+- **JDBC `ResultSet`** is the Java interface for reading rows from a result; a driver may expose cursor data via `ResultSet`.
+- **JPA `getResultList()`** is the interface for receiving a mapped result list; it does not imply keeping a server-side cursor open for Java to read row by row.
 
-**Không được đồng nhất `REF_CURSOR` với `List`.** REF_CURSOR thuộc mô hình tương tác với database; List là một collection trong JVM. JPA có thể chuyển kết quả cursor thành List, nhưng việc này có thể làm materialize nhiều hàng vào bộ nhớ.
+**Do not equate `REF_CURSOR` with `List`.** `REF_CURSOR` belongs to the database interaction model; `List` is an in-JVM collection. JPA can convert cursor results into a `List`, which may materialize many rows into memory.
 
-## 2. Khi nào stored procedure trả REF_CURSOR là hợp lý?
+## 2. When does returning `REF_CURSOR` from a stored procedure make sense?
 
-Một số tình huống:
+Some scenarios:
 
-1. Database có **thủ tục nghiệp vụ đã tồn tại** trả tập hàng thông qua `SYS_REFCURSOR` (Oracle) hoặc `refcursor` (PostgreSQL).
-2. Logic lọc/đối soát phải nằm trong database vì yêu cầu tổ chức, tối ưu hóa hoặc quyền truy cập.
-3. Hệ thống cần gọi một quy trình có nhiều bước SQL rồi trả danh sách kết quả cho application.
-4. Một thủ tục cần trả **nhiều tập kết quả** (nhiều cursor) hoặc kết hợp tập kết quả với `OUT` scalar.
-5. Application đang tích hợp với một interface database được quản lý bởi nhóm khác, không thể tùy tiện chuyển thủ tục sang JPQL.
+1. The database has an **existing business procedure** returning rows via `SYS_REFCURSOR` (Oracle) or `refcursor` (PostgreSQL).
+2. Filtering/reconciliation logic must reside in the database due to organizational, optimization, or access-privilege requirements.
+3. The system needs to run a multi-step SQL workflow and return a result list to the application.
+4. A procedure must return **multiple result sets** (multiple cursors) or combine result sets with scalar `OUT` parameters.
+5. The application integrates with a database interface owned by another team and cannot freely rewrite procedures into JPQL.
 
-Ngược lại, nếu chỉ cần:
+Conversely, if you only need:
 
 ```sql
 SELECT * FROM purchase_orders WHERE status = 'PAID';
 ```
 
-và ứng dụng được quyền dùng JPA query trực tiếp, JPQL hoặc Criteria API thường **đơn giản và portable hơn**:
+and the application is allowed to use direct JPA queries, JPQL or the Criteria API is usually **simpler and more portable**:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -94,20 +94,20 @@ List<PurchaseOrder> orders = em.createQuery(
     .getResultList();
 ```
 
-Không nên tạo một procedure chỉ để đổi một query đơn giản thành code phức tạp hơn nếu không có lợi ích kỹ thuật/nghiệp vụ cụ thể.
+Do not create a procedure just to turn a simple query into more complex code when there is no concrete technical or business benefit.
 
-## 3. Bốn thành phần quyết định REF_CURSOR có chạy được không
+## 3. Four components that determine whether `REF_CURSOR` works
 
-| Thành phần | Vai trò | Điều cần xác minh |
+| Component | Role | What to verify |
 |---|---|---|
-| **Database** | Cung cấp loại cursor và cú pháp procedure/function | Có `SYS_REFCURSOR`/`refcursor` không? Cursor sống bao lâu? |
-| **JDBC driver** | Chuyển lời gọi JDBC, đăng ký OUT parameter và đọc kết quả | Hỗ trợ `CallableStatement`/`REF_CURSOR` thế nào? |
-| **JPA provider** | Triển khai `StoredProcedureQuery` và mapping kết quả | Có hỗ trợ `ParameterMode.REF_CURSOR` với DB/driver này không? |
-| **Application** | Quản lý transaction, tham số, mapping và cursor lifetime | Gọi đúng signature? Có tránh đọc cursor sau khi transaction kết thúc không? |
+| **Database** | Provides cursor type and procedure/function syntax | Does it support `SYS_REFCURSOR`/`refcursor`? How long does the cursor live? |
+| **JDBC driver** | Translates JDBC calls, registers OUT parameters, and reads results | How does it support `CallableStatement`/`REF_CURSOR`? |
+| **JPA provider** | Implements `StoredProcedureQuery` and result mapping | Does it support `ParameterMode.REF_CURSOR` with this DB/driver? |
+| **Application** | Manages transactions, parameters, mappings, and cursor lifetime | Does it match the signature? Does it avoid reading cursors after the transaction ends? |
 
-Một mã JPA dùng `ParameterMode.REF_CURSOR` có thể compile bình thường mà vẫn gặp exception lúc chạy vì database hoặc provider không hỗ trợ kết hợp cụ thể. **Compile thành công không phải bằng chứng interoperability**.
+JPA code using `ParameterMode.REF_CURSOR` may compile cleanly and still throw an exception at runtime because the database or provider does not support that specific combination. **Compiling cleanly is not proof of interoperability.**
 
-### Sơ đồ ba lớp
+### Three-layer diagram
 
 ```mermaid
 flowchart TD
@@ -116,18 +116,18 @@ flowchart TD
     C["JPA provider"]
     D["JDBC driver / CallableStatement"]
     E["Stored procedure / function"]
-    F["Cursor của database"]
-    G["Entity hoặc DTO result"]
+    F["Database cursor"]
+    G["Entity or DTO result"]
 
     A --> B --> C --> D --> E --> F
     F --> D --> C --> G --> A
 ```
 
-Sơ đồ là **luồng logic**, không khẳng định mọi provider nội bộ luôn dùng đúng một `CallableStatement` hay cùng cách fetch dữ liệu.
+The diagram shows the **logical flow**; it does not assert that every provider internally always uses a single `CallableStatement` or the exact same data-fetching mechanism.
 
-## 4. Các API JPA cần biết
+## 4. Essential JPA APIs
 
-Các lớp quan trọng:
+Key classes:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -140,23 +140,23 @@ import jakarta.persistence.ConstructorResult;
 import jakarta.persistence.ColumnResult;
 ```
 
-| API | Trách nhiệm |
+| API | Responsibility |
 |---|---|
-| `EntityManager.createStoredProcedureQuery(...)` | Tạo query gọi thủ tục theo tên |
-| `EntityManager.createNamedStoredProcedureQuery(...)` | Tạo query từ định nghĩa `@NamedStoredProcedureQuery` |
-| `registerStoredProcedureParameter(...)` | Đăng ký tham số, Java type và `ParameterMode` |
-| `setParameter(...)` | Gán giá trị cho `IN`/`INOUT` |
-| `execute()` | Thực thi stored procedure |
-| `getResultList()` | Lấy tập kết quả hiện tại, thường ánh xạ thành List |
-| `getSingleResult()` | Lấy đúng một kết quả theo semantics JPA |
-| `hasMoreResults()` | Chuyển tới kết quả tiếp theo nếu có |
-| `getUpdateCount()` | Đọc update count hiện tại, nếu có |
-| `getOutputParameterValue(...)` | Đọc `OUT`/`INOUT` scalar theo quy tắc áp dụng |
-| `@SqlResultSetMapping` | Khai báo mapping từ result columns sang entity/constructor DTO |
+| `EntityManager.createStoredProcedureQuery(...)` | Create a query calling a procedure by name |
+| `EntityManager.createNamedStoredProcedureQuery(...)` | Create a query from a `@NamedStoredProcedureQuery` definition |
+| `registerStoredProcedureParameter(...)` | Register parameter, Java type, and `ParameterMode` |
+| `setParameter(...)` | Assign values to `IN`/`INOUT` |
+| `execute()` | Execute the stored procedure |
+| `getResultList()` | Fetch current result set, usually mapped as a `List` |
+| `getSingleResult()` | Fetch exactly one result per JPA semantics |
+| `hasMoreResults()` | Advance to the next result if any |
+| `getUpdateCount()` | Read current update count, if any |
+| `getOutputParameterValue(...)` | Read scalar `OUT`/`INOUT` per applicable rules |
+| `@SqlResultSetMapping` | Declare mapping from result columns to entities/constructor DTOs |
 
-### 4.1. Các chế độ tham số
+### 4.1. Parameter modes
 
-`ParameterMode` có các giá trị:
+`ParameterMode` values:
 
 ```java
 ParameterMode.IN
@@ -165,28 +165,28 @@ ParameterMode.INOUT
 ParameterMode.REF_CURSOR
 ```
 
-Phân biệt:
+Distinction:
 
-- `IN`: ứng dụng truyền dữ liệu vào procedure.
-- `OUT`: procedure trả một giá trị scalar hoặc dữ liệu phù hợp qua tham số đầu ra.
-- `INOUT`: vừa nhận giá trị vào vừa trả giá trị ra.
-- `REF_CURSOR`: tham số đại diện cho **cursor/result set**, không phải một `OUT String` thông thường.
+- `IN`: application passes data into the procedure.
+- `OUT`: procedure returns a scalar value or compatible data via an output parameter.
+- `INOUT`: accepts an input value and returns an output value.
+- `REF_CURSOR`: parameter representing a **cursor/result set**, not a regular `OUT String`.
 
-Với `REF_CURSOR`, quy ước đăng ký phổ biến của JPA là dùng `void.class`:
+For `REF_CURSOR`, the common JPA registration convention uses `void.class`:
 
 ```java
 sp.registerStoredProcedureParameter(
     "p_rows", void.class, ParameterMode.REF_CURSOR);
 ```
 
-**Không thay bằng `List.class` hay `ResultSet.class` chỉ vì mong đợi List/ResultSet ở Java.** Tham số được đăng ký theo mode REF_CURSOR; mapping các hàng thuộc cấu hình kết quả của stored procedure query.
+**Do not replace it with `List.class` or `ResultSet.class` just because you expect a `List` or `ResultSet` in Java.** The parameter is registered with mode `REF_CURSOR`; row mapping belongs to the stored procedure query's result configuration.
 
-## 5. Mô hình dữ liệu dùng trong ví dụ
+## 5. Data model used in examples
 
-Giả sử hệ thống có bảng:
+Suppose the system has a table:
 
 ```sql
--- Minh họa schema kiểu Oracle.
+-- Oracle-style schema illustration.
 CREATE TABLE PURCHASE_ORDERS (
     ID          NUMBER(19) PRIMARY KEY,
     ORDER_CODE  VARCHAR2(80) NOT NULL,
@@ -201,7 +201,7 @@ CREATE INDEX IDX_PURCHASE_ORDERS_STATUS_ID
     ON PURCHASE_ORDERS(STATUS, ID);
 ```
 
-Entity tương ứng:
+Corresponding entity:
 
 ```java
 package example.order;
@@ -238,9 +238,9 @@ public class PurchaseOrder {
 }
 ```
 
-Ví dụ chỉ phục vụ việc đọc kết quả. Ở một ứng dụng hoàn chỉnh, cách tạo ID, API tạo/sửa order, validation, optimistic locking và quan hệ tới `OrderLine` cần được thiết kế riêng.
+The example focuses solely on reading results. In a complete application, ID generation, order creation/update APIs, validation, optimistic locking, and relationships to `OrderLine` must be designed separately.
 
-Một số bản ghi:
+Sample records:
 
 | ID | ORDER_CODE | STATUS | CREATED_AT |
 |---:|---|---|---|
@@ -248,11 +248,11 @@ Một số bản ghi:
 | 102 | SO-102 | PENDING | 2026-10-01 10:00:00 |
 | 103 | SO-103 | PAID | 2026-10-02 11:00:00 |
 
-Ta muốn một thủ tục nhận `p_status = 'PAID'` và trả hai hàng `101`, `103` dưới dạng cursor.
+We want a procedure taking `p_status = 'PAID'` and returning rows `101` and `103` via a cursor.
 
-## 6. Oracle: tạo stored procedure trả `SYS_REFCURSOR`
+## 6. Oracle: creating a stored procedure returning `SYS_REFCURSOR`
 
-Oracle PL/SQL hỗ trợ `SYS_REFCURSOR` để mô tả weakly typed REF CURSOR. Ví dụ:
+Oracle PL/SQL supports `SYS_REFCURSOR` to represent a weakly typed `REF CURSOR`. Example:
 
 ```sql
 CREATE OR REPLACE PROCEDURE list_orders_by_status(
@@ -274,47 +274,47 @@ END;
 /
 ```
 
-Giải thích:
+Explanation:
 
-1. `p_status` là tham số `IN` kiểu chuỗi.
-2. `p_rows` là tham số `OUT SYS_REFCURSOR`.
-3. `OPEN p_rows FOR SELECT ...` mở cursor để caller có thể đọc kết quả.
-4. Procedure không cần gọi `COMMIT` cho truy vấn đọc này.
-5. Danh sách cột được chọn tương thích với mapping entity `PurchaseOrder` trong ví dụ.
+1. `p_status` is a string `IN` parameter.
+2. `p_rows` is an `OUT SYS_REFCURSOR` parameter.
+3. `OPEN p_rows FOR SELECT ...` opens the cursor so the caller can read results.
+4. The procedure does not need to call `COMMIT` for this read query.
+5. Selected columns match the `PurchaseOrder` entity mapping in the example.
 
-Dấu `/` trên dòng riêng là cú pháp thực thi PL/SQL block trong một số client như SQL*Plus/SQLcl, không phải nội dung thân procedure cần đưa vào JDBC call string.
+The `/` on its own line is PL/SQL block execution syntax in clients like SQL*Plus/SQLcl, not part of the procedure body sent in a JDBC call string.
 
-### 6.1. Vì sao không dùng `SELECT *`?
+### 6.1. Why not use `SELECT *`?
 
-Trong stored procedure kết hợp ORM mapping, liệt kê cột tường minh giúp:
+In stored procedures combined with ORM mapping, listing columns explicitly helps:
 
-- Kiểm soát shape của cursor output.
-- Tránh thêm cột ngoài dự kiến khi schema đổi.
-- Biết alias trả về cho `@SqlResultSetMapping`.
-- Tránh phụ thuộc thứ tự cột vật lý.
-- Giảm khả năng vô tình trả dữ liệu nhạy cảm.
+- Control the shape of the cursor output.
+- Avoid unexpected columns when the schema evolves.
+- Know exact returned aliases for `@SqlResultSetMapping`.
+- Avoid depending on physical column order.
+- Reduce the risk of accidentally returning sensitive data.
 
-Với entity mapping, cần đảm bảo cursor trả các cột mà provider cần để dựng managed entity. Thiếu ID hoặc các cột persistent cần thiết có thể dẫn tới lỗi mapping hay trạng thái không đầy đủ.
+For entity mapping, ensure the cursor returns every column the provider needs to construct a managed entity. Missing the ID or required persistent columns can cause mapping failures or incomplete state.
 
-### 6.2. Khi không có dữ liệu
+### 6.2. When there is no data
 
-Nếu không có `PURCHASE_ORDERS.STATUS = p_status`, cursor có thể trả **0 hàng**. Điều đó **không phải lỗi stored procedure**, và ở JPA `getResultList()` thông thường trả List rỗng khi cursor/result set hợp lệ nhưng không có row.
+If no row has `PURCHASE_ORDERS.STATUS = p_status`, the cursor can return **0 rows**. That is **not a stored procedure error**, and in JPA `getResultList()` normally returns an empty `List` when a valid cursor/result set has no rows.
 
-Phải phân biệt:
+Distinguish:
 
 ```text
-Procedure thành công, cursor chứa 0 hàng
-    -> Danh sách rỗng
+Procedure succeeds, cursor contains 0 rows
+    -> Empty list
 
-Procedure không tồn tại / signature sai / driver lỗi
+Procedure missing / wrong signature / driver error
     -> Exception
 ```
 
-Đừng bắt mọi `PersistenceException` rồi trả `List.of()`, vì như vậy sẽ che lỗi database thành “không tìm thấy đơn hàng”.
+Never catch all `PersistenceException`s and return `List.of()`, as that disguises database errors as "no orders found."
 
-## 7. Gọi Oracle REF_CURSOR bằng `StoredProcedureQuery`
+## 7. Calling Oracle `REF_CURSOR` with `StoredProcedureQuery`
 
-Ví dụ Java với JPA provider/Oracle JDBC hỗ trợ REF_CURSOR:
+Java example with a JPA provider/Oracle JDBC driver supporting `REF_CURSOR`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -357,17 +357,17 @@ public class OrderProcedureRepository {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `createStoredProcedureQuery("list_orders_by_status", PurchaseOrder.class)` chỉ định procedure và cách ánh xạ result rows sang entity.
-- `p_status` được đăng ký `IN`.
-- `p_rows` được đăng ký `REF_CURSOR`.
-- `getResultList()` là đường lấy kết quả ở tầng JPA khi provider hỗ trợ REF_CURSOR query.
-- `StoredProcedureQuery` không phải `TypedQuery<PurchaseOrder>`; kết quả API có thể là `List<?>` nên code minh họa chuyển phần tử sang kiểu entity mong muốn.
+- `createStoredProcedureQuery("list_orders_by_status", PurchaseOrder.class)` specifies the procedure and how result rows map to the entity.
+- `p_status` is registered as `IN`.
+- `p_rows` is registered as `REF_CURSOR`.
+- `getResultList()` is the JPA-level way to retrieve results when the provider supports `REF_CURSOR` queries.
+- `StoredProcedureQuery` is not a generic `TypedQuery<PurchaseOrder>`; the API returns `List<?>`, so the example converts elements to the desired entity type.
 
-**Quan trọng:** việc gọi `getResultList()` có thể kích hoạt thực thi procedure nếu chưa được thực thi. Không cần mặc định gọi cả `execute()` và `getResultList()` chỉ để tạo ra **hai lần chạy procedure**; với cùng query object, `execute()` rồi lấy kết quả là trình tự hợp lệ khi cần kiểm soát nhiều result sets. Luôn đọc API/provider docs để hiểu các bước thực thi.
+**Important:** calling `getResultList()` can trigger execution of the procedure if it has not executed yet. You do not have to call both `execute()` and `getResultList()` blindly if that causes **two procedure executions**; on the same query object, `execute()` followed by fetching results is a valid sequence when multiple result sets need control. Always read API/provider docs to understand execution steps.
 
-### 7.1. Gọi tường minh `execute()`
+### 7.1. Calling `execute()` explicitly
 
 ```java
 StoredProcedureQuery sp =
@@ -384,17 +384,17 @@ sp.execute();
 List<?> rows = sp.getResultList();
 ```
 
-Phương thức `execute()` trả boolean liên quan tới loại **kết quả đầu tiên**; nó không phải phép kiểm tra “procedure có chạy thành công” theo kiểu `true = thành công`, `false = thất bại`. Khi procedure chỉ có output scalar hoặc update count, kết quả boolean có thể là `false` dù thực thi thành công.
+`execute()` returns a boolean indicating the type of the **first result**; it is not a check of "whether the procedure ran successfully" as `true = success`, `false = failure`. When a procedure has only scalar outputs or update counts, the boolean can be `false` even when execution succeeded.
 
-### 7.2. Vì sao truyền `void.class`?
+### 7.2. Why pass `void.class`?
 
-Trong JPA, tham số `REF_CURSOR` dùng `ParameterMode.REF_CURSOR`. Kiểu `void.class` thể hiện đây không phải một tham số Java scalar theo loại `Integer`, `String` hay `Long`. Entity/DTO mapping được chỉ định cho **rows nhận về**, không được khai báo bằng cách coi `p_rows` là `List.class`.
+In JPA, a `REF_CURSOR` parameter uses `ParameterMode.REF_CURSOR`. The `void.class` type indicates this is not a scalar Java parameter like `Integer`, `String`, or `Long`. Entity/DTO mapping is specified for the **returned rows**, not by declaring `p_rows` as `List.class`.
 
-### 7.3. Có bắt buộc đặt tên tham số không?
+### 7.3. Are parameter names mandatory?
 
-Không nhất thiết. JPA cho phép đăng ký **theo tên** hoặc **theo vị trí**, nhưng sự hỗ trợ/cách liên kết tên có thể phụ thuộc provider/driver và procedure metadata.
+Not necessarily. JPA supports registering **by name** or **by position**, though name-binding support and resolution can depend on the provider, driver, and procedure metadata.
 
-Ví dụ đăng ký theo vị trí:
+Positional registration example:
 
 ```java
 StoredProcedureQuery sp =
@@ -410,11 +410,11 @@ sp.setParameter(1, "PAID");
 List<?> rows = sp.getResultList();
 ```
 
-**Các vị trí JPA procedure parameters bắt đầu từ 1.** Không trộn lẫn named và positional registration trong cùng query một cách tùy tiện. Nếu provider hỗ trợ named binding không đầy đủ với procedure của database, positional registration là phương án cần thử và kiểm chứng.
+**JPA procedure parameter positions start at 1.** Do not arbitrarily mix named and positional registration in the same query. If a provider has incomplete named-binding support for a database procedure, positional registration should be tested and verified.
 
-## 8. Tạo định nghĩa bằng `@NamedStoredProcedureQuery`
+## 8. Creating definitions with `@NamedStoredProcedureQuery`
 
-Khi cùng một procedure được nhiều service sử dụng, annotation giúp đặt cấu hình tại entity mapping thay vì đăng ký lặp ở từng repository.
+When the same procedure is used by multiple services, the annotation puts configuration on entity metadata instead of repeating registration in each repository.
 
 ```java
 import jakarta.persistence.Entity;
@@ -443,13 +443,13 @@ import jakarta.persistence.Table;
     }
 )
 public class PurchaseOrder {
-    // @Id và các mapped fields như đã khai báo.
+    // @Id and mapped fields as declared.
 }
 ```
 
-Ví dụ trên rút gọn thân entity để tập trung vào metadata. Khi áp dụng thật, giữ **một định nghĩa entity hoàn chỉnh** với `@Id` và các mapping fields, không tạo thêm một class `PurchaseOrder` trùng tên.
+The snippet above abbreviates the entity body to focus on metadata. When applying it for real, keep **one complete entity definition** with `@Id` and mapped fields rather than creating a second same-named `PurchaseOrder` class.
 
-Gọi:
+Invocation:
 
 ```java
 StoredProcedureQuery sp =
@@ -461,49 +461,49 @@ sp.setParameter("p_status", "PAID");
 List<?> rows = sp.getResultList();
 ```
 
-### 8.1. `name` và `procedureName` không cùng ý nghĩa
+### 8.1. `name` and `procedureName` do not share the same meaning
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên định danh của named stored procedure query trong JPA |
-| `procedureName` | Tên procedure thật ở database, có thể cần schema/package qualification |
-| `parameters` | Chữ ký tham số mà JPA sử dụng |
-| `resultClasses` | Entity class(es) dùng để map result sets theo cơ chế phù hợp |
-| `resultSetMappings` | Tên các mapping result set đã định nghĩa |
+| `name` | Identifying name of the named stored procedure query in JPA |
+| `procedureName` | Actual procedure name in the database, which may need schema/package qualification |
+| `parameters` | Parameter signature used by JPA |
+| `resultClasses` | Entity class(es) used to map result sets via the appropriate mechanism |
+| `resultSetMappings` | Names of defined result-set mappings |
 
-Ví dụ tên JPA `PurchaseOrder.findByStatus` không bắt buộc tồn tại trong database. Database nhận `list_orders_by_status`.
+For instance, the JPA name `PurchaseOrder.findByStatus` does not have to exist in the database. The database receives `list_orders_by_status`.
 
-### 8.2. Gọi procedure trong schema hoặc package
+### 8.2. Calling procedures inside a schema or package
 
-Tùy database:
+Depending on the database:
 
 ```text
 SALES.list_orders_by_status
 SALES.PKG_ORDERS.list_orders_by_status
 ```
 
-Tên schema/package có thể cần được đặt trong `procedureName` hoặc cấu hình schema theo quy tắc provider/driver. Không tự chuyển một tên Oracle package sang cú pháp PostgreSQL; hai hệ quản trị có mô hình schema/procedure khác nhau.
+Schema/package names may need to be placed in `procedureName` or configured per provider/driver schema rules. Do not blindly port an Oracle package name into PostgreSQL syntax; the two DBMSs have different schema/procedure models.
 
-## 9. Ánh xạ cursor result thành managed entity
+## 9. Mapping cursor results to managed entities
 
-Khi truyền `PurchaseOrder.class`:
+When passing `PurchaseOrder.class`:
 
 ```java
 em.createStoredProcedureQuery(
     "list_orders_by_status", PurchaseOrder.class);
 ```
 
-provider sẽ cố ánh xạ các row của cursor thành entity `PurchaseOrder` dựa trên metadata ORM. Cần chú ý:
+the provider attempts to map cursor rows into `PurchaseOrder` entities based on ORM metadata. Pay attention to:
 
-1. **ID phải có**: entity cần primary key để xác định identity.
-2. **Tên cột/alias** phải phù hợp mapping mà provider sử dụng.
-3. **Kiểu JDBC** (NUMBER, VARCHAR2, TIMESTAMP, ...) phải chuyển thành Java types được mapping.
-4. Entity đã tồn tại trong persistence context có thể được trả dưới **cùng managed instance** theo identity map.
-5. Dữ liệu trả về cần đủ để xây entity hợp lệ; không chọn tùy tiện chỉ hai cột của entity có mười cột rồi coi đó là một entity đã nạp đầy đủ.
+1. **ID must be present**: the entity needs its primary key to establish identity.
+2. **Column names/aliases** must match the mapping used by the provider.
+3. **JDBC types** (`NUMBER`, `VARCHAR2`, `TIMESTAMP`, ...) must convert to the mapped Java types.
+4. Entities already present in the persistence context may be returned as the **same managed instance** per the identity map.
+5. Returned data must be sufficient to build a valid entity; do not arbitrarily select only two columns of a ten-column entity and treat it as a fully loaded entity.
 
-### 9.1. Đừng dùng partial SELECT rồi map thành entity đầy đủ
+### 9.1. Do not use a partial SELECT and map to a full entity
 
-Ví dụ có vấn đề:
+Problematic example:
 
 ```sql
 OPEN p_rows FOR
@@ -512,11 +512,11 @@ OPEN p_rows FOR
     WHERE STATUS = p_status;
 ```
 
-Trong khi `PurchaseOrder` còn mapping `STATUS` và `CREATED_AT`. Provider có thể báo thiếu column hoặc xử lý theo cách không portable.
+while `PurchaseOrder` also maps `STATUS` and `CREATED_AT`. The provider may report missing columns or behave non-portably.
 
-Nếu chỉ cần ID và mã đơn, hãy dùng **DTO mapping** thay vì ép một partial row thành managed entity.
+If you only need ID and order code, use **DTO mapping** rather than forcing a partial row into a managed entity.
 
-### 9.2. Entity đã managed trước khi gọi procedure
+### 9.2. Entities already managed before calling the procedure
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
@@ -524,19 +524,19 @@ PurchaseOrder order = em.find(PurchaseOrder.class, 101L);
 List<?> rows = callStoredProcedure();
 ```
 
-Nếu cursor chứa row ID 101 và provider ánh xạ thành entity trong cùng persistence context, JPA identity semantics sẽ ảnh hưởng object được trả về. Đừng mặc định database row từ cursor tự **ghi đè** mọi field của entity đã managed trước đó. Cần hiểu `refresh`, `clear` hoặc context mới nếu nghiệp vụ bắt buộc đọc lại state mới nhất.
+If the cursor contains row ID 101 and the provider maps it to an entity in the same persistence context, JPA identity semantics affect the returned object. Do not assume database rows from the cursor automatically **overwrite** every field of a previously managed entity. Understand `refresh`, `clear`, or using a fresh context if business rules require reading the latest state.
 
-Việc ánh xạ kết quả thủ tục không làm mất các quy tắc về transaction, dirty checking, versioning và first-level cache của JPA.
+Mapping procedure results does not turn off JPA's rules for transactions, dirty checking, versioning, or the first-level cache.
 
-## 10. Ánh xạ REF_CURSOR thành DTO bằng `@SqlResultSetMapping`
+## 10. Mapping `REF_CURSOR` to a DTO using `@SqlResultSetMapping`
 
-Không phải lúc nào ứng dụng cũng muốn managed entities. Báo cáo read-only thường chỉ cần:
+The application does not always want managed entities. Read-only reports often only need:
 
 ```text
 ID, ORDER_CODE, STATUS
 ```
 
-Ta định nghĩa DTO:
+Define a DTO:
 
 ```java
 package example.order;
@@ -548,7 +548,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Và result set mapping trên một managed class:
+And a result set mapping on a managed class:
 
 ```java
 import jakarta.persistence.ColumnResult;
@@ -571,11 +571,11 @@ import jakarta.persistence.SqlResultSetMapping;
     )
 )
 public class PurchaseOrder {
-    // Entity đầy đủ, bao gồm @Id và mapping fields.
+    // Full entity, including @Id and mapped fields.
 }
 ```
 
-Gọi:
+Invocation:
 
 ```java
 StoredProcedureQuery sp =
@@ -598,15 +598,15 @@ for (Object item : raw) {
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `OrderSummary` là Java DTO, không phải entity được managed.
-- `@ConstructorResult` yêu cầu constructor phù hợp với **thứ tự và kiểu** `@ColumnResult`.
-- Cursor phải trả alias `ID`, `ORDER_CODE`, `STATUS` theo mapping; cách driver cung cấp tên/case của column labels cần được xác nhận.
-- Oracle `NUMBER` có thể được driver biểu diễn khác nhau theo mapping; chỉ định `type = Long.class` hỗ trợ ý định chuyển đổi nhưng vẫn nên kiểm thử với driver/provider thực tế.
-- Không nên giả định provider nào cũng hỗ trợ mọi tổ hợp REF_CURSOR và constructor projection giống nhau; với giới hạn cụ thể có thể dùng JDBC mapping thủ công.
+- `OrderSummary` is a Java DTO, not a managed entity.
+- `@ConstructorResult` requires a constructor matching the **order and types** of `@ColumnResult`.
+- The cursor must return aliases `ID`, `ORDER_CODE`, `STATUS` matching the mapping; verify how the driver supplies column label names/casing.
+- Oracle `NUMBER` may be represented differently by the driver depending on mapping; specifying `type = Long.class` expresses conversion intent but should still be tested on the real driver/provider.
+- Do not assume every provider supports every combination of `REF_CURSOR` and constructor projection identically; where limitations exist, manual JDBC mapping can be used.
 
-### 10.1. Kết hợp named query và DTO mapping
+### 10.1. Combining named queries and DTO mapping
 
 ```java
 @NamedStoredProcedureQuery(
@@ -628,18 +628,18 @@ for (Object item : raw) {
 )
 ```
 
-Với cách này, service chỉ cần gọi `createNamedStoredProcedureQuery` và đặt input. Các metadata có thể đặt cùng entity với `@SqlResultSetMapping` để tránh code Java lặp, nhưng vẫn phải theo dõi thay đổi chữ ký procedure ở database.
+With this approach, the service simply calls `createNamedStoredProcedureQuery` and sets inputs. Metadata can live on the same entity as `@SqlResultSetMapping` to avoid duplicate Java code, while still tracking database procedure signature changes.
 
-## 11. `getResultList()` không phải API duy nhất để lấy dữ liệu
+## 11. `getResultList()` is not the only API to retrieve data
 
-Stored procedure có thể tạo:
+A stored procedure can produce:
 
-- Một result set từ REF_CURSOR.
-- Nhiều result sets từ nhiều REF_CURSOR hoặc statement.
+- One result set from a `REF_CURSOR`.
+- Multiple result sets from multiple `REF_CURSOR`s or statements.
 - Update counts.
-- `OUT` scalar như tổng số dòng hoặc trạng thái xử lý.
+- Scalar `OUT` parameters such as total row count or processing status.
 
-`StoredProcedureQuery` có các API:
+`StoredProcedureQuery` provides these APIs:
 
 ```java
 boolean firstIsResultSet = sp.execute();
@@ -649,25 +649,25 @@ int count = sp.getUpdateCount();
 Object value = sp.getOutputParameterValue("p_total");
 ```
 
-Các dòng trên chỉ **minh họa tên API**, không phải trình tự gọi được phép áp dụng tùy tiện trong mọi trường hợp. Ta phải tuân thủ **vị trí loại kết quả đang hiện hành** và phải đọc hết những results cần thiết trước khi lấy `OUT` scalar theo quy tắc portable.
+The lines above only **illustrate API names**, not a call sequence permitted unconditionally in all cases. You must respect the **currently active result type** and read all necessary results before retrieving scalar `OUT` parameters per portable rules.
 
-### 11.1. `getSingleResult()` với cursor
+### 11.1. `getSingleResult()` with a cursor
 
-Nếu procedure thật sự trả **chính xác một** hàng, JPA có `getSingleResult()` với semantics một kết quả. Nhưng một cursor báo cáo thường có **0..N hàng**, vì vậy `getResultList()` phù hợp hơn.
+If a procedure genuinely returns **exactly one** row, JPA offers `getSingleResult()` with single-result semantics. However, a reporting cursor typically has **0..N rows**, so `getResultList()` is more appropriate.
 
-| Số row trong result set | `getResultList()` | `getSingleResult()` |
+| Rows in result set | `getResultList()` | `getSingleResult()` |
 |---|---|---|
-| 0 | List rỗng | `NoResultException` |
-| 1 | List 1 phần tử | Trả một kết quả |
-| Nhiều hơn 1 | List nhiều phần tử | `NonUniqueResultException` |
+| 0 | Empty `List` | `NoResultException` |
+| 1 | 1-element `List` | Returns one result |
+| More than 1 | Multi-element `List` | `NonUniqueResultException` |
 
-Kết quả trên giả định provider đã xử lý cursor thành một JPA result set hợp lệ. Nếu chính cursor/procedure không được hỗ trợ, API có thể ném exception kỹ thuật trước khi đến logic 0/1/N.
+The outcomes above assume the provider has turned the cursor into a valid JPA result set. If the cursor/procedure itself is unsupported, the API may throw a technical exception before reaching 0/1/N logic.
 
-## 12. Thủ tục có nhiều `REF_CURSOR`
+## 12. Procedures with multiple `REF_CURSOR` parameters
 
-Một thủ tục có thể trả hai danh sách: orders đã thanh toán và orders chưa thanh toán.
+A procedure may return two lists: paid orders and pending orders.
 
-Ví dụ Oracle:
+Oracle example:
 
 ```sql
 CREATE OR REPLACE PROCEDURE list_order_groups(
@@ -691,7 +691,7 @@ END;
 /
 ```
 
-Đăng ký theo thứ tự:
+Register in order:
 
 ```java
 StoredProcedureQuery sp =
@@ -712,37 +712,37 @@ List<?> second = hasAnotherResultSet
     : List.of();
 ```
 
-Ví dụ trên trình bày **cách xử lý theo chuỗi kết quả** trên provider nhận nhiều REF_CURSOR theo JPA. Chỉ dùng `List.of()` cho “không có result set thứ hai” khi đó là outcome được thiết kế; với thủ tục hợp đồng bắt buộc hai cursor, việc thiếu cursor là lỗi tương thích cần điều tra, không nên mặc định nuốt thành list rỗng.
+This example shows **sequential result handling** on a provider receiving multiple `REF_CURSOR`s per JPA. Only substitute `List.of()` for "no second result set" when that is an intentional design outcome; for procedures whose contract mandates two cursors, a missing cursor is a compatibility failure to investigate rather than quietly returning an empty list.
 
-### 12.1. Thứ tự registration quan trọng
+### 12.1. Registration order matters
 
-Trong mô hình JPA stored procedure, **các result sets từ REF_CURSOR parameters được trả theo thứ tự đăng ký REF_CURSOR**. Vì vậy, nếu caller mong:
+In the JPA stored procedure model, **result sets from `REF_CURSOR` parameters are returned in the order the `REF_CURSOR` parameters were registered**. Thus, if the caller expects:
 
 ```text
 1. paid orders
 2. pending orders
 ```
 
-thì registration phải nhất quán với contract. Khi đổi chữ ký procedure hoặc thứ tự parameter, cần cập nhật code và integration tests, không dựa vào kiểu phần tử giống nhau để đoán ý nghĩa từng list.
+registration must align with that contract. Whenever the procedure signature or parameter order changes, update both code and integration tests rather than relying on matching element types to guess which list is which.
 
-### 12.2. Khi hai cursor có shape khác nhau
+### 12.2. When two cursors have different shapes
 
-Ví dụ cursor thứ nhất trả `PurchaseOrder`, cursor thứ hai trả thống kê:
+For instance, the first cursor returns `PurchaseOrder`, while the second returns statistics:
 
 ```text
 Cursor 1: ID, ORDER_CODE, STATUS, CREATED_AT
 Cursor 2: STATUS, TOTAL_COUNT
 ```
 
-Không thể áp dụng cùng `PurchaseOrder.class` mapping cho cả hai nếu result shapes không tương thích. Cần khai báo result-set mappings thích hợp nếu JPA provider hỗ trợ từng kết quả, hoặc dùng JDBC cho trường hợp yêu cầu điều khiển thứ tự/mapping phức tạp.
+You cannot apply the same `PurchaseOrder.class` mapping to both if their result shapes are incompatible. Declare appropriate result-set mappings if the JPA provider supports per-result mapping, or use JDBC when complex ordering/mapping control is required.
 
-Một giải pháp thiết kế khác là tách thành hai procedures độc lập hoặc trả scalar `OUT` cho count và REF_CURSOR cho danh sách. Chọn cách nào phụ thuộc hợp đồng DB và yêu cầu tính nhất quán transaction.
+Another design option is splitting into two independent procedures or returning scalar `OUT` for the count and `REF_CURSOR` for the list. Which option fits depends on DB contracts and transaction consistency needs.
 
-## 13. Xử lý result sets, update counts và scalar OUT cùng lúc
+## 13. Handling result sets, update counts, and scalar OUT together
 
-Một procedure có thể thực hiện DML rồi trả cursor và tổng số dòng. Lúc đó không nên giả định mọi kết quả đều là List.
+A procedure can execute DML and then return cursors and a row total. In that case, do not assume every result is a `List`.
 
-Một vòng xử lý kết quả phổ biến:
+A common result-processing loop:
 
 ```java
 boolean isResultSet = sp.execute();
@@ -750,27 +750,27 @@ boolean isResultSet = sp.execute();
 while (true) {
     if (isResultSet) {
         List<?> rows = sp.getResultList();
-        // Xử lý result set hiện tại.
+        // Process current result set.
     } else {
         int updateCount = sp.getUpdateCount();
         if (updateCount == -1) {
-            break; // Không còn result set/update count.
+            break; // No more result sets/update counts.
         }
-        // Ghi nhận updateCount nếu nghiệp vụ cần.
+        // Record updateCount if needed by business logic.
     }
 
     isResultSet = sp.hasMoreResults();
 }
 
-// Sau khi đọc hết results/update counts cần thiết:
+// After reading all required results/update counts:
 Object output = sp.getOutputParameterValue("p_total");
 ```
 
-**Điều kiện:** `sp` phải được tạo và đăng ký đúng parameters/mappings cho procedure thật. Với stored procedure trả REF_CURSOR, thứ tự và hình thức provider expose những cursor results có thể cần kiểm thử; ví dụ trên minh họa giao thức kết quả JPA nói chung.
+**Condition:** `sp` must be created and registered with the right parameters/mappings for the real procedure. For stored procedures returning `REF_CURSOR`, the order and format in which the provider exposes cursor results should be tested; the example above illustrates the general JPA result protocol.
 
-### 13.1. `execute() == false` không phải lỗi
+### 13.1. `execute() == false` is not an error
 
-Nếu kết quả đầu tiên là update count hoặc chỉ có OUT parameters, `execute()` có thể trả `false`. Không viết:
+If the first result is an update count or there are only OUT parameters, `execute()` can return `false`. Do not write:
 
 ```java
 if (!sp.execute()) {
@@ -778,27 +778,27 @@ if (!sp.execute()) {
 }
 ```
 
-để xác định procedure chạy thành công. Lỗi thực thi thường được provider báo qua exception. Giá trị boolean phản ánh **loại kết quả đầu tiên**, không phải mã thành công của nghiệp vụ.
+to check whether the procedure succeeded. Execution failures are normally signaled by exceptions from the provider. The boolean reflects **the first result kind**, not a business success code.
 
-### 13.2. Khi nào đọc `OUT` scalar?
+### 13.2. When to read scalar `OUT`?
 
-Với JPA stored procedures, để bảo đảm portability, cần tiêu thụ các result sets và update counts trước khi đọc output parameter values, trừ khi hợp đồng/provider có quy định phù hợp. `OUT` scalar không phải cách mặc định lấy danh sách REF_CURSOR ở tầng JPA.
+In JPA stored procedures, for portability, consume all result sets and update counts before reading output parameter values unless the contract/provider specifies otherwise. Scalar `OUT` is not the default way to retrieve a `REF_CURSOR` list at the JPA layer.
 
-Với REF_CURSOR, hướng truy cập chuẩn ở `StoredProcedureQuery` là các API kết quả như `getResultList()`; không mặc định ép `getOutputParameterValue("p_rows")` thành `java.sql.ResultSet` như khi dùng JDBC thô.
+With `REF_CURSOR`, standard access in `StoredProcedureQuery` uses result APIs such as `getResultList()`; do not assume you can cast `getOutputParameterValue("p_rows")` to `java.sql.ResultSet` as in raw JDBC.
 
-## 14. Gọi REF_CURSOR qua JDBC khi JPA không hỗ trợ đủ
+## 14. Calling `REF_CURSOR` via JDBC when JPA support is insufficient
 
-JPA rất tiện khi cần mapping entity và tích hợp persistence context. Nhưng khi thủ tục:
+JPA is very convenient when entity mapping and persistence-context integration are needed. However, when a procedure:
 
-- Có cursor signature đặc thù.
-- Dùng function return value thay vì OUT parameter theo provider không hỗ trợ.
-- Trả nhiều loại kết quả phức tạp.
-- Cần điều khiển fetch/cursor behavior ở mức driver.
-- Không thể ánh xạ result set ổn định thành entity/DTO theo provider.
+- Has a specialized cursor signature.
+- Uses a function return value instead of an OUT parameter unsupported by the provider.
+- Returns complex combinations of results.
+- Needs driver-level control over fetching/cursor behavior.
+- Cannot map result sets reliably into entities/DTOs through the provider.
 
-thì **JDBC `CallableStatement`** là lựa chọn thực tế.
+then **JDBC `CallableStatement`** is a practical option.
 
-Với Oracle JDBC hiện đại, ý tưởng:
+With modern Oracle JDBC, the idea is:
 
 ```java
 import java.sql.CallableStatement;
@@ -838,36 +838,36 @@ public List<OrderSummary> findByStatusJdbc(
 }
 ```
 
-Với một số **Oracle JDBC driver cũ**, người ta có thể gặp API/cursor type riêng như `oracle.jdbc.OracleTypes.CURSOR` thay cho `Types.REF_CURSOR`. Đây là chi tiết **driver-specific**, không nên viết thành quy tắc chung cho tất cả JDBC drivers.
+With some **older Oracle JDBC drivers**, you may encounter driver-specific cursor APIs/types such as `oracle.jdbc.OracleTypes.CURSOR` instead of `Types.REF_CURSOR`. That is a **driver-specific** detail and should not be generalized across all JDBC drivers.
 
-### 14.1. Phân biệt JDBC `ResultSet` và JPA result list
+### 14.1. Distinguishing JDBC `ResultSet` from JPA result lists
 
 | JDBC | JPA |
 |---|---|
-| `CallableStatement` đăng ký `OUT` cursor | `StoredProcedureQuery` đăng ký `ParameterMode.REF_CURSOR` |
-| Có thể gọi `getObject(index)` để lấy `ResultSet` theo driver | Dùng `getResultList()`/nhiều result APIs |
-| Tự map từng row sang DTO | Có thể dùng entity/result set mapping |
-| Tự quản lý JDBC resources hoặc theo transaction manager | Provider quản lý phần lớn tài nguyên persistence |
-| Có kiểm soát JDBC fetch settings theo driver | JPA API không bảo đảm cursor streaming chung |
-| Không tự tạo managed entity trong persistence context | Entity mapping có thể trả managed entities |
+| `CallableStatement` registers `OUT` cursor | `StoredProcedureQuery` registers `ParameterMode.REF_CURSOR` |
+| Can call `getObject(index)` to obtain `ResultSet` per driver | Uses `getResultList()`/multiple-result APIs |
+| Manually maps each row to a DTO | Can use entity/result-set mappings |
+| Manually manages JDBC resources or relies on transaction manager | Provider manages most persistence resources |
+| Direct control over JDBC fetch settings per driver | JPA API does not guarantee universal cursor streaming |
+| Does not create managed entities in persistence context | Entity mapping can return managed entities |
 
-Không đưa một JDBC `Connection`/`ResultSet` ra khỏi scope của transaction/connection rồi dùng sau khi connection đóng.
+Never pass a JDBC `Connection`/`ResultSet` outside the scope of its transaction/connection and use it after the connection closes.
 
-### 14.2. Có nên gọi `em.unwrap(Connection.class)`?
+### 14.2. Should you call `em.unwrap(Connection.class)`?
 
-Đừng mặc định `EntityManager.unwrap(Connection.class)` portable. `unwrap` chỉ thành công khi provider hỗ trợ unwrap tới type được yêu cầu. Với Spring, có thể dùng connection/transaction infrastructure được framework quản lý; với Hibernate có thể có API riêng để thực thi JDBC work.
+Do not assume `EntityManager.unwrap(Connection.class)` is portable. `unwrap` only succeeds when the provider supports unwrapping to the requested type. In Spring, use framework-managed connection/transaction infrastructure; Hibernate also provides provider-specific APIs for executing JDBC work.
 
-Nếu dùng JDBC trong cùng nghiệp vụ JPA:
+If using JDBC within the same JPA workflow:
 
-- Phải đảm bảo **cùng transaction** khi cần atomicity.
-- Không tự `commit()` connection mà container/transaction manager đang quản lý.
-- Nếu JDBC thay đổi dữ liệu cùng các JPA managed entities, phải xử lý flush/stale persistence context đúng cách.
+- Ensure the **same transaction** is shared when atomicity is needed.
+- Do not manually `commit()` a connection managed by a container/transaction manager.
+- If JDBC modifies data alongside JPA managed entities, handle flushing and stale persistence context state properly.
 
-## 15. PostgreSQL: `refcursor` khác Oracle `SYS_REFCURSOR` ở đâu?
+## 15. PostgreSQL: where does `refcursor` differ from Oracle `SYS_REFCURSOR`?
 
-PostgreSQL có kiểu `refcursor`. Một function có thể mở cursor và trả về một **tên/handle cursor** còn hiệu lực trong phạm vi transaction/session thích hợp. Điều này không đồng nghĩa việc JPA provider nào cũng có thể gọi function đó bằng `StoredProcedureQuery` như một Oracle procedure có OUT `SYS_REFCURSOR`.
+PostgreSQL has the `refcursor` type. A function can open a cursor and return a **cursor name/handle** valid within the appropriate transaction/session scope. This does not mean every JPA provider can call that function using `StoredProcedureQuery` identically to an Oracle procedure with an `OUT SYS_REFCURSOR`.
 
-### 15.1. Ví dụ function PostgreSQL trả refcursor
+### 15.1. Example PostgreSQL function returning `refcursor`
 
 ```sql
 CREATE OR REPLACE FUNCTION list_orders_cursor(
@@ -890,26 +890,26 @@ END;
 $$;
 ```
 
-Về mặt SQL, ta có thể minh họa gọi cùng transaction:
+In SQL, calling it inside the same transaction looks like:
 
 ```sql
 BEGIN;
 
 SELECT list_orders_cursor('PAID');
--- Kết quả là tên cursor, ví dụ "<unnamed portal 1>".
+-- Result is a cursor name, e.g., "<unnamed portal 1>".
 
--- FETCH cần đúng tên cursor đang tồn tại trong transaction.
--- Dạng ví dụ nếu function cấp một tên cố định "orders_cursor":
+-- FETCH requires the exact cursor name alive in the transaction.
+-- Example if the function assigns a fixed name "orders_cursor":
 -- FETCH ALL FROM orders_cursor;
 
 COMMIT;
 ```
 
-Ví dụ trên minh họa sự khác nhau giữa **nhận cursor name** và **nhận các rows của cursor**. Đừng hard-code một tên portal được database tự tạo; khi thao tác thủ công, phải lấy đúng tên từ kết quả function hoặc đặt tên cursor có chủ đích.
+This illustrates the difference between **receiving a cursor name** and **receiving the rows of the cursor**. Never hard-code a database-generated portal name; when operating manually, read the exact name from the function result or assign a cursor name deliberately.
 
 ### 15.2. PostgreSQL JDBC function example
 
-Theo cách làm thường gặp với PostgreSQL JDBC, một function trả `refcursor` có thể được truy cập qua `CallableStatement`. **`Types.OTHER`** thường được dùng khi đăng ký giá trị trả về `refcursor` với các phiên bản PgJDBC được tài liệu hóa theo cách này:
+A common pattern with PostgreSQL JDBC accesses a function returning `refcursor` through `CallableStatement`. **`Types.OTHER`** is commonly used when registering a `refcursor` return value with PgJDBC versions documented this way:
 
 ```java
 import java.sql.CallableStatement;
@@ -955,54 +955,54 @@ public List<OrderSummary> findPostgresCursor(
 }
 ```
 
-Đây là **ví dụ dành riêng cho chức năng function trả refcursor với PgJDBC có hỗ trợ cách gọi đó**, không phải công thức JPA portable. JDBC escape syntax và `escapeSyntaxCallMode` có thể ảnh hưởng cách driver gọi function hoặc procedure; cần kiểm tra driver version/configuration khi triển khai.
+This is a **PostgreSQL-specific example for a function returning `refcursor` with PgJDBC supporting that call style**, not a portable JPA recipe. JDBC escape syntax and `escapeSyntaxCallMode` can affect how the driver calls functions or procedures; check the driver version/configuration when deploying.
 
-### 15.3. Tại sao `autoCommit=false` quan trọng với PostgreSQL?
+### 15.3. Why does `autoCommit=false` matter in PostgreSQL?
 
-PostgreSQL cursor thông thường có vòng đời gắn với transaction. Nếu transaction kết thúc trước khi caller đọc cursor, cursor có thể không còn tồn tại. Vì vậy:
+A PostgreSQL cursor normally has a lifetime bound to its transaction. If the transaction ends before the caller reads the cursor, the cursor may no longer exist. Therefore:
 
 ```text
-Mở transaction
+Open transaction
     |
     v
-Gọi function mở refcursor
+Call function opening refcursor
     |
     v
-Đọc ResultSet / FETCH khi transaction còn mở
+Read ResultSet / FETCH while transaction is open
     |
     v
-Đóng cursor / statement
+Close cursor / statement
     |
     v
-COMMIT hoặc ROLLBACK
+COMMIT or ROLLBACK
 ```
 
-Không tạo cursor ở một connection rồi cố FETCH bằng connection khác. Trong connection pool, hai lần lấy connection độc lập không được phép mặc định cùng database session.
+Do not open a cursor on one connection and try to FETCH from another connection. With a connection pool, two separate connection acquisitions must never be assumed to share the same database session.
 
-### 15.4. Không mặc định PostgreSQL REF_CURSOR = streaming hiệu quả
+### 15.4. Do not assume PostgreSQL `REF_CURSOR` equals efficient streaming
 
-Một số triển khai PgJDBC khi trả `refcursor` dưới dạng `ResultSet` có thể **lấy toàn bộ rows về phía client** thay vì fetch từng lô theo `fetchSize` như developer mong. Nếu mục tiêu là RAM thấp khi đọc hàng triệu hàng, cần kiểm tra cơ chế driver/provider thực tế. Với PostgreSQL, một câu `SELECT` thông thường kèm JDBC cursor/fetch size trong transaction có thể phù hợp hơn so với function trả refcursor cho một yêu cầu streaming thuần túy.
+Some PgJDBC implementations returning `refcursor` as a `ResultSet` may **fetch all rows to the client** rather than fetching in batches of `fetchSize` as a developer expects. If the goal is low RAM usage while reading millions of rows, verify the actual driver/provider behavior. In PostgreSQL, a regular `SELECT` with a JDBC cursor/`fetchSize` inside a transaction can fit pure streaming needs better than a function returning `refcursor`.
 
-### 15.5. PostgreSQL function và procedure không giống nhau
+### 15.5. PostgreSQL functions and procedures are not the same
 
-Ở PostgreSQL:
+In PostgreSQL:
 
-- Function có thể được gọi theo cách `SELECT function(...)` và trả scalar/refcursor/set.
-- Procedure được gọi bằng `CALL procedure(...)`, có quy tắc riêng về tham số và transaction.
+- A function can be called via `SELECT function(...)` and return a scalar/`refcursor`/set.
+- A procedure is called via `CALL procedure(...)`, with its own parameter and transaction rules.
 
-Không chuyển nguyên:
+Do not blindly copy:
 
 ```java
 em.createStoredProcedureQuery("list_orders_by_status")
 ```
 
-từ Oracle sang PostgreSQL và giả định một function `RETURNS refcursor` có cùng chữ ký, cùng cách nhận result sets và cùng mapping. Mức hỗ trợ JPA/provider cho PostgreSQL function/procedure cần được **xác minh bằng integration test**.
+from Oracle to PostgreSQL assuming a `RETURNS refcursor` function has the same signature, result-set retrieval, and mapping. JPA/provider support for PostgreSQL functions/procedures must be **verified with integration tests**.
 
-## 16. Hệ quản trị khác có thể trả result set theo cách khác
+## 16. Other DBMSs may return result sets differently
 
-Không phải mọi stored procedure trả dữ liệu đều dùng OUT `REF_CURSOR`.
+Not every stored procedure returning data uses an OUT `REF_CURSOR`.
 
-Ví dụ, một số hệ quản trị/driver cung cấp result sets trực tiếp từ câu `SELECT` chạy trong stored procedure, rồi JDBC truy cập qua:
+For instance, some DBMSs/drivers return result sets directly from `SELECT` statements executed inside a stored procedure, and JDBC accesses them via:
 
 ```java
 statement.execute();
@@ -1010,30 +1010,30 @@ statement.getResultSet();
 statement.getMoreResults();
 ```
 
-Trong những trường hợp đó, đăng ký một tham số `ParameterMode.REF_CURSOR` khi procedure không có tham số như vậy là **sai chữ ký**.
+In those cases, registering a `ParameterMode.REF_CURSOR` parameter when the procedure has no such parameter is a **signature mismatch**.
 
-**Tách hai câu hỏi:**
+**Separate two questions:**
 
-1. Procedure có trả result set không?
-2. Result set đó có được trả **qua một REF_CURSOR parameter** hay qua cơ chế result sets thông thường của driver?
+1. Does the procedure return a result set?
+2. Is that result set returned **through a `REF_CURSOR` parameter** or through the driver's standard result-set mechanism?
 
-JPA `StoredProcedureQuery` có hỗ trợ xử lý result sets và update counts, nhưng `ParameterMode.REF_CURSOR` chỉ thích hợp khi chữ ký procedure/database sử dụng cursor parameter tương ứng.
+JPA `StoredProcedureQuery` supports processing result sets and update counts, whereas `ParameterMode.REF_CURSOR` is only appropriate when the procedure/database signature uses a corresponding cursor parameter.
 
-## 17. Transaction và vòng đời cursor
+## 17. Transactions and cursor lifetime
 
-REF_CURSOR liên quan mật thiết tới **database session, connection và transaction**, nhưng quy tắc chính xác khác nhau giữa hệ quản trị.
+`REF_CURSOR` is closely tied to the **database session, connection, and transaction**, though exact rules vary by DBMS.
 
-Những nguyên tắc chung:
+General principles:
 
-- Mở cursor và đọc nó nên nằm trong **một đơn vị công việc được quản lý rõ ràng**.
-- Với hệ quản trị như PostgreSQL, cursor thông thường có thể bị đóng khi transaction kết thúc.
-- Một JPA provider có thể tiêu thụ cursor khi tạo `List`; kết quả List sau đó là Java data, không nhất thiết còn giữ database cursor.
-- Không thiết kế API trả cursor handle hoặc JDBC `ResultSet` qua HTTP rồi mong dùng nó sau request.
-- Với một procedure có DML, phải quản lý commit/rollback của transaction đúng quy tắc application.
+- Opening and reading a cursor should stay inside **one clearly managed unit of work**.
+- In DBMSs like PostgreSQL, cursors normally close when the transaction ends.
+- A JPA provider may consume the cursor while building a `List`; the resulting `List` is then Java data and does not necessarily hold the database cursor open.
+- Never design an API returning a cursor handle or JDBC `ResultSet` over HTTP hoping to use it after the request ends.
+- For procedures with DML, manage transaction commit/rollback per application rules.
 
-### 17.1. Ví dụ transaction ở tầng service
+### 17.1. Service-layer transaction example
 
-Trong ứng dụng Spring:
+In a Spring application:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -1055,11 +1055,11 @@ public class OrderReportService {
 }
 ```
 
-`findSummariesByStatus` là method repository ứng dụng tự định nghĩa theo mẫu `@SqlResultSetMapping` ở trên. Annotation `@Transactional(readOnly = true)` giúp mô tả một read-oriented transaction trong Spring, nhưng không được xem là rào chắn tuyệt đối ngăn procedure ghi database. Một procedure tự thực hiện DML cần được phân loại như một write operation, và transaction policy phải phản ánh điều đó.
+`findSummariesByStatus` is an application-defined repository method following the `@SqlResultSetMapping` pattern above. `@Transactional(readOnly = true)` helps describe a read-oriented transaction in Spring, though it must not be treated as an absolute barrier preventing a procedure from writing to the database. Any procedure performing DML must be classified as a write operation with an appropriate transaction policy.
 
-### 17.2. Jakarta EE/JTA
+### 17.2. Jakarta EE / JTA
 
-Với container-managed transaction, gọi procedure trong method có JTA transaction phù hợp:
+With container-managed transactions, call the procedure inside a method with an appropriate JTA transaction:
 
 ```java
 @Stateless
@@ -1077,40 +1077,40 @@ public class OrderReportBean {
 }
 ```
 
-Đoạn trên chỉ phác thảo vị trí transaction/container; khi triển khai thật phải đăng ký tham số và `setParameter` trước `getResultList()` như ví dụ đầy đủ. Với EJB container-managed transactions, method thường chạy trong transaction mặc định `REQUIRED` khi được container gọi đúng cách.
+This snippet only outlines transaction/container placement; in a real implementation, register parameters and call `setParameter` before `getResultList()` as in the complete example. With EJB container-managed transactions, the method normally runs in a default `REQUIRED` transaction when invoked properly through the container.
 
-### 17.3. Vì sao không `commit` bên trong stored procedure tùy tiện?
+### 17.3. Why avoid arbitrary `commit` inside stored procedures?
 
-Nếu application có transaction bao trùm nhiều thao tác (ví dụ ghi audit và gọi procedure), một lệnh `COMMIT` nằm trong procedure có thể phá vỡ giả định atomicity hoặc bị database cấm trong ngữ cảnh gọi nhất định. Thiết kế stored procedure nên thống nhất **ai sở hữu transaction boundary**.
+If the application has an enclosing transaction covering multiple operations (e.g., writing an audit log and calling a procedure), a `COMMIT` inside the procedure can break atomicity assumptions or be forbidden by the database in that call context. Stored procedure design must agree on **who owns the transaction boundary**.
 
-Hướng thực hành thông thường: để service/transaction manager của ứng dụng quản lý commit/rollback khi gọi procedure, trừ khi có hợp đồng đặc thù được thiết kế rõ cho database đó.
+Typical practice: let the application service/transaction manager control commit/rollback when calling procedures, unless a specialized contract has been explicitly designed for that database.
 
-## 18. Cursor trả 1 triệu hàng: có thực sự tiết kiệm bộ nhớ không?
+## 18. A cursor returning 1 million rows: does it actually save memory?
 
-Một hiểu lầm:
+A misconception:
 
-> “Dùng REF_CURSOR thì Java chắc chắn chỉ giữ một hàng tại một thời điểm.”
+> "Using `REF_CURSOR` ensures Java definitely only holds one row at a time."
 
-Không đúng.
+False.
 
 ```java
 List<?> rows = sp.getResultList();
 ```
 
-API này trả **List**. Provider có thể đọc và materialize các hàng trong memory, thậm chí tạo managed entity objects cho từng hàng. Với hàng triệu đơn hàng, kết quả có thể gây:
+This API returns a **`List`**. The provider may read and materialize all rows in memory, even instantiating managed entity objects for every row. With millions of orders, that can cause:
 
-- Heap pressure hoặc `OutOfMemoryError`.
-- Persistence context giữ nhiều managed instances.
-- JDBC result processing kéo dài.
-- Network transfer lớn.
-- Transaction/connection bị giữ lâu.
-- Latency của request vượt giới hạn.
+- Heap pressure or `OutOfMemoryError`.
+- The persistence context holding huge numbers of managed instances.
+- Prolonged JDBC result processing.
+- Large network transfers.
+- Transactions/connections held open for too long.
+- Request latency exceeding limits.
 
-Ngay cả JDBC `ResultSet` cũng không phải cam kết fetch từng row ở DB; driver có thể prefetch/materialize dữ liệu tùy loại cursor và cấu hình.
+Even a JDBC `ResultSet` does not promise fetching one row at a time from the DB; the driver may prefetch or materialize data depending on cursor type and settings.
 
-### 18.1. Khuyến nghị: phân trang ngay trong procedure
+### 18.1. Recommendation: paginate directly in the procedure
 
-Oracle procedure có thể nhận `p_limit` và `p_after_id`:
+An Oracle procedure can accept `p_limit` and `p_after_id`:
 
 ```sql
 CREATE OR REPLACE PROCEDURE list_orders_page(
@@ -1133,9 +1133,9 @@ END;
 /
 ```
 
-Đây là mẫu keyset pagination cho Oracle hỗ trợ cú pháp row-limiting clause trong SQL tĩnh PL/SQL. Trong một số phiên bản/cấu hình, biểu thức `FETCH FIRST p_limit ROWS ONLY` có hạn chế cú pháp/bind và có thể cần biến thể như `ROWNUM`/subquery; phải kiểm tra phiên bản Oracle đang sử dụng.
+This is a keyset pagination pattern for Oracle versions supporting the row-limiting clause in static PL/SQL SQL. In some versions/configurations, `FETCH FIRST p_limit ROWS ONLY` has syntax/bind restrictions and may need alternatives like `ROWNUM`/subqueries; verify against your Oracle version.
 
-Ở Java:
+In Java:
 
 ```java
 StoredProcedureQuery sp =
@@ -1158,45 +1158,45 @@ sp.setParameter("p_limit", 100);
 List<?> page = sp.getResultList();
 ```
 
-**Kiểm tra input** trước khi gọi procedure:
+**Validate inputs** before calling the procedure:
 
-- `p_limit` phải thuộc khoảng hợp lý (ví dụ 1..500).
-- `p_after_id` phải không âm theo mô hình ID.
-- Thứ tự phải xác định (`ORDER BY ID`).
-- Nếu filter thay đổi trong lúc phân trang, các hàng có thể xuất hiện/biến mất; xử lý theo yêu cầu nhất quán của ứng dụng.
+- `p_limit` must be within a sensible range (e.g., 1..500).
+- `p_after_id` must be non-negative per the ID model.
+- Ordering must be deterministic (`ORDER BY ID`).
+- If filters change during pagination, rows may appear or disappear; handle per application consistency requirements.
 
 ### 18.2. Keyset vs offset
 
-| Kiểu phân trang | Cách hoạt động | Trade-off |
+| Pagination style | How it works | Trade-off |
 |---|---|---|
-| Offset | Bỏ qua N rows, lấy M rows | Dễ dùng, offset sâu có thể tốn chi phí |
-| Keyset/cursor-based page | Lấy rows sau một khóa/sort tuple | Thường hiệu quả hơn cho duyệt tuần tự; cần cursor key đúng sort |
-| Không phân trang | Trả toàn bộ từ procedure | Có thể phù hợp tập nhỏ nhưng rủi ro lớn khi dữ liệu tăng |
+| Offset | Skip N rows, take M rows | Simple to use; deep offsets can be expensive |
+| Keyset/cursor-based page | Fetch rows after a key/sort tuple | Usually more efficient for sequential traversal; requires a cursor key matching sort order |
+| No pagination | Return everything from procedure | Acceptable for small sets, high risk as data grows |
 
-Tên “keyset cursor” trong phân trang ứng dụng không đồng nghĩa với **database `REF_CURSOR`**. Keyset pagination dựa trên điều kiện WHERE/sort key; REF_CURSOR là database cursor handle.
+The term "keyset cursor" in application pagination is not the same as a **database `REF_CURSOR`**. Keyset pagination relies on `WHERE` predicates and sort keys; `REF_CURSOR` is a database cursor handle.
 
-### 18.3. JDBC streaming phải được xác minh
+### 18.3. JDBC streaming must be verified
 
-`stmt.setFetchSize(100)` hoặc `rs.setFetchSize(100)` chỉ là **hint** theo JDBC, hiệu lực tùy driver và loại cursor. Không coi fetchSize là bằng chứng server chỉ giữ tối đa 100 hàng hay client luôn dùng memory cố định.
+`stmt.setFetchSize(100)` or `rs.setFetchSize(100)` is only a **JDBC hint** whose effect depends on driver and cursor type. Never treat `fetchSize` as proof that the server keeps at most 100 rows or that the client always uses constant memory.
 
-## 19. Kiểu dữ liệu và tên cột phải tương thích
+## 19. Data types and column names must be compatible
 
-Stored procedure là một contract giữa database và ứng dụng. Ngoài tên procedure, cần thống nhất **shape của mỗi cursor**.
+A stored procedure is a contract between the database and the application. Beyond the procedure name, agree on the **shape of each cursor**.
 
-Ví dụ Oracle:
+Oracle example:
 
-| Oracle column/type | Java type thường dùng | Điều cần chú ý |
+| Oracle column/type | Common Java type | Points to watch |
 |---|---|---|
-| `NUMBER(19)` | `Long` | Driver có thể dùng `BigDecimal` ở JDBC thô; kiểm tra chuyển kiểu |
-| `VARCHAR2` | `String` | Encoding, nullability, độ dài |
-| `TIMESTAMP` | `LocalDateTime` | Không tự mang timezone; mapping phụ thuộc JDBC/provider |
-| `DATE` | `LocalDate`/`LocalDateTime` tùy mapping | Oracle DATE có phần thời gian; cần kiểm tra semantics |
-| `CHAR(1)` | `String` hoặc converter | Không tự coi mọi ký tự Y/N là boolean chuẩn |
-| `CLOB` | `String`/`Clob` tùy mapping | LOB có tài nguyên và chi phí đọc |
+| `NUMBER(19)` | `Long` | Driver may use `BigDecimal` in raw JDBC; check conversion |
+| `VARCHAR2` | `String` | Encoding, nullability, length |
+| `TIMESTAMP` | `LocalDateTime` | Carries no timezone itself; mapping depends on JDBC/provider |
+| `DATE` | `LocalDate`/`LocalDateTime` per mapping | Oracle `DATE` includes a time component; check semantics |
+| `CHAR(1)` | `String` or converter | Do not assume every Y/N char is a standard boolean |
+| `CLOB` | `String`/`Clob` per mapping | LOBs carry resource and read costs |
 
-### 19.1. Thứ tự cột có quan trọng không?
+### 19.1. Does column order matter?
 
-Với `@ColumnResult`/constructor mapping, **thứ tự trong annotation** quyết định đối số constructor. Tên/alias cho biết đọc cột nào, nhưng vị trí các `@ColumnResult` trong khai báo mapping tương ứng với constructor parameters.
+With `@ColumnResult`/constructor mapping, **order in the annotation** determines constructor arguments. Name/alias tells which column to read, while the position of `@ColumnResult` entries in the mapping declaration corresponds to constructor parameters.
 
 ```java
 public record OrderSummary(Long id, String code, String status) {}
@@ -1215,11 +1215,11 @@ Mapping:
 )
 ```
 
-Đổi thứ tự `ORDER_CODE` và `STATUS` trong mapping có thể tạo DTO gán sai ý nghĩa dù cả hai đều là `String`. Compiler có thể không phát hiện. Đây là lý do cần integration test kết quả thực tế.
+Swapping `ORDER_CODE` and `STATUS` in the mapping can populate the DTO with swapped semantics even though both are `String`. The compiler may not catch this. This is why integration tests against actual results are necessary.
 
-### 19.2. Nullability và kiểu primitive
+### 19.2. Nullability and primitive types
 
-Nếu cursor trả giá trị `NULL` cho một trường, DTO constructor dùng primitive `long`/`int` có thể gây vấn đề tùy mapping. Dùng nullable wrapper khi dữ liệu cho phép NULL:
+If a cursor returns `NULL` for a field, a DTO constructor taking primitive `long`/`int` can fail depending on mapping. Use nullable wrappers when data allows NULL:
 
 ```java
 public record OrderStatistics(
@@ -1228,11 +1228,11 @@ public record OrderStatistics(
 ) {}
 ```
 
-Nếu `totalCount` theo SQL `COUNT` thì có thể là `0` chứ không nhất thiết null; không đồng nhất “không có hàng” với “aggregate bằng null”.
+If `totalCount` comes from SQL `COUNT`, it may be `0` rather than null; do not confuse "no rows" with "null aggregate."
 
-## 20. Tham số theo tên và theo vị trí: bẫy tương thích
+## 20. Named vs positional parameters: compatibility traps
 
-Hai cách gọi:
+Both styles:
 
 ```java
 sp.registerStoredProcedureParameter(
@@ -1240,7 +1240,7 @@ sp.registerStoredProcedureParameter(
 sp.setParameter("p_status", "PAID");
 ```
 
-và:
+and:
 
 ```java
 sp.registerStoredProcedureParameter(
@@ -1248,46 +1248,46 @@ sp.registerStoredProcedureParameter(
 sp.setParameter(1, "PAID");
 ```
 
-đều có chỗ đứng trong JPA. Nhưng với procedure có nhiều OUT cursors, driver có thể nhạy cảm với **parameter position** và tên tham số do database lưu theo quy tắc identifier case/schema.
+have their place in JPA. However, for procedures with multiple OUT cursors, drivers can be sensitive to **parameter position** and parameter names stored under database identifier case/schema rules.
 
-Một số nguyên tắc:
+Principles:
 
-1. Đăng ký tất cả parameters cần thiết trước khi execute.
-2. Dùng đúng `IN`, `OUT`, `INOUT` và `REF_CURSOR`.
-3. Nếu khai báo theo vị trí, giữ đúng thứ tự chữ ký database.
-4. Không truyền Java value cho `REF_CURSOR` như một input parameter.
-5. Nếu named registration thất bại, kiểm tra hỗ trợ driver/provider trước khi đổi sang positional.
-6. Khi schema thay đổi chữ ký procedure, cập nhật application và tests.
+1. Register all required parameters before executing.
+2. Use the exact `IN`, `OUT`, `INOUT`, and `REF_CURSOR` modes.
+3. If declaring positionally, maintain exact database signature order.
+4. Never pass a Java input value for `REF_CURSOR`.
+5. If named registration fails, verify driver/provider support before switching to positional.
+6. When the schema changes a procedure signature, update both application code and tests.
 
-### 20.1. Procedure overload
+### 20.1. Procedure overloading
 
-Oracle và một số database hỗ trợ overload trong package hoặc nhiều chữ ký tương tự. Nếu có hai procedures cùng tên nhưng khác số/type parameters, việc JPA provider/JDBC chọn overload cần được kiểm chứng. Khi cần, tránh overload mơ hồ hoặc gọi bằng schema/package-qualified name và signature tương ứng.
+Oracle and some databases support overloading inside packages or multiple similar signatures. If two procedures share a name with different parameter counts/types, how the JPA provider/JDBC resolves the overload must be verified. When possible, avoid ambiguous overloads or call with schema/package-qualified names and exact signatures.
 
-## 21. Bảo mật: thủ tục không tự an toàn chỉ vì nằm trong DB
+## 21. Security: a procedure is not automatically safe just by living in the DB
 
-Stored procedure có thể được dùng như boundary kiểm soát quyền, nhưng chỉ hiệu quả khi thiết kế đúng.
+Stored procedures can act as an authorization boundary, but only when properly designed.
 
-### 21.1. Truyền input qua bind parameters
+### 21.1. Pass inputs via bound parameters
 
-Đúng:
+Right:
 
 ```java
 sp.setParameter("p_status", status);
 ```
 
-Không nối input từ request thành tên procedure hoặc SQL động tùy tiện:
+Never concatenate request input into procedure names or arbitrary dynamic SQL:
 
 ```java
 String sql = "SELECT ... WHERE STATUS = '" + userInput + "'";
 ```
 
-Nếu stored procedure dùng dynamic SQL bên trong, nó cũng phải sử dụng bind variables/validation theo database, không xây câu SQL bằng nối chuỗi không an toàn.
+If a stored procedure uses dynamic SQL internally, it must also use bind variables/validation per database rules, never building SQL strings via unsafe concatenation.
 
-### 21.2. Phạm vi tenant và quyền truy cập
+### 21.2. Tenant scope and access rights
 
-Một stored procedure không tự áp dụng **mọi bộ lọc JPA** như tenant filters, soft-delete conditions hoặc Hibernate-specific filters cho SQL bên trong. Nếu yêu cầu chỉ trả orders của tenant hiện tại, procedure phải có điều kiện tương ứng hoặc database phải thực thi row-level security phù hợp.
+A stored procedure does not automatically apply **JPA filters** such as tenant filters, soft-delete conditions, or Hibernate-specific filters to its internal SQL. If requirements dictate returning only the current tenant's orders, the procedure must include the corresponding predicate or the database must enforce appropriate row-level security.
 
-Ví dụ chữ ký:
+Example signature:
 
 ```sql
 PROCEDURE list_orders_for_tenant(
@@ -1297,57 +1297,57 @@ PROCEDURE list_orders_for_tenant(
 );
 ```
 
-Nhưng không tin trực tiếp `p_tenant_id` do client gửi. Application phải xác định tenant từ authenticated context, và database role/grants/RLS phải được xem xét riêng theo chính sách bảo mật.
+Never blindly trust a `p_tenant_id` sent by a client. The application must determine tenant identity from the authenticated context, and database roles/grants/RLS must be reviewed separately per security policy.
 
-### 21.3. Quyền thực thi và quyền đọc bảng
+### 21.3. Execution rights and table read rights
 
-Database có thể phân biệt:
+Databases may distinguish:
 
-- Quyền `EXECUTE` trên procedure.
-- Quyền `SELECT` trên bảng.
-- Quyền theo owner/invoker/definer security semantics.
+- `EXECUTE` privilege on the procedure.
+- `SELECT` privilege on tables.
+- Owner/invoker/definer security semantics.
 
-Không giả định rằng một procedure có quyền truy cập bảng theo definer context sẽ tự an toàn với mọi input. Cần review lệnh SQL bên trong, quyền tham số, ranh giới tenant và schema object resolution.
+Do not assume a procedure accessing tables under a definer context is automatically safe for every input. Audit internal SQL statements, parameter privileges, tenant boundaries, and schema object resolution.
 
-### 21.4. Không log dữ liệu nhạy cảm
+### 21.4. Do not log sensitive data
 
-Khi debug REF_CURSOR, có thể log:
+When debugging `REF_CURSOR`, you can log:
 
 ```text
 procedure=list_orders_by_status, durationMs=42, rowCount=100
 ```
 
-nhưng không mặc định log toàn bộ result rows chứa thông tin người dùng, thanh toán hoặc dữ liệu nội bộ. Logging cần được giới hạn theo chính sách vận hành.
+but never log full result rows containing personal, payment, or internal data by default. Logging must be restricted per operational policy.
 
-## 22. Dữ liệu đồng thời và mức nhất quán
+## 22. Concurrency and consistency levels
 
-Một cursor được mở trong transaction không tự bảo đảm một snapshot giống nhau trên mọi DB/transaction isolation level.
+A cursor opened inside a transaction does not guarantee identical snapshot behavior across every DB and transaction isolation level.
 
-Ví dụ:
+Example:
 
 ```text
-T1: Gọi procedure mở cursor tìm orders STATUS='PAID'
-T2: Cập nhật một order sang 'REFUNDED' và COMMIT
-T1: Tiếp tục đọc cursor
+T1: Call procedure opening cursor for orders with STATUS='PAID'
+T2: Update one order to 'REFUNDED' and COMMIT
+T1: Continue reading the cursor
 ```
 
-Tập hàng mà T1 quan sát phụ thuộc database engine, isolation level và cách cursor được materialized/fetched. Không viết nghiệp vụ dựa vào giả định “REF_CURSOR luôn giữ một snapshot tại thời điểm OPEN” trên tất cả DB.
+Which rows T1 observes depends on the database engine, isolation level, and how the cursor is materialized/fetched. Do not write business logic relying on the assumption that "`REF_CURSOR` always holds a snapshot at `OPEN` time" across all DBs.
 
-Nếu cần báo cáo có tính nhất quán cao:
+If high consistency is needed for reporting:
 
-- Xác định transaction isolation và semantics của DB.
-- Xem xét snapshot/read consistency mà engine cung cấp.
-- Đặt giới hạn thời gian cho transaction dài.
-- Dùng checkpoint/reporting model riêng nếu cần dữ liệu bất biến.
-- Với báo cáo nhiều cursors, xem liệu cả hai tập kết quả có được tính trong cùng một transaction/snapshot phù hợp không.
+- Verify database transaction isolation and semantics.
+- Understand snapshot/read consistency offered by the engine.
+- Set time limits for long transactions.
+- Use checkpoints/dedicated reporting models if immutable data is required.
+- For multi-cursor reports, verify whether both result sets are computed under a consistent transaction/snapshot.
 
 ### 22.1. Optimistic locking
 
-Đọc entity qua REF_CURSOR không thay thế `@Version`. Nếu sau đó cập nhật entity trong transaction khác, application vẫn cần cơ chế concurrency phù hợp.
+Reading entities via `REF_CURSOR` does not replace `@Version`. If an entity is later updated in another transaction, the application still needs appropriate concurrency control.
 
-### 22.2. Bulk DML trong procedure và persistence context
+### 22.2. Bulk DML in procedures and the persistence context
 
-Nếu procedure thực hiện:
+If a procedure executes:
 
 ```sql
 UPDATE PURCHASE_ORDERS
@@ -1355,137 +1355,137 @@ SET STATUS = 'ARCHIVED'
 WHERE STATUS = 'PAID';
 ```
 
-thì JPA provider không nhất thiết biết những managed `PurchaseOrder` đã được thay đổi ở database. Đây là vấn đề giống native SQL/bulk JPQL: persistence context có thể stale.
+the JPA provider does not necessarily know that managed `PurchaseOrder` instances were changed in the database. This is the same issue as native SQL/bulk JPQL: the persistence context can become stale.
 
-Một cách xử lý có chủ đích:
+An intentional approach:
 
 ```java
-em.flush();   // Nếu đang có pending changes cần đồng bộ.
+em.flush();   // If pending changes need synchronizing.
 callProcedureThatUpdatesOrders();
-em.clear();   // Detach entities có nguy cơ stale.
+em.clear();   // Detach entities at risk of being stale.
 ```
 
-`clear()` detach **toàn bộ** managed entities, không tự commit và không xóa mọi second-level cache. Chỉ sử dụng khi hiểu tác động; với thao tác DML lớn, đặt ở transaction/context riêng có thể dễ quản lý hơn.
+`clear()` detaches **all** managed entities, does not commit, and does not clear every second-level cache. Use it only when understanding its impact; for large DML operations, running in a dedicated transaction/context can be easier to manage.
 
-## 23. Lỗi thường gặp khi làm việc với REF_CURSOR
+## 23. Common errors when working with `REF_CURSOR`
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Procedure không tồn tại | Sai tên/schema/package hoặc không đủ quyền | Xác minh database object và grants |
-| Wrong number/types of arguments | Đăng ký thiếu/thừa tham số, sai mode/type/order | Đối chiếu đúng signature |
-| Không hỗ trợ `REF_CURSOR` | Database/driver/provider chưa hỗ trợ tổ hợp này | Kiểm chứng version; dùng JDBC nếu cần |
-| Cursor không còn tồn tại | Transaction đã kết thúc hoặc connection khác | Đọc trong cùng transaction/connection |
-| `getResultList()` không đọc được | Provider không expose cursor như kỳ vọng, thiếu mapping | Xem support matrix và cách xử lý results |
-| `ClassCastException` khi cast row | Result shape/mapper không tạo entity/DTO như tưởng | Dùng `resultClasses`/`resultSetMappings` phù hợp |
-| Missing column/identifier | Cursor SELECT thiếu ID hoặc cột entity cần | Trả đủ cột entity hoặc dùng DTO |
-| Wrong column alias | `@ColumnResult` không trùng tên result column | Đồng bộ alias/mapping và case |
-| Entity có dữ liệu cũ | Identity map hoặc procedure DML bypass context | Refresh/clear/context mới theo yêu cầu |
-| OUT scalar chưa đọc được | Chưa consume result sets/update counts | Đọc results trước theo quy tắc JPA |
-| `execute() == false` bị coi là lỗi | Nhầm boolean result kind với success/failure | Xử lý result kind và exceptions đúng |
-| PostgreSQL cursor không chạy trong autocommit | Cursor đóng sau transaction | Tắt autocommit và giữ transaction tới khi đọc xong |
-| PG function bị gọi như procedure Oracle | Khác biệt signature/driver invocation | Dùng API/call phù hợp DB |
-| Memory tăng mạnh | `getResultList()` materialize rất nhiều entity | Phân trang ở procedure, DTO, giới hạn rows |
-| Query chậm | Thiếu index, sort/join phức tạp, nhiều rows | Đo execution plan, tối ưu SQL/index |
-| Dữ liệu sai tenant | Procedure bỏ qua bộ lọc JPA | Áp dụng tenant predicate/RLS rõ ràng |
-| Resource leak | Không đóng JDBC `ResultSet`/`CallableStatement` | Dùng try-with-resources hoặc quản lý provider lifecycle |
-| Query hoạt động trên dev, lỗi production | Driver/DB/JPA provider version khác | Integration tests trên ma trận triển khai thật |
+| Procedure does not exist | Wrong name/schema/package or missing privilege | Verify database object and grants |
+| Wrong number/types of arguments | Missing/extra parameters, wrong mode/type/order | Cross-check exact signature |
+| `REF_CURSOR` unsupported | Database/driver/provider combo lacks support | Check version; use JDBC if needed |
+| Cursor no longer exists | Transaction ended or different connection | Read inside same transaction/connection |
+| `getResultList()` cannot read | Provider doesn't expose cursor as expected, missing mapping | Check support matrix and result handling |
+| `ClassCastException` casting row | Result shape/mapper didn't produce expected entity/DTO | Use appropriate `resultClasses`/`resultSetMappings` |
+| Missing column/identifier | Cursor SELECT omitted ID or required entity columns | Return full entity columns or use DTO |
+| Wrong column alias | `@ColumnResult` doesn't match result column name | Align aliases/mapping and casing |
+| Entity has stale data | Identity map or procedure DML bypassed context | Refresh/clear/fresh context as required |
+| Scalar OUT unreadable | Result sets/update counts not yet consumed | Read results first per JPA rules |
+| `execute() == false` treated as error | Confused result-kind boolean with success/failure | Handle result kinds and exceptions properly |
+| PostgreSQL cursor fails under autocommit | Cursor closes after transaction | Disable autocommit and keep transaction open until read completes |
+| PG function called like Oracle procedure | Signature/driver invocation differences | Use DB-appropriate API/call |
+| Memory spikes | `getResultList()` materializes huge entity counts | Paginate in procedure, use DTOs, bound rows |
+| Slow query | Missing indexes, heavy sorts/joins, too many rows | Inspect execution plan, tune SQL/indexes |
+| Wrong tenant data | Procedure bypassed JPA filters | Enforce tenant predicates/RLS explicitly |
+| Resource leak | Unclosed JDBC `ResultSet`/`CallableStatement` | Use try-with-resources or manage provider lifecycle |
+| Works in dev, fails in prod | Driver/DB/JPA provider versions differ | Run integration tests on real deployment matrix |
 
-### 23.1. Không có `ParameterMode.REF_CURSOR` trong dependency
+### 23.1. Missing `ParameterMode.REF_CURSOR` in dependencies
 
-Nếu compiler không nhận `REF_CURSOR`, ứng dụng có thể đang dùng JPA API quá cũ hoặc dependency không phải API mong muốn. JPA 2.1 đã đưa StoredProcedureQuery/REF_CURSOR vào API; với Jakarta Persistence hiện đại, package tương ứng là `jakarta.persistence`.
+If the compiler does not recognize `REF_CURSOR`, the application may be using a JPA API version that is too old or the wrong dependency. JPA 2.1 introduced `StoredProcedureQuery`/`REF_CURSOR`; in modern Jakarta Persistence, the package is `jakarta.persistence`.
 
-Không nên giải quyết bằng cách tạo enum `REF_CURSOR` riêng. Phải kiểm tra phiên bản và dependency graph.
+Do not work around it by defining a custom `REF_CURSOR` enum. Check versions and the dependency graph.
 
 ### 23.2. Mismatched namespace
 
-Nếu code import:
+If code imports:
 
 ```java
 import javax.persistence.StoredProcedureQuery;
 ```
 
-trong khi project dùng Jakarta Persistence:
+while the project uses Jakarta Persistence:
 
 ```java
 import jakarta.persistence.StoredProcedureQuery;
 ```
 
-có thể xảy ra lỗi compile/classpath hoặc không tương thích provider. Đồng bộ Jakarta API, ORM provider và dependency versions.
+compile/classpath errors or provider incompatibilities can occur. Align Jakarta API, ORM provider, and dependency versions.
 
-### 23.3. Không có result rows dù procedure chạy
+### 23.3. Zero result rows even though the procedure ran
 
-Cần phân biệt:
+Distinguish:
 
-1. Cursor thật sự rỗng theo điều kiện SQL.
-2. Input status sai hoặc collation/case khác.
-3. Procedure trả một cursor ở thứ tự khác.
-4. Result-set mapping sai.
-5. Query chạy dưới schema/tenant khác.
-6. Transaction snapshot không thấy những rows mới ở transaction khác.
+1. The cursor is genuinely empty per SQL conditions.
+2. Wrong input status or differing collation/casing.
+3. The procedure returned a cursor in a different position.
+4. Wrong result-set mapping.
+5. The query ran against a different schema/tenant.
+6. The transaction snapshot does not see uncommitted/newer rows from another transaction.
 
-Đừng vội kết luận `getResultList()` lỗi; có thể procedure đang trả đúng một cursor rỗng.
+Do not jump to blaming `getResultList()`; the procedure may legitimately be returning an empty cursor.
 
-## 24. Cách chẩn đoán theo từng tầng
+## 24. Layer-by-layer diagnostics
 
-### 24.1. Kiểm tra chữ ký database
+### 24.1. Check the database signature
 
-Xác định:
+Verify:
 
-- Procedure hay function?
-- Tên schema/package?
-- Thứ tự parameters?
-- Kiểu `IN/OUT/INOUT/REF_CURSOR`?
+- Procedure or function?
+- Schema/package name?
+- Parameter order?
+- `IN/OUT/INOUT/REF_CURSOR` types?
 - Result-set column names/types?
-- Có quyền execute?
+- `EXECUTE` privilege granted?
 
-Nếu DB có nhiều phiên bản schema, cần xác nhận application thực sự kết nối đúng database/schema.
+If the DB hosts multiple schema versions, confirm the application is actually connecting to the expected database/schema.
 
-### 24.2. Kiểm tra JDBC driver
+### 24.2. Check the JDBC driver
 
-Trước khi đổ lỗi cho JPA provider, thử một lời gọi `CallableStatement` tối thiểu trên môi trường kiểm thử phù hợp. Nếu JDBC cũng không lấy được REF_CURSOR, vấn đề có thể nằm ở driver, driver configuration, transaction hoặc DB signature.
+Before blaming the JPA provider, try a minimal `CallableStatement` call in a suitable test environment. If JDBC cannot fetch `REF_CURSOR` either, the issue may lie in the driver, driver configuration, transaction, or DB signature.
 
-### 24.3. Kiểm tra JPA provider
+### 24.3. Check the JPA provider
 
-Nếu JDBC chạy nhưng `StoredProcedureQuery` lỗi:
+If JDBC works but `StoredProcedureQuery` fails:
 
-- Xác minh provider có hỗ trợ REF_CURSOR trên database/dialect đó không.
-- Thử positional registration thay cho named registration khi phù hợp.
-- Kiểm tra `void.class` và `ParameterMode.REF_CURSOR`.
-- Kiểm tra entity/result-set mapping.
-- Kiểm tra cách provider expose multiple results.
+- Verify the provider supports `REF_CURSOR` on that database/dialect.
+- Try positional registration instead of named registration when appropriate.
+- Check `void.class` and `ParameterMode.REF_CURSOR`.
+- Check entity/result-set mappings.
+- Check how the provider exposes multiple results.
 
-### 24.4. Quan sát SQL/driver calls
+### 24.4. Observe SQL/driver calls
 
-JPA logging có thể hiển thị tên procedure/call syntax nhưng không nhất thiết hiển thị toàn bộ SQL chạy **bên trong** procedure. Để phân tích hiệu năng, dùng database-side tracing/monitoring và execution plan phù hợp.
+JPA logging may show the procedure name/call syntax, though not necessarily all SQL running **inside** the procedure. To analyze performance, use database-side tracing/monitoring and execution plans.
 
-Không nên dựa vào số lượng SQL statements do ORM log để kết luận procedure chỉ thực thi một SELECT; procedure có thể chứa nhiều câu SQL và logic nhánh.
+Do not count SQL statements logged by the ORM and conclude the procedure ran only one `SELECT`; the procedure may contain many SQL statements and branches.
 
-## 25. Kiểm thử tích hợp cho REF_CURSOR
+## 25. Integration testing for `REF_CURSOR`
 
-REF_CURSOR là một trường hợp **cần integration test với database/driver/provider thật** hơn nhiều so với một JPQL query đơn giản. Mock `StoredProcedureQuery` không kiểm chứng được khả năng hỗ trợ cursor của driver.
+`REF_CURSOR` is a case that **requires integration tests with the real database/driver/provider** far more than a simple JPQL query. Mocking `StoredProcedureQuery` cannot verify cursor support in the driver.
 
-### 25.1. Ma trận kiểm thử
+### 25.1. Test matrix
 
-| Test case | Dữ liệu | Kết quả mong đợi |
+| Test case | Data | Expected outcome |
 |---|---|---|
-| Có 2 orders phù hợp | 2 `PAID` rows | List có 2 entities/DTO |
-| Không có row | Status không tồn tại | List rỗng |
-| Status null | Null input | Hành vi theo contract, không vô tình trả tất cả |
-| Có nhiều rows | 10.000 rows | Không vượt giới hạn memory/time đã thiết kế |
-| Cursor mapping thiếu cột | Procedure SELECT không đủ cột | Lỗi được báo rõ trong môi trường thử |
-| Nhiều REF_CURSOR | Hai kết quả | Đúng thứ tự/mapping |
-| Scalar OUT + REF_CURSOR | Count + list | Đọc đúng các outputs sau results |
-| PostgreSQL thiếu transaction | Auto-commit bật | Phát hiện và điều chỉnh transaction model |
-| Rollback | Procedure có DML | Database rollback đúng |
-| Multi-tenant | Dữ liệu nhiều tenant | Không trả dữ liệu tenant khác |
-| Provider/JDBC upgrade | Phiên bản mới | Hợp đồng procedure vẫn hoạt động |
+| 2 matching orders | 2 `PAID` rows | List of 2 entities/DTOs |
+| No rows | Non-existent status | Empty list |
+| Null status | Null input | Behavior per contract, never accidentally returning all rows |
+| Many rows | 10,000 rows | Within designed memory/time limits |
+| Cursor mapping missing column | Procedure SELECT omits columns | Error reported clearly in test environment |
+| Multiple `REF_CURSOR`s | Two results | Exact order/mapping |
+| Scalar OUT + `REF_CURSOR` | Count + list | Outputs read properly after results |
+| PostgreSQL missing transaction | Auto-commit enabled | Detects failure and validates transaction model |
+| Rollback | Procedure with DML | Database rolls back properly |
+| Multi-tenant | Data across tenants | Never leaks another tenant's data |
+| Provider/JDBC upgrade | New version | Procedure contract continues working |
 
-### 25.2. Test tổng quát với JUnit
+### 25.2. General JUnit test sketch
 
 ```java
 @Test
 void returnsPaidOrdersFromCursor() {
-    // Chuẩn bị fixture trong database kiểm thử:
+    // Prepare fixtures in the test database:
     // SO-101 PAID, SO-102 PENDING, SO-103 PAID.
 
     List<PurchaseOrder> rows =
@@ -1500,98 +1500,98 @@ void returnsPaidOrdersFromCursor() {
 }
 ```
 
-Ví dụ là skeleton: phải khởi tạo repository/JPA, transaction và fixtures phù hợp với môi trường test. Không có nghĩa test trên H2 hoặc database in-memory thay thế hoàn toàn test với Oracle/PG cho tính năng REF_CURSOR đặc thù.
+This is a skeleton: initialize repository/JPA, transactions, and fixtures appropriate to the test environment. Tests on H2 or an in-memory database do not replace tests against Oracle/PG for specialized `REF_CURSOR` features.
 
-### 25.3. Kiểm tra khi nâng cấp provider
+### 25.3. Verification during provider upgrades
 
-Đặc biệt với các tính năng stored procedures:
+Especially with stored procedure features:
 
-- Pin versions tương thích của ORM provider, JDBC driver và database.
-- Kiểm thử lại khi nâng major version.
-- Không chỉ kiểm tra “method không ném exception”; hãy xác thực **số rows, loại row, alias, thứ tự và transaction behavior**.
-- Nếu dùng nhiều cursor, kiểm tra đúng mapping của từng cursor chứ không chỉ count tổng.
+- Pin compatible versions of ORM provider, JDBC driver, and database.
+- Re-test when upgrading major versions.
+- Do not only check "method threw no exception"; assert **row counts, row types, aliases, order, and transaction behavior**.
+- When using multiple cursors, verify each cursor's mapping rather than only total counts.
 
-## 26. So sánh JPA, JDBC và JPQL cho bài toán trả danh sách
+## 26. Comparing JPA, JDBC, and JPQL for list-returning queries
 
-| Yêu cầu | JPQL/Criteria | JPA StoredProcedureQuery + REF_CURSOR | JDBC CallableStatement |
+| Requirement | JPQL/Criteria | JPA `StoredProcedureQuery` + `REF_CURSOR` | JDBC `CallableStatement` |
 |---|---|---|---|
-| Query đơn giản trên entity | Thường là lựa chọn tự nhiên | Có thể quá phức tạp | Có thể quá thấp tầng |
-| Tích hợp procedure có sẵn | Không thay được mọi logic procedure | Rất phù hợp khi provider hỗ trợ | Phù hợp |
-| Ánh xạ managed entity | Tự nhiên | Có thể ánh xạ | Phải tự map hoặc kết hợp cơ chế khác |
-| DTO projection | Có | Có thể qua `SqlResultSetMapping` | Tự map ResultSet |
-| REF_CURSOR đặc thù DB | Không trực tiếp | Qua `ParameterMode.REF_CURSOR` khi hỗ trợ | Qua driver-specific registration |
-| Kiểm soát cursor/fetch | Do provider quản lý | Giới hạn ở API JPA | Chủ động hơn nhưng vẫn phụ thuộc driver |
-| Portability | Tương đối cao | Thấp hơn, phụ thuộc DB/procedure/provider | Thấp hơn ở procedure call details |
-| Quản lý tài nguyên | Provider/JPA | Provider/JPA | Application/framework phải đóng resources |
-| Nhiều cursor phức tạp | Không trực tiếp | Có API multiple results, cần test | Có thể kiểm soát từng ResultSet |
-| Database-specific features | Hạn chế theo JPQL | Có thể gọi SP đặc thù | Truy cập trực tiếp hơn |
+| Simple entity query | Usually the natural choice | Possibly over-engineered | Possibly too low-level |
+| Integrating existing procedure | Cannot replace all procedural logic | Great fit when provider supports it | Good fit |
+| Managed entity mapping | Natural | Can map | Must map manually or combine with other mechanisms |
+| DTO projection | Yes | Possible via `SqlResultSetMapping` | Manually map `ResultSet` |
+| DB-specific `REF_CURSOR` | Not directly | Via `ParameterMode.REF_CURSOR` when supported | Via driver-specific registration |
+| Cursor/fetch control | Managed by provider | Limited to JPA API | More direct control, still driver-dependent |
+| Portability | Relatively high | Lower; depends on DB/procedure/provider | Lower in procedure call details |
+| Resource management | Provider/JPA | Provider/JPA | Application/framework must close resources |
+| Complex multiple cursors | Not directly | Multiple-result API available; needs testing | Can control each `ResultSet` directly |
+| Database-specific features | Limited by JPQL | Can invoke specialized SPs | More direct access |
 
-**Không có lựa chọn thắng trong mọi trường hợp.** Khi database procedure là một hợp đồng bắt buộc và provider hỗ trợ tốt, `StoredProcedureQuery` giúp code JPA gọn hơn. Khi cursor API rất đặc thù hoặc cần đọc từng `ResultSet` bằng tay, JDBC có thể ít gây bất ngờ hơn.
+**No single option wins every scenario.** When a database procedure is a mandatory contract and the provider supports it well, `StoredProcedureQuery` keeps JPA code concise. When cursor APIs are highly specialized or each `ResultSet` must be read manually, JDBC can bring fewer surprises.
 
-## 27. Những hiểu lầm phổ biến
+## 27. Common misconceptions
 
-### 27.1. “Procedure trả result set thì phải đăng ký REF_CURSOR”
+### 27.1. "If a procedure returns a result set, you must register `REF_CURSOR`"
 
-Không. Một số database trả result set trực tiếp từ procedure mà không dùng OUT cursor parameter. Phải đọc đúng **chữ ký/cơ chế** của DB.
+False. Some databases return result sets directly from a procedure without an OUT cursor parameter. Read the exact DB **signature/mechanism**.
 
-### 27.2. “REF_CURSOR là loại `List<PurchaseOrder>` của Java”
+### 27.2. "`REF_CURSOR` is a Java `List<PurchaseOrder>`"
 
-Không. REF_CURSOR là tham chiếu tới kết quả ở database; JPA có thể chuyển nó thành List, nhưng đó là bước xử lý riêng.
+False. `REF_CURSOR` is a reference to a database result; JPA may convert it into a `List`, which is a separate processing step.
 
-### 27.3. “`void.class` nghĩa là procedure không trả dữ liệu”
+### 27.3. "`void.class` means the procedure returns no data"
 
-Không. Ở `ParameterMode.REF_CURSOR`, `void.class` là cách khai báo kiểu cho cursor parameter; danh sách rows được lấy qua result APIs/mapping.
+False. With `ParameterMode.REF_CURSOR`, `void.class` is how the cursor parameter's Java type is declared in the JPA API; row data types are controlled separately via result mappings.
 
-### 27.4. “Chạy được trên Oracle sẽ chạy nguyên mã trên PostgreSQL”
+### 27.4. "If it runs on Oracle, the exact code runs on PostgreSQL"
 
-Không. Oracle `SYS_REFCURSOR` và PostgreSQL `refcursor` khác ở cú pháp và cách driver/provider gọi function/procedure, transaction lifetime và output handling.
+False. Oracle `SYS_REFCURSOR` and PostgreSQL `refcursor` differ in syntax, how drivers/providers call functions vs procedures, transaction lifetime, and output handling.
 
-### 27.5. “`execute()` trả false nghĩa là procedure lỗi”
+### 27.5. "`execute()` returning false means the procedure failed"
 
-Không. Boolean biểu diễn loại kết quả đầu tiên theo API, không phải thành công/thất bại nghiệp vụ.
+False. The boolean expresses the first result kind per the API, not business success/failure.
 
-### 27.6. “`getResultList()` luôn streaming”
+### 27.6. "`getResultList()` always streams"
 
-Không. List có thể materialize toàn bộ kết quả và managed entity graph; với nhiều rows cần giới hạn/pagination và kiểm tra memory.
+False. `List` can materialize all results and a managed entity graph; for large row counts, paginate/limit and monitor memory.
 
-### 27.7. “Có cursor thì dữ liệu luôn nhất quán ở mọi isolation level”
+### 27.7. "Using a cursor guarantees consistent data at all isolation levels"
 
-Không. Visibility/snapshot phụ thuộc database, transaction và cursor semantics.
+False. Visibility/snapshots depend on the database, transaction, and cursor semantics.
 
-### 27.8. “JPA filters vẫn tự áp vào SQL bên trong procedure”
+### 27.8. "JPA filters still apply automatically to SQL inside a procedure"
 
-Không thể giả định. SQL trong procedure phải tự thực hiện predicate về tenant, soft delete hoặc security theo contract.
+Never assume that. SQL inside the procedure must enforce tenant, soft-delete, or security predicates per contract.
 
-### 27.9. “Procedure chỉ đọc thì không cần quan tâm transaction”
+### 27.9. "Read-only procedures don't need to care about transactions"
 
-Sai với những DB/cursor lifetimes yêu cầu transaction, đặc biệt PostgreSQL refcursor thông thường. Ngoài ra, transaction còn ảnh hưởng snapshot, connection và cleanup.
+False for DBs/cursor lifetimes that require an active transaction, especially standard PostgreSQL `refcursor`. Transactions also affect snapshots, connections, and cleanup.
 
-### 27.10. “JPA đã map entity thì entity luôn có dữ liệu tươi từ cursor”
+### 27.10. "Once JPA maps entities, they always have fresh data from the cursor"
 
-Không. Persistence context identity map và state trước đó có thể ảnh hưởng Java object trả về; DML trong procedure còn có thể bypass dirty checking.
+False. The persistence context identity map and earlier state can affect returned Java objects; DML inside procedures can also bypass dirty checking.
 
-## 28. Quy trình thiết kế một integration REF_CURSOR
+## 28. Workflow for designing a `REF_CURSOR` integration
 
-Trước khi viết code, nên lần lượt quyết định:
+Before writing code, decide step by step:
 
-1. **Vì sao cần procedure?** Logic nghiệp vụ/đối soát, quyền truy cập hay hợp đồng legacy?
-2. **Database thực sự trả gì?** OUT SYS_REFCURSOR, function RETURNS refcursor hay result set thông thường?
-3. **Driver hỗ trợ bằng API nào?** `Types.REF_CURSOR`, `Types.OTHER` hay type riêng?
-4. **JPA provider có hỗ trợ đúng tổ hợp DB/driver/version không?**
-5. **Tham số nào là IN, OUT, INOUT, REF_CURSOR?** Theo tên hay vị trí?
-6. **Cursor SELECT trả những column aliases/types nào?**
-7. **Kết quả nên map entity hay DTO?** Có cần managed state và dirty checking không?
-8. **Procedure trả một hay nhiều cursors?** Result order/mapping cần gì?
-9. **Ai giữ transaction và connection?** Cursor cần được đọc ở đâu?
-10. **Tối đa bao nhiêu rows?** Có limit/keyset pagination không?
-11. **Bảo mật thế nào?** Database grants, tenant, SQL dynamic, data masking?
-12. **Kiểm thử với database thật ở đâu?** Có test cho no data, multi-cursor, rollback, upgrades không?
+1. **Why is a procedure needed?** Business/reconciliation logic, access privileges, or legacy contract?
+2. **What does the database actually return?** OUT `SYS_REFCURSOR`, function `RETURNS refcursor`, or regular result set?
+3. **Which API does the driver support?** `Types.REF_CURSOR`, `Types.OTHER`, or a custom type?
+4. **Does the JPA provider support that exact DB/driver/version combination?**
+5. **Which parameters are `IN`, `OUT`, `INOUT`, `REF_CURSOR`?** Named or positional?
+6. **Which column aliases/types does the cursor SELECT return?**
+7. **Should results map to entities or DTOs?** Are managed state and dirty checking needed?
+8. **Does the procedure return one or multiple cursors?** What result order/mapping is needed?
+9. **Who holds the transaction and connection?** Where must the cursor be read?
+10. **What is the maximum row count?** Are limits/keyset pagination needed?
+11. **How is security handled?** Database grants, tenant scope, dynamic SQL, data masking?
+12. **Where are integration tests against a real database?** Are there tests for empty results, multi-cursor, rollback, and upgrades?
 
-Đây là luồng ra quyết định dựa trên hợp đồng hệ thống, không phải chỉ một checklist về cú pháp Java.
+This is a decision flow anchored in system contracts, not just a Java syntax checklist.
 
-## 29. Bài tập 1 — Gọi Oracle SYS_REFCURSOR
+## 29. Exercise 1 — Calling Oracle `SYS_REFCURSOR`
 
-Cho procedure:
+Given the procedure:
 
 ```sql
 PROCEDURE find_paid_orders(
@@ -1600,15 +1600,15 @@ PROCEDURE find_paid_orders(
 );
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết `StoredProcedureQuery` đăng ký `p_customer_id` kiểu `Long.class`/`IN`.
-2. Đăng ký `p_rows` kiểu `void.class`/`REF_CURSOR`.
-3. Ánh xạ cursor thành `PurchaseOrder` hoặc DTO.
-4. Trả danh sách rỗng khi không có row, không nuốt lỗi driver/provider.
-5. Giải thích vì sao không nên mặc định dùng `getOutputParameterValue("p_rows")` ép sang `ResultSet` trong API JPA.
+1. Write a `StoredProcedureQuery` registering `p_customer_id` as `Long.class`/`IN`.
+2. Register `p_rows` as `void.class`/`REF_CURSOR`.
+3. Map the cursor to `PurchaseOrder` or a DTO.
+4. Return an empty list when no rows exist without swallowing driver/provider errors.
+5. Explain why you should not default to casting `getOutputParameterValue("p_rows")` to `ResultSet` in the JPA API.
 
-**Gợi ý:**
+**Hint:**
 
 ```java
 StoredProcedureQuery sp =
@@ -1624,9 +1624,9 @@ sp.setParameter("p_customer_id", 123L);
 List<?> orders = sp.getResultList();
 ```
 
-## 30. Bài tập 2 — Hai REF_CURSOR và một OUT scalar
+## 30. Exercise 2 — Two `REF_CURSOR`s and one scalar OUT
 
-Thủ tục:
+Procedure:
 
 ```sql
 PROCEDURE get_order_dashboard(
@@ -1636,19 +1636,19 @@ PROCEDURE get_order_dashboard(
 );
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-- Đăng ký hai `REF_CURSOR` và một `OUT` scalar.
-- Mô tả thứ tự tiêu thụ result sets.
-- Chỉ đọc output scalar theo trình tự an toàn của JPA.
-- Quy định mapping của từng cursor.
-- Xử lý nếu số result sets trả về không đúng hợp đồng.
+- Register two `REF_CURSOR`s and one scalar `OUT`.
+- Describe the order of consuming result sets.
+- Read the scalar output only following the safe JPA sequence.
+- Specify the mapping of each cursor.
+- Handle the case where the number of returned result sets violates the contract.
 
-**Câu hỏi:** Vì sao `p_total` không phải tham số `REF_CURSOR`? Vì sao không thể hiểu `execute() == false` là procedure thất bại?
+**Questions:** Why is `p_total` not a `REF_CURSOR` parameter? Why cannot `execute() == false` be interpreted as procedure failure?
 
-## 31. Bài tập 3 — DTO mapping
+## 31. Exercise 3 — DTO mapping
 
-Cho procedure trả các cột:
+Given a procedure returning columns:
 
 ```text
 ORDER_ID NUMBER(19)
@@ -1656,42 +1656,42 @@ ORDER_CODE VARCHAR2(80)
 TOTAL_AMOUNT NUMBER(15,2)
 ```
 
-**Yêu cầu:** tạo record `OrderTotal(Long id, String code, BigDecimal amount)`; định nghĩa `@SqlResultSetMapping` với `@ConstructorResult` và ba `@ColumnResult` đúng thứ tự/kiểu; gọi bằng `createStoredProcedureQuery(procedureName, mappingName)`.
+**Requirements:** create record `OrderTotal(Long id, String code, BigDecimal amount)`; define `@SqlResultSetMapping` with `@ConstructorResult` and three `@ColumnResult`s in exact order/types; invoke via `createStoredProcedureQuery(procedureName, mappingName)`.
 
-**Gợi ý:** không ánh xạ một result shape thiếu nhiều cột thành managed `PurchaseOrder` chỉ để tránh tạo DTO.
+**Hint:** do not map a result shape missing many columns to a managed `PurchaseOrder` just to avoid creating a DTO.
 
-## 32. Bài tập 4 — PostgreSQL transaction lifetime
+## 32. Exercise 4 — PostgreSQL transaction lifetime
 
-Một PostgreSQL function trả `refcursor`; Java code:
+A PostgreSQL function returns `refcursor`; Java code:
 
 ```java
 Connection con = dataSource.getConnection();
-// con đang autoCommit=true
+// con currently has autoCommit=true
 CallableStatement call = con.prepareCall(
     "{ ? = call list_orders_cursor(?) }");
 ```
 
-**Yêu cầu:** giải thích vì sao cursor có thể biến mất khi transaction kết thúc; thiết kế lại logic để mở transaction, gọi function, đọc rows và đóng cursor trước khi commit. So sánh với việc dùng PgJDBC `Types.OTHER` cho function return `refcursor` và việc dùng Oracle JDBC `Types.REF_CURSOR`.
+**Requirements:** explain why the cursor can disappear when the transaction ends; redesign the logic to open a transaction, call the function, read rows, and close the cursor before committing. Compare using PgJDBC `Types.OTHER` for a function returning `refcursor` with Oracle JDBC `Types.REF_CURSOR`.
 
-**Điểm rút ra:** REF_CURSOR là một hợp đồng của driver/database, không phải một loại dữ liệu Java portable hoàn toàn giống nhau.
+**Takeaway:** `REF_CURSOR` is a driver/database contract, not a completely uniform portable Java data type.
 
-## 33. Bài tập 5 — Tối ưu tập kết quả lớn
+## 33. Exercise 5 — Optimizing large result sets
 
-Procedure `list_all_order_lines` trả 3 triệu rows; service gọi:
+Procedure `list_all_order_lines` returns 3 million rows; a service calls:
 
 ```java
 List<?> all = sp.getResultList();
 ```
 
-**Yêu cầu:**
+**Requirements:**
 
-- Giải thích rủi ro heap, first-level persistence context và transaction dài.
-- Đề xuất thêm `p_limit`, `p_after_id` vào chữ ký.
-- Viết SQL theo `WHERE id > :lastId ORDER BY id` cho keyset paging.
-- Phân biệt keyset paging với database REF_CURSOR.
-- Trình bày vì sao `setFetchSize(100)` không tự bảo đảm driver xử lý streaming.
+- Explain risks to the heap, first-level persistence context, and long-running transactions.
+- Propose adding `p_limit`, `p_after_id` to the signature.
+- Write SQL using `WHERE id > :lastId ORDER BY id` for keyset paging.
+- Distinguish keyset paging from a database `REF_CURSOR`.
+- Explain why `setFetchSize(100)` does not guarantee streaming in the driver.
 
-## 34. Bài tập 6 — Bảo mật tenant
+## 34. Exercise 6 — Tenant security
 
 Procedure:
 
@@ -1702,167 +1702,167 @@ PROCEDURE list_orders_by_status(
 );
 ```
 
-Trong hệ thống multi-tenant, mỗi user chỉ được nhìn thấy orders thuộc tenant của mình.
+In a multi-tenant system, each user may only view orders belonging to their tenant.
 
-**Yêu cầu:** thiết kế lại chữ ký hoặc database security context để áp dụng tenant restriction; giải thích vì sao Hibernate/JPA tenant filter không tự bảo vệ SQL chạy bên trong procedure; chỉ rõ nguồn tenant identity phải được kiểm tra từ authentication context.
+**Requirements:** redesign the signature or database security context to enforce tenant restrictions; explain why Hibernate/JPA tenant filters do not automatically protect SQL running inside a procedure; specify that tenant identity must come from the authenticated context.
 
-## 35. Bài tập 7 — So sánh JDBC và JPA
+## 35. Exercise 7 — Comparing JDBC and JPA
 
-Thực hiện cùng một Oracle procedure theo hai cách:
+Implement the same Oracle procedure in two ways:
 
 1. `StoredProcedureQuery` + `ParameterMode.REF_CURSOR` + `getResultList()`.
 2. JDBC `CallableStatement` + `registerOutParameter` + `ResultSet`.
 
-**So sánh:** khả năng mapping entity, thời gian tồn tại cursor, tài nguyên cần đóng, error handling, transaction integration, khả năng portability và trường hợp code nào dễ bảo trì hơn.
+**Compare:** entity mapping capability, cursor lifetime, resources to close, error handling, transaction integration, portability, and when each version is easier to maintain.
 
-## 36. Bài tập 8 — Kiểm thử không có kết quả và lỗi
+## 36. Exercise 8 — Testing empty results and errors
 
-Thiết kế ít nhất bốn test:
+Design at least four tests:
 
-- `PAID` có 2 rows.
-- `CANCELLED` có 0 rows.
-- Procedure name sai.
-- Procedure đúng nhưng mapping result thiếu column ID.
+- `PAID` has 2 rows.
+- `CANCELLED` has 0 rows.
+- Wrong procedure name.
+- Valid procedure but result mapping lacks the ID column.
 
-**Yêu cầu:** phân biệt List rỗng hợp lệ với lỗi kỹ thuật. Không bắt mọi exception rồi trả list rỗng.
+**Requirements:** distinguish a valid empty `List` from a technical error. Never catch all exceptions and return an empty list.
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-check questions
 
-**1. REF_CURSOR là gì?**
+**1. What is `REF_CURSOR`?**
 
-Là một tham chiếu tới cursor/result set ở database, có thể được procedure/function trả cho caller theo cơ chế DB hỗ trợ.
+A reference to a database cursor/result set that can be returned by a procedure/function to the caller per DB-supported mechanisms.
 
-**2. `SYS_REFCURSOR` thuộc database nào trong ví dụ?**
+**2. Which database in the examples owns `SYS_REFCURSOR`?**
 
 Oracle PL/SQL.
 
-**3. PostgreSQL có kiểu tương ứng nào?**
+**3. What corresponding type does PostgreSQL have?**
 
-`refcursor`, nhưng cơ chế function/procedure và JDBC khác Oracle.
+`refcursor`, though its function/procedure and JDBC mechanisms differ from Oracle.
 
-**4. API JPA nào gọi stored procedure?**
+**4. Which JPA APIs call a stored procedure?**
 
-`EntityManager.createStoredProcedureQuery` hoặc `createNamedStoredProcedureQuery`.
+`EntityManager.createStoredProcedureQuery` or `createNamedStoredProcedureQuery`.
 
-**5. Mode nào dùng cho cursor parameter trong JPA?**
+**5. Which mode is used for a cursor parameter in JPA?**
 
 `ParameterMode.REF_CURSOR`.
 
-**6. Tại sao đăng ký REF_CURSOR thường dùng `void.class`?**
+**6. Why does `REF_CURSOR` registration commonly use `void.class`?**
 
-Đó là cách chỉ định Java type theo API JPA cho tham số cursor; kiểu dữ liệu của các hàng được điều khiển riêng bằng result mapping.
+It specifies the Java type in the JPA API for a cursor parameter; row data types are controlled separately via result mappings.
 
-**7. `getResultList()` trả gì khi cursor hợp lệ nhưng không có rows?**
+**7. What does `getResultList()` return when a cursor is valid but has no rows?**
 
-Một danh sách rỗng.
+An empty list.
 
-**8. `getResultList()` có đảm bảo streaming memory thấp?**
+**8. Does `getResultList()` guarantee low-memory streaming?**
 
-Không. Provider có thể materialize toàn bộ List và managed entities.
+No. The provider may materialize the entire `List` and managed entities.
 
-**9. Có phải mọi procedure trả result set đều cần OUT REF_CURSOR?**
+**9. Does every procedure returning a result set need an `OUT REF_CURSOR`?**
 
-Không. Một số database trả result sets trực tiếp.
+No. Some databases return result sets directly.
 
-**10. `execute() == false` có nghĩa stored procedure thất bại?**
+**10. Does `execute() == false` mean the stored procedure failed?**
 
-Không. Nó phản ánh loại kết quả đầu tiên, không phải mã thành công.
+No. It reflects the type of the first result, not a success code.
 
-**11. Với nhiều REF_CURSOR, thứ tự kết quả JPA dựa trên gì?**
+**11. With multiple `REF_CURSOR`s, what determines JPA result order?**
 
-Theo thứ tự đăng ký các REF_CURSOR parameters trong giao thức JPA phù hợp.
+The registration order of the `REF_CURSOR` parameters under the appropriate JPA protocol.
 
-**12. Khi nào đọc scalar OUT parameter để portable?**
+**12. When should scalar `OUT` parameters be read for portability?**
 
-Sau khi tiêu thụ các result sets và update counts cần thiết.
+After consuming required result sets and update counts.
 
-**13. JPA entity result mapping cần tối thiểu điều gì quan trọng?**
+**13. What minimum requirement matters most for JPA entity result mapping?**
 
-Primary key và các mapped columns cần thiết có alias/types phù hợp để dựng entity hợp lệ.
+The primary key and required mapped columns with matching aliases/types to construct a valid entity.
 
-**14. Nếu chỉ cần ba cột từ bảng lớn nên map entity hay DTO?**
+**14. If only three columns from a large table are needed, should you map an entity or a DTO?**
 
-DTO/projection thường phù hợp hơn khi không cần managed entity.
+A DTO/projection is usually more suitable when managed entities are unnecessary.
 
-**15. `@SqlResultSetMapping` có thể dùng để làm gì?**
+**15. What can `@SqlResultSetMapping` be used for?**
 
-Mô tả cách map result columns sang entity hoặc constructor DTO theo cấu hình.
+Describing how result columns map to entities or constructor DTOs per configuration.
 
-**16. Tại sao PostgreSQL refcursor thường yêu cầu transaction chưa kết thúc?**
+**16. Why does PostgreSQL `refcursor` usually require an unfinished transaction?**
 
-Vì cursor thông thường có vòng đời gắn với transaction; commit có thể làm cursor không còn để FETCH.
+Because cursors typically have transaction-bound lifetimes; committing can invalidate the cursor before `FETCH`.
 
-**17. PgJDBC example dùng kiểu OUT nào cho function `RETURNS refcursor`?**
+**17. Which OUT type did the PgJDBC example use for a function `RETURNS refcursor`?**
 
-`Types.OTHER` trong cách gọi driver-specific đã minh họa; cần xác minh với version thực tế.
+`Types.OTHER` in the illustrated driver-specific call; verify against the actual version.
 
-**18. Có thể trả JDBC `ResultSet` ra khỏi method sau khi đóng connection không?**
+**18. Can a JDBC `ResultSet` be returned out of a method after closing the connection?**
 
-Không nên; nó gắn với tài nguyên database/statement/connection đang được dùng.
+No; it is tied to active database/statement/connection resources.
 
-**19. Procedure có thể bỏ qua JPA tenant/soft-delete filter không?**
+**19. Can a procedure bypass JPA tenant/soft-delete filters?**
 
-Có. SQL trong procedure phải tự áp dụng security predicates hoặc database policy.
+Yes. SQL inside the procedure must enforce security predicates or database policies itself.
 
-**20. Procedure thực hiện UPDATE có tự cập nhật managed JPA entity trong context không?**
+**20. Does a procedure executing `UPDATE` automatically update managed JPA entities in the context?**
 
-Không thể giả định. Persistence context có thể stale sau database-side DML.
+Do not assume so. The persistence context can become stale after database-side DML.
 
-**21. `setFetchSize(100)` có cam kết REF_CURSOR chỉ giữ 100 rows?**
+**21. Does `setFetchSize(100)` guarantee `REF_CURSOR` holds only 100 rows?**
 
-Không. Nó là hint JDBC, phụ thuộc driver và cách cursor được triển khai.
+No. It is a JDBC hint, depending on the driver and cursor implementation.
 
-**22. Có nên gọi COMMIT trong stored procedure khi JPA service sở hữu transaction?**
+**22. Should `COMMIT` be called inside a stored procedure when a JPA service owns the transaction?**
 
-Thông thường không, trừ khi đó là hợp đồng đặc thù đã được thiết kế và hiểu rõ hậu quả.
+Usually no, unless it is an intentional specialized contract whose consequences are understood.
 
-**23. Vì sao cần integration tests trên database thật?**
+**23. Why are integration tests on a real database required?**
 
-Vì cursor modes, driver OUT registration, function/procedure calling convention và mapping support không hoàn toàn portable.
+Because cursor modes, driver OUT registration, function/procedure calling conventions, and mapping support are not fully portable.
 
-**24. Nếu JPA provider không hỗ trợ REF_CURSOR của DB, lựa chọn nào hợp lý?**
+**24. If the JPA provider does not support the DB's `REF_CURSOR`, what is a reasonable option?**
 
-JDBC `CallableStatement` hoặc điều chỉnh database interface theo khả năng driver/provider.
+JDBC `CallableStatement` or adapting the database interface to driver/provider capabilities.
 
-**25. Nếu chỉ cần SELECT đơn giản trên entity, có luôn cần REF_CURSOR?**
+**25. If only a simple `SELECT` on an entity is needed, is `REF_CURSOR` always required?**
 
-Không. JPQL/Criteria thường đơn giản và portable hơn.
+No. JPQL/Criteria are usually simpler and more portable.
 
-**26. Oracle dùng `Types.REF_CURSOR` trong JDBC example nhưng PG dùng `Types.OTHER`, vì sao?**
+**26. Why did Oracle use `Types.REF_CURSOR` in the JDBC example while PG used `Types.OTHER`?**
 
-Vì cách driver đăng ký/biểu diễn cursor khác nhau; không có bảo đảm một type code dùng giống nhau ở mọi hệ quản trị.
+Because drivers register/represent cursors differently; there is no guarantee one type code works identically across all DBMSs.
 
-**27. Tại sao `createStoredProcedureQuery("name", Entity.class)` có thể lỗi dù procedure chạy?**
+**27. Why can `createStoredProcedureQuery("name", Entity.class)` fail even when the procedure runs?**
 
-Cursor result không có đúng cột/alias/kiểu cần cho entity mapping hoặc provider không hỗ trợ đường mapping đó.
+The cursor result lacks matching columns/aliases/types for entity mapping, or the provider does not support that mapping path.
 
-**28. Khi xử lý nhiều cursors có nên gọi `getSingleResult()` cho mọi cursor?**
+**28. When processing multiple cursors, should you call `getSingleResult()` for every cursor?**
 
-Không. Mỗi cursor có cardinality 0..N riêng; `getResultList()` thường phù hợp.
+No. Each cursor has `0..N` cardinality; `getResultList()` is generally appropriate.
 
-**29. Một lệnh gọi procedure ở DB có thể tốn nhiều SQL statements bên trong không?**
+**29. Can one DB procedure call execute multiple SQL statements internally?**
 
-Có. ORM có thể chỉ log một call nhưng procedure có thể thực hiện nhiều SQL operations.
+Yes. The ORM may log only one call while the procedure runs many SQL operations.
 
-**30. Câu hỏi đầu tiên cần xác nhận trước khi dùng REF_CURSOR là gì?**
+**30. What is the first question to confirm before using `REF_CURSOR`?**
 
-Database procedure/function thực sự có trả một REF_CURSOR theo chữ ký hay chỉ trả result set theo cơ chế khác.
+Whether the database procedure/function actually returns a `REF_CURSOR` in its signature or returns a result set via another mechanism.
 
-## 38. Tổng kết
+## 38. Summary
 
-Làm việc với `REF_CURSOR` trong JPA là một bài toán phối hợp giữa **stored procedure interface của database**, **JDBC driver**, **JPA provider** và **transaction lifecycle**.
+Working with `REF_CURSOR` in JPA is a coordination problem across the **database stored procedure interface**, **JDBC driver**, **JPA provider**, and **transaction lifecycle**.
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-1. **`REF_CURSOR` là cursor reference của database**, không phải một Java List; `getResultList()` chỉ là giao diện JPA nhận các rows đã được provider xử lý.
-2. **JPA hỗ trợ `ParameterMode.REF_CURSOR` trong `StoredProcedureQuery`** khi kết hợp hệ quản trị/driver/provider cho phép. Đăng ký cursor parameter với `void.class` và khai báo entity hoặc result-set mapping riêng cho rows.
-3. **Oracle `SYS_REFCURSOR` và PostgreSQL `refcursor` khác nhau** về cách gọi, vòng đời cursor và driver conventions; không sao chép nguyên code giữa hai DB mà thiếu kiểm thử.
-4. **Một procedure trả result set chưa chắc dùng REF_CURSOR.** Đọc đúng chữ ký và cách driver expose results trước khi đăng ký tham số.
-5. **Nhiều cursors, update counts và scalar OUT values cần thứ tự xử lý rõ ràng.** `execute()` trả boolean về loại kết quả, không báo thành công/thất bại.
-6. **Entity mapping và DTO mapping có trade-off riêng.** Không map một partial row thành entity đầy đủ; dùng `@SqlResultSetMapping`/`@ConstructorResult` khi chỉ cần projection.
-7. **Transaction/cursor lifetime phải được kiểm soát.** Đặc biệt với PostgreSQL, cần đọc cursor trong transaction/connection thích hợp và đóng resources đúng lúc.
-8. **REF_CURSOR không tự bảo đảm streaming hiệu quả.** Với lượng dữ liệu lớn, giới hạn query, phân trang ở procedure và đo memory/SQL thực tế.
-9. **Stored procedure không tự áp dụng mọi JPA filter/validation**. Bảo vệ tenant, quyền truy cập và dữ liệu nhạy cảm ở những tầng phù hợp.
-10. **Integration test với database/driver/provider mục tiêu là điều kiện quan trọng** trước khi phụ thuộc vào REF_CURSOR trong production.
+1. **`REF_CURSOR` is a database cursor reference**, not a Java `List`; `getResultList()` is only the JPA interface receiving rows processed by the provider.
+2. **JPA supports `ParameterMode.REF_CURSOR` in `StoredProcedureQuery`** when the DBMS/driver/provider combination allows it. Register the cursor parameter with `void.class` and declare entity or result-set mappings separately for rows.
+3. **Oracle `SYS_REFCURSOR` and PostgreSQL `refcursor` differ** in call syntax, cursor lifetime, and driver conventions; never copy code verbatim between the two DBs without testing.
+4. **A procedure returning a result set does not necessarily use `REF_CURSOR`.** Read the exact signature and how the driver exposes results before registering parameters.
+5. **Multiple cursors, update counts, and scalar OUT values require explicit processing order.** `execute()` returns a boolean about result kind, not success/failure.
+6. **Entity mapping and DTO mapping have distinct trade-offs.** Do not map partial rows into full entities; use `@SqlResultSetMapping`/`@ConstructorResult` when only a projection is needed.
+7. **Transaction/cursor lifetime must be controlled.** Especially in PostgreSQL, read cursors inside the right transaction/connection and close resources promptly.
+8. **`REF_CURSOR` does not guarantee efficient streaming.** For large datasets, bound queries, paginate inside the procedure, and measure actual memory and SQL.
+9. **Stored procedures do not automatically apply all JPA filters/validations.** Enforce tenant boundaries, access privileges, and sensitive-data protection at the proper layers.
+10. **Integration tests against the target database/driver/provider are essential** before relying on `REF_CURSOR` in production.
 
-Khi quy định rõ *đầu vào của procedure*, *hình dạng từng cursor trả về*, *cách ánh xạ ở Java* và *ranh giới transaction*, bạn có thể sử dụng `StoredProcedureQuery` để tích hợp các stored procedures trả tập dữ liệu mà vẫn kiểm soát được correctness, hiệu năng và khả năng nâng cấp. Nếu một cơ chế cursor đặc thù không được JPA provider hỗ trợ, hãy dùng JDBC một cách có chủ đích thay vì cố ép một API portable làm điều nó không cam kết.
+By explicitly defining *procedure inputs*, *each returned cursor's shape*, *Java mapping*, and *transaction boundaries*, you can use `StoredProcedureQuery` to integrate dataset-returning stored procedures while maintaining control over correctness, performance, and upgradability. When a specialized cursor mechanism is unsupported by the JPA provider, use JDBC deliberately rather than forcing a portable API to do what it does not promise.

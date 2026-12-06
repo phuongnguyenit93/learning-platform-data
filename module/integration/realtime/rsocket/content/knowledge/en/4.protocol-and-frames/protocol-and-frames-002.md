@@ -1,41 +1,41 @@
-# Stream ID bằng 0 và quy tắc định danh luồng do hai phía khởi tạo
+# Stream ID Zero and Bidirectional Stream Identification Rules
 
-RSocket cho phép nhiều tương tác reactive chạy đồng thời trên cùng một kết nối TCP hoặc WebSocket. Để ghép từng frame vào đúng tương tác, giao thức gắn một **stream ID** vào header của frame. Stream ID bằng `0` được dành riêng cho frame cấp kết nối; các tương tác request-response, fire-and-forget, request-stream và request-channel dùng ID khác `0`.
+RSocket allows multiple reactive interactions to run concurrently over the same TCP or WebSocket connection. To route each frame to the right interaction, the protocol attaches a **stream ID** to the frame header. Stream ID `0` is reserved for connection-level frames; request-response, fire-and-forget, request-stream, and request-channel interactions use non-zero IDs.
 
-Điểm cần nhớ là cả hai endpoint đều có thể khởi tạo tương tác sau khi kết nối RSocket được thiết lập. Endpoint gửi `SETUP` giữ vai trò client của kết nối và cấp stream ID lẻ cho các stream do mình mở. Endpoint nhận `SETUP` giữ vai trò server và cấp stream ID chẵn cho các stream do mình mở. Khi một stream đã được mở, cả hai phía dùng cùng ID đó cho các frame thuộc stream, kể cả khi frame đi theo chiều ngược lại.
+The key point to remember is that both endpoints can initiate interactions after an RSocket connection is established. The endpoint that sends `SETUP` acts as the connection client and assigns odd stream IDs for streams it opens. The endpoint that receives `SETUP` acts as the server and assigns even stream IDs for streams it opens. Once a stream is opened, both sides use that same ID for frames belonging to the stream, even when frames travel in the opposite direction.
 
-## 1. Stream ID nằm ở đâu và dùng để làm gì?
+## 1. Where Does Stream ID Live and What Is It Used For?
 
-Mỗi RSocket frame có header chứa stream ID cùng thông tin về loại frame và các cờ điều khiển. Stream ID giúp bên nhận xác định frame thuộc tương tác nào trên kết nối đang dùng. Ví dụ, `REQUEST_STREAM` mở một stream mới; những frame `PAYLOAD`, `REQUEST_N`, `CANCEL` hoặc `ERROR` liên quan đến tương tác đó tiếp tục mang cùng stream ID.
+Every RSocket frame has a header containing the stream ID along with the frame type and control flags. The stream ID lets the receiver identify which interaction a frame belongs to on the active connection. For example, `REQUEST_STREAM` opens a new stream; subsequent `PAYLOAD`, `REQUEST_N`, `CANCEL`, or `ERROR` frames related to that interaction continue carrying the same stream ID.
 
-Stream ID có các đặc điểm sau:
+Stream ID has the following characteristics:
 
-- Là số nguyên dương 31-bit đối với stream cấp tương tác, nằm trong khoảng `1` đến `2^31 - 1`.
-- `0` là giá trị đặc biệt dành cho frame cấp kết nối, không đại diện cho một request hay một stream dữ liệu.
-- Được cấp bởi endpoint khởi tạo stream. Mỗi endpoint quản lý dãy ID của chính mình.
-- Có phạm vi trong một kết nối RSocket; không phải ID người dùng, ID route, ID phiên nghiệp vụ hay mã tương quan toàn hệ thống.
+- It is a 31-bit positive integer for interaction-level streams, in the range `1` to `2^31 - 1`.
+- `0` is a special value reserved for connection-level frames, not representing a request or data stream.
+- It is allocated by the endpoint that initiates the stream. Each endpoint manages its own ID sequence.
+- It is scoped to a single RSocket connection; it is not a user ID, route ID, business session ID, or system-wide correlation ID.
 
-Nhờ stream ID, một kết nối có thể ghép xen kẽ frame của nhiều tương tác. Bên nhận không cần tạo một kết nối TCP/WebSocket riêng cho từng request để biết frame nào thuộc luồng nào.
+Thanks to stream IDs, a single connection can interleave frames from many interactions. The receiver does not need to open a separate TCP/WebSocket connection for each request to tell which frame belongs to which stream.
 
-## 2. Stream ID bằng 0: frame cấp kết nối
+## 2. Stream ID 0: Connection-Level Frames
 
-Stream ID `0` biểu thị frame tác động đến toàn bộ kết nối RSocket hoặc mang thông tin điều khiển ở cấp kết nối. Nó không mở một request stream và cũng không phải ID mặc định cho request đầu tiên.
+Stream ID `0` indicates that a frame affects the entire RSocket connection or carries connection-level control information. It does not open a request stream, nor is it the default ID for the first request.
 
-Một số frame cấp kết nối thường gặp:
+Common connection-level frames:
 
-| Frame | Mục đích | Stream ID |
+| Frame | Purpose | Stream ID |
 |---|---|---:|
-| `SETUP` | Khởi tạo phiên RSocket, thương lượng phiên bản, MIME type và thông tin thiết lập ban đầu. | `0` |
-| `LEASE` | Thông báo hoặc cập nhật quyền được phép khởi tạo request theo cơ chế lease. | `0` |
-| `KEEPALIVE` | Duy trì kết nối và trao đổi thông tin vị trí khi dùng cơ chế tương ứng. | `0` |
-| `METADATA_PUSH` | Đẩy metadata ở phạm vi kết nối, không gắn với một request stream cụ thể. | `0` |
-| `RESUME` | Yêu cầu tiếp tục một phiên RSocket có hỗ trợ resumption. | `0` |
-| `RESUME_OK` | Xác nhận việc tiếp tục phiên. | `0` |
-| `ERROR` | Báo lỗi khiến toàn bộ kết nối không thể tiếp tục hoạt động bình thường. | `0` |
+| `SETUP` | Initiates an RSocket session, negotiates version, MIME types, and initial setup info. | `0` |
+| `LEASE` | Notifies or updates permission to initiate requests under the lease mechanism. | `0` |
+| `KEEPALIVE` | Keeps the connection alive and exchanges position info when using the corresponding mechanism. | `0` |
+| `METADATA_PUSH` | Pushes metadata at connection scope, not tied to a specific request stream. | `0` |
+| `RESUME` | Requests resuming an RSocket session with resumption enabled. | `0` |
+| `RESUME_OK` | Confirms session resumption. | `0` |
+| `ERROR` | Reports an error that prevents the entire RSocket connection from continuing normally. | `0` |
 
-`ERROR` là trường hợp cần chú ý: frame này có thể mang ID `0` để báo lỗi cấp kết nối, hoặc mang ID khác `0` để báo lỗi của một stream cụ thể. Vì vậy, không thể chỉ nhìn loại frame `ERROR` để kết luận phạm vi ảnh hưởng; cần đọc cả stream ID.
+`ERROR` requires special attention: this frame can carry ID `0` to report a connection-level error, or a non-zero ID to report an error on a specific stream. Therefore, you cannot look only at the `ERROR` frame type to determine the blast radius; you must also read the stream ID.
 
-Ví dụ về các frame cấp kết nối:
+Example of connection-level frames:
 
 ```text
 Client                                  Server
@@ -48,34 +48,34 @@ Client                                  Server
   |----------- METADATA_PUSH (id=0) ----->|
 ```
 
-Một frame `SETUP` không nhận stream ID `1`, vì nó thiết lập kết nối chứ không mở một tương tác nghiệp vụ. Tương tự, `KEEPALIVE` dùng ID `0` dù có thể được gửi nhiều lần trong suốt vòng đời kết nối.
+A `SETUP` frame does not receive stream ID `1`, because it sets up the connection rather than opening a business interaction. Similarly, `KEEPALIVE` uses ID `0` even though it may be sent repeatedly throughout the connection's lifetime.
 
-## 3. Quy tắc cấp ID lẻ và chẵn
+## 3. Odd and Even ID Allocation Rules
 
-Trong một kết nối RSocket thông thường, endpoint gửi `SETUP` là client và endpoint nhận `SETUP` là server. Hai phía có không gian ID riêng để có thể mở stream độc lập mà không đụng nhau:
+In a standard RSocket connection, the endpoint sending `SETUP` is the client and the endpoint receiving `SETUP` is the server. Both sides have separate ID spaces so they can open streams independently without colliding:
 
-| Endpoint khởi tạo stream | Dãy ID | Ví dụ |
+| Stream-initiating endpoint | ID sequence | Examples |
 |---|---|---|
-| Client (phía gửi `SETUP`) | Số lẻ, bắt đầu từ `1`, tăng dần mỗi lần `2` | `1`, `3`, `5`, `7`, ... |
-| Server (phía nhận `SETUP`) | Số chẵn, bắt đầu từ `2`, tăng dần mỗi lần `2` | `2`, `4`, `6`, `8`, ... |
+| Client (side sending `SETUP`) | Odd numbers, starting at `1`, incrementing by `2` | `1`, `3`, `5`, `7`, ... |
+| Server (side receiving `SETUP`) | Even numbers, starting at `2`, incrementing by `2` | `2`, `4`, `6`, `8`, ... |
 
-Ví dụ, client mở ba stream đầu tiên thì có thể cấp ID `1`, `3`, `5`. Trong lúc đó server độc lập mở hai stream và cấp ID `2`, `4`. Việc hai phía sử dụng hai dãy khác parity giúp ID không xung đột trong cùng kết nối.
+For example, if the client opens its first three streams, it can assign IDs `1`, `3`, `5`. Meanwhile, the server independently opens two streams and assigns IDs `2`, `4`. Using two sequences with opposite parity keeps IDs from conflicting on the same connection.
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. Client phải cấp ID lẻ cho stream do client khởi tạo; server phải cấp ID chẵn cho stream do server khởi tạo.
-2. Mỗi phía cấp ID tăng dần theo dãy của mình. Không quay lại ID cũ khi một stream đã hoàn tất hoặc bị hủy.
-3. ID của một stream không được tái sử dụng trong cùng kết nối, kể cả khi stream đó kết thúc sớm do lỗi hoặc cancellation.
-4. Stream ID `0` không được dùng để mở một tương tác request.
-5. Hai phía không dùng chung một bộ đếm. Client quản lý dãy lẻ, server quản lý dãy chẵn.
+1. The client must assign odd IDs for client-initiated streams; the server must assign even IDs for server-initiated streams.
+2. Each side allocates IDs in strictly increasing order from its own sequence. Do not go back to old IDs when a stream completes or is canceled.
+3. A stream's ID must not be reused within the same connection, even if that stream ended early due to an error or cancellation.
+4. Stream ID `0` must not be used to open a request interaction.
+5. The two sides do not share a single counter. The client manages the odd sequence; the server manages the even sequence.
 
-Vì stream ID là số hữu hạn và không được tái sử dụng trong một kết nối, endpoint không được quay vòng về `1` hoặc `2` khi đã dùng hết dãy ID của mình. Khi không còn ID hợp lệ để mở stream mới, kết nối không thể tiếp tục tạo thêm stream theo cách cấp ID đó.
+Because stream IDs are finite and cannot be reused within one connection, an endpoint must not wrap around to `1` or `2` once it exhausts its ID sequence. When no valid IDs remain to open new streams, the connection can no longer create additional streams using that ID allocator.
 
-## 4. Parity cho biết ai khởi tạo stream, không cho biết ai gửi frame
+## 4. Parity Identifies Who Initiated the Stream, Not Who Sends the Frame
 
-Đây là quy tắc dễ bị hiểu nhầm nhất. ID lẻ không có nghĩa mọi frame mang ID lẻ đều do client gửi. ID chẵn cũng không có nghĩa mọi frame mang ID chẵn đều do server gửi. **Parity cho biết endpoint nào đã mở stream ban đầu.** Sau khi stream được mở, cả hai phía có thể gửi frame trên cùng stream ID.
+This is the most commonly misunderstood rule. An odd ID does not mean every frame with an odd ID is sent by the client. Likewise, an even ID does not mean every frame with an even ID is sent by the server. **Parity identifies which endpoint originally opened the stream.** Once a stream is open, both sides can send frames on that same stream ID.
 
-Ví dụ client mở request-stream với ID `1`:
+Example of a client opening a request-stream with ID `1`:
 
 ```text
 Client                                  Server
@@ -85,12 +85,12 @@ Client                                  Server
   |<--------- PAYLOAD (streamId=1) -------|
   |<--------- PAYLOAD (streamId=1) -------|
   |                                       |
-  |<--------- ERROR (streamId=1) ----------|  (nếu stream gặp lỗi)
+  |<--------- ERROR (streamId=1) ----------|  (if the stream errors)
 ```
 
-Server gửi các `PAYLOAD` mang ID `1`, vì đây vẫn là stream do client khởi tạo. Server không cấp ID mới cho từng phần tử trả về. Nếu client hủy stream, frame `CANCEL` mà client gửi cũng mang ID `1`.
+The server sends `PAYLOAD` frames carrying ID `1`, because this is still the client-initiated stream. The server does not allocate a new ID for each returned element. If the client cancels the stream, the `CANCEL` frame sent by the client also carries ID `1`.
 
-Tương tự, khi server mở một request-response với ID `2`, client gửi kết quả trả về trên chính ID `2`:
+Similarly, when the server opens a request-response with ID `2`, the client sends the response back on that same ID `2`:
 
 ```text
 Client                                  Server
@@ -100,59 +100,59 @@ Client                                  Server
   |------- PAYLOAD (streamId=2) --------->|
 ```
 
-Do đó, khi đọc packet capture hoặc log frame, hãy tách hai câu hỏi: **ai khởi tạo stream?** và **endpoint nào đang gửi frame hiện tại?** Stream ID trả lời câu hỏi thứ nhất; hướng truyền trên transport trả lời câu hỏi thứ hai.
+Therefore, when reading packet captures or frame logs, separate two questions: **who initiated the stream?** and **which endpoint is currently sending this frame?** Stream ID answers the first question; transport transmission direction answers the second.
 
-## 5. Một stream giữ nguyên ID trong suốt tương tác
+## 5. A Stream Keeps Its ID Throughout the Interaction
 
-Một tương tác RSocket thường bắt đầu bằng một trong các frame `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM` hoặc `REQUEST_CHANNEL`. Frame mở đầu được gửi với ID mới do bên khởi tạo cấp. Các frame tiếp theo liên quan đến tương tác đó giữ nguyên ID.
+An RSocket interaction typically begins with one of `REQUEST_RESPONSE`, `REQUEST_FNF`, `REQUEST_STREAM`, or `REQUEST_CHANNEL`. The opening frame is sent with a new ID allocated by the initiator. Subsequent frames related to that interaction retain the same ID.
 
-| Kiểu tương tác | Frame mở đầu | Frame tiếp theo thường gặp | Quy tắc ID |
+| Interaction type | Opening frame | Common subsequent frames | ID rule |
 |---|---|---|---|
-| Request-response | `REQUEST_RESPONSE` | `PAYLOAD` hoặc `ERROR` | Dùng cùng ID từ request đến response. |
-| Fire-and-forget | `REQUEST_FNF` | Thường không có response payload; có thể có `ERROR` theo quy tắc giao thức. | ID do bên gửi request cấp. |
-| Request-stream | `REQUEST_STREAM` | `REQUEST_N`, `PAYLOAD`, `CANCEL`, `ERROR` | Tất cả frame thuộc stream giữ cùng ID. |
-| Request-channel | `REQUEST_CHANNEL` | `REQUEST_N`, `PAYLOAD`, `CANCEL`, `ERROR` | Cả dữ liệu hai chiều thuộc cùng stream ID. |
+| Request-response | `REQUEST_RESPONSE` | `PAYLOAD` or `ERROR` | Uses the same ID from request to response. |
+| Fire-and-forget | `REQUEST_FNF` | Usually no response payload; may have `ERROR` per protocol rules. | ID allocated by request sender. |
+| Request-stream | `REQUEST_STREAM` | `REQUEST_N`, `PAYLOAD`, `CANCEL`, `ERROR` | All frames belonging to the stream keep the same ID. |
+| Request-channel | `REQUEST_CHANNEL` | `REQUEST_N`, `PAYLOAD`, `CANCEL`, `ERROR` | Both data directions belong to the same stream ID. |
 
-Các frame `REQUEST_N` và `CANCEL` là frame điều khiển một stream cụ thể nên cần ID khác `0`. `PAYLOAD` cũng mang ID của stream mà nó đang truyền dữ liệu. Khi stream kết thúc, ID đó vẫn được xem là đã dùng trong kết nối và không được cấp lại cho tương tác mới.
+`REQUEST_N` and `CANCEL` are control frames for a specific stream and therefore require a non-zero ID. `PAYLOAD` also carries the ID of the stream on which it transmits data. Once the stream finishes, that ID is still considered used for that connection and cannot be reassigned to a new interaction.
 
-Với request-channel, hai phía có thể gửi dữ liệu trên cùng stream. Điều đó không tạo ra hai stream riêng: cả dữ liệu client gửi lên và dữ liệu server gửi xuống đều thuộc một tương tác channel, được nhận diện bằng một ID duy nhất.
+With request-channel, both sides can send data on the same stream. That does not create two separate streams: both client-to-server data and server-to-client data belong to one channel interaction, identified by a single ID.
 
-## 6. Hai phía có thể mở stream độc lập trên cùng kết nối
+## 6. Both Sides Can Open Streams Independently on One Connection
 
-RSocket là giao thức hai chiều. Vai trò client/server xác định cách cấp ID, nhưng không giới hạn việc chỉ client mới được gửi request. Sau khi kết nối được thiết lập, server có thể mở request mới hướng đến client nếu ứng dụng và peer hỗ trợ tương tác đó.
+RSocket is a bidirectional protocol. Client/server roles determine how IDs are allocated, but do not restrict requests to client-only initiation. Once the connection is established, the server can open new requests toward the client if the application and peer support that interaction.
 
-Ví dụ sau cho thấy hai phía mở stream đồng thời:
+The following example shows both sides opening streams concurrently:
 
 ```text
-Client (gửi SETUP)                    Server (nhận SETUP)
+Client (sends SETUP)                    Server (receives SETUP)
         |                                      |
         |---- REQUEST_STREAM (id=1) ---------->|
         |                                      |
-        |<--- REQUEST_RESPONSE (id=2) ---------|  Server tự mở stream
+        |<--- REQUEST_RESPONSE (id=2) ---------|  Server opens stream
         |                                      |
-        |<--------- PAYLOAD (id=1) ------------|  Response của stream 1
+        |<--------- PAYLOAD (id=1) ------------|  Response for stream 1
         |                                      |
-        |---- PAYLOAD (id=2) ----------------->|  Response của stream 2
+        |---- PAYLOAD (id=2) ----------------->|  Response for stream 2
         |                                      |
         |---- REQUEST_CHANNEL (id=3) --------->|
         |                                      |
-        |<--- REQUEST_STREAM (id=4) ------------|  Server mở stream khác
+        |<--- REQUEST_STREAM (id=4) ------------|  Server opens another stream
 ```
 
-Trong ví dụ:
+In this example:
 
-- `id=1` do client mở, nên là số lẻ. Server trả dữ liệu cho stream này trên ID `1`.
-- `id=2` do server mở, nên là số chẵn. Client trả kết quả cho server trên ID `2`.
-- `id=3` tiếp tục thuộc dãy client; `id=4` thuộc dãy server.
-- Các frame có thể xen kẽ nhau trên cùng kết nối. Mỗi frame vẫn được ghép vào stream tương ứng bằng ID.
+- `id=1` is opened by the client, so it is odd. The server returns data for this stream on ID `1`.
+- `id=2` is opened by the server, so it is even. The client returns results to the server on ID `2`.
+- `id=3` continues in the client's sequence; `id=4` belongs to the server's sequence.
+- Frames can be interleaved on the same connection. Each frame is still routed to its corresponding stream by ID.
 
-Điều này giúp ứng dụng xây dựng giao tiếp hai chiều mà không phải mở một kết nối mới cho mỗi lần server chủ động gửi yêu cầu tới client.
+This allows applications to build bidirectional communication without opening a new connection whenever the server proactively sends a request to the client.
 
-## 7. Ví dụ với Spring RSocket
+## 7. Example with Spring RSocket
 
-Trong Spring, ứng dụng thường làm việc với `Mono`, `Flux` và `RSocketRequester`; không cần tự tăng hoặc gán stream ID trong code nghiệp vụ. RSocket runtime quản lý việc cấp ID, ghép frame và xử lý các frame phản hồi.
+In Spring, applications normally work with `Mono`, `Flux`, and `RSocketRequester`; you do not manually increment or assign stream IDs in business code. The RSocket runtime manages ID allocation, frame assembly, and response frame handling.
 
-Ví dụ client tạo request-response:
+Example of a client creating a request-response:
 
 ```java
 Mono<Quote> quote = requester
@@ -163,9 +163,9 @@ Mono<Quote> quote = requester
 return quote;
 ```
 
-Khi publisher được subscribe, RSocket runtime mở một stream mới và cấp một ID lẻ vì client là phía khởi tạo tương tác. Giá trị cụ thể như `1` hay `3` phụ thuộc những stream client đã mở trước đó trên cùng kết nối. Phản hồi từ server thuộc cùng ID này.
+When the publisher is subscribed to, the RSocket runtime opens a new stream and assigns an odd ID because the client is the initiating side. The exact value, such as `1` or `3`, depends on streams the client previously opened on the same connection. The response from the server belongs to that same ID.
 
-Ví dụ client tạo request-stream:
+Example of a client creating a request-stream:
 
 ```java
 Flux<Quote> quotes = requester
@@ -176,9 +176,9 @@ Flux<Quote> quotes = requester
 return quotes.take(20);
 ```
 
-`take(20)` giới hạn số phần tử mà ứng dụng quan tâm. Khi upstream bị hủy, runtime gửi frame điều khiển `CANCEL` trên stream ID của request-stream đó. `CANCEL` không mở stream mới và không dùng ID `0`.
+`take(20)` limits the number of elements the application cares about. When upstream is canceled, the runtime sends a `CANCEL` control frame on that request-stream's stream ID. `CANCEL` does not open a new stream and does not use ID `0`.
 
-Ở phía server, handler nhận request và trả publisher:
+On the server side, a handler receives the request and returns a publisher:
 
 ```java
 @MessageMapping("quotes.stream")
@@ -187,51 +187,51 @@ public Flux<Quote> stream(QuoteRequest request) {
 }
 ```
 
-Framework gắn publisher phản hồi vào stream ID của request đến. Vì vậy, server trả `PAYLOAD` trên ID do client đã cấp, không lấy một ID chẵn mới cho phần response. Nếu server muốn khởi tạo một tương tác độc lập hướng đến client, đó mới là lúc server cấp ID chẵn của mình.
+The framework binds the response publisher to the incoming request's stream ID. Thus, the server returns `PAYLOAD` frames on the ID allocated by the client, rather than taking a new even ID for the response. Only if the server wants to initiate an independent interaction toward the client does it allocate from its own even ID sequence.
 
-## 8. Phân biệt lỗi cấp kết nối và lỗi cấp stream
+## 8. Distinguishing Connection-Level and Stream-Level Errors
 
-Stream ID giúp xác định phạm vi của frame `ERROR`:
+Stream ID identifies the scope of an `ERROR` frame:
 
-| Dạng lỗi | Stream ID | Phạm vi ảnh hưởng |
+| Error kind | Stream ID | Scope of impact |
 |---|---:|---|
-| Connection error | `0` | Kết nối RSocket bị lỗi; nhiều hoặc toàn bộ stream trên kết nối có thể bị ảnh hưởng. |
-| Stream error | ID khác `0` | Tương tác mang ID đó kết thúc do lỗi; các stream độc lập khác có thể tiếp tục. |
+| Connection error | `0` | The RSocket connection failed; many or all streams on the connection may be affected. |
+| Stream error | Non-zero ID | The interaction with that ID terminates with an error; other independent streams can continue. |
 
-Khi xử lý lỗi, không nên mặc định mọi `ERROR` đều đóng kết nối. Nếu `ERROR` mang ID của một stream, ứng dụng cần xử lý lỗi trong phạm vi tương tác đó. Nếu ID bằng `0`, cần xem đây là tín hiệu ở phạm vi kết nối và xử lý vòng đời connection tương ứng.
+When handling errors, do not assume every `ERROR` closes the connection. If `ERROR` carries a stream's ID, the application should handle the error within that interaction's scope. If the ID is `0`, treat it as a connection-scoped signal and handle the connection lifecycle accordingly.
 
-Ví dụ:
+Example:
 
 ```text
-ERROR (streamId=0)  -> lỗi cấp kết nối
-ERROR (streamId=5)  -> lỗi của stream do client mở với ID 5
-ERROR (streamId=4)  -> lỗi của stream do server mở với ID 4
+ERROR (streamId=0)  -> connection-level error
+ERROR (streamId=5)  -> error on client-initiated stream with ID 5
+ERROR (streamId=4)  -> error on server-initiated stream with ID 4
 ```
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 |---|---|---|
-| Xem `streamId=0` là stream đầu tiên. | `0` được dành riêng cho frame cấp kết nối. | Stream tương tác đầu tiên thường có ID `1` từ client hoặc `2` từ server. |
-| Nghĩ mọi frame có ID lẻ đều do client gửi. | Server có thể gửi `PAYLOAD`, `ERROR` hoặc frame điều khiển trên stream lẻ do client mở. | Parity nhận diện bên khởi tạo stream, không nhận diện bên gửi frame hiện tại. |
-| Nghĩ server chỉ được phản hồi, không được mở request. | RSocket hỗ trợ hai phía khởi tạo tương tác. | Server dùng dãy ID chẵn khi tự mở stream. |
-| Cấp ID mới cho response của request-response. | Response là một phần của stream đã được mở. | Response dùng lại stream ID của request. |
-| Tái sử dụng ID sau khi stream hoàn tất. | ID phải duy nhất trong phạm vi kết nối và không được tái sử dụng. | Tiếp tục cấp ID mới theo dãy tăng dần của endpoint. |
-| Dùng ID `0` cho `REQUEST_N`, `CANCEL` hoặc `PAYLOAD`. | Đây là các frame thuộc một stream cụ thể. | Dùng ID khác `0` của stream tương ứng. |
-| Xem ID là mã request toàn cục. | ID chỉ có ý nghĩa trong một kết nối RSocket. | Nếu cần correlation xuyên nhiều kết nối hoặc lưu vết nghiệp vụ, dùng correlation ID ở tầng ứng dụng. |
+| Treating `streamId=0` as the first stream. | `0` is reserved for connection-level frames. | The first interaction stream typically has ID `1` from the client or `2` from the server. |
+| Thinking all frames with odd IDs are sent by the client. | The server can send `PAYLOAD`, `ERROR`, or control frames on an odd stream opened by the client. | Parity identifies the stream initiator, not the sender of the current frame. |
+| Thinking the server can only respond and cannot open requests. | RSocket supports bidirectional interaction initiation. | The server uses even IDs when initiating its own streams. |
+| Allocating a new ID for a request-response reply. | The response is part of the already-opened stream. | The response reuses the request's stream ID. |
+| Reusing an ID after a stream completes. | IDs must be unique within a connection and must not be reused. | Continue allocating new IDs along the endpoint's increasing sequence. |
+| Using ID `0` for `REQUEST_N`, `CANCEL`, or `PAYLOAD`. | These frames belong to a specific stream. | Use the non-zero ID of the corresponding stream. |
+| Treating Stream ID as a global request ID. | The ID is meaningful only within one RSocket connection. | If correlation across connections or business tracing is needed, use an application-level correlation ID. |
 
-## 10. Cách đọc log và chẩn đoán lỗi stream ID
+## 10. How to Read Logs and Diagnose Stream ID Issues
 
-Khi đọc log frame hoặc packet capture, hãy thực hiện theo trình tự:
+When reading frame logs or packet captures, follow this sequence:
 
-1. Xác định kết nối và endpoint nào đã gửi `SETUP`. Đây là cơ sở để biết phía nào dùng dãy lẻ và phía nào dùng dãy chẵn.
-2. Đọc stream ID trước khi diễn giải frame. ID `0` cho biết phạm vi kết nối; ID khác `0` cho biết frame thuộc một stream cụ thể.
-3. Nếu gặp frame mở đầu `REQUEST_*`, xác định endpoint gửi frame đó. ID phải thuộc dãy của endpoint khởi tạo.
-4. Ghép các frame tiếp theo có cùng ID, kể cả khi hướng truyền đổi chiều. Không tạo một stream mới chỉ vì frame được gửi từ endpoint còn lại.
-5. Khi gặp `ERROR`, kiểm tra ID để xác định lỗi ở phạm vi connection hay stream.
-6. Kiểm tra ID có tăng đúng dãy và có bị tái sử dụng trong cùng kết nối không.
+1. Identify the connection and which endpoint sent `SETUP`. This establishes which side uses odd IDs and which uses even IDs.
+2. Read the stream ID before interpreting the frame. ID `0` indicates connection scope; non-zero IDs indicate a frame belonging to a specific stream.
+3. When encountering an opening `REQUEST_*` frame, identify the endpoint sending it. The ID must belong to the initiator's sequence.
+4. Group subsequent frames with the same ID, even when transmission direction reverses. Do not create a new stream merely because a frame comes from the other endpoint.
+5. When encountering `ERROR`, check the ID to determine whether the error is connection-scoped or stream-scoped.
+6. Verify that IDs increase along the proper sequence and are never reused on the same connection.
 
-Ví dụ log giả lập:
+Illustrative log example:
 
 ```text
 C -> S  SETUP              stream=0
@@ -244,10 +244,10 @@ S -> C  REQUEST_STREAM     stream=4
 S -> C  KEEPALIVE          stream=0
 ```
 
-Log này hợp lệ về nguyên tắc cấp ID: client mở các stream `1` và `3`; server mở các stream `2` và `4`; `SETUP` và `KEEPALIVE` thuộc cấp kết nối nên dùng ID `0`. Hướng truyền của `PAYLOAD` trên ID `1` và `2` cho thấy response có thể đi ngược chiều với frame mở đầu mà vẫn giữ nguyên ID.
+This log follows valid ID allocation principles: the client opens streams `1` and `3`; the server opens streams `2` and `4`; `SETUP` and `KEEPALIVE` are connection-level and use ID `0`. The direction of `PAYLOAD` on IDs `1` and `2` shows that responses travel in the opposite direction of the opening frame while keeping the same ID.
 
-Nếu thấy `REQUEST_*` dùng ID `0`, ID sai parity so với endpoint khởi tạo, hoặc một ID đã được cấp lại trong cùng kết nối, hãy kiểm tra cách triển khai protocol hoặc thư viện RSocket. Nếu thấy `PAYLOAD` đi theo hướng ngược với request ban đầu, đó có thể là hành vi hoàn toàn bình thường; hãy kiểm tra stream ID trước khi kết luận có lỗi định tuyến.
+If you observe `REQUEST_*` using ID `0`, an ID with wrong parity for the initiator, or an ID reallocated within the same connection, inspect the protocol implementation or RSocket library. If you see `PAYLOAD` flowing opposite to the initial request, that can be completely normal; check the stream ID before concluding there is a routing bug.
 
-## Kết luận
+## Conclusion
 
-Stream ID `0` dành cho điều khiển và thông tin ở phạm vi kết nối. Các stream tương tác dùng ID khác `0`; client mở stream bằng dãy số lẻ, server mở stream bằng dãy số chẵn. ID được cấp bởi bên khởi tạo, tăng dần và không tái sử dụng trong cùng kết nối. Sau khi stream được mở, cả hai phía dùng chung ID đó cho mọi frame của tương tác, bất kể hướng truyền. Hiểu rõ ba quy tắc này giúp đọc frame RSocket chính xác, xây dựng giao tiếp hai chiều và chẩn đoán lỗi multiplexing trên TCP hoặc WebSocket.
+Stream ID `0` is dedicated to connection-wide control and information. Interaction streams use non-zero IDs; the client opens streams with odd numbers, and the server opens streams with even numbers. IDs are assigned by the initiator, strictly increase, and are never reused within the same connection. Once a stream is opened, both sides share that ID for all frames of the interaction regardless of direction. Understanding these three rules helps you read RSocket frames accurately, build bidirectional communication, and diagnose multiplexing issues over TCP or WebSocket.

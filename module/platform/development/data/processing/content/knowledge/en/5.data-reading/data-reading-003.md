@@ -1,103 +1,103 @@
-# Tách bước giải mã dữ liệu khỏi bước tính toán
+# Separating Data Decoding from Computation
 
-> **Chương:** Đọc dữ liệu  
+> **Chapter:** Data Reading  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Xác định ranh giới rõ ràng giữa việc đọc và diễn giải dữ liệu đầu vào với việc thực thi quy tắc xử lý, nhằm tránh lỗi dữ liệu lan sang kết quả và giúp pipeline dễ kiểm thử, thay đổi, khôi phục.
+> **Focus:** Establishing a clear boundary between reading/interpreting input data and executing processing rules, so data errors do not leak into results and pipelines remain easy to test, evolve, and recover.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đọc byte**, **giải mã ký tự (decoding)**, **phân tích cấu trúc (parsing)**, **kiểm tra hợp đồng và chuyển kiểu**, **chuẩn hóa**, **tính toán nghiệp vụ**.
-2. Thiết kế đầu vào và đầu ra của từng công đoạn, tách lỗi không thể đọc/giải mã/phân tích khỏi bản ghi hợp lệ được dùng để tính toán.
-3. Hiểu vì sao không nên gộp thao tác `split()`, `parseLong()`, `filter()`, `join()` và `reduce()` thành một chuỗi không có ranh giới xử lý lỗi.
-4. Viết ví dụ **Java 17 với Collections và Stream API** có bước giải mã nghiêm ngặt, kiểm tra dữ liệu, loại trùng và tổng hợp riêng biệt.
-5. Phân tích ảnh hưởng của việc tách công đoạn đến **batch, streaming, xử lý phân tán**, trạng thái, cửa sổ thời gian, backpressure, retry và kiểm chứng kết quả.
+1. Distinguish among **reading bytes**, **character decoding**, **structural parsing**, **contract validation and type conversion**, **normalization**, and **business computation**.
+2. Design the inputs and outputs of each stage, separating unreadable/undecodable/unparseable errors from valid records used in computation.
+3. Understand why `split()`, `parseLong()`, `filter()`, `join()`, and `reduce()` should not be chained together without error-handling boundaries.
+4. Write a **Java 17 example using Collections and the Stream API** with strict decoding, validation, deduplication, and isolated aggregation.
+5. Analyze how separating stages affects **batch, streaming, and distributed processing**, state, time windows, backpressure, retries, and result verification.
 
-## 1. Vấn đề: dữ liệu đầu vào chưa phải dữ liệu nghiệp vụ
+## 1. The Problem: Raw Input Data Is Not Yet Business Data
 
-Giả sử ứng dụng muốn tính doanh thu theo sản phẩm từ một nguồn bán hàng. Đầu vào có thể là tệp, hàng đợi hoặc phản hồi API, nhưng giá trị được nhận ở ranh giới hệ thống thường là **byte hoặc thông điệp được mã hóa**. Để có thể tính doanh thu, ta phải hiểu:
+Suppose an application wants to calculate revenue per product from a sales source. Input may come from a file, queue, or API response, yet what arrives at the system boundary is usually **raw bytes or encoded messages**. To compute revenue, we must know:
 
-- Những byte ấy dùng **UTF-8**, UTF-16 hay cách mã hóa khác?
-- Một bản ghi bắt đầu và kết thúc ở đâu? Dữ liệu dùng JSON, CSV hay định dạng nào?
-- Trường `"quantity"` là chuỗi `"2"`, số 2, chuỗi rỗng hay không tồn tại?
-- `unitPriceVnd` có đơn vị **VND nguyên**, có thể âm hoặc null không?
-- `eventId` bị gửi lại có được phép tăng doanh thu lần thứ hai không?
+- Are those bytes encoded in **UTF-8**, UTF-16, or another charset?
+- Where does one record start and end? Is the data JSON, CSV, or another format?
+- Is the `"quantity"` field the string `"2"`, the number 2, an empty string, or missing?
+- Is `unitPriceVnd` in **whole VND**, and can it be negative or null?
+- If an `eventId` is resent, should it increase revenue a second time?
 
-Chỉ khi giải quyết rõ các câu hỏi đó mới có thể áp dụng công thức:
+Only after resolving those questions cleanly can we apply the formula:
 
 \[
-\text{doanhThu}=\sum_{\text{sự kiện bán hợp lệ, duy nhất}}
-  \text{sốLượng}\times\text{đơnGiá}
+\text{revenue}=\sum_{\text{valid, unique sales events}}
+  \text{quantity}\times\text{unitPrice}
 \]
 
-Một lỗi như dùng sai bảng mã, nhầm dấu phân cách, bỏ trống số lượng hoặc hiểu sai đơn vị tiền có thể khiến phép nhân cộng **chạy được nhưng trả kết quả sai**.
+Mistakes such as using the wrong charset, misreading a delimiter, leaving quantity blank, or misinterpreting currency units can allow multiplication and addition to **run without crashing yet return wrong numbers**.
 
-**Nguyên tắc:** Đừng để công đoạn tính toán phải phỏng đoán xem dữ liệu thô có ý nghĩa gì. Hãy biến dữ liệu thô thành **bản ghi nghiệp vụ đã kiểm tra** trước, rồi cho công đoạn tính toán làm việc với kiểu và bất biến rõ ràng.
+**Principle:** Never force the computation stage to guess what raw data means. Transform raw data into **validated business records** first, and let computation operate strictly on well-defined types and invariants.
 
-## 2. Sáu ranh giới của quá trình đọc và xử lý
+## 2. Six Boundaries of Reading and Processing
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn: byte / message"] --> B["Đọc + phân ranh bản ghi"]
-    B --> C["Giải mã ký tự / định dạng"]
-    C --> D["Parse trường dữ liệu"]
-    D --> E["Kiểm tra hợp đồng + chuyển kiểu"]
-    E --> F["Chuẩn hóa bản ghi"]
-    F --> G["Lọc, dedup, join, group, aggregate"]
-    G --> H["Sink: kết quả có metadata"]
-    B -->|Lỗi đọc| X["Kênh lỗi / retry"]
-    C -->|Lỗi encoding| X
-    D -->|Sai cấu trúc| Q["Quarantine + lý do"]
-    E -->|Sai hợp đồng| Q
+    A["Source: bytes / message"] --> B["Read + record framing"]
+    B --> C["Character / format decoding"]
+    C --> D["Parse data fields"]
+    D --> E["Contract validation + type conversion"]
+    E --> F["Record normalization"]
+    F --> G["Filter, dedup, join, group, aggregate"]
+    G --> H["Sink: results with metadata"]
+    B -->|Read error| X["Error channel / retry"]
+    C -->|Encoding error| X
+    D -->|Malformed structure| Q["Quarantine + reason"]
+    E -->|Contract violation| Q
 ~~~
 
-Tên từng công đoạn có thể thay đổi theo định dạng và kiến trúc, nhưng **trách nhiệm** phải rõ:
+Stage names may vary across formats and architectures, but **responsibilities** must remain clear:
 
-| Công đoạn | Đầu vào | Nhiệm vụ | Đầu ra được cam kết |
+| Stage | Input | Responsibility | Guaranteed Output |
 | --- | --- | --- | --- |
-| **1. Đọc / framing** | Tệp, socket, message bytes | Xác định ranh giới record/message và metadata nguồn | Đơn vị byte có vị trí hoặc offset rõ ràng |
-| **2. Decode** | Byte + charset/format đã chọn | Chuyển byte thành văn bản hoặc cấu trúc nhị phân trung gian | Text/đối tượng đã decode, hoặc lỗi giải mã |
-| **3. Parse** | Text/đối tượng trung gian | Tách cột, trường, token, đối tượng theo grammar | Bản ghi thô có trường và vị trí nguồn |
-| **4. Validate + convert** | Bản ghi thô | Kiểm tra schema, trường bắt buộc, kiểu và phạm vi | Bản ghi kiểu mạnh hợp lệ, hoặc mã lỗi |
-| **5. Normalize** | Bản ghi hợp lệ | Chuẩn mã, thống nhất đơn vị/định dạng theo hợp đồng | Bản ghi nghiệp vụ nhất quán |
-| **6. Compute** | Bản ghi nghiệp vụ hợp lệ | Filter theo nghiệp vụ, dedup, join, group, aggregate | Kết quả có bất biến đối soát |
+| **1. Read / framing** | File, socket, message bytes | Identify record/message boundaries and source metadata | Byte units with clear position or offset |
+| **2. Decode** | Bytes + chosen charset/format | Convert bytes to text or intermediate binary structure | Decoded text/object, or decoding error |
+| **3. Parse** | Intermediate text/object | Split columns, fields, tokens, or objects per grammar | Raw record with fields and source position |
+| **4. Validate + convert** | Raw record | Check schema, required fields, types, and ranges | Valid strongly-typed record, or error code |
+| **5. Normalize** | Valid record | Standardize codes, units, and formats per contract | Canonical business record |
+| **6. Compute** | Valid business record | Business filter, dedup, join, group, aggregate | Output with reconciliation invariants |
 
-Một số hệ thống gộp parse, convert và validate trong cùng thư viện; điều quan trọng là **đầu ra của ranh giới xử lý không còn chứa dữ liệu chưa được xác nhận**. Việc validate và normalize cũng có thể xen kẽ: ví dụ muốn kiểm tra mã SKU hợp lệ thì có thể cần cắt khoảng trắng trước. Khi đó phải ghi rõ **giá trị nào được chuẩn hóa an toàn** và **giá trị nào bị từ chối**, không ngầm sửa dữ liệu tùy tiện.
+Some systems combine parsing, conversion, and validation within a single library; what matters is that **the output of the ingestion boundary no longer contains unverified data**. Validation and normalization can also interleave: for example, checking a valid SKU may require trimming whitespace first. In that case, document explicitly **which values are safely normalized** and **which values are rejected**, without silently altering arbitrary data.
 
-### 2.1. Phân biệt decoding, parsing và tính toán
+### 2.1. Distinguishing decoding, parsing, and computation
 
-Hãy xem dãy ký tự:
+Consider the character sequence:
 
 ~~~text
 E-01|WEB| PEN |2|5000|2026-11-01T10:00:00Z
 ~~~
 
-**Decoding:** byte UTF-8 trở thành văn bản ở trên. Ở bước này chưa thể kết luận cột thứ tư là số lượng.
+**Decoding:** UTF-8 bytes become the text above. At this point, we cannot yet conclude the fourth column is a quantity.
 
-**Parsing:** theo hợp đồng sáu cột phân cách bằng `|`, tạo các trường văn bản: `eventId="E-01"`, `channel="WEB"`, `sku=" PEN "`, `quantityText="2"`, `unitPriceText="5000"`, `occurredAtText="2026-11-01T10:00:00Z"`.
+**Parsing:** following a six-column `|`-delimited contract, produce text fields: `eventId="E-01"`, `channel="WEB"`, `sku=" PEN "`, `quantityText="2"`, `unitPriceText="5000"`, `occurredAtText="2026-11-01T10:00:00Z"`.
 
-**Validation/conversion:** kiểm tra số cột, ID không rỗng, `quantityText` là số nguyên dương, đơn giá không âm, timestamp parse được; tạo bản ghi Java có `long quantity`, `long unitPriceVnd`, `Instant occurredAt`.
+**Validation/conversion:** verify column count, non-empty ID, positive integer `quantityText`, non-negative unit price, parseable timestamp; construct a Java record with `long quantity`, `long unitPriceVnd`, `Instant occurredAt`.
 
-**Normalization:** cắt khoảng trắng và chuẩn mã `sku` thành `PEN` nếu hợp đồng cho phép.
+**Normalization:** trim whitespace and normalize `sku` to `PEN` if permitted by the contract.
 
-**Computation:** loại trùng theo `eventId`, tính `2 × 5000 = 10000 VND`, gom theo SKU và tổng hợp doanh thu.
+**Computation:** deduplicate by `eventId`, compute `2 × 5000 = 10000 VND`, group by SKU, and aggregate revenue.
 
-Nếu tất cả thao tác bị trộn trong một hàm khổng lồ, lỗi `"abc"` ở cột đơn giá có thể bị bắt bằng `catch (Exception)` và **vô tình biến thành đơn giá 0**. Khi tách ranh giới, lỗi kiểu dữ liệu được phân loại rõ và bản ghi đó **không được chuyển vào công đoạn cộng tiền**.
+If all these operations are mixed into one giant function, `"abc"` in the unit price column might be caught by `catch (Exception)` and **accidentally turned into a price of 0**. When boundaries are separated, type errors are classified explicitly and that record **never enters the revenue summation stage**.
 
-## 3. Giải mã ở ranh giới nguồn
+## 3. Decoding at the Source Boundary
 
-### 3.1. Charset phải là một phần của hợp đồng
+### 3.1. Charset must be part of the contract
 
-Byte `0xC3 0xA9` có ý nghĩa khác tùy charset; nếu giải mã sai, chữ tiếng Việt hoặc mã định danh có thể bị biến dạng. Với dữ liệu dạng text, hợp đồng cần nêu rõ:
+Bytes `0xC3 0xA9` mean different things depending on the charset; decoding with the wrong charset can corrupt Vietnamese diacritics or identifiers. For text data, the contract must specify:
 
-- Charset, ví dụ **UTF-8**.
-- Có/không cho phép **BOM (Byte Order Mark)**; cách xử lý khi BOM xuất hiện.
-- Ký tự kết thúc dòng hoặc framing theo message/length.
-- Giới hạn số byte mỗi bản ghi để tránh tiêu hao bộ nhớ.
-- Chính sách với byte sai mã hóa: **reject/quarantine**, hay thay thế ký tự theo quy tắc được phê duyệt.
+- Charset, e.g., **UTF-8**.
+- Whether a **BOM (Byte Order Mark)** is allowed and how it is handled when present.
+- Line terminators or message/length-based framing.
+- Maximum byte size per record to prevent memory exhaustion.
+- Policy for invalid byte sequences: **reject/quarantine**, or replace characters under an approved rule.
 
-Trong Java, `new String(bytes, StandardCharsets.UTF_8)` tiện lợi nhưng có thể **thay thế chuỗi byte không hợp lệ bằng ký tự thay thế**. Nếu yêu cầu không được làm biến dạng mã định danh, sử dụng decoder chế độ **REPORT**:
+In Java, `new String(bytes, StandardCharsets.UTF_8)` is convenient but **silently replaces malformed byte sequences with replacement characters**. When identifiers must never be distorted, use a decoder in **REPORT** mode:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -115,42 +115,42 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ~~~
 
-Đoạn mã này từ chối đầu vào UTF-8 sai thay vì âm thầm tạo ký tự khác. Nếu hợp đồng cho phép thay thế ký tự, đó phải là **quyết định dữ liệu có ý thức**, được đo bằng chỉ số lỗi và không ảnh hưởng khóa nghiệp vụ.
+This snippet rejects invalid UTF-8 input instead of silently substituting characters. If the contract allows character replacement, that must be a **deliberate data decision**, measured by error metrics and kept away from business keys.
 
-**Một lưu ý quan trọng về streaming:** ký tự UTF-8 có thể được biểu diễn bằng nhiều byte và **bị cắt giữa hai khối dữ liệu mạng**. Không nên decode riêng từng chunk bằng một decoder mới rồi hy vọng các byte luôn trọn ký tự. Cần dùng **decoder tăng dần có giữ trạng thái** hoặc thư viện framing/decoding của hệ thống, sau đó xác định ranh giới message.
+**An important streaming note:** a UTF-8 character can span multiple bytes and **be split across two network chunks**. Do not decode each chunk independently with a fresh decoder hoping bytes always fall on character boundaries. Use a **stateful incremental decoder** or the system's framing/decoding library, then determine message boundaries.
 
-### 3.2. Framing không đồng nghĩa với dấu xuống dòng
+### 3.2. Framing is not synonymous with newlines
 
-| Định dạng hoặc nguồn | Cách xác định bản ghi | Điều cần cẩn trọng |
+| Format or source | How records are delimited | Watch out for |
 | --- | --- | --- |
-| **Text mỗi dòng một bản ghi** | Theo newline đã quy định | Newline bên trong giá trị có được hỗ trợ không? |
-| **CSV chuẩn hỗ trợ quotes** | Theo parser CSV với các trường trích dẫn | Dấu phẩy và newline có thể nằm trong trường được quote |
-| **NDJSON** | Mỗi dòng là một JSON value theo hợp đồng | Một tài liệu JSON nhiều dòng không phải NDJSON |
-| **Message broker** | Ranh giới message do broker cung cấp | Một message có thể chứa một hoặc nhiều bản ghi logic |
-| **Nhị phân có độ dài** | Length-prefix / framing của giao thức | Không thể chia tùy tiện theo newline hoặc kích thước chunk |
+| **Line-delimited text** | Specified newline sequence | Are newlines inside field values allowed? |
+| **Standard quoted CSV** | CSV parser handling quoted fields | Commas and newlines can appear inside quoted fields |
+| **NDJSON** | Each line is one JSON value per contract | A multi-line formatted JSON document is not NDJSON |
+| **Message broker** | Message boundaries provided by the broker | A single message may contain one or multiple logical records |
+| **Length-prefixed binary** | Length prefix / protocol framing | Cannot arbitrarily split on newlines or chunk sizes |
 
-Ví dụ đoạn mã sử dụng `split(",")` **không phải parser CSV tổng quát**; nó sẽ sai khi có cột chứa dấu phẩy trong dấu ngoặc kép hoặc newline có trích dẫn. Hãy dùng thư viện/parser phù hợp với grammar đã cam kết thay vì phát minh quy tắc cắt chuỗi không đầy đủ.
+For example, code using `split(",")` **is not a general-purpose CSV parser**; it breaks whenever a column contains a comma inside quotes or a quoted newline. Use a library or parser matching the agreed grammar instead of inventing incomplete string-splitting rules.
 
-### 3.3. Lỗi không thể decode và lỗi bản ghi phải tách riêng
+### 3.3. Separating decoding failures from record failures
 
-Lỗi **I/O hoặc timeout** có thể là sự cố tạm thời và cần retry theo offset/batch. Lỗi **byte không hợp lệ** thường là sự cố dữ liệu và không thể khắc phục chỉ bằng retry cùng byte. Lỗi **sai cấu trúc** hoặc **sai kiểu dữ liệu** phải có mã lỗi riêng:
+**I/O or timeout** errors may be transient issues needing retries by offset/batch. **Invalid byte** errors are usually data issues that retrying the exact same bytes will not fix. **Malformed structure** or **invalid data types** must have distinct error codes:
 
-| Vị trí | Ví dụ lỗi | Chính sách khởi đầu gợi ý |
+| Stage | Example error | Suggested initial policy |
 | --- | --- | --- |
-| Read | Socket timeout, file đang khóa | Retry có giới hạn, backoff và ghi lại vị trí |
-| Decode | Byte UTF-8 hỏng, charset không đúng | Quarantine đơn vị nguồn hoặc báo source owner |
-| Parse | Thiếu cột, quote chưa đóng, JSON sai cú pháp | Quarantine record kèm nguồn/offset |
-| Validate | Số lượng `"abc"`, thiếu ID, timestamp sai | Quarantine theo mã lỗi ổn định |
-| Compute | Cộng tiền overflow, xung đột `eventId` | Dừng công bố hoặc cách ly theo quy tắc nghiệp vụ |
-| Sink | Ghi DB timeout sau khi có thể đã commit | Retry idempotent, kiểm tra kết quả đã ghi |
+| Read | Socket timeout, locked file | Bounded retry with backoff and position logging |
+| Decode | Corrupt UTF-8 bytes, wrong charset | Quarantine source unit or notify source owner |
+| Parse | Missing column, unclosed quote, invalid JSON | Quarantine record with source/offset |
+| Validate | Quantity `"abc"`, missing ID, bad timestamp | Quarantine with a stable error code |
+| Compute | Sum overflow, conflicting `eventId` | Halt publication or isolate per business rules |
+| Sink | DB write timeout after possible commit | Idempotent retry, inspect written results |
 
-Không dùng một lỗi `BAD_DATA` chung cho mọi trường hợp: các lỗi có chủ sở hữu, tính phục hồi và cách đối soát khác nhau.
+Do not use a single generic `BAD_DATA` error for everything: failures differ in ownership, recoverability, and reconciliation procedures.
 
-## 4. Hợp đồng giữa decoder và bộ tính toán
+## 4. Contract Between Decoder and Computation
 
-Đầu ra của lớp đọc dữ liệu nên biểu diễn bằng **một kiểu trung gian có nguồn gốc rõ ràng** thay vì chuyển trực tiếp `String[]` vào phép tổng hợp.
+The output of the reading layer should be represented by **an intermediate type carrying clear provenance** rather than passing `String[]` straight into aggregation.
 
-Ví dụ:
+Example:
 
 ~~~java
 record RawSale(
@@ -166,43 +166,43 @@ record Sale(
 record Problem(int lineNo, String code) {}
 ~~~
 
-**RawSale** chứa giá trị chưa tin cậy từ dữ liệu bên ngoài và vị trí để truy lỗi. **Sale** chứa giá trị đã được chuyển kiểu và kiểm tra. **Problem** đại diện một trường hợp không thể đưa vào tính toán.
+**RawSale** holds untrusted external strings and source location for error tracing. **Sale** holds type-converted, validated values. **Problem** represents an item that cannot enter computation.
 
-Một công đoạn nên công bố rõ:
+A stage should explicitly publish:
 
-| Thuộc tính | Hợp đồng đề xuất |
+| Property | Recommended contract |
 | --- | --- |
-| **Input** | Byte/message, charset, schema version, vị trí nguồn |
-| **Output thành công** | `Sale` có các trường đã chuẩn hóa và đúng kiểu |
-| **Output lỗi** | `Problem` chứa reason code, line/offset, nguồn và tham chiếu payload |
-| **Giới hạn** | Kích thước record, tập charset/định dạng được hỗ trợ |
-| **Tính thuần túy** | Cùng một input, schema và cấu hình cho cùng kết quả parse/validate |
-| **Không tự đoán** | Thiếu trường/đơn vị/phiên bản thì từ chối hoặc áp dụng mặc định **đã công bố** |
-| **Truy vết** | Liên kết được bản ghi nguồn với kết quả tính toán hoặc lý do loại |
+| **Input** | Bytes/message, charset, schema version, source position |
+| **Success output** | `Sale` with normalized, properly typed fields |
+| **Error output** | `Problem` with reason code, line/offset, source, and payload reference |
+| **Bounds** | Record size limit, supported charsets/formats |
+| **Purity** | Same input, schema, and config yield identical parse/validate results |
+| **No guessing** | Missing fields/units/versions are rejected or receive **documented** defaults |
+| **Traceability** | Links each source record to its computed output or rejection reason |
 
-**Không nên gửi `null` hay một `Sale` “nửa hợp lệ” xuống công đoạn tính toán.** Nếu muốn hỗ trợ trạng thái *pending* vì cần dữ liệu tham chiếu hoặc metadata khác, đó nên là loại đầu ra riêng với chính sách và hạn mức chờ.
+**Never pass `null` or a "half-valid" `Sale` down to computation.** If a *pending* state is needed while awaiting reference data or metadata, define a separate output type with explicit policies and retention limits.
 
-### 4.1. Hợp đồng chuyển kiểu và chuẩn hóa
+### 4.1. Conversion and normalization contract
 
-Giả sử hợp đồng đầu vào yêu cầu:
+Suppose the input contract requires:
 
-| Trường | Quy tắc | Vì sao |
+| Field | Rule | Why |
 | --- | --- | --- |
-| `eventId` | Bắt buộc, không rỗng; cắt khoảng trắng; phân biệt hoa/thường | Nhận diện một sự kiện ổn định khi retry |
-| `channel` | Chỉ `WEB` hoặc `STORE`, viết hoa | Tránh nhiều tên cùng nghĩa |
-| `sku` | Bắt buộc; cắt khoảng trắng, chuyển hoa bằng `Locale.ROOT` | Gom cùng SKU theo quy ước đã duyệt |
-| `quantity` | Số nguyên dương trong phạm vi `long` | Không nhận bản ghi bán với lượng 0/âm |
-| `unitPriceVnd` | Số nguyên không âm; đơn vị VND | Không cộng nhầm kiểu tiền hoặc đơn vị |
-| `occurredAt` | Chuỗi ISO-8601 parse được thành `Instant` | Phục vụ truy vết và xử lý theo event time |
-| `eventId` lặp | Chỉ tính một lần nếu nội dung chuẩn hóa tương đương | Giảm tác động do retry |
+| `eventId` | Required, non-blank; trimmed; case-sensitive | Reliably identifies a single event across retries |
+| `channel` | Only `WEB` or `STORE`, uppercase | Prevents multiple names for the same meaning |
+| `sku` | Required; trimmed, uppercased with `Locale.ROOT` | Groups identical SKUs per agreed convention |
+| `quantity` | Positive integer within `long` range | Rejects sales records with zero or negative quantity |
+| `unitPriceVnd` | Non-negative integer; VND unit | Avoids mixing currency types or units |
+| `occurredAt` | ISO-8601 string parseable to `Instant` | Supports tracing and event-time processing |
+| Duplicate `eventId` | Counted once if normalized content matches | Mitigates retry duplication |
 
-Ví dụ này **không tự hỗ trợ hoàn tiền hoặc giảm giá**: các loại sự kiện ấy cần hợp đồng và công thức riêng. Đơn giá trong giao dịch là dữ liệu nghiệp vụ, không được tự lấy từ giá sản phẩm hiện tại trừ khi hợp đồng nói rõ.
+This example **does not support refunds or discounts**: those event types require their own contract and formulas. The unit price in a transaction is a business fact and must not be replaced by current catalog price unless the contract explicitly dictates it.
 
-## 5. Ví dụ Java 17: đọc byte, parse, validate rồi mới tính doanh thu
+## 5. Java 17 Example: Reading Bytes, Parsing, Validating, Then Computing Revenue
 
-Ví dụ dùng **định dạng văn bản minh họa sáu cột phân cách bằng ký tự `|`**, một bản ghi trên một dòng, **không cho ký tự `|` hoặc newline bên trong giá trị**. Đây là một **hợp đồng định dạng đơn giản riêng của bài**, không phải CSV RFC 4180 tổng quát.
+The example uses an **illustrative six-column text format delimited by `|`**, one record per line, **disallowing `|` or newlines inside field values**. This is a **simplified format contract specific to this lesson**, not general RFC 4180 CSV.
 
-### 5.1. Bộ dữ liệu
+### 5.1. Dataset
 
 ~~~text
 eventId|channel|sku|quantity|unitPriceVnd|occurredAt
@@ -215,11 +215,11 @@ E-06|STORE|BOOK|1|20000|bad-time
 E-02|STORE|BOOK|1|20000|2026-11-01T10:01:00Z
 ~~~
 
-Giải thích kỳ vọng: có **7 bản ghi dữ liệu** (không tính header); trong đó **3 sự kiện hợp lệ duy nhất**, **1 bản ghi gửi lại** (`E-02`), **3 bản ghi bị từ chối** (số lượng 0, giá sai kiểu, timestamp sai). Doanh thu **PEN = 25.000 VND**, **BOOK = 20.000 VND**, tổng **45.000 VND**.
+Expected breakdown: **7 data records** (excluding header); **3 unique valid events**, **1 replayed record** (`E-02`), and **3 rejected records** (quantity 0, invalid price type, bad timestamp). Revenue: **PEN = 25,000 VND**, **BOOK = 20,000 VND**, total **45,000 VND**.
 
-### 5.2. Chương trình đầy đủ
+### 5.2. Complete program
 
-Lưu mã sau thành **ReadingSeparationDemo.java** (để chạy độc lập, ngoài phạm vi thao tác của bài):
+Save the following as **ReadingSeparationDemo.java** (to run standalone, outside the lesson's operational scope):
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -232,13 +232,13 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 public class ReadingSeparationDemo {
-    // Sau parse, cac truong van la chuoi chua duoc tin cay.
+    // After parsing, fields are still untrusted strings.
     record RawSale(
         int lineNo, String eventId, String channel, String sku,
         String quantityText, String unitPriceText, String occurredAtText
     ) {}
 
-    // Chi duoc tao sau khi kiem tra hop dong va chuyen kieu.
+    // Constructed only after contract validation and type conversion.
     record Sale(
         String eventId, String channel, String sku,
         long quantity, long unitPriceVnd, Instant occurredAt
@@ -246,7 +246,7 @@ public class ReadingSeparationDemo {
 
     record Problem(int lineNo, String code) {}
 
-    // Buoc 1: bytes -> text. Khong am tham thay byte loi.
+    // Step 1: bytes -> text. Never silently replace invalid bytes.
     static String decodeUtf8Strict(byte[] bytes)
             throws CharacterCodingException {
         return StandardCharsets.UTF_8.newDecoder()
@@ -256,7 +256,7 @@ public class ReadingSeparationDemo {
             .toString();
     }
 
-    // Buoc 2: tach cot theo dinh dang | don gian cua vi du.
+    // Step 2: split columns per the example's simple | format.
     static RawSale parseLine(int lineNo, String line) {
         String[] c = line.split("\\|", -1);
         if (c.length != 6) {
@@ -273,7 +273,7 @@ public class ReadingSeparationDemo {
         return value.trim();
     }
 
-    // Buoc 3: kiem tra hop dong, chuyen kieu va chuan hoa.
+    // Step 3: validate contract, convert types, and normalize.
     static Sale validateAndConvert(RawSale raw) {
         String eventId = required(raw.eventId(), "MISSING_EVENT_ID");
         String channel = required(raw.channel(), "MISSING_CHANNEL")
@@ -324,7 +324,7 @@ public class ReadingSeparationDemo {
 
     public static void main(String[] args)
             throws CharacterCodingException {
-        // Trong he thong that, bytes den tu file, API hoac broker.
+        // In a real system, bytes arrive from a file, API, or broker.
         String payload = String.join("\n",
             "eventId|channel|sku|quantity|unitPriceVnd|occurredAt",
             "E-01|WEB| pen |2|5000|2026-11-01T10:00:00Z",
@@ -337,7 +337,7 @@ public class ReadingSeparationDemo {
         );
         byte[] inputBytes = payload.getBytes(StandardCharsets.UTF_8);
 
-        // Decode hoan tat truoc khi bat dau tinh toan.
+        // Complete decoding before starting computation.
         String text = decodeUtf8Strict(inputBytes);
         List<String> lines = text.lines().toList();
         String header =
@@ -346,7 +346,7 @@ public class ReadingSeparationDemo {
             throw new IllegalStateException("UNSUPPORTED_SCHEMA");
         }
 
-        // Parse: giu duoc lineNo de tra nguoc loi.
+        // Parse: preserve lineNo to trace errors back.
         List<RawSale> parsed = new ArrayList<>();
         List<Problem> problems = new ArrayList<>();
         for (int i = 1; i < lines.size(); i++) {
@@ -358,7 +358,7 @@ public class ReadingSeparationDemo {
             }
         }
 
-        // Validate/convert: chua tinh doanh thu o day.
+        // Validate/convert: do not compute revenue here yet.
         List<Sale> valid = new ArrayList<>();
         for (RawSale raw : parsed) {
             try {
@@ -368,8 +368,8 @@ public class ReadingSeparationDemo {
             }
         }
 
-        // Computation: chi nhan Sale da duoc validate.
-        // Dedup trong pham vi batch, giu ban ghi dau tien.
+        // Computation: accepts only validated Sale records.
+        // Dedup within batch scope, keeping the first record.
         Map<String, Sale> unique = new LinkedHashMap<>();
         int duplicates = 0;
         for (Sale sale : valid) {
@@ -384,7 +384,7 @@ public class ReadingSeparationDemo {
             }
         }
 
-        // Group + aggregate, khong can parse chuoi nua.
+        // Group + aggregate, no more string parsing needed.
         Map<String, Long> revenueBySku = unique.values().stream()
             .collect(Collectors.toMap(
                 Sale::sku,
@@ -396,7 +396,7 @@ public class ReadingSeparationDemo {
         long total = revenueBySku.values().stream()
             .reduce(0L, Math::addExact);
 
-        // Doi soat cac duong du lieu khong chong lan.
+        // Reconcile non-overlapping data paths.
         int inputRows = lines.size() - 1;
         if (inputRows != unique.size()
                 + duplicates + problems.size()
@@ -419,14 +419,14 @@ public class ReadingSeparationDemo {
 }
 ~~~
 
-Chạy với Java 17:
+Run with Java 17:
 
 ~~~bash
 javac ReadingSeparationDemo.java
 java ReadingSeparationDemo
 ~~~
 
-Kết quả dự kiến cho bộ dữ liệu:
+Expected output for the dataset:
 
 ~~~text
 BOOK=20000 VND
@@ -438,213 +438,213 @@ error.line=5 code=INVALID_PRICE_FORMAT
 error.line=7 code=INVALID_TIME
 ~~~
 
-### 5.3. Vì sao đoạn mã có ranh giới rõ ràng?
+### 5.3. Why does the code have clear boundaries?
 
-| Hàm/khối | Trách nhiệm | Không được làm |
+| Function/block | Responsibility | Must NOT do |
 | --- | --- | --- |
-| `decodeUtf8Strict` | Chuyển bytes thành text hoặc báo lỗi encoding | Đoán số tiền, sửa mã SKU |
-| `parseLine` | Xác định sáu cột và giữ `lineNo` | Cộng doanh thu hoặc quyết định trùng sự kiện |
-| `validateAndConvert` | Chuyển chuỗi thành kiểu mạnh, kiểm tra hợp đồng, chuẩn hóa | Ghi kết quả vào sink hoặc tính tổng batch |
-| `unique` | Loại tác động trùng theo `eventId` | Tự hiểu lại định dạng dữ liệu |
-| `revenueBySku` | Gom nhóm và cộng số liệu đã hợp lệ | Parse số liệu nguồn, bỏ qua lỗi âm thầm |
-| `problems` và đối soát | Ghi nhận đường lỗi, bảo đảm đủ số bản ghi | Tự đánh dấu bản ghi cách ly là đã xử lý thành công |
+| `decodeUtf8Strict` | Convert bytes to text or report encoding errors | Guess amounts, alter SKU codes |
+| `parseLine` | Extract six columns and preserve `lineNo` | Sum revenue or decide event duplication |
+| `validateAndConvert` | Convert strings to strong types, check contract, normalize | Write to sink or sum the batch |
+| `unique` | Suppress duplicate effects by `eventId` | Reinterpret raw data formats |
+| `revenueBySku` | Group and sum validated numbers | Parse source strings, silently ignore errors |
+| `problems` and reconciliation | Track error paths, ensure record count conservation | Mark quarantined records as successfully processed |
 
-Trình tự này dễ thử độc lập: byte lỗi → decoder báo lỗi; sai số cột → parser báo lỗi; `"abc"` → bộ kiểm tra kiểu báo lỗi; sự kiện được gửi hai lần → bộ tính chỉ cộng một lần.
+This sequence is easy to test independently: bad bytes → decoder errors; wrong column count → parser errors; `"abc"` → type validator errors; twice-sent event → computation adds only once.
 
-**Giới hạn của ví dụ:** Dữ liệu bytes được tạo trong bộ nhớ để chương trình độc lập và có thể lặp lại; bản thực tế cần đọc file, broker hoặc API, lưu offset và ghi lỗi vào nơi bền vững. Các dòng không có quote/escape theo hợp đồng đơn giản. Ví dụ dùng `long` cho VND nguyên và kiểm tra overflow; với nghiệp vụ tiền có phần lẻ hoặc nhiều đơn vị, phải dùng mô hình số tiền thích hợp, chẳng hạn `BigDecimal` kèm currency. `problems` chỉ lưu dòng và mã lỗi; hệ thống thực cần lưu tham chiếu nguồn, vị trí, payload/trace có kiểm soát quyền. Một ID phát lại sau restart cần trạng thái loại trùng hoặc sink idempotent, không chỉ `LinkedHashMap` trong RAM.
+**Limitations of the example:** Byte data is constructed in memory so the program is self-contained and repeatable; real systems must read from files, brokers, or APIs, persist offsets, and write errors to durable storage. Lines disallow quotes/escapes per the simple contract. The example uses `long` for whole VND and checks overflow; monetary domains with fractional values or multiple currencies must use an appropriate money model, such as `BigDecimal` paired with currency. `problems` only stores line numbers and error codes; production systems need source references, positions, and access-controlled payload/trace data. Detecting replays across restarts requires durable deduplication state or an idempotent sink, not just an in-memory `LinkedHashMap`.
 
-Nếu cùng một `eventId` xuất hiện nhưng nội dung khác, bộ tính trong ví dụ ghi `CONFLICTING_EVENT_ID`, **không thay thế dữ liệu đã chấp nhận**. Với production, nên mang `source line/offset` tới cả kiểu `Sale` hoặc wrapper provenance để biết chính xác bản ghi xung đột nằm ở đâu, thay vì dùng `-1` như mã minh họa.
+If the same `eventId` appears with different content, the computation block logs `CONFLICTING_EVENT_ID` and **does not overwrite the already-accepted record**. In production, carry `source line/offset` into `Sale` or a provenance wrapper so you know exactly where the conflicting record sits, instead of using `-1` as in the illustrative code.
 
-## 6. Kiểm chứng ranh giới: từ đơn vị đến đầu cuối
+## 6. Verifying Boundaries: From Unit to End-to-End
 
-Tách decode và compute giúp tạo bộ kiểm thử ở nhiều cấp, không trộn lỗi dữ liệu với sai công thức.
+Separating decoding from computation enables multi-level tests without mixing data errors with formula bugs.
 
-### 6.1. Kiểm tra decoder
+### 6.1. Testing the decoder
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Byte UTF-8 hợp lệ, có dấu tiếng Việt | Nội dung được giữ nguyên |
-| Chuỗi byte UTF-8 sai | `CharacterCodingException` hoặc lỗi decode đã định |
-| BOM xuất hiện ngoài quy tắc | Từ chối hoặc xử lý chính xác theo hợp đồng |
-| Text bị cắt giữa các chunk mạng | Decoder tăng dần ghép đủ ký tự, không tạo ký tự thay thế |
-| Một record vượt giới hạn kích thước | Báo lỗi nguồn/record, không cấp phát vô hạn |
-| Charset khác UTF-8 nhưng khai báo UTF-8 | Không âm thầm suy đoán bảng mã |
+| Valid UTF-8 bytes with Vietnamese diacritics | Content preserved intact |
+| Malformed UTF-8 byte sequence | `CharacterCodingException` or defined decode error |
+| Unexpected BOM | Rejected or handled strictly per contract |
+| Text split across network chunks | Incremental decoder reassembles characters without replacement chars |
+| Single record exceeding size limit | Source/record error reported without unbounded allocation |
+| Non-UTF-8 bytes declared as UTF-8 | Does not silently guess the encoding |
 
-### 6.2. Kiểm tra parser và validator
+### 6.2. Testing the parser and validator
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Đủ sáu cột | Tạo `RawSale` có `lineNo` đúng |
-| Thiếu hoặc thừa cột | `COLUMN_COUNT`, không đi vào compute |
-| Chuỗi rỗng ở `sku` | `MISSING_SKU` |
+| Exact six columns | Creates `RawSale` with accurate `lineNo` |
+| Too few or too many columns | `COLUMN_COUNT`, does not enter compute |
+| Blank `sku` | `MISSING_SKU` |
 | `quantity=0` | `INVALID_QUANTITY` |
 | `quantity="abc"` | `INVALID_QUANTITY_FORMAT` |
 | `unitPriceVnd="-1"` | `INVALID_PRICE` |
-| Giá × số lượng vượt `long` | `AMOUNT_OVERFLOW` |
-| `occurredAt` sai cú pháp | `INVALID_TIME` |
-| Hai bản ghi cùng eventId/nội dung | Một accepted, một duplicate |
-| Hai bản ghi cùng eventId nhưng khác payload | Một accepted, một conflict theo hợp đồng |
+| Price × quantity exceeds `long` | `AMOUNT_OVERFLOW` |
+| Malformed `occurredAt` | `INVALID_TIME` |
+| Two records with identical `eventId`/payload | One accepted, one duplicate |
+| Two records with same `eventId` but differing payload | One accepted, one conflict per contract |
 
-### 6.3. Kiểm tra công đoạn tính toán
+### 6.3. Testing the computation stage
 
-Với ba sự kiện hợp lệ của bộ dữ liệu, bất biến:
+For the three valid events in the dataset, the invariants hold:
 
 \[
 7=3_{\text{accepted}}+1_{\text{duplicate}}+3_{\text{rejected}}
 \]
 
-và:
+and:
 
 \[
 45000=10000+20000+15000
 =25000_{\text{PEN}}+20000_{\text{BOOK}}
 \]
 
-Không được loại bỏ dữ liệu không hợp lệ rồi báo rằng **mọi giao dịch của nguồn đã được phản ánh**. Kết quả của pipeline chỉ đúng trong **phạm vi các sự kiện đã chấp nhận** và cần công bố số liệu chờ xử lý/ngoại lệ.
+Never drop invalid data and claim that **all source transactions have been reflected**. Pipeline results are accurate only **within the scope of accepted events** and must publish pending/exception counts.
 
-Trong kiểm thử lớn hơn, cần thử cả **dataset rỗng**, bản ghi rất lớn, timestamp ở biên ngày, khóa trùng qua nhiều batch, nguồn tham chiếu thay đổi, lỗi sink sau commit và khởi động lại giữa chừng.
+In broader testing, include **empty datasets**, very large records, day-boundary timestamps, duplicate keys across batches, changing reference data, sink failures after commit, and mid-run restarts.
 
-### 6.4. Kiểm thử thuộc tính và khả năng tái lập
+### 6.4. Property-based and reproducibility tests
 
-- **Cùng input bytes + cùng schema/version + cùng cấu hình** ⇒ cùng kết quả parse/validate.
-- **Đổi thứ tự những sự kiện độc lập** ⇒ tổng cuối không đổi nếu phép tính giao hoán và đã loại trùng đúng.
-- **Chèn bản ghi replay nguyên vẹn** ⇒ doanh thu không đổi, chỉ số duplicate tăng.
-- **Chèn bản ghi ngoài hợp đồng** ⇒ accepted và tổng không đổi, số lỗi tăng.
-- **Tái chạy cùng batch** ⇒ ghi sink có version/idempotency phù hợp, không cộng doanh thu lần hai.
+- **Identical input bytes + identical schema/version + identical config** ⇒ identical parse/validate output.
+- **Reordering independent events** ⇒ final total unchanged when computation is commutative and deduplication is correct.
+- **Inserting an exact replay record** ⇒ revenue unchanged, duplicate metric increments.
+- **Inserting an out-of-contract record** ⇒ accepted count and total unchanged, error count increments.
+- **Rerunning the same batch** ⇒ sink writes with proper versioning/idempotency, without double-counting revenue.
 
-Đây là những **bất biến cần kiểm thử**, không phải đảm bảo sẵn có của Java Stream API.
+These are **invariants to verify**, not built-in guarantees of the Java Stream API.
 
-## 7. Thiết kế ranh giới cho batch, streaming và xử lý phân tán
+## 7. Designing Boundaries for Batch, Streaming, and Distributed Processing
 
 ### 7.1. Batch
 
-Với batch hữu hạn, có thể tách các bước đọc, decode, parse, validate thành công đoạn riêng, kết quả trung gian là `List<RawSale>`/`List<Sale>` hoặc tệp trung gian có version:
+For bounded batches, reading, decoding, parsing, and validation can be separate stages producing typed intermediate lists (`List<RawSale>`/`List<Sale>`) or versioned intermediate files:
 
-- Xác định **batchId**, snapshot nguồn, schema và charset.
-- Ghi nhận số byte/bản ghi đọc, số decode/parse/validate thành công, số lỗi theo lý do.
-- Xác định chính sách **fail whole batch** hoặc **quarantine từng bản ghi**.
-- Nếu có file trung gian, gắn checksum/phiên bản để bảo đảm compute dùng đúng nguồn đã kiểm tra.
-- Khi rerun, kết quả tổng hợp và sink phải tái lập, không nhân đôi tác động.
+- Record **batchId**, source snapshot, schema, and charset.
+- Track bytes/records read, decode/parse/validate successes, and error counts by reason.
+- Define a **fail whole batch** or **per-record quarantine** policy.
+- If intermediate files exist, attach checksums/versions so computation consumes only verified input.
+- On rerun, aggregate outputs and sink state must be reproducible without doubling side effects.
 
-**Đánh đổi:** Tạo nhiều `List` giúp dễ quan sát nhưng tốn RAM. Với dữ liệu lớn, có thể dùng iterator/lazy stream, chunk/batch có giới hạn hoặc định dạng trung gian trên đĩa; dù tối ưu, **ranh giới trách nhiệm và lỗi** vẫn cần tồn tại.
+**Trade-off:** Materializing multiple `List`s improves observability at the cost of RAM. For large datasets, use iterators/lazy streams, bounded chunks/batches, or disk-backed intermediate formats; even with optimizations, **responsibility and error boundaries** must still exist.
 
 ### 7.2. Streaming
 
-Với sự kiện đến liên tục:
+For continuously arriving events:
 
 ~~~mermaid
 flowchart LR
     A["Broker / network bytes"] --> B["Framing + decoder"]
     B --> C["Parser + schema validation"]
-    C --> D["Bản ghi typed hợp lệ"]
+    C --> D["Valid typed record"]
     D --> E["Dedup / event-time window"]
     E --> F["Join + aggregate + sink"]
-    C -->|Sai hợp đồng| Q["Dead-letter / quarantine"]
-    B -->|Lỗi message| Q
+    C -->|Contract violation| Q["Dead-letter / quarantine"]
+    B -->|Message error| Q
     F -->|Retry| R["State / checkpoint"]
 ~~~
 
-Ở đây cần thêm:
+Additional requirements here include:
 
-1. **Framing đúng giữa các chunk/message.** Không đánh đồng một lần đọc socket với một sự kiện hoàn chỉnh.
-2. **Quản lý tốc độ:** nếu decode/parse nhanh hơn compute, hàng đợi giữa các stage có thể tăng; nếu compute chậm thì cần **backpressure** về nguồn hoặc buffer bền vững có giới hạn.
-3. **Độ mới và thời gian:** `eventTime` chỉ đáng tin sau validate; mới có thể dùng nó trong cửa sổ, watermark, allowed lateness. Không dùng chuỗi thời gian chưa parse để quyết định đúng cửa sổ.
-4. **Lỗi được phân loại:** lỗi cấu trúc của một message không nhất thiết làm cả consumer dừng vĩnh viễn; cần chính sách và kênh riêng.
-5. **Khôi phục:** checkpoint/offset, trạng thái dedup và sink phải phù hợp để retry không làm tăng số liệu.
+1. **Proper framing across chunks/messages.** Never equate a single socket read with one complete event.
+2. **Rate control:** if decode/parse outpaces compute, inter-stage queues grow; if compute lags, apply **backpressure** to the source or bounded durable buffers.
+3. **Freshness and time:** `eventTime` is trustworthy only after validation; only then can it drive windows, watermarks, and allowed lateness. Never place events into windows using unparsed time strings.
+4. **Classified errors:** a structural error in one message need not halt the consumer permanently; route it via policy and a dedicated channel.
+5. **Recovery:** checkpoints/offsets, deduplication state, and sink writes must align so retries do not inflate metrics.
 
-**Chú ý:** Nếu decode lỗi ở cấp cả frame/message, có thể chưa có `eventId` để ghi nhận; cần dùng **topic/partition/offset, file path, byte range hoặc message ID của hệ thống nhận** để truy vết.
+**Note:** If decoding fails at the frame/message level, an `eventId` may not yet be available; use **topic/partition/offset, file path, byte range, or transport message ID** for traceability.
 
-### 7.3. Phân tán
+### 7.3. Distributed
 
-Trong hệ thống phân tán, mỗi worker có thể giải mã/parse một phần dữ liệu. Khi đó:
+In distributed systems, each worker may decode and parse a subset of data. In that setting:
 
-| Vấn đề | Yêu cầu thiết kế |
+| Concern | Design requirement |
 | --- | --- |
-| **Schema/version** | Mọi worker dùng cùng contract/version tương thích |
-| **Charset và time zone** | Không phụ thuộc cấu hình mặc định của máy |
-| **Khóa phân vùng** | Chuẩn hóa khóa trước khi partition theo khóa nghiệp vụ |
-| **Dedup** | Phạm vi idempotency phải đúng giữa các worker và qua restart |
-| **Join** | Dữ liệu tham chiếu cần phiên bản/điều kiện thời gian nhất quán |
-| **Tổng hợp** | Công thức gộp và chính sách overflow giống nhau |
-| **Đối soát** | Gom chỉ số accepted/rejected/duplicate từ mọi partition, tránh đếm trùng |
-| **Bộ đệm và tải** | Quản lý áp lực giữa các stage, tránh hết RAM ở node nóng |
+| **Schema/version** | All workers run compatible contracts/versions |
+| **Charset and time zone** | Never depend on host OS defaults |
+| **Partition keys** | Normalize keys before partitioning by business key |
+| **Dedup** | Idempotency scope must hold across workers and restarts |
+| **Join** | Reference data requires consistent versioning/effective-time conditions |
+| **Aggregation** | Identical merge formulas and overflow policies |
+| **Reconciliation** | Aggregate accepted/rejected/duplicate metrics across partitions without double-counting |
+| **Buffers and load** | Manage pressure between stages to prevent OOM on hot nodes |
 
-Một công đoạn parse chạy song song không tự bảo đảm kết quả tổng hợp đúng. Chẳng hạn hai worker có cùng `eventId` bị phát lại vẫn có thể **mỗi worker tính một lần** nếu không có chiến lược dedup nhất quán.
+Parallelizing the parse stage does not automatically ensure accurate aggregates. For instance, two workers receiving replayed copies of the same `eventId` can **each count it once** unless a consistent deduplication strategy is in place.
 
-## 8. Hiệu năng: tách trách nhiệm không có nghĩa nhất thiết phải ghi nhiều lần
+## 8. Performance: Separating Responsibilities Does Not Mean Writing Multiple Times
 
-Tách **logic** và **trách nhiệm** không buộc mọi stage phải tạo file hay sao chép toàn bộ dữ liệu. Một kiến trúc có thể:
+Separating **logic** and **responsibilities** does not force every stage to materialize files or copy entire datasets. An architecture can:
 
-- Dùng một `Iterator` hoặc pipeline streaming có **ranh giới parse/validate rõ trong code**, đưa `Sale` hợp lệ xuống compute.
-- Dùng batch nhỏ để giảm overhead I/O và tránh giữ cả nguồn trong RAM.
-- Dùng tập kiểm tra lỗi và chỉ số riêng mà không vật lý hóa tất cả bản ghi trung gian.
-- Kết hợp có chủ đích một số phép `map`/`filter` sau khi hợp đồng đã rõ, nhưng không làm mất khả năng phân loại lỗi.
+- Use an `Iterator` or streaming pipeline with **clear parse/validate boundaries in code**, passing valid `Sale` objects into computation.
+- Use small batches to amortize I/O overhead while avoiding full-source retention in RAM.
+- Maintain separate error collections and counters without materializing every intermediate record.
+- Deliberately fuse certain `map`/`filter` steps once contracts are clear, without losing error classification.
 
-Một phép tối ưu không được đổi ngữ nghĩa:
+An optimization must never alter semantics:
 
-| Thay đổi | Lợi ích có thể có | Rủi ro nếu thiếu kiểm soát |
+| Change | Potential benefit | Risk if uncontrolled |
 | --- | --- | --- |
-| Decode/parse theo chunk | Giới hạn bộ nhớ | Cắt đôi ký tự hoặc bản ghi, sai ranh giới |
-| Song song hóa parser | Tăng throughput khi CPU-bound | Đảo thứ tự, khó đối soát vị trí, tăng contention |
-| Gộp parse và validate trong một operator | Ít đối tượng trung gian | Khó phân biệt lỗi encoding, cấu trúc và nghiệp vụ |
-| Cache kết quả join | Giảm I/O | Dùng dữ liệu tham chiếu cũ |
-| Lọc sớm | Giảm dữ liệu vào compute | Mất chứng cứ về bản ghi bị loại nếu không ghi lại |
-| Retry từ offset | Khôi phục dữ liệu sau lỗi | Tính trùng khi state/sink không idempotent |
+| Chunked decode/parse | Bounds memory | Splitting multi-byte chars or records, wrong boundaries |
+| Parallelize parser | Higher CPU-bound throughput | Reordering, harder position tracking, contention |
+| Fuse parse and validate in one operator | Fewer intermediate objects | Harder to separate encoding, structural, and business errors |
+| Cache join lookups | Less I/O | Stale reference data |
+| Early filtering | Less data entering compute | Lost audit trail for filtered records if unrecorded |
+| Retry from offset | Recovery after failure | Double-counting if state/sink is not idempotent |
 
-**Cách đánh giá:** đo đồng thời độ chính xác/đối soát, thông lượng, p95/p99 độ trễ, CPU, heap, GC, network/disk I/O và số lỗi theo stage. Không dùng kết quả throughput cao hơn làm lý do bỏ kiểm tra hợp đồng.
+**How to evaluate:** measure accuracy/reconciliation alongside throughput, p95/p99 latency, CPU, heap, GC, network/disk I/O, and per-stage error counts. Never trade away contract validation for higher throughput.
 
-## 9. Các lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Cách làm dễ sai | Hệ quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Dùng charset mặc định của hệ điều hành | Dữ liệu sai trên máy khác | Chọn charset rõ ràng từ hợp đồng |
-| `new String(bytes)` rồi bỏ qua ký tự thay thế | Mất dữ liệu hoặc đổi khóa | Decoder strict hoặc chính sách replace đã duyệt |
-| `split(",")` cho mọi CSV | Vỡ cột khi có quotes hoặc dấu phẩy trong giá trị | Parser theo đúng grammar CSV |
-| `Long.parseLong` ngay trong phép `mapToLong` mà không tách lỗi | Một bản ghi sai làm hỏng toàn batch hoặc bị bỏ qua tùy catch | Validate/convert có reason code |
-| Tự đặt giá trị rỗng thành 0 | Sai số liệu nghiệp vụ | Phân biệt null/missing/zero theo hợp đồng |
-| Dùng `String` nguyên bản làm khóa group | Mã ` pen ` và `PEN` bị tách nhóm | Chuẩn hóa khóa theo quy tắc đã xác nhận |
-| Loại trùng sau khi cộng tiền | Doanh thu bị tính hai lần | Dedup trước aggregation, quản lý idempotency |
-| Bỏ bản ghi parse lỗi mà không đếm | Không thể đối soát | Quarantine và lưu source/offset/reason |
-| Đổi schema không tăng version hoặc báo downstream | Parser có thể đọc nhầm trường | Schema version + kiểm thử tương thích |
-| Parse timestamp theo múi giờ mặc định | Sai cửa sổ thời gian | `Instant`/offset rõ ràng, không đoán timezone |
-| Đưa `RawSale` trực tiếp xuống compute | Mỗi stage lại tự hiểu kiểu/định dạng | Chỉ chuyển bản ghi typed đã kiểm tra |
-| Dùng `Stream` Java như hệ thống streaming sự kiện | Không có checkpoint/backpressure/state tự động | Thiết kế streaming runtime riêng nếu cần |
+| Relying on OS default charset | Data corruption on different hosts | Specify charset explicitly from contract |
+| `new String(bytes)` ignoring replacement chars | Data loss or altered keys | Strict decoder or approved replacement policy |
+| `split(",")` for all CSVs | Broken columns on quotes or embedded commas | Parser matching full CSV grammar |
+| `Long.parseLong` inside `mapToLong` without isolating errors | One bad row kills the batch or gets silently skipped depending on catch | Validate/convert with reason codes |
+| Defaulting empty strings to 0 | Wrong business figures | Distinguish null/missing/zero per contract |
+| Using raw `String` as group key | `" pen "` and `PEN` split into separate groups | Normalize keys per approved rules |
+| Deduplicating after summing revenue | Revenue double-counted | Deduplicate before aggregation, enforce idempotency |
+| Dropping unparseable rows without counting | Impossible to reconcile | Quarantine and save source/offset/reason |
+| Changing schema without bumping version or notifying downstream | Parser misreads fields | Schema versioning + compatibility tests |
+| Parsing timestamps with default time zone | Wrong time windows | Explicit `Instant`/offset, never guess timezone |
+| Passing `RawSale` directly into compute | Every stage re-interprets types/formats | Pass only validated typed records |
+| Treating Java `Stream` as an event streaming engine | No built-in checkpoints/backpressure/state | Design proper streaming runtime where needed |
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-### Câu hỏi
+### Questions
 
-1. Trong pipeline doanh thu, `"5000"` được chuyển thành `long 5000` ở bước nào? Việc nhân `quantity × unitPriceVnd` thuộc bước nào?
-2. Vì sao `new String(bytes, UTF_8)` có thể không phù hợp khi cần kiểm tra chính xác `eventId` từ bytes?
-3. CSV có dòng `"E-01,\"Bút, màu xanh\",2"`. Vì sao `split(",")` không đủ? Cần dùng công cụ gì?
-4. Hai dòng `" pen "` và `"PEN"` có được gộp cùng SKU không? Ai quyết định quy tắc đó?
-5. Một bản ghi có `quantity="abc"` và timestamp hợp lệ. Hành vi mong đợi của pipeline đã tách ranh giới là gì?
-6. Một sự kiện được parse/validate hợp lệ nhưng broker gửi lại sau restart. Vì sao decoder tốt không đủ để bảo đảm doanh thu đúng?
-7. Trong batch ví dụ, 7 bản ghi nguồn có 3 accepted, 1 duplicate và 3 rejected. Nếu hệ thống báo accepted=3, duplicate=1, rejected=2 thì cần làm gì?
-8. Khi streaming qua socket, một ký tự UTF-8 bị cắt giữa hai chunk. Nếu decode từng chunk độc lập, điều gì có thể xảy ra?
-9. Nếu nguồn đổi từ VND nguyên sang đơn vị khác nhưng vẫn giữ tên trường `unitPriceVnd`, bước nào phải phát hiện hoặc ngăn việc tính sai?
-10. Tại sao tách bước giải mã khỏi bước tính toán không đồng nghĩa bắt buộc phải giữ hai bản sao của toàn bộ dataset trong RAM?
+1. In the revenue pipeline, at which step is `"5000"` converted to `long 5000`? Which step owns multiplying `quantity × unitPriceVnd`?
+2. Why might `new String(bytes, UTF_8)` be unsuitable when verifying exact `eventId` values from bytes?
+3. A CSV contains `"E-01,\"Blue, Pen\",2"`. Why is `split(",")` insufficient? What tool is needed?
+4. Should `" pen "` and `"PEN"` be merged under the same SKU? Who decides that rule?
+5. A record has `quantity="abc"` and a valid timestamp. What is the expected behavior of a properly bounded pipeline?
+6. An event parses and validates cleanly, then the broker replays it after a restart. Why is a good decoder alone insufficient to guarantee accurate revenue?
+7. In the example batch, 7 source records yield 3 accepted, 1 duplicate, and 3 rejected. If the system reports accepted=3, duplicate=1, rejected=2, what must be done?
+8. When streaming over a socket, a UTF-8 character is split across two chunks. What can happen if each chunk is decoded independently?
+9. If the source switches from whole VND to another unit while keeping the field name `unitPriceVnd`, which step must catch or block miscalculation?
+10. Why does separating decoding from computation not require holding two full copies of the entire dataset in RAM?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Chuyển `"5000"` thành `long` thuộc **validate/convert**; phép nhân tiền thuộc **compute** sau khi đã kiểm tra hợp đồng.
-2. Cách chuyển byte sang `String` mặc định có thể thay các chuỗi byte lỗi bằng ký tự thay thế; **decoder strict** giúp phát hiện lỗi thay vì đổi mã ID âm thầm.
-3. Dấu phẩy bên trong trường được quote là **dữ liệu**, không phải dấu phân cột. Cần **CSV parser hỗ trợ quotes và grammar đã cam kết**.
-4. Chỉ gộp khi **hợp đồng nghiệp vụ** cho phép chuẩn hóa cắt khoảng trắng và không phân biệt hoa/thường; không tự quyết định bằng thói quen lập trình.
-5. Báo **INVALID_QUANTITY_FORMAT**, lưu lỗi/nguồn và **không** cho dòng đó vào tính doanh thu.
-6. Decoder chỉ xác định nội dung; **dedup/idempotency** cần ngăn cùng sự kiện đóng góp hai lần, kể cả qua retry và restart.
-7. **Đối soát không đạt** vì 3+1+2=6; còn một bản ghi chưa được phân loại. Phải truy vết trước khi tuyên bố kết quả đầy đủ.
-8. Có thể bị từ chối hoặc xuất hiện ký tự thay thế sai nếu decoder không giữ trạng thái giữa các chunk. Cần decoder tăng dần/framing đúng.
-9. Hợp đồng schema/version và **validation ngữ nghĩa đơn vị tiền** phải chặn hoặc điều hướng dữ liệu mới; phép tổng không được phỏng đoán.
-10. Có thể dùng iterator, stream có kiểm soát, batch nhỏ hoặc pipeline lazy. Cần **ranh giới logic và lỗi rõ ràng**, không nhất thiết vật lý hóa từng dataset.
+1. Converting `"5000"` to `long` belongs to **validate/convert**; multiplying money belongs to **compute** after contract verification.
+2. The default byte-to-`String` conversion can replace malformed byte sequences with replacement characters; a **strict decoder** surfaces the error instead of silently altering IDs.
+3. A comma inside a quoted field is **data**, not a column delimiter. You need a **CSV parser supporting quotes and the agreed grammar**.
+4. Only merge if the **business contract** permits trimming whitespace and case-insensitive normalization; never decide arbitrarily by coding habit.
+5. Report **INVALID_QUANTITY_FORMAT**, record the error/source, and **exclude** that row from revenue computation.
+6. A decoder only determines content; **deduplication/idempotency** is needed to stop the same event from contributing twice, including across retries and restarts.
+7. **Reconciliation failed** because 3+1+2=6; one record is unaccounted for. Investigate and trace before declaring results complete.
+8. It may be rejected or produce spurious replacement characters if the decoder does not maintain state across chunks. Use an incremental decoder and proper framing.
+9. Schema/version contracts and **currency-unit semantic validation** must block or reroute the new data; the summation step must never guess.
+10. You can use iterators, controlled streams, small batches, or lazy pipelines. What is needed is **clear logical and error boundaries**, not materializing every intermediate dataset.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Decode** chuyển dữ liệu được mã hóa thành biểu diễn có thể đọc; **parse** tách cấu trúc; **validate/convert** tạo bản ghi có kiểu và quy tắc rõ ràng; **compute** xử lý nghiệp vụ trên dữ liệu đã được chấp nhận.
-- Tách ranh giới để **báo lỗi đúng tầng**, giữ nguồn gốc bản ghi và tránh tự gán mặc định làm sai dữ liệu.
-- Bản ghi không hợp lệ phải có **đường xử lý riêng và số liệu đối soát**, không âm thầm biến mất khỏi tập dữ liệu.
-- Sự kiện hợp lệ vẫn có thể bị **trùng, đến muộn hoặc sai thứ tự**; cần quy tắc dedup, state, thời gian và kết quả đầu ra bên cạnh decoding.
-- **Java Collections và Stream API** hỗ trợ lọc, biến đổi, gom nhóm, join và tổng hợp các bản ghi typed; không tự biến thành streaming runtime có checkpoint, backpressure hay xử lý phân tán.
-- Trong **batch, streaming và xử lý phân tán**, ranh giới trách nhiệm vẫn giữ nguyên, còn cơ chế đọc theo chunk, trạng thái bền vững, retry, watermark, điều tiết tải và kiểm chứng đầu cuối phải được bổ sung phù hợp.
+- **Decode** turns encoded bytes into readable representation; **parse** extracts structure; **validate/convert** builds strongly-typed records under explicit rules; **compute** runs business logic on accepted data.
+- Separate boundaries to **report errors at the right layer**, preserve record lineage, and prevent silent defaults from corrupting metrics.
+- Invalid records must have a **dedicated handling path and reconciliation metrics**, never silently disappearing from the dataset.
+- Valid events can still be **duplicated, late, or out-of-order**; deduplication, state, time, and sink rules are needed alongside decoding.
+- **Java Collections and the Stream API** support filtering, transforming, grouping, joining, and aggregating typed records; they do not automatically become a streaming runtime with checkpoints, backpressure, or distributed execution.
+- Across **batch, streaming, and distributed processing**, responsibility boundaries remain intact, while chunked reading, durable state, retries, watermarks, load control, and end-to-end verification must be added as appropriate.
 
-Đối với **DATA_PROCESSING**, tách bước giải mã dữ liệu khỏi bước tính toán là cách thiết kế pipeline **dễ hiểu, có thể kiểm tra và có thể sửa chữa**: đầu vào thô được diễn giải một lần theo hợp đồng; các công đoạn **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** chỉ sử dụng những bản ghi đã đủ điều kiện, đồng thời mọi trường hợp chưa đủ điều kiện đều được ghi nhận để xử lý theo chính sách.
+For **DATA_PROCESSING**, separating data decoding from computation makes pipelines **understandable, testable, and repairable**: raw input is interpreted once against a contract; **normalization, filtering, transformation, joining, grouping, and aggregation** consume only qualified records, while all unqualified cases are captured for policy-driven handling.

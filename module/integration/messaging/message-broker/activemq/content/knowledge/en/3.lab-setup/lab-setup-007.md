@@ -1,116 +1,116 @@
-# Quản lý cấu hình, bí mật và phiên bản image để tái lập môi trường ActiveMQ
+# Managing Configuration, Secrets, and Image Versions for Reproducible ActiveMQ Environments
 
-> **Chương:** Môi trường thực hành  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache Artemis trong hệ thống giao tiếp bất đồng bộ bằng queue, topic và Java Messaging Service (JMS/Jakarta Messaging). Bài học xây dựng một phòng lab Docker Compose có thể dựng lại, phân biệt phần cấu hình được quản lý bằng Git với bí mật và trạng thái vận hành của broker.
+> **Chapter:** Lab Setup  
+> **Scope:** Apache ActiveMQ Classic and Apache Artemis in asynchronous messaging systems using queues, topics, and Java Messaging Service (JMS/Jakarta Messaging). This lesson builds a reproducible Docker Compose lab, separating Git-managed configuration from secrets and broker operational state.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this guide, you will be able to:
 
-1. Chốt chính xác **phiên bản broker image, digest, nền tảng CPU, JDK và thư viện JMS** để những lần dựng môi trường sau không âm thầm đổi phần mềm.
-2. Đưa cấu hình queue, routing, redelivery, DLQ và cổng mạng vào tệp được quản lý phiên bản, thay vì chỉnh tay trong container.
-3. Cấp mật khẩu qua Docker Compose secrets, hiểu giới hạn của cách khởi tạo tài khoản với image Artemis chính thức, và không đưa secret vào Git, lệnh chạy hoặc file cấu hình chia sẻ.
-4. Phân tách **cấu hình** (có thể tái tạo), **bí mật** (được cấp riêng) và **dữ liệu broker** (journal, message, bindings; cần lưu/khôi phục có chủ đích).
-5. Kiểm chứng phòng lab bằng chương trình Java/JMS, thử dựng lại với volume mới và ghi nhận bằng chứng về phiên bản, cấu hình cùng hành vi message.
+1. Pin exact **broker image versions, digests, CPU platforms, JDKs, and JMS libraries** so subsequent environment builds do not silently alter software.
+2. Place queue, routing, redelivery, DLQ, and network port settings under version-controlled files instead of editing inside containers by hand.
+3. Supply passwords through Docker Compose secrets, understand the account initialization limits of the official Artemis image, and keep secrets out of Git, shell commands, and shared config files.
+4. Separate **configuration** (reproducible), **secrets** (provisioned independently), and **broker data** (journals, messages, bindings; preserved/restored intentionally).
+5. Verify the lab with a Java/JMS program, test rebuilding with a fresh volume, and record evidence of versions, configs, and message behavior.
 
-Trong thực tế, câu “đã dùng cùng một file Compose” **chưa đủ** để khẳng định hai môi trường giống nhau. Tag `latest` có thể trỏ sang image khác; file `broker.xml` có thể bị sửa sau khi container chạy; volume cũ có thể chứa mật khẩu và queue được tạo từ nhiều tuần trước; ứng dụng có thể phụ thuộc vào một phiên bản thư viện JMS khác.
+In practice, saying "we used the same Compose file" **is not enough** to claim two environments are identical. A `latest` tag may point to a different image; `broker.xml` may have been edited after startup; an old volume may retain passwords and queues created weeks ago; or the application may resolve a different JMS library version.
 
-## 2. Mô hình quản lý: thứ gì phải khóa, thứ gì phải giữ riêng?
+## 2. Management Model: What Must Be Pinned vs. Kept Separate?
 
-| Thành phần | Ví dụ | Cách quản lý đúng | Khi dựng lại môi trường |
+| Component | Example | Proper management | When rebuilding the environment |
 |---|---|---|---|
-| Image broker | `apache/artemis:2.57.0-alpine` | Chọn tag phát hành rồi **khóa bằng digest `sha256`** | Docker kéo đúng image tương ứng digest |
-| Nền tảng chạy | `linux/amd64` hoặc `linux/arm64` | Ghi rõ kiến trúc và Docker Engine/Compose dùng để kiểm thử | Không so sánh thiếu thông tin kiến trúc |
-| Cấu hình broker | `broker.xml`, `activemq.xml`, giới hạn memory, address, redelivery và DLQ | Tệp văn bản trong Git, review diff, gắn commit | Được gắn vào đúng đường dẫn broker sử dụng |
-| Biến cấu hình không nhạy cảm | Tên user lab, cổng, tên service, đường dẫn cấu hình | `compose.yaml` hoặc tệp lock, không chứa secret | Áp dụng như nhau |
-| Mật khẩu, khóa TLS | Password broker, private key, truststore password | Compose secret, secret manager, tệp cục bộ bị Git ignore và được giới hạn quyền đọc | Cấp riêng cho từng môi trường; **không** bắt buộc giữ giá trị secret giống nhau |
-| Trạng thái runtime | Artemis journal/bindings, Classic KahaDB, queue đang tồn đọng | Named volume/snapshot/backup; định nghĩa quy tắc reset | Quyết định rõ “lab sạch” hay “khôi phục dữ liệu” |
-| Java client | `artemis-jakarta-client:2.57.0`; JDK 17 | Ghi dependency version và JDK, khóa transitive dependency khi cần | Biên dịch/chạy cùng stack đã chốt |
+| Broker image | `apache/artemis:2.57.0-alpine` | Pick a release tag, then **pin by `sha256` digest** | Docker pulls the exact image matching that digest |
+| Runtime platform | `linux/amd64` or `linux/arm64` | Record architecture and Docker Engine/Compose versions tested | Avoids comparing results without architecture context |
+| Broker configuration | `broker.xml`, `activemq.xml`, memory limits, addresses, redelivery, and DLQ | Plaintext files in Git, diff-reviewed, tagged to commits | Mounted into the exact path used by the broker |
+| Non-sensitive config vars | Lab username, ports, service names, config paths | `compose.yaml` or lock file, containing no secrets | Applied identically |
+| Passwords, TLS keys | Broker password, private keys, truststore password | Compose secrets, secret manager, or Git-ignored local files with restricted permissions | Provisioned per environment; **not** required to share identical secret values |
+| Runtime state | Artemis journal/bindings, Classic KahaDB, pending queues | Named volumes/snapshots/backups; explicit reset rules | Explicitly decide between "clean lab" and "restored data" |
+| Java client | `artemis-jakarta-client:2.57.0`; JDK 17 | Record dependency versions and JDK; lock transitive dependencies if needed | Compile and run with the pinned stack |
 
-**Tái lập cấu hình** nghĩa là từ cùng mã nguồn cấu hình, phiên bản phần mềm và đầu vào hợp lệ có thể tạo một broker có hành vi mong đợi. **Tái lập dữ liệu** là bài toán khác: nếu cần giữ message đang chờ, transaction, durable subscription, lịch sử nhận/gửi…, phải sao lưu và khôi phục đúng quy trình. Tạo volume trắng sẽ không tái tạo các message tồn đọng trước đó.
+**Reproducible configuration** means producing a broker with expected behavior from the same config source, software versions, and valid inputs. **Reproducible data** is a separate problem: if you need to keep pending messages, transactions, durable subscriptions, or delivery history, you must follow proper backup and restore procedures. Creating a clean volume will not recreate prior backlog.
 
-### Ba lớp ảnh hưởng kết quả kiểm thử
+### Three Layers Affecting Test Outcomes
 
 ```text
 Git commit + image digest + JMS/JDK versions
                   │
                   ▼
-         Cấu hình broker khai báo
-   (queue, topic, routing, DLQ, ACL, TLS)
+       Declared broker configuration
+  (queues, topics, routing, DLQ, ACL, TLS)
                   │
-         Secret được cấp riêng
-                  │
-                  ▼
-      Broker instance và data volume
+      Independently provisioned secrets
                   │
                   ▼
-    Producer/consumer Java + bộ test
+     Broker instance and data volume
                   │
                   ▼
-   Bằng chứng hành vi và phiên bản
+   Java producer/consumer + test suite
+                  │
+                  ▼
+    Behavioral and version evidence
 ```
 
-## 3. Chọn image đúng sản phẩm và chốt phiên bản
+## 3. Selecting the Right Product Image and Pinning Versions
 
-Apache ActiveMQ **Classic** và **Artemis** là hai broker riêng. Chúng có cơ chế cấu hình, lưu trữ và client native khác nhau. Một cấu hình `activemq.xml` của Classic không thể đổi tên thành `broker.xml` để Artemis hiểu.
+Apache ActiveMQ **Classic** and **Artemis** are two distinct brokers. They have different configuration mechanisms, storage engines, and native clients. A Classic `activemq.xml` cannot simply be renamed `broker.xml` for Artemis to understand.
 
-| Đặc tính | ActiveMQ Classic | Apache Artemis |
+| Characteristic | ActiveMQ Classic | Apache Artemis |
 |---|---|---|
-| Image chính thức dùng để tra cứu | `apache/activemq`; kiểm tra tag hiện có trên Docker Hub | `apache/artemis`; ví dụ tag `2.57.0-alpine` |
-| Bản phát hành minh họa | Classic 6.4.0 | Artemis 2.57.0 |
-| JDK broker | Classic 6.4.0 công bố Java 17, 21, 25 | Artemis 2.57.0 yêu cầu Java 17 trở lên |
-| Cấu hình thông thường | `conf/activemq.xml`, JAAS, property files | `etc/broker.xml`, `bootstrap.xml`, `artemis-users.properties`, `artemis-roles.properties` |
-| Persistence | Thường dùng KahaDB; cấu hình qua `persistenceAdapter` | Journal, bindings, paging… trong instance data directory |
-| Java API ở ví dụ | Classic 6.x dùng `jakarta.jms`, OpenWire client `activemq-client` | Artemis Jakarta client `artemis-jakarta-client`, thường dùng Core protocol |
+| Official reference image | `apache/activemq`; check available tags on Docker Hub | `apache/artemis`; e.g., tag `2.57.0-alpine` |
+| Illustrative release | Classic 6.4.0 | Artemis 2.57.0 |
+| Broker JDK | Classic 6.4.0 documents Java 17, 21, 25 | Artemis 2.57.0 requires Java 17 or higher |
+| Typical config | `conf/activemq.xml`, JAAS, property files | `etc/broker.xml`, `bootstrap.xml`, `artemis-users.properties`, `artemis-roles.properties` |
+| Persistence | Typically KahaDB; configured via `persistenceAdapter` | Journal, bindings, paging, etc. in instance data directory |
+| Java API in examples | Classic 6.x uses `jakarta.jms`, OpenWire `activemq-client` | Artemis Jakarta client `artemis-jakarta-client`, typically Core protocol |
 
-**Tag và digest khác nhau:**
+**Tags and digests are different:**
 
-- `apache/artemis:2.57.0-alpine` xác định một **tag có thể được registry cập nhật**; tốt hơn `latest` để biết dòng phần mềm, nhưng chưa phải khóa tuyệt đối.
-- `apache/artemis@sha256:<digest>` xác định nội dung image theo digest được registry cung cấp. Nếu không có đúng digest đó, quá trình kéo image phải thất bại thay vì âm thầm chọn image mới.
-- Digest có thể đại diện manifest đa kiến trúc hoặc manifest riêng của một kiến trúc. Khi điều tra kết quả khác nhau, ghi cả digest **và** `linux/amd64`/`linux/arm64`.
+- `apache/artemis:2.57.0-alpine` identifies a **tag that a registry can update**; better than `latest` for identifying the software line, yet not an immutable lock.
+- `apache/artemis@sha256:<digest>` identifies image content by the registry-assigned digest. If that exact digest is unavailable, image pulling fails rather than silently pulling a newer image.
+- A digest may represent a multi-arch manifest or a single-architecture manifest. When investigating discrepancies, record both the digest **and** `linux/amd64`/`linux/arm64`.
 
-**Cách tạo lock tệp có thể commit vào Git:**
+**How to create a lock file safe to commit to Git:**
 
 ```bash
-# Lần đầu, lấy đúng tag phát hành đã chọn.
+# Initially pull the chosen release tag.
 docker pull apache/artemis:2.57.0-alpine
 
-# Đọc repo digest thực tế sau khi pull.
+# Read the actual repo digest after pulling.
 docker image inspect apache/artemis:2.57.0-alpine \
   --format '{{index .RepoDigests 0}}'
 ```
 
-Nếu đầu ra là `apache/artemis@sha256:...`, sao chép **đúng toàn bộ** vào `.env.lock`:
+If the output is `apache/artemis@sha256:...`, copy **the entire string** into `.env.lock`:
 
 ```dotenv
-# .env.lock — KHÔNG chứa mật khẩu; lưu trong Git.
-# Thay <DIGEST_THUC_TE> bằng 64 ký tự hex từ lệnh inspect.
-ARTEMIS_IMAGE=apache/artemis@sha256:<DIGEST_THUC_TE>
+# .env.lock — contains NO passwords; safe to store in Git.
+# Replace <ACTUAL_DIGEST> with the 64 hex characters from inspect.
+ARTEMIS_IMAGE=apache/artemis@sha256:<ACTUAL_DIGEST>
 ```
 
-Không dùng chuỗi placeholder trên để chạy thật; hãy thay bằng digest đã lấy. Khi nâng phiên bản, tạo thay đổi Git bao gồm digest mới và kết quả kiểm thử. Với môi trường nghiêm ngặt, khóa thêm image JDK/build tool, Maven dependencies và platform; digest của broker không tự khóa JDK đang chạy trên máy phát triển.
+Do not run with the placeholder string above; replace it with the retrieved digest. When upgrading versions, create a Git change containing both the new digest and test results. In strict environments, also pin the JDK/build-tool image, Maven dependencies, and platform; the broker digest alone does not pin the JDK running on the developer's machine.
 
-## 4. Cấu trúc phòng lab
+## 4. Lab Structure
 
-Mọi khối mã ở các mục tiếp theo là **nội dung mẫu để bạn tạo trong một dự án lab riêng**. Các tên tệp trong cây dưới đây minh họa cấu trúc mong muốn; không cần chứa dữ liệu broker trong repository.
+All code blocks in the following sections are **sample contents for you to create in a separate lab project**. The filenames in the tree below illustrate the intended layout; there is no need to store broker runtime data in the repository.
 
 ```text
 activemq-repro-lab/
-├── compose.yaml                    # có thể commit
-├── .env.lock                      # có thể commit: IMAGE digest, không chứa secret
-├── .gitignore                     # có thể commit
+├── compose.yaml                    # safe to commit
+├── .env.lock                      # safe to commit: IMAGE digest, no secrets
+├── .gitignore                     # safe to commit
 ├── config/
 │   └── artemis/
-│       └── broker.xml            # có thể commit: toàn bộ file đã review
+│       └── broker.xml            # safe to commit: full reviewed file
 ├── secrets/
-│   └── artemis_admin_password    # KHÔNG commit
+│   └── artemis_admin_password    # DO NOT commit
 └── app/
-    ├── pom.xml                   # khóa dependency Java và plugin Maven
+    ├── pom.xml                   # pins Java dependencies and Maven plugins
     └── src/main/java/lab/
         └── RoundTrip.java        # JMS integration smoke test
 ```
 
-Tệp `.gitignore` tối thiểu:
+Minimal `.gitignore`:
 
 ```gitignore
 /secrets/
@@ -122,11 +122,11 @@ Tệp `.gitignore` tối thiểu:
 *.jks
 ```
 
-Nếu thư mục `secrets/` đã từng được commit, thêm `.gitignore` **không** xóa secret khỏi Git history. Phải thu hồi/đổi secret bị lộ, xử lý lịch sử theo quy trình của nhóm và ngăn CI/log tiếp tục phát tán giá trị đó. Với khóa TLS, cũng phải bảo đảm backup và artifact của pipeline không công khai private key.
+If `secrets/` was ever committed previously, adding `.gitignore` **does not** remove the secret from Git history. You must revoke/rotate the exposed secret, clean history per team policy, and prevent CI/logs from continuing to leak that value. For TLS keys, also ensure backups and pipeline artifacts do not expose private keys.
 
-## 5. Compose thực hành: Artemis với image khóa và secret dạng tệp
+## 5. Hands-On Compose: Artemis with Pinned Image and File-Based Secret
 
-Đây là ví dụ **chạy trên máy lab**, không mặc định là mẫu production. Dùng image Artemis chính thức, một broker instance có volume lưu trạng thái, cổng chỉ xuất ra localhost, file cấu hình được mount và bí mật được cấp qua Compose secret.
+This example **runs on a lab machine** and is not a default production template. It uses the official Artemis image, a single broker instance with a state volume, ports published only on localhost, mounted configuration files, and a password provisioned via a Compose secret.
 
 **`compose.yaml`:**
 
@@ -140,8 +140,8 @@ services:
       ARTEMIS_USER: labadmin
       ANONYMOUS_LOGIN: "false"
 
-    # Image Artemis chờ ARTEMIS_PASSWORD, không mặc định có biến
-    # ARTEMIS_PASSWORD_FILE. Wrapper đọc file secret ngay khi chạy.
+    # The Artemis image expects ARTEMIS_PASSWORD, and does not have
+    # ARTEMIS_PASSWORD_FILE by default. The wrapper reads the secret file at startup.
     entrypoint: ["/bin/sh", "-eu", "-c"]
     command:
       - |
@@ -157,8 +157,8 @@ services:
       - artemis_admin_password
 
     ports:
-      - "127.0.0.1:61616:61616"   # messaging: chỉ localhost của máy lab
-      - "127.0.0.1:8161:8161"     # management console: chỉ localhost
+      - "127.0.0.1:61616:61616"   # messaging: localhost of lab machine only
+      - "127.0.0.1:8161:8161"     # management console: localhost only
 
     volumes:
       - artemis_instance:/var/lib/artemis-instance
@@ -174,19 +174,19 @@ volumes:
   artemis_instance:
 ```
 
-**Vì sao dùng `$$` trong `command`?** Docker Compose sẽ nội suy một dấu `$` khi đọc YAML. Viết `$$ARTEMIS_PASSWORD` và `$$(...)` bảo đảm dấu `$` được truyền nguyên vẹn vào shell **bên trong** container. Trong khi đó `${ARTEMIS_IMAGE:?...}` được Compose nội suy có chủ đích từ tệp lock.
+**Why use `$$` in `command`?** Docker Compose interpolates a single `$` when parsing YAML. Writing `$$ARTEMIS_PASSWORD` and `$$(...)` ensures `$` is passed intact to the shell **inside** the container. Meanwhile, `${ARTEMIS_IMAGE:?...}` is intentionally interpolated by Compose from the lock file.
 
-**Vì sao mount đúng hai vị trí?**
+**Why mount those exact two paths?**
 
-- `/var/lib/artemis-instance` chứa cả instance, cấu hình runtime, journal và bindings của Artemis; named volume giúp dữ liệu tồn tại sau khi container dừng hoặc tạo lại.
-- `/var/lib/artemis-instance/etc-override` là cơ chế được image Artemis hỗ trợ để chép cấu hình người dùng lên thư mục `etc` khi startup. Thư mục `config/artemis` trên host phải chứa **file `broker.xml` hoàn chỉnh**, không phải XML rời rạc. Việc mount read-only ngăn broker sửa bản gốc trên host.
-- Compose secret được mount vào `/run/secrets/artemis_admin_password`, thay vì đưa giá trị trực tiếp vào `compose.yaml` hoặc `docker compose config`. Compose cần quyền đọc file nguồn trên host để tạo mount.
+- `/var/lib/artemis-instance` contains Artemis's instance, runtime configuration, journal, and bindings; a named volume preserves data across container stops or recreates.
+- `/var/lib/artemis-instance/etc-override` is the mechanism supported by the Artemis image to copy user configs into `etc` at startup. The host's `config/artemis` directory must contain a **complete `broker.xml` file**, not fragmented XML snippets. Mounting read-only prevents the broker from modifying the host original.
+- The Compose secret mounts at `/run/secrets/artemis_admin_password` instead of placing the value directly in `compose.yaml` or `docker compose config`. Compose requires read permission on the host source file to mount it.
 
-**Giới hạn bảo mật phải hiểu đúng:** wrapper buộc phải chuyển secret từ file vào biến `ARTEMIS_PASSWORD` vì đây là giao diện khởi tạo image Artemis được công bố. Bí mật không trở thành giá trị khai báo trong `environment` của Compose, nhưng vẫn có thể xuất hiện trong môi trường của tiến trình và trong cơ chế khởi tạo user; nó **không** có mức cô lập giống một tích hợp secret manager native. Giữ quyền truy cập máy/daemon/container ở mức tin cậy, không bật shell tracing `set -x` và không log các biến môi trường. Với production có chính sách cấm secret trong env/process arguments, hãy cấp tài khoản bằng quy trình provisioning/secret manager riêng đã kiểm duyệt, không sử dụng wrapper minh họa này.
+**Security limits to understand clearly:** the wrapper must transfer the secret from the file into `ARTEMIS_PASSWORD` because that is the published initialization interface of the Artemis image. The secret does not appear as a literal in Compose's `environment`, yet it can still appear in process environment variables and user initialization files; it **does not** provide the isolation of a native secret manager integration. Keep host/daemon/container access restricted, do not enable shell tracing `set -x`, and do not log environment variables. In production environments prohibiting secrets in env/process arguments, provision accounts via an approved secret manager or provisioning pipeline instead of this illustrative wrapper.
 
-### 5.1. Chuẩn bị secret cục bộ
+### 5.1. Preparing the Local Secret
 
-Trên Bash/Linux/macOS:
+On Bash/Linux/macOS:
 
 ```bash
 mkdir -p config/artemis secrets
@@ -198,59 +198,59 @@ unset LAB_BROKER_PASSWORD
 chmod 600 secrets/artemis_admin_password
 ```
 
-**Nếu chạy Docker Engine trực tiếp trên Linux:** image Artemis Alpine chạy tiến trình với user không phải root (thường UID/GID `1001`). Compose secret lấy từ `file:` giữ quyền của file nguồn do cơ chế bind mount; `chmod 600` chỉ cho chủ sở hữu trên host đọc được và có thể khiến container báo `Permission denied`. Trước khi `up`, xem UID/GID **thực tế của image đã khóa** rồi cấp quyền đọc riêng cho UID container qua ACL:
+**If running Docker Engine directly on Linux:** the Alpine Artemis image runs its process as a non-root user (often UID/GID `1001`). A Compose secret from `file:` retains source file permissions due to bind-mounting; `chmod 600` only permits the host owner to read it and can cause `Permission denied` inside the container. Before `up`, inspect the **actual UID/GID of the pinned image** and grant read permission specifically to the container UID via ACL:
 
 ```bash
-# Xem numeric UID/GID của user mặc định trong đúng image đã khóa.
+# Inspect the numeric UID/GID of the default user in the exact pinned image.
 docker compose --env-file .env.lock run --rm --no-deps \
   --entrypoint /bin/sh broker -c id
 
-# Ví dụ khi id báo uid=1001; yêu cầu filesystem có hỗ trợ POSIX ACL.
+# Example when id reports uid=1001; requires filesystem POSIX ACL support.
 setfacl -m u:1001:r secrets/artemis_admin_password
 getfacl secrets/artemis_admin_password
 ```
 
-Nếu máy không có `setfacl`, có thể cấp quyền đọc cho GID container bằng cách đổi group của file (chẳng hạn `sudo chgrp 1001 secrets/artemis_admin_password` và `chmod 640 secrets/artemis_admin_password`). Chỉ áp dụng sau khi xác nhận UID/GID; đừng chữa lỗi bằng `chmod 644` vì nó cho tất cả user trên host đọc mật khẩu. Với Docker rootless/user namespace hoặc Docker Desktop, quy tắc ánh xạ UID khác nhau: kiểm tra quyền đọc trong môi trường thực tế. Tương tự, bảo đảm thư mục `config/artemis` cho phép user trong container đọc file cấu hình.
+If your machine lacks `setfacl`, you can grant read access to the container GID by changing the file's group (for example `sudo chgrp 1001 secrets/artemis_admin_password` and `chmod 640 secrets/artemis_admin_password`). Only apply this after confirming the UID/GID; never work around it with `chmod 644`, which lets every local host user read the password. With rootless Docker/user namespaces or Docker Desktop, UID mapping rules differ: test read permissions in your actual environment. Likewise, ensure `config/artemis` allows the container user to read configuration files.
 
-Hãy dùng một mật khẩu mạnh dành riêng cho lab. Lệnh nhập ở chế độ ẩn tránh ghi chính mật khẩu vào shell history; không viết `echo 'password' > ...` trong terminal được ghi log. Trên Windows, tạo file UTF-8 **không có BOM**, kiểm tra ACL của tệp nguồn và bảo đảm Docker Desktop có quyền đọc thư mục đã chia sẻ. `chmod 600` là lệnh POSIX, không áp dụng nguyên nghĩa cho ACL Windows.
+Use a strong password dedicated to the lab. Reading in hidden mode avoids recording the password in shell history; never run `echo 'password' > ...` in a logged terminal. On Windows, create a UTF-8 file **without BOM**, inspect host ACLs on the source file, and verify Docker Desktop has read access to the shared directory. `chmod 600` is a POSIX command and does not apply literally to Windows ACLs.
 
-Compose secret với `file:` trên Docker Compose cục bộ được bind-mount từ file nguồn; **không** có nghĩa nội dung bí mật chỉ nằm trong bộ nhớ hoặc được mã hóa trong kho bí mật quản lý tập trung. Bảo vệ cả máy phát triển, backup, quyền đọc file và hệ thống CI.
+A Compose secret with `file:` in local Docker Compose is bind-mounted from a host file; it does **not** mean the secret lives solely in memory or is encrypted in a centralized secret vault. Protect the development machine, backups, file permissions, and CI systems alike.
 
-### 5.2. Khởi chạy và lấy cấu hình chuẩn từ chính image đã khóa
+### 5.2. Starting Up and Extracting the Baseline Config from the Pinned Image
 
-Ở lần đầu, `config/artemis/` có thể rỗng; image tự tạo broker instance cùng cấu hình mặc định trong named volume. Thực hiện từ thư mục gốc lab:
+Initially, `config/artemis/` can be empty; the image creates the broker instance with its default config inside the named volume. Run from the lab root directory:
 
 ```bash
-# Kiểm tra cấu trúc Compose và image được tham chiếu.
+# Validate Compose structure and referenced image.
 docker compose --env-file .env.lock config --quiet
 docker compose --env-file .env.lock config --images
 
-# Tạo instance. Đọc log để biết broker đã khởi động xong.
+# Create instance. Read logs to see when the broker finishes starting.
 docker compose --env-file .env.lock up -d
 docker compose --env-file .env.lock logs --tail=100 broker
 
-# Lấy broker.xml ĐẦY ĐỦ được sinh bởi đúng image đang chạy.
+# Extract the FULL broker.xml generated by the exact running image.
 docker compose --env-file .env.lock cp \
   broker:/var/lib/artemis-instance/etc/broker.xml \
   ./config/artemis/broker.xml
 ```
 
-Sau bước sao chép, **kiểm tra file trước khi commit**, đặc biệt các trường liên quan đến cluster credential, địa chỉ bind, đường dẫn, secret hoặc bất kỳ chuỗi mặc định không an toàn. Mặc định thông tin user/password thường được Artemis lưu trong các file authentication khác của instance; đừng sao chép nguyên thư mục `etc` cùng file người dùng, private key vào Git.
+After copying, **inspect the file before committing**, especially fields related to cluster credentials, bind addresses, paths, secrets, or any insecure defaults. User/password credentials are usually stored by Artemis in other authentication files inside the instance; do not copy the entire `etc` directory containing user files and private keys into Git.
 
-Sửa `config/artemis/broker.xml` như mục 6 rồi áp dụng bằng:
+Edit `config/artemis/broker.xml` as in section 6 and apply with:
 
 ```bash
 docker compose --env-file .env.lock restart broker
 docker compose --env-file .env.lock logs --tail=100 broker
 ```
 
-Ở lần khởi động kế tiếp, cơ chế `etc-override` chép file được mount sang `etc` runtime. **Đừng chỉ nhìn file host đã đổi rồi suy rằng broker hot-reload mọi thiết lập**; hãy kiểm tra log và hành vi sau restart. Với thay đổi chỉ hỗ trợ tại thời điểm khởi tạo, có thể cần tạo instance mới hoặc chạy quy trình migration riêng.
+On the next startup, the `etc-override` mechanism copies mounted files into runtime `etc`. **Do not assume the broker hot-reloads every setting just because you edited the host file**; check logs and behavior after restarting. For settings only supported at initialization time, you may need a fresh instance or a separate migration step.
 
-## 6. Khai báo queue, routing và DLQ có thể review
+## 6. Declaring Reviewable Queues, Routing, and DLQ
 
-Mở **file `broker.xml` đầy đủ vừa lấy**. Bên trong khối `<core>`, bổ sung hoặc chỉnh sửa **các mục có sẵn** `<address-settings>` và `<addresses>`. Không thêm hai phần tử cấp cao trùng nhau khi file đã có các mục này.
+Open **the full `broker.xml` file you extracted**. Inside `<core>`, add to or modify **the existing `<address-settings>` and `<addresses>` sections**. Do not add duplicate top-level elements when the file already contains them.
 
-Ví dụ nội dung **của một entry** trong `<address-settings>`:
+Example content for **an entry** inside `<address-settings>`:
 
 ```xml
 <address-setting match="orders.#">
@@ -261,7 +261,7 @@ Ví dụ nội dung **của một entry** trong `<address-settings>`:
 </address-setting>
 ```
 
-Ví dụ các address **bên trong** `<addresses>`:
+Example addresses **inside** `<addresses>`:
 
 ```xml
 <address name="orders.lab">
@@ -277,25 +277,25 @@ Ví dụ các address **bên trong** `<addresses>`:
 </address>
 ```
 
-Nếu cấu hình mẫu đã có address `DLQ`, **chỉ sửa entry đó**; đừng tạo bản trùng tên. Trong Artemis, `ANYCAST` định tuyến tới queue, còn `MULTICAST` thường phục vụ semantics topic/subscription. Queue `orders.lab` được khai báo tường minh để phép thử không phụ thuộc vào chế độ tự tạo resource. Với `max-delivery-attempts=3` và `redelivery-delay=1000`, sau các lần phân phối thất bại theo chính sách broker, message được chuyển về DLQ thay vì được xử lý vô hạn.
+If the generated config already has a `DLQ` address, **edit that entry only**; do not create a duplicate with the same name. In Artemis, `ANYCAST` routes to queues, whereas `MULTICAST` typically serves topic/subscription semantics. Queue `orders.lab` is declared explicitly so tests do not depend on resource auto-creation. With `max-delivery-attempts=3` and `redelivery-delay=1000`, after failed delivery attempts per broker policy, the message moves to `DLQ` rather than looping indefinitely.
 
-Không đặt mật khẩu trong `broker.xml` hoặc `bootstrap.xml` nếu có thể cấp bằng nguồn secret được quản trị riêng. Ngoài định nghĩa queue, một môi trường đáng tin cậy cần khai báo nhất quán các phần cấu hình sau, tùy phạm vi bài kiểm thử:
+Do not place passwords in `broker.xml` or `bootstrap.xml` if they can be provisioned via a separately managed secret source. Beyond queue definitions, a reliable environment needs consistent declarations across these configuration groups, depending on test scope:
 
-| Nhóm cấu hình | Nội dung cần kiểm soát | Vì sao tác động đến kết quả |
+| Config group | Settings to control | Why it affects outcomes |
 |---|---|---|
-| Acceptor/protocol | `CORE`, `OPENWIRE`, `AMQP`, cổng, host bind | Java client không kết nối được nếu protocol/port lệch |
-| Security | `security-enabled`, authentication, authorization, vai trò | Queue tồn tại nhưng tài khoản không có quyền gửi/nhận |
-| Address routing | `ANYCAST`/`MULTICAST`, queue, topic subscription | Message có thể đi sai loại destination |
-| Redelivery | delay, max delivery attempts, DLQ | Cùng một chương trình nhưng số lần nhận khác nhau |
-| Paging/memory | `max-size-bytes`, `address-full-policy` | Producer có thể bị chặn, fail hoặc paging |
-| Durability | Message persistent, journal/data volume | Mất dữ liệu khi restart hoặc khi xóa volume |
-| TLS | Keystore/truststore, giao thức TLS | Kết nối plaintext local khác production |
+| Acceptor/protocol | `CORE`, `OPENWIRE`, `AMQP`, ports, bind host | Java client cannot connect if protocol/port mismatches |
+| Security | `security-enabled`, authentication, authorization, roles | Queue exists, yet account lacks send/receive rights |
+| Address routing | `ANYCAST`/`MULTICAST`, queues, topic subscriptions | Message can route to the wrong destination type |
+| Redelivery | delay, max delivery attempts, DLQ | Same program sees different delivery counts |
+| Paging/memory | `max-size-bytes`, `address-full-policy` | Producer may block, fail, or trigger paging |
+| Durability | Persistent messages, journal/data volume | Data loss on restart or volume deletion |
+| TLS | Keystore/truststore, TLS protocol | Local plaintext connections differ from production |
 
-Quy tắc thực hành: trước khi áp dụng `broker.xml` mới, review diff và kiểm tra toàn bộ file XML hợp lệ với **đúng phiên bản Artemis**. Fragment trên mô tả các phần cần sửa, không phải một `broker.xml` hoàn chỉnh tự chạy.
+Practical rule: before applying a new `broker.xml`, review the diff and validate the entire XML against **the exact Artemis version**. The fragments above describe sections to modify, not a self-contained `broker.xml`.
 
-## 7. Java/JMS: xác minh broker sau khi dựng lại
+## 7. Java/JMS: Verifying the Broker After Rebuilding
 
-Ví dụ sử dụng **JDK 17**, `jakarta.jms` và thư viện `org.apache.artemis:artemis-jakarta-client:2.57.0`. Chương trình đọc mật khẩu trực tiếp từ file local, gửi một message persistent vào queue `orders.lab` trong transaction và đọc lại sau khi commit. Nó kiểm tra được đồng thời thông tin đăng nhập, giao thức Core, cấu hình destination và JMS transaction cơ bản.
+This example uses **JDK 17**, `jakarta.jms`, and `org.apache.artemis:artemis-jakarta-client:2.57.0`. The program reads the password directly from the local file, sends a persistent message to `orders.lab` inside a transaction, and reads it back after committing. It simultaneously verifies credentials, Core protocol, destination configuration, and basic JMS transactions.
 
 **`app/pom.xml`:**
 
@@ -364,7 +364,7 @@ public class RoundTrip {
                 "Usage: RoundTrip <password-file>");
         }
 
-        // File do người chạy cung cấp; không hardcode password trong mã.
+        // File provided by caller; do not hardcode password in code.
         String password = Files.readString(
             Path.of(args[0]), StandardCharsets.UTF_8);
         if (password.isEmpty()) {
@@ -384,7 +384,7 @@ public class RoundTrip {
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
                     .send(queue, payload);
 
-                // Message trong local transaction chỉ có hiệu lực sau commit.
+                // Messages in a local transaction take effect only after commit.
                 context.commit();
 
                 String received = context.createConsumer(queue)
@@ -395,7 +395,7 @@ public class RoundTrip {
                         "Message mismatch or timeout: " + received);
                 }
 
-                // Ack cho message đã nhận trong session giao dịch.
+                // Acknowledge the received message in the transacted session.
                 context.commit();
                 System.out.println("PASS: " + payload);
             }
@@ -406,7 +406,7 @@ public class RoundTrip {
 }
 ```
 
-Chạy từ **thư mục gốc lab** sau khi log broker báo sẵn sàng:
+Run from the **lab root directory** after broker logs indicate readiness:
 
 ```bash
 java -version
@@ -415,51 +415,51 @@ mvn -f app/pom.xml -q compile exec:java \
   -Dexec.args=secrets/artemis_admin_password
 ```
 
-Đường dẫn secret trong lệnh nằm ở host, **không phải** `/run/secrets/...` trong container. Nếu bạn chạy Java từ một container khác, cần cấp secret cho chính container đó qua Compose và đổi URI thành `tcp://broker:61616` trên cùng mạng Docker. Ví dụ sử dụng admin user để giảm bước tạo role của lab; trong hệ thống thật cần tài khoản producer/consumer riêng với quyền tối thiểu.
+The secret path in the command is on the host, **not** `/run/secrets/...` inside the container. If you run Java from another container, provision the secret to that container via Compose and change the URI to `tcp://broker:61616` on the same Docker network. This example uses the admin user to minimize role-setup steps in the lab; real systems require separate producer/consumer accounts with least-privilege permissions.
 
-Một lần in `PASS: order-...` chứng minh luồng happy-path với queue và transaction, **chưa** chứng minh redelivery/DLQ, durable topic subscription, TLS, tải nặng hay recovery khi broker crash. Các mục đó cần bộ kiểm thử tích hợp riêng.
+A single `PASS: order-...` output proves the queue and transaction happy path, **not** redelivery/DLQ, durable topic subscriptions, TLS, heavy load, or broker crash recovery. Those require separate integration tests.
 
-### 7.1. Kiểm thử redelivery và DLQ sau smoke test
+### 7.1. Testing Redelivery and DLQ After the Smoke Test
 
-Tạo một consumer dùng `JMSContext.SESSION_TRANSACTED`, đọc message rồi gọi `rollback()` thay vì `commit()`. Gửi message mới, nhận và rollback lặp lại, ghi lại `JMSXDeliveryCount`, thời gian giữa các lần phân phối, sau đó dùng consumer trên queue `DLQ` để xác minh message đã được chuyển vào đó. Với cấu hình mục 6, kiểm tra tối thiểu:
+Create a consumer using `JMSContext.SESSION_TRANSACTED`, read a message, and call `rollback()` instead of `commit()`. Send a new message, receive and roll back repeatedly, record `JMSXDeliveryCount` and the interval between deliveries, and then use a consumer on queue `DLQ` to confirm the message moved there. With the config in section 6, verify at minimum:
 
-- Message không biến mất ngay sau rollback đầu tiên.
-- Delay và số lần phân phối không vượt kỳ vọng từ `redelivery-delay` / `max-delivery-attempts`.
-- Message xuất hiện trong `DLQ` và không tiếp tục xoay vô hạn ở `orders.lab`.
-- Restart broker với volume giữ nguyên không làm mất message persistent đã được commit.
+- The message does not disappear immediately after the first rollback.
+- Delays and delivery counts match expectations from `redelivery-delay` / `max-delivery-attempts`.
+- The message appears in `DLQ` and does not cycle endlessly in `orders.lab`.
+- Restarting the broker with the volume preserved does not lose committed persistent messages.
 
-Phải để broker có đủ quyền/định nghĩa DLQ, và test tạo identifier riêng để không vô tình tiêu thụ message của test khác. Không dùng `AUTO_ACKNOWLEDGE` để đánh giá rollback: chế độ đó không tạo transaction.
+Ensure the broker has proper permissions/definitions for `DLQ`, and generate unique identifiers in tests so they do not accidentally consume messages from other tests. Do not use `AUTO_ACKNOWLEDGE` to evaluate rollback: that mode does not create a transaction.
 
-## 8. Phân biệt secret ban đầu và thay đổi tài khoản sau khi instance tồn tại
+## 8. Distinguishing Initial Secrets from Account Changes After an Instance Exists
 
-Đây là một điểm dễ bị bỏ sót khi đánh giá môi trường có “tái lập được” hay không.
+This point is easily overlooked when evaluating whether an environment is "reproducible."
 
-1. Ở **lần đầu tiên** image Artemis tạo `/var/lib/artemis-instance`, các biến `ARTEMIS_USER` và `ARTEMIS_PASSWORD` được dùng để tạo user quản trị ban đầu.
-2. Những lần container sau sử dụng lại named volume đã có instance; thay nội dung `secrets/artemis_admin_password` trong Compose **không đồng nghĩa** đã đổi mật khẩu nằm trong cơ sở xác thực của broker.
-3. Nếu file secret trên host đổi nhưng user trong instance chưa được cập nhật tương ứng, Java smoke test có thể thất bại với lỗi authentication dù Compose đã restart bình thường.
-4. Để xoay mật khẩu thực sự, cần quy trình quản trị user của Artemis (thay credential trong backend xác thực, cập nhật secret theo thứ tự an toàn, xác minh client mới, thu hồi credential cũ). Không dùng việc xóa dữ liệu để “reset mật khẩu” ở môi trường cần bảo toàn message.
+1. The **first time** the Artemis image creates `/var/lib/artemis-instance`, `ARTEMIS_USER` and `ARTEMIS_PASSWORD` are used to create the initial admin user.
+2. Subsequent containers reuse the named volume containing the existing instance; changing `secrets/artemis_admin_password` in Compose **does not** update the password stored inside the broker's authentication store.
+3. If the host secret file changes without updating the user in the instance, the Java smoke test can fail with an authentication error even though Compose restarted cleanly.
+4. To actually rotate passwords, follow Artemis's user-management procedure (update credentials in the auth backend, update secrets in a safe order, verify new clients, revoke old credentials). Never delete data to "reset a password" in an environment that needs message preservation.
 
-Khi xây một môi trường lab **hoàn toàn mới**, có thể dùng một project name/volume mới và chạy script provisioning một lần. Trong môi trường tồn tại lâu, hãy coi identity store và dữ liệu broker là tài sản cần backup và migration có kiểm soát.
+When building a **brand-new** lab environment, you can use a new project name/volume and run the provisioning step once. In long-lived environments, treat identity stores and broker data as assets requiring controlled backups and migrations.
 
-### Compose secrets không tự giải quyết mọi vấn đề bảo mật
+### Compose Secrets Do Not Solve All Security Concerns
 
-| Rủi ro | Cách giảm |
+| Risk | Mitigation |
 |---|---|
-| Secret lộ qua Git, CI artifact hoặc log debug | Git ignore, secret scanner, không log giá trị, không hiển thị `env`/`printenv` |
-| Secret file trên host bị đọc bởi user không liên quan | ACL/permissions, ổ đĩa/backup được bảo vệ, secret manager khi triển khai thật |
-| Secret được export vào env tiến trình | Chỉ dùng wrapper khởi tạo trong lab; production tích hợp credential provider phù hợp |
-| Broker lộ cổng console/message ra mạng | Bind host `127.0.0.1` trong lab, firewall, TLS và auth theo role ở production |
-| Credential dùng chung cho mọi producer/consumer | Tách user, role; cho phép `send`/`consume` đúng address |
-| Secret bị xoay trên host nhưng broker chưa áp dụng | Quy trình cập nhật credential server và restart/refresh cần thiết; chạy lại smoke test |
-| Backup lưu private key, file user, journal | Mã hóa backup, giới hạn quyền truy cập và retention |
+| Secrets leaked via Git, CI artifacts, or debug logs | Git ignore, secret scanners, never log values, never print `env`/`printenv` |
+| Host secret file readable by unrelated users | ACLs/permissions, protected disks/backups, secret manager in production |
+| Secret exported into process environment | Use init wrapper only in lab; production uses an appropriate credential provider |
+| Broker exposes console/messaging ports on network | Bind `127.0.0.1` in lab; firewall, TLS, and role-based auth in production |
+| Shared credentials across all producers/consumers | Separate users and roles; grant `send`/`consume` per address |
+| Host secret rotated while broker still holds old value | Server credential update procedure and required restart/refresh; rerun smoke test |
+| Backups containing private keys, user files, journals | Encrypt backups, restrict access, and enforce retention |
 
-**TLS:** Khi lab tiến tới kiểm thử mạng hoặc production, bảo đảm transport connector/acceptor yêu cầu TLS và client Java tin cậy certificate đúng hostname. Chỉ mount keystore/truststore theo nguyên tắc least privilege; không đóng gói private key vào Docker image hoặc đẩy vào Git. Mật khẩu cho keystore cũng là secret riêng, không thay bằng literal trong YAML.
+**TLS:** When advancing to network testing or production, ensure transport connectors/acceptors require TLS and Java clients trust certificates matching the hostname. Mount keystores/truststores with least privilege; never bake private keys into Docker images or push them to Git. Keystore passwords are also distinct secrets, not literals in YAML.
 
-## 9. Áp dụng nguyên tắc tương tự với ActiveMQ Classic
+## 9. Applying the Same Principles to ActiveMQ Classic
 
-Classic không đọc `/var/lib/artemis-instance/etc-override` và không dùng format `broker.xml` của Artemis. Đường dẫn cần kiểm soát là `conf/activemq.xml` trong bản phân phối Classic, cùng các file `login.config`, `users.properties`, `groups.properties` hoặc cấu hình xác thực mà hệ thống thực sự sử dụng.
+Classic does not read `/var/lib/artemis-instance/etc-override` and does not use Artemis's `broker.xml` format. The paths to manage are `conf/activemq.xml` in the Classic distribution, along with `login.config`, `users.properties`, `groups.properties`, or whichever authentication files the setup uses.
 
-**Một đoạn `activemq.xml` minh họa, đặt trong file cấu hình Classic hoàn chỉnh của đúng bản phát hành:**
+**An illustrative `activemq.xml` snippet, placed within a complete Classic config file for the exact release:**
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
@@ -476,12 +476,12 @@ Classic không đọc `/var/lib/artemis-instance/etc-override` và không dùng 
 </broker>
 ```
 
-Trong cấu hình Classic thực tế, file đầy đủ còn có Spring beans, security plugins, policies, management, web console…; không thay thế toàn bộ file mặc định chỉ bằng fragment trên. Nếu bật `jaasAuthenticationPlugin`, phải cấp `login.config`, file user/role và thiết lập phân quyền phù hợp, đồng thời loại bỏ credentials mặc định. Classic mặc định có thể mở OpenWire không mã hóa; chỉ dùng cổng localhost cho lab, dùng TLS khi qua mạng không tin cậy.
+In a real Classic configuration, the full file also includes Spring beans, security plugins, policies, management, and web console settings; do not replace the default file solely with the snippet above. If enabling `jaasAuthenticationPlugin`, supply `login.config`, user/role files, and proper authorization while removing default credentials. Classic may expose OpenWire unencrypted by default; use localhost ports in labs and TLS over untrusted networks.
 
-Java client phụ thuộc dòng Classic:
+Java client dependency for Classic:
 
 ```xml
-<!-- Classic 6.4.x: dùng Jakarta Messaging / jakarta.jms -->
+<!-- Classic 6.4.x: uses Jakarta Messaging / jakarta.jms -->
 <dependency>
   <groupId>org.apache.activemq</groupId>
   <artifactId>activemq-client</artifactId>
@@ -501,133 +501,133 @@ try (JMSContext context = factory.createContext("labuser", password)) {
 }
 ```
 
-Với Classic **5.x**, artifact `activemq-client` thông thường sử dụng `javax.jms`, còn client `activemq-client-jakarta` là lựa chọn riêng để ứng dụng Jakarta kết nối broker Classic 5.x từ xa. Chọn sai namespace sẽ gây lỗi biên dịch/classpath dù server và cổng đúng.
+For Classic **5.x**, the standard `activemq-client` artifact uses `javax.jms`, whereas `activemq-client-jakarta` is a separate option for Jakarta applications connecting remotely to a Classic 5.x broker. Choosing the wrong namespace causes compile/classpath errors even when the server and port are right.
 
-Khi lập phòng lab Classic có thể tái lập, vẫn khóa `apache/activemq` image bằng digest sau khi xác nhận tag có thật; mount **đúng đường dẫn cấu hình của image cụ thể**; đặt kho KahaDB vào volume riêng; tách secret JAAS ra ngoài Git; và chạy smoke test OpenWire cùng bài kiểm thử restart/redelivery. **Không tái sử dụng Compose/image/đường dẫn của Artemis chỉ bằng cách thay tên image.**
+When setting up a reproducible Classic lab, still pin the `apache/activemq` image by digest after confirming the tag exists; mount **the exact config path for that image**; place KahaDB in a separate volume; keep JAAS secrets out of Git; and run an OpenWire smoke test plus restart/redelivery tests. **Do not reuse Artemis Compose files/images/paths merely by changing the image name.**
 
-## 10. Quy trình chạy lại và kiểm chứng khả năng tái lập
+## 10. Re-Running and Verifying Reproducibility
 
-### 10.1. Từ một checkout mới
+### 10.1. From a Fresh Checkout
 
-1. Checkout đúng commit chứa `compose.yaml`, `.env.lock`, `config/artemis/broker.xml`, `pom.xml` và chương trình Java.
-2. Chuẩn bị Docker/Compose và JDK 17 theo phiên bản đội dự án đã chốt; xác nhận nền tảng CPU.
-3. Cấp secret mới vào `secrets/artemis_admin_password` bằng kênh tin cậy; bảo đảm file không nằm trong Git.
-4. Chạy `docker compose --env-file .env.lock config --quiet` rồi `config --images`; xác nhận image được trỏ tới digest dự kiến.
-5. Khởi động broker với **volume trắng** cho test clean-room; đọc log startup, không nhầm trạng thái “container running” với “broker ready”.
-6. Chạy `RoundTrip` và bộ test queue/topic, rollback, DLQ, restart; ghi lại kết quả và thời gian.
-7. Ghi chính xác image digest, JDK, dependency Maven, hash `broker.xml` và commit Git vào báo cáo test.
+1. Check out the exact commit containing `compose.yaml`, `.env.lock`, `config/artemis/broker.xml`, `pom.xml`, and the Java program.
+2. Prepare Docker/Compose and JDK 17 matching the versions pinned by the team; confirm CPU architecture.
+3. Provision a fresh secret into `secrets/artemis_admin_password` through a trusted channel; ensure the file is not tracked by Git.
+4. Run `docker compose --env-file .env.lock config --quiet` and `config --images`; verify the image points to the expected digest.
+5. Start the broker with a **clean volume** for a clean-room test; read startup logs without confusing "container running" with "broker ready."
+6. Run `RoundTrip` and queue/topic, rollback, DLQ, and restart test suites; record results and timings.
+7. Record the exact image digest, JDK, Maven dependencies, `broker.xml` hash, and Git commit in the test report.
 
-### 10.2. Kiểm tra cấu hình đã áp dụng
+### 10.2. Verifying Applied Configuration
 
 ```bash
-# Xác nhận Compose trỏ tới image khóa và mount mong đợi.
+# Confirm Compose points to the pinned image and expected mounts.
 docker compose --env-file .env.lock config --images
 docker compose --env-file .env.lock config --quiet
 
-# Kiểm tra logs: broker load cấu hình, queue có thể tạo, không có lỗi auth.
+# Check logs: broker loads config, queue can be created, no auth errors.
 docker compose --env-file .env.lock logs --tail=200 broker
 
-# Băm file host để gắn vào kết quả kiểm thử.
+# Hash host file to attach to test results.
 sha256sum config/artemis/broker.xml
 
-# So sánh file được broker sử dụng và bản Git (sau startup).
+# Compare file used by the broker with the Git copy (after startup).
 docker compose --env-file .env.lock exec broker \
   cmp /var/lib/artemis-instance/etc/broker.xml \
       /var/lib/artemis-instance/etc-override/broker.xml
 ```
 
-Lệnh `cmp` phụ thuộc tiện ích có trong image; nếu image tối giản không có `cmp`, dùng `docker compose cp` lấy bản runtime ra một thư mục kiểm thử tạm thời **bên ngoài Git** rồi so sánh trên host. Khi file host vừa sửa mà chưa restart, khác biệt này là tín hiệu cần điều tra.
+`cmp` depends on utilities available in the image; if a minimal image lacks `cmp`, use `docker compose cp` to extract the runtime copy to a temporary test directory **outside Git** and compare on the host. If the host file was just edited without restarting, this discrepancy is a signal to investigate.
 
-### 10.3. Phân biệt restart và clean-room
+### 10.3. Distinguishing Restart from Clean-Room
 
-| Thao tác | Cấu hình có thể thay đổi? | Message/journal cũ còn không? | Mục đích |
+| Operation | Can configuration change? | Do old messages/journals remain? | Purpose |
 |---|---|---|---|
-| `docker compose restart broker` | Đọc lại theo cơ chế startup/override | **Còn** trong named volume | Kiểm tra restart với state hiện có |
-| `docker compose down` rồi `up -d` | Container mới theo image lock và mount | **Còn** vì volume vẫn tồn tại | Kiểm tra tái tạo container |
-| Chạy cùng Compose với **project name khác** và volume mới | Dựng từ đầu bằng cấu hình nguồn | **Không** có message cũ | Kiểm tra clean-room |
-| `docker compose down -v` | Xóa named volume của project | **Mất** journal, bindings, credential ban đầu | Chỉ thực hiện ở lab dữ liệu bỏ được |
+| `docker compose restart broker` | Reloaded per startup/override rules | **Remain** in named volume | Test restart with existing state |
+| `docker compose down` then `up -d` | New container from pinned image and mounts | **Remain** because volume persists | Test container recreation |
+| Running same Compose with **different project name** and fresh volume | Built from scratch using source config | **No** old messages | Clean-room verification |
+| `docker compose down -v` | Deletes project named volume | **Lost** journals, bindings, initial credentials | Use only in disposable labs |
 
-Một cách thử sạch mà vẫn giữ project hiện tại là dừng project đang chiếm các cổng 61616/8161, rồi dùng project name mới:
+A clean way to test without disturbing the current project is to stop the project holding ports 61616/8161, then run under a new project name:
 
 ```bash
 docker compose --env-file .env.lock down
 
-# -p tạo namespace project/volume khác dù compose.yaml có name cố định.
+# -p creates a distinct project/volume namespace even when compose.yaml sets name.
 docker compose -p artemis-clean-check --env-file .env.lock up -d
 docker compose -p artemis-clean-check --env-file .env.lock logs --tail=100 broker
 
-# Chạy RoundTrip, kiểm tra DLQ/transaction, ghi nhận kết quả.
+# Run RoundTrip, verify DLQ/transactions, record results.
 
-# Chỉ dọn project thử nghiệm sau khi xác nhận không cần giữ dữ liệu.
+# Clean up the test project only after confirming no data needs to be kept.
 docker compose -p artemis-clean-check --env-file .env.lock down -v
 ```
 
-Nếu mật khẩu đã được thay đổi trên host sau khi instance của project gốc ra đời, phép thử clean-room dùng mật khẩu mới sẽ hoạt động với user vừa tạo, trong khi project gốc có thể vẫn dùng credential cũ. Điều đó thể hiện **drift trạng thái**, không phải image digest bị sai.
+If the password was changed on the host after the original project's instance was created, the clean-room test using the new password works with the newly created user, while the original project may still use the old credentials. That indicates **state drift**, not a wrong image digest.
 
-### 10.4. Mẫu báo cáo tái lập
+### 10.4. Reproducibility Report Template
 
-| Dấu vết | Giá trị mẫu cần điền | Cách xác nhận |
+| Artifact | Sample value to fill in | How to verify |
 |---|---|---|
 | Git commit | `<commit-sha>` | `git rev-parse HEAD` |
-| Image broker | `apache/artemis@sha256:<digest>` | `docker compose ... config --images` |
-| CPU architecture | `linux/amd64` hoặc `linux/arm64` | `docker info` hoặc inspect container |
-| JDK ứng dụng | `17.x` | `java -version` |
+| Broker image | `apache/artemis@sha256:<digest>` | `docker compose ... config --images` |
+| CPU architecture | `linux/amd64` or `linux/arm64` | `docker info` or inspect container |
+| Application JDK | `17.x` | `java -version` |
 | Java JMS dependency | `artemis-jakarta-client:2.57.0` | `mvn -f app/pom.xml dependency:tree` |
-| Hash cấu hình | `sha256:<hash-cua-broker.xml>` | `sha256sum` hoặc `Get-FileHash` |
-| Secret identity | `lab-admin-secret/v2` (chỉ **tên và phiên bản**, không ghi value) | Secret manager hoặc hồ sơ cấp phát |
-| Runtime state | `fresh-volume` / `restored-snapshot-2026...` | Ghi nhận volume/snapshot |
-| Smoke test | `PASS/FAIL` với message ID | Kết quả `RoundTrip` |
-| Test behavior | ack, rollback, DLQ, restart | Log và assertion tự động |
+| Config hash | `sha256:<hash-of-broker.xml>` | `sha256sum` or `Get-FileHash` |
+| Secret identity | `lab-admin-secret/v2` (**name and version** only, never the value) | Secret manager or provisioning log |
+| Runtime state | `fresh-volume` / `restored-snapshot-2026...` | Record volume/snapshot |
+| Smoke test | `PASS/FAIL` with message ID | `RoundTrip` output |
+| Behavioral tests | ack, rollback, DLQ, restart | Logs and automated assertions |
 
-Khi đồng đội không thể dựng lại lab, so sánh theo thứ tự: **digest image → kiến trúc/JDK → file cấu hình hash → trạng thái volume → secret identity/version → client dependency → kết quả test**. Cách này nhanh hơn chỉnh cấu hình ngẫu nhiên cho đến khi message đi qua.
+When a teammate cannot reproduce the lab, compare in order: **image digest → architecture/JDK → config file hash → volume state → secret identity/version → client dependencies → test results**. This is faster than randomly tweaking settings until a message happens to pass through.
 
-## 11. Nâng image và cấu hình mà vẫn kiểm soát rủi ro
+## 11. Upgrading Images and Configs While Controlling Risk
 
-Mọi thay đổi image nên được xem là một thay đổi có thể làm biến đổi hành vi:
+Every image change should be treated as a potentially behavior-changing event:
 
-1. Ghi nhận trạng thái ban đầu và backup dữ liệu nếu cần giữ message/transaction; với môi trường lab có thể dùng volume mới để test trước.
-2. Chọn **tag phát hành mới**, đọc release notes và migration guide của đúng Classic/Artemis, kiểm tra Java/JMS client tương thích.
-3. Pull image mới, lấy digest thực, cập nhật `.env.lock`, thay đổi cấu hình cần thiết trong cùng pull request/commit.
-4. Dựng **project test riêng với volume trắng**, chạy smoke test, rollback/redelivery/DLQ, TLS và restart; chạy test với bản snapshot dữ liệu nếu bản nâng cấp phải đọc journal cũ.
-5. Chỉ sau khi PASS mới lên kế hoạch áp dụng cho môi trường có dữ liệu thực; tránh nâng broker trực tiếp trên volume duy nhất rồi giả định image cũ chắc chắn đọc được journal đã bị migrate.
+1. Record the initial state and back up data if messages/transactions must be preserved; in labs, test with a fresh volume first.
+2. Pick a **new release tag**, read the release notes and migration guide for that Classic/Artemis version, and verify Java/JMS client compatibility.
+3. Pull the new image, capture the actual digest, update `.env.lock`, and make required config updates in the same pull request/commit.
+4. Spin up a **separate test project with a clean volume**, run smoke tests, rollback/redelivery/DLQ, TLS, and restarts; also test against a data snapshot if the upgrade must read old journals.
+5. Only after passing should you plan rollout to environments with real data; avoid upgrading a broker directly on its sole volume under the assumption that the old image can still read a migrated journal.
 
-Một ví dụ về khác biệt cấu hình thường bị bỏ sót: thay `max-delivery-attempts=3` bằng `5` là thay đổi chính sách xử lý lỗi; cùng một producer/consumer nhưng thông điệp có thể xuất hiện trong DLQ muộn hơn. Thay `ANONYMOUS_LOGIN=false` bằng `true` là thay đổi mô hình bảo mật; không được xem là “chỉ sửa Docker”.
+One commonly overlooked config difference: changing `max-delivery-attempts=3` to `5` changes error-handling policy; the same producer/consumer will see messages arrive in the DLQ later. Changing `ANONYMOUS_LOGIN=false` to `true` changes the security model; it should never be treated as "just a Docker tweak."
 
-## 12. Bảng lỗi thường gặp
+## 12. Common Error Reference
 
-| Hiện tượng | Nguyên nhân có khả năng cao | Cách kiểm tra và sửa |
+| Symptom | Likely cause | How to check and fix |
 |---|---|---|
-| `docker compose config` báo thiếu `ARTEMIS_IMAGE` | Chưa truyền `--env-file .env.lock` hoặc thiếu khóa | Kiểm tra tệp lock, giá trị digest và tham số Compose |
-| Broker vẫn dùng cấu hình cũ | Tệp host chưa được chép vào `etc` runtime, hoặc cấu hình cần restart | Đọc `broker.xml` bên trong instance, so sánh `etc` / `etc-override`, restart |
-| Image không pull được bằng digest | Digest chép thiếu/sai hoặc không còn khả dụng trên registry hay nền tảng đang dùng | Lấy lại digest từ đúng registry/tag/kiến trúc; không đổi tạm sang `latest` để “cho chạy” |
-| Compose chạy nhưng không mở được 61616 | Broker chưa ready, cổng host bị chiếm, acceptor sai giao thức | Xem logs, `ports`, Core acceptor và URI Java |
-| Java `JMSSecurityException` sau khi đổi file password | Instance đã tồn tại vẫn chứa credential cũ | Cập nhật user broker bằng quy trình quản trị; không xóa volume khi còn dữ liệu cần giữ |
-| `AddressDoesNotExist` hoặc không nhận được message | Queue chưa được định nghĩa hoặc routing sai `ANYCAST`/`MULTICAST` | Kiểm tra `addresses`, `auto-create-queues`, quyền user |
-| Tái tạo container nhưng message cũ còn | Named volume vẫn tồn tại đúng thiết kế | Dùng project/volume mới cho clean-room thay vì sửa tay message |
-| Xóa container rồi mất message | Chưa gắn volume đúng hoặc đã chạy `down -v` | Dùng volume và backup, đánh dấu các lệnh xóa dữ liệu |
-| Chạy Artemis client tới Classic không kết nối | Giao thức Core khác OpenWire | Dùng đúng client/giao thức hoặc AMQP bridge/provider phù hợp |
-| Client lỗi `ClassNotFoundException` `jakarta.jms` | Trộn JMS `javax.jms` và Jakarta `jakarta.jms` | Kiểm tra artifact Maven và dependency tree |
+| `docker compose config` reports missing `ARTEMIS_IMAGE` | Forgot `--env-file .env.lock` or missing key | Inspect lock file, digest value, and Compose flags |
+| Broker still uses old config | Host file not copied to runtime `etc`, or setting needs restart | Read `broker.xml` inside instance, compare `etc` / `etc-override`, restart |
+| Image pull fails by digest | Digest truncated/mistyped or unavailable in registry/platform | Re-fetch digest from the right registry/tag/arch; do not switch to `latest` just to "make it run" |
+| Compose runs but 61616 refuses connections | Broker not ready, host port occupied, wrong acceptor protocol | Inspect logs, `ports`, Core acceptor, and Java URI |
+| Java `JMSSecurityException` after editing password file | Existing instance still holds old credentials | Update broker user via admin procedure; do not delete volumes holding required data |
+| `AddressDoesNotExist` or message not received | Queue undefined or wrong `ANYCAST`/`MULTICAST` routing | Check `addresses`, `auto-create-queues`, user permissions |
+| Recreating container leaves old messages | Named volume persisted as designed | Use a new project/volume for clean-room tests instead of manually deleting messages |
+| Removing container loses messages | Volume not mounted properly or ran `down -v` | Use volumes and backups; flag destructive commands |
+| Artemis client fails connecting to Classic | Core protocol differs from OpenWire | Use matching client/protocol or an appropriate AMQP bridge/provider |
+| Client throws `ClassNotFoundException` `jakarta.jms` | Mixing `javax.jms` and Jakarta `jakarta.jms` | Inspect Maven artifacts and dependency tree |
 
-## 13. Tiêu chí chấp nhận bài lab
+## 13. Lab Acceptance Criteria
 
-Một môi trường có thể gọi là **tái lập được về cấu hình và hành vi** khi:
+An environment can be called **reproducible in configuration and behavior** when:
 
-- Cùng commit + image digest + platform xác định được cùng phần mềm và cấu hình đã review; không phụ thuộc tag động `latest`.
-- Không có mật khẩu/private key thật trong Git, Dockerfile, file Compose, log hoặc báo cáo; secret được cấp riêng và quyền đọc phù hợp.
-- Config queue/topic, routing, redelivery và DLQ được lưu tường minh; không phụ thuộc thao tác bấm tay trong web console.
-- Java producer/consumer dùng đúng API/JDK/client version đã khóa; gửi message persistent và kiểm chứng commit/receive thành công.
-- Bộ test rollback, DLQ và restart xác nhận hành vi ngoài happy-path.
-- Thử trên **volume mới** đạt cùng kết quả dự kiến; nếu khôi phục state thì nguồn snapshot và quy trình phục hồi được ghi nhận riêng.
+- The same commit + image digest + platform produces the exact same software and reviewed configuration; no reliance on mutable `latest` tags.
+- No real passwords/private keys exist in Git, Dockerfiles, Compose files, logs, or reports; secrets are provisioned separately with proper permissions.
+- Queue/topic, routing, redelivery, and DLQ configs are declared explicitly; no reliance on manual clicks in the web console.
+- Java producers/consumers use pinned API/JDK/client versions, send persistent messages, and verify commit/receive success.
+- Rollback, DLQ, and restart tests confirm behavior beyond the happy path.
+- Testing on a **fresh volume** yields the same expected outcome; when restoring state, the snapshot source and recovery steps are recorded separately.
 
-Đối với ActiveMQ Classic và Artemis, cách làm này biến phòng lab từ một container “có thể chạy trên máy tôi” thành **một môi trường có nguồn cấu hình, đầu vào, phiên bản và bằng chứng kiểm thử đủ rõ để người khác tái hiện**.
+For ActiveMQ Classic and Artemis, this approach turns a lab from a container that "happens to run on my machine" into **an environment with clear configuration sources, inputs, versions, and test evidence that anyone else can reproduce**.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Apache Artemis – Docker](https://artemis.apache.org/components/artemis/documentation/latest/docker.html): image chính thức, `ARTEMIS_USER`/`ARTEMIS_PASSWORD`, đường dẫn instance và `etc-override`.
-2. [Apache Artemis – Downloads](https://artemis.apache.org/components/artemis/download/): bản 2.57.0, yêu cầu Java 17+ và hướng dẫn xác minh distribution.
-3. [Apache Artemis – Using the Server](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html): bố cục broker instance, `broker.xml` và cấu hình khởi động.
-4. [Docker Docs – Manage secrets securely in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): mount bí mật vào `/run/secrets` và phạm vi cấp cho từng service.
-5. [Apache Artemis – Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages): retry, rollback, dead-letter address và giới hạn số lần giao message.
-6. [Docker Compose – Secrets specification](https://docs.docker.com/reference/compose-file/services/#secrets): hành vi bind mount, quyền trên secret file và giới hạn tùy môi trường.
-7. [Apache ActiveMQ Classic – Docker image](https://activemq.apache.org/components/classic/documentation/docker-image) và [download/Java compatibility](https://activemq.apache.org/components/classic/download/).
-8. [Apache ActiveMQ Classic – activemq.xml mặc định](https://github.com/apache/activemq/blob/main/assembly/src/release/conf/activemq.xml): cấu trúc broker, transportConnector, KahaDB và gợi ý security.
+1. [Apache Artemis – Docker](https://artemis.apache.org/components/artemis/documentation/latest/docker.html): official image, `ARTEMIS_USER`/`ARTEMIS_PASSWORD`, instance paths, and `etc-override`.
+2. [Apache Artemis – Downloads](https://artemis.apache.org/components/artemis/download/): version 2.57.0, Java 17+ requirement, and distribution verification instructions.
+3. [Apache Artemis – Using the Server](https://artemis.apache.org/components/artemis/documentation/latest/using-server.html): broker instance layout, `broker.xml`, and startup configuration.
+4. [Docker Docs – Manage secrets securely in Compose](https://docs.docker.com/compose/how-tos/use-secrets/): mounting secrets at `/run/secrets` and per-service scoping.
+5. [Apache Artemis – Message Redelivery and Undelivered Messages](https://artemis.apache.org/components/artemis/documentation/latest/undelivered-messages): retry, rollback, dead-letter addresses, and delivery attempt limits.
+6. [Docker Compose – Secrets specification](https://docs.docker.com/reference/compose-file/services/#secrets): bind-mount behavior, permissions on secret files, and environment-dependent limits.
+7. [Apache ActiveMQ Classic – Docker image](https://activemq.apache.org/components/classic/documentation/docker-image) and [download/Java compatibility](https://activemq.apache.org/components/classic/download/).
+8. [Apache ActiveMQ Classic – default activemq.xml](https://github.com/apache/activemq/blob/main/assembly/src/release/conf/activemq.xml): broker structure, `transportConnector`, KahaDB, and security hints.

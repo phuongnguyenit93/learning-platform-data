@@ -1,20 +1,20 @@
-# Nguyên tắc bỏ `Session` đã lỗi và tạo ranh giới xử lý mới trong Hibernate
+# Principle of Discarding a Failed `Session` and Creating a New Processing Boundary in Hibernate
 
-Trong Hibernate, `Session` là ngữ cảnh làm việc với dữ liệu (*persistence context*) và các thao tác SQL trong một đơn vị công việc. Khi thao tác ORM/JDBC thất bại, **không được giả định rằng `Session` vẫn còn ở trạng thái nhất quán để tiếp tục làm việc**. Cách xử lý an toàn đối với lỗi Hibernate/JPA phát sinh trong quá trình truy cập dữ liệu là **kết thúc transaction thất bại, bỏ ngữ cảnh `Session`/`EntityManager` đang dùng, rồi bắt đầu một đơn vị công việc mới bằng ngữ cảnh mới nếu cần xử lý tiếp**.
+In Hibernate, `Session` is the data working context (*persistence context*) and coordinator of SQL operations within a unit of work. When an ORM/JDBC operation fails, **do not assume the `Session` remains in a consistent state to keep working**. The safe handling for Hibernate/JPA errors occurring during data access is to **terminate the failed transaction, discard the active `Session`/`EntityManager` context, and start a new unit of work with a fresh context if further processing is needed**.
 
-Quy tắc này không chỉ nhằm tránh một lỗi SQL thứ hai. Nó bảo vệ tính nhất quán giữa trạng thái entity trong bộ nhớ, hàng dữ liệu trong database và trạng thái transaction thực tế.
+This rule does more than merely prevent a second SQL error. It protects consistency between entity state in memory, database rows, and actual transaction state.
 
-## 1. Hiểu `Session` đang quản lý những gì
+## 1. Understanding What `Session` Manages
 
-`org.hibernate.Session` thường gắn với một *unit of work*, tức một nhóm thao tác dữ liệu cần được xử lý trong một ranh giới nghiệp vụ. Trong ngữ cảnh này, Hibernate theo dõi:
+`org.hibernate.Session` normally maps to a *unit of work*, meaning a group of data operations processed within one business boundary. Inside this context, Hibernate tracks:
 
-- Các entity đang được quản lý và danh tính của chúng (*first-level cache / identity map*).
-- Trạng thái đã được đọc, các thay đổi trên thuộc tính và quá trình *dirty checking*.
-- Các thao tác `INSERT`, `UPDATE`, `DELETE` được lên lịch nhưng có thể chưa được gửi tới database.
-- Quan hệ, collection và snapshot cần để đồng bộ object graph.
-- Việc `flush` các thay đổi và phối hợp với transaction/JDBC connection.
+- Managed entities and their identities (*first-level cache / identity map*).
+- Previously read state, attribute mutations, and *dirty checking*.
+- Scheduled `INSERT`, `UPDATE`, and `DELETE` actions that may not yet have been sent to the database.
+- Associations, collections, and snapshots needed to synchronize the object graph.
+- Flushing changes and coordinating with the transaction/JDBC connection.
 
-Ví dụ:
+Example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -23,35 +23,35 @@ try (Session session = sessionFactory.openSession()) {
     Customer customer = session.get(Customer.class, 42L);
     customer.setEmail("new@example.com");
 
-    // Hibernate có thể gửi UPDATE khi flush/commit.
+    // Hibernate may send UPDATE during flush/commit.
     tx.commit();
 }
 ```
 
-Sau `setEmail`, đối tượng trong bộ nhớ đã thay đổi; lệnh `UPDATE` có thể chưa được thực thi. Vì vậy, **trạng thái của entity trong `Session` không luôn giống trạng thái đã ghi thành công ở database**.
+After `setEmail`, the in-memory object has mutated; the `UPDATE` statement may not have executed yet. Therefore, **entity state inside `Session` does not always match committed state in the database**.
 
-Khi xảy ra exception trong quá trình `flush` hoặc thực thi SQL, Hibernate có thể đã lên lịch các thay đổi, tác động một phần lên trạng thái của entity hoặc nhận phản hồi từ database ở giữa một loạt thao tác. Không thể chỉ nhìn exception rồi suy ra chính xác trạng thái bên trong `Session` còn thích hợp để dùng tiếp hay không.
+When an exception happens during `flush` or SQL execution, Hibernate may have already queued changes, partially affected entity state, or received a database error midway through a batch of actions. You cannot tell solely by inspecting the exception whether the internal state of `Session` remains fit for further use.
 
-## 2. Vì sao `Session` sau lỗi không nên được tái sử dụng?
+## 2. Why Should a `Session` Not Be Reused After Failure?
 
-Giả sử có hai thao tác:
+Suppose there are two operations:
 
-1. Lưu `Invoice`.
-2. Truy vấn danh sách `Invoice` theo khách hàng.
+1. Persist an `Invoice`.
+2. Query the list of `Invoice`s for a customer.
 
-Nếu thao tác lưu thất bại do ràng buộc `UNIQUE`, Hibernate có thể đã đưa đối tượng vào persistence context, tạo identifier hoặc xếp một lệnh `INSERT` vào hàng đợi. Database từ chối thao tác, nhưng ngữ cảnh Java không tự quay về chính xác trạng thái ban đầu chỉ vì bạn bắt exception.
+If persisting fails due to a `UNIQUE` constraint, Hibernate may have already placed the object into the persistence context, assigned an identifier, or queued an `INSERT`. The database rejects the operation, yet the Java context does not automatically revert to its exact initial state just because you caught the exception.
 
-Các nguyên nhân khiến việc tiếp tục nguy hiểm:
+Reasons why continuing is dangerous:
 
-| Vấn đề | Hệ quả |
+| Issue | Consequence |
 |---|---|
-| **Transaction đã lỗi hoặc bị đánh dấu rollback-only** | Lệnh tiếp theo có thể bị từ chối, hoặc `commit` cuối cùng không thể thành công. |
-| **Action queue và snapshot trong persistence context** | Hibernate có thể vẫn giữ các thay đổi đã lên lịch hoặc trạng thái entity không còn đáng tin cậy để tiếp tục `flush`. |
-| **Trạng thái database và bộ nhớ khác nhau** | Một thay đổi Java được nhìn thấy trong `Session` chưa chắc đã được database chấp nhận. |
-| **Lỗi có thể xuất hiện muộn** | `persist` có thể thành công ở mức gọi hàm, nhưng `flush`/`commit` mới ném lỗi. |
-| **Connection/JDBC statement có thể bị ảnh hưởng** | Lỗi mạng, timeout hay lỗi DBMS có thể khiến kết nối và transaction không còn sử dụng được. |
+| **Transaction has failed or is marked rollback-only** | Subsequent statements may be rejected, or final `commit` cannot succeed. |
+| **Action queue and snapshots inside persistence context** | Hibernate may retain scheduled mutations or unreliable entity state for future `flush`es. |
+| **Database and in-memory state diverge** | A Java mutation visible in `Session` is not guaranteed accepted by the database. |
+| **Errors can surface late** | `persist` may return without throwing, while `flush`/`commit` throws later. |
+| **Connection/JDBC statements may be compromised** | Network failures, timeouts, or DBMS errors can render the connection and transaction unusable. |
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -59,58 +59,58 @@ try (Session session = sessionFactory.openSession()) {
 
     try {
         session.persist(new Account("duplicate_username"));
-        session.flush(); // DB báo vi phạm UNIQUE.
+        session.flush(); // DB reports UNIQUE violation.
     } catch (RuntimeException error) {
-        // SAI: Chỉ log lỗi rồi tiếp tục dùng Session cũ.
+        // WRONG: Merely log the error and keep using the old Session.
         System.err.println(error.getMessage());
     }
 
-    // Không có cơ sở để tin rằng persistence context còn hợp lệ.
+    // No basis to trust that the persistence context is still valid.
     Account account = session.get(Account.class, 10L);
-    tx.commit(); // Có thể thất bại hoặc transaction đã rollback-only.
+    tx.commit(); // May fail or transaction may already be rollback-only.
 }
 ```
 
-Cách hiểu đúng là: **exception đánh dấu ranh giới thất bại của đơn vị công việc**, không phải một lời nhắc để “thử lại câu lệnh tiếp theo” trên `Session` hiện tại.
+The right mental model is: **an exception marks the failure boundary of the unit of work**, not a prompt to "try the next statement" on the current `Session`.
 
-> Quy tắc áp dụng cho lỗi thuộc quá trình làm việc với Hibernate/JPA, đặc biệt là các exception từ `Session`, `EntityManager`, SQL/JDBC, `flush` và transaction. Một lỗi kiểm tra dữ liệu nghiệp vụ phát sinh hoàn toàn trước khi chạm tới Hibernate không nhất thiết làm `Session` hỏng; cần phân loại nguồn lỗi cho đúng.
+> This rule applies to errors stemming from Hibernate/JPA operations, especially exceptions from `Session`, `EntityManager`, SQL/JDBC, `flush`, and transactions. A business validation error thrown completely before touching Hibernate does not necessarily corrupt the `Session`; classify error sources properly.
 
-## 3. Ba bước xử lý khi Hibernate operation thất bại
+## 3. Three Steps When a Hibernate Operation Fails
 
-Đối với transaction do ứng dụng tự quản lý, luồng xử lý thông thường gồm:
+For application-managed transactions, the standard flow comprises:
 
-1. **Dừng đơn vị công việc hiện tại.** Không cố `persist`, `merge`, `get`, chạy HQL hoặc `flush` tiếp trên `Session` lỗi.
-2. **Rollback transaction nếu vẫn có thể.** Nếu rollback cũng lỗi, ghi nhận thông tin lỗi đó; không làm mất exception ban đầu.
-3. **Đóng và bỏ `Session`.** Nếu nghiệp vụ cần thực hiện lại hoặc xử lý thao tác tiếp theo, mở `Session`/transaction **mới**, đọc lại trạng thái cần thiết rồi thực hiện.
+1. **Halt the current unit of work.** Stop attempting further `persist`, `merge`, `get`, HQL, or `flush` calls on the failed `Session`.
+2. **Roll back the transaction if still possible.** If rollback also fails, record that error without losing the original exception.
+3. **Close and discard the `Session`.** If business logic needs to retry or perform follow-up work, open a **new** `Session`/transaction, reload required state, and execute.
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu Unit of Work #1"] --> B["Mở Session #1 và Transaction #1"]
-    B --> C{"Hibernate/JDBC operation thành công?"}
-    C -->|Có| D["Commit transaction"]
-    D --> E["Đóng Session #1"]
-    C -->|Không| F["Dừng thao tác trong Session #1"]
-    F --> G["Thử rollback Transaction #1"]
-    G --> H["Đóng và bỏ Session #1"]
-    H --> I{"Cần xử lý tiếp / retry hợp lệ?"}
-    I -->|Không| J["Trả lỗi cho tầng gọi / người dùng"]
-    I -->|Có| K["Bắt đầu Unit of Work #2"]
-    K --> L["Mở Session #2 và Transaction #2"]
-    L --> M["Đọc lại dữ liệu cần thiết"]
-    M --> N["Thực hiện thao tác trong ranh giới mới"]
+    A["Start Unit of Work #1"] --> B["Open Session #1 and Transaction #1"]
+    B --> C{"Hibernate/JDBC operation succeeded?"}
+    C -->|Yes| D["Commit transaction"]
+    D --> E["Close Session #1"]
+    C -->|No| F["Stop operations in Session #1"]
+    F --> G["Attempt rollback of Transaction #1"]
+    G --> H["Close and discard Session #1"]
+    H --> I{"Need follow-up / valid retry?"}
+    I -->|No| J["Return error to caller / user"]
+    I -->|Yes| K["Start Unit of Work #2"]
+    K --> L["Open Session #2 and Transaction #2"]
+    L --> M["Reload required data"]
+    M --> N["Execute operation in new boundary"]
 ```
 
-Điểm quan trọng: **rollback transaction và đóng `Session` là hai việc khác nhau**.
+Key distinction: **rolling back a transaction and closing a `Session` are two distinct steps**.
 
-- `rollback()` cố đưa các thay đổi của transaction ở database về trạng thái trước transaction. Nó không được xem là cách “làm sạch hoàn toàn” persistence context Hibernate.
-- `close()` kết thúc vòng đời `Session`, giải phóng những tài nguyên mà `Session` đang sở hữu theo cấu hình.
-- `SessionFactory` là đối tượng có vòng đời dài và thường được chia sẻ cho nhiều đơn vị công việc; **không đóng `SessionFactory` chỉ vì một `Session` gặp lỗi**.
+- `rollback()` attempts to restore database transaction changes to pre-transaction state. It is not a mechanism to "completely cleanse" Hibernate's persistence context.
+- `close()` terminates the `Session` lifecycle, releasing resources owned by that `Session` per configuration.
+- `SessionFactory` is long-lived and shared across many units of work; **never close `SessionFactory` just because one `Session` failed**.
 
-Trong hệ thống sử dụng connection pool, kết nối vật lý được trả về hoặc loại bỏ theo chính sách pool/driver. Ứng dụng không nên tự can thiệp vào cơ chế đó bằng cách giữ lại một `Connection` đã lỗi để dùng tiếp.
+In systems using connection pools, physical connections are returned or evicted according to pool/driver policies. Applications should not interfere by retaining a failed `Connection` for reuse.
 
-## 4. Mẫu xử lý với Hibernate `Session` và transaction tự quản lý
+## 4. Handling Pattern with Application-Managed Hibernate `Session` and Transaction
 
-### 4.1. Mẫu cơ bản
+### 4.1. Basic Pattern
 
 ```java
 import org.hibernate.Session;
@@ -130,63 +130,63 @@ public void createCustomer(SessionFactory sessionFactory, Customer customer) {
                     transaction.rollback();
                 }
             } catch (RuntimeException rollbackError) {
-                // Không để lỗi rollback che mất lỗi gốc.
+                // Do not let rollback failure mask the original error.
                 originalError.addSuppressed(rollbackError);
             }
 
-            // Thoát khỏi ranh giới; try-with-resources đóng Session.
+            // Exit boundary; try-with-resources closes Session.
             throw originalError;
         }
     }
 }
 ```
 
-Trong mẫu trên, `try-with-resources` bảo đảm đóng `Session` ở cuối khối. `catch` xử lý cả lỗi khi gọi `persist` và lỗi phát sinh muộn ở `commit`. `transaction.isActive()` chỉ giúp quyết định có thử rollback hay không; không nên diễn giải nó thành bằng chứng rằng transaction hoặc `Session` hoàn toàn khỏe mạnh.
+In this pattern, `try-with-resources` guarantees closing `Session` at block exit. `catch` handles both errors during `persist` and late errors at `commit`. `transaction.isActive()` simply helps decide whether to attempt rollback; do not interpret it as proof that the transaction or `Session` is completely healthy.
 
-Nếu `close()` cũng phát sinh exception khi thoát khỏi `try-with-resources`, Java sẽ giữ lỗi chính và gắn lỗi đóng tài nguyên vào danh sách suppressed exceptions. Điều này giúp tránh làm mất nguyên nhân ban đầu.
+If `close()` also throws when exiting `try-with-resources`, Java preserves the primary error and attaches the resource-closing error to its suppressed exceptions list. This prevents losing the original root cause.
 
-Đối với hệ thống thực tế, có thể tổ chức mã khởi tạo transaction theo framework đã chọn. Điểm cốt lõi là mỗi lần gọi được **một transaction và một `Session` có vòng đời rõ ràng**.
+In production systems, transaction setup can follow your chosen framework. The core principle is that each call gets **a transaction and a `Session` with clear lifecycles**.
 
-### 4.2. Lỗi ở `flush` hoặc `commit` mới là lỗi thật
+### 4.2. Errors at `flush` or `commit` Are the Real Errors
 
-`session.persist()` không cam kết rằng `INSERT` đã thành công. Hibernate có cơ chế *write-behind*: một số thao tác được trì hoãn đến `flush`. `flush` có thể xảy ra:
+`session.persist()` does not guarantee `INSERT` succeeded. Hibernate uses *write-behind*: certain operations are deferred until `flush`. `flush` can occur:
 
-- Khi ứng dụng gọi `session.flush()`.
-- Trước hoặc trong quá trình commit transaction.
-- Trước một số truy vấn tùy flush mode và ngữ cảnh thực thi.
-- Sớm hơn trong các trường hợp cần đồng bộ để lấy khóa sinh bởi database hoặc bảo đảm hành vi khác.
+- When the application calls `session.flush()`.
+- Before or during transaction commit.
+- Before certain queries depending on flush mode and execution context.
+- Earlier when synchronization is needed to obtain database-generated keys or preserve semantics.
 
-Do đó, không nên kết luận thao tác lưu thành công chỉ dựa trên việc `persist` trả về không có exception.
+Therefore, never conclude a save succeeded simply because `persist` returned without throwing.
 
 ```java
 Transaction tx = session.beginTransaction();
 try {
     session.persist(invoice);
 
-    // Tại đây có thể chưa có INSERT nào hoàn tất.
-    session.flush(); // Có thể ném lỗi ràng buộc DB.
+    // At this point, no INSERT may have completed yet.
+    session.flush(); // May throw DB constraint violation.
     tx.commit();
 } catch (RuntimeException ex) {
-    // Bỏ toàn bộ unit of work.
-    // Rollback, đóng session, đưa lỗi về tầng gọi.
+    // Discard the entire unit of work.
+    // Roll back, close session, propagate error to caller.
     throw ex;
 }
 ```
 
-Đoạn mã này chỉ minh họa **thời điểm lỗi có thể xuất hiện**; với transaction tự quản lý phải thực hiện rollback và đóng `Session` như mẫu ở mục 4.1.
+This snippet illustrates only **when errors can appear**; with application-managed transactions, always execute rollback and close `Session` as shown in section 4.1.
 
-## 5. “Tạo ranh giới xử lý mới” nghĩa là gì?
+## 5. What Does "Creating a New Processing Boundary" Mean?
 
-Một ranh giới xử lý mới không phải chỉ gọi lại phương thức trên cùng biến `session`.
+A new processing boundary does not mean simply calling the method again on the same `session` variable.
 
-Ở mức thao tác dữ liệu, một *unit of work* mới cần có:
+At the data-operation level, a new *unit of work* requires:
 
-- Một `Session` mới hoặc `EntityManager` mới được framework cấp cho transaction mới.
-- Một transaction mới, không kế thừa trạng thái rollback-only của transaction thất bại.
-- Dữ liệu entity cần thiết được nạp lại hoặc xây dựng lại theo trạng thái thực tế của database.
-- Chính sách xử lý lỗi rõ ràng: trả lỗi, yêu cầu người dùng sửa dữ liệu, thực hiện nghiệp vụ bù trừ, hay retry khi nguyên nhân thực sự là tạm thời.
+- A fresh `Session`, or a fresh `EntityManager` supplied by the framework for a new transaction.
+- A fresh transaction, inheriting none of the rollback-only state of the failed transaction.
+- Entity data reloaded or reconstructed from actual database state.
+- An explicit error policy: return the error, ask the user to fix input, execute compensating logic, or retry when the cause is genuinely transient.
 
-Ví dụ phân tách một lần thử:
+Example isolating a single attempt:
 
 ```java
 public void submitOnce(SessionFactory sessionFactory, long orderId) {
@@ -198,7 +198,7 @@ public void submitOnce(SessionFactory sessionFactory, long orderId) {
                     session.get(PurchaseOrder.class, orderId);
 
             if (order == null) {
-                throw new IllegalArgumentException("Order không tồn tại");
+                throw new IllegalArgumentException("Order does not exist");
             }
 
             order.markSubmitted();
@@ -217,69 +217,69 @@ public void submitOnce(SessionFactory sessionFactory, long orderId) {
 }
 ```
 
-Một lần gọi `submitOnce` tạo `Session`/transaction riêng. Nếu tầng gọi quyết định thử lại, **gọi lại `submitOnce` sẽ mở một `Session` mới và tải lại `PurchaseOrder` từ database**:
+Each call to `submitOnce` creates its own `Session`/transaction. If the caller decides to retry, **invoking `submitOnce` again opens a new `Session` and reloads `PurchaseOrder` from the database**:
 
 ```java
 try {
     submitOnce(sessionFactory, orderId);
 } catch (RuntimeException ex) {
-    // Tầng orchestration phân loại lỗi và quyết định:
-    // trả lỗi / xử lý xung đột / thử lại theo chính sách riêng.
+    // Orchestration layer classifies error and decides:
+    // return error / handle conflict / retry per its own policy.
     throw ex;
 }
 ```
 
-Không tự viết retry vô hạn trong `catch`. Việc chạy lại một thao tác có ghi dữ liệu còn cần đánh giá nguyên nhân, khả năng lặp an toàn và trạng thái của hệ thống ngoài database.
+Never write unbounded retries inside `catch`. Re-running a write operation also requires evaluating the cause, idempotency, and external system state.
 
-### 5.1. Vì sao phải tải lại entity?
+### 5.1. Why Must Entities Be Reloaded?
 
-Sau khi transaction thất bại, đối tượng Java vẫn tồn tại. Nó có thể giữ những thay đổi chưa được commit hoặc một identifier đã được Hibernate gán. Ví dụ:
+After a transaction fails, Java objects still exist in memory. They may hold uncommitted changes or an identifier assigned by Hibernate. Example:
 
 ```java
 PurchaseOrder order = ...;
 order.setStatus("SUBMITTED");
-// Transaction thất bại và rollback.
+// Transaction fails and rolls back.
 ```
 
-Sau rollback, `order.getStatus()` vẫn có thể trả `SUBMITTED` vì đó là trạng thái **trong bộ nhớ**, còn database có thể vẫn giữ trạng thái trước đó.
+After rollback, `order.getStatus()` can still return `SUBMITTED` because that is **in-memory** state, whereas the database may still hold the prior status.
 
-Khi bắt đầu transaction mới, hãy đọc lại đối tượng từ database trước khi áp dụng quyết định mới. Tránh coi toàn bộ object graph của unit of work thất bại là nguồn chân lý. `merge` một entity cũ vào session mới mà không kiểm tra có thể đưa các thay đổi chưa được chấp nhận trở lại database.
+When starting a new transaction, re-read the object from the database before making fresh decisions. Avoid treating an entire object graph from a failed unit of work as the source of truth. Merging a stale entity blindly into a new session can push unaccepted changes back toward the database.
 
-### 5.2. Transaction mới cũng không khắc phục mọi lỗi
+### 5.2. A New Transaction Does Not Fix Every Error
 
-Transaction mới giải quyết vấn đề ngữ cảnh xử lý. Nó **không tự sửa**:
+A new transaction fixes the execution context. It **does not fix**:
 
-- Vi phạm unique key vì dữ liệu đầu vào trùng.
-- Thiếu khóa ngoại hoặc giá trị `NOT NULL`.
-- Sai SQL, mapping hoặc schema.
-- Lỗi xác thực, quyền hoặc cấu hình kết nối kéo dài.
-- Xung đột nghiệp vụ cần người dùng hoặc hệ thống khác đưa ra quyết định.
+- Unique key violations caused by duplicate input data.
+- Missing foreign keys or `NOT NULL` values.
+- Broken SQL, mappings, or schemas.
+- Persistent authentication, permission, or connection configuration failures.
+- Business conflicts requiring user or external-system resolution.
 
-Đối với các lỗi này, cách xử lý đúng thường là sửa dữ liệu/cấu hình hoặc trả thông tin lỗi có ý nghĩa; tạo session mới để lặp lại y nguyên sẽ chỉ gặp lại lỗi.
+For such errors, the right response is fixing the input/configuration or returning meaningful error details; creating a new session to repeat identical inputs will simply fail again.
 
-## 6. Những cách “phục hồi Session” dễ gây hiểu nhầm
+## 6. Misleading Ways to "Recover a Session"
 
-| Thao tác | Tác dụng thực tế | Có dùng để tiếp tục `Session` đã lỗi được không? |
+| Operation | Actual Effect | Can it safely continue a failed `Session`? |
 |---|---|---|
-| `session.clear()` | Detach các entity khỏi persistence context, làm trống nhiều trạng thái quản lý entity | **Không**. Không biến transaction/connection lỗi thành hợp lệ. |
-| `session.evict(entity)` | Ngừng quản lý một entity cụ thể | **Không**. Chỉ tác động đến một phần persistence context. |
-| `session.refresh(entity)` | Nạp lại trạng thái một entity từ database khi có thể | **Không**. Cần `Session`/transaction đang hoạt động đúng. |
-| `session.flush()` | Đồng bộ thay đổi đang chờ xuống database | **Không**. Có thể lặp lại chính lỗi đã xảy ra. |
-| `session.isOpen()` | Cho biết `Session` chưa bị đóng | **Không**. “Chưa đóng” không có nghĩa “an toàn để tiếp tục”. |
-| `transaction.rollback()` | Yêu cầu hoàn tác transaction | **Không**. Không phục hồi hoàn toàn nội trạng `Session`. |
-| `session.close()` | Kết thúc vòng đời `Session` | **Có**, đây là bước giải phóng ngữ cảnh thất bại; sau đó mở một `Session` mới nếu cần. |
+| `session.clear()` | Detaches entities from persistence context, clearing managed state | **No**. Does not make a failed transaction/connection valid. |
+| `session.evict(entity)` | Stops managing one specific entity | **No**. Affects only part of the persistence context. |
+| `session.refresh(entity)` | Reloads one entity's state from database when possible | **No**. Requires a healthy active `Session`/transaction. |
+| `session.flush()` | Synchronizes pending changes to database | **No**. May simply repeat the exact failure. |
+| `session.isOpen()` | Reports that `Session` has not been closed | **No**. "Not closed" does not mean "safe to continue." |
+| `transaction.rollback()` | Requests transaction rollback | **No**. Does not fully restore internal `Session` state. |
+| `session.close()` | Ends `Session` lifecycle | **Yes**, this releases the failed context; then open a new `Session` if needed. |
 
-Không nên dựa vào mẹo `clear()` sau `ConstraintViolationException` rồi tiếp tục ghi dữ liệu để “cứu” một transaction. Khi database đã đánh dấu transaction thất bại, các câu SQL tiếp theo có thể còn bị từ chối cho đến khi rollback. Một số DBMS có cơ chế savepoint, nhưng khôi phục savepoint ở JDBC **không đồng nghĩa** với việc Hibernate khôi phục toàn bộ action queue, entity snapshot và trạng thái ORM sau exception. Không xem đây là lối thoát mặc định cho `Session` đã lỗi.
+Do not rely on tricks like `clear()` after `ConstraintViolationException` to keep writing and "rescue" a transaction. Once a database marks a transaction failed, subsequent SQL statements may be rejected until rollback. Some DBMSs support savepoints, yet rolling back a JDBC savepoint **is not equivalent** to Hibernate restoring its entire action queue, entity snapshots, and ORM state after an exception. Do not treat savepoints as a default escape hatch for a failed `Session`.
 
-## 7. `Session`, `EntityManager` và ngữ cảnh Spring khác nhau ở chỗ nào?
+## 7. How Do `Session`, `EntityManager`, and Spring Contexts Differ?
 
-Hibernate hỗ trợ cả API gốc `Session` và API JPA `jakarta.persistence.EntityManager`. Về nguyên tắc quản lý trạng thái, khi một thao tác persistence của JPA thất bại và transaction không thể tiếp tục, cũng cần kết thúc ngữ cảnh transaction thất bại rồi làm việc trong ngữ cảnh mới.
+Hibernate supports both its native `Session` API and the JPA `jakarta.persistence.EntityManager` API. In terms of state management principles, when a JPA persistence operation fails and the transaction cannot continue, the failed transaction context must likewise be terminated before continuing in a new context.
 
-Với ứng dụng Spring Boot sử dụng Spring Data JPA, phần lớn service không tự gọi `sessionFactory.openSession()`. Spring quản lý `EntityManager` và transaction qua `@Transactional`.
+In Spring Boot applications using Spring Data JPA, most services never call `sessionFactory.openSession()` themselves. Spring manages `EntityManager` and transactions via `@Transactional`.
 
-### 7.1. Sai lầm: nuốt exception bên trong `@Transactional`
+### 7.1. Mistake: Swallowing Exceptions Inside `@Transactional`
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -296,24 +296,24 @@ public class RegistrationService {
         try {
             accounts.saveAndFlush(new Account(request.username()));
         } catch (DataIntegrityViolationException ex) {
-            // NGUY HIỂM: Bắt lỗi nhưng vẫn chạy tiếp transaction này.
-            log.warn("Tên tài khoản trùng", ex);
+            // DANGEROUS: Catch error and keep running this transaction.
+            log.warn("Duplicate username", ex);
         }
 
-        // Không được giả định transaction hoặc persistence context
-        // sau lỗi là hợp lệ.
+        // Cannot assume transaction or persistence context
+        // remains valid after failure.
         accounts.save(new Account("another_user"));
     }
 }
 ```
 
-Giả sử `saveAndFlush` gây vi phạm ràng buộc database. Dù mã service đã bắt `DataIntegrityViolationException`, transaction vẫn có thể ở trạng thái rollback-only. Ngoại lệ có thể tiếp tục xuất hiện tại thao tác kế tiếp hoặc khi Spring cố commit; người gọi cũng có thể nhận `UnexpectedRollbackException`.
+Suppose `saveAndFlush` triggers a database constraint violation. Even though service code caught `DataIntegrityViolationException`, the transaction may already be marked rollback-only. Exceptions may continue appearing on the next operation or when Spring attempts to commit; callers may also receive `UnexpectedRollbackException`.
 
-**Bắt exception không làm database transaction hay Hibernate persistence context tự trở lại trạng thái tốt.**
+**Catching an exception does not restore a database transaction or Hibernate persistence context to a healthy state.**
 
-### 7.2. Tốt hơn: cho exception đi qua ranh giới transaction
+### 7.2. Better: Let the Exception Cross the Transaction Boundary
 
-Tách lớp thực hiện thao tác transaction và lớp quyết định xử lý thất bại:
+Separate the layer executing the transactional operation from the layer deciding how to handle failure:
 
 ```java
 @Service
@@ -342,260 +342,260 @@ public class RegistrationOrchestrator {
         this.attempts = attempts;
     }
 
-    // Phương thức này không mở transaction bao trùm thao tác bên dưới.
+    // This method does not open a transaction wrapping the call below.
     public RegistrationResult register(RegistrationRequest request) {
         try {
             attempts.registerOnce(request);
             return RegistrationResult.success();
         } catch (DataIntegrityViolationException ex) {
             return RegistrationResult.rejected(
-                    "Dữ liệu không hợp lệ hoặc bị trùng");
+                    "Invalid or duplicate data");
         }
     }
 }
 ```
 
-Trong cách tổ chức này, exception thoát khỏi phương thức `@Transactional`. Transaction interceptor của Spring có cơ hội rollback và giải phóng ngữ cảnh transaction trước khi `RegistrationOrchestrator` quyết định phản hồi. Một lần xử lý tiếp theo có thể gọi một phương thức transaction mới.
+With this structure, the exception exits the `@Transactional` method. Spring's transaction interceptor gets to roll back and release the transaction context before `RegistrationOrchestrator` decides the response. Any follow-up handling can invoke a fresh transactional method.
 
-Ví dụ dùng các kiểu dự án định nghĩa như `RegistrationRequest`, `Account` và `RegistrationResult`. Các lớp này cần được triển khai theo mô hình ứng dụng, nhưng ranh giới transaction vẫn là trọng tâm.
+This example uses project-defined types like `RegistrationRequest`, `Account`, and `RegistrationResult`. Those classes must be implemented per the application model, while the transaction boundary remains the central point.
 
-**Các điều kiện cần lưu ý:**
+**Conditions to note:**
 
-- Theo mặc định, Spring rollback với các `RuntimeException` và `Error` đi ra khỏi phương thức `@Transactional`; với checked exception cần xem cấu hình `rollbackFor` hoặc các rule khác.
-- Ví dụ sử dụng **hai bean riêng** để lời gọi vào `registerOnce` đi qua Spring transaction proxy. Tự gọi `this.registerOnce()` trong cùng bean thường không kích hoạt interception trong cấu hình proxy mặc định.
-- Nếu `RegistrationOrchestrator.register` bản thân nằm trong một transaction đang hoạt động, các phương thức `@Transactional` với propagation `REQUIRED` có thể tham gia cùng transaction đó. Khi ấy, việc bắt exception ở orchestrator chưa tạo được ranh giới độc lập. Hãy bố trí transaction boundary ở cấp phù hợp.
+- By default, Spring rolls back on `RuntimeException` and `Error` exiting a `@Transactional` method; checked exceptions require checking `rollbackFor` configuration or other rules.
+- The example uses **two separate beans** so calls into `registerOnce` traverse the Spring transaction proxy. Calling `this.registerOnce()` within the same bean typically bypasses interception under default proxy mode.
+- If `RegistrationOrchestrator.register` itself runs inside an active transaction, `@Transactional` methods with `REQUIRED` propagation can join that same transaction. In that situation, catching the exception in the orchestrator does not create an independent boundary. Place transaction boundaries at the right level.
 
-### 7.3. Có nên tự đóng `EntityManager` do Spring tiêm vào?
+### 7.3. Should You Manually Close a Spring-Injected `EntityManager`?
 
-Trong mô hình `@PersistenceContext` hoặc Spring Data JPA, ứng dụng thường thao tác với một proxy/trình quản lý persistence context gắn với transaction. **Để Spring quản lý việc đóng entity manager và rollback**; không tự gọi `close()` trên shared proxy hay `unwrap(Session.class).close()` trong service để sửa lỗi.
+In `@PersistenceContext` or Spring Data JPA models, applications normally interact with a transaction-scoped persistence context proxy/manager. **Let Spring manage closing the entity manager and rolling back**; never manually call `close()` on the shared proxy or `unwrap(Session.class).close()` inside a service to recover from errors.
 
-Tương tự, nếu ứng dụng sử dụng mô hình *Open Session in View* (OSIV), vòng đời persistence context có thể kéo dài qua phần web request. Không sử dụng một persistence context đã trải qua lỗi để truy vấn tiếp chỉ vì HTTP request chưa kết thúc. Cách quản lý cụ thể phụ thuộc cấu hình Spring/Hibernate của dự án.
+Similarly, if the application uses *Open Session in View* (OSIV), the persistence context lifecycle may extend through the web request. Never use a persistence context that experienced an error for subsequent queries just because the HTTP request has not yet finished. Exact management behavior depends on the project's Spring/Hibernate configuration.
 
-## 8. Rollback-only: khi lỗi đã được bắt mà commit vẫn thất bại
+## 8. Rollback-Only: When Errors Were Caught Yet Commit Still Fails
 
-Một transaction có thể bị đánh dấu **rollback-only** khi framework hoặc resource manager xác định không thể commit an toàn. Trạng thái này có thể xuất hiện sau exception, ngay cả khi service bên ngoài đã bắt lỗi.
+A transaction can be marked **rollback-only** when the framework or resource manager determines it cannot commit safely. This state can appear after an exception, even when outer service code caught the error.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 HTTP request
   -> Service A @Transactional
-       -> Repository: INSERT vi phạm UNIQUE
-       -> Lỗi bị bắt trong Service A
-       -> Service A tiếp tục xử lý và trả kết quả "OK"
-  -> Spring kết thúc transaction
-       -> Không thể commit transaction rollback-only
-       -> Rollback / báo lỗi ở ranh giới commit
+       -> Repository: INSERT violates UNIQUE
+       -> Error is caught inside Service A
+       -> Service A keeps running and returns "OK"
+  -> Spring ends transaction
+       -> Cannot commit rollback-only transaction
+       -> Rollback / throws error at commit boundary
 ```
 
-Việc log “đã bắt lỗi” không bảo đảm transaction thành công. Đặc biệt, PostgreSQL thường đưa transaction vào trạng thái thất bại sau một lỗi SQL và từ chối các câu lệnh tiếp theo cho tới khi rollback, trừ những trường hợp xử lý bằng savepoint được thiết kế rõ ràng ở mức database.
+Logging "caught error" does not guarantee the transaction succeeded. In particular, PostgreSQL puts a transaction into an aborted state after an SQL error and rejects all subsequent statements until rollback, except when explicitly managed via database-level savepoints.
 
-Nếu phát hiện lỗi cần kết thúc unit of work, hãy để transaction rollback rồi rời ranh giới đó. Đừng trả “thành công” khi toàn bộ thay đổi đã hoặc sẽ bị rollback.
+When encountering an error that must end the unit of work, let the transaction roll back and leave that boundary. Never return "success" when all changes were or will be rolled back.
 
-### 8.1. Lỗi phát sinh ở ranh giới commit
+### 8.1. Errors Arising at the Commit Boundary
 
-Lỗi không nhất thiết xuất hiện trong method repository. Nó có thể được ném khi:
+Errors do not always surface inside repository methods. They can be thrown when:
 
-- Hibernate tự `flush` trước commit.
-- Database kiểm tra constraint tại thời điểm commit.
-- Transaction manager thực hiện commit và nhận thông báo lỗi.
-- Giao tiếp mạng bị gián đoạn ngay sau yêu cầu commit.
+- Hibernate auto-`flush`es before commit.
+- The database checks deferred constraints at commit time.
+- The transaction manager performs commit and receives an error.
+- Network communication drops right after requesting commit.
 
-Trong tình huống mất kết nối ở gần thời điểm commit, **trạng thái kết quả có thể không chắc chắn với ứng dụng**. Không tự động kết luận “database chắc chắn đã rollback” chỉ vì client nhận exception. Cần thiết kế idempotency key, truy vấn xác nhận trạng thái theo nghiệp vụ hoặc cơ chế đối soát thích hợp trước khi gửi lại một thao tác có tác động bên ngoài.
+When connectivity drops near commit time, **the final outcome may be uncertain to the application**. Do not automatically assume "the database definitely rolled back" just because the client received an exception. Design idempotency keys, business status verification queries, or reconciliation mechanisms before re-issuing operations with external effects.
 
-## 9. Retry: chỉ thực hiện trong unit of work mới và khi nguyên nhân phù hợp
+## 9. Retry: Only in a New Unit of Work and for Appropriate Causes
 
-Một số lỗi có thể có tính chất tạm thời:
+Some errors can be transient:
 
-- Deadlock khiến DBMS chọn rollback một transaction.
-- Xung đột serialization trong isolation level chặt.
-- Sự cố kết nối tạm thời đã được hạ tầng phục hồi.
-- Thời gian chờ lấy khóa hoặc tài nguyên xảy ra do tải tăng đột biến.
+- Deadlocks where the DBMS selects a transaction to roll back.
+- Serialization conflicts under strict isolation levels.
+- Temporary connection glitches already recovered by infrastructure.
+- Lock or resource wait timeouts caused by traffic spikes.
 
-Ngược lại, retry y hệt thường không giúp giải quyết vi phạm unique constraint, dữ liệu không hợp lệ, thiếu bảng/cột hoặc sai quyền truy cập.
+Conversely, repeating the exact same request generally cannot fix unique constraint violations, invalid data, missing tables/columns, or bad permissions.
 
-| Loại lỗi | Hướng xử lý chính | Retry? |
+| Error Type | Primary Handling | Retry? |
 |---|---|---|
-| Duplicate key / foreign key / `NOT NULL` | Sửa đầu vào, xử lý quy tắc nghiệp vụ | Thường **không** |
-| Lỗi schema hoặc SQL syntax | Sửa mapping, migration, câu SQL | **Không** cho đến khi đã sửa |
-| Optimistic locking conflict | Tải lại entity, xác định chiến lược giải quyết xung đột | Có thể, khi nghiệp vụ cho phép |
-| Deadlock/serialization failure | Thực hiện lại **toàn bộ transaction** | Có thể, giới hạn số lần |
-| Connection timeout do pool cạn | Tìm nguyên nhân giữ connection lâu/quá tải | Chỉ retry có kiểm soát, không thay thế sửa nguyên nhân |
-| Network failure gần commit | Xác minh kết quả đã ghi hay chưa | Chỉ khi bảo đảm tính lặp an toàn |
+| Duplicate key / foreign key / `NOT NULL` | Fix input, enforce business rules | Usually **no** |
+| Schema or SQL syntax errors | Fix mappings, migrations, SQL | **No** until fixed |
+| Optimistic locking conflict | Reload entity, apply conflict resolution strategy | Possibly, when business rules allow |
+| Deadlock/serialization failure | Re-execute the **entire transaction** | Possibly, bounded attempts |
+| Connection timeout from pool exhaustion | Find cause of long-held connections/overload | Controlled retry only, never replaces fixing root cause |
+| Network failure near commit | Verify whether writes persisted | Only when idempotency is guaranteed |
 
-### 9.1. Retry toàn bộ transaction, không retry riêng câu SQL cuối cùng
+### 9.1. Retry the Entire Transaction, Not Just the Final SQL Statement
 
-Sai về mặt đơn vị công việc:
+Wrong at the unit-of-work level:
 
 ```java
 try {
     session.flush();
 } catch (RuntimeException ex) {
     session.clear();
-    session.flush(); // Không phải cách retry transaction an toàn.
+    session.flush(); // Not a safe way to retry a transaction.
 }
 ```
 
-Đúng về mặt kiến trúc:
+Right at the architectural level:
 
 ```text
-Lần 1:
+Attempt 1:
   Session #1 + Transaction #1
-  -> tải dữ liệu
-  -> kiểm tra điều kiện nghiệp vụ
-  -> thay đổi entity
-  -> flush/commit thất bại
-  -> rollback và đóng Session #1
+  -> load data
+  -> check business conditions
+  -> mutate entity
+  -> flush/commit fails
+  -> roll back and close Session #1
 
-Nếu có thể retry:
-Lần 2:
+If retryable:
+Attempt 2:
   Session #2 + Transaction #2
-  -> tải lại dữ liệu
-  -> đánh giá lại điều kiện nghiệp vụ
-  -> thay đổi entity
+  -> reload data
+  -> re-evaluate business conditions
+  -> mutate entity
   -> flush/commit
-  -> đóng Session #2
+  -> close Session #2
 ```
 
-Nếu transaction phụ thuộc dữ liệu vừa đọc, **cần chạy lại cả bước đọc lẫn bước quyết định**, vì dữ liệu có thể đã thay đổi giữa hai lần thử.
+If the transaction depends on read data, **both the read step and the decision step must re-run**, because data may have changed between attempts.
 
-### 9.2. Tính lặp an toàn và tác động ngoài database
+### 9.2. Idempotency and External Side Effects
 
-Giả sử unit of work vừa ghi database vừa gửi email hoặc gọi cổng thanh toán. Nếu rollback database nhưng email hoặc yêu cầu thanh toán đã gửi, việc retry có thể làm phát sinh tác động kép.
+Suppose a unit of work both writes to the database and sends an email or calls a payment gateway. If the database rolls back after the email or payment request already went out, retrying can cause duplicate side effects.
 
-Cần cân nhắc:
+Consider:
 
-- Sử dụng idempotency key với thao tác có thể được gửi lại.
-- Tách các tác động bên ngoài khỏi transaction DB theo thiết kế phù hợp.
-- Xem xét transactional outbox khi cần phát sự kiện sau khi thay đổi database được commit.
-- Giới hạn số lần retry, có trì hoãn khi thích hợp, và ghi log/metric để biết lỗi lặp lại.
-- Không retry vô hạn trong cùng request hoặc khi lỗi hoàn toàn mang tính nghiệp vụ.
+- Using idempotency keys for retryable operations.
+- Separating external side effects from DB transactions using appropriate design.
+- Considering a transactional outbox when emitting events after database changes commit.
+- Bounding retry counts, applying backoff where suitable, and logging/tracking metrics on repeated failures.
+- Never retrying infinitely inside a request or when errors are purely business rejections.
 
-“Bỏ `Session` lỗi” là yêu cầu an toàn cho persistence context; “retry nghiệp vụ” là một quyết định cấp cao hơn và phải được thiết kế riêng.
+"Discarding a failed `Session`" is a safety requirement for the persistence context; "business retry" is a higher-level decision that must be designed separately.
 
-## 10. Xử lý lỗi ứng dụng mà không làm hỏng `Session`
+## 10. Handling Application Errors Without Breaking `Session`
 
-Không phải mọi exception ném trong một service đều chứng minh Hibernate/JDBC đã lỗi. Chẳng hạn, một kiểm tra nghiệp vụ có thể từ chối yêu cầu **trước khi truy cập persistence context**:
+Not every exception thrown in a service proves Hibernate/JDBC broke. For example, a business validation check might reject input **before touching the persistence context**:
 
 ```java
 public void changePrice(Product product, long requestedPrice) {
     if (requestedPrice < 0) {
         throw new IllegalArgumentException(
-                "Giá sản phẩm phải không âm");
+                "Product price must be non-negative");
     }
 
     product.setPrice(requestedPrice);
 }
 ```
 
-Nếu `IllegalArgumentException` được ném trước khi thay đổi entity hoặc thực hiện thao tác Hibernate, không có cơ sở để nói một `Session` đã hỏng chỉ vì exception này. Tuy nhiên, khi chạy trong `@Transactional`, việc exception đi qua transaction interceptor có thể kích hoạt rollback theo rule của Spring. Vì vậy, cần tách hai câu hỏi:
+If `IllegalArgumentException` is thrown before mutating entities or executing Hibernate operations, there is no basis to claim a `Session` was corrupted solely by this exception. However, when running inside `@Transactional`, letting the exception cross the transaction interceptor may trigger rollback per Spring rules. Therefore, separate two questions:
 
-1. **Persistence context/JDBC đã xảy ra lỗi làm mất tính nhất quán chưa?**
-2. **Transaction đã bị đánh dấu rollback-only theo cơ chế framework hoặc bởi mã ứng dụng chưa?**
+1. **Did a persistence context/JDBC error compromise consistency?**
+2. **Was the transaction marked rollback-only by framework mechanics or application code?**
 
-Đối với lỗi Hibernate/JPA/JDBC trong quá trình ghi, đồng bộ hoặc truy vấn dữ liệu, hãy áp dụng quy tắc dừng, rollback và bỏ ngữ cảnh lỗi. Đối với lỗi validation nghiệp vụ, nên xử lý sớm trước khi mở transaction khi có thể.
+For Hibernate/JPA/JDBC errors during writes, synchronization, or queries, apply the rule of stopping, rolling back, and discarding the failed context. For business validation errors, handle them early before opening transactions whenever possible.
 
-Không viết một `catch (Exception ex)` rộng rồi cố tiếp tục transaction hiện tại, vì nó dễ che giấu cả lỗi persistence lẫn lỗi lập trình.
+Do not write a broad `catch (Exception ex)` and try to keep the current transaction running, as it easily hides both persistence failures and programming bugs.
 
-## 11. Những ranh giới cần phân biệt
+## 11. Boundaries to Distinguish
 
-### 11.1. `Session` khác `SessionFactory`
+### 11.1. `Session` Differs from `SessionFactory`
 
 `SessionFactory`:
 
-- Được khởi tạo từ mapping, cấu hình kết nối và các dịch vụ Hibernate.
-- Thường dùng lâu dài cho toàn ứng dụng hoặc một persistence unit.
-- Được thiết kế để dùng đồng thời nhằm mở các `Session`.
+- Built from mappings, connection configuration, and Hibernate services.
+- Usually long-lived for the entire application or a persistence unit.
+- Designed for concurrent use to open `Session`s.
 
 `Session`:
 
-- Tồn tại trong một unit of work hoặc phạm vi quản lý cụ thể.
-- Chứa persistence context và trạng thái riêng.
-- Không được thiết kế để chia sẻ đồng thời giữa nhiều luồng.
-- Nên kết thúc sau khi hoàn thành hoặc thất bại theo chính sách vòng đời.
+- Exists for one unit of work or managed scope.
+- Holds a persistence context and dedicated state.
+- Not designed for concurrent sharing across threads.
+- Should terminate upon completion or failure per lifecycle policy.
 
-Khi một `Session` thất bại, **không phải khởi động lại toàn bộ `SessionFactory` hoặc ứng dụng** trong điều kiện bình thường. Mở `Session` mới từ factory hiện có sau khi xử lý lỗi thích hợp.
+When a `Session` fails, **you do not restart the entire `SessionFactory` or application** under normal circumstances. Open a new `Session` from the existing factory after appropriate error handling.
 
-### 11.2. Session khác JDBC Connection
+### 11.2. Session Differs from JDBC Connection
 
-Hibernate có thể lấy `Connection` từ `DataSource` hoặc connection pool. Một `Session` không nhất thiết giữ một kết nối vật lý suốt toàn bộ vòng đời; thời điểm mượn/trả tùy cách quản lý transaction và connection handling mode.
+Hibernate may borrow `Connection`s from a `DataSource` or connection pool. A `Session` does not necessarily hold one physical connection throughout its entire lifetime; borrow/return points depend on transaction management and connection handling mode.
 
-Tuy vậy, **pool cấp connection mới không có nghĩa có thể giữ persistence context `Session` cũ**. Pool quản lý tài nguyên mạng; `Session` quản lý trạng thái entity và thao tác ORM đang chờ.
+However, **the pool supplying a fresh connection does not mean you can keep the old `Session` persistence context**. The pool manages network/DB connections; `Session` manages entity state and pending ORM actions.
 
-### 11.3. Exception và kết quả commit
+### 11.3. Exceptions and Commit Outcomes
 
-| Tình huống | Diễn giải cẩn trọng |
+| Situation | Careful Interpretation |
 |---|---|
-| `persist` trả về bình thường | Entity được đăng ký trong persistence context; chưa đủ khẳng định đã commit |
-| `flush` thành công | SQL tương ứng đã được đồng bộ ở thời điểm đó; transaction vẫn có thể rollback |
-| `commit` thành công | Transaction hoàn tất theo kết quả thông báo tới ứng dụng |
-| `flush` thất bại | Dừng unit of work, rollback, bỏ `Session` |
-| `commit` ném exception | Không dùng `Session` tiếp; xử lý rollback/đóng và lưu ý trạng thái cuối cùng có thể cần xác minh |
-| `rollback` cũng ném exception | Giữ lỗi gốc và ghi nhận thêm lỗi rollback; vẫn cố giải phóng tài nguyên theo thiết kế |
+| `persist` returns normally | Entity is registered in persistence context; not sufficient proof of commit |
+| `flush` succeeds | Corresponding SQL was synchronized at that point; transaction can still roll back |
+| `commit` succeeds | Transaction completed according to the result reported to the application |
+| `flush` fails | Stop unit of work, roll back, discard `Session` |
+| `commit` throws exception | Do not reuse `Session`; handle rollback/close and note final state may require verification |
+| `rollback` also throws exception | Preserve original error and record rollback error; still release resources as designed |
 
-## 12. Quy trình xử lý sự cố trong ứng dụng
+## 12. Troubleshooting Workflow in Applications
 
-Khi quan sát lỗi Hibernate/JPA, nên kiểm tra theo thứ tự sau:
+When investigating Hibernate/JPA errors, inspect in this order:
 
-**Bước 1 — Tìm exception đầu tiên của unit of work.** Một exception xuất hiện ở `commit` hay query sau đó có thể chỉ là hệ quả. Xem stack trace và nguyên nhân gốc (*cause*) của lỗi đầu tiên; không lấy exception thứ ba để đoán toàn bộ sự cố.
+**Step 1 — Find the first exception of the unit of work.** An exception appearing at `commit` or a later query may just be a downstream symptom. Inspect the stack trace and root *cause* of the first failure; never guess the whole incident from the third exception.
 
-**Bước 2 — Xác định transaction boundary.** Phân biệt transaction ứng dụng tự quản lý và transaction Spring/container quản lý. Kiểm tra xem exception có bị bắt bên trong `@Transactional` và có làm transaction rollback-only hay không.
+**Step 2 — Identify the transaction boundary.** Distinguish application-managed transactions from Spring/container-managed transactions. Check whether an exception was swallowed inside `@Transactional` and marked the transaction rollback-only.
 
-**Bước 3 — Xác nhận cách giải phóng tài nguyên.** Với `Session` tự quản lý, bảo đảm luôn rollback/đóng; với Spring, đảm bảo exception đi qua ranh giới cần thiết để transaction interceptor thực hiện cleanup.
+**Step 3 — Verify resource cleanup.** For self-managed `Session`s, ensure rollback/close always runs; for Spring, ensure exceptions cross the necessary boundary so the transaction interceptor cleans up.
 
-**Bước 4 — Chọn hành vi tiếp theo.** Trả lỗi nghiệp vụ, sửa đầu vào, thông báo xung đột, hoặc retry một transaction mới khi phù hợp. Không thực hiện bước tiếp theo trên `Session` thất bại.
+**Step 4 — Choose the next action.** Return a business error, correct inputs, report conflict, or retry a fresh transaction where appropriate. Never execute subsequent steps on the failed `Session`.
 
-**Bước 5 — Nếu cần retry, dùng trạng thái hiện tại.** Mở unit of work mới, tải lại entity, kiểm tra điều kiện nghiệp vụ rồi thực hiện. Không dựa vào các entity còn nằm trong bộ nhớ từ transaction đã rollback.
+**Step 5 — If retrying, use current state.** Open a new unit of work, reload entities, check business preconditions, and execute. Do not rely on in-memory entities left over from a rolled-back transaction.
 
-**Bước 6 — Theo dõi nguồn lực.** Xem số connection đang hoạt động/chờ, transaction kéo dài, exception rollback hoặc đóng resource, và dấu hiệu connection leak. Đừng mặc định rằng mọi sự cố `Session` đều xuất phát từ connection pool.
+**Step 6 — Monitor resources.** Watch active/waiting connection counts, long-running transactions, rollback or resource-close exceptions, and connection leak indicators. Do not assume every `Session` issue originates from the connection pool.
 
-Một số lỗi thường gặp:
+Common failure signatures:
 
-| Triệu chứng | Khả năng xảy ra | Cách tiếp cận |
+| Symptom | Likely Cause | Approach |
 |---|---|---|
-| `UnexpectedRollbackException` ở cuối service | Transaction đã rollback-only dù exception gốc từng bị bắt | Tìm lỗi xuất hiện trước đó và ranh giới `@Transactional` |
-| `Transaction is not active` | Mã đang làm việc với transaction đã kết thúc hoặc bị hủy | Bắt đầu unit of work mới, không tái sử dụng session lỗi |
-| PostgreSQL báo `current transaction is aborted` | Một câu SQL trước đó làm transaction thất bại | Rollback transaction, tìm lỗi SQL đầu tiên |
-| Lỗi constraint lặp lại khi `flush` | Trạng thái/pending action vẫn dẫn đến câu SQL không hợp lệ | Bỏ session cũ, sửa dữ liệu, chạy thao tác mới |
-| Lỗi lazy loading sau khi đóng session | Đối tượng detached và truy cập quan hệ chưa tải | Thiết kế fetch và transaction boundary, không giữ session lỗi mở lâu hơn |
-| Connection pool bị cạn sau nhiều exception | Không trả tài nguyên đúng cách hoặc transaction giữ lâu | Kiểm tra try-with-resources, transaction manager, metric pool |
+| `UnexpectedRollbackException` at end of service | Transaction was marked rollback-only even though original exception was caught | Find the earlier error and check `@Transactional` boundaries |
+| `Transaction is not active` | Code operating on a finished or aborted transaction | Start a new unit of work; do not reuse failed session |
+| PostgreSQL reports `current transaction is aborted` | An earlier SQL statement failed the transaction | Roll back transaction, locate the first SQL error |
+| Repeated constraint violation on `flush` | Pending state/actions still generate invalid SQL | Discard old session, fix data, run fresh operation |
+| Lazy loading error after closing session | Detached object accessing unloaded association | Design fetching and transaction boundaries; do not keep failed sessions open longer |
+| Connection pool exhausted after repeated exceptions | Resources not released properly or transactions held long | Check try-with-resources, transaction manager, pool metrics |
 
-Không nên bật log tham số SQL chứa mật khẩu, token hoặc dữ liệu riêng tư ở môi trường vận hành nếu không có biện pháp bảo vệ phù hợp.
+Avoid logging SQL parameters containing passwords, tokens, or private data in production environments without proper protections.
 
-## 13. Bài tập tình huống
+## 13. Case Exercises
 
-### Tình huống A: Vi phạm ràng buộc rồi tiếp tục trong cùng transaction
+### Scenario A: Constraint Violation Followed by Continuing in the Same Transaction
 
-Một service tạo người dùng mới, `flush` gây lỗi unique username. Service bắt exception và tiếp tục tạo một bản ghi audit bằng **cùng** `EntityManager`/transaction.
+A service creates a new user, and `flush` fails with a unique username error. The service catches the exception and proceeds to write an audit record using **the same** `EntityManager`/transaction.
 
-**Câu hỏi:** Điều gì sai và cần làm gì?
+**Question:** What is wrong and what should be done?
 
-**Giải thích:** Việc bắt exception không khôi phục transaction hoặc persistence context. Service cần để ranh giới transaction thất bại được rollback, bỏ entity manager/session gắn với unit of work đó. Nếu cần ghi audit về lần đăng ký thất bại, hãy thiết kế một thao tác độc lập với transaction mới sau khi transaction cũ đã kết thúc, đồng thời xác định rõ hành vi nếu việc ghi audit cũng lỗi.
+**Explanation:** Catching the exception does not recover the transaction or persistence context. The service must let the failed transaction boundary roll back and discard the entity manager/session tied to that unit of work. If an audit record for the failed registration is needed, design an independent operation with a new transaction after the old transaction ends, and define behavior if writing the audit record also fails.
 
-### Tình huống B: Xung đột phiên bản khi cập nhật đơn hàng
+### Scenario B: Version Conflict Updating an Order
 
-Hai request cùng đọc một đơn hàng có cột `@Version`. Request thứ hai commit trước; request thứ nhất gặp optimistic locking exception khi commit.
+Two requests read the same order with a `@Version` column. The second request commits first; the first request hits an optimistic locking exception at commit.
 
-**Câu hỏi:** Có thể dùng `session.clear()` rồi `merge` đối tượng cũ để retry ngay không?
+**Question:** Can we call `session.clear()` and `merge` the old object to retry immediately?
 
-**Giải thích:** Không nên. Cần kết thúc transaction lỗi, đóng session, rồi mở transaction/session mới. Tải lại đơn hàng theo phiên bản hiện tại và áp dụng quy tắc nghiệp vụ: có thể cập nhật lại, yêu cầu người dùng xác nhận thay đổi hoặc trả lỗi xung đột. Việc `merge` ngay đối tượng cũ có nguy cơ ghi đè quyết định vừa được một request khác commit.
+**Explanation:** No. Terminate the failed transaction, close the session, and open a new transaction/session. Reload the order at its current version and apply business rules: re-apply the update, ask the user to confirm changes, or return a conflict error. Immediately merging the old object risks overwriting the decision just committed by the other request.
 
-### Tình huống C: Gọi lại service `@Transactional` sau rollback
+### Scenario C: Re-Calling a `@Transactional` Service After Rollback
 
-Một lớp orchestration **không nằm trong transaction** gọi bean khác có phương thức `@Transactional`. Lần đầu thất bại vì deadlock và exception đi qua interceptor. Orchestration đã phân loại lỗi là có thể retry và gọi lại method đó lần thứ hai.
+A **non-transactional** orchestration class calls another bean with a `@Transactional` method. The first attempt fails due to a deadlock and the exception passes through the interceptor. The orchestrator classifies the error as retryable and invokes that method a second time.
 
-**Câu hỏi:** Ranh giới thứ hai khác gì so với `session.flush()` lần nữa?
+**Question:** How does the second boundary differ from calling `session.flush()` again?
 
-**Giải thích:** Method `@Transactional` được gọi lại qua proxy có thể nhận transaction/persistence context mới; nó có thể tải lại dữ liệu và tính toán lại quyết định. `flush` lại trên cùng `Session` thì không làm được điều đó. Tuy nhiên, việc retry vẫn phải có giới hạn và chỉ dành cho thao tác an toàn khi lặp lại.
+**Explanation:** Re-calling the `@Transactional` method through the proxy obtains a fresh transaction and persistence context; it can reload data and recompute decisions. Re-flushing the same `Session` cannot do that. Still, retries must remain bounded and limited to idempotent/safe-to-repeat operations.
 
-## 14. Nguyên tắc cần ghi nhớ
+## 14. Principles to Remember
 
-1. **Khi gặp lỗi Hibernate/JPA/JDBC trong unit of work, dừng dùng `Session`/`EntityManager` liên quan.**
-2. **Rollback transaction thất bại**, giữ nguyên thông tin exception gốc và ghi nhận lỗi rollback nếu có.
-3. **Đóng/bỏ persistence context thất bại** theo đúng cơ chế sở hữu tài nguyên: ứng dụng tự đóng `Session` tự quản lý; Spring/container đóng ngữ cảnh do chúng quản lý.
-4. **Không coi `clear()`, `evict()`, `refresh()` hay `isOpen()` là cơ chế phục hồi một `Session` sau lỗi.**
-5. **Một lần xử lý tiếp theo cần transaction và persistence context mới**, cùng với việc tải lại dữ liệu và đánh giá lại điều kiện nghiệp vụ.
-6. **Chỉ retry khi lỗi có tính tạm thời và thao tác lặp an toàn**; lỗi logic, schema hoặc ràng buộc dữ liệu cần được sửa tận gốc.
-7. **Phân biệt `SessionFactory`, `Session`, transaction và JDBC connection** để không nhầm trách nhiệm giải phóng tài nguyên.
+1. **When a Hibernate/JPA/JDBC error occurs in a unit of work, stop using the associated `Session`/`EntityManager`.**
+2. **Roll back the failed transaction**, preserving the original exception and recording any rollback failure.
+3. **Close/discard the failed persistence context** according to resource ownership: applications close self-managed `Session`s; Spring/containers close contexts they manage.
+4. **Never treat `clear()`, `evict()`, `refresh()`, or `isOpen()` as recovery mechanisms for a failed `Session`.**
+5. **Follow-up processing requires a fresh transaction and persistence context**, alongside reloading data and re-evaluating business preconditions.
+6. **Retry only when the failure is transient and the operation is safe to repeat**; logic, schema, or data constraint bugs must be fixed at the root.
+7. **Distinguish `SessionFactory`, `Session`, transaction, and JDBC connection** so resource cleanup responsibilities are never confused.
 
-Quy tắc thực hành quan trọng nhất: **thất bại ở một đơn vị công việc Hibernate là điểm kết thúc của ngữ cảnh đang dùng; lần xử lý tiếp theo phải bắt đầu ở một ranh giới tin cậy mới**. Khi áp dụng nhất quán, nguyên tắc này làm rõ luồng lỗi, hạn chế dữ liệu trong bộ nhớ bị lệch với database và giúp transaction được quản lý an toàn hơn.
+The most important practical rule: **a failure in a Hibernate unit of work is the endpoint of the active context; any next attempt must begin inside a new, trustworthy boundary**. Applied consistently, this principle clarifies error flows, prevents in-memory data from drifting out of sync with the database, and keeps transaction management safe.

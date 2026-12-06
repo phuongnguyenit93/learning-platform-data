@@ -1,77 +1,77 @@
-# Phục hồi trải nghiệm sau khi phiên hoặc execution hết hạn
+# Recovering the User Experience After Session or Execution Expiration
 
-Trong một hành trình đặt hàng nhiều bước, người dùng có thể để màn hình mở quá lâu, đăng nhập lại, quay lại tab cũ hoặc gửi form sau khi execution đã kết thúc. Một trang lỗi kỹ thuật làm họ mất phương hướng; tự khởi chạy lại flow và gửi lại lệnh xác nhận có thể tạo kết quả nghiệp vụ ngoài ý muốn.
+During a multi-step checkout journey, users may leave a screen open for too long, sign in again, return to a stale tab, or submit a form after the execution has already ended. A technical error page disorients them; silently restarting the flow and replaying the final confirmation command can trigger unintended business outcomes.
 
-Bài thực hành thuộc chương **Thực hành tổng hợp** của module **SPRING_WEB_FLOW**. Bạn sẽ thiết kế một đường phục hồi xuyên qua Spring MVC, flow handler, xác thực, CSRF, bản nháp bền vững và kiểm thử. Kết quả cần đạt là người dùng biết dữ liệu nào còn, chọn được bước tiếp theo và không vô tình thực hiện lại thao tác cuối.
+This exercise belongs to the **Integrated Practice** chapter of the **SPRING_WEB_FLOW** module. You will design a recovery path spanning Spring MVC, the flow handler, authentication, CSRF, durable drafts, and testing. The goal is for users to see what data remains, choose their next step, and never accidentally re-execute the final operation.
 
-## 1. Đề bài và hợp đồng trải nghiệm
+## 1. Problem Statement and Experience Contract
 
-Xây dựng hành trình checkout gồm:
+Build a checkout journey consisting of:
 
 ```text
 edit → review → submit → completed
   └──────── cancel ─────→ cancelled
 ```
 
-Ứng dụng có tài khoản người dùng và lưu bản nháp ngoài HTTP session. Khi không tiếp tục được execution cũ, sản phẩm chọn hợp đồng sau:
+The application supports user accounts and persists drafts outside the HTTP session. When an old execution can no longer be resumed, the product adopts this contract:
 
-| Tình trạng | Kết quả người dùng nhận được |
+| Situation | What the User Receives |
 | --- | --- |
-| Execution mất nhưng vẫn đăng nhập | Trang thông báo không thể tiếp tục hành trình hiện tại; có lối mở bản nháp |
-| Session/xác thực không còn | Đường phục hồi dẫn tới đăng nhập rồi danh sách bản nháp hoặc kết quả thuộc tài khoản |
-| Bản nháp còn hiệu lực | Người dùng chủ động mở một execution mới từ dữ liệu đã lưu |
-| Đơn đã tạo từ bản nháp | Chuyển tới kết quả đã có; không yêu cầu tạo lại đơn |
-| Không có bản nháp đã lưu | Giải thích giới hạn phục hồi và cho bắt đầu hành trình mới |
-| Lỗi kho dữ liệu hoặc deserialize chưa xác định | Xử lý như lỗi kỹ thuật, giữ mã tương quan để điều tra |
+| Execution lost while still logged in | Notice page stating the current journey cannot resume; offers a link to drafts |
+| Session/authentication lost | Recovery path routes through login, then to the account's drafts or results list |
+| Valid draft exists | User explicitly launches a new execution from saved data |
+| Order already created from draft | Redirects to the existing result; does not ask to recreate the order |
+| No saved draft | Explains recovery limits and lets the user start a fresh journey |
+| Storage error or unknown deserialization failure | Handled as a technical error, preserving a correlation ID for investigation |
 
-Trong bài, “execution hết hạn” là cách gọi ở mức trải nghiệm cho một execution không còn dùng được. Nguyên nhân thực tế có thể là session hết hạn, execution bị loại khỏi repository hoặc snapshot lịch sử bị mất; chúng không nhất thiết dùng chung một bộ đếm thời gian riêng.
+In this exercise, "expired execution" is a UX-level term for an execution that can no longer be used. The root cause may be session expiration, execution eviction from the repository, or a missing history snapshot; they do not necessarily share a single timer.
 
-### Tiêu chí chấp nhận chính
+### Key Acceptance Criteria
 
-1. Request từ trang cũ không làm người dùng nhận stack trace.
-2. Đường phục hồi không phát lại POST xác nhận cũ.
-3. Dữ liệu đã lưu được phân biệt với dữ liệu mới chỉ nằm trên màn hình.
-4. Đăng nhập lại không mặc định quay về URL chứa execution key đã mất.
-5. Một yêu cầu tạo đơn đã hoàn tất không tạo thêm đơn khi người dùng phục hồi hoặc gửi lại.
-6. Quyền đọc bản nháp và đơn hàng được kiểm tra theo người dùng hiện tại.
+1. Requests from a stale page never present a stack trace to the user.
+2. The recovery path never replays an old confirmation POST.
+3. Persisted data is clearly distinguished from unsaved text sitting only in the browser UI.
+4. Re-authenticating does not blindly redirect back to a URL carrying a lost execution key.
+5. An already-completed order request never creates a second order when the user recovers or retries.
+6. Read permissions on drafts and orders are checked against the currently authenticated user.
 
-Đây là hợp đồng của bài thực hành, không phải hành vi tự động đầy đủ do Spring Web Flow cung cấp.
+This is the contract of this practice exercise, not fully automatic behavior provided out of the box by Spring Web Flow.
 
-## 2. Tách phiên, execution, bản nháp và kết quả nghiệp vụ
+## 2. Separating Session, Execution, Draft, and Business Outcome
 
-| Thành phần | Vòng đời | Vai trò khi phục hồi |
+| Component | Lifecycle | Role During Recovery |
 | --- | --- | --- |
-| HTTP session | Theo cơ chế session/xác thực đang triển khai | Có thể mất cùng dữ liệu hội thoại lưu trong session |
-| Flow execution | Một lần chạy hành trình | Nếu đã mất, không suy ra có thể dựng lại chỉ từ key |
-| Snapshot | Một điểm trạng thái được lưu cho execution | Có thể bị loại dù execution hiện hành vẫn còn |
-| Bản nháp | Theo chính sách lưu bền vững của ứng dụng | Nguồn dữ liệu để khởi chạy execution mới |
-| Đơn hàng/lệnh nghiệp vụ | Theo hợp đồng nghiệp vụ | Nguồn xác nhận tác dụng phụ đã xảy ra hay chưa |
+| HTTP session | Governed by the active session/auth mechanism | May be lost along with conversation data stored in session |
+| Flow execution | A single run of the journey | Once lost, cannot be assumed reconstructible from its key alone |
+| Snapshot | A saved state checkpoint for an execution | May be evicted even while the execution remains active |
+| Draft | Governed by the application's durable persistence policy | Data source for starting a fresh execution |
+| Order/business command | Governed by the business contract | Authoritative proof of whether side effects already occurred |
 
-[NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html) biểu thị không tìm thấy execution. [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html) biểu thị không tìm thấy snapshot. Đừng đổi cả hai thành một kết luận chắc chắn rằng người dùng vừa hết thời gian đăng nhập.
+[NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html) indicates the execution was not found. [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html) indicates the snapshot was not found. Do not collapse both into a definitive conclusion that the user's login session timed out.
 
-Quan hệ phục hồi mong muốn:
+Desired recovery flow:
 
 ```mermaid
 flowchart TD
-    A[Request từ màn hình cũ] --> B{Còn tiếp tục được?}
-    B -->|Có| C[Resume execution hiện tại]
-    B -->|Không| D[Trang phục hồi trung lập]
-    D --> E{Còn xác thực?}
-    E -->|Không| F[Đăng nhập]
-    E -->|Có| G[Tra cứu bản nháp và kết quả]
+    A[Request from stale screen] --> B{Can still resume?}
+    B -->|Yes| C[Resume current execution]
+    B -->|No| D[Neutral recovery page]
+    D --> E{Still authenticated?}
+    E -->|No| F[Sign in]
+    E -->|Yes| G[Look up drafts and results]
     F --> G
-    G --> H{Trạng thái nghiệp vụ}
-    H -->|Đã hoàn tất| I[Mở đơn đã tạo]
-    H -->|Bản nháp hợp lệ| J[Người dùng chọn tiếp tục]
-    J --> K[Execution mới từ bản nháp]
-    H -->|Không phục hồi được| L[Bắt đầu mới theo lựa chọn]
+    G --> H{Business state}
+    H -->|Already completed| I[Open existing order]
+    H -->|Valid draft| J[User chooses to resume]
+    J --> K[New execution from draft]
+    H -->|Not recoverable| L[Start fresh per user choice]
 ```
 
-Execution mới có key mới và được khởi tạo qua input hợp lệ. Nó không phải snapshot cũ được làm sống lại bằng cách thay key trong URL.
+The new execution receives a new key and initializes via valid input. It is not an old snapshot revived by rewriting keys in the URL.
 
-## 3. Chuẩn bị dữ liệu bền vững cho bài tập
+## 3. Preparing Durable Data for the Exercise
 
-Thiết kế một bản nháp có các trường tối thiểu:
+Design a draft with minimal fields:
 
 ```text
 CheckoutDraft
@@ -82,69 +82,69 @@ CheckoutDraft
     recipientName
     deliveryAddress
     submitRequestId
-    orderId khi đã tạo đơn
+    orderId once order is created
     savedAt
-    expiresAt theo chính sách ứng dụng
+    expiresAt per application policy
 ```
 
-Các trạng thái và tên trường trên là mô hình minh họa của ứng dụng.
+The statuses and field names above are an illustrative application model.
 
-`submitRequestId` là định danh ổn định của yêu cầu nghiệp vụ đang được xác nhận. Khi mở execution mới để tiếp tục **cùng yêu cầu đó**, service dùng lại định danh phù hợp đã lưu ở server; không tự tạo mã chống lặp mới trong mỗi lần bấm Confirm hoặc trong mỗi callback resume.
+`submitRequestId` is a stable identifier for the business request being confirmed. When opening a new execution to continue **that same request**, the service reuses the server-stored identifier rather than generating a new deduplication key on every Confirm click or every resume callback.
 
-Nếu người dùng thay đổi nội dung đến mức tạo một yêu cầu nghiệp vụ khác, quy tắc cấp định danh mới phải được thiết kế rõ. Không dùng cùng một khóa cho các payload khác nhau rồi âm thầm trả về kết quả cũ.
+If the user alters content enough to form a distinct business request, rules for issuing a new identifier must be explicitly designed. Never reuse the same key across different payloads and silently return an old result.
 
-### Điểm lưu bản nháp
+### Draft Save Checkpoints
 
-Trong bài này, người dùng gửi dữ liệu hợp lệ từ `edit` sang `review` thì bản nháp được lưu. Dữ liệu gõ sau lần lưu gần nhất chưa chắc tồn tại ở server.
+In this exercise, the draft is persisted when the user submits valid data from `edit` to `review`. Text typed after the last save checkpoint is not guaranteed to exist on the server.
 
-Thông báo phù hợp:
+Appropriate notice:
 
-> Bạn có thể tiếp tục từ lần lưu gần nhất. Nội dung chưa lưu có thể cần nhập lại.
+> You can continue from your last saved checkpoint. Unsaved changes may need to be re-entered.
 
-Không hứa khôi phục toàn bộ form nếu hệ thống chỉ lưu ở một số checkpoint. Nếu muốn autosave, cần hợp đồng riêng về xác nhận lưu, version, lỗi lưu và thời điểm hiển thị “Đã lưu”.
+Never promise full form restoration if the system only saves at explicit checkpoints. If you want autosave, define a separate contract for save acknowledgments, versioning, save failures, and when to display "Saved".
 
-Bản nháp không nên chứa request/context, connection hay dữ liệu thanh toán nhạy cảm không cần thiết cho mục tiêu phục hồi. Giữ dữ liệu đủ để tiếp tục tác vụ theo yêu cầu sản phẩm.
+The draft should not store request/context objects, connections, or sensitive payment details unnecessary for recovery. Keep only the data needed to resume the task per product requirements.
 
-## 4. Thiết kế các đường đi HTTP
+## 4. Designing HTTP Routes
 
-Chọn các route minh họa:
+Choose illustrative routes:
 
-| Route | Trách nhiệm |
+| Route | Responsibility |
 | --- | --- |
-| `/checkout?draftId=...` | Khởi chạy flow với input bản nháp, kiểm tra quyền ở server |
-| `/journey-unavailable` | Trang phục hồi chung, không phụ thuộc execution cũ |
-| `/account/drafts` | Danh sách bản nháp/kết quả thuộc tài khoản đã xác thực |
-| `POST /account/drafts/{id}/resume` | Kiểm tra lại trạng thái và chọn đường tiếp tục |
-| `/orders/{orderId}` | Hiển thị kết quả đã có, kiểm tra quyền đọc |
+| `/checkout?draftId=...` | Launches flow with draft input, verifies permissions server-side |
+| `/journey-unavailable` | Neutral recovery page, independent of any old execution |
+| `/account/drafts` | List of drafts/results belonging to the authenticated account |
+| `POST /account/drafts/{id}/resume` | Re-checks status and selects the continuation path |
+| `/orders/{orderId}` | Displays existing order result, checks read permissions |
 
-Trang phục hồi không cần giữ nguyên execution key trong query string. Nó cũng không cần biết chắc bản nháp nào thuộc người đang xem nếu session đã mất.
+The recovery page does not need to keep the execution key in the query string. Nor does it need to know which draft belongs to the viewer if the session is gone.
 
-Một flash attribute lưu trong session cũ không phải nguồn duy nhất đáng tin cho thông báo sau timeout. Trang chung nên render được ngay cả khi không nhận được message từ phiên trước.
+A flash attribute stored in the old session is not a reliable sole source for post-timeout notices. The neutral recovery page must render cleanly even when no message survives from the prior session.
 
-### Nội dung trang phục hồi
+### Recovery Page Content
 
-Ví dụ nội dung theo hợp đồng bài tập:
+Example copy aligned with the exercise contract:
 
 ```text
-Không thể tiếp tục hành trình này
+Unable to Continue This Journey
 
-Trang bạn đang mở không còn liên kết tới một hành trình có thể tiếp tục.
-Bạn có thể mở các bản nháp và kết quả đã lưu của mình.
-Nội dung chưa lưu có thể cần nhập lại.
+The page you are viewing is no longer linked to an active journey.
+You can view your saved drafts and completed orders.
+Unsaved changes may need to be re-entered.
 
-[Xem bản nháp và kết quả]
-[Bắt đầu đơn mới]
+[View Drafts and Results]
+[Start a New Order]
 ```
 
-Nút đầu dẫn đến vùng tài khoản được bảo vệ. Nếu người dùng cần đăng nhập, đích sau đăng nhập là vùng tra cứu hợp lệ này, không phải POST xác nhận hoặc URL execution cũ.
+The first button leads to an authenticated account area. If the user needs to sign in, the post-login destination is this valid lookup area—never the old confirmation POST or stale execution URL.
 
-Không đưa các loại exception, thuật ngữ snapshot hoặc chi tiết repository vào nội dung chính của màn hình. Mã tương quan có thể hiển thị khi hỗ trợ cần đối chiếu sự cố.
+Do not surface exception class names, snapshot terminology, or repository internals in the main screen copy. A correlation ID can be displayed when support needs to trace incidents.
 
-## 5. Tích hợp lỗi truy cập execution ở flow handler
+## 5. Handling Execution Access Errors in the Flow Handler
 
-[FlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html) có xử lý mặc định liên quan việc khởi chạy lại khi gặp `NoSuchFlowExecutionException`. Trong bài này, cần một đường phục hồi có lựa chọn rõ ràng, nên handler chuyển người dùng đến trang chung.
+[FlowHandlerAdapter API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html) includes default restart handling when encountering `NoSuchFlowExecutionException`. In this exercise, we need a recovery route with explicit user choices, so the handler redirects to the neutral page.
 
-Ví dụ handler với Jakarta Servlet:
+Handler example with Jakarta Servlet:
 
 ```java
 package example.checkout;
@@ -209,54 +209,54 @@ public final class CheckoutFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Có duyệt chuỗi cause để nhận diện lỗi snapshot nếu nó được bọc bên trong lỗi phục hồi.
-- Không mặc định mọi `FlowExecutionRestorationFailureException` là hết hạn; lỗi deserialize hoặc kho lưu trữ cần đường điều tra kỹ thuật.
-- Handler không gọi service tạo đơn, không đọc lại POST cũ để chạy tiếp và không chuyển event xác nhận sang execution mới.
-- Nhánh outcome thành công đi tới kết quả bền vững; controller trang đơn hàng còn phải xác minh quyền truy cập.
-- `return null` nhường xử lý cho adapter/cơ chế lỗi tiếp theo; không có nghĩa mọi lỗi còn lại đã được giải quyết.
+- It walks the cause chain to recognize snapshot errors wrapped inside restoration failures.
+- Never assume every `FlowExecutionRestorationFailureException` is an expiration; deserialization or repository failures need technical investigation.
+- The handler never calls the order-creation service, never replays the old POST to continue, and never forwards confirmation events to a new execution.
+- The success outcome routes to a durable result; the order page controller must still verify read permissions.
+- `return null` delegates handling to the adapter or downstream error mechanism; it does not mean all other errors are automatically resolved.
 
-Đăng ký handler theo flow ID phù hợp với mapping của ứng dụng, ví dụ cấu hình `FlowHandlerMapping` sử dụng bean tên `checkout`:
+Register the handler under the flow ID matching your application's mapping, for example configuring `FlowHandlerMapping` with a bean named `checkout`:
 
 ```xml
 <bean name="checkout" class="example.checkout.CheckoutFlowHandler" />
 ```
 
-Còn cần flow registry, executor, handler mapping/adapter và view resolver hoạt động trong MVC. [AbstractFlowHandler API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html) là điểm đối chiếu các phương thức tùy biến.
+You also need the flow registry, executor, handler mapping/adapter, and view resolver active in MVC. [AbstractFlowHandler API](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html) is the reference for customizable methods.
 
-Handler trên không bắt lỗi ở mọi tầng. Nếu security filter từ chối request trước khi gọi flow adapter, cần chính sách tương ứng ở tầng security.
+The handler above does not catch errors at every layer. If a security filter rejects the request before invoking the flow adapter, configure an appropriate policy at the security layer.
 
-## 6. Xử lý session mất, xác thực và CSRF
+## 6. Handling Lost Sessions, Authentication, and CSRF
 
-Có hai đường đi cần kiểm thử riêng:
+Two paths require separate testing:
 
 ```text
-Request tới được flow adapter → lỗi truy cập execution → flow handler.
-Request bị security filter chặn → entry point/denied handler của security.
+Request reaches flow adapter → execution lookup failure → flow handler.
+Request blocked by security filter → security entry point / access-denied handler.
 ```
 
-Tài liệu [Spring Security — CSRF và Session Timeouts](https://docs.spring.io/spring-security/reference/7.0/servlet/exploits/csrf.html) giải thích trường hợp token gắn với session không còn hợp lệ và khả năng tùy biến xử lý lỗi CSRF. Vì vậy, chỉ thêm `handleException` của Web Flow chưa bao phủ POST từ form cũ sau timeout.
+[Spring Security — CSRF and Session Timeouts](https://docs.spring.io/spring-security/reference/7.0/servlet/exploits/csrf.html) explains cases where session-bound tokens become invalid and how to customize CSRF error handling. Thus, adding Web Flow's `handleException` alone does not cover POSTs from stale forms after session timeout.
 
-Trong bài tập, cấu hình security phải đáp ứng hợp đồng:
+In this exercise, the security configuration must satisfy the contract:
 
-- Không xác thực: dẫn người dùng qua đường đăng nhập được thiết kế cho phục hồi.
-- CSRF không được xác minh: chặn thao tác ghi; cung cấp phản hồi để người dùng mở lại một trang hợp lệ.
-- Không đủ quyền: giữ chính sách từ chối quyền tương ứng, không gắn nhãn tất cả là “hết phiên”.
+- Unauthenticated: direct the user through the login flow designed for recovery.
+- Unverified CSRF: block write actions; give feedback so the user can reopen a fresh page.
+- Insufficient permissions: enforce the appropriate access-denied policy rather than labeling everything "session expired".
 
-Một lỗi CSRF không chứng minh session chắc chắn hết hạn. Thông báo trung lập như “Không thể xác minh yêu cầu từ trang đang mở” phù hợp hơn nếu chỉ có bằng chứng về token không hợp lệ.
+A CSRF failure does not prove the session timed out. A neutral message such as "Unable to verify the request from the current page" is more accurate when the only evidence is an invalid token.
 
-### Không replay lệnh xác nhận sau đăng nhập
+### Do Not Replay Confirmation Commands After Login
 
-Kiểm tra request cache, success handler hoặc mã frontend có đang lưu và tự gửi lại thao tác cũ không. Đích sau đăng nhập trong kịch bản phục hồi là một GET đã chọn, ví dụ `/account/drafts`, để người dùng quyết định bước tiếp theo.
+Check whether a request cache, success handler, or frontend code saves and automatically replays the stale request. The post-login destination in the recovery scenario should be a chosen GET page, such as `/account/drafts`, letting the user decide the next step.
 
-Nếu ứng dụng có nhiều đường đăng nhập, cần áp dụng quy tắc này cho luồng phục hồi và kiểm tra các đường khác theo hợp đồng riêng. Đừng vô tình làm mọi request trong hệ thống quay về bản nháp.
+If the application has multiple login paths, apply this rule to the recovery flow and verify other paths against their own contracts. Avoid accidentally redirecting every unrelated login in the system back to drafts.
 
-Với Ajax, response phục hồi phải được frontend hiểu rõ. Một HTTP client tự theo redirect tới trang login không đồng nghĩa toàn bộ cửa sổ trình duyệt đã chuyển trang; cần tránh chèn HTML login vào vùng form rồi tiếp tục gửi dữ liệu bằng key cũ.
+With Ajax, recovery responses must be understood clearly by the frontend. An HTTP client silently following a redirect to the login page does not mean the browser window navigated; avoid injecting login HTML into a form container and continuing to submit with stale keys.
 
-## 7. Tải trang phục hồi bằng MVC độc lập với flow
+## 7. Serving the Recovery Page via Flow-Independent MVC
 
-Controller tối thiểu:
+Minimal controller:
 
 ```java
 package example.checkout;
@@ -274,46 +274,46 @@ public final class JourneyRecoveryController {
 }
 ```
 
-View `recovery/journey-unavailable` là tài nguyên của ứng dụng, cần được view resolver cấu hình. Trang này không gọi `getFlowScope()` hoặc cố đọc active flow session vì execution cũ có thể không tồn tại.
+The `recovery/journey-unavailable` view is an application resource resolved by the view resolver. This page must not call `getFlowScope()` or read an active flow session because the old execution may no longer exist.
 
-Cấu hình quyền truy cập của trang thông báo chung phải cho phép người dùng đi đến đường phục hồi theo hợp đồng, đồng thời không để lộ dữ liệu tài khoản trước xác thực. Bản nháp và đơn hàng chỉ được nạp qua các route có kiểm tra quyền.
+Access rules on the neutral notice page must allow users to reach the recovery path per contract while exposing no account data prior to authentication. Drafts and orders are loaded only through authenticated, authorized routes.
 
-Nếu trang đích cũng bắt buộc một session cũ không còn tồn tại, người dùng có thể rơi vào vòng redirect. Test phải đi theo chuỗi điều hướng cho tới màn hình thực sự dùng được.
+If the target page itself requires an old session that no longer exists, users can get trapped in a redirect loop. Tests must follow the full redirect chain until reaching a usable screen.
 
-## 8. Quyết định tiếp tục dựa trên dữ liệu server
+## 8. Deciding How to Resume from Server-Side Data
 
-Sau khi người dùng mở danh sách và chọn một bản nháp, endpoint resume phải tải lại dữ liệu theo tài khoản hiện tại. Không chỉ tin `draftId`, `orderId`, `status` hoặc `ownerId` từ form.
+After the user opens the list and selects a draft, the resume endpoint must reload data scoped to the current account. Never trust `draftId`, `orderId`, `status`, or `ownerId` from a form submission alone.
 
-Giả mã của service ứng dụng:
+Application service pseudocode:
 
 ```text
 assessResume(currentUser, draftId):
-    tải bản nháp trong phạm vi quyền của currentUser
-    nếu không được truy cập:
-        trả chính sách không tìm thấy/không có quyền của ứng dụng
-    nếu đã có kết quả hoàn tất:
-        trả SHOW_EXISTING_ORDER(orderId)
-    nếu lệnh đang xử lý và chưa có kết quả cuối:
-        trả SHOW_PROCESSING_STATUS
-    nếu bản nháp hết hiệu lực:
-        trả SHOW_EXPIRED_DRAFT
-    nếu còn chỉnh sửa được:
-        trả START_NEW_EXECUTION(draftId, currentVersion)
+    load draft within currentUser's access scope
+    if unauthorized or not found:
+        return application not-found/access-denied policy
+    if completed order already exists:
+        return SHOW_EXISTING_ORDER(orderId)
+    if command is in-flight with no final result yet:
+        return SHOW_PROCESSING_STATUS
+    if draft has expired:
+        return SHOW_EXPIRED_DRAFT
+    if still editable:
+        return START_NEW_EXECUTION(draftId, currentVersion)
 ```
 
-`SHOW_PROCESSING_STATUS` cần được bổ sung nếu nghiệp vụ xử lý bất đồng bộ hoặc có trạng thái kết quả chưa rõ. Không đưa người dùng về Confirm chỉ vì response trước bị mất.
+`SHOW_PROCESSING_STATUS` is needed if the business operation is asynchronous or in an indeterminate state. Never route the user back to Confirm merely because an earlier response was lost.
 
-Từ quyết định service, lớp MVC chuyển đến đích nội bộ phù hợp. Dữ liệu quyết định không phải một URL bất kỳ do client gửi lên.
+Based on the service decision, the MVC layer routes to the matching internal destination. The decision target must never be an arbitrary URL supplied by the client.
 
-### Kiểm tra lại tại lúc khởi chạy
+### Re-Checking at Launch Time
 
-Giữa lúc xem danh sách và lúc khởi chạy flow, tab khác có thể đã tạo đơn hoặc sửa bản nháp. Service dùng ở `on-start` của flow cũng phải kiểm tra lại quyền và trạng thái.
+Between viewing the list and launching the flow, another tab may have created the order or modified the draft. The service invoked in the flow's `on-start` must re-verify permissions and status as well.
 
-Nếu trạng thái đổi trong khoảng đó, trả kết quả/đường điều hướng theo quy tắc nghiệp vụ tương ứng. Không coi kiểm tra một lần ở controller là bằng chứng mọi thao tác sau đều hợp lệ.
+If the state changed in the meantime, return the outcome or route matching business rules. Never treat an earlier controller check as proof that subsequent actions remain valid.
 
-## 9. Khởi chạy execution mới từ bản nháp
+## 9. Launching a New Execution from a Draft
 
-Đoạn XML minh họa đường chính sau khi service xác định bản nháp còn chỉnh sửa được:
+Illustrative XML for the main path once the service confirms the draft is still editable:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -362,159 +362,159 @@ Nếu trạng thái đổi trong khoảng đó, trả kết quả/đường đi�
 </flow>
 ```
 
-Đây là ví dụ definition, chưa phải ứng dụng hoàn chỉnh. Cần cung cấp view, form, validator, hai service, cấu hình MVC và xử lý các kết quả lỗi/nghiệp vụ. Hợp đồng service trong ví dụ:
+This is a flow definition example, not a complete application. You must supply views, forms, validators, both services, MVC configuration, and error/business-outcome handling. Service contracts in the example:
 
-| Phương thức | Trách nhiệm bắt buộc |
+| Method | Required Responsibility |
 | --- | --- |
-| `openForCurrentUser(draftId)` | Xác minh người dùng hiện tại, quyền và trạng thái; trả form từ dữ liệu lưu |
-| `saveForCurrentUser(form)` | Kiểm tra lại quyền/version, lưu dữ liệu hợp lệ và trả form có version mới |
-| `placeOrderForCurrentUser(draftId, draftVersion)` | Dùng dữ liệu và khóa yêu cầu phía server; trả `Long orderId` theo quy tắc chống lặp |
+| `openForCurrentUser(draftId)` | Verify current user, permissions, and status; return form populated from persisted data |
+| `saveForCurrentUser(form)` | Re-check permissions/version, persist valid data, and return form with updated version |
+| `placeOrderForCurrentUser(draftId, draftVersion)` | Use server-side data and request key; return `Long orderId` under deduplication rules |
 
-Việc lấy người dùng hiện tại trong service phải có implementation cụ thể, chẳng hạn qua cơ chế xác thực của ứng dụng; đây không phải tên API có sẵn của Spring Web Flow.
+Resolving the current user in the service requires a concrete implementation, such as via the application's security mechanism; it is not a built-in Spring Web Flow API.
 
-Whitelist binding ở `edit` giữ cho các thuộc tính như `draftId`, version và khóa yêu cầu không trở thành field tùy ý do client bind đè. Tuy vậy, kiểm tra quyền và tính nhất quán ở tầng service vẫn bắt buộc.
+The binding whitelist in `edit` prevents clients from overwriting properties such as `draftId`, version, or request keys. Nevertheless, permission and consistency checks in the service layer remain mandatory.
 
-Các cơ chế input, scope, binding và output được mô tả trong [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html). Trong bài, bản nháp là nguồn khởi tạo; scope giữ trạng thái của execution mới qua các bước tiếp theo.
+Input, scope, binding, and output mechanisms are documented in the [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html). Here, the draft serves as the initialization source; scopes retain the new execution's state across subsequent steps.
 
-### Không tự nhảy tới trạng thái cuối
+### Do Not Jump Straight to the Final State
 
-Sau phục hồi, người dùng cần nhìn lại dữ liệu và thông tin có thể đã thay đổi như giá, tồn kho hoặc điều kiện giao hàng. Bản nháp giúp giảm nhập lại, không mặc định bảo lưu mọi điều kiện nghiệp vụ từ lúc session cũ còn hoạt động.
+After recovery, the user needs to review data and conditions that may have changed, such as prices, inventory, or delivery terms. The draft reduces re-typing; it does not blindly preserve every business condition from when the previous session was active.
 
-Nếu sản phẩm muốn tiếp tục ở bước khác `edit`, cần một quy tắc khởi tạo được kiểm thử. Đừng nhận `stateId=submit` từ URL rồi bỏ qua các kiểm tra trước đó.
+If product requirements allow resuming at a step other than `edit`, define and test an explicit initialization rule. Never accept `stateId=submit` from a URL and bypass earlier checks.
 
-## 10. Xử lý trường hợp đơn đã tạo nhưng response bị mất
+## 10. Handling Orders Created When the Response Was Lost
 
-Đây là tình huống quan trọng nhất của bài thực hành:
+This is the most critical scenario in the exercise:
 
 ```text
-Client gửi confirm.
-Server tạo đơn và ghi nhận kết quả.
-Response bị mất hoặc trạng thái điều hướng không được lưu thành công.
-Người dùng quay lại form cũ và gặp lỗi execution.
+Client submits confirm.
+Server creates the order and records the outcome.
+Response is lost or navigation state fails to persist.
+User returns to the old form and hits an execution error.
 ```
 
-Một đường phục hồi đúng không nói “chưa tạo được đơn” chỉ vì flow không khôi phục được.
+A sound recovery path never claims "order was not created" merely because the flow could not be restored.
 
-Quy tắc minh họa cho service tạo đơn:
+Illustrative rules for the order-creation service:
 
-| Trạng thái server | Hành vi |
+| Server State | Behavior |
 | --- | --- |
-| Yêu cầu này đã có kết quả hợp lệ | Trả cùng `orderId` sau khi xác minh quyền và danh tính yêu cầu |
-| Bản nháp còn hợp lệ, version khớp, chưa xử lý | Thực hiện theo transaction và ghi nhận kết quả chống lặp |
-| Version hoặc payload mâu thuẫn | Từ chối theo lỗi xung đột, yêu cầu tải lại dữ liệu |
-| Kết quả thanh toán bên ngoài chưa rõ | Đối soát/hiển thị đang xử lý theo thiết kế, không tự charge lại |
+| Request already has a valid outcome | Return the same `orderId` after verifying permissions and request identity |
+| Draft valid, version matches, not yet processed | Execute inside a transaction and record the deduplication outcome |
+| Version or payload conflict | Reject with conflict error, instruct user to reload data |
+| External payment outcome unknown | Reconcile/display processing status per design; never auto-charge again |
 
-Ràng buộc duy nhất hoặc cơ chế idempotency cần đặt ở đơn vị nghiệp vụ tương ứng. Một biến `alreadySubmitted` trong singleton, một attribute trong session hoặc việc vô hiệu hóa nút Confirm không đủ cho trường hợp nhiều tab, restart và session mất.
+Unique constraints or idempotency mechanisms must live at the corresponding business entity level. A `boolean alreadySubmitted` in a singleton, a session attribute, or disabling the Confirm button is insufficient across multiple tabs, restarts, and lost sessions.
 
-Bản ghi bản nháp và bản ghi kết quả cần được cập nhật nhất quán theo chiến lược lưu trữ của ứng dụng. Nếu liên quan dịch vụ bên ngoài, xác định riêng cách ghi nhận đang xử lý, đối soát và hoàn tất; không giả định transaction database tự bao trùm mọi lời gọi mạng.
+Draft and outcome records must update consistently according to your persistence strategy. When external services are involved, define explicit in-progress recording, reconciliation, and completion semantics; never assume a local database transaction wraps remote network calls.
 
-## 11. Mô phỏng mất phiên và mất execution riêng biệt
+## 11. Simulating Lost Sessions and Lost Executions Separately
 
-Chuẩn bị dữ liệu test theo mã riêng:
+Prepare test fixtures with distinct IDs:
 
 ```text
-Người dùng U1 sở hữu D1: bản nháp EDITABLE đã lưu.
-U1 sở hữu D2: bản nháp SUBMITTED có orderId.
-Người dùng U2 sở hữu D3.
-D4 hết hiệu lực theo chính sách bản nháp.
+User U1 owns D1: saved EDITABLE draft.
+U1 owns D2: SUBMITTED draft with orderId.
+User U2 owns D3.
+D4 is expired per draft policy.
 ```
 
-### Kịch bản A: session không còn hợp lệ
+### Scenario A: Session No Longer Valid
 
-1. U1 đăng nhập, mở D1 và đến `review`.
-2. Xác nhận dữ liệu đã được lưu bền vững.
-3. Hạ tầng test invalidate đúng session ở server.
-4. Giữ nguyên trang cũ, bấm Confirm.
-5. Đi theo phản hồi thực tế của security/flow tới đường phục hồi.
-6. Đăng nhập nếu cần, mở danh sách bản nháp.
-7. Chọn D1 và khởi chạy một execution mới.
-8. Kiểm tra dữ liệu từ lần lưu và xác nhận chưa tạo đơn trước khi người dùng xác nhận lại.
+1. U1 logs in, opens D1, and advances to `review`.
+2. Verify data is durably persisted.
+3. Test infrastructure invalidates the server-side session.
+4. Stay on the stale page and click Confirm.
+5. Follow the actual security/flow response to the recovery path.
+6. Log in if prompted, open the drafts list.
+7. Select D1 and launch a new execution.
+8. Verify saved data and confirm no order was created before the user confirms again.
 
-Invalidate có kiểm soát kiểm tra hậu quả phiên mất hiệu lực. Nếu yêu cầu kiểm tra idle timeout thật, thêm ca để container/kho session tự hết hạn; không coi hai mục tiêu là một.
+Controlled invalidation tests the consequences of an invalid session. If you need to test real idle timeouts, add a test allowing the container/session store to expire naturally; do not treat both tests as identical.
 
-### Kịch bản B: execution mất nhưng vẫn đăng nhập
+### Scenario B: Execution Lost While Still Logged In
 
-1. U1 mở D1 trong một flow.
-2. Hạ tầng test làm execution tương ứng không còn, giữ xác thực hợp lệ.
-3. Gửi từ trang cũ.
-4. Kiểm tra tới trang phục hồi mà không ép đăng nhập lại ngoài hợp đồng.
-5. Mở D1 bằng execution mới và đối chiếu dữ liệu đã lưu.
+1. U1 opens D1 in a flow.
+2. Test infrastructure removes the corresponding execution while keeping authentication valid.
+3. Submit from the stale page.
+4. Verify arrival at the recovery page without forcing an uncontracted re-login.
+5. Open D1 in a new execution and verify saved data.
 
-Tác động repository chỉ thực hiện qua fixture hoặc công cụ test phù hợp. Không sửa chuỗi key tùy tiện rồi coi đó là đã tái hiện execution hết hạn.
+Manipulate the repository only via proper fixtures or test tools. Never forge arbitrary keys in a string and treat that as reproducing an expired execution.
 
-### Kịch bản C: snapshot cũ mất
+### Scenario C: Stale Snapshot Missing
 
-Tạo điểm lịch sử bị loại hoặc vô hiệu hóa theo cấu hình fixture, rồi gửi request từ trang tương ứng. Kiểm tra cùng trải nghiệm phục hồi đã chọn, đồng thời xác nhận telemetry phân biệt mất snapshot với mất session.
+Configure a fixture where an older history point is evicted or invalidated, then submit a request from that screen. Verify the chosen recovery experience triggers, and confirm telemetry distinguishes snapshot loss from session loss.
 
-### Kịch bản D: kết quả đã tồn tại
+### Scenario D: Outcome Already Exists
 
-Cho service tạo đơn thành công rồi mô phỏng mất response. Khi người dùng đi vào đường phục hồi, mở kết quả của D2 hoặc truy vấn theo yêu cầu đã ghi nhận; xác nhận cùng một đơn và không có lệnh thanh toán mới.
+Let the order-creation service succeed, then simulate a lost response. When the user follows the recovery path, open D2's result or query by recorded request; confirm the same order is shown and no duplicate payment command is issued.
 
-## 12. Bộ kiểm thử từ unit đến trình duyệt
+## 12. Test Suite from Unit to Browser
 
-| Tầng | Điều cần kiểm tra |
+| Layer | What to Verify |
 | --- | --- |
-| Unit của handler | Nhận diện NoSuchFlowExecution/snapshot cause, không nhận nhầm lỗi kỹ thuật khác |
-| Unit/service | Quyền, status bản nháp, version và quyết định tiếp tục/kết quả đã có |
-| Test flow | Input tải đúng form, binding/validation, outcome/output cuối |
-| Tích hợp MVC và security | Filter, handler, trang phục hồi, redirect sau login và CSRF |
-| Trình duyệt | Form cũ, Back/Refresh, tab mới và người dùng thực sự đến được màn hình dùng được |
-| Nghiệp vụ/dữ liệu | Không có kết quả trùng, dữ liệu và quyền vẫn đúng sau phục hồi |
+| Handler unit tests | Recognizes `NoSuchFlowExecution`/snapshot causes without misclassifying unrelated technical errors |
+| Unit/service | Permissions, draft status, version, and resume-vs-existing-outcome decisions |
+| Flow tests | Input loads form properly, binding/validation, final outcomes/outputs |
+| MVC & security integration | Filters, handler, recovery page, post-login redirect, and CSRF |
+| Browser | Stale forms, Back/Refresh, new tabs, and user genuinely reaching a usable screen |
+| Business/data | Zero duplicate outcomes; data and permissions remain valid after recovery |
 
-Giả mã một test phục hồi thành công:
+Pseudocode for a successful recovery test:
 
 ```text
-given D1 thuộc U1, saved recipient = "An Nguyễn"
-and U1 đang review D1 trong execution E1
-when session của U1 bị invalidate
-and U1 gửi confirm từ form cũ
-then giao diện đi vào đường phục hồi đã chọn
-and số đơn mới cho yêu cầu của D1 vẫn bằng 0
+given D1 owned by U1, saved recipient = "An Nguyễn"
+and U1 is reviewing D1 in execution E1
+when U1's session is invalidated
+and U1 submits confirm from the stale form
+then the UI follows the chosen recovery path
+and the order count for D1's request remains 0
 
-when U1 đăng nhập và chọn tiếp tục D1
-then khởi chạy execution E2 độc lập với E1
-and form có recipient = "An Nguyễn" từ dữ liệu đã lưu
-and chưa chạy hành động submit
+when U1 logs in and chooses to resume D1
+then a new execution E2 starts independently of E1
+and the form shows recipient = "An Nguyễn" from saved data
+and the submit action has not run yet
 
-when U1 review rồi xác nhận theo luồng hợp lệ mới
-then outcome của E2 là completed
-and output chứa orderId đúng
-and số đơn cho yêu cầu này bằng 1
+when U1 reviews and confirms along the new valid flow
+then E2 ends with outcome completed
+and output contains the expected orderId
+and the order count for this request equals 1
 ```
 
-Giả mã trên cần được triển khai bằng công cụ test của dự án. Không cố chứng minh E1 khác E2 chỉ bằng việc phần snapshot trong key khác nhau; lấy bằng chứng qua hạ tầng quan sát execution hoặc cách khởi chạy mới thực tế.
+Implement the pseudocode above using your project's test tools. Never try to prove E1 differs from E2 solely because the snapshot portion of the key changed; obtain proof via execution inspection or actual fresh launches.
 
-### Các ca từ chối không được bỏ qua
+### Rejection Cases That Must Not Be Skipped
 
-- U1 nhập ID của D3 thuộc U2: không đọc được dữ liệu bản nháp đó.
-- D1 được tab khác cập nhật: version cũ không ghi đè thay đổi mới.
-- D4 đã hết hạn: không tự biến thành một bản nháp còn hiệu lực.
-- Lỗi deserialize không phải mất snapshot: giữ đường xử lý kỹ thuật.
-- Kho bản nháp tạm thời lỗi: không tự tạo đơn từ dữ liệu không xác minh được.
-- Token CSRF cũ: thao tác ghi vẫn bị chặn, người dùng có đường mở trang mới.
+- U1 supplies D3's ID owned by U2: cannot read that draft's data.
+- D1 updated in another tab: stale version never overwrites newer changes.
+- D4 expired: never silently turns back into a valid draft.
+- Deserialization error is not snapshot loss: stays on technical error handling path.
+- Draft store temporarily unavailable: never creates an order from unverified data.
+- Stale CSRF token: write remains blocked and user has a path to open a fresh page.
 
-Các ví dụ trong bài chưa được chạy trên repository của bạn. Khi thực hiện bài tập, dùng test runner, Servlet namespace và phiên bản Spring phù hợp với cấu hình thật.
+Examples in this guide have not been executed against your repository. When implementing the exercise, use your project's test runner, Servlet namespace, and Spring version.
 
-## 13. Back, Refresh và nhiều tab sau phục hồi
+## 13. Back, Refresh, and Multiple Tabs After Recovery
 
-Một đường phục hồi đạt yêu cầu phải tiếp tục đúng sau khi người dùng thao tác ngoài thứ tự thông thường.
+A solid recovery path must behave properly even when users act out of sequence.
 
-| Thao tác | Kỳ vọng theo hợp đồng bài tập |
+| Action | Expected Behavior per Contract |
 | --- | --- |
-| Refresh trang phục hồi | Trang tiếp tục render được, không cần execution cũ |
-| Back từ trang phục hồi về form cũ rồi gửi | Xử lý có kiểm soát, không replay nghiệp vụ |
-| Mở link phục hồi trong tab mới | Có thể tới danh sách hợp lệ sau xác thực |
-| Hai tab cùng mở D1 | Có quy tắc version/chống lặp ở service, không dựa vào số tab |
-| Một tab đã tạo đơn, tab khác chọn resume | Nhận kết quả đã có hoặc xung đột theo hợp đồng cụ thể |
-| Logout rồi đăng nhập bằng tài khoản khác | Không tự khôi phục bản nháp của tài khoản trước |
+| Refresh recovery page | Page continues rendering cleanly without the old execution |
+| Back from recovery page to old form and submit | Handled safely without replaying business actions |
+| Open recovery link in a new tab | Reaches valid list after authentication |
+| Two tabs open D1 simultaneously | Version/deduplication rules enforced in service regardless of tab count |
+| One tab created the order, second tab clicks resume | Receives existing order or conflict per contract |
+| Logout then log in as another account | Never restores the previous account's drafts |
 
-Khi có nhiều execution của cùng bản nháp, flow scope giúp tách model điều hướng nhưng không tự điều phối cập nhật cùng dữ liệu bền vững. Version hoặc cơ chế tương đương phải được xử lý ở tầng lưu bản nháp.
+When multiple executions point to the same draft, flow scope isolates navigation models but does not coordinate concurrent writes to shared durable data. Versioning or equivalent concurrency control must live at the draft persistence layer.
 
-Đóng tab không phải tín hiệu đáng tin để kết thúc mọi tài nguyên server. Vòng đời execution, session và bản nháp cần chính sách thu hồi riêng.
+Closing a browser tab is not a reliable signal to clean up all server resources. Execution, session, and draft lifecycles each require explicit eviction policies.
 
-## 14. Quan sát chất lượng phục hồi
+## 14. Observing Recovery Quality
 
-Ghi nhận các sự kiện theo quy ước ứng dụng, chẳng hạn:
+Record events per application conventions, for example:
 
 ```text
 flow_unavailable_detected
@@ -526,84 +526,84 @@ existing_order_shown
 recovery_failed
 ```
 
-Đây là tên sự kiện minh họa, không phải các callback có sẵn của framework.
+These are illustrative event names, not built-in framework callbacks.
 
-Mỗi sự kiện nên có mã tương quan và nhóm nguyên nhân khi đã xác định được. Tránh dùng key/session ID nguyên vẹn làm nhãn metric hoặc đưa toàn bộ form vào log.
+Each event should include a correlation ID and failure category when identified. Avoid using raw keys/session IDs as metric labels or logging full forms.
 
-Các tỷ lệ cần theo dõi gồm số người vào trang phục hồi rồi hoàn tất tác vụ, tỷ lệ phục hồi thất bại theo nguyên nhân và số kết quả nghiệp vụ trùng bị ngăn chặn. Không coi giảm exception bằng cách restart im lặng là thành công nếu người dùng vẫn mất dữ liệu.
+Metrics to monitor include the rate of users entering the recovery page who complete their task, recovery failure rates by cause, and prevented duplicate business outcomes. Never treat fewer exceptions via silent restarts as success if users silently lose data.
 
-Hiển thị thời điểm lưu bản nháp gần nhất giúp người dùng hiểu mình đang tiếp tục từ đâu. Thời điểm đó phải lấy từ lần lưu đã được xác nhận, không chỉ từ thời điểm trang render hoặc lần gõ gần nhất.
+Displaying the last-saved timestamp helps users understand where they are resuming from. That timestamp must come from the confirmed server save, not merely page render time or last keystroke.
 
-## 15. Lộ trình thực hiện bài tập
+## 15. Exercise Implementation Roadmap
 
-### Bước 1: định nghĩa hợp đồng
+### Step 1: Define the Contract
 
-Viết bảng kết quả cho mất session, mất execution, snapshot cũ, bản nháp hết hạn và kết quả đã có. Chốt đích sau đăng nhập và lời hứa về dữ liệu được phục hồi.
+Document outcomes for lost sessions, lost executions, missing snapshots, expired drafts, and existing orders. Lock down post-login destinations and data-recovery guarantees.
 
-### Bước 2: thiết kế service bản nháp
+### Step 2: Design the Draft Service
 
-Cài đặt quyền truy cập, lưu version, checkpoint và quyết định resume. Xác định khóa yêu cầu nghiệp vụ, cách tìm kết quả cũ và xử lý trạng thái đang thực hiện.
+Implement access checks, versioned saves, checkpoints, and resume decisions. Define the business request key, existing-result lookup, and in-progress handling.
 
-### Bước 3: xây trang phục hồi độc lập
+### Step 3: Build an Independent Recovery Page
 
-Trang render được khi không có active flow và không có dữ liệu từ session cũ. Các lối đi tiếp sử dụng dữ liệu do server kiểm tra.
+Ensure the page renders with no active flow and no stale-session data. Subsequent links route through server-verified data.
 
-### Bước 4: nối các ranh giới lỗi
+### Step 4: Wire the Error Boundaries
 
-Đăng ký flow handler; cấu hình đường xác thực/CSRF cho trường hợp form cũ. Kiểm tra có request nào bị xử lý trước handler và frontend Ajax hiểu phản hồi như thế nào.
+Register the flow handler and configure auth/CSRF handling for stale forms. Check whether any filter intercepts requests before the handler and how Ajax frontends interpret responses.
 
-### Bước 5: khởi chạy mới từ dữ liệu đã lưu
+### Step 5: Launch Fresh Executions from Saved Data
 
-Flow nhận input bản nháp, tải và kiểm tra lại dữ liệu ở server. Người dùng review điều kiện hiện hành trước khi xác nhận.
+Have the flow accept draft inputs, reload and re-verify data server-side. Users review current conditions before confirming.
 
-### Bước 6: hoàn tất bộ hồi quy
+### Step 6: Complete the Regression Suite
 
-Chạy các kịch bản A–D cùng Back, Refresh, nhiều tab và tài khoản khác. Kiểm tra màn hình, state/outcome/output và dữ liệu nghiệp vụ ở đúng tầng.
+Run Scenarios A–D plus Back, Refresh, multi-tab, and cross-account tests. Verify views, state/outcome/output, and business records at every layer.
 
-Khi triển khai trong ứng dụng thật, tiêu chí hoàn thành phải có bằng chứng từ các test liên quan, bao gồm hành vi người dùng và kết quả nghiệp vụ.
+In a real application, completion requires evidence from passing integration tests covering both user journeys and business outcomes.
 
-## 16. Tiêu chí đánh giá bài làm
+## 16. Evaluation Criteria
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| Trải nghiệm rõ ràng | Người dùng biết hành trình cũ không tiếp tục được và có lối đi tiếp |
-| Ranh giới đúng | Trang phục hồi không cần active execution/session cũ |
-| Dữ liệu đúng | Chỉ phục hồi từ checkpoint được lưu và quyền hiện tại |
-| Không replay | Đăng nhập/phục hồi không tự gửi lại lệnh confirm cũ |
-| Chống lặp nghiệp vụ | Kết quả đã tồn tại được nhận diện; không tạo thêm tác dụng phụ |
-| Tích hợp đầy đủ | Security, MVC, flow handler và Ajax được kiểm tra đúng đường chạy |
-| Đồng thời | Version và nhiều tab không làm mất cập nhật hoặc tráo dữ liệu |
-| Điều tra được | Giữ phân biệt mất trạng thái với lỗi kỹ thuật |
+| Clear UX | User understands the old journey cannot continue and sees next actions |
+| Clean boundary | Recovery page requires no active execution or old session |
+| Accurate data | Restores only from persisted checkpoints within current permissions |
+| No replay | Login/recovery never auto-resends stale confirm commands |
+| Business deduplication | Existing outcomes are recognized; zero duplicate side effects |
+| Full integration | Security, MVC, flow handler, and Ajax tested end-to-end |
+| Concurrency | Versioning and multiple tabs never drop updates or leak data |
+| Debuggability | Preserves distinction between lost state and technical failures |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Vì sao trang phục hồi không nên đọc flow scope?**
+**Why shouldn't the recovery page read flow scope?**
 
-Vì execution hoặc active flow session có thể không còn. Trang phục hồi cần tồn tại độc lập với trạng thái đã mất.
+Because the execution or active flow session may be gone. The recovery page must work independently of lost state.
 
-**Đăng nhập lại có làm execution cũ xuất hiện trở lại không?**
+**Does logging in again bring the old execution back?**
 
-Không mặc định. Bài tập khởi chạy execution mới từ bản nháp bền vững sau khi kiểm tra quyền và trạng thái.
+Not by default. This exercise launches a new execution from a durable draft after checking permissions and status.
 
-**Tại sao cần kiểm tra kết quả nghiệp vụ trước khi cho xác nhận lại?**
+**Why check existing business outcomes before letting the user confirm again?**
 
-Vì request trước có thể đã tạo đơn hoặc thanh toán dù client không nhận được response và flow không tiếp tục được.
+Because the earlier request may have already created the order or payment even though the client lost the response and the flow could not continue.
 
-**Có thể kết luận session hết hạn từ mọi lỗi CSRF không?**
+**Can every CSRF error be classified as a session timeout?**
 
-Không. CSRF không xác minh được và session hết hạn là những tín hiệu có thể liên quan nhưng không đồng nhất.
+No. Unverified CSRF and expired sessions are related signals, not identical causes.
 
-**Form cũ còn trên màn hình có chứng minh dữ liệu đã được lưu không?**
+**Does an old form still visible on screen prove its data was saved?**
 
-Không. Cần phân biệt dữ liệu local trên trang với checkpoint đã được server xác nhận lưu.
+No. You must distinguish local browser state from checkpoints confirmed and persisted by the server.
 
-## 18. Tài liệu đối chiếu
+## 18. Reference Documentation
 
-- [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): xử lý flow và lỗi truy cập ở ranh giới MVC.
-- [AbstractFlowHandler](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html): tùy biến exception và outcome.
-- [NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html): execution không được tìm thấy.
-- [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html): snapshot không còn.
-- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/7.0/servlet/exploits/csrf.html): xử lý CSRF và tình huống session timeout.
-- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html): input/output, scope, binding, validation và tích hợp MVC.
+- [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): handling flows and lookup failures at the MVC boundary.
+- [AbstractFlowHandler](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html): customizing exceptions and outcomes.
+- [NoSuchFlowExecutionException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/NoSuchFlowExecutionException.html): execution not found.
+- [SnapshotNotFoundException](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/repository/snapshot/SnapshotNotFoundException.html): snapshot no longer present.
+- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/7.0/servlet/exploits/csrf.html): CSRF handling and session timeout behavior.
+- [Spring Web Flow Reference Guide](https://docs.spring.io/spring-webflow/docs/current/reference/index.html): input/output, scopes, binding, validation, and MVC integration.
 
-Các liên kết `current` có thể thay đổi theo bản phát hành. Cấu trúc service, route và dữ liệu trong bài là thiết kế minh họa; khi triển khai cần đối chiếu phiên bản dependency, hợp đồng security và cấu hình repository thực tế.
+Links using `current` may shift across releases. The service, route, and data structures here are illustrative designs; align them with your actual dependency versions, security contracts, and repository configuration.

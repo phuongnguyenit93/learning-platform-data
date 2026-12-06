@@ -1,63 +1,63 @@
-# Phân biệt kiểm thử nghiệp vụ với kiểm thử tích hợp lưu trữ
+# Distinguishing Business Testing from Persistence Integration Testing
 
-Một bài kiểm thử có thể xác nhận **“không được tạo đơn hàng với số lượng âm”** chỉ bằng Java service và một repository giả. Một bài khác cần xác nhận **“khi lưu dòng hàng thứ hai thất bại, đơn hàng vừa được INSERT trước đó cũng phải rollback trên PostgreSQL”**. Cả hai đều góp phần bảo đảm tính đúng của tầng persistence, nhưng chúng kiểm tra **những rủi ro khác nhau**.
+One test can verify **“do not create an order with a negative quantity”** using only a Java service and a fake repository. Another test needs to verify **“when inserting the second order line fails, the order that was just INSERTed beforehand must also roll back on PostgreSQL”**. Both contribute to ensuring the correctness of the persistence layer, but they test **different risks**.
 
-Bài thuộc chương **Kiểm thử lưu trữ** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu chung của mô-đun là hiểu và thiết kế lưu trữ dữ liệu bền vững trong ứng dụng Java: mô hình dữ liệu, SQL, chỉ mục, giao dịch, cô lập, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Ở đây, trọng tâm là **khi nào kiểm thử quy tắc nghiệp vụ bằng code thuần**, **khi nào phải chạy qua SQL/driver/database thật**, và cách kết hợp cả hai để tránh tự tin sai.
+This lesson belongs to the **Persistence Testing** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The overall goal of the module is to understand and design durable data persistence in Java applications: data modeling, SQL, indexes, transactions, isolation, connection failure handling, schema evolution, security, backup, and performance. Here, the focus is on **when to test business rules with pure code**, **when to run through real SQL/driver/database**, and how to combine both to avoid false confidence.
 
-Ví dụ sử dụng **Java 17+, JUnit Jupiter, JDBC và PostgreSQL**. Một số đoạn mã minh họa từng phần của dự án; các dependency, file Java, fixture và schema phải được ghép đúng trong dự án thực tế.
+Examples use **Java 17+, JUnit Jupiter, JDBC, and PostgreSQL**. Some code snippets illustrate individual parts of a project; dependencies, Java files, fixtures, and schemas must be wired together properly in a real project.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt mục đích của **kiểm thử nghiệp vụ (business tests)** với **kiểm thử tích hợp lưu trữ (persistence integration tests)**.
-2. Hiểu **test intent** và **test scope** là hai trục khác nhau: không phải mọi business test đều là unit test, cũng không phải mọi integration test đều chỉ kiểm tra hạ tầng.
-3. Chọn fake/mock/stub repository cho các quy tắc domain, không nhầm kết quả fake với độ bền dữ liệu DBMS.
-4. Viết test JDBC/PostgreSQL xác minh SQL, mapping, constraint, commit/rollback và dữ liệu sau thao tác lỗi.
-5. Biết khi nào cần Testcontainers, migration thật, test concurrency, isolation, retry và pool.
-6. Tránh test sai do database giả khác production, transaction test tự rollback, fixture dùng chung hoặc assertion chỉ kiểm tra exception.
-7. Thiết kế môi trường test cô lập, kiểm tra dữ liệu, cleanup và pipeline CI ổn định.
-8. Xây dựng ma trận test theo **rủi ro persistence** thay vì viết nhiều bài test trùng chức năng.
+1. Distinguish the purpose of **business tests** from **persistence integration tests**.
+2. Understand that **test intent** and **test scope** are two different axes: not every business test is a unit test, and not every integration test checks only infrastructure.
+3. Choose fake/mock/stub repositories for domain rules, without confusing fake results with DBMS data durability.
+4. Write JDBC/PostgreSQL tests that verify SQL, mapping, constraints, commit/rollback, and database state after failed operations.
+5. Know when Testcontainers, real migrations, concurrency tests, isolation tests, retries, and connection pool tests are needed.
+6. Avoid misleading tests caused by fake databases differing from production, auto-rolling-back test transactions, shared fixtures, or assertions that only check exceptions.
+7. Design isolated test environments, data verification, cleanup, and stable CI pipelines.
+8. Build a test matrix based on **persistence risk** instead of writing redundant tests covering the same functionality.
 
-## 2. Hai câu hỏi không được đánh đồng
+## 2. Two Questions That Must Not Be Conflated
 
-**Kiểm thử đang chứng minh điều gì?** Đây là **intent**. Ví dụ: số tiền phải tính đúng, không tạo đơn trống, không ghi nửa chừng một nghiệp vụ.
+**What is the test proving?** This is the **intent**. For example: amounts must be calculated accurately, do not create an empty order, do not partially persist a business operation.
 
-**Test đang chạy những thành phần thật nào?** Đây là **scope**. Ví dụ: Java service với fake repository, hay service/repository/JDBC driver/PostgreSQL thật.
+**Which real components is the test running?** This is the **scope**. For example: a Java service with a fake repository, or a real service/repository/JDBC driver/PostgreSQL.
 
-Vì vậy, câu “business test = unit test; integration test = không kiểm tra nghiệp vụ” là quá đơn giản.
+Therefore, the statement “business test = unit test; integration test = does not test business logic” is overly simplistic.
 
-| Kịch bản | Mục tiêu | Thành phần thật | Cách gọi hữu ích |
+| Scenario | Objective | Real Components | Useful Classification |
 |---|---|---|---|
-| CreateOrderService từ chối đơn trống với fake repo | Business validation | Java service | Business-focused unit test |
-| Service tính tổng tiền đúng với fake repo | Quy tắc domain | Java service | Business-focused unit test |
-| JdbcOrderRepository chèn rồi đọc lại hàng | Hợp đồng SQL/mapping | JDBC + PostgreSQL | Persistence integration test |
-| Child INSERT lỗi, kiểm tra parent rollback | Tính nguyên tử lưu trữ | JDBC + PostgreSQL | Persistence integration test |
-| HTTP API đặt đơn qua PostgreSQL thật | Nghiệp vụ đầu-cuối và persistence | Controller, service, DB | Business integration/end-to-end test |
-| Mockito ném SQLException giả để service báo lỗi phù hợp | Nhánh xử lý lỗi | Java, mock | Unit test của error handling |
+| CreateOrderService rejects an empty order with a fake repo | Business validation | Java service | Business-focused unit test |
+| Service calculates total price accurately with a fake repo | Domain rules | Java service | Business-focused unit test |
+| JdbcOrderRepository inserts and reads back rows | SQL/mapping contract | JDBC + PostgreSQL | Persistence integration test |
+| Child INSERT fails, verify parent rollback | Persistence atomicity | JDBC + PostgreSQL | Persistence integration test |
+| HTTP API places an order against real PostgreSQL | End-to-end business logic and persistence | Controller, service, DB | Business integration/end-to-end test |
+| Mockito throws a fake SQLException so the service reports the appropriate error | Error-handling branch | Java, mock | Unit test of error handling |
 
-Một integration test vẫn có thể kiểm chứng business invariant; một unit test vẫn có thể kiểm tra một hàm mapper. Phân loại tốt nhất dựa trên **bằng chứng mà test thực sự cung cấp**.
+An integration test can still verify a business invariant; a unit test can still test a mapper function. The best classification is based on **the evidence the test actually provides**.
 
-## 3. So sánh hai nhóm kiểm thử thường dùng
+## 3. Comparing Two Common Test Groups
 
-| Khía cạnh | Business-focused unit test | Persistence integration test |
+| Aspect | Business-focused unit test | Persistence integration test |
 |---|---|---|
-| Câu hỏi chính | Service/domain quyết định đúng không? | Ghi/đọc qua SQL, driver và database có đúng không? |
-| Repository | Fake/mock/stub | Adapter thật |
-| Database | Không cần | Database thật, ưu tiên cùng engine với production |
-| Tốc độ | Thường rất nhanh | Chậm hơn vì setup DB/schema/I/O |
-| Độ ổn định | Cao nếu code thuần, không dùng clock ngẫu nhiên | Cần kiểm soát data fixture, timing và transaction |
-| SQL syntax/dialect | Không kiểm tra | Phát hiện nếu SQL thật được thực thi |
-| Constraint/foreign key | Chỉ mô phỏng bằng code giả | Kiểm tra constraint thật |
-| Commit/rollback | Không chứng minh kết quả trên DB | Kiểm tra trạng thái thực sau commit/rollback |
-| Lock/isolation/deadlock | Không mô phỏng đáng tin bằng map | Có thể kiểm tra trong DB thật với nhiều Connection |
-| Connection leak/timeouts | Không mô phỏng chính xác | Có thể kiểm tra cùng driver/pool/DB |
-| Lỗi công thức nghiệp vụ | Rất phù hợp, chỉ rõ nguyên nhân | Cũng có thể bắt, nhưng chậm và phạm vi rộng |
-| Điểm mạnh | Nhanh, phủ nhiều biên, dễ định vị lỗi | Bắt lỗi ở ranh giới hệ thống thật |
+| Primary question | Does the service/domain make the right decision? | Do writes/reads via SQL, driver, and database behave correctly? |
+| Repository | Fake/mock/stub | Real adapter |
+| Database | Not required | Real database, preferably the same engine as production |
+| Speed | Usually very fast | Slower due to DB/schema/I/O setup |
+| Stability | High if pure code without random clocks | Requires control over data fixtures, timing, and transactions |
+| SQL syntax/dialect | Not checked | Detected if real SQL is executed |
+| Constraints/foreign keys | Only simulated by fake code | Verifies real constraints |
+| Commit/rollback | Does not prove DB outcome | Verifies actual state after commit/rollback |
+| Locks/isolation/deadlocks | Cannot be reliably simulated with a map | Can be tested in a real DB with multiple Connections |
+| Connection leaks/timeouts | Not accurately simulated | Can be tested with driver/pool/DB |
+| Business formula bugs | Very suitable, pinpoints exact cause | Can catch them too, but slower and broader in scope |
+| Strengths | Fast, covers many boundary cases, easy to locate defects | Catches defects at real system boundaries |
 
-**Fake trả đúng dữ liệu là bằng chứng fake hoạt động như đã viết**, không phải bằng chứng lệnh SQL production sẽ thành công.
+**A fake returning the right data is evidence that the fake works as written**, not evidence that production SQL statements will succeed.
 
-## 4. Sơ đồ hai đường kiểm thử
+## 4. Diagram of the Two Testing Paths
 
 ~~~text
            HTTP / Scheduler
@@ -77,30 +77,30 @@ Một integration test vẫn có thể kiểm chứng business invariant; một 
                       Integration tests
 ~~~
 
-Repository port là interface mà domain/service phụ thuộc. Adapter hiện thực port bằng SQL/JDBC.
+The repository port is the interface that the domain/service depends on. The adapter implements the port using SQL/JDBC.
 
-Với fake, kiểm thử có thể xác nhận service truyền dữ liệu đã được validate và tính tổng đúng. Với database thật, test xác nhận cách adapter dùng transaction, mapping và ràng buộc của DBMS.
+With a fake, tests can verify that the service passes validated data and computes the total accurately. With a real database, tests verify how the adapter uses transactions, mappings, and DBMS constraints.
 
-**HashMap trong JVM không có WAL, SQLSTATE, index, lock hay failover.** Test chỉ thấy dữ liệu được lưu trong một HashMap không thể chứng minh dữ liệu bền vững qua crash.
+**A HashMap in the JVM has no WAL, SQLSTATE, indexes, locks, or failover.** A test that only sees data stored in a HashMap cannot prove data durability across a crash.
 
-## 5. Ví dụ xuyên suốt: tạo đơn hàng có nhiều dòng
+## 5. Running Example: Creating a Multi-Line Order
 
-Giả sử nghiệp vụ tạo đơn của một tenant:
+Suppose the business rules for creating an order for a tenant are:
 
-- Tenant ID và operation ID phải hợp lệ.
-- Có ít nhất một dòng hàng.
-- SKU không trống, quantity lớn hơn 0, unitPrice không âm.
-- **total = tổng quantity × unitPrice** tính chính xác bằng BigDecimal.
-- Dữ liệu không hợp lệ phải bị từ chối **trước khi gọi repository**.
-- Khi lưu thật, bản ghi đơn và **toàn bộ các dòng hàng** phải commit/rollback nguyên tử.
+- Tenant ID and operation ID must be valid.
+- There must be at least one order line.
+- SKU must be non-blank, quantity greater than 0, unitPrice non-negative.
+- **total = sum of quantity × unitPrice** computed accurately using BigDecimal.
+- Invalid data must be rejected **before calling the repository**.
+- When actually persisted, the order record and **all order lines** must commit/roll back atomically.
 
-Như vậy có hai hợp đồng khác nhau:
+Thus, there are two distinct contracts:
 
-**Hợp đồng nghiệp vụ:** validation và tính total.
+**Business contract:** validation and total calculation.
 
-**Hợp đồng lưu trữ:** INSERT parent/child đúng, khóa ngoại và unique được thực thi, rollback toàn transaction khi một dòng hàng lỗi.
+**Persistence contract:** correct parent/child INSERTs, foreign key and unique constraints enforced, entire transaction rolled back when an order line fails.
 
-### 5.1. Domain types và repository port
+### 5.1. Domain types and repository port
 
 ~~~java
 import java.math.BigDecimal;
@@ -117,9 +117,9 @@ public interface OrderRepository {
 }
 ~~~
 
-Các khai báo được đặt trong những file Java phù hợp khi triển khai. **operationId** là định danh ổn định cho yêu cầu; nó chưa đủ chống ghi trùng nếu repository/database không có unique constraint và giao thức đối soát.
+Declarations are placed in appropriate Java files during implementation. **operationId** is a stable identifier for the request; it alone is not enough to prevent duplicate writes if the repository/database lacks a unique constraint and a reconciliation protocol.
 
-### 5.2. Service sở hữu business rules
+### 5.2. Service owning business rules
 
 ~~~java
 import java.math.BigDecimal;
@@ -139,7 +139,7 @@ public final class CreateOrderService {
                 || request.operationId().isBlank()
                 || request.lines() == null
                 || request.lines().isEmpty()) {
-            throw new IllegalArgumentException("Đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order");
         }
 
         BigDecimal total = BigDecimal.ZERO;
@@ -152,7 +152,7 @@ public final class CreateOrderService {
                     || line.unitPrice() == null
                     || line.unitPrice().signum() < 0
                     || !seenSku.add(line.sku())) {
-                throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+                throw new IllegalArgumentException("Invalid order line");
             }
 
             total = total.add(line.unitPrice()
@@ -164,13 +164,13 @@ public final class CreateOrderService {
 }
 ~~~
 
-Service không import JDBC, không mở Connection, không biết tên bảng PostgreSQL. Nó có thể kiểm thử nhanh bằng Java thuần.
+The service does not import JDBC, does not open a Connection, and does not know PostgreSQL table names. It can be tested quickly with plain Java.
 
-**Giới hạn ví dụ:** hệ thống thật cần thêm currency, rounding policy, quyền tenant, sản phẩm tồn tại hay không, discount/tax và trạng thái order. Đây cũng là những business rules nên có test riêng.
+**Example limitations:** a real system also needs currency, rounding policy, tenant authorization, whether the product exists, discount/tax, and order status. These are also business rules that should have separate tests.
 
-## 6. Business unit test với fake repository
+## 6. Business Unit Tests with a Fake Repository
 
-Fake tối giản để ghi lại lời gọi:
+A minimal fake to record calls:
 
 ~~~java
 import java.math.BigDecimal;
@@ -253,49 +253,49 @@ class CreateOrderServiceTest {
 }
 ~~~
 
-Các test này chứng minh service **tính đúng total**, từ chối input sai và không gọi repository khi invalid.
+These tests prove that the service **calculates the total correctly**, rejects invalid input, and does not call the repository when invalid.
 
-Chúng **không chứng minh** SQL INSERT chạy được, khóa ngoại đúng, NUMERIC không mất giá trị khi lưu, Connection được đóng, hoặc transaction rollback nếu INSERT dòng hàng thứ hai lỗi.
+They **do not prove** that the SQL INSERT works, foreign keys are valid, NUMERIC preserves values on storage, Connections are closed, or the transaction rolls back if inserting the second order line fails.
 
-### 6.1. Fake, mock, stub và spy
+### 6.1. Fake, mock, stub, and spy
 
-- **Stub:** cung cấp phản hồi cố định để test một nhánh.
-- **Fake:** implementation đơn giản hoạt động được, ví dụ lưu map trong bộ nhớ.
-- **Mock:** theo dõi và xác minh những tương tác mong đợi.
-- **Spy:** quan sát cuộc gọi trên implementation thật hoặc đối tượng được bọc.
+- **Stub:** provides canned responses to test a specific branch.
+- **Fake:** a simplified working implementation, such as storing in an in-memory map.
+- **Mock:** tracks and verifies expected interactions.
+- **Spy:** observes calls on a real implementation or wrapped object.
 
-Không cần dùng Mockito cho mọi thứ. Fake ngắn thường dễ đọc. Nếu dùng mock, hãy verify **tương tác có ý nghĩa**, không kiểm tra mọi lời gọi nội bộ khiến test gãy vì refactor vô hại.
+There is no need to use Mockito for everything. A short fake is often easier to read. When using mocks, verify **meaningful interactions**, not every internal call that would make tests break on harmless refactors.
 
-## 7. Các câu hỏi buộc phải chạy database thật
+## 7. Questions That Require Running a Real Database
 
-Muốn chứng minh các vấn đề sau, test phải đi qua các thành phần liên quan:
+To prove the following points, tests must go through the relevant components:
 
-1. Cú pháp PostgreSQL, placeholder, generated key có đúng không?
-2. Mapping Java BigDecimal và PostgreSQL NUMERIC có giữ giá trị chính xác không?
-3. Ràng buộc UNIQUE, FOREIGN KEY, CHECK có thực sự chặn dữ liệu sai?
-4. Lỗi child INSERT có rollback parent và mọi child trước đó không?
-5. PreparedStatement dùng tham số có chống SQL injection ở vị trí giá trị không?
-6. READ COMMITTED, SERIALIZABLE, SELECT FOR UPDATE tác động thật ra sao?
-7. Transaction retry có mở **attempt mới** và đọc lại dữ liệu không?
-8. Migration production có tạo bảng/constraint mà repository cần không?
-9. Connection pool có trả slot sau exception và không rò session settings không?
-10. Query có dùng index phù hợp với dữ liệu và statistics thực tế không?
+1. Are the PostgreSQL syntax, placeholders, and generated keys correct?
+2. Does mapping between Java BigDecimal and PostgreSQL NUMERIC preserve exact values?
+3. Do UNIQUE, FOREIGN KEY, and CHECK constraints actually reject invalid data?
+4. Does a child INSERT failure roll back the parent and all preceding children?
+5. Do parameterized PreparedStatements prevent SQL injection in value positions?
+6. How do READ COMMITTED, SERIALIZABLE, and SELECT FOR UPDATE actually behave?
+7. Does transaction retry open a **new attempt** and re-read fresh data?
+8. Do production migrations create the tables/constraints the repository expects?
+9. Does the connection pool return slots after an exception without leaking session settings?
+10. Does the query use an appropriate index given realistic data and statistics?
 
-Một unit test của fake không thể xác minh hợp đồng JDBC driver hoặc cơ chế transaction của DBMS.
+A unit test using a fake cannot verify the JDBC driver contract or the DBMS transaction mechanism.
 
-### 7.1. Database giả khác engine có thể khiến test xanh sai
+### 7.1. A fake database with a different engine can give false greens
 
-H2/in-memory database có thể rất tiện cho test đơn giản, nhưng không nhất thiết giống PostgreSQL về:
+An H2/in-memory database can be very convenient for simple tests, but it does not necessarily match PostgreSQL regarding:
 
-- INSERT ... RETURNING, ON CONFLICT, JSONB, array và cú pháp đặc thù.
-- Generated keys, sequence, type casting, timestamp/timezone.
-- Ràng buộc, collation, isolation, row lock, deadlock và SQLSTATE.
-- DDL transactional, CREATE INDEX CONCURRENTLY và migration.
-- Optimizer, statistics, execution plan và hiệu năng.
+- INSERT ... RETURNING, ON CONFLICT, JSONB, arrays, and engine-specific syntax.
+- Generated keys, sequences, type casting, timestamps/timezones.
+- Constraints, collations, isolation, row locks, deadlocks, and SQLSTATEs.
+- Transactional DDL, CREATE INDEX CONCURRENTLY, and migrations.
+- Optimizer, statistics, execution plans, and performance.
 
-H2 không vô dụng; chỉ **không dùng kết quả H2 để khẳng định chắc những tính năng đặc thù PostgreSQL đã đúng**. Với rủi ro cần xác minh trên PostgreSQL, dùng chính PostgreSQL ở môi trường test cô lập.
+H2 is not useless; just **do not use H2 results to claim with certainty that PostgreSQL-specific features are correct**. For risks that must be verified on PostgreSQL, use actual PostgreSQL in an isolated test environment.
 
-## 8. Schema minh họa để test JDBC adapter
+## 8. Illustrative Schema for Testing the JDBC Adapter
 
 ~~~sql
 CREATE TABLE orders (
@@ -319,19 +319,19 @@ CREATE INDEX orders_tenant_id_idx
     ON orders (tenant_id, id);
 ~~~
 
-**Những rủi ro thật cần test:**
+**Real risks to test:**
 
-- operation_id trùng sẽ bị unique constraint từ chối.
-- Hai dòng của cùng order có cùng SKU vi phạm PRIMARY KEY(order_id, sku).
-- order_items trỏ order không tồn tại vi phạm FOREIGN KEY.
-- Đơn và dòng hàng phải cùng COMMIT/ROLLBACK.
-- NUMERIC(14,2) không được ngầm coi như double trong Java.
+- Duplicate operation_id will be rejected by the unique constraint.
+- Two lines in the same order with the same SKU violate PRIMARY KEY(order_id, sku).
+- order_items referencing a non-existent order violates FOREIGN KEY.
+- The order and its order lines must COMMIT/ROLLBACK together.
+- NUMERIC(14,2) must not be implicitly treated as a Java double.
 
-Trên production, schema này nên xuất phát từ **versioned migrations thực**. DDL ở đây nhằm minh họa hợp đồng cần test, không thay thế test chạy chuỗi migration của dự án.
+In production, this schema should come from **real versioned migrations**. The DDL here illustrates the contract to test, and does not replace testing the project's migration chain.
 
-## 9. JDBC adapter: INSERT parent và child trong một transaction
+## 9. JDBC Adapter: Inserting Parent and Children in One Transaction
 
-Để test đúng transaction, cần một adapter thực sự dùng SQL, Connection và commit/rollback. Ví dụ này hiện thực OrderRepository bằng PostgreSQL với **INSERT ... RETURNING id**.
+To test transactions properly, we need an adapter that actually uses SQL, Connections, and commit/rollback. This example implements OrderRepository on PostgreSQL using **INSERT ... RETURNING id**.
 
 ~~~java
 import java.math.BigDecimal;
@@ -353,7 +353,7 @@ public final class JdbcOrderRepository implements OrderRepository {
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new IllegalStateException(
-                        "Adapter này yêu cầu transaction mới");
+                        "This adapter requires a fresh transaction");
             }
             connection.setAutoCommit(false);
 
@@ -377,7 +377,7 @@ public final class JdbcOrderRepository implements OrderRepository {
                     try (ResultSet rows = stmt.executeQuery()) {
                         if (!rows.next()) {
                             throw new IllegalStateException(
-                                    "DB không trả order ID");
+                                    "DB did not return an order ID");
                         }
                         orderId = rows.getLong("id");
                     }
@@ -415,7 +415,7 @@ public final class JdbcOrderRepository implements OrderRepository {
                     }
                 }
                 throw new PersistenceException(
-                        "Không thể lưu đơn hàng", failure);
+                        "Unable to save order", failure);
             } finally {
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
@@ -423,7 +423,7 @@ public final class JdbcOrderRepository implements OrderRepository {
             }
         } catch (SQLException failure) {
             throw new PersistenceException(
-                    "Lỗi kết nối hoặc cleanup JDBC", failure);
+                    "JDBC connection or cleanup error", failure);
         }
     }
 }
@@ -435,33 +435,33 @@ final class PersistenceException extends RuntimeException {
 }
 ~~~
 
-**Ý nghĩa của ví dụ:**
+**Significance of the example:**
 
-- INSERT orders và INSERT từng order_items dùng **cùng một Connection/transaction**.
-- Khi một child INSERT lỗi **trước commit**, adapter cố rollback và không để order parent đã chèn nằm lại.
-- PreparedStatement bind giá trị, ResultSet đọc generated ID, try-with-resources đóng tài nguyên.
-- Nếu lỗi xảy ra **khi commit**, kết quả có thể chưa rõ. Ví dụ không tự đánh dấu chắc chắn rollback hoặc retry vô điều kiện. Production phải phân loại unknown commit outcome, đối soát operation_id và quản lý connection không đáng tin theo pool/driver.
-- Khi dùng Spring **@Transactional**, không tự gọi commit/rollback trên Connection được Spring transaction manager sở hữu. Cần adapter tham gia transaction của framework.
+- INSERT orders and INSERT each order_items row use **the same Connection/transaction**.
+- When a child INSERT fails **before commit**, the adapter attempts to roll back and leaves no inserted parent order behind.
+- PreparedStatement binds values, ResultSet reads the generated ID, and try-with-resources closes resources.
+- If an error occurs **during commit**, the outcome may be unknown. The example does not unconditionally mark it as rolled back or blindly retry. Production code must classify unknown commit outcomes, reconcile operation_id, and manage untrusted connections according to the pool/driver.
+- When using Spring **@Transactional**, do not manually call commit/rollback on a Connection owned by the Spring transaction manager. The adapter should participate in the framework's transaction.
 
-**Ví dụ tập trung vào hợp đồng JDBC**, chưa đủ để xử lý idempotency hoàn chỉnh trong nghiệp vụ đặt hàng. UNIQUE(operation_id) là một điều kiện cần; khi nhận request trùng phải so sánh nội dung và trả kết quả trước đó theo hợp đồng, không chỉ ném exception.
+**The example focuses on the JDBC contract** and is not yet sufficient for complete idempotency in order placement. UNIQUE(operation_id) is a necessary condition; upon receiving a duplicate request, the payload must be compared and the previous result returned according to the contract, rather than merely throwing an exception.
 
-### 9.1. Sai lầm mà unit test không phát hiện
+### 9.1. A mistake unit tests do not catch
 
-Nếu một adapter dùng:
+If an adapter uses:
 
 ~~~text
 Connection A: INSERT orders -> COMMIT
-Connection B: INSERT order_items dòng 1 -> COMMIT
-Connection B: INSERT order_items dòng 2 -> lỗi UNIQUE
+Connection B: INSERT order_items line 1 -> COMMIT
+Connection B: INSERT order_items line 2 -> UNIQUE error
 ~~~
 
-thì parent và dòng 1 có thể vẫn còn. Unit test chỉ thấy repository.create() được gọi một lần; nó **không chứng minh** dữ liệu thực có còn nhất quán hay không.
+then the parent and line 1 may remain persisted. A unit test only sees that repository.create() was called once; it **does not prove** whether the actual data remains consistent.
 
-Một persistence integration test đúng phải kiểm tra **trạng thái database sau khi lỗi**, không dừng ở việc assertThrows đã nhận exception.
+A proper persistence integration test must inspect **the database state after failure**, rather than stopping at assertThrows having caught an exception.
 
-## 10. Môi trường PostgreSQL thật với Testcontainers
+## 10. Real PostgreSQL Environment with Testcontainers
 
-**Testcontainers** cho phép test runner tạo một PostgreSQL container cô lập rồi lấy JDBC URL, user/password và thực thi migrations/fixture. Có thể dùng một PostgreSQL test instance riêng thay thế, miễn là quản lý cô lập, reset và quyền an toàn.
+**Testcontainers** allows the test runner to spin up an isolated PostgreSQL container, obtain its JDBC URL and user/password, and execute migrations/fixtures. A dedicated PostgreSQL test instance can be used instead, provided isolation, resets, and permissions are managed safely.
 
 ~~~text
 JUnit Jupiter
@@ -469,22 +469,22 @@ JUnit Jupiter
        v
 Testcontainers PostgreSQL
        |
-       +-- Apply migration production
+       +-- Apply production migrations
        +-- Seed fixture
        |
        v
 JdbcOrderRepository -> JDBC Driver -> PostgreSQL
        |
        v
-SELECT kiểm chứng bằng Connection riêng
+Verify via SELECT using a separate Connection
        |
        v
 Cleanup / Container stop
 ~~~
 
-**Không chạy integration test phá dữ liệu trên production hoặc staging dùng chung**. Một lệnh TRUNCATE, DROP TABLE hoặc test deadlock chỉ phù hợp trong database test được cấp quyền riêng.
+**Do not run destructive integration tests against production or shared staging**. Commands like TRUNCATE, DROP TABLE, or deadlock tests belong exclusively in a test database with dedicated credentials.
 
-### 10.1. Dependencies minh họa
+### 10.1. Illustrative dependencies
 
 Gradle Kotlin DSL:
 
@@ -505,11 +505,11 @@ tasks.test {
 }
 ~~~
 
-**Lưu ý:** đây là ví dụ tên dependency, cần version/BOM tương thích và module PostgreSQL tương ứng với Flyway/Testcontainers thực tế. Một số major version Testcontainers thay đổi package/module của PostgreSQLContainer. Hãy kiểm tra imports theo phiên bản dự án. Database image nên được pin ở một phiên bản phù hợp với production, không dùng tag trôi nổi một cách vô ý.
+**Note:** these are example dependency names; compatible versions/BOMs and the PostgreSQL module matching your actual Flyway/Testcontainers version are required. Some major versions of Testcontainers change the package/module of PostgreSQLContainer. Check imports against your project version. Database images should be pinned to a version matching production, rather than inadvertently using floating tags.
 
-### 10.2. Khởi động test database và chạy migration thật
+### 10.2. Starting the test database and running real migrations
 
-Ví dụ theo API thông dụng của **Testcontainers 1.x**. Với phiên bản mới hơn, các imports/API có thể khác.
+Example using the common **Testcontainers 1.x** API. On newer versions, imports/APIs may differ.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -600,8 +600,8 @@ class JdbcOrderRepositoryIntegrationTest {
             throws SQLException {
         var repo = new JdbcOrderRepository(dataSource);
 
-        // Gọi trực tiếp adapter với input sai để kiểm tra
-        // ràng buộc DB/rollback, không gọi service validation.
+        // Call adapter directly with invalid input to test
+        // DB constraints/rollback, bypassing service validation.
         var draft = new NewOrder(7L, "op-rollback-1", List.of(
                 new OrderLine("BOOK", 1, BigDecimal.ONE),
                 new OrderLine("BOOK", 2, BigDecimal.ONE)
@@ -623,138 +623,138 @@ class JdbcOrderRepositoryIntegrationTest {
 }
 ~~~
 
-**Điều kiện quan trọng để ví dụ chạy:**
+**Important conditions for running the example:**
 
-- Các kiểu NewOrder, OrderLine, JdbcOrderRepository, PersistenceException ở phần trước được đặt trong source/test classpath phù hợp.
-- Migration trong **classpath:db/migration** thực sự tạo hai bảng/constraint như phần 8; ví dụ này **không tự tạo file migration**.
-- Môi trường chạy test có engine container hỗ trợ Testcontainers và dependency/import phù hợp với phiên bản.
-- Chạy class này **tuần tự hoặc có isolation riêng**; phương thức TRUNCATE trong BeforeEach không an toàn khi nhiều test cùng dùng database và chạy song song.
-- Tài khoản test có quyền DDL/migration, TRUNCATE theo phạm vi test database; không sử dụng production credentials.
+- NewOrder, OrderLine, JdbcOrderRepository, and PersistenceException from earlier sections are placed in the appropriate source/test classpath.
+- Migrations in **classpath:db/migration** actually create the two tables/constraints as shown in section 8; this example **does not create migration files automatically**.
+- The test environment has a container engine supporting Testcontainers and dependencies/imports matching the version.
+- Run this class **sequentially or with separate isolation**; TRUNCATE in BeforeEach is unsafe when multiple tests share the database and run in parallel.
+- The test account has DDL/migration and TRUNCATE privileges scoped to the test database; do not use production credentials.
 
-### 10.3. Bài test đã chứng minh điều gì?
+### 10.3. What did the tests prove?
 
-Bài **insertsParentAndAllChildren** chứng minh adapter có thể ghi qua JDBC vào PostgreSQL với schema thực và một Connection đọc độc lập có thể đọc lại parent/child với amount đúng.
+The **insertsParentAndAllChildren** test proves that the adapter can write via JDBC to PostgreSQL with a real schema and an independent read Connection can read back the parent/children with the exact amount.
 
-Bài **rollsBackParentWhenChildViolatesUniqueKey** chứng minh câu INSERT child trùng SKU bị DB từ chối và parent đã chèn trong transaction thất bại không còn tồn tại **sau khi method kết thúc và Connection đóng**.
+The **rollsBackParentWhenChildViolatesUniqueKey** test proves that the child INSERT with a duplicate SKU is rejected by the DB and the parent inserted in the failed transaction no longer exists **after the method ends and the Connection is closed**.
 
-**Chỉ kiểm tra assertThrows là chưa đủ**: một adapter bị lỗi transaction vẫn có thể ném exception trong khi parent đã commit. Assertion SELECT COUNT = 0 mới trực tiếp kiểm tra trạng thái sau lỗi.
+**Only checking assertThrows is not enough**: an adapter with a transaction bug can still throw an exception while the parent has already been committed. The SELECT COUNT = 0 assertion directly verifies the state after failure.
 
-Để chắc hơn, có thể kiểm tra riêng **SQLSTATE 23505** từ cause chain, số child bằng 0, và sau thất bại vẫn có thể ghi một đơn hợp lệ mới; nhưng không khóa test cứng vào thông điệp error có thể thay đổi giữa driver/localization.
+To be even more thorough, you can specifically check **SQLSTATE 23505** in the cause chain, verify the child count is 0, and verify that after the failure a new valid order can still be written; however, do not couple tests rigidly to error messages that may change across drivers/localizations.
 
-## 11. Test schema migration cùng repository
+## 11. Testing Schema Migrations Alongside the Repository
 
-Một schema test đúng không nên tạo một bảng tối giản hoàn toàn khác production. Nếu production dùng Flyway/Liquibase, test integration phải áp dụng **cùng chuỗi migration** mà application sẽ dùng khi deploy.
+A proper test schema should not create minimal tables completely different from production. If production uses Flyway/Liquibase, integration tests must apply **the exact migration chain** that the application will use upon deployment.
 
-Hai hướng test cần thiết:
+Two necessary test directions:
 
-**Bootstrap test:** tạo database rỗng, chạy V1...Vn, xác nhận service/repository hoạt động và constraints đúng.
+**Bootstrap test:** create an empty database, run V1...Vn, and verify that the service/repository works and constraints are correct.
 
-**Upgrade test:** bắt đầu từ schema/fixture đại diện production ở Vn-1 (hoặc mốc được hỗ trợ), chạy các migration còn thiếu, xác nhận dữ liệu cũ được giữ và code mới hoạt động.
+**Upgrade test:** start from a schema/fixture representative of production at Vn-1 (or a supported milestone), run the remaining migrations, and verify that legacy data is preserved and new code works.
 
-Ví dụ những lỗi chỉ phát hiện khi upgrade từ dữ liệu cũ:
+Examples of bugs only caught when upgrading from legacy data:
 
-- Một cột mới chuyển thành NOT NULL trong khi hàng cũ vẫn NULL.
-- Tạo UNIQUE index thất bại vì dữ liệu cũ trùng.
-- ALTER COLUMN làm mất precision hoặc không cast được một số giá trị.
-- View/trigger cũ phụ thuộc cột bị rename/drop.
-- Backfill chưa hoàn tất mà app đã đọc cột mới.
-- Có instance app cũ vẫn đang chạy trong giai đoạn expand-migrate-contract.
+- A new column is changed to NOT NULL while old rows still have NULL.
+- Creating a UNIQUE index fails because existing data has duplicates.
+- ALTER COLUMN loses precision or cannot cast certain values.
+- Legacy views/triggers depend on a renamed/dropped column.
+- The app reads a new column before backfill completes.
+- Old app instances are still running during an expand-migrate-contract phase.
 
-Nếu integration test chỉ chạy với schema được tự tạo trong BeforeEach mà không bao giờ chạy migration, nó **không chứng minh đường triển khai schema production hợp lệ**.
+If integration tests only run against a schema manually created in BeforeEach and never run migrations, they **do not prove that the production schema deployment path is valid**.
 
-### 11.1. Khi nào cần kiểm tra read/write compatibility?
+### 11.1. When is read/write compatibility testing needed?
 
-Trong rolling deployment, có thể có **App v1 và v2 cùng đọc/ghi một database**. Test nên có kịch bản:
+During a rolling deployment, **App v1 and v2 may both read/write the same database**. Tests should cover scenarios where:
 
-1. App v1 hoạt động với schema mới mở rộng.
-2. App v2 ghi cả cột cũ/mới hoặc có cơ chế đồng bộ đúng theo kế hoạch.
-3. Dữ liệu đã backfill tương thích với hai phiên bản trong cửa sổ triển khai.
-4. Chỉ sau khi app v1 và các job cũ không còn phụ thuộc, mới chạy migration contract.
+1. App v1 continues to operate with the newly expanded schema.
+2. App v2 writes both old/new columns or syncs properly as planned.
+3. Backfilled data is compatible with both versions during the deployment window.
+4. Only after app v1 and legacy jobs no longer depend on it is the contract migration executed.
 
-Đây vừa là test về **hợp đồng nghiệp vụ giữa các phiên bản**, vừa là test tích hợp với schema thật.
+This is both a test of the **cross-version business contract** and an integration test against the real schema.
 
-## 12. Transaction test: điều gì có thể bị che khuất?
+## 12. Transaction Tests: What Can Be Masked?
 
-### 12.1. Test framework tự rollback không thay thế kiểm tra commit thật
+### 12.1. Auto-rolling-back test frameworks do not replace real commit checks
 
-Một số framework cho phép đánh dấu test bằng **@Transactional** và tự rollback transaction của test sau khi kết thúc. Điều này tiện để làm sạch dữ liệu nhưng có thể **che giấu lỗi commit-time** hoặc kiểm tra sai phạm vi transaction.
+Some frameworks allow marking tests with **@Transactional** so the test transaction automatically rolls back upon completion. This is convenient for data cleanup but can **mask commit-time errors** or test the wrong transaction scope.
 
-Ví dụ:
+For example:
 
 ~~~java
-// Minh họa với Spring Test.
-// Nếu test đã ở transaction được tự rollback,
-// nó có thể chưa từng kiểm tra COMMIT thật của ứng dụng.
+// Illustrative with Spring Test.
+// If the test is already inside an auto-rolling-back transaction,
+// it may never have tested the application's real COMMIT.
 @Transactional
 @Test
 void createsOrder() {
     service.create(...);
-    // assert ngay trong transaction của test
+    // assert right inside the test's transaction
 }
 ~~~
 
-Một transaction đang chạy có thể nhìn thấy chính dữ liệu chưa commit của nó. Nếu cần chứng minh khả năng nhìn thấy sau commit, hãy chạy **không bọc toàn bộ test trong một outer transaction tự rollback**, hoặc dùng cơ chế kết thúc transaction có chủ đích rồi kiểm tra bằng **Connection độc lập**.
+An active transaction can see its own uncommitted data. When you need to prove post-commit visibility, run **without wrapping the entire test in an auto-rolling-back outer transaction**, or intentionally end the transaction and verify via an **independent Connection**.
 
-### 12.2. Check trạng thái sau rollback bằng Connection khác
+### 12.2. Checking post-rollback state with a different Connection
 
-Đối với test transaction:
+For transaction tests:
 
-1. Gọi thao tác adapter có chủ đích gây lỗi ở giữa các câu SQL.
-2. Bảo đảm adapter hoàn thành cleanup (hoặc trả lỗi).
-3. Mở **Connection mới** đến cùng test DB.
-4. Dùng SELECT kiểm tra parent/child thực sự không tồn tại.
-5. Kiểm tra một thao tác hợp lệ tiếp theo vẫn chạy được.
+1. Invoke the adapter operation that intentionally fails between SQL statements.
+2. Ensure the adapter completes cleanup (or returns an error).
+3. Open a **new Connection** to the same test DB.
+4. Use SELECT to verify that neither parent nor child exists.
+5. Verify that a subsequent valid operation still succeeds.
 
-Đừng coi “một mock đã nhận rollback()” là bằng chứng database thực rollback. Mock chỉ chứng minh method rollback() được gọi, không chứng minh các câu lệnh trước đó cùng sử dụng đúng Connection.
+Do not treat “a mock received rollback()” as proof that the database actually rolled back. A mock only proves the rollback() method was called, not that the preceding statements shared the right Connection.
 
-### 12.3. Nhiều Connection khác một transaction
+### 12.3. Multiple Connections are not one transaction
 
-Nếu service mở Connection A chèn order, Connection B chèn items, cả hai tự commit riêng, việc đặt cùng correlation ID không khiến chúng thuộc một transaction. Integration test với lỗi giữa hai câu INSERT có thể phát hiện dữ liệu được commit từng phần.
+If a service opens Connection A to insert the order and Connection B to insert items, each auto-committing separately, attaching the same correlation ID does not put them in the same transaction. Integration tests with a failure between the two INSERTs can catch partially committed data.
 
-### 12.4. Lỗi gần COMMIT và kết quả chưa xác định
+### 12.4. Failures near COMMIT and unknown outcomes
 
-Khi client gửi COMMIT rồi mất kết nối, **SQLException không chứng minh DB chưa commit**. Test hủy mạng có thể tạo trạng thái không xác định; ứng dụng cần **operation_id ổn định, UNIQUE và đối soát**.
+When a client sends COMMIT and loses the connection, **an SQLException does not prove the DB did not commit**. Network-drop tests can produce an unknown state; the application needs a **stable operation_id, UNIQUE constraint, and reconciliation**.
 
-Nếu test chỉ mock commit() luôn ném exception, nó kiểm tra nhánh xử lý Java nhưng **không chứng minh** DB thật đã hay chưa commit. Để kiểm tra resilience, cần fault injection có kiểm soát và verify dữ liệu/operation ID sau khi cluster ổn định.
+If a test merely mocks commit() to always throw an exception, it tests the Java error-handling branch but **does not prove** whether the real DB committed or not. To test resilience, controlled fault injection and verification of data/operation IDs after the cluster stabilizes are required.
 
-## 13. Kiểm thử SQL constraint, mapping và dữ liệu biên
+## 13. Testing SQL Constraints, Mapping, and Boundary Data
 
-Nên tạo bảng test case theo tính chất DB:
+A test case table should be built around DB properties:
 
-| Đối tượng | Dữ liệu/kịch bản | Assertion |
+| Subject | Data/Scenario | Assertion |
 |---|---|---|
-| BIGINT ID | Giá trị lớn hơn giới hạn int | Java đọc đúng long |
-| NUMERIC money | 0.01, 999999.99, các scale khác nhau | BigDecimal chính xác, rounding đúng contract |
-| VARCHAR/TEXT | Unicode có dấu, dấu nháy, emoji | Lưu/đọc đúng và PreparedStatement an toàn |
-| Nullable column | NULL và 0/chuỗi rỗng | Không nhầm SQL NULL với giá trị mặc định |
-| UNIQUE | Trùng operation_id | DB từ chối đúng và không ghi nửa chừng |
-| FOREIGN KEY | Child trỏ parent không có | Không tạo orphan |
-| CHECK | quantity = 0 hoặc âm | DB từ chối |
-| TIMESTAMPTZ | Mốc thời gian ở các timezone khác nhau | Quy tắc Instant/timezone đúng |
-| JSONB/array nếu có | Nested JSON, key thiếu, null | Mapping và truy vấn đúng PostgreSQL |
-| Generated key | INSERT ... RETURNING | Đúng ID của bản ghi vừa lưu |
-| ORDER BY/pagination | Nhiều hàng có cùng timestamp | Phân trang không mất/trùng hàng theo contract |
-| Tenant filter | Hai tenant có ID entity giống nhau | Không đọc/sửa nhầm tenant |
+| BIGINT ID | Value larger than int max | Java reads exact long |
+| NUMERIC money | 0.01, 999999.99, various scales | Exact BigDecimal, rounding matches contract |
+| VARCHAR/TEXT | Accented Unicode, quotes, emoji | Stored/read accurately and PreparedStatement is safe |
+| Nullable column | NULL and 0/empty string | SQL NULL not confused with default values |
+| UNIQUE | Duplicate operation_id | Properly rejected by DB with no partial write |
+| FOREIGN KEY | Child referencing non-existent parent | No orphan created |
+| CHECK | quantity = 0 or negative | Rejected by DB |
+| TIMESTAMPTZ | Timestamps in different timezones | Instant/timezone rules are correct |
+| JSONB/array if any | Nested JSON, missing keys, null | PostgreSQL mapping and querying work properly |
+| Generated key | INSERT ... RETURNING | Matches ID of newly saved record |
+| ORDER BY/pagination | Multiple rows sharing the same timestamp | Pagination does not drop/duplicate rows per contract |
+| Tenant filter | Two tenants having the same entity ID | Does not read/modify the wrong tenant |
 
-Kiểm tra bằng **assertion trên giá trị đã đọc lại**, không chỉ dựa vào số dòng được JDBC báo là cập nhật. Với trường hợp cần đối soát money, không dùng double equality cho những giá trị thập phân có nghĩa tài chính.
+Verify using **assertions on re-read values**, not just the row count JDBC reports as updated. For financial reconciliation, do not use double equality for decimal values with monetary significance.
 
-### 13.1. SQL injection và query động
+### 13.1. SQL injection and dynamic queries
 
-Một test dùng chuỗi chứa dấu nháy như **O'Brien** giúp phát hiện lỗi escaping; nhưng một test đi qua mock repository không chứng minh SQL injection đã được phòng. Test JDBC cần gọi query thật qua PreparedStatement và đọc đúng bản ghi.
+A test using strings containing quotes like **O'Brien** helps catch escaping bugs; however, a test running against a mock repository does not prove SQL injection is prevented. JDBC tests need to execute real queries via PreparedStatement and read back the exact record.
 
-Placeholder chuẩn JDBC dùng cho **giá trị**, không thay tên bảng/cột hoặc ORDER BY. Với query động, test input không nằm trong whitelist phải bị từ chối từ tầng ứng dụng trước khi tạo SQL.
+Standard JDBC placeholders are for **values**, not table/column names or ORDER BY clauses. For dynamic queries, test that inputs not in a whitelist are rejected at the application layer before constructing SQL.
 
-### 13.2. Type mapping khác khi DBMS thay đổi
+### 13.2. Type mapping differences when the DBMS changes
 
-Nếu một test trên database giả cho rằng kiểu TIMESTAMP là LocalDateTime nhưng production dùng TIMESTAMPTZ với Instant, có thể xuất hiện sai lệch múi giờ. Test integration trên driver/DBMS thật và quy ước timezone cố định giúp nhận ra điều này.
+If a test on a fake database assumes TIMESTAMP maps to LocalDateTime while production uses TIMESTAMPTZ with Instant, timezone shifts can occur. Integration testing on the real driver/DBMS with fixed timezone conventions helps catch this.
 
-## 14. Isolation và concurrency không thể kiểm chứng bằng một fake map đơn luồng
+## 14. Isolation and Concurrency Cannot Be Verified by a Single-Threaded Fake Map
 
-Các lỗi như **lost update, write skew, deadlock, serialization failure** yêu cầu quan sát nhiều transaction thật. Một unit test tuần tự với HashMap chỉ kiểm tra logic xử lý giá trị, không tái tạo được cơ chế khóa/snapshot của PostgreSQL.
+Bugs such as **lost updates, write skew, deadlocks, and serialization failures** require observing multiple real transactions. A sequential unit test with a HashMap only tests value-processing logic and cannot reproduce PostgreSQL's locking/snapshot mechanisms.
 
-### 14.1. Ví dụ hai lần trừ tồn kho
+### 14.1. Example: two concurrent inventory decrements
 
-Một bảng:
+A table:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -766,7 +766,7 @@ INSERT INTO inventory(sku, quantity)
 VALUES ('SKU-1', 1);
 ~~~
 
-Hai request cùng muốn trừ một đơn vị. Câu SQL an toàn hơn mẫu đọc trước rồi ghi theo snapshot cũ:
+Two requests both want to decrement one unit. A safer SQL statement than reading first and writing based on a stale snapshot:
 
 ~~~sql
 UPDATE inventory
@@ -776,115 +776,115 @@ WHERE sku = ?
 RETURNING quantity;
 ~~~
 
-Dấu **?** là placeholder JDBC. Test concurrency cần bảo đảm:
+The **?** sign is a JDBC placeholder. Concurrency tests must ensure:
 
-- Hai request bắt đầu gần nhau trên **hai Connection độc lập**.
-- Cả hai thử trừ SKU-1 khi quantity ban đầu = 1.
-- Theo giao thức và isolation lựa chọn, chỉ một lần thực sự thành công trừ hàng; kết quả cuối không âm.
-- Nếu một request không cập nhật được hàng hoặc gặp conflict, service phải xử lý theo contract thay vì báo thành công giả.
+- Both requests start close together on **two independent Connections**.
+- Both attempt to decrement SKU-1 when initial quantity = 1.
+- Under the chosen protocol and isolation, only one actually succeeds in decrementing; the final result is non-negative.
+- If a request updates no rows or encounters a conflict, the service handles it per contract rather than reporting a false success.
 
-### 14.2. Điều phối bằng latch thay vì sleep
+### 14.2. Coordinating with latches instead of sleep
 
-Trong Java concurrency test, dùng **CountDownLatch, CyclicBarrier hoặc CompletableFuture** để tổ chức thời điểm bắt đầu; không dùng Thread.sleep với giả định thread luôn chạy đúng thứ tự sau N mili giây.
+In Java concurrency tests, use **CountDownLatch, CyclicBarrier, or CompletableFuture** to coordinate start times; do not use Thread.sleep assuming threads always execute in order after N milliseconds.
 
-Tuy nhiên, barrier ở tầng Java chưa đủ bảo đảm database đã lấy khóa. Với test lock-specific, có thể:
+However, a Java-level barrier alone is not enough to guarantee the database has acquired a lock. For lock-specific tests, you can:
 
-1. Transaction A UPDATE hàng và giữ transaction mở.
-2. Xác nhận bước A đã thực thi UPDATE xong, chưa COMMIT.
-3. Transaction B thử UPDATE cùng hàng với timeout có kiểm soát.
-4. Quan sát chờ khóa qua pg_stat_activity/pg_blocking_pids nếu cần.
-5. COMMIT A và kiểm tra B tiếp tục theo isolation được chọn.
+1. Transaction A UPDATEs the row and keeps the transaction open.
+2. Confirm step A has finished executing the UPDATE, before COMMIT.
+3. Transaction B attempts to UPDATE the same row with a controlled timeout.
+4. Observe lock waiting via pg_stat_activity/pg_blocking_pids if needed.
+5. COMMIT A and verify B proceeds according to the chosen isolation level.
 
-Đặt timeout trên test để tránh suite treo vô hạn. Không gây deadlock/mất mạng trên database dùng chung.
+Set timeouts on tests to avoid hanging the suite indefinitely. Do not induce deadlocks or network drops on shared databases.
 
-## 15. Kiểm thử lỗi kết nối, pool và khả năng phục hồi
+## 15. Testing Connection Failures, Pools, and Resilience
 
-Những lỗi hạ tầng có thể bị bỏ sót nếu chỉ test business rules:
+Infrastructure bugs that can be missed if only business rules are tested:
 
-- Mượn Connection từ pool bị timeout khi mọi slot đang được sử dụng.
-- Driver phát SQLException khi mạng bị reset.
-- Connection đã đóng nhưng repository vẫn cố dùng lại.
-- Transaction bị hủy bởi statement timeout hoặc deadlock.
-- Connection bị giữ sau exception, khiến request tiếp theo không lấy được slot.
-- COMMIT được gửi nhưng phản hồi bị mất, dẫn tới **unknown commit outcome**.
-- Application retry quá nhiều lần, làm database đang chậm bị quá tải hơn.
+- Acquiring a Connection from the pool times out when all slots are in use.
+- Driver throws SQLException when the network resets.
+- A Connection is closed yet the repository still tries to reuse it.
+- A transaction is aborted by statement timeout or deadlock.
+- A Connection is leaked after an exception, preventing subsequent requests from getting a slot.
+- COMMIT is sent but the response is lost, leading to an **unknown commit outcome**.
+- The application retries too many times, further overloading a slow database.
 
-### 15.1. Unit test cho chính sách lỗi, integration test cho sự kiện lỗi thật
+### 15.1. Unit tests for error policies, integration tests for real failure events
 
-Dùng mock/stub để ép một dependency ném lỗi là hợp lý khi muốn kiểm tra **chính sách tầng service**, ví dụ:
+Using a mock/stub to force a dependency to throw an error is appropriate when testing **service-layer policies**, for example:
 
-- Có retry tối đa 3 attempts hay không?
-- Có backoff/jitter ngoài transaction hay không?
-- Có dừng retry khi deadline hết?
-- Có map lỗi cơ sở dữ liệu thành trạng thái HTTP phù hợp?
-- Có giữ operation ID ổn định giữa các lần thử?
+- Does it retry at most 3 attempts?
+- Is there backoff/jitter outside the transaction?
+- Does it stop retrying when the deadline expires?
+- Does it map database errors to appropriate HTTP statuses?
+- Does it keep the operation ID stable across attempts?
 
-Nhưng một mock ném SQLException không chứng minh driver/DBMS thực tế trả SQLSTATE nào, pool có reset session state đúng, hoặc một transaction đã commit trước lúc kết nối đứt.
+However, a mock throwing SQLException does not prove which SQLSTATE the real driver/DBMS returns, whether the pool resets session state properly, or whether a transaction committed before the connection dropped.
 
-**Dùng cả hai:** unit test để phủ nhiều nhánh chính sách nhanh; integration/fault-injection test để xác nhận điều kiện thực gây ra được và cleanup đúng.
+**Use both:** unit tests to cover many policy branches quickly; integration/fault-injection tests to verify that real conditions can be triggered and cleaned up properly.
 
-### 15.2. Những lỗi nào nên tạo bằng DB fixture?
+### 15.2. Which failures should be created with DB fixtures?
 
-| Rủi ro | Cách tạo trong test DB riêng | Kết quả cần chứng minh |
+| Risk | How to create in a dedicated test DB | Result to prove |
 |---|---|---|
-| Unique violation | INSERT cùng operation_id hai lần | Không nhân đôi nghiệp vụ |
-| Foreign key violation | INSERT child không có parent | DB từ chối, không có orphan |
-| Check violation | quantity âm hoặc amount âm | Constraint thực hoạt động |
-| Statement timeout | Truy vấn chờ có kiểm soát và timeout ngắn | Timeout được phân loại, Connection được dọn |
-| Lock wait | Giữ khóa ở Connection A, thao tác B chờ | Có giới hạn chờ, không treo test |
-| Deadlock | Hai transaction lấy khóa theo thứ tự đảo ngược | DB phát hiện, app rollback/retry đúng |
-| Serialization failure | Lịch đọc/ghi concurrent có kiểm soát | Retry toàn transaction khi an toàn |
-| Pool exhaustion | Giữ đủ Connection trong pool test nhỏ | Borrow timeout và recovery đúng |
-| Network disconnect | Proxy cắt network trong test được cô lập | Hệ thống xử lý connection lỗi; không retry COMMIT mù quáng |
-| Read replica lag | Dùng kiến trúc replica test phù hợp | Luồng read-your-writes không đọc stale ngoài contract |
+| Unique violation | INSERT the same operation_id twice | No duplicate business effect |
+| Foreign key violation | INSERT child without parent | DB rejects, no orphan |
+| Check violation | Negative quantity or amount | Real constraint works |
+| Statement timeout | Controlled waiting query with short timeout | Timeout classified, Connection cleaned up |
+| Lock wait | Hold lock on Connection A, B waits | Wait limit enforced, test does not hang |
+| Deadlock | Two transactions acquire locks in reverse order | DB detects, app rolls back/retries properly |
+| Serialization failure | Controlled concurrent read/write schedule | Entire transaction retried when safe |
+| Pool exhaustion | Hold enough Connections in a small test pool | Borrow timeout and proper recovery |
+| Network disconnect | Proxy cuts network in an isolated test | System handles broken connection; does not blindly retry COMMIT |
+| Read replica lag | Use appropriate test replica topology | Read-your-writes flows do not read stale outside contract |
 
-Không nên dùng random sleep hoặc tắt cả PostgreSQL khi chỉ muốn test CHECK constraint. Mỗi test nên có **failure mode cụ thể** và mức tác động nhỏ nhất có thể.
+Do not use random sleeps or shut down all of PostgreSQL just to test a CHECK constraint. Each test should target a **specific failure mode** with the smallest possible blast radius.
 
-### 15.3. Kiểm tra Connection leak
+### 15.3. Checking for Connection leaks
 
-Với pool test giới hạn, một ca có thể:
+With a bounded test pool, a test case can:
 
-1. Gọi repository nhiều lần, xen kẽ lỗi và thành công.
-2. Theo dõi số Connection active/pending.
-3. Bảo đảm Connection được trả sau khi transaction hoàn tất.
-4. Gọi một truy vấn mới sau các lần lỗi để xác nhận pool còn hoạt động.
-5. Giới hạn thời gian test và đóng pool ở teardown.
+1. Call the repository multiple times, alternating between failures and successes.
+2. Monitor active/pending Connection counts.
+3. Ensure Connections are returned after transactions finish.
+4. Run a new query after the failures to confirm the pool is still functional.
+5. Set a test timeout and close the pool in teardown.
 
-**Kiểm tra việc method trả về không có exception không đủ.** Connection leak thường chỉ lộ ra sau nhiều lần gọi hoặc khi số request đồng thời đủ lớn.
+**Checking that the method returns without an exception is not enough.** Connection leaks often surface only after multiple calls or sufficiently high concurrency.
 
-### 15.4. Lỗi COMMIT cần một giao thức đối soát
+### 15.4. COMMIT failures require a reconciliation protocol
 
-Nếu client gửi COMMIT rồi timeout, trạng thái DB có thể đã commit. Một test chỉ assert rằng Java ném exception không chứng minh nghiệp vụ đã rollback.
+If a client sends COMMIT and times out, the DB state may already be committed. A test that only asserts Java throws an exception does not prove the business operation rolled back.
 
-Thiết kế mong muốn có **operation_id được lưu trong cùng transaction** và ràng buộc duy nhất. Sau lỗi có kết quả chưa rõ, application đối soát trên nguồn dữ liệu có thẩm quyền rồi trả trạng thái phù hợp. Khi dùng replica bất đồng bộ, một lần không tìm thấy trên replica chưa chắc có nghĩa không có commit ở primary trước đó.
+A sound design stores **operation_id within the same transaction** with a unique constraint. After an unknown-outcome failure, the application reconciles against an authoritative data source and returns the appropriate status. When using an asynchronous replica, not finding the record on the replica does not guarantee the commit did not happen on the primary.
 
-Không giả định một proxy mạng có thể tạo xác suất 100% đúng thời điểm **server đã commit nhưng client chưa nhận phản hồi**. Nếu test không điều khiển chính xác thời điểm, ghi rõ nó chứng minh đường lỗi kết nối nào, không tự nhận đã chứng minh unknown commit outcome hoàn chỉnh.
+Do not assume a network proxy can achieve a 100% probability of hitting the exact moment where **the server committed but the client did not receive the response**. If a test cannot precisely control that timing, state clearly which connection-failure path it proves rather than claiming it fully proved unknown commit outcomes.
 
-## 16. Kiểm thử hiệu năng persistence khác benchmark nghiệp vụ
+## 16. Persistence Performance Testing vs. Business Benchmarks
 
-Một integration test chức năng không nên thất bại chỉ vì một truy vấn mất 12 ms thay vì 10 ms trên máy CI khác nhau. Ngược lại, những thay đổi tạo **N+1 queries**, bỏ chỉ mục hoặc giữ transaction hàng giây có thể gây lỗi production dù dữ liệu cuối cùng vẫn đúng.
+A functional integration test should not fail simply because a query takes 12 ms instead of 10 ms on different CI machines. Conversely, changes that introduce **N+1 queries**, drop indexes, or hold transactions for seconds can cause production failures even when the final data is correct.
 
-Cần tách:
+Separate into:
 
-- **Functional persistence integration tests:** khẳng định dữ liệu, SQL, constraint, transaction đúng.
-- **Performance/regression tests:** đo throughput, p95/p99, số query, lock wait, index plan và pool dưới tải đại diện.
-- **Resilience tests:** kiểm tra recovery, idempotency, timeout và hành vi khi DB chậm/mất kết nối.
+- **Functional persistence integration tests:** verify data, SQL, constraints, and transactions are correct.
+- **Performance/regression tests:** measure throughput, p95/p99, query counts, lock waits, index plans, and pools under representative load.
+- **Resilience tests:** verify recovery, idempotency, timeouts, and behavior when the DB is slow/disconnected.
 
-### 16.1. Bẫy N+1
+### 16.1. The N+1 trap
 
 ~~~text
-SELECT orders của 100 khách hàng: 1 truy vấn
-SELECT items của từng order: 100 truy vấn
-=> 101 lần round trip
+SELECT orders for 100 customers: 1 query
+SELECT items for each order: 100 queries
+=> 101 round trips
 ~~~
 
-Business unit test với fake thường không thấy 101 SELECT. Integration test có thể đếm SQL query bằng instrumentation, hoặc benchmark số round trip khi tăng số orders từ 1 lên 100, từ đó phát hiện N+1.
+Business unit tests with fakes typically miss the 101 SELECTs. Integration tests can count SQL queries via instrumentation, or benchmark round trips when increasing orders from 1 to 100, thereby catching N+1.
 
-Không biến số query thành assertion quá cứng nếu thay đổi hợp lệ về batching/fetch plan không ảnh hưởng SLO. Quan trọng là phát hiện **tăng trưởng bất thường và nút thắt thực**.
+Do not make query counts overly brittle assertions if valid batching/fetch-plan changes do not hurt SLOs. What matters is catching **abnormal growth and real bottlenecks**.
 
-### 16.2. EXPLAIN và dữ liệu đại diện
+### 16.2. EXPLAIN and representative data
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -895,114 +895,114 @@ ORDER BY id DESC
 LIMIT 20;
 ~~~
 
-**EXPLAIN ANALYZE thực thi câu SQL**; với SELECT test thường không thay đổi dữ liệu, nhưng với DML có thể thay đổi dữ liệu và phải dùng transaction kiểm soát. Kế hoạch thực thi phụ thuộc thống kê, kích thước bảng và môi trường. Một bảng test chỉ có 3 hàng không phản ánh hành vi query trên bảng production hàng triệu hàng.
+**EXPLAIN ANALYZE executes the SQL statement**; for SELECT tests it usually does not modify data, but for DML it modifies data and must run in a controlled transaction. Execution plans depend on statistics, table size, and environment. A test table with only 3 rows does not reflect query behavior on a production table with millions of rows.
 
-Thử với dữ liệu có phân bố và quy mô phù hợp, kiểm soát quyền và không chạy load test phá dữ liệu trên database chia sẻ.
+Test with data of realistic distribution and scale, control permissions, and never run destructive load tests on a shared database.
 
-### 16.3. Quan sát theo từng lớp
+### 16.3. Layer-by-layer observability
 
-| Metric | Phát hiện |
+| Metric | Detects |
 |---|---|
-| Query count mỗi request | N+1, query thừa |
-| JDBC query duration | SQL chậm, mapping hoặc network |
-| Pool connection acquire time | Cạn pool, connection leak |
-| Transaction duration | Giữ khóa/snapshot quá lâu |
-| Lock wait p95/p99 | Tranh chấp dữ liệu |
-| Rows read/returned | Query quá rộng, phân trang không phù hợp |
-| WAL/replication lag | Ảnh hưởng batch/transaction ghi lớn |
-| API latency p95/p99 | Tác động mà người dùng cảm nhận |
+| Query count per request | N+1, redundant queries |
+| JDBC query duration | Slow SQL, mapping, or network |
+| Pool connection acquire time | Pool exhaustion, connection leaks |
+| Transaction duration | Holding locks/snapshots too long |
+| Lock wait p95/p99 | Data contention |
+| Rows read/returned | Overly broad queries, improper pagination |
+| WAL/replication lag | Impact of large batch/write transactions |
+| API latency p95/p99 | User-perceived impact |
 
-Các tên metric là khái niệm quan sát, không phải tên mặc định của một framework. Mục tiêu là tách **sai logic**, **sai tích hợp** và **chậm vì workload**.
+Metric names are observability concepts, not default names from any specific framework. The goal is to separate **logic bugs**, **integration bugs**, and **workload-induced slowdowns**.
 
-## 17. Dữ liệu test, isolation và cleanup
+## 17. Test Data, Isolation, and Cleanup
 
-Một bài integration test xanh ở máy developer nhưng đỏ ngẫu nhiên trên CI thường do **chia sẻ trạng thái** hơn là do SQL sai.
+An integration test that passes locally on a developer's machine but fails randomly on CI is more often due to **shared state** than wrong SQL.
 
-### 17.1. Fixture phải xác định
+### 17.1. Fixtures must be deterministic
 
-Nên tạo dữ liệu test bằng mã hoặc migration/seed cố định, tránh phụ thuộc:
+Test data should be created via code or fixed migrations/seeds, avoiding reliance on:
 
-- Dữ liệu còn sót từ lần test trước.
-- Thời gian hiện tại làm thay đổi điều kiện.
-- ID identity luôn bằng 1 khi suite chạy song song.
-- Thứ tự SELECT không có ORDER BY.
-- Timezone mặc định của máy chạy CI.
-- Random data không ghi seed để tái tạo.
-- Các dịch vụ ngoài đang có dữ liệu không kiểm soát.
+- Leftover data from previous test runs.
+- Current wall-clock time altering conditions.
+- Identity IDs always equaling 1 when suites run in parallel.
+- SELECT ordering without an ORDER BY clause.
+- Default timezone of the CI runner.
+- Random data without logging seeds for reproduction.
+- External services containing uncontrolled data.
 
-Ví dụ một test phân trang phải chỉ rõ ORDER BY theo cột ổn định và tie-breaker. Không thể khẳng định vị trí hàng nếu query không có thứ tự.
+For example, a pagination test must specify ORDER BY on a stable column plus a tie-breaker. Row positions cannot be asserted if the query has no defined order.
 
-### 17.2. Bốn chiến lược isolation phổ biến
+### 17.2. Four common isolation strategies
 
-| Chiến lược | Ưu điểm | Điều cần lưu ý |
+| Strategy | Advantages | Considerations |
 |---|---|---|
-| Database/container riêng cho mỗi test class | Cách ly cao | Tốn thời gian và tài nguyên |
-| Schema riêng cho mỗi test | Dễ chạy song song hơn | Migration và search_path phải cấu hình đúng |
-| TRUNCATE/DELETE trong BeforeEach | Đơn giản khi suite chạy tuần tự | Cẩn thận foreign key, identity và test chạy song song |
-| Rollback transaction test | Cleanup nhanh cho một số integration test | Có thể che commit thật và không bao phủ dữ liệu ghi ở Connection ngoài test |
+| Separate database/container per test class | High isolation | Takes time and resources |
+| Separate schema per test | Easier to run in parallel | Migrations and search_path must be configured properly |
+| TRUNCATE/DELETE in BeforeEach | Simple when suite runs sequentially | Careful with foreign keys, identities, and parallel tests |
+| Rollback test transaction | Fast cleanup for some integration tests | Can mask real commits and does not cover writes on Connections outside the test |
 
-Không chọn rollback mặc định cho **mọi** bài test. Test cần chứng minh COMMIT/rollback phải kết thúc transaction ứng dụng thật và dùng Connection độc lập để xác minh.
+Do not choose auto-rollback by default for **every** test. Tests that need to prove COMMIT/rollback must end the real application transaction and verify using an independent Connection.
 
-### 17.3. Test chạy song song
+### 17.3. Parallel test execution
 
-Nếu hai test cùng TRUNCATE orders trong một database chung, test A có thể xóa fixture của B giữa lúc B đang query. Kết quả dễ biến thành flaky test.
+If two tests both TRUNCATE orders in a shared database, test A can wipe test B's fixture while B is querying. The result easily turns into flaky tests.
 
-Cách xử lý: test database/schema riêng, hoặc disable parallel execution cho nhóm test chia sẻ DB. Không tăng retry số lần chạy JUnit để che mất lỗi isolation.
+How to handle: separate test databases/schemas, or disable parallel execution for test groups sharing a DB. Do not increase JUnit retry counts to mask isolation bugs.
 
-### 17.4. Cleanup khi test lỗi
+### 17.4. Cleanup when tests fail
 
-Dùng lifecycle hook hoặc quản lý resource của framework để dọn Connection, DataSource, container, executor thread và network proxy **ngay cả khi assertion thất bại**.
+Use lifecycle hooks or framework resource management to clean up Connections, DataSources, containers, executor threads, and network proxies **even when assertions fail**.
 
-Nếu cố ý giữ transaction mở để test lock wait, teardown cần rollback/close mọi Connection và hủy Future còn chạy, không để backend bị chặn ảnh hưởng test kế tiếp.
+If a transaction is intentionally kept open to test lock waits, teardown must roll back/close all Connections and cancel running Futures so blocked backends do not affect subsequent tests.
 
-## 18. Kiểm thử repository contract và lựa chọn test doubles
+## 18. Repository Contract Testing and Choosing Test Doubles
 
-Khi có nhiều adapter (JDBC, JPA, in-memory, remote store), có thể định nghĩa một **repository contract test** chung: mỗi implementation phải thỏa các quy tắc cơ bản như create/read, duplicate handling hoặc isolation theo hợp đồng.
+When multiple adapters exist (JDBC, JPA, in-memory, remote store), a shared **repository contract test** can be defined: every implementation must satisfy basic rules like create/read, duplicate handling, or isolation according to the contract.
 
-Tuy vậy, contract chung chỉ nên chứa những đảm bảo thật sự **được cả hai implementation cam kết**. Không ép fake HashMap phải mô phỏng chính xác toàn bộ SQLSTATE, MVCC hay khả năng phục hồi sau crash. Những đặc tính đó cần integration tests chuyên biệt cho database adapter.
+However, the shared contract should only contain guarantees actually **promised by both implementations**. Do not force an in-memory HashMap fake to accurately simulate all SQLSTATEs, MVCC, or crash recovery. Those properties require dedicated integration tests for the database adapter.
 
-### 18.1. Ví dụ ma trận
+### 18.1. Example matrix
 
-| Hợp đồng | Fake | JdbcOrderRepository + PostgreSQL |
+| Contract | Fake | JdbcOrderRepository + PostgreSQL |
 |---|---|---|
-| Service chỉ gọi save khi dữ liệu hợp lệ | Có | Không cần lặp y hệt |
-| Trả về ID đã được repository cấp | Có thể | Có |
-| Lưu/read đúng amount | Có thể | Bắt buộc |
-| UNIQUE operation_id | Fake có thể mô phỏng | Bắt buộc DB thật |
-| Foreign key parent/child | Không mô phỏng đáng tin | Bắt buộc DB thật |
-| Rollback sau lỗi thứ hai | Không chứng minh DB | Bắt buộc DB thật |
-| SQL injection/mapping | Không | Bắt buộc DB thật |
-| Pool cleanup/network error | Không | Test adapter/pool/resilience riêng |
+| Service only calls save when data is valid | Yes | No need to repeat identically |
+| Returns ID assigned by repository | Possible | Yes |
+| Persists/reads exact amount | Possible | Mandatory |
+| UNIQUE operation_id | Fake can simulate | Mandatory real DB |
+| Parent/child foreign key | Cannot reliably simulate | Mandatory real DB |
+| Rollback after second failure | Does not prove DB | Mandatory real DB |
+| SQL injection/mapping | No | Mandatory real DB |
+| Pool cleanup/network errors | No | Separate adapter/pool/resilience tests |
 
-**Nguyên tắc:** test ở tầng thấp nhất đủ chứng minh rủi ro, và thêm integration tests ở nơi ranh giới hạ tầng có thể sai.
+**Principle:** test at the lowest layer sufficient to prove the risk, and add integration tests wherever infrastructure boundaries can fail.
 
-## 19. Từ yêu cầu đến test case: ma trận đề xuất
+## 19. From Requirements to Test Cases: Recommended Matrix
 
-Giả sử yêu cầu nghiệp vụ là **“đặt đơn hàng đúng giá trị và không tạo đơn thiếu dòng”**. Một ma trận đầy đủ hơn chỉ một bài test happy path:
+Suppose the business requirement is **“place an order with accurate value and never create an order missing its lines”**. A matrix more complete than a single happy-path test:
 
-| Yêu cầu/rủi ro | Test phù hợp | Vì sao |
+| Requirement/Risk | Appropriate Test | Why |
 |---|---|---|
-| Không có dòng hàng phải bị từ chối | Unit business | Không cần DB để kiểm tra validation |
-| Quantity <= 0 không được chấp nhận | Unit business + DB CHECK integration | Domain và DB là hai lớp bảo vệ |
-| Tính tổng tiền chính xác | Unit business + mapping test | Công thức và chuyển kiểu NUMERIC |
-| Chỉ một lần gọi repository từ service | Unit interaction | Kiểm tra quyết định của service |
-| SQL tạo order và items đúng | Persistence integration | Cần PostgreSQL |
-| Child lỗi phải rollback parent | Persistence integration | Cần transaction thật |
-| Operation ID trùng không tạo hai nghiệp vụ | Integration + idempotency flow | Cần UNIQUE và xử lý request lặp |
-| App cũ không lỗi khi migration expand | Upgrade/compatibility integration | Cần schema và hai code version |
-| Hai request cạnh tranh không phá invariant | Concurrency integration | Cần nhiều Connection/isolation |
-| Pool không leak sau lỗi | Pool integration/resilience | Cần driver/pool thật |
-| Query nhanh ở dữ liệu lớn | Performance regression | Cần workload/plan/metric đại diện |
+| Orders without lines must be rejected | Business unit test | No DB needed to test validation |
+| Quantity <= 0 must not be accepted | Business unit + DB CHECK integration | Domain and DB are two layers of defense |
+| Accurate total price calculation | Business unit + mapping test | Formula and NUMERIC type conversion |
+| Only one repository call from service | Interaction unit test | Verifies service decision |
+| SQL creates order and items properly | Persistence integration | Requires PostgreSQL |
+| Child failure must roll back parent | Persistence integration | Requires real transaction |
+| Duplicate operation ID does not create two operations | Integration + idempotency flow | Requires UNIQUE and replay handling |
+| Old app does not break during expand migration | Upgrade/compatibility integration | Requires schema and two code versions |
+| Two competing requests do not break invariants | Concurrency integration | Requires multiple Connections/isolation |
+| Pool does not leak after errors | Pool integration/resilience | Requires real driver/pool |
+| Fast queries at large data scale | Performance regression | Requires representative workload/plan/metrics |
 
-Một kịch bản business có thể được xác minh **ở nhiều tầng** khi có rủi ro khác nhau. Ví dụ quantity dương cần validation để phản hồi dễ hiểu và CHECK tại DB để không có đường ghi nào bỏ qua bất biến.
+A business scenario can be verified **at multiple layers** when different risks exist. For instance, positive quantity needs validation for clear feedback and a DB CHECK so no write path bypasses the invariant.
 
-## 20. CI/CD: test nào chạy ở giai đoạn nào?
+## 20. CI/CD: Which Tests Run at Which Stage?
 
 ~~~text
 Developer / Pull Request
        |
-       +-- Unit tests domain/service
-       |      nhanh, chạy thường xuyên
+       +-- Domain/service unit tests
+       |      fast, run frequently
        |
        +-- Repository integration tests
        |      PostgreSQL/Testcontainers + migrations
@@ -1013,134 +1013,134 @@ Developer / Pull Request
        v
 Merge / Staging
        |
-       +-- Upgrade test từ schema production đại diện
-       +-- API + PostgreSQL end-to-end smoke test
+       +-- Upgrade tests from representative production schema
+       +-- API + PostgreSQL end-to-end smoke tests
        +-- Concurrency/transaction recovery tests
        |
        v
 Release qualification
        |
-       +-- Performance/lock/pool tests trên dữ liệu giả đại diện
-       +-- Fault injection có kiểm soát
-       +-- Backup/restore và migration recovery drills khi cần
+       +-- Performance/lock/pool tests on representative synthetic data
+       +-- Controlled fault injection
+       +-- Backup/restore and migration recovery drills when needed
 ~~~
 
-Tần suất cụ thể phụ thuộc thời gian CI và mức rủi ro; không phải mọi pull request đều cần tạo cluster HA và inject network partition.
+Exact cadence depends on CI budget and risk level; not every pull request needs to spin up an HA cluster and inject network partitions.
 
-### 20.1. Tối ưu tốc độ mà không giảm bằng chứng
+### 20.1. Optimizing speed without losing evidence
 
-- Business unit tests không khởi động Spring context/DB nếu không cần.
-- Reuse container **trong phạm vi suite đã kiểm soát** khi không làm test phụ thuộc nhau.
-- Chạy database integration tests thành nhóm có thể theo dõi riêng.
-- Giảm dữ liệu fixture xuống mức đủ bộc lộ rủi ro, nhưng performance tests cần dữ liệu đại diện.
-- Cache dependency/image phù hợp; pin phiên bản DB/driver khi cần tính lặp lại.
-- Dùng test tags như unit, integration, slow, resilience để điều phối pipeline.
-- Khi test thất bại, lưu **SQLSTATE, query context an toàn, migration version và container logs**, không làm lộ password/PII.
+- Business unit tests do not start Spring context/DB if unnecessary.
+- Reuse containers **within a controlled suite scope** when it does not make tests interdependent.
+- Run database integration tests in a separately tracked group.
+- Keep fixture data minimal enough to expose the risk, while performance tests use representative data.
+- Cache dependencies/images appropriately; pin DB/driver versions when repeatability matters.
+- Use test tags such as unit, integration, slow, and resilience to orchestrate the pipeline.
+- When tests fail, capture **SQLSTATE, safe query context, migration version, and container logs**, without leaking passwords/PII.
 
-### 20.2. Tiêu chí hoàn thành thay vì chỉ số lượng test
+### 20.2. Completion criteria instead of test count alone
 
-Số lượng JUnit methods cao không đồng nghĩa test tốt. Nên đánh giá:
+A high number of JUnit methods does not equate to good tests. Evaluate:
 
-1. Test có xác minh **bất biến quan trọng** hay chỉ verify method calls?
-2. Ranh giới DB có chạy trên engine và schema production tương đương không?
-3. Có kiểm tra **failure path** cùng với happy path không?
-4. Có assert trạng thái **sau COMMIT/ROLLBACK** không?
-5. Có thể tái tạo lỗi với fixture/seed/migration version không?
-6. Test có chạy được độc lập, song song theo thiết kế và không dùng production data không?
-7. Kết quả test có tạo ra bằng chứng phù hợp rủi ro cần phòng tránh không?
+1. Do tests verify **critical invariants** or merely verify method calls?
+2. Does the DB boundary run on an engine and schema equivalent to production?
+3. Are **failure paths** tested alongside happy paths?
+4. Are states asserted **after COMMIT/ROLLBACK**?
+5. Can failures be reproduced with the fixture/seed/migration version?
+6. Can tests run independently, in parallel as designed, and without production data?
+7. Do test results produce evidence matching the risks being mitigated?
 
-## 21. Những hiểu nhầm thường gặp
+## 21. Common Misconceptions
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Right approach |
 |---|---|---|
-| “Test dùng mock repository đủ chứng minh SQL đúng.” | Mock không chạy JDBC/SQL | Integration test adapter với DB thật |
-| “Mọi business test đều là unit test.” | Nghiệp vụ còn có test xuyên nhiều tầng | Tách intent khỏi scope |
-| “Integration test không kiểm tra nghiệp vụ.” | Có thể chạy full business workflow | Xác định mục tiêu và phạm vi |
-| “H2 xanh nghĩa là PostgreSQL chắc chạy.” | SQL dialect/isolation khác nhau | Test PostgreSQL thật cho rủi ro PG |
-| “assertThrows chứng minh rollback.” | Có thể đã commit một phần trước lỗi | Query lại state qua Connection độc lập |
-| “@Transactional test tự rollback chứng minh commit.” | Test có thể chưa bao giờ COMMIT thật | Dùng test không bị outer rollback che |
-| “Một Connection đủ kiểm tra concurrency.” | Không có hai transaction độc lập | Dùng nhiều Connection và điều phối |
-| “Sleep 100 ms làm test race condition ổn định.” | Scheduler/DB timing không xác định | Latch/barrier/timeout quan sát |
-| “COUNT(*) = 0 luôn chứng minh rollback.” | Có thể query sai tenant/schema hoặc fixture sai | Dùng operation ID duy nhất, đúng DB và assert đầy đủ |
-| “Migrations production không cần chạy trong test.” | Schema test có thể khác production | Chạy migration thật trong integration |
-| “Test dùng chung DB vẫn an toàn khi parallel.” | TRUNCATE/fixture có thể đè nhau | Isolation schema/container hoặc chạy tuần tự |
-| “Commit SQLException nghĩa là chưa lưu.” | Response có thể mất sau commit | Idempotency và đối soát |
-| “Performance test nên assert SQL < 10 ms trên mọi CI.” | Nhiễu tài nguyên, máy chạy khác nhau | Đo regression theo workload/metric phù hợp |
-| “Fake phải mô phỏng cả deadlock và MVCC.” | Dễ tạo mô hình sai engine thật | Unit test chính sách, integration test DB |
-| “Test xanh thì production không cần quan sát.” | Tải, dữ liệu và hạ tầng có thể khác | Metrics, tracing, backup/restore và vận hành |
+| “Mock repository tests are enough to prove SQL is right.” | Mocks do not run JDBC/SQL | Adapter integration tests with a real DB |
+| “All business tests are unit tests.” | Business rules also have multi-layer tests | Separate intent from scope |
+| “Integration tests don't check business logic.” | They can run full business workflows | Define objective and scope |
+| “Green on H2 means PostgreSQL will definitely work.” | SQL dialects/isolation differ | Test on real PostgreSQL for PG risks |
+| “assertThrows proves rollback.” | Partial commit could have occurred before the error | Query state back via an independent Connection |
+| “Auto-rolling-back @Transactional test proves commit.” | The test may never have truly COMMITted | Use tests not masked by outer rollback |
+| “One Connection is enough for concurrency tests.” | No two independent transactions | Use multiple Connections and coordination |
+| “Sleep 100 ms makes race condition tests stable.” | Scheduler/DB timing is non-deterministic | Latches/barriers/timeouts and observation |
+| “COUNT(*) = 0 always proves rollback.” | Could have queried the wrong tenant/schema or bad fixture | Use unique operation IDs, right DB, and full assertions |
+| “Production migrations don't need to run in tests.” | Test schema may diverge from production | Run real migrations in integration tests |
+| “Tests sharing a DB are safe in parallel.” | TRUNCATE/fixtures can overwrite each other | Schema/container isolation or sequential runs |
+| “Commit SQLException means nothing was saved.” | Response may be lost after commit | Idempotency and reconciliation |
+| “Performance tests should assert SQL < 10 ms on all CI.” | Resource noise across runners | Measure regression by appropriate workload/metrics |
+| “Fakes must simulate deadlocks and MVCC too.” | Easy to build a model differing from real engine | Unit test policies, integration test DB |
+| “Green tests mean production needs no observability.” | Load, data, and infra can differ | Metrics, tracing, backup/restore, and operations |
 
-## 22. Bài tập tình huống
+## 22. Case Study Exercises
 
-### Bài 1 — Mock đã đủ chưa?
+### Exercise 1 — Is a mock enough?
 
-Một JUnit test mock OrderRepository trả ID 101 và service trả ID 101. Có chứng minh được bảng orders có dữ liệu không?
+A JUnit test mocks OrderRepository to return ID 101 and the service returns ID 101. Does this prove the orders table has data?
 
-**Gợi ý:** không. Test chỉ chứng minh lời gọi và giá trị trả theo mock. Cần integration test chạy SQL thật rồi SELECT.
+**Hint:** no. The test only proves the call and return value per the mock. You need an integration test running real SQL followed by SELECT.
 
-### Bài 2 — Validation và CHECK
+### Exercise 2 — Validation and CHECK
 
-Service từ chối quantity = 0. Có cần DB CHECK(quantity > 0) và test constraint không?
+The service rejects quantity = 0. Are a DB CHECK(quantity > 0) and constraint tests needed?
 
-**Gợi ý:** có thể cần vì có đường ghi ngoài service. Unit test bảo vệ quyết định nghiệp vụ; integration test chứng minh ràng buộc DB.
+**Hint:** likely yes because write paths outside the service may exist. Unit tests protect business decisions; integration tests prove DB constraints.
 
-### Bài 3 — Lỗi child INSERT
+### Exercise 3 — Child INSERT failure
 
-Order INSERT thành công, item thứ nhất thành công, item thứ hai trùng SKU và lỗi. Chỉ assertThrows có đủ chưa?
+Order INSERT succeeds, the first item succeeds, the second item has a duplicate SKU and fails. Is assertThrows alone enough?
 
-**Gợi ý:** chưa. Query bằng Connection mới để xác nhận parent/child đều rollback.
+**Hint:** not yet. Query with a new Connection to confirm both parent/child rolled back.
 
-### Bài 4 — @Transactional trên test
+### Exercise 4 — @Transactional on tests
 
-Một integration test Spring có @Transactional, gọi service.create rồi query thấy row và kết thúc bằng rollback tự động. Nó đã chứng minh COMMIT production đúng chưa?
+A Spring integration test has @Transactional, calls service.create, queries and sees the row, and finishes with an automatic rollback. Has it proved production COMMIT works?
 
-**Gợi ý:** chưa chắc. Cần test kết thúc transaction thật và đọc qua Connection độc lập.
+**Hint:** not necessarily. Need a test that truly ends the transaction and reads via an independent Connection.
 
-### Bài 5 — H2 và PostgreSQL
+### Exercise 5 — H2 and PostgreSQL
 
-Repository dùng ON CONFLICT và JSONB PostgreSQL nhưng unit suite dùng H2. Vì sao vẫn cần PostgreSQL integration test?
+The repository uses PostgreSQL ON CONFLICT and JSONB, but the unit suite uses H2. Why are PostgreSQL integration tests still needed?
 
-**Gợi ý:** syntax, type và isolation có thể khác; H2 không đảm bảo tương thích PG.
+**Hint:** syntax, types, and isolation may differ; H2 does not guarantee PG compatibility.
 
-### Bài 6 — Schema evolution
+### Exercise 6 — Schema evolution
 
-Ứng dụng đã thêm cột NOT NULL. Test chỉ khởi tạo database trống rồi INSERT dữ liệu mới thành công. Rủi ro gì chưa được kiểm tra?
+The application added a NOT NULL column. Tests only spin up an empty database and INSERT new data successfully. What risk remains untested?
 
-**Gợi ý:** hàng cũ có NULL, migration upgrade có thể thất bại. Cần test từ schema/data phiên bản cũ.
+**Hint:** legacy rows containing NULL; upgrade migrations could fail. Need tests starting from old schema/data versions.
 
-### Bài 7 — Concurrent update
+### Exercise 7 — Concurrent update
 
-Một test dùng HashMap và hai method gọi tuần tự, khẳng định không có lost update. Vì sao chưa đủ?
+A test uses a HashMap with two sequential method calls and claims there are no lost updates. Why is this insufficient?
 
-**Gợi ý:** không có transaction/snapshot/lock thật. Cần hai Connection đồng thời và assert invariant.
+**Hint:** no real transactions/snapshots/locks. Need two concurrent Connections and invariant assertions.
 
-### Bài 8 — Retry serialization
+### Exercise 8 — Retry serialization
 
-Unit test mock SQLException SQLSTATE 40001 để xác minh service retry 3 lần. Nó chứng minh câu SQL thật có thể retry an toàn chưa?
+A unit test mocks SQLException SQLSTATE 40001 to verify the service retries 3 times. Does it prove the real SQL can safely retry?
 
-**Gợi ý:** chưa. Chỉ chứng minh chính sách; cần integration kiểm tra rollback, transaction mới và dữ liệu cuối.
+**Hint:** no. It only proves the policy; integration tests are needed to check rollback, new transactions, and final data.
 
-### Bài 9 — Test data bị chia sẻ
+### Exercise 9 — Shared test data
 
-Hai integration tests chạy song song, một test TRUNCATE orders trong BeforeEach, test kia đang SELECT orders. Test đỏ không ổn định. Sửa bằng cách nào?
+Two integration tests run in parallel; one TRUNCATEs orders in BeforeEach while the other is SELECTing orders. Tests fail intermittently. How to fix?
 
-**Gợi ý:** mỗi test có schema/database riêng hoặc chạy tuần tự nhóm dùng chung trạng thái; không che lỗi bằng retry JUnit.
+**Hint:** give each test its own schema/database or run state-sharing groups sequentially; do not mask with JUnit retries.
 
-### Bài 10 — Commit timeout
+### Exercise 10 — Commit timeout
 
-Client gửi COMMIT và mất phản hồi. Test assert rằng service ném PersistenceException. Còn điều gì phải xác minh?
+The client sends COMMIT and loses the response. The test asserts that the service throws PersistenceException. What else must be verified?
 
-**Gợi ý:** trạng thái nghiệp vụ có thể đã commit. Cần operation_id/idempotency, đối soát DB và không tạo ghi trùng.
+**Hint:** the business operation may have committed. Need operation_id/idempotency, DB reconciliation, and no duplicate writes.
 
-## 23. Ghi nhớ và áp dụng
+## 23. Summary and Application
 
-**Kiểm thử nghiệp vụ** hỏi *“ứng dụng có ra quyết định đúng theo quy tắc domain không?”*. **Kiểm thử tích hợp lưu trữ** hỏi *“các quyết định và thao tác đó có được hiện thực đúng khi đi qua JDBC, SQL, transaction, schema và DBMS thực tế không?”*. Đây là hai trục có thể giao nhau, không phải hai nhãn loại trừ nhau.
+**Business testing** asks *“does the application make the right decisions according to domain rules?”*. **Persistence integration testing** asks *“are those decisions and operations faithfully carried out across real JDBC, SQL, transactions, schemas, and DBMS?”*. These are two intersecting axes, not mutually exclusive labels.
 
-Hãy dùng **unit tests với fake/mock** để kiểm tra validation, tính toán và chính sách nhanh, rõ lỗi. Dùng **PostgreSQL integration tests** để chứng minh SQL, mapping, ràng buộc, rollback, migration và kiểm soát đồng thời; khi có failure path, hãy kiểm tra **dữ liệu thực sau lỗi**, không chỉ exception. Dùng môi trường cô lập, migrations thật, fixture có thể lặp lại và Connection độc lập khi cần kiểm tra commit.
+Use **unit tests with fakes/mocks** to test validation, calculations, and policies quickly with clear failure diagnostics. Use **PostgreSQL integration tests** to prove SQL, mapping, constraints, rollback, migrations, and concurrency control; on failure paths, inspect **real post-failure data**, not just exceptions. Use isolated environments, real migrations, repeatable fixtures, and independent Connections when verifying commits.
 
-**Không một loại test đơn lẻ đủ bảo vệ toàn bộ persistence**. Chiến lược tốt là đặt đúng bài test vào đúng rủi ro, bổ sung performance/resilience tests khi cần, và bảo đảm mọi kết luận từ test đều phù hợp với các thành phần thực sự đã chạy.
+**No single test type alone is enough to protect all of persistence.** A sound strategy matches the right test to the right risk, adds performance/resilience tests where needed, and ensures every conclusion drawn from tests aligns with the components that actually ran.
 
-### 14.3. SQLSTATE có ý nghĩa hơn message
+### 14.3. SQLSTATE matters more than the message
 
-PostgreSQL có thể báo **40001** cho serialization failure và **40P01** cho deadlock. Test nên kiểm tra loại lỗi/state theo hợp đồng, không assert chính xác văn bản exception (có thể thay đổi theo driver, phiên bản và locale).
+PostgreSQL can report **40001** for serialization failure and **40P01** for deadlock. Tests should check error types/states per contract rather than asserting exact exception text (which can vary by driver, version, and locale).
 
-Retry phải chạy **toàn transaction trên Connection mới** nếu transaction cũ đã bị rollback; không retry riêng một UPDATE cuối rồi dùng dữ liệu đã đọc ở snapshot cũ.
+Retries must execute the **entire transaction on a new Connection** if the previous transaction was rolled back; do not retry only a final UPDATE using data read from a stale snapshot.

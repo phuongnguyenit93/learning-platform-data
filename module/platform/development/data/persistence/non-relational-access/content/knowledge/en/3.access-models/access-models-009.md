@@ -1,104 +1,104 @@
-# Tách quyết định mô hình dữ liệu khỏi chi tiết lời gọi driver
+# Separating Data Model Decisions from Driver Call Details
 
-## 1. Vì sao cần tách hai loại quyết định?
+## 1. Why Separate These Two Types of Decisions?
 
-Khi lập trình ứng dụng Java với MongoDB, Redis, Cassandra hoặc Neo4j, nhà phát triển thường bắt đầu bằng câu hỏi: “Dùng API nào để lưu và đọc dữ liệu?”. Câu hỏi quan trọng hơn xuất hiện trước đó: **“Nghiệp vụ cần truy cập dữ liệu theo cách nào, với các bảo đảm nào?”**
+When building Java applications with MongoDB, Redis, Cassandra, or Neo4j, developers often start by asking: "Which API should I call to save and read data?" The more critical question comes first: **"How does the business need to access data, and with what guarantees?"**
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, chúng ta học cách Java truy cập bốn họ NoSQL: document, key-value, wide-column và graph; lựa chọn driver; thiết kế đọc/ghi; phân tích chỉ mục, nhất quán, giao dịch, khả năng mở rộng và xử lý lỗi. Chủ đề **Mô hình truy cập** ở đây tập trung vào một ranh giới kiến trúc: **quyết định mô hình dữ liệu phải được dẫn dắt bởi truy vấn và bất biến nghiệp vụ; lời gọi driver là phương tiện thực thi quyết định ấy**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, we learn how Java accesses four NoSQL families—document, key-value, wide-column, and graph—choosing drivers, designing reads/writes, and analyzing indexes, consistency, transactions, scalability, and error handling. The **Access Models** topic here focuses on one architectural boundary: **data model decisions must be driven by queries and business invariants; driver calls are merely the execution mechanism for those decisions**.
 
-Ví dụ, một hệ thống bán hàng có yêu cầu:
+For example, a sales system needs to:
 
-- Tra cứu đơn hàng theo mã đơn.
-- Liệt kê 20 đơn gần nhất của một khách hàng.
-- Không cho hai yêu cầu thanh toán đồng thời ghi đè trạng thái của nhau.
-- Tìm những sản phẩm có liên hệ qua hành vi mua cùng nhau.
-- Cache kết quả tra cứu phổ biến, nhưng vẫn xác định rõ nguồn dữ liệu chính.
+- Look up an order by order ID.
+- List a customer's 20 most recent orders.
+- Prevent two concurrent payment requests from overwriting each other's status.
+- Find products related through co-purchasing behavior.
+- Cache popular lookups while keeping an explicit authoritative source.
 
-Từ các yêu cầu này, nhóm có thể chọn MongoDB để lưu đơn, Redis để cache, Cassandra cho luồng hoạt động lớn theo khách hàng và Neo4j cho truy vấn quan hệ. Không nên quyết định mô hình chỉ vì biết cách gọi <code>insertOne</code>, <code>GET</code>, <code>session.execute</code> hoặc <code>tx.run</code>.
+From these requirements, a team might pick MongoDB for orders, Redis for caching, Cassandra for high-volume customer activity streams, and Neo4j for relationship queries. Never choose a data model just because you know how to call <code>insertOne</code>, <code>GET</code>, <code>session.execute</code>, or <code>tx.run</code>.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt hợp đồng truy cập dữ liệu, mô hình lưu trữ và API driver.
-2. Chọn mô hình document/key-value/wide-column/graph từ access pattern, tính nhất quán và quy mô.
-3. Thiết kế **port** (giao diện năng lực truy cập) và **adapter** (mã hiện thực bằng datastore/driver) trong ứng dụng Java.
-4. Giữ driver type, câu lệnh truy vấn, schema vật lý và kết nối ở ranh giới phù hợp.
-5. Xác định phần nào phải lộ ra hợp đồng: kết quả có điều kiện, độ mới dữ liệu, giới hạn giao dịch, phân trang và lỗi.
-6. Kiểm thử hợp đồng nghiệp vụ độc lập với driver, rồi kiểm thử adapter với cơ sở dữ liệu thật.
+1. Distinguish data access contracts, storage models, and driver APIs.
+2. Select document/key-value/wide-column/graph models from access patterns, consistency needs, and scale.
+3. Design **ports** (access capability interfaces) and **adapters** (datastore/driver implementations) in Java applications.
+4. Keep driver types, query statements, physical schemas, and connections at the proper boundary.
+5. Identify what must surface in the contract: conditional outcomes, data freshness, transaction limits, pagination, and errors.
+6. Test business contracts independently of drivers, then test adapters against real databases.
 
-## 2. Phân biệt ba tầng quyết định
+## 2. Distinguishing Three Decision Layers
 
-| Tầng quyết định | Câu hỏi chính | Hiện vật nên tạo | Ví dụ |
+| Decision Layer | Primary Question | Artifacts to Produce | Example |
 |---|---|---|---|
-| **Nghiệp vụ và access pattern** | Ai cần đọc/ghi gì? Bất biến nào phải luôn đúng? | Use case, điều kiện đầu vào/đầu ra, tiêu chí nhất quán | “Chuyển đơn CREATED sang PAID nếu version vẫn bằng 7” |
-| **Mô hình dữ liệu và khả năng datastore** | Dữ liệu tổ chức theo document, key, partition hay graph? Cần index và giao dịch ở phạm vi nào? | Thiết kế khóa/schema/index, chiến lược nhất quán, tài liệu lựa chọn | Document đơn với unique index; cập nhật nguyên tử một document |
-| **Adapter và Java driver** | API nào thực thi đúng yêu cầu? Quản lý session, timeout, mapping và lỗi thế nào? | Adapter, mapper, cấu hình client, integration test | <code>MongoCollection.updateOne(...)</code> với filter phiên bản |
+| **Business rules and access patterns** | Who reads/writes what? Which invariants must always hold? | Use cases, input/output conditions, consistency criteria | "Transition order CREATED to PAID only if version equals 7" |
+| **Data model and datastore capabilities** | Organize as document, key, partition, or graph? What index and transaction scope? | Key/schema/index designs, consistency strategy, choice docs | Order document with unique index; atomic single-document update |
+| **Adapter and Java driver** | Which API executes the requirement? How are sessions, timeouts, mapping, and errors handled? | Adapters, mappers, client config, integration tests | <code>MongoCollection.updateOne(...)</code> with version filter |
 
-Sơ đồ luồng phụ thuộc:
+Dependency flow diagram:
 
 ~~~mermaid
 flowchart TD
-    U[Use case Java: thanh toán đơn] --> P[Port: OrderAccess]
+    U[Java use case: pay order] --> P[Port: OrderAccess]
     U --> C[Port: OrderViewCache]
-    A[MongoOrderAdapter] -. thực thi .-> P
-    R[RedisOrderCacheAdapter] -. thực thi .-> C
+    A[MongoOrderAdapter] -. implements .-> P
+    R[RedisOrderCacheAdapter] -. implements .-> C
     A --> M[MongoDB Java Driver]
     R --> L[Lettuce Redis Client]
     M --> DB[(MongoDB)]
     L --> RD[(Redis)]
 ~~~
 
-Dấu mũi tên phụ thuộc mã nguồn hướng từ use case tới port và từ adapter tới port. Use case biết **khả năng** mà nó cần; adapter biết cách nói chuyện với driver.
+Source-code dependencies point from use cases to ports and from adapters to ports. Use cases know **what capability** they need; adapters know how to talk to drivers.
 
-Việc này **không** có nghĩa mô hình dữ liệu hoàn toàn độc lập với cơ sở dữ liệu. Partition của Cassandra, chỉ mục MongoDB hay traversal Neo4j là các quyết định kiến trúc có ảnh hưởng ngược tới hợp đồng truy cập. Điểm cần bảo vệ là: thay đổi câu lệnh driver hoặc thay thế thư viện client không tự động làm thay đổi quy tắc nghiệp vụ; những khác biệt thật về ngữ nghĩa phải được công khai và đánh giá.
+This does **not** mean data models are completely database-agnostic. Cassandra partitions, MongoDB indexes, or Neo4j traversals are architectural choices that shape access contracts. What must be protected is that swapping driver calls or client libraries does not silently alter business rules; real semantic differences must be made explicit and evaluated.
 
-### Ví dụ phân biệt đúng phạm vi
+### Examples Separating Scope Properly
 
-| Phát biểu | Thuộc về |
+| Statement | Belongs To |
 |---|---|
-| “Một yêu cầu tạo đơn lặp lại không tạo hai đơn” | Bất biến nghiệp vụ |
-| “Dùng unique index trên requestId để hỗ trợ ràng buộc này” | Lựa chọn mô hình/schema MongoDB |
-| “Bắt lỗi duplicate key và tra lại requestId” | Adapter MongoDB |
-| “Cache có thể trễ tối đa 30 giây so với dữ liệu chính” | Hợp đồng về độ mới và thiết kế cache |
-| “Ghi khóa Redis bằng <code>SET key value EX 30</code>” | Adapter Redis |
-| “Danh sách sự kiện đọc theo accountId và tháng, mới nhất trước” | Access pattern |
-| “Partition key gồm accountId và monthBucket” | Thiết kế Cassandra |
-| “Bind các tham số trong prepared statement” | Adapter Cassandra |
+| "A retried order-creation request must not create two orders" | Business invariant |
+| "Use a unique index on requestId to back this constraint" | MongoDB model/schema choice |
+| "Catch duplicate-key errors and look up requestId" | MongoDB adapter |
+| "Cache may lag authoritative data by up to 30 seconds" | Freshness contract and cache design |
+| "Write Redis key using <code>SET key value EX 30</code>" | Redis adapter |
+| "Activity list read by accountId and month, newest first" | Access pattern |
+| "Partition key combines accountId and monthBucket" | Cassandra design |
+| "Bind parameters in a prepared statement" | Cassandra adapter |
 
-## 3. Bắt đầu từ bảng access pattern, không từ hàm CRUD
+## 3. Start from an Access Pattern Table, Not CRUD Methods
 
-Trước khi chọn driver, liệt kê những câu hỏi hệ thống phải trả lời. Với ứng dụng đơn hàng:
+Before picking drivers, list the questions the system must answer. For an order app:
 
-| Truy cập | Khóa tìm kiếm | Sắp xếp / kết quả | Quy mô và tính đúng đắn cần hỏi |
+| Access | Lookup Key | Order / Output | Scale and Correctness Questions |
 |---|---|---|---|
-| <code>getOrder</code> | <code>orderId</code> | Một đơn hoặc không tìm thấy | Đọc ngay sau cập nhật có bắt buộc thấy mới? |
-| <code>getOrdersOfCustomer</code> | <code>customerId</code> | Mới nhất trước; phân trang | Một khách có bao nhiêu đơn? Có cần phân trang qua dữ liệu đang biến đổi? |
-| <code>createOrder</code> | <code>requestId</code> | Trả ID đã tạo | Retry sau timeout có được tạo trùng? |
-| <code>markPaid</code> | <code>orderId</code>, <code>version</code> | Thành công hoặc không áp dụng | Hai writer cùng cập nhật phải xử lý thế nào? |
-| <code>getRecentActivity</code> | <code>customerId</code>, khoảng thời gian | N sự kiện gần nhất | Tốc độ ghi, thời gian lưu và độ rộng partition? |
-| <code>recommendRelatedProducts</code> | <code>productId</code> hoặc quan hệ khách–sản phẩm | Danh sách đỉnh có quan hệ | Độ sâu traversal và số nhánh có giới hạn? |
+| <code>getOrder</code> | <code>orderId</code> | Single order or not found | Must reads right after an update see fresh state? |
+| <code>getOrdersOfCustomer</code> | <code>customerId</code> | Newest first; paginated | How many orders per customer? Must pagination survive concurrent writes? |
+| <code>createOrder</code> | <code>requestId</code> | Return created ID | Can timeout retries create duplicates? |
+| <code>markPaid</code> | <code>orderId</code>, <code>version</code> | Succeeded or not applied | How should two concurrent writers be handled? |
+| <code>getRecentActivity</code> | <code>customerId</code>, time range | Latest N events | Write rate, retention, and partition width? |
+| <code>recommendRelatedProducts</code> | <code>productId</code> or customer–product edges | List of related vertices | Are traversal depth and branching bounded? |
 
-Bên cạnh từng truy cập, ghi rõ tần suất, dữ liệu tăng trưởng, độ trễ mục tiêu, thời gian giữ dữ liệu, khối lượng trả về và mức nhất quán chấp nhận được. Đối với thao tác ghi, xác định bất biến, điều kiện tranh chấp và hành vi retry. Đây là tài liệu định hướng cả **lựa chọn datastore** lẫn **thiết kế port**.
+Beside each access path, note frequency, data growth, target latency, retention, payload size, and acceptable consistency. For writes, specify invariants, race conditions, and retry semantics. This document guides both **datastore choice** and **port design**.
 
-### Một quy trình ra quyết định có thể kiểm chứng
+### A Verifiable Decision Workflow
 
-1. **Viết câu truy vấn bằng ngôn ngữ nghiệp vụ.** Ví dụ: “Lấy 20 hoạt động mới nhất của khách A trong tháng 11”.
-2. **Nêu giới hạn dữ liệu.** Số hoạt động/khách/ngày, TTL, độ trễ cần đạt và số request đồng thời.
-3. **Phân tích bảo đảm.** Có yêu cầu read-your-writes, ghi có điều kiện, xóa dữ liệu, giao dịch nhiều đối tượng hay không?
-4. **Chọn mô hình lưu trữ.** Document khi đọc một aggregate; key-value cho lookup theo khóa; wide-column theo partition/query; graph cho đường đi/quan hệ.
-5. **Thiết kế khóa và index theo truy vấn.** Xác minh đường truy cập và chi phí khi dữ liệu tăng.
-6. **Định nghĩa port theo nghiệp vụ.** Thể hiện rõ kết quả, lỗi và tính chất của đọc/ghi.
-7. **Hiện thực adapter bằng driver.** Chọn API, cấu hình client, mapping, retry và quan sát.
-8. **Kiểm thử ngữ nghĩa trên datastore thật.** Bảo đảm code hiện thực đúng hợp đồng đã cam kết.
+1. **Write queries in business terms.** E.g., "Fetch customer A's 20 latest activities in November."
+2. **State data bounds.** Activities/customer/day, TTL, target latency, concurrent requests.
+3. **Analyze guarantees.** Are read-your-writes, conditional writes, deletes, or multi-object transactions needed?
+4. **Pick a storage model.** Document for reading an aggregate; key-value for key lookups; wide-column by partition/query; graph for paths/relationships.
+5. **Design keys and indexes around queries.** Verify access paths and growth costs.
+6. **Define business-oriented ports.** Express outcomes, errors, and read/write traits explicitly.
+7. **Implement adapters using drivers.** Choose APIs, client settings, mapping, retries, and observability.
+8. **Test semantics against real datastores.** Verify code honors the committed contract.
 
-Nếu đổi từ driver đồng bộ sang bất đồng bộ trong cùng datastore, phần lớn quyết định nghiệp vụ và dữ liệu có thể giữ nguyên, nhưng cách biểu diễn bất đồng bộ trên port có thể cần thiết kế lại. Nếu đổi từ MongoDB sang Cassandra, thiết kế query và bảo đảm giao dịch có thể khác đáng kể; không nên coi đó là thay đổi adapter thuần túy.
+Switching from a sync driver to an async driver within the same datastore preserves most business and data model decisions, though async types on the port may need redesign. Switching from MongoDB to Cassandra significantly alters query design and transaction guarantees—do not treat it as a trivial adapter swap.
 
-## 4. Chọn mô hình dữ liệu bằng truy vấn và bảo đảm
+## 4. Choosing Data Models by Queries and Guarantees
 
-### 4.1. Document: khi đơn vị truy cập gần với một aggregate
+### 4.1. Document: When the Access Unit Resembles an Aggregate
 
-Một đơn hàng có thông tin khách, địa chỉ nhận hàng, dòng sản phẩm và trạng thái. Khi phần lớn truy cập lấy/cập nhật cả đơn theo ID, một document có thể là ranh giới nguyên tử thuận tiện.
+An order bundles customer info, shipping address, line items, and status. When most accesses read/update the whole order by ID, a single document offers a convenient atomic boundary.
 
-Ví dụ biểu diễn BSON mang tính minh họa:
+Illustrative BSON representation:
 
 ~~~json
 {
@@ -114,27 +114,27 @@ Ví dụ biểu diễn BSON mang tính minh họa:
 }
 ~~~
 
-Để thực thi bất biến, cân nhắc unique index cho <code>requestId</code>; để liệt kê đơn theo khách, thiết kế index phù hợp với <code>customerId</code>, <code>createdAt</code> và khóa phụ sắp xếp. <code>createdAt</code> trong JSON minh họa là chuỗi; adapter MongoDB thực tế nên lưu đúng kiểu thời gian BSON phù hợp truy vấn sắp xếp và chỉ mục.
+To enforce invariants, consider a unique index on <code>requestId</code>; to list orders by customer, design an index matching <code>customerId</code>, <code>createdAt</code>, and a sort tie-breaker. <code>createdAt</code> in JSON above is shown as a string; real MongoDB adapters should store BSON Date types suited for sorting and indexing.
 
-**Quyết định mô hình** là lưu những trường nào trong một aggregate, dùng khóa nào và cần nguyên tử ở phạm vi nào. **Chi tiết driver** là tạo <code>Document</code>, <code>Filters</code>, <code>Updates</code>, <code>Codec</code> hoặc gọi <code>find()</code> và <code>updateOne()</code>.
+**Model decisions** cover which fields belong in one aggregate, which keys to use, and what atomicity scope is needed. **Driver details** cover building <code>Document</code>, <code>Filters</code>, <code>Updates</code>, <code>Codec</code>, or calling <code>find()</code> and <code>updateOne()</code>.
 
-### 4.2. Key-value: khi đã biết khóa và quy tắc hết hạn
+### 4.2. Key-Value: When Keys and Expiration Rules Are Known
 
-Với một bản sao cache của thông tin đơn, mô hình có thể là:
+For a cached copy of order details, the model might be:
 
 ~~~text
 Key:   order-view:ord-101
 Value: {"id":"ord-101","status":"CREATED","version":1}
-TTL:   30 giây
+TTL:   30 seconds
 ~~~
 
-Các quyết định phải ghi rõ: cache là bản sao hay nguồn sự thật, TTL được chọn theo tiêu chí nào, ứng dụng làm gì khi cache miss, khi dữ liệu stale hoặc Redis gặp lỗi, có yêu cầu vô hiệu hóa khi cập nhật nguồn chính hay không.
+Decisions must specify: whether the cache is a copy or source of truth, criteria for choosing TTL, how the app handles cache misses, stale data, or Redis outages, and whether source updates invalidate cache.
 
-Việc chọn Lettuce hay Jedis, dùng lệnh <code>SETEX</code> hay <code>SET ... EX</code>, mã hóa JSON theo codec nào là chi tiết adapter. Tuy nhiên, **độ mới tối đa của dữ liệu trả về** là thuộc tính của hợp đồng truy cập; không được ẩn nó bằng giao diện <code>get(String)</code> chung chung.
+Choosing Lettuce vs. Jedis, calling <code>SETEX</code> vs. <code>SET ... EX</code>, or selecting JSON codecs are adapter details. However, **maximum acceptable staleness** belongs to the access contract; never bury it behind a generic <code>get(String)</code> interface.
 
-### 4.3. Wide-column: khi truy vấn bám theo partition
+### 4.3. Wide-Column: When Queries Follow Partitions
 
-Với luồng sự kiện hoạt động của khách hàng, một mẫu Cassandra có thể là:
+For a customer activity stream, a Cassandra design might look like:
 
 ~~~sql
 CREATE TABLE customer_activity_by_month (
@@ -147,7 +147,7 @@ CREATE TABLE customer_activity_by_month (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, activity_id ASC);
 ~~~
 
-Một partition chứa các sự kiện của một khách trong một tháng. Truy vấn có thể lấy sự kiện mới nhất theo partition đã biết:
+Each partition holds one customer's events for one month. Queries fetch newest events from a known partition:
 
 ~~~sql
 SELECT occurred_at, activity_id, kind
@@ -156,15 +156,15 @@ WHERE customer_id = ? AND month_bucket = ?
 LIMIT 20;
 ~~~
 
-Lý do chọn <code>customer_id</code> và <code>month_bucket</code> là khả năng phân bố ghi và giới hạn kích thước partition, không phải tên phương thức <code>execute</code> của driver. Nếu một khách có mật độ sự kiện quá lớn, partition vẫn có thể tăng quá tải; cần đo và cân nhắc bucket nhỏ hơn. Nếu muốn đọc qua nhiều tháng, adapter hoặc tầng truy cập phải xác định cách truy vấn nhiều partition, gộp kết quả và phân trang.
+Picking <code>customer_id</code> and <code>month_bucket</code> stems from write distribution and partition size bounds, not the driver's <code>execute</code> method name. If one customer emits excessive events, partitions can still overload; measure and narrow buckets if needed. Reading across multiple months requires the adapter or access layer to specify multi-partition querying, merging, and pagination.
 
-Phải nêu consistency level phù hợp, chính sách tombstone/TTL và tác động của LWT nếu cần ghi có điều kiện. Không ép mọi truy vấn vào một bảng duy nhất hoặc dựa vào <code>ALLOW FILTERING</code> để bù cho access pattern chưa được thiết kế.
+Specify appropriate consistency levels, tombstone/TTL policies, and LWT costs if conditional writes are required. Never jam every query into one table or lean on <code>ALLOW FILTERING</code> to compensate for unmodeled access patterns.
 
-### 4.4. Graph: khi câu hỏi là về quan hệ và đường đi
+### 4.4. Graph: When Questions Center on Relationships and Paths
 
-Với Neo4j, nghiệp vụ có thể hỏi: “Những sản phẩm nào thường được mua bởi khách đã mua sản phẩm X?”. Mô hình gồm node <code>Customer</code>, <code>Product</code> và quan hệ mua hàng; độ đúng còn phụ thuộc cách biểu diễn lần mua, quan hệ trùng và thời gian.
+With Neo4j, business logic may ask: "Which products are frequently bought by customers who bought product X?" Modeling uses <code>Customer</code> nodes, <code>Product</code> nodes, and purchase relationships; accuracy also depends on how individual purchases, duplicate edges, and time are represented.
 
-Truy vấn minh họa cho việc liệt kê các sản phẩm đã mua của một khách:
+Illustrative query listing products bought by a customer:
 
 ~~~cypher
 MATCH (c:Customer {id: $customerId})-[:BOUGHT]->(p:Product)
@@ -173,27 +173,27 @@ ORDER BY purchaseCount DESC, productId ASC
 LIMIT $limit
 ~~~
 
-Muốn xác định “mua cùng nhau”, cần đặc tả quy tắc gộp theo đơn hàng hoặc theo khách hàng; chỉ thêm một cạnh <code>BOUGHT</code> chưa bảo đảm câu trả lời đúng. Định danh node, uniqueness constraint, hướng cạnh, số bước traversal và quy tắc thời gian đều là lựa chọn mô hình. <code>session.executeRead()</code>, tham số Cypher, cursor <code>Result</code> và transaction management là chi tiết Neo4j Java Driver.
+To define "bought together," specify grouping rules by order or by customer; adding one <code>BOUGHT</code> edge does not guarantee the right answer. Node identifiers, uniqueness constraints, edge directions, traversal hops, and time rules are modeling choices. <code>session.executeRead()</code>, Cypher parameters, <code>Result</code> cursors, and transaction management are Neo4j Java Driver details.
 
-### 4.5. Không biến bốn datastore thành bốn bản cài đặt của một CRUD chung
+### 4.5. Do Not Turn Four Datastores into Four Implementations of One Generic CRUD
 
-Một interface kiểu <code>Repository&lt;T&gt;</code> với <code>save/findAll/delete</code> đôi khi hữu ích cho thử nghiệm nhỏ, nhưng nó có thể che khuất khác biệt cốt lõi:
+A <code>Repository&lt;T&gt;</code> interface with <code>save/findAll/delete</code> helps in tiny prototypes, yet obscures core differences:
 
-| Khả năng | MongoDB | Redis | Cassandra | Neo4j |
+| Capability | MongoDB | Redis | Cassandra | Neo4j |
 |---|---|---|---|---|
-| Đơn vị truy cập thường gặp | Document và index | Khóa và cấu trúc dữ liệu theo khóa | Partition và clustering | Node, relationship, pattern |
-| Ghi có điều kiện | Filter/update nguyên tử trên document; transaction khi cần | <code>NX</code>, script hoặc transaction theo mô hình lệnh | LWT cho điều kiện, có chi phí cao hơn ghi thường | Transaction, constraint và điều kiện Cypher |
-| Danh sách/phân trang | Cursor, index, keyset tùy truy vấn | Key scan hoặc cấu trúc dữ liệu chuyên biệt, không có query tùy ý kiểu SQL | Driver paging state theo truy vấn/partition | <code>SKIP/LIMIT</code>, keyset hoặc thiết kế traversal tùy trường hợp |
-| Quan hệ nhiều bước | Có thể truy vấn/aggregate theo mô hình riêng | Phải tự duy trì cấu trúc | Thường phải tiền tính mô hình đọc | Khả năng truy vấn graph tự nhiên |
-| Độ mới và giao dịch | Phụ thuộc concern/topology/transaction | Phụ thuộc replication/persistence và vai trò cache | Phụ thuộc consistency level và thiết kế | Phụ thuộc transaction, cluster và yêu cầu causal consistency |
+| Common access unit | Documents and indexes | Keys and per-key data structures | Partitions and clustering | Nodes, relationships, patterns |
+| Conditional writes | Atomic document filter/update; transactions when needed | <code>NX</code>, scripts, or command-model transactions | LWT for conditions, costlier than normal writes | Transactions, constraints, and Cypher predicates |
+| Lists/pagination | Cursors, indexes, keysets per query | Key scans or specialized data structures, no arbitrary SQL-like queries | Driver paging state per query/partition | <code>SKIP/LIMIT</code>, keysets, or traversal design per case |
+| Multi-hop relationships | Queryable/aggregatable in its own model | Must maintain structures manually | Usually precomputed read models | Native graph traversal capability |
+| Freshness and transactions | Depends on concern/topology/transactions | Depends on replication/persistence and cache role | Depends on consistency level and design | Depends on transactions, cluster, and causal consistency needs |
 
-Abstraction tốt cho phép biểu đạt năng lực cần dùng; abstraction quá rộng có thể hứa những hành vi mà một adapter không bảo đảm được.
+Good abstractions express required capabilities; overly broad abstractions promise behaviors an adapter cannot guarantee.
 
-## 5. Thiết kế port Java dựa trên ý định
+## 5. Designing Intent-Driven Java Ports
 
-### 5.1. Đặt tên theo câu hỏi nghiệp vụ
+### 5.1. Name Methods After Business Questions
 
-Giao diện dưới đây không chứa lớp của driver, và mỗi phương thức mang một ý nghĩa cụ thể:
+The interface below contains zero driver classes, and each method carries concrete semantics:
 
 ~~~java
 import java.time.Instant;
@@ -219,7 +219,7 @@ enum TransitionResult {
 interface OrderAccess {
     Optional<Order> findById(String orderId);
 
-    // Chỉ chuyển CREATED -> PAID khi version bằng expectedVersion.
+    // Transition CREATED -> PAID only when version matches expectedVersion.
     TransitionResult markPaidIfCreated(
             String orderId,
             long expectedVersion
@@ -227,9 +227,9 @@ interface OrderAccess {
 }
 ~~~
 
-Cách đặt tên <code>markPaidIfCreated</code> nói rõ điều kiện về trạng thái; tham số <code>expectedVersion</code> nói rõ kiểm soát cạnh tranh. Trả <code>NOT_APPLIED</code> thể hiện phép ghi không được áp dụng, có thể do thiếu bản ghi, trạng thái khác hoặc version đã đổi. Không khẳng định đây chắc chắn là <code>NOT_FOUND</code> nếu không có bằng chứng thêm.
+Naming <code>markPaidIfCreated</code> states the status precondition; <code>expectedVersion</code> makes concurrency control explicit. Returning <code>NOT_APPLIED</code> indicates the write did not apply, whether due to a missing record, a different status, or a changed version. Do not assert it is definitely <code>NOT_FOUND</code> without further evidence.
 
-Một use case sử dụng port:
+A use case consuming the port:
 
 ~~~java
 final class PayOrder {
@@ -245,11 +245,11 @@ final class PayOrder {
 }
 ~~~
 
-<code>PayOrder</code> không cần biết MongoDB sử dụng <code>updateOne()</code> hay Neo4j dùng Cypher. Điều quan trọng hơn là adapter phải thực hiện được **ngữ nghĩa** “chỉ chuyển trạng thái khi còn CREATED và phiên bản khớp”.
+<code>PayOrder</code> does not need to know whether MongoDB calls <code>updateOne()</code> or Neo4j runs Cypher. What matters is that the adapter implements the **semantics** "transition only while still CREATED and version matches."
 
-### 5.2. Hiện thực adapter MongoDB
+### 5.2. Implementing the MongoDB Adapter
 
-Ví dụ dưới đây sử dụng MongoDB Java Sync Driver. Giả định collection <code>orders</code> lưu <code>_id</code>, <code>customerId</code>, <code>status</code>, <code>version</code> dạng BSON 64-bit integer và <code>createdAt</code> dạng BSON Date. Client được quản lý ở tầng khởi tạo ứng dụng.
+This example uses the MongoDB Java Sync Driver, assuming collection <code>orders</code> stores <code>_id</code>, <code>customerId</code>, <code>status</code>, <code>version</code> as BSON 64-bit integer, and <code>createdAt</code> as BSON Date. Client lifecycle is managed at application startup.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -308,17 +308,17 @@ final class MongoOrderAdapter implements OrderAccess {
 }
 ~~~
 
-Ở đây, một document được cập nhật nguyên tử; điều kiện trạng thái và phiên bản được kiểm tra **ngay trong câu lệnh ghi**, tránh rủi ro “đọc thấy CREATED rồi ghi đè sau khi người khác đã cập nhật”. Ghi có xác nhận (acknowledged write) là giả định của ví dụ. Nếu cần bảo đảm độ bền hoặc khả năng đọc thấy sau ghi cụ thể, phải cấu hình write/read concern và topology tương ứng.
+Here one document updates atomically; status and version conditions are checked **inside the write command**, eliminating the race of "read CREATED then overwrite after someone else updated." Acknowledged writes are assumed. If stronger durability or post-write visibility is required, configure matching write/read concerns and topology.
 
-Đối với <code>getLong("version")</code>, tài liệu cũ có thể lưu kiểu số khác. Đó là vấn đề schema/mapping phải giải quyết bằng quy ước thống nhất hoặc migration, không phải lỗi cần bắt rồi trả “không tìm thấy”.
+Regarding <code>getLong("version")</code>, older documents might store a different numeric type. That is a schema/mapping issue solved by uniform conventions or migration—not an error to swallow and treat as "not found."
 
-Nếu <code>updateOne()</code> trả 0, không suy ngay là xung đột hay thiếu ID: cả hai đều có thể khiến filter không match. Một lần đọc tiếp theo có thể giúp đưa thông báo phù hợp, nhưng kết quả đọc ấy có thể đã thay đổi do cạnh tranh; API nên phản ánh giới hạn này.
+If <code>updateOne()</code> returns 0, do not immediately guess conflict vs. missing ID: either causes the filter to miss. A follow-up read can help pick an informative message, yet its state could already have shifted due to concurrency; APIs should reflect this boundary.
 
-### 5.3. Giữ ranh giới mapping rõ ràng
+### 5.3. Keeping Mapping Boundaries Clean
 
-Với MongoDB, chuyển từ <code>Document</code> hoặc POJO driver sang <code>Order</code> trong adapter. Với Cassandra, chuyển từ <code>Row</code> sang loại kết quả nghiệp vụ. Với Neo4j, chuyển từ <code>Record</code>, <code>Node</code>, <code>Relationship</code> sang DTO/record. Với Redis, chuyển từ dữ liệu dạng byte/string sang biểu diễn có version.
+With MongoDB, convert <code>Document</code> or driver POJOs to <code>Order</code> inside the adapter. With Cassandra, convert <code>Row</code> to business result types. With Neo4j, convert <code>Record</code>, <code>Node</code>, and <code>Relationship</code> to DTOs/records. With Redis, decode byte/string payloads into versioned representations.
 
-**Không đưa** các kiểu sau vào domain/service nếu không có lý do có chủ đích:
+**Do not leak** these types into domain/service code without an intentional reason:
 
 ~~~text
 MongoCollection<Document>, ObjectId, Bson
@@ -327,17 +327,17 @@ CqlSession, PreparedStatement, Row, PagingState
 org.neo4j.driver.Session, Result, Node, Record
 ~~~
 
-Riêng identifier, nếu hệ thống chọn MongoDB ObjectId hoặc UUID làm ID công khai, cân nhắc biểu diễn ở miền nghiệp vụ dưới dạng kiểu ID riêng. Một wrapper <code>OrderId</code> có thể giúp bảo vệ định dạng đầu vào mà vẫn tránh kéo dependency driver vào core.
+For identifiers, if the system adopts MongoDB ObjectId or UUID as public IDs, consider representing them in the domain as dedicated ID types. An <code>OrderId</code> wrapper validates format without pulling driver dependencies into the core.
 
-### 5.4. Đặt tính bất đồng bộ đúng nơi
+### 5.4. Placing Asynchrony at the Right Layer
 
-Nếu service dùng luồng đồng bộ, port có thể trả <code>Optional&lt;Order&gt;</code>. Nếu hệ thống dùng kiến trúc non-blocking, port có thể trả <code>CompletionStage&lt;Optional&lt;Order&gt;&gt;</code> hoặc một kiểu reactive của stack ứng dụng.
+If services run synchronously, ports can return <code>Optional&lt;Order&gt;</code>. In non-blocking architectures, ports can return <code>CompletionStage&lt;Optional&lt;Order&gt;&gt;</code> or the stack's reactive type.
 
-Không biến truy cập async thành blocking bằng <code>join()</code> trên event loop. Ngược lại, không buộc mọi tầng nghiệp vụ dùng reactive type chỉ vì một adapter có API reactive. Chọn mô hình thực thi theo yêu cầu về concurrency, framework và vận hành; thống nhất deadline, hủy tác vụ và ngữ nghĩa lỗi ở ranh giới port.
+Never block async calls with <code>join()</code> on event loops. Conversely, do not force every business layer onto reactive types simply because one adapter exposes reactive APIs. Align execution models with concurrency, framework, and operational requirements; standardize deadlines, cancellation, and error semantics at the port boundary.
 
-## 6. Các port khác nhau cho các khả năng khác nhau
+## 6. Different Ports for Different Capabilities
 
-Nhiều hệ thống cần hơn một mô hình đọc. Có thể sử dụng các port riêng thay vì bắt tất cả triển khai <code>OrderAccess</code>:
+Many systems need more than one read model. Define specialized ports rather than forcing everything behind <code>OrderAccess</code>:
 
 ~~~java
 import java.time.Instant;
@@ -372,15 +372,15 @@ interface ProductRelationshipReader {
 }
 ~~~
 
-Các interface trên phản ánh những truy vấn khác nhau:
+These interfaces reflect distinct query shapes:
 
-- <code>OrderViewCache</code> có TTL và cache miss; không tự hứa dữ liệu mới nhất.
-- <code>CustomerActivityReader</code> có month bucket và cursor vì Cassandra cần đường truy cập và phân trang theo truy vấn. Có thể ẩn chi tiết mã hóa paging state, nhưng không nên giấu giới hạn truy vấn.
-- <code>ProductRelationshipReader</code> hỏi về quan hệ, để Neo4j adapter thực thi Cypher và giới hạn traversal.
+- <code>OrderViewCache</code> has TTLs and cache misses; it does not promise the latest state.
+- <code>CustomerActivityReader</code> accepts a month bucket and cursor because Cassandra requires partition-scoped access and query pagination. Encoding details of paging state can stay hidden, while query limits must not be disguised.
+- <code>ProductRelationshipReader</code> asks about relationships, letting the Neo4j adapter run Cypher and cap traversal.
 
-Ở interface cache, <code>ttlSeconds</code> chỉ là lựa chọn biểu diễn trong ví dụ; API thực tế nên dùng <code>Duration</code>, ràng buộc giá trị hợp lệ và đặt TTL mặc định tại một vị trí có thể kiểm soát. Với activity, <code>nextCursor</code> là token **opaque** do adapter tạo ra; client không được tự giải mã hoặc suy ra token sẽ sống mãi.
+In the cache interface, <code>ttlSeconds</code> is just an illustrative parameter; real APIs should use <code>Duration</code>, validate bounds, and centralize default TTL control. For activities, <code>nextCursor</code> is an **opaque** token generated by the adapter; callers must never parse it or assume it stays valid forever.
 
-### Trường hợp cache-aside có nguồn dữ liệu chính
+### Cache-Aside with an Authoritative Primary Store
 
 ~~~mermaid
 sequenceDiagram
@@ -389,159 +389,159 @@ sequenceDiagram
     participant M as MongoDB Order Adapter
 
     API->>C: get(orderId)
-    alt Cache hit và đáp ứng độ mới cho phép
+    alt Cache hit within acceptable freshness
         C-->>API: OrderView
-    else Cache miss hoặc không dùng được cache
-        C-->>API: empty / lỗi cache
+    else Cache miss or cache unusable
+        C-->>API: empty / cache error
         API->>M: findById(orderId)
         M-->>API: Order
-        API->>C: put(view, TTL) khi phù hợp
-        API-->>API: sử dụng dữ liệu nguồn chính
+        API->>C: put(view, TTL) when appropriate
+        API-->>API: use authoritative source data
     end
 ~~~
 
-Luồng minh họa cho cache có thể được làm rõ thành chính sách:
+This cache flow translates into explicit policy:
 
-1. **Nguồn sự thật:** MongoDB giữ trạng thái chính thức của đơn.
-2. **Cache miss:** đọc MongoDB; không suy rằng đơn không tồn tại chỉ vì không có khóa Redis.
-3. **Cache hit:** chấp nhận độ trễ theo SLA đã công bố; nếu bắt buộc read-your-writes, cần cơ chế invalidation, bypass hoặc kiểm tra version.
-4. **Update:** sau khi MongoDB ghi thành công, loại bỏ hoặc cập nhật cache; xử lý sự cố invalidate bằng TTL, outbox/event hoặc cơ chế đối soát tùy mức bảo đảm.
-5. **Redis lỗi:** quyết định fail-open sang MongoDB hay fail-closed theo tác động nghiệp vụ và tải; không để cache outage làm bão truy vấn xuống nguồn chính.
+1. **Source of truth:** MongoDB holds authoritative order state.
+2. **Cache miss:** read MongoDB; never conclude an order does not exist merely because the Redis key is absent.
+3. **Cache hit:** accept staleness within published SLAs; if read-your-writes is mandatory, use invalidation, bypass, or version checks.
+4. **Update:** after MongoDB writes succeed, evict or refresh cache; handle invalidation failures with TTLs, outbox/events, or reconciliation matching required guarantees.
+5. **Redis outage:** decide fail-open to MongoDB vs. fail-closed based on business impact and load; prevent cache outages from stampeding the primary store.
 
-Hai adapter không có một giao dịch nguyên tử chung. Phần thiết kế phải chấp nhận khoảng thời gian giữa ghi nguồn và làm mới cache, đồng thời có cách đo, phát hiện và sửa sai.
+The two adapters share no atomic transaction. Designs must tolerate the gap between source writes and cache refreshes, with monitoring, detection, and repair in place.
 
-## 7. Chỗ phải công khai khác biệt về nhất quán và giao dịch
+## 7. Where Differences in Consistency and Transactions Must Be Explicit
 
-### 7.1. Hợp đồng nào nên chứa bảo đảm?
+### 7.1. Which Guarantees Belong in Contracts?
 
-Không nhất thiết để mỗi phương thức nhận một tham số <code>ConsistencyLevel</code> trung tính cho mọi datastore. Điều này dễ tạo ra các giá trị không có ý nghĩa với Redis hoặc Neo4j. Thay vào đó, diễn đạt bằng yêu cầu quan sát:
+You do not need every method to accept a store-neutral <code>ConsistencyLevel</code> parameter. That produces meaningless options for Redis or Neo4j. Instead, express observable requirements:
 
-- “Sau khi thanh toán thành công, người gọi phải thấy trạng thái PAID trong lần GET kế tiếp.”
-- “Bảng xếp hạng có thể chậm đến 60 giây so với sự kiện thực.”
-- “Chuyển trạng thái chỉ thành công nếu version và trạng thái cũ còn khớp.”
-- “Danh sách hoạt động có thể có độ trễ sao chép; token phân trang chỉ có hiệu lực theo truy vấn và thời gian nhất định.”
+- "After successful payment, the caller must see status PAID on the next GET."
+- "Leaderboards may lag live events by up to 60 seconds."
+- "Status transitions succeed only if version and prior status still match."
+- "Activity lists may have replication lag; pagination tokens are valid only for that query and duration."
 
-Các adapter chọn read/write concern, consistency level, transaction mode, session routing và cơ chế cache để đáp ứng cam kết tương ứng. Với yêu cầu quan trọng, ghi rõ phần **cấu hình triển khai** phải đáp ứng và phép thử thực tế dùng để chứng minh.
+Adapters select read/write concerns, consistency levels, transaction modes, session routing, and caching mechanisms to meet those commitments. For critical requirements, document **deployment configurations** required and integration tests proving them.
 
-### 7.2. Bảng đối chiếu bảo đảm
+### 7.2. Guarantee Comparison Table
 
-| Nghiệp vụ muốn | Công cụ có thể dùng | Phần không được tự suy diễn |
+| Business Expectation | Available Mechanism | Do Not Infer |
 |---|---|---|
-| Một đơn không được tạo hai lần theo request ID | Unique index MongoDB; ghi có điều kiện hoặc bảng idempotency | “Driver retry rồi nên chắc chắn không trùng” |
-| Chỉ một writer thay đổi trạng thái tại version nhất định | Filter có điều kiện MongoDB, LWT Cassandra hoặc transaction/điều kiện phù hợp Neo4j | “Đã đọc trước nên ghi sau vẫn an toàn” |
-| Đọc nhanh trong khoảng stale chấp nhận | Redis cache với TTL và invalidation | “Cache hit là dữ liệu mới nhất” |
-| Đọc theo partition ở cụm phân tán | Cassandra consistency level phù hợp RF/topology | “CL cao hơn luôn đủ để chứng minh mọi thao tác có thứ tự tuyến tính” |
-| Truy vấn quan hệ theo một snapshot nhất quán | Giao dịch Neo4j trong phạm vi phù hợp | “Một truy vấn graph đồng bộ được với MongoDB trong cùng transaction” |
+| One order is never created twice per request ID | MongoDB unique index; conditional write or idempotency table | "Driver retried, so duplicates are impossible" |
+| Only one writer advances state at a given version | MongoDB conditional filter, Cassandra LWT, or Neo4j transaction/condition | "I read it first, so writing afterward is safe" |
+| Fast reads within acceptable staleness | Redis cache with TTL and invalidation | "Cache hits are always up to date" |
+| Partition reads in a distributed cluster | Cassandra consistency level matching RF/topology | "Higher CL alone guarantees global linearizability for all ops" |
+| Relationship queries over a consistent snapshot | Appropriately scoped Neo4j transaction | "One graph query syncs transactionally with MongoDB" |
 
-Nếu cần thay đổi nhất quán trên nhiều aggregate, nhiều partition hoặc nhiều datastore, phải phân tích transaction thực tế được hỗ trợ hoặc thiết kế xử lý bất đồng bộ với idempotency và đối soát. Đừng làm cho interface hứa atomicity xuyên datastore chỉ bằng tên <code>saveAll</code>.
+If consistency is needed across aggregates, partitions, or datastores, analyze actual supported transactions or design asynchronous workflows with idempotency and reconciliation. Never promise cross-store atomicity simply by naming an interface method <code>saveAll</code>.
 
-### 7.3. Timeout và kết quả chưa xác định
+### 7.3. Timeouts and Indeterminate Outcomes
 
-Trường hợp khó là driver gửi ghi thành công đến database nhưng mất phản hồi. Adapter có thể trả lỗi timeout dù dữ liệu đã được ghi. Khi đó, nghiệp vụ **chưa biết kết quả**, không thể mặc định coi là thất bại.
+A hard case occurs when a driver sends a write that succeeds on the database, yet the response is lost. The adapter may throw a timeout even though data persisted. Business logic then faces an **unknown outcome** and must not blindly treat it as a failure.
 
-Một hợp đồng phù hợp cho thao tác tạo đơn có thể yêu cầu <code>requestId</code> ổn định, ràng buộc duy nhất và cơ chế tra cứu theo <code>requestId</code>. Trên retry, adapter phải bảo đảm không tạo thêm hiệu ứng; việc sinh ID mới mỗi lần retry sẽ phá vỡ bảo đảm này.
+A sound order-creation contract can require a stable <code>requestId</code>, uniqueness enforcement, and lookup by <code>requestId</code>. On retry, the adapter must prevent extra side effects; generating a new ID per retry breaks that guarantee.
 
-Không nên chuyển mọi lỗi của driver thành <code>Optional.empty()</code>. Chỉ “không tồn tại” mới là kết quả rỗng; mất kết nối, thiếu quyền, hết deadline, vi phạm constraint, không chắc trạng thái ghi là các tình huống riêng.
+Never collapse every driver exception into <code>Optional.empty()</code>. Only "absent" is an empty result; dropped connections, denied permissions, missed deadlines, constraint violations, and uncertain write states are distinct conditions.
 
-## 8. Đưa đặc tính driver vào đúng vị trí
+## 8. Placing Driver Mechanics Where They Belong
 
-### 8.1. Kết nối và vòng đời
+### 8.1. Connections and Lifecycles
 
-Tầng ứng dụng có trách nhiệm cấu hình, quản lý và đóng client/session theo tài liệu driver:
+The application tier configures, manages, and closes clients/sessions per driver docs:
 
-- MongoDB <code>MongoClient</code> thường dùng chung theo vòng đời ứng dụng; tạo collection handle từ client.
-- Redis Lettuce <code>RedisClient</code> và connection cần quản lý vòng đời, mức dùng chung phù hợp và chế độ sync/async.
-- Cassandra <code>CqlSession</code> thường được tái sử dụng; cấu hình contact points, local datacenter, credentials và TLS.
-- Neo4j <code>Driver</code> thường dùng chung; session theo phạm vi công việc và transaction theo nhu cầu.
+- MongoDB <code>MongoClient</code> is usually shared across the app lifecycle; obtain collection handles from it.
+- Redis Lettuce <code>RedisClient</code> and connections require lifecycle management, appropriate sharing, and sync/async modes.
+- Cassandra <code>CqlSession</code> is usually reused; configure contact points, local datacenter, credentials, and TLS.
+- Neo4j <code>Driver</code> is usually shared; open sessions per unit of work and transactions as needed.
 
-Không tạo kết nối mới cho mỗi phần tử trong danh sách. Không đặt session sống dài vô hạn ở domain entity. Cấu hình bí mật, TLS, pool, timeout và retry thuộc composition/configuration và adapter, nhưng ảnh hưởng kết quả vận hành nên cần được ghi nhận trong decision record.
+Never open a new connection per list item. Never embed long-lived sessions inside domain entities. Secrets, TLS, pooling, timeouts, and retries sit in composition/configuration and adapters, yet affect runtime behavior and belong in decision records.
 
-### 8.2. Câu lệnh có tham số và mapping
+### 8.2. Parameterized Statements and Mapping
 
-- MongoDB: dùng filter/update builder hoặc POJO codec; unique constraint/index phải được tạo có kiểm soát.
-- Redis: quy ước key rõ namespace, encode/decode có version, TTL và chính sách eviction.
-- Cassandra: chuẩn bị CQL và bind tham số; truy vấn đi đúng partition key, phân trang bằng driver paging state phù hợp.
-- Neo4j: dùng tham số Cypher thay vì ghép chuỗi dữ liệu người dùng; transaction callback phải an toàn khi được thực thi lại.
+- MongoDB: use filter/update builders or POJO codecs; manage unique constraints/indexes deliberately.
+- Redis: establish clear key namespaces, versioned encoding/decoding, TTLs, and eviction policies.
+- Cassandra: prepare CQL and bind parameters; target the right partition key and paginate with driver paging state.
+- Neo4j: use Cypher parameters instead of concatenating user input; transaction callbacks must be safe to re-execute.
 
-Không viết logic tạo query theo raw string nối đầu vào. Không đưa tên field vật lý như <code>_id</code>, <code>month_bucket</code> hoặc label graph vào use case nếu chúng không mang ý nghĩa nghiệp vụ.
+Never build queries via raw string concatenation with inputs. Keep physical field names like <code>_id</code>, <code>month_bucket</code>, or graph labels out of use cases unless they carry business meaning.
 
-### 8.3. Phân loại lỗi tại ranh giới
+### 8.3. Categorizing Errors at the Boundary
 
-Adapter có thể chuyển lỗi driver thành tập lỗi ổn định cho service:
+Adapters can translate driver exceptions into stable categories for services:
 
-| Nhóm lỗi có ý nghĩa | Phản ứng của service | Ví dụ ở adapter |
+| Meaningful Error Category | Service Response | Adapter Example |
 |---|---|---|
-| Không tìm thấy | Trả kết quả thiếu dữ liệu | Không có document hoặc cache miss sau khi đọc hợp lệ |
-| Không áp dụng / xung đột | Trả conflict hoặc yêu cầu lấy lại version | MongoDB filter update không match; Cassandra LWT <code>[applied]=false</code> |
-| Dữ liệu hoặc lược đồ sai | Ghi nhận lỗi, không retry bừa | Thiếu field bắt buộc, sai kiểu version, format JSON cũ |
-| Lỗi tạm thời | Retry có giới hạn nếu thao tác an toàn | Kết nối bị cắt, node chuyển vai trò |
-| Kết quả ghi chưa xác định | Đối soát theo operation/request ID | Timeout khi chưa nhận được phản hồi |
-| Thiếu quyền / cấu hình | Sửa cấu hình và quyền, tránh loop retry | Sai credential, TLS không hợp lệ |
+| Not found | Return missing-data outcome | Missing document or cache miss after valid lookup |
+| Not applied / conflict | Return conflict or prompt version reload | MongoDB update matched 0; Cassandra LWT <code>[applied]=false</code> |
+| Bad data or schema | Record error, do not retry blindly | Missing required field, wrong version type, legacy JSON shape |
+| Transient failure | Bounded retry if operation is safe | Dropped connection, node role failover |
+| Indeterminate write outcome | Reconcile by operation/request ID | Timeout before receiving response |
+| Auth / configuration error | Fix config/permissions, avoid retry loops | Invalid credentials, invalid TLS |
 
-Cần chú ý retry sẵn có của driver trước khi viết thêm retry ở service. Retry nhiều tầng có thể nhân số lệnh và tạo tác dụng phụ. Deadline tổng, exponential backoff có jitter và giới hạn concurrency nên được thống nhất từ thiết kế ứng dụng.
+Check built-in driver retries before adding service-level retries. Multi-layer retries multiply request volume and side effects. Total deadlines, exponential backoff with jitter, and concurrency caps must be coordinated at application design time.
 
-## 9. Khi nào không nên che giấu chi tiết datastore?
+## 9. When Should Datastore Details Not Be Hidden?
 
-Tách ranh giới không đồng nghĩa giấu bằng mọi giá. Những năng lực sau có thể cần **port chuyên biệt** hoặc tài liệu hợp đồng rõ ràng:
+Separating boundaries does not mean hiding everything at all costs. These capabilities may warrant **specialized ports** or explicit contract notes:
 
-### 9.1. Cassandra: partition và paging
+### 9.1. Cassandra: Partitions and Paging
 
-Port <code>recentActivities(customerId, monthBucket, cursor, limit)</code> chấp nhận <code>monthBucket</code> vì đó là một hạn chế truy cập quan trọng của mô hình bảng. Nếu ẩn hết partition key vào một <code>findAllByCustomer()</code> tùy ý, caller dễ vô tình tạo fan-out qua nhiều partition và khiến latency tăng theo thời gian.
+<code>recentActivities(customerId, monthBucket, cursor, limit)</code> exposes <code>monthBucket</code> because it is a vital access constraint of the table design. Hiding partition keys behind an unconstrained <code>findAllByCustomer()</code> invites callers to trigger multi-partition fan-out and rising latency over time.
 
-Paging state có thể do adapter mã hóa thành token opaque, ký/đặt hạn sử dụng theo chính sách hệ thống. Caller không nên coi token là số trang cố định hoặc dùng lại với điều kiện truy vấn khác.
+Paging state can be encoded by the adapter into an opaque token, signed and time-bounded per system policy. Callers must not treat tokens as fixed page numbers or reuse them across different query filters.
 
-### 9.2. Neo4j: traversal và chi phí mở rộng
+### 9.2. Neo4j: Traversals and Expansion Cost
 
-Một truy vấn đồ thị có thể lan qua rất nhiều nhánh. Port nên biểu đạt giới hạn độ sâu, số node/quan hệ hoặc số kết quả khi những giới hạn này ảnh hưởng SLA. Không trả một graph vô hạn bằng lời hứa “trả tất cả bạn bè của bạn bè”.
+Graph queries can fan out across many branches. Ports should express depth caps, node/edge budgets, or result limits whenever they affect SLAs. Do not return an unbounded subgraph under a promise of "all friends of friends."
 
-### 9.3. Redis: TTL và stale data
+### 9.3. Redis: TTL and Stale Data
 
-Với cache, TTL và độ mới phải được nêu trong hợp đồng hoặc tài liệu API. Một interface gọi là <code>AuthoritativeOrderStore</code> sẽ gây hiểu lầm nếu adapter chỉ đọc Redis mà không kiểm tra nguồn sự thật.
+For caches, TTLs and freshness must appear in contracts or API docs. Naming an interface <code>AuthoritativeOrderStore</code> misleads callers if the adapter only reads Redis without checking the source of truth.
 
-### 9.4. MongoDB: tính nguyên tử của document và phạm vi transaction
+### 9.4. MongoDB: Document Atomicity and Transaction Scope
 
-Một phương thức ghi cả đơn và cập nhật tồn kho ở document khác không tự động nguyên tử chỉ vì hai lệnh đều thông qua <code>OrderRepository</code>. Nếu nghiệp vụ cần atomicity đa tài liệu, cân nhắc transaction MongoDB trong phạm vi được hỗ trợ hoặc thiết kế lại aggregate; giới hạn và chi phí transaction phải được ghi rõ.
+A method saving an order and updating inventory in another document is not automatically atomic just because both go through <code>OrderRepository</code>. When business rules require multi-document atomicity, evaluate supported MongoDB transactions or redesign aggregates; document transaction limits and costs clearly.
 
-**Quy tắc thực tế:** chỉ trừu tượng hóa một khác biệt nếu hệ thống thật sự có thể cung cấp **cùng hành vi quan sát được** cho các caller. Giữ khác biệt về nhất quán, khóa, giao dịch và chi phí trong hợp đồng hoặc quyết định kiến trúc.
+**Practical rule:** abstract away a difference only if the system genuinely delivers **identical observable behavior** to callers. Surface real differences in consistency, keys, transactions, and cost in contracts or architecture decisions.
 
-## 10. Kiểm thử: chứng minh cả port và adapter
+## 10. Testing: Proving Both Ports and Adapters
 
-### 10.1. Kiểm thử use case bằng fake
+### 10.1. Testing Use Cases with Fakes
 
-Với <code>PayOrder</code>, có thể tạo fake <code>OrderAccess</code> trả <code>APPLIED</code> hoặc <code>NOT_APPLIED</code> để kiểm tra service xử lý kết quả ra sao. Kiểm thử này chứng minh phân nhánh nghiệp vụ và không cần khởi động database.
+For <code>PayOrder</code>, a fake <code>OrderAccess</code> returning <code>APPLIED</code> or <code>NOT_APPLIED</code> verifies business branching without booting a database.
 
-Nhưng fake không xác minh <code>updateOne()</code> có điều kiện đúng, có index duy nhất hay hai request cạnh tranh được xử lý an toàn hay không.
+However, fakes do not verify that <code>updateOne()</code> predicates are right, unique indexes exist, or concurrent requests behave safely.
 
-### 10.2. Contract test của port
+### 10.2. Port Contract Tests
 
-Viết một bộ kiểm thử cho mỗi hợp đồng rõ ràng:
+Write a test suite per explicit contract:
 
-| Hợp đồng | Test chủ yếu | Bằng chứng cần quan sát |
+| Contract | Key Tests | Observable Evidence |
 |---|---|---|
-| <code>OrderAccess</code> | Đọc ID tồn tại/không tồn tại; cập nhật CREATED đúng version; cập nhật lặp | Đúng kết quả <code>APPLIED/NOT_APPLIED</code>, version tăng chính xác |
-| <code>OrderViewCache</code> | Hit, miss, TTL, invalidate, dữ liệu mã hóa cũ | Không trả dữ liệu lỗi âm thầm; hết TTL thành miss |
-| <code>CustomerActivityReader</code> | Partition theo khách/tháng; thứ tự thời gian; cursor | Không trộn dữ liệu khách, giới hạn kích thước trang |
-| <code>ProductRelationshipReader</code> | Quan hệ hiện có, không có quan hệ, ghi trùng | Danh sách và số đếm theo đúng định nghĩa nghiệp vụ |
+| <code>OrderAccess</code> | Read existing/missing ID; update CREATED with matching version; repeated update | Exact <code>APPLIED/NOT_APPLIED</code> results, accurate version increment |
+| <code>OrderViewCache</code> | Hit, miss, TTL, invalidation, legacy encoded payloads | Never silently serves corrupt payloads; expired TTL yields miss |
+| <code>CustomerActivityReader</code> | Partition by customer/month; chronological order; cursors | Zero cross-customer leakage, page size respected |
+| <code>ProductRelationshipReader</code> | Present edges, absent edges, duplicate writes | Lists and counts match business definition |
 
-Có thể dùng cùng một contract test cho hai adapter **chỉ khi** chúng cam kết tương đương về ngữ nghĩa. Không nên ép fake Redis cache và MongoDB source-of-truth vượt qua cùng một bộ kiểm thử strong consistency nếu chúng không có cùng bảo đảm.
+Sharing one contract test suite across two adapters makes sense **only when** both commit to equivalent semantics. Never force a Redis cache fake and an authoritative MongoDB store through identical strong-consistency assertions if their guarantees differ.
 
-### 10.3. Integration test với datastore thật
+### 10.3. Integration Tests Against Real Datastores
 
-Chạy môi trường MongoDB/Redis/Cassandra/Neo4j phù hợp bằng container cô lập, tạo schema/index/constraint giống kỳ vọng và dùng driver thực. Những case quan trọng:
+Run isolated MongoDB/Redis/Cassandra/Neo4j containers, apply expected schemas/indexes/constraints, and exercise real drivers. Critical cases:
 
-1. Tạo document đơn, xác minh BSON mapping của <code>version</code>, <code>createdAt</code> và enum trạng thái.
-2. Hai writer cùng <code>expectedVersion</code> cố cập nhật một đơn: chỉ một writer thành công.
-3. Hai request cùng idempotency key: tạo đúng một đơn theo chính sách đã định.
-4. Cache key hết hạn, update nguồn trước invalidate, mô phỏng Redis tạm lỗi.
-5. Cassandra đọc đúng partition/bucket, phân trang và xác minh giới hạn truy vấn.
-6. Neo4j dùng uniqueness constraint và truy vấn quan hệ có tham số.
-7. Timeout kết nối/gián đoạn phản hồi để phát hiện trường hợp unknown outcome; tránh retry gây trùng.
+1. Create an order document; verify BSON mapping of <code>version</code>, <code>createdAt</code>, and status enums.
+2. Two writers with the same <code>expectedVersion</code> update one order: only one succeeds.
+3. Two requests with the same idempotency key: create exactly one order per policy.
+4. Cache key expiration, source update before invalidation, simulated temporary Redis outage.
+5. Cassandra reading exact partitions/buckets, pagination, and query bounds.
+6. Neo4j uniqueness constraints and parameterized relationship queries.
+7. Connection timeouts / dropped responses producing unknown outcomes; verify retries avoid duplicates.
 
-Ngoài kết quả test, cần lưu cấu hình consistency, phiên bản datastore/driver, định nghĩa index/constraint, dataset và kết quả đo p95/p99 cho truy vấn điển hình.
+Besides pass/fail results, record consistency configs, datastore/driver versions, index/constraint definitions, datasets, and p95/p99 measurements for typical queries.
 
-### 10.4. Kiểm tra cấu trúc phụ thuộc
+### 10.4. Checking Dependency Structure
 
-Một kiểm tra kiến trúc đơn giản có thể giới hạn dependency:
+A simple architecture rule restricts package dependencies:
 
 ~~~text
 domain/
@@ -566,83 +566,83 @@ configuration/
   DataAccessConfiguration.java
 ~~~
 
-Quy tắc có thể áp dụng trong build/architecture tests: package <code>domain</code> và <code>application</code> không import package driver; các adapter được phép import port và driver. Đây là rào chắn hữu ích nhưng không thay thế kiểm thử hành vi.
+Enforce via build/architecture tests: <code>domain</code> and <code>application</code> never import driver packages; adapters may import ports and drivers. This is a helpful guardrail, though never a substitute for behavioral tests.
 
-## 11. Migration và thay đổi driver có kiểm soát
+## 11. Controlled Migrations and Driver Changes
 
-Cần phân biệt ba loại thay đổi:
+Distinguish three kinds of changes:
 
-| Thay đổi | Thường tác động tới | Việc cần xác minh |
+| Change | Typically Impacts | Verification Needed |
 |---|---|---|
-| Nâng phiên bản MongoDB Java Driver | Adapter, codec, cấu hình timeout và kết nối | Test mapping, query, transaction, lỗi và timeout |
-| Đổi thư viện Redis client nhưng giữ Redis và cùng mô hình cache | Adapter và quản lý tài nguyên | TTL, encode/decode, concurrency và fallback |
-| Chuyển danh sách hoạt động từ MongoDB sang Cassandra | Mô hình dữ liệu, write/read path, port, migration | Partition key, consistency, dữ liệu lịch sử, phân trang và chi phí vận hành |
-| Thay truy vấn nhiều lần join/lookup bằng Neo4j | Mô hình quan hệ, đồng bộ dữ liệu, API truy vấn | Định nghĩa cạnh, consistency của bản chiếu, traversal limit |
+| Upgrade MongoDB Java Driver | Adapters, codecs, timeout and connection config | Test mapping, queries, transactions, errors, and timeouts |
+| Swap Redis client library while keeping Redis and cache model | Adapters and resource lifecycle | TTL, encode/decode, concurrency, and fallback |
+| Move activity history from MongoDB to Cassandra | Data model, read/write paths, ports, migration | Partition keys, consistency, historical data, pagination, operational cost |
+| Replace multi-join/lookup queries with Neo4j | Relationship model, data sync, query APIs | Edge definitions, projection consistency, traversal limits |
 
-Nếu đổi datastore, quy trình thường cần:
+When switching datastores, the process usually requires:
 
-1. Ghi lại contract hiện tại: đầu vào, đầu ra, độ mới, thứ tự, bất biến và lỗi.
-2. Thiết kế schema/query theo công nghệ đích thay vì dịch máy móc API từng lệnh.
-3. Viết adapter mới và các integration test cho ngữ nghĩa được cam kết.
-4. Di chuyển/backfill dữ liệu; kiểm tra số lượng, version, quan hệ và khóa trùng.
-5. Chạy shadow read hoặc đối chiếu theo mẫu có đo lường; phân biệt khác biệt do độ trễ được phép và sai dữ liệu.
-6. Triển khai có giám sát và phương án quay lại; lưu ý viết dữ liệu theo định dạng mới có thể khiến rollback không còn đơn giản.
-7. Chỉ bỏ đường cũ khi đã có bằng chứng đầy đủ rằng consumer và dữ liệu đã chuyển xong.
+1. Document current contract: inputs, outputs, freshness, ordering, invariants, and errors.
+2. Design schemas/queries natively for the target engine rather than translating driver commands mechanically.
+3. Implement the new adapter and integration tests for committed semantics.
+4. Migrate/backfill data; verify counts, versions, relationships, and duplicate keys.
+5. Run shadow reads or sampled comparisons; distinguish allowed lag from real data bugs.
+6. Roll out with monitoring and rollback plans; note that writing new formats may make rollback non-trivial.
+7. Retire old paths only after proving consumers and data have fully transitioned.
 
-Dual write trực tiếp vào hai datastore không tạo ra transaction chung; có thể có thời điểm một nơi thành công nơi kia thất bại. Nếu cần duy trì bản chiếu, thiết kế outbox/event, xử lý idempotent và reconciliation theo mức bảo đảm thực tế.
+Direct dual writes to two datastores do not form a shared transaction; one store may succeed while the other fails. If maintaining projections, design outbox/events, idempotent handling, and reconciliation matching real guarantees.
 
-## 12. Ví dụ decision record ngắn
+## 12. Short Decision Record Example
 
-> **ADR: Lưu đơn hàng bằng MongoDB, Redis chỉ làm cache**
+> **ADR: Store Orders in MongoDB; Use Redis Strictly as Cache**
 >
-> **Bối cảnh:** API lấy đơn theo ID, đổi trạng thái theo phiên bản và liệt kê đơn theo khách. Lưu lượng đọc cao hơn ghi; cần vô hiệu hóa cache khi cập nhật, chấp nhận cache cũ trong một khoảng ngắn ở những màn hình không quan trọng.
+> **Context:** APIs fetch orders by ID, update status by version, and list orders per customer. Reads exceed writes; cache invalidation is needed on updates, while brief stale reads on non-critical screens are acceptable.
 >
-> **Quyết định:** MongoDB lưu document đơn với unique index cho request ID, index cho truy vấn danh sách và cập nhật có điều kiện dựa trên status/version. <code>OrderAccess</code> biểu diễn hành vi nghiệp vụ. Redis lưu <code>OrderView</code> có TTL qua <code>OrderViewCache</code>; dịch vụ có chính sách fallback về nguồn chính.
+> **Decision:** MongoDB stores order documents with a unique index on request ID, list-query indexes, and conditional updates on status/version. <code>OrderAccess</code> expresses business behavior. Redis caches <code>OrderView</code> with TTL via <code>OrderViewCache</code>; services fall back to the authoritative source.
 >
-> **Hệ quả:** Phải quản lý mapping BSON và schema index; ngữ nghĩa read-your-writes yêu cầu bypass hoặc xử lý cache. Không mặc định giao dịch giữa MongoDB và Redis. Test concurrency ở MongoDB và TTL/fallback ở Redis là bắt buộc.
+> **Consequences:** Must manage BSON mappings and index schemas; read-your-writes requires cache bypass or handling. No assumed transactions across MongoDB and Redis. Concurrency tests on MongoDB and TTL/fallback tests on Redis are mandatory.
 >
-> **Giới hạn:** Nếu lượng truy vấn thời gian tăng nhiều hoặc cần truy vấn graph sâu, phải mở ADR mới để xem xét một read model khác và cơ chế đồng bộ.
+> **Limits:** If time-series queries surge or deep graph queries are needed, open a new ADR to evaluate another read model and sync mechanism.
 
-Một ADR tốt lưu cả lý do, hệ quả và phép kiểm chứng. Thông tin “dùng MongoDB Java Driver vì dễ viết” chỉ là một phần nhỏ của quyết định.
+A good ADR captures rationale, consequences, and verification criteria. Saying "chose MongoDB Java Driver because it was easy to write" is only a tiny piece of the decision.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Biểu hiện | Vấn đề | Cách chỉnh |
+| Symptom | Issue | Fix |
 |---|---|---|
-| Domain service nhận <code>Document</code> hoặc <code>Row</code> | Nghiệp vụ phụ thuộc vào định dạng driver | Mapping tại adapter, trả kiểu nghiệp vụ |
-| Repository chỉ có <code>save(T)</code> nhưng nghiệp vụ cần chống ghi đè | Không biểu đạt điều kiện đồng thời | Đặt tên thao tác và tham số version, kiểm tra kết quả ghi |
-| Mọi database cùng implements <code>CrudRepository</code> và được coi là thay thế được | Che khuất consistency/transaction/partition | Tách port theo capability và contract thật |
-| Tự động retry bất kỳ exception nào | Ghi lặp hoặc gây bão yêu cầu | Chỉ retry khi an toàn, có idempotency key và retry budget |
-| Redis miss được biến thành <code>NOT_FOUND</code> | Nhầm cache với nguồn sự thật | Fallback về datastore chính |
-| Cassandra <code>findAll()</code> quét lượng dữ liệu không giới hạn | Access pattern không gắn partition | Định nghĩa bucket, limit, cursor và bảo đảm chi phí |
-| Neo4j traversal không giới hạn | Tải tăng đột biến khi graph mở rộng | Giới hạn độ sâu/kết quả và xác minh query plan |
-| Tầng service tự viết Cypher/CQL ở nhiều endpoint | Truy vấn, mapping và lỗi phân tán | Đặt logic truy cập ở adapter/query component |
-| Mock mọi thứ nên test luôn xanh | Bỏ sót schema, index và ngữ nghĩa cạnh tranh | Integration test bằng database thật |
-| Đổi driver đồng nghĩa “đã thay mô hình dữ liệu” | Lẫn chi tiết kỹ thuật với thiết kế | Đánh giá access pattern, bất biến và cost model trước |
+| Domain services accept <code>Document</code> or <code>Row</code> | Business logic coupled to driver formats | Map inside adapters, return domain types |
+| Repository only exposes <code>save(T)</code> despite overwrite protection needs | Cannot express concurrency preconditions | Name operations explicitly, take version params, check write outcomes |
+| All databases implement <code>CrudRepository</code> as interchangeable | Masks consistency/transaction/partition differences | Split ports by real capability and contract |
+| Blindly retrying every exception | Duplicate writes or request storms | Retry only when safe, with idempotency keys and retry budgets |
+| Treating Redis cache miss as <code>NOT_FOUND</code> | Confuses cache with source of truth | Fall back to authoritative datastore |
+| Cassandra <code>findAll()</code> scanning unbounded data | Access pattern detached from partitions | Define buckets, limits, cursors, and cost bounds |
+| Unbounded Neo4j traversals | Load spikes as the graph grows | Cap depth/results and verify query plans |
+| Services embedding Cypher/CQL across endpoints | Queries, mapping, and error handling scattered | Centralize access logic in adapters/query components |
+| Mocking everything so tests always pass | Misses schemas, indexes, and concurrency semantics | Run integration tests against real databases |
+| Assuming swapping a driver equals "changed data model" | Confuses technical plumbing with design | Re-evaluate access patterns, invariants, and cost models first |
 
-## 14. Bài tập thực hành và tiêu chí đánh giá
+## 14. Practice Exercise and Assessment Criteria
 
-**Bài toán:** triển khai API đơn hàng Java có <code>GET /orders/{id}</code> và <code>PATCH /orders/{id}/pay</code>. Dữ liệu chính lưu ở MongoDB; bổ sung Redis cache cho truy vấn GET. Mở rộng bằng một trong hai nhánh: lịch sử hoạt động trong Cassandra theo tháng, hoặc quan hệ khách–sản phẩm trong Neo4j.
+**Task:** Implement a Java order API with <code>GET /orders/{id}</code> and <code>PATCH /orders/{id}/pay</code>. Authoritative data lives in MongoDB; add a Redis cache for GET queries. Extend with one of two options: monthly activity history in Cassandra, or customer–product relationships in Neo4j.
 
-**Yêu cầu thực hiện:**
+**Deliverables:**
 
-1. Lập bảng access pattern gồm khóa truy vấn, thứ tự, kích thước kết quả, tính nhất quán và điều kiện đồng thời.
-2. Vẽ sơ đồ phụ thuộc service → port ← adapter → driver; định nghĩa các port có tên theo nghiệp vụ.
-3. Tạo index/ràng buộc, thiết kế khóa Redis; nếu dùng Cassandra, định nghĩa partition/clustering; nếu dùng Neo4j, định nghĩa node/edge và constraint.
-4. Hiện thực <code>MongoOrderAdapter</code> bằng cập nhật có điều kiện <code>status=CREATED</code> và <code>version=expectedVersion</code>.
-5. Hiện thực cache-aside với TTL, invalidate và chính sách fallback; mô tả lúc nào GET có thể thấy dữ liệu cũ.
-6. Viết unit test use case và integration test bằng datastore thật, bao gồm hai writer cạnh tranh, cache miss và timeout.
-7. Tạo một ADR giải thích lựa chọn mô hình, hệ quả đối với transaction/consistency và những giới hạn cần quan sát.
+1. Build an access pattern table covering lookup keys, ordering, result size, consistency, and concurrency conditions.
+2. Draw the dependency diagram service → port ← adapter → driver; define business-named ports.
+3. Create indexes/constraints and design Redis keys; if using Cassandra, define partition/clustering keys; if using Neo4j, define nodes/edges and constraints.
+4. Implement <code>MongoOrderAdapter</code> using conditional updates on <code>status=CREATED</code> and <code>version=expectedVersion</code>.
+5. Implement cache-aside with TTL, invalidation, and fallback policy; state when GET may observe stale data.
+6. Write use-case unit tests and real-datastore integration tests covering two competing writers, cache misses, and timeouts.
+7. Author an ADR explaining model choices, transaction/consistency consequences, and limits to monitor.
 
-**Bằng chứng đạt bài:** code phần nghiệp vụ không import thư viện MongoDB/Redis/Cassandra/Neo4j; hợp đồng port phản ánh ngữ nghĩa đọc/ghi; test chứng minh chỉ một chuyển trạng thái có điều kiện thành công; cache miss không bị coi là mất đơn; query có index/partition/traversal plan phù hợp; báo cáo nêu rõ chi phí và giới hạn của mô hình đã chọn.
+**Acceptance criteria:** business code imports zero MongoDB/Redis/Cassandra/Neo4j libraries; port contracts reflect read/write semantics; tests prove only one conditional status transition succeeds; cache misses are never treated as lost orders; queries use proper index/partition/traversal plans; reports state costs and limits of the chosen model.
 
-### Câu hỏi tự đánh giá
+### Self-Evaluation Questions
 
-1. Nếu đổi MongoDB Sync Driver sang một client async, những phần nào nhất thiết phải đổi? Trong trường hợp nào port phải chuyển sang async?
-2. Nếu yêu cầu mới là lấy toàn bộ đơn của khách theo một danh sách có hàng triệu bản ghi, liệu <code>findAllByCustomer()</code> có còn là contract tốt?
-3. Vì sao <code>updateOne()</code> trả 0 không đủ để kết luận bản ghi không tồn tại?
-4. Lý do gì khiến chuyển từ MongoDB sang Cassandra thường đòi thiết kế lại query và schema, dù interface Java vẫn giữ tên <code>findById</code>?
-5. Khi Redis và MongoDB phản ánh hai version khác nhau, ứng dụng quyết định trả kết quả nào dựa trên quy tắc nghiệp vụ gì?
-6. Một abstraction có thể giữ nguyên tên hàm nhưng thay đổi mức nhất quán mà caller quan sát được hay không? Làm cách nào phát hiện điều đó trước khi phát hành?
+1. If switching MongoDB Sync Driver to an async client, what must change? When must the port itself become async?
+2. If a new requirement fetches all orders of a customer totaling millions of rows, is <code>findAllByCustomer()</code> still a sound contract?
+3. Why is <code>updateOne()</code> returning 0 insufficient to conclude a record does not exist?
+4. Why does moving from MongoDB to Cassandra usually demand redesigning queries and schemas even if the Java interface keeps the method name <code>findById</code>?
+5. When Redis and MongoDB reflect different versions, what business rules govern which result the app returns?
+6. Can an abstraction preserve identical method names while changing the consistency level callers observe? How do you catch that before release?
 
-**Kết quả mong đợi của bài học:** người học có thể quyết định **mô hình dữ liệu nào đáp ứng truy vấn và bất biến**, rồi hiện thực bằng Java driver phù hợp, đồng thời giữ ranh giới kiến trúc đủ rõ để kiểm thử, sửa lỗi, tối ưu và thay đổi công nghệ mà vẫn biết chính xác những bảo đảm nào phải được duy trì.
+**Expected lesson outcome:** learners can decide **which data model satisfies queries and invariants**, implement it with the right Java drivers, and maintain clear architectural boundaries for testing, debugging, optimization, and technology changes while knowing precisely which guarantees must be upheld.

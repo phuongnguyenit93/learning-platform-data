@@ -1,22 +1,22 @@
-# Phân biệt sao chép dữ liệu, backup và khả năng khôi phục dữ liệu đã xóa
+# Distinguishing Data Replication, Backups, and Deleted Data Recovery
 
-## Thiết kế nhiều lớp bảo vệ dữ liệu Kafka
+## Multi-Layered Kafka Data Protection Design
 
-Replication, backup và recovery giải quyết ba vấn đề khác nhau:
+Replication, backup, and recovery solve three different problems:
 
-- **Replication** tạo bản sao để duy trì khả năng phục vụ khi broker, disk hoặc cả một cluster gặp sự cố.
-- **Backup** giữ một bản dữ liệu độc lập tại một thời điểm hoặc trong một khoảng thời gian, để có thể quay lại trạng thái trước khi xảy ra lỗi.
-- **Recovery** là quy trình tìm đúng bản dữ liệu, khôi phục dữ liệu và metadata, xác minh tính toàn vẹn rồi đưa ứng dụng hoạt động trở lại.
+- **Replication** creates copies to maintain service availability when a broker, disk, or entire cluster fails.
+- **Backup** retains an independent copy at a point in time or across a time range, allowing a return to the state before an error occurred.
+- **Recovery** is the process of locating the right copy, restoring data and metadata, verifying integrity, and bringing applications back online.
 
-Một cluster có replication factor (RF) cao vẫn có thể mất dữ liệu do lệnh xóa topic, retention, log compaction, producer ghi sai dữ liệu hoặc thao tác quản trị nhầm. Geo-replication sang cluster thứ hai tăng khả năng sống sót khi mất cả cluster, nhưng bản sao có thể nhận cùng record sai hoặc cùng thao tác xóa từ nguồn. Vì vậy, **replica không tự động là backup**.
+A cluster with a high replication factor (RF) can still lose data due to topic deletion commands, retention, log compaction, producers writing bad data, or mistaken administrative actions. Geo-replication to a second cluster improves survival during a full cluster outage, yet copies can receive the same bad records or the same deletion operations from the source. Therefore, **a replica is not automatically a backup**.
 
-Với hệ thống Apache Kafka, cần thiết kế riêng mục tiêu RPO, RTO, retention, khả năng replay và bản backup bất biến. Bài này phân tích cách kết hợp replication trong cluster, MirrorMaker 2, backup độc lập và runbook khôi phục dữ liệu đã xóa.
+With Apache Kafka systems, you must separately design RPO, RTO, retention, replay capabilities, and immutable backups. This lesson analyzes how to combine intra-cluster replication, MirrorMaker 2, independent backups, and runbooks for recovering deleted data.
 
-## 1. Ba khái niệm và mục tiêu khác nhau
+## 1. Three Concepts and Different Goals
 
-### 1.1 Replication trong cùng cluster
+### 1.1 Intra-Cluster Replication
 
-Kafka lưu mỗi partition trên nhiều broker. Một replica làm leader, các replica còn lại theo leader và được quản lý trong ISR. Khi broker lỗi, controller có thể bầu một replica còn đồng bộ làm leader để partition tiếp tục phục vụ.
+Kafka stores each partition across multiple brokers. One replica acts as leader; the remaining replicas follow the leader and are tracked in the ISR. When a broker fails, the controller can elect an in-sync replica as leader so the partition keeps serving.
 
 ```mermaid
 flowchart TB
@@ -28,106 +28,106 @@ flowchart TB
     L --> F2
 ```
 
-Replication trong cluster chủ yếu bảo vệ trước lỗi hạ tầng cục bộ:
+Intra-cluster replication primarily protects against local infrastructure failures:
 
-- Broker process bị dừng.
-- Disk hoặc máy chủ bị lỗi.
-- Một replica bị chậm hoặc mất kết nối.
-- Một rack bị mất, nếu replica được phân bố đúng rack.
+- Broker process stops.
+- Disk or server fails.
+- A replica slows down or loses connectivity.
+- A rack goes down, if replicas are placed rack-aware.
 
-Ví dụ RF=3 và `min.insync.replicas=2` kết hợp producer `acks=all` cho phép ghi khi ISR còn ít nhất hai replica. Cơ chế này tăng durability trước lỗi broker, nhưng không tạo ra lịch sử phiên bản độc lập để quay lại trước một lần xóa hợp lệ về mặt Kafka.
+For example, RF=3 and `min.insync.replicas=2` combined with producer `acks=all` allow writes when at least two replicas remain in the ISR. This improves durability against broker failures, yet does not create an independent version history to roll back to before a deletion that is valid from Kafka's perspective.
 
-Nếu quản trị viên xóa topic, producer ghi nhầm dữ liệu hoặc ứng dụng gửi tombstone cho một key, Kafka vẫn thực hiện thao tác đó trên cluster theo semantics đã cấu hình. Replication không biết thao tác đó là sai về nghiệp vụ.
+If an administrator deletes a topic, a producer writes erroneous data, or an application sends a tombstone for a key, Kafka still executes that operation across the cluster according to configured semantics. Replication has no awareness that the operation is wrong in business terms.
 
-### 1.2 Replication giữa các cluster
+### 1.2 Cross-Cluster Replication
 
-Geo-replication sao chép dữ liệu từ cluster nguồn sang cluster đích qua mạng. Với Apache Kafka, MirrorMaker 2 (MM2) chạy trên Kafka Connect và hỗ trợ:
+Geo-replication copies data from a source cluster to a target cluster over the network. With Apache Kafka, MirrorMaker 2 (MM2) runs on Kafka Connect and supports:
 
-- Sao chép topic và record.
-- Sao chép một số cấu hình topic.
-- Sao chép ACL.
-- Tạo checkpoint và ánh xạ offset cho consumer group.
-- Giám sát replication latency và throughput.
+- Copying topics and records.
+- Copying selected topic configurations.
+- Copying ACLs.
+- Emitting checkpoints and offset mappings for consumer groups.
+- Monitoring replication latency and throughput.
 
-Cluster đích có thể được đặt ở data center hoặc region khác, giúp ứng dụng chuyển sang nơi dự phòng khi cluster nguồn không còn khả dụng.
+The target cluster can reside in a different data center or region, allowing applications to switch to the standby location if the source cluster becomes unavailable.
 
-Replication giữa cluster thường là bất đồng bộ. Khi nguồn gặp sự cố, có thể có một phần record mới chưa kịp tới đích. Khoảng dữ liệu chưa được replicate là một phần RPO của thiết kế.
+Cross-cluster replication is normally asynchronous. When the source suffers an outage, some recent records may not have reached the target yet. That unreplicated window forms part of the design's RPO.
 
-### 1.3 Backup độc lập
+### 1.3 Independent Backups
 
-Backup là bản sao có thể khôi phục về một thời điểm hoặc phiên bản trước đó, được quản lý với chính sách lưu trữ độc lập. Một thiết kế backup tốt thường có:
+A backup is a copy restorable to an earlier time or version, managed under an independent storage policy. A sound backup design typically includes:
 
-- Kho lưu trữ khác cluster và khác failure domain.
-- Versioning hoặc snapshot theo thời điểm.
-- Quyền xóa tách biệt với tài khoản vận hành Kafka.
-- Retention dài hơn retention của topic.
-- Khả năng khóa/xóa chậm (immutability hoặc object lock) nếu yêu cầu chống ransomware và thao tác nhầm.
-- Manifest, checksum và metadata đủ để khôi phục.
-- Kiểm thử restore định kỳ.
+- A storage repository separate from the cluster and in a different failure domain.
+- Versioning or point-in-time snapshots.
+- Delete permissions separated from Kafka operations accounts.
+- Retention longer than topic retention.
+- Deletion-lock capabilities (immutability or object lock) when defending against ransomware and human error.
+- Manifests, checksums, and metadata sufficient to restore.
+- Periodic restore testing.
 
-Backup độc lập cho phép khôi phục dữ liệu đã bị xóa hoặc ghi sai sau khi lỗi đã lan sang cluster dự phòng.
+Independent backups allow recovering data that was deleted or corrupted after the mistake propagated to the standby cluster.
 
-### 1.4 Bảng so sánh
+### 1.4 Comparison Table
 
-| Tiêu chí | Replica cùng cluster | Geo-replication | Backup độc lập |
+| Criterion | Intra-cluster Replica | Geo-replication | Independent Backup |
 |---|---|---|---|
-| Mục tiêu chính | Chịu lỗi broker/disk | Chịu lỗi cluster/region | Quay lại dữ liệu ở thời điểm trước |
-| Độ trễ | Thường thấp trong cluster | Phụ thuộc network và connector lag | Phụ thuộc lịch export/snapshot |
-| Dữ liệu sai từ producer | Được replicate | Thường tiếp tục được replicate | Có thể giữ phiên bản trước nếu backup đã hoàn tất |
-| Tombstone/xóa key | Áp dụng theo log semantics | Tombstone có thể được replicate như record | Có thể giữ giá trị trước khi xóa |
-| Retention | Theo topic/broker | Có thể đồng bộ cấu hình và có retention riêng | Theo chính sách kho backup |
-| Xóa topic | Replica mất theo topic | Vòng đời topic đích phụ thuộc công cụ/config | Có thể phục hồi nếu backup còn |
-| Khôi phục point-in-time | Không phải mục tiêu | Không mặc nhiên hỗ trợ | Là mục tiêu chính |
-| Khả năng chống xóa nhầm | Thấp | Thấp nếu lỗi được replicate | Cao hơn nếu bản backup độc lập và bất biến |
+| Primary goal | Tolerate broker/disk failures | Tolerate cluster/region outages | Return to data at an earlier point in time |
+| Latency | Usually low within cluster | Depends on network and connector lag | Depends on export/snapshot schedule |
+| Bad data from producer | Replicated | Typically continues replicating | Can preserve earlier version if backup completed |
+| Tombstone/key deletion | Applied per log semantics | Tombstones can replicate like regular records | Can preserve pre-deletion values |
+| Retention | Per topic/broker | Can sync configs and maintain separate retention | Per backup repository policy |
+| Topic deletion | Replicas lost with topic | Target topic lifecycle depends on tooling/config | Can recover if backup remains |
+| Point-in-time recovery | Not the goal | Not supported by default | Primary goal |
+| Protection against accidental deletion | Low | Low if error is replicated | Higher when backup is independent and immutable |
 
-## 2. Vì sao replication không thay thế backup?
+## 2. Why Does Replication Not Replace Backups?
 
-### 2.1 Replica cùng cluster chia sẻ cùng chính sách dữ liệu
+### 2.1 Intra-Cluster Replicas Share the Same Data Policies
 
-Các replica của một partition giữ log theo cùng cấu hình retention và compaction của topic. Khi segment hết hạn, log cleaner compact dữ liệu hoặc topic bị xóa, thao tác áp dụng ở cấp topic/partition chứ không phải một replica riêng lẻ.
+Replicas of a partition maintain logs under the topic's shared retention and compaction settings. When segments expire, the log cleaner compacts data, or the topic is deleted, the operation applies at the topic/partition level rather than to a single replica.
 
-Ví dụ:
+Example:
 
-1. Topic `orders` có RF=3.
-2. Producer ghi một record sai do bug.
-3. Record được replicate tới các follower.
-4. Ứng dụng downstream xử lý record sai.
+1. Topic `orders` has RF=3.
+2. A producer writes a bad record due to a bug.
+3. The record replicates to followers.
+4. Downstream applications process the bad record.
 
-Ba replica đều giữ record sai. RF=3 không tạo bản “trước khi bug chạy”.
+All three replicas retain the bad record. RF=3 does not create a "before the bug ran" copy.
 
-### 2.2 Geo-replication cũng có thể sao chép lỗi logic
+### 2.2 Geo-Replication Also Copies Logical Errors
 
-MM2 đọc record từ source cluster rồi produce sang target cluster. Nếu source phát một record nghiệp vụ sai, record đó có thể được replicate như record bình thường.
+MM2 reads records from the source cluster and produces them to the target cluster. If the source emits a semantically wrong business record, it can replicate just like a normal record.
 
-Nếu topic dùng compaction, tombstone là record có key và value null. Tombstone biểu thị xóa key; nó được ghi vào log và có thể được replicate sang cluster đích. Log cleaner sau đó có thể xóa giá trị cũ và cuối cùng xóa chính tombstone theo `delete.retention.ms`.
+If a topic uses compaction, a tombstone is a record with a key and a `null` value. Tombstones represent key deletion; they are written to the log and can replicate to the target cluster. The log cleaner can later remove old values and eventually delete the tombstone itself after `delete.retention.ms`.
 
-Nếu MM2 đồng bộ topic configs, target còn có thể kế thừa `cleanup.policy`, `retention.ms`, `retention.bytes` và các cấu hình topic khác theo filter. Trong Kafka 4.2, `sync.topic.configs.enabled` và `sync.topic.acls.enabled` mặc định bật. Do đó, cluster đích cần được rà soát để bảo đảm retention/compaction thực sự phù hợp với mục tiêu DR hoặc archive. Không mặc định coi target có thời hạn lưu dài hơn source.
+If MM2 syncs topic configs, the target can also inherit `cleanup.policy`, `retention.ms`, `retention.bytes`, and other permitted topic configs. In Kafka 4.2, `sync.topic.configs.enabled` and `sync.topic.acls.enabled` are enabled by default. Thus, the target cluster must be reviewed to ensure retention/compaction actually fits DR or archival goals. Never assume the target keeps data longer than the source.
 
-### 2.3 Replication có độ trễ
+### 2.3 Replication Has Latency
 
-Giả sử source ghi đến offset 1.000.000 nhưng target mới replicate đến offset tương ứng 998.500. Khi source mất hoàn toàn, phần đuôi chưa replicate có thể không có trên target.
+Suppose the source wrote up to offset 1,000,000 while the target has replicated only up to corresponding offset 998,500. If the source is lost completely, the unreplicated tail may not exist on the target.
 
-RPO của geo-replication phụ thuộc:
+Geo-replication RPO depends on:
 
-- Replication lag theo record/byte.
-- Tần suất source tạo record.
-- Thời gian phát hiện và xử lý lỗi connector.
-- Network partition giữa hai region.
-- Khả năng target tiếp tục nhận dữ liệu trong lúc source không ổn định.
+- Record/byte replication lag.
+- Rate at which the source creates records.
+- Time to detect and resolve connector errors.
+- Network partitions between regions.
+- Target's ability to keep accepting data while the source is unstable.
 
-Replication latency bằng 0 tại một thời điểm không bảo đảm RPO luôn bằng 0. Phải theo dõi liên tục và kiểm thử failover trong điều kiện lag thực tế.
+Zero replication latency at one instant does not guarantee zero RPO continuously. Monitor continuously and test failover under realistic lag conditions.
 
-### 2.4 Replication không phải bản lưu trữ lịch sử bất biến
+### 2.4 Replication Is Not Immutable Historical Storage
 
-Replica là bản sao hoạt động của hệ thống. Nó thường có quyền ghi, retention và lifecycle tương tự nguồn. Backup phải có khả năng giữ nhiều phiên bản, cô lập quyền xóa và phục hồi về mốc trước sự cố.
+A replica is an active copy of the live system. It usually shares write access, retention, and lifecycle with the source. A backup must retain multiple versions, isolate deletion permissions, and recover to a milestone prior to an incident.
 
-## 3. Các loại xóa dữ liệu trong Kafka
+## 3. Types of Data Deletion in Kafka
 
-Muốn khôi phục đúng, trước hết phải phân loại thao tác đã xóa dữ liệu.
+To recover properly, first classify the operation that removed the data.
 
-### 3.1 Tombstone trên compacted topic
+### 3.1 Tombstones on Compacted Topics
 
-Với topic có `cleanup.policy=compact`, record có key và value null được hiểu là tombstone:
+For topics with `cleanup.policy=compact`, a record with a key and `null` value is interpreted as a tombstone:
 
 ```text
 offset 100: customer-42 -> {"email":"old@example.com"}
@@ -135,17 +135,17 @@ offset 180: customer-42 -> {"email":"new@example.com"}
 offset 250: customer-42 -> null
 ```
 
-Tombstone tại offset 250 biểu thị key `customer-42` bị xóa. Log compaction có thể loại bỏ các giá trị trước đó của key và sau thời gian giữ tombstone có thể loại bỏ luôn marker.
+The tombstone at offset 250 marks key `customer-42` as deleted. Log compaction can remove prior values of the key and, after the tombstone retention period, remove the marker itself.
 
-`delete.retention.ms` quy định thời gian giữ tombstone; mặc định Kafka 4.2 là một ngày. Một consumer rebuild state từ đầu log phải theo kịp đến head trong khoảng thời gian phù hợp để chắc chắn nhìn thấy delete marker. Nếu tombstone đã bị cleaner xóa, chỉ đọc lại topic hiện tại không thể tái tạo giá trị cũ.
+`delete.retention.ms` governs how long tombstones are retained; Kafka 4.2's default is one day. A consumer rebuilding state from the start of the log must catch up to the head within an adequate window to ensure it observes the delete marker. Once the cleaner removes the tombstone, re-reading the current topic alone cannot reconstruct the old value.
 
-**Muốn khôi phục giá trị trước tombstone**, cần một nguồn còn giữ phiên bản cũ: backup độc lập, archive đầy đủ hoặc hệ thống nguồn-of-truth. Replica hay cluster mirror đã nhận tombstone không phải nguồn phục hồi đáng tin cậy cho giá trị cũ.
+**To recover the pre-tombstone value**, you need a source still holding the old version: an independent backup, full archive, or system of record. Replicas or mirror clusters that received the tombstone are not reliable recovery sources for old values.
 
-### 3.2 Retention xóa segment
+### 3.2 Retention Deleting Segments
 
-Với `cleanup.policy=delete`, Kafka xóa các log segment cũ khi vượt `retention.ms` hoặc `retention.bytes`. Retention là chính sách vòng đời dữ liệu, không phụ thuộc consumer group đã đọc hết hay chưa.
+With `cleanup.policy=delete`, Kafka deletes old log segments once `retention.ms` or `retention.bytes` is exceeded. Retention is a data lifecycle policy independent of whether consumer groups have finished reading.
 
-Ví dụ:
+Example:
 
 ```properties
 cleanup.policy=delete
@@ -153,40 +153,40 @@ retention.ms=604800000
 retention.bytes=-1
 ```
 
-Ví dụ này giữ log theo giới hạn thời gian bảy ngày và không đặt giới hạn dung lượng theo partition. Khi segment đủ điều kiện xóa, consumer không thể seek về dữ liệu đã bị loại khỏi log.
+This example retains logs for a seven-day time limit with no per-partition size limit. Once a segment becomes eligible for deletion, consumers cannot seek back to data removed from the log.
 
-Nếu MM2 chưa đọc kịp một segment trước khi source retention xóa segment, connector không thể lấy lại record đã mất từ source. Target cũng có thể xóa record theo retention riêng hoặc do topic config được đồng bộ.
+If MM2 fails to read a segment before source retention deletes it, the connector cannot retrieve lost records from the source. The target can also drop records due to its own retention or synced topic configs.
 
-### 3.3 Xóa toàn bộ topic
+### 3.3 Deleting an Entire Topic
 
-Xóa topic là thao tác quản trị ở cấp cluster. Nó khác với gửi tombstone cho một key:
+Topic deletion is a cluster-level administrative action. It differs from emitting a tombstone for a key:
 
-- Tombstone là record trong một compacted topic.
-- Topic deletion là thao tác quản trị xóa topic và dữ liệu các partition của nó.
+- A tombstone is a record inside a compacted topic.
+- Topic deletion is an administrative action removing the topic and all its partition data.
 
-Không giả định việc có geo-replication sẽ giúp khôi phục topic đã xóa. Vòng đời topic đích, topic discovery và xử lý deletion phụ thuộc công cụ, phiên bản và cấu hình replication. Hãy kiểm tra hành vi của chính topology đang triển khai và luôn giữ backup độc lập cho topic quan trọng.
+Never assume having geo-replication guarantees recovering a deleted topic. Target topic lifecycle, topic discovery, and deletion handling depend on tools, versions, and replication configurations. Verify the behavior of your deployed topology and always maintain independent backups for critical topics.
 
-### 3.4 Ghi nhầm hoặc dữ liệu bị hỏng về nghiệp vụ
+### 3.4 Accidental Writes or Semantically Corrupted Data
 
-Các trường hợp như producer gửi sai giá, cập nhật nhầm trạng thái, replay nhầm event hoặc lộ credential rồi ghi dữ liệu phá hoại đều có thể được replicate sang cluster khác.
+Cases like producers sending wrong prices, updating wrong statuses, replaying incorrect events, or leaked credentials writing destructive data can all replicate to another cluster.
 
-Kafka chỉ xác thực protocol, schema (nếu tích hợp) và quyền truy cập theo cấu hình. Nó không tự biết một event hợp lệ về nghiệp vụ hay không. Backup theo phiên bản và quy trình point-in-time recovery giúp quay về trạng thái trước khi dữ liệu sai được ghi.
+Kafka validates only protocol framing, schemas (if integrated), and configured access permissions. It does not inherently know whether an event is valid in business terms. Versioned backups and point-in-time recovery procedures let you return to the state before bad data was written.
 
-### 3.5 Phân loại nhanh
+### 3.5 Quick Classification
 
-| Triệu chứng | Loại sự cố | Nguồn phục hồi cần tìm |
+| Symptom | Incident Type | Recovery Source to Seek |
 |---|---|---|
-| Một key biến mất khỏi compacted topic | Tombstone/compaction | Backup giá trị cũ hoặc source-of-truth |
-| Offset cũ không còn đọc được | Retention hoặc compaction | Archive/backup còn giữ lịch sử |
-| Topic không còn tồn tại | Topic deletion | Topic backup và metadata/config backup |
-| Nhiều record sai xuất hiện ở cả hai cluster | Producer/application corruption | Point-in-time backup trước thời điểm lỗi |
-| Source cluster mất nhưng target còn dữ liệu gần nhất | Disaster recovery | Target cluster, offset checkpoints và runbook failover |
+| A key disappears from a compacted topic | Tombstone/compaction | Backup of old values or source of truth |
+| Old offsets are no longer readable | Retention or compaction | Archive/backup retaining history |
+| Topic no longer exists | Topic deletion | Topic backup and metadata/config backup |
+| Many bad records appear in both clusters | Producer/application corruption | Point-in-time backup prior to error timestamp |
+| Source cluster lost while target holds latest data | Disaster recovery | Target cluster, offset checkpoints, and failover runbook |
 
-## 4. Geo-replication với MirrorMaker 2
+## 4. Geo-Replication with MirrorMaker 2
 
-### 4.1 Kiến trúc active/passive
+### 4.1 Active/Passive Architecture
 
-Mô hình active/passive thường có một cluster nhận ghi chính và một cluster standby nhận bản sao:
+An active/passive model typically has one primary cluster accepting writes and one standby cluster receiving copies:
 
 ```mermaid
 flowchart LR
@@ -197,18 +197,18 @@ flowchart LR
     A -->|primary consumers| C[Primary applications]
 ```
 
-Trong trạng thái bình thường:
+During normal operation:
 
-- Producer ghi vào primary.
-- Consumer production đọc từ primary.
-- MM2 đọc record từ primary và ghi sang secondary.
-- Secondary được giám sát, nhưng ứng dụng standby không tự động chạy song song với cùng consumer group trừ khi thiết kế chủ đích.
+- Producers write to primary.
+- Production consumers read from primary.
+- MM2 reads records from primary and writes to secondary.
+- Secondary is monitored, but standby applications do not automatically run concurrently with the same consumer group unless intentionally designed.
 
-Khi primary lỗi, đội vận hành xác nhận secondary có dữ liệu trong RPO, fence primary để tránh hai nơi cùng nhận ghi, sau đó chuyển ứng dụng sang secondary.
+When primary fails, operations verify secondary holds data within RPO, fence primary to prevent dual writes, and then switch applications to secondary.
 
-### 4.2 Cấu hình flow một chiều
+### 4.2 One-Way Flow Configuration
 
-Ví dụ cấu hình MM2 tối giản cho luồng `primary -> secondary`:
+Minimal MM2 configuration example for flow `primary -> secondary`:
 
 ```properties
 clusters = primary, secondary
@@ -220,26 +220,26 @@ primary->secondary.topics = orders, customers, payments
 primary->secondary.groups = order-projection, payment-projection
 ```
 
-Đây là ví dụ định hướng. Production cần cấu hình bảo mật, replication factor cho remote topics, topic filters, worker capacity, converter, ACL và các internal topics của MM2.
+This is an illustrative example. Production requires security configuration, replication factors for remote topics, topic filters, worker capacity, converters, ACLs, and MM2 internal topics.
 
-Mặc định `DefaultReplicationPolicy` thêm tên source cluster vào tên topic đích. Ví dụ `orders` ở primary có thể xuất hiện dưới tên `primary.orders` ở secondary. Điều này giúp phân biệt nguồn dữ liệu và tránh ghi hai cluster vào cùng một topic-partition khi dùng topology nhiều chiều.
+By default, `DefaultReplicationPolicy` prepends the source cluster name to target topic names. For example, `orders` on primary may appear as `primary.orders` on secondary. This distinguishes data origin and avoids writing two clusters into one topic-partition in multi-directional topologies.
 
-### 4.3 Đồng bộ consumer offset
+### 4.3 Syncing Consumer Offsets
 
-Offset ở hai cluster không nhất thiết giống nhau. MM2 dùng offset-syncs và checkpoint topics để ánh xạ offset nguồn sang offset tương ứng ở topic remote. Trong Kafka 4.2:
+Offsets in two clusters are not necessarily identical. MM2 uses `offset-syncs` and `checkpoints` topics to map source offsets to corresponding offsets on remote topics. In Kafka 4.2:
 
-- `emit.checkpoints.enabled` mặc định bật.
-- `emit.checkpoints.interval.seconds` mặc định 60 giây.
-- `sync.group.offsets.enabled` mặc định tắt.
-- Khi bật `sync.group.offsets.enabled`, MM2 định kỳ ghi translated offsets vào `__consumer_offsets` ở target khi group đó không có consumer đang hoạt động trên target.
+- `emit.checkpoints.enabled` is enabled by default.
+- `emit.checkpoints.interval.seconds` defaults to 60 seconds.
+- `sync.group.offsets.enabled` is disabled by default.
+- When `sync.group.offsets.enabled` is enabled, MM2 periodically writes translated offsets into target `__consumer_offsets` when that group has no active consumers on the target.
 
-Vì vậy, việc “đã replicate topic” không đồng nghĩa consumer có thể tiếp tục chính xác từ cùng con số offset. Trước failover, phải kiểm tra checkpoint mới nhất, offset mapping, tên remote topic và group offset đã được đồng bộ hay chưa.
+Therefore, "having replicated the topic" does not mean consumers can resume at the exact same offset number. Before failover, check the latest checkpoints, offset mappings, remote topic names, and whether group offsets were synced.
 
-Không copy con số `CURRENT-OFFSET` từ primary sang secondary nếu chưa dịch offset. Offset được broker gán độc lập trên từng cluster.
+Never copy raw `CURRENT-OFFSET` numbers from primary to secondary without translating offsets. Offsets are assigned independently by brokers in each cluster.
 
-### 4.4 Replication latency và RPO
+### 4.4 Replication Latency and RPO
 
-MM2 cung cấp metric theo source, target, topic và partition, gồm:
+MM2 exposes metrics by source, target, topic, and partition, including:
 
 - `record-rate`, `record-count`.
 - `byte-rate`, `byte-count`.
@@ -247,40 +247,40 @@ MM2 cung cấp metric theo source, target, topic và partition, gồm:
 - `replication-latency-ms`.
 - `checkpoint-latency-ms`.
 
-Theo dõi lag lớn nhất theo partition, không chỉ trung bình toàn cluster. Một topic quan trọng có thể bị trễ dù dashboard tổng quan vẫn xanh.
+Monitor maximum lag per partition, not just cluster-wide averages. A critical topic can lag behind even while an overview dashboard stays green.
 
-### 4.5 Đồng bộ topic config có thể ảnh hưởng khả năng lưu dữ liệu
+### 4.5 Topic Config Sync Can Affect Data Retention
 
-Trong Kafka 4.2, `sync.topic.configs.enabled` mặc định bật để remote topic được cấu hình định kỳ theo topic nguồn. Điều này có thể làm target nhận cùng `cleanup.policy`, `retention.ms`, `retention.bytes` hoặc các cấu hình được phép đồng bộ.
+In Kafka 4.2, `sync.topic.configs.enabled` is enabled by default so remote topics are periodically configured to match source topics. This can cause the target to receive the same `cleanup.policy`, `retention.ms`, `retention.bytes`, or other sync-eligible configs.
 
-Nếu mục tiêu secondary là DR với retention dài hơn source, cần:
+If secondary's goal is DR with longer retention than primary, you must:
 
-1. Kiểm tra property filter của MM2.
-2. Quyết định rõ config nào phải giống source và config nào phải độc lập.
-3. Cấu hình filter/automation phù hợp để giữ retention ở target theo chính sách DR.
-4. Kiểm tra lại sau mỗi lần MM2 sync và sau thay đổi topic config.
+1. Check MM2's property filter.
+2. Decide explicitly which configs must match source and which must remain independent.
+3. Configure filters/automation to preserve target retention per DR policy.
+4. Re-verify after each MM2 sync and after topic config changes.
 
-Không chỉ đặt retention dài hơn một lần rồi cho rằng target sẽ giữ nguyên. Nếu config sync ghi đè, mục tiêu lưu trữ có thể bị phá vỡ.
+Do not simply set longer retention once and assume the target will retain it. If config sync overwrites it, archival/retention objectives can be broken.
 
-### 4.6 MM2 không phải backup
+### 4.6 MM2 Is Not a Backup
 
-MM2 hữu ích cho failover cluster và migration. Nó không tự cung cấp:
+MM2 is useful for cluster failover and migration. It does not inherently provide:
 
-- Bản snapshot bất biến theo thời điểm.
-- Kho lưu trữ nhiều phiên bản độc lập.
-- Cơ chế giữ dữ liệu sau khi source/target retention xóa.
-- Khôi phục business state trước khi producer ghi sai.
-- Bảo vệ khỏi thao tác xóa nhầm lan sang topology dự phòng.
+- Immutable point-in-time snapshots.
+- Independent multi-version storage.
+- Retention beyond source/target deletion policies.
+- Recovery of business state prior to erroneous producer writes.
+- Protection against accidental deletions propagating to standby topologies.
 
-Ngay cả khi dùng exactly-once support của MM2, điều đó chỉ liên quan đến semantics replicate trong phạm vi được hỗ trợ; nó không biến target thành backup point-in-time hoặc ngăn lỗi nghiệp vụ được replicate.
+Even when using MM2's exactly-once support, that pertains strictly to replication semantics within supported scope; it does not turn the target into a point-in-time backup or stop business errors from replicating.
 
-## 5. Thiết kế backup độc lập cho Kafka
+## 5. Designing Independent Backups for Kafka
 
-### 5.1 Backup logic ra object storage
+### 5.1 Logical Backups to Object Storage
 
-Một cách phổ biến là dùng Kafka Connect sink connector hoặc ứng dụng consumer để export record sang object storage như S3-compatible storage, Azure Blob hoặc Google Cloud Storage.
+A common approach uses a Kafka Connect sink connector or consumer application to export records to object storage such as S3-compatible storage, Azure Blob, or Google Cloud Storage.
 
-Backup nên lưu dữ liệu kèm tọa độ nguồn:
+Backups should store data alongside source coordinates:
 
 ```json
 {
@@ -302,110 +302,110 @@ Backup nên lưu dữ liệu kèm tọa độ nguồn:
 }
 ```
 
-Đây là envelope minh họa. Định dạng thực tế có thể là Avro, Protobuf, JSON hoặc binary; cần lưu schema reference và metadata đủ để decode.
+This is an illustrative envelope. Actual formats may be Avro, Protobuf, JSON, or binary; store schema references and metadata sufficient for decoding.
 
-Các trường quan trọng:
+Key fields:
 
-- Cluster nguồn và topic.
-- Partition và source offset.
+- Source cluster and topic.
+- Partition and source offset.
 - Record timestamp.
-- Key, value và headers.
-- Schema ID/version hoặc schema content cần thiết.
-- Thời điểm export và backup generation ID.
-- Checksum/manifest để xác minh object.
+- Key, value, and headers.
+- Schema ID/version or required schema content.
+- Export timestamp and backup generation ID.
+- Checksums/manifests to verify objects.
 
-Offset trên Kafka đích khi restore sẽ là offset mới. Lưu source coordinates giúp kiểm toán, deduplicate và truy vết record đã được phục hồi từ đâu.
+Offsets on the target Kafka cluster upon restore will be new offsets. Storing source coordinates enables auditing, deduplication, and tracing where restored records originated.
 
-### 5.2 Backup phải giữ được nhiều phiên bản
+### 5.2 Backups Must Retain Multiple Versions
 
-Nếu object storage chỉ giữ file mới nhất hoặc dùng cùng credential xóa với Kafka admin, lỗi xóa có thể ảnh hưởng luôn bản backup.
+If object storage keeps only the latest file or shares deletion credentials with Kafka admins, a deletion mistake can destroy backups too.
 
-Nên áp dụng:
+Apply:
 
-- Object versioning hoặc snapshot theo generation.
-- Retention độc lập với Kafka topic.
-- Object lock/immutability khi yêu cầu chống xóa.
-- Credential backup chỉ có quyền ghi/đọc cần thiết; quyền xóa thuộc nhóm khác.
-- Tài khoản hoặc project cloud riêng cho backup.
-- Mã hóa dữ liệu và quản lý key độc lập.
-- Replication của kho backup sang failure domain khác nếu cần.
-- Kiểm tra checksum và manifest sau mỗi đợt backup.
+- Object versioning or generation-based snapshots.
+- Retention independent of Kafka topics.
+- Object lock/immutability when deletion protection is required.
+- Backup credentials scoped strictly to necessary read/write permissions; delete permissions belong to another team.
+- A separate cloud account or project for backups.
+- Data encryption and independent key management.
+- Replication of the backup store to another failure domain if needed.
+- Verification of checksums and manifests after every backup run.
 
-### 5.3 Backup raw event và backup current state
+### 5.3 Raw Event Backups vs. Current State Backups
 
-Hai dạng backup có mục tiêu khác nhau:
+Two backup styles serve different goals:
 
-| Dạng | Nội dung | Phục hồi được gì? |
+| Style | Content | What Can Be Recovered? |
 |---|---|---|
-| Event archive | Các event theo thời gian, có source offset và metadata | Replay lịch sử trong thời hạn archive |
-| State snapshot | Trạng thái mới nhất của mỗi key tại một thời điểm | Khôi phục nhanh trạng thái hiện tại |
-| Cluster DR mirror | Bản sao topic đang chạy ở cluster khác | Failover dịch vụ với lag/RPO nhất định |
+| Event archive | Events over time with source offsets and metadata | Replay history within the archive window |
+| State snapshot | Latest state of each key at a point in time | Fast restoration of current state |
+| Cluster DR mirror | Live topic copies on another cluster | Service failover within a specific lag/RPO |
 
-Với event sourcing hoặc audit, cần archive lịch sử event đầy đủ trước khi compaction/retention loại bỏ dữ liệu.
+For event sourcing or auditing, archive full event history before compaction/retention removes data.
 
-Với compacted topic dùng làm changelog/state store, một snapshot trạng thái mới nhất có thể đủ để dựng lại state hiện tại, nhưng không khôi phục được mọi phiên bản cũ của key. Nếu cần khôi phục giá trị trước tombstone hoặc một trạng thái tại thời điểm lịch sử, cần event archive hoặc backup snapshot theo thời gian.
+For compacted topics acting as changelogs/state stores, a latest-state snapshot may suffice to rebuild current state, yet cannot recover every historical key version. If recovering pre-tombstone values or a historical point-in-time state is needed, you need an event archive or time-indexed backup snapshots.
 
-### 5.4 Tiered storage không mặc nhiên là backup
+### 5.4 Tiered Storage Is Not Automatically a Backup
 
-Kafka tiered storage có thể chuyển segment cũ sang remote storage để mở rộng thời gian lưu và giảm chi phí disk local. Tuy nhiên, dữ liệu vẫn thuộc lifecycle của topic/cluster:
+Kafka tiered storage can offload old segments to remote storage to extend retention and lower local disk costs. However, data remains governed by topic/cluster lifecycles:
 
-- Topic retention vẫn quyết định thời gian lưu tổng thể.
-- Local retention và remote retention có vai trò khác nhau.
-- Xóa topic hoặc thay đổi remote storage config có thể tác động đến dữ liệu remote theo cấu hình.
-- Metadata và quyền truy cập cluster vẫn cần để đọc lại dữ liệu.
+- Topic retention still determines total retention duration.
+- Local retention and remote retention play distinct roles.
+- Deleting a topic or changing remote storage configs can affect remote data per configuration.
+- Cluster metadata and access permissions are still needed to read data back.
 
-Tiered storage giúp lưu trữ dài hạn và đọc lại segment cũ, nhưng không thay thế bản backup độc lập, bất biến và có quy trình restore riêng.
+Tiered storage aids long-term retention and reading old segments, but does not replace independent, immutable backups with dedicated restore procedures.
 
-### 5.5 Snapshot filesystem cần tính nhất quán
+### 5.5 Filesystem Snapshots Require Consistency
 
-Không nên coi việc copy trực tiếp thư mục `log.dirs` của broker đang chạy là một phương pháp backup Kafka an toàn. Kafka quản lý log segment, index, checkpoint, metadata và trạng thái cluster; snapshot không nhất quán giữa broker hoặc disk có thể không khôi phục được.
+Copying `log.dirs` directories directly from running brokers should not be treated as a safe Kafka backup method. Kafka manages log segments, indexes, checkpoints, metadata, and cluster state; inconsistent snapshots across brokers or disks may be unrecoverable.
 
-Nếu sử dụng storage snapshot hoặc giải pháp backup ở tầng hạ tầng:
+If using storage snapshots or infrastructure-level backup tools:
 
-- Dùng quy trình được nhà cung cấp hỗ trợ cho Kafka.
-- Xác định cách quiesce/stop broker và bảo đảm snapshot nhất quán.
-- Ghi lại cluster ID, node identity, broker mapping và cấu hình storage.
-- Có quy trình restore vào môi trường cô lập để kiểm tra.
-- Không format hoặc ghi đè storage gốc trong lúc chưa xác minh backup.
+- Use a Kafka-supported procedure from the vendor.
+- Define how to quiesce/stop brokers and guarantee snapshot consistency.
+- Record cluster ID, node identities, broker mappings, and storage configs.
+- Maintain a workflow to restore into an isolated environment for verification.
+- Never format or overwrite original storage before verifying the backup.
 
-## 6. Backup cả dữ liệu và metadata
+## 6. Backing Up Both Data and Metadata
 
-Backup chỉ có file record chưa đủ để khôi phục một hệ thống Kafka production. Cần xác định các thành phần đi kèm.
+A backup containing only record files is insufficient to restore a production Kafka system. Identify accompanying components.
 
-| Thành phần | Cần lưu gì? | Vì sao quan trọng? |
+| Component | What to Store? | Why It Matters |
 |---|---|---|
-| Topic | Tên, partition count, RF, cleanup policy, retention, config | Tạo lại đúng cấu trúc và semantics |
-| Record | Key, value, headers, timestamp, source partition/offset | Khôi phục dữ liệu |
-| Schema Registry | Schema, subject, version, compatibility settings, schema ID mapping | Deserialize và kiểm tra tương thích |
-| ACL | Principal, resource, operation, host/pattern | Khôi phục quyền truy cập |
-| Consumer group | Group ID, checkpoint/offset mapping và policy resume | Tiếp tục xử lý có kiểm soát |
-| Kafka Connect | Connector config, plugin/version, source/sink offsets và secrets reference | Khôi phục pipeline tích hợp |
-| Kafka Streams | Application ID, input/output topics, changelog/repartition topics, state rebuild procedure | Dựng lại stream processing state |
-| Broker/cluster | Cluster ID, node ID mapping, listener, rack, storage và config as code | Khởi tạo/khôi phục môi trường |
-| Security | TLS/SASL config, certificates, key references, secret manager policy | Cho ứng dụng kết nối an toàn |
+| Topics | Name, partition count, RF, cleanup policy, retention, configs | Recreate exact structure and semantics |
+| Records | Key, value, headers, timestamp, source partition/offset | Restore data |
+| Schema Registry | Schemas, subjects, versions, compatibility settings, schema ID mappings | Deserialize and verify compatibility |
+| ACLs | Principals, resources, operations, hosts/patterns | Restore access permissions |
+| Consumer groups | Group IDs, checkpoint/offset mappings, and resume policies | Resume processing in a controlled way |
+| Kafka Connect | Connector configs, plugins/versions, source/sink offsets, and secret references | Restore integration pipelines |
+| Kafka Streams | `application.id`, input/output topics, changelog/repartition topics, state rebuild procedures | Rebuild stream processing state |
+| Brokers/cluster | Cluster ID, node ID mappings, listeners, racks, storage, and config-as-code | Initialize/recover environment |
+| Security | TLS/SASL configs, certificates, key references, secret manager policies | Allow applications to connect securely |
 
-Không nên export rồi restore thô các internal topics như `__consumer_offsets`, `__transaction_state` hoặc internal topics của Connect/Streams như thể chúng là business topic. Dùng API, công cụ và quy trình restore phù hợp cho từng loại metadata. Offset consumer group và transaction state cần được xử lý riêng; không thể tùy tiện ghi chúng như record nghiệp vụ.
+Do not blindly export and restore internal topics like `__consumer_offsets`, `__transaction_state`, or Connect/Streams internal topics as though they were business topics. Use APIs, tools, and restore procedures appropriate for each metadata type. Consumer group offsets and transaction state require specialized handling; they cannot simply be produced like business records.
 
-Giữ cấu hình cluster dưới dạng code (Git/IaC) giúp tạo lại topic, ACL, connector và broker config có thể kiểm soát. Secret không nên lưu plaintext trong manifest backup; chỉ lưu reference đến secret manager và quy trình cấp lại.
+Keeping cluster configuration as code (Git/IaC) enables reproducible recreation of topics, ACLs, connectors, and broker configs. Secrets must not be stored in plaintext inside backup manifests; store references to secret managers and re-provisioning workflows instead.
 
-## 7. Khôi phục dữ liệu đã xóa hoặc ghi sai
+## 7. Recovering Deleted or Corrupted Data
 
-### 7.1 Nguyên tắc xử lý ban đầu
+### 7.1 Initial Response Principles
 
-Khi phát hiện dữ liệu bị xóa hoặc hỏng:
+When deleted or corrupted data is discovered:
 
-1. Xác định loại thao tác: tombstone, retention, topic deletion hay producer ghi sai.
-2. Ghi nhận thời điểm phát hiện và khoảng thời gian có thể bị ảnh hưởng.
-3. Bảo toàn backup, archive, log audit và metadata liên quan.
-4. Ngăn lỗi tiếp tục lan rộng theo runbook: dừng writer lỗi, cô lập credential hoặc tạm dừng flow replication nếu cần thiết và đã hiểu tác động.
-5. Không xóa/ghi đè target cluster hoặc bản backup trong lúc điều tra.
-6. Chọn mốc khôi phục trước khi sự cố bắt đầu.
+1. Classify the operation: tombstone, retention, topic deletion, or erroneous producer writes.
+2. Record the detection timestamp and potentially impacted time window.
+3. Preserve backups, archives, audit logs, and related metadata.
+4. Stop further propagation per runbook: halt faulty writers, isolate credentials, or pause replication flows if necessary and impact is understood.
+5. Never delete/overwrite the target cluster or backups during investigation.
+6. Choose a recovery point before the incident began.
 
-Nếu chỉ dừng replication mà producer lỗi vẫn tiếp tục ghi, source vẫn có thể tiếp tục hỏng dữ liệu. Nếu tiếp tục replication trong khi source đang phát dữ liệu sai, target có thể nhận thêm dữ liệu sai. Phải xử lý cả nguồn phát sinh lỗi lẫn đường lan truyền.
+If you stop only replication while the faulty producer keeps writing, the source continues corrupting data. If replication continues while the source emits bad data, the target receives more bad data. Address both the error source and the propagation path.
 
-### 7.2 Khôi phục tombstone đã xóa key
+### 7.2 Recovering Keys Deleted by Tombstones
 
-Giả sử compacted topic có:
+Suppose a compacted topic has:
 
 ```text
 offset 100: account-9 -> {"balance": 500}
@@ -413,149 +413,149 @@ offset 200: account-9 -> {"balance": 700}
 offset 300: account-9 -> null
 ```
 
-Nếu tombstone đã làm giá trị cũ biến mất khỏi log, không thể seek về offset 100 để đọc lại nếu compaction đã loại segment record đó. Cần:
+Once a tombstone removes old values from the log, you cannot seek back to offset 100 to re-read if compaction already purged that record's segment. You must:
 
-- Tìm event archive hoặc snapshot trước offset 300.
-- Khôi phục giá trị cũ từ backup vào topic phục hồi riêng.
-- Xác minh trạng thái nghiệp vụ với database/source-of-truth.
-- Nếu cần cập nhật lại topic hiện tại, phát event phục hồi có event ID và lý do rõ ràng theo quy trình nghiệp vụ.
+- Locate an event archive or snapshot prior to offset 300.
+- Restore old values from backup into a separate recovery topic.
+- Verify business state against databases/sources of truth.
+- If the live topic must be updated, emit a recovery event with an explicit event ID and reason per business workflow.
 
-Không xóa tombstone khỏi một compacted topic bằng cách chỉnh log segment thủ công. Hãy khôi phục state bằng record mới có key và value hợp lệ hoặc dựng lại topic từ backup.
+Never remove a tombstone from a compacted topic by manually editing log segments. Restore state using a new record with a valid key and value, or rebuild the topic from backup.
 
-### 7.3 Khôi phục dữ liệu đã hết retention
+### 7.3 Recovering Data Expired by Retention
 
-Nếu `retention.ms` hoặc `retention.bytes` đã xóa segment:
+If `retention.ms` or `retention.bytes` deleted segments:
 
-- Kiểm tra object archive/tiered storage và chính sách lifecycle.
-- Kiểm tra backup có chứa khoảng offset/thời gian cần phục hồi không.
-- Xác định khoảng dữ liệu mất theo partition.
-- Import dữ liệu vào topic mới hoặc môi trường recovery riêng.
-- Kiểm tra timestamp, key, header, schema và source coordinates.
+- Check object archives/tiered storage and lifecycle policies.
+- Check whether backups hold the needed offset/time range.
+- Identify the missing data range per partition.
+- Import data into a new topic or isolated recovery environment.
+- Verify timestamps, keys, headers, schemas, and source coordinates.
 
-Nếu không có backup hoặc nguồn upstream còn giữ dữ liệu, Kafka không thể tái tạo record đã bị retention xóa. Consumer group offset cũ cũng không làm dữ liệu quay trở lại.
+Without backups or an upstream source still retaining the data, Kafka cannot recreate records deleted by retention. Old consumer group offsets will not bring data back either.
 
-### 7.4 Khôi phục topic đã bị xóa
+### 7.4 Recovering a Deleted Topic
 
-Quy trình tổng quát:
+General procedure:
 
-1. Tạo topic phục hồi mới với partition count và config đúng từ manifest.
-2. Đọc backup theo thứ tự source partition/offset.
-3. Produce record vào topic phục hồi; broker sẽ gán offset mới.
-4. Kiểm tra record count, checksum, schema và business invariants.
-5. Khôi phục ACL, connector và consumer config.
-6. Chọn consumer group mới hoặc tính toán offset resume phù hợp.
-7. Chuyển ứng dụng sang topic phục hồi sau khi xác minh.
+1. Create a new recovery topic with the right partition count and configs from the manifest.
+2. Read the backup in source partition/offset order.
+3. Produce records into the recovery topic; brokers will assign new offsets.
+4. Verify record counts, checksums, schemas, and business invariants.
+5. Restore ACLs, connector configs, and consumer configs.
+6. Pick a new consumer group or calculate appropriate resume offsets.
+7. Switch applications to the recovery topic once verified.
 
-Nên dùng tên tạm như `orders.restore-2026-11-20` trong giai đoạn kiểm tra để tránh ghi đè topic hiện tại hoặc tạo split-brain. Chỉ chuyển tên/route ứng dụng sau khi restore được duyệt.
+Use a temporary name like `orders.restore-2026-11-20` during validation to avoid overwriting live topics or causing split-brain. Switch application names/routes only after restoration is approved.
 
-### 7.5 Khôi phục dữ liệu sai do producer
+### 7.5 Recovering Bad Data Written by Producers
 
-Nếu producer ghi một loạt event sai:
+If producers wrote a batch of bad events:
 
-- Dừng hoặc sửa producer lỗi.
-- Xác định offset/time range đầu tiên bị ảnh hưởng.
-- Chọn backup point-in-time trước event sai.
-- Khôi phục sang topic/cluster cô lập.
-- Replay event hợp lệ từ nguồn-of-truth nếu có.
-- Dùng event ID/idempotency key để tránh side effect trùng.
-- Reconcile với database và các hệ thống downstream.
+- Stop or fix the faulty producer.
+- Identify the first impacted offset/time range.
+- Select a point-in-time backup prior to the bad events.
+- Restore to an isolated topic/cluster.
+- Replay valid events from the source of truth if available.
+- Use event IDs/idempotency keys to avoid duplicate side effects.
+- Reconcile with databases and downstream systems.
 
-Không chỉ xóa các record sai bằng tombstone nếu topic cần audit/event history. Trong event-sourced system, cách đúng có thể là phát corrective event hoặc rebuild projection theo quy tắc nghiệp vụ.
+Do not simply delete bad records with tombstones if the topic requires audit/event history. In event-sourced systems, the proper fix may be emitting corrective events or rebuilding projections per business rules.
 
-## 8. Khôi phục ứng dụng và consumer offset
+## 8. Recovering Applications and Consumer Offsets
 
-### 8.1 Offset ở cluster DR
+### 8.1 Offsets on the DR Cluster
 
-Trong MM2, offset nguồn và offset remote khác nhau do record được produce lại ở target. Offset-syncs/checkpoints giúp ánh xạ vị trí tương ứng. Tuy nhiên, checkpoint có thể trễ so với lần commit cuối ở source.
+In MM2, source offsets and remote offsets differ because records are re-produced on the target. `offset-syncs`/`checkpoints` map corresponding positions. However, checkpoints can lag behind the latest commits on source.
 
-Khi failover:
+During failover:
 
-- Dừng consumer ở primary nếu còn khả năng điều khiển.
-- Xác định checkpoint mới nhất của từng group/topic/partition.
-- Dùng offset translation của MM2 hoặc công cụ phù hợp để chọn vị trí đọc trên remote topic.
-- Đánh giá phần record có thể bị xử lý lại hoặc chưa được replicate.
-- Dùng idempotent consumer để xử lý duplicate an toàn.
+- Stop consumers on primary if controllable.
+- Identify the latest checkpoint per group/topic/partition.
+- Use MM2 offset translation or appropriate tooling to pick read positions on remote topics.
+- Assess records that may be reprocessed or remain unreplicated.
+- Use idempotent consumers to handle duplicates safely.
 
-Không copy committed offset nguyên trạng sang remote topic vì offset space khác nhau.
+Never copy committed offsets verbatim to remote topics because offset spaces differ.
 
-### 8.2 Offset khi restore từ backup archive
+### 8.2 Offsets When Restoring from Backup Archives
 
-Khi import backup vào topic mới, Kafka gán offset mới. Có hai cách vận hành:
+When importing backups into a new topic, Kafka assigns new offsets. Two operational approaches:
 
-- **Replay từ đầu:** tạo consumer group mới và đọc toàn bộ dữ liệu đã phục hồi, phù hợp với rebuild state hoặc projection.
-- **Resume từ mốc nghiệp vụ:** dùng source coordinates, timestamp, event ID hoặc manifest để xác định vị trí tương ứng trong topic mới, sau đó cấu hình offset mới.
+- **Replay from the beginning:** create a new consumer group and read all restored data, suitable for rebuilding state or projections.
+- **Resume from a business milestone:** use source coordinates, timestamps, event IDs, or manifests to find corresponding positions in the new topic, then configure new offsets.
 
-Không dùng source offset làm target offset trực tiếp. Nếu backup lưu source partition/offset, có thể xây dựng mapping sau khi import hoặc lưu source coordinates trong record envelope.
+Never use source offsets directly as target offsets. If backups preserve source partitions/offsets, you can build a mapping after import or store source coordinates inside record envelopes.
 
-### 8.3 Exactly-once không thay thế backup
+### 8.3 Exactly-Once Does Not Replace Backups
 
-Kafka transactions và idempotent producer giúp kiểm soát duplicate và tính nhất quán trong phạm vi protocol hỗ trợ. Chúng không bảo vệ trước:
+Kafka transactions and idempotent producers control duplicates and consistency within supported protocol boundaries. They do not protect against:
 
-- Producer gửi event sai về nghiệp vụ.
-- Người dùng xóa topic hoặc dữ liệu.
-- Retention/compaction xóa lịch sử.
-- Cluster và metadata cùng mất.
-- Backup bị ghi đè hoặc bị xóa.
+- Producers sending semantically wrong business events.
+- Users deleting topics or data.
+- Retention/compaction purging history.
+- Simultaneous loss of cluster and metadata.
+- Backups being overwritten or deleted.
 
-Exactly-once là delivery/processing semantics trong một workflow cụ thể; backup là khả năng khôi phục dữ liệu độc lập.
+Exactly-once is a delivery/processing semantics within a specific workflow; backup is the independent capability to restore data.
 
-## 9. Quy trình failover sang cluster dự phòng
+## 9. Failover Procedure to a Standby Cluster
 
-### Bước 1 — Xác nhận sự cố và RPO
+### Step 1 — Confirm the Incident and RPO
 
-- Xác định primary mất hoàn toàn hay chỉ mất kết nối tạm thời.
-- Kiểm tra MM2 flow và replication lag cuối cùng.
-- Kiểm tra record-age/replication-latency theo topic-partition.
-- Xác định RPO thực tế và phần dữ liệu có thể chưa tới secondary.
+- Determine whether primary is totally lost or temporarily disconnected.
+- Check MM2 flows and the latest replication lag.
+- Check `record-age`/`replication-latency` per topic-partition.
+- Determine actual RPO and data potentially missing on secondary.
 
-### Bước 2 — Fence nguồn cũ
+### Step 2 — Fence the Old Source
 
-- Ngăn producer tiếp tục ghi vào primary cũ nếu nó còn có thể hoạt động.
-- Thu hồi hoặc vô hiệu hóa đường ghi/credential theo quy trình.
-- Tránh để hai cluster cùng nhận ghi cho cùng business stream ngoài thiết kế active-active.
-- Ghi lại thời điểm cutover và cluster được chọn làm source of truth mới.
+- Stop producers from continuing to write to old primary if it might still be alive.
+- Revoke or disable write paths/credentials per procedure.
+- Prevent both clusters from accepting writes for the same business stream outside active-active design.
+- Record the cutover timestamp and which cluster is designated the new source of truth.
 
-### Bước 3 — Kiểm tra secondary
+### Step 3 — Inspect Secondary
 
-- Topic remote đã được tạo đủ partition chưa.
-- Replication lag có nằm trong RPO không.
-- Topic config, cleanup policy và retention có đúng chính sách DR không.
-- ACL, schema, connector và network/security đã sẵn sàng chưa.
-- Consumer group checkpoints/translated offsets có đủ mới không.
+- Have remote topics been created with all required partitions?
+- Is replication lag within RPO?
+- Do topic configs, cleanup policies, and retention match DR policy?
+- Are ACLs, schemas, connectors, and network/security ready?
+- Are consumer group checkpoints/translated offsets fresh enough?
 
-### Bước 4 — Chuyển ứng dụng
+### Step 4 — Switch Applications
 
-- Cập nhật bootstrap servers và tên remote topics.
-- Chọn consumer group và offset resume đã được xác minh.
-- Khởi động consumer trước hoặc theo thứ tự phụ thuộc nghiệp vụ.
-- Bật producer sau khi xác nhận chỉ một nơi nhận ghi.
-- Theo dõi duplicate, lag, throughput và downstream consistency.
+- Update bootstrap servers and remote topic names.
+- Select verified consumer groups and resume offsets.
+- Start consumers first or in business dependency order.
+- Enable producers after confirming only one site accepts writes.
+- Monitor duplicates, lag, throughput, and downstream consistency.
 
-### Bước 5 — Xác minh hoạt động
+### Step 5 — Verify Operations
 
-- Gửi/đọc thử event kiểm soát.
-- Xác minh ordering theo key/partition.
-- Kiểm tra database và side effect downstream.
-- Theo dõi consumer lag và replication metrics.
-- Ghi nhận RPO/RTO thực tế so với mục tiêu.
+- Send/read controlled test events.
+- Verify ordering per key/partition.
+- Check databases and downstream side effects.
+- Monitor consumer lag and replication metrics.
+- Record actual RPO/RTO against targets.
 
-## 10. Failback và tránh split-brain
+## 10. Failback and Avoiding Split-Brain
 
-Failback là đưa hệ thống trở lại cluster ban đầu sau khi cluster đó phục hồi. Không nên chỉ đổi bootstrap server về primary cũ.
+Failback returns the system to the original cluster after that cluster recovers. Never merely point bootstrap servers back to old primary.
 
-Trong thời gian failover, secondary có thể đã nhận thêm dữ liệu mới. Primary cũ có thể thiếu những record này hoặc chứa một nhánh lịch sử khác. Cần quyết định rõ:
+During failover, secondary may have received new data. Old primary may lack those records or contain a diverging branch of history. Explicitly decide:
 
-1. Cluster nào là nguồn dữ liệu chuẩn sau failover.
-2. Những record mới ở secondary được replicate/reconcile về primary cũ như thế nào.
-3. Có cần rebuild primary từ secondary hay không.
-4. Cách tránh vòng lặp replication và trùng event trong active-active.
-5. Thời điểm nào được phép chuyển producer/consumer trở lại.
+1. Which cluster is the authoritative data source post-failover.
+2. How new records on secondary are replicated/reconciled back to old primary.
+3. Whether old primary must be rebuilt from secondary.
+4. How to avoid replication loops and duplicate events in active-active.
+5. When producers/consumers are allowed to switch back.
 
-Với active-passive, quy trình phổ biến là ngừng ghi vào secondary theo cửa sổ cutover, replicate/reconcile dữ liệu phát sinh trong thời gian DR, xác minh offset/record rồi mới chuyển ứng dụng. Với active-active, cần replication policy, origin metadata, conflict resolution và idempotency được thiết kế trước; không thể giải quyết chỉ bằng việc bật flow hai chiều.
+For active-passive, a common procedure pauses writes on secondary during a cutover window, replicates/reconciles data generated during DR, verifies offsets/records, and then switches applications. For active-active, replication policies, origin metadata, conflict resolution, and idempotency must be pre-designed; enabling bidirectional flows alone cannot solve it.
 
-## 11. Kiến trúc bảo vệ dữ liệu nên kết hợp
+## 11. Recommended Layered Data Protection Architecture
 
-Một hệ thống quan trọng thường cần cả ba lớp:
+Critical systems usually require all three layers:
 
 ```mermaid
 flowchart TB
@@ -567,129 +567,129 @@ flowchart TB
     O -->|Point-in-time restore| R[Isolated recovery cluster/topic]
 ```
 
-Mỗi lớp có mục tiêu riêng:
+Each layer has a distinct purpose:
 
-- RF/ISR giúp chịu lỗi broker trong primary.
-- MM2 giúp chuyển workload sang secondary khi mất primary.
-- Object storage backup giữ lịch sử độc lập để khôi phục dữ liệu bị xóa/sai.
-- Recovery cluster giúp kiểm tra dữ liệu trước khi đưa trở lại production.
+- RF/ISR tolerates broker failures inside primary.
+- MM2 shifts workloads to secondary if primary is lost.
+- Object storage backups keep independent history to recover deleted/corrupted data.
+- A recovery cluster validates restored data before returning to production.
 
-Không đặt backup trong cùng cluster, cùng credential xóa hoặc cùng retention lifecycle với dữ liệu cần bảo vệ.
+Never store backups in the same cluster, under the same delete credentials, or within the same retention lifecycle as the protected data.
 
-## 12. Xác định RPO và RTO
+## 12. Defining RPO and RTO
 
 ### 12.1 RPO
 
-RPO (Recovery Point Objective) là mức dữ liệu tối đa có thể chấp nhận mất khi xảy ra sự cố.
+RPO (Recovery Point Objective) is the maximum acceptable data loss during an incident.
 
-Với geo-replication, RPO phụ thuộc replication lag tại thời điểm lỗi. Với backup định kỳ, RPO phụ thuộc khoảng thời gian giữa các bản backup và thời điểm backup hoàn tất.
+With geo-replication, RPO depends on replication lag at failure time. With scheduled backups, RPO depends on the interval between backups and backup completion times.
 
-Ví dụ:
+Example:
 
-- MM2 replication latency mục tiêu dưới 5 giây.
-- Backup archive hoàn tất mỗi 15 phút.
-- Sự cố xảy ra giữa hai lần backup.
+- Target MM2 replication latency under 5 seconds.
+- Backup archive completes every 15 minutes.
+- An incident strikes between two backup runs.
 
-RPO của failover cluster có thể nhỏ hơn RPO của khôi phục từ backup, nhưng cần đo lag thực tế; không dùng cấu hình interval thay cho metric quan sát.
+Cluster failover RPO can be smaller than backup-restore RPO, yet you must measure actual lag rather than substituting interval configs for observed metrics.
 
 ### 12.2 RTO
 
-RTO (Recovery Time Objective) là thời gian tối đa để dịch vụ khôi phục hoạt động ở mức đã thống nhất.
+RTO (Recovery Time Objective) is the maximum allowed duration to restore service to an agreed operational level.
 
-RTO có thể gồm:
+RTO can include:
 
 \[
 T_{RTO}=T_{detect}+T_{decision}+T_{fence}+T_{promote}+T_{application}
 \]
 
-Nếu cần restore từ object storage, cộng thêm thời gian tạo topic, import record, xác minh và chuyển ứng dụng. Khôi phục hàng trăm GB/TB có thể mất lâu hơn nhiều so với chuyển sang cluster standby đã được replicate.
+If restoring from object storage is needed, add time to create topics, import records, verify, and switch applications. Restoring hundreds of GBs/TBs can take much longer than switching to an already-replicated standby cluster.
 
-### 12.3 Mục tiêu khôi phục cần kiểm thử
+### 12.3 Recovery Targets to Test
 
-| Kịch bản | RPO cần đo | RTO cần đo |
+| Scenario | RPO to Measure | RTO to Measure |
 |---|---|---|
-| Một broker lỗi | Mất dữ liệu đã ACK theo RF/ISR policy | Thời gian leader election và replica catch-up |
-| Mất primary cluster | MM2 replication lag cuối cùng | Thời gian fence và cutover ứng dụng |
-| Xóa nhầm key | Thời điểm backup trước tombstone/compaction | Thời gian restore state và reconcile |
-| Xóa topic | Backup data + metadata gần nhất | Thời gian tạo topic, import và chuyển route |
-| Producer ghi sai dữ liệu | Point-in-time trước event lỗi | Thời gian xác định phạm vi và rebuild |
+| Single broker failure | ACKed data loss per RF/ISR policy | Leader election and replica catch-up time |
+| Primary cluster outage | Latest MM2 replication lag | Fencing and application cutover time |
+| Accidental key deletion | Backup point prior to tombstone/compaction | State restore and reconciliation time |
+| Topic deletion | Latest data + metadata backup | Topic creation, import, and rerouting time |
+| Producer writes bad data | Point-in-time before bad events | Scoping and rebuild time |
 
-## 13. Kiểm thử backup và recovery
+## 13. Testing Backups and Recovery
 
-Backup chỉ đáng tin khi đã restore thành công trong môi trường kiểm thử.
+A backup is trustworthy only after a successful restore in a test environment.
 
-### 13.1 Kiểm thử định kỳ
+### 13.1 Periodic Testing
 
-1. Tạo một topic mẫu có key, value, headers, timestamp và schema.
-2. Ghi một tập record có source coordinates.
-3. Chạy geo-replication và đo replication lag.
-4. Export cùng dữ liệu sang object storage.
-5. Gửi tombstone hoặc mô phỏng retention/delete trong môi trường thử.
-6. Khôi phục dữ liệu từ backup sang topic mới.
-7. Xác minh checksum, record count, key state và schema.
-8. Khởi động consumer group mới và kiểm tra side effect/idempotency.
-9. Thực hiện failover/failback theo runbook.
-10. Ghi thời gian thực tế và cập nhật RPO/RTO.
+1. Create a sample topic with keys, values, headers, timestamps, and schemas.
+2. Write a set of records carrying source coordinates.
+3. Run geo-replication and measure replication lag.
+4. Export the same data to object storage.
+5. Send tombstones or simulate retention/deletion in a test environment.
+6. Restore data from backup into a new topic.
+7. Verify checksums, record counts, key states, and schemas.
+8. Start a new consumer group and verify side effects/idempotency.
+9. Execute failover/failback per runbook.
+10. Record actual timings and update RPO/RTO.
 
-### 13.2 Kiểm tra tính toàn vẹn
+### 13.2 Integrity Verification
 
-Nên xác minh:
+Verify:
 
-- Record count theo topic/partition và time window.
-- Source offset range và các khoảng trống đã biết.
-- Checksum theo file/partition hoặc manifest.
-- Schema ID/version và khả năng deserialize.
-- Key distribution và trạng thái compacted topic.
-- ACL và quyền truy cập sau restore.
-- Consumer offset mapping và số record bị xử lý lại.
-- Business invariants, ví dụ tổng tiền hoặc số đơn hàng.
+- Record counts by topic/partition and time window.
+- Source offset ranges and known gaps.
+- File/partition or manifest checksums.
+- Schema IDs/versions and deserialization capability.
+- Key distribution and compacted topic state.
+- ACLs and access permissions post-restore.
+- Consumer offset mappings and reprocessed record counts.
+- Business invariants, such as total amount or order counts.
 
-Record count giống nhau không đủ chứng minh dữ liệu giống nhau. Hãy dùng checksum hoặc kiểm tra nghiệp vụ trên một mẫu đủ lớn.
+Matching record counts alone are insufficient to prove identical data. Use checksums or business checks over a sufficiently large sample.
 
-## 14. Các lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Coi RF=3 là backup | Xóa nhầm hoặc dữ liệu sai vẫn có trên mọi replica | Thêm backup độc lập và restore test |
-| Coi MM2 là bản backup bất biến | Lỗi logic/tombstone có thể sang target | Giữ object archive có versioning/immutability |
-| Không theo dõi replication lag | RPO thực tế vượt mục tiêu | Theo dõi record-age, replication latency theo partition |
-| Nghĩ offset primary bằng offset secondary | Consumer resume sai vị trí | Dùng MM2 checkpoint/offset translation |
-| Bỏ qua sync.topic.configs.enabled | Target có thể kế thừa retention/compaction source | Rà soát config filter và retention DR |
-| Bật flow hai chiều mà không có conflict policy | Loop, duplicate hoặc ghi đè state | Thiết kế namespace/origin và conflict resolution |
-| Dùng chung credential có quyền xóa cho backup | Lỗi quản trị có thể xóa luôn bản backup | Tách IAM, account và quyền xóa |
-| Backup compacted topic chỉ giữ state hiện tại | Không khôi phục được phiên bản cũ | Archive event trước compaction |
-| Coi tiered storage là backup | Lifecycle topic vẫn có thể xóa dữ liệu remote | Thêm backup độc lập |
-| Copy log.dirs tùy tiện khi broker đang chạy | Snapshot không nhất quán | Dùng giải pháp snapshot được hỗ trợ và test restore |
-| Restore trực tiếp đè lên topic production | Tạo split-brain hoặc duplicate | Restore vào topic/cluster cô lập trước |
-| Không kiểm thử failback | Primary và secondary lệch lịch sử sau DR | Có runbook reconcile và rehearsal |
+| Treating RF=3 as backup | Accidental deletions or bad data exist on all replicas | Add independent backups and restore tests |
+| Treating MM2 as immutable backup | Logical errors/tombstones replicate to target | Maintain versioned/immutable object archives |
+| Ignoring replication lag | Actual RPO exceeds target | Monitor per-partition `record-age` and replication latency |
+| Assuming primary offset equals secondary offset | Consumers resume at wrong positions | Use MM2 checkpoints/offset translation |
+| Ignoring `sync.topic.configs.enabled` | Target may inherit source retention/compaction | Review config filters and DR retention |
+| Enabling bidirectional flows without conflict policies | Loops, duplicates, or state overwrites | Design namespaces/origins and conflict resolution |
+| Sharing backup delete credentials | Admin errors can delete backups too | Separate IAM, accounts, and delete permissions |
+| Backing up compacted topics with current state only | Cannot recover old versions | Archive events before compaction |
+| Treating tiered storage as backup | Topic lifecycle can still remove remote data | Add independent backups |
+| Copying `log.dirs` arbitrarily on running brokers | Inconsistent snapshots | Use supported snapshot tools and test restores |
+| Restoring directly over production topics | Causes split-brain or duplicates | Restore into isolated topics/clusters first |
+| Never testing failback | Primary and secondary diverge after DR | Maintain reconciliation runbooks and rehearsals |
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- Có RF/ISR phù hợp để chịu lỗi broker trong mỗi cluster.
-- Có geo-replication sang cluster ở failure domain khác.
-- MM2 flow, topic filters, group filters và ACL/config sync được quản lý bằng code.
-- Replication latency và checkpoint latency có dashboard/alert.
-- Offset translation được kiểm thử với consumer group thật.
-- Target retention/compaction được rà soát, không vô tình kế thừa chính sách không phù hợp.
-- Backup độc lập nằm ngoài cluster và có versioning/immutability phù hợp.
-- Backup giữ key, value, headers, timestamp, schema và source coordinates.
-- Metadata như topic config, ACL, schema, connector và secret references được backup riêng.
-- Retention backup dài hơn khoảng phục hồi tối đa.
-- Có quy trình restore vào môi trường cô lập.
-- Có kiểm tra checksum, record count và business invariants.
-- Có runbook failover, fence source, cutover và failback.
-- RPO/RTO được đo qua diễn tập, không chỉ ghi trong tài liệu.
-- Có người chịu trách nhiệm quyết định nguồn dữ liệu chuẩn sau DR.
+- Appropriate RF/ISR exists to tolerate broker failures in each cluster.
+- Geo-replication exists to a cluster in another failure domain.
+- MM2 flows, topic filters, group filters, and ACL/config sync managed as code.
+- Replication latency and checkpoint latency have dashboards/alerts.
+- Offset translation tested with real consumer groups.
+- Target retention/compaction reviewed so inappropriate policies are not accidentally inherited.
+- Independent backups reside outside the cluster with proper versioning/immutability.
+- Backups preserve keys, values, headers, timestamps, schemas, and source coordinates.
+- Metadata such as topic configs, ACLs, schemas, connectors, and secret references backed up separately.
+- Backup retention exceeds maximum recovery window.
+- Procedures exist to restore into an isolated environment.
+- Verification covers checksums, record counts, and business invariants.
+- Runbooks exist for failover, source fencing, cutover, and failback.
+- RPO/RTO measured via drills, not merely written in documentation.
+- Explicit owner designated to decide the authoritative data source post-DR.
 
-## Kết luận
+## Conclusion
 
-Replication giữ dịch vụ tiếp tục hoạt động khi broker hoặc cluster gặp sự cố. Backup giữ một phiên bản dữ liệu độc lập để quay lại trạng thái trước khi dữ liệu bị xóa hoặc ghi sai. Recovery kết nối hai việc đó bằng quy trình xác định mốc dữ liệu, khôi phục metadata, xác minh và đưa ứng dụng trở lại an toàn.
+Replication keeps services running when brokers or clusters fail. Backups keep an independent copy of data to revert to a state prior to deletions or bad writes. Recovery connects both by identifying the right milestone, restoring metadata, verifying integrity, and safely bringing applications back online.
 
-Trong Kafka, RF/ISR không bảo vệ trước thao tác xóa logic. Geo-replication với MirrorMaker 2 có thể sao chép topic, cấu hình, ACL và checkpoint offset, nhưng vẫn có replication lag và target có thể kế thừa retention/compaction từ source. Tombstone, retention và topic deletion có semantics khác nhau; muốn phục hồi lịch sử đã bị compaction hoặc retention xóa, cần backup/archive độc lập.
+In Kafka, RF/ISR does not protect against logical deletions. Geo-replication with MirrorMaker 2 can copy topics, configs, ACLs, and offset checkpoints, yet still incurs replication lag and may inherit retention/compaction from the source. Tombstones, retention, and topic deletion carry distinct semantics; to recover history purged by compaction or retention, independent backups/archives are required.
 
-Thiết kế production nên kết hợp replication trong cluster, geo-replication, backup bất biến và restore drill. Chỉ khi đã kiểm thử failover, failback và khôi phục dữ liệu đã xóa, tổ chức mới có thể biết RPO/RTO thực tế và tin cậy vào kế hoạch DR.
+Production designs should combine intra-cluster replication, geo-replication, immutable backups, and restore drills. Only after testing failover, failback, and recovery of deleted data can an organization know its real RPO/RTO and trust its DR plan.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 — Geo-Replication (MirrorMaker 2): https://kafka.apache.org/42/operations/geo-replication-cross-cluster-data-mirroring/
 - Apache Kafka 4.2 — MirrorMaker Configs: https://kafka.apache.org/42/configuration/mirrormaker-configs/

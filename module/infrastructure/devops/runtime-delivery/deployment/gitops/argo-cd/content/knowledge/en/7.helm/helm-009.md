@@ -1,74 +1,74 @@
-# Đối chiếu manifest được render trước khi nâng phiên bản chart
+# Comparing Rendered Manifests Before Upgrading a Chart Version
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể render hai phiên bản chart với đầu vào được xác định, phân biệt so sánh cấu hình cũ–mới với so sánh desired–live, và đọc diff theo tác động tài nguyên. Bạn cũng sẽ biết những gì một bản diff chưa chứng minh được trước khi nâng cấp.
+After this lesson, you will be able to render two chart versions with fixed inputs, distinguish old-vs-new configuration comparisons from desired-vs-live comparisons, and read diffs by resource impact. You will also know what a diff alone cannot prove prior to an upgrade.
 
-Bài thuộc chương **Helm** của module `DEVOPS_ARGO_CD`. Trọng tâm là chuẩn bị bằng chứng cho quyết định nâng chart; không lấy việc template chạy thành công hoặc version tăng ít làm tiêu chí duy nhất để triển khai.
+This lesson belongs to the **Helm** chapter of the `DEVOPS_ARGO_CD` module. The focus is on preparing evidence for a chart upgrade decision; do not treat successful template execution or a small version bump as the sole criterion for deploying.
 
-## 1. Nâng chart có thể thay đổi toàn bộ tập manifest
+## 1. Upgrading a Chart Can Change the Entire Manifest Set
 
-Một chart mới có thể thay đổi:
+A new chart can modify:
 
-- Image, argument, biến môi trường hoặc giá trị mặc định.
-- Tên và namespace tài nguyên.
-- Label, selector và reference giữa các tài nguyên.
-- Quyền RBAC, service account và security context.
-- PVC, CRD, hook hoặc dependency.
-- Điều kiện khiến tài nguyên xuất hiện hoặc biến mất.
+- Images, arguments, environment variables, or default values.
+- Resource names and namespaces.
+- Labels, selectors, and cross-resource references.
+- RBAC permissions, service accounts, and security contexts.
+- PVCs, CRDs, hooks, or dependencies.
+- Conditions causing resources to appear or disappear.
 
-Ví dụ, Git chỉ có diff một dòng từ `targetRevision: 1.4.2` sang `1.4.3`, nhưng manifest có thể thêm ClusterRole hoặc đổi tên Service. Review source cho biết **đã chọn gì**; review manifest cho biết **lựa chọn đó sinh cấu hình nào**.
+For example, Git may have only a one-line diff from `targetRevision: 1.4.2` to `1.4.3`, yet manifests may add a ClusterRole or rename a Service. Reviewing the source tells you **what was chosen**; reviewing manifests tells you **what configuration that choice generates**.
 
-Trong Argo CD, Helm tạo manifest để hệ thống so sánh và đồng bộ. Vì vậy, kết quả render là một điểm kiểm tra quan trọng giữa quyết định chọn version và thay đổi cluster. [Helm trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+In Argo CD, Helm generates manifests for the system to compare and sync. Therefore, render output is a critical checkpoint between picking a version and changing the cluster. [Helm in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-## 2. Có ba bản trạng thái cần phân biệt
+## 2. There Are Three State Comparisons to Distinguish
 
 ```mermaid
 flowchart LR
-    O[Manifest mong muốn từ bản cũ] --> S[So sánh nguồn cũ–mới]
-    N[Manifest mong muốn từ bản mới] --> S
-    N --> D[So sánh ứng viên–live]
-    L[Tài nguyên live hiện tại] --> D
+    O[Desired manifest from old version] --> S[Old-vs-new source comparison]
+    N[Desired manifest from new version] --> S
+    N --> D[Candidate-vs-live comparison]
+    L[Current live resources] --> D
 ```
 
-| So sánh | Trả lời câu hỏi |
+| Comparison | Question Answered |
 | --- | --- |
-| Render cũ với render mới | Nâng chart/values làm desired thay đổi gì? |
-| Desired hiện tại với live | Cluster có drift hoặc thay đổi chưa đồng bộ gì? |
-| Render ứng viên với live | Nếu chọn ứng viên, hiện cần thay đổi gì trên cluster? |
+| Old render vs new render | What does upgrading chart/values change in desired state? |
+| Current desired vs live | Does the cluster have drift or unsynced changes? |
+| Candidate render vs live | If the candidate is selected, what currently needs changing on the cluster? |
 
-Ba kết quả có thể khác nhau. Live có thể chứa default do API thêm, thay đổi từ controller, drift thủ công hoặc một bản chưa trùng với revision mà spec đang yêu cầu.
+All three results can differ. Live state may contain API-added defaults, controller mutations, manual drift, or an older deployment not yet matching the spec's current target revision.
 
-Đừng lấy toàn bộ diff với live gán cho chart mới. Cũng đừng dùng hai file render giống nhau để kết luận live đã khớp hoặc workload đang hoạt động đúng.
+Do not attribute the entire live diff to the new chart. Nor should you take two identical render files as proof that live state matches or that the workload is healthy.
 
-## 3. Ghi lại tập đầu vào trước khi render
+## 3. Record the Input Set Before Rendering
 
-Một bản so sánh có ích cần chỉ rõ:
+A useful comparison must specify:
 
-| Đầu vào | Điều cần giữ hoặc ghi nhận |
+| Input | What to Hold Constant or Record |
 | --- | --- |
-| Nguồn chart | Repository/registry/Git path chính xác |
-| Version/revision | Bản cũ và ứng viên thật đã xác minh |
-| Values | File, thứ tự file và revision của chúng |
-| Override | valuesObject, values, parameters và đầu vào liên quan |
-| Release name | Giữ nhất quán nếu không chủ đích đổi tên |
-| Namespace | Namespace render và namespace đích thực tế |
-| Dependency | Lock và nội dung dependency được chọn |
-| Công cụ/ngữ cảnh | Helm, plugin, Kubernetes/API capabilities liên quan |
+| Chart source | Exact repository/registry/Git path |
+| Version/revision | Verified old baseline and candidate |
+| Values | Files, file order, and their revisions |
+| Overrides | `valuesObject`, `values`, `parameters`, and related inputs |
+| Release name | Keep consistent unless intentionally renaming |
+| Namespace | Render namespace and actual target namespace |
+| Dependencies | Selected lock and dependency contents |
+| Tools/context | Helm, plugins, and relevant Kubernetes/API capabilities |
 
-Đầu tiên có thể giữ nguyên values để thấy tác động riêng của chart. Nếu chart mới yêu cầu values mới, cần một lần render ứng viên với values đã điều chỉnh và một bản giải thích riêng cho phần thay đổi đó.
+First you can hold values constant to isolate the chart's own impact. If the new chart requires new values, perform a candidate render with adjusted values and provide a separate explanation for those changes.
 
 ```text
-R(chart cũ, values cũ)
-R(chart mới, values cũ)  → quan sát tác động của chart khi khả thi
-R(chart mới, values mới) → trạng thái ứng viên thực sự muốn triển khai
+R(old chart, old values)
+R(new chart, old values)  → observe chart impact when feasible
+R(new chart, new values)  → actual candidate state intended for deployment
 ```
 
-Nếu values cũ không còn hợp lệ, lỗi render/schema cũng là thông tin nâng cấp cần xử lý. Không bỏ validation chỉ để tạo được một file YAML cho đủ quy trình.
+If old values are no longer valid, render/schema errors are also upgrade findings to resolve. Do not disable validation just to force a YAML file out for process compliance.
 
-## 4. Xác nhận bản cũ thực sự là bản nào
+## 4. Confirm Which Baseline Is Actually the Old Version
 
-Trước khi so sánh, đọc Application, source, operation và lịch sử phù hợp:
+Before comparing, inspect the Application, source, operations, and relevant history:
 
 ```bash
 argocd app get catalog-lab --refresh
@@ -76,82 +76,82 @@ argocd app history catalog-lab
 argocd app manifests catalog-lab
 ```
 
-Các tên trong ví dụ cần khớp Application thật. Nếu source theo nhánh hoặc constraint di động, ghi nhận version/commit đã resolve. Nếu lần sync thành công trước khác target hiện tại, phải chọn baseline rõ ràng.
+Names in the example must match a real Application. If the source tracks a branch or floating constraint, record the resolved version/commit. If the last successful sync differs from the current spec target, choose a clear baseline.
 
-Ví dụ:
+Example:
 
 ```text
-Spec đang yêu cầu chart 1.4.3
-Lần triển khai thành công trước là 1.4.2
-Ứng viên cần review là 1.4.4
+Spec currently requests chart 1.4.3
+Last successful deployment was 1.4.2
+Candidate to review is 1.4.4
 ```
 
-Khi đó, “bản cũ” có thể nghĩa là desired hiện tại 1.4.3 hoặc bản đã triển khai 1.4.2. Hãy ghi rõ điều bạn đang so, thay vì gọi chung là current.
+Here, "old version" could mean current desired `1.4.3` or deployed `1.4.2`. State explicitly what you are comparing rather than vaguely calling it "current".
 
-Lịch sử không thay cho việc đọc các đầu vào ngoài chart version. Values và cấu hình Application cũng cần được đối chiếu để tái hiện đúng.
+History does not replace reading inputs beyond chart version. Values and Application configuration must also be checked for accurate reproduction.
 
-## 5. Render hai version từ Helm repository với cùng đầu vào
+## 5. Render Two Versions from a Helm Repository with Identical Inputs
 
-Giả sử repository `platform` đã được đăng ký trên môi trường kiểm tra, có chart `catalog` với hai version thật và file `environments/lab.yaml` đã được review. Chuẩn bị thư mục `review` trước khi ghi kết quả.
+Assume repository `platform` is registered in the check environment, has chart `catalog` with two real versions, and `environments/lab.yaml` has been reviewed. Create the `review` directory before writing outputs.
 
 ```bash
 helm template catalog-lab platform/catalog --version 1.4.2 --namespace catalog-lab --values environments/lab.yaml --include-crds > review/catalog-1.4.2.yaml
 helm template catalog-lab platform/catalog --version 1.4.3 --namespace catalog-lab --values environments/lab.yaml --include-crds > review/catalog-1.4.3.yaml
 ```
 
-Tên repository, chart và version ở đây là giả định, phải thay theo nguồn thật. Với nguồn riêng tư, chuẩn bị quyền đọc bằng cơ chế được phép; không đặt credential thật vào các lệnh minh họa.
+Repository, chart, and version names here are placeholders to replace with real sources. For private sources, configure read access through approved mechanisms; do not embed real credentials in illustrative commands.
 
-`helm template` render local; `--include-crds` đưa CRD vào đầu ra khi phù hợp. Không có bước apply trong các lệnh này. Đối chiếu option, công cụ và khả năng API với môi trường Argo CD để kết quả có ý nghĩa. [helm template](https://helm.sh/docs/helm/helm_template/).
+`helm template` renders locally; `--include-crds` includes CRDs in output when appropriate. There is no apply step in these commands. Align options, tools, and API capabilities with the Argo CD environment so results stay meaningful. [helm template](https://helm.sh/docs/helm/helm_template/).
 
-Nếu chart nằm trong Git, chuẩn bị hai nội dung source đã chọn ở các thư mục riêng, dựng dependency theo lock phù hợp rồi render cùng release/namespace/values. Không render cùng một checkout hai lần và chỉ đổi tên file đầu ra rồi gọi đó là so hai version.
+If the chart lives in Git, prepare the two selected source contents in separate directories, build dependencies per matching locks, and render with identical release/namespace/values. Do not render the same checkout twice under different filenames and call it comparing two versions.
 
-Các file manifest có thể chứa dữ liệu Secret. Lưu và chia sẻ chúng bằng cơ chế kiểm soát truy cập phù hợp, không đưa bản chứa bí mật vào repository công khai hoặc log rộng.
+Manifest files can contain Secret data. Store and share them using appropriate access controls; do not commit outputs containing secrets to public repositories or broad logs.
 
-## 6. So hai file render và đọc theo tài nguyên
+## 6. Diff the Two Rendered Files and Read by Resource
 
-Có thể dùng Git để so file trên đĩa:
+You can use Git to compare files on disk:
 
 ```bash
 git diff --no-index -- review/catalog-1.4.2.yaml review/catalog-1.4.3.yaml
 ```
 
-Chế độ no-index so hai đường dẫn, kể cả ngoài lịch sử Git. Mã thoát biểu thị có diff không đồng nghĩa lệnh render đã hỏng; cần phân biệt khác biệt nội dung với lỗi công cụ. [git diff](https://git-scm.com/docs/git-diff).
+`--no-index` compares two paths even outside Git history. An exit code indicating differences does not mean rendering failed; distinguish content differences from tool errors. [git diff](https://git-scm.com/docs/git-diff).
 
-Diff dòng là điểm khởi đầu. Thứ tự YAML document, thứ tự key, comment hoặc định dạng có thể tạo nhiễu. Hãy nhóm tài nguyên theo loại/group, namespace và name, rồi xem tài nguyên nào:
+A line diff is just the starting point. YAML document ordering, key order, comments, or formatting can add noise. Group resources by kind/group, namespace, and name, then inspect which resources:
 
-1. Được thêm.
-2. Bị loại khỏi desired.
-3. Giữ định danh nhưng thay field.
-4. Có thể được tạo lại vì định danh hoặc field bất biến thay đổi.
+1. Are added.
+2. Are dropped from desired state.
+3. Keep their identity but change fields.
+4. May be recreated due to identity or immutable field changes.
 
-Không loại toàn bộ labels/annotations để làm diff ngắn hơn. Chúng có thể tham gia selector, tracking, checksum kích hoạt rollout hoặc cấu hình tích hợp. Chỉ giảm nhiễu khi hiểu field và giữ được thông tin có ý nghĩa.
+Do not strip all labels/annotations just to shorten the diff. They can participate in selectors, tracking, rollout-triggering checksums, or integration configs. Reduce noise only when you understand the fields and preserve meaningful information.
 
-## 7. Xem bản ứng viên qua cơ chế render của Argo CD
+## 7. View the Candidate Version via Argo CD's Render Mechanism
 
-Với Application đơn nguồn, CLI hỗ trợ xem manifest tại revision cụ thể:
+For a single-source Application, the CLI supports viewing manifests at a specific revision:
 
 ```bash
 argocd app manifests catalog-lab --revision 1.4.2
 argocd app manifests catalog-lab --revision 1.4.3
 ```
 
-Hai lệnh có thể cung cấp hai đầu ra để so desired cũ–mới trong ngữ cảnh Application. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
+These two commands can supply two outputs to compare old vs new desired state in the Application's context. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
 
-Version ở đây dành cho ví dụ nguồn Helm repository. Với source Git, revision phải là reference/commit Git phù hợp. Lệnh vẫn dùng cấu hình Application liên quan, nên không tự giả lập mọi values mà một PR tương lai dự định thay.
+Versions here are for the Helm repository source example. With a Git source, the revision must be a matching Git reference/commit. The command still uses the Application's existing config, so it does not automatically simulate values changes planned in a future PR.
 
-Để xem ứng viên so với live:
+To compare the candidate against live:
 
 ```bash
 argocd app diff catalog-lab --revision 1.4.3
 ```
 
-Lệnh diff so target được chọn với live; nó không phải phép so trực tiếp 1.4.2 với 1.4.3 và không phải lệnh sync. Theo command reference, Kubernetes Secret bị bỏ qua trong diff này; mã thoát khi có khác biệt cũng cần phân biệt với lỗi chung. [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+`diff` compares the selected target against live state; it is not a direct `1.4.2` vs `1.4.3` comparison and is not a sync command. Per command reference, Kubernetes Secrets are skipped in this diff; exit codes indicating differences must also be distinguished from general errors. [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Với multiple sources, dùng cách chọn revision đúng source theo CLI/phiên bản. Không lấy một revision đơn đại diện cho cả chart và repository values. Nếu cần đổi cả values, phải chuẩn bị preview/local render hoặc nguồn ứng viên chứa đúng tổ hợp đó.
+With multiple sources, use the CLI/version syntax to target the right source's revision. Do not pass a single revision to represent both chart and values repository. If values also change, prepare a preview/local render or candidate source containing that exact combination.
 
-## 8. Review thay đổi định danh và tài nguyên bị loại trước
+## 8. Review Identity Changes and Dropped Resources First
 
-Ví dụ diff mong muốn:
+Example desired diff:
 
 ```diff
  kind: Service
@@ -160,62 +160,62 @@ Ví dụ diff mong muốn:
 +  name: catalog-api
 ```
 
-Đây có thể là một Service mới và Service cũ không còn trong desired, không chỉ là đổi chữ hiển thị. Cần kiểm tra Ingress, client, DNS, endpoint reference và chính sách prune.
+This can be a brand-new Service with the old Service removed from desired state, not merely a display text edit. Check Ingresses, clients, DNS, endpoint references, and prune policy.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Name/namespace hoặc loại tài nguyên có đổi không?
-- Có tài nguyên tên cố định cấp cluster gây xung đột không?
-- Tài nguyên cũ sẽ còn lại, được prune hay được bảo vệ theo cấu hình nào?
-- Có Application hoặc controller khác quản lý cùng đối tượng không?
-- Những reference nào phải chuyển đồng thời?
+- Did name, namespace, or resource kind change?
+- Are there fixed-name cluster-scoped resources that could conflict?
+- Will old resources remain, be pruned, or be protected by configuration?
+- Does another Application or controller manage the same object?
+- Which references must switch simultaneously?
 
-Prune quyết định xử lý tài nguyên đã không còn trong desired theo policy. Một file render mới không tự chứng minh tài nguyên cũ sẽ được giữ an toàn hoặc bị xóa đúng ý. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+Prune governs how resources no longer in desired state are handled according to policy. A new render file does not prove old resources will be safely preserved or deleted as intended. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Đặc biệt, nếu namespace hoặc tài nguyên dùng chung thay vòng đời, phạm vi tác động có thể lớn hơn một workload.
+In particular, if a namespace or shared resource changes lifecycle, blast radius can extend beyond a single workload.
 
-## 9. Review spec theo tác động vận hành
+## 9. Review Spec Changes by Operational Impact
 
-| Nhóm thay đổi | Điểm cần đọc |
+| Change Group | What to Inspect |
 | --- | --- |
-| Workload | Image, command/args, env, probes, resources và replica |
-| Selector/nhãn | Selector có khớp Pod template; có field bất biến thay không? |
-| Mạng | Service port/type, Ingress host/path/TLS và NetworkPolicy |
-| Quyền | ServiceAccount, Role/ClusterRole, binding và security context |
-| Dữ liệu | PVC, storageClass, access mode, mount và reference Secret |
-| CRD/custom resource | Schema, API version, trình tự và tương thích controller |
-| Hook/Job | Thao tác có tác dụng phụ, điều kiện chạy và tính lặp lại |
-| Dependency | Chart con mới, version thực tế và điều kiện bật/tắt |
+| Workload | Image, command/args, env, probes, resources, and replicas |
+| Selectors/labels | Do selectors match Pod templates? Did any immutable field change? |
+| Networking | Service port/type, Ingress host/path/TLS, and NetworkPolicy |
+| Permissions | ServiceAccount, Role/ClusterRole, bindings, and security context |
+| Data | PVC, storageClass, access mode, mounts, and Secret references |
+| CRDs/custom resources | Schema, API version, ordering, and controller compatibility |
+| Hooks/Jobs | Operations with side effects, execution conditions, and idempotency |
+| Dependencies | New subcharts, actual versions, and enable/disable conditions |
 
-Ví dụ một thay đổi request CPU có thể tác động scheduling; một thay đổi readiness probe có thể khiến Pod không được đưa vào backend; một RoleBinding mới có thể mở rộng quyền. Hãy giải thích ý nghĩa thay vì chỉ đếm số dòng thêm/bớt.
+For example, a CPU request change can affect scheduling; a readiness probe change can drop Pods from service backends; a new RoleBinding can widen permissions. Explain the operational meaning instead of merely counting added/removed lines.
 
-Một số field có giới hạn cập nhật của Kubernetes. Với Deployment, selector không phải field có thể thay tùy ý sau khi tạo. [Deployment selector updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
+Some fields have Kubernetes update constraints. On Deployments, `spec.selector` cannot be changed arbitrarily after creation. [Deployment selector updates](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
 
-Đừng coi Force/Replace là bước chuẩn để vượt mọi lỗi nâng cấp. Nếu cần thay thế tài nguyên, phải đánh giá vòng đời, thời gian gián đoạn và dữ liệu trước.
+Do not treat Force/Replace as a standard step to bypass upgrade errors. If resource replacement is required, evaluate lifecycle, downtime, and data first.
 
-## 10. Values cũ có thể che hoặc làm lộ thay đổi mặc định
+## 10. Old Values Can Mask or Expose Default Changes
 
-Giả sử chart cũ có mặc định:
+Suppose the old chart has a default:
 
 ```yaml
 mode: passive
 ```
 
-Chart mới đổi thành:
+The new chart changes it to:
 
 ```yaml
 mode: active
 ```
 
-Nếu file môi trường không đặt mode, manifest có thể đổi theo mặc định mới dù values của đội không có diff. Nếu file môi trường đã ghi đè mode, kết quả có thể giữ nguyên.
+If the environment file does not set `mode`, manifests can change with the new default even though your team's values had no diff. If the environment file already overrode `mode`, the output may stay unchanged.
 
-Ngược lại, một key values bị đổi tên có thể không còn được template đọc. Nếu schema không bắt lỗi, key cũ có thể tồn tại trong file nhưng không còn tác dụng. Vì vậy, cần xem schema, hướng dẫn migration và manifest cuối cùng.
+Conversely, a renamed values key may no longer be read by templates. If schema validation does not catch it, the old key can sit in the file with no effect. Therefore, check the schema, migration notes, and final manifests.
 
-Nếu chấp nhận values mới, hãy trình bày hai phần: chart thay đổi gì và đội chủ động thay cấu hình gì. Không trộn hai nguồn thay đổi rồi gọi tất cả là tác động không tránh khỏi của nâng version.
+When adopting new values, present two parts: what the chart changed and what the team intentionally adjusted in configuration. Do not lump both change sources together as unavoidable side effects of the version bump.
 
-## 11. Thực hành hai chart chỉ sinh ConfigMap
+## 11. Practice with Two ConfigMap-Only Charts
 
-Tạo hai nội dung chart ở thư mục riêng và một file values chung:
+Create two chart contents in separate directories and one shared values file:
 
 ```text
 lab/
@@ -231,7 +231,7 @@ lab/
 └── review/
 ```
 
-Chart.yaml bản cũ:
+Old `Chart.yaml`:
 
 ```yaml
 apiVersion: v2
@@ -240,29 +240,29 @@ version: 0.1.0
 type: application
 ```
 
-Bản mới có cùng name/type nhưng version `0.2.0`. Đây là hai chart tự tạo trong lab, không phải version của một gói công khai.
+The new version has the same name/type with version `0.2.0`. These are two self-created charts in the lab, not versions of a public package.
 
-Values mặc định bản cũ:
+Old default values:
 
 ```yaml
 message: Default from old chart
 mode: passive
 ```
 
-Values mặc định bản mới:
+New default values:
 
 ```yaml
 message: Default from new chart
 mode: active
 ```
 
-File dùng chung `lab/values/lab.yaml`:
+Shared file `lab/values/lab.yaml`:
 
 ```yaml
 message: Configuration selected for lab
 ```
 
-Template bản cũ:
+Old template:
 
 ```yaml
 apiVersion: v1
@@ -275,17 +275,17 @@ data:
   mode: {{ .Values.mode | quote }}
 ```
 
-Template bản mới giống bản cũ và thêm một key trong data:
+The new template matches the old one and adds one key under `data`:
 
 ```yaml
   schemaVersion: "2"
 ```
 
-Đặt key đúng thụt lề cùng message/mode. Chart chỉ sinh ConfigMap, chưa có ứng dụng nào sử dụng dữ liệu đó; bài tập tập trung vào cách đọc desired thay đổi.
+Indent the key cleanly alongside `message` and `mode`. The chart only generates a ConfigMap and no application consumes it; the exercise focuses on reading desired changes.
 
-## 12. Render lab và giải thích từng khác biệt
+## 12. Render the Lab and Explain Each Difference
 
-Từ thư mục chứa lab, chạy:
+From the directory containing `lab`, run:
 
 ```bash
 helm template catalog-lab ./lab/old/catalog --namespace catalog-lab --values ./lab/values/lab.yaml > ./lab/review/old.yaml
@@ -293,7 +293,7 @@ helm template catalog-lab ./lab/new/catalog --namespace catalog-lab --values ./l
 git diff --no-index -- ./lab/review/old.yaml ./lab/review/new.yaml
 ```
 
-Kết quả về data dự kiến:
+Expected data diff:
 
 ```diff
  data:
@@ -303,76 +303,76 @@ Kết quả về data dự kiến:
 +  schemaVersion: "2"
 ```
 
-Hãy giải thích:
+Explain why:
 
-- message không đổi vì file môi trường ghi đè mặc định của cả hai chart.
-- mode đổi vì file môi trường chưa đặt key đó và mặc định chart mới khác.
-- schemaVersion xuất hiện vì template mới chủ động sinh thêm field.
-- Định danh ConfigMap vẫn giữ nguyên nếu template name/namespace không đổi.
+- `message` did not change because the environment file overrides defaults in both charts.
+- `mode` changed because the environment file omitted that key and the new chart default differs.
+- `schemaVersion` appeared because the new template explicitly emits an extra field.
+- ConfigMap identity remained unchanged because template name and namespace did not change.
 
-Sau đó tạo một file values ứng viên có thêm `mode: passive`, render chart mới bằng file ấy và so lại. Bạn đã chủ động thay đầu vào để giữ hành vi mong muốn; chỉ kiểm tra thành công YAML chưa chứng minh một ứng dụng thật hỗ trợ schema mới.
+Next, create a candidate values file adding `mode: passive`, render the new chart with it, and compare again. You intentionally changed inputs to preserve expected behavior; valid YAML alone still does not prove a real application supports the new schema.
 
-Có thể dự đoán thêm: nếu template mới đổi name thành `{{ .Release.Name }}-v2-config`, danh sách tài nguyên sẽ thay thế nào? Chỉ render để quan sát; không cần apply hoặc xóa tài nguyên để hoàn thành bài tập.
+Predict further: if the new template renames the resource to `{{ .Release.Name }}-v2-config`, how will the resource list change? Render only to observe; there is no need to apply or delete resources to finish the exercise.
 
-## 13. Diff chưa thay thế kiểm chứng tương thích
+## 13. Diffs Do Not Replace Compatibility Verification
 
-Các giới hạn cần hiểu:
+Limits to understand:
 
-| Bằng chứng | Chưa tự chứng minh |
+| Evidence | Not Proven Automatically |
 | --- | --- |
-| Render thành công | Kubernetes chấp nhận mọi resource và quyền phù hợp |
-| Diff nhỏ | Tác động vận hành nhỏ |
-| Hai render giống nhau | Live đang khớp hoặc ứng dụng phục vụ đúng |
-| app diff không có thay đổi | Secret và mọi dữ liệu bên ngoài đều đã được kiểm tra |
-| Workload Healthy | Migration, chức năng và đường đi người dùng đều đúng |
+| Render succeeds | Kubernetes accepts all resources and permissions are adequate |
+| Small diff | Small operational impact |
+| Two identical renders | Live matches or the application serves properly |
+| `app diff` shows no changes | Secrets and external data are all verified |
+| Workload Healthy | Migrations, functionality, and user paths all work |
 
-Helm render local không thực hiện đầy đủ mọi kiểm tra server-side; template phụ thuộc API capabilities cũng cần ngữ cảnh phù hợp. Với chart có migration/hook, cần đọc hành vi của phiên bản Argo CD và chart thực tế, không giả định giống Helm CLI trong mọi chi tiết.
+Local Helm rendering does not run full server-side validation; templates relying on API capabilities also need matching context. For charts with migrations/hooks, check behavior of your running Argo CD version and actual chart rather than assuming complete parity with the Helm CLI.
 
-Tùy thay đổi, bổ sung kiểm tra schema/API, môi trường thử nghiệm, migration hoặc kiểm tra chức năng phù hợp. Độ sâu kiểm chứng nên theo tác động đã tìm được trong review.
+Depending on the change, supplement with schema/API checks, staging tests, migration checks, or appropriate functional testing. Depth of verification should match the impacts uncovered in review.
 
-## 14. Đưa kết quả review thành quyết định nâng cấp có thể truy vết
+## 14. Turn Review Findings into a Traceable Upgrade Decision
 
-Một mô tả thay đổi hữu ích nên ghi:
+A helpful change description should record:
 
 ```text
-Chart: nguồn cụ thể, version cũ → version mới
-Values: revision và các thay đổi chủ động
-Dependency: những gói/version thay đổi
-Manifest: tài nguyên thêm/bỏ và các field có tác động
-Kiểm chứng: kết quả render, diff, tương thích/chức năng phù hợp
-Thực hiện: policy sync, phạm vi và tiêu chí quan sát
-Khôi phục: tổ hợp chart/values có thể chọn lại và giới hạn dữ liệu
+Chart: exact source, old version → new version
+Values: revision and intentional changes
+Dependencies: changed packages/versions
+Manifests: added/removed resources and impactful fields
+Verification: render results, diffs, appropriate compatibility/functional checks
+Execution: sync policy, scope, and observation criteria
+Recovery: selectable fallback chart/values combination and data limits
 ```
 
-Đưa thay đổi vào nguồn sở hữu Application hoặc dữ liệu ApplicationSet tương ứng. Với automated sync, thay desired đã được chấp nhận có thể dẫn tới triển khai theo policy; hoàn tất preview/review cần thiết trước bước đó.
+Apply the change in the authoritative source owning the Application or ApplicationSet data. With automated sync, accepting desired state changes can trigger deployment per policy; complete required previews/reviews beforehand.
 
-Không sửa target production sang version mới chỉ để xem diff rồi hy vọng nó chưa sync. Dùng các cơ chế quan sát ứng viên hoặc môi trường kiểm tra được chuẩn bị đúng phạm vi.
+Do not change a production target to the new version just to inspect a diff while hoping it won't sync yet. Use candidate inspection mechanisms or properly scoped test environments.
 
-Sau khi triển khai được cho phép theo quy trình, đọc operation, trạng thái tài nguyên và kiểm tra chức năng. Nếu có thay đổi dữ liệu không thể đảo ngược đơn giản, rollback chart cũ không tự bảo đảm khôi phục dữ liệu.
+After authorized deployment completes, check operations, resource states, and functional checks. If irreversible data changes occurred, rolling back to the old chart does not guarantee data recovery.
 
-## 15. Những lỗi đối chiếu thường gặp
+## 15. Common Comparison Mistakes
 
-| Lỗi | Cách sửa cách tiếp cận |
+| Mistake | Better Approach |
 | --- | --- |
-| Chỉ review dòng chart version | Xem manifest của hai tổ hợp đầu vào |
-| Render cũ/mới bằng values khác nhưng không ghi nhận | Tách tác động chart và values có chủ đích |
-| Đổi releaseName trong một lệnh | Giữ tên/namespace nhất quán hoặc phân tích riêng đổi định danh |
-| Gộp drift live vào thay đổi chart | Phân biệt ba phép so sánh |
-| Bỏ labels/annotations hàng loạt | Đọc ý nghĩa từng nhóm field trước khi giảm nhiễu |
-| Không thấy Secret trong app diff nên cho là không đổi | Dùng kênh kiểm tra Secret thích hợp với quyền bảo vệ |
-| Không có diff nên bỏ qua migration | Đọc release notes, hành vi hook và dữ liệu |
-| Dùng hard refresh để chữa values sai | Sửa nguồn/đầu vào gây lỗi, rồi render lại |
+| Reviewing only the chart version line | Inspect manifests for both input combinations |
+| Rendering old/new with different values without noting | Separate chart effects from intentional values edits |
+| Changing `releaseName` in one command | Keep names/namespaces consistent or analyze identity changes separately |
+| Lumping live drift into chart changes | Separate the three comparisons |
+| Stripping labels/annotations wholesale | Understand each field group before reducing noise |
+| Seeing no Secret in `app diff` and assuming unchanged | Use an appropriately authorized channel to verify Secrets |
+| Seeing no diff and skipping migration review | Read release notes, hook behavior, and data impact |
+| Using hard refresh to fix wrong values | Fix the faulty source/inputs, then re-render |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một Application đã triển khai chart A. Git đang yêu cầu chart B nhưng chưa sync, đội muốn nâng lên C và đồng thời sửa values. Live còn có một thay đổi thủ công ở Deployment.
+An Application currently has chart A deployed. Git requests chart B which has not synced yet, while the team wants to upgrade to C and modify values at the same time. Live state also has a manual edit on the Deployment.
 
-Hãy đề xuất:
+Propose:
 
-1. Chọn những baseline nào để so và vì sao?
-2. Làm sao tách thay đổi chart khỏi values và drift?
-3. Những đầu vào nào phải cố định để render có thể đối chiếu?
-4. Phải đọc gì khi Service đổi tên hoặc PVC biến mất khỏi desired?
-5. Vì sao app diff không có thay đổi chưa đủ cho kết luận mọi Secret hoặc migration đều an toàn?
+1. Which baselines should you choose to compare, and why?
+2. How do you separate chart changes from values changes and drift?
+3. Which inputs must stay fixed so renders are comparable?
+4. What must you inspect when a Service changes name or a PVC disappears from desired state?
+5. Why is an empty `app diff` insufficient to conclude all Secrets or migrations are safe?
 
-Hoàn thành bài khi bạn có thể trình bày **ứng viên sinh manifest gì khác, khác biệt nào có tác động và bằng chứng nào còn cần trước khi đưa nó vào cluster**. Khi đó review nâng chart dựa trên trạng thái cụ thể, không dựa vào độ dài số version.
+You have completed the lesson when you can state **what different manifests the candidate generates, which differences have operational impact, and what evidence is still needed before applying it to the cluster**. Chart upgrade reviews then rest on concrete state rather than version string length.

@@ -1,117 +1,117 @@
-# Đọc lại trên compacted topic và những dữ liệu không thể phục hồi
+# Replaying Compacted Topics and Unrecoverable Data
 
-Kafka cho phép consumer đọc lại dữ liệu bằng cách bắt đầu từ một offset cũ hoặc dùng một consumer group mới. Tuy nhiên, khả năng replay phụ thuộc vào dữ liệu còn tồn tại trong log. Với topic bật **log compaction**, Kafka chủ động loại bỏ các phiên bản cũ của cùng key; tombstone biểu diễn việc xóa key cũng có thể bị dọn sau một khoảng thời gian. Vì vậy, đọc lại compacted topic không đồng nghĩa khôi phục được toàn bộ lịch sử sự kiện.
+Kafka allows consumers to replay data by starting from an older offset or using a new consumer group. However, replay capability depends on what data still exists in the log. For topics with **log compaction** enabled, Kafka actively removes older versions of the same key; tombstones representing key deletions can also be cleaned up after a period of time. Therefore, replaying a compacted topic does not mean recovering the complete event history.
 
-Điểm cần phân biệt là **replay phần log còn lưu** và **khôi phục lịch sử đã bị xóa**. Offset reset chỉ thay đổi vị trí đọc. Nó không làm Kafka tái tạo record đã bị compaction hoặc retention loại bỏ. Nếu cần audit hay khôi phục dữ liệu lịch sử, hệ thống phải có nguồn lưu trữ khác như event log append-only, database backup hoặc archive.
+It is important to distinguish **replaying the remaining log** from **recovering deleted history**. An offset reset only changes the read position. It does not make Kafka regenerate records removed by compaction or retention. If audit trails or historical data recovery are required, the system must maintain another storage source such as an append-only event log, database backup, or archive.
 
-## 1. Replay trong Kafka thực sự có nghĩa gì?
+## 1. What Does Replay Actually Mean in Kafka?
 
-Mỗi partition là một log có offset tăng dần. Consumer group lưu committed offset riêng cho từng partition; khi consumer khởi động lại, nó thường tiếp tục từ vị trí đã commit. Replay là chủ động đưa vị trí đọc về một offset cũ để xử lý lại các record vẫn còn trong log.
+Each partition is a log with monotonically increasing offsets. A consumer group saves committed offsets individually per partition; when a consumer restarts, it normally resumes from the committed position. Replay is the deliberate act of moving the read position back to an older offset to reprocess records still present in the log.
 
-Một số cách bắt đầu đọc lại:
+Ways to start replaying:
 
-- Tạo consumer group mới và dùng `auto.offset.reset=earliest` để đọc từ offset sớm nhất còn được giữ.
-- Dừng toàn bộ consumer của một group rồi reset offset bằng `kafka-consumer-groups.sh`.
-- Dùng API `seek()` để đặt vị trí đọc cho các partition được gán thủ công hoặc trong một quy trình kiểm soát riêng.
-- Chọn offset theo timestamp bằng `offsetsForTimes()` nếu cần bắt đầu từ một mốc thời gian còn dữ liệu.
+- Create a new consumer group and use `auto.offset.reset=earliest` to read from the earliest retained offset.
+- Stop all consumers in a group and reset offsets using `kafka-consumer-groups.sh`.
+- Use the `seek()` API to set the read position for manually assigned partitions or within a dedicated control flow.
+- Choose offsets by timestamp using `offsetsForTimes()` when starting from a point in time that still has data.
 
-`auto.offset.reset=earliest` chỉ áp dụng khi group không có committed offset hợp lệ, ví dụ group mới hoặc offset đã nằm ngoài phạm vi log còn giữ. Nếu group đã có offset hợp lệ, Kafka tiếp tục từ offset đó; thay đổi cấu hình sang `earliest` không tự tua group về đầu topic.
+`auto.offset.reset=earliest` applies only when the group has no valid committed offset—for example, a new group or an offset outside the retained log range. If the group already has valid offsets, Kafka resumes from those offsets; changing the setting to `earliest` does not automatically rewind the group to the start of the topic.
 
-“Đầu topic” trong ngữ cảnh replay có nghĩa là **log start offset hiện tại** của partition. Nó có thể lớn hơn 0 vì retention hoặc compaction đã loại bỏ dữ liệu cũ. Do đó, `earliest` không có nghĩa là offset 0 hoặc record đầu tiên từng được ghi.
+"Beginning of the topic" in a replay context means the partition's **current log start offset**. It may be greater than 0 because retention or compaction removed older data. Hence, `earliest` does not mean offset 0 or the very first record ever written.
 
-## 2. Compacted topic giữ trạng thái mới nhất, không giữ mọi phiên bản
+## 2. Compacted Topics Retain the Latest State, Not Every Version
 
-Với `cleanup.policy=compact`, Kafka log cleaner làm việc nền trên các segment đủ điều kiện để loại bỏ những record cũ có cùng key. Sau khi compaction hoàn tất một vùng log, dữ liệu còn lại thể hiện giá trị mới nhất theo key trong phạm vi log được giữ.
+With `cleanup.policy=compact`, the Kafka log cleaner runs in the background on eligible segments to remove older records sharing the same key. Once compaction finishes on a log region, the remaining data represents the latest value per key within the retained log range.
 
-Ví dụ topic `customer-state` có các record sau:
+For example, topic `customer-state` contains the following records:
 
-| Offset | Key | Value | Ý nghĩa |
+| Offset | Key | Value | Meaning |
 |---:|---|---|---|
-| 10 | `customer-42` | `{"tier":"BASIC"}` | Trạng thái ban đầu |
-| 18 | `customer-42` | `{"tier":"SILVER"}` | Cập nhật trạng thái |
-| 25 | `customer-42` | `{"tier":"GOLD"}` | Trạng thái mới nhất |
-| 31 | `customer-77` | `{"tier":"BASIC"}` | Một key khác |
+| 10 | `customer-42` | `{"tier":"BASIC"}` | Initial state |
+| 18 | `customer-42` | `{"tier":"SILVER"}` | State update |
+| 25 | `customer-42` | `{"tier":"GOLD"}` | Latest state |
+| 31 | `customer-77` | `{"tier":"BASIC"}` | Another key |
 
-Sau khi cleaner xử lý các segment tương ứng, Kafka có thể loại offset 10 và 18, chỉ giữ record mới nhất của `customer-42` tại offset 25 cùng trạng thái của các key khác. Offset không được đánh lại số; consumer có thể nhìn thấy khoảng trống giữa các offset.
+After the cleaner processes the corresponding segments, Kafka can remove offsets 10 and 18, keeping only the latest record for `customer-42` at offset 25 alongside the state of other keys. Offsets are not renumbered; consumers may observe gaps between offsets.
 
 ```mermaid
 flowchart TD
-    A["Log trước compaction"] --> B["customer-42: BASIC @10"]
+    A["Log before compaction"] --> B["customer-42: BASIC @10"]
     A --> C["customer-42: SILVER @18"]
     A --> D["customer-42: GOLD @25"]
     A --> E["customer-77: BASIC @31"]
-    B --> F["Log cleaner theo key"]
+    B --> F["Log cleaner by key"]
     C --> F
     D --> F
     E --> F
-    F --> G["Log sau compaction"]
+    F --> G["Log after compaction"]
     G --> H["customer-42: GOLD @25"]
     G --> I["customer-77: BASIC @31"]
 ```
 
-Vì vậy, replay compacted topic có thể dựng lại **trạng thái hiện tại** của các key còn đại diện trong log. Nó không thể dựng lại các chuyển đổi BASIC → SILVER → GOLD nếu các phiên bản cũ đã bị cleaner loại bỏ.
+Therefore, replaying a compacted topic can reconstruct the **current state** of keys still represented in the log. It cannot reconstruct the BASIC → SILVER → GOLD transitions if older versions have been removed by the cleaner.
 
-Compaction là bất đồng bộ. Ngay sau khi ghi record mới, các phiên bản cũ có thể vẫn còn đọc được cho đến khi cleaner xử lý segment. Không nên dựa vào khoảng thời gian chưa compact để coi compacted topic là event history.
+Compaction is asynchronous. Immediately after writing a new record, older versions may still be readable until the cleaner processes the segment. Do not rely on the pre-compaction window to treat a compacted topic as an event history store.
 
-## 3. Tombstone và giới hạn phục hồi thao tác xóa
+## 3. Tombstones and Limits on Recovering Deletions
 
-Trên compacted topic, một record có key khác null và value bằng null là **tombstone**. Nó đánh dấu rằng trạng thái của key cần bị xóa. Cleaner dùng tombstone để loại các phiên bản value cũ của cùng key, sau đó tombstone cũng có thể bị loại khỏi log khi đủ thời gian giữ.
+On a compacted topic, a record with a non-null key and a null value is a **tombstone**. It marks that the key's state should be deleted. The cleaner uses tombstones to remove older value versions of the same key, and later the tombstone itself can be removed from the log after a retention window.
 
-Ví dụ:
+Example:
 
-| Offset | Key | Value | Ý nghĩa |
+| Offset | Key | Value | Meaning |
 |---:|---|---|---|
-| 25 | `customer-42` | `{"tier":"GOLD"}` | Key đang tồn tại |
-| 40 | `customer-42` | `null` | Tombstone: xóa key |
+| 25 | `customer-42` | `{"tier":"GOLD"}` | Key currently exists |
+| 40 | `customer-42` | `null` | Tombstone: delete key |
 
-Sau khi compaction xử lý, các value cũ của `customer-42` có thể biến mất. Tombstone được giữ trong khoảng thời gian cấu hình `delete.retention.ms` để consumer có cơ hội quan sát thao tác xóa. Sau thời hạn này, một lần compaction tiếp theo có thể loại tombstone khỏi log.
+After compaction runs, previous values of `customer-42` can disappear. The tombstone is kept for the configured `delete.retention.ms` so consumers have a chance to observe the deletion. After that period, a subsequent compaction pass can remove the tombstone from the log.
 
-Điều đó dẫn đến hai tình huống khác nhau:
+This leads to two different outcomes:
 
-- Consumer đọc được tombstone: nó có thể xóa key khỏi projection, cache hoặc state store.
-- Consumer bắt đầu đọc sau khi tombstone đã bị dọn: nó không thấy marker xóa. Nếu hệ thống đích còn giữ bản sao cũ, consumer có thể không biết rằng key từng bị xóa.
+- Consumer reads the tombstone: it can delete the key from its projection, cache, or state store.
+- Consumer starts reading after the tombstone has been cleaned up: it never sees the deletion marker. If the target system still holds an older copy, the consumer may not know the key was ever deleted.
 
 ```mermaid
 flowchart TD
-    A["Value cũ của key"] --> B["Producer ghi tombstone: key + null"]
-    B --> C["Compaction loại value cũ"]
-    C --> D["Giữ tombstone trong delete.retention.ms"]
-    D --> E{"Cleaner xử lý sau thời hạn?"}
-    E -->|Chưa| F["Consumer vẫn có thể đọc marker xóa"]
-    E -->|Rồi| G["Tombstone có thể bị loại khỏi log"]
-    G --> H["Replay sau này không còn thấy thao tác xóa"]
+    A["Old value of key"] --> B["Producer writes tombstone: key + null"]
+    B --> C["Compaction removes old values"]
+    C --> D["Retain tombstone for delete.retention.ms"]
+    D --> E{"Cleaner runs after expiry?"}
+    E -->|No| F["Consumer can still read deletion marker"]
+    E -->|Yes| G["Tombstone may be removed from log"]
+    G --> H["Future replay no longer sees the deletion"]
 ```
 
-`delete.retention.ms` là khoảng giữ tombstone, không phải thời điểm xóa chính xác. Tombstone đủ điều kiện bị loại khi cleaner xử lý segment liên quan. Consumer cần hoàn thành quá trình quét để dựng snapshot trong thời gian phù hợp với chính sách giữ tombstone.
+`delete.retention.ms` is a tombstone retention window, not an exact deletion timestamp. A tombstone becomes eligible for removal when the cleaner processes the relevant segment. Consumers must complete scanning to build a snapshot within a timeframe compatible with the tombstone retention policy.
 
-## 4. Vì sao đọc lại compacted topic có thể không khôi phục đủ dữ liệu?
+## 4. Why Might Replaying a Compacted Topic Fail to Recover Sufficient Data?
 
-Có nhiều nguyên nhân khiến một lần replay không nhìn thấy dữ liệu mà ứng dụng kỳ vọng:
+There are several reasons a replay may not see the data an application expects:
 
-| Nguyên nhân | Điều còn lại trong Kafka | Hệ quả khi replay |
+| Cause | What Remains in Kafka | Replay Consequence |
 |---|---|---|
-| Compaction loại phiên bản cũ cùng key | Chỉ còn value mới nhất trong vùng đã compact | Không khôi phục được lịch sử thay đổi |
-| Tombstone đã bị dọn | Có thể không còn record nào cho key đã xóa | Consumer không biết key từng bị xóa |
-| `retention.ms` hoặc `retention.bytes` xóa segment | Các record trong segment cũ không còn | Log start offset tiến lên; replay không thể đọc phần đã xóa |
-| Topic dùng `compact,delete` | Vừa compaction vừa xóa segment theo retention | Ngay cả value mới nhất cũng có thể mất khi segment bị xóa theo chính sách delete |
-| Topic hoặc partition bị xóa/khởi tạo lại | Log cũ không còn trong topic hiện tại | Offset reset không thể khôi phục log cũ |
-| Unclean leader election hoặc sự cố storage nghiêm trọng | Replica được chọn có thể thiếu record đã xác nhận | Một phần dữ liệu có thể mất khỏi lịch sử hiện hành |
+| Compaction removed old versions of the same key | Only the latest value remains in compacted regions | Change history cannot be reconstructed |
+| Tombstones were cleaned up | Potentially no records remain for the deleted key | Consumer does not know the key was ever deleted |
+| `retention.ms` or `retention.bytes` deleted segments | Records in old segments are gone | Log start offset advances; replay cannot read deleted portions |
+| Topic uses `compact,delete` | Both compaction and retention segment deletion apply | Even the latest value can be lost when segments are deleted under retention |
+| Topic or partition deleted/recreated | Old log no longer exists in the current topic | Offset reset cannot restore the old log |
+| Unclean leader election or severe storage failure | Elected replica may lack acknowledged records | Some data may be missing from the current history |
 
-Compaction không phải backup. Replication cũng không phải backup lịch sử: các replica sao chép cùng log và cùng chịu compaction/retention. Khi một record cũ bị compact hoặc segment bị xóa theo chính sách, bản sao replica không giữ lại phiên bản lịch sử độc lập để replay.
+Compaction is not a backup. Replication is not a historical backup either: replicas mirror the same log and undergo the same compaction/retention. When an older record is compacted away or a segment is deleted by policy, follower replicas do not preserve an independent historical copy for replay.
 
-## 5. `earliest` chỉ đọc từ log start offset còn tồn tại
+## 5. `earliest` Only Reads from the Existing Log Start Offset
 
-Giả sử partition từng có offset từ 0 đến 999. Sau retention hoặc compaction, log start offset hiện tại là 420 và log end offset là 1000. Một consumer group mới với `auto.offset.reset=earliest` sẽ bắt đầu từ offset sớm nhất còn có thể đọc, tức khoảng offset 420, không phải offset 0.
+Suppose a partition previously had offsets 0 through 999. After retention or compaction, the current log start offset is 420 and the log end offset is 1000. A new consumer group with `auto.offset.reset=earliest` will start from the earliest readable offset, around offset 420, not offset 0.
 
-Nếu group đã commit offset 120 nhưng offset đó không còn nằm trong log, consumer gặp tình huống offset out of range. Chính sách `auto.offset.reset` quyết định cách client đặt lại vị trí:
+If a group committed offset 120 and that offset is no longer in the log, the consumer encounters an offset-out-of-range situation. The `auto.offset.reset` policy governs how the client repositions:
 
-- `earliest`: chuyển về log start offset còn lại.
-- `latest`: chuyển về cuối log tại thời điểm reset.
-- `none`: phát sinh lỗi để ứng dụng xử lý rõ ràng.
+- `earliest`: move to the remaining log start offset.
+- `latest`: move to the end of the log at reset time.
+- `none`: raise an error so the application handles it explicitly.
 
-Chọn `latest` có thể khiến ứng dụng bỏ qua toàn bộ phần log còn lại trước vị trí cuối; chỉ dùng khi đó là hành vi mong muốn. Chọn `earliest` có thể đọc lại phần còn lại nhưng không khôi phục được dữ liệu đã xóa.
+Choosing `latest` can cause the application to skip the entire remaining log before the end; use it only when that is the intended behavior. Choosing `earliest` can re-read the remaining portion, but cannot recover deleted data.
 
-Có thể kiểm tra offset range bằng Admin API:
+You can inspect offset ranges via the Admin API:
 
 ```java
 try (AdminClient admin = AdminClient.create(adminProps)) {
@@ -136,32 +136,32 @@ try (AdminClient admin = AdminClient.create(adminProps)) {
 }
 ```
 
-Đây là ví dụ kiểm tra range; `partitions` phải được lấy từ metadata topic và `adminProps` phải có quyền phù hợp. Với topic compacted, khoảng start/end không cho biết mọi offset ở giữa đều còn record, vì compaction tạo khoảng trống. Nó cũng không cho biết các phiên bản cũ đã bị xóa.
+This is an example of checking the range; `partitions` must be fetched from topic metadata and `adminProps` must have appropriate permissions. For compacted topics, the start/end range does not indicate that every offset in between still holds a record, since compaction creates gaps. Nor does it indicate which old versions were deleted.
 
-## 6. Đọc lại compacted topic để dựng snapshot
+## 6. Replaying a Compacted Topic to Build a Snapshot
 
-Một compacted topic thường được dùng làm changelog cho trạng thái mới nhất. Để dựng lại một projection từ đầu:
+A compacted topic is commonly used as a changelog for the latest state. To rebuild a projection from scratch:
 
-1. Tạo group mới hoặc reset group hiện tại khi group đã dừng hoàn toàn.
-2. Bắt đầu từ log start offset còn tồn tại của từng partition.
-3. Đọc tất cả record còn lại và upsert value theo key.
-4. Khi gặp tombstone (value null), xóa key khỏi projection.
-5. Theo dõi tiến độ quét và chỉ đánh dấu snapshot hoàn tất khi đã đọc đến ranh giới log phù hợp trên mọi partition.
-6. Sau khi snapshot hoàn tất, chuyển sang xử lý các record mới theo cơ chế liên tục.
+1. Create a new group or reset the existing group once the group is completely stopped.
+2. Start from the surviving log start offset of each partition.
+3. Read all remaining records and upsert values by key.
+4. When encountering a tombstone (null value), delete the key from the projection.
+5. Track scan progress and mark the snapshot complete only after reading up to the appropriate log boundary on all partitions.
+6. After the snapshot completes, transition to processing new records continuously.
 
-Consumer phải phân biệt value null thật sự với chuỗi `"null"`, JSON `null` hoặc payload rỗng. Những payload đó không phải tombstone ở cấp Kafka record.
+The consumer must distinguish a true null value from the string `"null"`, JSON `null`, or an empty payload. Those payloads are not tombstones at the Kafka record level.
 
-### Thời gian quét và `delete.retention.ms`
+### Scan Duration and `delete.retention.ms`
 
-Nếu quá trình dựng snapshot kéo dài hơn `delete.retention.ms`, cleaner có thể loại tombstone trong lúc consumer vẫn đang quét. Consumer bắt đầu ở offset cũ nhưng chưa tới vị trí tombstone có thể bỏ lỡ marker xóa nếu marker bị dọn trước khi nó đọc tới. Khi đó snapshot có thể giữ lại key đã bị xóa.
+If building the snapshot takes longer than `delete.retention.ms`, the cleaner may remove tombstones while the consumer is still scanning. A consumer starting at an old offset that has not yet reached the tombstone position may miss the deletion marker if it gets cleaned up before being read. The snapshot could then retain keys that had been deleted.
 
-Vì vậy, thời gian giữ tombstone phải đủ dài cho consumer mới có thể quét hết log trong điều kiện thực tế. Hãy đo tốc độ bootstrap, kích thước topic, số partition, throughput consumer và thời gian phục hồi; không chọn `delete.retention.ms` chỉ theo mặc định.
+Therefore, tombstone retention must be long enough for a new consumer to scan the full log under realistic conditions. Measure bootstrap speed, topic size, partition count, consumer throughput, and recovery time; do not leave `delete.retention.ms` at default blindly.
 
-Với yêu cầu snapshot nhất quán nghiêm ngặt, cần thiết kế quy trình snapshot/changelog có ranh giới rõ ràng, kiểm soát thời gian quét và khả năng phát lại thay đổi mới trong lúc snapshot diễn ra. Một lần `poll()` hết dữ liệu không tự chứng minh snapshot đã nhất quán trên mọi partition.
+For strict snapshot consistency requirements, design a snapshot/changelog workflow with clear boundaries, scan-time controls, and the ability to replay new changes occurring during the snapshot. Finishing a single `poll()` drain does not by itself prove the snapshot is consistent across all partitions.
 
-## 7. Reset offset an toàn bằng công cụ Kafka
+## 7. Safely Resetting Offsets with Kafka Tools
 
-Trước khi replay, cần xác định group, topic, partition và phạm vi dữ liệu còn giữ. Ví dụ xem tiến độ group:
+Before replaying, identify the group, topic, partitions, and retained data range. For example, inspect group progress:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -170,7 +170,7 @@ kafka-consumer-groups.sh \
   --describe
 ```
 
-Để xem trước việc đưa group về earliest cho topic compacted:
+To preview moving the group to `earliest` for a compacted topic:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -182,7 +182,7 @@ kafka-consumer-groups.sh \
   --dry-run
 ```
 
-Sau khi xác nhận group đã dừng và kết quả dry-run đúng phạm vi, mới thực hiện:
+Only after confirming the group is stopped and the dry-run scope is accurate, execute:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -194,15 +194,15 @@ kafka-consumer-groups.sh \
   --execute
 ```
 
-Các phiên bản Kafka có thể khác nhau về tùy chọn và cách chỉ định partition. Hãy kiểm tra `--help` của đúng bản phân phối đang chạy. Offset reset thường yêu cầu consumer group không có member hoạt động; không chạy reset trong khi consumer vẫn đang xử lý.
+Kafka versions can differ in options and partition specification syntax. Check `--help` for your exact distribution. Offset resets normally require the consumer group to have no active members; never run a reset while consumers are actively processing.
 
-`--to-earliest` đưa offset về vị trí sớm nhất còn tồn tại của partition. Với compacted topic, nó không khôi phục phiên bản cũ đã bị compaction loại bỏ và cũng không làm tombstone đã hết hạn xuất hiện trở lại.
+`--to-earliest` moves offsets to each partition's earliest remaining position. For compacted topics, it neither restores older versions removed by compaction nor brings back expired tombstones.
 
-Một cách khác là tạo group ID mới, cấu hình `auto.offset.reset=earliest` và chạy consumer mới. Cách này tránh thay đổi offset của group hiện hữu, nhưng cần quản lý group mới và bảo đảm hệ thống đích chấp nhận việc dựng lại state. Không tạo group mới nếu side effect không idempotent hoặc có thể gây gửi lại thông báo/thanh toán ngoài ý muốn.
+An alternative is creating a new group ID, configuring `auto.offset.reset=earliest`, and running a new consumer. This avoids modifying the existing group's offsets, but requires managing the new group and ensuring the target system accepts state reconstruction. Do not create a new group if side effects are non-idempotent or could trigger unintended duplicate notifications or payments.
 
-## 8. Replay theo timestamp cũng không khôi phục dữ liệu đã xóa
+## 8. Time-Based Replay Also Cannot Recover Deleted Data
 
-`offsetsForTimes()` giúp tìm offset đầu tiên có timestamp lớn hơn hoặc bằng mốc thời gian trên từng partition. Nó hữu ích khi cần replay từ một thời điểm nghiệp vụ, nhưng chỉ tìm trong log còn tồn tại.
+`offsetsForTimes()` finds the first offset whose timestamp is greater than or equal to a target timestamp per partition. It is useful when replaying from a business point in time, yet it searches only within the surviving log.
 
 ```java
 Map<TopicPartition, Long> timestamps = new HashMap<>();
@@ -223,90 +223,90 @@ for (TopicPartition partition : partitions) {
 }
 ```
 
-Đoạn mã giả định consumer đã `assign(partitions)` hoặc đã nhận assignment tương ứng trước khi gọi `seek()`. Nếu timestamp nằm trước log start offset, kết quả không thể đưa consumer về dữ liệu đã bị xóa. Với compacted topic, các record trung gian trước mốc đó có thể đã bị loại dù timestamp vẫn nằm trong khoảng lịch sử mong muốn.
+This snippet assumes the consumer has already called `assign(partitions)` or received corresponding assignments before `seek()`. If the timestamp precedes the log start offset, the result cannot take the consumer back to deleted data. For compacted topics, intermediate records before that mark may already have been removed even if the timestamp still lies within the desired historical window.
 
-## 9. Những dữ liệu nào thực sự không thể phục hồi từ Kafka?
+## 9. Which Data Is Truly Unrecoverable from Kafka?
 
-Nếu không có bản sao lịch sử độc lập, các trường hợp sau không thể khôi phục chỉ bằng offset reset:
+Without an independent historical copy, the following cases cannot be recovered merely by resetting offsets:
 
-**Phiên bản cũ đã bị compaction loại bỏ.** Kafka chỉ còn trạng thái mới nhất theo key; offset cũ không còn record để đọc.
+**Older versions removed by compaction.** Kafka retains only the latest state per key; old offsets no longer hold records to read.
 
-**Tombstone đã bị dọn.** Marker xóa và value cũ có thể đều đã biến mất. Replay không thể suy ra key từng tồn tại rồi bị xóa nếu không có audit/event log khác.
+**Tombstones cleaned up.** Both the deletion marker and old values may be gone. Replay cannot infer that a key once existed and was deleted without another audit/event log.
 
-**Segment đã bị retention xóa.** Khi `retention.ms` hoặc `retention.bytes` làm segment hết hạn, record trong segment không còn trong log hiện hành. `earliest` chỉ bắt đầu ở phần còn lại.
+**Segments deleted by retention.** Once `retention.ms` or `retention.bytes` expires a segment, records in that segment no longer exist in the active log. `earliest` only starts at what remains.
 
-**Topic bị xóa và tạo lại.** Topic mới không mang theo log cũ. Tạo lại topic cùng tên không phục hồi offset hoặc dữ liệu trước đó.
+**Topic deleted and recreated.** A new topic does not carry the old log. Recreating a topic with the same name does not restore prior offsets or data.
 
-**Bản sao cuối cùng bị mất hoặc log bị truncate.** Unclean leader election có thể chọn replica ngoài ISR và làm mất record mà replica đó không có. Nếu không còn bản sao độc lập, Kafka không thể dựng lại phần log đã mất.
+**Last replica lost or log truncated.** Unclean leader election can promote an out-of-ISR replica and lose acknowledged records missing on that replica. Without an independent copy, Kafka cannot rebuild the lost log segment.
 
-**Dữ liệu bị xóa thủ công hoặc storage bị hỏng vượt khả năng phục hồi.** Xóa log directory, mất disk hoặc thao tác vận hành sai có thể loại bỏ mọi bản sao còn lại của partition.
+**Data deleted manually or unrecoverable storage corruption.** Deleting log directories, disk failures, or operator errors can eliminate every remaining replica of a partition.
 
-Các record transactional bị abort hoặc bị ẩn với consumer `read_committed` là một trường hợp khác: record có thể không được hiển thị theo isolation level, nhưng đó không đồng nghĩa offset reset có thể làm chúng trở thành committed. Cần phân biệt dữ liệu không nhìn thấy do transaction visibility với dữ liệu đã bị compaction/retention xóa.
+Aborted transactional records or records hidden from `read_committed` consumers are a different case: records may be invisible due to isolation level, which does not mean an offset reset can make them committed. Distinguish data hidden by transaction visibility from data removed by compaction/retention.
 
-## 10. Replication không thay thế backup và archive
+## 10. Replication Does Not Replace Backups and Archives
 
-Replication bảo vệ khả năng sẵn sàng và duy trì bản sao của log hiện hành trên nhiều broker. Nó không tạo bản lưu lịch sử bất biến. Khi leader và follower cùng áp dụng compaction hoặc retention, các phiên bản cũ bị loại trên các replica theo cùng chính sách.
+Replication protects availability and maintains copies of the active log across multiple brokers. It does not create an immutable historical archive. When leaders and followers both apply compaction or retention, old versions are removed on all replicas under the same policy.
 
-Để có thể phục hồi dữ liệu lịch sử, hãy xác định nguồn lưu trữ độc lập với Kafka:
+To enable historical data recovery, establish a storage source independent of Kafka:
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate Mechanism |
 |---|---|
-| Dựng lại trạng thái mới nhất | Compacted topic, changelog hoặc snapshot database |
-| Audit mọi lần thay đổi | Append-only event topic với retention phù hợp và/hoặc archive bất biến |
-| Khôi phục sau xóa nhầm topic | Backup/replication độc lập hoặc archive ngoài cluster |
-| Replay sự kiện cũ sau compaction | Event store riêng, object storage archive hoặc nguồn dữ liệu chuẩn |
-| Khôi phục projection sai | Rebuild từ event history còn đầy đủ hoặc snapshot đáng tin cậy cộng với changelog tiếp theo |
+| Reconstruct latest state | Compacted topic, changelog, or database snapshot |
+| Audit every change | Append-only event topic with suitable retention and/or immutable archive |
+| Recover after accidental topic deletion | Independent backup/replication or off-cluster archive |
+| Replay old events after compaction | Dedicated event store, object storage archive, or authoritative data source |
+| Recover from a corrupted projection | Rebuild from complete event history or reliable snapshot plus subsequent changelog |
 
-Kafka Connect Sink có thể chuyển event log sang object storage hoặc data lake, nhưng cần cấu hình format, partitioning, retention, kiểm tra completeness và quy trình restore. Một sink chỉ là backup khi dữ liệu đích thực sự giữ đủ lịch sử và có thể đọc lại độc lập.
+A Kafka Connect Sink can copy an event log to object storage or a data lake, provided format, partitioning, retention, completeness checks, and a restore procedure are configured. A sink only serves as a backup when the destination truly retains complete history and can be re-read independently.
 
-Với dữ liệu quan trọng, nên xác định RPO/RTO, tần suất snapshot, thời gian giữ archive, quyền xóa, kiểm tra checksum và diễn tập restore. Backup chưa từng được thử khôi phục chưa chứng minh được khả năng phục hồi.
+For critical data, define RPO/RTO, snapshot frequency, archive retention, delete permissions, checksum verification, and restore drills. A backup that has never been test-restored does not prove recoverability.
 
-## 11. Quy trình quyết định trước khi replay
+## 11. Decision Workflow Before Replaying
 
-Trước khi reset offset, hãy trả lời các câu hỏi sau:
+Before resetting offsets, answer these questions:
 
-1. Topic là append-only hay compacted? Có dùng `compact,delete` không?
-2. Log start/end offset hiện tại của từng partition là bao nhiêu?
-3. Consumer group đang hoạt động không? Có worker nào còn xử lý record không?
-4. Mục tiêu là dựng trạng thái mới nhất, chạy lại nghiệp vụ hay phục hồi lịch sử audit?
-5. Key nào đã bị tombstone? Tombstone còn trong log hay có thể đã hết `delete.retention.ms`?
-6. Side effect có idempotent không? Replay có thể gửi email, tạo thanh toán hoặc phát lệnh trùng không?
-7. Có snapshot/archive/event log độc lập để khôi phục phần compaction hoặc retention đã xóa không?
-8. Có thể kiểm chứng kết quả sau replay bằng count, event ID, aggregate version hoặc đối soát với nguồn chuẩn không?
+1. Is the topic append-only or compacted? Does it use `compact,delete`?
+2. What are the current log start/end offsets of each partition?
+3. Is the consumer group active? Are any workers still processing records?
+4. Is the goal rebuilding the latest state, re-running business logic, or recovering audit history?
+5. Which keys received tombstones? Are the tombstones still in the log, or could `delete.retention.ms` have expired?
+6. Are side effects idempotent? Could replay send duplicate emails, process payments, or issue duplicate commands?
+7. Is there an independent snapshot/archive/event log to restore what compaction or retention removed?
+8. Can post-replay results be verified via counts, event IDs, aggregate versions, or reconciliation against an authoritative source?
 
-Quy trình vận hành an toàn:
+Safe operational workflow:
 
-1. Dừng consumer group và xác nhận không còn member đang xử lý.
-2. Lưu lại committed offsets hiện tại và trạng thái group để có thể đối chiếu.
-3. Kiểm tra log start/end offsets, cleanup policy, retention và thời gian giữ tombstone.
-4. Chọn replay từ phần log còn lại hay restore từ archive/snapshot.
-5. Chạy `--dry-run` hoặc thử trên group/môi trường riêng trước khi reset group production.
-6. Đảm bảo consumer xử lý tombstone, idempotency và lỗi theo đúng semantics.
-7. Theo dõi lag, tốc độ replay, lỗi, DLT và dung lượng downstream.
-8. Đối soát kết quả; chỉ chuyển traffic trở lại khi projection đạt trạng thái mong muốn.
+1. Stop the consumer group and confirm zero active members are processing.
+2. Save current committed offsets and group state for comparison.
+3. Check log start/end offsets, cleanup policy, retention, and tombstone retention.
+4. Decide between replaying from the remaining log vs. restoring from archive/snapshot.
+5. Run `--dry-run` or test in a separate group/environment before resetting a production group.
+6. Ensure consumers handle tombstones, idempotency, and errors with the right semantics.
+7. Monitor lag, replay rate, errors, DLT, and downstream capacity.
+8. Reconcile results; switch traffic back only after the projection reaches the expected state.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-- **“Reset về earliest sẽ đọc lại toàn bộ lịch sử.”** Earliest là log start offset còn tồn tại, không nhất thiết là 0.
-- **“Compacted topic là event store.”** Compaction loại các phiên bản cũ cùng key; nó giữ trạng thái mới nhất chứ không bảo đảm lịch sử.
-- **“Tombstone tồn tại mãi mãi.”** Tombstone được giữ theo `delete.retention.ms` và có thể bị cleaner loại bỏ.
-- **“Tăng retention sau khi dữ liệu đã bị xóa sẽ khôi phục được.”** Cấu hình mới chỉ ảnh hưởng dữ liệu còn tồn tại trong tương lai; nó không tái tạo segment đã xóa.
-- **“Replication factor cao là có backup.”** Replica sao chép cùng log và cùng chịu compaction/retention.
-- **“Replay theo timestamp có thể lấy lại event cũ.”** Timestamp lookup chỉ tìm offset trong log còn giữ.
-- **“Consumer group mới luôn bắt đầu từ offset 0.”** Nó bắt đầu từ earliest còn lại nếu cấu hình reset là earliest và không có offset hợp lệ.
-- **“Đọc compacted topic một lần là snapshot nhất quán bất kể thời gian.”** Consumer cần quét trong thời gian phù hợp với tombstone retention và ranh giới dữ liệu mới.
+- **"Resetting to earliest will re-read the entire history."** `earliest` is the surviving log start offset, not necessarily 0.
+- **"A compacted topic is an event store."** Compaction removes older versions of the same key; it keeps latest state rather than guaranteeing full history.
+- **"Tombstones last forever."** Tombstones are kept per `delete.retention.ms` and can be removed by the cleaner.
+- **"Increasing retention after data is deleted will recover it."** New settings affect only surviving data going forward; they do not recreate deleted segments.
+- **"A high replication factor is a backup."** Replicas mirror the same log and undergo the same compaction and retention.
+- **"Time-based replay can retrieve old events."** Timestamp lookup only finds offsets within the retained log.
+- **"A new consumer group always starts at offset 0."** It starts at the earliest surviving offset if reset is configured to `earliest` and no valid offset exists.
+- **"Reading a compacted topic once produces a consistent snapshot regardless of duration."** Consumers must scan within a timeframe consistent with tombstone retention and boundaries for new data.
 
-## 13. Checklist bảo vệ khả năng replay
+## 13. Checklist for Protecting Replay Capability
 
-- [ ] Phân biệt topic sự kiện append-only với topic trạng thái compacted.
-- [ ] Không dùng compacted topic làm nguồn audit duy nhất nếu cần mọi phiên bản.
-- [ ] Chọn `delete.retention.ms` đủ cho thời gian bootstrap/snapshot thực tế.
-- [ ] Đặt `retention.ms`, `retention.bytes` và `cleanup.policy` theo yêu cầu replay và lưu trữ.
-- [ ] Theo dõi log start offset, consumer lag và tốc độ compaction/retention.
-- [ ] Consumer xử lý tombstone như thao tác xóa; không nhầm null với payload rỗng hoặc JSON null.
-- [ ] Replay chỉ thực hiện sau khi dừng group và lưu lại committed offset hiện tại.
-- [ ] Side effect idempotent hoặc có quy trình đối soát khi chạy lại.
-- [ ] Có event archive, snapshot hoặc backup độc lập cho dữ liệu cần phục hồi lịch sử.
-- [ ] Định kỳ thử restore và kiểm chứng completeness của dữ liệu archive.
+- [ ] Distinguish append-only event topics from compacted state topics.
+- [ ] Do not use a compacted topic as the sole audit source when every version is needed.
+- [ ] Set `delete.retention.ms` long enough for realistic bootstrap/snapshot duration.
+- [ ] Configure `retention.ms`, `retention.bytes`, and `cleanup.policy` per replay and storage requirements.
+- [ ] Monitor log start offsets, consumer lag, and compaction/retention rates.
+- [ ] Consumers treat tombstones as deletions; do not confuse null with empty payloads or JSON null.
+- [ ] Perform replay only after stopping the group and saving current committed offsets.
+- [ ] Side effects are idempotent or backed by a post-replay reconciliation process.
+- [ ] Maintain an independent event archive, snapshot, or backup for data needing historical recovery.
+- [ ] Periodically test restores and verify archive completeness.
 
-Đọc lại compacted topic có thể dựng lại trạng thái còn được Kafka giữ, nhưng không thể tái tạo phiên bản đã bị compaction, tombstone đã bị dọn hoặc segment đã hết retention. Hãy dùng offset reset để điều khiển vị trí đọc, dùng compacted topic cho state, và duy trì event history/backup độc lập khi nghiệp vụ cần phục hồi dữ liệu lịch sử.
+Replaying a compacted topic can reconstruct the state still retained by Kafka, but cannot regenerate older versions removed by compaction, tombstones cleaned up, or segments expired past retention. Use offset resets to control read positions, use compacted topics for state, and maintain independent event history/backups when business requirements demand historical data recovery.

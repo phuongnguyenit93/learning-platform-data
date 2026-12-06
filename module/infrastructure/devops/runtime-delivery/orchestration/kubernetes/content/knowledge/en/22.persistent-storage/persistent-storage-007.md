@@ -1,51 +1,51 @@
-# ReclaimPolicy và hậu quả khi xóa PVC hoặc PV
+# ReclaimPolicy and Consequences of Deleting a PVC or PV
 
-Một nhóm vận hành muốn dọn namespace thử nghiệm. Họ xóa PersistentVolumeClaim (PVC) `db-data` vì tưởng rằng “xóa claim chỉ ngắt kết nối của Pod”. Vài phút sau, PersistentVolume (PV) liên quan cũng biến mất và ổ đĩa do cloud provider cấp không còn. Ở một cluster khác, người quản trị cũng xóa PVC nhưng PV chuyển sang trạng thái `Released` và volume backend vẫn tồn tại, tiếp tục tính phí. Cả hai kết quả đều có thể phù hợp với cấu hình Kubernetes: sự khác biệt lớn nằm ở **`persistentVolumeReclaimPolicy`** và cách provisioner/CSI driver xử lý vòng đời tài nguyên.
+An operations team wants to clean up a test namespace. They delete PersistentVolumeClaim (PVC) `db-data` thinking "deleting a claim only disconnects the Pod." Minutes later, the associated PersistentVolume (PV) vanishes as well, and the cloud-provisioned disk is gone. On another cluster, an administrator deletes a PVC, yet the PV transitions to `Released` and the backend volume remains, continuing to incur charges. Both outcomes can match Kubernetes configuration: the key difference lies in **`persistentVolumeReclaimPolicy`** and how the provisioner/CSI driver handles resource lifecycles.
 
-Điểm cần nhớ ngay từ đầu:
+Key point to keep in mind from the start:
 
-> **`Retain` và `Delete` là chính sách thu hồi của PV khi claim được giải phóng; chúng không phải nút “backup”, cũng không phải lời hứa tuyệt đối về số phận của dữ liệu trong mọi cách xóa PV, StorageClass hoặc tài nguyên cloud.**
+> **`Retain` and `Delete` are PV reclaim policies applied when a claim is released; they are not a "backup" button, nor an absolute promise about data fate across every way a PV, StorageClass, or cloud resource can be deleted.**
 
-Bài học thuộc chương **Lưu trữ bền vững** trong mô-đun Kubernetes về Pod, Deployment, Service, networking, storage, scheduling, RBAC và autoscaling. Mục tiêu là biết xóa đúng đối tượng, dự đoán tác động của controller/provisioner, xác minh trạng thái thật và bảo vệ dữ liệu trong các quy trình triển khai, cập nhật, giám sát và khắc phục sự cố workload theo nguyên tắc trạng thái mong muốn.
+This lesson belongs to the **Persistent Storage** chapter in the Kubernetes module covering Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. The goal is to delete the right objects, predict controller/provisioner impacts, verify actual state, and protect data in deployment, update, monitoring, and troubleshooting workflows per desired-state principles.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **PVC**, **PV**, **StorageClass**, **storage backend**, **CSI driver/provisioner** và quan hệ binding.
-- Giải thích `Retain`, `Delete` và tình trạng legacy của `Recycle`; biết trường cấu hình nằm ở đâu.
-- Vẽ được các luồng **xóa PVC → PV Released hoặc xử lý Delete → backend data** và **xóa PV trực tiếp**.
-- Đọc `claimRef`, `phase`, `finalizers`, `deletionTimestamp` và Events để đánh giá tài nguyên có đang bị giữ/xóa hay không.
-- Hiểu vì sao **PVC đang được Pod sử dụng** hoặc **PV đang Bound** có thể kẹt `Terminating` theo cơ chế protection.
-- Phân biệt `persistentVolumeReclaimPolicy` của PV với chính sách **PVC retention của StatefulSet** và lifecycle của generic ephemeral volumes.
-- Thực hiện bài kiểm tra chỉ đọc, và (trên cluster lab được phép) chứng minh `Retain` tạo PV `Released` sau khi xóa PVC mà **không xóa dữ liệu thử nghiệm theo chính sách thu hồi**.
-- Thiết kế checklist backup, change control và xử lý sự cố tránh xóa nhầm ổ đĩa thật hoặc để volume mồ côi phát sinh chi phí.
+- Distinguish **PVC**, **PV**, **StorageClass**, **storage backend**, **CSI driver/provisioner**, and binding relationships.
+- Explain `Retain`, `Delete`, and the legacy status of `Recycle`; know where each configuration field resides.
+- Trace the flows **delete PVC → PV Released or Delete processing → backend data** and **delete PV directly**.
+- Inspect `claimRef`, `phase`, `finalizers`, `deletionTimestamp`, and Events to assess whether resources are being retained or deleted.
+- Understand why a **PVC actively used by a Pod** or a **Bound PV** can stay stuck in `Terminating` due to protection mechanisms.
+- Distinguish PV `persistentVolumeReclaimPolicy` from **StatefulSet PVC retention policies** and generic ephemeral volume lifecycles.
+- Perform read-only inspections and (on an authorized lab cluster) demonstrate `Retain` placing a PV in `Released` after PVC deletion without **deleting test data under the reclaim policy**.
+- Design backup, change control, and troubleshooting checklists to prevent accidentally deleting real disks or leaving costly orphaned volumes.
 
-## 1. Vấn đề cốt lõi: ba tài nguyên, ba vòng đời khác nhau
+## 1. Core problem: three resources, three distinct lifecycles
 
-Trong Kubernetes, **Pod không nhất thiết sở hữu trực tiếp storage**. Một mô hình lưu trữ bền vững thường có:
+In Kubernetes, **Pods do not directly own storage**. A typical persistent storage model includes:
 
 ~~~mermaid
 flowchart TD
-    APP["Pod/StatefulSet<br/>dùng volumeMount"] --> PVC["PVC namespaced<br/>yêu cầu capacity/access mode"]
-    PVC -->|"Binding"| PV["PV cluster-scoped<br/>mô tả volume cụ thể"]
-    SC["StorageClass<br/>provisioner, parameters,<br/>reclaimPolicy mặc định cho PV mới"] -.->|"Dynamic provisioning"| PV
-    PV --> CSI["CSI driver / provisioner<br/>hoặc cơ chế storage khác"]
-    CSI --> DISK["Backend asset<br/>cloud disk, SAN, NAS, v.v."]
+    APP["Pod/StatefulSet<br/>uses volumeMount"] --> PVC["Namespaced PVC<br/>requests capacity/access mode"]
+    PVC -->|"Binding"| PV["Cluster-scoped PV<br/>describes specific volume"]
+    SC["StorageClass<br/>provisioner, parameters,<br/>default reclaimPolicy for new PVs"] -.->|"Dynamic provisioning"| PV
+    PV --> CSI["CSI driver / provisioner<br/>or other storage mechanism"]
+    CSI --> DISK["Backend asset<br/>cloud disk, SAN, NAS, etc."]
 ~~~
 
-| Thành phần | Namespace? | Chức năng | Có phải dữ liệu vật lý? |
+| Component | Namespaced? | Function | Is it physical data? |
 | --- | --- | --- | --- |
-| **Pod** | Có | Chạy tiến trình; mount PVC tại đường dẫn sử dụng | Không |
-| **PersistentVolumeClaim (PVC)** | Có | Yêu cầu lượng storage, access mode, StorageClass và các điều kiện binding | Không |
-| **PersistentVolume (PV)** | **Không**, cluster-scoped | Đại diện một volume có capacity, access mode, claimRef, source và reclaim policy | Không phải chính bytes dữ liệu |
-| **StorageClass** | **Không**, cluster-scoped | Cấu hình provisioning, binding mode, reclaim policy cho PV được cấp động | Không |
-| **CSI provisioner/driver** | Thành phần hạ tầng | Cấp phát, attach/mount, detach và xóa backend theo khả năng/ủy quyền | Không trực tiếp là dữ liệu |
-| **Storage backend** | Ngoài API Kubernetes hoặc được hạ tầng quản lý | Giữ bytes thực, snapshots, encryption và tính phí | **Có** |
+| **Pod** | Yes | Runs processes; mounts PVC at a usage path | No |
+| **PersistentVolumeClaim (PVC)** | Yes | Requests storage size, access mode, StorageClass, and binding constraints | No |
+| **PersistentVolume (PV)** | **No**, cluster-scoped | Represents a volume with capacity, access mode, `claimRef`, source, and reclaim policy | Not the raw data bytes |
+| **StorageClass** | **No**, cluster-scoped | Configures provisioning, binding mode, and reclaim policy for dynamically provisioned PVs | No |
+| **CSI provisioner/driver** | Infrastructure component | Provisions, attaches/mounts, detaches, and deletes backends per capabilities/permissions | Not directly the data |
+| **Storage backend** | Outside Kubernetes API or infra-managed | Holds actual bytes, snapshots, encryption, and billing | **Yes** |
 
-**Xóa Kubernetes object và xóa dữ liệu backend không phải lúc nào là cùng hành động.** Một PV object có thể `Released` nhưng backend volume vẫn còn. Ngược lại, khi controller/driver thực thi `Delete`, Kubernetes object biến mất có thể đi kèm yêu cầu xóa volume backend.
+**Deleting a Kubernetes object and deleting backend data are not always the same action.** A PV object can be `Released` while the backend volume persists. Conversely, when the controller/driver executes `Delete`, the Kubernetes object disappearing may accompany a request to delete the backend volume.
 
-### 1.1. PVC và PV kết nối với nhau bằng binding
+### 1.1. PVC and PV connect via binding
 
-Một PVC có thể trông như:
+A PVC might look like:
 
 ~~~yaml
 apiVersion: v1
@@ -62,7 +62,7 @@ spec:
   storageClassName: approved-storage
 ~~~
 
-Khi bound:
+Once bound:
 
 ~~~text
 PVC staging/app-data
@@ -75,52 +75,52 @@ PV pvc-1234-abcd
   spec.claimRef:
     namespace: staging
     name: app-data
-    uid: <UID của PVC>
-  spec.persistentVolumeReclaimPolicy: Delete hoặc Retain
+    uid: <PVC UID>
+  spec.persistentVolumeReclaimPolicy: Delete or Retain
              |
              v
 Backend volume ID / volumeHandle / device path
 ~~~
 
-Đây là dữ liệu minh họa. **`spec.claimRef.uid` giúp phân biệt PVC hiện tại với PVC mới trùng tên.** Không coi tên PVC/PV đơn lẻ là bằng chứng đã gắn đúng dữ liệu.
+This is illustrative data. **`spec.claimRef.uid` distinguishes the current PVC from a newly created PVC with the same name.** Never treat matching PVC/PV names alone as proof the right data is attached.
 
-### 1.2. Access mode không quyết định reclaim
+### 1.2. Access modes do not decide reclaim behavior
 
-`ReadWriteOnce`, `ReadWriteMany`, `ReadOnlyMany` và `ReadWriteOncePod` diễn đạt yêu cầu sử dụng/mount của volume theo plugin và phạm vi hỗ trợ. Chúng **không** quyết định dữ liệu bị giữ hay xóa khi claim biến mất.
+`ReadWriteOnce`, `ReadWriteMany`, `ReadOnlyMany`, and `ReadWriteOncePod` express volume usage/mounting requests per plugin and support scope. They do **not** determine whether data is kept or deleted when the claim disappears.
 
-Ví dụ hai PV cùng `ReadWriteOnce` có thể có:
+For example, two `ReadWriteOnce` PVs can have:
 
 ~~~text
-PV-A: ReadWriteOnce + Retain → giữ asset sau khi claim được giải phóng
-PV-B: ReadWriteOnce + Delete → yêu cầu xóa asset sau khi claim được giải phóng
+PV-A: ReadWriteOnce + Retain → keeps asset after claim is released
+PV-B: ReadWriteOnce + Delete → requests asset deletion after claim is released
 ~~~
 
-Đừng suy ra “ReadWriteOnce là dữ liệu an toàn vì chỉ một node có thể ghi”. Access mode không tự tạo replication, backup, snapshot, fencing hoặc transaction correctness.
+Never assume "`ReadWriteOnce` means data is safe because only one node can write." Access modes do not automatically provide replication, backups, snapshots, fencing, or transaction correctness.
 
-## 2. ReclaimPolicy nằm ở đâu?
+## 2. Where does ReclaimPolicy live?
 
-Trường quyết định của **một PV đã tồn tại** là:
+The authoritative field on an **existing PV** is:
 
 ~~~yaml
 spec:
   persistentVolumeReclaimPolicy: Retain
 ~~~
 
-hoặc:
+or:
 
 ~~~yaml
 spec:
   persistentVolumeReclaimPolicy: Delete
 ~~~
 
-Đó là trường **`PersistentVolume.spec.persistentVolumeReclaimPolicy`**, không phải một trường trực tiếp trong `PersistentVolumeClaim.spec`.
+It is the **`PersistentVolume.spec.persistentVolumeReclaimPolicy`** field, not a direct field inside `PersistentVolumeClaim.spec`.
 
-### 2.1. StorageClass định giá trị cho PV cấp phát động
+### 2.1. StorageClass sets the value for dynamically provisioned PVs
 
-Một StorageClass minh họa:
+Illustrative StorageClass:
 
 ~~~yaml
-# CHỈ MINH HỌA, KHÔNG apply trên cluster dùng chung
+# ILLUSTRATION ONLY, DO NOT apply on a shared cluster
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -131,67 +131,67 @@ volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 ~~~
 
-`csi.example.invalid` là **driver giả**, không thể sử dụng thật. Để PVC được cấp phát động, cluster phải có StorageClass với provisioner thật, CSI driver tương thích, quota/capacity và quyền phù hợp.
+`csi.example.invalid` is a **dummy driver** that cannot actually run. For PVCs to provision dynamically, the cluster needs a StorageClass with a real provisioner, compatible CSI driver, quota/capacity, and proper permissions.
 
-Ở StorageClass:
+On a StorageClass:
 
-- `reclaimPolicy` là giá trị được sử dụng cho **PV mới provision qua class ấy**.
-- `volumeBindingMode` điều khiển lúc binding/provisioning (ví dụ `Immediate` hay `WaitForFirstConsumer`); không phải reclaim.
-- `allowVolumeExpansion` liên quan khả năng mở rộng volume, không liên quan xóa dữ liệu.
-- `parameters`, topology và driver quyết định đặc tính backend.
+- `reclaimPolicy` supplies the value used for **new PVs provisioned via that class**.
+- `volumeBindingMode` governs binding/provisioning timing (`Immediate` or `WaitForFirstConsumer`); it is not reclaim.
+- `allowVolumeExpansion` governs volume expansion eligibility, not data deletion.
+- `parameters`, topology, and the driver govern backend attributes.
 
-### 2.2. Đừng nhầm StorageClass với PV hiện có
+### 2.2. Do not confuse the StorageClass with an existing PV
 
-| Tình huống | ReclaimPolicy nào được xét? |
+| Situation | Which ReclaimPolicy applies? |
 | --- | --- |
-| PVC yêu cầu StorageClass để tạo **PV mới** | `StorageClass.reclaimPolicy` góp phần xác lập policy cho PV được provision |
-| PV đã được tạo và Bound | **`PV.spec.persistentVolumeReclaimPolicy` hiện tại** |
-| Chọn StorageClass khác cho **PVC mới** | Chỉ ảnh hưởng provisioning mới theo class đó |
-| Xóa StorageClass sau khi đã có PV | **Không tự xóa data của PV đang tồn tại** và không tự thay policy của PV ấy |
-| Sửa giá trị reclaimPolicy trên StorageClass | Không coi là cập nhật hồi tố những PV đã tồn tại; thao tác sửa class có ràng buộc API và quy trình quản trị |
-| Sửa reclaim policy trên **PV cụ thể** | Là cách tác động đến lựa chọn reclaim của PV đó, cần xác minh quyền và thời điểm |
+| PVC uses StorageClass to provision a **new PV** | `StorageClass.reclaimPolicy` establishes the policy on the provisioned PV |
+| PV already created and Bound | **Current `PV.spec.persistentVolumeReclaimPolicy`** |
+| Choosing a different StorageClass for a **new PVC** | Affects only new provisioning via that class |
+| Deleting the StorageClass after PVs exist | **Does not delete data on existing PVs** and does not alter their policies |
+| Editing `reclaimPolicy` on a StorageClass | Does not retroactively update existing PVs; class edits face API constraints and governance rules |
+| Editing `persistentVolumeReclaimPolicy` on a **specific PV** | Directly modifies that PV's reclaim choice; verify permissions and timing |
 
-**Không lấy `kubectl get storageclass` làm bằng chứng cuối cùng cho chính sách của một PV cụ thể.** Đọc PV thực trước hành động xóa PVC.
+**Never treat `kubectl get storageclass` as final proof of a specific PV's policy.** Inspect the actual PV before deleting a PVC.
 
-### 2.3. Giá trị mặc định và legacy
+### 2.3. Default and legacy values
 
-| Giá trị | Ý nghĩa | Nhận xét |
+| Value | Meaning | Notes |
 | --- | --- | --- |
-| **`Retain`** | Giữ PV/backend asset sau khi claim được giải phóng; cần reclaim thủ công | Phù hợp khi không muốn tự xóa dữ liệu, nhưng đòi quy trình thu hồi/cost |
-| **`Delete`** | Controller/provisioner/driver cố gắng xóa PV và backend storage asset khi claim được giải phóng | Phổ biến ở dynamic provisioning; có **nguy cơ mất dữ liệu** |
-| `Recycle` | Cơ chế làm sạch volume để dùng lại từ các hệ thống cũ | **Legacy/deprecated, không nên dùng** trên cluster Kubernetes hiện đại |
+| **`Retain`** | Keeps PV/backend asset after claim release; requires manual reclamation | Ideal when preventing auto-deletion, yet requires cleanup/cost governance |
+| **`Delete`** | Controller/provisioner/driver attempts to delete PV and backend asset when claim is released | Common for dynamic provisioning; carries **data loss risk** |
+| `Recycle` | Older mechanism scrubbing volumes for reuse | **Legacy/deprecated; do not use** on modern Kubernetes clusters |
 
-Khi `reclaimPolicy` không được cấu hình ở StorageClass, giá trị mặc định thông dụng cho dynamic provisioning là **`Delete`**. Với PV tạo thủ công và bỏ qua `persistentVolumeReclaimPolicy`, API mặc định thường là **`Retain`**. Tuy nhiên không bao giờ dựa vào trí nhớ về mặc định khi xóa dữ liệu: **đọc giá trị thực đã được API server lưu**.
+When `reclaimPolicy` is omitted from a StorageClass, the standard default for dynamic provisioning is **`Delete`**. For manually created PVs omitting `persistentVolumeReclaimPolicy`, the API default is typically **`Retain`**. However, never rely on memorized defaults before deleting data: **read the actual value stored by the API server**.
 
-## 3. Retain: giải phóng claim nhưng không tự giải phóng backend data
+## 3. Retain: releasing the claim without deleting backend data
 
-Một PV có:
+A PV with:
 
 ~~~yaml
 spec:
   persistentVolumeReclaimPolicy: Retain
 ~~~
 
-Khi PVC đang Bound bị xóa **và đã qua các bước bảo vệ tài nguyên đang dùng**, Kubernetes thường chuyển PV từ `Bound` sang `Released`. **Backend volume không được hệ thống tự xóa theo chính sách Retain**, vì dữ liệu có thể còn cần khôi phục hoặc bàn giao.
+When a Bound PVC is deleted **and passes active-use protection checks**, Kubernetes normally transitions the PV from `Bound` to `Released`. **The backend volume is not automatically deleted under `Retain`**, because data may still be needed for recovery or handoff.
 
 ~~~mermaid
 flowchart TD
-    A["PVC Bound với PV Retain"] --> B["Người vận hành yêu cầu xóa PVC"]
-    B --> C{"PVC còn đang dùng bởi Pod?"}
-    C -->|Có| WAIT["PVC có thể Terminating<br/>chờ Pod ngừng sử dụng"]
-    C -->|Không hoặc đã an toàn| D["PVC object được xóa"]
+    A["PVC Bound to Retain PV"] --> B["Operator requests PVC deletion"]
+    B --> C{"PVC still used by a Pod?"}
+    C -->|Yes| WAIT["PVC may stay Terminating<br/>waiting for Pod to stop using it"]
+    C -->|No or now safe| D["PVC object is deleted"]
     WAIT --> D
-    D --> E["PV chuyển Released"]
-    E --> F["PV và backend asset được giữ lại"]
-    F --> G["Cần quy trình thủ công:<br/>kiểm tra, backup, thu hồi hoặc tái sử dụng"]
+    D --> E["PV transitions to Released"]
+    E --> F["PV and backend asset are preserved"]
+    F --> G["Manual workflow needed:<br/>inspect, back up, reclaim, or reuse"]
 ~~~
 
-### 3.1. `Released` không có nghĩa volume tự động Available cho claim mới
+### 3.1. `Released` does not make the volume automatically Available for new claims
 
-Khi PVC cũ bị xóa, PV `Retain` thường vẫn chứa `spec.claimRef` tới **PVC cũ**. Binding này giúp ngăn một claim không liên quan vô tình chiếm data còn tồn tại.
+Once the old PVC is deleted, a `Retain` PV typically retains `spec.claimRef` pointing to the **old PVC**. This reservation prevents an unrelated claim from accidentally claiming leftover data.
 
 ~~~yaml
-# Ví dụ trạng thái PV sau khi giải phóng claim; KHÔNG apply
+# Illustrative PV state after claim release; DO NOT apply
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -206,141 +206,141 @@ status:
   phase: Released
 ~~~
 
-Nội dung rút gọn minh họa, không phải manifest PV hợp lệ để tạo mới. **Tạo một PVC mới cùng tên `orders-data` không tự khôi phục binding**, vì PVC mới có UID khác và PV cũ còn claimRef.
+Abbreviated for illustration, not a valid manifest to create a new PV. **Creating a new PVC with the same name `orders-data` does not restore the binding**, because the new PVC receives a new UID while the old PV still holds the prior `claimRef`.
 
-### 3.2. Retain không có nghĩa data đã được backup
+### 3.2. Retain does not mean data is backed up
 
-Giữ backend asset sau xóa PVC **khác** với:
+Keeping the backend asset after PVC deletion **is not the same as**:
 
-- Tạo bản backup có phiên bản, độc lập với volume nguồn.
-- Có snapshot nhất quán với transaction/database.
-- Bảo đảm data tồn tại khi node/zone/cloud account bị mất.
-- Bảo đảm encryption keys/credentials còn để đọc dữ liệu.
-- Chứng minh dữ liệu chưa bị xóa bởi người quản trị trực tiếp ở cloud console.
+- Maintaining versioned backups independent of the source volume.
+- Having transaction/database-consistent snapshots.
+- Guaranteeing data survives node, zone, or cloud account loss.
+- Ensuring encryption keys/credentials remain available to read the data.
+- Proving data wasn't deleted directly by an administrator in the cloud console.
 
-Một volume được giữ lại vẫn có thể hỏng, quá hạn retention, bị overwrite hoặc mất khóa mã hóa. **Retain giúp tránh xóa tự động trong một bước reclaim cụ thể; nó không phải chiến lược disaster recovery.**
+A retained volume can still corrupt, expire, be overwritten, or lose its encryption key. **`Retain` prevents automated deletion during one specific reclaim step; it is not a disaster recovery strategy.**
 
-### 3.3. Reclaim thủ công cần những quyết định nào?
+### 3.3. What decisions does manual reclamation require?
 
-Trước khi tái sử dụng một PV `Released`:
+Before reusing a `Released` PV:
 
-1. Xác minh PV thật sự do nhóm bạn quản lý; đối chiếu backend volume ID, PVC cũ và data classification.
-2. Xác minh writer cũ đã dừng, volume đã detach/unmount đúng; không tạo double-writer.
-3. Chụp snapshot/backup đã kiểm chứng nếu dữ liệu cần giữ.
-4. Quyết định **tái sử dụng dữ liệu cũ**, **sao lưu rồi xóa sạch** hay **hủy asset**.
-5. Nếu tái sử dụng, chuẩn bị PVC/PV binding mới theo runbook của storage team; kiểm tra access modes, topology, FS type, driver, permissions và UID.
-6. Nếu hủy, xóa backend theo chính sách retention/secure deletion chính thức và cập nhật asset inventory/cost tracking.
+1. Confirm the PV genuinely belongs to your team; verify backend volume ID, prior PVC, and data classification.
+2. Confirm old writers stopped and the volume cleanly detached/unmounted; avoid dual writers.
+3. Take verified snapshots/backups if data might still be needed.
+4. Decide whether to **reuse existing data**, **back up then wipe**, or **destroy the asset**.
+5. If reusing, prepare new PVC/PV binding per the storage team's runbook; check access modes, topology, FS type, driver, permissions, and UIDs.
+6. If destroying, delete the backend per official retention/secure-deletion policies and update asset inventory/cost tracking.
 
-**Không xóa `spec.claimRef` khỏi PV Bound hoặc Released của người khác chỉ để PVC Pending nhanh chóng được Bound.** Việc đó có thể nối Pod mới vào dữ liệu nhạy cảm hoặc volume đang được ứng dụng cũ ghi.
+**Never clear `spec.claimRef` from someone else's Bound or Released PV just to make a Pending PVC bind quickly.** Doing so can attach a new Pod to sensitive data or a volume still written to by an old app.
 
-### 3.4. Các hậu quả vận hành của Retain
+### 3.4. Operational consequences of Retain
 
-| Lợi ích | Chi phí/rủi ro đi kèm |
+| Benefit | Accompanying cost/risk |
 | --- | --- |
-| Tránh xóa asset tự động khi PVC bị xóa nhầm | Volume mồ côi có thể tiếp tục **tính phí** |
-| Tạo cơ hội kiểm tra và phục hồi dữ liệu | Rebinding thủ công, dễ sai `claimRef`/volumeHandle |
-| Hỗ trợ quy trình bảo toàn dữ liệu trước migration | Phải dừng writer, quản lý fencing và topology |
-| Cho phép quy trình tiêu hủy kiểm soát | Phải có owner, retention SLA và secure deletion |
-| Có thể giúp điều tra sự cố | Dữ liệu còn lưu có thể chứa secret/PII cần kiểm soát |
+| Prevents auto-deletion if a PVC is deleted by mistake | Orphaned volumes can continue **incurring charges** |
+| Provides an opportunity to inspect and recover data | Manual rebinding; easy to mismatch `claimRef`/`volumeHandle` |
+| Supports controlled data preservation before migration | Must stop writers, manage fencing, and honor topology |
+| Enables controlled destruction workflows | Requires owner, retention SLAs, and secure deletion |
+| Helps incident forensics | Retained data may hold secrets/PII requiring access controls |
 
-**`Retain` giảm rủi ro xóa tự động nhưng tăng trách nhiệm của người vận hành.**
+**`Retain` reduces automated deletion risk while increasing operator responsibility.**
 
-## 4. Delete: thu hồi tài nguyên có thể kéo theo xóa dữ liệu thật
+## 4. Delete: reclaiming resources can delete real data
 
-PV có:
+A PV with:
 
 ~~~yaml
 spec:
   persistentVolumeReclaimPolicy: Delete
 ~~~
 
-Khi PVC bị xóa và binding được giải phóng, controller/provisioner thường thực hiện **thu hồi PV bằng cách xóa tài nguyên lưu trữ bên dưới**, trong phạm vi driver/provisioner được cấu hình. Với nhiều CSI driver cloud disk, điều đó có thể là gọi thao tác `DeleteVolume` để xóa disk đang giữ bytes dữ liệu.
+When the PVC is deleted and the binding is released, the controller/provisioner normally **reclaims the PV by deleting the underlying storage resource**, within the configured driver/provisioner's capabilities. For many cloud disk CSI drivers, this invokes `DeleteVolume`, deleting the disk holding actual data bytes.
 
 ~~~mermaid
 flowchart TD
-    A["PVC Bound với PV Delete"] --> B["Yêu cầu xóa PVC"]
-    B --> C["PVC protection chờ Pod ngừng dùng<br/>nếu còn active use"]
-    C --> D["PVC bị xóa / binding giải phóng"]
+    A["PVC Bound to Delete PV"] --> B["Request PVC deletion"]
+    B --> C["PVC protection waits for Pods to stop<br/>if still in active use"]
+    C --> D["PVC deleted / binding released"]
     D --> E["PV reclaim controller / external-provisioner"]
-    E --> F["Yêu cầu xóa backend asset<br/>theo driver"]
-    F --> G{"Driver xóa thành công?"}
-    G -->|Có| H["PV object được dọn<br/>backend volume không còn"]
-    G -->|Không| I["PV/operation có thể pending/fail<br/>cần đọc Events/logs, không force"]
+    E --> F["Request backend asset deletion<br/>via driver"]
+    F --> G{"Driver deletion succeeded?"}
+    G -->|Yes| H["PV object cleaned up<br/>backend volume gone"]
+    G -->|No| I["PV/operation may stay pending/fail<br/>read Events/logs, do not force"]
 ~~~
 
-Đây là **đường đi mục tiêu thường gặp**, không phải cam kết một thứ tự sự kiện giống hệt ở mọi Kubernetes/CSI version. Controller có thể retry và finalizers có thể giữ API object cho đến khi hoàn tất cleanup.
+This represents the **typical target flow**, not a guarantee of identical event sequencing across all Kubernetes/CSI versions. Controllers retry and finalizers can hold API objects until cleanup finishes.
 
-### 4.1. Delete có phải luôn xóa mọi bytes và mọi bản sao?
+### 4.1. Does Delete always erase every byte and every copy?
 
-**Không thể kết luận như vậy chỉ từ policy.** Phải phân biệt:
+**Never assume so from the policy alone.** Distinguish:
 
-- **Backend volume chính:** có thể được xóa nếu provisioner/driver thực hiện Delete thành công.
-- **Storage snapshots:** có thể tồn tại độc lập theo chính sách snapshot/controller/cloud.
-- **Application backups:** có thể còn ở hệ thống khác.
-- **Replicas/archives:** phụ thuộc backend và quy định retention riêng.
-- **Physical secure erase:** không phải ngữ nghĩa được bảo đảm chỉ bằng `persistentVolumeReclaimPolicy: Delete`.
+- **Primary backend volume:** likely deleted if the provisioner/driver executes `Delete` cleanly.
+- **Storage snapshots:** may persist independently per snapshot/controller/cloud policies.
+- **Application backups:** may exist in separate systems.
+- **Replicas/archives:** depend on backend and separate retention rules.
+- **Physical secure erase:** not semantics guaranteed solely by `persistentVolumeReclaimPolicy: Delete`.
 
-Với bảo mật/compliance, câu hỏi “backend đã xóa asset?” và “dữ liệu đã được xóa an toàn ở mọi bản sao?” là **hai phép kiểm chứng khác nhau**.
+For security/compliance, "did the backend delete the asset?" and "was data securely erased across all copies?" are **two separate verifications**.
 
-### 4.2. Delete không đồng nghĩa xóa tức thời
+### 4.2. Delete does not mean instantaneous deletion
 
-Ngay cả khi mọi thứ đúng, việc xóa có thể chậm do:
+Even when everything works properly, deletion can be delayed by:
 
-- Pod còn mount PVC và đang dùng file.
-- VolumeAttachment chưa được detach.
-- CSI controller chưa nhận hoặc chưa hoàn tất DeleteVolume.
-- Cloud API rate limit, quota, trạng thái disk hoặc mạng lỗi.
-- Snapshot/retention policy ở backend.
-- Finalizers và vòng reconcile bất đồng bộ.
+- A Pod still mounting the PVC with open files.
+- A `VolumeAttachment` not yet detached.
+- The CSI controller not having invoked or finished `DeleteVolume`.
+- Cloud API rate limits, quotas, disk states, or network errors.
+- Backend snapshot or retention policies.
+- Finalizers and asynchronous reconciliation loops.
 
-Thời gian xóa **không có SLA mặc định từ riêng ReclaimPolicy**. Không đặt retry script xóa liên tục hoặc remove finalizer để “tăng tốc” khi chưa hiểu hậu quả.
+Deletion timing **has no fixed SLA from `ReclaimPolicy` itself**. Never run tight retry deletion loops or strip finalizers to "speed it up" without understanding the consequences.
 
-### 4.3. Không dùng Delete cho dữ liệu chưa có đường khôi phục
+### 4.3. Never use Delete for data lacking a recovery path
 
-Đối với database, WAL, transaction store, tài liệu người dùng và dữ liệu được giữ theo quy định, phải xác định **nguồn backup/restore** trước khi dùng class/PV có policy Delete. Đặc biệt nguy hiểm khi namespace được dọn bằng automation hoặc GitOps prune mà PVC cũng nằm trong phạm vi bị xóa.
+For databases, WALs, transaction stores, user documents, and regulated data, identify a **verified backup/restore source** before using classes/PVs with `Delete`. This is particularly dangerous when namespaces are cleaned up by automation or GitOps pruning that includes PVCs in its deletion scope.
 
-## 5. Recycle: giá trị lịch sử, không phải lựa chọn triển khai mới
+## 5. Recycle: historical value, not for new deployments
 
-`Recycle` từng mô tả một hình thức làm sạch volume bằng bước tái chế, sau đó đưa PV trở lại trạng thái có thể dùng. **Cơ chế này đã deprecated/không còn được khuyến nghị** trong Kubernetes hiện đại và hỗ trợ phụ thuộc loại volume/phiên bản rất hạn chế.
+`Recycle` previously described scrubbing a volume via a cleanup step and returning the PV to available status. **This mechanism is deprecated/no longer recommended** in modern Kubernetes and has very limited support across volume types and versions.
 
-Không tạo StorageClass hoặc PV mới với `Recycle` để “giải quyết giữa Retain và Delete”. Thay vào đó:
+Do not create new StorageClasses or PVs with `Recycle` to "compromise between Retain and Delete." Instead:
 
-- Chọn `Retain` và triển khai runbook thu hồi/tái sử dụng có kiểm soát.
-- Chọn `Delete` nếu backend và dữ liệu cho phép xóa tự động.
-- Với yêu cầu wipe/reuse, dùng công cụ storage/provisioner được tổ chức hỗ trợ, kiểm soát secure deletion và quyền truy cập.
+- Choose `Retain` and implement controlled reclaim/reuse runbooks.
+- Choose `Delete` if the backend and data lifecycle allow automated deletion.
+- For wipe-and-reuse requirements, use organization-approved storage/provisioner tools enforcing secure deletion and access controls.
 
-**Đừng kỳ vọng Recycle tự xóa an toàn mọi dữ liệu nhạy cảm.**
+**Never expect `Recycle` to securely wipe sensitive data.**
 
-## 6. Vòng đời PV và PVC: hiểu đúng các trạng thái
+## 6. PV and PVC lifecycles: reading phases accurately
 
 ### 6.1. PV phases
 
-| `status.phase` của PV | Ý nghĩa điển hình | Có thể suy ra data mất chưa? |
+| PV `status.phase` | Typical meaning | Can you infer data is lost? |
 | --- | --- | --- |
-| `Available` | PV chưa bound, đang sẵn sàng cho claim phù hợp | **Không** |
-| `Bound` | PV đã ràng buộc với PVC | **Không** |
-| `Released` | Claim trước bị xóa, PV chưa hoàn tất quá trình thu hồi/tái sử dụng | **Không**; với Retain thường giữ dữ liệu |
-| `Failed` | Reclaim/provisioning hoặc volume operation có lỗi theo hệ thống | **Không**; cần bằng chứng backend |
+| `Available` | Unbound PV, ready for a matching claim | **No** |
+| `Bound` | PV is bound to a PVC | **No** |
+| `Released` | Previous claim was deleted, PV has not completed reclamation/reuse | **No**; with Retain, data usually remains |
+| `Failed` | Reclaim, provisioning, or volume operation errored | **No**; requires backend evidence |
 
-`PVC.status.phase` thường có `Pending`, `Bound` hoặc `Lost` theo tình huống. **`PVC Terminating` ở cột STATUS của `kubectl` thường phản ánh deletionTimestamp/finalizer**, không phải một pha bảo đảm rằng dữ liệu đã xóa.
+`PVC.status.phase` is normally `Pending`, `Bound`, or `Lost` depending on state. **`PVC Terminating` in `kubectl`'s STATUS column reflects `deletionTimestamp`/finalizers**, not a phase guaranteeing data has been deleted.
 
-### 6.2. Trạng thái có thể chuyển như thế nào?
+### 6.2. How phases can transition
 
 ~~~mermaid
 flowchart LR
     AV["PV Available"] -->|"PVC binding"| BO["PV Bound"]
-    BO -->|"PVC bị xóa"| RE["PV Released"]
-    RE -->|"Retain"| MAN["Giữ PV + backend;<br/>reclaim thủ công"]
-    RE -->|"Delete"| DEL["Provisioner xóa backend<br/>và PV theo cơ chế"]
-    RE -.->|"Lỗi reclaim"| FAIL["PV Failed / Events"]
-    MAN -->|"Được người vận hành xử lý an toàn"| NEW["Available / PV mới<br/>theo quy trình storage"]
+    BO -->|"PVC deleted"| RE["PV Released"]
+    RE -->|"Retain"| MAN["Keep PV + backend;<br/>manual reclaim"]
+    RE -->|"Delete"| DEL["Provisioner deletes backend<br/>and PV per mechanism"]
+    RE -.->|"Reclaim error"| FAIL["PV Failed / Events"]
+    MAN -->|"Safely handled by operator"| NEW["Available / new PV<br/>per storage workflow"]
 ~~~
 
-Sơ đồ rút gọn luồng chính, **không nói mọi PV bắt buộc đi qua từng phase theo thứ tự nhìn thấy được**. Trạng thái có thể thay đổi bất đồng bộ; một PV Delete được dọn quá nhanh để bạn kịp thấy Released.
+Diagram summarizes main flows; **not every PV visibly transitions through every single phase in order**. States update asynchronously; a `Delete` PV may clean up too fast for you to observe `Released`.
 
-### 6.3. claimRef và data ownership
+### 6.3. claimRef and data ownership
 
-Khi PV Bound, trường `spec.claimRef` thường chứa:
+When a PV is Bound, `spec.claimRef` typically holds:
 
 ~~~yaml
 claimRef:
@@ -351,55 +351,55 @@ claimRef:
   uid: "old-uid-example"
 ~~~
 
-Không chỉ đọc `name`. Nếu có một PVC mới cùng tên nhưng UID mới, đó **không phải** claim cũ. Trong tình huống Retain, claimRef còn trỏ tới UID cũ là dấu hiệu volume chưa được release lại để binder chọn claim mới.
+Do not read only `name`. If a new PVC has the same name yet a new UID, it is **not** the old claim. In a `Retain` scenario, `claimRef` still pointing to the old UID indicates the volume has not been released back for the binder to pick a new claim.
 
-**Không sửa claimRef như thao tác khắc phục phổ thông khi PVC bị Pending.** Trước tiên phải hiểu dữ liệu nằm trong volume và writer cũ đã được fencing/stop hay chưa.
+**Never treat editing `claimRef` as a routine fix for Pending PVCs.** First verify what data sits on the volume and whether the old writer was stopped/fenced.
 
-## 7. Xóa PVC khác xóa PV trực tiếp
+## 7. Deleting a PVC vs. deleting a PV directly
 
-Đây là điểm then chốt của tiêu đề bài. Có hai loại đối tượng:
+This is the core point of the lesson title. There are two different objects:
 
 ~~~text
 kubectl delete pvc <claim> -n <namespace>
 kubectl delete pv  <volume>
 ~~~
 
-Hai lệnh tác động **khác API objects**, đi qua protection/finalizer/controller khác nhau và không được thay thế cho nhau.
+The two commands target **different API objects**, traverse different protection/finalizer/controller paths, and are not interchangeable.
 
-### 7.1. Xóa PVC: yêu cầu giải phóng claim
+### 7.1. Deleting a PVC: requesting claim release
 
-Với PVC Bound vào PV:
+For a PVC Bound to a PV:
 
-1. API server nhận yêu cầu xóa PVC nếu principal có quyền.
-2. PVC đang được Pod active sử dụng có thể giữ ở trạng thái `Terminating` nhờ `kubernetes.io/pvc-protection`.
-3. Khi an toàn để xóa claim, object PVC biến mất khỏi API.
-4. PV mất binding với claim đang tồn tại và được xử lý theo **`PV.spec.persistentVolumeReclaimPolicy`**.
-5. Với `Retain`, PV/asset thường ở lại `Released`; với `Delete`, controller/driver sẽ cố thu hồi backend.
+1. The API server accepts PVC deletion if the principal is authorized.
+2. A PVC actively used by a Pod can stay `Terminating` via `kubernetes.io/pvc-protection`.
+3. Once safe to delete the claim, the PVC object disappears from the API.
+4. The PV loses its binding to the existing claim and is processed per **`PV.spec.persistentVolumeReclaimPolicy`**.
+5. With `Retain`, PV/asset usually remains `Released`; with `Delete`, the controller/driver attempts backend reclamation.
 
-**Không dùng câu “xóa PVC luôn chỉ xóa metadata”.** Với `Delete`, việc xóa claim có thể mở đầu quá trình xóa volume thật.
+**Never say "deleting a PVC only deletes metadata."** With `Delete`, deleting the claim triggers deletion of the real volume.
 
-### 7.2. Xóa PV: yêu cầu xóa object đại diện volume
+### 7.2. Deleting a PV: requesting deletion of the volume representation object
 
-Khi bạn chạy `kubectl delete pv TEN_PV`, bạn đang yêu cầu xóa **PV cluster-scoped**, không chỉ ngắt mount của một Pod. Các kết quả phụ thuộc:
+Running `kubectl delete pv PV_NAME` requests deletion of the **cluster-scoped PV**, not merely detaching a Pod mount. Outcomes depend on:
 
-- PV hiện `Bound` hay đã `Released`/`Available`?
-- PV còn claimRef tới PVC hợp lệ hay không?
-- `persistentVolumeReclaimPolicy` đang là gì?
-- PV được provision bởi CSI/external provisioner hay driver khác?
-- Kubernetes/CSI version có các protection/finalizers nào?
-- Backend asset còn gắn/đang được sử dụng, DeleteVolume có thể thành công không?
+- Is the PV currently `Bound` or `Released`/`Available`?
+- Does the PV still have a `claimRef` to a live PVC?
+- What is `persistentVolumeReclaimPolicy`?
+- Was the PV provisioned by CSI/external-provisioner or another driver?
+- Which protection/finalizers exist for your Kubernetes/CSI version?
+- Is the backend asset still attached/in use, and can `DeleteVolume` succeed?
 
-**Đặc biệt:** `Retain` trong quá trình PVC reclaim **không nên được hiểu là “xóa bất kỳ PV object nào cũng bảo đảm dữ liệu an toàn mãi mãi”.** Với PV được Retain, xóa object có thể khiến Kubernetes **mất bản ghi quản lý/claimRef** trong khi backend asset còn tồn tại, tạo **volume mồ côi**. Với PV có `Delete` và CSI finalizer tương ứng, xóa PV có thể dẫn tới việc provisioner xử lý xóa backend — phải kiểm tra implementation và version.
+**Specifically:** `Retain` during PVC reclamation **must not be misread as "deleting any PV object guarantees data stays safe forever."** On a `Retain` PV, deleting the PV object can cause Kubernetes to **lose its tracking record/`claimRef`** while the backend asset remains, creating an **orphaned volume**. On a `Delete` PV with CSI finalizers, deleting the PV can cause the provisioner to execute backend deletion — verify your exact implementation and version.
 
-### 7.3. Khi PV đang Bound, Kubernetes có thể trì hoãn xóa
+### 7.3. While a PV is Bound, Kubernetes can delay deletion
 
-PV có finalizer bảo vệ như `kubernetes.io/pv-protection` khi còn gắn claim. API server có thể ghi `metadata.deletionTimestamp` nhưng **chưa xóa PV object**, chờ ràng buộc được giải quyết.
+A PV carries protection finalizers like `kubernetes.io/pv-protection` while bound to a claim. The API server records `metadata.deletionTimestamp` yet **keeps the PV object** until the binding resolves.
 
-Tương tự, PVC còn được Pod sử dụng có thể giữ `kubernetes.io/pvc-protection`. Điều này giúp tránh một số lỗi xóa ngẫu nhiên nhưng **không phải backup** và **không cấp phép cho bạn bypass finalizer**.
+Similarly, an in-use PVC keeps `kubernetes.io/pvc-protection`. This prevents some accidental deletions, yet **is not a backup** and **does not authorize you to bypass finalizers**.
 
-### 7.4. Finalizers của CSI có ý nghĩa gì?
+### 7.4. What do CSI finalizers mean?
 
-Trong các phiên bản Kubernetes/CSI phù hợp, PV được cấp phát bằng CSI có thể có finalizer như:
+On compatible Kubernetes/CSI versions, CSI-provisioned PVs may include finalizers such as:
 
 ~~~yaml
 metadata:
@@ -408,154 +408,154 @@ metadata:
     - external-provisioner.volume.kubernetes.io/finalizer
 ~~~
 
-Hoặc trong những trường hợp/provisioner khác có `kubernetes.io/pv-controller`. Danh sách **phụ thuộc PV source, controller và phiên bản**; không phải mọi PV đều có đúng hai dòng mẫu.
+Or in other setups/provisioners, `kubernetes.io/pv-controller`. The exact list **depends on PV source, controller, and version**; not every PV has those exact two entries.
 
-Mục tiêu của các finalizer liên quan reclaim là giúp backend cleanup được xử lý đúng trước khi PV API object biến mất theo chính sách `Delete`, kể cả một số tình huống xóa PVC/PV khác thứ tự trên các phiên bản hỗ trợ. **Không tự động xóa finalizer bằng patch để chữa `Terminating`**, vì có thể:
+Reclaim-related finalizers ensure backend cleanup runs cleanly before the PV API object vanishes under `Delete`, including certain out-of-order PVC/PV deletion sequences on supported versions. **Never automatically strip finalizers with a patch to clear `Terminating`**, as doing so can:
 
-- Mất tín hiệu/record để provisioner dọn backend.
-- Để lại disk mồ côi và tiếp tục bị tính phí.
-- Tạo rủi ro data còn tồn tại ngoài kiểm soát.
-- Che lỗi CSI detach/DeleteVolume cần được xử lý.
+- Drop tracking state needed by the provisioner to clean up the backend.
+- Leave orphaned disks incurring ongoing charges.
+- Leave residual data exposed outside control.
+- Mask CSI detach/`DeleteVolume` failures requiring attention.
 
-Nếu finalizer kẹt, kiểm tra lý do và hệ thống sở hữu finalizer trước; chỉ đội vận hành storage theo runbook mới quyết định xử lý thủ công.
+If a finalizer hangs, inspect the reason and the controller owning that finalizer first; only storage operations following a runbook should decide on manual intervention.
 
-### 7.5. Việc xóa theo thứ tự PVC rồi PV khác PV rồi PVC
+### 7.5. Deleting PVC-then-PV vs. PV-then-PVC
 
-| Thứ tự/thao tác | Với `Retain` | Với `Delete` | Cảnh báo |
+| Sequence/action | With `Retain` | With `Delete` | Warning |
 | --- | --- | --- | --- |
-| Xóa **PVC** sau khi Pod ngừng dùng | PV thường `Released`, backend giữ lại | Provisioner cố xóa backend và PV | Phải đọc **policy trên PV thật** |
-| Yêu cầu xóa **PVC khi Pod còn dùng** | PVC có thể `Terminating` cho tới khi không còn active use | Tương tự protection trước reclaim Delete | Không force-finalizer |
-| Yêu cầu xóa **PV khi PVC còn Bound** | Có thể bị bảo vệ/trì hoãn; rủi ro mất quản lý backend nếu xóa thành công | Có thể bị bảo vệ/trì hoãn; driver/finalizer xử lý xóa khi điều kiện phù hợp | Không phải cách chuẩn để “dọn claim” |
-| Xóa **PV Released với Retain** | PV API object mất; backend có thể còn nhưng trở thành asset phải quản lý ngoài Kubernetes | Không áp dụng cùng trạng thái policy nếu hiện là Retain | Cần lưu thông tin backend handle trước |
-| Xóa **PV có Delete** trực tiếp | Không áp dụng nếu PV hiện Delete | Có thể kích hoạt cleanup backend tùy cơ chế CSI/provisioner; các finalizers mới giúp bảo đảm thứ tự | Không suy ra “chỉ xóa metadata” |
-| Xóa **namespace** chứa PVC | PVC namespaced bị đưa vào lifecycle delete; PV vẫn cluster-scoped | Có thể kích hoạt reclaim xóa volume thật | Nguy cơ lớn khi teardown/GitOps prune |
+| Delete **PVC** after Pods stop using it | PV usually `Released`, backend kept | Provisioner tries to delete backend and PV | Read **policy on the actual PV** |
+| Request **PVC delete while Pod uses it** | PVC can stay `Terminating` until active use stops | Same protection before Delete reclaim | Never force-strip finalizers |
+| Request **PV delete while PVC is Bound** | Protected/delayed; risks losing backend tracking if deleted | Protected/delayed; driver/finalizers handle cleanup when eligible | Not a normal way to "clean up a claim" |
+| Delete **Released PV with Retain** | PV API object disappears; backend likely stays as an unmanaged external asset | Does not apply if policy is currently Retain | Record backend handle beforehand |
+| Delete **Delete PV** directly | Not applicable if PV is currently Delete | Can trigger backend cleanup depending on CSI/provisioner; newer finalizers coordinate order | Never assume "metadata only" |
+| Delete **namespace** containing PVCs | Namespaced PVCs enter deletion lifecycle; PV stays cluster-scoped | Can trigger reclaim deleting real volumes | Major risk during teardown or GitOps pruning |
 
-**Không có quy tắc an toàn chung là “cứ xóa PV trước để bảo toàn data” hoặc “cứ xóa PVC trước sẽ không động disk”.** Lựa chọn đúng cần dựa vào policy, lifecycle, owner và bằng chứng backend.
+**There is no universal safe rule like "always delete the PV first to save data" or "deleting a PVC never touches disks."** Decisions must rest on policy, lifecycle, ownership, and backend evidence.
 
-## 8. Thay đổi ReclaimPolicy trước khi xóa: cần kiểm chứng PV cụ thể
+## 8. Changing ReclaimPolicy before deletion: verify the specific PV
 
-Một StorageClass có thể khai báo `reclaimPolicy: Delete` cho volume cấp phát động. Khi application owner nhận ra dữ liệu cần được giữ, họ có thể cần thay đổi **`spec.persistentVolumeReclaimPolicy` trên PV đã được provision** trước khi xóa PVC.
+A StorageClass may define `reclaimPolicy: Delete` for dynamically provisioned volumes. When an application owner realizes data must be preserved, they may need to change **`spec.persistentVolumeReclaimPolicy` on the provisioned PV** before deleting the PVC.
 
-### 8.1. Đọc chuỗi binding trước khi có bất kỳ thao tác ghi nào
+### 8.1. Read the binding chain before any write operation
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC -o wide
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC -o yaml
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC \
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC -o wide
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC -o yaml
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC \
   -o jsonpath='{.spec.volumeName}{"\n"}'
-kubectl get pv TEN_PV -o yaml
-kubectl get storageclass TEN_STORAGE_CLASS -o yaml
+kubectl get pv YOUR_PV -o yaml
+kubectl get storageclass YOUR_STORAGE_CLASS -o yaml
 ~~~
 
-**Thay placeholder bằng tên thật lấy từ kết quả trước**. Lưu ý `PVC.spec.volumeName` có thể rỗng khi PVC chưa Bound, đặc biệt với `volumeBindingMode: WaitForFirstConsumer`. Trong trường hợp đó, đừng đoán PV name; hãy tìm hiểu binding/scheduling trước.
+**Replace placeholders with actual names from prior outputs.** Note `PVC.spec.volumeName` can be empty while the PVC is unbound, especially with `volumeBindingMode: WaitForFirstConsumer`. In that case, never guess a PV name; check binding/scheduling first.
 
-Khi đọc PV, xác nhận tối thiểu:
+When inspecting the PV, verify at least:
 
-- `metadata.name` và `metadata.uid` của PV.
-- `spec.claimRef.namespace/name/uid` có trỏ tới đúng claim dự kiến không.
-- `spec.persistentVolumeReclaimPolicy` là `Retain` hay `Delete`.
-- `spec.csi.driver`/`volumeHandle` hoặc volume source liên quan, nhưng **không in các thông tin nhạy cảm không cần thiết**.
-- `status.phase`, `metadata.deletionTimestamp` và `metadata.finalizers`.
-- Người/ứng dụng sở hữu claim, hạ tầng backend và dữ liệu.
+- PV `metadata.name` and `metadata.uid`.
+- Does `spec.claimRef.namespace/name/uid` point to the exact target claim?
+- Is `spec.persistentVolumeReclaimPolicy` set to `Retain` or `Delete`?
+- `spec.csi.driver`/`volumeHandle` or relevant volume source, without **printing unnecessary sensitive details**.
+- `status.phase`, `metadata.deletionTimestamp`, and `metadata.finalizers`.
+- The person/application owning the claim, backend infrastructure, and data.
 
-### 8.2. Một thao tác patch phải được đặt sau change review
+### 8.2. Any patch operation must follow change review
 
-Khi **và chỉ khi** PV cụ thể đã được xác nhận thuộc quyền quản lý, data owner chấp thuận và việc giữ backend là mục tiêu:
+When **and only when** the specific PV is confirmed under your authority, the data owner approves, and keeping the backend is the goal:
 
 ~~~bash
-# MẪU HÀNH ĐỘNG GHI, KHÔNG CHẠY TRONG PRODUCTION NẾU CHƯA PHÊ DUYỆT
-# Bash-style quoting; TEN_PV là PV đã kiểm chứng, KHÔNG phải tên PVC
-kubectl patch pv TEN_PV \
+# WRITE ACTION SAMPLE — DO NOT RUN IN PRODUCTION WITHOUT APPROVAL
+# Bash-style quoting; YOUR_PV is the verified PV, NOT the PVC name
+kubectl patch pv YOUR_PV \
   -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
 ~~~
 
-Hoặc trong một runbook quản trị được kiểm soát, sử dụng công cụ GitOps/manifest tương ứng. **Quyền `patch persistentvolumes` là quyền cluster-scoped nhạy cảm**, thường chỉ đội nền tảng/storage nên có.
+Or in a controlled admin runbook, apply through the matching GitOps/manifest workflow. **`patch persistentvolumes` is a sensitive cluster-scoped permission**, normally reserved for platform/storage teams.
 
-Sau khi patch, **đọc lại PV từ API server**:
+After patching, **read the PV back from the API server**:
 
 ~~~bash
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
-kubectl get pv TEN_PV -o yaml
+kubectl get pv YOUR_PV -o yaml
 ~~~
 
-Chỉ khi đã xác minh **chính PV ấy** hiện `Retain` mới được cân nhắc bước xóa claim theo runbook đã phê duyệt. Nếu PV đã ở trạng thái deletion/reclaim đang chạy, **đổi field không chắc đảo ngược thao tác xóa backend đã khởi phát**; cần dừng và làm việc với đội storage.
+Only after verifying **that exact PV** now reports `Retain` may you consider deleting the claim per an approved runbook. If PV deletion/reclaim is already underway, **patching the field may not cancel an already-dispatched backend delete**; stop and work with the storage team.
 
-### 8.3. StorageClass đã đổi không có nghĩa PV cũ tự đổi
+### 8.3. A changed StorageClass does not change old PVs
 
-Ví dụ:
+Example:
 
 ~~~text
-Ngày 1:
+Day 1:
   StorageClass fast: reclaimPolicy Delete
   PVC data-a → PV pvc-a: Delete
 
-Ngày 5:
-  Tổ chức chuyển sang StorageClass khác có reclaimPolicy Retain
-  PVC data-a vẫn → PV pvc-a: Delete
+Day 5:
+  Organization switches to another StorageClass with reclaimPolicy Retain
+  PVC data-a still → PV pvc-a: Delete
 
-Ngày 6:
-  Xóa PVC data-a
-  PV pvc-a vẫn được xử lý theo policy của chính nó
+Day 6:
+  Delete PVC data-a
+  PV pvc-a is still processed under its own policy
 ~~~
 
-StorageClass là **template cho provisioning**, không phải một controller luôn đồng bộ `reclaimPolicy` xuống các PV đã tồn tại. Trong nhiều trường hợp, trường của StorageClass có tính bất biến và cần quy trình tạo class mới thay vì sửa class cũ. Đừng khuyến nghị `kubectl edit storageclass` như giải pháp hồi tố mặc định.
+StorageClass is a **provisioning template**, not a controller syncing `reclaimPolicy` down to existing PVs. In many cases, StorageClass fields are immutable and require creating a new class instead of editing the old one. Never recommend `kubectl edit storageclass` as a retroactive fix.
 
-### 8.4. Thay Retain về Delete không phải thao tác cleanup vô hại
+### 8.4. Switching Retain back to Delete is not harmless cleanup
 
-Một PV `Released` chứa dữ liệu cũ nếu bị chuyển thành `Delete` có thể bước vào quá trình xóa backend theo controller/provisioner. Trước khi thay:
+A `Released` PV holding old data, if patched to `Delete`, can enter backend deletion via the controller/provisioner. Before changing it:
 
-1. Xác nhận dữ liệu được phép tiêu hủy và không còn nghĩa vụ retention/legal hold.
-2. Xác nhận không còn writer/reader cần data.
-3. Xác nhận backup/snapshot theo yêu cầu đã độc lập và có thể restore.
-4. Xác minh driver, backend asset ID và reclaim behavior.
-5. Có change ticket, người phê duyệt và kế hoạch đối soát cloud asset.
+1. Confirm data is authorized for destruction with no active retention or legal hold.
+2. Confirm no writer/reader still needs the data.
+3. Confirm required backups/snapshots are independent and restorable.
+4. Verify the driver, backend asset ID, and reclaim behavior.
+5. Have a change ticket, approver, and cloud asset reconciliation plan.
 
-Đừng dùng patch `Delete` trên PV không rõ nguồn chỉ để làm danh sách `Released` ngắn đi.
+Never patch unknown `Released` PVs to `Delete` just to shorten the `Released` list.
 
-## 9. StatefulSet PVC retention policy khác PV ReclaimPolicy
+## 9. StatefulSet PVC retention policy vs. PV ReclaimPolicy
 
-StatefulSet đặt tên Pod ổn định theo ordinal, ví dụ `db-0`, và thường dùng `volumeClaimTemplates` để mỗi Pod có PVC riêng. Có **hai chính sách khác nhau** cần phân biệt:
+StatefulSets give Pods stable ordinal names like `db-0` and typically use `volumeClaimTemplates` so each Pod gets its own PVC. Distinguish **two separate policies**:
 
-1. **StatefulSet PVC retention policy**: controller có tự xóa PVC được tạo từ `volumeClaimTemplates` khi StatefulSet bị xóa hoặc scale down không?
-2. **PV reclaim policy**: sau khi **PVC thật sự bị xóa**, PV/backend được giữ lại hay được xóa theo `Retain`/`Delete`?
+1. **StatefulSet PVC retention policy**: does the controller automatically delete PVCs created from `volumeClaimTemplates` when the StatefulSet is deleted or scaled down?
+2. **PV reclaim policy**: once a **PVC is actually deleted**, is the PV/backend kept or deleted per `Retain`/`Delete`?
 
-### 9.1. StatefulSet PVC retention policy điều khiển ai xóa claim
+### 9.1. StatefulSet PVC retention policy controls who deletes the claim
 
-Ví dụ:
+Example:
 
 ~~~yaml
-# ĐOẠN StatefulSet.spec, KHÔNG phải manifest hoàn chỉnh
+# StatefulSet.spec SNIPPET, NOT a complete manifest
 persistentVolumeClaimRetentionPolicy:
   whenDeleted: Retain
   whenScaled: Retain
 ~~~
 
-Hai giá trị `Retain`/`Delete` ở đây **không phải** `PersistentVolume.spec.persistentVolumeReclaimPolicy`:
+The `Retain`/`Delete` values here are **not** `PersistentVolume.spec.persistentVolumeReclaimPolicy`:
 
-- `whenDeleted` xét hành vi PVC khi **StatefulSet bị xóa** theo cơ chế hỗ trợ.
-- `whenScaled` xét PVC của replica bị loại khi **scale down** theo cơ chế hỗ trợ.
-- Thông thường mặc định giữ PVC khi không cấu hình retention policy, nhưng phải đọc **StatefulSet spec và controller/version thực tế**.
-- Chính sách này liên quan PVC từ `volumeClaimTemplates`, không tự áp cho mọi PVC được một Pod mount.
+- `whenDeleted` governs PVC behavior when the **StatefulSet is deleted** on supported mechanisms.
+- `whenScaled` governs PVCs of removed replicas during **scale-down** on supported mechanisms.
+- Normally PVCs default to being kept if retention policy is omitted, though always check the **actual StatefulSet spec and controller/version**.
+- This policy governs PVCs generated from `volumeClaimTemplates`, not arbitrary PVCs mounted by Pods.
 
-Nếu StatefulSet configured `whenDeleted: Delete`, PVC được controller quản lý theo chính sách đó có thể bị xóa khi StatefulSet bị xóa. **Sau đó** PV reclaim policy mới quyết định bước lưu trữ bên dưới.
+If a StatefulSet configures `whenDeleted: Delete`, PVCs managed by that controller can be deleted when the StatefulSet is deleted. **Only then** does PV reclaim policy decide the fate of the underlying storage.
 
-### 9.2. Ma trận hai chính sách độc lập
+### 9.2. Matrix of the two independent policies
 
-| StatefulSet PVC retention khi xóa/scale | PV ReclaimPolicy | Kết quả thường gặp |
+| StatefulSet PVC retention on delete/scale | PV ReclaimPolicy | Typical outcome |
 | --- | --- | --- |
-| **Retain** | **Delete** | PVC vẫn tồn tại khi sự kiện StatefulSet tương ứng xảy ra; **chưa** kích hoạt reclaim chỉ vì StatefulSet bị xóa. Nếu PVC bị xóa sau đó, PV có thể bị xóa backend |
-| **Retain** | **Retain** | PVC vẫn tồn tại; nếu về sau claim bị xóa, PV/backend được giữ lại để reclaim thủ công |
-| **Delete** | **Retain** | Controller có thể xóa PVC theo chính sách; PV chuyển `Released` và backend giữ lại |
-| **Delete** | **Delete** | Controller có thể xóa PVC, rồi provisioner có thể xóa cả backend volume |
+| **Retain** | **Delete** | PVCs survive the StatefulSet event; reclaim does **not** trigger just from deleting the StatefulSet. If a PVC is deleted later, its PV may delete the backend |
+| **Retain** | **Retain** | PVCs survive; if a claim is deleted later, the PV/backend are kept for manual reclamation |
+| **Delete** | **Retain** | Controller can delete PVCs per policy; PVs turn `Released` and backends are kept |
+| **Delete** | **Delete** | Controller can delete PVCs, and the provisioner can then delete backend volumes too |
 
-**Nguy cơ mất dữ liệu lớn nhất là nhầm “StatefulSet xóa Pod” với “StatefulSet controller xóa cả PVC” và không kiểm tra PV policy.**
+**The biggest data-loss risk is confusing "StatefulSet deletes a Pod" with "StatefulSet controller deletes PVCs too" without checking the PV policy.**
 
-### 9.3. Ví dụ StatefulSet có volumeClaimTemplates
+### 9.3. StatefulSet example with volumeClaimTemplates
 
 ~~~yaml
-# MANIFEST MINH HỌA, KHÔNG apply
+# ILLUSTRATIVE MANIFEST, DO NOT apply
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -591,62 +591,62 @@ spec:
             storage: 10Gi
 ~~~
 
-`example.invalid` và StorageClass placeholder không dùng được trực tiếp. Kể cả khi StatefulSet có `whenDeleted: Retain`, **một lệnh xóa PVC riêng lẻ** vẫn có thể kích hoạt PV reclaim. Không dùng StatefulSet retention policy như bảo hiểm chống lại quản trị viên hoặc automation xóa claim trực tiếp.
+`example.invalid` and the placeholder StorageClass are unusable directly. Even when a StatefulSet sets `whenDeleted: Retain`, an **explicit individual PVC delete command** still triggers PV reclamation. Never treat StatefulSet retention policy as insurance against administrators or automation directly deleting claims.
 
-### 9.4. Dọn StatefulSet hoặc namespace cần kế hoạch dữ liệu riêng
+### 9.4. Deleting a StatefulSet or namespace requires a separate data plan
 
-Trước khi xóa StatefulSet/namespace:
+Before deleting a StatefulSet or namespace:
 
-- Liệt kê PVC tạo bởi từng ordinal và PV tương ứng.
-- Đọc `persistentVolumeClaimRetentionPolicy` của StatefulSet.
-- Đọc **`persistentVolumeReclaimPolicy` của từng PV**.
-- Kiểm tra Pod/volume attachments và quy trình tắt database.
-- Xác minh backup/restore, replication/quorum, encryption keys.
-- Xem deletion propagation/cascade, owner references, GitOps/Helm hooks và automations.
+- List PVCs created per ordinal and their bound PVs.
+- Inspect the StatefulSet's `persistentVolumeClaimRetentionPolicy`.
+- Inspect **`persistentVolumeReclaimPolicy` on every PV**.
+- Check Pod/volume attachments and database shutdown steps.
+- Verify backups/restores, replication/quorum, and encryption keys.
+- Check deletion propagation/cascading, owner references, GitOps/Helm hooks, and automations.
 
-Đừng dùng `kubectl delete namespace` làm “cleanup thử” nếu namespace chứa PVC dữ liệu thật.
+Never run `kubectl delete namespace` as a "test cleanup" if the namespace contains real-data PVCs.
 
-## 10. Helm, GitOps, operator và các controller có thể xóa PVC gián tiếp
+## 10. Helm, GitOps, operators, and controllers that delete PVCs indirectly
 
-Người vận hành thường không trực tiếp gõ `kubectl delete pvc`. PVC có thể mất vì:
+Operators rarely type `kubectl delete pvc` directly. PVCs can disappear because:
 
-- Manifest PVC bị loại khỏi repository GitOps và công cụ **prune** theo policy.
-- Một Helm upgrade/uninstall hoặc hook/operator dọn resources theo quy tắc sở hữu.
-- Xóa namespace hoặc ứng dụng được controller quản lý.
-- StatefulSet configured PVC deletion cho scale-down/deletion.
-- Generic ephemeral volume tạo PVC có ownerRef tới Pod và PVC bị GC khi Pod bị xóa.
-- Một cleanup script quét “không còn dùng” nhưng không đánh giá data owner.
+- A PVC manifest is removed from a GitOps repository and the tool **prunes** it per policy.
+- A Helm upgrade/uninstall or hook/operator cleans up resources per ownership rules.
+- A namespace or operator-managed application is deleted.
+- StatefulSet PVC deletion is configured for scale-down/deletion.
+- A generic ephemeral volume creates a PVC with an `ownerReference` to the Pod, so GC deletes the PVC when the Pod is deleted.
+- A cleanup script sweeps "unused" claims without consulting data owners.
 
-### 10.1. Ma trận “ai xóa đối tượng nào?”
+### 10.1. Matrix of "who deletes which object?"
 
-| Hành động ban đầu | Đối tượng có thể bị xóa | ReclaimPolicy PV bắt đầu quan trọng khi nào? |
+| Initial action | Objects that can be deleted | When does PV ReclaimPolicy start to matter? |
 | --- | --- | --- |
-| Deployment rolling restart | Pod cũ → Pod mới | **Không** kích hoạt reclaim PVC nếu PVC vẫn còn |
-| Xóa Pod mount PVC thông thường | Pod | PVC thường còn; chỉ nếu controller/owner policy khác xóa PVC |
-| Xóa PVC trực tiếp | PVC | Khi claim được xóa/giải phóng và PV được reclaim |
-| Xóa namespace | Tài nguyên namespaced gồm PVC | Khi PVC trong namespace bị xóa theo lifecycle |
-| StatefulSet scale down với `whenScaled: Delete` | Pod và PVC liên quan theo cơ chế | Khi PVC thực sự bị xóa |
-| StatefulSet delete với `whenDeleted: Delete` | PVC liên quan theo cơ chế | Khi PVC bị xóa |
-| Generic ephemeral Pod bị xóa | PVC generated thuộc Pod theo ownerRef | Khi PVC bị GC/xóa |
-| Xóa PV trực tiếp | PV object, phụ thuộc protection/finalizers | Không phải cùng workflow “PVC được giải phóng”; có thể có backend delete theo driver/finalizers |
-| Xóa StorageClass | StorageClass | Không tự xóa PVC/PV hiện hữu vì riêng hành động này |
+| Deployment rolling restart | Old Pod → New Pod | Does **not** trigger PVC reclaim while PVC stays intact |
+| Deleting a Pod mounting a normal PVC | Pod | PVC usually stays; only matters if another controller/owner deletes the PVC |
+| Deleting the PVC directly | PVC | When the claim is deleted/released and the PV is reclaimed |
+| Deleting a namespace | Namespaced resources including PVCs | When PVCs in the namespace are deleted per lifecycle |
+| StatefulSet scale-down with `whenScaled: Delete` | Pod and associated PVC per mechanism | When the PVC is actually deleted |
+| StatefulSet delete with `whenDeleted: Delete` | Associated PVCs per mechanism | When the PVCs are deleted |
+| Generic ephemeral Pod deleted | Generated PVC belonging to Pod via `ownerReference` | When the PVC is garbage-collected/deleted |
+| Deleting the PV directly | PV object, subject to protection/finalizers | Different workflow from "PVC released"; may delete backend per driver/finalizers |
+| Deleting a StorageClass | StorageClass | Does not delete existing PVCs/PVs on its own |
 
-Helm có những cơ chế đặc thù cho PVC của chart/workload; **không suy ra “Helm uninstall luôn giữ PVC” hoặc “luôn xóa PVC”**. Phải đọc manifests, hooks, annotations, ownership và policy của hệ thống triển khai thực tế.
+Helm has chart/workload-specific mechanisms for PVCs; **never assume "Helm uninstall always keeps PVCs" or "always deletes PVCs."** Read the actual manifests, hooks, annotations, ownership, and deployment policies.
 
-### 10.2. PVC có phải đối tượng được GitOps quản lý không?
+### 10.2. Is the PVC managed by GitOps?
 
-Một PVC có thể được operator tạo thay vì một manifest được commit trực tiếp. Nếu bạn xóa PVC bằng tay nhưng controller vẫn có desired state để tạo lại, một **PVC mới cùng tên với UID mới** có thể xuất hiện.
+A PVC may be created by an operator rather than committed directly as a manifest. If you delete a PVC manually while a controller still holds desired state to recreate it, a **new PVC with the same name and a new UID** can appear.
 
-Điều này không tự đồng nghĩa PV Retain cũ sẽ được bind lại. Nếu PV cũ đang `Released` với claimRef UID cũ, claim mới có thể chờ một PV khác hoặc kích hoạt dynamic provisioning mới; điều đó dẫn tới **dữ liệu cũ bị bỏ quên** và ứng dụng có thể khởi chạy với volume trống.
+This does not automatically rebind the old `Retain` PV. If the old PV is `Released` with the old `claimRef` UID, the new claim may wait for another PV or trigger fresh dynamic provisioning — leaving **old data stranded** while the app starts on an empty volume.
 
-**Đừng coi “PVC mới Bound và Pod Running” là bằng chứng dữ liệu cũ đã được khôi phục.** Kiểm tra volumeHandle, filesystem contents/checksum và application consistency theo quy trình.
+**Never treat "new PVC Bound and Pod Running" as proof old data was recovered.** Verify `volumeHandle`, filesystem contents/checksums, and application consistency per procedure.
 
-### 10.3. Generic ephemeral volume có đặc tính xóa claim theo Pod
+### 10.3. Generic ephemeral volumes delete claims alongside Pods
 
-Đoạn Pod spec minh họa:
+Illustrative Pod spec snippet:
 
 ~~~yaml
-# ĐOẠN spec.volumes, KHÔNG apply
+# spec.volumes SNIPPET, DO NOT apply
 volumes:
   - name: temp-claim
     ephemeral:
@@ -659,59 +659,59 @@ volumes:
               storage: 1Gi
 ~~~
 
-Đây là **generic ephemeral volume**, trong đó Kubernetes tạo PVC gắn ownerRef với Pod. Khi Pod bị xóa, generated PVC được thiết kế bị xóa theo garbage collection, sau đó **PV reclaim policy vẫn quyết định hậu quả backend**.
+This is a **generic ephemeral volume**, where Kubernetes creates a PVC with an `ownerReference` pointing to the Pod. When the Pod is deleted, the generated PVC is garbage-collected, after which the **PV reclaim policy still determines backend consequences**.
 
-Do đó `ephemeral` trong Pod spec **không bảo đảm backend được xóa sạch**. Với `Retain` có thể còn volume mồ côi; với `Delete` backend có thể bị xóa. Không dùng generic ephemeral volume làm nguồn lưu dữ liệu phải sống lâu hơn Pod.
+Thus, `ephemeral` in a Pod spec **does not guarantee the backend is wiped cleanly**. With `Retain`, orphaned volumes can remain; with `Delete`, the backend can be deleted. Never use generic ephemeral volumes for data that must outlive the Pod.
 
-## 11. VolumeSnapshot, backup và ReclaimPolicy là ba cơ chế khác nhau
+## 11. VolumeSnapshot, backups, and ReclaimPolicy are three distinct mechanisms
 
-Một snapshot có thể được quản lý qua các tài nguyên CSI snapshot API nếu cluster đã cài CRDs, snapshot controller và driver hỗ trợ. Ví dụ:
+Snapshots can be managed via CSI snapshot APIs if CRDs, the snapshot controller, and a supporting driver are installed. Example:
 
 ~~~text
 PVC app-data → PV → backend disk
        |
-       | Snapshot operation (khi được hỗ trợ)
+       | Snapshot operation (when supported)
        v
 VolumeSnapshot → VolumeSnapshotContent → backend snapshot
 ~~~
 
-**ReclaimPolicy của PV** không tự quyết định vòng đời của một `VolumeSnapshotContent`. Snapshot API có những chính sách riêng, như `deletionPolicy` của VolumeSnapshotClass/VolumeSnapshotContent liên quan snapshot backend.
+**PV `ReclaimPolicy`** does not control the lifecycle of a `VolumeSnapshotContent`. Snapshot APIs have separate policies, such as `deletionPolicy` on `VolumeSnapshotClass`/`VolumeSnapshotContent` governing the backend snapshot.
 
-### 11.1. Reclaim của PV không phải Snapshot deletionPolicy
+### 11.1. PV reclaim is not Snapshot deletionPolicy
 
-| Chính sách | Áp dụng trên | Điều khiển |
+| Policy | Applied to | Governs |
 | --- | --- | --- |
-| `PV.spec.persistentVolumeReclaimPolicy` | PersistentVolume | Phương thức thu hồi PV/backend khi claim bị giải phóng |
-| `StorageClass.reclaimPolicy` | StorageClass | Giá trị reclaim mặc định cho PV được cấp phát từ class |
-| `StatefulSet.spec.persistentVolumeClaimRetentionPolicy` | StatefulSet | PVC tạo từ volumeClaimTemplates được giữ/xóa khi scale hoặc xóa StatefulSet |
-| `VolumeSnapshotClass.deletionPolicy` | VolumeSnapshotClass | Cách xử lý snapshot backend khi snapshot contents được thu hồi |
-| Policy backup bên ngoài | Backup system | Retention, encryption, offsite, integrity và restore của backup |
+| `PV.spec.persistentVolumeReclaimPolicy` | PersistentVolume | How the PV/backend is reclaimed when a claim is released |
+| `StorageClass.reclaimPolicy` | StorageClass | Default reclaim value for PVs provisioned from the class |
+| `StatefulSet.spec.persistentVolumeClaimRetentionPolicy` | StatefulSet | Whether template PVCs are kept or deleted on StatefulSet scale/delete |
+| `VolumeSnapshotClass.deletionPolicy` | VolumeSnapshotClass | How the backend snapshot is handled when snapshot contents are deleted |
+| External backup policy | Backup system | Retention, encryption, offsite storage, integrity, and restore of backups |
 
-Đừng dùng cùng chữ `Retain`/`Delete` để suy ra chúng là **cùng một policy**.
+Do not let identical keywords `Retain`/`Delete` trick you into thinking they are **the same policy**.
 
-### 11.2. Snapshot không tự luôn nhất quán với database
+### 11.2. Snapshots are not automatically database-consistent
 
-Một volume snapshot có thể ghi lại block/device state tại một thời điểm, nhưng database đang ghi có thể cần **quiesce**, checkpoint, backup plugin, transactional snapshot hoặc phối hợp application-level. Snapshot cũng có thể nằm trong cùng tài khoản/vùng và chịu những rủi ro chung với disk nguồn.
+A volume snapshot captures block/device state at a moment in time, yet an actively writing database may require **quiescing**, checkpoints, backup plugins, transactional snapshots, or application-level coordination. Snapshots may also reside in the same account/region and share failure modes with the source disk.
 
-Để gọi là backup đáng tin cậy, phải có:
+To qualify as a reliable backup, you need:
 
-- Data owner xác nhận tập dữ liệu được bảo vệ.
-- Consistency model phù hợp ứng dụng.
-- Retention và vị trí lưu độc lập khi cần.
-- Quyền restore và encryption keys sẵn sàng.
-- Thử nghiệm **khôi phục thật** theo RPO/RTO mục tiêu.
+- Data owner confirmation that the dataset is covered.
+- A consistency model fitting the application.
+- Retention and independent storage locations where needed.
+- Restore permissions and available encryption keys.
+- **Actual restore tests** verified against RPO/RTO targets.
 
-**Không xóa PVC có policy Delete chỉ vì nhìn thấy một VolumeSnapshot object mà chưa xác minh snapshot backend và quy trình restore.**
+**Never delete a `Delete`-policy PVC merely because you see a `VolumeSnapshot` object without verifying the backend snapshot and restore workflow.**
 
-### 11.3. Delete PV có tự xóa snapshot không?
+### 11.3. Does deleting a PV automatically delete snapshots?
 
-Không có câu trả lời chung từ riêng PV ReclaimPolicy. Snapshot lifecycle có thể độc lập hoặc phụ thuộc backend/cloud retention policy. Phải kiểm tra `VolumeSnapshotContent`, deletion policy, CSI driver và backend snapshots hiện có. Ngay cả khi disk chính bị xóa, snapshots có thể tiếp tục **tính phí** và chứa dữ liệu nhạy cảm.
+There is no single answer from PV `ReclaimPolicy` alone. Snapshot lifecycles may be independent or tied to backend/cloud retention policies. Inspect `VolumeSnapshotContent`, `deletionPolicy`, CSI driver docs, and existing backend snapshots. Even after the primary disk is deleted, snapshots can continue **incurring charges** and holding sensitive data.
 
-## 12. Dữ liệu an toàn và chi phí: hai mặt của vòng đời storage
+## 12. Data safety and cost: two sides of the storage lifecycle
 
-### 12.1. Rủi ro mất dữ liệu của Delete
+### 12.1. Data-loss risk of Delete
 
-Một thao tác xóa namespace staging tưởng là vô hại có thể xóa:
+A seemingly harmless deletion of a staging namespace can wipe out:
 
 ~~~text
 namespace staging
@@ -720,175 +720,175 @@ namespace staging
               └── cloud disk X
 ~~~
 
-Nếu no-backup hoặc backup chưa được kiểm chứng, cleanup này có thể gây **mất dữ liệu không thể khôi phục**.
+Without backups or with untested backups, this cleanup can cause **unrecoverable data loss**.
 
-### 12.2. Rủi ro chi phí của Retain
+### 12.2. Cost risk of Retain
 
-Ngược lại:
+Conversely:
 
 ~~~text
-PVC data-postgres bị xóa
+PVC data-postgres is deleted
   → PV pv-abc Released, Retain
-  → cloud disk X vẫn tồn tại
-  → không Pod nào mount disk
-  → billing vẫn tiếp tục theo backend
+  → cloud disk X remains
+  → no Pod mounts the disk
+  → backend billing continues
 ~~~
 
-Một PV `Released` nhiều tháng có thể là **dữ liệu cần giữ theo pháp lý**, **backup không chính thức** hoặc **asset mồ côi**. Không quyết định xóa chỉ dựa tuổi của PV.
+A PV sitting `Released` for months could be **legally required retention data**, an **unofficial backup**, or an **orphaned asset**. Never decide to delete solely based on PV age.
 
-### 12.3. Bảng câu hỏi trước khi reclaim
+### 12.3. Questions to answer before reclaiming
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| Ai sở hữu PVC/PV/dữ liệu? | Quyền chấp thuận xóa hoặc lưu giữ |
-| Có dữ liệu cá nhân, bí mật, khóa hay audit logs? | Retention, encryption và secure deletion |
-| Có backup/restore kiểm chứng được không? | Mất disk có thể dẫn tới mất dữ liệu |
-| Đây là production, staging có dữ liệu thật hay lab giả? | Mức rủi ro khác nhau; staging không mặc định disposable |
-| PV source/volumeHandle trỏ backend asset nào? | Tránh xóa nhầm disk |
-| StorageClass/PV có ReclaimPolicy gì? | Dự đoán workflow thu hồi |
-| Pod/StatefulSet/controller nào còn dùng PVC? | Tránh cắt ứng dụng hoặc xóa khi đang mount |
-| CSI driver hỗ trợ Delete/Retain thế nào? | Finalizers, detach và cleanup khác nhau |
-| Đã có snapshot độc lập chưa? | Khả năng rollback/restore |
-| Sau Retain ai dọn asset, khi nào? | Tránh storage orphan và chi phí kéo dài |
+| Who owns the PVC/PV/data? | Authority to approve deletion or retention |
+| Does it hold PII, secrets, keys, or audit logs? | Retention, encryption, and secure deletion rules |
+| Is there a verified restorable backup? | Losing the disk can mean permanent data loss |
+| Is this production, staging with real data, or fake lab data? | Risk differs; staging is not automatically disposable |
+| Which backend asset does PV source/`volumeHandle` target? | Prevent deleting the wrong disk |
+| What ReclaimPolicy do the StorageClass/PV have? | Predict reclamation workflow |
+| Which Pods/StatefulSets/controllers still use the PVC? | Avoid cutting off live apps or deleting while mounted |
+| How does the CSI driver handle Delete/Retain? | Finalizers, detach, and cleanup vary |
+| Do independent snapshots exist? | Rollback/restore capability |
+| After Retain, who cleans up the asset and when? | Avoid orphaned storage and lingering billing |
 
-### 12.4. Bảo mật và quyền thao tác
+### 12.4. Security and operational permissions
 
-PV là tài nguyên phạm vi cluster. Principal có quyền sửa/xóa PV có thể ảnh hưởng volume của nhiều namespace, không chỉ một nhóm ứng dụng. PVC là tài nguyên namespaced nhưng xóa PVC có thể kích hoạt **xóa backend asset** do provisioner thực hiện với quyền hạ tầng cao.
+PVs are cluster-scoped resources. Principals permitted to edit/delete PVs can affect volumes across many namespaces, not just one app team. PVCs are namespaced, yet deleting a PVC can trigger **backend asset deletion** executed by the provisioner with elevated infrastructure privileges.
 
-Vì vậy:
+Therefore:
 
-- RBAC cấp tối thiểu quyền `delete/patch persistentvolumeclaims` cho người cần.
-- Quyền `patch/delete persistentvolumes` thường thuộc đội storage/platform, có audit/change control.
-- Admission policy hoặc quy trình review nên bảo vệ workloads/dữ liệu quan trọng.
-- Không nhầm Kubernetes RoleBinding với quyền xóa disk bằng cloud console: hai miền quyền riêng.
-- StorageClass public/default nên được kiểm soát theo workload tier và data classification.
-- Có inventory PV/volumeHandle/owner và monitor PV `Released` lâu ngày.
+- Scope RBAC `delete/patch persistentvolumeclaims` strictly to those who need it.
+- Keep `patch/delete persistentvolumes` within storage/platform teams under audit/change control.
+- Use admission policies or review gates to protect critical workloads/data.
+- Do not confuse Kubernetes RoleBindings with cloud console disk-deletion permissions: they are separate privilege domains.
+- Control public/default StorageClasses by workload tier and data classification.
+- Maintain PV/`volumeHandle`/owner inventories and alert on long-lived `Released` PVs.
 
-**Xóa một PVC namespaced vẫn có thể kích hoạt hành động phá hủy cluster/cloud**, nên không dùng quyền namespace như căn cứ duy nhất rằng thao tác xóa là vô hại.
+**Deleting a namespaced PVC can still trigger destructive cluster/cloud operations**, so never treat namespace-level permissions as proof that deletion is harmless.
 
-## 13. Chọn Retain hay Delete theo yêu cầu phục hồi
+## 13. Choosing Retain or Delete based on recovery needs
 
-Không có một policy tốt nhất cho mọi volume. Quyết định thường phải căn cứ vào **loại dữ liệu**, **tuổi thọ workload**, **backup**, **chi phí** và **đội chịu trách nhiệm reclaim**.
+No single policy fits every volume. Decisions must reflect **data classification**, **workload lifespan**, **backups**, **cost**, and **cleanup ownership**.
 
-| Workload/tình huống | Hướng lựa chọn thường gặp | Điều kiện bắt buộc |
+| Workload/scenario | Common choice | Mandatory conditions |
 | --- | --- | --- |
-| Dữ liệu database production | Cân nhắc `Retain` và governance nghiêm ngặt | Backup/restore, replication, encryption, runbook reclaim |
-| Dữ liệu audit hoặc retention bắt buộc | Thường cần chính sách giữ và backup độc lập | Phân loại dữ liệu, chính sách pháp lý, secure disposal |
-| PVC của môi trường CI thử nghiệm hoàn toàn disposable | Có thể `Delete` | Không chứa dữ liệu thật, quota/cost và cleanup có chủ |
-| Cache tái tạo được | Có thể `Delete` hoặc dùng ephemeral storage phù hợp | Cache miss không làm mất nghiệp vụ |
-| Data migration giữa cluster | Thường cần `Retain` tạm thời theo kế hoạch | Stop writer, snapshot, import/rebind an toàn |
-| PVC của Job tính toán có output cần giữ | Cân nhắc external store hoặc `Retain` có kiểm soát | Output phải được commit/backup trước xóa |
-| Generic ephemeral volume | Thường phù hợp dữ liệu tạm theo Pod | Reclaim policy backend phải phù hợp cost/security |
-| Volume dùng để kiểm chứng sự cố | Có thể chuyển sang `Retain` **trước thao tác xóa** | Phê duyệt incident/forensics và dữ liệu nhạy cảm |
+| Production database data | Prefer `Retain` with strict governance | Backups/restores, replication, encryption, reclaim runbooks |
+| Audit or legally retained data | Usually retention policy + independent backup | Data classification, legal policy, secure disposal |
+| Disposable CI/test environment PVCs | Can use `Delete` | No real data; quota/cost and cleanup owner assigned |
+| Regenerable cache | Can use `Delete` or ephemeral storage | Cache miss causes no business data loss |
+| Cross-cluster data migration | Usually temporary `Retain` per plan | Stop writers, snapshot, safe import/rebind |
+| Compute Job PVCs with outputs to keep | Consider external store or controlled `Retain` | Outputs committed/backed up before deletion |
+| Generic ephemeral volumes | Fits temporary Pod-scoped data | Backend reclaim policy must match cost/security |
+| Forensic incident volume | Switch to `Retain` **before deleting** | Incident/forensics approval and sensitive data handling |
 
-### 13.1. Quy trình quyết định tối thiểu
+### 13.1. Minimum decision workflow
 
 ~~~mermaid
 flowchart TD
-    A["Định xóa PVC/PV"] --> B{"Đã xác định owner + backend asset?"}
-    B -->|Chưa| STOP["DỪNG: inventory, hỏi data owner"]
-    B -->|Rồi| C{"Dữ liệu được phép mất hoàn toàn?"}
-    C -->|Không| D["Kiểm tra Retain, backup và restore"]
-    C -->|Có| E["Kiểm tra Delete và cleanup policy"]
-    D --> F{"Writer đã dừng và backup đạt?"}
-    F -->|Không| STOP
-    F -->|Có| G["Runbook reclaim có kiểm soát"]
-    E --> H{"Tài nguyên chỉ thuộc lab/disposable?"}
-    H -->|Không rõ| STOP
-    H -->|Có| G
-    G --> I["Quan sát PVC/PV/CSI/backend sau hành động"]
+    A["Planning to delete PVC/PV"] --> B{"Owner + backend asset verified?"}
+    B -->|No| STOP["STOP: inventory, ask data owner"]
+    B -->|Yes| C{"Is total data loss acceptable?"}
+    C -->|No| D["Check Retain, backups, and restore"]
+    C -->|Yes| E["Check Delete and cleanup policy"]
+    D --> F{"Writers stopped and backup verified?"}
+    F -->|No| STOP
+    F -->|Yes| G["Execute controlled reclaim runbook"]
+    E --> H{"Resource strictly lab/disposable?"}
+    H -->|Unclear| STOP
+    H -->|Yes| G
+    G --> I["Observe PVC/PV/CSI/backend post-action"]
 ~~~
 
-**Đổi policy không thay thế việc xác nhận yêu cầu dữ liệu.** Trong trường hợp cần giữ dữ liệu nhưng chưa có phương án restore, chọn `Retain` trước PVC deletion có thể giúp tránh xóa tự động, nhưng vẫn phải có storage team và xử lý backup đúng.
+**Changing the policy does not replace verifying data requirements.** When data must be kept yet no restore path exists, switching to `Retain` before deleting the PVC prevents auto-deletion, though the storage team and proper backups are still required.
 
-### 13.2. Phân biệt "muốn giải phóng Kubernetes claim" và "muốn tiêu hủy backend"
+### 13.2. Distinguish "releasing a Kubernetes claim" from "destroying the backend"
 
-Nếu mục tiêu là **ngừng một ứng dụng dùng storage**:
+If the goal is to **stop an application using storage**:
 
-- Scale down/stop writer theo quy trình.
-- Xác minh việc detach/mount.
-- Giữ PVC nếu còn cần data hoặc có kế hoạch restore.
-- Không xóa PVC chỉ để Pod dừng.
+- Scale down/stop writers per runbook.
+- Verify detachment/unmounting.
+- Keep the PVC if data is still needed or planned for restoration.
+- Never delete a PVC just to stop a Pod.
 
-Nếu mục tiêu là **xóa toàn bộ dữ liệu đã hết retention**:
+If the goal is to **erase expired data past retention**:
 
-- Có phê duyệt data owner.
-- Xác minh đúng PVC/PV/backend ID.
-- Quyết định Delete hoặc backend deletion theo cơ chế hỗ trợ.
-- Đối soát cả snapshots, backups, encryption keys, billing và asset inventory.
+- Obtain data owner approval.
+- Confirm the exact PVC/PV/backend ID.
+- Choose `Delete` or supported backend deletion.
+- Reconcile snapshots, backups, encryption keys, billing, and asset inventories.
 
-Hai mục tiêu khác nhau có thể đòi **các bước khác nhau**. Không trộn việc giảm replica, xóa Pod, xóa PVC và xóa PV thành một lệnh cleanup duy nhất.
+Different goals require **different steps**. Never merge scaling down replicas, deleting Pods, deleting PVCs, and deleting PVs into a single blanket cleanup command.
 
-## 14. Bài thực hành A — Kiểm tra reclaim mà không xóa gì
+## 14. Practice A — Inspecting reclaim behavior without deleting anything
 
-Phần này **chỉ đọc Kubernetes API**, phù hợp nhất khi mới làm quen với storage. Không cần quyền xóa PVC/PV, không cần tạo StorageClass, không động tới backend storage.
+This section is **read-only against the Kubernetes API**, ideal when getting familiar with storage. It requires no PVC/PV delete rights, creates no StorageClass, and touches no backend storage.
 
-### 14.1. Điều kiện thực hiện
+### 14.1. Prerequisites
 
-- Đang ở cluster/namespace **được phép quan sát**.
-- Có ít nhất một PVC thật đã Bound và được data owner đồng ý cho xem metadata.
-- Có quyền đọc PVC/PV/StorageClass tương ứng. Một số môi trường giới hạn quyền đọc PV vì PV là tài nguyên cluster-scoped.
-- Không in vào báo cáo bí mật trong PV CSI source hoặc annotations chưa được phê duyệt.
+- Connected to an **authorized** cluster/namespace.
+- At least one existing Bound PVC whose metadata the data owner permits you to inspect.
+- Read access to PVCs/PVs/StorageClasses as applicable. Some environments restrict PV read access because PVs are cluster-scoped.
+- Do not paste unapproved secrets from PV CSI sources or annotations into reports.
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get pvc
-kubectl -n TEN_NAMESPACE describe pvc TEN_PVC
+kubectl -n YOUR_NAMESPACE get pvc
+kubectl -n YOUR_NAMESPACE describe pvc YOUR_PVC
 ~~~
 
-Ghi tên PVC, namespace, `STATUS`, `VOLUME` và `STORAGECLASS` từ kết quả thực tế. Nếu claim `Pending` và `VOLUME` trống, **chưa có PV cụ thể để kiểm tra reclaim policy**.
+Record the PVC name, namespace, `STATUS`, `VOLUME`, and `STORAGECLASS` from actual output. If the claim is `Pending` and `VOLUME` is blank, **there is no specific PV yet to inspect for reclaim policy**.
 
-### 14.2. Liên hệ PVC với PV thật
+### 14.2. Trace the PVC to its actual PV
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC \
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC \
   -o jsonpath='{.spec.volumeName}{"\n"}'
-kubectl get pv TEN_PV
-kubectl describe pv TEN_PV
+kubectl get pv YOUR_PV
+kubectl describe pv YOUR_PV
 ~~~
 
-`TEN_PV` là tên thật ở `PVC.spec.volumeName`. Với lệnh `describe pv`, chú ý `Reclaim Policy` và `Claim` nhưng **đối chiếu chính PV spec** nếu cần bằng chứng có cấu trúc.
+`YOUR_PV` is the real name from `PVC.spec.volumeName`. In `describe pv`, observe `Reclaim Policy` and `Claim`, and **cross-check the PV spec directly** for structured evidence.
 
 ~~~bash
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.status.phase}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.spec.claimRef.namespace}{"/"}{.spec.claimRef.name}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.spec.claimRef.uid}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.metadata.finalizers}{"\n"}'
 ~~~
 
-Kết quả `status.phase=Bound` cùng claimRef đúng namespace/name/UID chứng minh binding hiện tại; **không chứng minh backup đã an toàn**.
+`status.phase=Bound` with `claimRef` matching namespace/name/UID proves current binding; **it does not prove backups are safe**.
 
-### 14.3. Đọc StorageClass để so với PV
+### 14.3. Inspect the StorageClass to compare against the PV
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC \
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC \
   -o jsonpath='{.spec.storageClassName}{"\n"}'
-kubectl get storageclass TEN_CLASS -o yaml
+kubectl get storageclass YOUR_CLASS -o yaml
 ~~~
 
-So sánh:
+Compare:
 
-| Thông tin | PVC | PV | StorageClass |
+| Detail | PVC | PV | StorageClass |
 | --- | --- | --- | --- |
-| Tên/namespace | `metadata.name/namespace` | `metadata.name` cluster-scoped | `metadata.name` cluster-scoped |
-| Đối tượng binding | `spec.volumeName` | `spec.claimRef` | Cấu hình provisioner |
-| Reclaim | Không có trường `PVC.spec.reclaimPolicy` | **`spec.persistentVolumeReclaimPolicy`** | `reclaimPolicy` làm mẫu cho PV cấp mới |
-| Storage size | `spec.resources.requests.storage` | `spec.capacity.storage` | Không phải size của mọi PV |
-| Driver | `storageClassName` gián tiếp | `spec.csi.driver` hoặc source khác | `provisioner` |
+| Name/namespace | `metadata.name/namespace` | Cluster-scoped `metadata.name` | Cluster-scoped `metadata.name` |
+| Binding link | `spec.volumeName` | `spec.claimRef` | Provisioner config |
+| Reclaim | No `PVC.spec.reclaimPolicy` field | **`spec.persistentVolumeReclaimPolicy`** | `reclaimPolicy` template for newly provisioned PVs |
+| Storage size | `spec.resources.requests.storage` | `spec.capacity.storage` | Not the size of every PV |
+| Driver | `storageClassName` indirectly | `spec.csi.driver` or other source | `provisioner` |
 
-Nếu PV policy khác StorageClass hiện tại, **không vội cho rằng cluster hỏng**: PV có thể là volume tạo thủ công, class có thể đã thay lịch sử, hoặc PV policy từng được quản trị viên sửa. Chính PV là nguồn đúng để dự đoán reclaim đối với claim đang Bound.
+If the PV policy differs from the current StorageClass, **do not assume the cluster is broken**: the PV may have been created manually, the class may have changed historically, or an admin may have patched that PV's policy. The PV itself is the authoritative source for predicting reclaim behavior on a Bound claim.
 
-### 14.4. Đánh giá tình huống bằng bảng, không xóa dữ liệu
+### 14.4. Evaluate the scenario in a table without deleting data
 
-Điền bảng từ môi trường được phép:
+Fill in the table from your authorized environment:
 
-| Câu hỏi | Giá trị bạn quan sát |
+| Question | Observed value |
 | --- | --- |
 | Namespace/PVC | … |
 | PVC UID | … |
@@ -896,21 +896,21 @@ Nếu PV policy khác StorageClass hiện tại, **không vội cho rằng clust
 | PV phase | … |
 | PV ReclaimPolicy | … |
 | StorageClass ReclaimPolicy | … |
-| ClaimRef có khớp PVC hiện tại? | … |
-| Có protection/CSI finalizer? | … |
-| Có Pod đang dùng claim? | … |
-| Nếu **giả định xóa PVC**, backend theo policy sẽ được giữ hay có thể bị xóa? | … |
-| Cần thêm bằng chứng gì trước khi thực sự xóa? | … |
+| Does `claimRef` match the current PVC? | … |
+| Are protection/CSI finalizers present? | … |
+| Is a Pod currently using the claim? | … |
+| **Hypothetically**, if the PVC were deleted, would the backend be kept or possibly deleted? | … |
+| What extra evidence is required before actually deleting? | … |
 
-**PASS phần A:** bạn giải thích được hậu quả giả định khi xóa PVC mà **không chạy lệnh xóa**. Nếu thiếu RBAC đọc PV/StorageClass, ghi `BLOCKED: insufficient read permission` và nhờ storage team cung cấp metadata tối thiểu.
+**PASS Practice A:** you can explain the hypothetical impact of deleting the PVC **without running any delete command**. If you lack RBAC to read PVs/StorageClasses, record `BLOCKED: insufficient read permission` and ask the storage team for the minimal metadata.
 
-## 15. Bài thực hành B — Retain trong namespace lab cô lập
+## 15. Practice B — Retain in an isolated lab namespace
 
-Đây là phần **tùy chọn và có bước xóa PVC thật**. Chỉ thực hiện trên cluster thử nghiệm, với **dữ liệu giả hoàn toàn disposable** và **StorageClass đã được hạ tầng phê duyệt có `reclaimPolicy: Retain`**. Lab có thể tạo **backend volume thật và chi phí lưu trữ**, nên phải có owner chịu trách nhiệm **dọn backend sau lab**.
+This section is **optional and includes an actual PVC deletion**. Perform it only on a test cluster with **strictly disposable dummy data** and a **StorageClass approved by infrastructure with `reclaimPolicy: Retain`**. The lab can create a **real backend volume incurring storage costs**, so a designated owner must be ready to **clean up the backend afterward**.
 
-**Nếu không có StorageClass Retain được phê duyệt, không chạy phần này.** Phần A và bảng tình huống đã đủ để học ngữ nghĩa; không tự tạo StorageClass cluster-scoped, không dùng default StorageClass Delete rồi xóa PVC để “xem điều gì xảy ra”.
+**If no approved `Retain` StorageClass is available, skip this section.** Practice A and the scenario matrix are sufficient to learn the semantics; never create a cluster-scoped StorageClass yourself, and never use a default `Delete` StorageClass and delete the PVC just to "see what happens."
 
-### 15.1. Preflight: đúng cluster, class và người chịu trách nhiệm cleanup
+### 15.1. Preflight: right cluster, class, and cleanup owner
 
 ~~~bash
 kubectl config current-context
@@ -919,28 +919,28 @@ kubectl get storageclasses
 kubectl get namespace pv-reclaim-lab
 ~~~
 
-Xác nhận với storage team:
+Confirm with the storage team:
 
-1. Đây là cluster **không có dữ liệu production** liên quan bài lab.
-2. StorageClass được chọn có **`reclaimPolicy: Retain`** và provisioner hợp lệ.
-3. Quota/cost cho một volume nhỏ, ví dụ 1Gi, được cho phép.
-4. Hệ thống có người trực tiếp nhận trách nhiệm xử lý PV `Released` và backend volume sau lab.
-5. Có phương án xác định backend asset ID mà không phơi bí mật.
-6. Có khả năng cấp phát PVC `ReadWriteOnce` trên node lab.
+1. This cluster holds **no production data** impacted by the lab.
+2. The chosen StorageClass has **`reclaimPolicy: Retain`** and a valid provisioner.
+3. Quota/cost for a small volume (e.g., 1Gi) is approved.
+4. Someone explicitly takes responsibility for handling the `Released` PV and backend volume post-lab.
+5. There is a way to identify the backend asset ID without exposing secrets.
+6. The lab node can provision a `ReadWriteOnce` PVC.
 
-Đọc class chính xác:
+Inspect the exact class:
 
 ~~~bash
-kubectl get storageclass TEN_RETAIN_CLASS -o yaml
-kubectl get storageclass TEN_RETAIN_CLASS \
+kubectl get storageclass YOUR_RETAIN_CLASS -o yaml
+kubectl get storageclass YOUR_RETAIN_CLASS \
   -o jsonpath='{.reclaimPolicy}{"\n"}'
-kubectl get storageclass TEN_RETAIN_CLASS \
+kubectl get storageclass YOUR_RETAIN_CLASS \
   -o jsonpath='{.volumeBindingMode}{"\n"}'
 ~~~
 
-**Bắt buộc xác nhận `Retain` tại StorageClass; sau khi PVC Bound, xác nhận lại trên PV thật**. Nếu class mặc định không công bố field rõ ràng, chỉ tiếp tục khi giá trị thực và chính sách được xác minh.
+**You must confirm `Retain` on the StorageClass; after the PVC becomes Bound, confirm it again on the actual PV.** If the class does not clearly declare the field, proceed only once actual values and policies are verified.
 
-Nếu namespace `pv-reclaim-lab` đã tồn tại và không thuộc quyền quản lý của bạn, **không sử dụng hoặc xóa nó**. Chỉ tạo namespace lab riêng nếu được phê duyệt:
+If namespace `pv-reclaim-lab` already exists and is not yours, **do not use or delete it**. Create a dedicated lab namespace only if approved:
 
 ~~~bash
 kubectl create namespace pv-reclaim-lab
@@ -951,11 +951,11 @@ kubectl auth can-i delete pods -n pv-reclaim-lab
 kubectl auth can-i get persistentvolumes
 ~~~
 
-Nếu không có quyền, **không tự cấp ClusterRoleBinding**; nhờ người quản trị chỉ định môi trường và thủ tục phù hợp.
+If you lack permissions, **never grant yourself a `ClusterRoleBinding`**; ask an administrator for an appropriate environment and procedure.
 
-### 15.2. Tạo PVC có tên rõ, không tái sử dụng claim sẵn có
+### 15.2. Create a clearly named PVC without reusing existing claims
 
-Lưu file `retain-pvc.yaml`:
+Save `retain-pvc.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -975,7 +975,7 @@ spec:
       storage: 1Gi
 ~~~
 
-**Trước khi apply**, thay `REPLACE_WITH_APPROVED_RETAIN_CLASS` bằng class thực đã kiểm tra. Không cố tạo PVC nếu StorageClass yêu cầu dung lượng tối thiểu lớn hơn ngân sách lab hoặc có topology/driver không hỗ trợ.
+**Before applying**, replace `REPLACE_WITH_APPROVED_RETAIN_CLASS` with the verified real class. Do not create the PVC if the StorageClass enforces a minimum size exceeding your lab budget or has incompatible topology/driver constraints.
 
 ~~~bash
 kubectl -n pv-reclaim-lab apply -f retain-pvc.yaml
@@ -983,11 +983,11 @@ kubectl -n pv-reclaim-lab get pvc retain-demo-claim -o wide
 kubectl -n pv-reclaim-lab describe pvc retain-demo-claim
 ~~~
 
-Nếu class có `volumeBindingMode: WaitForFirstConsumer`, PVC **có thể tiếp tục Pending** cho tới khi có Pod tiêu thụ được scheduler đặt lên node phù hợp. Đây không phải dấu hiệu mặc định storage bị lỗi; tiếp tục tạo **Pod lab** ở bước sau. Đừng dùng `spec.nodeName` ép Pod lên một node vì có thể bỏ qua scheduler/volume binding.
+If the class uses `volumeBindingMode: WaitForFirstConsumer`, the PVC **may stay Pending** until a consumer Pod is scheduled to an eligible node. This is not an automatic storage failure; continue creating the **lab Pod** in the next step. Never use `spec.nodeName` to force the Pod onto a node, as that can bypass scheduler/volume binding.
 
-### 15.3. Tạo Pod ghi một file kiểm chứng rất nhỏ
+### 15.3. Create a Pod writing a tiny verification file
 
-Lưu file `retain-writer.yaml`:
+Save `retain-writer.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1036,7 +1036,7 @@ spec:
         claimName: retain-demo-claim
 ~~~
 
-Manifest dùng image BusyBox cho **dữ liệu giả**, UID non-root, `fsGroup` để hỗ trợ quyền ghi volume và root filesystem read-only. Một số CSI driver không hỗ trợ quyền/chế độ mount như ví dụ, hoặc Pod Security Admission cấm cấu hình nhất định. Nếu gặp lỗi, **đọc Events và ghi BLOCKED**, không chuyển Pod thành privileged hoặc root tùy tiện.
+The manifest uses BusyBox for **dummy data**, non-root UID, `fsGroup` for volume write permissions, and a read-only root filesystem. Some CSI drivers do not support these mount permissions or Pod Security Admission restricts certain settings. If an error occurs, **inspect Events and record BLOCKED** — never turn the Pod privileged or root casually.
 
 ~~~bash
 kubectl -n pv-reclaim-lab apply -f retain-writer.yaml
@@ -1046,13 +1046,13 @@ kubectl -n pv-reclaim-lab exec retain-writer -- cat /data/retain-proof.txt
 kubectl -n pv-reclaim-lab get pvc retain-demo-claim
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- PVC chuyển `Bound` sau khi provisioning/scheduling được giải quyết.
-- Pod chạy và đọc được dòng marker `reclaim-lab=...`.
-- Tài liệu báo cáo chỉ dùng dữ liệu giả, không in volumeHandle/secret/private endpoint vào chat công khai.
+- PVC transitions to `Bound` once provisioning/scheduling resolves.
+- Pod runs and outputs `reclaim-lab=...`.
+- Reports contain only dummy data; never paste `volumeHandle`, secrets, or private endpoints into public chats.
 
-### 15.4. Kiểm tra **chính PV đã cấp** có Retain trước khi xóa gì
+### 15.4. Verify **the actual provisioned PV** has Retain before deleting anything
 
 ~~~bash
 kubectl -n pv-reclaim-lab get pvc retain-demo-claim \
@@ -1061,94 +1061,94 @@ kubectl -n pv-reclaim-lab get pvc retain-demo-claim \
   -o jsonpath='{.spec.volumeName}{"\n"}'
 ~~~
 
-Ghi tên PV thật vào biến ghi chú **`TEN_PV_LAB`** — không dùng ví dụ `pv-abc`. Sau đó:
+Record the real PV name in your notes as **`YOUR_LAB_PV`** — never use an example like `pv-abc`. Then:
 
 ~~~bash
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.status.phase}{"\n"}'
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.spec.claimRef.namespace}{"/"}{.spec.claimRef.name}{"\n"}'
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.spec.claimRef.uid}{"\n"}'
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.metadata.finalizers}{"\n"}'
 ~~~
 
-**Điều kiện bắt buộc trước bước xóa PVC:**
+**Mandatory gate before deleting the PVC:**
 
-| Kiểm tra | Giá trị yêu cầu |
+| Check | Required value |
 | --- | --- |
 | PVC namespace/name | `pv-reclaim-lab/retain-demo-claim` |
 | PVC status | `Bound` |
 | PV `status.phase` | `Bound` |
-| PV `claimRef.namespace/name/uid` | Khớp đúng PVC lab |
+| PV `claimRef.namespace/name/uid` | Exact match to lab PVC |
 | PV `persistentVolumeReclaimPolicy` | **`Retain`** |
-| Data owner/backend asset | Được phép giữ và cleanup sau |
-| Dữ liệu trong volume | **Chỉ marker giả** |
+| Data owner/backend asset | Approved to retain and clean up afterward |
+| Data inside volume | **Dummy marker only** |
 
-Nếu **bất kỳ điều kiện nào không đạt, đặc biệt PV là `Delete`**, dừng lab tại đây. **Không xóa PVC.** Không tự patch PV cluster-scoped để tiếp tục khi chưa có chấp thuận riêng; lệnh patch ví dụ ở `8.2` không phải một phần tự động của bài lab.
+If **any check fails — especially if the PV says `Delete`**, stop the lab here. **Do not delete the PVC.** Never patch the cluster-scoped PV yourself to proceed without separate approval; the patch example in `8.2` is not an automatic part of this lab.
 
-### 15.5. Dừng Pod writer, giữ nguyên PVC rồi quan sát
+### 15.5. Stop the writer Pod, keep the PVC, and observe
 
 ~~~bash
 kubectl -n pv-reclaim-lab delete pod retain-writer --wait=true
 kubectl -n pv-reclaim-lab get pvc retain-demo-claim -o wide
-kubectl get pv TEN_PV_LAB
+kubectl get pv YOUR_LAB_PV
 ~~~
 
-**Kỳ vọng:** Pod bị xóa, nhưng PVC vẫn tồn tại và thường còn `Bound` với PV. **Xóa Pod không đồng nghĩa xóa PVC thông thường**. Nếu PVC biến mất ngay sau xóa Pod, dừng và xem controller/owner references; lab không còn đúng giả định PVC độc lập do bạn tạo.
+**Expected:** The Pod is deleted, while the PVC remains and stays `Bound` to the PV. **Deleting a Pod does not normally delete a PVC.** If the PVC vanishes right after deleting the Pod, stop and inspect controllers/owner references; the lab no longer matches your standalone PVC assumptions.
 
-Tùy CSI/backend, quá trình unmount/detach có thể bất đồng bộ. Nếu còn `VolumeAttachment` hoặc operation đang chờ detach, làm việc với storage team trước khi có hành động tiếp theo.
+Depending on CSI/backend, unmounting/detaching may be asynchronous. If a `VolumeAttachment` or detach operation remains pending, coordinate with the storage team before taking further action.
 
-### 15.6. Xóa đúng PVC lab và quan sát Retain
+### 15.6. Delete only the lab PVC and observe Retain
 
-**Đây là thao tác xóa dữ liệu claim và có tác động tới vòng đời backend.** Chỉ chạy khi preflight, ownership và PV Retain đã được xác minh, Pod writer đã ngừng và người vận hành chịu trách nhiệm cleanup đã chấp thuận.
+**This deletes the data claim and affects the backend lifecycle.** Run only after verifying preflight, ownership, and PV `Retain`, stopping the writer Pod, and getting cleanup-owner sign-off.
 
 ~~~bash
-# CHỈ DÀNH CHO CLAIM MỚI TẠO TRONG LAB, KHÔNG THAY BẰNG CLAIM PRODUCTION
+# ONLY FOR THIS NEWLY CREATED LAB CLAIM — NEVER SUBSTITUTE A PRODUCTION CLAIM
 kubectl -n pv-reclaim-lab delete pvc retain-demo-claim --wait=true
 kubectl -n pv-reclaim-lab get pvc retain-demo-claim
-kubectl get pv TEN_PV_LAB
-kubectl get pv TEN_PV_LAB -o yaml
+kubectl get pv YOUR_LAB_PV
+kubectl get pv YOUR_LAB_PV -o yaml
 ~~~
 
-Lệnh `get pvc` có thể trả `NotFound` — đây là kết quả dự kiến **sau khi xóa claim**. PV sẽ thường còn tồn tại và chuyển thành `Released`, với:
+`get pvc` should return `NotFound` — the expected outcome **after deleting the claim**. The PV should normally persist and transition to `Released`, showing:
 
 ~~~text
 PVC pv-reclaim-lab/retain-demo-claim: NotFound
-PV TEN_PV_LAB:
+PV YOUR_LAB_PV:
   status.phase: Released
   persistentVolumeReclaimPolicy: Retain
-  claimRef: vẫn nhận diện claim cũ
-Backend: không bị tự động xóa theo Retain
+  claimRef: still identifies old claim
+Backend: not auto-deleted under Retain
 ~~~
 
-**Đừng khẳng định bytes đã được khôi phục chỉ vì PV còn.** Bài lab chứng minh **Kubernetes giữ PV/không tự reclaim xóa backend theo Retain**, còn xác minh nội dung disk sau claim deletion cần quy trình truy cập backend/rebind được đội storage phê duyệt. Không tùy tiện gắn volume cũ vào Pod khác để chứng minh file có thật.
+**Do not claim bytes are intact solely because the PV still exists.** The lab proves **Kubernetes keeps the PV and does not auto-reclaim/delete the backend under Retain**; verifying actual disk contents after claim deletion requires storage-approved backend access or rebinding procedures. Never arbitrarily attach the old volume to another Pod just to prove the file is there.
 
-Nếu PV vẫn `Bound` trong thời gian ngắn, đợi controller đồng bộ và kiểm tra Events. Nếu PV không tồn tại hoặc policy xuất hiện khác dự kiến, ghi **FAILED/BLOCKED**, báo đội storage; **không tạo PVC mới tự động** hay chạy lệnh xóa bổ sung.
+If the PV stays `Bound` briefly, wait for controller sync and inspect Events. If the PV vanishes or shows an unexpected policy, record **FAILED/BLOCKED** and report to the storage team; **do not create new PVCs or run extra delete commands**.
 
-### 15.7. Dọn lab nhưng **không bỏ lại volume mồ côi**
+### 15.7. Clean up the lab **without leaving orphaned volumes**
 
-Sau bước `Retain`, **PV là cluster-scoped và backend asset có thể tiếp tục bị tính phí**, dù PVC/namespace bị xóa. Vì thế không xem `kubectl delete namespace pv-reclaim-lab` là “dọn sạch mọi thứ”.
+After `Retain`, **the PV is cluster-scoped and the backend asset may keep accruing billing**, even after the PVC and namespace are deleted. Therefore, never treat `kubectl delete namespace pv-reclaim-lab` as "everything is cleaned up."
 
-Quy trình kết thúc phải có:
+Closing steps must include:
 
-1. Ghi PV name/UID, StorageClass, PV policy, trạng thái `Released` và backend asset identifier theo kênh nội bộ an toàn.
-2. Chuyển asset cho **storage owner được chỉ định** cùng change ticket.
-3. Storage owner xác minh writer dừng, volume detach, retention không còn cần và dữ liệu hoàn toàn thuộc lab.
-4. Storage owner dọn **PV object/backend volume** theo quy trình chính thức của CSI/cloud, có kiểm tra deletion/finalizers và trạng thái thực tế.
-5. Xác minh asset không còn bị tính phí ngoài dự kiến, hoặc có lịch giữ/xóa rõ ràng nếu phải tạm Retain.
-6. Chỉ sau đó mới đóng báo cáo lab; namespace có thể được dọn nếu không còn tài nguyên của người khác.
+1. Record the PV name/UID, StorageClass, PV policy, `Released` state, and backend asset identifier via a secure internal channel.
+2. Hand off the asset to the **designated storage owner** with a change ticket.
+3. The storage owner confirms writers stopped, volume detached, retention is unneeded, and data belongs strictly to the lab.
+4. The storage owner cleans up the **PV object and backend volume** per official CSI/cloud procedures, checking deletions, finalizers, and live backend state.
+5. Confirm the asset is no longer incurring unexpected billing, or has an explicit retention/deletion schedule if temporarily kept.
+6. Only then close the lab report; the namespace can be cleaned up if no one else's resources remain.
 
-**Không khuyến nghị xóa PV hoặc xóa finalizers bừa bãi trong bài lab.** Với PV Retain, việc xóa PV object đơn thuần có thể làm mất bản ghi backend mà không dọn storage asset; người có quyền và trách nhiệm cần xử lý theo runbook.
+**Never casually delete PVs or strip finalizers in this lab.** With a `Retain` PV, merely deleting the PV object drops Kubernetes tracking without cleaning up the storage asset; authorized personnel must handle it per runbook.
 
-## 16. Bài thực hành C — Diễn tập logic Delete không xóa disk thật
+## 16. Practice C — Logical Delete drill without deleting a real disk
 
-Để hiểu `Delete`, không cần thực sự hủy một backend volume. Hãy dùng bảng tình huống trên giấy hoặc từ metadata cluster **chỉ đọc**.
+To understand `Delete`, you do not need to destroy a real backend volume. Use a paper scenario or **read-only** cluster metadata.
 
-### 16.1. Tình huống giả định
+### 16.1. Hypothetical scenario
 
 ~~~text
 PVC: qa/temp-builds
@@ -1159,363 +1159,363 @@ PV pvc-temp-123:
   source: CSI volumeHandle=disk-temp-123
   finalizers: pv-protection, external-provisioner...
 
-Người dùng muốn xóa namespace qa.
+A user wants to delete namespace qa.
 ~~~
 
-Trả lời lần lượt:
+Answer step by step:
 
-1. Pod nào còn mount PVC?
-2. PVC có thể vào `Terminating` không?
-3. Khi PVC được xóa, PV reclaim theo gì?
-4. Có thể xuất hiện thao tác CSI `DeleteVolume` và hậu quả nào?
-5. Backend snapshot/backup có bị ảnh hưởng theo chính policy PV không?
-6. Nếu provisioner thất bại, cần kiểm tra gì thay vì remove finalizer?
-7. Khi namespace biến mất nhưng PV còn `Terminating`, ai phải tiếp quản?
+1. Which Pods still mount the PVC?
+2. Could the PVC enter `Terminating`?
+3. Once the PVC is deleted, what policy governs PV reclamation?
+4. Could a CSI `DeleteVolume` call occur, and with what consequence?
+5. Are backend snapshots/backups automatically affected by that same PV policy?
+6. If the provisioner fails, what should you inspect instead of removing finalizers?
+7. If the namespace disappears yet the PV stays `Terminating`, who must take over?
 
-**Đáp án mẫu:** Dừng writer an toàn, đợi PVC protection, PV policy Delete dẫn tới backend deletion workflow; snapshot/backup có policy riêng; CSI Events/logs và backend API status là nơi điều tra; storage owner xử lý finalizers và cleanup; namespace deletion không phải dấu chấm hết của việc dọn tài nguyên cluster/cloud.
+**Sample answer:** Stop writers safely, wait for PVC protection, `Delete` PV policy triggers backend deletion workflow; snapshots/backups have separate policies; inspect CSI Events/logs and backend API status; storage owner handles finalizers and cleanup; namespace deletion does not conclude cluster/cloud resource cleanup.
 
-### 16.2. So sánh kết quả của cùng một PVC giả định
+### 16.2. Comparing outcomes on the same hypothetical PVC
 
-| Bước | PV Retain | PV Delete |
+| Step | Retain PV | Delete PV |
 | --- | --- | --- |
-| Xóa Pod đang mount | PVC còn; detach theo backend | PVC còn; detach theo backend |
-| Xóa PVC | Claim biến mất | Claim biến mất |
-| PV reclaim | Thường `Released`, giữ asset | Controller/provisioner cố xóa asset |
-| Cần thao tác thủ công | Quyết định reuse/delete, tránh orphan | Theo dõi async delete, xử lý lỗi CSI |
-| Dữ liệu có mặc nhiên khôi phục được? | **Không** | **Không** |
-| Chi phí backend sau cleanup bình thường | Có thể còn cho tới lúc reclaim thủ công | Thường dừng khi asset thật được xóa |
-| Cần backup cho data quan trọng? | **Có** | **Có** |
+| Delete mounting Pod | PVC remains; detaches per backend | PVC remains; detaches per backend |
+| Delete PVC | Claim disappears | Claim disappears |
+| PV reclaim | Usually `Released`, keeps asset | Controller/provisioner tries to delete asset |
+| Manual work needed | Decide reuse vs. delete, prevent orphans | Monitor async deletion, handle CSI errors |
+| Is data automatically recoverable? | **No** | **No** |
+| Backend billing after normal cleanup | May continue until manual reclaim | Usually stops once real asset is deleted |
+| Need backups for important data? | **Yes** | **Yes** |
 
-**PASS bài C:** giải thích được những đối tượng nào biến mất, khi nào backend có nguy cơ bị xóa và cần bằng chứng gì trước/ sau thao tác — **không chạy lệnh xóa PVC/PV có Delete**.
+**PASS Practice C:** explain which objects disappear, when the backend faces deletion risk, and which evidence is required before and after — **without deleting any `Delete`-policy PVC or PV**.
 
-## 17. Có nên thử rebinding PV Retain sau khi PVC mất?
+## 17. Should you rebind a Retain PV after losing a PVC?
 
-Việc dùng lại PV `Released` để khôi phục dữ liệu là một thao tác storage migration/recovery, không phải cleanup phổ thông.
+Reusing a `Released` PV to recover data is a storage migration/recovery procedure, not routine cleanup.
 
-### 17.1. Vì sao tạo lại cùng tên PVC không đủ?
+### 17.1. Why recreating a PVC with the same name isn't enough
 
-PV còn `claimRef` trỏ tới PVC UID cũ. PVC mới cùng tên được API cấp UID mới; binder không tự coi đó là cùng một claim. Trong hệ thống có dynamic provisioning, PVC mới có thể được cấp **volume khác hoàn toàn**, khiến ứng dụng khởi động với thư mục trống.
+The PV still holds `claimRef` pointing to the old PVC's UID. A new PVC with the same name receives a new UID from the API; the binder does not treat it as the same claim. In dynamic provisioning setups, the new PVC may get provisioned a **brand-new volume**, causing the app to boot with an empty directory.
 
-### 17.2. Hướng runbook cần chuẩn bị
+### 17.2. Runbook guidance to prepare
 
-Đội storage cần:
+The storage team must:
 
-- Xác nhận PV/backend asset còn nguyên và access controls phù hợp.
-- Ngừng/detach toàn bộ writer cũ, xác minh fencing và tránh multi-attach.
-- Có snapshot/backup khi dữ liệu quan trọng.
-- Chọn một trong các phương án **tái tạo PV từ backend volume** hoặc **giải phóng claimRef theo quy trình được kiểm soát**.
-- Nếu tạo PVC mới, thiết lập prebinding/selector/access modes/storageClass/volumeName để chọn **đúng PV**; không để binder tùy tiện lấy volume dữ liệu khác.
-- Kiểm tra topology, CSI volumeHandle, filesystem format, mount options, encryption keys và permissions.
-- Mount read-only nếu phục hồi/forensics yêu cầu; kiểm tra checksum/data consistency trước khi cho writer trở lại.
-- Ghi nhận PVC mới đã Bound vào **đúng backend asset** và application restore đã được kiểm chứng.
+- Confirm the PV/backend asset is intact and access controls match.
+- Stop/detach all old writers, verify fencing, and prevent multi-attach.
+- Hold snapshots/backups when data is important.
+- Choose between **recreating a PV pointing to the backend volume** or **clearing `claimRef` under a controlled workflow**.
+- When creating the new PVC, configure pre-binding/selector/access modes/storageClass/`volumeName` to target the **exact PV**; never let the binder randomly pick another data volume.
+- Verify topology, CSI `volumeHandle`, filesystem format, mount options, encryption keys, and permissions.
+- Mount read-only if recovery/forensics requires; verify checksums/data consistency before allowing writers back.
+- Confirm the new PVC is Bound to the **exact backend asset** and application restoration is verified.
 
-Không đưa ra lệnh `kubectl patch pv ... claimRef: null` như bước phổ thông cho người mới, vì nó có thể gây gắn sai claim hoặc làm lộ data của nhóm khác. Trong môi trường production, runbook phải được review/cho phép bởi storage owner và data owner.
+Never teach `kubectl patch pv ... claimRef: null` as a casual beginner trick, because it can cause wrong claim bindings or expose another team's data. In production, the runbook must be reviewed and approved by both storage and data owners.
 
-### 17.3. Rebinding không đồng nghĩa dữ liệu ứng dụng đã nhất quán
+### 17.3. Rebinding does not mean application data is consistent
 
-Đối với database, volume có thể tồn tại nhưng chứa trạng thái crash-consistent chưa phù hợp để mở cho writer mới. Cần quy trình database recovery, replication/quorum/fencing và kiểm tra transaction integrity. **PV Bound không phải kiểm tra tính đúng đắn của dữ liệu bên trong.**
+For databases, a surviving volume may be in a crash-consistent state unready for a blind writer start. Follow database recovery procedures, replication/quorum/fencing, and transaction integrity checks. **`PV Bound` does not verify internal data correctness.**
 
-## 18. Chẩn đoán PVC/PV kẹt Terminating, Released hoặc Lost
+## 18. Diagnosing PVCs/PVs stuck in Terminating, Released, or Lost
 
-Đừng bắt đầu bằng `kubectl patch ... finalizers: []`. Khi storage bị kẹt, trạng thái Kubernetes và trạng thái backend có thể khác nhau; cần xác định **bên nào đang chờ bên nào**.
+Never start with `kubectl patch ... finalizers: []`. When storage hangs, Kubernetes state and backend state can diverge; determine **which side is waiting on which**.
 
 ~~~mermaid
 flowchart TD
-    A["Lệnh xóa PVC/PV chưa hoàn tất"] --> B{"Đang xóa PVC hay PV?"}
-    B -->|PVC| C{"PVC còn bị Pod active sử dụng?"}
-    C -->|Có| D["pvc-protection: dừng Pod/writer<br/>theo runbook"]
-    C -->|Không| E["Kiểm tra deletionTimestamp,<br/>finalizers, controller/events"]
-    B -->|PV| F{"PV vẫn Bound?"}
-    F -->|Có| G["pv-protection: kiểm tra claimRef,<br/>PVC/Pod và lifecycle"]
-    F -->|Không| H{"Policy Delete hay Retain?"}
-    H -->|Retain| I["Kiểm tra reclaim manual,<br/>asset ownership và orphan risk"]
+    A["PVC/PV delete incomplete"] --> B{"Deleting PVC or PV?"}
+    B -->|PVC| C{"PVC still used by active Pod?"}
+    C -->|Yes| D["pvc-protection: stop Pod/writer<br/>per runbook"]
+    C -->|No| E["Check deletionTimestamp,<br/>finalizers, controller/events"]
+    B -->|PV| F{"PV still Bound?"}
+    F -->|Yes| G["pv-protection: check claimRef,<br/>PVC/Pod, and lifecycle"]
+    F -->|No| H{"Policy Delete or Retain?"}
+    H -->|Retain| I["Check manual reclaim,<br/>asset ownership, and orphan risk"]
     H -->|Delete| J["CSI/external-provisioner<br/>DeleteVolume, detach, logs"]
-    E --> K["Đối chiếu backend asset + driver"]
+    E --> K["Cross-check backend asset + driver"]
     G --> K
     I --> K
     J --> K
 ~~~
 
-### 18.1. Lệnh chỉ đọc dùng khi debug
+### 18.1. Read-only commands for debugging
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC -o yaml
-kubectl -n TEN_NAMESPACE describe pvc TEN_PVC
-kubectl get pv TEN_PV -o yaml
-kubectl describe pv TEN_PV
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC -o yaml
+kubectl -n YOUR_NAMESPACE describe pvc YOUR_PVC
+kubectl get pv YOUR_PV -o yaml
+kubectl describe pv YOUR_PV
+kubectl -n YOUR_NAMESPACE get pods -o wide
+kubectl -n YOUR_NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Khi cần biết Pod nào đang tham chiếu PVC:
+To find which Pods reference a PVC:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pods -o yaml
+kubectl -n YOUR_NAMESPACE get pods -o yaml
 ~~~
 
-Tìm `spec.volumes[].persistentVolumeClaim.claimName` khớp tên PVC. Với StatefulSet/Deployment, kiểm tra controller/PVC templates và quá trình scale/termination. Lệnh đọc toàn bộ Pod YAML có thể trả nhiều dữ liệu; tránh in ServiceAccount tokens hoặc environment secrets trong báo cáo ngoài phạm vi cho phép.
+Look for `spec.volumes[].persistentVolumeClaim.claimName` matching the PVC name. For StatefulSets/Deployments, inspect controller PVC templates and scaling/termination states. Dumping full Pod YAML returns extensive output; avoid leaking ServiceAccount tokens or environment secrets into unauthorized reports.
 
-### 18.2. Xem deletionTimestamp, finalizers và claimRef
+### 18.2. Inspect deletionTimestamp, finalizers, and claimRef
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC \
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC \
   -o jsonpath='{.metadata.deletionTimestamp}{"\n"}'
-kubectl -n TEN_NAMESPACE get pvc TEN_PVC \
+kubectl -n YOUR_NAMESPACE get pvc YOUR_PVC \
   -o jsonpath='{.metadata.finalizers}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.metadata.deletionTimestamp}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.metadata.finalizers}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
-kubectl get pv TEN_PV \
+kubectl get pv YOUR_PV \
   -o jsonpath='{.status.phase}{"\n"}'
 ~~~
 
-Nếu `deletionTimestamp` không có, object có thể **chưa được yêu cầu xóa**; đừng nhầm một PVC Pending binding với PVC Terminating deletion.
+If `deletionTimestamp` is absent, the object has **not yet been requested for deletion**; do not confuse a Pending-binding PVC with a Terminating-deletion PVC.
 
-Nếu PV có CSI finalizer, kiểm tra logs/events của provisioner theo quyền của đội storage; không coi finalizer tự nó là “lỗi”.
+If the PV holds a CSI finalizer, inspect provisioner logs/events via storage team permissions; do not treat the finalizer itself as an "error."
 
-### 18.3. VolumeAttachment và detach
+### 18.3. VolumeAttachment and detach
 
-Với CSI volumes cần attach vào node, `VolumeAttachment` có thể phản ánh trạng thái attachment. Đội storage có thể kiểm tra:
+For CSI volumes requiring node attachment, `VolumeAttachment` reflects attachment state. The storage team can inspect:
 
 ~~~bash
 kubectl get volumeattachments.storage.k8s.io
 ~~~
 
-Resource này cluster-scoped và có thể tiết lộ topology/volume identifiers, nên giới hạn quyền và xử lý nội bộ. Không tự xóa VolumeAttachment để “giải cứu PVC” khi volume còn được workload dùng; làm vậy có thể gây lỗi IO, mất dữ liệu hoặc multi-attach.
+This resource is cluster-scoped and can reveal topology/volume identifiers, so restrict access and handle internally. Never delete a `VolumeAttachment` to "rescue a PVC" while the workload still uses the volume; doing so risks I/O errors, data loss, or multi-attach.
 
-### 18.4. Ma trận triệu chứng
+### 18.4. Symptom matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Bước điều tra an toàn |
+| Symptom | Common causes | Safe investigation steps |
 | --- | --- | --- |
-| PVC `Terminating`, Pod còn chạy và mount | `pvc-protection` chờ active use kết thúc | Tìm Pod tham chiếu PVC, shutdown theo runbook |
-| PVC không xóa do finalizer riêng của operator | Controller chưa hoàn tất teardown | Xác định owner/finalizer, xem controller logs |
-| PV `Terminating`, claim vẫn Bound | `pv-protection` và quan hệ claim chưa giải phóng | Đọc `claimRef`, PVC/Pod status |
-| PV `Terminating`, CSI finalizer còn | Backend DeleteVolume/detach chưa xong | Events, CSI controller logs, backend API status |
-| PVC đã xóa, PV `Released` với Retain | Reclaim manual chưa thực hiện | Owner, backup, asset billing, claimRef |
-| PVC mới cùng tên nhưng Pending | PV Retain cũ vẫn claimRef UID cũ hoặc SC/topology khác | So PVC UID mới, PV claimRef và provisioner Events |
-| PVC mới Bound nhưng data “trống” | Được provision **volume mới** thay vì dùng asset cũ | So `spec.volumeName`/backend handle, tránh overwrite |
-| PV `Failed` khi reclaim Delete | Driver/provisioner không dọn được asset | CSI logs, retry/errors, backend quota/permissions |
-| `VolumeAttachment` còn sau xóa Pod | Detach bất đồng bộ hoặc node chưa phản hồi | Node state, CSI attach/detach, platform runbook |
-| `kubectl get pv` không còn nhưng cloud disk vẫn tồn tại | Orphan asset hoặc Retain/manual PV delete | Cloud asset inventory, PV records, backend IDs |
-| `kubectl get pv` không còn và data cũng mất | Delete policy/backend cleanup có thể đã thực hiện | Audit trail, CSI DeleteVolume, backup/restore |
-| PV Retain bị giữ lâu và tiếp tục tính phí | Chưa reclaim thủ công | Asset owner, retention/secure disposal |
-| Xóa StatefulSet nhưng PVC vẫn còn | PVC retention policy giữ PVC | Đọc StatefulSet `persistentVolumeClaimRetentionPolicy` |
-| Xóa StatefulSet và PVC cũng biến mất | PVC deletion policy hoặc automation/ownerRef | Audit/GitOps/operator events, PV reclaim |
-| PVC `Pending` khi `WaitForFirstConsumer` | Chưa có Pod scheduling phù hợp | PVC Events, Pod scheduling, storage topology |
-| PVC `Lost` hoặc PV backend không sẵn | Binding/storage backend thay đổi/lỗi | CSI/PV/PVC status và backup path |
-| PV `Delete` nhưng không thấy xóa disk sau PVC deletion | Provisioner/driver lỗi hoặc policy không được thực thi như dự đoán | Controller Events/logs, backend state; không remove finalizers tùy ý |
+| PVC `Terminating`, Pod running and mounting | `pvc-protection` waiting for active use to end | Locate Pods referencing the PVC; shut down per runbook |
+| PVC stuck due to custom operator finalizer | Controller hasn't finished teardown | Identify owner/finalizer; check controller logs |
+| PV `Terminating`, claim still Bound | `pv-protection` and claim link unreleased | Inspect `claimRef`, PVC/Pod status |
+| PV `Terminating`, CSI finalizer present | Backend `DeleteVolume`/detach incomplete | Events, CSI controller logs, backend API status |
+| PVC deleted, PV `Released` with Retain | Manual reclamation not yet done | Owner, backups, asset billing, `claimRef` |
+| New same-named PVC stays Pending | Old `Retain` PV keeps old `claimRef` UID or SC/topology differs | Compare new PVC UID, PV `claimRef`, provisioner Events |
+| New PVC Bound yet data "empty" | Provisioned a **new volume** instead of adopting old asset | Check `spec.volumeName`/backend handle; avoid overwrites |
+| PV `Failed` during Delete reclaim | Driver/provisioner failed to clean up asset | CSI logs, retries/errors, backend quotas/permissions |
+| `VolumeAttachment` lingers after Pod delete | Asynchronous detach or unresponsive node | Node state, CSI attach/detach, platform runbook |
+| `kubectl get pv` empty yet cloud disk still exists | Orphaned asset or Retain/manual PV deletion | Cloud asset inventory, PV records, backend IDs |
+| `kubectl get pv` empty and data gone too | `Delete` policy/backend cleanup ran | Audit trail, CSI `DeleteVolume`, backup/restore |
+| `Retain` PV kept long-term, still billing | Never reclaimed manually | Asset owner, retention/secure disposal |
+| Deleted StatefulSet yet PVCs remain | PVC retention policy kept PVCs | Read StatefulSet `persistentVolumeClaimRetentionPolicy` |
+| Deleted StatefulSet and PVCs disappeared too | PVC deletion policy or automation/`ownerRef` | Audit/GitOps/operator events, PV reclaim |
+| PVC `Pending` with `WaitForFirstConsumer` | No eligible Pod scheduled yet | PVC Events, Pod scheduling, storage topology |
+| PVC `Lost` or PV backend unavailable | Binding/storage backend changed or failed | CSI/PV/PVC status and backup path |
+| `Delete` PV didn't delete disk after PVC delete | Provisioner/driver error or unexpected policy behavior | Controller Events/logs, backend state; never strip finalizers blindly |
 
-### 18.5. Vì sao ép xóa finalizer nguy hiểm?
+### 18.5. Why forcing finalizer removal is dangerous
 
-Finalizer là cơ chế **giữ object tồn tại cho tới khi một controller hoàn thành trách nhiệm**. Nếu remove nó thủ công:
+Finalizers are mechanisms **keeping an object alive until a controller finishes its responsibility**. If you strip them manually:
 
-- Controller có thể mất đối tượng làm nguồn trạng thái để hoàn tất cleanup.
-- Backend asset có thể bị bỏ lại và tiếp tục tính phí.
-- PVC/PV binding records có thể biến mất trong khi volume còn attached.
-- Data owner có thể mất thông tin cần phục hồi hoặc điều tra.
+- The controller loses the state object it tracks to complete cleanup.
+- Backend assets can be leaked and continue incurring charges.
+- PVC/PV binding records vanish while volumes remain attached.
+- Data owners lose tracking metadata needed for recovery or forensics.
 
-Trong production, việc xóa finalizer thủ công là **quy trình cứu hộ được phê duyệt**, không phải mẹo khắc phục chung. Cần xác định controller sở hữu finalizer, trạng thái backend và hậu quả rollback trước khi thực hiện.
+In production, manually removing finalizers is an **approved rescue procedure**, never a routine troubleshooting trick. Identify the controller owning the finalizer, backend state, and rollback consequences before acting.
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-**“PVC là disk.”** Không. PVC là **claim**, PV đại diện một volume và backend asset mới chứa bytes.
+**"A PVC is a disk."** No. A PVC is a **claim**, a PV represents a volume, and the backend asset holds the bytes.
 
-**“ReclaimPolicy nằm trong PVC spec.”** Không. Với PV đang tồn tại, đọc `PV.spec.persistentVolumeReclaimPolicy`; StorageClass là template cho PV cấp động.
+**"ReclaimPolicy lives in the PVC spec."** No. For existing PVs, read `PV.spec.persistentVolumeReclaimPolicy`; StorageClass serves as a template for dynamically provisioned PVs.
 
-**“StorageClass có Retain thì mọi PV trong cluster đều Retain.”** Không. PV có class/nguồn và policy khác nhau; đọc chính PV.
+**"If a StorageClass uses Retain, every PV in the cluster is Retain."** No. PVs come from different classes/sources and carry individual policies; inspect the PV itself.
 
-**“Đổi StorageClass ReclaimPolicy sẽ tự đổi mọi PV cũ.”** Không; PV hiện hữu không được coi là đồng bộ hồi tố theo class.
+**"Changing StorageClass ReclaimPolicy updates all old PVs."** No; existing PVs are not retroactively updated from the class.
 
-**“Xóa PVC chỉ xóa metadata, không bao giờ đụng data.”** Sai. Với `Delete`, backend volume có thể bị xóa.
+**"Deleting a PVC only deletes metadata and never touches data."** False. With `Delete`, the backend volume can be deleted.
 
-**“Retain bảo đảm dữ liệu luôn phục hồi được.”** Sai. Không thay backup, replication, restore test, encryption keys và quản lý backend.
+**"Retain guarantees data is always recoverable."** False. It does not replace backups, replication, restore tests, encryption keys, and backend management.
 
-**“Delete có nghĩa xóa ngay lập tức.”** Sai. Protection, detach, CSI controller, cloud API và finalizers có thể làm quá trình bất đồng bộ.
+**"Delete means instant deletion."** False. Protection, detach, CSI controllers, cloud APIs, and finalizers make deletion asynchronous.
 
-**“Delete chứng minh mọi snapshot/backups đã bị xóa an toàn.”** Sai. Snapshot/backup có lifecycle riêng.
+**"Delete guarantees all snapshots and backups are securely wiped."** False. Snapshots and backups have separate lifecycles.
 
-**“PV Released nghĩa là ai cũng có thể claim lại.”** Sai. `claimRef` tới claim cũ thường còn và cần reclaim có kiểm soát.
+**"A Released PV means anyone can claim it again."** False. `claimRef` to the old claim normally stays and requires controlled reclamation.
 
-**“Tạo lại PVC cùng tên sẽ tự tìm đúng PV Retain cũ.”** Sai. PVC mới có UID mới, có thể provision một volume mới.
+**"Recreating a PVC with the same name automatically finds the old Retain PV."** False. The new PVC gets a new UID and may trigger provisioning a new volume.
 
-**“PV không còn trong API nghĩa là backend disk chắc chắn không còn.”** Sai. Có thể có orphan asset.
+**"PV gone from API means the backend disk is definitely gone."** False. Orphaned assets can remain.
 
-**“PV Retain được xóa khỏi Kubernetes là đã hoàn tất dọn dẹp.”** Sai. Backend có thể tiếp tục tồn tại và tính phí.
+**"Deleting a Retain PV from Kubernetes completes cleanup."** False. The backend asset can persist and keep billing.
 
-**“Nếu PV đang Bound thì xóa PV trước là cách gỡ claim an toàn.”** Không. Có pv-protection/finalizers và rủi ro storage/data khác nhau.
+**"If a PV is Bound, deleting the PV first is a safe way to release the claim."** No. `pv-protection`, finalizers, and differing storage/data risks apply.
 
-**“PVC Terminating là lỗi kubelet.”** Không nhất thiết. PVC protection có thể đang chờ Pod ngừng dùng.
+**"PVC Terminating is a kubelet bug."** Not necessarily. PVC protection may be waiting for a Pod to stop using it.
 
-**“Xóa finalizer luôn giải quyết vấn đề storage.”** Sai. Có thể gây leak backend/mất kiểm soát data hoặc lỗi attach/detach.
+**"Deleting finalizers always solves storage issues."** False. It can leak backends, drop data tracking, or corrupt attachments.
 
-**“Đặt `Recycle` để volume được wipe sạch và reuse.”** Không phù hợp cluster hiện đại; Recycle là cơ chế legacy/deprecated.
+**"Set `Recycle` so volumes get wiped clean and reused."** Unsuitable for modern clusters; `Recycle` is legacy/deprecated.
 
-**“StatefulSet retention policy chính là PV ReclaimPolicy.”** Sai. Một cái quyết định **PVC có bị controller xóa**; cái kia điều khiển **thu hồi PV/backend sau khi claim mất**.
+**"StatefulSet retention policy is the same as PV ReclaimPolicy."** False. One governs **whether the controller deletes claims**; the other governs **PV/backend reclamation once the claim is gone**.
 
-**“Xóa StatefulSet thì chắc chắn PVC cũng bị xóa.”** Không mặc định trong nhiều trường hợp; phải đọc policy và controller.
+**"Deleting a StatefulSet always deletes its PVCs."** Not by default in many cases; inspect policies and controllers.
 
-**“StatefulSet giữ PVC thì PV policy Delete không còn tác dụng.”** Khi PVC sau này bị xóa, PV vẫn có thể Delete.
+**"If StatefulSet keeps PVCs, PV policy Delete no longer applies."** When those PVCs are later deleted, `Delete` PVs can still delete backends.
 
-**“Xóa namespace chỉ dọn Pod/Service.”** Sai. PVC namespaced cũng có thể bị xóa và kích hoạt PV reclaim.
+**"Deleting a namespace cleans up only Pods and Services."** False. Namespaced PVCs are deleted too, triggering PV reclamation.
 
-**“Helm/GitOps luôn giữ data.”** Không có đảm bảo chung; prune, ownership, hooks, controllers có thể xóa claim.
+**"Helm/GitOps always preserves data."** No universal guarantee; pruning, ownership, hooks, and controllers can delete claims.
 
-**“Có VolumeSnapshot là đủ để xóa volume an toàn.”** Chưa đủ; phải xác minh snapshot backend, consistency và restore.
+**"Having a VolumeSnapshot is enough to safely delete a volume."** Not enough; verify the backend snapshot, consistency, and restores.
 
-**“PVC ReadWriteOnce bảo đảm không bao giờ có hai writer.”** Access mode là ràng buộc mounting theo implementation, không thay fencing/quorum và application safety.
+**"ReadWriteOnce PVCs guarantee two writers can never exist."** Access mode is an implementation-dependent mount constraint, not a substitute for fencing, quorum, and app safety.
 
-**“Retain không có chi phí.”** Sai. Backend asset và snapshots vẫn có thể phát sinh billing.
+**"Retain incurs no cost."** False. Backend assets and snapshots can still incur billing.
 
-**“Pod mới Running chứng minh dữ liệu cũ còn.”** Sai. Pod có thể gắn vào volume mới trống.
+**"New Pod Running proves old data survived."** False. The Pod may have attached to a fresh empty volume.
 
-**“Generic ephemeral volume xóa Pod thì PV chắc chắn biến mất.”** Không thể kết luận chỉ từ chữ ephemeral; generated PVC bị xóa nhưng PV/backend tùy reclaim policy.
+**"Generic ephemeral volumes guarantee the PV vanishes when the Pod is deleted."** Do not assume so from the word ephemeral; the generated PVC is deleted, while PV/backend fate depends on reclaim policy.
 
-**“Có quyền xóa PVC trong namespace nghĩa là thao tác luôn an toàn.”** Sai. PVC deletion có thể kích hoạt xóa cloud disk.
+**"Having permission to delete PVCs in a namespace means deletion is always safe."** False. PVC deletion can trigger deleting cloud disks.
 
-## 20. Bài tập tự đánh giá
+## 20. Self-assessment exercises
 
-1. PVC, PV và storage backend khác nhau ở điểm gì? Đối tượng nào là namespaced?
-2. Vì sao `persistentVolumeReclaimPolicy` trên PV quan trọng hơn việc chỉ đọc `StorageClass.reclaimPolicy` trước khi xóa PVC?
-3. PVC `app-data` Bound với PV `pv-a` có `Retain`. Khi Pod ngừng dùng và PVC bị xóa, PV/backend thường ra sao?
-4. Vì sao PV `Released` với claimRef UID cũ chưa được binder tự chọn cho PVC mới cùng tên?
-5. PVC Bound với PV `Delete`; xóa PVC có thể dẫn đến những thao tác nào trên cloud disk?
-6. `Delete` có đồng nghĩa xóa sạch VolumeSnapshotContent và mọi bản backup không?
-7. Nếu PVC đang được Pod sử dụng, lệnh `kubectl delete pvc` có thể đưa claim vào trạng thái gì? Finalizer nào liên quan?
-8. Vì sao PV đang Bound có thể không biến mất ngay khi người dùng xóa PV?
-9. CSI finalizer như `external-provisioner.volume.kubernetes.io/finalizer` có vai trò gì?
-10. Vì sao không được patch bỏ tất cả finalizer trên PV Terminating chỉ để object biến mất?
-11. Xóa PV Released với Retain có thể gây hậu quả gì nếu backend asset còn?
-12. `Recycle` có nên là reclaim policy cho hệ thống CSI mới không? Vì sao?
-13. Khi có `volumeBindingMode: WaitForFirstConsumer`, vì sao PVC có thể chưa có `spec.volumeName` dù đã được tạo?
-14. Một StorageClass mới dùng `Retain`, nhưng PV cũ đang `Delete`. Xóa PVC cũ sẽ dựa trên policy nào?
-15. Để đổi một PV cụ thể từ Delete sang Retain trước cleanup, cần kiểm chứng những gì và ai nên phê duyệt?
-16. Vì sao đổi PV policy sang Retain **sau khi** backend DeleteVolume đã bắt đầu có thể không cứu được dữ liệu?
-17. StatefulSet dùng `whenDeleted: Retain` nhưng PV là `Delete`. Khi xóa StatefulSet, PVC có mặc định bị xóa không? Nếu sau đó ai đó xóa PVC thì sao?
-18. StatefulSet dùng `whenScaled: Delete` và PV là `Retain`. Scale down có thể làm PVC và PV ra sao?
-19. Generic ephemeral volume tạo PVC từ template. Khi Pod bị xóa, vì sao vẫn cần quan tâm PV reclaim policy?
-20. Một GitOps tool tự động prune PVC do manifest bị bỏ khỏi repo. Điều gì quyết định số phận backend disk?
-21. Vì sao PV `Released` lâu ngày có thể vừa là “đường khôi phục dữ liệu” vừa là “chi phí mồ côi”?
-22. Snapshot được tạo trước deletion có đủ chứng minh database khôi phục nhất quán không?
-23. Nếu PV không còn trong `kubectl get pv` nhưng disk vẫn xuất hiện trong cloud console, điều gì có thể đã xảy ra?
-24. PVC mới được provision và Pod chạy thành công, nhưng data cũ mất. Nêu nguyên nhân binding thường gặp.
-25. Muốn kiểm tra `Retain` trong cluster lab, tại sao phải xác nhận policy của **PV thực tế** sau khi claim Bound?
-26. Vì sao trong lab không nên để `default StorageClass Delete` tự chọn rồi xóa PVC chỉ để quan sát?
-27. Khi xóa namespace chứa nhiều PVC, cần lập inventory những thành phần nào trước?
-28. Một PV `Delete` kẹt Terminating vì CSI DeleteVolume thất bại. Cần thu thập loại bằng chứng nào?
-29. Phân biệt `StatefulSet.persistentVolumeClaimRetentionPolicy` với `PV.persistentVolumeReclaimPolicy` qua một ví dụ.
-30. Nếu dữ liệu có yêu cầu retention và mã hóa, thêm Retain đã đủ để bảo đảm tuân thủ chưa? Nêu các bước còn thiếu.
+1. How do PVC, PV, and storage backend differ? Which object is namespaced?
+2. Why is `persistentVolumeReclaimPolicy` on the PV more authoritative than checking only `StorageClass.reclaimPolicy` before deleting a PVC?
+3. PVC `app-data` is Bound to PV `pv-a` (`Retain`). Once Pods stop using it and the PVC is deleted, what happens to PV/backend?
+4. Why isn't a `Released` PV with an old `claimRef` UID automatically selected by the binder for a new same-named PVC?
+5. A PVC is Bound to a `Delete` PV; what backend disk actions can PVC deletion trigger?
+6. Does `Delete` automatically erase `VolumeSnapshotContent` and all backups?
+7. If a Pod still uses a PVC, what state can `kubectl delete pvc` enter? Which finalizer is involved?
+8. Why might a Bound PV not disappear immediately when a user deletes the PV?
+9. What role do CSI finalizers like `external-provisioner.volume.kubernetes.io/finalizer` play?
+10. Why shouldn't you patch away all finalizers on a `Terminating` PV just to make the object vanish?
+11. What happens if you delete a `Released` `Retain` PV while the backend asset remains?
+12. Should `Recycle` be used as a reclaim policy on new CSI systems? Why or why not?
+13. With `volumeBindingMode: WaitForFirstConsumer`, why can a newly created PVC lack `spec.volumeName`?
+14. A new StorageClass uses `Retain`, yet an older PV is `Delete`. Deleting the old PVC follows which policy?
+15. To switch a specific PV from `Delete` to `Retain` before cleanup, what must be verified and who should approve?
+16. Why might switching PV policy to `Retain` **after** backend `DeleteVolume` starts fail to save data?
+17. A StatefulSet uses `whenDeleted: Retain` while its PV is `Delete`. Deleting the StatefulSet leaves PVCs intact by default? What happens if someone deletes a PVC afterward?
+18. A StatefulSet uses `whenScaled: Delete` while its PV is `Retain`. What happens to the PVC and PV on scale-down?
+19. A generic ephemeral volume creates a PVC from a template. Why does PV reclaim policy still matter when the Pod is deleted?
+20. A GitOps tool prunes a PVC removed from the repo. What determines the backend disk's fate?
+21. Why can a long-lived `Released` PV be both a "data recovery path" and an "orphaned cost"?
+22. Is a snapshot taken before deletion enough to prove a database restores consistently?
+23. If a PV is gone from `kubectl get pv` yet the disk still appears in the cloud console, what likely happened?
+24. A new PVC provisions and the Pod starts cleanly, yet old data is missing. Name the common binding cause.
+25. To test `Retain` in a lab cluster, why must you verify the policy on the **actual PV** after the claim binds?
+26. Why shouldn't you let a `default StorageClass Delete` provision a claim and delete the PVC in a lab just to watch?
+27. Before deleting a namespace holding multiple PVCs, what inventory must you gather first?
+28. A `Delete` PV hangs in `Terminating` because CSI `DeleteVolume` failed. What evidence should you collect?
+29. Distinguish `StatefulSet.persistentVolumeClaimRetentionPolicy` from `PV.persistentVolumeReclaimPolicy` using an example.
+30. If data has retention and encryption requirements, is setting `Retain` alone enough for compliance? List the missing controls.
 
-### Gợi ý đáp án
+### Answer hints
 
-- **Câu 1:** PVC namespaced là yêu cầu; PV cluster-scoped là đối tượng đại diện; backend disk/share giữ bytes.
-- **Câu 2:** reclaim của binding hiện hành dùng policy trên PV; StorageClass chủ yếu dùng khi provisioning PV mới.
-- **Câu 3:** PVC mất, PV thường chuyển `Released`, backend asset được giữ lại cho reclaim thủ công.
-- **Câu 4:** claimRef còn UID cũ, PVC mới là object mới với UID khác; không tự được coi là owner.
-- **Câu 5:** provisioner/CSI có thể detach và DeleteVolume, sau đó xóa PV object khi cleanup hoàn tất.
-- **Câu 6:** không; snapshot và backup có chính sách giữ/xóa riêng.
-- **Câu 7:** `Terminating` với `kubernetes.io/pvc-protection` khi claim còn active use.
-- **Câu 8:** `pv-protection` giữ PV khi còn Bound; có thể còn CSI finalizer.
-- **Câu 9:** giúp bảo đảm quy trình cleanup/backend deletion phù hợp trước khi PV API object bị dọn trong các tình huống được hỗ trợ.
-- **Câu 10:** có thể mất cleanup state, gây leak backend hoặc rủi ro dữ liệu/attachment.
-- **Câu 11:** mất bản ghi PV/binding trong Kubernetes trong khi backend còn và tiếp tục tính phí, cần asset inventory.
-- **Câu 12:** không; Recycle legacy/deprecated, cần Retain/manual reclaim hoặc Delete theo driver đã hỗ trợ.
-- **Câu 13:** scheduler/volume binding có thể chờ Pod đầu tiên để quyết định topology/node phù hợp.
-- **Câu 14:** policy hiện tại trên **PV cũ**, không tự theo class mới.
-- **Câu 15:** owner, PVC–PV UID/claimRef, backend ID, app writer, backup, current policy, change approval của storage/data owner.
-- **Câu 16:** controller/backend operation có thể đã được phát và không thể đảo ngược chỉ bằng patch spec.
-- **Câu 17:** StatefulSet retention Retain giữ PVC theo sự kiện tương ứng; nếu PVC bị xóa riêng sau đó, PV Delete vẫn có thể xóa backend.
-- **Câu 18:** PVC của replica bị scale down có thể bị xóa theo policy; PV Retain chuyển Released và giữ backend.
-- **Câu 19:** generated PVC có owner Pod và bị GC, sau đó PV reclaim có thể Retain hoặc Delete.
-- **Câu 20:** PV hiện hữu có Retain/Delete, cùng reclaim controller/CSI/backend; cần xem owner và backup.
-- **Câu 21:** data chưa xóa tạo cơ hội phục hồi, nhưng volume vẫn bị tính phí và có nghĩa vụ retention/security.
-- **Câu 22:** không; cần consistency/quiesce đúng với database và thử restore.
-- **Câu 23:** có thể xóa PV object mà backend Retain/orphan chưa được dọn hoặc cleanup lỗi.
-- **Câu 24:** PVC mới UID mới được provision disk mới, trong khi PV Retain cũ vẫn claimRef UID trước.
-- **Câu 25:** chỉ PV hiện hành quyết định reclaim; StorageClass template và giá trị PV có thể khác.
-- **Câu 26:** xóa claim có Delete là hành động có thể xóa disk thật, không cần để học lý thuyết.
-- **Câu 27:** PVC/PV/claimRef/reclaim, Pods/controllers/StatefulSet retention, backend IDs, owner, backups/snapshots và các automation.
-- **Câu 28:** PV metadata/finalizers/Events, CSI provisioner logs, VolumeAttachment/detach, backend API errors và correlation IDs.
-- **Câu 29:** whenDeleted/whenScaled kiểm soát controller có xóa claim; PV reclaim điều khiển giữ/xóa asset **sau khi claim mất**.
-- **Câu 30:** chưa; còn backup/restore, encryption keys, access controls, asset inventory, retention policy, secure disposal và audit.
+- **Q1:** Namespaced PVC is a request; cluster-scoped PV is its representation; backend disk/share stores bytes.
+- **Q2:** Current binding reclamation uses the policy on the PV; StorageClass primarily sets defaults when provisioning new PVs.
+- **Q3:** PVC vanishes, PV usually becomes `Released`, backend asset stays for manual reclamation.
+- **Q4:** `claimRef` still holds the old UID; a new PVC is a new object with a new UID and is not treated as the old owner.
+- **Q5:** Provisioner/CSI can detach and invoke `DeleteVolume`, then remove the PV object when cleanup finishes.
+- **Q6:** No; snapshots and backups have independent retention/deletion policies.
+- **Q7:** `Terminating` with `kubernetes.io/pvc-protection` while active use remains.
+- **Q8:** `pv-protection` protects the PV while Bound; CSI finalizers may also be present.
+- **Q9:** Ensures proper cleanup/backend deletion completes before removing the PV API object in supported scenarios.
+- **Q10:** Risks losing cleanup state, leaking backends, or causing data/attachment inconsistencies.
+- **Q11:** Loses PV/binding records inside Kubernetes while the backend persists and bills, requiring asset inventory tracking.
+- **Q12:** No; `Recycle` is legacy/deprecated — use `Retain`/manual reclaim or `Delete` per supported driver.
+- **Q13:** Scheduler/volume binding waits for the first Pod to select appropriate topology/nodes.
+- **Q14:** The current policy on the **old PV**, not the new class.
+- **Q15:** Owner, PVC–PV UID/`claimRef`, backend ID, app writers, backups, current policy, and change approval from storage/data owners.
+- **Q16:** The controller/backend operation may already be dispatched and uninterruptible via spec patch.
+- **Q17:** StatefulSet retention `Retain` keeps the PVC during the StatefulSet event; deleting the PVC separately afterward still allows the `Delete` PV to delete the backend.
+- **Q18:** The scaled-down replica's PVC may be deleted per policy; the `Retain` PV enters `Released` and keeps the backend.
+- **Q19:** The generated PVC has a Pod owner and gets garbage-collected, after which PV reclaim still applies `Retain` or `Delete`.
+- **Q20:** The existing PV's `Retain`/`Delete` policy, reclaim controller/CSI/backend behavior; verify owners and backups.
+- **Q21:** Unwiped data preserves recovery chances, yet the volume continues billing and carries security/retention obligations.
+- **Q22:** No; requires database-specific consistency/quiescing and restore verification.
+- **Q23:** PV object may have been deleted while a `Retain`/orphaned backend stayed behind or cleanup failed.
+- **Q24:** New PVC got a new UID and provisioned a fresh disk, while the old `Retain` PV still held the old `claimRef` UID.
+- **Q25:** Only the live PV governs reclamation; StorageClass templates and PV fields can diverge.
+- **Q26:** Deleting a `Delete` claim can destroy real disks, unnecessary for learning the theory.
+- **Q27:** PVCs/PVs/`claimRef`/reclaim policies, Pods/controllers/StatefulSet retention, backend IDs, owners, backups/snapshots, and automations.
+- **Q28:** PV metadata/finalizers/Events, CSI provisioner logs, `VolumeAttachment`/detach state, backend API errors, and correlation IDs.
+- **Q29:** `whenDeleted`/`whenScaled` control whether the controller deletes claims; PV reclaim governs keeping/deleting assets **after the claim is gone**.
+- **Q30:** Not enough; also need backups/restores, encryption keys, access controls, asset inventories, retention policies, secure disposal, and audits.
 
-## 21. Checklist trước khi xóa PVC/PV hoặc namespace có storage
+## 21. Checklist before deleting a PVC, PV, or namespace with storage
 
-| Kiểm tra | Bằng chứng phải có |
+| Check | Required evidence |
 | --- | --- |
-| Đúng cluster/context và namespace | `kubectl config current-context`, namespace owner |
-| Xác nhận object đích | PVC namespace/name/UID; PV name/UID; không nhầm tên |
-| PV binding chính xác | `PVC.spec.volumeName` và `PV.spec.claimRef` khớp |
-| PV reclaim policy đã được đọc | `PV.spec.persistentVolumeReclaimPolicy` thực tế |
-| Phân biệt class với PV | Không suy policy PV chỉ từ StorageClass |
-| Xác định data owner | Người chịu trách nhiệm chấp thuận giữ/xóa |
-| Xác định backend asset | CSI driver/volumeHandle/cloud disk theo kênh an toàn |
-| Dữ liệu được phân loại | Production/staging có data thật/lab, PII/secret/legal hold |
-| Backup đã độc lập | Snapshot/backup có bản sao, restore test theo yêu cầu |
-| Writer cũ đã dừng | Pod/StatefulSet/Job, mount/detach và fencing được kiểm chứng |
-| Protection/finalizers được hiểu | `pvc-protection`, `pv-protection`, CSI provisioner finalizers |
-| Namespace/controller retention rõ | StatefulSet whenDeleted/whenScaled, Helm/GitOps prune/operator |
-| CSI/cloud deletion behavior rõ | Version, driver, asynchronous operations và backend policy |
-| Rủi ro disk orphan được quản lý | PV Released, owner/ticket/TTL cleanup, billing monitoring |
-| Không force xóa finalizers | Chỉ xử lý qua runbook được phê duyệt khi thật sự cần |
-| Có kế hoạch rollback/restore | Biết data source, thời gian khôi phục, quyền truy cập |
-| Không tự động rebind dữ liệu cũ | Kiểm tra `claimRef`/PVC UID, writer, data ownership |
-| Có quan sát sau thao tác | PVC/PV phase, Events, CSI logs, backend asset state |
-| Có kiểm tra các bản sao | Snapshots, backups, encryption keys, retention |
-| Có người đóng vòng cleanup | Không để Retain volume mồ côi, không xóa nhầm disk |
+| Right cluster/context and namespace | `kubectl config current-context`, namespace owner |
+| Target object verified | PVC namespace/name/UID; PV name/UID; no name confusion |
+| Exact PV binding | `PVC.spec.volumeName` and `PV.spec.claimRef` match |
+| PV reclaim policy read | Actual `PV.spec.persistentVolumeReclaimPolicy` |
+| Class vs. PV separated | Never infer PV policy solely from StorageClass |
+| Data owner identified | Person authorized to approve retention or deletion |
+| Backend asset identified | CSI driver/`volumeHandle`/cloud disk via secure channel |
+| Data classified | Production/staging with real data/lab, PII/secrets/legal hold |
+| Independent backups verified | Snapshots/backups copied, restore tested as required |
+| Old writers stopped | Pods/StatefulSets/Jobs, mounts/detach, and fencing verified |
+| Protection/finalizers understood | `pvc-protection`, `pv-protection`, CSI provisioner finalizers |
+| Namespace/controller retention clear | StatefulSet `whenDeleted`/`whenScaled`, Helm/GitOps prune/operators |
+| CSI/cloud deletion behavior clear | Version, driver, async operations, and backend policies |
+| Orphan disk risk managed | `Released` PVs, owner/ticket/TTL cleanup, billing alerts |
+| No forced finalizer removal | Executed only via approved runbook if strictly needed |
+| Rollback/restore plan ready | Known data source, recovery time, access permissions |
+| No blind rebinding to old data | `claimRef`/PVC UID, writers, data ownership checked |
+| Post-action observation | PVC/PV phase, Events, CSI logs, backend asset state |
+| Secondary copies checked | Snapshots, backups, encryption keys, retention |
+| Cleanup loop closed | No orphaned `Retain` volumes, no accidental disk deletions |
 
-## 22. Dọn dẹp và báo cáo lab không gây thất thoát dữ liệu
+## 22. Lab cleanup and reporting without data loss
 
-Nếu **chỉ làm bài A hoặc C**, không có tài nguyên nào được tạo và không cần cleanup.
+If you **only completed Practice A or C**, no resources were created and no cleanup is needed.
 
-Nếu **đã làm bài B**:
+If you **completed Practice B**:
 
 ~~~bash
 kubectl -n pv-reclaim-lab get pods,pvc
-kubectl get pv TEN_PV_LAB
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.spec.persistentVolumeReclaimPolicy}{"\n"}'
-kubectl get pv TEN_PV_LAB \
+kubectl get pv YOUR_LAB_PV \
   -o jsonpath='{.status.phase}{"\n"}'
 ~~~
 
-Nếu PV đang `Released` với `Retain`, **không tự xóa PV ngay lập tức**. Gửi thông tin cho storage owner đã được chỉ định và hoàn tất quy trình backend cleanup trước khi đóng task.
+If the PV is `Released` with `Retain`, **do not immediately delete the PV**. Pass the details to the designated storage owner and complete backend cleanup before closing the task.
 
-Khi namespace `pv-reclaim-lab` **do bạn tạo riêng** và không còn tài nguyên khác cần giữ, có thể xóa namespace **sau khi đã kiểm tra phạm vi**:
+Once namespace `pv-reclaim-lab` **created exclusively by you** holds no other resources to preserve, delete the namespace **only after verifying scope**:
 
 ~~~bash
 kubectl -n pv-reclaim-lab get pods,services,pvc,secrets,configmaps
 kubectl -n pv-reclaim-lab get events --sort-by=.lastTimestamp
-# Chỉ khi namespace hoàn toàn do bạn sở hữu và được cho phép:
+# Only if the namespace is entirely yours and authorized:
 kubectl delete namespace pv-reclaim-lab
 ~~~
 
-**Xóa namespace không xóa PV cluster-scoped Retain hoặc bảo đảm cloud disk đã bị dọn.** Kiểm tra asset owner, CSI/backend và billing sau thao tác. Không xóa namespace có workload của người khác; `kubectl get all` không liệt kê đầy đủ mọi đối tượng namespaced.
+**Deleting the namespace does not delete cluster-scoped `Retain` PVs or guarantee cloud disks were cleaned up.** Verify with the asset owner, CSI/backend, and billing afterward. Never delete namespaces containing others' workloads; `kubectl get all` does not list every namespaced object.
 
-### 22.1. Mẫu báo cáo kết quả có bằng chứng
+### 22.1. Evidence-backed report template
 
 ~~~text
-CONTEXT:             <cluster thử nghiệm được phép>
+CONTEXT:             <authorized test cluster>
 NAMESPACE:           pv-reclaim-lab
-PVC_NAME/UID:        retain-demo-claim / <UID thực>
-PV_NAME/UID:         <PV thực> / <UID thực>
-STORAGECLASS:        <class được phê duyệt>
+PVC_NAME/UID:        retain-demo-claim / <actual UID>
+PV_NAME/UID:         <actual PV> / <actual UID>
+STORAGECLASS:        <approved class>
 PV_POLICY_BEFORE:    Retain
 PV_PHASE_BEFORE:     Bound
 WRITER_POD_STOPPED:  yes/no
 PVC_DELETED:         yes/no
-PV_PHASE_AFTER:      Released / khác + ghi lý do
+PV_PHASE_AFTER:      Released / other + reason
 BACKEND_DELETE:      not requested by Retain / unknown / verified by owner
-BACKEND_OWNER:       <người/nhóm vận hành>
-CLEANUP_TICKET:      <mã ticket nội bộ>
-RESULT:              pass / blocked / failed + bằng chứng
+BACKEND_OWNER:       <operator/group>
+CLEANUP_TICKET:      <internal ticket ID>
+RESULT:              pass / blocked / failed + evidence
 ~~~
 
-Các giá trị trong dấu ngoặc là placeholder; **không điền kết quả giả**. Bài STEP 4 là tài liệu hướng dẫn, **không tuyên bố các lệnh đã được chạy trên cluster thật**.
+Bracketed entries are placeholders; **never fabricate results**. This material is a guide and **does not claim the commands were executed against a live cluster**.
 
-## Ghi nhớ
+## Key Takeaways
 
-**ReclaimPolicy quyết định cách Kubernetes thu hồi PV/backend khi PVC bị xóa và claim được giải phóng:** `Retain` thường để PV ở trạng thái `Released` và **giữ backend asset** cho quy trình thủ công, trong khi `Delete` có thể yêu cầu CSI/provisioner xóa cả backend volume và PV. Chính sách của **PV hiện hữu** tại `spec.persistentVolumeReclaimPolicy` là điều phải đọc trước thao tác; `StorageClass.reclaimPolicy` chủ yếu đặt giá trị cho PV cấp phát động, không tự cập nhật hồi tố. **Xóa PVC khác xóa PV trực tiếp**: PVC/PV có protection finalizers, CSI cleanup bất đồng bộ và backend behavior phụ thuộc driver/version; không force xóa finalizer hay claimRef như mẹo dọn dữ liệu. StatefulSet PVC retention policy điều khiển **PVC có bị controller xóa không**, còn PV reclaim policy quyết định bước tiếp theo **khi PVC thực sự mất**. `Retain` không thay backup và có thể để lại volume tính phí; `Delete` không bảo đảm xóa mọi snapshot/backup hoặc secure erase. Trước khi xóa PVC, PV, StatefulSet hoặc namespace, hãy xác minh đúng claimRef/UID, policy, writer state, data owner, backup/restore, CSI/backend và kế hoạch cleanup. **Đọc trạng thái thật, không đoán số phận dữ liệu từ một lệnh `kubectl delete` — đó là nền tảng vận hành storage Kubernetes an toàn.**
+**`ReclaimPolicy` determines how Kubernetes reclaims a PV and backend when a PVC is deleted and the claim is released:** `Retain` normally leaves the PV in `Released` and **preserves the backend asset** for manual handling, whereas `Delete` can instruct the CSI/provisioner to delete both the backend volume and the PV. The **existing PV's policy** at `spec.persistentVolumeReclaimPolicy` is what you must check before acting; `StorageClass.reclaimPolicy` primarily sets the value on newly provisioned dynamic PVs and does not update retroactively. **Deleting a PVC differs from deleting a PV directly**: PVCs/PVs have protection finalizers, asynchronous CSI cleanup, and version/driver-specific backend behavior; never force-remove finalizers or `claimRef` as a cleanup shortcut. StatefulSet PVC retention policy controls **whether the controller deletes PVCs**, whereas PV reclaim policy decides what happens next **once a PVC is actually gone**. `Retain` does not replace backups and can leave billed volumes behind; `Delete` does not guarantee all snapshots/backups or secure erasure. Before deleting any PVC, PV, StatefulSet, or namespace, verify `claimRef`/UID, policy, writer state, data owner, backups/restores, CSI/backend, and cleanup plans. **Inspect actual state rather than guessing data fate from a `kubectl delete` command — that is the foundation of safe Kubernetes storage operations.**

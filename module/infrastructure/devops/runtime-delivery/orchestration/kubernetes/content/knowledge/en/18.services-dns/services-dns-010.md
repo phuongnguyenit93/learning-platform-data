@@ -1,131 +1,130 @@
-# DNS trong cụm, tên đầy đủ và phạm vi tìm kiếm namespace
+# In-Cluster DNS, Fully Qualified Names, and Namespace Search Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, người học nắm cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc **vận hành an toàn**.
+In the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module, learners master Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling—practicing safe deployment, updating, monitoring, and troubleshooting under **desired state** and **safe operations**.
 
-Ở chương **Service và DNS**, bài này trả lời ba câu hỏi thường gặp khi một Pod cần gọi dịch vụ khác:
+In the **Services and DNS** chapter, this lesson answers three common questions when a Pod needs to call another service:
 
-1. Vì sao gọi `http://api:8080` thành công ở namespace này nhưng thất bại hoặc đến **một Service khác** ở namespace khác?
-2. Tên `api.orders.svc.cluster.local` khác `api` và `api.orders` ở điểm nào?
-3. Khi DNS phân giải được địa chỉ, tại sao HTTP/TCP vẫn có thể thất bại?
+1. Why does calling `http://api:8080` succeed in one namespace yet fail—or hit **a different Service**—in another namespace?
+2. How does `api.orders.svc.cluster.local` differ from `api` and `api.orders`?
+3. When DNS resolves an address successfully, why can HTTP/TCP still fail?
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của **cluster DNS**, **Service**, **namespace** và DNS search path trong việc tìm dịch vụ.
-- Sử dụng đúng tên Service ngắn, tên có namespace và **fully qualified domain name (FQDN)**.
-- Đọc `/etc/resolv.conf` của Pod để hiểu `nameserver`, `search` và `options ndots`.
-- Phân biệt DNS của **ClusterIP Service**, **headless Service**, **ExternalName Service** và tên theo Pod hostname/subdomain.
-- Hiểu ảnh hưởng của `dnsPolicy`, `dnsConfig`, `hostNetwork`, cache và TTL.
-- Tạo hai namespace có Service cùng tên để thực hành kiểm chứng phạm vi phân giải tên.
-- Chẩn đoán chính xác lỗi tên miền, DNS resolver, EndpointSlice, cổng backend, NetworkPolicy và data plane mà không sửa nhầm lớp.
+- Explain the roles of **cluster DNS**, **Services**, **namespaces**, and DNS search paths in service lookup.
+- Correctly use short Service names, namespaced names, and **fully qualified domain names (FQDNs)**.
+- Read a Pod's `/etc/resolv.conf` to understand `nameserver`, `search`, and `options ndots`.
+- Distinguish DNS behavior across **ClusterIP Services**, **headless Services**, **ExternalName Services**, and Pod hostname/subdomain names.
+- Understand the effects of `dnsPolicy`, `dnsConfig`, `hostNetwork`, caching, and TTLs.
+- Create two namespaces with same-named Services to test and verify name resolution scope in practice.
+- Accurately diagnose domain name issues, DNS resolvers, EndpointSlices, backend ports, NetworkPolicies, and the dataplane without editing the wrong layer.
 
-> **Phạm vi thực hành:** Ví dụ dùng cụm Kubernetes có DNS/CNI/service data plane hoạt động, Linux Pod và công cụ `kubectl`. `cluster.local` là **domain thường gặp**, không phải hằng số bắt buộc của mọi cluster. Lệnh thay đổi chỉ chạy trên namespace **lab riêng được cho phép**, không thay CoreDNS, kube-proxy, CNI hoặc cấu hình node production chỉ để thử.
+> **Practice Scope:** Examples assume a Linux Pod cluster with working DNS/CNI/service dataplane and `kubectl`. `cluster.local` is a **common default domain**, not a hard-coded constant across every cluster. Modifying commands run only in **dedicated authorized lab namespaces**—never alter CoreDNS, kube-proxy, CNI, or production node configs just to experiment.
 
-## 1. DNS giải quyết vấn đề gì trong Kubernetes?
+## 1. What Problem Does DNS Solve in Kubernetes?
 
-IP của Pod không phải danh tính lâu dài. Deployment tạo Pod mới trong rollout, kubelet thay Pod khi sự cố hoặc scheduler chuyển workload sang node khác; Pod mới có thể nhận **IP khác**. Nếu client phải ghi cứng Pod IP trong cấu hình thì mỗi lần đổi Pod đều kéo theo cập nhật thủ công.
+Pod IPs are not durable identities. Deployments create new Pods during rollouts, kubelet replaces failed Pods, or the scheduler moves workloads to different nodes; new Pods receive **different IPs**. Hardcoding Pod IPs in client config would force manual updates on every Pod churn event.
 
-`Service` cung cấp một danh tính mạng ổn định hơn cho tập backend, thường có **tên và ClusterIP**. Cơ chế **cluster DNS** cho phép ứng dụng gọi dịch vụ qua tên thay vì phụ thuộc vào Pod IP.
+A `Service` gives a backend group a more stable network identity, typically with a **name and ClusterIP**. **Cluster DNS** lets applications call services by name instead of relying on Pod IPs.
 
 ```mermaid
 flowchart LR
-    A["Pod client\nnamespace: frontend"]
-    B["Resolver của Pod\n/etc/resolv.conf"]
-    C["Cluster DNS\nthường là CoreDNS"]
+    A["Client Pod\nnamespace: frontend"]
+    B["Pod resolver\n/etc/resolv.conf"]
+    C["Cluster DNS\ntypically CoreDNS"]
     D["Service api\nnamespace: backend"]
-    E["Service data plane\nkube-proxy/eBPF tương ứng"]
-    F["EndpointSlice\nPod backend Ready"]
-    G["Pod backend 1\nIP có thể thay"]
-    H["Pod backend 2\nIP có thể thay"]
+    E["Service dataplane\nkube-proxy / eBPF equivalent"]
+    F["EndpointSlice\nReady backend Pods"]
+    G["Backend Pod 1\nIP may change"]
+    H["Backend Pod 2\nIP may change"]
     A -->|"api.backend.svc.cluster.local"| B
     B -->|"DNS query"| C
-    C -->|"A/AAAA hoặc record phù hợp"| A
-    A -->|"TCP/HTTP tới ClusterIP:port"| D
+    C -->|"A/AAAA or matching record"| A
+    A -->|"TCP/HTTP to ClusterIP:port"| D
     D --> E --> F
     F --> G
     F --> H
 ```
 
-Sơ đồ tách **tra cứu DNS** và **đường đi lưu lượng**:
+The diagram separates **DNS lookup** from **traffic path**:
 
-1. Client hỏi DNS để lấy địa chỉ liên quan một Service.
-2. Với **ClusterIP Service**, DNS thường trả IP ảo của Service.
-3. Client kết nối tới Service IP/cổng.
-4. Service data plane sử dụng thông tin backend từ EndpointSlice để chuyển traffic tới Pod thích hợp.
-5. Ứng dụng ở Pod backend mới thực sự xử lý request.
+1. The client queries DNS for an address associated with a Service.
+2. For a **ClusterIP Service**, DNS normally returns the Service's virtual IP.
+3. The client connects to the Service IP and port.
+4. The Service dataplane uses EndpointSlice backend state to forward traffic to an eligible Pod.
+5. The application inside the backend Pod actually handles the request.
 
-**DNS thành công không chứng minh Service có backend Ready**, không chứng minh NetworkPolicy cho phép kết nối và cũng không chứng minh ứng dụng trả HTTP 200. Khi debug cần kiểm tra đủ các lớp.
+**Successful DNS does not prove the Service has Ready backends**, does not prove NetworkPolicies allow the connection, and does not prove the app returns HTTP 200. Always check all layers when debugging.
 
-### 1.1. Namespace là phạm vi tên, không phải mạng riêng hoàn toàn
+### 1.1. Namespaces Are Naming Scopes, Not Complete Network Isolation
 
-Mỗi Service là một object trong namespace. Hai namespace có thể cùng tồn tại một Service tên `api`:
+Every Service is a namespaced object. Two namespaces can each have a Service named `api`:
 
 ```text
-Service api ở namespace frontend
-Service api ở namespace backend
+Service api in namespace frontend
+Service api in namespace backend
 
-Hai object khác nhau, có thể có selector, ClusterIP và backend khác nhau.
+Two separate objects with potentially different selectors, ClusterIPs, and backends.
 ```
 
-Namespace giúp phân tách tên và quản lý tài nguyên. Nó **không tự động là ranh giới chặn lưu lượng**: Pod ở namespace này vẫn có thể gọi Service namespace khác nếu đường mạng và chính sách cho phép.
+Namespaces isolate names and resource management. They **do not automatically block network traffic**: a Pod in one namespace can still call a Service in another namespace if network routing and policies allow it.
 
-### 1.2. Những gì DNS **không** làm
+### 1.2. What DNS **Does Not** Do
 
-- DNS không tự tạo Pod, Deployment hoặc EndpointSlice.
-- DNS không cấp quyền RBAC truy cập API; DNS lookup không thay cơ chế xác thực/ủy quyền của ứng dụng.
-- DNS không kiểm tra cổng HTTP của ứng dụng trước khi trả tên ClusterIP Service.
-- DNS không phải cơ chế traffic splitting 90/10, retry hoặc circuit breaker cho mỗi request.
-- DNS không đảm bảo một Pod chỉ liên lạc được với Service trong namespace mình.
-- DNS không thể sửa một Service selector đang chọn sai Pod.
+- DNS does not create Pods, Deployments, or EndpointSlices.
+- DNS does not grant RBAC API permissions; a DNS lookup is not application authentication or authorization.
+- DNS does not probe an application's HTTP port before returning a ClusterIP Service record.
+- DNS is not a 90/10 traffic-splitting, retry, or circuit-breaking mechanism per request.
+- DNS does not guarantee a Pod can only talk to Services inside its own namespace.
+- DNS cannot fix a Service selector matching the wrong Pods.
 
-## 2. Cấu trúc tên của Service trong cluster
+## 2. Structure of a Service Name in the Cluster
 
-Đối với Service kiểu thông dụng, mẫu tên đầy đủ là:
+For standard Service types, the full naming template is:
 
 ```text
 <service-name>.<namespace>.svc.<cluster-domain>
 ```
 
-Ví dụ khi cluster domain là `cluster.local`:
+Example when the cluster domain is `cluster.local`:
 
 ```text
 catalog-api.shop.svc.cluster.local
 └───────┘ └──┘ └─┘ └───────────┘
- Service    NS    cố   domain nội bộ
-                 định
+ Service   NS  fixed  internal domain
 ```
 
-Ý nghĩa từng phần:
+Meaning of each component:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Service name | `catalog-api` | `metadata.name` của Service |
-| Namespace | `shop` | `metadata.namespace` của Service |
-| `svc` | `svc` | Nhánh DNS dành cho Service |
-| Cluster domain | `cluster.local` | Hậu tố DNS được cấu hình cho cluster |
+| Service name | `catalog-api` | `metadata.name` of the Service |
+| Namespace | `shop` | `metadata.namespace` of the Service |
+| `svc` | `svc` | DNS subdomain reserved for Services |
+| Cluster domain | `cluster.local` | DNS suffix configured for the cluster |
 
-Tên đầy đủ định danh **một Service cụ thể** trong cluster theo domain. Nó **không** chọn một Pod cụ thể vì Pod backend có thể thay đổi theo thời gian.
+The full name identifies **a specific Service** in the cluster within its domain. It **does not** pick a specific Pod, because backend Pods change over time.
 
-### 2.1. Bốn dạng tên thường gặp
+### 2.1. Four Common Name Forms
 
-Từ một Pod chạy trong namespace `shop`, khi cluster domain là `cluster.local`:
+From a Pod running in namespace `shop` when the cluster domain is `cluster.local`:
 
-| Tên người dùng viết | Hành vi thường gặp | Khi phù hợp |
+| Name Written by User | Typical Resolver Behavior | When Appropriate |
 | --- | --- | --- |
-| `catalog-api` | Resolver tìm Service cùng namespace `shop` nhờ search path | Gọi nội bộ cùng namespace |
-| `catalog-api.shop` | Resolver có thể mở rộng thành tên Service ở namespace `shop` | Muốn ghi rõ namespace nhưng còn dựa vào search path |
-| `catalog-api.shop.svc` | Resolver có thể mở rộng tiếp bằng cluster domain | Khi muốn phân biệt nhánh `svc` |
-| `catalog-api.shop.svc.cluster.local` | Chuỗi đủ các nhãn của tên Service trong domain mặc định | Muốn cấu hình đích rõ ràng |
-| `catalog-api.shop.svc.cluster.local.` | **Tên DNS tuyệt đối** với dấu chấm cuối | Khi muốn tránh mọi phép nối thêm search suffix |
+| `catalog-api` | Searches same namespace `shop` via search path | Internal calls within the same namespace |
+| `catalog-api.shop` | Expands to Service in namespace `shop` via search path | Explicitly specifying namespace while still relying on search path |
+| `catalog-api.shop.svc` | Expands further with cluster domain | Explicitly qualifying the `svc` branch |
+| `catalog-api.shop.svc.cluster.local` | Full Service name labels in default domain | Explicit target configuration |
+| `catalog-api.shop.svc.cluster.local.` | **Absolute DNS name** with trailing dot | Bypassing all search suffix expansion |
 
-**Phân biệt tên nhìn như đầy đủ và tên tuyệt đối:** `catalog-api.shop.svc.cluster.local` có đủ các nhãn của Service, nhưng nhiều thư viện resolver vẫn có thể thử các search suffix trước, tùy `ndots` và cách gọi. Dấu chấm **`.` cuối cùng** biểu thị tên DNS tuyệt đối (root-terminated).
+**Distinguishing "looks full" from "absolute":** `catalog-api.shop.svc.cluster.local` includes all Service labels, yet many resolver libraries still try search suffixes first depending on `ndots` and how they are invoked. A **trailing dot `.`** marks an absolute (root-terminated) DNS name.
 
-Không dùng `cluster.local` như một địa chỉ chắc chắn đúng ở mọi cluster. Với domain tùy chỉnh, ví dụ `corp.internal`, mẫu tên trở thành `catalog-api.shop.svc.corp.internal`.
+Never treat `cluster.local` as guaranteed across every cluster. With a custom domain such as `corp.internal`, the template becomes `catalog-api.shop.svc.corp.internal`.
 
-### 2.2. Vì sao tên ngắn không mang namespace của Service?
+### 2.2. Why Doesn't a Short Name Carry the Service's Namespace?
 
-Tên ngắn `catalog-api` chỉ chứa một label. Resolver của Pod có thể bổ sung các search domains để biến nó thành tên trong namespace hiện tại:
+The short name `catalog-api` has only one label. The Pod's resolver appends search domains to turn it into a name inside the current namespace:
 
 ```text
 catalog-api
@@ -134,39 +133,39 @@ catalog-api
 catalog-api.shop.svc.cluster.local
 ```
 
-Nó **không tự tìm trong tất cả namespace** và không chọn một Service ngẫu nhiên trên toàn cluster. Namespace hiện tại, search domains và behavior của DNS client quyết định tên nào được thử trước.
+It **does not search every namespace in the cluster** and never picks a random Service cluster-wide. The caller's current namespace, search domains, and DNS client behavior decide which name is tried first.
 
-### 2.3. Gọi qua namespace khác
+### 2.3. Calling Across Namespaces
 
-Giả sử client nằm trong namespace `frontend` và backend nằm ở namespace `payments`:
+Suppose the client runs in namespace `frontend` and the backend runs in namespace `payments`:
 
 ```text
-# Thường tìm payments Service ở chính namespace frontend nếu tồn tại:
+# Normally looks up a payments Service inside frontend if one exists:
 payments
 
-# Chỉ rõ namespace payments:
+# Explicitly targets the payments namespace:
 payments.payments
 
-# Tên đầy đủ khi domain mặc định:
+# Full name under default domain:
 payments.payments.svc.cluster.local
 
-# DNS absolute, không mở rộng thêm:
+# Absolute DNS name, no further suffix expansion:
 payments.payments.svc.cluster.local.
 ```
 
-Ví dụ `payments.payments` hợp lệ nếu Service thực sự tên `payments` ở namespace `payments`. Trong công việc thật, hãy đặt tên dễ phân biệt hơn nếu cấu trúc hai cấp trùng nhau gây nhầm.
+`payments.payments` works if a Service named `payments` truly exists in namespace `payments`. In practice, choose clearer names if matching two-part names creates confusion.
 
-**Nguyên tắc thiết kế:** Với lời gọi xuyên namespace, cấu hình tối thiểu nên nêu **namespace đích**. Với hệ thống nhiều cluster/domain hoặc môi trường cần loại bỏ tính mơ hồ, sử dụng FQDN phù hợp và có quy trình quản lý cluster domain.
+**Design rule:** for cross-namespace calls, specify at minimum the **target namespace**. For multi-cluster/multi-domain systems or where ambiguity must be eliminated, use an appropriate FQDN and manage the cluster domain consistently.
 
-## 3. Phạm vi tìm kiếm namespace trong `/etc/resolv.conf`
+## 3. Namespace Search Scope in `/etc/resolv.conf`
 
-Kubernetes và kubelet cung cấp cấu hình DNS vào môi trường Pod theo `dnsPolicy`, cấu hình cluster/node và `dnsConfig`. Trong container, một file quan trọng là:
+Kubernetes and kubelet configure Pod DNS via `dnsPolicy`, cluster/node settings, and `dnsConfig`. Inside a container, a key file to inspect is:
 
 ```bash
 cat /etc/resolv.conf
 ```
 
-Một ví dụ **điển hình**, không phải output cố định:
+A **typical example**, not fixed output:
 
 ```text
 nameserver 10.96.0.10
@@ -174,116 +173,116 @@ search shop.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `nameserver 10.96.0.10`: DNS server mà resolver trong Pod gửi query đến, thường là IP của Service DNS trong cluster hoặc địa chỉ NodeLocal DNSCache nếu nền tảng dùng cache cục bộ.
-- `search shop.svc.cluster.local ...`: thứ tự các domain suffix sẽ được thử khi tra cứu tên tương đối.
-- `options ndots:5`: một tham số resolver phổ biến ảnh hưởng **thứ tự** thử tên có dấu chấm so với search suffix.
+- `nameserver 10.96.0.10`: DNS server IP where the Pod resolver sends queries—usually the cluster DNS Service IP, or a local NodeLocal DNSCache IP if the platform uses node-level caching.
+- `search shop.svc.cluster.local ...`: ordered list of domain suffixes tried when resolving relative names.
+- `options ndots:5`: common resolver option controlling the **order** of trying search suffixes vs. querying a dotted name directly.
 
-Không suy ra `nameserver` là IP thật trên cluster của bạn chỉ từ ví dụ. Phải đọc file trong Pod thực tế.
+Never assume `nameserver` on your cluster equals the example IP. Always inspect the file inside an actual Pod.
 
-### 3.1. Search path với tên một nhãn
+### 3.1. Search Path with a Single-Label Name
 
-Nếu client Pod thuộc namespace `shop` và hỏi tên `catalog-api`, resolver có thể thử:
+If a client Pod in namespace `shop` queries `catalog-api`, the resolver typically tries:
 
 ```text
 catalog-api.shop.svc.cluster.local
 catalog-api.svc.cluster.local
 catalog-api.cluster.local
-catalog-api                     (tên tuyệt đối nếu các bước trước không có kết quả)
+catalog-api                     (as-is if previous lookups yield nothing)
 ```
 
-Thứ tự cụ thể và hành vi khi nhận các DNS response khác nhau phụ thuộc resolver, libc, ứng dụng, cấu hình `ndots`, loại bản ghi và chính sách DNS. Đây là **sơ đồ logic thông thường**, không phải cam kết mỗi implementation luôn phát đúng bốn query hoặc đúng thứ tự cho mọi tình huống.
+Exact ordering and handling of intermediate DNS responses depend on the resolver, libc, application, `ndots`, record type, and DNS policy. This is a **typical logical sequence**, not a guarantee that every implementation emits exactly these four queries in order.
 
-Nếu Service `catalog-api` tồn tại trong namespace `shop`, kết quả đầu tiên thường đủ. Nếu tên đó không tồn tại tại namespace hiện tại, resolver **không tự thêm tất cả namespace khác** vào search path để “tìm đúng Service”.
+If Service `catalog-api` exists in `shop`, the first lookup succeeds. If it does not exist in `shop`, the resolver **never iterates through all other namespaces** to "find the right Service."
 
-### 3.2. Search path với tên có namespace
+### 3.2. Search Path with a Namespaced Name
 
-Giả sử client namespace `frontend` truy vấn `catalog-api.shop`. Với `ndots:5`, vì chuỗi này có ít hơn năm dấu chấm, resolver thường thử gắn suffix trước:
+Suppose a client in `frontend` queries `catalog-api.shop`. Under `ndots:5`, because the string has fewer than five dots, the resolver typically tries search suffixes first:
 
 ```text
 catalog-api.shop.frontend.svc.cluster.local
-catalog-api.shop.svc.cluster.local        (kết quả mong muốn)
-... một số tên khác nếu chưa tìm được
+catalog-api.shop.svc.cluster.local        (desired match)
+... additional suffixes if still unresolved
 ```
 
-Do đó `catalog-api.shop` thường hoạt động xuyên namespace **nhờ search path**, chứ không phải vì Kubernetes hiểu cú pháp này như một API riêng nằm ngoài DNS.
+Thus `catalog-api.shop` works across namespaces **via the DNS search path**, not because Kubernetes invented special non-DNS syntax.
 
-**Hệ quả:** Tên hai nhãn dùng trong ứng dụng vẫn phụ thuộc cấu hình resolver. Khi hệ thống có nhiều tên trùng hoặc domain search tùy chỉnh, nên cân nhắc sử dụng FQDN.
+**Implication:** two-label names remain dependent on resolver search config. When collisions or custom search domains exist, prefer FQDNs.
 
-### 3.3. Ý nghĩa của `ndots:5`
+### 3.3. Meaning of `ndots:5`
 
-Trong nhiều Pod, `options ndots:5` có nghĩa một tên có **ít hơn năm dấu chấm** thường được thử với các search suffix trước, rồi mới thử tên nguyên dạng. Ví dụ:
+In many Pods, `options ndots:5` tells the resolver that any name with **fewer than five dots** should be queried with each search suffix before trying the name as-is. For example:
 
 ```text
-example.com                  # 1 dấu chấm
-api.shop.svc.cluster.local   # 4 dấu chấm
+example.com                  # 1 dot
+api.shop.svc.cluster.local   # 4 dots
 ```
 
-Cả hai có thể bị resolver thử kèm các search domains trước khi hỏi tên tuyệt đối. Đây là nguyên nhân phát sinh thêm DNS queries và tăng độ trễ trong một số workload có lượng truy vấn external lớn.
+Both are expanded through the search domains before querying directly. This is why workloads making heavy external DNS calls can generate extra DNS queries and latency.
 
-Đối với tên:
+For:
 
 ```text
 api.shop.svc.cluster.local.
 ```
 
-dấu chấm cuối thường yêu cầu resolver coi đây là **tên tuyệt đối**, bỏ qua search expansion.
+the trailing dot tells standard resolvers to treat it as an **absolute name**, skipping search expansion.
 
-Đừng chỉnh `ndots` xuống 1 cho mọi Pod chỉ vì thấy nhiều DNS queries: thay đổi này có thể khiến tên Service ngắn, một phần tên nội bộ hoặc cơ chế discovery của ứng dụng hoạt động khác đi. Cần đo query volume/latency và test trong môi trường mô phỏng.
+Never blindly drop `ndots` to 1 across all Pods just because you see extra DNS queries: doing so can alter resolution order for short Service names, partial internal names, or discovery tools. Measure query volume/latency and test in staging first.
 
-### 3.4. Tên FQDN và DNS trong URL
+### 3.4. FQDNs and DNS in URLs
 
-Hai địa chỉ này có thể được dùng khi cluster domain là `cluster.local`:
+Both URLs below can be valid when the cluster domain is `cluster.local`:
 
 ```text
 http://catalog-api.shop.svc.cluster.local:8080/
 http://catalog-api.shop.svc.cluster.local.:8080/
 ```
 
-Ở tên thứ hai, dấu chấm cuối thuộc **hostname DNS**, không phải phần của cổng. Một số HTTP client, TLS certificate matching, proxy configuration hoặc ứng dụng có thể xử lý Host/SNI với dấu chấm cuối khác nhau; vì vậy:
+In the second URL, the trailing dot belongs to the **DNS hostname**, not the port. Some HTTP clients, TLS certificate matchers, proxies, and apps handle trailing dots in `Host`/SNI differently; therefore:
 
-- Dùng FQDN không có dấu chấm cuối khi cần tương thích với cấu hình hostname/certificate hiện tại, đồng thời hiểu resolver có thể thử search suffix.
-- Khi cần loại bỏ search expansion, thử dạng tuyệt đối có dấu chấm cuối **trên chính client/runtime đang dùng**, thay vì giả định mọi HTTP/TLS stack đều hoạt động giống nhau.
-- TLS vẫn yêu cầu xác minh tên chứng chỉ và danh tính đích; DNS có thể trả IP đúng nhưng chứng chỉ chưa chắc khớp với tên được gọi.
+- Use an FQDN without a trailing dot when compatibility with existing hostnames and certificates is required, keeping in mind search suffixes may still run.
+- If using a trailing dot to suppress search expansion, test it **against your exact client/runtime** rather than assuming every HTTP/TLS stack behaves identically.
+- TLS still enforces certificate name and identity checks; DNS returning the right IP does not mean certificates match the called name.
 
-## 4. Cluster DNS được triển khai ở đâu?
+## 4. Where Does Cluster DNS Run?
 
-Trên nhiều cluster, **CoreDNS** là dịch vụ DNS nội bộ được triển khai bằng Deployment và Service DNS, thường trong namespace `kube-system`. Service đó thường có tên `kube-dns` vì lý do tương thích, nhưng tên/cách cài đặt không nên được giả định cho mọi bản phân phối.
+In many clusters, **CoreDNS** provides internal DNS via a Deployment and DNS Service, commonly in `kube-system`. That Service is often named `kube-dns` for compatibility, though exact names and installation layouts vary across distributions.
 
 ```mermaid
 flowchart TB
-    Client["Container trong Pod"]
+    Client["Container inside Pod"]
     Resolver["/etc/resolv.conf\nnameserver, search, ndots"]
-    DNS["Cluster DNS Service\nCoreDNS hoặc thành phần tương đương"]
+    DNS["Cluster DNS Service\nCoreDNS or equivalent"]
     API["Kubernetes API\nService/EndpointSlice/Pod metadata"]
-    Ext["Upstream DNS\ncho tên ngoài cluster"]
+    Ext["Upstream DNS\nfor off-cluster names"]
     Client --> Resolver --> DNS
-    API -->|"Watch/reconcile theo plugin"| DNS
-    DNS -->|"Forward khi phù hợp"| Ext
+    API -->|"Watch/reconcile via plugin"| DNS
+    DNS -->|"Forward when appropriate"| Ext
 ```
 
-CoreDNS thường dùng plugin `kubernetes` để trả lời các record nội bộ của cluster, và có thể chuyển tiếp truy vấn bên ngoài qua upstream resolver. Trong một số môi trường, **NodeLocal DNSCache** nhận truy vấn trên từng node rồi chuyển tiếp/cache, giảm áp lực và độ trễ. Vì vậy địa chỉ `nameserver` trong Pod có thể là:
+CoreDNS typically uses the `kubernetes` plugin to serve internal cluster records and forwards external queries to upstream resolvers. In some environments, **NodeLocal DNSCache** intercepts DNS queries on each node to cache and forward, reducing load and latency. Thus, `nameserver` inside a Pod may be:
 
-- ClusterIP của Service DNS.
-- IP cục bộ do NodeLocal DNSCache quản lý.
-- Một resolver khác khi `dnsPolicy`/`dnsConfig` được tùy chỉnh.
+- The DNS Service's ClusterIP.
+- A node-local IP managed by NodeLocal DNSCache.
+- A custom resolver when `dnsPolicy`/`dnsConfig` is customized.
 
-### 4.1. Không phải mọi lỗi DNS đều do CoreDNS
+### 4.1. Not Every DNS Error Is a CoreDNS Outage
 
-Tra cứu có thể thất bại vì:
+Lookups can fail because:
 
-1. Pod dùng `dnsPolicy` không phù hợp, trỏ sai nameserver.
-2. Service đích chưa tồn tại hoặc namespace/tên bị viết nhầm.
-3. NetworkPolicy egress chặn TCP/UDP 53 tới DNS.
-4. CNI/network trên node bị lỗi, không kết nối được DNS Service/cache.
-5. CoreDNS không Ready, bị quá tải hoặc lỗi cấu hình.
-6. Upstream DNS không phản hồi (thường ảnh hưởng tên **ngoài cluster**, không nhất thiết mọi record nội bộ).
-7. Client-side resolver/cache hoặc negative cache giữ kết quả cũ.
+1. The Pod uses an incompatible `dnsPolicy`, pointing to the wrong nameserver.
+2. The target Service does not exist or the namespace/name is misspelled.
+3. An egress NetworkPolicy blocks TCP/UDP 53 to DNS.
+4. CNI/node networking is broken and cannot reach the DNS Service or cache.
+5. CoreDNS is NotReady, overloaded, or misconfigured.
+6. Upstream DNS is unresponsive (normally affecting **external names**, not internal Service records).
+7. Client-side resolvers or caches hold stale results or negative caches.
 
-Phải xác định **tên nào không phân giải**, **Pod nào bị ảnh hưởng**, **namespace nào**, **DNS server nào** và **phản hồi là NXDOMAIN, timeout hay SERVFAIL** trước khi thay đổi control plane.
+Identify **which exact name fails**, **which Pods**, **which namespace**, **which DNS server**, and **whether the failure is NXDOMAIN, timeout, or SERVFAIL** before touching control-plane components.
 
-### 4.2. Đọc tài nguyên DNS theo quyền được cấp
+### 4.2. Inspecting DNS Resources Within Authorized Permissions
 
 ```bash
 kubectl get services -n kube-system
@@ -291,13 +290,13 @@ kubectl get deployments -n kube-system
 kubectl get pods -n kube-system -o wide
 ```
 
-Tìm thành phần DNS thực tế dựa trên tài nguyên có trong cụm. Chỉ sau khi đã xác định đúng DNS Deployment/Service và được quyền xem, mới đọc `describe`/logs của nó. Không tự restart CoreDNS hay xóa Pod DNS của production vì một ứng dụng gọi sai FQDN.
+Identify the actual DNS components from resources present in your cluster. Only after identifying the DNS Deployment/Service and verifying read permissions should you inspect its `describe`/logs. Never restart CoreDNS or delete production DNS Pods just because one app called a misspelled FQDN.
 
-## 5. DNS record của các loại Service
+## 5. DNS Records Across Service Types
 
-### 5.1. ClusterIP Service thông thường
+### 5.1. Standard ClusterIP Service
 
-Với Service:
+Given:
 
 ```yaml
 apiVersion: v1
@@ -315,17 +314,17 @@ spec:
       targetPort: 8080
 ```
 
-Tên `inventory.shop.svc.cluster.local` thường có:
+`inventory.shop.svc.cluster.local` normally has:
 
-- **A record** cho IPv4 ClusterIP khi Service dùng IPv4.
-- **AAAA record** cho IPv6 ClusterIP khi Service dùng IPv6.
-- Có thể có cả hai họ địa chỉ nếu Service/cluster được cấu hình dual-stack tương ứng.
+- An **A record** for the IPv4 ClusterIP when the Service uses IPv4.
+- An **AAAA record** for the IPv6 ClusterIP when the Service uses IPv6.
+- Both address families if the Service/cluster is configured for dual-stack.
 
-Điểm quan trọng: DNS của ClusterIP Service thường trả **ClusterIP**, **không** trả danh sách Pod IP. Service data plane xử lý việc chuyển traffic đến endpoint sau khi client kết nối.
+Key point: ClusterIP Service DNS returns the **ClusterIP**, **not** Pod IPs. The Service dataplane handles forwarding to endpoints after the client connects.
 
-### 5.2. Headless Service: không có ClusterIP
+### 5.2. Headless Service: No ClusterIP
 
-Headless Service khai báo:
+A headless Service sets:
 
 ```yaml
 spec:
@@ -334,18 +333,18 @@ spec:
     app: inventory
 ```
 
-Với headless Service **có selector**, DNS thường trả địa chỉ những **endpoint** tương ứng thay vì một ClusterIP. Điều này hữu ích khi client cần khám phá từng peer/Pod, ví dụ trong StatefulSet hoặc một hệ thống phân tán.
+For a **selector-based** headless Service, DNS typically returns the **endpoint addresses** directly instead of a single ClusterIP. This fits clients needing per-peer/Pod discovery, such as StatefulSets or distributed systems.
 
-Tuy nhiên:
+However:
 
-- Endpoint có thể không được công bố trong câu trả lời DNS nếu chưa đủ điều kiện Ready, tùy `publishNotReadyAddresses` và chính sách DNS.
-- DNS response có thể chứa nhiều địa chỉ; ứng dụng phải tự quản lý cách kết nối/retry.
-- DNS cache/TTL có thể giữ địa chỉ Pod đã bị thay thế.
-- Headless **không tự áp một cơ chế load balancing kết nối kiểu ClusterIP** cho client.
+- Unready endpoints may be excluded from DNS answers unless `publishNotReadyAddresses` and DNS policies say otherwise.
+- DNS responses can return multiple addresses; apps must choose and retry endpoints themselves.
+- DNS caches/TTLs may temporarily retain replaced Pod IPs.
+- Headless **does not provide ClusterIP-style connection load balancing** for clients.
 
-### 5.3. `publishNotReadyAddresses` và peer discovery
+### 5.3. `publishNotReadyAddresses` and Peer Discovery
 
-Một số ứng dụng cần các Pod biết tên nhau **trước khi readiness probe đạt**. Khi đó, người vận hành có thể dùng:
+Some apps require Pods to discover each other **before passing readiness probes**. Operators can configure:
 
 ```yaml
 spec:
@@ -353,13 +352,13 @@ spec:
   publishNotReadyAddresses: true
 ```
 
-Trường này có thể làm các endpoint chưa Ready vẫn được công bố nhằm phục vụ peer discovery. Nó **không chữa** một liveness/readiness probe đang sai và không bảo đảm backend đã sẵn sàng xử lý HTTP.
+This lets unready endpoints be published for peer discovery. It **does not fix** broken liveness/readiness probes and does not guarantee backends are ready for HTTP traffic.
 
-Với Service frontend thông thường, bật tùy chọn này chỉ để hết lỗi DNS có thể khiến client cố kết nối đến Pod chưa khởi tạo xong. Phải dựa trên protocol và yêu cầu nghiệp vụ cụ thể.
+On normal frontend Services, enabling this just to make DNS return records sends clients to uninitialized Pods. Use it only when application protocols specifically require it.
 
 ### 5.4. ExternalName Service
 
-Service loại `ExternalName` có thể khai báo:
+An `ExternalName` Service declares:
 
 ```yaml
 apiVersion: v1
@@ -372,26 +371,26 @@ spec:
   externalName: api.example.net
 ```
 
-Với DNS cluster thông thường, tên Service trong cluster được trả như một **CNAME** tới `api.example.net`. Nó **không** tạo một ClusterIP proxy, không tự tạo EndpointSlice backend từ Pod labels và không tự mở kết nối TCP tới đích.
+Under standard cluster DNS, the Service name resolves as a **CNAME** to `api.example.net`. It **does not** create a ClusterIP proxy, auto-generate EndpointSlices from Pod labels, or open TCP connections on your behalf.
 
-Ứng dụng vẫn phải kết nối tới hostname đích theo DNS, network policies, TLS/certificate/SNI và firewall tương ứng. Cần đặc biệt cẩn trọng khi dùng ExternalName cho HTTP/TLS vì tên Service được client gọi có thể khác hostname mà backend mong đợi.
+Apps still connect directly to the target hostname subject to DNS, network policies, TLS/certificates/SNI, and firewalls. Exercise caution using `ExternalName` with HTTP/TLS because the Service alias name differs from the hostname the backend expects.
 
-### 5.5. Bảng so sánh nhanh
+### 5.5. Quick Comparison Table
 
-| Loại Service | Tên DNS thường trỏ tới | Chọn backend thế nào? | Điểm cần kiểm tra |
+| Service Type | DNS Typically Points To | How Backends Are Selected? | Key Checks |
 | --- | --- | --- | --- |
-| ClusterIP có selector | ClusterIP A/AAAA | EndpointSlice do controller quản lý; data plane chọn backend | Selector, Ready endpoints, cổng, proxy |
-| Headless có selector | Địa chỉ endpoint/Pod A/AAAA khi đủ điều kiện | DNS discovery; client xử lý địa chỉ | Readiness, TTL, peer discovery, client retry |
-| ExternalName | CNAME tới hostname được khai báo | Không có ClusterIP/Pod backend selector thông thường | External DNS, SNI/TLS, network egress |
-| Service không selector | Có thể là ClusterIP hoặc headless tùy spec | EndpointSlice riêng do người/controller khác quản lý nếu cần | Không kỳ vọng label Pod tự sinh backend |
+| Selector-based ClusterIP | ClusterIP A/AAAA | Controller-managed EndpointSlices; dataplane picks backend | Selector, Ready endpoints, ports, proxy |
+| Selector-based Headless | Eligible endpoint/Pod A/AAAA | DNS discovery; client handles addresses | Readiness, TTL, peer discovery, client retries |
+| ExternalName | CNAME to configured hostname | No ClusterIP or Pod selector backends | External DNS, SNI/TLS, network egress |
+| Selectorless Service | ClusterIP or headless per spec | Separate EndpointSlices managed by operator/controller | Do not expect Pod labels to auto-populate backends |
 
-DNS record là một phần của **discovery**, không thay thế kiểm tra readiness/endpoints hoặc chính sách mạng.
+DNS records are one part of **discovery**; they do not replace readiness/endpoint checks or network policies.
 
-## 6. SRV record và named Service ports
+## 6. SRV Records and Named Service Ports
 
-DNS không chỉ có A/AAAA. Với Service có cổng được **đặt tên**, Kubernetes DNS có thể cung cấp **SRV records** để client khám phá hostname và port cho một dịch vụ/protocol.
+DNS serves more than A/AAAA. When a Service has **named ports**, Kubernetes DNS can serve **SRV records** enabling clients to discover both hostname and port for a service/protocol.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: v1
@@ -409,23 +408,23 @@ spec:
       targetPort: 5432
 ```
 
-Tên truy vấn SRV tương ứng trong cluster domain mặc định:
+Corresponding SRV query name under the default cluster domain:
 
 ```text
 _postgres._tcp.database.data.svc.cluster.local
 ```
 
-Với ClusterIP Service, kết quả SRV thường trỏ tới hostname Service cùng cổng `5432`. Với headless Service có selector và hostname được định danh phù hợp, SRV record có thể trỏ tới tên các Pod/backend cùng port, giúp ứng dụng khám phá peer theo giao thức.
+For a ClusterIP Service, SRV results point to the Service hostname and port `5432`. For a selector-based headless Service with proper hostnames, SRV records point to individual Pod/backend names and ports, enabling protocol-level peer discovery.
 
-**Quy tắc:** Đừng tự giả định `_postgres._tcp` tồn tại nếu Service port không mang `name: postgres` hoặc không khai báo protocol tương ứng. Dùng một công cụ hỗ trợ SRV query (ví dụ `dig -t SRV` hoặc `nslookup -type=SRV` nếu bản cài hỗ trợ); BusyBox `nslookup` có thể không hỗ trợ đầy đủ các tùy chọn trên mọi image.
+**Rule:** do not assume `_postgres._tcp` exists unless the Service port explicitly sets `name: postgres` and the matching protocol. Use a tool supporting SRV queries (such as `dig -t SRV` or `nslookup -type=SRV` if supported); BusyBox `nslookup` may not support all flags on every image.
 
-## 7. DNS theo Pod hostname, subdomain và StatefulSet
+## 7. Pod Hostname, Subdomain, and StatefulSet DNS
 
-Ngoài tên Service, Kubernetes có cơ chế đặt hostname và subdomain cho Pod.
+Beyond Service names, Kubernetes supports Pod-level `hostname` and `subdomain` fields.
 
-### 7.1. `hostname` và `subdomain`
+### 7.1. `hostname` and `subdomain`
 
-Pod có thể khai báo:
+A Pod can declare:
 
 ```yaml
 apiVersion: v1
@@ -442,43 +441,43 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ```
 
-Đây là manifest **minh họa**, chưa có Service/Storage/config của database. Khi tồn tại headless Service phù hợp tên `database-headless` ở namespace `data` và các điều kiện DNS readiness được đáp ứng, một record có thể được tạo theo mẫu:
+This is an **illustrative** manifest lacking real database Services/storage/config. When a matching headless Service named `database-headless` exists in namespace `data` and DNS readiness conditions are met, a record is published following:
 
 ```text
 database-0.database-headless.data.svc.cluster.local
 └────────┘ └────────────────┘ └──┘ └─┘ └───────────┘
- hostname      subdomain         NS   svc  domain
+ hostname      subdomain       NS  svc    domain
 ```
 
-Đừng coi tên Pod `database-0` tự động tạo record theo cú pháp trên nếu **không có headless Service** và cấu hình hostname/subdomain tương ứng.
+Do not assume a Pod named `database-0` automatically gets such a DNS record without a **matching headless Service** and `hostname`/`subdomain` configuration.
 
-### 7.2. StatefulSet và danh tính ổn định
+### 7.2. StatefulSet and Stable Identities
 
-StatefulSet thường kết hợp:
+A StatefulSet typically pairs:
 
-- `spec.serviceName` trỏ tới một **headless Service**.
-- Pod có tên ordinal ổn định như `db-0`, `db-1`.
-- DNS peer dạng `db-0.db-headless.data.svc.cluster.local` khi cấu hình/điều kiện phù hợp.
-- PVC theo ordinal, độc lập với việc Pod IP có thể thay đổi khi reschedule.
+- `spec.serviceName` pointing to a **headless Service**.
+- Stable ordinal Pod names such as `db-0` and `db-1`.
+- Peer DNS names like `db-0.db-headless.data.svc.cluster.local` when configured properly.
+- Per-ordinal PVCs, independent of Pod IP changes across rescheduling.
 
-Pod có tên/danh tính ổn định **không đồng nghĩa Pod IP bất biến**. DNS peer discovery giúp kết nối theo tên sau khi endpoint được cập nhật, nhưng ứng dụng cần xử lý DNS cache, reconnect và failover.
+A Pod having a stable name/identity **does not mean its Pod IP is immutable**. Peer DNS lets callers reconnect by name once endpoints update, yet apps must still handle DNS caching, reconnects, and failover.
 
-### 7.3. Pod IP-based DNS: không nên phụ thuộc nếu không cần
+### 7.3. Pod IP-Based DNS: Avoid Relying on It Unless Needed
 
-Một số cluster DNS cũng hỗ trợ các tên theo **Pod IP biến đổi thành ký tự gạch ngang**, ví dụ theo nhánh `pod.<cluster-domain>`. Tuy nhiên phạm vi record, định dạng và tùy chọn plugin phụ thuộc triển khai DNS; một số kiểu record theo Pod không được bật mặc định.
+Some cluster DNS setups also serve records derived from **dash-separated Pod IPs**, e.g., under `pod.<cluster-domain>`. However, record scope, format, and plugin flags depend on the DNS implementation; some Pod-IP records are disabled by default.
 
-Đối với ứng dụng thông thường, hãy ưu tiên **Service DNS**. Đối với stateful peer discovery, ưu tiên danh tính được StatefulSet/headless Service thiết kế rõ, thay vì xây URL từ Pod IP rồi hy vọng record tồn tại mãi.
+For normal applications, prefer **Service DNS**. For stateful peer discovery, prefer explicit StatefulSet/headless Service identities rather than constructing URLs from Pod IPs.
 
-## 8. `dnsPolicy`, `dnsConfig` và Pod dùng `hostNetwork`
+## 8. `dnsPolicy`, `dnsConfig`, and `hostNetwork` Pods
 
-DNS của Pod còn phụ thuộc chính sách khai báo trong `spec.dnsPolicy`.
+A Pod's DNS behavior also depends on `spec.dnsPolicy`.
 
-| `dnsPolicy` | Ý nghĩa chính | Cẩn trọng |
+| `dnsPolicy` | Primary Meaning | Caution |
 | --- | --- | --- |
-| `ClusterFirst` | Ưu tiên DNS của cluster cho tên nội bộ, chuyển tiếp tên ngoài khi phù hợp | Thường là mặc định; hostNetwork có ngoại lệ cần quan tâm |
-| `ClusterFirstWithHostNet` | Dùng DNS cluster cho Pod có `hostNetwork: true` | Hữu ích khi Pod cần hostNetwork nhưng vẫn cần Service discovery |
-| `Default` | Kế thừa cấu hình resolver của node theo kubelet | Node DNS có thể không tìm được tên Service ngắn/cluster |
-| `None` | Không lấy cấu hình DNS nền; chỉ dựa vào `dnsConfig` | Phải tự cấu hình nameservers/search/options đúng, dễ gây lỗi |
+| `ClusterFirst` | Prefers cluster DNS for internal names, forwards external names | Typical default; `hostNetwork` has an important exception |
+| `ClusterFirstWithHostNet` | Uses cluster DNS for Pods running `hostNetwork: true` | Needed when a hostNetwork Pod still requires Service discovery |
+| `Default` | Inherits node resolver config per kubelet | Node DNS normally cannot resolve short/cluster Service names |
+| `None` | Ignores base cluster DNS; relies strictly on `dnsConfig` | Must supply valid nameservers/search/options; easy to misconfigure |
 
 ```yaml
 spec:
@@ -486,11 +485,11 @@ spec:
   dnsPolicy: ClusterFirstWithHostNet
 ```
 
-Ví dụ này minh họa lựa chọn DNS cho một Pod hostNetwork; **không** khuyến khích bật `hostNetwork` cho workload chỉ vì gặp lỗi DNS. HostNetwork ảnh hưởng networking/security, xung đột cổng và khả năng quan sát.
+This snippet shows the right DNS policy for a `hostNetwork` Pod; **never** enable `hostNetwork` on a workload just to work around a DNS issue. `hostNetwork` alters node networking, security exposure, port collisions, and observability.
 
-### 8.1. Cấu hình DNS bổ sung
+### 8.1. Custom DNS Settings
 
-Khi cần điều chỉnh một Pod cụ thể:
+When a specific Pod needs custom resolver tuning:
 
 ```yaml
 apiVersion: v1
@@ -510,59 +509,59 @@ spec:
       command: ["/bin/sh", "-c", "sleep 3600"]
 ```
 
-Đây là **ví dụ thiết lập `ndots`**, không phải mặc định cần áp trên mọi ứng dụng. Việc bổ sung `dnsConfig.options` có thể ảnh hưởng các thư viện resolver và lượng query, nên phải thử cả truy cập cùng namespace, khác namespace, external domain và TLS sau khi sửa.
+This is an **example setting `ndots`**, not a blanket default for every app. Changing `dnsConfig.options` affects resolver libraries and query counts, so test same-namespace, cross-namespace, external domains, and TLS afterward.
 
-Nếu muốn `dnsPolicy: None`, cần thiết lập `dnsConfig.nameservers` và các tùy chọn phù hợp; không bỏ trống rồi kỳ vọng DNS Service tự xuất hiện.
+When using `dnsPolicy: None`, you must configure `dnsConfig.nameservers` and appropriate options; leaving them empty will not restore cluster DNS automatically.
 
-### 8.2. Vì sao chỉnh `/etc/resolv.conf` trong container không bền?
+### 8.2. Why Editing `/etc/resolv.conf` Inside a Container Does Not Persist
 
-File resolver được tạo/quản lý bởi kubelet và runtime theo Pod spec/chính sách. Sửa tạm file trong container (nếu có quyền) không phải cách thay đổi **desired state**: khi Pod bị tạo lại, cấu hình có thể quay về trạng thái do Pod template quyết định.
+The resolver file is generated and managed by kubelet and the container runtime from Pod spec/policy. Editing it inside a running container (even if permitted) does not change **desired state**: when the Pod is recreated, configuration reverts to the Pod template.
 
-Sửa đúng `spec.dnsPolicy`/`spec.dnsConfig` trong Deployment/StatefulSet/Job template hoặc cấu hình cluster theo thẩm quyền; đồng thời cập nhật nguồn GitOps/Helm/Operator.
+Fix `spec.dnsPolicy`/`spec.dnsConfig` in the Deployment/StatefulSet/Job template (or cluster config if authorized) and commit changes to GitOps/Helm/Operator sources.
 
-## 9. Caching, TTL và hành vi resolver của ứng dụng
+## 9. Caching, TTL, and Application Resolver Behavior
 
-Ngay cả khi CoreDNS và EndpointSlice đều cập nhật, client chưa chắc hỏi DNS lại cho **mỗi** kết nối:
+Even after CoreDNS and EndpointSlices update, clients do not necessarily re-query DNS for **every** connection:
 
-- Resolver ở hệ điều hành/thư viện có thể cache kết quả dương hoặc âm (NXDOMAIN).
-- Java, Go, glibc, musl, runtime HTTP client và service discovery libraries có chính sách lookup/cache khác nhau.
-- Ứng dụng có thể giữ kết nối HTTP keep-alive hoặc connection pool, không cần resolve lại khi connection còn sống.
-- DNS server/cache có TTL và policy riêng; headless endpoint IP có thể cũ trong khoảng TTL.
-- Một bản ghi bị thay đổi không có nghĩa connection đang mở bị di chuyển sang backend mới.
+- OS or library resolvers cache positive and negative (NXDOMAIN) answers.
+- Java, Go, glibc, musl, HTTP runtimes, and discovery SDKs differ in lookup and caching policies.
+- Apps hold HTTP keep-alive connections or connection pools without re-resolving while sockets stay open.
+- DNS servers/caches enforce TTLs and policies; headless endpoint IPs can stay stale for the TTL duration.
+- Updating a DNS record does not migrate existing open connections to a new backend.
 
-### 9.1. Đọc một kết quả DNS đúng thời điểm
+### 9.1. Interpreting DNS Lookups at a Point in Time
 
-Các bước:
+Steps:
 
-1. Kiểm tra Service/EndpointSlice hiện tại.
-2. Hỏi DNS từ **chính namespace và Pod đang lỗi**, không chỉ từ laptop.
-3. So query tên ngắn, tên có namespace và FQDN.
-4. Đọc `/etc/resolv.conf`.
-5. Nếu DNS hiện đúng nhưng ứng dụng vẫn gọi IP cũ, kiểm tra DNS cache, connection pool và vòng đời ứng dụng.
+1. Check current Service and EndpointSlice state.
+2. Query DNS from **the exact failing namespace and Pod**, not just your laptop.
+3. Compare lookups of the short name, namespaced name, and FQDN.
+4. Read `/etc/resolv.conf`.
+5. If DNS returns the right IP yet the app still hits an old IP, inspect DNS caching, connection pools, and app lifecycle.
 
-**Một kết quả `nslookup` thành công không chứng minh resolver thực tế của ứng dụng đã bỏ cache cũ.** Ngược lại, một công cụ `nslookup` tối giản có thể thực hiện lookup khác với `getaddrinfo` được ứng dụng sử dụng; kết luận cần đối chiếu với kết nối thật.
+**A passing `nslookup` does not prove the app's runtime resolver cleared its old cache.** Conversely, a minimal `nslookup` binary may behave differently from the `getaddrinfo` calls used by the application; always cross-check with actual connections.
 
-### 9.2. Dual-stack và A/AAAA
+### 9.2. Dual-Stack and A/AAAA
 
-Trên cluster IPv4/IPv6 dual-stack, Service có thể công bố địa chỉ thuộc một hoặc hai IP families. Client có thể thử AAAA rồi A hoặc ngược lại theo resolver/runtime; NetworkPolicy và CNI cũng phải hỗ trợ IP family mà kết nối thực sự chọn.
+On IPv4/IPv6 dual-stack clusters, a Service may publish one or both IP families. Clients may try AAAA before A or vice versa depending on runtime/resolver; NetworkPolicies and CNI must also support whichever IP family the connection picks.
 
-Nếu DNS trả cả A và AAAA nhưng chỉ một family có đường mạng hoạt động, triệu chứng có thể là **kết nối chậm hoặc intermittent**, không phải Service selector sai. Đọc `Service.spec.ipFamilies`/`clusterIPs` và chính sách network trước khi chỉnh DNS.
+If DNS returns both A and AAAA while only one family has a working network path, symptoms appear as **slow or intermittent connections**, not a broken Service selector. Check `Service.spec.ipFamilies`/`clusterIPs` and network policies before changing DNS.
 
-## 10. Lab — Hai namespace có Service cùng tên
+## 10. Lab — Two Namespaces with Identical Service Names
 
-Mục tiêu lab: thấy rõ tên `echo` được phân giải theo namespace của **Pod client**, còn `echo.dns-lab-server` hướng tới namespace **khác**.
+Lab goal: observe clearly that the short name `echo` resolves in the **client Pod's** namespace, whereas `echo.dns-lab-server` reaches the **other** namespace.
 
-### 10.1. Phạm vi và điều kiện
+### 10.1. Scope and Prerequisites
 
-Bài lab dùng:
+The lab deploys:
 
-- Namespace `dns-lab-server`: một Deployment `echo` và Service `echo`, trả chuỗi `from=dns-lab-server`.
-- Namespace `dns-lab-client`: một Deployment `echo` và Service `echo` riêng, trả chuỗi `from=dns-lab-client`.
-- Pod `dns-client` ở namespace `dns-lab-client` để thử lookup và HTTP.
+- Namespace `dns-lab-server`: Deployment `echo` and Service `echo`, returning `from=dns-lab-server`.
+- Namespace `dns-lab-client`: its own Deployment `echo` and Service `echo`, returning `from=dns-lab-client`.
+- Pod `dns-client` in `dns-lab-client` to test DNS lookups and HTTP calls.
 
-Cả hai backend dùng BusyBox `httpd` đơn giản ở port 8080. Không có database, Secret, PVC, hostPath hoặc quyền truy cập node. Image `busybox:1.36` là ví dụ lab; kiểm tra registry/kiến trúc/phần mềm được phê duyệt trước khi sử dụng.
+Both backends run simple BusyBox `httpd` on port 8080. There are no databases, Secrets, PVCs, `hostPath` mounts, or node privileges. Image `busybox:1.36` is illustrative; verify approved registries/architectures/images in your environment.
 
-Xác minh đúng cluster:
+Verify the target cluster:
 
 ```bash
 kubectl config current-context
@@ -572,25 +571,25 @@ kubectl auth can-i create deployments.apps -n default
 kubectl auth can-i create services -n default
 ```
 
-**Quan trọng:** Hai namespace dưới đây phải **chưa được nhóm khác sử dụng**. Kiểm tra trước khi tạo:
+**Important:** ensure these two namespaces are **not already used by another team** before creating them:
 
 ```bash
 kubectl get namespace dns-lab-server
 kubectl get namespace dns-lab-client
 ```
 
-Khi `NotFound` và được cấp quyền, tạo namespace của **riêng bạn**:
+When both return `NotFound` and you have permission, create your **own** namespaces:
 
 ```bash
 kubectl create namespace dns-lab-server
 kubectl create namespace dns-lab-client
 ```
 
-Nếu tên đã tồn tại, dùng tên lab duy nhất khác, rồi sửa **tất cả tên namespace trong manifest/lệnh**. Không tái sử dụng hoặc xóa namespace thuộc người khác.
+If either name already exists, pick unique lab namespace names and update **all namespace references in manifests and commands**. Never reuse or delete another user's namespace.
 
-### 10.2. Tạo manifest đa tài nguyên
+### 10.2. Create the Multi-Resource Manifest
 
-Tạo file `dns-namespace-demo.yaml`:
+Create `dns-namespace-demo.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -732,11 +731,11 @@ spec:
           memory: "64Mi"
 ```
 
-Hai Service cùng tên `echo` **không xung đột** vì nằm ở namespace khác nhau. Cả hai Deployment có selector `app=echo`, nhưng Service chỉ tìm Pod phù hợp **trong namespace của chính nó**, không trộn Pod của hai namespace.
+The two Services both named `echo` **do not collide** because they live in separate namespaces. Both Deployments select `app=echo`, yet each Service matches Pods **only inside its own namespace** without mixing Pods across namespaces.
 
-### 10.3. Kiểm tra và áp dụng
+### 10.3. Validate and Apply
 
-**Tạo namespace trước** như mục 10.1, rồi mới chạy server dry-run cho các tài nguyên nằm trong namespace ấy:
+**Create the namespaces first** as in Section 10.1 before running server-side dry-run for resources targeting them:
 
 ```bash
 kubectl apply --dry-run=server -f dns-namespace-demo.yaml
@@ -754,70 +753,70 @@ kubectl get services,pods -n dns-lab-server -o wide
 kubectl get services,pods -n dns-lab-client -o wide
 ```
 
-**Đừng áp tiếp nếu một Deployment không Ready:** kiểm tra `describe pod`, image pull, resource quota, CNI và Events. Một kết quả HTTP lỗi khi backend chưa Ready chưa phải minh chứng về phạm vi DNS.
+**Do not proceed if either Deployment is not Ready:** inspect `describe pod`, image pulls, resource quotas, CNI, and Events. An HTTP failure caused by unready backends does not demonstrate DNS scope.
 
-### 10.4. Đọc resolver của Pod client
+### 10.4. Inspect the Client Pod's Resolver
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
   cat /etc/resolv.conf
 ```
 
-Tìm:
+Look for:
 
 ```text
 search dns-lab-client.svc.cluster.local svc.cluster.local cluster.local ...
 options ndots:5
 ```
 
-Các dòng trên là **ví dụ** cho cluster domain mặc định. Nếu domain thật khác `cluster.local`, thay bằng phần hậu tố thật ở các truy vấn FQDN dưới đây.
+These lines are **examples** for the default cluster domain. If your real cluster domain differs from `cluster.local`, substitute the actual suffix in the FQDN queries below.
 
-Trong namespace `dns-lab-client`, tên ngắn `echo` được mở rộng theo search path để tìm:
+Inside namespace `dns-lab-client`, the short name `echo` expands via the search path to:
 
 ```text
 echo.dns-lab-client.svc.<cluster-domain>
 ```
 
-### 10.5. Gọi tên ngắn: phải đến Service cùng namespace
+### 10.5. Call Short Name: Must Reach Same-Namespace Service
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
   wget -T 5 -qO- http://echo:8080/
 ```
 
-Kỳ vọng khi backend đã Ready:
+Expected once backends are Ready:
 
 ```text
 from=dns-lab-client
 ```
 
-Kết quả này chứng minh lời gọi qua tên ngắn của Pod client đã đi đến **Service ở namespace hiện tại**. Nó **không** tìm tất cả Service tên `echo` và cũng không tự ưu tiên namespace `dns-lab-server` chỉ vì namespace đó có từ “server”.
+This confirms calling the short name from the client Pod hits the **Service in the current namespace**. It **does not** search all `echo` Services cluster-wide or prefer `dns-lab-server` just because that namespace contains the word "server."
 
-### 10.6. Gọi tên có namespace: phải đến backend khác
+### 10.6. Call Namespaced Name: Must Reach the Other Namespace's Backend
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
   wget -T 5 -qO- http://echo.dns-lab-server:8080/
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 from=dns-lab-server
 ```
 
-Tên `echo.dns-lab-server` được resolver mở rộng theo search domains tới Service thuộc namespace `dns-lab-server`. Đây là điểm khác biệt chính của bài.
+`echo.dns-lab-server` expands via the search domains to the Service in namespace `dns-lab-server`. This is the core distinction of the lab.
 
-Thử FQDN với cluster domain mặc định:
+Test the FQDN with the default cluster domain:
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
   wget -T 5 -qO- http://echo.dns-lab-server.svc.cluster.local:8080/
 ```
 
-Nếu cluster dùng domain tùy chỉnh, thay `cluster.local` bằng domain thực. FQDN giúp xác định namespace và nhánh `svc` rõ ràng.
+If the cluster uses a custom domain, replace `cluster.local` with the real domain. FQDNs make both namespace and the `svc` branch explicit.
 
-### 10.7. So DNS lookup với kết nối HTTP
+### 10.7. Compare DNS Lookups Against HTTP Responses
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
@@ -830,24 +829,24 @@ kubectl get svc echo -n dns-lab-client -o wide
 kubectl get svc echo -n dns-lab-server -o wide
 ```
 
-So địa chỉ trả về với `CLUSTER-IP` của **từng Service**. Với ClusterIP Service IPv4, thường là IP của Service, không phải Pod IP.
+Compare the returned IP with **each Service's `CLUSTER-IP`**. For IPv4 ClusterIP Services, DNS returns the Service's VIP, not a Pod IP.
 
-**Chú ý:** BusyBox `nslookup` và `wget` không nhất thiết gọi cùng một đường API resolver hoặc thực hiện search expansion giống nhau trên mọi image. Nếu `nslookup echo` có output khác kỳ vọng nhưng `wget http://echo:8080` thành công, hãy kiểm tra khả năng và cách sử dụng của công cụ, `/etc/resolv.conf` và DNS query thực tế trước khi kết luận DNS hỏng.
+**Caution:** BusyBox `nslookup` and `wget` do not necessarily invoke identical resolver code paths or search expansion across all images. If `nslookup echo` prints unexpected output while `wget http://echo:8080` succeeds, inspect the tool's behavior, `/etc/resolv.conf`, and actual DNS queries before concluding DNS is broken.
 
-### 10.8. Một namespace không tồn tại sẽ ra sao?
+### 10.8. What Happens for a Nonexistent Namespace?
 
-Chỉ dùng tên không nhạy cảm trong lab:
+Use only harmless test names in the lab:
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
   nslookup echo.namespace-khong-ton-tai.svc.cluster.local
 ```
 
-Nếu cluster domain là `cluster.local`, tên này thường không có DNS record và có thể trả **NXDOMAIN**. Nếu domain khác, thay cho đúng. Tùy resolver/search domains, công cụ cũng có thể thử các tên bổ sung; điều cần rút ra là Kubernetes **không tìm Service `echo` ở một namespace khác** khi namespace được chỉ định không tồn tại.
+When the cluster domain is `cluster.local`, this name has no DNS record and normally returns **NXDOMAIN** (adjust domain if customized). Depending on resolver/search domains, extra lookups may run; the takeaway is that Kubernetes **never falls back to an `echo` Service in another namespace** when the specified namespace does not exist.
 
-### 10.9. Thử DNS vẫn đúng khi không có backend
+### 10.9. Test That DNS Still Resolves When No Backends Exist
 
-Để phân biệt DNS discovery và khả năng phục vụ, tùy chọn **chỉ trên Deployment lab**:
+To separate DNS discovery from serving availability, optionally **only on the lab Deployment**:
 
 ```bash
 kubectl scale deployment/echo -n dns-lab-server --replicas=0
@@ -860,16 +859,16 @@ kubectl exec -n dns-lab-client dns-client -- \
   nslookup echo.dns-lab-server.svc.cluster.local
 ```
 
-Với ClusterIP Service, DNS vẫn có thể trả **ClusterIP** mặc dù không còn backend usable. Khi gọi HTTP:
+For a ClusterIP Service, DNS still returns the **ClusterIP** even with zero usable backends. When calling HTTP:
 
 ```bash
 kubectl exec -n dns-lab-client dns-client -- \
   wget -T 5 -qO- http://echo.dns-lab-server:8080/
 ```
 
-lệnh dự kiến **thất bại hoặc timeout**, tùy data plane. Đây **không** nhất thiết là lỗi DNS.
+the command is expected to **fail or time out**, depending on the dataplane. That is **not** a DNS failure.
 
-Khôi phục ngay:
+Restore immediately:
 
 ```bash
 kubectl scale deployment/echo -n dns-lab-server --replicas=1
@@ -880,25 +879,25 @@ kubectl exec -n dns-lab-client dns-client -- \
   wget -T 5 -qO- http://echo.dns-lab-server:8080/
 ```
 
-**Không lặp lại thử nghiệm này trên Service production**, vì scale về 0 làm gián đoạn dịch vụ.
+**Never repeat this experiment on a production Service**, because scaling to 0 causes an outage.
 
-### 10.10. Dọn đúng phạm vi
+### 10.10. Clean Up Within Scope
 
 ```bash
 kubectl delete -f dns-namespace-demo.yaml
 
-# CHỈ xóa hai namespace nếu do bạn tạo riêng và không còn dữ liệu cần giữ.
+# Delete both namespaces ONLY if you created them exclusively and no data needs keeping.
 kubectl delete namespace dns-lab-server
 kubectl delete namespace dns-lab-client
 ```
 
-Không xóa namespace đang dùng chung hoặc có Pod/PVC/Secret khác. Nếu trước lab bạn phải dùng tên namespace khác, thay tương ứng trong manifest và các lệnh cleanup; không xóa nhầm namespace có tên giống ví dụ.
+Never delete shared namespaces or namespaces containing other Pods, PVCs, or Secrets. If you used custom namespace names, update cleanup commands accordingly so you never delete someone else's namespace matching the example names.
 
-## 11. Quy trình chẩn đoán lỗi DNS trong cluster
+## 11. Workflow for Diagnosing Cluster DNS Failures
 
-Hãy bắt đầu từ **Pod client đang bị lỗi**, vì DNS resolver phụ thuộc namespace, `dnsPolicy`, node và ứng dụng.
+Always start from the **failing client Pod**, because DNS resolution depends on its namespace, `dnsPolicy`, node, and application.
 
-### Bước 1 — Ghi rõ tên đang truy vấn và namespace thực
+### Step 1 — Record the Exact Queried Name and Real Namespace
 
 ```bash
 kubectl config current-context
@@ -907,38 +906,38 @@ kubectl exec -n CLIENT_NAMESPACE CLIENT_POD -- \
   cat /etc/resolv.conf
 ```
 
-Ghi lại:
+Note:
 
-- Client Pod thuộc namespace nào?
-- Pod dùng `dnsPolicy` nào, có `hostNetwork` không?
-- Tên app gọi là `api`, `api.backend` hay FQDN?
-- `search` và `ndots` thực tế như thế nào?
-- `nameserver` nào đang được dùng?
+- Which namespace is the client Pod in?
+- What `dnsPolicy` does it use, and does it have `hostNetwork`?
+- Is the app calling `api`, `api.backend`, or an FQDN?
+- What are the actual `search` and `ndots` values?
+- Which `nameserver` is configured?
 
-**Không debug bằng cách chỉ chạy `nslookup` trên máy laptop**, vì laptop không nhất thiết thuộc cluster DNS hoặc namespace đó.
+**Never debug cluster DNS solely by running `nslookup` from your laptop**, because your laptop does not share the cluster DNS or Pod namespace.
 
-### Bước 2 — Xác nhận Service đích tồn tại
+### Step 2 — Confirm the Target Service Exists
 
 ```bash
 kubectl get svc SERVICE_NAME -n TARGET_NAMESPACE -o yaml
 kubectl describe svc SERVICE_NAME -n TARGET_NAMESPACE
 ```
 
-Kiểm tra Service name, namespace, type, `clusterIP/clusterIPs`, cổng, `targetPort`, selector và traffic policy. Nếu không có object Service tương ứng, CoreDNS không thể tạo record nội bộ của Service chưa tồn tại.
+Verify Service name, namespace, type, `clusterIP/clusterIPs`, ports, `targetPort`, selector, and traffic policies. If the Service object does not exist, CoreDNS cannot serve internal records for a nonexistent Service.
 
-### Bước 3 — Phân biệt NXDOMAIN, timeout và SERVFAIL
+### Step 3 — Distinguish NXDOMAIN, Timeout, and SERVFAIL
 
-| Phản hồi | Ý nghĩa thường gặp | Hướng điều tra |
+| Response | Typical Meaning | Investigation Path |
 | --- | --- | --- |
-| **NXDOMAIN** | Tên DNS được hỏi không tồn tại theo resolver | Kiểm tra chính tả, namespace, cluster domain, search suffix và Service tồn tại |
-| **SERVFAIL** | DNS server không xử lý được truy vấn theo trạng thái hiện tại | Kiểm tra CoreDNS/upstream, logs, CNI/Service DNS, cấu hình |
-| **Timeout/no servers could be reached** | Client không nhận được phản hồi DNS trong hạn | Kiểm tra `nameserver`, egress NetworkPolicy, TCP/UDP 53, DNS Service/NodeLocal cache |
-| Có **A/AAAA record** | Một địa chỉ được trả về | Tiếp tục kiểm tra Service backend, routing, port và policy |
-| Có **CNAME** | Tên cần truy vấn tiếp theo hoặc resolver sẽ giải theo chain | Kiểm tra ExternalName, external DNS và TLS hostname |
+| **NXDOMAIN** | Queried DNS name does not exist per resolver | Check spelling, namespace, cluster domain, search suffixes, and Service existence |
+| **SERVFAIL** | DNS server failed to process the query | Check CoreDNS/upstream, logs, CNI/DNS Service, config |
+| **Timeout / no servers could be reached** | Client received no DNS reply within timeout | Check `nameserver`, egress NetworkPolicy, TCP/UDP 53, DNS Service / NodeLocal cache |
+| **A/AAAA record** returned | Address resolved | Move on to check Service backends, routing, ports, and policies |
+| **CNAME** returned | Alias requires further resolution | Check `ExternalName`, external DNS, and TLS hostname |
 
-Đừng coi mọi trường hợp `wget: bad address` là NXDOMAIN. Thông điệp từ client có thể gộp lỗi timeout, resolver không phản hồi hoặc tên không tồn tại. Cần so output công cụ DNS với `/etc/resolv.conf` và Service spec.
+Never assume every `wget: bad address` message means NXDOMAIN. Client messages often lump timeouts, unreachable resolvers, and nonexistent names together. Compare DNS tool output against `/etc/resolv.conf` and the Service spec.
 
-### Bước 4 — Kiểm tra EndpointSlice và readiness nếu DNS đã có kết quả
+### Step 4 — Check EndpointSlices and Readiness If DNS Resolves
 
 ```bash
 kubectl get pods -n TARGET_NAMESPACE -o wide --show-labels
@@ -946,27 +945,27 @@ kubectl get endpointslices -n TARGET_NAMESPACE \
   -l kubernetes.io/service-name=SERVICE_NAME -o yaml
 ```
 
-Với ClusterIP có selector, DNS có thể đúng khi EndpointSlice rỗng. Đọc:
+For selector-based ClusterIP Services, DNS still works when EndpointSlices are empty. Read:
 
-- `Service.spec.selector` và labels của Pod cùng namespace.
-- `EndpointSlice.endpoints[].addresses`, `targetRef` và `conditions.ready`.
-- Pod readiness, `terminating` và `publishNotReadyAddresses` nếu có.
-- Backend port đã resolve từ `targetPort`.
+- `Service.spec.selector` and same-namespace Pod labels.
+- `EndpointSlice.endpoints[].addresses`, `targetRef`, and `conditions.ready`.
+- Pod readiness, `terminating`, and `publishNotReadyAddresses` if set.
+- Backend port resolved from `targetPort`.
 
-Nếu Pod không Ready, sửa ứng dụng/readiness; đừng bật `publishNotReadyAddresses` tùy tiện cho Service web để “có DNS”.
+If Pods are unready, fix the app/readiness rather than carelessly enabling `publishNotReadyAddresses` on a web Service "just to get DNS."
 
-### Bước 5 — Phân biệt DNS lỗi và NetworkPolicy/data plane lỗi
+### Step 5 — Separate DNS Bugs from NetworkPolicy / Dataplane Bugs
 
-Một kết quả như:
+Seeing:
 
 ```text
 nslookup api.backend.svc.cluster.local  -> 10.96.10.20
-wget http://api.backend:8080/          -> timeout
+wget http://api.backend:8080/           -> timeout
 ```
 
-**Chưa chứng minh DNS sai.** Các nguyên nhân có thể là Service không có Ready endpoint, port mapping sai, CNI/kube-proxy/eBPF lỗi, NetworkPolicy chặn hoặc ứng dụng không listen.
+**does not prove DNS is broken.** Possible causes include zero Ready endpoints, port mismatch, CNI/kube-proxy/eBPF faults, blocking NetworkPolicies, or an app not listening.
 
-Kiểm tra theo quyền:
+Inspect within permissions:
 
 ```bash
 kubectl get networkpolicies -n CLIENT_NAMESPACE
@@ -975,119 +974,119 @@ kubectl get pods -n TARGET_NAMESPACE -o wide
 kubectl describe pod BACKEND_POD -n TARGET_NAMESPACE
 ```
 
-Nếu một Policy chặn egress TCP/UDP 53, **DNS query** có thể không đi được. Nếu DNS query được phép nhưng ingress vào backend bị chặn, **DNS thành công mà HTTP thất bại**. Không xóa NetworkPolicy production để “chứng minh” giả thuyết; dùng change procedure có phê duyệt.
+If a policy blocks egress TCP/UDP 53, **DNS queries** fail. If DNS queries pass while ingress to backends is blocked, **DNS succeeds yet HTTP fails**. Never delete a production NetworkPolicy just to "prove" a hypothesis; follow approved change procedures.
 
-### Bước 6 — Xác định phạm vi sự cố
+### Step 6 — Determine Failure Scope
 
-| Phạm vi | Khả năng cần ưu tiên |
+| Scope | Priority Suspects |
 | --- | --- |
-| Chỉ một Pod lỗi, Pod khác cùng namespace không lỗi | `dnsPolicy`/`dnsConfig`, resolver/app cache, Pod/node cụ thể |
-| Mọi Pod trong một namespace gọi tên ngắn sai | Search path/nhầm namespace, Service name collision, cấu hình Pod template chung |
-| Pod trên một node thường timeout DNS | NodeLocal DNSCache, CNI/node networking, kubelet DNS config |
-| Tên nội bộ được, tên Internet lỗi | Upstream/forwarder DNS, firewall, network egress |
-| Tên FQDN đúng, tên ngắn sai | Search domains, `ndots`, resolver behavior và namespace |
-| DNS ra ClusterIP nhưng TCP lỗi | Endpoints, Service data plane, app port, NetworkPolicy |
-| Headless trả IP Pod cũ | EndpointSlice update, DNS TTL/cache, Pod readiness/termination |
-| Chỉ ứng dụng Java/Go lỗi, `nslookup` thành công | Runtime DNS cache/resolver, connection pool, DNS timeout policy |
+| Only one Pod fails while others in same namespace work | `dnsPolicy`/`dnsConfig`, resolver/app cache, specific Pod/node |
+| Every Pod in one namespace resolves short names wrong | Search path / namespace confusion, Service name collision, shared Pod template |
+| Pods on one node repeatedly time out DNS | NodeLocal DNSCache, CNI/node networking, kubelet DNS config |
+| Internal names work while Internet names fail | Upstream/forwarder DNS, firewall, network egress |
+| FQDNs work while short names fail | Search domains, `ndots`, resolver behavior, namespace |
+| DNS returns ClusterIP yet TCP fails | Endpoints, Service dataplane, app port, NetworkPolicy |
+| Headless returns old Pod IP | EndpointSlice update lag, DNS TTL/cache, Pod readiness/termination |
+| Java/Go app fails while `nslookup` succeeds | Runtime DNS cache/resolver, connection pool, DNS timeout policy |
 
-## 12. Những lỗi cấu hình dễ mắc
+## 12. Common Configuration Mistakes
 
-### 12.1. Viết cứng `cluster.local` trong mọi môi trường
+### 12.1. Hardcoding `cluster.local` Across Every Environment
 
-**Sai lầm:** manifest môi trường A trỏ `api.backend.svc.cluster.local`, nhưng cluster B dùng domain khác.
+**Mistake:** environment A's manifest hardcodes `api.backend.svc.cluster.local`, while cluster B uses a different domain.
 
-**Cách xử lý:** Tách tên đích theo môi trường, đọc search path/cluster domain thực và dùng cấu hình triển khai phù hợp. Không giả định domain của cluster chỉ vì một tài liệu dùng `cluster.local` để ví dụ.
+**Fix:** parameterize target names per environment, read the actual search path/cluster domain, and inject via deployment config. Never assume every cluster uses `cluster.local` simply because examples do.
 
-### 12.2. Gọi tên ngắn xuyên namespace
+### 12.2. Calling Short Names Across Namespaces
 
-**Sai lầm:** Pod ở `frontend` gọi `database` nhưng Service thật nằm trong `data`; hoặc tệ hơn, `frontend` cũng có một Service `database` nhưng trỏ tới backend khác.
+**Mistake:** a Pod in `frontend` calls `database` when the real Service lives in `data`—or worse, `frontend` also has a `database` Service pointing to a different backend.
 
-**Cách xử lý:** Ghi rõ `database.data` hoặc FQDN `database.data.svc.<cluster-domain>`, đồng thời dùng xác thực/ủy quyền của ứng dụng để tránh kết nối nhầm dữ liệu nhạy cảm.
+**Fix:** specify `database.data` or FQDN `database.data.svc.<cluster-domain>`, and enforce application authn/authz so callers cannot accidentally access sensitive data in the wrong Service.
 
-### 12.3. Tưởng DNS là ranh giới bảo mật
+### 12.3. Assuming DNS Is a Security Boundary
 
-**Sai lầm:** “Tên ngắn chỉ tìm cùng namespace nên không Pod nào có thể gọi Service của namespace khác.”
+**Mistake:** "Short names only search the local namespace, so Pods cannot call Services in other namespaces."
 
-**Thực tế:** DNS chỉ giúp tìm tên. Quyền kết nối giữa namespaces được xác định bởi đường mạng, NetworkPolicy, service/mesh policy và ứng dụng. Một Pod vẫn có thể gọi FQDN của Service khác namespace khi policy cho phép.
+**Reality:** DNS only resolves names. Cross-namespace connectivity is governed by routing, NetworkPolicies, service/mesh policies, and the application. Any Pod can call another namespace's Service by FQDN if policies permit.
 
-### 12.4. Dùng `dnsPolicy: Default` nhưng kỳ vọng search path Kubernetes
+### 12.4. Using `dnsPolicy: Default` While Expecting Kubernetes Search Paths
 
-**Sai lầm:** Một Pod kế thừa resolver node không có `<namespace>.svc.<cluster-domain>` nhưng ứng dụng vẫn gọi `http://api:8080`.
+**Mistake:** a Pod inherits node DNS lacking `<namespace>.svc.<cluster-domain>`, yet the app still calls `http://api:8080`.
 
-**Cách xử lý:** Kiểm tra Pod spec; dùng `ClusterFirst` hoặc DNS config phù hợp theo platform. Với `hostNetwork`, xem `ClusterFirstWithHostNet` thay vì sửa `/etc/resolv.conf` bằng tay.
+**Fix:** inspect the Pod spec; use `ClusterFirst` or platform-appropriate DNS settings. With `hostNetwork`, use `ClusterFirstWithHostNet` instead of manually editing `/etc/resolv.conf`.
 
-### 12.5. Bật `publishNotReadyAddresses` để chữa Service HTTP lỗi
+### 12.5. Enabling `publishNotReadyAddresses` to Fix a Broken HTTP Service
 
-**Sai lầm:** Pod chưa Ready, sửa Service để DNS công bố endpoint chưa Ready và cho rằng ứng dụng đã sẵn sàng.
+**Mistake:** Pods are NotReady, so someone sets `publishNotReadyAddresses` so DNS publishes unready endpoints and assumes the app is fixed.
 
-**Cách xử lý:** Chẩn đoán readiness probe, startup, cổng và dependency. Chỉ dùng publish-not-ready nếu ứng dụng thực sự cần peer discovery lúc khởi động.
+**Fix:** diagnose the readiness probe, startup, ports, and dependencies. Only use publish-not-ready when the app genuinely needs peer discovery during bootstrap.
 
-### 12.6. Thay đổi `ndots` không đo thử
+### 12.6. Changing `ndots` Without Testing
 
-**Sai lầm:** Thấy nhiều DNS queries, chỉnh `ndots:1` trên toàn bộ workload để “tối ưu”, khiến một số tên nội bộ được tìm theo thứ tự khác.
+**Mistake:** seeing many DNS queries, setting `ndots:1` globally to "optimize," accidentally changing resolution order for internal names.
 
-**Cách xử lý:** Đo DNS QPS/latency và tra cứu thực tế; thử tên ngắn, tên có namespace, FQDN, external domain và TLS trong môi trường giống production trước khi rollout.
+**Fix:** measure DNS QPS/latency and trace real lookups; test short names, namespaced names, FQDNs, external domains, and TLS in staging before rolling out.
 
-### 12.7. Đếm DNS record để kết luận có bao nhiêu backend
+### 12.7. Counting DNS Records to Count Backends
 
-**Sai lầm:** ClusterIP Service trả một A record nên tưởng chỉ có một Pod backend, hoặc headless trả hai A records nên nghĩ chắc chắn chỉ có hai Pod.
+**Mistake:** a ClusterIP Service returns one A record so someone thinks only one Pod exists, or headless returns two A records so someone assumes exactly two Pods exist.
 
-**Cách xử lý:** Với ClusterIP, xem EndpointSlice; với headless, đối chiếu endpoint/Ready, TTL, cache và IP family. DNS response không phải snapshot tuyệt đối của tất cả workload.
+**Fix:** for ClusterIP, inspect EndpointSlices; for headless, cross-check endpoints/Ready, TTLs, caching, and IP families. A DNS response is not a complete snapshot of workload replicas.
 
-### 12.8. Tin rằng `nslookup` thành công thì ứng dụng chắc chắn kết nối được
+### 12.8. Believing Passing `nslookup` Guarantees App Connectivity
 
-**Sai lầm:** Bỏ qua app port, mTLS, NetworkPolicy, endpoint readiness và DNS cache của runtime.
+**Mistake:** ignoring app ports, mTLS, NetworkPolicy, endpoint readiness, and runtime DNS caching.
 
-**Cách xử lý:** Thử request thật từ Pod đang lỗi; đọc cụ thể DNS response, TCP connect, TLS handshake, HTTP status và application logs.
+**Fix:** test real requests from the failing Pod; inspect the exact DNS response, TCP connect, TLS handshake, HTTP status, and app logs.
 
-## 13. Checklist vận hành DNS an toàn
+## 13. Safe DNS Operations Checklist
 
-- [ ] Đã xác nhận **đúng kubeconfig context** và namespace của cả client lẫn Service đích.
-- [ ] Đã đọc `Service.metadata.name`, `metadata.namespace`, `type` và `clusterIP/clusterIPs`.
-- [ ] Đã dùng đúng mẫu `<service>.<namespace>.svc.<cluster-domain>`; cluster domain không bị hardcode sai.
-- [ ] Hiểu tên ngắn được mở rộng theo **namespace của Pod client**, không phải namespace “gần nhất” hoặc tự dò tất cả namespace.
-- [ ] Đã kiểm tra `/etc/resolv.conf` với `nameserver`, `search` và `ndots` trong Pod đang lỗi.
-- [ ] Đã kiểm tra `dnsPolicy`, `dnsConfig` và `hostNetwork` khi nghi cấu hình DNS khác mặc định.
-- [ ] Phân biệt tên FQDN có đủ nhãn với tên DNS **tuyệt đối** có dấu chấm cuối.
-- [ ] Đã thử cả DNS lookup và kết nối HTTP/TCP thực từ namespace phù hợp.
-- [ ] Đã phân biệt ClusterIP A/AAAA, headless endpoint addresses, ExternalName CNAME và SRV record.
-- [ ] Nếu có headless/StatefulSet, đã kiểm tra Pod hostname/subdomain, readiness và `publishNotReadyAddresses`.
-- [ ] Khi DNS thành công nhưng kết nối thất bại, đã kiểm tra Service selector, EndpointSlice, Pod Ready, `targetPort` và traffic policy.
-- [ ] Đã xem NetworkPolicy ingress/egress, TCP/UDP 53 và CNI/data plane khi liên quan.
-- [ ] Đã đánh giá cache/TTL/connection pooling, không suy luận từ một snapshot `nslookup`.
-- [ ] Không tự restart CoreDNS, xóa NetworkPolicy hay đổi cấu hình node khi chưa có bằng chứng và runbook.
-- [ ] Thay đổi DNS config/Service name được kiểm thử với TLS, application resolver và source of truth GitOps/Helm.
-- [ ] Có giám sát DNS failure rate, lookup latency, NXDOMAIN/SERVFAIL, DNS service availability và application-level errors.
+- [ ] Verified **right kubeconfig context** and both client and target Service namespaces.
+- [ ] Read `Service.metadata.name`, `metadata.namespace`, `type`, and `clusterIP/clusterIPs`.
+- [ ] Used `<service>.<namespace>.svc.<cluster-domain>` properly without hardcoding the wrong cluster domain.
+- [ ] Understood short names expand using the **client Pod's namespace**, never scanning all namespaces.
+- [ ] Inspected `/etc/resolv.conf` (`nameserver`, `search`, `ndots`) inside the failing Pod.
+- [ ] Checked `dnsPolicy`, `dnsConfig`, and `hostNetwork` when non-default DNS behavior is suspected.
+- [ ] Distinguished multi-label FQDNs from **absolute** DNS names with a trailing dot.
+- [ ] Tested both DNS lookups and actual HTTP/TCP connections from the right namespace.
+- [ ] Distinguished ClusterIP A/AAAA, headless endpoint addresses, ExternalName CNAME, and SRV records.
+- [ ] For headless/StatefulSets, checked Pod hostname/subdomain, readiness, and `publishNotReadyAddresses`.
+- [ ] When DNS works yet connections fail, inspected Service selector, EndpointSlices, Pod Ready, `targetPort`, and traffic policies.
+- [ ] Checked ingress/egress NetworkPolicies, TCP/UDP 53, and CNI/dataplane where relevant.
+- [ ] Accounted for caching, TTLs, and connection pooling rather than trusting a single `nslookup` snapshot.
+- [ ] Avoided restarting CoreDNS, deleting NetworkPolicies, or editing node configs without evidence and runbooks.
+- [ ] Tested DNS config / Service name edits against TLS, app resolvers, and GitOps/Helm sources.
+- [ ] Monitored DNS failure rates, lookup latency, NXDOMAIN/SERVFAIL, DNS service health, and app-level errors.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao Pod IP có thể thay đổi nhưng một Service vẫn được gọi qua tên ổn định?
-2. Tên FQDN thông thường của Service `api` ở namespace `orders` có dạng nào?
-3. `cluster.local` có bắt buộc là cluster domain của mọi cluster không?
-4. Pod trong namespace `frontend` gọi `api` thì resolver thường tìm Service ở namespace nào đầu tiên?
-5. Nếu cả `frontend` và `orders` có Service tên `api`, `api` và `api.orders` khác nhau thế nào khi client ở `frontend`?
-6. Vì sao `api.orders.svc.cluster.local` có thể vẫn chịu thử search suffix với `ndots:5`, và dấu chấm cuối giúp điều gì?
-7. Ba trường `nameserver`, `search` và `ndots` trong `/etc/resolv.conf` có vai trò gì?
-8. Với ClusterIP Service, bản ghi A thường trỏ tới ClusterIP hay từng Pod IP?
-9. Với headless Service, DNS thường trả địa chỉ nào?
-10. `ExternalName` là DNS alias hay một reverse proxy TCP đến backend?
-11. `_http._tcp.api.orders.svc.cluster.local` là mẫu tên record gì? Khi nào có thể truy vấn?
-12. Pod muốn có record dạng `db-0.db-headless.data.svc.cluster.local` cần những yếu tố nào?
-13. `publishNotReadyAddresses: true` thường phục vụ nhu cầu gì, và rủi ro gì nếu dùng cho API thông thường?
-14. `ClusterFirstWithHostNet` khác `ClusterFirst` về mục đích ở điểm nào?
-15. Nếu `nslookup` một ClusterIP Service thành công nhưng `wget` timeout, nên kiểm tra những lớp nào?
-16. Vì sao `nslookup` và DNS resolver thật của ứng dụng có thể cho cảm giác kết quả khác nhau?
-17. Khi mọi Pod trên một node timeout DNS, NodeLocal DNSCache/CNI có đáng kiểm tra không?
-18. Tại sao DNS chỉ tìm Service cùng namespace theo tên ngắn **không phải** cơ chế chặn truy cập namespace khác?
-19. Nếu HPA/Deployment scale backend về 0, DNS của ClusterIP Service còn có thể trả kết quả không?
-20. Sau khi sửa `dnsPolicy`/`dnsConfig` của Deployment bằng `kubectl`, vì sao phải sửa luôn cấu hình nguồn GitOps/Helm?
+1. Why can Pod IPs change while a Service remains callable via a stable name?
+2. What is the typical FQDN form for Service `api` in namespace `orders`?
+3. Must every Kubernetes cluster use `cluster.local` as its cluster domain?
+4. When a Pod in namespace `frontend` calls `api`, which namespace does the resolver search first?
+5. If both `frontend` and `orders` have a Service named `api`, how do `api` and `api.orders` differ from a client in `frontend`?
+6. Why can `api.orders.svc.cluster.local` still undergo search-suffix attempts under `ndots:5`, and what does a trailing dot do?
+7. What roles do `nameserver`, `search`, and `ndots` play in `/etc/resolv.conf`?
+8. For a ClusterIP Service, does the A record normally point to the ClusterIP or to individual Pod IPs?
+9. For a headless Service, which addresses does DNS normally return?
+10. Is `ExternalName` a DNS alias or a TCP reverse proxy to backends?
+11. What record type is `_http._tcp.api.orders.svc.cluster.local`, and when can it be queried?
+12. Which components are required for a Pod to get a DNS record like `db-0.db-headless.data.svc.cluster.local`?
+13. What need does `publishNotReadyAddresses: true` serve, and what risk arises if used on normal APIs?
+14. How does `ClusterFirstWithHostNet` differ in purpose from `ClusterFirst`?
+15. If `nslookup` for a ClusterIP Service succeeds yet `wget` times out, which layers should you inspect?
+16. Why can `nslookup` and an application's real DNS resolver behave differently?
+17. When every Pod on one node hits DNS timeouts, are NodeLocal DNSCache and CNI worth checking?
+18. Why is DNS resolving short names within the local namespace **not** an access boundary against other namespaces?
+19. If HPA/Deployment scales backends to 0, can ClusterIP Service DNS still return an IP?
+20. After editing a Deployment's `dnsPolicy`/`dnsConfig` with `kubectl`, why must you also update the GitOps/Helm source?
 
-**Gợi ý trả lời:** (1) Service giữ tên/ClusterIP trong khi EndpointSlice cập nhật Pod IP; (2) `api.orders.svc.<cluster-domain>`; (3) không; (4) `frontend`; (5) tên ngắn tới frontend còn tên có namespace tìm orders nhờ search path; (6) bốn dấu chấm thấp hơn ndots 5 nên có thể search-first, dấu chấm cuối làm tên tuyệt đối; (7) DNS server, các suffix tìm kiếm, số chấm xác định thứ tự tra cứu; (8) ClusterIP; (9) địa chỉ endpoint/Pod; (10) DNS CNAME, không tự proxy; (11) SRV cho named port/protocol tương ứng; (12) hostname/subdomain, headless Service và điều kiện công bố endpoint; (13) peer discovery trước Ready, rủi ro gửi traffic tới Pod chưa sẵn sàng; (14) dùng cluster DNS cho hostNetwork Pod; (15) endpoints, Pod Ready, targetPort, NetworkPolicy, CNI/proxy, app; (16) cache, thư viện resolver, search behavior và kết nối cũ; (17) có; (18) network/policy mới kiểm soát traffic; (19) có, ClusterIP DNS độc lập số backend; (20) tránh hệ thống quản lý desired state áp lại cấu hình cũ.
+**Suggested Answers:** (1) Services retain their name/ClusterIP while EndpointSlices update Pod IPs; (2) `api.orders.svc.<cluster-domain>`; (3) no; (4) `frontend`; (5) short name hits `frontend`, while `api.orders` reaches `orders` via the search path; (6) four dots is under `ndots:5`, so search-first runs; trailing dot forces absolute lookup; (7) DNS server, search suffixes, and dot threshold for lookup order; (8) ClusterIP; (9) endpoint/Pod addresses; (10) DNS CNAME, not a proxy; (11) SRV for matching named port/protocol; (12) `hostname`/`subdomain`, headless Service, and publishing conditions; (13) peer discovery prior to Ready; risks sending traffic to unready Pods; (14) uses cluster DNS for `hostNetwork` Pods; (15) endpoints, Pod Ready, `targetPort`, NetworkPolicy, CNI/proxy, app; (16) caching, resolver libraries, search behavior, and pooled connections; (17) yes; (18) network/policies govern traffic; (19) yes, ClusterIP DNS is independent of backend count; (20) prevents the desired-state controller from reverting to old config.
 
-## Tổng kết
+## Summary
 
-**DNS trong Kubernetes là cơ chế tìm tên, không phải cơ chế bảo đảm backend đang hoạt động.** Service thường được gọi bằng `<service>.<namespace>.svc.<cluster-domain>`; tên ngắn như `api` hoạt động nhờ **DNS search domains của Pod client**, nên có thể trả về những Service khác nhau khi Pod nằm ở các namespace khác nhau. `/etc/resolv.conf` và `ndots` giải thích tại sao một tên nhìn đầy đủ vẫn có thể phát sinh thêm lượt tra cứu; dấu chấm cuối giúp chỉ định tên DNS tuyệt đối khi client hỗ trợ.
+**DNS in Kubernetes is a name-lookup mechanism, not a guarantee that backends are running.** Services are normally called via `<service>.<namespace>.svc.<cluster-domain>`; short names like `api` work via the **client Pod's DNS search domains**, meaning the same short name can resolve to different Services across namespaces. `/etc/resolv.conf` and `ndots` explain why seemingly full names still trigger search queries, and a trailing dot denotes an absolute DNS name where clients support it.
 
-Với **ClusterIP Service**, DNS thường trả ClusterIP còn EndpointSlice/data plane quyết định backend. Với **headless Service**, DNS có thể trả địa chỉ endpoint trực tiếp; với **ExternalName**, DNS trả CNAME. Trường hợp StatefulSet/peer discovery, Pod hostname/subdomain, readiness và `publishNotReadyAddresses` phải được thiết kế theo giao thức của ứng dụng.
+For **ClusterIP Services**, DNS normally returns the ClusterIP while EndpointSlices and the dataplane choose backends. For **headless Services**, DNS returns endpoint addresses directly; for **ExternalName**, DNS returns a CNAME. In StatefulSet/peer-discovery designs, Pod `hostname`/`subdomain`, readiness, and `publishNotReadyAddresses` must align with the application protocol.
 
-Khi gặp sự cố, hãy đi theo chuỗi **xác minh namespace và tên → đọc `/etc/resolv.conf` → hỏi DNS từ Pod đang lỗi → kiểm tra Service và EndpointSlice → test HTTP/TCP → xem NetworkPolicy/CNI/cache/ứng dụng**. Sửa đúng lớp nguyên nhân và đồng bộ lại nguồn trạng thái mong muốn sẽ giúp vận hành dịch vụ ổn định mà không phải can thiệp nguy hiểm vào hạ tầng DNS toàn cluster.
+When troubleshooting, follow the chain **verify namespace and name → inspect `/etc/resolv.conf` → query DNS from the failing Pod → check Service and EndpointSlices → test HTTP/TCP → inspect NetworkPolicy/CNI/caches/app**. Fixing the right layer and syncing back to the desired-state source keeps services reliable without risky changes to cluster-wide DNS infrastructure.

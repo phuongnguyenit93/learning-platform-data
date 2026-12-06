@@ -1,39 +1,39 @@
-# Quản lý tài nguyên toàn cụm mà namespace không bao phủ
+# Managing Cluster-Wide Resources That Namespaces Do Not Cover
 
-Giả sử một cluster Kubernetes phục vụ ba nhóm **checkout**, **analytics** và **internal-tools**. Mỗi nhóm có namespace riêng, ResourceQuota giới hạn CPU/memory requests, và LimitRange buộc container khai báo tài nguyên hợp lý. Cả ba nhóm đều tuân thủ quota. Tuy nhiên, một đợt chạy batch lớn có thể làm tất cả Nodes không còn đủ **allocatable**, một StorageClass cấu hình sai có thể ảnh hưởng những PersistentVolumeClaims từ nhiều namespaces, hoặc một người có quyền sửa ClusterRoleBinding có thể cấp đặc quyền xuyên namespace.
+Suppose a Kubernetes cluster serves three teams: **checkout**, **analytics**, and **internal-tools**. Each team has its own namespace, a ResourceQuota capping CPU/memory requests, and a LimitRange enforcing sensible container resources. All three teams comply with their quotas. Yet a large batch run can exhaust **allocatable** capacity across every Node, a misconfigured StorageClass can disrupt PersistentVolumeClaims across multiple namespaces, or someone with permission to edit a ClusterRoleBinding can grant cross-namespace privileges.
 
-Vấn đề không phải ResourceQuota không hoạt động. Nó chỉ làm đúng công việc của mình **bên trong một namespace**. Kubernetes còn có nhiều đối tượng và giới hạn nằm **ngoài ranh giới namespace**, cùng các hệ thống hạ tầng cloud, network, storage và bảo mật dùng chung. Muốn quản lý cluster đa nhóm an toàn, cần hiểu rõ **namespace bảo vệ được điều gì, không bảo vệ được điều gì, và cơ chế nào phụ trách phần còn lại**.
+The issue is not that ResourceQuota stopped working. It is doing its exact job **inside a single namespace**. Kubernetes also contains many objects and boundaries **outside namespace boundaries**, along with shared cloud, network, storage, and security infrastructure. Managing a multi-team cluster safely requires understanding **what namespaces protect, what they do not protect, and which mechanism governs the rest**.
 
-Bài thuộc chương **Cách ly và hạn mức** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Mục tiêu học tập xuyên suốt là triển khai, cập nhật, quan sát và khắc phục sự cố các workloads bằng cơ chế **desired state** mà không phá khả năng scheduling, storage, network, RBAC hoặc autoscaling toàn cluster.
+This lesson belongs to the **Isolation and Quotas** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. The overarching goal is deploying, updating, observing, and troubleshooting workloads using **desired state** without breaking scheduling, storage, networking, RBAC, or cluster-wide autoscaling.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **namespaced resource** và **cluster-scoped resource** theo API discovery, thay vì suy từ Kind hoặc tên file YAML.
-- Giải thích vì sao **Namespace**, **Node**, **PersistentVolume**, **StorageClass**, **ClusterRole**, **ClusterRoleBinding**, **CustomResourceDefinition** và nhiều loại hạ tầng khác không nằm trong quota của một namespace.
-- Phân biệt **ResourceQuota**, **LimitRange**, **Node Allocatable**, **scheduler**, **node autoscaling**, **cloud quota** và **billing budget**.
-- Nhận diện trường hợp một tài nguyên namespaced như **Service type LoadBalancer** hoặc **PersistentVolumeClaim** kích hoạt việc tạo **tài nguyên ngoài cluster/cluster-wide**.
-- Phân biệt **PersistentVolumeClaim (namespaced)** với **PersistentVolume (cluster-scoped)**, **StorageClass (cluster-scoped)** và provider disk thật.
-- Hiểu **NetworkPolicy** giới hạn lưu lượng theo các Pod/namespace được chọn nhưng không tự tạo isolation toàn bộ API hoặc hạ tầng node.
-- Thiết kế phân quyền **Role/RoleBinding** đối với resources namespaced và **ClusterRole/ClusterRoleBinding** khi thật sự cần cluster-scoped API.
-- Giải thích vì sao CRD là cluster-scoped nhưng custom resources do CRD định nghĩa có thể **Namespaced hoặc Cluster**.
-- Quản lý các cấu hình chia sẻ như **PriorityClass**, **RuntimeClass**, **IngressClass/GatewayClass**, admission webhooks và CSI resources.
-- Nhận diện rủi ro **tenant-created workloads** ảnh hưởng hạ tầng dùng chung dù tenant không trực tiếp sửa Node hay StorageClass.
-- Xây dựng lớp governance: RBAC, admission policy, quotas, limits, node pools, placement, cloud IAM, cost budgets và audit.
-- Sử dụng các lệnh **kubectl api-resources --namespaced=false**, **kubectl auth can-i**, **kubectl describe quota**, **kubectl describe node** đúng phạm vi.
-- Thực hành lab **quan sát trước**, tùy chọn một namespace có ResourceQuota nhỏ; không sửa bất cứ tài nguyên cluster-scoped nào.
-- Chẩn đoán Pod Pending, PVC Pending, Service LoadBalancer chậm, quyền Forbidden và autoscaler không cấp thêm capacity mà không nới quota bừa bãi.
-- Thiết lập checklist và runbook khi tổ chức triển khai multi-tenancy hoặc tách workloads thành nhiều namespaces.
+- Distinguish **namespaced resources** from **cluster-scoped resources** via API discovery, rather than guessing from Kind or YAML filenames.
+- Explain why **Namespace**, **Node**, **PersistentVolume**, **StorageClass**, **ClusterRole**, **ClusterRoleBinding**, **CustomResourceDefinition**, and many infrastructure layers fall outside a namespace quota.
+- Distinguish **ResourceQuota**, **LimitRange**, **Node Allocatable**, **the scheduler**, **node autoscaling**, **cloud quotas**, and **billing budgets**.
+- Recognize when a namespaced resource like a **Service of type LoadBalancer** or a **PersistentVolumeClaim** triggers creation of **cluster-wide or external cloud resources**.
+- Distinguish **PersistentVolumeClaim (namespaced)** from **PersistentVolume (cluster-scoped)**, **StorageClass (cluster-scoped)**, and real provider disks.
+- Understand that **NetworkPolicy** constrains traffic across selected Pods/namespaces without automatically isolating the entire API or node infrastructure.
+- Design **Role/RoleBinding** authorization for namespaced resources and **ClusterRole/ClusterRoleBinding** only when cluster-scoped APIs are truly required.
+- Explain why a CRD is cluster-scoped while custom resources defined by that CRD can be **Namespaced or Cluster**.
+- Govern shared configurations such as **PriorityClass**, **RuntimeClass**, **IngressClass/GatewayClass**, admission webhooks, and CSI resources.
+- Identify risks of **tenant-created workloads** impacting shared infrastructure even when tenants cannot directly modify Nodes or StorageClasses.
+- Build a layered governance stack: RBAC, admission policies, quotas, limits, node pools, placement, cloud IAM, cost budgets, and auditing.
+- Use **`kubectl api-resources --namespaced=false`**, **`kubectl auth can-i`**, **`kubectl describe quota`**, and **`kubectl describe node`** within proper scope.
+- Practice an **observation-first lab**, optionally using a single namespace with a small ResourceQuota, without editing any cluster-scoped resources.
+- Troubleshoot Pod Pending, PVC Pending, slow LoadBalancer Services, Forbidden errors, and autoscalers failing to add capacity without blindly loosening quotas.
+- Establish checklists and runbooks when organizing multi-tenancy or splitting workloads across namespaces.
 
-## 2. Hiểu ranh giới namespace qua sơ đồ
+## 2. Understanding Namespace Boundaries Through a Diagram
 
 ~~~mermaid
 flowchart TD
     C["Kubernetes Cluster"] --> N1["Namespace checkout"]
     C --> N2["Namespace analytics"]
     C --> N3["Namespace internal-tools"]
-    C --> GLOBAL["Cluster-scoped resources và infrastructure"]
+    C --> GLOBAL["Cluster-scoped resources and infrastructure"]
     N1 --> P1["Pods, Deployments, Services, PVCs"]
     N2 --> P2["Pods, Jobs, ConfigMaps, Secrets"]
     N3 --> P3["Pods, Ingresses, NetworkPolicies"]
@@ -41,45 +41,45 @@ flowchart TD
     GLOBAL --> ST["PersistentVolumes / StorageClasses / CSI"]
     GLOBAL --> RBAC["ClusterRoles / ClusterRoleBindings"]
     GLOBAL --> API["CRDs / Admission / PriorityClasses"]
-    P1 -. "cùng dùng" .-> NODE
-    P2 -. "cùng dùng" .-> NODE
-    P3 -. "cùng dùng" .-> NODE
-    P1 -. "phụ thuộc" .-> ST
-    P2 -. "phụ thuộc" .-> ST
+    P1 -. "share" .-> NODE
+    P2 -. "share" .-> NODE
+    P3 -. "share" .-> NODE
+    P1 -. "depend on" .-> ST
+    P2 -. "depend on" .-> ST
 ~~~
 
-Namespace cung cấp **phạm vi tên**, đơn vị để gắn **RBAC namespaced, ResourceQuota, LimitRange, NetworkPolicy** và nhiều workflows quản trị. Nó **không phải một cluster con có Nodes, kube-apiserver, storage backend và cloud account riêng**.
+A namespace provides a **naming scope** and an attachment point for **namespaced RBAC, ResourceQuotas, LimitRanges, NetworkPolicies**, and administrative workflows. It is **not a mini-cluster with its own dedicated Nodes, `kube-apiserver`, storage backend, and cloud account**.
 
-### 2.1. Một namespace không là máy chủ hoặc hàng rào vật lý
+### 2.1. A Namespace Is Not a Server or Physical Barrier
 
-Hai Pods ở hai namespaces khác nhau có thể:
+Two Pods in two different namespaces can:
 
-- Chạy trên **cùng một Node**.
-- Cùng sử dụng CNI, kube-proxy/dataplane và DNS.
-- Cùng đi qua một Ingress/Gateway controller.
-- Sử dụng các PersistentVolumes khác nhau nhưng trên một storage backend.
-- Phụ thuộc cùng kube-apiserver/admission webhooks.
-- Tạo nhu cầu làm tăng cùng một cloud node pool nếu autoscaler được bật.
+- Run on the **same Node**.
+- Share CNI, kube-proxy/dataplane, and DNS.
+- Route through the same Ingress/Gateway controller.
+- Use separate PersistentVolumes backed by one storage backend.
+- Depend on the same `kube-apiserver` and admission webhooks.
+- Trigger scale-up of the same cloud node pool if autoscaling is enabled.
 
-Vì vậy **tách namespace không tự cách ly CPU usage thực tế, lỗi Node, kernel, network, I/O storage hay mức độ chi phí cloud**.
+Therefore, **splitting namespaces does not automatically isolate actual CPU usage, Node failures, kernels, networking, storage I/O, or cloud spend**.
 
-### 2.2. API object scope khác phạm vi ảnh hưởng
+### 2.2. API Object Scope Differs from Blast Radius
 
-**Scope** của object trả lời câu hỏi **“object này được định danh trong namespace hay toàn cluster?”**. **Blast radius** trả lời câu hỏi **“thay đổi object có thể ảnh hưởng tới những ai?”**.
+An object's **scope** answers **“is this object named within a namespace or across the entire cluster?”** **Blast radius** answers **“who can be affected by changing this object?”**
 
-Ví dụ:
+Examples:
 
-- Service type **LoadBalancer** là namespaced, nhưng có thể tạo một cloud load balancer, public IP hoặc firewall rule có chi phí/ảnh hưởng mạng lớn.
-- PVC là namespaced, nhưng có thể khiến CSI provision một PV cluster-scoped và disk cloud.
-- Deployment là namespaced, nhưng tăng replicas có thể khiến node autoscaler tạo thêm instances.
-- NetworkPolicy là namespaced, nhưng một egress rule sai có thể làm ứng dụng không gọi được DNS, shared database hay gateway.
-- StorageClass là cluster-scoped; một thay đổi default StorageClass có thể ảnh hưởng PVC được tạo sau đó ở nhiều namespaces.
+- A **LoadBalancer** Service is namespaced, yet can provision a cloud load balancer, public IP, or firewall rules with major cost and network impact.
+- A PVC is namespaced, yet can trigger CSI to provision a cluster-scoped PV and cloud disk.
+- A Deployment is namespaced, yet raising replicas can cause the node autoscaler to launch additional instances.
+- A NetworkPolicy is namespaced, yet a bad egress rule can break DNS, shared databases, or gateways.
+- A StorageClass is cluster-scoped; altering the default StorageClass can affect PVCs created afterward across many namespaces.
 
-**Phạm vi object không bảo đảm phạm vi tác động giới hạn trong object đó.**
+**Object scope does not guarantee impact stays inside that object's namespace.**
 
-## 3. Tra cứu một resource có namespace hay không
+## 3. Looking Up Whether a Resource Is Namespaced
 
-Kubernetes API discovery là nguồn đáng tin hơn việc đoán từ tên resource:
+Kubernetes API discovery is far more reliable than guessing from a resource name:
 
 ~~~bash
 kubectl api-resources --namespaced=true
@@ -88,7 +88,7 @@ kubectl api-resources --api-group=storage.k8s.io
 kubectl api-resources --api-group=rbac.authorization.k8s.io
 ~~~
 
-Ví dụ các cột thường gặp:
+Example common columns:
 
 ~~~text
 NAME                     APIVERSION                          NAMESPACED   KIND
@@ -100,9 +100,9 @@ storageclasses           storage.k8s.io/v1                   false        Storag
 clusterroles             rbac.authorization.k8s.io/v1       false        ClusterRole
 ~~~
 
-**Đây là đầu ra rút gọn minh họa**, không phải kết quả từ một cluster đã truy cập. Danh sách thực tế phụ thuộc Kubernetes version và CRDs đã cài.
+**This is illustrative truncated output**, not live output from a checked cluster. The exact list depends on Kubernetes version and installed CRDs.
 
-### 3.1. Dùng --namespace không biến resource cluster-scoped thành namespaced
+### 3.1. Passing `--namespace` Does Not Make a Cluster-Scoped Resource Namespaced
 
 ~~~bash
 kubectl -n checkout get pods
@@ -111,37 +111,37 @@ kubectl get storageclasses
 kubectl get clusterroles
 ~~~
 
-**Pods** có namespace; **Nodes**, **StorageClasses** và **ClusterRoles** không. Việc một phiên bản kubectl chấp nhận cờ **-n** kèm truy vấn cluster-scoped không thay đổi scope thực của API resource.
+**Pods** are namespaced; **Nodes**, **StorageClasses**, and **ClusterRoles** are not. Even if a `kubectl` version accepts `-n` alongside a cluster-scoped query, it does not change the resource's actual API scope.
 
-Để quản lý cluster-scoped resources phải có **quyền cluster-scoped** và quy trình platform được phê duyệt.
+Managing cluster-scoped resources requires **cluster-scoped permissions** and approved platform workflows.
 
-### 3.2. Không đoán scope theo nhóm API
+### 3.2. Do Not Guess Scope From the API Group
 
-Một nhóm API có thể chứa nhiều loại scope:
+A single API group can contain resources of both scopes:
 
-- Core group **""** có **pods**, **services**, **configmaps** namespaced, nhưng cũng có **nodes**, **persistentvolumes**, **namespaces** cluster-scoped.
-- **rbac.authorization.k8s.io** có **roles**, **rolebindings** namespaced và **clusterroles**, **clusterrolebindings** cluster-scoped.
-- **storage.k8s.io** có **storageclasses**, **csidrivers**, **csinodes**, **volumeattachments** cluster-scoped.
-- **gateway.networking.k8s.io** có những resources như **Gateway**, **HTTPRoute** namespaced và **GatewayClass** cluster-scoped khi CRDs tương ứng được cài.
-- Một CRD định nghĩa scope riêng: custom resource có thể Namespaced hoặc Cluster tùy **spec.scope**.
+- The core group **""** contains namespaced **pods**, **services**, **configmaps**, alongside cluster-scoped **nodes**, **persistentvolumes**, and **namespaces**.
+- **rbac.authorization.k8s.io** contains namespaced **roles**, **rolebindings**, and cluster-scoped **clusterroles**, **clusterrolebindings**.
+- **storage.k8s.io** contains cluster-scoped **storageclasses**, **csidrivers**, **csinodes**, and **volumeattachments**.
+- **gateway.networking.k8s.io** contains namespaced **Gateway**/**HTTPRoute** and cluster-scoped **GatewayClass** when those CRDs are installed.
+- A CRD defines its own scope: custom resources can be Namespaced or Cluster depending on **`spec.scope`**.
 
-### 3.3. Bảng tham khảo: namespaced và cluster-scoped
+### 3.3. Reference Table: Namespaced vs. Cluster-Scoped
 
-| Lĩnh vực | Namespaced API resources | Cluster-scoped API resources |
+| Domain | Namespaced API Resources | Cluster-Scoped API Resources |
 | --- | --- | --- |
 | Workload | Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs | Nodes, PriorityClasses, RuntimeClasses |
-| Networking | Services, Endpoints/EndpointSlices, Ingresses, NetworkPolicies | IngressClasses; GatewayClasses nếu Gateway API được cài |
-| Storage | PersistentVolumeClaims, VolumeSnapshots nếu snapshot CRDs được cài | PersistentVolumes, StorageClasses, CSIDrivers, CSINodes, VolumeAttachments; VolumeSnapshotContents và VolumeSnapshotClasses nếu snapshot CRDs có cài |
+| Networking | Services, Endpoints/EndpointSlices, Ingresses, NetworkPolicies | IngressClasses; GatewayClasses if Gateway API is installed |
+| Storage | PersistentVolumeClaims; VolumeSnapshots if snapshot CRDs are installed | PersistentVolumes, StorageClasses, CSIDrivers, CSINodes, VolumeAttachments; VolumeSnapshotContents and VolumeSnapshotClasses if snapshot CRDs are installed |
 | RBAC | Roles, RoleBindings, ServiceAccounts | ClusterRoles, ClusterRoleBindings |
-| API extension | Custom resources có CRD scope Namespaced | CustomResourceDefinitions; custom resources có CRD scope Cluster; APIServices |
+| API extension | Custom resources whose CRD scope is Namespaced | CustomResourceDefinitions; custom resources whose CRD scope is Cluster; APIServices |
 | Admission | ResourceQuotas, LimitRanges | ValidatingWebhookConfigurations, MutatingWebhookConfigurations, ValidatingAdmissionPolicies, ValidatingAdmissionPolicyBindings |
-| Cluster tenancy | Pods/ConfigMaps/Secrets trong namespace | Namespace objects, Nodes, cluster-level identity/provider controls |
+| Cluster tenancy | Pods/ConfigMaps/Secrets inside a namespace | Namespace objects, Nodes, cluster-level identity/provider controls |
 
-**Không phải mọi loại liệt kê đều tồn tại sẵn trong mọi cluster.** Một số loại là CRDs/extension hoặc phụ thuộc Kubernetes version và platform, đặc biệt Gateway API, snapshot APIs và policy APIs. Hãy kiểm tra discovery trước khi viết RBAC hoặc controller.
+**Not every resource listed exists in every cluster.** Some are CRDs/extensions or depend on Kubernetes version and platform—especially Gateway API, snapshot APIs, and policy APIs. Verify discovery before writing RBAC or controllers.
 
-## 4. Namespace-scoped ResourceQuota kiểm soát điều gì?
+## 4. What Does a Namespace-Scoped ResourceQuota Control?
 
-**ResourceQuota** là một object **namespaced**, được admission dùng để giới hạn tổng số lượng objects hoặc tổng resource requests/limits **trong namespace đó** theo các hard quotas đã khai báo.
+**ResourceQuota** is a **namespaced** object evaluated at admission to cap aggregate object counts or total resource requests/limits **inside that namespace** per its declared `hard` caps.
 
 ~~~yaml
 apiVersion: v1
@@ -161,83 +161,83 @@ spec:
     requests.storage: 100Gi
 ~~~
 
-**Đây là ví dụ để giải thích, không phải manifest nên apply vào namespace checkout production.** Các hạn mức phải được quyết định theo nhu cầu, quota hiện tại và khả năng cluster; một số giá trị có đơn vị khác nhau.
+**This is an explanatory example, not a manifest to apply to a production `checkout` namespace.** Limits must be chosen based on demand, current usage, and cluster capacity; fields use differing units.
 
-### 4.1. Ý nghĩa quota fields
+### 4.1. Meaning of Quota Fields
 
-| Hard key | Đơn vị/ý nghĩa thường gặp |
+| Hard Key | Common Unit / Meaning |
 | --- | --- |
-| **requests.cpu** | Tổng CPU requests được khai báo bởi Pods/containers theo cơ chế tính quota |
-| **requests.memory** | Tổng memory requests |
-| **limits.cpu** | Tổng CPU limits |
-| **limits.memory** | Tổng memory limits |
-| **pods** | Số lượng Pods được tính theo ResourceQuota |
-| **count/configmaps** | Số object ConfigMap |
-| **count/secrets** | Số object Secret |
-| **count/deployments.apps** | Số object Deployment, nếu được API/quota hỗ trợ |
-| **services** | Số Service objects |
-| **services.loadbalancers** | Số Service type LoadBalancer theo quota hỗ trợ |
-| **services.nodeports** | Số Service dùng NodePort theo quota hỗ trợ |
-| **persistentvolumeclaims** | Số PVCs |
-| **requests.storage** | Tổng dung lượng được yêu cầu bởi PVCs |
-| **requests.ephemeral-storage** | Tổng ephemeral-storage requests nếu được cấu hình và hỗ trợ |
+| **requests.cpu** | Total CPU requests declared by Pods/containers per quota accounting |
+| **requests.memory** | Total memory requests |
+| **limits.cpu** | Total CPU limits |
+| **limits.memory** | Total memory limits |
+| **pods** | Count of Pods tracked under ResourceQuota |
+| **count/configmaps** | Count of ConfigMap objects |
+| **count/secrets** | Count of Secret objects |
+| **count/deployments.apps** | Count of Deployment objects, if supported by API/quota |
+| **services** | Count of Service objects |
+| **services.loadbalancers** | Count of LoadBalancer-type Services where supported by quota |
+| **services.nodeports** | Count of NodePort Services where supported by quota |
+| **persistentvolumeclaims** | Count of PVCs |
+| **requests.storage** | Total storage capacity requested by PVCs |
+| **requests.ephemeral-storage** | Total ephemeral-storage requests if configured and supported |
 
-Quota CPU/memory là **yêu cầu đã khai báo và được admission tính**, không phải tổng CPU usage theo thời gian. Quota không theo dõi hóa đơn cloud để tự tăng giảm hard limits.
+CPU/memory quotas track **declared values counted at admission**, not live CPU usage over time. Quotas do not inspect cloud bills to raise or lower `hard` limits automatically.
 
-### 4.2. Một namespace có quota không hạn chế namespace khác
+### 4.2. One Namespace's Quota Does Not Restrict Another Namespace
 
-Giả sử:
+Suppose:
 
 ~~~text
-Namespace checkout: requests.cpu <= 2 CPU
-Namespace analytics: requests.cpu <= 4 CPU
+Namespace checkout:       requests.cpu <= 2 CPU
+Namespace analytics:      requests.cpu <= 4 CPU
 Namespace internal-tools: requests.cpu <= 2 CPU
 
-Tổng mức hard quota giả định: 8 CPU
-Cluster allocatable thực tế: 6 CPU
+Hypothetical sum of hard quotas: 8 CPU
+Actual cluster allocatable:      6 CPU
 ~~~
 
-Ba namespaces **đều có thể ở dưới quota của chính mình**, nhưng khi đồng thời yêu cầu nhiều Pods có thể không đủ node capacity để schedule mọi Pod. Quota admission cho phép tạo Pod hợp lệ, còn scheduler đánh giá allocatable/constraints ở từng Node.
+All three namespaces **can stay below their own quotas**, yet when requesting Pods concurrently, the cluster may lack enough node capacity to schedule them all. Quota admission admits valid Pods, while the scheduler evaluates allocatable capacity and constraints on each Node.
 
-Ngược lại, cluster có CPU trống **không làm một namespace tự vượt hard quota**: nếu checkout đã dùng hết requests.cpu=2, Pod mới có thể bị quota admission từ chối, dù nodes còn nhiều CPU.
+Conversely, spare cluster CPU **does not let a namespace exceed its hard quota**: if `checkout` has consumed all `requests.cpu=2`, new Pods can be rejected by quota admission even while nodes sit largely idle.
 
-### 4.3. ResourceQuota không đặt giới hạn trên Nodes hoặc cloud instances
+### 4.3. ResourceQuota Sets No Limits on Nodes or Cloud Instances
 
-ResourceQuota trong checkout không có quyền kiểm soát:
+A ResourceQuota inside `checkout` cannot control:
 
-- Tổng số Nodes trên cluster.
-- Instance shape/type hoặc Auto Scaling Group size.
-- Số Namespaces được tạo trên cluster.
-- Số ClusterRoles/ClusterRoleBindings ở phạm vi cluster.
-- Số StorageClasses/PVs do admin hay provisioner tạo ở cấp cluster.
-- Tổng chi phí cloud CPU/disk/LB/network xuyên nhiều namespaces.
-- Global API Server QPS/etcd resources của cả cluster.
+- Total Nodes in the cluster.
+- Instance shapes/types or Auto Scaling Group sizes.
+- Number of Namespaces created in the cluster.
+- Cluster-wide ClusterRoles/ClusterRoleBindings.
+- Admin- or provisioner-created StorageClasses/PVs at cluster level.
+- Aggregate cloud CPU/disk/LB/network spend across namespaces.
+- Global API server QPS or cluster etcd capacity.
 
-Muốn đặt cluster-wide capacity/cost guardrails cần **node pool limits, cloud quotas/budgets, RBAC/admission, provisioning policies, platform governance** chứ không phải thêm một ResourceQuota vào một namespace tùy ý.
+Cluster-wide capacity and cost guardrails require **node pool limits, cloud quotas/budgets, RBAC/admission, provisioning policies, and platform governance**—not dropping a ResourceQuota into an arbitrary namespace.
 
-### 4.4. Quota có thể chặn Pod dù HPA đã tăng replicas
+### 4.4. Quotas Can Block Pods Even After HPA Raises Replicas
 
-Một Deployment/HPA có thể thay **spec.replicas** trong namespace, nhưng ReplicaSet tạo Pod tiếp theo phải vượt quota admission:
+A Deployment/HPA can change **`spec.replicas`** inside the namespace, yet the ReplicaSet creating new Pods must pass quota admission:
 
 ~~~text
 HPA desired replicas: 10
-Namespace quota pods: 5
-Pods đã tính quota: 5
-ReplicaSet cố tạo Pod thứ 6 -> admission reject
-Deployment chưa đủ replicas Ready
+Namespace pods quota: 5
+Pods counted in quota: 5
+ReplicaSet tries to create 6th Pod -> admission rejects
+Deployment lacks Ready replicas
 ~~~
 
-Không nên tăng node autoscaling limits để sửa lỗi này. Xem **ResourceQuota used/hard**, Deployment/ReplicaSet Events và kế hoạch phân bổ ngân sách namespace.
+Never raise node autoscaling caps to “fix” this error. Inspect **ResourceQuota `used/hard`**, Deployment/ReplicaSet Events, and namespace budget allocation plans.
 
-### 4.5. Quota count và tài nguyên thực có thể lệch nhau
+### 4.5. Count Quotas and Real Resources Can Diverge
 
-**count/configmaps** kiểm soát số ConfigMap objects; nó không đo tổng bytes của object như một chính sách kích thước tùy biến. Giới hạn kích thước API object và admission policies khác có thể áp dụng riêng.
+**`count/configmaps`** caps the number of ConfigMap objects; it does not enforce an arbitrary byte-size cap across configs. API object size limits and other admission policies apply separately.
 
-Tương tự **requests.storage** thường tính requested capacity của PVCs, không đo toàn bộ disk snapshots, IOPS, throughput, physical overprovisioning hoặc khoản phí provider ngoài Kubernetes. **Quotas không thay thế resource-specific guardrails.**
+Similarly, **`requests.storage`** normally sums PVC requested capacities rather than measuring snapshots, IOPS, throughput, physical overprovisioning, or external provider fees. **Quotas do not replace resource-specific guardrails.**
 
-## 5. LimitRange có nhiệm vụ khác ResourceQuota
+## 5. LimitRange Serves a Different Purpose Than ResourceQuota
 
-**LimitRange** trong namespace đặt default/min/max hoặc tỉ lệ request/limit cho Pods/containers/PVCs theo những resource types nó hỗ trợ. Nó giải quyết chuyện **mỗi object/container có cấu hình hợp lý**.
+A namespace **`LimitRange`** sets defaults, min/max bounds, or limit-to-request ratios for individual Pods/containers/PVCs across supported resource types. It ensures **each object/container is reasonably shaped**.
 
 ~~~yaml
 apiVersion: v1
@@ -262,57 +262,57 @@ spec:
         memory: 1Gi
 ~~~
 
-**Không apply mẫu này vào production ngay**: defaults, max/min phải phù hợp workloads và không tạo conflict giữa requests, limits và ResourceQuota.
+**Do not apply this sample straight to production**: defaults and min/max must suit your workloads without creating conflicts across requests, limits, and ResourceQuotas.
 
-| Cơ chế | Câu hỏi chính | Không giải quyết |
+| Mechanism | Primary Question | Does Not Solve |
 | --- | --- | --- |
-| **LimitRange** | Từng container/PVC hợp lệ trong namespace không? | Tổng cluster capacity, quyền sửa Node |
-| **ResourceQuota** | Tổng usage/requested resources của namespace đã vượt hard limit chưa? | Giới hạn toàn bộ namespaces, cloud spend |
-| **Scheduler** | Pod có thể nằm ở Node cụ thể theo requests/affinity/taints? | Billing và ResourceQuota đã cấp |
-| **Kubelet/runtime** | Container có tuân CPU/memory limits lúc chạy? | Quyết định cluster-wide allocation |
-| **Node autoscaler** | Có cần/có thể tạo thêm Node theo policy/provider? | Tạo thêm quota namespace tự động |
-| **Cloud quota/budget** | Provider có cấp được instance/disk/IP và chi phí trong ngưỡng? | Kiểm tra chi tiết từng PodSpec |
+| **LimitRange** | Is each container/PVC valid within the namespace? | Total cluster capacity, permission to alter Nodes |
+| **ResourceQuota** | Have namespace aggregate usage/requested totals breached hard limits? | Cross-namespace bounds, cloud spend |
+| **Scheduler** | Can the Pod fit a specific Node per requests/affinity/taints? | Billing and granted ResourceQuota |
+| **Kubelet/runtime** | Does the container obey CPU/memory limits at runtime? | Cluster-wide allocation decisions |
+| **Node autoscaler** | Can/should additional Nodes launch per policy/provider? | Automatically raising namespace quotas |
+| **Cloud quota/budget** | Will the provider supply instances/disks/IPs within spend limits? | Inspecting individual PodSpec details |
 
-### 5.1. Nếu quota yêu cầu requests nhưng Pod thiếu requests
+### 5.1. When Quota Requires Requests While a Pod Omits Them
 
-Khi namespace áp ResourceQuota **requests.cpu** hoặc **requests.memory**, Pod thiếu resource requests cần thiết có thể bị admission từ chối. **LimitRange** có thể cung cấp default requests/limits trước khi quota đánh giá trong admission chain được cấu hình, giúp workloads tuân thủ.
+When a namespace enforces **`requests.cpu`** or **`requests.memory`** ResourceQuotas, Pods omitting required resource requests can be rejected at admission. **`LimitRange`** can supply default requests/limits earlier in the configured admission chain so workloads pass cleanly.
 
-Tuy nhiên:
+However:
 
-- Default requests quá cao có thể làm Pod khó schedule và lãng phí capacity.
-- Default quá thấp làm scheduler xếp Pods dày, gây contention/OOM.
-- Quota used có thể thay đổi theo defaulting policy/Pod specs, nên cần kiểm tra object thực sau admission.
-- LimitRange không tự biết mỗi Java app cần bao nhiêu heap hoặc memory native.
+- Overly high default requests can make Pods hard to schedule and waste capacity.
+- Overly low defaults allow dense Pod packing, causing contention and OOMs.
+- Quota `used` can change under defaulting policies/Pod specs, so inspect actual post-admission objects.
+- LimitRange cannot know how much heap or native memory a given Java app requires.
 
-### 5.2. Không coi limits là reservation trên Node
+### 5.2. Never Treat Limits as Node Reservations
 
-Scheduler chủ yếu sử dụng **requests** khi quyết định Pod có vừa allocatable, còn CPU/memory limits tác động runtime. Một Node có CPU usage thấp có thể vẫn bị scheduler xem là hết chỗ cho request mới.
+The scheduler primarily checks **requests** against node allocatable capacity, whereas CPU/memory limits govern runtime enforcement. A Node with low live CPU usage can still be considered full for new requests by the scheduler.
 
-Ví dụ:
+Example:
 
 ~~~text
 Node allocatable CPU: 2000m
-Pods đang có tổng CPU requests: 1900m
-CPU usage thực tế: 250m
-Pod mới request: 200m
-=> Scheduler có thể báo Insufficient cpu, dù top đang thấp.
+Existing Pods total CPU requests: 1900m
+Actual CPU usage: 250m
+New Pod request: 200m
+=> Scheduler may report Insufficient cpu, even though top looks low.
 ~~~
 
-Hạn mức namespace không thể tự chuyển reservation sang một Node khác hoặc “nhường CPU” giữa nodes.
+Namespace quotas cannot move reservations to another Node or “share CPU” across nodes.
 
-## 6. Nodes, capacity, scheduler và autoscaling đều là bài toán toàn cluster
+## 6. Nodes, Capacity, Scheduling, and Autoscaling Are Cluster-Wide Concerns
 
-**Node** là resource **cluster-scoped**. Pod trong bất kỳ namespace nào cũng có thể được scheduler xem xét đặt lên một Node nếu đáp ứng scheduling constraints, trừ khi chính sách isolation/placement khác hạn chế.
+**Node** is a **cluster-scoped** resource. A Pod from any namespace can be considered by the scheduler for placement onto a Node if scheduling constraints match, unless restricted by isolation/placement policies.
 
-### 6.1. Node Capacity và Allocatable
+### 6.1. Node Capacity vs. Allocatable
 
-Các đại lượng quan trọng:
+Key quantities:
 
-- **Capacity**: CPU, memory, Pods và extended resources mà Node báo có.
-- **Allocatable**: phần có thể cấp cho Pods theo định nghĩa kubelet sau những khoản reserved tương ứng.
-- **Allocated requests**: các requests của Pods đã được scheduler xếp lên Node.
-- **Actual usage**: tài nguyên được sử dụng tại một thời điểm, có thể lấy qua metrics nếu có.
-- **Limits**: giới hạn runtime của containers; không đồng nghĩa scheduling reservation.
+- **Capacity:** CPU, memory, Pods, and extended resources reported by the Node.
+- **Allocatable:** portion available for Pods per kubelet configuration after system/kube reservations, not necessarily the full Capacity.
+- **Allocated requests:** requests of Pods already scheduled onto the Node.
+- **Actual usage:** live resource consumption at a point in time, available via metrics if deployed.
+- **Limits:** per-container runtime ceilings; not a scheduling reservation.
 
 ~~~bash
 kubectl get nodes -o wide
@@ -320,61 +320,61 @@ kubectl describe node <node-name>
 kubectl top nodes
 ~~~
 
-Lệnh **kubectl top nodes** cần metrics pipeline thích hợp và quyền RBAC; nếu không có metrics API thì lỗi không chứng minh Node thiếu capacity.
+**`kubectl top nodes`** requires an active metrics pipeline and RBAC permissions; if the metrics API is absent, command failure does not mean Nodes lack capacity.
 
-### 6.2. Quota không bảo đảm capacity reservation chuyên dụng
+### 6.2. Quotas Do Not Guarantee Dedicated Capacity Reservations
 
-Ví dụ namespace analytics được quota **requests.cpu: 8**, nhưng cluster chỉ có 4 CPU allocatable chưa được Pods khác request. Quota=8 nghĩa **tenant được phép khai báo tối đa 8 CPU requests theo namespace quota**, không phải platform đã đặt sẵn 8 CPU node resource cho tenant.
+Suppose namespace `analytics` holds quota **`requests.cpu: 8`**, while the cluster has only 4 unrequested allocatable CPUs remaining. Quota=8 means **the tenant is permitted to declare up to 8 CPU requests under namespace quota**, not that the platform reserved 8 physical node CPUs for that tenant.
 
-Nếu muốn bảo đảm mức capacity, cần thiết kế thêm:
+To guarantee capacity, design additional layers:
 
-- Node pools/node groups chuyên dụng hoặc headroom chung đã được tính toán.
-- NodeSelector, affinity, taints/tolerations và policy tương ứng.
-- Resource allocation/billing governance ở provider.
-- Scheduler priority/preemption strategy có kiểm soát.
-- PodDisruptionBudget và topology spread để duy trì availability.
-- Cost/quotas gắn với capacity thực.
+- Dedicated node pools/node groups or carefully calculated shared headroom.
+- `nodeSelector`, affinity, taints/tolerations, and enforcing policies.
+- Provider-level resource allocation and billing governance.
+- Controlled scheduler priority/preemption strategies.
+- PodDisruptionBudgets and topology spread to sustain availability.
+- Cost/quotas tied to real physical capacity.
 
-Không gán tenant “guaranteed 8 CPU” chỉ vì một YAML ResourceQuota ghi 8.
+Never tell a tenant they have a “guaranteed 8 CPUs” just because a ResourceQuota YAML says 8.
 
-### 6.3. Node autoscaler không chịu hạn mức namespace kiểu tổng chi phí
+### 6.3. Node Autoscalers Do Not Obey Namespace Quotas as Cost Budgets
 
-**Cluster Autoscaler** thường điều chỉnh kích thước những node groups đã cấu hình; **Karpenter** trên các nền tảng được hỗ trợ có thể provision NodeClaims theo NodePool/NodeClass constraints. Cả hai phản ứng với nhu cầu scheduling và các policies hạ tầng, không đơn giản là cộng hard limits của ResourceQuota.
+**Cluster Autoscaler** normally resizes configured node groups; **Karpenter** on supported platforms provisions NodeClaims within NodePool/NodeClass constraints. Both react to scheduling demand and infrastructure policies, not by summing ResourceQuota hard limits.
 
-Một Pod bị quota admission từ chối sẽ **không trở thành một Pod Unschedulable hợp lệ** để autoscaler xem và cấp Node. Một Pod được quota chấp nhận nhưng Pending do thiếu CPU có thể kích hoạt node autoscaling nếu group/pool/quotas/offerings cho phép.
+A Pod rejected by quota admission **never becomes a valid Unschedulable Pod** for the autoscaler to provision a Node for. A Pod admitted by quota yet Pending due to CPU shortage can trigger node autoscaling if groups/pools/quotas/offerings permit.
 
-### 6.4. Node group/NodePool giới hạn ở cấp hạ tầng
+### 6.4. Node Group / NodePool Limits Operate at the Infrastructure Layer
 
-Các giới hạn toàn cluster hoặc theo pool có thể gồm:
+Cluster-wide or per-pool bounds may include:
 
-- Min/max size của node group/managed node pool.
-- Limits CPU/memory/instance types, zones, capacity type ở NodePool/provider.
-- Cloud VM/vCPU quotas và khả năng cung ứng.
-- Subnet IPs và CNI pod IP/maxPods capacity.
-- DaemonSet overhead, kubeReserved/systemReserved, disk pressure.
-- Storage attach limits, topology và CNI/CSI readiness.
-- Pod resource requests/affinity/taints.
-- Budget/approval cho scale-up.
+- Min/max size of node groups or managed node pools.
+- CPU/memory/instance-type, zone, and capacity-type bounds in NodePools/providers.
+- Cloud VM/vCPU quotas and instance availability.
+- Subnet IP capacity and CNI pod IP/`maxPods` limits.
+- DaemonSet overhead, `kubeReserved`/`systemReserved`, and disk pressure.
+- Storage attach limits, topology, and CNI/CSI readiness.
+- Pod resource requests, affinity, and taints.
+- Scale-up budgets and approvals.
 
-**Không có một ResourceQuota namespace nào tự thay thế toàn bộ các giới hạn đó.** Hơn nữa, việc thay min/max/NodePool có thể tác động tất cả tenants, nên phải thuộc platform owner.
+**No namespace ResourceQuota replaces any of those limits.** Moreover, changing min/max/NodePools affects all tenants, so those controls belong to the platform owner.
 
-### 6.5. Không dùng các controls nguy hiểm để chữa Pending
+### 6.5. Never Use Dangerous Controls to Fix Pending Pods
 
-Khi thấy Pod Pending, đừng tự:
+When Pods are Pending, never:
 
-- Xóa Node taints cô lập workloads.
-- Giảm CPU/memory requests thiếu căn cứ.
-- Đặt tất cả Pods thành system-cluster-critical.
-- Tăng node pool max size không qua cost review.
-- Xóa Pods của namespace khác để lấy chỗ.
-- Sửa ClusterRole để có quyền drain Nodes.
-- Thay StorageClass/zone để cố mount một PVC.
+- Remove Node taints isolating workloads.
+- Slash CPU/memory requests without justification.
+- Set every Pod to `system-cluster-critical`.
+- Raise node pool max size without cost review.
+- Delete another namespace's Pods to make room.
+- Edit a ClusterRole to gain permission to drain Nodes.
+- Change StorageClass or zone blindly to force a PVC mount.
 
-Hãy đọc **FailedScheduling Events**, so Node Allocatable và Pod requirements, rồi trao đổi với platform owner nếu bottleneck nằm ở cluster-scoped capacity.
+Inspect **`FailedScheduling` Events**, compare Node Allocatable against Pod requirements, and work with the platform owner when the bottleneck is cluster-scoped capacity.
 
-## 7. Storage: PVC có namespace nhưng PV và StorageClass không
+## 7. Storage: PVCs Have Namespaces, While PVs and StorageClasses Do Not
 
-Một ví dụ quan trọng nhất về **namespaced request với cluster-scoped impact** là persistent storage.
+One of the clearest examples of **namespaced requests with cluster-scoped impact** is persistent storage.
 
 ~~~mermaid
 flowchart LR
@@ -383,10 +383,10 @@ flowchart LR
     CSI --> DISK["Disk / storage backend"]
     CSI --> PV["PersistentVolume cluster-scoped"]
     PV --> PVC
-    PVC --> POD["Pod sử dụng PVC"]
+    PVC --> POD["Pod using PVC"]
 ~~~
 
-### 7.1. PersistentVolumeClaim là yêu cầu của namespace
+### 7.1. PersistentVolumeClaim Is a Namespaced Request
 
 ~~~yaml
 apiVersion: v1
@@ -403,28 +403,28 @@ spec:
       storage: 10Gi
 ~~~
 
-**PVC checkout/app-data** là namespaced. ResourceQuota checkout có thể giới hạn:
+**PVC `checkout/app-data`** is namespaced. `checkout`'s ResourceQuota can cap:
 
-- **persistentvolumeclaims**: số claim.
-- **requests.storage**: tổng dung lượng requests.
-- Những storage-class-specific quota keys được hỗ trợ, ví dụ **fast-ssd.storageclass.storage.k8s.io/requests.storage** và **fast-ssd.storageclass.storage.k8s.io/persistentvolumeclaims** để tính riêng PVC dùng StorageClass đó.
+- **`persistentvolumeclaims`**: claim count.
+- **`requests.storage`**: total requested storage capacity.
+- Supported storage-class-specific quota keys, such as **`fast-ssd.storageclass.storage.k8s.io/requests.storage`** and **`fast-ssd.storageclass.storage.k8s.io/persistentvolumeclaims`**, to track PVCs using that StorageClass separately.
 
-Nhưng **PVC không chứa bản thân đĩa vật lý** và quota không đảm bảo disk/volume được tạo thành công.
+Yet **a PVC does not contain the physical disk itself**, and quota does not guarantee disk/volume creation succeeds.
 
-### 7.2. PersistentVolume là cluster-scoped
+### 7.2. PersistentVolume Is Cluster-Scoped
 
-Sau khi provision/bind, Kubernetes có một **PV** đại diện storage resource được chia sẻ quản trị ở cấp cluster. PV chứa thông tin như:
+Once provisioned/bound, Kubernetes creates a **PV** representing the shared, cluster-managed storage resource. A PV tracks:
 
-- Capacity/accessModes.
-- StorageClass và driver.
+- Capacity and `accessModes`.
+- StorageClass and driver.
 - Reclaim policy.
-- Node affinity/topology nếu có.
-- ClaimRef khi PV Bound.
-- CSI volume handle và các thuộc tính tích hợp backend.
+- Node affinity/topology if present.
+- `claimRef` when Bound.
+- CSI volume handle and backend integration properties.
 
-**PV cluster-scoped không có metadata.namespace**, dù nó có thể Bound vào một PVC của namespace checkout. Không dùng **kubectl -n checkout get pv** như thể PV thuộc namespace đó.
+**A cluster-scoped PV has no `metadata.namespace`**, even when Bound to a PVC in `checkout`. Do not run **`kubectl -n checkout get pv`** expecting PVs to live inside that namespace.
 
-Ví dụ lệnh chỉ đọc:
+Read-only inspection commands:
 
 ~~~bash
 kubectl -n checkout get pvc app-data -o wide
@@ -432,69 +432,69 @@ kubectl get pv
 kubectl get storageclass
 ~~~
 
-### 7.3. StorageClass là quyết định nền tảng, không phải cấu hình tenant vô hại
+### 7.3. StorageClass Is a Platform Decision, Not a Harmless Tenant Setting
 
-Một **StorageClass** có thể định nghĩa:
+A **StorageClass** can define:
 
 - CSI provisioner.
-- Parameters của disk type, encryption và provider.
-- **reclaimPolicy** mặc định cho PV provision mới.
-- **volumeBindingMode** như **WaitForFirstConsumer** hoặc **Immediate**.
-- **allowVolumeExpansion**.
-- Allowed topologies theo provider.
+- Disk type, encryption, and provider parameters.
+- Default **`reclaimPolicy`** for dynamically provisioned PVs.
+- **`volumeBindingMode`** such as **`WaitForFirstConsumer`** or **`Immediate`**.
+- **`allowVolumeExpansion`**.
+- Provider-allowed topologies.
 
-Sai sót StorageClass/default StorageClass có thể ảnh hưởng PVC được tạo ở **nhiều namespaces**, gây disk type/cost sai, PVC Pending, storage topology conflict, hoặc retention không mong muốn.
+A misconfigured StorageClass or default StorageClass can affect PVCs across **multiple namespaces**, causing wrong disk types/costs, Pending PVCs, storage topology conflicts, or unintended retention.
 
-**Không trao quyền create/patch StorageClasses cho tenant chỉ cần dùng PVC**. Cho team chọn từ danh sách StorageClasses đã được platform phê duyệt.
+**Never grant `create/patch StorageClasses` to tenants who only need PVCs.** Let teams choose from platform-approved StorageClasses.
 
-### 7.4. ResourceQuota về storage không giới hạn toàn bộ storage bills
+### 7.4. Storage ResourceQuotas Do Not Cap All Storage Bills
 
-Ngay cả khi namespace có **requests.storage: 100Gi**, những nguồn chi phí/rủi ro khác vẫn tồn tại:
+Even when a namespace caps **`requests.storage: 100Gi`**, other cost and risk sources remain:
 
-- Snapshot và backup data size theo backend.
-- Provider disk minimum size và IOPS/throughput.
-- Volumes bị orphan/retained ngoài quá trình xóa PVC.
-- Existing static PVs chưa có PVC.
-- Storage replication, cross-zone/cross-region transfer.
-- VolumeSnapshotContents hoặc custom storage CRDs ở cấp cluster.
-- Backend quotas theo account, project, region, zone.
+- Snapshot and backup storage size in the backend.
+- Provider minimum disk sizes and IOPS/throughput fees.
+- Orphaned/retained volumes outside PVC deletion.
+- Pre-existing static PVs without PVCs.
+- Storage replication and cross-zone/cross-region transfer.
+- Cluster-level `VolumeSnapshotContent` or custom storage CRDs.
+- Backend quotas per account, project, region, and zone.
 
-**Quota request không đồng nghĩa hóa đơn storage tối đa 100 GiB.** Cần lifecycle và cost monitoring ở provider, cùng policy tạo snapshot, reclaim và orphan detection.
+**Request quota does not equal a maximum storage bill of 100 GiB.** Track lifecycle and provider costs separately alongside snapshot, reclaim, and orphan-detection policies.
 
-### 7.5. Reclaim policy: Delete và Retain
+### 7.5. Reclaim Policy: Delete vs. Retain
 
-Một PV có **persistentVolumeReclaimPolicy: Delete** thường được controller/driver xử lý xóa volume backend khi claim giải phóng theo các điều kiện hệ thống; **Retain** giữ PV/backend cho quản trị thủ công.
+A PV with **`persistentVolumeReclaimPolicy: Delete`** is typically cleaned up from the storage backend by the controller/driver when its claim is released under system rules; **`Retain`** preserves the PV and backend volume for manual administration.
 
-Đừng sửa reclaim policy hoặc xóa PV/PVC để “giải phóng quota” mà không hiểu dữ liệu:
+Never edit reclaim policies or delete PVs/PVCs to “free quota” without understanding the data:
 
-- **Xóa PVC** có thể dẫn tới xóa disk nếu chính sách Delete.
-- **Retain** có thể giữ disk và chi phí dù ResourceQuota của namespace giảm.
-- **PVC protection/PV protection/finalizers** có mục đích tránh data loss trong các lifecycle nhất định.
-- **Không force delete finalizers** chỉ để làm object biến mất.
-- CSI/PV may need storage admin to reclaim volume safely.
+- **Deleting a PVC** can delete the underlying cloud disk under `Delete`.
+- **`Retain`** can leave disks and charges active even after namespace quota drops.
+- **PVC/PV protection finalizers** exist to prevent accidental data loss during specific lifecycle states.
+- **Never force-delete finalizers** just to make an object vanish.
+- CSI/PVs may require a storage admin to reclaim volumes safely.
 
-### 7.6. Topology còn ảnh hưởng scheduling
+### 7.6. Topology Also Affects Scheduling
 
-Một PVC **Bound** vào volume ở **zone-a** có thể yêu cầu Pod ở node tương thích zone-a. Một NodePool chỉ provision được zone-b không giải quyết Pod Pending đó.
+A PVC **Bound** to a volume in **`zone-a`** may constrain its Pod to compatible `zone-a` nodes. A NodePool provisioning only in `zone-b` cannot resolve that Pending Pod.
 
-**WaitForFirstConsumer** hỗ trợ chọn binding topology khi consumer Pod được scheduling trong những cấu hình phù hợp, nhưng **không phải chức năng tự động chuyển một PV đã Bound sang zone khác**.
+**`WaitForFirstConsumer`** helps select binding topology when the consumer Pod schedules in supported setups, yet **cannot automatically migrate an already-Bound PV to another zone**.
 
-### 7.7. VolumeSnapshots: phân biệt object levels
+### 7.7. VolumeSnapshots: Distinguish Object Levels
 
-Nếu snapshot CRDs được cài:
+When snapshot CRDs are installed:
 
-- **VolumeSnapshot** là namespaced và liên kết PVC.
-- **VolumeSnapshotContent** thường cluster-scoped, đại diện snapshot content/backend identity.
-- **VolumeSnapshotClass** cluster-scoped, chọn driver/policy.
-- Snapshot CRD/CSI implementation có lifecycle/quota/policy riêng.
+- **`VolumeSnapshot`** is namespaced and links to a PVC.
+- **`VolumeSnapshotContent`** is normally cluster-scoped, representing snapshot content and backend identity.
+- **`VolumeSnapshotClass`** is cluster-scoped, selecting driver and deletion policy.
+- Snapshot CRD/CSI implementations carry their own lifecycles, quotas, and policies.
 
-**Không dựa duy nhất vào requests.storage của PVC** để cho rằng mọi snapshot đã được kiểm soát. API snapshot quotas, cloud snapshot inventory, retention/backup controls phụ thuộc hạ tầng và các policies được cài.
+**Do not rely solely on PVC `requests.storage`** to assume snapshots are controlled. Snapshot API quotas, cloud snapshot inventories, and retention/backup governance depend on infrastructure and installed policies.
 
-## 8. Network: Namespace không phải một firewall tự động
+## 8. Networking: A Namespace Is Not an Automatic Firewall
 
-Mặc định Kubernetes networking model cho phép Pods giao tiếp qua network theo khả năng CNI, trừ khi có network/security policies chặn. **Chỉ tạo namespaces riêng không tự chặn Pod A ở checkout gọi Pod B ở analytics**.
+By default, Kubernetes networking allows Pods to communicate over the network per CNI capabilities unless blocked by network/security policies. **Creating separate namespaces alone does not stop Pod A in `checkout` from calling Pod B in `analytics`.**
 
-### 8.1. NetworkPolicy là namespaced và có scope theo Pods
+### 8.1. NetworkPolicy Is Namespaced and Scoped to Pods
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -508,28 +508,28 @@ spec:
     - Ingress
 ~~~
 
-Mẫu này áp cho **mọi Pods trong namespace checkout** và chọn policy ingress có danh sách ingress rules rỗng, nhằm default-deny ingress theo semantics NetworkPolicy khi CNI hỗ trợ.
+This example selects **every Pod in namespace `checkout`** and defines an ingress policy with an empty ingress rules list—acting as default-deny ingress under NetworkPolicy semantics when enforced by the CNI.
 
-**Không apply vào namespace đang chạy dịch vụ thật nếu chưa có kế hoạch ingress/DNS/health checks**. Nó có thể làm traffic hợp lệ bị chặn.
+**Do not apply to a live service namespace without planning ingress, DNS, and health checks.** It can sever legitimate traffic.
 
 NetworkPolicy:
 
-- Có namespace.
-- Chọn Pods tại namespace của policy.
-- Có thể cho phép từ namespaceSelector/podSelector, CIDR, ports theo syntax.
-- Cần CNI plugin thực thi; object tồn tại không tự bảo đảm dataplane chặn traffic.
-- Không trực tiếp giới hạn quyền gọi Kubernetes API hay ai được sửa Node/StorageClass.
-- Không tự bảo đảm mọi hostNetwork/node-local traffic được kiểm soát như Pod traffic thông thường.
+- Is namespaced.
+- Selects Pods inside the policy's namespace.
+- Can allow peers via `namespaceSelector`/`podSelector`, CIDR, and ports per syntax.
+- Requires an enforcing CNI plugin; creating the object alone does not guarantee dataplane packet filtering.
+- Does not directly restrict Kubernetes API permissions or who can modify Nodes/StorageClasses.
+- Does not automatically control all `hostNetwork`/node-local paths like normal Pod traffic.
 
-### 8.2. Network isolation và admission/RBAC phải đi cùng nhau
+### 8.2. Network Isolation and Admission/RBAC Must Work Together
 
-Nếu người dùng có quyền **create/patch NetworkPolicies** trong một namespace, họ có thể mở/chặn traffic theo các policies của namespace đó trong giới hạn provider. Nếu người dùng có quyền sửa **Namespace labels** được network policy selectors tin cậy, họ có thể ảnh hưởng nhiều chính sách liên namespace.
+If users can **create/patch NetworkPolicies** inside a namespace, they can open or block flows under that namespace's policies within provider constraints. If users can edit **Namespace labels** trusted by network policy selectors, they can influence cross-namespace policies.
 
-**Bảo vệ labels làm security boundaries** bằng RBAC/admission; không dùng tên namespace hoặc nhãn do tenant tự thay làm bằng chứng đáng tin.
+**Protect labels acting as security boundaries** via RBAC/admission; never trust namespace names or tenant-editable labels as unverified proof.
 
-### 8.3. Services và Ingress/Gateway có thể gây tác động ngoài namespace
+### 8.3. Services and Ingress/Gateway Can Trigger Cluster-External Effects
 
-Một Service namespaced:
+A namespaced Service:
 
 ~~~yaml
 apiVersion: v1
@@ -546,39 +546,39 @@ spec:
       targetPort: 8443
 ~~~
 
-có thể kích hoạt cloud controller tạo load balancer, IP và network rules. **Đây là ví dụ minh họa, không apply**. Một Service type LoadBalancer cần policy kiểm soát exposure, annotations, cost và provider quotas.
+can trigger a cloud controller to provision a load balancer, public IP, and firewall rules. **This is an illustrative example—do not apply.** LoadBalancer Services require policies governing exposure, annotations, cost, and provider quotas.
 
-ResourceQuota có thể hạn chế số Service LoadBalancer theo khóa **services.loadbalancers**, nhưng:
+ResourceQuota can cap LoadBalancer Service count using **`services.loadbalancers`**, yet:
 
-- Không xác minh mọi Service có private/public exposure đúng policy.
-- Không kiểm soát mọi chi phí cloud LB hoặc egress.
-- Không thay cloud IAM/firewall.
-- Không quyết định TLS, WAF, DNS hoặc Ingress/Gateway routes.
-- Không đảm bảo LB controller hoạt động.
+- Does not verify whether each Service's public/private exposure complies with policy.
+- Does not cap cloud LB bandwidth/processing spend or egress.
+- Does not replace cloud IAM or firewalls.
+- Does not govern TLS, WAF, DNS, or Ingress/Gateway routes.
+- Does not guarantee the LB controller is healthy.
 
-### 8.4. GatewayClass/IngressClass ở cấp cluster
+### 8.4. Cluster-Level `GatewayClass` / `IngressClass`
 
-**IngressClass** và **GatewayClass** (nếu Gateway API có cài) là cluster-scoped, định nghĩa lớp controller/parameters hoặc cơ chế chọn hạ tầng chung.
+**`IngressClass`** and **`GatewayClass`** (if Gateway API is installed) are cluster-scoped, defining controller classes, parameters, or shared infrastructure selection.
 
-Một **Ingress/HTTPRoute** có thể là namespaced nhưng tham chiếu hoặc phụ thuộc vào class/controllers dùng chung. Do đó:
+A namespaced **`Ingress`/`HTTPRoute`** references or depends on shared classes and controllers. Accordingly:
 
-- Application team có thể tạo routes theo quyền được cấp.
-- Platform quản lý class/controllers và những giới hạn cross-namespace/reference grants tương ứng.
-- Cross-namespace routing của Gateway API có các điều kiện cho phép riêng; không giả định route từ namespace bất kỳ được attach vào mọi Gateway.
-- Chuyển default IngressClass/GatewayClass là quyết định ảnh hưởng nhiều tenants.
+- Application teams can create routes within granted permissions.
+- Platform manages classes, controllers, and cross-namespace `ReferenceGrant`/attachment rules.
+- Gateway API cross-namespace routing has explicit permission requirements; never assume routes in any namespace can attach to any Gateway.
+- Changing the default `IngressClass`/`GatewayClass` impacts multiple tenants.
 
-**Namespace quota không phải traffic shaping hoặc load balancer cost cap.** Cần network governance, cloud quotas/budgets và observability riêng.
+**Namespace quotas are not traffic shaping or load-balancer cost caps.** Separate network governance, cloud quotas/budgets, and observability are required.
 
-## 9. Cluster-scoped RBAC: ranh giới quan trọng của multi-tenancy
+## 9. Cluster-Scoped RBAC: A Critical Multi-Tenancy Boundary
 
-RBAC có hai mức quyền thường dùng:
+RBAC operates at two common scope levels:
 
-- **Role**: định nghĩa quyền namespaced.
-- **RoleBinding**: gắn Role hoặc ClusterRole với subject trong **namespace của Binding**.
-- **ClusterRole**: định nghĩa quyền tái sử dụng, có thể gồm namespaced hoặc cluster-scoped resource rules.
-- **ClusterRoleBinding**: gắn ClusterRole ở **phạm vi cluster**, cấp quyền theo scope resource.
+- **`Role`**: defines namespaced permissions.
+- **`RoleBinding`**: binds a Role or ClusterRole to subjects **within the binding's namespace**.
+- **`ClusterRole`**: defines reusable rules covering namespaced or cluster-scoped resources.
+- **`ClusterRoleBinding`**: binds a ClusterRole **cluster-wide**, granting rights across all applicable scopes.
 
-### 9.1. RoleBinding tới ClusterRole không tự mở toàn cluster
+### 9.1. A RoleBinding Pointing to a ClusterRole Does Not Open the Whole Cluster
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -605,53 +605,53 @@ roleRef:
   name: read-pod-metadata-example
 ~~~
 
-Binding này cấp quyền **Pods trong checkout** cho ServiceAccount tương ứng; **không tự cấp quyền read Pods analytics**.
+This binding grants permission over **Pods inside `checkout`** to that ServiceAccount; **it does not grant read access to Pods in `analytics`**.
 
-**Đây là một ví dụ toàn cảnh, không apply**: nó có tạo ClusterRole toàn cluster, nên quyền triển khai thuộc platform owner. Để tránh cluster-scoped changes trong lab, dùng Role trong namespace thử nghiệm thay thế.
+**This is a conceptual example—do not apply**: it creates a cluster-scoped ClusterRole, which belongs to platform owners. To avoid cluster-scoped changes in labs, use a namespaced Role in your test namespace instead.
 
-### 9.2. RoleBinding không cấp quyền Nodes cluster-scoped
+### 9.2. A RoleBinding Cannot Grant Cluster-Scoped Node Access
 
-Nếu ClusterRole chứa **resources: ["nodes"]** và chỉ được bind bằng RoleBinding ở checkout, binding namespaced đó **không cấp quyền get Nodes** cluster-scoped. Muốn get Nodes cần cơ chế cluster-scoped authorization phù hợp, thường ClusterRoleBinding.
+If a ClusterRole specifies **`resources: ["nodes"]`** and is bound only via a RoleBinding in `checkout`, that namespaced binding **does not grant permission to `get nodes`** at cluster scope. Reading Nodes requires cluster-scoped authorization, typically a ClusterRoleBinding.
 
-Không dùng RoleBinding với kỳ vọng “đọc một Node trong namespace checkout”: **Node không có namespace checkout**.
+Never create a RoleBinding expecting to “read a Node in namespace `checkout`”: **Nodes do not belong to `checkout`**.
 
-### 9.3. Các đặc quyền nguy hiểm cần bảo vệ
+### 9.3. High-Risk Cluster Privileges to Protect
 
-- **create/patch nodes**, **node/proxy** hoặc quyền node control khác.
-- **create/update namespaces**: có thể ảnh hưởng tenancy/policy selectors.
-- **create/patch clusterroles**, **clusterrolebindings**.
-- **bind**, **escalate**, **impersonate** RBAC verbs.
-- **create/patch storageclasses** hoặc **persistentvolumes**.
-- **create/patch validatingwebhookconfigurations**, **mutatingwebhookconfigurations**.
-- **create/patch customresourcedefinitions** (mở/đổi API toàn cluster).
-- **create/patch priorityclasses**, **runtimeclasses**.
-- **create/patch nodepools/nodeclaims** theo autoscaler/provider đã cài.
-- Quyền cloud IAM/node pool APIs nằm ngoài RBAC Kubernetes.
+- **`create/patch nodes`**, **`node/proxy`**, or other node-control rights.
+- **`create/update namespaces`**: can alter tenancy and policy selectors.
+- **`create/patch clusterroles`**, **`clusterrolebindings`**.
+- **`bind`**, **`escalate`**, **`impersonate`** RBAC verbs.
+- **`create/patch storageclasses`** or **`persistentvolumes`**.
+- **`create/patch validatingwebhookconfigurations`**, **`mutatingwebhookconfigurations`**.
+- **`create/patch customresourcedefinitions`** (adds/alters cluster-wide API surface).
+- **`create/patch priorityclasses`**, **`runtimeclasses`**.
+- **`create/patch nodepools/nodeclaims`** per installed autoscaler/provider.
+- Cloud IAM / node-pool API permissions outside Kubernetes RBAC.
 
-Một namespace admin không nên mặc nhiên có toàn bộ các quyền này. Ngoài ra, **create Pods, Deployments, Secrets hoặc ServiceAccounts/token trong namespace** cũng có thể là quyền mạnh, tạo đường truy cập dữ liệu/credential, nên cần least privilege.
+A namespace admin should not automatically hold any of these. Moreover, **`create` on Pods, Deployments, Secrets, or ServiceAccounts/tokens within a namespace** is also sensitive—providing indirect paths to data/credentials—and requires least privilege.
 
-### 9.4. Không lạm dụng ClusterRoleBinding
+### 9.4. Do Not Overuse ClusterRoleBindings
 
-Để cho một CI pipeline triển khai Deployment trong checkout, thường cần **Role/RoleBinding ở checkout**, không cần một ClusterRoleBinding cho phép patch Deployments mọi namespace.
+To let a CI pipeline deploy Deployments in `checkout`, a **Role/RoleBinding in `checkout`** normally suffices—never grant a ClusterRoleBinding to patch Deployments across all namespaces.
 
-Các controllers thật sự cần watch nodes/all namespaces phải được xét:
+Controllers that genuinely must watch nodes or all namespaces should be reviewed for:
 
-- Các resources/verbs tối thiểu.
-- Nhóm namespaces được phép quan sát, nếu có thể giảm scope.
-- ServiceAccount và token lifecycle.
+- Minimal resources and verbs.
+- Narrowed target namespaces if scope can be reduced.
+- ServiceAccount and token lifecycle.
 - Admission/OPA/Kyverno constraints.
-- Audit log và rotation.
-- Không cấp cluster-admin chỉ vì controller thiếu một quyền không liên quan.
+- Audit logging and credential rotation.
+- Never granting `cluster-admin` simply because a controller lacked one unrelated right.
 
-### 9.5. Hạn chế quyền cluster-scoped không chỉ bằng namespace isolation
+### 9.5. Namespace Isolation Alone Cannot Constrain Cluster-Scoped RBAC
 
-**Namespace không giới hạn một identity đã được cấp ClusterRoleBinding rộng**. Một người có quyền all namespaces vẫn có thể thao tác nhiều namespaces bất kể chúng có ResourceQuota riêng.
+**Namespaces do not constrain an identity holding a broad ClusterRoleBinding.** Anyone with all-namespace rights can modify multiple namespaces regardless of their individual ResourceQuotas.
 
-Mỗi tenant cần được bảo vệ bằng **RBAC tổng hợp từ mọi bindings**, admission governance, audit và provider controls. Không dùng ResourceQuota như một cơ chế kiểm soát ai được sửa RBAC.
+Protect every tenant via **cumulative RBAC auditing across all bindings**, admission governance, auditing, and provider controls. Never treat ResourceQuota as an RBAC access control.
 
-## 10. Namespace chính nó là cluster-scoped resource
+## 10. Namespace Itself Is a Cluster-Scoped Resource
 
-**Namespace object không nằm trong một namespace khác**, nên không thể tạo ResourceQuota “cho namespace cha” để giới hạn số namespaces con như một cây thư mục.
+**A Namespace object does not sit inside a parent namespace**, so you cannot create a “parent-namespace ResourceQuota” to cap child namespaces like nested folders.
 
 ~~~bash
 kubectl api-resources --namespaced=false
@@ -660,52 +660,52 @@ kubectl auth can-i patch namespaces
 kubectl auth can-i delete namespaces
 ~~~
 
-Các lệnh **auth can-i** kiểm tra quyền, không tạo/sửa/xóa namespace. Không tự cấp các quyền trên trong lab.
+These **`auth can-i`** commands only check permissions; they do not create, edit, or delete namespaces. Never grant yourself these privileges in a lab.
 
-### 10.1. Vì sao quyền create namespaces nhạy cảm?
+### 10.1. Why Is `create namespaces` Permission Sensitive?
 
-Người có quyền tạo namespaces có thể:
+Someone allowed to create namespaces can:
 
-- Tạo nhiều tenancy scopes mới.
-- Né những ResourceQuota/LimitRange/NetworkPolicy mà platform chỉ cài ở namespaces hiện hữu, nếu không có policy bootstrap tự động.
-- Gây chi phí API objects, controller watches, admission và quản trị.
-- Tạo namespaces với labels ảnh hưởng admission/webhook/network policies.
-- Đưa workload vào namespace mới chưa được quản trị đúng nếu có quyền tạo Pods tại đó.
+- Spin up arbitrary new tenancy scopes.
+- Bypass ResourceQuotas, LimitRanges, and NetworkPolicies installed only in existing namespaces if policy bootstrapping is not automated.
+- Increase API object load, controller watches, admission traffic, and management overhead.
+- Create namespaces carrying labels that trigger admission/webhook/network policy matching.
+- Launch workloads in new un-governed namespaces if they also hold Pod-creation rights there.
 
-Tuy nhiên **create namespace không tự cấp quyền tạo Pod hoặc ClusterRoleBinding** cho user đó. RBAC permissions vẫn được kiểm tra riêng. Rủi ro nằm ở việc tổ hợp quyền và quá trình bootstrap governance.
+Still, **`create namespace` does not automatically grant permission to create Pods or ClusterRoleBindings** there. RBAC checks apply independently. The danger lies in combined privileges and missing policy bootstrapping.
 
-### 10.2. Cần namespace provisioning workflow thay vì tự do tạo
+### 10.2. Use a Namespace Provisioning Workflow Instead of Free-Form Creation
 
-Một mô hình an toàn có thể dùng:
+A safe onboarding pattern:
 
-1. Tenant gửi yêu cầu namespace và mục đích/SLO/budget.
-2. Platform kiểm tra owner, isolation requirements, data classification.
-3. Controller/GitOps tạo Namespace.
-4. Gắn ResourceQuota, LimitRange, PSA labels, NetworkPolicy defaults.
-5. Tạo ServiceAccounts, RoleBindings, image/admission rules.
-6. Gắn cost allocation labels và workload monitoring.
-7. Kiểm tra policy compliance và alerts trước khi tenant triển khai workload.
-8. Có vòng đời review, cleanup namespaces không dùng và orphaned resources.
+1. Tenant requests a namespace along with purpose, SLO, and budget.
+2. Platform verifies owner, isolation needs, and data classification.
+3. Controller/GitOps provisions the Namespace.
+4. Automatically attaches ResourceQuota, LimitRange, PSA labels, and default NetworkPolicies.
+5. Provisions ServiceAccounts, RoleBindings, and image/admission rules.
+6. Attaches cost-allocation labels and workload monitoring.
+7. Verifies policy compliance and alerts before the tenant deploys workloads.
+8. Enforces periodic review and cleanup of unused namespaces and orphaned resources.
 
-Đây là **onboarding tự động hóa**, không phải tạo Namespace rồi phó mặc mặc định để tenant tự cài mọi chính sách.
+This is **automated onboarding**, not creating a bare Namespace and leaving tenants to configure guardrails themselves.
 
-### 10.3. Namespace deletion là thao tác có blast radius lớn
+### 10.3. Deleting a Namespace Has a Large Blast Radius
 
-Xóa namespace sẽ yêu cầu xóa hàng loạt namespaced resources của namespace đó. Nó có thể dẫn đến:
+Deleting a namespace triggers deletion of every namespaced resource inside it. This can cause:
 
-- Pods/Jobs/Deployments bị xóa.
-- Services/Ingress/NetworkPolicies mất đi.
-- PVCs bị xóa và có thể tác động disks theo reclaim policy.
-- GitOps controllers có thể tạo lại object hoặc gặp lỗi.
-- Finalizers/CSI có thể khiến Namespace ở Terminating.
+- Deletion of Pods, Jobs, and Deployments.
+- Loss of Services, Ingresses, and NetworkPolicies.
+- Deletion of PVCs and potentially backend disks per reclaim policy.
+- GitOps controllers recreating objects or throwing errors.
+- Finalizers/CSI holding the Namespace stuck in `Terminating`.
 
-Không dùng **kubectl delete namespace production** để “giải phóng quota”. Trước xóa cần backup, xác minh storage retention, phụ thuộc liên namespace, cloud resources và owner approval.
+Never run **`kubectl delete namespace production`** to “free quota.” Before deletion, verify backups, storage retention, cross-namespace dependencies, cloud resources, and owner approval.
 
-## 11. CRD là cluster-scoped, nhưng custom resources có thể namespaced
+## 11. CRDs Are Cluster-Scoped, Yet Custom Resources Can Be Namespaced
 
-**CustomResourceDefinition (CRD)** là API resource **cluster-scoped**, vì nó đăng ký một loại API/resource cho toàn cluster. Tuy nhiên những **custom resource objects** được tạo dựa trên CRD có thể có scope là **Namespaced** hoặc **Cluster**.
+A **`CustomResourceDefinition` (CRD)** is a **cluster-scoped** API resource because it registers a new API/resource type across the whole cluster. However, **custom resource objects** instantiated from that CRD can have **`Namespaced`** or **`Cluster`** scope.
 
-Ví dụ rút gọn từ một CRD giả định:
+Abbreviated hypothetical CRD:
 
 ~~~yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -734,38 +734,38 @@ spec:
                   type: string
 ~~~
 
-**Đây chỉ là cấu trúc minh họa**, không phải CRD nên cài trong lab. CRDs làm thay đổi API surface của cả cluster; cần validation schema, API review, conversion/upgrade strategy và controller owner.
+**This is purely illustrative structure**—do not install CRDs in the lab. CRDs alter the cluster-wide API surface and require schema validation, API review, conversion/upgrade planning, and a controller owner.
 
-Nếu **spec.scope: Namespaced**, một object custom resource có thể tồn tại dưới **namespace checkout** và, khi tính năng quota tương ứng được cấu hình, có thể chịu object-count ResourceQuota của namespace. Nhưng **CRD definition vẫn không thuộc ResourceQuota checkout**.
+With **`spec.scope: Namespaced`**, a custom resource instance can live in **`checkout`** and, when supported quota features are configured, be counted by an object-count ResourceQuota in that namespace. Even then, the **CRD definition itself remains outside `checkout`'s ResourceQuota**.
 
-### 11.1. Nếu CRD scope là Cluster?
+### 11.1. What If the CRD Scope Is Cluster?
 
-Ví dụ một resource **NodePool** hoặc object cloud capacity của extension có thể là cluster-scoped theo CRD implementation. Nó không có namespace và tenant quota trong namespace không trực tiếp giới hạn số objects hoặc hiệu ứng của resource đó.
+For example, an extension's **`NodePool`** or cloud-capacity object can be cluster-scoped per its CRD. It belongs to no namespace, and tenant namespace quotas cannot directly limit how many such objects exist or what they provision.
 
-Để xác minh:
+To verify:
 
 ~~~bash
 kubectl api-resources --api-group=example.platform.io
 kubectl api-resources --namespaced=false
 ~~~
 
-Thay API group giả định bằng group thật mà platform xác nhận, không đoán dựa vào tên **NodePool**. Các CRDs/versions có thể thay đổi và không cài sẵn.
+Substitute the real API group confirmed by your platform rather than guessing from the name **`NodePool`**. CRDs and versions vary and are not preinstalled everywhere.
 
-### 11.2. CRD có thể tạo bề mặt quyền mới
+### 11.2. CRDs Can Expand the Privilege Surface
 
-Khi admin cài CRD:
+When an admin installs a CRD:
 
-- API Server có thêm resource group/plural và đôi khi subresources.
-- Những ClusterRoles có **wildcard apiGroups/resources/verbs** có thể bất ngờ bao phủ resource mới.
-- Controllers có thể watch/all namespaces hoặc tạo objects khác.
-- Storage/etcd objects và admission performance có thể tăng.
-- Quota dựa trên resource count chỉ hoạt động với những types/scope và policy được cấu hình, không thay quản trị extension.
+- The API server exposes new resource groups/plurals and possibly subresources.
+- ClusterRoles using **wildcard `apiGroups`/`resources`/`verbs`** can unexpectedly cover the new resource.
+- Controllers may watch all namespaces or create additional objects.
+- Etcd storage and admission overhead can increase.
+- Object-count quotas apply only to configured types/scopes and policies, never replacing extension governance.
 
-**Cài CRD là thay đổi cấp cluster**, không phải tùy chỉnh riêng namespace. Cần bảo vệ quyền **create/patch customresourcedefinitions**.
+**Installing a CRD is a cluster-wide change**, not a namespace tweak. Protect **`create/patch customresourcedefinitions`** permissions.
 
-### 11.3. Hạn mức với namespaced custom resources
+### 11.3. Quotas on Namespaced Custom Resources
 
-Kubernetes hỗ trợ những trường hợp **object count quotas** cho namespaced resources, bao gồm custom resources theo cú pháp resource count dạng:
+Kubernetes supports **object-count quotas** for namespaced resources, including custom resources, using syntax like:
 
 ~~~yaml
 apiVersion: v1
@@ -778,13 +778,13 @@ spec:
     count/workloadpolicies.example.platform.io: "10"
 ~~~
 
-Điều kiện: CRD **workloadpolicies.example.platform.io** phải tồn tại và là namespaced resource, cùng tính năng quota count được API server hỗ trợ. **Không apply** đoạn này khi chưa xác nhận CRD và cách quota ghi nhận used/hard ở cluster.
+Conditions: CRD **`workloadpolicies.example.platform.io`** must exist as a namespaced resource, and the API server must support count quotas for it. **Do not apply** this snippet before confirming the CRD and how quota tracks `used/hard` on your cluster.
 
-**Object count quota không giới hạn toàn bộ tác động của controller**: một custom resource có thể yêu cầu controller tạo nhiều Deployments, Nodes, cloud disks hoặc network entities. Phải quản lý **hợp đồng controller**, field-level admission, cấp quyền, resource limits và provider quota.
+**Object-count quotas do not cap a controller's downstream effects**: one custom resource may instruct a controller to create dozens of Deployments, Nodes, cloud disks, or network resources. Govern **controller contracts**, field-level admission, permissions, resource limits, and provider quotas.
 
-## 12. PriorityClass và preemption: chính sách scheduling dùng chung
+## 12. PriorityClass and Preemption: Shared Scheduling Policy
 
-**PriorityClass** là một resource cluster-scoped, dù Pods sử dụng PriorityClass đều thuộc namespace.
+**`PriorityClass`** is a cluster-scoped resource, even though the Pods referencing it belong to namespaces.
 
 ~~~yaml
 apiVersion: scheduling.k8s.io/v1
@@ -793,25 +793,25 @@ metadata:
   name: batch-low-priority-example
 value: 1000
 globalDefault: false
-description: "Mức ưu tiên thấp minh họa; không cài vào cluster dùng chung"
+description: "Illustrative low priority; do not install on a shared cluster"
 ~~~
 
-Đây là **ví dụ kiến thức, không apply**. PriorityClass phải được platform quản lý để tránh ảnh hưởng thứ tự scheduling và preemption của nhiều workloads.
+This is an **educational example—do not apply**. PriorityClasses must be platform-managed to avoid disrupting scheduling order and preemption across workloads.
 
-### 12.1. Khi Pod sử dụng PriorityClass
+### 12.1. When a Pod Uses a PriorityClass
 
 ~~~yaml
 spec:
   priorityClassName: batch-low-priority-example
 ~~~
 
-Pod dùng một class được định nghĩa cấp cluster. Người dùng namespace không cần quyền **create PriorityClasses** để sử dụng class đã được chấp nhận, nhưng họ có thể cần được hạn chế **quyền dùng class cao** thông qua policy phù hợp.
+A Pod references a cluster-defined class. Namespace users do not need **`create PriorityClasses`** to use an existing class, yet they may need policies restricting **who can claim high-priority classes**.
 
-Một PriorityClass có độ ưu tiên quá cao có thể làm Pods khác bị **preempt** trong điều kiện scheduler hỗ trợ và cấu hình cho phép. Quota CPU/memory vẫn không tự bảo vệ mọi tenant khỏi áp lực priority.
+An overly high PriorityClass can **preempt** other workloads' Pods when scheduler support and policies permit. CPU/memory quotas alone do not shield tenants from priority pressure.
 
-### 12.2. Quota phân loại theo priority là một cơ chế bổ trợ
+### 12.2. Priority-Scoped Quotas Are a Complementary Control
 
-Kubernetes ResourceQuota có **scopeSelector** hỗ trợ những scope expressions nhất định, trong đó có khả năng phân tách theo **PriorityClass** ở các phiên bản hỗ trợ:
+ResourceQuota `scopeSelector` supports specific scope expressions, including filtering by **`PriorityClass`** on supported versions:
 
 ~~~yaml
 apiVersion: v1
@@ -829,77 +829,77 @@ spec:
         values: ["critical-approved"]
 ~~~
 
-**Đây là ví dụ quota namespaced và policy class giả định**. Nó chỉ giới hạn những resources thuộc quota scope trong namespace checkout, không tạo một class và không giới hạn tổng số high-priority Pods trên mọi namespaces.
+**This is a namespaced quota example with a hypothetical class.** It caps only matching scoped resources inside `checkout`; it does not create the PriorityClass or cap high-priority Pods across all namespaces.
 
-Tính đúng đắn phụ thuộc loại resource quota/scope được hỗ trợ và constraints của Kubernetes version. Cần kiểm tra schema và các quy tắc scope phù hợp trước khi áp vào cluster thật.
+Validity depends on supported resource types, scopes, and Kubernetes version constraints. Verify schemas and scope rules before applying to a live cluster.
 
-### 12.3. Không cho tenant tự tạo PriorityClass
+### 12.3. Never Let Tenants Create PriorityClasses
 
-Một tenant muốn workload luôn được schedule trước không nên được tự tạo **cluster-scoped PriorityClass** hoặc dùng mức ưu tiên hệ thống. Platform cần:
+A tenant wanting scheduling priority should never be allowed to create **cluster-scoped PriorityClasses** or claim system-critical priority levels. Platform should maintain:
 
-- Danh sách approved PriorityClasses.
-- Admission policy hạn chế quyền sử dụng các classes nhạy cảm.
-- Quotas/limits cho những workload ưu tiên cao.
-- PDB, topology/availability planning.
-- Audit những thay đổi class hoặc priorityClassName.
+- An allowlist of approved PriorityClasses.
+- Admission policies restricting who may reference sensitive classes.
+- Quotas/limits on high-priority workloads.
+- PDBs and topology/availability planning.
+- Audits of PriorityClass and `priorityClassName` changes.
 
-**Priority là công cụ lập lịch và preemption, không phải cơ chế bảo đảm tuyệt đối một Pod sẽ luôn chạy** nếu cluster mất toàn bộ nodes/capacity.
+**Priority is a scheduling and preemption tool, not an absolute guarantee a Pod always runs** if the cluster loses all nodes or capacity.
 
-## 13. Admission, RuntimeClass và cấu hình hệ thống khác
+## 13. Admission, RuntimeClass, and Other System Configurations
 
-Có nhiều cluster-scoped objects mà một application tenant ít khi cần sửa trực tiếp:
+Many cluster-scoped objects rarely need direct edits by application tenants:
 
-| Resource | Vai trò | Vì sao cần platform governance |
+| Resource | Role | Why Platform Governance Is Required |
 | --- | --- | --- |
-| **RuntimeClass** | Chọn container runtime handler/scheduling overhead theo cấu hình | Có thể ảnh hưởng isolation/runtime assumptions và node compatibility |
-| **PriorityClass** | Mức scheduling priority/preemption | Tác động công bằng giữa namespaces |
-| **MutatingWebhookConfiguration** | Đăng ký webhook có thể mutate requests | Có thể thêm sidecar/fields, trở thành dependency của mọi API writes |
-| **ValidatingWebhookConfiguration** | Đăng ký webhook validate requests | Có thể chặn Deployments/Pods nhiều namespaces |
-| **ValidatingAdmissionPolicy** | Policy CEL tại API server theo version hỗ trợ | Cluster-wide policy surface |
-| **ValidatingAdmissionPolicyBinding** | Kết nối policy với scope/actions | Có thể gây Deny/Warn/Audit trên nhiều namespaces |
-| **CustomResourceDefinition** | Mở rộng schema/API | Có thể thêm resource mới và ảnh hưởng RBAC wildcard |
-| **APIService** | Đăng ký aggregated API | Có thể ảnh hưởng discovery và APIs được aggregate |
-| **StorageClass** | Chọn storage provisioning parameters | Cost, reclaim, encryption, topology |
-| **CSIDriver/CSINode/VolumeAttachment** | Cơ chế CSI thông báo/attachment | Storage availability trên nhiều Nodes |
-| **IngressClass/GatewayClass** | Lớp controller cho network entry | Exposure/traffic routing dùng chung |
-| **Node/Namespace** | Runtime capacity và tenancy scope | Scheduling, boundaries, lifecycle |
+| **RuntimeClass** | Selects container runtime handler / scheduling overhead | Affects isolation assumptions, runtime behavior, and node compatibility |
+| **PriorityClass** | Scheduling priority / preemption level | Impacts fairness across namespaces |
+| **MutatingWebhookConfiguration** | Registers webhooks that mutate API requests | Can inject sidecars/fields and become a dependency for all API writes |
+| **ValidatingWebhookConfiguration** | Registers webhooks that validate requests | Can block Deployments/Pods across many namespaces |
+| **ValidatingAdmissionPolicy** | In-process API server CEL policy on supported versions | Cluster-wide policy surface |
+| **ValidatingAdmissionPolicyBinding** | Binds policy to target scopes/actions | Can trigger Deny/Warn/Audit across many namespaces |
+| **CustomResourceDefinition** | Extends API schema | Adds API resources and affects wildcard RBAC |
+| **APIService** | Registers aggregated APIs | Affects API discovery and aggregated endpoints |
+| **StorageClass** | Sets storage provisioning parameters | Cost, reclaim, encryption, topology |
+| **CSIDriver/CSINode/VolumeAttachment** | CSI registration and attachment mechanics | Storage availability across multiple Nodes |
+| **IngressClass/GatewayClass** | Network entry controller classes | Shared exposure and traffic routing |
+| **Node/Namespace** | Runtime capacity and tenancy scopes | Scheduling, boundaries, lifecycle |
 
-**Không dùng namespace ResourceQuota để quản lý trực tiếp những resources này.** Hãy dùng RBAC, admission policy, GitOps ownership và các guardrails chuyên biệt.
+**Do not use namespace ResourceQuotas to manage these resources directly.** Use RBAC, admission policies, GitOps ownership, and dedicated guardrails.
 
-### 13.1. Một admission policy sai có thể gây outage toàn cluster
+### 13.1. A Broken Admission Policy Can Cause a Cluster-Wide Outage
 
-Giả sử ValidatingWebhookConfiguration match Pod CREATE trong mọi namespaces, **failurePolicy: Fail**, nhưng webhook Service không có endpoints. Kết quả có thể là nhiều controllers không tạo Pods mới được — bất kể quota của namespace của họ còn bao nhiêu.
+Suppose a `ValidatingWebhookConfiguration` matches Pod CREATE across all namespaces with **`failurePolicy: Fail`**, and the webhook Service loses its endpoints. Controllers across the cluster can suddenly be unable to create new Pods—no matter how much namespace quota they have left.
 
-Cần:
+Best practices:
 
-- Narrow rules/selectors.
-- Exclude self-owned webhook bootstrap resources theo policy.
-- HA backend, TLS cert rotation, monitoring.
-- Server dry-run và canary trước khi mở rộng enforcement.
-- Break-glass path đã được phê duyệt.
+- Narrow rules and selectors.
+- Exclude self-owned webhook bootstrap resources per policy.
+- Maintain HA backends, TLS cert rotation, and monitoring.
+- Run server dry-run and canaries before expanding enforcement.
+- Maintain an approved break-glass path.
 
-**Namespace quota không bảo vệ cluster khỏi admission webhook tự gây bế tắc.**
+**Namespace quotas cannot protect a cluster from a deadlocked admission webhook.**
 
-### 13.2. RuntimeClass và workload isolation
+### 13.2. RuntimeClass and Workload Isolation
 
-RuntimeClass có thể đưa Pods tới runtime sandbox hoặc cấu hình node tương thích. Nhưng nó là **cluster-scoped**, trong khi Pod chỉ tham chiếu bằng tên:
+`RuntimeClass` can route Pods to sandboxed runtimes or compatible node configurations. Yet it is **cluster-scoped**, while Pods reference it by name:
 
 ~~~yaml
 spec:
   runtimeClassName: sandboxed-example
 ~~~
 
-Đoạn là ví dụ, không tự bảo đảm RuntimeClass tồn tại. RuntimeClass có thể tác động resource overhead/scheduling theo cấu hình. Không cho tenant tự tạo/sửa RuntimeClass và giả định mọi runtime đều có cùng mức isolation.
+This snippet is illustrative and does not guarantee the RuntimeClass exists. RuntimeClass can add scheduling overhead depending on configuration. Never let tenants create/modify RuntimeClasses or assume all runtimes give identical isolation.
 
-### 13.3. Admission policy không biến một resource cluster-scoped thành namespaced
+### 13.3. Admission Policy Does Not Turn a Cluster-Scoped Resource Into Namespaced
 
-Một policy có thể hạn chế **ai được tạo StorageClass** hoặc validate các fields trong StorageClass, nhưng object StorageClass vẫn ở cluster scope. Admission là **lớp kiểm soát**, không thay đổi bản chất namespace của Kubernetes API.
+A policy can restrict **who may create a StorageClass** or validate its fields, yet the StorageClass object remains cluster-scoped. Admission is a **control layer**, not a change to Kubernetes API namespace scope.
 
-Tương tự, một policy chặn **create Namespace** khi thiếu owner labels không biến Namespace thành con của namespace quản trị.
+Likewise, a policy blocking **`create Namespace`** without owner labels does not turn a Namespace into a child of an admin namespace.
 
-## 14. Thiết kế multi-tenancy nhiều lớp thay vì chỉ dựa quota
+## 14. Designing Multi-Layered Multi-Tenancy Instead of Relying Only on Quotas
 
-Có thể hình dung isolation như các vòng bảo vệ bổ trợ:
+Think of isolation as concentric defense rings:
 
 ~~~mermaid
 flowchart TD
@@ -907,7 +907,7 @@ flowchart TD
     NS --> RB["RBAC roles/bindings + ServiceAccounts"]
     NS --> Q["ResourceQuota + LimitRange"]
     NS --> PS["Pod Security Admission / Admission policies"]
-    NS --> NP["NetworkPolicy + CNI implementation"]
+    NS --> NP["NetworkPolicy + CNI enforcement"]
     RB --> PL["Platform governance"]
     Q --> PL
     PS --> PL
@@ -918,100 +918,100 @@ flowchart TD
     PL --> CLOUD["Cloud IAM, quotas, budgets, audit"]
 ~~~
 
-### 14.1. Tầng namespace ownership
+### 14.1. Namespace Ownership Layer
 
-Mỗi namespace nên có:
+Every namespace should define:
 
-- Chủ sở hữu rõ: team, cost center, environment.
-- Labels/annotations do platform kiểm soát khi dùng làm security boundary.
-- Danh mục workload types được phép.
-- ResourceQuota tổng theo team.
+- Clear owners: team, cost center, environment.
+- Platform-controlled labels/annotations whenever used as security boundaries.
+- Approved list of workload types.
+- Per-team aggregate ResourceQuota.
 - LimitRange defaults/min/max.
-- RBAC/ServiceAccounts riêng.
-- Pod Security Standards/admission policy phù hợp.
-- NetworkPolicy baseline với exceptions rõ.
-- Retention/lifecycle và cleanup plan.
+- Dedicated RBAC and ServiceAccounts.
+- Appropriate Pod Security Standards / admission policies.
+- Baseline NetworkPolicy with explicit exceptions.
+- Retention/lifecycle and cleanup plans.
 
-### 14.2. Tầng platform shared resources
+### 14.2. Platform Shared-Resources Layer
 
-Platform team chịu trách nhiệm:
+The platform team owns:
 
-- Node pools/capacity distribution và upgrade.
-- Admission webhooks, CRDs/controllers và API extensions.
-- Approved StorageClasses, CSI, backup/snapshot policies.
-- IngressClasses/GatewayClasses, public exposure controls.
-- PriorityClasses/RuntimeClasses và scheduling policy.
-- DNS/CNI/CSI health, cluster monitoring và audit.
-- Cloud IAM/resource quotas/budgets.
-- Incident recovery khi shared dependencies bị lỗi.
+- Node pools, capacity distribution, and upgrades.
+- Admission webhooks, CRDs/controllers, and API extensions.
+- Approved StorageClasses, CSI, and backup/snapshot policies.
+- IngressClasses/GatewayClasses and public exposure controls.
+- PriorityClasses/RuntimeClasses and scheduling policies.
+- DNS/CNI/CSI health, cluster monitoring, and auditing.
+- Cloud IAM, resource quotas, and budgets.
+- Incident recovery when shared dependencies fail.
 
-**Namespace team không nên phải có quyền sửa những tài nguyên này** chỉ để triển khai ứng dụng Java hoặc Service của họ.
+**Namespace teams should not need permissions to edit these cluster-wide resources** just to deploy a Java app or Service.
 
-### 14.3. Resource fairness không tự xuất hiện khi quotas bằng nhau
+### 14.3. Equal Quotas Do Not Automatically Produce Resource Fairness
 
-Một namespace có quota CPU=4 không bảo đảm “mỗi tenant được 4 CPU vật lý”, vì:
+A namespace with CPU quota=4 does not guarantee “each tenant gets 4 physical CPUs,” because:
 
-- Scheduling phụ thuộc requests, node allocatable và topology.
-- Autoscaler có startup delay/capacity shortage.
-- ResourceQuota không trực tiếp cắt CPU runtime của cả namespace thành một cgroup chung.
-- CPU limits áp theo containers; workloads có thể tranh network, disk, cache, kernel memory.
-- Pods có độ ưu tiên và placement khác nhau.
-- Stateful PVC/locality có thể buộc một số workloads về nodes nhất định.
+- Scheduling depends on requests, node allocatable, and topology.
+- Autoscalers face startup delays and capacity shortages.
+- ResourceQuota does not place the entire namespace inside one shared runtime cgroup.
+- CPU limits enforce per container; workloads still contend over networking, disk, caches, and kernel memory.
+- Pods vary in priority and placement.
+- Stateful PVCs/locality can pin workloads onto specific nodes.
 
-Muốn công bằng, cần **capacity planning, requests chính xác, limits hợp lý, node pools/isolation, priority governance và SLO monitoring**.
+Achieving fairness requires **capacity planning, accurate requests, sensible limits, node pools/isolation, priority governance, and SLO monitoring**.
 
-### 14.4. Soft multi-tenancy và hard multi-tenancy
+### 14.4. Soft Multi-Tenancy vs. Hard Multi-Tenancy
 
-**Soft multi-tenancy**: các teams tương đối tin cậy chia sẻ cluster, tách namespaces bằng RBAC/quota/policies và có platform operator chung.
+**Soft multi-tenancy:** moderately trusted teams share a cluster, separated via namespaces with RBAC/quotas/policies and a shared platform operator.
 
-**Hard multi-tenancy**: tenants ít tin cậy cần isolation mạnh hơn. Namespace có thể chưa đủ cho các rủi ro **shared kernel, node privilege, API access, side channels, storage/network boundaries**. Tùy yêu cầu, xem xét:
+**Hard multi-tenancy:** less trusted tenants requiring stronger isolation. Namespaces alone can fall short against **shared kernel, node privilege, API access, side-channel, and storage/network boundary** threats. As required, evaluate:
 
-- Dedicated node pools kết hợp runtime sandbox.
-- Stronger admission restrictions/Policy-as-Code.
-- Separate clusters/control planes/cloud accounts khi blast radius cần cô lập thực.
-- Provider IAM/network separation và data classification.
-- Multi-cluster governance và backup/DR.
+- Dedicated node pools combined with sandboxed runtimes.
+- Stricter admission restrictions / Policy-as-Code.
+- Separate clusters/control planes/cloud accounts when blast radius requires true separation.
+- Provider IAM/network separation and data classification.
+- Multi-cluster governance and backup/DR.
 
-**Không tuyên bố namespaces cung cấp isolation bảo mật ngang với một cluster hoặc VM độc lập.**
+**Never claim namespaces deliver security isolation equal to a dedicated cluster or VM.**
 
-## 15. Cloud quota và hóa đơn: ranh giới ngoài Kubernetes API
+## 15. Cloud Quotas and Billing: Boundaries Outside the Kubernetes API
 
-Một cloud provider thường có quota theo **account/project/region/zone/resource type**, không theo namespace Kubernetes. Ví dụ:
+Cloud providers enforce quotas per **account, project, region, zone, and resource type**, not per Kubernetes namespace. Examples:
 
-- Tổng số vCPUs/VMs có thể provision.
-- Instance family quotas và Spot availability.
+- Total provisionable vCPUs/VMs.
+- Instance family quotas and Spot availability.
 - Subnet/IP address capacity.
-- Disk count/capacity/IOPS limits, snapshot quota.
-- Load balancer/public IP limits.
+- Disk count/capacity/IOPS limits and snapshot quotas.
+- Load balancer / public IP limits.
 - Cloud API rate limits.
-- IAM policies và budget alerts.
+- IAM policies and billing budget alerts.
 
-**Kubernetes ResourceQuota không tự đồng bộ các cloud quotas này**.
+**Kubernetes ResourceQuota does not automatically synchronize with these cloud quotas.**
 
-### 15.1. Một namespace tạo cloud resources như thế nào?
+### 15.1. How a Namespace Creates Cloud Resources
 
 ~~~mermaid
 flowchart LR
-    TEN["Tenant tạo resource namespaced"] --> KAPI["Kubernetes API + Admission"]
+    TEN["Tenant creates namespaced resource"] --> KAPI["Kubernetes API + Admission"]
     KAPI --> CONT["Kubernetes Controller/CSI/Cloud Controller"]
     CONT --> CLOUD["Cloud API"]
     CLOUD --> INF["VM/Disk/LoadBalancer/IP"]
     INF --> COST["Billing, quotas, service limits"]
 ~~~
 
-Ví dụ:
+Examples:
 
-- Service type LoadBalancer → cloud load balancer.
-- PVC → cloud disk từ dynamic provisioner.
-- Deployment tạo nhiều Pending Pods → node autoscaler tạo VMs nếu policy cho phép.
-- Ingress/HTTPRoute → ingress/gateway controller có thể cập nhật shared load balancer.
-- VolumeSnapshot → backend snapshot nếu snapshot implementation hỗ trợ.
+- LoadBalancer Service → cloud load balancer.
+- PVC → dynamically provisioned cloud disk.
+- Deployment spawning Pending Pods → node autoscaler launches VMs if policy permits.
+- Ingress/HTTPRoute → ingress/gateway controller may update a shared load balancer.
+- VolumeSnapshot → backend snapshot if snapshot implementation supports it.
 
-**Một resource namespaced nhỏ có thể kích hoạt chi phí lớn** tùy controller/parameters. Kiểm soát phải xét cả **controller permissions** và **cloud account boundaries**.
+**A small namespaced resource can trigger major spend** depending on controller and parameters. Governance must span both **controller permissions** and **cloud account boundaries**.
 
-### 15.2. Cost attribution không phải cost prevention
+### 15.2. Cost Attribution Is Not Cost Prevention
 
-Labels như:
+Labels like:
 
 ~~~yaml
 metadata:
@@ -1020,87 +1020,87 @@ metadata:
     cost-center: checkout-team
 ~~~
 
-giúp phân bổ chi phí và báo cáo, nhưng **không tự giới hạn billing**. Người có quyền sửa labels có thể gây dữ liệu chargeback không chính xác nếu không có governance.
+enable cost allocation and reporting, yet **do not cap billing**. Anyone allowed to edit labels can skew chargeback data unless governed.
 
-Cần phối hợp:
+Coordinate:
 
-- Cloud/provider budgets và alerts.
-- Node group/NodePool limits.
-- Approved instance classes và storage classes.
-- ResourceQuota/LimitRange ở namespaces.
-- Admission policies cho Service type LoadBalancer, external IPs, PVC sizes, resource requests/limits.
-- Periodic orphaned resources/snapshot/PV inventory.
-- Cost allocation tags/labels đáng tin.
-- Change approval cho các thao tác tăng giới hạn hạ tầng.
+- Cloud/provider budgets and alerts.
+- Node group / NodePool limits.
+- Approved instance classes and storage classes.
+- Namespace ResourceQuotas and LimitRanges.
+- Admission policies governing LoadBalancer Services, external IPs, PVC sizes, and resource requests/limits.
+- Periodic inventories of orphaned resources, snapshots, and PVs.
+- Trusted cost-allocation tags/labels.
+- Change approvals for raising infrastructure ceilings.
 
-### 15.3. Không coi hard quota là cam kết hóa đơn tối đa
+### 15.3. Never Treat a Hard Quota as a Maximum Cloud Bill Commitment
 
-Một Pod với requests.cpu 500m có thể kích hoạt provision một instance mới có cả CPU/memory/daemon overhead và minimum billing; PVC requests.storage 10Gi có thể tạo disk class có chi phí khác nhau; Service LB có phí theo thời gian và traffic.
+A Pod requesting 500m CPU can trigger provisioning a full new instance carrying full CPU/memory/daemon overhead and minimum billing; a 10Gi PVC request can provision differently priced disk classes; a LoadBalancer Service incurs hourly and traffic fees.
 
-**Hard quota giới hạn những API-accounting dimensions đã cấu hình**, không tính toàn bộ giá thành provider. Muốn đặt ngân sách, cần cloud billing/budget controls và dự báo theo usage, capacity types và idle resources.
+**Hard quotas cap only configured API-accounting dimensions**, not total provider prices. Controlling spend requires cloud billing/budget controls and forecasting across usage, capacity types, and idle infrastructure.
 
-### 15.4. Có một số giới hạn toàn cluster do provider quản lý
+### 15.4. Provider-Specific Cluster-Wide Limits
 
-Các dịch vụ Kubernetes managed có thể thêm resource limits, project-level policies, quotas hoặc namespace provisioning controls riêng. **Không giả định mọi cloud/provider có cùng API hoặc thuật ngữ.** Cần xác minh từ platform owner và phiên bản dịch vụ đang dùng, thay vì copy thông số AWS/GKE/AKS sang nhau.
+Managed Kubernetes services often add provider-specific resource limits, project policies, quotas, or namespace controls. **Never assume different clouds/providers share identical APIs or terminology.** Verify with your platform owner and service version rather than copying AWS/GKE/AKS assumptions across providers.
 
-## 16. Kiểm soát tài nguyên cluster-scoped theo vòng đời
+## 16. Lifecycle Governance for Cluster-Scoped Resources
 
-Đọc một resource và được sửa nó là hai cấp đặc quyền rất khác nhau. Resource cluster-scoped thường cần **owner toàn cụm**, chính sách thay đổi và audit; application team có thể được cung cấp thông tin quan sát phù hợp mà không cần quyền patch/delete.
+Reading a resource and modifying it are vastly different privilege levels. Cluster-scoped resources generally require a **cluster-wide owner**, change review, and auditing; application teams can receive scoped read visibility without needing `patch`/`delete`.
 
-### 16.1. Ma trận ownership
+### 16.1. Ownership Matrix
 
-| Nhóm | Chủ thể chủ yếu | Kiểm soát phù hợp |
+| Group | Primary Owner | Appropriate Controls |
 | --- | --- | --- |
-| Nodes và node pools | Platform/infrastructure | IAM, RBAC, taints, autoscaler policies |
+| Nodes and node pools | Platform/infrastructure | IAM, RBAC, taints, autoscaler policies |
 | Namespaces | Tenant onboarding/platform | Namespace lifecycle, admission, ownership |
-| PVs và StorageClasses | Storage/CSI platform | RBAC, storage class catalog, reclaim policy |
-| ClusterRoles/ClusterRoleBindings | Security/platform | RBAC anti-escalation, audit |
-| CRDs và API extensions | API/operator owner | API lifecycle, schema, compatibility |
+| PVs and StorageClasses | Storage/CSI platform | RBAC, storage class catalog, reclaim policy |
+| ClusterRoles/ClusterRoleBindings | Security/platform | Anti-escalation RBAC, auditing |
+| CRDs and API extensions | API/operator owner | API lifecycle, schemas, compatibility |
 | PriorityClasses/RuntimeClasses | Scheduling/runtime owner | Admission allowlist, quotas, placement |
 | IngressClasses/GatewayClasses | Network platform | Gateway controller, network exposure policy |
 | Admission registrations | Security/platform | GitOps, webhook HA, rollback |
 | Cloud quotas/budgets | Cloud platform/FinOps | Provider quotas, budgets, alerts |
 
-Một đội platform có thể kiêm nhiều vai trò. Điều quan trọng là xác định **ai được thay đổi**, **ai phê duyệt** và **ai chịu trách nhiệm khi tác động lan sang nhiều namespaces**.
+One platform team may hold several of these hats. What matters is defining **who can change**, **who approves**, and **who owns cross-namespace fallout**.
 
-### 16.2. Quyền đọc cluster metadata cũng cần cân nhắc
+### 16.2. Read Access to Cluster Metadata Still Needs Caution
 
-Thông tin Node, PV, StorageClass hoặc ClusterRoleBinding đôi khi làm lộ topology, internal IPs, storage volume IDs và identities. Không cần cấp **get/list/watch mọi resource toàn cluster** cho người chỉ xử lý một Pod. Có thể cung cấp dashboards đã giảm dữ liệu nhạy cảm hoặc nhờ platform hỗ trợ.
+Node, PV, StorageClass, and ClusterRoleBinding details can expose topology, internal IPs, storage volume IDs, and identities. You do not need to grant **cluster-wide `get/list/watch` on every resource** to someone troubleshooting one Pod. Provide sanitized dashboards or platform-assisted lookups.
 
-### 16.3. Quy trình thay đổi shared resource
+### 16.3. Shared-Resource Change Workflow
 
-1. Ghi rõ thay đổi và namespaces chịu ảnh hưởng.
-2. Review security, network, storage, chi phí tùy resource.
-3. Kiểm thử staging/canary.
-4. Áp dụng bằng GitOps/IaC/controller được phê duyệt.
-5. Theo dõi readiness, SLO và quota/cost.
-6. Có rollback và data recovery plan nếu stateful.
-7. Ghi lại change record và owner.
+1. Document the proposed change and impacted namespaces.
+2. Review security, network, storage, and cost impacts as appropriate.
+3. Test in staging or a canary.
+4. Apply via approved GitOps/IaC/controllers.
+5. Monitor readiness, SLOs, quotas, and costs.
+6. Prepare a rollback and, for stateful resources, data recovery plan.
+7. Record the change log and owner.
 
-**Không patch StorageClass, ClusterRoleBinding hoặc admission webhook trên production để chữa một Pod Pending** mà chưa xác định root cause và blast radius.
+**Never patch a StorageClass, ClusterRoleBinding, or admission webhook in production to “fix” a single Pending Pod** without identifying root cause and blast radius.
 
-## 17. Lab quan sát-first: ranh giới quota namespace
+## 17. Observation-First Lab: Namespace Quota Boundaries
 
-Lab gồm:
+The lab has two tiers:
 
-- **Cấp A — read-only**: tra API discovery, RBAC, quota và Node/StorageClass metadata nếu được phép.
-- **Cấp B — tùy chọn**: một namespace riêng **quota-lab-007 đã được platform tạo sẵn và cấp quyền**, cấu hình ResourceQuota/LimitRange nhỏ, dùng server-side dry-run để quan sát allow/deny. Pod an toàn có thể được tạo thật nếu staging và budget cho phép.
+- **Tier A — read-only:** inspect API discovery, RBAC, quotas, and Node/StorageClass metadata if permitted.
+- **Tier B — optional:** in a dedicated namespace **`quota-lab-007` pre-created and granted by the platform**, configure a small ResourceQuota/LimitRange and use server-side dry-run to observe allow/deny. A safe Pod may optionally be created if staging capacity and budget permit.
 
-**Không tự tạo hoặc sửa bất kỳ cluster-scoped resource nào** trong lab này. Không đổi Node, Namespace labels, PV, StorageClass, ClusterRole, PriorityClass, NodePool, webhook configuration hay cloud resources.
+**Never create or modify any cluster-scoped resource** in this lab. Do not alter Nodes, Namespace labels, PVs, StorageClasses, ClusterRoles, PriorityClasses, NodePools, webhook configs, or cloud resources.
 
-### 17.1. Điều kiện an toàn
+### 17.1. Safety Conditions
 
-- Cluster **dev/staging/lab**, không phải production.
-- Đã xác nhận đúng kubectl context.
-- Namespace **quota-lab-007** đã được cấp sẵn, thuộc quyền nhóm học tập và không có workloads của người khác.
-- Không có ResourceQuota/LimitRange đang phục vụ hệ thống chung bị ghi đè.
-- Có quyền create/get/delete namespaced quotas, limitranges và Pods khi làm Cấp B; không tự tăng RBAC.
-- Không tạo PVC, LoadBalancer, Ingress public, Secret thật hoặc hostPath.
-- Nếu thực sự chạy Pod, image BusyBox và Linux node được platform cho phép.
-- Không cần quyền cluster-admin.
-- Nếu thiếu bất kỳ điều kiện nào, dừng ở Cấp A hoặc phân tích YAML mà không apply.
+- **Dev/staging/lab** cluster only, never production.
+- Confirmed exact `kubectl` context.
+- Namespace **`quota-lab-007`** is pre-provisioned for your learning group and holds no others' workloads.
+- No ResourceQuota/LimitRange serving shared systems is overwritten.
+- Permission to create/get/delete namespaced quotas, limitranges, and Pods when running Tier B; never escalate RBAC.
+- Create no PVCs, LoadBalancers, public Ingresses, real Secrets, or `hostPath` volumes.
+- If running a real Pod, BusyBox and Linux nodes are platform-approved.
+- No `cluster-admin` needed.
+- If any condition is unmet, stop after Tier A or analyze YAML offline without applying.
 
-### 17.2. Bước A1 — Xác minh context và scope API
+### 17.2. Step A1 — Verify Context and API Scopes
 
 ~~~bash
 kubectl config current-context
@@ -1111,7 +1111,7 @@ kubectl api-resources --api-group=storage.k8s.io
 kubectl api-resources --api-group=rbac.authorization.k8s.io
 ~~~
 
-Từ kết quả discovery, đối chiếu:
+From discovery output, verify:
 
 ~~~text
 pods:                       namespaced=true
@@ -1123,9 +1123,9 @@ storageclasses:             namespaced=false
 clusterrolebindings:        namespaced=false
 ~~~
 
-Đây là kết quả dự kiến, không phải log đã chạy. Một số extension APIs có thể không có trong cluster; không tự cài CRD để làm bài.
+This is expected output, not a live run log. Some extension APIs may be absent on your cluster; never install CRDs for this lab.
 
-### 17.3. Bước A2 — Hỏi quyền mà không thực thi quyền
+### 17.3. Step A2 — Check Permissions Without Exercising Them
 
 ~~~bash
 kubectl auth can-i list pods -n quota-lab-007
@@ -1138,11 +1138,11 @@ kubectl auth can-i create clusterroles.rbac.authorization.k8s.io
 kubectl auth can-i create namespaces
 ~~~
 
-Các lệnh **kubectl auth can-i** chỉ kiểm tra authorization, không tạo Nodes, Namespaces hoặc ClusterRoles. Trên một account least privilege, những phép hỏi quyền create cluster-scoped resources thường trả lời **no**, nhưng kết quả phải theo binding thực tế.
+**`kubectl auth can-i`** checks authorization without creating Nodes, Namespaces, or ClusterRoles. On a least-privilege account, cluster-scoped creation checks normally return **no**, though actual output follows your real bindings.
 
-**Get/list/watch và create/patch/delete là những quyền tách biệt**. Có quyền xem Node không đồng nghĩa có quyền thay Node.
+**`get/list/watch` and `create/patch/delete` are separate permissions.** Viewing Nodes does not permit modifying Nodes.
 
-### 17.4. Bước A3 — Đọc hạn mức namespace và capacity nếu được phép
+### 17.4. Step A3 — Inspect Namespace Quotas and Capacity If Permitted
 
 ~~~bash
 kubectl -n quota-lab-007 get resourcequotas,limitranges
@@ -1154,13 +1154,13 @@ kubectl get storageclasses
 kubectl get persistentvolumes
 ~~~
 
-Các lệnh cluster-scoped có thể bị RBAC từ chối. Khi đó ghi nhận **thiếu quyền đọc**, không kết luận resource không tồn tại. Nhờ platform cung cấp thông tin capacity đã làm sạch thay vì xin cluster-admin.
+Cluster-scoped commands may be rejected by RBAC. Record **lacking read permission** rather than concluding the resource does not exist. Ask the platform team for sanitized capacity info instead of requesting `cluster-admin`.
 
-Namespace không có quota không có nghĩa tenant được bảo đảm capacity vô hạn. Nó chỉ có nghĩa **không có ResourceQuota object tương ứng được nhìn thấy trong phạm vi truy vấn**, trong khi admission, scheduling và cloud constraints vẫn hoạt động.
+A namespace showing no quota does not mean the tenant has infinite capacity. It means **no matching ResourceQuota object was visible in that query**, while admission, scheduling, and cloud limits still apply.
 
-**Cấp A không thay đổi trạng thái của bất kỳ object nào.**
+**Tier A alters zero objects.**
 
-### 17.5. Bước B1 — Preflight namespace được cấp riêng
+### 17.5. Step B1 — Preflight Your Dedicated Namespace
 
 ~~~bash
 kubectl get namespace quota-lab-007 --show-labels
@@ -1172,9 +1172,9 @@ kubectl auth can-i create pods -n quota-lab-007
 kubectl auth can-i delete pods -n quota-lab-007
 ~~~
 
-**Dừng** nếu namespace không phải của bạn, có workloads do người khác sở hữu hoặc có quota/LimitRange không rõ nguồn gốc. Một namespace có thể chứa ConfigMap do platform tự tạo như **kube-root-ca.crt**; vì vậy không mặc định count/configmaps used bằng 0.
+**Stop** if the namespace is not yours, holds others' workloads, or contains unexplained quotas/LimitRanges. Namespaces often include platform-created ConfigMaps such as **`kube-root-ca.crt`**, so never assume `count/configmaps` starts at 0.
 
-### 17.6. Bước B2 — Lưu quota-lab.yaml
+### 17.6. Step B2 — Save `quota-lab.yaml`
 
 ~~~yaml
 apiVersion: v1
@@ -1213,16 +1213,16 @@ spec:
         memory: 512Mi
 ~~~
 
-Đây là quota **nhỏ, chỉ áp dụng namespace học tập**, không phải cấu hình tiêu chuẩn cho production.
+This is a **small quota strictly for the learning namespace**, not a production standard.
 
-- Tổng requests.cpu tối đa **250m** trong namespace.
-- Tổng requests.memory tối đa **256Mi**.
-- Tổng limits.cpu/memory và số Pods/ConfigMaps bị giới hạn theo hard values.
-- LimitRange cung cấp defaults và giới hạn tối thiểu/tối đa ở **cấp container**.
+- Aggregate `requests.cpu` capped at **250m** in the namespace.
+- Aggregate `requests.memory` capped at **256Mi**.
+- Total CPU/memory limits and Pod/ConfigMap counts capped at `hard` values.
+- LimitRange supplies defaults and **container-level** min/max bounds.
 
-**Quota này không tạo giới hạn cho toàn cluster, Nodes, PVs, StorageClasses hoặc Cloud VMs.**
+**This quota places zero caps on the cluster, Nodes, PVs, StorageClasses, or cloud VMs.**
 
-Nếu đã được phép:
+If permitted:
 
 ~~~bash
 kubectl apply --dry-run=server -f quota-lab.yaml
@@ -1233,11 +1233,11 @@ kubectl -n quota-lab-007 describe resourcequota lesson-quota-007
 kubectl -n quota-lab-007 describe limitrange lesson-limits-007
 ~~~
 
-Nếu một policy khác từ chối, xem đúng lỗi và báo platform owner; không sửa admission cluster-wide để làm lab.
+If another policy rejects it, capture the exact error and inform the platform owner; never modify cluster-wide admission for a lab.
 
-### 17.7. Bước B3 — Pod có yêu cầu rất nhỏ
+### 17.7. Step B3 — Pod With Very Small Requests
 
-Lưu **quota-safe.yaml**:
+Save **`quota-safe.yaml`**:
 
 ~~~yaml
 apiVersion: v1
@@ -1279,19 +1279,19 @@ spec:
             - ALL
 ~~~
 
-Pod không có PVC, Secret, LoadBalancer, external Service hay token mount. Resource requests thấp; container chạy non-root trên Linux theo các cấu hình restricted phổ biến.
+No PVCs, Secrets, LoadBalancers, external Services, or mounted tokens. Low requests; runs non-root on Linux meeting common restricted baselines.
 
-Chỉ chạy **server-side dry-run** trước:
+Run **server-side dry-run** first:
 
 ~~~bash
 kubectl create --dry-run=server -f quota-safe.yaml
 ~~~
 
-Dry-run thành công có nghĩa request hiện tại được API admission chấp nhận, **không chứng minh image sẽ Running/Ready hoặc scheduler có đủ Node capacity**.
+A passing dry-run confirms current API admission accepts the request; **it does not prove the image will reach Running/Ready or that nodes have capacity**.
 
-### 17.8. Bước B4 — Pod vượt namespace CPU quota có chủ đích
+### 17.8. Step B4 — Pod Intentionally Exceeding Namespace CPU Quota
 
-Lưu **quota-too-large.yaml**:
+Save **`quota-too-large.yaml`**:
 
 ~~~yaml
 apiVersion: v1
@@ -1325,13 +1325,13 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Tuyệt đối không tạo Pod này thật.** Nó yêu cầu 500m CPU, cao hơn hard quota namespace **250m**. LimitRange per-container max CPU là 1 CPU, nên request và limit của container này **nằm trong giới hạn per-container**, cho phép ta phân biệt lỗi quota tổng với giới hạn từng container.
+**Never create this Pod for real.** It requests 500m CPU, exceeding the **250m** namespace hard quota. LimitRange per-container max CPU is 1 CPU, so both request and limit **satisfy per-container bounds**, letting us isolate aggregate quota rejection from per-container bounds.
 
 ~~~bash
 kubectl create --dry-run=server -f quota-too-large.yaml
 ~~~
 
-Kỳ vọng khi ResourceQuota đang hoạt động:
+Expected when ResourceQuota is active:
 
 ~~~text
 Error from server (Forbidden):
@@ -1341,11 +1341,11 @@ used: requests.cpu=...,
 limited: requests.cpu=250m
 ~~~
 
-Đây là **minh họa**, không phải log đã chạy; tên field/thông điệp có thể khác. Các admission policies khác cũng có thể từ chối trước. Nếu dry-run không trả quota rejection, kiểm tra namespace, ResourceQuota status, quota controller và API request thực; **không apply thật** để thử ép lỗi.
+This is **illustrative**, not live log output; field names and phrasing can differ. Other admission policies may also reject beforehand. If dry-run does not return a quota rejection, inspect the namespace, ResourceQuota status, quota controller, and actual API request; **do not apply for real** to force an error.
 
-### 17.9. Bước B5 — Tùy chọn tạo Pod nhỏ và xem quota accounting
+### 17.9. Step B5 — Optionally Create the Small Pod and Observe Quota Accounting
 
-Chỉ nếu cluster staging có chấp thuận capacity/chi phí:
+Only if staging capacity and cost approvals allow:
 
 ~~~bash
 kubectl create -f quota-safe.yaml
@@ -1355,15 +1355,15 @@ kubectl -n quota-lab-007 describe pod quota-safe-007
 kubectl -n quota-lab-007 describe resourcequota lesson-quota-007
 ~~~
 
-Lưu ý:
+Notes:
 
-- API admission thành công khác scheduling thành công.
-- ResourceQuota status.used có thể được cập nhật theo cơ chế accounting; quan sát lại nếu số chưa phản ánh ngay.
-- Một Pod nhỏ thường được xếp lên node sẵn có, không cần autoscaler tạo node.
-- Nếu ImagePullBackOff hoặc FailedScheduling, phải xử lý registry/requests/topology chứ không giảm bảo mật hoặc tăng cloud quota bừa bãi.
-- Không tạo PV/PVC/LoadBalancer chỉ để chứng minh ResourceQuota không giới hạn hạ tầng cloud.
+- Passing API admission differs from scheduling success.
+- ResourceQuota `status.used` updates asynchronously; re-check if counts do not appear immediately.
+- A tiny Pod usually fits onto an existing node without triggering node autoscaling.
+- If `ImagePullBackOff` or `FailedScheduling` appears, fix registry/requests/topology rather than weakening security or raising cloud quotas blindly.
+- Never create PVs/PVCs/LoadBalancers just to prove ResourceQuota doesn't limit cloud infrastructure.
 
-### 17.10. Bước B6 — Cleanup đúng phạm vi
+### 17.10. Step B6 — Scoped Cleanup
 
 ~~~bash
 kubectl -n quota-lab-007 delete pod \
@@ -1376,53 +1376,53 @@ kubectl -n quota-lab-007 delete limitrange \
   lesson-limits-007 --ignore-not-found
 ~~~
 
-Không xóa namespaces do platform cấp sẵn, hoặc tài nguyên do người khác tạo. Nếu dùng GitOps, gỡ các manifests ở source of truth để controller không tái tạo objects sau cleanup.
+Do not delete platform-provided namespaces or resources created by others. If using GitOps, remove manifests from the source of truth so controllers do not recreate them after cleanup.
 
-**Bài thực hành không sửa Node, PV, StorageClass, ClusterRole, namespace metadata hoặc cloud resources nào.**
+**This exercise never modifies any Nodes, PVs, StorageClasses, ClusterRoles, namespace metadata, or cloud resources.**
 
-### 17.11. Kết luận quan sát
+### 17.11. Observation Summary
 
-| Quan sát | Chứng minh được | Chưa chứng minh được |
+| Observation | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| Node NAMESPACED=false | Node là resource cấp cluster | Người xem có quyền sửa Node |
-| ResourceQuota nằm trong quota-lab-007 | Quota chỉ áp dụng namespace đó | Toàn cluster có giới hạn CPU 250m |
-| Pod nhỏ dry-run thành công | Request qua admission hiện tại | Pod có node và image chạy thành công |
-| Pod 500m dry-run bị quota từ chối | Quota giới hạn declared requests | Node CPU đang cạn |
-| Pod nhỏ thật được tạo | Namespace đang dùng quota để accounting | Cloud bill tương ứng đúng CPU requests |
-| Không có PV/Node mới | Lab không chủ động provision hạ tầng | Cluster không có CSI/autoscaler |
-| Get StorageClass trả Forbidden | Identity thiếu quyền đọc | StorageClass không tồn tại |
-| Cleanup quota-lab objects | Objects riêng đã được xóa | Storage/cloud resources khác đã dọn hết |
+| Node `NAMESPACED=false` | Node is a cluster-scoped resource | That the viewer has permission to edit Nodes |
+| ResourceQuota lives in `quota-lab-007` | Quota applies only to that namespace | That the whole cluster has a 250m CPU cap |
+| Small Pod dry-run passes | Request passes current admission | That a node and image will run cleanly |
+| 500m Pod dry-run rejected by quota | Quota caps declared requests | That node CPUs are exhausted |
+| Small Pod actually created | Namespace tracks quota accounting | That cloud billing matches CPU requests 1:1 |
+| No new PVs/Nodes created | Lab did not provision infrastructure | That the cluster lacks CSI or autoscaling |
+| `get storageclass` returns Forbidden | Identity lacks read permission | That no StorageClass exists |
+| Cleaned up `quota-lab` objects | Personal objects deleted | That all external storage/cloud resources are gone |
 
-**Phân biệt rõ quota admission với scheduling, runtime và infrastructure lifecycle là kết quả chính của lab.**
+**Separating quota admission from scheduling, runtime, and infrastructure lifecycles is the core outcome of this lab.**
 
-## 18. Case study: cả ba namespaces đều dưới quota nhưng Pods vẫn Pending
+## 18. Case Study: All Three Namespaces Are Below Quota Yet Pods Stay Pending
 
-Giả sử cluster có hai Nodes:
+Suppose a cluster has two Nodes:
 
 ~~~text
 Node-A allocatable CPU: 2000m
 Node-B allocatable CPU: 2000m
-Tổng CPU allocatable:    4000m
+Total allocatable CPU:  4000m
 
 Namespace checkout:    quota requests.cpu=2000m, used=1800m
 Namespace analytics:   quota requests.cpu=2500m, used=1600m
 Namespace tools:       quota requests.cpu=1000m, used=700m
 
-Tổng requests đã được namespace accounting: 4100m
+Total namespace-accounted requests: 4100m
 ~~~
 
-Các số là **mô phỏng đơn giản**. Tổng quota used có thể bao gồm Pods chưa schedule và không map trực tiếp tổng reservations của từng Node. Dùng nó để hiểu tại sao **namespace quota và node capacity là hai phép tính khác nhau**.
+Numbers are a **simplified simulation**. Quota `used` can include unscheduled Pods and does not map 1:1 to per-Node reservations. Use it to see why **namespace quota and node capacity are two separate calculations**.
 
-### 18.1. Cùng dưới quota không có nghĩa đều schedule được
+### 18.1. Staying Under Quota Does Not Guarantee Scheduling
 
-Một Pod analytics request 400m CPU:
+An `analytics` Pod requesting 400m CPU:
 
-- Vẫn dưới namespace quota nếu used hiện 1600m, hard 2500m.
-- Có thể tạo Pod object vì ResourceQuota cho phép.
-- Scheduler tìm Node phù hợp; nếu các Nodes đã được Pods khác reserve đủ CPU hoặc bị node affinity/taints cản, Pod có thể Pending.
-- Cluster Autoscaler/Karpenter chỉ giúp nếu có node group/pool và cloud capacity tương thích, vẫn nằm trong giới hạn platform.
+- Fits within namespace quota (`1600m + 400m = 2000m <= 2500m`).
+- Can be created as a Pod object because ResourceQuota allows it.
+- Scheduler checks Nodes; if existing Pods already reserved available CPU or affinity/taints block it, the Pod stays Pending.
+- Cluster Autoscaler/Karpenter helps only if compatible node groups/pools and cloud capacity exist within platform limits.
 
-### 18.2. Phương pháp điều tra
+### 18.2. Investigation Method
 
 ~~~bash
 kubectl -n analytics describe resourcequota
@@ -1432,38 +1432,38 @@ kubectl get nodes -o wide
 kubectl describe node <candidate-node-name>
 ~~~
 
-Tập trung vào **FailedScheduling Events** và **Allocated resources** tại Node, không chỉ đo CPU usage theo top.
+Focus on **`FailedScheduling` Events** and Node **Allocated resources**, not just `top` CPU usage.
 
-Nếu node autoscaler không tạo Node, hỏi thêm về:
+If the node autoscaler does not launch Nodes, check:
 
-- Group/pool maxSize hoặc NodePool limits.
-- Cloud vCPU quota, subnet IPs và instance offerings.
-- NodeSelector/affinity/taints/tolerations.
-- DaemonSet overhead và maxPods.
-- PVC topology/CSI attach.
-- Pod PriorityClass và preemption constraints.
+- Group/pool `maxSize` or NodePool limits.
+- Cloud vCPU quotas, subnet IPs, and instance offerings.
+- `nodeSelector`/affinity/taints/tolerations.
+- DaemonSet overhead and `maxPods`.
+- PVC topology and CSI attach limits.
+- Pod PriorityClass and preemption constraints.
 
-**Không tăng quota namespace nếu scheduler đang báo thiếu Node capacity.** Điều đó có thể chỉ tạo nhiều Pods Pending hơn.
+**Never raise namespace quotas when the scheduler reports insufficient Node capacity.** Doing so only creates more Pending Pods.
 
-### 18.3. Quota bị từ chối thì sao?
+### 18.3. What If Quota Rejected It?
 
-Nếu thông điệp là:
+If the error reads:
 
 ~~~text
 Error creating: pods "...": exceeded quota ...
 ~~~
 
-đây là **admission/accounting cấp namespace**, không phải FailedScheduling. Khi đó:
+that is **namespace-level admission/accounting**, not `FailedScheduling`. Steps:
 
-1. Kiểm tra hard/used và resource request hiệu dụng.
-2. Xác định Pods/Jobs cũ không còn cần thiết nhưng vẫn đang được tính quota.
-3. Tối ưu requests dựa trên metrics/load test thực, không hạ xuống vô lý.
-4. Tăng quota qua platform approval nếu có capacity/budget.
-5. Đảm bảo HPA maxReplicas phù hợp hard quota và capacity kế hoạch.
+1. Check `hard/used` and effective resource requests.
+2. Identify obsolete Pods/Jobs still holding quota.
+3. Optimize requests using real metrics/load tests, never under-declaring unrealistically.
+4. Raise quota via platform approval if capacity and budget exist.
+5. Keep HPA `maxReplicas` aligned with hard quotas and planned capacity.
 
-## 19. Case study: PVC còn quota nhưng vẫn Pending hoặc tạo ra chi phí
+## 19. Case Study: PVC Has Quota Room Yet Stays Pending or Incurs Costs
 
-Một team có quota:
+A team has quota:
 
 ~~~yaml
 hard:
@@ -1471,22 +1471,22 @@ hard:
   requests.storage: 200Gi
 ~~~
 
-Họ tạo PVC mới 40Gi trong khi mới dùng 100Gi. Quota còn đủ nhưng PVC vẫn Pending.
+They create a new 40Gi PVC with 100Gi currently used. Quota has room, yet the PVC stays Pending.
 
-### 19.1. Vì sao PVC có thể Pending?
+### 19.1. Why Can a PVC Stay Pending?
 
-Một số nguyên nhân độc lập với ResourceQuota:
+Causes independent of ResourceQuota:
 
-- StorageClass **fast-ssd** không tồn tại hoặc provisioner chưa hoạt động.
-- CSI controller không có cloud IAM hoặc API quota.
-- Backend storage không còn disk capacity/IOPS.
-- Zone/topology không tương thích consumer Pod.
-- StorageClass dùng **WaitForFirstConsumer**, nên PVC có thể đợi Pod scheduling theo đúng thiết kế.
-- StorageClass parameters hoặc VolumeBinding policy không phù hợp.
-- PV static chưa có matching accessModes/capacity/storageClass.
-- Quota/snapshot limits ở cloud provider đã đạt.
+- StorageClass **`fast-ssd`** does not exist or its provisioner is unhealthy.
+- CSI controller lacks cloud IAM permissions or hits API quotas.
+- Storage backend lacks disk capacity or IOPS.
+- Zone/topology incompatible with the consumer Pod.
+- StorageClass uses **`WaitForFirstConsumer`**, so the PVC waits for Pod scheduling by design.
+- StorageClass parameters or VolumeBinding policies mismatch.
+- Static PV lacks matching `accessModes`/capacity/`storageClassName`.
+- Cloud provider quota/snapshot limits reached.
 
-### 19.2. Lệnh kiểm tra đúng tầng
+### 19.2. Commands to Inspect the Right Layer
 
 ~~~bash
 kubectl -n checkout get pvc <pvc-name> -o wide
@@ -1495,22 +1495,22 @@ kubectl get storageclass <storageclass-name> -o yaml
 kubectl get persistentvolume
 ~~~
 
-Nếu không có quyền đọc cluster-scoped StorageClass/PV, nhờ platform/storage team cung cấp phân tích. **Không xin quyền patch StorageClass để một app team tự sửa driver/backend**.
+If you lack permission to read cluster-scoped StorageClasses/PVs, ask the platform/storage team for analysis. **Never ask for `patch StorageClass` permissions so an app team can alter storage drivers/backends directly.**
 
-### 19.3. Xóa PVC có thể ảnh hưởng dữ liệu
+### 19.3. Deleting a PVC Can Affect Data
 
-Một PVC bị xóa sau khi quota đã dùng có thể:
+Deleting a PVC after consuming quota can:
 
-- Giải phóng requests.storage/accounted count.
-- Khi PV có reclaimPolicy **Delete**, kích hoạt xóa backend volume trong quy trình controller/CSI.
-- Khi reclaimPolicy **Retain**, để lại volume/PV cần xử lý và có thể vẫn tốn phí.
-- Tác động backup, snapshots và replication độc lập.
+- Free `requests.storage` and accounted PVC count.
+- When its PV has reclaimPolicy **`Delete`**, trigger backend volume deletion via the controller/CSI.
+- When reclaimPolicy is **`Retain`**, leave behind the PV/volume needing manual cleanup while potentially incurring charges.
+- Impact backups, snapshots, and replication independently.
 
-Đừng xóa PVC để tiết kiệm quota mà chưa rõ **dữ liệu nào vẫn còn cần thiết**. Kế hoạch vận hành stateful phải có backup/restore, ownership và audit.
+Never delete PVCs just to save quota before verifying **what data is still needed**. Stateful operations require backup/restore, ownership, and auditing.
 
-## 20. Case study: quyền namespaced đúng nhưng ClusterRoleBinding sai
+## 20. Case Study: Namespaced Permissions Right, ClusterRoleBinding Wrong
 
-Một nhóm support chỉ cần đọc Pods của namespace **checkout**. Platform vô tình tạo:
+A support team only needs to read Pods in **`checkout`**. Platform accidentally creates:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1527,13 +1527,13 @@ roleRef:
   name: broad-pod-reader
 ~~~
 
-Đây là **binding minh họa, không apply**. Nếu ClusterRole broad-pod-reader cho get/list/watch Pods, thì **ClusterRoleBinding có thể cấp quyền trên Pods của tất cả namespaces**, không chỉ checkout.
+This is an **illustrative binding—do not apply**. If ClusterRole `broad-pod-reader` grants `get/list/watch` on Pods, then **`ClusterRoleBinding` grants access to Pods across every namespace**, not just `checkout`.
 
-### 20.1. ResourceQuota không thu hẹp quyền đã cấp
+### 20.1. ResourceQuota Does Not Narrow Granted Permissions
 
-Một ResourceQuota checkout giới hạn CPU/PVC hoàn toàn **không làm ClusterRoleBinding này bớt hiệu lực**. Cần sửa **binding scope** theo security review.
+A `checkout` ResourceQuota capping CPU/PVCs **does nothing to restrict this ClusterRoleBinding**. Fix the **binding scope** under security review.
 
-Thường lựa chọn phù hợp hơn là:
+Usually the right choice is:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1551,13 +1551,13 @@ roleRef:
   name: broad-pod-reader
 ~~~
 
-RoleBinding giới hạn quyền namespaced vào checkout. **Không có nghĩa ClusterRole được xóa hoặc tự trở thành Role**; nó chỉ được tham chiếu trong phạm vi RoleBinding đó.
+A RoleBinding restricts namespaced permissions to `checkout`. **This does not delete the ClusterRole or convert it into a Role**; it simply binds it within that RoleBinding's namespace.
 
-### 20.2. Ngoài binding mới còn binding khác
+### 20.2. Check for Other Existing Bindings
 
-RBAC additive allow: nếu identity vẫn có **ClusterRoleBinding cũ**, thêm RoleBinding hẹp **không gỡ quyền rộng**. Phải thu hồi/chỉnh binding rộng thông qua owner/approval.
+RBAC is additive allow: if the identity still holds the **old ClusterRoleBinding**, adding a narrow RoleBinding **does not remove the broad grant**. Revoke/update the broad binding via owner approval.
 
-Kiểm tra quyền hiệu dụng bằng access reviews có thẩm quyền, không chỉ xem một Role:
+Audit effective permissions via authorized access reviews rather than reading a single Role:
 
 ~~~bash
 kubectl auth can-i list pods -n checkout
@@ -1565,27 +1565,27 @@ kubectl auth can-i list pods -n analytics
 kubectl auth can-i list nodes
 ~~~
 
-Lệnh trên kiểm tra identity hiện tại của kubectl; muốn kiểm tra ServiceAccount khác cần impersonation permission hoặc security admin thực hiện SubjectAccessReview. Không tự cấp quyền impersonate để test.
+These commands check your current `kubectl` identity; checking another ServiceAccount requires impersonation permissions or a security admin running `SubjectAccessReview`. Never self-grant impersonation just to test.
 
-### 20.3. Cluster-scoped RBAC có thể ảnh hưởng nhiều hơn Pod metadata
+### 20.3. Cluster-Scoped RBAC Can Reach Beyond Pod Metadata
 
-Đặc biệt nguy hiểm là quyền:
+Especially dangerous permissions:
 
-- get/list Secrets ở mọi namespaces.
-- create/patch ClusterRoleBindings.
-- bind/escalate/impersonate.
-- create Pods/Deployments ở mọi namespaces.
-- read/write Nodes, StorageClasses, PVs, admission webhooks.
+- `get/list` Secrets across all namespaces.
+- `create/patch` ClusterRoleBindings.
+- `bind`/`escalate`/`impersonate`.
+- `create` Pods/Deployments across all namespaces.
+- Read/write Nodes, StorageClasses, PVs, and admission webhooks.
 
-Một tổ hợp các quyền này có thể phá tenancy isolation dù mọi namespace đều có quota chặt.
+A combination of these can break tenancy isolation even if every namespace enforces strict quotas.
 
-## 21. Case study: Service namespaced gây chi phí hạ tầng mới
+## 21. Case Study: Namespaced Services Driving New Infrastructure Spend
 
-Một tenant có quyền tạo Service trong namespace của mình. Họ triển khai 12 Services type LoadBalancer phục vụ cùng một backend. Mỗi Service là namespaced, nhưng provider có thể tạo một hoặc nhiều load balancer/public IP resources.
+A tenant has permission to create Services in its namespace. It deploys 12 LoadBalancer Services pointing to the same backend. Each Service is namespaced, yet the provider may create multiple cloud load balancers and public IPs.
 
-### 21.1. Vì sao quota CPU không giúp?
+### 21.1. Why Doesn't CPU Quota Help?
 
-ResourceQuota:
+A ResourceQuota:
 
 ~~~yaml
 hard:
@@ -1593,7 +1593,7 @@ hard:
   pods: "20"
 ~~~
 
-không hạn chế riêng **số LoadBalancer Services**. Nếu tổ chức muốn hạn chế theo số lượng, có thể cân nhắc:
+does not specifically restrict **LoadBalancer Service counts**. If the organization wants count caps, consider:
 
 ~~~yaml
 hard:
@@ -1602,44 +1602,44 @@ hard:
   count/services: "10"
 ~~~
 
-**Đây là fragment quota tham khảo**; phải ghép vào ResourceQuota namespaced hợp lệ với các keys được API server hỗ trợ. Quota về số lượng **không thay thế** cost cap, network policy, service exposure approval hoặc provider quotas.
+**This is a reference quota fragment**; place it inside a valid namespaced ResourceQuota using API-supported keys. Count quotas **do not replace** cost caps, network policies, service exposure approvals, or provider quotas.
 
-### 21.2. Rủi ro ngoài chi phí
+### 21.2. Risks Beyond Spend
 
-- Public exposure không được phê duyệt.
-- LB quota của cloud account/region bị dùng hết, tác động tenants khác.
-- Firewall rules và DNS configuration tạo attack surface.
-- Ingress/Gateway controller bị thay đổi capacity hoặc certificates.
-- Services Pending external IP vì provider permissions/quota lỗi.
+- Unapproved public exposure.
+- Cloud account/region LB quotas exhausted, affecting other tenants.
+- Firewall rules and DNS entries expanding attack surface.
+- Ingress/Gateway controller capacity or certificate changes.
+- Services stuck Pending external IP due to provider permission/quota errors.
 
-Giải pháp: approved Ingress/Gateway/shared LB patterns, admission restrictions cho Service type/annotations, quotas phù hợp, cloud IAM/network controls và FinOps monitoring.
+Solutions: approved Ingress/Gateway/shared-LB patterns, admission restrictions on Service types/annotations, appropriate quotas, cloud IAM/network controls, and FinOps monitoring.
 
-### 21.3. Không chỉ xóa LB để giảm hóa đơn
+### 21.3. Never Delete Only the Cloud LB to Cut the Bill
 
-Một cloud LB được tạo bởi controller cần được quản lý qua Kubernetes resource/source-of-truth tương ứng. Xóa cloud LB trực tiếp có thể khiến controller tái tạo nó hoặc tạo trạng thái lệch giữa Kubernetes và provider.
+A controller-managed cloud LB must be cleaned up via its corresponding Kubernetes resource / source of truth. Deleting a cloud LB directly can cause the controller to recreate it or leave Kubernetes and the cloud provider out of sync.
 
-Nếu cần dọn, phối hợp application owner, controller/provider owner và GitOps, xác minh DNS/drain/traffic trước khi loại bỏ hạ tầng.
+To clean up, coordinate with the app owner, controller/provider owner, and GitOps, verifying DNS, draining, and traffic before tearing down infrastructure.
 
-## 22. Runbook: sự cố của namespace hay tài nguyên toàn cluster?
+## 22. Runbook: Namespace Issue or Cluster-Wide Resource Issue?
 
 ~~~mermaid
 flowchart TD
-    A["Workload / API lỗi"] --> B{"API create bị Forbidden?"}
-    B -->|Có| C{"Lỗi quota hay RBAC/admission?"}
-    C -->|Quota| D["ResourceQuota hard/used trong namespace"]
+    A["Workload / API failure"] --> B{"API create returned Forbidden?"}
+    B -->|Yes| C{"Quota error or RBAC/admission?"}
+    C -->|Quota| D["ResourceQuota hard/used in namespace"]
     C -->|RBAC| E["Identity, RoleBinding/ClusterRoleBinding"]
     C -->|Admission| F["PSA / webhook / policy scope"]
-    B -->|Không| G{"Pod object có tồn tại?"}
-    G -->|Có, Pending| H["Scheduler, Node Allocatable, taints, topology"]
-    G -->|Có, Running lỗi| I["Kubelet/CNI/CSI/app readiness"]
-    G -->|Không| J["Controller Events / Pod FailedCreate"]
-    H --> K{"Thiếu capacity cluster-scoped?"}
-    K -->|Có| L["NodePool/group, cloud quota, IP, storage"]
-    K -->|Không| M["Requests/affinity/PV topology"]
+    B -->|No| G{"Does Pod object exist?"}
+    G -->|Yes, Pending| H["Scheduler, Node Allocatable, taints, topology"]
+    G -->|Yes, Running error| I["Kubelet/CNI/CSI/app readiness"]
+    G -->|No| J["Controller Events / Pod FailedCreate"]
+    H --> K{"Lacking cluster-scoped capacity?"}
+    K -->|Yes| L["NodePool/group, cloud quota, IPs, storage"]
+    K -->|No| M["Requests/affinity/PV topology"]
     I --> N["Storage/network/runtime owner"]
 ~~~
 
-### 22.1. Thu thập dữ kiện ở namespace trước
+### 22.1. Gather Namespace Evidence First
 
 ~~~bash
 kubectl config current-context
@@ -1649,32 +1649,32 @@ kubectl -n <namespace> get resourcequotas,limitranges
 kubectl -n <namespace> get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Các thông tin cần ghi:
+Record:
 
 - Namespace, owner, labels/env.
-- Pod/Deployment/Job và time lỗi.
-- Lỗi xuất hiện khi API admission hay sau khi Pod tạo.
-- Quota hard/used, requests/limits của workload.
-- Pod nodeName, Phase/Conditions, FailedScheduling/FailedMount Events.
-- PVC/StorageClass, NodeSelector/topology.
-- Điều gì thay đổi gần đây: chart, quota, node pool, StorageClass, webhook, cloud limits.
+- Pod/Deployment/Job and failure timestamp.
+- Whether failure occurred at API admission or after Pod creation.
+- Quota `hard/used`, workload requests/limits.
+- Pod `nodeName`, Phase/Conditions, `FailedScheduling`/`FailedMount` Events.
+- PVC/StorageClass, `nodeSelector`/topology.
+- Recent changes: charts, quotas, node pools, StorageClasses, webhooks, cloud limits.
 
-### 22.2. Khi nào cần escalation cấp cluster?
+### 22.2. When to Escalate at Cluster Level
 
-Khi vấn đề nằm ở:
+Escalate when the bottleneck involves:
 
-- Node Allocatable/NotReady/pressure.
-- Node group/NodePool hết giới hạn.
-- StorageClass/CSI/provisioner/VolumeAttachment.
-- PV reclaim/finalizers/data integrity.
+- Node Allocatable, `NotReady`, or node pressure.
+- Node group / NodePool limits reached.
+- StorageClass, CSI, provisioner, or `VolumeAttachment`.
+- PV reclaim, finalizers, or data integrity.
 - CNI/subnet IPs, IngressClass/GatewayClass/shared LB.
-- ClusterRoleBinding hoặc admission webhook.
-- Cloud provider quotas, IAM, billing.
-- Control plane/API Server latency.
+- ClusterRoleBindings or admission webhooks.
+- Cloud provider quotas, IAM, or billing.
+- Control-plane / API Server latency.
 
-Hãy báo platform owner bằng **evidence**, thay vì tự cấp quyền rộng để sửa.
+Escalate to the platform owner with **evidence** instead of granting yourself broad permissions to fix it.
 
-### 22.3. Mẫu escalation
+### 22.3. Escalation Template
 
 ~~~text
 Cluster / environment:
@@ -1691,211 +1691,206 @@ Actions already performed:
 Proposed safe next action and owner:
 ~~~
 
-Không chia private credentials, cloud IAM keys, Secret data hoặc thông tin nội bộ nhạy cảm lên kênh không được phê duyệt.
+Never share private credentials, cloud IAM keys, Secret payloads, or sensitive internal details in unapproved channels.
 
-### 22.4. Không chữa sai tầng
+### 22.4. Never Fix the Wrong Layer
 
-| Triệu chứng | Tầng cần xem | Hành động không phù hợp |
+| Symptom | Layer to Inspect | Inappropriate Action |
 | --- | --- | --- |
-| exceeded quota: requests.cpu | Namespace ResourceQuota | Tạo thêm Node trước khi xem quota |
-| FailedScheduling Insufficient cpu | Scheduler/Nodes/autoscaler | Chỉ tăng ResourceQuota |
-| StorageClass not found | Cluster-scoped StorageClass/catalog | Force delete PVC |
-| PVC provisioning failed: quota cloud | Cloud/CSI provider | Tăng CPU quota namespace |
-| LB external IP pending | LB controller/provider | Chuyển Service thành NodePort bừa bãi |
-| User cannot list nodes | Cluster-scoped RBAC | Cấp cluster-admin để xem Nodes |
-| Pods không tạo do webhook unavailable | Admission infrastructure | Giảm Pod memory requests |
-| ClusterRoleBinding cấp quyền quá rộng | Security/RBAC owner | Thêm một RoleBinding hẹp nhưng giữ binding cũ |
-| Namespace deletion kẹt finalizer | Resources/CSI/controller lifecycle | Force remove finalizers không backup |
-| NodePool tạo nodes không đúng zone | Infrastructure/placement | Sửa PV nodeAffinity bằng tay |
+| `exceeded quota: requests.cpu` | Namespace ResourceQuota | Adding Nodes before inspecting quota |
+| `FailedScheduling Insufficient cpu` | Scheduler/Nodes/autoscaler | Only raising ResourceQuota |
+| `StorageClass not found` | Cluster-scoped StorageClass/catalog | Force-deleting PVC |
+| `PVC provisioning failed: cloud quota` | Cloud/CSI provider | Raising namespace CPU quota |
+| LB external IP pending | LB controller/provider | Blindly switching Service to NodePort |
+| `User cannot list nodes` | Cluster-scoped RBAC | Granting `cluster-admin` just to list Nodes |
+| Pods not created due to unavailable webhook | Admission infrastructure | Lowering Pod memory requests |
+| ClusterRoleBinding grants overly broad rights | Security/RBAC owner | Adding a narrow RoleBinding while leaving the old one |
+| Namespace deletion stuck on finalizer | Resources/CSI/controller lifecycle | Force-removing finalizers without backups |
+| NodePool launches nodes in wrong zone | Infrastructure/placement | Hand-editing PV `nodeAffinity` |
 
-## 23. Checklist triển khai isolation và quota đa namespace
+## 23. Multi-Namespace Isolation and Quota Implementation Checklist
 
-### 23.1. Khảo sát cluster scope và ownership
+### 23.1. Cluster Scope and Ownership Survey
 
-- [ ] Đã liệt kê namespaced/cluster-scoped resources bằng **kubectl api-resources**?
-- [ ] Mỗi shared resource có owner rõ ràng, source-of-truth và runbook?
-- [ ] Quyền **create namespaces** có bị giới hạn đúng nhóm?
-- [ ] Quyền **patch/delete namespaces** được review và audit?
-- [ ] Có quy trình onboarding Namespace mới với quota/limit/security/network defaults?
-- [ ] Có danh mục StorageClasses, IngressClasses/GatewayClasses và PriorityClasses được duyệt?
-- [ ] CRDs/APIService/extensions được quản lý theo lifecycle và version?
-- [ ] ClusterRoles/ClusterRoleBindings được kiểm tra định kỳ, không có wildcard không cần thiết?
-- [ ] Có policy quản trị admission webhook và ValidatingAdmissionPolicy phù hợp?
-- [ ] Có inventory shared Nodes, CSI, CNI và cloud capacity?
-- [ ] Các cluster-scoped resources có kế hoạch nâng cấp/rollback và blast-radius analysis?
+- [ ] Listed namespaced and cluster-scoped resources using **`kubectl api-resources`**?
+- [ ] Every shared resource has a clear owner, source of truth, and runbook?
+- [ ] **`create namespaces`** permission restricted to the proper group?
+- [ ] **`patch/delete namespaces`** permissions reviewed and audited?
+- [ ] New Namespace onboarding bootstraps quota/limit/security/network defaults?
+- [ ] Maintained an approved catalog of StorageClasses, IngressClasses/GatewayClasses, and PriorityClasses?
+- [ ] CRDs/APIServices/extensions managed with lifecycle and version plans?
+- [ ] ClusterRoles/ClusterRoleBindings audited regularly with no unneeded wildcards?
+- [ ] Policies govern admission webhooks and ValidatingAdmissionPolicies?
+- [ ] Inventoried shared Nodes, CSI, CNI, and cloud capacity?
+- [ ] Cluster-scoped resources have upgrade/rollback plans and blast-radius analysis?
 
-### 23.2. ResourceQuota và LimitRange
+### 23.2. ResourceQuota and LimitRange
 
-- [ ] Mỗi tenant namespace có hard quotas phù hợp nhu cầu thật?
-- [ ] Quota CPU/memory requests được tính từ workload measurements, không chỉ ước lượng?
-- [ ] Có LimitRange defaultRequest/default/min/max tương thích các workloads?
-- [ ] Requests có phù hợp image Java heap/native memory và peak traffic?
-- [ ] Có quotas object counts cho Pods/ConfigMaps/Secrets/Services nếu cần?
-- [ ] Có quotas PVC count và requested storage?
-- [ ] Có xét StorageClass-specific PVC quota keys khi multi-tier storage?
-- [ ] Có hạn chế services.loadbalancers và services.nodeports theo policy?
-- [ ] Có quota/admission guardrails cho CRD namespaced resources cần thiết?
-- [ ] HPA maxReplicas/Job parallelism có phù hợp tổng quota và capacity?
-- [ ] Có cảnh báo namespace quota used/hard gần giới hạn?
-- [ ] Có runbook phân biệt quota admission reject với FailedScheduling?
+- [ ] Every tenant namespace has hard quotas matching actual needs?
+- [ ] CPU/memory request quotas derived from workload measurements rather than guesses?
+- [ ] LimitRange `defaultRequest`/`default`/min/max compatible with workloads?
+- [ ] Requests fit Java heap/native memory and traffic peaks?
+- [ ] Object-count quotas set for Pods/ConfigMaps/Secrets/Services where needed?
+- [ ] PVC count and `requests.storage` quotas in place?
+- [ ] StorageClass-specific PVC quota keys evaluated for multi-tier storage?
+- [ ] `services.loadbalancers` and `services.nodeports` restricted per policy?
+- [ ] Quotas/admission guardrails cover needed namespaced CRD resources?
+- [ ] HPA `maxReplicas`/Job `parallelism` fit aggregate quotas and capacity?
+- [ ] Alerts fire when namespace quota `used/hard` nears caps?
+- [ ] Runbook distinguishes quota admission denials from `FailedScheduling`?
 
-### 23.3. Scheduling và capacity toàn cluster
+### 23.3. Cluster-Wide Scheduling and Capacity
 
-- [ ] Có số liệu Node Capacity/Allocatable/Allocated requests và usage?
-- [ ] Có bảo đảm headroom cho workloads critical theo SLO?
-- [ ] NodeSelector, taints/tolerations, affinity, topology spread có phù hợp node pools?
-- [ ] DaemonSet overhead, maxPods và CNI IP capacity đã được tính?
-- [ ] Node autoscaler group/pool limits, min/max và cloud quotas đã được kiểm tra?
-- [ ] Không coi ResourceQuota như reservation vật lý cho tenant?
-- [ ] PriorityClasses không cho tenants tự tạo/gắn class quá cao?
-- [ ] Preemption/PDB ảnh hưởng availability đã được đánh giá?
-- [ ] Có cách ngăn một nhóm tạo request lớn gây chi phí bất ngờ?
-- [ ] Node upgrade/drain và zone failure có runbook không?
-- [ ] Các node pools có security/network isolation phù hợp mức độ tin cậy của tenants?
+- [ ] Metrics cover Node Capacity, Allocatable, Allocated requests, and usage?
+- [ ] Headroom reserved for SLO-critical workloads?
+- [ ] `nodeSelector`, taints/tolerations, affinity, and topology spread align with node pools?
+- [ ] DaemonSet overhead, `maxPods`, and CNI IP capacity accounted for?
+- [ ] Node autoscaler group/pool limits, min/max, and cloud quotas verified?
+- [ ] ResourceQuotas are never mistaken for physical tenant node reservations?
+- [ ] Tenants cannot create or claim overly high PriorityClasses?
+- [ ] Preemption/PDB impacts on availability evaluated?
+- [ ] Safeguards prevent a single team from creating huge requests driving surprise bills?
+- [ ] Node upgrades/drains and zone-failure runbooks exist?
+- [ ] Node pools provide security/network isolation matched to tenant trust levels?
 
-### 23.4. Storage, network và hạ tầng bên ngoài
+### 23.4. Storage, Networking, and External Infrastructure
 
-- [ ] PVCs dùng StorageClass đã duyệt, đúng encryption/topology/reclaim policy?
-- [ ] Có audit PVs/Volumes/Snapshots orphaned và backend cost?
-- [ ] Backup/restore được thử trước khi xóa PVC/PV hoặc đổi reclaim policy?
-- [ ] RWO/RWOP attach/detach và fencing được xét với stateful workloads?
-- [ ] Có policy/quotas cho VolumeSnapshots nếu extension hỗ trợ?
-- [ ] NetworkPolicy baseline được áp và CNI thật sự thực thi?
-- [ ] Có bảo vệ namespace labels dùng trong NetworkPolicy selectors?
-- [ ] Services type LoadBalancer/NodePort được hạn chế theo exposure/cost?
-- [ ] IngressClass/GatewayClass, Gateway routes và TLS do owner phù hợp quản lý?
-- [ ] Cloud IAM/firewall/IP quota, disk quota và LB quotas được giám sát?
-- [ ] Có phân bổ billing theo namespace/team nhưng không nhầm labels là giới hạn chi phí?
+- [ ] PVCs use approved StorageClasses with proper encryption, topology, and reclaim policies?
+- [ ] Audited orphaned PVs/Volumes/Snapshots and backend costs?
+- [ ] Backups/restores tested before deleting PVCs/PVs or changing reclaim policies?
+- [ ] RWO/RWOP attach/detach and fencing evaluated for stateful workloads?
+- [ ] Policies/quotas applied to VolumeSnapshots if extensions are installed?
+- [ ] Baseline NetworkPolicies applied and verified enforced by the CNI?
+- [ ] Namespace labels used in NetworkPolicy selectors protected?
+- [ ] LoadBalancer/NodePort Services restricted per exposure and cost policies?
+- [ ] IngressClass/GatewayClass, Gateway routes, and TLS managed by proper owners?
+- [ ] Cloud IAM/firewalls, IP quotas, disk quotas, and LB quotas monitored?
+- [ ] Billing attributed by namespace/team without confusing labels with spend caps?
 
-### 23.5. Security governance và vận hành
+### 23.5. Security Governance and Operations
 
-- [ ] Identity của ứng dụng chỉ có RoleBinding namespaced khi đủ?
-- [ ] Không có ClusterRoleBinding rộng do nhầm vai trò admin namespace?
-- [ ] Cấp quyền bind/escalate/impersonate chỉ cho chủ thể được ủy quyền?
-- [ ] Có audit quyền tạo Pods/Deployments và khả năng đọc Secrets gián tiếp?
-- [ ] Pod Security Admission/admission policies áp dụng phù hợp từng tenant?
-- [ ] Có namespace riêng cho system components cần quyền đặc biệt?
-- [ ] Có review quyền cluster-scoped khi thêm CRDs hoặc controllers?
-- [ ] Có canary và recovery path khi admission webhook lỗi?
-- [ ] Có source-of-truth GitOps cho namespaces và policies?
-- [ ] Có ghi nhận ai chịu trách nhiệm khi nhiều namespaces đồng thời bị ảnh hưởng?
-- [ ] Cleanup chỉ xóa objects do team sở hữu, không force delete finalizers?
-- [ ] Break-glass có phê duyệt, thời hạn, audit và kiểm tra khôi phục trạng thái?
+- [ ] Application identities use namespace-scoped RoleBindings wherever sufficient?
+- [ ] No broad ClusterRoleBindings created by mistaking namespace admin roles?
+- [ ] `bind`/`escalate`/`impersonate` restricted strictly to authorized principals?
+- [ ] Audited Pod/Deployment creation rights and indirect Secret-reading paths?
+- [ ] Pod Security Admission / admission policies tailored per tenant?
+- [ ] Dedicated namespaces isolate system components needing elevated rights?
+- [ ] Cluster-scoped permissions reviewed whenever adding CRDs or controllers?
+- [ ] Canaries and recovery paths exist for failing admission webhooks?
+- [ ] GitOps serves as source of truth for namespaces and policies?
+- [ ] Clear ownership documented when multiple namespaces are impacted simultaneously?
+- [ ] Cleanup removes only team-owned objects without force-deleting finalizers?
+- [ ] Break-glass access requires approval, timeboxes, auditing, and post-incident state restoration?
 
-## 24. Những nhầm lẫn phổ biến
+## 24. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Namespace là một cluster nhỏ riêng” | Nó chia scope API/tenancy, vẫn dùng chung control plane/nodes/network |
-| “Tạo hai namespaces là đã cách ly network” | Cần NetworkPolicy/CNI và ranh giới network phù hợp |
-| “ResourceQuota có thể giới hạn số Nodes” | Nodes là cluster-scoped, có controls khác |
-| “Quota 8 CPU bảo đảm được 8 CPU vật lý” | Quota chỉ hạn chế tổng declared requests trong namespace |
-| “Namespace quota cũng là cloud spending limit” | Cần provider budgets/quotas và cost controls |
-| “LimitRange thay ResourceQuota” | LimitRange kiểm tra/default mỗi object; ResourceQuota tính tổng namespace |
-| “requests.cpu bằng CPU usage thực tế” | Requests là scheduler/accounting reservation, usage là metrics runtime |
-| “CPU top thấp nghĩa scheduler phải nhận Pod mới” | Requests/allocatable và constraints quyết định |
-| “Pod được quota cho phép thì chắc chắn Running” | Sau admission còn scheduling, image, storage và runtime |
-| “HPA tăng replicas thì quota sẽ tự tăng” | HPA và ResourceQuota độc lập |
-| “Node autoscaler tạo Node khi Pod bị quota từ chối” | Pod không được tạo hợp lệ, không thành tín hiệu unschedulable |
-| “Một namespace quota hết nghĩa cluster hết CPU” | Có thể cluster dư CPU nhưng hard quota đã đạt |
-| “Mọi đối tượng trong folder namespace đều namespaced” | Phạm vi do API resource định nghĩa |
-| “kubectl -n checkout get nodes làm Node thuộc checkout” | Node luôn cluster-scoped |
-| “Tất cả resources trong core group đều namespaced” | Nodes/PVs/Namespaces thuộc core group nhưng cluster-scoped |
-| “PVC và PV đều nằm trong namespace” | PVC namespaced, PV cluster-scoped |
-| “PVC quota tự chặn mọi snapshot/backend bill” | Cần snapshot, storage lifecycle và provider controls |
-| “Xóa PVC luôn an toàn vì còn PV” | Reclaim Delete có thể xóa backend data |
-| “Retain PV là không còn tốn tiền sau khi xóa PVC” | Disk/backend có thể tiếp tục tồn tại và tính phí |
-| “WaitForFirstConsumer chuyển được disk qua zones sau khi Bound” | Hỗ trợ topology ban đầu, không tự migrate volume đã Bound |
-| “StorageClass là cấu hình riêng của team” | StorageClass cluster-scoped |
-| “Tạo PVC cần quyền sửa StorageClass” | Thường chỉ cần PVC và được chọn class đã duyệt |
-| “VolumeSnapshotClass/Content đều namespaced” | Những loại này thường cluster-scoped; VolumeSnapshot namespaced |
-| “Quota count ConfigMap đo tổng bytes mọi config” | Count đo số objects, không phải sum bytes tùy ý |
-| “Service LoadBalancer trong namespace không tạo tài nguyên ngoài cluster” | Có thể provision cloud LB/IP và phát sinh phí |
-| “services.loadbalancers quota là trần hóa đơn LB” | Chỉ hạn chế số lượng Service theo accounting |
-| “Ingress/HTTPRoute có namespace nên class/controller cũng có namespace” | IngressClass/GatewayClass cluster-scoped |
-| “NetworkPolicy tồn tại nghĩa dataplane thực thi” | CNI phải hỗ trợ thực thi policies |
-| “NetworkPolicy tự cấm mọi hostNetwork traffic” | Host/network behavior có giới hạn theo CNI/implementation |
-| “ResourceQuota ngăn user patch ClusterRole” | RBAC/admission cấp cluster mới kiểm soát |
-| “ClusterRole tham chiếu trong RoleBinding luôn là quyền toàn cluster” | RoleBinding chỉ cấp quyền namespaced trong namespace đó |
-| “RoleBinding cho phép get Node cluster-scoped” | Cần cluster-scoped authorization phù hợp |
-| “Tạo RoleBinding hẹp tự thu hồi ClusterRoleBinding rộng” | RBAC additive, binding rộng cần được thu hồi |
-| “Namespace admin nên tự sửa ClusterRoleBinding” | Quyền đó ảnh hưởng nhiều tenants và cần security review |
-| “CRD thuộc namespace nơi operator chạy” | CRD definition là cluster-scoped |
-| “Mọi custom resources đều cluster-scoped” | CRD spec.scope có thể Namespaced hoặc Cluster |
-| “Namespace quota count CRD sẽ giới hạn controller tạo Node” | Chỉ accounting objects thuộc scope, không cap hiệu ứng hạ tầng |
-| “ClusterRole wildcard không tăng quyền khi cài CRD mới” | Wildcard có thể bao phủ API resources mới |
-| “PriorityClass thuộc namespace” | PriorityClass cluster-scoped, Pod chỉ tham chiếu |
-| “Có PriorityClass cao nghĩa Pod luôn có chỗ” | Scheduling và capacity vẫn có giới hạn |
-| “Một ResourceQuota có thể giới hạn số Namespaces toàn cluster” | Namespace object cluster-scoped, cần provisioning governance khác |
-| “create namespaces tự cấp quyền Pod ở namespace mới” | RBAC vẫn đánh giá riêng từng resource/verb |
-| “Xóa namespace chỉ giải phóng quota” | Có thể xóa tất cả workloads, PVCs và liên quan data/lifecycle |
-| “ResourceQuota tự bảo vệ cluster khỏi webhook fail-closed” | Admission infrastructure là dependency khác |
-| “Có ClusterRoleBinding rộng thì ResourceQuota sẽ giới hạn quyền đó” | Quota không phải access-control mechanism |
-| “Cost allocation labels là cost prevention” | Labels giúp attribution; budget/quota/provider policy mới hạn chế spend |
-| “Tất cả NodePools/NodeClaims tồn tại trên mọi Kubernetes cluster” | Phụ thuộc autoscaler/provider/extensions |
-| “Cloud quota và Kubernetes ResourceQuota là một thứ” | Khác API owner, phạm vi và units |
-| “Namespace riêng đủ cho tenants không tin cậy hoàn toàn” | Có thể cần dedicated node pools/cluster/control plane |
-| “Chỉ cần giảm requests là giảm được chi phí chắc chắn” | Có thể tạo contention/OOM và cost vẫn phụ thuộc instance/billing |
-| “Không đọc được StorageClass nghĩa cluster không có StorageClass” | Có thể do RBAC |
-| “Tăng quota là cách sửa mọi Pod Pending” | Phải phân biệt quota admission với scheduler/infra issues |
-| “Force delete PV finalizer là cách dọn an toàn” | Có thể mất dữ liệu/vi phạm CSI lifecycle |
+| “A namespace is a small private cluster.” | It separates API/tenancy scope while sharing control plane, nodes, and networking |
+| “Creating two namespaces isolates networking.” | Requires NetworkPolicy/CNI and proper network boundaries |
+| “ResourceQuota can limit Node count.” | Nodes are cluster-scoped and governed separately |
+| “An 8-CPU quota guarantees 8 physical CPUs.” | Quota caps only total declared requests inside the namespace |
+| “Namespace quota is also a cloud spending limit.” | Requires provider budgets/quotas and cost controls |
+| “LimitRange replaces ResourceQuota.” | LimitRange checks/defaults per object; ResourceQuota sums namespace totals |
+| “`requests.cpu` equals live CPU usage.” | Requests are scheduler/accounting reservations; usage comes from runtime metrics |
+| “Low `kubectl top` CPU means the scheduler must accept new Pods.” | Requests vs. allocatable and constraints govern scheduling |
+| “If quota allows a Pod, it will definitely Run.” | Scheduling, image pulls, storage, and runtime follow admission |
+| “When HPA raises replicas, quota increases automatically.” | HPA and ResourceQuota are independent |
+| “Node autoscaler launches a Node when a Pod is rejected by quota.” | Rejected Pods never exist to become unschedulable signals |
+| “One namespace running out of quota means the cluster is out of CPU.” | Cluster may have spare CPU while that namespace hit its hard cap |
+| “Every object under a namespace folder is namespaced.” | Scope is defined by the API resource |
+| “`kubectl -n checkout get nodes` puts Nodes in `checkout`.” | Nodes are always cluster-scoped |
+| “All resources in the core API group are namespaced.” | Nodes, PVs, and Namespaces are in core yet cluster-scoped |
+| “PVCs and PVs both live inside a namespace.” | PVCs are namespaced; PVs are cluster-scoped |
+| “PVC quota blocks all snapshot/backend bills.” | Snapshots, storage lifecycles, and provider controls are needed |
+| “Deleting a PVC is always safe because the PV remains.” | Reclaim `Delete` can erase backend data |
+| “`Retain` PV costs nothing once the PVC is deleted.” | Backend disk can persist and keep billing |
+| “`WaitForFirstConsumer` moves Bound disks across zones.” | Guides initial topology binding; never migrates already-Bound volumes |
+| “StorageClass is a team's private setting.” | StorageClasses are cluster-scoped |
+| “Creating a PVC requires permission to edit StorageClasses.” | Normally requires only PVC rights and selecting an approved class |
+| “`VolumeSnapshotClass`/`Content` are namespaced.” | Usually cluster-scoped; `VolumeSnapshot` is namespaced |
+| “ConfigMap count quota measures total config bytes.” | Count caps object count, not arbitrary byte sums |
+| “A LoadBalancer Service in a namespace creates nothing outside the cluster.” | Can provision cloud LBs/IPs and incur charges |
+| “`services.loadbalancers` quota caps the LB bill.” | Only caps accounted Service count |
+| “Ingress/HTTPRoute are namespaced, so their classes/controllers are too.” | `IngressClass`/`GatewayClass` are cluster-scoped |
+| “If a NetworkPolicy exists, the dataplane enforces it.” | The CNI must support enforcement |
+| “NetworkPolicy blocks all `hostNetwork` traffic automatically.” | Host/node traffic has CNI/implementation caveats |
+| “ResourceQuota stops users from patching ClusterRoles.” | Cluster-level RBAC/admission controls that |
+| “A ClusterRole referenced by a RoleBinding always grants cluster-wide access.” | RoleBinding grants namespaced rights only inside that namespace |
+| “A RoleBinding grants `get` on cluster-scoped Nodes.” | Cluster-scoped authorization is required |
+| “Adding a narrow RoleBinding revokes a broad ClusterRoleBinding.” | RBAC is additive; revoke the broad binding |
+| “Namespace admins should edit ClusterRoleBindings themselves.” | Affects multiple tenants and requires security review |
+| “A CRD lives in the operator's namespace.” | CRD definitions are cluster-scoped |
+| “All custom resources are cluster-scoped.” | CRD `spec.scope` can be `Namespaced` or `Cluster` |
+| “Namespace CRD count quota caps how many Nodes a controller creates.” | Accounts only scoped objects, not downstream infrastructure |
+| “Wildcard ClusterRoles don't gain rights when a new CRD is installed.” | Wildcards can match newly added API resources |
+| “PriorityClass belongs to a namespace.” | PriorityClass is cluster-scoped; Pods merely reference it |
+| “High PriorityClass guarantees a Pod always has capacity.” | Scheduling and physical capacity still impose limits |
+| “ResourceQuota can cap cluster-wide Namespace count.” | Namespace objects are cluster-scoped; use provisioning governance |
+| “`create namespaces` automatically grants Pod permissions inside new namespaces.” | RBAC evaluates each resource/verb separately |
+| “Deleting a namespace only frees quota.” | Deletes all workloads, PVCs, and associated data/lifecycle assets |
+| “ResourceQuota protects the cluster from fail-closed webhooks.” | Admission infrastructure is a separate dependency |
+| “ResourceQuota restricts a broad ClusterRoleBinding.” | Quota is not an access-control mechanism |
+| “Cost-allocation labels prevent overspending.” | Labels support attribution; budgets/quotas/provider policies cap spend |
+| “`NodePool`/`NodeClaim` exist on every Kubernetes cluster.” | Depend on autoscaler, provider, and extensions |
+| “Cloud quotas and Kubernetes ResourceQuotas are the same thing.” | Different API owners, scopes, and units |
+| “Separate namespaces suffice for totally untrusted tenants.” | May require dedicated node pools, clusters, or control planes |
+| “Lowering requests is guaranteed to lower bills.” | Can cause contention/OOMs while bills still follow instance uptime |
+| “Being denied reading StorageClasses means none exist.” | May simply be RBAC |
+| “Raising quota fixes every Pending Pod.” | Distinguish quota admission from scheduler/infrastructure issues |
+| “Force-deleting a PV finalizer is safe cleanup.” | Risks data loss and breaks CSI lifecycles |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. Namespace có thể giúp quản lý những loại ranh giới nào, và nó **không** cách ly những tài nguyên nào?
-2. Dùng câu lệnh kubectl nào để xác định resource có namespaced hay cluster-scoped?
-3. Vì sao **Node** không thuộc namespace của Pod đang chạy trên nó?
-4. Vì sao cùng một Node có thể chứa Pods từ nhiều namespaces?
-5. ResourceQuota và LimitRange khác nhau về mục tiêu, phạm vi và accounting như thế nào?
-6. Quota CPU requests có phải cam kết cấp CPU vật lý cho namespace không? Vì sao?
-7. Node Capacity, Allocatable, Requests, Limits và Usage khác nhau thế nào?
-8. Nếu tổng quotas CPU của nhiều namespaces lớn hơn allocatable cluster, chuyện gì có thể xảy ra?
-9. Vì sao một Pod được quota chấp nhận vẫn có thể FailedScheduling?
-10. Vì sao một Pod bị ResourceQuota từ chối không phải tín hiệu bình thường để Node autoscaler tạo Node?
-11. Để hạn chế scale-up cloud nodes, cần thêm những controls nào ngoài namespace ResourceQuota?
-12. HPA maxReplicas liên quan resource quota và node capacity ra sao?
-13. CPU usage thấp nhưng Pod Pending Insufficient cpu có thể được giải thích thế nào?
-14. PVC khác PV về namespace scope và lifecycle như thế nào?
-15. StorageClass ảnh hưởng nhiều namespaces bằng những cách nào?
-16. Vì sao quota requests.storage không đồng nghĩa cloud disk bill tối đa?
-17. ReclaimPolicy Delete/Retain ảnh hưởng data safety thế nào khi xóa PVC?
-18. WaitForFirstConsumer có tự di chuyển một PV đã Bound qua zone khác không?
-19. VolumeSnapshot/VolumeSnapshotContent/VolumeSnapshotClass có scope ra sao khi extension được cài?
-20. Namespace khác nhau có tự chặn Pod-to-Pod traffic không?
-21. NetworkPolicy áp dụng cho Pods trong namespace theo điều kiện nào?
-22. Vì sao tên/nội dung labels dùng trong network selector cần được bảo vệ?
-23. Service type LoadBalancer có thể kích hoạt tài nguyên cloud nào?
-24. Quota services.loadbalancers giúp điều gì và chưa giúp điều gì?
-25. IngressClass và GatewayClass khác Ingress/HTTPRoute về scope thế nào?
-26. Role, RoleBinding, ClusterRole và ClusterRoleBinding khác nhau thế nào?
-27. RoleBinding tới ClusterRole có cấp quyền Pods toàn cluster không?
-28. Khi nào quyền đọc Nodes cần ClusterRoleBinding?
-29. Vì sao thêm một RoleBinding hẹp không gỡ quyền đã cấp bằng ClusterRoleBinding rộng?
-30. Những đặc quyền nào cho phép một identity sửa hoặc bypass ranh giới multi-tenant?
-31. Vì sao **CustomResourceDefinition** luôn là cluster-scoped nhưng custom resource có thể có namespace?
-32. API discovery giúp kiểm tra custom resource scope ra sao?
-33. Object count quota cho namespaced CRD có giới hạn số cloud instances controller tạo không?
-34. PriorityClass có scope gì và có thể gây rủi ro công bằng scheduling ra sao?
-35. ScopeSelector PriorityClass của ResourceQuota có tự tạo một PriorityClass object không?
-36. Namespace object có nằm trong một namespace cha không?
-37. Vì sao quyền create namespaces cần provisioning workflow và policy bootstrap?
-38. Kubernetes ResourceQuota có hạn chế người dùng xóa namespace không?
-39. Một admission webhook bị lỗi có thể chặn nhiều namespaces dù từng namespace quota vẫn còn không?
-40. Cloud IAM/vCPU quota/subnet IP limits khác namespace quotas ở những tầng nào?
-41. Vì sao labels cost-center không tự giới hạn cloud spend?
-42. Với hard multi-tenancy, tại sao namespace có thể chưa đủ và có thể cần separate clusters?
-43. Trong lab, vì sao tài khoản thử nghiệm không được tự tạo hoặc sửa StorageClass/ClusterRole?
-44. Vì sao Pod 500m bị quota 250m từ chối ngay cả khi Node có CPU trống?
-45. Server-side dry-run thành công có chứng minh Pod sẽ Ready không?
-46. Nếu kubectl get pv báo Forbidden, kết luận nào là đúng?
-47. Khi PVC Pending mà namespace quota còn dư, bạn sẽ kiểm tra những nguồn nào?
-48. Nếu một team deploy nhiều LoadBalancer Services, tác động cost/quota có thể lan sang ai?
-49. Khi xử lý sự cố có dấu hiệu cluster-scoped, cần ghi những bằng chứng nào trước khi escalation?
-50. Trước khi thay đổi NodePool, StorageClass, ClusterRoleBinding hoặc admission policy, cần kiểm tra blast radius và rollback như thế nào?
+1. Which boundaries can namespaces help manage, and which resources do they **not** isolate?
+2. Which `kubectl` command checks whether a resource is namespaced or cluster-scoped?
+3. Why does a **Node** not belong to the namespace of Pods running on it?
+4. Why can one Node host Pods from multiple namespaces?
+5. How do ResourceQuota and LimitRange differ in purpose, scope, and accounting?
+6. Is a CPU requests quota a physical CPU commitment for that namespace? Why or why not?
+7. How do Node Capacity, Allocatable, Requests, Limits, and Usage differ?
+8. If the sum of CPU quotas across namespaces exceeds cluster allocatable capacity, what can happen?
+9. Why can a quota-admitted Pod still hit `FailedScheduling`?
+10. Why is a Pod rejected by ResourceQuota not a normal signal for a Node autoscaler to launch a Node?
+11. Beyond namespace ResourceQuotas, what controls are needed to bound cloud node scale-up?
+12. How does HPA `maxReplicas` relate to resource quotas and node capacity?
+13. How can low CPU usage coexist with Pod Pending `Insufficient cpu`?
+14. How do PVCs and PVs differ in namespace scope and lifecycle?
+15. In what ways can a StorageClass affect multiple namespaces?
+16. Why does `requests.storage` quota not equal a cap on cloud disk bills?
+17. How does `reclaimPolicy` `Delete`/`Retain` affect data safety when a PVC is deleted?
+18. Does `WaitForFirstConsumer` move an already-Bound PV to another zone?
+19. What are the scopes of `VolumeSnapshot`, `VolumeSnapshotContent`, and `VolumeSnapshotClass` when extensions are installed?
+20. Do separate namespaces automatically block Pod-to-Pod traffic?
+21. Under what condition does NetworkPolicy enforce traffic controls on Pods in a namespace?
+22. Why must label names and values used in network selectors be protected?
+23. Which cloud resources can a LoadBalancer Service trigger?
+24. What does `services.loadbalancers` quota accomplish, and what does it leave uncovered?
+25. How do `IngressClass` and `GatewayClass` differ in scope from `Ingress`/`HTTPRoute`?
+26. How do Role, RoleBinding, ClusterRole, and ClusterRoleBinding differ?
+27. Does a RoleBinding referencing a ClusterRole grant Pod permissions cluster-wide?
+28. When does reading Nodes require a ClusterRoleBinding?
+29. Why doesn't adding a narrow RoleBinding revoke permissions from a broad ClusterRoleBinding?
+30. Which privileges allow an identity to modify or bypass multi-tenant boundaries?
+31. Why is **`CustomResourceDefinition`** always cluster-scoped while custom resources can be namespaced?
+32. How does API discovery verify custom resource scope?
+33. Does an object-count quota on a namespaced CRD limit how many cloud instances its controller provisions?
+34. What scope is PriorityClass, and what scheduling fairness risks can it introduce?
+35. Does a ResourceQuota `PriorityClass` `scopeSelector` automatically create a PriorityClass object?
+36. Does a Namespace object reside inside a parent namespace?
+37. Why does `create namespaces` permission require a provisioning workflow and policy bootstrap?
+38. Does Kubernetes ResourceQuota stop users from deleting a namespace?
+39. Can a broken admission webhook block multiple namespaces even when each namespace has quota remaining?
+40. At which layers do cloud IAM, vCPU quotas, and subnet IP limits differ from namespace quotas?
+41. Why don't `cost-center` labels cap cloud spend automatically?
+42. For hard multi-tenancy, why might namespaces fall short and separate clusters be warranted?
+43. In the lab, why should test accounts never create or edit StorageClasses or ClusterRoles?
+44. Why is a 500m Pod rejected by a 250m quota even when Nodes have free CPU?
+45. Does a passing server-side dry-run prove a Pod will become Ready?
+46. If `kubectl get pv` returns Forbidden, what is the accurate conclusion?
+47. When a PVC stays Pending while namespace quota has room, which sources should you inspect?
+48. If one team deploys many LoadBalancer Services, who else can feel the cost or quota impact?
+49. When troubleshooting a suspected cluster-scoped incident, what evidence must you gather before escalating?
+50. Before modifying a NodePool, StorageClass, ClusterRoleBinding, or admission policy, how should you evaluate blast radius and rollback?
 
-**Ghi nhớ:** **Namespace tổ chức và giới hạn tài nguyên có namespace, nhưng không phân chia cluster thành những hạ tầng độc lập.** **ResourceQuota** và **LimitRange** chỉ áp dụng theo phạm vi và resource accounting được cấu hình; chúng **không tự giới hạn Node, PersistentVolume, StorageClass, ClusterRoleBinding, CRD, PriorityClass, IngressClass, NodePool hoặc cloud budgets**. Một Pod/PVC/Service nằm trong namespace vẫn có thể phụ thuộc hoặc kích hoạt hạ tầng dùng chung; quotas về CPU, storage hay số object không bảo đảm scheduler capacity, data retention hoặc chi phí cloud tối đa. Phải kết hợp **RBAC/admission, namespace onboarding, NetworkPolicy/CNI, StorageClass/CSI lifecycle, node pool/autoscaling guardrails, provider IAM/quotas/budgets và monitoring**. Khi sự cố xảy ra, phân biệt **admission quota**, **scheduler/Node capacity**, **storage/network/controllers** và **quyền cluster-scoped** trước khi thay đổi chính sách, giữ source of truth và hạn chế blast radius trên nhiều tenants.
-
-
-
-
-
+**Key takeaway:** **Namespaces organize and bound namespaced resources, yet do not partition a cluster into independent infrastructures.** **ResourceQuota** and **LimitRange** apply only to their configured scopes and resource accounting; they **do not limit Nodes, PersistentVolumes, StorageClasses, ClusterRoleBindings, CRDs, PriorityClasses, IngressClasses, NodePools, or cloud budgets**. A namespaced Pod, PVC, or Service can still depend on or trigger shared infrastructure; CPU, storage, or object quotas guarantee neither scheduler capacity, data retention, nor maximum cloud bills. Combine **RBAC/admission, namespace onboarding, NetworkPolicy/CNI, StorageClass/CSI lifecycle management, node pool/autoscaling guardrails, provider IAM/quotas/budgets, and monitoring**. During incidents, distinguish **admission quotas**, **scheduler/Node capacity**, **storage/network/controllers**, and **cluster-scoped privileges** before changing policies, preserving your source of truth and containing blast radius across tenants.

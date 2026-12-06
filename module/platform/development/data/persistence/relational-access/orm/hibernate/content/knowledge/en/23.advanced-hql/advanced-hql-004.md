@@ -1,22 +1,22 @@
-# Các phép toán tập hợp khi phiên bản hỗ trợ
+# Set Operations When Supported by the Version
 
-Khi truy vấn dữ liệu, đôi khi ta cần kết hợp kết quả của nhiều câu SELECT độc lập thành một tập kết quả chung. Ví dụ, một màn hình tìm kiếm cần hiển thị cả email khách hàng và email nhà cung cấp; một báo cáo cần lấy những mã sản phẩm xuất hiện trong cả hai nguồn; hoặc một quy trình cần tìm các tài khoản có trong danh sách hoạt động nhưng không nằm trong danh sách bị khóa.
+When querying data, you sometimes need to combine the results of multiple independent `SELECT` queries into a single result set. For example, a search screen needs to display both customer emails and supplier emails; a report needs product codes appearing in both sources; or a process needs accounts present in the active list but absent from the blocked list.
 
-SQL giải quyết nhóm nhu cầu này bằng **set operations**: `UNION`, `INTERSECT` và `EXCEPT`. Hibernate Query Language (HQL) hiện đại hỗ trợ các toán tử này, cùng các biến thể `ALL`, khi phiên bản Hibernate và database dialect phù hợp. Jakarta Persistence 3.2 cũng đưa các toán tử này vào JPQL chuẩn. Với các phiên bản JPA cũ hơn, không nên mặc định cú pháp set operation là JPQL portable.
+SQL solves this class of requirements using **set operations**: `UNION`, `INTERSECT`, and `EXCEPT`. Modern Hibernate Query Language (HQL) supports these operators, along with their `ALL` variants, when the Hibernate version and database dialect are compatible. Jakarta Persistence 3.2 also incorporates these operators into standard JPQL. On older JPA versions, you must not assume set-operation syntax is portable JPQL.
 
-Bài học thuộc chương **HQL nâng cao** của module *Data Persistence Relational Access ORM Hibernate*. Nội dung tập trung vào ý nghĩa tập hợp, khác biệt giữa loại bỏ và giữ bản sao, điều kiện tương thích giữa các nhánh SELECT, cách kết hợp truy vấn, giới hạn theo phiên bản và lựa chọn thay thế khi môi trường chưa hỗ trợ.
+This lesson belongs to the **Advanced HQL** chapter of the *Data Persistence Relational Access ORM Hibernate* module. It focuses on set semantics, the difference between eliminating and retaining duplicates, compatibility conditions across `SELECT` branches, combining queries, version limitations, and fallback options when an environment does not yet support them.
 
-## 1. Set operation làm việc trên toàn bộ kết quả SELECT
+## 1. Set Operations Work on Entire `SELECT` Results
 
-Một câu SELECT tạo ra một result set. Set operation nhận kết quả của hai hoặc nhiều truy vấn SELECT và kết hợp chúng theo quy tắc tập hợp.
+A `SELECT` statement produces a result set. A set operation takes the results of two or more `SELECT` queries and combines them according to set rules.
 
 ~~~text
 Query A ──► Result set A ──┐
-                           ├── Set operation ──► Result set cuối
+                           ├── Set operation ──► Final result set
 Query B ──► Result set B ──┘
 ~~~
 
-Ví dụ SQL:
+SQL example:
 
 ~~~sql
 SELECT email FROM customers
@@ -24,9 +24,9 @@ UNION
 SELECT email FROM suppliers;
 ~~~
 
-Câu lệnh trên không JOIN hai bảng theo khóa ngoại. Nó lấy các giá trị email từ hai kết quả rồi kết hợp chúng.
+The statement above does not `JOIN` two tables via foreign keys. It retrieves email values from two results and combines them.
 
-Trong HQL/JPQL, ta truy vấn **entity và thuộc tính Java** thay vì tên bảng/cột SQL:
+In HQL/JPQL, you query **Java entities and attributes** instead of SQL table/column names:
 
 ~~~hql
 select c.email
@@ -36,52 +36,52 @@ select s.email
 from Supplier s
 ~~~
 
-Các toán tử áp dụng lên **toàn bộ các hàng kết quả** của từng nhánh, không phải phép so sánh giữa hai biểu thức đơn lẻ như `=`, `IN` hay `LIKE`.
+The operators apply to **entire result rows** of each branch, not single-expression comparisons like `=`, `IN`, or `LIKE`.
 
-## 2. Các khái niệm cần nắm
+## 2. Core Concepts to Understand
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Result set | Các hàng do một truy vấn SELECT tạo ra |
-| Projection | Các giá trị/cột được chọn trong mỗi hàng kết quả |
-| Duplicate elimination | Loại bỏ những hàng trùng nhau theo toàn bộ projection |
-| Multiplicity | Số lần một hàng xuất hiện trong kết quả |
-| Set | Tập hợp không quan tâm số lần xuất hiện |
-| Bag/multiset | Tập kết quả có thể chứa nhiều lần cùng một giá trị |
+| Result set | Rows produced by a `SELECT` query |
+| Projection | Values/columns selected in each result row |
+| Duplicate elimination | Removing duplicate rows across the entire projection |
+| Multiplicity | Number of times a row appears in the result |
+| Set | A collection where occurrence counts do not matter |
+| Bag/multiset | A result set that can contain multiple occurrences of the same value |
 
-Một điểm quan trọng: việc xác định hai hàng trùng nhau dựa trên **toàn bộ các cột được SELECT**, không chỉ ID hoặc một cột mà lập trình viên quan tâm.
+An important point: whether two rows are duplicates is determined across **all selected columns**, not just an ID or a single column the developer cares about.
 
-Ví dụ, hai hàng:
+For example, two rows:
 
 | email | source |
 | --- | --- |
 | an@example.test | CUSTOMER |
 | an@example.test | SUPPLIER |
 
-không trùng nếu truy vấn chọn cả `email` và `source`, dù email giống nhau. Nếu chỉ SELECT `email`, chúng có thể bị coi là cùng một hàng khi dùng toán tử loại trùng.
+are not duplicates if the query selects both `email` and `source`, even though the emails match. If only `email` is selected, they are treated as the same row by duplicate-eliminating operators.
 
-## 3. Các toán tử được hỗ trợ
+## 3. Supported Operators
 
-HQL hiện đại và Jakarta Persistence 3.2 định nghĩa các biến thể sau:
+Modern HQL and Jakarta Persistence 3.2 define the following variants:
 
-| Toán tử | Ý nghĩa | Xử lý duplicate |
+| Operator | Meaning | Duplicate handling |
 | --- | --- | --- |
-| `UNION` | Hợp hai kết quả | Loại hàng trùng |
-| `UNION ALL` | Hợp hai kết quả | Giữ mọi lần xuất hiện |
-| `INTERSECT` | Phần giao của hai kết quả | Loại hàng trùng |
-| `INTERSECT ALL` | Phần giao theo multiplicity | Giữ số lần khớp tối thiểu |
-| `EXCEPT` | Hàng có ở trái nhưng không có ở phải | Loại hàng trùng |
-| `EXCEPT ALL` | Hiệu theo multiplicity | Trừ số lần xuất hiện ở phải khỏi trái |
+| `UNION` | Union of two results | Eliminates duplicates |
+| `UNION ALL` | Union of two results | Keeps all occurrences |
+| `INTERSECT` | Intersection of two results | Eliminates duplicates |
+| `INTERSECT ALL` | Intersection by multiplicity | Keeps minimum match count |
+| `EXCEPT` | Rows in left but not in right | Eliminates duplicates |
+| `EXCEPT ALL` | Difference by multiplicity | Subtracts right occurrence count from left |
 
-Các toán tử không có `ALL` mặc định loại bỏ bản sao. `ALL` yêu cầu giữ lại hoặc xử lý số lần xuất hiện theo quy tắc multiset.
+Operators without `ALL` eliminate duplicates by default. `ALL` instructs the query to retain or compute occurrence counts according to multiset rules.
 
-Không nhầm `EXCEPT` với `MINUS` trong một số dialect SQL. Trong HQL/JPQL, từ khóa cho phép trừ tập hợp là `EXCEPT`.
+Do not confuse `EXCEPT` with `MINUS` used in some SQL dialects. In HQL/JPQL, the keyword for set difference is `EXCEPT`.
 
-## 4. Ví dụ dữ liệu để hình dung kết quả
+## 4. Data Example to Visualize Results
 
-Giả sử hai truy vấn cùng trả về một cột `code`.
+Suppose two queries each return one column `code`.
 
-**Kết quả A:**
+**Result A:**
 
 | code |
 | --- |
@@ -92,7 +92,7 @@ Giả sử hai truy vấn cùng trả về một cột `code`.
 | B |
 | C |
 
-**Kết quả B:**
+**Result B:**
 
 | code |
 | --- |
@@ -102,76 +102,76 @@ Giả sử hai truy vấn cùng trả về một cột `code`.
 | B |
 | D |
 
-Ta có thể mô tả kết quả:
+We can describe the outcomes:
 
-| Phép toán | Kết quả | Giải thích |
+| Operation | Result | Explanation |
 | --- | --- | --- |
-| A `UNION` B | A, B, C, D | Mỗi giá trị chỉ còn một lần |
-| A `UNION ALL` B | A, A, A, A, B, B, B, B, C, D | Giữ tất cả lần xuất hiện |
-| A `INTERSECT` B | A, B | Chỉ giữ giá trị có ở cả hai, loại duplicate |
-| A `INTERSECT ALL` B | A, B, B | Số lần xuất hiện bằng min(countA, countB) |
-| A `EXCEPT` B | C | Chỉ có ở A và không có ở B |
-| A `EXCEPT ALL` B | A, A, C | Số lần xuất hiện bằng max(countA - countB, 0) |
+| A `UNION` B | A, B, C, D | Each value appears only once |
+| A `UNION ALL` B | A, A, A, A, B, B, B, B, C, D | Keeps all occurrences |
+| A `INTERSECT` B | A, B | Keeps values in both, eliminates duplicates |
+| A `INTERSECT ALL` B | A, B, B | Occurrence count equals min(countA, countB) |
+| A `EXCEPT` B | C | Only in A and not in B |
+| A `EXCEPT ALL` B | A, A, C | Occurrence count equals max(countA - countB, 0) |
 
-Trong ví dụ:
+In the example:
 
-- A có ba lần `A`, B có một lần `A`, nên `INTERSECT ALL` giữ một `A` và `EXCEPT ALL` giữ hai `A`.
-- A có hai lần `B`, B có ba lần `B`, nên giao giữ hai `B` và hiệu không còn `B`.
-- `C` chỉ có trong A nên nằm trong hiệu A trừ B.
-- `D` chỉ có trong B nên không xuất hiện trong A trừ B.
+- A has three `A`s and B has one `A`, so `INTERSECT ALL` keeps one `A` and `EXCEPT ALL` keeps two `A`s.
+- A has two `B`s and B has three `B`s, so the intersection keeps two `B`s and the difference leaves no `B`.
+- `C` appears only in A, so it appears in A minus B.
+- `D` appears only in B, so it does not appear in A minus B.
 
-Đây là cách tư duy quan trọng khi chọn `ALL`: **đừng chỉ hỏi giá trị nào xuất hiện, hãy hỏi mỗi giá trị được phép xuất hiện bao nhiêu lần.**
+This is the key mindset when choosing `ALL`: **do not ask only which values appear—ask how many times each value is allowed to appear.**
 
-## 5. Tương thích phiên bản: HQL, JPQL và database dialect
+## 5. Version Compatibility: HQL, JPQL, and Database Dialects
 
-Tên bài có cụm “khi phiên bản hỗ trợ” vì cú pháp set operation phụ thuộc nhiều tầng.
+The lesson title includes "when supported by the version" because set operation syntax depends on multiple layers.
 
-| Nền tảng | Khả năng |
+| Platform | Capability |
 | --- | --- |
-| Hibernate ORM 5.x và HQL cũ | Không nên mặc định HQL hỗ trợ set operators; thường cần native SQL hoặc cách viết khác |
-| Hibernate ORM 6.x | HQL hiện đại hỗ trợ UNION, INTERSECT, EXCEPT và các biến thể ALL trong các phiên bản có tài liệu tương ứng; kiểm tra đúng minor version đang dùng |
-| Hibernate ORM 7.x | HQL tiếp tục hỗ trợ các set operators; API/query compiler và dialect cần tương thích |
-| Jakarta Persistence 3.1 trở xuống | JPQL chuẩn chưa định nghĩa set operators; cú pháp này không portable theo chuẩn cũ |
-| Jakarta Persistence 3.2 | JPQL chuẩn bổ sung UNION, UNION ALL, INTERSECT, INTERSECT ALL, EXCEPT và EXCEPT ALL; Criteria API cũng được mở rộng |
-| Database/dialect | Phải hỗ trợ toán tử SQL tương ứng hoặc có khả năng dịch phù hợp |
+| Hibernate ORM 5.x and older HQL | Do not assume HQL supports set operators; usually requires native SQL or alternative queries |
+| Hibernate ORM 6.x | Modern HQL supports `UNION`, `INTERSECT`, `EXCEPT`, and `ALL` variants in documented versions; verify your exact minor version |
+| Hibernate ORM 7.x | HQL continues supporting set operators; API/query compiler and dialect must be compatible |
+| Jakarta Persistence 3.1 and earlier | Standard JPQL does not define set operators; this syntax is not portable under older specs |
+| Jakarta Persistence 3.2 | Standard JPQL adds `UNION`, `UNION ALL`, `INTERSECT`, `INTERSECT ALL`, `EXCEPT`, and `EXCEPT ALL`; Criteria API is also extended |
+| Database/dialect | Must support the corresponding SQL operator or have a suitable translation |
 
-Các tài liệu HQL của Hibernate 6.2, 6.3, 6.4, 6.5, 6.6 và 7.x mô tả set operations. Jakarta Persistence 3.2 đưa các toán tử vào ngôn ngữ truy vấn chuẩn; provider cần hỗ trợ đặc tả 3.2 để ứng dụng có tính portable theo JPQL 3.2.
+HQL documentation for Hibernate 6.2, 6.3, 6.4, 6.5, 6.6, and 7.x covers set operations. Jakarta Persistence 3.2 brought these operators into the standard query language; the provider must support the 3.2 specification for an application to be portable under JPQL 3.2.
 
-### Tách biệt ba câu hỏi tương thích
+### Separating Three Compatibility Questions
 
-Khi một query không chạy, hãy xác định:
+When a query fails to run, determine:
 
-1. **Parser/query language:** Hibernate version có hiểu cú pháp HQL/JPQL đó không?
-2. **Compliance mode:** Ứng dụng có bật strict JPA query compliance khiến HQL extension bị từ chối không?
-3. **Database dialect:** Dialect và database có hỗ trợ SQL operator được sinh ra không?
+1. **Parser/query language:** Does this Hibernate version understand that HQL/JPQL syntax?
+2. **Compliance mode:** Does the application enable strict JPA query compliance that rejects HQL extensions?
+3. **Database dialect:** Do the dialect and database support the generated SQL operator?
 
-Ví dụ Hibernate có thể hiểu `INTERSECT ALL` ở tầng HQL nhưng database/dialect cụ thể không hỗ trợ biến thể đó. Kết quả là lỗi khi dịch SQL hoặc khi database thực thi, dù cú pháp đã được parser chấp nhận.
+For example, Hibernate may understand `INTERSECT ALL` at the HQL layer while a specific database/dialect does not support that variant. The result is an error during SQL translation or database execution, even though the parser accepted the syntax.
 
-### Strict JPA query compliance
+### Strict JPA Query Compliance
 
-Hibernate có tùy chọn:
+Hibernate provides the setting:
 
 ~~~properties
 hibernate.jpa.compliance.query=true
 ~~~
 
-Tùy chọn này yêu cầu HQL tuân thủ phần ngôn ngữ được chuẩn JPA hỗ trợ. Một extension HQL ngoài phiên bản JPA mà ứng dụng đang dùng có thể bị từ chối.
+This option requires HQL to adhere strictly to the language subset supported by the JPA standard. An HQL extension outside the JPA version used by the application can be rejected.
 
-Với Hibernate kết hợp Jakarta Persistence 3.2, set operations đã thuộc JPQL chuẩn. Với stack cũ hơn dùng JPA 3.1 hoặc thấp hơn, không nên giả định set operations là portable chỉ vì một phiên bản Hibernate cụ thể có thể chấp nhận HQL extension.
+With Hibernate paired with Jakarta Persistence 3.2, set operations are part of standard JPQL. On older stacks using JPA 3.1 or lower, do not assume set operations are portable merely because a particular Hibernate version accepts the HQL extension.
 
-**Hãy đối chiếu phiên bản Hibernate, API Jakarta Persistence, cấu hình compliance và dialect thực tế.** Không nâng cấp riêng dependency API mà bỏ qua provider hoặc database.
+**Cross-check your Hibernate version, Jakarta Persistence API, compliance settings, and actual dialect.** Do not upgrade only the API dependency while overlooking the provider or database.
 
-## 6. Điều kiện để ghép hai truy vấn
+## 6. Requirements for Combining Two Queries
 
-Các nhánh SELECT phải có cấu trúc kết quả tương thích.
+`SELECT` branches must have compatible result structures.
 
-Theo Jakarta Persistence 3.2, provider bắt buộc hỗ trợ trường hợp:
+According to Jakarta Persistence 3.2, providers are required to support cases where:
 
-- Các nhánh có cùng số lượng select item.
-- Các item tương ứng có cùng kiểu theo quy tắc đặc tả; hoặc
-- Các item là entity type có chung một entity type cha trong hierarchy.
+- Branches have the same number of select items.
+- Corresponding items share the same type under specification rules; or
+- Items are entity types sharing a common parent entity type in an inheritance hierarchy.
 
-Ví dụ hợp lệ về số lượng và kiểu:
+Valid example in count and type:
 
 ~~~jpql
 select c.email
@@ -181,9 +181,9 @@ select s.email
 from Supplier s
 ~~~
 
-Hai nhánh cùng trả một giá trị kiểu String.
+Both branches return a single `String` value.
 
-Ví dụ không tương thích:
+Incompatible example:
 
 ~~~jpql
 select c.email, c.displayName
@@ -193,9 +193,9 @@ select s.email
 from Supplier s
 ~~~
 
-Nhánh đầu trả hai cột, nhánh thứ hai chỉ trả một cột.
+The first branch returns two columns, while the second returns only one.
 
-Ví dụ khác có thể không tương thích:
+Another potentially incompatible example:
 
 ~~~jpql
 select c.email
@@ -205,11 +205,11 @@ select p.createdAt
 from PurchaseOrder p
 ~~~
 
-Một nhánh trả String, nhánh kia trả LocalDateTime. Dù database có thể ép kiểu trong một số câu SQL, query language cần kiểm tra type compatibility theo quy tắc JPA/Hibernate.
+One branch returns `String`, the other returns `LocalDateTime`. Even if a database might implicitly cast in certain SQL queries, the query language checks type compatibility under JPA/Hibernate rules.
 
-### Số lượng cột và thứ tự cột đều quan trọng
+### Both Column Count and Column Order Matter
 
-Giả sử:
+Suppose:
 
 ~~~jpql
 select c.id, c.email
@@ -219,7 +219,7 @@ select s.id, s.email
 from Supplier s
 ~~~
 
-Hai nhánh có cùng arity và cùng kiểu tương ứng. Nhưng nếu đảo thứ tự:
+Both branches have the same arity and matching types. Yet if you swap the order:
 
 ~~~jpql
 select c.id, c.email
@@ -229,15 +229,15 @@ select s.email, s.id
 from Supplier s
 ~~~
 
-thì vị trí thứ nhất và thứ hai không còn tương thích. Set operation ghép các cột **theo vị trí**, không ghép theo tên alias.
+the first and second positions are no longer compatible. Set operations align columns **by position**, not by alias name.
 
-### Alias không thay thế type compatibility
+### Aliases Do Not Fix Type Compatibility
 
-Alias giúp đặt tên cho projection/order by, nhưng không thể làm hai kiểu dữ liệu khác nhau trở nên tương thích. Hãy thiết kế select list có cùng ý nghĩa, thứ tự và kiểu trước khi thêm alias.
+Aliases name projections for display or `order by`, but they cannot make two different data types compatible. Align select lists in meaning, order, and type before adding aliases.
 
-## 7. UNION: hợp kết quả và loại duplicate
+## 7. `UNION`: Merging Results and Eliminating Duplicates
 
-Một màn hình cần danh sách email của khách hàng active và nhà cung cấp được phê duyệt. Hai loại entity nằm ở hai bảng khác nhau nhưng đều có thuộc tính email kiểu String.
+A screen needs a list of emails from active customers and approved suppliers. The two entity types reside in different tables, yet both have a `String` `email` attribute.
 
 ~~~java
 List<String> emails = em.createQuery(
@@ -256,9 +256,9 @@ List<String> emails = em.createQuery(
 ).getResultList();
 ~~~
 
-Nếu `an@example.test` xuất hiện ở cả hai nhánh, `UNION` chỉ trả một giá trị email trong kết quả.
+If `an@example.test` appears in both branches, `UNION` returns that email value only once.
 
-SQL được dịch có thể tương đương:
+The translated SQL might resemble:
 
 ~~~sql
 SELECT c.email
@@ -272,20 +272,20 @@ FROM suppliers s
 WHERE s.approved = true;
 ~~~
 
-Database thường phải thực hiện thao tác loại trùng, ví dụ sort hoặc hash aggregate. Vì vậy `UNION` có thể tốn tài nguyên hơn `UNION ALL`.
+The database usually has to perform duplicate elimination, such as sorting or hash aggregation. Consequently, `UNION` can be more expensive than `UNION ALL`.
 
-### Khi nào UNION phù hợp?
+### When Is `UNION` Appropriate?
 
-- Nhiều nguồn dữ liệu có cùng cấu trúc projection.
-- Kết quả nghiệp vụ cần danh sách giá trị duy nhất.
-- Cần hợp các nhánh SELECT độc lập mà không muốn viết logic ghép và loại trùng ở Java.
-- Có thể để database xử lý set semantics trên dữ liệu lớn.
+- Multiple data sources share the same projection structure.
+- Business logic requires a list of distinct values.
+- You want to merge independent `SELECT` branches without writing merging and deduplication logic in Java.
+- You want the database to enforce set semantics on large datasets.
 
-Nếu nghiệp vụ muốn mỗi nguồn đóng góp một bản ghi riêng dù email giống nhau, UNION không phù hợp; hãy dùng UNION ALL.
+If business logic wants each source to contribute its own record even when emails match, `UNION` is wrong; use `UNION ALL`.
 
-## 8. UNION ALL: giữ mọi lần xuất hiện
+## 8. `UNION ALL`: Retaining Every Occurrence
 
-Giả sử báo cáo cần đếm tất cả lượt phát sinh email trong hai nguồn, không loại bỏ bản sao:
+Suppose a report needs to count all email occurrences across two sources without removing duplicates:
 
 ~~~java
 List<String> allEmails = em.createQuery(
@@ -306,24 +306,24 @@ List<String> allEmails = em.createQuery(
 .getResultList();
 ~~~
 
-Nếu cùng email xuất hiện trong cả hai bảng, kết quả có thể chứa email đó hai lần.
+If the same email appears in both tables, the result can include that email twice.
 
-### Vì sao UNION ALL thường nhanh hơn UNION?
+### Why Is `UNION ALL` Usually Faster Than `UNION`?
 
-`UNION ALL` không yêu cầu loại trùng toàn bộ kết quả. Database có thể nối kết quả của các nhánh mà không cần bước distinct toàn cục.
+`UNION ALL` does not require global duplicate elimination. The database can concatenate branch results without a global distinct pass.
 
-Nếu ứng dụng sau đó chỉ cần đếm, UNION ALL giữ đúng số lần xuất hiện. Nếu dùng UNION, số lượng sẽ giảm khi có duplicate, làm thay đổi ý nghĩa thống kê.
+If the application subsequently counts entries, `UNION ALL` preserves exact occurrence counts. Using `UNION` reduces counts when duplicates exist, altering statistical meaning.
 
-**Đừng dùng UNION mặc định theo thói quen.** Chọn toán tử dựa trên việc duplicate có mang ý nghĩa nghiệp vụ hay không.
+**Do not default to `UNION` out of habit.** Choose the operator based on whether duplicates carry business meaning.
 
-## 9. INTERSECT: tìm phần chung
+## 9. `INTERSECT`: Finding Common Elements
 
-Giả sử ứng dụng có hai nguồn:
+Suppose an application has two sources:
 
-- Customer có đăng ký nhận bản tin.
-- Contact nằm trong danh sách marketing được phép gửi.
+- Active customers subscribed to newsletters.
+- Marketing contacts granted outreach consent.
 
-Muốn tìm email xuất hiện ở cả hai nguồn:
+You want emails present in both sources:
 
 ~~~java
 List<String> eligibleEmails = em.createQuery(
@@ -342,7 +342,7 @@ List<String> eligibleEmails = em.createQuery(
 ).getResultList();
 ~~~
 
-`INTERSECT` chỉ trả những giá trị có trong cả hai kết quả và loại duplicate.
+`INTERSECT` returns only values present in both results and eliminates duplicates.
 
 ~~~text
 Customer emails:  an@x.test, binh@x.test, chi@x.test
@@ -352,15 +352,15 @@ INTERSECT:
                   an@x.test, chi@x.test
 ~~~
 
-### INTERSECT khác JOIN thế nào?
+### How Does `INTERSECT` Differ from `JOIN`?
 
-JOIN kết hợp hàng dựa trên điều kiện liên kết giữa các nguồn. INTERSECT so sánh toàn bộ projection của hai result set theo semantics tập hợp.
+`JOIN` combines rows based on a join condition between sources. `INTERSECT` compares the full projection of two result sets under set semantics.
 
-Nếu chỉ cần xác định entity Customer có ít nhất một dòng liên quan thỏa điều kiện, `EXISTS` hoặc JOIN có thể phù hợp hơn. INTERSECT hữu ích khi bản thân hai kết quả độc lập cần so sánh theo set semantics.
+If you only need to check whether a `Customer` entity has at least one related row matching a condition, `EXISTS` or `JOIN` may fit better. `INTERSECT` shines when two independent result sets themselves need set-semantic comparison.
 
-## 10. INTERSECT ALL: giao theo số lần xuất hiện
+## 10. `INTERSECT ALL`: Intersection by Occurrence Count
 
-`INTERSECT ALL` giữ multiplicity bằng số lần xuất hiện ít hơn giữa hai nhánh.
+`INTERSECT ALL` retains multiplicity equal to the smaller occurrence count between the two branches.
 
 ~~~text
 A = [A, A, A, B, B, C]
@@ -369,19 +369,19 @@ B = [A, B, B, B, D]
 A INTERSECT ALL B = [A, B, B]
 ~~~
 
-Số lần của mỗi giá trị trong kết quả:
+Count of each value in the result:
 
 ~~~text
 count(result, x) = min(count(A, x), count(B, x))
 ~~~
 
-Dùng khi duplicate có ý nghĩa và cần giữ số lần khớp. Ví dụ một báo cáo đối soát hai nguồn có nhiều dòng giống nhau, và số lần xuất hiện là dữ liệu cần so sánh.
+Use this when duplicates matter and match counts must be preserved—for example, a reconciliation report comparing two sources containing repeated rows where occurrence counts are part of the comparison.
 
-Không phải mọi database dialect đều hỗ trợ `INTERSECT ALL`. Hãy kiểm tra khả năng của database/version cụ thể; nếu không có, cần thiết kế query thay thế hoặc xử lý dữ liệu trong một quy trình phù hợp.
+Not every database dialect supports `INTERSECT ALL`. Check your specific database/version; if unavailable, design an alternative query or process the data in a suitable pipeline.
 
-## 11. EXCEPT: lấy phần có ở trái nhưng không có ở phải
+## 11. `EXCEPT`: Rows on the Left Absent from the Right
 
-Một hệ thống có danh sách khách hàng active và danh sách email bị chặn. Muốn tìm email active không xuất hiện trong danh sách block:
+A system has an active customer list and a blocked email list. You want active emails not present in the block list:
 
 ~~~java
 List<String> allowedEmails = em.createQuery(
@@ -399,7 +399,7 @@ List<String> allowedEmails = em.createQuery(
 ).getResultList();
 ~~~
 
-`EXCEPT` có hướng: kết quả là **nhánh trái trừ nhánh phải**.
+`EXCEPT` is directional: the result is **left branch minus right branch**.
 
 ~~~text
 Active:   an@x.test, binh@x.test, chi@x.test
@@ -409,29 +409,29 @@ Active EXCEPT Blocked:
           an@x.test, chi@x.test
 ~~~
 
-Đảo hai nhánh sẽ cho kết quả khác:
+Reversing the branches produces a different result:
 
 ~~~text
 Blocked EXCEPT Active:
   dung@x.test
 ~~~
 
-### EXCEPT khác NOT IN/NOT EXISTS thế nào?
+### How Does `EXCEPT` Differ from `NOT IN`/`NOT EXISTS`?
 
-`EXCEPT` làm việc trên toàn bộ result set và áp dụng duplicate semantics. `NOT EXISTS` hoặc `NOT IN` là predicate trong một query.
+`EXCEPT` operates on full result sets and applies duplicate semantics. `NOT EXISTS` or `NOT IN` are predicates within a single query.
 
-Nếu hai nhánh chỉ so sánh một key, NOT EXISTS thường có thể diễn đạt tương đương về membership và dễ kết hợp với entity root. Nhưng phải chú ý:
+When comparing a single key across two branches, `NOT EXISTS` can often express equivalent membership and integrates easily with an entity root. However, keep in mind:
 
-- `NOT IN` có thể có kết quả bất ngờ khi subquery chứa NULL.
-- `NOT EXISTS` thường dễ kiểm soát null semantics hơn.
-- EXCEPT loại duplicate theo mặc định; query entity/projection có thể giữ multiplicity khác nếu dùng ALL.
-- Kế hoạch thực thi và index có thể khác nhau.
+- `NOT IN` can behave unexpectedly when the subquery contains `NULL`.
+- `NOT EXISTS` generally provides cleaner null semantics.
+- `EXCEPT` eliminates duplicates by default; entity/projection queries retain multiplicity if `ALL` is used.
+- Execution plans and index usage can differ.
 
-Không thay EXCEPT bằng NOT IN một cách máy móc nếu cột so sánh có thể NULL.
+Do not mechanically replace `EXCEPT` with `NOT IN` if the compared column can be `NULL`.
 
-## 12. EXCEPT ALL: trừ multiplicity
+## 12. `EXCEPT ALL`: Subtracting Multiplicity
 
-`EXCEPT ALL` giữ những lần xuất hiện còn lại ở nhánh trái sau khi trừ số lần có ở nhánh phải:
+`EXCEPT ALL` retains remaining occurrences in the left branch after subtracting occurrences in the right branch:
 
 ~~~text
 A = [A, A, A, B, B, C]
@@ -440,22 +440,22 @@ B = [A, B, B, B, D]
 A EXCEPT ALL B = [A, A, C]
 ~~~
 
-Quy tắc:
+Rule:
 
 ~~~text
 count(result, x) = max(count(A, x) - count(B, x), 0)
 ~~~
 
-Ví dụ này khác `EXCEPT`:
+This differs from `EXCEPT`:
 
-- `EXCEPT` chỉ quan tâm A có ở bên trái và không có bên phải hay không, nên kết quả là C.
-- `EXCEPT ALL` còn quan tâm số lần xuất hiện, nên hai bản sao A vẫn còn sau khi trừ một bản sao A ở bên phải.
+- `EXCEPT` only cares whether `A` is on the left and absent on the right, so the result is `C`.
+- `EXCEPT ALL` tracks occurrence counts, so two copies of `A` remain after subtracting one copy of `A` on the right.
 
-`EXCEPT ALL` cũng phụ thuộc khả năng hỗ trợ của database dialect.
+`EXCEPT ALL` also depends on database dialect support.
 
-## 13. Hợp ba hoặc nhiều nhánh
+## 13. Combining Three or More Branches
 
-Set operation có thể kết hợp nhiều truy vấn:
+Set operations can combine multiple queries:
 
 ~~~java
 List<String> contacts = em.createQuery(
@@ -470,9 +470,9 @@ List<String> contacts = em.createQuery(
 ).getResultList();
 ~~~
 
-Kết quả là tập email duy nhất từ ba nguồn.
+The result is the unique set of emails across all three sources.
 
-Nếu cần giữ duplicate từ mọi nguồn:
+If you need to retain duplicates from every source:
 
 ~~~hql
 select c.email from Customer c
@@ -482,20 +482,20 @@ union all
 select p.email from Partner p
 ~~~
 
-Khi ghép nhiều nhánh, hãy kiểm tra:
+When combining multiple branches, verify:
 
-- Tất cả select list có cùng số item không?
-- Kiểu tương ứng có tương thích không?
-- Mỗi nhánh có điều kiện lọc đúng không?
-- Duplicate có cần giữ không?
-- Có cần ngoặc để thể hiện thứ tự kết hợp không?
-- Có cần ORDER BY ở kết quả cuối không?
+- Do all select lists have the same item count?
+- Are corresponding types compatible?
+- Does each branch have the right filter conditions?
+- Should duplicates be retained?
+- Are parentheses needed to specify evaluation order?
+- Is `ORDER BY` needed on the final result?
 
-Không dựa vào thứ tự vật lý mà database trả kết quả nếu query không có ORDER BY.
+Never rely on the physical order returned by the database when a query omits `ORDER BY`.
 
-## 14. Hợp các nhánh có cùng entity type
+## 14. Combining Branches with the Same Entity Type
 
-Set operation cũng có thể trả entity thay vì scalar, khi các nhánh select entity có type tương thích.
+Set operations can also return entities instead of scalars when branches select compatible entity types.
 
 ~~~java
 List<Customer> customers = em.createQuery(
@@ -514,28 +514,28 @@ List<Customer> customers = em.createQuery(
 ).getResultList();
 ~~~
 
-Một khách hàng vừa active vừa VIP có thể thỏa cả hai nhánh, nhưng `UNION` loại duplicate entity result theo set semantics.
+A customer who is both active and VIP matches both branches, yet `UNION` eliminates duplicate entity results under set semantics.
 
-Trong persistence context, entity trả về vẫn chịu quy tắc identity của JPA/Hibernate. Tuy nhiên, khi mục tiêu là hợp các tập ID hoặc tạo báo cáo, projection scalar/DTO thường dễ kiểm soát hơn việc hợp entity graph.
+Inside a persistence context, returned entities remain subject to JPA/Hibernate identity rules. However, when the goal is merging ID sets or generating reports, scalar/DTO projections are usually easier to control than merging entity graphs.
 
-Jakarta Persistence 3.2 cho phép provider hỗ trợ các nhánh trả entity type có chung entity type cha trong hierarchy, nếu đáp ứng điều kiện đặc tả. Điều đó không có nghĩa mọi hai entity bất kỳ đều có thể UNION.
+Jakarta Persistence 3.2 allows providers to support branches returning entity types sharing a common parent entity type in a hierarchy, provided specification conditions are met. That does not mean any two arbitrary entities can be `UNION`ed.
 
-Hãy xác định rõ:
+Verify clearly:
 
-- Các entity có chung mapped entity superclass/root entity phù hợp không?
-- Result type cuối là entity type nào?
-- Provider/version đang dùng có hỗ trợ cách projection đó không?
-- Database mapping/inheritance strategy có thể dịch query không?
+- Do the entities share a suitable mapped entity superclass/root entity?
+- What is the final result entity type?
+- Does your provider/version support that projection?
+- Can the database mapping/inheritance strategy translate the query?
 
-Nếu không chắc, hãy trả về DTO với các cột chung như ID, loại đối tượng và tên hiển thị.
+When unsure, return a DTO with common columns such as ID, object kind, and display name.
 
-### Entity result có tự động fetch association không?
+### Do Entity Results Automatically Fetch Associations?
 
-Không. Set operation chỉ kết hợp result set. Association của entity trả về vẫn tuân theo fetch mapping, entity graph và query fetch plan. Không nhầm UNION entity với JOIN FETCH association.
+No. Set operations only combine result sets. Associations on returned entities still follow fetch mappings, entity graphs, and query fetch plans. Do not confuse `UNION` of entities with `JOIN FETCH` of associations.
 
-## 15. Ghép dữ liệu khác entity thành một DTO chung
+## 15. Combining Different Entities into a Shared DTO
 
-Một use case thường gặp là tìm cả Customer và Supplier theo tên. Hai entity có các trường khác nhau nhưng cùng cần hiển thị trong một danh sách kết quả.
+A common use case is searching both `Customer` and `Supplier` by name. The two entities have different fields yet must appear in a unified result list.
 
 ~~~java
 public record ContactRow(
@@ -547,7 +547,7 @@ public record ContactRow(
 }
 ~~~
 
-JPQL 3.2/HQL có thể biểu diễn projection cùng cấu trúc:
+JPQL 3.2/HQL can express projections with matching structure:
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -566,13 +566,13 @@ List<Object[]> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Mỗi hàng có bốn cột với kiểu tương ứng giống nhau: String, Long, String, String. Map từng hàng sang DTO bằng code Java rõ ràng.
+Each row has four columns with matching types: `String`, `Long`, `String`, `String`. Map each row to the DTO explicitly in Java code.
 
-Một số provider/version hỗ trợ constructor expression trong từng nhánh set query; nhưng nếu cần portable và dễ kiểm soát type, scalar projection cùng arity thường đơn giản hơn. Hãy xác nhận constructor expression trên stack đang dùng trước khi dựa vào nó.
+Some providers/versions support constructor expressions inside each branch of a set query; however, for portability and strict type control, scalar projections with matching arity are simpler. Verify constructor expressions on your exact stack before relying on them.
 
-## 16. Parameter trong nhiều nhánh
+## 16. Parameters Across Multiple Branches
 
-Named parameter giúp tránh ghép chuỗi đầu vào trực tiếp vào query.
+Named parameters prevent concatenating user input directly into query strings.
 
 ~~~java
 List<String> emails = em.createQuery(
@@ -593,9 +593,9 @@ List<String> emails = em.createQuery(
 .getResultList();
 ~~~
 
-Cùng một named parameter được dùng ở hai nhánh và bind một giá trị chung.
+The same named parameter is used in both branches and bound once.
 
-Nếu mỗi nhánh có điều kiện riêng:
+When each branch has its own condition:
 
 ~~~java
 List<String> results = em.createQuery(
@@ -617,11 +617,11 @@ List<String> results = em.createQuery(
 .getResultList();
 ~~~
 
-Không nối dữ liệu người dùng trực tiếp vào query string. Cần đặt parameter có tên rõ ràng và type phù hợp với các biểu thức trong từng nhánh.
+Never concatenate user input directly into the query string. Use clear parameter names with types matching the expressions in each branch.
 
-## 17. ORDER BY áp dụng cho kết quả chung
+## 17. `ORDER BY` Applies to the Combined Result
 
-Một set result không có thứ tự mặc định. Nếu muốn sắp xếp danh sách hợp nhất, hãy đặt ORDER BY cho query expression cuối:
+A set result has no guaranteed default order. To sort the combined list, place `ORDER BY` at the end of the overall query expression:
 
 ~~~java
 List<String> emails = em.createQuery(
@@ -642,24 +642,24 @@ List<String> emails = em.createQuery(
 ).getResultList();
 ~~~
 
-ORDER BY cuối sắp xếp tập kết quả đã hợp nhất. Không nên cho rằng thứ tự các nhánh SELECT quyết định thứ tự output.
+The trailing `ORDER BY` sorts the combined result set. Never assume branch order dictates output order.
 
-Một số database yêu cầu sort expression của query có set operation phải tham chiếu select item hoặc alias được chọn. Để portable hơn:
+Some databases require sort expressions on set queries to reference a selected item or alias. For better portability:
 
-- Dùng alias cho các projection.
-- Chỉ sort theo cột đã được chọn nếu database yêu cầu.
-- Tránh tham chiếu một biểu thức chỉ tồn tại trong một nhánh.
-- Kiểm tra SQL mà Hibernate sinh ra trên dialect thực tế.
+- Give aliases to projections.
+- Sort only by selected columns when required by the database.
+- Avoid referencing an expression that exists in only one branch.
+- Inspect the SQL Hibernate generates on your actual dialect.
 
-### ORDER BY trong từng nhánh
+### `ORDER BY` Inside Individual Branches
 
-Nếu cần giới hạn hoặc sắp xếp riêng một nhánh trước khi hợp, cú pháp thường cần ngoặc và support từ query language/dialect. Không phải database nào cũng cho phép ORDER BY/LIMIT tùy ý bên trong mỗi operand của set operation.
+If you need to limit or sort a single branch before combining, syntax generally requires parentheses and support from the query language/dialect. Not every database allows arbitrary `ORDER BY`/`LIMIT` inside each operand of a set operation.
 
-Thông thường, hãy lọc trong từng nhánh bằng WHERE/GROUP BY, sau đó ORDER BY một lần ở cuối. Nếu cần top-N riêng cho từng nhánh, dùng derived query/CTE/subquery khi Hibernate và dialect hỗ trợ, hoặc tách thành truy vấn riêng.
+Usually, filter inside each branch using `WHERE`/`GROUP BY`, then apply `ORDER BY` once at the end. If per-branch top-N is needed, use derived queries/CTEs/subqueries where supported by Hibernate and the dialect, or split into separate queries.
 
-## 18. LIMIT/OFFSET và phân trang kết quả hợp nhất
+## 18. `LIMIT`/`OFFSET` and Paginating Combined Results
 
-Sau khi hợp các nhánh, có thể cần phân trang:
+After combining branches, you may need pagination:
 
 ~~~java
 List<String> page = em.createQuery(
@@ -683,33 +683,33 @@ List<String> page = em.createQuery(
 .getResultList();
 ~~~
 
-`setFirstResult` và `setMaxResults` áp dụng cho kết quả cuối của query. Cần có ORDER BY ổn định nếu muốn trang kế tiếp không bị xáo trộn giữa các lần chạy.
+`setFirstResult` and `setMaxResults` apply to the final query result. A deterministic `ORDER BY` is required so subsequent pages do not shift between runs.
 
-Với offset pagination, nếu dữ liệu thay đổi giữa các request, bản ghi có thể dịch chuyển giữa các trang. Với tập kết quả lớn, keyset pagination hoặc chiến lược phân trang riêng có thể phù hợp hơn.
+With offset pagination, if data changes between requests, records can drift across pages. For large result sets, keyset pagination or a dedicated pagination strategy may fit better.
 
-Nếu một query branch cần giới hạn riêng trước UNION, đừng đặt `setMaxResults` trên toàn Query Java rồi nghĩ rằng nó áp dụng riêng từng nhánh; nó giới hạn result set cuối.
+If a branch needs its own limit before `UNION`, do not set `setMaxResults` on the outer Java `Query` expecting it to apply per branch; it limits the final combined result set.
 
-## 19. Thứ tự ưu tiên và dấu ngoặc
+## 19. Operator Precedence and Parentheses
 
-Khi ghép nhiều toán tử, thứ tự đánh giá có thể ảnh hưởng kết quả. Theo ngữ nghĩa SQL và Jakarta Persistence 3.2:
+When combining multiple operators, evaluation order can change the result. Per SQL and Jakarta Persistence 3.2 semantics:
 
-- `INTERSECT` và `INTERSECT ALL` có độ ưu tiên cao hơn `UNION`, `UNION ALL`, `EXCEPT` và `EXCEPT ALL`.
-- `UNION` và `EXCEPT` cùng nhóm ưu tiên và kết hợp từ trái sang phải.
-- Ngoặc làm rõ nhóm kết quả cần xử lý trước.
+- `INTERSECT` and `INTERSECT ALL` have higher precedence than `UNION`, `UNION ALL`, `EXCEPT`, and `EXCEPT ALL`.
+- `UNION` and `EXCEPT` share the same precedence level and associate left-to-right.
+- Parentheses clarify which sub-results are evaluated first.
 
-Ví dụ:
+Example:
 
 ~~~sql
 A UNION B INTERSECT C
 ~~~
 
-được hiểu theo precedence là:
+is interpreted by precedence as:
 
 ~~~text
 A UNION (B INTERSECT C)
 ~~~
 
-Không nên dựa vào trí nhớ khi query dài. Viết rõ nhóm cần tính trước:
+Do not rely on memory for long queries. Explicitly parenthesize groups to evaluate first:
 
 ~~~hql
 select x.code from SourceA x
@@ -721,51 +721,51 @@ union
 )
 ~~~
 
-Cú pháp ngoặc cho từng operand phải phù hợp parser/dialect. Khi cần portable, hãy kiểm tra query trên đúng phiên bản Hibernate/JPA.
+Parenthesized syntax for operands must fit the parser/dialect. When portability matters, test the query on your exact Hibernate/JPA version.
 
-Ví dụ khác:
+Another example:
 
 ~~~text
 (A UNION B) EXCEPT C
 ~~~
 
-và:
+and:
 
 ~~~text
 A UNION (B EXCEPT C)
 ~~~
 
-không nhất thiết trả cùng kết quả. Hãy dùng ngoặc để thể hiện ý nghĩa nghiệp vụ thay vì để precedence mặc định quyết định hộ.
+do not necessarily return the same result. Use parentheses to express business intent rather than letting default precedence decide for you.
 
-## 20. NULL và duplicate elimination
+## 20. `NULL` and Duplicate Elimination
 
-Trong SQL, `NULL` không bằng một giá trị thông thường theo phép so sánh `=`. Tuy nhiên, duplicate elimination của set operation sử dụng quy tắc so sánh hàng của SQL, trong đó các hàng có NULL ở cùng vị trí có thể được coi là trùng để loại duplicate.
+In SQL, `NULL` does not equal a regular value under `=`. However, duplicate elimination in set operations uses SQL row-comparison rules, where rows containing `NULL` in the same position are considered equal for deduplication.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [NULL, NULL, "x"]
 B = [NULL, "y"]
 
 A UNION B
-  → [NULL, "x", "y"]  (theo semantics set)
+  → [NULL, "x", "y"]  (per set semantics)
 ~~~
 
-Với INTERSECT và EXCEPT, NULL cũng tham gia theo quy tắc set comparison của database.
+For `INTERSECT` and `EXCEPT`, `NULL` also participates according to the database's set-comparison rules.
 
-Điều này khác với predicate:
+This differs from a predicate:
 
 ~~~sql
 WHERE email = NULL
 ~~~
 
-Predicate trên không đúng cách; phải dùng `IS NULL`. Đừng dùng quy tắc NULL của WHERE để suy luận trực tiếp cách database loại duplicate trong UNION/INTERSECT/EXCEPT.
+That predicate is incorrect; you must use `IS NULL`. Never extrapolate `WHERE`'s `NULL` rules directly to how databases deduplicate `UNION`/`INTERSECT`/`EXCEPT`.
 
-Nếu kết quả cần phân biệt hai nguồn có email NULL, hãy thêm source discriminator vào projection. Khi đó hai hàng có source khác nhau không còn trùng theo toàn bộ select list.
+If results must distinguish two sources that both have a `NULL` email, include a source discriminator in the projection. Then two rows with different sources are no longer duplicates across the full select list.
 
-## 21. DISTINCT trong nhánh và set operator
+## 21. `DISTINCT` Inside Branches vs. Set Operators
 
-Có thể viết:
+You can write:
 
 ~~~hql
 select distinct c.email
@@ -775,9 +775,9 @@ select distinct s.email
 from Supplier s
 ~~~
 
-Nhưng `UNION` vốn đã loại duplicate trên kết quả chung. DISTINCT riêng trong từng nhánh có thể dư thừa nếu mục tiêu duy nhất là loại duplicate cuối cùng.
+Yet `UNION` already eliminates duplicates over the combined result. Per-branch `DISTINCT` may be redundant if your only goal is final deduplication.
 
-Ngược lại:
+Conversely:
 
 ~~~hql
 select distinct c.email
@@ -787,72 +787,72 @@ select distinct s.email
 from Supplier s
 ~~~
 
-vẫn giữ một bản sao email từ Customer và một bản sao từ Supplier nếu chúng giống nhau. DISTINCT chỉ loại trùng **trong mỗi nhánh**, còn UNION ALL giữ kết quả của các nhánh.
+still preserves one copy of an email from `Customer` and one from `Supplier` if they match. `DISTINCT` deduplicates **within each branch**, whereas `UNION ALL` retains all branch outputs.
 
-Hãy xác định phạm vi duplicate cần loại:
+Identify the scope of deduplication needed:
 
-- Duplicate trong từng nguồn?
-- Duplicate giữa các nguồn?
-- Duplicate toàn bộ sau khi hợp?
-- Hay cần giữ đầy đủ multiplicity?
+- Duplicates within each source?
+- Duplicates across sources?
+- Full deduplication after merging?
+- Or preserving full multiplicity?
 
-Chọn DISTINCT/UNION/UNION ALL theo đúng câu trả lời.
+Pick `DISTINCT`/`UNION`/`UNION ALL` according to the exact answer.
 
-## 22. Criteria API trong Jakarta Persistence 3.2
+## 22. Criteria API in Jakarta Persistence 3.2
 
-Jakarta Persistence 3.2 mở rộng Criteria API để biểu diễn set operations, bên cạnh cú pháp JPQL dạng chuỗi. Các API set query phụ thuộc type và interface của phiên bản 3.2; không nên copy một ví dụ Criteria từ Hibernate-specific API rồi coi là tương thích với mọi JPA version.
+Jakarta Persistence 3.2 extends the Criteria API to express set operations alongside string-based JPQL. These set query APIs rely on types and interfaces introduced in 3.2; do not copy a Criteria example from a Hibernate-specific API and assume it works on every JPA version.
 
-Nguyên tắc thiết kế vẫn giống JPQL:
+Design principles match JPQL:
 
-- Mỗi query operand có select list tương thích.
-- Các select item tương ứng có kiểu tương thích.
-- Dùng `union`, `intersect` hoặc `except` theo semantics cần thiết.
-- Chọn biến thể ALL khi cần giữ multiplicity.
-- Áp dụng ordering/limit theo API/provider hỗ trợ.
+- Each query operand has a compatible select list.
+- Corresponding select items have compatible types.
+- Use `union`, `intersect`, or `except` per required semantics.
+- Choose `ALL` variants when multiplicity must be kept.
+- Apply ordering/limits as supported by the API/provider.
 
-Nếu dự án dùng Jakarta Persistence 3.1, các phương thức Criteria set operations của 3.2 không có sẵn. Khi nâng cấp, cần đồng bộ version API và implementation/provider.
+If a project uses Jakarta Persistence 3.1, the 3.2 Criteria set-operation methods are unavailable. When upgrading, align both the API version and the implementation/provider.
 
-Với query tĩnh, JPQL dễ đọc hơn. Criteria phù hợp khi query được xây dựng động từ nhiều điều kiện và ứng dụng cần type-safe construction. Không cần chuyển một query đơn giản thành Criteria chỉ để dùng một toán tử.
+For static queries, JPQL is easier to read. Criteria fits dynamic queries built from many conditions where type-safe construction is desired. Do not rewrite a simple query into Criteria just to use a set operator.
 
-## 23. Database dialect có thể giới hạn set operator
+## 23. Database Dialects Can Restrict Set Operators
 
-Hibernate dịch HQL/JPQL sang SQL theo dialect. Khả năng hỗ trợ không chỉ phụ thuộc parser.
+Hibernate translates HQL/JPQL into SQL per dialect. Support does not depend on the parser alone.
 
-Các khác biệt thường gặp:
+Common differences:
 
-- Database hỗ trợ `UNION` và `UNION ALL` nhưng chưa hỗ trợ `INTERSECT ALL`.
-- Database hỗ trợ `INTERSECT`/`EXCEPT` nhưng không có biến thể ALL.
-- Set operator được hỗ trợ ở top-level nhưng hạn chế trong subquery/CTE.
-- Cú pháp giới hạn/sắp xếp trong từng nhánh khác nhau.
-- Một số dialect cần cast tường minh để các nhánh có cùng SQL type.
-- Hibernate dialect có thể có phương thức mô tả hỗ trợ operator hoặc render SQL khác biệt.
+- A database supports `UNION` and `UNION ALL` but not `INTERSECT ALL`.
+- A database supports `INTERSECT`/`EXCEPT` without `ALL` variants.
+- Set operators work at top-level but are restricted inside subqueries/CTEs.
+- Limit/sort syntax within individual branches varies.
+- Some dialects require explicit casts so branches share the same SQL type.
+- Hibernate dialects may expose methods indicating operator support or render SQL differently.
 
-Mô hình thực thi:
+Execution pipeline:
 
 ~~~text
 HQL / JPQL
     ↓ parser + type checking
 Hibernate query model
-    ↓ SQL translation theo Dialect
+    ↓ SQL translation per Dialect
 SQL UNION / INTERSECT / EXCEPT
     ↓
 Database version
 ~~~
 
-Nếu database không hỗ trợ toán tử cần dùng, có thể gặp lỗi khi Hibernate dịch hoặc khi gửi SQL tới server. Hãy kiểm tra tài liệu dialect và database version; đừng giả định một query chạy được trên PostgreSQL sẽ chạy nguyên trạng trên mọi database.
+If the database lacks support for the operator, errors occur during Hibernate translation or when the SQL hits the server. Check dialect docs and your database version; never assume a query running on PostgreSQL runs verbatim on every database.
 
-### Cần test gì khi đổi database?
+### What Should You Test When Switching Databases?
 
-- Parser HQL/JPQL có chấp nhận query không?
-- SQL được sinh có đúng toán tử không?
-- Mỗi nhánh có cùng SQL type không?
-- ORDER BY, LIMIT/OFFSET và ngoặc có đúng dialect không?
-- Duplicate semantics có giống yêu cầu nghiệp vụ không?
-- Query plan có dùng index/strategy hợp lý không?
+- Does the HQL/JPQL parser accept the query?
+- Does the generated SQL contain the right operator?
+- Does each branch share the same SQL types?
+- Are `ORDER BY`, `LIMIT`/`OFFSET`, and parentheses valid for the dialect?
+- Do duplicate semantics match business requirements?
+- Does the query plan use sensible indexes/strategies?
 
-## 24. Dùng HQL/JPQL qua EntityManager
+## 24. Executing HQL/JPQL via `EntityManager`
 
-Ví dụ thực thi UNION:
+Example executing `UNION`:
 
 ~~~java
 TypedQuery<String> query = em.createQuery(
@@ -867,7 +867,7 @@ TypedQuery<String> query = em.createQuery(
 List<String> result = query.getResultList();
 ~~~
 
-Có thể bind parameter như các query JPQL thông thường:
+Parameters can be bound just like regular JPQL queries:
 
 ~~~java
 TypedQuery<String> query = em.createQuery(
@@ -883,9 +883,9 @@ query.setParameter("start", start);
 List<String> result = query.getResultList();
 ~~~
 
-Dùng `TypedQuery<T>` để chỉ định kiểu projection khi select list có một item. Với nhiều select item, có thể dùng `Object[]` hoặc `Tuple`, tùy cấu trúc kết quả và provider.
+Use `TypedQuery<T>` to specify the projection type for a single select item. With multiple select items, use `Object[]` or `Tuple`, depending on result structure and provider.
 
-### Dùng Hibernate Session
+### Using Hibernate `Session`
 
 ~~~java
 List<String> result = session.createQuery(
@@ -898,13 +898,13 @@ List<String> result = session.createQuery(
 ).getResultList();
 ~~~
 
-Session API cũng sử dụng HQL query parser/translator. Khác biệt về method API không làm thay đổi semantics set operator.
+The `Session` API uses the same HQL parser/translator. API method differences do not alter set-operator semantics.
 
-## 25. Khi phiên bản chưa hỗ trợ: lựa chọn thay thế
+## 25. When Your Version Lacks Support: Alternatives
 
-Nếu stack dùng JPA cũ hoặc Hibernate HQL chưa hỗ trợ, có một số cách.
+If your stack uses an older JPA or Hibernate HQL version without support, several options exist.
 
-### Cách A — Hai truy vấn và ghép trong Java
+### Approach A — Two Queries Merged in Java
 
 ~~~java
 List<String> customerEmails = em.createQuery(
@@ -921,7 +921,7 @@ List<String> combined = new ArrayList<>(customerEmails);
 combined.addAll(supplierEmails);
 ~~~
 
-Cách này tương đương ý tưởng UNION ALL về việc giữ bản sao. Nếu cần semantics UNION, dùng một cấu trúc loại duplicate có thứ tự phù hợp:
+This mirrors `UNION ALL` in keeping duplicates. If `UNION` semantics are needed, use an order-preserving deduplicating structure:
 
 ~~~java
 Set<String> unique = new LinkedHashSet<>(customerEmails);
@@ -930,11 +930,11 @@ unique.addAll(supplierEmails);
 List<String> combinedDistinct = new ArrayList<>(unique);
 ~~~
 
-Lưu ý hai truy vấn có thể đọc dữ liệu ở hai thời điểm khác nhau nếu không có transaction/isolation phù hợp. Việc ghép ở Java cũng kéo dữ liệu qua network và tốn bộ nhớ; không thích hợp cho tập kết quả rất lớn.
+Note that two separate queries may read data at different points in time without suitable transaction/isolation settings. Merging in Java also pulls data across the network and consumes memory; unsuitable for very large result sets.
 
-### Cách B — Native SQL
+### Approach B — Native SQL
 
-Nếu database hỗ trợ set operators nhưng JPQL/provider version chưa có:
+If the database supports set operators even though the JPQL/provider version lacks them:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -947,11 +947,11 @@ List<String> emails = em.createNativeQuery(
 ).getResultList();
 ~~~
 
-Native SQL dùng tên bảng/cột thật, phụ thuộc schema và dialect. Nếu kết quả là entity hoặc DTO, cần result mapping phù hợp; ví dụ trên chỉ trả scalar email.
+Native SQL uses actual table/column names and depends on the schema and dialect. If returning entities or DTOs, configure suitable result mappings; the example above returns scalar emails only.
 
-### Cách C — OR predicate khi hai nhánh cùng một nguồn
+### Approach C — `OR` Predicate When Both Branches Query the Same Source
 
-Nếu hai nhánh đều truy vấn cùng entity/table và projection giống nhau:
+If both branches query the exact same entity/table and have identical projections:
 
 ~~~jpql
 select c.email
@@ -959,7 +959,7 @@ from Customer c
 where c.active = true or c.vip = true
 ~~~
 
-có thể thay cho:
+can replace:
 
 ~~~jpql
 select c.email from Customer c where c.active = true
@@ -967,11 +967,11 @@ union
 select c.email from Customer c where c.vip = true
 ~~~
 
-Nhưng cần chú ý semantics: OR trả một hàng cho mỗi hàng nguồn thỏa predicate, còn UNION loại duplicate trên projection. Nếu nhiều entity có cùng email, kết quả hai cách có thể khác nhau.
+Be careful with semantics: `OR` returns one row per source row matching the predicate, whereas `UNION` deduplicates across the projection. If multiple entities share the same email, results between the two forms can differ.
 
-### Cách D — EXISTS / NOT EXISTS cho membership
+### Approach D — `EXISTS` / `NOT EXISTS` for Membership
 
-INTERSECT có thể được diễn đạt bằng EXISTS trong một số bài toán:
+`INTERSECT` can sometimes be expressed using `EXISTS`:
 
 ~~~jpql
 select c.email
@@ -983,7 +983,7 @@ where exists (
 )
 ~~~
 
-EXCEPT có thể dùng NOT EXISTS:
+`EXCEPT` can use `NOT EXISTS`:
 
 ~~~jpql
 select c.email
@@ -995,34 +995,34 @@ where not exists (
 )
 ~~~
 
-Các cách này hữu ích khi muốn lấy entity/scalar từ một nguồn và kiểm tra sự hiện diện ở nguồn khác. Nhưng chúng không tự động tương đương mọi UNION/INTERSECT/EXCEPT, đặc biệt khi duplicate multiplicity là yêu cầu. Hãy so sánh semantics trước khi thay thế.
+These work well when fetching entities/scalars from one source and testing membership in another. However, they are not automatically equivalent to every `UNION`/`INTERSECT`/`EXCEPT`, especially when duplicate multiplicity is required. Compare semantics before substituting.
 
-## 26. Hiệu năng: UNION hay UNION ALL?
+## 26. Performance: `UNION` or `UNION ALL`?
 
-`UNION` phải loại duplicate. Database có thể dùng sort, hash hoặc chiến lược khác. `UNION ALL` có thể tránh bước loại duplicate, nên thường ít tốn tài nguyên hơn.
+`UNION` must remove duplicates. The database may use sorting, hashing, or another strategy. `UNION ALL` skips deduplication, so it usually consumes fewer resources.
 
-Nhưng tốc độ phụ thuộc:
+Actual speed depends on:
 
-- Số hàng của từng nhánh.
-- Số cột và kích thước dữ liệu projection.
-- Index và điều kiện WHERE.
+- Row counts of each branch.
+- Number of columns and projection data size.
+- Indexes and `WHERE` predicates.
 - Database optimizer.
-- Khả năng song song hóa.
-- Cardinality và phân bố duplicate.
-- Việc set operation nằm trong subquery hay CTE.
-- Kết quả có cần sort hoặc paginate không.
+- Parallelism capabilities.
+- Cardinality and duplicate distribution.
+- Whether the set operation sits inside a subquery or CTE.
+- Whether the result requires sorting or pagination.
 
-Một cách tối ưu phổ biến là chỉ SELECT những cột cần so sánh. Nếu cần hợp email, đừng lấy toàn bộ entity có hàng chục cột chỉ để sau đó đọc field email.
+A common optimization is selecting only the columns needed for comparison. If merging emails, do not fetch entire entities with dozens of columns just to read the email field afterward.
 
-### Đừng loại duplicate quá sớm
+### Do Not Deduplicate Prematurely
 
-Nếu kết quả cần giữ số lượt phát sinh, UNION có thể làm sai báo cáo. Ngược lại, nếu UI cần danh sách email duy nhất, UNION ALL sẽ làm người dùng thấy nhiều bản sao không mong muốn.
+If a report needs to preserve occurrence counts, `UNION` will corrupt the metrics. Conversely, if a UI expects unique emails, `UNION ALL` will expose unwanted duplicates to users.
 
-Hiệu năng phải theo sau **đúng semantics**. Đừng chọn ALL chỉ vì nhanh hơn nếu yêu cầu cần loại duplicate.
+Performance must follow **correct semantics**. Never pick `ALL` purely for speed when business requirements demand deduplication.
 
-## 27. Kết hợp set operation với pagination và count
+## 27. Combining Set Operations with Pagination and Counts
 
-Khi phân trang kết quả hợp nhất, cần đếm theo đúng semantics cuối cùng:
+When paginating a merged result, compute counts under the exact final semantics:
 
 ~~~hql
 select c.email from Customer c
@@ -1031,156 +1031,156 @@ select s.email from Supplier s
 order by 1
 ~~~
 
-Nếu cần tổng số hàng sau khi loại duplicate, count của từng nhánh rồi cộng lại **không tương đương** count của UNION:
+If you need the total row count after deduplication, counting each branch and summing them **does not equal** the count of `UNION`:
 
 ~~~text
 count(A UNION B) != count(A) + count(B)
 ~~~
 
-vì các giá trị trùng giữa hai nhánh chỉ tính một lần.
+because values overlapping across branches are counted only once.
 
-Với UNION ALL, nếu không có giới hạn/điều kiện phức tạp, tổng số hàng bằng tổng multiplicity của các nhánh. Với INTERSECT/EXCEPT, count cần tuân thủ quy tắc giao/trừ.
+With `UNION ALL`, absent complex limits or conditions, total rows equal the sum of branch multiplicities. With `INTERSECT`/`EXCEPT`, counts must follow intersection/difference rules.
 
-Một query count trên set expression có thể cần derived table/CTE và support của Hibernate/dialect. Nếu query quá phức tạp, cân nhắc một native SQL hoặc thiết kế báo cáo riêng thay vì viết count sai semantics.
+A count query over a set expression may require a derived table/CTE plus Hibernate/dialect support. If the query becomes overly complex, consider native SQL or a dedicated reporting design instead of writing a semantically wrong count.
 
-## 28. Set operation không phải JOIN
+## 28. Set Operations Are Not `JOIN`s
 
-Hai cơ chế thường bị nhầm vì đều kết hợp dữ liệu.
+The two mechanisms are often confused because both combine data.
 
-| Đặc điểm | JOIN | Set operation |
+| Aspect | `JOIN` | Set operation |
 | --- | --- | --- |
-| Kết hợp theo | Điều kiện liên hệ giữa hàng | Kết quả của nhiều SELECT |
-| Cấu trúc hàng | Có thể tạo thêm cột từ nhiều bảng | Các nhánh phải có select list tương thích |
-| Ví dụ | Order JOIN Customer theo customer_id | Email Customer UNION email Supplier |
-| Dùng cho | Object graph, liên kết quan hệ, lọc | Hợp/giao/trừ các result set |
-| Duplicate | Có thể nhân hàng do cardinality join | Theo quy tắc set/bag operator |
-| Điều kiện | ON/WHERE và association | Điều kiện riêng trong từng nhánh |
+| Combines by | Relationship conditions between rows | Results of multiple `SELECT` statements |
+| Row structure | Adds columns horizontally from multiple tables | Branches must have compatible select lists |
+| Example | Order JOIN Customer on `customer_id` | Customer emails UNION Supplier emails |
+| Used for | Object graphs, relational associations, filtering | Union/intersection/difference of result sets |
+| Duplicates | Can multiply rows due to join cardinality | Governed by set/bag operator rules |
+| Predicates | `ON`/`WHERE` and associations | Independent conditions inside each branch |
 
-Nếu hai bảng có quan hệ FK và mục tiêu là lấy tên khách hàng cùng đơn hàng, JOIN thường phù hợp. Nếu muốn hợp danh sách mã từ hai bảng độc lập, set operation phù hợp hơn.
+If two tables share a foreign key and the goal is fetching customer names alongside orders, `JOIN` fits. If merging code lists from two independent tables, a set operation fits better.
 
-## 29. Các lỗi thường gặp
+## 29. Common Errors
 
-| Lỗi hoặc kết quả bất ngờ | Nguyên nhân có thể | Cách xử lý |
+| Error or unexpected result | Possible cause | Resolution |
 | --- | --- | --- |
-| Query báo parser error tại UNION | Hibernate/JPQL version chưa hỗ trợ hoặc strict compliance | Kiểm tra Hibernate, Jakarta Persistence và compliance setting |
-| Query parse được nhưng database báo syntax error | Dialect/database không hỗ trợ operator | Kiểm tra database version và dialect |
-| UNION trả ít hàng hơn dự kiến | UNION loại duplicate | Dùng UNION ALL nếu cần giữ multiplicity |
-| UNION ALL trả nhiều hàng lặp | ALL giữ mọi lần xuất hiện | Dùng UNION nếu cần tập giá trị duy nhất |
-| Nhánh SELECT không tương thích | Khác số cột hoặc kiểu tương ứng | Chuẩn hóa projection và thứ tự item |
-| Hợp entity type báo lỗi | Entity không có common compatible type | Dùng scalar/DTO projection hoặc cùng entity type |
-| EXCEPT cho kết quả ngược kỳ vọng | Đảo vị trí trái/phải | Nhớ EXCEPT là trái trừ phải |
-| INTERSECT ALL không chạy | Dialect không hỗ trợ biến thể ALL | Dùng fallback hoặc query khác |
-| ORDER BY lỗi | Sort item không hợp lệ sau set operation | Dùng select alias/cột được chọn và sort cuối |
-| Kết quả không ổn định thứ tự | Không có ORDER BY | Thêm ORDER BY phù hợp |
-| Count sai | Cộng count từng nhánh thay vì count set cuối | Đếm trên query expression sau khi áp dụng set semantics |
-| OR thay UNION nhưng duplicate khác | Khác semantics loại duplicate | So sánh projection và multiplicity |
-| NOT IN bỏ mất hàng vì NULL | Subquery có NULL | Cân nhắc NOT EXISTS |
-| Query chậm sau UNION | Sort/hash loại duplicate hoặc projection quá rộng | Xem execution plan, giảm cột, cân nhắc ALL nếu đúng nghiệp vụ |
-| Native query chạy nhưng entity state không phù hợp | Mapping result hoặc persistence context không đồng bộ | Dùng scalar mapping/refresh/clear theo tình huống |
+| Parser error at `UNION` | Unsupported Hibernate/JPQL version or strict compliance | Check Hibernate, Jakarta Persistence, and compliance settings |
+| Query parses, but DB reports syntax error | Dialect/database lacks operator support | Verify database version and dialect |
+| `UNION` returns fewer rows than expected | `UNION` removes duplicates | Use `UNION ALL` if multiplicity must be retained |
+| `UNION ALL` returns repeated rows | `ALL` keeps every occurrence | Use `UNION` for distinct values |
+| Incompatible `SELECT` branches | Mismatched column count or types | Align projections and item ordering |
+| Combining entity types throws error | Entities lack a common compatible type | Use scalar/DTO projections or the same entity type |
+| `EXCEPT` gives opposite results | Left/right branches swapped | Remember `EXCEPT` is left minus right |
+| `INTERSECT ALL` fails | Dialect does not support the `ALL` variant | Use a fallback or alternative query |
+| `ORDER BY` error | Invalid sort item after set operation | Use selected aliases/columns and sort at the end |
+| Unstable result ordering | Missing `ORDER BY` | Add an appropriate `ORDER BY` |
+| Wrong count | Summing individual branch counts instead of the final set | Count over the query expression after set semantics |
+| `OR` instead of `UNION` has different duplicates | Different deduplication semantics | Compare projections and multiplicity |
+| `NOT IN` drops rows due to `NULL` | Subquery contains `NULL` | Consider `NOT EXISTS` |
+| Slow query after `UNION` | Sort/hash deduplication or wide projection | Inspect execution plan, narrow columns, consider `ALL` if valid |
+| Native query runs, but entity state mismatches | Result mapping or out-of-sync persistence context | Use scalar mapping or refresh/clear as appropriate |
 
-## 30. Quy trình chẩn đoán query set operation
+## 30. Diagnostic Workflow for Set Operation Queries
 
 ~~~mermaid
 flowchart TD
-    A["Viết query có UNION / INTERSECT / EXCEPT"] --> B{"Hibernate / JPQL version hỗ trợ?"}
-    B -- "Không" --> C["Native SQL, query riêng hoặc EXISTS/OR phù hợp"]
-    B -- "Có" --> D{"Strict JPA compliance có cho phép?"}
-    D -- "Không" --> C
-    D -- "Có" --> E{"Các nhánh cùng số cột và kiểu tương thích?"}
-    E -- "Không" --> F["Chuẩn hóa projection / cast hợp lệ"]
-    E -- "Có" --> G{"Dialect và database hỗ trợ operator?"}
-    G -- "Không" --> C
-    G -- "Có" --> H["Bind parameter, ORDER BY, pagination"]
-    H --> I["Kiểm tra SQL, kết quả và execution plan"]
+    A["Write query with UNION / INTERSECT / EXCEPT"] --> B{"Supported by Hibernate / JPQL version?"}
+    B -- "No" --> C["Native SQL, separate queries, or EXISTS/OR as appropriate"]
+    B -- "Yes" --> D{"Allowed by strict JPA compliance?"}
+    D -- "No" --> C
+    D -- "Yes" --> E{"Same column count & compatible types across branches?"}
+    E -- "No" --> F["Align projections / valid casts"]
+    E -- "Yes" --> G{"Supported by dialect and database?"}
+    G -- "No" --> C
+    G -- "Yes" --> H["Bind parameters, ORDER BY, pagination"]
+    H --> I["Inspect SQL, results, and execution plan"]
 ~~~
 
-Khi lỗi, phân biệt lỗi parser, lỗi type checking và lỗi SQL database. Chúng xuất hiện ở những tầng khác nhau và cần cách sửa khác nhau.
+When errors occur, separate parser errors, type-checking errors, and database SQL errors. They arise at different layers and require different fixes.
 
-## 31. Bài tập tình huống
+## 31. Practice Exercises
 
-**Bài 1 — Hai nguồn email.** Customer và Supplier đều có email kiểu String. Muốn lấy email duy nhất từ hai nguồn. Chọn toán tử nào?
+**Exercise 1 — Two email sources.** Both `Customer` and `Supplier` have `String` emails. You want unique emails across both sources. Which operator do you choose?
 
-**Đáp án:** `UNION`, vì duplicate giữa hai nhánh phải được loại bỏ.
+**Answer:** `UNION`, because duplicates across the two branches must be removed.
 
-**Bài 2 — Báo cáo số lượt đăng ký.** Một email có thể xuất hiện nhiều lần và mỗi lần đều cần được tính. Chọn gì?
+**Exercise 2 — Registration occurrence report.** An email may appear multiple times and every occurrence must be counted. What do you choose?
 
-**Đáp án:** `UNION ALL`, vì multiplicity mang ý nghĩa thống kê.
+**Answer:** `UNION ALL`, because multiplicity carries statistical meaning.
 
-**Bài 3 — Hai danh sách người dùng.** Muốn tìm email có trong cả danh sách active và danh sách được cấp quyền. Chọn gì?
+**Exercise 3 — Two user lists.** You want emails present in both the active list and the authorized list. What do you choose?
 
-**Đáp án:** `INTERSECT` nếu cần các giá trị chung duy nhất; `INTERSECT ALL` nếu cần giữ multiplicity theo số lần xuất hiện.
+**Answer:** `INTERSECT` for unique common values; `INTERSECT ALL` if multiplicity matching occurrence counts must be kept.
 
-**Bài 4 — Khách hàng không nằm trong danh sách block.** Dùng phép nào?
+**Exercise 4 — Customers not on the block list.** Which operation applies?
 
-**Đáp án:** `CustomerEmails EXCEPT BlockedEmails`. Vị trí hai nhánh rất quan trọng.
+**Answer:** `CustomerEmails EXCEPT BlockedEmails`. Branch order is critical.
 
-**Bài 5 — Hai nhánh trả String và LocalDateTime.** Có thể UNION trực tiếp không?
+**Exercise 5 — Branches returning `String` and `LocalDateTime`.** Can you `UNION` them directly?
 
-**Đáp án:** Không nên. Các select item tương ứng cần kiểu tương thích; chuẩn hóa projection/cast theo quy tắc provider và database.
+**Answer:** No. Corresponding select items require compatible types; align projections/casts per provider and database rules.
 
-**Bài 6 — Một nhánh trả hai cột, nhánh còn lại một cột.** Có thể ghép không?
+**Exercise 6 — One branch returns two columns, the other returns one.** Can they be combined?
 
-**Đáp án:** Không. Các nhánh phải có cùng số select item.
+**Answer:** No. Branches must have the same number of select items.
 
-**Bài 7 — Hibernate 6.x chạy UNION nhưng JPA 3.1 compliance mode từ chối. Vì sao?
+**Exercise 7 — Hibernate 6.x runs `UNION`, yet JPA 3.1 compliance mode rejects it. Why?**
 
-**Đáp án:** Hibernate HQL có thể hỗ trợ extension ngoài JPQL cũ; strict compliance giới hạn query theo chuẩn JPA mà ứng dụng đang dùng. JPA 3.2 đưa set operators vào chuẩn.
+**Answer:** Hibernate HQL can support extensions beyond older JPQL; strict compliance restricts queries to the active JPA standard. JPA 3.2 standardized set operators.
 
-**Bài 8 — UNION ALL chạy nhưng INTERSECT ALL lỗi trên database. Vì sao?
+**Exercise 8 — `UNION ALL` runs, yet `INTERSECT ALL` fails on the database. Why?**
 
-**Đáp án:** Database/dialect có thể hỗ trợ một biến thể nhưng không hỗ trợ biến thể khác. Kiểm tra support của operator cụ thể.
+**Answer:** A database/dialect may support one variant and not another. Check support for the exact operator.
 
-**Bài 9 — Muốn lấy customer active hoặc VIP. Có cần UNION không?
+**Exercise 9 — You want customers who are active or VIP. Do you need `UNION`?**
 
-**Đáp án:** Nếu cùng entity/table và projection giống nhau, một WHERE với OR thường đơn giản hơn. Nhưng phải so sánh duplicate semantics nếu projection không unique.
+**Answer:** If querying the same entity/table with identical projection, `WHERE ... OR ...` is usually simpler. However, compare duplicate semantics if the projection is not unique.
 
-**Bài 10 — EXCEPT trả kết quả khác NOT IN. Có thể do đâu?
+**Exercise 10 — `EXCEPT` returns different results from `NOT IN`. What could cause this?**
 
-**Đáp án:** NULL và duplicate semantics. NOT IN có thể chịu ảnh hưởng của NULL trong subquery; hãy xem xét NOT EXISTS và kiểm tra tập giá trị.
+**Answer:** `NULL` and duplicate semantics. `NOT IN` can be affected by `NULL`s in the subquery; consider `NOT EXISTS` and inspect the value set.
 
-**Bài 11 — Đã UNION nhưng thứ tự không đúng.**
+**Exercise 11 — Used `UNION`, yet the order is wrong.**
 
-**Đáp án:** Set result không có thứ tự mặc định. Thêm ORDER BY ở query expression cuối.
+**Answer:** Set results have no default order. Add `ORDER BY` to the final query expression.
 
-**Bài 12 — Đếm số hàng bằng cách cộng count của hai nhánh UNION.**
+**Exercise 12 — Counting rows by summing counts of two `UNION` branches.**
 
-**Đáp án:** Sai nếu hai nhánh có duplicate. Cần đếm kết quả UNION cuối sau khi loại trùng.
+**Answer:** Incorrect when branches overlap. Count the final `UNION` result after deduplication.
 
-**Bài 13 — Ghép Customer và Supplier thành một danh sách entity chung.**
+**Exercise 13 — Merging `Customer` and `Supplier` into one common entity list.**
 
-**Đáp án:** Chỉ khi hai entity có kiểu tương thích/common entity type theo mapping và provider. Nếu không, chọn projection DTO với các cột chung.
+**Answer:** Only when both entities have a compatible/common entity type per mapping and provider. Otherwise, use a DTO projection with shared columns.
 
-**Bài 14 — JPA 3.1 chưa hỗ trợ set operations portable.**
+**Exercise 14 — JPA 3.1 lacks portable set operations.**
 
-**Đáp án:** Dùng native SQL nếu database hỗ trợ, hai truy vấn ghép ở Java, hoặc EXISTS/OR khi semantics tương đương.
+**Answer:** Use native SQL if the database supports it, two queries merged in Java, or `EXISTS`/`OR` when semantics match.
 
-## 32. Bảng chọn toán tử nhanh
+## 32. Quick Operator Selection Table
 
-| Yêu cầu | Toán tử | Duplicate |
+| Requirement | Operator | Duplicates |
 | --- | --- | --- |
-| Hợp hai danh sách, mỗi giá trị chỉ một lần | `UNION` | Loại |
-| Hợp hai danh sách, giữ mọi bản ghi | `UNION ALL` | Giữ |
-| Chỉ lấy giá trị xuất hiện ở cả hai | `INTERSECT` | Loại |
-| Lấy phần giao và giữ số lần khớp tối thiểu | `INTERSECT ALL` | Giữ multiplicity giao |
-| Lấy giá trị có ở trái nhưng không ở phải | `EXCEPT` | Loại |
-| Trừ số lần xuất hiện bên phải khỏi bên trái | `EXCEPT ALL` | Giữ multiplicity còn lại |
-| Kiểm tra một entity có liên quan hay không | `EXISTS` / JOIN | Theo query entity |
-| Lọc cùng một nguồn theo nhiều điều kiện | `OR` | Theo hàng nguồn |
-| Lấy dữ liệu từ database cũ không hỗ trợ HQL set | Native SQL hoặc query riêng | Do cách triển khai quyết định |
+| Merge two lists, each value once | `UNION` | Eliminated |
+| Merge two lists, keep every record | `UNION ALL` | Retained |
+| Only values appearing in both | `INTERSECT` | Eliminated |
+| Intersection keeping minimum match count | `INTERSECT ALL` | Retains intersection multiplicity |
+| Values on left absent from right | `EXCEPT` | Eliminated |
+| Subtract right counts from left counts | `EXCEPT ALL` | Retains remaining multiplicity |
+| Check whether an entity has related rows | `EXISTS` / `JOIN` | Per entity query |
+| Filter a single source by multiple conditions | `OR` | Per source row |
+| Query older stack without HQL set support | Native SQL or separate queries | Determined by implementation |
 
-## 33. Nguyên tắc cần nhớ
+## 33. Key Principles to Remember
 
-1. **Set operation kết hợp toàn bộ result set**, không phải join hàng theo FK.
-2. **UNION loại duplicate, UNION ALL giữ duplicate.** Chọn theo ý nghĩa nghiệp vụ và multiplicity.
-3. **INTERSECT tìm phần chung, EXCEPT lấy phần trái trừ phần phải.** Đảo nhánh EXCEPT làm thay đổi kết quả.
-4. **ALL thay đổi cách xử lý số lần xuất hiện.** INTERSECT ALL dùng multiplicity nhỏ hơn; EXCEPT ALL trừ multiplicity.
-5. **Các nhánh phải có cùng số select item và kiểu tương ứng tương thích.** Alias không sửa được sai lệch kiểu.
-6. **JPA 3.2 chuẩn hóa UNION, INTERSECT và EXCEPT.** JPA cũ không có tính portable tương tự; HQL hiện đại có thể cung cấp extension tùy Hibernate version.
-7. **Parser, strict compliance và dialect là ba tầng tương thích khác nhau.** Query parse được chưa chắc database thực thi được.
-8. **Set result không có thứ tự mặc định.** Dùng ORDER BY ở kết quả cuối nếu cần thứ tự ổn định.
-9. **Không cộng count từng nhánh để thay count của UNION distinct.** Duplicate làm thay đổi số lượng.
-10. **Khi stack cũ chưa hỗ trợ, chọn fallback có cùng semantics.** Native SQL, hai query ghép Java, OR, EXISTS hoặc NOT EXISTS đều có trade-off.
-11. **Không chọn UNION ALL chỉ vì nhanh hơn.** Nó chỉ đúng nếu duplicate cần được giữ.
-12. **Đo execution plan trên database thực tế.** Sort, hash, index, dialect và kích thước dữ liệu quyết định hiệu năng.
+1. **Set operations combine whole result sets**, rather than joining rows by foreign keys.
+2. **`UNION` removes duplicates; `UNION ALL` keeps duplicates.** Choose according to business meaning and multiplicity.
+3. **`INTERSECT` finds common rows; `EXCEPT` takes left minus right.** Swapping `EXCEPT` branches changes the result.
+4. **`ALL` alters how occurrence counts are handled.** `INTERSECT ALL` takes the minimum multiplicity; `EXCEPT ALL` subtracts multiplicity.
+5. **Branches must have equal select-item counts and compatible positional types.** Aliases do not fix type mismatches.
+6. **JPA 3.2 standardizes `UNION`, `INTERSECT`, and `EXCEPT`.** Older JPA lacks the same portability; modern HQL provides extensions depending on Hibernate version.
+7. **Parser, strict compliance, and dialect are three distinct compatibility layers.** A query that parses is not guaranteed to execute on the database.
+8. **Set results have no default ordering.** Use a final `ORDER BY` if deterministic order is needed.
+9. **Do not sum branch counts to replace counting `UNION` distinct.** Duplicates change totals.
+10. **When an older stack lacks support, choose a semantically equivalent fallback.** Native SQL, two queries merged in Java, `OR`, `EXISTS`, or `NOT EXISTS` each have trade-offs.
+11. **Do not pick `UNION ALL` solely for speed.** It is correct only when duplicates must be kept.
+12. **Measure execution plans on the real database.** Sorting, hashing, indexes, dialect, and data size determine performance.
 
-Khi hiểu rõ các phép hợp, giao và hiệu giữa result set, ta có thể diễn đạt những truy vấn nhiều nguồn dữ liệu ngay trong HQL/JPQL. Điều quan trọng là chọn đúng semantics duplicate, bảo đảm các nhánh tương thích kiểu và xác nhận phiên bản provider/database hỗ trợ trước khi đưa query vào ứng dụng.
+By understanding union, intersection, and difference across result sets, you can express multi-source queries directly in HQL/JPQL. The key is choosing the right duplicate semantics, ensuring type-compatible branches, and verifying provider/database support before deploying the query into production.

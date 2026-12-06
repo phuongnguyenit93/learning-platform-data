@@ -1,64 +1,64 @@
-# User namespace và ánh xạ UID hoặc GID giữa container với host
+# User Namespaces and UID/GID Mapping Between Containers and the Host
 
-Linux user namespace tạo một phạm vi định danh user và group riêng cho tiến trình. Một tiến trình có thể nhìn thấy UID 0 và có quyền quản trị trong user namespace của nó, trong khi trên host tiến trình đó vẫn chạy dưới một UID không đặc quyền. Cơ chế ánh xạ UID/GID nối các định danh bên trong namespace với định danh ở namespace cha, thường là user namespace ban đầu của host.
+A Linux user namespace creates a separate user and group identifier scope for processes. A process can see UID 0 and hold administrative privileges inside its user namespace while running under an unprivileged UID on the host. The UID/GID mapping mechanism connects identities inside the namespace to identities in the parent namespace, typically the host's initial user namespace.
 
-Đây là một lớp cô lập quan trọng của container. Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. User namespace giúp hiểu vì sao quyền root bên trong container không nhất thiết là quyền root trên host, và vì sao quyền sở hữu file trên volume có thể khác nhau giữa hai môi trường.
+This is an important isolation layer for containers. In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and deployment lifecycles. User namespaces explain why root privileges inside a container do not necessarily mean root privileges on the host, and why file ownership on volumes can differ between the two environments.
 
-## 1. User namespace giải quyết vấn đề gì?
+## 1. What Problem Do User Namespaces Solve?
 
-Trên Linux, mỗi tiến trình có UID và GID dùng trong kiểm tra quyền truy cập tài nguyên. Trong mô hình truyền thống, UID 0 là root và có quyền đặc biệt trên hệ thống. Nếu container dùng trực tiếp cùng không gian định danh với host, tiến trình chạy bằng UID 0 trong container cũng có thể là UID 0 trên host, trừ khi các cơ chế khác giới hạn quyền của nó.
+On Linux, every process has a UID and GID used in resource access permission checks. In the traditional model, UID 0 is root and carries special privileges across the system. If a container directly shares the same identifier space as the host, a process running as UID 0 inside the container could also be UID 0 on the host unless other mechanisms restrict its privileges.
 
-User namespace tạo một không gian định danh riêng. Các UID và GID trong namespace con được ánh xạ sang UID/GID trong namespace cha. Nhờ vậy, container có thể chạy tiến trình với UID 0 bên trong nhưng host nhìn tiến trình đó dưới một UID khác, thường là UID không đặc quyền.
+A user namespace creates a separate identifier space. UIDs and GIDs inside the child namespace are mapped to UIDs/GIDs in the parent namespace. As a result, a container can run processes as UID 0 inside while the host sees those processes under a different UID, usually an unprivileged UID.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ~~~text
-Trong container (user namespace con)       Trên host (namespace cha)
+Inside container (child user namespace)     On host (parent namespace)
 UID 0  ---------------------------------->  UID 100000
 UID 1  ---------------------------------->  UID 100001
 UID 2  ---------------------------------->  UID 100002
 ...
 ~~~
 
-Ánh xạ trong ví dụ cho thấy UID 0 bên trong container tương ứng UID 100000 ở host. Con số 100000 chỉ là giá trị minh họa; hệ thống thực tế lấy dải UID được cấp hoặc cấu hình bởi quản trị viên.
+The mapping in this example shows that UID 0 inside the container corresponds to UID 100000 on the host. The number 100000 is illustrative only; actual systems use ranges allocated or configured by an administrator.
 
-User namespace cũng tạo phạm vi cho các capability của Linux. Một tiến trình có thể có capability trong user namespace con mà không có capability tương ứng trong namespace cha. Vì thế, quyền quản trị trong namespace con bị giới hạn theo phạm vi tài nguyên và namespace mà nó quản lý; nó không tự động trở thành quyền quản trị host.
+User namespaces also scope Linux capabilities. A process can hold capabilities inside a child user namespace without holding the corresponding capabilities in the parent namespace. Consequently, administrative privileges in the child namespace are restricted to the resources and namespaces it manages; they do not automatically become host administrative privileges.
 
-## 2. UID, GID và ba cột trong uid_map/gid_map
+## 2. UIDs, GIDs, and the Three Columns in uid_map/gid_map
 
-UID (User Identifier) định danh user; GID (Group Identifier) định danh group. Kernel dùng các giá trị số này trong nhiều phép kiểm tra quyền. Tên user và group mà lệnh như id hiển thị được tra cứu từ cơ sở dữ liệu tên trên hệ thống, nhưng kernel chủ yếu xử lý định danh số.
+UID (User Identifier) identifies a user; GID (Group Identifier) identifies a group. The kernel uses these numeric values in many permission checks. User and group names shown by commands such as `id` are looked up from system name databases, whereas the kernel primarily processes numeric identifiers.
 
-Mỗi user namespace có hai tệp quan trọng trong procfs:
+Each user namespace has two key files in procfs:
 
-- **/proc/<pid>/uid_map** mô tả ánh xạ UID của tiến trình.
-- **/proc/<pid>/gid_map** mô tả ánh xạ GID của tiến trình.
+- **/proc/<pid>/uid_map** describes the process's UID mapping.
+- **/proc/<pid>/gid_map** describes the process's GID mapping.
 
-Mỗi dòng trong map có ba cột:
+Each line in a map has three columns:
 
 ~~~text
-ID_bên_trong_namespace  ID_trong_namespace_cha  độ_dài_dải
+ID_inside_namespace  ID_in_parent_namespace  range_length
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 0 100000 65536
 ~~~
 
-Dòng này có nghĩa:
+This line means:
 
-- UID 0 bên trong namespace con ánh xạ đến UID 100000 trong namespace cha.
-- UID 1 bên trong namespace con ánh xạ đến UID 100001.
-- Tiếp tục theo thứ tự cho đến UID 65535 bên trong, tương ứng UID 165535 bên ngoài.
-- Độ dài 65536 là số lượng ID trong dải, không phải UID cuối cùng.
+- UID 0 inside the child namespace maps to UID 100000 in the parent namespace.
+- UID 1 inside the child namespace maps to UID 100001.
+- Continues sequentially up to UID 65535 inside, corresponding to UID 165535 outside.
+- Length 65536 is the count of IDs in the range, not the ending UID.
 
-Quy tắc tương tự áp dụng cho GID trong gid_map. Mỗi map có thể có nhiều dòng để ánh xạ các dải không liên tục. Các dải không được chồng lấn theo những quy tắc của kernel; một ID không có ánh xạ sẽ không được chuyển đổi thành một ID host hợp lệ qua map đó.
+The same rules apply to GIDs in `gid_map`. Each map can have multiple lines to map non-contiguous ranges. Ranges must not overlap according to kernel rules; an unmapped ID cannot be translated into a valid host ID through that map.
 
-Các giá trị ở cột thứ hai được biểu diễn theo namespace cha của namespace đang xét. Với namespace con trực tiếp của host, namespace cha thường là user namespace ban đầu. Với namespace lồng nhau, cột này chỉ namespace cha trực tiếp, không nhất thiết là host ban đầu.
+Values in the second column are expressed relative to the parent namespace of the namespace being examined. For a direct child namespace of the host, the parent namespace is normally the initial user namespace. For nested namespaces, this column refers to the immediate parent namespace, not necessarily the initial host namespace.
 
-### 2.1. Đọc map của tiến trình hiện tại
+### 2.1. Reading the Current Process's Maps
 
-Có thể xem ánh xạ của shell hiện tại bằng:
+You can view the mappings of the current shell with:
 
 ~~~bash
 cat /proc/self/uid_map
@@ -67,35 +67,35 @@ cat /proc/self/setgroups
 id
 ~~~
 
-Đường dẫn /proc/self trỏ đến tiến trình đang chạy lệnh đọc. Nếu shell nằm trong user namespace mới, nội dung map cho biết định danh bên trong được nối với namespace cha như thế nào. Tệp setgroups có thể hiển thị trạng thái cho phép hoặc từ chối syscall thay đổi group trong namespace đó.
+The `/proc/self` path points to the process running the read command. If the shell is inside a new user namespace, the map contents show how internal identities connect to the parent namespace. The `setgroups` file may show whether syscalls that alter supplementary groups are allowed or denied in that namespace.
 
-Khi điều tra một container, có thể đọc map từ tiến trình bên trong container hoặc từ host thông qua PID tương ứng. Cần nhớ rằng cách nhìn và quyền đọc procfs phụ thuộc mount namespace, procfs và quyền của người quan sát.
+When investigating a container, you can read the maps from a process inside the container or from the host via the corresponding PID. Keep in mind that procfs visibility and read permissions depend on mount namespaces, procfs, and the observer's privileges.
 
-### 2.2. ID không được ánh xạ
+### 2.2. Unmapped IDs
 
-Một namespace không nhất thiết ánh xạ mọi UID/GID có thể tồn tại. Nếu một tiến trình hoặc file sử dụng ID không có trong map, kernel không thể biểu diễn ID đó như một ID tương ứng trong namespace đang quan sát. Một số công cụ hiển thị giá trị overflow UID/GID, thường là 65534, nhưng cách hiển thị còn phụ thuộc cấu hình và ngữ cảnh.
+A namespace does not necessarily map every possible UID/GID. If a process or file uses an ID missing from the map, the kernel cannot represent that ID as a corresponding ID in the observed namespace. Some tools display an overflow UID/GID value, typically 65534, though exact display behavior depends on configuration and context.
 
-Điều này có thể gây nhầm lẫn khi xem owner của file. Một file có thể mang UID số hợp lệ trên host nhưng không có ánh xạ trong namespace container, nên tên owner bên trong container có thể hiện thành nobody hoặc một giá trị overflow. Đây không nhất thiết là file bị hỏng; có thể đơn giản là ID nằm ngoài phạm vi ánh xạ.
+This can cause confusion when checking file ownership. A file can have a valid numeric UID on the host that has no mapping in the container namespace, so the owner name inside the container may appear as `nobody` or an overflow value. This does not necessarily mean the file is corrupted; the ID may simply fall outside the mapped range.
 
-## 3. User namespace và capability
+## 3. User Namespaces and Capabilities
 
-Linux capabilities chia một phần quyền quản trị truyền thống của root thành các quyền nhỏ hơn, ví dụ quản lý mạng, mount, thay đổi owner hoặc quản lý tiến trình. User namespace làm cho phạm vi của một số capability gắn với namespace thay vì áp dụng toàn hệ thống.
+Linux capabilities split traditional root administrative power into smaller privileges, such as managing networking, mounting filesystems, changing ownership, or managing processes. User namespaces scope several capabilities to the namespace rather than applying them system-wide.
 
-Tiến trình có thể có capability trong user namespace mà nó thuộc về. Capability đó có thể cho phép quản lý các namespace con hoặc tài nguyên được sở hữu bởi user namespace tương ứng, tùy loại thao tác và các ràng buộc của kernel. Nó không mặc nhiên cấp quyền trên tài nguyên thuộc namespace cha.
+A process can hold capabilities inside the user namespace it belongs to. Those capabilities can permit managing child namespaces or resources owned by that user namespace, depending on the operation type and kernel constraints. They do not inherently grant privileges over resources owned by the parent namespace.
 
-Ví dụ, tiến trình có UID 0 trong user namespace con có thể có tập capability đầy đủ trong namespace con. Tuy nhiên, tiến trình đó vẫn không có quyền tùy ý thay đổi file host thuộc UID 0 hoặc thực hiện mọi thao tác quản trị trên host. Những thao tác cần quyền trong user namespace ban đầu vẫn phải đáp ứng kiểm tra quyền ở phạm vi đó.
+For example, a process with UID 0 in a child user namespace may hold a full capability set inside that child namespace. However, that process still cannot arbitrarily modify host files owned by UID 0 or perform arbitrary host administrative operations. Operations requiring privileges in the initial user namespace must still pass permission checks in that scope.
 
-User namespace là một lớp trong mô hình phòng thủ. Nó không thay thế việc cấu hình seccomp, Linux capabilities, LSM như AppArmor/SELinux, giới hạn tài nguyên bằng cgroups và quản lý mount. Một container có user namespace vẫn cần các ranh giới bảo mật khác phù hợp với workload.
+User namespaces are one layer in a defense-in-depth model. They do not replace configuring seccomp, Linux capabilities, LSMs like AppArmor/SELinux, resource limits via cgroups, and mount management. A container with a user namespace still needs other security boundaries suited to its workload.
 
-## 4. Cách Docker ánh xạ UID/GID
+## 4. How Docker Maps UIDs/GIDs
 
-Docker có hai mô hình thường được nhắc đến khi nói về user namespace: user namespace remapping của daemon rootful và Docker rootless mode. Cả hai đều sử dụng ánh xạ định danh, nhưng vị trí daemon chạy và phạm vi quyền khác nhau.
+Docker has two models commonly discussed when talking about user namespaces: user namespace remapping on a rootful daemon and Docker rootless mode. Both use identity mapping, yet where the daemon runs and the privilege scope differ.
 
-### 4.1. User namespace remapping trên daemon rootful
+### 4.1. User Namespace Remapping on a Rootful Daemon
 
-Trong chế độ user namespace remapping, Docker daemon vẫn chạy với quyền root trên host, nhưng các tiến trình trong container được ánh xạ sang một dải UID/GID không đặc quyền. UID 0 trong container vì vậy không còn tương ứng UID 0 của host.
+In user namespace remapping mode, the Docker daemon still runs with root privileges on the host, while container processes are mapped to an unprivileged UID/GID range. Consequently, UID 0 inside the container no longer corresponds to UID 0 on the host.
 
-Quản trị viên có thể cấu hình remapping trong file cấu hình daemon, ví dụ:
+Administrators can configure remapping in the daemon configuration file, for example:
 
 ~~~json
 {
@@ -103,109 +103,109 @@ Quản trị viên có thể cấu hình remapping trong file cấu hình daemon
 }
 ~~~
 
-Với giá trị default, Docker thường sử dụng tài khoản remap chuyên dụng như dockremap và các dải subordinate UID/GID được khai báo cho tài khoản đó. Cấu hình cụ thể và cách Docker chuẩn bị thư mục dữ liệu phụ thuộc phiên bản và hệ thống.
+With the value `default`, Docker usually uses a dedicated remap account such as `dockremap` and the subordinate UID/GID ranges declared for that account. Exact configuration and how Docker prepares data directories depend on version and system setup.
 
-Các file /etc/subuid và /etc/subgid thường chứa dải ID được ủy quyền. Một dòng có dạng:
+The `/etc/subuid` and `/etc/subgid` files typically hold authorized ID ranges. A line has the format:
 
 ~~~text
-tên_tài_khoản:UID_bắt_đầu:số_lượng
+account_name:starting_UID:count
 ~~~
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 dockremap:231072:65536
 ~~~
 
-Dòng này cấp một dải 65536 UID bắt đầu từ 231072 cho tài khoản dockremap. /etc/subgid khai báo dải GID tương tự. Docker có thể dùng các dải này để xây dựng ánh xạ cho container. Không sao chép giá trị ví dụ vào host mà chưa kiểm tra các dải đã được cấp và chưa bị dùng bởi tài khoản khác.
+This line grants a range of 65536 UIDs starting at 231072 to the `dockremap` account. `/etc/subgid` declares a similar GID range. Docker can use these ranges to build mappings for containers. Do not copy example values onto a host without verifying which ranges are already allocated and unused by other accounts.
 
-Trong một map minh họa, container có thể có UID 0..65535 được ánh xạ sang host UID 231072..296607. UID 0 bên trong container vì thế không phải UID 0 của host.
+In an illustrative map, a container can have UIDs 0..65535 mapped to host UIDs 231072..296607. UID 0 inside the container is therefore not UID 0 on the host.
 
-Khi bật remapping trên daemon đang có workload, cần lập kế hoạch cho dữ liệu và storage. Quyền sở hữu các thư mục Docker, volume và bind mount có thể cần điều chỉnh; một số storage driver hoặc tính năng có hạn chế tương thích. Thay đổi cấu hình daemon cũng thường yêu cầu khởi động lại dịch vụ và có thể ảnh hưởng container đang chạy. Hãy thử nghiệm, sao lưu và lên lịch bảo trì trước khi áp dụng.
+When enabling remapping on a daemon with existing workloads, plan carefully for data and storage. Ownership of Docker directories, volumes, and bind mounts may need adjustment; some storage drivers or features have compatibility restrictions. Changing daemon settings also typically requires restarting the service and can affect running containers. Test, back up, and schedule maintenance before applying.
 
-### 4.2. Docker rootless mode
+### 4.2. Docker Rootless Mode
 
-Trong rootless mode, cả Docker daemon và container chạy dưới một tài khoản người dùng không đặc quyền. User namespace giúp daemon và container có thể sử dụng UID 0 bên trong namespace mà không cần daemon chạy bằng root của host.
+In rootless mode, both the Docker daemon and containers run under an unprivileged user account. User namespaces allow the daemon and containers to use UID 0 inside the namespace without needing the daemon to run as host root.
 
-Một kiểu ánh xạ thường gặp trong rootless mode là:
+A common mapping pattern in rootless mode is:
 
-| ID trong container | ID trên host | Ý nghĩa |
+| ID Inside Container | ID on Host | Meaning |
 |---|---:|---|
-| UID 0 | UID của người chạy Docker, ví dụ 1000 | Root bên trong được ánh xạ về user host |
-| UID 1..65536 | Dải subordinate UID, ví dụ 100000..165535 | Các ID bổ sung được ánh xạ vào dải được cấp |
-| GID 0 | GID của người chạy Docker, ví dụ 1000 | Group root bên trong được ánh xạ về group host |
-| GID 1..65536 | Dải subordinate GID tương ứng | Các group bổ sung được ánh xạ vào dải được cấp |
+| UID 0 | UID of the user running Docker, e.g., 1000 | Internal root maps to the host user |
+| UID 1..65536 | Subordinate UID range, e.g., 100000..165535 | Additional IDs map into the allocated range |
+| GID 0 | GID of the user running Docker, e.g., 1000 | Internal root group maps to the host group |
+| GID 1..65536 | Corresponding subordinate GID range | Additional groups map into the allocated range |
 
-Các giá trị trong bảng chỉ minh họa. Số lượng ID và dải thực tế phụ thuộc /etc/subuid, /etc/subgid, cấu hình runtime và phiên bản phần mềm. Một số triển khai có thể chia map thành nhiều đoạn.
+The values in the table are illustrative only. Actual ID counts and ranges depend on `/etc/subuid`, `/etc/subgid`, runtime configuration, and software versions. Some implementations may split the map into multiple segments.
 
-Rootless mode giúp giới hạn hậu quả nếu daemon hoặc container bị xâm nhập: quyền cao nhất của daemon bị ràng buộc bởi tài khoản host đã khởi chạy nó. Tuy vậy, tiến trình điều khiển daemon vẫn có thể đọc hoặc sửa dữ liệu mà user đó truy cập, sử dụng tài nguyên của user và gây ảnh hưởng đến workload khác trong cùng daemon. Rootless không loại bỏ nhu cầu bảo vệ socket, secret, volume và dữ liệu.
+Rootless mode helps limit the blast radius if the daemon or a container is compromised: the daemon's maximum privileges are bounded by the host account that launched it. Even so, a process controlling the daemon can still read or modify data accessible to that user, consume that user's resources, and affect other workloads running under the same daemon. Rootless does not eliminate the need to protect sockets, secrets, volumes, and data.
 
-### 4.3. So sánh userns-remap và rootless
+### 4.3. Comparing userns-remap and Rootless
 
-| Khía cạnh | User namespace remapping | Rootless Docker |
+| Aspect | User Namespace Remapping | Rootless Docker |
 |---|---|---|
-| Quyền của daemon | Daemon vẫn chạy root trên host | Daemon chạy dưới user không đặc quyền |
-| Ánh xạ container | UID/GID container ánh xạ sang dải không đặc quyền | UID/GID container ánh xạ về user và dải subordinate của user |
-| Phạm vi giảm đặc quyền | Giảm quyền của tiến trình container so với host | Giảm đặc quyền của cả daemon và container |
-| Quản trị | Cấu hình daemon và dải remap chuyên dụng | Cấu hình user, subordinate IDs và dịch vụ rootless |
-| Tác động đến tài nguyên | Cần xem xét ownership của Docker data root, volume và bind mount | Tài nguyên daemon nằm trong phạm vi user rootless; vẫn cần xử lý quyền dữ liệu |
+| Daemon privileges | Daemon still runs as root on the host | Daemon runs under an unprivileged user |
+| Container mapping | Container UID/GIDs map to an unprivileged range | Container UID/GIDs map to the user and that user's subordinate range |
+| Privilege reduction scope | Reduces privileges of container processes relative to the host | Reduces privileges of both daemon and containers |
+| Administration | Daemon config and dedicated remap ranges | User config, subordinate IDs, and rootless services |
+| Impact on resources | Requires reviewing ownership of Docker data root, volumes, and bind mounts | Daemon resources sit within the rootless user's scope; data permissions still require attention |
 
-Hai mô hình có thể giúp giảm rủi ro nhưng không thay thế kiểm soát truy cập API, phân tách workload, cập nhật kernel và cấu hình bảo mật khác. Khi chọn mô hình, cần kiểm tra yêu cầu mạng, storage, cgroup, cổng đặc quyền và workload hiện có.
+Both models can reduce risk, yet do not replace API access controls, workload isolation, kernel updates, and other security configurations. When selecting a model, review requirements for networking, storage, cgroups, privileged ports, and existing workloads.
 
-## 5. Ánh xạ UID/GID ảnh hưởng đến filesystem như thế nào?
+## 5. How Does UID/GID Mapping Affect the Filesystem?
 
-Kernel kiểm tra quyền file dựa trên UID/GID số. Khi container truy cập một file trên bind mount hoặc volume, quyền sở hữu được diễn giải qua user namespace của tiến trình. Một file thuộc UID 1000 trên host có thể được nhìn thấy dưới một ID khác trong container nếu map tương ứng quy định như vậy; ngược lại, UID 0 bên trong container có thể được host nhìn thấy dưới UID subordinate hoặc UID của user rootless.
+The kernel checks file permissions based on numeric UIDs/GIDs. When a container accesses a file on a bind mount or volume, ownership is interpreted through the process's user namespace. A file owned by UID 1000 on the host may appear under a different ID inside the container if the map specifies so; conversely, UID 0 inside the container may be seen by the host as a subordinate UID or the rootless user's UID.
 
-Điều này ảnh hưởng đến:
+This affects:
 
-- **File được tạo từ container:** host có thể hiển thị owner là UID subordinate thay vì UID 0.
-- **Bind mount:** tiến trình trong container chỉ có thể truy cập file theo quyền host và cách ID được ánh xạ; việc thấy UID 0 trong container không tự động vượt qua quyền của host.
-- **Volume:** dữ liệu cũ có thể mang owner theo map trước đây; thay đổi remap có thể làm dữ liệu không truy cập được cho container mới.
-- **Chown:** yêu cầu đổi owner sang UID/GID không được ánh xạ có thể thất bại hoặc không tạo ra kết quả như mong đợi.
-- **ACL và file capabilities:** các metadata này cũng chịu ảnh hưởng từ quyền và phạm vi namespace; cần kiểm tra hành vi trên filesystem và kernel cụ thể.
+- **Files created from a container:** the host may display the owner as a subordinate UID instead of UID 0.
+- **Bind mounts:** processes inside the container can access files only according to host permissions and how IDs are mapped; seeing UID 0 inside the container does not automatically bypass host permissions.
+- **Volumes:** older data may carry ownership from a previous map; changing remapping can render existing data inaccessible to new containers.
+- **Chown:** requests to change ownership to an unmapped UID/GID can fail or yield unexpected results.
+- **ACLs and file capabilities:** this metadata is also affected by permissions and namespace scope; verify behavior on the specific filesystem and kernel.
 
-Ví dụ: container dùng map **0 231072 65536**. Khi tiến trình bên trong tạo file với UID 0, host có thể thấy file thuộc UID 231072. Nếu quản trị viên nhìn file bằng **ls -ln**, con số này là điều được mong đợi theo map.
+Example: a container uses the map **0 231072 65536**. When a process inside creates a file as UID 0, the host sees the file owned by UID 231072. If an administrator inspects the file with **ls -ln**, this number is expected according to the map.
 
-### 5.1. Ví dụ bind mount và quyền truy cập
+### 5.1. Bind Mount and Permission Example
 
-Giả sử thư mục host /srv/app-data thuộc UID/GID 1000:1000 và được mount vào /data trong container. Nếu user namespace của container không ánh xạ UID/GID 1000 theo cách phù hợp, tiến trình có thể không ghi được dữ liệu, dù trong container tiến trình hiển thị là root.
+Suppose the host directory `/srv/app-data` is owned by UID/GID 1000:1000 and mounted at `/data` inside the container. If the container's user namespace does not map UID/GID 1000 appropriately, the process may fail to write data even if it appears as root inside the container.
 
-Khi gặp lỗi, hãy kiểm tra cả hai phía:
+When encountering errors, inspect both sides:
 
 ~~~bash
-# Trên host
+# On host
 stat -c '%u:%g %a %n' /srv/app-data
 
-# Trong container
+# Inside container
 id
 stat -c '%u:%g %a %n' /data
 cat /proc/self/uid_map
 cat /proc/self/gid_map
 ~~~
 
-Kết quả giúp xác định owner số, mode và ánh xạ đang có. Không nên giải quyết lỗi bằng cách cấp quyền ghi cho mọi người hoặc đổi owner đệ quy ngay lập tức. Trước hết xác định UID/GID mà ứng dụng thực sự chạy, map của container và chính sách chia sẻ dữ liệu.
+The results help identify numeric ownership, modes, and active mappings. Do not resolve errors by immediately granting world-writable permissions or recursively changing ownership. First determine which UID/GID the application actually runs as, the container's map, and the data-sharing policy.
 
-### 5.2. Chọn UID ứng dụng trong container
+### 5.2. Choosing an Application UID Inside a Container
 
-Một image có thể khai báo user không phải root bằng chỉ thị USER trong Dockerfile hoặc khi chạy container có thể chọn user cụ thể. Điều này giúp giảm quyền của tiến trình ứng dụng bên trong container.
+An image can declare a non-root user via the `USER` instruction in a Dockerfile, or a specific user can be chosen when running the container. This reduces the privileges of the application process inside the container.
 
-Tuy nhiên, chọn UID bằng USER hoặc tùy chọn --user khác với việc bật user namespace. USER chọn danh tính tiến trình trong môi trường container; user namespace xác định cách danh tính đó được ánh xạ sang namespace cha. Hai cơ chế có thể kết hợp:
+However, selecting a UID via `USER` or `--user` is different from enabling user namespaces. `USER` selects the process identity within the container environment; a user namespace determines how that identity maps to the parent namespace. The two mechanisms can be combined:
 
-- User namespace giới hạn định danh và phạm vi capability của container so với host.
-- UID/GID ứng dụng không phải root giảm quyền của tiến trình trong container.
-- Quyền filesystem, volume và bind mount cần được cấu hình để UID/GID ứng dụng truy cập đúng dữ liệu.
+- User namespaces limit the container's identity and capability scope relative to the host.
+- Non-root application UID/GID reduces process privileges inside the container.
+- Filesystem, volume, and bind mount permissions must be configured so the application UID/GID can access the right data.
 
-Nếu image chạy ứng dụng bằng UID 10001, hãy bảo đảm thư mục ứng dụng và dữ liệu có quyền phù hợp cho UID đó. Đừng giả định rằng UID 10001 trong container cũng là UID 10001 trên host khi có remapping.
+If an image runs the application as UID 10001, ensure application and data directories have suitable permissions for that UID. Do not assume UID 10001 inside the container is also UID 10001 on the host when remapping is active.
 
-## 6. Cách tạo và quan sát user namespace trên Linux
+## 6. How to Create and Observe User Namespaces on Linux
 
-Trên Linux hỗ trợ user namespace và cho phép user hiện tại tạo namespace không đặc quyền, công cụ unshare có thể minh họa việc ánh xạ user hiện tại thành root bên trong namespace mới:
+On Linux systems supporting user namespaces and permitting the current user to create unprivileged namespaces, the `unshare` tool can demonstrate mapping the current user to root inside a new namespace:
 
 ~~~bash
 unshare --user --map-root-user sh
 ~~~
 
-Trong shell mới, chạy:
+Inside the new shell, run:
 
 ~~~bash
 id
@@ -214,41 +214,41 @@ cat /proc/self/gid_map
 cat /proc/self/setgroups
 ~~~
 
-Lệnh --map-root-user yêu cầu công cụ ánh xạ user hiện tại thành UID 0 bên trong user namespace mới. Kết quả cụ thể của GID và trạng thái setgroups phụ thuộc cách util-linux thiết lập namespace và kernel. Hãy đọc map thực tế thay vì suy ra chỉ từ dòng lệnh.
+The `--map-root-user` flag instructs the tool to map the current user to UID 0 inside the new user namespace. Exact GID results and `setgroups` status depend on how `util-linux` and the kernel configure the namespace. Always read the actual maps rather than inferring solely from the command line.
 
-Khi thoát shell namespace, quay lại môi trường ban đầu:
+When exiting the namespace shell, you return to the original environment:
 
 ~~~bash
 exit
 ~~~
 
-Nếu lệnh thất bại, nguyên nhân có thể là kernel hoặc bản phân phối vô hiệu hóa user namespace không đặc quyền, giới hạn số namespace, thiếu tính năng của công cụ hoặc chính sách bảo mật của môi trường chạy. Trong container lồng nhau, runtime bên ngoài cũng có thể không cho phép tạo user namespace mới.
+If the command fails, the cause may be that the kernel or distribution disables unprivileged user namespaces, enforces namespace count limits, lacks tool features, or applies runtime security policies. In nested containers, the outer runtime may also disallow creating new user namespaces.
 
-## 7. Quy trình ánh xạ và các ràng buộc kernel
+## 7. Mapping Workflow and Kernel Constraints
 
-Một tiến trình tạo user namespace mới sẽ có map ban đầu chưa hoàn chỉnh. Tiến trình hoặc helper có đủ quyền phải thiết lập uid_map và gid_map trước khi các ID mong muốn có thể được sử dụng đầy đủ.
+A process creating a new user namespace starts with incomplete maps. The process or a sufficiently privileged helper must write `uid_map` and `gid_map` before desired IDs can be fully used.
 
-Để thiết lập map, kernel áp dụng các ràng buộc nhằm ngăn tiến trình tự nhận một UID/GID tùy ý trong namespace cha:
+To set up maps, the kernel enforces constraints to prevent a process from arbitrarily claiming any UID/GID in the parent namespace:
 
-- Tiến trình ghi map phải đáp ứng các yêu cầu capability trong user namespace cha và các điều kiện về quan hệ tiến trình.
-- Với user không đặc quyền, các helper như newuidmap và newgidmap có thể xác minh dải ID được ủy quyền rồi ghi map thay mặt tiến trình.
-- Dải subordinate UID/GID thường được khai báo trong /etc/subuid và /etc/subgid; mỗi tài khoản chỉ nên được cấp dải không chồng lấn theo chính sách hệ thống.
-- Việc ghi gid_map của tiến trình không đặc quyền thường cần ghi deny vào /proc/<pid>/setgroups trước. Một khi đã ghi deny, tiến trình trong user namespace đó không thể dùng syscall setgroups() để thay đổi group bổ sung.
+- The process writing the map must meet capability requirements in the parent user namespace and process-relationship rules.
+- For unprivileged users, helpers such as `newuidmap` and `newgidmap` can verify authorized ID ranges and write the map on the process's behalf.
+- Subordinate UID/GID ranges are normally declared in `/etc/subuid` and `/etc/subgid`; each account should be granted non-overlapping ranges per system policy.
+- Writing `gid_map` from an unprivileged process normally requires writing `deny` to `/proc/<pid>/setgroups` first. Once `deny` is written, processes in that user namespace cannot use the `setgroups()` syscall to alter supplementary groups.
 
-Ví dụ về các helper có thể được dùng bởi công cụ tạo namespace:
+Example of helpers that may be invoked by namespace creation tools:
 
 ~~~bash
 newuidmap <pid> <inside-id> <outside-id> <count>
 newgidmap <pid> <inside-id> <outside-id> <count>
 ~~~
 
-Đây là cú pháp khái quát để giải thích vai trò của helper; các giá trị phải khớp tiến trình và dải ID được cấp. Không chạy lệnh với PID hoặc dải tùy ý. Công cụ quản lý container thường tự thiết lập map và gọi helper khi cần.
+This is general syntax to explain the helper's role; values must match an active process and granted ID ranges. Do not run commands with arbitrary PIDs or ranges. Container management tools typically configure maps and invoke helpers automatically when needed.
 
-### 7.1. Subordinate UID/GID không phải tài khoản đăng nhập
+### 7.1. Subordinate UIDs/GIDs Are Not Login Accounts
 
-Các dải subordinate IDs là những ID host được ủy quyền cho user namespace mapping. Chúng không nhất thiết tương ứng với các user/group có tên hoặc tài khoản có thể đăng nhập. Mục đích của chúng là cung cấp đủ định danh số để nhiều user bên trong container có thể được ánh xạ mà không cần tạo hàng chục nghìn tài khoản host.
+Subordinate ID ranges are host IDs authorized for user namespace mapping. They do not need to correspond to named users/groups or login-capable accounts. Their purpose is to provide enough numeric identifiers so multiple users inside containers can be mapped without creating tens of thousands of host accounts.
 
-Ví dụ:
+Example:
 
 ~~~text
 # /etc/subuid
@@ -258,54 +258,54 @@ alice:100000:65536
 alice:100000:65536
 ~~~
 
-Ví dụ trên cấp cho tài khoản alice một dải UID và một dải GID bắt đầu từ 100000, mỗi dải dài 65536. Trong triển khai thực tế, cần kiểm tra dải đã được phân bổ duy nhất, helper có quyền phù hợp và runtime đang sử dụng đúng tài khoản.
+This example grants user `alice` one UID range and one GID range starting at 100000, each of length 65536. In real deployments, verify that ranges are uniquely allocated, helpers have appropriate permissions, and the runtime uses the intended account.
 
-## 8. Những tình huống lỗi thường gặp
+## 8. Common Error Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| Không tạo được user namespace | Kernel hoặc chính sách hệ thống chặn namespace không đặc quyền | Kiểm tra chính sách kernel, giới hạn namespace và runtime bên ngoài |
-| newuidmap hoặc newgidmap thất bại | Thiếu helper, helper không có quyền cần thiết hoặc dải chưa được cấp | Kiểm tra cài đặt helper và /etc/subuid, /etc/subgid |
-| Không ghi được gid_map | Chưa xử lý setgroups hoặc không đáp ứng điều kiện kernel | Kiểm tra /proc/<pid>/setgroups và quyền của tiến trình |
-| Container root không ghi được bind mount | UID/GID host và container không khớp map hoặc quyền file không cho phép | So sánh stat, id, uid_map và gid_map |
-| File hiện owner là 65534 hoặc nobody | ID file không có ánh xạ trong namespace đang quan sát | Kiểm tra map và owner số trên host |
-| Sau khi bật remap, volume cũ không truy cập được | Ownership dữ liệu không phù hợp với dải map mới | Xem lại owner số, storage driver và kế hoạch di chuyển dữ liệu |
-| Rootless daemon không chạy | Thiếu subordinate IDs, cấu hình user namespace, cgroup hoặc điều kiện runtime | Kiểm tra log dịch vụ rootless và cấu hình user |
+| Cannot create user namespace | Kernel or system policy blocks unprivileged namespaces | Check kernel policy, namespace limits, and outer runtime |
+| `newuidmap` or `newgidmap` fails | Missing helper, helper lacks required privileges, or range not allocated | Check helper installation and `/etc/subuid`, `/etc/subgid` |
+| Cannot write `gid_map` | `setgroups` not handled or kernel conditions not met | Check `/proc/<pid>/setgroups` and process privileges |
+| Container root cannot write bind mount | Host and container UID/GID do not match map or file permissions forbid it | Compare `stat`, `id`, `uid_map`, and `gid_map` |
+| File shows owner 65534 or `nobody` | File ID has no mapping in the observed namespace | Check maps and numeric ownership on the host |
+| After enabling remap, old volumes are inaccessible | Data ownership does not match the new map range | Review numeric owners, storage driver, and data migration plan |
+| Rootless daemon fails to start | Missing subordinate IDs, user namespace config, cgroup, or runtime prerequisites | Check rootless service logs and user configuration |
 
-Không nên xử lý lỗi ánh xạ bằng cách chạy mọi container với --privileged hoặc tắt user namespace. Các cách đó có thể làm suy yếu ranh giới cô lập mà hệ thống đang cố thiết lập. Hãy tìm nguyên nhân từ map, ownership và điều kiện kernel trước.
+Do not resolve mapping errors by running all containers with `--privileged` or disabling user namespaces. Those workarounds weaken the isolation boundary the system is designed to enforce. Investigate the root cause in maps, ownership, and kernel requirements first.
 
-## 9. Thực hành kiểm tra một container có user namespace
+## 9. Practice: Inspecting a Container with a User Namespace
 
-Một bài thực hành có thể thực hiện trên host Linux thử nghiệm:
+An exercise you can run on a test Linux host:
 
-1. Ghi nhận UID/GID của tài khoản host bằng id.
-2. Kiểm tra Docker context và xác định daemon đang chạy rootful hay rootless.
-3. Nếu được cấu hình, chạy một container thử nghiệm và đọc uid_map, gid_map từ tiến trình trong container.
-4. Tạo một file thử nghiệm trong thư mục dữ liệu được mount; xem owner số từ bên trong container và trên host.
-5. Đối chiếu owner với từng dòng map để xác định ID container tương ứng với ID host nào.
-6. Thử chạy ứng dụng bằng UID không phải root và xác nhận quyền truy cập thư mục dữ liệu.
-7. Ghi nhận kết quả trước khi thay đổi cấu hình remap hoặc dải subordinate IDs.
+1. Record your host account's UID/GID using `id`.
+2. Check your Docker context and determine whether the daemon runs rootful or rootless.
+3. If configured, run a test container and read `uid_map` and `gid_map` from a process inside the container.
+4. Create a test file in a mounted data directory; check its numeric owner from inside the container and on the host.
+5. Match the owner against each line of the map to identify which container ID corresponds to which host ID.
+6. Try running the application under a non-root UID and verify data directory access permissions.
+7. Record results before altering remapping configurations or subordinate ID ranges.
 
-Ví dụ lệnh quan sát trong một container đang chạy:
+Example inspection command inside a running container:
 
 ~~~bash
-docker exec ten-container sh -c 'id; cat /proc/self/uid_map; cat /proc/self/gid_map; stat -c "%u:%g %n" /data'
+docker exec container-name sh -c 'id; cat /proc/self/uid_map; cat /proc/self/gid_map; stat -c "%u:%g %n" /data'
 ~~~
 
-Trên host, kiểm tra file được tạo trong thư mục bind mount bằng stat -c '%u:%g %n'. So sánh hai kết quả sẽ cho thấy host và container đang nhìn cùng một đối tượng qua hai không gian định danh khác nhau như thế nào. Đường dẫn /data trong ví dụ cần tồn tại và được mount vào container.
+On the host, check the file created in the bind-mounted directory with `stat -c '%u:%g %n'`. Comparing both outputs shows how the host and container view the same object across two different identifier spaces. The `/data` path in the example must exist and be mounted into the container.
 
-## 10. Nguyên tắc thiết kế và vận hành
+## 10. Design and Operational Principles
 
-Khi triển khai container, cần xem UID/GID là một phần của hợp đồng giữa image, runtime, host và storage. Chọn UID ứng dụng có chủ đích, cấp subordinate IDs theo chính sách, bật user namespace khi phù hợp và kiểm tra ownership của volume trước khi triển khai.
+When deploying containers, treat UID/GID as part of the contract between image, runtime, host, and storage. Choose application UIDs intentionally, allocate subordinate IDs according to policy, enable user namespaces where appropriate, and verify volume ownership before deployment.
 
-Một cấu hình tốt nên đáp ứng các điểm sau:
+A sound configuration should satisfy the following:
 
-- UID 0 bên trong container được ánh xạ đến một ID không đặc quyền trên host khi dùng remapping hoặc rootless.
-- Dải subordinate UID/GID được quản lý tập trung, không chồng lấn và chỉ cấp cho tài khoản cần thiết.
-- Tiến trình ứng dụng chạy bằng UID/GID tối thiểu cần thiết.
-- Bind mount và volume có ownership, mode và ACL phù hợp với ánh xạ đang dùng.
-- Quy trình backup, restore và di chuyển dữ liệu hiểu được các ID số trên host.
-- Capability, seccomp, AppArmor/SELinux, namespaces và cgroups được cấu hình như các lớp bảo vệ phối hợp.
-- Thay đổi user namespace remapping được thử nghiệm trước và có kế hoạch cho dữ liệu hiện hữu.
+- UID 0 inside the container maps to an unprivileged ID on the host when using remapping or rootless mode.
+- Subordinate UID/GID ranges are centrally managed, non-overlapping, and granted only to accounts that need them.
+- Application processes run under the minimum required UID/GID.
+- Bind mounts and volumes have ownership, modes, and ACLs compatible with the active mapping.
+- Backup, restore, and data migration workflows understand numeric IDs on the host.
+- Capabilities, seccomp, AppArmor/SELinux, namespaces, and cgroups are configured as coordinated protection layers.
+- Changes to user namespace remapping are tested beforehand with a plan for existing data.
 
-User namespace giúp tách định danh và phạm vi capability giữa container với host. Ánh xạ UID/GID giải thích vì sao root trong container có thể xuất hiện dưới một UID subordinate trên host, đồng thời giúp chẩn đoán những vấn đề ownership trên bind mount và volume. Khi hiểu rõ map, dải subordinate IDs và các giới hạn của kernel, người vận hành có thể triển khai container với quyền tối thiểu và bảo vệ host tốt hơn.
+User namespaces separate identities and capability scopes between containers and the host. UID/GID mapping explains why root inside a container can appear as a subordinate UID on the host, while helping diagnose ownership issues on bind mounts and volumes. By understanding maps, subordinate ID ranges, and kernel constraints, operators can deploy containers with least privilege and better protect the host.

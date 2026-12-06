@@ -1,63 +1,63 @@
-# Xóa container và hiểu điều kiện sử dụng `--rm`
+# Removing Containers and Understanding When to Use `--rm`
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Vòng đời container** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, sau khi biết tạo, chạy, dừng và khởi động lại container, người học cần quyết định **khi nào nên giữ container đã dừng, khi nào xóa thủ công và khi nào cho Docker tự xóa**. Quyết định này ảnh hưởng trực tiếp đến khả năng xem log, điều tra lỗi, sử dụng dung lượng lưu trữ và bảo toàn dữ liệu.
+Within the **Container Lifecycle** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, after learning how to create, run, stop, and restart containers, learners need to decide **when to keep stopped containers, when to remove them manually, and when to let Docker remove them automatically**. This decision directly affects log visibility, failure investigation, storage consumption, and data preservation.
 
-Docker Engine cho phép quản lý tiến trình container, image, network và volume riêng biệt. Dockerfile, BuildKit và Compose giúp đóng gói và triển khai ứng dụng; tuy nhiên, tự động dọn container chỉ giải quyết một phần vòng đời vận hành. Các yêu cầu về lưu trữ bền vững, bảo mật, tài nguyên và quan sát sự cố vẫn phải được thiết kế riêng.
+Docker Engine manages container processes, images, networks, and volumes independently. Dockerfiles, BuildKit, and Compose help package and deploy applications; however, automatic container cleanup addresses only part of the operational lifecycle. Requirements for persistent storage, security, resources, and incident observability must still be designed separately.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **dừng** (`docker stop`), **xóa** (`docker rm`), **ép xóa** (`docker rm -f`) và **tự xóa khi kết thúc** (`docker run --rm`).
-2. Giải thích tác động của mỗi thao tác tới writable layer, metadata, log, image, named volume, anonymous volume và bind mount.
-3. Chọn dùng hoặc không dùng `--rm` cho lệnh chạy một lần, bài thử, job CI, ứng dụng lâu dài và container cần điều tra lỗi.
-4. Phân biệt `docker container prune`, `docker compose rm`, `docker compose run --rm` và `docker compose down`.
-5. Thực hành xóa container có kiểm soát và xác minh dữ liệu nào còn tồn tại bằng Docker CLI.
+1. Distinguish **stopping** (`docker stop`), **removing** (`docker rm`), **force-removing** (`docker rm -f`), and **auto-removing on exit** (`docker run --rm`).
+2. Explain each operation's impact on the writable layer, metadata, logs, images, named volumes, anonymous volumes, and bind mounts.
+3. Decide whether to use `--rm` for one-off commands, experiments, CI jobs, long-running apps, and containers needing failure investigation.
+4. Distinguish `docker container prune`, `docker compose rm`, `docker compose run --rm`, and `docker compose down`.
+5. Practice controlled container removal and verify which data remains using the Docker CLI.
 
-> **Ý chính:** `--rm` trên `docker run` nghĩa là “tự xóa container sau khi container kết thúc”, **không phải** “chạy container rồi xóa ngay”, “xóa image”, “xóa mọi volume” hoặc “xóa dữ liệu đã ghi vào bind mount”.
+> **Key idea:** `--rm` on `docker run` means "automatically remove the container after the container exits"—**not** "run and delete immediately," "delete the image," "delete all volumes," or "delete data written to bind mounts."
 
-## 1. Container dừng và container bị xóa khác nhau thế nào?
+## 1. How Stopped Containers Differ from Removed Containers
 
-Một Docker image là khuôn mẫu chỉ đọc để tạo container. Mỗi container có danh tính (ID/name), cấu hình, trạng thái tiến trình, một lớp ghi riêng (**writable layer**) và các mount đã khai báo. Khi tiến trình chính (PID 1) kết thúc, container chuyển từ `running` sang `exited` nếu không có cơ chế khởi động lại và không được cấu hình tự xóa.
+A Docker image is a read-only template used to create containers. Each container has an identity (ID/name), configuration, process state, its own **writable layer**, and declared mounts. When the main process (PID 1) exits, the container moves from `running` to `exited` if no restart policy applies and auto-removal is not configured.
 
-Container đã dừng vẫn có thể giữ:
+A stopped container can still retain:
 
-- ID, tên, thông tin cấu hình và exit code;
-- writable layer chứa những thay đổi ghi trực tiếp vào filesystem của container;
-- log có thể đọc qua `docker logs` nếu logging driver/hệ thống lưu log hỗ trợ;
-- tham chiếu đến image, network/volume và các metadata liên quan.
+- ID, name, configuration metadata, and exit code;
+- the writable layer containing modifications written directly to the container filesystem;
+- logs readable via `docker logs` if supported by the logging driver/storage;
+- references to the image, networks/volumes, and related metadata.
 
-Khi Docker xóa container, Docker gỡ đối tượng container và writable layer của nó. Các lệnh `docker start`, `docker logs`, `docker inspect` theo ID cũ sẽ không còn truy cập được đối tượng đó. **Image gốc không bị xóa chỉ vì container bị xóa.**
+When Docker removes a container, it deletes the container object and its writable layer. `docker start`, `docker logs`, and `docker inspect` can no longer access that object by its old ID. **The underlying image is not deleted simply because the container was deleted.**
 
 ```mermaid
 flowchart LR
     A["Image"] -->|"docker create / docker run"| B["Container: created"]
     B -->|"docker start"| C["Container: running"]
-    C -->|"PID 1 kết thúc / docker stop"| D["Container: exited"]
+    C -->|"PID 1 exits / docker stop"| D["Container: exited"]
     D -->|"docker start"| C
-    D -->|"docker rm"| E["Đã xóa container"]
+    D -->|"docker rm"| E["Container removed"]
     C -->|"docker rm -f"| E
-    C -->|"chạy với --rm rồi kết thúc"| E
-    D -. "Writable layer, metadata còn" .-> D
-    E -. "Image và named volume tồn tại riêng" .-> A
+    C -->|"run with --rm and exit"| E
+    D -. "Writable layer, metadata remain" .-> D
+    E -. "Images and named volumes exist separately" .-> A
 ```
 
-Sơ đồ minh họa những chuyển đổi chính; trạng thái thực tế còn có `paused`, `restarting`, `dead` và các trường hợp lỗi. Việc xóa container không phải thao tác xóa image, registry, backup hoặc volume có tên.
+The diagram illustrates primary transitions; real states also include `paused`, `restarting`, `dead`, and error cases. Removing a container does not delete images, registries, backups, or named volumes.
 
-| Thao tác | Tác động đến tiến trình | Container sau đó | Dùng khi nào |
+| Operation | Impact on process | Resulting container state | When to use |
 | --- | --- | --- | --- |
-| `docker stop NAME` | Gửi tín hiệu dừng mềm; có thể ép dừng sau timeout | Thường là `exited`, vẫn có thể `start` | Bảo trì, dừng có kiểm soát |
-| `docker kill NAME` | Mặc định gửi `SIGKILL` | Thường là `exited`, trừ khi restart policy khởi động lại | Tiến trình không phản hồi hoặc cần thử lỗi |
-| `docker rm NAME` | Không dùng để dừng container đang chạy theo mặc định | Xóa một container đã dừng | Dọn đối tượng không cần giữ |
-| `docker rm -f NAME` | Buộc dừng container đang chạy bằng `SIGKILL` rồi xóa | Đã xóa | Trường hợp cần ép xóa có cân nhắc tác động |
-| `docker run --rm IMAGE ...` | Chạy như bình thường | **Tự xóa** khi tiến trình kết thúc | Lệnh chạy một lần, phiên thử nghiệm |
-| `docker container prune` | Không dừng các container đang chạy | Xóa **tất cả** container đã dừng khớp bộ lọc | Dọn dẹp sau khi đã kiểm kê |
+| `docker stop NAME` | Sends graceful stop signal; may force-stop after timeout | Usually `exited`; can still `start` | Maintenance, controlled shutdown |
+| `docker kill NAME` | Sends `SIGKILL` by default | Usually `exited`, unless restart policy restarts it | Unresponsive process or failure testing |
+| `docker rm NAME` | Not used to stop running containers by default | Removes a stopped container | Cleaning up unneeded objects |
+| `docker rm -f NAME` | Force-stops running container with `SIGKILL` and removes it | Removed | Intentional force-removal after assessing impact |
+| `docker run --rm IMAGE ...` | Runs normally | **Auto-removed** when process terminates | One-off commands, experimental sessions |
+| `docker container prune` | Does not stop running containers | Removes **all** stopped containers matching filters | Batch cleanup after inventory review |
 
-`docker stop` mặc định gửi tín hiệu được cấu hình trong image/container (`SIGTERM` nếu không được chỉ định) và chờ một khoảng trước khi gửi `SIGKILL`. Điều này tạo cơ hội cho ứng dụng đóng kết nối, flush buffer và dừng đúng cách. `docker rm -f` không cho tiến trình cơ hội xử lý dừng mềm theo cách đó.
+By default, `docker stop` sends the signal configured on the image/container (`SIGTERM` if unspecified) and waits a grace period before sending `SIGKILL`. This gives the app a chance to close connections, flush buffers, and exit cleanly. `docker rm -f` gives the process no opportunity for graceful shutdown.
 
-## 2. Xem trạng thái trước khi quyết định xóa
+## 2. Inspecting State Before Deciding to Remove
 
-Để thấy mọi container, kể cả container đã dừng:
+To view all containers, including stopped ones:
 
 ```bash
 docker ps
@@ -66,9 +66,9 @@ docker ps -a --filter status=exited
 docker ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}\t{{.Image}}'
 ```
 
-`docker ps` chỉ liệt kê container đang chạy theo mặc định; vì vậy container đã thoát có thể “biến mất” khỏi `docker ps` nhưng vẫn có trong `docker ps -a`.
+`docker ps` lists only running containers by default; thus exited containers appear to "vanish" from `docker ps` while remaining visible in `docker ps -a`.
 
-Để xem một đối tượng cụ thể trước khi xóa:
+To inspect a specific object before removing it:
 
 ```bash
 docker inspect --format '{{.State.Status}}' <container-id>
@@ -78,13 +78,13 @@ docker logs --tail 100 <container-id>
 docker diff <container-id>
 ```
 
-- `.State.Status` cho biết trạng thái Docker đang quản lý.
-- `.State.ExitCode` giúp phân biệt kết thúc thành công (`0`) và thất bại (thường khác `0`); exit code tự nó không giải thích nguyên nhân lỗi.
-- `.Mounts` cho biết tên hoặc nguồn mount và đích trong container; cần phân biệt volume với bind mount.
-- `docker logs` đọc stdout/stderr đã được logging driver ghi nhận, không tự thu thập mọi file log nội bộ.
-- `docker diff` cho biết thay đổi trong writable layer, không đại diện toàn bộ thay đổi bên trong mounted volumes.
+- `.State.Status` shows the Docker-managed lifecycle state.
+- `.State.ExitCode` distinguishes successful completion (`0`) from failure (usually non-zero); the exit code alone does not explain the root cause.
+- `.Mounts` lists mount names/sources and container targets; distinguish volumes from bind mounts.
+- `docker logs` reads stdout/stderr captured by the logging driver and does not automatically collect internal log files.
+- `docker diff` shows changes in the writable layer, not changes inside mounted volumes.
 
-Thói quen tốt là **kiểm tra daemon đích** trước khi dọn:
+A good habit is **checking the target daemon** before cleaning up:
 
 ```bash
 docker context show
@@ -92,100 +92,100 @@ docker context ls
 docker info --format '{{.Name}}'
 ```
 
-Với Docker context hoặc `DOCKER_HOST` trỏ tới máy khác, lệnh xóa có thể tác động lên host từ xa. Trên máy nhiều người dùng, cần kiểm tra chính xác container thuộc dự án nào. Quyền gọi Docker daemon rootful là quyền nhạy cảm, gần tương đương quản trị host trong nhiều kịch bản.
+With Docker contexts or `DOCKER_HOST` pointing to another machine, delete commands can affect a remote host. On multi-user machines, verify exactly which project owns each container. Access to a rootful Docker daemon is sensitive and practically equivalent to host admin access in many scenarios.
 
-## 3. Xóa container thủ công bằng `docker rm`
+## 3. Manual Container Removal with `docker rm`
 
-### 3.1. Luồng an toàn: chạy → dừng → xem → xóa
+### 3.1. Safe workflow: run → stop → inspect → remove
 
-Ví dụ dùng image `alpine:3.22`. Chỉ thực hiện trong môi trường thử nghiệm có Docker Engine và quyền pull image; các tên `cl08-*` được dành riêng cho bài, hãy xác nhận chúng chưa được dùng cho ứng dụng khác.
+Example using `alpine:3.22`. Run only in a test environment with Docker Engine and image pull access; the `cl08-*` names are reserved for this lesson—confirm they are not already used by other apps.
 
 ```bash
-# Tạo container chạy nền trong 5 phút.
+# Create a container running in the background for 5 minutes.
 docker run -d --name cl08-manual alpine:3.22 sleep 300
 
-# Kiểm tra container đang chạy.
+# Verify the running container.
 docker ps --filter name=cl08-manual
 
-# Dừng có kiểm soát; container vẫn còn.
+# Stop cleanly; the container still remains.
 docker stop cl08-manual
 docker ps -a --filter name=cl08-manual
 
-# Xem metadata và trạng thái cuối cùng.
+# Inspect metadata and final state.
 docker inspect --format '{{.State.Status}}: {{.State.ExitCode}}' cl08-manual
 
-# Xóa container đã dừng.
+# Remove the stopped container.
 docker rm cl08-manual
 docker ps -a --filter name=cl08-manual
 ```
 
-Sau `docker stop`, có thể khởi chạy lại **cùng đối tượng** bằng `docker start cl08-manual`, nếu chưa xóa. Sau `docker rm`, tên `cl08-manual` được giải phóng và ID cũ không còn dùng với `docker start`/`inspect`; muốn chạy lại phải tạo container mới từ image.
+After `docker stop`, you can re-run the **same object** using `docker start cl08-manual` as long as it has not been removed. After `docker rm`, the name `cl08-manual` is released and the old ID can no longer be used with `docker start`/`inspect`; running again requires creating a new container from the image.
 
-`docker rm` không yêu cầu image được xóa. Image `alpine:3.22` vẫn có thể thấy trong `docker image ls`.
+`docker rm` does not trigger image deletion. `alpine:3.22` remains visible in `docker image ls`.
 
-### 3.2. Thử xóa container còn chạy
+### 3.2. Attempting to remove a still-running container
 
 ```bash
 docker run -d --name cl08-running alpine:3.22 sleep 300
 
-# Thường trả lỗi: container đang chạy.
+# Normally returns an error: container is running.
 docker rm cl08-running
 
-# Cách nên ưu tiên.
+# Preferred approach.
 docker stop cl08-running
 docker rm cl08-running
 ```
 
-Docker từ chối xóa một container còn chạy nếu không có tùy chọn buộc xóa. Thông báo này là cơ chế bảo vệ: một tiến trình có thể đang xử lý yêu cầu, ghi dữ liệu hoặc hoàn thành giao dịch.
+Docker refuses to remove a running container without the force option. This error is a safety guard: a process might be handling requests, writing data, or finishing transactions.
 
-### 3.3. Khi nào cần `docker rm -f`?
+### 3.3. When is `docker rm -f` needed?
 
 ```bash
-# Ví dụ minh họa, chỉ dành cho container thử nghiệm không có dữ liệu quan trọng.
+# Illustrative example, only for test containers with no critical data.
 docker run -d --name cl08-force alpine:3.22 sleep 300
 docker rm -f cl08-force
 ```
 
-`-f` (hay `--force`) cho phép xóa cả container còn chạy bằng cách gửi `SIGKILL` cho tiến trình chính. Điều này khác `docker stop` ở khả năng dừng mềm. Nếu ứng dụng đang ghi database/file, việc buộc dừng có thể làm gián đoạn thao tác, mất dữ liệu chưa flush hoặc buộc hệ thống phải phục hồi trạng thái khi khởi động lại.
+`-f` (`--force`) removes even a running container by sending `SIGKILL` to the main process. This differs from `docker stop` in lacking graceful shutdown. If an application is writing to a database/file, forced termination can interrupt operations, lose unflushed data, or force recovery on the next startup.
 
-`-f` không có nghĩa là “xóa image”, “xóa mọi dữ liệu” hay “bỏ qua mọi lỗi filesystem”; nó chỉ đổi hành vi của lệnh **xóa container**. Không đặt `-f` trong script dọn dẹp như một lựa chọn mặc định chỉ để tránh lỗi “container is running”.
+`-f` does not mean "delete the image," "delete all data," or "ignore all filesystem errors"; it only alters the **container removal** command's behavior. Do not make `-f` the default in cleanup scripts merely to avoid "container is running" errors.
 
-### 3.4. Xóa nhiều container đã dừng
+### 3.4. Removing multiple stopped containers
 
 ```bash
 docker ps -a --filter status=exited
 
-# Chỉ liệt kê tên và ID để chọn lọc.
+# List only IDs and names for selective review.
 docker ps -a --filter status=exited \
   --format 'table {{.ID}}\t{{.Names}}\t{{.Status}}'
 
-# Chỉ xóa các container cụ thể đã xác minh.
+# Remove only verified specific containers.
 docker rm <container-id-1> <container-id-2>
 ```
 
-Lệnh cuối dùng placeholder để giải thích cách truyền nhiều ID; cần thay bằng ID thực. Khi đang học, nên xóa theo ID/name rõ ràng thay vì gọi một lệnh xóa hàng loạt lên toàn bộ host.
+The last command uses placeholders to show how to pass multiple IDs; substitute real IDs. While learning, remove containers by explicit ID/name instead of running host-wide bulk deletions.
 
-## 4. `docker run --rm`: Docker tự dọn container khi kết thúc
+## 4. `docker run --rm`: Docker Auto-Cleans on Exit
 
-Đây là tùy chọn của **lệnh tạo/chạy container**:
+This is an option on the **container create/run command**:
 
 ```bash
 docker run --rm alpine:3.22 echo "hello from temporary container"
 ```
 
-Docker tạo container, chạy lệnh `echo`, rồi tự xóa container khi tiến trình kết thúc. Vì lệnh chỉ chạy một lần, sẽ không còn container để `docker start` hoặc `docker inspect` sau đó.
+Docker creates the container, runs `echo`, and automatically deletes the container when the process exits. Because it is a one-shot command, no container remains afterward for `docker start` or `docker inspect`.
 
 ```bash
 docker run --rm --name cl08-once alpine:3.22 \
   sh -c 'echo "step completed"'
 
-# Không tìm thấy container vì lệnh đã chạy xong và Docker đã xóa nó.
+# Container is not found because the command finished and Docker deleted it.
 docker ps -a --filter name=cl08-once
 ```
 
-**Điều kiện thực sự kích hoạt tự xóa:** tiến trình container **kết thúc** (thành công, lỗi hoặc bị dừng); không phụ thuộc việc người dùng có đóng terminal hay không. Với ứng dụng đang chạy lâu, container vẫn tồn tại và vẫn có thể thấy trong `docker ps`.
+**What actually triggers auto-removal:** the container's process **terminating** (whether cleanly, with an error, or via stop)—not whether the user closes the terminal. For a long-running application, the container persists and remains visible in `docker ps`.
 
-### 4.1. `--rm` dùng được với container chạy nền `-d`
+### 4.1. `--rm` works with detached containers (`-d`)
 
 ```bash
 docker run -d --rm --name cl08-temporary-bg \
@@ -196,13 +196,13 @@ docker stop cl08-temporary-bg
 docker ps -a --filter name=cl08-temporary-bg
 ```
 
-Khi container đang chạy nền, cờ `--rm` **chưa xóa** nó. Sau `docker stop`, container kết thúc và được xóa tự động; không cần gọi thêm `docker rm`. Nếu tiến trình tự thoát trước khi bạn chạy `docker stop`, lệnh stop có thể báo `No such container`: hãy kiểm tra `docker ps -a` và log tập trung nếu cần.
+While the container runs in the background, `--rm` **does not delete** it yet. Once `docker stop` runs, the container finishes and is removed automatically; no extra `docker rm` is needed. If the process exits on its own before you run `docker stop`, `docker stop` may report `No such container`: check `docker ps -a` and centralized logs if needed.
 
-Trong một số tình huống Docker daemon dừng/khởi động lại, container có cờ tự xóa cũng có thể bị dọn theo hành vi của Engine. Không dùng container `--rm` làm nơi lưu trạng thái cần giữ sau sự cố daemon/host.
+In certain Docker daemon stop/restart situations, containers flagged for auto-removal may also be cleaned up per Engine behavior. Do not rely on `--rm` containers to store state expected to survive daemon/host incidents.
 
-### 4.2. Khi nào không nên dùng `--rm`?
+### 4.2. When should `--rm` NOT be used?
 
-Nếu cần xem log, exit code, file tạm hoặc metadata **sau khi lệnh kết thúc**, hãy tạo container không có `--rm`, điều tra và chỉ xóa sau khi đã thu thập bằng chứng:
+If you need to inspect logs, exit codes, temporary files, or metadata **after a command completes**, create the container without `--rm`, investigate, and remove it only after collecting evidence:
 
 ```bash
 docker run --name cl08-debug alpine:3.22 \
@@ -212,56 +212,56 @@ docker ps -a --filter name=cl08-debug
 docker logs cl08-debug
 docker inspect --format '{{.State.ExitCode}}' cl08-debug
 
-# Chỉ xóa sau khi đã ghi nhận lỗi và các bằng chứng cần thiết.
+# Remove only after recording the error and needed evidence.
 docker rm cl08-debug
 ```
 
-`docker run --rm` vẫn đưa stdout/stderr lên terminal khi chạy foreground và có thể truyền exit status của tiến trình qua CLI, nhưng **không giữ container để điều tra về sau**. Trong CI, có thể dùng `--rm` khi pipeline đã lưu log, artifact và mã thoát; với lỗi khó tái hiện, nên giữ container trong môi trường debug hoặc thu thập bằng chứng trước khi dọn.
+`docker run --rm` still streams stdout/stderr to the terminal in foreground mode and passes the process exit status through the CLI, yet **does not preserve the container for later investigation**. In CI, `--rm` works well once the pipeline captures logs, artifacts, and exit codes externally; for hard-to-reproduce bugs, keep the container in a debug environment or export evidence before cleanup.
 
-Trên shell Linux (Bash), `echo $?` ngay sau `docker run --rm ...` có thể dùng để xem mã thoát của Docker CLI:
+In a Linux shell (Bash), `echo $?` right after `docker run --rm ...` checks the Docker CLI's exit status:
 
 ```bash
 docker run --rm alpine:3.22 sh -c 'exit 7'
 echo $?
 ```
 
-Ở tình huống thông thường, lệnh sẽ trả `7`. Cần phân biệt với các mã lỗi do chính Docker CLI tạo khi không thể tạo/chạy container; đừng mặc định mọi mã khác `0` đều do mã ứng dụng bên trong.
+Normally this returns `7`. Distinguish this from exit codes produced by the Docker CLI itself when it fails to create/run the container; do not assume every non-zero status came from the application inside.
 
-### 4.3. `--rm` và restart policy
+### 4.3. `--rm` and restart policies
 
 ```bash
-# Không hợp lệ: hai cơ chế vòng đời xung đột nhau.
+# Invalid: two conflicting lifecycle mechanisms.
 docker run --rm --restart unless-stopped alpine:3.22 sleep 300
 ```
 
-`docker run --rm` không được kết hợp với `--restart` khác `no`. `--rm` muốn xóa container sau khi dừng, trong khi restart policy muốn giữ đối tượng để chạy lại. Với worker một lần hoặc job CI, ưu tiên `--rm` và cơ chế retry của job scheduler/pipeline; với dịch vụ lâu dài, chọn restart policy và hệ thống quản lý vòng đời phù hợp, sau đó xóa bằng quy trình triển khai/teardown riêng.
+`docker run --rm` cannot be combined with any `--restart` policy other than `no`. `--rm` wants to delete the container on stop, whereas a restart policy wants to retain the object to re-run it. For one-off workers or CI jobs, prefer `--rm` paired with job scheduler/pipeline retries; for long-running services, choose a restart policy and proper lifecycle management, removing containers via dedicated deployment/teardown workflows.
 
-`--rm` là tùy chọn **tại thời điểm tạo container**; nó không phải cú pháp của `docker rm` và không thể dùng để biến một container đã tồn tại thành container tự xóa thông qua `docker start`.
+`--rm` is a **container creation-time** option; it is not part of `docker rm` syntax and cannot turn an existing container into an auto-removing one via `docker start`.
 
-## 5. Xóa container ảnh hưởng gì đến dữ liệu?
+## 5. How Does Removing a Container Affect Data?
 
-Docker phân biệt ít nhất ba nơi chứa dữ liệu:
+Docker distinguishes at least three data locations:
 
-1. **Writable layer của container:** gắn với container cụ thể; bị xóa khi container bị xóa.
-2. **Volume do Docker quản lý:** được mount từ vùng lưu trữ riêng. Volume có tên (named volume) thường được giữ lại; anonymous volume có quy tắc dọn khác.
-3. **Bind mount:** tham chiếu trực tiếp một đường dẫn trên host; xóa container không xóa thư mục/file host được mount.
+1. **Container writable layer:** tied to a specific container; deleted when the container is removed.
+2. **Docker-managed volumes:** mounted from separate storage areas. Named volumes normally persist; anonymous volumes follow different cleanup rules.
+3. **Bind mounts:** directly reference a host path; removing a container does not delete the mounted host file/directory.
 
-Ngoài ra, `tmpfs` chứa dữ liệu tạm trong bộ nhớ, mất khi mount/container bị dỡ và không dành cho lưu trữ bền vững.
+Additionally, `tmpfs` stores temporary data in memory, disappearing when unmounted or when the container stops/is removed, and is not meant for persistent storage.
 
-| Loại dữ liệu | `docker stop` | `docker rm` | `docker rm -v` | `docker run --rm` khi kết thúc |
+| Data type | `docker stop` | `docker rm` | `docker rm -v` | `docker run --rm` on exit |
 | --- | --- | --- | --- | --- |
-| Writable layer | Giữ | Xóa cùng container | Xóa cùng container | Xóa cùng container |
-| Metadata/`docker logs` gắn với container | Thường còn | Không tra bằng ID cũ | Không tra bằng ID cũ | Không tra bằng ID cũ |
-| Docker image gốc | Giữ | Giữ | Giữ | Giữ |
-| Named volume | Giữ | Giữ | Giữ | Giữ |
-| Anonymous volume gắn với container | Giữ | Thông thường giữ | **Xóa** volume gắn với container theo phạm vi `-v` | **Tự xóa** anonymous volume liên quan |
-| File/thư mục bind mount trên host | Giữ | Giữ | Giữ | Giữ |
+| Writable layer | Kept | Removed with container | Removed with container | Removed with container |
+| Metadata/`docker logs` tied to container | Usually remains | Inaccessible by old ID | Inaccessible by old ID | Inaccessible by old ID |
+| Base Docker image | Kept | Kept | Kept | Kept |
+| Named volume | Kept | Kept | Kept | Kept |
+| Anonymous volume attached to container | Kept | Usually kept | **Removes** attached anonymous volumes within `-v` scope | **Auto-removes** associated anonymous volumes |
+| Host bind-mounted file/directory | Kept | Kept | Kept | Kept |
 
-Trong bảng này, “xóa anonymous volume” áp dụng cho volume mà Docker có thể dọn theo quy tắc mount và tham chiếu của container đó; không nên diễn giải thành bảo đảm sẽ xóa mọi dữ liệu lưu ở thiết bị, plugin hay hệ thống lưu trữ ngoài.
+In this table, "removes anonymous volumes" applies to volumes Docker can clean up under that container's mount and reference rules; do not interpret it as guaranteeing erasure across external storage devices, plugins, or external systems.
 
-**Lưu ý:** Named volume được giữ không có nghĩa là đã có backup, replication hoặc khả năng chống hỏng đĩa. Ngược lại, việc xóa writable layer của một container có database không mount volume có thể làm mất dữ liệu duy nhất của database.
+**Note:** Preserving a named volume does not mean you have backups, replication, or disk-failure resilience. Conversely, deleting the writable layer of a database container without a mounted volume can destroy the database's only copy of its data.
 
-### 5.1. Thí nghiệm: writable layer mất sau khi xóa
+### 5.1. Experiment: writable layer is lost after removal
 
 ```bash
 docker run --name cl08-layer alpine:3.22 \
@@ -271,72 +271,72 @@ docker start -a cl08-layer
 docker diff cl08-layer
 docker rm cl08-layer
 
-# Một container mới từ image không có /tmp/marker.txt do container cũ tạo.
+# A new container from the image does not have /tmp/marker.txt created by the old container.
 docker run --rm alpine:3.22 \
   sh -c 'test -e /tmp/marker.txt && echo found || echo absent'
 ```
 
-`docker start -a` ở ví dụ sẽ chạy lại lệnh `sh` của chính container `cl08-layer` trước khi xóa; nó minh họa rằng container có thể khởi chạy lại trong khi chưa bị xóa. `docker diff` thường liệt kê thay đổi trong writable layer của container, chẳng hạn file ở `/tmp`. Container mới từ image sạch không kế thừa các file chỉ được ghi vào writable layer của container cũ.
+`docker start -a` in this example re-runs the `sh` command of `cl08-layer` itself before removal, showing the container can be restarted while it still exists. `docker diff` lists changes in the container's writable layer, such as files under `/tmp`. A fresh container from the clean image does not inherit files written only to the old container's writable layer.
 
-### 5.2. Thí nghiệm: named volume vẫn còn sau `--rm`
+### 5.2. Experiment: named volume persists after `--rm`
 
 ```bash
-# Bảo đảm tên volume này chưa tồn tại trên máy thử nghiệm.
+# Ensure this volume name does not already exist on your test machine.
 docker volume create cl08-persistent-data
 
 docker run --rm \
   --mount type=volume,source=cl08-persistent-data,target=/work \
   alpine:3.22 sh -c 'echo saved > /work/state.txt'
 
-# Container ở trên đã bị xóa; volume vẫn tồn tại.
+# The container above has been removed; the volume still exists.
 docker volume inspect cl08-persistent-data
 
-# Container mới nhìn thấy dữ liệu từ cùng named volume.
+# A new container sees the data from the same named volume.
 docker run --rm \
   --mount type=volume,source=cl08-persistent-data,target=/work,readonly \
   alpine:3.22 cat /work/state.txt
 ```
 
-Kết quả mong đợi là dòng `saved`. Trong hệ thống thật, cần đánh giá loại storage driver, chủ sở hữu file và khả năng concurrent access; volume không phải hệ thống giao dịch hoặc cơ chế sao lưu tự động.
+Expected output is `saved`. In real systems, evaluate storage driver type, file ownership, and concurrent access risks; a volume is neither a transactional engine nor an automatic backup system.
 
-Chỉ khi hoàn tất bài và chắc chắn không cần dữ liệu thử mới xóa riêng volume này:
+Only after finishing the lesson and confirming test data is no longer needed should you explicitly delete this volume:
 
 ```bash
 docker volume rm cl08-persistent-data
 ```
 
-Lệnh cuối **xóa dữ liệu của volume demo**, vì vậy không chạy với tên volume production hoặc tên đã tồn tại trước khi thực hành.
+The final command **deletes the demo volume's data**, so never run it on a production volume name or one that existed before the lab.
 
-### 5.3. Thí nghiệm: anonymous volume và `docker rm -v`
+### 5.3. Experiment: anonymous volume and `docker rm -v`
 
-Nếu `-v` chỉ có **đường dẫn đích** mà không có tên volume/source, Docker tạo anonymous volume:
+If `-v` specifies only a **target path** without a volume name/source, Docker creates an anonymous volume:
 
 ```bash
 docker run --name cl08-anonymous \
   -v /work \
   alpine:3.22 sh -c 'echo temporary > /work/state.txt'
 
-# Xem volume vừa được gắn; lưu lại giá trị .Name để đối chiếu.
+# View the attached volume; note its .Name value for reference.
 docker inspect --format '{{json .Mounts}}' cl08-anonymous
 
-# -v khi xóa container sẽ đồng thời xóa anonymous volume liên quan.
+# Passing -v when removing the container also removes the associated anonymous volume.
 docker rm -v cl08-anonymous
 ```
 
-Khác với `docker rm -v`, nếu dùng `docker rm cl08-anonymous` **không có `-v`**, anonymous volume có thể vẫn còn trên host dưới một ID khó nhận biết và cần quản lý riêng. Dùng `docker volume ls`/`docker system df -v` để kiểm tra thay vì mặc định cho rằng volume đã mất.
+Unlike `docker rm -v`, running `docker rm cl08-anonymous` **without `-v`** can leave the anonymous volume behind on the host under an opaque ID needing separate cleanup. Use `docker volume ls`/`docker system df -v` to check rather than assuming the volume vanished.
 
-Với:
+With:
 
 ```bash
 docker run --rm -v /work \
   alpine:3.22 sh -c 'echo temporary > /work/state.txt'
 ```
 
-Docker tự xóa cả container **và anonymous volume liên quan** sau khi lệnh thoát. Điều này cũng quan trọng với image khai báo `VOLUME` trong Dockerfile: nếu không cấp named volume/bind mount thay thế, Docker có thể tạo anonymous volume và `--rm` sẽ dọn nó.
+Docker automatically deletes both the container **and its associated anonymous volume** once the command exits. This also matters for images declaring `VOLUME` in their Dockerfile: unless you override with a named volume or bind mount, Docker may create an anonymous volume that `--rm` cleans up.
 
-### 5.4. Thí nghiệm: bind mount không bị xóa
+### 5.4. Experiment: bind mounts are not deleted
 
-Một mount từ host được Docker sử dụng trực tiếp, vì vậy `--rm` không xóa đường dẫn trên host:
+A mount from the host is used directly by Docker, so `--rm` does not delete the host path:
 
 ```bash
 mkdir -p ./cl08-output
@@ -348,40 +348,40 @@ docker run --rm \
 cat ./cl08-output/report.txt
 ```
 
-Ví dụ này dành cho shell Linux/Bash ở thư mục thực hành. File `report.txt` vẫn có trên host sau khi container biến mất. Quyền của file trên host có thể mang UID/GID của tiến trình ghi từ container; cần kiểm tra trước khi chia sẻ thư mục với các tài khoản khác.
+This example targets a Linux/Bash shell in the practice directory. `report.txt` remains on the host after the container disappears. Host file ownership may reflect the UID/GID of the writing process inside the container; check permissions before sharing the folder across accounts.
 
-Tương tự, xóa container **không phải hành động xóa an toàn bí mật**: token có thể còn trong bind mount, named volume, output của CI, log tập trung, registry hoặc image layer. Cần có quy trình thu hồi và xóa dữ liệu phù hợp.
+Likewise, removing a container **is not a secure deletion of secrets**: tokens may linger in bind mounts, named volumes, CI outputs, centralized logs, registries, or image layers. Implement proper secret revocation and cleanup procedures.
 
-## 6. So sánh `--rm` với các cơ chế dọn dẹp khác
+## 6. Comparing `--rm` with Other Cleanup Mechanisms
 
-### 6.1. `docker container prune`: xóa container đã dừng trên host
+### 6.1. `docker container prune`: removing stopped containers on the host
 
 ```bash
-# Xem đối tượng trước khi dọn.
+# Inspect objects before cleaning up.
 docker ps -a --filter status=exited
 docker system df
 
-# Lệnh dọn hàng loạt - cần xác nhận khi được Docker hỏi.
+# Bulk cleanup - requires confirmation when prompted by Docker.
 docker container prune
 ```
 
-`docker container prune` xóa **tất cả container đã dừng** theo phạm vi mà daemon quản lý, không chỉ container của bài học hoặc repository hiện tại. Nó không tự loại toàn bộ image và volume, nhưng xóa metadata/writable layer của các container bị dọn, có thể làm mất bằng chứng cần để phân tích sự cố.
+`docker container prune` deletes **all stopped containers** managed by the daemon, not just containers from this lesson or current repository. It does not remove all images and volumes, though it removes metadata/writable layers of pruned containers, which can wipe out evidence needed for incident investigation.
 
-Khi có quy ước nhãn, có thể giới hạn phạm vi:
+With labeling conventions, you can narrow the scope:
 
 ```bash
-# Chỉ minh họa: nên kiểm tra trước khi chạy prune.
+# Illustrative only: inspect before running prune.
 docker ps -a --filter "label=learning.lab=cl08"
 
-# Chỉ container đã dừng, có nhãn này và được TẠO hơn 24 giờ trước.
+# Only stopped containers carrying this label and CREATED more than 24 hours ago.
 docker container prune \
   --filter "label=learning.lab=cl08" \
   --filter "until=24h"
 ```
 
-`until=24h` xét **thời điểm tạo container**, không phải thời điểm gần nhất container chuyển sang `exited`. Docker chỉ áp dụng bộ lọc `prune` cho các đối tượng thuộc phạm vi được lệnh hỗ trợ. Dùng `-f` với `prune` chỉ bỏ yêu cầu xác nhận, **khác ý nghĩa** với `-f` của `docker rm`.
+`until=24h` checks **container creation time**, not when the container last transitioned to `exited`. Docker only applies `prune` filters supported by the command. Passing `-f` to `prune` merely skips the confirmation prompt—**a different meaning** from `-f` on `docker rm`.
 
-Để tạo một container có nhãn phục vụ kiểm kê:
+To create a labeled container for inventory tracking:
 
 ```bash
 docker run --label learning.lab=cl08 --name cl08-labeled \
@@ -391,39 +391,39 @@ docker ps -a --filter "label=learning.lab=cl08"
 docker rm cl08-labeled
 ```
 
-Không nên thiết lập cron dọn container của cả host khi chưa có quy tắc giữ log/bằng chứng, chính sách backup và phương án đối chiếu nhãn với chủ sở hữu.
+Avoid setting up host-wide container cleanup cron jobs without retention rules for logs/evidence, backup policies, and label-to-owner verification.
 
-### 6.2. `docker system prune` tác động rộng hơn
+### 6.2. `docker system prune` has a broader impact
 
 ```bash
-# Xem thống kê trước khi dọn.
+# Inspect disk usage stats before cleaning.
 docker system df -v
 
-# Chỉ chạy nếu thực sự có chính sách dọn rác Docker toàn host.
+# Run only if an actual host-wide Docker garbage collection policy applies.
 docker system prune
 ```
 
-`docker system prune` có thể dọn container đã dừng, network không sử dụng, image không còn được tham chiếu theo quy tắc lệnh và build cache. `--all` mở rộng phạm vi image; `--volumes` có thể dọn anonymous volumes không còn được sử dụng. Lệnh này **không phải cách tương đương với `docker rm <id>`**. Đặc biệt, không dùng `docker system prune -a --volumes` như một “lệnh sửa lỗi chung” trên máy production.
+`docker system prune` can remove stopped containers, unused networks, unreferenced images per command rules, and build cache. `--all` expands image scope; `--volumes` can remove unused anonymous volumes. This command **is not equivalent to `docker rm <id>`**. In particular, never use `docker system prune -a --volumes` as a "catch-all troubleshooting command" on production machines.
 
-### 6.3. Các lệnh có ý nghĩa khác nhau trong Docker Compose
+### 6.3. Commands with different meanings in Docker Compose
 
-Khi dùng Compose, container thuộc một **project** và **service**, nên cần nghĩ tới cả mạng, volume, dependency và khả năng recreate. Bảng dưới đây nói về Compose V2 thông thường:
+With Compose, containers belong to a **project** and **service**, so consider networks, volumes, dependencies, and recreation. The table below covers typical Compose V2 behavior:
 
-| Lệnh | Container/service bị ảnh hưởng | Dữ liệu, network |
+| Command | Affected containers/services | Data and networks |
 | --- | --- | --- |
-| `docker compose stop` | Dừng service containers nhưng giữ đối tượng | Giữ networks/volumes, có thể start lại |
-| `docker compose start` | Khởi chạy lại service containers đã tồn tại | Tận dụng cấu hình/container cũ |
-| `docker compose rm` | Xóa service containers **đã dừng** | Mặc định không xóa anonymous volumes; `-v` thêm dọn anonymous volumes |
-| `docker compose run --rm SERVICE COMMAND` | Tạo container **one-off** chạy lệnh rồi xóa khi kết thúc | Không thay service dài hạn; dữ liệu mount có vòng đời riêng |
-| `docker compose down` | Dừng, xóa service containers và networks do project quản lý theo quy tắc Compose | Mặc định giữ named volumes và anonymous volumes |
-| `docker compose down -v` | Như `down`, đồng thời xóa named volumes khai báo trong `volumes:` và anonymous volumes gắn với containers | **Có thể xóa dữ liệu ứng dụng/database** |
+| `docker compose stop` | Stops service containers while keeping objects | Preserves networks/volumes; can start again |
+| `docker compose start` | Restarts existing service containers | Reuses old configuration/containers |
+| `docker compose rm` | Removes **stopped** service containers | Does not remove anonymous volumes by default; `-v` adds anonymous volume cleanup |
+| `docker compose run --rm SERVICE COMMAND` | Creates a **one-off** container to run the command and deletes it on exit | Does not replace long-running services; mounted data keeps its own lifecycle |
+| `docker compose down` | Stops and removes service containers and project-managed networks per Compose rules | Preserves named volumes and anonymous volumes by default |
+| `docker compose down -v` | Same as `down`, plus deletes named volumes declared in `volumes:` and anonymous volumes attached to containers | **Can delete application/database data** |
 
-Network và volume `external: true` không bị `docker compose down` xóa; cần quản lý vòng đời các tài nguyên external riêng. Anonymous volumes giữ lại sau `down` không có tên ổn định để Compose tự gắn lại trong lần `up` sau, vì vậy dữ liệu quan trọng nên dùng **named volume** hoặc storage được quản lý.
+Networks and volumes marked `external: true` are not removed by `docker compose down`; external resource lifecycles must be managed separately. Anonymous volumes left behind after `down` lack stable names for Compose to reattach on the next `up`, so important data should use **named volumes** or managed storage.
 
-Ví dụ Compose dành cho job chạy một lần:
+Compose example for a one-off job:
 
 ```yaml
-# compose.yaml trong thư mục thử nghiệm
+# compose.yaml in a test directory
 services:
   cleanup-demo:
     image: alpine:3.22
@@ -435,35 +435,35 @@ docker compose run --rm cleanup-demo
 docker compose ps -a
 ```
 
-`docker compose run --rm` tạo **one-off container** cho lần chạy đó và dọn nó khi hoàn tất, ngay cả khi service có restart policy trong cấu hình Compose. Lệnh này không có nghĩa `docker compose down`: các service/container khác của project và các volume liên quan không được mặc nhiên xóa.
+`docker compose run --rm` spins up a **one-off container** for that execution and cleans it up upon completion, even if the service defines a restart policy in Compose. It does not behave like `docker compose down`: sibling project containers and related volumes are not automatically removed.
 
-Nếu đã chạy `docker compose up -d`, dùng `docker compose down` để teardown project khi phù hợp. Không thêm `-v` chỉ vì muốn giải phóng tên container; với database đang sử dụng named volume, `down -v` có thể xóa dữ liệu của nó.
+If you ran `docker compose up -d`, use `docker compose down` to tear down the project when appropriate. Do not add `-v` simply to free a container name; for a database backed by a named volume, `down -v` can wipe out its data.
 
-## 7. Cách chọn dùng `--rm` trong các kịch bản thực tế
+## 7. Choosing Whether to Use `--rm` in Real Scenarios
 
-| Kịch bản | Khuyến nghị | Vì sao |
+| Scenario | Recommendation | Why |
 | --- | --- | --- |
-| Thử nhanh một CLI trong image (`alpine echo`, `python --version`) | `docker run --rm` | Lệnh ngắn, có thể tạo lại, không cần giữ container |
-| Chạy test trong CI, artifact/log được xuất khỏi container | Thường dùng `--rm` | Giảm container rác; pipeline lưu bằng chứng |
-| Migration database một lần | Có thể dùng `docker compose run --rm` **sau khi có kiểm soát thay đổi/backup** | Container job có thể dọn nhưng tác động lên DB vẫn tồn tại |
-| Điều tra lỗi không tái hiện được | Tạm **không dùng `--rm`** | Cần giữ log, exit code, writable layer và metadata |
-| API/web server chạy lâu dài | Thường dùng lifecycle của Compose/orchestrator, không dựa vào `docker run --rm` đơn lẻ | Cần restart, healthcheck, quản lý release và quan sát |
-| Database ghi vào writable layer | Không nên triển khai như vậy | Xóa container có thể xóa dữ liệu duy nhất |
-| Container với named volume cần tồn tại lâu dài | Dùng named volume, backup và chính sách teardown riêng | `--rm` chỉ dọn container; không bảo đảm dữ liệu an toàn |
-| Job xử lý dữ liệu một lần, output vào bind mount | Có thể dùng `--rm` sau khi kiểm tra quyền và đường dẫn | Output tồn tại trên host; tránh ghi nhầm thư mục nhạy cảm |
+| Quick CLI test in an image (`alpine echo`, `python --version`) | `docker run --rm` | Short command, easily reproducible, no need to keep container |
+| Running tests in CI where logs/artifacts are exported externally | Usually use `--rm` | Reduces container clutter; pipeline stores evidence |
+| One-time database migration | Can use `docker compose run --rm` **after change control and backups** | Job container is cleaned up while DB changes persist |
+| Investigating a non-reproducible bug | Temporarily **omit `--rm`** | Need to keep logs, exit code, writable layer, and metadata |
+| Long-running API/web server | Rely on Compose/orchestrator lifecycle rather than standalone `docker run --rm` | Needs restarts, healthchecks, release management, and observability |
+| Database writing into the writable layer | Should not be deployed this way | Removing the container can destroy the only copy of data |
+| Container with a named volume needing long-term persistence | Use named volumes, backups, and separate teardown rules | `--rm` only cleans the container; it does not safeguard data |
+| One-off data job writing output to a bind mount | Can use `--rm` after verifying permissions and paths | Output remains on host; avoid writing into sensitive directories |
 
-Trong CI/CD, hai lỗi đối lập đều có thể xuất hiện:
+In CI/CD, two opposite mistakes often happen:
 
-1. **Không dọn job ngắn:** sau hàng nghìn lần chạy, container đã thoát và writable layer/log chiếm dung lượng host.
-2. **Dọn trước khi thu bằng chứng:** pipeline báo thất bại, nhưng log hoặc file debug nằm trong container `--rm` đã biến mất.
+1. **Never cleaning up short jobs:** after thousands of runs, exited containers and writable layers/logs fill up host disk.
+2. **Cleaning up before capturing evidence:** the pipeline reports failure, yet logs or debug files inside the `--rm` container are already gone.
 
-Quy trình hợp lý là thu stdout/stderr, báo cáo test và artifact ra nơi lưu độc lập, kiểm tra exit code, rồi dọn container. Nếu test cần state phục vụ điều tra lỗi, thiết kế bước giữ container có kiểm soát hoặc xuất dữ liệu trước khi thoát.
+A sound workflow collects stdout/stderr, test reports, and artifacts to independent storage, checks the exit code, and then cleans up the container. If tests require post-failure state for debugging, design a controlled container retention or pre-exit export step.
 
-## 8. Xử lý lỗi và hiện tượng dễ nhầm
+## 8. Troubleshooting Common Errors and Misconceptions
 
-### 8.1. “Container đã biến mất” sau khi chạy lệnh
+### 8.1. "The container vanished" after running a command
 
-Đầu tiên kiểm tra lệnh đã tạo container có `--rm` không; nếu có thì đây thường là hành vi mong đợi. Kiểm tra:
+First check whether the command that created the container included `--rm`; if so, this is normal expected behavior. Verify:
 
 ```bash
 docker ps -a
@@ -471,36 +471,36 @@ docker context show
 docker events --since 15m
 ```
 
-`docker events` có thể cung cấp dấu vết sự kiện gần đây khi daemon còn giữ đủ lịch sử sự kiện tương ứng; không thay thế hệ thống audit/log tập trung. Nếu sử dụng `--rm`, muốn giữ stdout/stderr hãy thu trực tiếp từ terminal hoặc từ logging/CI system trước khi container thoát.
+`docker events` can provide a trail of recent events while the daemon retains history; it does not replace centralized audit/logging. When using `--rm`, capture stdout/stderr directly from the terminal or via your logging/CI system before the container exits.
 
-### 8.2. “Conflict. The container name is already in use”
+### 8.2. "Conflict. The container name is already in use"
 
-Một container có thể đã `exited` nhưng vẫn giữ tên:
+A container may be `exited` while still holding the name:
 
 ```bash
 docker ps -a --filter name=cl08-manual
 docker inspect cl08-manual
 ```
 
-Hãy kiểm tra container đó có dữ liệu/log cần giữ không, rồi mới chọn `docker start`, `docker rename` hoặc `docker rm`. Không xóa theo tên khi chưa chắc đó là container của đúng dự án.
+Check whether that container holds data/logs worth keeping before choosing `docker start`, `docker rename`, or `docker rm`. Never delete by name until confirming it belongs to the right project.
 
-### 8.3. Không thể xóa vì container đang chạy
+### 8.3. Cannot remove because the container is running
 
 ```bash
-docker ps --filter name=<ten-container>
-docker stop <ten-container>
-docker rm <ten-container>
+docker ps --filter name=<container-name>
+docker stop <container-name>
+docker rm <container-name>
 ```
 
-Nếu `stop` không hoàn thành, xem `docker logs`, `docker inspect` và trạng thái tiến trình; cân nhắc `docker rm -f` sau khi đánh giá rủi ro dữ liệu. Không tăng quyền hoặc ép xóa bừa bãi khi container do Compose/orchestrator đang giám sát vì công cụ quản lý có thể tạo nó lại.
+If `stop` hangs, inspect `docker logs`, `docker inspect`, and process state; consider `docker rm -f` only after evaluating data risk. Avoid escalating privileges or force-deleting indiscriminately when a container is managed by Compose/an orchestrator, as the controller may simply recreate it.
 
-### 8.4. “No such container” khi `docker logs`/`docker inspect`
+### 8.4. "No such container" on `docker logs`/`docker inspect`
 
-Nguyên nhân thường là đã `docker rm`, đã dùng `--rm`, hoặc CLI đang trỏ tới daemon khác. `docker ps -a` không thấy container là bằng chứng mạnh rằng nó không còn trên **daemon hiện tại**. Log đã chuyển ra hệ thống logging bên ngoài (nếu có) vẫn có thể được truy vấn theo metadata lưu trước đó.
+Typical causes are prior `docker rm`, `--rm` having been used, or the CLI targeting a different daemon. Absence from `docker ps -a` is strong evidence it is gone from the **current daemon**. Logs shipped to an external logging system (if configured) can still be queried using previously recorded metadata.
 
-### 8.5. Đã xóa container nhưng đĩa vẫn đầy
+### 8.5. Removed containers yet disk is still full
 
-Xóa container không dọn mọi thành phần trên host:
+Deleting containers does not clean every component on the host:
 
 ```bash
 docker system df
@@ -509,17 +509,17 @@ docker image ls
 docker volume ls
 ```
 
-Kiểm tra image layers dùng chung, build cache, named/anonymous volumes còn lại, log được lưu bên ngoài Docker, filesystem/inodes và quy tắc quay vòng log. Không xóa volume khi chưa xác định dịch vụ sở hữu và khả năng phục hồi. Nếu cần sửa cấu hình, đặt giới hạn log (chẳng hạn logging driver `local` hoặc rotation options phù hợp) cho container được tạo mới trong những lần triển khai sau.
+Check shared image layers, build cache, remaining named/anonymous volumes, external logs, filesystem/inodes, and log rotation rules. Never delete volumes without verifying the owning service and recovery readiness. To prevent runaway logs going forward, configure log limits (such as the `local` logging driver or appropriate rotation options) on newly created containers in future deployments.
 
-### 8.6. Nhầm “container đã xóa” với “ứng dụng đã được gỡ”
+### 8.6. Confusing "container removed" with "application uninstalled"
 
-Container có thể đã bị xóa nhưng image vẫn còn, network và volume có thể tồn tại, registry vẫn chứa image, hệ thống giám sát hoặc orchestrator có thể tự tạo container thay thế. Với service Compose, cần xem `docker compose ps` và lifecycle của cả project. Trong Kubernetes, xóa một container cụ thể không đồng nghĩa xóa Deployment/Pod controller; bộ điều phối có thể tái tạo workload theo trạng thái mong muốn.
+A container may be deleted while its image remains, networks and volumes still exist, registries still host the image, and monitoring or an orchestrator may recreate a replacement container. With Compose services, inspect `docker compose ps` and project-level lifecycle. In Kubernetes, deleting a specific container does not delete the Deployment/Pod controller; the orchestrator reconciles the workload back to desired state.
 
-## 9. Quy trình thực hành tổng hợp có kiểm chứng
+## 9. Verified Comprehensive Practice Workflow
 
-**Môi trường:** Docker Engine trên máy thử nghiệm, shell Linux, có thể pull `alpine:3.22`. Không chạy toàn bộ bài thực hành trên daemon production. Trước mỗi ví dụ, kiểm tra container/volume có tên `cl08-*` để tránh trùng với tài nguyên hiện có.
+**Environment:** Docker Engine on a test machine, Linux shell, ability to pull `alpine:3.22`. Do not run the full exercise on a production daemon. Before each example, check `cl08-*` container/volume names to avoid colliding with existing resources.
 
-### Phần A — Giữ container để xem lỗi
+### Part A — Retain container to inspect failure
 
 ```bash
 docker run --name cl08-inspect alpine:3.22 \
@@ -531,9 +531,9 @@ docker inspect --format '{{.State.ExitCode}}' cl08-inspect
 docker rm cl08-inspect
 ```
 
-**Kỳ vọng:** container ở trạng thái `exited`, exit code `12`, vẫn có log trước khi xóa. Sau `rm`, không còn đối tượng để xem.
+**Expected:** container is in `exited` state, exit code `12`, logs readable prior to removal. After `rm`, no object remains to inspect.
 
-### Phần B — Tự xóa mà vẫn nhận kết quả lệnh
+### Part B — Auto-remove while still capturing command status
 
 ```bash
 docker run --rm --name cl08-short alpine:3.22 \
@@ -543,9 +543,9 @@ echo $?
 docker ps -a --filter name=cl08-short
 ```
 
-**Kỳ vọng:** shell nhận exit code `0`, nhưng container `cl08-short` không còn sau khi lệnh hoàn thành. Nếu một công cụ lập lịch cần báo cáo test, nó phải giữ output/exit status bên ngoài container.
+**Expected:** the shell receives exit code `0`, while `cl08-short` is gone once the command completes. If a scheduler needs a test report, it must store output/exit status outside the container.
 
-### Phần C — Kiểm tra named volume độc lập với container
+### Part C — Verify named volume independence from containers
 
 ```bash
 docker volume create cl08-final-volume
@@ -559,37 +559,37 @@ docker run --rm \
   alpine:3.22 cat /data/order.txt
 ```
 
-**Kỳ vọng:** in `order-123`. Chỉ khi chắc chắn không cần dữ liệu thử:
+**Expected:** prints `order-123`. Only when certain test data is no longer needed:
 
 ```bash
 docker volume rm cl08-final-volume
 ```
 
-### Bảng tự đánh giá kết quả
+### Self-Assessment Table
 
-| Câu hỏi xác minh | Đáp án cần giải thích bằng bằng chứng |
+| Verification question | Answer to explain with evidence |
 | --- | --- |
-| Sau `docker stop`, container có còn trong `docker ps -a`? | Có, nếu chưa bị xóa/tự xóa; có thể đọc trạng thái cuối |
-| `docker rm` có xóa image `alpine:3.22` không? | Không; xem lại bằng `docker image ls` |
-| `docker run --rm` có luôn xóa container ngay khi tạo không? | Không; chỉ xóa khi container kết thúc |
-| Khi `--rm` và named volume cùng sử dụng, dữ liệu có còn không? | Volume còn; kiểm tra bằng một container mới |
-| Điều gì khác giữa `rm -f` và `stop` rồi `rm`? | `rm -f` ép dừng bằng `SIGKILL`, không cho shutdown mềm |
-| Vì sao `prune` nguy hiểm hơn `rm <id>`? | Phạm vi rộng: nhiều container đã dừng có thể bị dọn cùng lúc |
-| Vì sao `compose down -v` cần được xem kỹ? | Có thể xóa named volumes của project và dữ liệu bên trong |
+| After `docker stop`, is the container still in `docker ps -a`? | Yes, unless removed/auto-removed; final state can be inspected |
+| Does `docker rm` delete the `alpine:3.22` image? | No; confirm with `docker image ls` |
+| Does `docker run --rm` always delete the container immediately on creation? | No; only when the container exits |
+| When `--rm` and a named volume are used together, does the data remain? | The volume remains; verify with a new container |
+| What differs between `rm -f` and `stop` then `rm`? | `rm -f` force-kills with `SIGKILL`, bypassing graceful shutdown |
+| Why is `prune` riskier than `rm <id>`? | Broad scope: multiple stopped containers can be removed at once |
+| Why should `compose down -v` be reviewed carefully? | It can delete project named volumes and the data inside them |
 
-## 10. Ghi nhớ khi vận hành thật
+## 10. Operational Takeaways
 
-Trước khi xóa, luôn xác định **đúng daemon, đúng container, đúng trạng thái và đúng vị trí dữ liệu**. Với job ngắn dễ tái tạo, `docker run --rm` giúp giữ host gọn gàng. Với lỗi cần điều tra, giữ container hoặc xuất log/artifact trước. Với dịch vụ lâu dài, dùng quy trình triển khai có stop/teardown, monitoring và chính sách lưu trữ riêng.
+Before removing anything, always confirm **the right daemon, right container, right state, and right data locations**. For easily reproducible short jobs, `docker run --rm` keeps hosts tidy. For failures needing investigation, keep the container or export logs/artifacts first. For long-running services, rely on deployment workflows with controlled stop/teardown, monitoring, and dedicated storage policies.
 
-Một container chỉ là một đối tượng vòng đời trong Docker Engine. Image được quản lý riêng, volume được quản lý riêng, network được quản lý riêng và dữ liệu trong bind mount thuộc filesystem của host. Hiểu ranh giới đó là điều kiện để dùng Dockerfile, BuildKit, Compose, quản lý tài nguyên và bảo mật chuỗi cung ứng mà không vô tình xóa mất bằng chứng hay dữ liệu quan trọng.
+A container is merely one lifecycle object in Docker Engine. Images are managed separately, volumes are managed separately, networks are managed separately, and bind-mounted data belongs to the host filesystem. Understanding those boundaries enables using Dockerfiles, BuildKit, Compose, resource management, and supply-chain security without accidentally deleting vital evidence or critical data.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — `docker container rm`](https://docs.docker.com/reference/cli/docker/container/rm/): xóa thủ công, `-f`, `-v` và hành vi với anonymous volume.
-- [Docker Docs — `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/): `--rm`, sự kết hợp với detached mode, restart policy và volumes.
-- [Docker Docs — `docker container stop`](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal, thời gian chờ trước khi ép dừng.
-- [Docker Docs — `docker container ls`](https://docs.docker.com/reference/cli/docker/container/ls/): `docker ps -a`, các bộ lọc trạng thái và thông tin dung lượng.
-- [Docker Docs — `docker container prune`](https://docs.docker.com/reference/cli/docker/container/prune/): xóa hàng loạt và bộ lọc theo label, thời điểm tạo.
-- [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): phạm vi container, image, volume, network và cache.
-- [Docker Docs — `docker compose rm`](https://docs.docker.com/reference/cli/docker/compose/rm/), [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/), [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): quản lý container theo project/service và tác động của `-v`/`--rm`.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): dữ liệu nằm ngoài vòng đời của container và các loại mount.
+- [Docker Docs — `docker container rm`](https://docs.docker.com/reference/cli/docker/container/rm/): manual removal, `-f`, `-v`, and behavior with anonymous volumes.
+- [Docker Docs — `docker container run`](https://docs.docker.com/reference/cli/docker/container/run/): `--rm`, interaction with detached mode, restart policies, and volumes.
+- [Docker Docs — `docker container stop`](https://docs.docker.com/reference/cli/docker/container/stop/): stop signals and wait duration before forced kill.
+- [Docker Docs — `docker container ls`](https://docs.docker.com/reference/cli/docker/container/ls/): `docker ps -a`, status filters, and size reporting.
+- [Docker Docs — `docker container prune`](https://docs.docker.com/reference/cli/docker/container/prune/): bulk cleanup and filtering by label and creation time.
+- [Docker Docs — Prune unused Docker objects](https://docs.docker.com/engine/manage-resources/pruning/): scope across containers, images, volumes, networks, and cache.
+- [Docker Docs — `docker compose rm`](https://docs.docker.com/reference/cli/docker/compose/rm/), [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/), [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): managing containers by project/service and effects of `-v`/`--rm`.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/): data existing outside container lifecycles and mount types.

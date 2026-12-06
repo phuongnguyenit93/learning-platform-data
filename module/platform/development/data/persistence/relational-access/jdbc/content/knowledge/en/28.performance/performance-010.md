@@ -1,121 +1,121 @@
-# Giới hạn thời gian giữ giao dịch và kết nối trong JDBC
+# Limiting Transaction and Connection Hold Times in JDBC
 
-Khi tối ưu hiệu năng truy cập cơ sở dữ liệu bằng **JDBC**, không chỉ thời gian chạy một câu `SELECT` hay `UPDATE` mới quan trọng. Cần quan sát cả **thời gian ứng dụng mượn một `Connection` từ pool** và **thời gian một transaction giữ trạng thái chưa kết thúc**. Nếu một request giữ kết nối quá lâu để xử lý dữ liệu, gọi HTTP hoặc chờ người dùng, các request khác có thể phải xếp hàng. Nếu transaction kéo dài, DBMS có thể phải duy trì khóa, snapshot, log và nhiều tài nguyên phiên, làm giảm throughput của cả hệ thống.
+When optimizing database access performance in **JDBC**, more than the execution time of a single `SELECT` or `UPDATE` matters. You must also monitor **how long the application borrows a `Connection` from the pool** and **how long a transaction remains open**. If a request holds a connection too long while processing data, calling HTTP services, or waiting for user input, other requests may queue up. If a transaction drags on, the DBMS may have to hold locks, snapshots, log space, and session resources, reducing overall system throughput.
 
-Bài thuộc chương **Hiệu năng** của module **JDBC**, kết hợp `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, SQL tham số hóa, CRUD, transaction và cơ chế timeout chuẩn. Mục tiêu là biết **đo đúng hai khoảng thời gian**, tổ chức công việc để mượn kết nối muộn và trả sớm, đặt ngân sách thời gian hợp lý, xử lý lỗi/rollback và tránh ngộ nhận rằng một query timeout có thể giới hạn toàn bộ transaction.
+This lesson belongs to the **Performance** chapter of the **JDBC** module, tying together `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, parameterized SQL, CRUD, transactions, and standard timeouts. The goals are to **measure both intervals accurately**, structure work so connections are acquired late and released early, apply sensible time budgets, handle errors/rollbacks cleanly, and avoid the misconception that a single query timeout bounds an entire transaction.
 
-> **Nguyên tắc:** Mượn kết nối **chỉ khi sắp làm việc với DB**, giữ transaction **chỉ trong phạm vi các thao tác cần nguyên tử**, luôn `commit()` hoặc `rollback()` trước khi trả handle, rồi đóng bằng `try-with-resources`. Đừng dựa vào việc pool tự thu hồi kết nối để thay thế quản lý vòng đời của ứng dụng.
+> **Principle:** Borrow a connection **only right before talking to the DB**, keep transactions **scoped strictly to operations that must be atomic**, always `commit()` or `rollback()` before returning the handle, and close via `try-with-resources`. Never rely on pool leak-reclamation to replace proper application lifecycle management.
 
-## 1. Phân biệt thời gian mượn, giữ kết nối và giữ transaction
+## 1. Distinguishing Borrow Time, Connection Hold Time, and Transaction Duration
 
-Ba khoảng thời gian thường được nhắc cùng nhau nhưng không giống nhau.
+Three intervals are often discussed together yet mean different things.
 
-| Khái niệm | Mốc bắt đầu | Mốc kết thúc | Điều đang bị chiếm |
+| Concept | Start Milestone | End Milestone | What Is Being Occupied |
 |---|---|---|---|
-| **Connection acquisition time** | Bắt đầu gọi `dataSource.getConnection()` | Nhận được handle hoặc báo lỗi | Thread/request có thể chờ pool; chưa chắc đã giữ một kết nối. |
-| **Connection hold time** | Pool bàn giao handle `Connection` cho ứng dụng | Ứng dụng gọi `Connection.close()` hoặc trả handle qua try-with-resources | Một slot kết nối đang được mượn, không phục vụ tác vụ khác qua pool thông thường. |
-| **Transaction duration** | Transaction thực sự bắt đầu theo semantics DBMS/driver | `commit()` hoặc `rollback()` hoàn tất | Ngữ cảnh giao dịch, có thể có khóa, snapshot, trạng thái ghi chưa commit và tài nguyên DB. |
-| **Statement execution time** | Bắt đầu `executeQuery()/executeUpdate()/execute()` | Lời gọi trả về hoặc ném lỗi | Một phần thời gian của thao tác SQL; fetch qua `ResultSet` có thể tiếp tục sau đó. |
-| **End-to-end request time** | Request được nhận | Response hoàn tất | Còn bao gồm HTTP, xác thực, tính toán, serialization và nhiều thao tác khác. |
+| **Connection acquisition time** | Start of `dataSource.getConnection()` | Handle returned or exception thrown | Thread/request may wait in pool queue; does not hold a connection yet. |
+| **Connection hold time** | Pool hands `Connection` handle to application | Application calls `Connection.close()` or exits try-with-resources | A pooled connection slot is checked out and unavailable to other tasks through normal pooling. |
+| **Transaction duration** | Transaction actually starts per DBMS/driver semantics | `commit()` or `rollback()` completes | Transaction context, potentially locks, snapshots, uncommitted write state, and DB resources. |
+| **Statement execution time** | Start of `executeQuery()/executeUpdate()/execute()` | Call returns or throws | Part of the SQL operation's duration; `ResultSet` fetching may continue afterward. |
+| **End-to-end request time** | Request received | Response completed | Also includes HTTP, authentication, computation, serialization, and other work. |
 
-### Điểm tinh tế: `setAutoCommit(false)` không phải luôn là “bắt đầu transaction” của DBMS
+### Subtlety: `setAutoCommit(false)` Is Not Always the DBMS "Transaction Start"
 
-`connection.setAutoCommit(false)` chuyển JDBC sang chế độ ứng dụng chủ động kết thúc transaction. **Thời điểm DBMS thật sự mở giao dịch và giữ snapshot/khóa** có thể gắn với câu SQL đầu tiên hoặc quy tắc của hệ quản trị. Vì thế, để đo “transaction duration”, cần phân biệt:
+`connection.setAutoCommit(false)` switches JDBC into manual transaction-completion mode. **When the DBMS actually begins a transaction and acquires snapshots/locks** may depend on the first SQL statement or engine-specific rules. To measure "transaction duration", distinguish:
 
-- **Phạm vi transaction phía ứng dụng:** từ lúc cấu hình/chuẩn bị một đơn vị công việc đến khi `commit()/rollback()`.
-- **Thời gian giao dịch đang hoạt động ở DBMS:** quan sát qua trạng thái transaction/lock/snapshot mà DBMS cung cấp.
+- **Application-side transaction scope:** from configuring/starting a unit of work until `commit()/rollback()`.
+- **Active DBMS transaction duration:** observed via transaction/lock/snapshot state exposed by the DBMS.
 
-Không nên lấy thời gian mượn kết nối rồi mặc định toàn bộ thời gian đó đều là thời gian giữ khóa DB.
+Never measure connection hold time and assume all of it represents DB lock-holding time.
 
-### Hai trục thời gian minh họa
+### Two Illustrative Timelines
 
 ```text
-Request A — thiết kế chưa tốt
-|---- chuẩn bị dữ liệu -----|------- gọi HTTP -------|-- SQL --|--- gửi email ---|
-^ getConnection()                                                     ^ close()
+Request A — poor design
+|---- prepare data -----|------- HTTP call -------|-- SQL --|--- send email ---|
+^ getConnection()                                                    ^ close()
   <-------------------- connection hold time ------------------------------>
-                                ^ setAutoCommit(false)
-                                  <---------------- transaction ----------->
+                              ^ setAutoCommit(false)
+                                <---------------- transaction ------------>
 
-Request B — thiết kế tốt hơn
-|---- chuẩn bị dữ liệu -----|-- HTTP cần thiết --|-- SQL/transaction --|-- gửi email --|
-                                                ^ getConnection()    ^ close()
-                                                <-- hold ngắn ------>
+Request B — better design
+|---- prepare data -----|-- required HTTP --|-- SQL/transaction --|-- send email --|
+                                            ^ getConnection()    ^ close()
+                                            <--- short hold ---->
 
-Lưu ý: email chỉ gửi sau commit; nếu cần giao hàng bảo đảm,
-dùng transactional outbox thay vì giả định gửi email là một phần của DB transaction.
+Note: send email only after commit; if guaranteed delivery is required,
+use a transactional outbox rather than treating email as part of the DB transaction.
 ```
 
-Cả hai request có thể chạy tổng thời gian gần giống nhau, nhưng thiết kế B chiếm **ít thời gian kết nối** hơn, giúp pool phục vụ nhiều request đồng thời hơn. Nếu gọi HTTP phải tham gia một quy tắc nghiệp vụ nguyên tử với DB, cần thiết kế phân tán/outbox/saga thay vì chỉ đưa HTTP vào giữa hai câu SQL và giữ transaction chờ.
+Both requests may finish in similar total wall-clock time, yet design B consumes **far less connection time**, letting the pool serve higher concurrency. When an HTTP call must stay consistent with a DB state change, use distributed coordination patterns like outbox/saga instead of inserting an HTTP call between two SQL statements inside an open transaction.
 
-## 2. Vì sao một transaction dài làm giảm hiệu năng?
+## 2. Why Do Long Transactions Hurt Performance?
 
-Một transaction có thể kéo dài vì chờ thao tác Java hoặc vì chính SQL chậm. Trong nhiều hệ quản trị, điều này có thể gây:
+A transaction can drag out because of slow Java waits or slow SQL itself. In many DBMSs, this can cause:
 
-- **Giữ khóa lâu:** transaction đã sửa hàng nhưng chưa commit có thể khiến transaction khác chờ, timeout hoặc deadlock. Loại khóa và thời điểm giữ phụ thuộc DBMS/isolation.
-- **Giữ snapshot/version:** với DBMS dùng MVCC, transaction đọc dài có thể trì hoãn việc thu hồi phiên bản cũ hoặc công việc bảo trì tùy engine.
-- **Giữ kết nối trong pool:** dù CPU ứng dụng đang rảnh, slot kết nối đã mượn vẫn không thể phục vụ request khác theo cách chia sẻ pool thông thường.
-- **Tăng sức ép log và tài nguyên:** thao tác ghi lớn chưa commit có thể chiếm log, tài nguyên transaction hoặc bộ nhớ máy chủ.
-- **Kéo dài thời gian phục hồi:** rollback một giao dịch đã thay đổi rất nhiều dữ liệu có thể tốn thời gian đáng kể.
-- **Lan truyền độ trễ:** một vài transaction chậm làm tăng thời gian chờ của nhiều request khác, đặc biệt khi pool nhỏ.
+- **Prolonged lock holding:** a transaction that updated rows without committing can force other transactions to wait, time out, or deadlock. Exact lock types and timing depend on DBMS and isolation level.
+- **Retained snapshots/versions:** in MVCC engines, long-running read transactions can delay reclaiming old row versions or background maintenance depending on the engine.
+- **Held pool connections:** even when app CPU sits idle, a checked-out connection slot cannot serve other requests normally.
+- **Log and resource pressure:** large uncommitted writes consume transaction logs, transaction slots, or server memory.
+- **Longer recovery time:** rolling back a transaction that modified massive data volumes can take considerable time.
+- **Cascading latency:** a few slow transactions lengthen queue waits for many unrelated requests, especially in small pools.
 
-Một transaction **chỉ đọc** không nhất thiết giữ khóa ghi, nhưng vẫn có thể giữ snapshot, cursor, phiên hoặc connection. Ngược lại, một statement `UPDATE` nhanh cũng có thể tạo khóa chờ lâu nếu chương trình trì hoãn commit.
+A **read-only** transaction may not hold write locks, yet can still pin snapshots, cursors, sessions, or pool connections. Conversely, a fast `UPDATE` statement can still block other writers for seconds if the code delays calling `commit()`.
 
-## 3. Đếm slot pool: tác động của thời gian giữ kết nối
+## 3. Counting Pool Slots: Impact of Connection Hold Time
 
-Giả sử pool có **20 kết nối**, mỗi request phải mượn một kết nối để hoàn thành việc truy cập DB. Nếu trung bình mỗi request giữ kết nối **0,1 giây**, cùng một số slot có thể luân chuyển nhanh hơn nhiều so với khi request giữ **2 giây** vì thực hiện thêm thao tác mạng bên ngoài.
+Suppose a pool has **20 connections**, and every request needs one connection for DB access. If requests hold connections for **0.1 seconds** on average, the same 20 slots turn over far faster than when requests hold connections for **2 seconds** while doing external network I/O.
 
-Một ước lượng trực giác về công suất phục vụ của pool, **khi mọi request đều cần một slot trong suốt thời gian giữ và bỏ qua overhead**, là:
+An intuitive upper-bound estimate of pool slot capacity, **assuming every request needs a slot for its full hold time and ignoring overhead**, is:
 
 \[
-\text{Số lượt mượn kết nối/giây tối đa gần đúng}
-\approx \frac{\text{số kết nối khả dụng}}{\text{hold time trung bình (giây)}}
+\text{Approx. max borrows/sec}
+\approx \frac{\text{available connections}}{\text{average hold time (seconds)}}
 \]
 
-Với 20 slot:
+With 20 slots:
 
-| Hold time trung bình | Công suất slot theo mô hình đơn giản |
+| Average Hold Time | Slot Capacity in Simplified Model |
 |---:|---:|
-| 0,1 giây | Khoảng 200 lượt/giây |
-| 0,5 giây | Khoảng 40 lượt/giây |
-| 2 giây | Khoảng 10 lượt/giây |
+| 0.1 seconds | Roughly 200 borrows/sec |
+| 0.5 seconds | Roughly 40 borrows/sec |
+| 2 seconds | Roughly 10 borrows/sec |
 
-Đây **không phải throughput SQL được bảo đảm**. Thực tế còn giới hạn bởi tài nguyên DBMS, số request đến, phân phối thời gian, khóa, CPU, mạng, pool acquisition và kiểu workload. Mô hình chỉ giúp thấy vì sao **giảm thời gian giữ connection** đôi khi hiệu quả hơn tăng kích thước pool.
+This is **not guaranteed SQL throughput**. Real throughput is also constrained by DBMS resources, arrival patterns, latency variance, locks, CPU, network, pool acquisition overhead, and workload mix. The model merely shows why **cutting connection hold time** often outperforms expanding pool size.
 
-Nếu tải đến vượt khả năng phục vụ, số request chờ `getConnection()` tăng. Tăng pool quá lớn có thể đẩy DBMS vào quá tải, làm thời gian SQL dài hơn và tạo vòng phản hồi xấu.
+When arrival rate exceeds capacity, requests queuing in `getConnection()` grow. Oversizing the pool can push the DBMS into overload, making every SQL call slower and creating a vicious feedback loop.
 
-## 4. Vòng đời chuẩn: mượn muộn, trả sớm
+## 4. Standard Lifecycle: Borrow Late, Return Early
 
-Với một API nhận dữ liệu đặt hàng, trình tự thuận lợi là:
+For an order-submission API, a healthy sequence is:
 
-1. Xác thực dữ liệu đầu vào **không cần DB** trước.
-2. Chuẩn bị các giá trị, tính toán hoặc gọi dịch vụ độc lập mà không giữ connection nếu có thể.
-3. Gọi `dataSource.getConnection()` sát trước thao tác JDBC cần thiết.
-4. Mở transaction **khi có nhiều thao tác bắt buộc nguyên tử**.
-5. Thực thi các câu `PreparedStatement` cần thiết, kiểm tra số dòng tác động.
-6. Gọi `commit()` khi toàn bộ công việc DB thành công; nếu lỗi, cố `rollback()`.
-7. Đóng `ResultSet`, `PreparedStatement`, `Connection` qua `try-with-resources`.
-8. Chỉ sau đó thực hiện những thao tác chậm không thuộc giao dịch, như trả response hoặc đẩy thông báo qua cơ chế phù hợp.
+1. Validate input data that **does not need the DB** first.
+2. Prepare values, run calculations, or call independent services without holding a connection when feasible.
+3. Call `dataSource.getConnection()` immediately before the required JDBC work.
+4. Open a transaction **when multiple operations must be atomic**.
+5. Run the parameterized `PreparedStatement`s and check affected row counts.
+6. Call `commit()` once all DB steps succeed; on failure, attempt `rollback()`.
+7. Close `ResultSet`, `PreparedStatement`, and `Connection` via `try-with-resources`.
+8. Only afterward execute slow non-transactional work such as rendering responses or publishing notifications via an appropriate mechanism.
 
 ```mermaid
 flowchart TD
-    A["Nhận request"] --> B["Validate/chuẩn bị ngoài DB"]
+    A["Receive request"] --> B["Validate/prepare outside DB"]
     B --> C["DataSource.getConnection()"]
-    C --> D["Transaction nếu cần"]
-    D --> E["PreparedStatement: SQL tham số hóa"]
-    E --> F{"SQL và kiểm tra nghiệp vụ thành công?"}
-    F -->|Có| G["Connection.commit()"]
-    F -->|Không| H["Connection.rollback()"]
-    G --> I["Đóng statement / Connection.close()"]
+    C --> D["Transaction if needed"]
+    D --> E["PreparedStatement: parameterized SQL"]
+    E --> F{"SQL and business checks succeed?"}
+    F -->|Yes| G["Connection.commit()"]
+    F -->|No| H["Connection.rollback()"]
+    G --> I["Close statements / Connection.close()"]
     H --> I
-    I --> J["Response / công việc hậu xử lý"]
+    I --> J["Response / post-processing"]
 ```
 
-Trong trường hợp nghiệp vụ có các thao tác DB cần thấy cùng snapshot hoặc cùng ràng buộc khóa, **không tách transaction thành nhiều kết nối chỉ để giảm hold time**. Tối ưu đúng là thu gọn công việc bên trong transaction trong khi giữ tính nhất quán; không hy sinh atomicity để đạt một con số latency đẹp.
+When business operations must observe the same snapshot or lock invariants, **do not split a transaction across multiple connections merely to lower hold time**. The right optimization is shrinking non-DB work inside the transaction while preserving consistency; never sacrifice atomicity for a prettier hold-time metric.
 
-## 5. Ví dụ đọc dữ liệu: không giữ Connection trong lúc xử lý bên ngoài
+## 5. Read Example: Never Hold a Connection During External Processing
 
-Giả sử bảng:
+Suppose we have:
 
 ```sql
 CREATE TABLE product (
@@ -125,7 +125,7 @@ CREATE TABLE product (
 );
 ```
 
-Một repository chỉ cần đọc tên sản phẩm:
+A repository simply reading a product name:
 
 ```java
 import java.sql.Connection;
@@ -157,37 +157,37 @@ public final class ProductRepository {
 }
 ```
 
-Khi `findName(...)` trả về, cả `ResultSet`, statement và handle kết nối đã được đóng theo thứ tự phù hợp. Tầng service có thể tiếp tục định dạng JSON, ghi log hoặc thực hiện công việc không cần DB **sau khi connection đã trả pool**.
+When `findName(...)` returns, `ResultSet`, statement, and the connection handle have all closed in proper order. The service layer can proceed with JSON formatting, logging, or non-DB work **after the connection is back in the pool**.
 
-### Cách tổ chức khiến connection bị giữ lâu
+### Structure That Holds Connections Too Long
 
 ```java
-// Chỉ là phản ví dụ mô tả luồng, không phải mẫu triển khai.
+// Anti-pattern illustrating flow only, not an implementation template.
 try (Connection connection = dataSource.getConnection()) {
-    String payload = callRemoteApi();  // Có thể chờ mạng nhiều giây.
-    prepareLargeReport(payload);       // CPU và bộ nhớ, chưa cần DB.
-    // Cuối cùng mới thực thi một câu SELECT.
+    String payload = callRemoteApi();  // May block on network for seconds.
+    prepareLargeReport(payload);       // CPU and memory, no DB needed yet.
+    // Finally runs a single SELECT at the end.
 }
 ```
 
-Đoạn trên mượn connection ngay từ đầu nhưng để nó nhàn rỗi trong lúc làm việc bên ngoài DB. Nếu gọi HTTP có thể mất vài giây, chi phí trên pool có thể lớn hơn rất nhiều so với thời gian bản thân `SELECT`.
+This borrows the connection upfront and leaves it idle while performing non-DB work. If the HTTP call stalls for seconds, pool impact far outweighs the `SELECT` itself.
 
-Cách viết hợp lý hơn:
+A cleaner ordering:
 
 ```java
 String payload = callRemoteApi();
 ReportRequest input = prepareLargeReport(payload);
 
-// Mượn connection ở ngay thao tác JDBC thực sự:
-// repository.findName(input.productId()) là ví dụ về ranh giới DAO.
+// Borrow connection right at the actual JDBC operation:
+// repository.findName(input.productId()) illustrates the DAO boundary.
 String productName = repository.findName(input.productId());
 ```
 
-Đây là đoạn **minh họa tổ chức tầng service**; các hàm và kiểu `ReportRequest` là thành phần của ứng dụng chứ không phải API JDBC. Điểm cần nhớ là **thứ tự mượn kết nối**, không phải tên phương thức.
+This snippet **illustrates service-layer organization**; the methods and `ReportRequest` type belong to the application, not JDBC. What matters is **when the connection is borrowed**, not the method names.
 
-## 6. Giao dịch nhiều bước: giữ gọn nhưng không đánh mất atomicity
+## 6. Multi-Step Transactions: Keep Them Tight Without Losing Atomicity
 
-Giả sử cần tạo yêu cầu giữ hàng và trừ số lượng tồn trong cùng transaction:
+Suppose we must create a stock reservation and decrement available inventory in the same transaction:
 
 ```sql
 CREATE TABLE inventory (
@@ -202,9 +202,9 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Cú pháp constraint và khả năng rollback phải được kiểm chứng trên DBMS/engine đang dùng. Schema là minh họa, tạo trước bài thực hành.
+Constraint syntax and rollback behavior must be verified on your DBMS/engine. This schema is illustrative, created before the practice exercises.
 
-Một mẫu triển khai JDBC tập trung vào **thời gian transaction và connection**:
+A JDBC implementation focused on **transaction and connection duration**:
 
 ```java
 import java.sql.Connection;
@@ -225,7 +225,7 @@ public final class ReservationService {
             int quantity
     ) throws SQLException {
         if (reservationId <= 0 || productId <= 0 || quantity <= 0) {
-            throw new IllegalArgumentException("Thông tin đặt chỗ không hợp lệ");
+            throw new IllegalArgumentException("Invalid reservation details");
         }
 
         String decrease = "UPDATE inventory "
@@ -235,7 +235,7 @@ public final class ReservationService {
                 "INSERT INTO stock_reservation "
                 + "(reservation_id, product_id, quantity) VALUES (?, ?, ?)";
 
-        // Không mượn connection cho tới khi đã kiểm tra input.
+        // Do not borrow a connection until input is validated.
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
 
@@ -251,7 +251,7 @@ public final class ReservationService {
 
                     if (stock.executeUpdate() != 1) {
                         connection.rollback();
-                        return false; // Không đủ hàng hoặc không có sản phẩm.
+                        return false; // Insufficient stock or missing product.
                     }
 
                     reservation.setLong(1, reservationId);
@@ -259,7 +259,7 @@ public final class ReservationService {
                     reservation.setInt(3, quantity);
 
                     if (reservation.executeUpdate() != 1) {
-                        throw new SQLException("Không tạo được reservation");
+                        throw new SQLException("Failed to create reservation");
                     }
                 }
 
@@ -279,35 +279,35 @@ public final class ReservationService {
 }
 ```
 
-Các thao tác liên quan tới dữ liệu đều nằm trên **một `Connection`** trong một transaction. Nếu câu `INSERT` thất bại, nhánh `catch` rollback câu trừ tồn đã chạy nhưng chưa commit. Nếu không đủ tồn, phương thức rollback trước khi trả `false`.
+All database operations share **one `Connection`** inside one transaction. If `INSERT` fails, `catch` rolls back the uncommitted stock decrement. If stock is insufficient, the method rolls back before returning `false`.
 
-**Giới hạn nghiệp vụ:** `reservationId` được đặt làm khóa chính, nhưng ví dụ này không tự triển khai logic **idempotency** cho request bị gửi lại. Khi một thao tác `commit()` gặp mất kết nối, ứng dụng có thể không biết chắc đã commit hay chưa. Không nên tự động retry chỉ vì lỗi kết nối; cần tra cứu yêu cầu bằng khóa nghiệp vụ, xử lý trùng và đối soát.
+**Business limitation:** `reservationId` serves as primary key, yet this sample does not implement **idempotency** for retried requests. If `commit()` encounters a dropped connection, the application may not know whether the commit succeeded. Never blindly retry on connection errors; look up the request by business key, handle duplicates, and reconcile.
 
-### Một lưu ý về thời gian
+### A Note on Timing
 
-Ngay cả khi SQL đúng, việc gọi thêm HTTP hoặc chờ queue giữa `stock.executeUpdate()` và `connection.commit()` sẽ kéo dài transaction. Khi đó transaction có thể giữ khóa trên `inventory`, khiến request giữ hàng khác chờ. Những công việc bên ngoài DB nên chuyển ra trước hoặc sau transaction; khi phải liên kết trạng thái với hệ ngoài, dùng thiết kế đáng tin cậy như **transactional outbox** thay vì giữ transaction mở trong suốt lời gọi mạng.
+Even with valid SQL, placing an HTTP call or queue wait between `stock.executeUpdate()` and `connection.commit()` stretches the transaction. While open, it can hold locks on `inventory`, blocking other reservation requests. Move external work before or after the transaction; when state must stay synchronized with external systems, use reliable patterns like a **transactional outbox** rather than holding a DB transaction open across network calls.
 
-## 7. Mẫu “đọc lâu rồi ghi”: tách phần tính toán nhưng kiểm tra lại dữ liệu
+## 7. The "Long Read Then Write" Pattern: Separate Computation While Rechecking Data
 
-Một bài toán phổ biến là đọc trạng thái, thực hiện tính toán nặng, sau đó cập nhật. Giữ transaction trong suốt quá trình tính toán đôi khi không cần thiết, nhưng tách các bước có thể tạo **dữ liệu cũ** (*stale read*).
+A common workflow reads state, runs expensive calculations, and then writes an update. Keeping a transaction open during the calculation is often unnecessary, yet splitting the steps risks **stale reads**.
 
-Ví dụ không an toàn nếu bỏ kiểm tra lại:
+Unsafe example without rechecking:
 
 ```text
-Transaction A đọc giá = 100, đóng connection.
-Ứng dụng tính toán trong 30 giây.
-Transaction B đổi giá = 120 và commit.
-Ứng dụng A ghi theo giá 100 mà không kiểm tra phiên bản.
+Transaction A reads price = 100, closes connection.
+Application computes for 30 seconds.
+Transaction B changes price = 120 and commits.
+Application A writes based on price 100 without checking version.
 ```
 
-Cách an toàn hơn tùy nghiệp vụ:
+Safer alternatives depending on business rules:
 
-- **Optimistic locking:** lấy `version` khi đọc; khi ghi dùng `UPDATE ... WHERE id = ? AND version = ?` để từ chối nếu dữ liệu đã đổi.
-- **Cập nhật nguyên tử:** chuyển phép kiểm tra và thay đổi vào **một câu `UPDATE` có điều kiện**, như ví dụ `available >= ?`.
-- **Pessimistic locking:** dùng transaction ngắn và `SELECT ... FOR UPDATE` khi buộc phải đọc–ra quyết định–ghi trên dữ liệu không được thay đổi trong khoảng đó, theo khả năng DBMS.
-- **Snapshot/độ nhất quán theo nghiệp vụ:** nếu thực sự cần snapshot toàn bộ lượt tính, có thể phải giữ transaction hoặc dùng snapshot dữ liệu tách riêng; cân nhắc chi phí.
+- **Optimistic locking:** read a `version` column; on write, use `UPDATE ... WHERE id = ? AND version = ?` to reject stale updates.
+- **Atomic update:** fold the check and change into **one conditional `UPDATE`**, like the `available >= ?` example.
+- **Pessimistic locking:** use a short transaction with `SELECT ... FOR UPDATE` when you must lock rows across read–decide–write, as supported by the DBMS.
+- **Business snapshot/consistency:** if the whole computation truly requires a snapshot, keep a transaction or use an isolated read snapshot while weighing the cost.
 
-### Cập nhật theo phiên bản giúp tránh giữ khóa trong lúc tính toán
+### Version-Checked Updates Avoid Holding Locks During Computation
 
 ```sql
 UPDATE product
@@ -315,7 +315,7 @@ SET name = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ```
 
-Ví dụ giả định bảng `product` có cột `version` phù hợp, được cập nhật **đồng nhất trên mọi đường ghi**:
+Example assuming `product` has a `version` column maintained **consistently across all write paths**:
 
 ```java
 String sql = "UPDATE product "
@@ -329,48 +329,48 @@ try (Connection connection = dataSource.getConnection();
     ps.setLong(3, versionReadEarlier);
     int changed = ps.executeUpdate();
     if (changed == 0) {
-        // Dữ liệu không tồn tại hoặc đã được thay đổi.
-        // Tầng nghiệp vụ tải lại và quyết định cách giải quyết xung đột.
+        // Row missing or modified concurrently.
+        // Business layer reloads and resolves the conflict.
     }
 }
 ```
 
-Ví dụ chỉ dùng một `UPDATE` và giả định auto-commit theo cấu hình kết nối; nếu tầng gọi quản lý transaction, phải `commit()/rollback()` tại ranh giới của tầng đó. Đoạn mã nêu cơ chế chống dữ liệu cũ, không phải lời khuyên luôn tách mọi transaction đọc–ghi thành hai lần mượn.
+This runs a single `UPDATE` assuming the connection's auto-commit configuration; if a caller manages transactions, `commit()/rollback()` must occur at the caller's boundary. This illustrates optimistic conflict detection, not advice to split every read–write transaction into two borrows.
 
-## 8. Phân biệt giới hạn thời gian ở nhiều tầng
+## 8. Distinguishing Timeouts Across Layers
 
-Một hệ thống truy cập JDBC có thể có nhiều loại timeout, và mỗi loại giới hạn **một đoạn khác nhau**.
+A JDBC-backed system involves multiple timeout mechanisms, each bounding **a different segment**.
 
-| Cơ chế | Phạm vi | Không thay thế được |
+| Mechanism | Scope | What It Does Not Replace |
 |---|---|---|
-| **Pool acquisition timeout** | Thời gian request chờ `getConnection()` khi pool không có handle sẵn sàng. | Không giới hạn thời gian giữ handle sau khi đã mượn. |
-| **`DataSource.setLoginTimeout(seconds)`** | Thời gian thiết lập/đăng nhập kết nối, tùy driver. | Không giới hạn thực thi SQL hoặc transaction. |
-| **`Statement.setQueryTimeout(seconds)`** | Thời gian thực thi statement theo cơ chế driver. | Không bảo đảm tổng thời gian transaction, xử lý ResultSet hoặc commit. |
-| **`Connection.setNetworkTimeout(executor, ms)`** | Giới hạn chờ thao tác mạng theo khả năng driver. | Không phải ngân sách nghiệp vụ; có thể làm connection hỏng. |
-| **Lock timeout phía DBMS** | Thời gian chờ khóa của một thao tác DB. | Không giới hạn toàn bộ công việc Java giữ connection. |
-| **Statement timeout phía DBMS** | Thời hạn cho statement theo DBMS và phiên. | Không giới hạn mọi bước của một transaction hoặc response HTTP. |
-| **Idle-in-transaction timeout phía DBMS** | Chấm dứt phiên/giao dịch bị bỏ không trong transaction ở DBMS hỗ trợ. | Không chặn một transaction bận chạy SQL liên tục nhưng kéo dài. |
-| **Transaction timeout của framework/manager** | Ngân sách transaction theo môi trường điều phối. | Không mặc định áp dụng với mọi chương trình JDBC thuần. |
-| **Deadline của request/job** | Thời gian tối đa của toàn bộ nghiệp vụ. | Không tự động dừng JDBC đang chạy nếu không phối hợp cancel/timeout. |
-| **Leak detection của pool** | Cảnh báo handle được giữ lâu theo ngưỡng. | Thường không phải biện pháp tự động hủy transaction an toàn. |
+| **Pool acquisition timeout** | Time waiting on `getConnection()` when no handle is ready. | Does not limit how long the handle is held after borrowing. |
+| **`DataSource.setLoginTimeout(seconds)`** | Connection setup/login time, driver-dependent. | Does not limit SQL execution or transaction length. |
+| **`Statement.setQueryTimeout(seconds)`** | Statement execution timeout per driver implementation. | Does not guarantee total transaction time, `ResultSet` processing, or commit time. |
+| **`Connection.setNetworkTimeout(executor, ms)`** | Network wait cap per driver capabilities. | Not a business budget; triggering it may leave the connection broken. |
+| **DBMS lock timeout** | Time a DB operation waits for a lock. | Does not cap total Java work holding the connection. |
+| **DBMS statement timeout** | Server-side statement time limit per DBMS and session. | Does not bound all steps of a transaction or HTTP response. |
+| **DBMS idle-in-transaction timeout** | Terminates sessions sitting idle inside an open transaction where supported. | Does not stop an active transaction running SQL continuously for a long time. |
+| **Framework/manager transaction timeout** | Transaction budget enforced by a coordinator. | Does not automatically apply to plain raw JDBC code. |
+| **Request/job deadline** | Maximum budget for the overall operation. | Does not automatically cancel active JDBC calls without explicit cancel/timeout integration. |
+| **Pool leak detection** | Warns when a handle is held past a threshold. | Usually not a safe mechanism to kill running transactions automatically. |
 
-### Không tồn tại một `Connection.setTransactionTimeout(...)` chuẩn
+### There Is No Standard `Connection.setTransactionTimeout(...)`
 
-API `java.sql.Connection` **không** có phương thức chuẩn `setTransactionTimeout(int)`. Đừng sáng tác một lệnh JDBC như vậy. Nếu cần kiểm soát thời hạn cho toàn transaction, có thể sử dụng:
+`java.sql.Connection` has **no** standard `setTransactionTimeout(int)` method. Never invent such a JDBC call. To bound an entire transaction, combine:
 
-1. **Thiết kế ranh giới nghiệp vụ:** không làm I/O không liên quan trong transaction.
-2. **Deadline/budget ở tầng ứng dụng:** theo dõi thời gian còn lại và từ chối bắt đầu thao tác tiếp theo khi hết ngân sách.
-3. **Query timeout cho từng statement:** đặt `setQueryTimeout(...)` theo thời gian còn lại khi driver hỗ trợ.
-4. **Cấu hình transaction/statement/idle-in-transaction timeout phía DBMS:** cú pháp và quyền phụ thuộc sản phẩm; cần xem tài liệu DBMS.
-5. **Transaction manager** nếu framework sở hữu transaction, với chính sách timeout của manager và tích hợp JDBC tương ứng.
+1. **Clean business boundaries:** keep unrelated I/O outside transactions.
+2. **Application-level deadline/budget:** track remaining time and refuse starting further operations once exhausted.
+3. **Per-statement query timeout:** set `setQueryTimeout(...)` from remaining budget when supported by the driver.
+4. **DBMS-side transaction/statement/idle-in-transaction timeouts:** syntax and permissions vary by product; check DBMS docs.
+5. **Transaction manager** if a framework owns transactions, using its timeout policy and JDBC integration.
 
-**Không phải tổ hợp nào cũng tạo một hard deadline tuyệt đối.** Query timeout nhận giây, driver có thể hủy trễ, thao tác commit có thể chờ mạng, và ứng dụng không kiểm soát thời gian phản hồi của DBMS trong mọi tình huống.
+**No combination forms an absolute hard real-time deadline.** Query timeout takes integer seconds, drivers may cancel lazily, `commit()` can block on the network, and apps cannot force instantaneous DBMS responses in every failure mode.
 
-## 9. Dùng ngân sách thời gian để giới hạn một đơn vị công việc
+## 9. Using a Time Budget to Bound a Unit of Work
 
-Với ứng dụng Java, `System.nanoTime()` phù hợp để đo **khoảng thời gian trôi qua**, không phải để lưu timestamp ngoài hệ thống. Có thể dùng nó để kiểm tra ngân sách trước khi bắt đầu từng câu SQL và trước commit.
+In Java, `System.nanoTime()` is suited for tracking **elapsed duration**, not external wall-clock timestamps. Use it to check remaining budget before starting each SQL statement and before committing.
 
-Một mẫu helper cơ bản:
+A basic helper pattern:
 
 ```java
 import java.sql.SQLTimeoutException;
@@ -382,7 +382,7 @@ public final class TransactionBudget {
 
     public TransactionBudget(long maxDurationMillis) {
         if (maxDurationMillis <= 0) {
-            throw new IllegalArgumentException("Ngân sách phải dương");
+            throw new IllegalArgumentException("Budget must be positive");
         }
         this.budgetNanos = TimeUnit.MILLISECONDS.toNanos(maxDurationMillis);
         this.startedNanos = System.nanoTime();
@@ -393,10 +393,10 @@ public final class TransactionBudget {
         long remaining = budgetNanos - elapsed;
 
         if (remaining <= 0) {
-            throw new SQLTimeoutException("Đã hết ngân sách transaction");
+            throw new SQLTimeoutException("Transaction budget exhausted");
         }
 
-        // Làm tròn LÊN để tránh 0 = không có timeout trong JDBC.
+        // Round UP to avoid 0, which disables query timeout in JDBC.
         long billion = TimeUnit.SECONDS.toNanos(1);
         long seconds = remaining / billion;
         if (remaining % billion != 0) {
@@ -407,13 +407,13 @@ public final class TransactionBudget {
 
     public void requireRemaining() throws SQLTimeoutException {
         if (System.nanoTime() - startedNanos >= budgetNanos) {
-            throw new SQLTimeoutException("Đã hết ngân sách transaction");
+            throw new SQLTimeoutException("Transaction budget exhausted");
         }
     }
 }
 ```
 
-Cách dùng khi **chính ứng dụng sở hữu transaction JDBC**:
+Usage when **the application itself owns the JDBC transaction**:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -431,11 +431,11 @@ try (Connection connection = dataSource.getConnection()) {
             ps.setInt(3, quantity);
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không đủ hàng hoặc thiếu product");
+                throw new SQLException("Insufficient stock or missing product");
             }
         }
 
-        // Nếu code đã tiêu hết ngân sách thì không chọn đường commit.
+        // If budget expired in Java before commit, do not proceed to commit.
         budget.requireRemaining();
         connection.commit();
 
@@ -450,112 +450,112 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đoạn sử dụng giả định biến `dataSource`, `quantity`, `productId` được tầng gọi cung cấp và đã kiểm tra; đây là mẫu về **time budget**, không phải toàn bộ service nghiệp vụ.
+The snippet assumes `dataSource`, `quantity`, and `productId` are supplied and validated by the caller; it illustrates **time budgeting**, not a complete business service.
 
-### Giới hạn của mẫu deadline
+### Limits of the Deadline Pattern
 
-Mẫu ở trên **không phải bộ cưỡng chế transaction kết thúc trong đúng 3 giây**:
+The pattern above **does not strictly enforce finishing in 3 seconds**:
 
-- `setQueryTimeout()` nhận **số giây nguyên**. Nếu còn 100 ms, làm tròn lên 1 giây có thể cho phép statement chạy quá thời gian còn lại. Làm tròn xuống `0` còn nguy hiểm hơn vì có nghĩa “không có query timeout”.
-- `requireRemaining()` kiểm tra trước commit; `commit()` vẫn có thể chờ lâu hơn ngân sách, và không có một `Connection.setCommitTimeout(...)` chuẩn dùng chung.
-- Thời điểm thực thi hủy, phát hiện lỗi timeout và khả năng giữ trạng thái transaction sau lỗi phụ thuộc driver/DBMS.
-- Đếm thời gian bằng `System.nanoTime()` **không tự hủy thread** hoặc câu SQL đang chạy. Nếu cần yêu cầu hủy, phải thiết kế tích hợp `Statement.cancel()` hoặc cơ chế phía server/manager.
-- Không thể xem một `SQLTimeoutException` là bằng chứng chắc chắn không có thay đổi nào đã xảy ra. Cần rollback, xử lý lỗi rollback và đối soát trong tình huống kết quả commit không rõ.
+- `setQueryTimeout()` accepts **whole integer seconds**. With 100 ms remaining, rounding up to 1 second allows the statement to overshoot the budget. Rounding down to `0` would be worse because `0` means "no timeout".
+- `requireRemaining()` checks before commit; `commit()` itself can still block past the budget, and there is no portable `Connection.setCommitTimeout(...)`.
+- Cancellation latency, timeout detection, and transaction state after a timeout depend on the driver and DBMS.
+- Checking `System.nanoTime()` **does not interrupt a running SQL statement or thread**. Active cancellation requires integrating `Statement.cancel()` or server/manager limits.
+- Never treat a `SQLTimeoutException` as proof that no changes occurred. Roll back, handle rollback failures, and reconcile when commit outcomes are uncertain.
 
-Vì thế, nên kết hợp deadline ở tầng request với giới hạn statement/transaction **do chính DBMS hoặc framework hỗ trợ**, thay vì tuyên bố đoạn code trên đảm bảo hard SLA.
+Therefore, combine request-level deadlines with **DBMS- or framework-enforced** statement/transaction limits rather than claiming this helper guarantees hard SLAs.
 
-## 10. Đọc ResultSet lớn cũng giữ connection lâu
+## 10. Reading Large `ResultSet`s Also Holds Connections Open
 
-Một câu `SELECT` có thể thực thi nhanh nhưng trả **500.000 hàng**. Ứng dụng duyệt hết các hàng bằng `ResultSet.next()` trong nhiều phút, giữ `Connection` suốt quá trình đó. `setQueryTimeout(5)` không bảo đảm toàn bộ vòng lặp `rs.next()` và xử lý Java hoàn tất trong 5 giây trên mọi driver.
+A `SELECT` can execute quickly yet return **500,000 rows**. Iterating through `ResultSet.next()` for minutes keeps `Connection` checked out the whole time. `setQueryTimeout(5)` does not guarantee the entire `rs.next()` loop and Java processing finish in 5 seconds across all drivers.
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(
              "SELECT id, payload FROM event_log ORDER BY id")) {
 
-    ps.setFetchSize(500); // Hint; streaming phụ thuộc driver.
+    ps.setFetchSize(500); // Hint; streaming depends on driver.
     ps.setQueryTimeout(30);
 
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
-            // Chỉ trích xuất giá trị cần thiết.
+            // Extract only needed values.
             long id = rs.getLong("id");
             String payload = rs.getString("payload");
 
-            // Tránh gọi HTTP chậm ngay trong vòng lặp giữ connection.
+            // Avoid slow HTTP calls inside a connection-holding loop.
             consumeLocally(id, payload);
         }
     }
 }
 ```
 
-Đoạn này là minh họa; `consumeLocally` do ứng dụng định nghĩa, không phải API JDBC. Nó chỉ nên xử lý nhanh hoặc ghi vào một cấu trúc giới hạn dung lượng, tránh gom toàn bộ kết quả vào List.
+This is illustrative; `consumeLocally` is application-defined, not a JDBC API. It should process quickly or write to bounded memory rather than buffering all rows into a `List`.
 
-Các lựa chọn để rút ngắn thời gian giữ kết nối:
+Ways to shorten connection hold time:
 
-- Chỉ `SELECT` các cột thực sự cần, có điều kiện lọc và chỉ mục phù hợp.
-- Giới hạn số hàng bằng SQL (pagination/`FETCH FIRST`/`LIMIT` theo DBMS) nếu không cần toàn bộ dữ liệu.
-- Với tác vụ xử lý lâu, dùng **keyset pagination** và checkpoint để mượn/trả kết nối giữa các trang.
-- Nếu cần streaming một `ResultSet` lớn, chọn `fetchSize` dựa trên hàng, mạng và driver; kết thúc cursor/transaction đúng lúc.
-- Với payload LOB lớn, cân nhắc streaming từng cột theo khả năng driver, không mặc định `getString()/getBytes()` luôn an toàn bộ nhớ.
-- Tránh tạo transaction đọc dài không cần thiết hoặc giữ snapshot quá lâu trên DBMS dùng MVCC.
+- `SELECT` only needed columns, with selective predicates and appropriate indexes.
+- Limit rows in SQL (pagination/`FETCH FIRST`/`LIMIT` per DBMS) when the full dataset is unnecessary.
+- For long-running batch scans, use **keyset pagination** and checkpoints so connections are borrowed and released per page.
+- When streaming a large `ResultSet` is required, tune `fetchSize` for row width, network, and driver; close cursors/transactions promptly.
+- For large LOB payloads, stream per column when supported by the driver instead of assuming `getString()/getBytes()` fits safely in memory.
+- Avoid long read transactions or pinned snapshots on MVCC databases when unnecessary.
 
-**Đánh đổi:** phân trang nhiều transaction có thể nhìn thấy dữ liệu thay đổi giữa các trang; một transaction snapshot dài có thể nhất quán hơn nhưng tốn tài nguyên. Lựa chọn theo yêu cầu nhất quán, không chỉ theo hold time.
+**Trade-off:** paging across multiple transactions can see concurrent modifications between pages; one long snapshot transaction gives consistency at the expense of server resources. Decide based on consistency requirements, not hold time alone.
 
-## 11. Vì sao gọi dịch vụ ngoài bên trong transaction là rủi ro?
+## 11. Why Calling External Services Inside a Transaction Is Risky
 
-Giả sử quy trình thanh toán:
+Suppose a payment flow does:
 
 ```text
 BEGIN DB transaction
-  1. UPDATE trạng thái đơn hàng
-  2. Gọi cổng thanh toán qua HTTP (có thể timeout)
-  3. INSERT lịch sử thanh toán
+  1. UPDATE order status
+  2. Call payment gateway over HTTP (can time out)
+  3. INSERT payment history
 COMMIT DB transaction
 ```
 
-Nếu bước 2 chờ 10 giây, connection và transaction đã mở có thể bị giữ suốt khoảng đó. Hơn nữa, transaction JDBC trên một DB **không thể rollback thanh toán đã xử lý thành công tại cổng thanh toán** chỉ bằng `Connection.rollback()`.
+If step 2 stalls for 10 seconds, the open connection and transaction are held the entire time. Worse, a JDBC database transaction **cannot roll back a payment already processed by an external gateway** via `Connection.rollback()`.
 
-Cách tổ chức thường phù hợp hơn là tách phần DB transaction và tương tác bên ngoài bằng một mô hình phối hợp rõ ràng:
+Usually a better structure separates DB transactions from external calls using explicit coordination:
 
-- **Transactional outbox:** transaction DB ngắn ghi trạng thái và một bản ghi sự kiện cần phát, commit; worker gửi ra ngoài sau, có idempotency.
-- **Saga/compensation:** mỗi bước có transaction cục bộ, xử lý lỗi bằng thao tác bù phù hợp.
-- **Idempotency key:** cùng một yêu cầu gửi lại không tạo tác động thanh toán hoặc đặt hàng trùng lặp.
-- **Truy vấn trạng thái/đối soát:** khi phản hồi HTTP/commit bị mất, xác định trạng thái thực trước khi gửi lại.
+- **Transactional outbox:** a short DB transaction writes state and an outbox event row, then commits; a worker delivers externally later with idempotency.
+- **Saga/compensation:** each step runs a local transaction, handling failures via compensating actions.
+- **Idempotency keys:** retried requests avoid duplicate charges or orders.
+- **Status inquiry/reconciliation:** when an HTTP or commit response is lost, query actual status before retrying.
 
-Không tự động kết luận mọi lời gọi HTTP giữa hai câu SQL đều phải xóa: đôi khi nghiệp vụ có ràng buộc đặc biệt. Tuy nhiên, cần nhận thức rằng **giữ transaction DB mở không tạo atomicity giữa DB và dịch vụ HTTP**.
+Do not blindly claim every HTTP call between two SQL statements must disappear: occasional special workflows have strict requirements. Still, understand that **holding a DB transaction open never provides atomicity across a DB and an HTTP service**.
 
-## 12. Giới hạn ở DBMS và pooling: lớp phòng vệ bổ sung
+## 12. DBMS and Pool Limits: Additional Safeguards
 
-### Server-side statement và transaction timeouts
+### Server-Side Statement and Transaction Timeouts
 
-Một số DBMS có cấu hình như:
+Many DBMSs offer settings such as:
 
-- **Statement timeout:** chấm dứt lệnh SQL vượt thời hạn.
-- **Lock wait timeout:** chấm dứt thao tác chờ khóa quá lâu.
-- **Idle-in-transaction timeout:** chấm dứt phiên/giao dịch nằm yên trong transaction vượt ngưỡng.
-- **Session/transaction resource limits:** các giới hạn khác theo sản phẩm.
+- **Statement timeout:** cancels SQL statements exceeding a threshold.
+- **Lock wait timeout:** aborts statements waiting too long for locks.
+- **Idle-in-transaction timeout:** terminates sessions sitting idle inside open transactions.
+- **Session/transaction resource limits:** product-specific quotas.
 
-Tên cấu hình, đơn vị, cấp session hay cấp database, quyền thay đổi và hành vi rollback **không giống nhau** giữa PostgreSQL, MySQL, SQL Server, Oracle và các hệ khác. Ví dụ một DBMS có “idle in transaction” timeout không có nghĩa nó cung cấp một **maximum transaction duration** chung cho mọi transaction đang hoạt động.
+Setting names, units, session vs. database scope, required privileges, and rollback behavior **differ across PostgreSQL, MySQL, SQL Server, Oracle, and others**. Having an "idle in transaction" timeout does not mean a DBMS provides a universal **maximum active transaction duration** across busy transactions.
 
-**Không dùng SQL cấu hình đặc thù DBMS như một cú pháp JDBC chuẩn.** Nếu thiết lập biến session ở kết nối lấy từ pool, cần xác định nó có tồn tại sang lần mượn sau không và pool có reset được không. Không để request A âm thầm thay timeout của request B.
+**Never treat DBMS-specific session configuration SQL as portable JDBC.** If you set session variables on pooled connections, check whether they persist to the next borrower and whether the pool resets them. Never let Request A silently change Request B's timeout.
 
-### Pool acquisition timeout và connection leak detection
+### Pool Acquisition Timeout and Connection Leak Detection
 
-Một pooled `DataSource` có thể có:
+A pooled `DataSource` typically provides:
 
-- **Acquisition timeout:** thời gian chờ lấy `Connection`. Đây là giới hạn **trước** khi một handle được mượn.
-- **Leak detection threshold:** cảnh báo khi handle được giữ quá lâu. Cảnh báo không có nghĩa pool sẽ cắt transaction đang chạy một cách an toàn.
-- **Max lifetime/idle timeout:** chính sách tuổi đời hoặc thời gian nhàn rỗi của kết nối vật lý. Không thay thế việc ứng dụng `close()` handle đúng thời điểm.
-- **Metrics active/idle/pending:** theo dõi mức bão hòa kết nối.
+- **Acquisition timeout:** wait limit when calling `getConnection()`. This bounds time **before** borrowing a handle.
+- **Leak detection threshold:** logs a warning when a handle stays checked out too long. Warnings do not mean the pool can safely abort an active transaction.
+- **Max lifetime/idle timeout:** age and idle eviction policies for physical connections. They do not replace closing handles promptly in application code.
+- **Active/idle/pending metrics:** track connection saturation.
 
-Không tăng pool size vô hạn để che giấu transaction chậm. Một pool lớn có thể làm tăng số truy vấn đồng thời vượt khả năng của DBMS, kéo dài transaction và khiến thời gian giữ kết nối càng cao.
+Never expand pool size indefinitely to hide slow transactions. Oversized pools drive DB concurrency past saturation, making transactions even slower and driving hold times higher.
 
-## 13. Đo hold time và transaction time trong ứng dụng
+## 13. Measuring Hold Time and Transaction Time in the Application
 
-Để biết một thay đổi có cải thiện hiệu năng hay không, cần phân biệt **thời gian chờ mượn connection** với **thời gian giữ connection sau khi đã mượn**.
+To verify whether an optimization actually helped, separate **waiting to borrow a connection** from **holding the connection after acquiring it**.
 
-Mẫu đo:
+Measurement pattern:
 
 ```java
 import java.sql.Connection;
@@ -570,8 +570,8 @@ public static void measuredRead(DataSource dataSource)
         long acquiredAt = System.nanoTime();
 
         try {
-            // Thực hiện JDBC đã chuẩn bị, đóng statement/result set.
-            // Đây là ví dụ đo thời gian, không thay thế SQL thực tế.
+            // Execute prepared JDBC work and close statements/result sets.
+            // Timing skeleton only; replace with actual SQL work.
         } finally {
             long beforeClose = System.nanoTime();
             double borrowMs = (acquiredAt - borrowStarted) / 1_000_000.0;
@@ -583,16 +583,16 @@ public static void measuredRead(DataSource dataSource)
 }
 ```
 
-**Giới hạn phép đo:** `holdApproxMs` ở trên đo từ nhận handle đến **ngay trước lúc tự động `close()`**; nó chưa tính thời gian thực thi `close()`. Nếu muốn đo chính xác thời điểm trả handle cho pool, cần instrumentation ở pool hoặc bọc ranh giới `close()`; không gắn nhãn kết quả mẫu là “thời gian giữ kết nối tuyệt đối”.
+**Measurement limitation:** `holdApproxMs` measures from handle acquisition to **right before automatic `close()`**; it omits the time spent inside `close()`. To time exact pool return, instrument the pool or wrap the `close()` boundary; do not label this approximation as "exact total connection hold time".
 
-Tương tự, để đo thời gian của một transaction ở tầng ứng dụng:
+Similarly, to measure application-level transaction scope:
 
 ```java
 long transactionStarted = System.nanoTime();
 
 connection.setAutoCommit(false);
 try {
-    // Các thao tác JDBC trong transaction.
+    // JDBC operations inside the transaction.
     connection.commit();
 } catch (SQLException | RuntimeException error) {
     try {
@@ -608,128 +608,128 @@ try {
 }
 ```
 
-Mẫu này giả định connection do tầng ngoài quản lý và chỉ dành để minh họa đo phạm vi transaction. **Đừng đặt transaction này trong cùng transaction của framework** rồi tự gọi commit nếu transaction manager đang sở hữu ranh giới đó.
+This snippet assumes the connection is managed externally and solely illustrates transaction timing. **Never run this manual commit/rollback block inside a framework-managed transaction** where a transaction manager owns the boundary.
 
-### Đo trên pool và DBMS
+### Pool and DBMS Metrics
 
-Bên cạnh số đo Java, cần theo dõi:
+Alongside Java timings, track:
 
-| Chỉ số | Điều giúp chẩn đoán |
+| Metric | What It Diagnoses |
 |---|---|
-| `getConnection()` acquisition latency p95/p99 | Request có phải chờ pool vì connection bị giữ lâu không? |
-| Connection active/idle/pending | Pool có bão hòa thường xuyên không? |
-| Connection hold time p50/p95/p99 | Có request giữ kết nối bất thường so với SQL execution time không? |
-| Transaction age/duration ở DBMS | Có giao dịch lâu tồn tại trong server không? |
-| Idle-in-transaction sessions | Có code mở transaction rồi đứng chờ ngoài DB không? |
-| Lock wait / blocked sessions | Transaction nào đang chặn transaction khác? |
-| Statement execution/fetch duration | Truy vấn chậm ở SQL, network hay khi duyệt `ResultSet`? |
-| DB CPU, I/O, log, MVCC/vacuum pressure | Phần tài nguyên nào giới hạn throughput? |
-| Commit/rollback errors | Có transaction thất bại hoặc kết quả commit chưa xác định không? |
+| `getConnection()` acquisition latency p95/p99 | Are requests queuing behind long-held connections? |
+| Active/idle/pending connections | Is the pool saturating regularly? |
+| Connection hold time p50/p95/p99 | Do requests hold connections disproportionately longer than SQL execution? |
+| DBMS transaction age/duration | Are long-lived transactions lingering on the server? |
+| Idle-in-transaction sessions | Is application code opening transactions and stalling outside the DB? |
+| Lock waits / blocked sessions | Which transactions are blocking others? |
+| Statement execution/fetch duration | Are queries slow in SQL, network, or `ResultSet` iteration? |
+| DB CPU, I/O, logs, MVCC/vacuum pressure | Which server resource limits throughput? |
+| Commit/rollback errors | Are transactions failing or leaving uncertain commit states? |
 
-**Không log toàn bộ SQL chứa thông tin nhạy cảm hoặc dữ liệu tham số người dùng**. Dùng tên truy vấn, trace ID, thời gian, SQLState, mã lỗi và trạng thái transaction; tránh ghi thông tin xác thực hoặc payload bí mật.
+**Never log raw SQL containing sensitive data or user parameters.** Log query names, trace IDs, durations, SQLState, error codes, and transaction status; keep credentials and secret payloads out of logs.
 
-## 14. Các tình huống sai thường gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Mượn connection từ đầu request rồi gọi HTTP, xử lý CPU trước khi dùng DB | Chiếm slot pool dù không có SQL đang chạy. | Chuẩn bị dữ liệu trước, mượn gần lúc chạy SQL. |
-| Mở transaction bao quanh cả việc gửi email/thông báo | Giữ khóa/snapshot lâu, rollback DB không rollback được email. | Tách công việc, outbox hoặc quy trình phối hợp phù hợp. |
-| Nghĩ `setAutoCommit(false)` là đủ để có timeout giao dịch | JDBC không tự giới hạn tổng thời gian transaction. | Deadline + query timeout + cơ chế DBMS/framework phù hợp. |
-| Coi `setQueryTimeout(5)` bảo đảm connection được trả sau 5 giây | Query timeout không bao phủ mọi bước fetch/commit/Java. | Đo hold time, quản lý toàn bộ vòng đời và deadline. |
-| Đóng connection khi transaction chưa rõ commit/rollback | Pool phải xử lý trạng thái dở dang, có thể rò rỉ tài nguyên hoặc lỗi. | Kết thúc transaction tường minh trước `close()`. |
-| Gọi `setAutoCommit(true)` để reset khi chưa rollback | Có thể commit thay đổi đang chờ. | Rollback/commit theo nghiệp vụ trước khi reset trạng thái. |
-| Quên đóng `ResultSet` lớn | Giữ cursor, statement, connection lâu hơn cần thiết. | Dùng try-with-resources và tiêu thụ dữ liệu đúng cách. |
-| Tạo List chứa mọi hàng vì đã có `fetchSize` nhỏ | Heap vẫn tăng theo toàn bộ kết quả. | Streaming hoặc phân trang/checkpoint. |
-| Tách mỗi SQL thành một connection để rút hold time | Các thao tác mất atomicity và có thể thấy dữ liệu không nhất quán. | Giữ các bước cần nguyên tử trong một transaction ngắn. |
-| Transaction lỗi nhưng chỉ retry một statement trong chuỗi | Trạng thái transaction có thể đã không dùng được hoặc đã có tác động trước đó. | Rollback, rồi retry toàn transaction khi an toàn. |
-| Hủy JDBC bằng `Thread.interrupt()` và tin chắc SQL dừng ngay | Driver/DBMS có thể vẫn đang chạy câu lệnh. | Dùng `Statement.cancel()` khi hỗ trợ, quản lý trạng thái JDBC. |
-| Mỗi request tự đặt session timeout rồi không reset | Timeout khác nhau giữa borrowers của pool. | Cấu hình nhất quán, reset theo hợp đồng pool. |
-| Tăng max pool size để giải quyết mọi timeout | DBMS có thể quá tải và transaction chậm hơn. | Điều tra hold time, SQL, lock và workload trước. |
-| Retry ngay sau mất mạng lúc `commit()` | Có thể thực hiện trùng một nghiệp vụ đã commit. | Idempotency, đối soát và quản lý trạng thái không chắc chắn. |
+| Borrowing a connection upfront, then calling HTTP or heavy CPU before DB work | Ties up pool slots while no SQL runs. | Prepare inputs first; borrow right before SQL. |
+| Wrapping email/notification delivery inside a DB transaction | Holds locks/snapshots long; DB rollback cannot unsend emails. | Decouple work via outbox or proper coordination. |
+| Thinking `setAutoCommit(false)` sets a transaction timeout | JDBC never caps total transaction time automatically. | Combine deadlines, query timeouts, and DBMS/framework limits. |
+| Treating `setQueryTimeout(5)` as a 5-second connection-return guarantee | Query timeout does not cover fetch loops, commits, or Java work. | Measure hold time, manage full lifecycles and budgets. |
+| Closing a connection with an unresolved transaction state | Pool must clean up messy state; risks leaks or errors. | Explicitly commit or roll back before `close()`. |
+| Resetting `setAutoCommit(true)` before rolling back | Can implicitly commit pending changes. | Roll back or commit per business logic before resetting state. |
+| Leaving large `ResultSet`s open | Pins cursors, statements, and connections longer than needed. | Use `try-with-resources` and consume promptly. |
+| Buffering all rows into a `List` despite small `fetchSize` | Heap still grows with entire result set. | Stream or use keyset pagination/checkpoints. |
+| Splitting every SQL onto its own connection just to cut hold time | Breaks atomicity and exposes inconsistent reads. | Keep atomic steps together in one short transaction. |
+| Retrying one failed statement inside an errored transaction | Transaction state may be unusable or partially applied. | Roll back and retry the whole transaction safely when idempotent. |
+| Canceling JDBC via `Thread.interrupt()` assuming SQL stops immediately | Driver/DBMS may keep running the statement. | Use `Statement.cancel()` when supported and manage JDBC state. |
+| Setting per-request session timeouts without resetting | Different timeouts leak across pool borrowers. | Configure consistently and reset per pool contract. |
+| Raising max pool size to fix all timeouts | Can overload DBMS and slow transactions further. | Investigate hold time, SQL, locks, and workload first. |
+| Retrying immediately after network drop during `commit()` | Can duplicate already-committed business actions. | Use idempotency, reconciliation, and uncertain-state handling. |
 
-## 15. Thực hành đo và rút ngắn thời gian giữ tài nguyên
+## 15. Practice: Measuring and Shortening Resource Hold Times
 
-Thực hiện trên cơ sở dữ liệu kiểm thử, với một pool có metrics và giới hạn hợp lý. Không giữ khóa dài hoặc gây timeout chủ đích trên dữ liệu dùng chung.
+Run these against a test database with a monitored pool and sensible limits. Never hold artificial locks or induce timeouts on shared data.
 
-### Bài 1 — Mượn connection sớm so với mượn muộn
+### Exercise 1 — Early Borrow vs. Late Borrow
 
-1. Tạo endpoint mô phỏng có một câu `SELECT` nhanh và một hàm `sleep`/tính toán không dùng DB khoảng vài trăm mili giây.
-2. Lần A, gọi `getConnection()` trước khi chờ; lần B, gọi sau khi chờ.
-3. So sánh request latency, connection hold time và số pending trong pool khi tăng concurrency.
-4. Giải thích vì sao thời gian request không nhất thiết đổi nhiều dù throughput pool cải thiện.
+1. Build a simulated endpoint running a fast `SELECT` plus a few hundred milliseconds of non-DB `sleep`/computation.
+2. In Run A, call `getConnection()` before the wait; in Run B, call it after the wait.
+3. Compare request latency, connection hold time, and pool pending queue under increasing concurrency.
+4. Explain why request latency barely changes even as pool throughput rises.
 
-### Bài 2 — Transaction ngắn và transaction giữ khóa
+### Exercise 2 — Short vs. Lock-Holding Transactions
 
-1. Kết nối A bắt đầu transaction, `UPDATE` một hàng rồi chưa commit.
-2. Kết nối B thử cập nhật cùng hàng; đo lock wait hoặc lỗi timeout.
-3. Kết thúc A bằng `commit()`/`rollback()`, ghi nhận B có tiếp tục được hay không theo DBMS.
-4. Lặp lại khi A commit ngay sau `UPDATE` và so sánh thời gian chờ.
+1. Connection A starts a transaction, `UPDATE`s a row, and pauses before committing.
+2. Connection B tries updating the same row; measure lock wait or timeout error.
+3. Finish A with `commit()`/`rollback()`, observing whether B proceeds per DBMS behavior.
+4. Repeat with A committing immediately after `UPDATE` and compare wait times.
 
-### Bài 3 — SQL nhanh nhưng vòng lặp ResultSet chậm
+### Exercise 3 — Fast SQL, Slow `ResultSet` Loop
 
-Truy vấn hàng chục nghìn hàng, đo riêng `executeQuery()` và thời gian từ `rs.next()` đầu tiên tới khi đọc hết. Cố ý thêm một bước xử lý CPU nhỏ trên mỗi hàng; quan sát hold time. Thử chỉ lấy cột cần thiết, dùng fetch size phù hợp và phân trang nếu chấp nhận mô hình consistency đó.
+Query tens of thousands of rows, measuring `executeQuery()` separately from first `rs.next()` through completion. Intentionally add small per-row CPU work and watch hold time. Try trimming columns, tuning fetch size, and paginating if consistency requirements allow.
 
-### Bài 4 — Transaction budget theo từng statement
+### Exercise 4 — Per-Statement Transaction Budget
 
-Dùng `TransactionBudget` với thời gian thử nghiệm nhỏ. Trước mỗi câu SQL, gọi `secondsForNextStatement()`; trước commit gọi `requireRemaining()`. Thử cho phần tính toán tiêu hết ngân sách giữa hai câu SQL và xác minh nhánh lỗi rollback. Ghi nhận phép làm tròn giây **không thể bảo đảm hard deadline**.
+Use `TransactionBudget` with a short test timeout. Before each SQL call, invoke `secondsForNextStatement()`; before commit, invoke `requireRemaining()`. Exhaust the budget between two SQL calls and confirm the rollback path triggers. Note how integer-second rounding **cannot guarantee a hard deadline**.
 
-### Bài 5 — Pool bị chiếm hết
+### Exercise 5 — Pool Exhaustion
 
-Cấu hình pool rất nhỏ trong môi trường test, tạo nhiều request giữ connection lâu. Theo dõi active/idle/pending và acquisition timeout. Sau đó thu gọn phần không dùng DB ra ngoài ranh giới mượn connection, chạy lại cùng workload. Không mặc định tăng pool là cách sửa đúng.
+Configure a tiny pool in a test environment and send concurrent requests holding connections too long. Watch active/idle/pending counts and acquisition timeouts. Then move non-DB work outside the borrow scope and re-run the identical workload. Never treat pool-size increases as the default fix.
 
-### Bài 6 — Kiểm tra idle-in-transaction
+### Exercise 6 — Checking Idle-in-Transaction
 
-Nếu DBMS có metric tương ứng, bắt đầu transaction rồi để application tạm dừng không gọi SQL trong một khoảng thời gian ngắn có kiểm soát. Xem dashboard/số liệu session, sau đó rollback và đóng kết nối. Đọc tài liệu về giới hạn idle transaction cụ thể của DBMS; không áp dụng SQL cấu hình thử nghiệm lên pool sản xuất.
+If your DBMS exposes idle-in-transaction metrics, start a transaction and pause application code briefly without issuing SQL in a controlled test. Inspect session metrics, then roll back and close. Read your DBMS documentation on idle-transaction limits; never run experimental session-config SQL against production pools.
 
-### Bài 7 — Lỗi commit không rõ trạng thái
+### Exercise 7 — Uncertain Commit Outcomes
 
-Mô phỏng mất phản hồi ở tầng thử nghiệm khi commit, rồi kiểm tra khả năng đối soát theo `reservation_id`/business key. Phân biệt “đã commit nhưng client không nhận phản hồi” với “chưa commit”, và xây xử lý idempotent trước khi tự động retry.
+Simulate a dropped response during commit in a test harness, then reconcile using `reservation_id`/business key. Distinguish "committed, response lost" from "not committed", and build idempotent handling before enabling automatic retries.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. Connection hold time có luôn bằng transaction duration không?**
+**1. Is connection hold time always equal to transaction duration?**
 
-Không. Ứng dụng có thể giữ connection ngoài transaction; transaction có thể bắt đầu sau khi mượn handle. Thời điểm giao dịch thực sự hoạt động ở DBMS còn phụ thuộc driver và DBMS.
+No. An app can hold a connection outside a transaction, or start a transaction after borrowing the handle. When a transaction becomes active on the DBMS also depends on the driver and engine.
 
-**2. Vì sao một transaction đọc lớn có thể gây vấn đề hiệu năng dù không cập nhật hàng?**
+**2. Why can a large read-only transaction cause performance problems without updating rows?**
 
-Vì nó có thể giữ connection, cursor, snapshot hoặc các tài nguyên phiên; với MVCC còn có thể ảnh hưởng việc dọn phiên bản cũ.
+Because it can pin connections, cursors, snapshots, or session resources; under MVCC it can also interfere with cleaning up old row versions.
 
-**3. `Statement.setQueryTimeout(5)` có bảo đảm mọi transaction hoàn tất trong 5 giây không?**
+**3. Does `Statement.setQueryTimeout(5)` guarantee every transaction finishes within 5 seconds?**
 
-Không. Nó áp dụng cho thời gian thực thi statement theo driver, không bao trùm toàn bộ vòng lặp Java, fetch, các câu SQL khác hoặc commit.
+No. It targets driver-level statement execution time, not Java iteration loops, fetching, subsequent statements, or commit latency.
 
-**4. Có thể đóng connection mà chưa commit/rollback rồi trông chờ pool tự sửa không?**
+**4. Can you close a connection without committing/rolling back and trust the pool to fix it?**
 
-Không nên. Tầng sở hữu transaction phải kết thúc rõ ràng; hành vi pool khi nhận transaction dở dang khác nhau và không thay thế chính sách nghiệp vụ.
+No. The transaction owner must end transactions explicitly; pool behavior on dirty transactions varies and never replaces business error handling.
 
-**5. Khi nào nên tách tính toán ra khỏi transaction?**
+**5. When should computation be moved outside a transaction?**
 
-Khi tính toán không cần giữ snapshot hoặc khóa trong suốt thời gian thực hiện; phải xác minh lại dữ liệu bằng cập nhật nguyên tử, version check hoặc giải pháp nhất quán khác nếu trạng thái có thể đổi.
+Whenever the computation does not require holding a DB snapshot or locks throughout execution; re-verify data via atomic updates, version checks, or suitable consistency mechanisms if state might change concurrently.
 
-**6. Vì sao không nên gọi HTTP giữa hai câu SQL trong một transaction mở?**
+**6. Why should you avoid HTTP calls between two SQL statements in an open transaction?**
 
-Nó kéo dài thời gian giữ connection/khóa và không khiến HTTP trở thành một phần của atomic transaction DB. Cần cơ chế phối hợp như outbox/saga nếu hệ ngoài tham gia nghiệp vụ.
+It stretches connection and lock hold times without making the HTTP call atomic with the DB transaction. Use coordination patterns like outbox/saga when external systems participate.
 
-**7. TransactionBudget có thể làm timeout trước commit, vậy đã bảo đảm toàn bộ transaction kết thúc đúng hạn chưa?**
+**7. Since `TransactionBudget` can time out before commit, does it guarantee the whole transaction finishes on time?**
 
-Chưa. Mẫu chỉ kiểm tra ngân sách trước các bước, còn query timeout có độ phân giải giây và commit/rollback có thể chờ ngoài ngân sách.
+No. The pattern only checks budget between steps, while query timeouts have integer-second granularity and commit/rollback can still block past the budget.
 
-**8. Nếu pool có 20 kết nối, tăng thành 100 có phải luôn giúp giảm độ trễ không?**
+**8. If a pool has 20 connections, does growing it to 100 always lower latency?**
 
-Không. Nếu DBMS hoặc khóa là điểm nghẽn, quá nhiều kết nối đồng thời có thể làm tình hình xấu hơn. Phải quan sát hold time, lock wait và năng lực DB.
+No. If the DBMS or lock contention is the bottleneck, higher concurrency can make everything slower. Inspect hold time, lock waits, and DB capacity first.
 
-## 17. Checklist cho service/repository JDBC
+## 17. Checklist for JDBC Services and Repositories
 
-- **Ranh giới mượn:** đã tránh gọi `getConnection()` quá sớm và bảo đảm `close()` trên mọi đường đi?
-- **Ranh giới transaction:** các câu SQL cần nguyên tử có chạy trên cùng `Connection`, với `commit()/rollback()` rõ ràng?
-- **Tác vụ ngoài DB:** HTTP, email, xử lý CPU nặng và chờ người dùng có được đưa ra ngoài transaction khi phù hợp?
-- **Ngân sách:** đã phân biệt pool acquisition timeout, query timeout, lock/network timeout và deadline tổng, không coi bất kỳ loại nào là giải pháp duy nhất?
-- **Xử lý lỗi:** đã giữ `SQLState`, xử lý lỗi rollback, không retry mù khi kết quả commit không chắc chắn?
-- **Đọc dữ liệu lớn:** có projection hợp lý, fetch size đúng driver, phân trang/checkpoint khi phù hợp, và đóng `ResultSet` sớm?
-- **Đồng thời:** có chiến lược optimistic/pessimistic locking hoặc SQL nguyên tử để giữ đúng invariant khi thu ngắn transaction?
-- **Pool:** có giám sát acquisition latency, active/idle/pending, connection hold time p95/p99 và leak warnings?
-- **DBMS:** có quan sát transaction age, idle-in-transaction, lock wait và tài nguyên server?
-- **Kiểm chứng:** đã thử lỗi/timeout và đo hiệu quả trên DBMS, JDBC driver, mạng và workload gần sản xuất?
+- **Borrow boundary:** did you avoid calling `getConnection()` too early and guarantee `close()` on every path?
+- **Transaction boundary:** do SQL statements needing atomicity run on the same `Connection` with explicit `commit()/rollback()`?
+- **Non-DB work:** are HTTP calls, emails, heavy CPU work, and user waits moved outside transactions where appropriate?
+- **Time budgets:** did you distinguish pool acquisition timeout, query timeout, lock/network timeout, and overall deadline without treating any one setting as sufficient alone?
+- **Error handling:** do you preserve `SQLState`, handle rollback failures, and avoid blind retries on uncertain commits?
+- **Large reads:** do you use tight projections, driver-appropriate fetch sizes, pagination/checkpoints where suitable, and prompt `ResultSet` closing?
+- **Concurrency:** do you have optimistic/pessimistic locking or atomic SQL to protect invariants when shortening transactions?
+- **Pool observability:** are you tracking acquisition latency, active/idle/pending counts, p95/p99 hold times, and leak warnings?
+- **DBMS observability:** are you tracking transaction age, idle-in-transaction sessions, lock waits, and server resources?
+- **Verification:** have you tested errors/timeouts and measured gains on a DBMS, JDBC driver, network, and workload close to production?
 
-**Ghi nhớ:** Tối ưu JDBC không chỉ là làm cho `executeQuery()` chạy nhanh, mà còn là **giảm thời gian giữ `Connection` và transaction trong khi vẫn giữ đúng quy tắc nghiệp vụ**. Hãy chuẩn bị công việc ngoài DB trước, mượn connection khi cần, gom những câu SQL phải nguyên tử vào transaction ngắn, kiểm soát deadline và timeout ở nhiều tầng, đóng tài nguyên và đo số liệu từ ứng dụng, pool lẫn DBMS. Không hy sinh atomicity hoặc phỏng đoán trạng thái commit chỉ để đạt thời gian giữ kết nối thấp.
+**Key takeaway:** Optimizing JDBC is not only about making `executeQuery()` fast, but also **minimizing `Connection` hold times and transaction durations while preserving business invariants**. Complete non-DB work beforehand, borrow connections just in time, keep atomic SQL operations in tight transactions, enforce layered deadlines and timeouts, close resources reliably, and measure from the application, pool, and DBMS sides. Never compromise atomicity or guess commit outcomes merely to report shorter hold times.

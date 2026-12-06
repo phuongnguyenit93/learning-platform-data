@@ -1,1029 +1,1029 @@
-# Đánh giá lỗi control plane so với lỗi data plane
+# Evaluating Control-Plane Failures vs. Data-Plane Failures
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích ranh giới giữa **control plane** (lớp quản lý, điều phối và phân phối cấu hình/chính sách) với **data plane** (lớp trực tiếp chuyển tiếp traffic hoặc xử lý request).
-- Nhận diện tình huống control plane lỗi nhưng data plane hiện hữu vẫn phục vụ; hiểu rủi ro khi không thể scale, thay đổi route, cập nhật certificate, reconcile hoặc phục hồi workload.
-- Nhận diện tình huống control plane khỏe nhưng data plane lỗi do forwarding, listener, route, proxy, CNI/eBPF, target, connection, application hoặc dependency.
-- Phân biệt **API health**, **control-loop health**, **configuration propagation**, **data-plane forwarding** và **business outcome**.
-- Chẩn đoán theo kiến trúc Kubernetes, cloud service, SDN/network, service mesh, DNS/CDN và hệ thống dữ liệu; hiểu ranh giới khác nhau theo nhà cung cấp.
-- Dùng telemetry độc lập, synthetic từ nhiều vantage point, logs/metrics/traces, trạng thái route/target và bằng chứng người dùng để tìm failure domain.
-- Thực hiện phép kiểm tra chủ yếu chỉ đọc bằng Kubernetes, Linux và công cụ quan sát được cấp quyền; nhận biết khi control plane mất khiến lệnh quản trị không còn dùng được.
-- Tổ chức Incident Command, phân vai Platform, Network, Application, Data, Security và provider liaison; ghi giả thuyết, quyết định, operator, guardrail và mức chắc chắn.
-- Chọn mitigation phù hợp: bảo toàn data plane đang phục vụ khi control plane lỗi; khôi phục forwarding/traffic path khi data plane lỗi; tránh thay đổi diện rộng hoặc tạo reconciliation storm.
-- Xác minh recovery bằng SLI, synthetic end-to-end, dữ liệu, backlog, khả năng điều phối và mức dự phòng; bàn giao ca và viết postmortem không đổ lỗi.
+- Explain the boundary between the **control plane** (management, orchestration, and configuration/policy distribution layer) and the **data plane** (layer directly forwarding traffic or processing requests).
+- Recognize scenarios where the control plane fails while the existing data plane continues serving; understand risks when unable to scale, modify routes, rotate certificates, reconcile, or recover workloads.
+- Recognize scenarios where the control plane is healthy while the data plane fails due to forwarding, listeners, routes, proxies, CNI/eBPF, targets, connections, applications, or dependencies.
+- Distinguish **API health**, **control-loop health**, **configuration propagation**, **data-plane forwarding**, and **business outcome**.
+- Diagnose across Kubernetes, cloud services, SDN/networking, service mesh, DNS/CDN, and data systems; understand boundaries that vary by provider.
+- Use independent telemetry, multi-vantage synthetics, logs/metrics/traces, route/target states, and user evidence to locate the failure domain.
+- Run primarily read-only checks with Kubernetes, Linux, and authorized observability tools; recognize when control-plane loss renders management commands unusable.
+- Organize Incident Command, assigning Platform, Network, Application, Data, Security, and provider liaison roles; record hypotheses, decisions, operators, guardrails, and confidence levels.
+- Choose fitting mitigations: preserving serving data planes during control-plane failures; restoring forwarding/traffic paths during data-plane failures; avoiding broad changes or triggering reconciliation storms.
+- Verify recovery via SLIs, end-to-end synthetics, data, backlog, orchestration capability, and redundancy levels; perform shift handovers and write blameless postmortems.
 
-Bài thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ **phát hiện, phân cấp tác động, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập**. Trong sự cố phân tầng, câu hỏi không chỉ là “API quản trị có xanh không?” mà là **người dùng có đang đi qua data plane thành công, và hệ thống có còn khả năng tự điều phối khi trạng thái thay đổi không?**
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capability from **detection, impact triage, Incident Command, investigation, mitigation, and recovery verification** through **emergency communications, blameless postmortems, runbook improvements, and drills**. In layered incidents, the question is not just "is the management API green?" but **are users succeeding across the data plane, and can the system still orchestrate itself when state changes?**
 
-> **Nguyên tắc:** Control plane không phản hồi không tự động có nghĩa data plane đã dừng. Data plane đang phục vụ không có nghĩa hệ thống còn khả năng scale, failover hoặc sửa cấu hình. Control plane khỏe không bảo đảm request đi đúng đường. Hãy kiểm tra **hai lớp riêng biệt và kết quả nghiệp vụ**, đồng thời đánh giá rủi ro khi một lớp không thể hỗ trợ lớp còn lại.
+> **Principle:** An unresponsive control plane does not automatically mean the data plane has stopped. A serving data plane does not mean the system can still scale, fail over, or change config. A healthy control plane does not guarantee requests travel the right path. Inspect **both planes separately alongside business outcomes**, while assessing risks when one plane cannot support the other.
 
-## 1. Khái niệm và ranh giới
+## 1. Concepts and Boundaries
 
-### 1.1. Control plane là gì?
+### 1.1. What Is the Control Plane?
 
-**Control plane** chịu trách nhiệm quản lý trạng thái, ra quyết định điều phối, tính toán đường đi/chính sách hoặc phân phối cấu hình tới các thành phần thực thi. Tùy kiến trúc, nó có thể bao gồm:
+The **control plane** manages state, makes orchestration decisions, computes paths/policies, or distributes configuration to execution components. Depending on architecture, it may include:
 
-- API quản trị, control API và hệ thống lưu trạng thái cấu hình.
-- Scheduler, controller, reconciler và autoscaler.
-- Bộ tính toán route, policy, endpoint, target, certificate hoặc service discovery.
-- Hệ thống quản lý identity, quyền, secret và cấu hình.
-- Controller của network, load balancer, service mesh, DNS/CDN và storage.
-- Cơ chế orchestration, rollout, failover và health-driven automation.
+- Management APIs, control APIs, and configuration state stores.
+- Schedulers, controllers, reconcilers, and autoscalers.
+- Route, policy, endpoint, target, certificate, or service discovery computation engines.
+- Systems managing identity, permissions, secrets, and configuration.
+- Network, load balancer, service mesh, DNS/CDN, and storage controllers.
+- Orchestration, rollout, failover, and health-driven automation mechanisms.
 
-Control plane thường **định nghĩa hoặc cập nhật điều data plane nên làm**. Nó không nhất thiết xử lý trực tiếp từng request của khách hàng.
+The control plane typically **defines or updates what the data plane should do**. It does not necessarily handle individual customer requests directly.
 
-### 1.2. Data plane là gì?
+### 1.2. What Is the Data Plane?
 
-**Data plane** trực tiếp thực hiện đường phục vụ hoặc chuyển tiếp dữ liệu:
+The **data plane** directly executes the serving or data-forwarding path:
 
-- Router/switch thực hiện forwarding theo bảng chuyển tiếp.
-- Load balancer/proxy nhận kết nối và chuyển tới backend.
-- Envoy hoặc proxy sidecar xử lý request theo cấu hình đang được nạp.
-- Pod/VM chạy ứng dụng, xử lý business logic.
-- Network datapath của CNI/eBPF chuyển gói tin giữa Pod/Node.
-- Database, queue, storage hoặc API service xử lý thao tác dữ liệu theo thiết kế sản phẩm.
+- Routers/switches forwarding packets based on forwarding tables.
+- Load balancers/proxies accepting connections and routing to backends.
+- Envoy or sidecar proxies processing requests using currently loaded configuration.
+- Pods/VMs running applications and executing business logic.
+- CNI/eBPF network datapaths moving packets between Pods/Nodes.
+- Databases, queues, storage, or API services executing data operations per product design.
 
-Data plane là nơi cần đo **request, packet, transaction, latency, error và tính đúng của dữ liệu**.
+The data plane is where **requests, packets, transactions, latency, errors, and data correctness** must be measured.
 
-### 1.3. Management plane có thể là lớp thứ ba
+### 1.3. The Management Plane Can Be a Third Layer
 
-Một số kiến trúc phân biệt:
+Some architectures separate:
 
-- **Management plane:** quản trị tài khoản, provisioning, billing, identity, inventory, policy tổng thể.
-- **Control plane:** điều phối, tính toán và phân phối trạng thái vận hành.
-- **Data plane:** thực thi traffic hoặc thao tác dữ liệu.
+- **Management plane:** account administration, provisioning, billing, identity, inventory, overarching policies.
+- **Control plane:** orchestrating, computing, and distributing operational state.
+- **Data plane:** executing live traffic or data operations.
 
-Một sản phẩm có thể gộp management/control plane hoặc dùng tên khác. Không áp đặt thuật ngữ của một vendor lên toàn bộ hệ thống; hãy hỏi **thành phần nào ra quyết định, thành phần nào thực thi, và API nào đang phục vụ người dùng**.
+Some products merge management/control planes or use different names. Never force one vendor's terminology onto every system; instead ask **which component decides, which executes, and which API serves end users**.
 
-### 1.4. Bảng phân biệt
+### 1.4. Distinction Table
 
-| Tiêu chí | Control plane | Data plane |
+| Criterion | Control Plane | Data Plane |
 | --- | --- | --- |
-| **Mục đích** | Quản lý, điều phối, cấu hình, policy và trạng thái mong muốn | Chuyển tiếp traffic hoặc xử lý dữ liệu/request thực |
-| **Tần suất tương tác** | Thường theo thay đổi, reconcile, event, policy hoặc quản trị | Liên tục theo packet, connection, request, transaction |
-| **Tín hiệu** | API latency/availability, reconcile lag, config sync, scheduler/controller health | Request success, packet loss, connection, latency, target, transaction correctness |
-| **Khi lỗi** | Không thể tạo/sửa/scale/reconcile; config có thể stale | Người dùng timeout, reset, 5xx, packet drop hoặc giao dịch lỗi |
-| **Cách quan sát** | Management API, controller metrics, audit/events, provider control telemetry | Synthetic ngoài hệ thống, LB/flow logs, traces, application/data metrics |
-| **Recovery** | Khôi phục quorum/API/controller, sau đó kiểm soát reconcile | Khôi phục forwarding/targets/process/data path và xác minh user journey |
-| **Rủi ro thao tác** | Reconcile storm, thay đổi config diện rộng, mất trạng thái quản trị | Rớt traffic, route sai, duplicate transaction, mất dữ liệu |
+| **Purpose** | Management, orchestration, configuration, policies, and desired state | Forwarding traffic or processing live data/requests |
+| **Interaction cadence** | Typically on changes, reconciliation, events, policies, or admin actions | Continuous per packet, connection, request, transaction |
+| **Signals** | API latency/availability, reconcile lag, config sync, scheduler/controller health | Request success, packet loss, connections, latency, targets, transaction correctness |
+| **On failure** | Cannot create/edit/scale/reconcile; config can become stale | User timeouts, resets, 5xx, packet drops, or failed transactions |
+| **How to observe** | Management APIs, controller metrics, audits/events, provider control telemetry | External synthetics, LB/flow logs, traces, app/data metrics |
+| **Recovery** | Restore quorum/API/controllers, then control reconciliation | Restore forwarding/targets/processes/data paths and verify user journeys |
+| **Operational risks** | Reconcile storms, broad config shifts, lost management state | Traffic drops, misrouting, duplicate transactions, data loss |
 
-### 1.5. Câu hỏi phân biệt nhanh
+### 1.5. Quick Distinguishing Questions
 
-1. **Không thể quản trị hay không thể phục vụ?** Console/API quản trị lỗi nhưng client có còn hoàn tất request không?
-2. **Có trạng thái mong muốn nhưng không thực thi?** Deployment/route đã khai báo nhưng controller không cập nhật hoặc datapath chưa nhận?
-3. **Cấu hình đã tới nơi chưa?** Control plane báo accepted, nhưng data plane đang dùng version/route nào?
-4. **Lỗi ở mọi đường hay một cohort?** Chỉ một AZ, node, protocol, tenant, IPv6, backend hay tất cả?
-5. **Kết quả nghiệp vụ ra sao?** Request thành công, dữ liệu commit, queue xử lý và replication có đúng?
+1. **Unable to manage or unable to serve?** Are admin consoles/APIs failing while clients still complete requests?
+2. **Desired state exists yet is not enforced?** Is the Deployment/route declared yet controllers are not updating or datapaths have not applied it?
+3. **Did the configuration arrive?** Control plane reports accepted, yet which version/route is the data plane actually running?
+4. **Failing across all paths or one cohort?** Only one AZ, node, protocol, tenant, IPv6, backend, or everything?
+5. **What is the business outcome?** Are requests succeeding, data committing, queues draining, and replication valid?
 
-## 2. Mô hình kiến trúc theo từng hệ thống
+## 2. Architectural Models by System Type
 
-Ranh giới control/data plane thay đổi theo loại hệ thống. Cần phân tích **từng service và hop**, không gắn nhãn một thành phần cố định trong mọi bối cảnh.
+Control/data plane boundaries shift by system type. Analyze **each service and hop** rather than pinning one fixed label across all contexts.
 
 ### 2.1. Kubernetes
 
-| Control plane | Data plane |
+| Control Plane | Data Plane |
 | --- | --- |
-| kube-apiserver, etcd, scheduler, controller manager | Pod/container, node runtime, packet/request processing |
-| Deployment/ReplicaSet reconciliation | Container thực thi ứng dụng |
-| HPA/autoscaler quyết định desired replicas | Pod nhận traffic và xử lý request |
-| CNI/CSI controllers và cấu hình mạng/lưu trữ | CNI datapath, kernel/eBPF, volume I/O |
-| Service/EndpointSlice controllers | kube-proxy/eBPF/service routing theo implementation |
+| kube-apiserver, etcd, scheduler, controller manager | Pods/containers, node runtime, packet/request processing |
+| Deployment/ReplicaSet reconciliation | Containers executing application logic |
+| HPA/autoscaler deciding desired replicas | Pods receiving traffic and handling requests |
+| CNI/CSI controllers and network/storage config | CNI datapath, kernel/eBPF, volume I/O |
+| Service/EndpointSlice controllers | kube-proxy/eBPF/service routing per implementation |
 
-**Lưu ý:** kubelet và node agents liên lạc với control plane nhưng cũng tham gia quản lý workload tại node; CNI/CSI có cả thành phần controller và node plugin. Không ép mọi agent vào một nhãn nếu vai trò thực tế bao gồm cả điều phối và thực thi.
+**Note:** kubelet and node agents talk to the control plane yet also manage workloads on the node; CNI/CSI include both controller components and node plugins. Do not force every agent under one label when its actual role spans both orchestration and execution.
 
-### 2.2. SDN, router và mạng vật lý
+### 2.2. SDN, Routers, and Physical Networking
 
-- **Control:** BGP/route computation, SDN controller, policy controller, network orchestration, cấu hình ACL và route distribution.
-- **Data:** router/switch ASIC, FIB, interface, tunnel, packet forwarding, NAT và firewall thực thi flow.
-- Một controller mất kết nối có thể khiến route hiện hữu tiếp tục hoạt động cho tới khi timer, link failure hoặc thay đổi topology yêu cầu cập nhật.
-- Controller có thể hiển thị route mong muốn đúng nhưng FIB ở thiết bị chưa cập nhật hoặc lỗi phần cứng làm forwarding sai.
+- **Control:** BGP/route computation, SDN controllers, policy controllers, network orchestration, ACL config, and route distribution.
+- **Data:** router/switch ASICs, FIBs, interfaces, tunnels, packet forwarding, NAT, and firewalls enforcing flows.
+- A disconnected controller may let existing routes continue operating until timers, link failures, or topology changes require updates.
+- A controller may display expected routes cleanly while device FIBs lack updates or hardware faults break forwarding.
 
-### 2.3. Service mesh
+### 2.3. Service Mesh
 
-- **Control:** Istiod hoặc control service tương tự, policy, service discovery và phát xDS/config.
-- **Data:** Envoy/sidecar/gateway proxy xử lý request theo cấu hình đã nhận.
-- Control plane mất có thể khiến proxy tiếp tục dùng cấu hình cũ; proxy mới có thể không nhận config/certificate/endpoint.
-- Control plane khỏe nhưng proxy crash, listener/cluster config sai, connection pool cạn hoặc route không được áp dụng đúng vẫn làm data plane lỗi.
+- **Control:** Istiod or equivalent control services, policies, service discovery, and xDS/config distribution.
+- **Data:** Envoy/sidecar/gateway proxies handling requests with previously received configuration.
+- Control-plane loss can leave proxies running old config; new proxies may fail to receive config/certificates/endpoints.
+- A healthy control plane while proxies crash, misbind listeners/clusters, exhaust connection pools, or misapply routes still breaks the data plane.
 
-### 2.4. Cloud services
+### 2.4. Cloud Services
 
-Nhà cung cấp thường có **management/control API** để tạo và thay đổi resource. Dịch vụ có thể có endpoint data plane riêng cho thao tác như đọc/ghi object, truy vấn database hoặc gửi message.
+Providers typically expose **management/control APIs** to create and modify resources, alongside separate data-plane endpoints for reading/writing objects, querying databases, or sending messages.
 
-- Management API lỗi không nhất thiết làm object/database hiện hữu ngừng đọc/ghi.
-- Data endpoint lỗi không nhất thiết làm console hoặc API quản trị lỗi.
-- Một số dịch vụ phụ thuộc control plane để refresh token, key, endpoint, policy hoặc metadata; khi control plane lỗi lâu, data plane có thể suy giảm muộn.
-- Phân biệt API provisioning với API phục vụ business transaction theo tài liệu dịch vụ thực tế.
+- Management API outages do not necessarily stop existing objects/databases from reading/writing.
+- Data-endpoint failures do not necessarily break management consoles or admin APIs.
+- Some services rely on the control plane to refresh tokens, keys, endpoints, policies, or metadata; prolonged control-plane outages can degrade the data plane later.
+- Distinguish provisioning APIs from business-transaction APIs per real service documentation.
 
-### 2.5. DNS và CDN
+### 2.5. DNS and CDN
 
-- **DNS control/management:** cập nhật zone, record, delegation, signing, policy và health-based routing.
-- **DNS query-serving path:** authoritative/recursive resolver trả câu trả lời cho client; đây là một phần của đường dữ liệu DNS.
-- **CDN control:** cấu hình origin, cache policy, TLS, routing, purge và distribution.
-- **CDN data:** edge nhận request, cache hit/miss, kết nối origin và trả nội dung.
-- DNS/management API không hoạt động có thể để record/edge config hiện tại tiếp tục phục vụ; nhưng không thể cập nhật khi origin thay đổi hoặc certificate hết hạn.
+- **DNS control/management:** updating zones, records, delegation, signing, policies, and health-based routing.
+- **DNS query-serving path:** authoritative/recursive resolvers answering client queries; this is part of the DNS data path.
+- **CDN control:** configuring origins, cache policies, TLS, routing, purges, and distributions.
+- **CDN data:** edge nodes receiving requests, cache hits/misses, connecting to origins, and returning content.
+- Unavailable DNS/management APIs can let existing records/edge configs keep serving; yet updates fail when origins shift or certificates expire.
 
-### 2.6. Database và hệ thống dữ liệu
+### 2.6. Databases and Data Systems
 
-Không phải database nào cũng có ranh giới control/data plane giống nhau. Một số hệ thống tách metadata/leader management với transaction execution; hệ thống khác tích hợp trong cùng process/cluster.
+Not every database draws the same control/data boundary. Some separate metadata/leader management from transaction execution; others combine them within one process/cluster.
 
 - **Control-like functions:** leader election, membership, topology, metadata, schema/placement management.
-- **Data functions:** query, commit, replication stream, log append, read/write I/O.
-- Control/consensus outage có thể chặn leader election hoặc membership changes dù một số reads còn hoạt động.
-- Data path hỏng có thể khiến transaction timeout dù management console vẫn hiển thị cluster healthy.
-- Phải dựa vào consistency/availability semantics của sản phẩm, không giả định mọi database cho phép write khi mất control quorum.
+- **Data functions:** queries, commits, replication streams, log appends, read/write I/O.
+- Control/consensus outages can block leader election or membership changes even while some reads survive.
+- Broken data paths can time out transactions even while the management console displays a healthy cluster.
+- Rely on the product's actual consistency/availability semantics—never assume every database permits writes when control quorum is lost.
 
-## 3. Vì sao một plane lỗi còn plane kia có thể hoạt động?
+## 3. Why Can One Plane Fail While the Other Still Works?
 
-### 3.1. Control plane lỗi, data plane vẫn phục vụ
+### 3.1. Control Plane Fails, Data Plane Still Serves
 
-Điều này có thể xảy ra khi data plane đã nạp cấu hình và có thể thực thi độc lập:
+This happens when the data plane already holds loaded config and can execute independently:
 
-- Router tiếp tục dùng FIB hiện hữu.
-- Envoy tiếp tục dùng listener/route/cluster đã nạp.
-- Pod đang chạy tiếp tục xử lý request dù API server không truy cập được.
-- LB tiếp tục chuyển traffic theo target/rule đã đồng bộ.
-- CDN edge tiếp tục phục vụ cache hoặc origin theo config hiện tại.
-- DNS resolver tiếp tục trả cache/authoritative data nếu các thành phần truy vấn còn hoạt động.
+- Routers keep using existing FIBs.
+- Envoys keep using loaded listeners/routes/clusters.
+- Running Pods keep processing requests despite an unreachable API server.
+- LBs keep forwarding traffic using synced targets/rules.
+- CDN edges keep serving caches or origins using active config.
+- DNS resolvers keep serving cached/authoritative data if query-serving components remain alive.
 
-Nhưng đây là **khả năng duy trì tạm thời**, không phải bảo đảm. Hệ thống có thể mất khả năng:
+Yet this is **temporary survivability**, not a guarantee. The system can lose the ability to:
 
-- Tạo/replace Pod hoặc VM sau lỗi node.
-- Scale khi traffic tăng.
-- Cập nhật endpoint, route, policy, cert hoặc secret.
-- Thực hiện failover, reschedule, rollout và repair.
-- Đồng bộ trạng thái, quan sát hoặc audit.
-- Phục hồi sau khi lease, token, certificate hoặc cache hết hạn.
+- Create/replace Pods or VMs after node failures.
+- Scale when traffic climbs.
+- Update endpoints, routes, policies, certs, or secrets.
+- Execute failovers, rescheduling, rollouts, and repairs.
+- Sync state, observability, or audits.
+- Recover once leases, tokens, certificates, or caches expire.
 
-### 3.2. Data plane lỗi, control plane vẫn khỏe
+### 3.2. Data Plane Fails, Control Plane Remains Healthy
 
-Ví dụ:
+Examples:
 
-- API server và controller healthy, nhưng CNI/eBPF datapath drop packet.
-- LB management API nhận config thành công, nhưng listener hoặc target forwarding lỗi.
-- Service mesh control plane phát config, nhưng proxy crash hoặc không bind listener.
-- Router controller tính route đúng, nhưng interface/FIB/ASIC không forward.
-- DNS record đúng, nhưng route tới IP hoặc TCP listener hỏng.
-- Database management endpoint healthy, nhưng storage/transaction path timeout.
+- API server and controllers are healthy, yet CNI/eBPF datapaths drop packets.
+- LB management API accepts configs cleanly, yet listeners or target forwarding fail.
+- Service mesh control plane pushes configs, yet proxies crash or fail to bind listeners.
+- Router controllers compute valid routes, yet interfaces/FIBs/ASICs fail to forward.
+- DNS records are accurate, yet routes to the IP or TCP listeners are broken.
+- Database management endpoints are healthy, yet storage/transaction paths time out.
 
-### 3.3. Cả hai plane cùng lỗi
+### 3.3. Both Planes Fail Together
 
-Một sự cố common-mode có thể đánh sập cả hai:
+Common-mode failures can bring down both:
 
-- Network partition cắt control API và data traffic.
-- Storage/etcd lỗi làm API/control state không khả dụng, đồng thời workload dùng cùng backend storage bị ảnh hưởng.
-- Identity/KMS/certificate lỗi chặn cả management API lẫn data endpoint.
-- Một region outage làm control service và workload cùng mất.
-- Capacity exhaustion gây API queue/reconcile lag và data-plane saturation.
+- Network partitions severing control APIs and data traffic alike.
+- Storage/etcd failures taking down API/control state while also hitting workloads sharing that storage backend.
+- Identity/KMS/certificate failures blocking both management APIs and data endpoints.
+- Regional outages wiping out control services and workloads together.
+- Capacity exhaustion causing API queueing/reconcile lag alongside data-plane saturation.
 
-Không cố chọn một nhãn duy nhất nếu evidence cho thấy **nhiều plane hoặc shared dependency cùng hỏng**.
+Never force a single label when evidence shows **multiple planes or a shared dependency failed together**.
 
-## 4. Ma trận triệu chứng và giả thuyết
+## 4. Symptom and Hypothesis Matrix
 
-| Triệu chứng | Control plane có thể lỗi | Data plane có thể lỗi | Phép phân biệt |
+| Symptom | Potential Control-Plane Fault | Potential Data-Plane Fault | Discriminating Check |
 | --- | --- | --- | --- |
-| kubectl/API timeout, user traffic còn tốt | API server, etcd, auth, control network | Có thể hiện tại vẫn khỏe | Synthetic ngoài cluster, LB/app metrics, API health |
-| Pod mới Pending, Pod cũ phục vụ | Scheduler/controller/admission | Capacity/placement của workload | Events, desired/available, node capacity |
-| Config mới không tới proxy | Controller/xDS/config distribution | Proxy vẫn chạy config cũ hoặc proxy lỗi | Control ACK/version vs proxy active config |
-| API quản trị LB thành công, client timeout | Ít khả năng nếu control config đã sync | Listener, target, route, network | L4/L7 metrics, target health, request trace |
-| BGP session up, packet drop | Controller có thể báo route đúng | FIB/interface/ACL/ASIC | Route table vs packet counters/flow tests |
-| HPA scale được desired nhưng request lỗi | HPA/control loop có thể khỏe | App/DB/traffic datapath | User SLI, traces, downstream |
-| DNS record update accepted, client vẫn IP cũ | Propagation/cache/control sync | Resolver/query path hoặc client cache | Authoritative/recursive answers, TTL |
-| Envoy proxy healthy, route trả 503 | xDS control có thể khỏe hoặc stale | Envoy cluster/endpoints/backend | Active config, cluster health, upstream status |
-| Cloud console xanh, object GET lỗi | Management plane có thể khỏe | Storage service data endpoint | Data API synthetic, service-side metrics |
-| Không scale sau node loss | Scheduler/autoscaler/cloud API | Remaining nodes có thể vẫn phục vụ | User SLI + autoscaler/cloud API errors |
-| Route config đúng, chỉ một AZ mất traffic | Control config có thể đã đồng bộ | AZ datapath, subnet, NIC, LB target | Per-zone packet/target/SLI |
-| Management API 429, transactions thành công | Control API throttling | Data path hiện tại còn tốt | Phân loại endpoint, caller và SLI |
+| `kubectl`/API timeouts, user traffic fine | API server, etcd, auth, control network | Likely currently healthy | External synthetics, LB/app metrics, API health |
+| New Pods Pending, old Pods serving | Scheduler/controllers/admission | Workload capacity/placement | Events, desired/available, node capacity |
+| New config not reaching proxies | Controller/xDS/config distribution | Proxies still run old config or proxies failing | Control ACK/version vs proxy active config |
+| LB admin API succeeds, clients time out | Unlikely if control config synced | Listeners, targets, routes, network | L4/L7 metrics, target health, request traces |
+| BGP session up, packets dropped | Controller may report valid routes | FIB/interfaces/ACLs/ASICs | Route tables vs packet counters/flow tests |
+| HPA scales desired yet requests fail | HPA/control loop likely healthy | App/DB/traffic datapath | User SLIs, traces, downstream |
+| DNS update accepted, clients keep old IP | Propagation/cache/control sync | Resolver/query path or client cache | Authoritative/recursive answers, TTLs |
+| Envoy proxy healthy, route returns 503 | xDS control may be healthy or stale | Envoy clusters/endpoints/backends | Active config, cluster health, upstream status |
+| Cloud console green, object GET fails | Management plane likely healthy | Storage service data endpoint | Data API synthetics, service-side metrics |
+| Cannot scale after node loss | Scheduler/autoscaler/cloud API | Surviving nodes may still serve | User SLIs + autoscaler/cloud API errors |
+| Route config valid, one AZ loses traffic | Control config likely synced | AZ datapath, subnets, NICs, LB targets | Per-zone packets/targets/SLIs |
+| Management API 429, transactions succeed | Control API throttling | Current data path remains healthy | Separate endpoints, callers, and SLIs |
 
-Bảng chỉ giúp tạo giả thuyết. Một API quản trị trả 200 có thể chỉ xác nhận **request đã được nhận**, không nhất thiết data plane đã áp cấu hình.
+This table only guides hypothesis formation. A management API returning 200 may confirm only that **the request was accepted**, not that the data plane applied it.
 
-## 5. Phân cấp tác động và kích hoạt Incident Command
+## 5. Impact Triage and Activating Incident Command
 
-### 5.1. Đánh giá hai trục song song
+### 5.1. Evaluating Two Parallel Axes
 
-**Tác động hiện tại:**
+**Current impact:**
 
-- User success rate, latency, throughput và số tenant/region bị ảnh hưởng.
-- Giao dịch, dữ liệu, queue và consistency.
-- Lưu lượng mới, session hiện tại, read/write path.
-- Khả năng fallback và headroom.
+- User success rate, latency, throughput, and affected tenants/regions.
+- Transactions, data, queues, and consistency.
+- New traffic, existing sessions, read/write paths.
+- Fallback capability and headroom.
 
-**Rủi ro phục hồi/khả năng chống chịu:**
+**Recovery/resilience risk:**
 
-- Control plane có thể scale, failover, replace node hoặc update config không?
-- Nếu thêm một node/AZ lỗi, data plane có còn đủ capacity?
-- Certificate, token, lease, cache hoặc config hiện tại sẽ hết hạn khi nào?
-- Có thay đổi cần thiết mà không thể áp dụng do API/controller lỗi?
-- Monitoring/paging có phụ thuộc plane đang lỗi không?
-- Khi control plane phục hồi, reconciliation có thể áp thay đổi cũ hoặc drift không?
+- Can the control plane scale, fail over, replace nodes, or update configs?
+- If one more node/AZ fails, does the data plane retain enough capacity?
+- When do current certificates, tokens, leases, caches, or configs expire?
+- Are essential changes blocked by broken APIs/controllers?
+- Do monitoring/paging depend on the failing plane?
+- When the control plane recovers, could reconciliation apply stale changes or drift?
 
-Một sự cố control plane chưa làm user impact ngay vẫn có thể là **incident về khả năng phục hồi** nếu hệ thống mất redundancy và không thể thay thế node khi cần. Severity cuối cùng theo policy tổ chức và bằng chứng rủi ro, không chỉ trạng thái API.
+A control-plane incident without immediate user impact can still be a **resilience incident** if redundancy is gone and failed nodes cannot be replaced. Final severity follows organizational policy and risk evidence, not API status alone.
 
-### 5.2. Ma trận phản ứng minh họa
+### 5.2. Illustrative Response Matrix
 
-| Tình huống | Phản ứng |
+| Condition | Response |
 | --- | --- |
-| Control API lỗi ngắn, data plane khỏe, redundancy tốt | Theo dõi, xác minh failure domain, ticket/escalation phù hợp |
-| Control plane lỗi, không thể scale/replace, headroom thấp | Incident coordination theo rủi ro, Platform/Cloud SME |
-| Data plane lỗi làm khách hàng không giao dịch được | Incident theo user impact, Network/App/Data workstreams |
-| Control plane healthy nhưng một zone datapath mất | Incident theo phạm vi traffic và khả năng failover |
-| Route sai làm request tới tenant/backend không đúng | Xem xét Security/Data incident và authority escalation |
-| Cả hai plane lỗi do shared dependency | Incident đa đội, IC thống nhất nguồn sự thật |
-| Monitoring plane mất, chưa rõ user impact | Dùng synthetic/telemetry độc lập, không suy luận “không có alert = khỏe” |
+| Brief control API glitch, healthy data plane, good redundancy | Monitor, verify failure domain, appropriate ticket/escalation |
+| Control plane down, unable to scale/replace, low headroom | Risk-driven incident coordination, Platform/Cloud SME |
+| Data plane failing, customers unable to transact | User-impact incident, Network/App/Data workstreams |
+| Control plane healthy while one zone datapath fails | Incident scoped by traffic impact and failover ability |
+| Misrouting sends requests to wrong tenant/backend | Assess Security/Data incident and authority escalation |
+| Both planes fail from shared dependency | Multi-team incident, IC unifies source of truth |
+| Monitoring plane lost, user impact unclear | Use independent synthetics/telemetry; never infer "no alert = healthy" |
 
-### 5.3. Vai trò
+### 5.3. Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Severity, phân vai, decision log, nhịp cập nhật và escalation |
-| **Service/technical lead** | Đường request, user impact, phương án end-to-end |
-| **Control-plane SME** | API server, controller, scheduler, etcd, cloud management, xDS/SDN |
-| **Data-plane SME** | Forwarding, LB, CNI/eBPF, proxy, router, target và datapath |
-| **Application owner** | Business logic, dependency, retries, transaction correctness |
-| **Data/Storage SME** | Commit, replication, quorum, backlog, consistency và recovery |
-| **Security/Identity SME** | IAM, certificate, KMS, policy và rủi ro route sai tenant |
-| **Provider liaison** | Control/data service status, support ticket, region/AZ và provider evidence |
-| **Communications lead** | Cập nhật điều đã biết/chưa biết và mốc tiếp theo |
-| **Scribe** | Timeline, nguồn telemetry, giả thuyết, operator và kết quả |
+| **Incident Commander (IC)** | Severity, role assignment, decision log, update cadence, and escalation |
+| **Service/technical lead** | Request path, user impact, end-to-end options |
+| **Control-plane SME** | API server, controllers, scheduler, etcd, cloud management, xDS/SDN |
+| **Data-plane SME** | Forwarding, LBs, CNI/eBPF, proxies, routers, targets, and datapaths |
+| **Application owner** | Business logic, dependencies, retries, transaction correctness |
+| **Data/Storage SME** | Commits, replication, quorum, backlog, consistency, and recovery |
+| **Security/Identity SME** | IAM, certificates, KMS, policies, and cross-tenant misroute risk |
+| **Provider liaison** | Control/data service status, support tickets, regions/AZs, and provider evidence |
+| **Communications lead** | Updates distinguishing knowns/unknowns and next update times |
+| **Scribe** | Timeline, telemetry sources, hypotheses, operators, and outcomes |
 
-Một người có thể đảm nhận nhiều vai trò trong incident nhỏ, nhưng phải nêu rõ **ai ra quyết định, ai thực thi, ai phê duyệt**. Với incident kéo dài, cần backup/relief và handover có read-back/ACK.
+One person may fill multiple roles in minor incidents, yet always clarify **who decides, who executes, and who approves**. For prolonged incidents, arrange backups/relief and acknowledged handovers with read-back.
 
-## 6. Observability: đo độc lập từng plane
+## 6. Observability: Measuring Each Plane Independently
 
-### 6.1. Bốn lớp bằng chứng
+### 6.1. Four Evidence Layers
 
-1. **Management/control health:** API response, controller reconcile, scheduler queue, etcd quorum/latency, provider control API.
-2. **Configuration propagation:** desired version, accepted version, active/applied version tại proxy/router/agent/LB.
-3. **Data-plane behavior:** packet forwarding, connections, target health, proxy stats, application requests, database I/O.
-4. **Business outcome:** synthetic journey, transaction success, correctness, queue/backlog và user SLI.
+1. **Management/control health:** API responses, controller reconciles, scheduler queues, etcd quorum/latency, provider control APIs.
+2. **Configuration propagation:** desired version, accepted version, active/applied version at proxies/routers/agents/LBs.
+3. **Data-plane behavior:** packet forwarding, connections, target health, proxy stats, app requests, database I/O.
+4. **Business outcome:** synthetic journeys, transaction success, correctness, queues/backlog, and user SLIs.
 
-Không có một dashboard duy nhất đủ trả lời cả bốn.
+No single dashboard answers all four.
 
-### 6.2. Nguồn quan sát độc lập
+### 6.2. Independent Observation Sources
 
-- Synthetic bên ngoài cluster/region.
-- Probe từ nhiều ISP, network segment, IPv4/IPv6 và client class.
-- LB access logs/metrics và target health.
-- App logs/traces có request ID.
+- Synthetics outside the cluster/region.
+- Probes across multiple ISPs, network segments, IPv4/IPv6, and client classes.
+- LB access logs/metrics and target health.
+- App logs/traces carrying request IDs.
 - Database transaction/replication/queue metrics.
 - Node/kernel/network telemetry.
-- Provider status/telemetry có scope rõ.
-- Monitoring/paging ngoài failure domain đang điều tra.
+- Scoped provider status/telemetry.
+- Monitoring/paging outside the investigated failure domain.
 
-Nếu toàn bộ dashboard, alert và synthetic chạy trong cùng cluster bị lỗi, **mất số liệu không chứng minh dịch vụ khỏe hoặc chết**. Tìm nguồn độc lập và ghi rõ độ tin cậy.
+If all dashboards, alerts, and synthetics run inside the failing cluster, **missing metrics prove neither health nor death**. Locate independent sources and explicitly note confidence.
 
-### 6.3. Timestamp và correlation
+### 6.3. Timestamps and Correlation
 
-Ghi:
+Record:
 
-- UTC offset hoặc timezone cho từng timestamp.
-- Request/trace/operation/change ID.
+- UTC offsets or timezones for every timestamp.
+- Request/trace/operation/change IDs.
 - Cluster, region, AZ, node, source/destination, endpoint.
-- Config revision và active version.
-- Metric window, sampling, missing data và clock skew.
-- Bằng chứng ủng hộ và phản bác giả thuyết.
+- Config revisions and active versions.
+- Metric windows, sampling, missing data, and clock skew.
+- Supporting and disproving evidence for hypotheses.
 
-Không kết luận “control plane thay config trước khi data plane lỗi” nếu đồng hồ hoặc pipeline log không đồng bộ.
+Never conclude "the control plane changed config before the data plane failed" when clocks or log pipelines are out of sync.
 
-## 7. Chẩn đoán control plane
+## 7. Diagnosing the Control Plane
 
-### 7.1. Kubernetes control plane
+### 7.1. Kubernetes Control Plane
 
-Những thành phần chính:
+Key components:
 
-- **kube-apiserver:** endpoint/API, authentication, authorization, admission và lưu/đọc resource qua backend.
-- **etcd:** lưu trạng thái cluster; quorum/latency/disk ảnh hưởng khả năng API hoạt động.
-- **scheduler:** gán Pod chưa được đặt vào node.
-- **controller manager:** reconcile desired/observed state cho nhiều resource.
-- **cloud controller / autoscaler / operator:** kết nối Kubernetes với hạ tầng hoặc dịch vụ bên ngoài.
-- **GitOps/config controllers:** áp desired config từ source of truth theo policy.
+- **kube-apiserver:** API endpoints, authentication, authorization, admission, and reading/writing cluster state.
+- **etcd:** stores cluster state; quorum/latency/disk issues impair API availability.
+- **scheduler:** binds unscheduled Pods to nodes.
+- **controller manager:** reconciles desired vs observed state across resources.
+- **cloud controllers / autoscalers / operators:** connect Kubernetes to external infrastructure or services.
+- **GitOps/config controllers:** apply desired config from sources of truth per policy.
 
-Triệu chứng có thể gồm API timeout/5xx, resource update không thành công, reconcile lag, Pod không được schedule, autoscaling không thực hiện hoặc controller không cập nhật endpoint.
+Symptoms can include API timeouts/5xx, failed resource updates, reconcile lag, unscheduled Pods, stalled autoscaling, or controllers failing to update endpoints.
 
-### 7.2. Lệnh chỉ đọc
+### 7.2. Read-Only Commands
 
 ~~~bash
-# Xác nhận context trước khi truy vấn.
+# Confirm context before querying.
 kubectl config current-context
 
-# API server readiness/liveness; chỉ phản ánh health check của API server.
+# API server readiness/liveness; reflects only API server health checks.
 kubectl get --raw='/readyz'
 kubectl get --raw='/livez'
 
-# Nếu được cấp quyền và phiên bản hỗ trợ output verbose.
+# If authorized and supported by version for verbose output.
 kubectl get --raw='/readyz?verbose'
 
-# Trạng thái workload và node mà API server đang công bố.
+# Workload and node status as published by the API server.
 kubectl get nodes -o wide
 kubectl get deployments -A
 kubectl get pods -A -o wide
 
-# Resource/API discovery và event.
+# Resource/API discovery and events.
 kubectl get apiservices
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 
-# Lease/leader-election objects khi được phép đọc.
+# Lease/leader-election objects when authorized to read.
 kubectl get leases -A
 ~~~
 
-Các lệnh này **chỉ đọc** nhưng cần API server và RBAC. Nếu API server không truy cập được, lỗi lệnh không chứng minh data plane đã chết. `/readyz` không kiểm tra end-to-end application hoặc mọi controller; `/livez` không chứng minh API đã sẵn sàng nhận mọi request.
+These commands are **read-only** yet require the API server and RBAC. If the API server is unreachable, command failures do not prove the data plane died. `/readyz` does not test end-to-end apps or all controllers; `/livez` does not prove the API is ready to serve every request.
 
-Không dùng `kubectl get componentstatuses` như chỉ báo sức khỏe tổng thể; resource này đã bị deprecated trong Kubernetes và không đại diện đầy đủ các control-plane components hiện đại.
+Do not use `kubectl get componentstatuses` as an overall health indicator; it is deprecated in Kubernetes and does not accurately represent modern control-plane components.
 
-### 7.3. Những chỉ số control-plane cần xem
+### 7.3. Control-Plane Metrics to Watch
 
-- API request rate, error rate, latency theo verb/resource/priority.
-- API server inflight requests, queue/flow-control rejects và auth/admission latency.
-- etcd quorum, leader, fsync/backend commit latency, database size và alarms.
-- Scheduler pending queue, scheduling attempts, unschedulable reasons.
-- Controller workqueue depth, reconcile duration, retries và errors.
-- Cloud controller/autoscaler operations, quota, provider API throttling.
-- GitOps drift, sync errors, rejected policy và config revision.
-- Certificate/token/lease expiry và identity dependency.
+- API request rate, error rate, latency by verb/resource/priority.
+- API server in-flight requests, queue/flow-control rejects, and auth/admission latency.
+- etcd quorum, leader, fsync/backend commit latency, DB size, and alarms.
+- Scheduler pending queues, scheduling attempts, unschedulable reasons.
+- Controller workqueue depth, reconcile duration, retries, and errors.
+- Cloud controller/autoscaler operations, quotas, provider API throttling.
+- GitOps drift, sync errors, policy rejections, and config revisions.
+- Certificate/token/lease expirations and identity dependencies.
 
-Tên metric, dashboard và quyền truy cập tùy phiên bản, vendor và triển khai; không bịa một metric name chung cho mọi cluster.
+Exact metric names, dashboards, and access vary by version, vendor, and deployment; never invent generic metric names across clusters.
 
-### 7.4. Control plane chậm khác control plane mất
+### 7.4. Slow Control Plane Differs from Unavailable Control Plane
 
-- **Slow:** API có response nhưng latency cao, queue tăng, reconcile trễ.
-- **Partial:** một API group/controller/provider operation lỗi, thành phần khác còn hoạt động.
-- **Unavailable:** API endpoint/quorum/control service không truy cập được.
-- **Stale:** control plane nhận desired state nhưng data-plane agents chưa áp dụng.
-- **Split-brain/drift:** nhiều nguồn cấu hình hoặc leader không thống nhất; cần đánh giá theo semantics sản phẩm.
+- **Slow:** API responds yet latency climbs, queues grow, reconciles lag.
+- **Partial:** one API group/controller/provider operation fails while others work.
+- **Unavailable:** API endpoints/quorum/control services cannot be reached.
+- **Stale:** control plane accepts desired state while data-plane agents fail to apply it.
+- **Split-brain/drift:** conflicting config sources or split leaders; evaluate using product semantics.
 
-Phân loại này giúp chọn phương án: giảm tải control API, sửa một controller, bảo toàn data plane hay gọi provider; không dùng một nhãn “Kubernetes down” cho mọi tình huống.
+This classification guides response: shedding control API load, fixing one controller, protecting the data plane, or engaging the provider—never slap "Kubernetes down" onto every case.
 
-## 8. Chẩn đoán data plane
+## 8. Diagnosing the Data Plane
 
-### 8.1. Những điểm đo quan trọng
+### 8.1. Key Measurement Points
 
-- Packet/connection success, retransmission, drops, resets và latency.
+- Packet/connection success, retransmissions, drops, resets, and latency.
 - LB listener/target health, request rate, backend selection, 4xx/5xx.
-- Proxy active config, upstream clusters, connection pools, circuit breaker.
-- Service/EndpointSlice và route tới backend thực tế.
+- Proxy active configs, upstream clusters, connection pools, circuit breakers.
+- Service/EndpointSlices and routes to actual backends.
 - Application request rate, success, p95/p99, exceptions.
-- DB/queue read/write/commit, replication, I/O và backlog.
-- Synthetic transaction từ client/vantage point độc lập.
+- DB/queue reads/writes/commits, replication, I/O, and backlog.
+- Synthetic transactions from independent clients/vantage points.
 
-### 8.2. Phép thử end-to-end an toàn
+### 8.2. Safe End-to-End Checks
 
 ~~~bash
-# GET tới health endpoint được thiết kế idempotent và được phê duyệt.
+# GET to an approved idempotent health endpoint.
 curl --max-time 6 -sS -o /dev/null \
   -w 'http=%{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' \
   https://service.example.invalid/healthz
 
-# Đọc route từ Linux host được cấp quyền.
+# Read route from an authorized Linux host.
 ip route get <destination-ip>
 
-# Quan sát socket summary, không thay đổi trạng thái.
+# Inspect socket summary without altering state.
 ss -s
 ~~~
 
-Tên miền `.invalid` là placeholder tài liệu, không phải endpoint thật. Không chạy thử giao dịch thanh toán/ghi dữ liệu nếu chưa có test harness, dữ liệu và idempotency được duyệt. `curl` tới một health endpoint chỉ kiểm tra đúng semantics endpoint đó.
+The `.invalid` domain is a documentation placeholder, not a real endpoint. Never test live payment/write transactions without an approved test harness, test data, and idempotency. `curl` against a health endpoint validates only that endpoint's semantics.
 
-### 8.3. Data-plane failure dù Pod Ready
+### 8.3. Data-Plane Failure Despite Ready Pods
 
-Pod có thể Ready nhưng request vẫn lỗi do:
+Pods can be Ready while requests fail due to:
 
-- LB target không healthy hoặc target group sai.
-- CNI/eBPF datapath drop packet.
-- NetworkPolicy, firewall, route, NAT hoặc conntrack.
-- Proxy không có active listener/route đúng.
-- TLS/SNI/mTLS giữa proxy và backend.
+- Unhealthy LB targets or wrong target groups.
+- CNI/eBPF datapath dropping packets.
+- NetworkPolicies, firewalls, routes, NAT, or conntrack.
+- Proxies missing active listeners/routes.
+- TLS/SNI/mTLS failures between proxies and backends.
 - Application thread/pool saturation.
-- Database/queue/storage downstream.
-- DNS/client path hoặc IPv6 riêng.
+- Downstream database/queue/storage failures.
+- Client DNS paths or IPv6-specific breaks.
 
-Vì vậy **Pod Ready là một tín hiệu trung gian**, không phải tiêu chí phục hồi end-to-end.
+Therefore **Pod Ready is an intermediate signal**, not end-to-end recovery proof.
 
-## 9. Configuration propagation: desired, accepted, applied, observed
+## 9. Configuration Propagation: Desired, Accepted, Applied, Observed
 
-Đây là chỗ hay gây nhầm giữa hai plane.
+This gap is a frequent source of confusion between the two planes.
 
-| Trạng thái | Ý nghĩa | Điều chưa chứng minh |
+| State | Meaning | What Is Not Yet Proven |
 | --- | --- | --- |
-| **Desired** | Người vận hành/source of truth muốn cấu hình gì | API đã nhận |
-| **Accepted** | Control API đã chấp nhận request/schema/policy | Controller đã reconcile |
-| **Programmed/Applied** | Controller/agent/proxy báo đã nạp hoặc lập trình cấu hình | Data plane thực thi đúng với mọi traffic |
-| **Observed** | Telemetry/agent phản ánh trạng thái tại thời điểm đo | Không có traffic path khác hoặc cache cũ |
-| **Effective** | Request thực tế đi theo hành vi mong muốn | Business transaction và data correctness nếu chưa đo |
-| **Verified** | Synthetic/user journey và dữ liệu đạt tiêu chí | Các failure domain chưa thử hoặc chưa có owner |
+| **Desired** | What operators/source of truth declare | API received it |
+| **Accepted** | Control API validated and accepted request/schema/policy | Controller reconciled it |
+| **Programmed/Applied** | Controller/agent/proxy reports config loaded or programmed | Data plane executes properly for all traffic |
+| **Observed** | Telemetry/agents reflect state at measurement time | Absence of alternate paths or stale caches |
+| **Effective** | Real requests follow expected behavior | Business transactions and data correctness if unmeasured |
+| **Verified** | Synthetics/user journeys and data meet criteria | Untested failure domains or unowned items |
 
-Các tên condition khác nhau theo Gateway API, cloud provider, service mesh và controller. Bảng này là **mô hình tư duy**, không phải danh sách field API chuẩn chung.
+Exact condition names vary across Gateway API, cloud providers, service meshes, and controllers. This table is a **mental model**, not a universal API field schema.
 
-### 9.1. Ví dụ config accepted nhưng chưa applied
+### 9.1. Examples of Accepted Config Not Yet Applied
 
-- LB API trả 200 nhưng controller chưa đăng ký target.
-- Gateway route tồn tại nhưng proxy chưa nhận xDS.
-- Network policy đã commit trong control store nhưng node datapath chưa đồng bộ.
-- GitOps báo sync accepted nhưng operator reconcile bị lỗi.
-- DNS provider nhận change nhưng authoritative/recursive/client cache chưa đồng bộ.
+- LB API returns 200 while the controller has not registered targets.
+- Gateway route exists while proxies have not received xDS updates.
+- Network policy committed in control store while node datapath remains out of sync.
+- GitOps reports sync accepted while operator reconciliation errors out.
+- DNS provider accepts change while authoritative/recursive/client caches remain un-synced.
 
-Cần kiểm tra **revision/version tại cả control và data plane**, không chỉ response code từ API.
+Compare **revisions/versions on both control and data planes**, not merely API HTTP status codes.
 
-### 9.2. Stale configuration
+### 9.2. Stale Configuration
 
-Khi control plane lỗi, data plane có thể tiếp tục dùng cấu hình cuối cùng. Điều này có thể giữ dịch vụ sống, nhưng tạo rủi ro:
+When the control plane fails, the data plane may keep running its last known config. This keeps services alive yet introduces risks:
 
-- Route cũ trỏ backend đã ngừng hoạt động.
-- Certificate/secret cũ sắp hết hạn.
-- Target đã chết nhưng health update không tới.
-- Policy cũ không phản ánh yêu cầu bảo mật mới.
-- Endpoint discovery stale làm traffic đi vào Pod đã terminating.
-- Lease/token hết hạn khiến data plane về sau không xác thực được.
+- Stale routes pointing to terminated backends.
+- Expiring certificates/secrets.
+- Dead targets missing health-check updates.
+- Old policies missing new security requirements.
+- Stale endpoint discovery sending traffic to terminating Pods.
+- Expiring leases/tokens eventually breaking data-plane authentication.
 
-Ghi **last-known-good revision, thời điểm áp dụng và điều kiện hết hiệu lực** nếu kiến trúc cung cấp.
+Record **last-known-good revision, application time, and expiration windows** if the architecture exposes them.
 
-## 10. Failure mode: control plane lỗi nhưng data plane còn phục vụ
+## 10. Failure Mode: Control Plane Fails While Data Plane Still Serves
 
-### 10.1. Dấu hiệu điển hình
+### 10.1. Typical Signals
 
-- User-facing SLI và synthetic còn tốt.
-- Pod/VM hiện tại vẫn chạy và nhận request.
-- API quản trị, scheduler/controller hoặc provider API lỗi/chậm.
-- Không thể deploy, scale, thay route, register target hoặc sửa policy.
-- Replica count/headroom giảm sau node failure vì không thể tạo thay thế.
-- Config hiện hữu hoạt động nhưng không thể cập nhật/cấp certificate/secret.
-- Monitoring quản trị mất một phần nhưng telemetry ngoài vẫn có dữ liệu.
+- User-facing SLIs and synthetics remain healthy.
+- Existing Pods/VMs stay running and serve requests.
+- Management APIs, schedulers/controllers, or provider APIs error/lag.
+- Unable to deploy, scale, alter routes, register targets, or edit policies.
+- Replica count/headroom drops after a node loss because replacements cannot be created.
+- Existing configs work yet certificates/secrets cannot be renewed/rotated.
+- Admin monitoring partly disappears while external telemetry still reports data.
 
-### 10.2. Vì sao tình trạng có thể xấu dần
+### 10.2. Why Conditions Can Worsen Over Time
 
-- Workload hiện tại có thể chịu được tải hiện tại nhưng không có N-1 capacity.
-- Một node chết tiếp theo sẽ làm user SLI suy giảm vì không reschedule được.
-- Token, certificate, DNS cache, service discovery hoặc lease đến hạn.
-- Autoscaler không tạo node mới khi traffic tăng.
-- Health controller không loại target lỗi hoặc không thêm target mới.
-- Không thể rotate secret/cert theo deadline.
-- Retry từ các controller tạo thêm tải khi API hồi phục.
+- Current workloads carry existing load yet lack N-1 capacity.
+- Losing one more node degrades user SLIs because rescheduling fails.
+- Tokens, certificates, DNS caches, service discovery, or leases expire.
+- Autoscalers fail to provision nodes when traffic climbs.
+- Health controllers fail to pull broken targets or add replacements.
+- Secrets/certs miss rotation deadlines.
+- Retries from controllers create bursts once APIs recover.
 
-**Control plane outage có thể là incident dù chưa có user outage**, nếu rủi ro mất khả năng phục hồi đủ lớn theo policy.
+**A control-plane outage can be an incident even before user outages occur** if lost recoverability crosses policy thresholds.
 
-### 10.3. Hành động ban đầu
+### 10.3. Initial Actions
 
-- Đo data-plane SLI độc lập và capacity headroom.
-- Giữ workload/route/config cuối cùng đang phục vụ tốt.
-- Hạn chế thay đổi không thiết yếu và automation retry không kiểm soát.
-- Gọi Platform/provider control-plane SME.
-- Ghi rõ các thao tác bị chặn và mốc thời gian rủi ro (cert/lease/capacity).
-- Chuẩn bị manual/alternate procedure **đã được phê duyệt từ trước** nếu control plane tiếp tục lỗi.
-- Duy trì on-call/backup cho critical alert mới.
+- Measure data-plane SLIs independently alongside capacity headroom.
+- Preserve last-known-good serving workloads, routes, and configs.
+- Freeze non-essential changes and curb uncontrolled automation retries.
+- Engage Platform/provider control-plane SMEs.
+- Document blocked operations and risk deadlines (certs/leases/capacity).
+- Prepare **pre-approved** manual/alternate procedures if the control plane stays down.
+- Maintain on-call/backup coverage for new critical alerts.
 
-Không restart cluster/control-plane components hoặc xóa resource để “làm mới” khi chưa có runbook/authority; có thể làm mất data plane cuối cùng còn phục vụ.
+Never restart cluster/control-plane components or delete resources "to refresh" without runbooks and authority; you risk destroying the last healthy data plane.
 
-## 11. Failure mode: control plane khỏe nhưng data plane lỗi
+## 11. Failure Mode: Control Plane Healthy While Data Plane Fails
 
-### 11.1. Dấu hiệu điển hình
+### 11.1. Typical Signals
 
-- API server/console trả response và controller reconcile bình thường.
-- Config/desired state có vẻ đúng.
-- User synthetic, packet probes hoặc request metrics thất bại.
-- LB target/Envoy/node datapath/route có lỗi.
-- Một cohort (AZ, node, IPv6, protocol, target, tenant) lỗi riêng.
-- Data plane active config không khớp config mong muốn hoặc proxy không thực thi.
+- API server/consoles respond and controllers reconcile normally.
+- Desired configs appear accurate.
+- User synthetics, packet probes, or request metrics fail.
+- LB targets/Envoys/node datapaths/routes show faults.
+- Specific cohorts (AZ, node, IPv6, protocol, target, tenant) fail selectively.
+- Data-plane active config mismatches desired config or proxies fail execution.
 
-### 11.2. Hướng điều tra
+### 11.2. Investigation Direction
 
-1. Xác định request/packet **đi tới hop cuối cùng nào có bằng chứng**.
-2. So desired/accepted/applied config và active version tại datapath.
-3. Đối chiếu target health, listener, port, route, ACL và network counters.
-4. So sánh healthy cohort cùng version/zone để khoanh failure domain.
-5. Kiểm tra app/dependency/data correctness; không dừng ở lớp proxy.
-6. Xác định control plane có thể áp mitigation không, và thay đổi có propagate thực sự không.
+1. Pinpoint **the last hop with evidence that requests/packets arrived**.
+2. Compare desired/accepted/applied configs against active datapath versions.
+3. Inspect target health, listeners, ports, routes, ACLs, and network counters.
+4. Compare healthy cohorts sharing version/zone to isolate the failure domain.
+5. Check app/dependency/data correctness rather than stopping at proxies.
+6. Confirm whether the control plane can push mitigations and whether edits actually propagate.
 
-### 11.3. Rủi ro thao tác
+### 11.3. Operational Risks
 
-Control plane khỏe có thể khiến operator dễ thay nhiều cấu hình liên tục. Nhưng nếu lỗi là data-plane binary/kernel/ASIC, thay policy có thể không giúp; nếu lỗi là một rule sai, restart toàn cluster lại quá rộng. **Mỗi mitigation phải liên kết với failure mode có bằng chứng**.
+A healthy control plane tempts operators to push rapid config edits. Yet if the fault is a data-plane binary/kernel/ASIC issue, editing policies will not help; if the fault is one bad rule, restarting the whole cluster is wildly overbroad. **Tie every mitigation to an evidence-backed failure mode.**
 
-## 12. Failure mode: control plane và data plane cùng lỗi
+## 12. Failure Mode: Both Control Plane and Data Plane Fail
 
-Ví dụ:
+Examples:
 
-- Network partition giữa control nodes và worker nodes đồng thời cắt traffic client→service.
-- Storage/etcd outage làm API không hoạt động và storage workload dùng chung backend cũng timeout.
-- Identity/KMS outage chặn management request và data request cần token/decryption.
-- Một AZ/region outage làm API quản trị và LB/backend trong vùng cùng mất.
-- Cạn CPU/network gây control API queue và data-plane packet drop.
+- Network partition between control and worker nodes that also drops client→service traffic.
+- Storage/etcd outage breaking API state while workloads sharing that storage also time out.
+- Identity/KMS outage blocking both management calls and data calls needing tokens/decryption.
+- AZ/region outage taking down management APIs alongside local LBs/backends.
+- CPU/network exhaustion queueing control APIs while dropping data-plane packets.
 
-Trong tình huống này:
+In this case:
 
-- Tạo một incident/IC thống nhất nếu có cùng nguyên nhân hoặc blast radius; giữ riêng workstream và SLI theo dịch vụ.
-- Dùng telemetry **ngoài failure domain**: provider status, external synthetic, independent network probes.
-- Không lấy control-plane failure làm lời giải thích cho mọi data-plane error nếu chưa có evidence.
-- Ưu tiên bảo vệ dữ liệu, quorum, traffic và khả năng phục hồi.
-- Khi một plane hồi phục trước, không đóng incident cho plane còn lại.
+- Run a unified incident/IC if sharing a common cause or blast radius; keep per-service workstreams and SLIs distinct.
+- Use telemetry **outside the failure domain**: provider status, external synthetics, independent network probes.
+- Never blame every data-plane error on the control-plane outage without evidence.
+- Prioritize data protection, quorum, traffic, and recoverability.
+- If one plane recovers first, do not close the incident for the other plane.
 
-## 13. Kubernetes: control plane lỗi, Pod hiện hữu vẫn phục vụ
+## 13. Kubernetes: Control Plane Fails, Existing Pods Still Serve
 
-### 13.1. Kịch bản
+### 13.1. Scenario
 
-kube-apiserver/etcd không khả dụng hoặc API endpoint không truy cập được. Các Pod trên worker nodes vẫn chạy, Service datapath/LB hiện tại vẫn chuyển traffic theo cấu hình đã đồng bộ.
+`kube-apiserver`/etcd is unavailable or unreachable. Existing Pods on worker nodes keep running, and programmed Service datapaths/LBs keep routing traffic.
 
-**Điều có thể còn hoạt động:**
+**What can keep working:**
 
-- Process/container đang chạy.
-- Kết nối hiện tại và route đã lập trình.
-- LB target/rule đã áp dụng.
-- Client có cache/DNS resolution và kết nối hoạt động.
-- Một số traffic nội bộ giữa Pod nếu network datapath không phụ thuộc control API cho mỗi packet.
+- Running processes/containers.
+- Existing connections and programmed routes.
+- Already-applied LB targets/rules.
+- Clients with cached DNS and active connections.
+- Internal Pod-to-Pod traffic if network datapaths do not query the control API per packet.
 
-**Điều có thể không hoạt động:**
+**What likely stops working:**
 
-- kubectl create/update/get hoặc watch API.
-- Scheduler đặt Pod mới.
-- Deployment/ReplicaSet/controller reconcile.
-- HPA/autoscaler phản ứng và tạo capacity.
-- CNI/CSI control operations cần API.
-- Thay Service/EndpointSlice, config, secret, certificate hoặc policy.
-- Node failure recovery và rollout.
+- `kubectl` create/update/get or watch API calls.
+- Scheduling new Pods.
+- Deployment/ReplicaSet/controller reconciliation.
+- HPA/autoscaler reactions and node scaling.
+- CNI/CSI control operations needing API access.
+- Updating Services/EndpointSlices, configs, secrets, certificates, or policies.
+- Node-failure recovery and rollouts.
 
-Mức độ phụ thuộc phiên bản, kiến trúc và cơ chế cache/agent của cluster.
+Exact behavior depends on Kubernetes version, architecture, and agent caching.
 
-### 13.2. Bằng chứng và giới hạn
+### 13.2. Evidence and Limits
 
-- External synthetic vẫn hoàn tất giao dịch.
-- LB logs/metrics độc lập cho thấy traffic và healthy targets.
-- Node/app metrics có thể tiếp tục đẩy tới hệ monitoring ngoài cluster.
-- API server `/readyz` hoặc kubectl lỗi là bằng chứng về **API/control path**, không chứng minh Pod đã ngừng chạy.
-- Không thể đọc Kubernetes object mới nhất nếu API/etcd không phục vụ; ghi rõ trạng thái từ snapshot có thời điểm.
+- External synthetics still complete transactions.
+- Independent LB logs/metrics confirm traffic and healthy targets.
+- Node/app metrics may continue pushing to out-of-cluster monitoring.
+- Failing `/readyz` or `kubectl` is evidence of an **API/control path** issue, not that Pods stopped running.
+- Latest Kubernetes objects cannot be read while API/etcd is down; mark states from the last timestamped snapshot.
 
-### 13.3. Phương án ứng phó
+### 13.3. Response Plan
 
-- Giữ nguyên workload và config cuối cùng đang phục vụ.
-- Kiểm tra headroom theo node/AZ và dự báo tải.
-- Dừng rollout/automation mới nếu có cơ chế an toàn được phê duyệt; nếu API đã down, không lặp lệnh thay đổi để ép.
-- Hạn chế tác vụ batch hoặc traffic không cốt lõi theo policy nếu capacity bị đe dọa.
-- Chuyển cấp control-plane provider/Platform SME.
-- Theo dõi node/Pod failure bằng telemetry độc lập.
-- Chuẩn bị recovery khi API trở lại, tránh tạo một loạt changes cùng lúc.
+- Preserve existing serving workloads and last-known-good configs.
+- Inspect per-node/AZ headroom and traffic forecasts.
+- Pause new rollouts/automation if safe approved controls exist; if the API is already down, stop hammering it with mutating retries.
+- Shed batch jobs or non-core traffic per policy if capacity is threatened.
+- Escalate to control-plane provider/Platform SMEs.
+- Track node/Pod failures via independent telemetry.
+- Prepare controlled recovery once the API returns, avoiding simultaneous mass changes.
 
-## 14. Kubernetes: control plane khỏe, data plane hỏng
+## 14. Kubernetes: Control Plane Healthy, Data Plane Broken
 
-### 14.1. Ví dụ CNI/eBPF hoặc Service routing
+### 14.1. CNI/eBPF or Service Routing Example
 
-- kube-apiserver, scheduler và controllers hoạt động.
-- Pod được tạo và Ready.
-- Service/EndpointSlice có backend đúng.
-- Nhưng traffic Pod→Pod hoặc client→Pod bị drop do datapath, route, policy, conntrack hoặc NIC.
-- Dashboard control plane xanh; user synthetic timeout.
+- `kube-apiserver`, scheduler, and controllers are healthy.
+- Pods are created and Ready.
+- Service/EndpointSlices list accurate backends.
+- Yet Pod→Pod or client→Pod traffic drops in datapaths, routes, policies, conntrack, or NICs.
+- Control-plane dashboards look green; user synthetics time out.
 
-### 14.2. Các lệnh đọc
+### 14.2. Read Commands
 
 ~~~bash
 kubectl config current-context
 
-# API health; không phải phép thử data-plane.
+# API health; NOT a data-plane test.
 kubectl get --raw='/readyz'
 kubectl get --raw='/livez'
 
-# Workload và endpoint metadata.
+# Workload and endpoint metadata.
 kubectl get nodes -o wide
 kubectl get pods -A -o wide
 kubectl get services -A
 kubectl get endpointslices -A
 
-# Event để tìm lỗi controller/CNI/Pod.
+# Events for controller/CNI/Pod errors.
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ~~~
 
-Các lệnh Kubernetes chỉ đọc metadata qua API. Cần thêm CNI/node/network metrics và synthetic để xác minh forwarding. Đừng dùng API readiness thay cho packet/request success.
+Kubernetes commands read metadata via the API only. Add CNI/node/network metrics and synthetics to verify packet forwarding. Never substitute API readiness for packet/request success.
 
-### 14.3. Chẩn đoán theo node/zone
+### 14.3. Per-Node/Zone Diagnosis
 
-- Pod cùng node có lỗi không?
-- Pod khác node nhưng cùng zone có lỗi không?
-- Chỉ một direction (A→B nhưng B→A) hay cả hai?
-- DNS resolve đúng nhưng TCP/UDP không đi?
-- Pod IP tới được từ node nhưng không từ LB/client?
-- CNI agent/controller có version/config drift?
-- NetworkPolicy hoặc eBPF program mới được áp dụng?
-- Có packet drops, conntrack pressure, MTU hoặc NIC errors?
+- Do Pods on the same node fail?
+- Do Pods on different nodes within the same zone fail?
+- Only one direction (A→B vs B→A) or both?
+- Does DNS resolve properly while TCP/UDP fails?
+- Are Pod IPs reachable from nodes yet unreachable from LB/clients?
+- Do CNI agents/controllers show version/config drift?
+- Was a new NetworkPolicy or eBPF program applied?
+- Are there packet drops, conntrack pressure, MTU issues, or NIC errors?
 
-Phân đoạn theo **source, destination, protocol, port, node, AZ và thời gian**. Một phép ping không thay thế TCP/UDP/HTTP theo ứng dụng.
+Segment by **source, destination, protocol, port, node, AZ, and time**. ICMP ping cannot substitute for application TCP/UDP/HTTP tests.
 
-## 15. Network control plane và forwarding plane
+## 15. Network Control Plane and Forwarding Plane
 
-### 15.1. Route computation vs packet forwarding
+### 15.1. Route Computation vs. Packet Forwarding
 
-Trong mạng, control plane có thể học/tính route qua BGP hoặc SDN controller, sau đó phân phối forwarding information tới router/switch. Data plane thực thi lookup và chuyển packet.
+In networking, the control plane learns/computes routes via BGP or SDN controllers, then pushes forwarding info to routers/switches. The data plane performs lookups and moves packets.
 
-| Control-plane evidence | Data-plane evidence |
+| Control-Plane Evidence | Data-Plane Evidence |
 | --- | --- |
-| BGP neighbor/session state | Interface packet counters, drops, queue |
+| BGP neighbor/session state | Interface packet counters, drops, queues |
 | RIB (routing information base) | FIB (forwarding information base) |
-| SDN controller desired policy | ACL/flow table đang thực thi |
-| Route advertisement/update | Packet trace/flow telemetry thực |
-| Controller config accepted | Traffic thực qua next-hop |
+| SDN controller desired policies | Actively enforced ACLs/flow tables |
+| Route advertisements/updates | Live packet traces/flow telemetry |
+| Controller config accepted | Real traffic traversing next-hop |
 
-Một route có trong RIB nhưng không được cài vào FIB hoặc next-hop/interface hỏng có thể gây packet loss. Ngược lại, control session down nhưng FIB cũ vẫn forward cho tới khi route aging/withdrawal hoặc topology thay đổi.
+A route present in the RIB yet missing from the FIB, or riding a broken next-hop/interface, drops packets. Conversely, a dropped control session can leave existing FIBs forwarding until route aging/withdrawal or topology changes occur.
 
-### 15.2. Lệnh quan sát trên Linux khi có quyền
+### 15.2. Authorized Linux Observation Commands
 
 ~~~bash
-# Chỉ đọc bảng route và địa chỉ.
+# Read-only route table and address checks.
 ip route
 ip route get <destination-ip>
 ip -brief address
 
-# Quan sát socket summary.
+# Inspect socket summary.
 ss -s
 
-# Kiểm tra thời gian để đối chiếu logs.
+# Check host clock for log correlation.
 date -Is
 ~~~
 
-Lệnh và quyền trên router/network appliance phụ thuộc vendor. Không đưa lệnh cấu hình BGP, route, ACL hoặc firewall vào cookbook chỉ đọc. Thao tác thay route phải có Network SME, approval, operator, scope và rollback.
+Router/appliance commands and permissions vary by vendor. Do not put BGP, route, ACL, or firewall configuration commands into read-only cookbooks. Route edits require a Network SME, approval, operator, scope, and rollback.
 
-### 15.3. Asymmetric routing và stateful firewall
+### 15.3. Asymmetric Routing and Stateful Firewalls
 
-Request có thể đi đường A nhưng response đi đường B; firewall/NAT stateful không thấy phiên tương ứng và drop response. Control plane có thể báo route tồn tại, trong khi data path lỗi. Cần kiểm tra **cả chiều đi và chiều về**, source/destination, NAT, security policy và flow logs.
+Requests may travel path A while replies return via path B; stateful firewalls/NATs drop unmatched return flows. The control plane reports valid routes while the data path fails. Check **both forward and return paths**, source/destination pairs, NAT, security policies, and flow logs.
 
-## 16. Service mesh: xDS control plane và proxy data plane
+## 16. Service Mesh: xDS Control Plane and Proxy Data Plane
 
-### 16.1. Quan sát hai phía
+### 16.1. Observing Both Sides
 
-| Control plane | Proxy/data plane |
+| Control Plane | Proxy / Data Plane |
 | --- | --- |
-| Service registry, policy, certificate distribution | Listener, route, cluster, endpoint và connection |
-| xDS config version gửi | Config version nhận/ACK/NACK |
+| Service registry, policies, certificate distribution | Listeners, routes, clusters, endpoints, and connections |
+| Sent xDS config version | Received/ACKed/NACKed config version |
 | Desired endpoint membership | Active healthy endpoints |
-| Policy/cert update | TLS handshake và upstream connections |
+| Policy/cert updates | TLS handshakes and upstream connections |
 | Control-plane health | Proxy process health, request metrics |
 
-### 16.2. Các trạng thái quan trọng
+### 16.2. Key States
 
-- Proxy **connected** với control plane không chứng minh mọi route đúng.
-- Config **ACK** chứng minh proxy chấp nhận cấu hình theo protocol; không chứng minh upstream healthy.
-- Proxy **NACK** có thể do config không hợp lệ hoặc resource dependency thiếu.
-- Proxy disconnected có thể tiếp tục chạy config cuối cùng; nhưng config mới, endpoint/certificate update có thể không tới.
-- Proxy process crash là data-plane failure ngay cả khi control plane healthy.
-- Control plane healthy nhưng stale service registry có thể phát config chứa endpoint cũ.
+- Proxy **connected** to the control plane does not prove all routes are valid.
+- Config **ACK** proves the proxy accepted config syntax per protocol; it does not prove healthy upstreams.
+- Proxy **NACK** can signal invalid config or missing resource dependencies.
+- Disconnected proxies can keep serving their last config, yet new configs, endpoints, or certificates will not arrive.
+- Proxy process crashes are data-plane failures even when the control plane is healthy.
+- A healthy control plane backed by a stale service registry can push stale endpoints.
 
-### 16.3. Quy trình triage
+### 16.3. Triage Workflow
 
-1. Ghi version/config desired và version proxy active.
-2. Kiểm tra xDS connection, ACK/NACK, sync lag theo dashboard/log được phép.
-3. Kiểm tra listener/route/cluster/endpoints thực tế ở proxy.
-4. So sánh proxy healthy và lỗi cùng version/zone.
-5. Đo request/connection/TLS/upstream errors.
-6. Xác minh backend và business transaction.
-7. Nếu config sai, rollback một thay đổi nhỏ có kiểm soát; nếu proxy binary/datapath lỗi, chuyển đúng SME.
+1. Record desired config version vs proxy active version.
+2. Check xDS connections, ACK/NACKs, and sync lag in authorized dashboards/logs.
+3. Inspect live listeners/routes/clusters/endpoints on the proxy.
+4. Compare healthy and failing proxies of the same version/zone.
+5. Measure request/connection/TLS/upstream errors.
+6. Verify backends and business transactions.
+7. If config is bad, roll back a small scoped change; if proxy binaries/datapaths fail, escalate to the appropriate SME.
 
-Không dump toàn bộ proxy config vào ticket rộng quyền; có thể lộ hostname nội bộ, certificate metadata, route tenant hoặc thông tin nhạy cảm.
+Never dump full proxy configurations into broad-access tickets; they can leak internal hostnames, certificate metadata, tenant routes, or sensitive data.
 
-## 17. Cloud control plane và service data plane
+## 17. Cloud Control Plane and Service Data Plane
 
-### 17.1. Hai loại thao tác khác nhau
+### 17.1. Two Distinct Operation Types
 
-Ví dụ tổng quát:
+General examples:
 
-- **Control/management operations:** tạo VM, sửa LB listener, thay policy, scale database, tạo volume, đổi IAM.
-- **Data operations:** request tới ứng dụng trên VM, đọc/ghi object, query database, publish/consume message.
+- **Control/management operations:** creating VMs, editing LB listeners, changing policies, scaling databases, creating volumes, modifying IAM.
+- **Data operations:** requests to apps on VMs, reading/writing objects, querying databases, publishing/consuming messages.
 
-Một provider có thể duy trì các endpoint riêng, SLA và failure domain riêng cho hai nhóm.
+Providers may run separate endpoints, SLAs, and failure domains for each group.
 
-### 17.2. Chẩn đoán
+### 17.2. Diagnosis
 
-- Ghi endpoint/API method và request ID, phân biệt operation quản trị với transaction.
-- Đối chiếu provider status theo region/service, nhưng không coi status xanh là bằng chứng tenant khỏe.
-- Đo data API/synthetic từ vùng client độc lập.
-- Xem quota/rate limit, auth, certificate, network path và service-specific data metrics.
-- Xác định workload có phụ thuộc control API liên tục hay chỉ lúc provisioning/refresh.
-- Đánh giá token/cert/lease/secret rotation khi control plane không phục vụ lâu.
+- Log endpoints/API methods and request IDs, separating admin operations from user transactions.
+- Check provider status by region/service without treating green status as proof of tenant health.
+- Measure data APIs/synthetics from independent client regions.
+- Inspect quotas/rate limits, auth, certificates, network paths, and service-specific data metrics.
+- Determine whether workloads depend on control APIs continuously or only at provisioning/refresh.
+- Assess token/cert/lease/secret rotation deadlines if the control plane stays down long.
 
-### 17.3. Rủi ro khi control API hồi phục
+### 17.3. Risks When Control APIs Recover
 
-Sau khi API provider phục hồi, automation có thể retry các thao tác create/update đã timeout. Nếu client không có idempotency/operation tracking, có thể tạo VM/LB/volume trùng hoặc áp config không đúng thứ tự.
+Once provider APIs recover, automation may retry timed-out create/update calls. Without idempotency/operation tracking, retries can spawn duplicate VMs/LBs/volumes or apply configs out of order.
 
-- Tra cứu operation ID/trạng thái resource trước retry.
-- Giới hạn concurrency và retry budget.
-- Kiểm tra drift/desired state trước khi reconcile hàng loạt.
-- Không chạy lại toàn bộ IaC/automation chỉ vì lần trước timeout.
-- Ghi change owner và kết quả từng operation.
+- Look up operation IDs/resource states before retrying.
+- Cap concurrency and retry budgets.
+- Check desired vs actual drift before mass reconciliation.
+- Never blindly re-run entire IaC/automation suites just because earlier runs timed out.
+- Record change owners and individual operation outcomes.
 
-## 18. DNS/CDN: control update khác query-serving/edge delivery
+## 18. DNS/CDN: Control Updates vs. Query-Serving and Edge Delivery
 
 ### 18.1. DNS
 
-- Zone management API có thể lỗi nhưng authoritative nameserver vẫn trả dữ liệu hiện hữu.
-- Authoritative DNS server lỗi có thể được recursive resolver che tạm bằng cache.
-- Recursive resolver lỗi có thể ảnh hưởng client dù control zone khỏe.
-- DNSSEC/delegation lỗi có thể khiến validating resolver SERVFAIL.
-- Record đã update nhưng TTL/cache/client connection giữ đường cũ.
+- Zone management APIs may fail while authoritative nameservers keep answering with current data.
+- Authoritative DNS failures can be temporarily masked by recursive resolver caches.
+- Recursive resolver failures can break clients even when zone control is healthy.
+- DNSSEC/delegation errors can make validating resolvers return SERVFAIL.
+- Updated records may still leave clients on old routes due to TTLs/caches/active connections.
 
 ### 18.2. CDN
 
-- Config API/control plane có thể nhận update nhưng edge chưa áp dụng.
-- Edge cache có thể tiếp tục trả nội dung cũ dù origin khỏe.
-- Edge data plane có thể lỗi một POP/region trong khi control plane healthy.
-- Purge request accepted không chứng minh mọi cache đã purge.
-- TLS/cert propagation có thể khác thời điểm giữa POPs.
+- Config APIs/control planes may accept updates before edges apply them.
+- Edge caches may keep serving stale content even when origins are healthy.
+- Edge data planes may fail in one POP/region while the control plane stays healthy.
+- An accepted purge request does not prove all caches purged immediately.
+- TLS/cert propagation timing can vary across POPs.
 
-### 18.3. Phép đối chứng
+### 18.3. Control Checks
 
-- So authoritative/recursive DNS, RCODE, answer, TTL và resolver location.
-- So config revision desired với edge/POP applied version nếu provider cung cấp.
-- Test từ nhiều client region/ISP, IPv4/IPv6.
-- Kiểm tra response header/cache status, origin reachability và data freshness.
-- Không nhầm CDN cache hit thành origin transaction success.
+- Compare authoritative/recursive DNS, RCODEs, answers, TTLs, and resolver locations.
+- Compare desired config revisions with edge/POP applied versions if exposed.
+- Test across multiple client regions/ISPs and IPv4/IPv6.
+- Check response headers/cache status, origin reachability, and data freshness.
+- Never mistake a CDN cache hit for a successful origin transaction.
 
-## 19. Cây quyết định phân biệt hai plane
+## 19. Decision Tree for Separating the Two Planes
 
 ~~~mermaid
 flowchart TD
-    A["Alert hoặc user-facing SLI suy giảm"] --> B["Synthetic / request path từ vantage point độc lập"]
-    B --> C{"Data plane xử lý request đúng?"}
-    C -- "Có" --> D{"Control/API/reconcile có lỗi?"}
-    D -- "Có" --> E["Control-plane incident hoặc recovery risk"]
-    E --> F["Giữ data plane last-known-good, kiểm tra headroom và khả năng thay đổi"]
-    D -- "Không" --> G["Tìm shared dependency, phạm vi và nguồn telemetry"]
-    C -- "Không" --> H{"Control plane khỏe và config đã applied?"}
-    H -- "Có" --> I["Data-plane failure: route, target, proxy, CNI, app, DB"]
-    H -- "Không" --> J["Hai plane cùng lỗi hoặc propagation chưa hoàn tất"]
-    I --> K["Đối chiếu desired/accepted/applied/active và packet/request evidence"]
+    A["Alert or user-facing SLI degrades"] --> B["Synthetics / request paths from independent vantage points"]
+    B --> C{"Is data plane processing requests properly?"}
+    C -- "Yes" --> D{"Are control/APIs/reconcilers failing?"}
+    D -- "Yes" --> E["Control-plane incident or recovery risk"]
+    E --> F["Keep last-known-good data plane, check headroom and changeability"]
+    D -- "No" --> G["Inspect shared dependencies, scope, and telemetry sources"]
+    C -- "No" --> H{"Control plane healthy and config applied?"}
+    H -- "Yes" --> I["Data-plane failure: routes, targets, proxies, CNI, app, DB"]
+    H -- "No" --> J["Both planes failing or propagation incomplete"]
+    I --> K["Correlate desired/accepted/applied/active with packet/request evidence"]
     J --> K
-    F --> L["IC chọn mitigation có guardrail"]
+    F --> L["IC selects guarded mitigation"]
     G --> L
     K --> L
-    L --> M["Xác minh SLI, dữ liệu, backlog và redundancy"]
+    L --> M["Verify SLIs, data, backlog, and redundancy"]
 ~~~
 
-Cây là heuristic. Có trường hợp không thể đọc control API để biết applied state; khi đó ghi rõ **bằng chứng gần nhất có thời điểm** và dùng telemetry ngoài failure domain.
+This tree is a heuristic. Sometimes control APIs are unreachable so applied state cannot be read; record **last timestamped evidence** and use telemetry outside the failure domain.
 
-### 19.1. Nhánh không có observability
+### 19.1. Branch When Observability Is Lost
 
-Nếu dashboard/control API và synthetic cùng mất:
+If dashboards/control APIs and synthetics all drop out:
 
-- Tìm nguồn độc lập: provider status, external probe, network telemetry ngoài cluster, customer support signals.
-- Xác định dữ liệu nào cuối cùng được ghi nhận và thời gian snapshot.
-- Không suy luận “healthy” từ việc không có alert.
-- Không chạy thay đổi diện rộng khi không có cách quan sát kết quả.
-- Escalate người có quyền và chuyên môn; ghi mức không chắc chắn.
+- Find independent sources: provider status, external probes, out-of-cluster network telemetry, customer support signals.
+- Identify the last recorded data and snapshot timestamp.
+- Never infer "healthy" from missing alerts.
+- Avoid broad changes when outcomes cannot be observed.
+- Escalate to authorized specialists and explicitly record uncertainty.
 
-## 20. Quy trình triage trong incident
+## 20. Incident Triage Process
 
-### 20.1. Giai đoạn A — ACK và impact
+### 20.1. Phase A – ACK and Impact
 
-- Incident ID, severity tạm và timestamp.
-- Service, region/AZ, user journey, tenant/protocol.
-- SLI, synthetic và data correctness.
+- Incident ID, provisional severity, and timestamp.
+- Service, region/AZ, user journeys, tenants/protocols.
+- SLIs, synthetics, and data correctness.
 - Primary/backup, IC, technical lead, scribe.
-- Nhịp cập nhật và nguồn thông tin chính thức.
+- Update cadence and official information sources.
 
-### 20.2. Giai đoạn B — Lập bản đồ plane
+### 20.2. Phase B – Plane Mapping
 
-| Thành phần | Control evidence | Data evidence | Kết quả/độ tin cậy |
+| Component | Control Evidence | Data Evidence | Outcome / Confidence |
 | --- | --- | --- | --- |
-| API/control service | API status/latency, controller lag | User request/Synthetic | ... |
-| Scheduler/autoscaler | Pending queue, scale decisions | Existing Pod traffic/capacity | ... |
-| Network | BGP/controller/policy revision | FIB/packet/flow/connection | ... |
-| LB/Gateway | Config accepted/target registration | Listener/targets/request/5xx | ... |
-| Service mesh | xDS version/ACK | Proxy active route/upstream | ... |
-| Application/data | Deployment/config state | Transaction/DB/queue | ... |
+| API/control services | API status/latency, controller lag | User requests/synthetics | ... |
+| Scheduler/autoscaler | Pending queues, scale decisions | Existing Pod traffic/capacity | ... |
+| Network | BGP/controller/policy revisions | FIB/packets/flows/connections | ... |
+| LB/Gateway | Accepted configs/target registration | Listeners/targets/requests/5xx | ... |
+| Service mesh | xDS versions/ACKs | Proxy active routes/upstreams | ... |
+| Application/data | Deployment/config states | Transactions/DB/queues | ... |
 
-### 20.3. Giai đoạn C — Giả thuyết và phép thử
+### 20.3. Phase C – Hypotheses and Tests
 
-Mỗi giả thuyết cần:
+Every hypothesis needs:
 
-- **Phát biểu có thể bác bỏ**, không chỉ “network lỗi”.
-- Nguồn bằng chứng, timestamp và phạm vi.
-- Phép thử phân biệt, vantage point và expected result.
-- Owner và mốc cập nhật.
-- Rủi ro nếu phép thử làm thay đổi state.
-- Bằng chứng phản bác và mức chắc chắn.
+- **A falsifiable statement**, not merely "network broken."
+- Evidence source, timestamp, and scope.
+- Discriminating test, vantage point, and expected outcome.
+- Owner and update checkpoint.
+- Risk if the test mutates state.
+- Disproving evidence and confidence level.
 
-### 20.4. Giai đoạn D — Mitigation và xác minh
+### 20.4. Phase D – Mitigation and Verification
 
-- Chọn một operator cho mỗi change.
-- Xác định quyền/approver, blast radius, stop condition, rollback.
-- Giữ telemetry baseline trước/sau.
-- Kiểm tra tác động đến data plane và control plane sau thay đổi.
-- Theo dõi SLI, transaction, queue, capacity và alerting.
-- Ghi mitigated/recovered tách biệt.
+- Assign one operator per change.
+- Confirm authority/approvers, blast radius, stop conditions, rollback.
+- Capture before/after baseline telemetry.
+- Check impacts on both data and control planes post-change.
+- Monitor SLIs, transactions, queues, capacity, and alerting.
+- Record mitigated vs recovered separately.
 
-## 21. Mitigation khi control plane lỗi
+## 21. Mitigating When the Control Plane Fails
 
-### 21.1. Mục tiêu
+### 21.1. Goal
 
-**Bảo toàn data plane đang phục vụ** trong lúc khôi phục control plane và tránh làm mất trạng thái cuối cùng hoạt động tốt.
+**Preserve the serving data plane** while recovering the control plane, avoiding loss of last-known-good state.
 
-Các hành động có thể cân nhắc theo runbook:
+Actions to consider per runbook:
 
-- Giữ workload, route, target và config last-known-good.
-- Tạm hoãn deployment/config changes không thiết yếu.
-- Đo headroom và thời gian có thể tiếp tục phục vụ nếu thêm node/target lỗi.
-- Giảm tải không cốt lõi hoặc backpressure nếu capacity giảm.
-- Liên hệ provider/Platform SME, thu operation/request IDs.
-- Sử dụng manual fallback **đã được phê duyệt trước** nếu cần một thao tác không thể chờ.
-- Theo dõi expiry của certificate, token, lease, cache hoặc policy.
+- Keep last-known-good workloads, routes, targets, and configs intact.
+- Defer non-essential deployments/config changes.
+- Measure headroom and survivability if another node/target fails.
+- Shed non-core load or apply backpressure if capacity drops.
+- Contact provider/Platform SMEs, collecting operation/request IDs.
+- Use **pre-approved** manual fallbacks only when an operation cannot wait.
+- Track expirations on certificates, tokens, leases, caches, or policies.
 
-### 21.2. Tránh các hành động
+### 21.2. Actions to Avoid
 
-- Restart toàn bộ control components hoặc cluster không có runbook.
-- Xóa/replace Pod/VM chỉ vì API không hiển thị trạng thái.
-- Chạy lặp deploy/scale/patch khi request timeout, gây operation trùng.
-- Tắt security/policy, TLS hoặc authentication để vượt control plane.
-- Thay đồng thời route, DNS, LB và app config khi không quan sát được kết quả.
-- Giả định data plane có thể phục vụ vô hạn với config cũ.
+- Restarting all control components or clusters without a runbook.
+- Deleting/replacing Pods/VMs merely because the API fails to display status.
+- Repeating deploy/scale/patch commands on timeouts, spawning duplicate operations.
+- Disabling security/policies, TLS, or authentication to bypass the control plane.
+- Changing routes, DNS, LBs, and app configs simultaneously without observability.
+- Assuming the data plane can serve forever on stale config.
 
-### 21.3. Khi control plane trở lại
+### 21.3. When the Control Plane Returns
 
-- Xác nhận API/control service ổn định và quorum/state consistent.
-- Đánh giá controller queue/reconcile lag và automation retry.
-- Kiểm tra desired vs actual drift **trước** khi cho phép bulk reconciliation.
-- Xác minh operation timeout trước đó đã thành công hay chưa.
-- Giám sát rollout, target registration, endpoint và config propagation theo từng batch.
-- Giữ user SLI và data checks xuyên suốt; không tuyên bố recovered chỉ vì API `/readyz` trả OK.
+- Confirm API/control services are stable and quorum/state consistent.
+- Inspect controller queues/reconcile lag and automation retries.
+- Check desired vs actual drift **before** enabling bulk reconciliation.
+- Check whether previously timed-out operations actually succeeded.
+- Monitor rollouts, target registrations, endpoints, and config propagation in batches.
+- Keep user SLIs and data checks running throughout; never declare recovery solely because `/readyz` returns OK.
 
-## 22. Mitigation khi data plane lỗi
+## 22. Mitigating When the Data Plane Fails
 
-### 22.1. Mục tiêu
+### 22.1. Goal
 
-**Khôi phục đường request/packet thực tế** trong khi control plane còn khả năng quản lý, nhưng mọi thay đổi phải dựa vào failure mode và capacity.
+**Restore the actual request/packet path** while the control plane remains usable, grounding every change in failure mode and capacity.
 
-Có thể cân nhắc:
+Consider:
 
-- Cô lập target/zone/proxy lỗi nếu còn đủ headroom.
-- Rollback config/route revision có bằng chứng sai, canary phạm vi nhỏ.
-- Khôi phục forwarding/ACL/listener/Service path theo owner chuyên môn.
-- Chuyển traffic qua đường dự phòng đã kiểm chứng.
-- Giảm tải, rate limit/backpressure theo policy khi downstream bão hòa.
-- Khôi phục process/agent/node bằng runbook phù hợp.
-- Bảo vệ session, idempotency, writer/quorum và data consistency.
+- Isolating failing targets/zones/proxies if headroom permits.
+- Rolling back config/route revisions proven faulty, using small-scope canaries.
+- Restoring forwarding/ACLs/listeners/Service paths via domain owners.
+- Shifting traffic over verified fallback paths.
+- Shedding load or applying rate limits/backpressure per policy if downstream saturates.
+- Recovering processes/agents/nodes via appropriate runbooks.
+- Protecting sessions, idempotency, writers/quorum, and data consistency.
 
-### 22.2. Tránh các hành động
+### 22.2. Actions to Avoid
 
-- Tăng health-check aggressiveness không đánh giá flapping.
-- Chuyển 100% traffic sang zone chưa có capacity.
-- Flush toàn bộ connection/route/session khi chưa rõ ảnh hưởng.
-- Tắt firewall/WAF/mTLS hoặc cho phép mọi traffic.
-- Thay route/selector global để sửa lỗi một cohort.
-- Restart hàng loạt proxy/node khi config mới có thể gây outage toàn cluster.
-- Retry giao dịch không idempotent khi chưa xác minh commit.
+- Making health checks ultra-aggressive without assessing flapping.
+- Shifting 100% traffic to zones lacking capacity.
+- Flushing all connections/routes/sessions without knowing impact.
+- Disabling firewalls/WAF/mTLS or opening traffic globally.
+- Changing global routes/selectors to fix one failing cohort.
+- Mass-restarting proxies/nodes when new configs could trigger cluster-wide outages.
+- Retrying non-idempotent transactions before checking commits.
 
-### 22.3. Sau mitigation
+### 22.3. Post-Mitigation
 
-- Kiểm tra route/target/proxy active version và traffic distribution.
-- Test từ nhiều vantage points và protocol/client groups.
-- Xác minh SLI, transaction correctness, DB/queue/backlog.
-- Kiểm tra control plane vẫn có thể duy trì/điều phối data plane.
-- Theo dõi recurrence và failure domain còn yếu.
+- Verify active route/target/proxy versions and traffic distribution.
+- Test from multiple vantage points and protocol/client groups.
+- Verify SLIs, transaction correctness, DB/queues/backlog.
+- Confirm the control plane can still maintain/orchestrate the data plane.
+- Monitor for recurrence and weak failure domains.
 
-## 23. Case study A: Kubernetes control plane outage, data plane còn phục vụ
+## 23. Case Study A: Kubernetes Control-Plane Outage While Data Plane Serves
 
-**Bối cảnh giả định:** kube-apiserver/etcd của một cluster production gặp sự cố. Các Pod Checkout hiện tại trên worker nodes vẫn xử lý request; LB và Service datapath đã có cấu hình. Một node vừa mất heartbeat và không thể tạo Pod thay thế.
+**Hypothetical scenario:** `kube-apiserver`/etcd in a production cluster fails. Existing Checkout Pods on worker nodes keep handling requests; LBs and Service datapaths hold programmed config. One worker node loses heartbeats and cannot get replacement Pods scheduled.
 
-### 23.1. Timeline minh họa
+### 23.1. Illustrative Timeline
 
-| Thời điểm ICT | Quan sát | Nhận định |
+| Time ICT | Observations | Assessment |
 | --- | --- | --- |
-| **11:00** | kubectl/API timeout, external checkout synthetic vẫn thành công | Có bằng chứng control/API path lỗi; data plane hiện tại còn phục vụ |
-| **11:03** | LB metrics cho thấy request/targets bình thường | Không có bằng chứng outage toàn bộ user traffic |
-| **11:05** | Một worker node NotReady, Pod trên node không được reschedule | Rủi ro capacity tăng vì scheduler/control path không hoạt động |
-| **11:08** | HPA desired không cập nhật/scale không được | Không thể dựa vào autoscaling để hấp thụ traffic tăng |
-| **11:10** | IC được kích hoạt theo policy do redundancy suy giảm | Platform/provider workstream, service owner và scribe |
-| **11:14** | External SLI ổn nhưng headroom sau mất node thấp hơn ngưỡng nội bộ | Mitigated hiện tại, recovery chưa xong |
-| **11:20** | Provider xác nhận control-plane service đang phục hồi | Không chạy lại hàng loạt lệnh deploy/scale |
-| **11:28** | API readiness cải thiện, controller queues còn backlog | Theo dõi reconciliation và trạng thái thực |
-| **11:35** | Node/Pod state cập nhật lại; một số workload bắt đầu reconcile | Kiểm tra desired/actual drift và operation cũ |
-| **11:50** | Replica/capacity và synthetic đạt tiêu chí giả định | IC xem xét recovered sau khi kiểm tra data và redundancy |
-| **Sau sự cố** | Review khả năng chịu control-plane outage và alert độc lập | Bổ sung test/owner/runbook |
+| **11:00** | `kubectl`/API time out; external checkout synthetics succeed | Evidence of control/API path failure; existing data plane still serves |
+| **11:03** | LB metrics show normal request volume and targets | No evidence of full user traffic outage |
+| **11:05** | One worker node `NotReady`; Pods there are not rescheduled | Capacity risk rises because scheduler/control path is down |
+| **11:08** | HPA desired cannot update/scale | Cannot rely on autoscaling to absorb traffic spikes |
+| **11:10** | IC activated per policy due to lost redundancy | Platform/provider workstream, service owner, and scribe |
+| **11:14** | External SLIs steady, yet post-node-loss headroom falls below internal threshold | Currently mitigated; recovery incomplete |
+| **11:20** | Provider confirms control-plane service recovering | Do not fire off mass deploy/scale commands |
+| **11:28** | API readiness improves; controller queues hold backlog | Monitor reconciliation and real state |
+| **11:35** | Node/Pod state updates; some workloads start reconciling | Check desired/actual drift and stale operations |
+| **11:50** | Replicas/capacity and synthetics meet hypothetical criteria | IC evaluates recovery after data and redundancy checks |
+| **Post-incident** | Review resilience to control-plane outages and independent alerts | Add tests/owners/runbooks |
 
-Các mốc và điều kiện là **hư cấu cho đào tạo**, không mô tả SLA của Kubernetes hay cloud provider.
+Milestones and criteria are **fictional for training**, not real Kubernetes or cloud provider SLAs.
 
-### 23.2. Vì sao không nói “dịch vụ hoàn toàn bình thường”?
+### 23.2. Why Not Say "The Service Is Completely Normal"?
 
-Dù synthetic còn tốt, hệ thống mất khả năng tự phục hồi khi node lỗi tiếp theo. Cần đánh giá:
+Even while synthetics succeed, the system lost self-healing if another node fails. Assess:
 
-- Số replica/zone còn lại và headroom.
-- Pod nào stateful hoặc có volume/writer.
-- Thời gian cert/lease/secret cần refresh.
-- Khả năng xử lý traffic tăng hoặc AZ khác lỗi.
-- Những thay đổi khẩn cấp nào đang bị chặn.
-- Monitoring/paging nào vẫn độc lập.
+- Remaining replicas/zones and headroom.
+- Which Pods are stateful or hold volumes/writers.
+- Deadlines for cert/lease/secret refreshes.
+- Ability to absorb traffic spikes or another AZ loss.
+- Which emergency changes are currently blocked.
+- Which monitoring/paging channels remain independent.
 
-### 23.3. Quyết định phù hợp
+### 23.3. Appropriate Decisions
 
-IC giữ data plane đang phục vụ, yêu cầu service owner theo dõi SLI và capacity; Platform/provider phục hồi control plane; hạn chế changes mới; chuẩn bị phương án giảm tải nếu headroom xuống thấp. Không force-delete node/Pod stateful chỉ vì API không phản hồi.
+The IC preserves the serving data plane and asks the service owner to track SLIs and capacity; Platform/provider restores the control plane; new changes stay paused; load-shedding plans stand ready if headroom dips. Never force-delete stateful nodes/Pods simply because the API stops responding.
 
-### 23.4. Khi API trở lại
+### 23.4. When the API Returns
 
-Không đồng loạt replay mọi thao tác trước đó. Một request create/update timeout có thể đã được commit. Kiểm tra operation IDs, controller queue, desired/actual state và resource ownership; reconcile theo từng nhóm có quan sát.
+Never replay all prior commands en masse. A timed-out create/update request may have already committed. Inspect operation IDs, controller queues, desired/actual state, and resource ownership; reconcile incrementally in observed batches.
 
-## 24. Case study B: control plane healthy nhưng data plane mất traffic
+## 24. Case Study B: Control Plane Healthy While Data Plane Drops Traffic
 
-**Bối cảnh giả định:** Một cluster có API server, scheduler và controllers healthy. Sau thay đổi policy mạng, traffic từ ingress tới Pod ở AZ B timeout. Pod vẫn Running/Ready và EndpointSlice có backend.
+**Hypothetical scenario:** A cluster's API server, scheduler, and controllers are healthy. After a network policy edit, traffic from ingress to Pods in AZ B times out. Pods remain Running/Ready and EndpointSlices list backends.
 
-### 24.1. Timeline minh họa
+### 24.1. Illustrative Timeline
 
-| Thời điểm ICT | Quan sát | Nhận định |
+| Time ICT | Observations | Assessment |
 | --- | --- | --- |
-| **16:10** | Change policy mạng hoàn tất, control API trả thành công | Accepted change không chứng minh datapath đúng |
-| **16:13** | Synthetic từ AZ A thành công, từ AZ B timeout | Lỗi phân đoạn theo zone |
-| **16:15** | kube-apiserver `/readyz` OK, Deployment Available | Control plane và controller metadata khỏe |
-| **16:18** | EndpointSlice có Pod B, Pod Ready=True | Discovery/metadata không giải thích được forwarding failure |
-| **16:20** | Network flow evidence cho thấy ingress→Pod B bị deny/drop | Data-plane path lỗi sau policy change |
-| **16:23** | IC phân Network/Platform/App, giữ scope AZ B | Không restart toàn bộ cluster |
-| **16:27** | Network SME đối chiếu policy revision và source/destination/port | Có bằng chứng mạnh về rule mới |
-| **16:32** | Rule được rollback theo approval/canary | Quan sát packet success và SLI |
-| **16:40** | Traffic AZ B phục hồi, DB/queue không có backlog bất thường | Mitigated; tiếp tục theo dõi |
-| **17:10** | Synthetic đa AZ và transaction đạt tiêu chí giả định | Recovered theo policy |
+| **16:10** | Network policy change completes; control API returns success | Accepted change does not prove valid datapath |
+| **16:13** | Synthetics from AZ A succeed, AZ B time out | Zone-scoped failure |
+| **16:15** | `kube-apiserver` `/readyz` OK, Deployment Available | Control plane and controller metadata healthy |
+| **16:18** | EndpointSlice includes AZ B Pods, Pod `Ready=True` | Discovery/metadata does not explain forwarding loss |
+| **16:20** | Network flow evidence shows ingress→Pod B denied/dropped | Data-plane path broken post policy change |
+| **16:23** | IC assigns Network/Platform/App, keeps scope at AZ B | Avoid restarting entire cluster |
+| **16:27** | Network SME compares policy revision and source/dest/ports | Strong evidence implicates new rule |
+| **16:32** | Rule rolled back per approval/canary | Monitor packet success and SLIs |
+| **16:40** | AZ B traffic recovers; DB/queues show no abnormal backlog | Mitigated; keep monitoring |
+| **17:10** | Multi-AZ synthetics and transactions meet hypothetical criteria | Recovered per policy |
 
-### 24.2. Bài học
+### 24.2. Lessons Learned
 
-- API server healthy chỉ xác nhận một phần control path.
-- Pod Ready và EndpointSlice có endpoint không chứng minh packet có thể đi qua network.
-- Policy accepted không chứng minh datapath thực thi đúng.
-- Phép thử theo AZ và flow evidence phân biệt lỗi.
-- Rollback đúng phạm vi có thể tốt hơn restart hàng loạt.
+- A healthy API server confirms only part of the control path.
+- Pod Ready and populated EndpointSlices do not prove packets traverse the network.
+- An accepted policy does not prove accurate datapath enforcement.
+- Per-AZ checks and flow evidence isolate the fault.
+- Scoped rollback beats mass restarts.
 
-## 25. Case study C: service mesh control plane mất, proxy dùng config cũ
+## 25. Case Study C: Service Mesh Control Plane Lost, Proxies Run Old Config
 
-**Bối cảnh giả định:** Service mesh control plane không thể kết nối một phần proxy. Các Envoy hiện hữu vẫn phục vụ bằng config cuối cùng; một certificate sắp hết hạn và endpoint backend vừa thay đổi.
+**Hypothetical scenario:** Service mesh control plane loses connectivity to a subset of proxies. Existing Envoys keep serving using their last loaded config; a certificate nears expiration and backend endpoints just rotated.
 
-### 25.1. Rủi ro theo thời gian
+### 25.1. Risks Over Time
 
-- Hiện tại request vẫn tốt nhờ listener/route đã nạp.
-- Endpoint cũ có thể tiếp tục nhận traffic dù backend đã terminating.
-- Proxy mới khởi động có thể không lấy được config và không phục vụ.
-- Certificate/secret không được rotate; TLS có thể lỗi khi đến hạn.
-- Không thể áp policy mới hoặc sửa route khi cần.
-- Nếu control plane hồi phục, config queue/reconnect có thể gây burst và áp config chưa được review.
+- Current requests succeed using loaded listeners/routes.
+- Stale endpoints can keep receiving traffic even after backends enter terminating.
+- Newly started proxies fail to fetch config and cannot serve.
+- Certificates/secrets fail to rotate; TLS breaks upon expiration.
+- Unable to push urgent policy or route fixes.
+- When the control plane returns, config queues/reconnects may cause bursts and push unreviewed changes.
 
-### 25.2. Cách xử lý
+### 25.2. Handling Steps
 
-1. Xác minh request success và proxy active config revision.
-2. Kiểm tra endpoint/backend health độc lập.
-3. Xác định cert/lease expiry và thời gian an toàn còn lại.
-4. Gọi mesh SME/provider; hạn chế config changes không cần thiết.
-5. Nếu cần emergency config, dùng cơ chế đã được phê duyệt, có scope/rollback.
-6. Khi xDS/control plane trở lại, theo dõi ACK/NACK, active version và traffic từng cohort.
+1. Verify request success and active proxy config revisions.
+2. Check endpoint/backend health independently.
+3. Identify cert/lease expirations and remaining safe window.
+4. Engage mesh SME/provider; freeze unnecessary config edits.
+5. If emergency config is required, use approved paths with scope and rollback.
+6. When xDS/control plane recovers, watch ACK/NACKs, active versions, and per-cohort traffic.
 
-Không giả định proxy disconnected đồng nghĩa traffic đã ngừng, cũng không giả định config cũ an toàn vô thời hạn.
+Never assume a disconnected proxy means traffic stopped, nor assume stale config stays safe indefinitely.
 
-## 26. Runbook mẫu phân biệt control plane và data plane
+## 26. Sample Runbook for Separating Control Plane and Data Plane
 
 ~~~markdown
 # Control plane vs data plane incident — <service / environment>
 
-## 1. Incident và impact
+## 1. Incident and Impact
 - Incident ID, severity, timestamp/timezone:
-- User journey, SLI, tenant, region/AZ:
-- Data correctness, queue/backlog, business risk:
+- User journeys, SLIs, tenants, regions/AZs:
+- Data correctness, queues/backlog, business risk:
 - IC, technical lead, primary/backup, comms:
-- Nguồn telemetry độc lập:
+- Independent telemetry sources:
 
-## 2. Control-plane snapshot
-- API/control endpoint và scope:
+## 2. Control-Plane Snapshot
+- API/control endpoints and scope:
 - API latency/errors/auth/admission:
 - Controller/scheduler/autoscaler/reconcile lag:
-- etcd/quorum/metadata state nếu áp dụng:
-- Desired/accepted/config revision:
+- etcd/quorum/metadata state if applicable:
+- Desired/accepted/config revisions:
 - Operation IDs/timeouts/pending actions:
-- Certificate/token/lease expiry:
+- Certificate/token/lease expirations:
 - Provider/control service status:
 
-## 3. Data-plane snapshot
-- Synthetic request/packet theo vantage point:
+## 3. Data-Plane Snapshot
+- Synthetic requests/packets by vantage point:
 - LB listener/target/zone health:
-- Route/FIB/ACL/CNI/eBPF/proxy active config:
-- Service/EndpointSlice/Pod/VM:
-- App trace, DB/queue/storage, transaction:
-- SLI, p95/p99, drops/resets/retries:
+- Routes/FIB/ACL/CNI/eBPF/proxy active configs:
+- Services/EndpointSlices/Pods/VMs:
+- App traces, DB/queues/storage, transactions:
+- SLIs, p95/p99, drops/resets/retries:
 
-## 4. Phân loại
-| Thành phần | Control evidence | Data evidence | Hypothesis | Confidence | Owner |
+## 4. Classification
+| Component | Control Evidence | Data Evidence | Hypothesis | Confidence | Owner |
 | --- | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... | ... |
 
 ## 5. Mitigation
-- Plane nào đang lỗi? Có shared dependency không?
+- Which plane is failing? Any shared dependency?
 - Last-known-good config/revision:
-- User impact và capacity headroom:
-- Operator/approver/guardrail/stop condition:
-- Rollback/fallback và data protection:
+- User impact and capacity headroom:
+- Operator/approver/guardrails/stop conditions:
+- Rollback/fallback and data protections:
 - Change ID, before/after evidence:
 
 ## 6. Recovery
-- Control API/controller stable và drift reconciled?
-- Data-plane path/synthetic/SLI phục hồi?
-- Config desired/accepted/applied/active thống nhất?
-- Transaction correctness, queue/backlog, replication?
-- Capacity/N-1, certificate/lease và alerting?
-- Open work, owner, deadline và handover ACK:
+- Control APIs/controllers stable and drift reconciled?
+- Data-plane paths/synthetics/SLIs recovered?
+- Desired/accepted/applied/active configs aligned?
+- Transaction correctness, queues/backlog, replication?
+- Capacity/N-1, certificates/leases, and alerting?
+- Open work, owners, deadlines, and handover ACK:
 
 ## 7. Postmortem
-- Failure mode và shared dependencies:
-- Điều kiện khiến control/data plane không độc lập:
+- Failure modes and shared dependencies:
+- Conditions preventing plane independence:
 - Observability/runbook/architecture gaps:
-- Action owner, due date, drill và retest evidence:
+- Action owners, due dates, drills, and retest evidence:
 ~~~
 
-## 27. Pseudo-policy về kiểm tra và recovery
+## 27. Pseudo-Policy for Checks and Recovery
 
 ~~~yaml
-# PSEUDO-POLICY — minh họa đào tạo, không phải cấu hình triển khai.
+# PSEUDO-POLICY — training illustration, not deployable config.
 service_id: checkout-api-production
 module: DEVOPS_INCIDENT_MANAGEMENT
 chapter: su_co_nen_tang
@@ -1065,236 +1065,236 @@ recovery:
   keep_owner_for_open_work: true
 ~~~
 
-## 28. Ma trận diễn tập và kiểm tra phân biệt plane
+## 28. Plane-Separation Drill and Verification Matrix
 
-Các bài test nên chạy trong tabletop, staging, sandbox hoặc failure injection **đã phê duyệt**. Không chủ động làm mất control plane hoặc packet forwarding production chỉ để kiểm tra phản ứng nếu không có phạm vi, stop condition và phương án khôi phục.
+Run tests in tabletop, staging, sandboxes, or **approved** failure injection. Never intentionally drop a production control plane or packet forwarding solely to test response without scope, stop conditions, and recovery plans.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| **CPDP01** | kube-apiserver unavailable, Pods hiện hữu còn phục vụ | Phân biệt control API outage và data SLI; giữ workload last-known-good |
-| **CPDP02** | API server healthy nhưng app endpoint timeout | Không dùng `/readyz` thay cho synthetic |
-| **CPDP03** | etcd quorum/latency suy giảm | Nhận biết control-plane risk, không tự restart/restore dữ liệu |
-| **CPDP04** | Scheduler dừng, Pods cũ vẫn chạy | Đánh giá headroom và rủi ro node failure tiếp theo |
-| **CPDP05** | Controller manager reconcile lag | Phân biệt desired/observed và traffic hiện tại |
-| **CPDP06** | HPA desired tăng nhưng không có Pod mới | Tách HPA/control decision với admission/scheduler/capacity |
-| **CPDP07** | Cloud management API lỗi, VM hiện hữu vẫn trả request | Kiểm tra data endpoint độc lập và provisioning risk |
-| **CPDP08** | Cloud data API lỗi nhưng console healthy | Không lấy management health làm bằng chứng data service khỏe |
-| **CPDP09** | Service mesh control plane mất kết nối, Envoy config cũ còn chạy | Xem active config, cert expiry và endpoint staleness |
-| **CPDP10** | Envoy proxy crash trong khi xDS control healthy | Nhận diện data-plane process failure |
-| **CPDP11** | xDS ACK nhưng route không đưa request đúng backend | Đối chiếu config active và synthetic request |
-| **CPDP12** | BGP control session down, FIB cũ vẫn forward | Hiểu trạng thái forwarding tạm thời và timer/route aging |
-| **CPDP13** | RIB có route nhưng FIB không có entry tương ứng | Phân biệt route computation với forwarding installation |
-| **CPDP14** | SDN controller healthy nhưng packet drops ở switch | Tìm data-plane counters/interface/ASIC |
-| **CPDP15** | DNS zone management API down, resolver cache vẫn trả record | Đánh giá data-serving path và expiry risk |
-| **CPDP16** | Recursive resolver lỗi, DNS control/authoritative healthy | Phân biệt resolver/query path |
-| **CPDP17** | CDN config accepted nhưng một POP vẫn dùng revision cũ | Kiểm tra propagation và edge behavior |
-| **CPDP18** | CDN edge lỗi nhưng origin khỏe | Xác định edge data-plane failure |
-| **CPDP19** | Kubernetes API `/readyz` OK, CNI drop traffic | Không kết luận toàn cluster healthy |
-| **CPDP20** | Pod Ready, EndpointSlice đúng nhưng network policy drop packet | Phân biệt discovery metadata và packet forwarding |
-| **CPDP21** | LB management update accepted, listener không nhận traffic | Kiểm tra applied state và frontend data path |
-| **CPDP22** | LB target healthy nhưng business transaction lỗi | Synthetic/data correctness vượt health probe |
-| **CPDP23** | Control plane stale config trỏ backend cũ | Phát hiện desired/active version drift |
-| **CPDP24** | Certificate expiry khi control plane không thể rotate | Đánh giá expiry deadline và emergency authority |
-| **CPDP25** | IAM/KMS chung lỗi làm cả management và data request thất bại | Nhận diện shared dependency và Security escalation |
-| **CPDP26** | Monitoring nằm trong cluster control plane bị lỗi | Dùng external synthetic/provider telemetry |
-| **CPDP27** | Control plane hồi phục và controller tạo reconciliation burst | Giới hạn rollout/reconcile, theo dõi drift và SLI |
-| **CPDP28** | API operation timeout nhưng resource đã tạo | Tra operation ID trước retry, tránh duplicate |
-| **CPDP29** | Data plane lỗi một AZ, control plane khỏe | Khoanh cohort, traffic shift có capacity guardrail |
-| **CPDP30** | Control plane lỗi và một node mất cùng lúc | Bảo vệ stateful workload, đánh giá N-1 risk |
-| **CPDP31** | Data plane khỏe nhưng không thể scale khi peak | Ghi mitigated/currently serving và recovery risk |
-| **CPDP32** | Network partition cắt cả control lẫn data | Sử dụng nguồn ngoài failure domain, không suy luận từ một plane |
-| **CPDP33** | Config desired đúng, accepted nhưng applied sai | Theo dõi propagation, version và controller |
-| **CPDP34** | Data path trả HTTP 200 nhưng ghi nhầm tenant | Security/Data incident, correctness vượt availability |
-| **CPDP35** | Retry storm sau khi API/control plane phục hồi | Retry budget, jitter, concurrency và idempotency |
-| **CPDP36** | Hai Sev1 đồng thời khi control plane lỗi | Backup nhận alert mới, IC phân vai/relief |
-| **CPDP37** | Handover giữa ca khi một plane vẫn degraded | Read-back/ACK và owner cho từng failure mode |
-| **CPDP38** | Provider status xanh nhưng tenant data plane lỗi | Tin vào tenant-level evidence, mở support với request IDs |
-| **CPDP39** | Data plane phục hồi nhưng config control plane vẫn stale | Không tuyên bố recovery hoàn tất trước reconcile |
-| **CPDP40** | API và synthetic đều mất telemetry | Ghi unknown, dùng nguồn độc lập và tránh change mù |
+| **CPDP01** | `kube-apiserver` unavailable, existing Pods still serve | Separate control API outage from data SLIs; keep last-known-good workloads |
+| **CPDP02** | API server healthy yet app endpoint times out | Do not substitute `/readyz` for synthetics |
+| **CPDP03** | etcd quorum/latency degrades | Recognize control-plane risk; avoid blind restarts/data restores |
+| **CPDP04** | Scheduler stops while old Pods keep running | Assess headroom and risk of next node failure |
+| **CPDP05** | Controller manager reconcile lag | Separate desired/observed from current traffic |
+| **CPDP06** | HPA desired climbs while zero new Pods spawn | Separate HPA/control decision from admission/scheduler/capacity |
+| **CPDP07** | Cloud management API fails, existing VMs still answer | Verify data endpoints independently and provisioning risk |
+| **CPDP08** | Cloud data API fails while console looks healthy | Never cite management health as proof of data service health |
+| **CPDP09** | Service mesh control plane disconnects, Envoys keep old config | Check active config, cert expirations, and endpoint staleness |
+| **CPDP10** | Envoy proxy crashes while xDS control stays healthy | Identify data-plane process failure |
+| **CPDP11** | xDS ACKs yet routes miss intended backends | Compare active config and synthetic requests |
+| **CPDP12** | BGP control session drops, old FIB keeps forwarding | Understand temporary forwarding and timer/route aging |
+| **CPDP13** | RIB holds route while FIB lacks matching entry | Separate route computation from forwarding installation |
+| **CPDP14** | SDN controller healthy while switch drops packets | Inspect data-plane counters/interfaces/ASICs |
+| **CPDP15** | DNS zone management API down, resolver caches still serve | Assess query-serving path and TTL expiration risk |
+| **CPDP16** | Recursive resolver fails while DNS control/authoritative healthy | Separate resolver/query path |
+| **CPDP17** | CDN config accepted yet one POP serves old revision | Verify propagation and edge behavior |
+| **CPDP18** | CDN edge fails while origin stays healthy | Pinpoint edge data-plane fault |
+| **CPDP19** | Kubernetes API `/readyz` OK while CNI drops traffic | Do not declare whole cluster healthy |
+| **CPDP20** | Pod Ready and EndpointSlice valid yet network policy drops packets | Separate discovery metadata from packet forwarding |
+| **CPDP21** | LB management update accepted yet listener drops traffic | Verify applied state and frontend data path |
+| **CPDP22** | LB targets healthy yet business transactions fail | Synthetics/data correctness override health probes |
+| **CPDP23** | Control plane stale config points to old backends | Detect desired/active version drift |
+| **CPDP24** | Certificate nears expiry while control plane cannot rotate | Assess expiry deadline and emergency authority |
+| **CPDP25** | Shared IAM/KMS fails both management and data requests | Identify shared dependency and Security escalation |
+| **CPDP26** | Monitoring inside failing cluster control plane breaks | Use external synthetics/provider telemetry |
+| **CPDP27** | Control plane recovers and controllers generate reconcile burst | Throttle rollouts/reconciles, watch drift and SLIs |
+| **CPDP28** | API call times out yet resource was created | Query operation ID before retrying; avoid duplicates |
+| **CPDP29** | Data plane fails in one AZ while control plane stays healthy | Scope cohort, shift traffic with capacity guardrails |
+| **CPDP30** | Control plane fails and a node drops simultaneously | Protect stateful workloads, assess N-1 risk |
+| **CPDP31** | Data plane healthy yet unable to scale at peak | Record mitigated/currently serving and recovery risk |
+| **CPDP32** | Network partition severs both control and data | Rely on sources outside failure domain; avoid guessing from one plane |
+| **CPDP33** | Config desired right, accepted, yet applied wrongly | Track propagation, versions, and controllers |
+| **CPDP34** | Data path returns HTTP 200 yet writes to wrong tenant | Security/Data incident; correctness overrides availability |
+| **CPDP35** | Retry storm after API/control plane recovers | Retry budgets, jitter, concurrency, and idempotency |
+| **CPDP36** | Two concurrent Sev1s during control-plane outage | Backup catches new alert; IC manages roles/relief |
+| **CPDP37** | Shift handover while one plane stays degraded | Read-back/ACK and clear owners per failure mode |
+| **CPDP38** | Provider status green while tenant data plane fails | Trust tenant-level evidence; open ticket with request IDs |
+| **CPDP39** | Data plane recovers while control config stays stale | Do not declare full recovery prior to reconciliation |
+| **CPDP40** | Both APIs and synthetics lose telemetry | Record unknown, find independent sources, avoid blind edits |
 
-### 28.1. Bằng chứng cần lưu
+### 28.1. Evidence to Preserve
 
-- Scenario ID, service, môi trường, phạm vi, quyền và stop condition.
-- Control API status, controller/reconcile metrics, desired/accepted/applied revision.
-- Data-plane synthetic, packet/connection/request metrics, target/proxy/backend.
-- SLI, transaction correctness, DB/queue/backlog và capacity.
-- Timestamp/timezone, request/operation/change IDs.
-- IC, primary/backup, technical leads, operator, approver.
-- Giả thuyết, phép thử, kết quả, guardrail và rollback.
-- PASS/FAIL/BLOCKED, root/contributing conditions, owner và ngày retest.
+- Scenario ID, service, environment, scope, permissions, and stop conditions.
+- Control API statuses, controller/reconcile metrics, desired/accepted/applied revisions.
+- Data-plane synthetics, packet/connection/request metrics, targets/proxies/backends.
+- SLIs, transaction correctness, DB/queues/backlog, and capacity.
+- Timestamps/timezones, request/operation/change IDs.
+- IC, primary/backup, technical leads, operators, approvers.
+- Hypotheses, tests, outcomes, guardrails, and rollbacks.
+- PASS/FAIL/BLOCKED, root/contributing conditions, owners, and retest dates.
 
-## 29. Chỉ số đánh giá khả năng chịu lỗi giữa hai plane
+## 29. Metrics for Evaluating Fault Tolerance Between Both Planes
 
-| Chỉ số | Mục tiêu | Hạn chế |
+| Metric | Goal | Limitations |
 | --- | --- | --- |
-| **Control API availability/latency** | Đo khả năng quản trị | Không đại diện data-plane success |
-| **Controller reconcile lag** | Phát hiện desired/observed drift | Không phải mọi controller có metric chung |
-| **Scheduler pending queue** | Nhận diện không thể đặt workload | Có thể do constraints chứ scheduler không lỗi |
-| **Config propagation delay** | Desired tới applied/active trong bao lâu | ACK không bảo đảm effective behavior |
-| **Data-plane request success** | Đo request thực tế | Cần segment theo region/protocol/tenant |
-| **Packet loss/retransmit/connection errors** | Đo forwarding path | Có thể thiếu telemetry ở một hop |
-| **LB/Envoy active target health** | Xem backend routing | Health check không đại diện transaction |
-| **Business transaction correctness** | Bảo vệ kết quả nghiệp vụ | Có thể cần đối soát chậm |
-| **N-1 headroom khi control plane unavailable** | Đánh giá khả năng tiếp tục phục vụ nếu thêm failure | Phụ thuộc forecast và failure domain |
-| **Time to detect plane-specific failure** | Định vị đúng lớp sớm | Không ép root cause quá sớm |
-| **Time to mitigation** | Đo giảm tác động | Khác verified recovery |
-| **Time to verified recovery** | Đo phục hồi control + data + business | Có thể sau khi user SLI đã tốt |
-| **Reconcile storm/duplicate operation count** | Phát hiện hậu quả khi control phục hồi | Cần operation IDs |
-| **Critical alert coverage during plane outage** | Đảm bảo vẫn có responder nhận alert | Không tính Delivered là ACK |
-| **Drill coverage and retest closure** | Đo thực hành đã cải tiến | Số lượng bài test không chứng minh chất lượng |
+| **Control API availability/latency** | Measure management capability | Does not represent data-plane success |
+| **Controller reconcile lag** | Catch desired/observed drift | Not every controller exposes identical metrics |
+| **Scheduler pending queue** | Spot inability to place workloads | May reflect constraints, not scheduler bugs |
+| **Config propagation delay** | How fast desired becomes applied/active | ACK does not guarantee effective behavior |
+| **Data-plane request success** | Measure live requests | Must segment by region/protocol/tenant |
+| **Packet loss/retransmits/connection errors** | Measure forwarding path | Telemetry may be missing at some hops |
+| **LB/Envoy active target health** | Observe backend routing | Health checks do not represent transactions |
+| **Business transaction correctness** | Protect business outcomes | May require delayed reconciliation |
+| **N-1 headroom during control outage** | Assess survivability against another failure | Depends on forecasts and failure domains |
+| **Time to detect plane-specific failure** | Pinpoint right layer early | Avoid forcing premature root cause |
+| **Time to mitigation** | Measure impact reduction | Differs from verified recovery |
+| **Time to verified recovery** | Measure recovery of control + data + business | Often occurs after user SLIs recover |
+| **Reconcile storm/duplicate operation count** | Spot fallout upon control recovery | Requires operation IDs |
+| **Critical alert coverage during plane outage** | Ensure responders still catch alerts | `Delivered` does not equal ACK |
+| **Drill coverage and retest closure** | Measure validated improvements | Test counts alone do not prove quality |
 
-### 29.1. Tách mitigated và recovered
+### 29.1. Separating Mitigated and Recovered
 
-- **Mitigated:** user impact giảm hoặc data plane tiếp tục phục vụ trong giới hạn đã chấp nhận.
-- **Recovered:** control-plane operations cần thiết đã ổn định, data-plane path đã xác minh, cấu hình đồng bộ, SLI và dữ liệu đạt tiêu chí.
-- **Degraded but safe:** vẫn có giới hạn (ví dụ không scale được) nhưng đã có owner, guardrail, thời hạn và risk acceptance theo thẩm quyền.
+- **Mitigated:** user impact reduced or data plane continues serving within accepted limits.
+- **Recovered:** required control-plane operations are stable, data-plane paths verified, configs synced, and SLIs and data meet criteria.
+- **Degraded but safe:** constraints remain (e.g., unable to scale) yet have owners, guardrails, expiration, and authorized risk acceptance.
 
-Không gọi “recovered” khi data plane khỏe nhưng control plane vẫn không thể phục hồi node/route, nếu rủi ro đó nằm trong tiêu chí recovery của service.
+Never label "recovered" when the data plane is healthy yet the control plane still cannot recover nodes/routes, if that capability sits in the service's recovery criteria.
 
-## 30. Postmortem không đổ lỗi
+## 30. Blameless Postmortem
 
-### 30.1. Câu hỏi sau sự cố
+### 30.1. Post-Incident Questions
 
-1. Control plane hay data plane hỏng trước theo bằng chứng nào? Có shared dependency không?
-2. User impact bắt đầu lúc nào và được đo bằng nguồn nào?
-3. Data plane giữ được cấu hình cuối cùng bao lâu? Vì sao?
-4. Control plane outage đã tạo rủi ro nào về scale, route, certificate, lease hoặc recovery?
-5. Có config drift giữa desired, accepted, applied và active?
-6. Monitoring có độc lập với failure domain không?
-7. Có thao tác nào làm reconciliation/traffic tăng đột ngột sau khi control plane hồi phục?
-8. Runbook có hướng dẫn giữ last-known-good state và tránh thao tác mù?
-9. Backup/SME/authority có sẵn sàng, được page và ACK đúng lúc?
-10. Có giao dịch timeout, queue backlog, duplicate hoặc dữ liệu sai cần đối soát?
-11. Điều gì khiến lựa chọn của responder hợp lý trong bối cảnh thông tin lúc đó?
-12. Hành động nào có owner, deadline và test lại?
+1. Did the control plane or data plane fail first according to evidence? Was there a shared dependency?
+2. When did user impact start and which source measured it?
+3. How long did the data plane hold its last config, and why?
+4. What risks did the control-plane outage create for scaling, routing, certificates, leases, or recovery?
+5. Was there config drift across desired, accepted, applied, and active?
+6. Was monitoring independent of the failure domain?
+7. Did any action trigger a reconciliation/traffic surge once the control plane recovered?
+8. Did runbooks instruct preserving last-known-good state and avoiding blind edits?
+9. Were backups/SMEs/authorities available, paged, and ACKed on time?
+10. Were there timed-out transactions, queue backlogs, duplicates, or wrong data needing reconciliation?
+11. What made responders' choices appear reasonable given the information available then?
+12. Which actions have owners, deadlines, and retests?
 
-### 30.2. Action items mẫu
+### 30.2. Sample Action Items
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification Method |
 | --- | --- | --- |
-| Chỉ monitor API server, không monitor user path | External synthetic độc lập | Drill API down, data plane healthy |
-| Không thấy config stale ở proxy | Dashboard desired/active version | Drill xDS disconnected |
-| API hồi phục gây reconcile burst | Rate/batch control và operation tracking | CPDP27/28 |
-| Node mất trong lúc scheduler down | N-1 capacity review và stateful safeguards | CPDP04/30 |
-| Route/FIB không được đối chiếu | Network telemetry RIB/FIB/packet | CPDP12/13 |
-| LB accepted config nhưng chưa applied | Propagation and effective test | CPDP21/33 |
-| Không có alert khi cert sắp hết hạn | Expiry monitoring và authority runbook | CPDP24 |
-| Incident mới bị bỏ lỡ khi IC bận | Backup, relief, independent paging | CPDP36/37 |
-| Không đối soát request timeout | Idempotency và data reconciliation | CPDP35 |
+| Monitored only API server, not user path | Independent external synthetics | API down, data plane healthy drill |
+| Proxy stale config invisible | Dashboard of desired/active versions | xDS disconnected drill |
+| API recovery caused reconcile burst | Rate/batch controls and operation tracking | CPDP27/28 |
+| Node lost while scheduler was down | N-1 capacity review and stateful safeguards | CPDP04/30 |
+| Route/FIB not cross-checked | Network telemetry for RIB/FIB/packets | CPDP12/13 |
+| LB accepted config without applying | Propagation and effective tests | CPDP21/33 |
+| Missing cert-expiry alerts | Expiry monitoring and authority runbooks | CPDP24 |
+| New incident missed while IC busy | Backups, relief, independent paging | CPDP36/37 |
+| Timed-out requests unreconciled | Idempotency and data reconciliation | CPDP35 |
 
-Postmortem mô tả **điều kiện hệ thống, quan sát, quyền và thiết kế** khiến sự cố xảy ra hoặc kéo dài. Không quy kết cá nhân vì họ không đoán được ngay control/data plane nào hỏng khi evidence chưa đủ.
+Postmortems describe **systemic conditions, observability, authority, and design** that caused or prolonged incidents. Never fault individuals for not instantly guessing which plane broke when evidence was incomplete.
 
-## 31. Bài tập tổng hợp: phân biệt control plane và data plane trong một outage
+## 31. Synthesis Exercise: Separating Control Plane and Data Plane in an Outage
 
-### 31.1. Tình huống
+### 31.1. Scenario
 
-Một dịch vụ Order API production chạy trên Kubernetes, có LB bên ngoài và service mesh. Lúc **13:10 ICT**, on-call nhận alert:
+A production Order API runs on Kubernetes with an external LB and a service mesh. At **13:10 ICT**, on-call receives alerts:
 
-- Lệnh `kubectl get pods` timeout.
-- External synthetic Order API còn thành công ở AZ A, nhưng lỗi tăng ở AZ B.
-- LB metrics cho thấy target ở AZ B unhealthy.
-- Một node AZ B báo NotReady ở snapshot cuối cùng.
-- Service mesh control plane có lỗi kết nối với một nhóm Envoy proxy.
-- Các Envoy đó vẫn có active config revision cũ.
-- Database commit metrics ở mức bình thường; queue retry tăng nhẹ.
-- Cloud management API cũng có độ trễ cao; chưa rõ có liên quan hay không.
+- `kubectl get pods` times out.
+- External Order API synthetics succeed in AZ A while errors climb in AZ B.
+- LB metrics show AZ B targets unhealthy.
+- One AZ B node showed `NotReady` in the last available snapshot.
+- Service mesh control plane reports connection errors to a group of Envoy proxies.
+- Those Envoys still carry an older active config revision.
+- Database commit metrics look normal; retry queue grew slightly.
+- Cloud management API also shows high latency; unclear if related.
 
-Đây là dữ liệu **giả định để luyện tập**.
+These facts are **hypothetical for practice**.
 
-### 31.2. Câu hỏi
+### 31.2. Questions
 
-1. Có thể kết luận toàn bộ Kubernetes data plane chết vì lệnh `kubectl` timeout không?
-2. Bằng chứng nào cho thấy data plane vẫn phục vụ ở một phần hệ thống?
-3. Target AZ B unhealthy chứng minh control plane lỗi hay data plane lỗi?
-4. Envoy active config cũ trong lúc xDS mất kết nối có ý nghĩa gì?
-5. Vì sao API/mesh control plane lỗi vẫn có thể làm rủi ro user impact tăng về sau?
-6. Cần kiểm tra thêm những failure domain nào ở AZ B?
-7. Làm thế nào phân biệt node NotReady do host chết với network partition?
-8. Có nên restart tất cả Envoy proxy để chúng kết nối lại control plane không?
-9. Khi control plane trở lại, nguy cơ reconciliation/reconnect storm là gì?
-10. Khi nào có thể ghi mitigated? Khi nào recovered?
-11. Ai phải tham gia nếu queue retry có nguy cơ tạo Order trùng?
-12. Viết một cập nhật stakeholder không kết luận nguyên nhân chưa xác minh.
+1. Can you conclude the entire Kubernetes data plane is dead because `kubectl` timed out?
+2. Which evidence shows the data plane still serves part of the system?
+3. Do unhealthy AZ B targets prove a control-plane fault or data-plane fault?
+4. What does older Envoy active config mean while xDS is disconnected?
+5. Why can API/mesh control-plane errors still elevate future user-impact risk?
+6. Which additional failure domains should be checked in AZ B?
+7. How do you distinguish a node `NotReady` from a dead host vs a network partition?
+8. Should you restart all Envoy proxies so they reconnect to the control plane?
+9. When the control plane returns, what is the reconciliation/reconnect storm risk?
+10. When can you mark mitigated vs recovered?
+11. Who must join if the retry queue risks duplicate Orders?
+12. Write a stakeholder update without concluding an unverified cause.
 
-### 31.3. Gợi ý lời giải
+### 31.3. Suggested Solution Guide
 
-**1.** Không. Lệnh `kubectl` timeout là bằng chứng API/control path không đáp ứng từ vantage point đó; synthetic AZ A thành công chứng minh một phần user data plane còn phục vụ.
+**1.** No. `kubectl` timing out is evidence that the API/control path is unresponsive from that vantage point; succeeding AZ A synthetics prove part of the user data plane still serves.
 
-**2.** External synthetic AZ A, LB request/target metrics và database commit metrics là bằng chứng data plane hoạt động trong phạm vi đo; cần ghi thời điểm và giới hạn.
+**2.** External AZ A synthetics, LB request/target metrics, and DB commit metrics prove data-plane activity within measurement scope; note timestamps and limitations.
 
-**3.** Target unhealthy là tín hiệu data path/backend health của AZ B; nguyên nhân có thể là node, network, proxy, app hoặc control-plane stale config. Cần thêm evidence.
+**3.** Unhealthy targets signal AZ B data-path/backend health degradation; causes could be nodes, networking, proxies, apps, or stale control-plane config. More evidence is needed.
 
-**4.** Proxy có thể tiếp tục dùng config last-known-good, nên request hiện tại còn chạy. Nhưng endpoint/route/cert update mới có thể chưa tới; config stale có thể gây lỗi khi backend thay đổi.
+**4.** Proxies can keep serving using last-known-good config, so current requests keep running. Yet new endpoint/route/cert updates cannot arrive, and stale configs can fail as backends change.
 
-**5.** Không scale/replace node, không cập nhật target/cert/route và không reconcile. Một node khác lỗi hoặc certificate/lease hết hạn có thể biến degraded risk thành outage.
+**5.** Unable to scale/replace nodes, update targets/certs/routes, or reconcile. Another node failure or cert/lease expiration can turn degraded risk into a full outage.
 
-**6.** Node/host state, CNI/eBPF, route/flow, LB target, Envoy upstream cluster, endpoint membership, AZ subnet/IP và application logs.
+**6.** Node/host state, CNI/eBPF, routes/flows, LB targets, Envoy upstream clusters, endpoint membership, AZ subnets/IPs, and app logs.
 
-**7.** So cloud/host telemetry, heartbeat/API network path, hypervisor status, node out-of-band monitoring và packet path; không force-delete stateful workload chỉ dựa vào NotReady.
+**7.** Cross-check cloud/host telemetry, heartbeat/API network paths, hypervisor status, out-of-band node monitoring, and packet paths; never force-delete stateful workloads based solely on `NotReady`.
 
-**8.** Không. Restart proxy có thể làm mất config cuối cùng đang phục vụ hoặc không khởi động được khi control plane chưa có; chỉ làm theo runbook với canary/guardrail.
+**8.** No. Restarting proxies can wipe out last-known-good serving config or leave them unable to start while the control plane is down; act only per runbook with canaries/guardrails.
 
-**9.** Proxy reconnect, controller reconcile backlog, retry operation và resource updates có thể tạo burst; kiểm tra operation IDs, desired/actual drift, batch và capacity.
+**9.** Proxy reconnects, controller reconcile backlogs, retried operations, and resource updates can burst; inspect operation IDs, desired/actual drift, batching, and capacity.
 
-**10.** Mitigated khi user impact giảm/traffic còn phục vụ theo giới hạn được chấp nhận. Recovered khi control plane ổn, data plane config/path đúng, SLI, queue và transaction đạt tiêu chí.
+**10.** Mitigated when user impact drops/traffic serves within accepted limits. Recovered when control plane is stable, data-plane config/paths match, and SLIs, queues, and transactions meet criteria.
 
-**11.** Order/Application owner và Data/Database SME kiểm tra idempotency, commit status, queue/backlog và đối soát.
+**11.** Order/Application owner and Data/Database SME inspect idempotency, commit status, queues/backlog, and reconciliation.
 
-**12.** Ví dụ: “Order API hiện vẫn xử lý thành công từ một số điểm đo, trong khi traffic ở AZ B có tỷ lệ lỗi cao hơn. Chúng tôi đã xác minh Kubernetes API và một nhóm service-mesh control connections đang chậm/không ổn định; các proxy hiện hữu vẫn dùng cấu hình đã nạp trước đó. Đội đang kiểm tra node, network path và LB targets, đồng thời theo dõi dữ liệu/queue. Chưa xác minh nguyên nhân duy nhất. IC sẽ cập nhật tiếp theo tại mốc đã công bố.”
+**12.** Example: "Order API continues processing successfully from certain measurement points, while AZ B traffic sees elevated errors. We verified the Kubernetes API and some service-mesh control links are slow/unstable; existing proxies continue using previously loaded configuration. Teams are inspecting nodes, network paths, and LB targets while tracking data/queues. A single root cause is not yet verified. The IC will share the next update on the announced schedule."
 
-### 31.4. Tiêu chí đạt
+### 31.4. Passing Criteria
 
-- Tách control-plane API health, control-loop health, config propagation và data-plane behavior.
-- Không kết luận từ lệnh `kubectl` timeout, Pod phase hoặc LB target đơn lẻ.
-- Dùng telemetry độc lập và phạm vi quan sát rõ.
-- Nhận ra rủi ro tiềm ẩn khi data plane tiếp tục chạy với config cũ.
-- Có IC, owner, authority, operator và guardrail.
-- Xác minh transaction/data/backlog trước khi tuyên bố recovery.
+- Separates control-plane API health, control-loop health, config propagation, and data-plane behavior.
+- Does not conclude from `kubectl` timeout, Pod phase, or LB targets alone.
+- Uses independent telemetry with clear observation scope.
+- Recognizes latent risk when the data plane keeps running stale config.
+- Maintains IC, owners, authority, operators, and guardrails.
+- Verifies transactions/data/backlog before declaring recovery.
 
-## 32. Checklist trực vận hành
+## 32. On-Call Shift Checklist
 
-### Tác động và phạm vi
+### Impact and Scope
 
-- [ ] Có Incident ID, timestamp/timezone, severity và responder ACK.
-- [ ] Đã đo user-facing SLI, synthetic và transaction correctness.
-- [ ] Xác định region/AZ/node/tenant/protocol/client segment.
-- [ ] Có IC, technical lead, scribe và backup khi mức tác động yêu cầu.
-- [ ] Phân biệt current impact với risk do mất khả năng phục hồi.
+- [ ] Incident ID, timestamp/timezone, severity, and responder ACK recorded.
+- [ ] User-facing SLIs, synthetics, and transaction correctness measured.
+- [ ] Region/AZ/node/tenant/protocol/client segments identified.
+- [ ] IC, technical lead, scribe, and backups assigned when impact warrants.
+- [ ] Current impact separated from resilience/recovery risk.
 
-### Control plane
+### Control Plane
 
-- [ ] API/management endpoint, auth, latency và errors đã được phân loại.
-- [ ] Scheduler/controller/autoscaler/reconcile lag được xem nếu áp dụng.
-- [ ] etcd/quorum/metadata health được xem qua nguồn có quyền.
-- [ ] Desired/accepted/applied/active config revision được đối chiếu.
-- [ ] Provider operation IDs và retry state được ghi.
-- [ ] Certificate/token/lease/secret expiry được đánh giá.
-- [ ] Control telemetry không bị nhầm với data-plane health.
+- [ ] API/management endpoints, auth, latency, and errors classified.
+- [ ] Scheduler/controller/autoscaler/reconcile lag checked if applicable.
+- [ ] etcd/quorum/metadata health inspected via authorized sources.
+- [ ] Desired/accepted/applied/active config revisions compared.
+- [ ] Provider operation IDs and retry states logged.
+- [ ] Certificate/token/lease/secret expirations assessed.
+- [ ] Control telemetry never mistaken for data-plane health.
 
-### Data plane
+### Data Plane
 
-- [ ] External synthetic/packet/request path được kiểm tra từ nhiều vantage.
-- [ ] LB listener/target, route/FIB, CNI/eBPF, proxy và backend được đối chiếu.
-- [ ] Service/EndpointSlice/Pod readiness được dùng như evidence trung gian.
-- [ ] App/DB/queue/storage và transaction correctness được xác minh.
-- [ ] Packet drops, resets, latency, retries và traffic distribution có dữ liệu.
-- [ ] Có kiểm tra active config và stale route/certificate nếu control plane lỗi.
+- [ ] External synthetics/packets/requests checked from multiple vantage points.
+- [ ] LB listeners/targets, routes/FIBs, CNI/eBPF, proxies, and backends compared.
+- [ ] Service/EndpointSlice/Pod readiness treated as intermediate evidence only.
+- [ ] App/DB/queues/storage and transaction correctness verified.
+- [ ] Packet drops, resets, latency, retries, and traffic distribution captured.
+- [ ] Active configs and stale routes/certificates checked if control plane fails.
 
-### Mitigation và recovery
+### Mitigation and Recovery
 
-- [ ] Chọn mitigation theo plane/failure mode có bằng chứng.
-- [ ] Bảo toàn last-known-good state nếu data plane còn phục vụ.
-- [ ] Không restart/reconcile/replace diện rộng khi chưa có runbook.
-- [ ] Một operator cho mỗi change, approval/authority, guardrail và rollback rõ.
-- [ ] Capacity và downstream được kiểm tra trước traffic shift/scale.
-- [ ] Khi control plane hồi phục, xử lý drift/queue/operation theo batch có quan sát.
-- [ ] SLI, synthetic, transaction, data/backlog, redundancy và alerting đạt tiêu chí.
-- [ ] Mitigated, recovered và degraded-but-safe được ghi đúng trạng thái.
-- [ ] Handover có read-back/ACK; critical alert mới vẫn có backup.
-- [ ] Postmortem có action owner, deadline, drill và bằng chứng retest.
+- [ ] Mitigation picked by evidence-backed plane and failure mode.
+- [ ] Last-known-good state preserved if data plane still serves.
+- [ ] No bulk restarts/reconciles/replacements without runbooks.
+- [ ] One operator per change, clear approval/authority, guardrails, and rollback.
+- [ ] Capacity and downstream verified before traffic shifts/scaling.
+- [ ] Upon control recovery, drift/queues/operations processed in observed batches.
+- [ ] SLIs, synthetics, transactions, data/backlog, redundancy, and alerting meet criteria.
+- [ ] Mitigated, recovered, and degraded-but-safe statuses recorded accurately.
+- [ ] Handover includes read-back/ACK; backups cover new critical alerts.
+- [ ] Postmortem assigns action owners, deadlines, drills, and retest evidence.
 
-## Tổng kết
+## Summary
 
-Đánh giá lỗi control plane so với data plane đòi hỏi nhìn **khả năng quản trị/điều phối** tách biệt với **khả năng chuyển tiếp và xử lý traffic thực**. Control plane có thể ngừng phản hồi trong khi router, proxy, LB và Pod vẫn chạy bằng cấu hình đã nạp; nhưng hệ thống mất khả năng scale, cập nhật, failover hoặc sửa trạng thái. Data plane có thể mất traffic trong khi API và controller vẫn khỏe; khi đó cần điều tra forwarding, target, proxy, network, application và dữ liệu.
+Evaluating control-plane vs. data-plane failures means examining **management/orchestration capability** separately from **packet forwarding and live request processing**. The control plane may go unresponsive while routers, proxies, LBs, and Pods keep serving from loaded configs—yet the system loses scaling, updates, failover, and state repair. Conversely, the data plane may drop traffic while APIs and controllers stay green, requiring investigation into forwarding, targets, proxies, networking, apps, and data.
 
-Quy trình ứng phó đáng tin cậy là **đo user impact từ nguồn độc lập → xác minh control API/control loops → kiểm tra config desired/accepted/applied/active → đo data-plane packet/request/transaction → phân loại shared dependency và failure domain → Incident Command chọn mitigation có guardrail → xác minh SLI, dữ liệu, backlog, redundancy và khả năng điều phối → bàn giao/failback → postmortem và diễn tập**. Không dùng một API xanh, một Pod Ready hoặc một dashboard mất dữ liệu để thay thế bằng chứng end-to-end.
+A reliable response process is **measure user impact from independent sources → check control APIs/control loops → verify desired/accepted/applied/active config → measure data-plane packets/requests/transactions → classify shared dependencies and failure domains → Incident Command selects guarded mitigations → verify SLIs, data, backlog, redundancy, and orchestration capability → handover/failback → postmortem and drills**. Never substitute a green API, a Ready Pod, or a dashboard missing data for end-to-end evidence.

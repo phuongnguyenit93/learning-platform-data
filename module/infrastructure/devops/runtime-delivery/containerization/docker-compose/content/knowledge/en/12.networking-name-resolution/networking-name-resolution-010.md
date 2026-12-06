@@ -1,43 +1,43 @@
-# Kiểm tra DNS, tuyến đường và kết nối khi service không giao tiếp được
+# Checking DNS, Routes, and Connectivity When Services Cannot Communicate
 
-Một service Docker Compose có thể đang ở trạng thái `running` nhưng vẫn không thể gọi service khác. Ví dụ, ứng dụng `api` báo `getaddrinfo ENOTFOUND db`, `connection refused` hoặc `connection timed out` dù container `db` vẫn tồn tại. Ba thông báo này chỉ đến **những lớp sự cố khác nhau**: phân giải tên, kết nối tới cổng đích hoặc đường đi của gói tin. Nếu sửa ngay `ports:` hoặc đổi IP container mà chưa phân lớp, bạn có thể khiến cấu hình phức tạp hơn mà không giải quyết đúng nguyên nhân.
+A Docker Compose service can be in the `running` state and still fail to call another service. For example, an `api` application reports `getaddrinfo ENOTFOUND db`, `connection refused`, or `connection timed out` even though the `db` container exists. These three messages point to **different failure layers**: name resolution, connecting to the target port, or packet routing. Immediately changing `ports:` or switching container IPs without layering your diagnosis can complicate the configuration without fixing the real cause.
 
-Bài thuộc chương **Mạng và phân giải tên** trong module **DEVOPS_DOCKER_COMPOSE**. Ta sẽ xây dựng một cách chẩn đoán có thứ tự cho stack phát triển và kiểm thử tích hợp nhiều container: xác nhận Compose project/network, phân giải DNS **từ container gọi đi**, kiểm tra tuyến đường và kết nối TCP, rồi đánh giá tiến trình lắng nghe, healthcheck và phụ thuộc. Các ví dụ cũng chỉ ra tác động của network, volume, biến môi trường, secrets và việc recreate container tới khả năng giao tiếp giữa service.
+This lesson belongs to the **Networking and Name Resolution** chapter in the **DEVOPS_DOCKER_COMPOSE** module. We build an ordered diagnostic approach for multi-container development and integration testing stacks: verify the Compose project/networks, test DNS resolution **from the calling container**, inspect routes and TCP connectivity, and evaluate listening processes, healthchecks, and dependencies. Examples also highlight how networks, volumes, environment variables, secrets, and container recreation affect inter-service communication.
 
-## 1. Phân chia lỗi theo đúng lớp
+## 1. Layering Failures Properly
 
-Giả sử service `api` đang cần truy cập `http://catalog:8000`. Quá trình thành công có thể hình dung:
+Suppose service `api` needs to reach `http://catalog:8000`. A successful flow looks like:
 
 ```text
-api (container gọi đi)
+api (calling container)
    │
-   ├─ (1) Tên "catalog" phân giải ra IP nào?
-   │           └─ DNS nội bộ của Docker trên network chung
+   ├─ (1) Which IP does "catalog" resolve to?
+   │           └─ Docker's internal DNS on the shared network
    │
-   ├─ (2) Có route tới IP đích không?
+   ├─ (2) Is there a route to the target IP?
    │           └─ Interface/network namespace, bridge, route table
    │
-   ├─ (3) TCP có kết nối được tới cổng 8000 không?
-   │           └─ Tiến trình phải listen đúng IP và port
+   ├─ (3) Can TCP connect to port 8000?
+   │           └─ Process must listen on the right IP and port
    │
-   └─ (4) Giao thức và ứng dụng có phản hồi đúng không?
-               └─ HTTP status, TLS, readiness, quyền truy cập
+   └─ (4) Do the protocol and app respond properly?
+               └─ HTTP status, TLS, readiness, access permissions
 ```
 
-| Biểu hiện | Lớp nên kiểm tra trước | Điều **chưa thể kết luận** |
+| Symptom | Layer to inspect first | What you **cannot conclude yet** |
 | --- | --- | --- |
-| `Name or service not known` / `no such host` / `ENOTFOUND` | DNS, tên service, network chung, alias | Chưa biết port hay ứng dụng có chạy được không. |
-| `Network is unreachable` hoặc `No route to host` | Route, interface, network attachment, chính sách mạng | Chưa kết luận DNS sai; tên có thể đã phân giải đúng. |
-| `Connection refused` | IP đến được, nhưng port không có listener hoặc bị từ chối | Không có nghĩa tên DNS sai. |
-| `Connection timed out` | Kết nối không nhận được phản hồi trong thời gian giới hạn | Có thể là route, firewall, đích không phản hồi hoặc timeout quá ngắn. |
-| HTTP `404` / `401` / `500` | TCP và HTTP đã có phản hồi; xem path, auth và ứng dụng | Không phải lỗi phân giải tên. |
-| `running` nhưng `unhealthy` | Healthcheck thất bại; ứng dụng có thể chưa sẵn sàng | Trạng thái container đang chạy không bảo đảm readiness. |
+| `Name or service not known` / `no such host` / `ENOTFOUND` | DNS, service name, shared network, aliases | Whether the port or application works. |
+| `Network is unreachable` or `No route to host` | Route, interface, network attachment, network policy | Do not conclude DNS is wrong; the name may already resolve. |
+| `Connection refused` | IP is reachable, yet no listener on that port or rejected | Does not mean the DNS name is wrong. |
+| `Connection timed out` | Connection receives no reply within timeout window | Could be routing, firewall, unresponsive target, or too-short timeout. |
+| HTTP `404` / `401` / `500` | TCP and HTTP already responded; check path, auth, and app | Not a name-resolution error. |
+| `running` yet `unhealthy` | Healthcheck failed; app may not be ready | A running container state does not guarantee readiness. |
 
-Các thông báo cụ thể phụ thuộc ngôn ngữ, thư viện HTTP, hệ điều hành và lớp proxy. Khi chẩn đoán, hãy ghi lại **URL/host/port cụ thể**, bên **gọi đi**, bên **nhận**, và thời điểm phát sinh lỗi.
+Exact messages depend on language, HTTP library, OS, and proxy layers. When diagnosing, record the **exact URL/host/port**, the **caller**, the **target**, and **when** the failure occurs.
 
-## 2. Compose DNS dựa trên network chung, không dựa trên tên host của máy
+## 2. Compose DNS Depends on a Shared Network, Not Host Machine Names
 
-Với cấu hình Compose thông thường, project có một user-defined network mặc định. Hai service cùng tham gia network này có thể giao tiếp bằng **tên service**:
+In a standard Compose setup, a project has a default user-defined network. Two services joining that network can communicate using **service names**:
 
 ```yaml
 services:
@@ -51,21 +51,21 @@ services:
       POSTGRES_PASSWORD: "local-demo-only"
 ```
 
-Trong network mặc định của project, `api` có thể tìm tên `db` qua DNS nội bộ do Docker cung cấp. Tuy nhiên, tên đúng chỉ giúp tìm **địa chỉ IP**; database còn phải được khởi động, lắng nghe cổng đúng, có tài khoản hợp lệ và sẵn sàng nhận truy vấn.
+On the project's default network, `api` can locate `db` via Docker-provided internal DNS. However, the right name only yields an **IP address**; the database must still start up, listen on the right port, have valid credentials, and be ready for queries.
 
-### Tên service, địa chỉ IP và cổng
+### Service Names, IP Addresses, and Ports
 
-- **Tên service (`db`)** là điểm định danh nên sử dụng cho liên lạc trong Compose network. Địa chỉ IP riêng của container có thể thay đổi khi recreate; không hard-code IP vào biến cấu hình.
-- **Network alias** có phạm vi theo từng network mà service tham gia. Alias dùng chung giữa nhiều container có thể khiến kết quả phân giải tên không xác định duy nhất; không lấy alias trùng làm cơ chế cân bằng tải có bảo đảm.
-- **Hostname nội bộ, `container_name` và tên service là các khái niệm khác nhau.** Thông thường bạn không cần `container_name` để các service gọi nhau. Tên container cố định còn làm tăng nguy cơ xung đột khi chạy hai project hoặc scale service.
-- **Tên project** giúp Compose quản lý network riêng như `myproject_default`. Hai project khác nhau thường **không tự nhìn thấy tên service của nhau**, trừ khi chúng chủ động kết nối cùng network.
-- **`127.0.0.1` / `localhost` trong một container** chỉ trỏ tới network namespace của chính container đó. Từ `api`, `localhost:5432` không phải cổng database của service `db`, ngoại trừ cấu hình chia sẻ network namespace đặc biệt.
+- **Service name (`db`)** is the identifier to use for communication on a Compose network. A container's individual IP can change on recreation; do not hardcode IPs in config variables.
+- **Network aliases** are scoped per network a service joins. Sharing an alias across multiple containers can make name resolution non-deterministic; never treat duplicate aliases as guaranteed load balancing.
+- **Internal hostname, `container_name`, and service name are distinct concepts.** Normally you do not need `container_name` for services to call each other. Fixed container names also increase collision risk when running two projects or scaling services.
+- **Project name** scopes Compose-managed networks like `myproject_default`. Two different projects **do not automatically see each other's service names** unless intentionally attached to a shared network.
+- **`127.0.0.1` / `localhost` inside a container** points only to that container's own network namespace. From `api`, `localhost:5432` is not `db`'s database port, except under special network-namespace-sharing setups.
 
-Trên các user-defined bridge network thông thường, Docker cung cấp embedded DNS, thường xuất hiện là `nameserver 127.0.0.11` trong `/etc/resolv.conf` của container. Địa chỉ này là dịch vụ DNS **nhìn từ container**, không phải IP để ứng dụng kết nối database. Đừng thay tùy tiện DNS mặc định hoặc hard-code IP container khi chưa hiểu cách name resolution trên network đang dùng.
+On standard user-defined bridge networks, Docker provides embedded DNS, commonly visible as `nameserver 127.0.0.11` in the container's `/etc/resolv.conf`. That address is the DNS service **as seen from the container**, not an IP for your app to connect to a database. Never arbitrarily overwrite default DNS or hardcode container IPs without understanding how name resolution operates on your network.
 
-### Cổng container khác cổng công bố lên host
+### Container Ports Differ from Host-Published Ports
 
-Xét:
+Consider:
 
 ```yaml
 services:
@@ -75,16 +75,16 @@ services:
       - "127.0.0.1:18080:80"
 ```
 
-- Từ **container khác cùng network**, gọi `http://web:80` — **cổng 80 bên trong container**, không phải `18080`.
-- Từ **máy host** trong môi trường hỗ trợ publish như khai báo, gọi `http://127.0.0.1:18080`.
-- `ports:` dùng để publish cổng ra phía host, **không phải điều kiện cần** để hai service chung network giao tiếp.
-- `expose:` mô tả cổng container dùng trong network; nó **không publish cổng lên host** và bản thân nó không phải firewall. Một process đang listen trên interface thích hợp vẫn có thể được service khác cùng network truy cập dù không khai báo `expose`.
+- From **another container on the same network**, call `http://web:80`—**port 80 inside the container**, not `18080`.
+- From **the host machine** in an environment supporting that publish rule, call `http://127.0.0.1:18080`.
+- `ports:` publishes a port to the host and **is not a prerequisite** for two services on a shared network to communicate.
+- `expose:` documents container ports used on the network; it **does not publish ports to the host** and is not a firewall itself. A process listening on an appropriate interface remains reachable by same-network services even without `expose`.
 
-Một lỗi rất thường gặp là đặt biến `DATABASE_URL=postgres://db:15432/...` trong API vì `15432:5432` được dùng để publish database lên host. Trong Compose network, API phải nhắm **`db:5432`**; cổng `15432` dành cho truy cập từ host, nếu được publish.
+A very common mistake is setting `DATABASE_URL=postgres://db:15432/...` inside the API because `15432:5432` is used to publish the database to the host. Within the Compose network, the API must target **`db:5432`**; port `15432` is for host access when published.
 
-## 3. Xác nhận phạm vi thật trước khi truy lỗi mạng
+## 3. Confirm the Actual Scope Before Investigating Network Errors
 
-**Đừng bắt đầu bằng cách sửa file Compose.** Trước hết kiểm tra CLI đang làm việc với đúng project/daemon và service đang ở trạng thái nào. Từ thư mục chứa `compose.yaml`:
+**Do not start by editing the Compose file.** First verify which project/daemon the CLI is talking to and what state the services are in. From the directory containing `compose.yaml`:
 
 ```bash
 docker context show
@@ -94,25 +94,25 @@ docker compose -p netdiag-lab -f compose.yaml config --services
 docker compose -p netdiag-lab -f compose.yaml ps -a
 ```
 
-`netdiag-lab` chỉ là tên project của **bài thực hành ở phần sau**. Trong dự án thật, dùng đúng project name từ `-p`, `COMPOSE_PROJECT_NAME`, `name:` hoặc quy tắc tên thư mục. Nếu service thuộc project khác hoặc đang dùng Docker context khác, mọi quan sát network/hostname tiếp theo có thể nhắm nhầm tài nguyên.
+`netdiag-lab` is simply the project name for **the lab later in this lesson**. In real projects, use the exact project name from `-p`, `COMPOSE_PROJECT_NAME`, `name:`, or directory naming rules. If a service belongs to another project or uses another Docker context, subsequent network/hostname checks may target the wrong resources.
 
-Khi đọc `docker compose config` đầy đủ, xem kỹ các trường:
+When reading full `docker compose config` output, check:
 
-| Cấu hình | Câu hỏi cần trả lời |
+| Configuration | Question to answer |
 | --- | --- |
-| `services.<name>.networks` | Service gọi và service nhận có **ít nhất một network chung** không? |
-| `services.<name>.network_mode` | Có service đang dùng `host`, `none` hoặc chia sẻ network namespace thay vì network Compose thông thường không? |
-| `networks.<name>.external`, `name`, `internal` | Network riêng hay dùng chung; có hạn chế kết nối ra bên ngoài không? |
-| `services.<name>.ports`, `expose` | Port nào thuộc container, port nào dành cho host? |
-| `services.<name>.environment`, `env_file` | URL đích có dùng đúng tên service và cổng nội bộ không? |
-| `services.<name>.dns`, `dns_search`, `extra_hosts` | Có override name resolution không? |
-| `services.<name>.healthcheck`, `depends_on` | Service nhận có thực sự ready trước khi bên gọi kết nối không? |
+| `services.<name>.networks` | Do caller and target share **at least one common network**? |
+| `services.<name>.network_mode` | Is a service using `host`, `none`, or sharing a network namespace instead of standard Compose networks? |
+| `networks.<name>.external`, `name`, `internal` | Is the network private or shared; does it restrict external connections? |
+| `services.<name>.ports`, `expose` | Which port belongs to the container, and which is for the host? |
+| `services.<name>.environment`, `env_file` | Do target URLs use the right service name and internal port? |
+| `services.<name>.dns`, `dns_search`, `extra_hosts` | Is anything overriding name resolution? |
+| `services.<name>.healthcheck`, `depends_on` | Is the target service actually ready before the caller connects? |
 
-`docker compose config --quiet` chỉ kiểm tra cấu hình được parser chấp nhận. Nếu muốn xem mô hình hiệu lực đã nội suy, dùng `docker compose ... config` trong môi trường có quyền, vì output có thể chứa mật khẩu, token hoặc các giá trị từ `env_file`. Việc YAML hợp lệ không chứng minh hai service kết nối được.
+`docker compose config --quiet` only checks that the parser accepts the configuration. To inspect the interpolated effective model, run `docker compose ... config` in an authorized environment, as output may contain passwords, tokens, or `env_file` values. Valid YAML does not prove two services can connect.
 
-## 4. Phòng lab: DNS trên network chung và network tách biệt
+## 4. Lab: DNS on Shared Networks vs. Isolated Networks
 
-Để dễ quan sát các lớp, lab này dùng Python HTTP server làm service nhận và Alpine làm service gọi đi. Chúng ta sẽ tạo hai network tách biệt:
+To observe each layer clearly, this lab uses a Python HTTP server as the target and Alpine as the caller. We create two separate networks:
 
 ```text
 Project: netdiag-lab
@@ -123,13 +123,13 @@ Project: netdiag-lab
    │  python HTTP :8000  │              │  Alpine client    │
    │           ▲         │              │                   │
    │           │         │              └───────────────────┘
-   │  client  ─┘         │                 Không có front
-   │  Alpine             │                 nên không được
-   └─────────────────────┘                 cấp tên DNS web
-         DNS: web                         trên mạng này
+   │  client  ─┘         │                 Not on front,
+   │  Alpine             │                 so not given DNS
+   └─────────────────────┘                 name web on this net
+         DNS: web
 ```
 
-Chuẩn bị một thư mục thực hành mới, lưu cấu hình sau vào `compose.yaml`:
+Prepare a new lab directory and save the following into `compose.yaml`:
 
 ```yaml
 services:
@@ -176,9 +176,9 @@ networks:
   isolation: {}
 ```
 
-Với Compose V2 có hỗ trợ `depends_on.condition: service_healthy`, service `client` chỉ được khởi tạo/khởi động sau khi `web` được đánh giá healthy. Điều này giúp bài lab ổn định hơn, nhưng không bảo đảm ứng dụng `web` sẽ luôn khỏe trong tương lai hoặc thay thế retry khi kết nối.
+With Compose V2 supporting `depends_on.condition: service_healthy`, `client` is initialized/started only after `web` is evaluated healthy. This stabilizes the lab, though it does not guarantee `web` stays healthy forever or replace connection retries.
 
-### Bước 1 — Kiểm tra và dựng stack
+### Step 1 — Validate and Start the Stack
 
 ```bash
 docker context show
@@ -188,134 +188,134 @@ docker compose -p netdiag-lab -f compose.yaml ps
 docker compose -p netdiag-lab -f compose.yaml logs --tail=30 web
 ```
 
-Kỳ vọng có ba service `web`, `client`, `outsider` chạy; `web` được báo healthy sau khi HTTP server sẵn sàng. Image cần pull nếu chưa có cache; nếu container không chạy, dùng `ps -a` và `logs` để xem lỗi trước khi thử DNS.
+Expected: all three services `web`, `client`, and `outsider` running; `web` reports healthy once the HTTP server is ready. Images will pull if uncached; if a container is not running, inspect `ps -a` and `logs` before testing DNS.
 
-### Bước 2 — Phân giải tên từ đúng container gọi đi
+### Step 2 — Resolve Names from the Actual Calling Container
 
 ```bash
 docker compose -p netdiag-lab -f compose.yaml exec -T client cat /etc/resolv.conf
 docker compose -p netdiag-lab -f compose.yaml exec -T client nslookup web
 ```
 
-Alpine thông thường có lệnh `nslookup` từ BusyBox; các image tối giản khác có thể không có. Bạn sẽ thấy nameserver của mạng Docker và kết quả phân giải `web` sang IP của một endpoint trên network `front`. Đừng ghi cứng IP đó vào cấu hình ứng dụng vì endpoint có thể đổi sau recreate.
+Alpine normally includes BusyBox `nslookup`; other minimal images may not. You will see the Docker network's nameserver and `web` resolving to an endpoint IP on `front`. Never hardcode that IP into app configs because endpoints can change on recreation.
 
-Kiểm tra ứng dụng ở lớp HTTP:
+Test the application at the HTTP layer:
 
 ```bash
 docker compose -p netdiag-lab -f compose.yaml exec -T client \
   wget -T 3 -S -O - http://web:8000/
 ```
 
-BusyBox `wget` của Alpine hỗ trợ yêu cầu HTTP đơn giản. Kỳ vọng nhận HTTP `200 OK` và nội dung directory listing từ Python HTTP server. Bước này kiểm tra được DNS **và** TCP **và** HTTP từ góc nhìn của `client`.
+Alpine's BusyBox `wget` handles simple HTTP requests. Expected: HTTP `200 OK` and directory listing output from the Python HTTP server. This verifies DNS **and** TCP **and** HTTP from `client`'s perspective.
 
-### Bước 3 — Kiểm tra service không chung network
+### Step 3 — Check a Service Sharing No Network
 
 ```bash
 docker compose -p netdiag-lab -f compose.yaml exec -T outsider nslookup web
 ```
 
-`outsider` chỉ có network `isolation`, trong khi `web` chỉ ở `front`. Do đó Docker DNS trên mạng này **không cung cấp tên `web`** cho `outsider`. Lệnh thường không phân giải được tên Compose này; nếu DNS bên ngoài của môi trường tình cờ biết một hostname trùng tên, kết quả đó **không chứng minh** hai container có network chung. Phải kiểm tra network attachment thực tế.
+`outsider` only joins `isolation`, whereas `web` is only on `front`. Consequently, Docker DNS on this network **does not provide `web`** to `outsider`. The command normally fails to resolve this Compose name; if external environment DNS happens to resolve a matching hostname, that result **does not prove** the two containers share a network. Always inspect actual network attachments.
 
-Lệnh dưới đây kiểm kê đúng hai network của lab:
+These commands inspect both lab networks:
 
 ```bash
 docker network inspect netdiag-lab_front
 docker network inspect netdiag-lab_isolation
 ```
 
-Các tên `netdiag-lab_front` và `netdiag-lab_isolation` đến từ quy tắc đặt tên network theo project Compose thông thường. Nếu bạn đổi project name hoặc khai báo `networks.<name>.name` thì tên thực có thể khác; dùng `docker network ls --filter label=com.docker.compose.project=netdiag-lab` để tìm đúng.
+The names `netdiag-lab_front` and `netdiag-lab_isolation` follow standard Compose project network naming rules. If you change the project name or set `networks.<name>.name`, actual names may differ; run `docker network ls --filter label=com.docker.compose.project=netdiag-lab` to locate the exact names.
 
-### Bước 4 — Quan sát route và gateway
+### Step 4 — Inspect Routes and Gateways
 
-Lệnh kiểm tra route table **bên trong container gọi đi** (nếu image có `ip`/BusyBox `ip`):
+Command to inspect the routing table **inside the calling container** (if the image has `ip` or BusyBox `ip`):
 
 ```bash
 docker compose -p netdiag-lab -f compose.yaml exec -T client \
   sh -c 'ip route || cat /proc/net/route'
 ```
 
-Đối chiếu dải subnet/gateway của network `front` với thông tin trong `docker network inspect netdiag-lab_front`. `/proc/net/route` là bảng tuyến IPv4 ở dạng máy đọc, không thân thiện như output `ip route`, nhưng vẫn giúp xác định có interface/route hay không khi image rất tối giản.
+Compare the subnet/gateway of `front` against `docker network inspect netdiag-lab_front`. `/proc/net/route` is the IPv4 routing table in machine-readable format, less readable than `ip route` output, yet still useful to confirm interfaces/routes exist on ultra-minimal images.
 
-Đừng suy ra một default route bảo đảm mọi kết nối đến được: Docker bridge, firewall host, NAT, routing policy, mạng `internal: true`, VPN hay proxy có thể ảnh hưởng. Muốn kết luận về kết nối, phải thử chính **địa chỉ đích và port đích** từ network namespace của service gọi.
+Do not assume a default route guarantees every destination is reachable: Docker bridges, host firewalls, NAT, routing policies, `internal: true` networks, VPNs, or proxies can all interfere. To conclude connectivity works, test the exact **target address and target port** from the calling service's network namespace.
 
-Nếu cần bộ công cụ đầy đủ hơn (ví dụ `iproute2`, `dig`, `ss`, `tcpdump`), hãy dùng một container chẩn đoán có các gói đó, gắn vào **đúng network** bằng cách quản lý nó riêng trong lab, hoặc cài tạm trong container thử nghiệm khi được phép. Không nên cài thêm gói vào container production chỉ để gỡ lỗi; điều này có thể làm thay đổi filesystem, tăng quyền hoặc gây nhiễu môi trường. Cũng không cần mở `privileged` cho các bước DNS/HTTP cơ bản ở trên.
+If you need richer tools (such as `iproute2`, `dig`, `ss`, `tcpdump`), attach a dedicated diagnostic container containing those packages to **the exact same network** in the lab, or install temporarily in a test container when permitted. Never install extra packages into production containers just to debug; doing so alters filesystems, widens capabilities, or pollutes the environment. You also do not need `privileged` for the basic DNS/HTTP steps above.
 
-### Bước 5 — Dọn lab
+### Step 5 — Clean Up the Lab
 
 ```bash
 docker compose -p netdiag-lab -f compose.yaml down
 ```
 
-Lệnh này dừng/xóa container và network do project tạo. Lab không có named volume và không đòi xóa image. Trong dự án thật có volume lưu database hoặc upload, `down` thông thường giữ named volume; **không dùng `down --volumes` chỉ để sửa lỗi mạng**.
+This stops/removes project containers and networks. The lab uses no named volumes and requires no image deletion. In real projects with database or upload volumes, regular `down` preserves named volumes; **never run `down --volumes` just to fix a network error**.
 
-## 5. Chẩn đoán theo thứ tự: DNS → route → TCP → ứng dụng
+## 5. Diagnose in Order: DNS → Route → TCP → Application
 
-Khi service `api` báo không gọi được `db`, lần lượt xác định các lớp sau.
+When `api` reports it cannot reach `db`, check these layers sequentially.
 
-### A. Xác minh tên đích và DNS
+### A. Verify Target Name and DNS
 
-Kiểm tra URL cuối cùng mà service gọi đi nhận được từ `environment` hoặc `env_file`. Ví dụ `DB_HOST=db` và `DB_PORT=5432`, không phải `localhost:5432` hay cổng publish cho host.
+Check the final URL that the calling service receives from `environment` or `env_file`. For example `DB_HOST=db` and `DB_PORT=5432`, not `localhost:5432` or a host-published port.
 
-Từ **container gọi**:
+From **the calling container**:
 
 ```bash
-# Thay api và db bằng tên service trong dự án của bạn
+# Replace api and db with your project's service names
 docker compose exec -T api cat /etc/resolv.conf
 docker compose exec -T api nslookup db
 ```
 
-Nếu image thiếu `nslookup`, có thể dùng `getent hosts db` nếu hệ thống có `getent`, hoặc dùng một container debug trên cùng network. **Không chạy `nslookup db` trên host rồi kết luận DNS Compose hỏng**: host không mặc định nằm trong hệ DNS service nội bộ của network.
+If the image lacks `nslookup`, try `getent hosts db` if `getent` is present, or run a debug container on the same network. **Do not run `nslookup db` on the host and conclude Compose DNS is broken**: the host is not part of the network's internal service DNS by default.
 
-Nếu không tìm thấy tên, kiểm tra service nhận có chạy và có network chung với service gọi hay không. Kiểm tra cả alias, tên service thực, việc dùng external network, và cấu hình `dns`/`extra_hosts` có can thiệp kết quả hay không.
+If the name is not found, verify the target service is running and shares a network with the caller. Also check aliases, actual service names, external network usage, and whether `dns`/`extra_hosts` interferes with lookups.
 
-### B. Xác minh network attachment và tuyến đường
+### B. Verify Network Attachment and Routes
 
 ```bash
 docker compose ps -a
 docker network ls
-docker network inspect <ten-network-thuc-te>
+docker network inspect <actual-network-name>
 ```
 
-`<ten-network-thuc-te>` là placeholder phải thay bằng tên từ `docker network ls`. `docker network inspect` giúp xem danh sách endpoint, subnet, gateway và label project; đây là góc nhìn daemon. Trong container gọi, `ip addr` và `ip route` (nếu đã có công cụ) giúp xem interface/route thuộc namespace đó. Hai góc nhìn phải được đối chiếu.
+`<actual-network-name>` is a placeholder to replace with the name from `docker network ls`. `docker network inspect` reveals endpoints, subnets, gateways, and project labels; this is the daemon's view. Inside the calling container, `ip addr` and `ip route` (when available) show the namespace's interfaces/routes. Compare both views.
 
-Nếu service đang gắn vào network khác, sửa `services.*.networks` và triển khai lại bằng `docker compose up -d` để Compose thực hiện thay đổi cấu hình. **`docker compose restart` không áp dụng được các thay đổi network attachment trong Compose YAML**; container có thể cần recreate.
+If a service is attached to the wrong network, fix `services.*.networks` and redeploy with `docker compose up -d` so Compose applies the config change. **`docker compose restart` does not apply network attachment changes in Compose YAML**; the container may need recreation.
 
-Đối với `network_mode: none`, container không có kết nối mạng thông thường. Với `network_mode: host`, mô hình network namespace/DNS/port khác chế độ bridge và không phù hợp để suy ra tất cả hành vi từ lab trên; tính khả dụng còn phụ thuộc nền tảng. Với `internal: true` trên network do Compose quản lý, đường ra bên ngoài bị hạn chế theo thiết kế; đây là điểm cần xem khi service gọi registry/API bên ngoài.
+With `network_mode: none`, the container has no normal network connectivity. With `network_mode: host`, network namespaces/DNS/ports behave differently from bridge mode and cannot be inferred directly from the bridge lab above; availability also depends on the platform. With `internal: true` on a Compose-managed network, outbound access is restricted by design; check this whenever a service calls external registries or APIs.
 
-### C. Kiểm tra kết nối cổng đích, không nhầm cổng host
+### C. Test Target Port Connectivity Without Confusing Host Ports
 
-Sau khi tên đã phân giải được, dùng IP/tên đích với **cổng container**. Trong lab, phép thử là:
+Once the name resolves, connect to the target IP/name using the **container port**. In the lab, the check is:
 
 ```bash
 docker compose -p netdiag-lab -f compose.yaml exec -T client \
   wget -T 3 -S -O - http://web:8000/
 ```
 
-Trong môi trường khác, tùy công cụ có sẵn, có thể thử `curl -v --connect-timeout 3 http://web:8000/` hoặc `nc -vz -w 3 web 8000` từ container caller. Chỉ dùng khi image debug có `curl`/`nc`; công cụ thiếu không phải bằng chứng network lỗi. `ping` có thể thất bại do ICMP/chính sách mạng dù TCP vẫn hoạt động, nên không dùng `ping` làm phép thử duy nhất.
+In other environments, depending on available tools, try `curl -v --connect-timeout 3 http://web:8000/` or `nc -vz -w 3 web 8000` from the calling container. Only use tools present in your debug image; a missing tool is not proof of a broken network. `ping` can fail due to ICMP/network policies even while TCP works, so never rely on `ping` alone.
 
-Phân biệt kết quả:
+Interpret results accurately:
 
-- **Phân giải không thành công:** tập trung vào tên và network.
-- **Phân giải thành công, `connection refused`:** kiểm tra tiến trình bên nhận có listen đúng cổng và bind vào đúng interface hay không.
-- **Phân giải thành công, timeout:** xem routing/firewall, địa chỉ, tình trạng bên nhận và thời gian timeout.
-- **HTTP trả lỗi:** chuyển sang kiểm tra ứng dụng, auth, path, backend, TLS, secrets hoặc dependency.
+- **Resolution fails:** focus on names and network membership.
+- **Resolution succeeds, `connection refused`:** check whether the receiving process listens on the right port and binds the right interface.
+- **Resolution succeeds, timeout:** inspect routing/firewalls, addresses, target health, and timeout durations.
+- **HTTP returns errors:** inspect the application, auth, paths, backends, TLS, secrets, or dependencies.
 
-### D. Xác minh tiến trình nhận đang listen
+### D. Confirm the Receiving Process Is Listening
 
-Một HTTP server chỉ bind `127.0.0.1:8000` **bên trong chính container nhận** có thể trả lời `curl localhost:8000` ngay tại container đó nhưng không nhận kết nối từ container bên ngoài. Để phục vụ client khác cùng Compose network, server thường phải bind `0.0.0.0:8000` hoặc IP interface container thích hợp.
+An HTTP server binding only `127.0.0.1:8000` **inside the receiving container** can answer `curl localhost:8000` locally inside that container while rejecting connections from external containers. To serve other clients on the Compose network, the server normally must bind `0.0.0.0:8000` or the appropriate container interface IP.
 
-Trong lab, Python được khởi động với `--bind 0.0.0.0` để minh họa đúng cách. Khi debug service thật:
+In the lab, Python starts with `--bind 0.0.0.0` to demonstrate the right pattern. When debugging real services:
 
-1. Đọc startup log của service nhận: nó listen ở host/port nào?
-2. Từ **bên trong service nhận**, thử `127.0.0.1:<port>` để biết ứng dụng có phản hồi tại local không.
-3. Từ **service gọi**, thử `<service-name>:<container-port>`.
-4. Nếu hai kết quả khác nhau, tập trung vào bind address, route, network attachment hoặc chính sách lọc gói.
+1. Read startup logs of the target service: which host/port is it listening on?
+2. From **inside the target service**, test `127.0.0.1:<port>` to see if the app responds locally.
+3. From **the calling service**, test `<service-name>:<container-port>`.
+4. If the two results differ, focus on bind address, routing, network attachment, or packet-filtering policies.
 
-Các công cụ như `ss -lntp`, `netstat -lnt` chỉ dùng được khi image có cài đặt. `docker compose logs <service>` và `docker compose ps` thường là điểm bắt đầu an toàn hơn trên image tối giản.
+Tools like `ss -lntp` and `netstat -lnt` only work if installed in the image. `docker compose logs <service>` and `docker compose ps` are usually safer starting points on minimal images.
 
-### E. Kiểm tra readiness, dependency và giao thức ứng dụng
+### E. Check Readiness, Dependencies, and Application Protocol
 
-`depends_on` dạng ngắn giúp Compose sắp xếp thứ tự khởi động, **không bảo đảm ứng dụng đã sẵn sàng**. Nếu một service cần đợi database hoặc API, khai báo healthcheck phù hợp rồi dùng `depends_on.condition: service_healthy` khi phiên bản Compose hỗ trợ:
+Short-form `depends_on` helps Compose order startup, **not guarantee application readiness**. When a service must wait for a database or API, declare an appropriate healthcheck and use `depends_on.condition: service_healthy` where supported by Compose:
 
 ```yaml
 services:
@@ -337,15 +337,15 @@ services:
       retries: 12
 ```
 
-Đây là **mẫu cấu hình phụ thuộc độc lập**, không phải ứng dụng API hoàn chỉnh và không dùng để kết nối tới database production. Password công khai trong ví dụ chỉ phục vụ môi trường học; dự án thật cần quản lý secrets phù hợp. Ngay cả với healthcheck, ứng dụng phải có retry/reconnect vì database vẫn có thể restart hoặc mất kết nối sau khi API đã khởi động.
+This is a **standalone dependency snippet**, not a full API app and not meant for production databases. The plaintext password is for lab learning only; real projects need proper secrets management. Even with healthchecks, applications must implement retry/reconnect because databases can still restart or drop connections after the API starts.
 
-Khi DNS và TCP đều hoạt động nhưng HTTP/TLS vẫn lỗi, kiểm tra phương thức HTTP, đường dẫn, chứng chỉ, tên miền được yêu cầu bởi TLS/SNI, reverse proxy, credential và schema ứng dụng. Đừng thay network để che một lỗi `401 Unauthorized` hoặc HTTP `500`.
+When DNS and TCP both work yet HTTP/TLS still fails, check HTTP method, path, certificates, TLS/SNI domain names, reverse proxies, credentials, and app schemas. Never alter networks to mask a `401 Unauthorized` or HTTP `500`.
 
-## 6. Gỡ lỗi khi tên service phân giải sai hoặc không ổn định
+## 6. Debugging Inconsistent or Incorrect Service Name Resolution
 
-### Hai network và nhiều alias
+### Multiple Networks and Multiple Aliases
 
-Một service có thể tham gia nhiều network:
+A service can participate in multiple networks:
 
 ```yaml
 services:
@@ -363,31 +363,31 @@ networks:
   monitoring: {}
 ```
 
-Alias `catalog-api` có hiệu lực trên network `backend`. Một client chỉ nằm ở network `monitoring` không thể suy ra alias `catalog-api` ở `backend` phải phân giải được cho nó. Nếu hai service cùng chia sẻ một alias trên cùng network, độ phân giải có thể trả về một trong các endpoint và thứ tự không được bảo đảm; trong tình huống cần định tuyến rõ ràng, hãy đặt alias duy nhất.
+Alias `catalog-api` is active on `backend`. A client sitting only on `monitoring` cannot expect `backend`'s `catalog-api` alias to resolve for it. If two services share the same alias on the same network, resolution may return either endpoint with no guaranteed order; when deterministic routing is required, assign unique aliases.
 
-Các external network dùng chung giữa các Compose project có thể cố ý cho phép giao tiếp chéo, nhưng cũng thu hẹp khả năng cô lập. Khi phát sinh lỗi tên trùng, kiểm tra network thực và endpoint bằng `docker network inspect` trước khi thêm alias mới.
+External networks shared across Compose projects can intentionally allow cross-project communication, while narrowing isolation. When duplicate-name errors occur, inspect actual networks and endpoints via `docker network inspect` before adding new aliases.
 
-### `extra_hosts`, `dns`, proxy và cache phân giải
+### `extra_hosts`, `dns`, Proxies, and Resolution Caching
 
-- `extra_hosts` có thể thêm mapping tĩnh vào `/etc/hosts` của container. Mapping đó có thể ghi đè ý định dùng DNS động; nếu IP service đã đổi khi recreate, entry tĩnh dễ trở thành stale.
-- `dns` và `dns_search` thay đổi cấu hình phân giải tên. Chỉ thêm DNS server tùy chỉnh khi biết rõ ảnh hưởng đến việc tìm service nội bộ và tên miền bên ngoài.
-- `HTTP_PROXY`, `HTTPS_PROXY` và `NO_PROXY` có thể khiến client gửi request đi qua proxy thay vì gọi trực tiếp tên service. Kiểm tra thiết lập proxy của service gọi khi DNS đã phân giải nhưng ứng dụng vẫn báo không kết nối được.
-- Một số runtime/thư viện cache kết quả DNS hoặc giữ TCP connection lâu. Sau khi container nhận được recreate, IP có thể đổi; ứng dụng cần tôn trọng TTL và có retry/reconnect. Thông thường nên dùng **tên service**, không pin IP container.
+- `extra_hosts` can insert static mappings into the container's `/etc/hosts`. Those mappings can override dynamic DNS intent; if a service IP changes on recreation, static entries go stale.
+- `dns` and `dns_search` alter resolver settings. Only add custom DNS servers when you understand their impact on internal service lookup and external domains.
+- `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` can send client requests through a proxy instead of calling the service name directly. Inspect proxy settings on the caller when DNS resolves yet the app still reports connection errors.
+- Some runtimes/libraries cache DNS results or keep long-lived TCP connections. After a target container is recreated, its IP can change; apps must respect TTLs and retry/reconnect. Generally use **service names**, never pinned container IPs.
 
-Khi xác minh, lấy kết quả từ **đúng container gọi**. `docker exec` vào service khác hoặc kiểm tra DNS từ host có thể sử dụng namespace, DNS config và proxy khác, khiến kết luận sai.
+When verifying, gather results from **the exact calling container**. Running `docker exec` into a different service or testing DNS from the host uses different namespaces, DNS configs, and proxies, leading to wrong conclusions.
 
-## 7. Kết nối host, container và dịch vụ ở bên ngoài
+## 7. Connecting Host, Containers, and External Services
 
-| Nguồn gọi → đích | Địa chỉ phù hợp thường gặp | Ghi chú |
+| Source → Target | Common proper address | Notes |
 | --- | --- | --- |
-| Container `api` → container `db` cùng Compose network | `db:5432` | Dùng tên service và **cổng container**. |
-| Host → container web đã publish `127.0.0.1:18080:80` | `127.0.0.1:18080` | Host dùng cổng publish; không gọi trực tiếp tên service `web` theo DNS Compose. |
-| Container → dịch vụ trên host (Docker Desktop) | `host.docker.internal:<port>` khi nền tảng hỗ trợ | Đây là hostname đặc biệt phụ thuộc môi trường, **không phải** service name của Compose. |
-| Container → host trên Linux Engine | Có thể cấu hình `extra_hosts: ["host.docker.internal:host-gateway"]` nếu Engine hỗ trợ | Xác minh route/firewall và địa chỉ thực; không giả định mọi host/daemon đều hỗ trợ như Docker Desktop. |
-| Container → Internet/registry | Hostname bên ngoài, route/DNS egress phù hợp | Kiểm tra proxy, firewall, DNS upstream, mạng `internal` và chính sách mạng. |
-| Container project A → service project B | Network chung được cấu hình và tên/alias hợp lệ | Mặc định project network tách biệt; chia sẻ là quyết định kiến trúc có tác động bảo mật. |
+| Container `api` → container `db` on same Compose network | `db:5432` | Use service name and **container port**. |
+| Host → container `web` publishing `127.0.0.1:18080:80` | `127.0.0.1:18080` | Host uses published port; never call Compose DNS name `web` directly from host. |
+| Container → service on host (Docker Desktop) | `host.docker.internal:<port>` when platform supports | Environment-specific special hostname, **not** a Compose service name. |
+| Container → host on Linux Engine | Can configure `extra_hosts: ["host.docker.internal:host-gateway"]` if Engine supports | Verify routes/firewall and actual IP; don't assume every host/daemon behaves like Desktop. |
+| Container → Internet/registry | External hostname, suitable egress route/DNS | Check proxies, firewalls, upstream DNS, `internal` networks, and policies. |
+| Container in Project A → service in Project B | Configured shared network and valid name/alias | Project networks are separate by default; sharing is an architectural choice with security impact. |
 
-Ví dụ định nghĩa host mapping cho môi trường Linux Engine thích hợp:
+Example host-mapping definition for compatible Linux Engine environments:
 
 ```yaml
 services:
@@ -398,80 +398,80 @@ services:
       - "host.docker.internal:host-gateway"
 ```
 
-Chỉ dùng khi mục tiêu là kết nối tới **dịch vụ host**, không phải kết nối giữa hai service Compose. Một service trong container vẫn cần listen trên địa chỉ mà host-gateway có thể tiếp cận; nếu process trên host chỉ bind một interface không được tiếp cận từ mạng Docker, tên host đặc biệt cũng không tự giải quyết được. Đây là cấu hình khác lab chính.
+Use this only when targeting a **host service**, not when connecting two Compose services. The host process still must listen on an address reachable by `host-gateway`; if the host process binds an interface unreachable from Docker networks, the special hostname alone will not solve it. This config differs from the main lab.
 
-## 8. Hướng dẫn khoanh vùng lỗi theo biểu hiện
+## 8. Symptom-Based Triage Guide
 
-| Triệu chứng | Khả năng thường gặp | Bước kiểm chứng ưu tiên |
+| Symptom | Common possibilities | Priority verification steps |
 | --- | --- | --- |
-| `api` gọi `localhost:5432` và thất bại | `localhost` trỏ lại chính container `api` | Sửa URL thành `db:5432` nếu hai service chung network. |
-| `nslookup db` không ra tên | Không chung network, tên/alias sai, service không có endpoint hoặc DNS bị tùy chỉnh | Xem `config`, `ps`, `network inspect` và `/etc/resolv.conf` từ caller. |
-| DNS được IP nhưng `connection refused` | Server bind `127.0.0.1` hoặc listen sai port, process chưa chạy | Xem log/listener bên nhận; thử cổng container thật. |
-| DNS đúng nhưng connect timeout | Route/firewall, network internal, policy lọc gói hoặc đích không phản hồi | Kiểm tra route caller, network attachment, gateway và timeout. |
-| `api` gọi `web:18080`, nhưng host truy cập port đó được | Nhầm host published port với container port | Từ container dùng `web:80` nếu cấu hình publish `18080:80`. |
-| Một service `unhealthy`, service khác không gọi được | Ứng dụng chưa ready, lệnh healthcheck sai, dependency lỗi | `docker compose ps`, `logs`, kiểm thử HTTP/TCP từ caller. |
-| Sau `up --force-recreate` IP đổi và client lỗi | Dùng IP tĩnh hoặc DNS cache/kết nối cũ | Dùng service name, retry/reconnect và kiểm tra alias. |
-| Hai project không gọi được nhau | Network do project quản lý không chung | Nếu cần kết nối chéo, thiết kế external/shared network có quyền và chủ sở hữu. |
-| Host truy cập được nhưng container khác không | Host dùng publish port, container dùng network khác hoặc listener chỉ bind loopback | So sánh nguồn gọi, địa chỉ, IP/port và network chung. |
-| Container giao tiếp nội bộ tốt nhưng không ra Internet | DNS upstream, default route, proxy hoặc firewall; network `internal` | Xem route, DNS ngoài, proxy env và chính sách egress. |
-| DNS có kết quả nhưng app trả `401` hoặc `500` | Kết nối đã tới lớp ứng dụng | Kiểm tra auth/secrets, API path, log và dependency. |
-| Không dùng được `ping` hoặc `ss` trong image | Image tối giản không cài công cụ hoặc ICMP bị chặn | Dùng lệnh có sẵn (`nslookup`/`wget`), hoặc debug container phù hợp trên cùng network. |
+| `api` calls `localhost:5432` and fails | `localhost` points back to `api` container | Change URL to `db:5432` if both share a network. |
+| `nslookup db` fails to find name | No shared network, wrong name/alias, service has no endpoint, or custom DNS | Check `config`, `ps`, `network inspect`, and `/etc/resolv.conf` from caller. |
+| DNS returns IP yet `connection refused` | Server bound `127.0.0.1` or wrong port, process not running | Check target logs/listeners; test actual container port. |
+| DNS works yet connect times out | Routing/firewall, `internal` network, packet filtering, or unresponsive target | Check caller routes, network attachment, gateway, and timeout. |
+| `api` calls `web:18080`, while host reaches that port | Confused host published port with container port | From containers, use `web:80` if publishing `18080:80`. |
+| A service is `unhealthy`; callers fail | App unready, wrong healthcheck command, failed dependency | `docker compose ps`, `logs`, HTTP/TCP test from caller. |
+| IP changed after `up --force-recreate` and client fails | Static IP or stale DNS cache/connection | Use service name, retry/reconnect, check aliases. |
+| Two projects cannot call each other | Project-managed networks are distinct | If cross-project access is needed, design an external/shared network with proper permissions and ownership. |
+| Host succeeds yet another container fails | Host uses published port; container uses wrong network or listener binds loopback only | Compare caller source, address, IP/port, and shared network. |
+| Internal communication works yet no Internet | Upstream DNS, default route, proxy, or firewall; `internal` network | Inspect routes, external DNS, proxy env vars, and egress policy. |
+| DNS resolves yet app returns `401` or `500` | Connection reached the application layer | Check auth/secrets, API paths, logs, and dependencies. |
+| `ping` or `ss` unavailable in image | Minimal image omits tools or ICMP is blocked | Use built-in tools (`nslookup`/`wget`) or a diagnostic container on the same network. |
 
-**Không mở public port, tắt firewall hoặc cấp `privileged` như phản xạ đầu tiên.** Các thao tác đó có thể làm tăng bề mặt tấn công và che giấu lỗi thiết kế network. Chẩn đoán đúng lớp sẽ giúp sửa ít nhất nhưng đủ.
+**Do not open public ports, disable firewalls, or grant `privileged` as a first reflex.** Those actions widen attack surface and mask network design mistakes. Layer-accurate diagnosis yields minimal, sufficient fixes.
 
-## 9. Quy trình chẩn đoán dùng trong dự án và CI
+## 9. Diagnostic Workflow for Projects and CI
 
-1. **Ghi nhận nguồn gọi/đích và lỗi:** tên service, hostname, scheme, container port, thời gian, mã lỗi cụ thể; tránh chỉ mô tả “không kết nối được”.
-2. **Xác nhận daemon/project:** `docker context show`, `docker compose version`, project name, Compose files và profiles đang có hiệu lực; không nhìn nhầm môi trường.
-3. **Xem service lifecycle:** `docker compose ps -a`, healthcheck và logs của cả caller lẫn target. Container `running` không đồng nghĩa ready.
-4. **Kiểm tra network attachment:** caller và target phải có network chung để dùng tên service; kiểm tra external/internal network, aliases và `network_mode`.
-5. **Kiểm tra DNS từ caller:** `nslookup <service>` hoặc công cụ tương đương, đối chiếu kết quả với network endpoint thực; không dùng DNS trên host để kết luận.
-6. **Kiểm tra route và port:** `ip route` hoặc công cụ sẵn có, thử TCP/HTTP tới tên service **và cổng container**, không nhầm cổng host.
-7. **Kiểm tra listener và readiness:** service nhận listen ở interface thích hợp, protocol đúng, healthcheck hợp lệ, timeout/retry của caller đủ.
-8. **Kiểm tra cấu hình có thể thay đổi:** `environment`, `env_file`, secrets, proxy, TLS, `extra_hosts` hoặc cache DNS. Khi thay network/port/env của container, dùng `docker compose up -d` để áp dụng cấu hình mới; `restart` thông thường không recreate.
-9. **Xác minh từ đầu đến cuối:** một truy vấn thật qua network, log/tracing, kiểm tra khi service nhận bị recreate; tránh dựa vào một lần `ping` thành công.
-10. **Dọn lab và bảo toàn dữ liệu:** `docker compose down` trên đúng project; không xóa volume/database để khắc phục sự cố giao tiếp.
+1. **Record caller, target, and error:** service name, hostname, scheme, container port, timestamp, exact error code; avoid vague descriptions like "won't connect."
+2. **Confirm daemon/project:** `docker context show`, `docker compose version`, project name, effective Compose files, and profiles; avoid inspecting the wrong environment.
+3. **Check service lifecycle:** `docker compose ps -a`, healthchecks, and logs for both caller and target. A `running` container does not imply readiness.
+4. **Check network attachments:** caller and target must share a network to use service names; inspect external/internal networks, aliases, and `network_mode`.
+5. **Check DNS from caller:** `nslookup <service>` or equivalent, verifying against actual network endpoints; never judge from host DNS.
+6. **Check routes and ports:** `ip route` or available tools, testing TCP/HTTP to service name **and container port**, without confusing host ports.
+7. **Check listeners and readiness:** target listens on the right interface and protocol, healthcheck is valid, caller timeouts/retries are sufficient.
+8. **Check changeable configs:** `environment`, `env_file`, secrets, proxies, TLS, `extra_hosts`, or DNS caches. When modifying container networks/ports/env, run `docker compose up -d` to apply; plain `restart` does not recreate.
+9. **Verify end-to-end:** execute a real query over the network, review logs/tracing, and test recreating the target service; never rely on a single `ping`.
+10. **Clean up lab and preserve data:** `docker compose down` on the right project; never delete volumes/databases to fix communication bugs.
 
-Với CI, nên chạy healthcheck/kiểm thử kết nối từ một **service test thuộc cùng network** thay vì gọi hostname Compose từ runner host và mong nó tự phân giải được. Nếu job cần kiểm thử bằng HTTP, đợi healthcheck của backend và có timeout/retry có giới hạn; một container start thành công không chứng minh API đã trả kết quả hợp lệ.
+In CI, run healthchecks/connectivity tests from a **test service on the same network** rather than calling Compose hostnames from the runner host expecting them to resolve. If a job tests via HTTP, wait for backend healthchecks and use bounded timeouts/retries; a started container does not prove an API returns valid responses.
 
-### Các lệnh gọn cho lab
+### Concise Lab Commands
 
 ```bash
-# 1. Kiểm kê cấu hình và trạng thái
+# 1. Inspect config and state
 docker compose -p netdiag-lab -f compose.yaml config --quiet
 docker compose -p netdiag-lab -f compose.yaml ps -a
 
-# 2. Kiểm tra DNS và kết nối từ chính caller
+# 2. Test DNS and connectivity from the caller itself
 docker compose -p netdiag-lab -f compose.yaml exec -T client nslookup web
 docker compose -p netdiag-lab -f compose.yaml exec -T client wget -T 3 -S -O - http://web:8000/
 
-# 3. Kiểm tra network và log bên nhận
+# 3. Inspect network and target logs
 docker network inspect netdiag-lab_front
 docker compose -p netdiag-lab -f compose.yaml logs --tail=50 web
 
-# 4. Dọn riêng stack thực hành
+# 4. Clean up the lab stack cleanly
 docker compose -p netdiag-lab -f compose.yaml down
 ```
 
-## 10. Checklist và câu hỏi tự kiểm tra
+## 10. Checklist and Self-Check Questions
 
-- [ ] Luôn xác định **container gọi đi** khi thực hiện `nslookup`, kiểm tra route hay thử TCP.
-- [ ] Biết Compose DNS phân giải tên service trên network chung, không mặc định trên host.
-- [ ] Phân biệt tên service, IP container, network alias, hostname và `container_name`.
-- [ ] Biết từ container dùng **container port**, còn host có thể dùng **published host port**.
-- [ ] Biết `localhost` trong container không phải địa chỉ service khác.
-- [ ] Biết kiểm tra `docker compose ps`, logs, `/etc/resolv.conf`, `docker network inspect` và route table.
-- [ ] Phân biệt lỗi `ENOTFOUND`, `connection refused`, timeout và HTTP error để chọn bước chẩn đoán.
-- [ ] Xác nhận tiến trình bên nhận listen ở interface phù hợp và healthcheck phản ánh readiness.
-- [ ] Hiểu `depends_on` không thay retry/reconnect của ứng dụng.
-- [ ] Không hard-code IP có thể thay đổi sau recreate, không mở public port hoặc xóa volume để chữa lỗi DNS.
+- [ ] Always identify **the calling container** when running `nslookup`, checking routes, or testing TCP.
+- [ ] Know that Compose DNS resolves service names on shared networks, not on the host by default.
+- [ ] Distinguish service name, container IP, network alias, hostname, and `container_name`.
+- [ ] Know that containers use **container ports**, while the host uses **published host ports**.
+- [ ] Know that `localhost` inside a container is not another service's address.
+- [ ] Know how to inspect `docker compose ps`, logs, `/etc/resolv.conf`, `docker network inspect`, and route tables.
+- [ ] Separate `ENOTFOUND`, `connection refused`, timeouts, and HTTP errors to pick the right diagnostic step.
+- [ ] Verify the target process listens on an appropriate interface and its healthcheck reflects readiness.
+- [ ] Understand that `depends_on` does not replace application retry/reconnect.
+- [ ] Never hardcode IPs that can change after recreation, open public ports carelessly, or delete volumes to fix DNS errors.
 
-**Câu hỏi 1:** `web` publish `18080:80`. `client` nằm cùng Compose network với `web` và cần gọi HTTP. Chọn `http://web:18080` hay `http://web:80`? **`http://web:80`**, vì hai container giao tiếp qua cổng bên trong container nhận; `18080` là cổng host.
+**Question 1:** `web` publishes `18080:80`. `client` shares a Compose network with `web` and needs to call HTTP. Choose `http://web:18080` or `http://web:80`? **`http://web:80`**, because two containers communicate via the receiving container's internal port; `18080` is the host port.
 
-**Câu hỏi 2:** `client` chạy `nslookup web` thành công nhưng `wget http://web:8000` trả `connection refused`. DNS có hỏng không? **Chưa có bằng chứng DNS hỏng.** Hãy kiểm tra process bên nhận có listen cổng `8000` trên interface phù hợp, service đã ready chưa và network chính sách có từ chối kết nối không.
+**Question 2:** `client` runs `nslookup web` successfully, yet `wget http://web:8000` returns `connection refused`. Is DNS broken? **There is no evidence DNS is broken.** Check whether the target process is listening on port `8000` on the right interface, whether the service is ready, and whether network policies reject the connection.
 
-**Câu hỏi 3:** `outsider` của lab không tìm được tên `web`, trong khi `client` tìm được. Có nên sửa `/etc/hosts` của outsider để trỏ vào IP hiện tại của web? **Không nên.** Đầu tiên cần xác nhận mục tiêu cô lập; nếu thật sự cần giao tiếp, thiết kế cho hai service tham gia network chung với quyền phù hợp, tránh hard-code IP thay đổi sau recreate.
+**Question 3:** `outsider` in the lab cannot find `web`, while `client` can. Should you edit `outsider`'s `/etc/hosts` to point to `web`'s current IP? **No.** First confirm the isolation intent; if communication is genuinely needed, design both services to join a shared network with proper permissions instead of hardcoding an IP that changes on recreation.
 
-**Câu hỏi 4:** Database healthy khi khởi động, rồi container bị recreate và đổi IP. `api` vẫn dùng IP cũ nên mất kết nối. Làm gì? **Chuyển sang tên service `db`, xử lý retry/reconnect và TTL/cache DNS phù hợp**, thay vì cố giữ IP container.
+**Question 4:** The database was healthy at startup, then the container was recreated and got a new IP. `api` still uses the old IP and loses connection. What should you do? **Switch to service name `db`, handle retry/reconnect, and respect DNS TTL/caching**, instead of trying to pin the container IP.
 
-**Kết luận:** Gỡ lỗi giao tiếp giữa service Docker Compose hiệu quả nhất khi đi theo một chuỗi có kiểm chứng: **đúng project và network → DNS từ caller → route → port/listener → giao thức và readiness của ứng dụng**. Tên service giải quyết vấn đề định danh trong network, nhưng không thay thế định tuyến, quyền truy cập hay khả năng sẵn sàng. Chỉ khi xác định rõ lớp bị lỗi, bạn mới nên chỉnh Compose file, tái tạo container hoặc thay cấu hình ứng dụng.
+**Conclusion:** Debugging Docker Compose inter-service communication is most effective when following a verifiable chain: **correct project and network → DNS from caller → routes → port/listener → application protocol and readiness**. Service names solve identification on the network, without replacing routing, access permissions, or readiness. Only after pinpointing the failing layer should you edit the Compose file, recreate containers, or adjust application configs.

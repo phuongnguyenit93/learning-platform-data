@@ -1,23 +1,23 @@
-# Biến đổi list hoặc dictionary bằng map, selectattr và dict2items
+# Transforming Lists and Dictionaries with map, selectattr, and dict2items
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong dự án Ansible, inventory và các tệp biến thường chứa danh sách máy, danh sách dịch vụ, cấu hình cổng, tags hoặc một dictionary ánh xạ tên dịch vụ tới tham số. Playbook không phải lúc nào cũng cần toàn bộ dữ liệu: đôi khi chỉ cần tên những dịch vụ đang bật, cổng của các dịch vụ thuộc môi trường production, hoặc danh sách cặp khóa/giá trị để lặp qua cấu hình.
+In an Ansible project, inventories and variable files often contain lists of hosts, lists of services, port configs, tags, or dictionaries mapping service names to parameters. Playbooks do not always need the entire dataset: sometimes you only need the names of enabled services, ports for production services, or a list of key/value pairs to loop over configuration entries.
 
-Jinja2 cho phép **biến đổi dữ liệu ngay tại nơi sử dụng** thay vì viết nhiều task chỉ để sao chép hoặc lọc biến. Ba filter quan trọng trong tình huống này là:
+Jinja2 lets you **transform data right where it is used** instead of writing multiple tasks solely to copy or filter variables. Three essential filters here are:
 
-- `map`: lấy một thuộc tính từ mỗi phần tử hoặc áp dụng cùng một filter cho từng phần tử.
-- `selectattr`: giữ lại phần tử thỏa một điều kiện trên thuộc tính.
-- `dict2items`: đổi một dictionary thành danh sách các phần tử mang `key` và `value`, phù hợp để lọc hoặc lặp.
+- `map`: extracts an attribute from each element or applies the same filter to every element.
+- `selectattr`: keeps elements whose attribute satisfies a condition.
+- `dict2items`: converts a dictionary into a list of items carrying `key` and `value`, suitable for filtering or looping.
 
-Sau bài học, bạn có thể đọc và viết chuỗi filter, dự đoán kiểu dữ liệu sau từng bước, xử lý thuộc tính thiếu, kiểm tra dữ liệu trước khi cấu hình hạ tầng và dùng kết quả trong `debug`, `assert`, `loop` hoặc template.
+After this lesson, you will be able to read and write filter chains, predict the data type after each step, handle missing attributes, validate data before configuring infrastructure, and use the results in `debug`, `assert`, `loop`, or templates.
 
-## 1. Nhận biết kiểu dữ liệu đầu vào và đầu ra
+## 1. Recognizing Input and Output Data Types
 
-Bắt đầu với hai cấu trúc YAML thường gặp:
+Start with two common YAML structures:
 
 ```yaml
-# List: các phần tử là dictionary
+# List: elements are dictionaries
 services:
   - name: api
     port: 8080
@@ -29,7 +29,7 @@ services:
     port: 8081
     enabled: true
 
-# Dictionary: tên dịch vụ là key, cấu hình là value
+# Dictionary: service name is the key, config is the value
 service_catalog:
   web:
     port: 8080
@@ -42,51 +42,51 @@ service_catalog:
     enabled: false
 ```
 
-Hai cấu trúc có thể biểu diễn dữ liệu tương tự, nhưng cách duyệt khác nhau. Trong list, các phần tử đã là những bản ghi; trong dictionary, tên dịch vụ nằm ở **key của mapping**, nên phải lưu ý khi cần lọc theo giá trị.
+Both structures can represent similar information, but how you iterate over them differs. In a list, elements are already records; in a dictionary, the service name sits in the **mapping key**, which affects how you filter by values.
 
-| Biểu thức | Dạng đầu vào | Kết quả logic |
+| Expression | Input Shape | Logical Result |
 | --- | --- | --- |
-| `services | map(attribute='name')` | List các dictionary | Dãy tên `api, worker, frontend` |
-| `services | selectattr('enabled', 'equalto', true)` | List các dictionary | Dãy hai bản ghi `api` và `frontend` |
-| `service_catalog | dict2items` | Dictionary | List các bản ghi `{'key': ..., 'value': ...}` |
-| `service_catalog | dict2items | selectattr('value.enabled', 'equalto', true)` | Dictionary được chuyển thành list | Hai bản ghi ứng với `web` và `api` |
-| `... | list` | Iterable/generator | List cụ thể để in, đếm hoặc truyền cho tác vụ |
+| `services \| map(attribute='name')` | List of dictionaries | Sequence of names `api, worker, frontend` |
+| `services \| selectattr('enabled', 'equalto', true)` | List of dictionaries | Sequence of two records: `api` and `frontend` |
+| `service_catalog \| dict2items` | Dictionary | List of `{'key': ..., 'value': ...}` records |
+| `service_catalog \| dict2items \| selectattr('value.enabled', 'equalto', true)` | Dictionary converted to list | Two records corresponding to `web` and `api` |
+| `... \| list` | Iterable/generator | Concrete list for printing, counting, or passing to tasks |
 
-Sơ đồ chuyển đổi:
+Transformation diagram:
 
 ```text
-List các bản ghi
+List of records
    |
-   +-- selectattr(...) --> các bản ghi được chọn
+   +-- selectattr(...) --> selected records
    |                          |
-   |                          +-- map(attribute='name') --> dãy tên --> list
+   |                          +-- map(attribute='name') --> sequence of names --> list
    |
-   +-- map(attribute='port') --> dãy cổng --> list
+   +-- map(attribute='port') --> sequence of ports --> list
 
-Dictionary tên -> cấu hình
+Dictionary name -> config
    |
-   +-- dict2items --> list [{key: tên, value: cấu hình}, ...]
+   +-- dict2items --> list [{key: name, value: config}, ...]
                             |
-                            +-- selectattr('value.enabled', ...) --> list được lọc
+                            +-- selectattr('value.enabled', ...) --> filtered list
                             |                                       |
                             |                                       +-- items2dict --> dictionary
                             |
-                            +-- loop trong task Ansible
+                            +-- loop in an Ansible task
 ```
 
-**Điểm cần nhớ:** `map` và `selectattr` trong Jinja2 thường trả về một đối tượng có thể duyệt (iterator/generator), chứ không nhất thiết là list đã được tạo sẵn. Khi cần một list thực để lưu biến, xem kết quả hoặc tính chiều dài, hãy thêm `| list`. Filter `dict2items` trả về list các dictionary ngay sau khi chuyển đổi.
+**Key point to remember:** `map` and `selectattr` in Jinja2 typically return an iterable (iterator/generator), not necessarily a pre-built list. When you need a concrete list to store in a variable, inspect, or measure length, append `| list`. `dict2items` returns a list of dictionaries right after conversion.
 
-Các biểu thức bên dưới dùng tên ngắn của filter để dễ đọc. Chúng tương ứng với các filter có thể tra cứu dưới tên `ansible.builtin.map`, `ansible.builtin.selectattr` và `ansible.builtin.dict2items` trong Ansible.
+The expressions below use short filter names for readability. They correspond to `ansible.builtin.map`, `ansible.builtin.selectattr`, and `ansible.builtin.dict2items` in Ansible.
 
-## 2. Dùng map để trích xuất thuộc tính
+## 2. Using `map` to Extract Attributes
 
-Với biến `services` ở trên, bạn muốn lấy tên các dịch vụ:
+With `services` above, suppose you want all service names:
 
 ```jinja2
 {{ services | map(attribute='name') | list }}
 ```
 
-Giá trị mong đợi:
+Expected value:
 
 ```yaml
 - api
@@ -94,25 +94,25 @@ Giá trị mong đợi:
 - frontend
 ```
 
-`map(attribute='name')` không thay đổi các bản ghi gốc. Nó duyệt từng dictionary và lấy giá trị của key/thuộc tính `name`, giống việc lấy lần lượt `services[0]['name']`, `services[1]['name']`, v.v.
+`map(attribute='name')` does not mutate the original records. It visits each dictionary and extracts the value of the `name` key/attribute, equivalent to reading `services[0]['name']`, `services[1]['name']`, etc.
 
-Trích xuất cổng:
+Extracting ports:
 
 ```jinja2
 {{ services | map(attribute='port') | list }}
 ```
 
-Kết quả tương đương list `[8080, 9090, 8081]`. Vì dữ liệu gốc lưu cổng dưới dạng số, kết quả vẫn là các giá trị số, chưa được biến thành chuỗi chỉ vì có filter `map`.
+Result equals the list `[8080, 9090, 8081]`. Because the original data stores ports as numbers, the results remain numbers—they are not turned into strings just by passing through `map`.
 
-### Áp dụng một filter cho từng phần tử bằng map
+### Applying a Filter to Each Element with `map`
 
-`map` còn có dạng `map('tên_filter', đối_số...)`. Chẳng hạn đổi danh sách tên thành chữ hoa:
+`map` also has the form `map('filter_name', args...)`. For example, uppercasing the names:
 
 ```jinja2
 {{ services | map(attribute='name') | map('upper') | list }}
 ```
 
-Kết quả:
+Result:
 
 ```yaml
 - API
@@ -120,42 +120,42 @@ Kết quả:
 - FRONTEND
 ```
 
-Bạn cũng có thể nối các tên thành chuỗi phục vụ thông báo:
+You can also join the names into a string for display messages:
 
 ```jinja2
 {{ services | map(attribute='name') | join(', ') }}
 ```
 
-Kết quả `api, worker, frontend`. Trong ví dụ này, `join` đã tiêu thụ dãy phần tử, nên không cần thêm `| list` ở giữa.
+Result: `api, worker, frontend`. Here, `join` already consumes the iterable sequence, so you do not need `| list` in between.
 
-**Tránh nhầm hai cú pháp:**
+**Avoid confusing the two forms:**
 
-- `map(attribute='name')` lấy thuộc tính/key tên `name` của từng phần tử.
-- `map('upper')` gọi filter `upper` lên mỗi phần tử trong dãy hiện tại.
+- `map(attribute='name')` extracts the `name` attribute/key from each item.
+- `map('upper')` invokes the `upper` filter on each item in the current sequence.
 
-Nếu áp dụng `map('upper')` trực tiếp cho list các dictionary, dữ liệu không có dạng chuỗi mong đợi. Thông thường phải lấy tên trước, rồi mới đổi chữ hoa.
+Applying `map('upper')` directly to a list of dictionaries does not produce the expected string format. Usually, extract the name first, then convert case.
 
-### Khi thuộc tính có thể thiếu
+### When an Attribute Might Be Missing
 
-Giả sử một bản ghi không có `name`. Truy cập thuộc tính thiếu có thể khiến tác vụ lỗi khi bạn tiêu thụ kết quả. Với những phiên bản Jinja2 được Ansible hỗ trợ hiện đại, có thể chọn giá trị mặc định cho thuộc tính:
+Suppose one record lacks `name`. Accessing a missing attribute can make a task fail when the output is consumed. In Jinja2 versions supported by modern Ansible, you can specify a default for missing attributes:
 
 ```jinja2
 {{ services | map(attribute='name', default='unknown') | list }}
 ```
 
-Tuy nhiên, dùng `unknown` có thể che giấu dữ liệu inventory sai. Đối với định danh host, tên tài nguyên hoặc cổng phục vụ triển khai, nên **kiểm tra đủ trường bắt buộc bằng `assert`** thay vì âm thầm tạo giá trị thay thế.
+However, substituting `unknown` can hide broken inventory data. For host identifiers, resource names, or deployment ports, **enforce required fields with `assert`** rather than silently creating placeholder values.
 
-## 3. Dùng selectattr để lọc theo điều kiện
+## 3. Using `selectattr` to Filter by Condition
 
-`selectattr` đi qua một dãy bản ghi, kiểm tra một thuộc tính của mỗi bản ghi và chỉ giữ bản ghi thỏa điều kiện.
+`selectattr` iterates over a sequence of records, tests an attribute on each record, and keeps only records that pass.
 
-Ví dụ chọn dịch vụ bật:
+Example selecting enabled services:
 
 ```jinja2
 {{ services | selectattr('enabled', 'equalto', true) | list }}
 ```
 
-Kết quả tương đương:
+Equivalent result:
 
 ```yaml
 - name: api
@@ -166,28 +166,28 @@ Kết quả tương đương:
   enabled: true
 ```
 
-Trong biểu thức:
+In this expression:
 
-- `'enabled'` là tên thuộc tính/key cần kiểm tra.
-- `'equalto'` là tên phép thử (test) của Jinja2.
-- `true` là giá trị boolean cần so sánh, không phải chuỗi `'true'`.
-- `| list` biến kết quả lọc thành list để có thể xem và tái sử dụng.
+- `'enabled'` is the attribute/key name to inspect.
+- `'equalto'` is the Jinja2 test name.
+- `true` is the boolean value to compare against, not the string `'true'`.
+- `| list` turns the filtered sequence into a concrete list for inspection and reuse.
 
-Một số phép thử hay gặp:
+Common predicates:
 
-| Biểu thức | Giữ lại phần tử có |
+| Expression | Keeps Elements Where |
 | --- | --- |
-| `selectattr('enabled', 'equalto', true)` | `enabled` bằng boolean `true` |
-| `selectattr('environment', 'equalto', 'staging')` | `environment` bằng chuỗi `staging` |
-| `selectattr('port', 'defined')` | Thuộc tính `port` được khai báo |
-| `selectattr('name', 'in', ['api', 'frontend'])` | `name` thuộc danh sách đã cho |
-| `rejectattr('enabled', 'equalto', true)` | Loại những phần tử có `enabled` bằng `true` |
+| `selectattr('enabled', 'equalto', true)` | `enabled` equals boolean `true` |
+| `selectattr('environment', 'equalto', 'staging')` | `environment` equals string `staging` |
+| `selectattr('port', 'defined')` | Attribute `port` is defined |
+| `selectattr('name', 'in', ['api', 'frontend'])` | `name` belongs to the given list |
+| `rejectattr('enabled', 'equalto', true)` | Excludes elements where `enabled` equals `true` |
 
-Nếu chỉ viết `selectattr('enabled')` mà bỏ phép thử, Jinja2 kiểm tra **truthiness** của giá trị. Cách này ngắn nhưng dễ gây nhầm khi nguồn YAML/API chứa chuỗi `"false"` (chuỗi không rỗng được coi là truthy). Với dữ liệu kiểm soát phạm vi triển khai, hãy dùng boolean thực và điều kiện `equalto` rõ ràng.
+If you write `selectattr('enabled')` without a test name, Jinja2 checks the **truthiness** of the value. That is shorter, yet easily misleads when YAML/API sources contain the string `"false"` (a non-empty string counts as truthy). For data controlling deployment scope, use real booleans and an explicit `equalto` check.
 
-### Kết hợp lọc rồi lấy tên
+### Filtering First, Then Extracting Names
 
-Đây là chuỗi rất thường gặp:
+This is a very common pipeline:
 
 ```jinja2
 {{ services
@@ -196,13 +196,13 @@ Nếu chỉ viết `selectattr('enabled')` mà bỏ phép thử, Jinja2 kiểm t
    | list }}
 ```
 
-Dữ liệu đi qua ba bước:
+Data flows through three steps:
 
-1. `selectattr` giữ bản ghi của `api` và `frontend`.
-2. `map` lấy mỗi giá trị `name`.
-3. `list` thu kết quả thành `['api', 'frontend']`.
+1. `selectattr` keeps the `api` and `frontend` records.
+2. `map` extracts each `name` value.
+3. `list` materializes `['api', 'frontend']`.
 
-Nếu chỉ cần danh sách cổng đang dùng:
+If you only need the active ports:
 
 ```jinja2
 {{ services
@@ -211,13 +211,13 @@ Nếu chỉ cần danh sách cổng đang dùng:
    | list }}
 ```
 
-Kết quả `[8080, 8081]`.
+Result: `[8080, 8081]`.
 
-**Thứ tự filter quyết định ý nghĩa.** Nếu dùng `map(attribute='name')` trước rồi `selectattr('enabled', ...)` sau, các phần tử lúc đó chỉ còn là chuỗi tên, không còn trường `enabled` để lọc. Hãy lọc các bản ghi trong khi còn đủ thuộc tính, rồi trích xuất trường cần dùng.
+**Filter order determines meaning.** If you run `map(attribute='name')` first and `selectattr('enabled', ...)` afterward, the items have already become name strings and no longer have an `enabled` field to filter on. Filter records while all attributes are intact, then extract the needed field.
 
-### Phòng trường hợp thiếu thuộc tính dùng để lọc
+### Guarding Against Missing Filter Attributes
 
-Nếu `enabled` là tùy chọn, trước tiên có thể giữ những bản ghi có trường này:
+If `enabled` is optional, first keep only records where the field is defined:
 
 ```jinja2
 {{ services
@@ -227,11 +227,11 @@ Nếu `enabled` là tùy chọn, trước tiên có thể giữ những bản gh
    | list }}
 ```
 
-Đây là cách bỏ qua bản ghi thiếu trường `enabled`. Nếu quy tắc nghiệp vụ yêu cầu **mọi dịch vụ phải khai báo `enabled`**, hãy dùng `assert` để báo lỗi đầu vào thay vì bỏ qua âm thầm.
+This skips records lacking `enabled`. If business rules require **every service to declare `enabled`**, use `assert` to reject invalid input instead of silently skipping it.
 
-## 4. Dùng dict2items để biến dictionary thành danh sách bản ghi
+## 4. Using `dict2items` to Turn a Dictionary into a List of Records
 
-Nhiều bộ biến hạ tầng được tổ chức theo tên làm key:
+Many infrastructure variable sets are keyed by name:
 
 ```yaml
 service_catalog:
@@ -246,13 +246,13 @@ service_catalog:
     enabled: false
 ```
 
-Ở dạng này, `service_catalog` là dictionary, không phải list các bản ghi có trường `name`. Khi cần lặp từng cặp tên–cấu hình hoặc lọc theo trường bên trong giá trị, hãy đổi cấu trúc bằng `dict2items`:
+In this layout, `service_catalog` is a dictionary, not a list of records with a `name` field. To loop over name–config pairs or filter by fields inside values, convert the structure with `dict2items`:
 
 ```jinja2
 {{ service_catalog | dict2items }}
 ```
 
-Kết quả có dạng:
+Result format:
 
 ```yaml
 - key: web
@@ -269,11 +269,11 @@ Kết quả có dạng:
     enabled: false
 ```
 
-Như vậy, `key` chứa tên dịch vụ, còn `value` giữ nguyên dictionary cấu hình tương ứng. `dict2items` **không tự lọc, không thay đổi cổng hay trạng thái**.
+Thus, `key` holds the service name, and `value` keeps the corresponding configuration dictionary. `dict2items` **does not filter or alter ports or states**.
 
-### Lọc dictionary dựa trên thuộc tính bên trong value
+### Filtering a Dictionary by Attributes Inside `value`
 
-Bây giờ có thể lọc các dịch vụ đang bật:
+Now you can filter enabled services:
 
 ```jinja2
 {{ service_catalog
@@ -282,9 +282,9 @@ Bây giờ có thể lọc các dịch vụ đang bật:
    | list }}
 ```
 
-Dấu chấm trong `value.enabled` biểu diễn truy cập lồng nhau: kiểm tra `enabled` nằm bên trong dictionary `value`. Kết quả chỉ có hai bản ghi mang `key: web` và `key: api`.
+The dot in `value.enabled` expresses nested access: checking `enabled` inside the `value` dictionary. The result contains only the two records for `key: web` and `key: api`.
 
-Lấy tên những dịch vụ đó:
+Extracting their names:
 
 ```jinja2
 {{ service_catalog
@@ -294,7 +294,7 @@ Lấy tên những dịch vụ đó:
    | list }}
 ```
 
-Kết quả `['web', 'api']`. Muốn lấy các cổng của chúng:
+Result: `['web', 'api']`. To get their ports:
 
 ```jinja2
 {{ service_catalog
@@ -304,18 +304,18 @@ Kết quả `['web', 'api']`. Muốn lấy các cổng của chúng:
    | list }}
 ```
 
-Kết quả `[8080, 9000]`.
+Result: `[8080, 9000]`.
 
-### Đổi tên key/value cho dễ hiểu
+### Renaming `key`/`value` for Clarity
 
-`dict2items` hỗ trợ `key_name` và `value_name`:
+`dict2items` supports `key_name` and `value_name`:
 
 ```jinja2
 {{ service_catalog
    | dict2items(key_name='service', value_name='config') }}
 ```
 
-Kết quả giờ là những phần tử có trường `service` và `config` thay cho `key` và `value`. Do tên trường thay đổi, chuỗi filter cũng phải đổi:
+Elements now have `service` and `config` fields instead of `key` and `value`. Because the field names changed, update the rest of the filter chain accordingly:
 
 ```jinja2
 {{ service_catalog
@@ -325,15 +325,15 @@ Kết quả giờ là những phần tử có trường `service` và `config` t
    | list }}
 ```
 
-Kết quả vẫn là `['web', 'api']`. Cách đổi tên hữu ích khi biến có nhiều tầng và người đọc dễ nhầm giữa `item.value.port` với tên nghiệp vụ của cấu hình.
+Result remains `['web', 'api']`. Renaming is helpful when variables are deeply nested and readers might confuse generic `item.value.port` with the business domain concept.
 
-## 5. Dùng kết quả dict2items trong Ansible loop
+## 5. Using `dict2items` Output in an Ansible `loop`
 
-Trong một task Ansible, có thể lặp trực tiếp qua danh sách do `dict2items` trả về:
+In an Ansible task, you can iterate directly over the list returned by `dict2items`:
 
 ```yaml
 tasks:
-  - name: In từng dịch vụ và cổng cấu hình
+  - name: Print each service and configured port
     ansible.builtin.debug:
       msg: "service={{ item.key }}, port={{ item.value.port }}"
     loop: "{{ service_catalog | dict2items }}"
@@ -341,15 +341,15 @@ tasks:
       label: "{{ item.key }}"
 ```
 
-Đây là một đoạn `tasks:` cần đặt dưới play có biến `service_catalog`; ví dụ hoàn chỉnh nằm ở phần thực hành bên dưới. `loop_control.label` giúp đầu ra ngắn hơn, hiển thị tên dịch vụ thay vì toàn bộ cấu hình mỗi lần lặp.
+This `tasks:` snippet belongs inside a play defining `service_catalog`; a full runnable example appears in the practice section below. `loop_control.label` keeps output concise by printing the service name instead of the entire config dictionary on every iteration.
 
-Muốn lặp **chỉ những dịch vụ được bật**:
+To loop over **only enabled services**:
 
 ```yaml
 tasks:
-  - name: In dịch vụ đang hoạt động
+  - name: Print active services
     ansible.builtin.debug:
-      msg: "{{ item.key }} lắng nghe trên cổng {{ item.value.port }}"
+      msg: "{{ item.key }} listens on port {{ item.value.port }}"
     loop: >-
       {{
         service_catalog
@@ -361,11 +361,11 @@ tasks:
       label: "{{ item.key }}"
 ```
 
-`loop` nhận list phần tử sau khi lọc. Hãy dùng module chuyên dụng như `template`, `service` hoặc `package` khi cần quản lý trạng thái máy thật; `debug` ở ví dụ này chỉ giúp quan sát dữ liệu.
+`loop` receives the filtered list of items. Use dedicated modules such as `template`, `service`, or `package` when managing real host state; `debug` here is purely for inspecting data.
 
-### Chuyển trở lại dictionary bằng items2dict
+### Converting Back to a Dictionary with `items2dict`
 
-Nếu bạn muốn dictionary chỉ chứa những dịch vụ được bật, hãy lọc rồi dùng filter ngược là `items2dict`:
+If you want a dictionary containing only the enabled services, filter first and then apply the inverse filter `items2dict`:
 
 ```jinja2
 {{ service_catalog
@@ -375,7 +375,7 @@ Nếu bạn muốn dictionary chỉ chứa những dịch vụ được bật, h
    | items2dict }}
 ```
 
-Kết quả:
+Result:
 
 ```yaml
 web:
@@ -386,7 +386,7 @@ api:
   enabled: true
 ```
 
-`items2dict` mặc định mong phần tử có trường `key` và `value`. Nếu trước đó bạn đổi tên bằng `key_name='service'`, `value_name='config'`, phải truyền lại tên tương ứng:
+`items2dict` expects elements with `key` and `value` fields by default. If you previously renamed them with `key_name='service'` and `value_name='config'`, pass the matching arguments:
 
 ```jinja2
 {{ service_catalog
@@ -396,15 +396,15 @@ api:
    | items2dict(key_name='service', value_name='config') }}
 ```
 
-Nếu một phần tử thiếu tên trường mong đợi, `items2dict` có thể báo lỗi `KeyError`. Khi nhiều phần tử có cùng key sau chuyển đổi, mapping không thể chứa hai key trùng nhau; cần phát hiện dữ liệu trùng trước khi dựng cấu hình để tránh mất giá trị.
+If an element lacks the expected field names, `items2dict` can raise `KeyError`. If multiple items share the same key after conversion, a mapping cannot hold duplicate keys; detect duplicates before building deployment structures to avoid silently losing values.
 
-## 6. Playbook thực hành hoàn chỉnh trên localhost
+## 6. Complete Hands-On Playbook on `localhost`
 
-Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu mẫu, chỉ dùng `debug` và `assert` để xem và xác minh kết quả. Không cần inventory mạng, tài khoản SSH hay quyền sudo.
+The `filters-lab.yml` example below is self-contained with sample data and uses only `debug` and `assert` to inspect and verify results. No network inventory, SSH account, or `sudo` privileges are needed.
 
 ```yaml
 ---
-- name: Thực hành map, selectattr và dict2items
+- name: Practice map, selectattr and dict2items
   hosts: localhost
   connection: ansible.builtin.local
   gather_facts: false
@@ -433,11 +433,11 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
         enabled: false
 
   tasks:
-    - name: Lấy tên tất cả dịch vụ trong list
+    - name: Extract all service names from the list
       ansible.builtin.set_fact:
         all_names: "{{ services | map(attribute='name') | list }}"
 
-    - name: Chọn tên các dịch vụ được bật
+    - name: Select names of enabled services
       ansible.builtin.set_fact:
         enabled_names: >-
           {{
@@ -447,7 +447,7 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
             | list
           }}
 
-    - name: Lấy tên các dịch vụ đang bật trong dictionary
+    - name: Extract enabled service names from the dictionary
       ansible.builtin.set_fact:
         enabled_catalog_names: >-
           {{
@@ -458,7 +458,7 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
             | list
           }}
 
-    - name: Lọc dictionary để chỉ giữ dịch vụ được bật
+    - name: Filter dictionary to keep only enabled services
       ansible.builtin.set_fact:
         enabled_catalog: >-
           {{
@@ -469,7 +469,7 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
             | items2dict
           }}
 
-    - name: Hiển thị kết quả
+    - name: Display results
       ansible.builtin.debug:
         msg:
           - "All names: {{ all_names }}"
@@ -477,7 +477,7 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
           - "Enabled catalog names: {{ enabled_catalog_names }}"
           - "Filtered catalog: {{ enabled_catalog }}"
 
-    - name: Kiểm tra chuỗi filter cho kết quả đúng
+    - name: Verify filter chains produce expected results
       ansible.builtin.assert:
         that:
           - all_names == ['api', 'worker', 'frontend']
@@ -486,9 +486,9 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
           - enabled_catalog | length == 2
           - enabled_catalog['web']['port'] == 8080
           - "'old_worker' not in enabled_catalog"
-        success_msg: Các phép biến đổi cho kết quả dự kiến
+        success_msg: Transformations produced expected results
 
-    - name: Duyệt dictionary bằng dict2items
+    - name: Iterate over dictionary using dict2items
       ansible.builtin.debug:
         msg: "{{ item.key }} -> {{ item.value.port }}"
       loop: "{{ service_catalog | dict2items }}"
@@ -496,7 +496,7 @@ Ví dụ `filters-lab.yml` dưới đây tự chứa đầy đủ dữ liệu m�
         label: "{{ item.key }}"
 ```
 
-Chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ```bash
 ansible-playbook --version
@@ -504,15 +504,15 @@ ansible-playbook filters-lab.yml --syntax-check
 ansible-playbook filters-lab.yml
 ```
 
-Khi chạy thành công, tác vụ `assert` xác nhận ba tên gốc là `api, worker, frontend`; danh sách được bật là `api, frontend`; và dictionary sau lọc chỉ còn `web`, `api`. Các tác vụ trên localhost chỉ tạo biến trong lượt chạy và hiển thị đầu ra, không cấu hình dịch vụ thực tế.
+On success, `assert` confirms the three original names are `api, worker, frontend`; enabled list is `api, frontend`; and the filtered catalog contains only `web` and `api`. Tasks on localhost only create variables in-memory for the run and print output without configuring real services.
 
-**Cách đọc kết quả:** quan sát từng biến `all_names`, `enabled_names`, `enabled_catalog_names` và `enabled_catalog`. Đừng đánh giá chỉ bằng việc playbook kết thúc thành công; hãy kiểm chứng cả kiểu dữ liệu lẫn các phần tử đã bị loại.
+**How to read the output:** inspect each variable `all_names`, `enabled_names`, `enabled_catalog_names`, and `enabled_catalog`. Do not judge success solely by the playbook exiting cleanly; verify both data types and which items were excluded.
 
-## 7. Viết chuỗi filter dễ đọc và dễ bảo trì
+## 7. Writing Readable and Maintainable Filter Chains
 
-Khi chuỗi filter dài, đặt mỗi bước trên một dòng trong biểu thức Jinja2 hoặc ghi kết quả trung gian có tên rõ ràng.
+When a filter chain grows long, place each stage on its own line in the Jinja2 expression or capture named intermediate results.
 
-Ví dụ chọn rồi sắp xếp tên:
+Example selecting and then sorting names:
 
 ```jinja2
 {{ services
@@ -522,40 +522,40 @@ Ví dụ chọn rồi sắp xếp tên:
    | list }}
 ```
 
-Ở đây thứ tự thực hiện là lọc → sắp xếp bản ghi theo `name` → trích tên → tạo list. Nếu sort sau khi map, bạn đang sắp xếp chuỗi tên; có thể vẫn cho kết quả tương tự nhưng ý nghĩa đã thay đổi.
+Here the pipeline is filter → sort records by `name` → extract names → build list. If you sort after `map`, you are sorting name strings; that might give the same output here, yet changes the semantics.
 
-Bảng chọn cách viết:
+Quick-reference pattern table:
 
-| Mục tiêu | Chuỗi filter phù hợp |
+| Goal | Appropriate Filter Chain |
 | --- | --- |
-| Lấy mọi tên từ list | `list_of_records | map(attribute='name') | list` |
-| Chọn bản ghi enabled | `list_of_records | selectattr('enabled', 'equalto', true) | list` |
-| Chọn tên của bản ghi enabled | `list_of_records | selectattr(...) | map(attribute='name') | list` |
-| Duyệt dictionary qua loop | `config_dict | dict2items` |
-| Chọn các key có value.enabled bằng true | `config_dict | dict2items | selectattr('value.enabled', 'equalto', true) | map(attribute='key') | list` |
-| Lọc dictionary theo value.enabled | `config_dict | dict2items | selectattr('value.enabled', 'equalto', true) | list | items2dict` |
+| Get all names from a list | `list_of_records \| map(attribute='name') \| list` |
+| Select enabled records | `list_of_records \| selectattr('enabled', 'equalto', true) \| list` |
+| Get names of enabled records | `list_of_records \| selectattr(...) \| map(attribute='name') \| list` |
+| Iterate a dictionary via `loop` | `config_dict \| dict2items` |
+| Select keys where `value.enabled` is true | `config_dict \| dict2items \| selectattr('value.enabled', 'equalto', true) \| map(attribute='key') \| list` |
+| Filter dictionary by `value.enabled` | `config_dict \| dict2items \| selectattr('value.enabled', 'equalto', true) \| list \| items2dict` |
 
-**Không giả định thứ tự của dictionary là giao kèo nghiệp vụ.** Các công cụ hiện đại thường giữ thứ tự chèn nhưng inventory được ghép từ nhiều nguồn hoặc dữ liệu API có thể cho thứ tự khác nhau. Nếu thứ tự kết quả ảnh hưởng file cấu hình, hãy sắp xếp rõ ràng bằng `sort` hoặc quy tắc cụ thể trước khi render template.
+**Do not treat dictionary iteration order as a business contract.** Modern tools generally preserve insertion order, yet inventories merged from multiple sources or API responses may yield varying orders. If output order affects configuration files, sort explicitly with `sort` or defined rules before rendering templates.
 
-### Ưu tiên biểu thức thuần dữ liệu
+### Prefer Pure Data Expressions
 
-Trong playbook, các filter của bài này tạo ra một giá trị mới để dùng; chúng không phải lệnh chỉnh sửa máy. Vì vậy, cùng nguồn dữ liệu và cùng điều kiện thường cho cùng kết quả, thuận lợi cho kiểm thử. Tránh gắn thao tác có tác dụng phụ vào quá trình dựng chuỗi hoặc dùng `shell` để xử lý dữ liệu YAML khi có thể giải quyết bằng các filter rõ ràng.
+In playbooks, these filters produce a new value for use; they are not commands that modify hosts. Hence, identical inputs and conditions consistently produce identical outputs, which helps testing. Avoid attaching side effects during string assembly or shelling out to manipulate YAML data when clean filters solve the task.
 
-Khi chuỗi trở nên khó đọc, có thể:
+When chains become hard to read, you can:
 
-1. Đặt biến trung gian như `enabled_services` trong `vars:` hoặc `set_fact:` nếu thật sự cần dùng nhiều lần.
-2. Dùng `assert:` để ràng buộc dữ liệu đầu vào và đầu ra.
-3. Tách template cấu hình phức tạp vào tệp `.j2` phù hợp thay vì nhồi nhiều phép biến đổi trong tham số module.
-4. Đặt tên biến mô tả kiểu dữ liệu, ví dụ `service_catalog` (dictionary), `enabled_service_names` (list).
+1. Store an intermediate variable like `enabled_services` in `vars:` or `set_fact:` if genuinely reused multiple times.
+2. Use `assert:` to enforce input and output contracts.
+3. Move complex configuration formatting into an appropriate `.j2` template file rather than stuffing heavy transformations into module arguments.
+4. Name variables to reflect their data type, e.g. `service_catalog` (dictionary), `enabled_service_names` (list).
 
-## 8. Kiểm tra đầu vào trước khi áp dụng lên hạ tầng
+## 8. Validating Inputs Before Applying Changes to Infrastructure
 
-Các phép biến đổi phụ thuộc vào **kiểu dữ liệu thật**. Inventory động, nguồn API hoặc file `group_vars` có thể thay đổi schema; vì thế cần kiểm tra đầu vào, đặc biệt khi kết quả sẽ xác định host hoặc dịch vụ nào được thao tác.
+Transformations rely on **actual data types**. Dynamic inventories, API feeds, or `group_vars` files can drift in schema; validate inputs especially when the output determines which hosts or services are acted upon.
 
-Ví dụ với list các dịch vụ:
+Example for a list of services:
 
 ```yaml
-- name: Mọi bản ghi phải khai báo name, port và enabled
+- name: Every record must declare name, port, and enabled
   ansible.builtin.assert:
     that:
       - item is mapping
@@ -563,48 +563,48 @@ Ví dụ với list các dịch vụ:
       - item.port is defined
       - item.enabled is defined
       - item.enabled is boolean
-    fail_msg: "Sai cấu trúc service: {{ item | to_nice_yaml }}"
+    fail_msg: "Invalid service structure: {{ item | to_nice_yaml }}"
   loop: "{{ services }}"
   loop_control:
-    label: "{{ item.name | default('chưa có name') }}"
+    label: "{{ item.name | default('missing name') }}"
 ```
 
-Đây là đoạn task phải đặt trong play có biến `services`. Sau khi kiểm tra schema, bạn mới có thể tự tin dùng `selectattr('enabled', 'equalto', true)` để lọc.
+This task belongs inside a play defining `services`. After schema validation passes, you can safely filter with `selectattr('enabled', 'equalto', true)`.
 
-Với dictionary, có thể kiểm tra mọi value:
+For a dictionary, validate each value:
 
 ```yaml
-- name: Mỗi dịch vụ trong catalog phải có port và enabled
+- name: Every catalog service must have port and enabled
   ansible.builtin.assert:
     that:
       - item.value is mapping
       - item.value.port is defined
       - item.value.enabled is defined
       - item.value.enabled is boolean
-    fail_msg: "Catalog không hợp lệ tại {{ item.key }}"
+    fail_msg: "Invalid catalog entry at {{ item.key }}"
   loop: "{{ service_catalog | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 ```
 
-Để tránh một playbook cấu hình nhầm máy, hãy tách hai kiểm tra: **danh sách host từ inventory** (dùng `ansible-inventory --graph` hoặc `ansible-playbook --list-hosts`) và **dữ liệu lọc bằng Jinja2** (dùng `debug`, `assert`). Kết quả có thể đúng cú pháp nhưng vẫn sai nghiệp vụ nếu tags, môi trường hoặc tên host bị đặt nhầm.
+To prevent a playbook from configuring the wrong hosts, separate two checks: **host list from inventory** (via `ansible-inventory --graph` or `ansible-playbook --list-hosts`) and **data filtered by Jinja2** (via `debug`, `assert`). Output can be syntactically valid yet operationally wrong if tags, environments, or hostnames are misconfigured.
 
-### Dữ liệu thiếu, rỗng và kiểu boolean
+### Missing, Empty, and Boolean Data Cases
 
-| Dữ liệu đầu vào | Điều có thể xảy ra | Cách xử lý |
+| Input Data | What Can Happen | How to Handle |
 | --- | --- | --- |
-| Phần tử thiếu `name` | `map(attribute='name')` cho giá trị undefined, lỗi khi dùng | Dùng `assert` hoặc giá trị `default` có chủ đích |
-| Phần tử thiếu `enabled` | Kết quả lọc có thể không đúng hoặc khó đoán khi kiểm tra thuộc tính | Dùng `selectattr('enabled', 'defined')` hoặc validate schema |
-| `enabled: "false"` (chuỗi) | Kiểm tra truthiness dễ coi là bật | Dùng boolean YAML `false`, kiểm tra kiểu |
-| `service_catalog` là list | `dict2items` đòi dictionary nên sẽ báo lỗi | Kiểm tra bằng test `is mapping` hoặc bỏ `dict2items` |
-| Cần giữ mapping sau lọc | `dict2items | selectattr(...)` vẫn là dãy item | Kết thúc bằng `items2dict` |
-| Thiếu key/value khi dùng `items2dict` | Có thể gặp `KeyError` | Bảo đảm item có đúng tên trường, truyền `key_name`/`value_name` |
+| Element missing `name` | `map(attribute='name')` yields undefined and fails on use | Use `assert` or an intentional `default` value |
+| Element missing `enabled` | Filter output may be unexpected or error on attribute lookup | Use `selectattr('enabled', 'defined')` or validate schema |
+| `enabled: "false"` (string) | Truthiness check treats it as enabled | Use YAML boolean `false` and type validation |
+| `service_catalog` is a list | `dict2items` requires a dictionary and errors | Check with `is mapping` or omit `dict2items` |
+| Need a mapping after filtering | `dict2items \| selectattr(...)` stays an item list | End with `items2dict` |
+| Missing `key`/`value` in `items2dict` | May raise `KeyError` | Ensure items have matching field names or pass `key_name`/`value_name` |
 
-**Thông tin nhạy cảm:** không dùng `debug` để in dictionary có token, mật khẩu hoặc private key. Sử dụng Ansible Vault/secret manager theo chính sách và `no_log: true` cho các task xử lý bí mật khi phù hợp. `no_log` không mã hóa dữ liệu gốc và cũng không thay thế kiểm soát quyền truy cập.
+**Sensitive data:** never use `debug` to print dictionaries containing tokens, passwords, or private keys. Use Ansible Vault/secret managers per policy and `no_log: true` on tasks handling secrets where appropriate. `no_log` does not encrypt underlying data and does not replace access control.
 
-## 9. Ứng dụng trong template và playbook quản lý cấu hình
+## 9. Applying in Configuration Management Templates and Playbooks
 
-Giả sử một ứng dụng cần cấu hình các dịch vụ được bật. Trong file template Jinja2 `templates/services.conf.j2` (minh họa), ta có thể viết:
+Suppose an application needs configuration for enabled services. In an illustrative Jinja2 template `templates/services.conf.j2`, you can write:
 
 ```jinja2
 # Generated by Ansible
@@ -613,12 +613,12 @@ service {{ svc.name }} port={{ svc.port }}
 {% endfor %}
 ```
 
-Với dữ liệu mẫu ban đầu, kết quả mong đợi sẽ có hai dòng dịch vụ, tương ứng `api` và `frontend`. Đây là format ví dụ; cấu hình thực tế phải theo cú pháp ứng dụng đang quản lý.
+With the initial sample data, the expected output has two service lines for `api` and `frontend`. This format is illustrative; real configurations must follow the syntax of the managed application.
 
-Khi triển khai tới máy Linux bằng module `ansible.builtin.template`:
+Deploying to a Linux host via `ansible.builtin.template`:
 
 ```yaml
-- name: Cập nhật cấu hình dịch vụ sau khi xác nhận dữ liệu
+- name: Update service config after validating data
   ansible.builtin.template:
     src: templates/services.conf.j2
     dest: /etc/example/services.conf
@@ -628,45 +628,45 @@ Khi triển khai tới máy Linux bằng module `ansible.builtin.template`:
   become: true
 ```
 
-Đoạn này chỉ dùng trong playbook đã có inventory, quyền truy cập và tệp template tương ứng. Trước khi chạy lên hệ thống thật, xác minh scope máy, cú pháp cấu hình, quyền `become`, rồi xem `--check --diff` khi module hỗ trợ. Chế độ check/diff giúp quan sát thay đổi dự kiến nhưng không đảm bảo mọi module hoặc hiệu ứng bên ngoài đều mô phỏng hoàn toàn.
+This snippet is only for a playbook with configured inventory, access permissions, and the matching template file. Before running on real systems, verify host scope, config syntax, `become` permissions, and review `--check --diff` when supported by the module. Check/diff mode helps preview expected changes, yet does not guarantee all modules or external side effects simulate completely.
 
-Cũng có thể lọc host theo nhãn từ dynamic inventory rồi sử dụng tên hoặc thuộc tính đó trong template. Tuy nhiên, **filter dữ liệu trong template không thay thế host pattern hoặc `--limit`**: host được Ansible chọn từ inventory trước, còn filter chỉ quyết định nội dung được tạo cho mỗi host. Đây là hai cơ chế kiểm soát phạm vi riêng biệt.
+You can also filter hosts by labels from dynamic inventory and use those names or attributes in templates. However, **filtering data inside a template does not replace host patterns or `--limit`**: Ansible selects hosts from inventory first, while template filters only control what content is generated for each selected host. These are two separate scope-control mechanisms.
 
-## 10. Xử lý lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `'str object' has no attribute 'enabled'` hoặc lỗi thuộc tính | `map(attribute='name')` làm phần tử thành chuỗi trước khi `selectattr('enabled')` | Lọc bản ghi trước, trích tên sau |
-| `dict2items requires a dictionary` | Đưa list hoặc chuỗi vào `dict2items` | Kiểm tra dữ liệu và dùng đúng loại đầu vào |
-| `'dict object' has no attribute 'port'` | Một record thiếu key `port` hoặc truy cập sai độ sâu | In cấu trúc thử nghiệm không nhạy cảm, dùng `assert` hoặc `default` |
-| Lọc `enabled` trả kết quả sai | Boolean bị lưu thành chuỗi hoặc điều kiện chỉ kiểm truthiness | Kiểm tra schema YAML và dùng `equalto, true` |
-| `items2dict` báo `KeyError: key` | Phần tử list không có `key`/`value` mặc định | Truyền đúng `key_name` và `value_name` hoặc sửa schema |
-| Đầu ra giống generator thay vì list | Thiếu `| list` sau `map`/`selectattr` khi cần hiện thực hóa dãy | Thêm `| list` trước khi lưu/đếm/hiển thị |
-| Dictionary sau lọc chỉ còn item list | Chưa chuyển ngược bằng `items2dict` | Thêm `| items2dict` sau khi lọc đủ trường |
-| Hai nguồn inventory cho kết quả thứ tự khác nhau | Thứ tự input từ API/nguồn biến không ổn định | Dùng `sort` trước khi tạo đầu ra yêu cầu thứ tự |
-| Dữ liệu đúng nhưng playbook chạy nhầm host | Host pattern, group hoặc `--limit` khác với tập dữ liệu đang lọc | Chạy `--list-hosts`, đối chiếu inventory trước khi thay đổi |
+| `'str object' has no attribute 'enabled'` or attribute error | `map(attribute='name')` turned items into strings before `selectattr('enabled')` | Filter records first, extract names afterward |
+| `dict2items requires a dictionary` | Passed a list or string into `dict2items` | Inspect input data and pass the right type |
+| `'dict object' has no attribute 'port'` | A record lacks key `port` or nested depth is wrong | Print non-sensitive test structure; use `assert` or `default` |
+| Filtering `enabled` gives wrong items | Boolean stored as string or predicate only checked truthiness | Check YAML schema and use `equalto, true` |
+| `items2dict` raises `KeyError: key` | List elements lack default `key`/`value` fields | Pass matching `key_name` and `value_name` or fix schema |
+| Output looks like a generator instead of a list | Missing `\| list` after `map`/`selectattr` when materializing | Add `\| list` before storing, counting, or displaying |
+| Filtered dictionary remains a list of items | Forgot to convert back with `items2dict` | Add `\| items2dict` after filtering |
+| Two inventory runs yield different ordering | Unstable order from API/variable source | Use `sort` before generating order-sensitive output |
+| Data is right but playbook runs on wrong hosts | Host pattern, group, or `--limit` differs from filtered dataset | Run `--list-hosts` and cross-check inventory before applying changes |
 
-Khi gặp lỗi, nên kiểm tra theo trình tự: **kiểu đầu vào → một bản ghi mẫu → filter đầu tiên → kết quả trung gian → filter tiếp theo → kiểu đầu ra**. Việc tách chuỗi filter thành các task `debug` nhỏ trong localhost thường giúp tìm ra bước sai nhanh hơn so với đọc một lỗi Jinja2 dài.
+When troubleshooting, inspect in sequence: **input type → one sample record → first filter → intermediate output → next filter → output type**. Splitting a filter chain into small `debug` tasks on localhost usually pinpoints the faulty step faster than reading a long Jinja2 traceback.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-Sử dụng `filters-lab.yml` ở phần 6 và giải quyết các bài tập sau:
+Use `filters-lab.yml` from Section 6 and solve the following tasks:
 
-1. Lấy danh sách tên tất cả dịch vụ ở dạng chữ hoa. Kết quả mong đợi: `['API', 'WORKER', 'FRONTEND']`.
-2. Lấy danh sách cổng của những dịch vụ có `enabled: true`. Kết quả: `[8080, 8081]`.
-3. Với `service_catalog`, lấy danh sách tên dịch vụ **đang tắt**. Kết quả: `['old_worker']`.
-4. Chuyển `service_catalog` bằng `dict2items(key_name='service', value_name='config')` rồi viết chuỗi filter để lọc theo `config.enabled`.
-5. Tạo dictionary `enabled_catalog` từ catalog gốc bằng chuỗi `dict2items → selectattr → items2dict`; giải thích tại sao bản ghi `old_worker` không còn.
-6. Thêm một phần tử vào `services` thiếu `enabled`; so sánh cách xử lý bằng `selectattr('enabled', 'defined')` với một task `assert`.
-7. Tạo một template liệt kê tên và cổng của các dịch vụ được bật theo thứ tự tên. Giải thích cách kiểm tra kết quả trước khi dùng `template` để ghi file lên server.
+1. Produce a list of all service names in uppercase. Expected result: `['API', 'WORKER', 'FRONTEND']`.
+2. Produce a list of ports for services with `enabled: true`. Expected result: `[8080, 8081]`.
+3. From `service_catalog`, get the list of **disabled** service names. Expected result: `['old_worker']`.
+4. Convert `service_catalog` using `dict2items(key_name='service', value_name='config')` and write a filter chain filtering by `config.enabled`.
+5. Build dictionary `enabled_catalog` from the original catalog using `dict2items → selectattr → items2dict`; explain why `old_worker` is gone.
+6. Add a record to `services` missing `enabled`; compare handling it via `selectattr('enabled', 'defined')` versus an `assert` task.
+7. Create a template listing names and ports of enabled services sorted by name. Explain how to verify the output before using `template` to write the file on a server.
 
-**Tiêu chí hoàn thành:** bạn có thể xác định loại đầu vào của mỗi filter, dùng `map` để trích trường, dùng `selectattr` để chọn bản ghi, đổi dictionary qua `dict2items` và về lại bằng `items2dict`, viết được một chuỗi filter dễ đọc và kiểm tra dữ liệu bằng `assert` trước khi sử dụng trong tác vụ thay đổi cấu hình.
+**Completion criteria:** you can identify the input type of each filter, use `map` to extract fields, use `selectattr` to select records, convert dictionaries with `dict2items` and back with `items2dict`, write readable filter chains, and validate data with `assert` before configuration-changing tasks.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): các phép biến đổi dữ liệu trong playbook và template.
-- [Ansible — ansible.builtin.map](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/map_filter.html): áp dụng filter hoặc lấy thuộc tính của từng phần tử.
-- [Ansible — ansible.builtin.selectattr](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/selectattr_filter.html): lọc dãy theo điều kiện trên thuộc tính.
-- [Ansible — ansible.builtin.dict2items](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dict2items_filter.html): đổi dictionary thành list chứa key/value.
-- [Ansible — ansible.builtin.items2dict](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/items2dict_filter.html): dựng dictionary từ list key/value.
-- [Jinja — Template Designer Documentation](https://jinja.palletsprojects.com/en/stable/templates/): cú pháp và hành vi của map, selectattr, sort, join, list.
+- [Ansible — Using filters to manipulate data](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html): data transformations in playbooks and templates.
+- [Ansible — ansible.builtin.map](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/map_filter.html): applying filters or extracting attributes per element.
+- [Ansible — ansible.builtin.selectattr](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/selectattr_filter.html): filtering sequences by attribute predicates.
+- [Ansible — ansible.builtin.dict2items](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dict2items_filter.html): converting dictionaries into lists of keys and values.
+- [Ansible — ansible.builtin.items2dict](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/items2dict_filter.html): building dictionaries from key/value lists.
+- [Jinja — Template Designer Documentation](https://jinja.palletsprojects.com/en/stable/templates/): syntax and behavior of `map`, `selectattr`, `sort`, `join`, and `list`.

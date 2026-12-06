@@ -1,137 +1,137 @@
-# Sao lưu cấu hình, dữ liệu ứng dụng và kiểm tra phương án khôi phục
+# Backing Up Configurations, Application Data, and Testing Recovery Plans
 
-## 1. Bài toán: có image chưa chắc khôi phục được hệ thống
+## 1. The Problem: Having the Image Does Not Mean You Can Restore the System
 
-Một ứng dụng chạy trên Docker Engine có thể được triển khai bằng Docker Compose với ba service: API, PostgreSQL và Redis. Một ngày host gặp lỗi ổ đĩa. Nhóm vận hành dựng host khác, kéo lại image và chạy `docker compose up -d`. Các container đã xuất hiện, nhưng database không có dữ liệu người dùng, khóa kết nối cũ không còn, volume được tạo mới và cấu hình reverse proxy không đúng. **Các container running không có nghĩa hệ thống đã được khôi phục.**
+An application running on Docker Engine may be deployed via Docker Compose with three services: API, PostgreSQL, and Redis. One day the host suffers a disk failure. The ops team provisions a new host, pulls the images, and runs `docker compose up -d`. The containers come up, yet the database has zero user data, old connection keys are missing, a fresh empty volume was created, and the reverse proxy configuration is wrong. **Running containers do not mean the system has been restored.**
 
-Docker khiến việc đóng gói tiến trình và tái tạo môi trường dễ hơn, nhưng dữ liệu và trạng thái được lưu ở **nhiều nơi khác nhau**:
+Docker makes packaging processes and recreating environments easier, yet data and state reside in **many different places**:
 
-- Tệp khai báo: `compose.yaml`, Dockerfile, tệp override, proxy config, scripts và runtime configuration.
-- Các giá trị nhạy cảm: database credentials, TLS keys, API tokens, registry credentials hoặc tham chiếu tới secret manager.
-- Image artifacts: source commit, lockfile, image digest, SBOM và provenance.
-- Dữ liệu trên **named volumes, bind mounts, storage drivers bên ngoài, database và object storage**.
-- Trạng thái ngoài Docker: DNS, load balancer, certificates, firewall, host network, cloud resources.
-- Thông tin khôi phục: backup manifests, checksum, retention, encryption keys và runbook.
+- Declarative files: `compose.yaml`, Dockerfiles, override files, proxy configs, scripts, and runtime configuration.
+- Sensitive values: database credentials, TLS keys, API tokens, registry credentials, or secret manager references.
+- Image artifacts: source commits, lockfiles, image digests, SBOMs, and provenance.
+- Data on **named volumes, bind mounts, external storage drivers, databases, and object storage**.
+- State outside Docker: DNS, load balancers, certificates, firewalls, host networking, cloud resources.
+- Recovery metadata: backup manifests, checksums, retention rules, encryption keys, and runbooks.
 
-Nếu chỉ chạy `docker save` cho image, bạn **không có database backup**. Nếu chỉ lưu thư mục `/var/lib/docker` theo kiểu copy khi Engine đang chạy, bạn **không có một bản backup ứng dụng nhất quán được bảo đảm**. Nếu lưu bản dump mà chưa từng restore thử, bạn chưa chứng minh backup đó có thể đáp ứng thời gian phục hồi.
+If you only run `docker save` on images, you **have no database backup**. If you only copy `/var/lib/docker` while the Engine is running, you **do not have a guaranteed application-consistent backup**. If you store dumps without ever testing a restore, you have not proven those backups meet recovery time objectives.
 
-Bài thuộc chương **Vận hành Docker Engine** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**: nắm Docker Engine, image, container, network, volume, Dockerfile, BuildKit, Compose, quản lý tài nguyên, bảo mật chuỗi cung ứng và xử lý lỗi khi triển khai/vận hành.
+This lesson belongs to the **Docker Engine Operations** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`: covering Docker Engine, images, containers, networks, volumes, Dockerfiles, BuildKit, Compose, resource governance, supply-chain security, and operational troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại **cấu hình, artifact, dữ liệu bền vững, secrets và trạng thái hệ thống** cần khôi phục.
-2. Đặt **RPO/RTO** phù hợp thay vì chỉ chọn một lịch chạy `tar`.
-3. Phân biệt **named volume, bind mount, container writable layer, database dump, snapshot filesystem và backup của provider**.
-4. Hiểu tính nhất quán của dữ liệu đang ghi; biết khi nào cần **quiesce**, snapshot hoặc cơ chế backup chuyên dụng của ứng dụng.
-5. Sao lưu cấu hình Compose/Engine an toàn mà không đưa credential vào Git, file resolved config hoặc log.
-6. Tạo backup tar cho một volume stateless đã dừng ghi và khôi phục vào **volume mới** để kiểm tra.
-7. Dùng PostgreSQL `pg_dump`/`pg_restore` trên dữ liệu thử nghiệm và giải thích khác biệt với PITR/WAL backup.
-8. Bảo vệ backup bằng **encryption, kiểm soát truy cập, checksum, retention, offsite/immutable copies**.
-9. Thiết kế **restore drill** từ môi trường sạch, đối chiếu dữ liệu, health/readiness và lỗi nghiệp vụ.
-10. Lập runbook ứng phó khi backup thất bại, thiếu khóa giải mã, volume không gắn đúng hoặc dữ liệu phục hồi không nhất quán.
+1. Classify **configurations, artifacts, durable data, secrets, and system state** needed for recovery.
+2. Define appropriate **RPO/RTO** targets instead of merely scheduling a `tar` cron job.
+3. Distinguish **named volumes, bind mounts, container writable layers, database dumps, filesystem snapshots, and provider backups**.
+4. Understand consistency for actively written data; know when to use **quiescing**, snapshots, or application-native backup tools.
+5. Back up Compose/Engine configs safely without putting credentials into Git, resolved config files, or logs.
+6. Create a `tar` backup of a write-stopped stateless volume and restore it into a **new volume** to verify.
+7. Run PostgreSQL `pg_dump`/`pg_restore` on test data and explain how it differs from PITR/WAL backups.
+8. Protect backups with **encryption, access controls, checksums, retention, and offsite/immutable copies**.
+9. Design a **restore drill** from a clean environment, checking data integrity, health/readiness, and business errors.
+10. Write an incident runbook for failed backups, missing decryption keys, misattached volumes, or inconsistent restored data.
 
-## 2. Phục hồi là một quy trình, không phải một tập lệnh copy
+## 2. Recovery Is a Process, Not a Copy Script
 
-### 2.1 RPO và RTO trả lời hai câu hỏi khác nhau
+### 2.1 RPO and RTO Answer Two Different Questions
 
-**Recovery Point Objective (RPO)** là mức mất dữ liệu tối đa có thể chấp nhận tính theo thời gian. Nếu RPO là 15 phút, tổ chức cần cơ chế backup/replication phù hợp để khi xảy ra sự cố có thể khôi phục đến một mốc không quá xa mục tiêu đã đặt, tùy kịch bản sự cố và bảo đảm thực tế.
+**Recovery Point Objective (RPO)** is the maximum acceptable data loss measured in time. If RPO is 15 minutes, the organization needs backup/replication mechanisms allowing recovery to a point no older than that target during an incident, depending on failure scenarios and real guarantees.
 
-**Recovery Time Objective (RTO)** là mục tiêu thời gian khôi phục dịch vụ sau sự cố đến mức phục vụ được yêu cầu. RTO gồm thời gian phát hiện, quyết định, chuẩn bị hạ tầng, giải mã/tải backup, restore, kiểm tra và chuyển traffic; không chỉ thời gian giải nén dữ liệu.
+**Recovery Time Objective (RTO)** is the target duration to restore service to required operational levels after an incident. RTO includes detection, decision-making, infrastructure provisioning, decrypting/downloading backups, restoring, verifying, and cutting over traffic—not just archive extraction time.
 
-Ví dụ mục tiêu minh họa:
+Illustrative target examples:
 
-| Workload | RPO mục tiêu | RTO mục tiêu | Chiến lược cần đánh giá |
+| Workload | Target RPO | Target RTO | Strategy to evaluate |
 | --- | --- | --- | --- |
-| API stateless | Gần như 0 đối với code/config đã quản lý | Phút đến giờ theo SLO | Git/config version, registry digest, tự động deploy |
-| Database đơn lẻ dùng cho lab | 24 giờ | Vài giờ | Daily logical dump, restore test định kỳ |
-| Dữ liệu giao dịch quan trọng | 15 phút hoặc chặt hơn | 30–60 phút hoặc theo yêu cầu | Backup liên tục/WAL/PITR, HA, thực hành restore, giám sát |
-| Cache có thể tái dựng | Có thể chấp nhận mất cache | Theo thời gian warm-up | Restart/repopulate, không nhất thiết backup cache |
-| Uploads/object storage | Theo nhu cầu dữ liệu người dùng | Theo SLO ứng dụng | Versioning, backup/snapshot phía provider, kiểm tra object |
+| Stateless API | Near 0 for managed code/config | Minutes to hours per SLO | Git/config versioning, registry digests, automated deploy |
+| Single lab database | 24 hours | Hours | Daily logical dump, periodic restore tests |
+| Critical transactional data | 15 minutes or tighter | 30–60 minutes or as required | Continuous/WAL/PITR backups, HA, restore drills, monitoring |
+| Reconstructible cache | Cache loss acceptable | Warm-up duration | Restart/repopulate; backing up cache not necessarily required |
+| Uploads/object storage | Per user-data requirements | Per app SLO | Versioning, provider backups/snapshots, object verification |
 
-Những con số chỉ là **ví dụ lựa chọn**, không phải tiêu chuẩn bắt buộc. Nếu backup database chạy mỗi đêm nhưng RPO yêu cầu 15 phút, **lịch backup đó chưa đáp ứng mục tiêu**. Nếu một bản dump mất nhiều giờ mới giải nén/restore được, RTO vài phút cũng chưa thực tế.
+These numbers are **illustrative choices**, not mandatory standards. If database backups run nightly while RPO requires 15 minutes, **that schedule fails the objective**. If a dump takes hours to decompress/restore, a few-minute RTO is equally unrealistic.
 
-### 2.2 Xác định phạm vi sự cố
+### 2.2 Defining Incident Scope
 
-| Kịch bản | Những gì có thể mất | Phương án phục hồi |
+| Scenario | What can be lost | Recovery approach |
 | --- | --- | --- |
-| Một container bị xóa | Writable layer, metadata container; volumes có thể còn | Recreate từ image/config; xác minh dữ liệu mount |
-| Named volume bị xóa/corrupt | Dữ liệu trong volume | Restore volume/database từ backup hợp lệ |
-| Host Docker hỏng | Local images, containers, networks, volumes, daemon config | Host mới + config + registry + data backups |
-| Registry hoặc CI không truy cập được | Không pull được artifact cần triển khai | Registry resilience, verified artifact retention/export theo policy |
-| Database ghi sai logic | Dữ liệu bị sửa/xóa hợp lệ về mặt kỹ thuật | PITR/versioning/backup theo thời điểm, reconciliation nghiệp vụ |
-| Credentials bị mất/lộ | Không kết nối hoặc bị truy cập trái phép | Secret recovery/rotation, key custody và audit |
-| Region/provider gặp sự cố | Nhiều host, object store hoặc backup cùng bị ảnh hưởng | Offsite/cross-region copies và kiểm tra khả năng khôi phục |
+| Single container removed | Writable layer, container metadata; volumes may remain | Recreate from image/config; verify mounted data |
+| Named volume deleted/corrupted | Data inside the volume | Restore volume/database from valid backup |
+| Docker host fails | Local images, containers, networks, volumes, daemon config | New host + configs + registry + data backups |
+| Registry or CI unreachable | Cannot pull deployment artifacts | Registry resilience, verified artifact retention/export per policy |
+| Logical DB corruption/wrong writes | Data validly modified/deleted technically | PITR/versioning/point-in-time backups, business reconciliation |
+| Credentials lost/exposed | Connection failures or unauthorized access | Secret recovery/rotation, key custody, and auditing |
+| Region/provider outage | Multiple hosts, object stores, or backups affected together | Offsite/cross-region copies and recovery validation |
 
-**Backup không thay high availability.** HA giảm downtime khi thành phần hỏng; backup giúp phục hồi dữ liệu hoặc cấu hình khi đã mất/corrupt. Replication có thể **sao chép cả thao tác xóa nhầm hoặc dữ liệu hỏng**, vì vậy không được coi replica đồng bộ là bản backup độc lập.
+**Backups do not replace high availability.** HA reduces downtime when components fail; backups restore data or configuration after loss or corruption. Replication can **propagate accidental deletions or corrupted data**, so never treat a synchronous replica as an independent backup.
 
-### 2.3 Mô hình phục hồi nhiều lớp
+### 2.3 Multi-Layer Recovery Model
 
 ```mermaid
 flowchart TD
-    INCIDENT["Host/data outage"] --> PLAN["Chọn restore point theo RPO và runbook"]
-    PLAN --> HOST["Host/Engine/network mới và quyền"]
-    HOST --> CONF["Cấu hình Compose, daemon, proxy, TLS references"]
-    CONF --> ART["Pull/rebuild image theo digest đã duyệt"]
-    ART --> DATA["Khôi phục volume/DB/object data"]
-    DATA --> SECRETS["Cấp lại secrets qua kênh an toàn"]
-    SECRETS --> START["Start services theo phụ thuộc"]
+    INCIDENT["Host/data outage"] --> PLAN["Pick restore point per RPO and runbook"]
+    PLAN --> HOST["New host/Engine/network and permissions"]
+    HOST --> CONF["Compose, daemon, proxy, TLS references"]
+    CONF --> ART["Pull/rebuild images by approved digest"]
+    ART --> DATA["Restore volume/DB/object data"]
+    DATA --> SECRETS["Re-inject secrets via secure channel"]
+    SECRETS --> START["Start services in dependency order"]
     START --> CHECK["Health, integrity, business smoke tests"]
-    CHECK --> CUTOVER["Cutover traffic + monitor"]
+    CHECK --> CUTOVER["Cut over traffic + monitor"]
 ```
 
-Thứ tự thực tế có thể thay đổi theo workload; ví dụ DB phải được phục hồi trước khi API nhận traffic. **Điều quan trọng là mỗi lớp có nguồn khôi phục và bước xác minh riêng.**
+Actual order can vary by workload; for instance, the DB must recover before the API receives traffic. **What matters is that every layer has its own recovery source and verification step.**
 
-## 3. Lập bản đồ tài sản trước khi chọn phương pháp backup
+## 3. Mapping Assets Before Choosing a Backup Method
 
-### 3.1 Container filesystem gồm những khu vực khác nhau
+### 3.1 Container Filesystems Span Distinct Areas
 
-Một container Docker thường có:
+A Docker container typically involves:
 
-- **Read-only image layers:** đến từ Dockerfile/registry, nên có thể rebuild/pull từ artifact được quản lý.
-- **Writable container layer:** những file thay đổi ngoài mounts; thường mất khi container bị xóa.
-- **Named volumes:** do Engine/volume driver quản lý, tồn tại độc lập với container.
-- **Bind mounts:** trỏ tới đường dẫn filesystem của host/daemon.
-- **tmpfs:** chỉ ở bộ nhớ, thường không được coi là durable backup source.
-- **External storage:** NFS/cloud block/file volumes, database service, object storage, secret manager.
+- **Read-only image layers:** built from Dockerfile/registry, rebuildable/pullable from managed artifacts.
+- **Container writable layer:** changes outside mounts; normally lost when the container is removed.
+- **Named volumes:** managed by Engine/volume drivers, existing independently of containers.
+- **Bind mounts:** pointing to filesystem paths on the host/daemon.
+- **tmpfs:** memory-only, never treated as a durable backup source.
+- **External storage:** NFS/cloud block/file volumes, database services, object storage, secret managers.
 
 ```mermaid
 flowchart LR
     IMAGE["Image read-only layers"] --> CONT["Container runtime"]
     WR["Writable layer"] --> CONT
     VOLUME["Named volume"] --> CONT
-    BIND["Bind mount host path"] --> CONT
+    BIND["Host path bind mount"] --> CONT
     TEMP["tmpfs"] --> CONT
-    EXT["External DB/object store"] --> APP["Ứng dụng"]
+    EXT["External DB/object store"] --> APP["Application"]
     CONT --> APP
-    GIT["Git + deployment manifests"] -.->|"Tái tạo"| CONT
-    BACKUP["Backup sets"] -.->|"Phục hồi riêng"| VOLUME
+    GIT["Git + deployment manifests"] -.->|"Recreate"| CONT
+    BACKUP["Backup sets"] -.->|"Restore separately"| VOLUME
     BACKUP -.-> BIND
     BACKUP -.-> EXT
 ```
 
-Không phải cứ thấy file trong container là có thể xác định nó nằm ở đâu. Một đường dẫn như `/var/lib/postgresql/data` có thể là volume, bind mount hoặc writable layer tùy cấu hình. Phải xem **mounts thực tế**.
+Seeing a file inside a container does not reveal where it lives. A path like `/var/lib/postgresql/data` can be a volume, bind mount, or writable layer depending on config. Always inspect **actual mounts**.
 
-### 3.2 Bảng kiểm kê tối thiểu
+### 3.2 Minimum Inventory Table
 
-| Thành phần | Vị trí nguồn | Cần backup? | Phương án |
+| Component | Source location | Needs backup? | Approach |
 | --- | --- | --- | --- |
-| `compose.yaml`, override, Dockerfile | Repository quản lý version | Có: config history + bản deploy đã duyệt | Git và bản snapshot cấu hình |
-| Lockfiles, migration scripts | Repository/artifact | Có | Git/tag/commit, artifact integrity |
-| Image production | Registry theo digest | Duy trì khả năng khôi phục | Registry retention/replication, rebuild từ source, export khi cần |
-| PostgreSQL data | Named volume hoặc dịch vụ DB | **Có** | DB-aware dump/physical backup/PITR |
-| User uploads | Bind mount, volume hoặc object store | **Có** | File backup/versioning/snapshot theo khả năng |
-| Redis cache | Cache hoặc persistence theo nghiệp vụ | Tùy yêu cầu | Rebuild cache hoặc app-aware backup |
-| TLS private keys | Secret store/certificate system | **Có hoặc tái cấp an toàn** | Encrypted secret backup/reissue |
-| Docker daemon config | Host/automation | Có nếu custom | Versioned infra config + file permissions |
-| Container writable layer | Container local | **Không nên lưu dữ liệu quan trọng ở đây** | Chuyển data sang volume rồi backup |
-| Docker networks | Engine/project runtime | Thường tái tạo | Compose/infra config, địa chỉ/quyền tham chiếu |
-| Logs/audit | Log store, host volumes | Theo compliance/forensic | Central logs + retention riêng |
+| `compose.yaml`, overrides, Dockerfile | Version-controlled repository | Yes: config history + approved deploy state | Git and configuration snapshots |
+| Lockfiles, migration scripts | Repository/artifacts | Yes | Git/tag/commit, artifact integrity |
+| Production images | Registry by digest | Maintain recoverability | Registry retention/replication, rebuild from source, export if needed |
+| PostgreSQL data | Named volume or DB service | **Yes** | DB-aware dumps/physical backups/PITR |
+| User uploads | Bind mount, volume, or object store | **Yes** | File backups/versioning/snapshots where supported |
+| Redis cache | Cache or business persistence | Depends on requirements | Rebuild cache or app-aware backups |
+| TLS private keys | Secret store/certificate system | **Yes or secure re-issuance** | Encrypted secret backup/re-issuance |
+| Docker daemon config | Host/automation | Yes if customized | Versioned infra config + file permissions |
+| Container writable layer | Container local | **Should not hold important data** | Move data to volumes then back up |
+| Docker networks | Engine/project runtime | Usually recreated | Compose/infra config, address/permission references |
+| Logs/audits | Log store, host volumes | Per compliance/forensics | Centralized logs + separate retention |
 
-### 3.3 Đừng chỉ dựa vào tên volume
+### 3.3 Never Rely Solely on Volume Names
 
-Compose thường tạo tên tài nguyên có tiền tố project, trừ khi dùng `name:` hoặc `external: true`. Ví dụ `db_data` trong YAML có thể tồn tại thực tế dưới tên `orders-prod_db_data`, nhưng việc suy đoán theo tên là rủi ro khi có nhiều environments hoặc project name khác nhau.
+Compose normally prefixes resources with the project name unless `name:` or `external: true` is used. Thus `db_data` in YAML may exist as `orders-prod_db_data`, yet guessing names is risky across multiple environments or project names.
 
-Trong phạm vi đã được cấp quyền, kiểm tra:
+Within authorized scope, verify:
 
 ```bash
 docker context show
@@ -140,140 +140,140 @@ docker compose ps -a
 docker volume ls
 ```
 
-Với container ID đã xác minh:
+For a verified container ID:
 
 ```bash
 docker inspect --format '{{json .Mounts}}' <verified-container-id>
 ```
 
-`<verified-container-id>` là placeholder, không gõ nguyên dấu ngoặc vào shell. Output mounts có thể chứa host paths nhạy cảm. **Không in raw `docker inspect` hoặc `docker compose config` đầy đủ lên kênh công khai**, vì container environment và Compose interpolation có thể chứa secrets.
+`<verified-container-id>` is a placeholder; do not type angle brackets literally into the shell. Mount output can expose sensitive host paths. **Never print raw `docker inspect` or full `docker compose config` into public channels**, as container environments and Compose interpolation may contain secrets.
 
-### 3.4 Phải biết dữ liệu đang được ghi ở đâu
+### 3.4 Know Where Data Is Actually Written
 
-Một danh sách mount đẹp chưa đủ. Ví dụ ứng dụng có thể:
+A clean mount list alone is not enough. An application might:
 
-- Ghi file upload vào `/app/uploads` nhưng chưa mount volume, nên file nằm trong writable layer.
-- Ghi migration logs hoặc database WAL vào path khác so với PGDATA.
-- Lưu session vào Redis không bật persistence.
-- Đặt secrets trong `/run/secrets` từ host file, không nằm trong backup dữ liệu ứng dụng.
-- Tạo temporary files ở `/tmp` không cần phục hồi.
-- Viết dữ liệu ngoài Docker tới SaaS hoặc managed database.
+- Write uploads to `/app/uploads` without a mounted volume, landing in the writable layer.
+- Write migration logs or database WALs to a path outside `PGDATA`.
+- Store sessions in Redis with persistence disabled.
+- Read secrets in `/run/secrets` from host files outside app data backups.
+- Write temporary files in `/tmp` that need no recovery.
+- Persist data externally to SaaS or a managed database.
 
-**Lập dữ liệu cần bảo vệ theo chức năng nghiệp vụ, rồi đối chiếu mounts**. Không bắt đầu bằng việc backup tất cả directory trong container mà không hiểu nội dung.
+**Inventory critical data by business function, then cross-check mounts.** Never start by backing up every directory inside a container without understanding what it holds.
 
-## 4. Tính nhất quán: backup tệp đang thay đổi là việc khác với copy tệp
+## 4. Consistency: Backing Up Changing Files Differs from Copying Files
 
-### 4.1 Crash-consistent và application-consistent
+### 4.1 Crash-Consistent vs. Application-Consistent
 
-**Crash-consistent backup** phản ánh trạng thái tương tự khi một hệ thống bị ngắt đột ngột tại một thời điểm. Một filesystem snapshot atomic có thể hỗ trợ khôi phục crash-consistent, nhưng ứng dụng có thể vẫn cần cơ chế recovery từ WAL/journal.
+A **crash-consistent backup** captures state equivalent to a sudden power cut at one instant. An atomic filesystem snapshot supports crash-consistent recovery, though applications may still rely on WAL/journal replay.
 
-**Application-consistent backup** là dữ liệu được chụp theo cơ chế phối hợp với ứng dụng để đáp ứng invariants của nó: giao dịch đã commit, journal được flush, các file liên quan khớp nhau hoặc backup tool tạo một snapshot logic nhất quán.
+An **application-consistent backup** captures data coordinated with the application to satisfy its invariants: committed transactions, flushed journals, synchronized related files, or a logically consistent snapshot from a DB backup tool.
 
-Ví dụ:
+Examples:
 
-- Một thư mục ảnh upload đã **ngừng mọi ghi** có thể sao lưu theo file.
-- Một PostgreSQL instance đang xử lý giao dịch cần **`pg_dump`, physical backup tool, PITR/WAL hoặc snapshot phối hợp với DB**.
-- Một SQLite database dùng WAL có thể có nhiều file liên quan; copy một file `.db` đang chạy có thể không phản ánh các transaction mới. Ưu tiên SQLite backup API hoặc checkpoint/stop writer có kiểm soát.
-- Một ứng dụng ghi nhiều file và một DB cùng lúc cần xác định **điểm nhất quán liên hệ giữa hai nguồn**.
+- An upload directory where **all writes stopped** can be backed up at the file level.
+- A live PostgreSQL instance processing transactions needs **`pg_dump`, a physical backup tool, PITR/WAL, or a DB-coordinated snapshot**.
+- A SQLite database in WAL mode spans multiple files; copying a live `.db` file can miss recent transactions. Prefer SQLite's backup API or controlled checkpoint/writer shutdown.
+- An app writing both files and a DB simultaneously needs a **cross-source consistency point**.
 
-### 4.2 Tại sao `tar` khi container đang ghi chưa đủ?
+### 4.2 Why Is `tar` While a Container Writes Insufficient?
 
-Giả sử container liên tục thay file `orders.json` trong named volume. Lệnh:
+Suppose a container continuously updates `orders.json` in a named volume. Running:
 
 ```bash
-# Chỉ là minh họa, KHÔNG bảo đảm backup ứng dụng nhất quán.
+# Illustrative only; DOES NOT guarantee an application-consistent backup.
 tar -czf backup.tar.gz /path/to/live-data
 ```
 
-có thể đọc các file ở **nhiều thời điểm khác nhau**: file A trước transaction, file B sau transaction. Khi file thay đổi trong lúc `tar` đang đọc, archive có thể không đại diện cho trạng thái hợp lệ nào của ứng dụng.
+can read files at **different points in time**: file A before a transaction, file B mid-transaction. If files mutate while `tar` reads, the archive may represent no valid application state at all.
 
-Cần chọn một trong các phương pháp phù hợp:
+Choose one of the appropriate strategies:
 
-1. **Quiesce:** dừng writers và flush dữ liệu, rồi backup.
-2. **Ứng dụng cung cấp backup API:** tạo snapshot/dump nhất quán trong khi nó vẫn chạy.
-3. **Snapshot filesystem/storage được phối hợp:** atomic ở mức volume/LUN, cùng kế hoạch consistency cho DB và multi-volume.
-4. **Replication/WAL/PITR:** phục hồi có kiểm soát tới thời điểm phù hợp.
-5. **Workload-level export:** backup các bản ghi hoặc objects qua API có bảo đảm nhất quán đã định nghĩa.
+1. **Quiesce:** stop writers and flush data, then back up.
+2. **Application backup API:** produce consistent snapshots/dumps while running.
+3. **Coordinated filesystem/storage snapshots:** atomic at volume/LUN level, paired with DB/multi-volume consistency plans.
+4. **Replication/WAL/PITR:** controlled recovery to a chosen point in time.
+5. **Workload-level export:** export records/objects through APIs with defined consistency guarantees.
 
-### 4.3 Dừng container không tự chứng minh mọi dữ liệu đã flush
+### 4.3 Stopping a Container Does Not Automatically Prove All Data Flushed
 
-`docker compose stop` gửi tín hiệu dừng theo cơ chế Engine, cho tiến trình một khoảng grace period rồi có thể bị buộc dừng nếu quá hạn. Nếu ứng dụng không xử lý SIGTERM, còn write queue hoặc dùng async flush, dữ liệu có thể chưa ổn định.
+`docker compose stop` sends a stop signal per Engine mechanics, allows a grace period, and force-kills if exceeded. If the app ignores `SIGTERM`, holds in-memory write queues, or flushes asynchronously, data may still be incomplete.
 
-Trước backup file-based:
+Before file-based backups:
 
-- Ngừng nhận request/job mới, pause consumers nếu cần.
-- Đợi in-flight transactions/queue jobs hoàn tất.
-- Flush và đóng file/DB theo cơ chế ứng dụng.
-- Xác minh process đã dừng sạch hoặc snapshot đúng trạng thái.
-- Ghi thời điểm backup và số lượng/phiên bản dữ liệu đã xác nhận.
+- Stop accepting new requests/jobs and pause consumers if needed.
+- Wait for in-flight transactions/queue jobs to finish.
+- Flush and close files/DBs via application mechanisms.
+- Confirm processes exited cleanly or snapshots completed cleanly.
+- Record backup timestamp and verified record/version counts.
 
-Không dùng `docker kill` làm cách thường lệ để “đảm bảo file không còn thay đổi”.
+Never use `docker kill` routinely to "stop files from changing."
 
-### 4.4 Multi-volume và multi-service nhất quán
+### 4.4 Multi-Volume and Multi-Service Consistency
 
-Một ứng dụng có thể lưu metadata vào PostgreSQL và file upload vào object storage/bind volume. Nếu backup metadata lúc 10:00 và uploads lúc 10:15, kết quả restore có thể chứa DB record tham chiếu file chưa backup hoặc ngược lại.
+An app may write metadata to PostgreSQL and upload files to object storage/bind volumes. Backing up metadata at 10:00 and uploads at 10:15 can leave DB rows pointing to missing files or vice versa upon restore.
 
-Cần:
+You need:
 
-- Quản lý transaction/cutover hoặc write freeze ở cả hai nguồn nếu yêu cầu.
-- Chụp snapshot nhất quán theo bộ nếu storage hỗ trợ.
-- Tạo backup set có metadata về **restore point** cho từng nguồn.
-- Thiết kế reconciliation: đối chiếu DB records với object keys/file checksums.
-- Định nghĩa chấp nhận sai lệch theo RPO và nghiệp vụ.
+- Coordinated transaction cutovers or write freezes across both sources if required.
+- Consistency-group snapshots across volumes where supported by storage.
+- Backup sets recording **restore point** metadata for each source.
+- Reconciliation procedures matching DB records against object keys/file checksums.
+- Explicit acceptable drift bounds aligned with RPO and business tolerance.
 
-**Một backup set chỉ hữu ích nếu các nguồn dữ liệu liên quan có thể ghép lại thành trạng thái hợp lệ.**
+**A backup set is useful only if related data sources reconcile into a valid state.**
 
-## 5. Sao lưu cấu hình Compose, Dockerfile và nguồn triển khai
+## 5. Backing Up Compose, Dockerfiles, and Deployment Sources
 
-### 5.1 Nên lưu những gì?
+### 5.1 What Should Be Saved?
 
-Để dựng lại ứng dụng, nên quản lý version:
+To rebuild and redeploy the application, version-control:
 
-- `compose.yaml` và các `compose.*.yaml` đã dùng cho môi trường.
-- Dockerfile, `.dockerignore`, build scripts, dependency manifests/lockfiles.
-- Reverse proxy, app non-secret config, monitoring/alerting rules.
-- Danh sách image refs **theo digest**, platforms, source commit và release tag.
-- Tham chiếu tới các named/external volumes, networks, host paths.
+- `compose.yaml` and environment-specific `compose.*.yaml` overrides.
+- Dockerfiles, `.dockerignore`, build scripts, dependency manifests/lockfiles.
+- Reverse proxy configs, non-secret app configs, monitoring/alerting rules.
+- Image references **by digest**, target platforms, source commits, and release tags.
+- References to named/external volumes, networks, and host paths.
 - `healthcheck`, resource limits, restart policies, users/capabilities.
-- Pipeline/IaC scripts cấu hình host, firewall, DNS, storage, scheduler.
-- Database schema migrations và quy trình release.
-- Khả năng truy cập registry, certificate authority và secret manager.
+- Pipeline/IaC scripts configuring hosts, firewalls, DNS, storage, and schedulers.
+- Database schema migrations and release procedures.
+- Access mechanisms for registries, certificate authorities, and secret managers.
 
-**Git + bản tag/commit đã duyệt** là nguồn lý tưởng cho nhiều file khai báo, nhưng không thay lưu trạng thái **đã triển khai ở môi trường thật**: có thể có override, biến môi trường hoặc hotfix tạm chưa phản ánh trong repo.
+**Git plus approved tags/commits** work well for declarative files, yet do not capture **live environment drift**: manual overrides, runtime env files, or temporary hotfixes absent from the repo.
 
-### 5.2 Không in cấu hình đã nội suy chứa credentials
+### 5.2 Never Print Interpolated Configs Containing Credentials
 
-Lệnh:
+Running:
 
 ```bash
-# Không khuyến nghị lưu output này trên kênh không an toàn.
+# Not recommended to save this output in unsafe locations.
 docker compose config > resolved-compose.yaml
 ```
 
-có thể đưa environment values từ `environment`, `env_file` hoặc interpolation vào file, tùy cách dùng Compose. Bản sao này có thể chứa mật khẩu/token hoặc nội bộ topology.
+can expand environment values from `environment`, `env_file`, or interpolation straight into the file depending on Compose usage, potentially leaking passwords, tokens, or internal topology.
 
-Khi chỉ cần validation:
+When only syntax validation is needed:
 
 ```bash
 docker compose config --quiet
 ```
 
-Chỉ sử dụng output đầy đủ trong môi trường được cấp quyền, khi có quy trình xử lý/tái mã hóa dữ liệu nhạy cảm phù hợp. **Đừng coi việc backup cấu hình là lý do ghi secret plaintext ra artifact không được bảo vệ.**
+Use full output only inside authorized environments with proper handling/re-encryption of sensitive data. **Never treat configuration backups as an excuse to write plaintext secrets into unprotected artifacts.**
 
-### 5.3 Cách lưu secret khác với cách lưu cấu hình
+### 5.3 Storing Secrets Differs from Storing Configs
 
-Secrets có thể nằm ở:
+Secrets may reside in:
 
-- Secret manager/KMS/HSM được quản trị.
-- File-backed Compose secrets trên host.
-- Docker Engine/Swarm hoặc storage backend khác.
-- Environment của CI/CD hoặc cơ chế cấp runtime identity.
+- Managed secret managers/KMS/HSM.
+- File-backed Compose secrets on the host.
+- Docker Engine/Swarm or other storage backends.
+- CI/CD environments or runtime identity providers.
 
-Runbook cần ghi **cách tái cấp/quay vòng secret**, quyền truy cập và nơi lưu khóa giải mã, nhưng **không dán nguyên giá trị** vào Markdown/README hoặc file manifest.
+Runbooks must document **how to re-provision/rotate secrets**, access controls, and decryption key locations—**never paste raw secret values** into Markdown/READMEs or manifests.
 
-Nếu file-backed secret cần backup, phải **mã hóa và hạn chế người đọc**. Một backup đã được mã hóa nhưng mất key decryption/recovery cũng **không khôi phục được**. Ngược lại, sao lưu khóa cùng dữ liệu mà không tách quyền có thể làm mất ý nghĩa của encryption.
+If file-backed secrets must be backed up, **encrypt them and restrict read access**. An encrypted backup without its decryption/recovery key is **unrestorable**. Conversely, backing up keys alongside data without access separation defeats encryption.
 
-### 5.4 Mẫu manifest cấu hình (không chứa bí mật)
+### 5.4 Sample Configuration Manifest (No Secrets)
 
 ```yaml
 service: orders-api
@@ -299,37 +299,37 @@ secret_sources:
 last_restore_drill: "<verified-date>"
 ```
 
-Các digest/tên hệ thống trên là **placeholder minh họa**, không phải bản deployment chạy được. Manifest nên chứa **tham chiếu và phiên bản**, không chứa khóa/password. Các thông tin như tên registry/host/project có thể vẫn nhạy cảm, nên cần quản lý access.
+Digests and system names above are **illustrative placeholders**, not a runnable deployment. Manifests should hold **references and versions**, never keys or passwords. Even registry/host/project names can be sensitive, so control access.
 
-## 6. Sao lưu cấu hình Docker Engine và host
+## 6. Backing Up Docker Engine and Host Configurations
 
-### 6.1 Những cấu hình có thể thay đổi giữa các host
+### 6.1 Configurations That Vary Across Hosts
 
-Ở Linux Docker Engine, những khu vực cần kiểm kê tùy cách cài đặt:
+On Linux Docker Engine, areas to inventory depending on setup:
 
-- `/etc/docker/daemon.json` nếu được dùng.
-- Các systemd unit/drop-in để cấu hình Docker daemon/service.
-- Rootless Docker daemon config và user-level service settings nếu chạy rootless.
-- Docker contexts và endpoint/certificates do CLI quản lý theo quyền.
-- Registry trust certificates, proxies, firewall rules và network policies.
-- Cấu hình volume plugins, storage/NFS mounts, cloud credentials qua secret manager.
-- Host OS/kernel, cgroup mode, filesystem driver, disk layout.
-- DNS, load balancer, port publishing và external networks.
-- Backup agent, log rotation, monitoring, security policy và automatic updates.
+- `/etc/docker/daemon.json` if used.
+- Systemd units/drop-ins configuring the Docker daemon/service.
+- Rootless Docker daemon config and user-level service settings if running rootless.
+- CLI-managed Docker contexts and endpoints/certificates per permissions.
+- Registry trust certificates, proxies, firewall rules, and network policies.
+- Volume plugin configs, storage/NFS mounts, and cloud credentials via secret managers.
+- Host OS/kernel, cgroup mode, filesystem drivers, disk layout.
+- DNS, load balancers, port publishing, and external networks.
+- Backup agents, log rotation, monitoring, security policies, and auto-updates.
 
-Các đường dẫn thay đổi theo OS, cách đóng gói và Docker Desktop. **Không mặc định mọi cài đặt có thể được khôi phục bằng cách copy một thư mục duy nhất.**
+Paths vary by OS, packaging, and Docker Desktop. **Never assume every install can be restored by copying one directory.**
 
-### 6.2 `/var/lib/docker` không phải lối tắt cho backup an toàn
+### 6.2 `/var/lib/docker` Is Not a Shortcut for Safe Backups
 
-Ở nhiều Docker Engine Linux rootful, `/var/lib/docker` là data-root mặc định, nhưng nó có thể khác khi cấu hình `data-root`, rootless mode hoặc khi Docker Desktop dùng VM backend. Thư mục này có thể chứa nhiều state nội bộ liên quan storage driver, image metadata, container state, build cache và volumes.
+On many rootful Linux Engines, `/var/lib/docker` is the default `data-root`, yet it varies with custom `data-root`, rootless mode, or Docker Desktop VM backends. This directory holds internal state across storage drivers, image metadata, container state, build cache, and volumes.
 
-**Không thực hiện `cp -a /var/lib/docker` hay `tar` trên data-root khi daemon/container đang hoạt động rồi coi đó là backup nhất quán, portable và đã được hỗ trợ.** Metadata có thể đang cập nhật; các filesystem drivers, mountpoints, kernel/OS versions và plugin state có quy tắc riêng.
+**Never run `cp -a /var/lib/docker` or `tar` on `data-root` while the daemon/containers are running and call it a consistent, portable, supported backup.** Metadata may be mid-update; filesystem drivers, mountpoints, kernel/OS versions, and plugin states have their own rules.
 
-Khi cần bảo vệ toàn host, hãy dùng **host/VM/image backup hoặc snapshot theo tài liệu của provider/storage** với quy trình dừng/quiesce phù hợp. Dù có system snapshot, vẫn nên có **backup ứng dụng độc lập** để phục hồi logic data và kiểm tra restore.
+To protect an entire host, use **host/VM/image backups or provider/storage snapshots** with proper stop/quiesce procedures. Even with system snapshots, maintain **independent application backups** for logical recovery and restore testing.
 
-### 6.3 Điều tra cấu hình ở host đích
+### 6.3 Inspecting Configuration on the Target Host
 
-Các lệnh mang tính quan sát, trong môi trường được cấp quyền:
+Read-only inspection commands in an authorized environment:
 
 ```bash
 docker context show
@@ -339,29 +339,29 @@ docker volume ls
 docker network ls
 ```
 
-`docker info` có thể cho biết data-root, storage driver, cgroup và rootless settings tùy phiên bản. Output chứa thông tin hạ tầng nội bộ, không nên đăng công khai nguyên văn.
+`docker info` shows `data-root`, storage driver, cgroups, and rootless settings depending on version. Output exposes internal infrastructure details and should never be posted raw publicly.
 
-Không dựa duy nhất vào tên network/volume hiện hành: runbook phải biết cách **tái tạo hoặc gắn lại đúng các tài nguyên**, bao gồm filesystem permissions, SELinux labeling, UID/GID và storage encryption/mount options.
+Never rely solely on current network/volume names: your runbook must know how to **recreate or reattach resources properly**, including filesystem permissions, SELinux labeling, UID/GID, and storage encryption/mount options.
 
-### 6.4 Khôi phục host không chỉ là cài lại daemon
+### 6.4 Host Recovery Is More Than Reinstalling the Daemon
 
-Một host mới có thể có:
+A fresh host may have:
 
-- CPU architecture khác (amd64 so với arm64).
-- Kernel/cgroups/storage driver khác.
-- Docker Engine và Compose phiên bản không tương thích.
-- Host file paths chưa có hoặc quyền khác.
-- Firewall, proxy, DNS và registry trust chưa được cấu hình.
-- Data disks chưa mount đúng.
-- Chưa có khóa TLS, secret manager access hoặc registry pull permissions.
+- A different CPU architecture (`amd64` vs. `arm64`).
+- Different kernel/cgroups/storage driver.
+- Incompatible Docker Engine and Compose versions.
+- Missing host file paths or different permissions.
+- Unconfigured firewalls, proxies, DNS, and registry trust.
+- Data disks not yet mounted properly.
+- Missing TLS keys, secret manager access, or registry pull credentials.
 
-Restore drill cần đo toàn bộ thời gian **từ host sạch đến ứng dụng phục vụ được**, không chỉ thời gian cài Docker package.
+Restore drills should time the full path **from a clean host to a serving application**, not just installing the Docker package.
 
-## 7. Named volumes và bind mounts: cách backup phải phụ thuộc workload
+## 7. Named Volumes and Bind Mounts: Backups Must Match Workload Semantics
 
-### 7.1 Named volume do Engine/driver quản lý
+### 7.1 Engine/Driver-Managed Named Volumes
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -374,15 +374,15 @@ volumes:
   app_data: {}
 ```
 
-`app_data` là **logical volume name** trong Compose. Engine có thể tạo volume có tên chứa project prefix. Với `external: true`, vòng đời và quyền sở hữu volume nằm ngoài Compose project.
+`app_data` is the **logical volume name** in Compose. The Engine may create a volume prefixed with the project name. With `external: true`, volume lifecycle and ownership sit outside the Compose project.
 
-Named volume tiếp tục tồn tại khi xóa một container thông thường, **nhưng không miễn nhiễm với `down --volumes`, `docker volume rm`, storage corruption hoặc host loss**.
+A named volume survives removing an individual container, **yet is not immune to `down --volumes`, `docker volume rm`, storage corruption, or host loss**.
 
-Không suy luận volume tồn tại nghĩa là backup đã có.
+Never infer from a volume existing that a backup exists.
 
-### 7.2 Bind mount là path của host Docker daemon
+### 7.2 Bind Mounts Are Paths on the Docker Daemon Host
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -394,133 +394,133 @@ services:
         target: /srv/uploads
 ```
 
-Trên máy local, relative source path được giải quyết theo các quy tắc Compose; với Docker Engine từ xa, path gắn vào **host phía daemon**. Một backup script chạy từ laptop có thể đang backup thư mục **khác** với host lưu dữ liệu thực.
+Locally, relative source paths resolve per Compose rules; on a remote Docker Engine, paths mount from the **daemon host**. A backup script running on your laptop could back up a **completely different directory** than the host storing real data.
 
-Cần ghi lại:
+Document:
 
-- Path đã resolve trên host thực.
-- Quyền truy cập/owner/ACL và SELinux labels nếu có.
-- Filesystem type và snapshot capabilities.
-- Có symlink, mount lồng nhau hoặc sparse files không.
-- Có writer đang hoạt động không.
-- Backup tool có giữ metadata phù hợp và xử lý file đang đổi an toàn không.
+- Resolved path on the real host.
+- Access permissions/owner/ACLs and SELinux labels if any.
+- Filesystem type and snapshot capabilities.
+- Symlinks, nested mounts, or sparse files.
+- Active writers.
+- Whether the backup tool preserves metadata and handles changing files safely.
 
-### 7.3 Docker volume driver bên ngoài
+### 7.3 External Docker Volume Drivers
 
-Một volume có thể được cấp bởi NFS/cloud block storage hoặc plugin. Trong trường hợp đó:
+A volume may be backed by NFS, cloud block storage, or a plugin. In those cases:
 
-- Backup có thể cần thực hiện qua **provider snapshot/API**.
-- Docker helper container đọc dữ liệu qua mount chưa chắc chụp được snapshot đồng bộ hoặc tối ưu.
-- Storage backend có thể yêu cầu unmount/freeze/quiesce.
-- Volume ID/provider metadata phải được lưu trong backup manifest.
-- Khôi phục có thể cần tạo lại volume ở region/zone tương thích.
-- Encryption keys/quyền attach volume là một phần không thể thiếu.
+- Backups may need to run via the **provider's snapshot/API**.
+- A Docker helper container reading through a mount may not capture consistent or efficient snapshots.
+- The storage backend may require unmount/freeze/quiesce.
+- Volume IDs/provider metadata must be captured in the backup manifest.
+- Recovery may require recreating the volume in a compatible region/zone.
+- Encryption keys and volume attach permissions are mandatory dependencies.
 
-Không tự xóa hoặc format volume khi Docker báo lỗi mount; đó có thể là dữ liệu production chưa được attach đúng.
+Never delete or format a volume when Docker fails to mount it; it may be production data not yet attached properly.
 
-### 7.4 Không dùng writable layer làm nơi lưu state quan trọng
+### 7.4 Never Store Critical State in the Writable Layer
 
-Nếu ứng dụng ghi vào `/app/data` mà Dockerfile/Compose không mount volume ở đó, dữ liệu nằm trong writable layer của container và dễ mất khi recreate.
+If an app writes to `/app/data` without a volume mount in Dockerfile/Compose, data sits in the container writable layer and is easily lost on recreation.
 
-`docker commit` có thể ghi lại một phần thay đổi filesystem của container thành image mới, nhưng **không bao gồm nội dung của mounted volumes** và không phải cách backup database/live application được khuyến nghị. Nó cũng gây khó tái lập, có thể lưu nhầm secret và không tạo restore point nhất quán.
+`docker commit` can capture part of a container's filesystem changes into a new image, yet **excludes mounted volume contents** and is not recommended for backing up databases or live apps. It also harms reproducibility, risks baking in secrets, and creates no consistent restore point.
 
-**Thiết kế đúng:** dữ liệu bền vững đặt ở storage được xác định, backup bằng cơ chế phù hợp; image vẫn là artifact có thể rebuild/pull.
+**Right design:** put durable data on explicit storage backed by appropriate backup mechanisms; keep images as rebuildable/pullable artifacts.
 
-## 8. Backup database cần công cụ hiểu database
+## 8. Database Backups Require Database-Aware Tools
 
-### 8.1 PostgreSQL: logical dump và physical backup khác nhau
+### 8.1 PostgreSQL: Logical Dumps Differ from Physical Backups
 
-**Logical dump** bằng `pg_dump` tạo bản xuất schema và dữ liệu của **một database** theo cơ chế consistency snapshot của PostgreSQL. Nó phù hợp cho nhiều tình huống sao lưu/di chuyển dữ liệu, nhưng:
+A **logical dump** via `pg_dump` exports schema and data of **one database** using PostgreSQL's consistent snapshot mechanism. It works well for many backup/migration scenarios, yet:
 
-- Không tự backup toàn bộ cluster roles và global objects.
-- Không tự cho phép point-in-time recovery giữa các lần dump.
-- Khôi phục lượng dữ liệu lớn có thể chậm.
-- Extension/role/ownership/privileges có thể cần chuẩn bị trước.
-- Restore version và client/server compatibility cần được thử.
-- Những thay đổi schema/DDL chạy đồng thời vẫn cần được đánh giá và điều phối.
+- Does not automatically back up cluster-wide roles and global objects.
+- Does not enable point-in-time recovery between dumps.
+- Restoring very large datasets can be slow.
+- Extensions, roles, ownership, and privileges may need pre-provisioning.
+- Restore version and client/server compatibility must be tested.
+- Concurrent schema/DDL changes still need coordination.
 
-**Physical backup + continuous WAL archiving/PITR** giúp khôi phục database ở mức cluster tới một mốc thời gian đã đạt điều kiện, phù hợp RPO ngắn hơn. Nó cần cấu hình riêng cho base backups, WAL retention, restore commands và kiểm tra recovery; không thể thay bằng một file `pg_dump` chạy hằng đêm nếu mục tiêu là phục hồi tới vài phút trước sự cố.
+**Physical backups + continuous WAL archiving/PITR** restore an entire cluster to a specific point in time under tighter RPOs. They require dedicated base backup configuration, WAL retention, restore commands, and recovery testing; a nightly `pg_dump` cannot replace PITR if you must recover to minutes before an incident.
 
-### 8.2 Không sao chép thô PGDATA khi PostgreSQL đang ghi
+### 8.2 Never Raw-Copy `PGDATA` While PostgreSQL Is Writing
 
-Ví dụ chống chỉ định:
+Contraindicated example:
 
 ```bash
-# KHÔNG xem là phương pháp backup PostgreSQL nhất quán khi DB đang chạy.
+# DO NOT treat as a consistent PostgreSQL backup while DB is running.
 docker run --rm -v db_data:/data -v "$PWD:/backup" busybox \
   tar -czf /backup/pgdata.tar.gz -C /data .
 ```
 
-Archive có thể chứa dữ liệu ở nhiều thời điểm khác nhau, WAL/checkpoint không khớp hoặc file đang được ghi. **Không dùng ví dụ này để khôi phục database production**.
+The archive can capture files at inconsistent times, mismatched WAL/checkpoints, or partially written files. **Never use this pattern to restore a production database.**
 
-Nếu muốn physical backup, dùng cơ chế PostgreSQL được hỗ trợ như `pg_basebackup`/backup tool chuyên dụng hoặc snapshot được phối hợp theo hướng dẫn DB và storage provider.
+For physical backups, use PostgreSQL-supported tools like `pg_basebackup`/dedicated backup tools or snapshots coordinated per DB and storage provider documentation.
 
-### 8.3 Backup phải bao gồm hơn các tables
+### 8.3 Backups Must Cover More Than Tables
 
-Với database quan trọng, lập danh sách:
+For critical databases, inventory:
 
-- Database/schema/tables, indexes và sequences.
-- Roles, grants, ownership, extensions, tablespaces nếu cần.
-- WAL/transaction logs và timeline phục hồi nếu có PITR.
-- DB server config/tuning và connection restrictions.
-- Certificate/secret references, encryption keys.
-- Replication topology, backup tool config và retention.
-- Điều kiện nghiệp vụ: số bản ghi, đối soát, foreign-key/reference integrity.
-- Tương thích giữa database version và application schema migration.
+- Databases/schemas/tables, indices, and sequences.
+- Roles, grants, ownership, extensions, and tablespaces if needed.
+- WAL/transaction logs and recovery timelines if using PITR.
+- DB server config/tuning and connection restrictions.
+- Certificate/secret references and encryption keys.
+- Replication topology, backup tool config, and retention.
+- Business invariants: row counts, reconciliations, foreign-key/referential integrity.
+- Compatibility between database versions and app schema migrations.
 
-`pg_dumpall --globals-only` có thể hỗ trợ xuất roles/globals trong một số mô hình PostgreSQL, nhưng output **có thể chứa thông tin nhạy cảm như password hashes**; cần bảo vệ nghiêm ngặt. Không đưa bản này vào Git hoặc log công khai.
+`pg_dumpall --globals-only` can export roles/globals in some PostgreSQL setups, yet its output **can contain sensitive password hashes**; protect it strictly. Never put it into Git or public logs.
 
-### 8.4 Cơ sở dữ liệu khác cần cách riêng
+### 8.4 Other Databases Need Their Own Approaches
 
-- **MySQL/MariaDB:** logical dump hoặc hot backup tool có cơ chế consistent snapshot/transaction phù hợp.
-- **MongoDB:** backup của replica set/cluster cần hiểu oplog/consistency, topology và version.
-- **SQLite:** dùng backup API hoặc quy trình stop/checkpoint đúng, không chỉ copy một file đang ghi ở WAL mode.
-- **Redis:** nếu dữ liệu quan trọng, cần xác định RDB/AOF persistence, backup và consistency theo phiên bản/thiết kế.
-- **Managed DB:** backup/PITR của provider với quyền và retention được xác minh; không coi việc bật cờ “automatic backups” là đủ nếu chưa thử restore.
+- **MySQL/MariaDB:** logical dumps or hot backup tools with consistent snapshot/transaction support.
+- **MongoDB:** replica-set/cluster backups accounting for oplog consistency, topology, and version.
+- **SQLite:** backup API or proper stop/checkpoint procedures—never raw-copying an active WAL-mode file.
+- **Redis:** if data matters, configure RDB/AOF persistence, backups, and consistency per version/design.
+- **Managed DBs:** provider backups/PITR with verified permissions and retention; never treat checking "automatic backups" as sufficient without a restore test.
 
-**Không dùng một lệnh `tar` chung cho mọi database chỉ vì chúng đều nằm trong Docker volumes.**
+**Never use one generic `tar` command for every database just because they all live in Docker volumes.**
 
-## 9. Lưu trữ backup: có bản sao nhưng phải đọc được và còn an toàn
+## 9. Storing Backups: Copies Must Stay Readable and Secure
 
-### 9.1 Quy tắc 3-2-1 là điểm khởi đầu
+### 9.1 The 3-2-1 Rule Is a Starting Point
 
-Một nguyên tắc thường dùng:
+A widely used baseline:
 
-- **3 bản sao dữ liệu** tổng cộng (bao gồm bản đang dùng).
-- Trên **2 loại phương tiện hoặc môi trường lưu trữ** khác nhau tùy điều kiện.
-- Ít nhất **1 bản sao ngoài địa điểm/miền lỗi chính**.
+- **3 total copies of data** (including the live primary copy).
+- Across **2 different media types or storage environments** as applicable.
+- At least **1 copy offsite / in an independent fault domain**.
 
-Có thể nâng mức bảo vệ bằng **immutable/air-gapped copies**, object lock, kiểm soát ransomware và kiểm tra định kỳ. Quy tắc 3-2-1 **không tự bảo đảm** RPO/RTO; lịch sao lưu, độ trễ replication và tốc độ restore vẫn cần đo.
+Stronger protection adds **immutable/air-gapped copies**, object locks, ransomware defenses, and periodic checks. The 3-2-1 rule **does not guarantee** RPO/RTO by itself; backup frequency, replication lag, and restore speed must still be measured.
 
-### 9.2 Sao lưu vào đúng miền lỗi
+### 9.2 Store Backups in the Right Fault Domain
 
-Nếu Docker host và thư mục `/backup` nằm trên **cùng ổ đĩa vật lý**, lỗi ổ đĩa có thể làm mất cả dữ liệu lẫn bản backup. Nếu cả hai ở cùng cloud account với quyền xóa rộng, một credential bị compromise có thể xóa mọi bản sao.
+If the Docker host and `/backup` directory sit on the **same physical disk**, a disk failure destroys both live data and backups. If both sit in the same cloud account with broad delete permissions, one compromised credential can wipe all copies.
 
-Chọn vị trí lưu theo threat model:
+Choose storage locations by threat model:
 
-- Backup local nhanh để restore một lỗi nhỏ.
-- Copy offsite/cross-account/cross-region để giảm rủi ro mất host/site.
-- Immutable retention hoặc tách quyền delete khỏi backup writer.
-- Mã hóa khi lưu trữ và truyền tải.
-- Giám sát backup jobs, xác minh checksums và restore drills.
+- Fast local backups for quick recovery from minor mistakes.
+- Offsite/cross-account/cross-region copies to survive host/site loss.
+- Immutable retention or separation of delete rights from backup writers.
+- Encryption at rest and in transit.
+- Job monitoring, checksum verification, and restore drills.
 
-### 9.3 Bảo vệ bí mật trong backup
+### 9.3 Protect Secrets Inside Backups
 
-Backup database hoặc volume có thể chứa mật khẩu băm, token, PII, private keys và dữ liệu khách hàng. Do đó:
+Database or volume backups can hold hashed passwords, tokens, PII, private keys, and customer records. Therefore:
 
-- Dùng encryption at rest với key management được kiểm soát.
-- Dùng TLS/kênh an toàn khi chuyển backup.
-- Áp RBAC/least privilege cho backup writer, reader, restore operator và audit.
-- Không in secrets ra console hoặc CI logs.
-- Không sao chép backups vào repository/chat/ticket công khai.
-- Đặt retention và xóa theo chính sách dữ liệu.
-- Quản lý khóa giải mã **tách khỏi backup data** và có recovery plan khi mất operator.
+- Enforce encryption at rest with controlled key management.
+- Use TLS/secure channels when transferring backups.
+- Enforce RBAC/least privilege across backup writers, readers, restore operators, and audits.
+- Never print secrets to consoles or CI logs.
+- Never paste backups into repos, chat, or public tickets.
+- Enforce retention and deletion per data policies.
+- Manage decryption keys **separately from backup data** with succession plans if an operator is unavailable.
 
-**Checksum chứng minh tệp không đổi ngoài ý muốn**, còn **mã hóa và quyền truy cập** bảo vệ tính bí mật. Chữ ký/authenticated encryption và nguồn tin cậy giúp kiểm tra tính xác thực; checksum không tự ngăn attacker thay cả archive và checksum.
+**Checksums prove a file did not corrupt accidentally**, while **encryption and access controls** protect confidentiality. Signatures/authenticated encryption from trusted sources verify authenticity; checksums alone do not stop an attacker from replacing both the archive and its checksum.
 
-### 9.4 Backup manifest phải đi cùng artifact
+### 9.4 Pair Artifacts with a Backup Manifest
 
-Một backup set có thể ghi metadata:
+A backup set can record metadata:
 
 ```yaml
 backup_id: "orders-prod-<timestamp>-<unique-id>"
@@ -547,24 +547,24 @@ rto_target: "<approved-RTO>"
 verification: "<result-and-date>"
 ```
 
-Không coi manifest này là đủ nếu file backup bị hỏng hoặc khóa giải mã không còn. Mỗi trường là một bằng chứng cần kiểm tra khi lập restore plan.
+Do not treat this manifest as sufficient if the backup file is corrupted or its decryption key is lost. Every field represents evidence to verify when planning a restore.
 
-## 10. Các mức kiểm tra backup: file tồn tại chưa phải khôi phục được
+## 10. Verification Levels: A File Existing Does Not Mean You Can Restore
 
-### 10.1 Bốn mức xác minh
+### 10.1 Four Verification Levels
 
-| Mức | Kiểm tra | Điều chưa chứng minh |
+| Level | Check | What it does NOT prove yet |
 | --- | --- | --- |
-| **Job succeeded** | Backup process exit code 0, object được tạo | Nội dung có đầy đủ và nhất quán không |
-| **Artifact integrity** | Checksum/signature, kích thước, khả năng đọc archive | App/DB có restore được không |
-| **Technical restore** | Restore vào volume/database/host cách ly, process khởi động | Dữ liệu có đúng logic nghiệp vụ không |
-| **Business restore** | Query, data invariants, API/worker smoke tests, đối soát | RTO/RPO và hiệu quả trong mọi kịch bản chưa thử |
+| **Job succeeded** | Backup process exits 0, object created | Whether contents are complete and consistent |
+| **Artifact integrity** | Checksum/signature, size, archive readability | Whether the app/DB can actually restore |
+| **Technical restore** | Restores into isolated volume/DB/host, process starts | Whether business data is logically valid |
+| **Business restore** | Queries, data invariants, API/worker smoke tests, reconciliation | Untested failure scenarios or real-scale RPO/RTO |
 
-Một chương trình backup có chất lượng nên tăng dần độ tin cậy qua các mức, đặc biệt phải có **restore drills** định kỳ.
+A mature backup program builds confidence progressively across all four levels, anchored by periodic **restore drills**.
 
-### 10.2 Kiểm tra integrity theo cách an toàn
+### 10.2 Safe Integrity Checks
 
-Ví dụ archive có tên `lab-data.tar.gz`:
+For an archive named `lab-data.tar.gz`:
 
 ```bash
 sha256sum backups/lab-data.tar.gz > backups/lab-data.tar.gz.sha256
@@ -572,28 +572,28 @@ sha256sum -c backups/lab-data.tar.gz.sha256
 tar -tzf backups/lab-data.tar.gz
 ```
 
-Các lệnh này giúp phát hiện file hỏng và xem archive có thể liệt kê. **Không trực tiếp giải nén một archive không đáng tin lên filesystem quan trọng**, vì tar có thể chứa symlinks hoặc đường dẫn không mong muốn. Khi restore, cần kiểm tra nguồn tin cậy, signature/checksum, cấu trúc entries và thực hiện trên volume mới/cách ly.
+These commands detect file corruption and verify the archive can be listed. **Never extract an untrusted archive directly onto a critical filesystem**, as tar files can contain symlinks or traversal paths. When restoring, verify origin, signatures/checksums, entry paths, and extract into an isolated volume/environment.
 
-### 10.3 Restore vào môi trường khác mới là bằng chứng mạnh
+### 10.3 Restoring to a Different Environment Is Stronger Proof
 
-**Restore in-place** có thể phá mất dữ liệu gốc. Với thử nghiệm, nên:
+**In-place restores** risk destroying original data. During drills:
 
-- Tạo **volume mới** với tên khác.
-- Tạo **database mới** hoặc DB instance riêng.
-- Dùng network/ports khác production.
-- Không cấp production credentials cho app test nếu không cần.
-- Kiểm tra số bản ghi, các giá trị mẫu và quyền truy cập.
-- Ghi thời gian restore thực tế và lý do thất bại.
+- Create a **new volume** with a distinct name.
+- Create a **new database** or separate DB instance.
+- Use non-production networks/ports.
+- Omit production credentials for test apps unless required.
+- Check row counts, sample records, and access permissions.
+- Record actual restore duration and any failure causes.
 
-## 11. Lab A — Sao lưu named volume stateless rồi restore vào volume mới
+## 11. Lab A — Back Up a Stateless Named Volume and Restore to a New Volume
 
-**Mục tiêu:** chứng minh việc backup một volume với dữ liệu **không còn writer** và khôi phục **vào volume riêng**, không ghi đè bản gốc. Lab không dùng database hay secret.
+**Objective:** Demonstrate backing up a volume with **no active writers** and restoring **into a separate volume** without overwriting the original. No databases or secrets are used.
 
-**Điều kiện:** Docker Engine chạy Linux containers và Compose CLI plugin hoạt động; có thể pull `busybox:1.36`; dùng POSIX shell trên host chạy Docker Engine **local**; có quyền tạo volume/container và ghi thư mục `backups`. Với Docker Desktop, đường bind mount do Desktop/VM cung cấp, cần quyền file sharing. Nếu CLI đang trỏ Engine remote, đường dẫn bind mount thuộc **host daemon**, không mặc nhiên là laptop.
+**Prerequisites:** Docker Engine running Linux containers with functional Compose CLI plugin; ability to pull `busybox:1.36`; POSIX shell on a **local** Docker Engine host; permission to create volumes/containers and write `./backups`. On Docker Desktop, bind mounts require Desktop/VM file sharing permissions. If the CLI points to a remote Engine, bind mount paths belong to the **daemon host**, not automatically your laptop.
 
-### 11.1 Tạo project lab riêng
+### 11.1 Create an Isolated Lab Project
 
-Cấu trúc:
+Structure:
 
 ```text
 engine-backup-lab-012/
@@ -602,9 +602,9 @@ engine-backup-lab-012/
 └── backups/
 ```
 
-Trước khi tạo, kiểm tra **không có project/volume** trùng `engine-backup-lab-012` hoặc `engine-backup-lab-012_data` trên Engine. Nếu trùng, đổi sang tên riêng chưa dùng và cập nhật toàn bộ lệnh lab. Không thao tác trên Docker production hoặc xóa dữ liệu đang có.
+Before creating, confirm **no project/volume** collides with `engine-backup-lab-012` or `engine-backup-lab-012_data` on the Engine. If a collision exists, pick unique unused names and update all lab commands consistently. Never touch production Docker or delete existing data.
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ```yaml
 name: engine-backup-lab-012
@@ -622,9 +622,9 @@ volumes:
     name: engine-backup-lab-012_data
 ```
 
-Volume dùng tên cố định **chỉ để lab dễ kiểm tra**. Trong production/shared Engine, tên volume phải được quản lý theo project/owner và tránh collision.
+The fixed volume name is **only to make the lab easy to inspect**. In production/shared Engines, govern volume names by project/owner and prevent collisions.
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 backups/
@@ -636,7 +636,7 @@ secrets/
 *.sha256
 ```
 
-Lệnh `mkdir` thực hiện ở thư mục lab:
+Run inside the lab directory:
 
 ```bash
 mkdir -p backups
@@ -646,9 +646,9 @@ docker compose config --quiet
 docker volume inspect engine-backup-lab-012_data
 ```
 
-Trước lần `up`, `docker volume inspect` dự kiến báo **not found** nếu đây là lab mới. Kết quả không tồn tại là **kiểm tra chống trùng tên**, không phải lỗi cần sửa bằng cách xóa bất kỳ volume nào.
+Before the first `up`, `docker volume inspect` is expected to report **not found** on a fresh lab. That non-existence is a **collision check**, not an error to fix by deleting any volume.
 
-### 11.2 Tạo dữ liệu giả trong volume
+### 11.2 Create Dummy Data in the Volume
 
 ```bash
 docker compose up -d writer
@@ -657,35 +657,35 @@ docker compose exec -T writer sh -c \
   'printf "%s\n" "record-001:fixture" "record-002:fixture" > /data/records.txt'
 ```
 
-`writer` không chạy database; nó chỉ giữ container sống để có thể ghi file qua `exec`. Khi lệnh ghi kết thúc, dữ liệu đang nằm trong named volume.
+`writer` runs no database; it simply keeps a container alive for `exec` writes. Once the command finishes, data resides in the named volume.
 
-Có thể xác minh bằng cách chỉ đọc dữ liệu lab không nhạy cảm:
+Verify by reading non-sensitive lab data:
 
 ```bash
 docker compose exec -T writer cat /data/records.txt
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 record-001:fixture
 record-002:fixture
 ```
 
-Đây là output minh họa; bài học không tự chạy Docker.
+This output is illustrative; the lesson author did not execute Docker directly.
 
-### 11.3 Ngừng writer trước backup
+### 11.3 Stop the Writer Before Backing Up
 
 ```bash
 docker compose stop writer
 docker compose ps -a
 ```
 
-Đây là bước quan trọng: **không có process lab còn ghi vào volume**. Với workload thực, stop container không nhất thiết chứng minh app-consistency nếu dữ liệu thuộc một DB có journal/flush đặc thù; phải dùng chiến lược dành riêng cho nó.
+Crucial step: **no lab process is still writing to the volume**. For real workloads, stopping a container does not guarantee app-consistency if it runs a DB with specialized journaling/flushing; use workload-appropriate tools.
 
-### 11.4 Backup volume qua helper container có mount read-only
+### 11.4 Back Up the Volume via a Read-Only Helper Container
 
-Từ **thư mục lab**, trên POSIX shell và Engine local:
+From the **lab directory**, on a POSIX shell and local Engine:
 
 ```bash
 docker run --rm \
@@ -695,18 +695,18 @@ docker run --rm \
   sh -ec 'cd /data && tar -czf /backup/lab-data.tar.gz .'
 ```
 
-Giải thích:
+Explanation:
 
-- Helper container mới mount volume nguồn **read-only** tại `/data`.
-- Thư mục host `backups` được mount để nhận file archive.
-- `tar` chạy khi writer đã dừng.
-- `--rm` chỉ xóa helper container khi xong, **không xóa volume**.
-- Archive chứa file từ root của volume, không tự mang manifest/checksum ngoài những gì ta tạo thêm.
-- Không thêm `--privileged` và không mount Docker socket để backup file đơn giản.
+- The new helper container mounts the source volume **read-only** at `/data`.
+- The host `backups` directory is mounted to receive the archive file.
+- `tar` runs while `writer` is stopped.
+- `--rm` removes only the helper container when finished; it **does not delete the volume**.
+- The archive holds files from the volume root, without manifests/checksums beyond what we generate separately.
+- Never add `--privileged` or mount the Docker socket for simple file backups.
 
-Nếu host/path có dấu phẩy hoặc Docker bind-mount syntax/version khác, phải điều chỉnh quoting/mount config; không dùng một đường dẫn đoán khi CLI trỏ remote Docker Engine.
+If host paths contain commas or Docker bind-mount syntax/versions differ, adjust quoting/mount config; never guess paths when targeting a remote Docker Engine.
 
-### 11.5 Xác minh artifact trước restore
+### 11.5 Verify Artifact Before Restoring
 
 ```bash
 test -s backups/lab-data.tar.gz
@@ -715,22 +715,22 @@ sha256sum backups/lab-data.tar.gz > backups/lab-data.tar.gz.sha256
 sha256sum -c backups/lab-data.tar.gz.sha256
 ```
 
-`test -s` xác nhận file có kích thước lớn hơn 0. `tar -tzf` kiểm tra archive có thể liệt kê. `sha256sum -c` so nội dung với checksum đã ghi. Những kiểm tra này không tự chứng minh dữ liệu đúng, nên cần **khôi phục thử**.
+`test -s` confirms non-zero size. `tar -tzf` verifies listability. `sha256sum -c` checks content against the recorded hash. None of these prove the data is usable until a **test restore** succeeds.
 
-Trong thực tế nên mã hóa/đưa artifact ra offsite backup storage, ghi manifest và giới hạn quyền đọc; ở lab chỉ có dữ liệu giả.
+In production, encrypt and ship the artifact offsite, record a manifest, and restrict read access; the lab contains only dummy fixtures.
 
-### 11.6 Tạo volume khôi phục mới
+### 11.6 Create a Fresh Restore Volume
 
-Kiểm tra tên `engine-backup-lab-012_restored` **chưa tồn tại**. Nếu đã tồn tại và không phải dữ liệu của bạn, dùng tên khác; không xóa hay ghi đè.
+Confirm `engine-backup-lab-012_restored` **does not exist yet**. If it already exists and belongs to someone else, pick another name—never delete or overwrite.
 
 ```bash
 docker volume inspect engine-backup-lab-012_restored
 docker volume create engine-backup-lab-012_restored
 ```
 
-Lệnh inspect dự kiến báo not found với volume hoàn toàn mới. Khi restore, dùng **destination là volume mới** để giảm nguy cơ phá dữ liệu gốc.
+`inspect` should report not found for a brand-new volume. When restoring, target a **new destination volume** to avoid corrupting the original.
 
-### 11.7 Giải nén backup vào volume mới
+### 11.7 Extract Backup into the New Volume
 
 ```bash
 docker run --rm \
@@ -740,9 +740,9 @@ docker run --rm \
   sh -ec 'cd /restore && tar -xzf /backup/lab-data.tar.gz'
 ```
 
-Vì archive do **chính lab** tạo và đã kiểm tra, ta dùng nó để restore. Với backup lấy từ nguồn bên ngoài, cần kiểm tra trust, entries, symlinks, ownership và tránh tar path traversal; chỉ giải nén ở môi trường/volume cách ly.
+Because the archive was created and verified by **this lab itself**, we extract it directly. For external backups, verify trust, entries, symlinks, and ownership to prevent tar path traversal, and extract only inside isolated environments/volumes.
 
-### 11.8 Đối chiếu dữ liệu từ volume mới
+### 11.8 Compare Data from the Restored Volume
 
 ```bash
 docker run --rm \
@@ -751,7 +751,7 @@ docker run --rm \
   sh -ec 'test -s /data/records.txt && cat /data/records.txt'
 ```
 
-Dự kiến thấy hai dòng fixture. Muốn kiểm tra mạnh hơn, có thể so checksum từng file giữa source và restore khi không có writers:
+Expect to see the two fixture lines. For stronger verification, compare per-file checksums between source and restored volumes while writers are stopped:
 
 ```bash
 docker run --rm \
@@ -760,27 +760,27 @@ docker run --rm \
   sha256sum /data/records.txt
 ```
 
-Từ đây, bạn đã chứng minh **archive có thể giải nén vào một volume mới** và file mẫu đọc được. Đây là **technical restore drill của file data**, chưa phải kiểm thử database transaction, quyền ứng dụng thực hoặc RTO production.
+You have now proven **the archive extracts into a fresh volume** and sample files are readable. This is a **technical restore drill for file data**, not yet a test of database transactions, real app permissions, or production RTO.
 
-### 11.9 Dọn lab mà không xóa nhầm dữ liệu
+### 11.9 Clean Up Lab Without Deleting Wrong Data
 
-Nếu kết thúc thí nghiệm và xác minh các tên chỉ thuộc về bạn:
+When done experimenting and after confirming names belong solely to you:
 
 ```bash
 docker compose down
 ```
 
-Lệnh mặc định thường giữ named volume nguồn. Nếu muốn xóa volumes lab, phải ghi nhận rõ **nguồn và volume restore** trước khi thực hiện lệnh xóa theo tên chính xác. **Không dùng `docker volume prune` hoặc `docker compose down --volumes` trên Engine chung để “dọn sạch”**, vì chúng có thể đụng dữ liệu cần giữ.
+Default `down` keeps the source named volume. To delete the lab volumes, explicitly confirm both the **source and restored volume names** before deleting by exact name. **Never use `docker volume prune` or `docker compose down --volumes` on a shared Engine to "tidy up"**, as they can hit retained data.
 
-Có thể giữ hai volumes cùng bản backup để tiếp tục thử khôi phục. Không bao giờ xem một lệnh cleanup là bắt buộc nếu chưa có xác nhận ownership.
+Keeping both volumes and the backup for further recovery practice is completely fine. Never treat cleanup as mandatory without confirmed ownership.
 
-## 12. Lab B — PostgreSQL logical backup và restore vào database thử nghiệm khác
+## 12. Lab B — PostgreSQL Logical Backup and Restore into Another Test Database
 
-**Mục tiêu:** thay vì copy thô PGDATA, dùng **`pg_dump -Fc`** khi PostgreSQL đang chạy rồi **`pg_restore`** vào database **mới** để kiểm chứng.
+**Objective:** Instead of raw-copying `PGDATA`, use **`pg_dump -Fc`** while PostgreSQL is running, then **`pg_restore`** into a **new** database to verify.
 
-**Phạm vi:** chỉ có PostgreSQL lab với dữ liệu giả. DB được restore nằm **trong cùng PostgreSQL instance của lab** để người học dễ thử; đây **không phải full disaster recovery drill**, vì chưa chứng minh phục hồi khi cả host/PG cluster hỏng.
+**Scope:** Lab PostgreSQL only with dummy data. The restored DB lives **inside the same lab PostgreSQL instance** for ease of testing; this is **not a full disaster recovery drill**, as it does not prove recovery across host/PG cluster failure.
 
-### 12.1 Cấu trúc tệp
+### 12.1 File Layout
 
 ```text
 engine-pg-backup-lab-012/
@@ -791,7 +791,7 @@ engine-pg-backup-lab-012/
 └── .gitignore
 ```
 
-Tạo fake password, chỉ trong thư mục lab:
+Create a dummy password strictly inside the lab directory:
 
 ```bash
 mkdir -p backups secrets
@@ -799,7 +799,7 @@ printf '%s\n' 'pg-lab-fixture-not-a-real-password-012' > secrets/db_password.txt
 chmod 600 secrets/db_password.txt
 ```
 
-Không dùng password thật. Tạo `.gitignore`:
+Never use real passwords. Create `.gitignore`:
 
 ```gitignore
 backups/
@@ -809,9 +809,9 @@ secrets/
 *.dump
 ```
 
-### 12.2 Compose file cho PostgreSQL
+### 12.2 Compose File for PostgreSQL
 
-Tạo `compose.pg.yaml`:
+Create `compose.pg.yaml`:
 
 ```yaml
 name: engine-pg-backup-lab-012
@@ -849,9 +849,9 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Không publish cổng PostgreSQL ra host. Trong bài lab, `POSTGRES_USER=appuser` tạo user có quyền quản trị trên cluster mới theo hành vi image PostgreSQL chính thức; **production phải phân tách backup/restore/admin roles và quyền database theo least privilege**.
+Do not publish PostgreSQL ports to the host. In this lab, `POSTGRES_USER=appuser` creates a user with superuser privileges on the fresh cluster per official PostgreSQL image behavior; **production must separate backup/restore/admin roles and database permissions under least privilege**.
 
-### 12.3 Khởi động DB và chờ health
+### 12.3 Start DB and Wait for Healthy
 
 ```bash
 docker context show
@@ -860,11 +860,11 @@ docker compose -f compose.pg.yaml up -d db
 docker compose -f compose.pg.yaml ps
 ```
 
-Chờ DB báo healthy trước khi nạp dữ liệu. `pg_isready` giúp đánh giá DB có nhận kết nối ở mức probe, **không tự chứng minh app credentials hay mọi schema đều đúng**.
+Wait until DB reports `healthy` before loading data. `pg_isready` tests whether the DB accepts probe connections; **it does not prove app credentials or all schemas are valid**.
 
-### 12.4 Tạo một bảng và dữ liệu fixture
+### 12.4 Create a Table and Fixture Data
 
-Dùng `docker compose exec -T` để gửi SQL qua standard input từ shell POSIX:
+Use `docker compose exec -T` to pipe SQL via standard input from a POSIX shell:
 
 ```bash
 docker compose -f compose.pg.yaml exec -T db sh -ec \
@@ -879,14 +879,14 @@ ON CONFLICT (id) DO UPDATE SET note = EXCLUDED.note;
 SQL
 ```
 
-- `ON_ERROR_STOP=1` làm client `psql` dừng với mã lỗi khi SQL không thành công.
-- Dữ liệu `backup-fixture-012` không nhạy cảm.
-- `PGPASSWORD` được đọc từ file secret bên trong container; nó tồn tại trong environment của process trong lúc chạy, nên không phù hợp để in `env`/`docker inspect` hoặc bật shell tracing. Với production, có thể dùng `PGPASSFILE`/secret manager theo cơ chế libpq và quản trị quyền.
-- Để hỗ trợ thực hành lặp lại, lệnh INSERT dùng `ON CONFLICT` nhằm tránh tạo thêm record khi chạy lại.
+- `ON_ERROR_STOP=1` makes `psql` fail with a non-zero exit code on SQL errors.
+- Data `backup-fixture-012` is non-sensitive.
+- `PGPASSWORD` is read from the secret file inside the container; it lives in the process environment during execution, so avoid dumping `env`/`docker inspect` or enabling shell tracing (`set -x`). In production, use `PGPASSFILE`/secret managers per `libpq` best practices with strict access control.
+- To support repeatable runs, `INSERT` uses `ON CONFLICT` to avoid duplicate-key failures on re-runs.
 
-### 12.5 Tạo logical backup custom-format trên host
+### 12.5 Create Custom-Format Logical Backup on the Host
 
-Trong thư mục lab:
+From the lab directory:
 
 ```bash
 docker compose -f compose.pg.yaml exec -T db sh -ec \
@@ -894,18 +894,18 @@ docker compose -f compose.pg.yaml exec -T db sh -ec \
   > backups/appdb.dump
 ```
 
-Giải thích:
+Explanation:
 
-- `pg_dump -Fc` tạo logical archive định dạng custom.
-- `-T` tắt pseudo-TTY của `docker compose exec` để **không làm hỏng binary stdout**.
-- `> backups/appdb.dump` ghi stream backup vào file ở host CLI; đây là cách phù hợp cho lab local.
-- `--no-owner --no-acl` hỗ trợ restore ví dụ không phụ thuộc ownership/grants của bản gốc; trong production, phải quyết định bảo tồn quyền/owner phù hợp.
-- Backup có thể được tạo khi PostgreSQL chạy, dựa vào cơ chế consistency của `pg_dump`.
-- Bản dump là dữ liệu cần bảo vệ như database thật; lab chỉ có fixture. **Không đưa backup production vào Git/chat/log.**
+- `pg_dump -Fc` creates a custom-format logical archive.
+- `-T` disables pseudo-TTY on `docker compose exec` so it **does not corrupt binary stdout**.
+- `> backups/appdb.dump` writes the backup stream to a host CLI file; suitable for local labs.
+- `--no-owner --no-acl` keeps the example restore independent of original ownership/grants; in production, explicitly decide how to preserve roles/grants.
+- Backups can run live while PostgreSQL serves traffic, using `pg_dump`'s snapshot consistency.
+- Dumps are sensitive assets just like the database itself; the lab uses dummy data only. **Never put production backups in Git/chat/logs.**
 
-Nếu shell/CI gặp lỗi giữa chừng, file backup rỗng hoặc bị cắt vẫn có thể tồn tại. Vì vậy phải kiểm tra **exit code của command** và xác minh archive trước khi ghi nhận backup thành công.
+If shell/CI errors mid-stream, an empty or truncated file may remain on disk. Always check the **command exit code** and verify the archive before recording backup success.
 
-### 12.6 Kiểm tra file và nội dung archive ở mức kỹ thuật
+### 12.6 Verify File and Archive Contents Technically
 
 ```bash
 test -s backups/appdb.dump
@@ -915,20 +915,20 @@ docker compose -f compose.pg.yaml exec -T db pg_restore --list \
   < backups/appdb.dump
 ```
 
-`pg_restore --list` đọc danh sách objects trong archive custom format, nhưng chưa thực thi khôi phục. Nó không thay **restore drill**; archive có thể liệt kê được nhưng một số objects vẫn không restore được do permission/extension/compatibility.
+`pg_restore --list` reads the table of contents from the custom-format archive without executing a restore. It never replaces a **restore drill**; an archive can list cleanly yet fail restoring specific objects due to permissions, extensions, or version mismatches.
 
-### 12.7 Restore sang một database mới
+### 12.7 Restore into a New Database
 
-Trước khi chạy, kiểm tra `appdb_restore` chưa tồn tại. Không dùng tên production database hoặc `--clean` xóa dữ liệu gốc trong lab.
+Before running, confirm `appdb_restore` does not exist. Never target a production database name or pass `--clean` to wipe original data in the lab.
 
-Tạo database thử nghiệm:
+Create the test database:
 
 ```bash
 docker compose -f compose.pg.yaml exec -T db sh -ec \
   'export PGPASSWORD="$(cat /run/secrets/db_password)"; exec createdb -U appuser appdb_restore'
 ```
 
-Khôi phục:
+Restore:
 
 ```bash
 docker compose -f compose.pg.yaml exec -T db sh -ec \
@@ -936,148 +936,148 @@ docker compose -f compose.pg.yaml exec -T db sh -ec \
   < backups/appdb.dump
 ```
 
-`--exit-on-error` làm restore không tiếp tục bỏ qua lỗi SQL; nếu lệnh thất bại, **không coi database đã phục hồi thành công**. Trong một quy trình production, cần thiết lập extension/roles/privileges, xử lý version compatibility và lựa chọn transaction/parallel jobs/owner theo restore plan.
+`--exit-on-error` stops the restore immediately on any SQL error; if it fails, **do not consider the database restored**. In production, pre-configure extensions/roles/privileges, check version compatibility, and tune transaction/parallel-jobs/ownership flags per your restore plan.
 
-### 12.8 Kiểm tra dữ liệu đã phục hồi
+### 12.8 Verify Restored Data
 
 ```bash
 docker compose -f compose.pg.yaml exec -T db sh -ec \
   'export PGPASSWORD="$(cat /run/secrets/db_password)"; exec psql -U appuser -d appdb_restore -At -c "SELECT id, note FROM public.records ORDER BY id;"'
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 1|backup-fixture-012
 ```
 
-Sau restore test, kiểm tra count, schema, indexes, constraints và ứng dụng thật nếu có. Trong lab này chỉ có một bảng/row; **không thể suy ra restore production nhiều TB đáp ứng cùng RTO**.
+After a restore test, verify row counts, schemas, indices, constraints, and real application queries where applicable. This lab holds one single-row table; **you cannot extrapolate multi-TB production restore RTO from it**.
 
-### 12.9 Tại sao backup này chưa đáp ứng mọi mục tiêu?
+### 12.9 Why Does This Backup Still Not Meet All Goals?
 
-- `pg_dump` của `appdb` không tự bao gồm cluster-wide roles/globals theo mọi tình huống.
-- Không tự bảo vệ dữ liệu trong object store, volumes khác hoặc secrets.
-- Không tạo PITR giữa hai lần dump.
-- Test trong cùng instance không mô phỏng mất host/zone.
-- Dữ liệu ít nên chưa phản ánh restore throughput, index rebuild và disk requirements production.
-- Backup có thể đã được tạo trước một schema migration; app mới có thể không tương thích nếu rollback image không đi kèm recovery plan.
+- `pg_dump` of `appdb` does not automatically include cluster-wide roles/globals across all setups.
+- Does not protect data in object stores, other volumes, or secrets.
+- Provides no PITR between dumps.
+- Testing inside the same instance does not simulate host/zone loss.
+- Tiny dataset does not reflect production restore throughput, index rebuilds, or disk needs.
+- A backup may predate a schema migration; older/newer app images may be incompatible without a coordinated recovery plan.
 
-### 12.10 Dọn lab
+### 12.10 Clean Up Lab
 
 ```bash
 docker compose -f compose.pg.yaml down
 ```
 
-`down` mặc định thường giữ named volume. **Không chạy `down --volumes` nếu còn dữ liệu cần kiểm chứng**. Nếu muốn dọn hoàn toàn một project lab riêng sau khi thử xong, phải xác minh đúng Engine, project name, volume ID, backup artifact và quyền sở hữu trước khi xóa.
+Default `down` retains the named volume. **Never run `down --volumes` while data still needs verification.** When ready to tear down a dedicated lab project completely, verify the exact Engine, project name, volume ID, backup artifacts, and ownership before deleting.
 
-## 13. Restore toàn hệ thống theo thứ tự có kiểm soát
+## 13. Full-System Recovery in Controlled Order
 
-### 13.1 Khi host mới hoàn toàn
+### 13.1 Starting on a Brand-New Host
 
-Một runbook tốt phải hoạt động **không dựa vào bộ nhớ người vận hành**:
+A solid runbook works **without relying on an operator's memory**:
 
-1. Xác định incident, mức độ ảnh hưởng, RPO/RTO và điểm restore được phê duyệt.
-2. Đóng băng thao tác ghi ở nguồn còn hoạt động nếu cần để không tạo trạng thái chia đôi.
-3. Xác minh backup set, manifest, checksum/signature và **khóa giải mã**.
-4. Chuẩn bị host/VM/network và Docker Engine được bảo trì, đúng platform/storage.
-5. Áp lại daemon/host configuration, registry trust, firewall/proxy/DNS và mounts.
-6. Lấy đúng Compose/config version và image digests đã biết tốt.
-7. Tạo volumes/external storage đích **mới hoặc đã được xác minh rỗng**.
-8. Restore DB bằng công cụ ứng dụng; restore uploads/volumes theo bộ dữ liệu tương thích.
-9. Cấp runtime secrets bằng kênh bảo vệ và xác nhận quyền file/process.
-10. Start dependencies theo thứ tự, sau đó app/worker; không nhận traffic khi chưa ready.
-11. Kiểm tra integrity, schema version, số bản ghi và những giao dịch mẫu được phép.
-12. Chuyển traffic/DNS/load balancer khi người chịu trách nhiệm chấp thuận.
-13. Giám sát metrics và ghi thời gian thực, data loss window, sự cố và lessons learned.
+1. Confirm the incident, blast radius, RPO/RTO, and approved restore point.
+2. Freeze writes on any still-running source if needed to avoid split-brain state.
+3. Verify backup set, manifest, checksums/signatures, and **decryption keys**.
+4. Provision the host/VM/network and patched Docker Engine with matching platform/storage.
+5. Re-apply daemon/host config, registry trust, firewalls/proxies/DNS, and mounts.
+6. Fetch exact Compose/config versions and known-good image digests.
+7. Provision **new or verified-empty** target volumes/external storage.
+8. Restore DBs with DB-native tools; restore uploads/volumes per aligned consistency set.
+9. Inject runtime secrets via protected channels and verify file/process permissions.
+10. Start dependencies in order, then apps/workers; block public traffic until ready.
+11. Verify integrity, schema versions, record counts, and authorized sample transactions.
+12. Cut over traffic/DNS/load balancers upon incident commander approval.
+13. Monitor metrics and log exact timeline, data-loss window, issues, and lessons learned.
 
-**Đừng khởi chạy toàn bộ stack và mở port public trước khi DB được phục hồi** nếu app có thể ghi dữ liệu khởi tạo sai vào database trống.
+**Never start the entire stack and expose public ports before the DB finishes restoring** if the app could auto-initialize bad seed data into an empty database.
 
-### 13.2 Tái triển khai image cần đúng digest/platform
+### 13.2 Redeploying Images Requires Exact Digest and Platform
 
-Nếu registry còn artifact:
+If the registry still holds the artifact:
 
 ```yaml
 services:
   api:
-    # Placeholder: cần điền digest đã phê duyệt.
+    # Placeholder: supply the approved digest.
     image: registry.example.invalid/team/api@sha256:<approved-manifest-digest>
 ```
 
-Khi restore, digest từ manifest cần đúng platform và release tương thích với schema database trong backup. Không kéo một tag `latest` chưa biết phiên bản rồi kết nối vào bản database cũ.
+During recovery, the manifest digest must match the target platform and the release compatible with the restored database schema. Never pull an unknown `latest` tag and attach it to an old database restore.
 
-Nếu registry mất, có thể cần rebuild từ source/lockfile/base digest hoặc dùng bản image export đã quản trị. `docker image save`/`load` có thể chuyển một số images giữa môi trường, nhưng **không thay backup volumes, Compose config, secrets, attestations hay mọi architecture**. Phải kiểm chứng artifact phù hợp policy và không chỉ tin file tar là đủ.
+If the registry is lost, rebuild from pinned source/lockfile/base digests or load managed image exports. `docker image save`/`load` transfers images between environments, yet **never replaces backing up volumes, Compose configs, secrets, attestations, or multi-arch variants**. Verify artifacts per policy rather than trusting a tar file blindly.
 
-### 13.3 Phục hồi network và service discovery
+### 13.3 Recovering Networking and Service Discovery
 
-Compose có thể tái tạo project networks nếu cấu hình hợp lệ. Tuy nhiên:
+Compose can recreate project networks from valid configs. However:
 
-- External networks cần tồn tại/tái tạo theo ownership riêng.
-- Firewall/load balancer/VPN/DNS host không tự đến từ `compose.yaml`.
-- Hardcoded IP dễ sai khi container/network được tạo lại.
-- Bind port có thể bị ứng dụng khác chiếm.
-- TLS certificates/trust store có thể cần tái cấp.
-- Docker context từ laptop có thể trỏ tới Engine khác khi recovery.
+- External networks must already exist or be recreated under separate ownership.
+- Host firewalls/load balancers/VPNs/DNS do not come from `compose.yaml`.
+- Hardcoded IPs easily break when containers/networks are recreated.
+- Published host ports may collide with other services.
+- TLS certificates/trust stores may need re-issuance.
+- A laptop's Docker context may point to the wrong Engine during recovery.
 
-Khuyến nghị sử dụng service DNS names trên Docker networks thay vì phụ thuộc IP động, đồng thời lưu host/network IaC.
+Prefer service DNS names on Docker networks over dynamic IPs, and keep host/network configs in IaC.
 
-### 13.4 Khôi phục secret và UID/GID
+### 13.4 Recovering Secrets and UID/GID Ownership
 
-Sau restore, một file database/upload có thể tồn tại nhưng app non-root không đọc/ghi được vì owner/mode khác host cũ. Ngoài ra, TLS keys và token có thể bị rotate sau thời điểm backup.
+Post-restore, database/upload files may exist on disk yet fail non-root app reads/writes due to different UID/GID ownership or modes on the new host. Also, TLS keys and tokens may have rotated since the backup was taken.
 
-Cần:
+Required checks:
 
-- Kiểm tra ownership/modes/ACL/SELinux labels của volumes/bind mounts.
-- Dùng secret manager làm source of truth cho credentials hiện hành.
-- Nếu khôi phục secret cũ, đánh giá expiry/rotation và quyền truy cập.
-- Không chỉnh quyền thành `chmod -R 777` chỉ để cho app chạy.
-- Kiểm tra process thực đang chạy UID/GID nào, không chỉ tên user trong image.
+- Verify ownership/modes/ACLs/SELinux labels on volumes and bind mounts.
+- Treat the secret manager as the source of truth for active credentials.
+- If restoring old secrets, assess expiry/rotation and access controls.
+- Never run `chmod -R 777` just to get the app running.
+- Check the actual runtime UID/GID of the process, not just the user name in the image.
 
-### 13.5 Restore trước, migrate schema sau theo release plan
+### 13.5 Restore First, Migrate Schemas Per Release Plan
 
-Nếu database backup ở schema version cũ nhưng app image mới yêu cầu cột mới, phải có một **bước migration được kiểm soát** sau restore, kèm backup/rollback/safety checks. Không để mọi replicas tự chạy DDL trong startup.
+If the restored DB backup sits on an older schema version while a newer app image expects new columns, execute a **controlled migration step** post-restore with backups/rollbacks/safety checks. Never let multiple app replicas race running DDL at startup.
 
-Nếu restore điểm thời gian cũ nhưng hệ thống bên ngoài vẫn chứa object/message mới hơn, cần reconciliation theo nghiệp vụ để tránh xử lý lại hoặc mất liên kết dữ liệu.
+If restoring to an older point in time while external systems hold newer objects/messages, perform business reconciliation to avoid reprocessing or broken references.
 
-## 14. Tự động hóa: backup job phải có giám sát và bằng chứng
+## 14. Automation: Backup Jobs Require Monitoring and Evidence
 
-### 14.1 Một backup job production cần gì?
+### 14.1 What Does a Production Backup Job Need?
 
-Dù dùng cron, systemd timer, CI/CD, Kubernetes CronJob hay managed backup service, cần rõ:
+Whether orchestrated via cron, systemd timers, CI/CD, Kubernetes CronJobs, or managed backup services, define:
 
-- Định danh nguồn/đích backup, quyền truy cập, Docker context.
-- Loại backup: logical/full/incremental/snapshot/WAL.
-- Tần suất phù hợp RPO và thời điểm tải thấp.
-- Lock/single-run để tránh hai job giành cùng tài nguyên hoặc ghi trùng.
-- Timeouts, retries có giới hạn và hành vi khi retry.
-- Kiểm tra exit status, artifact integrity và remote upload.
-- Encryption, access control, retention, immutable copies.
-- Backup manifest, checksum và log không chứa data/secrets.
-- Alert khi backup không chạy, không đầy đủ hoặc restore test fail.
-- Restore drills và số liệu RTO đo được.
+- Source/destination identities, access permissions, and Docker context.
+- Backup type: logical/full/incremental/snapshot/WAL.
+- Frequency aligned with RPO and low-traffic windows.
+- Locking/concurrency control to prevent overlapping runs or overwrites.
+- Timeouts, bounded retries, and retry failure behavior.
+- Verification of exit status, artifact integrity, and remote upload.
+- Encryption, access controls, retention, and immutable copies.
+- Backup manifests, checksums, and logs free of data/secrets.
+- Alerts when jobs fail to run, finish incomplete, or fail restore tests.
+- Scheduled restore drills and measured RTOs.
 
-### 14.2 Không dùng exit code 0 làm bằng chứng duy nhất
+### 14.2 Never Rely Solely on Exit Code 0
 
-Ví dụ một pipeline:
+Sample pipeline:
 
 ```text
 01 Preflight: context/owner/storage/DB health
-02 Quiesce nếu backup filesystem cần trạng thái không ghi
-03 Tạo backup bằng công cụ hiểu workload
-04 Xác minh file/manifest và checksums
-05 Mã hóa + upload vào backup store được bảo vệ
-06 Verify remote object và retention policy
-07 Resume writers nếu đã quiesce
-08 Log metadata, cập nhật last_good_backup
-09 Lên lịch restore drill định kỳ
+02 Quiesce if filesystem backup requires write-free state
+03 Create backup via workload-aware tool
+04 Verify file/manifest and checksums
+05 Encrypt + upload to protected backup store
+06 Verify remote object and retention policy
+07 Resume writers if quiesced
+08 Log metadata, update last_good_backup
+09 Schedule periodic restore drills
 ```
 
-Nếu upload thất bại nhưng step tạo file local thành công, không đánh dấu “backup toàn hệ thống thành công” khi bản offsite vẫn thiếu. Nếu backup job fail sau khi đã dừng writers, phải có quy trình **resume hoặc xử lý incident**, tránh để hệ thống ngừng ghi mãi.
+If local file creation passes yet remote upload fails, never mark "system backup succeeded" while the offsite copy is missing. If a job fails after pausing writers, ensure an automated/incident path **resumes writes or alerts immediately** so the system does not stay frozen indefinitely.
 
-### 14.3 Đo RTO thực thay vì ước đoán bằng dung lượng
+### 14.3 Measure Real RTO Instead of Estimating from GB Size
 
-Một backup 500 GB có thể được restore nhanh/chậm tùy network throughput, decompression, storage IOPS, database index rebuild, encryption, permission setup và validation. Ngoài ra cần thời gian cấp host/mounts/keys, rồi traffic cutover.
+A 500 GB backup restores faster or slower depending on network throughput, decompression, storage IOPS, DB index rebuilds, decryption, permission setup, and validation—plus host/mount/key provisioning and traffic cutover.
 
-Trong restore drill ghi:
+During restore drills, record:
 
 ```text
 drill_id: <unique-id>
@@ -1093,297 +1093,296 @@ observed_rto: <measured-value>
 gaps_found: <list-and-owner>
 ```
 
-Các trường là template, không phải số liệu đã đo. **Chỉ có một lần diễn tập restore thật mới cung cấp dữ liệu thực tế để so với mục tiêu.**
+These fields are a template, not real measurements. **Only an actual restore rehearsal yields real numbers to compare against targets.**
 
-### 14.4 Retention và vòng đời backup
+### 14.4 Retention and Backup Lifecycle
 
-Chính sách có thể bao gồm daily/weekly/monthly copies, PITR/WAL windows và retention dài hạn theo pháp lý/nghiệp vụ. Cần:
+Policies typically combine daily/weekly/monthly copies, PITR/WAL windows, and long-term legal/business retention. Ensure you:
 
-- Xác định điều gì xảy ra nếu backup job không chạy một tuần.
-- Bảo đảm WAL retention không đứt chuỗi PITR.
-- Kiểm tra backup copy mới và cũ có thể giải mã bằng key đúng.
-- Không cho cùng một identity vừa tạo vừa xóa tất cả bản immutable copies nếu tránh được.
-- Quản lý delete/tombstone events, audit và chi phí.
-- Kiểm tra restore từ nhiều mốc, không chỉ snapshot mới nhất.
+- Define what happens if backup jobs fail for a week.
+- Keep WAL retention unbroken across PITR chains.
+- Confirm both recent and older backups remain decryptable with active keys.
+- Avoid giving the same identity permission to both create and delete immutable copies.
+- Govern delete/tombstone events, auditing, and storage costs.
+- Test restoring from multiple historical points, not only the newest snapshot.
 
-## 15. Restore drill: kiểm tra chức năng thay vì chỉ thấy service “Up”
+## 15. Restore Drills: Test Functionality, Not Just "Service Up"
 
-### 15.1 Một phép thử nghiệm thu tối thiểu
+### 15.1 Minimum Acceptance Test Matrix
 
-| Lớp | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| Host/Engine | Docker daemon chạy và storage mount đúng chưa? | `docker info`, mounts, disk capacity |
-| Config | Đúng Compose files/profiles/project/network không? | Versioned config, `config --quiet` |
-| Image | Container dùng digest/version phù hợp với restore point không? | Registry digest + runtime image ID |
-| Data | Backup archive/DB đã restore đầy đủ và không hỏng? | Checksums, DB queries/integrity checks |
-| Secrets | App đọc được credential hiện hành và không in ra logs? | Auth smoke tests, secret manager audit |
-| Health | Dependencies/app báo ready trong điều kiện thực? | Health/readiness endpoints |
-| Business | User có thể đọc/ghi dữ liệu mẫu mà không mất invariant? | Integration/smoke tests và đối soát |
-| Operations | Alerting, logs, backup schedules hoạt động lại chưa? | Monitoring dashboards, test alert |
-| RPO/RTO | Data loss/time phục hồi đo được có đạt mục tiêu? | Incident/drill timeline |
+| Host/Engine | Is the Docker daemon up and storage mounted properly? | `docker info`, mounts, disk capacity |
+| Config | Are Compose files/profiles/projects/networks right? | Versioned config, `config --quiet` |
+| Image | Do containers run digests/versions matching the restore point? | Registry digests + runtime image IDs |
+| Data | Did archives/DBs restore completely without corruption? | Checksums, DB queries/integrity checks |
+| Secrets | Can apps read current credentials without logging them? | Auth smoke tests, secret manager audit |
+| Health | Do dependencies/apps report ready under real conditions? | Health/readiness endpoints |
+| Business | Can users read/write sample data preserving invariants? | Integration/smoke tests and reconciliations |
+| Operations | Are alerting, logs, and backup schedules running again? | Monitoring dashboards, test alerts |
+| RPO/RTO | Did measured data loss and recovery time meet targets? | Incident/drill timeline |
 
-`docker compose ps` thấy container `Up` chỉ chứng minh process đang chạy ở mức nào đó. Một DB có thể chạy với **database trống**, app có thể trả `200 /health` nhưng dữ liệu người dùng vẫn không đúng.
+`docker compose ps` showing `Up` proves only that a process is running at some level. A DB can run with an **empty database**, and an app can return `200 /health` while user data is wrong or missing.
 
-### 15.2 Các bài test dữ liệu nên có
+### 15.2 Data Tests to Include
 
-- Đếm records và đối chiếu mốc trước sự cố.
-- Kiểm tra các objects/file uploads tương ứng record DB.
-- Kiểm tra migrations/schema versions, foreign keys/unique constraints.
-- Thử một giao dịch ghi/đọc bằng dữ liệu **fixture** trong môi trường cách ly.
-- Đối soát queue offsets, idempotency keys, scheduled jobs.
-- Kiểm tra timezone, character encoding, collation khi chuyển DB/host.
-- Kiểm tra quyền user, ACL và TLS kết nối.
-- Kiểm tra ứng dụng có lỗi khi dùng thông tin cache/session cũ không.
+- Count records and reconcile against pre-incident baselines.
+- Verify uploaded files/objects match DB records.
+- Check migrations/schema versions, foreign keys, and unique constraints.
+- Execute read/write transactions using **fixture** data in isolation.
+- Reconcile queue offsets, idempotency keys, and scheduled jobs.
+- Verify timezones, character encodings, and collations across host/DB moves.
+- Verify user permissions, ACLs, and TLS connections.
+- Test whether stale caches/sessions trigger application errors.
 
-Không dùng dữ liệu khách hàng production để làm thử nghiệm công khai hoặc gửi qua logs; restore drill phải tuân thủ chính sách dữ liệu và môi trường kiểm soát.
+Never use real production customer data in public tests or expose it in logs; restore drills must follow data-governance and controlled-environment policies.
 
-### 15.3 Chaos/failure injection chỉ trong môi trường được phép
+### 15.3 Chaos/Failure Injection Only in Authorized Environments
 
-Những tình huống nên thử theo kế hoạch:
+Planned exercises worth rehearsing:
 
-- Mất container API trong khi volume dữ liệu vẫn còn.
-- Khôi phục database từ dump trong một DB instance mới.
-- Một bản archive bị cắt ngắn để xem job validation có fail.
-- Backup thiếu một external volume để phát hiện inventory không đầy đủ.
-- Khóa giải mã tạm không có sẵn để kiểm tra runbook truy cập backup keys.
-- Restore trên host có UID/GID khác để kiểm tra filesystem permission.
-- Registry không truy cập được và phải dùng artifact retention plan.
-- Data store lớn để đo restore throughput.
+- Losing the API container while its data volume remains.
+- Restoring a DB dump into a fresh DB instance.
+- Feeding a truncated archive to confirm validation fails cleanly.
+- Simulating a backup missing an external volume to catch incomplete inventories.
+- Simulating temporary unavailability of decryption keys to test key-escrow runbooks.
+- Restoring onto a host with different UID/GIDs to test filesystem permissions.
+- Simulating an unreachable registry to exercise artifact retention plans.
+- Testing large datasets to measure real restore throughput.
 
-**Không xóa volumes/host disks/backup production để thử chaos.** Dùng dữ liệu giả, tài nguyên cách ly và phương án cleanup được phê duyệt.
+**Never delete production volumes, host disks, or real backups for chaos drills.** Use dummy data, isolated resources, and approved cleanup workflows.
 
-## 16. Rủi ro bảo mật khi backup và restore
+## 16. Security Risks During Backup and Restore
 
-### 16.1 Backup có thể là bản sao dữ liệu nhạy cảm lớn nhất
+### 16.1 Backups Often Represent the Largest Sensitive Data Copy
 
-Một bản dump DB có thể chứa toàn bộ thông tin khách hàng; file archive có thể chứa secrets, sessions hoặc uploaded documents. Khi backup mở rộng quyền đọc, nó có thể trở thành **đường exfiltration** nếu lưu ở bucket công khai hoặc CI artifact không được bảo vệ.
+A DB dump holds entire customer datasets; file archives hold secrets, sessions, and uploaded documents. Overly broad backup read permissions create a major **exfiltration path** if placed in public buckets or unprotected CI artifacts.
 
-Kiểm soát:
+Controls:
 
-- Encryption với key management tách biệt.
-- Backup operator quyền read có giới hạn; restore quyền mạnh được cấp khi cần.
-- Credential backup có TTL/rotation; không đặt token vào Dockerfile `ARG`/`ENV`.
-- Object storage bucket policy, versioning/immutability và audit.
-- Tách retention backup khỏi logs để không vô tình đưa dump vào log store.
-- Đánh giá dữ liệu cá nhân/tuân thủ trước khi sao lưu chéo region.
+- Encryption with separated key management.
+- Read-restricted backup operators; elevated restore rights granted only when needed.
+- Backup credentials with short TTLs/rotation; never put tokens in Dockerfile `ARG`/`ENV`.
+- Object storage bucket policies, versioning/immutability, and auditing.
+- Separate backup storage from logs so dumps never leak into log stores.
+- Assess privacy/compliance rules before cross-region replication.
 
-### 16.2 Quyền Docker Engine rất mạnh
+### 16.2 Docker Engine Privileges Are Extremely High
 
-Người có quyền điều khiển Docker Engine có thể chạy container mount host paths/volumes, đọc environment hoặc thao tác filesystem theo khả năng host. Do đó backup/restore automation không nên chạy bằng credential Docker socket trên untrusted PR jobs.
+Anyone controlling the Docker Engine can run containers mounting host paths/volumes, inspect environments, or alter host filesystems. Backup/restore automation must never run with Docker socket credentials inside untrusted PR jobs.
 
-Không đưa `/var/run/docker.sock` vào ứng dụng web chỉ để làm backup theo HTTP request. Dùng backup agent/runner tin cậy, audit và phân quyền theo chức năng.
+Never mount `/var/run/docker.sock` into web apps just to trigger HTTP-based backups. Use trusted backup agents/runners with auditing and role-based access control.
 
-### 16.3 Kiểm tra archive trước khi giải nén
+### 16.3 Inspect Archives Before Extracting
 
-Một archive tar có thể chứa:
+A tar archive can contain:
 
-- Path traversal như `../...`.
-- Symlink tới vị trí ngoài restore directory.
-- Ownership/modes không mong muốn.
-- Files đặc biệt hoặc dữ liệu được tạo từ nguồn không đáng tin.
+- Path traversals like `../...`.
+- Symlinks pointing outside the restore directory.
+- Unexpected ownership/permission bits.
+- Special files or tampered content from untrusted sources.
 
-Khi restore từ bên ngoài, cần:
+When restoring external archives:
 
-1. Xác minh nguồn, chữ ký/checksum và quyền sở hữu backup.
-2. Xem manifest và danh sách entries.
-3. Dùng môi trường/volume đích **cách ly và rỗng**.
-4. Giới hạn quyền helper container, không `--privileged`.
-5. Kiểm tra mode/UID/GID và path sau extraction.
-6. Chỉ chuyển dữ liệu vào môi trường phục vụ sau verification.
+1. Verify origin, signatures/checksums, and backup ownership.
+2. Inspect the manifest and entry list (`tar -t`).
+3. Extract into an **isolated, empty** target environment/volume.
+4. Restrict helper container privileges; never use `--privileged`.
+5. Inspect modes, UID/GIDs, and extracted paths.
+6. Promote data to serving environments only after verification.
 
-### 16.4 Restore có thể mang lỗ hổng cũ trở lại
+### 16.4 Restores Can Reintroduce Old Vulnerabilities
 
-Một image hoặc host backup từ sáu tháng trước có thể dùng base, package và Docker Engine version đã hết hỗ trợ hoặc có CVE. **Khôi phục được dịch vụ** và **khôi phục an toàn** là hai yêu cầu cùng tồn tại.
+An image or host backup from six months ago may run EOL base images, packages, or Docker Engine versions with known CVEs. **Restoring availability** and **restoring securely** are twin requirements.
 
-Sau restore, cần xác minh:
+Post-restore, verify:
 
-- Image digest và provenance, có thể rebuild/pull bản vá tương thích.
-- Phiên bản DB/storage provider theo support policy.
-- Secrets có cần rotation sau sự cố không.
-- OS/Engine packages và firewall policy còn phù hợp không.
-- Backup data/schema tương thích với image đã vá.
+- Image digests and provenance; rebuild/pull compatible patched releases where possible.
+- DB/storage provider versions within support policies.
+- Whether secrets must rotate after the incident.
+- Whether OS/Engine packages and firewall rules remain compliant.
+- Whether backed-up data/schemas match patched images.
 
-Không đổi schema hoặc runtime major version tùy tiện ngay giữa sự cố khi chưa xác minh khả năng phục hồi dữ liệu.
+Never upgrade schemas or major runtime versions recklessly mid-incident before confirming data recoverability.
 
-## 17. Các sự cố thường gặp và cách chẩn đoán
+## 17. Common Incidents and How to Diagnose Them
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xử lý có kiểm soát |
+| Symptom | Possible cause | Controlled remediation |
 | --- | --- | --- |
-| `docker compose up` chạy nhưng database trống | Chỉ phục hồi image/config, không restore DB data | Kiểm tra volume/DB target, restore từ backup phù hợp |
-| Backup có file tar nhưng không giải nén được | Archive bị cắt/hỏng, sai công cụ/mã hóa | Verify checksum/signature, thử copy khác và restore drill |
-| `pg_dump` trả 0 nhưng restore fail | Thiếu role/extension/privilege hoặc version incompatibility | Restore trên DB mới, xem `pg_restore --exit-on-error` logs |
-| Chỉ backup PGDATA khi DB đang chạy, restore lỗi | Snapshot không nhất quán | Dùng DB-aware backup/PITR, không copy raw live files |
-| Không đủ dữ liệu dù volume được mount | Backup nhầm volume/project/context | Đối chiếu mounts, project labels và source manifest |
-| `docker volume inspect` không tìm thấy volume | Project name thay đổi, volume external hoặc host khác | Xác minh Engine, Compose name và actual volume name |
-| Dữ liệu ở writable layer biến mất sau recreate | Không mount volume cho đường dẫn app ghi | Thiết kế lại persistent storage và backup đúng nơi |
-| Docker daemon chạy nhưng app không đọc được file | UID/GID, modes, SELinux labels, path khác | Điều tra quyền/mounts; không chmod 777 bừa |
-| Restore volume vào đúng tên production bị mất dữ liệu | Restore in-place trước khi xác minh | Dùng volume mới, đối chiếu, cutover sau approval |
-| Restore DB thành công nhưng app lỗi | Schema/image phiên bản không tương thích | Xem restore point, schema history, migration plan |
-| Ứng dụng 200 /health nhưng nghiệp vụ lỗi | Probe quá nông, thiếu dữ liệu/secret/downstream | Test readiness và business invariants |
-| Backup nằm trên cùng ổ host đã hỏng | Không có offsite copy | Xây backup storage khác fault domain, kiểm tra upload |
-| Chưa khôi phục được vì mất encryption key | Key custody/recovery plan không được diễn tập | Key management, escrow/rotation và restore drill |
-| Backup quá cũ so với RPO | Lịch backup không đủ, job fail không alert | RPO review, backup cadence/PITR và alerting |
-| Restore mất quá nhiều thời gian | Network/disk I/O, dung lượng, DB rebuild, thiếu host | Đo RTO thực, tối ưu và pre-provision khi cần |
-| `docker compose config` in password vào log | Full resolved config chứa interpolation/env_file | Dùng `config --quiet` để validate, xử lý leak/rotation |
-| Backup job log chứa DB connection URL | CLI/script in secret qua argv/xtrace | Giới hạn logs, dùng secret file/manager và rotation |
-| Backup có named volume nhưng thiếu uploads | Inventory không bao phủ bind mount/object store | Lập data map và backup set đa nguồn |
-| Sau restore hai workers xử lý job trùng | Queue offsets/locks và trạng thái consumer lệch | Drain, reconcile, idempotency và kiểm tra jobs |
-| `docker image save` phục hồi xong vẫn mất user data | Image export không bao gồm volumes | Backup data độc lập và dùng DB-aware restore |
-| `docker commit` không chứa database | DB nằm trên mounted volume | Không coi commit là data backup |
-| `docker compose down --volumes` làm mất dữ liệu | Cờ xóa named/anonymous volumes | Không dùng trên production; backup và restore từ điểm được duyệt |
-| Restore archive mang symlink/path bất thường | Backup không được tin cậy hoặc đã bị sửa | Verify signature, kiểm tra entries và giải nén cách ly |
-| Backup job chạy trùng và ghi đè artifact | Tên file cố định, thiếu lock/unique ID | Dùng backup IDs duy nhất, atomic publish và job lock |
-| Storage snapshot có dữ liệu không nhất quán | Không quiesce/không DB-aware phối hợp | Kế hoạch consistency group, WAL/recovery validation |
-| Registry mất nên không pull được image cũ | Không có retention/replication hoặc source build inputs | Image digest inventory, artifact backup và verified rebuild |
-| Khôi phục trên arm64 nhưng image chỉ có amd64 | Không có image variant tương ứng | Đối chiếu platform, build/push và test kiến trúc cần dùng |
-| File backup có checksum đúng nhưng dữ liệu sai | Backup đã chụp trạng thái sai, checksum ghi sau hỏng | Restore drills và kiểm tra nghiệp vụ, không chỉ hash |
-| Logs sau khôi phục mất timeline sự cố | Logging không có retention độc lập | Central logging/audit, lưu bằng chứng theo chính sách |
-| Backup từ tháng trước dùng credential đã bị rotate | Secret references cũ hoặc certificate hết hạn | Cấp secret hiện hành, kiểm tra auth và rotation |
-| Dọn lab vô tình xóa volumes của nhóm khác | Trùng project/volume name hoặc dùng prune | Xác minh owner, context, IDs; tránh lệnh xóa rộng |
+| `docker compose up` succeeds yet database is empty | Restored only images/configs, skipped DB data restore | Check volume/DB target; restore from right backup |
+| Tar backup file exists yet fails extraction | Truncated/corrupt archive, wrong tool/encryption | Verify checksum/signature, try alternate copy, run drill |
+| `pg_dump` exited 0 yet `pg_restore` fails | Missing roles/extensions/privileges or version mismatch | Restore to fresh DB; inspect `pg_restore --exit-on-error` logs |
+| Backed up `PGDATA` while DB ran; restore fails | Inconsistent snapshot | Switch to DB-aware backup/PITR; stop copying live files |
+| Missing data despite volume mounted | Backed up wrong volume/project/context | Check mounts, project labels, and source manifest |
+| `docker volume inspect` cannot find volume | Project name changed, external volume, or wrong host | Confirm Engine, Compose name, and real volume name |
+| Writable-layer data vanished after recreate | No volume mounted at app write path | Redesign persistent storage and back up properly |
+| Daemon runs yet app gets permission errors | UID/GID, modes, SELinux labels, or path mismatch | Fix exact permissions/mounts; never blind `chmod 777` |
+| Restoring into live production volume loses data | Restored in-place before verifying | Restore to new volume, verify, cut over after approval |
+| DB restored cleanly yet app fails | Schema/image version mismatch | Check restore point, schema history, migration plan |
+| App returns `200 /health` yet business flows fail | Shallow health probe; missing data/secrets/downstream | Test deep readiness and business invariants |
+| Backup lived on the same failed host disk | Missing offsite copy | Build backup store in separate fault domain; verify uploads |
+| Cannot restore because decryption key is lost | Untested key custody/recovery plan | Enforce key management, escrow/rotation, and restore drills |
+| Backup too old for RPO | Insufficient schedule or silent job failures | Review RPO, increase cadence/PITR, fix alerting |
+| Restore takes far too long | Network/disk I/O, data size, DB rebuild, missing host | Measure real RTO, optimize, pre-provision if needed |
+| `docker compose config` leaked passwords to logs | Full resolved config expanded interpolation/`env_file` | Use `config --quiet` for validation; rotate leaked secrets |
+| Backup job log printed DB connection URL | CLI/script logged secrets via `argv`/`xtrace` | Restrict logs, use secret files/managers, rotate |
+| Backup has named volume yet misses uploads | Inventory omitted bind mounts/object stores | Build complete data map and multi-source backup sets |
+| Two workers double-process jobs post-restore | Stale queue offsets/locks and consumer states | Drain, reconcile, enforce idempotency, verify jobs |
+| `docker image save` restore still lacks user data | Image export excludes volumes | Back up data separately with DB-aware tools |
+| `docker commit` lacks database | DB resides on mounted volume | Never treat `commit` as a data backup |
+| `docker compose down --volumes` wiped data | Flag deleted named/anonymous volumes | Never use in production; restore from approved backup |
+| Restored archive contains weird symlinks/paths | Untrusted or tampered backup | Verify signatures, inspect entries, extract in isolation |
+| Overlapping backup jobs overwrote artifacts | Static filename, missing lock/unique ID | Use unique backup IDs, atomic publish, job locks |
+| Storage snapshot holds inconsistent data | Missing quiesce / DB coordination | Use consistency groups, WAL/recovery validation |
+| Registry down so old image cannot be pulled | Missing retention/replication or build inputs | Keep digest inventory, artifact backups, verified rebuilds |
+| Restoring on `arm64` with `amd64`-only image | Missing architecture variant | Match platforms, build/push, and test target arch |
+| Backup checksum matches yet data is wrong | Backup captured bad state before hashing | Run restore drills and business checks, not hashes alone |
+| Post-restore logs lack incident timeline | Logging lacked independent retention | Centralized logging/auditing per retention policy |
+| Month-old backup uses rotated credentials | Stale secret references or expired certs | Inject current secrets; verify auth and rotation |
+| Lab cleanup deleted another team's volumes | Colliding project/volume names or broad `prune` | Check owner, context, IDs; avoid wide deletes |
 
-### 17.1 Quy trình điều tra theo thứ tự
+### 17.1 Ordered Investigation Procedure
 
-1. Xác định **Docker context/host** đang sử dụng.
-2. Đối chiếu **Compose project**, file set, profiles và service names.
-3. Kiểm tra containers và **actual mounts**.
-4. Xác minh backup set ID, timestamp, checksum, encryption key và restore point.
-5. Xem nguồn dữ liệu **có được quiesce/backup bằng cơ chế phù hợp** không.
-6. Restore vào **target mới**, không ghi đè.
-7. Kiểm tra quyền, image/schema version, secrets và network.
-8. Thử health/readiness và nghiệp vụ.
-9. Đo RPO/RTO thực; ghi lỗi, owner và hành động khắc phục.
+1. Confirm the active **Docker context/host**.
+2. Reconcile **Compose project**, file sets, profiles, and service names.
+3. Inspect containers and **actual mounts**.
+4. Verify backup set ID, timestamp, checksum, encryption key, and restore point.
+5. Check whether the data source **was quiesced/backed up with an appropriate tool**.
+6. Restore to a **new target** without overwriting.
+7. Verify permissions, image/schema versions, secrets, and networking.
+8. Test health/readiness and business logic.
+9. Measure actual RPO/RTO; record errors, owners, and remediations.
 
-Không xóa volumes hoặc dùng `docker system prune` vì thấy một lệnh restore bị lỗi.
+Never delete volumes or run `docker system prune` just because a restore command failed.
 
-## 18. Runbook mẫu cho đội vận hành
+## 18. Sample Operations Team Runbook
 
-### 18.1 Phân công và các cổng quyết định
+### 18.1 Roles and Decision Gates
 
-| Giai đoạn | Owner đề xuất | Bằng chứng đầu ra |
+| Stage | Suggested owner | Output evidence |
 | --- | --- | --- |
-| Phát hiện | SRE/On-call | Incident ID, tác động, thời gian bắt đầu |
-| Triage dữ liệu | DB/Application owner | Nguồn mất dữ liệu, điểm khôi phục có thể dùng |
-| Chọn backup | Backup operator | Manifest, checksum, encryption key access |
-| Chuẩn bị môi trường | Platform/Infra | Host/Engine/volumes/networks đã kiểm tra |
-| Restore dữ liệu | DB/Storage owner | Restore logs, kết quả integrity tests |
-| Khôi phục app | Release owner | Đúng digest, config, secrets, startup order |
-| Business verification | Application/QA owner | Smoke tests, đối soát dữ liệu |
-| Cutover | Incident commander | Phê duyệt mở traffic |
-| Hậu kiểm | Security/SRE | RPO/RTO thực, RCA, follow-up, audit |
+| Detection | SRE / On-call | Incident ID, impact, start time |
+| Data triage | DB / App owner | Source of data loss, viable restore point |
+| Backup selection | Backup operator | Manifest, checksum, decryption key access |
+| Environment prep | Platform / Infra | Verified host/Engine/volumes/networks |
+| Data restore | DB / Storage owner | Restore logs, integrity check results |
+| App recovery | Release owner | Right digests, configs, secrets, startup order |
+| Business verification | App / QA owner | Smoke tests, data reconciliation |
+| Cutover | Incident commander | Approval to open traffic |
+| Post-incident | Security / SRE | Actual RPO/RTO, RCA, follow-ups, audit |
 
-### 18.2 Runbook ngắn có thể dùng trong diễn tập
+### 18.2 Short Drill Checklist Runbook
 
 ```text
-[ ] 1. Xác nhận incident và tuyên bố restore scope
-[ ] 2. Xác minh Engine/project/data inventory; ngăn double-writes
-[ ] 3. Chọn backup set đã verify, kiểm tra điểm thời gian
-[ ] 4. Có quyền giải mã và truy cập offsite artifact
-[ ] 5. Tạo môi trường/volume/DB đích cách ly
-[ ] 6. Khôi phục DB bằng công cụ chuyên dụng; file volumes theo consistency plan
-[ ] 7. Kiểm tra image digest, config version và migrations
-[ ] 8. Cấp secrets hiện hành, kiểm tra UID/GID, paths, TLS, DNS
-[ ] 9. Start dependencies trước, app/worker sau, không nhận traffic sớm
+[ ] 1. Confirm incident and declare restore scope
+[ ] 2. Verify Engine/project/data inventory; prevent split-brain writes
+[ ] 3. Select verified backup set; confirm point in time
+[ ] 4. Verify decryption permissions and offsite artifact access
+[ ] 5. Create isolated target environment/volumes/DBs
+[ ] 6. Restore DB with DB-native tool; file volumes per consistency plan
+[ ] 7. Verify image digests, config versions, and migrations
+[ ] 8. Inject current secrets; check UID/GID, paths, TLS, DNS
+[ ] 9. Start dependencies first, apps/workers second; hold public traffic
 [ ] 10. Health/readiness + data invariants + business smoke tests PASS
-[ ] 11. Được phê duyệt cutover; giám sát và ghi mốc RPO/RTO
-[ ] 12. Lập báo cáo nguyên nhân, điểm chưa đạt và kế hoạch cải tiến
+[ ] 11. Cutover approved; monitor and record RPO/RTO
+[ ] 12. Document root cause, gaps found, and improvement plan
 ```
 
-### 18.3 Khi nào bài diễn tập được xem là đạt?
+### 18.3 When Is a Drill Considered Passing?
 
-Đạt khi:
+It passes when:
 
-- Đã restore từ **backup thật được quản lý**, không chỉ dữ liệu dựng mới.
-- Một host/volume/database **mới hoặc cách ly** sử dụng được bản backup.
-- Đã kiểm tra dữ liệu, quyền, schema, image và runtime behavior.
-- RPO/RTO đo được phù hợp mục tiêu và được ghi nhận.
-- Backup encryption keys/secrets recovery không bị phụ thuộc một cá nhân duy nhất.
-- Những điểm sai khác có owner và thời hạn sửa.
-- Không làm ảnh hưởng production hoặc để lộ dữ liệu nhạy cảm trong quá trình thử.
+- Restored from a **real managed backup**, not freshly seeded dummy data.
+- A **new or isolated** host/volume/database ran cleanly from the backup.
+- Data, permissions, schemas, images, and runtime behavior all passed checks.
+- Measured RPO/RTO met targets and were recorded.
+- Backup encryption keys/secret recovery did not rely on a single individual.
+- Any gaps have assigned owners and remediation deadlines.
+- Zero production disruption or sensitive data leakage occurred during the drill.
 
-**Không đạt** nếu chỉ có log "backup success", restore chưa từng chạy, hoặc service Up nhưng người dùng không truy cập được dữ liệu cần thiết.
+**Fails** if you only have a "backup success" log, never ran a restore, or services report `Up` yet users cannot access the required data.
 
-## 19. Checklist trước và sau backup
+## 19. Pre- and Post-Backup Checklists
 
-### Thiết kế backup
+### Backup Design
 
-- [ ] Đã thống nhất RPO/RTO theo từng workload và kịch bản.
-- [ ] Có inventory về Compose, Engine/host config, images, volumes, bind mounts, DB, object storage và secrets.
-- [ ] Dữ liệu quan trọng không chỉ nằm trong container writable layer.
-- [ ] Mỗi data source có phương pháp **application-consistent** hoặc mức consistency đã được phê duyệt.
-- [ ] Có kế hoạch multi-source consistency và snapshot point.
-- [ ] Backup được mã hóa và tách fault domain với primary storage.
-- [ ] Key decryption/recovery được quản lý riêng và có người thay thế.
-- [ ] Có backup manifest, checksum, version, retention và immutable copy nếu cần.
-- [ ] Không đưa credentials vào image, build args, Git hoặc CI logs.
-- [ ] Docker Engine/volume plugin/network config có thể tái lập trên host mới.
-- [ ] Image/digest/lockfile/source revision đã được ghi để phục hồi đúng phiên bản.
+- [ ] Agreed RPO/RTO per workload and failure scenario.
+- [ ] Inventoried Compose, Engine/host configs, images, volumes, bind mounts, DBs, object storage, and secrets.
+- [ ] Confirmed critical data does not reside solely in container writable layers.
+- [ ] Assigned **application-consistent** or approved consistency methods per data source.
+- [ ] Designed multi-source consistency and aligned snapshot points.
+- [ ] Encrypted backups and separated fault domains from primary storage.
+- [ ] Managed decryption/recovery keys separately with backup custodians.
+- [ ] Implemented backup manifests, checksums, versioning, retention, and immutable copies where needed.
+- [ ] Kept credentials out of images, build args, Git, and CI logs.
+- [ ] Ensured Docker Engine/volume plugin/network configs are reproducible on a new host.
+- [ ] Recorded image digests/lockfiles/source revisions to restore exact versions.
 
-### Khi backup chạy
+### During Backup Execution
 
-- [ ] Job sử dụng đúng Docker context/project/volume ID.
-- [ ] Writers được quiesce hoặc backup tool hỗ trợ consistency tương ứng.
-- [ ] Không có hai backup jobs ghi đè cùng một artifact.
-- [ ] Exit code thành công và file backup không rỗng.
-- [ ] Archive/checksum/metadata được xác minh.
-- [ ] Remote/offsite upload đã hoàn tất và có bằng chứng.
-- [ ] Không in secret/dữ liệu riêng tư ra logs.
-- [ ] Writers được resume an toàn nếu đã tạm ngừng.
-- [ ] Job thất bại sẽ tạo alert, không tự đánh dấu success.
-- [ ] Retention và backup catalog được cập nhật.
+- [ ] Job targets the exact Docker context/project/volume ID.
+- [ ] Writers quiesced or backup tool provides matching consistency.
+- [ ] Locking prevents two backup jobs from overwriting the same artifact.
+- [ ] Exit code 0 verified alongside non-empty backup file.
+- [ ] Archive/checksum/metadata verified.
+- [ ] Remote/offsite upload completed with confirmation evidence.
+- [ ] Zero secrets or private data printed to logs.
+- [ ] Writers resumed safely if paused.
+- [ ] Failed jobs trigger alerts rather than silently marking success.
+- [ ] Retention and backup catalog updated.
 
-### Khi restore
+### During Restore
 
-- [ ] Xác minh incident, mục tiêu, điểm khôi phục và người phê duyệt.
-- [ ] Kiểm tra tính xác thực của backup trước khi giải mã/giải nén.
-- [ ] Restore sang volume/DB/host **mới** trong diễn tập.
-- [ ] Không dùng prune/`down --volumes` để sửa lỗi mount một cách mù quáng.
-- [ ] DB roles/extensions/schema/global objects đã được xét.
-- [ ] UID/GID, ACL, SELinux, bind paths và external networks đúng.
-- [ ] Runtime credentials được cấp lại hợp lệ; TLS và registry access hoạt động.
-- [ ] Image có platform/digest phù hợp với restored schema.
-- [ ] Healthcheck, smoke tests và đối soát dữ liệu đạt.
-- [ ] RPO/RTO thực đã đo và ghi lại.
-- [ ] Có quyết định mở traffic và monitoring sau cutover.
-- [ ] Có postmortem và backlog cải tiến backup/restore.
+- [ ] Verified incident, goal, restore point, and approver.
+- [ ] Verified backup authenticity before decrypting/extracting.
+- [ ] Restored to **new** volume/DB/host during drills.
+- [ ] Avoided blind `prune`/`down --volumes` when fixing mount errors.
+- [ ] Verified DB roles/extensions/schemas/globals.
+- [ ] Verified UID/GID, ACLs, SELinux, bind paths, and external networks.
+- [ ] Re-injected valid runtime credentials; verified TLS and registry access.
+- [ ] Confirmed image platform/digest matches restored schema.
+- [ ] Verified healthchecks, smoke tests, and data reconciliation.
+- [ ] Measured and recorded actual RPO/RTO.
+- [ ] Executed approved traffic cutover and post-cutover monitoring.
+- [ ] Completed postmortem and backup/restore improvement backlog.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. **Vì sao `docker image save` không phải backup dữ liệu ứng dụng?** Nó lưu artifact image theo phạm vi lệnh, không lưu named volumes, bind mounts và database state đang thay đổi.
-2. **Container bị xóa thì named volume có luôn bị xóa không?** Không, vòng đời thường tách biệt; nhưng volume vẫn có thể bị xóa bởi các thao tác khác hoặc mất do host failure.
-3. **Container writable layer có nên chứa dữ liệu người dùng quan trọng?** Không nên; dễ mất khi recreate, khó backup nhất quán.
-4. **RPO khác RTO như thế nào?** RPO giới hạn mất dữ liệu theo thời gian, RTO giới hạn thời gian khôi phục dịch vụ.
-5. **Một daily backup có đáp ứng RPO 15 phút không?** Thường không nếu không có WAL/PITR/replication/backup bổ sung.
-6. **Một file tar tạo thành công có chứng minh restore được không?** Không; cần kiểm tra integrity và restore drill.
-7. **Vì sao `tar` trực tiếp volume PostgreSQL đang chạy không đáng tin?** Các files/WAL có thể được đọc ở nhiều thời điểm, không bảo đảm database-consistent snapshot.
-8. **Sự khác nhau giữa crash-consistent và application-consistent?** Một bên tương đương trạng thái sau crash, bên kia phối hợp để giữ invariants của ứng dụng.
-9. **Khi nào nên dùng `pg_dump`?** Khi cần logical backup PostgreSQL theo các giới hạn của công cụ, đã xét version/roles/size/RPO.
-10. **`pg_dump` của một database có tự backup toàn bộ cluster roles không?** Không.
-11. **Vì sao PITR cần cơ chế khác với daily `pg_dump`?** Muốn khôi phục tới nhiều thời điểm giữa các dump cần base/physical backup và WAL chain phù hợp.
-12. **`pg_restore --exit-on-error` hỗ trợ gì?** Fail rõ khi gặp lỗi SQL thay vì tiếp tục mà người vận hành hiểu nhầm là restore xong.
-13. **Vì sao nên restore vào DB/volume mới khi diễn tập?** Tránh phá dữ liệu gốc và có môi trường để so sánh.
-14. **`docker compose down --volumes` có nguy hiểm với database không?** Có, có thể xóa volumes dữ liệu theo phạm vi lệnh.
-15. **Một volume external có thể cần backup ra sao?** Theo storage provider/plugin với consistency, attach và credentials tương ứng.
-16. **Bind mount cần kiểm tra điều gì trước backup?** Host path thật, permissions, symlinks, filesystem, writer status và nguồn daemon.
-17. **Vì sao `/var/lib/docker` không nên copy khi daemon đang chạy?** Metadata/layers/volume state thay đổi và phụ thuộc storage driver, không bảo đảm consistency/portability.
-18. **Docker Desktop và rootless Engine có luôn dùng `/var/lib/docker` không?** Không; data-root/VM/layout khác nhau.
-19. **Vì sao không lưu plaintext `docker compose config` trên CI?** Output đã nội suy có thể chứa secrets.
-20. **Tại sao cần lưu image digest trong backup manifest?** Để dựng lại đúng phiên bản tương thích với data/schema.
-21. **Một image mới nhất có chắc tương thích backup cũ?** Không; có thể thay runtime/schema/ABI hoặc migrations.
-22. **Tại sao có registry mirror hoặc artifact retention?** Để phục hồi khi registry chính hoặc build pipeline không khả dụng.
-23. **Checksum có mã hóa dữ liệu không?** Không, nó phục vụ integrity verification.
-24. **Backup mã hóa nhưng mất khóa thì sao?** Có thể không giải mã/restore được; cần key recovery plan.
-25. **Replication có thay backup không?** Không; xóa/corruption logic có thể được replicate.
-26. **Vì sao cần offsite/immutable copy?** Giảm rủi ro host/site failure, ransomware hoặc xóa nhầm cùng miền quản trị.
-27. **Một restore drill chỉ lên container Up đã đủ chưa?** Không; cần dữ liệu, schema, secrets, API/logic và RPO/RTO.
-28. **Khi backup nhiều nguồn DB và uploads, lỗi gì dễ xảy ra?** Restore points không đồng bộ khiến record và files không khớp.
-29. **Vì sao không dùng `chmod -R 777` để sửa lỗi permission sau restore?** Nó mở quyền quá rộng, cần sửa đúng UID/GID/ACL/mount label.
-30. **Nếu app xử lý queue, cần xét gì khi restore?** Message offsets, idempotency, active consumers, locks và duplicate processing.
-31. **Điều gì khiến backup job exit 0 nhưng backup offsite không đạt?** Upload/verification remote chưa hoàn thành, thiếu artifact hoặc metadata.
-32. **Vì sao cần lưu thời gian restore thực tế?** Chỉ thời gian đo thật mới cho biết RTO có khả thi.
-33. **Có nên xóa dữ liệu production để diễn tập khôi phục?** Không; dùng môi trường cách ly và resources được phê duyệt.
-34. **Vì sao backup có thể là bề mặt lộ dữ liệu lớn?** Nó chứa bản sao tập trung dữ liệu, secrets hoặc thông tin khách hàng.
-35. **Runbook phục hồi phải xử lý những gì ngoài Docker?** Host, filesystem, network/DNS, TLS, registry, secrets, provider storage, monitoring và traffic cutover.
-36. **Điều quan trọng nhất sau restore là gì?** Chứng minh **dịch vụ hoạt động đúng với dữ liệu nhất quán** tại restore point và mục tiêu RPO/RTO, không chỉ có container running.
+1. **Why is `docker image save` not an application data backup?** It exports image artifacts per CLI scope without named volumes, bind mounts, or live database state.
+2. **When a container is removed, is its named volume always deleted?** No, lifecycles are normally separate; yet volumes can still be deleted by other commands or lost in host failures.
+3. **Should container writable layers store critical user data?** No; easily lost on recreate and hard to back up consistently.
+4. **How does RPO differ from RTO?** RPO caps acceptable data loss in time; RTO caps service restoration time.
+5. **Can a single daily backup meet a 15-minute RPO?** Usually no without WAL/PITR/replication/more frequent backups.
+6. **Does a successfully created tar file prove you can restore?** No; requires integrity checks and a restore drill.
+7. **Why is running `tar` directly on a running PostgreSQL volume unreliable?** Files/WALs are read across different instants without guaranteeing a DB-consistent snapshot.
+8. **What is the difference between crash-consistent and application-consistent?** One reflects state after a sudden crash; the other coordinates with the app to preserve application invariants.
+9. **When is `pg_dump` appropriate?** For PostgreSQL logical backups within tool limits after evaluating version, roles, size, and RPO.
+10. **Does `pg_dump` of one database automatically back up cluster-wide roles?** No.
+11. **Why does PITR require a different mechanism than daily `pg_dump`?** Recovering to arbitrary timestamps between dumps requires physical base backups and an unbroken WAL chain.
+12. **What does `pg_restore --exit-on-error` provide?** Fails explicitly on SQL errors instead of continuing and misleading operators into thinking restore succeeded.
+13. **Why restore into a new DB/volume during drills?** Protects original data and provides an environment for comparison.
+14. **Is `docker compose down --volumes` dangerous for databases?** Yes; it can delete data volumes within command scope.
+15. **How may an external volume need to be backed up?** Via storage provider/plugin APIs with matching consistency, attach mechanics, and credentials.
+16. **What must you check on a bind mount before backing up?** Real host path, permissions, symlinks, filesystem, writer status, and daemon source.
+17. **Why never copy `/var/lib/docker` while the daemon is running?** Metadata/layers/volume state are mutating and driver-dependent, offering no consistency or portability guarantee.
+18. **Do Docker Desktop and rootless Engine always use `/var/lib/docker`?** No; `data-root`/VMs/layouts differ.
+19. **Why never store plaintext `docker compose config` in CI?** Interpolated output can expose secrets.
+20. **Why store image digests in backup manifests?** To rebuild/deploy the exact version compatible with restored data/schemas.
+21. **Is a `latest` image guaranteed compatible with an older backup?** No; runtime, schema, ABI, or migrations may have changed.
+22. **Why maintain registry mirrors or artifact retention?** To recover even when the primary registry or build pipeline is unavailable.
+23. **Do checksums encrypt data?** No; they verify integrity.
+24. **What happens if a backup is encrypted yet the key is lost?** It may be impossible to decrypt/restore; you need a key-recovery plan.
+25. **Does replication replace backups?** No; accidental deletions and logical corruption replicate too.
+26. **Why maintain offsite/immutable copies?** Reduces exposure to host/site failures, ransomware, or accidental deletion within the same admin domain.
+27. **Is a restore drill passing if containers just come up `Up`?** No; verify data, schemas, secrets, API/business logic, and RPO/RTO.
+28. **When backing up both DB and uploads, what bug is common?** Unsynchronized restore points causing DB rows and files to mismatch.
+29. **Why never use `chmod -R 777` to fix permission errors post-restore?** It grants excessive access; fix exact UID/GID/ACL/mount labels instead.
+30. **If an app processes queues, what must be checked upon restore?** Message offsets, idempotency, active consumers, locks, and duplicate processing.
+31. **What causes a backup job to exit 0 yet fail offsite readiness?** Remote upload/verification incomplete, or missing artifacts/metadata.
+32. **Why record actual restore durations?** Only real measured durations prove whether RTO is achievable.
+33. **Should you delete production data to rehearse recovery?** No; use isolated environments and approved resources.
+34. **Why are backups a high-value data-exposure surface?** They centralize copies of data, secrets, and customer records.
+35. **What must a recovery runbook handle outside Docker?** Hosts, filesystems, networking/DNS, TLS, registries, secrets, provider storage, monitoring, and traffic cutover.
+36. **What matters most after a restore?** Proving **the service works properly with consistent data** at the restore point within RPO/RTO—not just seeing running containers.
 
-**Ghi nhớ:** **Docker image, cấu hình triển khai và dữ liệu ứng dụng là các lớp cần backup/khôi phục riêng.** Hãy kiểm kê mọi nơi dữ liệu được ghi; đặt RPO/RTO; lưu Compose/Dockerfile/host config và image digests; dùng backup hiểu database hoặc snapshot có phối hợp thay vì copy thô volume đang ghi; mã hóa, giữ bản offsite và quản lý khóa; đặc biệt **restore vào môi trường mới và kiểm tra dữ liệu, schema, secrets, quyền, network, health và nghiệp vụ**. Một bản sao lưu chỉ thật sự có giá trị khi **đội vận hành đã chứng minh có thể khôi phục bằng nó trong giới hạn mất dữ liệu và thời gian chấp nhận được**.
-
+**Remember:** **Docker images, deployment configurations, and application data are separate layers requiring separate backup and recovery.** Inventory every location where data is written; define RPO/RTO; save Compose/Dockerfile/host configs and image digests; use database-aware backups or coordinated snapshots rather than raw-copying live volumes; encrypt, store offsite copies, and protect keys; and above all **restore into a fresh environment and verify data, schemas, secrets, permissions, networking, health, and business logic**. A backup only proves its worth when **your team has demonstrated it can recover from it within acceptable data-loss and time budgets**.

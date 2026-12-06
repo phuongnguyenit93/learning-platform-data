@@ -1,24 +1,24 @@
-# Lỗi deserialization, schema không tương thích và bản ghi độc hại
+# Deserialization errors, incompatible schemas, and poison pills
 
-Kafka lưu key, value và header dưới dạng byte. Broker không kiểm tra nội dung đó có phải JSON hợp lệ, Avro đúng schema hay một đối tượng Java mà consumer mong đợi hay không. Vì vậy, producer có thể ghi thành công nhưng consumer vẫn thất bại khi chuyển byte thành object. Nếu bản ghi lỗi luôn được đọc lại, một partition có thể bị kẹt tại cùng offset và các sự kiện phía sau không được xử lý.
+Kafka stores keys, values, and headers as raw bytes. Brokers do not validate whether those bytes are valid JSON, Avro matching a schema, or a Java object expected by a consumer. Consequently, a producer can write successfully while a consumer fails when converting bytes back into objects. If the failing record is continuously re-read, a partition can stall at the same offset and subsequent events go unprocessed.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của module **KAFKA**. Nội dung hướng dẫn phân biệt lỗi serialize ở producer với lỗi deserialize ở consumer, kiểm tra schema và Schema Registry, xử lý poison pill bằng Spring Kafka, đưa bản ghi lỗi vào dead-letter topic (DLT), rồi phát lại an toàn sau khi sửa nguyên nhân.
+This lesson belongs to the **Troubleshooting** chapter of the **KAFKA** module. It covers distinguishing producer serialization errors from consumer deserialization errors, inspecting schemas and Schema Registry, handling poison pills with Spring Kafka, routing failed records to a dead-letter topic (DLT), and replaying safely after fixing the root cause.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện lỗi serializer, deserializer, schema và dữ liệu đầu vào không hợp lệ.
-- Xác định topic, partition, offset và bản ghi khiến consumer dừng tiến trình.
-- Giải thích các chế độ tương thích schema và tác động khi triển khai producer/consumer khác phiên bản.
-- Cấu hình ErrorHandlingDeserializer và error handler của Spring Kafka.
-- Bảo toàn byte gốc, metadata và thông tin lỗi khi chuyển bản ghi sang DLT.
-- Phân biệt lỗi tạm thời với poison pill không thể xử lý bằng retry.
-- Xây dựng quy trình kiểm tra payload, phát lại và chống tác dụng phụ trùng lặp.
+- Recognize serializer, deserializer, schema, and invalid input data errors.
+- Identify the topic, partition, offset, and record halting consumer progress.
+- Explain schema compatibility modes and the impact of deploying producers/consumers across versions.
+- Configure `ErrorHandlingDeserializer` and Spring Kafka error handlers.
+- Preserve original bytes, metadata, and error details when routing records to a DLT.
+- Distinguish transient failures from poison pills that cannot be resolved via retries.
+- Build a workflow for inspecting payloads, replaying, and preventing duplicate side effects.
 
-## 1. Kafka truyền byte, ứng dụng chịu trách nhiệm giải mã
+## 1. Kafka transports bytes; applications handle decoding
 
-Producer gọi serializer để chuyển key và value thành byte trước khi gửi. Broker lưu và chuyển tiếp byte theo partition. Consumer gọi deserializer để chuyển byte nhận được thành kiểu dữ liệu mà ứng dụng sử dụng.
+Producers invoke serializers to convert keys and values into bytes before sending. Brokers store and forward bytes per partition. Consumers invoke deserializers to convert received bytes back into the data types used by the application.
 
-Luồng xử lý có thể hình dung như sau:
+The flow can be illustrated as:
 
     Producer object
         |
@@ -37,69 +37,69 @@ Luồng xử lý có thể hình dung như sau:
         v
     Listener / business logic
 
-Lỗi ở mỗi ranh giới có biểu hiện khác nhau:
+Errors at each boundary exhibit different symptoms:
 
-| Vị trí | Ví dụ | Hệ quả thường gặp |
+| Location | Example | Typical consequence |
 |---|---|---|
-| Producer serializer | Không chuyển được object thành JSON hoặc Avro | Gửi thất bại trước khi broker nhận bản ghi |
-| Producer schema registry | Không đăng ký được schema, bị từ chối do compatibility hoặc không kết nối được registry | Future gửi lỗi; bản ghi có thể chưa được gửi |
-| Consumer deserializer | Byte không hợp lệ, sai định dạng hoặc schema id không tồn tại | poll() hoặc listener container báo lỗi trước khi logic nghiệp vụ chạy |
-| Consumer schema registry | Không tải được schema hoặc không có quyền đọc schema | Consumer không thể giải mã dù byte trong Kafka vẫn còn |
-| Business validation | JSON giải mã được nhưng thiếu trường bắt buộc hoặc giá trị sai miền | Listener nhận object nhưng từ chối xử lý |
+| Producer serializer | Cannot convert object to JSON or Avro | Send fails before the broker receives the record |
+| Producer schema registry | Cannot register schema, rejected by compatibility, or registry unreachable | Send future fails; record may not be sent |
+| Consumer deserializer | Invalid bytes, wrong format, or missing schema id | `poll()` or listener container errors before business logic executes |
+| Consumer schema registry | Cannot fetch schema or lacks read permissions | Consumer cannot decode even though bytes remain in Kafka |
+| Business validation | JSON decodes yet lacks required fields or has out-of-range values | Listener receives object yet rejects processing |
 
-Không nên kết luận broker làm hỏng dữ liệu chỉ vì consumer deserialize thất bại. Hãy kiểm tra byte thực tế, serializer của producer, deserializer của consumer và schema được dùng ở hai phía.
+Do not conclude the broker corrupted data simply because the consumer failed deserialization. Inspect the actual bytes, producer serializer, consumer deserializer, and schemas used on both ends.
 
-### Các dạng lỗi thường gặp
+### Common error patterns
 
-- **Sai định dạng:** producer gửi JSON nhưng consumer dùng Avro deserializer, hoặc hai phía dùng serializer khác nhau.
-- **Payload hỏng:** byte bị cắt cụt, mã hóa ký tự sai, JSON không hợp lệ hoặc dữ liệu không đúng wire format.
-- **Schema không tương thích:** consumer mới không đọc được dữ liệu được ghi theo schema cũ, hoặc producer phát hành schema vi phạm chính sách compatibility.
-- **Schema id không hợp lệ:** payload chứa schema id không tồn tại, thuộc registry khác hoặc consumer không thể truy xuất.
-- **Kiểu dữ liệu không khớp:** JSON có chuỗi ở trường số, enum mới chưa được consumer cũ nhận diện, hoặc cấu trúc lồng nhau thay đổi ngoài dự kiến.
-- **Bản ghi độc hại hoặc bất thường:** payload quá lớn, cấu trúc lồng sâu, trường chứa giá trị gây tốn tài nguyên hoặc dữ liệu được tạo nhằm khai thác lỗi parser/deserializer.
+- **Format mismatch:** producer sends JSON while consumer uses an Avro deserializer, or both sides use mismatched serializers.
+- **Corrupted payload:** truncated bytes, wrong character encoding, malformed JSON, or invalid wire format.
+- **Incompatible schema:** new consumer cannot read records written under an old schema, or producer publishes a schema violating compatibility policy.
+- **Invalid schema id:** payload references a schema id that does not exist, belongs to another registry, or is inaccessible to the consumer.
+- **Data type mismatch:** JSON has a string in a numeric field, an old consumer lacks a new enum value, or nested structures changed unexpectedly.
+- **Malicious or abnormal records:** oversized payloads, deeply nested structures, resource-exhausting field values, or inputs crafted to exploit parser/deserializer bugs.
 
-## 2. Phân biệt lỗi deserialize với lỗi schema
+## 2. Distinguishing deserialization errors from schema errors
 
-### Lỗi serializer/deserializer
+### Serializer/deserializer errors
 
-Serializer và deserializer phải thống nhất về wire format. Ví dụ, StringSerializer tạo byte UTF-8 của chuỗi; StringDeserializer phù hợp để đọc dạng này. Nếu producer dùng JSON serializer nhưng consumer dùng StringDeserializer, consumer có thể nhận chuỗi JSON nguyên bản và tự parse sau đó. Nếu consumer dùng Avro deserializer để đọc byte JSON thuần, giải mã sẽ thất bại.
+Serializers and deserializers must agree on wire format. For instance, `StringSerializer` emits UTF-8 bytes of a string; `StringDeserializer` reads that format. If the producer uses a JSON serializer while the consumer uses `StringDeserializer`, the consumer receives raw JSON strings and parses them manually. If the consumer uses an Avro deserializer to read raw JSON bytes, decoding fails.
 
-Hãy ghi lại cấu hình serializer/deserializer hiệu lực của cả producer và consumer. Với Spring Boot, kiểm tra các thuộc tính spring.kafka.producer.key-serializer, spring.kafka.producer.value-serializer, spring.kafka.consumer.key-deserializer và spring.kafka.consumer.value-deserializer, kể cả các thuộc tính được override trong profile hoặc cấu hình runtime.
+Record the effective serializer/deserializer configuration of both producer and consumer. In Spring Boot, inspect `spring.kafka.producer.key-serializer`, `spring.kafka.producer.value-serializer`, `spring.kafka.consumer.key-deserializer`, and `spring.kafka.consumer.value-deserializer`, including overrides in profiles or runtime config.
 
-### Lỗi Schema Registry
+### Schema Registry errors
 
-Với Avro, Protobuf hoặc JSON Schema dùng Schema Registry, byte trên Kafka thường mang thông tin để deserializer tìm schema tương ứng. Khi không tìm thấy schema id, registry không truy cập được, xác thực thất bại hoặc schema không thể được dùng để tạo object, consumer sẽ không giải mã được bản ghi.
+With Avro, Protobuf, or JSON Schema backed by Schema Registry, bytes on Kafka typically embed metadata so the deserializer can locate the matching schema. When a schema id is missing, the registry is unreachable, auth fails, or the schema cannot materialize the object, the consumer fails to decode the record.
 
-Kiểm tra:
+Check:
 
-1. Producer và consumer có trỏ tới đúng Schema Registry environment hay không.
-2. Schema id trong payload có tồn tại ở registry mà consumer đang dùng không.
-3. Subject được dùng để đăng ký schema có đúng chiến lược đặt tên không.
-4. Tài khoản consumer có quyền đọc schema và registry có khả dụng không.
-5. Phiên bản serializer/deserializer có tương thích với định dạng và schema đã phát hành không.
+1. Do producer and consumer point to the same Schema Registry environment?
+2. Does the schema id in the payload exist in the registry the consumer queries?
+3. Does the subject used for schema registration follow the same naming strategy?
+4. Does the consumer account have read permission and is the registry healthy?
+5. Are serializer/deserializer versions compatible with the published format and schema?
 
-Lỗi kết nối hoặc quyền truy cập registry có thể là lỗi hạ tầng tạm thời. Schema id không tồn tại hoặc byte không đúng wire format thường cần điều tra dữ liệu hoặc cấu hình triển khai. Phân loại đúng giúp tránh đưa toàn bộ bản ghi hợp lệ vào DLT chỉ vì registry tạm thời mất kết nối.
+Registry connectivity or permission errors can be transient infrastructure failures. Non-existent schema ids or malformed wire formats usually point to data or deployment mismatches. Proper classification avoids dumping valid records into a DLT solely due to a temporary registry outage.
 
-## 3. Schema evolution và compatibility
+## 3. Schema evolution and compatibility
 
-Schema thay đổi theo thời gian khi nghiệp vụ thêm trường, đổi kiểu, bỏ trường hoặc mở rộng tập giá trị enum. Một schema mới được đăng ký thành công chưa chắc tương thích với mọi producer và consumer đang chạy.
+Schemas evolve over time as business needs add fields, change types, remove fields, or expand enums. A newly registered schema is not automatically compatible with all running producers and consumers.
 
-### Các chế độ compatibility phổ biến
+### Common compatibility modes
 
-| Chế độ | Ý nghĩa khái quát | Trường hợp triển khai |
+| Mode | General meaning | Deployment order |
 |---|---|---|
-| BACKWARD | Consumer dùng schema mới có thể đọc dữ liệu được ghi theo schema trước đó | Triển khai consumer mới trước, sau đó producer mới |
-| FORWARD | Consumer dùng schema cũ có thể đọc dữ liệu được ghi theo schema mới | Triển khai producer mới trong khi consumer cũ còn chạy |
-| FULL | Hỗ trợ cả chiều backward và forward | Producer và consumer được nâng cấp theo thứ tự linh hoạt hơn |
-| BACKWARD_TRANSITIVE | Kiểm tra backward với các phiên bản trước trong lịch sử subject | Cần đọc dữ liệu từ nhiều thế hệ schema |
-| FORWARD_TRANSITIVE | Kiểm tra forward với các phiên bản trước trong lịch sử subject | Cần bảo đảm consumer cũ có thể đọc schema mới qua nhiều lần nâng cấp |
-| FULL_TRANSITIVE | Kiểm tra cả hai chiều với các phiên bản trước trong lịch sử subject | Cần khả năng tương thích dài hạn giữa nhiều thế hệ |
+| `BACKWARD` | Consumers with the new schema can read data written under the previous schema | Deploy new consumers first, then new producers |
+| `FORWARD` | Consumers with the old schema can read data written under the new schema | Deploy new producers while old consumers still run |
+| `FULL` | Supports both backward and forward compatibility | Producers and consumers can upgrade more flexibly |
+| `BACKWARD_TRANSITIVE` | Checks backward compatibility across prior versions in subject history | Needed when reading data spanning multiple schema generations |
+| `FORWARD_TRANSITIVE` | Checks forward compatibility across prior versions in subject history | Ensures old consumers can read new schemas across multiple upgrades |
+| `FULL_TRANSITIVE` | Checks both directions across prior versions in subject history | Needed for long-term compatibility across many generations |
 
-Chi tiết kiểm tra phụ thuộc định dạng schema và phiên bản Schema Registry. Không nên suy ra một thay đổi luôn tương thích chỉ từ tên chế độ; hãy kiểm tra quy tắc của Avro, Protobuf hoặc JSON Schema đang sử dụng.
+Exact validation details depend on the schema format and Schema Registry version. Never assume a change is compatible from the mode name alone; verify the rules for Avro, Protobuf, or JSON Schema in use.
 
-### Ví dụ thay đổi schema an toàn
+### Example of a safe schema change
 
-Giả sử event OrderCreated ban đầu có orderId và amount. Phiên bản sau thêm currency.
+Suppose an `OrderCreated` event initially has `orderId` and `amount`, and a later version adds `currency`:
 
     {
       "type": "record",
@@ -111,55 +111,55 @@ Giả sử event OrderCreated ban đầu có orderId và amount. Phiên bản sa
       ]
     }
 
-Trong Avro, default của trường mới giúp reader schema mới đọc record cũ không có trường currency. Tuy nhiên, xóa trường, đổi kiểu hoặc thay đổi union/enum cần được phân tích theo quy tắc resolution của Avro. Default không tự làm cho mọi thay đổi schema trở nên tương thích.
+In Avro, a default on the new field lets a newer reader schema decode older records lacking `currency`. However, deleting fields, changing types, or altering unions/enums must be analyzed under Avro's schema resolution rules. A default does not automatically make every schema edit compatible.
 
-Với JSON Schema, cần xem xét required, kiểu dữ liệu và các ràng buộc như additionalProperties. Với Protobuf, cần giữ nguyên field number, tránh tái sử dụng số field đã xóa và dùng reserved cho field number hoặc tên đã bỏ. Một thay đổi có vẻ nhỏ trong mã nguồn có thể phá vỡ wire compatibility nếu thay đổi sai quy tắc của định dạng.
+For JSON Schema, inspect `required`, data types, and constraints such as `additionalProperties`. For Protobuf, preserve field numbers, never reuse deleted field numbers, and mark removed field numbers or names `reserved`. A seemingly minor code edit can break wire compatibility if format rules are violated.
 
-### Trình tự triển khai schema
+### Schema rollout sequence
 
-Một trình tự phổ biến khi cần hỗ trợ producer và consumer chạy lệch phiên bản:
+A common rollout order when producers and consumers run mixed versions:
 
-1. Thiết kế schema mới theo compatibility policy của subject.
-2. Kiểm tra schema với registry hoặc công cụ CI trước khi phát hành.
-3. Triển khai consumer có khả năng đọc cả dữ liệu cũ và mới.
-4. Sau khi consumer mới hoạt động ổn định, triển khai producer phát dữ liệu theo schema mới.
-5. Theo dõi lỗi deserialize, tỷ lệ DLT và phân bố schema id.
-6. Chỉ loại bỏ khả năng đọc schema cũ sau khi hết thời hạn lưu giữ và replay yêu cầu dữ liệu cũ.
+1. Design the new schema adhering to the subject's compatibility policy.
+2. Validate the schema against the registry or CI tooling before release.
+3. Deploy consumers capable of reading both old and new data.
+4. Once new consumers are stable, deploy producers emitting the new schema.
+5. Monitor deserialization errors, DLT rates, and schema id distributions.
+6. Remove support for reading old schemas only after retention and replay windows for old data have elapsed.
 
-Đừng triển khai producer mới trước consumer cũ nếu thay đổi không có forward compatibility. Với dữ liệu lưu lâu trong Kafka, cần tính cả việc replay từ offset cũ: consumer mới phải đọc được những schema từng được producer phát hành trong khoảng retention, không chỉ schema hiện tại.
+Never deploy new producers before old consumers unless the change is forward-compatible. For long-retention Kafka topics, account for replaying from old offsets: new consumers must decode every schema published within the retention window, not just the latest schema.
 
-## 4. Poison pill và vì sao một partition có thể bị kẹt
+## 4. Poison pills and why a partition can stall
 
-Poison pill là bản ghi khiến consumer liên tục thất bại khi xử lý. Ví dụ một record tại offset 120 có JSON hỏng. Consumer đọc đến offset 120, deserializer ném exception; nếu error handler retry vô hạn và không có cách phục hồi, consumer có thể lặp lại cùng record. Các record offset 121 trở đi trong partition đó không được xử lý.
+A poison pill is a record that causes the consumer to fail repeatedly during processing. For instance, a record at offset 120 has malformed JSON. The consumer reads offset 120, the deserializer throws an exception, and if the error handler retries indefinitely without recovery, the consumer loops on that exact record. Records from offset 121 onward in that partition never get processed.
 
-Một số biểu hiện:
+Typical signs:
 
-- Log lặp lại cùng topic, partition và offset.
-- Consumer lag tăng dù tốc độ gửi vào topic không cao.
-- Listener không được gọi hoặc không đến được business handler.
-- Consumer group không tiến committed offset qua bản ghi lỗi.
-- Các partition khác vẫn chạy bình thường, trong khi một partition liên tục báo lỗi.
+- Logs repeat the same topic, partition, and offset.
+- Consumer lag grows even when topic ingress is low.
+- Listener is never invoked or execution stops before reaching business handlers.
+- Consumer group committed offset fails to advance past the failing record.
+- Other partitions process normally while one partition logs continuous errors.
 
-Phải xác định lỗi là tạm thời hay dữ liệu không thể giải mã:
+Distinguish transient failures from undecodable data:
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error category | Examples | Handling approach |
 |---|---|---|
-| Tạm thời | Schema Registry timeout, DNS lỗi, registry đang khởi động | Retry có giới hạn và backoff; tiếp tục khi dịch vụ hồi phục |
-| Có thể sửa cấu hình | Consumer trỏ nhầm registry, thiếu quyền, sai subject | Sửa cấu hình/quyền rồi đọc lại record |
-| Dữ liệu vĩnh viễn không hợp lệ | JSON hỏng, schema id không tồn tại, wire format sai | Lưu bản gốc vào DLT hoặc kho cách ly, sau đó xử lý record tiếp theo theo chính sách |
-| Nghiệp vụ từ chối | Giá trị ngoài miền, thiếu định danh bắt buộc | Xử lý như validation failure; DLT hoặc luồng từ chối nghiệp vụ |
+| Transient | Schema Registry timeout, DNS glitch, registry restarting | Bounded retries with backoff; resume when service recovers |
+| Fixable config | Consumer pointed at wrong registry, missing permission, wrong subject | Fix config/permissions and re-read record |
+| Permanently invalid data | Malformed JSON, missing schema id, invalid wire format | Save original bytes to DLT or quarantine, then move past per policy |
+| Business rejection | Out-of-range value, missing mandatory identifier | Handle as validation failure via DLT or business rejection flow |
 
-Không retry liên tục một lỗi dữ liệu chắc chắn không thể tự sửa. Retry chỉ làm tăng log, tải hệ thống và độ trễ của các bản tin phía sau.
+Never endlessly retry a data error that cannot self-heal. Retrying only floods logs, wastes compute, and delays all subsequent messages.
 
-## 5. Xử lý deserialization trong Spring Kafka
+## 5. Handling deserialization in Spring Kafka
 
-Một điểm quan trọng là deserialization thường diễn ra trong KafkaConsumer.poll() trước khi listener nhận được ConsumerRecord. Nếu deserializer ném exception trực tiếp, error handler ở tầng listener có thể không có đủ record đã giải mã để xử lý như lỗi nghiệp vụ thông thường.
+Crucially, deserialization usually happens inside `KafkaConsumer.poll()` before the listener receives a `ConsumerRecord`. If a deserializer throws directly, listener-level error handlers may lack a decoded record to handle like a normal business error.
 
-### Dùng ErrorHandlingDeserializer
+### Using ErrorHandlingDeserializer
 
-ErrorHandlingDeserializer bọc deserializer thực tế. Khi delegate deserialize thất bại, wrapper lưu thông tin exception và byte gốc vào header của record để Spring Kafka có thể chuyển lỗi tới container error handler.
+`ErrorHandlingDeserializer` wraps the real deserializer. When the delegate fails to deserialize, the wrapper stores exception details and raw bytes in record headers so Spring Kafka can forward the error to the container error handler.
 
-Ví dụ cấu hình consumer dùng JSON:
+Example consumer configuration using JSON:
 
     spring:
       kafka:
@@ -173,13 +173,13 @@ Ví dụ cấu hình consumer dùng JSON:
             spring.json.trusted.packages: com.example.events
             spring.json.use.type.headers: false
 
-Chỉ tin cậy package chứa kiểu event đã kiểm soát. Tránh cấu hình trusted packages quá rộng hoặc cho phép payload quyết định tùy ý kiểu Java cần khởi tạo. Với Avro hoặc Protobuf, thay delegate bằng deserializer tương ứng và cấu hình Schema Registry theo đúng thư viện đang dùng.
+Trust only controlled event packages. Avoid overly broad trusted-package settings or letting untrusted payloads dictate arbitrary Java classes to instantiate. For Avro or Protobuf, swap the delegate for the corresponding deserializer and configure Schema Registry per the library in use.
 
-ErrorHandlingDeserializer không tự sửa payload. Nó giúp framework giữ lại ngữ cảnh lỗi và chuyển record tới cơ chế xử lý lỗi thay vì để lỗi deserialize thoát ra mà không có record để phục hồi.
+`ErrorHandlingDeserializer` does not fix bad payloads. It preserves error context and forwards the record to error handling instead of letting deserialization exceptions escape without a recoverable record.
 
-### Đưa bản ghi lỗi vào dead-letter topic
+### Routing failed records to a dead-letter topic
 
-Spring Kafka có thể dùng DefaultErrorHandler kết hợp DeadLetterPublishingRecoverer để chuyển record không xử lý được sang DLT. Ví dụ khung cấu hình:
+Spring Kafka can pair `DefaultErrorHandler` with `DeadLetterPublishingRecoverer` to route unprocessable records to a DLT. Illustrative config skeleton:
 
     @Bean
     DeadLetterPublishingRecoverer deadLetterRecoverer(
@@ -199,19 +199,19 @@ Spring Kafka có thể dùng DefaultErrorHandler kết hợp DeadLetterPublishin
                 new FixedBackOff(0L, 0L));
     }
 
-Đây là cấu hình minh họa; cần khai báo bean theo phiên bản Spring Kafka và container factory của ứng dụng. Tạo DLT trước, với số partition đủ để nhận các partition nguồn nếu recoverer giữ nguyên partition. Cần cấu hình producer của DLT để serialize được cả object đã giải mã lẫn byte[] gốc được phục hồi từ header của ErrorHandlingDeserializer. Có thể dùng DelegatingByTypeSerializer hoặc một KafkaTemplate riêng phù hợp với kiểu dữ liệu của DLT.
+This configuration is illustrative; wire beans according to your Spring Kafka version and container factory. Provision the DLT beforehand with enough partitions to mirror source partitions if the recoverer preserves partition numbers. Configure the DLT producer to serialize both decoded objects and raw `byte[]` recovered from `ErrorHandlingDeserializer` headers—for instance using `DelegatingByTypeSerializer` or a dedicated `KafkaTemplate` suited for DLT types.
 
-Với lỗi deserialization có tính xác định, retry nhiều lần thường không giúp ích. Có thể chuyển thẳng sang DLT sau một lần xử lý. Với lỗi truy cập Schema Registry hoặc lỗi mạng tạm thời, nên phân loại exception để retry có giới hạn trước khi recover. Đừng áp dụng cùng một chính sách retry cho mọi exception.
+For deterministic deserialization errors, multiple retries usually accomplish nothing; route straight to the DLT after one attempt. For Schema Registry connectivity or transient network failures, classify exceptions to allow bounded retries before recovering. Never apply the exact same retry policy to every exception.
 
-### Lưu ý về offset và commit
+### Offset and commit considerations
 
-Khi recoverer gửi thành công record tới DLT, error handler có thể đánh dấu record nguồn đã được xử lý theo cơ chế acknowledgment/commit của container. Nếu gửi DLT thất bại, không nên commit record nguồn như thể đã cách ly thành công. Kiểm tra cấu hình ackAfterHandle, commitRecovered, acknowledgment mode và transaction nếu ứng dụng dùng chúng.
+When the recoverer successfully publishes a record to the DLT, the error handler marks the source record as handled according to the container's acknowledgement/commit rules. If publishing to the DLT fails, never commit the source record as if it were quarantined safely. Check `ackAfterHandle`, `commitRecovered`, ack mode, and transactions if used.
 
-Với listener batch, xử lý record lỗi và commit offset có thể phức tạp hơn vì một poll trả nhiều record. Hãy cấu hình batch error handling phù hợp và kiểm tra chính xác record nào được retry, record nào được recover, và offset nào được commit. Không suy ra rằng một lỗi trong batch luôn chỉ ảnh hưởng một record.
+With batch listeners, error handling and offset commits are subtler because one poll returns multiple records. Configure batch error handling carefully and verify exactly which records are retried, which are recovered, and which offsets are committed. Never assume a single error in a batch affects only one record.
 
-## 6. Xử lý bằng consumer thuần Kafka hoặc giải mã thủ công
+## 6. Handling with raw Kafka consumers or manual decoding
 
-Nếu muốn kiểm soát hoàn toàn dữ liệu gốc, consumer có thể đọc byte[] bằng ByteArrayDeserializer, sau đó gọi decoder trong code ứng dụng:
+For total control over raw data, the consumer can read `byte[]` via `ByteArrayDeserializer` and invoke a decoder in application code:
 
     Properties props = new Properties();
     props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
@@ -237,87 +237,87 @@ Nếu muốn kiểm soát hoàn toàn dữ liệu gốc, consumer có thể đ�
                 }
                 catch (InvalidPayloadException ex) {
                     publishToDeadLetter(record, ex);
-                    // Chỉ đánh dấu hoàn tất sau khi DLT đã xác nhận.
+                    // Mark done only after DLT acknowledges.
                 }
             }
-            // Commit đồng bộ sau khi mọi record trong poll đã được xử lý
-            // hoặc cách ly thành công theo chính sách ứng dụng.
+            // Commit synchronously only after all records in the poll
+            // are processed or quarantined per application policy.
             consumer.commitSync();
         }
     }
 
-Ví dụ chỉ thể hiện ý tưởng. Trong ứng dụng thực tế, cần quản lý rebalance, partition assignment, commit offset theo từng partition và xử lý lỗi DLT. Nếu commitSync toàn bộ sau một poll, phải chắc chắn mọi record thuộc poll đã xử lý hoặc cách ly thành công; nếu một record thất bại giữa chừng, commit quá cao có thể bỏ qua record chưa xử lý.
+This example only shows the core idea. Production code must handle rebalances, partition assignments, per-partition offset commits, and DLT publish failures. If calling `commitSync` once per poll, ensure every record in that poll was processed or safely quarantined; if one record fails mid-loop, committing too high can skip unprocessed records.
 
-Với Kafka client thuần và deserializer trực tiếp ném lỗi trong poll(), một số phiên bản client cung cấp RecordDeserializationException kèm topic-partition và offset. Có thể dùng thông tin đó để điều tra hoặc chủ động seek/commit theo chính sách. Tuy nhiên, bỏ qua offset lỗi sẽ làm mất record khỏi luồng xử lý thông thường; chỉ làm sau khi đã lưu byte gốc hoặc có quyết định nghiệp vụ rõ ràng. Đọc byte[] rồi giải mã trong ứng dụng thường giúp kiểm soát lỗi và bảo toàn payload dễ hơn.
+With raw Kafka clients where a deserializer throws directly inside `poll()`, certain client versions expose `RecordDeserializationException` carrying the topic-partition and offset. You can use that metadata to investigate or seek/commit past per policy. However, skipping a failing offset drops the record from normal flow; do so only after capturing raw bytes or an explicit business decision. Reading `byte[]` and decoding in application code generally simplifies error control and payload preservation.
 
-## 7. Bảo toàn bản gốc và vận hành DLT
+## 7. Preserving originals and operating a DLT
 
-Một DLT hữu ích phải giữ đủ thông tin để điều tra và phát lại:
+A useful DLT retains enough metadata for investigation and replay:
 
-| Thông tin | Mục đích |
+| Field | Purpose |
 |---|---|
-| Byte value gốc | Giải mã lại sau khi sửa serializer, schema hoặc parser |
-| Key gốc | Giữ định danh và quy tắc partitioning nghiệp vụ |
-| Topic, partition, offset nguồn | Truy vết về bản ghi ban đầu |
-| Timestamp và headers nguồn | Khôi phục ngữ cảnh và correlation |
-| Exception class và thông điệp lỗi | Phân loại nguyên nhân |
-| Consumer group và thời điểm xử lý | Biết luồng consumer nào đã cách ly record |
-| Event id/correlation id | Chống xử lý trùng khi replay |
+| Original value bytes | Re-decode after fixing serializer, schema, or parser |
+| Original key | Preserve business identity and partitioning rules |
+| Source topic, partition, offset | Trace back to the original record |
+| Source timestamp and headers | Restore context and correlation |
+| Exception class and error message | Classify root cause |
+| Consumer group and failure timestamp | Identify which consumer stream quarantined the record |
+| Event id / correlation id | Deduplicate during replay |
 
-Không ghi toàn bộ payload vào log ứng dụng nếu payload có dữ liệu cá nhân, bí mật hoặc thông tin thanh toán. Log nên chứa định danh, kích thước, hash và metadata cần thiết; byte gốc được giữ trong DLT với quyền truy cập và retention phù hợp.
+Never dump full payloads into application logs if they contain PII, secrets, or payment data. Logs should record identifiers, byte size, hashes, and necessary metadata; original bytes stay inside the DLT protected by strict access controls and retention.
 
-Quy trình xử lý DLT:
+DLT operating workflow:
 
-1. Phân nhóm lỗi theo exception, topic nguồn, schema id và phiên bản producer.
-2. Xác định nguyên nhân gốc: cấu hình, registry, schema evolution, byte hỏng hay dữ liệu độc hại.
-3. Sửa deserializer/schema hoặc quy tắc validation và kiểm thử với bản ghi mẫu đã được kiểm soát.
-4. Xác minh consumer mới đọc được record cũ và mới theo phạm vi retention.
-5. Replay từ DLT về topic đích hoặc topic replay riêng, giữ event id và nguồn gốc.
-6. Kiểm tra kết quả nghiệp vụ để bảo đảm replay không tạo tác dụng phụ trùng lặp.
-7. Đóng DLT theo retention và chính sách lưu trữ sau khi xử lý xong.
+1. Group failures by exception, source topic, schema id, and producer version.
+2. Identify root cause: configuration, registry, schema evolution, corrupted bytes, or malicious input.
+3. Fix the deserializer/schema or validation logic and test against controlled sample records.
+4. Confirm new consumers can decode both old and new records across the retention window.
+5. Replay from DLT to the target topic or a dedicated replay topic, preserving event ids and provenance.
+6. Verify business outcomes to confirm replay caused no duplicate side effects.
+7. Retire DLT entries per retention and archival policy once resolved.
 
-Không tự động chuyển DLT về topic gốc ngay khi record vừa được ghi vào DLT. Nếu lỗi chưa được sửa, record sẽ quay lại và tạo vòng lặp vô hạn. Không replay đồng thời nhiều lần cùng một event nếu consumer đích chưa có idempotency.
+Never automatically pipe a DLT straight back into the source topic upon arrival. If the bug is unfixed, records loop endlessly. Never replay the same event multiple times concurrently if the target consumer lacks idempotency.
 
-## 8. Kiểm tra payload độc hại và giới hạn parser
+## 8. Checking malicious payloads and parser limits
 
-Kafka không tự thực thi payload, nhưng ứng dụng có thể gọi parser hoặc deserializer trên dữ liệu không đáng tin cậy. Hãy coi mọi byte từ topic là input cần xác thực, kể cả topic nội bộ.
+Kafka does not execute payloads, yet applications pass untrusted bytes to parsers and deserializers. Treat all bytes from topics as untrusted input, even on internal topics.
 
-Các biện pháp cần cân nhắc:
+Safeguards to consider:
 
-- Giới hạn kích thước message ở producer, broker và consumer phù hợp với nghiệp vụ; không chỉ tăng giới hạn khi gặp record lớn bất thường.
-- Đặt giới hạn độ sâu lồng nhau, số phần tử, độ dài chuỗi và kích thước collection của parser nếu thư viện hỗ trợ.
-- Kiểm tra kiểu dữ liệu, trường bắt buộc, miền giá trị và version trước khi gọi business logic.
-- Không dùng Java native deserialization cho payload không đáng tin cậy. Ưu tiên định dạng dữ liệu có schema và kiểu được kiểm soát.
-- Không cho payload điều khiển class name hoặc kiểu Java tùy ý; cấu hình trusted packages cụ thể.
-- Cập nhật parser và thư viện serializer/deserializer khi có bản vá bảo mật.
-- Giới hạn quyền đọc DLT vì dữ liệu gốc có thể chứa thông tin nhạy cảm hoặc nội dung độc hại.
-- Tránh ghi payload đầy đủ vào log, dashboard hoặc ticket hỗ trợ.
+- Bound message sizes at producer, broker, and consumer to fit business needs; do not simply raise limits upon seeing abnormally huge records.
+- Set parser limits for nesting depth, element count, string length, and collection size if supported by your library.
+- Validate data types, mandatory fields, value ranges, and versions before invoking business logic.
+- Never use Java native deserialization on untrusted payloads. Prefer schema-governed, typed data formats.
+- Never let payloads control arbitrary Java class names or types to instantiate; configure explicit trusted packages.
+- Keep parser and serializer/deserializer libraries patched for security vulnerabilities.
+- Restrict DLT read access because raw payloads may hold sensitive data or exploit inputs.
+- Avoid pasting full payloads into logs, dashboards, or support tickets.
 
-Nếu record quá lớn, xác định producer nào tạo ra nó, kích thước byte thực tế và giới hạn của từng tầng. Kafka có các giới hạn message/fetch khác nhau; tăng một giới hạn đơn lẻ không bảo đảm toàn bộ producer, broker và consumer đều có thể xử lý message đó.
+If a record is oversized, identify which producer emitted it, its actual byte size, and limits across every layer. Kafka enforces separate message/fetch limits; raising one setting does not guarantee producers, brokers, and consumers can all handle the message.
 
-## 9. Kịch bản chẩn đoán thực tế
+## 9. Real-world diagnostic scenarios
 
-**Tình huống A: consumer dừng tại một offset với lỗi JSON.** Ghi lại topic, partition và offset; lấy byte gốc bằng consumer đọc byte[] hoặc DLT; kiểm tra JSON và phiên bản producer. Nếu payload hỏng vĩnh viễn, cách ly record và xác nhận committed offset chỉ tiến sau khi DLT nhận thành công.
+**Scenario A: consumer stalls at one offset with a JSON error.** Record topic, partition, and offset; extract raw bytes using a `byte[]` consumer or DLT; inspect the JSON and producer version. If the payload is permanently malformed, quarantine the record and confirm committed offsets advance only after the DLT accepts it.
 
-**Tình huống B: consumer mới không đọc được record cũ sau khi schema thay đổi.** Xác định schema id của record cũ, schema reader hiện tại và compatibility mode của subject. Kiểm thử đọc dữ liệu từ các schema còn nằm trong retention; sửa schema hoặc triển khai reader tương thích trước khi replay.
+**Scenario B: new consumer fails to read old records after a schema change.** Identify the schema id of the older records, the current reader schema, and the subject's compatibility mode. Test reading records across all schemas still within retention; fix the schema or deploy a compatible reader before replaying.
 
-**Tình huống C: Schema Registry không truy cập được.** Kiểm tra DNS, TLS, credential, quyền subject và trạng thái registry. Nếu đây là lỗi tạm thời, retry có backoff; tránh kết luận payload sai hoặc chuyển hàng loạt record hợp lệ sang DLT trong thời gian registry gián đoạn.
+**Scenario C: Schema Registry is unreachable.** Check DNS, TLS, credentials, subject permissions, and registry health. If transient, retry with backoff; avoid assuming payloads are corrupt or routing batches of valid records to the DLT during a registry outage.
 
-**Tình huống D: một event làm parser tiêu thụ CPU hoặc bộ nhớ bất thường.** Cách ly record, giới hạn quyền truy cập byte gốc, kiểm tra kích thước và cấu trúc payload trong môi trường an toàn. Bổ sung giới hạn parser và validation trước khi phát lại.
+**Scenario D: one event causes a parser to consume abnormal CPU or memory.** Quarantine the record, restrict access to raw bytes, and inspect payload size and structure in an isolated environment. Add parser bounds and validation prior to replay.
 
-## 10. Checklist phòng ngừa
+## 10. Prevention checklist
 
-- [ ] Producer và consumer thống nhất serializer/deserializer và wire format.
-- [ ] Schema được kiểm tra compatibility trong CI trước khi đăng ký hoặc phát hành.
-- [ ] Consumer mới đọc được các schema còn tồn tại trong thời hạn retention và replay.
-- [ ] Có cảnh báo lỗi deserialization theo topic, partition và exception class.
-- [ ] Spring Kafka dùng ErrorHandlingDeserializer khi cần chuyển lỗi deserialize tới container error handler.
-- [ ] DLT giữ byte gốc, key, headers, source offset và thông tin exception.
-- [ ] Producer DLT có thể serialize cả byte[] gốc và object hợp lệ nếu cùng dùng một template.
-- [ ] Retry có giới hạn và phân biệt lỗi tạm thời với lỗi dữ liệu vĩnh viễn.
-- [ ] Offset chỉ được commit sau khi xử lý hoặc cách ly record thành công.
-- [ ] Replay giữ event id và có kiểm tra idempotency ở tầng nghiệp vụ.
-- [ ] Parser có giới hạn kích thước và cấu trúc; không dùng Java native deserialization cho dữ liệu không tin cậy.
-- [ ] Payload nhạy cảm không bị ghi nguyên văn vào log và DLT có quyền truy cập phù hợp.
+- [ ] Producer and consumer agree on serializers/deserializers and wire format.
+- [ ] Schemas pass compatibility checks in CI before registration or release.
+- [ ] New consumers can read all schemas still within retention and replay windows.
+- [ ] Alerts exist for deserialization errors by topic, partition, and exception class.
+- [ ] Spring Kafka uses `ErrorHandlingDeserializer` when deserialization errors must reach container error handlers.
+- [ ] DLT preserves original bytes, key, headers, source offset, and exception details.
+- [ ] DLT producer can serialize both raw `byte[]` and valid objects if sharing one template.
+- [ ] Retries are bounded and separate transient errors from permanent data errors.
+- [ ] Offsets commit only after a record is processed or safely quarantined.
+- [ ] Replays preserve event ids and enforce business-level idempotency.
+- [ ] Parsers enforce size and structural bounds; Java native deserialization is never used for untrusted data.
+- [ ] Sensitive payloads are excluded from verbatim logs and DLTs have restricted access.
 
-Khi gặp lỗi deserialization, cần giữ lại bản ghi gốc và xác định chính xác lỗi phát sinh ở serializer, schema, parser hay validation. Một quy trình DLT và replay được kiểm soát giúp partition tiếp tục tiến, dữ liệu lỗi vẫn có thể điều tra, và việc khôi phục consumer không làm mất dấu hoặc nhân đôi tác dụng phụ nghiệp vụ.
+When deserialization fails, preserve the original record and pinpoint whether the fault lies in the serializer, schema, parser, or validation. A controlled DLT and replay workflow keeps partitions moving, retains failing payloads for investigation, and recovers consumers without losing traces or duplicating business side effects.

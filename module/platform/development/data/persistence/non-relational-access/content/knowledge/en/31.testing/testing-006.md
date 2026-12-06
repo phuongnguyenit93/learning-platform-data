@@ -1,50 +1,50 @@
-# Kiểm thử phân trang, thứ tự và dữ liệu thay đổi giữa các trang
+# Testing Pagination, Ordering, and Data Mutating Between Pages
 
-## 1. Vì sao phân trang phải được kiểm thử như một hợp đồng dữ liệu?
+## 1. Why Must Pagination Be Tested as a Data Contract?
 
-Khi hiển thị một danh sách có hàng triệu bản ghi, ứng dụng Java không thể trả tất cả dữ liệu cùng lúc. API thường lấy từng trang bằng `limit/offset`, cursor (keyset pagination) hoặc paging state do driver cung cấp. Các phép kiểm thử chỉ xác nhận “mỗi trang có 20 phần tử” là chưa đủ: một kết quả có thể **đúng kích thước nhưng sai thứ tự, trùng phần tử, bỏ sót phần tử hoặc lấy dữ liệu của người dùng khác**.
+When displaying a list of millions of records, a Java application cannot return all data at once. APIs typically fetch one page at a time using `limit/offset`, cursors (keyset pagination), or driver-provided paging state. Tests that only assert "each page has 20 items" are insufficient: a result can be **the right size yet out of order, duplicate items, skip items, or expose another user's data**.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, các thao tác phân trang cần được kiểm chứng trên bốn kiểu lưu trữ NoSQL:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, pagination operations must be verified across four NoSQL storage models:
 
-- **MongoDB** (document): filter, projection, sort, `skip/limit` hoặc điều kiện keyset.
-- **Redis** (key-value/sorted set): khoảng chỉ số, điểm số (score), thứ tự thành viên và biến động của tập.
-- **Cassandra** (wide-column): thứ tự clustering key trong một partition và paging state của driver.
-- **Neo4j** (graph): `ORDER BY`, `SKIP/LIMIT` hoặc điều kiện keyset sau truy vấn đồ thị.
+- **MongoDB** (document): filters, projections, sorts, `skip/limit`, or keyset conditions.
+- **Redis** (key-value/sorted set): index ranges, scores, member ordering, and set mutations.
+- **Cassandra** (wide-column): clustering key ordering within a partition and driver paging state.
+- **Neo4j** (graph): `ORDER BY`, `SKIP/LIMIT`, or keyset conditions after graph queries.
 
-Điểm khó nhất là **dữ liệu có thể thay đổi giữa request trang 1 và trang 2**. Không phải cơ chế phân trang nào cũng cung cấp một ảnh chụp nhất quán (*snapshot*) cho cả phiên duyệt. Mục tiêu kiểm thử là xác nhận **hợp đồng API đã công bố**, phân biệt lỗi triển khai với giới hạn nhất quán của cơ sở dữ liệu.
+The hardest challenge is **data changing between the page 1 request and the page 2 request**. Not every pagination mechanism provides a consistent snapshot across the entire browsing session. The goal of testing is to verify the **declared API contract**, distinguishing implementation defects from database consistency limits.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Sai lầm thường gặp |
+| Concept | Meaning | Common mistake |
 |---|---|---|
-| Kích thước trang | Số bản ghi tối đa API trả trong một lần | Nhầm `pageSize` của driver với `limit` của API |
-| Thứ tự toàn phần | Mọi bản ghi có vị trí xác định trong kết quả | Chỉ sort theo timestamp có thể trùng |
-| Offset pagination | Bỏ qua `offset` bản ghi rồi lấy `limit` bản ghi | Nghĩ offset không thay đổi khi dữ liệu bị chèn/xóa |
-| Keyset/cursor pagination | Duyệt tiếp sau khóa sắp xếp của bản ghi cuối | Dùng một trường không duy nhất làm cursor |
-| Paging state | Token của engine/driver để đọc phần kết quả tiếp theo | Coi token là snapshot bất biến hoặc đem dùng cho truy vấn khác |
-| Consistency | Mức bảo đảm dữ liệu nhìn thấy tại mỗi truy vấn | Đồng nhất một lần đọc nhất quán với cả chuỗi đọc |
-| Snapshot pagination | Các trang đều lấy từ cùng một tập kết quả tại một thời điểm | Tự tuyên bố snapshot chỉ vì đã dùng cursor |
-| Good test oracle | Quy tắc xác định kết quả mong đợi của kiểm thử | So sánh với dữ liệu đang bị ghi đồng thời không kiểm soát |
+| Page size | Maximum records the API returns per request | Confusing driver `pageSize` with API `limit` |
+| Total order | Every record has a deterministic position in the result | Sorting only by a timestamp that can tie |
+| Offset pagination | Skip `offset` records then take `limit` records | Assuming offsets stay stable when records are inserted/deleted |
+| Keyset/cursor pagination | Resume after the sort key of the last record | Using a non-unique field as the cursor |
+| Paging state | Engine/driver token to read the next chunk of results | Treating the token as an immutable snapshot or reusing it on another query |
+| Consistency | Visibility guarantee at each individual query | Equating one consistent read with consistency across an entire sequence of reads |
+| Snapshot pagination | All pages come from the same result set at one point in time | Claiming snapshot semantics merely because a cursor was used |
+| Good test oracle | Rule determining expected test results | Comparing against data undergoing uncontrolled concurrent writes |
 
-**Thứ tự toàn phần** là điều kiện tiên quyết cho phân trang có thể dự đoán. Ví dụ, nếu hai đơn hàng có cùng `createdAt`, sắp xếp chỉ theo `createdAt DESC` không xác định thứ tự giữa chúng. Cần thêm khóa phân biệt duy nhất, chẳng hạn `orderId DESC` hoặc `_id DESC`:
+**Total order** is a prerequisite for predictable pagination. For example, if two orders share the same `createdAt`, sorting only by `createdAt DESC` leaves their relative order undefined. Add a unique tie-breaker key, such as `orderId DESC` or `_id DESC`:
 
 ```text
 ORDER BY createdAt DESC, orderId DESC
-Khóa phân trang = (createdAt, orderId)
+Pagination key = (createdAt, orderId)
 ```
 
-Mọi trang phải dùng **cùng filter, cùng thứ tự và cùng quy tắc so sánh khóa**. Với chuỗi và timestamp phải xét thêm collation, timezone, độ chính xác thời gian và cách so sánh của từng database.
+Every page must use the **same filter, same sort order, and same key comparison rules**. For strings and timestamps, also account for collation, timezone, temporal precision, and each database's comparison semantics.
 
-## 3. Định nghĩa hợp đồng API trước khi viết test
+## 3. Define the API Contract Before Writing Tests
 
-Giả sử API:
+Suppose the API is:
 
 ```http
 GET /orders?customerId=c42&limit=20
 GET /orders?customerId=c42&limit=20&cursor=eyJ...
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -60,73 +60,73 @@ Response minh họa:
 }
 ```
 
-Cần quy định rõ:
+Specify clearly:
 
-1. **Bộ lọc:** mọi `items` phải thuộc đúng `customerId`, tenant và điều kiện lọc phụ.
-2. **Thứ tự:** `createdAt DESC`, nếu bằng nhau thì `orderId DESC`; khóa phụ phải duy nhất trong phạm vi dữ liệu.
-3. **Kích thước:** `1 <= limit <= maxLimit`; trang không được vượt `limit`.
-4. **Đi tiếp:** nếu `hasNext=true` thì `nextCursor` hợp lệ và có thể dùng; nếu `hasNext=false` thì không cần cursor tiếp theo.
-5. **Tính toàn vẹn:** cùng một phép duyệt trên dữ liệu tĩnh không lặp hoặc bỏ sót bản ghi.
-6. **Dữ liệu thay đổi:** xác định hợp đồng là **best-effort/live view**, **high-water mark** hay **snapshot nhất quán**; không mặc định cả ba như nhau.
-7. **Bảo vệ cursor:** cursor do server tạo, ràng buộc với filter/sort/tenant, có hạn dùng và bị từ chối khi bị sửa hoặc dùng sai ngữ cảnh.
-8. **Giới hạn thời gian:** truy vấn phải có timeout và giới hạn tài nguyên; xử lý trang sâu không được làm API treo vô hạn.
+1. **Filter:** every item in `items` must belong to the exact `customerId`, tenant, and secondary filters.
+2. **Order:** `createdAt DESC`, then `orderId DESC` on ties; the secondary key must be unique within the dataset scope.
+3. **Size:** `1 <= limit <= maxLimit`; pages must never exceed `limit`.
+4. **Continuation:** if `hasNext=true`, `nextCursor` is valid and usable; if `hasNext=false`, no further cursor is required.
+5. **Completeness:** traversing static data yields no duplicates and no skipped records.
+6. **Mutating data:** declare whether the contract is **best-effort/live view**, **high-water mark**, or **consistent snapshot**; never assume all three are equivalent.
+7. **Cursor protection:** server-generated cursors bound to filter/sort/tenant, with expiration, rejected if tampered with or used in the wrong context.
+8. **Time bounds:** queries must have timeouts and resource limits; deep paging must not hang the API indefinitely.
 
-Một lựa chọn phổ biến cho feed cập nhật liên tục là **keyset trên khóa tạo bất biến**, với hợp đồng: trang sau trả các bản ghi có khóa nhỏ hơn khóa cuối của trang trước. Dữ liệu mới có khóa lớn hơn ranh giới sẽ không chen vào những trang đã duyệt; tuy nhiên không có bảo đảm snapshot đầy đủ nếu tồn tại thay đổi khóa, chèn dữ liệu cũ hoặc xóa.
+A common choice for continuously updated feeds is **keyset on an immutable creation key**, with the contract: subsequent pages return records whose keys are smaller than the previous page's last key. Newly inserted data with larger keys will not intrude into already-visited pages; however, there is no full snapshot guarantee if keys change, backdated records are inserted, or items are deleted.
 
-## 4. Chuẩn bị fixture có chủ đích
+## 4. Preparing Purposeful Fixtures
 
-Fixture gồm những tình huống thường khiến test đơn giản bỏ sót lỗi. Ví dụ danh sách ban đầu trong cùng tenant:
+Fixtures should include situations that simple tests miss. Example initial list within the same tenant:
 
-| ID | createdAt (UTC) | status | Ghi chú |
+| ID | createdAt (UTC) | status | Notes |
 |---|---|---|---|
-| `o-09` | 2026-11-28 12:00:00 | PAID | Mới nhất |
-| `o-08` | 2026-11-28 11:00:00 | PAID | Cùng timestamp với hai bản ghi |
-| `o-07` | 2026-11-28 11:00:00 | NEW | Kiểm tra khóa phụ |
-| `o-06` | 2026-11-28 11:00:00 | NEW | Kiểm tra khóa phụ |
-| `o-05` | 2026-11-28 10:00:00 | PAID | Trang giữa |
-| `o-04` | 2026-11-28 09:00:00 | NEW | Trang giữa |
-| `o-03` | 2026-11-28 08:00:00 | PAID | Trang cuối |
-| `o-02` | 2026-11-28 07:00:00 | NEW | Trang cuối |
-| `o-01` | 2026-11-28 06:00:00 | PAID | Cũ nhất |
+| `o-09` | 2026-11-28 12:00:00 | PAID | Newest |
+| `o-08` | 2026-11-28 11:00:00 | PAID | Same timestamp as two other records |
+| `o-07` | 2026-11-28 11:00:00 | NEW | Tests secondary key |
+| `o-06` | 2026-11-28 11:00:00 | NEW | Tests secondary key |
+| `o-05` | 2026-11-28 10:00:00 | PAID | Middle page |
+| `o-04` | 2026-11-28 09:00:00 | NEW | Middle page |
+| `o-03` | 2026-11-28 08:00:00 | PAID | Last page |
+| `o-02` | 2026-11-28 07:00:00 | NEW | Last page |
+| `o-01` | 2026-11-28 06:00:00 | PAID | Oldest |
 
-Chọn `limit=3`, thứ tự đúng là:
+With `limit=3`, the exact order is:
 
 ```text
-Trang 1: o-09, o-08, o-07
-Trang 2: o-06, o-05, o-04
-Trang 3: o-03, o-02, o-01
-Trang 4: không có (nếu client vẫn yêu cầu)
+Page 1: o-09, o-08, o-07
+Page 2: o-06, o-05, o-04
+Page 3: o-03, o-02, o-01
+Page 4: none (if the client still requests)
 ```
 
-Đồng thời thêm bản ghi của **tenant khác** có timestamp lớn hơn `o-09`; nó không được xuất hiện. Chuẩn bị một vài giá trị có dấu tiếng Việt, `null` và timestamp cùng mili-giây trong các test chuyên biệt nếu schema cho phép.
+Also add a record belonging to **another tenant** with a timestamp newer than `o-09`; it must never appear. Prepare some Vietnamese accented strings, `null` values, and same-millisecond timestamps in dedicated tests if the schema allows them.
 
-Để test lặp lại được:
+To keep tests repeatable:
 
-- Sử dụng **thời gian cố định** thay cho `Instant.now()` khi seed dữ liệu, tránh thứ tự không ổn định.
-- Mỗi test sở hữu tập key/collection/partition độc lập hoặc cleanup rõ ràng.
-- Chỉ bắt đầu concurrent mutation tại một điểm đã kiểm soát, chẳng hạn ngay **sau khi trang 1 trả về**.
-- Dùng cùng filter/sort với truy vấn thực; không tạo expected result bằng chính thuật toán phân trang đang cần kiểm thử.
-- Nếu API dùng cursor có chữ ký và hạn dùng, có thể **cố định clock** hoặc test qua cấu hình TTL để kiểm tra token hết hạn mà không cần `sleep` dài.
+- Use **fixed timestamps** instead of `Instant.now()` when seeding data to avoid unstable ordering.
+- Each test owns an independent set of keys/collections/partitions or performs explicit cleanup.
+- Begin concurrent mutations only at a controlled point, such as immediately **after page 1 returns**.
+- Use the same filter/sort as the real query; never compute expected results using the exact pagination algorithm under test.
+- If the API uses signed, expiring cursors, **fix the clock** or test via TTL config to verify token expiry without long `sleep` calls.
 
-## 5. Những bất biến nên kiểm tra ở mọi trang
+## 5. Invariants to Assert on Every Page
 
-Với tập dữ liệu tĩnh và thứ tự toàn phần, test nên bao gồm:
+For a static dataset with total ordering, tests should verify:
 
 ```text
 0 <= items.size() <= pageSize
-Mọi item thỏa filter + tenant
-Mọi cặp item kề nhau có thứ tự đúng (không tăng ngoài ý muốn)
-Không có ID lặp giữa tất cả các trang
-Tập ID của toàn bộ các trang = tập ID mong đợi
-Nếu hasNext = true: có nextCursor, và cursor tiếp tục đúng
-Nếu hasNext = false: không còn bản ghi nào phía sau ranh giới
-Số request tối đa có giới hạn; không được rơi vào vòng lặp cursor lặp
+Every item satisfies filter + tenant
+Every adjacent pair has the right order (no unexpected increases)
+No duplicate IDs across all pages
+Set of IDs across all pages = expected ID set
+If hasNext = true: nextCursor is present, and the cursor continues accurately
+If hasNext = false: no further records remain beyond the boundary
+Maximum number of requests is bounded; never fall into a repeating cursor loop
 ```
 
-Ví dụ với so sánh từ mới đến cũ:
+Example comparing newest-to-oldest:
 
 ```java
-// Các OrderDto được thu thập từ toàn bộ các trang trên fixture tĩnh.
+// OrderDto items collected across all pages on a static fixture.
 for (int i = 1; i < items.size(); i++) {
     OrderDto previous = items.get(i - 1);
     OrderDto current = items.get(i);
@@ -136,7 +136,7 @@ for (int i = 1; i < items.size(); i++) {
         || (byTime == 0
             && previous.orderId().compareTo(current.orderId()) > 0);
 
-    assertTrue(ordered, "Thứ tự phải giảm dần và không có khóa trùng");
+    assertTrue(ordered, "Order must be strictly descending with no duplicate keys");
 }
 
 assertEquals(
@@ -145,59 +145,59 @@ assertEquals(
 );
 ```
 
-Đoạn trên giả định `OrderDto` đã khai báo với các getter kiểu record và `orderId` so sánh lexicographic đúng theo quy tắc database. Nếu DB áp dụng collation khác hoặc `orderId` là kiểu nhị phân, phép so sánh trong test phải dùng đúng comparator tương ứng.
+This snippet assumes `OrderDto` is declared with record-style getters and `orderId` compares lexicographically matching database rules. If the DB applies a different collation or `orderId` is binary, the test's comparison must use the matching comparator.
 
-Ngoài bất biến về dữ liệu, kiểm tra:
+Beyond data invariants, check:
 
-- Trường hợp **0**, **1**, **limit - 1**, **limit**, **limit + 1** và nhiều trang.
-- `limit=0`, số âm, không phải số, vượt ngưỡng và không truyền `limit`.
-- Thứ tự tăng và giảm nếu API hỗ trợ cả hai, bao gồm tie-breaker.
-- Cursor rỗng/sai định dạng/bị chỉnh sửa/hết hạn và cursor của tenant/filter khác.
-- Trường hợp response rút gọn (projection): vẫn có đủ khóa để tạo cursor nhưng không lộ field nội bộ ngoài API.
-- Request song song dùng cùng cursor: nếu hợp đồng hỗ trợ retry đọc thì nên cho kết quả tương đương trong điều kiện dữ liệu tĩnh.
-- Bản ghi có kích thước lớn và trang cuối nhỏ; không kéo về vô hạn record trước khi cắt tại Java.
+- Cases for **0**, **1**, **`limit - 1`**, **`limit`**, **`limit + 1`**, and many pages.
+- `limit=0`, negative numbers, non-numeric values, exceeding the maximum, and omitting `limit`.
+- Both ascending and descending orders if supported by the API, including tie-breakers.
+- Empty/malformed/tampered/expired cursors and cursors from another tenant/filter.
+- Projected responses: still include sufficient keys to construct cursors without leaking internal fields outside the API.
+- Concurrent requests using the same cursor: if the contract supports read retries, they should yield equivalent results on static data.
+- Large records and small final pages; never pull unbounded records into Java before slicing.
 
-## 6. Offset pagination: kiểm thử bản ghi bị dịch chuyển
+## 6. Offset Pagination: Testing Shifted Records
 
-Với offset:
+With offset:
 
 ```sql
--- Pseudocode: cú pháp thực phụ thuộc NoSQL
+-- Pseudocode: actual syntax depends on NoSQL engine
 ORDER BY createdAt DESC, orderId DESC
 SKIP 3 LIMIT 3
 ```
 
-Giả sử trang 1 đã trả `[o-09, o-08, o-07]`. **Trước khi đọc trang 2**, tạo `o-10` mới hơn tất cả:
+Suppose page 1 returned `[o-09, o-08, o-07]`. **Before reading page 2**, insert `o-10`, newer than all others:
 
 ```text
-Trước chèn: [09,08,07 | 06,05,04 | 03,02,01]
-Sau chèn:  [10,09,08 | 07,06,05 | 04,03,02 | 01]
-Trang 2 offset=3: [07,06,05]
-                         ^^ o-07 đã có ở trang 1
+Before insert: [09,08,07 | 06,05,04 | 03,02,01]
+After insert:  [10,09,08 | 07,06,05 | 04,03,02 | 01]
+Page 2 offset=3: [07,06,05]
+                  ^^ o-07 already appeared on page 1
 ```
 
-Kết quả `o-07` xuất hiện hai lần, dù mỗi query riêng lẻ đều trả đúng tập tại thời điểm thực thi. Nếu xóa `o-09` trước trang 2:
+As a result, `o-07` appears twice, even though each individual query returned the exact set at its execution instant. If `o-09` is deleted before page 2:
 
 ```text
-Sau xóa: [08,07,06 | 05,04,03 | 02,01]
-Trang 2 offset=3: [05,04,03]
-                       ^ o-06 bị bỏ qua
+After delete: [08,07,06 | 05,04,03 | 02,01]
+Page 2 offset=3: [05,04,03]
+                  ^ o-06 was skipped
 ```
 
-**Bài test phải nêu rõ kỳ vọng:** với offset và dữ liệu đang thay đổi, duplicate/missing có thể là giới hạn đã chấp nhận. Nếu sản phẩm yêu cầu không trùng/không thiếu trong điều kiện chèn/xóa, phải đổi chiến lược phân trang hoặc đảm bảo snapshot; test không thể làm offset có tính chất mà thiết kế không có.
+**Tests must declare expectations clearly:** with offset pagination on mutating data, duplicates/skips may be an accepted limitation. If the product requires zero duplicates/skips under inserts/deletes, change the pagination strategy or provide snapshots; tests cannot endow offset pagination with properties the design lacks.
 
-Ngoài ra, dùng fixture 100.000 bản ghi và kiểm tra trang sâu; `skip`/offset lớn có thể đòi database duyệt, sắp xếp hoặc bỏ qua nhiều phần tử. Đo query plan, p95 latency và tài nguyên, không kết luận hiệu năng chỉ từ số bản ghi trả về.
+Additionally, use a 100,000-record fixture and test deep pages; large `skip`/offsets may force the database to scan, sort, or skip many elements. Measure query plans, p95 latency, and resources rather than judging performance solely by the number of returned records.
 
-## 7. Keyset pagination: kiểm thử ranh giới khóa
+## 7. Keyset Pagination: Testing Key Boundaries
 
-Với sắp xếp giảm dần theo `createdAt, orderId`, giả sử bản ghi cuối ở trang trước là:
+With descending order by `createdAt, orderId`, suppose the last record on the previous page was:
 
 ```text
 lastCreatedAt = 2026-11-28T11:00:00Z
-lastOrderId    = "o-07"
+lastOrderId   = "o-07"
 ```
 
-Điều kiện đúng cho trang tiếp theo:
+The right condition for the next page is:
 
 ```sql
 WHERE createdAt < :lastCreatedAt
@@ -206,44 +206,44 @@ ORDER BY createdAt DESC, orderId DESC
 LIMIT :limit
 ```
 
-Đặc biệt kiểm tra lỗi thường gặp:
+Specifically check common mistakes:
 
-| Cách viết | Lỗi |
+| Implementation | Bug |
 |---|---|
-| Chỉ `createdAt < lastCreatedAt` | Bỏ qua `o-06` có cùng timestamp |
-| Dùng `createdAt <= lastCreatedAt` mà không có khóa phụ | Lặp bản ghi ở ranh giới |
-| Trộn dấu `>` với `DESC` | Đi sai hướng, trả bản ghi cũ/mới ngoài dự kiến |
-| Dùng khóa phụ nhưng không `ORDER BY` cùng hai khóa | Ranh giới cursor không tương ứng với thứ tự kết quả |
-| Dùng ID không duy nhất hoặc biến động | Trùng/mất bản ghi |
-| Dùng timestamp làm tròn khi mã hóa cursor | Các bản ghi cùng mili/micro giây bị phân nhóm sai |
+| Only `createdAt < lastCreatedAt` | Skips `o-06` sharing the same timestamp |
+| `createdAt <= lastCreatedAt` without secondary key | Duplicates boundary records |
+| Mixing `>` with `DESC` | Moves in the wrong direction, returning unexpected older/newer records |
+| Secondary key in filter but omitted from `ORDER BY` | Cursor boundary does not match result ordering |
+| Non-unique or mutable ID | Duplicate/skipped records |
+| Rounding timestamps when encoding cursor | Records in the same milli/microsecond get misgrouped |
 
-### 7.1. Chèn, xóa và sửa dữ liệu với keyset
+### 7.1. Inserts, Deletes, and Updates with Keyset
 
-Giả sử đã đọc trang 1 `[o-09, o-08, o-07]`:
+Suppose page 1 `[o-09, o-08, o-07]` was read:
 
-| Thay đổi trước trang 2 | Hành vi có thể mong đợi với keyset giảm dần | Điều cần test |
+| Mutation before page 2 | Expected behavior under descending keyset | What to test |
 |---|---|---|
-| Chèn `o-10` mới hơn `o-09` | Không xuất hiện ở các trang tiếp theo của phép duyệt hiện tại | Không chen kết quả mới vào phía trước cursor |
-| Chèn `o-05b` với khóa nhỏ hơn `o-07` | Có thể xuất hiện ở trang sau | Hợp đồng live view có cho phép bản ghi phát sinh “phía sau” không? |
-| Xóa `o-07` (bản ghi cuối trang 1) | Vẫn có thể duyệt tiếp theo giá trị cursor đã lưu | Không yêu cầu lookup bản ghi cursor đang tồn tại |
-| Xóa `o-06` | Trang tiếp theo tự lấp bằng bản ghi còn lại | Không có ô trống giả hoặc vòng lặp |
-| Đổi trạng thái không ảnh hưởng sort/filter | Bản ghi có thể trả nội dung mới hơn | Tách tính đúng membership với tính nhất quán giá trị |
-| Sửa `createdAt`/khóa sort | Bản ghi có thể di chuyển qua ranh giới và bị bỏ sót hoặc lặp | Cần policy bất biến khóa hoặc snapshot |
-| Đổi field tham gia filter (ví dụ status) | Membership có thể đổi giữa hai trang | Công bố và kiểm thử cách hiểu live view |
+| Insert `o-10` newer than `o-09` | Does not appear on later pages of the current traversal | New results do not intrude ahead of the cursor |
+| Insert `o-05b` with key smaller than `o-07` | May appear on a later page | Does the live-view contract permit records born "behind" the cursor? |
+| Delete `o-07` (last record of page 1) | Can still continue from the saved cursor values | Does not require looking up the cursor's anchor record |
+| Delete `o-06` | Next page naturally fills with remaining records | No phantom gaps or loops |
+| Update status not affecting sort/filter | Record may return newer content | Separate membership correctness from value consistency |
+| Modify `createdAt`/sort key | Record may cross boundary and be skipped or duplicated | Requires key-immutability policy or snapshot |
+| Modify filtered field (e.g., status) | Membership can change between pages | Declare and test live-view semantics |
 
-**Keyset không tự tạo snapshot.** Nếu cần “xuất danh sách đúng y nguyên tại thời điểm bắt đầu”, phải có cơ chế khác: snapshot đọc có thời hạn được hỗ trợ, watermark được định nghĩa đúng theo nghiệp vụ, tập ID được cố định, hoặc một job export/materialized result. Watermark chỉ chặn một số dữ liệu mới; nó không cố định các thao tác xóa hay cập nhật khóa/filter.
+**Keyset does not automatically create a snapshot.** If you need "export the exact list as of start time," use a different mechanism: a supported time-bounded read snapshot, a properly business-defined watermark, a fixed ID set, or an export/materialized job. A watermark blocks only certain new entries; it does not freeze deletes or updates to sort/filter keys.
 
-### 7.2. Kiểm tra cursor độc lập với bản ghi mốc
+### 7.2. Testing That the Cursor Is Independent of the Anchor Record
 
-Một triển khai lỗi có thể đưa ID của bản ghi cuối vào cursor rồi ở trang tiếp theo đi tìm bản ghi đó để biết timestamp. Nếu bản ghi mốc bị xóa, API trả lỗi hoặc quay lại trang 1. Test: lấy trang đầu, **xóa bản ghi cuối**, dùng lại cursor và xác nhận vẫn tiếp tục theo chính hai khóa đã được lưu trong cursor (nếu đó là hợp đồng API).
+A buggy implementation might store only the last record's ID in the cursor and then look up that record on the next page to read its timestamp. If that anchor record is deleted, the API throws an error or restarts from page 1. Test: fetch page 1, **delete the last record**, reuse the cursor, and verify traversal continues from the two keys stored in the cursor (if that is the API contract).
 
-Token cursor nên là cấu trúc opaque được kiểm chứng, ví dụ chứa version, cặp khóa chính xác, chiều sort, filter hash, tenant và expiry; ký số bằng HMAC hoặc cơ chế tương đương để phát hiện sửa đổi. Không xem Base64 là biện pháp xác thực.
+The cursor token should be a verified opaque structure—e.g., containing version, exact key pair, sort direction, filter hash, tenant, and expiry—signed with HMAC or equivalent to detect tampering. Do not treat Base64 as an authentication mechanism.
 
-## 8. Ví dụ kiểm thử tích hợp MongoDB bằng Java và JUnit 5
+## 8. MongoDB Integration Test Example with Java and JUnit 5
 
-Ví dụ này kiểm thử **thuật toán keyset thực sự với MongoDB**, không tự giả lập hành vi sort bằng danh sách Java. Giả định dự án đã có JUnit 5, MongoDB Java Sync Driver và Testcontainers MongoDB; Docker khả dụng khi chạy test. Container dùng version minh họa; trong dự án thật nên chọn version tương ứng môi trường triển khai.
+This example tests **the actual keyset algorithm against MongoDB**, without simulating sort behavior using a Java list. It assumes the project has JUnit 5, MongoDB Java Sync Driver, and Testcontainers MongoDB, with Docker available at runtime. The container uses an illustrative version; in real projects, pick a version matching your deployment environment.
 
-### 8.1. Repository mẫu có `limit + 1` để xác định trang tiếp theo
+### 8.1. Sample Repository Using `limit + 1` to Detect the Next Page
 
 ```java
 import static com.mongodb.client.model.Filters.*;
@@ -310,9 +310,9 @@ final class OrderPages {
 }
 ```
 
-Ví dụ giữ `ObjectId` và `Date` trong cấu trúc cursor **nội bộ để dễ kiểm thử**. API HTTP thật nên đóng gói cursor thành token được xác thực và ràng buộc filter/tenant. Hàm mẫu không thực hiện bảo vệ token, timeout hay kiểm tra authorization; các kiểm thử contract ở tầng API cần bổ sung những phần này.
+The example keeps `ObjectId` and `Date` in an **internal cursor structure for testability**. A real HTTP API should serialize the cursor into an authenticated token bound to the filter and tenant. The sample helper does not implement token protection, timeouts, or authorization checks; API-level contract tests must cover those.
 
-### 8.2. Test dữ liệu tĩnh có timestamp trùng
+### 8.2. Static Data Test with Tied Timestamps
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -389,11 +389,11 @@ class MongoOrderPaginationIT {
 }
 ```
 
-Đây là test **integration** vì truy vấn chạy trên MongoDB thật trong container. Trong pipeline CI có thể cần cấu hình truy cập Docker. Có thể bổ sung test tạo index `{customerId:1, createdAt:-1, _id:-1}` và phân tích `explain` để xác nhận hiệu năng, nhưng tính đúng trang không được quyết định chỉ bằng việc index có tồn tại.
+This is an **integration** test because the query executes against real MongoDB inside a container. CI pipelines may need Docker access configured. You can add tests creating the `{customerId:1, createdAt:-1, _id:-1}` index and analyzing `explain` to verify performance, though page correctness must not depend solely on whether the index exists.
 
-### 8.3. Kiểm thử thay đổi giữa trang 1 và trang 2
+### 8.3. Testing Mutations Between Page 1 and Page 2
 
-Thêm vào cùng lớp kiểm thử (một collection riêng để tránh ảnh hưởng test khác):
+Add to the same test class (using a separate collection to avoid affecting other tests):
 
 ```java
 @Test
@@ -421,13 +421,13 @@ void newlyInsertedHeadDoesNotReappearAfterCursor() {
                 .map(d -> d.getObjectId("_id")).toList()
         );
 
-        // Một đơn hàng mới nằm trước ranh giới của trang đã đọc.
+        // A new order placed ahead of the already-read page boundary.
         orders.insertOne(new Document("_id", id(5))
             .append("customerId", "c42")
             .append("createdAt", new Date(base.getTime() + 1000))
             .append("status", "NEW"));
 
-        // Xóa ngay bản ghi mốc; cursor phải dùng giá trị đã giữ.
+        // Immediately delete the anchor record; cursor must use retained key values.
         orders.deleteOne(new Document("_id", id(3)));
 
         OrderPage second =
@@ -442,11 +442,11 @@ void newlyInsertedHeadDoesNotReappearAfterCursor() {
 }
 ```
 
-Đặt phương thức kiểm thử này **bên trong lớp** `MongoOrderPaginationIT` ở mục 8.2, trước dấu `}` kết thúc lớp; nó dùng lại `mongo` và hàm `id` đã định nghĩa. Phép thử xác nhận hai tính chất: ID mới ở đầu không chen vào trang sau, và xóa bản ghi làm mốc không khiến cursor mất hiệu lực. Nó **không** xác nhận snapshot cho mọi thay đổi dữ liệu.
+Place this test method **inside the `MongoOrderPaginationIT` class** from Section 8.2, before the closing `}`; it reuses `mongo` and the `id` helper. The test verifies two properties: a new ID at the head does not intrude into subsequent pages, and deleting the anchor record does not invalidate the cursor. It does **not** verify snapshot semantics across arbitrary data mutations.
 
-## 9. Redis: kiểm thử sorted set có score trùng và phần tử biến động
+## 9. Redis: Testing Sorted Sets with Tied Scores and Mutating Members
 
-Redis không có một lệnh phân trang chung cho mọi kiểu dữ liệu. Với danh sách có thứ tự, **sorted set** thường được sử dụng:
+Redis has no single universal pagination command for all data types. For ordered lists, **sorted sets** are commonly used:
 
 ```redis
 ZADD orders:feed 100 o-09 90 o-08 90 o-07 90 o-06 80 o-05
@@ -454,24 +454,24 @@ ZRANGE orders:feed 0 2 REV WITHSCORES
 ZRANGE orders:feed 3 5 REV WITHSCORES
 ```
 
-Từ Redis 6.2, `ZRANGE ... REV` có thể dùng để lấy thứ tự giảm dần. Với các member có cùng score, Redis sử dụng thứ tự từ điển của member để phân biệt, và chiều duyệt đảo ngược thứ tự tương ứng. **Test không được giả định kết quả tie bằng thứ tự chèn**.
+Since Redis 6.2, `ZRANGE ... REV` can retrieve descending order. For members sharing the same score, Redis breaks ties lexicographically by member, and reverse traversal reverses that tie-break order accordingly. **Tests must not assume tied results follow insertion order.**
 
-Kịch bản cần thử:
+Scenarios to test:
 
-1. Có nhiều member cùng score, trong đó một nhóm tie vượt qua ranh giới của hai trang.
-2. Chèn member với score cao hơn giữa trang 1 và trang 2: offset/rank pagination có thể lặp.
-3. `ZREM` member trước trang 2: offset có thể bỏ sót.
-4. `ZADD` thay đổi score của member đã đọc hoặc chưa đọc: member có thể di chuyển qua ranh giới.
-5. Member bị xóa khỏi sorted set nhưng giá trị chi tiết vẫn còn ở hash khác (hoặc ngược lại); API phải xử lý tham chiếu thiếu.
-6. Nhiều client cập nhật cùng sorted set: kiểm thử order và membership theo hợp đồng live view.
+1. Multiple members with the same score, where a tied group straddles a page boundary.
+2. Inserting a member with a higher score between page 1 and page 2: offset/rank pagination may repeat items.
+3. `ZREM` on a member before page 2: offset pagination may skip items.
+4. `ZADD` updating the score of an already-read or unread member: the member may cross boundaries.
+5. Member removed from the sorted set while its detail record still remains in another hash (or vice versa); the API must handle missing references.
+6. Multiple clients updating the same sorted set: test order and membership per the live-view contract.
 
-Nếu dùng keyset theo score, **chỉ lưu score là không đủ** khi nhiều member cùng score. Cần có chiến lược xử lý cả thành viên đồng điểm, chẳng hạn cursor chứa cặp `(score, member)` và truy vấn đúng thứ tự kết hợp; hoặc thiết kế key có thứ tự duy nhất phù hợp. Redis không có phép lọc keyset theo cặp `(score, member)` tương đương SQL trên mọi phiên bản/cấu trúc, nên cần kiểm thử phương pháp triển khai cụ thể, tránh viết một lệnh `BYSCORE` rồi tự cho là đã xử lý tie. Không gộp score và ID vào một số floating-point nếu có nguy cơ mất độ chính xác.
+If using keyset pagination by score, **storing only the score is insufficient** when multiple members share scores. You need a strategy handling tied members—such as a cursor holding `(score, member)` and querying the combined order accurately, or designing keys with naturally unique ordering. Redis does not provide a SQL-equivalent `(score, member)` keyset filter across all versions/structures, so test your specific implementation method rather than writing a `BYSCORE` command and assuming ties are solved. Do not pack both score and ID into a single floating-point number if precision loss is possible.
 
-**Không dùng `SCAN` như phân trang ổn định cho UI.** SCAN là cơ chế duyệt key với cursor, có thể trả số phần tử biến động hoặc trùng khi tập dữ liệu đang thay đổi; nó không cung cấp thứ tự sản phẩm. Dùng SCAN cho công cụ duyệt/batch có hợp đồng phù hợp và xử lý duplicate khi cần.
+**Do not use `SCAN` as stable pagination for UI.** `SCAN` is a cursor-based keyspace iterator that can return varying counts or duplicates while the dataset mutates; it provides no product ordering. Use `SCAN` only for traversal/batch tools with appropriate contracts and duplicate handling.
 
-## 10. Cassandra: kiểm thử paging state, partition và consistency
+## 10. Cassandra: Testing Paging State, Partitions, and Consistency
 
-Cassandra phục vụ truy vấn dựa vào partition key và clustering key. Ví dụ bảng:
+Cassandra serves queries based on partition keys and clustering keys. Example table:
 
 ```sql
 CREATE TABLE orders_by_customer (
@@ -483,9 +483,9 @@ CREATE TABLE orders_by_customer (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Với `WHERE customer_id = ?`, các dòng trong một partition được tổ chức theo thứ tự clustering. **Không giả định Cassandra hỗ trợ ORDER BY tùy ý qua nhiều partition hoặc theo một field không thuộc clustering key.**
+With `WHERE customer_id = ?`, rows within a partition are organized in clustering order. **Do not assume Cassandra supports arbitrary `ORDER BY` across multiple partitions or by a non-clustering field.**
 
-Phân trang với DataStax Java Driver 4 sử dụng paging state của truy vấn. Ví dụ code minh họa xử lý **một page của AsyncResultSet**, thay vì duyệt toàn bộ kết quả rồi cắt tại Java:
+Pagination with DataStax Java Driver 4 uses the query's paging state. The following snippet illustrates handling **one page of an `AsyncResultSet`**, rather than fetching all results and slicing in Java:
 
 ```java
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
@@ -509,28 +509,28 @@ stage.thenAccept(result -> {
     );
 
     boolean more = result.hasMorePages();
-    // Tạo response từ ids; paging state cần được quản lý bởi tầng API
-    // nếu muốn duyệt trang qua nhiều HTTP request.
+    // Build response from ids; paging state must be managed by the API layer
+    // when paging across multiple HTTP requests.
 });
 ```
 
-Ở API thật, nếu cần continuation token, lấy paging state được driver cung cấp và áp dụng lại cho **cùng statement, tham số, consistency và ngữ cảnh**; kiểm tra tính tương thích phiên bản và bảo vệ token. Ví dụ trên chỉ minh họa **đọc đúng một trang**, không giả vờ đã triển khai token truyền qua HTTP.
+In a real API, if continuation tokens are needed, extract the driver-provided paging state and reapply it to **the exact same statement, parameters, consistency, and context**; verify version compatibility and protect the token. The snippet above illustrates **reading a single page**, not an HTTP token-passing implementation.
 
-Test quan trọng cho Cassandra:
+Key tests for Cassandra:
 
-- Trang tiếp theo sau **rất nhiều bản ghi trong cùng partition**; kiểm tra phần tử cuối/đầu và không lặp trên dữ liệu tĩnh.
-- Paging state với query/filter khác, partition khác, tenant khác; API phải chặn dùng sai ngữ cảnh.
-- Thay đổi dữ liệu giữa các page: paging state **không phải snapshot nhất quán**, nên cần kiểm tra hành vi được chấp nhận.
-- Một replica hỏng và các consistency level khác nhau; tách `UnavailableException`, timeout và lỗi client.
-- Cấu hình page size không đồng nghĩa số record HTTP đã trả nếu tầng ứng dụng tự động fetch trang tiếp theo.
-- Partition lớn, tombstone hoặc dữ liệu không đồng đều: test timeout và chi phí các trang sâu.
-- Truy vấn có timestamp trùng: clustering key phụ `order_id` bảo đảm thứ tự xác định theo comparator được khai báo.
+- Next pages across **many records in the same partition**; check first/last elements and zero duplicates on static data.
+- Paging state used with a different query/filter, partition, or tenant; the API must reject cross-context reuse.
+- Data mutating between pages: paging state **is not a consistent snapshot**, so verify acceptable behavior.
+- A failing replica and varying consistency levels; separate `UnavailableException`, timeouts, and client errors.
+- Configured page size does not equal HTTP record count if the application layer automatically fetches subsequent pages.
+- Large partitions, tombstones, or skewed data: test timeouts and cost on deep pages.
+- Queries with tied timestamps: secondary clustering key `order_id` ensures deterministic order per the declared comparator.
 
-Các thao tác ghi/chèn đồng thời giữa các lần đọc có thể khiến kết quả trang không phản ánh một thời điểm duy nhất; nếu nghiệp vụ cần snapshot, cần giải pháp lưu tập kết quả hoặc cơ chế nhất quán riêng đã được thiết kế và kiểm chứng.
+Concurrent writes/inserts between reads can cause page results not to reflect a single instant; if the business needs snapshots, a dedicated result-set storage or consistency mechanism must be designed and tested.
 
-## 11. Neo4j: kiểm thử ORDER BY, keyset và fan-out của graph
+## 11. Neo4j: Testing `ORDER BY`, Keyset, and Graph Fan-Out
 
-Truy vấn có thứ tự xác định và filter tenant/customer:
+Query with deterministic ordering and tenant/customer filter:
 
 ```cypher
 MATCH (o:Order {customerId: $customerId})
@@ -539,7 +539,7 @@ ORDER BY createdAt DESC, orderId DESC
 LIMIT $limit
 ```
 
-Trang tiếp theo dùng keyset:
+Next page using keyset:
 
 ```cypher
 MATCH (o:Order {customerId: $customerId})
@@ -550,9 +550,9 @@ ORDER BY createdAt DESC, orderId DESC
 LIMIT $limit
 ```
 
-Dùng truy vấn đầu khi chưa có cursor. Nếu `orderId` là chuỗi, điều kiện so sánh phải trùng quy tắc thứ tự và kiểu dữ liệu thực tế. Nên kiểm tra plan bằng `EXPLAIN`/`PROFILE` khi dữ liệu lớn và tạo index phù hợp với truy vấn.
+Use the first query when no cursor is supplied. If `orderId` is a string, comparison conditions must match actual ordering rules and data types. Inspect plans with `EXPLAIN`/`PROFILE` on large datasets and create indexes matching the query.
 
-Khác với truy vấn document, một truy vấn đồ thị có thể tạo **nhiều hàng cho cùng một node** do nhiều quan hệ:
+Unlike document queries, a graph query can produce **multiple rows for the same node** due to multiple relationships:
 
 ```cypher
 MATCH (o:Order)-[:HAS_ITEM]->(i:Item)
@@ -561,37 +561,37 @@ ORDER BY orderId DESC
 LIMIT 20
 ```
 
-Nếu một đơn hàng có 10 dòng hàng, `LIMIT 20` giới hạn **hàng sau MATCH**, không bảo đảm 20 đơn hàng duy nhất. Test phải bắt lỗi nhân bản do fan-out, và triển khai có thể cần chọn node đơn hàng trước, sau đó truy vấn chi tiết, hoặc dùng `DISTINCT`/aggregation đúng vị trí với sort.
+If an order has 10 line items, `LIMIT 20` limits **rows after `MATCH`**, not guaranteeing 20 distinct orders. Tests must catch fan-out duplication bugs, and implementations may need to select order nodes first before querying details, or place `DISTINCT`/aggregation properly relative to sorting.
 
-Bộ test Neo4j nên có:
+A Neo4j test suite should include:
 
-- Hai node cùng timestamp, một khóa orderId duy nhất; phân trang ranh giới tie.
-- Một node có nhiều relationship; kiểm tra không nhân đôi đơn hàng trong danh sách.
-- Thêm/xóa relationship giữa các trang; xác định membership có bị ảnh hưởng hay không.
-- Sửa field sort của node; ghi nhận duplicate/missing có thể phát sinh khi dùng live keyset.
-- Chuyển writer/reader trong cluster; xác nhận transaction retry và tính mới dữ liệu phù hợp yêu cầu.
-- Truy vấn quá sâu/đồ thị fan-out lớn; đo query plan và timeout, không chỉ đếm items trả về.
+- Two nodes with the same timestamp and unique `orderId`s; paginate across the tie boundary.
+- A node with multiple relationships; verify orders are not duplicated in the list.
+- Adding/removing relationships between pages; determine whether membership is affected.
+- Modifying a node's sort field; document duplicates/skips that can arise under live keyset.
+- Writer/reader switches in a cluster; verify transaction retries and data freshness per requirements.
+- Deep traversals/high fan-out graphs; measure query plans and timeouts rather than just counting returned items.
 
-## 12. Ma trận kiểm thử dữ liệu động
+## 12. Dynamic Data Test Matrix
 
-Một ma trận nhỏ, có thể áp dụng cho từng loại NoSQL và cơ chế phân trang:
+A compact matrix applicable across each NoSQL engine and pagination mechanism:
 
-| ID | Thao tác giữa trang 1 và 2 | Offset | Keyset | Paging state |
+| ID | Mutation between page 1 and 2 | Offset | Keyset | Paging state |
 |---|---|---|---|---|
-| D1 | Không thay đổi | Không trùng/không thiếu | Không trùng/không thiếu | Không trùng/không thiếu theo truy vấn và dữ liệu tĩnh |
-| D2 | Chèn phía trước ranh giới | Có thể trùng | Thường không chen vào trang sau | Phụ thuộc engine; không mặc định snapshot |
-| D3 | Xóa phía trước ranh giới | Có thể thiếu | Không cần bù offset | Phụ thuộc engine |
-| D4 | Chèn phía sau ranh giới | Có thể xuất hiện | Có thể xuất hiện | Phụ thuộc engine |
-| D5 | Sửa khóa sort cho một bản ghi | Có thể trùng/thiếu | Có thể trùng/thiếu | Phụ thuộc engine |
-| D6 | Nhiều bản ghi có cùng khóa chính sort | Không ổn định nếu thiếu tie-break | Bỏ sót nếu cursor thiếu tie-break | Xác nhận clustering/order tương ứng |
-| D7 | Bản ghi ranh giới bị xóa | Offset tiếp tục theo vị trí hiện tại | Có thể tiếp tục theo cặp khóa trong token | Kiểm chứng trạng thái thực tế của driver |
-| D8 | Một replica/node failover giữa hai trang | Có thể lỗi hoặc đổi kết quả | Có thể lỗi hoặc đổi kết quả | Có thể lỗi hoặc cần token hợp lệ/khởi tạo lại |
+| D1 | No change | No duplicates/no skips | No duplicates/no skips | No duplicates/no skips for query and static data |
+| D2 | Insert ahead of boundary | Can duplicate | Usually does not intrude into later pages | Engine-dependent; do not assume snapshot |
+| D3 | Delete ahead of boundary | Can skip | No offset shift compensation needed | Engine-dependent |
+| D4 | Insert behind boundary | Can appear | Can appear | Engine-dependent |
+| D5 | Modify primary sort key of a record | Can duplicate/skip | Can duplicate/skip | Engine-dependent |
+| D6 | Multiple records share primary sort key | Unstable without tie-breaker | Skips if cursor lacks tie-breaker | Verify clustering/ordering accordingly |
+| D7 | Boundary record deleted | Offset proceeds by current position | Can proceed via key pair stored in token | Verify actual driver behavior |
+| D8 | Replica/node failover between two pages | Can error or change results | Can error or change results | Can error or require valid token/restart |
 
-Bảng mô tả các **rủi ro và xu hướng**, không phải bảo đảm chung cho mọi database. Trong mỗi test phải ghi rõ mức nhất quán, thời điểm mutation, loại khóa, định tuyến node và expectation đã thống nhất cho API.
+The table describes **risks and tendencies**, not universal guarantees across all databases. Every test must document consistency level, mutation timing, key types, node routing, and the agreed API expectations.
 
-### 12.1. Test đồng thời có thể tái lập
+### 12.1. Reproducible Concurrent Tests
 
-Không nên để hai thread chạy tự do rồi khẳng định thiếu/trùng là lỗi; điều đó tạo test không ổn định. Cần barrier rõ ràng:
+Do not let two threads race freely and claim skips/duplicates are bugs; that produces flaky tests. Use explicit barriers:
 
 ```mermaid
 sequenceDiagram
@@ -599,192 +599,192 @@ sequenceDiagram
     participant R as Reader
     participant W as Writer
     participant D as NoSQL
-    T->>R: Đọc trang 1
-    R->>D: Query lần 1
+    T->>R: Read page 1
+    R->>D: Query 1
     D-->>R: items + cursor
-    R-->>T: Trang 1 hoàn tất
-    T->>W: Áp dụng mutation đã định
+    R-->>T: Page 1 complete
+    T->>W: Apply planned mutation
     W->>D: Insert / update / delete
-    D-->>W: Đã ghi theo consistency cấu hình
-    W-->>T: Mutation được xác nhận
-    T->>R: Đọc trang 2 bằng cursor
-    R->>D: Query lần 2
-    D-->>R: Trang 2
-    R-->>T: Kết quả để đối chiếu hợp đồng
+    D-->>W: Written per configured consistency
+    W-->>T: Mutation confirmed
+    T->>R: Read page 2 with cursor
+    R->>D: Query 2
+    D-->>R: Page 2
+    R-->>T: Results to check against contract
 ```
 
-Ở đây, mỗi bước chỉ chuyển tiếp sau khi thao tác trước đã xác nhận thành công theo chính sách ghi yêu cầu. Nếu dùng replication bất đồng bộ hoặc consistency yếu, cần tách test “đã ACK ghi” khỏi test “đã nhìn thấy ghi ở đường đọc”, tránh kết luận sai từ propagation delay.
+Here each step advances only after the prior operation confirms success per the required write policy. With asynchronous replication or weak consistency, separate "write ACKed" tests from "write visible on read path" tests to avoid misinterpreting propagation delay.
 
-### 12.2. Sửa trường tham gia filter và khóa thứ tự
+### 12.2. Modifying Filtered Fields and Sort Keys
 
-Không chỉ kiểm thử insert/delete. Ví dụ filter `status=PAID`: sau trang 1, đổi `o-06` từ `NEW` sang `PAID`. Nếu nó có khóa sort ở sau cursor, live view có thể đưa nó vào trang 2. Nếu đổi `o-08` từ `PAID` sang `CANCELLED`, nó đã được nhìn thấy ở trang 1 nhưng không còn thuộc tập mới. Không nên kết luận “snapshot sai” nếu API chưa từng cam kết snapshot.
+Do not test only inserts/deletes. For example, with filter `status=PAID`: after page 1, change `o-06` from `NEW` to `PAID`. If its sort key falls behind the cursor, a live view may include it on page 2. If `o-08` changes from `PAID` to `CANCELLED`, it was already seen on page 1 even though it no longer belongs to the new set. Do not conclude "snapshot is broken" if the API never promised snapshot semantics.
 
-Với khóa tạo `createdAt`, tốt nhất hạn chế thay đổi sau khi tạo và dùng khóa phụ bất biến. Nhưng ngay cả khi khóa sort bất biến, **delete, backfill và đổi field lọc** vẫn có thể làm tập kết quả thay đổi.
+For creation keys like `createdAt`, it is best to forbid updates after creation and use an immutable secondary key. Even with immutable sort keys, **deletes, backfills, and filter-field updates** can still change the result set.
 
-## 13. Test cursor như một ranh giới bảo mật và độ tin cậy
+## 13. Testing Cursors as a Security and Reliability Boundary
 
-Cursor thường chứa thông tin đủ để tiếp tục truy vấn. Test API phải coi nó là input không tin cậy, kể cả khi endpoint chỉ phục vụ nội bộ.
+Cursors often encode information sufficient to resume a query. API tests must treat cursors as untrusted input, even on internal-only endpoints.
 
-| Case | Kết quả API mong muốn |
+| Case | Expected API result |
 |---|---|
-| Token hợp lệ, cùng tenant/filter/sort | Trả trang tiếp theo đúng hướng |
-| Token bị đổi một ký tự hoặc sai chữ ký | Trả lỗi input hợp lệ theo hợp đồng, ví dụ HTTP 400 |
-| Token của tenant A dùng cho tenant B | Từ chối, không rò rỉ dữ liệu tenant A |
-| Token của filter `PAID` dùng cho `NEW` | Từ chối hoặc bắt đầu traversal mới theo contract, không âm thầm nối sai |
-| Token đã hết hạn | Trả lỗi hết hạn hoặc yêu cầu bắt đầu lại, có mã lỗi rõ |
-| Token của schema/version khác | Xử lý theo chính sách tương thích, không parse tùy tiện |
-| `limit` tăng bất thường | Chặn mức max trên server |
-| Token rất dài, định dạng lỗi, Unicode bất thường | Từ chối nhanh, không làm parser tốn nhiều CPU/heap |
-| Dùng lại cursor hợp lệ trong tập dữ liệu tĩnh | Kết quả ổn định theo hợp đồng |
-| Dùng cursor cũ sau migration/query đổi schema | Báo không tương thích hoặc hỗ trợ migration có kiểm thử |
+| Valid token, matching tenant/filter/sort | Returns next page in the right direction |
+| Token with one altered character or bad signature | Returns validation error per contract, e.g., HTTP 400 |
+| Tenant A's token used for Tenant B | Rejected; leaks zero Tenant A data |
+| Token for `PAID` filter used with `NEW` | Rejected or starts fresh traversal per contract; never silently mixes |
+| Expired token | Returns expiration error or restart prompt with clear error code |
+| Token from another schema/version | Handled per compatibility policy; never parsed arbitrarily |
+| Abnormally large `limit` | Capped at server maximum |
+| Very long, malformed, or unusual Unicode token | Rejected fast without excessive CPU/heap in parser |
+| Reusing a valid cursor on static data | Consistent results per contract |
+| Old cursor used after schema/query migration | Reports incompatibility or supports tested migration |
 
-Khi so sánh cursor ở test, không phụ thuộc vào **nội dung mã hóa nội bộ** nếu API công bố token opaque; thay vào đó kiểm tra hành vi trang tiếp theo và phản ứng với token không hợp lệ. Nên có test unit riêng cho việc ký/giải mã token có version và TTL.
+When comparing cursors in tests, do not depend on **internal encoded contents** if the API specifies opaque tokens; instead verify next-page behavior and responses to invalid tokens. Add dedicated unit tests for versioned, TTL-bound token signing and decoding.
 
-Tránh trả raw database paging state chưa được bảo vệ khi nó liên quan tới thông tin nội bộ, tenant hoặc query; token nên được đóng gói theo hợp đồng API và giới hạn thời gian sử dụng.
+Avoid returning raw unprotected database paging state when it exposes internal info, tenant data, or queries; wrap tokens according to the API contract with bounded lifetimes.
 
-## 14. Kiểm thử tính nhất quán qua nhiều trang
+## 14. Testing Multi-Page Consistency
 
-Có nhiều yêu cầu sản phẩm khác nhau, cần phân biệt trước khi đánh giá kết quả:
+Different product requirements exist and must be distinguished before evaluating results:
 
-| Hợp đồng | Cách hiểu | Cách test |
+| Contract | Meaning | How to test |
 |---|---|---|
-| **Live/best effort** | Trang sau dựa trên dữ liệu hiện hành và ranh giới cursor | Chèn/xóa/sửa có kiểm soát, chỉ assert các bất biến được cam kết |
-| **High-water mark** | Không lấy những bản ghi có khóa lớn hơn mốc ban đầu | Chèn dữ liệu mới sau khi bắt đầu; xác nhận không lọt vào kết quả nếu khóa vượt mốc |
-| **Snapshot** | Tập bản ghi và giá trị được cố định theo thời điểm/cơ chế snapshot | Chụp expected ở điểm bắt đầu; chèn/xóa/sửa rồi xác nhận các trang phản ánh snapshot |
-| **Export theo batch** | Quét đủ dữ liệu theo quy tắc export, có checkpoint/restart | Theo dõi ID, checkpoint, dedup, tính đầy đủ và khả năng resume |
+| **Live/best effort** | Later pages reflect current data and cursor boundary | Controlled inserts/deletes/updates; assert only promised invariants |
+| **High-water mark** | Exclude records with keys greater than the initial mark | Insert new data after starting; verify excluded if key exceeds mark |
+| **Snapshot** | Record set and values frozen at snapshot time/mechanism | Capture expected set at start; insert/delete/update and verify pages reflect snapshot |
+| **Batch export** | Scan full dataset per export rules with checkpoint/restart | Track IDs, checkpoints, dedup, completeness, and resume capability |
 
-**High-water mark không tự giải quyết deletion/update.** Nếu bản ghi được xóa sau thời điểm bắt đầu, việc giữ khóa trần không bảo đảm đọc lại được giá trị cũ. Tương tự, thao tác chèn backdated có thể tạo bản ghi nằm dưới mốc và lọt vào tập duyệt.
+**High-water mark does not solve deletions/updates.** If a record is deleted after start time, capping the upper key does not guarantee reading old values back. Likewise, backdated inserts can create records below the mark and enter the traversal.
 
-Nếu cần snapshot thực sự, kiểm thử thêm:
+If true snapshots are required, also verify:
 
-1. Thời điểm snapshot được xác định rõ và có giới hạn vòng đời.
-2. Truy vấn trang 1–N dùng đúng snapshot/context đã tạo.
-3. Ghi đồng thời không làm thay đổi membership và giá trị theo định nghĩa snapshot.
-4. Snapshot hết hạn thì trả lỗi rõ; không âm thầm đổi sang dữ liệu live.
-5. Có giới hạn tài nguyên khi giữ snapshot dài, nhất là export số lượng lớn.
+1. Snapshot point-in-time is clearly defined with bounded lifetime.
+2. Pages 1–N execute within the exact snapshot/context created.
+3. Concurrent writes do not alter membership or values as defined by the snapshot.
+4. Expired snapshots fail clearly rather than silently switching to live data.
+5. Resource limits protect long-lived snapshots, especially for large exports.
 
-Không suy rằng `readConcern=majority` của MongoDB, consistency level `QUORUM` của Cassandra hoặc một bookmark Neo4j tự động cung cấp snapshot xuyên nhiều HTTP request; chúng giải quyết những khía cạnh nhất quán khác nhau. Cơ chế snapshot cụ thể phải được xác minh theo phiên bản database, transaction model và vòng đời client.
+Do not assume MongoDB `readConcern=majority`, Cassandra consistency level `QUORUM`, or a Neo4j bookmark automatically provides a snapshot across multiple HTTP requests; they address different consistency aspects. Specific snapshot mechanisms must be verified against database version, transaction model, and client lifecycle.
 
-## 15. Kiểm thử hiệu năng và truy vấn trang sâu
+## 15. Testing Performance and Deep-Page Queries
 
-Một hệ thống có thể trả đúng dữ liệu nhưng quá chậm ở trang sâu, nhất là khi số record tăng hoặc có nhiều key cùng giá trị sort.
+A system may return accurate data yet crawl on deep pages, especially as record counts grow or many keys share the same sort value.
 
-| Đo lường | Lý do cần |
+| Metric | Why it is needed |
 |---|---|
-| p50/p95/p99 latency theo số trang | Phát hiện độ trễ tăng khi duyệt sâu |
-| Database rows/documents scanned | Kiểm tra filter/index, tránh quét dư |
-| Bytes trên đường mạng và JVM allocation | Tránh fetch toàn bộ rồi cắt trong Java |
-| Số query/round-trip mỗi HTTP request | Phát hiện N+1 hoặc fetching không kiểm soát |
-| CPU/heap/GC của Java | Theo dõi page size quá lớn hoặc giữ nhiều trang |
-| Timeouts và retries | Phát hiện request mất dữ liệu do retry hoặc failover |
-| Cursor validation errors | Phát hiện token hết hạn/sai ngữ cảnh trong vận hành |
+| p50/p95/p99 latency by page depth | Detect latency growth during deep traversal |
+| Database rows/documents scanned | Verify filters/indexes and avoid excess scanning |
+| Network bytes and JVM allocation | Avoid fetching everything and slicing in Java |
+| Queries/round-trips per HTTP request | Detect N+1 or uncontrolled fetching |
+| Java CPU/heap/GC | Catch oversized page sizes or retained pages |
+| Timeouts and retries | Catch dropped requests from retries or failovers |
+| Cursor validation errors | Detect expired/mismatched tokens in operations |
 
-Ví dụ so sánh trên dữ liệu 100.000 đơn hàng:
+Example comparison on 100,000 orders:
 
-- Offset 0/1.000/50.000 tại cùng `limit=50`.
-- Keyset trang 1 và trang sâu bằng cursor hợp lệ tại cùng `limit=50`.
-- Trang có nhiều bản ghi trùng timestamp.
-- Trang có projection nhỏ và trang chứa trường blob/mảng lớn.
-- Đọc khi một node NoSQL chậm hoặc failover, đối chiếu response và độ trễ.
+- Offsets 0 / 1,000 / 50,000 at fixed `limit=50`.
+- Keyset page 1 and deep pages using valid cursors at fixed `limit=50`.
+- Pages with many tied timestamps.
+- Pages with small projections vs. pages with large blob/array fields.
+- Reads during a slow NoSQL node or failover, comparing responses and latency.
 
-Dùng cùng phân phối dữ liệu, tenant, index, concurrency và mức consistency để kết quả có thể so sánh. Đo plan thực tế: MongoDB `explain`, Neo4j `PROFILE`, Cassandra metrics/tracing có kiểm soát, Redis metrics độ trễ và lệnh theo cấu trúc key. Không hứa keyset luôn nhanh hơn trong mọi query: index và data model có thể quyết định phần lớn chi phí.
+Keep data distribution, tenant, indexes, concurrency, and consistency level identical so results are comparable. Inspect real plans: MongoDB `explain`, Neo4j `PROFILE`, controlled Cassandra metrics/tracing, and Redis latency/command metrics by key structure. Never promise keyset is always faster for every query: indexes and data models often dominate cost.
 
-## 16. Cấu trúc bộ test đề xuất
+## 16. Recommended Test Suite Structure
 
-Áp dụng các lớp kiểm thử có mục tiêu rõ:
+Apply targeted test layers:
 
-| Lớp | Phạm vi | Ví dụ |
+| Layer | Scope | Examples |
 |---|---|---|
-| Unit test | Encode/decode cursor, comparator, giới hạn input | Token đổi một byte phải bị từ chối |
-| Contract/API test | HTTP status, schema, filter, page size, nextCursor | Tenant B không đọc dữ liệu tenant A |
-| Integration test | Query thật trên MongoDB/Redis/Cassandra/Neo4j | Ties vượt ranh giới và trang cuối |
-| Concurrency test | Mutation giữa các page ở điểm cố định | Chèn head, xóa anchor, sửa khóa sort |
-| Property-based test | Dữ liệu ngẫu nhiên nhưng có seed cố định, nhiều ties | Trên dữ liệu tĩnh, toàn bộ ID xuất hiện đúng một lần |
-| Failure/chaos test | Timeout, failover, replica/node không sẵn sàng | Không trả cursor sai hoặc lặp dữ liệu không kiểm soát |
-| Performance test | Nhiều bản ghi, trang sâu, page size khác nhau | p95 và số record scanned trong ngân sách |
+| Unit test | Cursor encode/decode, comparators, input bounds | Token altered by one byte must be rejected |
+| Contract/API test | HTTP status, schema, filters, page size, `nextCursor` | Tenant B cannot read Tenant A data |
+| Integration test | Real queries on MongoDB/Redis/Cassandra/Neo4j | Ties across boundaries and last pages |
+| Concurrency test | Mutations between pages at fixed sync points | Insert at head, delete anchor, mutate sort key |
+| Property-based test | Fixed-seed random data with many ties | On static data, every ID appears exactly once |
+| Failure/chaos test | Timeouts, failovers, unavailable replicas/nodes | Never returns bad cursors or uncontrolled duplicates |
+| Performance test | Many records, deep pages, varied page sizes | p95 and scanned records within budget |
 
-### 16.1. Property-based testing cho dữ liệu tĩnh
+### 16.1. Property-Based Testing for Static Data
 
-Sinh các tập dữ liệu với `N=0..1000`, timestamp ngẫu nhiên từ tập nhỏ (để cố tình tạo tie), ID duy nhất và tenant khác nhau. Với mỗi seed:
+Generate datasets with `N=0..1000`, timestamps drawn from a small pool (to intentionally force ties), unique IDs, and multiple tenants. For each seed:
 
-1. Dùng comparator độc lập để tính thứ tự mong đợi trên dữ liệu cố định.
-2. Gọi repository/API lặp trang tới khi `hasNext=false`, có giới hạn số vòng lặp để chống cursor không tiến.
-3. Nối kết quả, so sánh đầy đủ với expected list, đồng thời assert set ID không trùng.
-4. Lặp với các page size: 1, 2, 3, 7, 20, 100 và các trường hợp ranh giới.
-5. Khi lỗi, log seed, filter, sort, cursor và các ID liên quan để tái hiện.
+1. Compute expected order on the fixed dataset using an independent comparator.
+2. Call repository/API page-by-page until `hasNext=false`, with an iteration cap to guard against stuck cursors.
+3. Concatenate results, compare completely against the expected list, and assert zero duplicate IDs.
+4. Repeat with page sizes: 1, 2, 3, 7, 20, 100, and boundary cases.
+5. On failure, log seed, filter, sort, cursor, and relevant IDs for reproduction.
 
-Đây là dạng **metamorphic test** hữu ích: trên tập dữ liệu tĩnh, nối các trang với page size 1 hay 20 phải cho **cùng thứ tự toàn cục**, chỉ khác vị trí chia trang. Nếu kết quả khác, có thể cursor bỏ sót tie hoặc mỗi lần đọc dùng comparator khác nhau.
+This is a useful **metamorphic test**: on a static dataset, concatenating pages of size 1 or 20 must yield **the exact same global order**, differing only in page split points. If results differ, a cursor may be dropping ties or different reads may use inconsistent comparators.
 
-## 17. Bài thực hành: danh sách đơn hàng thay đổi liên tục
+## 17. Practice: Continuously Mutating Order List
 
-**Bối cảnh:** Một ứng dụng Java cung cấp `GET /orders` dùng MongoDB để liệt kê đơn hàng của khách theo `createdAt DESC, _id DESC`, mặc định 20 bản ghi/trang. Endpoint cho phép client dùng cursor, còn hệ thống ghi đơn hàng liên tục.
+**Context:** A Java application exposes `GET /orders` backed by MongoDB to list a customer's orders ordered by `createdAt DESC, _id DESC`, defaulting to 20 records/page. The endpoint accepts a cursor while the system continuously writes new orders.
 
-### Phần A — Thiết kế API và fixture
+### Part A — API Design and Fixture
 
-1. Viết contract cho `limit`, `hasNext`, `nextCursor`, thứ tự và xử lý token sai.
-2. Seed 45 bản ghi cho tenant A, 5 bản ghi tenant B. Cố tình cho 15 bản ghi có cùng timestamp và đưa tie qua ranh giới trang.
-3. Tạo index thử nghiệm phục vụ filter và sort: `{customerId:1, createdAt:-1, _id:-1}`.
-4. Trả projection chỉ gồm `_id`, `createdAt`, `status` và trường thực sự cần dùng.
-5. Viết test so sánh toàn bộ ID mong đợi khi `limit=1`, `7`, `20`, `100`.
+1. Write the contract for `limit`, `hasNext`, `nextCursor`, ordering, and invalid token handling.
+2. Seed 45 records for Tenant A and 5 records for Tenant B. Deliberately give 15 records identical timestamps and place ties across page boundaries.
+3. Create a test index serving the filter and sort: `{customerId:1, createdAt:-1, _id:-1}`.
+4. Return projections containing only `_id`, `createdAt`, `status`, and genuinely needed fields.
+5. Write tests comparing the full expected ID list when `limit=1`, `7`, `20`, `100`.
 
-### Phần B — Kiểm thử mutation
+### Part B — Mutation Testing
 
-| Tình huống | Thao tác sau trang đầu | Kỳ vọng với live keyset |
+| Scenario | Action after first page | Expectation under live keyset |
 |---|---|---|
-| M1 | Chèn đơn mới hơn mọi đơn hiện có | Không xuất hiện ở các trang tiếp theo |
-| M2 | Chèn đơn có khóa nằm phía sau cursor | Có thể xuất hiện ở trang sau |
-| M3 | Xóa bản ghi mốc của trang đầu | Trang 2 tiếp tục theo khóa đã lưu |
-| M4 | Xóa một bản ghi ở trang sau | Trả những bản ghi còn lại theo thứ tự |
-| M5 | Sửa field `status` không thuộc filter/sort | Membership không đổi nhưng giá trị có thể mới |
-| M6 | Sửa `createdAt` khiến bản ghi qua ranh giới | Quan sát và mô tả giới hạn; cân nhắc bất biến khóa |
-| M7 | Sử dụng cursor tenant A ở tenant B | Từ chối, không có dữ liệu lộ chéo |
+| M1 | Insert order newer than all existing ones | Does not appear on later pages |
+| M2 | Insert order whose key falls behind the cursor | May appear on a later page |
+| M3 | Delete the first page's anchor record | Page 2 continues by saved keys |
+| M4 | Delete a record on a later page | Returns remaining records in order |
+| M5 | Modify `status` not in filter/sort | Membership unchanged, value may be newer |
+| M6 | Modify `createdAt` moving record across boundary | Observe and document limitation; consider key immutability |
+| M7 | Use Tenant A's cursor with Tenant B | Rejected with zero cross-tenant leakage |
 
-### Phần C — So sánh cơ chế
+### Part C — Mechanism Comparison
 
-Đổi một bản API sang offset pagination, chạy các mutation M1 và M3, giải thích sự khác biệt. Sau đó chọn một cấu trúc tương tự ở Redis sorted set, Cassandra hoặc Neo4j và chứng minh các ca tie/mutation trên database thứ hai. So sánh khó khăn thực tế của hai mô hình lưu trữ, nhất là khả năng sắp xếp đúng và đảm bảo snapshot.
+Switch one API variant to offset pagination, run mutations M1 and M3, and explain the differences. Then choose an analogous structure in Redis sorted sets, Cassandra, or Neo4j and demonstrate the tie/mutation cases on the second database. Compare practical trade-offs between the two storage models, especially ordering accuracy and snapshot guarantees.
 
-### Phần D — Tiêu chí nghiệm thu
+### Part D — Acceptance Criteria
 
-- Không lặp hoặc bỏ sót ID khi dữ liệu **tĩnh**.
-- Thứ tự toàn phần đúng, kể cả các bản ghi có cùng timestamp.
-- Cursor hợp lệ, tiến được, từ chối sai tenant/filter/sort và token bị giả mạo.
-- Hành vi khi dữ liệu thay đổi phù hợp hợp đồng đã công bố, có test chứng minh.
-- Có log/metrics cho lỗi cursor, query timeout và chi phí trang sâu.
-- Bài test có seed và thao tác mutation xác định, chạy lặp lại được trong CI.
+- No duplicate or skipped IDs when data is **static**.
+- Accurate total ordering, including records with identical timestamps.
+- Valid cursors advance reliably; wrong tenant/filter/sort and forged tokens are rejected.
+- Behavior under mutating data matches the declared contract with proving tests.
+- Logs/metrics cover cursor errors, query timeouts, and deep-page cost.
+- Tests use deterministic seeds and mutations and run repeatably in CI.
 
-## 18. Những lỗi cần tránh
+## 18. Mistakes to Avoid
 
-| Lỗi | Biểu hiện | Cách khắc phục |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Sort chỉ theo timestamp | Có bản ghi bị thiếu khi cùng timestamp | Thêm tie-breaker duy nhất và so sánh đủ hai khóa |
-| Dùng `<=` ở cursor không có điều kiện tie | Lặp bản ghi mốc | Dùng ranh giới strict và khóa phụ đúng |
-| Test chỉ trang đầu | Không phát hiện lỗi ở ranh giới | Kiểm tra mọi trang, trang cuối và trang rỗng |
-| Offset trên dữ liệu ghi liên tục nhưng kỳ vọng snapshot | Trùng/mất ID giữa các trang | Dùng contract live rõ ràng hoặc cơ chế snapshot |
-| Dùng Redis SCAN cho danh sách có thứ tự | Thứ tự không bảo đảm, có thể trùng | Dùng cấu trúc sắp xếp phù hợp |
-| Cho rằng paging state Cassandra là snapshot | Kỳ vọng sai với concurrent writes | Test hành vi thực, định nghĩa consistency contract |
-| Neo4j MATCH tạo nhiều hàng cho một node | Trả ít đối tượng duy nhất hơn limit | Xác định đơn vị phân trang, tránh fan-out |
-| Đọc hết dữ liệu rồi cắt ở Java | Kết quả nhỏ nhưng IO và heap lớn | Limit/fetch ở database và driver |
-| Token cursor không gắn với tenant/filter | Truy cập nhầm hoặc lộ dữ liệu | Ký và xác thực ngữ cảnh của token |
-| Test dữ liệu động theo timing ngẫu nhiên | Flaky, không tái hiện được | Barrier, fixture, clock/seed cố định |
-| Gọi `count(*)` trên mọi trang không cần thiết | Tốn tài nguyên và total có thể nhanh lỗi thời | Dùng `limit + 1` hoặc count có ngân sách riêng |
+| Sorting by timestamp alone | Records skipped when timestamps tie | Add a unique tie-breaker and compare both keys |
+| Using `<=` in cursor without tie condition | Anchor record duplicated | Use strict boundaries and proper secondary keys |
+| Testing only the first page | Misses boundary bugs | Test all pages, the last page, and empty pages |
+| Offset on continuously written data while expecting snapshot | Duplicate/skipped IDs across pages | Define explicit live contract or use snapshot mechanism |
+| Using Redis `SCAN` for ordered lists | Order unguaranteed, duplicates possible | Use an appropriate sorted structure |
+| Assuming Cassandra paging state is a snapshot | Wrong expectations under concurrent writes | Test actual behavior; define consistency contract |
+| Neo4j `MATCH` producing multiple rows per node | Returns fewer distinct entities than `limit` | Define pagination unit; prevent fan-out |
+| Fetching all data and slicing in Java | Small response but high IO and heap | Apply limits/fetching at database and driver |
+| Cursor tokens not bound to tenant/filter | Wrong access or data leakage | Sign and validate token context |
+| Testing dynamic data with random timing | Flaky, unreproducible | Barriers, fixed clocks/seeds, controlled fixtures |
+| Calling unnecessary `count(*)` on every page | Wastes resources and total quickly stales | Use `limit + 1` or separately budgeted counts |
 
-## 19. Checklist cuối bài
+## 19. End-of-Lesson Checklist
 
-- [ ] Có thứ tự toàn phần và khóa phụ duy nhất.
-- [ ] Truy vấn và cursor dùng cùng filter, direction, comparator.
-- [ ] Test đủ ranh giới page size và trang cuối.
-- [ ] Test timestamp trùng, null/encoding/collation theo schema.
-- [ ] Test data tĩnh: không trùng, không thiếu và thứ tự ổn định.
-- [ ] Test insert, delete, update sau trang 1 bằng điểm đồng bộ rõ ràng.
-- [ ] Hợp đồng live view, watermark hay snapshot được nêu tường minh.
-- [ ] Cursor được xác thực, ràng buộc tenant/filter và xử lý hết hạn.
-- [ ] Đã kiểm chứng đặc thù MongoDB, Redis, Cassandra hoặc Neo4j đang dùng.
-- [ ] Đo trang sâu, query plan, timeout, round-trip và memory.
-- [ ] Có test integration trên database thật hoặc container phù hợp.
-- [ ] Test có thể tái hiện và cung cấp thông tin đủ để tìm nguyên nhân khi thất bại.
+- [ ] Total order and unique secondary key exist.
+- [ ] Queries and cursors use identical filter, direction, and comparator.
+- [ ] Tested full page-size boundaries and last pages.
+- [ ] Tested tied timestamps, null/encoding/collation per schema.
+- [ ] Tested static data: zero duplicates, zero skips, stable order.
+- [ ] Tested inserts, deletes, updates after page 1 using explicit sync points.
+- [ ] Live view, watermark, or snapshot contract explicitly stated.
+- [ ] Cursors authenticated, bound to tenant/filter, and expiration handled.
+- [ ] Verified specifics of MongoDB, Redis, Cassandra, or Neo4j in use.
+- [ ] Measured deep pages, query plans, timeouts, round-trips, and memory.
+- [ ] Integration tests exist against real databases or appropriate containers.
+- [ ] Tests are reproducible and provide sufficient diagnostics on failure.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Kiểm thử phân trang hiệu quả phải kiểm tra **thứ tự**, **ranh giới trang**, **tính toàn vẹn của cursor** và **hành vi khi dữ liệu thay đổi**. Trên dữ liệu tĩnh, có thể yêu cầu kết quả đầy đủ và không trùng. Trên dữ liệu liên tục biến động, phải chọn hợp đồng nhất quán cụ thể rồi viết test theo đúng điều mà database và thiết kế API thực sự bảo đảm.
+Effective pagination testing must verify **ordering**, **page boundaries**, **cursor integrity**, and **behavior under mutating data**. On static data, you can demand complete, duplicate-free results. On continuously changing data, you must choose a concrete consistency contract and write tests matching what the database and API design genuinely guarantee.
 
-Với Java truy cập MongoDB, Redis, Cassandra và Neo4j, cùng một khái niệm “trang tiếp theo” có thể dùng các cơ chế hoàn toàn khác nhau. Hiểu rõ giới hạn của mỗi cơ chế, thử nghiệm mutation có kiểm soát và xác minh kết quả qua nhiều trang giúp ngăn những lỗi âm thầm mà test trang đầu không thể phát hiện.
+With Java accessing MongoDB, Redis, Cassandra, and Neo4j, the same concept of "next page" can rely on completely different mechanisms. Understanding each mechanism's limits, running controlled mutation tests, and verifying multi-page traversals prevents silent defects that first-page-only tests can never catch.

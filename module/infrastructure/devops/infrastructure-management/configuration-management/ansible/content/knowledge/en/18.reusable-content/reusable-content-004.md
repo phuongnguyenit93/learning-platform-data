@@ -1,72 +1,72 @@
-# Ghép playbook bằng `import_playbook` trong Ansible
+# Composing Playbooks with `import_playbook` in Ansible
 
-## 1. Vì sao cần ghép nhiều playbook?
+## 1. Why Compose Multiple Playbooks?
 
-Khi quản lý hạ tầng bằng Ansible, một quy trình thường gồm nhiều giai đoạn: kiểm tra điều kiện ban đầu, chuẩn bị hệ điều hành, cấu hình dịch vụ, triển khai ứng dụng và xác minh kết quả. Dồn tất cả vào một file `site.yml` khiến playbook dài, khó xem lại và khó tái sử dụng giữa các môi trường. Ngược lại, chạy thủ công từng file riêng lẻ dễ sai thứ tự hoặc bỏ sót bước.
+When managing infrastructure with Ansible, a workflow often consists of multiple stages: checking initial conditions, preparing the operating system, configuring services, deploying applications, and verifying results. Stuffing everything into a single `site.yml` file makes the playbook long, difficult to review, and hard to reuse across environments. Conversely, running individual files manually makes it easy to get the order wrong or miss a step.
 
-`ansible.builtin.import_playbook` cho phép tạo **playbook điều phối** (entry point) bằng cách ghép các playbook nhỏ theo thứ tự khai báo. Mỗi playbook con vẫn tự khai báo các *play* của mình, bao gồm `hosts`, `become`, `vars`, `tasks` và `roles` khi cần. Đây là cách tái sử dụng ở **cấp playbook**, phù hợp với việc tổ chức một quy trình vận hành trên nhiều nhóm máy.
+`ansible.builtin.import_playbook` allows you to create an **orchestration playbook** (entry point) by combining smaller playbooks in their declared order. Each sub-playbook still declares its own *plays*, including `hosts`, `become`, `vars`, `tasks`, and `roles` as needed. This is reuse at the **playbook level**, suited for organizing an operational workflow across multiple machine groups.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết playbook chính để gọi tuần tự nhiều playbook con.
-- Phân biệt import tĩnh ở cấp playbook với import/include ở cấp task.
-- Truyền biến, gắn tag và kiểm soát inventory khi chạy playbook đã ghép.
-- Kiểm tra cấu trúc, xem trước phạm vi thay đổi và xử lý những lỗi import thường gặp.
+- Write a main playbook to sequentially call multiple sub-playbooks.
+- Distinguish static import at the playbook level from imports/includes at the task level.
+- Pass variables, attach tags, and control inventory scope when running composed playbooks.
+- Inspect structure, preview change scope, and resolve common import errors.
 
-> **Nguyên tắc cốt lõi:** `import_playbook` được Ansible xử lý **khi phân tích playbook, trước khi chạy các task**. Nó phải nằm ở **cấp cao nhất** của danh sách play, không nằm trong `tasks`, `handlers` hoặc `block` của một play.
+> **Core Principle:** `import_playbook` is processed by Ansible **when parsing the playbook, before running any tasks**. It must sit at the **top level** of the play list, never inside `tasks`, `handlers`, or a `block` of a play.
 
-## 2. Cú pháp và vị trí hợp lệ
+## 2. Syntax and Valid Placement
 
-Cú pháp nên dùng là tên đầy đủ của hành động (FQCN) `ansible.builtin.import_playbook`:
+The recommended syntax is the fully qualified collection name (FQCN) `ansible.builtin.import_playbook`:
 
 ```yaml
 # site.yml
 ---
-- name: Chuẩn bị máy chủ
+- name: Prepare servers
   ansible.builtin.import_playbook: prepare.yml
 
-- name: Cấu hình dịch vụ
+- name: Configure services
   ansible.builtin.import_playbook: configure.yml
 
-- name: Xác minh cấu hình
+- name: Verify configuration
   ansible.builtin.import_playbook: verify.yml
 ```
 
-Ansible đọc `site.yml`, nạp nội dung của `prepare.yml`, `configure.yml`, `verify.yml` vào kế hoạch thực thi rồi chạy các play theo thứ tự đó. Một playbook con có thể chứa một hoặc nhiều play. Nếu `prepare.yml` có hai play, cả hai play này được thực hiện trước khi chuyển đến các play của `configure.yml`.
+Ansible reads `site.yml`, loads the contents of `prepare.yml`, `configure.yml`, and `verify.yml` into the execution plan, and runs their plays in that order. A sub-playbook can contain one or more plays. If `prepare.yml` has two plays, both execute before moving on to the plays in `configure.yml`.
 
-File được import là **playbook hoàn chỉnh**, tức có danh sách play ở cấp gốc:
+The imported file is a **complete playbook**, meaning it has a list of plays at the root level:
 
 ```yaml
 # prepare.yml
 ---
-- name: Kiểm tra kết nối tới nhóm application
+- name: Check connectivity to application group
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra Ansible có thể thực thi tác vụ
+    - name: Verify Ansible can execute tasks
       ansible.builtin.ping:
 ```
 
-Không đặt `import_playbook` bên trong một play:
+Do not place `import_playbook` inside a play:
 
 ```yaml
-# SAI: import_playbook không phải task
+# WRONG: import_playbook is not a task
 ---
-- name: Cấu hình nhóm app
+- name: Configure app group
   hosts: app
   tasks:
-    - name: Ghép một playbook ở cấp task
+    - name: Import a playbook at the task level
       ansible.builtin.import_playbook: configure.yml
 ```
 
-Nếu cần tái sử dụng **các task** trong `tasks:`, dùng `ansible.builtin.import_tasks` (tĩnh) hoặc `ansible.builtin.include_tasks` (động). Nếu cần tái sử dụng một **role**, dùng `ansible.builtin.import_role` hoặc `ansible.builtin.include_role`. Không có `include_playbook` động tương ứng với `import_playbook`.
+If you need to reuse **tasks** inside `tasks:`, use `ansible.builtin.import_tasks` (static) or `ansible.builtin.include_tasks` (dynamic). If you need to reuse a **role**, use `ansible.builtin.import_role` or `ansible.builtin.include_role`. There is no dynamic `include_playbook` equivalent to `import_playbook`.
 
-## 3. Ví dụ hoàn chỉnh: chuẩn bị → triển khai → kiểm chứng
+## 3. Complete Example: Prepare → Deploy → Verify
 
-Ví dụ này giả lập một lần triển khai phiên bản ứng dụng. Nó sử dụng `localhost` để bạn luyện tập không cần máy chủ thật; `set_fact` chỉ lưu giá trị trong phiên chạy, **không cài đặt hay thay đổi dịch vụ**. Trong hệ thống thực, có thể thay bước mô phỏng bằng role cài đặt, template cấu hình và kiểm tra health check.
+This example simulates an application release deployment. It uses `localhost` so you can practice without real servers; `set_fact` only stores a value for the current run and **does not install or modify any service**. In a real system, replace the simulated steps with installation roles, configuration templates, and health checks.
 
-### 3.1. Cấu trúc thư mục
+### 3.1. Directory Structure
 
 ```text
 ansible-demo/
@@ -84,132 +84,132 @@ ansible-demo/
 localhost ansible_connection=local
 ```
 
-`site.yml` là entry point mà người vận hành hoặc pipeline CI/CD gọi:
+`site.yml` is the entry point invoked by operators or CI/CD pipelines:
 
 ```yaml
 ---
-- name: Giai đoạn 1 - Chuẩn bị
+- name: Phase 1 - Prepare
   ansible.builtin.import_playbook: 10_prepare.yml
 
-- name: Giai đoạn 2 - Triển khai phiên bản
+- name: Phase 2 - Deploy release
   ansible.builtin.import_playbook: 20_deploy.yml
   vars:
     demo_release: "v1.2.3"
 
-- name: Giai đoạn 3 - Xác minh phiên bản
+- name: Phase 3 - Verify release
   ansible.builtin.import_playbook: 30_verify.yml
   vars:
     expected_release: "v1.2.3"
 ```
 
-Các file được tham chiếu bằng đường dẫn tương đối từ playbook đang chứa lệnh import. Với cấu trúc trên, mọi file cùng cấp với `site.yml`.
+Files are referenced by relative paths from the playbook containing the import statement. With this layout, all files sit alongside `site.yml`.
 
-### 3.2. Playbook chuẩn bị
+### 3.2. Preparation Playbook
 
 `10_prepare.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra môi trường trước triển khai
+- name: Pre-deployment environment checks
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Xác nhận máy đích nằm trong nhóm app
+    - name: Confirm target host belongs to app group
       ansible.builtin.assert:
         that:
           - inventory_hostname in groups['app']
-        fail_msg: "Máy đích chưa được khai báo trong nhóm app"
+        fail_msg: "Target host is not declared in the app group"
 
-    - name: Thông báo bắt đầu quy trình
+    - name: Announce workflow start
       ansible.builtin.debug:
-        msg: "Bắt đầu triển khai trên {{ inventory_hostname }}"
+        msg: "Starting deployment on {{ inventory_hostname }}"
 ```
 
-Trong dự án thật, bước chuẩn bị có thể kiểm tra hệ điều hành, dung lượng đĩa, kết nối tới kho gói hoặc các biến bắt buộc. Hãy dùng các kiểm tra cụ thể phù hợp với môi trường thay vì chỉ in thông báo.
+In a real project, preparation steps can check the operating system, disk space, package repository connectivity, or required variables. Use concrete checks appropriate to your environment rather than printing messages alone.
 
-### 3.3. Playbook triển khai
+### 3.3. Deployment Playbook
 
 `20_deploy.yml`:
 
 ```yaml
 ---
-- name: Ghi nhận phiên bản triển khai giả lập
+- name: Record simulated deployment release
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra biến phiên bản được truyền vào
+    - name: Validate passed release variable
       ansible.builtin.assert:
         that:
           - demo_release is defined
           - demo_release | default('') | length > 0
-        fail_msg: "Cần truyền biến demo_release"
+        fail_msg: "demo_release variable must be provided"
 
-    - name: Mô phỏng kết quả triển khai của từng host
+    - name: Simulate deployment result per host
       ansible.builtin.set_fact:
         deployed_release: "{{ demo_release }}"
 
-    - name: Hiển thị phiên bản đã ghi nhận
+    - name: Display recorded release
       ansible.builtin.debug:
-        msg: "Đã ghi nhận {{ deployed_release }} trên {{ inventory_hostname }}"
+        msg: "Recorded {{ deployed_release }} on {{ inventory_hostname }}"
 ```
 
-Biến `demo_release` nhận giá trị từ `vars` tại lệnh import trong `site.yml`. `set_fact` tạo biến gắn với host. Trong cùng lần chạy `site.yml`, play tiếp theo trên host đó có thể đọc lại biến này. Không dựa vào `set_fact` để lưu trạng thái giữa những lần chạy độc lập nếu chưa chủ động cấu hình cơ chế lưu fact.
+The `demo_release` variable gets its value from `vars` on the import statement in `site.yml`. `set_fact` creates a host-scoped variable. Within the same `site.yml` run, a subsequent play targeting that host can read this variable back. Do not rely on `set_fact` to persist state across independent runs unless you have explicitly configured fact caching.
 
-### 3.4. Playbook xác minh
+### 3.4. Verification Playbook
 
 `30_verify.yml`:
 
 ```yaml
 ---
-- name: Xác minh phiên bản sau triển khai giả lập
+- name: Verify release after simulated deployment
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Đối chiếu phiên bản đã triển khai với kỳ vọng
+    - name: Compare deployed release against expectation
       ansible.builtin.assert:
         that:
           - deployed_release | default('') == expected_release
-        success_msg: "Phiên bản khớp: {{ expected_release }}"
-        fail_msg: "Chưa triển khai đúng phiên bản {{ expected_release }}"
+        success_msg: "Release matches: {{ expected_release }}"
+        fail_msg: "Expected release {{ expected_release }} was not deployed"
 ```
 
-Chạy toàn bộ quy trình từ thư mục `ansible-demo`:
+Run the full workflow from the `ansible-demo` directory:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml
 ```
 
-Khi mọi bước thành công, Ansible lần lượt hiển thị các play *Kiểm tra môi trường*, *Ghi nhận phiên bản* và *Xác minh phiên bản*. `assert` cuối cùng thành công vì `deployed_release` bằng `v1.2.3`. Nếu bỏ giai đoạn triển khai hoặc đổi `expected_release` thành một giá trị khác, bước xác minh sẽ báo lỗi; đó là hành vi có chủ đích của ví dụ.
+When all steps succeed, Ansible sequentially displays the *Pre-deployment environment checks*, *Record simulated deployment release*, and *Verify release* plays. The final `assert` passes because `deployed_release` equals `v1.2.3`. If you omit the deployment phase or change `expected_release` to another value, verification fails; that is the intended behavior of the example.
 
-### 3.5. Hình dung thứ tự thực thi
+### 3.5. Visualizing Execution Order
 
 ```mermaid
 flowchart TD
-    A["site.yml: điểm vào"] --> B["Import 10_prepare.yml"]
-    B --> C["Play: kiểm tra app"]
+    A["site.yml: entry point"] --> B["Import 10_prepare.yml"]
+    B --> C["Play: check app"]
     C --> D["Import 20_deploy.yml"]
-    D --> E["Play: ghi nhận deployed_release"]
+    D --> E["Play: record deployed_release"]
     E --> F["Import 30_verify.yml"]
-    F --> G["Play: so sánh với expected_release"]
+    F --> G["Play: compare with expected_release"]
 ```
 
-Các hộp **Import** mô tả cấu trúc đã được Ansible ghép trước khi thực thi; chúng không phải những task chạy trên host từ xa. Thứ tự của các *play* được bảo toàn, nhưng trong một play, Ansible vẫn có thể thực hiện task trên nhiều host theo chiến lược và số lượng fork được cấu hình.
+The **Import** boxes represent structures assembled by Ansible prior to execution; they are not tasks running on remote hosts. The order of *plays* is preserved, though within a single play Ansible can still execute tasks across multiple hosts according to its configured strategy and fork count.
 
-## 4. Hiểu đúng phạm vi cấu hình khi ghép playbook
+## 4. Understanding Configuration Scope When Composing Playbooks
 
-| Thành phần | Đặt ở đâu? | Ý nghĩa |
+| Component | Where Is It Placed? | Meaning |
 | --- | --- | --- |
-| `ansible.builtin.import_playbook` | Danh sách cấp gốc trong `site.yml` hoặc một playbook khác | Xác định file playbook sẽ được ghép tĩnh và thứ tự ghép. |
-| `hosts` | Trong từng play của playbook con | Quyết định nhóm máy nhận task của play đó. |
-| `gather_facts`, `become`, `serial`, `strategy` | Trong từng play | Điều khiển hành vi thực thi tương ứng với play ấy. |
-| `tasks`, `roles`, `handlers` | Trong từng play | Mô tả công việc thực hiện trên host. |
-| `vars` tại lệnh import | Cùng cấp với `ansible.builtin.import_playbook` | Truyền biến cho các play được import. |
-| `tags` tại lệnh import | Cùng cấp với `ansible.builtin.import_playbook` | Gắn tag được kế thừa cho các task được import. |
+| `ansible.builtin.import_playbook` | Top-level list in `site.yml` or another playbook | Specifies the playbook file to statically merge and the merge order. |
+| `hosts` | Inside each play of the sub-playbook | Determines which machine group receives that play's tasks. |
+| `gather_facts`, `become`, `serial`, `strategy` | Inside each play | Controls execution behavior for that respective play. |
+| `tasks`, `roles`, `handlers` | Inside each play | Describes the work performed on hosts. |
+| `vars` on the import statement | At the same level as `ansible.builtin.import_playbook` | Passes variables to the imported plays. |
+| `tags` on the import statement | At the same level as `ansible.builtin.import_playbook` | Attaches inherited tags to the imported tasks. |
 
-**Ví dụ nhiều nhóm máy:**
+**Multi-host-group example:**
 
 ```yaml
 # site.yml
@@ -219,38 +219,38 @@ Các hộp **Import** mô tả cấu trúc đã được Ansible ghép trước 
 - ansible.builtin.import_playbook: smoke_test.yml
 ```
 
-`database.yml` có thể định nghĩa `hosts: db`, `application.yml` định nghĩa `hosts: app`, còn `smoke_test.yml` chạy từ một host kiểm thử hoặc từ controller. File `site.yml` không cần (và không nên cố gán) một `hosts` chung cho cả ba playbook; phạm vi máy đích thuộc về từng play.
+`database.yml` can define `hosts: db`, `application.yml` can define `hosts: app`, and `smoke_test.yml` can run from a test host or the controller. `site.yml` does not need (and should not try to force) a single `hosts` across all three playbooks; target host scope belongs to each play.
 
-Một host lỗi hoặc không thể kết nối có thể bị loại khỏi các task/play tiếp theo theo cơ chế xử lý lỗi của Ansible. `import_playbook` chỉ ghép thứ tự, **không tự tạo giao dịch nguyên tử, rollback, cơ chế chờ ứng dụng sẵn sàng hay chính sách tiếp tục khi lỗi**. Các yêu cầu đó cần được thiết kế bằng task/role phù hợp (`assert`, `wait_for`, `block`/`rescue`, health check, v.v.).
+A host that fails or becomes unreachable may be dropped from subsequent tasks/plays per Ansible's error-handling mechanics. `import_playbook` only composes order; **it does not automatically create atomic transactions, rollbacks, application readiness waits, or continue-on-error policies**. Those requirements must be designed using appropriate tasks/roles (`assert`, `wait_for`, `block`/`rescue`, health checks, etc.).
 
-## 5. Truyền biến và chọn file được import
+## 5. Passing Variables and Selecting Imported Files
 
-### 5.1. Truyền biến qua `vars`
+### 5.1. Passing Variables via `vars`
 
 ```yaml
 ---
-- name: Cài đặt ứng dụng staging
+- name: Install staging application
   ansible.builtin.import_playbook: deploy.yml
   vars:
     target_environment: staging
     release_version: "2026.12.1"
 
-- name: Cài đặt ứng dụng production
+- name: Install production application
   ansible.builtin.import_playbook: deploy.yml
   vars:
     target_environment: production
     release_version: "2026.12.1"
 ```
 
-Trong `deploy.yml`, các task của play có thể truy cập `{{ target_environment }}` và `{{ release_version }}`. Hãy kiểm tra `hosts`, điều kiện và idempotency trước khi áp dụng mẫu này lên hai môi trường thật: import hai lần đồng nghĩa Ansible có hai lượt play để thực thi, không phải chuyển đổi môi trường tự động. Có thể đặt biến trong inventory, `group_vars`, `host_vars` hoặc truyền `-e`; khi kết hợp nhiều nguồn biến phải tính đến **thứ tự ưu tiên biến** của Ansible.
+In `deploy.yml`, play tasks can access `{{ target_environment }}` and `{{ release_version }}`. Verify `hosts`, conditionals, and idempotency before applying this pattern to two real environments: importing twice means Ansible has two play runs to execute, not an automatic environment switch. Variables can also live in inventory, `group_vars`, `host_vars`, or be passed with `-e`; when combining multiple variable sources, account for Ansible's **variable precedence**.
 
-### 5.2. Dùng Jinja2 trong đường dẫn import
+### 5.2. Using Jinja2 in the Import Path
 
-Đường dẫn import có thể chứa biến **đã biết trong lúc Ansible phân tích playbook**:
+An import path can contain variables **already known when Ansible parses the playbook**:
 
 ```yaml
 ---
-- name: Chọn playbook kiểm tra theo tham số đầu vào
+- name: Select verification playbook from input parameter
   ansible.builtin.import_playbook: "{{ verification_playbook }}"
 ```
 
@@ -259,35 +259,35 @@ ansible-playbook -i inventory.ini entry.yml \
   -e verification_playbook=verify_linux.yml
 ```
 
-Có thể đặt biến dùng cho đường dẫn trong `vars` của chính lệnh import. Điểm quyết định là biến đó phải sẵn sàng **trước khi bất kỳ task nào bắt đầu chạy**. Không thể tạo tên file import bằng `register`, `set_fact` hoặc fact mới thu thập từ host trong một task trước đó rồi mong `import_playbook` đổi file theo kết quả runtime. Biến inventory theo từng host cũng không thích hợp để chọn file cho import tĩnh.
+Variables used in the path can also be set in `vars` on the import statement itself. The decisive point is that the variable must be available **before any task starts running**. You cannot construct the import filename via `register`, `set_fact`, or newly gathered host facts in an earlier task and expect `import_playbook` to switch files at runtime. Per-host inventory variables are likewise unsuitable for choosing a file in a static import.
 
-Trong pipeline, nên giới hạn tên file được phép chọn (hoặc ánh xạ một lựa chọn như `linux`/`windows` sang đường dẫn cố định) để tránh import nhầm playbook ngoài quy trình đã phê duyệt.
+In pipelines, restrict allowed filenames (or map a choice like `linux`/`windows` to fixed paths) to avoid accidentally importing unapproved playbooks outside the workflow.
 
-### 5.3. Điều kiện `when` không biến import thành động
+### 5.3. `when` Conditions Do Not Make Imports Dynamic
 
-Ansible có hỗ trợ `when` trên câu lệnh import. Điều kiện đó được **kế thừa bởi các task trong nội dung import**; thao tác import vẫn được phân tích tĩnh. Vì vậy `when: false` không cho phép bỏ qua một file bị thiếu hoặc một lỗi cú pháp bên trong playbook con.
+Ansible supports `when` on an import statement. That condition is **inherited by the tasks inside the imported content**; the import operation itself is still parsed statically. Consequently, `when: false` does not let you skip over a missing file or a syntax error inside the sub-playbook.
 
-Nếu cần lựa chọn các nhánh công việc dựa trên kết quả runtime của từng host, tổ chức nhánh ở **cấp task** bằng `include_tasks`/`include_role`, hoặc diễn đạt điều kiện trên các task/play thực tế. Đừng đặt kỳ vọng rằng một lệnh `import_playbook` có thể chạy trong `loop` để chọn nhiều file tại thời điểm thực thi.
+If you need to select work branches based on per-host runtime results, organize branching at the **task level** using `include_tasks`/`include_role`, or express conditions on the actual tasks/plays. Do not expect an `import_playbook` statement to run inside a `loop` to select multiple files at execution time.
 
-## 6. Tags, giới hạn host và quan sát kế hoạch chạy
+## 6. Tags, Host Limits, and Inspecting the Execution Plan
 
-Gắn tag ở dòng import để phân loại các giai đoạn:
+Attach tags on import lines to categorize stages:
 
 ```yaml
 ---
-- name: Chuẩn bị
+- name: Prepare
   ansible.builtin.import_playbook: 10_prepare.yml
   tags:
     - prepare
 
-- name: Triển khai
+- name: Deploy
   ansible.builtin.import_playbook: 20_deploy.yml
   vars:
     demo_release: "v1.2.3"
   tags:
     - deploy
 
-- name: Kiểm thử
+- name: Verify
   ansible.builtin.import_playbook: 30_verify.yml
   vars:
     expected_release: "v1.2.3"
@@ -295,80 +295,80 @@ Gắn tag ở dòng import để phân loại các giai đoạn:
     - verify
 ```
 
-Lệnh lọc tag:
+Tag filtering commands:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --tags prepare
 ansible-playbook -i inventory.ini site.yml --skip-tags verify
 ```
 
-Tag đặt ở lệnh import được truyền vào các task của playbook con; task có thể mang thêm tag riêng. **Chú ý phụ thuộc giữa các giai đoạn:** với ví dụ `set_fact` ở phần 3, chạy riêng `--tags verify` sẽ thiếu `deployed_release` và bước kiểm tra thất bại. Trong ứng dụng thật, bước verify nên kiểm tra trạng thái thực tế trên máy, để có thể chạy độc lập khi cần.
+Tags set on the import statement propagate into the tasks of the sub-playbook; tasks can also carry their own tags. **Watch out for cross-phase dependencies:** with the `set_fact` example in section 3, running `--tags verify` alone will lack `deployed_release` and the check will fail. In real applications, the verify phase should inspect actual machine state so it can run standalone when needed.
 
-Các lệnh kiểm tra hữu ích trước khi áp dụng lên hạ tầng:
+Useful inspection commands before applying changes to infrastructure:
 
 ```bash
-# Kiểm tra cú pháp của playbook chính và những file được import.
+# Check syntax of the main playbook and imported files.
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Liệt kê host mà từng play sẽ nhắm tới.
+# List the hosts each play will target.
 ansible-playbook -i inventory.ini site.yml --list-hosts
 
-# Xem các task và tag sau khi mở rộng import tĩnh.
+# View tasks and tags after static import expansion.
 ansible-playbook -i inventory.ini site.yml --list-tasks
 ansible-playbook -i inventory.ini site.yml --list-tags
 
-# Kiểm tra thay đổi dự kiến; diff hữu ích với module hỗ trợ.
+# Preview expected changes; diff is useful for supported modules.
 ansible-playbook -i inventory.ini site.yml --check --diff
 
-# Chỉ thực thi trên nhóm host được chọn (vẫn phụ thuộc hosts của từng play).
+# Execute only on the selected host group (still constrained by each play's hosts).
 ansible-playbook -i inventory.ini site.yml --limit app
 ```
 
-`--syntax-check` xác minh cú pháp và các import có thể phân giải, **không xác nhận** rằng tác vụ sẽ chạy thành công trên từng host. `--check` cũng chỉ mô phỏng theo mức hỗ trợ của từng module; không phải mọi module đều dự đoán thay đổi đầy đủ. Với thay đổi quan trọng, cần kết hợp các lệnh trên với kiểm tra inventory, secret, quyền truy cập và môi trường thử nghiệm.
+`--syntax-check` verifies syntax and resolvable imports; it **does not confirm** that tasks will succeed on every host. `--check` also only simulates according to each module's support level; not every module predicts changes completely. For critical changes, combine these commands with checks on inventory, secrets, access permissions, and a staging environment.
 
-## 7. So sánh các cơ chế tái sử dụng trong Ansible
+## 7. Comparing Reuse Mechanisms in Ansible
 
-| Cơ chế | Mức sử dụng | Khi được xử lý | Trường hợp phù hợp |
+| Mechanism | Usage Level | When Processed | Suitable Use Cases |
 | --- | --- | --- | --- |
-| `import_playbook` | Top-level của playbook | Tĩnh, khi phân tích | Ghép nhiều play có thể phục vụ các nhóm host khác nhau. |
-| `import_tasks` | Trong `tasks`/cấu trúc task tương ứng | Tĩnh, khi phân tích | Tách nhóm task có cấu trúc xác định. |
-| `include_tasks` | Trong `tasks` | Động, lúc chạy | Chọn file task theo biến runtime, hoặc lặp qua các nhóm task. |
-| `import_role` | Trong `tasks` | Tĩnh, khi phân tích | Dùng role với cấu trúc cố định, thuận lợi cho việc xem trước task. |
-| `include_role` | Trong `tasks` | Động, lúc chạy | Nạp role có điều kiện hoặc theo vòng lặp. |
-| `roles:` | Thuộc một play | Tĩnh | Khai báo các role chính theo thứ tự của play. |
+| `import_playbook` | Top-level of playbook | Static, during parsing | Compose multiple plays that can target different host groups. |
+| `import_tasks` | Inside `tasks`/equivalent task blocks | Static, during parsing | Extract task groups with a deterministic structure. |
+| `include_tasks` | Inside `tasks` | Dynamic, at runtime | Select task files by runtime variables, or loop over task groups. |
+| `import_role` | Inside `tasks` | Static, during parsing | Use a role with fixed structure, convenient for previewing tasks. |
+| `include_role` | Inside `tasks` | Dynamic, at runtime | Load a role conditionally or in a loop. |
+| `roles:` | Belongs to a play | Static | Declare primary roles in play order. |
 
-Ví dụ bạn có `site.yml` cần cấu hình database rồi ứng dụng: `import_playbook` là lựa chọn tự nhiên. Nếu `configure.yml` cần chọn cách cài đặt theo hệ điều hành đã được phát hiện ở runtime, `include_tasks` có thể phù hợp hơn **bên trong** `configure.yml`:
+For example, if `site.yml` needs to configure the database and then the application, `import_playbook` is the natural choice. If `configure.yml` needs to choose installation steps based on the OS detected at runtime, `include_tasks` may fit better **inside** `configure.yml`:
 
 ```yaml
-# Một play nằm trong configure.yml
+# A play inside configure.yml
 ---
-- name: Chọn nhóm task theo họ hệ điều hành
+- name: Select task group by operating system family
   hosts: app
   gather_facts: true
 
   tasks:
-    - name: Nạp task cấu hình cho họ hệ điều hành đã biết
+    - name: Load configuration tasks for detected OS family
       ansible.builtin.include_tasks: "tasks/{{ ansible_facts['os_family'] | lower }}.yml"
 ```
 
-Với mô hình này, `site.yml` vẫn có thể import tĩnh `configure.yml`, còn task trong playbook con được nạp động theo fact của host. Các file `tasks/*.yml` trong ví dụ phải tồn tại, chứa **danh sách task** và được đặt tên đúng với giá trị `os_family` dự kiến.
+With this model, `site.yml` can still statically import `configure.yml`, while tasks inside the sub-playbook are dynamically loaded according to host facts. The `tasks/*.yml` files in this example must exist, contain a **list of tasks**, and be named to match expected `os_family` values.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Ansible báo không thể dùng `import_playbook` như một task | Đặt lệnh import dưới `tasks:` hoặc `block:`. | Đưa lệnh import về danh sách cấp gốc; hoặc đổi sang `import_tasks`/`include_tasks` nếu file chứa task. |
-| Không tìm thấy file import | Sai tên, sai phần mở rộng, sai đường dẫn tương đối. | Kiểm tra vị trí file so với playbook chứa import và chạy `--syntax-check`. |
-| File con bị báo lỗi cấu trúc playbook | File chỉ chứa các task mà không có `hosts` và play. | Bọc thành một play hợp lệ hoặc import bằng cơ chế task phù hợp. |
-| Biến dùng trong tên file import chưa xác định | Biến chỉ được tạo trong task chạy sau, hoặc lấy từ fact runtime. | Cung cấp biến ở thời điểm phân tích qua `vars` hoặc `--extra-vars`, hoặc chuyển lựa chọn động xuống cấp task. |
-| Chạy `--tags verify` khiến phép kiểm tra thiếu dữ liệu | Bước xác minh phụ thuộc vào fact/biến do giai đoạn bị lọc tạo ra. | Thiết kế verify đọc trạng thái thực tế hoặc giữ các task phụ thuộc trong cùng lần chạy. |
-| Một số host không đi tới play kế tiếp | `hosts` khác nhau, host bị giới hạn bởi `--limit`, hoặc đã lỗi/unreachable. | Xem `--list-hosts`, recap và log của từng play; sửa inventory hoặc điều kiện thất bại. |
-| Mong `when` bỏ qua file không tồn tại | Nhầm điều kiện chạy task với quá trình phân tích import tĩnh. | Bảo đảm file import tồn tại; chỉ sử dụng `when` để kiểm soát công việc được thực thi. |
-| Quy trình khó bảo trì vì import lồng quá sâu | Chuỗi import phân tán, tên file khó theo dõi, rủi ro vòng tham chiếu. | Giữ entry point rõ ràng, tránh import vòng; chuyển nhóm công việc lặp lại thành role. |
+| Ansible reports `import_playbook` cannot be used as a task | Import placed under `tasks:` or `block:`. | Move the import to the top-level list; or switch to `import_tasks`/`include_tasks` if the file contains tasks. |
+| Imported file not found | Wrong name, wrong extension, wrong relative path. | Verify file location relative to the importing playbook and run `--syntax-check`. |
+| Sub-file fails with playbook structure error | File only contains tasks without `hosts` and a play. | Wrap it into a valid play or import it via an appropriate task mechanism. |
+| Variable in imported filename is undefined | Variable is only created in a later task, or comes from runtime facts. | Supply the variable at parse time via `vars` or `--extra-vars`, or move dynamic selection down to the task level. |
+| Running `--tags verify` causes checks to lack data | Verification depends on facts/variables produced by a filtered-out phase. | Design verify to inspect actual system state or keep dependent tasks in the same run. |
+| Some hosts do not reach the next play | Different `hosts`, hosts restricted by `--limit`, or failed/unreachable hosts. | Inspect `--list-hosts`, recap, and play logs; fix inventory or failure conditions. |
+| Expecting `when` to skip a missing file | Confusing task execution conditions with static import parsing. | Ensure the imported file exists; use `when` only to control executed work. |
+| Workflow hard to maintain due to deep nested imports | Scattered import chains, hard-to-trace filenames, circular reference risk. | Keep the entry point clear, avoid circular imports, and convert repeated work into roles. |
 
-## 9. Gợi ý tổ chức playbook trong môi trường nhiều máy
+## 9. Suggestions for Multi-Host Playbook Organization
 
-Khi bài thực hành được mở rộng thành hệ thống thật, có thể bố trí:
+When the practice project grows into a real system, it can be arranged as:
 
 ```text
 infra-ansible/
@@ -403,7 +403,7 @@ infra-ansible/
 - ansible.builtin.import_playbook: verify.yml
 ```
 
-Lệnh chạy cho staging có thể là:
+Commands to run for staging might be:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml playbooks/site.yml \
@@ -412,37 +412,37 @@ ansible-playbook -i inventories/staging/hosts.yml playbooks/site.yml \
   --check --diff
 ```
 
-Sau khi đã kiểm tra và được phép áp dụng thay đổi, chạy lại playbook không có `--check`. Với production, thay inventory và cấu hình đầu vào tương ứng. `import_playbook` không tự xác định staging hay production; **inventory và biến đầu vào** mới quyết định máy và cấu hình nào được nhắm tới.
+Once verified and authorized to apply changes, re-run the playbook without `--check`. For production, swap the inventory and corresponding input configuration. `import_playbook` does not determine staging vs. production on its own; **the inventory and input variables** decide which machines and configurations are targeted.
 
-Một số thực hành tốt:
+Best practices:
 
-1. Dùng `site.yml` ngắn làm bản đồ quy trình; đặt công việc chi tiết trong playbook con và role.
-2. Đặt tên file theo chức năng, hoặc thêm tiền tố thứ tự khi giai đoạn thực sự cần thứ tự cố định.
-3. Khai báo `hosts` rõ ràng trong từng play; tránh phụ thuộc vào việc người chạy nhớ chọn nhóm máy nào.
-4. Làm các tác vụ cấu hình có tính **idempotent**, để chạy lại không tạo thay đổi không cần thiết.
-5. Giữ password/token trong Ansible Vault hoặc hệ thống quản lý secret phù hợp; không ghi thẳng vào các playbook có thể commit.
-6. Chạy `--syntax-check`, `--list-hosts`, `--list-tasks` và kiểm tra trên môi trường thử nghiệm trước khi chạy diện rộng; dùng `--limit`, `serial` hoặc chính sách rollout phù hợp để giảm phạm vi tác động.
+1. Keep `site.yml` short as a workflow map; place detailed work in sub-playbooks and roles.
+2. Name files by function, or add numeric prefixes when stages truly require a fixed sequence.
+3. Declare `hosts` explicitly in each play; avoid relying on the operator remembering which host group to pick.
+4. Make configuration tasks **idempotent** so re-runs do not introduce unnecessary changes.
+5. Store passwords/tokens in Ansible Vault or an appropriate secret management system; never write them directly into committable playbooks.
+6. Run `--syntax-check`, `--list-hosts`, and `--list-tasks` and test in staging before broad rollouts; use `--limit`, `serial`, or appropriate rollout policies to reduce blast radius.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercises
 
-**Bài tập A — Thêm một playbook kiểm tra trước.** Tạo `05_preflight.yml` với `hosts: app`, `gather_facts: false` và task `ansible.builtin.assert` xác nhận `required_release` đã được định nghĩa. Import file này trước `10_prepare.yml`; truyền `required_release` từ `vars` tại import. Dùng `--list-tasks` để xác nhận task xuất hiện đầu tiên.
+**Exercise A — Add a preflight playbook.** Create `05_preflight.yml` with `hosts: app`, `gather_facts: false`, and an `ansible.builtin.assert` task confirming `required_release` is defined. Import this file before `10_prepare.yml`; pass `required_release` via `vars` on the import. Use `--list-tasks` to confirm the task appears first.
 
-**Bài tập B — Kiểm tra tác động của tags.** Thêm `tags: [deploy]` vào import `20_deploy.yml`, chạy `--list-tags` rồi thử `--tags deploy`. Quan sát bước nào chạy, bước nào bị bỏ qua. Giải thích vì sao `30_verify.yml` không thể phụ thuộc vào một biến do task bị lọc tạo ra.
+**Exercise B — Inspect the impact of tags.** Add `tags: [deploy]` to the `20_deploy.yml` import, run `--list-tags`, and then try `--tags deploy`. Observe which steps run and which are skipped. Explain why `30_verify.yml` cannot rely on a variable created by a filtered-out task.
 
-**Bài tập C — Chọn file bằng biến trước khi chạy.** Tạo hai playbook `verify_fast.yml` và `verify_full.yml`, mỗi file có một play và một task `debug` khác nhau. Viết `site.yml` import `"{{ verification_playbook }}"`, rồi chạy hai lần với các giá trị `-e verification_playbook=...`. Thử dùng `set_fact` để tạo biến này trong một play trước import và giải thích lý do cách đó không dùng được cho việc chọn file tĩnh.
+**Exercise C — Select a file via a pre-run variable.** Create two playbooks, `verify_fast.yml` and `verify_full.yml`, each with one play and a distinct `debug` task. Write `site.yml` to import `"{{ verification_playbook }}"`, then run twice with different `-e verification_playbook=...` values. Try using `set_fact` to create this variable in a play before the import and explain why that approach cannot be used for static file selection.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Tại sao `import_playbook` không được đặt trong `tasks:`?
-2. Nếu file con có `hosts: db`, còn playbook được import trước đó có `hosts: app`, task trong file con chạy trên nhóm nào?
-3. Sự khác biệt giữa `import_playbook` và `include_tasks` về thời điểm nạp file là gì?
-4. Vì sao `--syntax-check` và `--check --diff` đều hữu ích nhưng không thay thế được việc thử nghiệm trên máy thật?
+1. Why cannot `import_playbook` be placed inside `tasks:`?
+2. If a sub-file has `hosts: db` while the previously imported playbook had `hosts: app`, which group do the sub-file's tasks run on?
+3. What is the difference between `import_playbook` and `include_tasks` regarding when files are loaded?
+4. Why are `--syntax-check` and `--check --diff` useful yet unable to replace testing on real machines?
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible Community Documentation — `ansible.builtin.import_playbook`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/import_playbook_module.html): cú pháp, vị trí hợp lệ và ví dụ.
-- [Ansible Community Documentation — Reusing Ansible artifacts](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse.html): phân biệt import tĩnh và include động.
-- [Ansible Community Documentation — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): điều kiện khi tái sử dụng nội dung.
-- [Ansible Community Documentation — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): nguồn và cách truyền biến.
+- [Ansible Community Documentation — `ansible.builtin.import_playbook`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/import_playbook_module.html): syntax, valid placement, and examples.
+- [Ansible Community Documentation — Reusing Ansible artifacts](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse.html): distinguishing static imports and dynamic includes.
+- [Ansible Community Documentation — Conditionals](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_conditionals.html): conditionals when reusing content.
+- [Ansible Community Documentation — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable sources and how to pass variables.
 
-**Ghi nhớ:** `import_playbook` là công cụ ghép **các playbook hoàn chỉnh** ở cấp gốc thành một quy trình có thứ tự và có thể xem trước. Hãy giữ từng play tự mô tả host, điều kiện và công việc; dùng role hoặc các cơ chế tái sử dụng task cho phần logic nằm bên trong play.
+**Key takeaway:** `import_playbook` is the tool for composing **complete playbooks** at the root level into an ordered, previewable workflow. Keep each play self-describing with its hosts, conditions, and work; use roles or task-level reuse mechanisms for logic inside a play.

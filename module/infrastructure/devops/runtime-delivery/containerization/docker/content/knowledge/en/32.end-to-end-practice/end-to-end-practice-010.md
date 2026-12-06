@@ -1,31 +1,31 @@
-# Chạy ứng dụng cùng cơ sở dữ liệu bằng Docker Compose
+# Running an Application Together With a Database Using Docker Compose
 
-Một API chạy tốt bằng `docker run` trên laptop nhưng liên tục báo `connection refused` khi chuyển sang Docker Compose. Developer đã khởi động PostgreSQL, ứng dụng và database đều xuất hiện trong `docker ps`, song API vẫn không lưu được dữ liệu. Sau khi đổi `localhost` thành `db`, ứng dụng kết nối được; tuy nhiên một lần `docker compose down -v` lại khiến mọi bản ghi biến mất. Khi chạy lại trên máy đồng nghiệp, mật khẩu database bị lộ trong `compose.yaml`, container chạy bằng tài khoản có đặc quyền cao và không có cách kiểm chứng dữ liệu vẫn tồn tại sau khi recreate ứng dụng.
+An API works fine with `docker run` on a laptop, yet keeps reporting `connection refused` once moved to Docker Compose. A developer starts PostgreSQL, both the application and database appear in `docker ps`, yet the API still cannot save data. After changing `localhost` to `db`, the application connects; however, running `docker compose down -v` once wipes every record. When someone else runs it on a teammate's machine, the database password leaks right inside `compose.yaml`, the container runs under a high-privilege account, and there is no way to prove data survives recreating the application.
 
-Đây là lý do một bài thực hành tổng hợp cần đi xa hơn việc viết hai khai báo service. **Docker Compose phải kết nối ứng dụng và database qua mạng nội bộ, quản lý cấu hình và quyền truy cập, đợi hệ thống đủ sẵn sàng, giữ dữ liệu trong volume, cung cấp quy trình backup/restore và có bằng chứng kiểm chứng từ phía client.**
+This is why an end-to-end lab must go further than writing two service declarations. **Docker Compose must connect the application and database over an internal network, manage configuration and permissions, wait for genuine readiness, persist data in a volume, provide a backup/restore workflow, and produce verification evidence from the client side.**
 
-Bài thuộc chương **Thực hành tổng hợp** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, vận dụng kiến thức Docker Engine, image/container, mạng, volume, Dockerfile, BuildKit, Compose, kiểm soát tài nguyên và bảo mật chuỗi cung ứng để xây dựng một ứng dụng nhỏ nhưng có quy trình vận hành rõ ràng.
+This lab belongs to the **End-to-End Practice** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, applying knowledge of Docker Engine, images/containers, networking, volumes, Dockerfiles, BuildKit, Compose, resource controls, and supply-chain security to build a small application with clear operational workflows.
 
-**Bài thực hành chính:** một **Notes API** viết bằng Python standard library, dùng driver Psycopg để truy cập **PostgreSQL 17**, được chạy cùng database qua Docker Compose. API có `GET /live`, `GET /ready`, `GET /version`, `GET /notes`, `POST /notes`. Một service migration chạy một lần để tạo bảng và cấp quyền cho database role của ứng dụng. Database không publish port ra host; API chỉ được publish tới `127.0.0.1:18090`. Hai mật khẩu demo được cấp bằng file-backed Compose secrets; dữ liệu nằm trong named volume. Ta sẽ thử tạo note, kiểm tra SQL, recreate API, backup database và phục hồi trên một **Compose project riêng**.
+**Main lab:** a **Notes API** written with the Python standard library using the Psycopg driver to access **PostgreSQL 17**, run alongside the database via Docker Compose. The API exposes `GET /live`, `GET /ready`, `GET /version`, `GET /notes`, and `POST /notes`. A one-off migration service creates the table and grants permissions to the application's database role. The database publishes no port to the host; the API publishes strictly to `127.0.0.1:18090`. Two demo passwords are supplied via file-backed Compose secrets, and data resides in a named volume. We will test creating notes, inspecting SQL, recreating the API, backing up the database, and restoring into a **separate Compose project**.
 
-Sau bài này, người học cần làm được:
+After this lab, learners should be able to:
 
-1. Hiểu vai trò của API, PostgreSQL, Compose project, service, DNS, bridge network và named volume.
-2. Tạo Dockerfile multi-stage dùng BuildKit, đóng gói ứng dụng Python không chạy bằng root.
-3. Phân tách quyền database administrator dùng lúc khởi tạo với quyền `SELECT/INSERT` của ứng dụng.
-4. Dùng Compose file secrets thay vì hardcode mật khẩu vào image hoặc YAML.
-5. Dùng healthcheck và `depends_on` đúng phạm vi, không coi `running` là `ready`.
-6. Chứng minh dữ liệu vẫn còn sau khi **recreate API**, nhưng hiểu vì sao xóa volume có thể gây mất dữ liệu.
-7. Sao lưu PostgreSQL bằng công cụ database-native, xác minh checksum và restore có kiểm soát vào project tách biệt.
-8. Đọc logs, inspect trạng thái và xử lý các lỗi network, authentication, migration, storage, resource limits và port.
-9. Đưa ra khác biệt giữa lab một Docker host và hệ thống production cần backup, HA, monitoring, security, deploy/rollback.
+1. Understand the roles of the API, PostgreSQL, Compose project, service, DNS, bridge network, and named volume.
+2. Author a multi-stage Dockerfile using BuildKit that packages a Python app running non-root.
+3. Separate database administrator privileges used during initialization from the application's `SELECT/INSERT` privileges.
+4. Use Compose file secrets instead of hard-coding passwords in images or YAML.
+5. Use healthchecks and `depends_on` appropriately, never equating `running` with `ready`.
+6. Prove data persists after **recreating the API**, while understanding why deleting the volume destroys data.
+7. Back up PostgreSQL with database-native tools, verify checksums, and restore cleanly into an isolated project.
+8. Read logs, inspect state, and troubleshoot networking, authentication, migration, storage, resource limits, and ports.
+9. Explain the gap between a single-host Docker lab and a production system needing backups, HA, monitoring, security, and deploy/rollback workflows.
 
-## 1. Kết quả đích: một ứng dụng nhiều service có bằng chứng
+## 1. Target Outcome: A Multi-Service Application With Evidence
 
 ```mermaid
 flowchart TD
-    CLI["Client trên Docker host"] -->|"127.0.0.1:18090"| API["api: Python HTTP :8000"]
-    API -->|"DNS db:5432 qua backend bridge"| PG["db: PostgreSQL :5432"]
+    CLI["Client on Docker host"] -->|"127.0.0.1:18090"| API["api: Python HTTP :8000"]
+    API -->|"DNS db:5432 over backend bridge"| PG["db: PostgreSQL :5432"]
     PG --> VOL["pgdata: named volume"]
     MIG["migrate: one-off schema + DB role"] -->|"DB admin credentials"| PG
     ADMIN["File-backed Compose secret: db_admin_password"] --> MIG
@@ -37,51 +37,51 @@ flowchart TD
     COMPOSE --> MIG
 ```
 
-**Hai đường kết nối khác nhau:**
+**Two distinct connection paths:**
 
-- Người dùng thử nghiệm → API: `http://127.0.0.1:18090` từ **Docker host**.
-- API container → DB: `db:5432` qua network do Compose tạo.
+- Test user → API: `http://127.0.0.1:18090` from the **Docker host**.
+- API container → DB: `db:5432` over the Compose-managed network.
 
-**Không có đường truy cập database trực tiếp từ host** trong cấu hình mẫu vì service `db` không khai báo `ports:`. Docker internal service DNS cho phép API dùng tên `db`, không cần IP container cố định.
+**There is no direct host access path to the database** in the sample configuration because service `db` declares no `ports:`. Docker internal service DNS lets the API use the name `db` without hard-coding container IPs.
 
-## 2. Những gì bài lab này có và không có
+## 2. What This Lab Includes and Excludes
 
-| Có trong lab | Không tự có trong lab |
+| Included in lab | Not provided automatically by lab |
 | --- | --- |
-| Compose nhiều services trên một Engine | High availability khi Docker host bị mất |
-| PostgreSQL với named volume | Replication/multi-host storage |
-| BuildKit multi-stage cho Python API | Artifact signature/provenance/registry phát hành |
-| File-backed Compose secrets | Secret manager/KMS và rotation automation |
-| Healthcheck của DB và API | External LB tự rút backend unhealthy |
-| Một service migration hoàn tất rồi mới chạy API | Hệ thống schema migrations production theo version |
-| Database role riêng cho app | Đầy đủ tenant isolation/DB policy production |
-| Endpoint API có giới hạn body/SQL parameters | Authorization/TLS/rate limiting cho Internet |
-| `pg_dump` + restore vào project khác | PITR tự động với WAL/replica |
-| Loopback host port và bridge network | Bảo đảm isolation với host/docker administrators |
+| Multi-service Compose on a single Engine | High availability if the Docker host is lost |
+| PostgreSQL with a named volume | Replication / multi-host storage |
+| Multi-stage BuildKit build for Python API | Artifact signing/provenance/registry release |
+| File-backed Compose secrets | Secret manager / KMS and automated rotation |
+| DB and API healthchecks | External LB removing unhealthy backends |
+| One-off migration completes before API starts | Versioned production schema migration system |
+| Separate DB role for the app | Full production tenant isolation / DB policy |
+| API endpoints with body/SQL parameter bounds | Internet-grade auth, TLS, or rate limiting |
+| `pg_dump` + restore into another project | Automated PITR with WAL/replicas |
+| Loopback host port and bridge network | Isolation against host/Docker administrators |
 
-Mục tiêu là **đọc hiểu và thực hành end-to-end đúng**, đồng thời biết những phần phải bổ sung trước khi triển khai production.
+The objective is to **understand and practice cleanly end-to-end**, while knowing what must be added before production rollout.
 
-## 3. Điều kiện bắt buộc và phạm vi an toàn
+## 3. Prerequisites and Safety Boundaries
 
-Chỉ làm trên **Docker Engine/VM thử nghiệm riêng, được quyền quản trị**, không đặt trên host production hoặc shared CI runner. Những lệnh sau tạo image, containers, volumes, network, file mật khẩu demo và dữ liệu database.
+Run strictly on a **dedicated test Docker Engine/VM you are authorized to administer**, never on a production host or shared CI runner. The commands below create images, containers, volumes, networks, demo password files, and database data.
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine hỗ trợ Linux containers, Docker Compose plugin hiện đại.
-- Có thể tải `python:3.12-slim` và `postgres:17-alpine`.
-- Máy có đủ CPU, disk và RAM cho build Python dependencies cùng PostgreSQL. Cần tính đến overhead của Docker Desktop VM nếu dùng Desktop.
-- Shell POSIX/Bash, `curl`, `openssl`, `sha256sum` trên máy thực hành. Windows PowerShell cần cú pháp tạo file/biến môi trường tương đương.
-- Host TCP port `18090` và `18091` chưa bị dùng; bản lab chỉ bind loopback.
-- Project names `compose-notes-lab`, `notes-restore` chưa thuộc project của người khác.
-- Chưa có tài nguyên nào cần giữ với names dự kiến; khi nghi ngờ, đổi tên project/ports và kiểm tra trước khi chạy.
-- Không lưu dữ liệu khách hàng, access tokens hoặc credentials thật trong source/lab.
-- Không chạy `docker system prune`, `docker volume prune`, `docker compose down -v` hay xóa named volume khi chưa xác định phạm vi.
+- Docker Engine supporting Linux containers and a modern Docker Compose plugin.
+- Ability to pull `python:3.12-slim` and `postgres:17-alpine`.
+- Sufficient CPU, disk, and RAM to build Python dependencies and run PostgreSQL (accounting for Docker Desktop VM overhead if using Desktop).
+- POSIX/Bash shell, `curl`, `openssl`, and `sha256sum` on your practice machine (Windows PowerShell users should adjust file-creation and env-var syntax).
+- Host TCP ports `18090` and `18091` unused; the lab binds loopback only.
+- Project names `compose-notes-lab` and `notes-restore` not owned by anyone else.
+- No valuable resources sharing the planned names; when in doubt, rename the project/ports and verify before running.
+- Never store real customer data, access tokens, or live credentials in source or lab files.
+- Never run `docker system prune`, `docker volume prune`, `docker compose down -v`, or remove named volumes without verifying scope.
 
-**Đặc biệt:** `$PWD` trong lệnh tạo file phía dưới là shell trên máy thực hành. Nếu Docker CLI đang trỏ đến daemon từ xa, file-based Compose secrets và bind paths có những điều kiện truy cập khác; không copy nguyên bài sang remote production host mà chưa kiểm tra đường dẫn và quyền.
+**Note:** `$PWD` in the file commands below refers to the shell on your practice machine. If your Docker CLI targets a remote daemon, file-based Compose secrets and bind paths follow different access rules; never copy this verbatim onto a remote production host without checking paths and permissions.
 
-## 4. Kiểm tra Docker context để tránh chạy sai host
+## 4. Check Docker Context to Avoid Running on the Wrong Host
 
-Trước mọi thao tác:
+Before any action:
 
 ```bash
 docker context show
@@ -90,9 +90,9 @@ docker compose version
 docker compose ls
 ```
 
-`docker context show` cho biết CLI đang nói chuyện với daemon nào. Một context remote hoặc Docker Desktop VM không nhất thiết có cùng filesystem, địa chỉ mạng hay volume như terminal hiện tại.
+`docker context show` shows which daemon the CLI talks to. A remote context or Docker Desktop VM does not necessarily share the same filesystem, network addresses, or volumes as your current terminal.
 
-Trong lab mới, có thể kiểm tra các project/tài nguyên dự kiến:
+In a fresh lab, inspect the planned projects/resources:
 
 ```bash
 docker ps -a --filter label=com.docker.compose.project=compose-notes-lab
@@ -100,11 +100,11 @@ docker volume ls --filter label=com.docker.compose.project=compose-notes-lab
 docker ps -a --filter label=com.docker.compose.project=notes-restore
 ```
 
-Nếu kết quả cho thấy resource thuộc người khác hoặc bài cũ chưa dọn, **không ghi đè hoặc xóa**. Dùng tên khác và cập nhật các ví dụ tương ứng.
+If existing resources belong to someone else or an uncleaned earlier exercise, **do not overwrite or delete them**. Pick different names and update commands accordingly.
 
-## 5. Cấu trúc thư mục thực hành
+## 5. Lab Directory Structure
 
-Tạo một directory mới chỉ chứa mã và cấu hình của lab:
+Create a dedicated directory holding only lab code and configuration:
 
 ```text
 compose-notes-lab/
@@ -118,10 +118,10 @@ compose-notes-lab/
 │   ├── db_admin_password.txt
 │   └── db_app_password.txt
 └── backups/
-    └── (tạo khi làm bài sao lưu)
+    └── (created during the backup step)
 ```
 
-Các file thực hành được minh họa đầy đủ dưới đây. Để tránh lưu credentials vào source control, nếu project được quản lý bởi Git, phải tạo `.gitignore` thích hợp **trước khi commit**:
+All lab files are provided in full below. To keep credentials out of source control, if the project is tracked by Git, create an appropriate `.gitignore` **before committing**:
 
 ```gitignore
 secrets/
@@ -132,11 +132,11 @@ __pycache__/
 *.pyc
 ```
 
-`.gitignore` không ngăn Docker build gửi một file vào build context; vì vậy cần thêm `.dockerignore`.
+`.gitignore` does not stop `docker build` from sending a file into the build context; that is why `.dockerignore` is also needed.
 
-## 6. `.dockerignore`: không gửi secrets hay dữ liệu backup cho builder
+## 6. `.dockerignore`: Keep Secrets and Backups Out of the Builder
 
-Nội dung `.dockerignore`:
+Contents of `.dockerignore`:
 
 ```dockerignore
 .git
@@ -151,18 +151,18 @@ __pycache__/
 .venv/
 ```
 
-**Lợi ích:**
+**Benefits:**
 
-1. Không gửi file chứa mật khẩu demo vào build context.
-2. Không vô tình đưa `pg_dump` hoặc dữ liệu database vào Docker image layers.
-3. Không làm cache invalidation vì các file backup hoặc môi trường local thay đổi.
-4. Giảm thời gian build và kích thước dữ liệu context.
+1. Prevents sending demo password files into the build context.
+2. Prevents accidentally baking `pg_dump` archives or database data into Docker image layers.
+3. Avoids cache invalidation when local backups or environment files change.
+4. Shrinks build time and context transfer size.
 
-`.dockerignore` **không phải một công cụ quét secret**. Nếu code trong `app.py` hardcode mật khẩu thì builder vẫn có thể chứa mật khẩu ấy; phải review source, Dockerfile, build args và intermediate layers riêng.
+`.dockerignore` **is not a secret scanner**. If code in `app.py` hard-codes a password, the builder will still bake it into the image; inspect source files, Dockerfiles, build args, and layers separately.
 
-## 7. Tạo hai password files cho PostgreSQL
+## 7. Generate Two Password Files for PostgreSQL
 
-Trong thư mục lab trên **Linux/POSIX shell**:
+Inside the lab directory on a **Linux/POSIX shell**:
 
 ```bash
 mkdir -p secrets backups
@@ -172,21 +172,21 @@ openssl rand -hex 24 > secrets/db_app_password.txt
 chmod 444 secrets/db_admin_password.txt secrets/db_app_password.txt
 ```
 
-Ở đây:
+Here:
 
-- Directory `secrets/` trên Linux host được hạn chế quyền traversal bằng `0700`, giảm khả năng user khác đọc file.
-- Files dùng `0444` **chỉ trong lab cô lập** để container process chạy nonroot đọc được khi Compose file-secret được bind mount. Trên host, directory `0700` vẫn hạn chế user khác đi vào.
-- Database admin và application có **hai mật khẩu khác nhau**, không ghi giá trị vào YAML, Dockerfile hay logs.
-- Docker admin/host root vẫn có thể truy cập file/mount; permissions của host filesystem không thay secret manager production.
-- File-backed secrets của Docker Compose standalone không tự có đầy đủ bảo đảm mã hóa, replication hay quyền phân phối của Docker Swarm secrets.
+- `secrets/` on the Linux host restricts directory traversal with `0700`, limiting other users from reading inside.
+- Files use `0444` **only in this isolated lab** so non-root container processes can read them when Compose file secrets are bind-mounted. On the host, directory `0700` still restricts other non-privileged users from entering.
+- Database admin and application use **two distinct passwords**, kept out of YAML, Dockerfiles, and logs.
+- Docker/host root administrators can still read the files/mounts; host filesystem permissions do not replace a production secret manager.
+- Standalone Docker Compose file-backed secrets lack the encryption, replication, and distribution controls of Docker Swarm secrets.
 
-**Không thực hiện `chmod 444` cho secret production**. Ở production cần secret provider, file ownership/mount permissions hỗ trợ nonroot một cách an toàn, policy rotation và quyền truy cập tối thiểu phù hợp nền tảng. Trên Docker Desktop/Windows, ACL và file mount behavior có thể khác; hãy kiểm tra thực tế.
+**Do not `chmod 444` production secrets**. Production needs a secret provider, file ownership/mount permissions tailored safely to non-root workloads, rotation policies, and platform-appropriate least privilege. On Docker Desktop/Windows, ACLs and mount permissions may behave differently; verify empirically.
 
-### Nếu cần tạo lại password demo
+### If You Need to Regenerate Demo Passwords
 
-Nếu volume PostgreSQL đã được khởi tạo, thay file `db_admin_password.txt` **không tự đổi mật khẩu database role đang tồn tại**. Phải rotate role bằng SQL và quản lý secret version/connection lifecycle. Trong lab mới, tạo passwords **trước lần `docker compose up` đầu tiên**.
+Once the PostgreSQL volume is initialized, changing `db_admin_password.txt` **does not update existing database role passwords**. You would need to rotate the role via SQL and coordinate secret versions/connection lifecycles. In a fresh lab, generate passwords **before the first `docker compose up`**.
 
-## 8. Chọn dependency cho Python API
+## 8. Choosing Python API Dependencies
 
 File `requirements.txt`:
 
@@ -194,13 +194,13 @@ File `requirements.txt`:
 psycopg[binary]==3.2.3
 ```
 
-Psycopg 3 là PostgreSQL driver cho Python. Mẫu này pin một phiên bản cụ thể để bài học dễ tái lập hơn so với dùng package không có version.
+Psycopg 3 is the PostgreSQL driver for Python. This sample pins an exact version so the exercise is more reproducible than unpinned packages.
 
-**Trong pipeline production:** cần cập nhật các phiên bản đã được tổ chức kiểm tra, quản lý dependency hashes/lockfile, xem license/CVE và nền tảng wheel tương thích. Mẫu pin ở đây là ví dụ huấn luyện, **không khẳng định đây là phiên bản mới nhất hoặc không có lỗ hổng**.
+**In production pipelines:** update to organization-vetted versions, pin hashes/lockfiles, review licenses/CVEs, and match target wheel platforms. This pin is a training example and **makes no claim of being the latest or vulnerability-free**.
 
-API HTTP và logic routing dùng **Python standard library**, không yêu cầu framework hay package web bổ sung.
+HTTP serving and routing use the **Python standard library**, requiring no additional web framework.
 
-## 9. Dockerfile multi-stage với BuildKit
+## 9. Multi-Stage Dockerfile With BuildKit
 
 File `Dockerfile`:
 
@@ -238,46 +238,46 @@ EXPOSE 8000
 CMD ["python", "-u", "app.py"]
 ```
 
-### Phân tích
+### Breakdown
 
-- Stage `wheels` tải/build wheels theo `requirements.txt`.
-- Cache mount của pip giúp builder tái sử dụng tải về khi RUN phải chạy lại.
-- Stage runtime chỉ cài từ wheels đã chuẩn bị, không cần build tools.
-- `COPY requirements.txt` trước source giúp thay `app.py` không làm dependency stage chạy lại không cần thiết.
-- `PYTHONDONTWRITEBYTECODE=1` tránh nhu cầu ghi `__pycache__` khi runtime filesystem read-only.
-- `USER 10001:10001` khiến app và migrator không chạy bằng root trong container.
-- `EXPOSE 8000` là metadata; bản thân nó **không publish** host port.
-- `CMD` dùng exec form để Python là tiến trình chính, dễ nhận signals hơn so với shell wrapper.
+- Stage `wheels` downloads/builds wheels from `requirements.txt`.
+- Pip's cache mount lets the builder reuse downloads across `RUN` rebuilds.
+- Stage `runtime` installs strictly from prebuilt wheels without needing build toolchains.
+- `COPY requirements.txt` before source files prevents edits to `app.py` from unnecessarily invalidating dependency layers.
+- `PYTHONDONTWRITEBYTECODE=1` avoids writing `__pycache__` on a read-only runtime filesystem.
+- `USER 10001:10001` ensures neither app nor migrator runs as root inside the container.
+- `EXPOSE 8000` is metadata only; it **does not publish** a host port.
+- `CMD` uses exec form so Python runs as the primary process and receives signals cleanly instead of wrapping a shell.
 
-**Chú ý:** `FROM python:3.12-slim` là tag có thể đổi. Release production nên pin digest, kiểm tra SBOM/CVE và build/test theo platform mục tiêu. Multi-stage không tự đảm bảo toàn bộ dependencies an toàn.
+**Note:** `FROM python:3.12-slim` is a mutable tag. Production releases should pin digests, verify SBOM/CVEs, and build/test for target platforms. Multi-stage builds alone do not guarantee dependency security.
 
-## 10. Vì sao cần một service migration riêng?
+## 10. Why Use a Separate Migration Service?
 
-Ứng dụng không nên khởi chạy rồi ngầm `CREATE TABLE` ở mỗi HTTP request. Nếu có hai API replicas cùng chạy, các migration tùy tiện dễ gây race/lock hoặc schema drift.
+The application should not silently run `CREATE TABLE` on startup or HTTP requests. With two API replicas starting concurrently, ad-hoc migrations invite races, locks, or schema drift.
 
-Trong lab, có một **one-off service `migrate`**:
+The lab uses a **one-off `migrate` service**:
 
 ```text
 db starts
   ↓
 PostgreSQL pg_isready (healthcheck)
   ↓
-migrate kết nối bằng DB admin role
+migrate connects using DB admin role
   ↓
-Tạo table nếu chưa có, tạo/update app role
+Create table if missing, create/update app role
   ↓
-Cấp đúng quyền SELECT/INSERT cho app role
+Grant SELECT/INSERT to app role
   ↓
-migrate exit 0
+migrate exits 0
   ↓
-api mới bắt đầu khởi chạy
+api starts afterward
 ```
 
-Đây là migration tối giản để minh họa orchestration. **Production cần migration versioning**, kiểm tra tương thích ngược, migration locks và review các thay đổi schema; `CREATE TABLE IF NOT EXISTS` không chứng minh cấu trúc một table cũ đúng với kỳ vọng.
+This is a minimal migration solely to demonstrate orchestration. **Production requires migration versioning**, backward-compatibility checks, migration locks, and schema reviews; `CREATE TABLE IF NOT EXISTS` does not validate that an existing table matches expected structure.
 
-## 11. File `migrate.py`: khởi tạo schema và role ít quyền hơn
+## 11. `migrate.py`: Initialize Schema and Least-Privilege Role
 
-Nội dung `migrate.py`:
+Contents of `migrate.py`:
 
 ```python
 import os
@@ -375,19 +375,19 @@ with psycopg.connect(
 print("migration completed", flush=True)
 ```
 
-### Các điểm quan trọng
+### Key Points
 
-1. Chỉ `migrate` có **admin password**. API chỉ nhận app password.
-2. Role `notes_app` được tạo nếu chưa tồn tại và mật khẩu được đồng bộ từ secret file.
-3. `sql.Identifier` và `sql.Literal` xử lý identifiers/literals theo cơ chế escaping của Psycopg; không nối thẳng untrusted strings để tạo SQL.
-4. Table chứa `id`, `body`, `created_at`, và constraint độ dài `body`.
-5. App role có quyền `CONNECT`, `USAGE` schema, `SELECT/INSERT` trên table và `USAGE/SELECT` trên sequence.
-6. App **không** được cấp quyền `CREATE TABLE`, `DROP TABLE`, `DELETE` hoặc `UPDATE` trong mẫu này.
-7. Context manager kết thúc thành công thì commit transaction; khi SQL lỗi, migrator kết thúc khác 0 và API bị chặn bởi dependency completion condition.
+1. Only `migrate` receives the **admin password**. The API only receives the app password.
+2. Role `notes_app` is created if absent and its password is synced from the secret file.
+3. `sql.Identifier` and `sql.Literal` escape identifiers and literals safely via Psycopg; never concatenate untrusted strings into SQL.
+4. The table holds `id`, `body`, `created_at`, and a `body` length constraint.
+5. The app role receives `CONNECT`, schema `USAGE`, table `SELECT/INSERT`, and sequence `USAGE/SELECT`.
+6. The app **is not granted** `CREATE TABLE`, `DROP TABLE`, `DELETE`, or `UPDATE` here.
+7. Exiting the context manager commits the transaction; on SQL errors, the migrator exits non-zero and blocks API startup via the dependency completion condition.
 
-**Giới hạn:** Lab không dùng migration framework/locking, chưa quản lý schema version hoặc rotate credentials theo vòng đời; app role grants có thể cần mở rộng khi chức năng mới xuất hiện.
+**Limitations:** This lab omits a migration framework/locking, schema version tracking, and credential lifecycle rotation; app role grants may need expansion as new features arrive.
 
-## 12. API dùng PostgreSQL, không truy cập `localhost` của database
+## 12. API Talking to PostgreSQL, Not Database `localhost`
 
 File `app.py`:
 
@@ -570,24 +570,24 @@ if __name__ == "__main__":
     server.serve_forever()
 ```
 
-### Vì sao dùng parameterized SQL?
+### Why Parameterized SQL?
 
-`cur.execute("... VALUES (%s)", (note,))` truyền input cho driver xử lý như **giá trị**, không ghép nội dung user vào SQL string. Không dùng phép nối `"... '" + note + "'"` hoặc f-string để tạo truy vấn có user input.
+`cur.execute("... VALUES (%s)", (note,))` passes user input to the driver strictly as a **value**, never splicing user content into the SQL string. Never use string concatenation like `"... '" + note + "'"` or f-strings to build queries with user input.
 
-### Những giới hạn của API lab
+### Limitations of the Lab API
 
-- HTTP server standard library không phải ứng dụng production có authentication, TLS, API rate limits, tracing đầy đủ.
-- Mỗi request mở kết nối DB mới; production cần pool, connection budgets và resource monitoring.
-- `/ready` kiểm tra DB và table nhưng không kiểm tra đầy đủ business invariants.
-- `GET /notes` giới hạn 100 records; `count` là số records **được trả về**, không phải tổng tất cả records khi bảng lớn hơn 100.
-- `POST` chỉ thêm dữ liệu; không có edit/delete hay user identities.
-- `APP_READ_ONLY=1` ngăn API POST trong bài recovery; nó không làm PostgreSQL server hoặc DB role tự thành read-only.
-- Chưa có graceful SIGTERM handler hoàn chỉnh; production phải xử lý connection drain và stop grace.
-- Exceptions trả message chung để không tiết lộ connection string, password hoặc SQL errors cho client.
+- Standard library HTTP server is not a production app with auth, TLS, API rate limits, or full tracing.
+- Every request opens a fresh DB connection; production needs connection pooling, connection budgets, and resource monitoring.
+- `/ready` checks the DB and table yet does not validate all business invariants.
+- `GET /notes` caps results at 100 rows; `count` reflects rows **returned**, not total rows once the table exceeds 100.
+- `POST` only inserts rows; there is no update/delete or user identity.
+- `APP_READ_ONLY=1` blocks API POST during the recovery check; it does not make PostgreSQL or the DB role itself read-only.
+- Graceful SIGTERM connection draining is not implemented here; production must handle connection draining and stop grace periods.
+- Exceptions return generic messages so connection strings, passwords, and SQL internals are never leaked to clients.
 
-## 13. File `compose.yaml`: mô tả toàn bộ stack
+## 13. `compose.yaml`: Describing the Entire Stack
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ```yaml
 name: compose-notes-lab
@@ -700,22 +700,22 @@ secrets:
     file: ./secrets/db_app_password.txt
 ```
 
-**Trình tự trọng yếu:** `db` khởi động và được healthcheck, `migrate` tạo table/role rồi exit 0, sau đó `api` được Compose phép khởi động theo `service_completed_successfully`.
+**Critical sequence:** `db` starts and passes healthcheck, `migrate` creates the table/role and exits 0, and only then does Compose start `api` via `service_completed_successfully`.
 
-### Điều cần kiểm tra trước khi chạy
+### Pre-Run Checks
 
-- Không có database `ports:`: DB không được publish ra host.
-- API chỉ bind `127.0.0.1` của Docker host, không phải `0.0.0.0`.
-- Named volume `pgdata` giữ database files.
-- Image API được tạo bởi `docker compose build api` **trước khi** service `migrate` chạy từ image tag đó.
-- `no-new-privileges` và `cap_drop` giúp giảm một số đặc quyền của app/migrator.
-- Root filesystem của API/migrator read-only; secret files được mount read-only theo cơ chế Compose.
-- Database official image có nhu cầu khởi tạo UID/permissions riêng nên **không áp dụng bừa `read_only: true`** cho `db`.
-- `migrate` exit 0 là **trạng thái thành công** của one-off job, không phải service cần tự restart vĩnh viễn.
+- No database `ports:`: the DB is not published to the host.
+- API binds strictly to `127.0.0.1` on the Docker host, not `0.0.0.0`.
+- Named volume `pgdata` holds database files.
+- The API image is built via `docker compose build api` **before** `migrate` starts from that tag.
+- `no-new-privileges` and `cap_drop` strip unnecessary container capabilities.
+- API and migrator root filesystems are read-only; secret files are mounted read-only per Compose semantics.
+- The official Postgres image needs UID/permission initialization on startup, so do **not blindly apply `read_only: true`** to `db`.
+- `migrate` exiting 0 is the **success state** of a one-off job, not a failure requiring permanent restart.
 
-## 14. Mạng Compose: `db` có nghĩa gì?
+## 14. Compose Networking: What Does `db` Mean?
 
-Mỗi Compose service có thể được truy cập theo **service name** từ container trên network chung. Khi app gọi:
+Each Compose service is reachable by **service name** from containers on the shared network. When the app connects with:
 
 ```text
 host=db
@@ -724,44 +724,44 @@ dbname=notesdb
 user=notes_app
 ```
 
-Docker embedded DNS trong container chuyển tên `db` thành endpoint phù hợp của DB trên network `backend`.
+Docker embedded DNS inside the container resolves `db` to the DB endpoint on network `backend`.
 
 ```text
 API container network namespace
-    ├── localhost:8000 = chính API
-    ├── localhost:5432 = không phải PostgreSQL ở container khác
-    └── db:5432       = PostgreSQL trên Compose network
+    ├── localhost:8000 = the API itself
+    ├── localhost:5432 = NOT PostgreSQL in the other container
+    └── db:5432       = PostgreSQL on the Compose network
 ```
 
-**`localhost` luôn có nghĩa trong network namespace của tiến trình đang dùng nó.** Vì vậy `DB_HOST=localhost` trong API container là sai cho PostgreSQL service ở container khác, dù `localhost:5432` có thể đúng nếu chạy psql **bên trong chính db container**.
+**`localhost` always refers to the network namespace of the calling process.** Therefore `DB_HOST=localhost` inside the API container is wrong for PostgreSQL running in a separate container, even though `localhost:5432` works when running `psql` **inside the `db` container itself**.
 
-Container IP có thể đổi khi recreate. Không hardcode `172.x.x.x` trong code hoặc config.
+Container IPs can change on recreate. Never hard-code `172.x.x.x` in code or config.
 
-## 15. Vì sao chỉ publish API chứ không publish database?
+## 15. Why Publish Only the API and Never the Database?
 
-Khi Compose khai báo:
+When Compose declares:
 
 ```yaml
 ports:
   - "127.0.0.1:18090:8000"
 ```
 
-bên host Docker, TCP port `18090` được forward tới container API port `8000`. API có thể nghe `0.0.0.0:8000` **trong container**, nhưng host chỉ publish ở loopback.
+on the Docker host, TCP port `18090` forwards to container API port `8000`. The API listens on `0.0.0.0:8000` **inside its container**, while the host publishes solely on loopback.
 
-Database **không** có `ports:`; API vẫn truy cập được `db:5432` qua network nội bộ.
+The database **has no `ports:`**, yet the API reaches `db:5432` over the internal network.
 
-Phân biệt:
+Distinction:
 
-- `EXPOSE 8000` trong Dockerfile: metadata tài liệu.
-- `ports:` trong Compose: publish tới host.
-- `expose:` trong Compose: khai báo port nội bộ/metadata, **không yêu cầu để containers cùng network kết nối** nếu ứng dụng đã lắng nghe.
-- `db:5432`: giao tiếp service-to-service qua bridge network, không phải published port.
+- `EXPOSE 8000` in Dockerfile: documentation metadata.
+- `ports:` in Compose: publishes to host.
+- `expose:` in Compose: internal port/metadata declaration, **not required for containers on the same network to connect** once the app is listening.
+- `db:5432`: service-to-service traffic across the bridge network, not a published host port.
 
-**Cảnh báo nền tảng:** trên một số Docker Engine cũ hoặc network setup đặc biệt, port bind loopback có thể có hành vi khác kỳ vọng với LAN neighbors. Dùng VM thử nghiệm cô lập và host firewall, không mặc định rằng loopback bind một mình là security perimeter production.
+**Platform warning:** on certain older Docker Engines or unusual network setups, loopback port binds can behave differently toward LAN neighbors. Use an isolated test VM and host firewall rather than assuming a loopback bind alone forms a production security perimeter.
 
-## 16. `depends_on` không thay readiness trong suốt vòng đời
+## 16. `depends_on` Does Not Replace Ongoing Lifecycle Readiness
 
-Docker Compose hỗ trợ long-form dependencies như:
+Docker Compose supports long-form dependencies such as:
 
 ```yaml
 depends_on:
@@ -771,80 +771,80 @@ depends_on:
     condition: service_completed_successfully
 ```
 
-Đây là orchestration **khởi động** trên những phiên bản Compose hỗ trợ:
+This handles **startup orchestration** on supporting Compose versions:
 
-1. `db` được Docker Engine bắt đầu chạy.
-2. Docker healthcheck có thể báo `healthy`.
-3. `migrate` chạy một lần.
-4. `api` chờ migrator exit 0.
+1. `db` is started by Docker Engine.
+2. Docker healthcheck reports `healthy`.
+3. `migrate` runs once.
+4. `api` waits for the migrator to exit 0.
 
-Sau khi API đang chạy, nếu DB mất kết nối:
+Once the API is running, if the DB loses connectivity:
 
-- Docker Compose không tự dựng transaction recovery logic cho API.
-- `depends_on` không tự chuyển traffic sang một backend khác.
-- API phải xử lý DB outage/timeouts/retries hợp lý.
-- Docker health có thể chuyển `unhealthy` khi `/ready` trả 503.
-- Docker Engine **không mặc định restart container chỉ vì unhealthy**.
-- App phải tự hỗ trợ reconnect sau khi DB phục hồi.
+- Docker Compose does not build transaction recovery logic into your API.
+- `depends_on` does not automatically shift traffic to another backend.
+- The API must handle DB outages, timeouts, and retries properly.
+- Docker health may transition to `unhealthy` when `/ready` returns 503.
+- Docker Engine **does not restart a container by default just for being unhealthy**.
+- The app must support reconnecting once the DB recovers.
 
-**`pg_isready` chỉ kiểm tra trạng thái chấp nhận kết nối của PostgreSQL**, không chứng minh app role/password hoặc schema đã đúng. Đây là lý do có thêm migrator và API `/ready`.
+**`pg_isready` only checks that PostgreSQL is accepting connections**; it does not prove app roles, passwords, or schemas are valid. That is why we pair it with the migrator and API `/ready`.
 
-## 17. Named volume: nơi dữ liệu sống ngoài writable layer
+## 17. Named Volumes: Where Data Lives Outside the Writable Layer
 
-Dòng:
+This line:
 
 ```yaml
 volumes:
   - pgdata:/var/lib/postgresql/data
 ```
 
-gắn named volume vào PostgreSQL data directory trên image PostgreSQL 17.
+attaches the named volume to PostgreSQL's data directory in the PostgreSQL 17 image.
 
-Nếu API container bị xóa và tạo lại, database data files vẫn ở volume. Nếu DB container được recreate và được gắn lại đúng volume, dữ liệu cũng có thể được giữ.
+If the API container is removed and recreated, database data files remain in the volume. If the DB container is recreated and reattached to the exact same volume, data persists as well.
 
-**Nhưng:**
+**However:**
 
-- Named volume local nằm trên **Docker Engine host**, không tự copy sang máy khác.
-- `docker compose down -v` có thể xóa volume khai báo bởi project, làm mất dữ liệu.
-- PostgreSQL files cần được bảo vệ qua backup/replication; volume không phải backup.
-- Với PostgreSQL image major version khác, đường data mount/PGDATA và upgrade requirements có thể thay; **đừng đổi từ PostgreSQL 17 sang 18 rồi giữ nguyên mount/path mà chưa xem hướng dẫn chính thức**.
-- Nếu project name đổi, Compose có thể tạo một volume **khác, rỗng**, khiến người vận hành tưởng mất dữ liệu.
+- A local named volume lives on **that Docker Engine host** and does not automatically copy to another machine.
+- `docker compose down -v` deletes volumes declared by the project, destroying data.
+- PostgreSQL files must be protected with backups/replication; a volume is not a backup.
+- Across PostgreSQL major versions, the mount path / PGDATA layout and upgrade rules can change; **never jump from PostgreSQL 17 to 18 keeping the same mount/path without following official upgrade docs**.
+- Changing the project name makes Compose create a **different, empty volume**, misleading operators into thinking data vanished.
 
-## 18. Tạo và build: thực thi theo thứ tự có kiểm soát
+## 18. Build and Bring Up: Controlled Order of Execution
 
-Trong thư mục lab, trước tiên kiểm tra cấu hình:
+Inside the lab directory, inspect the configuration first:
 
 ```bash
 docker compose config
 ```
 
-Lệnh này parse và nội suy Compose model. Với lab, secret values nằm trong file không được in trong YAML model; nhưng production `docker compose config` **có thể lộ environment values** nếu secrets được cấu hình sai, nên không công khai output.
+This parses and interpolates the Compose model. In the lab, secret values live in files and are not printed inside the YAML model; in production, `docker compose config` **can expose environment secrets** if misconfigured, so never publish output unchecked.
 
-Kiểm tra kiểu nhanh khi Compose phiên bản hỗ trợ:
+Quick syntax check when supported:
 
 ```bash
 docker compose config -q
 ```
 
-Sau đó build **API image trước** để cả migrator và API dùng cùng artifact:
+Next, build the **API image first** so both migrator and API share the exact artifact:
 
 ```bash
 docker compose build api
 ```
 
-Khởi động:
+Start the stack:
 
 ```bash
 docker compose up -d
 ```
 
-Kiểm tra các services, kể cả migrator đã hoàn tất:
+Inspect all services, including the completed migrator:
 
 ```bash
 docker compose ps -a
 ```
 
-Trạng thái thường thấy ở lab sau khi startup thành công:
+Typical status after clean startup in the lab:
 
 ```text
 db       Up (healthy)
@@ -852,20 +852,20 @@ migrate  Exited (0)
 api      Up (healthy)
 ```
 
-Đây là **kết quả kỳ vọng**, không phải output thực đã thu từ một Engine. Thứ tự khởi tạo và thông điệp chi tiết tùy Compose/Engine versions.
+This is an **expected sample state**, not live output from your Engine. Startup order and exact formatting depend on Compose/Engine versions.
 
-### Nếu migrator thoát khác 0
+### If the Migrator Exits Non-Zero
 
-Không bắt API bằng cách bỏ dependency guard. Đọc:
+Never force the API to start by removing the dependency guard. Inspect:
 
 ```bash
 docker compose logs --tail=100 db
 docker compose logs --tail=100 migrate
 ```
 
-Kiểm tra secret files, DB connectivity, SQL grants, permissions và image availability; **không reset database volume để chữa lỗi login**.
+Verify secret files, DB connectivity, SQL grants, permissions, and image availability; **never wipe the database volume to work around login errors**.
 
-## 19. Xác minh bằng Docker inspect và Compose logs
+## 19. Verifying With Docker Inspect and Compose Logs
 
 ```bash
 docker compose ps -a
@@ -873,13 +873,13 @@ docker compose logs --timestamps --tail=100 api
 docker compose logs --timestamps --tail=100 db
 ```
 
-Lấy container ID đúng service:
+Get the exact service container ID:
 
 ```bash
 docker compose ps -q api
 ```
 
-Quan sát state/health:
+Inspect state/health:
 
 ```bash
 docker inspect \
@@ -887,7 +887,7 @@ docker inspect \
   --format 'status={{.State.Status}} health={{.State.Health.Status}} image={{.Image}}'
 ```
 
-Kiểm tra DB:
+Check DB:
 
 ```bash
 docker inspect \
@@ -895,20 +895,20 @@ docker inspect \
   --format 'status={{.State.Status}} health={{.State.Health.Status}}'
 ```
 
-Nếu API chưa `healthy`, có thể Docker healthcheck vẫn `starting`; xem `.State.Health.Log`, thử API `/ready` và logs thay vì chỉ `sleep` một khoảng cố định rồi tuyên bố thành công.
+If the API isn't `healthy` yet, Docker healthcheck may still be `starting`; inspect `.State.Health.Log`, query API `/ready`, and read logs instead of running a blind `sleep` and declaring success.
 
-**Không copy toàn bộ `docker inspect` của môi trường thật lên ticket công khai**: config, paths, environment và labels có thể chứa thông tin nhạy cảm.
+**Never copy full `docker inspect` output from real environments into public tickets**: configs, paths, environment variables, and labels can expose sensitive data.
 
-## 20. Kiểm tra readiness và phiên bản từ host
+## 20. Checking Readiness and Version From the Host
 
-Trên Docker host:
+On the Docker host:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/live
 ```
 
-Kỳ vọng:
+Expected:
 
 ```json
 {"live":true}
@@ -921,30 +921,30 @@ curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/ready
 ```
 
-Kỳ vọng:
+Expected:
 
 ```json
 {"ready":true}
 ```
 
-Phiên bản:
+Version:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/version
 ```
 
-Kỳ vọng:
+Expected:
 
 ```json
 {"release":"lab-v1"}
 ```
 
-**`/live` trả 200 không chứng minh DB sẵn sàng.** `/ready` kết nối tới PostgreSQL và kiểm tra bảng `notes` tồn tại. Kết quả này phù hợp với lab nhỏ, nhưng production cần probe ít tốn tài nguyên và có thời gian chờ phù hợp SLO.
+**`/live` returning 200 does not prove the DB is ready.** `/ready` connects to PostgreSQL and checks that table `notes` exists. This works for a small lab, whereas production needs lightweight probes with SLO-appropriate timeouts.
 
-## 21. Ghi bản ghi qua API
+## 21. Writing Records Through the API
 
-Tạo note đầu tiên:
+Create the first note:
 
 ```bash
 curl --fail --show-error \
@@ -954,13 +954,13 @@ curl --fail --show-error \
   http://127.0.0.1:18090/notes
 ```
 
-Ví dụ kết quả:
+Sample output:
 
 ```json
 {"body":"Hoc Docker Compose","id":1}
 ```
 
-Tạo note thứ hai:
+Create the second note:
 
 ```bash
 curl --fail --show-error \
@@ -970,16 +970,16 @@ curl --fail --show-error \
   http://127.0.0.1:18090/notes
 ```
 
-Kỳ vọng id tăng, chẳng hạn `2`.
+Expect an incremented ID, such as `2`.
 
-Đọc danh sách:
+List notes:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/notes
 ```
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -999,13 +999,13 @@ Ví dụ:
 }
 ```
 
-Timestamps chỉ là **ví dụ hình dạng đầu ra**, không phải dữ liệu của lần chạy thật. `ORDER BY id DESC` khiến bản ghi mới thường xuất hiện trước.
+Timestamps are purely **output format examples**, not data from an actual run. `ORDER BY id DESC` puts newer rows first.
 
-## 22. Kiểm tra validation và SQL injection safety
+## 22. Checking Validation and SQL Injection Safety
 
-API chỉ cho phép `body` là chuỗi dài 1–200 ký tự sau `strip`, kích thước HTTP body không vượt 1024 bytes.
+The API allows `body` only as a 1–200 character string after `strip`, with HTTP body size capped at 1024 bytes.
 
-### Gửi ghi chú rỗng
+### Send a Blank Note
 
 ```bash
 curl --include --max-time 3 \
@@ -1014,9 +1014,9 @@ curl --include --max-time 3 \
   http://127.0.0.1:18090/notes
 ```
 
-Kỳ vọng HTTP `400`.
+Expect HTTP `400`.
 
-### Gửi một đoạn trông giống SQL
+### Send SQL-Like Input
 
 ```bash
 curl --include --max-time 3 \
@@ -1025,15 +1025,15 @@ curl --include --max-time 3 \
   http://127.0.0.1:18090/notes
 ```
 
-Đây là **chuỗi dữ liệu minh họa** được truyền qua parameterized query. Không nên tạo table drop: driver gửi chuỗi dưới dạng value của cột `body`, không phải câu lệnh SQL mới. Trong production vẫn cần security testing, input policies và account least privilege; parameterized SQL không thay những lớp ấy.
+This is an **illustrative data string** passed through a parameterized query. The table will not drop: the driver binds the string strictly as a `body` column value rather than executing new SQL. Production still demands security testing, input policies, and least-privilege accounts; parameterized SQL does not replace those layers.
 
-### Lưu ý khi dùng shell
+### Shell Quoting Note
 
-Cách quote JSON khác nhau giữa Bash/PowerShell/cmd. Nếu lệnh `curl` lỗi ngay ở terminal trước khi gửi HTTP, kiểm tra quoting trước khi kết luận API lỗi.
+JSON quoting differs across Bash, PowerShell, and cmd. If `curl` errors locally in the terminal before sending HTTP traffic, fix quoting before blaming the API.
 
-## 23. Kiểm chứng DB thực sự chứa dữ liệu
+## 23. Verify the Database Actually Holds the Data
 
-Trong PostgreSQL container có `psql`. Từ host thử:
+`psql` is available inside the PostgreSQL container. From the host:
 
 ```bash
 docker compose exec db sh -c \
@@ -1042,11 +1042,11 @@ docker compose exec db sh -c \
    -c "SELECT id, body FROM public.notes ORDER BY id;"'
 ```
 
-Kết quả dự kiến hiển thị các notes đã tạo qua API. Có thể có thêm note chứa câu SQL dạng text nếu bạn đã chạy negative test ở phần trước.
+Expected output lists the notes created through the API (plus the SQL-text row if you ran the negative test above).
 
-**Không in mật khẩu**: biểu thức `$(cat ...)` cung cấp password qua biến môi trường cho **process `psql`** ở bên trong db container. Nó vẫn là credential của môi trường lab; không sao chép mẫu với superuser credential vào debug tools không được kiểm soát trong production.
+**Never print passwords:** `$(cat ...)` supplies the password via an environment variable strictly to **`psql` inside the `db` container**. It remains a lab credential; never replicate superuser-credential snippets into uncontrolled production debug sessions.
 
-Kiểm tra role:
+Check roles:
 
 ```bash
 docker compose exec db sh -c \
@@ -1055,46 +1055,46 @@ docker compose exec db sh -c \
    -c "\du"'
 ```
 
-Kỳ vọng có `notes_admin` và `notes_app`. App role không nên có thuộc tính superuser hoặc quyền tạo DB/role. **Không suy ra khả năng phân quyền từ tên role**; phải kiểm chứng grants/attributes.
+Expect `notes_admin` and `notes_app`. The app role should lack superuser, createdb, or createrole attributes. **Never infer permissions solely from a role name**; verify grants and attributes explicitly.
 
-## 24. Chứng minh network DNS: API gọi `db`, không gọi host
+## 24. Proving Network DNS: API Calls `db`, Not the Host
 
-Từ API container dùng Python:
+From inside the API container using Python:
 
 ```bash
 docker compose exec api python -c \
   "import socket; print(socket.gethostbyname('db'))"
 ```
 
-Docker DNS có thể trả một địa chỉ IP trong mạng bridge do Compose tạo.
+Docker DNS returns an IP address on the Compose-created bridge network.
 
-So sánh:
+Compare:
 
 ```text
-db:5432            → service database trong mạng Compose
-127.0.0.1:5432     → API container itself, không phải db
-127.0.0.1:18090    → API published port trên Docker host
+db:5432            → database service inside the Compose network
+127.0.0.1:5432     → the API container itself, not db
+127.0.0.1:18090    → API published port on the Docker host
 ```
 
-Nếu muốn xem networks:
+Inspect networks:
 
 ```bash
 docker network ls \
   --filter label=com.docker.compose.project=compose-notes-lab
 ```
 
-Tên network thường có prefix theo project, nhưng cần xem **kết quả thực** thay vì hardcode network name. Cùng một Compose file với project name khác sẽ tạo network scope riêng, giúp tránh các services hai project vô tình truy cập nhau.
+Network names typically take the project prefix, yet check **actual output** instead of hard-coding names. Running the same Compose file under a different project name creates an isolated network scope, keeping services in two projects from accidentally colliding.
 
-## 25. Chứng minh dữ liệu tồn tại khi recreate API
+## 25. Proving Data Survives Recreating the API
 
-Trước tiên ghi nhận số note:
+First record current notes:
 
 ```bash
 curl --fail --show-error \
   http://127.0.0.1:18090/notes
 ```
 
-Sau đó chỉ recreate **API** trong lab:
+Then recreate **only the API** in the lab:
 
 ```bash
 docker compose up -d \
@@ -1103,9 +1103,9 @@ docker compose up -d \
   api
 ```
 
-Lệnh có thể gây **ngắt kết nối ngắn** vì lab chỉ có một API instance. Không sử dụng với production nếu chưa có load balancer và kế hoạch đảm bảo availability.
+This command causes a **brief interruption** because the lab runs a single API instance. Never run this directly in production without a load balancer and availability plan.
 
-Đợi API healthy:
+Wait for the API to become healthy:
 
 ```bash
 docker compose ps -a
@@ -1113,55 +1113,55 @@ curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/ready
 ```
 
-Đọc lại:
+Read notes again:
 
 ```bash
 curl --fail --show-error \
   http://127.0.0.1:18090/notes
 ```
 
-**Kỳ vọng:** những notes được lưu trong PostgreSQL vẫn tồn tại. API container có thể đổi ID, nhưng `db` và `pgdata` không bị xóa.
+**Expected:** notes stored in PostgreSQL remain intact. The API container ID changed, yet `db` and `pgdata` were untouched.
 
-### Chứng minh điều gì?
+### What Does This Prove?
 
-- App container writable layer không là nơi lưu ghi chú.
-- Data nằm trong DB data directory gắn named volume.
-- Docker Compose có thể recreate API mà không cần copy database files vào API image.
-- API vẫn resolve `db` qua service discovery sau recreate.
+- Notes are not stored in the app container's writable layer.
+- Data lives inside the DB data directory backed by the named volume.
+- Docker Compose can recreate the API without baking database files into the API image.
+- The API still resolves `db` via service discovery after recreation.
 
-**Chưa chứng minh** sống sót khi cả Docker host/volume bị mất; cần backup và restore.
+**It does not prove** survival if the Docker host or volume itself is lost; that requires backups and verified restores.
 
-## 26. Dừng DB có kiểm soát: readiness có thay đổi không?
+## 26. Controlled DB Stop: Does Readiness Reflect It?
 
-**Chỉ trong VM lab**, không trên production:
+**Inside the lab VM only**, never on production:
 
 ```bash
 docker compose stop db
 ```
 
-Bây giờ API process có thể vẫn `running`, nhưng:
+Now the API process may remain `running`, yet:
 
 ```bash
 curl --include --max-time 3 \
   http://127.0.0.1:18090/live
 ```
 
-có thể trả HTTP `200`, trong khi:
+can return HTTP `200`, while:
 
 ```bash
 curl --include --max-time 3 \
   http://127.0.0.1:18090/ready
 ```
 
-thường trả `503` vì DB không reachable. Docker healthcheck của API có thể chuyển `unhealthy` sau số retries đã cấu hình.
+typically returns `503` because the DB is unreachable. The API's Docker healthcheck may switch to `unhealthy` after its configured retries.
 
-Khôi phục DB:
+Restart the DB:
 
 ```bash
 docker compose start db
 ```
 
-Khi Postgres đã ready lại, API có thể reconnect ở các requests tiếp theo vì `db_connection()` mở kết nối mới cho mỗi request. Thử lại:
+Once Postgres is ready again, the API succeeds on subsequent requests because `db_connection()` opens a new connection per request. Re-test:
 
 ```bash
 docker compose ps -a
@@ -1169,102 +1169,102 @@ curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/ready
 ```
 
-Nếu API không phục hồi, xem DB logs, API logs, passwords, network và volume. **Healthcheck không tự restart DB/API chỉ vì dependency đang unhealthy.**
+If the API does not recover, check DB logs, API logs, passwords, network, and volume. **Healthchecks do not automatically restart DB or API simply because a dependency turns unhealthy.**
 
-## 27. `restart:` không giải quyết mất dữ liệu và downtime
+## 27. `restart:` Does Not Solve Data Loss or Downtime
 
-Cấu hình:
+Setting:
 
 ```yaml
 restart: unless-stopped
 ```
 
-giúp Docker Engine khởi động lại container theo policy khi một số điều kiện xảy ra. Nó không:
+lets Docker Engine restart a container according to policy on specific exit conditions. It does **not**:
 
-- Tự thay thế VM/host bị mất.
-- Tự sao lưu PostgreSQL hoặc replicate named volume.
-- Tự thực hiện failover đa node.
-- Tự đợi API business readiness trước khi đưa traffic qua một external LB.
-- Tự replay queue messages hoặc rollback DB schema.
-- Tự sửa memory leak hoặc secrets sai.
-- Bảo đảm mọi transaction in-flight thành công.
+- Replace a lost VM or host.
+- Back up PostgreSQL or replicate a named volume.
+- Perform multi-node failover.
+- Wait for API business readiness before an external LB sends traffic.
+- Replay queue messages or roll back DB schemas.
+- Fix memory leaks or wrong secrets.
+- Guarantee every in-flight transaction succeeds.
 
-Nếu bạn **chủ động stop** bằng `docker compose stop db`, restart behavior có semantics khác với process crash; không mặc định DB tự khởi động lại ngay. `docker compose start db` là bước phục hồi có chủ đích trong lab.
+When you **explicitly stop** with `docker compose stop db`, restart semantics differ from a process crash; do not expect the DB to auto-restart immediately. `docker compose start db` is an intentional recovery action here.
 
-## 28. Secrets: vì sao API không dùng database superuser?
+## 28. Secrets: Why Doesn't the API Use the Database Superuser?
 
-Trước khi migration chạy:
+Before migration finishes:
 
 ```text
 PostgreSQL admin role: notes_admin
-    → tạo schema, tạo app role, GRANT
+    → create schema, create app role, GRANT
 
-Ứng dụng API: notes_app
-    → SELECT/INSERT bảng notes
-    → USAGE sequence notes_id_seq
-    → không cần CREATE/DROP/ALTER schema
+API application role: notes_app
+    → SELECT/INSERT on table notes
+    → USAGE on sequence notes_id_seq
+    → needs no CREATE/DROP/ALTER schema
 ```
 
-Một ứng dụng bị compromise mà chỉ có app role không nên được cấp quyền tạo role, drop database hoặc sửa bảng tùy ý. Đây là một lớp hạn chế blast radius, **không thay authentication/API authorization**.
+A compromised application holding only the app role must not be able to create roles, drop databases, or alter arbitrary tables. This limits blast radius while **not replacing API authentication or authorization**.
 
-Trong lab:
+In this lab:
 
-- `migrate` có hai secret files, vì cần tạo/sửa app DB role.
-- `db` chỉ cần admin password cho khởi tạo/lifecycle theo image entrypoint.
-- `api` chỉ cần app password.
-- Passwords không được `COPY` vào image.
-- Compose secrets là file-mounted data; process có quyền Docker/host root vẫn có thể đọc secret.
+- `migrate` mounts both secret files because it creates/updates the app DB role.
+- `db` needs only the admin password for initialization/entrypoint lifecycle.
+- `api` receives only the app password.
+- Passwords are never `COPY`'d into images.
+- Compose secrets are file-mounted; processes with Docker or host root privilege can still inspect them.
 
-**Production nâng cấp:** secret manager hỗ trợ rotation/ACL, hạn chế role theo từng schema, database firewall/TLS/mTLS, audit privilege grants và versioned migrations.
+**Production upgrades:** a secret manager with rotation/ACLs, schema-scoped roles, database firewalls/TLS/mTLS, privilege audits, and versioned migrations.
 
-## 29. PostgreSQL official image: init chỉ diễn ra trên data directory mới
+## 29. Official PostgreSQL Image: Init Runs Only on an Empty Data Directory
 
-Một chi tiết quan trọng: `POSTGRES_USER`, `POSTGRES_DB` và `POSTGRES_PASSWORD_FILE` được PostgreSQL official image dùng trong **quá trình khởi tạo database cluster khi data directory chưa có dữ liệu**.
+Crucial detail: `POSTGRES_USER`, `POSTGRES_DB`, and `POSTGRES_PASSWORD_FILE` are processed by the official PostgreSQL entrypoint **when initializing a fresh, empty data directory**.
 
-Sau khi `pgdata` có cluster đã initialized:
+Once `pgdata` contains an initialized cluster:
 
-- Đổi `POSTGRES_DB` không tự tạo một database mới trên cluster cũ.
-- Đổi file `POSTGRES_PASSWORD_FILE` không tự rotate password đã lưu trong PostgreSQL.
-- Đổi `POSTGRES_USER` không tự rename existing role.
-- Đổi major PostgreSQL image không tự thực hiện major-version data migration.
-- Nếu mount nhầm volume mới rỗng, entrypoint có thể khởi tạo cluster mới khiến app trông như mất dữ liệu.
+- Changing `POSTGRES_DB` does not create a new database in the existing cluster.
+- Changing `POSTGRES_PASSWORD_FILE` does not rotate passwords stored inside PostgreSQL.
+- Changing `POSTGRES_USER` does not rename an existing role.
+- Bumping the PostgreSQL major image does not perform a major-version data migration.
+- Mounting a wrong empty volume lets the entrypoint initialize a blank cluster, looking like data loss.
 
-**Đừng xóa volume để “buộc apply environment mới”.** Dùng SQL role/config changes hoặc quy trình upgrade/restore chính thức.
+**Never delete the volume to "force new environment variables to apply."** Use SQL role/config updates or proper upgrade/restore procedures.
 
-## 30. `docker compose down`, `down -v` và nguy cơ mất dữ liệu
+## 30. `docker compose down`, `down -v`, and Data Loss Risk
 
-Dừng nhưng giữ data:
+Stop while preserving data:
 
 ```bash
 docker compose down
 ```
 
-Lệnh này thường xóa containers và networks do project tạo nhưng **không xóa named volume theo mặc định**. Khi `up` trở lại với cùng project/volume, PostgreSQL có thể mở cluster đã tồn tại.
+This normally removes containers and networks created by the project while **leaving named volumes intact by default**. Running `up` again with the same project and volume lets PostgreSQL mount the existing cluster.
 
-Ngược lại:
+Conversely:
 
 ```bash
 docker compose down -v
 ```
 
-có thể xóa named volumes được khai báo bởi project và các anonymous volumes liên quan, vì thế mất database trong lab.
+deletes project-declared named volumes and associated anonymous volumes, wiping out the lab database.
 
-**Không chạy `down -v` như cách “reset lỗi DB” khi chưa có backup và quyền xóa dữ liệu.** Cũng không dùng `docker volume prune`/`docker system prune --volumes` khi đang điều tra một sự cố stateful.
+**Never run `down -v` as a way to "reset a DB error" without verified backups and authorization to wipe data.** Similarly avoid `docker volume prune` or `docker system prune --volumes` while investigating stateful incidents.
 
-Để xem volume cụ thể của project:
+Inspect this project's volume explicitly:
 
 ```bash
 docker volume ls \
   --filter label=com.docker.compose.project=compose-notes-lab
 ```
 
-## 31. Sao lưu database đúng cách: dùng `pg_dump`, không tar nóng data directory
+## 31. Proper Database Backup: Use `pg_dump`, Never Hot-Tar the Data Directory
 
-PostgreSQL đang phục vụ giao dịch; copy trực tiếp toàn bộ file trong `/var/lib/postgresql/data` khi nó còn đang ghi **không phải một logical backup có bảo đảm transaction consistency**.
+PostgreSQL actively serves transactions; copying raw files out of `/var/lib/postgresql/data` while writes occur **does not guarantee a transaction-consistent logical backup**.
 
-Dùng công cụ database-native như `pg_dump`, kết hợp backup/replication/WAL theo RPO/RTO mục tiêu.
+Use database-native tooling like `pg_dump`, alongside physical backups/replication/WAL aligned with your RPO/RTO targets.
 
-Với lab, tạo một **custom format dump**:
+In the lab, create a **custom-format dump**:
 
 ```bash
 mkdir -p backups
@@ -1279,11 +1279,11 @@ docker compose exec -T db sh -c \
   > backups/notesdb.dump
 ```
 
-### Vì sao `-T`?
+### Why `-T`?
 
-`docker compose exec -T` tắt pseudo-TTY. Nếu dùng TTY khi redirect stream binary như `pg_dump -Fc`, output có thể bị biến đổi/ảnh hưởng và hỏng archive. Đây là chi tiết quan trọng khi kết nối Docker CLI với binary backup.
+`docker compose exec -T` disables pseudo-TTY allocation. Keeping a TTY when redirecting binary streams like `pg_dump -Fc` can mangle line endings or control bytes and corrupt the archive. Always watch this when piping binary backups out of Docker CLI.
 
-### Kiểm tra kết quả
+### Verify the Output
 
 ```bash
 test -s backups/notesdb.dump
@@ -1292,22 +1292,22 @@ sha256sum backups/notesdb.dump \
 sha256sum -c backups/notesdb.dump.sha256
 ```
 
-`test -s` yêu cầu file không rỗng. Checksum giúp phát hiện bytes thay đổi sau khi tạo hash; **chưa chứng minh DB có đủ tất cả transactions mong đợi**.
+`test -s` requires a non-empty file. The checksum detects byte corruption after hashing, yet **does not prove the DB held all expected transactions**.
 
-### Những gì `pg_dump` chưa tự bao gồm
+### What `pg_dump` Alone Omits
 
-- Cluster-wide users/roles và password management theo phương thức của bạn.
-- Các database khác hoặc replication slots.
-- Một số global objects/settings cần backup riêng.
-- WAL chain cần để PITR ở mốc cụ thể.
-- Object storage/queue/external services.
-- Secrets/certificates/config vận hành.
+- Cluster-wide users/roles and password policies.
+- Other databases or replication slots.
+- Certain global objects/settings requiring separate dumps (`pg_dumpall --globals-only`).
+- WAL chains needed for point-in-time recovery (PITR).
+- Object storage, queues, and external state.
+- Secrets, certificates, and operational config.
 
-Bài đã có `migrate.py` có thể tạo `notes_app` khi dựng môi trường mới. Trong hệ thống thật, cần chính sách backup global roles/extensions và schema migrations tương ứng.
+Here `migrate.py` provisions `notes_app` in the new environment. Real systems need backup policies covering global roles, extensions, and schema migrations too.
 
-## 32. Kiểm tra archive trước khi restore
+## 32. Inspect the Archive Before Restoring
 
-PostgreSQL custom dump có metadata có thể liệt kê bằng `pg_restore --list`:
+PostgreSQL custom dumps include table-of-contents metadata viewable with `pg_restore --list`:
 
 ```bash
 docker compose exec -T db \
@@ -1315,99 +1315,99 @@ docker compose exec -T db \
   < backups/notesdb.dump
 ```
 
-`pg_restore --list` giúp kiểm tra archive structure nhưng **không thay restore thực**. Có thể xem tables/constraints/sequence/data entries, nhưng nếu source DB đã thiếu records thì archive vẫn có thể hợp lệ về cấu trúc.
+`pg_restore --list` verifies archive structure yet **does not substitute for a real restore**. You can see tables, constraints, sequences, and data TOC entries, though an empty source DB still produces a structurally valid dump.
 
-Một số câu hỏi cần trả lời:
+Questions to answer:
 
-- Dump thuộc database/release nào?
-- Có đúng bảng `public.notes` và sequence?
-- Kích thước có phù hợp số records?
-- Có warning/error trong job backup?
-- Có role/extension dependency cần dựng trước?
-- Archive hash có khớp manifest đã được bảo vệ?
-- Có đáp ứng RPO được phê duyệt hay không?
+- Which database and release produced this dump?
+- Does it contain `public.notes` and its sequence?
+- Does file size align with expected row counts?
+- Did the backup job log any warnings or errors?
+- Must any roles or extensions exist beforehand?
+- Does the archive hash match a protected manifest?
+- Does its timestamp satisfy the approved RPO?
 
-**Không lưu `notesdb.dump` trên cùng ổ đĩa host như bản backup duy nhất ở production**. Di chuyển tới storage tách failure domain, mã hóa và kiểm soát quyền.
+**Never leave `notesdb.dump` on the same host disk as your sole production backup.** Move it to an independent failure domain with encryption and access controls.
 
-## 33. Phục hồi vào một Compose project riêng
+## 33. Restoring Into a Separate Compose Project
 
-Bài tập này **không restore đè** volume primary. Ta dùng `notes-restore` làm Compose project mới, vì Compose tự tạo network và volume riêng theo project name khi không khai báo volume name cố định.
+This exercise **never overwrites** the primary volume. We use `notes-restore` as a distinct Compose project so Compose provisions a separate network and volume scoped by project name when fixed volume names aren't declared.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Project compose-notes-lab
   api :18090
-  db  → compose-notes-lab_pgdata  (giữ nguyên)
+  db  → compose-notes-lab_pgdata  (untouched)
 
 Project notes-restore
   api :18091
-  db  → notes-restore_pgdata      (mới)
+  db  → notes-restore_pgdata      (new)
 ```
 
-Cần kiểm tra các project names chưa thuộc người khác:
+Verify the project name isn't already taken:
 
 ```bash
 docker compose ls
 docker volume ls --filter label=com.docker.compose.project=notes-restore
 ```
 
-Nếu có tài nguyên không rõ owner, dừng lại. Không dùng lệnh xóa của bài học để dọn tài nguyên đang tồn tại.
+If unknown resources exist, stop. Never use lab cleanup commands on pre-existing non-lab resources.
 
-### Một điều kiện về Compose model
+### One Compose Model Requirement
 
-File đã dùng:
+Our file declares:
 
 ```yaml
 ports:
   - "127.0.0.1:${API_PORT:-18090}:8000"
 ```
 
-Khi chạy project recovery, truyền `API_PORT=18091`. **Cùng Compose definition nhưng khác project/port** giúp tránh xung đột port và volume.
+When starting the recovery project, pass `API_PORT=18091`. **Same Compose definition yet distinct project and host port** avoids both port and volume conflicts.
 
-## 34. Recovery bước 1: dựng một database rỗng mới
+## 34. Recovery Step 1: Bring Up a Fresh Empty Database
 
-Trên POSIX shell, trong thư mục lab:
+On a POSIX shell inside the lab directory:
 
 ```bash
 API_PORT=18091 \
 docker compose -p notes-restore config
 ```
 
-Đọc kết quả, xác nhận project thực là `notes-restore` và API port nếu chạy sẽ là `18091`. **Không để một service recovery publish port `18090` đang thuộc primary.**
+Read the output to verify the active project is `notes-restore` and the API port will be `18091`. **Never let the recovery service bind port `18090` owned by primary.**
 
-Chỉ chạy database của recovery:
+Start only the recovery database:
 
 ```bash
 API_PORT=18091 \
 docker compose -p notes-restore up -d db
 ```
 
-Xem:
+Inspect:
 
 ```bash
 docker compose -p notes-restore ps -a
 ```
 
-Với database mới, official Postgres entrypoint tạo cluster và `notesdb` theo env/secret của lab.
+For this fresh database, the official Postgres entrypoint initializes a new cluster and `notesdb` using the lab env/secrets.
 
-**Nếu `notes-restore` project đã tồn tại**, không chạy tiếp; tìm đúng volume và xác định owner. Không tự `down -v` để làm sạch rồi tiếp tục.
+**If `notes-restore` already existed**, stop immediately; inspect volumes and verify ownership rather than running `down -v` blindly.
 
-## 35. Recovery bước 2: restore dump vào database mới
+## 35. Recovery Step 2: Restore the Dump Into the New Database
 
-Trước khi restore, xác minh archive checksum:
+Before restoring, verify archive checksum:
 
 ```bash
 sha256sum -c backups/notesdb.dump.sha256
 ```
 
-Chờ PostgreSQL `db` của project recovery healthy:
+Wait until the recovery `db` reports healthy:
 
 ```bash
 docker compose -p notes-restore ps
 ```
 
-Từ host, stream archive vào `pg_restore` bên trong database recovery:
+From the host, stream the archive into `pg_restore` inside the recovery DB container:
 
 ```bash
 docker compose -p notes-restore exec -T db sh -c \
@@ -1423,23 +1423,23 @@ docker compose -p notes-restore exec -T db sh -c \
   < backups/notesdb.dump
 ```
 
-### Vì sao dùng những flags này trong lab?
+### Why Use These Flags in the Lab?
 
-- `--clean --if-exists`: drop những objects có trong archive nếu đã có, trước khi restore; với **database recovery mới chưa có dữ liệu quan trọng**, giảm conflict.
-- `--no-owner`: objects được restore với owner là user restore, không phụ thuộc exact owner từ source.
-- `--no-acl`: bỏ grants trong dump để `migrate.py` thiết lập app role/permissions ở bước kế.
-- `-T`: binary stream không đi qua TTY.
-- `-h 127.0.0.1`: kết nối tới PostgreSQL **bên trong DB container recovery**, không qua host published port.
+- `--clean --if-exists`: drops archive objects if present before recreating them; on a **fresh recovery DB with no critical data**, this avoids conflicts.
+- `--no-owner`: restores objects owned by the restoring user rather than requiring identical source owners.
+- `--no-acl`: skips grants from the dump so `migrate.py` reapplies app role grants in the next step.
+- `-T`: streams binary data without TTY mangling.
+- `-h 127.0.0.1`: connects to PostgreSQL **inside the recovery DB container**, not via any host port.
 
-**Cảnh báo quan trọng:** `--clean` có tính phá hủy. Chỉ dùng khi đã chứng minh target là **database mới, tách biệt và được phép ghi**, không dùng trên DB production hoặc project primary. Nếu restore command thất bại, không khởi động API rồi kết luận đã phục hồi.
+**Critical warning:** `--clean` is destructive. Use it only after confirming the target is a **separate, newly provisioned, disposable/authorized database**, never on a production primary. If restore fails, never start the API and claim recovery succeeded.
 
-### Không dùng kết quả shell im lặng làm bằng chứng đủ
+### Never Treat Silent Shell Output as Proof
 
-Phải xem exit code/console warnings của `pg_restore` và tiếp tục với SQL/application tests. Một dump hợp lệ chưa chứng minh data/business state đúng nếu backup point quá cũ.
+Inspect `pg_restore`'s exit code and console warnings, then follow up with SQL and application checks. A clean restore still fails RPO if the snapshot is too stale.
 
-## 36. Recovery bước 3: chạy migration rồi API ở chế độ chỉ đọc
+## 36. Recovery Step 3: Run Migration Then Start API in Read-Only Mode
 
-Bây giờ database recovery có schema/dữ liệu từ dump. Chạy migrator để dựng `notes_app` role/grants với secrets lab:
+Now the recovery database holds schema and data from the dump. Run the migrator to set up the `notes_app` role/grants with the lab secrets:
 
 ```bash
 API_PORT=18091 \
@@ -1447,14 +1447,14 @@ APP_READ_ONLY=1 \
 docker compose -p notes-restore up -d migrate
 ```
 
-Đợi migrator exit 0:
+Wait for migrator exit 0:
 
 ```bash
 docker compose -p notes-restore ps -a
 docker compose -p notes-restore logs --tail=100 migrate
 ```
 
-Sau khi đã thấy migrator thành công, chạy API recovery:
+Once migration succeeds, start the recovery API:
 
 ```bash
 API_PORT=18091 \
@@ -1462,46 +1462,46 @@ APP_READ_ONLY=1 \
 docker compose -p notes-restore up -d api
 ```
 
-`api` phụ thuộc `migrate: service_completed_successfully`, nên nếu migration không đạt thì không nên vượt dependency gate.
+`api` depends on `migrate: service_completed_successfully`, so failed migrations block startup cleanly.
 
-### Vì sao `APP_READ_ONLY=1`?
+### Why `APP_READ_ONLY=1`?
 
-API recovery chỉ phục vụ **xem dữ liệu và kiểm chứng**. Endpoint `POST /notes` trả 403, hạn chế việc một tester vô tình tạo records trong bản snapshot vừa phục hồi.
+The recovery API exists strictly for **viewing and validating restored data**. `POST /notes` returns 403 so a tester cannot accidentally insert new records into the snapshot being verified.
 
-**Đây là app-level control, không phải read-only PostgreSQL filesystem**. Database vẫn cần quyền ghi nội bộ để vận hành; nếu cần chống mọi writes ở DB, phải cấu hình role/transaction/read-only server phù hợp, không chỉ dựa vào biến môi trường của API.
+**This is an application-level control, not a read-only PostgreSQL filesystem**. PostgreSQL still needs internal write access to operate; enforcing strict read-only DB rules requires PostgreSQL roles, transaction settings, or server read-only configuration rather than relying solely on an API env var.
 
-### Quản lý biến môi trường giữa các lệnh
+### Keeping Environment Variables Consistent Across Commands
 
-`APP_READ_ONLY=1 API_PORT=18091` trong POSIX shell áp dụng cho **câu lệnh ngay sau**. Khi chạy lệnh sau có thể recreate/reconcile resource, cần **truyền lại chính xác project/env overrides**. Không để mặc định `APP_READ_ONLY=0` vô tình cập nhật recovery API từ read-only sang writable.
+In POSIX shells, `APP_READ_ONLY=1 API_PORT=18091` applies only to **the immediately following command**. Whenever running later Compose commands that might reconcile or recreate containers, **re-pass the exact project and env overrides** so default `APP_READ_ONLY=0` doesn't accidentally flip the recovery API writable.
 
-## 37. Recovery bước 4: xác minh không làm thay đổi primary
+## 37. Recovery Step 4: Verify Without Altering Primary
 
-Kiểm tra API recovery:
+Check recovery API readiness:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18091/ready
 ```
 
-Đọc notes:
+Read notes:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18091/notes
 ```
 
-So sánh với primary:
+Compare with primary:
 
 ```bash
 curl --fail --show-error --max-time 3 \
   http://127.0.0.1:18090/notes
 ```
 
-Với lab không có writes mới sau backup, hai bản sẽ có các records tương ứng.
+Since no new writes hit the lab after backup, both stacks return matching records.
 
-**Lưu ý:** `created_at` và IDs được phục hồi đúng theo dump, nhưng nếu primary tiếp tục nhận writes sau lúc backup, hai project **không nhất thiết có cùng kết quả**. Đây là RPO reality, không phải lỗi của `pg_restore`.
+**Note:** `created_at` and IDs match the dump; if primary continued accepting writes after the backup timestamp, the two projects **will legitimately differ**. That reflects RPO reality, not a `pg_restore` bug.
 
-### Negative test: không cho API recovery nhận writes
+### Negative Test: Block Writes on the Recovery API
 
 ```bash
 curl --include --max-time 3 \
@@ -1510,15 +1510,15 @@ curl --include --max-time 3 \
   http://127.0.0.1:18091/notes
 ```
 
-Kỳ vọng HTTP `403` với `{"error":"read-only recovery"}`.
+Expect HTTP `403` with `{"error":"read-only recovery"}`.
 
-**Không chuyển production traffic** sang recovery stack của lab; đây chỉ là kiểm chứng restore và không có application-auth/TLS.
+**Never route production traffic** to this lab recovery stack; it serves strictly for restore validation and lacks app auth/TLS.
 
-## 38. Recovery bước 5: SQL data integrity, ownership và role
+## 38. Recovery Step 5: SQL Data Integrity, Ownership, and Roles
 
-Một API trả 200 chưa đủ chứng minh dữ liệu đã được phục hồi đúng.
+HTTP 200 from the API alone does not guarantee full data fidelity.
 
-Kiểm tra SQL trên recovery DB:
+Run an SQL check on the recovery DB:
 
 ```bash
 docker compose -p notes-restore exec db sh -c \
@@ -1527,7 +1527,7 @@ docker compose -p notes-restore exec db sh -c \
    -c "SELECT COUNT(*) FROM public.notes;"'
 ```
 
-Kiểm tra quyền app role/roles:
+Inspect roles and grants:
 
 ```bash
 docker compose -p notes-restore exec db sh -c \
@@ -1536,21 +1536,21 @@ docker compose -p notes-restore exec db sh -c \
    -c "\du"'
 ```
 
-Đối với production phải còn:
+Production restore verification also covers:
 
-- Schema version, constraints/indexes/foreign keys.
-- DB roles và ACL đúng hơn chỉ nhìn role name.
-- Sequence state: record `id` mới không xung đột sau restore.
-- Dữ liệu nghiệp vụ đối soát với external systems.
-- Database consistency checks theo DB version.
-- File attachments/object storage, queue offsets và secrets đúng mốc.
-- WAL/binlog recovery nếu RPO đòi hỏi.
+- Schema version, constraints, indexes, and foreign keys.
+- Actual DB roles and ACLs rather than guessing from role names.
+- Sequence state: newly inserted IDs must not collide after restore.
+- Business reconciliation against external systems.
+- Version-appropriate database consistency checks.
+- Attachments/object storage, queue offsets, and point-in-time secrets alignment.
+- WAL/binlog replay when dictated by RPO.
 
-**`pg_dump`/`pg_restore` chưa phải backup full cluster hoặc point-in-time restore**. Khi có yêu cầu chặt chẽ hơn, thiết kế physical backup/PITR cùng monitoring và recovery drills.
+**`pg_dump`/`pg_restore` is not a full-cluster physical backup or PITR mechanism**. Stricter requirements call for physical backups/PITR alongside monitoring and recovery drills.
 
-## 39. Recovery bước 6: dọn project mới mà không xóa dữ liệu nguồn
+## 39. Recovery Step 6: Clean Up the Recovery Project Without Touching Primary
 
-Nếu bài recovery đã hoàn thành và cần dừng project kiểm chứng:
+Once restore validation is complete and you want to stop the verification project:
 
 ```bash
 API_PORT=18091 \
@@ -1558,35 +1558,35 @@ APP_READ_ONLY=1 \
 docker compose -p notes-restore down
 ```
 
-Đây là `down` **không có `-v`**; mặc định không xóa named volume. Khi project tắt, `notes-restore_pgdata` có thể còn và phải được xử lý theo chính sách giữ bằng chứng/dữ liệu của lab.
+This runs `down` **without `-v`**, leaving named volumes intact by default. Once stopped, `notes-restore_pgdata` remains and must follow your lab evidence/data retention policy.
 
-Trên **VM lab dùng một lần**, sau khi xác nhận rõ tên volume và owner, người vận hành có thể lên kế hoạch xóa tài nguyên riêng của lab nếu không còn cần. Không biến một lệnh xóa volume thành bước mặc định của backup/restore. **Tuyệt đối không dùng `docker compose down -v` với primary khi có dữ liệu cần giữ.**
+On a **disposable lab VM**, after confirming exact volume names and ownership, you can schedule removing only the lab volumes once no longer needed. Never make volume deletion a routine part of backup/restore drills. **Never run `docker compose down -v` on primary while valuable data resides there.**
 
-## 40. Khi database bị lỗi: chẩn đoán theo lớp
+## 40. When the Database Fails: Diagnose Layer by Layer
 
 ```text
-Client gọi API?
+Is the client calling the API?
   ↓
-Host port 18090 có publish đúng?
+Is host port 18090 published properly?
   ↓
-API process alive và đúng image?
+Is the API process alive running the right image?
   ↓
-API resolve service DNS "db"?
+Does the API resolve service DNS "db"?
   ↓
-PostgreSQL health/pass connection?
+Is PostgreSQL healthy and accepting connections?
   ↓
-Credentials/role grants đúng?
+Are credentials and role grants correct?
   ↓
-Migration hoàn tất và schema đúng?
+Did migration finish and create valid schema?
   ↓
-Volume mount/permissions/data có hợp lệ?
+Are volume mount, permissions, and data intact?
   ↓
-SQL query và business response đúng?
+Do SQL queries and business responses succeed?
 ```
 
-Đừng tăng CPU/RAM, xóa volume hoặc bỏ qua migration **trước khi** xác định tầng lỗi.
+Never bump CPU/RAM, delete volumes, or bypass migrations **before** identifying the failing layer.
 
-Lệnh read-only thường dùng:
+Common read-only inspection commands:
 
 ```bash
 docker compose ps -a
@@ -1596,145 +1596,145 @@ docker compose logs --timestamps --tail=100 migrate
 docker compose config
 ```
 
-Lệnh `docker compose config` có thể nội suy settings; redaction là trách nhiệm của người vận hành trước khi chia sẻ outputs production.
+Remember `docker compose config` interpolates settings; operators must redact sensitive fields before sharing production outputs.
 
-## 41. Bảng xử lý sự cố end-to-end
+## 41. End-to-End Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra tiếp |
+| Symptom | Common cause | Next check |
 | --- | --- | --- |
-| `docker compose up` báo image migrate không có | Chưa build API image | `docker compose build api` trước up |
-| API báo `could not translate host name db` | Sai network/project/service DNS | `docker compose ps`, network membership |
-| API kết nối `localhost:5432` lỗi | `localhost` là API container | `DB_HOST=db` |
-| `connection refused` dù service db có tên | PostgreSQL chưa nghe/khởi động | DB logs, readiness, port |
-| `pg_isready` healthy nhưng app không truy cập | DB role/password/grants sai | Migrate logs, app DB credentials |
-| `role notes_app does not exist` | Migrator chưa hoàn tất/thất bại | `compose ps -a`, migrator exit code |
-| `permission denied for table notes` | GRANT chưa chạy hoặc sai role | SQL privileges, schema |
-| `permission denied for sequence notes_id_seq` | Thiếu sequence usage grant | Migrator grants |
-| PostgreSQL init lỗi do password | File secret thiếu/rỗng/sai path | Compose secrets, `POSTGRES_PASSWORD_FILE` |
-| API nonroot đọc secret bị denied | File-backed secret permissions không phù hợp | Mount mode/host ACL, lab permissions |
-| PostgreSQL tạo DB trống sau restart | Sai volume/project name | `docker volume ls`, Compose config |
-| `POSTGRES_PASSWORD_FILE` đổi nhưng login cũ vẫn dùng | Init chỉ chạy lần đầu | SQL ALTER ROLE/rotation policy |
-| Docker host port 18090 bị chiếm | Một process/service khác bind port | `ss -lnt`, Compose port config |
-| Host truy cập DB:5432 không được | DB không publish port, đúng thiết kế | Dùng API hoặc `compose exec db` |
-| API vẫn running nhưng `/ready` 503 | DB/schema unavailable | DB health/logs và API logs |
-| API health `unhealthy` | Probe thất bại đủ retries | `.State.Health.Log`, `/ready` |
-| Migrator `Exited (0)` | One-off job thành công | Không phải lỗi cần restart |
-| App `Exited (1)` | Import, syntax, env hoặc runtime error | API logs, image ID |
-| `no space left on device` | Docker host/volume disk hoặc inode | Filesystem/volume capacity |
-| PostgreSQL OOMKilled | Limit quá thấp hoặc workload spike | Inspect, kernel/cgroup metrics |
-| PG dump file hỏng | Dùng TTY hoặc command failed | `exec -T`, archive list/hash |
-| `pg_restore` lỗi role ownership | Owners/grants khác source | `--no-owner --no-acl` có điều kiện |
-| Restore API port trùng primary | Không truyền `API_PORT=18091` | Compose config trước up |
-| Restore lại ghi dữ liệu | Quên `APP_READ_ONLY=1` | Recovery env, POST negative test |
-| Restore dữ liệu cũ hơn primary | Recovery point ở trước writes mới | RPO, WAL/CDC, decision log |
-| `postgres:18` không nhận data mount cũ | Major-version PGDATA/layout/upgrade khác | Upgrade guide và backup |
-| `docker compose down -v` xóa DB | Named volume bị xóa | Restore từ backup, sửa runbook |
-| API mới build nhưng vẫn chạy image cũ | Chưa recreate/rebuild đúng service | Image ID, `docker compose up -d --build` theo kế hoạch |
-| Data biến mất khi đổi tên project | Volume prefix đổi | `-p`, volumes label và name |
-| `curl` báo SSL handshake lỗi | Lab chỉ có HTTP, không có TLS | Đúng scheme/port, production TLS config |
-| DB connection count tăng mạnh | Mỗi request mở DB connection | Pooling và connection budget |
-| API public ngoài ý định | Host publish/interface/firewall sai | Bind loopback, network ACL |
+| `docker compose up` says migrate image missing | API image not built yet | Run `docker compose build api` before `up` |
+| API logs `could not translate host name db` | Wrong network, project, or service DNS | `docker compose ps`, network membership |
+| API fails connecting to `localhost:5432` | `localhost` is the API container | Set `DB_HOST=db` |
+| `connection refused` even though `db` exists | PostgreSQL not listening / still starting | DB logs, readiness, port |
+| `pg_isready` healthy yet app fails login | Wrong DB role, password, or grants | Migrate logs, app DB credentials |
+| `role notes_app does not exist` | Migrator did not finish or failed | `compose ps -a`, migrator exit code |
+| `permission denied for table notes` | `GRANT` didn't run or wrong role | SQL privileges and schema |
+| `permission denied for sequence notes_id_seq` | Missing sequence `USAGE` grant | Migrator grants |
+| PostgreSQL init fails on password | Secret file missing, empty, or wrong path | Compose secrets, `POSTGRES_PASSWORD_FILE` |
+| Non-root API denied reading secret | File-backed secret permissions incompatible | Mount mode/host ACLs, lab permissions |
+| PostgreSQL initializes blank DB after restart | Wrong volume or project name | `docker volume ls`, Compose config |
+| `POSTGRES_PASSWORD_FILE` changed yet old password stays | Init runs on blank dir only | SQL `ALTER ROLE` / rotation policy |
+| Docker host port 18090 occupied | Another process/service holds the port | `ss -lnt`, Compose port mapping |
+| Host cannot reach DB:5432 directly | DB publishes no ports (by design) | Access via API or `compose exec db` |
+| API running yet `/ready` returns 503 | DB/schema unavailable | DB health/logs and API logs |
+| API health turns `unhealthy` | Probe failed enough consecutive retries | `.State.Health.Log`, `/ready` |
+| Migrator `Exited (0)` | One-off job succeeded | Expected, not a restart error |
+| App `Exited (1)` | Import, syntax, env, or runtime exception | API logs, image ID |
+| `no space left on device` | Host/volume disk or inodes full | Filesystem/volume capacity |
+| PostgreSQL `OOMKilled` | Limit too low or workload spike | Inspect, kernel/cgroup metrics |
+| PG dump file corrupted | TTY enabled or command failed | `exec -T`, archive list/hash |
+| `pg_restore` fails on role ownership | Source owners/grants differ | Conditional `--no-owner --no-acl` |
+| Restore API port collides with primary | Forgot `API_PORT=18091` | Verify Compose config before `up` |
+| Restore API accepts writes | Forgot `APP_READ_ONLY=1` | Recovery env, POST negative test |
+| Restored data older than primary | Backup predates newer writes | RPO, WAL/CDC, decision log |
+| `postgres:18` rejects old data mount | Major-version PGDATA layout/upgrade differences | Upgrade guide and backup |
+| `docker compose down -v` wiped DB | Named volume removed | Restore from backup, fix runbook |
+| API rebuilt yet still runs old image | Service wasn't recreated/rebuilt properly | Image ID, planned `docker compose up -d --build` |
+| Data disappeared after renaming project | Volume prefix changed | `-p`, volume labels and names |
+| `curl` reports SSL handshake error | Lab speaks HTTP only, no TLS | Match scheme/port; configure TLS for production |
+| DB connection count climbs steeply | New DB connection per request | Connection pooling and budgets |
+| API accidentally public | Wrong host bind, interface, or firewall | Bind loopback, network ACLs |
 
-**Không dùng `docker system prune` như biện pháp sửa lỗi**. Nếu volume/mount/role là nguyên nhân, dọn toàn Engine có thể xóa chính dữ liệu cần phục hồi.
+**Never use `docker system prune` as a troubleshooting step**. When volumes, mounts, or roles are at fault, Engine-wide pruning can erase the very data you need to recover.
 
-## 42. Hiệu năng và giới hạn tài nguyên
+## 42. Performance and Resource Limits
 
-API lab tạo một kết nối mới cho mỗi HTTP request; PostgreSQL có overhead cho connection management. Với traffic lớn, nên cân nhắc:
+The lab API opens a fresh connection per HTTP request; PostgreSQL incurs connection management overhead. Under higher load, consider:
 
-- Connection pooling tại app hoặc PgBouncer.
-- Max connections phù hợp CPU/RAM DB và số replicas.
-- Query/index optimization trước khi tăng memory.
-- Backpressure, request concurrency limits và timeouts.
-- Statement timeout ở database, circuit breakers có kiểm soát.
-- CPU/memory/PID limits và OOM monitoring.
-- Volume filesystem và I/O latency metrics.
-- Tránh retry storm khi DB vừa hồi phục.
-- Readiness không gọi truy vấn nặng mỗi vài giây.
+- Connection pooling in the app or via PgBouncer.
+- `max_connections` sized to DB CPU/RAM and replica count.
+- Query and index tuning before throwing more memory at it.
+- Backpressure, request concurrency caps, and timeouts.
+- Database `statement_timeout` and controlled circuit breakers.
+- CPU, memory, and PID limits with OOM monitoring.
+- Volume filesystem and I/O latency metrics.
+- Preventing retry storms right as the DB recovers.
+- Avoiding heavy readiness queries every few seconds.
 
-### Giới hạn trong Compose
+### Resource Limits in Compose
 
 ```yaml
 mem_limit: 256m
 pids_limit: 128
 ```
 
-áp cho API lab, có thể được Engine/cgroups thực thi theo platform hỗ trợ. Chúng không đồng nghĩa API “được đặt trước RAM” và không thay capacity planning host.
+apply to the lab API when enforced by the Engine/cgroups on your platform. They do not "reserve RAM exclusively" for the API, nor do they replace host capacity planning.
 
-Docker CPU quota nếu đặt quá thấp có thể làm request chậm, backlog tăng rồi memory pressure tăng. PostgreSQL có `shm_size` riêng, nhưng tăng `/dev/shm` **không tạo thêm RAM miễn phí**.
+Setting Docker CPU quota too low slows requests, builds queues, and increases memory pressure. PostgreSQL has its own `shm_size`, though enlarging `/dev/shm` **does not conjure free RAM**.
 
-**Không mặc định `OOMKilled=true` khi thấy `ExitCode=137`**; phải đối chiếu kernel logs, cgroup memory events và Docker inspect.
+**Never assume `OOMKilled=true` solely from `ExitCode=137`**; check kernel logs, cgroup memory events, and `docker inspect`.
 
-## 43. Bảo mật trong mô hình Compose có database
+## 43. Security in a Database-Backed Compose Model
 
-### Những điểm lab đã cố gắng làm đúng
+### Controls Applied in the Lab
 
-- Database chỉ nối mạng Compose, không publish port tới host.
-- API publish port chỉ trên host loopback.
-- App/migrator chạy UID nonroot.
-- API chỉ nhận application DB credentials.
-- Migrator có admin credentials chỉ vì cần thao tác schema/role.
-- Secrets không được viết vào source YAML, Dockerfile hoặc image.
-- App root filesystem read-only, `no-new-privileges`, `cap_drop`.
-- SQL insert dùng parameter placeholders.
-- Input length validation và response errors không lộ raw DB exception.
-- Database data ở named volume; backup sử dụng pg_dump và checksum.
+- Database sits strictly on the internal Compose network with no published host ports.
+- API publishes solely on host loopback.
+- App and migrator run as a non-root UID.
+- API receives only application-scoped DB credentials.
+- Migrator receives admin credentials solely for schema/role provisioning.
+- Secrets stay out of YAML source, Dockerfiles, and images.
+- App root filesystem is read-only with `no-new-privileges` and `cap_drop: ALL`.
+- SQL inserts use parameterized placeholders.
+- Input length validation and generic errors avoid leaking raw DB exceptions.
+- Database data lives on a named volume; backups use `pg_dump` with checksums.
 
-### Điều chưa đủ cho production
+### What Remains Insufficient for Production
 
-- Không có authentication/authorization cho người dùng cuối.
-- Không có TLS/mTLS cho API, chưa cấu hình PostgreSQL connection TLS.
-- Secret files local không tự được mã hóa/rotate.
-- Image tags chưa pin digest và chưa được ký/scan theo policy.
-- Chưa có SBOM/provenance/attestation.
-- Chưa có centralized logs/metrics/traces/alerting.
-- Chưa có CI/CD approvals hay canary/blue-green deployment.
-- Chưa có database backup tới storage tách host, PITR hoặc HA.
-- Chưa có full schema-migration toolchain và rollback design.
-- Không có load balancing hay nhiều host failure domains.
-- Không có application-level audit trail và rate limiting.
+- No end-user authentication or authorization.
+- No TLS/mTLS on the API and no TLS configured on PostgreSQL connections.
+- Local secret files are not automatically encrypted or rotated.
+- Image tags are neither digest-pinned nor signed/scanned under policy.
+- No SBOM, provenance, or attestations.
+- No centralized logs, metrics, traces, or alerting.
+- No CI/CD approvals or canary/blue-green rollouts.
+- No off-host backup replication, PITR, or HA.
+- No full schema-migration toolchain or rollback framework.
+- No load balancing or multi-host failure domains.
+- No application-level audit trail or rate limiting.
 
-**Một stack có healthcheck và nonroot vẫn chưa phải production-ready theo nghĩa bảo mật, availability hay compliance.**
+**Having healthchecks and non-root containers does not make a stack production-ready for security, availability, or compliance.**
 
-## 44. Compose config và môi trường: tránh cấu hình trôi dạt
+## 44. Compose Config and Environments: Avoiding Config Drift
 
-Trong lab:
+In the lab:
 
 ```yaml
 APP_READ_ONLY: ${APP_READ_ONLY:-0}
 ```
 
-và:
+and:
 
 ```yaml
 - "127.0.0.1:${API_PORT:-18090}:8000"
 ```
 
-dùng biến nội suy **từ môi trường chạy Compose CLI**. Chúng khác `environment:` được truyền vào process trong container.
+interpolate variables **from the shell environment running the Compose CLI**. They differ from `environment:` values injected into container processes.
 
-Quy tắc:
+Rules:
 
-1. Biết `docker compose` nhận environment từ đâu, có `.env` hay không.
-2. Giữ project name, profile, file set `-f`, `--env-file` nhất quán.
-3. Với recovery project, truyền lại `API_PORT=18091 APP_READ_ONLY=1` trong các lệnh có thể sửa/reconcile.
-4. Không lưu plaintext secrets trong `.env` như production credentials khi có secret manager thích hợp.
-5. Không in full effective config ra logs công khai nếu có env nhạy cảm.
-6. So desired Compose model với **runtime `docker inspect`** để biết cấu hình đã apply chưa.
-7. Trước khi nâng PostgreSQL major version, kiểm tra PGDATA path, backup format và migration requirements.
+1. Know where `docker compose` reads env vars from, including any `.env` file.
+2. Keep project name, profiles, `-f` file list, and `--env-file` consistent.
+3. For the recovery project, always pass `API_PORT=18091 APP_READ_ONLY=1` on commands that reconcile or recreate.
+4. Never store plaintext production credentials in `.env` when a secret manager should be used.
+5. Never dump full effective configs into public logs if sensitive env values exist.
+6. Compare the desired Compose model against **runtime `docker inspect`** to verify applied state.
+7. Before upgrading PostgreSQL major versions, check PGDATA paths, backup formats, and migration paths.
 
-## 45. Từ demo đến triển khai nhiều môi trường
+## 45. From Demo to Multi-Environment Deployment
 
-Một team có thể quản lý:
+A team might structure files as:
 
 ```text
-compose.yaml             → mô tả service chung
-compose.dev.yaml         → dev mounts/hot reload theo quyền
+compose.yaml             → shared service definitions
+compose.dev.yaml         → authorized dev mounts / hot reload
 compose.prod.yaml        → resource limits, policies, secrets
-.env.example             → chỉ non-secret variable keys
+.env.example             → non-secret variable keys only
 ```
 
-Đây là cấu trúc gợi ý, không phải các file thực được cung cấp trong lab.
+This is a suggested layout, not files provided in this lab.
 
-Ví dụ kết hợp:
+Example merge:
 
 ```bash
 docker compose \
@@ -1743,144 +1743,144 @@ docker compose \
   config
 ```
 
-Các file được merge theo Compose semantics. Nếu build context, volume source, port hoặc secret path bị override, phải review effective model trước khi deploy.
+Files merge per Compose semantics. If build contexts, volume sources, ports, or secret paths get overridden, review the effective merged model before deploying.
 
-**Không đồng nhất** `docker compose up` với `docker stack deploy` của Swarm: hai mô hình có hành vi support/mapping khác nhau đối với một số Compose fields. Với Swarm, tasks có thể được đặt trên node khác nhưng **named volume local không tự di chuyển theo task**.
+**Do not equate** `docker compose up` with Swarm's `docker stack deploy`: they differ in field support and semantics. In Swarm, tasks can move across nodes while **local named volumes do not automatically follow the task**.
 
-## 46. Một pipeline CI/CD hợp lý cho stack này
+## 46. A Sensible CI/CD Pipeline for This Stack
 
 ```mermaid
 flowchart TD
     CODE["Source commit + lockfile + Dockerfile"] --> TEST["Unit/integration tests"]
     TEST --> BUILD["BuildKit cache, image build"]
     BUILD --> SCAN["Image scan/SBOM/provenance"]
-    SCAN --> GATE{"Policy đạt?"}
-    GATE -->|Không| STOP["Dừng phát hành"]
-    GATE -->|Có| REG["Push immutable image digest"]
+    SCAN --> GATE{"Passes policy?"}
+    GATE -->|No| STOP["Halt release"]
+    GATE -->|Yes| REG["Push immutable image digest"]
     REG --> DBPLAN["DB migration plan + backup"]
-    DBPLAN --> DEPLOY["Deploy app/DB config đúng môi trường"]
+    DBPLAN --> DEPLOY["Deploy env-specific app/DB config"]
     DEPLOY --> READY["Ready + smoke tests + traffic gate"]
     READY --> OBS["Monitoring/SLO + rollback window"]
 ```
 
-Các điểm quan trọng:
+Key principles:
 
-- `Dockerfile` nên dùng base digest và dependencies pin/hash phù hợp.
-- Cache BuildKit chỉ tăng tốc, không được bỏ qua tests/scans khi cache hit.
-- Push image bằng tag chứa commit và lưu **registry digest** được phê duyệt.
-- App deployment và schema migration phải có compatibility/rollback policy.
-- Các file secrets không thuộc artifact Git repository.
-- Deployment không chỉ dựa `docker compose up -d` trả 0; cần readiness và synthetic checks.
-- Database không được recreate với **volume khác** do đổi project/file sets ngoài ý định.
-- Backup trước migration nguy hiểm phải được restore-tested.
-- Phát hành cần kiểm tra artifact, cấu hình và dữ liệu độc lập.
+- `Dockerfile` should use pinned base digests and hashed/locked dependencies.
+- BuildKit cache only speeds builds; never skip tests or scans on cache hits.
+- Push images tagged by commit and capture the **approved registry digest**.
+- App releases and schema migrations must share compatibility and rollback plans.
+- Secret files do not belong in the Git repository.
+- Deployment gates must check readiness and synthetic probes, not just `docker compose up -d` returning 0.
+- Databases must never be recreated against a **different volume** due to accidental project or file-set drift.
+- Pre-migration backups for risky schema changes must be restore-tested.
+- Releases must verify artifact, configuration, and data independently.
 
-## 47. Kiểm tra failure modes trước khi đưa vào sử dụng
+## 47. Testing Failure Modes Before Going Live
 
-Thực hành có chủ đích trên **VM lab riêng**, không ảnh hưởng production:
+Run intentionally on an **isolated lab VM**, never impacting production:
 
-| Thử nghiệm | Lệnh/hành động | Kỳ vọng |
+| Test | Command / action | Expected |
 | --- | --- | --- |
-| API recreate | `docker compose up -d --no-deps --force-recreate api` | Notes còn trong DB |
-| DB restart | `docker compose restart db` | API có thể tạm 503 rồi ready lại |
-| DB stop | `docker compose stop db` | `/live` có thể 200, `/ready` 503 |
-| DB start | `docker compose start db` | Readiness phục hồi |
+| API recreate | `docker compose up -d --no-deps --force-recreate api` | Notes remain in DB |
+| DB restart | `docker compose restart db` | API may briefly return 503 then become ready |
+| DB stop | `docker compose stop db` | `/live` may return 200, `/ready` returns 503 |
+| DB start | `docker compose start db` | Readiness recovers |
 | Invalid input | POST `{"body":""}` | HTTP 400 |
-| Query-like payload | POST body chứa SQL ký tự | Lưu như text, không execute SQL |
-| Recovery read-only | POST tới port 18091 | HTTP 403 |
-| Separate project | `-p notes-restore` | Network/volume tách primary |
-| Backup archive verify | `sha256sum -c` và `pg_restore --list` | Kiểm chứng bytes/structure |
-| Restore data | `pg_restore` vào DB mới | Notes đọc được trên API recovery |
-| Resource stress | Quan sát `docker stats --no-stream` | Không tự suy OOM từ snapshot |
-| Host failure | Chỉ mô phỏng ở môi trường dedicated DR | Local volume không tự replicate |
+| Query-like payload | POST body containing SQL syntax | Stored as text, SQL not executed |
+| Recovery read-only | POST to port 18091 | HTTP 403 |
+| Separate project | `-p notes-restore` | Network/volume isolated from primary |
+| Backup verification | `sha256sum -c` and `pg_restore --list` | Bytes and archive structure verified |
+| Data restore | `pg_restore` into new DB | Notes readable on recovery API |
+| Resource stress | Observe `docker stats --no-stream` | Never infer OOM from snapshot alone |
+| Host loss | Simulate only in dedicated DR drills | Local volume does not auto-replicate |
 
-**Không cố tình phá named volume hoặc chạy stress memory trên host chia sẻ** để “chứng minh volume có thể mất”. Dữ liệu quan trọng cần kiểm chứng qua bản sao, không qua xóa nguồn.
+**Never deliberately destroy a primary named volume or stress memory on a shared host** just to "prove volumes can be lost." Critical data protection is verified via copies, not by wiping sources.
 
-## 48. Checklist nghiệm thu bài thực hành
+## 48. Lab Acceptance Checklist
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Đang ở đúng Docker context? | `docker context show` |
-| Project names/ports chưa xung đột? | `docker compose ls`, `docker ps -a` |
-| Source không chứa secrets/backup? | `.dockerignore`, source review |
-| API image build thành công? | `docker compose build api`, image ID |
-| `migrate` dùng đúng image? | Image tag/ID, migration logs |
-| File secrets đã tạo đúng? | Host ACL/path, mount readability |
-| Postgres admin và app role tách biệt? | SQL role/grant checks |
-| DB chỉ ở internal service network? | `db` không có `ports:` |
-| API chỉ publish loopback? | Compose config và host port |
+| On the right Docker context? | `docker context show` |
+| Project names/ports free of conflicts? | `docker compose ls`, `docker ps -a` |
+| Source free of secrets/backups? | `.dockerignore`, source review |
+| API image built cleanly? | `docker compose build api`, image ID |
+| `migrate` used the right image? | Image tag/ID, migration logs |
+| Secret files created properly? | Host ACL/path, mount readability |
+| Postgres admin and app roles separated? | SQL role/grant checks |
+| DB only on internal service network? | `db` has no `ports:` |
+| API published only on loopback? | Compose config and host port |
 | DB `healthy`? | `docker compose ps`, health logs |
 | Migrator `Exited (0)`? | `docker compose ps -a` |
-| API `healthy` và `/ready=200`? | HTTP + Docker health |
-| POST note thành công? | HTTP 201 và returned ID |
-| GET notes trả dữ liệu đúng? | HTTP 200, record body và count |
-| Input không hợp lệ bị chặn? | HTTP 400 |
-| Recreate API không xóa data? | Notes trước/sau giống nhau |
-| Named volume nhận đúng PGDATA path? | Mount inspect, volume labels |
-| Không dùng `down -v`? | Change/runbook policy |
-| `pg_dump -Fc` và hash tạo hợp lệ? | Dump file, SHA256SUMS |
-| Backup archive đọc được? | `pg_restore --list` |
-| Restore dùng database/project mới? | `notes-restore`, separate pgdata |
+| API `healthy` and `/ready=200`? | HTTP + Docker health |
+| POST note succeeded? | HTTP 201 and returned ID |
+| GET notes returned right data? | HTTP 200, note bodies and count |
+| Invalid input blocked? | HTTP 400 |
+| Recreating API preserved data? | Before/after notes identical |
+| Named volume mounted to right PGDATA path? | Mount inspect, volume labels |
+| Avoided `down -v`? | Change/runbook discipline |
+| `pg_dump -Fc` and hash valid? | Dump file, SHA256SUMS |
+| Backup archive readable? | `pg_restore --list` |
+| Restored to fresh database/project? | `notes-restore`, separate pgdata |
 | Recovery API read-only? | `APP_READ_ONLY=1`, POST 403 |
-| SQL row count và API data khớp? | Query và JSON response |
-| Secrets không bị in logs? | Review/redaction |
-| Resource limits và healthchecks phù hợp? | `docker inspect`, monitoring |
-| Có plan cho downtime/rollback? | RPO/RTO và release gate |
-| Đã nhận diện giới hạn single-host? | Failure-domain review |
+| SQL row count matches API output? | Query and JSON response |
+| Secrets kept out of logs? | Review/redaction |
+| Resource limits and healthchecks sound? | `docker inspect`, monitoring |
+| Downtime/rollback plan documented? | RPO/RTO and release gate |
+| Single-host limits recognized? | Failure-domain review |
 
-**Đạt bài** khi các chức năng create/read thông qua API đều hoạt động, database thực sự được sử dụng, dữ liệu tồn tại sau recreate API, backup có thể kiểm tra và restore sang project riêng, đồng thời không có credential hoặc port database bị công khai ngoài dự kiến.
+**You pass** when API create/read paths work end-to-end, the database genuinely holds data, data survives API recreation, backups verify and restore into a separate project, and no credentials or database ports leak unintentionally.
 
-## 49. Các câu hỏi tự kiểm tra
+## 49. Self-Check Questions
 
-1. Docker Compose giải quyết vấn đề gì khi chạy một API và một PostgreSQL container?
-2. Service name `db` được resolve từ đâu khi API gọi database?
-3. Vì sao `localhost:5432` trong API container không trỏ tới PostgreSQL container?
-4. `ports:` khác `EXPOSE` của Dockerfile ở điểm nào?
-5. Vì sao service DB không cần publish port tới Docker host?
-6. Một named volume khác container writable layer như thế nào?
-7. Tại sao xóa API container không nhất thiết làm mất dữ liệu PostgreSQL?
-8. Vì sao `docker compose down -v` nguy hiểm với database?
-9. `docker compose -p` ảnh hưởng tên network và volume ra sao?
-10. Tại sao nên kiểm tra Docker context trước khi chạy Compose?
-11. Dockerfile multi-stage giúp tách build dependencies khỏi runtime thế nào?
-12. BuildKit cache mount giúp điều gì, và vì sao nó không phải source of truth?
-13. Vì sao `.dockerignore` phải loại secrets và backup files?
-14. Vì sao source file Python được copy sau requirements?
-15. `USER 10001:10001` và `no-new-privileges` bảo vệ những gì?
-16. Compose file-backed secret khác secret manager production ra sao?
-17. Tại sao không đưa mật khẩu DB vào `ARG` hoặc Dockerfile `ENV`?
-18. Database admin và app role cần được phân tách theo quyền nào?
-19. Trong lab, migrator làm những công việc gì trước khi API chạy?
-20. Vì sao app role cần quyền USAGE trên sequence `notes_id_seq`?
-21. Vì sao `CREATE TABLE IF NOT EXISTS` chưa phải hệ thống migration đầy đủ?
-22. `depends_on: condition: service_healthy` có tự quản lý dependency outages sau startup không?
-23. `service_completed_successfully` phù hợp với kiểu service nào?
-24. Vì sao migrator `Exited (0)` được coi là kết quả thành công?
-25. `pg_isready` có chứng minh app password/role/schema đúng chưa?
-26. `/live` và `/ready` của API có thể khác nhau khi DB dừng như thế nào?
-27. Vì sao Docker healthcheck `unhealthy` không tự chuyển traffic hoặc restart?
-28. Một yêu cầu `POST /notes` được kiểm tra những điều kiện nào?
-29. Psycopg parameter placeholders ngăn nhóm lỗi SQL injection nào?
-30. Vì sao API không nên trả raw database exception cho client?
-31. `GET /notes` trong lab trả tối đa bao nhiêu rows?
-32. App process đọc mật khẩu từ đâu? DB nhận admin password từ đâu?
-33. Vì sao Postgres image dùng POSTGRES_* chủ yếu ở lần khởi tạo data directory?
-34. Đổi POSTGRES_PASSWORD_FILE có tự rotate role password không?
-35. Vì sao một volume rỗng do đổi project name có thể bị hiểu là dữ liệu biến mất?
-36. Lệnh nào chỉ recreate API mà không recreate DB trong lab?
-37. Sau API recreate, bằng chứng nào cho thấy DB vẫn giữ records?
-38. `docker compose stop db` khác process crash/restart policy ở đâu?
-39. Vì sao `pg_dump` an toàn hơn tar data directory đang ghi trong ví dụ này?
-40. Trong lệnh `docker compose exec -T db`, `-T` bảo vệ điều gì với dump binary?
-41. `pg_dump -Fc` và `pg_restore --list` cung cấp những bằng chứng gì?
-42. Vì sao SHA-256 checksum chưa chứng minh restore nghiệp vụ đúng?
-43. Vì sao recovery phải dùng project và volume mới thay vì ghi lên primary?
-44. Các flags `--clean --if-exists` có rủi ro gì nếu target nhầm DB?
-45. `APP_READ_ONLY=1` có tự làm database server read-only không?
-46. Vì sao phải kiểm tra row count/schema/sequence sau restore?
-47. Nếu primary có writes mới sau backup, recovery có bắt buộc giống primary không?
-48. Khi nào cần PITR/WAL và backup ở failure domain khác?
-49. Những thiếu sót nào khiến lab chưa sẵn sàng chạy production Internet-facing?
-50. Một quy trình CI/CD cần ghi nhận những artifact và gate nào để deploy API+DB tin cậy?
+1. What problems does Docker Compose solve when running an API alongside a PostgreSQL container?
+2. Where does service name `db` resolve when the API calls the database?
+3. Why doesn't `localhost:5432` inside the API container reach the PostgreSQL container?
+4. How does Compose `ports:` differ from Dockerfile `EXPOSE`?
+5. Why shouldn't the DB service publish a port to the Docker host?
+6. How does a named volume differ from a container's writable layer?
+7. Why doesn't deleting the API container delete PostgreSQL data?
+8. Why is `docker compose down -v` dangerous for databases?
+9. How does `docker compose -p` affect network and volume names?
+10. Why check `docker context` before running Compose?
+11. How does a multi-stage Dockerfile separate build dependencies from runtime?
+12. What does a BuildKit cache mount accelerate, and why isn't it a source of truth?
+13. Why must `.dockerignore` exclude secrets and backup files?
+14. Why copy `requirements.txt` before Python source files?
+15. What do `USER 10001:10001` and `no-new-privileges` protect?
+16. How do Compose file-backed secrets differ from a production secret manager?
+17. Why keep DB passwords out of `ARG` and Dockerfile `ENV`?
+18. Which privileges separate the database admin role from the app role?
+19. What tasks does the lab migrator perform before the API starts?
+20. Why does the app role need `USAGE` on sequence `notes_id_seq`?
+21. Why isn't `CREATE TABLE IF NOT EXISTS` a complete migration system?
+22. Does `depends_on: condition: service_healthy` handle dependency outages after startup?
+23. Which type of service fits `service_completed_successfully`?
+24. Why is migrator `Exited (0)` considered success?
+25. Does `pg_isready` prove app passwords, roles, and schemas are valid?
+26. How do `/live` and `/ready` behave differently when the DB stops?
+27. Why doesn't Docker healthcheck `unhealthy` automatically reroute traffic or restart containers?
+28. Which validations are applied to a `POST /notes` request?
+29. Which SQL injection patterns do Psycopg parameter placeholders prevent?
+30. Why shouldn't the API return raw database exceptions to clients?
+31. How many rows does `GET /notes` return at most in the lab?
+32. Where does the app process read its DB password from, and where does `db` read the admin password?
+33. Why does the official Postgres image only use `POSTGRES_*` on initial data-directory setup?
+34. Does editing `POSTGRES_PASSWORD_FILE` rotate an existing role's password?
+35. Why can an empty volume created after renaming a project look like data vanished?
+36. Which command recreates only the API without recreating the DB in this lab?
+37. After recreating the API, what evidence proves the DB kept all records?
+38. How does `docker compose stop db` differ from a crash under a restart policy?
+39. Why is `pg_dump` safer here than hot-tarring an active data directory?
+40. What does `-T` protect in `docker compose exec -T db` during a binary dump?
+41. What evidence do `pg_dump -Fc` and `pg_restore --list` provide?
+42. Why doesn't a SHA-256 checksum alone prove a restore is business-valid?
+43. Why must recovery target a new project and volume instead of overwriting primary?
+44. What risk do `--clean --if-exists` carry if pointed at the wrong DB?
+45. Does `APP_READ_ONLY=1` make the PostgreSQL server read-only?
+46. Why check row counts, schema, and sequences after restoring?
+47. If primary receives writes after the backup, must recovery match primary identically?
+48. When are PITR/WAL and cross-failure-domain backups required?
+49. Which gaps keep this lab from being production-ready on the public Internet?
+50. Which artifacts and gates should a CI/CD pipeline enforce to deploy an API+DB stack reliably?
 
-**Ghi nhớ:** **Docker Compose kết nối ứng dụng với PostgreSQL qua service DNS trên mạng chung**, không phải bằng `localhost` của API container. Dùng **named volume** cho data, **healthcheck và one-off migration** cho startup, **file-backed secrets** và **app DB role ít quyền** để tránh hardcode mật khẩu hoặc cấp quyền admin cho API. Xây API image bằng Dockerfile/BuildKit, xác minh **POST/GET thực sự ghi và đọc từ database**, thử **recreate API mà không xóa volume**, và **backup PostgreSQL bằng `pg_dump` rồi restore vào project mới** trước khi tuyên bố phục hồi. **Không coi Compose `up`, Docker `healthy` hay tồn tại một file backup là bằng chứng production-ready**: còn phải kiểm soát image digest, TLS/auth, backup offsite, RPO/RTO, migration compatibility, monitoring và rollback.
+**Key takeaway:** **Docker Compose connects applications and PostgreSQL via service DNS on a shared network**, not via the API container's `localhost`. Use a **named volume** for data, **healthchecks and one-off migrations** for startup ordering, **file-backed secrets** and a **least-privilege app DB role** to keep passwords out of config and admin rights away from the API. Build the API image with Dockerfile/BuildKit, verify **`POST`/`GET` genuinely write and read PostgreSQL**, prove **recreating the API leaves data intact**, and **back up with `pg_dump` then restore into a separate project** before declaring recoverability. **Never equate Compose `up`, Docker `healthy`, or the existence of a dump file with production readiness**: you still need digest pinning, TLS/auth, offsite backups, RPO/RTO alignment, migration compatibility, monitoring, and rollback drills.

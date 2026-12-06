@@ -1,23 +1,23 @@
-# Duy trì lịch sử di chuyển và hướng dẫn nâng cấp cho người dùng module
+# Maintaining Move History and Upgrade Guides for Module Consumers
 
-Module Terraform thường được nhiều root module sử dụng qua nhiều môi trường và nhiều phiên bản. Khi module đổi tên resource, chuyển resource vào module con, đổi `count` sang `for_each` hoặc thay đổi cấu trúc triển khai, Terraform có thể hiểu địa chỉ mới là một resource khác. Nếu không giữ lịch sử di chuyển, plan có thể đề xuất tạo mới và hủy tài nguyên đang chạy dù mục tiêu chỉ là tái cấu trúc mã nguồn.
+Terraform modules are often consumed by multiple root modules across multiple environments and versions. When a module renames a resource, moves a resource into a child module, converts `count` to `for_each`, or changes deployment structure, Terraform may treat the new address as a different resource. Without preserving move history, plans may propose creating new resources and destroying running infrastructure even though the goal was merely restructuring code.
 
-Một module được duy trì tốt cần công bố lịch sử thay đổi địa chỉ state, hướng dẫn nâng cấp và yêu cầu tương thích. `moved` block giúp mô tả việc chuyển địa chỉ trong cấu hình để Terraform cập nhật mapping state mà không thay đổi remote object. Release notes và migration guide giúp người dùng hiểu điều kiện nâng cấp, hành động cần thực hiện, kết quả plan mong đợi và cách xử lý nếu gặp lỗi.
+A well-maintained module publishes state address change history, upgrade guides, and compatibility requirements. `moved` blocks describe address transitions in configuration so Terraform updates state mappings without altering remote objects. Release notes and migration guides help consumers understand upgrade prerequisites, required actions, expected plan results, and troubleshooting steps if errors occur.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao refactor địa chỉ resource có thể làm Terraform đề xuất create/destroy.
-- Dùng `moved` block để lưu lịch sử đổi địa chỉ resource và module.
-- Chuyển resource từ root module vào child module và từ `count` sang `for_each` có kiểm soát.
-- Phân biệt `moved`, `terraform state mv`, `removed` và import.
-- Quyết định khi nào cần migration thủ công và khi nào có thể dùng migration khai báo.
-- Duy trì lịch sử di chuyển qua nhiều phiên bản module.
-- Viết release notes và migration guide có ví dụ, điều kiện tiên quyết, plan mong đợi và phương án phục hồi.
-- Kiểm thử nâng cấp trên nhiều consumer, workspace và state trước khi phát hành.
+- Explain why resource address refactoring can make Terraform propose create/destroy.
+- Use `moved` blocks to store resource and module address change history.
+- Move resources from root modules into child modules and convert `count` to `for_each` safely.
+- Distinguish `moved`, `terraform state mv`, `removed`, and `import`.
+- Decide when manual migration is required versus declarative migration.
+- Maintain move history across multiple module versions.
+- Write release notes and migration guides containing examples, prerequisites, expected plans, and recovery options.
+- Test upgrades across multiple consumers, workspaces, and states before releasing.
 
-## 1. Vì sao cần giữ lịch sử di chuyển?
+## 1. Why Keep Move History?
 
-Terraform nhận diện resource qua resource address trong state. Address thường bao gồm resource type, tên resource, module path và instance key/index. Ví dụ:
+Terraform identifies resources via resource addresses in state. Addresses typically include resource type, resource name, module path, and instance key/index. For example:
 
 ```text
 aws_instance.web
@@ -27,9 +27,9 @@ module.network.aws_vpc.main
 module.application.aws_instance.web
 ```
 
-Khi đổi tên resource hoặc di chuyển nó sang module khác, address mới có thể khác address đã được ghi trong state. Nếu Terraform không có chỉ dẫn rằng hai address đại diện cho cùng một đối tượng, plan có thể coi address cũ cần bị xóa và address mới cần được tạo.
+When renaming a resource or moving it to another module, the new address can differ from the address recorded in state. If Terraform has no instruction that the two addresses represent the same object, the plan may consider the old address for deletion and the new address for creation.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```hcl
 resource "aws_security_group" "application" {
@@ -38,7 +38,7 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Sau refactor, nhóm đổi tên resource:
+After refactoring, the team renames the resource:
 
 ```hcl
 resource "aws_security_group" "app" {
@@ -47,15 +47,15 @@ resource "aws_security_group" "app" {
 }
 ```
 
-Remote security group vẫn là một đối tượng hiện có, nhưng Terraform thấy địa chỉ cũ `aws_security_group.application` và địa chỉ mới `aws_security_group.app`. Nếu không khai báo migration, Terraform có thể lập kế hoạch tạo resource mới và hủy resource cũ.
+The remote security group remains an existing object, yet Terraform sees the old address `aws_security_group.application` and the new address `aws_security_group.app`. Without declaring a migration, Terraform may plan to create a new resource and destroy the old resource.
 
-Lịch sử di chuyển giải thích mối quan hệ giữa địa chỉ cũ và mới. Nó giúp Terraform cập nhật state mapping, còn người dùng module có thể nâng cấp theo từng phiên bản mà không phải tự đoán cách xử lý state.
+Move history explains the relationship between old and new addresses. It lets Terraform update state mappings, while module consumers can upgrade version by version without having to guess how to manipulate state.
 
-## 2. `moved` block là lịch sử di chuyển khai báo
+## 2. `moved` Blocks Are Declarative Move History
 
-`moved` block được hỗ trợ từ Terraform 1.1. Nó khai báo một resource address hoặc module address cũ được chuyển sang address mới trong cùng state.
+`moved` blocks have been supported since Terraform 1.1. They declare an old resource address or module address moved to a new address within the same state.
 
-Ví dụ đổi tên resource:
+Example renaming a resource:
 
 ```hcl
 resource "aws_security_group" "app" {
@@ -69,30 +69,30 @@ moved {
 }
 ```
 
-Khi Terraform đọc cấu hình mới và state còn chứa address cũ, nó áp dụng chỉ dẫn di chuyển trước khi so sánh trạng thái. Plan sẽ thể hiện resource được chuyển từ address cũ sang address mới. Việc chuyển address không gọi thao tác tạo hoặc xóa remote security group chỉ vì đổi tên trong HCL.
+When Terraform reads the new configuration and state still contains the old address, it applies the move directive before comparing state. The plan will show the resource moved from the old address to the new address. Moving the address does not trigger creating or deleting the remote security group solely due to renaming in HCL.
 
-### Điều `moved` block làm và không làm
+### What `moved` blocks do and do not do
 
-`moved` block:
+`moved` blocks:
 
-- Ghi lại quan hệ giữa địa chỉ state cũ và mới trong cấu hình.
-- Giúp Terraform chuyển mapping trong state khi người dùng nâng cấp module.
-- Có thể hỗ trợ đổi tên resource, đổi module path và một số thay đổi instance address.
-- Cho phép migration được review qua Git và Terraform plan.
+- Record relationships between old and new state addresses in configuration.
+- Help Terraform move mappings in state when users upgrade modules.
+- Support renaming resources, changing module paths, and certain instance address changes.
+- Enable migrations to be reviewed via Git and Terraform plans.
 
-`moved` block không:
+`moved` blocks do not:
 
-- Thay đổi thuộc tính hoặc cấu hình của remote resource.
-- Chuyển resource giữa hai state backend độc lập.
-- Tự động chuyển mọi resource type sang resource type khác trong mọi provider.
-- Thay thế việc kiểm tra plan, backup state hoặc xác minh remote ID.
-- Giải quyết xung đột khi cùng một remote object bị quản lý bởi nhiều state.
+- Modify attributes or configuration of remote resources.
+- Move resources between two independent state backends.
+- Automatically convert arbitrary resource types to different resource types across all providers.
+- Replace plan inspection, state backups, or remote ID verification.
+- Resolve conflicts when the same remote object is managed by multiple states.
 
-Một số thay đổi resource type chỉ có thể được provider hỗ trợ thông qua cơ chế state move tương ứng. Không giả định đổi `from` và `to` sang hai resource type bất kỳ là đủ; cần kiểm tra khả năng tương thích của provider.
+Certain resource type changes are supported by providers only through corresponding state move mechanisms. Do not assume changing `from` and `to` between any two resource types is sufficient; verify provider compatibility.
 
-## 3. Đổi tên resource mà không thay đổi hạ tầng
+## 3. Renaming a Resource Without Changing Infrastructure
 
-Giả sử module cũ khai báo:
+Suppose the old module declares:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -100,7 +100,7 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Nhóm muốn tên resource thể hiện rõ hơn vai trò:
+The team wants the resource name to express its role more clearly:
 
 ```hcl
 resource "aws_s3_bucket" "application_logs" {
@@ -113,25 +113,25 @@ moved {
 }
 ```
 
-Người dùng nâng cấp module sẽ thấy Terraform chuyển address `aws_s3_bucket.logs` sang `aws_s3_bucket.application_logs`. Nếu không có thay đổi thuộc tính khác, plan không nên đề xuất tạo hoặc hủy bucket chỉ vì đổi tên.
+Users upgrading the module will see Terraform move `aws_s3_bucket.logs` to `aws_s3_bucket.application_logs`. If no other attributes changed, the plan should not propose creating or destroying the bucket merely because of the rename.
 
-### Kiểm tra sau khi đổi tên
+### Verifying after renaming
 
-Trước khi apply:
+Before applying:
 
-1. Xác nhận state hiện tại có address cũ.
-2. Xác nhận address mới tồn tại trong cấu hình.
-3. Xác nhận `from` và `to` đúng resource type, module path và instance.
-4. Chạy plan và đọc phần thông báo chuyển địa chỉ.
-5. Kiểm tra không có create/destroy ngoài dự kiến.
-6. Apply plan đã được review.
-7. Kiểm tra `terraform state list` và plan tiếp theo.
+1. Confirm current state contains the old address.
+2. Confirm the new address exists in configuration.
+3. Confirm `from` and `to` match the right resource type, module path, and instance.
+4. Run plan and read the address move notices.
+5. Check there are no unintended create/destroy actions.
+6. Apply the reviewed plan.
+7. Inspect `terraform state list` and the subsequent plan.
 
-Nếu plan cho thấy replacement, cần tìm nguyên nhân thuộc tính khác, provider schema hoặc cấu hình thay đổi cùng lúc. Không kết luận rằng mọi replacement đều do `moved` block.
+If the plan shows replacement, investigate other attribute changes, provider schemas, or simultaneous configuration edits. Do not assume every replacement is caused by the `moved` block.
 
-## 4. Chuyển resource từ root module vào child module
+## 4. Moving a Resource From the Root Module Into a Child Module
 
-Một refactor phổ biến là chuyển resource từ root module vào module tái sử dụng. Ví dụ trước đây root module tự tạo security group:
+A common refactor is moving a resource from the root module into a reusable module. For example, previously the root module created the security group directly:
 
 ```hcl
 resource "aws_security_group" "application" {
@@ -140,7 +140,7 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Sau đó nhóm tạo child module:
+Then the team creates a child module:
 
 ```hcl
 module "network_security" {
@@ -151,7 +151,7 @@ module "network_security" {
 }
 ```
 
-Trong child module, resource có address `module.network_security.aws_security_group.this`. Root module khai báo migration:
+Inside the child module, the resource has address `module.network_security.aws_security_group.this`. The root module declares the migration:
 
 ```hcl
 moved {
@@ -160,24 +160,24 @@ moved {
 }
 ```
 
-`moved` block được đặt ở root module có thể nhìn thấy address cũ và address đích trong cấu hình sau refactor. Với resource được di chuyển bên trong một module được phát hành, lịch sử di chuyển tương ứng thường được đặt trong chính module đó để consumer nhận được chỉ dẫn khi nâng cấp.
+The `moved` block is placed in the root module that sees both the old address and the target address in the post-refactor configuration. For resources moved inside a published module, corresponding move history is usually placed inside that module so consumers receive the directive upon upgrading.
 
-### Giữ giao diện module ổn định
+### Keeping module interfaces stable
 
-Khi chuyển resource vào child module, output của root module nên tiếp tục giữ cùng tên và ý nghĩa nếu consumer đang sử dụng chúng:
+When moving a resource into a child module, root module outputs should keep the same names and meanings if consumers rely on them:
 
 ```hcl
 output "application_security_group_id" {
-  description = "ID security group dành cho application"
+  description = "Security group ID for the application"
   value       = module.network_security.security_group_id
 }
 ```
 
-Nhờ đó, consumer không phải đổi tham chiếu output chỉ vì implementation được chuyển vào module con. Đây là hai loại thay đổi riêng: migration địa chỉ state bên trong producer và thay đổi public interface của module. Cần quản lý cả hai một cách có chủ đích.
+This prevents consumers from having to change output references just because the implementation moved into a child module. These are two distinct types of changes: internal state address migration inside the producer and changing the module's public interface. Manage both intentionally.
 
-## 5. Chuyển từ `count` sang `for_each`
+## 5. Converting From `count` to `for_each`
 
-Resource dùng `count` có address theo index số:
+Resources using `count` have numeric index addresses:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -187,14 +187,14 @@ resource "aws_instance" "worker" {
 }
 ```
 
-State có thể chứa:
+State may contain:
 
 ```text
 aws_instance.worker[0]
 aws_instance.worker[1]
 ```
 
-Khi chuyển sang `for_each`, address dùng key có ý nghĩa:
+When converting to `for_each`, addresses use meaningful keys:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -209,7 +209,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Terraform cần biết instance cũ nào tương ứng với key mới nào. Khai báo từng mapping:
+Terraform needs to know which old instance corresponds to which new key. Declare each mapping:
 
 ```hcl
 moved {
@@ -223,21 +223,21 @@ moved {
 }
 ```
 
-Không ánh xạ dựa trên thứ tự tùy tiện. Trước khi viết migration, đối chiếu từng instance index với remote ID, tên, tag, subnet và vai trò thực tế. Nếu `worker[0]` là API nhưng lại chuyển sang key `worker`, Terraform có thể giữ mapping sai đối tượng dù plan không tạo lại resource.
+Do not map based on arbitrary ordering. Before writing the migration, cross-reference each instance index with its remote ID, name, tags, subnet, and actual role. If `worker[0]` is actually API yet gets moved to key `worker`, Terraform may preserve the wrong object mapping even if the plan does not recreate resources.
 
-### Khi danh sách instance thay đổi
+### When the instance list changes
 
-Nếu vừa đổi `count` sang `for_each` vừa thêm hoặc bỏ instance, tách hai mục tiêu khi có thể:
+If both converting `count` to `for_each` and adding or removing instances, separate the two goals when possible:
 
-1. Chuyển address của các instance hiện có.
-2. Xác minh state mapping và plan không có replacement.
-3. Sau đó thêm/bỏ instance trong một thay đổi riêng có review.
+1. Move addresses of existing instances.
+2. Verify state mappings and confirm the plan has no replacements.
+3. Then add/remove instances in a separate reviewed change.
 
-Tách thay đổi giúp reviewer xác định chính xác tác động của migration và tránh trộn refactor địa chỉ với thay đổi quy mô hạ tầng.
+Splitting changes helps reviewers confirm the exact impact of migration and avoids mixing address refactoring with infrastructure scaling changes.
 
-## 6. Đổi tên module call hoặc module path
+## 6. Renaming a Module Call or Module Path
 
-Module call cũng có address trong state. Ví dụ root module ban đầu gọi:
+Module calls also have addresses in state. For example, the root module originally calls:
 
 ```hcl
 module "network" {
@@ -245,7 +245,7 @@ module "network" {
 }
 ```
 
-Sau khi đổi tên call thành `vpc`:
+After renaming the call to `vpc`:
 
 ```hcl
 module "vpc" {
@@ -258,25 +258,25 @@ moved {
 }
 ```
 
-Các resource con được quản lý dưới module path cũ sẽ được chuyển theo module address. Điều này giúp Terraform giữ mapping cho toàn bộ module instance khi refactor tên module call.
+Child resources managed under the old module path are moved along with the module address. This lets Terraform preserve mappings for the entire module instance when refactoring module call names.
 
-Nếu module được gọi bằng `for_each` hoặc `count`, address có thêm instance key/index. Hãy xác minh đầy đủ module address và trường hợp cụ thể trước khi migration. Không dùng một chỉ dẫn tổng quát nếu chỉ một instance được chuyển hoặc các instance có ownership khác nhau.
+If a module is called with `for_each` or `count`, the address includes an instance key/index. Verify full module addresses and specific cases before migrating. Do not use a broad directive if only one instance moves or instances have different ownership.
 
-## 7. Duy trì lịch sử di chuyển qua nhiều phiên bản
+## 7. Maintaining Move History Across Multiple Versions
 
-Một module được nhiều nhóm sử dụng có thể được nâng cấp theo các bước khác nhau. Người dùng production có thể bỏ qua nhiều phiên bản trung gian vì lịch triển khai, cửa sổ thay đổi hoặc chính sách kiểm thử.
+A module used by many teams may be upgraded in different steps. Production consumers might skip multiple intermediate versions due to deployment schedules, change windows, or testing policies.
 
-Giả sử module có lịch sử:
+Suppose a module has history:
 
-| Phiên bản | Địa chỉ resource |
+| Version | Resource Address |
 | --- | --- |
 | `1.0.0` | `aws_security_group.application` |
 | `1.5.0` | `aws_security_group.app` |
 | `2.0.0` | `module.network_security.aws_security_group.this` |
 
-Nếu module phiên bản `2.0.0` chỉ chứa migration từ `1.5.0` sang `2.0.0`, người dùng nâng cấp trực tiếp từ `1.0.0` có thể không còn chỉ dẫn chuyển từ address cũ nhất. Vì vậy, lịch sử di chuyển cần bao phủ các đường nâng cấp mà module cam kết hỗ trợ.
+If module version `2.0.0` only contains the migration from `1.5.0` to `2.0.0`, users upgrading directly from `1.0.0` may lack a directive moving from the oldest address. Therefore, move history should cover all upgrade paths the module commits to supporting.
 
-Ví dụ giữ các bước chuyển tiếp:
+Example retaining transition steps:
 
 ```hcl
 moved {
@@ -290,34 +290,34 @@ moved {
 }
 ```
 
-Terraform có thể xử lý chuỗi migration để state đi từ address cũ đến address hiện tại. Cần kiểm thử đường nâng cấp từ các phiên bản nguồn được hỗ trợ, không chỉ từ phiên bản ngay trước đó.
+Terraform can chain migrations so state progresses from the old address to the current address. Test upgrade paths from all supported source versions, not only from the immediately preceding version.
 
-### Khi nào nên giữ `moved` block?
+### How long to keep `moved` blocks?
 
-Với module dùng chung, giữ các `moved` block lịch sử trong thời gian dài thường giúp người dùng nâng cấp trực tiếp từ bản cũ. Chỉ loại bỏ khi:
+For shared modules, keeping historical `moved` blocks for a long time helps users upgrade directly from older releases. Only remove them when:
 
-- Chính sách hỗ trợ đã công bố rõ phiên bản nguồn tối thiểu.
-- Người dùng có đủ thời gian và hướng dẫn thực hiện migration.
-- Các đường nâng cấp được hỗ trợ không còn cần mapping cũ.
-- Việc bỏ block đã được kiểm thử với consumer đại diện.
+- Support policy has explicitly announced the minimum supported source version.
+- Consumers have had sufficient time and instructions to migrate.
+- Supported upgrade paths no longer require the old mappings.
+- Removing the blocks has been tested against representative consumers.
 
-Xóa `moved` block quá sớm có thể khiến người dùng bỏ qua một phiên bản trung gian gặp plan create/destroy. Nếu cần loại bỏ, đó phải là một breaking change được công bố và có hướng dẫn migration thủ công cụ thể.
+Removing `moved` blocks too early can cause users skipping an intermediate version to hit create/destroy plans. If removal is necessary, treat it as an announced breaking change with specific manual migration instructions.
 
-## 8. `moved` block, `terraform state mv`, `removed` và import
+## 8. `moved` Block, `terraform state mv`, `removed`, and Import
 
-Các công cụ này có mục đích khác nhau:
+These tools serve different purposes:
 
-| Cơ chế | Mục đích | Có thay đổi remote object không? | Cách review |
+| Mechanism | Purpose | Changes remote object? | Review Approach |
 | --- | --- | --- | --- |
-| `moved` block | Khai báo chuyển address trong cùng state. | Không, chỉ thay đổi mapping. | Có thể review qua Git và plan. |
-| `terraform state mv` | Chuyển address state bằng lệnh CLI. | Không, chỉ thay đổi mapping. | Cần quy trình vận hành, backup và bằng chứng riêng. |
-| `removed` block với `destroy = false` | Bỏ resource khỏi state mà không hủy remote object. | Không hủy remote object. | Review qua plan/apply. |
-| Import/import block | Gắn remote object hiện có vào address trong state. | Không tạo resource chỉ vì import. | Import block có thể review qua plan; CLI import ghi state trực tiếp. |
-| Xóa resource block và apply thông thường | Terraform có thể hủy resource đang được quản lý. | Có thể có, tùy plan và lifecycle. | Review plan trước apply. |
+| `moved` block | Declares address move within the same state. | No, only changes mapping. | Reviewable via Git and plan. |
+| `terraform state mv` | Moves state address via CLI command. | No, only changes mapping. | Requires operational runbook, backup, and separate evidence. |
+| `removed` block with `destroy = false` | Drops resource from state without destroying remote object. | Does not destroy remote object. | Reviewed via plan/apply. |
+| Import/import block | Attaches existing remote object to a state address. | Does not create resource solely from import. | Import blocks reviewable via plan; CLI import writes state directly. |
+| Deleting resource block and normal apply | Terraform may destroy managed resource. | Potentially yes, depending on plan and lifecycle. | Review plan before apply. |
 
-### Dùng `terraform state mv` khi nào?
+### When to use `terraform state mv`?
 
-`terraform state mv` hữu ích khi cần thực hiện migration trực tiếp, ví dụ phiên bản Terraform chưa hỗ trợ `moved` block hoặc một tình huống state đặc biệt không thể biểu diễn trong cấu hình. Lệnh ví dụ:
+`terraform state mv` is useful when direct migration is required—for example, a Terraform version not yet supporting `moved` blocks or special state scenarios unexpressible in configuration. Example command:
 
 ```bash
 terraform state mv \
@@ -325,13 +325,13 @@ terraform state mv \
   'aws_instance.worker["api"]'
 ```
 
-Lệnh này thao tác trên state được chọn bởi working directory/backend hiện tại. Trước khi chạy cần xác minh đúng state, backup, lock, source/destination address và không có tiến trình khác đang apply. Sau lệnh, chạy plan để xác nhận HCL và state khớp.
+This command operates on the state selected by the current working directory/backend. Before running, verify exact state, backup, lock, source/destination addresses, and ensure no other process is applying. Afterward, run plan to confirm HCL and state match.
 
-Ưu tiên migration khai báo khi module có nhiều consumer vì `moved` block mang lịch sử trong source code. Lệnh CLI có thể cần được chạy riêng trên từng state và dễ bị bỏ sót ở môi trường khác.
+Prefer declarative migration when a module has multiple consumers because `moved` blocks keep history in source code. CLI commands may need to be run separately per state and are easily missed across other environments.
 
-### Dùng `removed` block khi bỏ quản lý nhưng giữ resource
+### Using `removed` blocks when stopping management while keeping resources
 
-Terraform 1.7 trở lên hỗ trợ `removed` block. Ví dụ bỏ bucket khỏi state mà không yêu cầu Terraform hủy bucket:
+Terraform 1.7 and newer support `removed` blocks. Example dropping a bucket from state without asking Terraform to destroy the bucket:
 
 ```hcl
 removed {
@@ -343,36 +343,36 @@ removed {
 }
 ```
 
-Sau khi apply, Terraform ngừng quản lý resource đó trong state; remote bucket vẫn tồn tại. Cần chuyển ownership sang hệ thống hoặc state khác theo kế hoạch. `removed` không phải cách đổi địa chỉ; nếu resource vẫn thuộc module nhưng chỉ đổi address, dùng `moved`.
+After applying, Terraform stops managing that resource in state; the remote bucket still exists. Transfer ownership to another system or state per plan. `removed` is not a way to rename addresses; if the resource remains inside the module and only its address changes, use `moved`.
 
-## 9. Migration giữa hai state là một quy trình riêng
+## 9. Cross-State Migration Is a Separate Process
 
-`moved` block chỉ chuyển mapping trong cùng state. Khi tách một resource sang backend hoặc state khác, không thể chỉ thêm `moved` block ở một trong hai root module rồi kỳ vọng Terraform chuyển resource xuyên backend.
+`moved` blocks only move mappings within the same state. When splitting a resource to a different backend or state, you cannot just add a `moved` block in one of the two root modules and expect Terraform to move resources across backends.
 
-Migration giữa state cần:
+Cross-state migration requires:
 
-1. Xác định state nguồn và state đích.
-2. Xác nhận remote resource có đúng một owner trong suốt quy trình.
-3. Dừng các pipeline có thể thay đổi resource ở cả hai state.
-4. Sao lưu hai state và ghi lại lineage/serial hoặc backend version.
-5. Chọn phương thức chuyển mapping phù hợp với backend và phiên bản Terraform.
-6. Xác minh resource không còn được quản lý đồng thời ở hai state.
-7. Chạy plan ở state đích và state nguồn.
-8. Chỉ mở lại pipeline khi ownership và mapping đã đúng.
+1. Identifying source state and destination state.
+2. Ensuring the remote resource has exactly one owner throughout the process.
+3. Pausing pipelines that could modify the resource in either state.
+4. Backing up both states and recording lineage/serial or backend versions.
+5. Selecting a mapping transfer method suited to the backend and Terraform version.
+6. Verifying the resource is no longer managed simultaneously in both states.
+7. Running plan in both destination and source states.
+8. Re-enabling pipelines only once ownership and mappings are verified.
 
-Không dùng `terraform state rm` ở state nguồn rồi import vào state đích theo cách không có khoảng kiểm soát. Nếu thao tác bị ngắt giữa chừng, resource có thể không còn được quản lý hoặc bị quản lý trùng. Cần runbook có thứ tự, backup và người chịu trách nhiệm.
+Do not run `terraform state rm` in the source state and `import` into the destination state in an uncontrolled window. If interrupted mid-way, the resource could become unmanaged or double-managed. Use an ordered runbook with backups and designated owners.
 
-## 10. Thiết kế versioning cho module
+## 10. Designing Versioning for Modules
 
-Module phát hành qua Registry hoặc Git nên có version rõ ràng. Semantic versioning là một quy ước hữu ích:
+Modules published via a Registry or Git should have clear versions. Semantic versioning is a useful convention:
 
-- **Patch:** sửa lỗi hoặc thay đổi tương thích mà không đổi public contract.
-- **Minor:** thêm chức năng hoặc output/input tùy chọn theo cách tương thích.
-- **Major:** thay đổi breaking như xóa/đổi tên input-output, thay đổi kiểu hoặc loại bỏ migration path đã công bố.
+- **Patch:** bug fixes or compatible changes without altering the public contract.
+- **Minor:** adding features or optional inputs/outputs compatibly.
+- **Major:** breaking changes such as removing/renaming inputs-outputs, changing types, or dropping published migration paths.
 
-Một `moved` block thường giúp người dùng nâng cấp an toàn trong một thay đổi cấu trúc. Tuy nhiên, nếu module bỏ lịch sử migration, thay đổi input bắt buộc hoặc đổi ý nghĩa output, release vẫn có thể là breaking change.
+A `moved` block often helps users upgrade safely across a structural change. However, if a module drops migration history, alters required inputs, or changes output semantics, the release can still be a breaking change.
 
-Ví dụ root module ghim version:
+Example root module pinning a version:
 
 ```hcl
 module "network" {
@@ -383,11 +383,11 @@ module "network" {
 }
 ```
 
-Người dùng nên nâng cấp module theo từng release có kiểm soát, đọc changelog và tạo plan cho từng state. Version constraint không thay thế migration guide hoặc kiểm thử tương thích.
+Users should upgrade modules release by release in a controlled manner, read changelogs, and generate plans for each state. Version constraints do not replace migration guides or compatibility testing.
 
-### Provider và Terraform CLI constraints
+### Provider and Terraform CLI constraints
 
-Module cần công bố phiên bản Terraform tối thiểu nếu sử dụng tính năng như `moved` hoặc `removed` block. Ví dụ:
+A module must publish its minimum Terraform version if it uses features like `moved` or `removed` blocks. For example:
 
 ```hcl
 terraform {
@@ -402,232 +402,232 @@ terraform {
 }
 ```
 
-Nếu module dùng `removed` block, cần đặt minimum Terraform version phù hợp, chẳng hạn `>= 1.7.0`. Không đặt version thấp hơn tính năng mà cấu hình thực tế yêu cầu. Provider version constraints và `.terraform.lock.hcl` của root module cũng cần được quản lý, review và kiểm thử trong quá trình nâng cấp.
+If a module uses `removed` blocks, set an appropriate minimum Terraform version such as `>= 1.7.0`. Do not set a version lower than what the configuration features actually require. Root module provider version constraints and `.terraform.lock.hcl` must also be managed, reviewed, and tested during upgrades.
 
-## 11. Viết release notes cho mỗi phiên bản
+## 11. Writing Release Notes for Each Version
 
-Release notes giúp người dùng biết điều gì thay đổi và có cần hành động hay không. Một ghi chú tốt không chỉ liệt kê commit; nó giải thích ảnh hưởng đến cấu hình, state và cách nâng cấp.
+Release notes tell users what changed and whether action is needed. Good notes do more than list commits; they explain impacts on configuration, state, and upgrade steps.
 
-Các mục nên có:
+Recommended sections:
 
-- Phiên bản và ngày phát hành.
-- Tóm tắt thay đổi.
-- Tính năng mới và sửa lỗi.
-- Thay đổi input/output và provider constraints.
-- Thay đổi resource address hoặc state migration.
-- Breaking changes và phiên bản nguồn bị ảnh hưởng.
-- Hướng dẫn nâng cấp và kết quả plan mong đợi.
-- Phiên bản Terraform/provider tối thiểu.
-- Hành động thủ công hoặc điều kiện tiên quyết.
-- Liên kết tới migration guide và ví dụ.
+- Version and release date.
+- Change summary.
+- New features and bug fixes.
+- Input/output and provider constraint changes.
+- Resource address or state migration changes.
+- Breaking changes and affected source versions.
+- Upgrade instructions and expected plan output.
+- Minimum Terraform/provider versions.
+- Manual actions or prerequisites.
+- Links to migration guides and examples.
 
-### Ví dụ release note
+### Example release note
 
 ```markdown
 ## 2.0.0 — 2026-11-30
 
 ### Changed
-- Chuyển security group application vào child module `network_security`.
-- Đổi resource address từ `aws_security_group.app` sang
+- Moved application security group into the `network_security` child module.
+- Changed resource address from `aws_security_group.app` to
   `module.network_security.aws_security_group.this`.
 
 ### Migration
-- Thêm `moved` block để hỗ trợ state từ phiên bản 1.x.
-- Người dùng cần chạy plan trước apply và xác nhận không có
-  create/destroy ngoài dự kiến.
+- Added `moved` block to support state from version 1.x.
+- Users must run plan before applying and confirm no unexpected
+  create/destroy actions.
 
 ### Requirements
 - Terraform >= 1.1.0.
-- AWS provider trong dải version được module công bố.
+- AWS provider within the version range published by the module.
 
 ### Compatibility
-- Input và output công khai giữ nguyên.
-- Nâng cấp trực tiếp từ các phiên bản 1.x được hỗ trợ.
+- Public inputs and outputs remain unchanged.
+- Direct upgrades from 1.x versions are supported.
 ```
 
-Đây là ví dụ minh họa. Chỉ tuyên bố nâng cấp trực tiếp từ mọi phiên bản 1.x nếu module đã kiểm thử đầy đủ các đường migration đó.
+This is an illustrative example. Only claim direct upgrades from all 1.x versions if the module has thoroughly tested all those migration paths.
 
-## 12. Viết migration guide cho người dùng module
+## 12. Writing Migration Guides for Module Consumers
 
-Migration guide nên trả lời bốn câu hỏi: ai bị ảnh hưởng, cần chuẩn bị gì, phải làm những bước nào và kết quả nào chứng minh nâng cấp thành công.
+A migration guide should answer four questions: who is affected, what needs preparation, which steps must be taken, and what results prove the upgrade succeeded.
 
-Một cấu trúc đề xuất:
+Suggested outline:
 
-1. Phiên bản nguồn và đích được hỗ trợ.
-2. Tóm tắt lý do và tác động của thay đổi.
-3. Yêu cầu phiên bản Terraform/provider.
-4. Điều kiện tiên quyết về backend, state và backup.
-5. Bảng mapping địa chỉ cũ sang mới.
-6. Các thay đổi HCL cần thực hiện.
-7. Lệnh plan và cách đọc kết quả mong đợi.
-8. Cách apply và xác minh state.
-9. Phương án xử lý nếu plan khác dự kiến.
-10. Cách phục hồi hoặc rollback theo trạng thái thực tế.
-11. Các lưu ý cho nhiều workspace/môi trường.
-12. Kênh hỗ trợ và thời hạn deprecation nếu có.
+1. Supported source and target versions.
+2. Summary of reason and impact of the change.
+3. Terraform/provider version requirements.
+4. Backend, state, and backup prerequisites.
+5. Mapping table from old to new addresses.
+6. Required HCL changes.
+7. Plan commands and how to read expected results.
+8. How to apply and verify state.
+9. Troubleshooting if the plan differs from expectations.
+10. Recovery or rollback instructions based on actual state.
+11. Notes for multiple workspaces/environments.
+12. Support channels and deprecation timelines if any.
 
-### Bảng mapping địa chỉ
+### Address mapping table
 
-| Phiên bản cũ | Phiên bản mới | Lý do | Hành động |
+| Old Version | New Version | Reason | Action |
 | --- | --- | --- | --- |
-| `aws_security_group.app` | `module.network_security.aws_security_group.this` | Chuyển resource vào child module. | Dùng `moved` block. |
-| `aws_instance.worker[0]` | `aws_instance.worker["api"]` | Đổi `count` sang `for_each`. | Xác minh instance identity rồi map index sang key. |
-| `module.network` | `module.vpc` | Đổi tên module call. | Dùng module-level `moved` block. |
+| `aws_security_group.app` | `module.network_security.aws_security_group.this` | Moved resource into child module. | Use `moved` block. |
+| `aws_instance.worker[0]` | `aws_instance.worker["api"]` | Converted `count` to `for_each`. | Verify instance identity then map index to key. |
+| `module.network` | `module.vpc` | Renamed module call. | Use module-level `moved` block. |
 
-### Ví dụ migration guide
+### Example migration guide
 
 ```markdown
-# Nâng cấp network module từ 1.x lên 2.0
+# Upgrading network module from 1.x to 2.0
 
-## Phạm vi
-- Nâng cấp từ phiên bản 1.x được hỗ trợ lên 2.0.
-- Resource security group được chuyển vào child module.
-- Input/output công khai giữ nguyên.
+## Scope
+- Upgrade from supported 1.x versions to 2.0.
+- Security group resource moved into child module.
+- Public inputs/outputs remain unchanged.
 
-## Điều kiện tiên quyết
+## Prerequisites
 - Terraform >= 1.1.0.
-- Có quyền đọc/ghi đúng backend state.
-- Sao lưu state hoặc xác nhận backend versioning.
-- Không có apply khác đang chạy trên cùng state.
+- Read/write access to the right backend state.
+- Back up state or confirm backend versioning.
+- No other applies running against the same state.
 
-## Các bước
-1. Cập nhật module version lên 2.0.
-2. Chạy terraform init.
-3. Chạy terraform plan và kiểm tra phần moved.
-4. Xác nhận không có create/destroy ngoài dự kiến.
-5. Apply saved plan đã được review.
-6. Kiểm tra terraform state list và chạy plan lại.
+## Steps
+1. Update module version to 2.0.
+2. Run terraform init.
+3. Run terraform plan and check moved notices.
+4. Confirm no unexpected create/destroy actions.
+5. Apply the reviewed saved plan.
+6. Check terraform state list and re-run plan.
 
-## Kết quả mong đợi
-- Address cũ được chuyển sang module path mới.
-- Remote security group giữ nguyên ID.
-- Plan tiếp theo không đề xuất thay đổi ngoài dự kiến.
+## Expected Results
+- Old address moved to the new module path.
+- Remote security group retains the same ID.
+- Subsequent plan proposes no unexpected changes.
 ```
 
-Không hướng dẫn người dùng bỏ qua replacement hoặc dùng `-lock=false` để vượt qua plan. Nếu kết quả khác mong đợi, dừng và điều tra trước apply.
+Never instruct users to ignore replacements or pass `-lock=false` to force plans through. If results differ from expectations, stop and investigate before applying.
 
-## 13. Hướng dẫn nâng cấp cần mô tả plan mong đợi
+## 13. Upgrade Guides Must Describe the Expected Plan
 
-Plan là bằng chứng quan trọng nhất để người dùng xác nhận migration có đúng hay không. Migration guide nên giải thích cách nhận biết resource được chuyển địa chỉ và các thay đổi nào là ngoài phạm vi.
+The plan is the primary evidence for users to confirm whether a migration is valid. A migration guide should explain how to recognize moved resources and which changes are out of scope.
 
-Khi dùng `moved` block, plan thường hiển thị thông tin tương tự:
+When using `moved` blocks, the plan typically shows output similar to:
 
 ```text
 # aws_security_group.app has moved to
 # module.network_security.aws_security_group.this
 ```
 
-Thông điệp chính xác phụ thuộc phiên bản Terraform và loại migration. Người dùng cần kiểm tra:
+Exact messages depend on the Terraform version and migration type. Users need to check:
 
-- Source address và destination address có đúng không?
-- Remote ID có được giữ nguyên không?
-- Có create/destroy hoặc replacement không mong đợi không?
-- Có thay đổi thuộc tính nào khác do provider/module upgrade không?
-- Có resource nào bị bỏ sót khỏi migration map không?
-- Plan có đúng backend, workspace, account và provider identity không?
+- Are source and destination addresses right?
+- Is the remote ID preserved?
+- Are there unexpected create/destroy or replacement actions?
+- Are there other attribute changes from provider/module upgrades?
+- Was any resource omitted from the migration map?
+- Does the plan target the right backend, workspace, account, and provider identity?
 
-Nếu migration cùng lúc nâng cấp provider hoặc thay đổi cấu hình resource, tách thành nhiều thay đổi khi có thể. Việc tách giúp xác định diff phát sinh từ address move hay từ thay đổi hành vi provider.
+If a migration simultaneously upgrades a provider or modifies resource configurations, split them into multiple changes where possible. Splitting clarifies whether diffs come from address moves or provider behavior changes.
 
-## 14. Kiểm thử lịch sử migration
+## 14. Testing Migration History
 
-Module không chỉ cần test cấu hình mới; cần kiểm tra đường nâng cấp từ state cũ. Một test migration tốt có state fixture hoặc môi trường kiểm thử đại diện cho phiên bản nguồn.
+A module must not only test new configurations; it must test upgrade paths from old state. A good migration test includes state fixtures or test environments representing source versions.
 
-### Các trường hợp cần kiểm tra
+### Cases to test
 
-- Nâng cấp từ phiên bản ngay trước đó.
-- Nâng cấp trực tiếp từ phiên bản cũ nhất còn được hỗ trợ.
-- Đổi tên resource đơn lẻ.
-- Chuyển resource vào/ra child module.
-- Đổi tên module call.
-- Chuyển `count` sang `for_each` với mapping instance cụ thể.
-- Nâng cấp nhiều workspace/state độc lập.
-- Consumer đã có state và consumer mới chưa có state.
-- Người dùng bỏ qua một hoặc nhiều phiên bản module.
-- Phiên bản Terraform tối thiểu được công bố.
+- Upgrading from the immediately preceding version.
+- Upgrading directly from the oldest still-supported version.
+- Renaming a single resource.
+- Moving a resource into/out of a child module.
+- Renaming a module call.
+- Converting `count` to `for_each` with specific instance mappings.
+- Upgrading multiple independent workspaces/states.
+- Existing consumers with state and fresh consumers without state.
+- Consumers skipping one or more module versions.
+- Published minimum Terraform version.
 
-### Tiêu chí pass
+### Pass criteria
 
-- Plan nhận diện đúng moved address.
-- Remote ID không thay đổi ngoài ý muốn.
-- Không có create/destroy/replacement ngoài dự kiến.
-- Output/input công khai giữ tương thích theo cam kết.
-- State mới có address đúng sau apply.
-- Plan tiếp theo ổn định.
-- Migration guide khớp với hành vi thực tế.
+- Plan accurately recognizes moved addresses.
+- Remote IDs do not change unintentionally.
+- No unexpected create/destroy/replacement.
+- Public outputs/inputs stay compatible as promised.
+- New state holds exact expected addresses after apply.
+- Subsequent plan is stable.
+- Migration guide matches actual behavior.
 
-### Dùng fixture state an toàn
+### Using fixture states safely
 
-Có thể tạo root module và backend test cô lập để mô phỏng state cũ, sau đó dùng module phiên bản mới để chạy plan. Không dùng production state hoặc credential production cho migration test. Nếu cần fixture state, bảo vệ nó như dữ liệu nhạy cảm và không commit raw state vào repository.
+You can create an isolated test root module and backend to simulate old state, then run plan using the new module version. Never use production state or production credentials for migration tests. When fixture state is needed, protect it as sensitive data and never commit raw state into repositories.
 
-## 15. Nâng cấp qua nhiều môi trường và workspace
+## 15. Upgrading Across Multiple Environments and Workspaces
 
-Một module có thể được dùng ở dev, staging và production với state độc lập. `moved` block trong module được đọc bởi mỗi root module khi nâng cấp, nhưng từng state vẫn cần chạy plan/apply riêng.
+A module may be used in dev, staging, and production with independent states. `moved` blocks inside the module are read by each root module during upgrade, yet each state still needs its own plan/apply run.
 
-Quy trình promote:
+Promotion workflow:
 
-1. Nâng cấp dev lên module version mới.
-2. Review plan, xác minh migration và apply.
-3. Kiểm thử service và output sau triển khai.
-4. Nâng cấp staging với cùng module revision.
-5. So sánh plan và xác minh state mapping.
-6. Chờ approval production.
-7. Tạo plan production riêng, review và apply.
-8. Ghi nhận phiên bản đã nâng cấp ở từng môi trường.
+1. Upgrade dev to the new module version.
+2. Review plan, verify migration, and apply.
+3. Test services and outputs post-deployment.
+4. Upgrade staging with the same module revision.
+5. Compare plans and verify state mappings.
+6. Wait for production approval.
+7. Generate a separate production plan, review, and apply.
+8. Record the upgraded version in each environment.
 
-Không dùng saved plan của dev để apply staging hoặc production. Mỗi state có lineage, dữ liệu và provider context riêng. Plan phải được tạo riêng trong đúng root module, backend và workspace.
+Do not use a saved plan from dev to apply staging or production. Every state has its own lineage, data, and provider context. Plans must be generated separately in the right root module, backend, and workspace.
 
-### Nhiều workspace trong cùng root module
+### Multiple workspaces in the same root module
 
-Nếu một root module dùng CLI workspaces, mỗi workspace có state riêng. Cần xác minh tất cả workspace nằm trong phạm vi hỗ trợ đã được kiểm thử migration. Một lần apply ở workspace `default` không chứng minh workspace khác đã được chuyển.
+If a root module uses CLI workspaces, each workspace has its own state. Verify all supported workspaces have been tested for migration. Applying in the `default` workspace does not prove other workspaces have migrated.
 
-Pipeline có thể liệt kê các workspace theo quy trình được kiểm soát, nhưng cần tránh thao tác nhầm workspace và lưu kết quả migration riêng cho từng state.
+Pipelines may iterate through workspaces under controlled procedures, taking care to avoid targeting the wrong workspace and saving migration results separately per state.
 
-## 16. Rollback và phục hồi khi migration không đạt
+## 16. Rollback and Recovery When Migration Fails
 
-Rollback trong Terraform không đơn giản là checkout commit cũ rồi apply. Sau khi migration đã cập nhật state, cấu hình cũ có thể không còn khớp address hiện tại. Nếu remote resource đã bị thay đổi, rollback code không tự khôi phục remote attributes.
+Rollback in Terraform is not as simple as checking out an old commit and applying. Once a migration has updated state, old configuration may no longer match current addresses. If remote resources were modified, rolling back code does not automatically restore remote attributes.
 
-### Trước khi apply
+### Before apply
 
-Nếu plan có create/destroy ngoài dự kiến:
+If the plan contains unexpected create/destroy:
 
-- Không apply.
-- Kiểm tra `from`/`to`, module path và instance keys.
-- Xác minh state và provider identity.
-- Sửa migration hoặc HCL, tạo plan mới.
+- Do not apply.
+- Check `from`/`to`, module paths, and instance keys.
+- Verify state and provider identity.
+- Fix migration or HCL, and generate a new plan.
 
-### Sau khi apply migration
+### After applying migration
 
-Nếu state đã được chuyển nhưng phát hiện vấn đề:
+If state was already moved and an issue is discovered:
 
-- Giữ nguyên log, plan artifact và state version.
-- Xác định remote object có bị thay đổi hay chỉ address thay đổi.
-- Không tự động khôi phục backup cũ nếu state đã có các thay đổi hợp lệ khác.
-- Lập kế hoạch chuyển address ngược hoặc sửa cấu hình theo trạng thái hiện tại.
-- Tạo plan mới, review và ghi nhận recovery.
+- Preserve logs, plan artifacts, and state versions.
+- Determine whether remote objects changed or only addresses changed.
+- Do not automatically restore an old backup if state has received other valid changes.
+- Plan reverse address moves or adjust configuration to match current state.
+- Generate a new plan, review, and record recovery.
 
-### Nếu cần khôi phục state backup
+### If restoring a state backup is needed
 
-Khôi phục backup chỉ thực hiện theo quy trình backend và sau khi đánh giá các thay đổi đã xảy ra kể từ backup. State cũ có thể không phản ánh remote infrastructure hiện tại. Không dùng `terraform state push -force` hoặc chỉnh JSON state thủ công như giải pháp mặc định.
+Backup restoration must only happen per backend procedures after evaluating changes since the backup. Old state may not reflect current remote infrastructure. Do not use `terraform state push -force` or edit state JSON manually as a default solution.
 
-### Rollback guide nên có gì?
+### What should a rollback guide include?
 
-- Điều kiện kích hoạt rollback.
-- Phiên bản cấu hình và state version liên quan.
-- Các thao tác đã thực hiện và remote resource có bị thay đổi không.
-- Hướng chuyển mapping trở lại nếu phù hợp.
-- Điều kiện không được rollback tự động.
-- Người phê duyệt và người thực hiện.
-- Cách xác minh plan/state sau phục hồi.
+- Rollback trigger conditions.
+- Involved configuration versions and state versions.
+- Actions executed and whether remote resources changed.
+- Reverse mapping steps if applicable.
+- Conditions forbidding automatic rollback.
+- Approver and operator roles.
+- How to verify plan/state after recovery.
 
-## 17. Deprecation và thay đổi breaking
+## 17. Deprecation and Breaking Changes
 
-Khi module muốn đổi input/output hoặc bỏ một resource, nên có giai đoạn deprecation nếu có thể. Người dùng cần thời gian chuyển sang contract mới trước khi module xóa phần cũ.
+When a module wants to change inputs/outputs or drop a resource, provide a deprecation period when possible. Consumers need time to migrate to the new contract before the old interface is removed.
 
-Ví dụ thêm output mới và giữ output cũ:
+Example adding a new output while retaining the old output:
 
 ```hcl
 output "private_subnet_ids" {
-  description = "Subnet IDs theo khóa logic"
+  description = "Subnet IDs by logical key"
   value       = module.network.private_subnet_ids
 }
 
@@ -637,13 +637,13 @@ output "subnet_ids" {
 }
 ```
 
-Output cũ có thể được giữ trong một hoặc nhiều release theo chính sách hỗ trợ. Release notes cần chỉ rõ phiên bản dự kiến loại bỏ và cách chuyển consumer.
+The old output can be kept for one or more releases per support policy. Release notes should state the planned removal version and how consumers should migrate.
 
-Đối với input, có thể thêm biến mới với default tương thích, đọc biến cũ trong giai đoạn chuyển tiếp hoặc phát hành major version nếu không thể duy trì tương thích. Không âm thầm đổi ý nghĩa một biến đang được nhiều consumer sử dụng.
+For inputs, you can add a new variable with a compatible default, read the old variable during a transition period, or release a major version if compatibility cannot be maintained. Never silently alter the meaning of a variable actively used by consumers.
 
-## 18. Tổ chức lịch sử migration trong repository
+## 18. Organizing Migration History in a Repository
 
-Mỗi release module nên có thông tin đủ để tái dựng quá trình nâng cấp. Có thể tổ chức tài liệu theo cách sau:
+Each module release should contain enough information to reproduce the upgrade process. Documentation can be organized as follows:
 
 ```text
 modules/network/
@@ -661,79 +661,79 @@ docs/
     └── upgrade-matrix.md
 ```
 
-Đây là ví dụ cấu trúc tài liệu. Tên file không quan trọng bằng việc lịch sử migration được version hóa, có người chịu trách nhiệm và được kiểm thử cùng module.
+This is an example documentation layout. Filenames matter less than ensuring migration history is versioned, owned, and tested alongside the module.
 
 ### Upgrade matrix
 
-| Phiên bản nguồn | Phiên bản đích | Terraform tối thiểu | Có moved path | Hướng dẫn |
+| Source Version | Target Version | Minimum Terraform | Has moved Path | Guide |
 | --- | --- | --- | --- | --- |
-| `1.0.x` | `2.0.x` | `1.1.0` | Có | `1.x-to-2.0.md` |
-| `2.0.x` | `2.1.x` | `1.1.0` | Có/không tùy release | `2.0-to-2.1.md` |
-| `2.1.x` | `3.0.x` | Theo release | Có thể có breaking changes | `2.x-to-3.0.md` |
+| `1.0.x` | `2.0.x` | `1.1.0` | Yes | `1.x-to-2.0.md` |
+| `2.0.x` | `2.1.x` | `1.1.0` | Yes/No depending on release | `2.0-to-2.1.md` |
+| `2.1.x` | `3.0.x` | Per release | May include breaking changes | `2.x-to-3.0.md` |
 
-Chỉ ghi `Có` nếu đường nâng cấp đã được kiểm thử. Nếu người dùng cần nâng cấp qua một phiên bản trung gian, phải nói rõ trong matrix và release notes.
+Only mark `Yes` if the upgrade path has been tested. If users must upgrade through an intermediate version, explicitly state that in the matrix and release notes.
 
-## 19. Quy trình phát hành module có migration
+## 19. Workflow for Releasing a Module With Migrations
 
-1. **Xác định thay đổi:** liệt kê resource address cũ, address mới và consumer bị ảnh hưởng.
-2. **Phân loại tương thích:** xác định thay đổi patch, minor hay major.
-3. **Viết migration:** thêm `moved` block hoặc runbook state migration phù hợp.
-4. **Giữ contract:** kiểm tra input/output có thay đổi ngoài ý muốn không.
-5. **Viết tài liệu:** cập nhật changelog, release notes, migration guide và upgrade matrix.
-6. **Tạo fixture:** mô phỏng state từ các phiên bản nguồn được hỗ trợ.
-7. **Kiểm tra plan:** xác nhận moved mapping và không có create/destroy ngoài dự kiến.
-8. **Kiểm thử consumer:** chạy trên root module đại diện và workspace/state độc lập.
-9. **Review:** yêu cầu người duyệt kiểm tra migration path và tài liệu.
-10. **Phát hành:** gắn version/tag bất biến và công bố yêu cầu Terraform/provider.
-11. **Theo dõi adoption:** ghi nhận consumer đã nâng cấp và phiên bản cũ còn được hỗ trợ.
-12. **Dọn lịch sử có kiểm soát:** chỉ loại migration cũ khi chính sách hỗ trợ cho phép và có hướng dẫn thay thế.
+1. **Identify changes:** list old resource addresses, new addresses, and affected consumers.
+2. **Classify compatibility:** determine whether the change is patch, minor, or major.
+3. **Write migration:** add `moved` blocks or an appropriate state migration runbook.
+4. **Preserve contract:** verify inputs/outputs did not change unintentionally.
+5. **Write docs:** update changelog, release notes, migration guide, and upgrade matrix.
+6. **Build fixtures:** simulate state from supported source versions.
+7. **Check plan:** confirm moved mappings and zero unexpected create/destroy.
+8. **Test consumers:** run against representative root modules and independent workspaces/states.
+9. **Review:** have reviewers inspect migration paths and documentation.
+10. **Release:** tag an immutable version and publish Terraform/provider requirements.
+11. **Track adoption:** monitor consumers that upgraded and older versions still under support.
+12. **Prune history carefully:** only remove old migrations when support policy allows and replacement guidance exists.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Plan tạo mới và hủy resource sau khi đổi tên | Thiếu `moved` block hoặc mapping sai. | Khai báo đúng address cũ/mới và plan lại. |
-| Resource chuyển sang key `for_each` sai | Ánh xạ index dựa trên thứ tự thay vì remote identity. | Đối chiếu từng instance với ID/tag/role trước khi map. |
-| Người dùng nâng cấp qua nhiều phiên bản bị mất migration | Release mới chỉ giữ bước move gần nhất. | Giữ chuỗi `moved` blocks cho các đường nâng cấp được hỗ trợ. |
-| Module call đổi tên làm toàn bộ resource bị tạo lại | Không có module-level move. | Thêm `moved` block từ module address cũ sang mới. |
-| `moved` block không xử lý được chuyển state | Đang chuyển giữa hai backend/state độc lập. | Thực hiện migration state riêng có backup và ownership control. |
-| `terraform state mv` chạy nhầm môi trường | Sai working directory, backend hoặc workspace. | Dừng, xác minh state identity và phục hồi theo runbook nếu cần. |
-| Bỏ resource block làm Terraform destroy resource | Không dùng `removed` block với `destroy = false` khi mục tiêu là ngừng quản lý. | Chọn cơ chế removed phù hợp và review plan. |
-| Migration guide không khớp plan thực tế | Chỉ thử trên state mới hoặc phiên bản liền trước. | Test từ các state fixture và version nguồn được hỗ trợ. |
-| Người dùng dùng plan cũ sau khi state đổi | Saved plan không còn phù hợp. | Tạo plan mới, review và approve lại. |
-| Rollback code nhưng state đã chuyển | Nhầm lẫn code rollback với state rollback. | Đánh giá address/state hiện tại và lập migration ngược có kiểm soát. |
+| Plan creates and destroys resource after rename | Missing `moved` block or wrong mapping. | Declare exact old/new addresses and re-plan. |
+| Resource moved to wrong `for_each` key | Index mapped by order rather than remote identity. | Match each instance by ID/tag/role before mapping. |
+| Users upgrading across multiple versions lose migration | New release kept only the latest move step. | Retain `moved` block chains for supported upgrade paths. |
+| Renaming module call recreates all resources | Missing module-level move. | Add `moved` block from old module address to new. |
+| `moved` block fails to handle state transfer | Moving between two independent backends/states. | Perform separate state migration with backups and ownership controls. |
+| `terraform state mv` run in wrong environment | Wrong working directory, backend, or workspace. | Stop, verify state identity, and recover per runbook if needed. |
+| Removing resource block causes Terraform to destroy resource | Did not use `removed` block with `destroy = false` when stopping management. | Choose appropriate `removed` mechanism and review plan. |
+| Migration guide doesn't match actual plan | Tested only against fresh state or immediate prior version. | Test from state fixtures and supported source versions. |
+| User applies old plan after state changed | Saved plan is stale. | Generate a new plan, review, and re-approve. |
+| Code rolled back while state already moved | Confused code rollback with state rollback. | Assess current state/addresses and plan a controlled reverse migration. |
 
-## 21. Checklist review lịch sử di chuyển và tài liệu nâng cấp
+## 21. Checklist for Reviewing Move History and Upgrade Docs
 
 **Migration**
 
-- Address cũ và mới đã được ghi chính xác chưa?
-- `moved` block có nằm trong module/root module phù hợp không?
-- Có hỗ trợ đường nâng cấp từ phiên bản nguồn đã cam kết không?
-- Chuyển `count` sang `for_each` có mapping theo remote identity không?
-- Có đang vô tình chuyển resource giữa hai state độc lập không?
-- State backup, lock và ownership đã được xác minh chưa?
+- Are old and new addresses recorded accurately?
+- Are `moved` blocks placed in the appropriate module/root module?
+- Are upgrade paths supported from committed source versions?
+- Does `count` to `for_each` map according to remote identity?
+- Is there any accidental transfer between two independent states?
+- Are state backups, locks, and ownership verified?
 
-**Plan và kiểm thử**
+**Plan and Testing**
 
-- Plan có thể hiện moved address đúng không?
-- Remote ID có được giữ nguyên không?
-- Có create/destroy/replacement ngoài dự kiến không?
-- Đã test từ phiên bản cũ nhất còn hỗ trợ chưa?
-- Đã test nhiều workspace và môi trường chưa?
-- Plan tiếp theo có ổn định sau migration không?
+- Does the plan display moved addresses accurately?
+- Are remote IDs preserved?
+- Are there any unexpected create/destroy/replacement actions?
+- Was upgrading tested from the oldest supported version?
+- Was upgrading tested across multiple workspaces and environments?
+- Does the subsequent plan remain stable after migration?
 
-**Release notes và migration guide**
+**Release Notes and Migration Guide**
 
-- Phiên bản nguồn/đích và yêu cầu Terraform/provider có rõ không?
-- Breaking changes và deprecation có được nêu rõ không?
-- Bảng mapping cũ/mới có đầy đủ không?
-- Điều kiện tiên quyết, backup và quyền backend có được mô tả không?
-- Lệnh plan/apply và kết quả mong đợi có chính xác không?
-- Có hướng dẫn xử lý khi plan khác dự kiến không?
-- Rollback/recovery có phân biệt code và state không?
-- Upgrade matrix có phản ánh đường nâng cấp đã test không?
+- Are source/target versions and Terraform/provider requirements clear?
+- Are breaking changes and deprecations stated clearly?
+- Is the old/new mapping table complete?
+- Are prerequisites, backups, and backend permissions described?
+- Are plan/apply commands and expected results accurate?
+- Are troubleshooting steps included if the plan differs from expectations?
+- Does rollback/recovery distinguish code from state?
+- Does the upgrade matrix reflect tested upgrade paths?
 
-## Kết luận
+## Conclusion
 
-Lịch sử di chuyển và hướng dẫn nâng cấp là một phần của hợp đồng vận hành của module Terraform. `moved` block giúp Terraform hiểu resource address cũ và mới đại diện cho cùng một đối tượng trong cùng state; `terraform state mv` dành cho migration trực tiếp có kiểm soát, còn `removed` dùng khi ngừng quản lý mà vẫn giữ remote object. Để người dùng nâng cấp an toàn, module cần giữ các đường migration được hỗ trợ, công bố version và breaking changes, mô tả plan mong đợi, cung cấp runbook backup/rollback và kiểm thử từ state của nhiều phiên bản. Tài liệu tốt giúp refactor nội bộ diễn ra mà không biến một thay đổi tên hoặc cấu trúc thành sự cố hạ tầng.
+Move history and upgrade guides are part of a Terraform module's operational contract. `moved` blocks help Terraform understand that old and new resource addresses represent the same object within the same state; `terraform state mv` handles controlled direct migrations, while `removed` stops management while keeping remote objects. For users to upgrade safely, modules must preserve supported migration paths, publish versions and breaking changes, describe expected plans, provide backup/rollback runbooks, and test against state from multiple versions. Strong documentation lets internal refactors proceed without turning a name or structure change into an infrastructure incident.

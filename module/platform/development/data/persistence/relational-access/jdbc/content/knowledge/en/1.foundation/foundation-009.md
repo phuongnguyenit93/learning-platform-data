@@ -1,51 +1,51 @@
-# Ranh giới trách nhiệm của ứng dụng, driver và cơ sở dữ liệu trong JDBC
+# Responsibility Boundaries Among the Application, Driver, and Database in JDBC
 
-## 1. Bức tranh tổng thể: Ai làm việc gì?
+## 1. Big Picture: Who Does What?
 
-**JDBC (Java Database Connectivity)** là API chuẩn của Java để ứng dụng làm việc với cơ sở dữ liệu quan hệ. JDBC định nghĩa các giao diện như `Connection`, `Statement`, `PreparedStatement`, `ResultSet` và `SQLException`; còn **JDBC driver** là thành phần cụ thể giúp ứng dụng nói chuyện với hệ quản trị cơ sở dữ liệu (**DBMS**, ví dụ PostgreSQL, MySQL, Oracle Database hoặc SQL Server).
+**JDBC (Java Database Connectivity)** is Java's standard API for applications to work with relational databases. JDBC defines interfaces such as `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, and `SQLException`; meanwhile, the **JDBC driver** is the concrete component enabling the application to talk to a database management system (**DBMS**, such as PostgreSQL, MySQL, Oracle Database, or SQL Server).
 
-Khi xây dựng tính năng như “đặt hàng”, “chuyển tiền” hay “xem lịch sử giao dịch”, có ba chủ thể chính:
+When implementing features like "place an order", "transfer money", or "view transaction history", there are three primary actors:
 
-- **Ứng dụng Java** quyết định *nghiệp vụ cần làm gì*: nhận yêu cầu, kiểm tra dữ liệu đầu vào, đặt chính sách phân quyền ở tầng ứng dụng, chọn SQL và tham số, quyết định khi nào bắt đầu/kết thúc giao dịch, xử lý kết quả và lỗi.
-- **JDBC driver** quyết định *chuyển lời gọi JDBC thành giao tiếp với DBMS ra sao*: quản lý giao thức kết nối, gửi lệnh và tham số, chuyển đổi kiểu dữ liệu, chuyển kết quả thành đối tượng JDBC, công bố khả năng hỗ trợ và thông báo lỗi qua các kiểu Java.
-- **Cơ sở dữ liệu/DBMS** quyết định *dữ liệu thực sự được lưu, đọc và bảo vệ ra sao*: phân tích và thực thi SQL, tối ưu kế hoạch truy vấn, kiểm tra khóa/constraint/quyền, điều phối giao dịch và khóa, ghi dữ liệu bền vững theo cơ chế hệ thống.
+- **The Java application** decides *what the business logic requires*: receiving requests, validating input data, enforcing application-level authorization policies, choosing SQL and parameters, deciding when to start/end transactions, and handling results and errors.
+- **The JDBC driver** decides *how JDBC calls are translated into DBMS communication*: managing the connection protocol, sending statements and parameters, converting data types, turning results into JDBC objects, reporting capabilities, and surfacing errors via Java types.
+- **The database/DBMS** decides *how data is actually stored, read, and protected*: parsing and executing SQL, optimizing query plans, enforcing keys/constraints/permissions, coordinating transactions and locks, and persisting data durably per system guarantees.
 
 ```mermaid
 flowchart LR
-    U[Người dùng / API client] --> A[Ứng dụng Java<br/>nghiệp vụ, SQL, tham số, giao dịch]
+    U[User / API client] --> A[Java Application<br/>business logic, SQL, parameters, transactions]
     A --> J[JDBC API<br/>Connection, PreparedStatement, ResultSet]
-    J --> D[JDBC driver<br/>giao thức, chuyển kiểu, ánh xạ lỗi]
-    D <--> DB[(DBMS<br/>SQL, quyền, constraint, transaction, dữ liệu)]
+    J --> D[JDBC Driver<br/>protocol, type conversion, error mapping]
+    D <--> DB[(DBMS<br/>SQL, permissions, constraints, transactions, data)]
     DB --> D
     D --> J
     J --> A
     A --> U
 ```
 
-Sơ đồ là **mô hình trách nhiệm**, không có nghĩa JDBC API luôn là một tiến trình hoặc máy chủ riêng. API là hợp đồng trong Java; driver thường là thư viện chạy trong cùng tiến trình ứng dụng. DBMS thường chạy trên máy chủ hoặc dịch vụ riêng, nhưng cũng có hệ cơ sở dữ liệu nhúng.
+This diagram is a **responsibility model**—it does not mean the JDBC API is always a separate process or server. The API is a Java contract; the driver is typically a library running inside the application process. The DBMS usually runs on a separate server or service, though embedded database systems also exist.
 
-Điểm quan trọng: **chuẩn JDBC không đồng nghĩa tất cả cơ sở dữ liệu hành xử giống nhau**. JDBC chuẩn hóa cách *gọi*, còn cú pháp SQL, mức hỗ trợ tính năng, chi tiết giao dịch và hiệu năng vẫn phụ thuộc DBMS, driver và cấu hình.
+Crucially: **the JDBC standard does not make all databases behave identically**. JDBC standardizes *how calls are made*, while SQL syntax, feature support, transaction details, and performance still depend on the DBMS, driver, and configuration.
 
-## 2. Bảng phân định trách nhiệm theo công việc
+## 2. Responsibility Matrix by Task
 
-| Công việc | Ứng dụng Java | JDBC driver | DBMS |
+| Task | Java Application | JDBC Driver | DBMS |
 | --- | --- | --- | --- |
-| Quyết định dữ liệu cần đọc/ghi | Xây yêu cầu nghiệp vụ, chọn SQL và giá trị | Nhận câu SQL và tham số từ JDBC | Thực thi câu SQL hợp lệ |
-| Mở kết nối | Cấp địa chỉ, thông tin đăng nhập, cấu hình; gọi API | Thiết lập giao thức và phiên làm việc | Xác thực, tạo phiên, kiểm tra quyền kết nối |
-| Gắn tham số `?` | Chọn vị trí, kiểu dữ liệu và giá trị qua `setXxx` | Mã hóa/truyền giá trị phù hợp giao thức, có thể chuẩn bị lệnh | Diễn giải và thực thi truy vấn với giá trị đã gắn |
-| Kiểu dữ liệu | Chọn `BigDecimal`, `LocalDate`, `String`... | Ánh xạ giữa kiểu Java/JDBC và kiểu dữ liệu DBMS | Lưu, kiểm tra, tính toán theo kiểu của DBMS |
-| Ràng buộc dữ liệu | Kiểm tra quy tắc nghiệp vụ và phản hồi thân thiện | Truyền yêu cầu, ánh xạ lỗi | Cưỡng chế `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` khi được định nghĩa |
-| Phân quyền | Xác định người dùng nào được thao tác gì | Kết nối bằng danh tính được cấp, hỗ trợ cơ chế bảo mật | Kiểm soát quyền của tài khoản/role cơ sở dữ liệu |
-| Giao dịch | Chọn phạm vi, `commit`/`rollback`, xử lý lỗi | Chuyển các lời gọi quản lý giao dịch | Đảm bảo các tính chất giao dịch theo mức cô lập và khả năng của hệ thống |
-| Tối ưu truy vấn | Chọn truy vấn, chỉ mục/schema phù hợp cùng nhóm DBA; đo thời gian | Tối ưu trao đổi, buffering và khả năng của driver | Lập kế hoạch và thực thi truy vấn với dữ liệu/chỉ mục thực tế |
-| Xử lý kết quả | Đọc `ResultSet`, ánh xạ thành đối tượng nghiệp vụ | Cung cấp con trỏ, chuyển dữ liệu và báo lỗi | Tạo các hàng/cột kết quả |
-| Khôi phục sau lỗi | Quyết định retry, idempotency, báo lỗi nghiệp vụ | Cung cấp `SQLException`, SQLState và thông tin driver | Phát hiện vi phạm constraint, deadlock, lỗi lưu trữ, v.v. |
+| Decide what data to read/write | Forms business intent, chooses SQL and values | Receives SQL statement and parameters from JDBC | Executes valid SQL statements |
+| Open connection | Supplies address, credentials, config; calls API | Establishes protocol and session | Authenticates, creates session, checks connection privileges |
+| Bind `?` parameters | Chooses position, type, and value via `setXxx` | Encodes/transmits values per protocol, optionally prepares statement | Interprets and executes query with bound values |
+| Data types | Selects `BigDecimal`, `LocalDate`, `String`, etc. | Maps between Java/JDBC types and DBMS data types | Stores, validates, and computes using DBMS types |
+| Data constraints | Validates business rules and returns friendly errors | Relays requests, maps errors | Enforces `PRIMARY KEY`, `UNIQUE`, `FOREIGN KEY`, `CHECK` when defined |
+| Authorization | Determines which end user can perform which action | Connects using provided identity, supports security options | Enforces privileges of the database account/role |
+| Transactions | Chooses scope, `commit`/`rollback`, error handling | Forwards transaction control calls | Guarantees transaction properties per isolation level and system capability |
+| Query optimization | Picks appropriate queries and schema/indexes with DBAs; measures timing | Optimizes wire exchange, buffering, and driver features | Plans and executes queries against live data and indexes |
+| Result processing | Reads `ResultSet`, maps into business objects | Provides cursor, converts data, reports errors | Produces result rows and columns |
+| Error recovery | Decides retries, idempotency, business error responses | Supplies `SQLException`, SQLState, and driver details | Detects constraint violations, deadlocks, storage errors, etc. |
 
-Một nhiệm vụ có thể có nhiều lớp cùng tham gia. Chẳng hạn, **bảo mật** không chỉ thuộc một phía: ứng dụng phải phân quyền nghiệp vụ, driver truyền dữ liệu an toàn khi được cấu hình thích hợp, và DBMS phải kiểm tra quyền của tài khoản.
+A single task often involves multiple layers working together. For instance, **security** does not belong to just one side: the application enforces business authorization, the driver transmits data securely when properly configured, and the DBMS enforces account permissions.
 
-## 3. JDBC API và JDBC driver: phân biệt hợp đồng với triển khai
+## 3. JDBC API vs. JDBC Driver: Separating Contract from Implementation
 
-JDBC cung cấp một giao diện lập trình tương đối thống nhất:
+JDBC provides a fairly uniform programming interface:
 
 ```java
 import java.sql.Connection;
@@ -76,29 +76,29 @@ public class ProductRepository {
 }
 ```
 
-Trong ví dụ, ứng dụng:
+In this example, the application:
 
-1. Nhận `productId` cần tìm và chọn câu SQL phù hợp.
-2. Lấy `Connection` từ `DataSource` đã được cấu hình trước.
-3. Tạo `PreparedStatement`, đặt tham số bằng `setLong(1, productId)`.
-4. Đọc `ResultSet`, chuyển kết quả thành giá trị trả về.
-5. Đóng tài nguyên bằng `try-with-resources`.
+1. Receives the `productId` to look up and selects the appropriate SQL.
+2. Acquires a `Connection` from a preconfigured `DataSource`.
+3. Creates a `PreparedStatement` and binds the parameter via `setLong(1, productId)`.
+4. Reads `ResultSet` and converts the result into a return value.
+5. Closes resources using `try-with-resources`.
 
-Driver triển khai các thao tác giao tiếp cần thiết để những lời gọi này hoạt động; ứng dụng không tự xây gói tin của giao thức DBMS. DBMS nhận yêu cầu và thực thi SQL dựa trên dữ liệu hiện có và quyền của phiên làm việc.
+The driver implements the communication steps needed for those calls to work; the application does not assemble DBMS protocol packets manually. The DBMS receives the request and executes the SQL based on existing data and session permissions.
 
-**Lưu ý về `PreparedStatement`:** API gắn tham số là hợp đồng JDBC, nhưng việc driver chuẩn bị lệnh ở máy chủ, mô phỏng một phần ở client, cache câu lệnh hay chọn phương thức truyền giá trị là chi tiết phụ thuộc driver. Không nên mặc định mọi driver thực thi cùng một chiến lược chỉ vì chương trình dùng chung API.
+**Note on `PreparedStatement`:** the parameter-binding API is part of the JDBC contract, but whether the driver prepares statements server-side, emulates part of it client-side, caches statements, or chooses a particular parameter-passing mode is driver-dependent. Never assume every driver executes with the exact same strategy just because the code uses the same API.
 
-### 3.1. `DataSource` và connection pool thuộc lớp nào?
+### 3.1. Which Layer Owns `DataSource` and the Connection Pool?
 
-`javax.sql.DataSource` là giao diện để **cung cấp `Connection`**. Một `DataSource` có thể trực tiếp mở kết nối mới hoặc được triển khai bởi **connection pool** quản lý và tái sử dụng các kết nối vật lý. Connection pool là thành phần hạ tầng của ứng dụng, framework hoặc thư viện, không phải chức năng tối ưu truy vấn của DBMS và không nhất thiết là một phần của driver.
+`javax.sql.DataSource` is an interface for **providing `Connection` objects**. A `DataSource` may open a fresh connection directly or be backed by a **connection pool** that manages and reuses physical connections. A connection pool is an infrastructure component of the application, framework, or library—not a DBMS query optimizer feature and not necessarily part of the driver itself.
 
-Với pool, `connection.close()` thường **trả kết nối về pool** thay vì đóng ngay kết nối vật lý. Cách hoạt động chính xác phụ thuộc triển khai pool; ứng dụng vẫn phải gọi `close()` đúng hạn và không giữ `Connection` qua nhiều request không cần thiết.
+With a pool, `connection.close()` typically **returns the connection to the pool** rather than immediately closing the physical socket. Exact behavior depends on the pool implementation; the application must still call `close()` promptly and avoid holding a `Connection` across requests unnecessarily.
 
-## 4. Ranh giới SQL: Ứng dụng mô tả mục tiêu, DBMS thực thi
+## 4. SQL Boundary: Application States Intent, DBMS Executes
 
-SQL là ngôn ngữ yêu cầu dữ liệu và thao tác trên dữ liệu. Ứng dụng quyết định **điều kiện lọc, cột cần lấy, thứ tự, số hàng và tham số**; DBMS quyết định cách thực hiện bằng kế hoạch truy vấn dựa trên thống kê, chỉ mục, bộ nhớ và trạng thái hệ thống.
+SQL is the language for requesting data and operations on data. The application decides **filter conditions, selected columns, ordering, row limits, and parameters**; the DBMS decides how to execute the query using an execution plan based on statistics, indexes, memory, and system state.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT id, total_amount
@@ -108,37 +108,37 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-- **Ứng dụng** xác định người dùng chỉ được xem đơn hàng của mình, chuyển ID đã được xác thực thành tham số `customer_id`, và muốn tối đa 20 hàng mới nhất.
-- **Driver** chuyển truy vấn cùng tham số qua cơ chế kết nối JDBC.
-- **DBMS** xác thực quyền của tài khoản kết nối, kiểm tra SQL, quyết định có dùng chỉ mục hay sắp xếp và trả về kết quả.
+- **The application** verifies a user may view only their own orders, passes the authenticated ID as the `customer_id` parameter, and requests at most 20 recent rows.
+- **The driver** transmits the query and parameter over the JDBC connection mechanism.
+- **The DBMS** validates the connection account's permissions, parses SQL, chooses whether to use an index or sort, and returns the results.
 
-SQL ở ví dụ dùng cú pháp `LIMIT` thường gặp ở một số DBMS; hệ quản trị khác có thể dùng `FETCH FIRST` hoặc `OFFSET ... FETCH`. **Driver JDBC không có nghĩa vụ tự dịch toàn bộ phương ngữ SQL này**. Tầng ứng dụng hoặc thư viện truy cập dữ liệu phải chọn câu SQL phù hợp DBMS đang triển khai.
+The SQL example uses `LIMIT`, which is common in some DBMSs; other DBMSs may use `FETCH FIRST` or `OFFSET ... FETCH`. **The JDBC driver is not obligated to translate all SQL dialects automatically.** The application layer or data access library must supply SQL compatible with the target DBMS.
 
-Đối với **SQL injection**, ứng dụng có trách nhiệm tách giá trị đầu vào khỏi cấu trúc SQL bằng tham số `?`:
+For **SQL injection**, the application is responsible for separating input values from SQL syntax using `?` parameters:
 
 ```java
-// Đúng: giá trị đến từ bên ngoài được gắn thành tham số.
+// Correct: externally supplied value is bound as a parameter.
 String sql = "SELECT id FROM accounts WHERE username = ?";
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, username);
     try (ResultSet results = statement.executeQuery()) {
-        // Xử lý kết quả.
+        // Process results.
     }
 }
 ```
 
-Không tạo SQL bằng cách nối trực tiếp `username` hoặc chuỗi tùy ý của người dùng. Tham số `?` dành cho **giá trị**, không thay thế được tên bảng, tên cột hoặc từ khóa SQL; khi cấu trúc cần thay đổi, ứng dụng phải chọn từ một danh sách phương án hợp lệ đã định nghĩa sẵn.
+Never construct SQL by concatenating `username` or arbitrary user strings directly. The `?` placeholder is for **values**, not table names, column names, or SQL keywords; when structure must vary, the application must select from a predefined list of valid options.
 
-## 5. Ranh giới kiểm tra dữ liệu: Quy tắc nghiệp vụ và constraint
+## 5. Data Validation Boundary: Business Rules vs. Constraints
 
-Giả sử một đơn hàng có tổng tiền, mã khách hàng và mã đơn hàng duy nhất.
+Suppose an order has a total amount, a customer ID, and a unique order request key.
 
-**Ứng dụng chịu trách nhiệm** xác minh yêu cầu có phù hợp nghiệp vụ: khách hàng còn hoạt động, số lượng hàng trong giới hạn, người gửi request có quyền tạo đơn hàng và thông báo lỗi rõ ràng. Những kiểm tra này thường phụ thuộc ngữ cảnh người dùng và quy trình kinh doanh mà DBMS không tự biết.
+**The application is responsible for** verifying business eligibility: the customer is active, item quantities are within limits, the caller is authorized to place the order, and error messages are user-friendly. These checks depend on user context and business workflows that the DBMS cannot infer on its own.
 
-**DBMS chịu trách nhiệm** bảo vệ tính toàn vẹn cuối cùng thông qua schema và các constraint thực sự được định nghĩa, chẳng hạn:
+**The DBMS is responsible for** protecting final data integrity through the schema and explicitly defined constraints, for example:
 
 ```sql
--- Ví dụ DDL minh họa; chi tiết kiểu dữ liệu/cú pháp tùy DBMS.
+-- Illustrative DDL; exact data types and syntax depend on DBMS.
 CREATE TABLE orders (
     id BIGINT PRIMARY KEY,
     customer_id BIGINT NOT NULL,
@@ -150,19 +150,19 @@ CREATE TABLE orders (
 );
 ```
 
-Các kiểm tra tại ứng dụng có thể cải thiện trải nghiệm, nhưng chúng không thay thế ràng buộc tại DBMS khi có nhiều tiến trình, nhiều dịch vụ hoặc người dùng cùng thao tác. Ví dụ: hai request kiểm tra “mã đơn hàng chưa tồn tại” gần như đồng thời vẫn có thể cùng vượt qua bước kiểm tra ở Java; constraint `UNIQUE` mới là lớp ngăn trùng ở dữ liệu đã lưu.
+Application-level checks improve UX, yet cannot replace DBMS constraints when multiple processes, services, or concurrent users operate simultaneously. For instance, two nearly simultaneous requests checking "does this order key already exist" can both pass the Java check; a `UNIQUE` constraint is what prevents duplicates in persisted data.
 
-Tương tự, DBMS chỉ cưỡng chế các constraint **thực sự có trong schema**. Nếu không định nghĩa `UNIQUE`, DBMS không tự suy đoán rằng mã nghiệp vụ phải duy nhất. Với hệ quản trị khác nhau, hỗ trợ và hành vi constraint có thể khác; cần kiểm tra ở môi trường đích.
+Likewise, the DBMS enforces only the constraints **actually declared in the schema**. If `UNIQUE` is not defined, the DBMS will not guess that a business code must be unique. Constraint support and behavior can differ across DBMSs and should be verified on the target environment.
 
-**Driver ở giữa** không tự quyết định chính sách “đơn hàng hợp lệ” cho ứng dụng. Khi DBMS từ chối dữ liệu, driver báo lại `SQLException` hoặc các lớp con phù hợp để ứng dụng phân loại và phản hồi.
+**The driver in the middle** does not decide "valid order" policies for the application. When the DBMS rejects invalid data, the driver surfaces `SQLException` or an appropriate subclass so the application can classify and respond.
 
-## 6. Ranh giới giao dịch: Ứng dụng xác định phạm vi, DBMS đảm bảo cơ chế
+## 6. Transaction Boundary: Application Defines Scope, DBMS Provides Guarantees
 
-Một yêu cầu nghiệp vụ có thể cần cập nhật **nhiều hàng hoặc nhiều bảng cùng nhau**. Ứng dụng xác định thao tác nào phải thuộc cùng giao dịch; driver chuyển lệnh điều khiển giao dịch; DBMS thực thi commit/rollback và mức cô lập theo khả năng hỗ trợ.
+A business request may need to update **multiple rows or tables together**. The application decides which operations belong in the same transaction; the driver forwards transaction control calls; the DBMS executes commit/rollback and isolation levels according to its capabilities.
 
-Theo mặc định của JDBC, `Connection` mới thường ở chế độ **auto-commit**: mỗi câu lệnh SQL riêng lẻ được commit khi hoàn tất theo hợp đồng JDBC. Nếu một nghiệp vụ gồm nhiều bước phải thành công cùng nhau, ứng dụng cần chủ động tạo phạm vi giao dịch, hoặc để framework quản lý giao dịch.
+By JDBC default, a new `Connection` starts in **auto-commit** mode: each individual SQL statement commits upon completion per the JDBC contract. When a multi-step operation must succeed atomically, the application must explicitly manage transaction scope or delegate it to a framework.
 
-Ví dụ chuyển tiền giữa hai tài khoản, giả định bảng `accounts(id, balance)`, kiểu `balance` phù hợp `DECIMAL`, yêu cầu đã được xác thực và có chính sách idempotency phù hợp ở tầng nghiệp vụ:
+Example of transferring money between two accounts, assuming `accounts(id, balance)` with `DECIMAL` balance, validated request, and appropriate business-layer idempotency policies:
 
 ```java
 import java.math.BigDecimal;
@@ -182,7 +182,7 @@ public class MoneyTransfer {
             throws SQLException {
         if (fromId == toId || amount == null
                 || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Giao dịch không hợp lệ");
+            throw new IllegalArgumentException("Invalid transaction");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -201,7 +201,7 @@ public class MoneyTransfer {
                     debit.setBigDecimal(3, amount);
                     if (debit.executeUpdate() != 1) {
                         throw new SQLException(
-                            "Không tìm thấy tài khoản nguồn hoặc số dư không đủ");
+                            "Source account not found or insufficient balance");
                     }
                 }
 
@@ -214,7 +214,7 @@ public class MoneyTransfer {
                     credit.setBigDecimal(1, amount);
                     credit.setLong(2, toId);
                     if (credit.executeUpdate() != 1) {
-                        throw new SQLException("Không tìm thấy tài khoản đích");
+                        throw new SQLException("Destination account not found");
                     }
                 }
 
@@ -232,79 +232,79 @@ public class MoneyTransfer {
 }
 ```
 
-**Phân định trong ví dụ:**
+**Responsibility breakdown in this example:**
 
-1. **Ứng dụng** xác định điều kiện chuyển tiền, số tiền, thứ tự câu lệnh, thời điểm commit; nếu một bước thất bại thì yêu cầu rollback.
-2. **Driver** gửi hai lệnh cập nhật và lệnh commit/rollback theo giao thức phù hợp, chuyển kết quả `executeUpdate()` về Java.
-3. **DBMS** kiểm tra điều kiện `WHERE`, khóa bản ghi theo kế hoạch giao dịch, đảm bảo các cập nhật đã commit tồn tại bền vững theo cơ chế của hệ thống, và rollback những thay đổi chưa commit khi có yêu cầu hợp lệ.
+1. **The application** defines transfer conditions, amount, statement ordering, and commit timing; if a step fails, it requests a rollback.
+2. **The driver** sends both update statements and commit/rollback commands via the appropriate protocol, returning `executeUpdate()` counts to Java.
+3. **The DBMS** evaluates `WHERE` conditions, locks rows per transaction plan, ensures committed updates persist durably per system guarantees, and rolls back uncommitted changes upon valid request.
 
-Đây là **ví dụ dạy ranh giới trách nhiệm**, không phải một hệ thống chuyển tiền hoàn chỉnh: triển khai thực tế cần mã giao dịch duy nhất/idempotency, sổ cái, xử lý timeout và trường hợp trạng thái commit không chắc chắn, kiểm soát số tiền chính xác, concurrency/deadlock, phân quyền, audit và quy tắc nghiệp vụ riêng. Mã trên sở hữu kết nối lấy từ `DataSource` trong phạm vi phương thức; khi dùng framework quản lý transaction, không tự gọi `setAutoCommit`/`commit` trên kết nối do framework sở hữu.
+This is a **responsibility-boundary teaching example**, not a complete payment system: real implementations require unique transaction IDs/idempotency, ledger entries, timeouts, handling uncertain commit states, exact amount controls, concurrency/deadlocks, authorization, auditing, and domain-specific rules. The code above owns the connection acquired from `DataSource` within the method; when using a framework transaction manager, never call `setAutoCommit`/`commit` directly on a framework-managed connection.
 
-### 6.1. Isolation và locking thuộc ai?
+### 6.1. Who Owns Isolation and Locking?
 
-Ứng dụng có thể **yêu cầu** mức cô lập như `Connection.TRANSACTION_READ_COMMITTED` bằng `setTransactionIsolation(...)` nếu hệ thống hỗ trợ, hoặc chọn lệnh khóa phù hợp với DBMS. Nhưng **DBMS quyết định thực thi** về khóa, MVCC, các hiện tượng đồng thời được ngăn chặn, và deadlock. Driver có thể hỗ trợ truy vấn khả năng qua `DatabaseMetaData`; nó không tự biến một DBMS không hỗ trợ mức cô lập đó thành có hỗ trợ.
+The application can **request** an isolation level such as `Connection.TRANSACTION_READ_COMMITTED` via `setTransactionIsolation(...)` if supported, or choose DBMS-specific locking clauses. However, **the DBMS decides and executes** locking, MVCC, which concurrency anomalies are prevented, and deadlock detection. The driver can expose capability queries via `DatabaseMetaData`; it cannot make an unsupported DBMS support an isolation level.
 
-Không nên suy ra “đã dùng transaction” nghĩa là ứng dụng không còn phải nghĩ đến tranh chấp đồng thời. Tính nhất quán giữa nhiều yêu cầu vẫn cần thiết kế constraint, isolation và hành vi retry phù hợp.
+Never assume "using a transaction" means the application no longer needs to think about concurrent contention. Cross-request consistency still requires proper constraints, isolation, and retry handling.
 
-## 7. Ranh giới kiểu dữ liệu: Java, JDBC và kiểu lưu trữ
+## 7. Data Type Boundary: Java, JDBC, and Storage Types
 
-Java và SQL không sử dụng cùng một hệ kiểu. Ứng dụng chọn kiểu phù hợp với nghiệp vụ; driver ánh xạ kiểu qua JDBC; DBMS lưu dữ liệu bằng kiểu SQL đã khai báo.
+Java and SQL do not share the same type system. The application chooses business-appropriate types; the driver maps values via JDBC; the DBMS stores data using declared SQL types.
 
-| Nhu cầu | Kiểu Java thường dùng | API JDBC | Kiểu SQL thường gặp |
+| Need | Common Java Type | JDBC API | Common SQL Type |
 | --- | --- | --- | --- |
-| Mã định danh số nguyên lớn | `long` / `Long` | `setLong`, `getLong` | `BIGINT` |
-| Giá tiền chính xác | `BigDecimal` | `setBigDecimal`, `getBigDecimal` | `DECIMAL` / `NUMERIC` |
-| Nội dung ngắn | `String` | `setString`, `getString` | `VARCHAR` |
-| Ngày theo lịch | `LocalDate` | `setObject`, `getObject(..., LocalDate.class)` khi hỗ trợ | `DATE` |
-| Dấu thời gian | `LocalDateTime`, `OffsetDateTime` hoặc kiểu phù hợp nghiệp vụ | `setObject`, `getObject` khi driver hỗ trợ | `TIMESTAMP` và các biến thể |
-| Giá trị có thể trống | Kiểu tham chiếu hoặc `Optional` tại tầng nghiệp vụ | `setNull`, `getObject`, `wasNull` | Cột có khả năng nhận `NULL` |
+| Large integer identifier | `long` / `Long` | `setLong`, `getLong` | `BIGINT` |
+| Exact monetary amount | `BigDecimal` | `setBigDecimal`, `getBigDecimal` | `DECIMAL` / `NUMERIC` |
+| Short text | `String` | `setString`, `getString` | `VARCHAR` |
+| Calendar date | `LocalDate` | `setObject`, `getObject(..., LocalDate.class)` when supported | `DATE` |
+| Timestamp | `LocalDateTime`, `OffsetDateTime`, or business-appropriate type | `setObject`, `getObject` when driver supports | `TIMESTAMP` and variants |
+| Nullable value | Reference type or `Optional` at business layer | `setNull`, `getObject`, `wasNull` | Nullable column |
 
-Khi dùng `getInt()` hoặc `getLong()`, giá trị SQL `NULL` có thể được chuyển thành `0`; cần gọi `ResultSet.wasNull()` ngay sau lần đọc tương ứng nếu muốn phân biệt `NULL` với số 0. Hoặc sử dụng `getObject` để nhận kiểu tham chiếu thích hợp.
+When calling `getInt()` or `getLong()`, SQL `NULL` can convert to `0`; call `ResultSet.wasNull()` immediately after the read if you need to distinguish `NULL` from 0. Alternatively, use `getObject` to obtain an appropriate reference type.
 
-Đối với **thời gian**, ứng dụng phải xác định dữ liệu có biểu diễn ngày địa phương, thời gian địa phương hay một thời điểm tuyệt đối; driver thực hiện ánh xạ theo khả năng hỗ trợ và cấu hình, còn DBMS áp dụng ngữ nghĩa của kiểu `TIMESTAMP` và múi giờ tương ứng. Không thể xem mọi kiểu `TIMESTAMP` ở mọi DBMS là giống hệt nhau. Đối với tiền tệ, `BigDecimal` và `DECIMAL` thường phù hợp hơn số thực nhị phân nếu yêu cầu tính toán chính xác.
+For **temporal data**, the application must decide whether a value represents a local date, local time, or an absolute instant; the driver performs mapping per its capabilities and configuration, while the DBMS applies the semantics of its `TIMESTAMP` type and time zone. You cannot assume every `TIMESTAMP` type across all DBMSs is identical. For currency, `BigDecimal` and `DECIMAL` are usually more suitable than binary floating-point types when exact arithmetic is required.
 
-## 8. Ranh giới bảo mật: Nhiều lớp bảo vệ cùng tồn tại
+## 8. Security Boundary: Multiple Defense Layers Coexist
 
-Một ứng dụng có thể kết nối cơ sở dữ liệu thành công nhưng vẫn bị lộ dữ liệu nếu phân quyền sai. Có ba lớp bảo vệ khác nhau:
+An application can connect to a database successfully and still leak data if authorization is wrong. Three distinct protection layers apply:
 
-**Tầng ứng dụng** xác thực người dùng cuối và kiểm tra quyền nghiệp vụ. Ví dụ, khi truy vấn đơn hàng của một khách hàng, ứng dụng phải xác định `customer_id` được phép xem, thay vì tin trực tiếp ID gửi từ request. Dữ liệu đưa vào SQL phải được tham số hóa.
+**Application layer** authenticates end users and checks business permissions. For instance, when querying a customer's orders, the application must determine which `customer_id` is authorized rather than trusting an ID sent blindly in a request. Data passed into SQL must be parameterized.
 
-**Tầng kết nối/driver** sử dụng thông tin kết nối và tùy chọn bảo mật, chẳng hạn cơ chế TLS khi DBMS/driver hỗ trợ và được cấu hình đúng. Driver không tự quyết định chính sách truy cập của người dùng cuối; mỗi kết nối thường được DBMS nhìn nhận theo tài khoản/role dùng để mở phiên.
+**Connection/driver layer** applies connection credentials and security options such as TLS when supported and properly configured by both the DBMS and driver. The driver does not know end-user authorization policies; each connection is normally recognized by the DBMS as the account/role used to open the session.
 
-**Tầng DBMS** xác thực tài khoản kết nối và kiểm soát quyền `SELECT`, `INSERT`, `UPDATE`, `DELETE`, quyền schema hoặc các cơ chế bảo mật khác mà DBMS hỗ trợ. Nên dùng tài khoản có **quyền tối thiểu** cho từng dịch vụ và không cấp quyền quản trị toàn bộ DBMS cho một API chỉ cần đọc dữ liệu.
+**DBMS layer** authenticates the connection account and enforces `SELECT`, `INSERT`, `UPDATE`, `DELETE`, schema privileges, or other DBMS-supported security mechanisms. Use **least-privilege** accounts per service and never grant full DBMS admin rights to a read-only API.
 
-Ví dụ về lỗi phân quyền mà ba lớp phải cùng phòng tránh:
+Examples of authorization issues that all three layers help prevent:
 
-| Tình huống | Trách nhiệm chính |
+| Situation | Primary Responsibility |
 | --- | --- |
-| Người dùng A thử xem đơn hàng của B bằng cách đổi URL | Ứng dụng xác thực và phân quyền theo tài nguyên; có thể phối hợp chính sách tại DBMS |
-| Request chứa ký tự có khả năng thay đổi cú pháp SQL | Ứng dụng dùng tham số; driver thực hiện cơ chế gắn giá trị |
-| Tài khoản ứng dụng có quyền `DROP TABLE` không cần thiết | Cấu hình quyền tài khoản tại DBMS theo nguyên tắc tối thiểu |
-| Thông tin đăng nhập DB bị ghi thẳng vào log | Ứng dụng, vận hành và cơ chế quản lý secret |
-| Kết nối truyền dữ liệu trên mạng không được bảo vệ | Cấu hình driver, endpoint và DBMS sử dụng cơ chế bảo mật thích hợp |
+| User A tries to view User B's orders by changing a URL | Application authenticates and authorizes per resource; can combine with DBMS policies |
+| Request contains characters capable of altering SQL syntax | Application uses parameters; driver performs value binding |
+| Application account has unnecessary `DROP TABLE` privileges | Configure DBMS account privileges using least privilege |
+| DB credentials written directly to logs | Application, operations, and secret management practices |
+| Network traffic transmitted unprotected | Configure driver, endpoint, and DBMS with appropriate transport security |
 
-## 9. Ranh giới hiệu năng: Không phải driver giải quyết mọi truy vấn chậm
+## 9. Performance Boundary: The Driver Does Not Fix Slow Queries Alone
 
-Khi một màn hình tải chậm, cần xác định **thời gian bị tiêu tốn ở lớp nào**:
+When a screen loads slowly, pinpoint **which layer consumes the time**:
 
-- **Ứng dụng:** thực hiện quá nhiều truy vấn, gọi N+1, chọn quá nhiều cột, chuyển đổi đối tượng nặng, giữ kết nối trong khi thực hiện công việc không liên quan đến database.
-- **Driver/kết nối:** cấu hình fetch size, buffering, kết nối mạng, cursor, statement cache hoặc connection pool chưa phù hợp; số lượt trao đổi mạng quá lớn.
-- **DBMS:** thiếu chỉ mục phù hợp, kế hoạch truy vấn kém, bảng lớn, thống kê chưa phù hợp, tranh chấp khóa, I/O chậm hoặc thiếu tài nguyên.
+- **Application:** issuing too many queries, N+1 loops, selecting excessive columns, heavy object conversion, or holding connections during non-database work.
+- **Driver/connection:** poorly tuned fetch size, buffering, network latency, cursors, statement caching, or connection pool sizing; excessive network round-trips.
+- **DBMS:** missing suitable indexes, poor query plans, large tables, stale statistics, lock contention, slow I/O, or resource exhaustion.
 
-Ví dụ với một danh sách 1 triệu đơn hàng:
+Example with a 1-million-order list:
 
 ```java
-// Gợi ý cho driver về kích thước mỗi đợt lấy dữ liệu.
+// Hint to the driver for how many rows to fetch per batch.
 statement.setFetchSize(200);
 ```
 
-`setFetchSize(200)` **không tương đương** với SQL `LIMIT 200`: fetch size chỉ gợi ý cơ chế lấy dữ liệu của driver và có thể được áp dụng khác nhau giữa các driver. Nếu ứng dụng cần **trang thứ hai gồm 20 đơn hàng**, chính câu SQL phải giới hạn và chọn vị trí trang; nếu cần **duyệt toàn bộ tập dữ liệu**, có thể chọn streaming/cursor hoặc các truy vấn theo khối có checkpoint.
+`setFetchSize(200)` **is not equivalent** to SQL `LIMIT 200`: fetch size only hints the driver's fetching behavior and can be applied differently across drivers. If the application needs **page 2 of 20 orders**, the SQL statement itself must limit and offset the page; if it needs to **process the entire dataset**, choose streaming/cursors or checkpointed chunk queries.
 
-Khi chẩn đoán, đo riêng thời gian chờ connection, thời gian execute SQL, thời gian đọc `ResultSet`, số hàng và số byte trả về, cùng kế hoạch thực thi/metric phía DBMS nếu có. Việc tăng fetch size không sửa được truy vấn thiếu điều kiện lọc; việc thêm chỉ mục không sửa được tình trạng ứng dụng để rò rỉ kết nối.
+When diagnosing slowness, measure connection wait time, SQL execution time, `ResultSet` reading time, row/byte counts returned, and DBMS execution plans/metrics if available. Increasing fetch size will not fix an unfiltered query; adding an index will not fix a connection leak in application code.
 
-## 10. Ranh giới lỗi: Phát hiện, thông báo và quyết định xử lý
+## 10. Error Boundary: Detecting, Reporting, and Deciding Recovery
 
-Các lỗi có thể đến từ nhiều phía nhưng thường đến tay Java dưới dạng `SQLException`. Driver chuyển thông tin của DBMS hoặc lỗi kết nối thành exception; ứng dụng quyết định cần thông báo gì và có được phép thử lại hay không.
+Errors can originate from many places, yet usually reach Java as a `SQLException`. The driver translates DBMS errors or connection failures into exceptions; the application decides what to report and whether a retry is allowed.
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -319,49 +319,49 @@ try (Connection connection = dataSource.getConnection();
 } catch (SQLException error) {
     System.err.println("SQLState: " + error.getSQLState());
     System.err.println("Vendor code: " + error.getErrorCode());
-    // Tầng gọi quyết định log, chuyển thành lỗi ứng dụng hay retry có kiểm soát.
+    // Caller decides whether to log, map to business error, or safely retry.
     throw error;
 }
 ```
 
-Ví dụ giả định `dataSource` đã cấu hình, `productId` có sẵn và phương thức cho phép ném `SQLException`.
+This example assumes `dataSource` is configured, `productId` is available, and the enclosing method allows throwing `SQLException`.
 
-| Lỗi | Vị trí phát sinh thường gặp | Cách ứng dụng nên nhìn nhận |
+| Error | Common Origin | How the Application Should View It |
 | --- | --- | --- |
-| Câu SQL sai cú pháp | DBMS phân tích SQL; driver thông báo | Sửa câu SQL/phương ngữ; không retry mù |
-| Vi phạm `UNIQUE` hoặc `FOREIGN KEY` | DBMS kiểm tra constraint | Trả lỗi nghiệp vụ phù hợp hoặc điều chỉnh quy trình |
-| Hết thời gian chờ hoặc mất kết nối | Mạng/driver/DBMS | Phân loại lỗi, đánh giá retry và trạng thái giao dịch |
-| Deadlock hoặc xung đột tuần tự hóa | DBMS điều phối transaction | Có thể retry **toàn bộ giao dịch** khi đã thiết kế an toàn |
-| `ResultSet` bị đóng khi còn sử dụng | Vòng đời JDBC trong ứng dụng/driver | Sửa cách quản lý tài nguyên |
+| SQL syntax error | DBMS parses SQL; driver reports | Fix SQL/dialect; do not blindly retry |
+| `UNIQUE` or `FOREIGN KEY` violation | DBMS checks constraint | Return appropriate business error or adjust workflow |
+| Timeout or lost connection | Network/driver/DBMS | Classify error, evaluate retry and transaction state |
+| Deadlock or serialization conflict | DBMS coordinates transactions | May retry **the entire transaction** when safely designed |
+| `ResultSet` closed while still in use | JDBC lifecycle in application/driver | Fix resource management logic |
 
-**Không retry mọi `SQLException`**. Việc thử lại an toàn phụ thuộc câu lệnh có tác dụng phụ hay không, transaction còn hiệu lực không và thao tác có tính **idempotent** hay không. Đặc biệt, khi mất kết nối trong lúc `commit()`, ứng dụng có thể **không biết chắc** giao dịch đã commit trên DBMS chưa. Chạy lại thao tác tạo đơn hàng hoặc chuyển tiền mà không có khóa nghiệp vụ/mã yêu cầu duy nhất có thể tạo hiệu ứng lặp. Lúc này cần cơ chế đối chiếu trạng thái và idempotency ở thiết kế nghiệp vụ.
+**Do not retry every `SQLException`.** Safe retries depend on whether the statement has side effects, whether the transaction is still valid, and whether the operation is **idempotent**. In particular, if a connection drops during `commit()`, the application may **not know for sure** whether the DBMS committed the transaction. Re-running an order creation or money transfer without a unique business/request key can cause duplicate execution. That requires status reconciliation and idempotency in business design.
 
-## 11. Những hiểu lầm thường gặp về JDBC
+## 11. Common Misconceptions About JDBC
 
-| Hiểu lầm | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “JDBC tự làm cho mọi database giống nhau hoàn toàn.” | JDBC chuẩn hóa API Java; cú pháp SQL, kiểu dữ liệu và tính năng vẫn khác nhau |
-| “Driver quyết định đơn hàng hợp lệ.” | Ứng dụng định nghĩa quy tắc nghiệp vụ; DBMS cưỡng chế constraint đã khai báo |
-| “Có `PreparedStatement` thì tự động được phân quyền.” | Gắn tham số giảm rủi ro SQL injection; phân quyền ứng dụng và DBMS vẫn cần thiết |
-| “Cứ gọi `commit()` là Java tự lưu dữ liệu xuống đĩa.” | Java phát lệnh; DBMS thực hiện cơ chế commit/durability của hệ thống |
-| “Kiểm tra trùng ở Java là đủ.” | Tranh chấp đồng thời cần constraint `UNIQUE` hoặc cơ chế nhất quán phù hợp ở DBMS |
-| “`DataSource` luôn có connection pool.” | Đây là giao diện; triển khai cụ thể có thể có pool hoặc mở kết nối mới |
-| “`setFetchSize(100)` giới hạn tổng số hàng.” | Đây là gợi ý driver về việc lấy dữ liệu; giới hạn cần thực hiện bằng SQL hoặc API giới hạn kết quả |
-| “Driver tự xử lý mọi lỗi mạng bằng retry an toàn.” | Ứng dụng phải quyết định retry theo transaction, idempotency và trạng thái kết quả |
-| “Ứng dụng đã kiểm tra input thì không cần constraint.” | DBMS cần bảo vệ dữ liệu trước nhiều người ghi và nhiều đường truy cập |
+| "JDBC makes every database behave identically." | JDBC standardizes the Java API; SQL syntax, data types, and features still differ |
+| "The driver decides whether an order is valid." | The application defines business rules; the DBMS enforces declared constraints |
+| "Using `PreparedStatement` automatically handles authorization." | Parameter binding mitigates SQL injection; application and DBMS authorization are still required |
+| "Calling `commit()` means Java writes data to disk itself." | Java sends the command; the DBMS implements commit and durability mechanics |
+| "Checking duplicates in Java is enough." | Concurrent contention requires `UNIQUE` constraints or appropriate DBMS consistency checks |
+| "`DataSource` always has a connection pool." | It is an interface; concrete implementations may pool or open fresh connections |
+| "`setFetchSize(100)` limits total returned rows." | It is a driver fetching hint; row limits must use SQL or result-limiting APIs |
+| "The driver safely retries all network errors automatically." | The application must decide retries based on transactions, idempotency, and outcome state |
+| "Since the app validates input, constraints aren't needed." | The DBMS must protect data against multiple writers and access paths |
 
-## 12. Cách xác định lớp chịu trách nhiệm khi thiết kế hoặc sửa lỗi
+## 12. How to Pinpoint the Responsible Layer When Designing or Debugging
 
-Khi đứng trước một yêu cầu hoặc sự cố, có thể tự hỏi theo thứ tự:
+When facing a requirement or incident, ask in order:
 
-1. **Đây có phải là quyết định nghiệp vụ?** Ví dụ “ai được xem đơn hàng nào”, “đơn hàng nào được hoàn tiền”, “giao dịch gồm những bước nào”. Nếu có, bắt đầu từ ứng dụng và hợp đồng nghiệp vụ.
-2. **Đây có phải là chuyển đổi giữa Java và giao thức SQL?** Ví dụ cách `LocalDate` được bind, cấu hình TLS hoặc fetch size, driver có hỗ trợ cursor. Nếu có, đọc tài liệu driver và kiểm chứng cấu hình.
-3. **Đây có phải là tính toàn vẹn hay cách SQL chạy trên dữ liệu thật?** Ví dụ vi phạm `UNIQUE`, khóa, isolation, query plan, chỉ mục. Nếu có, kiểm tra schema, trạng thái giao dịch và kế hoạch thực thi của DBMS.
-4. **Có nhiều lớp cùng tham gia không?** Ví dụ mất kết nối giữa giao dịch: DBMS có thể đã commit, driver báo lỗi kết nối, ứng dụng phải khôi phục theo cơ chế idempotency. Không được ép mọi vấn đề về một lớp duy nhất.
+1. **Is this a business decision?** For example, "who can view which orders", "which orders qualify for a refund", "which steps form a transaction". If so, start with the application and business contract.
+2. **Is this translation between Java and the SQL protocol?** For example, how `LocalDate` is bound, TLS or fetch-size configuration, or whether the driver supports cursors. If so, check driver documentation and verify configuration.
+3. **Is this data integrity or how SQL executes on real data?** For example, `UNIQUE` violations, locks, isolation, query plans, or indexes. If so, inspect schema, transaction state, and DBMS execution plans.
+4. **Are multiple layers involved?** For example, a connection drop mid-transaction: the DBMS may have committed, the driver throws a connection error, and the application must recover via idempotency. Do not force every issue into a single layer.
 
-### Ví dụ tổng hợp: API đặt đơn hàng
+### Synthesis Example: Place Order API
 
-Một API `POST /orders` nhận giỏ hàng từ người dùng:
+A `POST /orders` API receives a shopping cart from a user:
 
 ```mermaid
 sequenceDiagram
@@ -370,40 +370,40 @@ sequenceDiagram
     participant J as JDBC Driver
     participant D as DBMS
     C->>A: POST /orders
-    Note over A: Xác thực, kiểm tra giỏ hàng,<br/>quyền thao tác và request key
+    Note over A: Authenticate, validate cart,<br/>permissions, and request key
     A->>J: prepareStatement + bind values
-    J->>D: Truy vấn/ghi dữ liệu trong transaction
-    Note over D: Kiểm tra quyền, khóa,<br/>PK/FK/UNIQUE/CHECK
-    D-->>J: Số hàng, kết quả hoặc lỗi
+    J->>D: Query/write data in transaction
+    Note over D: Check privileges, locks,<br/>PK/FK/UNIQUE/CHECK
+    D-->>J: Row count, result, or error
     J-->>A: ResultSet / update count / SQLException
-    Note over A: Commit hoặc rollback;<br/>ánh xạ thành phản hồi nghiệp vụ
-    A-->>C: Kết quả đặt hàng
+    Note over A: Commit or rollback;<br/>map to business response
+    A-->>C: Order placement result
 ```
 
-Ví dụ này cũng cho thấy khi một lớp thực hiện đúng vai trò của nó, lớp khác vẫn phải làm phần việc của mình. Driver không biết quyền người dùng cuối nếu ứng dụng không truyền ngữ cảnh; DBMS không tự biết ý nghĩa của giỏ hàng nếu schema và các ràng buộc chưa thể hiện; ứng dụng không thể tự bảo đảm atomicity chỉ bằng nhiều phép gán Java.
+This example also shows that when one layer does its job properly, the other layers must still do theirs. The driver cannot know end-user permissions unless the application checks context; the DBMS cannot know what a shopping cart means if the schema and constraints do not capture it; the application cannot guarantee atomicity using plain Java assignments alone.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Hai request cùng tạo đơn hàng có `request_key` giống nhau. Java đều kiểm tra và thấy chưa tồn tại. Thành phần nào có thể bảo đảm không có hai bản ghi trùng khóa sau khi ghi?
+**Question 1.** Two requests simultaneously create an order with the same `request_key`. Both Java checks see it does not exist yet. Which component can guarantee no two records share that key after writing?
 
-**Trả lời:** Constraint `UNIQUE` được DBMS thực thi, nếu trường `request_key` thực sự có constraint đó. Ứng dụng phải xử lý kết quả một request bị từ chối và định nghĩa hành vi idempotent.
+**Answer:** A `UNIQUE` constraint enforced by the DBMS, provided `request_key` actually has that constraint. The application must handle the rejection of one request and define idempotent behavior.
 
-**Câu 2.** Đã dùng `PreparedStatement` nhưng người dùng A vẫn xem được đơn hàng của B. Có phải driver bị lỗi?
+**Question 2.** You used `PreparedStatement`, yet User A can still view User B's orders. Is the driver buggy?
 
-**Trả lời:** Không thể kết luận như vậy. `PreparedStatement` giúp gắn tham số SQL; ứng dụng vẫn phải kiểm tra người dùng có quyền truy cập dữ liệu hay không. DBMS cũng cần quyền phù hợp.
+**Answer:** You cannot conclude that. `PreparedStatement` handles SQL parameter binding; the application must still verify whether the user is authorized to access the data. The DBMS also needs proper permissions.
 
-**Câu 3.** Vì sao cùng một câu gọi JDBC có thể hoạt động trên DBMS này nhưng không hoạt động trên DBMS khác?
+**Question 3.** Why can the exact same JDBC call succeed on one DBMS and fail on another?
 
-**Trả lời:** JDBC chuẩn hóa API; SQL dialect, dữ liệu, khả năng hỗ trợ kiểu/cursor/isolation và cấu hình driver có thể khác. Cần đối chiếu khả năng của DBMS và driver.
+**Answer:** JDBC standardizes the API; SQL dialects, data, type/cursor/isolation support, and driver configuration can differ. Check the capabilities of both the DBMS and the driver.
 
-**Câu 4.** Khi truy vấn chậm, tăng `setFetchSize` có chắc sẽ giải quyết?
+**Question 4.** When a query is slow, will increasing `setFetchSize` definitely fix it?
 
-**Trả lời:** Không. Nếu chậm vì full table scan, khóa hoặc sắp xếp lớn tại DBMS, thay đổi fetch size có thể không giúp. Cần đo riêng query execution, truyền dữ liệu và xử lý Java.
+**Answer:** No. If the bottleneck is a full table scan, locking, or a large sort inside the DBMS, changing fetch size may not help. Measure query execution, data transfer, and Java processing separately.
 
-**Câu 5.** Mất kết nối đúng lúc gọi `commit()`, có thể chạy lại toàn bộ nghiệp vụ ngay không?
+**Question 5.** If the connection drops right when `commit()` is called, can you immediately re-run the entire business operation?
 
-**Trả lời:** Chưa chắc. Giao dịch có thể đã được commit nhưng Java chưa nhận phản hồi; cần kiểm tra trạng thái và dùng idempotency hoặc cơ chế đối chiếu phù hợp trước khi thử lại.
+**Answer:** Not necessarily. The transaction may already have committed while Java never received the acknowledgment; check state and use idempotency or reconciliation before retrying.
 
-## 14. Nguyên tắc ghi nhớ
+## 14. Key Principle to Remember
 
-**Ứng dụng Java sở hữu quyết định nghiệp vụ và cách sử dụng JDBC; driver sở hữu việc triển khai giao tiếp JDBC với hệ cơ sở dữ liệu; DBMS sở hữu xử lý SQL và các bảo đảm về dữ liệu được cấu hình trên hệ thống.** Trong một thiết kế tốt, từng lớp thực hiện phần việc của mình và ứng dụng luôn kiểm chứng những hành vi phụ thuộc driver hoặc DBMS. Nắm ranh giới này giúp viết mã truy cập quan hệ dễ bảo trì, sửa lỗi đúng nơi và bảo vệ dữ liệu nhất quán khi hệ thống có nhiều người dùng đồng thời.
+**The Java application owns business decisions and how JDBC is used; the driver owns implementing JDBC communication with the database system; the DBMS owns SQL execution and the data guarantees configured on the system.** In a sound design, each layer fulfills its role and the application verifies behaviors that depend on the driver or DBMS. Mastering these boundaries helps you write maintainable relational access code, debug in the right place, and protect data consistency under concurrent users.

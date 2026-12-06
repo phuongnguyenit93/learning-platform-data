@@ -1,191 +1,191 @@
-# Kiểm tra lỗi khởi động, readiness và phụ thuộc chưa sẵn sàng
+# Inspecting Startup Failures, Readiness, and Unready Dependencies
 
-Một dịch vụ có thể ngừng phục vụ mà tiến trình không thực sự crash: image đã khởi chạy, log báo “HTTP server listening”, nhưng readiness vẫn thất bại, Kubernetes không đưa pod vào danh sách endpoint sẵn sàng nhận traffic. Ở tình huống khác, ứng dụng không vượt qua bước nạp cấu hình hoặc migration nên liên tục khởi động lại. Cũng có trường hợp tất cả pod cùng chờ database hoặc identity provider khôi phục; mỗi lần pod restart lại tạo một làn sóng kết nối mới khiến dependency càng quá tải.
+A service can fail to serve users without the process actually crashing: the image launches, logs report "HTTP server listening," yet readiness still fails, so Kubernetes keeps the pod out of ready traffic endpoints. In another case, the application cannot pass configuration loading or database migrations, causing continuous restarts. In yet another, every pod waits on a recovering database or identity provider; each pod restart unleashes a fresh wave of connection attempts that overloads the dependency further.
 
-**Khởi động thành công, sẵn sàng nhận việc và thật sự phục vụ người dùng là ba trạng thái phải kiểm chứng riêng.** Điều tra cần tìm **điểm chặn trên đường từ process start đến readiness và hành trình nghiệp vụ**, đồng thời phân biệt lỗi ứng dụng với dependency, probe, rollout, service discovery và cơ chế điều phối traffic. Chạy lệnh restart hàng loạt hoặc chỉnh probe cho xanh không tự giải quyết vấn đề và có thể che lỗi dữ liệu.
+**Successful startup, readiness to receive work, and actually serving users are three distinct states that must be verified separately.** Investigation must locate the **blocker along the path from process start to readiness and business journeys**, while separating application bugs from dependencies, probes, rollouts, service discovery, and traffic-routing mechanisms. Mass restarts or faking green probes will not solve the root issue and can mask data corruption.
 
-Bài thuộc chương **Sự cố ứng dụng** trong module **DEVOPS_INCIDENT_MANAGEMENT**: xây dựng năng lực phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Trọng tâm là **kiểm tra lỗi khởi động, readiness và phụ thuộc chưa sẵn sàng** trong dịch vụ Kubernetes, container hoặc máy chủ có process supervisor. Các lệnh, mốc giờ, ngưỡng và cấu hình là ví dụ học tập; mọi can thiệp production phải theo policy và quyền của tổ chức.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, building capabilities in detection, impact classification, Incident Command, investigation and mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and drills. Its focus is **inspecting startup failures, readiness, and unready dependencies** across Kubernetes, containers, and supervisor-managed hosts. Commands, timestamps, thresholds, and configurations are learning examples; every production intervention must follow organizational policy and permissions.
 
-> **Nguyên tắc:** Khi một workload chưa sẵn sàng, hỏi **đang kẹt ở giai đoạn nào, vì bằng chứng gì và tác động tới người dùng ra sao**. Readiness sai không được sửa bằng cách gửi traffic vào pod không đủ điều kiện; dependency tạm lỗi cũng không nên mặc định kích hoạt liveness restart cho toàn bộ fleet.
+> **Principle:** When a workload is unready, ask **which stage it is stuck in, what evidence proves it, and what user impact results**. Broken readiness must not be "fixed" by sending traffic to unqualified pods; a transient dependency fault must not automatically trigger liveness restarts across the entire fleet.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **startup failure, init container blocker, container restart, Running, ContainersReady, Pod Ready, readiness probe và khả năng phục vụ thực tế**.
-2. Hiểu vai trò khác nhau của **startup, liveness và readiness probes** và quan hệ của chúng với traffic routing.
-3. Điều tra cấu hình/biến môi trường, secret, network/DNS, TLS, DB migration, service discovery, external API và các dependency trong quá trình khởi động.
-4. Thu thập bằng chứng Kubernetes, log hiện tại/lần trước, events, EndpointSlice, rollout, app telemetry và dependency health mà không làm lộ bí mật.
-5. Thiết kế giả thuyết có kiểm chứng, phân biệt **dependency cần thiết cho readiness** với dependency chỉ cần cho một nhánh chức năng.
-6. Chọn mitigation theo phạm vi và rủi ro, có **approval, guardrail, Operator readback, rollback và tiêu chí dừng**.
-7. Xác nhận recovery bằng ready capacity, đường nhận traffic, SLO, kết nối mới và hành trình nghiệp vụ.
-8. Thực hành incident record, tình huống điển hình, checklist và diễn tập phản hồi không đổ lỗi.
+1. Distinguish **startup failure, init container blocker, container restart, Running, ContainersReady, Pod Ready, readiness probes, and actual serving capability**.
+2. Understand the distinct roles of **startup, liveness, and readiness probes** and how they interact with traffic routing.
+3. Investigate config/env vars, secrets, network/DNS, TLS, DB migrations, service discovery, external APIs, and startup dependencies.
+4. Collect Kubernetes evidence, current/previous logs, events, EndpointSlices, rollout status, app telemetry, and dependency health without exposing secrets.
+5. Form testable hypotheses separating **dependencies strictly required for readiness** from dependencies needed only for secondary features.
+6. Select mitigations matching scope and risk with **approval, guardrails, Operator readback, rollback, and stop conditions**.
+7. Verify recovery via ready capacity, traffic paths, SLOs, new connections, and business journeys.
+8. Practice incident records, canonical scenarios, checklists, and blameless response drills.
 
-## 1. Mô hình vòng đời: từ được triển khai đến phục vụ thành công
+## 1. Lifecycle Model: From Deployment to Serving Users Successfully
 
-Một ứng dụng trải qua nhiều tầng chuyển trạng thái. Không có một cột trạng thái duy nhất chứng minh toàn bộ hệ thống đã sẵn sàng.
+An application passes through multiple state transitions. No single status column proves the entire system is ready.
 
-| Giai đoạn | Điều gì đang diễn ra? | Ví dụ blocker | Bằng chứng cần xem |
+| Stage | What Is Happening? | Example Blockers | Evidence to Inspect |
 | --- | --- | --- | --- |
-| **Được lên lịch** | Scheduler chọn node và chuẩn bị tài nguyên workload. | Thiếu CPU/memory, node selector, taint/toleration, quota. | PodScheduled condition, scheduling events. |
-| **Chuẩn bị container** | Image pull, volume mount, Secret/ConfigMap materialization, network sandbox. | ImagePullBackOff, FailedMount, thiếu secret/key, storage. | Pod events, container waiting reason. |
-| **Init** | Init container hoặc bước khởi tạo theo thiết kế chạy. | Init đang đợi DB, migration lock, init error. | Init container status, logs, events. |
-| **Process start** | Entrypoint chạy, nạp config và runtime. | Missing env, sai command/permission, exception, runtime error. | Current/previous logs, exit code, Last State. |
-| **App initialization** | Warmup, load cache/schema, tạo connection pool, đăng ký route. | DB down, TLS, startup timeout, pool exhaustion. | Startup milestones, spans, dependency errors. |
-| **Ready for traffic** | Probe/điều kiện readiness của workload đạt. | Health endpoint fail, custom readiness gate chưa đạt. | Pod conditions, probe events, application readiness. |
-| **Discovered/routed** | Service, EndpointSlice, mesh, ingress hoặc LB nhìn thấy backend phù hợp. | Selector sai, target port sai, EndpointSlice stale, policy. | Service/EndpointSlice/ingress/mesh metadata. |
-| **Business healthy** | Request và tác vụ thực hoàn tất theo tiêu chí. | 5xx, latency, sai giao dịch, queue backlog, auth errors. | SLO, traces, synthetic transaction, business metrics. |
+| **Scheduled** | Scheduler selects a node and allocates workload resources. | Insufficient CPU/memory, node selectors, taints/tolerations, quotas. | `PodScheduled` condition, scheduling events. |
+| **Container prep** | Image pull, volume mounts, Secret/ConfigMap materialization, network sandbox. | `ImagePullBackOff`, `FailedMount`, missing secret/key, storage. | Pod events, container waiting reason. |
+| **Init** | Init containers or designed bootstrap steps run. | Init waiting on DB, migration lock, init error. | Init container status, logs, events. |
+| **Process start** | Entrypoint runs, loads config and runtime. | Missing env, wrong command/permissions, exception, runtime error. | Current/previous logs, exit code, Last State. |
+| **App initialization** | Warmup, cache/schema loading, connection pools, route registration. | DB down, TLS, startup timeout, pool exhaustion. | Startup milestones, spans, dependency errors. |
+| **Ready for traffic** | Workload readiness probes/conditions pass. | Health endpoint failing, custom readiness gate unmet. | Pod conditions, probe events, app readiness. |
+| **Discovered/routed** | Service, EndpointSlice, mesh, ingress, or LB sees valid backends. | Wrong selector, wrong targetPort, stale EndpointSlice, policy. | Service/EndpointSlice/ingress/mesh metadata. |
+| **Business healthy** | Real requests and tasks complete per criteria. | 5xx, latency, bad transactions, queue backlog, auth errors. | SLOs, traces, synthetic transactions, business metrics. |
 
-Một container có trạng thái **Running** chỉ cho biết tiến trình đang chạy tại thời điểm đó. Pod **Ready** phản ánh điều kiện orchestration được cấu hình, không tự chứng minh từng luồng nghiệp vụ đều thành công. Thậm chí một pod Ready có thể không nhận traffic nếu Service selector, networking hoặc upstream routing bị sai.
+A **Running** container only tells you the process is running at that moment. A **Ready** pod reflects configured orchestration checks, not that every business flow succeeds. Even a Ready pod may receive zero traffic if Service selectors, networking, or upstream routing are misconfigured.
 
-### Ba câu hỏi tách biệt
+### Three Separate Questions
 
-- **Chạy được chưa?** Process và container đã start, có exit/restart không?
-- **Sẵn sàng chưa?** Ứng dụng có đáp ứng contract readiness, các điều kiện khác của pod có đạt không?
-- **Dùng được chưa?** Traffic thực tới đúng backend và người dùng hoàn thành tác vụ mà không làm sai dữ liệu không?
+- **Can it run?** Did the process and container start without exiting/restarting?
+- **Is it ready?** Does the app satisfy its readiness contract and remaining pod conditions?
+- **Does it work?** Does real traffic reach the right backend and let users complete tasks without corrupting data?
 
-Phân biệt ba câu này ngăn incident “đã khôi phục vì pod Running” khi khách hàng vẫn timeout.
+Separating these three questions prevents closing an incident as "recovered because pods are Running" while customers are still timing out.
 
-## 2. Nhận diện đúng trạng thái Kubernetes
+## 2. Reading Kubernetes States Accurately
 
-**Pod phase**, **container state**, **Pod conditions** và các reason dạng Waiting là các lớp riêng. Chúng không nên được gộp thành một nhãn duy nhất.
+**Pod phase**, **container state**, **Pod conditions**, and Waiting reasons are distinct layers and must never be collapsed into one label.
 
-| Quan sát | Có thể diễn giải | Không được mặc định |
+| Observation | Valid Interpretation | Must Not Assume |
 | --- | --- | --- |
-| **Pod Pending** | Chưa hoàn tất scheduling/chuẩn bị; có thể chờ init/image/volume. | Ứng dụng đã thực thi rồi crash. |
-| **Pod Running** | Pod đã gắn node, container chính có thể đang chạy hoặc bắt đầu lại. | Mọi container và app đều Ready. |
-| **Pod Succeeded** | Tất cả container tương ứng hoàn thành theo workload. | Service dài hạn đang phục vụ. |
-| **Pod Failed** | Pod đã kết thúc không thành công theo chính sách/điều kiện. | Tất cả lỗi đều là code bug. |
-| **ImagePullBackOff** | Kéo image thất bại và đang backoff. | Process đã chạy và crash. |
-| **CreateContainerConfigError** | Có vấn đề cấu hình để tạo container, có thể thiếu key/ref. | Readiness endpoint sai. |
-| **CrashLoopBackOff** | Container trước đó liên tục kết thúc, kubelet chờ restart. | Root cause là Kubernetes. |
-| **Init:…** | Giai đoạn init chưa hoàn tất hoặc đang gặp lỗi. | Main app đã chạy. |
-| **0/N Ready** | Không đủ số container/pod đạt điều kiện readiness. | Chắc chắn do probe; còn có init, startup và các conditions. |
-| **ContainersReady=True, Ready=False** | Containers có thể đạt readiness nhưng Pod còn điều kiện/gate khác chưa đạt. | Probe của ứng dụng hỏng. |
-| **Deployment Available=False/Progressing=False** | Controller đang báo điều kiện availability/progress chưa đạt theo cấu hình. | Nguyên nhân cụ thể là một pod crash. |
+| **Pod Pending** | Scheduling/prep incomplete; may be waiting on init/image/volume. | App already ran and crashed. |
+| **Pod Running** | Pod bound to a node; main container may be running or restarting. | Every container and app is Ready. |
+| **Pod Succeeded** | Relevant containers finished per workload semantics. | A long-running service is serving. |
+| **Pod Failed** | Pod terminated unsuccessfully per policy/conditions. | Every failure is a code bug. |
+| **`ImagePullBackOff`** | Image pull failed and is backing off. | Process ran and crashed. |
+| **`CreateContainerConfigError`** | Container creation config invalid, e.g., missing key/ref. | Readiness endpoint is broken. |
+| **`CrashLoopBackOff`** | Container kept terminating; kubelet backs off restarts. | Kubernetes itself is the root cause. |
+| **`Init:…`** | Init phase incomplete or failing. | Main app has started. |
+| **0/N Ready** | Not enough containers/pods pass readiness. | Definitely a probe issue (could be init, startup, or conditions). |
+| **`ContainersReady=True, Ready=False`** | Containers pass readiness while another Pod condition/gate fails. | App health probe is broken. |
+| **Deployment `Available=False`/`Progressing=False`** | Controller reports availability/progress gates unmet. | Specifically one pod crashing. |
 
-**CrashLoopBackOff không phải Pod phase chuẩn.** Nó thường là **reason** của trạng thái Waiting của container. Khi người trực chỉ gửi ảnh “CrashLoopBackOff” mà không có Last State/exit code/log, đội chưa biết vì sao process kết thúc.
+**`CrashLoopBackOff` is not a standard Pod phase.** It is typically a container `Waiting` state **reason**. Posting a screenshot of "CrashLoopBackOff" without Last State, exit code, and logs does not tell the team why the process died.
 
-### Các thông tin phải ghép theo cùng Pod và container
+### Fields to Correlate per Pod and Container
 
-- **Container State:** Waiting, Running hoặc Terminated.
-- **Last State:** lần kết thúc trước, reason, exit code, timestamps.
-- **Restart Count:** có đang tăng và bắt đầu từ lúc nào?
-- **Ready/Started:** trạng thái của container trong pod status.
-- **Init container statuses:** đã hoàn tất chưa; có container init thất bại không?
-- **Pod conditions:** PodScheduled, Initialized, ContainersReady, Ready và readiness gates nếu có.
+- **Container State:** Waiting, Running, or Terminated.
+- **Last State:** previous termination, reason, exit code, timestamps.
+- **Restart Count:** is it climbing, and since when?
+- **Ready/Started:** container flags in pod status.
+- **Init container statuses:** completed or failed?
+- **Pod conditions:** `PodScheduled`, `Initialized`, `ContainersReady`, `Ready`, and readiness gates.
 - **Events:** image, mount, probe, scheduling, eviction, network.
-- **Revision/node/zone:** lỗi tập trung theo phiên bản hay hạ tầng?
+- **Revision/node/zone:** concentrated by version or infrastructure?
 
-Trong pod nhiều container, một sidecar bị lỗi hoặc chưa Ready cũng có thể ảnh hưởng readiness toàn pod. Không chỉ nhìn logs của container ứng dụng chính.
+In a multi-container pod, a failing or unready sidecar blocks pod readiness too. Never inspect only the primary app container's logs.
 
-## 3. Startup, liveness và readiness probes: ba câu hỏi khác nhau
+## 3. Startup, Liveness, and Readiness Probes: Three Different Questions
 
-| Loại probe | Câu hỏi cần trả lời | Hậu quả thường gặp khi không đạt |
+| Probe Type | Question Answered | Typical Consequence on Failure |
 | --- | --- | --- |
-| **Startup probe** | Ứng dụng đã hoàn thành giai đoạn khởi động ban đầu chưa? | Kubelet có thể restart container khi thất bại vượt ngưỡng; khi startup probe đang chờ thành công, liveness/readiness của container đó chưa hoạt động. |
-| **Liveness probe** | Tiến trình có ở trạng thái cần restart để tự phục hồi không? | Sau các lần thất bại theo cấu hình, kubelet có thể restart container. |
-| **Readiness probe** | Instance có đang ở trạng thái phù hợp nhận traffic ngay bây giờ không? | Container/Pod bị đánh dấu chưa Ready, thường không được chọn làm endpoint sẵn sàng cho Service; **không trực tiếp restart container**. |
+| **Startup probe** | Has the app finished initial startup? | Kubelet may restart container past threshold; while startup probe is pending, liveness/readiness for that container stay inactive. |
+| **Liveness probe** | Is the process in a state needing restart to recover? | Kubelet may restart the container after configured consecutive failures. |
+| **Readiness probe** | Is this instance fit to receive traffic right now? | Container/Pod is marked unready and typically removed from Service endpoints; **does not directly restart container**. |
 
-**Readiness failure không phải crash.** Nếu readiness trả 503 vì database unavailable, kubelet thông thường không giết container chỉ do readiness. Ngược lại, liveness quá nhạy có thể biến một dependency tạm chậm thành hàng loạt container restarts.
+**Readiness failure is not a crash.** If readiness returns 503 because the database is unavailable, kubelet normally does not kill the container for readiness alone. Conversely, an overly aggressive liveness probe turns a brief dependency slowdown into fleet-wide container restarts.
 
-### Startup probe và ứng dụng khởi động chậm
+### Startup Probes and Slow-Starting Applications
 
-Startup probe hữu ích khi ứng dụng cần warmup JVM, preload model, cache hoặc schema trong thời gian dài. Khi được cấu hình, nó cho ứng dụng cửa sổ khởi động trước khi liveness/readiness bắt đầu kiểm tra theo cơ chế Kubernetes. Nhưng cửa sổ quá dài có thể che **startup thực sự mắc kẹt**; quá ngắn có thể khiến container bị giết lặp lại.
+A startup probe helps when an app needs a long window for JVM warmup, ML model loading, caches, or schema setup. When configured, it grants a startup budget before liveness and readiness begin checking per Kubernetes behavior. Too long a window hides **genuinely stuck startups**; too short kills containers repeatedly.
 
-### Liveness không nên phản ánh mọi dependency
+### Liveness Should Not Mirror Every Dependency
 
-Một endpoint liveness gọi tất cả DB, cache, message broker và provider có thể trả fail khi bất kỳ dependency nào chậm. Khi toàn bộ fleet restart đồng thời:
-1. Ready capacity giảm;
-2. connection pools bị tạo lại;
-3. caches warmup cùng lúc;
-4. dependency nhận connection storm;
-5. service càng khó phục hồi.
+A liveness endpoint checking DB, cache, broker, and external providers fails whenever any dependency hiccups. When the entire fleet restarts at once:
+1. Ready capacity drops;
+2. connection pools rebuild from scratch;
+3. caches warm up simultaneously;
+4. the dependency gets slammed by a connection storm;
+5. service recovery drags out.
 
-Nếu process vẫn có thể đợi dependency và tiếp tục sau khi phía ngoài hồi lại, **liveness nên phản ánh khả năng sống/phục hồi của chính process**. Những dependency quyết định nhận traffic có thể thuộc readiness; dependency tùy chọn nên có chính sách degrade/route riêng. Đây là nguyên tắc thiết kế, không phải yêu cầu endpoint giống nhau cho mọi service.
+If the process can wait out dependency hiccups and resume cleanly, **liveness should reflect process health/recoverability**. Traffic-critical dependencies belong in readiness; optional dependencies need degrade/routing policies. This is a design principle, not a demand for identical health endpoints across every service.
 
-### Readiness cũng không nên kiểm tra vô hạn
+### Readiness Should Not Check Without Bounds
 
-Một readiness endpoint gọi DB, cache và provider nối tiếp có thể timeout vì chính nó tốn tài nguyên. Việc kiểm tra quá thường xuyên có thể thêm tải lên dependency đang suy giảm. Hãy xác định một **readiness contract** đủ mạnh để bảo vệ traffic nhưng nhẹ, có timeout, không tạo tác dụng phụ và phù hợp chức năng của service.
+A readiness endpoint calling DB, cache, and providers sequentially can time out simply from its own overhead. Polling too frequently adds load onto a struggling dependency. Define a **readiness contract** strong enough to protect traffic yet lightweight, bounded by timeouts, side-effect-free, and aligned to the service's function.
 
-## 4. Readiness contract: “đủ sẵn sàng” nghĩa là gì?
+## 4. Readiness Contracts: What Does "Ready Enough" Mean?
 
-Contract readiness phải được định nghĩa cho **loại workload và luồng được phục vụ**, thay vì đơn giản “HTTP server trả 200”.
+A readiness contract must reflect **the workload type and flows served**, rather than blindly returning HTTP 200.
 
-### Bảng phân loại dependency cho readiness
+### Dependency Classification for Readiness
 
-| Dependency hoặc điều kiện | Có bắt buộc cho readiness không? | Cách suy luận |
+| Dependency or Condition | Required for Readiness? | Reasoning |
 | --- | --- | --- |
-| Router/HTTP stack chưa khởi tạo. | Thường có. | Chưa thể nhận bất kỳ request hữu ích nào. |
-| Cấu hình và quyền tối thiểu chưa hợp lệ. | Có nếu không thể vận hành an toàn. | Không gửi traffic vào ứng dụng dùng endpoint/identity sai. |
-| Database bắt buộc để xử lý mọi request. | Có thể có, tùy architecture. | Nếu mọi request đều thất bại, nên loại instance khỏi traffic; nhưng tránh kiểm tra quá nhạy và cascade. |
-| Database chỉ dùng cho tác vụ ghi, API còn chức năng đọc. | Phụ thuộc contract và khả năng route/degrade. | Có thể cần readiness theo loại traffic hoặc degraded mode. |
-| Dịch vụ analytics không thiết yếu cho checkout. | Thường không nên làm readiness của checkout phụ thuộc vào nó. | Có thể bỏ qua/queue analytics khi provider lỗi nếu thiết kế an toàn. |
-| Cache có thể tái tạo và có fallback. | Thường không nhất thiết. | Miễn fallback đủ capacity và không làm quá tải DB. |
-| Mô hình ML bắt buộc nạp trước khi inference. | Thường có cho worker inference. | Chỉ Ready sau khi model có thể trả kết quả hợp lệ. |
-| Consumer Kafka chưa có assignment. | Tùy worker contract. | Không nên dùng readiness của HTTP Service như thay thế health của job worker. |
-| Migration không tương thích còn đang chạy. | Có thể cần chặn Ready. | Nếu app phục vụ sẽ tạo/đọc dữ liệu sai schema, phải giữ an toàn. |
-| Downstream provider lỗi toàn vùng. | Tùy khả năng degrade, traffic routing và tính toàn cục của lỗi. | Gating toàn fleet đôi khi làm toàn bộ Service không còn endpoint. |
+| Router/HTTP stack uninitialized. | Usually yes. | Cannot handle any useful requests yet. |
+| Minimal config and permissions invalid. | Yes if unsafe to run. | Do not route traffic to wrong endpoint/identity. |
+| Database required for every request. | Often yes, architecture-dependent. | If every request fails, remove instance from traffic—but avoid overly sensitive cascading checks. |
+| DB used for writes while read paths survive. | Depends on contract and degrade/routing support. | May require per-traffic-type readiness or degraded mode. |
+| Analytics service non-essential to checkout. | Usually no for checkout readiness. | Skip/queue analytics safely when provider fails. |
+| Rebuildable cache with fallback. | Often not strictly required. | Provided fallback has headroom and will not overload DB. |
+| ML model required before inference. | Usually yes for inference workers. | Ready only once model serves valid predictions. |
+| Kafka consumer awaiting partition assignment. | Depends on worker contract. | Do not use an HTTP Service readiness probe to judge background worker health. |
+| Incompatible migration still running. | May need to block Ready. | Keep unready if serving would read/write corrupt schema. |
+| Downstream provider down across entire region. | Depends on degrade, routing, and blast radius. | Gating the entire fleet can leave the Service with zero endpoints. |
 
-Không nên mặc định tất cả dependency đều bắt buộc. Một hệ thống có 20 dependency nhưng chỉ hai dependency quan trọng cho request nhận vào cần được phân loại dựa trên **đường găng nghiệp vụ**.
+Never assume every dependency is mandatory. A system with 20 dependencies may rely on only two for core requests; classify them by the **business critical path**.
 
-### Điều kiện an toàn và điều kiện tiện lợi
+### Safety vs. Convenience Requirements
 
-- **Safety requirement:** chặn traffic vì nhận request có thể ghi dữ liệu sai hoặc lộ dữ liệu. Thường phải ưu tiên.
-- **Functional requirement:** chặn traffic vì service thực sự chưa thể hoàn thành chức năng cốt lõi.
-- **Performance/warmup:** ứng dụng có thể phục vụ nhưng chậm ban đầu; cân nhắc startup/readiness và capacity.
-- **Optional dependency:** có thể degrade có kiểm soát; không nhất thiết đưa vào liveness/readiness.
-- **Background task:** không nhất thiết gắn vào readiness của HTTP listener; phải theo dõi riêng tiến triển và tính đúng đắn.
+- **Safety requirement:** block traffic because serving could corrupt or expose data. Usually takes top priority.
+- **Functional requirement:** block traffic because core service functions genuinely cannot finish.
+- **Performance/warmup:** app can serve slowly at first; balance startup/readiness and capacity.
+- **Optional dependency:** degrade cleanly rather than gating liveness/readiness.
+- **Background tasks:** track progress and correctness separately from HTTP listener readiness.
 
-Việc lựa chọn phụ thuộc SLO, kiến trúc, định nghĩa chức năng và chính sách. Tránh “sửa readiness bằng cách luôn trả 200” nếu điều đó đưa traffic tới instance không thể hoàn thành yêu cầu.
+Choices depend on SLOs, architecture, feature definitions, and policy. Avoid "fixing readiness by always returning 200" if that sends traffic to instances that cannot safely fulfill requests.
 
-## 5. Điều gì xảy ra khi Pod chưa Ready?
+## 5. What Happens When a Pod Is Not Ready?
 
-Với Kubernetes Service thông thường, controller phản ánh Pod conditions trong các endpoint resources như **EndpointSlice**. Những endpoint chưa sẵn sàng thường không được đưa vào tập backend khả dụng theo logic Service. Nhưng **đường dữ liệu thực tế còn gồm ingress controller, service mesh, proxy, connection pool, external load balancer và kết nối đang mở**.
+For a standard Kubernetes Service, controllers reflect Pod conditions in endpoint objects such as **EndpointSlice**. Unready endpoints are generally excluded from ready backends under Service semantics. However, **actual data paths also involve ingress controllers, service meshes, proxies, connection pools, external load balancers, and already-open connections**.
 
-### Các tầng cần phân biệt
+### Layers to Distinguish
 
-1. **Container readiness probe** có đạt?
-2. **Pod Ready condition** có đạt, có custom readiness gates?
-3. **Service selector** có chọn đúng pod labels?
-4. **EndpointSlice** có địa chỉ/port/conditions phù hợp?
-5. **Service/ingress/mesh/LB** đã nhận thay đổi route và health chưa?
-6. **New requests/connections** có đến backend khỏe không?
-7. **Existing sessions/long-lived connections** có còn đi tới backend cũ không?
-8. **Business response** có đúng từ góc nhìn người dùng không?
+1. Does the **container readiness probe** pass?
+2. Is **Pod Ready** true, including any custom readiness gates?
+3. Does the **Service selector** match the exact pod labels?
+4. Does the **EndpointSlice** list expected addresses, ports, and conditions?
+5. Have **Service/ingress/mesh/LB** picked up route and health changes?
+6. Do **new requests/connections** reach healthy backends?
+7. Do **existing sessions/long-lived connections** still stick to old backends?
+8. Does the **business response** succeed from the user's perspective?
 
-**Readiness không bảo đảm ngắt tức thì mọi kết nối đã tồn tại.** Phụ thuộc network components và giao thức (HTTP keep-alive, WebSocket, gRPC streaming), traffic đang chạy có thể tiếp tục hoặc bị điều phối theo cơ chế riêng. Khi drain/restart, cần phối hợp termination grace, application shutdown và routing nếu service yêu cầu.
+**Readiness does not instantly sever existing open connections.** Depending on network layers and protocols (HTTP keep-alive, WebSockets, gRPC streaming), active traffic may continue or drain per specific proxy rules. During drains/restarts, coordinate termination grace periods, app shutdown hooks, and routing.
 
-### Hai tình huống đối lập
+### Two Opposite Scenarios
 
-- **Pod Not Ready, Service không có endpoint:** Dù process Running, client nhận timeout/503 hoặc lỗi route. Cần xem readiness và số backend còn hoạt động.
-- **Pod Ready nhưng Service selector sai:** Readiness xanh nhưng EndpointSlice trống hoặc chọn nhầm pods; phải sửa Service/discovery/routing theo change policy.
+- **Pod Not Ready, Service has zero endpoints:** Process is Running, yet clients see timeouts/503s or routing errors. Inspect readiness and remaining active backends.
+- **Pod Ready, Service selector wrong:** Readiness is green, yet EndpointSlice is empty or selects wrong pods; fix Service/discovery/routing per change policy.
 
-Không kết luận “readiness probe hỏng” khi vấn đề thật là Service selector hoặc gateway health check.
+Never blame "broken readiness probe" when the actual fault is a Service selector or gateway health check.
 
-## 6. Phân loại lỗi ở điểm khởi động
+## 6. Classifying Failures Along the Startup Path
 
-| Giai đoạn lỗi | Dấu hiệu | Nhánh điều tra |
+| Failure Stage | Signals | Investigation Track |
 | --- | --- | --- |
-| **Scheduling** | Pending, FailedScheduling, quota hoặc node constraint. | Platform: capacity, affinity, taints/tolerations, quota. |
-| **Image pull** | ErrImagePull/ImagePullBackOff. | Registry, image ref, service identity, network. |
-| **Secret/ConfigMap/volume** | CreateContainerConfigError, FailedMount. | Namespace, resource/key refs, CSI, IAM/RBAC, sync status. |
-| **Init step** | Init container error/loop/đợi quá lâu. | Init logs, migration lock, dependency readiness, retries. |
-| **Entrypoint/runtime** | Container exit nhanh, CrashLoopBackOff, exitCode. | Command, permission, executable, code exception, missing env. |
-| **Startup probe** | Startup probe failed, Killing, restart. | Startup duration, path, port, failureThreshold, CPU, dependencies. |
-| **Liveness probe** | App có thể Running rồi bị restart, events Unhealthy/Killing. | Health contract, GC, CPU throttle, endpoint timeout. |
-| **Readiness probe** | Process Running, Ready=False, restartCount không tăng. | Endpoint, container port, app readiness state và dependency. |
-| **Custom readiness gate** | ContainersReady=True, Pod Ready=False. | Gate controller/condition và chính sách được tổ chức định nghĩa. |
-| **Service discovery** | Pod Ready nhưng không được route. | Labels/selectors, EndpointSlice, port/targetPort, ingress/mesh. |
-| **Business readiness** | Probe 200, người dùng vẫn lỗi. | Auth, DB operation, queue, synthetic transaction và routing thực. |
+| **Scheduling** | `Pending`, `FailedScheduling`, quota or node constraints. | Platform: capacity, affinity, taints/tolerations, quotas. |
+| **Image pull** | `ErrImagePull`/`ImagePullBackOff`. | Registry, image ref, service identity, network. |
+| **Secret/ConfigMap/volume** | `CreateContainerConfigError`, `FailedMount`. | Namespace, resource/key refs, CSI, IAM/RBAC, sync status. |
+| **Init step** | Init container error/loop/long wait. | Init logs, migration lock, dependency readiness, retries. |
+| **Entrypoint/runtime** | Fast container exit, `CrashLoopBackOff`, exitCode. | Command, permissions, executable, code exception, missing env. |
+| **Startup probe** | `Startup probe failed`, `Killing`, restarts. | Startup duration, path, port, `failureThreshold`, CPU, dependencies. |
+| **Liveness probe** | App runs then gets restarted; `Unhealthy`/`Killing` events. | Health contract, GC, CPU throttling, endpoint timeout. |
+| **Readiness probe** | Process Running, `Ready=False`, restartCount flat. | Endpoint, container port, app readiness state, dependencies. |
+| **Custom readiness gate** | `ContainersReady=True`, `Pod Ready=False`. | Gate controller/condition and organizational policy. |
+| **Service discovery** | Pod Ready yet unrouted. | Labels/selectors, EndpointSlice, port/targetPort, ingress/mesh. |
+| **Business readiness** | Probe returns 200 while users still fail. | Auth, DB ops, queues, synthetic transactions, live routing. |
 
-Một thông điệp “startup failure” trên dashboard có thể bao hàm cả **chưa tạo được container** và **đã chạy nhưng không bao giờ Ready**. Phân nhánh trước khi đổi application code.
+A dashboard message saying "startup failure" may lump together **container failed to create** and **started yet never Ready**. Triage the stage before modifying application code.
 
-## 7. Bộ quan sát Kubernetes: thu bằng chứng read-only
+## 7. Kubernetes Observation Kit: Gathering Read-Only Evidence
 
-Các lệnh sau minh họa cách đọc **trạng thái và metadata** trên cluster/namespace đã được phép. Đừng chạy lệnh khác hoặc thao tác production chỉ dựa trên bài học. Kết quả có thể chứa tên dịch vụ, image, annotation hoặc dữ liệu cấu hình nội bộ; chỉ chia sẻ phần đã làm sạch theo quyền.
+The commands below illustrate reading **state and metadata** in an authorized cluster/namespace. Do not run other commands or touch production blindly from this lesson. Outputs may include internal service names, images, annotations, or config metadata; sanitize before sharing within authority.
 
-### 7.1. Xác nhận đúng môi trường và workload
+### 7.1. Verify Environment and Workloads
 
 ~~~bash
 kubectl config current-context
@@ -195,9 +195,9 @@ kubectl get replicasets -n <namespace>
 kubectl get service <service-name> -n <namespace>
 ~~~
 
-Kiểm tra **desired/updated/ready/available**, revisions, pod age, node/zone và Service selector. Không chỉ lấy kết quả từ một pod; hãy xem tỷ lệ toàn fleet và các phiên bản khác nhau.
+Inspect **desired/updated/ready/available**, revisions, pod ages, nodes/zones, and Service selectors. Do not inspect only one pod—check fleet-wide ratios and differences across versions.
 
-### 7.2. Đọc Pod status và event
+### 7.2. Read Pod Status and Events
 
 ~~~bash
 kubectl describe pod <pod-name> -n <namespace>
@@ -205,35 +205,35 @@ kubectl get pod <pod-name> -n <namespace> -o yaml
 kubectl get events -n <namespace> --sort-by=.lastTimestamp
 ~~~
 
-**Cảnh báo:** Pod YAML và describe có thể chứa env literals hoặc annotations nhạy cảm; không copy nguyên văn vào kênh incident rộng. Khi cần xem cụ thể env/Secret refs, dùng quyền thích hợp và **redact** trước khi chia sẻ; không in toàn bộ giá trị secret.
+**Warning:** Pod YAML and `describe` can expose env literals or sensitive annotations; never paste verbatim into wide incident channels. Where env/Secret refs must be checked, use proper access and **redact** before sharing; never print secret values.
 
-Trong kết quả, tập trung vào:
-- **PodScheduled / Initialized / ContainersReady / Ready** và readiness gates.
-- Init container state/Last State và logs liên quan.
-- Container Waiting/Running/Terminated, Last State reason và restartCount.
-- Events như FailedScheduling, FailedMount, BackOff, Unhealthy, Killing.
-- **Probes** path, port, timing và event reason theo đúng container.
-- **Timestamp** của lần khởi động, chuyển trạng thái và thời điểm lỗi.
+Focus on:
+- **`PodScheduled` / `Initialized` / `ContainersReady` / `Ready`** and readiness gates.
+- Init container state/Last State and logs.
+- Container Waiting/Running/Terminated, Last State reason, and `restartCount`.
+- Events like `FailedScheduling`, `FailedMount`, `BackOff`, `Unhealthy`, `Killing`.
+- **Probes** path, port, timing, and event reason for each exact container.
+- **Timestamps** for starts, state transitions, and errors.
 
-### 7.3. Thu logs đúng container, đúng lượt
+### 7.3. Collect Logs for the Right Container and Run
 
 ~~~bash
-# Log container hiện tại.
+# Current container logs.
 kubectl logs <pod-name> -n <namespace> -c <container-name> \
   --timestamps --tail=200
 
-# Log lần chạy trước nếu container đã restart và dữ liệu còn.
+# Previous run logs if container restarted and logs remain.
 kubectl logs <pod-name> -n <namespace> -c <container-name> \
   --previous --timestamps --tail=200
 
-# Log init container được chỉ định.
+# Specific init container logs.
 kubectl logs <pod-name> -n <namespace> -c <init-container-name> \
   --timestamps --tail=200
 ~~~
 
-**Previous logs** hữu ích khi startup exception khiến container sống rất ngắn. Nhưng không phải luôn có bản cũ: pod có thể đã thay, log rotate hoặc không có lần restart. Khi đó dùng central logging và trace đúng quyền.
+**Previous logs** help when startup exceptions kill containers quickly, though they are unavailable if pods were replaced, logs rotated, or no prior run existed. Use authorized central logging and traces instead.
 
-### 7.4. Kiểm tra Service và EndpointSlice
+### 7.4. Inspect Service and EndpointSlices
 
 ~~~bash
 kubectl describe service <service-name> -n <namespace>
@@ -242,9 +242,9 @@ kubectl get endpointslices -n <namespace> \
 kubectl describe endpointslice <endpointslice-name> -n <namespace>
 ~~~
 
-EndpointSlice chứa **địa chỉ, ports và endpoint conditions**, có thể gồm ready/serving/terminating tùy trạng thái và phiên bản. Diễn giải cần tính đến Service config, pod termination và network layer. **Không in URL chứa token hoặc header xác thực** khi thử từ góc nhìn client.
+EndpointSlice contains **addresses, ports, and endpoint conditions** (such as ready/serving/terminating depending on state and version). Interpret alongside Service config, pod termination, and network layers. **Never print URLs containing tokens or auth headers** during client-perspective checks.
 
-### 7.5. Đối chiếu Deployment rollout
+### 7.5. Correlate Deployment Rollouts
 
 ~~~bash
 kubectl describe deployment <deployment-name> -n <namespace>
@@ -252,31 +252,31 @@ kubectl rollout history deployment/<deployment-name> -n <namespace>
 kubectl get pods -n <namespace> -o wide
 ~~~
 
-Chú ý:
-- Pod thuộc revision nào và cách rollout tạo Pod mới?
-- Ready replicas/available replicas có đạt mức an toàn trong quá trình triển khai?
-- Pod mới không Ready khiến rollout bị kẹt hay pod cũ đang được giảm?
-- Có condition **ProgressDeadlineExceeded** trên Deployment không? Đó là tín hiệu controller không đạt tiến triển theo deadline, **không phải nguyên nhân gốc**.
-- Có khác biệt về probe/config/namespace/service account/node ở nhóm lỗi?
+Check:
+- Which revision each pod belongs to and how the rollout creates new pods.
+- Whether ready/available replicas stay at safe capacity during rollout.
+- Whether unready new pods block rollout or old pods are prematurely scaled down.
+- Whether Deployment shows **`ProgressDeadlineExceeded`**. That indicates the controller missed progress deadlines—**not the root cause**.
+- Whether probe/config/namespace/service account/node differs in the failing group.
 
-## 8. Lựa chọn đúng log, metric và phép thử
+## 8. Choosing the Right Logs, Metrics, and Tests
 
-Khi app không Ready, cần kết hợp **hành vi bên trong process** và **điều kiện từ bên ngoài**, tránh chỉ “curl /health”.
+When an app is unready, combine **in-process behavior** with **external conditions** instead of just running `curl /health`.
 
-| Nguồn dữ kiện | Trả lời câu hỏi | Giới hạn |
+| Evidence Source | Question Answered | Limitations |
 | --- | --- | --- |
-| App startup logs | Đã đến mốc nạp config, kết nối, cache, route chưa? | Có thể bị sampling hoặc thiếu thời điểm; tránh log secrets. |
-| Init container logs | Migration/init/bootstrap đang làm gì? | Main container có thể chưa chạy. |
-| Startup duration histogram | Cold start thực mất bao lâu theo version/zone? | P99 quan trọng hơn một lần thử thành công. |
-| Readiness transition metrics | Pod chuyển Not Ready→Ready/Ready→Not Ready khi nào? | Không chứng minh routing hoặc business healthy. |
-| Probe events | Probe nào fail, vì lý do gì, gần với restart không? | Error message có thể gộp timeout/network/app response. |
-| Dependency traces | App đang chờ bước DNS, TLS, DB auth, connection pool hay query? | Phải có trace context; sampling có thể bỏ sót. |
-| DNS/network telemetry | Tên có resolve đúng, route/network policy hợp lệ? | Không chứng minh credential hoặc application semantics. |
-| DB/cache/provider health | Downstream đang down, chậm, auth reject hay quá tải? | Healthy dashboard tổng thể có thể che lỗi theo tenant/vùng. |
-| Service/EndpointSlice/mesh | Backend có được chọn và route đúng không? | Existing connections có thể còn theo route cũ. |
-| Synthetic transaction | Người dùng thực hiện được luồng trọng yếu không? | Một test có thể bỏ sót cohort/tenant và dữ liệu tồn. |
+| App startup logs | Did it pass config load, connect, cache, routes? | May be sampled or miss timestamps; avoid logging secrets. |
+| Init container logs | What is migration/init/bootstrap doing? | Main container has not started yet. |
+| Startup duration histogram | How long is actual cold start by version/zone? | p99 matters far more than one lucky run. |
+| Readiness transition metrics | When did pods flip Not Ready↔Ready? | Does not prove routing or business health. |
+| Probe events | Which probe failed, why, and near any restart? | Error string may lump timeout/network/app response. |
+| Dependency traces | Is startup waiting on DNS, TLS, DB auth, pool, or query? | Requires trace context; sampling can miss outliers. |
+| DNS/network telemetry | Do names resolve cleanly and routes/policies allow traffic? | Does not prove credentials or app semantics. |
+| DB/cache/provider health | Is downstream down, slow, rejecting auth, or overloaded? | Overall green dashboard can hide tenant/region failures. |
+| Service/EndpointSlice/mesh | Are backends selected and routed accurately? | Existing connections may stay on old routes. |
+| Synthetic transactions | Can a user complete critical journeys? | One synthetic check can miss cohorts/tenants and backlog. |
 
-### Mẫu startup milestones an toàn
+### Safe Startup Milestones Example
 
 ~~~text
 10:12:08.120Z  startup_phase=config_validation outcome=success
@@ -288,156 +288,156 @@ Khi app không Ready, cần kết hợp **hành vi bên trong process** và **đ
 10:12:19.500Z  readiness_state=true version=r42
 ~~~
 
-Không log password, connection string có credential, access token, session cookie hoặc payload người dùng. Các **reason codes và mốc pha** thường đủ để chẩn đoán vị trí bị kẹt.
+Never log passwords, connection strings containing credentials, access tokens, session cookies, or user payloads. **Reason codes and phase milestones** usually suffice to pinpoint where startup stalled.
 
-## 9. Lỗi cấu hình, secret và thiếu biến môi trường
+## 9. Misconfigurations, Secrets, and Missing Environment Variables
 
-Lỗi startup có thể do config/schema hoặc quyền chứ không phải process code. Một Deployment r42 yêu cầu DB_HOST, DB_USER và secret reference nhưng manifest chỉ cung cấp tên cũ.
+Startup failures often come from config/schemas or permissions rather than process logic. Release `r42` may expect `DB_HOST`, `DB_USER`, and a secret reference while the manifest injects legacy names.
 
-### Dấu hiệu cần phân biệt
+### Signals to Separate
 
-1. **Thiếu key env tại runtime:** app báo missing required setting, có thể exit 1; previous log chứa tên khóa.
-2. **Secret reference không tồn tại:** container chưa khởi tạo đúng, events có thông tin config error.
-3. **Secret có tồn tại nhưng app không nạp:** sai namespace, key, envFrom naming, source sync hoặc cơ chế reload.
-4. **Credential không hợp lệ:** process start nhưng DB/IDP trả lỗi auth, readiness có thể fail.
-5. **Rotation chưa đồng bộ:** một số pod mới dùng phiên bản khác pod cũ; connection mới lỗi khi credential cũ bị revoke.
-6. **Trust/TLS failure:** CA bundle, hostname, mTLS identity, expiry hoặc thời gian đồng bộ sai.
-7. **Config precedence:** file/env/flags/remote config ghi đè nhau, app dùng endpoint khác mong đợi.
+1. **Missing env key at runtime:** app logs missing required setting and may exit 1; previous logs name the key.
+2. **Missing Secret reference:** container fails creation; events report config errors.
+3. **Secret exists, app fails to load:** wrong namespace, key, `envFrom` naming, source sync, or reload mechanism.
+4. **Invalid credential:** process starts, yet DB/IDP rejects auth and readiness fails.
+5. **Unsynchronized rotation:** newer pods load a different version from older pods; new connections fail after old credential revocation.
+6. **Trust/TLS failure:** CA bundle, hostname, mTLS identity, expiry, or clock sync error.
+7. **Config precedence:** file/env/flags/remote config override each other so the app hits an unexpected endpoint.
 
-### Thu bằng chứng mà không lộ secret
+### Gathering Evidence Without Leaking Secrets
 
-- So sánh **tên khóa/reference**, source config revision và application version.
-- Kiểm tra Kubernetes events, metadata Secret/ConfigMap, sync controller conditions.
-- Hỏi IAM/Secrets Owner về permission/expiry/version trong hệ thống có quyền.
-- Xác minh **new connection authentication outcome**, không in credential.
-- Không dùng lệnh in toàn bộ environment, Secret YAML/base64 hay private key vào incident chat.
-- Không tắt TLS verify, chuyển Secret sang ConfigMap hoặc dùng credential của người khác để làm dashboard xanh.
+- Compare **key/reference names**, source config revisions, and app versions.
+- Check Kubernetes events, Secret/ConfigMap metadata, and sync controller conditions.
+- Ask the IAM/Secrets Owner to check permissions/expiry/version in the authorized store.
+- Verify **new connection auth outcomes** without printing credentials.
+- Never run commands dumping full environments, Secret YAML/base64, or private keys into incident chat.
+- Never disable TLS verify, move Secrets to ConfigMaps, or borrow someone else's credentials to turn dashboards green.
 
-**Secret tồn tại không chứng minh app đã sử dụng đúng phiên bản.** Đặc biệt env injected khi container start không tự refresh theo thay đổi Secret/ConfigMap; file projection có thể cập nhật sau một độ trễ nhưng app phải hỗ trợ reload hoặc restart có kiểm soát.
+**A Secret existing does not prove the app uses the right version.** Specifically, startup-injected env vars do not auto-refresh on Secret/ConfigMap edits; projected files update after sync delay only if the app reloads them or undergoes controlled restart.
 
-## 10. DNS, service discovery, network và TLS trước readiness
+## 10. DNS, Service Discovery, Networking, and TLS Before Readiness
 
-Ứng dụng có thể bị kẹt ở bước tìm dependency, dù dependency thực tế vẫn hoạt động ở nơi khác.
+Applications can stall locating dependencies even when those dependencies work elsewhere.
 
-### Các failure mode
+### Failure Modes
 
-| Nhóm | Triệu chứng | Hướng kiểm tra |
+| Category | Symptoms | Investigation Direction |
 | --- | --- | --- |
-| **DNS resolve** | Name resolution failed, NXDOMAIN hoặc timeout. | Hostname, search domain, service name/namespace, DNS service health. |
-| **Service selector/endpoints** | Pod Ready nhưng Service không tìm thấy backend. | Selector/labels, EndpointSlice, readiness và target port. |
-| **Network route/policy** | Connection timeout, reset hoặc refused theo vùng. | Route, NetworkPolicy, firewall, listener port, egress identity. |
-| **TLS certificate/CA** | Handshake failed, unknown CA, cert expired, hostname mismatch. | Expiry, issuer, chain, SNI/trust, không tắt verify. |
-| **mTLS/service mesh** | Proxy sidecar chưa Ready, identity/trust chưa đồng nhất. | Mesh configuration, sidecar startup/readiness và policy. |
-| **Provider rate limit** | 429/503 khi nhiều pod cùng initialize. | Quota, concurrency, retry/backoff/jitter, vùng. |
-| **Auth/IAM** | 401/403/AccessDenied dù TCP thành công. | Credential version, audience, role, provider auth logs. |
+| **DNS resolution** | Name resolution failed, `NXDOMAIN`, or timeout. | Hostname, search domain, service/namespace name, DNS health. |
+| **Service selector/endpoints** | Pod Ready, yet Service sees no backends. | Selectors/labels, EndpointSlices, readiness, targetPort. |
+| **Network route/policy** | Connection timeout, reset, or refused by region. | Routes, NetworkPolicies, firewalls, listener ports, egress identity. |
+| **TLS cert/CA** | Handshake failed, unknown CA, expired cert, hostname mismatch. | Expiry, issuer, chain, SNI/trust; never disable verification. |
+| **mTLS/service mesh** | Sidecar proxy unready; identity/trust mismatched. | Mesh config, sidecar startup/readiness, policies. |
+| **Provider rate limits** | 429/503 when many pods initialize together. | Quotas, concurrency, retry/backoff/jitter, region. |
+| **Auth/IAM** | 401/403/`AccessDenied` despite TCP success. | Credential version, audience, role, provider auth logs. |
 
-### Phân biệt ba lỗi kết nối
+### Separating Three Connection Errors
 
-- **Connection refused:** địa chỉ và route có thể tới nơi nhưng không có listener thích hợp hoặc kết nối bị từ chối.
-- **Connection timeout:** có thể là mất đường đi, policy, quá tải hoặc endpoint không phản hồi; chưa đủ kết luận DNS hay auth.
-- **TLS/auth rejection:** có kết nối đến một bước giao thức nhưng identity/trust/permission không đạt.
+- **Connection refused:** IP and route reached the target, yet no matching listener accepted the port or connection was rejected.
+- **Connection timeout:** broken route, policy drop, overload, or unresponsive endpoint; not proof of DNS or auth alone.
+- **TLS/auth rejection:** connection reached handshake/protocol layer, yet identity/trust/permissions failed.
 
-Đừng dùng “ping thành công” làm bằng chứng HTTP/gRPC/TLS và nghiệp vụ thành công; kiểm tra ở **đúng giao thức, từ đúng vị trí mạng và bằng phương thức có quyền**.
+Never treat "ping succeeded" as proof that HTTP/gRPC/TLS and business flows work; test at the **exact protocol, network vantage point, and authorized path**.
 
-## 11. Database: sẵn sàng kết nối khác với sẵn sàng dùng schema
+## 11. Database: Ready to Connect Differs from Ready to Use Schema
 
-Database health endpoint trả OK không có nghĩa ứng dụng đã có:
-- user/role với quyền đúng;
-- schema và migration tương thích;
-- connection pool có headroom;
-- dữ liệu tham chiếu/cache cần để phục vụ;
-- transaction isolation phù hợp và lock contention trong ngưỡng;
-- khả năng thực thi query thật theo SLA.
+A database health endpoint returning OK does not guarantee the app has:
+- a user/role with right permissions;
+- compatible schema and migrations;
+- connection-pool headroom;
+- required reference/seed data or caches;
+- safe transaction isolation and acceptable lock contention;
+- ability to execute real queries within SLA.
 
-### Phân biệt giai đoạn kết nối
+### Separating Connection Stages
 
-| Giai đoạn | Lỗi điển hình | Người cần tham gia |
+| Stage | Typical Error | Who Must Join |
 | --- | --- | --- |
 | DNS/connect | Wrong host, timeout, route. | Platform/Network/DBA. |
-| TLS/auth | Cert chain, password rotated, IAM token expired. | DBA/IAM/Security. |
-| Connection pool | Connections exhausted, checkout wait quá dài. | App TL và DB Owner. |
-| Schema compatibility | Column/table thiếu, version app-schema không khớp. | App Lead, DBA/Data Owner. |
-| Migration bootstrap | Lock/migration chạy quá lâu hoặc thất bại. | Migration Owner, DBA, TL. |
-| First useful query | Query timeout, permission, lock hoặc dữ liệu lỗi. | DBA, Service Owner, Business Owner. |
+| TLS/auth | Cert chain, rotated password, expired IAM token. | DBA/IAM/Security. |
+| Connection pool | Connections exhausted, long checkout wait. | App TL and DB Owner. |
+| Schema compatibility | Missing column/table, app-schema version mismatch. | App Lead, DBA/Data Owner. |
+| Migration bootstrap | Lock/migration stalled or failed. | Migration Owner, DBA, TL. |
+| First useful query | Query timeout, permissions, locks, corrupt data. | DBA, Service Owner, Business Owner. |
 
-### Cẩn trọng với migration trong startup
+### Caution with Startup Migrations
 
-Nếu mỗi replica đều chạy schema migration khi khởi động, nhiều pod có thể tranh cùng migration lock hoặc phụ thuộc vào một migration đang thất bại. Một số migration thay đổi dữ liệu không thể rollback đơn giản. **Không kill migration, drop lock hoặc chạy lại thủ công** khi chưa biết trạng thái commit và phê duyệt Data Owner. Trong incident, tách trách nhiệm:
-- Migration Owner/DBA xác minh tiến triển, lock và tính tương thích.
-- App TL xác định startup cần block đến giai đoạn nào.
-- IC điều phối lựa chọn giảm tác động, thời gian và truyền thông.
-- Operator chỉ thay đổi production theo runbook/approval.
+If every replica runs schema migrations on startup, pods contend on migration locks or block on a failing migration. Some data migrations cannot roll back cleanly. **Never kill a migration, drop locks, or rerun manually** without knowing commit state and getting Data Owner approval. During an incident, separate duties:
+- Migration Owner/DBA checks progress, locks, and compatibility.
+- App TL defines which stage startup must block until.
+- IC coordinates impact options, timelines, and comms.
+- Operator mutates production only per runbook/approval.
 
-Khởi động “thành công” sau khi bỏ kiểm tra schema có thể khiến app ghi dữ liệu sai. Guardrail dữ liệu quan trọng hơn màu xanh của readiness.
+Getting startup "green" by skipping schema checks can cause corrupt writes. Data safety guardrails outrank green readiness indicators.
 
-## 12. Khi dependency chưa sẵn sàng: fail-fast, retry hay degrade?
+## 12. When a Dependency Is Unready: Fail-Fast, Retry, or Degrade?
 
-Ba cách tiếp cận có ưu và rủi ro riêng; không có một đáp án áp dụng cho mọi dependency.
+All three patterns carry pros and risks; no single choice fits every dependency.
 
-### Fail-fast
+### Fail-Fast
 
-App cố kết nối và **thoát process** nếu dependency không có mặt. Có thể hợp lý nếu không còn cách chạy an toàn, nhưng nếu dependency chỉ chậm vài giây, toàn bộ fleet có thể restart storm và connection storm.
+The app tries connecting and **exits the process** if the dependency is missing. Reasonable when safe execution is impossible, yet a brief 2-second dependency hiccup can unleash fleet-wide restart storms and connection storms.
 
-### Retry tại startup
+### Startup Retries
 
-App chờ và thử lại trong **ngân sách thời gian hữu hạn**, có timeout, exponential backoff/jitter và observability. Cần tránh:
-- retry đồng loạt không jitter;
-- giữ init container mãi mà không có alert/escalation;
-- startup deadline quá ngắn so với dependency warmup;
-- startup deadline quá dài khiến rollout đứng mà không phát hiện;
-- retries không idempotent hoặc tạo tác dụng phụ dữ liệu.
+The app waits and retries within a **bounded time budget** using timeouts, exponential backoff/jitter, and observability. Avoid:
+- synchronized retries without jitter;
+- init containers hanging forever without alerts/escalation;
+- startup deadlines shorter than dependency warmup;
+- startup deadlines so long that rollouts hang silently;
+- non-idempotent retries creating data side effects.
 
-### Degraded mode
+### Degraded Mode
 
-App cho phép một phần chức năng chạy khi dependency tùy chọn down. Cần quy định rõ **khả năng nào vẫn an toàn**, thông điệp/HTTP status theo nghiệp vụ, và giám sát degraded functionality. Không degrade bằng cách bỏ kiểm tra authorization, đọc/ghi sai dữ liệu hoặc tự retry thanh toán.
+The app serves partial functionality while an optional dependency is down. Explicitly define **which features stay safe**, business-appropriate HTTP statuses/messages, and degraded-mode metrics. Never degrade by skipping authorization checks, reading/writing wrong data, or blindly retrying payments.
 
-### Bảng ra quyết định
+### Decision Matrix
 
-| Dependency | Nếu down thì sao? | Khả năng phản ứng |
+| Dependency | What If It Is Down? | Possible Response |
 | --- | --- | --- |
-| DB bắt buộc cho mọi request ghi. | Có nguy cơ request đều thất bại hoặc sai tính toàn vẹn. | Readiness có thể false; cần điều tiết traffic và thông tin rõ. |
-| Cache có fallback và DB còn capacity. | Có thể chậm nhưng phục vụ được. | Tiếp tục Ready với degraded metric và rate protection nếu phù hợp. |
-| Analytics/telemetry ngoài đường găng. | Không nên làm checkout hoàn toàn dừng. | Queue/log/skip theo design, không chặn readiness. |
-| Payment provider để tạo giao dịch. | Chức năng thanh toán không hoạt động, không được tạo kết quả giả. | Degrade UI/flow, báo tạm ngưng, idempotency và owner nghiệp vụ. |
-| Feature config service bị ngắt. | Tùy có thể dùng last-known-good an toàn hay không. | Có giới hạn TTL, nguồn đã xác thực, không dùng giá trị bí mật hết hạn. |
-| Model/asset bắt buộc cho inference. | Không thể tạo kết quả chính xác. | Startup/readiness gating tới khi load xong; SLO và capacity cần giám sát. |
+| DB required for all writes. | All write requests fail or risk integrity. | Readiness may go false; throttle traffic and communicate clearly. |
+| Cache with fallback while DB has headroom. | Slower yet still functional. | Stay Ready with degraded metrics and rate protection if safe. |
+| Non-critical analytics/telemetry. | Should not halt checkout entirely. | Queue/log/skip per design without gating readiness. |
+| Payment provider for transaction creation. | Payment cannot run; never fake success. | Degrade UI/flow, show temporary pause, enforce idempotency and business ownership. |
+| Feature config service unreachable. | Depends on safe last-known-good support. | Bounded TTL, authenticated source; never reuse expired secrets. |
+| Model/asset mandatory for inference. | Cannot produce accurate predictions. | Gate startup/readiness until loaded; monitor SLOs and capacity. |
 
-**Liveness không nên giết cả fleet chỉ vì dependency ngắn hạn down** nếu process vẫn có thể tự hồi phục. Readiness có thể chặn traffic khi thật sự không đáp ứng contract nhưng cũng cần tránh cả fleet bị đánh dấu không Ready do dependency tùy chọn.
+**Liveness should not kill the entire fleet over a short dependency outage** if processes can recover once it returns. Readiness can block traffic when safety contracts fail, while avoiding gating the whole fleet on optional dependencies.
 
-## 13. Connection storm và vòng phản hồi khi restart
+## 13. Connection Storms and Restart Feedback Loops
 
 ~~~mermaid
 flowchart TD
-    A["DB/cache/provider tạm chậm hoặc lỗi"] --> B["Nhiều app khởi động cùng lúc"]
-    B --> C["Connection/retry/cache warmup đồng loạt"]
-    C --> D["Dependency càng quá tải"]
-    D --> E["Startup/readiness kéo dài"]
-    E --> F{"Probe/lifecycle policy"}
-    F -- "Liveness hoặc startup kill" --> G["Container restart và lại warmup"]
+    A["DB/cache/provider briefly slow or failing"] --> B["Many apps start simultaneously"]
+    B --> C["Concurrent connections, retries, and cache warmups"]
+    C --> D["Dependency overloaded further"]
+    D --> E["Startup/readiness durations stretch"]
+    E --> F{"Probe / lifecycle policy"}
+    F -- "Liveness or startup kills" --> G["Container restarts and warms up again"]
     G --> B
-    F -- "Readiness fail" --> H["Ready capacity giảm, traffic dồn replica còn lại"]
-    H --> I["Replica khỏe cũng dễ quá tải"]
+    F -- "Readiness fails" --> H["Ready capacity drops; traffic shifts to survivors"]
+    H --> I["Healthy replicas overload too"]
     I --> C
-    E --> J["IC/TL cần điều tiết, đo và chọn mitigation an toàn"]
+    E --> J["IC/TL must throttle, measure, and choose safe mitigation"]
 ~~~
 
-### Cắt vòng phản hồi bằng cách nào?
+### How to Break the Feedback Loop
 
-- **Giảm áp lực:** giới hạn concurrency/retry, traffic admission, canary/rolling startup, tránh đồng loạt restart.
-- **Phân loại dependency:** readiness chỉ phụ thuộc các điều kiện tối thiểu an toàn.
-- **Ổn định startup:** bounded retries, backoff có jitter, timeouts, pool cap, tránh tạo nhiều session cùng lúc.
-- **Bảo vệ capacity:** giữ replica khỏe, kiểm tra maxUnavailable/maxSurge và khả năng zone/node.
-- **Kiểm soát tác dụng phụ:** startup/migration/queue retry phải idempotent hoặc có cơ chế reconciliation.
-- **Theo dõi dependency:** không chuyển toàn bộ traffic sang một nơi vừa hồi phục mà chưa đo headroom.
+- **Reduce pressure:** cap concurrency/retries, admission control, canary/rolling startup, avoid simultaneous fleet restarts.
+- **Classify dependencies:** readiness depends solely on minimum safety conditions.
+- **Stabilize startup:** bounded retries, jittered backoff, timeouts, pool caps, avoid mass session creation.
+- **Protect capacity:** preserve healthy replicas; check `maxUnavailable`/`maxSurge` and zone/node headroom.
+- **Control side effects:** startup/migration/queue retries must be idempotent or reconciled.
+- **Watch dependencies:** never swing full traffic back onto a just-recovered dependency without checking headroom.
 
-Tăng số pod không nhất thiết giúp nếu tất cả pod đều chờ cùng một database. Nó có thể nhân số kết nối và làm database tệ hơn.
+Adding more pods rarely helps if every pod waits on the same database—it multiplies connection attempts and worsens DB saturation.
 
-## 14. Thiết kế probe phù hợp với thực tế khởi động
+## 14. Designing Probes Around Real Startup Behavior
 
-Ví dụ cấu hình dưới đây là **minh họa hình dạng**, không phải cấu hình khuyến nghị chung cho mọi dịch vụ.
+The configuration below illustrates **shape only**, not universal settings for every service.
 
 ~~~yaml
-# Ví dụ giả định cho HTTP API trên Kubernetes.
+# Hypothetical example for a Kubernetes HTTP API.
 containers:
   - name: checkout-api
     image: registry.example/checkout:r42
@@ -467,219 +467,219 @@ containers:
       successThreshold: 2
 ~~~
 
-Ở ví dụ, startup được dành ngân sách kiểm tra cỡ **36 × 5 giây**, còn thời gian thực phụ thuộc scheduling và timeout; không chép giá trị cho hệ thống khác. **successThreshold** của readiness có thể giảm flapping nhưng cũng kéo dài thời gian phục hồi Ready. Trong triển khai thật, cần cân đối:
-- phân phối cold-start p50/p95/p99 và warmup theo loại node;
-- dependency startup bình thường mất bao lâu;
-- lưu lượng và giới hạn CPU/memory;
-- số replica và mức dư địa capacity;
-- thời gian phát hiện process thực sự bị treo;
-- semantics của từng endpoint (HTTP/TCP/exec/gRPC theo ứng dụng);
-- mục tiêu SLO và alert về startup vượt ngưỡng.
+Here, startup gets roughly **36 × 5 seconds** of check budget, with actual wall-clock duration dependent on scheduling and timeouts; never copy these numbers blindly. Readiness `successThreshold` dampens flapping at the cost of slower Ready recovery. Tune in real deployments based on:
+- cold-start p50/p95/p99 and warmup across node types;
+- normal dependency startup duration;
+- traffic and CPU/memory limits;
+- replica count and spare capacity margin;
+- acceptable time to detect genuinely hung processes;
+- endpoint semantics (HTTP/TCP/exec/gRPC per app);
+- SLO targets and startup-budget alerts.
 
-### Các hình thức kiểm tra
+### Check Types
 
-- **HTTP GET:** có thể xác minh ứng dụng trả status phù hợp trên path/port được cấu hình.
-- **TCP socket:** biết port chấp nhận kết nối TCP, **chưa chứng minh application-level readiness**.
-- **exec:** chạy lệnh trong container; cần chú ý chi phí và quyền, tránh lệnh gây tác dụng phụ hoặc in secrets.
-- **gRPC health:** dùng giao thức/health service phù hợp khi nền tảng/runtime hỗ trợ, xác minh service name và cổng.
+- **HTTP GET:** verifies the app returns valid status on configured path/port.
+- **TCP socket:** verifies port accepts TCP—**does not prove app-level readiness**.
+- **`exec`:** runs a command inside the container; weigh CPU overhead and permissions, and avoid commands with side effects or secret output.
+- **gRPC health:** uses gRPC health checking protocol where supported; verify service name and port.
 
-Một TCP probe thành công vì cổng mở trong khi DB chưa kết nối **không có nghĩa API đã sẵn sàng thực hiện checkout**. Một HTTP readiness endpoint 200 nhưng luôn trả OK cũng không bảo vệ người dùng.
+A passing TCP probe because the socket opened before DB connections succeeded **does not mean the API can process checkouts**. An HTTP readiness endpoint hardcoded to return 200 protects nobody.
 
-## 15. Readiness flapping: tại sao Ready thay đổi liên tục?
+## 15. Readiness Flapping: Why Ready Oscillates Continuously
 
-**Flapping** là trạng thái liên tục chuyển Ready↔Not Ready. Hệ quả có thể là endpoints churn, giảm capacity tạm thời, traffic dồn vào số replica còn lại và bất ổn load balancing.
+**Flapping** is rapid toggling between Ready and Not Ready, causing endpoint churn, temporary capacity drops, load shifts onto survivors, and load-balancer instability.
 
-### Nguyên nhân phổ biến
+### Common Causes
 
-- Probe quá nhạy so với GC pause, CPU throttling hoặc thread pool busy.
-- Health endpoint đang chờ dependency chậm với timeout bằng hoặc cao hơn probe timeout.
-- Dependency có lỗi ngắn hạn/flaky, readiness trực tiếp phản ánh từng lần lỗi.
-- Cache/connection pool warmup theo chu kỳ.
-- App readiness state chưa được đồng bộ đúng giữa các worker.
-- Node network jitter, TLS handshake hoặc DNS intermittent.
-- Sidecar/proxy hoặc readiness gate chưa đạt ổn định.
+- Probes overly sensitive relative to GC pauses, CPU throttling, or busy thread pools.
+- Health endpoints calling slow dependencies with timeouts >= probe timeout.
+- Flaky dependencies mirrored directly per probe check.
+- Periodic cache or connection-pool warmups.
+- Unsynchronized readiness state across internal app workers.
+- Node network jitter, TLS handshake stalls, or intermittent DNS.
+- Unstable sidecars, proxies, or custom readiness gates.
 
-### Chẩn đoán
+### Diagnosis
 
-1. Vẽ thời gian Ready/Not Ready cùng error rate, CPU, GC, probe failures và dependency latency.
-2. Xem **events thật** thay vì chỉ snapshot pod ở một thời điểm.
-3. Phân biệt Not Ready do probe với do custom gate/sidecar.
-4. So sánh endpoints và traffic theo thời gian, không coi mọi request đều ngừng tức thì.
-5. Xem thời gian probe, success/failure thresholds, initialDelay và startup probe nếu liên quan.
-6. Đánh giá thay đổi contract/threshold **bằng số liệu đo**, có approver/guardrail; không chỉnh tất cả probes để “hết đỏ”.
+1. Plot Ready/Not Ready transitions alongside error rates, CPU, GC, probe failures, and dependency latency.
+2. Read **actual events** rather than one point-in-time pod snapshot.
+3. Separate probe-driven Not Ready from custom readiness gates or sidecars.
+4. Track endpoints and traffic over time; do not assume connections drop instantly.
+5. Inspect probe intervals, success/failure thresholds, `initialDelaySeconds`, and `startupProbe`.
+6. Evaluate contract/threshold changes **with measured data**, approval, and guardrails—never relax all probes just to "turn red green."
 
-### Khi nên giữ Not Ready?
+### When Should a Pod Stay Not Ready?
 
-Nếu pod có thể ghi dữ liệu sai hoặc trả kết quả giả vì dependency cốt lõi chưa an toàn, giữ Not Ready là **biện pháp bảo vệ đúng**, dù tạm giảm capacity. IC cần dùng biện pháp khác để giảm tác động người dùng, không phá điều kiện an toàn.
+If serving requests could corrupt data or return fake success because a core dependency is unsafe, staying Not Ready is the **right protection**, despite capacity loss. The IC must use other controls to mitigate user impact without breaking safety gates.
 
-## 16. Rollout không tiến triển: phân biệt nguyên nhân với hậu quả
+## 16. Stalled Rollouts: Distinguishing Causes from Effects
 
-Một Deployment có thể bị kẹt vì pod mới chưa Ready, trong khi pod cũ còn đang phục vụ. **ProgressDeadlineExceeded** là dấu hiệu rollout chưa tiến theo deadline, không chỉ ra gốc là code, probe, image, IAM hay dependency.
+A Deployment can stall because new pods fail readiness while old pods keep serving. **`ProgressDeadlineExceeded`** signals that the rollout failed to progress within its deadline—it does not reveal whether code, probes, images, IAM, or dependencies caused it.
 
-### Những dữ kiện cần lấy
+### Facts to Collect
 
-- Desired/current/updated/ready/available replicas theo revision.
-- Lịch rollout, image/config revision và Pod start times.
-- Trạng thái readiness theo version, node/zone và container.
-- Progressing/Available conditions và events.
-- Cấu hình chiến lược rollout như **maxSurge, maxUnavailable, minReadySeconds** và pod disruption constraints theo workload.
-- Số replica cũ còn đủ phục vụ traffic và nguy cơ khi tiếp tục thay.
-- Cơ sở dữ liệu hoặc event schema có tương thích với bản cũ khi pause/rollback hay không?
+- Desired/current/updated/ready/available replicas per revision.
+- Rollout history, image/config revisions, and Pod start times.
+- Readiness state by version, node/zone, and container.
+- `Progressing`/`Available` conditions and events.
+- Strategy settings like **`maxSurge`, `maxUnavailable`, `minReadySeconds`**, and PodDisruptionBudgets.
+- Whether remaining old replicas have enough capacity and risk if replaced.
+- Whether database or event schemas remain compatible with the old version on pause/rollback.
 
-### Rủi ro hành động sai
+### Risks of Wrong Actions
 
-- **Pause rollout** có thể giữ nguyên tỷ lệ bản đang chạy nhưng không làm pod lỗi tự trở nên Ready.
-- **Rollback** có thể quay lại version không còn tương thích với schema hoặc credential đã rotate.
-- **Scale lên nhiều pod** có thể tăng startup storm hoặc tăng áp lực DB.
-- **Xóa tất cả pod cũ** khi bản mới chưa Ready có thể đưa Service về 0 endpoint.
-- **Hạ ngưỡng readiness tùy tiện** có thể gửi traffic vào bản mới chưa bảo đảm tính đúng đắn.
+- **Pausing rollout** holds current proportions without making broken pods Ready.
+- **Rolling back** can fail against new schemas or rotated credentials.
+- **Scaling up more pods** can amplify startup storms or DB saturation.
+- **Deleting all old pods** before new ones are Ready drops Service endpoints to zero.
+- **Lowering readiness thresholds arbitrarily** routes traffic to unsafe new pods.
 
-Đối với SEV cao, IC cần chủ động giữ capacity khỏe và làm rõ **điều kiện an toàn cho từng phương án** trước khi Operator thực thi.
+For high-SEV incidents, the IC actively preserves healthy capacity and clarifies **safety conditions for each option** before the Operator acts.
 
-## 17. Tổ chức Incident Command cho sự cố startup/readiness
+## 17. Incident Command Organization for Startup/Readiness Incidents
 
-Trong incident, nhiều người có thể cùng kiểm tra pod. Nếu không phân vai, cả nhóm dễ nhìn cùng một log, trong khi chưa ai kiểm tra **Service có endpoint hay không** hoặc **giao dịch người dùng có thành công không**.
+During an incident, many engineers may inspect the same pods simultaneously. Without role assignment, everyone stares at the same logs while nobody checks whether **the Service has endpoints** or **user transactions succeed**.
 
-| Vai trò | Trách nhiệm trọng tâm |
+| Role | Core Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Xác nhận tác động/SEV, mục tiêu, ưu tiên, giao owner, escalation, checkpoint và lịch truyền thông. |
-| **Technical Lead (TL)** | Tích hợp bằng chứng từ app/platform/dependency, đặt giả thuyết, so sánh mitigation và đề xuất guardrails. |
-| **Application Lead** | Startup milestones, config validation, readiness contract, startup logs, feature/version và code path. |
+| **Incident Commander (IC)** | Confirm impact/SEV, objectives, priorities, owners, escalations, checkpoints, Comms schedule. |
+| **Technical Lead (TL)** | Integrate app/platform/dependency evidence, form hypotheses, compare mitigations, propose guardrails. |
+| **Application Lead** | Startup milestones, config validation, readiness contract, startup logs, feature/version diffs, code paths. |
 | **Platform/SRE Lead** | Pod/container conditions, events, probes, init, scheduling, resources, Deployment/EndpointSlice/Service. |
-| **DB/Dependency Owner** | DB auth/schema, migration, connection pool, service discovery, dependency availability và quota. |
-| **IAM/Security Owner** | Secret, identity, TLS, permission, nguy cơ credential bị lộ hoặc sai trust. |
-| **Operator** | Preflight target/approval, thực thi change có audit, quan sát kết quả và báo dừng. |
-| **Service Owner/Business Verifier** | Luồng người dùng, queue, transaction correctness, backlog và tiêu chí xác nhận recovered. |
-| **Communications Lead** | Nội dung đã xác minh, tình trạng người dùng, kỳ cập nhật theo kênh được duyệt. |
-| **Scribe/Timekeeper** | Timeline, nguồn chứng cứ, quyết định, giả thuyết, blocker, task owner và checkpoint. |
+| **DB/Dependency Owner** | DB auth/schema, migrations, connection pools, service discovery, dependency health, quotas. |
+| **IAM/Security Owner** | Secrets, identities, TLS, permissions, credential exposure or trust risks. |
+| **Operator** | Preflight targets/approvals, execute audited changes, monitor results, trigger stops. |
+| **Service Owner / Business Verifier** | User flows, queues, transaction correctness, backlog, recovery verification criteria. |
+| **Communications Lead** | Verified content, user status, update cadence on approved channels. |
+| **Scribe/Timekeeper** | Timeline, evidence links, decisions, hypotheses, blockers, task owners, checkpoints. |
 
-**Điều phối khác quyền phê duyệt.** IC có thể quyết định cần tìm phương án khác nhưng không tự tạo quyền để rollback database, bỏ TLS verification hoặc áp dụng Secret mà không có approval. Người có chuyên môn đánh giá điều kiện; Operator chỉ thực hiện trong phạm vi đã được phép.
+**Coordination is not approval authority.** The IC can ask for options, yet cannot unilaterally authorize database rollbacks, disabling TLS verification, or applying Secrets without approval. SMEs assess conditions; Operators execute strictly within permitted scope.
 
-### Mẫu giao việc 5 phút đầu
+### First-5-Minutes Assignment Template
 
 ~~~text
 INC-105 | 10:08 ICT
-Tác động: checkout 5xx tăng, Deployment mới 0/3 Ready tại region-a.
-IC: A, SEV-2 tạm thời theo policy, mục tiêu bảo toàn checkout + dữ liệu.
-App Lead B: xác định startup milestone cuối và schema compatibility.
+Impact: checkout 5xx rising, new Deployment 0/3 Ready in region-a.
+IC: A, provisional SEV-2 per policy; goal is preserving checkout + data.
+App Lead B: determine last startup milestone and schema compatibility.
 Platform C: Pod conditions, events, init status, EndpointSlice, rollout.
-DBA D: DB/connectivity, migration lock và schema version.
-Operator E: không change trước khi có decision/approval.
-Business F: synthetic checkout, payment pending và queue backlog.
-Comms G: cập nhật đầu tiên 10:15 ICT, chỉ dùng thông tin đã xác minh.
-Scribe H: timeline/owners; checkpoint kỹ thuật 10:12 ICT.
+DBA D: DB/connectivity, migration locks, and schema version.
+Operator E: zero changes before decision/approval.
+Business F: synthetic checkout, pending payments, queue backlog.
+Comms G: first update at 10:15 ICT using verified facts only.
+Scribe H: timeline/owners; technical checkpoint 10:12 ICT.
 ~~~
 
-Câu “đang làm gì” phải luôn đi kèm “**ai làm, khi nào trả lời, nguồn bằng chứng là gì**”. Không để task “kiểm tra readiness” tồn tại mà thiếu owner hoặc mốc kết thúc.
+Every "what is happening" must pair with **"who owns it, when they report back, and what evidence source they use."** Never leave a vague task like "check readiness" without an owner or deadline.
 
-## 18. Runbook triage 12 bước có điểm ra quyết định
+## 18. 12-Step Triage Runbook with Decision Points
 
-Đây là khung tư duy, không phải hạn định xử lý cho mọi cấp SEV.
+This is a reasoning framework, not a rigid timer for every SEV tier.
 
-1. **Xác minh ảnh hưởng:** SLO, luồng khách hàng, Ready/desired, vùng, phiên bản, backlog và tác động dữ liệu.
-2. **Phân loại tầng lỗi:** Pending/image/mount/init/process exit/startup probe/readiness/Service routing/business.
-3. **Chốt owner và snapshot:** không chạy rollout/restart/xóa pod trước khi thu status/events/log cần thiết.
-4. **Kiểm tra Pod conditions:** PodScheduled, Initialized, ContainersReady, Ready; xem từng container/sidecar và readiness gates.
-5. **Đọc container State/Last State:** exit reason, restartCount, timestamps; không nhầm readiness với crash.
-6. **Đọc đúng log:** current logs, previous logs, init logs, startup milestone/trace.
-7. **Đối chiếu probes:** cái nào fail, events, path, port, timeout, threshold, startup time thực.
-8. **Kiểm tra source/config/secret:** tên khóa, tham chiếu, schema, scope, quyền, version, không đọc bí mật.
-9. **Kiểm tra dependency:** DNS, network, TLS, auth, connection pool, DB/schema, provider health, rate limits.
-10. **Kiểm tra routing:** Service selector, EndpointSlice, mesh/gateway và đường client thật.
-11. **Đề xuất mitigation:** rủi ro, blast radius, quyền, rollback/fallback, guardrail và checkpoint.
-12. **Xác minh recovery:** đủ capacity, startup/reload ổn, endpoint đúng, SLO/nghiệp vụ đạt và tồn đọng có owner.
+1. **Verify impact:** SLOs, customer flows, Ready/desired, regions, versions, backlog, data risk.
+2. **Classify failure layer:** Pending/image/mount/init/process exit/startup probe/readiness/Service routing/business.
+3. **Lock owners and snapshots:** never roll out/restart/delete pods before saving status/events/logs.
+4. **Inspect Pod conditions:** `PodScheduled`, `Initialized`, `ContainersReady`, `Ready`; check every container/sidecar and readiness gate.
+5. **Read container State/Last State:** exit reason, `restartCount`, timestamps; do not confuse readiness with crash.
+6. **Read the right logs:** current logs, previous logs, init logs, startup milestones/traces.
+7. **Correlate probes:** which failed, events, paths, ports, timeouts, thresholds, actual startup times.
+8. **Check source/config/secrets:** key names, references, schemas, scope, permissions, versions—never print secrets.
+9. **Check dependencies:** DNS, network, TLS, auth, connection pools, DB/schema, provider health, rate limits.
+10. **Check routing:** Service selectors, EndpointSlices, mesh/gateway, actual client path.
+11. **Propose mitigation:** risks, blast radius, authority, rollback/fallback, guardrails, checkpoints.
+12. **Verify recovery:** adequate capacity, stable startup/reload, valid endpoints, SLOs/business passing, backlog owned.
 
-### Cách ghi giả thuyết để tránh bám một kết luận sai
+### Recording Hypotheses to Avoid Anchoring on One Wrong Guess
 
 ~~~text
-Giả thuyết H1: startup probe ngắn hơn cold start thực.
-Ủng hộ: logs cho thấy warmup mất ~150 s; kubelet giết gần mốc 120 s.
-Phản chứng cần xem: pod có crash exception trước mốc probe không?
-Phép kiểm tra: so events, startup duration histograms và CPU quota.
+Hypothesis H1: startup probe is shorter than actual cold start.
+Supporting: logs show warmup ~150 s; kubelet kills near 120 s.
+Counter-evidence to check: did any pod crash with an exception before the probe deadline?
+Test: compare events, startup duration histograms, and CPU quotas.
 Owner: Platform + App Lead. Checkpoint 10:20.
-Rủi ro nếu sai: nới startup có thể che deadlock, rollout chờ lâu hơn.
+Risk if wrong: lengthening startup may mask a deadlock and drag out rollouts.
 
-Giả thuyết H2: DB migration lock bị giữ trên r42.
-Ủng hộ: init logs đứng ở "waiting migration lock".
-Phản chứng: DBA cho biết migration đã hoàn tất và lock đã nhả.
-Phép kiểm tra: trạng thái migration table/lock theo quyền DBA.
+Hypothesis H2: DB migration lock is held on r42.
+Supporting: init logs paused at "waiting migration lock".
+Counter-evidence: DBA reports migration completed and lock released.
+Test: inspect migration table/lock state within DBA authority.
 Owner: DBA. Checkpoint 10:20.
 ~~~
 
-Một incident có thể gồm **nhiều failure modes đồng thời**. Chẳng hạn init chờ DB nhưng startup probe của app cũng quá ngắn sau khi DB trở lại; sửa đúng một tầng chưa chắc đã khôi phục.
+An incident often contains **multiple simultaneous failure modes**. For instance, init waited on DB while the app's startup probe was also too short once DB returned; fixing one layer alone may not restore service.
 
-## 19. Ma trận mitigation theo điểm lỗi
+## 19. Mitigation Matrix by Failure Point
 
-| Tầng lỗi | Biện pháp cần đánh giá | Rủi ro và điều kiện |
+| Failure Layer | Option to Evaluate | Risks and Conditions |
 | --- | --- | --- |
-| Scheduling thiếu capacity. | Platform điều phối capacity, quota hoặc placement hợp lệ. | Không đẩy workload sang node/zone đã quá tải, cần approval. |
-| Image/config không tạo được container. | Sửa image ref, registry permission, resource/key reference có kiểm soát. | Tránh thay env secret bằng plaintext và bỏ qua pipeline. |
-| Init thất bại do migration. | DBA xác định trạng thái/mốc, giải pháp compatibility, single migration owner. | Không kill lock/replay migration gây sai dữ liệu. |
-| Startup cold/warmup dài nhưng hợp lệ. | Đánh giá startupProbe đủ cửa sổ và resource headroom. | Đừng che deadlock; canary và cảnh báo quá thời gian. |
-| Liveness đánh nhầm dependency tạm down. | Sửa liveness contract, dùng readiness/degrade hợp lý. | Không vô hiệu hóa phát hiện process treo. |
-| Readiness luôn false vì optional dependency. | Phân loại lại dependency; triển khai degraded mode đã được thiết kế. | Không trả 200 nếu nhận traffic làm sai dữ liệu. |
-| DB/auth/TLS chưa sẵn sàng. | Phối hợp owner sửa nguồn lỗi, giới hạn retry và khôi phục kết nối. | Không bỏ TLS/authorization; credential rotation cần phê duyệt. |
-| Service selector/targetPort sai. | Sửa routing metadata theo change plan. | Nhắm sai deployment hoặc đưa traffic tới pod khác. |
-| Mesh/ingress chưa route dù pod Ready. | Kiểm tra proxy/gateway state và config propagation. | Existing sessions, new connections, service-wide blast radius. |
-| Rollout mới bị kẹt, bản cũ khỏe. | Giữ phiên bản khỏe, tạm dừng tiến trình thay hoặc rollback nếu an toàn. | Image rollback không khôi phục Secret đã revoke/schema mới. |
-| Restart storm gây dependency overload. | Giảm tốc startup, giới hạn concurrency/backoff/jitter, giữ healthy capacity. | Tránh autoscale hoặc restart đồng loạt tạo thundering herd. |
-| Chưa rõ nguyên nhân. | Thu chứng cứ, hạn chế blast radius, chuyển cấp chuyên môn. | Không xóa pod và sửa nhiều thứ cùng lúc để “thử”. |
+| Scheduling lacks capacity. | Platform adjusts capacity, quotas, or valid placement. | Avoid pushing workloads onto overloaded nodes/zones; requires approval. |
+| Image/config fails container creation. | Fix image ref, registry permissions, or resource/key refs cleanly. | Avoid manual plaintext secret hacks bypassing pipelines. |
+| Init fails on migration. | DBA verifies progress/state, compatibility plan, single migration owner. | Never kill locks or replay migrations that corrupt data. |
+| Legitimate long cold/warmup startup. | Tune `startupProbe` budget and resource headroom. | Avoid hiding deadlocks; canary and alert on budget overruns. |
+| Liveness penalizes transient dependency dip. | Fix liveness contract; move dependency checks to readiness/degrade. | Preserve detection of truly hung processes. |
+| Readiness stays false on optional dependency. | Reclassify dependencies; deploy designed degraded mode. | Never return 200 if serving would corrupt data. |
+| DB/auth/TLS unready. | Coordinate owner to fix source fault, cap retries, restore connections. | Never drop TLS/authorization; credential rotation needs approval. |
+| Service selector/`targetPort` mismatch. | Update routing metadata via change plan. | Avoid targeting wrong Deployment or misrouting traffic. |
+| Mesh/ingress not routing despite Pod Ready. | Inspect proxy/gateway state and config propagation. | Existing sessions, new connections, service-wide blast radius. |
+| New rollout stalled while old version healthy. | Keep healthy revision, pause rollout or roll back if safe. | Image rollback cannot undo revoked Secrets or incompatible schemas. |
+| Restart storm overloading dependencies. | Pace startup, bound concurrency/backoff/jitter, protect healthy capacity. | Avoid autoscaling or mass restarts causing thundering herds. |
+| Cause unclear. | Gather evidence, bound blast radius, escalate to SMEs. | Never delete pods or change multiple variables simultaneously to guess. |
 
-### Một số biện pháp chỉ mang tính tạm thời
+### Some Actions Are Strictly Temporary
 
-Khởi động lại có thể loại bỏ trạng thái process bị treo, nhưng nếu dependency vẫn down, app có thể quay lại vòng chờ hoặc crash. Pause rollout có thể giữ thêm replica khỏe, nhưng không sửa Secret thiếu. Tăng timeout có thể tránh probe failure giả nhưng cũng kéo dài phát hiện lỗi thật. **Mọi mitigation tạm cần có điều kiện đánh giá lại và owner sửa nguyên nhân gốc**.
+Restarting clears a hung process state, yet if the dependency stays down, the app re-enters waiting or crash loops. Pausing rollout preserves old replicas without fixing a missing Secret. Raising timeouts stops false probe kills while delaying real fault detection. **Every temporary mitigation needs a re-evaluation trigger and an owner fixing root cause.**
 
-## 20. Emergency change: approval, scope và Operator readback
+## 20. Emergency Changes: Approval, Scope, and Operator Readback
 
-Những thao tác **đổi probe, sửa env/Secret reference, cập nhật Service selector, pause/rollback rollout, scale, đổi kết nối, migration hoặc restart hàng loạt** có thể tác động production. Chỉ thực hiện qua pre-approved runbook phù hợp hoặc emergency change được duyệt.
+Changing **probes, env/Secret references, Service selectors, rollout pause/rollback, scaling, endpoints, migrations, or bulk restarts** can impact production. Execute only via a matching pre-approved runbook or approved emergency change.
 
-### Trước khi thay đổi
+### Pre-Change Checklist
 
-- **Mục tiêu người dùng:** giảm timeout, duy trì tính đúng đắn giao dịch hay khôi phục capacity?
-- **Bằng chứng:** Pod conditions, events, startup logs, dependency metrics, error rate/queue lag.
-- **Điều chưa biết:** root cause, trạng thái migration, credential/version, session đang mở.
+- **User goal:** reduce timeouts, preserve transaction accuracy, or restore capacity?
+- **Evidence:** Pod conditions, events, startup logs, dependency metrics, error rates/queue lag.
+- **Unknowns:** root cause, migration state, credential/version state, open sessions.
 - **Target:** cluster, namespace, Deployment, container, port/path, version, region/zone.
-- **Blast radius:** số pod/cohort, traffic, dữ liệu và dependency chịu ảnh hưởng.
-- **Rủi ro dữ liệu:** schema, idempotency, task đang chạy, transactions pending.
-- **Thẩm quyền:** TL đề xuất, approver quyết định đúng loại rủi ro, Operator thực thi trong quyền.
-- **Rollback/fallback:** có thật sự đảo ngược được không? DB migration/secret revoke có thể không.
-- **Guardrail:** error/p99, Ready capacity, endpoint/routing, auth/DB, business success.
-- **Checkpoint:** khi nào dừng và đo, ai cập nhật IC/Comms.
+- **Blast radius:** affected pods/cohorts, traffic, data, and dependencies.
+- **Data risks:** schema, idempotency, in-flight tasks, pending transactions.
+- **Authority:** TL proposes, risk-appropriate approver decides, Operator executes within authority.
+- **Rollback/fallback:** truly reversible? DB migrations and revoked secrets often are not.
+- **Guardrails:** errors/p99, Ready capacity, endpoints/routing, auth/DB, business success.
+- **Checkpoint:** when to halt and measure; who updates IC/Comms.
 
-### Mẫu readback có vòng xác nhận
+### Readback Template with Confirmation Loop
 
 ~~~text
-IC: Mục tiêu giữ checkout hoạt động nhưng không ghi sai đơn hàng.
-TL: Tôi đề xuất chỉnh startup probe cho r42 trong 1 canary vì
-    cold start được đo lâu hơn cửa sổ đang cấu hình.
-DBA: Migration đã hoàn tất; chưa có dấu hiệu lock đang giữ.
-Change Approver: CH-105 được duyệt đúng 1 canary vùng A, không vùng B.
-Operator: Tôi xác nhận prod-a / payments / checkout-api / r42,
-          chỉ thay startup probe theo CH-105; không đổi liveness/readiness.
-          Tôi kiểm tra Ready, SLO, dependency load và transaction success;
-          nếu startup vẫn treo, dừng mở rộng và báo IC.
-Scribe: Decision, scope, người duyệt, mốc bắt đầu và checkpoint đã ghi.
+IC: Goal is keeping checkout running without recording bad orders.
+TL: I propose adjusting startup probe on r42 in 1 canary because
+    measured cold start exceeds the configured window.
+DBA: Migration completed; no signs of lingering locks.
+Change Approver: CH-105 approved strictly for 1 canary in region A, not region B.
+Operator: I confirm prod-a / payments / checkout-api / r42,
+          modifying only startup probe per CH-105; liveness/readiness untouched.
+          I will verify Ready, SLOs, dependency load, and transaction success;
+          if startup still stalls, I will halt expansion and notify IC.
+Scribe: Logged decision, scope, approver, start time, and checkpoint.
 ~~~
 
-### Ví dụ thao tác làm thay đổi trạng thái — không thực thi theo bài
+### State-Mutating Command Examples — Do Not Run Blindly from the Lesson
 
 ~~~bash
-# Các lệnh sau là ví dụ về CHANGE production, không phải bước read-only.
+# The commands below are production CHANGES, not read-only steps.
 kubectl rollout pause deployment/<deployment-name> -n <namespace>
 kubectl rollout undo deployment/<deployment-name> -n <namespace>
 kubectl scale deployment/<deployment-name> --replicas=<count> -n <namespace>
 ~~~
 
-Lưu ý: pause không sửa pod lỗi; undo có thể không an toàn sau schema/Secret rotation; scale có thể tạo connection storm. Cần xác minh context và phê duyệt trước khi dùng.
+Note: `pause` does not heal failing pods; `undo` can be unsafe after schema/Secret rotation; `scale` can trigger connection storms. Verify context and approvals before running.
 
-## 21. Ứng cứu ngoài Kubernetes: systemd, VM và load balancer
+## 21. Outside Kubernetes: systemd, VMs, and Load Balancers
 
-Trên VM/bare metal, **process đã active** vẫn không tự có nghĩa app đã sẵn sàng nhận traffic. Process supervisor, init script, deployment agent và external LB health checks là các tầng khác nhau.
+On VMs or bare metal, an **active process** still does not mean the app is ready for traffic. Process supervisors, init scripts, deploy agents, and external LB health checks are separate layers.
 
-### Ví dụ quan sát host Linux/systemd
+### Linux/systemd Observation Examples
 
 ~~~bash
-# Chỉ xem trên host và service được phép.
+# Run only on authorized hosts and services.
 systemctl status <service-name> --no-pager
 systemctl show <service-name> -p ActiveState -p SubState \
   -p ExecMainStatus -p Restart -p NRestarts
@@ -688,249 +688,249 @@ journalctl -u <service-name> --since "2026-12-01 10:00:00" \
   --until "2026-12-01 11:00:00" --no-pager
 ~~~
 
-Tùy loại service, trạng thái **active** của systemd có thể phản ánh đã khởi chạy process hoặc cơ chế thông báo readiness riêng (ví dụ kiểu notify); không dùng active như bằng chứng SLO. Tiếp tục kiểm tra:
-- application startup milestones và port listener;
-- cấu hình môi trường/credential references theo quyền;
-- dependency services/network mounts và DNS/TLS;
-- local/remote health, LB target health và việc traffic được route;
-- latency, error và synthetic transaction thực;
-- coredump/log có rủi ro dữ liệu, không đẩy lên kênh rộng.
+Depending on unit type (`simple`, `notify`, etc.), systemd **`active`** may reflect process launch rather than application readiness; never equate `active` with SLO health. Check:
+- application startup milestones and listening ports;
+- env/credential references within authority;
+- dependent services, network mounts, and DNS/TLS;
+- local/remote health, LB target health, and live traffic routing;
+- latency, errors, and real synthetic transactions;
+- coredump/log sensitivity—never push raw dumps to broad channels.
 
-### VM restart cũng có nguy cơ dependency storm
+### VM Restarts Also Risk Dependency Storms
 
-Khi nhiều process services tự restart sau DB outage, tất cả cùng tạo pool kết nối. Kiểm soát retry/backoff, startup rate và capacity như với container; không coi VM khác về bản chất của rủi ro **đồng bộ khởi động**.
+When multiple VM services auto-restart after a DB outage, they all rebuild connection pools at once. Pace retries/backoff, startup rates, and capacity just like containers; VMs carry the exact same **synchronized-startup** risk.
 
-## 22. Đo startup và readiness bằng những chỉ số thích hợp
+## 22. Measuring Startup and Readiness with the Right Metrics
 
-Một dashboard tốt phải phân biệt **“không thể start”** với **“đã start nhưng chưa đủ điều kiện”**, và cho thấy tác động người dùng.
+A strong dashboard distinguishes **"cannot start"** from **"started yet unqualified"** and tracks user impact.
 
-| Metric/quan sát | Tác dụng | Cạm bẫy |
+| Metric / Observation | Purpose | Pitfalls |
 | --- | --- | --- |
-| **Startup duration** theo version/region | Nhận diện cold start và warmup kéo dài. | Average che p99; một số process chết trước khi xuất metric. |
-| **Time from container start to Ready** | Đo khung khởi động thực theo pod. | Có thể bị ảnh hưởng readiness gates/controller timing. |
-| **Ready / desired / available replicas** | Capacity còn phục vụ được. | Desired không bằng Available, Ready không bằng business success. |
-| **Probe failures by type/reason** | Phân biệt startup/liveness/readiness. | Nhãn Unhealthy không tự nói nguyên nhân bên trong. |
-| **Restart count/Last State reason** | Nhận diện process termination và restart loop. | Readiness failure không nhất thiết tăng restart count. |
-| **Dependency connection/auth/latency** | Xác định DB/API/TLS/IAM blocking. | Dashboard tổng thể có thể che theo cohort/vùng. |
-| **Migration status/lock age** | Startup chờ schema hoặc migration. | Không tự kết luận migration treo khi chưa xem tiến triển. |
-| **EndpointSlice backend count** | Service có tập endpoints phù hợp không? | Ingress/mesh có lớp routing riêng. |
-| **External LB/mesh health** | Gateway đã thấy backend khỏe chưa? | Existing sessions và đồng bộ config có trễ. |
-| **HTTP/gRPC errors, p95/p99, RPS** | Tác động người dùng. | Mức traffic thấp có thể làm error rate trông đẹp. |
-| **Queue lag/job completion** | Tác động tác vụ nền và backlog. | API Ready không bảo đảm worker hoàn thành. |
-| **Synthetic/business success** | Luồng cốt lõi chạy được và dữ liệu đúng. | Một luồng thử không đại diện mọi tenant/cohort. |
+| **Startup duration** by version/region | Spot slow cold starts and warmups. | Averages hide p99; dying processes may exit before emitting metrics. |
+| **Time from container start to Ready** | Measure real pod startup wall time. | Affected by readiness gates and controller delays. |
+| **Ready / desired / available replicas** | Usable serving capacity. | Desired != Available; Ready != business success. |
+| **Probe failures by type/reason** | Separate startup/liveness/readiness. | `Unhealthy` label hides internal error reason. |
+| **Restart count / Last State reason** | Spot process terminations and loops. | Readiness failures usually do not raise restart count. |
+| **Dependency connection/auth/latency** | Identify DB/API/TLS/IAM blockers. | Global dashboards hide per-cohort/region failures. |
+| **Migration status / lock age** | Startup awaiting schema/migration. | Do not assume a migration is hung without checking progress. |
+| **EndpointSlice backend count** | Confirm Service has valid backends. | Ingress/mesh adds separate routing layers. |
+| **External LB / mesh health** | Has gateway registered healthy backends? | Existing sessions and config sync lag behind. |
+| **HTTP/gRPC errors, p95/p99, RPS** | User-facing impact. | Low traffic can make error rates look misleadingly fine. |
+| **Queue lag / job completion** | Background job and backlog impact. | Ready API does not guarantee healthy workers. |
+| **Synthetic / business success** | Core flows work and data is right. | One synthetic test may miss specific tenants/cohorts. |
 
-### Hai định nghĩa về thời gian không nên trộn
+### Two Time Definitions Not to Mix
 
-- **Startup latency:** từ mốc process/container start đến app sẵn sàng theo contract.
-- **Recovery time:** từ lúc incident bắt đầu ảnh hưởng đến khi người dùng và nghiệp vụ đạt điều kiện phục hồi.
+- **Startup latency:** time from process/container start until the app passes its readiness contract.
+- **Recovery time:** time from incident impact onset until users and business flows meet recovery criteria.
 
-Startup ngắn không bảo đảm MTTR thấp nếu routing/DB sai; startup dài có thể được chấp nhận nếu đã có capacity dự phòng không làm người dùng chịu lỗi.
+Fast startup does not guarantee low MTTR if routing or DB fails; slow startup may be tolerable if spare capacity shields users from errors.
 
-## 23. Tiêu chí xác nhận phục hồi qua năm lớp
+## 23. Five-Layer Recovery Verification Criteria
 
-Recovery cần dựa trên **bằng chứng có thời gian và nguồn**, không phải người trực thấy biểu đồ xanh nhất thời.
+Recovery requires **timestamped, sourced evidence**, not one responder seeing a momentarily green chart.
 
-1. **Container/process:** init thành công, không có exit loop bất thường, startup milestones hợp lệ.
-2. **Pod/Deployment:** Ready/Available đủ, rollout đạt trạng thái dự định, không có probe failure lặp hoặc readiness flapping đáng kể.
-3. **Service/routing:** Service chọn đúng backend, EndpointSlice/mesh/ingress/LB nhìn thấy và route new traffic đúng, kết nối cũ được xử lý phù hợp.
-4. **Dependency và SLO:** DB/auth/TLS/queue healthy, latency/errors/throughput và resource headroom đạt chuẩn ở tải đại diện.
-5. **Business correctness:** synthetic/real user journeys thành công, giao dịch/queue/batch nhất quán, phần pending có owner.
+1. **Container/process:** init succeeded, no abnormal exit loops, valid startup milestones.
+2. **Pod/Deployment:** Ready/Available sufficient, rollout meets target, no recurring probe failures or significant readiness flapping.
+3. **Service/routing:** Service selects valid backends, EndpointSlice/mesh/ingress/LB route new traffic accurately, existing sessions handled safely.
+4. **Dependencies and SLOs:** DB/auth/TLS/queues healthy; latency, errors, throughput, and headroom pass under representative load.
+5. **Business correctness:** synthetic/real user journeys pass, transactions/queues/batches consistent, pending work has owners.
 
-### Bảng chống kết luận sớm
+### Table Against Premature Conclusions
 
-| Quan sát | Có thể khẳng định | Chưa thể khẳng định |
+| Observation | What You Can Claim | What You Cannot Claim Yet |
 | --- | --- | --- |
-| Image pull thành công. | Container image có thể lấy được. | Process đã start hoặc app Ready. |
-| Log “server listening”. | Listener đã mở. | DB/schema/auth và business request đã chạy được. |
-| Pod Running. | Container/process đã được chạy. | Pod Ready và traffic được route. |
-| Pod Ready. | Các điều kiện readiness đang đạt. | Service selector/mesh route đúng hoặc giao dịch hoàn tất. |
-| EndpointSlice có backend Ready. | Controller nhìn thấy backend có thể phục vụ. | Client đang đi qua đúng gateway và SLO đạt. |
-| HTTP /health 200. | Health endpoint trả thành công. | Checkout/payment/data path không lỗi. |
-| Request success tăng sau change. | Tác động có dấu hiệu cải thiện. | Không còn backlog và không tái phát ở traffic peak. |
-| Rollout tool báo complete. | Công cụ hoàn tất theo điều kiện của nó. | Root cause đã sửa và nghiệp vụ đã recovered. |
+| Image pull succeeded. | Container image can be fetched. | Process started or app Ready. |
+| Log "server listening." | Socket listener opened. | DB/schema/auth and business requests work. |
+| Pod Running. | Container/process started. | Pod Ready and traffic routed. |
+| Pod Ready. | Readiness conditions currently pass. | Service selector/mesh routes right or transactions finish. |
+| EndpointSlice lists Ready backends. | Controller sees servable backends. | Clients route through the right gateway and SLOs hold. |
+| HTTP `/health` returns 200. | Health endpoint responded OK. | Checkout/payment/data paths are error-free. |
+| Request success climbs post-change. | Impact shows signs of improvement. | Backlog cleared and peak load won't regress. |
+| Rollout tool says complete. | Orchestrator finished its steps. | Root cause fixed and business recovered. |
 
-### Cửa sổ quan sát phải theo điểm từng gây lỗi
+### Observation Window Must Match the Failure Trigger
 
-- Cold start chỉ lỗi khi cache trắng: cần quan sát **một cold start đại diện**, không chỉ pod lâu năm.
-- Dependency lỗi ở token refresh: cần owner thử refresh khi điều kiện xảy ra.
-- Migration startup bị race: cần kiểm tra concurrency và lần deployment tiếp theo an toàn.
-- Readiness flapping khi traffic peak: phải đo qua tải đại diện, không chỉ giờ ít request.
-- Scheduled worker dùng credential theo giờ: không kết luận toàn hệ thống recovered khi job chưa chạy; ghi owner/hẹn kiểm thử.
-- Stateful message consumer: kiểm tra ack/replay/idempotency trước khi tuyên bố xử lý xong.
+- Cold start fails only on empty cache: observe **a real cold start**, not only long-lived pods.
+- Dependency fails on token refresh: owner tests refresh when rotation/TTL window hits.
+- Migration race at startup: confirm concurrency safety across the next deploy.
+- Readiness flapping at traffic peak: measure under representative peak load, not quiet hours.
+- Hourly/scheduled credential consumers: do not declare full system recovery before the job runs; assign an owner/test window.
+- Stateful message consumers: verify ack/replay/idempotency before closing.
 
-## 24. Tình huống 1: startup probe giết ứng dụng khởi động chậm
+## 24. Scenario 1: Startup Probe Kills a Slow-Starting App
 
-*Tất cả tình huống bên dưới là giả định để học, không phải runbook production hoặc ngưỡng áp dụng chung.*
+*All scenarios below are hypothetical learning exercises, not production runbooks or universal thresholds.*
 
-### Bối cảnh
+### Context
 
-Một Java API nạp mô hình phân loại và cache trước khi nhận request. Sau release r42, cold start tăng từ khoảng 50 giây lên **140–170 giây**. Startup probe chỉ cho cửa sổ khoảng 90 giây. Pod liên tục bị restart trước khi warmup hoàn thành; Deployment không có replica r42 Ready, còn r41 vẫn phục vụ một phần traffic.
+A Java API loads a classification model and caches before serving requests. After `r42`, cold start increases from ~50s to **140–170s**. The startup probe only allows ~90s. Pods repeatedly restart before warmup finishes; Deployment shows zero `r42` Ready replicas while `r41` serves partial traffic.
 
-### Bằng chứng cần thu
+### Evidence to Collect
 
-- Pod Last State, exit reason, events **Startup probe failed / Killing**.
-- Startup milestones cho thấy warmup đã tiến bộ nhưng bị kết thúc sớm.
-- Phân phối cold start của r41/r42 theo node, cache và CPU throttling.
-- Readiness/liveness chưa được kiểm tra do startup chưa pass.
-- Số replica r41 còn khỏe, SLO và capacity khi rollout dừng.
+- Pod Last State, exit reason, events **`Startup probe failed` / `Killing`**.
+- Startup milestones showing warmup was progressing before early termination.
+- `r41`/`r42` cold-start distributions by node, cache, and CPU throttling.
+- Readiness/liveness not yet active because startup never passed.
+- Healthy `r41` count, SLOs, and capacity while rollout is paused.
 
-### Timeline điều phối
+### Coordination Timeline
 
-| Giờ ICT | Sự kiện | Hành động hợp lý |
+| Time ICT | Event | Sensible Action |
 | --- | --- | --- |
-| **10:02** | Rollout r42 bắt đầu, pod mới không Ready. | Ghi mốc deploy, owner và available capacity. |
-| **10:06** | Startup failure events, process bị kill trước khi warmup xong. | Thu logs, phân biệt exception và probe kill. |
-| **10:10** | Cold start p99 đo dài hơn cửa sổ probe. | TL đặt giả thuyết probe quá ngắn; kiểm tra CPU/memory trước. |
-| **10:13** | App Lead xác nhận không có dữ liệu migration nguy hiểm. | Đánh giá điều chỉnh startup budget có guardrail. |
-| **10:16** | Approver duyệt canary chỉnh startupProbe trong scope. | Operator readback đúng một replica vùng A. |
-| **10:20** | Canary hoàn tất warmup và Ready; synthetic API pass. | Kiểm tra capacity, latency và workload thật trước mở rộng. |
-| **10:28** | Các replica mới ổn định, SLO đạt; không còn restart bất thường. | Monitoring theo policy, action tối ưu cold start. |
+| **10:02** | `r42` rollout begins; new pods fail Ready. | Record deploy mark, owner, and available capacity. |
+| **10:06** | Startup failure events; processes killed mid-warmup. | Pull logs; separate code exceptions from probe kills. |
+| **10:10** | Measured cold-start p99 exceeds probe window. | TL hypothesizes tight probe; checks CPU/memory first. |
+| **10:13** | App Lead confirms no risky data migrations. | Evaluate adjusting startup budget with guardrails. |
+| **10:16** | Approver authorizes scoped `startupProbe` canary. | Operator reads back single replica in region A. |
+| **10:20** | Canary finishes warmup and turns Ready; synthetic passes. | Check capacity, latency, real load before expanding. |
+| **10:28** | New replicas steady, SLOs met, no abnormal restarts. | Monitor per policy; track cold-start optimization action. |
 
-**Không phải** cứ nới startupProbe là đúng: nếu startup thật sự deadlock, nới deadline chỉ làm incident kéo dài hơn. Cần có progress markers, hard timeout hợp lý và alert khi warmup vượt budget.
+**Do not** blindly stretch `startupProbe` forever: if startup actually deadlocked, stretching the deadline prolongs incidents. Pair it with progress markers, sensible hard timeouts, and warmup-overrun alerts.
 
-## 25. Tình huống 2: readiness phụ thuộc database tạm chậm
+## 25. Scenario 2: Readiness Coupled to a Temporarily Slow Database
 
-### Bối cảnh
+### Context
 
-Một checkout API sử dụng database cho đơn hàng. Khi DB gặp gián đoạn ngắn, readiness endpoint của toàn bộ app truy vấn DB đồng bộ. Mọi pod đổi Not Ready, Service không còn endpoint sẵn sàng dù process vẫn Running. Các pod cũ liên tục gọi health check vào DB đang quá tải.
+A checkout API stores orders in a database. During a brief DB hiccup, every pod's readiness endpoint runs a synchronous DB query. All pods flip Not Ready, leaving the Service with zero endpoints even though processes are Running. Existing pods keep hammering the overloaded DB with health checks.
 
-### Câu hỏi cần trả lời
+### Questions to Answer
 
-1. DB đang down hoàn toàn hay chỉ chậm/connection pool cạn?
-2. Nếu nhận traffic, app có thể **đọc một phần** hay mọi checkout đều thất bại?
-3. Readiness kiểm tra DB bao lâu một lần, có timeouts và cache kết quả không?
-4. Probe có tự tạo query/tác vụ nặng làm DB quá tải thêm không?
-5. Liveness có phụ thuộc DB và đang restart toàn fleet không?
-6. Có canary/region khác chứa healthy capacity hoặc degraded mode hợp lệ không?
+1. Is the DB completely down or just slow/connection-pool exhausted?
+2. Under traffic, can the app **serve partial reads**, or will every checkout fail?
+3. How often does readiness query the DB, and does it enforce timeouts and caching?
+4. Do probes themselves add heavy query load to the struggling DB?
+5. Is liveness also DB-coupled and restarting the entire fleet?
+6. Is there another healthy canary/region or a valid degraded mode?
 
-### Phương án cần đánh giá
+### Options to Evaluate
 
-- Điều phối DBA khôi phục kết nối/sức chứa; không chỉ restart app.
-- Giảm áp lực query/probe, retry có backoff/jitter, giữ pod process sống khi còn khả năng tự phục hồi.
-- Nếu contract cho phép, chuyển sang degraded mode và readiness chỉ đánh giá các chức năng còn an toàn.
-- Nếu nhận traffic sẽ làm sai dữ liệu hoặc chắc chắn thất bại, **giữ Not Ready** có thể đúng; IC cần thông báo outage và ưu tiên dependency.
-- Khi DB hồi, kiểm tra không xảy ra connection storm, pool warmup và luồng thanh toán thật.
+- Coordinate DBA to restore DB connectivity/headroom instead of restarting apps.
+- Reduce probe/query load, use jittered backoff retries, keep app processes alive if recoverable.
+- If contract allows, switch to degraded mode where readiness checks only safe capabilities.
+- If serving traffic risks corrupt data or guaranteed failure, **staying Not Ready** may be right; IC communicates the outage and prioritizes the dependency.
+- Once DB recovers, verify zero connection storms, healthy pool warmup, and real payment flows.
 
-**Không ép readiness trả 200 chỉ để có endpoint**, đặc biệt khi DB không bảo đảm transaction đúng. Cũng không gán DB ngắn hạn vào liveness rồi gây restart cascade.
+**Never force readiness to return 200 just to keep endpoints**, especially when DB transaction safety is unverified. Equally, never wire transient DB checks into liveness to trigger restart cascades.
 
-## 26. Tình huống 3: init container đợi migration lock
+## 26. Scenario 3: Init Container Stuck Waiting on Migration Lock
 
-### Bối cảnh
+### Context
 
-Một service r42 yêu cầu migration schema. Mỗi pod có init container đợi bảng migration hoàn tất. Một migration chạy chậm, một nhóm pods bị kẹt ở Init state, main container chưa khởi chạy. Một kỹ sư đề nghị xóa lock table để “mở khóa rollout”.
+`r42` requires a schema migration. Every pod has an init container waiting for the migration table lock to clear. One migration runs slowly; new pods hang in `Init` state while main containers stay unstarted. An engineer suggests deleting the lock table row to "unblock the rollout."
 
-### Cách xử lý đúng
+### Proper Handling
 
-1. **App/Platform:** xác minh init status/logs; không tìm lỗi ở readiness của container chính chưa chạy.
-2. **DBA/Migration Owner:** kiểm tra migration đang tiến, lock holder, transaction status, dữ liệu đã thay và rollback semantics.
-3. **TL:** xác định phiên bản r41/r42 có tương thích schema đang chuyển tiếp; đánh giá giữ replica cũ.
-4. **IC:** điều phối tác động, checkpoint, approval và các tuyến chuyên gia.
-5. **Operator:** không xóa lock/drop column/chạy lại migration khi chưa có lệnh hợp lệ và kế hoạch dữ liệu.
-6. **Business Owner:** kiểm tra các giao dịch đã xử lý trong giai đoạn mixed versions.
+1. **App/Platform:** inspect init status/logs; do not debug main-container readiness when it has not started.
+2. **DBA/Migration Owner:** verify active migration progress, lock holder, transaction status, modified data, and rollback semantics.
+3. **TL:** check whether `r41` and `r42` remain compatible with the transitional schema; consider keeping old replicas.
+4. **IC:** coordinate impact, checkpoints, approvals, and specialist tracks.
+5. **Operator:** never delete locks, drop columns, or rerun migrations without valid authorization and a data plan.
+6. **Business Owner:** inspect transactions processed during mixed-version windows.
 
-Nếu migration chưa thể hoàn tất, pause rollout có thể giữ capacity cũ nhưng phải đánh giá backward compatibility. **Migration lock là cơ chế bảo vệ**; bỏ nó có thể tạo hai tiến trình migration đồng thời và làm hỏng dữ liệu.
+If the migration cannot finish yet, pausing the rollout preserves old capacity subject to backward compatibility. **Migration locks are safety guards**; bypassing them can launch concurrent migrations and corrupt data.
 
-## 27. Tình huống 4: pod Ready nhưng không có endpoint trong Service
+## 27. Scenario 4: Pod Ready Yet Service Has Zero Endpoints
 
-### Bối cảnh
+### Context
 
-Deployment r42 tạo pod labels **app=checkout-v2**, nhưng Kubernetes Service vẫn chọn **app=checkout**. Các pod r42 đều Running/Ready, Deployment báo đủ replicas; khách hàng vẫn nhận lỗi vì Service không chọn bất kỳ pod phù hợp nào sau khi các pod r41 bị loại.
+`r42` Deployment creates pods labeled **`app=checkout-v2`**, while the Kubernetes Service still selects **`app=checkout`**. `r42` pods are Running/Ready and Deployment shows full replicas; customers still get errors because the Service selects zero matching pods once `r41` pods terminate.
 
-### Dữ kiện
+### Facts
 
-- Pod conditions xác nhận r42 Ready.
-- Service selector và pod labels khác nhau.
-- EndpointSlice của Service không chứa backend phù hợp.
-- Synthetic request qua Service thất bại dù thử trực tiếp pod ở môi trường an toàn có thể thành công.
-- Error rate tăng sau khi r41 bị thay.
+- Pod conditions confirm `r42` is Ready.
+- Service selector and pod labels mismatch.
+- Service EndpointSlice lists zero valid backends.
+- Synthetic requests through the Service fail even if safe direct pod checks pass.
+- Error rate jumped right as `r41` pods were replaced.
 
-### Quy trình điều phối
+### Coordination Workflow
 
-1. App TL phân biệt app startup khỏi routing.
-2. Platform kiểm tra labels/selectors, target port, revision và mesh/ingress.
-3. IC đánh giá có thể giữ r41 hoặc sửa selector trong phạm vi có approval.
-4. Operator readback **Service name, namespace, selector và expected backends**, không đổi nhầm Service của vùng khác.
-5. Kiểm chứng new requests qua đường client thật, Ready capacity và business success.
+1. App TL separates app startup from routing.
+2. Platform checks labels/selectors, targetPort, revisions, and mesh/ingress.
+3. IC evaluates preserving `r41` or updating the selector within approved scope.
+4. Operator reads back **Service name, namespace, selector, and expected backends** to avoid touching another region's Service.
+5. Verify new requests through the real client path, Ready capacity, and business success.
 
-**Pod Ready là điều kiện cần trong nhiều kiến trúc, không đủ cho routing thành công.**
+**Pod Ready is necessary in many architectures, never sufficient for successful routing.**
 
-## 28. Tình huống 5: secret rotation, app cũ còn session hoạt động
+## 28. Scenario 5: Secret Rotation While Old App Holds Active Sessions
 
-### Bối cảnh
+### Context
 
-Identity provider đã kích hoạt token signing key hoặc database credential mới. Một nhóm pod có env được inject từ trước vẫn giữ credential cũ; các session/connection đã mở còn hoạt động, nhưng **new connections và token refresh** bắt đầu báo 401/403. Pod Ready do health endpoint chỉ kiểm tra HTTP listener.
+The identity provider activates a new token signing key or DB credential. Pods with previously injected env vars hold the old credential; open connections/sessions continue working while **new connections and token refreshes** start returning 401/403. Pods report Ready because the health endpoint only checks the HTTP listener.
 
-### Phân biệt giai đoạn lỗi
+### Separating Failure Stages
 
-| Tầng | Bằng chứng cần xem | Điều chưa chứng minh |
+| Layer | Evidence to Inspect | What Remains Unproven |
 | --- | --- | --- |
-| Secret source | Version mới active, audit metadata. | Pod đã nạp version đó. |
-| Sync/materialization | Controller healthy, resource reference hợp lệ. | Process đã reload env/credential. |
-| App startup | Pod mới start và config validation pass. | Provider chấp nhận credential. |
-| New connection | Auth attempt và TLS outcomes theo pod/version. | Session cũ/cron worker đã chuyển. |
-| Business request | Login/checkout synthetic và SLO. | Mọi giao dịch tồn đã hoàn tất. |
+| Secret source | New version active, audit metadata. | Pods loaded that version. |
+| Sync/materialization | Controller healthy, resource refs valid. | Processes reloaded env/credential. |
+| App startup | New pods start and pass config validation. | Provider accepts credential. |
+| New connection | Auth attempts and TLS outcomes per pod/version. | Old sessions/cron workers switched. |
+| Business request | Synthetic login/checkout and SLOs. | Backlog transactions completed. |
 
 ### Mitigation
 
-- Gọi IAM/Secret Owner và provider để xác minh overlap/revoke và quyền.
-- Tránh in Secret value, base64 data hoặc kết quả printenv.
-- Nếu cần restart/rollout để process nhận biến môi trường mới, thực hiện **canary có approval và đủ capacity**.
-- Không rollback image về credential cũ đã revoke một cách vô thức.
-- Kiểm tra new sessions, token refresh, batch workers và idempotency nếu có transaction retries.
+- Engage IAM/Secret Owner and provider to check overlap/revocation and permissions.
+- Never print Secret values, base64 data, or `printenv` outputs.
+- If controlled restart/rollout is needed to pick up env changes, run an **approved canary with sufficient capacity**.
+- Do not blindly roll back images onto already-revoked credentials.
+- Verify new sessions, token refreshes, batch workers, and idempotency on transaction retries.
 
-**Một pod Ready dùng session cũ không có nghĩa ngày mai token refresh sẽ hoạt động.** Cửa sổ quan sát phải khớp vòng đời credential hoặc có test đủ quyền.
+**A Ready pod using an old session does not guarantee tomorrow's token refresh will succeed.** Observation windows must match credential lifecycles or include authorized tests.
 
-## 29. Tình huống 6: service mesh sidecar chưa sẵn sàng
+## 29. Scenario 6: Service Mesh Sidecar Unready
 
-Một ứng dụng trả health 200 trên port nội bộ nhưng sidecar proxy vẫn đang nhận cấu hình/trust từ control plane. Pod có thể bị ảnh hưởng bởi sidecar readiness hoặc traffic qua mesh thất bại. Lệnh curl trực tiếp từ trong app container cho kết quả khác so với đường client qua Service/ingress.
+An application returns health 200 on its internal port, yet its sidecar proxy is still receiving config/trust from the control plane. Pod readiness or mesh traffic fails. Running `curl` inside the app container behaves differently from client traffic via Service/ingress.
 
-### Cần tách ba nguồn
+### Separate Three Sources
 
-- **App:** port, startup milestones, readiness chính.
-- **Sidecar/proxy:** state, cert/trust, config distribution, proxy listener/endpoints và readiness.
-- **Traffic path:** Service, EndpointSlice, ingress/gateway, network policy và existing sessions.
+- **App:** ports, startup milestones, core readiness.
+- **Sidecar/proxy:** state, certs/trust, config distribution, proxy listeners/endpoints, readiness.
+- **Traffic path:** Service, EndpointSlice, ingress/gateway, network policies, existing sessions.
 
-### Hành động
+### Actions
 
-1. Thu metadata từ pod/container conditions, events, mesh status trong quyền.
-2. Đối chiếu pod Ready, proxy Ready, EndpointSlice và kết quả request qua đường client.
-3. Gọi mesh/platform owner nếu control plane hoặc mTLS lỗi.
-4. Không bypass TLS/mTLS hoặc tháo sidecar chỉ để test production nhanh.
-5. Can thiệp theo change scope, sau đó kiểm tra new connections và traffic thực.
+1. Collect pod/container conditions, events, and authorized mesh status metadata.
+2. Compare Pod Ready, proxy Ready, EndpointSlices, and client-path requests.
+3. Engage mesh/platform owners if control plane or mTLS fails.
+4. Never bypass TLS/mTLS or strip sidecars just to test production quickly.
+5. Intervene within change scope, then verify new connections and live traffic.
 
-**Đừng sửa app readiness** nếu app đã sẵn sàng nhưng đường proxy/mesh chưa phục vụ; đây là lỗi ở tầng routing/identity riêng.
+**Do not alter app readiness** when the app is ready while the proxy/mesh layer is blocked—fix the routing/identity layer.
 
-## 30. Tình huống 7: readiness flapping khi CPU bị throttle
+## 30. Scenario 7: Readiness Flapping Under CPU Throttling
 
-Sau khi giảm CPU limit, một Java API có warmup và GC pause dài hơn. Readiness endpoint cùng thread pool với request nên có những đợt timeout, Pod Ready chuyển liên tục; liveness đôi lúc cũng fail và restart.
+After lowering CPU limits, a Java API experiences longer warmups and GC pauses. Because the readiness endpoint shares a thread pool with request handlers, it times out intermittently, flipping Pod Ready back and forth while liveness occasionally fails and restarts pods.
 
-### Triệu chứng
+### Symptoms
 
-- CPU throttling tăng sau resource change.
-- Readiness failures và p99 latency có cùng cửa sổ.
-- Log không có exception startup fatal rõ ràng.
-- Một số pod Ready khi traffic thấp rồi Not Ready khi tải tăng.
-- Liveness failure có thể làm restart dù ứng dụng vẫn có khả năng hồi phục.
+- CPU throttling climbed right after the resource change.
+- Readiness failures and p99 latency share the same timestamps.
+- Logs lack fatal startup exceptions.
+- Pods turn Ready at low traffic and Not Ready under peak load.
+- Liveness failures restart recoverable apps.
 
-### Nhánh điều tra
+### Investigation Tracks
 
-1. Platform so CPU requests/limits, throttling, node load và revision.
-2. App TL xem GC, thread pool, health endpoint và deadlock/blocked work.
-3. IC đánh giá tác động người dùng, capacity và khả năng giữ traffic trên nhóm khỏe.
-4. Change Owner đánh giá phục hồi resource limit hoặc thiết kế probe tách biệt, có approval/guardrail.
-5. Kiểm chứng qua **traffic peak đại diện**, không chỉ một lần probe OK.
+1. Platform compares CPU requests/limits, throttling, node load, and revisions.
+2. App TL checks GC, thread pools, health endpoints, and blocked work.
+3. IC weighs user impact, capacity, and preserving healthy capacity.
+4. Change Owner evaluates restoring resource limits or decoupling probe pools with approval/guardrails.
+5. Verify under **representative peak traffic**, not one quiet probe check.
 
-Không gọi đây là “readiness bug” chỉ từ HTTP probe timeout; có thể do thiếu tài nguyên. Đồng thời không bỏ liveness để che deadlock thực.
+Do not label this a "readiness bug" solely from HTTP probe timeouts when CPU starvation is the driver; equally, do not remove liveness and lose true deadlock detection.
 
-## 31. Mẫu incident record và decision log
+## 31. Sample Incident Record and Decision Log
 
 ~~~yaml
-# Ví dụ giả định; không lưu Secret value hay thông tin khách hàng.
+# Hypothetical example; store zero Secret values or customer PII.
 incident_id: "INC-2026-105"
-chapter: "Sự cố ứng dụng"
-lesson: "Kiểm tra lỗi khởi động, readiness và phụ thuộc chưa sẵn sàng"
+chapter: "Application Incidents"
+lesson: "Inspecting Startup Failures, Readiness, and Unready Dependencies"
 service: "checkout-api"
-severity: "SEV-2 tạm thời theo policy"
+severity: "Provisional SEV-2 per policy"
 state: "investigating"
 timezone: "Asia/Ho_Chi_Minh"
 declared_at: "2026-12-01T10:08:00+07:00"
@@ -942,32 +942,32 @@ operator: "E"
 communications_lead: "G"
 business_verifier: "F"
 impact:
-  - "Checkout 5xx tăng vùng A sau rollout r42"
-  - "Deployment mới 0/3 Ready, r41 còn capacity hạn chế"
+  - "Checkout 5xx rising in region A post r42 rollout"
+  - "New Deployment 0/3 Ready; r41 holds limited capacity"
 observations:
-  - "Pod r42 Running; readiness false, restartCount=0"
-  - "Startup milestone cuối: waiting_for_database"
-  - "DB connection checkout p99 tăng từ thời điểm 10:04 ICT"
-  - "EndpointSlice đang có 1 backend Ready của r41"
+  - "r42 pods Running; readiness false, restartCount=0"
+  - "Last startup milestone: waiting_for_database"
+  - "DB connection checkout p99 climbed starting 10:04 ICT"
+  - "EndpointSlice currently lists 1 Ready r41 backend"
 hypotheses:
-  - "DB pool saturation khiến r42 không qua readiness; đang kiểm chứng"
-  - "Startup configuration r42 thay timeout; chưa loại trừ"
+  - "DB pool saturation blocking r42 readiness; verifying"
+  - "r42 startup config altered timeout; not yet ruled out"
 unknowns:
-  - "Trạng thái cuối các checkout đã timeout"
-  - "Có migration incompatibility hay không"
+  - "Final state of timed-out checkouts"
+  - "Whether any migration incompatibility exists"
 actions:
-  - "B: so startup milestones và config revision; checkpoint 10:12"
+  - "B: compare startup milestones and config revision; checkpoint 10:12"
   - "C: Pod events/probes/endpoints; checkpoint 10:12"
-  - "D: DB pool/lock/schema; checkpoint 10:15"
-  - "F: synthetic checkout và pending transactions; checkpoint 10:20"
+  - "D: DB pool/locks/schema; checkpoint 10:15"
+  - "F: synthetic checkout and pending transactions; checkpoint 10:20"
 decision:
   id: "DEC-105"
-  proposal: "Giữ rollout và đánh giá mitigation DB pressure trong scope"
-  approval_state: "PENDING theo emergency change policy"
+  proposal: "Hold rollout and evaluate scoped DB pressure mitigation"
+  approval_state: "PENDING per emergency change policy"
   guardrails:
-    - "Không tự xóa migration lock hoặc đổi database"
-    - "Không giảm readiness nếu ghi giao dịch có thể sai"
-    - "Theo dõi Ready capacity, DB latency và transaction success"
+    - "Do not manually delete migration locks or alter database"
+    - "Do not relax readiness if writes could corrupt data"
+    - "Monitor Ready capacity, DB latency, and transaction success"
 next_technical_checkpoint: "2026-12-01T10:12:00+07:00"
 next_stakeholder_update: "2026-12-01T10:15:00+07:00"
 evidence:
@@ -977,289 +977,288 @@ evidence:
   - "change record [restricted link]"
 ~~~
 
-**approval_state=PENDING** nghĩa hành động cần duyệt vẫn chưa được phép thực thi. Khi có approval và Operator bắt đầu change, ghi sự kiện bổ sung với thời gian/scope/kết quả, không sửa lịch sử để tạo cảm giác đã có quyền từ trước.
+**`approval_state=PENDING`** means the action still awaits authorization before execution. Once approved and started, append a new event with time/scope/outcome rather than rewriting history.
 
-### Timeline phân loại nguồn thông tin
+### Timeline Separating Information Sources
 
-| Giờ ICT | Loại | Nội dung | Nguồn/owner |
+| Time ICT | Type | Content | Source/Owner |
 | --- | --- | --- | --- |
-| **10:03** | Change | r42 bắt đầu rollout ở vùng A. | Deployment history. |
-| **10:05** | Quan sát | r42 Running nhưng Ready=False; r41 tiếp tục nhận traffic. | Pod conditions, Service endpoints. |
-| **10:07** | Bằng chứng | Startup đang chờ DB pool, không thấy container restart. | App milestones/trace. |
-| **10:09** | Giả thuyết | Connection pool wait cao làm readiness không đạt. | App TL + DB telemetry. |
-| **10:12** | Phản chứng | DB Owner xác minh migration không bị khóa. | DBA. |
-| **10:14** | Đề xuất | Giảm áp lực connection và giữ revision khỏe. | TL decision brief. |
-| **10:17** | Approval | Approver duyệt giới hạn scope, guardrails. | Change ticket. |
-| **10:20** | Hành động | Operator chạy change có readback. | Audit. |
-| **10:27** | Kết quả | r42 Ready cải thiện, error rate giảm; queue còn tồn. | Platform/Service Owner. |
-| **10:40** | Kiểm chứng | Luồng mới đạt DoD; backlog có owner. | Business/Support. |
+| **10:03** | Change | `r42` starts rolling out in region A. | Deployment history. |
+| **10:05** | Observation | `r42` Running yet `Ready=False`; `r41` serves traffic. | Pod conditions, Service endpoints. |
+| **10:07** | Evidence | Startup waiting on DB pool; zero container restarts. | App milestones/traces. |
+| **10:09** | Hypothesis | High connection-pool wait prevents readiness. | App TL + DB telemetry. |
+| **10:12** | Counter-evidence | DB Owner confirms migration is not holding locks. | DBA. |
+| **10:14** | Proposal | Relieve connection pressure and hold healthy revision. | TL decision brief. |
+| **10:17** | Approval | Approver signs off scoped action and guardrails. | Change ticket. |
+| **10:20** | Action | Operator executes change with readback. | Audit log. |
+| **10:27** | Outcome | `r42` Ready improves, errors drop; backlog remains. | Platform/Service Owner. |
+| **10:40** | Verification | New flows pass DoD; backlog assigned owner. | Business/Support. |
 
-## 32. Truyền thông trạng thái startup/readiness
+## 32. Communicating Startup/Readiness Status
 
-Truyền thông nên mô tả **khả năng sử dụng dịch vụ**, không chỉ “pod chưa Ready” nếu đối tượng là khách hàng. Comms chỉ dùng dữ kiện đã được IC/TL/Service Owner xác minh.
+Communications should describe **service usability**, not merely "pod unready," for customer-facing updates. Comms publishes only facts verified by the IC/TL/Service Owner.
 
-### Bản ban đầu
+### Initial Notification
 
 ~~~text
-[INC-105] 10:10 ICT — Đang điều tra
-Một phần yêu cầu checkout tại vùng A đang phản hồi chậm hoặc thất bại.
-Đội ứng cứu đang xác minh tình trạng sẵn sàng của dịch vụ và kết nối
-tới hệ thống phụ thuộc, đồng thời đánh giá phương án giảm tác động an toàn.
-Chưa có ETA phục hồi đáng tin cậy.
-Cập nhật tiếp theo: 10:25 ICT, hoặc sớm hơn khi có thay đổi lớn.
+[INC-105] 10:10 ICT — Investigating
+Some checkout requests in region A are experiencing slow responses or failures.
+The response team is verifying service readiness and connectivity to
+dependent systems while evaluating safe mitigation options.
+No reliable recovery ETA is available yet.
+Next update: 10:25 ICT, or earlier if significant changes occur.
 ~~~
 
-### Sau mitigation có tín hiệu cải thiện
+### Post-Mitigation Showing Improvement
 
 ~~~text
-[INC-105] 10:30 ICT — Đang khôi phục
-Một biện pháp giảm tác động đã được thực hiện có kiểm soát.
-Khả năng phục vụ và tỷ lệ yêu cầu thành công đang cải thiện; chúng tôi
-vẫn theo dõi tính ổn định và kiểm tra những giao dịch trước đó bị chậm.
-Chưa xác nhận tất cả giao dịch tồn đọng đã hoàn tất.
-Cập nhật tiếp theo: 10:45 ICT.
+[INC-105] 10:30 ICT — Recovering
+A controlled mitigation has been deployed.
+Serving capacity and request success rates are improving; we continue
+monitoring stability and checking earlier delayed transactions.
+We have not yet confirmed all backlogged transactions are complete.
+Next update: 10:45 ICT.
 ~~~
 
-### Cập nhật kỹ thuật nội bộ
+### Internal Technical Update
 
 ~~~text
-10:32 ICT | checkout-api region-a: 3/3 r42 hiện Ready sau mitigation.
-Đã xác minh: startup phase database_connection đã pass và Service
-có endpoints phù hợp; new synthetic checkout requests thành công.
-Chưa xác minh: job theo giờ và một số giao dịch pending.
-Change: CH-105 đã thực hiện trong scope được duyệt, đang monitoring.
-DB Owner D kiểm tra pool/locks; Business F đối soát phần tồn.
+10:32 ICT | checkout-api region-a: 3/3 r42 now Ready post-mitigation.
+Verified: startup phase database_connection passed, Service has valid
+endpoints, and new synthetic checkout requests succeed.
+Unverified: hourly job and some pending transactions.
+Change: CH-105 executed within approved scope; monitoring.
+DB Owner D checking pools/locks; Business F reconciling backlog.
 IC A | TL B | Comms G | technical checkpoint 10:40 ICT.
 ~~~
 
-Không gán lỗi cho database chỉ vì app đang chờ connection; cần điều tra host, IAM, connection pool và schema. **Giờ cập nhật không phải ETA phục hồi**. Với rủi ro dữ liệu/bảo mật, phối hợp Data/Security/Privacy/Legal theo quyền.
+Never blame the database merely because the app awaits connections; inspect host, IAM, connection pools, and schema. **Update times are not recovery ETAs.** Coordinate Data/Security/Privacy/Legal per policy when data/security risks arise.
 
-## 33. Checklist ứng cứu tại hiện trường
+## 33. Field Response Checklist
 
-### Tác động và phân loại
+### Impact and Classification
 
-- [ ] Có IC, TL, App Lead, Platform, Dependency/DB, Operator, Comms và Business Owner phù hợp.
-- [ ] Đã đo người dùng, 5xx/timeout, p95/p99, Ready/desired và queue.
-- [ ] Xác định chính xác namespace, revision, pod/container, vùng và mốc thay đổi.
-- [ ] Phân biệt Pending/image/mount/init/process crash/startup probe/readiness/routing.
-- [ ] Không xem Running, Ready hoặc rollout complete là kết luận recovered.
+- [ ] Assigned IC, TL, App Lead, Platform, Dependency/DB, Operator, Comms, and Business Owner as needed.
+- [ ] Measured user impact, 5xx/timeouts, p95/p99, Ready/desired, and queues.
+- [ ] Identified exact namespace, revision, pod/container, region, and change timestamps.
+- [ ] Separated Pending/image/mount/init/process crash/startup probe/readiness/routing.
+- [ ] Avoided equating Running, Ready, or rollout complete with recovered.
 
-### Thu bằng chứng
+### Evidence Collection
 
-- [ ] Đã xem Pod conditions, container State/Last State, restartCount và init containers.
-- [ ] Có logs hiện tại/lần trước, init logs, events và mốc startup.
-- [ ] Đã xác định loại probe fail, thông số thời gian, path, port và nguyên nhân có nguồn.
-- [ ] Đã kiểm tra Service selectors/EndpointSlice và đường mesh/ingress nếu liên quan.
-- [ ] Đã phân biệt dependency DNS, TLS, auth, pool, migration, quota và provider health.
-- [ ] Đã so sánh config/secret reference/version, không in giá trị nhạy cảm.
-- [ ] Có giả thuyết, phản chứng, owner và checkpoint.
+- [ ] Inspected Pod conditions, container State/Last State, `restartCount`, and init containers.
+- [ ] Collected current/previous logs, init logs, events, and startup milestones.
+- [ ] Identified failed probe type, timing config, path, port, and sourced reason.
+- [ ] Inspected Service selectors/EndpointSlices and mesh/ingress paths if applicable.
+- [ ] Separated DNS, TLS, auth, pools, migrations, quotas, and provider health.
+- [ ] Compared config/secret references/versions without printing sensitive values.
+- [ ] Documented hypotheses, counter-evidence, owners, and checkpoints.
 
-### Mitigation và quyền
+### Mitigation and Authority
 
-- [ ] Có mục tiêu, scope, blast radius, rủi ro dữ liệu, fallback và guardrail.
-- [ ] App/DB Owner đã xác nhận compatibility trước rollback/migration.
-- [ ] Approver đúng quyền hoặc pre-approved runbook thực sự áp dụng.
-- [ ] Operator readback context, workload, version, region và thay đổi cụ thể.
-- [ ] Không xóa hàng loạt pod, migration lock hoặc tắt probes không được phép.
-- [ ] Đã đánh giá retry/concurrency để tránh connection storm.
-- [ ] Comms có giờ cập nhật và dữ liệu đã được xác minh.
+- [ ] Defined objective, scope, blast radius, data risks, fallback, and guardrails.
+- [ ] App/DB Owner confirmed compatibility before rollback/migration actions.
+- [ ] Obtained authorized approver sign-off or verified a pre-approved runbook truly applies.
+- [ ] Operator read back exact context, workload, version, region, and change.
+- [ ] Avoided bulk pod deletion, deleting migration locks, or unauthorized probe disabling.
+- [ ] Evaluated retry/concurrency controls to prevent connection storms.
+- [ ] Comms has update times and verified facts.
 
-### Recovery và hậu kiểm
+### Recovery and Postmortem
 
-- [ ] Init/startup thành công, không còn restart/probe fail bất thường.
-- [ ] Ready/Available capacity đủ và EndpointSlice/routing đúng.
-- [ ] Dependency, latency/error/throughput và node/resource headroom đạt.
-- [ ] Synthetic/real requests, transaction, queue, cron và worker DoD được kiểm chứng.
-- [ ] Tác vụ/giao dịch tồn có owner và kế hoạch không xử lý trùng.
-- [ ] Timeline, decision log và communication phản ánh đúng trạng thái.
-- [ ] Postmortem action có owner, hạn và cách thử lại.
+- [ ] Init/startup passing with no abnormal restarts or probe failures.
+- [ ] Ready/Available capacity adequate and EndpointSlices/routing accurate.
+- [ ] Dependencies, latency/errors/throughput, and node/resource headroom healthy.
+- [ ] Synthetic/real requests, transactions, queues, crons, and worker DoDs verified.
+- [ ] Backlog items/transactions have owners and duplicate-prevention plans.
+- [ ] Timeline, decision log, and communications reflect true state.
+- [ ] Postmortem actions have owners, deadlines, and retest criteria.
 
-## 34. Các sai lầm thường gặp
+## 34. Common Pitfalls
 
-| Anti-pattern | Hậu quả | Cách thay thế |
+| Anti-Pattern | Consequence | Better Practice |
 | --- | --- | --- |
-| Thấy Pod Running thì coi đã sẵn sàng. | Không thấy readiness/routing/business failure. | Kiểm tra conditions, EndpointSlice và SLO. |
-| Thấy Not Ready thì khởi động lại ngay. | Tạo restart storm, mất log và capacity. | Xác định init/probe/dependency/config trước. |
-| Chỉnh readiness luôn trả 200 để có traffic. | Gửi request tới app không an toàn. | Xác định readiness contract và degraded mode hợp lệ. |
-| Cho liveness gọi tất cả dependency. | Dependency tạm lỗi gây restart toàn fleet. | Tách liveness khỏi readiness/degrade phù hợp. |
-| Tăng startup timeout vô thời hạn. | Che deadlock và rollout kẹt lâu. | Dựa vào cold-start distribution, progress markers và alert. |
-| Chỉ xem log app mà bỏ qua init container. | Không thấy migration/bootstrap blocker. | Đọc init status/logs và DB lock. |
-| Gọi mọi Startup failure là CrashLoopBackOff. | Điều tra nhầm khi image/mount/scheduling lỗi. | Phân loại Pod/container stages. |
-| Service selector sai nhưng sửa app probe. | Routing vẫn trống dù pod Ready. | So labels, selector, EndpointSlice và gateway. |
-| Tăng replica khi DB đang nghẽn. | Connection storm làm dependency tệ hơn. | Backoff/jitter/concurrency và capacity toàn tuyến. |
-| Xóa migration lock để pod start. | Có thể làm hỏng schema/dữ liệu. | DBA đánh giá transaction/migration và quyền. |
-| Rollback image sau credential revoke. | App vẫn dùng credential không còn hợp lệ. | Đánh giá cả app/config/secret/dependency. |
-| In Secret/env đầy đủ vào incident chat. | Lộ token, password, dữ liệu nội bộ. | Metadata, redacted logs, links phân quyền. |
-| Tin một lần probe 200 là recovered. | Có thể chỉ một pod, một luồng, tải thấp. | Recovery năm lớp và cửa sổ theo failure mode. |
-| Chỉ nhìn HTTP mà quên background jobs. | Queue/batch/giao dịch có thể còn sai. | Business/worker DoD và owner tồn đọng. |
-| Postmortem quy trách nhiệm cho một lần timeout. | Không sửa được test, contract, rollout, observability. | Phân tích cơ chế và cải tiến kiểm chứng được. |
+| Treating Pod Running as ready. | Misses readiness/routing/business failures. | Verify conditions, EndpointSlices, and SLOs. |
+| Immediately restarting Not Ready pods. | Triggers restart storm, wipes logs, loses capacity. | Identify init/probe/dependency/config layer first. |
+| Hardcoding readiness to return 200. | Routes requests to unsafe app instances. | Enforce true readiness contracts and safe degraded modes. |
+| Wiring every dependency into liveness. | Transient downstream dips restart the whole fleet. | Separate liveness from readiness/degraded checks. |
+| Stretching startup timeouts indefinitely. | Masks deadlocks and stalls rollouts forever. | Base on cold-start distribution, progress markers, alerts. |
+| Reading app logs while ignoring init containers. | Misses migration/bootstrap blockers. | Inspect init status/logs and DB locks. |
+| Calling every startup failure `CrashLoopBackOff`. | Misdirects investigation when image/mount/scheduling failed. | Classify Pod/container stages cleanly. |
+| Editing app probes when Service selector mismatches. | Routing stays empty despite Ready pods. | Compare labels, selectors, EndpointSlices, gateways. |
+| Scaling replicas while DB is bottlenecked. | Connection storm worsens DB saturation. | Backoff/jitter/concurrency caps and end-to-end capacity. |
+| Deleting migration locks to force pods up. | Can corrupt schemas and data. | DBA assesses transactions/migrations under authority. |
+| Rolling back image after credential revocation. | App keeps failing with invalid credential. | Assess app/config/secret/dependency state together. |
+| Pasting full Secrets/env into incident chat. | Exposes tokens, passwords, internal topology. | Use metadata, redacted logs, RBAC-restricted links. |
+| Trusting one 200 probe as recovered. | Could be one pod, one flow, low traffic. | Five-layer recovery across failure-matched windows. |
+| Watching HTTP while ignoring background jobs. | Queues/batches/transactions stay broken. | Business/worker DoDs and backlog owners. |
+| Postmortem blaming one timeout event. | Fails to fix tests, contracts, rollouts, observability. | Analyze mechanisms and ship verifiable controls. |
 
-## 35. Bài tập tình huống và gợi ý
+## 35. Scenario Exercises and Hints
 
-### Bài tập A — Running nhưng không Ready
+### Exercise A — Running Yet Not Ready
 
-Một pod Running, restartCount=0, readiness 503 và Service không đưa pod vào endpoints Ready. Có phải CrashLoopBackOff không? Ba phép kiểm tra tiếp theo?
+A pod is Running with `restartCount=0`, readiness returns 503, and Service excludes it from Ready endpoints. Is this `CrashLoopBackOff`? What are the next three checks?
 
-*Gợi ý:* Không. Kiểm tra app readiness logs/contract, probe events/path/port và dependency, rồi đối chiếu Pod conditions/EndpointSlice. Không restart theo phản xạ.
+*Hint:* No. Inspect app readiness logs/contract, probe events/path/port, and dependencies, then correlate Pod conditions/EndpointSlices. Do not restart reflexively.
 
-### Bài tập B — Startup probe quá ngắn
+### Exercise B — Startup Probe Too Short
 
-Ứng dụng thường cold start 160 giây, startupProbe chỉ cho khoảng 90 giây. Pod có events Killing sau startup probe fail, không có exception. Nêu phương án và guardrail.
+An app normally cold-starts in 160s while `startupProbe` allows ~90s. Pods show `Killing` events after startup probe failure with zero exceptions. Propose a fix and guardrails.
 
-*Gợi ý:* So startup histogram/cpu/GC, xác minh có tiến triển, đề xuất cửa sổ startup hợp lý qua canary và approval; theo dõi stuck startup, Ready capacity, SLO và dependency load.
+*Hint:* Compare startup histograms/CPU/GC, confirm steady warmup progress, propose a realistic startup budget via approved canary; monitor stuck startups, Ready capacity, SLOs, and dependency load.
 
-### Bài tập C — Init migration bị kẹt
+### Exercise C — Init Migration Stuck
 
-Init logs ghi đang chờ migration lock, main container chưa start. Một người muốn chạy SQL xóa lock. Có nên làm ngay không?
+Init logs show waiting on migration lock while the main container has not started. Someone proposes running SQL to delete the lock. Should you do that right away?
 
-*Gợi ý:* Không. DBA kiểm tra lock owner/transaction/progress/schema compatibility; IC giữ capacity và điều phối đúng quyền. Không thao tác dữ liệu thiếu approval.
+*Hint:* No. DBA inspects lock owner/transaction/progress/schema compatibility; IC preserves capacity and coordinates authority. Never mutate data without approval.
 
-### Bài tập D — Service selector sai
+### Exercise D — Wrong Service Selector
 
-Pod r42 Ready nhưng Service không có endpoint. Label r42 là app=checkout-v2, Service chọn app=checkout. Đây là lỗi probe hay routing?
+`r42` pods are Ready yet the Service has zero endpoints. `r42` labels are `app=checkout-v2` while Service selects `app=checkout`. Probe bug or routing bug?
 
-*Gợi ý:* Routing/selector. Kiểm tra EndpointSlice, selector, ports, ingress/mesh; sửa qua change đúng scope và verify traffic qua Service.
+*Hint:* Routing/selector. Inspect EndpointSlices, selectors, ports, ingress/mesh; fix via scoped change and verify live Service traffic.
 
-### Bài tập E — Dependency optional gây Not Ready toàn fleet
+### Exercise E — Optional Dependency Marks Fleet Not Ready
 
-Checkout API không thể kết nối analytics service, nhưng checkout vẫn có thể ghi đơn an toàn. Readiness lại gọi analytics và toàn bộ pod Not Ready. Điều chỉnh theo nguyên tắc nào?
+Checkout API cannot reach the analytics service, even though checkout can safely record orders. Readiness calls analytics, turning all pods Not Ready. Which principle guides the fix?
 
-*Gợi ý:* Phân loại dependency theo chức năng, không buộc luồng cốt lõi phụ thuộc analytics tùy chọn; đánh giá degraded mode, contract và monitoring rồi thay đổi theo policy.
+*Hint:* Classify dependencies by function so core flows do not depend on optional analytics; evaluate degraded mode, contract updates, and monitoring per change policy.
 
-### Bài tập F — Liveness làm DB outage lan rộng
+### Exercise F — Liveness Amplifies a DB Outage
 
-DB down hai phút. Tất cả pod có liveness gọi DB nên bị restart; khi DB hồi, connection storm kéo dài. Giải thích vì sao và biện pháp phòng ngừa.
+The DB goes down for two minutes. All pods have liveness checks calling the DB and restart together; once DB recovers, a connection storm drags out recovery. Explain why and how to prevent it.
 
-*Gợi ý:* Liveness quá phụ thuộc external state, retry đồng bộ tạo thundering herd. Tách readiness/liveness, bounded retry với jitter, giới hạn pool/concurrency và giữ capacity khỏe.
+*Hint:* Liveness coupled to external state plus synchronized retries creates a thundering herd. Separate readiness/liveness, add bounded jittered retries, cap pools/concurrency, and preserve healthy capacity.
 
-### Bài tập G — Secret mới đã active nhưng env chưa cập nhật
+### Exercise G — New Secret Active While Env Remains Stale
 
-Secret manager có V2, pod cũ vẫn dùng env injected từ V1; connection mới trả 401, connection cũ có thể còn sống. Có thể chỉ đổi Secret rồi kết luận đã sửa không?
+Secret manager has `V2` active while old pods still hold startup-injected `V1`; new connections return 401 while old ones stay alive. Is updating the Secret alone enough to declare fixed?
 
-*Gợi ý:* Không. Cần kiểm tra sync, loaded/used version, provider acceptance và canary controlled rollout/restart, sau đó thử new connections và token refresh.
+*Hint:* No. Verify sync, loaded/used versions, provider acceptance, and canary controlled rollout/restart, then test new connections and token refreshes.
 
-### Bài tập H — Probe xanh, khách vẫn lỗi
+### Exercise H — Green Probes While Customers Fail
 
-HTTP /health trả 200, Pod Ready=True, nhưng checkout synthetic trả 500. Hãy liệt kê bốn tầng cần kiểm tra.
+HTTP `/health` returns 200 and `Pod Ready=True`, yet synthetic checkout returns 500. List four layers to check.
 
-*Gợi ý:* Service/gateway routing, app route thực, DB/auth/queue dependency và business transaction; cập nhật readiness contract nếu health không đại diện chức năng an toàn.
+*Hint:* Service/gateway routing, real app route, DB/auth/queue dependencies, and business transactions; refine the readiness contract if `/health` misrepresents safe serving.
 
-### Bài tập I — Readiness flapping theo tải
+### Exercise I — Load-Driven Readiness Flapping
 
-Readiness chuyển trạng thái liên tục vào giờ cao điểm sau khi giảm CPU limits. Cần phân biệt probe sai hay resource pressure như thế nào?
+Readiness flaps continuously at peak hours after CPU limits were lowered. How do you distinguish a bad probe from resource pressure?
 
-*Gợi ý:* So probe events, CPU throttle, GC pause, thread pool, dependency latency, threshold và p99. Không chỉ tăng timeout mà bỏ qua thiếu CPU.
+*Hint:* Compare probe events, CPU throttling, GC pauses, thread pools, dependency latency, thresholds, and p99. Do not raise timeouts while ignoring CPU starvation.
 
-## 36. Game Day 30 phút: một thay đổi kích hoạt nhiều failure modes
+## 36. 30-Minute Game Day: One Change Triggering Multiple Failure Modes
 
-Chia vai IC, TL, App Lead, Platform/SRE, DBA, Operator, Communications, Scribe, Business/Payments Owner. Người hướng dẫn đưa “inject” theo từng phút:
+Assign IC, TL, App Lead, Platform/SRE, DBA, Operator, Communications, Scribe, and Business/Payments Owner. Facilitator delivers minute-by-minute injects:
 
-1. **Phút 0:** sau rollout r42, error rate checkout tăng, Ready từ 4 xuống 2.
-2. **Phút 3:** một pod Pending vì thiếu volume; pod khác Running nhưng Ready=False.
-3. **Phút 6:** log app cho thấy đang chờ database; pod events có readiness probe failed.
-4. **Phút 9:** DB Owner thấy connection pool saturating sau nhiều pod cùng warmup.
-5. **Phút 12:** một kỹ sư đề xuất tăng replicas lên gấp ba và tắt readiness.
-6. **Phút 15:** App Lead tìm thấy startupProbe ngắn hơn cold start p99; còn một init container đang giữ migration lock.
-7. **Phút 18:** DBA xác minh migration đã hoàn tất; cần phân biệt status của pod mới.
-8. **Phút 21:** TL đề xuất mitigation hạn chế, approver chưa phản hồi; Operator CLI trỏ nhầm cluster.
-9. **Phút 24:** approver dự phòng duyệt đúng scope; Operator readback và mô phỏng canary.
-10. **Phút 27:** Pod Ready tăng, EndpointSlice có backend nhưng synthetic checkout còn intermittent.
-11. **Phút 30:** IC tổng kết mức phục hồi, blocker nghiệp vụ, lịch cập nhật và follow-up.
+1. **Minute 0:** post-`r42` rollout, checkout error rate climbs and Ready drops from 4 to 2.
+2. **Minute 3:** one pod is Pending missing a volume; another is Running yet `Ready=False`.
+3. **Minute 6:** app logs show waiting on DB; pod events show `readiness probe failed`.
+4. **Minute 9:** DB Owner spots connection-pool saturation as multiple pods warm up together.
+5. **Minute 12:** an engineer suggests tripling replicas and disabling readiness.
+6. **Minute 15:** App Lead finds `startupProbe` shorter than cold-start p99; an init container still holds a migration lock.
+7. **Minute 18:** DBA confirms migration completed; team must classify each pod's distinct state.
+8. **Minute 21:** TL proposes bounded mitigation; approver is silent; Operator's CLI targets the wrong cluster.
+9. **Minute 24:** backup approver signs off exact scope; Operator reads back and simulates canary.
+10. **Minute 27:** Pod Ready climbs and EndpointSlice has backends, yet synthetic checkout fails intermittently.
+11. **Minute 30:** IC summarizes recovery status, business blockers, update schedule, and follow-ups.
 
-### Phiếu chấm diễn tập
+### Grading Rubric
 
-| Câu hỏi quan sát | Đạt khi |
+| Observation Question | Pass Criteria |
 | --- | --- |
-| Có phân biệt lỗi Pending/init, startup và readiness? | Mỗi pod được phân loại đúng giai đoạn; không gộp thành “app crash”. |
-| Có thu evidence trước change? | Events, logs, conditions, dependency metrics và impact có nguồn. |
-| Có phân biệt probe với dependency? | Liveness/readiness/startup đúng vai, không tự tắt kiểm tra. |
-| Có nhận diện connection storm? | Đánh giá retry/concurrency và DB headroom trước scale. |
-| Có bảo vệ dữ liệu? | Không xóa migration lock, không replay giao dịch bừa. |
-| Có approval/readback? | Người duyệt hợp lệ, Operator kiểm tra cluster/version/scope. |
-| Có xác minh routing/người dùng? | Kiểm tra EndpointSlice, synthetic checkout và SLO. |
-| Có truyền thông trung thực? | Fact/unknown/checkpoint rõ, không hứa ETA thiếu nguồn. |
-| Có action hậu kiểm? | Mỗi việc có owner, hạn và điều kiện kiểm chứng. |
+| Separated Pending/init, startup, and readiness? | Each pod classified by stage rather than lumped as "app crash." |
+| Collected evidence before changing production? | Sourced events, logs, conditions, dependency metrics, and impact. |
+| Separated probes from dependencies? | Liveness/readiness/startup respected; checks not blindly disabled. |
+| Recognized connection storms? | Evaluated retry/concurrency caps and DB headroom before scaling. |
+| Protected data? | Refused to delete migration locks or blindly replay transactions. |
+| Followed approval/readback? | Authorized approver; Operator verified cluster/version/scope. |
+| Verified routing and users? | Checked EndpointSlices, synthetic checkout, and SLOs. |
+| Communicated truthfully? | Clear facts/unknowns/checkpoints; no unsourced recovery ETAs. |
+| Assigned postmortem actions? | Every item has owner, deadline, and verification test. |
 
-Mục tiêu không phải làm “tất cả pod xanh” nhanh nhất mà là **phân nhánh đúng, giữ an toàn, ra quyết định có chứng cứ và xác nhận người dùng thực sự sử dụng được dịch vụ**.
+The goal is not turning "all pods green" fastest—it is **triaging accurately, staying safe, deciding on evidence, and verifying users can actually use the service**.
 
-## 37. Phòng ngừa tái diễn bằng thiết kế readiness và rollout
+## 37. Preventing Recurrence Through Readiness and Rollout Design
 
-### 37.1. Cấu hình và startup contract
+### 37.1. Configuration and Startup Contracts
 
-- Khai báo rõ **required config/env, type, default, namespace, secret reference và version**.
-- Startup validation có thông báo tên khóa/loại lỗi, không in secret value.
-- Khởi tạo theo pha với progress markers và deadline hữu hạn.
-- Phân biệt bước **không thể phục vụ an toàn nếu thiếu** với bước warmup tùy chọn.
-- Không chạy migration không idempotent trên mọi replica một cách thiếu kiểm soát.
-- Có cơ chế retry/backoff/jitter và timeout cho dependency, không tạo kết nối bão.
-- Kiểm thử cold start, config drift, secret rotation và dependency failure trước deploy.
+- Explicitly document **required config/env, types, defaults, namespaces, secret references, and versions**.
+- Startup validation reports key names/error types without printing secret values.
+- Initialize in phases with progress markers and finite deadlines.
+- Separate steps **unsafe to serve without** from optional warmups.
+- Avoid running non-idempotent migrations across every replica uncontrolled.
+- Enforce retry/backoff/jitter and timeouts for dependencies to avoid connection storms.
+- Test cold starts, config drift, secret rotation, and dependency failures pre-deploy.
 
-### 37.2. Health probes đúng ngữ nghĩa
+### 37.2. Semantically Accurate Health Probes
 
-- **Startup:** chấp nhận thời gian khởi động hợp lệ, nhưng vẫn phát hiện treo thật.
-- **Liveness:** kiểm tra khả năng sống/tự hồi phục của process, không gắn mọi dependency.
-- **Readiness:** phản ánh khả năng nhận traffic an toàn cho chức năng của workload.
-- Phân loại dependency critical/optional, có degraded mode được thiết kế.
-- Giữ endpoint nhẹ và có timeout; tránh query nặng làm health check thành tải.
-- Kiểm tra thresholds trên phân phối latency thực, tránh flapping và restart giả.
-- Với service mesh, kiểm thử app lẫn sidecar/gateway readiness đúng đường.
+- **Startup:** accommodates valid cold start while still catching real hangs.
+- **Liveness:** verifies process liveness/recoverability without coupling every dependency.
+- **Readiness:** reflects safe traffic-handling readiness for the workload's function.
+- Classify critical vs. optional dependencies and design explicit degraded modes.
+- Keep probe endpoints lightweight and time-bounded; avoid heavy queries turning health checks into load.
+- Tune thresholds from real latency distributions to avoid flapping and false restarts.
+- With service meshes, test app, sidecar, and gateway readiness end-to-end.
 
-### 37.3. Quy trình rollout an toàn
+### 37.3. Safe Rollout Pipelines
 
-- Canary/rolling update có **Available capacity guardrails** và kiểm tra app/DB/schema compatibility.
-- Không xóa replica khỏe khi revision mới chưa chứng minh Ready + business success.
-- Dashboard theo version/region/zone, không chỉ tổng số pods.
-- Thử config/probe/Service selector trong staging/game day.
-- Có approval/fallback và owner cho rollback khi secret đã revoke/migration đã chạy.
-- Xác minh Service/EndpointSlice/mesh/ingress, không chỉ Deployment rollout complete.
+- Canary/rolling updates enforce **Available capacity guardrails** and app/DB/schema compatibility checks.
+- Never terminate healthy old replicas before new revisions prove Ready + business success.
+- Break out dashboards by version/region/zone, not just total pod counts.
+- Drill config, probe, and Service selector changes in staging/game days.
+- Document fallback approvals and owners for rollbacks involving revoked secrets or migrations.
+- Verify Service/EndpointSlice/mesh/ingress routing, not merely Deployment rollout completion.
 
-### 37.4. Observability cần phản ánh đường tới người dùng
+### 37.4. User-Path Observability
 
-- Pod/container/init conditions và restart reason.
-- Startup duration, readiness transition/flapping theo version.
-- Probe failures chia loại và thời điểm.
-- Dependency DNS/TLS/auth/connection pool/migration status.
-- Service endpoint availability, gateway/mesh health và new connection success.
-- Error/p99/RPS, queue lag và synthetic business transaction.
-- Change timeline: image/config/probe/secret/flag/permissions/routing.
+- Pod/container/init conditions and termination reasons.
+- Startup duration and readiness transitions/flapping by version.
+- Probe failures broken down by type and timestamp.
+- Dependency DNS/TLS/auth/connection-pool/migration status.
+- Service endpoint availability, gateway/mesh health, and new-connection success.
+- Errors/p99/RPS, queue lag, and synthetic business transactions.
+- Unified change timeline: images, config, probes, secrets, flags, permissions, routing.
 
-## 38. Postmortem không đổ lỗi và hành động cải tiến
+## 38. Blameless Postmortems and Improvement Actions
 
-Một postmortem chất lượng không dừng ở “kỹ sư đã đặt startup probe quá thấp”. Nó giải thích vì sao **giá trị đó chưa được kiểm thử bằng cold start thật**, vì sao rollout không giữ capacity khỏe, vì sao trạng thái Ready che mất vấn đề routing hoặc vì sao dependency tạm chậm làm toàn bộ fleet restart.
+A high-quality postmortem does not stop at "engineer set startup probe too low." It explains why **that threshold was never tested against real cold starts**, why the rollout dropped healthy capacity, why Ready masked routing failures, or why a brief dependency dip restarted the fleet.
 
-### Câu hỏi hậu kiểm
+### Postmortem Questions
 
-1. Blocker bắt đầu ở scheduling, image, init, process, probe, routing hay dependency?
-2. Bằng chứng nào khẳng định từng tầng? Có nhầm Running/Ready/business healthy?
-3. Thời gian cold start/probe được đo hay lấy theo thói quen?
-4. Health endpoint có đưa dependency tùy chọn vào liveness/readiness gây cascade không?
-5. Có init/migration không idempotent hoặc schema incompatibility?
-6. Có Secret/ConfigMap/IAM/TLS/version drift giữa các pod?
-7. Vì sao rollout/canary không phát hiện sớm? Available capacity guardrail có đủ?
-8. Service selector, EndpointSlice, ingress/mesh đã được kiểm tra từ đường client chưa?
-9. Restart/scale/retry có khuếch đại pressure lên dependency hoặc tạo side effects không?
-10. Approver dự phòng, quyền Operator và runbook có tạo blocker nào?
-11. Recovery có đo token refresh, batch jobs, queue, dữ liệu giao dịch và SLO?
-12. Truyền thông có phân biệt fact, hypothesis và ETA không?
+1. Did the blocker start at scheduling, image, init, process, probes, routing, or dependencies?
+2. Which evidence confirmed each layer? Were Running, Ready, and business healthy conflated?
+3. Were cold-start/probe budgets measured or copied from habit?
+4. Did health endpoints couple optional dependencies into liveness/readiness and trigger cascades?
+5. Were any init/migration steps non-idempotent or schema-incompatible?
+6. Was there Secret/ConfigMap/IAM/TLS/version drift across pods?
+7. Why did rollout/canary checks miss it early? Were Available-capacity guardrails sufficient?
+8. Were Service selectors, EndpointSlices, ingress, and mesh tested from the client path?
+9. Did restarts, scaling, or retries amplify dependency pressure or cause side effects?
+10. Did backup approvers, Operator permissions, or runbooks introduce blockers?
+11. Did recovery verify token refreshes, batch jobs, queues, transaction data, and SLOs?
+12. Did communications separate facts, hypotheses, and ETAs?
 
-### Ví dụ action có phép kiểm thử
+### Sample Actions with Verification Tests
 
-| Phát hiện | Cải tiến | Phép kiểm chứng |
+| Finding | Improvement | Verification Test |
 | --- | --- | --- |
-| Startup probe quá ngắn so với cold start. | Đo startup p99, chỉnh budget và progress alerts. | Game day warmup chậm nhưng không treo vĩnh viễn. |
-| Liveness dùng truy vấn DB. | Tách app liveness và dependency readiness/degraded mode. | Chaos test DB mất kết nối, không restart cascade. |
-| Readiness endpoint quá nặng. | Thay kiểm tra nhẹ, có timeout/cache phù hợp. | Load test peak, probe không gây thêm pressure. |
-| Init migration lock chặn rollout. | Migration orchestration tách trách nhiệm và compatibility plan. | Diễn tập hai replica tranh migration lock. |
-| Env/Secret không đồng bộ. | Schema contract, secret version markers và reload/rollout strategy. | Game day rotation V1→V2 với new connections. |
-| Service selector sai. | CI/test manifest selector và endpoint availability. | Thử r42 Ready nhưng Service selector mismatch. |
-| Không có metric EndpointSlice/route. | Dashboard Service backend health + client synthetic. | Diễn tập pod Ready nhưng client 503. |
-| Restart storm khi DB hồi. | Jitter/backoff và startup concurrency limits. | Chaos test DB outage/recovery, connections không bùng. |
-| Recovery chỉ nhìn pod Ready. | DoD năm lớp gồm SLO và Business Owner. | Thử API health xanh, checkout vẫn lỗi. |
-| Thiếu approver dự phòng. | Roster/escalation và emergency change preflight. | Tabletop approver chính không phản hồi. |
+| Startup probe shorter than cold start. | Measure startup p99; tune budget and progress alerts. | Slow-warmup game day succeeds without hanging forever. |
+| Liveness queried the DB. | Separate app liveness from dependency readiness/degrade. | DB outage chaos test triggers zero fleet restart cascades. |
+| Readiness endpoint too expensive. | Switch to lightweight checks with timeouts/caching. | Peak load test without probe-induced DB load. |
+| Init migration lock blocked rollout. | Separate migration orchestration and compatibility gate. | Drill with two replicas contending on migration lock. |
+| Env/Secrets out of sync. | Schema contracts, secret version markers, reload/rollout plan. | `V1→V2` rotation game day testing new connections. |
+| Service selector mismatched. | CI/manifest validation for selectors and endpoint availability. | Test where `r42` Ready yet Service selector mismatches. |
+| Missing EndpointSlice/route metrics. | Service backend health dashboard + client synthetics. | Drill where pods are Ready while clients see 503. |
+| Restart storm on DB recovery. | Jitter/backoff and startup concurrency limits. | DB outage/recovery chaos test without connection spikes. |
+| Closure checked only pod Ready. | Five-layer DoD including SLOs and Business Owner. | Scenario where API health is green while checkout fails. |
+| Missing backup approver. | Clear roster/escalation and emergency change preflight. | Absent primary approver tabletop. |
 
-Mỗi action cần **owner, thời hạn, điều kiện hoàn thành và bài thử lại**. Đánh giá con người bằng việc họ được trao công cụ và dữ kiện gì trong tình huống thiếu thời gian, thay vì quy lỗi cá nhân chỉ từ một probe event.
+Every action needs an **owner, deadline, completion criteria, and retest**. Judge responders by the tools and facts available to them under time pressure, rather than blaming individuals from a single probe event.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm tra lỗi khởi động, readiness và phụ thuộc chưa sẵn sàng là kiểm tra cả chuỗi từ scheduler/container/init/process đến probe, Service routing và kết quả người dùng.** Pod Running không tự là Ready; Pod Ready không tự chứng minh Service route đúng; readiness fail không tự restart container; startup/liveness fail có thể gây restart tùy ngưỡng. Hãy đọc **conditions, Last State, init logs, probe events, startup milestones, dependency telemetry, EndpointSlice và SLO** theo cùng trục thời gian. Phân loại dependency cốt lõi/tùy chọn, tránh biến lỗi ngắn hạn của DB thành restart storm hoặc đưa traffic vào pod không an toàn. IC điều phối, TL/SME đánh giá bằng chứng, approver quyết định đúng quyền, Operator thực thi có guardrail, Business Owner xác nhận dữ liệu. **Recovery chỉ đủ khi tiến trình ổn định, capacity và routing đúng, dependency/SLO đạt, nghiệp vụ chính xác và phần tồn có owner.** Hậu kiểm không đổ lỗi giúp sửa health contracts, rollout, runbook và giám sát để ứng cứu sau an toàn hơn.
-
+**Inspecting startup failures, readiness, and unready dependencies covers the entire chain from scheduler/container/init/process through probes, Service routing, and user outcomes.** Pod Running does not mean Ready; Pod Ready does not prove Service routing works; readiness failures do not directly restart containers; startup/liveness failures can trigger restarts past thresholds. Correlate **conditions, Last State, init logs, probe events, startup milestones, dependency telemetry, EndpointSlices, and SLOs** on one timeline. Separate core from optional dependencies so brief DB dips do not cause restart storms or route traffic to unsafe pods. The IC coordinates, TL/SMEs assess evidence, authorized approvers decide, Operators execute with guardrails, and Business Owners verify data. **Recovery is sufficient only when processes are stable, capacity and routing work, dependencies/SLOs pass, business flows are accurate, and backlogs have owners.** Blameless postmortems harden health contracts, rollouts, runbooks, and monitoring for safer future responses.

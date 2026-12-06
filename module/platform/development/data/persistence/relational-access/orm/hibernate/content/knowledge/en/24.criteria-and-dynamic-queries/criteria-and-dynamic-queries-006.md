@@ -1,23 +1,23 @@
-# Metamodel tĩnh và kiểm tra tên thuộc tính trong quá trình biên dịch
+# Static Metamodel and Compile-Time Attribute Name Checking
 
-Khi viết truy vấn động bằng Criteria API của Jakarta Persistence, chúng ta thường gặp cú pháp như `root.get("title")` hoặc `root.join("author")`. Cách viết này hợp lệ nhưng chứa một điểm yếu: **tên thuộc tính được truyền dưới dạng chuỗi**. Nếu entity đổi tên `title` thành `name` mà chuỗi trong Criteria không được sửa, trình biên dịch Java vẫn có thể biên dịch thành công. Lỗi chỉ xuất hiện khi Hibernate phân tích truy vấn ở runtime.
+When writing dynamic queries with the Jakarta Persistence Criteria API, we often see syntax like `root.get("title")` or `root.join("author")`. This syntax is valid, yet it carries a weakness: **attribute names are passed as strings**. If an entity renames `title` to `name` and the string in Criteria is not updated, the Java compiler still succeeds. The error only surfaces when Hibernate analyzes the query at runtime.
 
-**Static metamodel (mô hình siêu dữ liệu tĩnh)** giải quyết phần lớn vấn đề đó bằng cách sinh ra các class Java đại diện cho các entity và thuộc tính đã được ánh xạ. Thay vì viết `root.get("title")`, code có thể dùng `root.get(Book_.title)`. Nếu xóa hoặc đổi tên thuộc tính trong entity và chạy lại annotation processor, biểu thức tham chiếu thành viên cũ sẽ **không còn biên dịch được**. Đồng thời, kiểu Java của đường dẫn cũng được giữ lại để compiler kiểm tra nhiều lỗi kiểu dữ liệu ngay khi build.
+**Static metamodel** solves much of this issue by generating Java classes representing mapped entities and attributes. Instead of writing `root.get("title")`, code can use `root.get(Book_.title)`. If an attribute in the entity is deleted or renamed and the annotation processor re-runs, expressions referencing the old member **will no longer compile**. At the same time, the Java type of the path is preserved so the compiler catches many type mismatches at build time.
 
-Bài này nằm trong chương **Criteria và truy vấn động** của Hibernate ORM, tập trung vào:
+This lesson is part of the **Criteria and Dynamic Queries** chapter of Hibernate ORM, focusing on:
 
-- Static metamodel khác gì so với metamodel runtime.
-- Cách annotation processor tạo các class `Book_`, `Author_` và metadata có kiểu.
-- Cách dùng `SingularAttribute`, `SetAttribute`, `ListAttribute` trong Criteria.
-- Cách viết filter, sort, join và projection động mà không nối tên thuộc tính tùy tiện.
-- Giới hạn thật sự của compile-time safety: điều gì được compiler bảo vệ và điều gì vẫn phải kiểm chứng ở runtime.
-- Cấu hình build và những lỗi thường gặp khi sinh metamodel trong Hibernate 6.x.
+- How the static metamodel differs from the runtime metamodel.
+- How an annotation processor generates classes like `Book_`, `Author_`, and typed metadata.
+- How to use `SingularAttribute`, `SetAttribute`, and `ListAttribute` in Criteria.
+- How to write dynamic filters, sorts, joins, and projections without arbitrarily concatenating attribute names.
+- The real limits of compile-time safety: what the compiler protects and what still requires runtime verification.
+- Build configuration and common pitfalls when generating the metamodel in Hibernate 6.x.
 
-Các ví dụ dùng `jakarta.persistence.*` và Hibernate ORM 6.x; tên artifact, processor và vị trí generated source phải tương ứng đúng phiên bản Hibernate đang dùng. Không tự chuyển code từ `javax.persistence` của dự án cũ sang `jakarta.persistence` mà chưa nâng cấp toàn bộ stack tương ứng.
+Examples use `jakarta.persistence.*` and Hibernate ORM 6.x; artifact names, processors, and generated source paths must match the exact Hibernate version in use. Do not switch code from a legacy project's `javax.persistence` to `jakarta.persistence` without upgrading the entire corresponding stack.
 
-## 1. Vấn đề của đường dẫn thuộc tính viết bằng chuỗi
+## 1. The Problem with String-Based Attribute Paths
 
-Giả sử entity có thuộc tính `title`:
+Suppose an entity has a `title` attribute:
 
 ~~~java
 @Entity
@@ -33,7 +33,7 @@ public class Book {
 }
 ~~~
 
-Criteria thông thường:
+Standard Criteria:
 
 ~~~java
 CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -47,86 +47,86 @@ List<Book> result =
         entityManager.createQuery(query).getResultList();
 ~~~
 
-Đoạn code hợp lệ, nhưng compiler không thể biết chuỗi `"title"` phải khớp một thuộc tính persistent của `Book`. Nếu developer đổi tên field thành `name`:
+This snippet is valid, yet the compiler has no way of knowing that `"title"` must match a persistent attribute on `Book`. If a developer renames the field to `name`:
 
 ~~~java
 private String name;
 ~~~
 
-mà bỏ quên query:
+and forgets the query:
 
 ~~~java
 book.get("title");
 ~~~
 
-chương trình vẫn có thể biên dịch; tới khi chạy query, provider mới phát hiện path không tồn tại và báo lỗi tương ứng.
+the program still compiles; only when the query runs does the provider discover the path does not exist and throw an error.
 
-Vấn đề tương tự xảy ra khi:
+The same issue occurs when:
 
-- Đổi tên association `author` thành `writer` nhưng quên sửa `root.join("author")`.
-- Viết nhầm `"createdAt"` thành `"createAt"`.
-- Chuyển một field từ `String` sang `BigDecimal` nhưng code Criteria dùng kiểu `String`.
-- Dùng tên cột database `"book_title"` thay vì tên thuộc tính entity `"title"`.
-- Refactor bằng công cụ IDE nhưng các chuỗi tự do không được cập nhật.
+- Renaming the `author` association to `writer` and forgetting `root.join("author")`.
+- Misspelling `"createdAt"` as `"createAt"`.
+- Changing a field from `String` to `BigDecimal` while Criteria code still passes `String`.
+- Using the database column name `"book_title"` instead of the entity attribute name `"title"`.
+- Refactoring via IDE tools without updating free-form string literals.
 
-Một cách viết an toàn hơn:
+A safer way to write it:
 
 ~~~java
 book.get(Book_.title);
 ~~~
 
-`Book_` được sinh từ mapping của `Book`. Tham chiếu `Book_.title` là một **thành viên Java**, nên công cụ refactor và compiler có thể tìm thấy lỗi khi class metamodel đã được tái sinh từ mapping mới.
+`Book_` is generated from `Book`'s mapping. Referencing `Book_.title` is a **Java member access**, so refactoring tools and the compiler catch errors once the metamodel class is regenerated from the updated mapping.
 
-## 2. Static metamodel là gì?
+## 2. What Is the Static Metamodel?
 
-Jakarta Persistence định nghĩa một **canonical static metamodel**: mỗi managed class có thể được biểu diễn bởi một class Java mang hậu tố dấu gạch dưới `_`, thường cùng package.
+Jakarta Persistence defines a **canonical static metamodel**: each managed class can be represented by a Java class suffixed with an underscore `_`, usually in the same package.
 
-Ví dụ:
+Example:
 
 ~~~text
-Entity source                  Static metamodel do processor sinh
+Entity source                  Processor-generated static metamodel
 com.example.catalog.Book  --> com.example.catalog.Book_
 com.example.catalog.Author --> com.example.catalog.Author_
 com.example.catalog.Address -> com.example.catalog.Address_
 ~~~
 
-Các thuộc tính persistent được biểu diễn bởi metadata có kiểu, ví dụ:
+Persistent attributes are represented by typed metadata, for example:
 
-| Entity attribute | Loại trong static metamodel | Ý nghĩa |
+| Entity Attribute | Static Metamodel Type | Meaning |
 | --- | --- | --- |
-| `Book.id: Long` | `SingularAttribute<Book, Long>` | Thuộc tính đơn, kiểu `Long` |
-| `Book.title: String` | `SingularAttribute<Book, String>` | Thuộc tính đơn, kiểu `String` |
-| `Book.price: BigDecimal` | `SingularAttribute<Book, BigDecimal>` | Thuộc tính đơn, kiểu `BigDecimal` |
-| `Book.author: Author` | `SingularAttribute<Book, Author>` | Association to-one |
+| `Book.id: Long` | `SingularAttribute<Book, Long>` | Single-valued attribute of type `Long` |
+| `Book.title: String` | `SingularAttribute<Book, String>` | Single-valued attribute of type `String` |
+| `Book.price: BigDecimal` | `SingularAttribute<Book, BigDecimal>` | Single-valued attribute of type `BigDecimal` |
+| `Book.author: Author` | `SingularAttribute<Book, Author>` | To-one association |
 | `Book.tags: Set<String>` | `SetAttribute<Book, String>` | Collection-valued attribute |
-| `Author.books: List<Book>` | `ListAttribute<Author, Book>` | Association to-many dạng list |
+| `Author.books: List<Book>` | `ListAttribute<Author, Book>` | List-valued to-many association |
 
-Các type này thuộc package `jakarta.persistence.metamodel`. Chúng **mô tả thuộc tính**, không chứa giá trị dữ liệu của một cuốn sách cụ thể.
+These types live in package `jakarta.persistence.metamodel`. They **describe attributes**; they do not hold data values of a specific book.
 
-### 2.1. Sơ đồ mối quan hệ
+### 2.1. Relationship Diagram
 
 ~~~mermaid
 flowchart LR
-    A["Book.java với @Entity"] --> B["javac + annotation processor"]
-    B --> C["Book_.java được sinh"]
+    A["Book.java with @Entity"] --> B["javac + annotation processor"]
+    B --> C["Book_.java generated"]
     C --> D["Criteria: root.get(Book_.title)"]
-    D --> E["Java compiler kiểm tra thành viên và kiểu"]
-    E --> F["Hibernate xây query từ Criteria tree"]
-    F --> G["SQL theo mapping và Dialect"]
+    D --> E["Java compiler checks member and type"]
+    E --> F["Hibernate builds query from Criteria tree"]
+    F --> G["SQL per mapping and Dialect"]
 ~~~
 
-Hai tầng hoạt động độc lập về thời điểm:
+Two layers operate at independent times:
 
-1. **Build time:** processor đọc annotations/mapping và tạo Java source cho static metamodel.
-2. **Runtime:** Hibernate xây persistence metamodel và dùng Criteria tree để sinh/thực thi truy vấn.
+1. **Build time:** the processor reads annotations/mappings and generates Java source for the static metamodel.
+2. **Runtime:** Hibernate builds the persistence metamodel and uses the Criteria tree to generate/execute queries.
 
-`Book_` không chạy SQL và không thay thế metadata runtime; nó cung cấp cách **tham chiếu metadata bằng type system của Java**.
+`Book_` does not run SQL and does not replace runtime metadata; it gives a way to **reference metadata through Java's type system**.
 
-## 3. Mô hình entity đầy đủ cho ví dụ
+## 3. Complete Entity Model for the Examples
 
-Giả sử một ứng dụng quản lý sách, tác giả và các nhãn.
+Suppose an application manages books, authors, and tags.
 
-### 3.1. Entity Book
+### 3.1. Book Entity
 
 ~~~java
 package com.example.catalog;
@@ -172,7 +172,7 @@ public class Book {
 }
 ~~~
 
-### 3.2. Entity Author và enum
+### 3.2. Author Entity and Enum
 
 ~~~java
 package com.example.catalog;
@@ -201,14 +201,14 @@ public enum BookStatus {
 }
 ~~~
 
-Mỗi đoạn `public` class/enum là **một file Java riêng** trong package `com.example.catalog`. Các field là private vì static metamodel được tạo từ JPA mapping, không yêu cầu public fields. Hibernate có thể dùng field access dựa vào vị trí `@Id` và các annotation.
+Each `public` class/enum belongs in **its own Java file** inside package `com.example.catalog`. Fields are private because the static metamodel is generated from JPA mappings and does not require public fields. Hibernate uses field access based on `@Id` placement and annotations.
 
-## 4. Class Book_ được sinh có hình dạng thế nào?
+## 4. What Does the Generated Book_ Class Look Like?
 
-Sau khi annotation processor chạy, source được sinh ra có thể trông như sau:
+After the annotation processor runs, the generated source might look like this:
 
 ~~~java
-// MINH HỌA; không tự sửa file được sinh.
+// ILLUSTRATION; do not manually edit generated files.
 package com.example.catalog;
 
 import jakarta.persistence.metamodel.*;
@@ -226,84 +226,84 @@ public abstract class Book_ {
 }
 ~~~
 
-Đoạn trên là **hình dạng khái niệm**. Generated source thực tế có thể thêm import, annotation đánh dấu generated, string constants hoặc cấu trúc bổ sung tùy phiên bản processor; không giả định mọi field/annotation có thứ tự đúng như ví dụ.
+The snippet above shows the **conceptual shape**. Actual generated source may include extra imports, generated-marker annotations, string constants, or additional members depending on the processor version; do not assume every field or annotation has this exact layout.
 
-### 4.1. Vì sao dùng hai tham số generic?
+### 4.1. Why Two Generic Type Parameters?
 
-Với:
+With:
 
 ~~~java
 SingularAttribute<Book, BigDecimal> price;
 ~~~
 
-- `Book` là kiểu entity **sở hữu** thuộc tính.
-- `BigDecimal` là kiểu Java của **giá trị** thuộc tính.
+- `Book` is the entity type **owning** the attribute.
+- `BigDecimal` is the Java type of the attribute's **value**.
 
-Khi gọi:
+When calling:
 
 ~~~java
 Path<BigDecimal> pricePath = book.get(Book_.price);
 ~~~
 
-compiler biết biểu thức là `Path<BigDecimal>`. Nhờ đó, API Criteria có thể kiểm tra rằng phương thức so sánh nhận giá trị tương thích.
+the compiler knows the expression is `Path<BigDecimal>`. As a result, the Criteria API can verify that comparison methods receive compatible value types.
 
-Với collection:
+With a collection:
 
 ~~~java
 SetAttribute<Book, String> tags;
 ~~~
 
-compiler biết đây là collection thuộc `Book`, có phần tử kiểu `String`. Khi join:
+the compiler knows this is a collection on `Book` whose elements are `String`. When joining:
 
 ~~~java
 SetJoin<Book, String> tagJoin =
         book.join(Book_.tags, JoinType.INNER);
 ~~~
 
-kiểu của phần tử join cũng được xác định.
+the type of the joined element is also known.
 
-### 4.2. Ý nghĩa của các static fields
+### 4.2. Meaning of the Static Fields
 
-Field `Book_.title` không chứa tên sách của một entity. Nó là một đối tượng metadata thể hiện mapping của thuộc tính title. Provider khởi tạo metadata tĩnh trong quá trình bootstrap phù hợp.
+The field `Book_.title` does not store the title of a specific book. It is a metadata object representing the mapping of the `title` attribute. The provider initializes static metamodel fields during bootstrap.
 
-Không viết:
+Do not write:
 
 ~~~java
-// SAI: Book_ không phải entity chứa dữ liệu.
+// WRONG: Book_ is not a data-holding entity.
 Book_ bookMetadata = new Book_();
 ~~~
 
-Không nên chỉnh sửa generated source để thêm thuộc tính. Khi mapping thay đổi, lần build tiếp theo có thể ghi đè file và làm mất sửa đổi.
+Never edit generated source to add attributes. When mappings change, the next build can overwrite the file and discard your edits.
 
-### 4.3. Static metamodel có thể có name constants
+### 4.3. Static Metamodel May Include Name Constants
 
-Một số generator còn sinh constant chuỗi, ví dụ:
+Some generators also emit string constants, e.g.:
 
 ~~~java
 public static final String TITLE = "title";
 ~~~
 
-Có thể dùng constants đó khi một API chỉ chấp nhận String. Tuy nhiên, để tận dụng type checking tốt nhất trong Criteria, dùng **attribute metadata**:
+Those constants can be used when an API only accepts `String`. However, to get the best type checking in Criteria, use **attribute metadata**:
 
 ~~~java
 root.get(Book_.title);
 ~~~
 
-thay vì:
+rather than:
 
 ~~~java
 root.get(Book_.TITLE);
 ~~~
 
-Cách thứ hai vẫn chuyển thành overload nhận String và có thể đánh mất một phần type safety của `SingularAttribute<Book, String>`. String constant được sinh có lợi về tránh sai chính tả, nhưng không giữ đầy đủ kiểu Java của path.
+The second form still resolves to the String overload and loses part of the type safety of `SingularAttribute<Book, String>`. Generated string constants help avoid typos, yet they do not preserve the Java type of the path.
 
-## 5. Cấu hình annotation processor trong Hibernate 6.x
+## 5. Configuring the Annotation Processor in Hibernate 6.x
 
-Static metamodel thường được tạo ở **compile time** bởi annotation processor. Với Hibernate ORM 6.x, artifact phổ biến là `org.hibernate.orm:hibernate-jpamodelgen`; tên artifact và cơ chế xử lý có thể thay đổi ở các dòng Hibernate mới hơn. Hãy chọn version tương thích với `hibernate-core` của dự án.
+The static metamodel is normally generated at **compile time** by an annotation processor. In Hibernate ORM 6.x, the common artifact is `org.hibernate.orm:hibernate-jpamodelgen`; artifact names and processing mechanisms can change in newer Hibernate lines. Always pick a version compatible with your project's `hibernate-core`.
 
 ### 5.1. Maven
 
-Ví dụ dùng Java 21 và Hibernate ORM 6.6.0.Final; trong dự án thật, giữ version đồng nhất bằng dependency management/BOM hoặc properties của build:
+Example using Java 21 and Hibernate ORM 6.6.0.Final; in real projects, keep versions aligned via dependency management/BOM or build properties:
 
 ~~~xml
 <build>
@@ -327,19 +327,19 @@ Ví dụ dùng Java 21 và Hibernate ORM 6.6.0.Final; trong dự án thật, gi�
 </build>
 ~~~
 
-Dự án cũng cần dependency Hibernate ORM/Jakarta Persistence phù hợp để biên dịch các entity và Criteria code. `annotationProcessorPaths` xác định processor chạy lúc compilation; nó không thay thế runtime ORM dependency.
+The project also needs the corresponding Hibernate ORM/Jakarta Persistence dependencies to compile entities and Criteria code. `annotationProcessorPaths` configures the compile-time processor; it does not replace runtime ORM dependencies.
 
-Generated source thường xuất hiện ở:
+Generated sources usually appear under:
 
 ~~~text
 target/generated-sources/annotations/com/example/catalog/Book_.java
 ~~~
 
-Đường dẫn có thể khác theo Maven Compiler Plugin và cấu hình dự án. Không copy file đó vào thư mục source chính rồi sửa bằng tay.
+The exact path can vary depending on Maven Compiler Plugin and project settings. Never copy those files into the main source directory and edit them manually.
 
-### 5.2. Gradle, Java plugin
+### 5.2. Gradle, Java Plugin
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ~~~groovy
 plugins {
@@ -352,13 +352,13 @@ dependencies {
 }
 ~~~
 
-Với Gradle, generated source của Java annotation processing thường được đưa vào quá trình biên dịch và nằm ở đường dẫn dạng:
+With Gradle, Java annotation-processing sources are normally included in compilation and placed under a path like:
 
 ~~~text
 build/generated/sources/annotationProcessor/java/main/
 ~~~
 
-Nếu dùng Kotlin DSL:
+Using Kotlin DSL:
 
 ~~~kotlin
 plugins {
@@ -371,23 +371,23 @@ dependencies {
 }
 ~~~
 
-Ví dụ version chỉ nhằm minh họa cấu hình cho Hibernate 6.6; không ghép processor 6.6 với runtime Hibernate 7 mà chưa kiểm tra tương thích. Nếu dự án sử dụng Gradle version catalog/BOM, hãy thay version literal bằng cơ chế quản lý dependency hiện có.
+Version numbers only illustrate configuration for Hibernate 6.6; do not pair the 6.6 processor with a Hibernate 7 runtime without checking compatibility. If your project uses a Gradle version catalog/BOM, replace literal versions with your dependency-management mechanism.
 
-### 5.3. Maven/Gradle và JDK mới
+### 5.3. Maven/Gradle and Newer JDKs
 
-Từ các dòng JDK mới, đặc biệt Java 23 trở đi, cách annotation processing được bật tự động đã thay đổi theo compiler và build tool. Vì vậy, nên **khai báo processor tường minh** ở build, thay vì dựa vào processor tình cờ xuất hiện trên classpath.
+In newer JDK lines, particularly Java 23 onward, how annotation processing is automatically enabled has changed across compilers and build tools. Therefore, **declare processors explicitly** in your build rather than relying on processors appearing accidentally on the classpath.
 
-Ở một số cấu hình Maven có thể cần chọn chế độ annotation processing thích hợp, ví dụ `proc=full`, tùy phiên bản plugin và JDK; xem tài liệu plugin/processor đúng stack thực tế trước khi thêm tùy chọn. Với Gradle, khai báo `annotationProcessor` riêng là cách thông thường để build Java source.
+Some Maven configurations may require choosing an annotation-processing mode such as `proc=full`, depending on plugin and JDK versions; check plugin/processor documentation for your exact stack before adding flags. In Gradle, declaring `annotationProcessor` explicitly is standard for Java sources.
 
-### 5.4. Kotlin entities, kapt và các công cụ khác
+### 5.4. Kotlin Entities, kapt, and Other Tools
 
-`annotationProcessor` của Java không tự bảo đảm sinh metamodel cho entity được định nghĩa bằng Kotlin. Dự án Kotlin có thể cần **kapt** hoặc giải pháp annotation processing khác tương thích với processor và phiên bản framework; cần kiểm tra cấu hình Kotlin build. Không giả định KSP và kapt thay thế được nhau cho mọi Java annotation processor.
+Java's `annotationProcessor` does not automatically generate the metamodel for entities defined in Kotlin. Kotlin projects may need **kapt** or another annotation-processing solution compatible with the processor and framework version; check Kotlin build configuration. Do not assume KSP and kapt are interchangeable for every Java annotation processor.
 
-Khi project dùng Lombok, cần để compilation/annotation processing nhìn thấy mapping đúng; với các quy tắc JPA access, processor dựa trên metadata trong source/annotation. Thứ tự processor hoặc generated code có thể ảnh hưởng một số thiết kế; ưu tiên mapping annotations rõ ràng trong entity.
+When a project uses Lombok, compilation/annotation processing must be able to see the actual mappings; under JPA access rules, the processor relies on source/annotation metadata. Processor ordering or generated code can affect certain setups; prefer explicit mapping annotations on entities.
 
-## 6. Sử dụng static metamodel trong CriteriaQuery
+## 6. Using the Static Metamodel in CriteriaQuery
 
-### 6.1. Một truy vấn tìm sách đơn giản
+### 6.1. A Simple Book Query
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -424,35 +424,35 @@ public List<Book> publishedAffordableBooks(
 }
 ~~~
 
-Chú ý:
+Notice:
 
-- `book.get(Book_.status)` là path kiểu `BookStatus`.
-- `book.get(Book_.price)` là path kiểu `BigDecimal`.
-- `book.get(Book_.title)` là path kiểu `String`.
-- Không có chuỗi `"status"`, `"price"` hay `"title"` nằm trong các thao tác truy cập property.
-- `setParameter`/Criteria parameters và việc bind giá trị vẫn hữu ích cho truy vấn động; static metamodel không thay cơ chế parameter binding.
+- `book.get(Book_.status)` is a `Path<BookStatus>`.
+- `book.get(Book_.price)` is a `Path<BigDecimal>`.
+- `book.get(Book_.title)` is a `Path<String>`.
+- No strings `"status"`, `"price"`, or `"title"` appear in property accesses.
+- `setParameter`/Criteria parameters and value binding remain useful for dynamic queries; the static metamodel does not replace parameter binding.
 
-### 6.2. Nếu đổi tên thuộc tính thì lỗi sẽ xuất hiện ở đâu?
+### 6.2. Where Does the Error Appear If an Attribute Is Renamed?
 
-Giả sử đổi `Book.title` thành `Book.name` và sinh lại metamodel. Class `Book_` mới có `name` thay vì `title`. Code sau:
+Suppose `Book.title` is renamed to `Book.name` and the metamodel is regenerated. The new `Book_` class has `name` instead of `title`. This code:
 
 ~~~java
 book.get(Book_.title);
 ~~~
 
-không còn một thành viên `Book_.title` để tham chiếu, và compiler sẽ báo lỗi **cannot find symbol** (hoặc lỗi thành viên tương ứng). Đây là lợi ích quan trọng nhất so với `book.get("title")`.
+no longer has a `Book_.title` member to reference, and the compiler reports **cannot find symbol** (or the corresponding member error). This is the biggest advantage over `book.get("title")`.
 
-**Điều kiện tiên quyết:** annotation processor phải thực sự chạy, generated source phải được cập nhật và build không dựa vào stale generated files. Nếu mã nguồn sinh cũ bị giữ lại hoặc IDE chưa refresh, bạn có thể thấy lỗi trễ hoặc biểu hiện khó hiểu.
+**Prerequisite:** the annotation processor must actually run, generated sources must be updated, and the build must not rely on stale generated files. If old generated sources remain or the IDE has not refreshed, errors may surface late or look confusing.
 
-## 7. Compiler còn giúp kiểm tra kiểu giá trị
+## 7. The Compiler Also Checks Value Types
 
-Một static metamodel cho `Book.price` cung cấp:
+A static metamodel for `Book.price` provides:
 
 ~~~java
 Path<BigDecimal> price = book.get(Book_.price);
 ~~~
 
-Phương thức của CriteriaBuilder có generic bounds để nhận loại biểu thức tương ứng, ví dụ:
+CriteriaBuilder methods use generic bounds to accept compatible expression types, e.g.:
 
 ~~~java
 Predicate inRange = cb.between(
@@ -462,52 +462,52 @@ Predicate inRange = cb.between(
 );
 ~~~
 
-Compiler sẽ phát hiện nhiều kiểu mismatch khi API yêu cầu kiểu được xác định rõ ràng.
+The compiler catches many type mismatches when the API requires an explicitly typed argument.
 
-Ví dụ cố truyền `String` vào phép so sánh số:
+For example, trying to pass a `String` into a numeric comparison:
 
 ~~~java
-// LỖI KIỂU: giá trị cần tương thích BigDecimal.
+// TYPE ERROR: value must be compatible with BigDecimal.
 Predicate invalid = cb.greaterThan(
         book.get(Book_.price),
         "100"
 );
 ~~~
 
-Với overload typed của CriteriaBuilder, compiler thường không tìm được phương thức phù hợp vì biểu thức `BigDecimal` và `String` không có kiểu Comparable chung phù hợp với generic contract.
+With CriteriaBuilder's typed overloads, the compiler cannot find a matching method because a `BigDecimal` expression and `String` do not share a compatible `Comparable` bound under the generic contract.
 
-### 7.1. So với dùng String path
+### 7.1. Compared to Using String Paths
 
 ~~~java
 Path<BigDecimal> price =
         book.<BigDecimal>get("price");
 ~~~
 
-Khi dùng overload nhận String, developer có thể **tự khai báo generic type** hoặc cast một cách sai mà compiler không thể kiểm tra metadata thực:
+When using the String overload, a developer can **manually declare the wrong generic type** or cast incorrectly without the compiler verifying actual metadata:
 
 ~~~java
-// Có thể biên dịch, nhưng "price" thực sự là BigDecimal chứ không phải String.
+// Compiles, even though "price" is actually BigDecimal, not String.
 Path<String> fake = book.get("price");
 ~~~
 
-Lúc runtime, Hibernate/provider mới có đủ mapping để phát hiện hoặc xử lý sự không khớp. Static metamodel giảm khả năng này bằng cách để type được lấy trực tiếp từ metadata đã sinh, không phải lời hứa do caller gán.
+Only at runtime does Hibernate/the provider have mapping metadata to detect or handle the mismatch. Static metamodel reduces this possibility by deriving the type directly from generated metadata rather than caller assertions.
 
-### 7.2. Không phải mọi lỗi kiểu đều được compiler ngăn
+### 7.2. Not Every Type Error Is Prevented by the Compiler
 
-Một số phương thức Criteria nhận `Object`, `Expression<?>` hoặc generic tương đối rộng; Java còn có raw types và unchecked casts. Vì vậy static metamodel **tăng mức độ an toàn**, không thể cam kết compiler từ chối mọi query semantically sai.
+Some Criteria methods accept `Object`, `Expression<?>`, or broad generics; Java also allows raw types and unchecked casts. Thus the static metamodel **increases safety**, without guaranteeing the compiler rejects every semantically invalid query.
 
-Ví dụ:
+For example:
 
 ~~~java
 @SuppressWarnings({"rawtypes", "unchecked"})
 Path unsafePath = book.get(Book_.price);
 ~~~
 
-Nếu code cố tình bỏ generic và cast không kiểm soát, lợi ích compile-time checking có thể mất. Giữ generic types xuyên suốt các helper, tránh raw `Path`/`Join` và ép kiểu không cần thiết.
+If code intentionally drops generics and uses unchecked casts, compile-time checking benefits are lost. Preserve generic types across helpers and avoid raw `Path`/`Join` types and unnecessary casts.
 
-## 8. Join typed: từ association sang thuộc tính của entity liên quan
+## 8. Typed Joins: From Association to Related Entity Attributes
 
-Giả sử cần tìm sách theo tên tác giả:
+Suppose you need to search books by author name:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -528,27 +528,27 @@ cq.select(book)
 List<Book> books = em.createQuery(cq).getResultList();
 ~~~
 
-Ở đây:
+Here:
 
-- `Book_.author` là `SingularAttribute<Book, Author>`.
-- `book.join(Book_.author)` trả về join có thông tin kiểu owner/target.
-- `Author_.name` là `SingularAttribute<Author, String>`.
-- `author.get(Author_.name)` là path kiểu `String`.
+- `Book_.author` is `SingularAttribute<Book, Author>`.
+- `book.join(Book_.author)` returns a join typed with owner and target.
+- `Author_.name` is `SingularAttribute<Author, String>`.
+- `author.get(Author_.name)` is a `String` path.
 
-Nếu đổi `Author.name` thành `fullName`, code chứa `Author_.name` bị lỗi biên dịch sau khi metamodel được sinh lại.
+If `Author.name` is renamed to `fullName`, code referencing `Author_.name` fails to compile once the metamodel is regenerated.
 
-### 8.1. So sánh với join dùng chuỗi
+### 8.1. Comparison with String-Based Joins
 
 ~~~java
 Join<Book, Author> author = book.join("author");
 Path<String> authorName = author.get("name");
 ~~~
 
-Với chuỗi, cả `"author"` và `"name"` đều không được compiler đối chiếu với mapping. Bằng static metamodel, hai đường dẫn được kết nối qua các typed attributes.
+With strings, neither `"author"` nor `"name"` is checked by the compiler against mappings. With the static metamodel, both hops connect through typed attributes.
 
-### 8.2. Inner join và left join vẫn là quyết định nghiệp vụ
+### 8.2. Inner Join vs. Left Join Remains a Business Decision
 
-Static metamodel không tự quyết định có cần giữ Book chưa có Author:
+The static metamodel does not decide whether Books without an Author should be retained:
 
 ~~~java
 Join<Book, Author> author = book.join(
@@ -557,11 +557,11 @@ Join<Book, Author> author = book.join(
 );
 ~~~
 
-`LEFT` giữ root rows theo semantics outer join; `INNER` chỉ giữ rows có association phù hợp. Việc chọn join type vẫn cần hiểu yêu cầu business, nullability và điều kiện WHERE. Một predicate trên entity được left-join nếu đặt sai có thể vô tình biến kết quả thành tương đương inner join.
+`LEFT` retains root rows under outer-join semantics; `INNER` only keeps rows with a matching association. Choosing the join type still requires understanding business rules, nullability, and WHERE clauses. A misplaced predicate on a left-joined entity can still accidentally turn results into inner-join behavior.
 
-## 9. Collection-valued attributes và typed joins
+## 9. Collection-Valued Attributes and Typed Joins
 
-Ví dụ `Book.tags` được ánh xạ bằng `@ElementCollection Set<String>`. Static metamodel dùng `SetAttribute<Book, String>`.
+For example, `Book.tags` is mapped with `@ElementCollection Set<String>`. The static metamodel uses `SetAttribute<Book, String>`.
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -578,11 +578,11 @@ cq.select(book)
 List<Book> result = em.createQuery(cq).getResultList();
 ~~~
 
-Mỗi book có thể có nhiều tag. JOIN làm một Book xuất hiện ở nhiều hàng kết quả SQL, vì vậy `distinct(true)` có thể cần thiết nếu use case đòi mỗi entity chỉ một lần.
+Each book can have multiple tags. A JOIN can make one Book appear in multiple SQL result rows, so `distinct(true)` may be necessary if the use case expects each entity once.
 
-### 9.1. Các dạng collection metadata
+### 9.1. Collection Metadata Forms
 
-| Mapping Java | Metadata tĩnh thường dùng | Typed Criteria join |
+| Java Mapping | Common Static Metadata | Typed Criteria Join |
 | --- | --- | --- |
 | `Set<Tag>` | `SetAttribute<Book, Tag>` | `SetJoin<Book, Tag>` |
 | `List<OrderItem>` | `ListAttribute<Order, OrderItem>` | `ListJoin<Order, OrderItem>` |
@@ -590,21 +590,21 @@ Mỗi book có thể có nhiều tag. JOIN làm một Book xuất hiện ở nhi
 | `Collection<String>` | `CollectionAttribute<Entity, String>` | `CollectionJoin<Entity, String>` |
 | `ManyToOne Author` | `SingularAttribute<Book, Author>` | `Join<Book, Author>` |
 
-Kiểu chính xác phụ thuộc declared collection type và mapping. Static metamodel cho collection biết cả loại phần tử và owner, nhưng vẫn phải hiểu SQL join multiplicity, distinct, pagination và lazy fetching.
+The exact type depends on the declared collection type and mapping. The static metamodel for a collection knows both the owner and element type, yet you must still understand SQL join multiplicity, distinct, pagination, and lazy fetching.
 
-### 9.2. Metamodel không làm collection fetch join luôn an toàn
+### 9.2. The Metamodel Does Not Make Collection Fetch Joins Automatically Safe
 
-Nếu Criteria query dùng:
+If a Criteria query uses:
 
 ~~~java
 book.fetch(Book_.tags, JoinType.LEFT);
 ~~~
 
-cần cân nhắc số dòng SQL, pagination và fetch nhiều collection. Static metamodel đảm bảo path tồn tại và được định kiểu, **không tự ngăn Cartesian product hay MultipleBagFetchException**.
+you must still consider SQL row counts, pagination, and fetching multiple collections. The static metamodel ensures the path exists and is typed; it **does not prevent Cartesian products or `MultipleBagFetchException`**.
 
-## 10. @Embeddable và đường dẫn lồng nhau
+## 10. `@Embeddable` and Nested Paths
 
-Static metamodel cũng áp dụng cho `@Embeddable`. Giả sử một tác giả có địa chỉ:
+The static metamodel also applies to `@Embeddable`. Suppose an author has an address:
 
 ~~~java
 @Embeddable
@@ -621,16 +621,16 @@ public class Address {
 private Address address;
 ~~~
 
-Nếu `Author` chứa `address`, processor có thể sinh:
+If `Author` contains `address`, the processor can generate:
 
 ~~~java
-// MINH HỌA:
+// ILLUSTRATION:
 public static volatile SingularAttribute<Author, Address> address;
-// Trong Address_:
+// Inside Address_:
 public static volatile SingularAttribute<Address, String> city;
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~java
 Join<Book, Author> author = book.join(Book_.author);
@@ -641,13 +641,13 @@ Path<String> city =
 cq.where(cb.equal(city, "Ha Noi"));
 ~~~
 
-Compiler kiểm tra các thành viên `Author_.address` và `Address_.city`. Mọi member trong path phản ánh mapping Java, không phải tên cột trong `@AttributeOverride`.
+The compiler verifies `Author_.address` and `Address_.city`. Every member in the path reflects the Java mapping, not column names inside `@AttributeOverride`.
 
-**Lưu ý:** ví dụ trên chỉ minh họa các field cần thiết của Address/Author; ứng dụng thật phải có mapping và annotation import đầy đủ trong từng class.
+**Note:** the snippet above only illustrates the relevant fields of Address/Author; a real application must include complete mappings and annotation imports in each class.
 
-## 11. @MappedSuperclass và thuộc tính kế thừa
+## 11. `@MappedSuperclass` and Inherited Attributes
 
-Một base class dùng `@MappedSuperclass`:
+A base class using `@MappedSuperclass`:
 
 ~~~java
 @MappedSuperclass
@@ -657,21 +657,21 @@ public abstract class AuditedEntity {
 }
 ~~~
 
-Nếu `Book extends AuditedEntity`, processor có thể sinh `AuditedEntity_` và thiết lập quan hệ metamodel kế thừa tương ứng.
+If `Book extends AuditedEntity`, the processor can generate `AuditedEntity_` and establish the corresponding metamodel inheritance relationship.
 
 ~~~java
-// Truy vấn path thuộc superclass thông qua metadata.
+// Access superclass path via metadata.
 Path<Instant> created =
         book.get(AuditedEntity_.createdAt);
 ~~~
 
-Tùy cách generator biểu diễn inheritance, các field của superclass cũng có thể được truy cập thông qua type metamodel con. Điểm quan trọng là **persistent attributes kế thừa vẫn có metadata**, miễn processor thấy lớp/mapping tương ứng.
+Depending on how the generator represents inheritance, superclass fields may also be accessible through the subclass metamodel type. What matters is that **inherited persistent attributes still have metadata**, provided the processor sees the relevant classes/mappings.
 
-Nếu base class nằm ở module dependency khác, việc sinh/tái sử dụng static metamodel cần được thiết kế theo module compilation; module chứa entity con không tự bảo đảm processor sẽ sinh source cho một dependency đã biên dịch nếu module đó chưa có generated metadata.
+If the base class lives in another dependency module, generating/reusing the static metamodel must be designed into module compilation; a child-entity module is not guaranteed to generate sources for an already-compiled dependency if that dependency did not publish generated metadata.
 
-## 12. Truy vấn động: kết hợp filter tùy chọn bằng metamodel
+## 12. Dynamic Queries: Combining Optional Filters with the Metamodel
 
-Một search endpoint có thể hỗ trợ nhiều điều kiện tùy chọn:
+A search endpoint can support multiple optional conditions:
 
 ~~~java
 public record BookFilter(
@@ -683,7 +683,7 @@ public record BookFilter(
 ) {}
 ~~~
 
-Có thể xây predicates động nhưng vẫn giữ typed paths:
+Predicates can be built dynamically while keeping typed paths:
 
 ~~~java
 public List<Book> searchBooks(EntityManager em, BookFilter filter) {
@@ -746,11 +746,11 @@ public List<Book> searchBooks(EntityManager em, BookFilter filter) {
 }
 ~~~
 
-Ví dụ cần các imports `java.util.*`, `java.math.BigDecimal` và `jakarta.persistence.criteria.*`, và helper `escapeLike` nếu dùng tìm kiếm literal. Giá trị `requiredTags` minh họa semantics **ít nhất một tag thuộc tập yêu cầu**, không phải “phải có tất cả các tag”; nếu yêu cầu tất cả tags, cần query/aggregate logic khác.
+This example requires imports for `java.util.*`, `java.math.BigDecimal`, and `jakarta.persistence.criteria.*`, plus the `escapeLike` helper for literal substring matching. `requiredTags` illustrates **at least one tag in the requested set** semantics, not "must have all tags"; requiring all tags needs different query/aggregation logic.
 
-### 12.1. Helper escape cho LIKE
+### 12.1. Escaping Helper for LIKE
 
-Dấu `%` và `_` là wildcard trong LIKE. Parameter binding ngăn injection nhưng không biến wildcard thành ký tự thường. Nếu muốn tìm literal substring:
+`%` and `_` are wildcards in LIKE. Parameter binding prevents injection, not wildcard interpretation. To search for a literal substring:
 
 ~~~java
 static String escapeLike(String value) {
@@ -761,11 +761,11 @@ static String escapeLike(String value) {
 }
 ~~~
 
-Trong ví dụ ở trên, overload `cb.like(Expression<String>, String, char)` quy định escape character `'!'`. Hãy xác nhận behavior/collation và yêu cầu case-insensitive của database thực tế.
+In the example above, the `cb.like(Expression<String>, String, char)` overload specifies `'!'` as the escape character. Verify actual database behavior, collation, and case-insensitive requirements.
 
-### 12.2. Dữ liệu vẫn phải được bind hoặc xử lý bằng Criteria parameters
+### 12.2. Data Must Still Be Bound or Handled via Criteria Parameters
 
-Criteria API thường biến literal values thành JDBC parameters trong những đường thực thi Hibernate phù hợp, nhưng **không nên coi static metamodel là cơ chế chống injection cho mọi tình huống**. Khi cần kiểm soát parameter rõ ràng, dùng `ParameterExpression`:
+The Criteria API typically turns literal values into JDBC parameters on appropriate Hibernate execution paths, yet **you should not treat the static metamodel as an injection-prevention mechanism for every scenario**. When explicit parameter control is desired, use `ParameterExpression`:
 
 ~~~java
 ParameterExpression<BigDecimal> priceParam =
@@ -780,23 +780,23 @@ TypedQuery<Book> query = em.createQuery(cq);
 query.setParameter("maximumPrice", maximumPrice);
 ~~~
 
-Value binding và typed metadata giải quyết **hai vấn đề riêng**:
+Value binding and typed metadata solve **two separate problems**:
 
-- Static metamodel: tên/path và Java type của thuộc tính.
-- Parameter binding: tách giá trị dữ liệu khỏi cấu trúc truy vấn.
+- Static metamodel: attribute name/path and Java type.
+- Parameter binding: separating data values from query structure.
 
-## 13. Sắp xếp động có kiểm soát
+## 13. Controlled Dynamic Sorting
 
-Không bao giờ chuyển thẳng chuỗi `request.sortBy()` vào `root.get(request.sortBy())` chỉ vì Criteria API trông có vẻ type-safe:
+Never pass a raw `request.sortBy()` string straight into `root.get(request.sortBy())` just because the Criteria API looks type-safe:
 
 ~~~java
-// KHÔNG khuyến khích: tên field từ client không được allowlist.
+// NOT recommended: un-allowlisted field name from client.
 cq.orderBy(cb.asc(book.get(request.sortBy())));
 ~~~
 
-Đoạn trên vẫn dựa vào overload nhận String. Nếu request sai tên thuộc tính, query lỗi runtime; nếu trỏ vào thuộc tính không nên phơi bày, ứng dụng có thể cho phép sắp xếp theo dữ liệu nhạy cảm hoặc gây truy vấn tốn kém.
+That still invokes the String overload. If the request has a wrong attribute name, the query fails at runtime; if it points to an attribute that should not be exposed, the application could allow sorting on sensitive data or trigger expensive queries.
 
-### 13.1. Ánh xạ API field sang static metamodel
+### 13.1. Mapping API Fields to the Static Metamodel
 
 ~~~java
 public enum BookSort {
@@ -811,7 +811,7 @@ public enum Direction {
 }
 ~~~
 
-Ánh xạ vào các path được compiler kiểm tra:
+Map to compiler-checked paths:
 
 ~~~java
 Path<?> sortPath = switch (sort) {
@@ -827,27 +827,27 @@ Order order = direction == Direction.DESC
 cq.orderBy(order, cb.asc(book.get(Book_.id)));
 ~~~
 
-Lưu ý `Order` ở đây là `jakarta.persistence.criteria.Order`, không phải entity mang tên Order. Khi dùng code trong project, chọn import/type rõ ràng để tránh trùng tên.
+Note that `Order` here is `jakarta.persistence.criteria.Order`, not an entity named Order. In real projects, choose explicit imports/types to avoid name collisions.
 
-Mỗi nhánh `switch` chọn một metadata field có sẵn trong generated source. Nếu Book đổi tên `price`, code tham chiếu `Book_.price` không còn biên dịch sau khi processor cập nhật.
+Each `switch` branch selects a metadata field present in generated source. If Book renames `price`, code referencing `Book_.price` fails to compile once the processor updates.
 
-### 13.2. Vì sao vẫn cần allowlist khi đã có metamodel?
+### 13.2. Why Is an Allowlist Still Needed Even with the Metamodel?
 
-Static metamodel giúp **developer** tránh sai tên thuộc tính khi build; nó không chứng minh rằng **client** được phép dùng mọi attribute. Allowlist vẫn cần để:
+The static metamodel helps **developers** avoid property-name mistakes at build time; it does not prove **clients** are allowed to use every attribute. An allowlist is still needed to:
 
-- Giới hạn field mà API được phép filter/sort.
-- Không cho query theo field nhạy cảm hoặc nội bộ.
-- Tránh các sort path khiến DB phải join nhiều bảng ngoài ý muốn.
-- Áp dụng index và giới hạn hiệu năng phù hợp.
-- Giữ API contract ổn định khi entity model thay đổi.
+- Restrict which fields the API permits for filtering/sorting.
+- Prevent querying on sensitive or internal fields.
+- Avoid sort paths that force unexpected multi-table joins.
+- Apply appropriate indexes and performance bounds.
+- Keep the API contract stable when the entity model changes.
 
-Compile-time safety và authorization là hai lớp bảo vệ độc lập.
+Compile-time safety and authorization are two independent layers of protection.
 
-## 14. Projection với CriteriaQuery và metamodel
+## 14. Projection with CriteriaQuery and the Metamodel
 
-Static metamodel cũng có lợi khi chỉ lấy vài giá trị thay vì hydrate entity.
+The static metamodel is also beneficial when fetching just a few values instead of hydrating entities.
 
-### 14.1. Scalar projection
+### 14.1. Scalar Projection
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -860,9 +860,9 @@ cq.select(book.get(Book_.title))
 List<String> titles = em.createQuery(cq).getResultList();
 ~~~
 
-`Book_.title` cho compiler biết selection là `String`. Một `CriteriaQuery<String>` phù hợp với biểu thức được chọn.
+`Book_.title` tells the compiler the selection is `String`, matching `CriteriaQuery<String>`.
 
-### 14.2. DTO constructor projection
+### 14.2. DTO Constructor Projection
 
 ~~~java
 public record BookRow(
@@ -887,9 +887,9 @@ cq.select(cb.construct(
 List<BookRow> rows = em.createQuery(cq).getResultList();
 ~~~
 
-Metamodel kiểm tra paths và types, nhưng việc constructor tương thích có thể được kiểm tra bởi provider khi xây/thi hành Criteria query, chứ không phải mọi trường hợp đều được Java compiler xác nhận: `cb.construct(...)` nhận các selection qua varargs. Nếu DTO constructor bị đổi tham số hoặc thứ tự, hãy có tests kiểm chứng query.
+The metamodel checks paths and types, yet constructor compatibility is verified by the provider when building/executing the Criteria query rather than always being verified by the Java compiler: `cb.construct(...)` takes selections via varargs. If the DTO constructor's parameters or order change, have tests verifying the query.
 
-### 14.3. Count và GROUP BY
+### 14.3. Count and GROUP BY
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -899,7 +899,7 @@ cq.select(cb.count(book));
 Long count = em.createQuery(cq).getSingleResult();
 ~~~
 
-Với group:
+With grouping:
 
 ~~~java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -914,11 +914,11 @@ cq.groupBy(book.get(Book_.status));
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ~~~
 
-Tuple giúp lấy kết quả theo alias; metamodel giữ type của các path, nhưng tên alias `"status"` và `"total"` trong Tuple vẫn là chuỗi do developer đặt, không tự được compiler đối chiếu. Static metamodel không loại bỏ mọi chuỗi trong query API.
+Tuple lets you retrieve results by alias; the metamodel preserves path types, but Tuple aliases `"status"` and `"total"` remain developer-chosen strings not checked by the compiler. The static metamodel does not eliminate every string in the query API.
 
-## 15. Static metamodel và runtime metamodel khác nhau
+## 15. Static Metamodel vs. Runtime Metamodel
 
-Hibernate/Jakarta Persistence còn cung cấp **runtime metamodel**, truy cập qua:
+Hibernate/Jakarta Persistence also provides a **runtime metamodel**, accessed via:
 
 ~~~java
 Metamodel runtimeMetamodel = entityManager.getMetamodel();
@@ -930,59 +930,59 @@ SingularAttribute<? super Book, String> title =
         entityType.getSingularAttribute("title", String.class);
 ~~~
 
-Đây là lookup metadata **lúc ứng dụng chạy**. Nó hữu ích cho:
+This is **runtime** metadata lookup. It is useful for:
 
-- Công cụ introspection entity mappings.
-- Framework tạo filter dựa trên metadata.
-- Việc xử lý entity types không biết trước tại compile time.
-- Kiểm tra cấu trúc mapping ở runtime.
+- Entity mapping introspection tools.
+- Frameworks generating filters from metadata.
+- Handling entity types unknown at compile time.
+- Inspecting mapping structure at runtime.
 
-Nhưng việc lookup theo `"title"` vẫn là string-based; nếu tên sai, lỗi chỉ lộ ra lúc runtime.
+However, looking up `"title"` is still string-based; a wrong name fails only at runtime.
 
-| Tiêu chí | Static metamodel | Runtime metamodel |
+| Criterion | Static Metamodel | Runtime Metamodel |
 | --- | --- | --- |
-| Nguồn | Generated Java source bởi processor | Metadata của provider lúc boot |
-| Truy cập | `Book_.title` | `metamodel.entity(Book.class).getAttribute("title")` |
-| Kiểm tra tên property | Java compiler sau khi sinh lại source | Runtime |
-| Thông tin type | Generic metadata Java | Runtime metadata, có generic API |
-| Phù hợp | Criteria viết sẵn trong source, refactoring | Framework introspection, dynamic tooling |
-| Phụ thuộc build processor | Có | Không cần generator tĩnh |
-| Có thay thế metadata runtime không? | Không | Là metadata runtime của provider |
+| Source | Generated Java source from processor | Provider metadata at boot |
+| Access | `Book_.title` | `metamodel.entity(Book.class).getAttribute("title")` |
+| Property name check | Java compiler after regenerating source | Runtime |
+| Type information | Java generic metadata | Runtime metadata, generic API available |
+| Best suited for | Hand-written Criteria queries, refactoring | Framework introspection, dynamic tooling |
+| Build processor dependency | Yes | No static generator needed |
+| Replaces runtime metadata? | No | Is the provider's runtime metadata |
 
-Trong Criteria, static metamodel là **đầu vào typed để xây expression**. Hibernate vẫn dùng runtime metamodel, query parser/semantic model và Dialect để tạo SQL.
+In Criteria, the static metamodel serves as **typed input for building expressions**. Hibernate still uses its runtime metamodel, query parser/semantic model, and Dialect to generate SQL.
 
-## 16. Giới hạn thực tế của compile-time safety
+## 16. Practical Limits of Compile-Time Safety
 
-Static metamodel rất hữu ích nhưng cần hiểu chính xác nó bảo vệ đến đâu.
+The static metamodel is very helpful, yet you must understand precisely how far its protection reaches.
 
-### 16.1. Những lỗi thường bị phát hiện lúc biên dịch
+### 16.1. Errors Typically Caught at Compile Time
 
-- Không còn `Book_.title` sau khi đổi tên field và sinh lại metamodel.
-- Dùng một `SingularAttribute` thuộc sai owner type ở phương thức có generic constraints.
-- Dùng sai collection attribute type khi gọi overload typed của `join`.
-- Gán `Path<BigDecimal>` vào `Path<String>`.
-- Dùng generic overload không nhận được sự kết hợp kiểu đường dẫn/giá trị.
-- Tham chiếu class metamodel bị xóa hoặc đổi package.
+- `Book_.title` missing after renaming the field and regenerating the metamodel.
+- Using a `SingularAttribute` from the wrong owner type on methods with generic constraints.
+- Using the wrong collection attribute type when calling typed overloads of `join`.
+- Assigning `Path<BigDecimal>` to `Path<String>`.
+- Calling generic overloads that reject incompatible path/value combinations.
+- Referencing a metamodel class that was deleted or moved to another package.
 
-### 16.2. Những lỗi không nhất thiết bị compiler phát hiện
+### 16.2. Errors Not Necessarily Caught by the Compiler
 
-- Tên cột hoặc bảng database đã thay đổi nhưng migration chưa chạy.
-- Thiếu index, SQL chậm hoặc Cartesian product.
-- Transaction isolation hoặc locking không đúng.
-- Nullability, dữ liệu bẩn hoặc constraint vi phạm.
-- Phương thức Criteria nhận `Object`/raw type nên cho phép kiểu sai.
-- Constructor DTO có thứ tự/kiểu không khớp trong `cb.construct`.
-- Alias/parameter name dùng chuỗi nhưng sai ở runtime.
-- Filter logic dùng AND thay OR hoặc thiếu tenant/authorization predicate.
-- Mối quan hệ `LEFT JOIN` bị filter ở WHERE theo cách làm mất null rows.
-- Dialect không hỗ trợ function/cast/operator được chọn.
-- Mapping lỗi do processor không thấy đầy đủ cấu hình XML hoặc convention runtime.
+- Database column or table renamed while migrations have not run.
+- Missing indexes, slow SQL, or Cartesian products.
+- Incorrect transaction isolation or locking.
+- Nullability mismatches, dirty data, or constraint violations.
+- Criteria methods accepting `Object`/raw types that allow wrong types.
+- Mismatched DTO constructor parameter order/types in `cb.construct`.
+- String-based alias/parameter names failing at runtime.
+- Filter logic using AND instead of OR, or missing tenant/authorization predicates.
+- `LEFT JOIN` relationships filtered in WHERE in a way that drops null rows.
+- Dialect not supporting a chosen function, cast, or operator.
+- Mapping errors because the processor missed XML overrides or runtime conventions.
 
-**Kết luận:** static metamodel làm giảm lỗi truy cập property và type mismatch, nhưng không thể thay thế integration tests, schema migrations, SQL profiling hay security review.
+**Summary:** the static metamodel reduces property-access and type-mismatch bugs, but cannot replace integration tests, schema migrations, SQL profiling, or security reviews.
 
-## 17. Mối liên hệ với JPQL/HQL thuần chuỗi
+## 17. Relationship to Plain String JPQL/HQL
 
-Static metamodel chủ yếu phục vụ **Criteria API**. Một HQL string:
+The static metamodel primarily serves the **Criteria API**. An HQL string:
 
 ~~~java
 em.createQuery(
@@ -991,34 +991,34 @@ em.createQuery(
 );
 ~~~
 
-vẫn chứa `b.title` dưới dạng văn bản, và Java compiler không kiểm tra nó như `Book_.title`. Processor không tự sửa mọi HQL literal hay phát lỗi compile-time cho các path nằm trong string này.
+still contains `b.title` as text, and the Java compiler does not check it like `Book_.title`. The processor does not rewrite HQL literals or raise compile-time errors for paths inside such strings.
 
-Nếu một phần code dùng HQL thuần chuỗi và một phần dùng Criteria, static metamodel chỉ bảo vệ các call sites thực sự sử dụng generated metadata. Hibernate có thêm các giải pháp processor/validation riêng tùy phiên bản, nhưng đừng coi đó là một phần được bảo đảm bởi JPA static metamodel contract.
+If part of a codebase uses plain-string HQL and part uses Criteria, the static metamodel only protects call sites that actually use the generated metadata. Hibernate offers additional processor/validation features depending on version, but do not treat them as guaranteed by the JPA static metamodel contract.
 
-### 17.1. Khi nào nên giữ HQL string?
+### 17.1. When Should You Keep HQL Strings?
 
-HQL string thường dễ đọc với query cố định, join/aggregate phức tạp hoặc các extension của Hibernate. Criteria + static metamodel thường hấp dẫn khi:
+HQL strings are often easier to read for fixed queries, complex joins/aggregates, or Hibernate extensions. Criteria + static metamodel is compelling when:
 
-- Bộ filter tùy chọn thay đổi nhiều tổ hợp.
-- Có nhiều path trong truy vấn động.
-- Refactor entity thường xuyên.
-- Cần helper tạo predicates có type tương đối rõ.
-- Muốn tránh tự nối tên thuộc tính bằng String.
+- Optional filters combine in many ways.
+- Dynamic queries traverse many paths.
+- Entities are refactored frequently.
+- You want predicate-building helpers with clearer types.
+- You want to avoid concatenating attribute names as Strings.
 
-Không cần ép mọi query trong dự án sang Criteria chỉ để sử dụng metamodel. Chọn theo độ rõ ràng, độ ổn định và nhu cầu truy vấn.
+Do not force every query in a project into Criteria just to use the metamodel. Choose based on clarity, stability, and query requirements.
 
-## 18. Kết hợp static metamodel với parameter binding và bảo mật
+## 18. Combining the Static Metamodel with Parameter Binding and Security
 
-Static metamodel **không phải cơ chế chống SQL injection tự thân**. Nó bảo vệ phần **tên/path trong code**; giá trị request vẫn cần được bind và validate.
+The static metamodel **is not an SQL-injection defense mechanism on its own**. It protects **attribute names/paths in code**; request values still must be bound and validated.
 
-Không làm:
+Do not do this:
 
 ~~~java
-// Không an toàn: ghép input thành HQL source.
+// Unsafe: concatenating input into HQL source.
 String hql = "from Book b where b.title = '" + userInput + "'";
 ~~~
 
-Đúng với HQL:
+Right with HQL:
 
 ~~~java
 em.createQuery(
@@ -1029,7 +1029,7 @@ em.createQuery(
     .getResultList();
 ~~~
 
-Đúng với Criteria:
+Right with Criteria:
 
 ~~~java
 ParameterExpression<String> titleParameter =
@@ -1044,7 +1044,7 @@ TypedQuery<Book> query = em.createQuery(cq);
 query.setParameter("title", userInput);
 ~~~
 
-Với dynamic sorting, dùng enum/allowlist kết hợp generated attributes; không nhận raw field name. Với multi-tenant, luôn thêm predicate tenant từ security context đáng tin cậy:
+For dynamic sorting, pair an enum/allowlist with generated attributes; never accept raw field names. For multi-tenancy, always add a tenant predicate from a trusted security context:
 
 ~~~java
 conditions.add(
@@ -1052,80 +1052,80 @@ conditions.add(
 );
 ~~~
 
-Đoạn trên giả định `Book` thực sự có mapping `tenantId`; nếu không, processor sẽ không sinh `Book_.tenantId` và compiler sẽ báo lỗi. Điều này minh họa type safety của path, **không tự chứng minh tenant ID được lấy đúng quyền**. Không lấy tenant ID đáng tin cậy chỉ từ request body mà không xác thực.
+The snippet assumes `Book` actually maps `tenantId`; otherwise, the processor will not emit `Book_.tenantId` and compilation fails. This demonstrates path type safety, **not that tenant ID was obtained with proper authorization**. Never take a trusted tenant ID solely from an unverified request body.
 
-## 19. Kiểu truy cập field/property và generated metadata
+## 19. Field/Property Access Types and Generated Metadata
 
-Static metamodel mô tả **persistent attributes** mà JPA mapping nhận biết, không đơn giản là mọi field Java.
+The static metamodel describes **persistent attributes** recognized by JPA mapping, not simply every Java field.
 
-Nếu `@Id` nằm trên field:
+If `@Id` is placed on a field:
 
 ~~~java
 @Id
 private Long id;
 ~~~
 
-JPA thường dùng **field access** mặc định cho entity. Nếu `@Id` nằm trên getter, JPA có thể dùng **property access**. `@Access(AccessType.FIELD)` và `@Access(AccessType.PROPERTY)` có thể thay đổi chiến lược theo class/attribute.
+JPA normally defaults to **field access** for the entity. If `@Id` is on a getter, JPA may use **property access**. `@Access(AccessType.FIELD)` and `@Access(AccessType.PROPERTY)` can change the strategy per class or attribute.
 
-Vì vậy:
+Therefore:
 
-- Một field Java không persistent có thể không xuất hiện trong generated metamodel.
-- Một getter được mapping với property access có thể xuất hiện dù backing field có tên khác.
-- `@Transient` và các quy tắc mapping ảnh hưởng attribute set.
-- Các mapping do XML override có thể ảnh hưởng metadata; processor cần được cấu hình để nhìn thấy nguồn mapping liên quan nếu dự án dùng XML phức tạp.
+- A non-persistent Java field may not appear in the generated metamodel.
+- A mapped getter under property access can appear even if its backing field has a different name.
+- `@Transient` and mapping rules affect the attribute set.
+- XML mapping overrides can affect metadata; the processor must be configured to see relevant mapping files if the project uses complex XML.
 
-Đừng chỉ nhìn vào tên field Java rồi kết luận `Book_` chắc chắn có một member tương ứng. Nguồn sự thật là **JPA persistent mapping**.
+Do not look solely at Java field names and assume `Book_` definitely contains a matching member. The source of truth is the **JPA persistent mapping**.
 
-## 20. Những lỗi build thường gặp
+## 20. Common Build Errors
 
-### 20.1. Compiler báo không tìm thấy Book_
+### 20.1. Compiler Cannot Find Book_
 
-Ví dụ:
+For example:
 
 ~~~text
 cannot find symbol
   symbol: class Book_
 ~~~
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Chưa thêm `hibernate-jpamodelgen` vào annotation processor path.
-- Annotation processing bị vô hiệu hóa trong IDE/build.
-- Entity nằm ở module khác nhưng module đó chưa sinh/đóng gói metamodel.
-- Mismatch `javax.persistence` và `jakarta.persistence` khi nâng cấp.
-- Processor version không phù hợp runtime/JDK.
-- IDE chưa nhận generated source folder trong project model.
+- `hibernate-jpamodelgen` was not added to the annotation processor path.
+- Annotation processing is disabled in the IDE/build.
+- The entity resides in another module that did not generate/package the metamodel.
+- Mismatch between `javax.persistence` and `jakarta.persistence` during upgrades.
+- Processor version is incompatible with runtime/JDK.
+- The IDE has not registered the generated source folder in its project model.
 
-Hướng xử lý là sửa **cấu hình compilation** và chạy lại build tạo metamodel, không tự viết tạm class `Book_` bằng tay.
+The fix is repairing the **compilation configuration** and re-running the metamodel-generating build, not writing a temporary `Book_` class by hand.
 
-### 20.2. Book_ tồn tại nhưng thiếu thuộc tính mới
+### 20.2. Book_ Exists Yet Lacks a Newly Added Attribute
 
-Có thể processor chưa chạy lại, generated sources bị stale hoặc thuộc tính không được JPA coi là persistent. Kiểm tra annotation access, `@Transient`, module dependencies và việc generated output có thực sự được cập nhật sau thay đổi entity.
+The processor may not have re-run, generated sources may be stale, or the attribute is not recognized as persistent by JPA. Check access annotations, `@Transient`, module dependencies, and whether generated outputs actually updated after editing the entity.
 
-Nếu build đang dựa vào stale generated files, một thao tác refactor có thể không được phản ánh chính xác. Làm sạch generated output khi cần và bảo đảm build pipeline luôn chạy annotation processing trong môi trường CI.
+If the build relies on stale generated files, a refactor may not be reflected accurately. Clean generated outputs when necessary and ensure the CI pipeline always runs annotation processing.
 
-### 20.3. Import nhầm javax và jakarta
+### 20.3. Mixing Up javax and jakarta Imports
 
-Hibernate 6.x dùng Jakarta Persistence namespaces tương ứng:
+Hibernate 6.x uses Jakarta Persistence namespaces:
 
 ~~~java
 import jakarta.persistence.Entity;
 import jakarta.persistence.metamodel.SingularAttribute;
 ~~~
 
-Một generated metamodel dùng `javax.persistence.metamodel` trong khi entity/runtime đang dùng `jakarta.persistence` có thể gây lỗi biên dịch hoặc incompatibility. Cần dùng phiên bản processor và API nhất quán thay vì sửa generated source bằng tay.
+A generated metamodel referencing `javax.persistence.metamodel` while entities/runtime use `jakarta.persistence` causes compile errors or incompatibilities. Use a consistent processor and API version rather than manually editing generated sources.
 
-### 20.4. Source generated không đồng bộ giữa IDE và CI
+### 20.4. Generated Source Out of Sync Between IDE and CI
 
-IDE có thể hiển thị code compile được nhờ generated files cũ, còn CI clean build thất bại. Hoặc CI thành công nhưng IDE chưa nhận folder được sinh. Hãy để **build tool là nguồn điều phối annotation processing**, đồng bộ project model của IDE với Maven/Gradle và chạy clean compilation khi cần điều tra.
+An IDE might appear to compile using old generated files while a clean CI build fails, or CI passes while the IDE fails to recognize the generated folder. Let the **build tool drive annotation processing**, sync the IDE project model with Maven/Gradle, and run a clean build when investigating.
 
-### 20.5. Generated source có nên commit vào repository không?
+### 20.5. Should Generated Sources Be Committed to the Repository?
 
-Thông thường source metamodel được **generate trong build**, không cần chỉnh tay hay commit nếu pipeline có processor ổn định. Một số tổ chức chọn commit generated sources vì quy trình build đặc thù; nếu làm vậy, phải có cơ chế kiểm tra generated code luôn đồng bộ với entity source. Không trộn hai nguồn source tĩnh và generated output một cách không kiểm soát.
+Normally metamodel sources are **generated during build**, with no manual edits or commits needed when the pipeline runs the processor reliably. Some organizations choose to commit generated sources due to specialized build pipelines; if so, enforce checks ensuring generated code stays in sync with entity sources. Never mix static hand-written sources with generated outputs uncontrollably.
 
-## 21. Static metamodel trong dự án đa module
+## 21. Static Metamodel in Multi-Module Projects
 
-Giả sử kiến trúc:
+Suppose the layout is:
 
 ~~~text
 catalog-domain/
@@ -1136,36 +1136,36 @@ catalog-query/
   src/main/java/.../BookQueryService.java
 ~~~
 
-Module `catalog-query` dùng `Book_.title`, vì vậy module `catalog-domain` cần sinh và xuất bản class `Book_` tương ứng trong compiled artifact hoặc có chiến lược generation nhất quán.
+The `catalog-query` module uses `Book_.title`, so `catalog-domain` must generate and publish `Book_` in its compiled artifact or adopt a consistent generation strategy.
 
-Không nhất thiết để query module tự sinh static metamodel cho entity class đã biên dịch trong dependency; Java annotation processing thường làm việc trên source được biên dịch trong module hiện tại. Thiết kế ownership rõ:
+The query module does not typically generate static metamodels for entity classes already compiled inside a dependency; Java annotation processing normally operates on sources compiled in the current module. Define clear ownership:
 
-- Module chứa entity chịu trách nhiệm cấu hình processor.
-- Generated metamodel được biên dịch vào artifact của module đó.
-- Module query phụ thuộc artifact chứa cả entity và metamodel.
-- CI luôn build đúng thứ tự module/dependency.
-- Khi đổi entity property, build lại module domain rồi module query để compiler phát hiện references cũ.
+- The module owning the entities configures the processor.
+- Generated metamodels are compiled into that module's artifact.
+- The query module depends on the artifact containing both entities and metamodels.
+- CI builds modules/dependencies in the right order.
+- When changing entity properties, rebuild the domain module and then the query module so the compiler flags stale references.
 
-Nếu dùng JPMS `module-info.java`, còn phải kiểm tra module path, annotation processor path và visibility/exports phù hợp.
+If using JPMS `module-info.java`, also verify module paths, annotation processor paths, and visibility/exports.
 
-## 22. Lựa chọn giữa String path, static metamodel và DSL khác
+## 22. Choosing Between String Paths, Static Metamodel, and Other DSLs
 
-| Tiêu chí | `root.get("title")` | `root.get(Book_.title)` | DSL/codegen khác |
+| Criterion | `root.get("title")` | `root.get(Book_.title)` | Other DSL/Codegen |
 | --- | --- | --- | --- |
-| Cấu hình ban đầu | Ít | Cần annotation processor | Tùy công cụ |
-| Compiler phát hiện đổi tên field | Không với string literal | Có, sau khi regenerate | Thường có nếu codegen/type-safe |
-| Java type của path | Có thể do caller gán sai | Theo generated metadata | Tùy DSL |
-| Dynamic filters | Có | Có | Tùy DSL |
-| Cần biết JPA mapping | Có ở runtime | Có cả lúc generate/build | Tùy |
-| Hỗ trợ refactoring | Hạn chế với chuỗi | Tốt hơn | Thường tốt |
-| Đảm bảo SQL/index/authorization đúng | Không | Không | Không tự động |
-| Phù hợp | Query nhỏ, code tạm, introspection runtime | Criteria source ổn định, nhiều refactor | Khi hệ sinh thái dự án cần DSL chuyên biệt |
+| Initial setup | Minimal | Needs annotation processor | Depends on tool |
+| Compiler catches field renames | No, for string literals | Yes, after regeneration | Usually yes, if codegen/type-safe |
+| Path Java type | Caller can specify wrongly | From generated metadata | Depends on DSL |
+| Dynamic filters | Yes | Yes | Depends on DSL |
+| Requires JPA mapping knowledge | At runtime | Also at generate/build time | Varies |
+| Refactoring support | Limited with strings | Stronger | Usually strong |
+| Guarantees right SQL/index/auth | No | No | Not automatically |
+| Best suited for | Small queries, throwaway code, runtime introspection | Stable Criteria codebase, frequent refactoring | When project ecosystem calls for a specialized DSL |
 
-Static metamodel là một công cụ mạnh trong **JPA Criteria API**, nhưng không phải cách duy nhất để viết truy vấn type-safe. Quan trọng hơn lựa chọn công cụ là có hợp đồng query rõ, sử dụng đúng path metadata, bind giá trị an toàn và kiểm chứng semantics.
+The static metamodel is a powerful tool in the **JPA Criteria API**, though not the only way to write type-safe queries. More important than the specific tool is having clear query contracts, using accurate path metadata, binding values safely, and verifying semantics.
 
-## 23. Một ví dụ end-to-end: service tìm kiếm có filter, join và sort
+## 23. An End-to-End Example: Search Service with Filters, Joins, and Sorting
 
-Giả sử một API cần tìm sách xuất bản theo ngưỡng giá, tên tác giả và thứ tự sort.
+Suppose an API needs to search published books by price threshold, author name, and sort order.
 
 ~~~java
 public record BookSearch(
@@ -1179,7 +1179,7 @@ public enum SortBy {
 }
 ~~~
 
-Một phương thức service:
+A service method:
 
 ~~~java
 public List<Book> search(
@@ -1248,43 +1248,43 @@ public List<Book> search(
 }
 ~~~
 
-Đây là ví dụ thiết kế:
+Design highlights:
 
-- Các filter có thể bật/tắt nhưng property paths đều là typed metadata.
-- Tên tác giả được truy cập thông qua typed join.
-- Sort field chỉ lấy từ enum allowlist.
-- Thứ tự có ID làm tie-breaker.
-- Pagination được giới hạn và kiểm tra overflow.
-- Code không nhận HQL fragments trực tiếp từ client.
+- Filters can be toggled on/off while property paths remain typed metadata.
+- Author name is accessed through a typed join.
+- Sort fields come solely from an enum allowlist.
+- Ordering includes ID as a tie-breaker.
+- Pagination is bounded and checked for overflow.
+- Code accepts no HQL fragments directly from clients.
 
-Các import cần thiết gồm `java.util.*`, `java.math.BigDecimal`, `jakarta.persistence.*`, `jakarta.persistence.criteria.*` và các class domain. Đối với ứng dụng multi-tenant, vẫn phải thêm tenant predicate server-side hoặc cơ chế tenant isolation đúng theo cấu hình; ví dụ này không tự bao hàm authorization.
+Required imports include `java.util.*`, `java.math.BigDecimal`, `jakarta.persistence.*`, `jakarta.persistence.criteria.*`, and the domain classes. In a multi-tenant application, you must still add a server-side tenant predicate or configured tenant isolation mechanism; this example does not cover authorization by itself.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Khi đổi tên `Book.title` thành `Book.name`, vì sao `root.get(Book_.title)` có thể gây lỗi biên dịch trong khi `root.get("title")` không?
-2. `SingularAttribute<Book, BigDecimal>` biểu diễn hai kiểu generic nào?
-3. Có thể dùng `Book_.price` để lấy giá trị price của một object Book cụ thể bằng cách đọc static field không? Vì sao?
-4. Khi nào dùng `SetAttribute` thay vì `SingularAttribute`?
-5. Static metamodel được sinh ở build time hay lúc thực thi truy vấn?
-6. Với Hibernate 6.x, vai trò của `hibernate-jpamodelgen` là gì và vì sao cần khai báo annotation processor path?
-7. Tại sao `root.get(Book_.TITLE)` (constant String) không đem lại cùng mức type safety như `root.get(Book_.title)`?
-8. `Book_.author` và `Author_.name` phối hợp thế nào trong typed join?
-9. Static metamodel có tự ngăn một query thiếu tenant filter hoặc dùng sai transaction isolation không?
-10. Vì sao `cb.construct(BookRow.class, ...)` chưa chắc phát hiện mọi lỗi constructor ngay tại compile time?
-11. Một field trong entity được đánh dấu `@Transient` có xuất hiện như persistent attribute trong generated metamodel không?
-12. Nếu một module chứa entity và một module khác chứa Criteria queries, module nào nên chịu trách nhiệm sinh `Book_`?
-13. Một ứng dụng nhận sort field từ HTTP request. Vì sao vẫn cần enum/allowlist dù đã có static metamodel?
-14. Khi generated metamodel bị stale, những dấu hiệu nào có thể xuất hiện trong IDE/CI?
-15. So sánh static metamodel với `EntityManager.getMetamodel()` về thời điểm và kiểu kiểm tra.
+1. When renaming `Book.title` to `Book.name`, why can `root.get(Book_.title)` produce a compile error while `root.get("title")` does not?
+2. Which two generic types does `SingularAttribute<Book, BigDecimal>` represent?
+3. Can you use `Book_.price` to read the price value of a specific Book object by reading the static field? Why or why not?
+4. When is `SetAttribute` used instead of `SingularAttribute`?
+5. Is the static metamodel generated at build time or during query execution?
+6. In Hibernate 6.x, what is the role of `hibernate-jpamodelgen`, and why must the annotation processor path be declared?
+7. Why does `root.get(Book_.TITLE)` (a String constant) not provide the same level of type safety as `root.get(Book_.title)`?
+8. How do `Book_.author` and `Author_.name` work together in a typed join?
+9. Does the static metamodel prevent a query from missing a tenant filter or using the wrong transaction isolation?
+10. Why might `cb.construct(BookRow.class, ...)` not catch every constructor mistake at compile time?
+11. Does a field annotated with `@Transient` appear as a persistent attribute in the generated metamodel?
+12. If one module contains entities and another contains Criteria queries, which module should generate `Book_`?
+13. An application receives a sort field from an HTTP request. Why is an enum/allowlist still required even with the static metamodel?
+14. When the generated metamodel is stale, what symptoms can appear in the IDE or CI?
+15. Compare the static metamodel with `EntityManager.getMetamodel()` in terms of timing and type checking.
 
-**Gợi ý:** (1) Java member reference được kiểm tra sau khi codegen; chuỗi không được compiler hiểu là property; (2) owner entity và Java attribute value; (3) không, field là metadata; (4) collection-valued Set; (5) build time; (6) processor tạo source metamodel; (7) overload String mất generic type của attribute; (8) join từ Book sang Author rồi get typed name; (9) không, đó là semantics/authorization; (10) varargs selection và provider resolution; (11) không; (12) module sở hữu entity; (13) để giới hạn quyền và độ phức tạp; (14) class/field thiếu, import cũ, IDE/CI khác nhau; (15) static compile-time so với introspection runtime.
+**Hints:** (1) Java member reference is checked after codegen; strings are not validated as properties by the compiler; (2) owner entity and Java attribute value type; (3) no, the field is metadata; (4) collection-valued Set; (5) build time; (6) processor generates metamodel source; (7) String overload loses the attribute's generic type; (8) join from Book to Author then get typed name; (9) no, those are semantics/authorization; (10) varargs selection and provider resolution; (11) no; (12) the module owning the entity; (13) to restrict permissions and complexity; (14) missing classes/fields, stale imports, IDE/CI divergence; (15) compile-time static metadata vs. runtime introspection.
 
-## 25. Tài liệu tham khảo
+## 25. References
 
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): Criteria, entity mapping và persistence metamodel.
-- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/): API Criteria/Hibernate và tooling tương ứng phiên bản.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): tài liệu metamodel generator/tooling theo phiên bản ORM sử dụng.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): canonical static metamodel, Criteria API, Metamodel API và portable persistence contract.
-- [Jakarta Persistence API Javadocs](https://jakarta.ee/specifications/persistence/): `SingularAttribute`, `SetAttribute`, `CriteriaBuilder`, `Root` và `Join`.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): Criteria, entity mappings, and persistence metamodel.
+- [Hibernate ORM 6.6 Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/): Criteria/Hibernate APIs and version-specific tooling.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): metamodel generator/tooling docs for your ORM version.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): canonical static metamodel, Criteria API, Metamodel API, and portable persistence contract.
+- [Jakarta Persistence API Javadocs](https://jakarta.ee/specifications/persistence/): `SingularAttribute`, `SetAttribute`, `CriteriaBuilder`, `Root`, and `Join`.
 
-**Điểm cần ghi nhớ:** metamodel tĩnh biến các đường dẫn thuộc tính của Criteria từ **chuỗi chỉ được kiểm tra khi chạy** thành **tham chiếu Java có kiểu được kiểm tra khi biên dịch**. Cần sinh và cập nhật `Book_` đúng cách bằng annotation processing, dùng các metadata fields thay vì tên chuỗi, và giữ generic types xuyên suốt query. Nhưng compile-time safety chỉ bảo vệ một phần: vẫn phải bind values, allowlist dynamic sort/filter, xác thực quyền, quản lý schema, và đo SQL/hiệu năng trên database thực tế.
+**Key takeaway:** the static metamodel turns Criteria attribute paths from **strings checked only at runtime** into **typed Java references checked at compile time**. Generate and keep `Book_` updated via annotation processing, use metadata fields instead of string names, and preserve generic types across your queries. Still, compile-time safety only protects one layer: you must still bind values, allowlist dynamic sorts/filters, enforce authorization, manage schemas, and measure SQL and performance against a real database.

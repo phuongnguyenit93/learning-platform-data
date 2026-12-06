@@ -1,155 +1,155 @@
-# Thiết lập các nhóm công việc và đầu mối báo cáo
+# Establishing Workstreams and Reporting Lines
 
-Sự cố checkout lan từ ứng dụng sang cổng thanh toán, mạng và cơ sở dữ liệu. Chỉ một nhóm SRE không thể giải quyết hết: nhóm ứng dụng cần kiểm tra rollout, nhóm hạ tầng cần xem tuyến mạng, nhóm dữ liệu phải đánh giá giao dịch đang xử lý, còn bộ phận chăm sóc khách hàng cần thông tin để hỗ trợ người dùng. Incident Commander (IC) đã huy động đủ người, nhưng sau mười phút xuất hiện vấn đề khác: sáu luồng chat cùng có câu “đang kiểm tra”, hai nhóm đều tưởng nhóm kia chịu trách nhiệm xác nhận tính nhất quán dữ liệu, và IC không biết thay đổi nào có thể được triển khai an toàn.
+A checkout incident cascades from the application to the payment gateway, network, and database. One SRE team cannot resolve everything alone: Application must inspect the rollout, Infrastructure must check network paths, Data must assess in-flight transactions, and Customer Support needs guidance for users. The Incident Commander (IC) mobilized plenty of people, yet ten minutes later a different problem appears: six chat threads all say "investigating," two teams assume the other is verifying data consistency, and the IC cannot tell which changes are safe to deploy.
 
-Việc gọi nhiều người **không đồng nghĩa đã tổ chức được công việc**. Một đội ứng phó hiệu quả cần các **nhóm công việc (workstreams)** có ranh giới rõ, đầu mối chịu trách nhiệm, mục tiêu kiểm chứng được, nguồn thông tin chuẩn và đường báo cáo nhất quán. Thông tin quan trọng phải đi từ người thực hiện đến đầu mối luồng, đến Technical Lead/Incident Commander và người ghi nhận; yêu cầu quyết định phải quay ngược về đúng owner mà không bị mất giữa nhiều phòng.
+Calling more people **does not equal organizing the work**. An effective response requires **workstreams** with crisp boundaries, accountable focal points, verifiable objectives, a canonical source of truth, and consistent reporting lines. Critical findings must flow from executor to stream lead, to Technical Lead/Incident Commander and Scribe; decision requests must route back to the right owner without getting lost across rooms.
 
-Bài học thuộc chương **Sự cố nghiêm trọng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun hướng tới năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, viết postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này đi sâu vào câu hỏi **thiết lập nhóm nào, giao việc ra sao, ai báo cho ai, báo điều gì, vào lúc nào và cách xử lý khi kết quả hai nhóm mâu thuẫn**.
+This lesson belongs to the **Major Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds capabilities from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification; it also develops emergency communications, blameless postmortems, runbook improvement, and drills. This lesson dives into **which streams to form, how to assign work, who reports to whom, what to report, when, and how to handle conflicting stream findings**.
 
-> **Nguyên tắc:** Mỗi nhóm công việc có **một đầu mối chịu trách nhiệm báo cáo**, nhưng có thể có nhiều chuyên gia làm việc song song. **Một người điều phối incident** giữ bức tranh tác động và ưu tiên chung; các đầu mối báo cáo làm rõ kết quả, rủi ro, đề xuất cần quyết định và công việc tiếp theo. Tránh cả hai cực đoan: mọi người tự quyết không liên lạc, hoặc mọi truy vấn nhỏ đều phải xin phép IC.
+> **Principle:** Each workstream has **one accountable reporting focal point**, even when multiple specialists work in parallel. **One incident coordinator** maintains the overall impact picture and priorities; reporting focal points clarify findings, risks, proposals needing decisions, and next steps. Avoid both extremes: uncoordinated unilateral action, or asking IC permission for every minor query.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân rã mục tiêu khôi phục thành các workstreams **không bỏ sót, không giao trùng trách nhiệm đầu ra**.
-2. Phân biệt team tham gia, workstream, Workstream Lead, Action Owner, Reviewer, Liaison, Technical Lead, Incident Commander và Communications Lead.
-3. Viết *workstream charter* đủ ngắn để dùng trong major incident nhưng có objective, phạm vi, quyền, dependency, đầu ra, người nhận báo cáo và mốc cập nhật.
-4. Thiết kế đường báo cáo kỹ thuật và nghiệp vụ sao cho thông tin được tổng hợp một lần, khẩn cấp được escalation ngay, không làm IC thành nút cổ chai.
-5. Sử dụng *reporting cadence* theo severity/rủi ro; phân biệt cập nhật định kỳ với tín hiệu buộc báo ngay.
-6. Chuẩn hóa báo cáo với quan sát, bằng chứng, giả thuyết, kết quả, blocker, hành động đang chạy, đề xuất và quyết định cần chốt.
-7. Dùng bảng assignment, dependency và action/evidence board để phối hợp các nhóm và kiểm tra trạng thái thực.
-8. Xử lý tình huống đổi người trực, nhóm mới tham gia, nhà cung cấp ngoài, security/privacy track và nhiệm vụ nhiều chủ sở hữu.
-9. Điều phối việc kết thúc workstream sau khôi phục mà không làm mất unknowns, retention-sensitive evidence hay action items hậu kiểm.
-10. Thực hành trên một sự cố checkout giả định, tạo mẫu runbook và checklist áp dụng cho diễn tập Incident Command.
+1. Decompose a recovery objective into workstreams **without gaps or overlapping deliverable ownership**.
+2. Distinguish participating teams, workstreams, Workstream Lead, Action Owner, Reviewer, Liaison, Technical Lead, Incident Commander, and Communications Lead.
+3. Write a *workstream charter* concise enough for a major incident yet containing objective, scope, authority, dependencies, deliverables, reporting target, and update time.
+4. Design technical and business reporting lines so findings are synthesized once, urgent risks escalate immediately, and the IC never becomes a bottleneck.
+5. Apply *reporting cadences* by severity/risk; distinguish periodic updates from interrupt-now triggers.
+6. Standardize reports around observations, evidence, hypotheses, findings, blockers, active actions, proposals, and decisions needed.
+7. Use assignment, dependency, and action/evidence boards to coordinate teams and inspect true status.
+8. Handle shift rotations, newly joined teams, external vendors, security/privacy tracks, and multi-owner tasks.
+9. Coordinate closing a workstream post-recovery without losing unknowns, retention-sensitive evidence, or postmortem follow-ups.
+10. Practice on a hypothetical checkout incident and produce runbook templates and checklists for Incident Command drills.
 
-## 2. Từ mục tiêu ứng phó đến các nhóm công việc
+## 2. From Response Objectives to Workstreams
 
-Điểm xuất phát không phải “đang có bao nhiêu team trong danh bạ”, mà là **người dùng bị ảnh hưởng thế nào và phải chứng minh điều gì để khôi phục an toàn**.
+The starting point is not "how many teams exist in the directory," but **how users are impacted and what must be proven for safe recovery**.
 
-Ví dụ, checkout tăng HTTP 503 và thanh toán thất bại. IC xác định mục tiêu:
+For example, checkout HTTP 503s spike and payments fail. The IC defines the objective:
 
-> “Giảm lỗi thanh toán tại prod/sg mà không gây ghi giao dịch trùng; xác minh đường checkout end-to-end và đối soát backlog trong phạm vi sự cố.”
+> "Reduce payment failures in prod/sg without creating duplicate transactions; verify checkout end-to-end and reconcile backlog within incident scope."
 
-Từ mục tiêu này mới phân rã câu hỏi:
+From this objective, break down the questions:
 
-- **Tác động:** Request và giao dịch nào thất bại, vùng/cohort nào, tín hiệu còn đang diễn biến không?
-- **Ứng dụng/rollout:** Phiên bản nào thực tế phục vụ request, feature flag có hiệu lực không?
-- **Hạ tầng/dependency:** Latency của provider, routing, kết nối, capacity và database có vấn đề gì?
-- **Dữ liệu nghiệp vụ:** Retry/idempotency/settlement có tạo trạng thái sai không?
-- **Giảm thiểu:** Những phương án nào an toàn, có thể đảo ngược, cần thay đổi thứ tự ra sao?
-- **Xác nhận khôi phục:** SLI, synthetic, transaction outcomes, traffic volume và backlog đủ điều kiện chưa?
-- **Thông tin và bằng chứng:** Ai ghi mốc UTC, quyết định, owner và giới hạn chưa biết?
-- **Truyền thông:** Ai phát thông tin cho nội bộ, Support, đối tác, khách hàng?
+- **Impact:** Which requests and transactions fail, in which regions/cohorts, and is the signal still evolving?
+- **Application/rollout:** Which binary versions are actually serving requests, and are feature flags effective?
+- **Infra/dependency:** What is happening with provider latency, routing, connections, capacity, and databases?
+- **Business data:** Could retries/idempotency/settlement produce corrupt state?
+- **Mitigation:** Which options are safe, reversible, and in what sequence should changes apply?
+- **Recovery verification:** Do SLIs, synthetics, transaction outcomes, traffic volume, and backlog meet criteria?
+- **Records and evidence:** Who logs UTC milestones, decisions, owners, and unverified limits?
+- **Communications:** Who issues updates to internal staff, Support, partners, and customers?
 
-Một workstream có thể phụ trách một hoặc vài câu hỏi liên quan. Không cần lập một phòng họp riêng cho từng câu, nhưng **không nên gộp mọi thứ vào một nhánh “Technical investigation” không có deliverable**.
+One workstream can cover one or several related questions. You do not need a separate bridge for every question, yet **never lump everything into a vague "Technical investigation" stream with no concrete deliverable**.
 
-### 2.1. Workstream là gì?
+### 2.1. What Is a Workstream?
 
-**Workstream** là một tập công việc có mục tiêu chung, đầu ra có thể quan sát hoặc kiểm chứng, một người chịu trách nhiệm tổng hợp trạng thái và một đường báo cáo rõ. Nó có thể gồm nhiều team tổ chức hoặc chỉ một chuyên gia.
+A **workstream** is a unit of work sharing an objective, observable/verifiable deliverables, one person accountable for consolidating status, and a clear reporting line. It may span several org teams or consist of one specialist.
 
-| Thuật ngữ | Định nghĩa vận hành | Ví dụ |
+| Term | Operational Definition | Example |
 | --- | --- | --- |
-| **Team** | Nhóm theo cơ cấu tổ chức | SRE, Networking, Payments |
-| **Workstream** | Luồng công việc theo mục tiêu sự cố, tồn tại trong giai đoạn phù hợp | WS-DEPENDENCY kiểm tra tuyến thanh toán |
-| **Workstream Lead** | Người accountable cho đầu ra và trạng thái luồng | Network Lead phụ trách báo cáo WS-DEPENDENCY |
-| **Task/Action Owner** | Người thực hiện một phép đo hoặc thao tác cụ thể | Kỹ sư chạy truy vấn E14 hoặc action A04 |
-| **Technical Lead** | Người tổng hợp các nhánh kỹ thuật và đưa đề xuất cho IC | Checkout Technical Lead |
-| **Incident Commander** | Đầu mối điều phối toàn incident, chốt ưu tiên/quyết định trong quyền | Duty IC |
-| **Scribe** | Ghi timeline, evidence, decision, action, unknowns | Incident Scribe |
-| **Communications Lead** | Chuẩn bị bản cập nhật theo đối tượng và phê duyệt | Incident Comms |
-| **Liaison** | Nối hai kênh/nhóm/tổ chức, đưa dữ kiện cần thiết về đầu mối | Vendor Liaison |
-| **Verification Owner** | Xác minh kết quả phục hồi độc lập với người thực hiện khi khả thi | SRE + Business Verification |
+| **Team** | Organizational group | SRE, Networking, Payments |
+| **Workstream** | Goal-oriented work track active for the relevant incident phase | WS-DEPENDENCY checking payment routing |
+| **Workstream Lead** | Person accountable for stream deliverables and status | Network Lead reporting WS-DEPENDENCY |
+| **Task/Action Owner** | Person executing a specific check or change | Engineer running query E14 or action A04 |
+| **Technical Lead** | Person synthesizing technical streams and framing proposals for IC | Checkout Technical Lead |
+| **Incident Commander** | Overall incident coordinator locking priorities/decisions within authority | Duty IC |
+| **Scribe** | Logs timeline, evidence, decisions, actions, unknowns | Incident Scribe |
+| **Communications Lead** | Prepares audience-tailored updates per approval | Incident Comms |
+| **Liaison** | Bridges two channels/teams/orgs, bringing key facts to focal points | Vendor Liaison |
+| **Verification Owner** | Verifies recovery independently from executors where feasible | SRE + Business Verification |
 
-Một workstream **không phải đơn vị quyền lực tự trị**: lead báo cáo theo nhiệm vụ nhưng thao tác production vẫn phải tuân thủ quyền IAM, service owner và change/security policy. IC có thể yêu cầu người khác hỗ trợ nhưng không mặc định được cấp quyền đọc dữ liệu tài chính hay xóa chứng cứ bảo mật.
+A workstream **is not an autonomous authority**: its lead reports against the mission, while production actions still obey IAM, service ownership, and change/security policies. An IC can request help from another group, but cannot grant rights to read financial data or delete security evidence.
 
-### 2.2. Tiêu chí tách và gộp workstream
+### 2.2. Criteria for Splitting and Merging Workstreams
 
-**Tách** khi các nhánh có đầu ra, quyền hoặc rủi ro khác nhau: phân tích connection pool nên tách khỏi đối soát dữ liệu thanh toán, vì cần chuyên môn và thẩm quyền khác. **Gộp** khi hai nhánh thực tế cùng owner và cùng câu hỏi: “kiểm tra packet loss” và “kiểm tra edge upstream timeout” có thể nằm trong một WS-NETWORK thay vì hai channel.
+**Split** when tracks have distinct deliverables, permissions, or risks: connection-pool analysis should stay separate from payment reconciliation because they require different expertise and access rights. **Merge** when two tracks share the same owner and question: "check packet loss" and "check edge upstream timeout" fit cleanly inside one WS-NETWORK instead of two channels.
 
-| Câu hỏi phân ranh | Nếu câu trả lời là “có” |
+| Boundary Question | If the Answer Is "Yes" |
 | --- | --- |
-| Hai việc có thể chạy song song mà không làm thay đổi điều kiện kiểm tra của nhau? | Có thể tách |
-| Hai việc cần approval hoặc nguồn dữ liệu khác nhau đáng kể? | Cân nhắc tách |
-| Một người có thể báo kết quả chung mà không phải làm hai loại nghiệp vụ độc lập? | Có thể gộp |
-| Một luồng đang chứa nhiều nhiệm vụ P0 cạnh tranh và lead không còn theo dõi được? | Chia thành hai workstreams hoặc thêm deputy |
-| Việc chỉ cần hỏi chuyên gia trong vài phút, không có đầu ra liên tục? | Dùng consultation, không nhất thiết mở workstream |
-| Một nhiệm vụ không ảnh hưởng recovery hoặc hậu quả của incident này? | Đưa sang backlog thông thường nếu phù hợp |
+| Can both tasks run in parallel without altering each other's test conditions? | Can split |
+| Do the two tasks need substantially different approvals or data sources? | Consider splitting |
+| Can one person report combined results without juggling two unrelated domains? | Can merge |
+| Is one stream holding competing P0 tasks the lead can no longer track? | Split into two streams or add a deputy |
+| Does the task only need a 5-minute specialist consult with no ongoing output? | Use consultation rather than a full workstream |
+| Does the task not affect recovery or consequences of this incident? | Route to normal backlog if appropriate |
 
-Mục tiêu là **phân chia để mọi câu hỏi quan trọng có người chịu trách nhiệm**, không tăng số nhóm cho có hình thức.
+The aim is **dividing work so every critical question has an owner**, not inflating stream count for show.
 
-## 3. Thiết kế bộ khung cho major incident
+## 3. Designing the Major-Incident Framework
 
-Một cấu trúc tham khảo gồm core command và các luồng theo mục tiêu. Thành phần có thể khác theo loại dịch vụ và mức severity.
+A reference layout pairs core command with goal-driven streams. Composition adapts to service type and severity.
 
-| Lớp | Vai trò/nhóm | Trọng trách |
+| Layer | Roles / Teams | Core Mandate |
 | --- | --- | --- |
-| **Core command** | IC, Deputy IC khi cần, Scribe | Scope/severity, ưu tiên, quyết định/chuyển ca, nguồn thông tin chuẩn |
-| **Technical coordination** | Technical Lead | Tổng hợp bằng chứng/hypothesis, phụ thuộc kỹ thuật, proposal an toàn |
-| **Functional workstreams** | App, Platform, Network, Database/Storage, Dependency | Điều tra và phục hồi các thành phần liên quan |
-| **Data & customer impact** | Business/Payments/Data Lead, Support Lead | Tính nhất quán, giao dịch tồn đọng, báo cáo người dùng |
-| **Verification** | SRE/Business Verification | SLI, synthetic, traffic, backlog và correctness sau action |
-| **Communications** | Comms, Stakeholder Liaison | Cập nhật theo audience, lịch và nội dung đã duyệt |
-| **Specialized authority** | Security/Privacy/Legal/Change Owner | Nhánh quyền và hồ sơ hạn chế khi có rủi ro tương ứng |
-| **External liaison** | Vendor/Cloud/Provider Liaison | Đầu mối ngoài tổ chức, external incident IDs và dependency status |
+| **Core command** | IC, Deputy IC (if needed), Scribe | Scope/severity, priorities, decisions/handovers, canonical truth |
+| **Technical coordination** | Technical Lead | Synthesize evidence/hypotheses, technical dependencies, safe proposals |
+| **Functional workstreams** | App, Platform, Network, Database/Storage, Dependency | Investigate and restore respective components |
+| **Data & customer impact** | Business/Payments/Data Lead, Support Lead | Consistency, pending transactions, user reports |
+| **Verification** | SRE/Business Verification | SLIs, synthetics, traffic, backlog, post-action correctness |
+| **Communications** | Comms, Stakeholder Liaison | Audience-tailored updates on approved cadence and content |
+| **Specialized authority** | Security/Privacy/Legal/Change Owner | Restricted-access tracks and approvals when triggered |
+| **External liaison** | Vendor/Cloud/Provider Liaison | External focal point, external incident IDs, dependency state |
 
-Không nhất thiết huy động tất cả vai trò vào mọi sự cố. Một sự cố network một vùng không có business-data risk có thể chỉ cần IC/Scribe/TL/Network/SRE/Comms. Ngược lại, một sự cố thanh toán có nguy cơ double settlement cần Business/Data ngay từ đầu dù lỗi chỉ hiện trong một nhóm nhỏ.
+Not every incident mobilizes every role. A single-region network blip with zero business-data risk may need only IC/Scribe/TL/Network/SRE/Comms. Conversely, a payment bug risking double settlement needs Business/Data from the start even if errors only hit a small cohort.
 
-### 3.1. Sơ đồ quan hệ báo cáo
+### 3.1. Reporting Relationship Diagram
 
 ~~~mermaid
 flowchart TD
-    IC["Incident Commander<br/>một trạng thái điều phối"] --> TL["Technical Lead<br/>tổng hợp workstreams kỹ thuật"]
+    IC["Incident Commander<br/>single coordination state"] --> TL["Technical Lead<br/>synthesizes technical streams"]
     IC --> SC["Scribe<br/>source of truth"]
     IC --> CO["Communications Lead"]
     IC --> VR["Verification Owner<br/>user recovery"]
     IC --> BI["Business / customer impact lead"]
-    TL --> AP["WS-APP<br/>ứng dụng & rollout"]
+    TL --> AP["WS-APP<br/>app & rollout"]
     TL --> PL["WS-PLATFORM<br/>runtime/capacity"]
     TL --> NW["WS-DEPENDENCY<br/>network/provider"]
     TL --> DB["WS-DATA-PLATFORM<br/>database/queue"]
-    BI --> DC["WS-RECONCILIATION<br/>đối soát giao dịch"]
-    TL --> VL["Vendor Liaison<br/>kết quả kỹ thuật"]
-    IC -. "phối hợp thẩm quyền" .-> SE["Security / Privacy Lead"]
-    VR -. "bằng chứng từ" .-> AP
-    VR -. "bằng chứng từ" .-> DC
+    BI --> DC["WS-RECONCILIATION<br/>transaction reconciliation"]
+    TL --> VL["Vendor Liaison<br/>technical findings"]
+    IC -. "authority coordination" .-> SE["Security / Privacy Lead"]
+    VR -. "evidence from" .-> AP
+    VR -. "evidence from" .-> DC
 ~~~
 
-Sơ đồ thể hiện **đường thông tin**, không có ý nghĩa cấp quyền IAM hoặc phê duyệt pháp lý. Security/Privacy có thể có cơ chế chỉ huy riêng; cần liaison để phối hợp thay đổi tác động production mà không công khai dữ liệu nhạy cảm.
+The diagram illustrates **information pathways**, not IAM grants or legal sign-offs. Security/Privacy may run a separate command chain and use a liaison to align production impacts without exposing sensitive evidence.
 
-### 3.2. “Một đầu mối” có hai tầng
+### 3.2. Two Tiers of "Single Point of Contact"
 
-- **Cấp incident:** IC là đầu mối trạng thái và điều phối quyết định **toàn incident**, không có hai IC cùng ra chỉ thị xung đột trong cùng phạm vi.
-- **Cấp workstream:** một lead accountable cho mục tiêu và báo cáo của nhánh, dù có nhiều người thực hiện.
+- **Incident level:** the IC is the single coordination focal point **across the whole incident**, ensuring no two ICs issue conflicting directives in the same scope.
+- **Workstream level:** one lead is accountable for the stream's objective and reporting, even with multiple executors.
 
-Đầu mối duy nhất không đồng nghĩa mọi chuyên gia chỉ được nói với một người. Các chuyên gia có thể làm việc trực tiếp, nhưng **kết quả ảnh hưởng quyết định và thay đổi trạng thái phải đi vào nguồn thông tin chuẩn**. Một người có thể báo thẳng IC khi có rủi ro khẩn, song phải đồng thời cập nhật lead để tránh tạo hai phiên bản.
+Single focal point does not mean specialists can only speak to one person. Specialists collaborate directly, yet **findings affecting decisions or incident state must enter the canonical truth**. Anyone may escalate an urgent risk directly to the IC while simultaneously updating their stream lead to avoid split narratives.
 
-## 4. Viết charter cho từng workstream
+## 4. Writing a Charter for Each Workstream
 
-*Workstream charter* là hợp đồng công việc ngắn trong incident, trả lời “nhóm này được lập ra để làm gì, giới hạn ở đâu, ai nhận kết quả và khi nào báo”. Không cần văn bản hành chính dài, nhưng phải đủ để người nhận ca tiếp tục mà không hỏi lại từ đầu.
+A *workstream charter* is a concise incident contract answering "why does this stream exist, what are its boundaries, who receives output, and when is it due?" It needs no bureaucracy—just enough clarity for an incoming shift to continue without re-asking from scratch.
 
-### 4.1. Các trường không nên thiếu
+### 4.1. Essential Charter Fields
 
-| Trường | Câu hỏi cần giải quyết | Ví dụ |
+| Field | Question Answered | Example |
 | --- | --- | --- |
-| `workstream_id` | Mã ổn định nào gắn với evidence/task? | WS-APP |
-| `objective` | Câu hỏi/đầu ra quan trọng là gì? | Xác định actual runtime version/flag của request lỗi |
-| `success_criteria` | Khi nào xem là hoàn tất? | Có bảng version×variant×error, scope/time |
-| `accountable_lead` | Ai chịu trách nhiệm status và deliverable? | App Lead |
-| `report_to` | Ai tiếp nhận báo cáo? | Technical Lead |
-| `contributors` | Ai hỗ trợ, ai cần review? | Feature Owner, Deployment Owner |
-| `scope` | Service, env, region, cohort và UTC window? | checkout/prod/sg/10:04–10:24Z |
-| `allowed_actions` | Được đọc, phân tích hay thay đổi gì? | Read-only logs, query approved metrics |
-| `approval_dependencies` | Những thao tác nào cần quyết định khác? | Disable flag cần owner/change process |
-| `evidence_refs` | Bằng chứng hiện có ở đâu? | E03, E06 |
-| `deliverables` | Cụ thể sẽ bàn giao gì? | E12 matrix và proposal P02 |
-| `next_update_at_utc` | Bao giờ cần báo tiến độ? | 10:25Z |
-| `blocker_escalation` | Thiếu quyền/dữ liệu hay phụ thuộc ai? | IAM Owner/IC |
-| `close_or_handoff_rule` | Khi nào giải phóng nhóm, chuyển việc? | Sau runtime verified + postmortem ticket |
+| `workstream_id` | Stable ID linking evidence/tasks? | WS-APP |
+| `objective` | Key question or deliverable? | Identify actual runtime version/flag on failing requests |
+| `success_criteria` | When is it considered done? | Version×variant×error table with scope/time |
+| `accountable_lead` | Who owns status and deliverables? | App Lead |
+| `report_to` | Who receives updates? | Technical Lead |
+| `contributors` | Who supports or reviews? | Feature Owner, Deployment Owner |
+| `scope` | Service, env, region, cohort, UTC window? | checkout/prod/sg/10:04–10:24Z |
+| `allowed_actions` | What reads, analyses, or changes are permitted? | Read-only logs, query approved metrics |
+| `approval_dependencies` | Which actions need separate decisions? | Disabling flag requires owner/change process |
+| `evidence_refs` | Where is existing evidence? | E03, E06 |
+| `deliverables` | Concrete artifacts handed over? | E12 matrix and proposal P02 |
+| `next_update_at_utc` | When is progress due? | 10:25Z |
+| `blocker_escalation` | Who unblocks missing access/data/dependencies? | IAM Owner/IC |
+| `close_or_handoff_rule` | When to release or hand over tasks? | After runtime verified + postmortem ticket |
 
-Một trong các lỗi dễ gặp nhất là **“owner” bị dùng cho nhiều nghĩa**. Người tạo workstream có thể là IC; người tổng hợp status là Lead; người thực thi action là Action Owner; người review evidence là SME khác; người có quyền phê duyệt là Change/Data/Security Owner. Cần ghi riêng để không hiểu “được giao nghiên cứu” thành “được phép thay database”.
+One of the most common pitfalls is **overloading the word "owner."** The person creating a stream may be the IC; status consolidation belongs to the Lead; execution to the Action Owner; evidence review to another SME; and risk approval to the Change/Data/Security Owner. Specify each separately so "assigned to investigate" is never mistaken for "authorized to mutate the database."
 
-### 4.2. Mẫu YAML minh họa
+### 4.2. Illustrative YAML Charter
 
 ~~~yaml
 incident_id: INC-20261014-214
@@ -188,73 +188,73 @@ escalate_on:
 state: ACTIVE
 ~~~
 
-Đây là **mẫu nội dung**, không phải cấu hình tự động cấp quyền hoặc tạo công việc. Các mã đều giả định; giờ cập nhật không phải lời hứa hoàn tất root cause. Một charter tốt ghi rõ **phần chưa biết và mức độ phủ dữ liệu**, không buộc lead tuyên bố chắc chắn khi trace đang sampled.
+This is a **content template**, not automation that grants permissions or spawns tasks. All IDs are hypothetical; the update time is not a promise to finish RCA. A strong charter notes **unknowns and data coverage**, rather than forcing a lead to sound certain over sampled traces.
 
-### 4.3. Tách nhiệm vụ tìm hiểu và nhiệm vụ thao tác
+### 4.3. Separating Investigation Tasks from Action Tasks
 
-Ví dụ trong WS-DEPENDENCY:
+For example, in WS-DEPENDENCY:
 
-- **Investigation task I11:** kiểm tra packet loss theo provider route, chỉ đọc; có thể tự làm trong quyền.
-- **Proposal P11:** chuyển 10% traffic tới provider dự phòng, phải trình IC và owners liên quan.
-- **Decision D11:** người có thẩm quyền chốt scope/prerequisites/stop conditions.
-- **Action A11:** Network Lead thực thi sau approval.
-- **Verification E21:** SRE/Business đo kết quả.
+- **Investigation task I11:** read-only check of packet loss by provider route; executable within existing permissions.
+- **Proposal P11:** shift 10% traffic to backup provider; must go to IC and relevant owners.
+- **Decision D11:** authorized owner locks scope/prerequisites/stop conditions.
+- **Action A11:** Network Lead executes post-approval.
+- **Verification E21:** SRE/Business measures outcome.
 
-Nếu chỉ ghi “WS-NET xử lý route” thì người thực hiện có thể hiểu nhầm là đã được phép chuyển 100% traffic. Ghi **trạng thái công việc và quyền hành động khác nhau** là điều kiện để phối hợp an toàn.
+Writing merely "WS-NET handles routing" invites someone to assume they may shift 100% traffic immediately. Distinguishing **task state from action authority** is foundational for safe coordination.
 
-## 5. Sổ phân công: một đầu ra, một người chịu trách nhiệm chính
+## 5. Assignment Board: One Output, One Accountable Owner
 
-Những workstream lớn có nhiều task, nhưng cần một sổ phân công ngắn để IC thấy **ai đang làm việc gì**.
+Major streams hold many tasks, so maintain a compact board letting the IC see **who owns what**.
 
-### 5.1. Bảng Workstream Board
+### 5.1. Workstream Board Table
 
-| ID | Mục tiêu | Lead | Báo cáo cho | Ưu tiên | Trạng thái | Next update | Kết quả mong đợi |
+| ID | Objective | Lead | Reports To | Priority | State | Next Update | Expected Output |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| WS-IMPACT | Phạm vi lỗi/người dùng | SRE Lead | IC/TL | P0 | ACTIVE | 10:18Z | E09 impact window/cohorts |
+| WS-IMPACT | Error/user scope | SRE Lead | IC/TL | P0 | ACTIVE | 10:18Z | E09 impact window/cohorts |
 | WS-APP | Runtime version & flag | App Lead | TL | P1 | ACTIVE | 10:21Z | E12 exposure matrix |
-| WS-DEPENDENCY | Timeout provider/routing | Network Lead | TL | P0 | ACTIVE | 10:19Z | E13 + P01 |
+| WS-DEPENDENCY | Provider timeout/routing | Network Lead | TL | P0 | ACTIVE | 10:19Z | E13 + P01 |
 | WS-DATA | Transaction consistency | Payments Lead | IC/Business Lead | P0 | ACTIVE | 10:22Z | E14 reconciliation |
-| WS-VERIFY | Recovery checks | Verification Owner | IC | P0 | PREPARING | 10:20Z | E20 synthetic/business |
-| WS-COMMS | Stakeholder updates | Communications Lead | IC | P1 | ACTIVE | 10:25Z | C01 status đã duyệt |
+| WS-VERIFY | Recovery checks | Verification Owner | IC | P0 | PREPARING | 10:20Z | E20 synthetics/business |
+| WS-COMMS | Stakeholder updates | Communications Lead | IC | P1 | ACTIVE | 10:25Z | Approved C01 status |
 
-Các mức P0/P1 là **nhãn công việc giả định**, không tương đương severity của toàn incident. Nhóm có thể tiến hành nhiều task nhưng workstream status chỉ nên diễn giải là tình trạng **đầu ra**, không chỉ số người đang online.
+P0/P1 labels are **hypothetical task tags**, not whole-incident severity. Teams may run multiple sub-tasks, yet stream status should reflect **deliverable progress**, not how many engineers sit online.
 
-### 5.2. Trạng thái workstream nên có nghĩa xác định
+### 5.2. Workstream States Need Concrete Definitions
 
-| Trạng thái | Ý nghĩa | Điều kiện thay đổi |
+| State | Meaning | Transition Condition |
 | --- | --- | --- |
-| **PROPOSED** | Có nhu cầu nhưng chưa cấp owner/phạm vi | IC/TL xác nhận có cần tách không |
-| **ASSIGNED** | Có lead, objective và kênh; chưa bắt đầu | Lead ACK và điều kiện truy cập sẵn sàng |
-| **ACTIVE** | Nhóm đang kiểm tra/thực hiện công việc được phép | Bổ sung bằng chứng, trạng thái và next review |
-| **BLOCKED** | Chưa tiếp tục được vì thiếu quyền, nguồn hoặc decision | Ghi blocker, người giải quyết, thời điểm escalation |
-| **WAITING_EXTERNAL** | Chờ provider/đội khác, lead nội bộ vẫn chịu trách nhiệm | Ghi external ID, owner liaison, next follow-up |
-| **READY_FOR_REVIEW** | Có deliverable nhưng còn cần xác minh | Reviewer kiểm tra source/scope/confidence |
-| **COMPLETE** | Đầu ra đã đáp ứng success criteria | Evidence refs/decision/verification ghi trong incident doc |
-| **RELEASED** | Nhóm không còn cần tham gia nhịp khẩn | Owner còn lại/handoff, on-call contact, open followups rõ |
+| **PROPOSED** | Need identified; owner/scope not yet assigned | IC/TL confirms need to spin up |
+| **ASSIGNED** | Lead, objective, and channel set; not started | Lead ACKs and access conditions ready |
+| **ACTIVE** | Team checking/executing permitted work | Add evidence, status, and next review |
+| **BLOCKED** | Cannot proceed due to missing access, source, or decision | Record blocker, unblocker, escalation time |
+| **WAITING_EXTERNAL** | Awaiting provider/external team; internal lead retains accountability | Record external ID, liaison owner, next follow-up |
+| **READY_FOR_REVIEW** | Deliverable produced; awaiting verification | Reviewer checks source/scope/confidence |
+| **COMPLETE** | Deliverable meets success criteria | Evidence refs/decision/verification logged in doc |
+| **RELEASED** | Team no longer required in emergency cadence | Residual owner/handoff, on-call contact, open follow-ups clear |
 
-Chuyển `ACTIVE → COMPLETE` không được chỉ dựa vào “đã gửi tin nhắn”; lead phải có đầu ra tương ứng. Một nhóm có thể `COMPLETE` công việc “xác định runtime version” mà incident vẫn đang `MAJOR_ACTIVE`; ngược lại một nhóm có thể `RELEASED` khỏi war room trong khi action hậu kiểm còn OPEN với người chịu trách nhiệm.
+Moving `ACTIVE → COMPLETE` requires actual deliverables, never just "sent a chat message." One stream can mark "identify runtime version" `COMPLETE` while the incident stays `MAJOR_ACTIVE`; conversely, a stream can be `RELEASED` from the war room while follow-up items stay OPEN with an owner.
 
-### 5.3. Quy tắc ACK và thay owner
+### 5.3. ACK Rules and Changing Owners
 
-Khi một người được gán nhiệm vụ, nên có xác nhận:
+Upon assignment, expect explicit acknowledgement:
 
-> “WS-APP: Tôi nhận objective xác định actual version/variant cho checkout/sg, chỉ dùng nguồn được phân quyền. Tôi sẽ cập nhật E12 hoặc blocker lúc 10:25Z; nếu cần thay flag sẽ trình P02.”
+> "WS-APP: I accept the objective to identify actual version/variant for checkout/sg using authorized sources only. I will deliver E12 or blockers by 10:25Z; if flag changes are needed I will submit P02."
 
-Không có ACK thì assignment có thể bị trôi. Khi người được gọi không phản hồi, IC/TL dùng backup/escalation route; **không coi việc tag tên trong chat là đã bàn giao trách nhiệm**. Nếu owner đổi, phải ghi owner cũ/mới, thời điểm và những action còn đang chạy.
+Without an ACK, assignments slip through the cracks. If the paged person does not reply, IC/TL activates backup/escalation—**never treat a chat `@mention` as completed responsibility transfer**. When changing owners, log outgoing/incoming owners, timestamp, and running actions.
 
-## 6. Xác định đường báo cáo mà không tạo nút cổ chai
+## 6. Defining Reporting Lines Without Creating Bottlenecks
 
-### 6.1. Đường thường lệ và đường khẩn cấp
+### 6.1. Routine Lines vs. Emergency Escalation Lines
 
-Có thể thiết kế ba loại báo cáo:
+Design three reporting paths:
 
-1. **Định kỳ:** Workstream Lead → TL (nhánh kỹ thuật) hoặc trực tiếp IC (business/verification) → Scribe ghi, IC cập nhật ưu tiên.
-2. **Yêu cầu quyết định:** Lead gửi proposal có rủi ro/option → TL tổng hợp → IC phối hợp đúng approvers → Action Owner nhận decision và thực thi.
-3. **Escalation khẩn:** Bất kỳ người có bằng chứng đáng tin về rủi ro dữ liệu, an toàn, security, lan rộng vùng hoặc production action gây hại phải báo trực tiếp IC/đường an toàn quy định **ngay**, đồng thời báo Workstream Lead. Không chờ đến lịch status.
+1. **Routine:** Workstream Lead → TL (technical branches) or directly to IC (business/verification) → Scribe logs, IC updates priorities.
+2. **Decision request:** Lead submits proposal with options/risks → TL synthesizes → IC engages authorized approvers → Action Owner receives decision and executes.
+3. **Urgent escalation:** Anyone with credible evidence of data, safety, security risk, regional spread, or harmful production action reports directly to IC/designated safety track **immediately**, while copying their Workstream Lead. Never wait for scheduled status time.
 
-Sự phân biệt này giúp TL không trở thành “bức tường chặn” mọi cảnh báo P0, đồng thời IC không cần lắng nghe từng giả thuyết nhỏ. Một tổ chức có thể cho workstream kỹ thuật báo trực tiếp IC nếu chưa có TL, nhưng **phải quy định rõ** ai tổng hợp để tránh nhận bốn phiên bản trùng nhau.
+This prevents the TL from becoming a wall blocking P0 alarms while keeping minor hypothesis chatter off the IC's plate. Organizations without a TL may have technical leads report directly to the IC, provided **who synthesizes is explicit** so the IC does not receive four duplicate versions.
 
-### 6.2. Tính chất của đường báo cáo
+### 6.2. Properties of Reporting Lines
 
 ~~~mermaid
 flowchart LR
@@ -265,92 +265,92 @@ flowchart LR
     IC --> CM["Communications Lead"]
     IC --> AC["Action Owner / delegated lead"]
     AC --> WL
-    WL -. "rủi ro nghiêm trọng: báo trực tiếp" .-> IC
-    IC -. "phê duyệt theo thẩm quyền" .-> AU["Service / Business / Security Approver"]
-    AU -. "điều kiện an toàn" .-> AC
+    WL -. "severe risk: report directly" .-> IC
+    IC -. "authorized approval" .-> AU["Service / Business / Security Approver"]
+    AU -. "safety conditions" .-> AC
 ~~~
 
-**Không phải mọi báo cáo phải đi qua đúng số tầng**: nếu sự cố nhỏ, WL báo IC trực tiếp; nếu có nhiều nhóm, TL tổng hợp. Quan trọng là có một **đường rõ với accountability và báo cáo ngoại lệ ngay**. Scribe không được làm “bộ lọc” khiến cảnh báo khẩn tới IC muộn; Scribe ghi lại quyết định và kết quả.
+**Not every update must traverse every hop**: in small incidents, WL reports directly to IC; with many streams, TL consolidates. What matters is **clear accountability and immediate exception escalation**. The Scribe must never act as a "filter" delaying urgent alarms to the IC; the Scribe records decisions and outcomes.
 
-### 6.3. Ma trận người nhận theo loại thông tin
+### 6.3. Recipient Matrix by Information Type
 
-| Nội dung | Người gửi/chịu trách nhiệm | Người nhận chính | Những người cần được biết |
+| Content | Sender / Owner | Primary Recipient | Informed Parties |
 | --- | --- | --- | --- |
-| Query/trace mới | Engineer → WL | Technical Lead | Scribe nếu tác động giả thuyết/quyết định |
-| Phạm vi lỗi thay đổi | WS-IMPACT Lead | IC và TL | Comms, Verification |
-| Đề xuất thay traffic | Network Lead | TL → IC/approvers | App, Payments, Verification |
-| Thực hiện action đã duyệt | Action Owner | WL/IC theo mức rủi ro | Scribe, Verification |
-| Giao dịch bị xử lý trùng có căn cứ | Payments Lead | IC ngay + Business/Data Owner | TL, Security nếu có liên quan |
-| Có thể lộ credential/PII | Security/Privacy Lead | Security command/IC liaison đúng quyền | Chỉ các nhóm có nhiệm vụ |
-| Trạng thái khôi phục | Verification Owner | IC | TL, Scribe, Comms |
-| Khách hàng/đối tác hỏi ETA | Support/Vendor Liaison | Communications Lead | IC khi cần quyết định nội dung |
-| Workstream blocked/quá hạn | Workstream Lead | TL hoặc IC theo criticality | Resource/IAM Owner nếu giúp tháo gỡ |
-| Handoff ca trực | Outgoing Lead | Incoming Lead + TL/IC | Scribe, người có action đang chạy |
+| New query/trace | Engineer → WL | Technical Lead | Scribe if affecting hypothesis/decision |
+| Impact scope change | WS-IMPACT Lead | IC and TL | Comms, Verification |
+| Traffic change proposal | Network Lead | TL → IC/approvers | App, Payments, Verification |
+| Approved action execution | Action Owner | WL/IC per risk level | Scribe, Verification |
+| Credible duplicate transactions | Payments Lead | IC immediately + Business/Data Owner | TL, Security if relevant |
+| Potential credential/PII exposure | Security/Privacy Lead | Security command / authorized IC liaison | Need-to-know teams only |
+| Recovery state | Verification Owner | IC | TL, Scribe, Comms |
+| Customer/partner asking ETA | Support/Vendor Liaison | Communications Lead | IC if messaging decision needed |
+| Stream blocked/overdue | Workstream Lead | TL or IC per criticality | Resource/IAM Owner if able to unblock |
+| Shift handoff | Outgoing Lead | Incoming Lead + TL/IC | Scribe, owners of running actions |
 
-Đối với dữ liệu chuyên trách, “informed” không đồng nghĩa được đọc raw evidence. Có thể dùng sanitized status và reference tới kho giới hạn, tuân thủ quy trình truy cập.
+For restricted domains, being "informed" does not imply permission to read raw evidence. Share sanitized summaries and references to restricted stores following access controls.
 
-## 7. Quy định nhịp báo cáo (*reporting cadence*) và ngoại lệ
+## 7. Setting *Reporting Cadence* and Exceptions
 
-### 7.1. Cadence phục vụ quyết định, không phải điểm danh
+### 7.1. Cadence Serves Decisions, Not Roll Call
 
-Một incident lớn thay đổi nhanh cần nhịp báo cáo dày. Nhưng nếu bắt mười workstreams báo mỗi hai phút, IC không còn thời gian quyết định; nếu báo quá thưa, các nhóm thao tác dựa trên thông tin cũ.
+Fast-moving major incidents need tight updates. Yet forcing ten workstreams to report every two minutes starves the IC of thinking time; reporting too infrequently leaves teams acting on stale state.
 
-Nên xác định:
+Define:
 
-- **Tần suất định kỳ:** theo severity, tốc độ biến động, số action pending, không có một con số chung bắt buộc.
-- **Deadline cho yêu cầu quyết định:** khi nào cần phê duyệt để tránh chờ vô hạn?
-- **Nhóm nào báo trực tiếp:** TL tổng hợp kỹ thuật, Business/Verification báo kết quả liên quan an toàn phục hồi, Comms quản lý lịch stakeholder.
-- **Những sự kiện buộc báo ngay:** ảnh hưởng lan rộng, dữ liệu sai, production regression, security exposure, block của mitigation.
-- **Khi không có tiến triển:** vẫn nêu blocker/source đang chờ và next step, không biến thành tin nhắn “đang xử lý” trống.
+- **Periodic frequency:** driven by severity, rate of change, and pending actions—no single mandatory number.
+- **Decision request deadline:** when is approval needed to avoid indefinite stalling?
+- **Direct reporters:** TL synthesizes technical work, Business/Verification report recovery safety, Comms manages stakeholder schedule.
+- **Interrupt-now events:** expanding impact, data corruption, production regression, security exposure, mitigation blocks.
+- **When there is no progress:** still state the blocker, awaited source, and next step rather than an empty "investigating."
 
-### 7.2. Ba nhịp thời gian riêng
+### 7.2. Three Distinct Cadences
 
-| Nhịp | Ai | Mục tiêu |
+| Cadence | Participants | Goal |
 | --- | --- | --- |
-| **Workstream sync** | WL và SMEs | Tóm quan sát, kết quả query, proposals, blocker, next test |
-| **Command sync** | TL/functional leads, IC, Scribe, Verification | Chốt ưu tiên, trình tự thay đổi, safety, tình hình toàn incident |
-| **Stakeholder update** | Communications Lead + IC/approver | Thông báo trạng thái đã xác minh cho từng audience |
+| **Workstream sync** | WL and SMEs | Summarize observations, query outcomes, proposals, blockers, next tests |
+| **Command sync** | TL/functional leads, IC, Scribe, Verification | Lock priorities, change sequence, safety, overall status |
+| **Stakeholder update** | Communications Lead + IC/approver | Publish verified status per audience |
 
-Các nhịp **không nhất thiết trùng thời điểm**. Ví dụ, cập nhật khách hàng có lịch cố định nhưng một thay đổi khẩn ở production phải được báo IC ngay khi xảy ra. Nếu nhịp SRE tổng hợp dài hơn độ trễ cần thiết để dừng một action nguy hiểm, đó là thiết kế sai.
+Cadences **need not coincide**. Customer updates run on fixed intervals, whereas an urgent production shift reaches the IC immediately. If SRE synthesis lags behind the stop window of a risky change, the cadence design is broken.
 
-### 7.3. Ví dụ cadence minh họa, không phải chuẩn áp dụng
+### 7.3. Illustrative Cadence (Not a Universal Standard)
 
-Giả sử policy hư cấu chọn:
+Suppose a fictional policy chooses:
 
-- Workstream active: cập nhật ít nhất mỗi **10 phút** khi chưa có quyết định đang chạy.
-- Command checkpoint: mỗi **15 phút** hoặc sau action lớn.
-- Stakeholder update: mỗi **30 phút** khi đang active, điều chỉnh theo phạm vi/đối tượng.
-- **Immediate escalation**: trong lúc có rủi ro dữ liệu, blast radius mới hoặc action regression; không chờ bất kỳ mốc nào.
+- Active workstream: update at least every **10 minutes** when no decision is in flight.
+- Command checkpoint: every **15 minutes** or after a major action.
+- Stakeholder update: every **30 minutes** while active, adjusted by scope/audience.
+- **Immediate escalation:** upon data risk, new blast radius, or action regression—do not wait for any clock.
 
-Các con số trên chỉ để thấy **mối quan hệ của các nhịp**. Một sự cố SEV rất cao hoặc phương án failover có cửa sổ vài giây cần nhịp khác; một incident đã stabilizing có thể giảm tần suất để nhân lực làm việc hiệu quả.
+These numbers only illustrate **the relationship between cadences**. High-SEV incidents or failovers with second-level windows demand tighter loops; stabilizing incidents can relax frequency so teams work efficiently.
 
-### 7.4. Báo cáo khi không có bằng chứng mới
+### 7.4. Reporting When No New Evidence Exists
 
-Một status có giá trị ngay cả khi chưa có kết luận:
+A status update still has value without a conclusion:
 
 ~~~text
 WS-DEPENDENCY | 10:24 UTC | BLOCKED
-Question: Có phải provider P đang gây timeout cho checkout/sg?
-Known: E11 latency tăng trên route P, chưa có nguồn provider độc lập.
-Completed since last update: Đã đối chiếu 2 cửa sổ log edge (Q17/Q18).
-Blocker: Cần quyền đọc provider telemetry, chờ IAM ticket T-91.
-Risk: Không thể xác nhận an toàn của phương án chuyển route 100%.
-Request: IAM Owner hỗ trợ entitlement; IC ưu tiên phương án giảm blast radius.
+Question: Is provider P causing checkout/sg timeouts?
+Known: E11 elevated latency on route P; no independent provider telemetry yet.
+Completed since last update: Compared 2 edge log windows (Q17/Q18).
+Blocker: Need read access to provider telemetry; awaiting IAM ticket T-91.
+Risk: Cannot confirm safety of 100% route shift.
+Request: IAM Owner expedite entitlement; IC prioritize blast-radius containment.
 Owner: Network Lead
 Next review: 10:30 UTC
 ~~~
 
-Mẫu này tránh “No update” vô nghĩa và **nêu đúng tình trạng chưa biết**. Nhóm không nên báo “không có vấn đề” chỉ vì không được phép mở dashboard.
+This avoids meaningless "No update" messages and **accurately states unknowns**. Never report "no issues found" merely because you lacked permission to open a dashboard.
 
-## 8. Mẫu báo cáo workstream: đủ ngắn để dùng khi áp lực
+## 8. Workstream Update Format: Short Enough for High Pressure
 
-Một báo cáo tốt phục vụ ba câu hỏi của người chỉ huy:
+A good report answers three commander questions:
 
-1. **Có điều gì thay đổi bức tranh tác động hoặc rủi ro?**
-2. **Nhóm đã kiểm chứng gì và đang làm gì tiếp?**
-3. **Cần quyết định, nguồn lực hoặc phối hợp gì từ IC/TL?**
+1. **Has anything changed the impact or risk picture?**
+2. **What did the team verify and what is next?**
+3. **What decision, resource, or coordination is needed from IC/TL?**
 
-### 8.1. Mẫu tám trường
+### 8.1. Eight-Field Template
 
 ~~~text
 [WS UPDATE]
@@ -364,9 +364,9 @@ Next action + owner + expected evidence:
 Decision/blocker needed? <who, by when, why> / next report at UTC:
 ~~~
 
-Nếu có production action, bổ sung **D/A IDs, prerequisites, actual started/completed, rollback/stop condition và Verification Owner**. Nếu có sự kiện security, không gắn raw credentials vào báo cáo chung.
+If a production action ran, append **D/A IDs, prerequisites, actual start/completion, rollback/stop conditions, and Verification Owner**. If security is involved, omit raw credentials from broad updates.
 
-### 8.2. Ví dụ một báo cáo có thể ra quyết định
+### 8.2. Example Decision-Ready Report
 
 ~~~text
 [WS UPDATE]
@@ -375,285 +375,284 @@ Workstream: WS-APP
 Reported: 2026-10-14T10:20:00Z
 Lead: Checkout App Lead
 Status: ACTIVE / P1
-Objective: Phân biệt lỗi liên quan image v2.7.1 hay flag cohort.
+Objective: Distinguish errors tied to image v2.7.1 vs. flag cohort.
 Scope: checkout-api / prod / sg / request window 10:04–10:19Z
 
 NEW FACTS:
-- E12: 320/360 request có version/variant labels phù hợp query.
-- Trong tập đã gắn nhãn, lỗi tập trung hơn ở variant ON.
-- 40 request thiếu labels; sampling và cohort mix còn giới hạn.
+- E12: 320/360 requests carry version/variant labels matching query.
+- Among labeled requests, errors cluster in variant ON.
+- 40 requests lack labels; sampling and cohort mix limit certainty.
 
 HYPOTHESES:
-- H02 flag path có thể liên quan timeout; chưa có kết luận nhân quả.
-- H03 provider suy giảm đồng thời vẫn có thể xảy ra.
+- H02 flag path may contribute to timeouts; causality unconfirmed.
+- H03 concurrent provider degradation remains plausible.
 
 NEXT:
-- Join trace spans với effective flag audit (read-only).
-- Action owner: Feature Owner; evidence dự kiến E15.
+- Join trace spans with effective flag audit (read-only).
+- Action owner: Feature Owner; expected evidence E15.
 
 REQUEST:
-- Chưa yêu cầu production change.
-- TL cần đối chiếu WS-DEPENDENCY trước khi trình P02.
+- No production change requested yet.
+- TL needs to cross-check WS-DEPENDENCY before submitting P02.
 
 NEXT UPDATE: 10:30 UTC
 ~~~
 
-Thay vì “do flag mới”, báo cáo phân biệt **quan sát, phạm vi và điều chưa biết**. Nếu 320/360 không phải một mẫu đại diện thì không suy tỷ lệ ảnh hưởng của toàn bộ khách hàng.
+Instead of saying "caused by new flag," this separates **observations, scope, and unknowns**. If 320/360 is not a representative sample, do not extrapolate total customer impact from it.
 
-### 8.3. Điều gì không nên nằm trong báo cáo chung?
+### 8.3. What Never Belongs in Broad Reports
 
-- Raw Authorization header, cookie, API key, private key, session token, signed URL.
-- Danh sách giao dịch khách hàng với tên/email/số điện thoại nếu không cần cho command.
-- Stacktrace/payload dài gây nhiễu người chỉ huy; dùng evidence ref phân quyền.
-- Đánh giá mang tính đổ lỗi “đội A làm hỏng” khi chưa có phân tích hệ thống.
-- ETA phục hồi hoặc root cause chắc chắn khi chỉ có giả thuyết.
-- Thay đổi trạng thái “đã rollback thành công” nếu mới là deployment job complete mà chưa kiểm chứng runtime.
+- Raw Authorization headers, cookies, API keys, private keys, session tokens, signed URLs.
+- Customer transaction lists with names/emails/phone numbers unless strictly required for command.
+- Long stacktraces/payloads that drown commanders; link authorized evidence refs instead.
+- Blame-oriented statements like "Team A broke it" prior to systemic analysis.
+- Guaranteed recovery ETAs or root cause claims based only on hypotheses.
+- Claiming "rollback succeeded" when only the deployment job finished before runtime verification.
 
-Bản raw có thể nằm ở nguồn hạn chế được phép với retention/audit. Bản tổng hợp phải **đủ thông tin để hành động nhưng không vượt quyền người nhận**.
+Raw items stay in authorized stores with retention/audit. Summaries must be **actionable without exceeding recipient access rights**.
 
+## 9. Turning Reports into Decisions, Actions, and Verification
 
-## 9. Chuyển báo cáo thành quyết định, hành động và kiểm chứng
+Workstream reporting does not stop at "sent findings to IC." Useful reports lead to one of: **updating impact, refuting/supporting a hypothesis, ordering a test, selecting an option, executing a change, or verifying recovery**.
 
-Workstream reporting không được dừng ở việc “đã gửi kết quả cho IC”. Một thông tin hữu ích phải dẫn đến một trong các việc: **cập nhật tác động, bác bỏ/củng cố giả thuyết, yêu cầu thử nghiệm, chọn phương án, thực hiện thay đổi hoặc kiểm chứng khôi phục**.
-
-### 9.1. Vòng thông tin đầy đủ
+### 9.1. Full Information Loop
 
 ~~~mermaid
 flowchart TD
-    A["SME quan sát / chạy kiểm tra"] --> B["Workstream Lead rà soát nguồn và phạm vi"]
-    B --> C{"Báo cáo loại nào?"}
-    C -- "Evidence / hypothesis" --> D["TL tổng hợp giả thuyết và hệ quả"]
-    C -- "Impact / risk khẩn" --> E["IC nhận ngay, giao owner/response"]
-    C -- "Proposal" --> F["TL tổng hợp options, dependencies, safety"]
+    A["SME observes / runs check"] --> B["Workstream Lead reviews source & scope"]
+    B --> C{"Report type?"}
+    C -- "Evidence / hypothesis" --> D["TL synthesizes hypotheses & implications"]
+    C -- "Urgent impact / risk" --> E["IC receives immediately, assigns owner/response"]
+    C -- "Proposal" --> F["TL consolidates options, dependencies, safety"]
     D --> F
-    F --> G{"Cần change/decision?"}
-    G -- "Không" --> H["Task owner tiếp tục trong quyền đã có"]
-    G -- "Có" --> I["IC và approvers chốt quyết định D ID"]
-    I --> J["Action Owner nhận/nhắc lại scope và điều kiện"]
-    J --> K["Action thực tế A ID và audit"]
-    K --> L["Verification Owner đo E IDs sau action"]
+    F --> G{"Change / decision needed?"}
+    G -- "No" --> H["Task owner continues within existing authority"]
+    G -- "Yes" --> I["IC and approvers lock decision D ID"]
+    I --> J["Action Owner accepts/reads back scope & conditions"]
+    J --> K["Actual Action A ID and audit"]
+    K --> L["Verification Owner measures post-action E IDs"]
     E --> I
     H --> B
-    L --> M["IC cập nhật trạng thái; Scribe ghi source of truth"]
-    M --> N["Comms thông tin theo phạm vi đã duyệt"]
+    L --> M["IC updates status; Scribe updates source of truth"]
+    M --> N["Comms publishes within approved scope"]
 ~~~
 
-Sơ đồ chỉ ra **quy trình logic**, không yêu cầu mọi việc read-only phải đi qua IC. Câu hỏi “có cần decision?” phụ thuộc quyền và mức rủi ro. Một thao tác nằm trong delegated runbook có thể được thực hiện không cần xin lại approval từng lần, nhưng vẫn phải báo/ghi khi nó thay đổi trạng thái incident hoặc chồng chéo công việc khác.
+The diagram shows **logical flow**, not forcing every read-only check through the IC. Whether a "decision is needed" depends on authority and risk. Actions covered by a delegated runbook may execute without re-requesting approval every time, yet must still be logged/reported when changing incident state or intersecting other work.
 
-### 9.2. Tách bảy loại thông tin
+### 9.2. Separating Seven Information Types
 
-| Loại | ID minh họa | Ai xác nhận | Không được hiểu nhầm thành |
+| Type | Illustrative ID | Who Confirms | Must Not Be Mistaken For |
 | --- | --- | --- | --- |
-| Observation/evidence | E11 | Người kiểm tra nguồn và scope | Kết luận root cause |
-| Hypothesis | H02 | Technical Lead đánh giá độ phù hợp | Fact |
-| Workstream task | WS-APP/T12 | Workstream Lead | Thao tác production đã được duyệt |
-| Proposal | P03 | Người đề xuất + TL đánh giá | Decision |
-| Decision | D05 | IC/approver đúng quyền | Action đã được thực hiện |
-| Action | A05 | Action Owner và audit thực tế | Phục hồi được xác nhận |
-| Verification | E20 | Verification Owner và Business Owner khi cần | Bảo đảm tất cả user/cohort đều phục hồi |
+| Observation/evidence | E11 | Person checking source and scope | Root-cause conclusion |
+| Hypothesis | H02 | Technical Lead assessing plausibility | Fact |
+| Workstream task | WS-APP/T12 | Workstream Lead | Approved production change |
+| Proposal | P03 | Proposer + TL review | Decision |
+| Decision | D05 | Authorized IC/approver | Executed action |
+| Action | A05 | Action Owner and real audit | Confirmed recovery |
+| Verification | E20 | Verification Owner & Business Owner if needed | Guarantee that all users/cohorts recovered |
 
-Một bản báo cáo “D05 hoàn tất” có thể là nhầm lẫn: **decision được chốt** nhưng action A05 có thể chưa bắt đầu. Cần ghi mốc `decided_at_utc`, `started_at_utc`, `completed_at_utc` và `verified_at_utc` khi có, không đánh đồng.
+Saying "D05 is complete" is ambiguous: **the decision was locked**, yet action A05 may not even have started. Log `decided_at_utc`, `started_at_utc`, `completed_at_utc`, and `verified_at_utc` separately where applicable.
 
-### 9.3. Cơ chế closed-loop cho nhiệm vụ quan trọng
+### 9.3. Closed-Loop Protocol for Critical Tasks
 
-Ví dụ:
+Example:
 
-> **IC:** “D05: Thử chuyển 10% traffic checkout cohort C1 từ P sang Q sau xác nhận an toàn idempotency và đủ capacity. Network Lead sở hữu A05; Verification Owner theo dõi error, success và retries. Dừng nếu route đích overload hoặc xuất hiện double settlement.”
+> **IC:** "D05: Shift 10% cohort C1 checkout traffic from P to Q after confirming idempotency safety and adequate capacity. Network Lead owns A05; Verification Owner monitors errors, success, and retries. Stop if target route overloads or double settlement appears."
 >
-> **Network Lead:** “Tôi nhận A05, chỉ 10% cohort C1 tại prod/sg. Chưa triển khai cho tới khi Payments Lead xác nhận điều kiện E17.”
+> **Network Lead:** "I accept A05, 10% cohort C1 in prod/sg only. Holding until Payments Lead confirms condition E17."
 >
-> **Payments Lead:** “E17 ghi kết quả kiểm tra idempotency trong scope. Có 3 giao dịch pending và đã có biện pháp xử lý riêng; tôi sẽ theo dõi sau chuyển tuyến.”
+> **Payments Lead:** "E17 logs idempotency verification in scope. 3 pending transactions exist with separate handling; I will monitor post-shift."
 >
-> **Network Lead:** “A05 hoàn tất lúc 10:26 UTC, route revision r-12; chờ E20.”
+> **Network Lead:** "A05 completed at 10:26 UTC, route revision r-12; awaiting E20."
 >
-> **Verification Owner:** “E20: thành công checkout tăng trên C1, sample còn nhỏ; chưa kết luận toàn vùng phục hồi.”
+> **Verification Owner:** "E20: checkout success rose in C1, small sample; not concluding region-wide recovery."
 
-Vòng phản hồi giúp phân biệt **“đã nghe chỉ thị”, “đã thực hiện” và “đã kiểm chứng”**. Khi một nhóm có quyền thao tác khẩn trong runbook, họ có thể bắt đầu trước khi IC phản hồi; song phải thông báo action, scope và verification sớm để tránh xung đột.
+The feedback loop separates **"heard the order," "executed," and "verified."** When a team executes pre-authorized runbook steps before IC reply, they still report action, scope, and verification promptly to prevent collisions.
 
-## 10. Phụ thuộc giữa workstreams: ai phải chờ ai?
+## 10. Inter-Workstream Dependencies: Who Waits on Whom?
 
-Một major incident hiếm khi gồm các việc hoàn toàn độc lập. WS-NETWORK có thể chờ Payments Lead xác nhận idempotency trước khi failover; WS-APP chờ SRE xác nhận traffic sample; WS-DATA chờ log/backend còn đầy đủ trước khi đối soát. Nếu các phụ thuộc không được ghi, **mỗi nhóm tưởng nhóm khác sẽ tự thực hiện điều kiện**.
+Major incidents rarely consist of wholly independent tasks. WS-NETWORK may wait on Payments Lead for idempotency before failing over; WS-APP waits on SRE for traffic samples; WS-DATA waits for intact backend logs before reconciling. Without tracking dependencies, **each team assumes the other is handling the prerequisite**.
 
-### 10.1. Dependency board theo các điều kiện thực thi
+### 10.1. Dependency Board by Execution Condition
 
-| Dependency ID | Bên cần | Bên cung cấp | Điều kiện cụ thể | Trạng thái | Escalation |
+| Dependency ID | Waiting Stream | Provider Stream | Specific Condition | Status | Escalation |
 | --- | --- | --- | --- | --- | --- |
-| DEP-01 | WS-DEPENDENCY | WS-DATA | Xác nhận idempotency/fallback an toàn cho cohort C1 | WAITING | IC + Payments Lead nếu tới review vẫn chưa có |
-| DEP-02 | WS-APP | WS-IMPACT | Error/traffic segmented by actual flag variant | ACTIVE | TL điều phối source |
-| DEP-03 | WS-VERIFY | WS-DEPENDENCY | Routing revision thực sự có hiệu lực | WAITING | Network Lead báo runtime evidence |
-| DEP-04 | WS-DATA | IAM/Records Owner | Quyền read-only ledger và phạm vi dữ liệu | BLOCKED | Business/Data Owner qua quy trình |
-| DEP-05 | Communications | IC/Verification | Status khôi phục đã duyệt cùng scope | WAITING | IC xác định mốc cập nhật, không bịa ETA |
+| DEP-01 | WS-DEPENDENCY | WS-DATA | Confirm idempotency/fallback safety for cohort C1 | WAITING | IC + Payments Lead if unmet by review |
+| DEP-02 | WS-APP | WS-IMPACT | Error/traffic segmented by actual flag variant | ACTIVE | TL coordinates source |
+| DEP-03 | WS-VERIFY | WS-DEPENDENCY | Routing revision actually active in runtime | WAITING | Network Lead provides runtime evidence |
+| DEP-04 | WS-DATA | IAM/Records Owner | Read-only ledger access and data scope | BLOCKED | Business/Data Owner via process |
+| DEP-05 | Communications | IC/Verification | Approved recovery status with scope | WAITING | IC sets update checkpoint, no guessed ETA |
 
-Một dependency cần có **đầu ra kiểm chứng được**, không chỉ ghi “chờ App team”. Ví dụ “chờ App team” không cho người giải quyết biết phải đưa gì. “Chờ E18 – runtime flag evaluation theo 5 phút gần nhất, có scope và count” rõ hơn.
+Dependencies need **verifiable outputs**, never just "waiting on App team." "Waiting on App team" leaves providers guessing what to deliver. "Awaiting E18 – runtime flag evaluations over last 5 minutes with scope and counts" is actionable.
 
-### 10.2. Hai loại blocker khác nhau
+### 10.2. Two Distinct Blocker Types
 
-- **Blocker kỹ thuật/nguồn:** chưa có log, provider API không phản hồi, kết quả trace mâu thuẫn, không thể tái hiện an toàn.
-- **Blocker quyền/quyết định:** chưa có approver, thiếu entitlement, chưa có người chốt data safety, thay đổi có nguy cơ bị cấm.
+- **Technical/source blockers:** missing logs, unresponsive provider API, conflicting traces, unsafe reproduction.
+- **Authority/decision blockers:** missing approver, missing entitlement, unsigned data safety, prohibited change.
 
-Các blocker cần tuyến xử lý khác nhau. Technical Lead có thể giúp so sánh query; IAM/Privacy hoặc Business Owner quyết định quyền truy cập dữ liệu; IC huy động đúng người và sắp thứ tự ưu tiên, không tự biến một blocker quyền thành “đã được cho phép” bằng tin nhắn.
+Each requires a different unblocking path. Technical Lead helps compare queries; IAM/Privacy or Business Owner resolves data access; IC rallies the right authority and prioritizes—never turning an authority blocker into "approved" via casual chat.
 
-### 10.3. Phát hiện vòng chờ
+### 10.3. Detecting Deadlock Cycles
 
-Giả sử:
+Suppose:
 
-1. Network Lead chờ Payments Lead xác nhận idempotency trước khi routing.
-2. Payments Lead chờ Network Lead đưa route target/capacity để kiểm tra idempotency.
-3. Cả hai báo “đang chờ nhóm khác” ở lần cập nhật tiếp theo.
+1. Network Lead waits for Payments Lead to validate idempotency before shifting routes.
+2. Payments Lead waits for Network Lead to state target route/capacity to assess idempotency.
+3. Both report "waiting on the other team" at the next checkpoint.
 
-Đây là một **dependency cycle**. IC/TL cần cắt nhỏ yêu cầu:
+This is a **dependency cycle**. IC/TL must split the request:
 
-- Network Lead cung cấp **proposal route target** và expected traffic, không thao tác thật.
-- Payments Lead dùng proposal để kiểm tra an toàn của in-flight transaction và fallback.
-- Khi điều kiện đạt, IC/approvers chốt việc triển khai.
-- Nếu thiếu dữ liệu, xác định phương án nhỏ hơn hoặc bảo vệ người dùng bằng degraded mode được phê duyệt.
+- Network Lead provides the **proposed route target** and expected traffic without executing.
+- Payments Lead uses the proposal to assess in-flight transaction safety and fallback.
+- Once met, IC/approvers lock deployment.
+- If data remains missing, choose a smaller option or protect users via an approved degraded mode.
 
-Mấu chốt là tách **thông tin cần để quyết định** khỏi **hành động phải chờ quyết định**.
+The key is separating **information needed to decide** from **execution awaiting decision**.
 
-### 10.4. Không tự giải quyết dependency bằng cách vượt quyền
+### 10.4. Never Resolve Dependencies by Overstepping Authority
 
-Một Workstream Lead có thể nói “tôi cần xem toàn bộ ledger để kiểm tra nhanh”. Quy trình đúng là nhờ Data Owner định phạm vi và phương pháp an toàn, cấp quyền thích hợp hoặc trả về bản aggregate/pseudonymous. IC có thể nâng ưu tiên nhưng không mặc nhiên cấp quyền đọc dữ liệu khách hàng qua chat.
+A Workstream Lead might say "I need full ledger access to check quickly." The right path is engaging the Data Owner to scope a safe method, grant proper access, or return aggregated/pseudonymized data. The IC can raise priority, never grant customer-data rights over chat.
 
-Tương tự, nếu provider chưa trả lời thì đội không nên tự gán provider downtime làm nguyên nhân rồi báo đã kết luận. Có thể giảm tác động nội bộ song song, giữ status `WAITING_EXTERNAL` và đánh giá bằng chứng còn thiếu.
+Similarly, if a vendor has not replied, never assign vendor downtime as confirmed root cause. Mitigate internally in parallel, keep `WAITING_EXTERNAL`, and note missing evidence.
 
-## 11. Khi nào phải escalation ngoài cadence?
+## 11. When to Escalate Outside Normal Cadence
 
-Một workstream có thể báo định kỳ 10 phút, nhưng có tín hiệu **không được đợi**. Runbook phải ghi cụ thể những ngưỡng **interrupt now**.
+A stream may report every 10 minutes, yet certain signals **cannot wait**. Runbooks must list explicit **interrupt-now** thresholds.
 
-### 11.1. Nhóm sự kiện cần báo ngay
+### 11.1. Immediate Escalation Events
 
-| Nhóm rủi ro | Tín hiệu minh họa | Đường báo cáo |
+| Risk Category | Illustrative Signal | Reporting Path |
 | --- | --- | --- |
-| **Customer/data integrity** | Phát hiện giao dịch có thể bị double settlement hoặc ghi sai | Payments/Data Lead → IC ngay và authority tương ứng |
-| **Blast radius** | 5xx lan từ sg sang eu hoặc identity shared dependency bắt đầu lỗi | Workstream Lead / bất cứ người phát hiện → IC + TL |
-| **Mitigation regression** | Sau failover, checkout success giảm mạnh hoặc tuyến đích overload | Action Owner/Verification → IC, kích hoạt stop rule |
-| **Security/privacy** | Credible token exposure, unauthorized access hoặc rò rỉ PII | Security process ngay; liaison báo IC phù hợp quyền |
-| **Evidence at risk** | Log/trace quan trọng sắp hết TTL hoặc node bị thay làm mất local evidence | SRE/Observability → TL/IC, Records Owner theo policy |
-| **Authority failure** | IC không liên lạc được trong lúc decision khẩn cần phê duyệt | Backup IC/secondary escalation theo runbook |
-| **Contradictory active actions** | Hai nhóm sắp thay cùng route/flag hoặc deployment đang conflict | Các lead → IC/TL trước khi chồng thao tác |
-| **Information integrity** | Một dữ kiện đã dùng chốt quyết định bị phát hiện sai scope/clock | Lead phát hiện → IC, Scribe đính chính + re-evaluate |
+| **Customer/data integrity** | Potential double settlement or corrupt writes detected | Payments/Data Lead → IC immediately & domain authority |
+| **Blast radius** | 5xx spreads from sg to eu or shared identity fails | Workstream Lead / discoverer → IC + TL |
+| **Mitigation regression** | Post-failover checkout success drops sharply or target overloads | Action Owner/Verification → IC, trigger stop rule |
+| **Security/privacy** | Credible token exposure, unauthorized access, or PII leak | Security process immediately; liaison updates IC per ACL |
+| **Evidence at risk** | Critical logs/traces nearing TTL or node replacement wiping local evidence | SRE/Observability → TL/IC, Records Owner per policy |
+| **Authority failure** | IC unreachable during urgent approval need | Backup IC/secondary escalation per runbook |
+| **Contradictory active actions** | Two teams about to alter same route/flag or conflicting deploys | Leads → IC/TL before overlapping execution |
+| **Information integrity** | Fact used to lock decision discovered to have wrong scope/clock | Discovering Lead → IC, Scribe corrects + re-evaluates |
 
-Những tín hiệu “có thể” phải **có nguồn hoặc mô tả cơ sở tin cậy**; không cần đợi khẳng định root cause để escalation. Nhưng không nên công khai PII/secret để chứng minh báo động.
+Signals of potential harm must cite **a source or credible basis**; root-cause proof is not required to escalate. Never expose PII or secrets just to prove an alarm.
 
-### 11.2. Đường báo cáo khi Workstream Lead vắng mặt
+### 11.2. Reporting Path When a Workstream Lead Is Absent
 
-Một người phát hiện rủi ro cao không nên trì hoãn vì lead đang mất kết nối. Quy trình có thể là:
+Discoverers of high risk must not stall because their stream lead dropped offline. Process:
 
-1. Báo trực tiếp IC/TL qua kênh khẩn theo policy.
-2. Cung cấp **sự kiện quan sát, scope, lúc nào, mức tin cậy, rủi ro và hành động đang chạy**.
-3. Tag lead hoặc backup; xác nhận ai nhận trách nhiệm theo dõi tiếp.
-4. Scribe ghi E/U ID và quyết định liên quan, không phát raw nhạy cảm.
-5. Nếu IC không phản hồi, kích hoạt backup/escalation, **không tự hình thành hai IC song song**.
+1. Report directly to IC/TL on the emergency channel per policy.
+2. Provide **observed event, scope, timestamp, confidence, risk, and running actions**.
+3. Tag lead or backup; confirm who takes follow-up accountability.
+4. Scribe records E/U IDs and decisions without exposing sensitive raw payloads.
+5. If IC is unresponsive, trigger backup/escalation—**never spin up a second parallel IC**.
 
-Một escalation có thể **vượt tầng báo cáo** khi an toàn yêu cầu; đây không phải “bỏ qua chỉ huy”, mà là một ngoại lệ được thiết kế để bảo vệ người dùng.
+Safety escalations may **skip reporting tiers**; this is not "bypassing command," it is an intentional safeguard protecting users.
 
-### 11.3. Phân biệt escalation và yêu cầu hỗ trợ
+### 11.3. Distinguishing Escalation from Support Requests
 
-Ví dụ:
+Examples:
 
-- “Thiếu quyền xem trace, cần IAM Owner giải quyết trước 10:30”: **BLOCKER**, cần TL/IC giúp.
-- “Telemetry cho thấy replication lag rất lớn và đang có dấu hiệu ghi sai vào replica”: **URGENT RISK**, cần IC/Data Owner đánh giá ngay.
-- “Tôi muốn một chuyên gia Go review stacktrace”: **CONSULTATION**, không nhất thiết phát tín hiệu khẩn toàn incident.
+- "Missing trace permissions; need IAM Owner before 10:30": **BLOCKER**, needs TL/IC help.
+- "Telemetry shows severe replication lag and signs of bad replica writes": **URGENT RISK**, needs immediate IC/Data Owner review.
+- "Want a Go specialist to review stacktrace": **CONSULTATION**, does not warrant interrupting the whole incident.
 
-Nếu mọi yêu cầu đều dùng `URGENT`, kênh sẽ mất tác dụng phân biệt. Đào tạo theo ví dụ và phản hồi sau diễn tập.
+If everything is labeled `URGENT`, the channel loses signal value. Train with examples and reinforce during drills.
 
-## 12. IC tổng hợp nhiều báo cáo thành một trạng thái incident
+## 12. Synthesizing Multiple Reports into One Incident Status
 
-IC không cần sao chép mọi status từ các workstreams vào bản cập nhật lãnh đạo. IC cần một **bức tranh ưu tiên** trả lời: người dùng đang bị ảnh hưởng thế nào, rủi ro nào cần quyết định, mitigation nào đang chạy và có căn cứ phục hồi gì.
+The IC should not paste every stream status verbatim into leadership updates. The IC needs a **prioritized picture** answering: how users are affected, which risks need decisions, what mitigations run, and what recovery evidence exists.
 
-### 12.1. Bảng điều phối dạng “command brief”
+### 12.1. "Command Brief" Coordination Table
 
-| Phần | Câu hỏi IC cần trả lời |
+| Section | Question the IC Must Answer |
 | --- | --- |
-| **Impact now** | Hành trình/vùng/cohort nào suy giảm? Xu hướng và traffic count? |
-| **Most important change** | Điều mới từ lần cập nhật trước có làm đổi ưu tiên hay severity? |
-| **Top risks/unknowns** | Dữ liệu, bảo mật, backlog, rủi ro lan rộng nào còn mở? |
-| **Active actions** | Những thay đổi production đang chạy/được phê duyệt/on hold? |
-| **Best current options** | Các phương án kèm lợi ích/rủi ro và quyền cần có |
-| **Blockers/dependencies** | Ai đang chặn việc nào, IC cần hỗ trợ gì? |
-| **Verification** | Kết quả trước–sau và scope đã chứng minh, chưa biết gì? |
-| **Next checkpoint** | Khi nào quyết định lại, cập nhật bên liên quan? |
+| **Impact now** | Which journeys/regions/cohorts are degraded? Trend and traffic volume? |
+| **Most important change** | Does news since the last update alter priorities or severity? |
+| **Top risks/unknowns** | Which data, security, backlog, or spread risks remain open? |
+| **Active actions** | Which production changes are running, approved, or on hold? |
+| **Best current options** | Candidate options with benefits/risks and required approvals |
+| **Blockers/dependencies** | Who is blocking what, and what IC help is needed? |
+| **Verification** | Before–after evidence, verified scope, and unverified gaps? |
+| **Next checkpoint** | When will decisions and stakeholder updates revisit? |
 
-### 12.2. Ví dụ command brief 10:30 UTC
+### 12.2. Example 10:30 UTC Command Brief
 
 ~~~text
 [COMMAND BRIEF]
 Incident: INC-20261014-214
 Time: 2026-10-14T10:30:00Z
-Mode: MAJOR_ACTIVE (theo policy giả định)
+Mode: MAJOR_ACTIVE (per hypothetical policy)
 
 IMPACT:
-  E03: Checkout 5xx/prod-sg tăng so baseline ở cohort C1.
-  E05: Synthetic checkout fail ở 2 điểm.
-  Traffic count và user journey vẫn được theo dõi; chưa xác nhận các region khác.
+  E03: Checkout 5xx/prod-sg elevated vs baseline in cohort C1.
+  E05: Synthetic checkout failing at 2 probes.
+  Traffic count and user journeys under observation; other regions unconfirmed.
 
 WORKSTREAMS:
-  WS-APP: E12 variant ON tương quan lỗi; còn 40 request thiếu labels.
-  WS-DEPENDENCY: E13 packet loss/timeout tới route P; provider chưa xác nhận.
-  WS-DATA: U01 retry/settlement đang đối soát, chưa báo double charge.
-  WS-VERIFY: Chuẩn bị baseline và kiểm chứng sau action.
+  WS-APP: E12 variant ON correlates with errors; 40 requests lack labels.
+  WS-DEPENDENCY: E13 packet loss/timeouts to route P; provider unconfirmed.
+  WS-DATA: U01 retry/settlement reconciliation active, no double charges reported.
+  WS-VERIFY: Preparing baseline and post-action checks.
 
 TOP DECISION:
-  P01 chuyển 10% C1 sang route Q; cần Payments safety check.
-  IC giữ P02 rollback image ON_HOLD để không chạy đồng thời.
+  P01 shift 10% C1 to route Q; requires Payments safety check.
+  IC holding P02 image rollback ON_HOLD to avoid concurrent execution.
 
 REQUEST / BLOCKER:
-  Data Owner xác minh quyền ledger hạn chế cho WS-DATA.
+  Data Owner verify restricted ledger permissions for WS-DATA.
   Next decision review: 10:35Z.
 
 COMMUNICATION:
-  Comms cập nhật stakeholder 10:40Z, không nêu root cause.
+  Comms updating stakeholders at 10:40Z; no root cause stated.
 ~~~
 
-Một brief hiệu quả **không gộp mọi giả thuyết thành một lời kết luận**. Khi có dữ liệu mâu thuẫn, nêu chỗ mâu thuẫn và người chịu trách nhiệm phân giải.
+An effective brief **does not collapse competing hypotheses into one conclusion**. Where data conflicts, record the conflict and who owns resolving it.
 
-### 12.3. Từ status nội bộ sang thông tin cho stakeholder
+### 12.3. Translating Internal Status for Stakeholders
 
-| Nhóm người nhận | Nội dung dùng được | Không mặc định đưa |
+| Audience | Usable Content | Omit by Default |
 | --- | --- | --- |
-| **Technical incident team** | E/D/A/U IDs, biểu đồ, scope, changes và risk | Raw credentials/PII ngoài need-to-know |
-| **Lãnh đạo/nghiệp vụ** | Hành trình bị ảnh hưởng, quy mô đã xác nhận, trạng thái khôi phục và quyết định ưu tiên | Query nguyên văn, route private, giả thuyết đổ lỗi |
-| **Customer Support** | Hướng dẫn xử lý ticket, workaround được duyệt, mốc update | Toàn bộ ledger/customer IDs của người khác |
-| **Khách hàng** | Tính năng ảnh hưởng, tình trạng hiện tại, thời điểm cập nhật tiếp theo | Root cause chưa xác nhận, thông tin bảo mật nội bộ |
-| **Nhà cung cấp** | Triệu chứng dependency, scope/timestamps/log đã làm sạch, câu hỏi cần trả lời | Full incident doc chứa hệ thống khác/PII |
+| **Technical incident team** | E/D/A/U IDs, graphs, scope, changes, and risks | Raw credentials/PII beyond need-to-know |
+| **Leadership/business** | Affected journeys, confirmed scale, recovery state, priority decisions | Raw queries, private routes, blaming hypotheses |
+| **Customer Support** | Ticket-handling guidance, approved workarounds, update times | Full ledgers/unrelated customer IDs |
+| **Customers** | Affected features, current state, next update time | Unconfirmed root causes, internal security info |
+| **Vendors** | Dependency symptoms, sanitized scope/timestamps/logs, questions | Full incident docs containing other systems/PII |
 
-Communications Lead phải có thể **truy ra căn cứ** của từng câu trạng thái, nhưng người nhận cuối không nhất thiết cần mở bằng chứng gốc. Link raw và query có quyền hạn chế nên nằm ở kho phù hợp.
+Communications Lead must be able to **trace each statement to evidence**, even though end recipients need not open raw sources. Restricted queries and raw links stay in authorized repositories.
 
-### 12.4. Khi hai nhóm báo trạng thái trái ngược
+### 12.4. When Two Streams Report Opposite States
 
-Ví dụ:
+Example:
 
-- WS-APP: “Tỷ lệ 5xx giảm xuống dưới ngưỡng ở route checkout”.
-- WS-DATA: “Retry queue và số giao dịch pending vẫn đang tăng”.
-- WS-VERIFY: “Synthetic mới thành công tại một cohort”.
+- WS-APP: "5xx rate dropped below threshold on checkout route."
+- WS-DATA: "Retry queue and pending transactions continue climbing."
+- WS-VERIFY: "New synthetics pass in one cohort."
 
-IC không nên yêu cầu chọn một dòng để thông báo “đã phục hồi”. Ba nguồn có thể **đúng về ba chiều khác nhau**: lỗi HTTP tức thời, tác động tích lũy, khả năng người dùng mới giao dịch. Command brief nên ghi:
+The IC must not pick one cheerful line to declare "recovered." All three can be **true along different axes**: instantaneous HTTP errors, accumulated backlog, and new-user paths. The command brief should state:
 
-> “Lưu lượng checkout mới đã cải thiện trong vùng đã đo, nhưng hậu quả giao dịch đang được đối soát; chưa xác nhận khôi phục toàn diện. WS-DATA vẫn giữ rủi ro P0, owner và mốc kiểm tra theo runbook.”
+> "New checkout traffic improved in measured scope, while transaction consequences remain under reconciliation; full recovery is not confirmed. WS-DATA retains P0 risk, owner, and review schedule per runbook."
 
-Không có root cause cũng không ngăn việc thực hiện giảm thiểu an toàn, nhưng **điều kiện khôi phục** cần phản ánh dữ liệu/bộ phận nghiệp vụ chứ không chỉ error rate.
+Lacking root cause does not block safe mitigation, yet **recovery criteria** must reflect data and business owners rather than error rate alone.
 
-## 13. Điều phối với Security/Privacy và nhà cung cấp mà không phá ranh giới quyền
+## 13. Coordinating with Security/Privacy and Vendors Without Breaking Authority Boundaries
 
-### 13.1. Security/Privacy workstream có thể có command structure riêng
+### 13.1. Security/Privacy Streams May Keep Separate Command Structures
 
-Trong sự cố availability, một nhóm thấy log export có Authorization header. Đây là rủi ro bảo mật cần báo đúng quy trình, không phải một nhánh Technical Lead có thể tự giải quyết bằng cách dán token vào war room.
+During an availability incident, a team spots Authorization headers inside a log export. This security risk routes properly—not by having a Technical Lead paste tokens in the war room.
 
-Nên thiết kế:
+Design:
 
-- **Security/Privacy Lead** chịu trách nhiệm đánh giá exposure, audit, credential validity và preservation theo policy.
-- **Liaison** cung cấp cho IC trạng thái **đủ an toàn**: rủi ro có thể ảnh hưởng production không, có thao tác revoke/rotate cần phối hợp không, yêu cầu owner nào.
-- **Credential/System Owner** cùng IC đánh giá rotation/failover gây outage thứ cấp, với người có quyền chốt.
-- **Comms** chỉ phát hành thông tin nhạy cảm theo Security/Privacy/Legal approvals nếu có liên quan.
-- **Scribe** ghi mã security evidence/case hạn chế, không đưa raw secret vào incident doc rộng.
+- **Security/Privacy Lead** owns exposure assessment, audit, credential validity, and preservation per policy.
+- **Liaison** gives the IC a **safe summary**: whether operational risk affects production, whether revoke/rotate requires coordination, and which owners are needed.
+- **Credential/System Owner** works with IC and authorized approvers to prevent secondary outages during rotation/failover.
+- **Comms** releases sensitive disclosures only under Security/Privacy/Legal approvals.
+- **Scribe** logs restricted security case/evidence IDs without placing raw secrets in wide incident docs.
 
-Mô hình **một đầu mối báo cáo tới IC cho trạng thái availability** không có nghĩa Security Lead mất quyền chuyên trách hoặc phải chia sẻ dữ liệu không được phép.
+Having **one reporting focal point to the IC for availability** does not strip Security Lead of specialized authority or force unauthorized data sharing.
 
-### 13.2. Khi provider có incident riêng
+### 13.2. When a Provider Has Its Own Incident
 
-Một provider có thể có incident ID riêng và ETA chưa đáng tin. Workstream WS-DEPENDENCY cần một **Vendor Liaison** làm đầu mối theo dõi.
+A provider may assign an external ID and unreliable ETAs. WS-DEPENDENCY assigns a **Vendor Liaison** to track it.
 
-Mẫu trao đổi:
+Exchange template:
 
 ~~~text
 [EXTERNAL DEPENDENCY STATUS]
@@ -671,86 +670,86 @@ Next external follow-up: 10:45 UTC
 Report to: WS-DEPENDENCY Lead, TL, IC when decision changes
 ~~~
 
-Không suy “provider đã thừa nhận root cause” khi họ chỉ nói đang điều tra latency. Không cấp provider quyền xem log toàn tổ chức chỉ vì họ đang hỗ trợ. Nếu có hợp đồng/địa bàn hạn chế dữ liệu, dùng phương thức được phê duyệt.
+Never treat "investigating latency" as "provider admitted root cause." Never grant a vendor broad access to internal logs simply because they are assisting. Where contracts or data residency restrict sharing, follow approved methods.
 
-### 13.3. Tránh vòng lặp báo cáo chéo giữa các tổ chức
+### 13.3. Avoiding Cross-Organization Echo Loops
 
-Một lỗi thường gặp: SRE hỏi provider → provider hỏi Account Manager → Account Manager hỏi Support → Support hỏi SRE, cuối cùng mỗi người nhận một câu trả lời khác. **Một liaison nội bộ** nên quản lý external ticket, timestamp, phiên bản thông tin đã nhận và câu hỏi chưa trả lời; người đó không cần ra quyết định kỹ thuật thay provider.
+Common failure: SRE asks provider → provider asks Account Manager → Account Manager asks Support → Support asks SRE, producing four divergent answers. **One internal liaison** owns external tickets, timestamps, received statements, and open questions without making technical decisions on the provider's behalf.
 
-Nếu thông tin vendor thay đổi, cập nhật **nguồn và thời điểm** trong command brief, tránh để IC đưa quyết định dựa trên status cũ.
+When vendor info changes, log **source and timestamp** in the command brief so the IC never acts on stale vendor status.
 
-## 14. Tình huống xuyên suốt: dựng workstreams cho sự cố checkout
+## 14. End-to-End Scenario: Standing Up Workstreams for Checkout
 
-Tình huống sau **hoàn toàn giả định** để luyện thiết lập nhóm và đầu mối báo cáo. Ngày 14/10/2026, checkout tại prod/sg trả 503 tăng sau một đợt phát hành ứng dụng và thay đổi feature flag. Cùng lúc, payment provider P có latency bất thường và Database xuất hiện pool waits. IC khai báo major incident theo chính sách hư cấu, không cần xác nhận ngay root cause.
+The following scenario is **purely hypothetical** for practicing stream setup and reporting lines. On 2026-10-14, checkout in prod/sg sees rising 503s after an app release and flag change. Simultaneously, payment provider P shows abnormal latency and Database sees pool waits. IC declares a major incident under fictional policy without waiting for root cause.
 
-### 14.1. Dữ kiện ban đầu
+### 14.1. Initial Facts
 
-| UTC | Sự kiện | Nguồn | Mức độ chắc chắn |
+| UTC | Event | Source | Confidence Level |
 | --- | --- | --- | --- |
-| 09:54 | CD job checkout v2.7.1 báo completed | E01 | Build/deploy job complete, chưa chứng minh actual traffic |
-| 10:01 | Flag rule `new-payment-routing` publish cho C1 | E02 | Publish khác runtime evaluation |
-| 10:04–10:05 | Checkout 5xx tăng theo bucket | E03 | Có tín hiệu, cần denominator và business outcome |
-| 10:06 | Synthetic checkout lỗi ở hai điểm | E04 | Ảnh hưởng journey trong scope test |
-| 10:07 | IC kích hoạt major mode theo policy giả định | D01 | Cơ chế điều phối có hiệu lực, root cause chưa biết |
-| 10:09 | Traces timeout ở payment dependency | E05 | Sampled spans; chưa biết toàn bộ request |
-| 10:10 | DB connection pool wait tăng | E06 | Có thể là nguyên nhân hoặc hệ quả retry |
-| 10:11 | Network báo packet loss trên route P | E07 | Cần so với route Q/regions |
-| 10:12 | Support báo người dùng retry nhiều lần | E08 | Có nguy cơ dữ liệu, chưa xác nhận trùng settlement |
+| 09:54 | CD job checkout v2.7.1 reports completed | E01 | Build/deploy complete; does not prove actual traffic |
+| 10:01 | Flag rule `new-payment-routing` published for C1 | E02 | Publish differs from runtime evaluation |
+| 10:04–10:05 | Checkout 5xx rises in bucket | E03 | Signal present; needs denominator & business outcome |
+| 10:06 | Synthetic checkout fails at two probes | E04 | Journey impacted in test scope |
+| 10:07 | IC activates major mode per hypothetical policy | D01 | Coordination active; root cause unknown |
+| 10:09 | Traces time out at payment dependency | E05 | Sampled spans; full request set unknown |
+| 10:10 | DB connection-pool waits rise | E06 | Could be cause or retry consequence |
+| 10:11 | Network observes packet loss on route P | E07 | Need comparison with route Q/regions |
+| 10:12 | Support reports repeated user retries | E08 | Data risk present; duplicate settlement unconfirmed |
 
-IC xác định **mục tiêu chung**: “Khôi phục checkout an toàn, không tạo giao dịch trùng, xác định scope, kiểm chứng đủ điều kiện trước khi hạ major mode.” Scribe tạo Incident ID `INC-20261014-214`, bảng WS và kênh main.
+IC sets the **shared objective**: "Restore checkout safely without duplicate transactions, determine scope, and verify recovery criteria before stepping down major mode." Scribe opens `INC-20261014-214`, the WS board, and the main channel.
 
-### 14.2. Workstream charter rút gọn
+### 14.2. Compact Workstream Charters
 
-| Workstream | Lead chịu trách nhiệm | Báo cáo cho | Đầu ra và dependency |
+| Workstream | Accountable Lead | Reports To | Deliverable and Dependencies |
 | --- | --- | --- | --- |
-| **WS-IMPACT** | SRE Lead | IC + TL | E09: scope traffic/error/customer impact; cần Support signals |
-| **WS-APP** | Checkout App Lead | TL | E12: version × flag × error; phụ thuộc telemetry runtime |
-| **WS-DEPENDENCY** | Network/Integration Lead | TL | E13: route/latency, provider reply; có Vendor Liaison |
-| **WS-DB** | Database Lead | TL | E14: connections/locks, mức chấp nhận và proposal |
-| **WS-DATA** | Payments Lead | IC/Business Lead | E15: reconciliation, idempotency, pending/duplicate |
-| **WS-VERIFY** | Verification Owner | IC | E20: SLI, synthetic, business success, queue before/after |
+| **WS-IMPACT** | SRE Lead | IC + TL | E09: traffic/error/customer scope; needs Support signals |
+| **WS-APP** | Checkout App Lead | TL | E12: version × flag × error; needs runtime telemetry |
+| **WS-DEPENDENCY** | Network/Integration Lead | TL | E13: route/latency, provider reply; includes Vendor Liaison |
+| **WS-DB** | Database Lead | TL | E14: connections/locks, tolerance, and proposals |
+| **WS-DATA** | Payments Lead | IC/Business Lead | E15: reconciliation, idempotency, pending/duplicates |
+| **WS-VERIFY** | Verification Owner | IC | E20: SLIs, synthetics, business success, queue before/after |
 | **WS-COMMS** | Communications Lead | IC | C01/C02: stakeholder-safe updates |
-| **WS-SCRIBE** | Scribe | IC | Timeline, D/A/U register, decision handoff |
+| **WS-SCRIBE** | Scribe | IC | Timeline, D/A/U register, decision handoffs |
 
-Gọi cả tám đầu mối **không nhất thiết** phải tham gia một cuộc gọi không ngắt. Workstream lead có thể gửi cập nhật qua main channel; chuyên gia phân tích sử dụng thread riêng, trả kết quả có nguồn. Core command giữ nhịp điều phối.
+Calling all eight focal points **does not** force everyone onto one nonstop call. Leads post updates to main while specialists dig in subthreads and bring sourced results up. Core command keeps the cadence.
 
-### 14.3. Giao tiếp trong 10 phút đầu
+### 14.3. First 10 Minutes of Dialogue
 
-**10:09 — IC:** “Mỗi workstream xác nhận objective, lead, quyền và lúc báo tiếp. Trong lúc chưa có quyết định phối hợp, chỉ thực hiện các truy vấn an toàn được ủy quyền; nếu có bằng chứng rủi ro dữ liệu/region mới thì báo ngay.”
+**10:09 — IC:** "Each workstream confirm objective, lead, authority, and next update time. Pending coordinated decisions, run authorized read-only queries only; interrupt immediately upon new data or regional risk."
 
-**10:11 — WS-DEPENDENCY:** “E07 thấy packet loss, đang kiểm tra theo route. Chưa đề xuất chuyển traffic cho đến khi biết capacity Q và idempotency.”
+**10:11 — WS-DEPENDENCY:** "E07 shows packet loss; checking by route. Not proposing traffic shift until Q capacity and idempotency are known."
 
-**10:12 — WS-APP:** “E05 có timeout nhưng chưa phân biệt flag/cohort; sẽ báo E12 lúc 10:20. Chưa đề xuất rollback vì schema compatibility chưa rõ.”
+**10:12 — WS-APP:** "E05 shows timeouts but hasn't separated flag/cohort; will report E12 by 10:20. Holding rollback proposal due to unknown schema compatibility."
 
-**10:13 — WS-DATA:** “Đã nhận mục tiêu kiểm tra giao dịch pending/retry. Bản raw chỉ xử lý trong hệ thống hạn chế; sẽ báo count và giới hạn.”
+**10:13 — WS-DATA:** "Accepted objective to check pending/retry transactions. Raw data stays in restricted tooling; will report counts and limits."
 
-**10:14 — IC:** “Technical Lead tổng hợp P01/P02 sau khi có E12/E13. Verification Owner chuẩn bị baseline E16. Scribe ghi blocker và các thay đổi được giữ ở trạng thái PROPOSED.”
+**10:14 — IC:** "Technical Lead synthesize P01/P02 once E12/E13 arrive. Verification Owner prepare E16 baseline. Scribe track blockers and hold changes in PROPOSED."
 
-### 14.4. Conflict khi hai luồng yêu cầu thay đổi
+### 14.4. Conflict When Two Streams Request Changes
 
-Đến 10:20:
+By 10:20:
 
-- WS-APP đề xuất **P01** tắt flag cho cohort C1.
-- WS-DEPENDENCY đề xuất **P02** chuyển 10% C1 sang provider Q.
-- WS-DB cảnh báo tăng replicas đồng thời có thể đẩy pool lên giới hạn.
-- WS-DATA chưa xác nhận fallback idempotency.
+- WS-APP proposes **P01** to disable flag for cohort C1.
+- WS-DEPENDENCY proposes **P02** to shift 10% C1 to provider Q.
+- WS-DB warns adding replicas concurrently could push pool limits.
+- WS-DATA has not confirmed fallback idempotency.
 
-TL ghi **dependency**: P02 cần capacity và data safety check; P01 cần hiệu lực flag và tính tương thích request đang xử lý. IC **không thể chỉ nói “cả hai nhóm cứ thử”** nếu điều đó làm kết quả không thể đánh giá hoặc tăng rủi ro tài chính.
+TL logs **dependencies**: P02 requires capacity and data safety checks; P01 needs flag effectiveness and in-flight compatibility. The IC **cannot just tell both teams "go ahead and try"** if doing so clouds attribution or raises financial risk.
 
-Bảng quyết định ngắn:
+Short decision table:
 
-| Đề xuất | Trạng thái | Điều kiện còn thiếu | Người báo lại |
+| Proposal | Status | Missing Conditions | Reporter |
 | --- | --- | --- | --- |
-| P01 disable flag C1 | PROPOSED | Runtime effect/compatibility và owner approval | WS-APP Lead |
-| P02 shift 10% C1 sang Q | PROPOSED | Capacity Q, Payments idempotency và backout | WS-DEPENDENCY Lead |
-| P03 tăng DB pool | ON_HOLD | Chứng cứ DB là nguyên nhân chính, giới hạn connections | WS-DB Lead |
-| P04 scale checkout | ON_HOLD | Đánh giá DB/traffic ripple và capacity | WS-PLATFORM nếu được gọi |
+| P01 disable flag C1 | PROPOSED | Runtime effect/compatibility and owner approval | WS-APP Lead |
+| P02 shift 10% C1 to Q | PROPOSED | Q capacity, Payments idempotency, and backout | WS-DEPENDENCY Lead |
+| P03 grow DB pool | ON_HOLD | Evidence DB is primary cause, connection limits | WS-DB Lead |
+| P04 scale checkout | ON_HOLD | DB/traffic ripple and capacity assessment | WS-PLATFORM if engaged |
 
-IC yêu cầu **read-only checks chạy song song**; các đề xuất thay đổi production được phân thứ tự theo rủi ro và authority. Scribe liên kết quyết định với evidence và owner, không đổi trạng thái proposal thành approved vì thấy một lead ủng hộ.
+IC authorizes **parallel read-only checks** while sequencing production changes by risk and authority. Scribe links decisions to evidence and owners, never flipping a proposal to approved merely because one lead supports it.
 
-### 14.5. Một quyết định và vòng báo cáo
+### 14.5. Decision and Reporting Loop
 
-Giả sử 10:25, các điều kiện cho P02 đã được chủ sở hữu liên quan xác nhận trong scope, IC và approvers phê duyệt D02 cho thử 10% C1:
+Suppose at 10:25, relevant owners verify P02 prerequisites in scope; IC and approvers authorize D02 to test 10% C1:
 
 ~~~yaml
 incident_id: INC-20261014-214
@@ -778,110 +777,109 @@ next_review_at_utc: "2026-10-14T10:35:00Z"
 status: APPROVED_CONDITIONAL
 ~~~
 
-Đây là **mẫu giả định**; bản ghi approval không tự cấp quyền hay thực thi. Action A02 phải được Action Owner báo thời gian bắt đầu, phiên bản routing có hiệu lực và kết quả; Verification Owner phải đo độc lập theo phạm vi.
+This is a **hypothetical template**; approval records neither grant permissions nor execute actions. Action Owner must report A02 start time, active routing revision, and outcome; Verification Owner measures scope independently.
 
-### 14.6. Sau action, workstream báo khác nhau — IC kết luận thế nào?
+### 14.6. Different Stream Reports Post-Action — How Does IC Synthesize?
 
-| Mốc | Nhóm | Báo cáo | IC cần hiểu |
+| Time | Stream | Report | What IC Must Understand |
 | --- | --- | --- | --- |
-| 10:29 | WS-DEPENDENCY | A02 complete; route revision r-21 | Thay đổi đã áp dụng, **chưa** là recovery |
-| 10:31 | WS-VERIFY | C1 success tăng trên mẫu đầu, chưa đủ thời gian ổn định | Tín hiệu tốt nhưng scope hạn chế |
-| 10:33 | WS-DATA | 12 giao dịch pending cần đối soát; chưa thấy double-settlement trong tập đã kiểm tra | Chưa xác nhận toàn bộ dữ liệu |
-| 10:34 | WS-DB | Pool wait giảm đồng thời | Chưa chứng minh DB pool là root cause |
-| 10:35 | WS-APP | Flag vẫn ON ở phần cohort đang thử; version labeling đủ trên 85% request | Còn khoảng trống telemetry và root-cause hypothesis |
+| 10:29 | WS-DEPENDENCY | A02 complete; route revision r-21 | Change applied, **not** yet recovery |
+| 10:31 | WS-VERIFY | C1 success rising in initial sample; stabilization window incomplete | Positive signal, narrow scope |
+| 10:33 | WS-DATA | 12 pending transactions need reconciliation; no double settlement seen in checked subset | Full data integrity unconfirmed |
+| 10:34 | WS-DB | Pool waits fell concurrently | Does not prove DB pool was root cause |
+| 10:35 | WS-APP | Flag still ON in tested cohort; version labels present on 85% of requests | Telemetry gap and root-cause hypothesis remain |
 
-**Command brief đúng:** “Biện pháp chuyển 10% C1 đã áp dụng và một phần checkout thành công tăng; chưa có đủ bằng chứng hạ major mode, đang đo traffic/đối soát pending transactions. Những giả thuyết về dependency, flag và DB chưa được phân giải.”
+**Correct command brief:** "10% C1 shift applied and partial checkout success rose; insufficient evidence to exit major mode while measuring traffic and reconciling pending transactions. Dependency, flag, and DB hypotheses remain open."
 
-**Command brief sai:** “Network đã tìm ra root cause và sửa xong hệ thống.” Có thể định tuyến khác giúp giảm lỗi mà không chứng minh cơ chế gốc, đặc biệt khi nhiều thành phần thay đổi gần thời điểm đó.
+**Wrong command brief:** "Network found root cause and fixed the system." Shifting routes can relieve symptoms without proving root mechanism, especially when multiple components shifted near the same time.
 
-### 14.7. Bàn giao và thu hẹp workstream
+### 14.7. Handover and Scaling Down Workstreams
 
-Giả sử sau một cửa sổ quan sát được phê duyệt, các luồng người dùng đã đạt tiêu chí phục hồi, nhưng vẫn còn:
+Suppose after an approved observation window, user journeys meet recovery criteria, yet open items remain:
 
-- U01: đối soát 12 pending transactions.
-- U02: vì sao canary không phát hiện timeout.
-- U03: xác định scope log bị thiếu của một node cũ.
-- P05: cải tiến report cadence từ provider.
+- U01: reconcile 12 pending transactions.
+- U02: why canary missed the timeouts.
+- U03: scope missing logs from an older node.
+- P05: improve provider reporting cadence.
 
-IC có thể **release WS-NETWORK** khỏi nhịp khẩn nếu route đã ổn định, có owner theo dõi và đường gọi lại; chuyển WS-DATA thành một công việc hậu kiểm/đối soát có owner; giữ WS-VERIFY theo dõi trong giai đoạn monitoring. Scribe chuyển các U IDs sang ticket/action tracker; Comms nêu phạm vi phục hồi được xác minh, **không xóa những việc còn mở**.
+IC can **release WS-NETWORK** from emergency cadence if routing is stable with a monitoring owner and callback path; transition WS-DATA into an owned reconciliation task; and keep WS-VERIFY active through monitoring. Scribe moves U IDs into the ticket/action tracker; Comms states verified recovery scope **without erasing open follow-ups**.
 
-### 14.8. Kết luận của tình huống
+### 14.8. Scenario Takeaways
 
-Workstream thiết kế tốt làm cho mỗi nhóm biết **đầu ra của mình**, IC biết **mình cần quyết định gì**, và người nhận ca biết **trạng thái thực tế**. Không cần mọi nhóm thống nhất root cause ngay để giảm tác động; cần cùng một nơi giữ evidence, proposal, decision, action và verification. Điều này giảm nguy cơ thay đổi chồng chéo, báo cáo mâu thuẫn hoặc để dữ liệu nghiệp vụ không ai theo dõi sau khi dashboard xanh.
+Well-structured workstreams ensure every team knows **its deliverable**, the IC knows **what requires decision**, and incoming shifts know **real state**. You do not need immediate root-cause consensus to reduce harm; you need one shared ledger of evidence, proposals, decisions, actions, and verification. This curbs colliding changes, contradictory updates, and orphaned business data once dashboards turn green.
 
+## 15. Running Coordination Cadence When Reports Pile Up
 
-## 15. Điều hành nhịp phối hợp khi có quá nhiều báo cáo
+As workstreams multiply, the hazard shifts from missing info to **floods of unstructured messages**. The IC needs to see pending decisions and shifting user impact, not read every stacktrace posted by specialists.
 
-Khi số workstreams tăng, rủi ro không chỉ là thiếu thông tin mà còn là **quá nhiều tin nhắn không có cấu trúc**. IC cần biết phương án nào đang chờ quyết định và ảnh hưởng người dùng thay đổi ra sao; không cần đọc trực tiếp toàn bộ stacktrace mà mỗi chuyên gia gửi.
+### 15.1. Separating Deep Discussion from Command Traffic
 
-### 15.1. Tách thảo luận chuyên sâu khỏi command traffic
+A practical convention:
 
-Một quy ước hữu ích:
+- **Main incident channel:** events altering incident-wide priorities, risks, decisions, actions, or state.
+- **Workstream subchannel/thread:** detailed queries, competing hypotheses, code diffs, logs, and SME debates.
+- **Incident document:** authoritative log of impact, source/evidence refs, decisions/actions/unknowns, owners, timestamps, and status.
+- **Restricted channel:** security/PII/credentials and other permission-gated domains.
+- **Stakeholder channel:** reviewed summaries—never turn technical speculation into announcements.
 
-- **Main incident channel:** những sự kiện có thể thay đổi ưu tiên, rủi ro, quyết định, hành động hoặc trạng thái toàn sự cố.
-- **Workstream subchannel/thread:** truy vấn chi tiết, nhiều giả thuyết, so code, logs và trao đổi SME.
-- **Incident document:** bản ghi chuẩn của impact, source/evidence refs, decision/action/unknowns, owner, timestamp và trạng thái.
-- **Restricted channel:** bảo mật/PII/credential và các dữ liệu chuyên trách có quyền khác.
-- **Stakeholder channel:** bản tóm tắt đã rà soát, không biến technical speculation thành thông báo.
+Regardless of tooling, assign **one liaison responsible for summarizing subchannel results back to main**. Never let a subroom change production such that the IC learns about it later from a dashboard.
 
-Dù nhóm dùng công cụ nào, phải có **một liaison chịu trách nhiệm trả kết quả từ subchannel về main**. Không để một nhóm thay đổi production trong phòng phụ mà IC chỉ biết qua dashboard sau đó.
+### 15.2. Running a Tight Checkpoint
 
-### 15.2. Kỹ thuật điều hành một checkpoint ngắn
+An IC can structure checkpoints in order:
 
-IC có thể cấu trúc mỗi checkpoint theo thứ tự:
+1. **Impact/Verification** — what shifted since last checkpoint, with sources and denominators.
+2. **Risks/P0 unknowns** — data, user journey, security, blast radius, evidence-loss risks.
+3. **Active actions** — running, completed, or needing stop/rollback.
+4. **Technical proposals** — TL presents 1–3 decision-ready options, without replaying full debates.
+5. **Decisions/owners** — who locks what, who executes, conditions, verification.
+6. **External updates** — message and next update time, who approves.
+7. **Next review** — timestamp, needed criteria, streams needing escalation.
 
-1. **Impact/Verification** — điều đã thay đổi so với mốc trước, có nguồn và denominator.
-2. **Risks/P0 unknowns** — rủi ro dữ liệu, user journey, security, blast radius, mất evidence.
-3. **Active actions** — action nào đang chạy, đã hoàn tất, cần stop/rollback hay không.
-4. **Technical proposals** — TL chỉ đưa 1–3 lựa chọn đủ điều kiện xét, không phát lại toàn bộ tranh luận.
-5. **Decisions/owners** — ai chốt gì, ai thực thi, conditions và kiểm chứng.
-6. **External updates** — thông điệp và mốc tiếp theo, ai duyệt.
-7. **Next review** — thời gian và tiêu chí cần có, workstreams nào cần escalation.
+If state has not shifted, shorten the checkpoint. Yet if a double-settlement alarm sounds, **drop the agenda and escalate immediately** rather than forcing updates "in slide order."
 
-Nếu không có thay đổi trạng thái, checkpoint có thể rút ngắn. Nhưng nếu xuất hiện double-settlement alarm, **dừng agenda và escalation ngay**, không bắt nhóm báo “theo thứ tự slide”.
+### 15.3. Reducing Cognitive Load on IC and TL
 
-### 15.3. Giảm tải nhận thức cho IC và TL
-
-| Dấu hiệu quá tải | Tác động | Cách điều chỉnh |
+| Overload Sign | Impact | Adjustment |
 | --- | --- | --- |
-| 20 người nói trong main, nhiều người giải thích một vấn đề | IC bỏ lỡ quyết định và rủi ro mới | Workstream Lead báo, SMEs sang subchannel; TL tổng hợp |
-| IC tự copy logs, vừa viết update vừa đưa lệnh | Decision bị chậm, trạng thái không thống nhất | Tách Scribe, Comms, Verification và Action Owner |
-| Mỗi nhóm nói “đang tìm root cause” | Không có đầu ra kiểm chứng được | Charter hóa câu hỏi/giả thuyết/phép thử |
-| Các nhóm báo “xong” nhưng board không đổi | Không biết action thật đã hoàn tất | Trạng thái có evidence, timestamp và người xác nhận |
-| IC nhận bốn proposals không có safety | Quyết định theo cảm tính | TL dùng một mẫu option/risk/owner/verification |
-| Có nhiều yêu cầu đọc raw evidence trên main | Tăng rủi ro dữ liệu | E refs và kênh hạn chế theo quyền |
-| Phòng incident không có nhịp cập nhật | Người mới hỏi lại liên tục | Command brief pinned, review cadence và bản handoff |
+| 20 people talking in main explaining one issue | IC misses decisions and new risks | Workstream Lead reports, SMEs move to subchannel; TL synthesizes |
+| IC copying logs, writing updates, and issuing orders | Decisions stall, inconsistent status | Separate Scribe, Comms, Verification, and Action Owners |
+| Every team says "finding root cause" | No verifiable deliverables | Charter specific questions, hypotheses, tests |
+| Teams say "done" while board stays stale | Unclear if action truly completed | Require evidence, timestamp, and verifier for state transitions |
+| IC gets four proposals lacking safety checks | Gut-feel decisions | TL enforces option/risk/owner/verification template |
+| Repeated requests to read raw evidence in main | Data exposure risk | Use E refs and access-controlled stores |
+| Incident room lacks update rhythm | Joiners keep re-asking basics | Pinned command brief, review cadence, handoff summary |
 
-Đừng ép tất cả workstream leads dự một cuộc họp kéo dài liên tục nếu họ cần thực hiện truy vấn. Có thể cho họ gửi **update ngắn dạng chuẩn**, chỉ gọi khi có quyết định hoặc blocker.
+Do not chain all stream leads onto a nonstop call when they need focus to run queries. Accept **concise structured updates**, calling them live only for decisions or blockers.
 
-### 15.4. Một *status broadcast* không phải lúc nào cũng là *decision meeting*
+### 15.4. A *Status Broadcast* Is Not Always a *Decision Meeting*
 
-Nếu IC chỉ cần công bố “đã tắt flag, đang đo kết quả” thì không cần một cuộc họp tranh luận. Khi có quyết định rủi ro cao, cần đúng người:
+If the IC merely announces "flag disabled, measuring results," no debate call is needed. For high-risk decisions, convene only the right people:
 
-- Người có quyền/phạm vi phê duyệt.
-- Chủ sở hữu tài nguyên.
-- Người hiểu rủi ro dữ liệu/nghiệp vụ.
-- Người chịu trách nhiệm thực hiện.
-- Người xác minh và Scribe.
+- Authorized approver.
+- Resource owner.
+- Data/business risk owner.
+- Execution owner.
+- Verifier and Scribe.
 
-**Đúng người đúng thời điểm** giúp giảm tải và tránh kêu gọi “all hands” bất cứ khi nào có một câu hỏi.
+**Right people at the right time** cuts load and prevents calling "all hands" for every minor question.
 
-## 16. Handoff, kết thúc workstream và chuyển việc sang hậu kiểm
+## 16. Handoff, Closing Workstreams, and Transitioning to Postmortem
 
-Một team có thể không còn cần tham gia khẩn sau khi phương án đã ổn định, nhưng **không có nghĩa công việc của họ tự biến mất**. Tương tự, đổi ca không có nghĩa “tất cả owner giữ nguyên” nếu người cũ không còn online.
+Teams may step off emergency duty once mitigations stabilize, yet **their unfinished obligations do not vanish**. Likewise, shift changes do not mean "all owners stay identical" when someone goes offline.
 
-### 16.1. Handoff workstream có ACK
+### 16.1. Workstream Handoff with ACK
 
-Khi chuyển trách nhiệm từ Lead A sang Lead B:
+When transferring from Lead A to Lead B:
 
-1. Lead A tóm objective, scope, trạng thái, facts/hypotheses, evidence IDs.
-2. Xác định actions đang chạy/đang chờ, thay đổi nào bị giữ và vì sao.
-3. Ghi blockers, dependencies, approvals còn cần, những dữ liệu sắp hết retention.
-4. Lead B xác nhận đã nhận, có quyền truy cập cần thiết và đã hiểu stop conditions.
-5. TL/IC công bố Lead B là đầu mối từ thời điểm UTC nào; Scribe đổi assignment.
-6. Lead A rời kênh active hoặc hỗ trợ chuyển giao theo yêu cầu, tránh hai lead cùng ban chỉ thị.
+1. Lead A summarizes objective, scope, state, facts/hypotheses, and evidence IDs.
+2. Identify running/pending actions, held changes, and why.
+3. Note blockers, dependencies, needed approvals, and logs nearing retention expiry.
+4. Lead B confirms receipt, verifies necessary access, and acknowledges stop conditions.
+5. TL/IC announces Lead B as focal point from a specific UTC timestamp; Scribe updates assignment.
+6. Lead A exits active channel or supports transition as asked—avoid two leads issuing orders.
 
-### 16.2. Mẫu workstream handoff
+### 16.2. Workstream Handoff Template
 
 ~~~text
 [WORKSTREAM HANDOFF]
@@ -913,188 +911,188 @@ Incoming ACK: YES
 Notified: Technical Lead, IC and Scribe
 ~~~
 
-Nếu người nhận chưa có quyền hoặc không thể mở evidence, **handoff chưa thể coi là hoàn tất**. Dùng backup hoặc cơ chế cấp quyền theo policy; không nhờ họ dùng tài khoản của người trực cũ.
+If the incoming lead lacks permissions or cannot open evidence, **handoff is incomplete**. Use backups or policy access grants; never ask them to borrow the outgoing responder's account.
 
-### 16.3. Điều kiện kết thúc một workstream
+### 16.3. Conditions to Close a Workstream
 
-| Câu hỏi trước release | Yêu cầu |
+| Pre-Release Question | Requirement |
 | --- | --- |
-| Objective đã hoàn thành chưa? | Có deliverable/E ID hoặc lý do giới hạn |
-| Có production action đang chạy không? | Có owner tiếp nhận, không release người duy nhất biết trạng thái |
-| Có unknown/blocker liên quan người dùng không? | Đã giao owner và thời gian review; rủi ro P0 đã được IC đánh giá |
-| Còn thao tác tạm cần dọn dẹp không? | Có ticket/runbook, rollback/cleanup owner và điều kiện |
-| Cần theo dõi liên tục không? | Monitoring/dashboard và contact mới rõ |
-| Evidence sắp hết retention? | Owner đánh giá nguồn và quy trình preservation hợp lệ |
-| Đối tác/khách hàng chờ thông tin? | Liaison và Comms có mốc cập nhật/đường liên hệ |
-| Có rủi ro tái phát? | Re-escalation trigger/backup contact được ghi |
+| Is the objective complete? | Deliverable/E ID exists or limitation documented |
+| Is any production action still running? | Handed to incoming owner; never release sole state-holder |
+| Are user-impacting unknowns/blockers open? | Assigned owner and review time; P0 risks reviewed by IC |
+| Do temporary changes need cleanup? | Ticket/runbook, rollback/cleanup owner, and conditions set |
+| Is ongoing monitoring required? | Monitoring/dashboard and new contact clear |
+| Is evidence nearing retention expiry? | Owner checked sources and valid preservation workflow |
+| Are partners/customers waiting on updates? | Liaison and Comms have update checkpoints/contacts |
+| Could symptoms recur? | Re-escalation trigger/backup contact documented |
 
-Có thể đánh dấu `COMPLETE` cho workstream “đối chiếu flag exposure” dù root cause chưa biết, nếu đầu ra là bảng dữ liệu đã có scope. Nhưng không được đánh dấu “Payments reconciliation complete” khi còn giao dịch pending chưa có owner.
+You can mark a "flag exposure audit" stream `COMPLETE` before knowing root cause if its scoped data table is delivered. You cannot mark "Payments reconciliation complete" while unowned pending transactions remain.
 
-### 16.4. Phân biệt release khỏi war room và đóng ticket
+### 16.4. Separating War-Room Release from Ticket Closure
 
-- **Workstream RELEASED:** lead không còn tham gia nhịp khẩn, nhưng có thể còn trách nhiệm monitoring và hậu kiểm.
-- **Action COMPLETED:** thao tác hoặc deliverable thực tế hoàn tất theo tiêu chí.
-- **Unknown CLOSED:** câu hỏi đã được trả lời đúng phạm vi hoặc giới hạn được chấp nhận có thẩm quyền.
-- **Incident RESOLVED:** tiêu chí phục hồi và closure theo policy của tổ chức đã đạt.
-- **Postmortem APPROVED:** phân tích và action items được review, không đồng nghĩa mọi action đã triển khai.
+- **Workstream RELEASED:** lead exits emergency cadence, yet monitoring and follow-up obligations may stay.
+- **Action COMPLETED:** change or deliverable actually met criteria.
+- **Unknown CLOSED:** question answered within scope or residual gap formally accepted by authority.
+- **Incident RESOLVED:** recovery and closure criteria satisfied under org policy.
+- **Postmortem APPROVED:** analysis and action items reviewed—does not mean every action item is deployed yet.
 
-Không gộp các trạng thái này vào một nhãn “DONE”. Một quá trình khôi phục có thể hoàn tất trước khi root cause được xác nhận; điều này không cho phép bỏ các nhiệm vụ đối soát dữ liệu hoặc security đang mở.
+Never collapse these states into one vague "DONE." Recovery can finish before root cause is confirmed, yet that never excuses dropping open data reconciliation or security tasks.
 
-### 16.5. Postmortem không đổ lỗi: xem cấu trúc báo cáo như một hệ thống
+### 16.5. Blameless Postmortem: Examining Reporting Structure as a System
 
-Những câu hỏi hữu ích:
+Useful questions:
 
-- Workstreams có được lập theo triệu chứng/câu hỏi hay chỉ theo tên phòng ban?
-- Có task nào không có owner, hoặc hai workstreams cùng tin mình là owner?
-- Đường escalation có cho phép báo rủi ro P0 trực tiếp mà không bị kẹt tầng trung gian?
-- TL có kịp tổng hợp options trước khi IC ra quyết định?
-- Báo cáo có tách observation, hypothesis, proposal, action và verification không?
-- Scribe có ghi những hành động ở subchannel không? Công cụ có giúp đồng bộ?
-- Chính sách quyền có khiến team phải dùng tài khoản chia sẻ hoặc bỏ lỡ log TTL?
-- Handoff có ACK và timestamp không? Công việc bị quên khi đổi ca ở đâu?
-- Ai chịu trách nhiệm các thông điệp mâu thuẫn khi Support và SRE nhìn khác nhau?
-- Có quy trình nào tạo tiếng ồn không cần thiết hoặc trì hoãn giảm thiểu an toàn?
+- Were workstreams formed around symptoms/questions or org chart silos?
+- Did any task lack an owner, or did two streams think they owned the same one?
+- Did escalation paths let P0 risks reach the IC directly without getting stuck in middle tiers?
+- Did the TL synthesize options before IC decisions?
+- Did updates separate observations, hypotheses, proposals, actions, and verification?
+- Did the Scribe capture subchannel actions? Did tooling aid synchronization?
+- Did access policies push teams toward shared accounts or risk losing short-TTL logs?
+- Did handoffs have ACKs and timestamps? Where were tasks dropped at shift change?
+- Who reconciled contradictory views when Support and SRE saw different pictures?
+- Did any step generate unnecessary noise or delay safe mitigation?
 
-Mục tiêu là tìm **điều kiện hệ thống, tooling, đào tạo, ủy quyền và thiết kế giao tiếp** để cải tiến. Không biến báo cáo thành bằng chứng một cá nhân “chậm” khi kênh, quyền và công cụ không đáp ứng nhu cầu.
+Seek **systemic conditions, tooling, training, delegation, and communication design** to improve. Never blame someone for being "slow" when channels, access, and tooling failed them.
 
-## 17. Những lỗi thường gặp và biện pháp khắc phục
+## 17. Common Pitfalls and Remedies
 
-| Lỗi vận hành | Dấu hiệu/hệ quả | Cách sửa |
+| Operational Pitfall | Sign / Consequence | Fix |
 | --- | --- | --- |
-| Tạo workstream theo tên tất cả phòng ban | Nhiều nhóm không biết cần làm gì | Từ mục tiêu incident → câu hỏi → đầu ra → team cần thiết |
-| Một workstream chứa mọi việc “Technical” | TL bị quá tải, bỏ sót dữ liệu | Tách nhánh theo quyền/rủi ro và deliverable |
-| Hai lead cùng accountable cho một deliverable | Cả hai tưởng người kia báo | Một lead nhận status, contributors/reviewers rõ |
-| IC tự xem mọi log và tự viết thông báo | Command chậm, đánh rơi rủi ro mới | Scribe/Comms/Verification/Technical Lead |
-| Giao việc bằng tag tên nhưng không có ACK | Không ai chắc người nhận đã nhận nhiệm vụ | Assignment, next update, backup escalation |
-| “Đang xử lý” không ghi nguồn hoặc việc tiếp | Status không giúp quyết định | Facts changed, blocker, next action, evidence |
-| Báo “root cause là release” từ tương quan | Hướng điều tra lệch, thông báo sai | HYPOTHESIS và test phân biệt, evidence ủng hộ/phản bác |
-| Đề xuất bị hiểu thành lệnh | Thay production chưa có approval | P/D/A/E IDs và quyền rõ |
-| Action “đã xong” nhưng không có verification | Báo phục hồi sớm | Mốc action và kết quả user journey riêng |
-| Chỉ gửi kết quả trong subchannel | IC quyết định bằng dữ liệu cũ | Liaison bắt buộc tóm tắt về main/source of truth |
-| Mọi tin đều tag IC “urgent” | Mất tín hiệu rủi ro thật | Định nghĩa interrupt now vs normal status |
-| Chờ đủ nhịp báo cáo khi data integrity đang nguy hiểm | Hành động cứu dữ liệu chậm | Escalation ngay theo policy, đồng thời báo lead |
-| Không có dependency board | Hai team chờ nhau vô thời hạn | Ghi điều kiện cụ thể, nguồn cung cấp, review time |
-| Hai nhóm đổi traffic và flag cùng lúc | Khó biết tác động, có nguy cơ dữ liệu | Action board, trình tự/stop conditions, owner |
-| Dùng một người làm thực thi và verifier duy nhất | Dễ bỏ sót tác động khác scope | Phân vai Verification độc lập khi có thể |
-| Đưa raw customer/credential vào status | Lộ PII/secret, phân quyền sai | Sanitized summary + restricted evidence refs |
-| Mời provider vào full war room | Tiết lộ hệ thống/khách hàng ngoài hợp đồng | External Liaison, kênh chia sẻ riêng |
-| IC thay security authority | Quyết định vượt thẩm quyền, rủi ro bảo mật | Track chuyên trách + điều phối production liên quan |
-| Đổi ca không xác nhận handoff | Hai đầu mối song song hoặc không owner | ACK, UTC chuyển giao, quyền và action list |
-| Release lead khi action đang chạy | Mất người chịu trách nhiệm stop/rollback | Bàn giao action/monitoring owner trước release |
-| Đóng workstream vì dashboard “xanh” | Bỏ sót retry/backlog/data effects | Success criteria đủ user journey và dữ liệu |
-| Chấm điểm nhóm qua số lượng tin nhắn | Khuyến khích báo nhiều nhưng ít giá trị | Đo clarity, decision latency, actionable updates |
-| Trừng phạt người nêu giả thuyết sai | Giảm báo cáo rủi ro/cảnh báo sớm | Blameless review dựa trên evidence tại thời điểm |
+| Creating streams for every department name | Teams unclear on purpose | Incident goal → questions → deliverables → needed teams |
+| One catch-all "Technical" stream | TL overloaded, data gaps missed | Split by authority/risk and deliverable |
+| Two leads co-accountable for one output | Both assume the other reports | Single status lead; clear contributors/reviewers |
+| IC reading every log and writing every update | Slow command, dropped risks | Assign Scribe/Comms/Verification/Technical Lead |
+| Assigning via chat `@tag` without ACK | Unsure if task was picked up | Assignment, next update, backup escalation |
+| "Investigating" with no source or next step | Status unhelpful for decisions | Facts changed, blockers, next action, evidence |
+| Calling "release is root cause" from correlation | Skewed inquiry, wrong comms | Label HYPOTHESIS, run differentiating tests |
+| Proposals mistaken for orders | Unapproved production changes | Distinct P/D/A/E IDs and clear authority |
+| Action "done" without verification | Premature recovery claims | Separate action completion and user-journey checks |
+| Reporting only inside subchannels | IC decides on stale data | Mandatory liaison summary back to main/source of truth |
+| Tagging every message IC "urgent" | Real risk signals drowned out | Define interrupt-now vs. normal status |
+| Waiting for cadence during data-integrity peril | Delayed data protection | Immediate policy escalation, copying stream lead |
+| No dependency board | Two teams deadlock waiting | Record concrete conditions, providers, review times |
+| Two teams flip traffic and flags concurrently | Muddy outcomes, data risk | Action board, sequencing/stop rules, single owners |
+| Same person executes and solely verifies | Misses cross-scope impacts | Independent Verification role where possible |
+| Putting raw customer/credential data in status | PII/secret leak, broken ACLs | Sanitized summaries + restricted evidence refs |
+| Inviting vendors into full war rooms | Exposes systems/customers beyond contract | External Liaison, separate sharing channel |
+| IC overrides security authority | Ultra vires decisions, security risk | Dedicated track + coordinated production planning |
+| Unconfirmed shift handoffs | Dual commanders or orphaned streams | ACK, UTC transfer, verified access, action list |
+| Releasing lead mid-action | No owner for stops/rollbacks | Hand over action/monitoring owner before release |
+| Closing stream on "green" dashboard | Ignores retries/backlog/data side effects | Success criteria cover user journeys and data |
+| Judging teams by chat message count | Noisy low-value chatter | Measure clarity, decision latency, actionable updates |
+| Punishing wrong hypotheses | Discourages early risk warnings | Blameless review judged on point-in-time evidence |
 
-## 18. Bài tập thực hành: dựng nhóm và đường báo cáo
+## 18. Practice Exercises: Standing Up Teams and Reporting Lines
 
-### 18.1. Tình huống A — login sự cố đa nhóm
+### 18.1. Scenario A — Multi-Team Login Incident
 
-Giả sử prod/sg gặp tăng lỗi `POST /login`, impact start đang được kiểm tra. Đây là dữ kiện **hư cấu**:
+Suppose prod/sg sees rising `POST /login` errors while impact start is under check. **Fictional** events:
 
 ~~~text
-09:00 UTC | Synthetic login sg fail; dashboard 5xx chưa đủ mẫu.
-09:03 UTC | Support nhận 15 tickets người dùng bị đăng xuất lặp.
-09:05 UTC | App Lead nghi feature flag new-auth-flow có liên quan.
-09:07 UTC | Network thấy dependency timeout tới identity provider.
-09:08 UTC | Platform thấy một node vừa bị thay, previous log có nguy cơ mất.
-09:10 UTC | Security thấy một trace export có thể chứa session cookie.
-09:12 UTC | IC kích hoạt major mode theo policy giả định.
-09:15 UTC | App đề xuất tắt flag; Network đề xuất đổi route; Data muốn
-          kiểm tra session state trước khi thao tác.
-09:17 UTC | Login 5xx aggregate giảm, nhưng login attempts giảm 40%.
+09:00 UTC | Synthetic login sg fails; 5xx dashboard lacks sample size.
+09:03 UTC | Support gets 15 tickets of users repeatedly logged out.
+09:05 UTC | App Lead suspects feature flag new-auth-flow.
+09:07 UTC | Network sees dependency timeouts to identity provider.
+09:08 UTC | Platform sees a node replaced; prior logs at risk of loss.
+09:10 UTC | Security sees a trace export may contain session cookies.
+09:12 UTC | IC activates major mode per hypothetical policy.
+09:15 UTC | App proposes disabling flag; Network proposes route shift;
+          Data wants to check session state before changes.
+09:17 UTC | Aggregate login 5xx drops, yet login attempts fall 40%.
 ~~~
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định ít nhất **năm workstreams**; chọn objective, lead, report_to, evidence, success criteria và cadence.
-2. Thiết kế đường báo cáo đối với kỹ sư đang ở subthread, workstream lead, TL, IC, Scribe, Comms và Security.
-3. Lập hai **dependency IDs** giữa App/Network/Security/Data và nêu ai tháo gỡ.
-4. Viết bản status của WS-IMPACT khi RPS giảm 40%; tránh kết luận người dùng đã phục hồi.
-5. Ghi proposal cho tắt flag và đổi route; giải thích vì sao cả hai chưa được thực hiện đồng thời.
-6. Đề xuất giao thức escalation ngay nếu session data có dấu hiệu sai hoặc token thật bị lộ.
-7. Cho biết những phép kiểm tra tối thiểu trước de-escalation và những unknowns cần owner sau đó.
+1. Define at least **five workstreams** with objective, lead, `report_to`, evidence, success criteria, and cadence.
+2. Design reporting lines for subthread engineers, stream leads, TL, IC, Scribe, Comms, and Security.
+3. Define two **dependency IDs** across App/Network/Security/Data and who unblocks them.
+4. Draft WS-IMPACT's 09:17 update when RPS drops 40%, avoiding premature recovery claims.
+5. Record proposals for flag disable and route shift; explain why both are not run concurrently.
+6. Propose an immediate escalation protocol if session state corrupts or real tokens leak.
+7. State minimum pre-de-escalation checks and postmortem unknowns needing owners.
 
-### 18.2. Đáp án gợi ý A: Workstream Board
+### 18.2. Suggested Answer A: Workstream Board
 
-| WS | Lead | Báo cáo | Đầu ra và phạm vi |
+| WS | Lead | Reports To | Deliverable and Scope |
 | --- | --- | --- | --- |
-| WS-IMPACT | SRE Lead | IC/TL | Error count, login attempts, successful sessions, region/cohort và nguồn |
-| WS-APP | Auth App Lead | TL | Actual flag evaluation, runtime version và lỗi theo cohort |
-| WS-DEPENDENCY | Network/Integration Lead | TL | Timeout/route của identity provider, capacity và option |
-| WS-PLATFORM | Platform Lead | TL | Pod/node events, log availability, capacity và tác động replacement |
-| WS-SESSION | Auth Data Lead | IC/TL | Session consistency, reauth loops, risk khi tắt flag/chuyển route |
-| WS-VERIFY | Verification Owner | IC | Synthetic multi-region, login success, session refresh, RPS |
-| WS-SECURITY | Security Lead | Security track + IC liaison | Credential assessment và hành động đúng quyền |
-| WS-COMMS | Communications Lead | IC | Status đã rà soát và thời điểm cập nhật |
-| WS-SCRIBE | Scribe | IC | E/D/A/U refs, timeline, charter và board |
+| WS-IMPACT | SRE Lead | IC/TL | Error counts, login attempts, successful sessions, region/cohort, source |
+| WS-APP | Auth App Lead | TL | Actual flag evaluations, runtime versions, errors by cohort |
+| WS-DEPENDENCY | Network/Integration Lead | TL | Identity provider timeouts/routes, capacity, options |
+| WS-PLATFORM | Platform Lead | TL | Pod/node events, log availability, capacity, replacement impact |
+| WS-SESSION | Auth Data Lead | IC/TL | Session consistency, reauth loops, risk of flag off/route shift |
+| WS-VERIFY | Verification Owner | IC | Multi-region synthetics, login success, session refresh, RPS |
+| WS-SECURITY | Security Lead | Security track + IC liaison | Credential assessment and authorized actions |
+| WS-COMMS | Communications Lead | IC | Reviewed status and update timestamps |
+| WS-SCRIBE | Scribe | IC | E/D/A/U refs, timeline, charters, and board |
 
-Với đội nhỏ, WS-APP và WS-SESSION có thể chia một Lead nếu năng lực/phạm vi cho phép, nhưng **không làm mất responsibility đối với session correctness**. Không buộc Security chia sẻ raw cookie cho mọi lead.
+Small teams may combine WS-APP and WS-SESSION under one Lead if bandwidth/scope permits, **without dropping session correctness ownership**. Never force Security to share raw cookies across leads.
 
-### 18.3. Đáp án gợi ý A: status và dependency
+### 18.3. Suggested Answer A: Status and Dependencies
 
-**WS-IMPACT tại 09:17:**
+**WS-IMPACT at 09:17:**
 
-> “E09 cho thấy tỷ lệ lỗi tổng thể giảm, đồng thời số lần login attempts giảm khoảng 40% so với baseline trong cùng phép đo. Chưa xác nhận đây là sự phục hồi người dùng; có thể traffic bị chuyển, client ngừng retry hoặc mất telemetry. SRE sẽ đối chiếu edge attempts, success sessions, region split và synthetic ở nhiều điểm; mốc review tiếp theo do IC xác nhận. Không đề xuất de-escalation chỉ từ error rate.”
+> "E09 shows aggregate error rate dropped while login attempts fell ~40% vs. baseline in the same query. User recovery is not confirmed; traffic may have shifted, clients stopped retrying, or telemetry dropped. SRE is checking edge attempts, successful sessions, region breakdown, and multi-probe synthetics; IC sets next review. Do not de-escalate on error rate alone."
 
-**Hai dependency:**
+**Two dependencies:**
 
-- `DEP-A`: Network Lead cần Auth Data Lead xác nhận session continuity/fallback khi đổi route; đầu ra là safety assessment, **không phải lệnh đổi route**.
-- `DEP-B`: Auth App Lead cần Feature Owner và Platform cung cấp actual flag evaluations/runtime version trong cohort lỗi trước khi đưa proposal có phạm vi.
-- Có thể thêm `DEP-C`: Security Lead cần Credential Owner đánh giá token còn hiệu lực và phương án revoke/rotate, liên kết IC để tránh outage thứ cấp.
+- `DEP-A`: Network Lead needs Auth Data Lead to confirm session continuity/fallback under route change; deliverable is a safety assessment, **not a route-shift order**.
+- `DEP-B`: Auth App Lead needs Feature Owner and Platform to supply actual flag evaluations/runtime versions in failing cohorts before scoped proposals.
+- Optional `DEP-C`: Security Lead needs Credential Owner to assess active tokens and revoke/rotate plan, coordinated with IC to prevent secondary outages.
 
-**Đề xuất thay đổi:** tắt flag và đổi route cùng lúc có thể làm cả hai số liệu/điều kiện thay đổi, khó quy tác động, tăng rủi ro session fallback. TL trình option/risk/stop criteria; IC và approvers chọn thứ tự/cỡ thử, Verification Owner giám sát.
+**Change proposals:** disabling the flag and shifting routes together alters two variables, blocks attribution, and compounds session fallback risk. TL presents options/risks/stop criteria; IC and approvers sequence/size tests while Verification Owner monitors.
 
-### 18.4. Tình huống B — báo cáo mâu thuẫn giữa các nhóm
+### 18.4. Scenario B — Conflicting Stream Reports
 
-Trong một incident giả định, các bản cập nhật:
+In a hypothetical incident, updates state:
 
-- WS-NET: “Route Q hoạt động, traffic shift job SUCCESS”.
-- WS-APP: “5xx source region đã về 0”.
-- WS-VERIFY: “Synthetic end-to-end tại route đích vẫn thất bại”.
-- WS-DATA: “Queue retry tăng; còn giao dịch pending”.
-- Comms dự kiến đăng “dịch vụ đã hoạt động bình thường”.
+- WS-NET: "Route Q active, traffic shift job SUCCESS."
+- WS-APP: "Source region 5xx down to 0."
+- WS-VERIFY: "End-to-end synthetics on target route still failing."
+- WS-DATA: "Retry queue rising; pending transactions remain."
+- Comms plans to post "services operating normally."
 
-Yêu cầu:
+Tasks:
 
-1. Ai cần phản hồi IC **ngay**, ai cần tiếp tục đo nguồn?
-2. Có thể dùng job SUCCESS làm evidence của user recovery không?
-3. Soạn **command brief 4–6 câu** thống nhất các kết quả không mâu thuẫn về phạm vi.
-4. Nêu decision liên quan Communications Lead và mốc next update.
-5. Xác định workstream nào còn cần active để tránh premature release.
+1. Who must alert the IC **immediately**, and who continues verifying sources?
+2. Can job SUCCESS serve as evidence of user recovery?
+3. Draft a **4–6 sentence command brief** reconciling non-contradictory scoped facts.
+4. State the decision for Communications Lead and next update timestamp.
+5. Identify which streams must remain active to avoid premature release.
 
-**Đáp án gợi ý:** WS-VERIFY phải báo IC ngay vì synthetic route đích fail; WS-DATA nêu rủi ro backlog/transaction correctness. Job SUCCESS chỉ nói về action, không bảo đảm actual serving hoặc end-to-end outcome. IC giữ major response theo tiêu chí của bài tập, yêu cầu kiểm tra traffic nguồn/đích, business success, queue và session/data state; Comms dùng bản đã duyệt phản ánh sự thật và chưa tuyên bố phục hồi.
+**Suggested Answer:** WS-VERIFY must alert the IC immediately because target synthetics fail; WS-DATA flags backlog/transaction risks. Job SUCCESS proves execution only, never actual serving or end-to-end outcomes. IC retains major mode per exercise criteria, orders source/target traffic, business success, queue, and session/data checks; Comms posts approved factual status without claiming recovery.
 
-Mẫu brief:
+Sample brief:
 
-> “Biện pháp chuyển tuyến đã được công cụ báo hoàn tất, nhưng chưa có bằng chứng xác nhận khôi phục trải nghiệm checkout toàn bộ. Tỷ lệ 5xx tại vùng nguồn giảm đồng thời với thay đổi traffic, trong khi synthetic tại tuyến đích còn thất bại và retry queue vẫn tăng. Verification và Data Leads đang kiểm tra đường đích, giao dịch tồn đọng và tính nhất quán theo scope. IC chưa chốt de-escalation; Communications Lead sẽ cập nhật trạng thái đang xử lý và mốc tiếp theo, không tuyên bố dịch vụ bình thường.”
+> "The traffic-shift job completed, yet end-to-end checkout recovery is not verified. Source 5xx dropped concurrently with the shift, while target-route synthetics continue failing and retry queues climb. Verification and Data Leads are inspecting destination flows, pending transactions, and scoped consistency. IC is holding major mode active; Communications Lead will issue an active-mitigation update and next checkpoint without declaring normal operations."
 
-### 18.5. Tình huống C — bàn giao luồng và IC
+### 18.5. Scenario C — Stream and IC Handover
 
-Major incident kéo dài qua ca. WS-DATA Lead cũ nghỉ ca; IC hiện tại cũng sẽ chuyển quyền, nhưng action A12 đối soát còn chạy. Hãy tạo hai báo cáo:
+A major incident spans shifts. Outgoing WS-DATA Lead goes off shift; current IC also rotates while reconciliation action A12 remains active. Draft two reports:
 
-1. **Workstream handoff**: state, E/U/A IDs, credentials/permissions phù hợp, owner mới ACK, review time, action stop criteria.
-2. **IC handoff**: severity/mode, impact, workstream board, mọi quyết định chưa chốt, action production running/on hold, stakeholder update, người nhận ACK và mốc chuyển quyền UTC.
+1. **Workstream handoff**: state, E/U/A IDs, proper credentials/permissions, incoming owner ACK, review time, action stop criteria.
+2. **IC handoff**: severity/mode, impact, workstream board, open decisions, running/held production actions, stakeholder updates, incoming ACK, UTC transfer timestamp.
 
-Chỉ được ghi “handoff complete” sau khi người mới **xác nhận trách nhiệm và khả năng tiếp tục công việc**. Không để hai IC ra chỉ thị song song. Nếu IC cũ quay lại sau khi backup đã tiếp nhận, phải bàn giao theo quy trình thay vì tự quay lại chỉ huy.
+Mark "handoff complete" only once the incoming lead **confirms accountability and operational readiness**. Never allow dual ICs. If an outgoing IC returns after backup takeover, follow formal handover rather than self-reinstating.
 
-### 18.6. Thước đo tự đánh giá
+### 18.6. Self-Evaluation Rubric
 
-Một bài làm đạt khi:
+Work passes when:
 
-1. Các workstreams xuất phát từ mục tiêu recovery, không thuần tên phòng ban.
-2. Mỗi đầu ra chính có một accountable lead và đường báo cáo rõ.
-3. Có charter/task board, ACK, trạng thái, evidence và next update.
-4. Biết khi nào báo cáo thường lệ, khi nào escalation rủi ro trực tiếp IC.
-5. Tách proposal, decision, action và verification với ID, owner và timestamp.
-6. Không nhầm giảm 5xx khi RPS giảm với người dùng đã phục hồi.
-7. Có dependency board ngăn chờ vòng tròn và production actions chồng chéo.
-8. Có ranh giới quyền giữa IC, Service Owner, Data/Security và đối tác.
-9. Handoff có người nhận, mốc và quyền hợp lệ, không có hai người chịu trách nhiệm chính song song.
-10. Postmortem tìm lỗi thiết kế điều phối/observability/runbook thay vì quy lỗi cá nhân.
+1. Workstreams derive from recovery objectives, not org chart labels.
+2. Every primary deliverable has one accountable lead and clear reporting line.
+3. Charters/task boards track ACKs, states, evidence, and next updates.
+4. Routine reporting vs. direct IC risk escalation are clearly distinguished.
+5. Proposals, decisions, actions, and verifications stay distinct with IDs, owners, and timestamps.
+6. Falling 5xx alongside falling RPS is never mistaken for recovery.
+7. Dependency boards prevent circular waits and overlapping production changes.
+8. Authority boundaries hold across IC, Service Owners, Data/Security, and vendors.
+9. Handovers include incoming ACK, timestamps, and valid permissions without parallel leaders.
+10. Postmortems target coordination, observability, and runbook flaws instead of blaming individuals.
 
-## 19. Mẫu runbook và checklist cuối bài
+## 19. Sample Runbook and Final Checklists
 
-### 19.1. Runbook “Workstreams & reporting lines”
+### 19.1. "Workstreams & Reporting Lines" Runbook
 
 ~~~markdown
 # Major incident — workstream setup and reporting
@@ -1154,36 +1152,33 @@ Một bài làm đạt khi:
 - Postmortem owner, remaining U IDs, action items:
 ~~~
 
-Đây là mẫu quản trị công việc, **không tự thực thi thay đổi, cấp quyền, đặt retention hay phát thông báo**. Cần điền bằng thông tin và policy thật của hệ thống, không chép credential/PII vào tài liệu phối hợp rộng.
+This is a work-management template; **it does not execute changes, grant permissions, set retention, or send updates**. Populate with real system data and policies, keeping credentials/PII out of shared coordination docs.
 
-### 19.2. Checklist “thiết lập nhóm”
+### 19.2. "Setting Up Workstreams" Checklist
 
-- **Mục tiêu:** Đã nêu tác động người dùng và kết quả phục hồi cần đạt?
-- **Phân rã:** Những câu hỏi về impact, dependency, data integrity, mitigation, verification và communications có owner?
-- **Ranh giới:** Workstreams có mục tiêu/đầu ra khác nhau, tránh trùng hoặc bỏ sót?
-- **Người chịu trách nhiệm:** Mỗi luồng có một accountable lead, contributor và reviewer khi cần?
-- **Thẩm quyền:** Điều tra read-only khác production change; các approval đúng role?
-- **ACK:** Người nhận đã xác nhận assignment, access, scope và mốc cập nhật?
-- **Liaison:** Subchannels, security track, vendor và business teams có đường đưa thông tin về main?
-- **Đầu ra:** Có Evidence ID, proposal, decision hoặc verification cụ thể, không chỉ “đang xử lý”?
+- **Objective:** Are user impact and target recovery outcomes stated?
+- **Decomposition:** Do questions on impact, dependencies, data integrity, mitigation, verification, and comms have owners?
+- **Boundaries:** Do streams hold distinct goals/outputs without overlap or gaps?
+- **Accountability:** Does every stream have one accountable lead plus contributors/reviewers as needed?
+- **Authority:** Are read-only checks separated from production changes, with proper role approvals?
+- **ACK:** Have assignees acknowledged assignment, access, scope, and update times?
+- **Liaisons:** Do subchannels, security tracks, vendors, and business teams have paths back to main?
+- **Deliverables:** Are concrete Evidence IDs, proposals, decisions, or verifications specified rather than "investigating"?
 
-### 19.3. Checklist “đường báo cáo và điều phối”
+### 19.3. "Reporting Lines and Coordination" Checklist
 
-- **Một đầu mối toàn incident:** IC hiện tại được công bố và có backup/escalation?
-- **TL tổng hợp:** Những nhánh kỹ thuật có đầu mối tổng hợp không?
-- **Scribe:** Timeline, charter, board, E/D/A/U IDs có cập nhật?
-- **Cadence:** Ai báo cho ai, khi nào, và khi có rủi ro khẩn thì báo ngay thế nào?
-- **Evidence:** Mỗi observation có source/scope/UTC, không biến hypothesis thành fact?
-- **Phụ thuộc:** Có dependency board, tình trạng blocker và người tháo gỡ?
-- **Production changes:** Có P/D/A riêng, action owner và kiểm soát thao tác chồng chéo?
-- **Closed-loop:** Quyết định rủi ro cao có người nhắc lại scope, báo hoàn tất và Verification Owner?
-- **Privacy:** Raw data có ACL, không lộ token/customer data trong main và Comms?
-- **Stakeholder status:** Nội dung đã được duyệt, có next update thay vì ETA không căn cứ?
-- **Recovery:** Đã kiểm tra error/traffic, synthetic, business outcomes, queue và data consistency?
-- **Handoff:** Owner mới ACK, quyền hợp lệ, mốc UTC và hành động đang chạy được biết rõ?
-- **Release:** Workstream chỉ release sau khi có deliverable hoặc người nhận tiếp công việc; unknowns có owner?
+- **Single incident focal point:** Is the active IC announced with backup/escalation?
+- **TL synthesis:** Do technical branches share a consolidating focal point?
+- **Scribe:** Are timeline, charters, boards, and E/D/A/U IDs kept current?
+- **Cadence:** Is it clear who reports to whom, when, and how urgent risks interrupt immediately?
+- **Evidence:** Does every observation include source/scope/UTC without turning hypotheses into facts?
+- **Dependencies:** Is a dependency board tracking blockers and unblockers?
+- **Production changes:** Are P/D/A separated with action owners and collision controls?
+- **Closed-loop:** Do high-risk orders get read back for scope, completion reported, and Verification Owner confirmation?
+- **Privacy:** Are raw data ACL-protected without leaking tokens/customer info in main and Comms?
+- **Stakeholder status:** Is messaging approved with next updates rather than unsupported ETAs?
+- **Recovery:** Were error/traffic, synthetics, business outcomes, queues, and data consistency checked?
+- **Handoff:** Did the incoming owner ACK with valid access, UTC timestamp, and visibility into running actions?
+- **Release:** Are streams released only after deliverables or handover, with unknowns owned?
 
-**Ghi nhớ:** Thiết lập nhóm công việc trong một major incident không phải thêm càng nhiều người vào cuộc gọi càng tốt. Đó là việc biến mục tiêu phục hồi thành **những câu hỏi, quyền hạn, đầu ra và đường báo cáo có thể vận hành**. Mỗi workstream cần một lead accountable; Technical Lead tổng hợp kỹ thuật; IC giữ quyết định chung và nhịp ưu tiên; Scribe giữ sự thật và lịch sử; Verification Owner chứng minh người dùng đã phục hồi; Comms phát thông tin đúng phạm vi. Khi báo cáo ngắn, đúng nguồn và đúng người nhận, các chuyên gia được tự chủ trong việc đã được giao mà không tạo thay đổi xung đột. Khi gặp điều chưa biết, ghi giới hạn và việc tiếp theo. Khi đổi ca hay hạ chế độ, bàn giao đầy đủ. Đây là nền tảng cho Incident Command hiệu quả, postmortem không đổ lỗi và cải tiến runbook qua mỗi lần diễn tập.
-
-
-
+**Takeaway:** Setting up workstreams during a major incident is not stuffing more people onto a call. It is turning recovery goals into **operable questions, authorities, deliverables, and reporting lines**. Every stream needs one accountable lead; the Technical Lead synthesizes technical branches; the IC holds overall decisions and priority cadence; the Scribe guards facts and history; the Verification Owner proves user recovery; and Comms shares properly scoped updates. When reports are concise, sourced, and properly routed, specialists stay autonomous within delegated work without causing colliding changes. Record unknowns and next steps; hand over thoroughly at rotation or stand-down. That underpins effective Incident Command, blameless postmortems, and stronger runbooks after every drill.

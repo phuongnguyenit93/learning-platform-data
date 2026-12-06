@@ -1,73 +1,73 @@
-# Quản lý cổng, giao thức và giới hạn của chính sách mạng lớp truyền tải
+# Managing Ports, Protocols, and Limitations of Transport-Layer Network Policies
 
-Một ứng dụng Kubernetes có thể có ba cổng phục vụ ba mục đích khác nhau: cổng HTTP cho người dùng, cổng gRPC nội bộ và cổng metrics cho hệ thống giám sát. **Không phải Pod nào trong cluster cũng nên kết nối được tới cả ba cổng.** Khi nhiều workload và nhiều team dùng chung hạ tầng, việc phân luồng mạng cần được mô tả dưới dạng chính sách thay vì dựa vào quy ước “chỉ ứng dụng tin cậy mới biết địa chỉ”.
+A Kubernetes application may expose three ports serving three distinct purposes: an HTTP port for users, an internal gRPC port, and a metrics port for monitoring systems. **Not every Pod in the cluster should be able to connect to all three ports.** When multiple workloads and teams share infrastructure, network segmentation should be declared as policy rather than relying on the convention that “only trusted apps know the address.”
 
-Đối tượng `NetworkPolicy` của Kubernetes cho phép mô tả **Pod nào được giao tiếp với Pod nào, theo hướng ingress/egress, trên cổng và giao thức nào**. Đây chủ yếu là chính sách ở **lớp mạng/lớp truyền tải (L3/L4)**, không phải tường lửa có khả năng hiểu mọi giao thức ứng dụng. Một rule cho phép TCP cổng 8080 **không biết** request HTTP đó là `GET /health` hay `POST /admin/delete`; việc xác thực người dùng, phân quyền theo đường dẫn và kiểm soát payload phải do thành phần phù hợp ở tầng ứng dụng đảm nhiệm.
+Kubernetes' `NetworkPolicy` object allows declaring **which Pods can communicate with which Pods, in which ingress/egress direction, and on which ports and protocols**. This is primarily a **network/transport-layer (L3/L4)** policy, not a firewall capable of understanding every application protocol. A rule allowing TCP port 8080 **does not know** whether an HTTP request is `GET /health` or `POST /admin/delete`; user authentication, path-based authorization, and payload inspection must be handled by appropriate components at the application layer.
 
-Trong chương **NetworkPolicy** của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**, bài học kết nối bảo mật mạng với Pod, Deployment, Service, DNS, CNI, scheduling, RBAC, autoscaling, giám sát và khắc phục sự cố workload theo **trạng thái mong muốn và nguyên tắc vận hành an toàn**.
+In the **NetworkPolicy** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module, this lesson connects network security with Pods, Deployments, Services, DNS, CNI, scheduling, RBAC, autoscaling, monitoring, and workload troubleshooting under **desired state and safe operational principles**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Hiểu chính xác cách `podSelector`, `policyTypes`, `ingress` và `egress` xác định các Pod được cách ly.
-- Phân biệt **cổng đích** trong NetworkPolicy với cổng Service, `targetPort` và cổng nguồn tạm thời của client.
-- Viết rule cho **TCP, UDP, SCTP**, cổng số, cổng có tên và dải `endPort` khi CNI hỗ trợ.
-- Diễn giải đúng phép **OR giữa các policy/rule**, phép **AND/OR của selector** và ý nghĩa của danh sách rỗng.
-- Thiết kế luồng **DNS UDP/TCP 53** khi áp dụng egress default-deny, tránh vô tình làm ứng dụng mất phân giải tên.
-- Nhận diện giới hạn quan trọng: **L7 HTTP/TLS, FQDN, ICMP, hostNetwork, đường qua node, NAT/Service VIP, dual-stack và sự phụ thuộc CNI**.
-- Thực hành chính sách **deny ingress → chỉ cho phép một client trên TCP 8080**, trong khi cổng 9090 và client khác vẫn bị chặn.
-- Dùng bảng kiểm và quy trình test **positive/negative** để xác minh chính sách thực thi, không nhầm API apply thành bảo mật đã hoạt động.
+- Understand accurately how `podSelector`, `policyTypes`, `ingress`, and `egress` determine isolated Pods.
+- Distinguish **destination ports** in NetworkPolicy from Service ports, `targetPort`, and client ephemeral source ports.
+- Write rules for **TCP, UDP, SCTP**, numeric ports, named ports, and `endPort` ranges when supported by the CNI.
+- Interpret **OR across policies/rules**, selector **AND/OR** logic, and the meaning of empty lists.
+- Design **DNS UDP/TCP 53** flows when applying egress default-deny, avoiding accidentally breaking name resolution for apps.
+- Recognize key limitations: **L7 HTTP/TLS, FQDN, ICMP, `hostNetwork`, node paths, NAT/Service VIPs, dual-stack, and CNI dependencies**.
+- Practice a **deny ingress → allow only one client on TCP 8080** policy while port 9090 and other clients remain blocked.
+- Use checklists and **positive/negative** test procedures to verify policy enforcement rather than mistaking API apply for active security.
 
-## 1. NetworkPolicy kiểm soát ở lớp nào?
+## 1. At which layer does NetworkPolicy control traffic?
 
-Một request từ Pod A tới ứng dụng trong Pod B có thể đi qua các lớp:
+A request from Pod A to an application in Pod B may traverse these layers:
 
 ```mermaid
 flowchart LR
-    A["Client Pod A"] --> E["Egress policy của A"]
+    A["Client Pod A"] --> E["A's egress policy"]
     E --> DNS["DNS / Service discovery"]
-    DNS --> VIP["Service VIP / proxy (nếu có)"]
-    VIP --> I["Ingress policy của Pod B"]
-    I --> TCP["TCP/UDP/SCTP socket trong Pod B"]
-    TCP --> APP["HTTP, gRPC, database hoặc giao thức ứng dụng"]
+    DNS --> VIP["Service VIP / proxy (if any)"]
+    VIP --> I["Pod B's ingress policy"]
+    I --> TCP["TCP/UDP/SCTP socket in Pod B"]
+    TCP --> APP["HTTP, gRPC, database, or app protocol"]
 ```
 
-Đường trên là **mô hình logic**; không phải thứ tự hook packet filtering cố định cho mọi CNI. Một số dataplane thực thi policy trước/sau dịch địa chỉ Service hoặc trong eBPF thay vì iptables. Điều quan trọng đối với người viết policy là: **cần kiểm tra cả nguồn, đích, giao thức, cổng đích và hướng kết nối**.
+The path above is a **logical model**, not a fixed packet-filtering hook order across every CNI. Some dataplanes enforce policies before/after Service address translation or in eBPF rather than iptables. What matters for policy authors is: **you must check source, destination, protocol, destination port, and connection direction**.
 
-### 1.1. L3/L4 khác L7
+### 1.1. L3/L4 differs from L7
 
-| Khía cạnh | NetworkPolicy chuẩn có diễn đạt trực tiếp? | Giải pháp phù hợp khi cần nhiều hơn |
+| Aspect | Can standard NetworkPolicy express it directly? | Appropriate solution when more is needed |
 | --- | --- | --- |
-| Chọn Pod theo nhãn | **Có** | `podSelector`, `namespaceSelector` |
-| Cho phép kết nối tới CIDR | **Có** | `ipBlock`, lưu ý NAT/CNI |
-| Hướng traffic vào/ra Pod | **Có** | `policyTypes: Ingress/Egress` |
-| TCP/UDP/SCTP | **Có trong API**, khả năng thực thi tùy CNI/cluster | CNI hỗ trợ protocol tương ứng |
-| Cổng số, cổng tên | **Có** | `ports[].port` |
-| Dải cổng liên tiếp | **Có** với `endPort` theo điều kiện hỗ trợ | Kiểm tra CNI và phiên bản |
-| HTTP method/path/Host/header | **Không** | Gateway, proxy L7, service mesh, policy mở rộng |
-| URL, domain/FQDN cho egress | **Không phải tính năng của NetworkPolicy chuẩn** | DNS-aware egress proxy/CNI extension |
-| SNI/certificate identity | **Không** | TLS/mTLS, identity-aware proxy, mesh |
-| Giới hạn request/s, quota HTTP | **Không** | Rate limiting tại gateway/app |
-| Chặn theo user/JWT/role ứng dụng | **Không** | Authentication/authorization tại L7 |
-| ICMP type/code theo policy chuẩn | **Không có trường tương ứng** | CNI policy mở rộng hoặc firewall phù hợp |
+| Select Pods by labels | **Yes** | `podSelector`, `namespaceSelector` |
+| Allow connections to CIDRs | **Yes** | `ipBlock`, note NAT/CNI caveats |
+| Traffic direction into/out of Pods | **Yes** | `policyTypes: Ingress/Egress` |
+| TCP/UDP/SCTP | **Yes in API**, enforcement depends on CNI/cluster | CNI supporting corresponding protocol |
+| Numeric ports, named ports | **Yes** | `ports[].port` |
+| Contiguous port ranges | **Yes** with `endPort` under support conditions | Check CNI and version |
+| HTTP method/path/Host/header | **No** | Gateway, L7 proxy, service mesh, extended policies |
+| URL, domain/FQDN for egress | **Not a feature of standard NetworkPolicy** | DNS-aware egress proxy/CNI extension |
+| SNI/certificate identity | **No** | TLS/mTLS, identity-aware proxy, mesh |
+| Request/s rate limits, HTTP quotas | **No** | Rate limiting at gateway/app |
+| Block by app user/JWT/role | **No** | L7 authentication/authorization |
+| ICMP type/code in standard policy | **No matching field** | Extended CNI policy or appropriate firewall |
 
-**Chốt phạm vi:** NetworkPolicy chuẩn chủ yếu xác định **kết nối L3/L4 có được phép không**, còn ứng dụng vẫn phải tự bảo vệ thao tác có đặc quyền và dữ liệu nhạy cảm.
+**Scope summary:** Standard NetworkPolicy primarily determines **whether an L3/L4 connection is allowed**, while applications must still protect privileged operations and sensitive data themselves.
 
-### 1.2. Muốn policy có tác dụng phải có CNI thực thi
+### 1.2. Policies require an enforcing CNI to take effect
 
-Kubernetes API server có thể chấp nhận một đối tượng `NetworkPolicy` dù cluster **không có plugin mạng thực thi chính sách**. NetworkPolicy không tự biến thành firewall chỉ nhờ tồn tại trong etcd.
+The Kubernetes API server can accept a `NetworkPolicy` object even if the cluster **lacks a policy-enforcing network plugin**. NetworkPolicy does not automatically become a firewall simply by existing in etcd.
 
-Hãy xác nhận từ tài liệu nền tảng:
+Verify from platform documentation:
 
-- CNI đang chạy có hỗ trợ **ingress và egress policy** không?
-- Có hỗ trợ **UDP, SCTP, named ports, `endPort` và IPv6** ở chế độ hiện tại không?
-- NetworkPolicy có áp dụng cho Pod với `hostNetwork`, tunnel, node-local traffic hay không?
-- Policy hoạt động thế nào khi đi qua **Service ClusterIP, NodePort, LoadBalancer, overlay/eBPF hoặc NAT**?
+- Does the running CNI support **ingress and egress policies**?
+- Does it support **UDP, SCTP, named ports, `endPort`, and IPv6** in the current mode?
+- Does NetworkPolicy apply to Pods with `hostNetwork`, tunnels, or node-local traffic?
+- How do policies work across **Service ClusterIP, NodePort, LoadBalancer, overlay/eBPF, or NAT**?
 
-**Không chạy thử trên production bằng cách cố tình khóa kết nối.** Dùng namespace lab với nguồn/đích xác định và test cả luồng cho phép lẫn luồng bị từ chối.
+**Do not test in production by intentionally cutting connections.** Use a lab namespace with defined sources/destinations and test both allowed and denied flows.
 
-## 2. Cấu trúc NetworkPolicy và ý nghĩa chọn Pod
+## 2. NetworkPolicy structure and Pod selection semantics
 
-Ví dụ một chính sách inbound:
+Example of an inbound policy:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -91,25 +91,25 @@ spec:
           port: 8080
 ```
 
-Diễn giải:
+Interpretation:
 
-1. Chính sách ở namespace `shop`.
-2. Chỉ áp dụng cho **Pod có nhãn `app=checkout` trong namespace `shop`**.
-3. Chỉ cách ly và xác định các luồng **Ingress** của Pod được chọn.
-4. Cho phép traffic **TCP tới cổng đích 8080** từ Pod có `role=frontend` trong **cùng namespace**.
-5. Không mặc nhiên cấm egress của Pod `checkout` vì chính sách này chỉ có `policyTypes: [Ingress]`.
-6. Nếu có một chính sách khác cùng chọn Pod và cho phép thêm một luồng, các luồng được phép được **hợp lại**, không phải bị chính sách này phủ quyết.
+1. Policy resides in namespace `shop`.
+2. Applies only to **Pods labeled `app=checkout` in namespace `shop`**.
+3. Isolates and specifies **Ingress** flows only for selected Pods.
+4. Allows **TCP traffic to destination port 8080** from Pods with `role=frontend` in **the same namespace**.
+5. Does not by default forbid egress of `checkout` Pods because this policy only has `policyTypes: [Ingress]`.
+6. If another policy also selects the Pod and allows an additional flow, allowed flows are **unioned**, not vetoed by this policy.
 
-### 2.1. `podSelector` ở cấp spec chọn Pod đích của policy
+### 2.1. Spec-level `podSelector` selects target Pods of the policy
 
 ```yaml
 spec:
   podSelector: {}
 ```
 
-Trong một NetworkPolicy thuộc namespace `shop`, `podSelector: {}` chọn **tất cả Pod trong namespace đó**. Đây là cách thường dùng cho default-deny theo hướng ingress/egress.
+In a NetworkPolicy belonging to namespace `shop`, `podSelector: {}` selects **all Pods in that namespace**. This is commonly used for ingress/egress default-deny.
 
-Ngược lại:
+Conversely:
 
 ```yaml
 spec:
@@ -118,11 +118,11 @@ spec:
       app: checkout
 ```
 
-chỉ chọn Pod khớp nhãn. Nếu label sai, một Pod dự định bảo vệ có thể **không bị chọn bởi bất kỳ policy nào**, tức không được cách ly theo cách bạn tưởng.
+selects only Pods matching the label. If the label is wrong, a Pod intended to be protected may **not be selected by any policy**, leaving it non-isolated contrary to expectations.
 
-**Cần phân biệt:** `spec.podSelector` cấp cao chọn Pod **chịu chính sách**; `ingress[].from[].podSelector` hoặc `egress[].to[].podSelector` là **điều kiện cho peer**.
+**Distinction needed:** top-level `spec.podSelector` selects Pods **governed by the policy**; `ingress[].from[].podSelector` or `egress[].to[].podSelector` sets **peer conditions**.
 
-### 2.2. `policyTypes` xác định hướng bị cách ly
+### 2.2. `policyTypes` determines isolated directions
 
 ```yaml
 policyTypes:
@@ -130,28 +130,28 @@ policyTypes:
   - Egress
 ```
 
-Khi một policy chọn Pod với `Ingress` trong `policyTypes`, Pod trở thành **ingress-isolated**: chỉ những kết nối inbound được cho phép bởi **ít nhất một** policy áp dụng mới qua được.
+When a policy selects a Pod with `Ingress` in `policyTypes`, the Pod becomes **ingress-isolated**: only inbound connections allowed by **at least one** applicable policy pass.
 
-Tương tự, `Egress` làm Pod trở thành **egress-isolated**. Đối với kết nối giữa hai Pod, nếu nguồn bị cách ly egress **và** đích bị cách ly ingress, cần có quyền phù hợp **ở cả hai phía**. Có luồng mở từ nguồn không có nghĩa đích tự động cho phép.
+Likewise, `Egress` makes the Pod **egress-isolated**. For a connection between two Pods, if the source is egress-isolated **and** the destination is ingress-isolated, matching permissions are needed **on both sides**. Having an open path from the source does not mean the destination automatically allows it.
 
-Nên **khai báo `policyTypes` tường minh** để người đọc không phải suy ra mặc định từ sự có mặt của `egress`. Khi không khai báo, Kubernetes áp dụng quy tắc mặc định có liên quan: `Ingress` luôn được xét; `Egress` được thêm khi có các rule egress.
+Always **declare `policyTypes` explicitly** so readers do not have to infer defaults from the presence of `egress`. When omitted, Kubernetes applies defaulting rules: `Ingress` is always included; `Egress` is added when egress rules exist.
 
-### 2.3. Không có thứ tự deny-then-allow
+### 2.3. No deny-then-allow ordering
 
-NetworkPolicy chuẩn có **mô hình cộng dồn quyền cho phép (additive allow)**:
+Standard NetworkPolicy uses an **additive allow model**:
 
-- Không có `deny` rule chuẩn có mức ưu tiên cao để phủ quyết một `allow` khác.
-- Không có thứ tự policy “áp dụng policy A trước rồi policy B”.
-- Nếu Pod bị cách ly, **hợp của tất cả các luồng được phép** trong các policy chọn Pod quyết định traffic được đi qua.
-- Nếu Pod **không** bị chọn bởi policy cách ly theo hướng tương ứng, traffic hướng đó mặc định không bị NetworkPolicy chuẩn hạn chế.
+- There is no standard high-priority `deny` rule to veto another `allow`.
+- There is no policy order like “apply policy A first, then policy B.”
+- If a Pod is isolated, the **union of all allowed flows** across policies selecting the Pod determines which traffic passes.
+- If a Pod is **not** selected by an isolating policy in a direction, traffic in that direction is unrestricted by standard NetworkPolicy by default.
 
-Vì vậy, áp dụng một policy `default-deny` sau khi đã có policy `allow-all-ingress` cùng chọn Pod **không làm allow-all biến mất**. Muốn thu hẹp quyền, phải **loại/sửa policy đang cấp quyền quá rộng**, đồng thời chú ý ownership/GitOps.
+Thus, applying a `default-deny` policy after an `allow-all-ingress` policy already selects the Pod **does not make allow-all disappear**. To narrow permissions, you must **remove/edit the overly permissive policy**, paying attention to ownership/GitOps.
 
-## 3. Danh sách rỗng và rule rỗng: khác nhau rất lớn
+## 3. Empty lists vs. empty rules: a huge difference
 
-Đây là nhóm lỗi cú pháp có thể biến một policy hạn chế thành policy mở rộng.
+This category of syntax errors can turn a restrictive policy into an expansive one.
 
-### 3.1. Deny tất cả ingress cho Pod được chọn
+### 3.1. Deny all ingress for selected Pods
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -165,9 +165,9 @@ spec:
   ingress: []
 ```
 
-Policy này không có rule ingress cho phép. Nếu không có policy khác mở thêm, **mọi inbound traffic được NetworkPolicy quản lý tới Pod trong namespace bị chặn**, còn egress không bị policy này cách ly.
+This policy has no ingress allow rules. If no other policy opens additional access, **all NetworkPolicy-governed inbound traffic to Pods in the namespace is blocked**, while egress is not isolated by this policy.
 
-### 3.2. Deny tất cả egress
+### 3.2. Deny all egress
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -181,9 +181,9 @@ spec:
   egress: []
 ```
 
-Lúc này Pod không được NetworkPolicy cho phép gửi egress tới điểm đến nào, **trừ những ngoại lệ/hành vi giao tiếp không thuộc phạm vi chuẩn và cách thực thi CNI**. Hãy đặc biệt xem DNS, control-plane dependencies, telemetry và cloud services trước khi áp dụng.
+Now Pods are not allowed by NetworkPolicy to send egress to any destination, **except exceptions/communication behaviors outside standard scope and CNI enforcement**. Pay special attention to DNS, control-plane dependencies, telemetry, and cloud services before applying.
 
-### 3.3. Một rule `{}` không phải deny
+### 3.3. A `{}` rule is not deny
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -198,23 +198,23 @@ spec:
     - {}
 ```
 
-Rule `- {}` không giới hạn peer hay port, nên **cho phép mọi ingress thuộc phạm vi NetworkPolicy quản lý** tới các Pod được chọn. Nó khác hoàn toàn `ingress: []`.
+The `- {}` rule imposes no peer or port restrictions, so it **allows all ingress within NetworkPolicy scope** to selected Pods. It is completely different from `ingress: []`.
 
-| Cấu hình | Ý nghĩa đối với hướng đã chọn |
+| Configuration | Meaning for the selected direction |
 | --- | --- |
-| `ingress: []` | Không có rule allow ingress |
-| `ingress: - {}` | Một rule cho phép ingress từ mọi peer trên mọi port/protocol được hỗ trợ |
-| `egress: []` | Không có rule allow egress |
-| `egress: - {}` | Một rule cho phép egress tới mọi đích trên mọi port/protocol được hỗ trợ |
-| Bỏ `ports` trong một rule cho phép | Rule đó không giới hạn cổng |
-| `ports: []` trong một rule cho phép | Không có giới hạn cổng, tương tự bỏ trường ports |
-| Bỏ `from`/`to` trong một rule cho phép | Không giới hạn peer |
+| `ingress: []` | No ingress allow rules |
+| `ingress: - {}` | One rule allowing ingress from all peers on all supported ports/protocols |
+| `egress: []` | No egress allow rules |
+| `egress: - {}` | One rule allowing egress to all destinations on all supported ports/protocols |
+| Omit `ports` in an allow rule | That rule does not restrict ports |
+| `ports: []` in an allow rule | No port restriction, equivalent to omitting `ports` |
+| Omit `from`/`to` in an allow rule | Does not restrict peers |
 
-Khi review manifest, cần nhìn cả **cấp độ list** lẫn **cấp độ phần tử của list**. Một dấu gạch ngang sai vị trí có thể đảo ngược chủ đích.
+When reviewing manifests, inspect both **the list level** and **the list-item level**. A misplaced dash can invert the intent.
 
-## 4. Quy tắc cổng và giao thức trong `ports`
+## 4. Port and protocol rules in `ports`
 
-Một `NetworkPolicyPort` có các trường:
+A `NetworkPolicyPort` has these fields:
 
 ```yaml
 ports:
@@ -222,22 +222,22 @@ ports:
     port: 8080
 ```
 
-Trong đó:
+Where:
 
-- `protocol`: `TCP`, `UDP` hoặc `SCTP`; nếu không khai báo thường mặc định là **`TCP`**.
-- `port`: **cổng số** (1–65535) hoặc **tên cổng** hợp lệ.
-- `endPort`: **số cổng kết thúc** của dải liên tiếp, khi `port` là số; hai đầu của dải được tính vào.
-- Nếu rule không có `ports`, nó không bị giới hạn theo cổng/giao thức.
+- `protocol`: `TCP`, `UDP`, or `SCTP`; if omitted, defaults to **`TCP`**.
+- `port`: **numeric port** (1–65535) or valid **port name**.
+- `endPort`: **ending port number** of a contiguous range when `port` is numeric; inclusive of both endpoints.
+- If a rule omits `ports`, it is unrestricted by port/protocol.
 
-### 4.1. Cho phép nhiều cổng, nhiều protocol
+### 4.1. Allowing multiple ports, multiple protocols
 
-Giả sử Pod backend mở:
+Suppose a backend Pod opens:
 
-- TCP 8080 cho HTTP ứng dụng.
-- TCP 9090 cho metrics nội bộ.
-- UDP 8125 cho một giao thức telemetry giả định.
+- TCP 8080 for application HTTP.
+- TCP 9090 for internal metrics.
+- UDP 8125 for a hypothetical telemetry protocol.
 
-Một rule có thể nêu:
+A rule can list:
 
 ```yaml
 ports:
@@ -249,11 +249,11 @@ ports:
     port: 8125
 ```
 
-Mỗi phần tử cho phép **một protocol/cổng đích**; cùng số port giữa TCP và UDP là hai luồng khác nhau. `TCP/8080` **không đồng nghĩa** `UDP/8080`.
+Each item allows **one destination protocol/port**; the same port number across TCP and UDP constitutes two distinct flows. `TCP/8080` **does not imply** `UDP/8080`.
 
-**Quan trọng:** nếu cả ba cổng có mức nhạy cảm khác nhau, đừng đặt chung trong một rule từ cùng tập client chỉ cho tiện. Hãy dùng các rule/policy khác nhau theo identity/role của peer.
+**Important:** if the three ports have different sensitivity levels, do not group them in one rule from the same set of clients just for convenience. Use separate rules/policies matching each peer's identity/role.
 
-### 4.2. Rule chia theo nhóm caller và port
+### 4.2. Rules split by caller group and port
 
 ```yaml
 ingress:
@@ -273,19 +273,19 @@ ingress:
         port: 9090
 ```
 
-Mẫu này có ý nghĩa:
+Meaning of this pattern:
 
-- `role=frontend` được tới TCP/8080.
-- `role=monitoring` được tới TCP/9090.
-- Không phải mọi caller được tới cả hai cổng.
+- `role=frontend` can reach TCP/8080.
+- `role=monitoring` can reach TCP/9090.
+- Not every caller can reach both ports.
 
-Nếu một Pod mang **cả hai label phù hợp**, hoặc một policy khác mở rộng quyền, Pod có thể được phép trên cả hai cổng. Hãy đọc **hợp quyền của tất cả policy**, không chỉ một YAML.
+If a Pod carries **both matching labels**, or another policy expands access, the Pod may be permitted on both ports. Read the **union of permissions across all policies**, not just a single YAML.
 
-## 5. TCP, UDP và SCTP: điểm giống và khác
+## 5. TCP, UDP, and SCTP: similarities and differences
 
 ### 5.1. TCP
 
-TCP là giao thức kết nối, thường dùng cho HTTP/HTTPS, gRPC, PostgreSQL, Redis và nhiều dịch vụ khác. Ví dụ:
+TCP is a connection-oriented protocol commonly used for HTTP/HTTPS, gRPC, PostgreSQL, Redis, and many other services. Example:
 
 ```yaml
 ports:
@@ -293,13 +293,13 @@ ports:
     port: 5432
 ```
 
-Policy này cho phép **kết nối TCP tới cổng đích 5432** đối với peer được chọn, **không có nghĩa PostgreSQL đã bật TLS, xác thực hoặc phân quyền dữ liệu**.
+This policy allows **TCP connections to destination port 5432** for selected peers; **it does not mean PostgreSQL has TLS, authentication, or data authorization enabled**.
 
-Lưu lượng phản hồi của một kết nối đã được phép thường được CNI xử lý bằng cơ chế theo dõi trạng thái kết nối. Không phải tạo rule “mở toàn bộ cổng nguồn ngẫu nhiên” cho từng TCP response; nhưng phải kiểm tra khả năng thực thi khi dùng giao thức/tunnel đặc biệt.
+Return traffic for an already allowed connection is usually handled by the CNI via connection state tracking. You do not need to create a rule “opening all random source ports” for every TCP response, though enforcement must be verified when using special protocols/tunnels.
 
 ### 5.2. UDP
 
-UDP dùng cho DNS, một số telemetry, QUIC/HTTP/3, streaming hoặc giao thức ứng dụng riêng.
+UDP is used for DNS, certain telemetry, QUIC/HTTP/3, streaming, or custom application protocols.
 
 ```yaml
 ports:
@@ -307,13 +307,13 @@ ports:
     port: 53
 ```
 
-Cho phép UDP/53 không đảm bảo tên được phân giải: còn cần **đúng đích DNS**, service/pod DNS hoạt động và đường phản hồi. Một số truy vấn DNS có thể dùng **TCP/53** (ví dụ khi dữ liệu lớn, fallback, zone operations hoặc tùy resolver), vì vậy khi thiết kế DNS egress thường cân nhắc cả **UDP và TCP cổng 53**.
+Allowing UDP/53 does not guarantee names resolve: you also need the **right DNS target**, healthy DNS service/pods, and return path. Some DNS queries may use **TCP/53** (e.g., large payloads, fallback, zone operations, or depending on resolver), so DNS egress designs typically account for **both UDP and TCP port 53**.
 
-Đối với UDP không có handshake TCP, việc gửi một datagram thành công **không chứng minh server nhận và xử lý**; test cần xác minh response hoặc metric ở phía đích.
+For connectionless UDP without a TCP handshake, successfully sending a datagram **does not prove the server received and processed it**; tests must verify responses or metrics on the destination side.
 
 ### 5.3. SCTP
 
-SCTP là giao thức truyền tải phục vụ một số ứng dụng viễn thông/chuyên biệt. Kubernetes NetworkPolicy API có giá trị `SCTP`:
+SCTP is a transport protocol used in telecommunications and specialized applications. Kubernetes NetworkPolicy API supports `SCTP`:
 
 ```yaml
 ports:
@@ -321,19 +321,19 @@ ports:
     port: 5000
 ```
 
-Tuy nhiên **không phải mọi CNI, kernel, node image, cloud firewall hoặc load balancer hỗ trợ SCTP**. API accept không chứng minh đường dữ liệu SCTP sẽ được lọc hoặc chuyển tiếp đúng. Cần xác nhận feature trong **cluster và dataplane hiện tại**, rồi kiểm thử bằng client/server SCTP được ủy quyền.
+However, **not every CNI, kernel, node image, cloud firewall, or load balancer supports SCTP**. API acceptance does not prove SCTP datapaths will be filtered or forwarded properly. Confirm the feature on **your current cluster and dataplane**, then test with authorized SCTP clients/servers.
 
-### 5.4. Những giao thức khác nằm ngoài trường `protocol`
+### 5.4. Other protocols outside the `protocol` field
 
-`NetworkPolicyPort.protocol` chuẩn **không có giá trị `ICMP`, `ICMPv6` hoặc `ANY`**. Nếu bạn cần chính sách theo ICMP type/code, GRE, ESP, ARP hoặc protocol đặc biệt, NetworkPolicy chuẩn không có mô hình đầy đủ cho yêu cầu đó.
+Standard `NetworkPolicyPort.protocol` **has no `ICMP`, `ICMPv6`, or `ANY` values**. If you need policies by ICMP type/code, GRE, ESP, ARP, or special protocols, standard NetworkPolicy lacks a complete model for that requirement.
 
-Một số CNI có extension cho ICMP/FQDN/L7, nhưng extension là **đặc thù implementation**, không thể giả định chạy trên mọi cluster. Việc traffic không phải TCP/UDP/SCTP được xử lý thế nào dưới policy cách ly có thể phụ thuộc plugin; **không dùng ping thành công/thất bại làm bằng chứng duy nhất về HTTP policy**.
+Some CNIs offer extensions for ICMP/FQDN/L7, but extensions are **implementation-specific** and cannot be assumed across every cluster. How non-TCP/UDP/SCTP traffic is handled under an isolating policy can depend on the plugin; **do not use ping success/failure as sole evidence of HTTP policy**.
 
-## 6. Cổng số, cổng có tên và `endPort`
+## 6. Numeric ports, named ports, and `endPort`
 
-### 6.1. Cổng số
+### 6.1. Numeric ports
 
-Ví dụ:
+Example:
 
 ```yaml
 ingress:
@@ -342,11 +342,11 @@ ingress:
         port: 8080
 ```
 
-Ở đây port được hiểu là **cổng đích trên kết nối tới Pod**, không phải cổng nguồn ngẫu nhiên mà client dùng để mở TCP connection.
+Here, port refers to the **destination port on incoming connections to the Pod**, not the random ephemeral source port the client uses to open a TCP connection.
 
-### 6.2. Cổng có tên
+### 6.2. Named ports
 
-Pod container có thể khai báo:
+A Pod container can declare:
 
 ```yaml
 containers:
@@ -358,7 +358,7 @@ containers:
         protocol: TCP
 ```
 
-Policy ingress có thể tham chiếu:
+An ingress policy can reference:
 
 ```yaml
 ports:
@@ -366,15 +366,15 @@ ports:
     port: web
 ```
 
-`web` được hiểu như tên cổng tương ứng ở **Pod đích được policy bảo vệ**. Ưu điểm là khi tên `web` giữ nguyên nhưng container port thay đổi hợp lệ, rule có thể tiếp tục dùng tên thay vì hard-code số, với điều kiện CNI thực thi named ports đúng.
+`web` is resolved as the matching port name on **target Pods protected by the policy**. The benefit is that if the name `web` stays constant while the container port changes legitimately, the rule can keep using the name instead of hardcoding a number, provided the CNI enforces named ports properly.
 
-**Không nhầm:** `port: web` của NetworkPolicy không có nghĩa “cho phép mọi kết nối tới Service tên web”. Đây là **tên container port**, không phải tên Service. Trong manifest lab, named port `web` sẽ tương ứng **TCP/8080** của container receiver.
+**Do not confuse:** `port: web` in NetworkPolicy does not mean “allow all connections to a Service named `web`.” This is the **container port name**, not a Service name. In the lab manifest, named port `web` corresponds to **TCP/8080** on the receiving container.
 
-Với **egress named port**, việc ánh xạ thường gắn với **Pod đích**. Kết nối tới IP ngoài cluster hoặc `ipBlock` không có Pod đích/port-name rõ ràng có thể không mang ý nghĩa bạn mong đợi; nên dùng **cổng số** khi cho phép egress tới endpoint ngoài.
+For **egress named ports**, resolution typically ties to **target Pods**. Connections to out-of-cluster IPs or `ipBlock` lack clear target Pod/port names and may not behave as expected; use **numeric ports** when allowing egress to external endpoints.
 
-### 6.3. Dải cổng bằng `endPort`
+### 6.3. Port ranges with `endPort`
 
-Ví dụ ứng dụng thật có ba cổng TCP liên tiếp:
+Suppose a real application exposes three consecutive TCP ports:
 
 ```yaml
 ports:
@@ -383,23 +383,23 @@ ports:
     endPort: 8082
 ```
 
-Rule trên mô tả cổng **8080, 8081 và 8082**, bao gồm hai đầu. Không có ba lần rule riêng nếu CNI hỗ trợ `endPort`.
+The rule describes ports **8080, 8081, and 8082**, inclusive of both ends. You don't need three separate rule items if the CNI supports `endPort`.
 
-Các quy tắc quan trọng:
+Key rules:
 
-1. `endPort` là **số nguyên lớn hơn hoặc bằng `port`**.
-2. `port` **phải là cổng số** khi dùng `endPort`, không dùng `port: web` đi với `endPort`.
-3. Không vượt miền giá trị port hợp lệ 1–65535.
-4. `endPort` chỉ mở rộng **dải số port**, không mở rộng tới protocol khác hoặc peer khác.
-5. **Support ở API/server không đồng nghĩa CNI hỗ trợ enforcement endPort**; kiểm tra plugin trước khi production.
+1. `endPort` is an **integer greater than or equal to `port`**.
+2. `port` **must be a numeric port** when using `endPort`; do not use `port: web` with `endPort`.
+3. Stay within the valid port range 1–65535.
+4. `endPort` expands only the **numeric port range**, not across protocols or peers.
+5. **API/server support does not mean the CNI enforces `endPort`**; check your plugin before production.
 
-**Không mở dải rộng như 1–65535 vì “dễ cấu hình”.** Tập port càng rộng thì diện tích tấn công càng lớn, nhất là khi process thay đổi hoặc một container mới vô tình lắng nghe cổng chưa được xét duyệt.
+**Do not open wide ranges like 1–65535 just for “easy configuration.”** The wider the port set, the larger the attack surface, especially if processes change or a new container accidentally listens on an unreviewed port.
 
-## 7. Service `port`, `targetPort` và cổng mà NetworkPolicy xét
+## 7. Service `port`, `targetPort`, and the port evaluated by NetworkPolicy
 
-Đây là nguồn lỗi phổ biến khi ứng dụng được Service expose một cổng khác với cổng thực tế của Pod.
+This is a frequent source of bugs when an application is exposed by a Service on a different port than the Pod's actual port.
 
-Giả sử:
+Suppose:
 
 ```yaml
 apiVersion: v1
@@ -416,9 +416,9 @@ spec:
       protocol: TCP
 ```
 
-Backend thực sự lắng nghe **TCP/8080**; client gọi `http://orders:80`. Service dataplane chuyển kết nối đến Pod endpoint với cổng đích **8080**.
+The backend actually listens on **TCP/8080**; clients call `http://orders:80`. The Service dataplane forwards connections to Pod endpoints with destination port **8080**.
 
-Vì NetworkPolicy áp dụng cho **kết nối tới Pod**, rule ingress thông thường cần cho phép **cổng đích container là 8080**, không phải Service port 80:
+Because NetworkPolicy applies to **connections reaching Pods**, the ingress rule normally needs to allow **container destination port 8080**, not Service port 80:
 
 ```yaml
 ingress:
@@ -431,40 +431,40 @@ ingress:
         port: 8080
 ```
 
-Hoặc dùng `port: web` nếu Pod backend khai báo named container port `web=8080`.
+Or use `port: web` if the backend Pod declares named container port `web=8080`.
 
-### 7.1. Bảng ánh xạ cổng
+### 7.1. Port mapping table
 
-| Thuộc tính | Ví dụ | Có ý nghĩa tại đâu? |
+| Property | Example | Where does it apply? |
 | --- | --- | --- |
-| Client URL | `http://orders:80` | Client kết nối Service DNS/VIP cổng 80 |
-| `Service.spec.ports[].port` | `80` | Cổng frontend của Service |
-| `Service.spec.ports[].targetPort` | `8080` hoặc `web` | Cổng endpoint Pod nhận traffic |
-| `Pod.spec.containers[].ports[].containerPort` | `8080` | Khai báo cổng container; không tự mở socket |
-| `NetworkPolicy.ingress[].ports[].port` | `8080` hoặc `web` | Port đích được phép tới Pod |
-| TCP source port của client | Ví dụ `49152` | Cổng tạm do client chọn, **không phải port cần mở trong rule ingress** |
+| Client URL | `http://orders:80` | Client connects to Service DNS/VIP port 80 |
+| `Service.spec.ports[].port` | `80` | Frontend port of the Service |
+| `Service.spec.ports[].targetPort` | `8080` or `web` | Pod endpoint port receiving traffic |
+| `Pod.spec.containers[].ports[].containerPort` | `8080` | Container port declaration; does not open a socket by itself |
+| `NetworkPolicy.ingress[].ports[].port` | `8080` or `web` | Allowed destination port to the Pod |
+| Client TCP source port | e.g. `49152` | Ephemeral port picked by client, **not a port to open in ingress rules** |
 
-**Lưu ý về thời điểm NAT:** IP đích và quá trình đánh giá egress `ipBlock`/Service VIP có thể khác nhau giữa CNI/dataplane. Bảng trên mô tả ý nghĩa chung của **ingress destination port tại Pod**, không phải quy tắc tuyệt đối về thứ tự iptables/eBPF/NAT trong mọi nền tảng.
+**Note on NAT timing:** destination IPs and evaluation of egress `ipBlock`/Service VIPs can differ across CNIs/dataplanes. The table above describes the general meaning of **ingress destination port at the Pod**, not an absolute rule for iptables/eBPF/NAT ordering across every platform.
 
-### 7.2. Container port declaration không thay khả năng lắng nghe
+### 7.2. Container port declaration does not replace listening
 
-`containerPort: 8080` chỉ là metadata có ích cho đặt tên, Service và tooling. Ứng dụng phải thực sự bind socket tới địa chỉ/cổng đúng. Một Pod có cổng được policy cho phép vẫn có thể trả **connection refused** vì process chưa listen; đây là lỗi khác với packet bị policy drop.
+`containerPort: 8080` is merely helpful metadata for naming, Services, and tooling. The application must actually bind a socket to the right address/port. A Pod whose port is allowed by policy can still return **connection refused** if no process is listening; that is a different failure from packets dropped by policy.
 
-### 7.3. Đừng dùng port-forward để chứng minh NetworkPolicy
+### 7.3. Do not use port-forward to prove NetworkPolicy
 
-`kubectl port-forward` đi qua cơ chế API server/kubelet/tunnel, không giống traffic từ một Pod client bình thường qua CNI. Kết quả port-forward thành công **không xác nhận** NetworkPolicy trên đường **Pod A → Service/Pod B** cho phép kết nối.
+`kubectl port-forward` goes through API server/kubelet/tunneling mechanisms rather than normal client-Pod traffic through the CNI. A successful `port-forward` **does not confirm** NetworkPolicy on the **Pod A → Service/Pod B** path allows connections.
 
-Để kiểm chứng, nên chạy client trong Pod test riêng và gửi TCP/UDP traffic thực trong cluster.
+To verify, run the client inside a separate test Pod and send real TCP/UDP traffic in the cluster.
 
-## 8. Giới hạn peer bằng Pod, namespace và CIDR
+## 8. Restricting peers by Pod, namespace, and CIDR
 
-Một rule `from` (ingress) hoặc `to` (egress) có thể kết hợp:
+A `from` (ingress) or `to` (egress) rule can combine:
 
-- `podSelector`: chọn Pod theo label.
-- `namespaceSelector`: chọn namespace theo label.
-- `ipBlock`: chọn IP/CIDR, có thể có `except`.
+- `podSelector`: selects Pods by label.
+- `namespaceSelector`: selects namespaces by label.
+- `ipBlock`: selects IPs/CIDRs, optionally with `except`.
 
-### 8.1. Chỉ Pod trong cùng namespace
+### 8.1. Pods in the same namespace only
 
 ```yaml
 ingress:
@@ -477,9 +477,9 @@ ingress:
         port: 8080
 ```
 
-Khi chỉ có `podSelector` trong `from` mà không có `namespaceSelector`, nó chọn các Pod **ở cùng namespace với NetworkPolicy**.
+When only `podSelector` is in `from` without `namespaceSelector`, it selects Pods **in the same namespace as the NetworkPolicy**.
 
-### 8.2. Kết hợp namespaceSelector **và** podSelector: phép AND
+### 8.2. Combining `namespaceSelector` **and** `podSelector`: AND
 
 ```yaml
 ingress:
@@ -495,9 +495,9 @@ ingress:
         port: 8080
 ```
 
-**Cả hai selector trong cùng một phần tử peer** nghĩa là Pod phải vừa có `role=frontend` **và** ở namespace mang `networking.example.com/team=shop`.
+**Both selectors in the same peer element** means the Pod must both have `role=frontend` **and** be in a namespace carrying `networking.example.com/team=shop`.
 
-### 8.3. Hai phần tử peer: phép OR
+### 8.3. Two peer elements: OR
 
 ```yaml
 ingress:
@@ -513,14 +513,14 @@ ingress:
         port: 8080
 ```
 
-Hai phần tử trong list `from` có nghĩa:
+Two elements in the `from` list mean:
 
-- **Mọi Pod** trong namespace có label team=shop **HOẶC**
-- Những Pod `role=frontend` trong **namespace hiện tại**.
+- **All Pods** in namespaces with `team=shop` **OR**
+- `role=frontend` Pods in **the current namespace**.
 
-Nó **rộng hơn** ví dụ AND. **Một dấu `-` khác vị trí có thể thay đổi ranh giới tin cậy rất lớn.**
+It is **broader** than the AND example. **A single `-` dash in a different position can drastically alter the trust boundary.**
 
-### 8.4. Giới hạn theo IP/CIDR
+### 8.4. Restricting by IP/CIDR
 
 ```yaml
 egress:
@@ -534,47 +534,47 @@ egress:
         port: 443
 ```
 
-Đây là **địa chỉ dành cho tài liệu**, không phải allowlist production. Rule minh họa cho phép TCP/443 tới phần `198.51.100.0/24` **không thuộc** `198.51.100.128/25`.
+These are **documentation addresses**, not a production allowlist. The illustrative rule allows TCP/443 to the portion of `198.51.100.0/24` **not belonging to** `198.51.100.128/25`.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `except` chỉ loại **dải con** của `cidr`, không phải một rule deny áp dụng toàn cluster.
-- `ipBlock` phù hợp khi cần định nghĩa dải **đích bên ngoài** có địa chỉ có ý nghĩa ổn định; tránh dùng nó để xác thực identity các Pod vốn có IP thay đổi.
-- Trên mạng có NAT/Service VIP, **thời điểm dịch địa chỉ** và cách CNI nhận diện `ipBlock` có thể làm kết quả khác nhau theo nền tảng.
-- `namespaceSelector`/`podSelector` thường phù hợp hơn IP cứng cho traffic giữa các workload Kubernetes.
+- `except` only excludes **subranges** of `cidr`, not a cluster-wide deny rule.
+- `ipBlock` fits when defining **external destination** ranges with stable meaningful addresses; avoid using it to verify identities of Pods whose IPs change.
+- On networks with NAT/Service VIPs, **address translation timing** and how the CNI recognizes `ipBlock` can vary by platform.
+- `namespaceSelector`/`podSelector` are generally better than hardcoded IPs for traffic between Kubernetes workloads.
 
-### 8.5. Có thể nhầm label với danh tính bảo mật
+### 8.5. Confusing labels with security identity
 
-Một policy dùng `role: frontend` chỉ thực sự tạo ranh giới nếu **không phải mọi người dùng đều được sửa label để tự nhận vai trò**. Người có quyền tạo Pod tùy ý trong namespace hoặc patch nhãn Pod/namespace có thể làm một Pod khớp selector nếu không có admission/ownership phù hợp.
+A policy using `role: frontend` only forms a real boundary if **not every user can edit labels to claim that role**. Someone with permission to create arbitrary Pods in the namespace or patch Pod/namespace labels can make a Pod match the selector without proper admission/ownership controls.
 
-NetworkPolicy theo label không thay Kubernetes RBAC, admission và quản lý danh tính ứng dụng. Với yêu cầu multi-tenant nhạy cảm, phải xác định **ai được quyền thay label tạo ra quyền mạng**.
+Label-based NetworkPolicy does not replace Kubernetes RBAC, admission, and application identity management. For sensitive multi-tenant requirements, identify **who has permission to modify labels that grant network access**.
 
-## 9. Egress default-deny và bài toán DNS
+## 9. Egress default-deny and the DNS problem
 
-Một workload được chặn mọi egress cũng không thể tùy ý kết nối tới **DNS server** để tìm địa chỉ Service, trừ khi CNI có ngoại lệ hoặc đã có rule khác mở luồng.
+A workload blocked from all egress also cannot arbitrarily connect to **DNS servers** to look up Service addresses, unless the CNI has an exception or another rule opens the flow.
 
-### 9.1. Tại sao phải cho phép DNS?
+### 9.1. Why must DNS be allowed?
 
-Client thực hiện:
+Client executes:
 
 ```text
 GET http://orders.shop.svc.cluster.local:80/
           │
-          ├── DNS query tới CoreDNS hoặc NodeLocal DNSCache
+          ├── DNS query to CoreDNS or NodeLocal DNSCache
           │
-          └── TCP connection tới Service/Pod backend
+          └── TCP connection to Service/backend Pod
 ```
 
-Hai luồng khác nhau:
+Two distinct flows:
 
-1. DNS client → DNS server, thường UDP/53, đôi khi TCP/53.
-2. Client → ứng dụng backend, ví dụ TCP/8080 hoặc frontend Service port tương ứng.
+1. DNS client → DNS server, typically UDP/53, sometimes TCP/53.
+2. Client → backend application, e.g., TCP/8080 or corresponding frontend Service port.
 
-Cho phép TCP/8080 tới Pod backend **không tự cho phép DNS/53**. Nếu DNS bị chặn, lệnh `curl http://orders` thất bại vì không tìm được tên, dễ bị hiểu nhầm là Service không hoạt động.
+Allowing TCP/8080 to the backend Pod **does not automatically allow DNS/53**. If DNS is blocked, `curl http://orders` fails unable to resolve the name, easily mistaken for an inactive Service.
 
-### 9.2. Ví dụ chỉ mở DNS tới CoreDNS có nhãn đã kiểm chứng
+### 9.2. Example opening DNS only to verified labeled CoreDNS
 
-Giả sử cluster dùng CoreDNS Pods trong namespace có label chuẩn `kubernetes.io/metadata.name=kube-system` và CoreDNS Pod có label `k8s-app=kube-dns`:
+Suppose the cluster runs CoreDNS Pods in a namespace with standard label `kubernetes.io/metadata.name=kube-system` and CoreDNS Pods carry `k8s-app=kube-dns`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -602,38 +602,38 @@ spec:
           port: 53
 ```
 
-Đây là **mẫu phụ thuộc nhãn thực tế**:
+This is a **pattern dependent on real labels**:
 
-- Không phải mọi cluster sử dụng nhãn `k8s-app=kube-dns`.
-- DNS có thể chạy qua **NodeLocal DNSCache** ở địa chỉ node-local/hostNetwork, và cách NetworkPolicy xử lý luồng đó có thể khác.
-- Một số hệ thống dùng DNS proxy/CNI DNS policy hoặc resolver ngoài namespace `kube-system`.
-- DNS Service VIP và đường NAT có thể làm việc lọc theo endpoint thay đổi theo implementation.
+- Not every cluster uses `k8s-app=kube-dns`.
+- DNS may run via **NodeLocal DNSCache** at a node-local/`hostNetwork` address, and NetworkPolicy handling for that flow can differ.
+- Some systems use DNS proxies/CNI DNS policies or resolvers outside namespace `kube-system`.
+- DNS Service VIPs and NAT paths can alter endpoint filtering depending on the implementation.
 
-**Không apply nguyên mẫu trước khi kiểm tra DNS architecture/labels bằng quyền đọc được cấp.** Hãy xác minh luồng thực tế tới DNS server của Pod rồi viết policy tương ứng, thay vì mở `UDP/53` tới toàn Internet cho tiện.
+**Do not apply the template verbatim before checking DNS architecture/labels with granted read permissions.** Verify the actual flow to the Pod's DNS server and write the corresponding policy, instead of opening `UDP/53` to the entire Internet for convenience.
 
-### 9.3. DNS được phép không có nghĩa mọi tên miền được phép
+### 9.3. Allowing DNS does not mean every domain is allowed
 
-Policy trên cho client hỏi DNS server, **không tự quyết định được FQDN nào hợp lệ**. NetworkPolicy chuẩn không có trường “`to: example.com`”.
+The policy above lets the client query the DNS server; **it does not determine which FQDNs are valid**. Standard NetworkPolicy has no “`to: example.com`” field.
 
-Nếu yêu cầu nghiệp vụ là “chỉ được kết nối API `payments.example.com` qua HTTPS”, cần cân nhắc **FQDN-aware policy của CNI**, egress proxy, service mesh hoặc application gateway được quản trị, bao gồm vấn đề DNS cache, IP thay đổi, CDN, SNI và HTTP Host. **Không dùng allow toàn bộ TCP/443** rồi gọi đó là kiểm soát domain.
+If the business requirement is “only allow connecting to the `payments.example.com` API over HTTPS,” consider **CNI FQDN-aware policies**, egress proxies, service meshes, or managed application gateways, including DNS caching, IP rotation, CDNs, SNI, and HTTP Host considerations. **Do not allow all TCP/443** and call that domain control.
 
-### 9.4. Kết nối cần cả hai phía cho phép
+### 9.4. Connections need both sides to allow
 
-Ví dụ Pod A trong namespace `client` bị Egress-isolated, Pod B trong `server` bị Ingress-isolated:
+For example, Pod A in namespace `client` is Egress-isolated, Pod B in `server` is Ingress-isolated:
 
 ```text
 Client A → TCP/8080 → Server B
      │                     │
      └─ Egress allow?      └─ Ingress allow?
 
-           Cả hai đều phải cho phép nếu đều bị isolate.
+           Both must allow if both are isolated.
 ```
 
-Một bên cho phép không bù được bên kia đang chặn. Đọc mọi policy chọn **Pod nguồn** và **Pod đích**, không chỉ policy trong namespace server.
+One side allowing cannot compensate for the other side blocking. Read all policies selecting **the source Pod** and **the destination Pod**, not just policies in the server's namespace.
 
-## 10. Những giới hạn quan trọng của NetworkPolicy chuẩn
+## 10. Important limitations of standard NetworkPolicy
 
-### 10.1. Không kiểm soát trực tiếp HTTP/gRPC method, path và header
+### 10.1. Does not directly control HTTP/gRPC methods, paths, and headers
 
 ```text
 TCP/8080 allowed
@@ -643,85 +643,85 @@ TCP/8080 allowed
  └── DELETE /admin/accounts
 ```
 
-NetworkPolicy không phân biệt bốn request trên nếu chúng dùng cùng **địa chỉ peer, cổng và giao thức**. Muốn phân quyền endpoint, cần authentication/authorization trong ứng dụng hoặc API gateway/service mesh có policy L7 phù hợp.
+NetworkPolicy does not distinguish these four requests if they use the same **peer addresses, port, and protocol**. To authorize endpoints, use authentication/authorization in the application or an API gateway/service mesh with appropriate L7 policies.
 
-### 10.2. Không kiểm chứng danh tính TLS hoặc JWT
+### 10.2. Does not verify TLS identities or JWTs
 
-Cho phép TCP/443 **không có nghĩa** certificate hợp lệ, client đã xác thực hoặc user được phép đọc dữ liệu. TLS handshake, certificate SAN/SNI, mTLS và JWT/role authorization đều cần giải pháp ở lớp khác.
+Allowing TCP/443 **does not mean** the certificate is valid, the client is authenticated, or the user is allowed to read data. TLS handshakes, certificate SAN/SNI, mTLS, and JWT/role authorization all require solutions at other layers.
 
-### 10.3. Không có deny ưu tiên hoặc thứ tự rule
+### 10.3. No priority denies or rule ordering
 
-Không thể viết một NetworkPolicy chuẩn kiểu “deny mọi ingress nhưng override bằng allow khác có priority” theo mô hình firewall priority. Quy tắc là **hợp của allow**. Một policy mở nhầm sẽ mở thêm luồng kể cả khi default-deny vẫn tồn tại.
+You cannot write a standard NetworkPolicy like “deny all ingress but override with another allow of higher priority” in a firewall-priority model. The rule is the **union of allows**. A misconfigured permissive policy still opens flows even while default-deny remains.
 
-### 10.4. ICMP và các gói không phải TCP/UDP/SCTP
+### 10.4. ICMP and non-TCP/UDP/SCTP packets
 
-NetworkPolicy v1 không có rule `protocol: ICMP` hoặc policy cho ICMP type/code. Hành vi đối với ICMP, ARP, một số traffic node và các giao thức đặc biệt phụ thuộc CNI/kernel; không suy ra “ping thất bại nghĩa HTTP được chặn” hoặc ngược lại.
+NetworkPolicy v1 has no `protocol: ICMP` rule or ICMP type/code policies. Behavior for ICMP, ARP, certain node traffic, and special protocols depends on the CNI/kernel; do not deduce “ping failed means HTTP is blocked” or vice versa.
 
-### 10.5. `hostNetwork`, node-local và system traffic
+### 10.5. `hostNetwork`, node-local, and system traffic
 
-Một số nguồn/đích đặc biệt không được bảo vệ theo đúng kiểu **Pod-to-Pod thông thường**:
+Certain special sources/destinations are not protected identically to **regular Pod-to-Pod traffic**:
 
-- Pod `hostNetwork: true` chia sẻ network namespace với node; CNI có thể áp dụng policy theo cách khác, hoặc không phân biệt peer như Pod riêng.
-- Traffic trực tiếp từ/to **node chạy Pod** có những ngoại lệ và hành vi theo tiêu chuẩn/nền tảng; NetworkPolicy không thay host firewall.
-- Kubelet probes, node-local DNS, CNI agents, CSI, API server, mesh sidecars hoặc cloud metadata endpoint có thể đi qua các đường khác.
-- NetworkPolicy không thay security group, firewall VPC, node firewall, Kubernetes RBAC hoặc isolation của runtime.
+- `hostNetwork: true` Pods share the node's network namespace; the CNI may apply policy differently or not distinguish peers like separate Pods.
+- Direct traffic from/to **the node running the Pod** has standard/platform-dependent exceptions and behaviors; NetworkPolicy does not replace host firewalls.
+- Kubelet probes, node-local DNS, CNI agents, CSI, API server, mesh sidecars, or cloud metadata endpoints may traverse different paths.
+- NetworkPolicy does not replace security groups, VPC firewalls, node firewalls, Kubernetes RBAC, or runtime isolation.
 
-**Không thiết kế ranh giới bảo mật host/node chỉ bằng NetworkPolicy chuẩn**. Hãy đọc chính sách nền tảng và kiểm thử đúng flow cần bảo vệ.
+**Do not design host/node security boundaries solely with standard NetworkPolicy**. Read platform policies and test the exact flows you need to protect.
 
-### 10.6. Không đảm bảo cách đánh giá trước/sau NAT ở mọi CNI
+### 10.6. Evaluation before/after NAT is not guaranteed identical across all CNIs
 
-Một số đường kết nối tới Service VIP, NodePort hoặc LoadBalancer đi qua DNAT/SNAT. Nếu `ipBlock` dựa vào IP mà policy implementation thấy **sau khi dịch địa chỉ**, rule có thể không khớp dải IP ban đầu; implementation khác có thể hành xử khác.
+Some connection paths to Service VIP, NodePort, or LoadBalancer go through DNAT/SNAT. If an `ipBlock` relies on the IP seen by the policy implementation **after address translation**, the rule may fail to match the original IP range; another implementation may behave differently.
 
-Trong production, khi muốn chặn theo external CIDR hoặc Service IP, xác minh **chính xác CNI/dataplane đang dùng** và kết quả test. Ưu tiên selector theo Pod/namespace cho traffic nội bộ khi phù hợp.
+In production, when filtering by external CIDR or Service IP, verify the **exact CNI/dataplane in use** and test results. Prefer Pod/namespace selectors for internal traffic where suitable.
 
-### 10.7. IPv4, IPv6 và dual-stack
+### 10.7. IPv4, IPv6, and dual-stack
 
-Một policy dùng `ipBlock.cidr: 10.0.0.0/8` chỉ mô tả IPv4. Khi Pod có IPv6, cần xem IPv6 CIDR/policy behavior tương ứng; không để đường IPv6 vô tình trở thành lối đi ngoài kiểm soát.
+A policy using `ipBlock.cidr: 10.0.0.0/8` describes only IPv4. When Pods have IPv6, check corresponding IPv6 CIDRs/policy behavior; do not leave the IPv6 path accidentally unmonitored.
 
-`podSelector`/`namespaceSelector` giúp chọn workload độc lập với IP cụ thể, nhưng **CNI vẫn phải hỗ trợ và thực thi NetworkPolicy cho IPv6**. Dùng test IPv4 và IPv6 riêng khi cluster dual-stack.
+`podSelector`/`namespaceSelector` select workloads independently of specific IPs, yet **the CNI must still support and enforce NetworkPolicy for IPv6**. Run separate IPv4 and IPv6 tests on dual-stack clusters.
 
-### 10.8. Policy không sửa lỗi cấu hình ứng dụng
+### 10.8. Policies do not fix application misconfiguration
 
-Nếu backend không mở socket, Pod chưa Ready, Service selector sai, EndpointSlice trống hoặc DNS lỗi, việc tạo một allow-all policy có thể **không giải quyết gì** nhưng lại làm hệ thống kém an toàn.
+If the backend is not opening a socket, Pods are NotReady, Service selector is wrong, EndpointSlice is empty, or DNS is broken, creating an allow-all policy may **solve nothing** while making the system less secure.
 
-Luôn chẩn đoán lần lượt: **địa chỉ/selector → endpoint → DNS → Pod listen → NetworkPolicy/CNI → TLS/HTTP/application**.
+Always diagnose in order: **address/selector → endpoint → DNS → Pod listening → NetworkPolicy/CNI → TLS/HTTP/application**.
 
-## 11. Thực hành: cô lập TCP/8080, chặn TCP/9090 và client không được cấp quyền
+## 11. Hands-on: isolating TCP/8080, blocking TCP/9090 and unauthorized clients
 
-Lab này tạo một backend phục vụ **hai cổng TCP** và hai client trong namespace riêng:
+This lab creates a backend serving **two TCP ports** and two clients in a dedicated namespace:
 
-- `policy-web`: Deployment một Pod, ứng dụng HTTP demo lắng nghe `8080` (cổng “web”) và `9090` (cổng “admin” giả).
-- `web-l4`: ClusterIP Service ánh xạ `port 80 → targetPort 8080` và `port 9090 → targetPort 9090`.
-- `policy-approved`: Pod client có nhãn `role=approved-client`.
-- `policy-other`: Pod client có nhãn `role=other-client`.
-- `deny-web-ingress`: policy chặn tất cả ingress tới Pod backend.
-- `allow-approved-web`: policy mở **TCP 8080** cho client đã được gắn nhãn `approved-client`.
+- `policy-web`: a single-Pod Deployment, demo HTTP app listening on `8080` (“web” port) and `9090` (mock “admin” port).
+- `web-l4`: ClusterIP Service mapping `port 80 → targetPort 8080` and `port 9090 → targetPort 9090`.
+- `policy-approved`: client Pod labeled `role=approved-client`.
+- `policy-other`: client Pod labeled `role=other-client`.
+- `deny-web-ingress`: policy blocking all ingress to the backend Pod.
+- `allow-approved-web`: policy opening **TCP 8080** for the client labeled `approved-client`.
 
-Kết quả cần kiểm chứng:
+Expected verification matrix:
 
-| Thời điểm | Client | TCP tới Service `:80` → Pod 8080 | TCP tới Service `:9090` → Pod 9090 |
+| Stage | Client | TCP to Service `:80` → Pod 8080 | TCP to Service `:9090` → Pod 9090 |
 | --- | --- | --- | --- |
-| Trước khi áp dụng NetworkPolicy | Approved | Có thể kết nối | Có thể kết nối |
-| Trước khi áp dụng NetworkPolicy | Other | Có thể kết nối | Có thể kết nối |
-| Sau `deny-web-ingress` | Approved | Bị chặn | Bị chặn |
-| Sau `deny-web-ingress` | Other | Bị chặn | Bị chặn |
-| Sau khi thêm `allow-approved-web` | Approved | **Được phép** | Bị chặn |
-| Sau khi thêm `allow-approved-web` | Other | Bị chặn | Bị chặn |
+| Before applying NetworkPolicy | Approved | Can connect | Can connect |
+| Before applying NetworkPolicy | Other | Can connect | Can connect |
+| After `deny-web-ingress` | Approved | Blocked | Blocked |
+| After `deny-web-ingress` | Other | Blocked | Blocked |
+| After adding `allow-approved-web` | Approved | **Allowed** | Blocked |
+| After adding `allow-approved-web` | Other | Blocked | Blocked |
 
-Đây là **kết quả mục tiêu trên CNI thực thi NetworkPolicy đúng**. Nếu plugin không hỗ trợ policy, bảng kết quả không nhất thiết xảy ra. “Bị chặn” có thể biểu hiện timeout/drop; một số dataplane trả lỗi nhanh, nên không dựa vào một thông báo cụ thể.
+This is the **target outcome on a properly enforcing CNI**. If the plugin lacks policy support, this table will not necessarily hold. “Blocked” may manifest as timeout/drop; some dataplanes fail fast, so do not rely on a single exact error message.
 
-### 11.1. Điều kiện và giới hạn an toàn
+### 11.1. Conditions and safety limits
 
-Bạn cần:
+You need:
 
-- Một cluster/sandbox cho phép tạo namespace, Pod, Deployment, Service và NetworkPolicy.
-- CNI được xác nhận có **thực thi NetworkPolicy ingress**.
-- Quyền xem Pod/EndpointSlice/Events và quyền `pods/exec` trong namespace lab để kiểm tra.
-- Node pull được image `busybox:1.36`.
+- A cluster/sandbox permitting creation of namespaces, Pods, Deployments, Services, and NetworkPolicies.
+- A CNI confirmed to **enforce ingress NetworkPolicy**.
+- Permissions to view Pods/EndpointSlices/Events and `pods/exec` in the lab namespace for testing.
+- Nodes able to pull `busybox:1.36`.
 
-Lab **không** thay CNI, không can thiệp iptables/eBPF/node firewall và không tạo tải lớn. Không chạy trong namespace ứng dụng đang phục vụ người dùng thật.
+The lab does **not** alter the CNI, touch iptables/eBPF/node firewalls, or generate heavy load. Do not run inside a namespace serving real users.
 
-### 11.2. Namespace riêng và quyền cần thiết
+### 11.2. Dedicated namespace and required permissions
 
 ```bash
 kubectl config current-context
@@ -735,9 +735,9 @@ kubectl auth can-i create networkpolicies.networking.k8s.io -n np-l4-lab
 kubectl auth can-i create pods/exec -n np-l4-lab
 ```
 
-Nếu namespace đã tồn tại hoặc thuộc đội khác, chọn tên riêng được phép và thay đồng bộ trong lệnh. **Không tạo RoleBinding cluster-admin để “vượt qua” giới hạn cluster**.
+If the namespace already exists or belongs to another team, choose an authorized dedicated name and replace it consistently in commands. **Do not create a `cluster-admin` RoleBinding to “bypass” cluster limits**.
 
-### 11.3. Tạo file `np-workloads.yaml`
+### 11.3. Creating `np-workloads.yaml`
 
 ```yaml
 apiVersion: apps/v1
@@ -881,15 +881,15 @@ spec:
           drop: ["ALL"]
 ```
 
-**Điểm thiết kế lab:**
+**Lab design notes:**
 
-1. BusyBox `httpd` phục vụ cùng một nội dung demo trên cổng 8080 và 9090; không có thông tin nhạy cảm.
-2. `Service` chuyển `80 → 8080` để kiểm chứng policy phải nhắm **cổng thực của Pod**.
-3. `fsGroup` và `emptyDir` cung cấp thư mục `/tmp` cho container non-root ghi file HTML; không dùng `hostPath`.
-4. Hai client chỉ khác **nhãn role**, không có ServiceAccount API token; nhãn phục vụ mô phỏng policy, **không phải danh tính bảo mật chống giả mạo**.
-5. Nếu cluster có admission khác, Pod có thể bị thay đổi/default tài nguyên hoặc policy; đọc Pod thực để xác minh.
+1. BusyBox `httpd` serves the same demo content on ports 8080 and 9090; no sensitive info.
+2. The `Service` forwards `80 → 8080` to verify the policy must target **the Pod's actual port**.
+3. `fsGroup` and `emptyDir` provide `/tmp` for the non-root container to write HTML; no `hostPath`.
+4. The two clients differ only by **role label**, with no ServiceAccount API tokens; labels simulate policy matching, **not unforgeable security identities**.
+5. If the cluster has additional admission controls, Pods may be mutated/defaulted for resources or policies; read the live Pod to verify.
 
-### 11.4. Dry-run, apply và baseline không có policy
+### 11.4. Dry-run, apply, and policy-free baseline
 
 ```bash
 kubectl -n np-l4-lab apply --dry-run=server -f np-workloads.yaml
@@ -904,7 +904,7 @@ kubectl -n np-l4-lab get endpointslices \
   -l kubernetes.io/service-name=web-l4 -o yaml
 ```
 
-Khi **chưa có NetworkPolicy khác chọn các Pod lab**, kiểm tra kết nối từ cả hai client tới cả hai cổng:
+When **no other NetworkPolicy selects the lab Pods**, test connections from both clients to both ports:
 
 ```bash
 kubectl -n np-l4-lab exec pod/policy-approved -- \
@@ -920,17 +920,17 @@ kubectl -n np-l4-lab exec pod/policy-other -- \
   wget -T 3 -t 1 -qO- http://web-l4:9090/
 ```
 
-Kết quả HTTP thành công thông thường trả về:
+Successful HTTP responses normally return:
 
 ```text
 hello-from-policy-web
 ```
 
-Đây là **kết quả dự kiến**, không phải output từ cluster đã chạy. Nếu một trong bốn kiểm tra baseline không thành công, **dừng lại và sửa nguyên nhân** (DNS, EndpointSlice, image, Pod Ready, CNI, policy khác) trước khi thêm deny policy; nếu không, bạn sẽ không chứng minh được nguyên nhân do NetworkPolicy.
+This is an **expected result**, not output from an already-run cluster. If any of the four baseline checks fail, **stop and fix the cause** (DNS, EndpointSlice, image, Pod Ready, CNI, another policy) before adding a deny policy; otherwise, you cannot prove NetworkPolicy caused the block.
 
-### 11.5. Áp dụng `deny-web-ingress`
+### 11.5. Applying `deny-web-ingress`
 
-Lưu `np-deny.yaml`:
+Save `np-deny.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -946,7 +946,7 @@ spec:
   ingress: []
 ```
 
-Tạo policy:
+Create policy:
 
 ```bash
 kubectl -n np-l4-lab apply --dry-run=server -f np-deny.yaml
@@ -955,7 +955,7 @@ kubectl -n np-l4-lab get networkpolicies
 kubectl -n np-l4-lab describe networkpolicy deny-web-ingress
 ```
 
-Giờ thử lại **cùng phép đo**:
+Now repeat **the same measurements**:
 
 ```bash
 kubectl -n np-l4-lab exec pod/policy-approved -- \
@@ -965,13 +965,13 @@ kubectl -n np-l4-lab exec pod/policy-other -- \
   wget -T 3 -t 1 -qO- http://web-l4:80/
 ```
 
-Nếu CNI thực thi policy và không có rule mở rộng khác, các kết nối ingress TCP tới `policy-web` từ client Pod sẽ bị **từ chối hoặc timeout**. Kiểm tra sau khi policy đã hội tụ; không gắn cứng kỳ vọng một chuỗi lỗi `wget` cụ thể.
+If the CNI enforces the policy and no other permissive rules exist, TCP ingress connections to `policy-web` from client Pods will be **rejected or time out**. Test after the policy has converged; do not hardcode expectations to one exact `wget` error string.
 
-**Đừng kết luận chỉ từ readinessProbe:** kubelet có thể kiểm tra readiness từ node theo đường traffic đặc biệt mà NetworkPolicy xử lý khác. Pod vẫn Ready trong khi client Pod bình thường không thể kết nối, hoàn toàn có thể xảy ra.
+**Do not judge solely from `readinessProbe`:** kubelet may run readiness checks from the node via a special traffic path handled differently by NetworkPolicy. A Pod staying Ready while normal client Pods cannot connect is entirely possible.
 
-### 11.6. Chỉ cho phép client đã phê duyệt tới TCP 8080
+### 11.6. Allowing only the approved client to TCP 8080
 
-Lưu `np-allow.yaml`:
+Save `np-allow.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -994,9 +994,9 @@ spec:
           port: web
 ```
 
-**`port: web` là cổng TCP 8080 được khai báo ở container Pod backend**, không phải Service port 80. Nhãn `approved-client` chỉ có ý nghĩa cho các Pod trong namespace lab.
+**`port: web` is TCP port 8080 declared on the backend Pod container**, not Service port 80. Label `approved-client` is meaningful only for Pods in the lab namespace.
 
-Áp dụng:
+Apply:
 
 ```bash
 kubectl -n np-l4-lab apply --dry-run=server -f np-allow.yaml
@@ -1005,31 +1005,31 @@ kubectl -n np-l4-lab get networkpolicies
 kubectl -n np-l4-lab describe networkpolicy allow-approved-web
 ```
 
-Thử đủ ma trận:
+Test the full matrix:
 
 ```bash
-# Được phép: approved client → Service:80 → Pod:8080
+# Allowed: approved client → Service:80 → Pod:8080
 kubectl -n np-l4-lab exec pod/policy-approved -- \
   wget -T 3 -t 1 -qO- http://web-l4:80/
 
-# Bị chặn: approved client → Service:9090 → Pod:9090
+# Blocked: approved client → Service:9090 → Pod:9090
 kubectl -n np-l4-lab exec pod/policy-approved -- \
   wget -T 3 -t 1 -qO- http://web-l4:9090/
 
-# Bị chặn: other client → Service:80 → Pod:8080
+# Blocked: other client → Service:80 → Pod:8080
 kubectl -n np-l4-lab exec pod/policy-other -- \
   wget -T 3 -t 1 -qO- http://web-l4:80/
 
-# Bị chặn: other client → Service:9090 → Pod:9090
+# Blocked: other client → Service:9090 → Pod:9090
 kubectl -n np-l4-lab exec pod/policy-other -- \
   wget -T 3 -t 1 -qO- http://web-l4:9090/
 ```
 
-Ở môi trường lab có một CNI hỗ trợ NetworkPolicy/named port và không có policy khác mở thêm, kết quả kỳ vọng là **chỉ phép thử đầu tiên trả nội dung HTML demo**. Nếu port 9090 vẫn thông, hãy kiểm tra mọi policy đang chọn Pod đích và hỗ trợ enforcement của CNI; default-deny policy vẫn tồn tại nhưng **không phủ quyết một allow khác**.
+In a lab environment with a CNI supporting NetworkPolicy/named ports and no other permissive policies, the expected result is **only the first test returns the demo HTML content**. If port 9090 still passes, check all policies selecting the target Pod and CNI enforcement support; the default-deny policy still exists, yet **does not veto another allow**.
 
-### 11.7. Thử thay named port bằng port số
+### 11.7. Testing numeric port instead of named port
 
-Nếu CNI không hỗ trợ named port đúng kỳ vọng, hãy kiểm tra capability trước. Có thể sửa file `np-allow.yaml` **của lab** từ:
+If the CNI does not support named ports as expected, check capabilities first. You can edit the lab's `np-allow.yaml` from:
 
 ```yaml
 ports:
@@ -1037,7 +1037,7 @@ ports:
     port: web
 ```
 
-thành:
+to:
 
 ```yaml
 ports:
@@ -1045,11 +1045,11 @@ ports:
     port: 8080
 ```
 
-Sau đó apply lại policy đã sửa, chờ policy hội tụ và thử lại ma trận. **Đừng biến thay đổi này thành giải pháp khắc phục bảo mật mặc định** nếu chưa xác định vì sao named port thất bại: nguyên nhân cũng có thể là client DNS, CNI hoặc selector.
+Then re-apply the updated policy, wait for convergence, and re-test the matrix. **Do not make this change a default security workaround** before identifying why the named port failed: the cause might also be client DNS, CNI, or selectors.
 
-### 11.8. Dọn lab theo thứ tự
+### 11.8. Cleaning up the lab in order
 
-Chỉ trong namespace do bạn sở hữu:
+Only inside the namespace you own:
 
 ```bash
 kubectl -n np-l4-lab delete -f np-allow.yaml
@@ -1057,21 +1057,21 @@ kubectl -n np-l4-lab delete -f np-deny.yaml
 kubectl -n np-l4-lab delete -f np-workloads.yaml
 ```
 
-Chỉ xóa namespace nếu chính bạn đã tạo riêng và đã xác nhận không có tài nguyên của người khác:
+Delete the namespace only if you created it yourself and confirmed it holds no resources belonging to others:
 
 ```bash
 kubectl delete namespace np-l4-lab
 ```
 
-**Không dùng lệnh `delete networkpolicy --all` trong namespace chung**, vì nó có thể gỡ các ranh giới mạng không thuộc bài tập.
+**Do not use `delete networkpolicy --all` in a shared namespace**, as it can strip network boundaries not belonging to the exercise.
 
-## 12. Mở rộng có kiểm soát: Egress và nhiều loại cổng
+## 12. Controlled expansion: Egress and multiple port types
 
-Lab chính chỉ áp dụng **Ingress** vào Pod server. Trong production thường cần thêm Egress, nhưng phải tạo policy có chủ đích theo dependency.
+The main lab applied only **Ingress** to the server Pod. Production commonly also needs Egress, though policies must be written purposefully by dependency.
 
-### 12.1. Chỉ cho phép client tới backend ứng dụng
+### 12.1. Allowing a client only to the application backend
 
-Giả sử client `role=approved-client` cần tới Pod `app=policy-web` trên TCP/8080:
+Suppose client `role=approved-client` needs to reach Pod `app=policy-web` on TCP/8080:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -1094,11 +1094,11 @@ spec:
           port: 8080
 ```
 
-**Không apply riêng manifest này rồi kỳ vọng URL `http://web-l4` vẫn phân giải**, vì nó **chưa mở DNS egress**. Để dùng Service name, thêm rule DNS phù hợp với DNS architecture thực tế (mục 9) hoặc kiểm chứng bằng địa chỉ Pod chỉ trong lab.
+**Do not apply this manifest on its own and expect URL `http://web-l4` to still resolve**, because it **has not opened DNS egress yet**. To use Service names, add a DNS rule matching your real DNS architecture (section 9) or verify by Pod IP only inside the lab.
 
-### 12.2. Không nên mở toàn bộ UDP khi chỉ cần DNS
+### 12.2. Do not open all UDP when only DNS is needed
 
-Sai lầm thường gặp:
+Common mistake:
 
 ```yaml
 egress:
@@ -1106,11 +1106,11 @@ egress:
       - protocol: UDP
 ```
 
-Trong một rule cho phép như trên, không có `port` và không có `to`, ý nghĩa là **cho phép UDP tới mọi đích và mọi cổng UDP**, không riêng DNS. Cần chỉ định đúng **peer DNS + UDP/53 và TCP/53** theo hệ thống, không dùng một rule “UDP bất kỳ”.
+In an allow rule like the one above, without `port` and without `to`, the meaning is **allow UDP to every destination and every UDP port**, not DNS alone. Specify the exact **DNS peer + UDP/53 and TCP/53** matching your system; do not use an “any UDP” rule.
 
-### 12.3. Kiểm tra endPort bằng bài test được phê duyệt
+### 12.3. Testing `endPort` with approved tests
 
-Nếu ứng dụng cần dải TCP/8100–8110, policy ứng viên:
+If an app needs TCP/8100–8110, candidate policy:
 
 ```yaml
 ports:
@@ -1119,17 +1119,17 @@ ports:
     endPort: 8110
 ```
 
-Trong môi trường thử nghiệm, cần có **server thực sự lắng nghe** cổng đầu, giữa và cuối, cùng một cổng **ngoài dải**, để test cả positive và negative. Nếu không có tiến trình lắng nghe, kết quả `connection refused` không chứng minh NetworkPolicy đã chặn.
+In a test environment, have a **real server listening** on the start, middle, and end ports, plus a port **outside the range**, to run both positive and negative tests. Without a listening process, `connection refused` does not prove NetworkPolicy blocked it.
 
-Nếu CNI không hỗ trợ `endPort`, cân nhắc liệt kê từng cổng cần thiết thay vì để dải chưa được enforce nhưng tưởng đã bảo vệ.
+If the CNI does not support `endPort`, consider listing each needed port individually instead of leaving an unenforced range while thinking it is protected.
 
-### 12.4. UDP và SCTP cần công cụ test riêng
+### 12.4. UDP and SCTP require their own test tools
 
-`wget`/`curl` mặc định kiểm tra HTTP qua TCP, **không phải UDP hoặc SCTP**. Muốn test UDP cần ứng dụng phản hồi hoặc bộ thu có log/metric để chứng minh datagram được nhận; với SCTP cần client/server SCTP, node và CNI hỗ trợ. Không dùng một lệnh TCP thành công để xác nhận policy UDP/SCTP.
+`wget`/`curl` default to testing HTTP over TCP, **not UDP or SCTP**. To test UDP, you need a responding app or a receiver with logs/metrics proving datagrams arrived; for SCTP, you need SCTP client/server tools along with node and CNI support. Do not use a successful TCP command to confirm UDP/SCTP policies.
 
-## 13. Quy trình chẩn đoán mạng khi policy không hoạt động như mong đợi
+## 13. Network diagnostic process when policy misbehaves
 
-### 13.1. Đọc đối tượng và trạng thái ứng dụng trước
+### 13.1. Read objects and application state first
 
 ```bash
 kubectl config current-context
@@ -1146,145 +1146,145 @@ kubectl -n np-l4-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Những dữ liệu trên giúp xác minh **Pod labels**, Service selector/port, EndpointSlice Ready và YAML policy đã được API server lưu. Kubernetes Events thường **không ghi từng gói tin bị NetworkPolicy drop**, nên không có `Event Denied` không chứng minh traffic được cho phép.
+This data verifies **Pod labels**, Service selectors/ports, Ready EndpointSlices, and policy YAML stored by the API server. Kubernetes Events typically **do not record every packet dropped by NetworkPolicy**, so the absence of `Event Denied` does not prove traffic is allowed.
 
-### 13.2. Chẩn đoán từ client Pod
+### 13.2. Diagnosing from the client Pod
 
 ```bash
-# DNS: tên Service được phân giải không?
+# DNS: does the Service name resolve?
 kubectl -n np-l4-lab exec pod/policy-approved -- \
   nslookup web-l4
 
-# Kết nối đúng cổng phục vụ HTTP có phản hồi không?
+# Does connecting to the serving HTTP port respond?
 kubectl -n np-l4-lab exec pod/policy-approved -- \
   wget -T 3 -t 1 -qO- http://web-l4:80/
 
-# Cổng khác phải được kiểm chứng riêng
+# Other ports must be verified separately
 kubectl -n np-l4-lab exec pod/policy-approved -- \
   wget -T 3 -t 1 -qO- http://web-l4:9090/
 ```
 
-Nếu tên phân giải thất bại, đừng lập tức sửa `ingress` ở Pod server: **DNS query xuất phát từ client** và có thể bị client egress policy hoặc lỗi DNS/NodeLocal DNSCache.
+If name resolution fails, do not immediately edit `ingress` on the server Pod: **DNS queries originate from the client** and may be blocked by client egress policies or DNS/NodeLocal DNSCache errors.
 
-Nếu DNS đúng, xem port Service/targetPort, Pod readiness, luật egress nguồn, luật ingress đích, rồi mới kiểm tra CNI flow logs hoặc dataplane với quyền phù hợp.
+If DNS is fine, check Service port/`targetPort`, Pod readiness, source egress rules, target ingress rules, and only then inspect CNI flow logs or dataplane with appropriate permissions.
 
-### 13.3. Phân biệt dấu hiệu
+### 13.3. Distinguishing symptoms
 
-| Dấu hiệu | Có thể do | Cách phân biệt |
+| Symptom | Possible cause | How to differentiate |
 | --- | --- | --- |
-| DNS không resolve Service | CoreDNS/NodeLocal lỗi, egress DNS bị chặn, sai tên namespace | `nslookup` và kiểm tra DNS flow |
-| `connection refused` | Không có tiến trình listen, Pod/port sai, dataplane phản hồi reject | Kiểm tra backend socket/log và lệnh baseline |
-| Timeout TCP | NetworkPolicy drop, route/CNI/firewall, node pressure, backend treo | So allowed/denied matrix và flow logs |
-| Một client thành công, client khác không | Selector/namespace labels, egress/ingress rules, app identity | So Pod labels và policy effective |
-| TCP/8080 chạy, TCP/9090 không | Có thể đúng port rule, hoặc 9090 chưa listen | Test 9090 **trước khi áp policy** để chứng minh listener hoạt động |
-| Mọi client vẫn vào được sau default-deny | CNI không enforce, policy không chọn Pod, allow policy khác, host bypass | So selectors, các policy và plugin support |
-| Service có endpoint nhưng traffic vẫn fail | NetworkPolicy, app port, CNI, NAT, DNS cache | Service/EndpointSlice và Pod-IP test |
-| Một namespace hoạt động, namespace khác bị chặn | `namespaceSelector`, labels hoặc policy khác | So namespace labels và peer list AND/OR |
-| `ICMP ping` được nhưng HTTP bị chặn | ICMP không theo cùng rule TCP hoặc CNI xử lý khác | Test đúng TCP/port, không dùng ping suy luận |
-| IPv4 hoạt động, IPv6 lỗi | CNI IPv6 policy/route, backend bind, EndpointSlice.addressType | Test từng family, logs/router |
-| Lỗi chỉ qua NodePort/LoadBalancer | NAT/SNAT, node/network security group, source IP preservation | So đường Pod-to-Pod và external LB |
+| DNS fails to resolve Service | CoreDNS/NodeLocal error, DNS egress blocked, wrong namespace | `nslookup` and inspect DNS flow |
+| `connection refused` | No listening process, wrong Pod/port, dataplane actively rejects | Check backend socket/logs and baseline command |
+| TCP timeout | NetworkPolicy drop, route/CNI/firewall, node pressure, hung backend | Compare allowed/denied matrix and flow logs |
+| One client succeeds, another fails | Selector/namespace labels, egress/ingress rules, app identity | Compare Pod labels and effective policies |
+| TCP/8080 works, TCP/9090 fails | May be right port rule, or 9090 isn't listening | Test 9090 **before applying policy** to prove listener works |
+| Every client enters after default-deny | CNI lacks enforcement, policy misses Pod, another allow policy, host bypass | Check selectors, all policies, and plugin support |
+| Service has endpoints yet traffic fails | NetworkPolicy, app port, CNI, NAT, DNS cache | Service/EndpointSlice and Pod-IP tests |
+| One namespace works, another is blocked | `namespaceSelector`, labels, or other policies | Check namespace labels and peer list AND/OR |
+| `ICMP ping` works while HTTP blocked | ICMP doesn't follow the same TCP rules or CNI handles differently | Test exact TCP/port, don't infer from ping |
+| IPv4 works, IPv6 fails | CNI IPv6 policy/routing, backend bind, `EndpointSlice.addressType` | Test each family, logs/router |
+| Fails only via NodePort/LoadBalancer | NAT/SNAT, node/network security groups, source IP preservation | Compare Pod-to-Pod vs. external LB paths |
 
-### 13.4. Các bước xử lý không mở rộng quyền bừa bãi
+### 13.4. Steps to troubleshoot without blindly widening permissions
 
-1. Xác nhận policy có **chọn đúng Pod** hay không.
-2. Xác nhận hướng `Ingress`/`Egress` và tất cả policy có thể mở quyền.
-3. So **peer selector**: cùng namespace, cross-namespace AND, các phần tử OR, IP CIDR.
-4. So **protocol và cổng đích thực**, đặc biệt khi Service `port != targetPort`.
-5. Nếu lỗi DNS, kiểm tra DNS client egress policy và kiến trúc CoreDNS/NodeLocal.
-6. Kiểm tra API resource, EndpointSlice, Pod readiness và socket lắng nghe.
-7. Kiểm chứng CNI có **NetworkPolicy enforcement** đúng loại protocol/feature không.
-8. Chỉ khi đã khoanh vùng, sửa policy tối thiểu qua GitOps/CI và chạy lại positive/negative matrix.
+1. Confirm whether the policy **selects the right Pods**.
+2. Confirm `Ingress`/`Egress` directions and all policies that could grant access.
+3. Check **peer selectors**: same-namespace, cross-namespace AND, OR elements, IP CIDRs.
+4. Check **protocol and actual destination port**, especially when Service `port != targetPort`.
+5. If DNS fails, inspect client DNS egress policies and CoreDNS/NodeLocal architecture.
+6. Check API resources, EndpointSlice, Pod readiness, and listening sockets.
+7. Verify the CNI has **NetworkPolicy enforcement** for the right protocol/feature type.
+8. Only after pinpointing the gap, apply minimal policy edits via GitOps/CI and re-run the positive/negative matrix.
 
-Không phản ứng bằng cách áp `ingress: - {}` hoặc `egress: - {}` trên production khi chưa hiểu hậu quả, vì đó là **mở toàn bộ hướng tương ứng**.
+Do not react by applying `ingress: - {}` or `egress: - {}` in production without understanding the consequences, as that **opens the entire corresponding direction**.
 
-## 14. Ranh giới bảo mật: NetworkPolicy và những công cụ bổ sung
+## 14. Security boundaries: NetworkPolicy and complementary tools
 
-### 14.1. RBAC và quyền quản trị policy
+### 14.1. RBAC and policy governance permissions
 
-Người có quyền `create/patch/delete networkpolicies` trong namespace có thể thay đổi phân vùng mạng theo khả năng policy. Người có quyền đổi Pod labels, namespace labels hoặc controller Pod templates cũng có thể ảnh hưởng đối tượng được chọn.
+Anyone with `create/patch/delete networkpolicies` permissions in a namespace can alter network segmentation within policy capabilities. Anyone permitted to change Pod labels, namespace labels, or controller Pod templates can also affect which objects are selected.
 
-| Quyền | Rủi ro | Biện pháp |
+| Permission | Risk | Mitigation |
 | --- | --- | --- |
-| `patch networkpolicies` | Tự mở ingress/egress ngoài tiêu chuẩn | Review, GitOps, admission và audit |
-| `delete networkpolicies` | Mất lớp cách ly đang bảo vệ Pod | Giới hạn quyền và cảnh báo xóa |
-| `create pods` với nhãn tùy ý | Tự nhận nhãn “được phép” để khớp peer selector | Admission, namespace/tenant isolation, identity policy |
-| `patch pods` hoặc sửa Deployment template | Thay labels/ports làm policy lệch | Quản lý nguồn sự thật của workload |
-| `patch namespaces` | Tự đổi nhãn dùng làm `namespaceSelector` | Nền tảng sở hữu nhãn phê duyệt |
-| Sửa CNI/dataplane/host firewall | Có thể ảnh hưởng enforcement cả cluster | Quyền nền tảng tối thiểu, change control |
+| `patch networkpolicies` | Self-open non-standard ingress/egress | Review, GitOps, admission, and audit |
+| `delete networkpolicies` | Lose isolation protecting Pods | Restrict permissions and alert on deletions |
+| `create pods` with arbitrary labels | Self-assign “allowed” label to match peer selector | Admission, namespace/tenant isolation, identity policy |
+| `patch pods` or edit Deployment template | Alter labels/ports causing policy mismatch | Govern workload source of truth |
+| `patch namespaces` | Self-edit labels used as `namespaceSelector` | Platform owns approved labels |
+| Modify CNI/dataplane/host firewall | Can impact cluster-wide enforcement | Minimal platform privileges, change control |
 
-RBAC không thay NetworkPolicy và ngược lại. Với Pod được dùng Secret, NetworkPolicy cũng **không ngăn tiến trình đã được cấp credential đọc giá trị ấy trong filesystem/env**; cần kiểm soát nguồn Secret và khả năng tạo workload.
+RBAC does not replace NetworkPolicy and vice versa. For Pods using Secrets, NetworkPolicy also **does not prevent a process already granted credentials from reading values from filesystem/env**; govern Secret access and workload creation permissions.
 
-### 14.2. L7 security và zero trust
+### 14.2. L7 security and zero trust
 
-NetworkPolicy là một lớp của mô hình **defense in depth**:
+NetworkPolicy is one layer of **defense in depth**:
 
 ```text
-RBAC/admission:   Ai được tạo Pod/policy/route?
-NetworkPolicy:    Pod/namespace nào kết nối cổng nào?
-TLS/mTLS:         Kết nối có được mã hóa/xác thực danh tính peer?
-L7 authz:         User/service được gọi method/path nào?
-Rate limiting:   Có chặn bùng nổ request?
-Audit/telemetry: Phát hiện truy cập sai, bị từ chối hoặc anomalous?
+RBAC/admission:   Who can create Pods/policies/routes?
+NetworkPolicy:    Which Pod/namespace connects to which port?
+TLS/mTLS:         Is the connection encrypted / peer identity verified?
+L7 authz:         Which user/service may call which method/path?
+Rate limiting:    Are request bursts throttled?
+Audit/telemetry:  Are wrong, denied, or anomalous accesses detected?
 ```
 
-Trong một mô hình zero-trust thực sự, **địa chỉ IP và label không phải danh tính bảo mật duy nhất**. Dùng identity-aware policy hoặc mTLS khi ứng dụng yêu cầu xác thực peer, và phân quyền dữ liệu ở tầng ứng dụng.
+In a true zero-trust model, **IP addresses and labels are not the sole security identity**. Use identity-aware policies or mTLS when applications require peer authentication, and authorize data at the application layer.
 
-### 14.3. Kubernetes NetworkPolicy không phải firewall ngoài cluster
+### 14.3. Kubernetes NetworkPolicy is not an external cluster firewall
 
-NetworkPolicy không thay:
+NetworkPolicy does not replace:
 
-- Cloud security group, VPC ACL, host firewall.
-- WAF/API Gateway bảo vệ HTTP/TLS.
-- Egress gateway/NAT/FQDN filtering.
-- Hệ thống phát hiện xâm nhập hoặc mạng quản trị node.
-- Service mesh và admission khi cần kiểm soát identity/HTTP.
+- Cloud security groups, VPC ACLs, host firewalls.
+- WAF/API Gateways protecting HTTP/TLS.
+- Egress gateways/NAT/FQDN filtering.
+- Intrusion detection systems or node management networks.
+- Service meshes and admission when identity/HTTP control is needed.
 
-Ngược lại, firewall ở bên ngoài không tự biết Kubernetes Pod labels hay giúp kiểm soát giao tiếp east-west giữa Pod một cách chính xác.
+Conversely, external firewalls do not automatically understand Kubernetes Pod labels or accurately control east-west Pod-to-Pod traffic.
 
-## 15. Checklist triển khai chính sách lớp truyền tải trong production
+## 15. Checklist for deploying transport-layer policies in production
 
-1. **Xác nhận CNI hỗ trợ enforcement:** ingress, egress, named ports, endPort, UDP/SCTP và IPv6 theo đúng chế độ đang chạy.
-2. **Liệt kê dependency ứng dụng:** nguồn, đích, hướng, cổng đích, protocol, DNS, metrics, external APIs.
-3. **Chọn Pod được bảo vệ chính xác:** label ổn định, namespace và người có quyền sửa label.
-4. **Bắt đầu từ default-deny có kế hoạch:** tách ingress/egress rõ ràng, không khóa production khi chưa lập bảng allow cần thiết.
-5. **Viết allow tối thiểu:** đúng peer, đúng protocol và port; tránh port range rộng hoặc allow-all.
-6. **So `port` với `targetPort`:** không dùng Service port khi cần port endpoint của Pod.
-7. **Đánh giá namespaceSelector AND/OR:** cùng phần tử là AND, khác phần tử peer là OR.
-8. **Thiết kế DNS egress:** UDP/TCP 53 tới DNS được duyệt, phù hợp CoreDNS/NodeLocal và implementation.
-9. **Đọc mọi policy hiệu lực:** policy additive, default-deny không phủ quyết allow-all đã tồn tại.
-10. **Kiểm thử positive lẫn negative:** ít nhất nguồn được phép, nguồn bị chặn, cổng được phép, cổng bị chặn và từng protocol cần dùng.
-11. **Giữ baseline không policy:** chứng minh ứng dụng thực sự lắng nghe và DNS/route hoạt động trước khi thử deny.
-12. **Quan sát flow logs đúng CNI:** Kubernetes Events không là log packet-drop; có request ID/trace khi cần.
-13. **Kiểm tra đặc biệt:** Service NAT, hostNetwork, node-local, probes, external LB và dual-stack.
-14. **Không nhầm L4 với L7:** HTTP method/path/auth/TLS certificate/FQDN cần lớp phù hợp.
-15. **Kiểm soát quyền chỉnh policy và label:** RBAC, admission, GitOps review, audit và rollback.
-16. **Triển khai từng bước:** staging → canary namespace/workload → kiểm tra SLO → production có giám sát.
-17. **Ghi runbook khắc phục sự cố:** nguồn nào có thể thay policy, ai sở hữu CNI, dấu hiệu khi DNS/Pod/Service fail.
-18. **Review định kỳ:** Pod labels, port changes, deployment releases, policy drift và những rule tạm không còn cần thiết.
+1. **Confirm CNI enforcement support:** ingress, egress, named ports, `endPort`, UDP/SCTP, and IPv6 in the running mode.
+2. **Inventory app dependencies:** sources, destinations, directions, destination ports, protocols, DNS, metrics, external APIs.
+3. **Select protected Pods accurately:** stable labels, namespace, and who can edit labels.
+4. **Start from planned default-deny:** separate ingress/egress clearly; do not lock down production before drafting required allow tables.
+5. **Write minimal allows:** exact peers, protocols, and ports; avoid wide port ranges or allow-all.
+6. **Compare `port` with `targetPort`:** do not use the Service port when the Pod endpoint port is needed.
+7. **Evaluate `namespaceSelector` AND/OR:** same item is AND, different peer items are OR.
+8. **Design DNS egress:** UDP/TCP 53 to approved DNS, matching CoreDNS/NodeLocal and implementation.
+9. **Read all effective policies:** policies are additive; default-deny does not veto an existing allow-all.
+10. **Test both positive and negative:** at minimum allowed source, blocked source, allowed port, blocked port, and each protocol used.
+11. **Keep a policy-free baseline:** prove the app actually listens and DNS/routing work before testing deny.
+12. **Observe CNI-specific flow logs:** Kubernetes Events are not packet-drop logs; use request IDs/traces when needed.
+13. **Check special cases:** Service NAT, `hostNetwork`, node-local, probes, external LBs, and dual-stack.
+14. **Do not confuse L4 with L7:** HTTP methods/paths/auth/TLS certificates/FQDNs require appropriate layers.
+15. **Control policy and label edit permissions:** RBAC, admission, GitOps reviews, audits, and rollback.
+16. **Roll out incrementally:** staging → canary namespace/workload → check SLOs → monitored production.
+17. **Document troubleshooting runbooks:** who can change policies, who owns the CNI, symptoms when DNS/Pod/Service fail.
+18. **Review periodically:** Pod labels, port changes, deployment releases, policy drift, and obsolete temporary rules.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. NetworkPolicy Kubernetes chủ yếu xử lý các yếu tố nào của kết nối? Vì sao không thay cho HTTP authorization?
-2. `podSelector` cấp cao của NetworkPolicy khác `from[].podSelector` hoặc `to[].podSelector` như thế nào?
-3. Một Pod được áp policy `Ingress` nhưng không có policy `Egress`. Pod đó có bị chặn outbound mặc định không?
-4. Nếu Pod A bị Egress-isolated và Pod B bị Ingress-isolated, kết nối A → B cần thỏa các điều kiện nào?
-5. Phân biệt ý nghĩa của `ingress: []` và `ingress: - {}`.
-6. Nhiều NetworkPolicy cùng chọn một Pod có thứ tự hoặc policy deny ưu tiên không?
-7. Rule `port: 8080` mặc định dùng protocol nào? TCP/8080 có đồng nghĩa UDP/8080?
-8. Vì sao `Service.port=80` và `targetPort=8080` thường yêu cầu ingress NetworkPolicy cho TCP/8080?
-9. `port: web` có nghĩa là cổng của Service tên `web` hay named container port của Pod đích?
-10. Khi dùng `endPort`, `port` có thể là tên không? Dải có bao gồm hai đầu không?
-11. Một network rule cho phép UDP/53 có đảm bảo mọi truy vấn DNS đều thành công không? Tại sao cần xét TCP/53?
-12. Vì sao danh sách hai `from` peers riêng biệt rộng hơn một `from` peer chứa cả `namespaceSelector` và `podSelector`?
-13. `ipBlock.except` có phải một lệnh deny phủ quyết các policy khác không?
-14. Một Pod có thể tự thêm label `role=approved-client` nếu có quyền tạo Pod trong namespace. Điều đó gợi ý điều gì cho thiết kế quyền mạng?
-15. Vì sao `kubectl apply` NetworkPolicy thành công chưa chứng minh policy đã được enforce?
-16. Nếu HTTP/9090 bị refused từ trước lúc áp policy, việc nó vẫn refused sau khi deny có chứng minh chính sách đã chặn cổng 9090 không?
-17. Tại sao `kubectl port-forward` và ICMP ping không phải bài test kết luận cho NetworkPolicy ingress TCP?
-18. NetworkPolicy chuẩn có chọn theo tên miền HTTPS hoặc HTTP path/Host không?
-19. Trong cluster dual-stack, một `ipBlock` IPv4 có bao phủ IPv6 không?
-20. Vì sao khi triển khai default-deny egress phải kiểm tra cả CoreDNS, NodeLocal DNSCache, NetworkPolicy và dữ liệu resolver?
+1. Which connection attributes does Kubernetes NetworkPolicy primarily handle? Why doesn't it replace HTTP authorization?
+2. How does a NetworkPolicy's top-level `podSelector` differ from `from[].podSelector` or `to[].podSelector`?
+3. A Pod has an `Ingress` policy applied but no `Egress` policy. Is the Pod's outbound traffic blocked by default?
+4. If Pod A is Egress-isolated and Pod B is Ingress-isolated, what conditions must connection A → B satisfy?
+5. Distinguish the meanings of `ingress: []` and `ingress: - {}`.
+6. Do multiple NetworkPolicies selecting the same Pod have ordering or priority deny policies?
+7. What protocol does a `port: 8080` rule default to? Is TCP/8080 the same as UDP/8080?
+8. Why do `Service.port=80` and `targetPort=8080` usually require an ingress NetworkPolicy for TCP/8080?
+9. Does `port: web` mean the port of a Service named `web` or a named container port on the target Pod?
+10. When using `endPort`, can `port` be a name? Is the range inclusive of both ends?
+11. Does a network rule allowing UDP/53 guarantee every DNS query succeeds? Why consider TCP/53?
+12. Why is a list of two separate `from` peers broader than a single `from` peer containing both `namespaceSelector` and `podSelector`?
+13. Is `ipBlock.except` a deny command that vetoes other policies?
+14. A Pod can attach label `role=approved-client` to itself if allowed to create Pods in the namespace. What does that imply for network permission design?
+15. Why does `kubectl apply` of a NetworkPolicy succeeding not prove the policy is enforced?
+16. If HTTP/9090 was already refused before applying a policy, does it remaining refused after deny prove the policy blocked port 9090?
+17. Why are `kubectl port-forward` and ICMP ping not conclusive tests for TCP ingress NetworkPolicy?
+18. Does standard NetworkPolicy select by HTTPS domain name or HTTP path/Host?
+19. In a dual-stack cluster, does an IPv4 `ipBlock` cover IPv6?
+20. Why must you check CoreDNS, NodeLocal DNSCache, NetworkPolicy, and resolver data when deploying default-deny egress?
 
-**Gợi ý đáp án:** (1) Pod/namespace/IP, hướng, TCP/UDP/SCTP và port; không phân biệt HTTP method/path. (2) Selector cấp cao chọn Pod chịu policy, selector peer chọn nguồn/đích được phép. (3) Không; hướng chưa bị isolate trừ khi policy khác chọn. (4) Egress của A và ingress của B đều cho phép. (5) Danh sách rỗng không có allow; một rule rỗng cho phép toàn bộ hướng. (6) Không, các allow hợp lại. (7) TCP; không. (8) Port tại Pod là 8080 sau khi Service chuyển tiếp. (9) Named port của Pod, không phải Service name. (10) Phải là số; dải bao gồm cả hai đầu. (11) Không; DNS server/đường đi/response và TCP fallback còn phải đúng. (12) Cùng peer là AND, hai peer là OR. (13) Không, chỉ trừ dải con khỏi rule IP đó. (14) Phải bảo vệ quyền sửa label và admission/namespace isolation. (15) CNI có thể không enforce hoặc không hỗ trợ feature. (16) Không, có thể do app không listen. (17) Port-forward đi đường khác, ICMP không phản ánh TCP rule. (18) Không; cần policy L7 hoặc extension. (19) Không; cần xem cả IPv6 và CNI. (20) DNS có nhiều cơ chế/đường truyền, phải cấp đúng cả nguồn, đích, protocol/port.
+**Suggested answers:** (1) Pod/namespace/IP, direction, TCP/UDP/SCTP, and port; does not distinguish HTTP methods/paths. (2) Top-level selector picks Pods subject to the policy; peer selector picks allowed sources/destinations. (3) No; that direction is not isolated unless another policy selects it. (4) Both A's egress and B's ingress must allow. (5) Empty list has no allows; empty rule allows the entire direction. (6) No, allows combine via union. (7) TCP; no. (8) The port at the Pod after Service forwarding is 8080. (9) Named port of the Pod, not a Service name. (10) Must be numeric; range is inclusive of both endpoints. (11) No; DNS server/path/responses and TCP fallback must also work. (12) Same peer is AND, two peers are OR. (13) No, only excludes a subrange from that IP rule. (14) Label-editing permissions and admission/namespace isolation must be protected. (15) CNI might not enforce or might lack feature support. (16) No, app may simply not be listening. (17) Port-forward takes another path; ICMP does not reflect TCP rules. (18) No; requires L7 policy or extension. (19) No; must handle IPv6 and CNI too. (20) DNS has multiple mechanisms/paths, requiring exact source, destination, and protocol/port grants.
 
-**Ghi nhớ:** **NetworkPolicy chỉ thực sự an toàn khi đúng Pod, đúng hướng, đúng peer, đúng giao thức và đúng cổng đích — đồng thời CNI phải thực thi chính sách.** Phân biệt **Service port với Pod targetPort**, **TCP với UDP/SCTP**, **rule rỗng với list rỗng**, **selector AND với OR**, và **L3/L4 với L7**. Hãy xác minh bằng **kết nối thành công cần được phép + kết nối thất bại cần bị chặn**, theo dõi DNS/Service/EndpointSlice/CNI và duy trì kiểm soát RBAC, admission, GitOps trong toàn bộ vòng đời workload.
+**Key takeaway:** **NetworkPolicy is only truly effective with the right Pods, right direction, right peers, right protocol, and right destination port — while the CNI enforces the policy.** Distinguish **Service port vs. Pod `targetPort`**, **TCP vs. UDP/SCTP**, **empty rules vs. empty lists**, **AND vs. OR selectors**, and **L3/L4 vs. L7**. Verify using **connections that should succeed + connections that should fail**, monitor DNS/Services/EndpointSlices/CNI, and maintain RBAC, admission, and GitOps controls throughout the workload lifecycle.

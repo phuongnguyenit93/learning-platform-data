@@ -1,38 +1,38 @@
-# Dùng image đã kiểm chứng thay vì build lại không kiểm soát ở mỗi môi trường
+# Using Verified Images Instead of Uncontrolled Rebuilds per Environment
 
-> **Chương:** Quản lý nhiều môi trường  
-> **Module:** DEVOPS_DOCKER_COMPOSE — Sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố khi chạy.
+> **Chapter:** Multi-environment Management  
+> **Module:** DEVOPS_DOCKER_COMPOSE — Use Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; practice building reproducible development or integration-testing stacks, and handling dependencies, secrets, persistent data, and runtime issues.
 
-Một nhóm phát triển có ba môi trường **development**, **staging** và **production**. Cả ba đều chạy cùng một service API qua Docker Compose. Nếu từng môi trường tự gọi `docker compose up --build` từ source hiện có, ta có thể vô tình chạy **ba image khác nhau** dù cả ba có cùng nhãn phiên bản. Build context thay đổi, dependency được tải ở các thời điểm khác nhau, base image tag trỏ tới bản mới, cache khác nhau hoặc pipeline đọc nhầm commit đều khiến artifact thay đổi.
+A development team has three environments: **development**, **staging**, and **production**. All three run the same API service via Docker Compose. If each environment independently runs `docker compose up --build` from available source, they can accidentally run **three different images** even when all three carry the same version label. Changes in build context, dependencies fetched at different times, base image tags moving to newer releases, cache differences, or pipelines checking out the wrong commit can all alter the artifact.
 
-Khi staging pass kiểm thử, nhưng production lại **build từ đầu**, kết quả staging không còn là bằng chứng đáng tin rằng **đúng artifact** production sắp chạy đã được kiểm tra. Để giảm rủi ro, cần tách:
+When staging passes tests, yet production **builds from scratch**, staging results are no longer reliable proof that **the exact artifact** production is about to run has been tested. To reduce this risk, separate:
 
-1. **Build:** tạo một image từ một commit/nguồn được kiểm soát.
-2. **Verify:** kiểm thử image đó, quét lỗ hổng, kiểm tra nguồn gốc/chính sách và phê duyệt **định danh artifact**.
-3. **Publish:** đẩy image lên registry được quản trị và ghi lại digest bất biến của nội dung image.
-4. **Promote:** dev/staging/prod dùng **đúng image đã phê duyệt**, không build lại từ source ở mỗi điểm đến.
-5. **Configure:** thay đổi host, URL, secrets, resource limits, network, volume và replica theo môi trường **mà không sửa binary/code trong image**.
-6. **Observe/rollback:** xác nhận image nào thực sự chạy và có thể trở lại artifact trước đó nếu cần.
+1. **Build:** produce an image from a controlled commit/source.
+2. **Verify:** test that image, scan for vulnerabilities, verify provenance/policy, and approve **the artifact identity**.
+3. **Publish:** push the image to a managed registry and record the immutable digest of the image content.
+4. **Promote:** dev/staging/prod run **the exact approved image**, without rebuilding from source at each destination.
+5. **Configure:** change host, URL, secrets, resource limits, networks, volumes, and replicas per environment **without modifying binaries/code inside the image**.
+6. **Observe/rollback:** confirm which image is actually running and be able to revert to a previous artifact if needed.
 
-Đây là nguyên tắc **build once, deploy many**. Nó không bảo đảm mọi môi trường có hành vi giống hệt nhau — dữ liệu, kernel, kiến trúc CPU, cấu hình và dependency bên ngoài vẫn có thể khác — nhưng nó loại bỏ một biến số rất lớn: **khác biệt do build lại không kiểm soát**.
+This is the **build once, deploy many** principle. It does not guarantee every environment behaves identically — data, kernels, CPU architectures, configuration, and external dependencies can still differ — but it eliminates a major variable: **drift from uncontrolled rebuilds**.
 
-Bài học trình bày Docker image ID so với registry digest, cách dùng `image`/`build` trong Compose, config theo môi trường, pipeline promotion, quản lý secrets và rollback. Phần lab tự chứa minh họa **build một image Python duy nhất**, chạy ở hai Compose project có cấu hình runtime khác nhau, rồi chứng minh cả hai container dùng **cùng image ID trên cùng Docker Engine**.
+This lesson covers Docker image IDs vs. registry digests, using `image`/`build` in Compose, per-environment configuration, promotion pipelines, secret management, and rollback. The self-contained lab demonstrates **building a single Python image**, running it across two Compose projects with different runtime configs, and proving both containers use **the same image ID on the same Docker Engine**.
 
-## 1. Mục tiêu và điều kiện chuẩn bị
+## 1. Objectives and Prerequisites
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao “cùng Dockerfile” hoặc “cùng tag” **không** chứng minh hai môi trường chạy cùng artifact.
-2. Phân biệt **source commit**, **image tag**, **local image ID**, **registry manifest digest** và **multi-platform index digest**.
-3. Thiết kế pipeline build một lần, kiểm thử và phê duyệt rồi đưa **cùng image digest** sang staging/production.
-4. Viết Compose deployment với `image:` và **không có `build:`**, phân biệt `up --build`, `up --no-build`, `--pull` và `docker compose pull`.
-5. Dùng `--env-file`, `environment` và file override một cách có kiểm soát, không “bake” secret hay URL môi trường vào image.
-6. Kiểm tra `docker compose config --images`, `docker image inspect`, `docker inspect .Image` và registry digest theo đúng tầng.
-7. Chạy lab hai project biệt lập, biết vì sao **image ID giống nhau** nhưng response HTTP khác nhau do biến môi trường.
-8. Nhận diện các lỗi do mutable tag, cache/build context, architecture, env precedence, profile, persistent volume và database migrations.
-9. Đề xuất kiểm soát về artifact provenance, scan/signature, quyền registry, promotion approval và rollback an toàn.
+1. Explain why "same Dockerfile" or "same tag" **does not** prove two environments are running the same artifact.
+2. Distinguish **source commit**, **image tag**, **local image ID**, **registry manifest digest**, and **multi-platform index digest**.
+3. Design a pipeline that builds once, tests and approves, and then promotes **the same image digest** to staging/production.
+4. Write a Compose deployment with `image:` and **without `build:`**, distinguishing `up --build`, `up --no-build`, `--pull`, and `docker compose pull`.
+5. Use `--env-file`, `environment`, and override files in a controlled way without baking secrets or environment URLs into the image.
+6. Inspect `docker compose config --images`, `docker image inspect`, `docker inspect .Image`, and registry digests at the proper layer.
+7. Run a two-project isolated lab, understanding why **identical image IDs** yield different HTTP responses due to environment variables.
+8. Recognize failures caused by mutable tags, cache/build context, architecture, env precedence, profiles, persistent volumes, and database migrations.
+9. Recommend controls for artifact provenance, scanning/signing, registry permissions, promotion approvals, and safe rollback.
 
-**Chuẩn bị:** Docker Engine hoặc Docker Desktop đang chạy, Docker Compose V2, terminal, editor và quyền tải image base:
+**Prerequisites:** Running Docker Engine or Docker Desktop, Docker Compose V2, terminal, editor, and ability to pull the base image:
 
 ```bash
 docker compose version
@@ -40,11 +40,11 @@ docker version
 docker context show
 ```
 
-Lab dùng `python:3.12-alpine` để build **một lần duy nhất**. Không cần registry riêng hay quyền push image để làm lab. Các ví dụ registry phía sau là **kịch bản triển khai**, cần thay placeholder bằng registry/digest thật đã kiểm chứng nếu áp dụng.
+The lab uses `python:3.12-alpine` to build **once only**. No private registry or push permissions are needed for the lab. Registry examples later in the lesson are **deployment scenarios** where placeholders must be replaced with real verified registries/digests if applied.
 
-## 2. Vì sao build riêng ở mỗi môi trường không kiểm soát được?
+## 2. Why Building Separately per Environment Is Uncontrolled
 
-### 2.1. Một Dockerfile có thể cho kết quả khác nhau
+### 2.1. One Dockerfile can produce different results
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -55,7 +55,7 @@ COPY src/ ./src/
 CMD ["python", "-m", "src.main"]
 ```
 
-Đây là ví dụ kiến trúc, **chưa runnable** vì các file `requirements.txt`/`src.main` không được cung cấp trong phần này. Giả sử image được build ba lần:
+This is an architectural example, **not yet runnable**, as `requirements.txt`/`src.main` are not provided in this section. Suppose the image is built three times:
 
 ```text
 Git commit C
@@ -66,40 +66,40 @@ Git commit C
       |
       +-- Prod runner ---- docker build -----> IMAGE C
 
-                A, B, C KHÔNG TỰ ĐỘNG giống nhau
+                A, B, C are NOT AUTOMATICALLY identical
 ```
 
-Khác biệt có thể đến từ:
+Differences can arise from:
 
-- `FROM python:3.12-alpine` là **tag có thể di chuyển** theo thời gian, nếu chưa pin digest.
-- Package cài qua network có thể đổi do lockfile không chặt hoặc nguồn package thay đổi.
-- `COPY` lấy build context từ thư mục/commit khác nhau; file không được theo dõi trong Git vô tình có mặt.
-- Build args, thời gian build, toolchain, CPU architecture, locale hoặc biến môi trường build khác nhau.
-- CI runner dùng BuildKit/cache/network/mirror khác nhau.
-- Một môi trường đã build từ tag Git mới, môi trường khác vẫn dùng commit cũ.
-- Một Dockerfile tự tải script/build artifact không có checksum/provenance.
+- `FROM python:3.12-alpine` is a **tag that can move** over time unless pinned by digest.
+- Packages installed over the network can change due to loose lockfiles or upstream package changes.
+- `COPY` pulls build context from different directories/commits; untracked files in Git may slip in.
+- Build args, build timestamps, toolchains, CPU architectures, locales, or build environment variables differ.
+- CI runners use different BuildKit/cache/network/mirror setups.
+- One environment built from a new Git tag while another still uses an older commit.
+- A Dockerfile downloads scripts/artifacts without checksums/provenance.
 
-**Không nên suy ngược rằng build riêng tất yếu khác nhau**: các build hoàn toàn tái tạo được *có thể* cho cùng digest khi inputs được khóa. Nhưng vận hành theo kiểu “mỗi môi trường cứ build lại” không tự **chứng minh hoặc ép buộc** điều đó. Build một lần và promote theo digest giảm đáng kể bề mặt sai lệch.
+**Do not inversely conclude that separate builds must inevitably differ:** fully reproducible builds *can* yield the same digest when all inputs are locked. However, operating under "each environment just rebuilds" neither **proves nor enforces** that. Building once and promoting by digest significantly shrinks the surface for divergence.
 
-### 2.2. Cùng tên tag chưa chắc cùng nội dung
+### 2.2. Same tag name does not guarantee same content
 
 ```text
 registry.example.com/team/api:1.0.0
 ```
 
-Tag là một **tên tham chiếu** tới manifest; registry có thể cho phép ghi đè tag. Hôm nay `:1.0.0` trỏ tới digest D1, ngày mai ai đó push lại và nó trỏ tới D2. Nếu staging pull D1 còn production pull D2, nhãn phiên bản giống nhau **không chứng minh** artifact giống nhau.
+A tag is a **named reference** to a manifest; a registry may allow overwriting tags. Today `:1.0.0` points to digest D1; tomorrow someone pushes again and it points to D2. If staging pulls D1 while production pulls D2, matching version labels **do not prove** identical artifacts.
 
-Các nhãn như `stable`, `latest`, `main` càng thường được cập nhật. Thậm chí tag chứa SHA commit cũng chỉ là quy ước đặt tên; cần registry policy để ngăn ghi đè và **xác minh digest thật**.
+Labels like `stable`, `latest`, and `main` are updated even more frequently. Even a tag containing a commit SHA is only a naming convention; registry policies are needed to block overwrites and **verify the actual digest**.
 
-### 2.3. Điều kiện quan trọng của một lần kiểm thử có giá trị
+### 2.3. Key condition for a test run to hold value
 
-Muốn nói “production đang chạy image đã qua staging”, phải truy vết được:
+To say "production is running the image that passed staging," you must be able to trace:
 
 ```text
-Commit/source được duyệt
+Approved commit/source
        |
        v
-Build job (có lockfile, build args, toolchain xác định)
+Build job (with lockfile, build args, deterministic toolchain)
        |
        v
 Image artifact + image/manifest digest
@@ -108,119 +108,119 @@ Image artifact + image/manifest digest
 Functional tests + security checks + approval
        |
        v
-STAGING chạy đúng artifact
+STAGING runs the exact artifact
        |
        v
-PRODUCTION nhận chính digest đã duyệt
+PRODUCTION receives the exact approved digest
        |
        v
-Quan sát image/runtime, canary, rollback
+Observe image/runtime, canary, rollback
 ```
 
-Nếu production build mới, chuỗi liên kết từ staging test sang production artifact đã bị đứt.
+If production builds anew, the link from staging tests to the production artifact is broken.
 
-## 3. Hiểu đúng image ID, tag và digest
+## 3. Properly Understanding Image ID, Tag, and Digest
 
-### 3.1. Bốn định danh thường thấy
+### 3.1. Four common identifiers
 
-| Định danh | Ví dụ | Trả lời câu hỏi | Điều cần nhớ |
+| Identifier | Example | Question it answers | What to remember |
 |---|---|---|---|
-| **Source commit** | Git commit SHA | Source tại thời điểm tạo release là gì? | Không mô tả đầy đủ base image, dependency, build args |
-| **Image tag** | `team/api:1.0.0` | Tên thuận tiện để tham chiếu image? | Có thể bị dịch sang artifact khác |
-| **Local image ID** | `sha256:...` từ `docker image inspect .Id` | Image config/object mà Docker Engine local biết | Phù hợp so sánh trên **cùng daemon/cùng platform** |
-| **Registry digest** | `registry.example.com/team/api@sha256:...` | Nội dung manifest/index được truy xuất qua registry là gì? | Content-addressed; cần chọn/kiểm chứng đúng object và registry |
+| **Source commit** | Git commit SHA | What was the source at release time? | Does not fully describe base image, dependencies, build args |
+| **Image tag** | `team/api:1.0.0` | Convenient name to reference an image? | Can be moved to point to a different artifact |
+| **Local image ID** | `sha256:...` from `docker image inspect .Id` | Which image config/object does the local Docker Engine know? | Suitable for comparing on the **same daemon/same platform** |
+| **Registry digest** | `registry.example.com/team/api@sha256:...` | What manifest/index content is fetched via the registry? | Content-addressed; must select/verify the right object and registry |
 
-Không đánh đồng local image ID với manifest digest. Image ID thường gắn với hash của **image configuration**, còn một registry digest gắn với **manifest** hoặc **multi-platform index**, vốn mô tả thêm layers/platforms.
+Do not equate a local image ID with a manifest digest. An Image ID typically corresponds to the hash of the **image configuration**, whereas a registry digest corresponds to a **manifest** or **multi-platform index**, which also describes layers/platforms.
 
-### 3.2. Vì sao digest được ưu tiên khi promotion?
+### 3.2. Why digests are preferred for promotion
 
 ```text
-Theo TAG:
-  api:release-42 -> hôm nay D1, ngày mai có thể D2
+By TAG:
+  api:release-42 -> today D1, tomorrow maybe D2
 
-Theo DIGEST:
-  api@sha256:D1 -> tham chiếu tới nội dung manifest/index D1
+By DIGEST:
+  api@sha256:D1 -> references manifest/index content D1
 ```
 
-Tham chiếu bằng digest giúp Docker/registry kiểm chứng nội dung trả về khớp định danh đó. Nếu artifact bị đổi bytes, digest thay đổi; không thể âm thầm thay bằng manifest khác mà vẫn giữ cùng digest theo cơ chế hash.
+Referencing by digest lets Docker/registry verify that the returned content matches that identifier. If an artifact's bytes change, the digest changes; it cannot silently swap to another manifest while keeping the same digest under hashing mechanisms.
 
-**Digest không bảo đảm artifact được tin cậy về mặt nghiệp vụ/bảo mật.** Một image có mã độc hoặc CVE vẫn có digest hợp lệ. Cần thêm provenance, chữ ký/chính sách xác thực, vulnerability scanning, functional tests và approval.
+**A digest does not guarantee the artifact is trustworthy functionally or security-wise.** An image containing malware or CVEs still has a valid digest. Provenance, signatures/verification policies, vulnerability scanning, functional tests, and approvals are still required.
 
-### 3.3. Multi-platform image: cùng release, image ID có thể khác
+### 3.3. Multi-platform images: same release, image IDs may differ
 
-Một release có thể được push dưới dạng **image index** chứa manifest cho `linux/amd64` và `linux/arm64`:
+A release can be pushed as an **image index** containing manifests for `linux/amd64` and `linux/arm64`:
 
 ```text
 team/api@sha256:INDEX_DIGEST
            |
-           +-- linux/amd64 -> manifest AMD64 -> image config ID A
+           +-- linux/amd64 -> AMD64 manifest -> image config ID A
            |
-           +-- linux/arm64 -> manifest ARM64 -> image config ID B
+           +-- linux/arm64 -> ARM64 manifest -> image config ID B
 ```
 
-Hai host khác kiến trúc có thể pull **cùng index digest** nhưng tạo container dùng **hai image config IDs khác nhau**. Điều đó có thể đúng. Trên mỗi host, cần kiểm tra platform, index/manifest digest và image thực; không áp quy tắc “mọi kiến trúc phải có cùng local `.Image`”.
+Two hosts with different architectures can pull **the same index digest** yet create containers using **two different image config IDs**. That can be completely normal. On each host, inspect the platform, index/manifest digest, and actual image; do not enforce a rule that "every architecture must share the same local `.Image`."
 
-Đối với lab dùng **một Docker Engine, một image local và một platform**, so sánh local image ID là bằng chứng phù hợp.
+For a lab using **one Docker Engine, one local image, and one platform**, comparing local image IDs is appropriate evidence.
 
-### 3.4. Có thể dùng cả tag và digest trong tài liệu release
+### 3.4. Using both tag and digest in release records
 
-Release manifest nên ghi **tag dễ đọc** và **digest được phê duyệt**:
+A release manifest should record both a **human-readable tag** and the **approved digest**:
 
 ```yaml
-# Ví dụ tài liệu release, không phải Compose deploy runnable.
-source_commit: "<commit thực>"
+# Release documentation example, not a runnable Compose deploy.
+source_commit: "<real commit>"
 image_tag: "registry.example.com/team/api:release-42"
-image_reference: "registry.example.com/team/api@sha256:<digest thực>"
+image_reference: "registry.example.com/team/api@sha256:<real digest>"
 platforms:
   - linux/amd64
   - linux/arm64
-approval: "<ID kiểm thử/phê duyệt>"
+approval: "<test/approval ID>"
 ```
 
-Các placeholder này **không phải digest hợp lệ để pull**. Khi deploy, dùng **giá trị được cấp từ pipeline kiểm chứng**; không tự tính/đoán hash và không copy chuỗi `<digest thực>`.
+These placeholders **are not valid digests to pull**. When deploying, use **values provided by the verified pipeline**; do not manually compute/guess hashes and do not copy `<real digest>` literally.
 
-## 4. Phân biệt build-time configuration và runtime configuration
+## 4. Distinguishing Build-Time Configuration from Runtime Configuration
 
-### 4.1. Những thứ thuộc về image
+### 4.1. What belongs in the image
 
-Thông thường image chứa:
+Typically an image contains:
 
-- Mã ứng dụng/compiled artifact của một release.
-- Runtime và dependency được build có kiểm soát.
-- Default command/entrypoint, thư viện, tài nguyên tĩnh.
-- Cấu hình **chung không nhạy cảm** mà artifact nào cũng dùng.
+- Application code/compiled artifacts of a release.
+- Runtime and dependencies built in a controlled manner.
+- Default command/entrypoint, libraries, static assets.
+- **Shared non-sensitive** configuration used by every artifact.
 
-Image không nên chứa password database, access token, private key, URL bí mật theo từng môi trường hoặc source workspace chỉ tồn tại trên laptop.
+An image should not contain database passwords, access tokens, private keys, environment-specific secret URLs, or source workspaces that exist only on a laptop.
 
-### 4.2. Những thứ thuộc về môi trường chạy
+### 4.2. What belongs to the runtime environment
 
-| Nội dung | Ví dụ | Nên được cấp như thế nào? |
+| Content | Example | How should it be supplied? |
 |---|---|---|
-| DB/cache/broker hostname | `db`, `cache`, `broker` | `environment`/config runtime |
-| Port service nội bộ | `5432`, `6379`, `5672` | Runtime config |
-| Feature flag/timeout | `REQUEST_TIMEOUT=3` | Runtime config với validation |
-| Host port publish | `127.0.0.1:18080:8000` | Compose overlay/env theo môi trường |
-| Replica/resources | `--scale`, `mem_limit` | Compose deployment config |
-| Credential | DB password/token | Secret manager/Compose secrets theo policy |
-| Persistent data | DB volume, uploads | Storage/backup/migration riêng |
-| Image release | `api@sha256:...` | Artifact đã kiểm chứng, được duyệt |
+| DB/cache/broker hostname | `db`, `cache`, `broker` | `environment`/runtime config |
+| Internal service port | `5432`, `6379`, `5672` | Runtime config |
+| Feature flag/timeout | `REQUEST_TIMEOUT=3` | Validated runtime config |
+| Published host port | `127.0.0.1:18080:8000` | Per-environment Compose overlay/env |
+| Replicas/resources | `--scale`, `mem_limit` | Compose deployment config |
+| Credentials | DB password/token | Secret manager/Compose secrets per policy |
+| Persistent data | DB volumes, uploads | Separate storage/backup/migration |
+| Release image | `api@sha256:...` | Verified, approved artifact |
 
-**“Cùng image” không có nghĩa “cùng secrets/DB/port”.** Staging và production nên dùng identity và dữ liệu khác nhau theo chính sách, trong khi artifact ứng dụng giữ nguyên.
+**"Same image" does not mean "same secrets/DB/ports."** Staging and production should use distinct identities and data per policy while keeping the application artifact identical.
 
-### 4.3. Hạn chế dùng ARG/ENV để nhúng giá trị riêng môi trường
+### 4.3. Avoid using `ARG`/`ENV` to bake environment-specific values
 
 ```dockerfile
 ARG API_ENDPOINT
 ENV API_ENDPOINT=$API_ENDPOINT
 ```
 
-Nếu mỗi môi trường build lại để thay `API_ENDPOINT`, image được tạo có thể khác nhau. Nếu giá trị còn là secret, nó có nguy cơ xuất hiện trong metadata/layers/build history. Với biến runtime thông thường, truyền bằng `environment` hoặc config file. Với bí mật, dùng cơ chế secret thích hợp.
+If each environment rebuilds just to change `API_ENDPOINT`, the resulting images can differ. If the value is also a secret, it risks appearing in metadata/layers/build history. For ordinary runtime variables, pass via `environment` or config files. For secrets, use proper secret mechanisms.
 
-Build arguments vẫn hữu ích cho đầu vào **thực sự thuộc build artifact** (target platform, feature compile-time được phê duyệt) nhưng phải coi mọi thay đổi build argument có ảnh hưởng artifact là **một build/release khác**, cần test và định danh lại.
+Build arguments remain useful for inputs that **truly belong to the build artifact** (target platform, approved compile-time features), but any change to a build argument affecting the artifact must be treated as **a different build/release**, requiring re-testing and re-identification.
 
-## 5. Vai trò của `build` và `image` trong Docker Compose
+## 5. Role of `build` and `image` in Docker Compose
 
-### 5.1. Compose cho phát triển có thể có `build`
+### 5.1. Development Compose may include `build`
 
 ```yaml
 services:
@@ -231,11 +231,11 @@ services:
     image: team/api:dev
 ```
 
-Cấu hình này hữu ích khi developer chủ động xây dựng image từ source. Tuy nhiên, nếu triển khai staging/prod bằng file chứa `build` và ai đó gọi `docker compose up --build`, Compose có thể tạo image mới ngay ở môi trường đó.
+This configuration is helpful when a developer intentionally builds an image from source. However, if staging/prod are deployed with a file containing `build` and someone runs `docker compose up --build`, Compose can build a new image directly in that environment.
 
-Không coi việc có `image` song song với `build` là đã “đóng băng artifact”. `image` là tên/tag đầu ra hoặc đầu vào tùy workflow và pull policy; cần biết lệnh nào đang chạy.
+Do not assume having `image` alongside `build` means the artifact is "frozen." `image` acts as an output or input name/tag depending on workflow and pull policy; know which command is being executed.
 
-### 5.2. Compose deploy nên tham chiếu image đã phát hành
+### 5.2. Deployment Compose should reference released images
 
 ```yaml
 services:
@@ -245,50 +245,50 @@ services:
       APP_ENV: "${APP_ENV:?APP_ENV required}"
 ```
 
-Đây là ví dụ cấu trúc. **Không có `build:`**, nên Compose deployment không có chỉ thị build application image từ source trong service này. `APP_IMAGE` phải được cung cấp từ một release đã được kiểm chứng.
+This is a structural example. **There is no `build:`**, so the Compose deployment has no directive to build the application image from source in this service. `APP_IMAGE` must be supplied from a verified release.
 
-Với môi trường quan trọng, nguồn cấp `APP_IMAGE` nên bị ràng buộc bởi policy/approval để không ai tùy tiện trỏ sang một tag khác. Việc để người dùng được tự ý sửa `APP_IMAGE` còn có thể bỏ qua toàn bộ kiểm thử trước đó.
+For critical environments, the source providing `APP_IMAGE` should be constrained by policy/approval so nobody can arbitrarily point to another tag. Allowing users to freely override `APP_IMAGE` can bypass all prior testing.
 
-### 5.3. Các lệnh có ý nghĩa khác nhau
+### 5.3. Commands with different semantics
 
-| Lệnh | Có thể build? | Có thể pull image? | Dùng khi nào? |
+| Command | Can build? | Can pull image? | When to use? |
 |---|---|---|---|
-| `docker compose build` | **Có**, cho services có `build` | Có thể tải base/build dependencies | Job build được kiểm soát |
-| `docker compose up --build` | **Có**, build image trước khi start | Tùy config/pull policies | Local development, **không** là mặc định cho promote |
-| `docker compose up --no-build` | **Không thực hiện build service images** | **Vẫn có thể pull** nếu cần theo chính sách | Deploy từ image đã có/được pull |
-| `docker compose pull` | Không build ứng dụng | **Có**, pull services images | Chuẩn bị artifact từ registry |
-| `docker compose up --no-build --pull never` | Không build | Không pull từ registry trong lệnh này | **Lab offline** đã có image local; không phải mặc định production |
-| `docker compose up -d` | Phụ thuộc model và chính sách image/build | Phụ thuộc image/pull policy | Cần review, không mặc định nghĩ “không build” |
+| `docker compose build` | **Yes**, for services with `build` | May fetch base/build dependencies | Controlled build jobs |
+| `docker compose up --build` | **Yes**, builds image before starting | Depends on config/pull policies | Local development, **not** default for promotion |
+| `docker compose up --no-build` | **Does not build service images** | **Can still pull** if needed by policy | Deploying from existing/pulled images |
+| `docker compose pull` | Does not build app | **Yes**, pulls service images | Preparing artifacts from registry |
+| `docker compose up --no-build --pull never` | No build | Does not pull from registry in this command | **Offline lab** with local image already present; not production default |
+| `docker compose up -d` | Depends on model and image/build policy | Depends on image/pull policy | Needs review; do not assume "no build" |
 
-**Lưu ý:** `--no-build` không bảo đảm image **đã được kiểm chứng**; nó chỉ ngăn việc xây dựng image từ Compose `build` trong lệnh `up`. Nếu tham chiếu bằng tag mutable, Compose vẫn có thể pull một manifest mới hoặc sử dụng local image có cùng tag nhưng khác nội dung.
+**Note:** `--no-build` does not guarantee an image is **verified**; it only stops Compose from running `build` during `up`. If referencing a mutable tag, Compose can still pull a new manifest or use a local image with the same tag but different content.
 
-Một deployment an toàn phải có **image reference đã duyệt**, lệnh không build, bước pull được kiểm soát và kiểm chứng artifact thực tế sau deploy.
+A safe deployment requires an **approved image reference**, a non-building command, controlled pull steps, and post-deploy verification of the actual artifact.
 
-### 5.4. `pull_policy` và lựa chọn phiên bản
+### 5.4. `pull_policy` and version selection
 
-Compose có trường `pull_policy` để mô tả thời điểm tìm image từ registry (ví dụ `always`, `missing`, `never`; tùy phiên bản có thêm các chính sách khác). Nếu tham chiếu tag có thể thay đổi, `pull_policy: always` chỉ khiến bạn **dễ nhận phiên bản mới hơn**, không làm tag bất biến.
+Compose has a `pull_policy` field describing when to fetch images from a registry (such as `always`, `missing`, `never`; additional policies depend on version). If referencing a mutable tag, `pull_policy: always` only makes you **more likely to receive a newer version**, rather than making the tag immutable.
 
-Với image pin theo digest, pull khi triển khai là cách lấy **đúng nội dung đã duyệt**; cần registry credentials/availability và khả năng kiểm tra chữ ký/provenance. Với lab có image chỉ tồn tại local, `--pull never` tránh truy vấn registry không cần thiết.
+With digest-pinned images, pulling at deployment time fetches **the exact approved content**; this requires registry credentials/availability and signature/provenance verification capability. For labs with local-only images, `--pull never` avoids unnecessary registry lookups.
 
-## 6. Thiết kế thư mục và overlays nhiều môi trường
+## 6. Designing Directories and Multi-Environment Overlays
 
-### 6.1. Một base Compose và nhiều nguồn cấu hình
+### 6.1. One base Compose and multiple configuration sources
 
 ```text
 release-repository/
-  compose.yaml             # image ref + service topology chung
-  compose.dev.yaml         # thứ chỉ dùng local development
-  compose.staging.yaml     # khác biệt staging được phê duyệt
-  compose.prod.yaml        # khác biệt production được phê duyệt
+  compose.yaml             # image ref + shared service topology
+  compose.dev.yaml         # local-development-only items
+  compose.staging.yaml     # approved staging differences
+  compose.prod.yaml        # approved production differences
   env/
-    dev.env                # chỉ giá trị KHÔNG nhạy cảm
+    dev.env                # ONLY non-sensitive values
     staging.env
     prod.env
 ```
 
-Đây là sơ đồ **quy trình**, không phải file của lab. Những file môi trường có secret thật không nên commit vào Git; `.env.example` có thể chứa key và placeholder an toàn.
+This is a **workflow** diagram, not lab files. Environment files containing real secrets must not be committed to Git; `.env.example` can hold keys and safe placeholders.
 
-### 6.2. Thứ tự `-f` là một phần của artifact deployment
+### 6.2. The `-f` order is part of the deployment artifact
 
 ```bash
 docker compose \
@@ -298,14 +298,14 @@ docker compose \
   config --quiet
 ```
 
-Compose gộp file theo thứ tự và áp các quy tắc merge; một override có thể thay `image`, thêm `build`, thay `ports` hoặc mounts. Vậy nên:
+Compose merges files in order and applies merge rules; an override can replace `image`, add `build`, or alter `ports` or mounts. Therefore:
 
-- Phải review **kết quả model đã resolve**, không chỉ raw files.
-- Không để prod vô tình nhận `compose.dev.yaml` với bind source hoặc `build`.
-- Đừng mặc định một danh sách `ports` trong override sẽ thay hoàn toàn `ports` cũ; Compose có quy tắc merge phần tử định danh riêng.
-- Kiểm tra path đã chuẩn hóa: relative paths trong multi-file Compose thường được giải quyết theo base project/file theo quy tắc Compose, không mặc định theo thư mục của từng override.
+- Review the **resolved model output**, not just raw files.
+- Never let prod accidentally receive `compose.dev.yaml` with source bind mounts or `build`.
+- Do not assume a `ports` list in an override completely replaces prior `ports`; Compose has specific item-merging rules.
+- Verify normalized paths: relative paths in multi-file Compose are usually resolved relative to the base project/file per Compose rules, not automatically to each override's directory.
 
-### 6.3. Phải giữ chính xác cùng đầu vào ở bước audit và deploy
+### 6.3. Keep exact same inputs between audit and deploy
 
 ```text
 CI config audit:
@@ -315,26 +315,26 @@ CI config audit:
   profile = production
 
 Deploy:
-  PHẢI dùng cùng files, env, image và profile
+  MUST use the same files, env, image, and profile
 ```
 
-Nếu review dev model nhưng deploy prod model khác, kiểm tra đã bỏ sót một phần thay đổi quan trọng. Các giá trị bí mật không cần bị in ra log để xác minh: chỉ kiểm tra tên nguồn, allowlist và binding cần thiết.
+If you review a dev model but deploy a different prod model, the check misses critical changes. Secret values do not need to be printed to logs for verification: verify source names, allowlists, and required bindings only.
 
-### 6.4. Cùng một image, network/port vẫn có thể khác
+### 6.4. Same image, networks/ports can still differ
 
-Ví dụ dev publish HTTP tại loopback, production qua reverse proxy và private network; hai môi trường không bắt buộc có topology giống nhau. Cần chứng minh **artifact giống** và **cấu hình khác biệt có chủ đích**, thay vì coi khác network hay healthcheck là lỗi.
+For example, dev publishes HTTP on loopback while production sits behind a reverse proxy and private network; two environments do not have to share identical topologies. Prove **identical artifact** and **intentional configuration differences**, rather than treating different networks or healthchecks as errors.
 
-## 7. Bài lab: build một image, chạy hai môi trường không rebuild
+## 7. Lab: Build One Image, Run Two Environments Without Rebuilding
 
-Lab cho phép quan sát trực tiếp ba điều:
+The lab lets you directly observe three things:
 
-1. **Cùng image**: cả hai container có image config ID trùng nhau trên một Docker Engine.
-2. **Khác runtime config**: môi trường `dev` và `staging` trả tên môi trường/greeting khác nhau.
-3. **Không build lại**: chỉ có một lệnh `docker build`. Hai lệnh `docker compose up` chỉ chạy image đã tồn tại, với `--no-build --pull never`.
+1. **Same image**: both containers share the same image config ID on one Docker Engine.
+2. **Different runtime config**: `dev` and `staging` environments return different environment names/greetings.
+3. **No rebuild**: only a single `docker build` command. Both `docker compose up` commands only run the existing image with `--no-build --pull never`.
 
-Không có PostgreSQL, volumes dữ liệu, secrets hoặc host mounts trong runtime. Hai project dùng hai host port loopback riêng để tránh xung đột. Đây là **mô phỏng promotion offline** bằng local image ID; promotion giữa nhiều daemon thật nên dùng **registry digest** như phần 10.
+No PostgreSQL, data volumes, secrets, or runtime host mounts are used. Two projects use two distinct loopback host ports to avoid collisions. This is an **offline promotion simulation** using local image IDs; promotion across multiple real daemons should use **registry digests** as described in section 10.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory structure
 
 ```text
 compose-image-promotion-lab/
@@ -347,16 +347,16 @@ compose-image-promotion-lab/
     staging.env
 ```
 
-Trên Bash/WSL:
+On Bash/WSL:
 
 ```bash
 mkdir -p compose-image-promotion-lab/env
 cd compose-image-promotion-lab
 ```
 
-Trên PowerShell, có thể tạo thư mục bằng `New-Item -ItemType Directory -Force compose-image-promotion-lab/env` rồi `Set-Location compose-image-promotion-lab`. Các lệnh kiểm tra ID sau đây dùng cú pháp Bash; PowerShell có thể chạy từng lệnh inspect với container ID lấy thủ công.
+In PowerShell, you can create the folder with `New-Item -ItemType Directory -Force compose-image-promotion-lab/env` then `Set-Location compose-image-promotion-lab`. The ID-checking commands below use Bash syntax; PowerShell can run each `inspect` command manually with retrieved container IDs.
 
-### 7.2. File `app.py` — code được đóng gói vào image
+### 7.2. `app.py` — code packaged into the image
 
 ```python
 import json
@@ -364,7 +364,7 @@ import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-# Chỉ thay constant này khi tạo một release mới và kiểm thử lại image.
+# Change this constant only when creating a new release and re-testing the image.
 BUILD_MARKER = "release-1"
 
 
@@ -395,9 +395,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-`BUILD_MARKER` là một hằng **bên trong image**. `APP_ENV` và `GREETING` được đọc từ môi trường container **lúc chạy**, nên hai container dùng cùng code vẫn có response khác nhau.
+`BUILD_MARKER` is a constant **inside the image**. `APP_ENV` and `GREETING` are read from the container environment **at runtime**, so two containers running the same code produce different responses.
 
-### 7.3. File `Dockerfile` — chỉ dùng trong bước build
+### 7.3. `Dockerfile` — used only during the build step
 
 ```dockerfile
 FROM python:3.12-alpine
@@ -413,9 +413,9 @@ EXPOSE 8000
 CMD ["python", "/app/app.py"]
 ```
 
-Image dùng Python standard library, không cần `pip install`. Với hệ thống thật, nên pin base image theo digest đã duyệt và có quy trình cập nhật; tag `python:3.12-alpine` được dùng trong lab để giảm lượng cấu hình cho người học.
+The image uses the Python standard library and needs no `pip install`. In real systems, pin the base image by approved digest with an update process; `python:3.12-alpine` tag is used in the lab to reduce setup for learners.
 
-### 7.4. File `.dockerignore`
+### 7.4. `.dockerignore`
 
 ```gitignore
 .git/
@@ -428,9 +428,9 @@ __pycache__/
 .venv/
 ```
 
-File `env/` bị loại khỏi build context vì các giá trị runtime không cần tồn tại trong image. Trong lab chỉ có giá trị không bí mật, nhưng quy tắc giúp hình thành thói quen **không copy config/secret riêng môi trường vào image**.
+`env/` is excluded from the build context because runtime values do not need to exist inside the image. The lab holds only non-secret values, yet this rule builds the habit of **never copying environment-specific configs/secrets into images**.
 
-### 7.5. File `compose.yaml` — chỉ tham chiếu image, không build
+### 7.5. `compose.yaml` — image reference only, no build
 
 ```yaml
 services:
@@ -460,9 +460,9 @@ services:
     restart: "no"
 ```
 
-**Quan sát chính:** Service `web` **không có `build`**. Mỗi lần chạy cần truyền `APP_IMAGE` qua nguồn nội suy Compose. Không có bind mount source code và không có volume giữ state của ứng dụng; container luôn lấy code từ image mà nó dùng.
+**Key observation:** Service `web` **has no `build`**. Each run must supply `APP_IMAGE` via Compose interpolation. There is no source code bind mount and no application state volume; the container always runs code from the image it uses.
 
-### 7.6. File `env/dev.env`
+### 7.6. `env/dev.env`
 
 ```dotenv
 APP_IMAGE=compose-promotion-lab:1.0.0
@@ -471,7 +471,7 @@ GREETING="Xin chào từ dev"
 HOST_PORT=18081
 ```
 
-### 7.7. File `env/staging.env`
+### 7.7. `env/staging.env`
 
 ```dotenv
 APP_IMAGE=compose-promotion-lab:1.0.0
@@ -480,30 +480,30 @@ GREETING="Xin chào từ staging"
 HOST_PORT=18082
 ```
 
-**Điểm cố ý:** Hai file có `APP_IMAGE` **giống hệt**, còn các giá trị runtime khác nhau. `HOST_PORT` được tách để không xung đột trên một Docker host. Đây là dữ liệu demo; trong sản phẩm thật, hostnames, DB credentials và secrets môi trường phải được cấp qua cơ chế được quản trị.
+**Intentional design:** Both files have the **exact same** `APP_IMAGE`, while runtime values differ. `HOST_PORT` is separated to avoid colliding on one Docker host. This is demo data; in real products, hostnames, DB credentials, and environment secrets must be provisioned via managed mechanisms.
 
-### 7.8. Bước duy nhất được phép build trong lab
+### 7.8. The single permitted build step in the lab
 
-Tại thư mục `compose-image-promotion-lab`:
+In `compose-image-promotion-lab`:
 
 ```bash
 docker build -t compose-promotion-lab:1.0.0 .
 docker image inspect --format '{{.Id}}' compose-promotion-lab:1.0.0
 ```
 
-Lưu image ID được in ra. Ví dụ về định dạng (không phải hash thực):
+Save the printed image ID. Format example (not an actual hash):
 
 ```text
 sha256:...
 ```
 
-Lệnh `docker build` dùng Dockerfile và build context hiện tại. Hai bước `up` sau **không build image khác**. Với cùng Docker daemon và tag không bị ghi đè, kết quả chạy app từ cùng local image ID.
+`docker build` uses the Dockerfile and current build context. The next two `up` steps **do not build another image**. On the same Docker daemon and without overwriting the tag, both apps run from the same local image ID.
 
-**Không coi tag local `:1.0.0` là đã khóa immutable.** Ai có quyền Docker vẫn có thể build lại bằng đúng tag và thay điểm trỏ. Trong production phải dùng registry digest/chính sách push và kiểm chứng artifact.
+**Do not treat the local `:1.0.0` tag as immutably locked.** Anyone with Docker permissions can still rebuild with the exact same tag and change what it points to. Production must use registry digests/push policies and artifact verification.
 
-## 8. Chạy dev và staging bằng hai Compose project riêng
+## 8. Running Dev and Staging in Two Separate Compose Projects
 
-### 8.1. Review cấu hình dev trước
+### 8.1. Review dev configuration first
 
 ```bash
 docker compose \
@@ -519,9 +519,9 @@ docker compose \
   config --images
 ```
 
-Kỳ vọng image được chọn là `compose-promotion-lab:1.0.0`. `config --quiet` không kiểm tra được image đã qua kiểm thử hay chưa; ta tự giữ bằng chứng từ bước build.
+The expected selected image is `compose-promotion-lab:1.0.0`. `config --quiet` does not check whether the image has passed tests; we retain evidence from the build step.
 
-### 8.2. Start dev không build, không pull
+### 8.2. Start dev without building or pulling
 
 ```bash
 docker compose \
@@ -531,24 +531,24 @@ docker compose \
   up -d --no-build --pull never
 ```
 
-`--no-build` yêu cầu Compose không build service; `--pull never` không lấy image từ registry trong lần `up` này. **Hai tùy chọn chỉ thích hợp cho lab offline vì image đã được build sẵn**. Trong production, image pin digest cần được pull từ registry được ủy quyền.
+`--no-build` instructs Compose not to build services; `--pull never` avoids fetching images from a registry during this `up`. **These two options are suitable only for an offline lab where the image is already built locally.** In production, digest-pinned images should be pulled from an authorized registry.
 
-Để xem trạng thái:
+To inspect status:
 
 ```bash
 docker compose -p promotion-dev --env-file env/dev.env -f compose.yaml ps -a
 curl -fsS http://127.0.0.1:18081/info
 ```
 
-Kỳ vọng JSON tương đương:
+Expected equivalent JSON:
 
 ```json
 {"build_marker":"release-1","environment":"dev","greeting":"Xin chào từ dev"}
 ```
 
-Nếu `curl` chạy quá sớm, container có thể chưa mở listener; xem `ps` và healthcheck trước khi thử lại. Trên PowerShell có thể dùng `Invoke-RestMethod -Uri http://127.0.0.1:18081/info`.
+If `curl` runs too early, the container may not have opened its listener yet; check `ps` and healthcheck before retrying. In PowerShell, you can use `Invoke-RestMethod -Uri http://127.0.0.1:18081/info`.
 
-### 8.3. Start staging cùng image đã có
+### 8.3. Start staging with the same existing image
 
 ```bash
 docker compose \
@@ -572,17 +572,17 @@ docker compose \
 curl -fsS http://127.0.0.1:18082/info
 ```
 
-Kỳ vọng:
+Expected:
 
 ```json
 {"build_marker":"release-1","environment":"staging","greeting":"Xin chào từ staging"}
 ```
 
-Đến đây **không có thêm lệnh `docker build` nào**. Hai response khác nhau do `environment` trong Compose, không phải vì compile/package lại source.
+Up to this point **no additional `docker build` command was run**. The two responses differ because of Compose `environment`, not because source was recompiled/repackaged.
 
-### 8.4. So sánh image ID thực sự của hai container
+### 8.4. Compare the actual image IDs of both containers
 
-Trên Bash:
+In Bash:
 
 ```bash
 local_image="$(docker image inspect --format '{{.Id}}' compose-promotion-lab:1.0.0)"
@@ -603,100 +603,100 @@ test "$dev_image" = "$staging_image"
 echo "PASS: both Compose environments use the SAME local image ID"
 ```
 
-Trong bài lab trên **cùng Docker Engine**, ba ID dự kiến khớp. Nếu không:
+In this lab on **the same Docker Engine**, all three IDs are expected to match. If not:
 
-- Có ai đã build/tag lại `compose-promotion-lab:1.0.0`?
-- Một container cũ chưa recreate?
-- Hai lệnh Compose có đang trỏ tới cùng Docker context?
-- Đã nội suy `APP_IMAGE` từ shell khác với `env/dev.env`?
-- Có đang so sánh container/replica sai project?
+- Did someone rebuild/retag `compose-promotion-lab:1.0.0`?
+- Was an old container not recreated?
+- Are the two Compose commands pointing to the same Docker context?
+- Was `APP_IMAGE` interpolated from a shell variable different from `env/dev.env`?
+- Are you comparing containers/replicas from the wrong project?
 
-**Đừng dùng phép so sánh local image ID này để kết luận hai host `amd64` và `arm64` có artifact giống ở cấp multi-platform index**; phần 3 đã giải thích sự khác biệt.
+**Do not use this local image ID comparison to conclude that two `amd64` and `arm64` hosts share the same artifact at the multi-platform index level**; section 3 explained the difference.
 
-### 8.5. Dọn hai môi trường riêng biệt
+### 8.5. Clean up both separate environments
 
 ```bash
 docker compose -p promotion-dev --env-file env/dev.env -f compose.yaml down
 docker compose -p promotion-staging --env-file env/staging.env -f compose.yaml down
 ```
 
-Hai lệnh chỉ nhắm tới **hai Compose project của lab**. Image local có thể vẫn còn trong cache, nhưng không cần xóa nó. Không dùng `docker system prune -a --volumes` trên Docker daemon dùng chung. Lab không khai báo named volume chứa dữ liệu.
+Both commands target only **the two lab Compose projects**. The local image may remain in cache, and there is no need to delete it. Do not run `docker system prune -a --volumes` on a shared Docker daemon. The lab defines no named data volumes.
 
-## 9. Diễn giải đúng kết quả lab
+## 9. Correctly Interpreting Lab Results
 
-### 9.1. Những gì đã chứng minh
+### 9.1. What has been proven
 
-| Quan sát | Kết luận được phép |
+| Observation | Permitted conclusion |
 |---|---|
-| Chỉ một lệnh `docker build` | Lab không chủ động build lại trước khi start staging |
-| `compose.yaml` chỉ có `image:` | Service deploy không định nghĩa bước build |
-| Hai lần `up --no-build --pull never` | Hai lần start không tự build/pull image |
-| Cả hai container có `.Image` bằng nhau | Cùng local image config ID trên Docker Engine đó |
-| Hai `/info` có `environment` khác | Cấu hình runtime khác mà code artifact giữ nguyên |
-| `build_marker` đều là `release-1` | Code được đóng gói ở lần build ban đầu đang được dùng |
+| Only one `docker build` command | The lab did not intentionally rebuild before starting staging |
+| `compose.yaml` has only `image:` | The deploy service defines no build step |
+| Two `up --no-build --pull never` runs | Both startups did not auto-build/pull an image |
+| Both containers have equal `.Image` | Same local image config ID on that Docker Engine |
+| Two `/info` calls show different `environment` | Runtime configuration differs while the code artifact stays unchanged |
+| Both `build_marker` values are `release-1` | Code packaged in the initial build is being executed |
 
-### 9.2. Những gì lab **chưa** chứng minh
+### 9.2. What the lab has **not** proven
 
-- Image đã được quét CVE, ký số hoặc phê duyệt.
-- Registry digest hợp lệ và sẵn sàng trên nhiều máy.
-- Image có hành vi giống nhau trên `amd64`, `arm64` hay OS khác.
-- Runtime secrets/DB/network của production đã đúng và an toàn.
-- Một tag local không bao giờ bị ghi đè.
-- Database schema có thể rollback an toàn.
-- Cơ chế zero-downtime hoặc HA khi rollout.
+- That the image was CVE-scanned, digitally signed, or approved.
+- That a registry digest is valid and available across multiple machines.
+- That the image behaves identically on `amd64`, `arm64`, or other OSes.
+- That production runtime secrets/DB/networks are correct and secure.
+- That a local tag can never be overwritten.
+- That database schemas can be safely rolled back.
+- Zero-downtime or HA rollout mechanisms.
 
-Lab cố tình nhỏ để làm rõ **tính đồng nhất của artifact**, không phải bản thiết kế production hoàn chỉnh.
+The lab is intentionally small to highlight **artifact uniformity**, not a complete production blueprint.
 
-### 9.3. Nếu môi trường thứ hai cần source khác thì sao?
+### 9.3. What if the second environment needs different source?
 
-Nếu staging cần một commit khác với dev, đó là **release ứng viên khác**. Hãy build artifact mới, gắn định danh mới, kiểm thử riêng và promote đúng artifact đã duyệt. Không sửa source trực tiếp trong container staging hoặc dùng bind mount che image để tạo một “phiên bản không truy vết được”.
+If staging needs a different commit from dev, that is **a different release candidate**. Build a new artifact, assign a new identifier, test it independently, and promote the exact approved artifact. Do not edit source directly inside staging containers or use bind mounts to shadow the image and create an "untraceable version."
 
-## 10. Promotion thật bằng registry digest
+## 10. Real Promotion Using Registry Digests
 
-### 10.1. Luồng build và publish
+### 10.1. Build and publish flow
 
-Một CI job build duy nhất nên:
+A single CI build job should:
 
-1. Checkout đúng Git commit/tag đã review.
-2. Chọn Dockerfile/build context, base image digest, lockfile và build args.
-3. Build image bằng Docker Build/Buildx trên runner được kiểm soát.
-4. Chạy unit/integration tests với **image artifact đó**, không chỉ chạy code source trên host.
-5. Quét vulnerabilities, ghi SBOM/provenance và xác thực chữ ký theo chính sách.
-6. Push lên registry tổ chức, thu registry digest **sau khi publish**.
-7. Ghi release manifest chứa digest, commit, platform, kiểm thử và approval.
+1. Check out the exact reviewed Git commit/tag.
+2. Select Dockerfile/build context, base image digest, lockfiles, and build args.
+3. Build the image using Docker Build/Buildx on a controlled runner.
+4. Run unit/integration tests against **that image artifact**, not just host source code.
+5. Scan vulnerabilities, record SBOM/provenance, and verify signatures per policy.
+6. Push to the organization registry and capture the registry digest **after publishing**.
+7. Record a release manifest containing digest, commit, platforms, tests, and approval.
 
-Ví dụ Bash **khung triển khai có điều kiện**, chỉ chạy nếu đã cấu hình registry/auth và thay placeholders:
+**Conditional deployment framework** Bash example — run only if registry/auth are configured and placeholders replaced:
 
 ```bash
-# DEMO QUY TRÌNH: thay REGISTRY/REPO/VERSION bằng giá trị thật được duyệt.
+# WORKFLOW DEMO: replace REGISTRY/REPO/VERSION with real approved values.
 IMAGE="registry.example.com/team/api:release-42"
 
-# Một CI build job được cấp quyền push và hỗ trợ các platform yêu cầu:
+# A CI build job authorized to push and supporting required platforms:
 docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --tag "$IMAGE" \
   --push \
   .
 
-# Xem index/manifest digest sau khi push; không suy digest từ tag.
+# Inspect index/manifest digest after push; do not infer digest from tag.
 docker buildx imagetools inspect "$IMAGE"
 ```
 
-Đoạn này **không runnable nguyên trạng**: `registry.example.com` chỉ là hostname ví dụ, hai kiến trúc đòi builder hỗ trợ và đã đăng nhập registry. Với pipeline thật, kiểm tra **exit code của build, test, scan và push**; đừng đánh dấu approved trước khi mọi gate đạt.
+This snippet is **not runnable as-is**: `registry.example.com` is only an example hostname, and dual architectures require a supporting builder and registry login. In real pipelines, check the **exit code of build, test, scan, and push**; do not mark approved until all gates pass.
 
-### 10.2. Tại sao digest sau push là dữ kiện quan trọng?
+### 10.2. Why the post-push digest is a critical fact
 
-Một release image có thể được biểu diễn dưới dạng:
+A release image can be represented as:
 
 ```text
-registry.example.com/team/api@sha256:<digest đa nền tảng thật>
+registry.example.com/team/api@sha256:<real multi-platform digest>
 ```
 
-Digest đó phải được lấy từ registry/build output đáng tin và được gắn với kết quả kiểm chứng. Một số registry/khâu copy có thể chuyển đổi manifest media type hoặc cấu trúc index; nếu copy giữa hai registry, **không tự giả định digest ở đích luôn trùng**. Cần xác minh digest/chữ ký/provenance tại **registry cuối cùng được dùng để deploy**.
+That digest must come from trusted registry/build output and be bound to verification results. Some registries/copy steps can convert manifest media types or index structures; when copying between two registries, **do not assume the destination digest always matches**. Verify digest/signature/provenance at **the final registry used for deployment**.
 
-### 10.3. Pull và chạy đúng digest trong Compose
+### 10.3. Pulling and running the exact digest in Compose
 
-Compose cho deploy:
+Compose for deployment:
 
 ```yaml
 services:
@@ -706,15 +706,15 @@ services:
       APP_ENV: "${APP_ENV:?environment required}"
 ```
 
-Một nguồn cấu hình release nên chứa **định danh thực**:
+A release configuration source should hold **the real identifier**:
 
 ```dotenv
-# HÌNH MINH HỌA, không sử dụng nguyên placeholder.
-APP_IMAGE=registry.example.com/team/api@sha256:<digest-thật-đã-duyệt>
+# ILLUSTRATIVE, do not use the placeholder literally.
+APP_IMAGE=registry.example.com/team/api@sha256:<real-approved-digest>
 APP_ENV=staging
 ```
 
-Sau khi có giá trị thật và đã kiểm tra quyền/registry:
+Once real values are in place and permissions/registry verified:
 
 ```bash
 docker compose --env-file env/staging.env -f compose.yaml config --quiet
@@ -723,52 +723,52 @@ docker compose --env-file env/staging.env -f compose.yaml pull
 docker compose --env-file env/staging.env -f compose.yaml up -d --no-build
 ```
 
-Các lệnh trên là **mẫu deployment**, không chạy bằng file lab vì env lab dùng image local và chỉ có service `web`; phải thay đúng tên file/model trong hệ thống thật. Trong production:
+These commands are a **deployment template**, not runnable with the lab files because the lab env uses a local image and only has service `web`; substitute the actual filenames/model in a real system. In production:
 
-- Dùng đúng `APP_IMAGE` đã phê duyệt, **không thay bằng tag tùy ý**.
-- Nếu registry yêu cầu auth, cấp qua cơ chế CI/runner được quản trị.
-- Nếu image digest bị từ chối/không tồn tại, **dừng deploy**, không fallback sang `latest` hoặc build từ source.
-- Kiểm tra container thực sự dùng image theo release manifest và health/smoke tests.
+- Use the exact approved `APP_IMAGE`; **do not substitute an arbitrary tag**.
+- If the registry requires auth, supply it via a managed CI/runner mechanism.
+- If the image digest is rejected/missing, **halt deployment**; do not fall back to `latest` or building from source.
+- Verify containers actually run the image per the release manifest and pass health/smoke tests.
 
-### 10.4. Đổi tag bằng “promote tag” có đủ không?
+### 10.4. Is re-tagging with a "promote tag" enough?
 
-Không nhất thiết. Một hệ thống có thể gắn thêm tag `staging-approved` hoặc `prod` cho image đã qua kiểm thử. Nhưng nếu tag này có thể được ghi đè, nó vẫn là **tham chiếu mutable**. Policy đáng tin là **promotion theo digest đã duyệt**, còn tag chỉ là metadata thuận tiện.
+Not necessarily. A system may add tags like `staging-approved` or `prod` to a tested image. Yet if that tag can be overwritten, it remains a **mutable reference**. A reliable policy is **promotion by approved digest**, keeping tags as convenient metadata only.
 
-Nếu dùng artifact registry promotion/copy giữa vùng/registry, phải có chính sách ngăn build lại và kiểm chứng object được chuyển, không chỉ copy tên tag.
+If using artifact registry promotion/copying across regions/registries, enforce policies preventing rebuilds and verify the transferred object rather than copying tag names alone.
 
-## 11. Kiểm thử artifact đúng cách trước khi promote
+## 11. Properly Testing the Artifact Before Promotion
 
-### 11.1. Phải test đúng image, không chỉ test source
+### 11.1. Must test the actual image, not just source
 
-Một pipeline chạy `pytest` trên host nhưng chưa build image chỉ kiểm tra **một môi trường Python khác**: dependencies, OS libraries, entrypoint, UID, filesystem permissions và runtime flags có thể khác image production.
+A pipeline running `pytest` on the host before building the image is testing **a different Python environment**: dependencies, OS libraries, entrypoint, UID, filesystem permissions, and runtime flags can differ from the production image.
 
-Test nên có nhiều lớp:
+Testing should span multiple layers:
 
-| Kiểm thử | Ví dụ | Có chứng minh image sẵn sàng promote? |
+| Test | Example | Does it prove the image is ready to promote? |
 |---|---|---|
-| Unit tests trên source | Logic functions | Hữu ích nhưng chưa đủ |
-| Build image | Dockerfile hợp lệ, image tạo được | Chưa kiểm tra ứng dụng thực hoạt động |
-| Container smoke test | Start image, gọi `/ready` | Xác nhận entrypoint/runtime cơ bản |
-| Compose integration test | App + PostgreSQL + Redis + broker | Xác nhận service DNS/config/dependencies |
-| Security scan/SBOM | Package/base image/known vulnerabilities | Kiểm soát một phần supply chain |
-| Staging acceptance | Query/HTTP/messages với cấu hình staging | Bằng chứng chính trước prod, nhưng data/config khác |
-| Approval/provenance verification | Digest, signer, commit, policy | Xác minh nguồn artifact và quyết định release |
+| Unit tests on source | Logic functions | Useful but insufficient |
+| Image build | Valid Dockerfile, image builds | Does not test the running application |
+| Container smoke test | Start image, call `/ready` | Confirms basic entrypoint/runtime |
+| Compose integration test | App + PostgreSQL + Redis + broker | Confirms service DNS/config/dependencies |
+| Security scan/SBOM | Packages/base image/known CVEs | Partial supply-chain control |
+| Staging acceptance | Queries/HTTP/messages with staging config | Primary pre-prod evidence, though data/config differ |
+| Approval/provenance check | Digest, signer, commit, policy | Verifies artifact origin and release decision |
 
-**Thứ tự phụ thuộc:** Nếu scanner hoặc test chạy trên image A, nhưng tag bị push lại thành B trước khi deploy, gate đã bị vượt qua. Vì vậy kết quả test/scan/approval phải **gắn với digest**, không chỉ với tên tag.
+**Dependency order:** If a scanner or test runs on image A, but the tag is overwritten with B before deploy, the gate has been bypassed. Therefore test/scan/approval results must be **bound to the digest**, not only to a tag name.
 
-### 11.2. Lưu exit code của test job
+### 11.2. Preserving the test job exit code
 
-Trong Compose test stack, dùng:
+In a Compose test stack, use:
 
 ```bash
 docker compose up --abort-on-container-exit --exit-code-from tests
 ```
 
-để lấy kết quả test service one-shot, nếu Compose model có service `tests` phù hợp. Đừng coi `docker compose up -d` trả 0 là bằng chứng mọi test đã pass: một container test có thể thoát lỗi sau đó. Trong CI cần thu logs/artifacts trước cleanup và bảo toàn exit code test.
+to capture the result of a one-shot test service, if the Compose model has an appropriate `tests` service. Do not treat `docker compose up -d` returning 0 as proof that all tests passed: a test container can exit with an error afterward. In CI, collect logs/artifacts before cleanup and preserve the test exit code.
 
-### 11.3. Chứng minh image vẫn nguyên vẹn sau test
+### 11.3. Proving the image remained intact after testing
 
-Nếu kết quả test chỉ gắn với tag, một actor có quyền registry có thể ghi đè tag giữa test và release. Pipeline nên ghi:
+If test results are tied only to a tag, an actor with registry permissions could overwrite the tag between testing and release. The pipeline should record:
 
 ```text
 Release ID: release-42
@@ -780,52 +780,52 @@ Scan:      passed/exception approved against that digest
 Approver:  <authorized identity>
 ```
 
-Không công bố một approval mơ hồ như “`api:latest` đã pass”; nó không buộc lần deploy sau dùng đúng artifact.
+Do not publish a vague approval such as "`api:latest` passed"; it does not bind subsequent deployments to the exact artifact.
 
-## 12. Secrets và cấu hình môi trường không được đi theo image
+## 12. Secrets and Environment Config Must Not Travel With the Image
 
-### 12.1. Tại sao không commit `.env` có password?
+### 12.1. Why not commit `.env` containing passwords?
 
-Compose `.env`/`--env-file` là cơ chế nguồn biến nội suy, **không phải secret vault**. Nếu gắn password trong `environment`, nó có thể xuất hiện trong `docker compose config`, inspect hoặc process environment. Một image bất biến không giúp bảo vệ secret nếu pipeline vẫn in secret ra log.
+Compose `.env`/`--env-file` is an interpolation variable source mechanism, **not a secret vault**. Placing passwords in `environment` can expose them in `docker compose config`, inspect, or process environments. An immutable image does not protect secrets if the pipeline still prints secrets to logs.
 
-Với production, dùng secret manager hoặc cơ chế mount secret phù hợp, quyền tối thiểu, rotation và kiểm tra credential thực sự được cấp đúng service. Nếu sử dụng Compose local `secrets`, hiểu rằng nó thường cấp file và **không tự cung cấp mã hóa/rotation/audit tập trung**.
+For production, use a secret manager or proper secret-mounting mechanism, least privilege, rotation, and verify credentials are granted only to the intended services. When using local Compose `secrets`, note that it typically mounts files and **does not automatically provide encryption/rotation/centralized auditing**.
 
-### 12.2. Phân tách cấu hình chung và biến nhạy cảm
+### 12.2. Separating shared config and sensitive variables
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Example | Handling |
 |---|---|---|
-| Artifact | `APP_IMAGE=repo@sha256:...` | Do pipeline/approval cấp, không cho đổi tùy tiện |
-| Runtime non-secret | `APP_ENV`, timeout, service DNS | Config/`environment` có validation |
+| Artifact | `APP_IMAGE=repo@sha256:...` | Provided by pipeline/approval, not arbitrarily mutable |
+| Non-secret runtime | `APP_ENV`, timeouts, service DNS | Validated config/`environment` |
 | Sensitive secrets | DB password, broker token | Secret store / runtime injection |
-| Persistent state | DB/broker volumes | Storage management và backup/restore |
-| Security perimeter | Host ports, network, privileges | Compose config audit + runtime inspect |
+| Persistent state | DB/broker volumes | Storage management and backup/restore |
+| Security perimeter | Host ports, networks, privileges | Compose config audit + runtime inspect |
 
-Môi trường staging không nên có secret production. Trong lab, chúng ta không cấp secret nào để tập trung vào image promotion.
+Staging should not hold production secrets. In the lab, we grant no secrets in order to focus on image promotion.
 
-### 12.3. Kiểm tra nội suy mà không lộ thông tin
+### 12.3. Inspecting interpolation without leaking information
 
-`docker compose config --images` chỉ hiển thị image references và hữu ích để xác nhận đúng digest. `docker compose config --quiet` kiểm tra hợp lệ. Nếu cần đọc `config --format json`, hãy lọc các trường cần thiết trong runner bảo mật; không dump toàn bộ environment/secrets ra artifact hoặc ticket.
+`docker compose config --images` displays only image references and is useful for verifying the right digest. `docker compose config --quiet` checks validity. If reading `config --format json`, filter out needed fields inside a secure runner; do not dump full environments/secrets to artifacts or tickets.
 
-Khi chạy từ hai terminal khác nhau, biến `APP_IMAGE` trong shell có thể có độ ưu tiên nội suy hơn file env truyền vào, tùy cơ chế Compose và phiên bản. Nếu kết quả `config --images` không khớp release manifest, **dừng deploy** và tìm nguồn biến đang ghi đè.
+When running from two different terminals, an `APP_IMAGE` variable in the shell can take interpolation precedence over the passed env file, depending on Compose mechanics and version. If `config --images` output does not match the release manifest, **halt deployment** and locate the overriding variable source.
 
-## 13. Docker Compose profiles, override và nguy cơ build nhầm
+## 13. Docker Compose Profiles, Overrides, and Accidental Build Risks
 
-### 13.1. Profile không phải ranh giới security
+### 13.1. Profiles are not a security boundary
 
-Một service `debug` có `build: .` hoặc mount Docker socket có thể không khởi động trong profile mặc định, nhưng người vận hành vẫn có thể bật `--profile debug` hoặc target tên service trực tiếp. Nếu deploy pipeline bật profile ngoài dự kiến, nó có thể đưa chức năng không được review vào môi trường quan trọng.
+A `debug` service containing `build: .` or mounting the Docker socket may not start in the default profile, yet an operator can still enable `--profile debug` or target the service name directly. If a deploy pipeline activates an unexpected profile, it can introduce unreviewed functionality into a critical environment.
 
-Rà soát:
+Audit:
 
 ```bash
 docker compose --profile debug config --services
 docker compose --profile debug config --images
 ```
 
-Các lệnh chỉ có ý nghĩa khi Compose model có profile `debug`; **lab promotion không có profile này**. Mục tiêu là chỉ ra cách kiểm tra các service có thể được chọn trước khi triển khai một stack thật.
+These commands make sense only when the Compose model has a `debug` profile; **the promotion lab does not have this profile**. The intent is to show how to inspect selectable services before deploying a real stack.
 
-### 13.2. Override development không được lọt vào production
+### 13.2. Development overrides must not leak into production
 
-Ví dụ dev:
+Dev example:
 
 ```yaml
 services:
@@ -836,129 +836,129 @@ services:
       - ./src:/app/src
 ```
 
-Đây là fragment minh họa dev live-reload, **không dùng trong deploy lab hoặc production**. Nếu override dev bị gộp vào prod:
+This is a dev live-reload fragment, **not used in lab or production deployments**. If a dev override gets merged into prod:
 
-- `build` có thể cho phép rebuild không phê duyệt.
-- Bind mount source host có thể **che** nội dung code đã đóng gói trong image.
-- Source code trên host production có thể khác image đã kiểm thử.
-- Quyền ghi mount và data secrets có thể vi phạm policy.
+- `build` can allow unapproved rebuilds.
+- A host source bind mount can **shadow** the code packaged inside the image.
+- Source code on the production host may differ from the tested image.
+- Mount write permissions and data secrets may violate policy.
 
-Do đó policy prod nên kiểm tra **không có `build` ở services deploy**, không có source bind mount ngoài allowlist, và mọi `image` là digest đã duyệt.
+Therefore prod policy should verify **no `build` on deploy services**, no source bind mounts outside allowlists, and all `image` values are approved digests.
 
-### 13.3. Docker Compose `config --images` là kiểm tra cần nhưng chưa đủ
+### 13.3. Docker Compose `config --images` is necessary but insufficient
 
-Nó giúp xem các image references trong model, nhưng không chứng minh không có `build` hoặc bind mounts nguy hiểm, không chứng minh digest đã được ký/phê duyệt và không kiểm tra daemon đã tạo container từ image gì. Kết hợp review mô hình đầy đủ (đã redact) và kiểm tra runtime.
+It helps view image references in the model, but does not prove there are no dangerous `build` blocks or bind mounts, does not prove digests are signed/approved, and does not check what image the daemon used to create containers. Combine full (redacted) model review with runtime inspection.
 
-## 14. Versioning, traceability và audit release
+## 14. Versioning, Traceability, and Release Auditing
 
-### 14.1. Một release manifest có những gì?
+### 14.1. What belongs in a release manifest?
 
-| Thuộc tính | Mục tiêu |
+| Attribute | Purpose |
 |---|---|
-| Release ID | Nhận diện quyết định triển khai |
-| Git commit | Truy vết source |
-| Base image digest | Xác định nền tảng build, hạn chế drift |
-| Build toolchain/args | Giải thích inputs ảnh hưởng artifact |
-| Image index/manifest digest | Khóa chính của release artifact |
-| Platform list | Biết hỗ trợ `amd64`/`arm64`/hệ điều hành nào |
-| SBOM/scan/provenance/signature | Bằng chứng supply chain |
-| Test result ID | Kết quả test gắn với artifact |
-| Approval | Ai cho phép promotion? |
-| Rollback digest | Bản trước được giữ và đã biết tương thích |
-| Runtime config revision | Biết khác biệt dev/staging/prod nằm ở đâu |
+| Release ID | Identifies the deployment decision |
+| Git commit | Traces source |
+| Base image digest | Pins build foundation, limits drift |
+| Build toolchain/args | Explains inputs affecting the artifact |
+| Image index/manifest digest | Primary key of the release artifact |
+| Platform list | Shows supported `amd64`/`arm64`/OS targets |
+| SBOM/scan/provenance/signature | Supply-chain evidence |
+| Test result ID | Test results bound to the artifact |
+| Approval | Who authorized promotion? |
+| Rollback digest | Retained prior version known to be compatible |
+| Runtime config revision | Shows where dev/staging/prod differences lie |
 
-Không cần công khai toàn bộ thông tin nội bộ của doanh nghiệp; lưu trong hệ thống release/audit có quyền truy cập phù hợp.
+Internal company details do not need to be public; store them in a release/audit system with proper access control.
 
-### 14.2. Image ID, digest và tag phải được quan sát đúng nơi
+### 14.2. Observing image ID, digest, and tag in the right place
 
-Trên một Docker Engine:
+On a Docker Engine:
 
 ```bash
 docker image inspect --format '{{.Id}}' IMAGE_REFERENCE
 docker inspect --format '{{.Image}}' CONTAINER_ID
 ```
 
-Hai lệnh giúp đối chiếu local image config ID. Khi cần kiểm tra **registry digest**:
+These two commands reconcile local image config IDs. When checking a **registry digest**:
 
 ```bash
 docker buildx imagetools inspect REGISTRY/REPOSITORY:TAG
 ```
 
-Các placeholder `IMAGE_REFERENCE`/`CONTAINER_ID`/`REGISTRY/REPOSITORY:TAG` cần được thay bằng giá trị thật. Không ghi nhận một image ID local làm “registry digest” nếu chưa xác minh đối tượng tương ứng.
+Placeholders `IMAGE_REFERENCE`/`CONTAINER_ID`/`REGISTRY/REPOSITORY:TAG` must be replaced with real values. Do not record a local image ID as a "registry digest" without verifying the corresponding object.
 
-### 14.3. Multi-stage Dockerfile và reproducibility
+### 14.3. Multi-stage Dockerfiles and reproducibility
 
-Một Dockerfile multi-stage có thể build binary ở builder stage rồi copy vào runtime image. Điều này làm artifact nhỏ hơn nhưng không tự bảo đảm reproducibility. Khi dùng build cache, tải package từ nguồn mạng hoặc tạo timestamp/build metadata, digest có thể khác giữa những build giống source. Dù pipeline chỉ build một lần, vẫn nên quản lý dependency lockfile, base digest và provenance để **tái tạo/điều tra** khi cần.
+A multi-stage Dockerfile can compile a binary in a builder stage and copy it into a runtime image. This shrinks the artifact but does not automatically guarantee reproducibility. When using build cache, fetching packages over the network, or embedding timestamps/build metadata, digests can differ between builds from identical source. Even when a pipeline builds only once, still manage dependency lockfiles, base digests, and provenance to **reproduce/investigate** when needed.
 
-## 15. Khả năng tái triển khai sau sự cố và rollback
+## 15. Re-Deployment After Incidents and Rollback
 
-### 15.1. Rollback đúng là quay về digest trước đó
+### 15.1. Proper rollback means reverting to the prior digest
 
 ```text
-Production đang chạy DIGEST_A
+Production running DIGEST_A
         |
         v
 Promote DIGEST_B
         |
-        +-- Healthy -> giữ B và theo dõi
+        +-- Healthy -> keep B and monitor
         |
-        +-- Lỗi -> xét rollback ứng dụng về DIGEST_A
-                   và xác minh config/state tương thích
+        +-- Error -> consider rolling app back to DIGEST_A
+                   and verify compatible config/state
 ```
 
-Nếu bạn chỉ ghi “rollback tag `stable`” nhưng tag đó đã bị ghi đè, thao tác rollback có thể lại pull chính image lỗi. Giữ **digest cụ thể** và artifact cũ trong registry theo retention policy.
+If you only record "rollback tag `stable`" yet that tag was overwritten, rolling back may pull the broken image again. Retain **specific digests** and older artifacts in the registry per retention policy.
 
-### 15.2. Compose không tự rollback database schema
+### 15.2. Compose does not automatically roll back database schemas
 
-Tình huống:
+Scenario:
 
-1. Image B chạy migration bổ sung/sửa cột.
-2. Một phần dữ liệu được ghi theo schema mới.
-3. App B lỗi và bạn đổi image về A.
+1. Image B runs a migration adding/altering columns.
+2. Some data is written under the new schema.
+3. App B fails and you switch the image back to A.
 
-App A có thể **không tương thích** schema/data mới. Bởi vậy rollback cần chiến lược migration tiến/lùi, expand–migrate–contract, backup, data consistency và thử nghiệm; không phải `docker compose down -v` rồi chạy image A.
+App A may be **incompatible** with the new schema/data. Therefore rollback requires forward/backward migration strategies, expand–migrate–contract, backups, data consistency, and testing; not `docker compose down -v` followed by running image A.
 
-**Không xóa named volume** để “làm sạch môi trường” sau rollout production. Data persistence có vòng đời riêng với app image.
+**Do not delete named volumes** to "clean the environment" after a production rollout. Data persistence has a lifecycle separate from the app image.
 
-### 15.3. Thay image có thể làm container được recreate
+### 15.3. Changing the image can recreate containers
 
-Khi `image` reference thay đổi, `docker compose up -d --no-build` có thể recreate container để áp image mới. Điều này có thể làm gián đoạn request, thay IP container, reset connection và mất dữ liệu chỉ nằm trong writable layer. Thiết kế healthcheck, graceful shutdown, reverse proxy, database retry và persistent volumes phù hợp.
+When the `image` reference changes, `docker compose up -d --no-build` can recreate containers to apply the new image. This can interrupt requests, change container IPs, reset connections, and lose data stored only in the writable layer. Design healthchecks, graceful shutdown, reverse proxies, database retries, and persistent volumes accordingly.
 
-Compose local **không tự cung cấp rolling deployment zero-downtime đa host**. Với hệ thống yêu cầu HA, cân nhắc platform/orchestrator có chiến lược rollout/phân bổ traffic rõ ràng.
+Local Compose **does not natively provide multi-host zero-downtime rolling deployments**. For systems requiring HA, consider platforms/orchestrators with explicit rollout/traffic-distribution strategies.
 
-## 16. CI/CD promotion: cấu trúc gợi ý
+## 16. CI/CD Promotion: Recommended Structure
 
-### 16.1. Một pipeline không build lại ở staging/prod
+### 16.1. A pipeline that does not rebuild in staging/prod
 
 ```text
 Stage 1 — Build
     Checkout commit
     Build image
     Push candidate
-    Lấy digest
+    Capture digest
          |
          v
 Stage 2 — Verify
-    Unit/integration/smoke tests bằng image digest
+    Unit/integration/smoke tests using image digest
     Scan/SBOM/signature/provenance
-    Fail nếu gate lỗi
+    Fail if any gate fails
          |
          v
 Stage 3 — Staging
     APP_IMAGE=repo@sha256:<APPROVED_DIGEST>
-    Pull (KHÔNG BUILD)
+    Pull (NO BUILD)
     Compose up --no-build
     Readiness + acceptance
          |
          v
 Stage 4 — Approval
-    Chủ sở hữu phê duyệt chính digest
+    Owner approves exact digest
          |
          v
 Stage 5 — Production
-    CÙNG digest
-    Secrets + runtime config prod
-    Pull (KHÔNG BUILD)
+    SAME digest
+    Prod secrets + runtime config
+    Pull (NO BUILD)
     Controlled rollout, smoke test
          |
          v
@@ -967,70 +967,70 @@ Stage 6 — Observe & rollback
     Monitor, retain prior digest
 ```
 
-**Bước test quan trọng:** Nếu CI test source trước khi build image, còn image mới chỉ được tạo sau tất cả test, phải thêm test cho **image cuối được push**. Kết quả cuối phải gắn với artifact digest thực sự deploy.
+**Critical test step:** If CI tests source before building the image, and the image is only created after all tests, add tests against **the final pushed image**. Final results must bind to the artifact digest actually deployed.
 
-### 16.2. Hạn chế quyền giữa các stage
+### 16.2. Restricting permissions between stages
 
-| Stage | Quyền thường cần | Không nên cấp mặc định |
+| Stage | Commonly needed permissions | Should not be granted by default |
 |---|---|---|
-| Build | Read source, push registry candidate | Production Docker daemon, production DB secrets |
+| Build | Read source, push candidate to registry | Production Docker daemon, production DB secrets |
 | Verify | Pull candidate digest, test isolated services | Push/overwrite approved tags, production credentials |
 | Staging | Pull approved candidate, staging secrets | Prod write access |
-| Approval | Ghi nhận release decision | Quyền chỉnh sửa image tùy tiện |
-| Production deploy | Pull approved digest, áp config prod | Build/push mã mới, sửa source trong production |
-| Rollback | Chọn digest cũ theo policy | Xóa volume dữ liệu/registry artifact không có approval |
+| Approval | Record release decision | Arbitrary image modification rights |
+| Production deploy | Pull approved digest, apply prod config | Build/push new code, edit source in production |
+| Rollback | Select old digest per policy | Delete data volumes/registry artifacts without approval |
 
-Tránh mount Docker socket của production vào test runner không tin cậy. Build container image có thể đòi đặc quyền hoặc builder riêng; cần thiết kế isolation và registry access theo mức tin cậy của code.
+Avoid mounting the production Docker socket into untrusted test runners. Building container images may require privileges or dedicated builders; design isolation and registry access according to code trust level.
 
-### 16.3. Pipeline gate phải giữ nguyên exit status
+### 16.3. Pipeline gates must preserve exit status
 
-Không dùng `|| true` với lệnh test/scan để pipeline tiếp tục promotion. Khi integration test fail, phải chặn push sang môi trường tiếp theo (hoặc ghi rõ rằng chỉ push candidate nhưng **không approved**). Thu logs/artifacts theo chính sách và dọn Compose resources ngay cả khi test lỗi/hủy, bảo toàn test exit code.
+Never use `|| true` on test/scan commands so a pipeline proceeds with promotion. When integration tests fail, block promotion to the next stage (or explicitly mark only candidate pushed, **not approved**). Collect logs/artifacts per policy and clean up Compose resources even on test failure/cancellation while preserving the test exit code.
 
-## 17. Quan sát và sự cố thường gặp
+## 17. Observation and Common Incidents
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và khắc phục |
+| Symptom | Possible cause | How to check and fix |
 |---|---|---|
-| Dev và prod cùng `:1.0.0` nhưng code khác | Tag đã bị ghi đè, build riêng theo môi trường | So registry digest và image ID/platform; pin approved digest |
-| Staging pass, prod fail ngay sau deploy | Image prod khác; config/secret/DB khác; platform khác | Đối chiếu digest trước, sau đó cấu hình và dependency |
-| `up --no-build` vẫn lấy image mới | Lệnh không build nhưng pull vẫn được phép | Kiểm tra pull policy và image reference; dùng digest |
-| Chạy lab `--pull never` báo image not found | Chưa build local hoặc tag/daemon khác | Kiểm tra `docker image inspect`, Docker context, APP_IMAGE |
-| `config --images` khác env file | Shell var có độ ưu tiên nội suy, sai `--env-file` | Xác minh nguồn APP_IMAGE và resolved model |
-| Hai container lab có image ID khác | Tag bị build lại, container cũ, khác daemon/context | Kiểm tra ID và tạo lại đúng image khi cần |
-| Two-host local image ID khác nhau | Multi-platform image/config khác theo architecture | So index digest, platform manifests và image IDs đúng tầng |
-| Sửa Dockerfile nhưng staging không thấy code mới | Staging dùng image đã build trước, đúng chủ đích | Build candidate **mới**, test rồi promote |
-| `docker compose up -d` vô tình build | Service deploy vẫn có `build` hoặc dùng `--build` | Tách deploy Compose, policy chặn build |
-| Source code trong container khác image | Bind mount dev che code image | Kiểm tra mounts, loại bind source khỏi prod |
-| Service không chạy sau đổi digest | Platform unsupported, image pull/auth lỗi, entrypoint fail | Kiểm tra registry/platform, logs, healthcheck |
-| Rollback app nhưng lỗi schema | Migration không tương thích | Dùng kế hoạch migration/rollback dữ liệu |
-| Prod không pull được digest cũ | Registry retention đã xóa artifact | Chính sách giữ release/rollback digests |
-| Image scan pass nhưng vẫn có lỗ hổng | Scanner/database chưa đầy đủ hoặc threat model khác | Cập nhật scan, SBOM, patch và kiểm soát runtime |
-| CI chạy hai job trộn dữ liệu | Project name/volume/ports chia sẻ | Mỗi job có project/volume/secrets riêng |
-| App image digest đúng nhưng lộ credential | Config/secrets/runtime log sai | Review secret injection, redaction, TLS, least privilege |
-| Docker Desktop khác production | VM/CPU architecture/resources/network | Test trên platform/runtime đại diện |
+| Dev and prod share `:1.0.0` yet code differs | Tag was overwritten, or separate per-env builds | Compare registry digest and image ID/platform; pin approved digest |
+| Staging passes, prod fails right after deploy | Different prod image; different config/secrets/DB; different platform | Compare digest first, then config and dependencies |
+| `up --no-build` still fetches a new image | Command skips build but pull is still allowed | Check pull policy and image reference; use digest |
+| Running lab `--pull never` says image not found | Not built locally or different tag/daemon | Check `docker image inspect`, Docker context, `APP_IMAGE` |
+| `config --images` differs from env file | Shell var takes interpolation precedence, or wrong `--env-file` | Verify `APP_IMAGE` source and resolved model |
+| Two lab containers have different image IDs | Tag rebuilt, old container, different daemon/context | Inspect IDs and recreate with the right image when needed |
+| Two hosts have different local image IDs | Multi-platform image/config differs by architecture | Compare index digest, platform manifests, and image IDs at right layer |
+| Edited Dockerfile yet staging lacks new code | Staging intentionally uses pre-built image | Build a **new** candidate, test, then promote |
+| `docker compose up -d` accidentally builds | Deploy service still has `build` or `--build` was used | Separate deploy Compose, policy blocks `build` |
+| Source code inside container differs from image | Dev bind mount shadows image code | Inspect mounts, exclude source binds from prod |
+| Service fails to start after digest change | Unsupported platform, image pull/auth failure, entrypoint failure | Check registry/platform, logs, healthcheck |
+| App rollback hits schema error | Incompatible migration | Follow data migration/rollback plan |
+| Prod cannot pull old digest | Registry retention deleted artifact | Retention policy for release/rollback digests |
+| Image scan passes yet vulnerabilities remain | Incomplete scanner/database or different threat model | Update scans, SBOM, patches, and runtime controls |
+| CI runs two jobs mixing data | Shared project name/volumes/ports | Give each job separate project/volumes/secrets |
+| App image digest matches yet credentials leak | Bad config/secrets/runtime logs | Review secret injection, redaction, TLS, least privilege |
+| Docker Desktop differs from production | VM/CPU architecture/resources/network | Test on representative platform/runtime |
 
-### 17.1. Trình tự khi nghi drift giữa môi trường
+### 17.1. Order of checks when suspecting drift between environments
 
 ```text
-Dev/Staging/Prod hành vi khác?
+Dev/Staging/Prod behave differently?
     |
-    +-- (1) Image reference/digest được cấp có giống không?
+    +-- (1) Are the supplied image references/digests identical?
     |        |
-    |        +-- Không -> DỪNG: kiểm tra nguồn artifact/approval
+    |        +-- No -> STOP: check artifact source/approval
     |        |
-    |        +-- Có -> (2) Platform manifest nào đã được chọn?
+    |        +-- Yes -> (2) Which platform manifest was selected?
     |                      |
-    |                      +-- (3) Image/ID thực trong container?
+    |                      +-- (3) Actual image/ID in container?
     |                      |
-    |                      +-- (4) Runtime config/secrets khác?
+    |                      +-- (4) Different runtime config/secrets?
     |                      |
-    |                      +-- (5) Network/DB/data/schema khác?
+    |                      +-- (5) Different network/DB/data/schema?
     |                      |
     |                      +-- (6) Host/kernel/resources/timezone?
     |
-    +-- Thu logs/metrics đã redact, không dump credential
+    +-- Collect redacted logs/metrics; do not dump credentials
 ```
 
-### 17.2. Bộ lệnh quan sát phù hợp
+### 17.2. Appropriate observation command set
 
 ```bash
 docker context show
@@ -1042,96 +1042,96 @@ docker compose images
 docker compose logs --no-color --tail=100
 ```
 
-Khi dùng nhiều file/env, **phải thêm lại đúng flags** `-p`, `-f`, `--env-file`, `--profile` vào mỗi lệnh; bộ lệnh trên chỉ biểu diễn cấu trúc chung. `docker compose config` đầy đủ có thể tiết lộ secret, vì vậy ưu tiên `--images`/`--quiet` hoặc output đã được lọc.
+When using multiple files/envs, **re-add the exact flags** `-p`, `-f`, `--env-file`, `--profile` to each command; the set above shows only the general structure. Full `docker compose config` can expose secrets, so prefer `--images`/`--quiet` or filtered output.
 
-## 18. Những ngộ nhận cần tránh
+## 18. Misconceptions to Avoid
 
-### 18.1. “Cùng Dockerfile là cùng image”
+### 18.1. "Same Dockerfile means same image"
 
-Không. Build còn phụ thuộc base image, context, dependencies, toolchain, args và platform. Phải kiểm chứng artifact đã build.
+No. Builds also depend on base image, context, dependencies, toolchain, args, and platform. Verify the built artifact.
 
-### 18.2. “Cùng tag là production chạy đúng bản staging”
+### 18.2. "Same tag means production runs the exact staging version"
 
-Không. Tag mutable; pin digest và ghi provenance/approval mới có bằng chứng mạnh.
+No. Tags are mutable; digest pinning plus recorded provenance/approval provides strong evidence.
 
-### 18.3. “Dùng `--no-build` thì chắc chắn sẽ không thay image”
+### 18.3. "Using `--no-build` guarantees the image will not change"
 
-Không. `--no-build` chỉ ngăn Compose build; image vẫn có thể được pull/đổi theo tag và pull policy. Muốn kiểm soát artifact phải dùng đúng digest đã duyệt.
+No. `--no-build` only prevents Compose from building; images can still be pulled/changed according to tag and pull policy. To control the artifact, use the exact approved digest.
 
-### 18.4. “Dùng `--pull never` là quy trình production tốt nhất”
+### 18.4. "Using `--pull never` is the best production practice"
 
-Không. `--pull never` chỉ hữu ích khi image đã có local, như lab offline; nếu image thiếu sẽ lỗi, còn tag local có thể bị ghi đè. Production thông thường pull digest từ registry tin cậy và kiểm chứng.
+No. `--pull never` is useful only when the image is already local, as in an offline lab; if missing it fails, and local tags can be overwritten. Production normally pulls digests from a trusted registry and verifies them.
 
-### 18.5. “Cùng digest nghĩa là mọi container có cùng image ID”
+### 18.5. "Same digest means every container has the same image ID"
 
-Không nhất thiết giữa nhiều kiến trúc; multi-platform index có thể chọn manifest/config khác nhau. Phải phân biệt index digest với per-platform image ID.
+Not necessarily across multiple architectures; a multi-platform index can resolve to different manifests/configs. Distinguish index digest from per-platform image ID.
 
-### 18.6. “Image bất biến thì không cần quản lý environment”
+### 18.6. "An immutable image means no need to manage environment"
 
-Không. Runtime config, secrets, DB schema, volumes, network và host vẫn có thể khiến app lỗi hoặc mất an toàn.
+No. Runtime config, secrets, DB schemas, volumes, networks, and hosts can still cause app failures or insecurity.
 
-### 18.7. “Có digest thì khỏi cần quét image”
+### 18.7. "Having a digest eliminates image scanning"
 
-Không. Digest chứng minh định danh/nội dung, không chứng minh không có CVE hay malware. Cần scan/provenance/signature và policy.
+No. A digest proves identity/content, not absence of CVEs or malware. Scanning/provenance/signatures and policies remain necessary.
 
-### 18.8. “Rollback chỉ cần đổi `APP_IMAGE` về bản trước”
+### 18.8. "Rollback only needs changing `APP_IMAGE` back to the prior version"
 
-Chưa đủ. Dữ liệu/migration, config compatibility, persistent volumes và active traffic có thể khiến rollback không an toàn.
+Insufficient. Data/migrations, config compatibility, persistent volumes, and active traffic can make rollback unsafe.
 
-### 18.9. “Compose deployment có `build` cũng không sao nếu người dùng nhớ đừng build”
+### 18.9. "A deployment Compose file with `build` is fine if people remember not to build"
 
-Không đáng tin. Cấu hình deploy nên bỏ `build` và có policy gate chặn override dev; giảm rủi ro sai thao tác.
+Unreliable. Deployment configs should omit `build` and enforce policy gates blocking dev overrides to reduce operator error risk.
 
-### 18.10. “Ứng dụng chạy từ image đã kiểm chứng, nên mọi bản test đều tái tạo”
+### 18.10. "The app runs from a verified image, so every test run is reproducible"
 
-Không. Nếu test dùng shared DB cũ, cloud credentials khác hoặc phụ thuộc mutable upstream, kết quả vẫn có thể khác. Kiểm soát state và service dependencies riêng.
+No. If tests use stale shared DBs, different cloud credentials, or mutable upstreams, results can still diverge. Control state and service dependencies separately.
 
-## 19. Checklist triển khai theo artifact đã phê duyệt
+## 19. Checklist for Deploying Approved Artifacts
 
-- [ ] Tôi xác định đúng source commit, Dockerfile/build context và build inputs.
-- [ ] Base image/dependencies/toolchain được khóa hoặc quản lý theo chính sách; không dựa vào tag mutable một cách vô thức.
-- [ ] Tôi build image **một lần trong pipeline release**, không tự build lại ở staging/prod.
-- [ ] Tôi có kết quả test thực hiện với **image cuối**, không chỉ source ở máy build.
-- [ ] Vulnerability scan/SBOM/provenance/chữ ký và approval gắn với **digest thực** theo policy.
-- [ ] Tôi phân biệt Git commit, tag, local image ID, per-platform manifest digest và index digest.
-- [ ] Release manifest ghi đúng registry/repository, digest, platforms, version, test và approver.
-- [ ] Registry có chính sách push/immutability/retention phù hợp, có thể truy xuất digest rollback cũ.
-- [ ] File Compose deploy dùng `image:` đã duyệt, không có `build:` ngoài chủ đích.
-- [ ] Tôi không chạy `up --build` ở môi trường quan trọng chỉ để “cập nhật phiên bản”.
-- [ ] Tôi hiểu `--no-build` không tự khóa image, `--pull never` chỉ dành trường hợp image đã có như lab.
-- [ ] Các lệnh `config`, `pull`, `up` dùng **cùng tổ hợp `-f`/`--env-file`/`-p`/profiles**.
-- [ ] Kết quả `docker compose config --images` đúng digest/allowlist trước khi deploy.
-- [ ] Runtime config như host/port, feature flags, memory, network và replica được phân tách khỏi image.
-- [ ] Secrets không được bake vào Dockerfile/`ARG`/`ENV`/build context và không lộ qua CI output.
-- [ ] Staging/prod dùng secrets và data stores riêng đúng phân quyền.
-- [ ] Source bind mounts và optional debug profiles không vô tình bật trong production.
-- [ ] Tôi kiểm tra image thực trên daemon, platform và health/smoke tests sau deploy.
-- [ ] Tôi không xóa named volumes để rollback; đã có kế hoạch migration/backup/restore tương thích.
-- [ ] Có rollback digest trước, retention, monitoring và người phê duyệt.
-- [ ] Nếu có copy giữa registry, đã kiểm chứng **digest tại đích** và provenance/signature.
-- [ ] CI job chạy song song có project name, ports, volumes và dữ liệu test tách biệt.
-- [ ] Mọi log/artifact có redaction/retention/ACL phù hợp, không công bố môi trường hay secret nhạy cảm.
+- [ ] I identified the exact source commit, Dockerfile/build context, and build inputs.
+- [ ] Base image/dependencies/toolchain are pinned or policy-managed; not blindly relying on mutable tags.
+- [ ] I build the image **once in the release pipeline**, never rebuilding in staging/prod.
+- [ ] I have test results executed against **the final image**, not just source on the build machine.
+- [ ] Vulnerability scan/SBOM/provenance/signature and approval are bound to the **actual digest** per policy.
+- [ ] I distinguish Git commit, tag, local image ID, per-platform manifest digest, and index digest.
+- [ ] The release manifest records the exact registry/repository, digest, platforms, version, tests, and approver.
+- [ ] The registry has push/immutability/retention policies capable of fetching prior rollback digests.
+- [ ] The deployment Compose file uses an approved `image:`, with no unintended `build:`.
+- [ ] I do not run `up --build` in critical environments just to "update a version."
+- [ ] I understand `--no-build` does not lock an image, and `--pull never` is only for already-present images like labs.
+- [ ] `config`, `pull`, and `up` commands use **the exact same `-f`/`--env-file`/`-p`/profiles combination**.
+- [ ] `docker compose config --images` output matches the approved digest/allowlist before deployment.
+- [ ] Runtime config such as host/port, feature flags, memory, networks, and replicas is separated from the image.
+- [ ] Secrets are not baked into Dockerfile/`ARG`/`ENV`/build context and do not leak via CI output.
+- [ ] Staging/prod use separate secrets and data stores with proper access control.
+- [ ] Source bind mounts and optional debug profiles are not accidentally enabled in production.
+- [ ] I verify the actual image on the daemon, platform, and health/smoke tests after deployment.
+- [ ] I do not delete named volumes to roll back; compatible migration/backup/restore plans are in place.
+- [ ] Prior rollback digest, retention, monitoring, and approver are defined.
+- [ ] If copied between registries, **the destination digest** and provenance/signature were verified.
+- [ ] Parallel CI jobs have isolated project names, ports, volumes, and test data.
+- [ ] All logs/artifacts have appropriate redaction/retention/ACL without exposing sensitive environments or secrets.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao build cùng Dockerfile tại ba môi trường khác thời điểm có thể tạo ba image khác nhau?
-2. Tag `team/api:1.0.0` và `team/api@sha256:...` khác nhau về tính ổn định tham chiếu như thế nào?
-3. Tại sao local `docker image inspect .Id` không mặc nhiên bằng registry manifest digest?
-4. Multi-platform index digest có thể giống nhau trên `amd64` và `arm64` dù image IDs khác không?
-5. `docker compose up --no-build` có ngăn pull image mutable tag không?
-6. Tại sao `--pull never` phù hợp lab offline nhưng không phải chính sách deploy production phổ quát?
-7. Nếu Compose service có cả `build` và `image`, cần review điều gì ở lệnh deployment?
-8. Trong lab, vì sao hai response `/info` có `environment` khác nhau nhưng image ID giống nhau?
-9. Tại sao chỉ kiểm tra `config --images` mà không kiểm tra mounts/overrides là chưa đủ?
-10. Thêm `compose.dev.yaml` vào production có thể phá tính bất biến artifact bằng những cách nào?
-11. Nếu staging kiểm thử image D1 nhưng production tự build image D2, kết luận nào từ staging không còn hợp lệ?
-12. Cần lưu những bằng chứng nào để chứng minh production dùng đúng artifact đã kiểm thử?
-13. Tại sao `APP_IMAGE` phải được kiểm soát quyền thay đổi dù Docker Compose không có `build`?
-14. Tại sao việc pin digest không thay thế image security scanning?
-15. Vì sao rollback về digest cũ vẫn có thể thất bại sau database migration?
-16. Nếu copy image từ registry A sang registry B, cần xác minh điều gì ở B?
+1. Why can building the same Dockerfile across three environments at different times produce three different images?
+2. How do the tag `team/api:1.0.0` and `team/api@sha256:...` differ in reference stability?
+3. Why does local `docker image inspect .Id` not inherently equal the registry manifest digest?
+4. Can a multi-platform index digest be identical on `amd64` and `arm64` even though image IDs differ?
+5. Does `docker compose up --no-build` prevent pulling an image from a mutable tag?
+6. Why is `--pull never` suitable for an offline lab but not a universal production deployment policy?
+7. If a Compose service defines both `build` and `image`, what needs to be reviewed in deployment commands?
+8. In the lab, why do both `/info` responses have different `environment` values while sharing the same image ID?
+9. Why is checking only `config --images` without inspecting mounts/overrides insufficient?
+10. In what ways can adding `compose.dev.yaml` to production break artifact immutability?
+11. If staging tests image D1 yet production builds image D2, which conclusions from staging become invalid?
+12. What evidence must be stored to prove production runs the exact tested artifact?
+13. Why must permission to modify `APP_IMAGE` be controlled even when Docker Compose has no `build`?
+14. Why does pinning a digest not replace image security scanning?
+15. Why can rolling back to an older digest still fail after a database migration?
+16. If an image is copied from registry A to registry B, what must be verified at B?
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official References
 
 - [Docker Compose — Using Compose in production](https://docs.docker.com/compose/how-tos/production/)
 - [Docker Compose — Use multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/)
@@ -1154,4 +1154,4 @@ Không. Nếu test dùng shared DB cũ, cloud credentials khác hoặc phụ thu
 - [Docker Engine CLI — docker image inspect](https://docs.docker.com/reference/cli/docker/image/inspect/)
 - [Docker Engine CLI — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/)
 
-**Ghi nhớ:** **Build một lần, kiểm thử đúng image đó, gắn kết quả và phê duyệt với registry digest, rồi promote chính digest ấy qua các môi trường.** Compose staging/prod nên dùng `image` đã được kiểm chứng, **không build lại tùy tiện**; environment, secrets, network, volumes và resources được cấp độc lập. `--no-build` chỉ ngăn build, tag không mặc nhiên bất biến, còn local image ID không phải registry index digest. Luôn so model đã resolve và container đang chạy với release manifest, kiểm tra tính tương thích dữ liệu khi rollback và giữ bản image đã phê duyệt để có thể phục hồi.
+**Key Takeaway:** **Build once, test that exact image, bind results and approvals to the registry digest, then promote that exact digest across environments.** Staging/prod Compose should use verified `image` references, **never arbitrarily rebuild**; environments, secrets, networks, volumes, and resources are provisioned independently. `--no-build` only prevents building, tags are not inherently immutable, and local image IDs are not registry index digests. Always compare the resolved model and running containers against the release manifest, check data compatibility on rollback, and retain approved images for recovery.

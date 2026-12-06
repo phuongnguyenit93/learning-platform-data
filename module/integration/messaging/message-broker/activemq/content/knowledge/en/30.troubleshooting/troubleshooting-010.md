@@ -1,94 +1,94 @@
-# Lỗi classpath javax/jakarta và tính năng JMS chưa được provider hỗ trợ
+# `javax`/`jakarta` Classpath Errors and Unsupported JMS Provider Features
 
-> **Chương:** Chẩn đoán sự cố  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Mục tiêu:** Chẩn đoán lỗi do trộn `javax.jms` với `jakarta.jms`, lệch API/provider hoặc classloader; phân biệt lỗi nạp lớp với tính năng JMS 2.0/Jakarta Messaging chưa được triển khai; chọn đúng client artifact cho Artemis, Classic và Spring; kiểm chứng feature ở đúng phiên bản broker/client trước khi đưa vào production.
+> **Chapter:** Troubleshooting  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring Apache ActiveMQ Classic and Artemis for asynchronous communication using queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgments, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Goal:** Diagnose errors caused by mixing `javax.jms` and `jakarta.jms`, API/provider mismatches, or classloader conflicts; distinguish classloading errors from unimplemented JMS 2.0/Jakarta Messaging features; choose the right client artifacts for Artemis, Classic, and Spring; verify features on the exact broker/client version before deploying to production.
 
-## 1. Hai nhóm lỗi có biểu hiện gần giống nhưng nguyên nhân khác nhau
+## 1. Two Error Categories with Similar Symptoms Yet Different Root Causes
 
-Một ứng dụng Java có thể biên dịch thành công nhưng lỗi ngay khi khởi động hoặc chỉ lỗi khi gọi một phương thức JMS mới. Cần tách hai nhóm:
+A Java application can compile cleanly yet fail immediately at startup or only when invoking a newer JMS method. Separate two categories:
 
-1. **Lỗi namespace/classpath/linkage:** ứng dụng và provider dùng hai API binary khác nhau, thiếu API JAR, có nhiều phiên bản API/provider hoặc classloader nạp sai class.
-2. **Lỗi capability của provider:** method có trong API và code biên dịch được, nhưng provider/version chưa hỗ trợ đầy đủ tính năng hoặc chỉ hỗ trợ một phần semantics.
+1. **Namespace/classpath/linkage errors:** the application and provider use different binary APIs, lack an API JAR, load multiple API/provider versions, or a classloader loads the wrong class.
+2. **Provider capability errors:** the method exists in the API and compiles cleanly, yet the provider/version does not implement the feature or supports only partial semantics.
 
-Ví dụ: ứng dụng dùng Spring 6, import `jakarta.jms.ConnectionFactory` nhưng runtime lại nạp client Classic cũ triển khai `javax.jms.ConnectionFactory`. Đây là lỗi tương thích kiểu dữ liệu, không phải broker từ chối kết nối. Ngược lại, ứng dụng dùng đúng Jakarta API và kết nối thành công, nhưng gọi asynchronous send với `CompletionListener` trên một phiên bản Classic chưa triển khai tính năng đó; đây là lỗi capability.
+For example, an application uses Spring 6, imports `jakarta.jms.ConnectionFactory`, yet at runtime loads an older Classic client implementing `javax.jms.ConnectionFactory`. That is a type compatibility error, not a broker rejecting the connection. Conversely, an app uses the right Jakarta API and connects cleanly, yet calls async send with `CompletionListener` on a Classic release that has not implemented that feature; that is a capability error.
 
-| Dấu hiệu | Nhóm lỗi thường gặp | Điểm bắt đầu điều tra |
+| Symptom | Common error category | Starting point for investigation |
 | --- | --- | --- |
-| `package jakarta.jms does not exist` khi compile | Thiếu Jakarta API hoặc dependency client sai | Compile classpath, artifact và imports |
-| `NoClassDefFoundError: javax/jms/ConnectionFactory` | Runtime thiếu Javax API | Runtime dependency tree và classloader |
-| `ClassCastException` giữa hai ConnectionFactory | Trộn namespace hoặc classloader | Kiểu thực tế của factory và nguồn JAR |
-| `NoSuchMethodError` / `AbstractMethodError` | API/provider binary version lệch | Dependency tree, duplicate JAR, provider version |
-| `UnsupportedOperationException` khi gọi method JMS mới | Provider chưa hỗ trợ feature | Feature matrix của đúng provider/version |
-| `JMSException` / `JMSRuntimeException` | Lỗi provider, transport, auth, destination hoặc feature | Error code, linked exception, broker log |
-| Kết nối được nhưng delay/async/shared consumer không đúng kỳ vọng | Feature chưa hỗ trợ hoặc semantics khác | Integration test đo hành vi thực tế |
+| `package jakarta.jms does not exist` at compile time | Missing Jakarta API or wrong client dependency | Compile classpath, artifacts, and imports |
+| `NoClassDefFoundError: javax/jms/ConnectionFactory` | Runtime missing Javax API | Runtime dependency tree and classloaders |
+| `ClassCastException` between two `ConnectionFactory` types | Mixed namespaces or classloaders | Actual factory class and JAR source |
+| `NoSuchMethodError` / `AbstractMethodError` | API/provider binary version skew | Dependency tree, duplicate JARs, provider version |
+| `UnsupportedOperationException` calling a newer JMS method | Provider does not support the feature | Feature matrix for exact provider/version |
+| `JMSException` / `JMSRuntimeException` | Provider, transport, auth, destination, or feature error | Error code, linked exception, broker logs |
+| Connects cleanly, yet delay/async/shared consumer misbehaves | Unsupported feature or different semantics | Integration test measuring actual behavior |
 
-**Không xử lý mọi lỗi JMS bằng cách đổi version API.** Nếu lỗi là provider chưa hỗ trợ feature, thêm JAR API mới chỉ làm method xuất hiện lúc compile; nó không tự bổ sung implementation vào provider.
+**Do not treat every JMS error by swapping API versions.** If the root cause is an unsupported provider feature, adding a newer API JAR only makes the method visible at compile time; it does not add the missing implementation to the provider.
 
-## 2. `javax.jms` và `jakarta.jms` là hai namespace binary khác nhau
+## 2. `javax.jms` and `jakarta.jms` Are Two Distinct Binary Namespaces
 
-### 2.1. Package name là một phần của kiểu dữ liệu JVM
+### 2.1. Package names are part of JVM type identity
 
-Trước Jakarta EE 9, JMS API sử dụng package `javax.jms`. Từ Jakarta Messaging, package đổi thành `jakarta.jms`.
+Before Jakarta EE 9, the JMS API used package `javax.jms`. Starting with Jakarta Messaging, the package changed to `jakarta.jms`.
 
 ```text
 javax.jms.ConnectionFactory
 jakarta.jms.ConnectionFactory
 ```
 
-Hai tên trên đại diện cho **hai class/interface khác nhau** trong JVM. Chúng có thể có method tương tự và cùng khái niệm nghiệp vụ, nhưng không thể cast hoặc truyền trực tiếp cho nhau.
+These two names represent **two completely different classes/interfaces** inside the JVM. They may share similar methods and business concepts, yet cannot be cast or passed directly to each other.
 
-Ví dụ:
+Example:
 
 ```java
 javax.jms.ConnectionFactory legacyFactory = obtainLegacyFactory();
 
-// Không thể gán trực tiếp sang Jakarta API:
+// Cannot assign directly to Jakarta API:
 jakarta.jms.ConnectionFactory jakartaFactory = legacyFactory;
 ```
 
-Đoạn code không biên dịch. Nếu framework hoặc reflection tạo object rồi ép kiểu ở runtime, lỗi tương đương có thể xuất hiện dưới dạng `ClassCastException`.
+This code will not compile. If a framework or reflection creates an object and casts at runtime, the equivalent failure surfaces as `ClassCastException`.
 
-Việc đổi import không biến implementation Javax thành implementation Jakarta. Phải chọn **provider client artifact được biên dịch cho đúng namespace**.
+Changing `import` statements does not convert a Javax implementation into a Jakarta implementation. You must pick the **provider client artifact compiled for the matching namespace**.
 
-### 2.2. Namespace API không phải protocol trên dây
+### 2.2. API namespace is not the wire protocol
 
-JMS là API lập trình Java. Wire protocol do client và broker sử dụng có thể là OpenWire, Artemis Core hoặc protocol khác.
+JMS is a Java programming API. The wire protocol spoken between client and broker can be OpenWire, Artemis Core, or another protocol.
 
-Artemis triển khai JMS facade ở phía client: thao tác qua `jakarta.jms` hoặc `javax.jms` được chuyển thành thao tác Core client trước khi gửi tới broker. Broker Artemis xử lý protocol/core operation, không nhận đối tượng Java `jakarta.jms.ConnectionFactory` qua mạng.
+Artemis implements a client-side JMS facade: operations on `jakarta.jms` or `javax.jms` translate into Core client operations before traveling over the wire. The Artemis broker handles protocol/core operations, not serialized Java `jakarta.jms.ConnectionFactory` objects across the network.
 
-Điều này giải thích vì sao:
+This explains why:
 
-- Một broker Artemis có thể phục vụ nhiều loại client/protocol.
-- Hai ứng dụng dùng hai namespace JMS khác nhau vẫn có thể kết nối cùng broker bằng client artifact tương ứng.
-- Nhưng trong **cùng một JVM/classloader graph**, không được truyền factory/session/message Javax sang code yêu cầu Jakarta hoặc ngược lại.
-- Embedded broker, in-VM transport và remote client có thể có ràng buộc khác nhau vì broker và client cùng chia sẻ classpath.
+- One Artemis broker can serve multiple client types and protocols.
+- Two applications using different JMS namespaces can still connect to the same broker using their respective client artifacts.
+- However, inside **the same JVM/classloader graph**, you cannot pass Javax factory/session/message objects into code expecting Jakarta, or vice versa.
+- Embedded brokers, in-VM transports, and remote clients have different constraints because broker and client share a classpath when embedded.
 
-Không suy ra rằng mọi phiên bản client đều tương thích với mọi phiên bản broker. Namespace và wire-protocol compatibility là hai phép kiểm tra riêng.
+Do not assume every client version works with every broker version. Namespace compatibility and wire-protocol compatibility are two separate checks.
 
-### 2.3. Dependency API tương ứng
+### 2.3. Matching API dependencies
 
-| API | Maven coordinates | Import |
+| API | Maven coordinates | Imports |
 | --- | --- | --- |
 | JMS 2.0 / Java EE namespace | `javax.jms:javax.jms-api` | `javax.jms.*` |
 | Jakarta Messaging 3.1 | `jakarta.jms:jakarta.jms-api` | `jakarta.jms.*` |
 
-Thông thường provider client kéo API phù hợp theo dependency transitive. Nếu tự khai báo API, phải dùng đúng namespace và version mà provider/framework hỗ trợ.
+Normally, the provider client pulls the matching API transitively. If you declare the API explicitly, match the namespace and version supported by your provider/framework.
 
-**Không thêm cả hai API để “thử cho chạy”.** Hai artifact có thể cùng tồn tại về mặt classpath, nhưng chúng không làm implementation của namespace này tương thích với namespace kia. Một số hệ thống lớn có thể cô lập hai ứng dụng bằng classloader riêng; đó không phải lý do để trộn hai API trong cùng module ứng dụng.
+**Do not add both APIs "just to make it run."** Both artifacts can coexist on a classpath, yet that does not make one namespace's implementation compatible with the other. Large platforms might isolate two apps in separate classloaders; that is no reason to mix both APIs inside one application module.
 
-## 3. Chọn đúng client artifact cho Artemis và ActiveMQ Classic
+## 3. Choose the Right Client Artifact for Artemis and ActiveMQ Classic
 
 ### 3.1. Apache ActiveMQ Artemis
 
-Artemis cung cấp client artifact riêng cho hai namespace:
+Artemis ships separate client artifacts for each namespace:
 
-| Artifact | API mà ứng dụng import | Trường hợp dùng |
+| Artifact | API imported by app | Use case |
 | --- | --- | --- |
-| `org.apache.activemq:artemis-jms-client` | `javax.jms` | Ứng dụng JMS 2.0 Javax |
-| `org.apache.activemq:artemis-jakarta-client` | `jakarta.jms` | Ứng dụng Jakarta Messaging |
+| `org.apache.activemq:artemis-jms-client` | `javax.jms` | JMS 2.0 Javax applications |
+| `org.apache.activemq:artemis-jakarta-client` | `jakarta.jms` | Jakarta Messaging applications |
 
-Ví dụ Maven cho Jakarta:
+Maven example for Jakarta:
 
 ```xml
 <dependency>
@@ -98,7 +98,7 @@ Ví dụ Maven cho Jakarta:
 </dependency>
 ```
 
-Ví dụ Maven cho Javax:
+Maven example for Javax:
 
 ```xml
 <dependency>
@@ -108,9 +108,9 @@ Ví dụ Maven cho Javax:
 </dependency>
 ```
 
-`2.42.0` là phiên bản minh họa theo tài liệu client; hãy pin version phù hợp với broker/server đang vận hành và kiểm tra release notes trước khi nâng cấp. **Chọn một trong hai artifact cho một ứng dụng**, không khai báo đồng thời.
+`2.42.0` is an illustrative client documentation version; pin the version matching your running broker/server and review release notes before upgrading. **Pick one of the two artifacts per application**, never declare both together.
 
-Ví dụ import Jakarta:
+Jakarta imports example:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -119,7 +119,7 @@ import jakarta.jms.Queue;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ```
 
-Ví dụ import Javax dùng cùng lớp provider nhưng namespace API khác:
+Javax imports example using the same provider class name yet different API namespace:
 
 ```java
 import javax.jms.ConnectionFactory;
@@ -128,19 +128,19 @@ import javax.jms.Queue;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 ```
 
-Không copy import Jakarta sang project đang dùng `artemis-jms-client` hoặc ngược lại. Nếu có JNDI, kiểu interface trả về từ lookup cũng phải khớp API client đang sử dụng.
+Never copy Jakarta imports into a project using `artemis-jms-client` or vice versa. If using JNDI, the interface returned by lookup must also match your client API namespace.
 
-### 3.2. ActiveMQ Classic 5.x và 6.x
+### 3.2. ActiveMQ Classic 5.x and 6.x
 
-Artifact của Classic thay đổi theo major release:
+Classic artifacts change by major release:
 
-| Dòng Classic | Artifact thường gặp | Namespace | Lưu ý |
+| Classic line | Common artifact | Namespace | Notes |
 | --- | --- | --- | --- |
-| 5.x | `activemq-client` | `javax.jms` | Client truyền thống; hỗ trợ JMS 1.1 và một phần JMS 2.0 tùy release |
-| 5.18.1+ | `activemq-client-jakarta` | `jakarta.jms` | Module chuyển tiếp cho Jakarta client; chỉ remote client, không dùng chung JVM với Classic broker/client Javax |
-| 6.x | `activemq-client` | `jakarta.jms` | Namespace Jakarta là mặc định; hỗ trợ Jakarta Messaging/JMS 2.0 theo ma trận feature từng release |
+| 5.x | `activemq-client` | `javax.jms` | Traditional client; supports JMS 1.1 and partial JMS 2.0 per release |
+| 5.18.1+ | `activemq-client-jakarta` | `jakarta.jms` | Transition module for Jakarta clients; remote clients only, cannot share JVM with Javax Classic broker/client |
+| 6.x | `activemq-client` | `jakarta.jms` | Jakarta namespace by default; supports Jakarta Messaging/JMS 2.0 per release feature matrix |
 
-Ví dụ Classic 5.x với Javax:
+Classic 5.x with Javax:
 
 ```xml
 <dependency>
@@ -150,7 +150,7 @@ Ví dụ Classic 5.x với Javax:
 </dependency>
 ```
 
-Ví dụ module Jakarta chuyển tiếp trên Classic 5.18.x:
+Classic 5.18.x Jakarta transition module:
 
 ```xml
 <dependency>
@@ -160,7 +160,7 @@ Ví dụ module Jakarta chuyển tiếp trên Classic 5.18.x:
 </dependency>
 ```
 
-Ví dụ Classic 6.x dùng Jakarta:
+Classic 6.x using Jakarta:
 
 ```xml
 <dependency>
@@ -170,21 +170,21 @@ Ví dụ Classic 6.x dùng Jakarta:
 </dependency>
 ```
 
-Các version trên chỉ minh họa cách chọn artifact theo nhánh; không phải khuyến nghị dùng bản cũ nhất hoặc bản mới nhất. Chọn bản còn được hỗ trợ và kiểm tra bảng tương thích hiện hành.
+These versions illustrate artifact selection by branch, not a recommendation for the oldest or newest release. Pick a supported release and check current compatibility matrices.
 
-**Ràng buộc đặc biệt của `activemq-client-jakarta` trên Classic 5.18.x:** đây là module chuyển tiếp cho client Jakarta kết nối broker từ xa. Không nạp nó cùng `activemq-client` Javax hoặc embedded broker Classic dùng Javax trong cùng JVM. Với embedded broker/VM transport, phải dùng tổ hợp namespace được hỗ trợ bởi chính broker đó.
+**Special constraint of `activemq-client-jakarta` on Classic 5.18.x:** this is a transition module for Jakarta clients connecting remotely to a broker. Never load it alongside Javax `activemq-client` or an embedded Javax Classic broker in the same JVM. For embedded brokers/VM transport, use the namespace combination supported by that broker itself.
 
-### 3.3. Spring Framework và Spring Boot
+### 3.3. Spring Framework and Spring Boot
 
-Spring JMS cũng có namespace theo major line:
+Spring JMS follows namespace by major version:
 
-| Nền tảng | JMS namespace | Hệ quả |
+| Platform | JMS namespace | Consequence |
 | --- | --- | --- |
-| Spring Framework 5.x / Spring Boot 2.x | `javax.jms` | Chọn provider client Javax |
-| Spring Framework 6.x / Spring Boot 3.x | `jakarta.jms` | Chọn provider client Jakarta |
-| Spring Framework 7.x | `jakarta.jms` | Tiếp tục dùng Jakarta API; vẫn kiểm tra provider version |
+| Spring Framework 5.x / Spring Boot 2.x | `javax.jms` | Choose Javax provider client |
+| Spring Framework 6.x / Spring Boot 3.x | `jakarta.jms` | Choose Jakarta provider client |
+| Spring Framework 7.x | `jakarta.jms` | Continue using Jakarta API; still verify provider version |
 
-Ví dụ Spring 6/Boot 3 với Artemis:
+Spring 6/Boot 3 with Artemis example:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -202,15 +202,15 @@ public class MessagingConfiguration {
 }
 ```
 
-Nếu compiler báo không thể chuyển `ActiveMQConnectionFactory` sang `jakarta.jms.ConnectionFactory`, kiểm tra provider artifact trước khi thay code Spring. Không giải quyết bằng cách cast thủ công.
+If the compiler reports it cannot convert `ActiveMQConnectionFactory` to `jakarta.jms.ConnectionFactory`, inspect the provider artifact before editing Spring code. Never try to work around it with manual casts.
 
-Trong application server, kiểm tra JMS API do container cung cấp. Nếu container đã export Jakarta Messaging, việc đóng gói thêm API không tương thích có thể tạo classloader conflict. Chỉ dùng Maven scope `provided` khi runtime thực sự cung cấp đúng API/provider theo deployment contract.
+In application servers, check which JMS API the container supplies. If the container already exports Jakarta Messaging, bundling an incompatible API can cause classloader conflicts. Use Maven scope `provided` only when the runtime actually supplies the matching API/provider per deployment contract.
 
-## 4. Nhận diện lỗi theo giai đoạn compile, load và invoke
+## 4. Identify Errors by Phase: Compile, Load, and Invoke
 
-### 4.1. Compile-time: package không tồn tại hoặc method không tìm thấy
+### 4.1. Compile-time: missing package or missing method
 
-Ví dụ:
+Examples:
 
 ```text
 package jakarta.jms does not exist
@@ -218,33 +218,33 @@ cannot find symbol: class JMSContext
 method setDeliveryDelay(long) cannot be found
 ```
 
-Kiểm tra:
+Check:
 
-1. Code import đúng namespace với provider artifact chưa?
-2. Dependency có nằm trong compile classpath không?
-3. Framework/BOM có loại dependency do exclusion không?
-4. Version API có chứa method đang dùng không?
-5. IDE và Maven/Gradle có đang dùng cùng dependency graph không?
+1. Does source code import the namespace matching the provider artifact?
+2. Is the dependency on the compile classpath?
+3. Did a framework/BOM exclude the dependency?
+4. Does the API version include the method being called?
+5. Do your IDE and Maven/Gradle share the same dependency graph?
 
-Nếu code dùng `JMSContext` nhưng project chỉ có JMS 1.1 API, lỗi là compile dependency. Nếu API có method nhưng provider runtime cũ, code vẫn có thể compile và lỗi xuất hiện ở giai đoạn invoke.
+If code uses `JMSContext` while the project only has the JMS 1.1 API, it is a compile dependency issue. If the API contains the method yet the runtime provider is older, code can compile and fail at invoke time.
 
-### 4.2. Runtime: đọc đúng exception
+### 4.2. Runtime: read the exact exception
 
-| Exception/error | Ý nghĩa thường gặp | Cách xử lý |
+| Exception/error | Common meaning | Remediation |
 | --- | --- | --- |
-| `ClassNotFoundException` | Class được tìm bằng tên nhưng classloader không tìm thấy | Kiểm tra classpath/classloader |
-| `NoClassDefFoundError` | JVM cần class lúc link/load nhưng runtime không có hoặc khởi tạo thất bại | Kiểm tra API/provider JAR và lỗi khởi tạo trước đó |
-| `ClassCastException` | Object không implement đúng interface class đang ép kiểu; có thể khác namespace hoặc classloader | In tên class, loader và code source |
-| `NoSuchMethodError` | Bytecode gọi method không tồn tại trên class được nạp | Lệch API/provider version hoặc duplicate JAR |
-| `AbstractMethodError` | Implementation runtime không cung cấp method mà caller mong đợi | API mới hơn implementation hoặc binary skew |
-| `UnsupportedOperationException` | Method có trong API nhưng provider chủ động báo không hỗ trợ | Đối chiếu feature matrix và chọn fallback |
-| `JMSException` / `JMSRuntimeException` | Lỗi JMS tổng quát/provider/runtime | Đọc errorCode, linked exception và broker log |
-| `InvalidDestinationException` | Destination không hợp lệ/không tồn tại theo provider | Kiểm tra address/queue, auto-create và mapping |
-| `JMSSecurityException` | Authentication/authorization | Kiểm tra credential và SEND/CONSUME permission |
+| `ClassNotFoundException` | Class looked up by name, not found by classloader | Check classpath/classloaders |
+| `NoClassDefFoundError` | JVM needed class during link/load, absent at runtime or static init failed | Check API/provider JARs and prior initialization errors |
+| `ClassCastException` | Object does not implement target interface class; possibly different namespace or classloader | Print class name, loader, and code source |
+| `NoSuchMethodError` | Bytecode calls method absent on loaded runtime class | API/provider version skew or duplicate JARs |
+| `AbstractMethodError` | Runtime implementation lacks method expected by caller | API newer than implementation or binary skew |
+| `UnsupportedOperationException` | Method exists in API, provider explicitly reports unsupported | Check feature matrix and pick a fallback |
+| `JMSException` / `JMSRuntimeException` | General JMS/provider/runtime error | Read `errorCode`, linked exception, and broker logs |
+| `InvalidDestinationException` | Destination invalid/missing per provider | Check address/queue, auto-create, and mappings |
+| `JMSSecurityException` | Authentication/authorization | Check credentials and SEND/CONSUME permissions |
 
-**`JMSRuntimeException` không tự động có nghĩa feature unsupported.** Nó cũng có thể đại diện lỗi mạng, transaction, authentication hoặc provider. Chỉ phân loại unsupported khi exception type, error code hoặc tài liệu provider xác nhận.
+**`JMSRuntimeException` does not automatically mean "feature unsupported."** It can also represent network, transaction, authentication, or provider errors. Classify it as unsupported only when the exception type, error code, or provider documentation confirms it.
 
-Với `JMSException`, ghi lại:
+For `JMSException`, capture:
 
 ```java
 System.err.println("message=" + exception.getMessage());
@@ -252,83 +252,83 @@ System.err.println("errorCode=" + exception.getErrorCode());
 System.err.println("linked=" + exception.getLinkedException());
 ```
 
-Không chỉ log stack trace ngoài cùng rồi bỏ qua linked exception. Nguyên nhân thực có thể là `NoClassDefFoundError`, lỗi transport hoặc server trả về.
+Do not log only the outer stack trace and ignore `linkedException`. The root cause may be a `NoClassDefFoundError`, a transport failure, or a server error.
 
-### 4.3. Bẫy duplicate classloader
+### 4.3. Duplicate classloader trap
 
-Ngay cả khi hai JAR có cùng class name, JVM vẫn coi class được nạp bởi hai classloader khác nhau là hai kiểu khác nhau. Điều này thường gặp khi:
+Even when two JARs contain the exact same class name, the JVM treats classes loaded by two different classloaders as incompatible types. This commonly occurs when:
 
-- Ứng dụng đóng gói JMS API nhưng application server cũng export API.
-- Plugin/OSGi module mang bản client riêng.
-- Fat JAR có cả dependency trực tiếp và bản lồng trong thư viện khác.
-- Container dùng parent-first/child-first khác nhau giữa module.
+- An app bundles the JMS API while the application server also exports it.
+- Plugins/OSGi modules ship their own client copies.
+- A fat JAR includes both a direct dependency and another copy nested inside a library.
+- Containers apply differing parent-first/child-first delegation across modules.
 
-Thông báo `com.example.Foo cannot be cast to com.example.Foo` thường là dấu hiệu hai classloader. Ghi tên classloader và code source để biết class đến từ đâu; không chỉ xóa ngẫu nhiên một JAR.
+Errors like `com.example.Foo cannot be cast to com.example.Foo` usually indicate two classloaders. Print the classloader name and code source to see where each class came from rather than randomly deleting JARs.
 
-## 5. Kiểm tra dependency tree trước khi sửa code
+## 5. Inspect the Dependency Tree Before Changing Code
 
 ### 5.1. Maven
 
-Chạy tại thư mục module ứng dụng:
+Run in the application module directory:
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=javax.jms:javax.jms-api,jakarta.jms:jakarta.jms-api,org.apache.activemq:*,org.apache.activemq.artemis:*
 ```
 
-Đọc kết quả để xác định:
+Read the output to answer:
 
-- Có bao nhiêu phiên bản `javax.jms-api` hoặc `jakarta.jms-api`?
-- Provider client artifact nào thực sự được resolve?
-- Dependency nào kéo thêm Classic client trong ứng dụng Artemis (hoặc ngược lại)?
-- Có dependency bị `omitted for conflict` không?
-- Scope runtime có khác scope compile không?
+- How many versions of `javax.jms-api` or `jakarta.jms-api` appear?
+- Which provider client artifact actually resolved?
+- Which dependency pulled in Classic client inside an Artemis app (or vice versa)?
+- Are dependencies marked `omitted for conflict`?
+- Does runtime scope differ from compile scope?
 
-Xem effective POM khi dependency management/exclusion đến từ parent/BOM:
+Inspect the effective POM when dependency management/exclusions come from parents/BOMs:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Nếu dependency tree chỉ có một artifact nhưng lỗi vẫn xảy ra, kiểm tra JAR được đóng gói trong executable/fat JAR hoặc thư viện do application server cung cấp.
+If the dependency tree shows only one artifact yet errors persist, inspect the JARs packaged inside the executable/fat JAR or provided by the application server.
 
 ### 5.2. Gradle
 
-Xem runtime graph:
+Inspect the runtime graph:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Truy vết một API cụ thể:
+Trace a specific API:
 
 ```bash
 ./gradlew dependencyInsight --dependency jakarta.jms-api --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency javax.jms-api --configuration runtimeClasspath
 ```
 
-Kiểm tra thêm configuration mà task chạy thực tế sử dụng. `testRuntimeClasspath` có thể khác `runtimeClasspath`; test pass không chứng minh production artifact có cùng classpath.
+Also inspect the configuration used by the actual execution task. `testRuntimeClasspath` can differ from `runtimeClasspath`; passing tests do not guarantee the production artifact shares the same classpath.
 
-### 5.3. Kiểm tra nội dung JAR và class được nạp
+### 5.3. Inspect JAR contents and loaded classes
 
-Với executable JAR hoặc thư viện nghi ngờ:
+For an executable JAR or suspect archive:
 
 ```powershell
 jar tf target/application.jar | Select-String 'javax/jms|jakarta/jms|activemq'
 ```
 
-Với JDK 17, bật log class loading để xem class được nạp từ đâu:
+On JDK 17, enable class-loading logs to see where classes load from:
 
 ```powershell
 java -Xlog:class+load=info -jar target/application.jar
 ```
 
-Có thể lọc log theo `javax.jms`, `jakarta.jms` hoặc tên provider. Với fat JAR có nested JAR, cần kiểm tra cả thư viện lồng bên trong; lệnh `jar tf` trên archive ngoài chỉ cho biết tên nested JAR, không liệt kê nội dung của từng JAR con.
+Filter logs by `javax.jms`, `jakarta.jms`, or provider name. For fat JARs containing nested JARs, inspect inner libraries as well; `jar tf` on the outer archive only lists nested JAR filenames, not the contents inside each child JAR.
 
-## 6. In thông tin API và provider tại runtime
+## 6. Print API and Provider Metadata at Runtime
 
-`ConnectionMetaData` giúp ghi lại provider name/version và JMS API version của **kết nối đang dùng**. Nó cũng cung cấp danh sách JMSX properties được hỗ trợ. Đây là bước quan trọng để so log của máy local, staging và production.
+`ConnectionMetaData` logs provider name/version and JMS API version for **the active connection**. It also lists supported JMSX properties. This is essential when comparing logs across local, staging, and production.
 
-Ví dụ Jakarta JMS:
+Jakarta JMS example:
 
 ```java
 package example.messaging;
@@ -384,7 +384,7 @@ public final class JmsRuntimeDiagnostics {
 }
 ```
 
-Gọi helper với factory đã được cấu hình:
+Invoke the helper with a configured factory:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -393,62 +393,62 @@ ActiveMQConnectionFactory factory =
 JmsRuntimeDiagnostics.print(factory);
 ```
 
-Trong ví dụ thật, tạo factory theo đúng constructor/client API của provider và truyền credential qua cấu hình an toàn. Không ghi password hoặc token vào log.
+In production code, instantiate the factory using the provider's proper constructor/API and supply credentials via secure configuration. Never print passwords or tokens to logs.
 
-**Giới hạn của `ConnectionMetaData`:**
+**Limitations of `ConnectionMetaData`:**
 
-- `getJMSMajorVersion()`/`getJMSMinorVersion()` cho biết phiên bản JMS/Jakarta Messaging mà provider khai báo hỗ trợ.
-- `getJMSProviderName()`/`getProviderVersion()` giúp nhận diện implementation.
-- `getJMSXPropertyNames()` chỉ liệt kê JMSX properties được hỗ trợ.
-- Metadata **không cung cấp một API chuẩn dạng `supports(DELIVERY_DELAY)`** để hỏi mọi optional feature.
+- `getJMSMajorVersion()`/`getJMSMinorVersion()` report the JMS/Jakarta Messaging version the provider declares.
+- `getJMSProviderName()`/`getProviderVersion()` identify the implementation.
+- `getJMSXPropertyNames()` lists only supported JMSX properties.
+- Metadata **does not expose a standard `supports(DELIVERY_DELAY)` API** to query every optional feature.
 
-Vì vậy provider báo JMS 2.0 hoặc Jakarta Messaging 3.1 không chứng minh mọi tính năng optional đã được triển khai. Phải kiểm tra ma trận chính thức và chạy integration test cho đúng method/semantics ứng dụng cần.
+Thus, a provider reporting JMS 2.0 or Jakarta Messaging 3.1 does not prove every optional feature is implemented. You must verify official support matrices and run integration tests for the exact methods and semantics your app requires.
 
-## 7. Tính năng JMS có trong API nhưng provider có thể chưa hỗ trợ
+## 7. JMS Features Present in the API Yet Potentially Unsupported by Providers
 
-### 7.1. JMS 2.0/Jakarta Messaging bổ sung API nào?
+### 7.1. Which APIs were added by JMS 2.0/Jakarta Messaging?
 
-Một số khả năng quan trọng được thêm vào simplified API và các phiên bản JMS mới:
+Key capabilities added in the simplified API and newer JMS releases:
 
-| Feature | API tiêu biểu | Ý nghĩa |
+| Feature | Representative API | Purpose |
 | --- | --- | --- |
-| Simplified API | `JMSContext`, `JMSProducer`, `JMSConsumer` | Kết hợp connection/session và API gửi/nhận gọn hơn |
-| Asynchronous send | `CompletionListener` | Nhận callback khi provider hoàn thành xử lý send theo contract |
-| Delivery delay | `JMSProducer.setDeliveryDelay()` | Yêu cầu broker/provider trì hoãn thời điểm giao message |
-| Shared topic consumer | `createSharedConsumer()` | Nhiều consumer cùng chia sẻ một subscription |
-| Shared durable consumer | `createSharedDurableConsumer()` | Subscription bền vững có thể được chia sẻ |
-| Typed body receive | `receiveBody(Class<T>)` | Nhận body theo kiểu mong đợi |
-| XA/simplified API additions | Các phương thức XA và API liên quan | Tích hợp transaction theo khả năng provider/container |
+| Simplified API | `JMSContext`, `JMSProducer`, `JMSConsumer` | Combines connection/session with a more concise send/receive API |
+| Asynchronous send | `CompletionListener` | Receives callback when provider finishes send processing per contract |
+| Delivery delay | `JMSProducer.setDeliveryDelay()` | Requests broker/provider to delay message delivery |
+| Shared topic consumer | `createSharedConsumer()` | Multiple consumers share one subscription |
+| Shared durable consumer | `createSharedDurableConsumer()` | Durable subscription shared across consumers |
+| Typed body receive | `receiveBody(Class<T>)` | Receives body cast/converted to expected type |
+| XA/simplified API additions | XA methods and related APIs | Transaction integration per provider/container support |
 
-Một số thao tác trong JMS là optional hoặc có hỗ trợ khác nhau theo provider/version. Tên method tồn tại trong interface API không có nghĩa implementation cụ thể đã thực hiện đầy đủ.
+Several JMS operations are optional or have varying support across providers/versions. A method's presence in the API interface does not guarantee a given implementation supports it fully.
 
-### 7.2. Classic có lịch sử hỗ trợ một phần
+### 7.2. Classic's history of partial support
 
-ActiveMQ Classic công bố hỗ trợ một phần JMS 2.0/Jakarta Messaging ở các nhánh chuyển tiếp. Tài liệu chính thức nêu những ví dụ từng chưa được hỗ trợ gồm:
+ActiveMQ Classic documented partial JMS 2.0/Jakarta Messaging support across transition branches. Official docs list examples that were historically unsupported:
 
-- Async send với `CompletionListener`.
+- Async send with `CompletionListener`.
 - Producer delivery delay.
 - Shared topic consumers.
-- Tùy chọn hiếm dùng như tắt JMS message ID.
+- Rarely used options such as disabling JMS message IDs.
 
-Theo tiến độ release, một số method được bổ sung trong các bản sau; do đó không dùng một kết luận chung cho mọi bản 5.x hoặc 6.x. Ví dụ bảng hỗ trợ của Classic ghi nhận `receiveBody()` được hoàn thành ở một nhánh release cụ thể, trong khi async send/shared topic/delivery delay có mốc triển khai khác. **Đọc bảng feature support và release notes của đúng version**, không lấy kết quả thử trên máy dev làm hợp đồng cho production.
+As releases progressed, certain methods were added in later builds; therefore, never apply one blanket conclusion across all 5.x or 6.x releases. For instance, Classic's support table notes `receiveBody()` was completed in a specific release line while async send/shared topic/delivery delay had different implementation milestones. **Read the feature support matrix and release notes for your exact version** instead of treating a local dev test as a production guarantee.
 
-### 7.3. Artemis có API JMS facade và Core API riêng
+### 7.3. Artemis exposes both a JMS facade and a native Core API
 
-Artemis cung cấp JMS client cho Javax/Jakarta và Core client API. JMS là lớp API tiêu chuẩn; Core API mở thêm chức năng riêng của Artemis. Nếu một tính năng không có trong JMS hoặc semantics JMS không đủ, có thể cân nhắc Core API nhưng cần chấp nhận:
+Artemis offers a JMS client (Javax/Jakarta) and a native Core client API. JMS is the standard API layer; the Core API exposes Artemis-specific extensions. If a feature is absent from JMS or JMS semantics are insufficient, you can consider the Core API while accepting trade-offs:
 
-- Code phụ thuộc Artemis, giảm tính portable sang broker khác.
-- Cần integration test riêng cho Artemis version/protocol.
-- Không thể giả định ứng dụng dùng Core API sẽ chạy với ActiveMQ Classic JMS client.
-- Không chuyển tùy tiện message/session object giữa JMS facade và Core API.
+- Code couples directly to Artemis, reducing portability to other brokers.
+- Separate integration tests are needed per Artemis version/protocol.
+- Code using the Core API will not run against an ActiveMQ Classic JMS client.
+- Never pass message/session objects arbitrarily between the JMS facade and Core API.
 
-Ưu tiên JMS cho nghiệp vụ cần portable. Chỉ dùng extension/Core API khi có yêu cầu thực tế và đã cô lập adapter theo provider.
+Prefer standard JMS for portable business code. Use extensions/Core API only when genuinely required and isolated behind a provider adapter.
 
-## 8. Kiểm chứng một feature an toàn
+## 8. Verify a Feature Safely
 
-### 8.1. Đừng chỉ kiểm tra method có tồn tại
+### 8.1. Do not check only whether the method exists
 
-Reflection có thể xác nhận API JAR có method:
+Reflection can confirm the API JAR defines a method:
 
 ```java
 boolean methodExists;
@@ -460,17 +460,17 @@ try {
 }
 ```
 
-Nhưng điều này chỉ chứng minh **API đang compile có method**. Nó không chứng minh provider runtime thực thi method đó. Một provider có thể ném `UnsupportedOperationException`, bỏ qua tùy chọn hoặc chỉ hỗ trợ một phần semantics.
+However, this proves only that **the compiled API contains the method**. It does not prove the runtime provider implements it. A provider may throw `UnsupportedOperationException`, ignore the option, or support only partial semantics.
 
-Phải kiểm tra ba lớp:
+Check three layers:
 
-1. **API surface:** method có trong JMS API version đang compile?
-2. **Provider implementation:** provider/version có công bố hỗ trợ?
-3. **Observed behavior:** integration test với broker thật chứng minh semantics đúng?
+1. **API surface:** does the compiled JMS API version include the method?
+2. **Provider implementation:** does the provider/version declare support?
+3. **Observed behavior:** does an integration test against a real broker verify the exact semantics?
 
-### 8.2. Probe delivery delay trên destination riêng
+### 8.2. Delivery delay probe on a dedicated destination
 
-Dùng queue kiểm thử đã provision và không chứa message nghiệp vụ. Ghi thời điểm gửi và thời điểm consumer nhận:
+Use a provisioned test queue with no business messages. Record send time and consumer receive time:
 
 ```java
 import java.time.Instant;
@@ -501,11 +501,11 @@ public final class DeliveryDelayProbe {
 }
 ```
 
-Phần test consumer phải ghi `receivedAtEpochMs` và assert message không được giao trước `sentAtEpochMs + delayMillis`, đồng thời có timeout để test không treo. Không dùng queue production. Một provider có thể trả giá trị getter mặc định hoặc có behavior khác theo release; **thời điểm giao thực tế mới là assertion quan trọng**.
+The consumer test must record `receivedAtEpochMs` and assert the message is not delivered before `sentAtEpochMs + delayMillis`, with a bounded timeout so the test does not hang. Never run against production queues. A provider might return default getter values or vary by release; **actual delivery timestamp is the decisive assertion**.
 
-### 8.3. Probe async send và shared consumer
+### 8.3. Async send and shared consumer probes
 
-Async send trên Jakarta JMS:
+Async send on Jakarta JMS:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -549,9 +549,9 @@ if (failure.get() != null) {
 }
 ```
 
-Chạy test trên queue riêng, có timeout và cleanup. Callback hoàn tất không đồng nghĩa business transaction ở database đã commit; chỉ kết luận theo semantics JMS/provider đã công bố.
+Run on a dedicated queue with timeouts and cleanup. Callback completion does not mean a database business transaction committed; interpret strictly per published JMS/provider semantics.
 
-Shared consumer có thể thử bằng subscription tạm trong integration test:
+Shared consumers can be probed using a temporary subscription in an integration test:
 
 ```java
 import jakarta.jms.JMSConsumer;
@@ -562,36 +562,36 @@ Topic topic = context.createTopic("compat.probe.topic");
 
 try (JMSConsumer consumer =
          context.createSharedConsumer(topic, "compat-probe-subscription")) {
-    // Test đăng ký và nhận message bằng hai consumer cùng subscription.
+    // Test registering and receiving messages with two consumers on the same subscription.
 } catch (UnsupportedOperationException unsupported) {
     throw new IllegalStateException(
         "Provider does not support shared topic consumers", unsupported);
 }
 ```
 
-Để kiểm chứng semantics chia tải, cần mở **hai consumer cùng subscription name**, gửi một số message có ID riêng và xác nhận mỗi message được phân phối một lần trong nhóm theo contract. Không dùng hai subscription name khác nhau: hai subscription độc lập có thể nhận bản sao riêng, không phải shared consumer.
+To verify load-sharing semantics, open **two consumers with the same subscription name**, send uniquely identified messages, and assert each message delivers once within the group per contract. Do not use two different subscription names: two independent subscriptions receive separate copies rather than acting as shared consumers.
 
-Nếu dùng shared durable subscription, dọn subscription bằng API `unsubscribe` phù hợp sau khi tất cả consumer đã đóng. Không để probe tạo durable subscription rác trong broker.
+If using a shared durable subscription, clean it up via `unsubscribe` once all consumers close. Do not let probes leave stray durable subscriptions on the broker.
 
-### 8.4. Phân loại lỗi khi probe
+### 8.4. Classify errors during probes
 
-- `UnsupportedOperationException`: provider đã báo rõ method chưa hỗ trợ; ghi feature/version và chọn fallback.
-- `JMSRuntimeException`/`JMSException`: xem error code và linked exception. Có thể là destination, authorization, network, transaction hoặc provider error; không tự gắn nhãn unsupported.
-- Timeout không có callback: điều tra callback path, connection health, executor và broker logs; timeout không tự chứng minh feature không được hỗ trợ.
-- Method trả bình thường nhưng behavior không đúng: provider có thể chưa triển khai semantics đầy đủ; test phải fail và không bật feature trong production.
+- `UnsupportedOperationException`: provider explicitly indicates the method is unsupported; record feature/version and select a fallback.
+- `JMSRuntimeException`/`JMSException`: inspect error codes and linked exceptions. May be destination, authorization, network, transaction, or provider errors; do not automatically label them unsupported.
+- Timeout without callback: investigate callback path, connection health, executors, and broker logs; timeout alone does not prove the feature is unsupported.
+- Method returns normally with wrong behavior: provider may lack full semantics; test must fail and the feature must stay disabled in production.
 
-## 9. Ma trận tương thích phải được quản lý theo provider/version
+## 9. Manage Compatibility Matrices by Provider/Version
 
-Không có một cột “JMS 2.0 = tất cả tính năng hoạt động”. Lập ma trận theo ứng dụng và lưu cùng release artifact:
+There is no single checkbox saying "JMS 2.0 = all features work." Maintain a matrix per application alongside release artifacts:
 
-| Provider/client | Namespace | Feature cần dùng | Kết quả integration test | Quyết định |
+| Provider/client | Namespace | Required feature | Integration test result | Decision |
 | --- | --- | --- | --- | --- |
-| Artemis client phiên bản đã pin | Jakarta | `JMSContext`, delay, shared consumer | PASS/FAIL theo test suite | Enable/disable |
-| Classic client phiên bản đã pin | Javax | Async send, delivery delay | PASS/FAIL theo test suite | Enable/disable |
-| Classic Jakarta transition client | Jakarta | Remote client và feature cần dùng | PASS/FAIL theo test suite | Enable/disable |
-| Provider trong application server | Namespace do server cung cấp | XA, MDB, shared subscription | PASS/FAIL trong container thật | Enable/disable |
+| Pinned Artemis client version | Jakarta | `JMSContext`, delay, shared consumer | PASS/FAIL per test suite | Enable/disable |
+| Pinned Classic client version | Javax | Async send, delivery delay | PASS/FAIL per test suite | Enable/disable |
+| Classic Jakarta transition client | Jakarta | Remote client and required features | PASS/FAIL per test suite | Enable/disable |
+| Provider inside application server | Server-provided namespace | XA, MDB, shared subscription | PASS/FAIL in real container | Enable/disable |
 
-Một record capability có thể được lưu trong cấu hình ứng dụng:
+A capability record can be stored in application config:
 
 ```yaml
 messaging:
@@ -605,59 +605,59 @@ messaging:
     sharedTopicConsumer: false
 ```
 
-Các giá trị trên chỉ là **ví dụ minh họa cho một capability profile**, không phải cam kết rằng mọi patch release có cùng trạng thái. Hãy tạo profile từ tài liệu chính thức và integration tests chạy trên đúng artifact.
+These values are an **illustrative capability profile**, not a guarantee that every patch release shares the same state. Generate profiles from official documentation and integration tests executed against the exact artifacts.
 
-Khi deploy, ứng dụng nên log provider name/version, namespace, feature profile và build ID. Nếu runtime provider khác profile đã kiểm chứng, fail fast hoặc cảnh báo rõ; đừng để một feature quan trọng chỉ thất bại khi có message production đầu tiên.
+At startup, log provider name/version, namespace, feature profile, and build ID. If the runtime provider differs from the verified profile, fail fast or alert clearly; never let a critical feature fail only when the first production message arrives.
 
-## 10. Phương án fallback phải giữ đúng semantics nghiệp vụ
+## 10. Fallbacks Must Preserve Business Semantics
 
-| Feature không hỗ trợ | Fallback có thể dùng | Khác biệt phải chấp nhận |
+| Unsupported feature | Available fallback | Differences you must accept |
 | --- | --- | --- |
-| `JMSContext` | API cổ điển `Connection`/`Session`/`MessageProducer`/`MessageConsumer` | Code dài hơn; vẫn dùng được JMS 1.1 style |
-| Async send với `CompletionListener` | Synchronous send; hoặc executor riêng gọi synchronous send | Executor không tạo ra cùng provider callback/durability contract |
-| Delivery delay | Scheduler/outbox phía ứng dụng; hoặc provider-native scheduled delivery trong adapter riêng | Phải quản lý retry, persistence và clock/deadline |
-| Shared topic consumer | Một durable subscription riêng cho mỗi subscriber; hoặc chuyển sang queue nếu nghiệp vụ là competing consumers | Nhiều subscription nhận bản sao; queue có semantics phân phối khác topic |
-| `receiveBody(Class<T>)` | `receive()` rồi kiểm tra `TextMessage`, `BytesMessage` hoặc kiểu body cụ thể | Code phải xử lý type conversion rõ ràng |
-| Tắt JMS message ID | Chấp nhận ID do provider cấp; dùng application `eventId` riêng | Không phụ thuộc provider bỏ qua header chuẩn |
-| Provider-specific extension | Adapter riêng cho từng provider | Tăng chi phí bảo trì và kiểm thử portability |
+| `JMSContext` | Classic `Connection`/`Session`/`MessageProducer`/`MessageConsumer` APIs | More verbose code; still works with JMS 1.1 style |
+| Async send with `CompletionListener` | Synchronous send; or dedicated executor calling synchronous send | Executor does not provide the same provider callback/durability contract |
+| Delivery delay | Application-side scheduler/outbox; or provider-native scheduled delivery inside an isolated adapter | Must manage retries, persistence, and clocks/deadlines |
+| Shared topic consumer | Separate durable subscription per subscriber; or switch to queue if business needs competing consumers | Separate subscriptions receive copies; queues have different distribution semantics than topics |
+| `receiveBody(Class<T>)` | `receive()` followed by checking `TextMessage`, `BytesMessage`, or concrete body types | Code must handle type conversion explicitly |
+| Disable JMS message ID | Accept provider-assigned IDs; use a dedicated application `eventId` | Do not depend on provider skipping standard headers |
+| Provider-specific extension | Isolated per-provider adapter | Increases maintenance and portability testing cost |
 
-### 10.1. Fallback cho delivery delay
+### 10.1. Fallback for delivery delay
 
-Nếu provider không hỗ trợ JMS delivery delay, không tự đặt một property tùy ý rồi giả định broker sẽ hiểu. Các lựa chọn:
+If the provider does not support JMS delivery delay, never invent an arbitrary property and assume the broker understands it. Options:
 
-- Ghi command vào database/outbox với trường `available_at`, worker chỉ publish khi đến hạn.
-- Dùng scheduler có persistence và cơ chế retry.
-- Dùng scheduled-delivery extension riêng của provider, đặt sau interface adapter và test trên broker thật.
+- Write commands to a database/outbox with an `available_at` column; workers publish only once due.
+- Use a persistent scheduler with retries.
+- Use the provider's native scheduled-delivery extension behind an adapter interface tested against a real broker.
 
-Nếu yêu cầu là “không giao trước thời điểm X”, fallback phải kiểm chứng cả restart và failover; timer trong memory của một JVM không đủ cho lịch gửi bền vững.
+If the requirement is "never deliver before time X," the fallback must survive restarts and failovers; an in-memory timer inside one JVM is insufficient for durable scheduling.
 
-### 10.2. Fallback cho shared topic consumer
+### 10.2. Fallback for shared topic consumers
 
-Shared subscription và competing consumers trên queue không có cùng ngữ nghĩa:
+Shared subscriptions and competing consumers on queues do not share identical semantics:
 
-- **Shared topic subscription:** nhóm consumer chia sẻ một subscription; mỗi message phù hợp được xử lý bởi một consumer trong nhóm.
-- **Hai durable subscriptions riêng:** mỗi subscription nhận bản sao message độc lập; phù hợp cho hai hệ thống cần cùng sự kiện.
-- **Queue:** message được phân phối cho một consumer trong nhóm; phù hợp work queue, không tự tạo bản sao cho nhiều subscriber độc lập.
+- **Shared topic subscription:** consumer group shares one subscription; each matching message is processed by one consumer in the group.
+- **Two separate durable subscriptions:** each subscription gets an independent copy; suited for two systems needing the same event.
+- **Queue:** messages distribute to one consumer in the group; suited for work queues, does not fan out copies to multiple independent subscribers.
 
-Không chuyển topic sang queue chỉ để né `UnsupportedOperationException` nếu nghiệp vụ cần broadcast tới nhiều subscriber độc lập.
+Do not replace a topic with a queue merely to avoid `UnsupportedOperationException` if the business requires broadcasting to multiple independent subscribers.
 
-### 10.3. Fallback cho async send
+### 10.3. Fallback for async send
 
-Nếu `CompletionListener` không có, có thể dùng synchronous send trên worker executor để tránh chặn request thread. Tuy nhiên:
+If `CompletionListener` is unavailable, you can invoke synchronous sends on a worker executor to avoid blocking request threads. However:
 
-- Giới hạn kích thước executor và queue nội bộ để tạo backpressure.
-- Xử lý exception trong worker, không nuốt lỗi.
-- Không coi callback tự viết là provider completion callback.
-- Định nghĩa retry/idempotency khi kết quả send không rõ sau network failure.
-- Đo latency và shutdown behavior trước khi deploy.
+- Bound executor size and internal queues to create backpressure.
+- Handle worker exceptions rather than swallowing failures.
+- Never treat a custom callback as a provider completion callback.
+- Define retry/idempotency for unknown send outcomes after network failures.
+- Measure latency and shutdown behavior before deploying.
 
-## 11. Spring: tránh lỗi namespace ở ConnectionFactory và listener container
+## 11. Spring: Avoid Namespace Errors on `ConnectionFactory` and Listener Containers
 
-### 11.1. Kiểm tra kiểu mà Spring thực sự yêu cầu
+### 11.1. Verify the exact type Spring expects
 
-Spring 6 dùng `jakarta.jms.ConnectionFactory`. Nếu provider factory chỉ implement `javax.jms.ConnectionFactory`, wiring có thể thất bại dù class provider tồn tại.
+Spring 6 uses `jakarta.jms.ConnectionFactory`. If the provider factory implements only `javax.jms.ConnectionFactory`, wiring fails even though the provider class exists.
 
-Lỗi thường thấy:
+Typical error:
 
 ```text
 BeanNotOfRequiredTypeException:
@@ -666,206 +666,206 @@ Bean named 'connectionFactory' is expected to be of type
 'org.apache.activemq.ActiveMQConnectionFactory'
 ```
 
-Hãy in `factory.getClass().getInterfaces()` và code source, sau đó đối chiếu namespace interface mà class implement. Không ép kiểu hoặc tạo proxy chỉ để che mismatch.
+Print `factory.getClass().getInterfaces()` and its code source, then verify which namespace interface it implements. Never cast or wrap with proxies to hide a mismatch.
 
-### 11.2. Kiểm tra dependency alignment
+### 11.2. Check dependency alignment
 
-Trong project Spring Boot, để dependency management của đúng Boot BOM quản lý Spring modules. Tránh tự pin `spring-jms` ở major khác với `spring-core`/`spring-context` và tránh thêm JMS API không khớp provider.
+In Spring Boot projects, let the Boot BOM's dependency management align Spring modules. Avoid manually pinning `spring-jms` to a different major version than `spring-core`/`spring-context`, and avoid adding mismatched JMS APIs.
 
-Ví dụ kiểm tra Maven:
+Maven inspection example:
 
 ```bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework:*,javax.jms:*,jakarta.jms:*,org.apache.activemq:*,org.apache.activemq.artemis:*
 ```
 
-Một ứng dụng Boot 3/Spring 6 cần provider client Jakarta. Ứng dụng Boot 2/Spring 5 cần tổ hợp Javax được hỗ trợ. Khi nâng Boot 2 lên Boot 3, phải cập nhật cả imports, provider artifact, API namespace, listener container integration và thư viện nội bộ có khai báo kiểu JMS.
+A Boot 3/Spring 6 app needs a Jakarta client provider. A Boot 2/Spring 5 app needs a supported Javax combination. When upgrading Boot 2 to Boot 3, update imports, provider artifacts, API namespaces, listener container integration, and internal libraries exposing JMS types.
 
-### 11.3. Đừng dùng cache/pool để che lỗi provider
+### 11.3. Never use caches/pools to mask provider bugs
 
-`CachingConnectionFactory`, pool hoặc JCA adapter có thể gọi thêm JMS methods để quản lý resource. Một provider JMS 1.1 hoặc provider JMS 2.0 partial có thể chạy được đường code cơ bản nhưng thất bại khi framework dùng `JMSContext`, shared consumer hoặc async send.
+`CachingConnectionFactory`, pools, or JCA adapters invoke additional JMS methods to manage resources. A JMS 1.1 or partial JMS 2.0 provider might work for basic paths yet fail when the framework invokes `JMSContext`, shared consumers, or async send.
 
-Nếu stack trace xuất hiện trong Spring infrastructure:
+If stack traces originate inside Spring infrastructure:
 
-1. Xác định method JMS cuối cùng trước exception.
-2. Xem Spring major/minor và provider client version.
-3. Kiểm tra release notes của Spring xem có gọi API mới không.
-4. Chạy integration test không qua pool/cache để cô lập provider.
-5. Thử lại với đúng connection factory/pool được dùng production.
+1. Identify the last JMS method called before the exception.
+2. Check Spring major/minor versions and provider client version.
+3. Check Spring release notes to see if newer APIs were introduced.
+4. Run an integration test without caching/pooling to isolate the provider.
+5. Re-test with the exact production connection factory/pool.
 
-Không tắt cache/pool như giải pháp lâu dài nếu lỗi gốc là provider thiếu method; chỉ dùng nó như bước cô lập nguyên nhân.
+Never disable caching/pooling permanently if the real issue is a missing provider method; use bypassing strictly as an isolation step.
 
-## 12. Runbook chẩn đoán từ triệu chứng đến sửa lỗi
+## 12. Diagnostic Runbook from Symptom to Fix
 
-### Bước 1 — Thu thập thông tin
+### Step 1 — Gather environment details
 
-Ghi lại:
+Record:
 
 - JDK/JVM version.
 - Spring Framework/Boot version.
-- Broker product/version và topology (remote hay embedded).
+- Broker product/version and topology (remote vs. embedded).
 - Provider client artifact/version.
-- JMS API artifact/version và namespace import.
-- Exception đầy đủ, linked exception và dòng code gây lỗi.
-- Runtime class origin của `ConnectionFactory`, `JMSContext` và provider factory.
+- JMS API artifact/version and import namespace.
+- Full exception, linked exception, and offending call site.
+- Runtime class origin of `ConnectionFactory`, `JMSContext`, and provider factory.
 
-Không ghi credential, TLS private key hoặc message payload nhạy cảm vào ticket.
+Never include credentials, TLS private keys, or sensitive payloads in tickets.
 
-### Bước 2 — Xác nhận namespace thống nhất
+### Step 2 — Verify consistent namespace
 
-Đối chiếu bốn điểm:
+Cross-check four points:
 
-1. Imports trong source code.
-2. JMS API trên compile classpath.
-3. Provider artifact trên runtime classpath.
-4. Kiểu JMS mà Spring/application server yêu cầu.
+1. Imports in source files.
+2. JMS API on compile classpath.
+3. Provider artifact on runtime classpath.
+4. JMS types expected by Spring/application server.
 
-Bốn điểm phải cùng namespace cho một dependency path. Nếu có embedded broker, kiểm tra cả namespace của broker engine.
+All four must share the same namespace along a dependency path. If running an embedded broker, also check the broker engine's namespace.
 
-### Bước 3 — Xác nhận đúng artifact và version
+### Step 3 — Confirm exact artifact and version
 
-- Artemis: chọn `artemis-jms-client` hoặc `artemis-jakarta-client`.
-- Classic 5.x: chọn Javax client hoặc module Jakarta chuyển tiếp theo đúng deployment model.
-- Classic 6.x: chọn `activemq-client` Jakarta.
-- Spring: khớp Spring 5/Boot 2 với Javax; Spring 6/Boot 3 với Jakarta.
-- Đọc compatibility/release notes của đúng version, không dựa vào một sample POM cũ.
+- Artemis: choose `artemis-jms-client` or `artemis-jakarta-client`.
+- Classic 5.x: choose the Javax client or Jakarta transition module per deployment model.
+- Classic 6.x: choose Jakarta `activemq-client`.
+- Spring: pair Spring 5/Boot 2 with Javax; Spring 6/Boot 3 with Jakarta.
+- Read compatibility/release notes for your exact version rather than relying on an old sample POM.
 
-### Bước 4 — Phân loại exception
+### Step 4 — Classify the exception
 
-- Thiếu class → dependency/classloader.
+- Missing class → dependency/classloader.
 - Linkage error → binary version skew/duplicate JAR.
 - Cast error → namespace/classloader.
 - Unsupported operation → capability.
-- JMS exception thông thường → đọc linked cause và broker log trước khi đổi API.
+- Standard JMS exception → read linked cause and broker logs before switching APIs.
 
-### Bước 5 — Chạy capability test riêng
+### Step 5 — Run an isolated capability test
 
-Tạo queue/topic prefix `compat.probe`, credential test và message có marker riêng. Kiểm tra feature theo thứ tự:
+Create a `compat.probe` queue/topic prefix, test credentials, and uniquely marked messages. Test features in order:
 
-1. Connect và đọc `ConnectionMetaData`.
-2. Tạo queue producer/consumer cơ bản.
-3. Gửi/nhận persistent message và ACK/transaction cơ bản.
-4. Test `JMSContext` nếu ứng dụng cần.
-5. Test async send/delivery delay/shared consumer nếu ứng dụng cần.
-6. Đóng consumer/session/context và dọn resource probe.
+1. Connect and print `ConnectionMetaData`.
+2. Create basic queue producer/consumer.
+3. Send/receive persistent message with basic ACK/transaction.
+4. Test `JMSContext` if required by the app.
+5. Test async send/delivery delay/shared consumers if required.
+6. Close consumer/session/context and clean up probe resources.
 
-Không chạy probe trên destination nghiệp vụ hoặc dùng message giả có thể bị consumer production xử lý.
+Never run probes against business destinations or emit dummy messages that production consumers could pick up.
 
-### Bước 6 — Sửa và ngăn tái phát
+### Step 6 — Remediate and prevent recurrence
 
-- Loại dependency API/provider không đúng namespace.
-- Đồng bộ BOM và loại duplicate JAR.
-- Chọn fallback phù hợp semantics hoặc nâng provider tới version đã hỗ trợ.
-- Thêm integration test vào pipeline cho từng feature bắt buộc.
-- Ghi provider name/version và feature profile khi ứng dụng khởi động.
+- Remove mismatched API/provider dependencies.
+- Align BOMs and eliminate duplicate JARs.
+- Pick semantics-preserving fallbacks or upgrade to a supporting provider version.
+- Add CI integration tests per required feature.
+- Log provider name/version and feature profile at application startup.
 
-## 13. Ma trận triệu chứng và cách khắc phục
+## 13. Symptom and Remediation Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Compile không tìm thấy `jakarta.jms` | Đang dùng Javax client hoặc thiếu Jakarta API | Chọn Jakarta provider artifact |
-| Runtime thiếu `javax.jms` | API Javax bị loại khỏi runtime | Kiểm tra transitive dependency và packaging |
-| Spring 6 không nhận factory Classic 5 Javax | Spring cần Jakarta nhưng factory implement Javax | Dùng provider Jakarta client hoặc nhánh tương thích |
-| Classic 5 embedded broker lỗi khi thêm Jakarta client | Trộn module Jakarta client với broker Javax cùng JVM | Dùng namespace Javax hoặc chuyển broker/client sang nhánh hỗ trợ Jakarta |
-| `NoSuchMethodError` trên `JMSContext` | API/provider version lệch hoặc class cũ được nạp | Align API và provider, loại duplicate JAR |
-| `UnsupportedOperationException` khi gọi async send | Provider/version chưa triển khai `CompletionListener` | Dùng sync send/executor hoặc nâng version đã hỗ trợ |
-| Delivery delay getter trả 0 hoặc message đến ngay | Feature chưa triển khai đầy đủ hoặc provider không áp delay | Kiểm tra release matrix và đo thời điểm nhận |
-| Shared topic consumer không tạo được | Provider chưa hỗ trợ shared subscriptions | Dùng subscription riêng hoặc topology queue theo đúng semantics |
-| Feature test pass ở unit test nhưng fail production | Unit test dùng mock/embedded provider khác | Chạy test với đúng artifact và broker version production |
-| Lỗi chỉ xuất hiện trong app server | Classloader/container cung cấp API khác với WAR/EAR | Kiểm tra module visibility, provided scope và server JMS integration |
+| Compile error: `jakarta.jms` not found | Using Javax client or missing Jakarta API | Select Jakarta provider artifact |
+| Runtime error: missing `javax.jms` | Javax API excluded from runtime | Check transitive dependencies and packaging |
+| Spring 6 rejects Classic 5 Javax factory | Spring needs Jakarta while factory implements Javax | Use Jakarta client provider or compatible branch |
+| Classic 5 embedded broker fails when adding Jakarta client | Mixing Jakarta client transition module with Javax broker in one JVM | Stick to Javax namespace or move broker/client to Jakarta-supporting branch |
+| `NoSuchMethodError` on `JMSContext` | API/provider version mismatch or stale class loaded | Align API and provider, remove duplicate JARs |
+| `UnsupportedOperationException` on async send | Provider/version does not implement `CompletionListener` | Use sync send/executor or upgrade to supporting version |
+| Delivery delay getter returns 0 or delivers immediately | Feature partially implemented or delay not enforced | Check release matrix and measure actual receive timestamp |
+| Cannot create shared topic consumer | Provider lacks shared subscription support | Use separate subscriptions or queue topology matching semantics |
+| Feature passes unit tests yet fails in production | Unit test used mocks/different embedded provider | Test against exact production artifact and broker version |
+| Error occurs only in app server | Container exports a different API than WAR/EAR | Check module visibility, `provided` scope, and server JMS integration |
 
-## 14. Bài tập kiểm chứng
+## 14. Verification Exercises
 
-### Bài tập A — Namespace mismatch
+### Exercise A — Namespace mismatch
 
-Project dùng Spring 6 và import `jakarta.jms.ConnectionFactory`. Runtime dependency tree chỉ có `org.apache.activemq:activemq-client:5.18.3`.
+A project uses Spring 6 and imports `jakarta.jms.ConnectionFactory`. The runtime dependency tree contains only `org.apache.activemq:activemq-client:5.18.3`.
 
-**Yêu cầu:** Xác định vì sao Spring không nhận factory và chọn cách sửa theo mô hình remote hoặc embedded.
+**Task:** Explain why Spring rejects the factory and choose fixes for remote vs. embedded setups.
 
-*Định hướng:* Classic 5.18.x client mặc định Javax; Spring 6 cần Jakarta. Với remote-only có thể xem module chuyển tiếp Jakarta nếu version hỗ trợ; embedded broker Javax không thể cùng JVM với module chuyển tiếp đó. Hoặc nâng sang dòng Classic Jakarta phù hợp.
+*Guidance:* Classic 5.18.x client defaults to Javax; Spring 6 expects Jakarta. For remote-only, consider the Jakarta transition module if supported by version; an embedded Javax broker cannot share a JVM with that transition module. Alternatively, upgrade to a Jakarta-supporting Classic release.
 
-### Bài tập B — Thiếu API hay provider thiếu feature?
+### Exercise B — Missing API vs. missing provider feature
 
-Code compile với `JMSProducer.setDeliveryDelay()`, nhưng runtime ném `UnsupportedOperationException`.
+Code compiles with `JMSProducer.setDeliveryDelay()`, yet throws `UnsupportedOperationException` at runtime.
 
-**Yêu cầu:** Vì sao thêm `jakarta.jms-api` mới không giải quyết? Cần thu những thông tin nào?
+**Task:** Explain why adding a newer `jakarta.jms-api` will not fix it, and list what details to collect.
 
-*Định hướng:* API method tồn tại nhưng provider implementation không hỗ trợ. Thu provider name/version, client artifact, feature matrix, exception type và integration test result.
+*Guidance:* The API method exists, yet the provider implementation lacks support. Collect provider name/version, client artifact, feature matrix, exception type, and integration test output.
 
-### Bài tập C — NoSuchMethodError
+### Exercise C — `NoSuchMethodError`
 
-Application build thành công với JMS API 3.x nhưng runtime container nạp provider client cũ.
+The app builds cleanly against JMS API 3.x, yet the runtime container loads an older provider client.
 
-**Yêu cầu:** Phân biệt lỗi này với `ClassNotFoundException`; dùng công cụ nào để tìm JAR thực tế?
+**Task:** Contrast this with `ClassNotFoundException`; which tools locate the actual JAR?
 
-*Định hướng:* Class đã được tìm thấy nhưng method mà bytecode gọi không có trên class runtime; dùng dependency tree, `-Xlog:class+load=info`, code source và kiểm tra nested JAR.
+*Guidance:* The class was found, yet the method invoked by bytecode does not exist on the runtime class; use dependency trees, `-Xlog:class+load=info`, code source inspection, and nested JAR inspection.
 
-### Bài tập D — Shared topic consumer
+### Exercise D — Shared topic consumer
 
-Ứng dụng muốn 4 worker cùng chia một subscription; provider không hỗ trợ `createSharedConsumer()`.
+An application wants 4 workers sharing one subscription; the provider does not support `createSharedConsumer()`.
 
-**Yêu cầu:** Có thể tạo bốn durable subscriptions khác tên không? Hành vi sẽ thay đổi thế nào?
+**Task:** Can you create four differently named durable subscriptions instead? How would behavior change?
 
-*Định hướng:* Bốn subscription riêng có thể nhận bốn bản sao, không chia tải một subscription. Cân nhắc nâng provider hoặc dùng queue nếu nghiệp vụ thực sự là work distribution.
+*Guidance:* Four separate subscriptions receive four copies rather than load-balancing one subscription. Consider upgrading the provider or switching to a queue if the business truly needs work distribution.
 
-### Bài tập E — JMSContext không được hỗ trợ
+### Exercise E — `JMSContext` unsupported
 
-Một provider cũ hỗ trợ JMS 1.1 nhưng application framework gọi `ConnectionFactory.createContext()`.
+A legacy provider supports JMS 1.1 while an app framework calls `ConnectionFactory.createContext()`.
 
-**Yêu cầu:** Viết hướng fallback mà không đổi semantics transaction/ACK.
+**Task:** Write a fallback plan preserving transaction/ACK semantics.
 
-*Định hướng:* Dùng `Connection`/`Session`, chọn đúng acknowledge mode hoặc transacted session, giữ lifecycle/commit/rollback tương đương; kiểm thử lại redelivery và exception behavior.
+*Guidance:* Use `Connection`/`Session`, choose the matching acknowledge mode or transacted session, keep equivalent lifecycle/commit/rollback boundaries, and re-test redelivery and exception handling.
 
-### Bài tập F — Provider metadata
+### Exercise F — Provider metadata
 
-`ConnectionMetaData` báo provider version và JMS major/minor là 2.0, nhưng async send vẫn unsupported.
+`ConnectionMetaData` reports provider version and JMS major/minor as 2.0, yet async send remains unsupported.
 
-**Yêu cầu:** Giải thích vì sao metadata không mâu thuẫn với lỗi và cần quản lý capability thế nào.
+**Task:** Explain why metadata does not contradict the error and how to manage capabilities.
 
-*Định hướng:* Metadata không liệt kê từng optional feature. Lập ma trận provider/version + integration tests, không dùng JMS major/minor làm capability flag duy nhất.
+*Guidance:* Metadata does not enumerate individual optional features. Maintain a provider/version matrix + integration tests rather than using JMS major/minor as a single capability flag.
 
-### Bài tập G — Runtime có cả Javax và Jakarta API
+### Exercise G — Runtime has both Javax and Jakarta APIs
 
-Fat JAR chứa cả `javax.jms-api` và `jakarta.jms-api`; ứng dụng dùng hai thư viện khác nhau.
+A fat JAR contains both `javax.jms-api` and `jakarta.jms-api`; the app uses two separate libraries.
 
-**Yêu cầu:** Khi nào điều này có thể hợp lệ, khi nào gây lỗi?
+**Task:** When is this valid, and when does it fail?
 
-*Định hướng:* Chỉ có thể cô lập nếu hai dependency graph/classloader độc lập và không truyền object qua ranh giới. Nếu cùng một ConnectionFactory được cast/tiêm qua framework namespace khác, lỗi type/linkage sẽ xảy ra.
+*Guidance:* Valid only if two dependency graphs/classloaders remain strictly isolated and no objects cross the boundary. If one `ConnectionFactory` is cast/injected across framework namespaces, type/linkage errors occur.
 
-### Bài tập H — Lỗi trong Spring listener container
+### Exercise H — Failure inside Spring listener container
 
-`@JmsListener` khởi động được nhưng fail khi tạo consumer; native JMS sample dùng cùng broker vẫn chạy.
+`@JmsListener` starts up yet fails creating consumers; a native JMS sample against the same broker works.
 
-**Yêu cầu:** Những lớp nào cần so sánh?
+**Task:** Which layers should you compare?
 
-*Định hướng:* Spring major/version, provider artifact, connection factory wrapper/pool, method được listener container gọi, API namespace, classloader và broker/client logs.
+*Guidance:* Spring major/version, provider artifact, connection factory wrappers/pools, exact method called by the listener container, API namespace, classloaders, and broker/client logs.
 
-## 15. Checklist trước khi phát hành
+## 15. Pre-Release Checklist
 
-- [ ] Namespace trong source/imports khớp provider client artifact.
-- [ ] Runtime dependency tree không có provider/API version xung đột.
-- [ ] Không dùng `activemq-client-jakarta` Classic 5.x cùng embedded broker/client Javax trong một JVM.
-- [ ] Spring Framework/Boot major phù hợp namespace JMS.
-- [ ] Đã ghi provider name/version và JMS API version khi khởi động.
-- [ ] Đã đọc feature matrix/release notes của đúng provider version.
-- [ ] Từng optional feature quan trọng có integration test với broker thật.
-- [ ] Test fallback cho async send, delivery delay, shared consumers nếu ứng dụng phụ thuộc.
-- [ ] Test transaction, ACK, redelivery và shutdown sau khi thay client artifact.
-- [ ] Test runtime packaging/fat JAR/application server, không chỉ compile hoặc unit test.
-- [ ] Không log credential, secret hoặc payload nhạy cảm trong diagnostic output.
-- [ ] Feature unsupported được xử lý fail-fast/có fallback, không retry vô hạn như lỗi mạng tạm thời.
+- [ ] Source namespaces/imports match the provider client artifact.
+- [ ] Runtime dependency tree has no conflicting API/provider versions.
+- [ ] Classic 5.x `activemq-client-jakarta` is never loaded alongside an embedded Javax broker/client in one JVM.
+- [ ] Spring Framework/Boot major version matches the JMS namespace.
+- [ ] Provider name/version and JMS API version are logged at startup.
+- [ ] Feature matrix/release notes for the exact provider version have been reviewed.
+- [ ] Each critical optional feature has an integration test against a real broker.
+- [ ] Fallbacks for async send, delivery delay, and shared consumers are tested if used.
+- [ ] Transactions, ACKs, redelivery, and shutdown are tested after changing client artifacts.
+- [ ] Packaged runtime/fat JAR/application server tested, not only compilation or unit tests.
+- [ ] Credentials, secrets, and sensitive payloads excluded from diagnostic output.
+- [ ] Unsupported features fail fast or use fallbacks rather than retrying infinitely like transient network errors.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-1. Apache ActiveMQ Classic — [JMS 2.0 và Jakarta Messaging support](https://activemq.apache.org/components/classic/documentation/jms2): artifact Javax/Jakarta, giới hạn module chuyển tiếp và trạng thái các feature như CompletionListener, delivery delay, shared consumers.
-2. Apache ActiveMQ Classic — [New Features in 6.0](https://activemq.apache.org/components/classic/documentation/new-features-in-60): chuyển namespace Jakarta và thay đổi API/runtime.
-3. Apache ActiveMQ Classic — [Download và version support matrix](https://activemq.apache.org/components/classic/download/): broker/client JMS API, Java và Spring version theo nhánh release.
-4. Apache ActiveMQ Artemis — [The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): chọn `artemis-jms-client` và `artemis-jakarta-client`.
-5. Apache ActiveMQ Artemis — [General Concepts / Messaging APIs](https://artemis.apache.org/components/artemis/documentation/latest/): JMS facade, Core client API và protocol-agnostic broker.
-6. Jakarta Messaging — [Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): API, ConnectionMetaData, optional operations, exception handling và semantics.
-7. Jakarta Messaging — [ConnectionMetaData API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/connectionmetadata): provider name/version, JMS API version và JMSX properties.
-8. Spring Framework — [Spring 6 JMS connection package](https://docs.spring.io/spring-framework/docs/6.0.x/javadoc-api/org/springframework/jms/connection/package-summary.html): các abstraction JMS dùng Jakarta API.
-9. Spring Framework — [CachingConnectionFactory](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/jms/connection/CachingConnectionFactory.html): cache/session lifecycle và yêu cầu JMS API runtime.
-10. Maven — [Dependency Plugin: dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): truy vết dependency graph.
-11. Gradle — [Viewing and debugging dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencyInsight và runtime classpath.
+1. Apache ActiveMQ Classic — [JMS 2.0 and Jakarta Messaging support](https://activemq.apache.org/components/classic/documentation/jms2): Javax/Jakarta artifacts, transition module constraints, and support status for CompletionListener, delivery delay, and shared consumers.
+2. Apache ActiveMQ Classic — [New Features in 6.0](https://activemq.apache.org/components/classic/documentation/new-features-in-60): Jakarta namespace migration and API/runtime changes.
+3. Apache ActiveMQ Classic — [Download and version support matrix](https://activemq.apache.org/components/classic/download/): broker/client JMS API, Java, and Spring versions by release line.
+4. Apache ActiveMQ Artemis — [The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): choosing `artemis-jms-client` vs. `artemis-jakarta-client`.
+5. Apache ActiveMQ Artemis — [General Concepts / Messaging APIs](https://artemis.apache.org/components/artemis/documentation/latest/): JMS facade, Core client API, and protocol-agnostic broker.
+6. Jakarta Messaging — [Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): API, `ConnectionMetaData`, optional operations, exception handling, and semantics.
+7. Jakarta Messaging — [ConnectionMetaData API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/connectionmetadata): provider name/version, JMS API version, and JMSX properties.
+8. Spring Framework — [Spring 6 JMS connection package](https://docs.spring.io/spring-framework/docs/6.0.x/javadoc-api/org/springframework/jms/connection/package-summary.html): JMS abstractions using the Jakarta API.
+9. Spring Framework — [CachingConnectionFactory](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/jms/connection/CachingConnectionFactory.html): session/cache lifecycle and runtime JMS API requirements.
+10. Maven — [Dependency Plugin: dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): tracing dependency graphs.
+11. Gradle — [Viewing and debugging dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencyInsight` and runtime classpaths.
 
-> **Ghi nhớ:** `javax.jms` và `jakarta.jms` là hai hệ kiểu binary riêng. Chọn đúng client artifact, framework namespace và classloader trước khi điều tra broker. Sau khi kết nối thành công, vẫn phải xác minh từng feature theo provider/version: `ConnectionMetaData` chỉ cho biết phiên bản API/provider, không phải bảng capability. Hãy phân loại rõ lỗi classpath, linkage và `UnsupportedOperationException`; test hành vi thật trên broker tương ứng; chọn fallback giữ đúng semantics transaction, delivery và subscription của nghiệp vụ.
+> **Takeaway:** `javax.jms` and `jakarta.jms` are two separate binary type systems. Align the client artifact, framework namespace, and classloaders before investigating the broker. Even after connecting cleanly, verify each feature against the exact provider/version: `ConnectionMetaData` reports API/provider versions, not a capability table. Separate classpath errors, linkage errors, and `UnsupportedOperationException`; test real behavior against the target broker; and select fallbacks that preserve business transaction, delivery, and subscription semantics.

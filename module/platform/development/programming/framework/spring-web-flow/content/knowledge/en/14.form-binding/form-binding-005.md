@@ -1,22 +1,22 @@
-# Trường bắt buộc ở mức binding trong Spring Web Flow
+# Required Fields at the Binding Level in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một `view-state` thường hiển thị biểu mẫu để người dùng nhập hoặc chỉnh sửa model. Khi họ bấm **Tiếp tục**, các giá trị từ HTTP request được bind vào thuộc tính Java tương ứng. Có những trường phải có dữ liệu trước khi quy trình được phép đi tiếp, chẳng hạn tên người nhận, email hoặc ngày nhận phòng.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a `view-state` typically displays a form for the user to enter or edit a model. When they click **Continue**, values from the HTTP request are bound to the corresponding Java properties. Some fields must have data before the process is allowed to proceed—such as recipient name, email, or check-in date.
 
-Thuộc tính **`required="true"`** trên phần tử `<binding>` cho phép khai báo một thuộc tính model là bắt buộc ở **tầng binding của Web Flow**. Nếu giá trị gửi lên rỗng, Web Flow tạo lỗi binding/validation và render lại view để người dùng sửa. Cơ chế này giúp server kiểm tra dữ liệu ngay khi xử lý postback, kể cả khi người dùng bỏ qua kiểm tra phía trình duyệt.
+The **`required="true"`** attribute on the `<binding>` element lets you declare a model property as required at **Web Flow's binding layer**. If the submitted value is empty, Web Flow generates a binding/validation error and re-renders the view so the user can fix it. This mechanism ensures the server validates data during postback processing, even when the user bypasses browser-side checks.
 
-Bài thuộc chương **Liên kết biểu mẫu** giải thích cách khai báo trường bắt buộc, cách nó tương tác với model, conversion và validation, cách bỏ qua binding khi Hủy, cũng như cách kiểm thử và xử lý lỗi trong một hành trình nhiều bước.
+This lesson in the **Form Binding** chapter explains how to declare required fields, how they interact with the model, conversion, and validation, how to skip binding on Cancel, and how to test and handle errors in a multi-step journey.
 
-## 1. Trường bắt buộc ở mức binding nghĩa là gì?
+## 1. What Does Required at the Binding Level Mean?
 
-Giả sử form đăng ký nhận hàng có ba thuộc tính:
+Suppose a delivery registration form has three properties:
 
-| Thuộc tính model | Yêu cầu | Lý do |
+| Model property | Requirement | Reason |
 | --- | --- | --- |
-| `recipientName` | Bắt buộc | Phải biết người nhận |
-| `deliveryAddress` | Bắt buộc | Cần địa chỉ để giao hàng |
-| `deliveryNote` | Tùy chọn | Người dùng có thể để trống |
+| `recipientName` | Required | Must know the recipient |
+| `deliveryAddress` | Required | Need an address for delivery |
+| `deliveryNote` | Optional | User may leave blank |
 
-Khi định nghĩa `view-state`, ta khai báo rõ thuộc tính bắt buộc:
+When defining the `view-state`, declare required properties explicitly:
 
 ```xml
 <view-state id="enterDelivery" model="delivery">
@@ -30,31 +30,31 @@ Khi định nghĩa `view-state`, ta khai báo rõ thuộc tính bắt buộc:
 </view-state>
 ```
 
-`required="true"` yêu cầu Web Flow kiểm tra giá trị của binding khi form được gửi. Nếu một binding bắt buộc nhận giá trị rỗng, quá trình binding tạo lỗi và view hiện tại được render lại để người dùng chỉnh sửa. Transition `continue` không được thực hiện như một lần gửi form hợp lệ.
+`required="true"` instructs Web Flow to check the binding's value when the form is submitted. If a required binding receives an empty value, binding produces an error and the current view is re-rendered for the user to correct. The `continue` transition is not executed as a valid form submission.
 
-Đây là quy tắc ở **server-side binding**. Nó không chỉ là dấu sao đỏ trên giao diện, cũng không phải thuộc tính Java của model. Web Flow sử dụng cấu hình binder để biết trường nào phải có giá trị khi nhận dữ liệu từ view.
+This is a **server-side binding** rule. It is neither merely a red asterisk in the UI nor a Java property on the model. Web Flow uses the binder configuration to know which fields must have values when receiving data from the view.
 
-## 2. Phân biệt required của Web Flow và required của HTML
+## 2. Distinguishing Web Flow `required` from HTML `required`
 
-Hai thuộc tính có tên giống nhau nhưng chạy ở hai nơi:
+Two attributes share the same name but execute in different places:
 
-| Cơ chế | Khai báo | Ai thực hiện? | Có thể bị bỏ qua? |
+| Mechanism | Declaration | Who enforces it? | Can it be bypassed? |
 | --- | --- | --- | --- |
-| Required ở Web Flow | `<binding property="recipientName" required="true" />` | Server, trong quá trình binding | Client không thể vô hiệu hóa quy tắc server bằng cách sửa HTML |
-| Required ở HTML | `<input name="recipientName" required>` | Trình duyệt | Có thể bị tắt hoặc bỏ qua khi gửi request thủ công |
-| Validation nghiệp vụ | Validator hoặc service kiểm tra model | Server | Không được thay bằng kiểm tra giao diện |
+| Web Flow `required` | `<binding property="recipientName" required="true" />` | Server, during binding | Client cannot disable the server rule by editing HTML |
+| HTML `required` | `<input name="recipientName" required>` | Browser | Can be disabled or bypassed by sending a manual request |
+| Business validation | Validator or service checking the model | Server | Must not be replaced by UI checks |
 
-Có thể kết hợp cả hai:
+Both can be combined:
 
-- HTML `required` giúp trình duyệt hướng dẫn người dùng trước khi gửi form.
-- Web Flow `required="true"` bảo đảm server vẫn kiểm tra giá trị khi xử lý request.
-- Validator nghiệp vụ kiểm tra những điều kiện phức tạp hơn, chẳng hạn địa chỉ thuộc vùng giao hàng hoặc ngày nhận không nằm trong quá khứ.
+- HTML `required` lets the browser guide the user before submitting the form.
+- Web Flow `required="true"` ensures the server still checks the value when processing the request.
+- Business validators check more complex rules, such as whether the address is in a delivery zone or the pickup date is not in the past.
 
-**Không được coi HTML required là biện pháp bảo vệ dữ liệu.** Người dùng có thể gửi request bằng DevTools, curl hoặc một client khác mà không qua kiểm tra HTML. Quy tắc bắt buộc quan trọng phải được xác thực ở server.
+**Never treat HTML `required` as data protection.** Users can submit requests via DevTools, curl, or another HTTP client without browser HTML validation. Critical required rules must be verified on the server.
 
-## 3. Khai báo binding bắt buộc trong flow XML
+## 3. Declaring Required Bindings in Flow XML
 
-Ví dụ flow đặt phòng:
+Booking flow example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -94,20 +94,20 @@ Ví dụ flow đặt phòng:
 </flow>
 ```
 
-Đọc cấu hình theo từng phần:
+Reading the configuration piece by piece:
 
-- `<var>` tạo model `booking` để flow sử dụng.
-- `model="booking"` chỉ ra object nhận dữ liệu từ view-state.
-- `<binder>` liệt kê những property được phép bind tại view này.
-- `guestName`, `email` và `checkInDate` có `required="true"` nên phải có giá trị.
-- `specialRequest` không bật required nên là trường tùy chọn theo cấu hình binder.
-- Transition `cancel` có `bind="false"` để bỏ qua binding và validation model khi người dùng hủy.
+- `<var>` creates the `booking` model for the flow to use.
+- `model="booking"` points to the object receiving data from the view-state.
+- `<binder>` lists the properties allowed to bind on this view.
+- `guestName`, `email`, and `checkInDate` have `required="true"` so they must have values.
+- `specialRequest` does not enable required, so it is optional under the binder configuration.
+- The `cancel` transition has `bind="false"` to skip model binding and validation when the user cancels.
 
-Nếu không khai báo `<binder>`, theo mặc định các public property phù hợp của model có thể đủ điều kiện nhận dữ liệu từ request. Khai báo binder rõ ràng vừa giúp chỉ định trường bắt buộc, vừa giới hạn tập thuộc tính được phép bind cho view.
+If no `<binder>` is declared, eligible public properties of the model may by default become candidates for receiving request data. Declaring a binder explicitly both marks required fields and restricts the set of bindable properties for the view.
 
-## 4. Form gửi dữ liệu đến model
+## 4. Form Submitting Data to the Model
 
-Với JSP và Spring form tags, view `booking/details` có thể được viết như sau:
+With JSP and Spring form tags, the `booking/details` view can be written as:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -116,7 +116,7 @@ Với JSP và Spring form tags, view `booking/details` có thể được viết
            action="${flowExecutionUrl}"
            modelAttribute="booking">
 
-    <label for="guestName">Tên khách</label>
+    <label for="guestName">Guest Name</label>
     <form:input path="guestName" id="guestName" required="required" />
     <form:errors path="guestName" cssClass="error" />
 
@@ -124,36 +124,36 @@ Với JSP và Spring form tags, view `booking/details` có thể được viết
     <form:input path="email" id="email" type="email" required="required" />
     <form:errors path="email" cssClass="error" />
 
-    <label for="checkInDate">Ngày nhận phòng</label>
+    <label for="checkInDate">Check-in Date</label>
     <form:input path="checkInDate" id="checkInDate" />
     <form:errors path="checkInDate" cssClass="error" />
 
-    <label for="specialRequest">Yêu cầu thêm</label>
+    <label for="specialRequest">Special Request</label>
     <form:textarea path="specialRequest" id="specialRequest" />
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel" value="1">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Các điểm cần chú ý:
+Points to note:
 
-1. `modelAttribute="booking"` phải trỏ đến model được `view-state` khai báo.
-2. `path="guestName"`, `path="email"` và `path="checkInDate"` phải khớp property của JavaBean.
-3. `action="${flowExecutionUrl}"` sử dụng URL tiếp tục flow hiện tại, có execution key phù hợp.
-4. `_eventId_continue` và `_eventId_cancel` gửi event cho Web Flow.
-5. `form:errors` hiển thị lỗi binding/validation của field tương ứng.
-6. HTML `required` được thêm để cải thiện trải nghiệm, còn server vẫn kiểm tra theo XML binder.
+1. `modelAttribute="booking"` must refer to the model declared by the `view-state`.
+2. `path="guestName"`, `path="email"`, and `path="checkInDate"` must match the JavaBean properties.
+3. `action="${flowExecutionUrl}"` uses the URL to resume the current flow, carrying the proper execution key.
+4. `_eventId_continue` and `_eventId_cancel` signal events to Web Flow.
+5. `form:errors` displays binding/validation errors for the corresponding field.
+6. HTML `required` is added for better UX, while the server still enforces checks via the XML binder.
 
-Nếu dùng Thymeleaf hoặc JSF, cú pháp view khác nhưng nguyên tắc không đổi: tên input phải khớp property, request phải tiếp tục đúng flow execution, và server phải áp dụng binding/validation đã cấu hình.
+With Thymeleaf or JSF, view syntax differs, yet the principles stay identical: input names must match properties, requests must resume the right flow execution, and the server must apply configured binding/validation.
 
-## 5. Điều gì xảy ra khi trường bắt buộc bị bỏ trống?
+## 5. What Happens When a Required Field Is Left Blank?
 
-Giả sử người dùng gửi request:
+Suppose the user sends the request:
 
 ```text
 POST /booking?execution=e1s1
@@ -164,7 +164,7 @@ checkInDate=2026-12-12
 _eventId_continue=1
 ```
 
-Trong đó `guestName` rỗng. Quá trình xử lý có thể mô tả:
+Here `guestName` is empty. The processing can be depicted as:
 
 ```mermaid
 sequenceDiagram
@@ -172,66 +172,66 @@ sequenceDiagram
     participant W as Spring Web Flow
     participant M as Booking model
     B->>W: POST form + event continue
-    W->>W: Khôi phục flow execution
+    W->>W: Restore flow execution
     W->>M: Bind guestName, email, checkInDate
-    W->>W: Kiểm tra required binding
-    W-->>B: Render lại booking/details với lỗi guestName
-    Note over W,B: Transition continue chưa được thực hiện
+    W->>W: Check required bindings
+    W-->>B: Re-render booking/details with guestName error
+    Note over W,B: Transition continue is not executed
 ```
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Model nhận được những giá trị hợp lệ mà binder có thể gán.
-- Binding `guestName` tạo lỗi vì giá trị gửi lên rỗng.
-- Web Flow giữ người dùng ở view hiện tại và hiển thị lỗi.
-- Người dùng nhập lại tên rồi gửi event `continue`.
-- Chỉ khi binding và validation liên quan hoàn tất thành công, event mới có thể điều khiển transition sang `reviewBooking`.
+- The model receives valid values that the binder can assign.
+- Binding `guestName` raises an error because the submitted value is empty.
+- Web Flow keeps the user on the current view and displays the error.
+- The user enters their name again and resubmits the `continue` event.
+- Only when binding and related validation succeed can the event drive the transition to `reviewBooking`.
 
-Khi binding thất bại, đừng giả định mọi property đã được cập nhật hoặc không property nào được cập nhật. Hãy thiết kế form và logic nghiệp vụ sao cho không thực hiện tác dụng phụ chỉ vì một phần model đã nhận dữ liệu.
+When binding fails, do not assume every property was updated or that no property was updated. Design your form and business logic so no side effects execute merely because part of the model received data.
 
-## 6. Required binding kiểm tra sự hiện diện, không thay thế validation
+## 6. Required Binding Checks Presence, Not Validation
 
-`required="true"` tập trung vào việc giá trị binding có rỗng hay không. Nó không thay thế kiểm tra định dạng và quy tắc nghiệp vụ.
+`required="true"` focuses on whether the bound value is empty. It does not replace format checks or business rules.
 
-| Dữ liệu gửi lên | Required binding | Kiểm tra bổ sung có thể cần |
+| Submitted value | Required binding | Additional checks that may be needed |
 | --- | --- | --- |
-| `guestName=""` | Bị từ chối vì rỗng | Hiển thị thông báo tên bắt buộc |
-| `guestName="An"` | Có giá trị | Có thể kiểm tra độ dài hoặc ký tự |
-| `guestName="   "` | Cần kiểm tra quy tắc trim/validator của ứng dụng | Dùng validation kiểu NotBlank hoặc chuẩn hóa khoảng trắng |
-| `email="abc"` | Có giá trị nên required có thể đạt | Kiểm tra định dạng email |
-| `checkInDate="not-a-date"` | Có dữ liệu nhưng có thể lỗi conversion | Cấu hình converter/formatter ngày |
-| `packageCount="0"` | Có giá trị, không rỗng | Kiểm tra số lượng phải lớn hơn 0 |
-| `packageCount="-2"` | Có giá trị và có thể chuyển thành số | Kiểm tra giá trị dương |
-| `specialRequest=""` | Hợp lệ nếu field là tùy chọn | Giới hạn độ dài nếu cần |
+| `guestName=""` | Rejected as empty | Display required-name message |
+| `guestName="An"` | Present | May check length or allowed characters |
+| `guestName="   "` | Check application trim/validator rules | Use `NotBlank`-style validation or normalize whitespace |
+| `email="abc"` | Present so required may pass | Validate email format |
+| `checkInDate="not-a-date"` | Data present but conversion may fail | Configure date converter/formatter |
+| `packageCount="0"` | Value present, non-empty | Validate count must be greater than 0 |
+| `packageCount="-2"` | Value present and convertible to number | Validate positive value |
+| `specialRequest=""` | Valid if field is optional | Enforce max length if needed |
 
-Với chuỗi chỉ chứa khoảng trắng, không nên giả định required tự động loại bỏ khoảng trắng. Nếu nghiệp vụ coi chuỗi trắng là rỗng, hãy chuẩn hóa input hoặc dùng validator phù hợp, ví dụ ràng buộc kiểu `NotBlank` khi ứng dụng đã cấu hình Bean Validation tương thích.
+For whitespace-only strings, do not assume `required` automatically trims whitespace. If domain rules treat blank strings as empty, normalize input or use an appropriate validator, such as a `NotBlank` constraint when compatible Bean Validation is configured.
 
-Tương tự, số `0` là giá trị có mặt. Nếu `packageCount` phải lớn hơn 0, dùng validation số hoặc quy tắc nghiệp vụ; không dùng required để biểu đạt điều kiện đó.
+Similarly, the number `0` is a present value. If `packageCount` must be greater than 0, use numeric validation or business rules; do not rely on `required` to express that constraint.
 
-### Binding, conversion và validation là ba bước khác nhau
+### Binding, Conversion, and Validation Are Three Distinct Steps
 
-- **Binding:** ánh xạ request field vào property của model.
-- **Conversion:** chuyển giá trị dạng chuỗi sang kiểu Java, ví dụ `"12"` thành `Integer`.
-- **Validation:** kiểm tra giá trị đã bind có đáp ứng điều kiện dữ liệu/nghiệp vụ hay không.
+- **Binding:** mapping request fields onto model properties.
+- **Conversion:** converting string values to Java types, e.g., `"12"` to `Integer`.
+- **Validation:** verifying bound values satisfy data/business rules.
 
-Ví dụ `email="abc"` có thể bind thành công vào `String` và vượt qua required vì không rỗng, nhưng vẫn thất bại validation định dạng email. Ngược lại `packageCount="abc"` có thể thất bại conversion trước khi validation nghiệp vụ chạy.
+For instance, `email="abc"` binds cleanly to `String` and passes `required` because it is non-empty, yet fails email format validation. Conversely, `packageCount="abc"` can fail conversion before business validation even runs.
 
-## 7. Phạm vi của required theo từng view-state
+## 7. Scope of `required` per `view-state`
 
-Required binding được khai báo trong binder của một `view-state`. Điều đó có nghĩa mỗi màn hình có thể có tập trường bắt buộc khác nhau.
+Required bindings are declared inside a `view-state`'s binder. This means each screen can enforce a different set of required fields.
 
-Ví dụ một flow đặt hàng:
+Example of an order flow:
 
-| View-state | Trường bắt buộc | Trường tùy chọn |
+| View-state | Required fields | Optional fields |
 | --- | --- | --- |
 | `customerDetails` | `fullName`, `email` | `companyName` |
 | `deliveryDetails` | `address`, `city`, `postalCode` | `deliveryNote` |
 | `paymentDetails` | `paymentMethod`, `billingAddress` | `promotionCode` |
-| `reviewOrder` | Không nhận form chỉnh sửa | Chỉ hiển thị dữ liệu để xác nhận |
+| `reviewOrder` | Accepts no form edits | Displays data only for confirmation |
 
-Không nên khai báo tất cả field của toàn bộ wizard là required trong mọi view-state. Nếu người dùng đang ở bước nhập địa chỉ, họ chưa thể gửi `paymentMethod`; binder ở bước địa chỉ chỉ nên kiểm tra các property thuộc bước đó.
+Do not mark every field of the entire wizard as required in every `view-state`. When the user is on the address step, they cannot supply `paymentMethod` yet; the binder on the address step should check only the properties belonging to that step.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="customerDetails"
@@ -259,13 +259,13 @@ Ví dụ:
 </view-state>
 ```
 
-Mỗi state đặt hợp đồng input cho đúng màn hình. Khi quay lại state trước, cần kiểm tra dữ liệu đã nhập được giữ đúng theo scope/model và binding mới không vô tình xóa giá trị cũ ngoài dự kiến.
+Each state sets the input contract for its screen. When navigating back to a prior state, verify previously entered data persists according to scope/model and that new bindings do not unexpectedly wipe out earlier values.
 
-## 8. Nút Hủy và bind="false"
+## 8. Cancel Button and `bind="false"`
 
-Một form có trường bắt buộc vẫn cần cho phép người dùng thoát khi họ chưa nhập đủ. Nếu event `cancel` cũng buộc chạy binding/validation, người dùng có thể không hủy được vì form đang trống.
+A form with required fields must still let users exit before completing every field. If the `cancel` event also forced binding/validation, users could be unable to cancel because the form is empty.
 
-Spring Web Flow cho phép tắt binding cho một transition:
+Spring Web Flow allows disabling binding on a transition:
 
 ```xml
 <view-state id="enterBooking"
@@ -283,17 +283,17 @@ Spring Web Flow cho phép tắt binding cho một transition:
 </view-state>
 ```
 
-Với `bind="false"`, Web Flow bỏ qua model binding và validation cho event Hủy đó. Người dùng có thể rời view mà không cần làm cho form hợp lệ.
+With `bind="false"`, Web Flow skips model binding and validation for that Cancel event. Users can leave the view without making the form valid.
 
-Chỉ áp dụng cho event thực sự có quyền bỏ qua dữ liệu. Không đặt `bind="false"` cho event xác nhận đơn hàng hoặc thanh toán nếu những event đó cần dữ liệu vừa nhập.
+Apply this only to events genuinely entitled to bypass data. Never set `bind="false"` on order confirmation or payment events if those events rely on the newly entered data.
 
-Nếu muốn nút **Quay lại** bỏ qua validation, hãy quyết định theo yêu cầu UX và bảo toàn dữ liệu. Khi bỏ qua binding, những thay đổi chưa submit ở màn hình hiện tại có thể không được đưa vào model; đừng hứa với người dùng rằng mọi ký tự vừa gõ sẽ được giữ lại.
+If you want a **Back** button to bypass validation, decide based on UX and data-preservation needs. When binding is skipped, unsubmitted edits on the current screen may not be written to the model; do not promise users that every character just typed will be preserved.
 
-## 9. Required binding và giới hạn thuộc tính được phép bind
+## 9. Required Binding and Restricting Bindable Properties
 
-Khai báo `<binder>` không chỉ giúp đặt trường bắt buộc. Nó còn xác định chính xác tập property mà view được phép cập nhật.
+Declaring `<binder>` does more than mark required fields. It also defines the exact set of properties the view is allowed to update.
 
-Giả sử model có cả dữ liệu người dùng được sửa và dữ liệu chỉ do server quản lý:
+Suppose a model contains both user-editable fields and server-managed fields:
 
 ```java
 public class BookingForm {
@@ -304,11 +304,11 @@ public class BookingForm {
     private Boolean paid;
     private BigDecimal totalPrice;
 
-    // Getter/setter
+    // Getters/setters
 }
 ```
 
-Chỉ nên bind những field người dùng có quyền sửa:
+Bind only the fields the user is permitted to edit:
 
 ```xml
 <binder>
@@ -317,18 +317,18 @@ Chỉ nên bind những field người dùng có quyền sửa:
 </binder>
 ```
 
-Không đưa `accountId`, `paid` hoặc `totalPrice` vào binder của form. Nếu không có binder giới hạn, nhiều public property của model có thể đủ điều kiện nhận request parameter; điều này tạo nguy cơ **mass assignment** tùy domain và người dùng.
+Do not include `accountId`, `paid`, or `totalPrice` in the form's binder. Without a restrictive binder, many public model properties can qualify to receive request parameters, creating a **mass assignment** risk depending on domain and user roles.
 
-Required chỉ áp dụng trên property đã được khai báo binding. Nó không phải một whitelist và cũng không tự ngăn client gửi thêm field. **Whitelist và required giải quyết hai vấn đề khác nhau:**
+`required` applies only to properties with declared bindings. It is not an allowlist and does not by itself stop clients from sending extra fields. **Allowlisting and `required` solve two different problems:**
 
-- Whitelist: field nào được phép cập nhật?
-- Required: field được bind có bắt buộc phải có giá trị hay không?
+- Allowlist: which fields are permitted to be updated?
+- Required: must a bound field have a value?
 
-Ngoài binder, backend vẫn phải xác minh quyền sở hữu booking, giá và trạng thái thanh toán. Không dùng hidden input hoặc execution key làm bằng chứng quyền.
+Beyond the binder, the backend must still verify booking ownership, pricing, and payment status. Never rely on hidden inputs or execution keys as proof of authorization.
 
-## 10. Lỗi hiển thị cho người dùng như thế nào?
+## 10. How Are Errors Displayed to Users?
 
-Khi required binding thất bại, Web Flow ghi lỗi vào cơ chế binding/message context và render lại view. Với JSP và Spring form tags, có thể hiển thị lỗi cạnh trường:
+When a required binding fails, Web Flow records errors in its binding/message context and re-renders the view. With JSP and Spring form tags, errors can be shown next to each field:
 
 ```jsp
 <form:form modelAttribute="booking"
@@ -341,86 +341,86 @@ Khi required binding thất bại, Web Flow ghi lỗi vào cơ chế binding/mes
     <form:errors path="email" cssClass="error" />
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
 </form:form>
 ```
 
-Thông điệp có thể được tùy chỉnh theo message code/bundle của ứng dụng. Nên dùng câu dễ hiểu, chỉ rõ trường cần sửa, chẳng hạn:
+Messages can be customized via your application's message codes/bundles. Use clear wording indicating which field needs attention, such as:
 
-- “Vui lòng nhập tên người nhận.”
-- “Vui lòng nhập địa chỉ giao hàng.”
-- “Vui lòng chọn ngày nhận phòng.”
+- "Please enter the recipient name."
+- "Please enter the delivery address."
+- "Please select a check-in date."
 
-Không hiển thị thông báo kỹ thuật như tên class converter hoặc stack trace cho người dùng cuối. Log server có thể lưu chi tiết lỗi để hỗ trợ chẩn đoán, nhưng cần tránh ghi dữ liệu cá nhân không cần thiết.
+Never expose technical messages like converter class names or stack traces to end users. Server logs may record error details for diagnostics, while avoiding unnecessary logging of personal data.
 
-Nếu view không hiển thị lỗi, kiểm tra model attribute có đúng tên, view có render đúng error tag/message, và request có quay lại đúng flow execution không.
+If the view does not display errors, check that the model attribute name matches, the view renders the right error tags/messages, and the request posts back to the active flow execution.
 
-## 11. Kiểm thử trường bắt buộc
+## 11. Testing Required Fields
 
-Cần kiểm thử qua request thật hoặc flow execution test, không chỉ kiểm tra HTML có thuộc tính `required`.
+Test through real requests or flow execution tests, not merely by inspecting HTML for a `required` attribute.
 
-| Kịch bản | Request | Kết quả mong đợi |
+| Scenario | Request | Expected outcome |
 | --- | --- | --- |
-| Đủ trường bắt buộc | Tên, email, ngày hợp lệ | Binding thành công và transition được xử lý |
-| Thiếu tên | `guestName` rỗng | Có lỗi required, ở lại view |
-| Thiếu email | `email` không có giá trị | Có lỗi required, ở lại view |
-| Thiếu tham số | Request không gửi `guestName` | Required binding báo lỗi |
-| Field tùy chọn rỗng | `specialRequest` rỗng | Không có lỗi required cho field này |
-| Chuỗi khoảng trắng | `guestName="   "` | Xác minh trim/validator theo chính sách ứng dụng |
-| Email sai định dạng | `email="abc"` | Required có thể đạt; validator định dạng phải báo lỗi |
-| Số bằng 0 | `packageCount=0` | Required có thể đạt; validator số dương phải xử lý |
-| Hủy form rỗng | Event `cancel` với `bind="false"` | Đi đến state Hủy mà không chạy binding/validation |
-| Gửi field ngoài whitelist | `paid=true` | Field không được cập nhật từ request |
-| Back rồi tiếp tục | Nhập dữ liệu, quay lại, gửi lại | Dữ liệu giữ đúng theo thiết kế và required được áp dụng cho view hiện tại |
+| All required fields supplied | Valid name, email, date | Binding succeeds and transition runs |
+| Missing name | Empty `guestName` | Required error raised; stays on view |
+| Missing email | `email` has no value | Required error raised; stays on view |
+| Missing parameter | Request omits `guestName` | Required binding reports error |
+| Optional field empty | Empty `specialRequest` | No required error for this field |
+| Whitespace string | `guestName="   "` | Verify trim/validator per app policy |
+| Invalid email format | `email="abc"` | Required may pass; format validator must fail |
+| Number equals 0 | `packageCount=0` | Required may pass; positive-number validator must handle |
+| Cancel empty form | `cancel` event with `bind="false"` | Reaches Cancelled state without running binding/validation |
+| Field outside allowlist | `paid=true` | Field is not updated from request |
+| Back then continue | Enter data, go back, resubmit | Data retained as designed and required applies to current view |
 
-Một bài test nên kiểm tra ít nhất:
+A test should verify at least:
 
-1. State hiện tại trước khi submit.
-2. Event và request parameter được gửi.
-3. Giá trị model sau binding.
-4. Mapping/validation errors khi có trường rỗng.
-5. State sau request — không chỉ HTTP status.
-6. Dữ liệu không bị ghi vào database khi form chưa hợp lệ.
+1. The active state prior to submission.
+2. The event and request parameters sent.
+3. Model values after binding.
+4. Mapping/validation errors when required fields are empty.
+5. State after the request—not just HTTP status.
+6. Data is not persisted to the database while the form is invalid.
 
-### Kiểm tra bằng DevTools
+### Checking with DevTools
 
-Mở **Network** trên trình duyệt và xem request:
+Open browser **Network** tools and inspect the request:
 
-- Request URL có execution key hiện tại không?
-- Form có gửi đúng tên field không?
-- Trường bắt buộc đang rỗng có thực sự được gửi với giá trị rỗng, hay bị disable nên không có tham số?
-- Event `_eventId_continue` hoặc event tương ứng có đúng không?
-- Response có render lại view hay redirect sang state tiếp theo?
+- Does the request URL contain the current execution key?
+- Does the form submit the right field names?
+- Is an empty required field actually sent with an empty value, or omitted because it was `disabled`?
+- Is `_eventId_continue` or the matching event correct?
+- Does the response re-render the view or redirect to the next state?
 
-Nếu request không có field, cần xác minh binder nhận giá trị trống và tạo lỗi required theo cấu hình. Tránh chỉ dựa vào việc nhìn ô input trên màn hình.
+When a request omits a field, verify the binder sees the missing value and produces a required error per configuration. Avoid relying solely on visually inspecting the input box on screen.
 
-## 12. Các lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and Fixes
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to check | How to fix |
 | --- | --- | --- |
-| Để trống field nhưng vẫn chuyển state | Binding không được khai báo required, hoặc view không dùng model như dự kiến | Kiểm tra `model`, `binder`, tên property và request |
-| Field required luôn báo lỗi dù đã nhập | Tên input khác property, request không gửi field hoặc converter không xử lý | So sánh `path`/`name`, setter và lỗi conversion |
-| Hủy không hoạt động vì form trống | Transition Hủy vẫn chạy binding/validation | Dùng `bind="false"` trên transition Hủy |
-| Quay lại màn hình thì dữ liệu mất | Model/scope hoặc hành vi binding của state trước không đúng | Kiểm tra scope và request thực tế khi back |
-| Chỉ HTML chặn, gửi request thủ công lại qua | Chỉ đặt thuộc tính HTML `required` | Khai báo `required="true"` ở Web Flow |
-| Chuỗi khoảng trắng vẫn được chấp nhận | Required chỉ kiểm tra giá trị rỗng theo binding, không thay thế trim/NotBlank | Chuẩn hóa hoặc thêm validator |
-| Số 0 vẫn qua required | Giá trị số có mặt, không rỗng | Thêm kiểm tra min/positive |
-| Field nhạy cảm bị cập nhật | Binder không giới hạn property | Khai báo binder whitelist, dùng form DTO |
-| Lỗi không hiện trên JSP | View không render error hoặc model name sai | Kiểm tra `form:errors`, message context và model |
+| Empty field still transitions | Binding lacks `required`, or view does not use expected model | Check `model`, `binder`, property names, and request |
+| Required field always errors even when filled | Input name differs from property, field omitted, or converter fails | Compare `path`/`name`, setters, and conversion errors |
+| Cancel fails on empty form | Cancel transition still runs binding/validation | Use `bind="false"` on Cancel transition |
+| Returning to screen loses data | Incorrect model/scope or binding behavior in prior state | Inspect scope and actual request on Back |
+| HTML blocks it, manual request gets through | Only HTML `required` attribute was set | Declare `required="true"` in Web Flow |
+| Whitespace-only string accepted | `required` checks binding emptiness, not trim/NotBlank | Normalize input or add validator |
+| Zero passes `required` | Numeric value is present, not empty | Add min/positive validation |
+| Sensitive field modified | Binder does not restrict properties | Declare binder allowlist, use form DTO |
+| Errors missing on JSP | View does not render errors or wrong model name | Check `form:errors`, message context, and model |
 
-Để phân tích lỗi sâu hơn, bật log Web Flow tạm thời:
+To dig deeper into errors, temporarily enable Web Flow logging:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 logging.level.org.springframework.binding=DEBUG
 ```
 
-Logger chi tiết và lượng log thay đổi theo phiên bản. Khi điều tra, hãy đối chiếu flow ID, state ID, event, tên property và mapping/validation error. Không ghi toàn bộ nội dung form hoặc thông tin cá nhân vào log chia sẻ.
+Exact loggers and verbosity vary by version. When investigating, cross-check flow ID, state ID, event, property names, and mapping/validation errors. Never log full form payloads or personal data into shared logs.
 
-## 13. Bài thực hành: trường bắt buộc ở bước nhập địa chỉ
+## 13. Practice Exercise: Required Fields on an Address Step
 
-Một flow đặt hàng có model `delivery`:
+An order flow has model `delivery`:
 
 ```java
 public class DeliveryForm {
@@ -428,11 +428,11 @@ public class DeliveryForm {
     private String address;
     private String deliveryNote;
 
-    // Getter/setter cho ba property
+    // Getters/setters for the three properties
 }
 ```
 
-Định nghĩa view-state:
+`view-state` definition:
 
 ```xml
 <view-state id="enterDelivery"
@@ -449,7 +449,7 @@ public class DeliveryForm {
 </view-state>
 ```
 
-Người dùng gửi các request:
+The user sends these requests:
 
 **Request A:**
 
@@ -465,7 +465,7 @@ _eventId_continue=1
 ```text
 recipientName=
 address=12+Le+Loi
-deliveryNote=Gọi trước khi giao
+deliveryNote=Call before delivery
 _eventId_continue=1
 ```
 
@@ -478,43 +478,43 @@ deliveryNote=
 _eventId_cancel=1
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Request A có vượt qua required binding không? Vì sao?
-2. Request B tạo lỗi ở property nào và flow phản hồi ra sao?
-3. Request C có bị chặn bởi required binding không?
-4. Nếu Request B gửi `recipientName="   "`, cần bổ sung loại kiểm tra nào khi nghiệp vụ không chấp nhận tên chỉ có khoảng trắng?
-5. Nếu client gửi thêm `paid=true`, làm thế nào để ngăn cập nhật property đó?
+1. Does Request A pass required binding? Why?
+2. Which property errors on Request B, and how does the flow respond?
+3. Is Request C blocked by required binding?
+4. If Request B sends `recipientName="   "`, what kind of check should be added if domain rules reject whitespace-only names?
+5. If the client adds `paid=true`, how do you prevent that property from being updated?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Request A có đủ hai giá trị bắt buộc; `deliveryNote` là tùy chọn. Nếu conversion và validation khác đều đạt, event `continue` có thể chuyển sang `reviewOrder`.
-- Request B thiếu `recipientName`; binding tạo lỗi required và view `order/delivery` được render lại. Transition `continue` chưa hoàn tất.
-- Request C gửi event `cancel`. Transition có `bind="false"` nên bỏ qua binding/validation cho event Hủy và đi tới `cancelled`.
-- Required không thay thế quy tắc trim/NotBlank; thêm chuẩn hóa hoặc validator phù hợp.
-- Binder chỉ khai báo `recipientName`, `address` và `deliveryNote` nên `paid` không nằm trong tập property được phép bind. Backend vẫn phải giữ quyền kiểm soát trạng thái thanh toán.
+- Request A provides both required values; `deliveryNote` is optional. If conversion and other validations pass, `continue` can transition to `reviewOrder`.
+- Request B lacks `recipientName`; binding raises a required error and `order/delivery` re-renders. The `continue` transition does not complete.
+- Request C sends the `cancel` event. Because the transition has `bind="false"`, binding/validation are skipped for Cancel and the flow goes to `cancelled`.
+- `required` does not replace trim/NotBlank rules; add normalization or an appropriate validator.
+- The binder declares only `recipientName`, `address`, and `deliveryNote`, so `paid` is outside the bindable property set. The backend must still retain full control over payment status.
 
-## 14. Checklist trước khi đưa form vào sử dụng
+## 14. Pre-Production Form Checklist
 
-- [ ] View-state khai báo đúng model.
-- [ ] Binder liệt kê rõ các property được phép nhận input.
-- [ ] Trường thực sự bắt buộc có `required="true"`.
-- [ ] Trường tùy chọn không bị đánh dấu bắt buộc ngoài ý muốn.
-- [ ] Tên input trùng property và có setter/đường gán hợp lệ.
-- [ ] Converter phù hợp với kiểu dữ liệu của field.
-- [ ] Validator kiểm tra định dạng, khoảng trắng và quy tắc nghiệp vụ.
-- [ ] Error message hiển thị cạnh field hoặc ở vùng lỗi chung.
-- [ ] Event Hủy có chính sách binding/validation rõ ràng.
-- [ ] Request dùng URL tiếp tục flow hiện tại và đúng execution key.
-- [ ] Field nhạy cảm không nằm trong binder và được backend bảo vệ.
-- [ ] Test cả dữ liệu rỗng, thiếu tham số, dữ liệu sai kiểu, Back và Cancel.
+- [ ] `view-state` declares the right `model`.
+- [ ] Binder explicitly lists properties allowed to receive input.
+- [ ] Truly mandatory fields have `required="true"`.
+- [ ] Optional fields are not accidentally marked required.
+- [ ] Input names match properties and have valid setters/access paths.
+- [ ] Converters fit each field's data type.
+- [ ] Validators check formats, whitespace, and business rules.
+- [ ] Error messages render beside fields or in a summary error area.
+- [ ] Cancel event has a clear binding/validation policy.
+- [ ] Requests submit to the current flow execution URL with the active execution key.
+- [ ] Sensitive fields are excluded from the binder and protected by the backend.
+- [ ] Tested empty data, missing parameters, wrong types, Back, and Cancel.
 
-**Điểm cần nhớ:** `required="true"` trên `<binding>` là quy tắc bắt buộc ở tầng binding của Spring Web Flow. Nó kiểm tra dữ liệu khi view postback, tạo lỗi và giữ người dùng ở màn hình khi trường bắt buộc rỗng. Kết hợp binder whitelist, conversion, validation và `bind="false"` cho event Hủy giúp biểu mẫu nhiều bước vừa dễ dùng vừa bảo vệ được hợp đồng dữ liệu ở phía server.
+**Key takeaway:** `required="true"` on `<binding>` is a binding-layer enforcement rule in Spring Web Flow. It checks incoming data on view postback, raises errors, and keeps the user on the screen when a required field is empty. Combining a binder allowlist, conversion, validation, and `bind="false"` on Cancel makes multi-step forms both usable and protective of your server-side data contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 2.5.1 — Rendering Views, Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/views.html)
 - [Spring Web Flow 2.4.x — Rendering Views](https://docs.spring.io/spring-webflow/docs/2.4.x/reference/htmlsingle/)
 - [BinderConfiguration.Binding API — required binding](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/engine/builder/BinderConfiguration.Binding.html)
 
-Đối chiếu tài liệu của đúng phiên bản Spring Web Flow đang dùng trước khi áp dụng vào dự án, nhất là khi binder, conversion service hoặc view technology đã được tùy biến.
+Check the documentation for the exact Spring Web Flow version you are using before applying to a project, especially when the binder, conversion service, or view technology has been customized.

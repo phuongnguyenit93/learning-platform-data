@@ -1,73 +1,73 @@
-# Phân biệt replication, partitioning và sharding
+# Distinguishing Replication, Partitioning, and Sharding
 
-Khi ứng dụng lưu trữ ngày càng nhiều dữ liệu và có nhiều request đồng thời, ba thuật ngữ **replication** (sao chép), **partitioning** (phân vùng) và **sharding** (phân mảnh dữ liệu trên nhiều đơn vị lưu trữ độc lập) thường xuất hiện cùng nhau. Chúng đều thay đổi cách bố trí dữ liệu, nhưng **giải quyết những câu hỏi khác nhau**:
+As an application stores more data and handles more concurrent requests, three terms—**replication**, **partitioning**, and **sharding** (splitting data across multiple independent storage units)—frequently appear together. All three change how data is laid out, yet they **answer different questions**:
 
-- **Replication:** Một tập dữ liệu cần có **bao nhiêu bản sao**, nằm ở đâu, cập nhật và đồng bộ như thế nào?
-- **Partitioning:** Một tập dữ liệu được **chia thành những phần nào** để lưu trữ, truy vấn và quản trị hiệu quả?
-- **Sharding:** Dữ liệu được **phân phối đến những node/database độc lập nào**, và ứng dụng biết cách tìm đúng nơi chứa dữ liệu ra sao?
+- **Replication:** How many **copies** should a dataset have, where should they live, and how are they updated and synchronized?
+- **Partitioning:** How should a dataset be **divided into parts** for efficient storage, querying, and management?
+- **Sharding:** Which **independent nodes/databases** receive which data subsets, and how does the application find the right place holding the data?
 
-Bài thuộc chương **Nền tảng phân tán** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Mô-đun cung cấp kiến thức về lưu trữ bền vững, mô hình dữ liệu, schema, truy vấn, chỉ mục, giao dịch, cô lập và kiểm soát đồng thời; đồng thời giúp người học thiết kế ranh giới persistence cho Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Ở đây, mục tiêu là **phân biệt cơ chế, nhận diện đánh đổi và chọn đúng kiến trúc**, thay vì xem mọi vấn đề tải lớn đều phải giải quyết bằng sharding.
+This lesson belongs to the **Distributed Foundations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module covers durable storage, data models, schemas, queries, indexes, transactions, isolation, and concurrency control; it also helps learners design persistence boundaries for Java, handle connection failures, evolve schemas, secure data, perform backups, and tune performance. Here, the goal is to **distinguish mechanisms, recognize trade-offs, and choose the right architecture**, rather than treating sharding as the answer to every high-load problem.
 
-Các ví dụ SQL chủ yếu dùng PostgreSQL. Những khái niệm về leader/replica, phân vùng và shard áp dụng rộng rãi, nhưng **cú pháp, ranh giới transaction, consistency và failover phụ thuộc DBMS, sản phẩm và cấu hình thực tế**.
+SQL examples primarily use PostgreSQL. Concepts around leader/replica, partitions, and shards apply broadly, but **syntax, transaction boundaries, consistency, and failover depend on the specific DBMS, product, and actual configuration**.
 
-## 1. Bảng so sánh nhanh: sao chép hay chia dữ liệu?
+## 1. Quick Comparison Table: Copy or Split Data?
 
-| Khía cạnh | Replication | Partitioning | Sharding |
+| Aspect | Replication | Partitioning | Sharding |
 |---|---|---|---|
-| Câu hỏi chính | Có thêm bản sao để phục vụ sẵn sàng/đọc? | Chia tập dữ liệu thành các phần như thế nào? | Phần dữ liệu nào thuộc node/database nào? |
-| Hành động cơ bản | **Sao chép** dữ liệu hoặc thay đổi dữ liệu | **Phân chia** hàng/cột/tập dữ liệu | **Phân phối** các phần sang đơn vị lưu trữ độc lập |
-| Cùng một bản ghi xuất hiện ở đâu? | Có thể nằm ở **nhiều replica** | Theo thiết kế, hàng thường thuộc một partition logic | Theo shard key, hàng thường có một shard chủ sở hữu; shard đó có thể được replicate |
-| Mục đích thường gặp | Khả dụng, khôi phục, phân tải đọc, phân bố địa lý | Quản lý dữ liệu lớn, pruning, retention, bảo trì và đôi khi song song hóa | Mở rộng dung lượng/ghi theo nhiều node, phân tán tải và giới hạn phạm vi sự cố |
-| Điều **không** tự giải quyết | Tăng năng lực ghi của một leader; bảo đảm đọc mới nhất trên replica bất đồng bộ | Tự thêm node hay tổng năng lực phần cứng; mọi truy vấn đều nhanh hơn | Nhất quán nhiều shard; phân tán đều nếu shard key kém; failover tự động |
-| Độ phức tạp đặc thù | Replication lag, promotion/failover, consistency, split brain | Chọn partition key, pruning, index/constraint, vòng đời partition | Routing, rebalance, hotspot, cross-shard join/transaction, global uniqueness |
+| Core question | Are extra copies kept for availability/reads? | How is a dataset split into parts? | Which subset of data belongs to which node/database? |
+| Fundamental action | **Copy** data or data changes | **Split** rows/columns/datasets | **Distribute** subsets across independent storage units |
+| Where does the same record appear? | Can exist on **multiple replicas** | By design, a row typically belongs to one logical partition | By shard key, a row typically has one owning shard; that shard may be replicated |
+| Common purposes | Availability, recovery, read scaling, geographic distribution | Managing large data, pruning, retention, maintenance, and sometimes parallelism | Scaling capacity/writes across multiple nodes, spreading load, and limiting blast radius |
+| What it does **not** automatically solve | Increasing write capacity of a single leader; guaranteeing latest reads on async replicas | Adding nodes or total hardware capacity; making every query faster | Multi-shard consistency; even distribution if the shard key is poor; automatic failover |
+| Specific complexity | Replication lag, promotion/failover, consistency, split brain | Choosing a partition key, pruning, indexes/constraints, partition lifecycle | Routing, rebalancing, hotspots, cross-shard joins/transactions, global uniqueness |
 
-**Sharding thường là một dạng horizontal partitioning phân tán**, nhưng không phải mọi partition đều là shard. Một bảng PostgreSQL chia thành 12 partition tháng trên **cùng một server** vẫn chỉ nằm trong một ranh giới hạ tầng. Ngược lại, một cụm có bốn database độc lập chứa các tập khách hàng khác nhau là sharding dù mỗi database không dùng tính năng `PARTITION BY`.
+**Sharding is often a distributed form of horizontal partitioning**, but not every partition is a shard. A PostgreSQL table split into 12 monthly partitions on the **same server** still resides within one infrastructure boundary. Conversely, a cluster with four independent databases holding different customer subsets is sharding even if none of those databases uses `PARTITION BY`.
 
-**Ba kỹ thuật có thể đồng thời tồn tại:** một hệ thống được shard theo tenant; mỗi shard có primary và một hoặc nhiều read replicas; trong từng shard, bảng lịch sử còn được partition theo tháng.
+**All three techniques can coexist:** a system may be sharded by tenant; each shard has a primary and one or more read replicas; and within each shard, historical tables are partitioned by month.
 
-## 2. Trực giác bằng một ví dụ 100 triệu đơn hàng
+## 2. Intuition Through a 100-Million-Order Example
 
-Giả sử hệ thống có **100 triệu đơn hàng**. Các con số sau chỉ minh họa cách tổ chức, không phải cam kết khả năng xử lý hay cấu hình được khuyến nghị.
+Suppose a system has **100 million orders**. The numbers below only illustrate organization, not throughput guarantees or recommended configurations.
 
 ```text
-Replication (3 bản sao cùng một dữ liệu logic):
-  Primary:   100 triệu đơn ──> Replica A: 100 triệu đơn
-                           `-> Replica B: 100 triệu đơn
+Replication (3 copies of the same logical dataset):
+  Primary:   100M orders ──> Replica A: 100M orders
+                         `-> Replica B: 100M orders
 
-Partitioning (12 tập theo tháng trên một database):
+Partitioning (12 monthly subsets on one database):
   orders_2026_01 | orders_2026_02 | ... | orders_2026_12
-       mỗi hàng thuộc partition phù hợp với khóa ngày
+       each row belongs to the partition matching the date key
 
-Sharding (4 database/shard theo tenant_id):
-  Shard 0: tập tenant A       Shard 1: tập tenant B
-  Shard 2: tập tenant C       Shard 3: tập tenant D
-       tổng các tập tạo thành dữ liệu logic của hệ thống
+Sharding (4 databases/shards by tenant_id):
+  Shard 0: tenant set A       Shard 1: tenant set B
+  Shard 2: tenant set C       Shard 3: tenant set D
+       the union of all sets forms the system's logical data
 ```
 
-Trong replication, một bản sao được cập nhật từ bản khác theo cơ chế nhân bản; số bản sao tăng **không có nghĩa dữ liệu logic được chia nhỏ hơn**. Trong partitioning, toàn bộ hàng vẫn thuộc một bảng logic dù nằm ở nhiều partition vật lý. Trong sharding, các phần dữ liệu được quản lý bởi **nhiều đơn vị lưu trữ độc lập**, nên việc truy vấn toàn bộ dữ liệu thường phải đi qua nhiều shard hoặc một tầng điều phối.
+In replication, a copy is updated from another via the replication mechanism; increasing the number of copies **does not mean logical data is split smaller**. In partitioning, all rows still belong to one logical table even though they reside in multiple physical partitions. In sharding, data subsets are managed by **multiple independent storage units**, so querying the entire dataset usually requires traversing multiple shards or a coordination layer.
 
-Sơ đồ kết hợp một cách tổ chức có thể gặp:
+A combined organizational diagram you might encounter:
 
 ```mermaid
 flowchart TD
-    App[Java application / request] --> Router[Shard router theo tenant_id]
+    App[Java application / request] --> Router[Shard router by tenant_id]
     Router --> S1[Shard A / primary]
     Router --> S2[Shard B / primary]
     S1 --> R1[Shard A / read replica]
     S2 --> R2[Shard B / read replica]
-    S1 --> P1[Partition orders theo tháng]
-    S2 --> P2[Partition orders theo tháng]
+    S1 --> P1[Partition orders by month]
+    S2 --> P2[Partition orders by month]
 ```
 
-Mũi tên ở sơ đồ thể hiện mối liên hệ kiến trúc: replica nhận dữ liệu qua cơ chế replication; partition là cấu trúc lưu trữ **bên trong từng shard**, không phải một server mới được tạo ra chỉ vì có thêm partition.
+Arrows in the diagram indicate architectural relationships: replicas receive data via replication; partitions are storage structures **inside each shard**, not a new server created just by adding more partitions.
 
-## 3. Replication: nhiều bản sao, không phải chia nhỏ dữ liệu logic
+## 3. Replication: Multiple Copies, Not Splitting Logical Data
 
-**Replication** duy trì một hoặc nhiều bản sao của dữ liệu hay những thay đổi dữ liệu ở nơi khác. Bản sao có thể dùng để phục vụ truy vấn đọc, hỗ trợ chuyển vai trò khi sự cố, giảm khoảng cách địa lý hoặc phục vụ một workload phụ trợ. Phạm vi nhân bản có thể là toàn bộ instance/database, bảng hoặc tập thay đổi được cấu hình, tùy sản phẩm và loại replication.
+**Replication** maintains one or more copies of data or data changes elsewhere. Copies can serve read queries, support role failover during incidents, reduce geographic distance, or serve auxiliary workloads. The scope of replication can be an entire instance/database, tables, or configured change sets, depending on the product and replication type.
 
-### 3.1. Leader–follower (primary–replica)
+### 3.1. Leader–Follower (Primary–Replica)
 
-Mô hình quen thuộc có **một primary nhận ghi** và các replica áp dụng thay đổi từ primary:
+The familiar model has **one primary receiving writes** and replicas applying changes from the primary:
 
 ```mermaid
 sequenceDiagram
@@ -75,68 +75,68 @@ sequenceDiagram
     participant P as Primary
     participant R as Read replica
     Client->>P: INSERT order
-    P-->>Client: COMMIT được xác nhận
-    P-->>R: Truyền / áp dụng thay đổi (có thể trễ)
-    Client->>R: SELECT order vừa tạo
-    R-->>Client: Có thể chưa thấy nếu đang lag
+    P-->>Client: COMMIT acknowledged
+    P-->>R: Stream / apply changes (may lag)
+    Client->>R: SELECT newly created order
+    R-->>Client: May not see it yet if lagging
 ```
 
-Nếu replication **bất đồng bộ (asynchronous)**, primary có thể trả kết quả commit trước khi replica áp dụng thay đổi. Điều này tạo **replication lag**: một câu đọc trên replica có thể trả về trạng thái cũ dù thao tác ghi vào primary đã hoàn tất.
+If replication is **asynchronous**, the primary can return commit confirmation before replicas apply the change. This creates **replication lag**: a read on a replica can return old state even though the write to the primary has completed.
 
-Nếu replication **đồng bộ (synchronous)**, xác nhận commit có thể chờ một hoặc nhiều mức ACK từ replica tùy chính sách, nhưng **không đồng nghĩa mọi replica đều đã phát dữ liệu mới cho mọi lượt đọc**, cũng không tự bảo đảm không bao giờ mất dữ liệu trong mọi dạng sự cố. Cần phân biệt ACK nhận log, flush log, apply log và quy tắc failover thực tế.
+If replication is **synchronous**, commit confirmation can wait for one or more ACK levels from replicas depending on policy, but **it does not mean every replica immediately exposes new data to all reads**, nor does it guarantee zero data loss across all failure modes. You must distinguish log-receive ACK, log flush, log apply, and actual failover rules.
 
-### 3.2. Replication vật lý và logic trong PostgreSQL
+### 3.2. Physical and Logical Replication in PostgreSQL
 
-| Cơ chế | Ý tưởng | Điểm cần nhớ |
+| Mechanism | Idea | Key points to remember |
 |---|---|---|
-| **Physical/WAL streaming replication** | Replica áp dụng luồng thay đổi WAL để duy trì một bản sao của cụm PostgreSQL phù hợp | Phục vụ standby và failover; không phải tùy chọn tự do đặt các hàng của một bảng lên node khác nhau |
-| **Logical replication** | Sao chép thay đổi logic của những bảng/tập publication được cấu hình | Hữu ích cho chọn lọc dữ liệu, tích hợp hoặc nâng cấp; yêu cầu chú ý schema, quyền, loại thao tác và xung đột |
+| **Physical/WAL streaming replication** | Replica applies the WAL change stream to maintain a matching copy of the PostgreSQL cluster | Serves standby and failover; not a free-form option to place rows of a table onto different nodes |
+| **Logical replication** | Replicates logical changes of configured tables/publications | Useful for selective data, integration, or upgrades; requires attention to schemas, permissions, operation types, and conflicts |
 
-Trong PostgreSQL, một **physical standby** thường phục vụ truy vấn đọc khi `hot_standby` được bật, còn ghi nghiệp vụ diễn ra ở primary. Với logical replication, subscriber không nên được hiểu là một read replica tương đương hoàn toàn với physical standby: có thể có phạm vi bảng khác nhau, độ trễ khác nhau và cách quản lý schema riêng. Quyền ghi trên subscriber và xử lý xung đột cũng cần thiết kế rõ.
+In PostgreSQL, a **physical standby** typically serves read queries when `hot_standby` is enabled, while business writes occur on the primary. With logical replication, a subscriber should not be assumed to be a read replica fully equivalent to a physical standby: table scope, lag characteristics, and schema management can differ. Write permissions on subscribers and conflict handling also need explicit design.
 
-### 3.3. Read-after-write và replica lag
+### 3.3. Read-After-Write and Replica Lag
 
-Giả sử API `POST /orders` ghi đơn `id=500` vào primary và trả `201 Created`. Ngay sau đó, client gọi `GET /orders/500`, nhưng bộ cân bằng tải chuyển GET sang replica đang chậm 200 ms. Client nhận `404` dù đơn đã tồn tại trên primary.
+Suppose `POST /orders` writes order `id=500` to the primary and returns `201 Created`. Immediately afterward, the client calls `GET /orders/500`, but the load balancer routes the GET to a replica lagging by 200 ms. The client receives `404` even though the order exists on the primary.
 
-Đây là vấn đề **tính nhất quán khi đọc**, không chứng minh rằng thao tác ghi thất bại. Những phương án thường dùng:
+This is a **read consistency** issue, not proof that the write failed. Common approaches:
 
-1. Đọc lại từ **primary** cho các yêu cầu vừa ghi cần *read-your-writes*.
-2. Giữ các đọc liên quan đến một phiên trên primary trong một khoảng/thời điểm có kiểm soát; đánh đổi là tăng tải primary.
-3. Chỉ chuyển đọc sang replica khi cơ chế đồng bộ theo **log position/LSN hoặc version** (nếu hệ hỗ trợ và được triển khai đúng) xác nhận nó đã bắt kịp mốc cần thiết.
-4. Chấp nhận dữ liệu có độ trễ trong hợp đồng API cho các màn hình tổng hợp, báo cáo không đòi hỏi trạng thái ngay lập tức.
+1. Read again from the **primary** for post-write requests requiring *read-your-writes*.
+2. Pin reads for a session to the primary for a controlled window/duration; the trade-off is higher primary load.
+3. Route reads to a replica only when synchronization tracking via **log position/LSN or version** (if supported and properly implemented) confirms it has caught up to the needed point.
+4. Accept stale data in the API contract for summary views or reports that do not require immediate state.
 
-Đọc replica bất đồng bộ **không phải nơi có thẩm quyền để kết luận yêu cầu ghi không tồn tại** khi cần đối soát kết quả commit không rõ. Một kết quả rỗng có thể đơn giản vì replica chưa bắt kịp.
+Reading an asynchronous replica **is not authoritative for concluding that a write does not exist** when reconciling an unknown commit outcome. An empty result may simply mean the replica has not caught up.
 
-### 3.4. Failover không tự động đồng nghĩa không mất dữ liệu
+### 3.4. Failover Does Not Automatically Mean Zero Data Loss
 
-Khi primary lỗi, hệ thống có thể **promote** một replica thành primary mới. Nếu replica đó chưa nhận hoặc chưa flush/apply toàn bộ dữ liệu được primary cũ xác nhận, có nguy cơ mất những ghi gần nhất, tùy cấu hình durability và replication. Với môi trường bất đồng bộ, phải đặt mục tiêu **RPO** (mức mất dữ liệu tối đa chấp nhận) và **RTO** (thời gian phục hồi) rõ ràng.
+When the primary fails, the system can **promote** a replica to become the new primary. If that replica has not yet received, flushed, or applied all data acknowledged by the old primary, recent writes may be lost depending on durability and replication settings. In asynchronous environments, explicit **RPO** (maximum acceptable data loss) and **RTO** (recovery time) targets must be set.
 
-Ngoài ra cần cơ chế quyết định **node nào được quyền nhận ghi** và cách cô lập primary cũ khi mạng bị chia cắt. Nếu hai node cùng nhận ghi mà không có giao thức xử lý, có thể phát sinh *split brain*. Một cụm có nhiều replica nhưng không có fencing/routing/failover policy đáng tin cậy vẫn có thể ghi sai hoặc ghi vào node cũ sau chuyển vai trò.
+In addition, you need a mechanism to decide **which node has the right to accept writes** and how to isolate the old primary when the network splits. If two nodes accept writes without a handling protocol, *split brain* can occur. A cluster with many replicas but without reliable fencing/routing/failover policies can still miswrite or write to the old node after a role switch.
 
-### 3.5. Replication không phải backup
+### 3.5. Replication Is Not Backup
 
-Nếu ứng dụng vô tình chạy `DELETE FROM orders`, câu xóa hợp lệ có thể được replicate sang các bản sao. Tương tự, dữ liệu bị sửa nhầm hoặc lỗ hổng bảo mật có thể được lan truyền. **Backup có lịch giữ bản, kiểm tra phục hồi, point-in-time recovery (PITR) và phạm vi bảo vệ riêng**; replication chủ yếu duy trì bản sao đang hoạt động, không thay thế chiến lược lưu trữ lịch sử phục hồi.
+If an application accidentally runs `DELETE FROM orders`, the valid delete statement can be replicated to copies. Likewise, mistaken edits or security breaches can propagate. **Backups have retention schedules, restore verification, point-in-time recovery (PITR), and separate protection boundaries**; replication primarily keeps live copies running and does not replace historical recovery strategies.
 
-## 4. Partitioning: chia dữ liệu trong một cấu trúc logic
+## 4. Partitioning: Splitting Data Within a Logical Structure
 
-**Partitioning** chia một tập dữ liệu theo quy tắc để dễ lưu trữ, truy vấn hoặc quản trị. Với relational database, khái niệm phổ biến là **horizontal partitioning**: các partition có lược đồ tương tự và mỗi partition chứa một phần **hàng**. Một số bối cảnh cũng gọi việc tách theo nhóm **cột** là vertical partitioning, nhưng đó là bài toán tổ chức dữ liệu khác với việc chia hàng theo khóa.
+**Partitioning** splits a dataset by a rule to simplify storage, querying, or administration. For relational databases, the common concept is **horizontal partitioning**: partitions share a similar schema and each holds a subset of **rows**. Some contexts also refer to splitting by **column** groups as vertical partitioning, though that is a different data organization problem from splitting rows by key.
 
-Ví dụ bảng sự kiện lớn chia theo tháng giúp dễ loại bỏ dữ liệu cũ, giới hạn truy vấn theo thời gian và quản lý index riêng cho từng phần. Việc tạo partition **không tự sinh thêm database server**: nhiều DBMS hỗ trợ tất cả partition trên một instance hoặc trên cùng một hạ tầng lưu trữ.
+For example, partitioning a large events table by month makes dropping old data easier, bounds time-based queries, and lets each part manage its own indexes. Creating partitions **does not automatically spawn extra database servers**: many DBMSs support all partitions on one instance or on the same storage infrastructure.
 
-### 4.1. Các cách phân vùng hàng thường gặp
+### 4.1. Common Row Partitioning Methods
 
-| Phương pháp | Quy tắc chia | Phù hợp | Rủi ro |
+| Method | Splitting rule | Best suited for | Risks |
 |---|---|---|---|
-| **Range** | `created_at` thuộc các khoảng ngày/tháng, `id` thuộc các khoảng số | Dữ liệu thời gian, retention, truy vấn có điều kiện khoảng | Partition mới phải được tạo đúng lúc; dữ liệu gần đây dồn vào partition nóng |
-| **List** | `region IN ('VN','TH')`, loại dữ liệu, mã đơn vị | Tập giá trị rời rạc có ý nghĩa nghiệp vụ | Một giá trị phổ biến có thể chiếm quá nhiều dữ liệu; cần xử lý giá trị mới |
-| **Hash** | Hàm băm của khóa ánh xạ tới partition | Phân bố tương đối đều với key đa dạng | Ít thuận tiện cho pruning theo khoảng hoặc loại bỏ dữ liệu cũ theo thời gian |
-| **Composite/subpartition** | Kết hợp nhiều quy tắc, ví dụ range theo tháng rồi hash theo tenant | Khối lượng lớn với truy vấn đa dạng | Tăng số partition và chi phí quản trị |
+| **Range** | `created_at` in date/month ranges, `id` in numeric ranges | Time-series data, retention, range-filter queries | New partitions must be created on time; recent data concentrates in a hot partition |
+| **List** | `region IN ('VN','TH')`, data types, org codes | Discrete values with business meaning | One popular value can hold too much data; new values must be handled |
+| **Hash** | Hash function of key maps to a partition | Relatively even distribution with diverse keys | Less convenient for range pruning or time-based data expiration |
+| **Composite/subpartition** | Combines rules, e.g., monthly range then hash by tenant | High volume with diverse query patterns | Increases partition count and administrative overhead |
 
-**Partition key** là cột hoặc biểu thức dùng quyết định hàng thuộc partition nào. Nó ảnh hưởng trực tiếp đến **partition pruning**: khi truy vấn có điều kiện phù hợp, DB có thể bỏ qua những partition chắc chắn không chứa kết quả. Nếu truy vấn không lọc theo partition key hoặc dùng biểu thức cản trở pruning, DB có thể vẫn phải quét nhiều partition.
+The **partition key** is the column or expression deciding which partition holds a row. It directly affects **partition pruning**: when a query has matching predicates, the DB can skip partitions guaranteed not to hold matching results. If a query does not filter on the partition key or uses expressions that prevent pruning, the DB may still scan many partitions.
 
-### 4.2. PostgreSQL: partition theo thời gian
+### 4.2. PostgreSQL: Partitioning by Time
 
-Ví dụ dùng cú pháp declarative partitioning với khóa `occurred_at`. Trong PostgreSQL, một primary key/unique constraint khai báo trên partitioned parent phải đáp ứng yêu cầu bao gồm tất cả cột partition key theo quy tắc hệ thống; ví dụ này dùng khóa ghép `(event_id, occurred_at)`:
+Example using declarative partitioning on `occurred_at`. In PostgreSQL, a primary key or unique constraint declared on a partitioned parent must satisfy the requirement to include all partition key columns per system rules; this example uses a composite key `(event_id, occurred_at)`:
 
 ```sql
 CREATE TABLE audit_events (
@@ -162,7 +162,7 @@ CREATE INDEX idx_audit_events_tenant_time
     ON audit_events (tenant_id, occurred_at);
 ```
 
-Truy vấn chọn một khoảng thời gian:
+Query selecting a time range:
 
 ```sql
 EXPLAIN
@@ -173,25 +173,25 @@ WHERE tenant_id = 42
   AND occurred_at <  TIMESTAMPTZ '2026-11-06 00:00:00+00';
 ```
 
-Với partition bound trên, bộ tối ưu có cơ hội chỉ truy cập `audit_events_2026_11` vì partition tháng 12 không thể chứa hàng phù hợp. Cần **xem `EXPLAIN` trên dữ liệu và phiên bản thực tế**, không kết luận pruning chắc chắn chỉ từ sự hiện diện của `PARTITION BY`. Truy vấn không có điều kiện thời gian hoặc quét toàn lịch sử vẫn có thể cần nhiều partition.
+With the partition bounds above, the optimizer can access only `audit_events_2026_11` because the December partition cannot contain matching rows. Always **inspect `EXPLAIN` on actual data and versions** rather than assuming pruning solely from the presence of `PARTITION BY`. Queries without time predicates or full historical scans may still touch many partitions.
 
-**Lưu ý vận hành:** dữ liệu nằm ngoài các khoảng tháng hiện có sẽ không có partition đích và `INSERT` thất bại, trừ khi có partition khác hoặc default partition phù hợp. Production cần tự động tạo partition tương lai, xử lý late-arriving records, retention và kiểm tra schema/index của các partition.
+**Operational note:** data outside existing monthly bounds will lack a target partition and `INSERT` will fail unless another partition or an appropriate default partition exists. Production needs automated future partition creation, handling of late-arriving records, retention, and verification of partition schemas/indexes.
 
-### 4.3. Partition không làm mọi truy vấn nhanh hơn
+### 4.3. Partitioning Does Not Make Every Query Faster
 
-- **Pruning chỉ hữu ích khi điều kiện lọc phù hợp:** partition theo `occurred_at` không tự tối ưu `WHERE email = ?` nếu không có chỉ mục/phương án tìm phù hợp.
-- **Nhiều partition tạo overhead:** metadata, planner, index, DDL, thống kê và bảo trì có chi phí. Chia thành hàng chục nghìn partition nhỏ có thể kém hiệu quả hơn một số partition vừa phải.
-- **Unique constraint và khóa ngoại có giới hạn:** đối với partitioned table, ràng buộc unique trên parent phụ thuộc partition key; không mặc định unique trên một cột bất kỳ được bảo đảm toàn cục nếu thiếu partition key.
-- **Đổi partition key có thể chuyển hàng:** một `UPDATE` sửa giá trị khóa phân vùng có thể khiến hàng chuyển sang partition khác; cần kiểm tra khóa, trigger và chi phí liên quan.
-- **Retention không phải chỉ `DELETE`:** drop/detach partition cũ có thể hiệu quả hơn xóa hàng loạt, nhưng vẫn cần cân nhắc khóa DDL, dữ liệu phụ thuộc và chính sách backup.
+- **Pruning only helps when predicates match:** partitioning by `occurred_at` does not automatically optimize `WHERE email = ?` without a suitable index or lookup strategy.
+- **Many partitions add overhead:** metadata, planner, indexes, DDL, statistics, and maintenance all carry costs. Splitting into tens of thousands of tiny partitions can perform worse than a moderate number of partitions.
+- **Unique constraints and foreign keys have limits:** on partitioned tables, unique constraints on the parent depend on the partition key; global uniqueness on an arbitrary column without the partition key is not enforced by default.
+- **Changing the partition key can move rows:** an `UPDATE` modifying the partition key value may move a row to another partition; check locks, triggers, and associated costs.
+- **Retention is not only `DELETE`:** dropping or detaching old partitions can be more efficient than bulk deletes, yet still requires considering DDL locks, dependent data, and backup policies.
 
-Partitioning là công cụ **tổ chức dữ liệu trong một database logic**. Nếu bottleneck nằm ở tổng năng lực ghi của một node, việc chia nhiều partition trên chính node đó không tự làm tài nguyên CPU, RAM hay I/O của node tăng lên.
+Partitioning is a tool for **organizing data within one logical database**. If the bottleneck is the total write capacity of a single node, splitting into many partitions on that same node will not increase its CPU, RAM, or I/O resources.
 
-## 5. Sharding: phân phối tập dữ liệu sang nhiều database độc lập
+## 5. Sharding: Distributing Datasets Across Independent Databases
 
-**Sharding** chia một tập dữ liệu logic thành nhiều tập con (shard) được phục vụ bởi các **đơn vị lưu trữ độc lập**. Trong kiểu phổ biến nhất, mỗi hàng được định tuyến tới một shard dựa trên **shard key**, chẳng hạn `tenant_id`, `customer_id` hoặc `account_id`. Các shard có thể chạy trên nhiều server/node, có vòng đời mở rộng, bảo trì và sự cố riêng.
+**Sharding** splits a logical dataset into subsets (shards) served by **independent storage units**. In the most common pattern, each row is routed to a shard based on a **shard key**, such as `tenant_id`, `customer_id`, or `account_id`. Shards can run on separate servers/nodes with independent scaling, maintenance, and failure lifecycles.
 
-Ví dụ với hệ thống SaaS có 100.000 tenant:
+Example for a SaaS system with 100,000 tenants:
 
 ```text
 Request: tenant_id = 42
@@ -202,70 +202,70 @@ Request: tenant_id = 42
         v   v   v   v
       DB0 DB1 DB2 DB3
 
-   Mỗi tenant có shard chủ sở hữu được xác định.
-   Dữ liệu của tenant 42 thường nằm cùng một shard.
+   Each tenant has a designated owning shard.
+   Data for tenant 42 typically resides on a single shard.
 ```
 
-Một bảng logic `orders` vẫn có thể tồn tại với schema tương tự trên các shard, nhưng **không có một transaction SQL thông thường bao trùm tất cả shard** nếu mỗi shard là một database độc lập. Ứng dụng hoặc tầng database phân tán phải đảm nhiệm routing, query decomposition và giao thức phối hợp khi cần.
+A logical `orders` table can still exist with a similar schema across shards, but **there is no standard SQL transaction spanning all shards** when each shard is an independent database. The application or a distributed database layer must handle routing, query decomposition, and coordination protocols when needed.
 
-### 5.1. Sharding làm tăng loại năng lực nào?
+### 5.1. What Capacity Does Sharding Increase?
 
-Khi mỗi shard có tài nguyên xử lý/đĩa riêng và tải được phân bố hợp lý, sharding có thể:
+When each shard has its own compute/disk resources and load is reasonably balanced, sharding can:
 
-- Phân chia tổng dung lượng dữ liệu và index qua nhiều node.
-- Chia lưu lượng đọc **và ghi** theo shard key, tránh mọi ghi dồn vào một primary duy nhất.
-- Giới hạn nhiều tác vụ bảo trì hoặc sự cố trong một nhóm dữ liệu, nếu failover và phụ thuộc chung đã được thiết kế phù hợp.
-- Cho phép mở rộng từng nhóm dữ liệu khác nhau khi nhu cầu thay đổi.
+- Distribute total data and index size across multiple nodes.
+- Split read **and write** traffic by shard key, avoiding funneling all writes into a single primary.
+- Isolate many maintenance tasks or failures to a subset of data, provided failover and shared dependencies are properly designed.
+- Allow independent scaling of different data groups as demand evolves.
 
-Nhưng sharding **không đảm bảo** thông lượng tăng tuyến tính theo số node. Một tenant lớn có thể chiếm phần lớn I/O của một shard; mọi query cross-shard, điều phối global transaction hoặc service metadata trung tâm cũng có thể trở thành nút thắt. Hạ tầng chung như mạng, proxy, message broker và cache vẫn có thể là *single point of failure* nếu không được thiết kế riêng.
+However, sharding **does not guarantee** throughput scales linearly with node count. A single large tenant can saturate most I/O on one shard; cross-shard queries, global transaction coordination, or a central metadata service can also become bottlenecks. Shared infrastructure such as networks, proxies, message brokers, and caches can still be *single points of failure* if not designed separately.
 
-### 5.2. Chọn shard key: quyết định kiến trúc khó đổi
+### 5.2. Choosing a Shard Key: A Hard-to-Change Architectural Decision
 
-Một shard key tốt thường đạt nhiều mục tiêu đồng thời:
+A good shard key typically meets multiple goals simultaneously:
 
-1. **Phù hợp với truy cập chủ đạo:** nhiều truy vấn có sẵn khóa định tuyến, ví dụ `tenant_id` xuất hiện trong hầu hết thao tác nghiệp vụ.
-2. **Phân bố tải tương đối đều:** không có một vài giá trị cực nóng gây nghẽn một node; phải xét cả **số byte, QPS và số ghi**, không chỉ đếm hàng.
-3. **Ổn định:** giá trị khóa không thường xuyên bị đổi; di chuyển hàng giữa shard làm transaction và routing phức tạp.
-4. **Giữ tính cục bộ nghiệp vụ:** các hàng cần join, khóa hoặc commit cùng nhau nên nằm trên một shard khi khả thi.
-5. **Có phương án mở rộng:** không gắn cứng toàn bộ routing vào số physical node hiện tại nếu dự kiến tăng node.
+1. **Matches dominant access patterns:** many queries carry the routing key, e.g., `tenant_id` appears in most business operations.
+2. **Distributes load relatively evenly:** no few ultra-hot values choke one node; both **bytes, QPS, and write count** must be considered, not just row count.
+3. **Stable:** key values do not change frequently; moving rows across shards complicates transactions and routing.
+4. **Preserves business locality:** rows that need to be joined, locked, or committed together should reside on one shard when feasible.
+5. **Has a scaling path:** does not hardcode all routing to the current physical node count if node growth is expected.
 
-| Shard key | Điểm mạnh | Rủi ro cần đánh giá |
+| Shard key | Strengths | Risks to evaluate |
 |---|---|---|
-| `tenant_id` | Giữ dữ liệu mỗi tenant gần nhau; phần lớn nghiệp vụ nội bộ một tenant nằm trong một shard | Một tenant lớn (*whale tenant*) có thể gây hotspot; không phù hợp với mọi truy vấn xuyên tenant |
-| `customer_id` | Thường phù hợp dữ liệu của từng khách | Các nghiệp vụ giữa khách hoặc phân tích toàn hệ cần phối hợp nhiều shard |
-| `order_id` | Dễ tìm từng đơn khi order ID có thể route được | Khó gom tất cả đơn cùng tenant hoặc khách hàng vào một transaction/shard |
-| Dãy thời gian hoặc `created_at` | Thuận quản lý dữ liệu theo khoảng | Tải ghi mới thường đổ vào shard hiện tại; tương tự hotspot thời gian |
-| Hash của khóa ổn định | Phân tán tốt khi dữ liệu và lưu lượng key đa dạng | Query theo khoảng/nhóm mất tính cục bộ; không chữa được một khóa đơn lẻ cực nóng |
+| `tenant_id` | Keeps each tenant's data close together; most intra-tenant operations stay within one shard | A huge tenant (*whale tenant*) can cause a hotspot; ill-suited for cross-tenant queries |
+| `customer_id` | Usually fits per-customer data well | Cross-customer operations or system-wide analytics require multi-shard coordination |
+| `order_id` | Easy to locate individual orders when order ID is routable | Hard to group all orders of a tenant or customer in one transaction/shard |
+| Time sequence or `created_at` | Convenient for range-based data management | New write load typically hits the current shard; prone to temporal hotspots |
+| Hash of a stable key | Good dispersion when keys and traffic are diverse | Range/group queries lose locality; does not fix a single extremely hot key |
 
-Đừng chọn shard key chỉ dựa vào phân phối hiện tại. Hãy mô phỏng khi **tenant phát triển không đều, workload thay đổi, cần chuyển vùng dữ liệu hoặc phải đáp ứng ràng buộc lưu trữ theo khu vực pháp lý**. Chọn khóa không thể thay đổi dễ dàng hơn việc bổ sung một index.
+Do not pick a shard key based solely on current distribution. Simulate scenarios where **tenants grow unevenly, workloads shift, data needs regional migration, or legal data residency rules apply**. Choosing an inflexible key is much harder to fix than adding an index.
 
-## 6. Các chiến lược ánh xạ khóa đến shard
+## 6. Key-to-Shard Mapping Strategies
 
-### 6.1. Range-based sharding
+### 6.1. Range-Based Sharding
 
-Ví dụ `customer_id` từ `1–999999` thuộc shard A, `1000000–1999999` thuộc shard B. Ưu điểm là tìm theo khoảng dễ hơn và dữ liệu có quan hệ thứ tự được giữ gần nhau. Nhược điểm là các khoảng có thể tăng trưởng hoặc nhận tải không đều, và việc phân tách/di chuyển khoảng có thể khó.
+For example, `customer_id` from `1–999999` belongs to shard A, and `1000000–1999999` belongs to shard B. The advantage is easier range lookups and keeping ordered data together. The drawback is that ranges can grow or receive traffic unevenly, and splitting/moving ranges can be difficult.
 
-### 6.2. Hash-based sharding
+### 6.2. Hash-Based Sharding
 
-Một hàm băm ổn định biến khóa thành số, rồi ánh xạ sang shard/bucket. Cách này thường giảm thiên lệch khi nhiều khóa độc lập có tần suất tương tự. Tuy nhiên, **băm không chia được một khóa nóng đơn lẻ**: toàn bộ ghi của tenant quá lớn vẫn tới cùng điểm sở hữu nếu không tách riêng tenant đó.
+A stable hash function turns a key into a number, then maps it to a shard/bucket. This often reduces skew when many independent keys have similar frequencies. However, **hashing cannot split a single hot key**: all writes from an oversized tenant still hit the same owner unless that tenant is separated.
 
-**Ví dụ tối giản nhưng nguy hiểm khi mở rộng:**
+**Minimalistic but dangerous example when scaling:**
 
 ```text
 shard = hash(tenant_id) % number_of_physical_shards
 ```
 
-Nếu `number_of_physical_shards` đổi từ 4 lên 5, **nhiều khóa đổi shard dù bản thân dữ liệu chưa được chuyển**. Một ứng dụng triển khai công thức mới trước khi di chuyển dữ liệu có thể đọc nhầm shard, trả kết quả rỗng hoặc ghi sai nơi.
+If `number_of_physical_shards` changes from 4 to 5, **many keys change shards even though the data itself has not moved**. Deploying the new formula before migrating data can cause the application to read the wrong shard, return empty results, or write to the wrong place.
 
-### 6.3. Virtual buckets và bảng ánh xạ
+### 6.3. Virtual Buckets and Mapping Tables
 
-Một mô hình linh hoạt hơn tách **khóa → bucket logic** khỏi **bucket → physical shard**:
+A more flexible model decouples **key → logical bucket** from **bucket → physical shard**:
 
 ```text
 tenant_id
    |
    v
-hash(tenant_id) -> bucket 0..15  [ổn định]
+hash(tenant_id) -> bucket 0..15  [stable]
                       |
                       v
              bucket ownership map
@@ -275,15 +275,15 @@ hash(tenant_id) -> bucket 0..15  [ổn định]
                12..15 -> DB-D
 ```
 
-Khi thêm shard E, hệ thống có thể di chuyển **một số bucket** sang E và cập nhật bảng sở hữu bucket **sau quy trình chuyển dữ liệu**. Trong thực tế nên có nhiều virtual buckets hơn ví dụ 16 để tăng độ linh hoạt, nhưng số bucket cũng tạo chi phí metadata và vận hành. Các cách khác gồm consistent hashing hoặc một directory ánh xạ `tenant_id` tới shard được quản lý trực tiếp.
+When adding shard E, the system can migrate **selected buckets** to E and update the bucket ownership map **after the data transfer process**. In practice, use far more virtual buckets than 16 for flexibility, though bucket count also introduces metadata and operational overhead. Alternatives include consistent hashing or a directly managed directory mapping `tenant_id` to shard.
 
-**Bucket map là dữ liệu điều khiển quan trọng.** Ứng dụng phải biết phiên bản map, quản lý cache và cập nhật có kiểm soát; nếu hai instance đang dùng hai phiên bản và cùng ghi, có thể xảy ra split-brain theo routing. Di chuyển bucket phải phối hợp với chặn/đóng băng ghi hoặc cơ chế CDC/dual-write an toàn có fencing, không chỉ sửa một dòng cấu hình.
+**The bucket map is critical control data.** Applications must be aware of map versions, manage caches, and update in a controlled manner; if two instances use different versions and write concurrently, routing split-brain can occur. Bucket migration must coordinate write blocking/freezing or safe CDC/dual-write with fencing, not just editing a configuration line.
 
-## 7. Ranh giới persistence trong Java: định tuyến đúng shard
+## 7. Persistence Boundaries in Java: Routing to the Right Shard
 
-Một abstraction đơn giản là `ShardRouter`: từ tenant ID, tìm bucket rồi tìm `DataSource` quản lý bucket đó. Repository sử dụng **đúng datasource cho toàn bộ transaction của tenant**. Không để domain service phải tự đoán shard bằng tên server hoặc sao chép công thức routing ở nhiều nơi.
+A simple abstraction is `ShardRouter`: given a tenant ID, find the bucket and then the `DataSource` managing that bucket. Repositories use the **exact datasource for the entire tenant transaction**. Do not let domain services guess shards by server name or duplicate routing formulas in multiple places.
 
-Ở mỗi shard, ta có thể tạo **cùng schema** nhưng mỗi database chỉ chứa những tenant do shard đó sở hữu:
+On each shard, you can create the **same schema**, while each database stores only the tenants owned by that shard:
 
 ```sql
 CREATE TABLE orders (
@@ -294,7 +294,7 @@ CREATE TABLE orders (
 );
 ```
 
-Ví dụ Java minh họa logic phân phối (không phải framework sharding hoàn chỉnh):
+Java example illustrating distribution logic (not a complete sharding framework):
 
 ```java
 import java.sql.Connection;
@@ -305,16 +305,16 @@ import java.util.Map;
 import javax.sql.DataSource;
 
 public final class ShardRouter {
-    private static final int VIRTUAL_BUCKETS = 16; // Chỉ để minh họa.
+    private static final int VIRTUAL_BUCKETS = 16; // For illustration only.
     private final Map<Integer, DataSource> bucketOwners;
 
     public ShardRouter(Map<Integer, DataSource> bucketOwners) {
-        // Production: validate đủ bucket 0..15, immutable map và version.
+        // Production: validate all buckets 0..15, immutable map, and version.
         this.bucketOwners = Map.copyOf(bucketOwners);
     }
 
     public DataSource forTenant(long tenantId) {
-        // Một hàm ổn định chỉ dùng để minh họa bucket routing.
+        // A stable function used solely to illustrate bucket routing.
         int hash = Long.hashCode(tenantId);
         int bucket = Math.floorMod(hash, VIRTUAL_BUCKETS);
         DataSource owner = bucketOwners.get(bucket);
@@ -351,123 +351,123 @@ final class ShardedOrderReader {
 }
 ```
 
-Mã trên minh họa **khóa định tuyến** và vòng đời connection. `Map<Integer, DataSource>` phải được dựng từ cấu hình sở hữu bucket được quản lý chung; ở môi trường thật cần kiểm tra version của routing map, timeout, failover và thời điểm đổi owner. `ShardedOrderReader` là lớp phụ trong cùng đoạn mã minh họa; trong dự án thật có thể đặt nó trong file riêng. Hàm `Long.hashCode` đủ để mô tả nguyên lý nhưng **không được xem là hàm phân phối cân bằng hoàn hảo** cho mọi kiểu tenant ID/workload; chọn và kiểm chứng hàm băm phù hợp trước production.
+The code above illustrates **the routing key** and connection lifecycle. `Map<Integer, DataSource>` must be built from centrally managed bucket-ownership configuration; in production, check routing map versions, timeouts, failover, and owner-transition timing. `ShardedOrderReader` is an auxiliary class in the same snippet; in a real project, place it in its own file. `Long.hashCode` suffices to show the principle, but **must not be assumed to produce perfectly balanced distribution** across all tenant ID patterns/workloads; choose and validate a suitable hash function before production.
 
-`tenantId` trong request còn là **ranh giới bảo mật**: phải được xác minh từ identity/authorization của caller, không chấp nhận một ID tùy ý rồi đọc dữ liệu tenant khác. Truy vấn vẫn đặt `WHERE tenant_id = ?` dù đã route đúng shard để tránh nhầm dữ liệu và hỗ trợ chính sách phân tách tenant. Nếu tenant được di chuyển, một lần đọc từ map cũ có thể trỏ sang nơi không còn có quyền sở hữu; cần cơ chế từ chối/redirect và retry theo routing version đáng tin cậy.
+`tenantId` in a request is also a **security boundary**: it must be verified from the caller's identity/authorization, never accepting an arbitrary ID to read another tenant's data. Queries still include `WHERE tenant_id = ?` even after routing to the right shard to prevent cross-data mistakes and support tenant isolation policies. If a tenant is migrating, a read using an old map could hit a node that no longer holds ownership; you need rejection/redirect handling and retries using a trusted routing version.
 
-### 7.1. Gắn transaction với shard nào?
+### 7.1. Which Shard Is the Transaction Bound To?
 
-Trong Spring JDBC hoặc JPA, transaction manager thường quản lý **một datasource hoặc resource context cụ thể**. Một use-case chỉ tác động tenant 42 có thể được bảo vệ bởi local transaction của shard chứa tenant 42. Nhưng hai lời gọi repository tự chọn **hai shard khác nhau** trong cùng method `@Transactional` không tự trở thành một atomic transaction xuyên hai DB.
+In Spring JDBC or JPA, a transaction manager usually manages **a specific datasource or resource context**. A use case touching only tenant 42 can be protected by a local transaction on the shard holding tenant 42. However, two repository calls selecting **two different shards** inside the same `@Transactional` method do not automatically form an atomic transaction across two DBs.
 
-Nếu dùng `AbstractRoutingDataSource`, hãy xác định routing key **trước khi connection đầu tiên được lấy** và giữ nhất quán trong toàn transaction. Đổi routing context giữa transaction không có nghĩa Spring sẽ tự chuyển connection đang gắn với transaction sang shard khác. ThreadLocal routing context cũng không tự truyền sang `@Async`, executor hoặc reactive pipeline; cần làm rõ ngữ nghĩa ngữ cảnh và dọn nó sau mỗi request.
+If using `AbstractRoutingDataSource`, resolve the routing key **before the first connection is acquired** and keep it consistent throughout the transaction. Changing the routing context mid-transaction does not make Spring switch an already-bound connection to another shard. A `ThreadLocal` routing context also does not automatically propagate to `@Async`, executors, or reactive pipelines; define context semantics clearly and clean it up after every request.
 
-**Không giả định** annotation `@Transactional` là cơ chế phân tán giao dịch. Nếu nghiệp vụ thật sự cần update nhiều shard cùng thành công hoặc cùng thất bại, phải đánh giá giao thức transaction phân tán được các resource hỗ trợ, hoặc thiết kế saga/eventual consistency/compensation với idempotency và đối soát.
+**Do not assume** the `@Transactional` annotation is a distributed transaction mechanism. If business logic truly requires multi-shard updates to commit or roll back together, evaluate a distributed transaction protocol supported by the resources, or design a saga/eventual consistency/compensation flow with idempotency and reconciliation.
 
-## 8. Truy vấn và constraint khi dữ liệu nằm ở nhiều shard
+## 8. Queries and Constraints Across Multiple Shards
 
-Trong một database duy nhất, một câu `JOIN` hoặc `UNIQUE` có thể được DB thực thi theo phạm vi bảng. Sau sharding, phạm vi đó thay đổi:
+In a single database, a `JOIN` or `UNIQUE` constraint can be enforced by the DB at table scope. After sharding, that scope changes:
 
-| Nhu cầu | Với dữ liệu trên một shard | Với dữ liệu trên nhiều shard |
+| Need | With data on one shard | With data across multiple shards |
 |---|---|---|
-| Tìm một đơn theo `tenant_id, order_id` | Truy vấn trực tiếp vào shard đã biết | Router phải xác định đúng shard, thường không cần quét toàn cụm |
-| Thống kê mọi tenant | Aggregation local | Scatter–gather hoặc hệ phân tích riêng, chịu chi phí mạng và sự không đồng bộ |
-| Join dữ liệu khách/đơn | Join local nếu cùng shard | Join phân tán, denormalization, lookup service hoặc pipeline ETL |
-| `UNIQUE (email)` toàn hệ | Constraint trên một DB | Unique local **không ngăn** email trùng trên hai shard; cần registry/authority toàn cục hoặc đổi yêu cầu |
-| Foreign key | Có thể kiểm tra trong cùng database | FK cross-shard thường không tự được local DB bảo đảm |
-| Transaction nhiều bảng | Một local transaction | Nếu hai bảng nằm ở hai shard, cần phối hợp hoặc đổi cách bố trí dữ liệu |
-| `ORDER BY ... LIMIT` toàn hệ | Một query planner | Cần lấy dữ liệu từ nhiều shard, merge/sort và giải quyết snapshot khác thời điểm |
+| Find an order by `tenant_id, order_id` | Query directly on the known shard | Router identifies the exact shard, usually avoiding cluster-wide scans |
+| Statistics across all tenants | Local aggregation | Scatter–gather or a separate analytics system, incurring network cost and asynchronicity |
+| Join customer/order data | Local join if co-located on the same shard | Distributed join, denormalization, lookup service, or ETL pipeline |
+| System-wide `UNIQUE (email)` | Single-DB constraint | Local unique **does not prevent** duplicate emails on two shards; requires a global registry/authority or requirement change |
+| Foreign key | Checkable within the same database | Cross-shard FKs are typically not enforced automatically by local DBs |
+| Multi-table transaction | One local transaction | If two tables live on two shards, requires coordination or data layout changes |
+| Global `ORDER BY ... LIMIT` | One query planner | Must fetch from multiple shards, merge/sort, and address differing snapshot timestamps |
 
-Một UUID hay ID phân tán có thể làm xác suất đụng ID rất nhỏ, nhưng **không tự tạo unique constraint toàn hệ giữa các shard**. Nếu business yêu cầu tính duy nhất tuyệt đối của email, mã vé hoặc tài khoản, phải có một **nguồn cấp phát/kiểm tra có thẩm quyền** và xử lý race condition, hoặc thiết kế shard key sao cho các giá trị cần unique nằm cùng phạm vi local constraint.
+A UUID or distributed ID can make collision probability tiny, but **does not automatically create a global unique constraint across shards**. If the business requires absolute uniqueness for emails, ticket codes, or accounts, there must be an **authoritative allocation/verification source** handling race conditions, or a shard key design that places values needing uniqueness under the same local constraint scope.
 
-### 8.1. Co-locate dữ liệu để giữ transaction local
+### 8.1. Co-locating Data to Keep Transactions Local
 
-Nếu `orders`, `order_items` và `payments` thường được cập nhật cùng nhau, có thể đặt chúng trên **cùng shard theo `tenant_id`**. Khi đó transaction của một đơn hàng có thể dùng FK/constraint và commit local, miễn mọi bảng liên quan thực sự cùng database và không phát sinh thao tác ngoài phạm vi đó. Ngược lại, nếu `customers` được shard theo `customer_id` nhưng `orders` theo `order_id` không mang theo owner, một use-case tạo đơn có thể phải gọi nhiều shard cho mỗi transaction.
+If `orders`, `order_items`, and `payments` are frequently updated together, they can be placed on the **same shard by `tenant_id`**. An order transaction can then use FKs/constraints and commit locally, provided all related tables are truly in the same database and no operations cross that boundary. Conversely, if `customers` is sharded by `customer_id` while `orders` is sharded by `order_id` without carrying the owner, creating an order might hit multiple shards per transaction.
 
-Thiết kế sharding nên bắt đầu từ **đường đi của các use-case**, không chỉ từ kích thước bảng. Chi phí di chuyển dữ liệu có thể cao, nhưng chi phí transaction hoặc join xuyên shard liên tục có thể còn lớn hơn.
+Sharding design should start from **use-case execution paths**, not just table sizes. Data migration costs can be high, but continuous cross-shard transaction or join costs can be even higher.
 
-### 8.2. Query toàn cụm và phân tích dữ liệu
+### 8.2. Cluster-Wide Queries and Analytics
 
-Các dashboard thống kê tổng doanh thu của mọi tenant có thể dùng truy vấn fan-out tới nhiều shard, sau đó tổng hợp. Tuy nhiên, từng shard có thể trả dữ liệu ở thời điểm khác nhau, một shard có thể timeout, và top-N toàn cụm đòi hỏi chiến lược merge có thứ tự.
+Dashboards summing revenue across all tenants can fan out queries to all shards and aggregate results. However, shards may return data at different points in time, a shard may time out, and global top-N requires ordered merge strategies.
 
-Nếu nhu cầu analytics toàn hệ lớn, thường hợp lý hơn khi **đẩy dữ liệu qua CDC/event hoặc batch ETL** tới một hệ thống phân tích chuyên dụng, với hợp đồng về độ trễ và khả năng tái dựng. Không biến từng request giao diện thành hàng chục truy vấn cross-shard không giới hạn.
+If global analytics demand is high, it is usually cleaner to **push data via CDC/events or batch ETL** to a dedicated analytics system with clear latency contracts and rebuildability. Do not turn every UI request into dozens of unbounded cross-shard queries.
 
-## 9. Transaction và nhất quán: khác biệt lớn nhất sau sharding
+## 9. Transactions and Consistency: The Biggest Difference After Sharding
 
-Giả sử chuyển 500.000 đồng từ tài khoản A trên shard 1 sang B trên shard 2. Mỗi shard có một transaction riêng:
+Suppose 500,000 VND is transferred from account A on shard 1 to B on shard 2. Each shard runs its own transaction:
 
 ```text
-Shard 1: trừ A 500.000 -> COMMIT thành công
+Shard 1: debit A 500,000 -> COMMIT succeeds
              |
-             | Mất kết nối / shard 2 không khả dụng
+             | Connection lost / shard 2 unavailable
              v
-Shard 2: cộng B 500.000 -> chưa commit
+Shard 2: credit B 500,000 -> not committed
 ```
 
-Hai local transactions không tự hình thành một transaction ACID toàn cụm. Nếu chỉ catch exception và gọi `ROLLBACK` trên shard 1 **sau khi nó đã commit**, thao tác đó không thể hoàn tác khoản trừ. Đây là bài toán nhất quán phân tán, không được giải quyết bằng việc tăng isolation trên một shard.
+Two local transactions do not automatically form a cluster-wide ACID transaction. Catching an exception and calling `ROLLBACK` on shard 1 **after it has already committed** cannot undo the debit. This is a distributed consistency problem, not solved by raising isolation on one shard.
 
-Các hướng tiếp cận cần cân nhắc theo nghiệp vụ:
+Approaches to consider based on business needs:
 
-| Giải pháp | Khi phù hợp | Giới hạn cần hiểu |
+| Solution | When suitable | Limitations to understand |
 |---|---|---|
-| **Giữ dữ liệu cùng shard** | Các bước phải atomic và thường cùng `tenant_id`/aggregate | Không giải quyết nghiệp vụ thật sự xuyên shard |
-| **Local transaction + outbox/event** | Chấp nhận bước tiếp theo xử lý bất đồng bộ | Delivery có thể lặp; consumer cần idempotency và trạng thái trung gian |
-| **Saga / compensation** | Quy trình gồm nhiều bước có thể bù trừ hợp lệ | Bù trừ không phải rollback nguyên tử; cần xử lý lỗi bù trừ |
-| **Distributed transaction / 2PC** | Các resource manager thực sự hỗ trợ và chi phí chấp nhận được | Phức tạp, có trạng thái in-doubt, yêu cầu coordinator và recovery |
-| **Ledger và trạng thái chuyển tiền theo giao thức riêng** | Nghiệp vụ tài chính cần audit/đối soát | Cần thiết kế bất biến liên shard, không thể chỉ cập nhật hai số dư tùy ý |
+| **Keep data on the same shard** | Steps must be atomic and usually share `tenant_id`/aggregate | Does not solve genuinely cross-shard business flows |
+| **Local transaction + outbox/event** | Subsequent steps can be processed asynchronously | Delivery may repeat; consumers need idempotency and intermediate states |
+| **Saga / compensation** | Multi-step workflow with valid compensating actions | Compensation is not an atomic rollback; compensation failures must be handled |
+| **Distributed transaction / 2PC** | Resource managers genuinely support it and overhead is acceptable | Complex, has in-doubt states, requires coordinator and recovery |
+| **Ledger and dedicated transfer state protocol** | Financial workflows needing audit/reconciliation | Requires cross-shard invariant design rather than arbitrary dual balance updates |
 
-Ví dụ mô hình saga có thể ghi `TransferRequested` và một bút toán giữ tiền ở shard nguồn, phát thông điệp có operation ID ổn định, rồi ghi nhận phía đích. Nếu phía đích thất bại, hệ thống giữ trạng thái `PENDING` để retry hoặc xử lý bù trừ theo chính sách. **Đừng tự xem hoàn tiền/chuyển tiền ngược là thao tác dễ dàng và luôn thành công**: với tài chính, nghiệp vụ cần giao thức sổ cái, idempotency, đối soát và xác minh đủ bằng chứng.
+For example, a saga model can write `TransferRequested` and a hold entry on the source shard, emit a message with a stable operation ID, and then record the credit on the destination. If the destination fails, the system keeps a `PENDING` state to retry or compensate per policy. **Do not assume refunds/reversals are trivial and always succeed**: in finance, workflows require ledger protocols, idempotency, reconciliation, and sufficient audit evidence.
 
-Ngay cả với một shard, nếu thao tác phải gửi sự kiện sang broker thì **dual write** vẫn tồn tại. Sharding chỉ làm số ranh giới độc lập có thể tăng thêm. Một outbox đặt cùng local transaction với business data trên **mỗi shard** và dispatcher tương ứng có thể là nền tảng; consumer cần xử lý message lặp, sai thứ tự hoặc đến muộn.
+Even with a single shard, if an operation must publish an event to a broker, the **dual write** problem still exists. Sharding merely increases the number of independent boundaries. An outbox placed in the same local transaction as business data on **each shard** with a corresponding dispatcher can serve as a foundation; consumers must handle duplicate, out-of-order, or late messages.
 
-### 9.1. Isolation của mỗi shard không phải isolation toàn cụm
+### 9.1. Per-Shard Isolation Is Not Cluster-Wide Isolation
 
-Một transaction ở mức `SERIALIZABLE` trên shard A và transaction ở mức `SERIALIZABLE` trên shard B **không tự bảo đảm** kết quả nghiệp vụ liên shard có thể tuần tự hóa toàn cục. Mức cô lập do mỗi DB cung cấp chỉ áp dụng cho các resource mà nó quản lý. Hệ phân tán chuyên dụng có thể hỗ trợ giao thức global transaction, nhưng phải kiểm tra chính xác hợp đồng của sản phẩm.
+A `SERIALIZABLE` transaction on shard A and a `SERIALIZABLE` transaction on shard B **do not automatically guarantee** globally serializable business outcomes across shards. Each DB's isolation level applies only to the resources it manages. Specialized distributed systems may support global transaction protocols, so check the exact product contract.
 
-Tương tự, việc đọc hai shard tại hai thời điểm khác nhau có thể tạo bản báo cáo không tương ứng với **một snapshot toàn cụm**. Nếu cần số liệu đối soát chính xác, phải xác định snapshot/version/LSN hoặc cơ chế chốt dữ liệu theo sản phẩm và ứng dụng; không dùng tổng của hai snapshot ngẫu nhiên rồi mặc định nhất quán.
+Similarly, reading two shards at two different moments can produce a report that does not correspond to **a single cluster-wide snapshot**. If exact reconciliation numbers are required, define snapshot/version/LSN or data-cutoff mechanisms according to the product and application; do not sum two arbitrary snapshots and assume consistency.
 
-## 10. Rebalancing và resharding: di chuyển dữ liệu mà vẫn phục vụ request
+## 10. Rebalancing and Resharding: Moving Data While Serving Requests
 
-Khi thêm node hoặc tenant phát triển quá lớn, một số bucket/tenant có thể cần được **chuyển từ shard cũ sang shard mới**. Đây không chỉ là thao tác `COPY` dữ liệu: trong lúc copy, request vẫn có thể tiếp tục cập nhật và xóa hàng. Nếu đổi router trước khi dữ liệu mới bắt kịp, người dùng có thể thấy dữ liệu thiếu; nếu hai nơi cùng nhận ghi, có thể xuất hiện hai phiên bản khác nhau.
+When adding nodes or when a tenant grows too large, some buckets/tenants may need to be **moved from an old shard to a new shard**. This is not just a `COPY` operation: during the copy, requests may keep updating and deleting rows. If the router switches before the new data catches up, users may see missing data; if both locations accept writes, diverging versions can appear.
 
-Một quy trình có kiểm soát thường bao gồm:
+A controlled process typically includes:
 
-1. **Lập kế hoạch:** xác định bucket/tenant cần di chuyển, lượng dữ liệu, lưu lượng và những quan hệ phụ thuộc; ước tính thời gian, dung lượng và ảnh hưởng đến pool.
-2. **Tạo shard đích và schema:** áp dụng migration/constraint/index tương thích, cấu hình backup/monitoring và xác minh quyền truy cập. Không copy dữ liệu nhạy cảm sang vùng không được phép.
-3. **Sao chép snapshot ban đầu:** copy dữ liệu thuộc phạm vi cần chuyển và kiểm tra số lượng, checksum/đối soát các tập con có ý nghĩa.
-4. **Bắt kịp các thay đổi:** dùng CDC, log hoặc cơ chế sao chép có thứ tự để áp dụng các ghi phát sinh từ thời điểm snapshot; không coi một lần copy là đủ trong khi writer vẫn hoạt động.
-5. **Cutover có fencing:** xác định thời điểm node cũ ngừng chấp nhận ghi hoặc đảm bảo một owner duy nhất; đợi đích bắt kịp, cập nhật routing map theo version và bảo đảm các instance không tiếp tục dùng map cũ để ghi sai.
-6. **Theo dõi sau chuyển:** so sánh dữ liệu và kết quả truy vấn, kiểm tra độ trễ, lỗi định tuyến, duplicate/unique conflicts, rồi mới quyết định dọn bản dữ liệu cũ theo retention và rollback policy.
+1. **Planning:** identify buckets/tenants to move, data size, traffic, and dependencies; estimate duration, capacity, and pool impact.
+2. **Provision target shard and schema:** apply compatible migrations/constraints/indexes, configure backups/monitoring, and verify access permissions. Do not copy sensitive data to unauthorized regions.
+3. **Initial snapshot copy:** copy the scoped data and verify row counts and checksums/reconciliation on meaningful subsets.
+4. **Catch up changes:** use CDC, logs, or ordered replication mechanisms to apply writes occurring since the snapshot; never treat a one-time copy as sufficient while writers are active.
+5. **Fenced cutover:** define when the old node stops accepting writes or enforce a single owner; wait for the target to catch up, update the versioned routing map, and prevent instances from using stale maps to miswrite.
+6. **Post-cutover monitoring:** compare data and query results, check latency, routing errors, and duplicate/unique conflicts before cleaning up old data per retention and rollback policies.
 
 ```mermaid
 flowchart TD
-    A[Chọn tenant/bucket di chuyển] --> B[Copy snapshot sang shard đích]
-    B --> C[Theo dõi thay đổi / CDC]
-    C --> D[Xác minh đích bắt kịp]
-    D --> E[Chặn hoặc fencing ghi owner cũ]
-    E --> F[Đổi routing map/version]
-    F --> G[Kiểm tra và theo dõi sau cutover]
-    G --> H[Dọn bản cũ khi an toàn]
+    A[Select tenant/bucket to move] --> B[Copy snapshot to target shard]
+    B --> C[Track changes / CDC]
+    C --> D[Verify target caught up]
+    D --> E[Block or fence writes on old owner]
+    E --> F[Switch routing map/version]
+    F --> G[Verify and monitor post-cutover]
+    G --> H[Clean up old data when safe]
 ```
 
-**Fencing** quan trọng vì một request cũ có thể đã tra bảng routing trước cutover nhưng chỉ bắt đầu ghi sau khi quyền sở hữu chuyển. Một hệ thống chỉ phát cấu hình mới rồi hy vọng mọi tiến trình nhận ngay là chưa đủ cho yêu cầu ghi chính xác. Có thể dùng generation/epoch trong các thao tác ghi, khóa quyền sở hữu hoặc dịch vụ điều phối phù hợp với kiến trúc. Các hệ sharding được quản lý có thể cung cấp sẵn phần này; ứng dụng phải hiểu hợp đồng và giới hạn của chúng.
+**Fencing** matters because an in-flight request might have looked up the routing table before cutover and only started writing after ownership moved. Simply broadcasting a new config and hoping every process adopts it immediately is insufficient for write correctness. You can use generation/epoch tokens on writes, ownership locks, or a coordination service matching the architecture. Managed sharding systems may provide this built-in; applications must understand their contracts and limits.
 
-### 10.1. Vì sao hash trực tiếp theo số node gây khó khi mở rộng?
+### 10.1. Why Direct Modulo Hashing by Node Count Hurts Scaling
 
-Với công thức `hash(key) % N`, thay `N=4` thành `N=5` khiến nhiều khóa ánh xạ sang node khác. Khi dùng **virtual buckets** có số lượng logic ổn định, có thể chuyển từng bucket và chỉ thay `bucket_owner[b]`, giảm mức phân bố lại ngoài ý muốn. Nhưng **data migration vẫn bắt buộc**: một routing map mới không làm hàng dữ liệu tự di chuyển sang server mới.
+With `hash(key) % N`, changing `N=4` to `N=5` remaps many keys to different nodes. Using a stable logical count of **virtual buckets** lets you move individual buckets and only change `bucket_owner[b]`, reducing unintended reshuffling. Still, **data migration remains mandatory**: a new routing map does not move rows to the new server on its own.
 
-### 10.2. Hot shard khác với thiếu dung lượng toàn hệ
+### 10.2. Hot Shards Differ from System-Wide Capacity Shortage
 
-Một cụm bốn shard có thể còn nhiều CPU tổng nhưng shard của tenant lớn đã quá tải. Chỉ thêm một shard rỗng và chia những tenant nhỏ khác đi **không giảm** tải của tenant lớn nếu toàn bộ hoạt động của tenant đó vẫn ở một shard. Các lựa chọn gồm chuyển tenant lớn sang node riêng mạnh hơn, tách dữ liệu/tác vụ theo một khóa mới nếu nghiệp vụ cho phép, cache/điều chỉnh truy vấn hoặc dùng queue giới hạn ghi. Việc tách một tenant qua nhiều shard lại làm tăng chi phí transaction và join nội bộ tenant.
+A four-shard cluster might have plenty of aggregate CPU while one large tenant's shard is overloaded. Simply adding an empty shard and moving smaller tenants away **does not reduce** the large tenant's load if all of its activity remains on one shard. Options include moving the large tenant to a stronger dedicated node, splitting its data/workloads by a new key if the domain permits, caching/tuning queries, or rate-limiting writes via queues. Splitting one tenant across multiple shards increases the cost of intra-tenant transactions and joins.
 
-## 11. Kết hợp cả ba kỹ thuật trong một hệ thống
+## 11. Combining All Three Techniques in One System
 
-Một kiến trúc SaaS quy mô lớn có thể dùng cả ba tầng:
+A large-scale SaaS architecture might use all three layers:
 
 ```text
 Java service
    |
    v
-Shard routing theo tenant_id
+Shard routing by tenant_id
    |
    +-- Shard A (PostgreSQL primary) ----replicate----> Replica A1
    |      +-- orders_2026_11 (partition)
@@ -478,103 +478,101 @@ Shard routing theo tenant_id
           +-- orders_2026_12 (partition)
 ```
 
-Vai trò từng tầng:
+Role of each layer:
 
-- **Sharding theo tenant:** xác định shard owner cho thao tác đọc/ghi, phân phối tổng dữ liệu và tải qua các primary độc lập.
-- **Partitioning theo thời gian bên trong mỗi shard:** giúp truy vấn theo tháng pruning và thực thi retention/maintenance theo nhóm dữ liệu.
-- **Replication của từng shard:** tạo thêm bản sao, hỗ trợ read scaling và quy trình failover riêng cho shard đó.
+- **Sharding by tenant:** determines the shard owner for reads/writes, distributing total data and load across independent primaries.
+- **Time-based partitioning inside each shard:** enables monthly query pruning and retention/maintenance by data slice.
+- **Replication per shard:** creates additional copies, supporting read scaling and failover workflows specific to that shard.
 
-Lúc này một request tạo order cho tenant 42 cần **route tới shard có quyền ghi**, chọn đúng bảng logic `orders` và để DB tự xác định partition theo `created_at`; nó không cần biết tên partition cụ thể nếu schema và quyền truy cập được thiết kế đúng. Sau commit, nếu một request cần read-your-writes, hãy xét lag của **replica thuộc chính shard đó**, không dùng read replica bất kỳ trên toàn cụm.
+Here, a request creating an order for tenant 42 must **route to the shard holding write authority**, target the logical `orders` table, and let the DB resolve the partition by `created_at`; it does not need specific partition names if schema and permissions are designed properly. After commit, if a request requires read-your-writes, check the lag of **replicas belonging to that exact shard**, not an arbitrary replica anywhere in the cluster.
 
-Lưu ý khả năng **chịu lỗi không đơn giản cộng dồn**: nếu router/metadata service hỏng, nhiều shard khỏe vẫn có thể không nhận request; nếu failover của một shard thực hiện sai, nó có thể ảnh hưởng dữ liệu của tenant thuộc shard đó. Cần bảo vệ control plane và kiểm chứng recovery cho từng tầng.
+Note that **fault tolerance does not simply add up**: if the router/metadata service fails, healthy shards may fail to receive requests; if one shard's failover is mishandled, it can affect tenant data on that shard. Protect the control plane and verify recovery for every layer.
 
-## 12. Chọn cơ chế theo triệu chứng, không theo trào lưu
+## 12. Choose Mechanisms by Symptom, Not by Hype
 
-| Triệu chứng thực tế | Bước đầu nên xem xét | Vì sao chưa cần vội sharding |
+| Observed symptom | First steps to consider | Why not rush into sharding |
 |---|---|---|
-| Báo cáo theo tháng chậm trên bảng lịch sử rất lớn | Index, execution plan, **range partitioning** và pruning | Có thể bottleneck do scan/retention trên một bảng, chưa phải tổng năng lực ghi |
-| Nhiều truy vấn đọc làm primary CPU cao, ghi còn nhẹ | Cache, tuning truy vấn, **read replica** khi chấp nhận lag | Replication có thể chia tải đọc mà không phân phối schema sang nhiều DB |
-| Cần phục hồi khi server primary hỏng | Replication + failover/fencing + backup/PITR | Sharding tự nó không tạo standby hoặc backup |
-| Ghi của nhiều tenant độc lập vượt năng lực một primary | Tối ưu DB/SQL trước; sau đó xem xét **sharding theo tenant** | Cần số liệu bottleneck và phương án routing/cross-shard transaction |
-| Một tenant chiếm hầu hết write QPS | Tenant-dedicated node, tối ưu truy cập, xử lý hotspot | Hash sharding theo tenant vẫn đặt tenant đó vào một shard |
-| Cần unique email toàn hệ và transaction liên khách | Central registry/authority hoặc xem lại ranh giới dữ liệu | Sharding có thể làm ràng buộc toàn cục khó hơn |
-| Cần đọc ngay dữ liệu vừa ghi nhưng replica hay trả cũ | Đọc primary/read-your-writes, version/LSN coordination | Thêm replica có thể tăng khả năng đọc cũ nếu routing không phù hợp |
-| Lưu dữ liệu đủ năm và xóa theo từng tháng | Partition và retention policy | Sharding không thay thế quy trình tạo/detach/drop partition |
+| Monthly reports are slow on a huge historical table | Indexes, execution plans, **range partitioning**, and pruning | Bottleneck may be scan/retention on one table, not total write capacity |
+| Heavy read queries push primary CPU high while writes stay light | Caching, query tuning, **read replicas** if lag is acceptable | Replication offloads reads without splitting schemas across multiple DBs |
+| Need recovery when the primary server fails | Replication + failover/fencing + backup/PITR | Sharding alone does not create standbys or backups |
+| Writes from many independent tenants exceed one primary's capacity | Optimize DB/SQL first; then evaluate **tenant-based sharding** | Requires bottleneck metrics and a routing/cross-shard transaction plan |
+| One tenant dominates write QPS | Tenant-dedicated node, access optimization, hotspot mitigation | Hash sharding by tenant still places that tenant on a single shard |
+| Need global unique emails and cross-customer transactions | Central registry/authority or revisit data boundaries | Sharding can make global constraints harder |
+| Need to read just-written data immediately while replicas return stale rows | Primary reads/read-your-writes, version/LSN coordination | Adding replicas can worsen stale reads if routing is inappropriate |
+| Retain years of data and purge monthly | Partitioning and retention policies | Sharding does not replace partition creation/detach/drop workflows |
 
-Một lộ trình thực tế thường là **đo tải → tối ưu schema/index/SQL/transaction → quản lý retention/partition → thêm replication cho read/availability khi phù hợp → chỉ shard khi bottleneck và mô hình truy cập thực sự đòi hỏi**. Đây không phải thứ tự bắt buộc cho mọi hệ thống, nhưng giúp tránh đưa độ phức tạp phân tán vào một vấn đề có thể giải quyết ở mức truy vấn hoặc vận hành.
+A practical progression is typically **measure load → optimize schema/indexes/SQL/transactions → manage retention/partitioning → add replication for reads/availability when appropriate → shard only when bottlenecks and access patterns genuinely demand it**. This is not a rigid order for every system, but it avoids introducing distributed complexity for problems solvable at the query or operational level.
 
-## 13. Các tình huống lỗi thường bị hiểu nhầm
+## 13. Commonly Misunderstood Failure Scenarios
 
-| Hiện tượng | Nguyên nhân có thể | Hành động đúng |
+| Symptom | Possible cause | Right action |
 |---|---|---|
-| `INSERT` vào bảng partitioned bị lỗi "no partition" | Chưa tạo partition bao phủ giá trị khóa | Tạo partition đúng bound/chính sách dữ liệu; không đổ lỗi cho replication |
-| `POST` thành công nhưng đọc từ replica chưa thấy | Replication lag | Đọc primary khi cần read-your-writes, hoặc đợi replica bắt kịp mốc ghi |
-| Shard mới thêm nhưng query trả rỗng | Đổi routing trước khi copy/catchup dữ liệu hoặc cache map cũ | Kiểm tra owner/version, đối soát và cơ chế chuyển shard; không tự tạo bản ghi bù từ kết quả rỗng |
-| Việc tạo tài khoản trùng mã trên hai shard đều thành công | Unique constraint chỉ local | Thiết kế registry toàn cục hoặc thay đổi phạm vi unique |
-| Báo cáo tổng toàn cụm sai lệch | Snapshot mỗi shard ở thời điểm khác nhau hoặc shard timeout | Xác định hợp đồng nhất quán và xử lý partial result, không âm thầm coi dữ liệu thiếu là 0 |
-| Failover làm mất một số commit gần nhất | Replica chưa có các thay đổi được xác nhận, chính sách ACK/failover không đủ | Đánh giá RPO, chính sách synchronous ACK, fencing và recovery |
-| Xóa nhầm dữ liệu lan sang replica | Replication sao chép cả thay đổi sai | Dùng backup/PITR đã kiểm chứng, không xem replica là bản backup bất biến |
-| Shard nóng dù số hàng các shard tương đương | Lưu lượng/CPU/lock tập trung ở một key, không phải lệch số hàng | Đo QPS, p95/p99, lock wait theo shard/key; giảm hotspot hoặc thiết kế lại ownership |
+| `INSERT` into partitioned table fails with "no partition" | No partition created covering the key value | Create partitions with proper bounds/data policy; do not blame replication |
+| `POST` succeeds but reading from a replica misses it | Replication lag | Read primary when read-your-writes is needed, or wait for replica to catch up to the write position |
+| Newly added shard returns empty query results | Routing switched before data copy/catchup or stale map cache | Verify owner/version, reconcile, and check shard migration; never auto-create compensating records from empty reads |
+| Duplicate account codes created on two shards both succeed | Unique constraint is only local | Design a global registry or change uniqueness scope |
+| Cluster-wide summary report is inconsistent | Shard snapshots taken at different times or a shard timed out | Define consistency contracts and handle partial results; do not silently treat missing data as 0 |
+| Failover loses some recent commits | Replica lacked acknowledged changes, insufficient ACK/failover policy | Review RPO, synchronous ACK policies, fencing, and recovery |
+| Accidental data deletion spreads to replicas | Replication copies erroneous changes too | Use verified backup/PITR; do not treat replicas as immutable backups |
+| One shard runs hot despite equal row counts across shards | Traffic/CPU/locks concentrated on one key, not row skew | Measure per-shard/key QPS, p95/p99, and lock waits; mitigate hotspots or redesign ownership |
 
-**Không trộn các loại lỗi:** lỗi kết nối lúc `COMMIT` có thể tạo kết quả chưa xác định ngay cả trên một shard khỏe; replication lag chỉ làm việc quan sát kết quả khó hơn. Với nghiệp vụ không được lặp, dùng operation ID và đối soát ở **nguồn dữ liệu ghi có thẩm quyền** trước khi quyết định retry.
+**Do not conflate error types:** connection failures during `COMMIT` can leave outcomes indeterminate even on a healthy shard; replication lag merely makes observing results harder. For non-repeatable business actions, use an operation ID and reconcile on the **authoritative write source** before deciding to retry.
 
-## 14. Quan sát và kiểm chứng trong vận hành
+## 14. Observability and Verification in Operations
 
-Chọn metric theo cơ chế thay vì chỉ theo tổng latency:
+Pick metrics by mechanism rather than overall latency alone:
 
-| Tầng | Metric/tín hiệu cần theo dõi | Ý nghĩa |
+| Layer | Metrics/signals to monitor | Meaning |
 |---|---|---|
-| Replication | WAL/log apply lag, replica replay position, replica delay, failover count | Biết bản sao bắt kịp đến đâu, có rủi ro đọc cũ hay chuyển vai trò |
-| Replication / HA | Timeline/primary ownership, fencing status, RPO/RTO diễn tập | Ngăn hai primary cùng ghi và đánh giá khôi phục thực tế |
-| Partitioning | Số partition, dung lượng/index mỗi phần, plan/pruning, failed insert, thời gian maintenance | Phát hiện phần nóng, partition thiếu, planner overhead và retention lỗi |
-| Sharding | Dung lượng, write/read QPS, CPU/I/O, p95/p99, lock wait **theo shard** | Phát hiện skew/hot shard dù tổng cụm trông còn rảnh |
-| Shard routing | Routing map version, owner mismatch, route miss, chuyển bucket, lỗi tenant authorization | Phát hiện đọc/ghi nhầm nơi hoặc cutover chưa hoàn thành |
-| Cross-shard workflow | Saga backlog, outbox lag, retry, duplicate/dedup, reconciliation pending | Xác định giao dịch nghiệp vụ có đang mắc kẹt giữa các node không |
-| Tổng thể | Pool usage theo datasource, timeout, connection churn, backup restore tests | Phát hiện chi phí vận hành khi số shard và replica tăng |
+| Replication | WAL/log apply lag, replica replay position, replica delay, failover count | Shows how caught up replicas are, stale-read risk, and role switches |
+| Replication / HA | Timeline/primary ownership, fencing status, drilled RPO/RTO | Prevents two primaries writing concurrently and validates real recovery |
+| Partitioning | Partition count, size/indexes per part, plan/pruning, failed inserts, maintenance duration | Detects hot parts, missing partitions, planner overhead, and failed retention |
+| Sharding | Size, write/read QPS, CPU/I/O, p95/p99, lock wait **per shard** | Detects skew/hot shards even when cluster averages look idle |
+| Shard routing | Routing map version, owner mismatch, route misses, bucket moves, tenant auth errors | Catches misrouted reads/writes or incomplete cutovers |
+| Cross-shard workflow | Saga backlog, outbox lag, retries, duplicate/dedup counts, pending reconciliation | Identifies business workflows stuck between nodes |
+| Overall | Pool usage per datasource, timeouts, connection churn, backup restore tests | Surfaces operational overhead as shard and replica counts grow |
 
-Trong PostgreSQL, việc theo dõi replication thường liên quan đến các view/công cụ như `pg_stat_replication` ở primary và các chỉ số replay/receiver ở standby, tùy quyền và loại replication. Độ trễ theo **thời gian từ commit gần nhất** không phải lúc nào cũng là lag hiện tại: khi hệ không có ghi mới, phép đo có thể gây hiểu nhầm. Ưu tiên so sánh **vị trí log cần thiết với vị trí đã nhận/áp dụng** theo khả năng hệ thống, đồng thời đo thời gian đọc stale từ góc nhìn ứng dụng nếu có yêu cầu consistency.
+In PostgreSQL, monitoring replication typically involves views/tools such as `pg_stat_replication` on the primary and replay/receiver metrics on standbys, depending on permissions and replication type. Lag measured as **time since last commit** does not always represent live lag: when the system has no new writes, time-based metrics can mislead. Prefer comparing **required log position with received/applied positions** as supported by the engine, while measuring stale-read incidence from the application perspective if consistency is required.
 
-Với partitioning, sử dụng `EXPLAIN`/`EXPLAIN ANALYZE` để biết planner loại partition nào và chi phí quét/aggregate ra sao; `EXPLAIN ANALYZE` **thực thi câu lệnh**, nên phải cẩn trọng với truy vấn ghi hoặc tác vụ tốn kém trong production.
+With partitioning, use `EXPLAIN`/`EXPLAIN ANALYZE` to verify which partitions the planner prunes and the cost of scans/aggregations; remember `EXPLAIN ANALYZE` **executes the statement**, so exercise caution with write queries or expensive tasks in production.
 
-### 14.1. Kiểm thử kiến trúc bằng các lịch thực thi có chủ đích
+### 14.1. Testing Architecture with Intentional Execution Schedules
 
-1. **Replication lag:** ghi một bản ghi vào primary rồi đọc ngay trên replica đang được làm trễ trong môi trường test; xác minh API nào được phép trả dữ liệu cũ và API nào buộc đọc primary.
-2. **Primary failover:** cô lập primary trong môi trường diễn tập, bảo đảm chỉ một node có quyền ghi, routing mới hoạt động và dữ liệu phù hợp RPO/RTO.
-3. **Partition pruning:** query một tháng với và không có điều kiện thời gian, xem execution plan và so sánh lượng dữ liệu phải đọc.
-4. **Partition rollover:** thử insert vào tháng mới trước/sau khi tạo partition, kiểm tra timezone và late-arriving records.
-5. **Shard routing:** cho cùng `tenant_id` qua nhiều request/service instance, xác minh mọi request tới cùng owner hợp lệ; thử map cũ và map mới lúc cutover.
-6. **Cross-shard transaction:** gây lỗi giữa hai local commit, xác minh saga/outbox/đối soát không để nghiệp vụ bị coi là hoàn tất sai.
-7. **Rebalance:** sao chép một bucket trong lúc có ghi, chuyển quyền owner có fencing, kiểm tra không mất hoặc nhân đôi thay đổi nghiệp vụ.
-8. **Global uniqueness:** hai request cùng cố tạo một mã được yêu cầu unique toàn hệ nhưng route sang hai shard khác nhau; kiểm tra cơ chế authority ngăn trùng.
+1. **Replication lag:** write a record to the primary and read immediately from an artificially delayed replica in a test environment; verify which APIs are allowed to return stale data and which must read primary.
+2. **Primary failover:** isolate the primary in a drill environment, verify only one node holds write authority, new routing works, and data matches RPO/RTO.
+3. **Partition pruning:** query a single month with and without the time predicate, inspect execution plans, and compare data read volume.
+4. **Partition rollover:** test inserting into a new month before/after partition creation, checking timezones and late-arriving records.
+5. **Shard routing:** pass the same `tenant_id` across multiple requests/service instances and verify all reach the same valid owner; test old and new maps during cutover.
+6. **Cross-shard transaction:** inject a failure between two local commits and verify saga/outbox/reconciliation prevents falsely marking the workflow complete.
+7. **Rebalancing:** copy a bucket while writes occur, transfer ownership with fencing, and verify no lost or duplicated business changes.
+8. **Global uniqueness:** two concurrent requests try to create a globally unique code routed to different shards; verify the authority mechanism prevents duplicates.
 
-Test đồng thời nên dùng barrier/latch và sự kiện xác nhận để điều khiển thứ tự hành động; không trông chờ `Thread.sleep` tạo race condition đúng thời điểm. Không tiến hành kiểm thử phá hủy mạng/dữ liệu trên production. Kiểm tra thêm phân quyền: người dùng tenant A không được sửa/đọc tenant B dù biết chính xác shard và ID của B.
+Concurrency tests should use barriers/latches and confirmation events to control action ordering rather than relying on `Thread.sleep` to hit race conditions. Never run destructive network or data tests on production. Also test authorization: tenant A users must not read or modify tenant B even if they know B's exact shard and ID.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-- **"Replication là chia dữ liệu cho nhiều node."** Không chính xác. Trong mô hình phổ biến, replica duy trì bản sao của cùng dữ liệu logic; sharding mới chia tập chủ sở hữu dữ liệu thành nhiều phần.
-- **"Tạo partition là đã mở rộng ngang qua nhiều máy."** Không đúng với partitioning local. Cần biết vị trí lưu trữ thực của partition và ranh giới tài nguyên được chia.
-- **"Sharding là replication ở cấp bảng."** Không đúng: một shard giữ một phần dữ liệu logic, còn một replica của shard giữ bản sao phần đó.
-- **"Thêm replica tự tăng năng lực ghi."** Không đúng với mô hình single-primary thông thường; tải ghi vẫn tập trung vào primary, còn replication có overhead riêng.
-- **"Replica có dữ liệu chưa thấy nghĩa là ghi thất bại."** Không đúng nếu replication bất đồng bộ hoặc đang lag; kiểm tra tại nơi có thẩm quyền.
-- **"Hash theo số node hiện tại là công thức routing mãi mãi."** Không đúng; thay số node sẽ đổi nhiều ánh xạ trừ khi có quy trình di chuyển dữ liệu tương ứng.
-- **"Mỗi shard có unique index thì mã toàn hệ unique."** Không đúng nếu cùng giá trị có thể xuất hiện trên các shard khác nhau.
-- **"`@Transactional` bao quanh hai datasource là tự động atomic toàn cụm."** Không đúng nếu không có giao thức transaction phân tán được cấu hình và hỗ trợ.
-- **"Có nhiều replica là không cần backup."** Không đúng; lỗi logic và xóa nhầm cũng có thể được nhân bản.
-- **"Phân bố số hàng đều nghĩa là phân bố tải đều."** Không đúng khi một shard chứa nhiều giao dịch nóng hoặc query nặng hơn.
+- **"Replication means splitting data across nodes."** Incorrect. In the common model, replicas maintain copies of the same logical dataset; sharding splits data ownership into parts.
+- **"Creating partitions scales horizontally across multiple machines."** Untrue for local partitioning. Know the actual storage placement of partitions and shared resource boundaries.
+- **"Sharding is table-level replication."** Incorrect: a shard holds a subset of logical data, whereas a shard's replica holds a copy of that subset.
+- **"Adding replicas automatically increases write capacity."** Untrue for standard single-primary models; write load still concentrates on the primary, and replication has its own overhead.
+- **"Missing data on a replica means the write failed."** Untrue if replication is asynchronous or lagging; check the authoritative source.
+- **"Hashing by current node count is a forever routing formula."** Incorrect; changing node count remaps many keys unless accompanied by a data migration process.
+- **"A unique index per shard guarantees global uniqueness."** Untrue if identical values can land on different shards.
+- **"`@Transactional` wrapping two datasources is automatically cluster-atomic."** Untrue without a configured and supported distributed transaction protocol.
+- **"Having multiple replicas eliminates the need for backups."** Untrue; logic bugs and accidental deletes can be replicated too.
+- **"Even row counts mean even load."** Untrue when one shard receives hotter transactions or heavier queries.
 
-## 16. Checklist chọn kiến trúc cho ứng dụng Java
+## 16. Architecture Selection Checklist for Java Applications
 
-1. **Vấn đề thực sự là gì?** Tải đọc, tổng dung lượng, năng lực ghi, khôi phục hay chỉ là truy vấn thiếu index?
-2. **Dữ liệu cần được đọc mới đến mức nào?** Có API cần read-your-writes hay mọi báo cáo đều chấp nhận replica lag?
-3. **Hợp đồng RPO/RTO là gì?** Replication/failover có fencing và backup phục hồi đã diễn tập chưa?
-4. **Partition key có khớp query/retention?** Có pruning, lịch tạo partition, quản trị index và constraint phù hợp không?
-5. **Shard key có khớp ranh giới transaction?** Những bảng thường commit/join cùng nhau có được co-locate không?
-6. **Routing có một nguồn sự thật và version không?** Thay đổi owner có fencing, cache invalidation và quy trình resharding chưa?
-7. **Có bất biến toàn cụm?** Unique, FK, số dư/ledger và phân tích liên shard sẽ được bảo vệ theo cơ chế nào?
-8. **Có theo dõi skew/hotspot ở đúng đơn vị không?** Đo QPS, tài nguyên và latency theo shard/tenant, không chỉ tổng cụm.
-9. **Ứng dụng có quản lý pool và transaction đúng shard không?** `@Transactional`, JDBC/JPA và context propagation được kiểm chứng chưa?
-10. **Có kiểm thử lỗi và phục hồi không?** Replica stale, failover, thiếu partition, map lệch, cutover giữa ghi và sai thứ tự event được thử chưa?
+1. **What is the real problem?** Read load, total storage, write capacity, recovery, or simply queries missing indexes?
+2. **How fresh must reads be?** Do any APIs require read-your-writes, or can all reports tolerate replica lag?
+3. **What is the RPO/RTO contract?** Do replication/failover have fencing, and have backup restores been drilled?
+4. **Does the partition key match queries/retention?** Are pruning, partition-creation schedules, index management, and constraints addressed?
+5. **Does the shard key align with transaction boundaries?** Are tables commonly committed/joined together co-located?
+6. **Does routing have a single source of truth and version?** Do ownership changes have fencing, cache invalidation, and a resharding workflow?
+7. **Are there cluster-wide invariants?** How will uniqueness, FKs, balances/ledgers, and cross-shard analytics be protected?
+8. **Are skew/hotspots monitored at the right unit?** Measure QPS, resources, and latency per shard/tenant, not just cluster totals.
+9. **Does the application manage pools and transactions per shard correctly?** Are `@Transactional`, JDBC/JPA, and context propagation verified?
+10. **Are failure and recovery tested?** Have stale replicas, failovers, missing partitions, stale maps, mid-write cutovers, and out-of-order events been tested?
 
-**Kết luận:** **Replication nhân bản dữ liệu**, **partitioning chia dữ liệu thành các phần để tổ chức và truy xuất**, còn **sharding phân phối các phần đó đến nhiều đơn vị lưu trữ độc lập**. Ba cơ chế có thể phối hợp trong một hệ thống, nhưng mỗi cơ chế mang theo những đánh đổi riêng về consistency, giao dịch, routing, backup và vận hành. Với Java, quyết định đúng bắt đầu từ các truy vấn và bất biến nghiệp vụ, sau đó mới chọn cách bố trí dữ liệu và thiết kế persistence boundary, thay vì chọn công nghệ phân tán chỉ vì kích thước dữ liệu đã tăng.
-
-
+**Conclusion:** **Replication duplicates data**, **partitioning splits data into parts for organization and access**, and **sharding distributes those parts across independent storage units**. All three can work together in one system, yet each brings distinct trade-offs in consistency, transactions, routing, backups, and operations. In Java, good decisions start from query patterns and business invariants before choosing data layouts and persistence boundaries, rather than adopting distributed technologies solely because data size grew.

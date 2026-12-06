@@ -1,19 +1,19 @@
-# Đọc dữ liệu mở rộng bằng cây JSON và giữ trường chưa nhận diện
+# Reading Extensible Data with the JSON Tree Model and Preserving Unknown Fields
 
-Một hệ thống thường phải đọc JSON do nhiều phiên bản producer tạo ra. Producer mới có thể thêm field mà consumer hiện tại chưa biết. Nếu consumer từ chối mọi field lạ, việc thêm một thuộc tính tùy chọn cũng có thể làm hỏng tích hợp. Nếu consumer âm thầm bỏ qua field lạ, ứng dụng có thể đọc được message nhưng làm mất dữ liệu khi ghi lại hoặc chuyển tiếp message đó.
+A system frequently has to read JSON produced by multiple producer versions. A new producer may add fields that the current consumer does not yet recognize. If the consumer rejects every unknown field, adding an optional property can break the integration. If the consumer silently discards unknown fields, the application can read the message yet lose data when re-serializing or forwarding that message.
 
-Jackson cung cấp hai cơ chế hữu ích cho tình huống này:
+Jackson provides two useful mechanisms for this scenario:
 
-- **JSON Tree Model** với JsonNode, ObjectNode và ArrayNode để đọc, kiểm tra, thay đổi và chuyển đổi cấu trúc JSON linh hoạt.
-- **Unknown-property handling** với JsonAnySetter, JsonAnyGetter hoặc chính sách bỏ qua field lạ để quyết định dữ liệu chưa nhận diện được xử lý thế nào.
+- **JSON Tree Model** with `JsonNode`, `ObjectNode`, and `ArrayNode` to flexibly read, inspect, modify, and transform JSON structures.
+- **Unknown-property handling** with `@JsonAnySetter`, `@JsonAnyGetter`, or unknown-field ignore policies to decide how unrecognized data is processed.
 
-Chọn đúng cơ chế phụ thuộc vào mục tiêu. Nếu cần inspect một vài field động, tree model thường rõ ràng. Nếu phần lớn payload có schema cố định nhưng cần giữ thêm field mới, có thể bind vào DTO và thu thập phần mở rộng bằng JsonAnySetter. Nếu chỉ cần chấp nhận payload có field lạ và không bao giờ ghi lại chúng, bỏ qua unknown properties có thể đủ.
+Choosing the right mechanism depends on the goal. If you need to inspect a few dynamic fields, the tree model is usually clearer. If most of the payload has a fixed schema yet new fields must be preserved, you can bind to a DTO and capture extensions with `@JsonAnySetter`. If you only need to accept payloads with unknown fields and never re-emit them, ignoring unknown properties may suffice.
 
-Điều quan trọng là phân biệt **đọc được dữ liệu**, **giữ được dữ liệu chưa nhận diện** và **giữ nguyên văn bản JSON gốc**. Đây là ba yêu cầu khác nhau.
+It is important to distinguish **reading data**, **preserving unrecognized data**, and **preserving exact raw JSON text**. These are three different requirements.
 
-## 1. Vì sao field chưa nhận diện xuất hiện?
+## 1. Why Do Unrecognized Fields Appear?
 
-Giả sử consumer đang có DTO:
+Suppose a consumer has the DTO:
 
 ~~~java
 public record CustomerEvent(
@@ -22,7 +22,7 @@ public record CustomerEvent(
 ) {}
 ~~~
 
-Consumer nhận JSON:
+The consumer receives JSON:
 
 ~~~json
 {
@@ -33,28 +33,28 @@ Consumer nhận JSON:
 }
 ~~~
 
-preferredLanguage và marketingConsent chưa có trong DTO hiện tại. Chúng có thể xuất hiện vì:
+`preferredLanguage` and `marketingConsent` are not yet in the current DTO. They can appear because:
 
-- Producer được triển khai phiên bản mới trước consumer.
-- Một hệ thống đối tác gửi thêm metadata.
-- Event có extension fields tùy theo loại nghiệp vụ.
-- API gateway hoặc middleware thêm thuộc tính.
-- Payload được lưu lâu dài và schema thay đổi theo thời gian.
-- Một message chứa thông tin chỉ một số consumer quan tâm.
+- The producer deployed a new version before the consumer did.
+- A partner system sends additional metadata.
+- Events carry extension fields depending on business type.
+- An API gateway or middleware adds properties.
+- Payloads are stored long-term while schemas evolve over time.
+- A message carries information only relevant to certain consumers.
 
-Một consumer có thể chọn một trong ba chính sách:
+A consumer can pick one of three policies:
 
-| Chính sách | Kết quả | Khi phù hợp |
+| Policy | Outcome | When Suitable |
 |---|---|---|
-| Strict | Từ chối field lạ | Command/request cần schema nghiêm ngặt |
-| Ignore | Bỏ qua field lạ | Consumer chỉ cần field đã biết và không phải round-trip |
-| Preserve | Lưu field lạ để serialize/chuyển tiếp lại | Event consumer, proxy, integration hub, dữ liệu mở rộng |
+| Strict | Rejects unknown fields | Commands/requests requiring strict schemas |
+| Ignore | Discards unknown fields | Consumer only needs known fields and never round-trips |
+| Preserve | Retains unknown fields for re-serialization/forwarding | Event consumers, proxies, integration hubs, extensible data |
 
-Không có chính sách đúng cho mọi endpoint. Hãy quyết định theo contract và hậu quả nếu field mới bị bỏ mất.
+No single policy fits every endpoint. Decide based on the contract and the consequences of dropping new fields.
 
-## 2. Cây JSON của Jackson là gì?
+## 2. What Is Jackson's JSON Tree?
 
-Tree Model biểu diễn JSON thành một cây các node. Mỗi node đại diện cho một object, array hoặc giá trị scalar:
+The Tree Model represents JSON as a tree of nodes. Each node represents an object, array, or scalar value:
 
 ~~~text
 ObjectNode
@@ -74,24 +74,24 @@ ObjectNode
                             +-- TextNode
 ~~~
 
-Các kiểu node thường gặp:
+Common node types:
 
-| Kiểu | Đại diện cho |
+| Type | Represents |
 |---|---|
-| ObjectNode | JSON object gồm các property |
-| ArrayNode | JSON array gồm các phần tử |
-| TextNode | JSON string |
-| IntNode, LongNode, BigIntegerNode | JSON integer |
-| DecimalNode, DoubleNode | JSON number có phần thập phân |
-| BooleanNode | JSON true/false |
-| NullNode | JSON null |
-| MissingNode | Kết quả truy cập một property không tồn tại qua API như path() |
+| `ObjectNode` | JSON object containing properties |
+| `ArrayNode` | JSON array containing elements |
+| `TextNode` | JSON string |
+| `IntNode`, `LongNode`, `BigIntegerNode` | JSON integer |
+| `DecimalNode`, `DoubleNode` | JSON number with fractional part |
+| `BooleanNode` | JSON true/false |
+| `NullNode` | JSON null |
+| `MissingNode` | Result of accessing a non-existent property via APIs like `path()` |
 
-JsonNode là kiểu cơ sở để đọc và truy cập node. ObjectNode và ArrayNode là container có thể thay đổi cấu trúc. Các node scalar thường được dùng như giá trị bất biến.
+`JsonNode` is the base type for reading and accessing nodes. `ObjectNode` and `ArrayNode` are structurally mutable containers. Scalar nodes are typically used as immutable values.
 
-## 3. Đọc JSON thành JsonNode
+## 3. Reading JSON into a `JsonNode`
 
-Dùng ObjectMapper.readTree() để parse JSON thành cây:
+Use `ObjectMapper.readTree()` to parse JSON into a tree:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -107,7 +107,7 @@ String json = """
 JsonNode root = mapper.readTree(json);
 ~~~
 
-Truy cập field:
+Accessing fields:
 
 ~~~java
 String customerId = root.path("customerId").asText();
@@ -115,9 +115,9 @@ String eventType = root.path("eventType").asText();
 boolean consent = root.path("marketingConsent").asBoolean();
 ~~~
 
-path() trả về MissingNode khi property không tồn tại, vì vậy có thể gọi tiếp isMissingNode() mà không phải kiểm tra Java null trước.
+`path()` returns `MissingNode` when a property does not exist, so you can chain `isMissingNode()` without checking for Java `null` first.
 
-Nếu biết chắc root phải là object, kiểm tra kiểu node:
+If you are certain the root must be an object, check the node type:
 
 ~~~java
 if (!root.isObject()) {
@@ -127,11 +127,11 @@ if (!root.isObject()) {
 ObjectNode object = (ObjectNode) root;
 ~~~
 
-Không cast trực tiếp một JSON array hoặc scalar sang ObjectNode. Payload có root shape sai cần được xử lý như lỗi contract.
+Never cast a JSON array or scalar directly to `ObjectNode`. Payloads with the wrong root shape must be handled as contract errors.
 
-## 4. Khác nhau giữa get(), path(), has() và hasNonNull()
+## 4. Differences Between `get()`, `path()`, `has()`, and `hasNonNull()`
 
-Các API truy cập property có semantics khác nhau:
+Property access APIs have different semantics:
 
 ~~~java
 JsonNode root = mapper.readTree("""
@@ -142,14 +142,14 @@ JsonNode root = mapper.readTree("""
         """);
 ~~~
 
-| API | Property tồn tại có value | Property có explicit null | Property bị thiếu |
+| API | Property Present with Value | Property with Explicit Null | Property Missing |
 |---|---|---|---|
-| get(name) | Trả node | Trả NullNode | Trả Java null |
-| path(name) | Trả node | Trả NullNode | Trả MissingNode |
-| has(name) | true | true | false |
-| hasNonNull(name) | true | false | false |
+| `get(name)` | Returns node | Returns `NullNode` | Returns Java `null` |
+| `path(name)` | Returns node | Returns `NullNode` | Returns `MissingNode` |
+| `has(name)` | `true` | `true` | `false` |
+| `hasNonNull(name)` | `true` | `false` | `false` |
 
-Ví dụ:
+Example:
 
 ~~~java
 assertTrue(root.has("name"));
@@ -161,25 +161,25 @@ assertTrue(root.path("age").isMissingNode());
 assertTrue(root.path("nickname").isNull());
 ~~~
 
-Khi cần phân biệt missing và explicit null, không dùng riêng asText() hoặc asInt() làm phép kiểm tra presence. Những phương thức chuyển đổi có thể trả giá trị mặc định và làm hai trạng thái trông giống nhau.
+When distinguishing missing from explicit null, do not use `asText()` or `asInt()` alone as a presence check. Those conversion methods can return default values and make both states look identical.
 
-Ví dụ kiểm tra rõ:
+Explicit check example:
 
 ~~~java
 JsonNode nickname = root.get("nickname");
 
 if (nickname == null) {
-    // Property không xuất hiện.
+    // Property absent.
 } else if (nickname.isNull()) {
-    // Property xuất hiện với JSON null.
+    // Property present with JSON null.
 } else {
-    // Property có một giá trị cụ thể.
+    // Property has a concrete value.
 }
 ~~~
 
-## 5. Đọc field động mà không cần DTO cho toàn bộ payload
+## 5. Reading Dynamic Fields Without a DTO for the Entire Payload
 
-Tree model phù hợp khi chỉ một số field cần được xử lý:
+The tree model works well when only some fields need processing:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -194,22 +194,22 @@ if (metadata.isObject()) {
 }
 ~~~
 
-Ưu điểm là consumer không cần định nghĩa DTO cho mọi property. Producer có thể thêm field mà phần logic không sử dụng vẫn tiếp tục đọc được.
+The advantage is that consumers do not have to define a DTO for every property. Producers can add fields while logic that does not use them continues reading cleanly.
 
-Tuy nhiên, tree model không tự validation contract. Ứng dụng vẫn phải kiểm tra:
+However, the tree model does not automatically validate contracts. The application must still verify:
 
-- Root có phải object không.
-- Field bắt buộc có tồn tại không.
-- Field có đúng kiểu node không.
-- Number có nằm trong range không.
-- Array có số phần tử cho phép không.
-- Nested object có đủ cấu trúc cần thiết không.
+- Whether root is an object.
+- Whether required fields exist.
+- Whether fields have the right node types.
+- Whether numbers are within range.
+- Whether arrays stay within permitted element counts.
+- Whether nested objects have required structures.
 
-asInt() có thể trả default khi node không chuyển đổi được theo overload đang dùng. Nếu cần báo lỗi chính xác, kiểm tra isIntegralNumber() hoặc canConvertToInt() trước khi lấy giá trị.
+`asInt()` can return a default when a node cannot be converted under the used overload. If precise error reporting is required, check `isIntegralNumber()` or `canConvertToInt()` before extracting the value.
 
-## 6. Kiểm tra kiểu node trước khi chuyển đổi
+## 6. Checking Node Types Before Converting
 
-Không nên giả định field luôn có kiểu mong đợi:
+Do not assume a field always has the expected type:
 
 ~~~java
 JsonNode quantityNode = root.get("quantity");
@@ -229,7 +229,7 @@ if (!quantityNode.canConvertToInt()) {
 int quantity = quantityNode.intValue();
 ~~~
 
-Với string:
+For strings:
 
 ~~~java
 JsonNode nameNode = root.get("name");
@@ -241,7 +241,7 @@ if (nameNode == null || !nameNode.isTextual()) {
 String name = nameNode.textValue();
 ~~~
 
-Với boolean:
+For booleans:
 
 ~~~java
 JsonNode enabledNode = root.get("enabled");
@@ -253,11 +253,11 @@ if (enabledNode == null || !enabledNode.isBoolean()) {
 boolean enabled = enabledNode.booleanValue();
 ~~~
 
-Kiểm tra kiểu trước khi chuyển giúp phân biệt payload sai schema với giá trị mặc định. Đây là điểm quan trọng trong API nhận dữ liệu từ bên ngoài.
+Checking types before converting helps distinguish schema-invalid payloads from default values. This is critical in APIs receiving external data.
 
-## 7. Duyệt object và array
+## 7. Traversing Objects and Arrays
 
-Có thể duyệt các field chưa biết trước bằng fields():
+Unknown fields can be iterated using `fields()`:
 
 ~~~java
 ObjectNode object = (ObjectNode) root;
@@ -274,7 +274,7 @@ while (fields.hasNext()) {
 }
 ~~~
 
-Duyệt array bằng elements() hoặc vòng lặp:
+Traverse arrays using `elements()` or a loop:
 
 ~~~java
 JsonNode tags = root.path("tags");
@@ -288,11 +288,11 @@ if (tags.isArray()) {
 }
 ~~~
 
-Nếu một field có thể là array hoặc scalar theo dữ liệu thực tế, đừng âm thầm giả định. Hãy quy định contract hoặc hỗ trợ từng shape một cách tường minh.
+If a field can be either an array or a scalar in real data, do not assume one silently. Specify the contract or support each shape explicitly.
 
-## 8. Truy cập cấu trúc lồng nhau
+## 8. Accessing Nested Structures
 
-Có thể đi qua nhiều cấp bằng path():
+Multiple levels can be traversed using `path()`:
 
 ~~~java
 String city = root
@@ -302,7 +302,7 @@ String city = root
         .asText();
 ~~~
 
-Cách này tránh NullPointerException khi một cấp bị thiếu. Nhưng nếu field bắt buộc, cần kiểm tra MissingNode và node type thay vì nhận chuỗi rỗng/default:
+This avoids `NullPointerException` when an intermediate level is missing. However, for required fields, check `MissingNode` and node type instead of accepting an empty string/default:
 
 ~~~java
 JsonNode cityNode = root.path("customer")
@@ -316,11 +316,11 @@ if (!cityNode.isTextual()) {
 }
 ~~~
 
-Một path lồng sâu bị thiếu không tự động có nghĩa dữ liệu hợp lệ. path() giúp truy cập an toàn; validation vẫn là trách nhiệm của ứng dụng.
+A deeply nested missing path does not automatically imply valid data. `path()` provides safe traversal; validation remains the application's responsibility.
 
-## 9. Chuyển một phần cây JSON thành DTO
+## 9. Converting Part of a JSON Tree into a DTO
 
-Không nhất thiết phải xử lý toàn bộ payload bằng tree. Có thể đọc root tree, sau đó chuyển phần đã biết sang DTO bằng treeToValue():
+You do not have to process the entire payload as a tree. You can read the root tree and convert known parts into DTOs with `treeToValue()`:
 
 ~~~java
 public record CustomerData(
@@ -337,7 +337,7 @@ CustomerData customer = mapper.treeToValue(
 );
 ~~~
 
-Điều này hữu ích khi envelope chứa metadata động nhưng phần payload nghiệp vụ có schema ổn định:
+This is useful when an envelope holds dynamic metadata while the business payload has a stable schema:
 
 ~~~json
 {
@@ -354,11 +354,11 @@ CustomerData customer = mapper.treeToValue(
 }
 ~~~
 
-Có thể bind envelope hoặc từng phần độc lập. Hãy kiểm tra node trước khi chuyển; nếu customer bị thiếu hoặc không phải object, báo lỗi contract rõ ràng.
+You can bind the envelope or individual parts independently. Check the node before converting; if `customer` is missing or not an object, raise a clear contract error.
 
-## 10. Chuyển DTO thành cây JSON bằng valueToTree()
+## 10. Converting a DTO into a JSON Tree with `valueToTree()`
 
-Chiều ngược lại dùng valueToTree():
+The reverse direction uses `valueToTree()`:
 
 ~~~java
 CustomerData customer = new CustomerData(
@@ -369,7 +369,7 @@ CustomerData customer = new CustomerData(
 JsonNode tree = mapper.valueToTree(customer);
 ~~~
 
-Có thể thêm metadata vào object tree:
+Metadata can be added to an object tree:
 
 ~~~java
 ObjectNode root = mapper.createObjectNode();
@@ -379,29 +379,29 @@ root.put("schemaVersion", 2);
 root.set("customer", mapper.valueToTree(customer));
 ~~~
 
-valueToTree() sử dụng cơ chế serializer của mapper để tạo node tree. Vì vậy, annotation, naming strategy và custom serializer có thể ảnh hưởng kết quả. Nó không phải phép chuyển Java object sang cấu trúc phản chiếu field một cách độc lập với cấu hình Jackson.
+`valueToTree()` uses the mapper's serializer mechanisms to build the node tree. Therefore, annotations, naming strategies, and custom serializers can affect the output. It is not a field-reflection copy independent of Jackson configuration.
 
-Nếu cần kiểm tra chính xác output JSON, test tree được tạo bằng mapper production hoặc kiểm tra chuỗi JSON ở cấp contract.
+If you need to verify exact JSON output, test trees built with the production mapper or assert the JSON string at the contract level.
 
-## 11. Khác nhau giữa readTree(), treeToValue(), valueToTree() và convertValue()
+## 11. Differences Between `readTree()`, `treeToValue()`, `valueToTree()`, and `convertValue()`
 
-| API | Đầu vào | Đầu ra | Mục đích |
+| API | Input | Output | Purpose |
 |---|---|---|---|
-| readTree(json) | JSON text/bytes/stream | JsonNode | Parse JSON thành tree |
-| treeToValue(node, Type.class) | JSON tree | Java object | Bind một tree vào kiểu đích |
-| valueToTree(value) | Java object | JsonNode | Tạo tree qua serializer |
-| convertValue(value, Type.class) | Java value hoặc tree | Java target type | Chuyển kiểu trong bộ máy databind |
+| `readTree(json)` | JSON text/bytes/stream | `JsonNode` | Parse JSON into a tree |
+| `treeToValue(node, Type.class)` | JSON tree | Java object | Bind a tree to a target type |
+| `valueToTree(value)` | Java object | `JsonNode` | Build a tree via serializer |
+| `convertValue(value, Type.class)` | Java value or tree | Java target type | Convert types inside databind |
 
-readTree() thực sự parse tài liệu JSON. convertValue() không nên được dùng như cách parse một Java String chứa JSON; String đó là giá trị string cần chuyển đổi, không phải tài liệu JSON cần đọc.
+`readTree()` actually parses a JSON document. `convertValue()` must not be used as a way to parse a Java `String` containing JSON; that `String` is treated as a string value to convert, not a JSON document to parse.
 
-Ví dụ đúng:
+Correct example:
 
 ~~~java
 JsonNode tree = mapper.readTree(json);
 CustomerData customer = mapper.treeToValue(tree, CustomerData.class);
 ~~~
 
-Ví dụ khác:
+Another example:
 
 ~~~java
 CustomerData customer = mapper.convertValue(
@@ -410,11 +410,11 @@ CustomerData customer = mapper.convertValue(
 );
 ~~~
 
-Hãy chọn API theo bản chất dữ liệu đầu vào. Nếu đầu vào là JSON document, parse bằng readTree() hoặc readValue().
+Pick the API matching the nature of the input data. If the input is a JSON document, parse with `readTree()` or `readValue()`.
 
-## 12. Bỏ qua field chưa nhận diện bằng JsonIgnoreProperties
+## 12. Ignoring Unrecognized Fields with `@JsonIgnoreProperties`
 
-Nếu consumer chỉ cần field đã biết và chấp nhận mất phần mở rộng, có thể dùng:
+If the consumer only needs known fields and accepts losing extensions, you can use:
 
 ~~~java
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -424,7 +424,7 @@ public record CustomerEvent(
 ) {}
 ~~~
 
-Với JSON:
+With JSON:
 
 ~~~json
 {
@@ -434,9 +434,9 @@ Với JSON:
 }
 ~~~
 
-Jackson có thể bind hai field đã biết và bỏ qua futureFlag.
+Jackson can bind the two known fields and discard `futureFlag`.
 
-Có thể cấu hình feature ở mapper:
+This feature can also be configured on the mapper:
 
 ~~~java
 mapper.disable(
@@ -444,13 +444,13 @@ mapper.disable(
 );
 ~~~
 
-Annotation áp dụng theo class; feature trên mapper ảnh hưởng rộng hơn. Hãy cân nhắc phạm vi trước khi thay đổi.
+The annotation applies per class; the mapper feature has broader scope. Consider the impact range before changing it.
 
-**Bỏ qua không đồng nghĩa giữ lại.** Sau khi deserialize thành DTO không có property hoặc extension map, dữ liệu futureFlag đã mất. Nếu serialize DTO đó trở lại, field này không tự xuất hiện.
+**Ignoring is not preserving.** Once deserialized into a DTO lacking the property or an extension map, `futureFlag` is lost. If that DTO is serialized again, the field will not reappear.
 
-## 13. Thu thập field lạ bằng JsonAnySetter
+## 13. Capturing Unknown Fields with `@JsonAnySetter`
 
-Nếu cần giữ field chưa nhận diện, dùng JsonAnySetter để nhận tên property và node value:
+If unrecognized fields must be preserved, use `@JsonAnySetter` to receive property names and node values:
 
 ~~~java
 public class CustomerEvent {
@@ -487,7 +487,7 @@ public class CustomerEvent {
 }
 ~~~
 
-Khi Jackson gặp property không ánh xạ tới property đã biết, method addExtension() nhận tên và giá trị của nó.
+When Jackson encounters a property not mapped to any known property, `addExtension()` receives its name and value.
 
 JSON:
 
@@ -504,17 +504,17 @@ JSON:
 }
 ~~~
 
-Sau deserialize, map extensions có thể chứa:
+After deserialization, the `extensions` map can contain:
 
-- preferredLanguage là TextNode.
-- marketingConsent là BooleanNode.
-- futureMetadata là ObjectNode với cấu trúc lồng nhau.
+- `preferredLanguage` as `TextNode`.
+- `marketingConsent` as `BooleanNode`.
+- `futureMetadata` as `ObjectNode` with nested structure.
 
-Dùng JsonNode giúp giữ được cấu trúc và kiểu JSON của extension. Nếu dùng Map<String, Object>, Jackson sẽ tạo các kiểu Java tổng quát như Map, List, String, Boolean và Number; vẫn linh hoạt nhưng cần cẩn thận khi xử lý kiểu số và chuyển đổi tiếp.
+Using `JsonNode` preserves the extension's JSON structure and types. Using `Map<String, Object>` makes Jackson create generic Java types such as `Map`, `List`, `String`, `Boolean`, and `Number`; this stays flexible but requires care with numeric types and downstream conversions.
 
-## 14. Xuất lại extension bằng JsonAnyGetter
+## 14. Re-Emitting Extensions with `@JsonAnyGetter`
 
-JsonAnySetter thu thập field; JsonAnyGetter đưa map trở lại thành các property JSON ở cấp object:
+`@JsonAnySetter` captures fields; `@JsonAnyGetter` writes the map back out as JSON properties at the object level:
 
 ~~~java
 @JsonAnyGetter
@@ -523,7 +523,7 @@ public Map<String, JsonNode> anyProperties() {
 }
 ~~~
 
-Có thể bổ sung method này vào class ở phần trước. Khi serialize, các entry trong extensions được ghi như property cùng cấp với customerId và eventType.
+This method can be added to the class from the previous section. During serialization, entries in `extensions` are written as properties at the same level as `customerId` and `eventType`.
 
 Round-trip:
 
@@ -534,7 +534,7 @@ String output = mapper.writeValueAsString(event);
 JsonNode restoredTree = mapper.readTree(output);
 ~~~
 
-Test field mở rộng:
+Testing extension fields:
 
 ~~~java
 assertEquals("vi", restoredTree.path("preferredLanguage").asText());
@@ -547,29 +547,29 @@ assertEquals(
 );
 ~~~
 
-Đây là cách hữu ích cho event forward-compatible hoặc một service đóng vai trò trung gian.
+This is useful for forward-compatible events or services acting as intermediaries.
 
-## 15. JsonAnySetter và JsonAnyGetter không phải cơ chế giữ nguyên byte JSON
+## 15. `@JsonAnySetter` and `@JsonAnyGetter` Do Not Preserve Raw JSON Bytes
 
-Khi parse rồi serialize lại, Jackson tái tạo JSON từ cấu trúc dữ liệu. Những thông tin lexical sau có thể thay đổi:
+When parsing and re-serializing, Jackson reconstructs JSON from the data structure. The following lexical details can change:
 
-- Khoảng trắng và xuống dòng.
+- Whitespace and line breaks.
 - Indentation/pretty printing.
-- Thứ tự property object.
-- Cách viết escape của string.
-- Cách biểu diễn số, ví dụ 1.0 và 1.00.
-- Dạng exponent của number.
-- Dấu cách quanh dấu hai chấm và dấu phẩy.
+- Object property order.
+- String escaping style.
+- Number representation, e.g., `1.0` vs. `1.00`.
+- Exponential notation for numbers.
+- Spacing around colons and commas.
 
-Tree model giữ ý nghĩa dữ liệu theo cách Jackson parse, không giữ nguyên mọi ký tự của tài liệu gốc.
+The tree model preserves data semantics as parsed by Jackson, not every character of the original document.
 
-Nếu cần lưu nguyên văn payload để audit, ký số, đối chiếu chữ ký hoặc chuyển tiếp byte-for-byte, hãy lưu thêm raw request body/byte array theo chính sách phù hợp. Không dùng serialize lại một JsonNode như bằng chứng rằng chuỗi ban đầu được bảo toàn.
+If you must retain verbatim payloads for auditing, digital signatures, signature verification, or byte-for-byte forwarding, store the raw request body/byte array separately per an appropriate policy. Never rely on re-serializing a `JsonNode` as proof that the original text was preserved.
 
-## 16. Unknown fields lồng nhau cần được xử lý ở đúng cấp
+## 16. Nested Unknown Fields Must Be Handled at the Right Level
 
-JsonAnySetter trên DTO ngoài chỉ nhận unknown properties trực tiếp của object đó. Nó không tự động thu thập field lạ bên trong mọi nested DTO.
+`@JsonAnySetter` on an outer DTO only captures unknown properties directly on that object. It does not automatically collect unknown fields inside nested DTOs.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -581,9 +581,9 @@ Ví dụ:
 }
 ~~~
 
-Nếu address được bind thành một class Address có schema cố định và không có any-setter, districtCode vẫn chịu chính sách unknown-property của Address.
+If `address` binds to an `Address` class with a fixed schema and no any-setter, `districtCode` still follows `Address`'s unknown-property policy.
 
-Muốn giữ field lạ ở nested object, class nested cũng cần extension map/any-setter:
+To preserve unknown fields on nested objects, the nested class also needs an extension map/any-setter:
 
 ~~~java
 public class Address {
@@ -612,11 +612,11 @@ public class Address {
 }
 ~~~
 
-Hoặc giữ toàn bộ address dưới dạng JsonNode nếu consumer chưa cần bind nested structure thành DTO.
+Or keep `address` entirely as a `JsonNode` if the consumer does not yet need to bind the nested structure to a DTO.
 
-## 17. Dùng DTO cho phần ổn định, JsonNode cho phần mở rộng
+## 17. Use DTOs for Stable Parts, `JsonNode` for Extensible Parts
 
-Một pattern phổ biến là envelope có các field cốt lõi và payload mở rộng:
+A common pattern is an envelope with core fields and an extensible payload:
 
 ~~~java
 public class IntegrationEvent {
@@ -629,7 +629,7 @@ public class IntegrationEvent {
 }
 ~~~
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {
@@ -646,19 +646,19 @@ Ví dụ JSON:
 }
 ~~~
 
-Consumer có thể:
+The consumer can:
 
-1. Bind eventId, eventType và schemaVersion thành kiểu rõ ràng.
-2. Giữ data dưới dạng JsonNode.
-3. Kiểm tra eventType/schemaVersion.
-4. Chuyển các field đã biết thành DTO nếu cần.
-5. Giữ lại field chưa biết để chuyển tiếp hoặc lưu trữ.
+1. Bind `eventId`, `eventType`, and `schemaVersion` into explicit types.
+2. Keep `data` as a `JsonNode`.
+3. Inspect `eventType`/`schemaVersion`.
+4. Convert known fields into DTOs if needed.
+5. Keep unknown fields for forwarding or storage.
 
-Cách này tránh phải tạo một DTO thay đổi liên tục cho mọi biến thể payload.
+This avoids constantly modifying a DTO for every payload variant.
 
-## 18. Kết hợp extension map với các field đã biết
+## 18. Combining an Extension Map with Known Fields
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ~~~java
 public class CustomerEvent {
@@ -695,7 +695,7 @@ public class CustomerEvent {
 }
 ~~~
 
-Với payload:
+With payload:
 
 ~~~json
 {
@@ -708,7 +708,7 @@ Với payload:
 }
 ~~~
 
-Code xử lý extension:
+Code handling the extension:
 
 ~~~java
 CustomerEvent event = mapper.readValue(json, CustomerEvent.class);
@@ -725,13 +725,13 @@ if (newFeature != null && newFeature.isObject()) {
 }
 ~~~
 
-Consumer chỉ diễn giải extension khi biết ý nghĩa của nó. Những extension khác vẫn được giữ lại để serialize hoặc chuyển tiếp.
+The consumer interprets extensions only when it understands their meaning. Other extensions stay preserved for serialization or forwarding.
 
-## 19. Bảo vệ tên property đã biết và tránh xung đột
+## 19. Protecting Known Property Names and Avoiding Collisions
 
-Extension map không nên được dùng để ghi đè field cốt lõi. Cần định nghĩa rõ namespace và kiểm tra tên.
+An extension map should not be able to override core fields. Define clear namespaces and validate names.
 
-Ví dụ không cho phép extension dùng các tên reserved:
+Example disallowing reserved names in extensions:
 
 ~~~java
 private static final Set<String> RESERVED =
@@ -749,15 +749,15 @@ public void captureUnknown(String name, JsonNode value) {
 }
 ~~~
 
-Thông thường Jackson đã nhận diện known property trước khi gọi any-setter. Tuy nhiên, reserved-name check vẫn hữu ích khi extension map được tạo từ nguồn khác, được cập nhật thủ công hoặc được merge từ nhiều object.
+Normally Jackson recognizes known properties before calling the any-setter. However, reserved-name checks remain useful when extension maps are constructed from other sources, updated manually, or merged across objects.
 
-Khi serialize, JsonAnyGetter xuất entry map thành property cùng cấp. Nếu map chứa tên trùng với property chuẩn, output có thể tạo JSON có duplicate key hoặc gây hành vi khó đoán ở consumer. Hãy bảo vệ invariant này trong model và test.
+During serialization, `@JsonAnyGetter` emits map entries as sibling properties. If the map holds a key matching a standard property, output can produce duplicate JSON keys or unpredictable consumer behavior. Protect this invariant in models and tests.
 
-Nếu producer hỗ trợ extension có namespace, có thể đặt chúng dưới một property rõ ràng như extensions hoặc metadata thay vì đưa tất cả vào root. Cách đó giảm nguy cơ va chạm với field tương lai.
+If producers support namespaced extensions, place them under an explicit property like `extensions` or `metadata` rather than placing everything at root. That reduces collision risk with future fields.
 
-## 20. Chỉ giữ extension được cho phép
+## 20. Preserving Only Permitted Extensions
 
-Giữ mọi field lạ là hữu ích cho forward compatibility nhưng có thể làm consumer lưu hoặc phát lại dữ liệu không mong muốn. Nếu payload đến từ nguồn không tin cậy, có thể dùng allowlist:
+Keeping every unknown field helps forward compatibility but can cause consumers to store or replay unwanted data. If payloads come from untrusted sources, an allowlist can be used:
 
 ~~~java
 private static final Set<String> ALLOWED_EXTENSIONS =
@@ -775,29 +775,29 @@ public void captureUnknown(String name, JsonNode value) {
 }
 ~~~
 
-Có hai chính sách khác nhau:
+There are two distinct policies:
 
-- **Preserve all:** giữ mọi unknown field, phù hợp proxy/event relay cần forward dữ liệu.
-- **Allowlist:** chỉ giữ các extension đã được chấp thuận, phù hợp domain boundary cần kiểm soát.
+- **Preserve all:** retain all unknown fields, suitable for proxies/event relays forwarding data.
+- **Allowlist:** retain only approved extensions, suitable for controlled domain boundaries.
 
-Nếu muốn bỏ qua extension không được phép, hãy ghi nhận quyết định đó rõ ràng và không nhầm nó với preserve.
+If you choose to ignore disallowed extensions, document that decision clearly and do not confuse it with preserving.
 
-## 21. Giới hạn kích thước và độ sâu của dữ liệu mở rộng
+## 21. Limiting Size and Depth of Extensible Data
 
-Unknown field có thể chứa object hoặc array rất lớn. Việc giữ toàn bộ tree có thể làm tăng memory và tạo bề mặt tấn công.
+Unknown fields can contain huge objects or arrays. Retaining the full tree can increase memory usage and widen the attack surface.
 
-Các giới hạn cần cân nhắc:
+Limits to consider:
 
-- Kích thước HTTP body tối đa.
-- Số lượng property ở mỗi object.
-- Số phần tử array.
-- Độ sâu nesting.
-- Độ dài string.
-- Kích thước number và precision.
-- Số lượng extension được giữ.
-- Thời gian xử lý và số lượng message đồng thời.
+- Maximum HTTP body size.
+- Property count per object.
+- Array element count.
+- Nesting depth.
+- String length.
+- Number length and precision.
+- Count of retained extensions.
+- Processing time and concurrent message volume.
 
-Có thể kiểm tra kích thước extension sau parse:
+Extension count can be checked after parsing:
 
 ~~~java
 if (event.unknownProperties().size() > 50) {
@@ -807,15 +807,15 @@ if (event.unknownProperties().size() > 50) {
 }
 ~~~
 
-Với giới hạn parser-level, Jackson có StreamReadConstraints ở các version hỗ trợ. Cấu hình cụ thể phụ thuộc version Core; hãy kiểm tra API tương ứng của dependency đang dùng. Giới hạn HTTP body ở web server cũng cần được cấu hình riêng.
+For parser-level limits, Jackson offers `StreamReadConstraints` in supported versions. Specific configuration depends on the Core version; check the API of your dependency. Web server HTTP body limits must also be configured separately.
 
-Không nên parse một payload không giới hạn chỉ vì field lạ được lưu dưới dạng JsonNode.
+Never parse an unbounded payload just because unknown fields are stored as `JsonNode`.
 
-## 22. Xử lý null, missing và extension rỗng
+## 22. Handling Null, Missing, and Empty Extensions
 
-Với any-setter, một property có mặt với JSON null vẫn là một property đã được gửi. Giá trị nhận được là NullNode, không phải Java null trong cách truy cập tree thông thường.
+With an any-setter, a property present with JSON `null` is still a sent property. The received value is `NullNode`, not Java `null` in standard tree access.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -823,7 +823,7 @@ Ví dụ:
 }
 ~~~
 
-Sau khi lưu:
+After storing:
 
 ~~~java
 JsonNode futureFlag = event.unknownProperties().get("futureFlag");
@@ -832,26 +832,26 @@ assertNotNull(futureFlag);
 assertTrue(futureFlag.isNull());
 ~~~
 
-Nếu property không xuất hiện, map không có key:
+If the property is absent, the map lacks the key:
 
 ~~~java
 assertFalse(event.unknownProperties().containsKey("futureFlag"));
 ~~~
 
-Không dùng Map.get() một mình để phân biệt missing với giá trị Java null nếu map cho phép null reference. Với JsonNode extension, nên giữ NullNode cho JSON null và không đưa Java null vào map.
+Do not use `Map.get()` alone to distinguish missing from Java `null` values if the map allows null references. For `JsonNode` extensions, store `NullNode` for JSON null and never put Java `null` into the map.
 
-Các trạng thái sau khác nhau:
+These states differ:
 
-| Payload | Map extension |
+| Payload | Extension Map |
 |---|---|
-| Không có futureFlag | Không có key |
-| futureFlag: null | Có key, value là NullNode |
-| futureFlag: false | Có key, value là BooleanNode(false) |
-| futureFlag: {} | Có key, value là ObjectNode rỗng |
+| `futureFlag` absent | Key absent |
+| `futureFlag: null` | Key present, value is `NullNode` |
+| `futureFlag: false` | Key present, value is `BooleanNode(false)` |
+| `futureFlag: {}` | Key present, value is empty `ObjectNode` |
 
-## 23. Chỉnh sửa tree an toàn
+## 23. Modifying Trees Safely
 
-ObjectNode và ArrayNode là container mutable. Có thể thêm, thay thế hoặc xóa property:
+`ObjectNode` and `ArrayNode` are mutable containers. Properties can be added, replaced, or removed:
 
 ~~~java
 ObjectNode root = (ObjectNode) mapper.readTree(json);
@@ -864,9 +864,9 @@ ObjectNode metadata = root.withObject("metadata");
 metadata.put("consumerVersion", "2.1");
 ~~~
 
-Các helper như withObject() có thể phụ thuộc version Jackson; nếu project dùng version khác, có thể kiểm tra node trước rồi tạo/set ObjectNode tường minh.
+Helpers like `withObject()` may depend on Jackson version; if your project uses another version, inspect the node first and explicitly create/set an `ObjectNode`.
 
-Ví dụ không phụ thuộc helper:
+Version-independent example:
 
 ~~~java
 JsonNode existing = root.get("metadata");
@@ -886,18 +886,18 @@ if (existing == null) {
 metadata.put("consumerVersion", "2.1");
 ~~~
 
-Nếu cần giữ nguyên cây ban đầu, tạo bản sao trước khi sửa:
+If you need to keep the original tree intact, copy before mutating:
 
 ~~~java
 ObjectNode copy = root.deepCopy();
 copy.put("processed", true);
 ~~~
 
-deepCopy() quan trọng khi container lồng nhau vì copy nông có thể vẫn chia sẻ node con có thể thay đổi.
+`deepCopy()` matters for nested containers because a shallow copy can still share mutable child nodes.
 
-## 24. Merge extension từ nhiều nguồn
+## 24. Merging Extensions from Multiple Sources
 
-Khi kết hợp dữ liệu, cần quy định xung đột key. Ví dụ, tree incoming có thể được merge vào target:
+When combining data, define key collision rules. For instance, an incoming tree can be merged into a target:
 
 ~~~java
 ObjectNode target = mapper.createObjectNode();
@@ -915,21 +915,21 @@ incoming.fields().forEachRemaining(entry ->
 );
 ~~~
 
-Trong ví dụ, field trùng tên trong incoming sẽ thay thế field cùng tên trong target nếu có. Đó là một chính sách overwrite, không phải quy tắc merge mặc định đúng cho mọi ứng dụng.
+In this example, matching keys in `incoming` overwrite matching keys in `target` if present. That is an overwrite policy, not a universally right merge rule for every application.
 
-Có thể chọn:
+You can choose:
 
-- Existing wins: không ghi đè field đã có.
-- Incoming wins: dữ liệu mới ghi đè.
-- Reject collision: báo lỗi khi trùng.
-- Recursive merge: merge object lồng nhau theo quy tắc được định nghĩa.
-- Keep both: đưa extension vào namespace riêng.
+- Existing wins: do not overwrite existing fields.
+- Incoming wins: new data overwrites.
+- Reject collision: throw an error on duplicates.
+- Recursive merge: merge nested objects according to defined rules.
+- Keep both: put extensions into separate namespaces.
 
-Đừng dùng setAll() hoặc vòng lặp merge mà không xác định collision semantics. Với dữ liệu nghiệp vụ, overwrite im lặng có thể làm thay đổi ý nghĩa event.
+Do not call `setAll()` or run merge loops without defining collision semantics. With business data, silent overwrites can change an event's meaning.
 
-## 25. Unknown property ở cấp top-level và nested object
+## 25. Unknown Properties at Top-Level vs. Nested Objects
 
-Một DTO có any-setter ở root chỉ giữ field lạ trực tiếp ở root. Nếu JSON có cấu trúc:
+A DTO with an any-setter at the root only captures unknown fields directly at the root. If JSON has the structure:
 
 ~~~json
 {
@@ -941,9 +941,9 @@ Một DTO có any-setter ở root chỉ giữ field lạ trực tiếp ở root.
 }
 ~~~
 
-và customer là DTO riêng, newCustomerTier cần được giữ bởi DTO customer hoặc được giữ dưới dạng JsonNode. Any-setter ở EventEnvelope không thể nhận field bên trong customer.
+and `customer` is a separate DTO, `newCustomerTier` must be captured by the `customer` DTO or kept as a `JsonNode`. An any-setter on `EventEnvelope` cannot capture fields inside `customer`.
 
-Một cách thiết kế là:
+One design option is:
 
 ~~~java
 public class EventEnvelope {
@@ -954,11 +954,11 @@ public class EventEnvelope {
 }
 ~~~
 
-Sau đó xử lý field đã biết từ customer tree hoặc chuyển node thành DTO có extension map. Chọn một điểm giữ dữ liệu rõ ràng thay vì mong đợi any-setter ở root bắt toàn bộ cây đệ quy.
+Then extract known fields from the `customer` tree or convert the node into a DTO that has an extension map. Choose an explicit retention boundary instead of expecting a root any-setter to catch the entire tree recursively.
 
-## 26. Giữ trường chưa biết khi đổi schema version
+## 26. Preserving Unknown Fields Across Schema Version Changes
 
-Một envelope có version giúp chọn logic đọc:
+A versioned envelope guides reading logic:
 
 ~~~java
 public record EventEnvelope(
@@ -968,7 +968,7 @@ public record EventEnvelope(
 ) {}
 ~~~
 
-Ví dụ payload:
+Example payload:
 
 ~~~json
 {
@@ -982,15 +982,15 @@ Ví dụ payload:
 }
 ~~~
 
-Consumer mới có thể:
+A newer consumer can:
 
-1. Parse envelope.
-2. Kiểm tra schemaVersion.
-3. Chuyển các field đã biết từ data sang model hiện tại.
-4. Giữ các field chưa nhận diện trong extension map.
-5. Ghi ra schema mới hoặc forward payload theo chính sách.
+1. Parse the envelope.
+2. Inspect `schemaVersion`.
+3. Transform known fields from `data` into the current model.
+4. Keep unrecognized fields in an extension map.
+5. Write out the new schema or forward the payload per policy.
 
-Migration nên là bước rõ ràng:
+Migration should be an explicit step:
 
 ~~~java
 ObjectNode data = (ObjectNode) envelope.data().deepCopy();
@@ -1007,13 +1007,13 @@ CurrentCustomer customer =
         mapper.treeToValue(data, CurrentCustomer.class);
 ~~~
 
-Nếu CurrentCustomer cần giữ field lạ, nó phải có any-setter hoặc một property extension phù hợp. Nếu không, bước treeToValue có thể bỏ hoặc từ chối các field còn lại tùy cấu hình.
+If `CurrentCustomer` must retain unknown fields, it needs an any-setter or an appropriate extension property. Otherwise, `treeToValue` may drop or reject remaining fields depending on configuration.
 
-Không nên đổi schema version mà không định nghĩa cách giữ, chuyển hoặc loại bỏ field cũ.
+Do not bump schema versions without defining how old fields are kept, migrated, or removed.
 
-## 27. JsonAlias khác với giữ unknown fields
+## 27. `@JsonAlias` vs. Preserving Unknown Fields
 
-JsonAlias cho phép một property đã biết nhận nhiều tên input:
+`@JsonAlias` allows a known property to accept multiple input names:
 
 ~~~java
 public class Customer {
@@ -1025,27 +1025,27 @@ public class Customer {
 }
 ~~~
 
-Jackson có thể đọc displayName, name hoặc full_name vào cùng một property. Khi serialize, tên chính là displayName.
+Jackson can read `displayName`, `name`, or `full_name` into the same property. When serializing, the canonical name is `displayName`.
 
-Alias chỉ giải quyết các tên cũ đã biết trước. Nó không lưu mọi property lạ tùy ý. Nếu muốn giữ newFieldFromProducer, cần extension map hoặc tree model.
+Aliases only handle known legacy names in advance. They do not capture arbitrary unknown properties. To retain `newFieldFromProducer`, an extension map or tree model is required.
 
-Có thể kết hợp alias với any-setter: tên alias được nhận diện như property đã biết, còn field khác đi vào extension map.
+Aliases can be combined with an any-setter: aliased names are recognized as known properties, while other fields go into the extension map.
 
-## 28. JsonIgnoreProperties khác với JsonAnySetter
+## 28. `@JsonIgnoreProperties` vs. `@JsonAnySetter`
 
-| Cơ chế | Field lạ có làm lỗi không? | Field lạ có được giữ không? |
+| Mechanism | Do Unknown Fields Fail? | Are Unknown Fields Preserved? |
 |---|---|---|
-| Strict unknown handling | Có thể bị từ chối | Không |
-| JsonIgnoreProperties(ignoreUnknown = true) | Không | Không, bị bỏ |
-| FAIL_ON_UNKNOWN_PROPERTIES = false | Không | Không, bị bỏ |
-| JsonAnySetter lưu vào map/tree | Không nếu setter xử lý thành công | Có |
-| Đọc toàn bộ thành JsonNode | Không cần DTO để nhận field | Có, trong tree |
+| Strict unknown handling | Can be rejected | No |
+| `JsonIgnoreProperties(ignoreUnknown = true)` | No | No, discarded |
+| `FAIL_ON_UNKNOWN_PROPERTIES = false` | No | No, discarded |
+| `JsonAnySetter` storing into map/tree | No, if setter succeeds | Yes |
+| Reading everything into `JsonNode` | No DTO needed to accept fields | Yes, in tree |
 
-Nếu consumer chỉ cần một vài field và không bao giờ serialize lại payload, ignore unknown có thể đủ. Nếu consumer phải làm proxy, lưu event, audit hoặc forward đến hệ thống khác, preserve thường cần thiết.
+If the consumer only needs a few fields and never re-serializes the payload, ignoring unknowns may suffice. If the consumer acts as a proxy, stores events, audits, or forwards to other systems, preserving is usually required.
 
-## 29. Duplicate JSON property cần chính sách riêng
+## 29. Duplicate JSON Properties Need a Dedicated Policy
 
-JSON object thông thường được kỳ vọng có tên property duy nhất, nhưng một số payload có thể chứa duplicate key:
+Standard JSON objects are expected to have unique property names, though some payloads may contain duplicate keys:
 
 ~~~json
 {
@@ -1054,9 +1054,9 @@ JSON object thông thường được kỳ vọng có tên property duy nhất, 
 }
 ~~~
 
-Nhiều parser mặc định sẽ giữ một giá trị theo hành vi xử lý duplicate của parser, thường là giá trị xuất hiện sau. Sau khi parse thành tree, thông tin về việc key từng xuất hiện nhiều lần có thể đã mất.
+Many parsers default to keeping one value according to their duplicate handling, typically the later occurrence. Once parsed into a tree, information that the key appeared multiple times may be lost.
 
-Nếu duplicate key là vấn đề an toàn hoặc tính đúng đắn, bật strict duplicate detection ở parser factory phù hợp với Jackson version:
+If duplicate keys pose a security or correctness issue, enable strict duplicate detection on the parser factory per your Jackson version:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -1067,13 +1067,13 @@ ObjectMapper strictMapper = JsonMapper.builder(factory)
         .build();
 ~~~
 
-API builder cụ thể phụ thuộc Jackson Core version. Hãy dùng API của version project đang quản lý.
+Exact builder APIs depend on the Jackson Core version. Use the API from your project's managed version.
 
-Không thể phát hiện duplicate key bằng cách kiểm tra ObjectNode sau khi parse nếu parser đã hợp nhất các key trùng. Việc phát hiện phải diễn ra trong lúc parse.
+Duplicate keys cannot be detected by inspecting an `ObjectNode` after parsing if the parser already merged duplicates. Detection must happen during parsing.
 
-## 30. Tree model không giữ nguyên mọi đặc tính lexical của number
+## 30. The Tree Model Does Not Preserve All Number Lexical Characteristics
 
-Một JSON number có thể viết theo nhiều dạng:
+A JSON number can be written in multiple forms:
 
 ~~~json
 {
@@ -1083,28 +1083,28 @@ Một JSON number có thể viết theo nhiều dạng:
 }
 ~~~
 
-Các giá trị có thể mang ý nghĩa số học tương đương nhưng cách viết lexical khác nhau. Khi parse thành node và serialize lại, Jackson có thể ghi ra một representation khác.
+These values may have equivalent numeric meanings yet different lexical representations. When parsed into nodes and re-serialized, Jackson may emit a different representation.
 
-Nếu scale của decimal có ý nghĩa nghiệp vụ, dùng BigDecimal và cấu hình/test precision phù hợp. Nếu phải giữ nguyên token number gốc để ký số hoặc audit byte-level, tree model không đủ; cần giữ raw payload hoặc token representation thích hợp.
+If decimal scale carries business meaning, use `BigDecimal` and configure/test precision appropriately. If original number tokens must be preserved verbatim for signatures or byte-level auditing, the tree model is insufficient; retain the raw payload or an appropriate token representation.
 
-Không so sánh số tiền bằng double nếu yêu cầu precision chính xác. Dùng BigDecimal cho decimal nghiệp vụ và test scale/rounding theo contract.
+Never compare monetary amounts using `double` if exact precision is required. Use `BigDecimal` for business decimals and test scale/rounding per contract.
 
-## 31. Kiểm soát polymorphic type và dữ liệu không tin cậy
+## 31. Controlling Polymorphic Types and Untrusted Data
 
-Field lạ đôi khi chứa discriminator hoặc metadata liên quan subtype. Không nên bật default typing rộng chỉ để deserialize được một payload có type name chưa biết.
+Unknown fields sometimes contain subtype discriminators or metadata. Never enable broad default typing just to deserialize payloads carrying unknown type names.
 
-Với dữ liệu không tin cậy:
+For untrusted data:
 
-- Dùng subtype allowlist rõ ràng.
-- Dùng logical type id thay vì class name tùy ý khi có thể.
-- Từ chối type id không được hỗ trợ theo contract.
-- Không nạp class theo tên do payload gửi lên.
-- Giới hạn kích thước/depth của JSON.
-- Validate extension trước khi dùng trong logic nhạy cảm.
+- Use an explicit subtype allowlist.
+- Use logical type IDs instead of arbitrary class names whenever possible.
+- Reject unsupported type IDs per contract.
+- Never load classes by payload-supplied names.
+- Limit JSON size/depth.
+- Validate extensions before using them in sensitive logic.
 
-Unknown field được giữ trong JsonNode không nên tự động được diễn giải thành class Java. Chỉ chuyển sang DTO/subtype đã được ứng dụng cho phép.
+Unknown fields stored in a `JsonNode` must not be automatically interpreted into Java classes. Only convert to DTOs/subtypes permitted by the application.
 
-## 32. Ví dụ hoàn chỉnh: đọc DTO, giữ extension và ghi lại
+## 32. Complete Example: Reading a DTO, Preserving Extensions, and Re-Writing
 
 Model:
 
@@ -1144,7 +1144,7 @@ public class CustomerEvent {
 }
 ~~~
 
-Mapper và payload:
+Mapper and payload:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -1171,7 +1171,7 @@ String output = mapper.writeValueAsString(event);
 JsonNode result = mapper.readTree(output);
 ~~~
 
-Kiểm tra extension:
+Verifying extensions:
 
 ~~~java
 assertEquals("vi", result.path("preferredLanguage").asText());
@@ -1185,11 +1185,11 @@ assertEquals(
 );
 ~~~
 
-Consumer có thể cập nhật field đã biết trong khi vẫn giữ cấu trúc field chưa nhận diện. Output là JSON tương đương về dữ liệu, không nhất thiết giống nguyên văn input.
+The consumer can update known fields while preserving unknown field structures. Output is data-equivalent JSON, not necessarily identical to the raw input text.
 
-## 33. Test tree access cho missing, null và value
+## 33. Testing Tree Access for Missing, Null, and Value
 
-Một test nên khóa rõ ba trạng thái:
+A test should lock down all three states:
 
 ~~~java
 class JsonTreePresenceTest {
@@ -1220,11 +1220,11 @@ class JsonTreePresenceTest {
 }
 ~~~
 
-Test này hữu ích cho PATCH, extension map và schema migration. Không dùng asText() một mình để quyết định property có xuất hiện hay không.
+This test is valuable for PATCH, extension maps, and schema migrations. Do not use `asText()` alone to decide whether a property was present.
 
-## 34. Test JsonAnySetter giữ field lạ
+## 34. Testing `@JsonAnySetter` Preserving Unknown Fields
 
-Test model:
+Model test:
 
 ~~~java
 @Test
@@ -1262,11 +1262,11 @@ void capturesAndReemitsUnknownFields() throws Exception {
 }
 ~~~
 
-Test này xác nhận cả bước thu thập lẫn serialize lại. Nếu chỉ assert DTO được tạo thành công, test chưa chứng minh field lạ được giữ.
+This test verifies both capturing and re-serializing. Asserting only that the DTO deserialized without error does not prove unknown fields were retained.
 
-## 35. Test ignore unknown để xác nhận dữ liệu bị loại có chủ đích
+## 35. Testing `ignoreUnknown` to Confirm Intentional Discarding
 
-Nếu model dùng JsonIgnoreProperties(ignoreUnknown = true), test nên ghi rõ rằng unknown property không xuất hiện lại:
+If a model uses `@JsonIgnoreProperties(ignoreUnknown = true)`, tests should document that unknown properties do not reappear:
 
 ~~~java
 @Test
@@ -1288,11 +1288,11 @@ void ignoresUnknownFieldsWhenConfiguredToDiscardThem() throws Exception {
 }
 ~~~
 
-Tên test thể hiện rõ chính sách discard. Nếu sau này yêu cầu chuyển tiếp dữ liệu, đổi model sang extension map và cập nhật contract test.
+The test name clearly states the discard policy. If forwarding data becomes a requirement later, switch the model to an extension map and update contract tests.
 
-## 36. Test unknown field ở nested DTO
+## 36. Testing Unknown Fields in Nested DTOs
 
-Ví dụ nested model cũng có extension map:
+Example where the nested model also has an extension map:
 
 ~~~java
 @Test
@@ -1320,11 +1320,11 @@ void preservesUnknownFieldsInsideNestedObject() throws Exception {
 }
 ~~~
 
-Nếu chỉ DTO root có any-setter, test này cần được thiết kế để chứng minh nested field không bị âm thầm mất. Mỗi cấp object có thể có schema và chính sách unknown riêng.
+If only the root DTO has an any-setter, this test is necessary to prove nested fields are not silently lost. Each object level can have its own schema and unknown policy.
 
-## 37. Test extension collision và allowlist
+## 37. Testing Extension Collisions and Allowlists
 
-Nếu extension map có reserved key, test từ chối xung đột:
+If an extension map checks reserved keys, test collision rejection:
 
 ~~~java
 @Test
@@ -1342,13 +1342,13 @@ void rejectsReservedExtensionName() {
 }
 ~~~
 
-Ví dụ chỉ phù hợp nếu model có kiểm tra reserved key tương ứng. Nếu ứng dụng chủ ý coi schemaVersion là property đã biết, hãy dùng DTO có property đó và test collision ở API cập nhật extension map thay vì kỳ vọng any-setter nhận property đã biết.
+This example applies only if the model enforces matching reserved-key checks. If the application intentionally treats `schemaVersion` as a known property, use a DTO containing that property and test collisions on extension-map mutation APIs rather than expecting an any-setter to receive known properties.
 
-Test allowlist nên bao gồm một extension được phép và một extension bị từ chối. Điều này giữ chính sách rõ ràng khi producer thêm field mới.
+Allowlist tests should cover one permitted extension and one rejected extension. This keeps policies explicit as producers add new fields.
 
-## 38. Test tree migration mà không làm thay đổi node nguồn
+## 38. Testing Tree Migration Without Mutating the Source Node
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -1375,11 +1375,11 @@ void migratesLegacyFieldOnACopy() throws Exception {
 }
 ~~~
 
-deepCopy() giúp migration không sửa tree nguồn. Điều này quan trọng nếu cùng payload được dùng để log, so sánh hoặc xử lý ở nhánh khác.
+`deepCopy()` ensures migration does not alter the source tree. This matters if the same payload is used for logging, comparisons, or another processing branch.
 
-## 39. So sánh JsonNode trong test
+## 39. Comparing `JsonNode` in Tests
 
-Có thể parse expected và actual thành tree rồi so sánh cấu trúc:
+You can parse expected and actual JSON into trees and compare structure:
 
 ~~~java
 JsonNode expected = mapper.readTree("""
@@ -1394,35 +1394,35 @@ JsonNode actual = mapper.readTree(output);
 assertEquals(expected, actual);
 ~~~
 
-Cách này tránh phụ thuộc whitespace và pretty-printing. JSON object không nên được coi là có thứ tự property mang ý nghĩa; array vẫn có thứ tự phần tử.
+This avoids fragility from whitespace and pretty-printing. JSON objects should not rely on property order being meaningful; arrays still preserve element order.
 
-Nếu lexical representation có ý nghĩa, ví dụ cần kiểm tra chính xác chuỗi number hoặc chữ ký, so sánh raw bytes/string theo contract và giữ payload gốc. Tree equality kiểm tra cấu trúc/value đã parse, không kiểm tra mọi ký tự đầu vào.
+If lexical representation matters, such as verifying exact numeric strings or signatures, compare raw bytes/strings per contract and preserve the original payload. Tree equality checks parsed structure/values, not every input character.
 
-## 40. Chọn Map<String, JsonNode> hay JsonNode cho phần mở rộng?
+## 40. Choosing `Map<String, JsonNode>` vs. `JsonNode` for Extensions
 
-| Cách lưu | Ưu điểm | Hạn chế |
+| Storage Approach | Pros | Limitations |
 |---|---|---|
-| Map<String, JsonNode> qua any-setter | Tích hợp DTO rõ, field đã biết vẫn là property Java | Cần any-getter để serialize lại; nested unknown phải xử lý riêng |
-| ObjectNode cho toàn bộ object | Giữ cấu trúc JSON linh hoạt và dễ thêm/xóa field | Business code phải tự validate và truy cập node |
-| JsonNode cho một property payload | Tách envelope ổn định khỏi payload thay đổi | Cần logic riêng khi muốn map payload thành DTO |
-| Map<String, Object> | Dễ dùng với Java collection/scalar | Kiểu number và nested structure tổng quát hơn, conversion cần cẩn thận |
-| Ignore unknown | Đơn giản, ít lưu dữ liệu | Không thể round-trip field đã bỏ |
+| `Map<String, JsonNode>` via any-setter | Clean DTO integration, known fields stay Java properties | Requires any-getter to re-serialize; nested unknowns need separate handling |
+| `ObjectNode` for entire object | Keeps JSON structure flexible and easy to add/remove fields | Business code must validate and access nodes manually |
+| `JsonNode` for a payload property | Separates stable envelope from evolving payload | Needs extra logic to map payload into DTOs |
+| `Map<String, Object>` | Easy to work with Java collections/scalars | Generic number types and nested structures require careful conversion |
+| Ignore unknown | Simple, minimal stored data | Cannot round-trip discarded fields |
 
-Nếu schema phần lớn ổn định, extension map thường là lựa chọn cân bằng. Nếu toàn bộ payload biến động theo event type, giữ JsonNode có thể tự nhiên hơn.
+When schemas are mostly stable, an extension map is usually the balanced choice. When entire payloads vary by event type, keeping a `JsonNode` can feel more natural.
 
-## 41. Khi nào nên giữ raw JSON thay vì tree?
+## 41. When to Keep Raw JSON Instead of a Tree
 
-Dùng tree khi cần hiểu hoặc sửa cấu trúc JSON. Giữ raw JSON khi cần bảo toàn chính xác tài liệu đầu vào.
+Use a tree when you need to inspect or modify JSON structure. Keep raw JSON when you must preserve the exact input document.
 
-Ví dụ các yêu cầu cần raw bytes/text:
+Requirements needing raw bytes/text include:
 
-- Xác minh chữ ký số trên đúng byte sequence.
-- Lưu audit evidence nguyên văn.
-- Chuyển tiếp message byte-for-byte.
-- Giữ formatting hoặc lexical number representation.
-- Điều tra payload lỗi mà không muốn parser chuẩn hóa nội dung.
+- Verifying digital signatures over exact byte sequences.
+- Storing verbatim audit evidence.
+- Forwarding messages byte-for-byte.
+- Preserving formatting or lexical number representations.
+- Investigating malformed payloads without parser normalization.
 
-Một kiến trúc có thể giữ cả hai:
+An architecture can store both:
 
 ~~~java
 public record ReceivedMessage(
@@ -1431,46 +1431,46 @@ public record ReceivedMessage(
 ) {}
 ~~~
 
-Hãy quản lý vòng đời và quyền truy cập raw body cẩn thận nếu payload chứa dữ liệu nhạy cảm. Không log raw body tùy tiện.
+Manage lifecycle and access permissions for raw bodies carefully if payloads contain sensitive data. Never log raw bodies indiscriminately.
 
-## 42. Các lỗi thiết kế thường gặp
+## 42. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng ignoreUnknown rồi mong field được giữ | Field biến mất khi serialize lại | Dùng any-setter hoặc JsonNode |
-| Any-setter chỉ có ở root | Field lạ trong nested DTO vẫn bị bỏ/từ chối | Thêm extension handling ở cấp nested hoặc giữ subtree |
-| Dùng asText() để phân biệt missing/null | Trạng thái bị gộp | Kiểm tra has, isNull, isMissingNode |
-| Serialize tree rồi yêu cầu raw text giống hệt | Whitespace/number/escape có thể thay đổi | Lưu raw body riêng |
-| Extension map cho phép key reserved | Duplicate/collision với property chuẩn | Namespace, allowlist và kiểm tra collision |
-| Giữ mọi field không giới hạn | Memory/DoS risk | Giới hạn body, depth, count và kích thước |
-| Bật default typing để xử lý type lạ | Rủi ro tạo subtype ngoài allowlist | Dùng type ID và subtype allowlist |
-| Dùng Map<String,Object> mà không test number | Kiểu scalar/conversion có thể khác kỳ vọng | Dùng JsonNode hoặc BigDecimal và test |
-| Chỉ test deserialize thành công | Không biết field lạ có bị mất không | Test serialize lại và so sánh tree |
-| Dùng một any-setter để nhận mọi cấp lồng nhau | Hiểu sai phạm vi annotation | Xử lý từng object node hoặc nested DTO |
+| Using `ignoreUnknown` expecting fields to survive | Fields vanish on re-serialization | Use any-setter or `JsonNode` |
+| Any-setter only at root | Unknown fields in nested DTOs still dropped/rejected | Add extension handling at nested level or keep subtree |
+| Using `asText()` to distinguish missing/null | States conflated | Check `has`, `isNull`, `isMissingNode` |
+| Serializing tree expecting identical raw text | Whitespace/numbers/escapes may change | Store raw body separately |
+| Extension map allows reserved keys | Duplicates/collisions with standard properties | Namespaces, allowlists, and collision checks |
+| Retaining unbounded fields | Memory/DoS risk | Limit body size, depth, count, and dimensions |
+| Enabling default typing for unknown types | Risk of instantiating outside allowlist | Use type IDs and subtype allowlists |
+| Using `Map<String,Object>` without testing numbers | Scalar types/conversions may surprise | Use `JsonNode` or `BigDecimal` and test |
+| Testing only successful deserialization | Unsure if unknown fields were lost | Test re-serialization and compare trees |
+| Expecting one any-setter to catch all nested levels | Misunderstanding annotation scope | Handle per object node or nested DTO |
 
-## 43. Quy trình thiết kế consumer forward-compatible
+## 43. Designing a Forward-Compatible Consumer
 
-Khi consumer cần tiếp nhận producer có thể phát triển độc lập:
+When a consumer must handle producers that evolve independently:
 
-1. Xác định các field cốt lõi và kiểu Java ổn định.
-2. Quyết định unknown field bị từ chối, bỏ qua hay giữ lại.
-3. Nếu giữ, chọn extension map Map<String, JsonNode> hoặc subtree JsonNode.
-4. Xác định chính sách riêng cho unknown field lồng nhau.
-5. Dùng JsonAnySetter để thu thập và JsonAnyGetter để xuất lại khi phù hợp.
-6. Bảo vệ tên field reserved và quy định collision semantics.
-7. Quy định null, missing và empty trong extension.
-8. Giới hạn kích thước, số field và độ sâu payload.
-9. Dùng schemaVersion/migration khi ý nghĩa field thay đổi.
-10. Test cả parse, giữ extension, serialize lại và payload cũ/mới.
-11. Giữ raw payload riêng nếu cần byte-for-byte preservation.
-12. Không tự diễn giải type metadata không được tin cậy.
+1. Identify core fields and stable Java types.
+2. Decide whether unknown fields are rejected, ignored, or preserved.
+3. If preserved, choose a `Map<String, JsonNode>` extension map or `JsonNode` subtree.
+4. Define explicit policies for nested unknown fields.
+5. Use `@JsonAnySetter` to capture and `@JsonAnyGetter` to re-emit when appropriate.
+6. Protect reserved field names and specify collision semantics.
+7. Specify null, missing, and empty rules in extensions.
+8. Bound payload size, field counts, and depth.
+9. Use `schemaVersion`/migration when field meanings change.
+10. Test parsing, retaining extensions, re-serializing, and old/new payloads.
+11. Keep raw payloads separately if byte-for-byte preservation is required.
+12. Never automatically interpret untrusted type metadata.
 
-Forward compatibility không có nghĩa là chấp nhận mọi cấu trúc mà không kiểm soát. Consumer cần giữ những gì contract yêu cầu và từ chối hoặc cô lập dữ liệu không an toàn.
+Forward compatibility does not mean accepting arbitrary structures without control. Consumers must retain what the contract requires and reject or isolate unsafe data.
 
-## 44. Ghi nhớ
+## 44. Key Takeaways
 
-JsonNode là nền tảng của Jackson Tree Model; ObjectNode và ArrayNode cho phép truy cập và thay đổi object/array linh hoạt. readTree() parse JSON thành cây, treeToValue() bind node thành DTO và valueToTree() tạo cây từ Java value. Dùng has(), hasNonNull(), get() và path() đúng semantics để phân biệt field thiếu, explicit null và value.
+`JsonNode` is the foundation of Jackson's Tree Model; `ObjectNode` and `ArrayNode` enable flexible access and mutation of objects and arrays. `readTree()` parses JSON into a tree, `treeToValue()` binds nodes into DTOs, and `valueToTree()` constructs trees from Java values. Use `has()`, `hasNonNull()`, `get()`, and `path()` with proper semantics to distinguish missing fields, explicit nulls, and values.
 
-JsonIgnoreProperties(ignoreUnknown = true) hoặc FAIL_ON_UNKNOWN_PROPERTIES = false chỉ giúp bỏ qua field lạ; dữ liệu bị bỏ sẽ không tự xuất hiện lại. Nếu cần giữ field chưa nhận diện, dùng JsonAnySetter để thu thập và JsonAnyGetter để serialize lại, thường lưu dưới dạng Map<String, JsonNode>. Unknown field ở nested object phải được xử lý ở đúng cấp.
+`@JsonIgnoreProperties(ignoreUnknown = true)` or `FAIL_ON_UNKNOWN_PROPERTIES = false` only skips unknown fields; discarded data will not reappear automatically. When unrecognized fields must be kept, use `@JsonAnySetter` to capture them and `@JsonAnyGetter` to re-serialize them, typically into a `Map<String, JsonNode>`. Unknown fields in nested objects must be handled at the appropriate level.
 
-Tree round-trip giữ cấu trúc/value đã parse chứ không giữ nguyên mọi byte/lexical detail. Nếu cần raw preservation, lưu raw body riêng. Cuối cùng, bảo vệ extension key, giới hạn payload, kiểm soát duplicate property và polymorphic type, version hóa schema khi cần, và test cả việc giữ lẫn phát lại field chưa nhận diện.
+A tree round-trip preserves parsed structure and values rather than every byte or lexical detail. If raw preservation is needed, retain the raw body separately. Finally, guard extension keys, bound payload dimensions, control duplicate properties and polymorphic types, version schemas when needed, and test both capturing and re-emitting unrecognized fields.

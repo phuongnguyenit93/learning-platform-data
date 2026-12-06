@@ -1,28 +1,28 @@
-# Phân biệt JDBC batching, bulk DML và xử lý từng thực thể theo lô
+# Distinguishing JDBC Batching, Bulk DML, and Chunked Entity Processing
 
-Trong ứng dụng Java dùng Hibernate ORM, yêu cầu “ghi hàng loạt” thường xuất hiện khi phải thêm hàng chục nghìn sự kiện, cập nhật trạng thái nhiều đơn hàng, xóa dữ liệu hết hạn hoặc đồng bộ dữ liệu từ hệ thống khác. Vấn đề là cụm từ **batch processing** có thể chỉ ba kỹ thuật khác nhau:
+In Java applications using Hibernate ORM, the requirement for "batch writing" often appears when inserting tens of thousands of events, updating the status of many orders, deleting expired data, or synchronizing data from another system. The issue is that the phrase **batch processing** can refer to three different techniques:
 
-1. **JDBC batching:** gom nhiều lần thực thi câu SQL có hình dạng giống nhau thành các nhóm ở tầng JDBC, giảm số lượt trao đổi với database.
-2. **Bulk DML:** gửi một lệnh `UPDATE`/`DELETE` set-based (hoặc một bulk insert theo khả năng Hibernate/SQL) để database tự xử lý nhiều rows.
-3. **Xử lý từng thực thể theo lô (chunked entity processing):** tải hoặc tạo một nhóm nhỏ entity, áp dụng lifecycle của ORM cho từng entity, sau đó `flush()`/`clear()` và tiếp tục nhóm tiếp theo.
+1. **JDBC batching:** grouping multiple executions of SQL statements with the same shape into batches at the JDBC layer, reducing the number of round trips to the database.
+2. **Bulk DML:** sending a set-based `UPDATE`/`DELETE` command (or a bulk insert depending on Hibernate/SQL capabilities) so the database processes multiple rows itself.
+3. **Chunked entity processing:** loading or creating a small group of entities, applying the ORM lifecycle to each entity, then calling `flush()`/`clear()` and continuing with the next group.
 
-Cả ba đều có thể xử lý nhiều bản ghi, nhưng **không đồng nghĩa và không thay thế nhau một cách vô điều kiện**. JDBC batching và chunk processing còn có thể dùng **cùng lúc**: mỗi entity vẫn đi qua lifecycle Hibernate, trong khi các SQL `INSERT`/`UPDATE`/`DELETE` được gửi qua JDBC theo batch.
+All three can process many records, but they are **not synonymous and not unconditionally interchangeable**. JDBC batching and chunk processing can also be used **at the same time**: each entity still goes through the Hibernate lifecycle, while the `INSERT`/`UPDATE`/`DELETE` SQL statements are sent via JDBC in batches.
 
-Chọn sai kỹ thuật có thể dẫn tới:
+Choosing the wrong technique can lead to:
 
-- Mất cơ hội tối ưu vì chỉ gọi `saveAll()` mà không có JDBC batch.
-- Tiêu tốn nhiều RAM vì nạp 500.000 managed entities trong một persistence context.
-- Bỏ qua `@PreUpdate`, `@PreRemove`, cascade hoặc auditing khi chuyển sang bulk DML.
-- Đọc state cũ vì bulk query không đồng bộ first-level cache.
-- Không phát hiện optimistic locking conflict như kỳ vọng.
-- Khóa nhiều rows quá lâu trong một transaction, gây deadlock hoặc replication lag.
-- Bỏ sót rows khi dùng offset pagination trên tập dữ liệu đang bị sửa/xóa.
+- Missing optimization opportunities by only calling `saveAll()` without JDBC batching.
+- Consuming excessive RAM by loading 500,000 managed entities into a single persistence context.
+- Bypassing `@PreUpdate`, `@PreRemove`, cascades, or auditing when switching to bulk DML.
+- Reading stale state because bulk queries do not synchronize the first-level cache.
+- Failing to detect optimistic locking conflicts as expected.
+- Locking too many rows for too long in a single transaction, causing deadlocks or replication lag.
+- Skipping rows when using offset pagination on a dataset being modified or deleted.
 
-Bài học đặt ba kỹ thuật cạnh nhau, giải thích luồng SQL, cấu hình Hibernate, ranh giới transaction, xử lý lỗi và cách chọn theo ngữ nghĩa nghiệp vụ.
+This lesson places the three techniques side by side, explaining SQL flows, Hibernate configuration, transaction boundaries, error handling, and how to choose based on business semantics.
 
-## 1. Cùng một bài toán, ba cách tư duy
+## 1. One problem, three ways of thinking
 
-Giả sử hệ thống lưu `ActivityLog`. Mỗi log có thời gian tạo và cờ đã lưu trữ:
+Suppose the system stores `ActivityLog`. Each log has a creation timestamp and an archived flag:
 
 ```java
 @Entity
@@ -65,9 +65,9 @@ public class ActivityLog {
 }
 ```
 
-Nhiệm vụ: đánh dấu 100.000 log trước `cutoff` là archived.
+Task: mark 100,000 logs before `cutoff` as archived.
 
-### Cách A: entity-by-entity
+### Approach A: entity-by-entity
 
 ```java
 List<ActivityLog> logs = entityManager.createQuery("""
@@ -83,9 +83,9 @@ for (ActivityLog log : logs) {
 }
 ```
 
-Hibernate theo dõi từng managed entity và tạo `UPDATE` khi flush. Với 100.000 entities được giữ cùng lúc, bộ nhớ và dirty checking có thể rất tốn kém.
+Hibernate tracks each managed entity and generates an `UPDATE` on flush. With 100,000 entities held simultaneously, memory and dirty checking can become very expensive.
 
-### Cách B: bulk JPQL UPDATE
+### Approach B: bulk JPQL UPDATE
 
 ```java
 int affected = entityManager.createQuery("""
@@ -98,43 +98,43 @@ int affected = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Database xử lý một tập rows theo predicate. Không có 100.000 Java entities được hydrate hoặc gọi `archive()`.
+The database processes a set of rows matching the predicate. No 100,000 Java entities are hydrated or have `archive()` called on them.
 
-### Cách C: entity-by-entity theo chunk, có thể kèm JDBC batch
+### Approach C: entity-by-entity in chunks, optionally with JDBC batching
 
 ```text
-Tải 200 entity -> gọi archive() từng entity
-   -> flush (Hibernate phát UPDATEs)
-   -> clear (giải phóng managed state)
-   -> tải 200 entity tiếp theo
+Load 200 entities -> call archive() on each entity
+   -> flush (Hibernate emits UPDATEs)
+   -> clear (release managed state)
+   -> load next 200 entities
    -> ...
 ```
 
-Ở cách C, **chunking** giới hạn bộ nhớ và số entity managed đồng thời. Nếu `hibernate.jdbc.batch_size` được bật và các câu SQL tương thích, Hibernate có thể dùng **JDBC batching** ngay trong bước flush của mỗi chunk.
+In approach C, **chunking** bounds memory and the number of concurrently managed entities. If `hibernate.jdbc.batch_size` is enabled and the SQL statements are compatible, Hibernate can use **JDBC batching** directly within the flush step of each chunk.
 
-Điều này chứng minh: **chunk processing và JDBC batching là hai trục độc lập**, không phải hai tên cho cùng một thao tác.
+This demonstrates that **chunk processing and JDBC batching are two independent axes**, not two names for the same operation.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick comparison table
 
-| Tiêu chí | JDBC batching qua ORM | Bulk JPQL/HQL/SQL | Entity processing theo chunk |
+| Criterion | JDBC batching via ORM | Bulk JPQL/HQL/SQL | Chunked entity processing |
 |---|---|---|---|
-| Đơn vị tư duy | Nhiều lần thực thi SQL có cùng shape | Một mutation set-based | Một số lượng entity giới hạn mỗi lượt |
-| Có hydrate entity? | Tùy thao tác, thường có với update/delete | Không cần | Có nếu xử lý entities đã tồn tại |
-| Có persistence context? | Có khi dùng Hibernate stateful Session | Query chạy trong context nhưng bỏ qua state từng entity | Có, được xả bằng flush/clear |
-| Entity callbacks/listeners | Có theo lifecycle | Không gọi từng entity | Có theo lifecycle |
-| Cascade ORM | Có theo mapping | Không tự chạy | Có theo mapping |
-| Optimistic `@Version` | Theo entity operations | Không tự kiểm tra/tăng version | Theo entity operations |
-| Số SQL logic | Nhiều executions, gửi theo batch | Ít statement set-based hơn | Nhiều executions; có thể batched |
-| RAM Hibernate | Phụ thuộc số entity đang managed | Thường thấp | Giới hạn theo chunk |
-| SQL predicate | Thường theo ID và version | Theo điều kiện tập dữ liệu | SELECT theo điều kiện, UPDATE/DELETE theo entity |
-| Ưu điểm mạnh | Giảm round trips, giữ lifecycle | Set-based throughput | Giới hạn RAM, giữ lifecycle |
-| Rủi ro lớn | Không batch được do SQL shape/generator | Bỏ lifecycle, stale context | Nhiều SELECT, transaction dài/skip rows |
+| Unit of thought | Multiple SQL executions with the same shape | One set-based mutation | A bounded number of entities per pass |
+| Hydrate entities? | Depends on operation, usually yes for update/delete | Not needed | Yes if processing existing entities |
+| Persistence context? | Yes when using Hibernate stateful Session | Query runs in context but bypasses per-entity state | Yes, cleared via flush/clear |
+| Entity callbacks/listeners | Yes per lifecycle | Not invoked per entity | Yes per lifecycle |
+| ORM cascade | Yes per mapping | Does not run automatically | Yes per mapping |
+| Optimistic `@Version` | Per entity operations | Does not automatically check/increment version | Per entity operations |
+| Logical SQL count | Multiple executions, sent in batches | Fewer set-based statements | Multiple executions; can be batched |
+| Hibernate RAM | Depends on number of managed entities | Usually low | Bounded by chunk |
+| SQL predicate | Usually by ID and version | By dataset condition | SELECT by condition, UPDATE/DELETE by entity |
+| Key strength | Reduces round trips, preserves lifecycle | Set-based throughput | Bounds RAM, preserves lifecycle |
+| Key risk | Cannot batch due to SQL shape/generator | Bypasses lifecycle, stale context | Many SELECTs, long transaction/skipped rows |
 
-**Không có lựa chọn luôn thắng.** Phải xác định thao tác cần giữ những semantics nào rồi mới tối ưu throughput.
+**There is no universal winner.** You must determine which semantics the operation needs to preserve before optimizing throughput.
 
-## 3. JDBC batching thực chất là gì?
+## 3. What is JDBC batching actually?
 
-JDBC cung cấp khả năng thêm nhiều lần thực thi statement vào batch:
+JDBC provides the ability to add multiple statement executions to a batch:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(
@@ -150,17 +150,17 @@ try (PreparedStatement statement = connection.prepareStatement(
 }
 ```
 
-Mỗi lần `addBatch()` lưu một bộ bind values cho **cùng SQL statement**. `executeBatch()` yêu cầu driver thực thi các phần tử đó theo batch.
+Each `addBatch()` stores a set of bind values for the **same SQL statement**. `executeBatch()` asks the driver to execute those items in a batch.
 
-Ở mức khái niệm:
+Conceptually:
 
 ```text
-Không batch:
+Without batching:
   send UPDATE(id=1)  -> database
   send UPDATE(id=2)  -> database
   send UPDATE(id=3)  -> database
 
-Có batch:
+With batching:
   prepare UPDATE
   addBatch(id=1)
   addBatch(id=2)
@@ -168,23 +168,23 @@ Có batch:
   executeBatch()    -> driver/database
 ```
 
-JDBC batching **không tự biến ba UPDATE thành một SQL UPDATE có WHERE IN**. Driver có thể tối ưu cách gửi hoặc rewrite thành multi-row syntax trong một số trường hợp, nhưng đó là khả năng riêng của driver/DBMS, không phải đảm bảo chung của JDBC API.
+JDBC batching **does not automatically turn three UPDATEs into a single SQL UPDATE with WHERE IN**. The driver may optimize how it sends them or rewrite them into multi-row syntax in some cases, but that is a capability specific to the driver/DBMS, not a general guarantee of the JDBC API.
 
-### Hai lợi ích chính
+### Two main benefits
 
-- Giảm overhead gọi JDBC/round trips khi nhiều executions tương thích.
-- Tái sử dụng prepared statement và kế hoạch thực thi trong điều kiện phù hợp.
+- Reduces JDBC call overhead/round trips when many executions are compatible.
+- Reuses prepared statements and execution plans under suitable conditions.
 
-### Những gì JDBC batching không thay đổi
+### What JDBC batching does not change
 
-- Mỗi row vẫn được tác động theo SQL predicate riêng của mỗi execution.
-- SQL constraint và optimistic-lock row count vẫn có vai trò.
-- ORM lifecycle không biến mất chỉ vì JDBC batch được bật.
-- Một batch không phải tự động là một transaction. Transaction có thể chứa nhiều batches hoặc một batch có thể chạy trong transaction của caller.
+- Each row is still affected according to the individual SQL predicate of each execution.
+- SQL constraints and optimistic-lock row counts still apply.
+- The ORM lifecycle does not disappear just because JDBC batching is enabled.
+- A batch is not automatically a transaction. A transaction can contain multiple batches, or a batch can run within the caller's transaction.
 
-## 4. Cấu hình JDBC batching trong Hibernate
+## 4. Configuring JDBC batching in Hibernate
 
-Một cấu hình thông dụng:
+A common configuration:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -192,7 +192,7 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Trong ứng dụng Spring Boot, Hibernate properties thường được truyền qua namespace:
+In a Spring Boot application, Hibernate properties are typically passed through the namespace:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -200,31 +200,31 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `hibernate.jdbc.batch_size`: kích thước batch JDBC mục tiêu cho các statement tương thích.
-- `hibernate.order_inserts`: cho phép Hibernate sắp xếp insert actions thuận lợi hơn cho batching.
-- `hibernate.order_updates`: sắp xếp update actions thuận lợi cho batching, có thể ảnh hưởng lock ordering.
-- Driver, generator, SQL shape, transaction và mapping vẫn quyết định batch thực tế.
+- `hibernate.jdbc.batch_size`: target JDBC batch size for compatible statements.
+- `hibernate.order_inserts`: allows Hibernate to order insert actions more favorably for batching.
+- `hibernate.order_updates`: orders update actions favorably for batching, which can affect lock ordering.
+- The driver, generator, SQL shape, transaction, and mapping still determine actual batching.
 
-Các cấu hình này không làm mọi câu SQL được batch. Cần kiểm tra API/property còn được hỗ trợ ở đúng Hibernate version đang dùng.
+These configurations do not cause every SQL statement to be batched. You need to verify that the API/property is still supported in the exact Hibernate version you are using.
 
-### Đặt batch size theo Session
+### Setting batch size per Session
 
-Trong các Hibernate versions hỗ trợ, có thể điều chỉnh tại Session:
+In supported Hibernate versions, it can be adjusted on the Session:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
 session.setJdbcBatchSize(100);
 ```
 
-Điều này hữu ích với một batch job có workload khác request thông thường, nhưng cần cân nhắc Session scope và bảo đảm cấu hình không tác động ngoài phạm vi mong muốn.
+This is useful for a batch job whose workload differs from regular requests, but you need to consider the Session scope and ensure the configuration does not affect operations outside the intended scope.
 
-### Chọn kích thước bao nhiêu?
+### What size should you choose?
 
-`20`, `50` hoặc `100` thường là điểm thử nghiệm, **không phải con số tối ưu phổ quát**. Batch quá nhỏ ít giảm round trips; quá lớn có thể tăng memory, payload, lock duration hoặc phức tạp hóa lỗi. Benchmark trên driver/DBMS thực, đo throughput và latency P95/P99.
+`20`, `50`, or `100` are common starting points for experimentation, **not universal optimal numbers**. A batch that is too small barely reduces round trips; one that is too large can increase memory, payload size, lock duration, or error-handling complexity. Benchmark against the real driver/DBMS, measuring throughput and P95/P99 latency.
 
-## 5. Ví dụ persist nhiều entity với Hibernate JDBC batch
+## 5. Example of persisting multiple entities with Hibernate JDBC batching
 
 ```java
 @Transactional
@@ -248,34 +248,34 @@ public void importLogs(
 }
 ```
 
-Đây là một **luồng có cả entity chunking và khả năng JDBC batching**:
+This is a **flow that has both entity chunking and the potential for JDBC batching**:
 
-1. `persist` đăng ký entity mới trong persistence context.
-2. Hibernate chuẩn bị entity insert actions, ID generation và callback lifecycle.
-3. Mỗi 50 phần tử, `flush` gửi pending SQL.
-4. Nếu các INSERT tương thích, JDBC có thể batch chúng.
-5. `clear` detach entities, không để persistence context phình ra theo tổng số dòng.
-6. Transaction bao ngoài vẫn chỉ commit khi service hoàn thành.
+1. `persist` registers a new entity in the persistence context.
+2. Hibernate prepares entity insert actions, ID generation, and lifecycle callbacks.
+3. Every 50 items, `flush` sends pending SQL.
+4. If the INSERTs are compatible, JDBC can batch them.
+5. `clear` detaches entities, preventing the persistence context from growing with the total row count.
+6. The outer transaction still commits only when the service finishes.
 
-**Không gọi `clear()` trước `flush()`** vì pending inserts/updates có thể chưa được gửi; clear có thể làm mất thay đổi chưa flush.
+**Do not call `clear()` before `flush()`** because pending inserts/updates may not have been sent yet; clearing can discard unflushed changes.
 
-### Sự khác nhau giữa flush và commit
+### The difference between flush and commit
 
-`flush()` gửi SQL tới database trong transaction. `commit()` xác nhận transaction.
+`flush()` sends SQL to the database within the transaction. `commit()` confirms the transaction.
 
 ```text
 persist 50
- -> flush: SQL đã được thực thi trong transaction
-persist 50 tiếp
- -> flush: SQL tiếp tục được thực thi
- -> commit: xác nhận tất cả
+ -> flush: SQL has been executed in the transaction
+persist next 50
+ -> flush: SQL continues to be executed
+ -> commit: confirms everything
 ```
 
-Nếu transaction rollback sau lần flush thứ mười, các inserts đã flush vẫn có thể bị rollback. Flush không phải checkpoint bền vững.
+If the transaction rolls back after the tenth flush, the inserts that were already flushed can still be rolled back. Flush is not a durable checkpoint.
 
-## 6. Khi nào INSERT không batch được: IDENTITY
+## 6. When INSERT cannot be batched: IDENTITY
 
-Một giới hạn quan trọng của Hibernate ORM là chiến lược sinh khóa chính.
+An important limitation of Hibernate ORM is the primary key generation strategy.
 
 ```java
 @Id
@@ -283,9 +283,9 @@ Một giới hạn quan trọng của Hibernate ORM là chiến lược sinh kh�
 private Long id;
 ```
 
-Với `IDENTITY`, database thường sinh ID ngay khi INSERT chạy. Hibernate cần lấy ID đó để quản lý persistent identity. Trong đường ORM INSERT thông thường, Hibernate **có thể phải thực thi INSERT ngay** và không áp dụng JDBC insert batching cho các entity dùng identity generation; Hibernate documentation nêu rõ giới hạn batching inserts này trong nhiều phiên bản.
+With `IDENTITY`, the database typically generates the ID as soon as the INSERT runs. Hibernate needs that ID to manage persistent identity. In the standard ORM INSERT path, Hibernate **may have to execute the INSERT immediately** and does not apply JDBC insert batching to entities using identity generation; Hibernate documentation explicitly states this insert batching limitation across many versions.
 
-Đổi sang sequence-based generation ở DBMS hỗ trợ có thể giúp batching:
+Switching to sequence-based generation on a DBMS that supports it can help enable batching:
 
 ```java
 @Id
@@ -301,24 +301,24 @@ Với `IDENTITY`, database thường sinh ID ngay khi INSERT chạy. Hibernate c
 private Long id;
 ```
 
-Một sequence allocator có thể cấp trước nhiều identifiers, cho phép Hibernate xếp nhiều INSERT trong action queue và JDBC batch.
+A sequence allocator can pre-allocate multiple identifiers, allowing Hibernate to queue multiple INSERTs in the action queue and batch them via JDBC.
 
-**Cần đồng bộ cấu hình sequence trong database và allocation/optimizer của Hibernate.** Không đổi `IDENTITY` sang `SEQUENCE` chỉ bằng annotation mà không migration/test schema thực.
+**You must align the sequence configuration in the database with Hibernate's allocation/optimizer.** Do not switch `IDENTITY` to `SEQUENCE` merely by changing annotations without migrating and testing the real schema.
 
-### MySQL thì sao?
+### What about MySQL?
 
-MySQL chủ yếu dùng auto-increment cho ID. Nếu không có sequence generator phù hợp với schema, bạn vẫn có thể tối ưu các đường bulk SQL hoặc JDBC ngoài ORM, nhưng không nên giả định `@GeneratedValue(SEQUENCE)` hoạt động chỉ vì Hibernate có annotation đó.
+MySQL primarily uses auto-increment for IDs. Without a sequence generator suitable for the schema, you can still optimize bulk SQL or JDBC paths outside the ORM, but you should not assume `@GeneratedValue(SEQUENCE)` works just because Hibernate provides that annotation.
 
-## 7. SQL shape quyết định việc nhóm batch
+## 7. SQL shape determines batch grouping
 
-Giả sử có hai entity types:
+Suppose there are two entity types:
 
 ```text
 ActivityLog -> INSERT activity_logs (...)
 AuditEntry  -> INSERT audit_entries (...)
 ```
 
-Nếu code xen kẽ:
+If the code interleaves them:
 
 ```java
 persist(log1);
@@ -327,9 +327,9 @@ persist(log2);
 persist(audit2);
 ```
 
-Hibernate có thể thấy chuỗi SQL shapes xen kẽ. Batch JDBC thường chỉ nhóm các executions có cùng statement shape và execution context. `hibernate.order_inserts=true` có thể giúp nhóm insert actions theo entity type, cải thiện batching.
+Hibernate may see an alternating sequence of SQL shapes. JDBC batching usually only groups executions that share the same statement shape and execution context. `hibernate.order_inserts=true` can help group insert actions by entity type, improving batching.
 
-Tương tự, `@DynamicUpdate` có thể khiến các entity cùng type tạo UPDATE SQL khác nhau theo những field thay đổi:
+Similarly, `@DynamicUpdate` can cause entities of the same type to generate different UPDATE SQL depending on which fields changed:
 
 ```text
 UPDATE accounts SET name=? WHERE id=?
@@ -337,22 +337,22 @@ UPDATE accounts SET status=? WHERE id=?
 UPDATE accounts SET name=?, status=? WHERE id=?
 ```
 
-Các statements khác shape không được gộp vào cùng một prepared-statement batch đơn giản. Dynamic SQL tiết kiệm cập nhật cột không cần thiết, nhưng có thể giảm cơ hội batch. Cần cân bằng giữa số cột ghi, SQL plan reuse và batch throughput.
+Statements with different shapes cannot be combined into a single simple prepared-statement batch. Dynamic SQL avoids updating unnecessary columns, but can reduce batching opportunities. You must balance the number of columns written, SQL plan reuse, and batch throughput.
 
-### Batch không bao giờ chỉ do một property quyết định
+### Batching is never determined by a single property alone
 
-Ngay cả khi `batch_size=50`:
+Even when `batch_size=50`:
 
-- ID generation có thể cản insert batching.
-- SQL shapes khác nhau làm batch bị chia.
-- Flush xảy ra quá thường xuyên làm batch quá nhỏ.
-- Driver/connection có thể không hỗ trợ tối ưu kỳ vọng.
-- Generated values/version handling có thể cần SQL bổ sung.
-- Cấu hình order actions có thể thay đổi thứ tự thực thi so với thứ tự gọi Java.
+- ID generation can prevent insert batching.
+- Different SQL shapes split batches.
+- Flushing too frequently makes batches too small.
+- The driver/connection might not support the expected optimization.
+- Generated values/version handling may require additional SQL.
+- Configuring action ordering can change the execution order compared to the Java call order.
 
-## 8. JDBC batching và optimistic locking
+## 8. JDBC batching and optimistic locking
 
-Entity có `@Version`:
+An entity with `@Version`:
 
 ```java
 @Entity
@@ -372,7 +372,7 @@ public class Account {
 }
 ```
 
-Hibernate thường dùng SQL dạng:
+Hibernate typically uses SQL of the form:
 
 ```sql
 update accounts
@@ -380,58 +380,58 @@ set balance = ?, version = ?
 where id = ? and version = ?;
 ```
 
-Khi một managed entity được update, Hibernate biết version cũ và có thể kiểm tra affected-row count để phát hiện xung đột. JDBC batching **không có nghĩa Hibernate bỏ optimistic locking**. Tuy nhiên, cách driver trả update counts trong batch và cách Hibernate xác minh chúng phụ thuộc JDBC driver/provider/version.
+When a managed entity is updated, Hibernate knows the old version and can check the affected-row count to detect conflicts. JDBC batching **does not mean Hibernate drops optimistic locking**. However, how the driver returns update counts in a batch and how Hibernate verifies them depends on the JDBC driver/provider/version.
 
-Một driver có thể trả `Statement.SUCCESS_NO_INFO` cho một phần kết quả, khiến thông tin row count kém chi tiết hơn. Vì vậy cần kiểm thử xung đột `@Version` khi bật batching trên DBMS thực, đặc biệt ở các transaction đồng thời.
+A driver may return `Statement.SUCCESS_NO_INFO` for part of the results, making row count information less detailed. Therefore, you need to test `@Version` conflicts with batching enabled on the real DBMS, especially under concurrent transactions.
 
-### Không đánh đồng với bulk update
+### Do not equate this with bulk update
 
-Bulk JPQL UPDATE không đi qua optimistic checking tự động cho từng managed entity; vấn đề này được phân tích ở phần bulk DML bên dưới.
+A bulk JPQL UPDATE does not go through automatic optimistic checking for each managed entity; this issue is analyzed in the bulk DML section below.
 
-## 9. Batch errors: có thể thất bại sau khi đã gửi nhiều executions
+## 9. Batch errors: failures can happen after multiple executions have been sent
 
-Với JDBC:
+With JDBC:
 
 ```java
 int[] counts = statement.executeBatch();
 ```
 
-Nếu một statement vi phạm constraint, driver có thể ném `BatchUpdateException`. Tùy driver và cấu hình, những statement trước lỗi có thể đã chạy, các phần tử sau có thể chưa chạy hoặc có thể được tiếp tục xử lý.
+If one statement violates a constraint, the driver may throw `BatchUpdateException`. Depending on the driver and configuration, statements before the error may have already executed, while subsequent items may not have executed or may continue to be processed.
 
-Đừng giả định batch execution là atomic chỉ vì có `executeBatch()`.
+Do not assume batch execution is atomic merely because `executeBatch()` is used.
 
-**Atomicity chủ yếu do transaction quyết định.** Nếu cùng transaction và database hỗ trợ rollback, caller nên rollback khi lỗi không thể phục hồi. Cần xử lý exception translation do Hibernate/Spring thực hiện; tránh nuốt exception rồi commit một trạng thái không mong muốn.
+**Atomicity is primarily determined by the transaction.** If they are in the same transaction and the database supports rollback, the caller should roll back on unrecoverable errors. Exception translation performed by Hibernate/Spring must be handled properly; avoid swallowing exceptions and then committing an unintended state.
 
-### Làm sao tìm row lỗi?
+### How to find the failing row?
 
-- Ghi correlation ID/import batch ID.
-- Ghi index/chunk number và IDs không nhạy cảm.
-- Đọc nested SQLState/vendor error code.
-- Nếu JDBC driver cung cấp update counts, diễn giải theo tài liệu driver.
-- Có thể chia batch nhỏ hơn để cô lập lỗi, nhưng không tự động retry những dữ liệu vi phạm constraint.
-- Với import cần partial success, thiết kế validation/staging table thay vì phụ thuộc vào hành vi continuation mơ hồ của driver.
+- Log correlation IDs/import batch IDs.
+- Log the index/chunk number and non-sensitive IDs.
+- Read nested SQLState/vendor error codes.
+- If the JDBC driver provides update counts, interpret them according to the driver documentation.
+- You can split into smaller batches to isolate errors, but do not automatically retry data that violates constraints.
+- For imports requiring partial success, design validation/staging tables rather than relying on ambiguous driver continuation behavior.
 
-## 10. Ba nghĩa khác nhau của từ “batch” trong Hibernate
+## 10. Three different meanings of the word "batch" in Hibernate
 
-Rất dễ nhầm các cấu hình:
+It is very easy to confuse these settings:
 
-| Thuật ngữ/cấu hình | Mục đích | Có làm bulk SQL mutation không? |
+| Term/Configuration | Purpose | Performs bulk SQL mutation? |
 |---|---|---|
-| `hibernate.jdbc.batch_size` | Gom DML executions tại tầng JDBC | Không, vẫn có nhiều executions |
-| `@BatchSize` / `hibernate.default_batch_fetch_size` | Batch fetching khi tải lazy entities/collections | Không, đây là tối ưu SELECT |
-| `hibernate.jdbc.fetch_size` / `setFetchSize` | Hint số rows driver fetch mỗi đợt từ ResultSet | Không, liên quan đọc dữ liệu |
-| Chunk size `200` trong vòng lặp | Giới hạn số entity xử lý mỗi lượt | Không tự làm JDBC batch |
-| JPQL bulk `update/delete` | Một DML theo predicate tập rows | Có, theo nghĩa set-based mutation |
+| `hibernate.jdbc.batch_size` | Groups DML executions at the JDBC layer | No, still multiple executions |
+| `@BatchSize` / `hibernate.default_batch_fetch_size` | Batch fetching when loading lazy entities/collections | No, this is a SELECT optimization |
+| `hibernate.jdbc.fetch_size` / `setFetchSize` | Hint for number of rows the driver fetches per round from a ResultSet | No, related to reading data |
+| Chunk size `200` in a loop | Limits number of entities processed per pass | Does not perform JDBC batching on its own |
+| JPQL bulk `update/delete` | One DML over a row-set predicate | Yes, in the sense of set-based mutation |
 
-Đọc tên `batch_size` mà không biết nó thuộc write batching hay fetch batching có thể dẫn đến cấu hình sai.
+Reading the name `batch_size` without knowing whether it belongs to write batching or fetch batching can lead to misconfiguration.
 
-**Batch fetching** giải quyết N+1 SELECT ở association, không phải giảm round trips cho INSERT/UPDATE/DELETE. **Fetch size** là hint cho driver khi đọc ResultSet, không tự tạo DML batch.
+**Batch fetching** solves N+1 SELECTs on associations, not reducing round trips for INSERT/UPDATE/DELETE. **Fetch size** is a hint for the driver when reading a ResultSet, and does not automatically create DML batches.
 
-## 11. Bulk DML là gì?
+## 11. What is Bulk DML?
 
-Bulk DML tác động tới **tập rows theo predicate** thay vì yêu cầu Java tải và thay đổi từng entity.
+Bulk DML affects a **set of rows matching a predicate** rather than requiring Java to load and modify each entity individually.
 
-Ví dụ JPQL UPDATE:
+JPQL UPDATE example:
 
 ```java
 int affected = entityManager.createQuery("""
@@ -444,7 +444,7 @@ int affected = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Hibernate có thể dịch thành SQL dạng:
+Hibernate can translate this into SQL like:
 
 ```sql
 update activity_logs
@@ -453,7 +453,7 @@ where created_at < ?
   and archived = false;
 ```
 
-Database tối ưu một lệnh DML trên nhiều rows. Java không cần hydrate từng ActivityLog.
+The database optimizes a single DML command across many rows. Java does not need to hydrate each ActivityLog.
 
 ### Bulk DELETE
 
@@ -468,13 +468,13 @@ int deleted = entityManager.createQuery("""
 
 ### Bulk INSERT
 
-JPA portable JPQL chủ yếu có bulk UPDATE và DELETE. Hibernate HQL có các khả năng bulk INSERT như `insert into ... select ...` theo version và mapping; native SQL cũng hỗ trợ `INSERT ... SELECT` hoặc DB-specific multi-row insert. Không coi bulk INSERT HQL là khả năng portable giữa mọi JPA provider.
+Portable JPA JPQL primarily has bulk UPDATE and DELETE. Hibernate HQL has bulk INSERT capabilities such as `insert into ... select ...` depending on version and mapping; native SQL also supports `INSERT ... SELECT` or DB-specific multi-row inserts. Do not treat HQL bulk INSERT as portable across all JPA providers.
 
-Đối với nhập dữ liệu từ file, DB-native bulk loaders/staging tables có thể vượt xa entity-by-entity inserts nếu không cần lifecycle ORM.
+For importing data from files, DB-native bulk loaders/staging tables can far outperform entity-by-entity inserts when the ORM lifecycle is not needed.
 
-## 12. Bulk DML không phải nhiều lần gọi JDBC batch
+## 12. Bulk DML is not multiple JDBC batch calls
 
-Hãy so sánh SQL khái niệm:
+Let us compare the conceptual SQL:
 
 **JDBC batching:**
 
@@ -483,7 +483,7 @@ update activity_logs
 set archived = ?, version = ?
 where id = ? and version = ?;
 
--- Cùng SQL shape, chạy lặp nhiều bộ bind values trong JDBC batch.
+-- Same SQL shape, executed repeatedly with multiple bind-value sets in a JDBC batch.
 ```
 
 **Bulk JPQL UPDATE:**
@@ -495,17 +495,17 @@ where created_at < ?
   and archived = false;
 ```
 
-Bulk DML có thể xử lý hàng trăm nghìn rows trong một statement. JDBC batch có thể gửi hàng trăm hoặc hàng nghìn executions theo ID. Cả hai đều được database thực thi, nhưng **đơn vị thao tác và nghĩa của dữ liệu khác nhau**.
+Bulk DML can process hundreds of thousands of rows in a single statement. A JDBC batch can send hundreds or thousands of executions by ID. Both are executed by the database, but **the unit of operation and data semantics are different**.
 
-### Bulk DML có luôn chỉ là một câu SQL không?
+### Is Bulk DML always just a single SQL statement?
 
-Không. Nếu entity được ánh xạ qua nhiều physical tables hoặc inheritance strategies như `JOINED`, Hibernate có thể cần temporary ID tables, CTE hoặc nhiều SQL statements để bảo đảm xóa/update đúng mapping. Đây vẫn là bulk DML theo entity-level semantics, không phải vòng lặp `remove()`.
+No. If an entity is mapped across multiple physical tables or inheritance strategies such as `JOINED`, Hibernate may need temporary ID tables, CTEs, or multiple SQL statements to ensure deletion/updating matches the mapping. This is still bulk DML with entity-level semantics, not a `remove()` loop.
 
-Số entity bị ảnh hưởng mà `executeUpdate()` trả về không nhất thiết bằng tổng physical rows ở mọi bảng.
+The affected entity count returned by `executeUpdate()` does not necessarily equal the total physical rows across all tables.
 
-## 13. Bulk DML bỏ qua vòng đời từng entity
+## 13. Bulk DML bypasses the per-entity lifecycle
 
-Xét:
+Consider:
 
 ```java
 @Entity
@@ -518,17 +518,17 @@ public class PurchaseOrder {
 
     @PreUpdate
     void beforeUpdate() {
-        // Audit hoặc invariant phụ thuộc lifecycle.
+        // Lifecycle-dependent audit or invariant.
     }
 
     @PreRemove
     void beforeRemove() {
-        // Audit hoặc side effect theo entity.
+        // Per-entity audit or side effect.
     }
 }
 ```
 
-Khi tải entity rồi sửa field, Hibernate có thể gọi callbacks phù hợp lúc flush. Khi dùng bulk JPQL:
+When loading an entity and modifying fields, Hibernate can invoke the appropriate callbacks at flush time. When using bulk JPQL:
 
 ```java
 entityManager.createQuery("""
@@ -541,35 +541,35 @@ entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Hibernate **không gọi `@PreUpdate` cho từng row**. Tương tự, bulk DELETE không gọi `@PreRemove` từng entity và không tự thực thi JPA `CascadeType.REMOVE` hoặc `orphanRemoval`.
+Hibernate **does not invoke `@PreUpdate` for each row**. Similarly, bulk DELETE does not invoke `@PreRemove` per entity and does not automatically execute JPA `CascadeType.REMOVE` or `orphanRemoval`.
 
-| Tính năng | Entity update/delete (có thể JDBC batched) | Bulk DML |
+| Feature | Entity update/delete (can be JDBC batched) | Bulk DML |
 |---|---|---|
-| `@PreUpdate` / `@PreRemove` | Có theo lifecycle | Không cho từng row |
-| Entity listeners | Có theo lifecycle | Không cho từng row |
-| Cascade `REMOVE` | Có khi gọi remove và mapping cho phép | Không tự áp dụng |
-| `orphanRemoval` | Có khi relationship changes phù hợp | Không tự áp dụng |
-| Hibernate dirty checking | Có | Không theo từng entity |
-| Entity-specific validation trong method | Có nếu code gọi method | Không |
-| Trigger database | Có nếu SQL tương ứng chạy | Có nếu SQL tương ứng chạy |
-| FK `ON DELETE CASCADE` | Theo schema khi DELETE xảy ra | Theo schema khi DELETE xảy ra |
+| `@PreUpdate` / `@PreRemove` | Yes per lifecycle | Not per row |
+| Entity listeners | Yes per lifecycle | Not per row |
+| Cascade `REMOVE` | Yes when remove is called and mapping permits | Not applied automatically |
+| `orphanRemoval` | Yes on appropriate relationship changes | Not applied automatically |
+| Hibernate dirty checking | Yes | Not per entity |
+| Entity-specific validation in methods | Yes if code calls the method | No |
+| Database triggers | Yes if corresponding SQL runs | Yes if corresponding SQL runs |
+| FK `ON DELETE CASCADE` | Per schema when DELETE occurs | Per schema when DELETE occurs |
 
-### Đừng nhầm cascade ORM với cascade database
+### Do not confuse ORM cascade with database cascade
 
-`CascadeType.REMOVE` diễn ra trong entity lifecycle. Foreign key `ON DELETE CASCADE` diễn ra tại DBMS và vẫn có thể chạy với bulk DELETE. Nhưng database cascade **không gọi** entity callbacks của Hibernate.
+`CascadeType.REMOVE` happens in the entity lifecycle. Foreign key `ON DELETE CASCADE` happens at the DBMS and can still run with bulk DELETE. However, database cascade **does not invoke** Hibernate entity callbacks.
 
-Nếu nghiệp vụ cần callback/audit/outbox theo từng entity, cân nhắc xử lý entity theo chunk hoặc thiết kế audit set-based/DB trigger tương đương đã được kiểm thử.
+If the business logic requires per-entity callbacks/auditing/outbox, consider chunked entity processing or design an equivalent tested set-based audit/DB trigger.
 
-## 14. Bulk UPDATE bỏ qua optimistic locking tự động
+## 14. Bulk UPDATE bypasses automatic optimistic locking
 
-Entity có version:
+Entity with a version:
 
 ```java
 @Version
 private long version;
 ```
 
-Đường entity update thường có predicate:
+The entity update path usually has the predicate:
 
 ```sql
 update activity_logs
@@ -589,11 +589,11 @@ int updated = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-không tự kiểm tra version cũ của từng managed entity, cũng không tự increment version theo lifecycle như khi dirty checking.
+does not automatically check the old version of each managed entity, nor does it automatically increment the version via lifecycle as dirty checking does.
 
-### Có thể tự tăng version trong bulk query?
+### Can you increment the version manually in a bulk query?
 
-Với entity có version số, có thể thiết kế bulk query chủ động:
+For an entity with a numeric version, you can proactively design a bulk query:
 
 ```java
 int updated = entityManager.createQuery("""
@@ -607,9 +607,9 @@ int updated = entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Đây là một chính sách concurrency do ứng dụng viết, không phải Hibernate tự kiểm tra từng expected version. Trong Hibernate HQL còn có khả năng `update versioned` theo version/provider constraints; không dùng như cú pháp JPQL portable.
+This is an application-written concurrency policy, not Hibernate automatically checking each expected version. In Hibernate HQL, there is also `update versioned` subject to version/provider constraints; do not use it as portable JPQL syntax.
 
-Nếu cần optimistic compare-and-swap cho một row:
+If you need optimistic compare-and-swap for a single row:
 
 ```java
 int changed = entityManager.createQuery("""
@@ -625,16 +625,16 @@ int changed = entityManager.createQuery("""
 
 if (changed != 1) {
     throw new OptimisticLockException(
-        "Entity đã bị thay đổi hoặc không tồn tại"
+        "Entity was modified or does not exist"
     );
 }
 ```
 
-Nếu phải kiểm tra version riêng từng entity, entity-by-entity có thể đơn giản và an toàn hơn một bulk statement phức tạp.
+If you need to check individual versions per entity, entity-by-entity can be simpler and safer than a complex bulk statement.
 
-## 15. Bulk DML không đồng bộ persistence context
+## 15. Bulk DML does not synchronize the persistence context
 
-Ví dụ:
+Example:
 
 ```java
 ActivityLog log = entityManager.find(ActivityLog.class, id);
@@ -651,18 +651,18 @@ entityManager.createQuery("""
 boolean after = log.isArchived();
 ```
 
-`after` **có thể vẫn là giá trị cũ**, vì `log` là object managed đã load trước khi bulk query chạy. Hibernate không tự đổi field của mọi entity đang trong first-level cache khi bulk DML cập nhật database.
+`after` **may still hold the old value**, because `log` is a managed object loaded before the bulk query ran. Hibernate does not automatically mutate the fields of every entity in the first-level cache when bulk DML updates the database.
 
-Tương tự, bulk DELETE có thể làm row biến mất nhưng object vẫn còn managed.
+Similarly, a bulk DELETE can remove the row while the object remains managed.
 
-### Hướng xử lý
+### Approaches to handle this
 
-- `entityManager.refresh(entity)` nếu cần đồng bộ một entity cụ thể.
-- `entityManager.clear()` để detach toàn bộ managed entities rồi load lại khi cần.
-- Tách bulk operation vào transaction/persistence context riêng.
-- Tránh dùng các managed objects bị ảnh hưởng sau bulk query.
+- `entityManager.refresh(entity)` if a specific entity needs to be synchronized.
+- `entityManager.clear()` to detach all managed entities and reload when needed.
+- Isolate the bulk operation into a separate transaction/persistence context.
+- Avoid using affected managed objects after a bulk query.
 
-### Pattern flush trước, clear sau
+### Flush before, clear after pattern
 
 ```java
 entityManager.flush();
@@ -678,13 +678,13 @@ int affected = entityManager.createQuery("""
 entityManager.clear();
 ```
 
-`flush()` đồng bộ pending entity changes cần thiết trước bulk query. `clear()` ngăn tiếp tục dùng state cũ trong persistence context, nhưng nó **detach tất cả entities**, không chỉ ActivityLog. Nếu có pending changes chưa flush, clear có thể làm mất những thay đổi đó.
+`flush()` synchronizes necessary pending entity changes before the bulk query. `clear()` prevents further use of stale state in the persistence context, but it **detaches all entities**, not just ActivityLog. If there are unflushed pending changes, clearing can discard those changes.
 
-`clear()` không có nghĩa L2 cache đã được evict; cần xem cache invalidation của đường HQL/native SQL đang dùng.
+`clear()` does not mean the L2 cache has been evicted; you must check the cache invalidation behavior of the HQL/native SQL path being used.
 
-## 16. Bulk DELETE và foreign key
+## 16. Bulk DELETE and foreign keys
 
-Giả sử:
+Suppose:
 
 ```sql
 create table customers (
@@ -698,7 +698,7 @@ create table purchase_orders (
 );
 ```
 
-Bulk DELETE customers:
+Bulk DELETE on customers:
 
 ```java
 entityManager.createQuery("""
@@ -707,22 +707,22 @@ entityManager.createQuery("""
     """).executeUpdate();
 ```
 
-có thể bị database từ chối vì PurchaseOrder còn tham chiếu customer. `CascadeType.REMOVE` trong mapping Customer không được chạy vì bulk query không tải và remove từng entity.
+can be rejected by the database because PurchaseOrder still references customer. `CascadeType.REMOVE` in the Customer mapping is not executed because a bulk query does not load and remove each entity.
 
-Hướng xử lý:
+Approaches:
 
-- Xóa child rows trước parent bằng bulk DML có điều kiện đúng.
-- Dùng FK `ON DELETE CASCADE` nếu domain cho phép.
-- Nếu cần entity callbacks/cascade logic, xóa từng managed parent theo chunk.
+- Delete child rows before parent using bulk DML with the right condition.
+- Use FK `ON DELETE CASCADE` if the domain allows it.
+- If entity callbacks/cascade logic are needed, delete each managed parent in chunks.
 
-Đừng bỏ FK chỉ để bulk DELETE chạy. Constraint là bảo vệ dữ liệu ở database; hãy thiết kế thứ tự và ngữ nghĩa xóa phù hợp.
+Do not drop FKs just to make bulk DELETE work. Constraints protect data at the database level; design the appropriate deletion order and semantics instead.
 
-## 17. Xử lý từng thực thể theo lô (chunking) là gì?
+## 17. What is chunked entity processing (chunking)?
 
-Chunking là chiến lược **chia tổng workload thành từng nhóm nhỏ**, không bắt buộc thay đổi API ORM.
+Chunking is a strategy of **splitting the total workload into small groups**, without necessarily changing the ORM API.
 
 ```text
-100.000 entity
+100,000 entities
   |
   +-- chunk 1: 200
   |      -> load/process/flush/clear
@@ -733,28 +733,28 @@ Chunking là chiến lược **chia tổng workload thành từng nhóm nhỏ**,
          -> load/process/flush/clear
 ```
 
-Mục tiêu:
+Goals:
 
-- Không giữ hàng trăm nghìn managed entities cùng lúc.
-- Giới hạn memory của persistence context, snapshots và collections.
-- Đặt điểm `flush` rõ ràng.
-- Có thể kiểm soát transaction theo từng chunk nếu nghiệp vụ cho phép.
-- Vẫn giữ lifecycle, callbacks, cascade, validation và version semantics của ORM.
+- Avoid holding hundreds of thousands of managed entities at once.
+- Bound memory of the persistence context, snapshots, and collections.
+- Establish clear `flush` points.
+- Optionally control transactions per chunk if the business logic allows it.
+- Still preserve ORM lifecycle, callbacks, cascades, validation, and version semantics.
 
-Chunking **không tự giảm số SQL executions**. Để giảm round trips, có thể bật JDBC batching song song.
+Chunking **does not automatically reduce the number of SQL executions**. To reduce round trips, JDBC batching can be enabled alongside it.
 
-### Chunk size khác JDBC batch size
+### Chunk size is different from JDBC batch size
 
-Có thể chọn:
+You can choose:
 
 ```text
 chunkSize = 500 entities
 jdbc.batch_size = 50 statements
 ```
 
-Mỗi chunk có thể tạo nhiều JDBC batches; số thực tế phụ thuộc SQL shapes, entity actions và cascade. Không cần buộc hai con số bằng nhau.
+Each chunk can produce multiple JDBC batches; the actual count depends on SQL shapes, entity actions, and cascades. The two numbers do not have to be equal.
 
-## 18. Tại sao không tải toàn bộ trước khi cập nhật?
+## 18. Why not load everything before updating?
 
 ```java
 List<ActivityLog> logs = entityManager.createQuery("""
@@ -768,23 +768,23 @@ for (ActivityLog log : logs) {
 }
 ```
 
-Với 500.000 rows, Hibernate cần quản lý một số lượng lớn Java objects và persistent snapshots. Ngay cả khi JDBC batching được bật, action queue và persistence context vẫn có thể rất lớn cho tới khi flush/clear.
+With 500,000 rows, Hibernate must manage a massive number of Java objects and persistent snapshots. Even with JDBC batching enabled, the action queue and persistence context can still grow huge until flush/clear.
 
-Rủi ro:
+Risks:
 
-- Heap pressure, garbage collection kéo dài.
+- Heap pressure, prolonged garbage collection.
 - `OutOfMemoryError`.
-- Dirty checking mất thời gian.
-- Transaction giữ locks lâu nếu thực thi một lần cuối.
-- Khó checkpoint/retry.
+- Time-consuming dirty checking.
+- Long-held locks if the transaction executes everything at the end.
+- Difficult checkpointing/retrying.
 
-Chunking giải quyết vấn đề RAM, còn chia transaction theo chunk giải quyết thêm lock duration/partial failure, nhưng làm thay đổi atomicity.
+Chunking solves the RAM problem, while splitting transactions per chunk additionally addresses lock duration/partial failure, though it changes atomicity.
 
-## 19. Chunking bằng keyset pagination
+## 19. Chunking with keyset pagination
 
-Khi cập nhật hoặc xóa dần tập dữ liệu, **tránh offset pagination** trên tập kết quả đang thay đổi. Dùng khóa sắp xếp ổn định, ví dụ ID tăng dần.
+When progressively updating or deleting a dataset, **avoid offset pagination** over a changing result set. Use a stable sort key, such as an ascending ID.
 
-Một mẫu chunk processing:
+A chunk processing pattern:
 
 ```java
 @Transactional
@@ -822,40 +822,40 @@ public void archiveOldLogs(Instant cutoff) {
 }
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Mỗi lần chỉ load tối đa `chunkSize` entities.
-- ID cursor tăng, tránh bỏ qua hàng do predicate `archived=false` thay đổi sau flush.
-- Entity method `archive()` vẫn chạy và Hibernate thực hiện dirty checking.
-- JDBC batching có thể gom UPDATEs theo SQL shape.
-- Transaction toàn method vẫn là một transaction nếu `@Transactional` được áp dụng thực sự.
+- Each pass loads at most `chunkSize` entities.
+- The ID cursor advances, avoiding skipped rows caused by the `archived=false` predicate changing after flush.
+- The `archive()` entity method still runs and Hibernate performs dirty checking.
+- JDBC batching can group UPDATEs by SQL shape.
+- The whole method transaction remains a single transaction if `@Transactional` is actually applied.
 
-Ví dụ giả định IDs dương và thứ tự ID ổn định. Với key kiểu UUID, khóa tổng hợp hoặc ID có thể âm, cần điều chỉnh cursor/so sánh và giá trị khởi đầu. Nếu có concurrent insert/update, keyset đơn giản chưa bảo đảm snapshot bất biến; phải xác định cutoff và isolation phù hợp.
+The example assumes positive IDs and a stable ID ordering. For UUID keys, composite keys, or potentially negative IDs, you need to adjust the cursor/comparison and initial value. With concurrent inserts/updates, a simple keyset does not guarantee an immutable snapshot; appropriate cutoffs and isolation must be defined.
 
-## 20. Lỗi offset pagination khi thay đổi tập dữ liệu
+## 20. The offset pagination bug when modifying a dataset
 
-Ví dụ dữ liệu ban đầu có IDs 1–10, tất cả `archived=false`. Mỗi chunk lấy 3 rows, sau đó archive rồi query lại với offset:
+Suppose the initial data has IDs 1–10, all with `archived=false`. Each chunk fetches 3 rows, archives them, and then queries again with an offset:
 
 ```text
-Lần 1: offset 0 -> [1, 2, 3] -> archive
-Dữ liệu chưa archive: [4, 5, 6, 7, 8, 9, 10]
+Pass 1: offset 0 -> [1, 2, 3] -> archive
+Remaining unarchived data: [4, 5, 6, 7, 8, 9, 10]
 
-Lần 2: offset 3 -> [7, 8, 9]
-Bỏ qua: [4, 5, 6]
+Pass 2: offset 3 -> [7, 8, 9]
+Skipped: [4, 5, 6]
 ```
 
-Offset được tính trên **tập kết quả mới**, không còn là tập kết quả trước update.
+The offset is evaluated against the **new result set**, no longer the result set before the update.
 
-Lỗi tương tự xảy ra khi xóa rows rồi tiếp tục dùng offset ngày càng tăng. Khắc phục:
+The same bug occurs when deleting rows and continuing to use an incrementing offset. Fixes:
 
-- Dùng keyset với ID/cursor tăng ổn định.
-- Chọn IDs một lần vào staging table rồi xử lý.
-- Dùng cơ chế claim/queue theo DBMS nếu nhiều workers.
-- Nếu truy vấn luôn lấy `offset 0`, phải có cơ chế đổi predicate để tiến trình không lặp mãi; concurrency vẫn cần cân nhắc.
+- Use keyset pagination with a stable ascending ID/cursor.
+- Select IDs once into a staging table and then process them.
+- Use a DBMS-level claim/queue mechanism if there are multiple workers.
+- If the query always fetches `offset 0`, there must be a predicate change so the process does not loop forever; concurrency still needs consideration.
 
-## 21. Xóa từng entity theo chunk
+## 21. Deleting entities individually in chunks
 
-Nếu xóa một customer cần cascade `REMOVE` và `@PreRemove`, có thể xử lý theo keyset:
+If deleting a customer requires `CascadeType.REMOVE` and `@PreRemove`, you can process by keyset:
 
 ```java
 @Transactional
@@ -891,13 +891,13 @@ public void removeExpiredCustomers(Instant cutoff) {
 }
 ```
 
-Hibernate xử lý lifecycle và cascade theo mapping. Nhưng nếu mỗi Customer có 1.000 child entities, một chunk 100 parents vẫn có thể tải/xử lý rất nhiều objects. Chunk size phải được chọn dựa trên **cardinality thực của object graph**, không chỉ số root rows.
+Hibernate handles the lifecycle and cascades according to the mapping. However, if each Customer has 1,000 child entities, a chunk of 100 parents can still load/process a huge number of objects. Chunk size must be chosen based on the **actual cardinality of the object graph**, not just the root row count.
 
-Với batch deletes, SQL batching phụ thuộc statement shapes, DB driver, version semantics và action ordering. Chunking bảo vệ RAM tốt hơn nhưng không bảo đảm một batch luôn có đúng 100 DELETEs.
+With batch deletes, SQL batching depends on statement shapes, DB driver, version semantics, and action ordering. Chunking protects RAM better, but does not guarantee a batch will always contain exactly 100 DELETEs.
 
-## 22. Dùng `flush()` và `clear()` đúng thứ tự
+## 22. Using `flush()` and `clear()` in the right order
 
-Trong entity chunk processing:
+In chunked entity processing:
 
 ```java
 for (ActivityLog log : chunk) {
@@ -908,33 +908,33 @@ entityManager.flush();
 entityManager.clear();
 ```
 
-- `flush` gửi SQL theo pending actions.
-- `clear` detach objects và giải phóng state do persistence context giữ.
-- Java references còn trong `chunk` vẫn tồn tại tới khi scope kết thúc/GC, nhưng không còn managed sau clear.
-- Transaction vẫn mở nếu chưa commit.
-- Những entity được detach sau clear không còn tự lưu thay đổi tiếp theo.
+- `flush` sends SQL for pending actions.
+- `clear` detaches objects and frees state held by the persistence context.
+- Java references remaining in `chunk` stay alive until the scope ends/GC runs, but are no longer managed after clear.
+- The transaction remains open if not yet committed.
+- Entities detached after clear no longer automatically save subsequent changes.
 
-### Thứ tự sai
+### Wrong order
 
 ```java
 for (ActivityLog log : chunk) {
     log.archive();
 }
 
-entityManager.clear(); // Nguy cơ bỏ pending changes chưa flush.
+entityManager.clear(); // Risk of discarding unflushed pending changes.
 ```
 
-Nếu code tiếp tục sửa các entity đã detach và tưởng Hibernate tự flush, dữ liệu có thể không được lưu.
+If the code continues modifying detached entities expecting Hibernate to flush automatically, the data may not be saved.
 
-### Ngoài ra, `flush` không luôn rẻ
+### Additionally, `flush` is not always cheap
 
-Flush có thể kích hoạt nhiều INSERT/UPDATE/DELETE và cascade actions. Nếu một chunk lớn, lần flush vẫn có thể nặng. Cần giới hạn cả root count và object graph cardinality.
+Flush can trigger many INSERT/UPDATE/DELETE and cascade actions. If a chunk is large, the flush itself can still be heavy. Both root count and object graph cardinality should be bounded.
 
-## 23. Một transaction lớn hay một transaction cho mỗi chunk?
+## 23. One large transaction or one transaction per chunk?
 
-Có hai lựa chọn lớn.
+There are two main choices.
 
-### A. Một transaction cho toàn bộ job
+### A. One transaction for the entire job
 
 ```text
 BEGIN
@@ -945,19 +945,19 @@ BEGIN
 COMMIT
 ```
 
-Ưu điểm:
+Pros:
 
-- Toàn bộ thao tác có tính atomic theo transaction.
-- Lỗi ở chunk sau có thể rollback mọi thay đổi trước đó.
+- The entire operation is atomic within the transaction.
+- An error in a later chunk can roll back all previous changes.
 
-Nhược điểm:
+Cons:
 
-- Transaction kéo dài, nhiều lock/log/undo có thể tích lũy.
-- Connection bị giữ lâu.
-- Replication lag/bloat có thể tăng tùy DBMS.
-- Rollback lớn nếu lỗi ở gần cuối.
+- Long-running transaction, accumulating many locks/logs/undo.
+- Connection held for a long time.
+- Replication lag/bloat may increase depending on the DBMS.
+- Large rollback if an error occurs near the end.
 
-### B. Một transaction cho mỗi chunk
+### B. One transaction per chunk
 
 ```text
 BEGIN chunk 1 -> COMMIT
@@ -966,24 +966,24 @@ BEGIN chunk 2 -> COMMIT
 BEGIN chunk N -> COMMIT
 ```
 
-Ưu điểm:
+Pros:
 
-- Giảm thời gian giữ lock.
-- Có thể retry/resume từ checkpoint.
-- Giới hạn rollback scope và log pressure.
+- Reduces lock hold duration.
+- Allows retry/resume from a checkpoint.
+- Limits rollback scope and log pressure.
 
-Nhược điểm:
+Cons:
 
-- Không còn atomicity toàn bộ.
-- Lỗi giữa chừng để lại partial completion.
-- Cần idempotency, checkpoint và monitoring.
-- Phải xác định semantics khi dữ liệu thay đổi giữa các chunks.
+- Loses overall atomicity.
+- Mid-run failures leave partial completion.
+- Requires idempotency, checkpoints, and monitoring.
+- Must define semantics when data changes between chunks.
 
-**`flush()/clear()` không tự tạo transaction mới.** Nếu muốn commit mỗi chunk trong Spring, cần transaction boundary thật sự riêng, ví dụ mỗi chunk được một service khác gọi qua proxy với `REQUIRES_NEW` hoặc dùng `TransactionTemplate`. Self-invocation đến method `@Transactional` trong cùng bean có thể không kích hoạt proxy transaction như mong đợi.
+**`flush()/clear()` does not automatically create a new transaction.** If you want to commit each chunk in Spring, you need genuinely separate transaction boundaries, such as each chunk being called on another service through a proxy with `REQUIRES_NEW` or using `TransactionTemplate`. Self-invocation to a `@Transactional` method in the same bean may not trigger the transaction proxy as expected.
 
-## 24. Tách transaction bằng `TransactionTemplate`
+## 24. Splitting transactions with `TransactionTemplate`
 
-Khung thiết kế cho commit theo chunk:
+Design skeleton for committing per chunk:
 
 ```java
 public void runCleanup(Instant cutoff) {
@@ -1029,65 +1029,65 @@ public void runCleanup(Instant cutoff) {
 record ChunkOutcome(int count, Long lastId) {}
 ```
 
-Đây là khung minh họa. Nó giả định `TransactionTemplate` được cấu hình, `EntityManager` là proxy gắn với current transaction và mỗi callback có transaction hợp lệ. Không lấy EntityManager application-managed rồi dùng ngoài phạm vi, không thay thế transaction management bằng một vòng lặp tự viết không có commit.
+This is an illustrative skeleton. It assumes `TransactionTemplate` is configured, `EntityManager` is a proxy bound to the current transaction, and each callback has a valid transaction. Do not take an application-managed EntityManager and use it out of scope, and do not replace transaction management with a hand-rolled loop that never commits.
 
-Nếu mỗi chunk commit riêng, hãy lưu checkpoint bền vững và thiết kế idempotent để job có thể chạy tiếp sau lỗi hoặc restart.
+If each chunk commits separately, persist a durable checkpoint and design idempotently so the job can resume after errors or restarts.
 
-## 25. Concurrency: khi nào cần locking hoặc claim rows?
+## 25. Concurrency: when do you need locking or row claiming?
 
-Nếu hai workers cùng chạy cleanup:
+If two workers run cleanup simultaneously:
 
 ```text
 Worker A: SELECT IDs 101–200
 Worker B: SELECT IDs 101–200
 Worker A: UPDATE
-Worker B: UPDATE cùng rows
+Worker B: UPDATE same rows
 ```
 
-Với entity có `@Version`, một worker có thể gặp optimistic locking conflict. Với bulk update predicate có `archived=false`, worker thứ hai có thể ảnh hưởng 0 rows hoặc bị lock, tùy isolation và timing.
+With a `@Version` entity, one worker may encounter an optimistic locking conflict. With a bulk update predicate containing `archived=false`, the second worker may affect 0 rows or get blocked on a lock, depending on isolation and timing.
 
-Các hướng thiết kế:
+Design options:
 
-- Chỉ cho một job instance chạy tại một thời điểm.
-- Dùng partitioning theo key range.
-- Dùng claim/state transition atomic.
-- Dùng pessimistic locking hoặc DB-specific `SKIP LOCKED` cho queue processing.
-- Dùng optimistic version checks, retry có giới hạn.
-- Dùng idempotent operation và checkpoint.
+- Allow only one job instance to run at a time.
+- Use partitioning by key range.
+- Use atomic claim/state transitions.
+- Use pessimistic locking or DB-specific `SKIP LOCKED` for queue processing.
+- Use optimistic version checks with bounded retries.
+- Use idempotent operations and checkpoints.
 
-`SKIP LOCKED` hữu ích cho queue workers nhưng không phải một lựa chọn portable cho mọi JPQL query/Dialect. Nó có thể bỏ qua rows đang khóa, nên phải thiết kế cơ chế xử lý lại; không dùng khi yêu cầu snapshot đầy đủ và thứ tự tuyệt đối.
+`SKIP LOCKED` is useful for queue workers, but is not a portable option across all JPQL queries/dialects. It can skip locked rows, so a reprocessing mechanism must be designed; do not use it when a complete snapshot and strict ordering are required.
 
-## 26. Bulk DML và transaction lớn
+## 26. Bulk DML and large transactions
 
-Một lệnh:
+A single command:
 
 ```sql
 delete from activity_logs
 where created_at < ?;
 ```
 
-có thể xóa hàng triệu rows. Dù chỉ một SQL statement, database vẫn phải:
+can delete millions of rows. Even though it is one SQL statement, the database still has to:
 
-- Tìm rows theo index/scan.
-- Duy trì constraints và indexes.
-- Ghi WAL/redo/undo theo DBMS.
-- Giữ locks và xử lý concurrency.
-- Gọi triggers hoặc FK cascades nếu có.
-- Phát sinh vacuum/bloat hoặc replication lag tùy engine.
+- Locate rows via index/scan.
+- Maintain constraints and indexes.
+- Write WAL/redo/undo per the DBMS.
+- Hold locks and handle concurrency.
+- Fire triggers or FK cascades if present.
+- Generate vacuum/bloat or replication lag depending on the engine.
 
-Bulk DML không tự động tránh transaction dài. Với retention data cực lớn, cân nhắc:
+Bulk DML does not automatically avoid long transactions. For massive data retention, consider:
 
-- Xóa theo các khoảng ID/thời gian có checkpoint.
-- Dùng SQL native để giới hạn rows theo DBMS.
-- Dùng staging table cho tập IDs cần xóa.
-- Dùng partition drop/detach nếu thiết kế bảng theo thời gian và DBMS hỗ trợ.
-- Chọn thời gian chạy và giám sát replication/lock pressure.
+- Deleting in ID/time intervals with checkpoints.
+- Using native SQL to limit rows per DBMS.
+- Using a staging table for the set of IDs to delete.
+- Using partition drop/detach if the table is partitioned by time and the DBMS supports it.
+- Choosing off-peak run times and monitoring replication/lock pressure.
 
-Với bulk chunking, mỗi chunk có thể là **một bulk DML nhỏ**, khác với entity-by-entity chunk processing. Hai khái niệm này cũng có thể kết hợp theo nhu cầu.
+With bulk chunking, each chunk can be **a small bulk DML**, distinct from entity-by-entity chunk processing. The two concepts can also be combined as needed.
 
-## 27. Mẫu xóa bằng nhiều bulk DELETE nhỏ
+## 27. Pattern for deleting via multiple small bulk DELETEs
 
-Một chiến lược là lấy một trang IDs rồi xóa bằng một bulk statement:
+One strategy is to fetch a page of IDs and delete them with a bulk statement:
 
 ```java
 List<Long> ids = entityManager.createQuery("""
@@ -1112,21 +1112,21 @@ if (!ids.isEmpty()) {
 }
 ```
 
-Mỗi lượt có thể xóa tối đa số IDs đã chọn mà không hydrate entities. Đây là **bulk DML theo chunk**, không phải xóa từng entity theo lifecycle.
+Each pass can delete up to the selected number of IDs without hydrating entities. This is **chunked bulk DML**, not deleting each entity through its lifecycle.
 
-Lưu ý:
+Notes:
 
-- Không dùng offset tăng dần trên tập đang bị xóa.
-- SQL `IN` có giới hạn bind parameter của DBMS/driver.
-- Nếu con có FK, phải xử lý đúng thứ tự hoặc cascade DB.
-- Truy vấn IDs và DELETE có thể gặp race với transaction khác.
-- Nếu commit từng lượt, operation không còn atomic toàn bộ.
-- Clear nếu có managed objects bị bulk query ảnh hưởng; clear không thay cho xử lý L2/query cache.
-- Nếu cần version predicate riêng từng ID, bulk `IN` đơn giản không cung cấp compare-and-swap từng row.
+- Do not use an incrementing offset on a set being deleted.
+- SQL `IN` has DBMS/driver bind parameter limits.
+- If children have FKs, handle the order or DB cascade properly.
+- Selecting IDs and running DELETE can race with other transactions.
+- If committing each pass, the operation is no longer atomic overall.
+- Clear if managed objects could be affected by the bulk query; clear does not substitute for handling L2/query caches.
+- If per-ID version predicates are needed, a simple bulk `IN` does not provide per-row compare-and-swap.
 
-## 28. Spring Data JPA: `saveAll` không tự hứa JDBC batching
+## 28. Spring Data JPA: `saveAll` does not automatically promise JDBC batching
 
-Một repository:
+A repository:
 
 ```java
 public interface ActivityLogRepository
@@ -1134,37 +1134,37 @@ public interface ActivityLogRepository
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 repository.saveAll(logs);
 ```
 
-Spring Data thường thực hiện lưu các entity lần lượt qua JPA `persist`/`merge` tùy state. **`saveAll` không phải bằng chứng JDBC batching đã bật hoặc đã hoạt động**.
+Spring Data typically saves entities one by one via JPA `persist`/`merge` depending on state. **`saveAll` is not proof that JDBC batching is enabled or active**.
 
-Cần đồng thời xem:
+You must check at the same time:
 
 - `hibernate.jdbc.batch_size`.
-- Entity ID generation; `IDENTITY` có thể cản insert batching.
-- `save` đi vào `persist` hay `merge`.
-- SQL shape và ordering.
-- Transaction boundary.
+- Entity ID generation; `IDENTITY` can prevent insert batching.
+- Whether `save` takes the `persist` or `merge` path.
+- SQL shape and ordering.
+- Transaction boundaries.
 - Flush frequency.
 - Driver behavior.
 
-Tương tự, `saveAllAndFlush` yêu cầu flush nhưng không tự đảm bảo một batch tối ưu. Gọi `saveAndFlush` trong vòng lặp từng entity thường làm hỏng cơ hội gom nhiều statements.
+Similarly, `saveAllAndFlush` requests a flush, but does not guarantee an optimal batch. Calling `saveAndFlush` in a per-entity loop usually breaks the opportunity to group multiple statements.
 
-### `saveAll` với tập cực lớn
+### `saveAll` with very large sets
 
 ```java
 repository.saveAll(halfMillionLogs);
 ```
 
-có thể khiến persistence context quản lý lượng lớn entities cho tới commit. Chia thành chunks, flush/clear qua EntityManager hoặc transaction boundaries phù hợp sẽ kiểm soát RAM tốt hơn.
+can cause the persistence context to manage a massive number of entities until commit. Splitting into chunks, flushing/clearing via EntityManager, or using appropriate transaction boundaries will control RAM much better.
 
-## 29. Spring Data JPA bulk methods khác entity delete
+## 29. Spring Data JPA bulk methods differ from entity delete
 
-Ví dụ:
+Example:
 
 ```java
 public interface CustomerRepository
@@ -1182,39 +1182,39 @@ public interface CustomerRepository
 }
 ```
 
-Đây là bulk JPQL DELETE, không đi qua `EntityManager.remove` cho từng customer.
+This is a bulk JPQL DELETE, not going through `EntityManager.remove` for each customer.
 
-Tương tự, các method `deleteAllInBatch()` hoặc `deleteAllByIdInBatch(ids)` của Spring Data JPA thực hiện bulk operation theo implementation/version. Không coi chúng tương đương với `delete(entity)` hoặc một derived delete method mà repository có thể tải entities rồi remove để bảo toàn callbacks.
+Similarly, Spring Data JPA's `deleteAllInBatch()` or `deleteAllByIdInBatch(ids)` methods perform bulk operations depending on implementation/version. Do not treat them as equivalent to `delete(entity)` or a derived delete method where the repository may load entities and remove them to preserve callbacks.
 
-### flushAutomatically và clearAutomatically
+### flushAutomatically and clearAutomatically
 
-- `flushAutomatically` yêu cầu flush trước modifying query.
-- `clearAutomatically` yêu cầu clear sau modifying query.
-- Clear detach toàn bộ persistence context hiện tại; không chỉ entities vừa xóa.
-- Cần transaction hợp lệ.
-- Không làm bulk DML chạy ORM callbacks/cascade.
+- `flushAutomatically` requests a flush before the modifying query.
+- `clearAutomatically` requests a clear after the modifying query.
+- Clear detaches the entire current persistence context; not just the deleted entities.
+- Requires a valid transaction.
+- Does not make bulk DML run ORM callbacks/cascades.
 
-Nếu service còn pending changes quan trọng, hiểu rõ side effects của auto-clear trước khi bật.
+If the service still holds important pending changes, understand the side effects of auto-clear before enabling it.
 
-## 30. StatelessSession: con đường khác với ba kỹ thuật chính
+## 30. StatelessSession: a different path from the three main techniques
 
-Hibernate có `StatelessSession`, một API đặc thù để thao tác dữ liệu mà không dùng first-level persistence context theo cách của stateful `Session`.
+Hibernate has `StatelessSession`, a specialized API for manipulating data without using a first-level persistence context in the way a stateful `Session` does.
 
-Đặc điểm khái quát:
+General characteristics:
 
-- Không có automatic dirty checking trên managed entity graph như Session.
-- Không có first-level cache theo mô hình stateful.
-- Thao tác `insert`/`update`/`delete` có semantics rõ hơn về thực thi trực tiếp.
-- Không áp dụng đầy đủ persistence-context lifecycle/cascades như stateful Session.
-- Có những giới hạn và khả năng batching khác theo Hibernate version.
+- No automatic dirty checking on a managed entity graph like Session.
+- No first-level cache in the stateful model.
+- `insert`/`update`/`delete` operations have more explicit semantics regarding direct execution.
+- Does not apply the full persistence-context lifecycle/cascades like stateful Session.
+- Has different batching limits and capabilities depending on the Hibernate version.
 
-`StatelessSession` **không phải bulk JPQL UPDATE** và cũng **không có nghĩa mọi statement tự được JDBC batched**. Nếu cần dùng nó cho import/export khối lượng lớn, kiểm tra đúng Javadocs/version, entity callbacks, collections, generated IDs, batching và transaction semantics.
+`StatelessSession` is **not bulk JPQL UPDATE** and **does not mean every statement is automatically JDBC batched**. If you need to use it for bulk import/export, check the exact Javadocs/version, entity callbacks, collections, generated IDs, batching, and transaction semantics.
 
-Không thay `EntityManager` bằng StatelessSession chỉ để tránh gọi `clear()` mà không phân tích mất mát về lifecycle/cascade.
+Do not replace `EntityManager` with StatelessSession just to avoid calling `clear()` without analyzing the loss of lifecycle/cascades.
 
-## 31. JDBC trực tiếp là một phương án thứ tư
+## 31. Direct JDBC as a fourth option
 
-Nếu cần ghi raw rows và không dùng entity lifecycle, có thể sử dụng JDBC `PreparedStatement.addBatch` hoặc database-native bulk loader. Nó khác với Hibernate ORM JDBC batching ở tầng kiểm soát:
+If you need to write raw rows without using the entity lifecycle, you can use JDBC `PreparedStatement.addBatch` or a database-native bulk loader. It differs from Hibernate ORM JDBC batching in the layer of control:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement("""
@@ -1238,77 +1238,77 @@ try (PreparedStatement ps = connection.prepareStatement("""
 }
 ```
 
-Các cột `id` được bỏ khỏi ví dụ vì giả định database có default/identity generator; DDL và generated keys phải được thiết kế chính xác. Với app dùng Hibernate, lấy JDBC connection trong transaction qua `Session.doWork()/doReturningWork()` thay vì mở một connection riêng không liên quan. Không đóng `Connection` do Hibernate quản lý.
+The `id` column is omitted from the example assuming the database has a default/identity generator; DDL and generated keys must be designed properly. In an app using Hibernate, obtain the JDBC connection within the transaction via `Session.doWork()/doReturningWork()` instead of opening a separate unrelated connection. Do not close a `Connection` managed by Hibernate.
 
-JDBC trực tiếp tránh hydrate entities nhưng:
+Direct JDBC avoids hydrating entities, but:
 
-- Không chạy ORM cascade/callback/dirty checking.
-- Có thể làm persistence context và L2 cache stale.
-- Cần tự quản SQL types, error handling và generated keys.
-- Dễ phụ thuộc database schema hơn.
+- Does not run ORM cascades/callbacks/dirty checking.
+- Can make the persistence context and L2 cache stale.
+- Requires manual management of SQL types, error handling, and generated keys.
+- Tends to be more coupled to the database schema.
 
-Nó phù hợp khi bạn chủ động muốn bypass ORM, không phải thay thế tương đương `persist`.
+It is appropriate when you intentionally want to bypass the ORM, not as an equivalent drop-in replacement for `persist`.
 
-## 32. Bulk DML và audit/outbox
+## 32. Bulk DML and audit/outbox
 
-Nếu ứng dụng ghi audit trong `@PreUpdate`:
+If the application writes audit records in `@PreUpdate`:
 
 ```java
 @PreUpdate
 void audit() {
-    // Ghi audit theo lifecycle.
+    // Lifecycle-based audit logging.
 }
 ```
 
-thì chuyển sang bulk `update ActivityLog ...` sẽ không gọi callback đó từng row.
+then switching to bulk `update ActivityLog ...` will not invoke that callback for each row.
 
-Có ba hướng:
+There are three approaches:
 
-1. **Giữ entity-by-entity** (kèm JDBC batch/chunk) nếu callback per entity là yêu cầu bắt buộc.
-2. **Ghi audit theo tập bằng SQL** trong cùng transaction, nếu phải xử lý rất nhiều rows.
-3. **Dùng database trigger/outbox** có contract rõ ràng nếu muốn bắt mọi write path.
+1. **Keep entity-by-entity** (with JDBC batching/chunking) if per-entity callbacks are mandatory.
+2. **Write set-based audit records with SQL** in the same transaction, if very large row counts must be processed.
+3. **Use database triggers/outbox** with a clear contract if all write paths need to be captured.
 
-Nếu phát event ra broker, nên dùng transactional outbox khi cần bảo đảm sự kiện chỉ được phát sau commit. Một vòng lặp gọi HTTP/message broker trong `@PreUpdate` không phải transaction side effect có thể rollback cùng database.
+If publishing events to a broker, use a transactional outbox when you need to ensure events are only published after commit. A loop calling HTTP/message brokers inside `@PreUpdate` is not a transaction side effect that can roll back with the database.
 
-Bulk DML có thể nhanh hơn nhưng không thể “tự nhiên” tái tạo mọi domain behavior của entity lifecycle.
+Bulk DML can be faster, but cannot "naturally" replicate every domain behavior of the entity lifecycle.
 
-## 33. Đo hiệu năng đúng chỗ
+## 33. Measuring performance in the right place
 
-Không chỉ nhìn log Hibernate thấy ít dòng SQL rồi kết luận JDBC batch đã hoạt động.
+Do not just look at Hibernate logs showing fewer SQL lines and conclude JDBC batching is working.
 
-### Với JDBC batching, đo
+### For JDBC batching, measure
 
-- Số logical entity mutations.
-- Số JDBC batch executions và số operations trong mỗi batch.
+- Number of logical entity mutations.
+- Number of JDBC batch executions and operations per batch.
 - Round trips/network traffic.
-- Tổng thời gian flush và commit.
-- SQL shapes có được nhóm không.
-- Driver-specific rewrite/optimization.
-- CPU/memory và số lượng entities managed.
+- Total flush and commit time.
+- Whether SQL shapes are actually grouped.
+- Driver-specific rewrites/optimizations.
+- CPU/memory and number of managed entities.
 
-### Với bulk DML, đo
+### For bulk DML, measure
 
 - Affected row count.
 - Execution plan, index scan, IO.
 - Lock wait, deadlock, rollback/redo/undo/WAL.
 - Trigger/FK cascade overhead.
 - Transaction duration.
-- Query compilation và temp-table/CTE strategy nếu inheritance phức tạp.
+- Query compilation and temp-table/CTE strategy if inheritance is complex.
 
-### Với chunk processing, đo
+### For chunk processing, measure
 
-- Peak heap và persistence-context size.
-- Query cost cho mỗi chunk.
-- Thời gian flush/clear.
-- Tổng SQL count, N+1 selects do cascade/lazy loading.
+- Peak heap and persistence-context size.
+- Query cost per chunk.
+- Flush/clear duration.
+- Total SQL count, N+1 selects caused by cascades/lazy loading.
 - Checkpoint/retry behavior.
-- Tỷ lệ conflicts khi chạy nhiều workers.
+- Conflict rate when running multiple workers.
 
-Hibernate statistics giúp quan sát một phần activity, nhưng prepared-statement count không tự chứng minh số network round trips hoặc chất lượng batching. Dùng JDBC datasource proxy, driver metrics, database monitoring hoặc tracing phù hợp để thấy batch execution thực sự.
+Hibernate statistics help observe part of the activity, but prepared-statement count does not by itself prove the number of network round trips or batching quality. Use a JDBC datasource proxy, driver metrics, database monitoring, or appropriate tracing to see actual batch execution.
 
-## 34. Cấu hình và log minh họa
+## 34. Illustrative configuration and logs
 
-Một bộ cấu hình test:
+A test configuration set:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -1320,63 +1320,63 @@ logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Tên logger có thể khác giữa Hibernate major versions. `hibernate.generate_statistics` hữu ích khi quan sát flush/entity actions; nó có overhead nên thường chỉ bật trong test/performance investigation.
+Logger names may differ between Hibernate major versions. `hibernate.generate_statistics` is useful for observing flushes/entity actions; it has overhead so it is usually enabled only in tests/performance investigations.
 
-**Không bật bind-value TRACE vô điều kiện trên production**, vì có thể làm lộ dữ liệu nhạy cảm và tăng lượng log đáng kể.
+**Do not unconditionally enable bind-value TRACE in production**, as it can expose sensitive data and significantly increase log volume.
 
-### Kiểm tra trong integration test
+### Verifying in integration tests
 
-- Tạo 200 entities dùng `SEQUENCE`.
-- Cấu hình JDBC batch size 50.
-- Persist rồi flush; quan sát số batches thực từ datasource/driver/database.
-- Đổi sang `IDENTITY` trong fixture tương thích và so sánh.
-- Bật/tắt `order_inserts` để đo tác động khi nhiều entity types.
-- Kiểm tra rollback của một batch nếu phần tử cuối vi phạm constraint.
-- Kiểm tra optimistic locking conflict khi batch updates.
+- Create 200 entities using `SEQUENCE`.
+- Configure JDBC batch size 50.
+- Persist and flush; observe the actual batch count from the datasource/driver/database.
+- Switch to `IDENTITY` in a compatible fixture and compare.
+- Toggle `order_inserts` on/off to measure impact when multiple entity types exist.
+- Test rollback of a batch if the last element violates a constraint.
+- Test optimistic locking conflicts during batch updates.
 
-Đây là kiểm thử hiệu năng/hành vi của dự án, không phải lý do đoán rằng cấu hình chắc chắn có hiệu lực chỉ từ một property.
+This is testing the project's performance/behavior, not assuming a configuration is definitely effective just from a property.
 
-## 35. Ví dụ benchmark: 100.000 ActivityLog
+## 35. Benchmark example: 100,000 ActivityLogs
 
-Giả sử cần archive 100.000 logs; kết quả định tính:
+Suppose 100,000 logs need to be archived; qualitative comparison:
 
-| Cách làm | Java objects cần load | SQL logic | Điểm mạnh | Điểm yếu |
+| Approach | Java objects to load | Logical SQL | Strengths | Weaknesses |
 |---|---|---|---|---|
-| Load tất cả rồi update | 100.000 | Nhiều UPDATE theo ID | Lifecycle đầy đủ | RAM lớn; flush/dirty checking nặng |
-| Load 200/chunk, JDBC batch 50 | ~200 mỗi lượt | Nhiều UPDATE, được nhóm | Lifecycle và bounded RAM | Cần SELECT/chunk; vẫn nhiều mutations |
-| Bulk UPDATE một lần | Không cần 100.000 entity | Thường một set-based mutation | Throughput thường cao | Bỏ callback/version checks; locks/stale context |
-| Bulk UPDATE theo key ranges | Không cần hydrate | Một DML mỗi range | Giới hạn transaction/log | Partial completion, checkpoint |
-| JDBC raw batch INSERT | Không cần entity | Nhiều INSERT executions được batch | Kiểm soát SQL trực tiếp | Không có ORM lifecycle/cascade |
+| Load all then update | 100,000 | Many UPDATEs by ID | Full lifecycle | High RAM; heavy flush/dirty checking |
+| Load 200/chunk, JDBC batch 50 | ~200 per pass | Many UPDATEs, grouped | Lifecycle and bounded RAM | Needs SELECT/chunk; still many mutations |
+| Single bulk UPDATE | No 100,000 entities needed | Usually one set-based mutation | Usually high throughput | Skips callbacks/version checks; locks/stale context |
+| Bulk UPDATE by key ranges | No hydration needed | One DML per range | Bounds transaction/log | Partial completion, checkpointing |
+| Raw JDBC batch INSERT | No entities needed | Many batched INSERT executions | Direct SQL control | No ORM lifecycle/cascade |
 
-Bảng trên không đưa ra thời gian giả định kiểu “bulk nhanh gấp 100 lần”. Mức tăng phụ thuộc DBMS, indexes, cardinality, triggers, relationship graph, transaction và mạng. Benchmark nên dùng dữ liệu có phân phối tương tự production.
+The table above does not give hypothetical timings like "bulk is 100x faster." Actual gains depend on the DBMS, indexes, cardinality, triggers, relationship graph, transaction, and network. Benchmarks should use data with a production-like distribution.
 
-## 36. Khi nào nên chọn JDBC batching?
+## 36. When should you choose JDBC batching?
 
-Chọn JDBC batching khi:
+Choose JDBC batching when:
 
-- Bạn cần giữ JPA/Hibernate entity lifecycle.
-- Bạn đang insert/update/delete nhiều entities theo ID.
-- Mapping/cascade/callback/version semantics phải được bảo toàn.
-- SQL shape đủ đồng nhất để tạo batch.
-- ID generation cho phép batching, đặc biệt với inserts.
-- Có thể cấu hình flush/call size phù hợp.
+- You need to preserve the JPA/Hibernate entity lifecycle.
+- You are inserting/updating/deleting many entities by ID.
+- Mapping/cascade/callback/version semantics must be preserved.
+- SQL shapes are uniform enough to form batches.
+- ID generation allows batching, especially for inserts.
+- An appropriate flush/call size can be configured.
 
-Ví dụ import domain entities cần validation trong constructor, `@PrePersist` hoặc versioned updates. JDBC batching giảm overhead I/O mà không đổi semantics logic của `persist`/`merge`/`remove`.
+For example, importing domain entities that need constructor validation, `@PrePersist`, or versioned updates. JDBC batching reduces I/O overhead without changing the logical semantics of `persist`/`merge`/`remove`.
 
-**Nhưng JDBC batching không khắc phục sự phình to của persistence context.** Nếu số lượng entities lớn, kết hợp chunking.
+**However, JDBC batching does not fix persistence context bloat.** If the number of entities is large, combine it with chunking.
 
-## 37. Khi nào nên chọn bulk DML?
+## 37. When should you choose bulk DML?
 
-Chọn bulk DML khi:
+Choose bulk DML when:
 
-- Quy tắc xử lý có thể mô tả rõ bằng predicate set-based.
-- Không cần chạy entity callbacks/cascade/version checks cho từng row, hoặc đã có cơ chế thay thế.
-- Bạn muốn tránh hydrate lượng lớn entities.
-- Database có thể tối ưu câu SQL theo index/plan.
-- Có chiến lược flush/clear/refresh/cache invalidation rõ.
-- Transaction/log/lock footprint được kiểm soát.
+- Processing rules can be clearly expressed as a set-based predicate.
+- Per-row entity callbacks/cascades/version checks are not needed, or an alternative mechanism is in place.
+- You want to avoid hydrating large numbers of entities.
+- The database can optimize the SQL statement via indexes/plans.
+- There is a clear flush/clear/refresh/cache invalidation strategy.
+- Transaction/log/lock footprint is controlled.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1397,20 +1397,20 @@ public int archiveBefore(Instant cutoff) {
 }
 ```
 
-Đây là thao tác phù hợp nếu archive chỉ là thay đổi dữ liệu theo điều kiện, không có callback/event per row bắt buộc. Nếu có versioned concurrent workers, cần xác định chiến lược concurrency.
+This is an appropriate operation if archiving is purely a conditional data change without mandatory per-row callbacks/events. If there are versioned concurrent workers, a concurrency strategy must be defined.
 
-## 38. Khi nào nên chọn entity chunk processing?
+## 38. When should you choose chunked entity processing?
 
-Chọn chunking khi:
+Choose chunking when:
 
-- Cần giữ lifecycle của từng entity.
-- Số lượng quá lớn để giữ một persistence context.
-- Có business method cần gọi trên từng entity.
-- Cần audit/cascade/version theo từng row.
-- Muốn kiểm soát memory và điểm flush.
-- Có thể thiết kế keyset cursor, transaction boundary và retry.
+- Per-entity lifecycle must be preserved.
+- The volume is too large to keep in a single persistence context.
+- Business methods need to be invoked on each entity.
+- Per-row auditing/cascades/versioning are required.
+- You want to control memory and flush points.
+- A keyset cursor, transaction boundaries, and retry can be designed.
 
-Ví dụ, muốn đóng từng hợp đồng:
+For example, closing individual contracts:
 
 ```java
 for (Contract contract : chunk) {
@@ -1420,159 +1420,159 @@ entityManager.flush();
 entityManager.clear();
 ```
 
-Business method có thể kiểm tra invariants, tạo domain events/outbox và thay đổi related entities. Bulk UPDATE khó thay thế nếu logic của từng contract phức tạp.
+The business method can check invariants, generate domain events/outbox entries, and mutate related entities. Bulk UPDATE is hard to substitute if the logic for each contract is complex.
 
-Chunking là kỹ thuật tổ chức workload. Nó không loại trừ `hibernate.jdbc.batch_size`.
+Chunking is a workload organization technique. It does not exclude `hibernate.jdbc.batch_size`.
 
-## 39. Ma trận quyết định theo yêu cầu nghiệp vụ
+## 39. Decision matrix by business requirement
 
-| Yêu cầu | Ưu tiên xem xét |
+| Requirement | First to consider |
 |---|---|
-| Insert nhiều entity mới, cần callbacks | Entity persist + JDBC batching + flush/clear theo chunk |
-| Update 1 triệu rows bằng một điều kiện đơn giản | Bulk UPDATE, có thể chia transaction nếu lớn |
-| Xóa parent cùng child và cần ORM cascade | Entity remove theo chunk, kết hợp batching khi có thể |
-| Xóa log hết hạn, không cần callback | Bulk DELETE hoặc partition retention |
-| Cần optimistic check từng entity | Entity lifecycle/JDBC batch hoặc conditional DML có version rõ |
-| Database có FK `ON DELETE CASCADE` và domain cho phép | Bulk DELETE có thể phù hợp |
-| Phải phát audit/outbox cho từng row | Entity chunk hoặc audit set-based cùng transaction |
-| Cần tránh OOM khi xử lý 200.000 entities | Chunking + flush/clear |
-| Muốn giảm round trips khi giữ ORM semantics | JDBC batching |
-| Muốn giảm số physical rows giữ trong transaction lâu | Chia bulk/chunk thành nhiều commits khi cho phép |
-| Cần API vendor-specific bulk loader | JDBC/native SQL/staging table với audit rõ |
-| Có nhiều entity types và SQL shapes | `order_inserts`/`order_updates`, xem xét grouping |
-| Dùng `IDENTITY` khiến insert batching không hiệu quả | Cân nhắc generator/schema hoặc chiến lược import khác |
-| Chỉ dùng `saveAll` và thấy chậm | Kiểm tra batching, ID strategy, flush và persistence context |
+| Insert many new entities, callbacks needed | Entity persist + JDBC batching + chunked flush/clear |
+| Update 1 million rows with a simple condition | Bulk UPDATE, possibly split transactions if large |
+| Delete parents with children and ORM cascade needed | Chunked entity remove, combined with batching where possible |
+| Delete expired logs, no callbacks needed | Bulk DELETE or partition retention |
+| Per-entity optimistic check required | Entity lifecycle/JDBC batch or conditional DML with explicit version |
+| Database has FK `ON DELETE CASCADE` and domain allows | Bulk DELETE may be suitable |
+| Must emit audit/outbox per row | Entity chunk or set-based audit in the same transaction |
+| Must avoid OOM when processing 200,000 entities | Chunking + flush/clear |
+| Want to reduce round trips while keeping ORM semantics | JDBC batching |
+| Want to reduce physical rows held in long transactions | Split bulk/chunks into multiple commits when allowed |
+| Vendor-specific bulk loader API needed | JDBC/native SQL/staging table with clear auditing |
+| Multiple entity types and SQL shapes | `order_inserts`/`order_updates`, review grouping |
+| `IDENTITY` makes insert batching ineffective | Consider another generator/schema or import strategy |
+| Using only `saveAll` and seeing slowness | Check batching, ID strategy, flush, and persistence context |
 
-Nếu cần vừa throughput cao vừa lifecycle đầy đủ, cấu hình **JDBC batching + chunk processing** thường là điểm xuất phát thực dụng.
+If both high throughput and full lifecycle are needed, configuring **JDBC batching + chunk processing** is usually a pragmatic starting point.
 
-## 40. Những hiểu lầm hay gặp
+## 40. Common misconceptions
 
-### “Gọi saveAll nghĩa là Hibernate batch”
+### "Calling saveAll means Hibernate batches"
 
-Không. `saveAll` là vòng thao tác repository; batching phụ thuộc Hibernate configuration, ID generation, SQL shape, transaction, driver và flush.
+No. `saveAll` is a repository operation loop; batching depends on Hibernate configuration, ID generation, SQL shape, transactions, driver, and flushing.
 
-### “JDBC batch là một SQL UPDATE với WHERE IN”
+### "A JDBC batch is one SQL UPDATE with WHERE IN"
 
-Không. Thông thường đó là nhiều lần thực thi cùng prepared statement được gửi qua JDBC batch. Driver có thể rewrite nhưng không được bảo đảm.
+No. Usually it is multiple executions of the same prepared statement sent via a JDBC batch. The driver may rewrite it, but that is not guaranteed.
 
-### “Bulk DML là Hibernate chạy remove từng entity nhanh hơn”
+### "Bulk DML is Hibernate running entity remove faster"
 
-Không. Bulk JPQL/SQL bypass lifecycle của từng managed entity: callback/cascade/optimistic version tự động không chạy như entity operations.
+No. Bulk JPQL/SQL bypasses the per-managed-entity lifecycle: automatic callbacks/cascades/optimistic versions do not run like entity operations.
 
-### “Bật batch size là đủ, không cần clear”
+### "Enabling batch size is enough, no need for clear"
 
-Không. Persistence context vẫn có thể giữ hàng trăm nghìn managed objects. Chunk flush/clear giúp giới hạn memory.
+No. The persistence context can still hold hundreds of thousands of managed objects. Chunked flush/clear bounds memory.
 
-### “Flush làm commit chunk”
+### "Flush commits the chunk"
 
-Không. Flush gửi SQL; commit xác nhận transaction. `@Transactional` bao toàn method vẫn là một transaction.
+No. Flush sends SQL; commit confirms the transaction. `@Transactional` wrapping the whole method is still one transaction.
 
-### “Bulk UPDATE tự tăng @Version”
+### "Bulk UPDATE automatically increments @Version"
 
-Không. Bulk mutation không tự áp dụng optimistic version semantics như entity dirty checking; thiết kế version predicate/increment nếu cần.
+No. Bulk mutations do not automatically apply optimistic version semantics like entity dirty checking; design version predicates/increments if needed.
 
-### “Bulk DELETE vẫn chạy CascadeType.REMOVE”
+### "Bulk DELETE still runs CascadeType.REMOVE"
 
-Không. Cascade ORM chỉ chạy trên entity operations; FK `ON DELETE CASCADE` là cơ chế database khác.
+No. ORM cascades only run on entity operations; FK `ON DELETE CASCADE` is a separate database mechanism.
 
-### “Bật @DynamicUpdate luôn làm update nhanh hơn”
+### "Enabling @DynamicUpdate always makes updates faster"
 
-Không nhất thiết. Nó có thể giảm số cột UPDATE nhưng tạo nhiều SQL shapes, giảm cơ hội JDBC batching.
+Not necessarily. It may reduce the number of updated columns, but it creates multiple SQL shapes, reducing JDBC batching opportunities.
 
-### “@BatchSize làm insert nhanh hơn”
+### "@BatchSize makes inserts faster"
 
-Không. `@BatchSize` là tối ưu batch fetching khi load associations/entities.
+No. `@BatchSize` is a batch fetching optimization when loading associations/entities.
 
-### “Pagination offset luôn phù hợp cho batch job”
+### "Offset pagination is always suitable for batch jobs"
 
-Không khi tập dữ liệu đang được cập nhật/xóa, vì offset trên tập kết quả mới có thể bỏ sót rows.
+Not when the dataset is being updated/deleted, because offsets on the shifting result set can skip rows.
 
-### “Một câu bulk DELETE chắc chắn không có rủi ro lock”
+### "A single bulk DELETE has no lock risks"
 
-Không. Một DML xóa hàng triệu rows có thể giữ locks/log/undo lớn, làm chậm replication hoặc gây bloat.
+No. One DML deleting millions of rows can hold heavy locks/logs/undo, slow down replication, or cause bloat.
 
-### “StatelessSession là bulk SQL”
+### "StatelessSession is bulk SQL"
 
-Không. StatelessSession là một session model khác; nó không đồng nghĩa với `update Entity set ... where ...`.
+No. StatelessSession is a different session model; it is not synonymous with `update Entity set ... where ...`.
 
-## 41. Quy trình lựa chọn kỹ thuật
+## 41. Technique selection workflow
 
 ```mermaid
 flowchart TD
-    A["Cần ghi/xóa nhiều rows"] --> B{"Có cần lifecycle từng entity?"}
-    B -->|Không| C["Xét bulk DML set-based"]
-    B -->|Có| D{"Tập dữ liệu rất lớn?"}
-    D -->|Có| E["Entity processing theo chunk"]
-    D -->|Không| F["Entity operations thông thường"]
-    E --> G["Bật JDBC batching nếu SQL tương thích"]
+    A["Need to write/delete many rows"] --> B{"Need per-entity lifecycle?"}
+    B -->|No| C["Consider set-based bulk DML"]
+    B -->|Yes| D{"Very large dataset?"}
+    D -->|Yes| E["Chunked entity processing"]
+    D -->|No| F["Standard entity operations"]
+    E --> G["Enable JDBC batching if SQL is compatible"]
     F --> G
-    C --> H["Thiết kế predicate, FK, version, cache"]
-    G --> I["Kiểm tra ID generator, SQL shape"]
-    H --> J["Giới hạn transaction/locks khi cần"]
+    C --> H["Design predicate, FK, version, cache"]
+    G --> I["Check ID generator, SQL shape"]
+    H --> J["Bound transactions/locks as needed"]
     I --> J
-    J --> K["Benchmark, quan sát SQL và integration tests"]
+    J --> K["Benchmark, observe SQL, and integration tests"]
 ```
 
-Checklist trước triển khai:
+Pre-implementation checklist:
 
-1. Quy tắc nghiệp vụ có phụ thuộc từng entity callback/cascade không?
-2. Có yêu cầu optimistic locking theo version cũ không?
-3. Có bao nhiêu entities, kích thước object graph và peak RAM?
-4. Cấu hình JDBC batch size có hiệu lực không?
-5. ID generator là IDENTITY hay SEQUENCE/khác?
-6. SQL shapes có đủ giống nhau để gom batch không?
-7. Có cần `hibernate.order_inserts`/`order_updates` không?
-8. Có N+1 SELECT/cascade gây overhead ẩn không?
-9. Có thể biểu diễn thao tác bằng một bulk DML đúng semantics không?
-10. Nếu bulk, managed state có thể stale không, và xử lý thế nào?
-11. FK constraints, database triggers và L2 cache có bị ảnh hưởng không?
-12. Có thể dùng keyset pagination ổn định thay offset không?
-13. Mỗi chunk commit hay cả job commit một lần?
-14. Nếu có partial success, checkpoint/retry/idempotency đã rõ chưa?
-15. Đã kiểm tra trên DBMS/driver/version production chưa?
+1. Do business rules depend on per-entity callbacks/cascades?
+2. Is optimistic locking against the old version required?
+3. How many entities are there, what is the object graph size, and peak RAM?
+4. Is the JDBC batch size configuration actually taking effect?
+5. Is the ID generator IDENTITY or SEQUENCE/other?
+6. Are SQL shapes similar enough to batch?
+7. Are `hibernate.order_inserts`/`order_updates` needed?
+8. Are there hidden N+1 SELECTs/cascades causing overhead?
+9. Can the operation be expressed as semantically correct bulk DML?
+10. If bulk, could managed state become stale, and how is it handled?
+11. Are FK constraints, database triggers, and L2 cache affected?
+12. Can stable keyset pagination be used instead of offset?
+13. Does each chunk commit or does the whole job commit once?
+14. If partial success exists, are checkpoints/retries/idempotency clear?
+15. Has it been tested on the production DBMS/driver/version?
 
-## 42. Ví dụ end-to-end: chọn cách import và archive
+## 42. End-to-end example: choosing import and archive approaches
 
-Giả sử mỗi ngày có hai công việc:
+Suppose each day there are two jobs:
 
-**Công việc A — import 200.000 ActivityLog mới:**
+**Job A — import 200,000 new ActivityLogs:**
 
-- Cần khởi tạo entity và đi qua `@PrePersist`.
-- Dùng `persist` theo chunk 100–500 entities.
-- Bật JDBC batch size khoảng 20–100 để benchmark.
-- Xem lại generator; `IDENTITY` có thể cản ORM INSERT batching.
-- Flush/clear mỗi chunk để giới hạn persistence-context memory.
-- Quyết định commit toàn job hoặc từng chunk dựa trên rollback/recovery requirement.
+- Needs entity initialization and passing through `@PrePersist`.
+- Use `persist` in chunks of 100–500 entities.
+- Enable a JDBC batch size around 20–100 for benchmarking.
+- Review the generator; `IDENTITY` can hinder ORM INSERT batching.
+- Flush/clear each chunk to bound persistence-context memory.
+- Decide between committing the whole job or per chunk based on rollback/recovery requirements.
 
-**Công việc B — archive mọi log trước ngày cutoff:**
+**Job B — archive all logs before the cutoff date:**
 
-- Chỉ đổi cờ `archived`; không có callback riêng và không cần version check từng row.
-- Dùng bulk JPQL UPDATE theo predicate với index phù hợp.
-- Flush pending entity state trước bulk.
-- Clear/refresh các managed entities có thể bị tác động.
-- Nếu hàng triệu rows, cân nhắc bulk theo range/transaction chunks.
-- Theo dõi lock time, log growth, affected count và idempotency.
+- Only flips the `archived` flag; no per-row callbacks and no per-row version checks needed.
+- Use bulk JPQL UPDATE by predicate with an appropriate index.
+- Flush pending entity state before the bulk query.
+- Clear/refresh managed entities that might be affected.
+- If there are millions of rows, consider range-based bulk / transaction chunks.
+- Monitor lock time, log growth, affected count, and idempotency.
 
-Hai công việc đều “ghi hàng loạt”, nhưng kỹ thuật tối ưu đúng có thể khác hẳn vì semantics khác nhau.
+Both jobs are "batch writes", yet the right optimization techniques can differ completely because their semantics differ.
 
-## 43. Tổng kết
+## 43. Summary
 
-Ba thuật ngữ quan trọng nhất:
+The three most important terms:
 
-**JDBC batching:** nhiều DML executions có SQL shape tương thích được gửi qua JDBC theo nhóm. Nó giảm overhead giao tiếp, nhưng không đổi bản chất entity operations. Hibernate vẫn có thể chạy callbacks, cascades, dirty checking và version checks.
+**JDBC batching:** multiple DML executions with compatible SQL shapes sent through JDBC in groups. It reduces communication overhead, without changing the nature of entity operations. Hibernate can still run callbacks, cascades, dirty checking, and version checks.
 
-**Bulk DML:** một query mutation theo tập rows, thường trực tiếp qua JPQL/HQL/SQL. Nó tránh hydrate nhiều entities và có thể nhanh hơn rất nhiều, nhưng không thực thi entity lifecycle từng row, không tự áp dụng optimistic locking semantics và không tự đồng bộ first-level cache.
+**Bulk DML:** a mutation query over a set of rows, usually directly via JPQL/HQL/SQL. It avoids hydrating many entities and can be much faster, but does not execute the per-row entity lifecycle, does not automatically apply optimistic locking semantics, and does not automatically synchronize the first-level cache.
 
-**Entity processing theo chunk:** cách giới hạn số entities tải/xử lý/giữ trong một lượt. Nó giúp kiểm soát memory và transaction strategy mà vẫn giữ logic entity. Bản thân chunking không giảm SQL count; kết hợp JDBC batching để giảm round trips.
+**Chunked entity processing:** a way to bound the number of entities loaded/processed/held in a single pass. It helps control memory and transaction strategy while preserving entity logic. Chunking itself does not reduce SQL counts; combine it with JDBC batching to reduce round trips.
 
-Tư duy chọn kỹ thuật:
+Mindset for choosing a technique:
 
-1. **Xác định semantics trước hiệu năng.** Có cần callback, cascade, audit, version, domain method?
-2. **Nếu cần xử lý từng entity, dùng lifecycle của ORM.** Khi dữ liệu lớn, chia chunk và bật JDBC batching nếu khả thi.
-3. **Nếu nghiệp vụ là phép biến đổi set-based, cân nhắc bulk DML.** Nhưng phải xử lý transaction, locks, FK, cache và persistence context.
-4. **Đừng nhầm một transaction với một batch.** Flush, JDBC executeBatch và commit là ba sự kiện khác nhau.
-5. **Đừng tin cấu hình nếu chưa đo.** IDENTITY, SQL shape, dynamic updates, driver và fetch strategy có thể làm hiệu quả batching rất khác kỳ vọng.
-6. **Dùng keyset/chunk khi dữ liệu đang biến đổi.** Tránh offset pagination gây bỏ sót hoặc lặp rows.
-7. **Thiết kế partial failure có chủ đích.** Một job commit theo chunk cần checkpoint và idempotency; một transaction lớn cần kiểm soát lock/log.
+1. **Determine semantics before performance.** Are callbacks, cascades, auditing, versioning, or domain methods needed?
+2. **If per-entity processing is needed, use the ORM lifecycle.** When data volume is large, split into chunks and enable JDBC batching if feasible.
+3. **If the business operation is a set-based transformation, consider bulk DML.** But you must handle transactions, locks, FKs, caches, and the persistence context.
+4. **Do not confuse a transaction with a batch.** Flush, JDBC executeBatch, and commit are three different events.
+5. **Do not trust configuration without measuring.** IDENTITY, SQL shape, dynamic updates, drivers, and fetch strategies can make batching effectiveness very different from expectations.
+6. **Use keyset/chunking when data is changing.** Avoid offset pagination that skips or duplicates rows.
+7. **Design partial failure deliberately.** A job that commits per chunk needs checkpoints and idempotency; a single large transaction needs lock/log control.
 
-Tối ưu ghi hàng loạt trong Hibernate không phải chọn một “API nhanh nhất”, mà là phối hợp đúng **ngữ nghĩa entity**, **SQL set-based**, **giao thức JDBC**, **quản lý bộ nhớ** và **ranh giới transaction**. Khi hiểu rõ từng lớp, bạn có thể tăng throughput mà không đánh đổi tính đúng đắn của dữ liệu hoặc hành vi nghiệp vụ.
+Optimizing batch writes in Hibernate is not about picking a single "fastest API", but about properly coordinating **entity semantics**, **set-based SQL**, **JDBC protocol**, **memory management**, and **transaction boundaries**. Once you understand each layer clearly, you can increase throughput without sacrificing data correctness or business behavior.

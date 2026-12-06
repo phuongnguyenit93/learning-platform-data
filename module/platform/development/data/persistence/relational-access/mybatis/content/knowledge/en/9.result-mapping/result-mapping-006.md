@@ -1,41 +1,41 @@
-# Phân biệt `resultType` với kiểu collection bao ngoài
+# Distinguishing `resultType` from the Outer Collection Type
 
-Trong MyBatis, `resultType` mô tả kiểu dữ liệu của **một kết quả được ánh xạ**, còn `List`, `Set`, array hoặc một lớp bao được Mapper hỗ trợ mô tả cách phía Java nhận tập kết quả. Vì vậy, một phương thức trả `List<CustomerRow>` thường dùng `resultType="com.example.customer.CustomerRow"`, không dùng `resultType="java.util.List"`.
+In MyBatis, `resultType` describes the data type of **a single mapped result**, whereas `List`, `Set`, an array, or a wrapper supported by the Mapper describes how Java receives the result collection. Therefore, a method returning `List<CustomerRow>` typically uses `resultType="com.example.customer.CustomerRow"`, not `resultType="java.util.List"`.
 
-Bài này thuộc chương **Ánh xạ kết quả** của module **MYBATIS**. Khi chủ động viết SQL và ánh xạ về Java, cần tách hai tầng: hình dạng đối tượng kết quả và hình dạng giá trị trả về của phương thức Mapper. Sự phân biệt này giúp dùng đúng `resultType`, `resultMap`, scalar, Map, collection và các cách duyệt kết quả qua `SqlSession`.
+This lesson belongs to the **Result Mapping** chapter of the **MYBATIS** module. When writing SQL explicitly and mapping back to Java, you must separate two layers: the shape of the mapped result object and the shape of the Mapper method's return value. This distinction helps correctly use `resultType`, `resultMap`, scalars, Maps, collections, and result iteration via `SqlSession`.
 
-## 1. Hai tầng cần phân biệt
+## 1. Two Layers to Distinguish
 
-Với câu truy vấn trả ba khách hàng:
+For a query returning three customers:
 
 ```text
-ResultSet từ JDBC
-├── dòng khách hàng A
-├── dòng khách hàng B
-└── dòng khách hàng C
+ResultSet from JDBC
+├── customer row A
+├── customer row B
+└── customer row C
 ```
 
-MyBatis có thể ánh xạ thành:
+MyBatis can map this into:
 
 ```text
-Tầng ánh xạ kết quả
+Result mapping layer
 ├── CustomerRow A
 ├── CustomerRow B
 └── CustomerRow C
 
-Tầng giá trị trả về
+Return value layer
 └── List<CustomerRow>
     ├── A
     ├── B
     └── C
 ```
 
-Trong trường hợp phẳng thông thường:
+In the standard flat case:
 
-- `CustomerRow` là kiểu đối tượng nhận dữ liệu của mỗi hàng.
-- `List<CustomerRow>` là collection chứa các kết quả đã được ánh xạ.
+- `CustomerRow` is the object type receiving each row's data.
+- `List<CustomerRow>` is the collection holding the mapped results.
 
-Cấu hình:
+Configuration:
 
 ```xml
 <select id="findActive"
@@ -47,19 +47,19 @@ Cấu hình:
 </select>
 ```
 
-Chữ ký Mapper:
+Mapper signature:
 
 ```java
 List<CustomerRow> findActive();
 ```
 
-Đây không phải hai khai báo mâu thuẫn. Chúng mô tả hai tầng khác nhau.
+These are not conflicting declarations. They describe two different layers.
 
-Với `resultMap` có quan hệ lồng nhau, nhiều hàng SQL còn có thể được gộp thành một đồ thị đối tượng. Khi đó không được khẳng định rằng số hàng SQL luôn bằng số phần tử collection ngoài. Nguyên tắc tách kiểu đối tượng được ánh xạ khỏi collection bao ngoài vẫn giữ nguyên.
+With a `resultMap` containing nested relationships, multiple SQL rows can also be merged into a single object graph. In that case, you cannot assert that the SQL row count always equals the outer collection element count. The principle of separating the mapped object type from the outer collection still holds.
 
-## 2. Ví dụ nền với `CustomerRow`
+## 2. Baseline Example with `CustomerRow`
 
-### 2.1. Schema và dữ liệu
+### 2.1. Schema and data
 
 ```sql
 CREATE TABLE customer (
@@ -78,7 +78,7 @@ INSERT INTO customer (id, full_name, status)
 VALUES (103, 'Lê Bình', 'INACTIVE');
 ```
 
-### 2.2. Kiểu của một kết quả
+### 2.2. Type of a single result
 
 ```java
 package com.example.customer;
@@ -117,7 +117,7 @@ public class CustomerRow {
 }
 ```
 
-### 2.3. Mapper trả một đối tượng hoặc danh sách
+### 2.3. Mapper returning a single object or a list
 
 ```java
 package com.example.customer;
@@ -132,7 +132,7 @@ public interface CustomerMapper {
 }
 ```
 
-### 2.4. Hai statement có cùng `resultType`
+### 2.4. Two statements sharing the same `resultType`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -158,11 +158,11 @@ public interface CustomerMapper {
 </mapper>
 ```
 
-Cả hai statement đều ánh xạ dữ liệu vào `CustomerRow`. Chữ ký phương thức quyết định bên gọi nhận một đối tượng hay nhiều đối tượng.
+Both statements map data into `CustomerRow`. The method signature decides whether the caller receives one object or many objects.
 
-Ví dụ dùng alias `fullName` để làm rõ tên thuộc tính Java. Nếu dự án bật `mapUnderscoreToCamelCase` và cho phép auto mapping, có thể dùng trực tiếp nhãn cột `full_name` phù hợp với `fullName`.
+The example uses the `fullName` alias to clarify the Java property name. If the project enables `mapUnderscoreToCamelCase` and allows auto-mapping, you can use the column label `full_name` directly to match `fullName`.
 
-### 2.5. Cách sử dụng
+### 2.5. Usage
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -176,28 +176,28 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Ví dụ giả định `SqlSessionFactory`, DataSource và Mapper đã được cấu hình. Với dữ liệu mẫu, truy vấn thứ nhất lấy khách hàng `101`; truy vấn thứ hai nhận hai phần tử.
+The example assumes `SqlSessionFactory`, DataSource, and Mapper are configured. With the sample data, the first query retrieves customer `101`; the second receives two elements.
 
-## 3. Số lượng kết quả là một phần của hợp đồng Mapper
+## 3. Result Multiplicity Is Part of the Mapper Contract
 
-Với kết quả phẳng thông thường:
+For standard flat results:
 
-| Chữ ký phương thức | Không có kết quả | Có một kết quả | Có nhiều kết quả |
+| Method signature | No results | One result | Multiple results |
 | --- | --- | --- | --- |
-| `CustomerRow find...()` | Thường trả `null` | Trả đối tượng | Phát sinh lỗi do nhận nhiều hơn một kết quả |
-| `List<CustomerRow> find...()` | Danh sách rỗng | Danh sách một phần tử | Danh sách nhiều phần tử |
+| `CustomerRow find...()` | Usually returns `null` | Returns the object | Raises an error for receiving more than one result |
+| `List<CustomerRow> find...()` | Empty list | One-element list | Multi-element list |
 
-Trong MyBatis thuần, trường hợp truy vấn một đối tượng nhưng có nhiều kết quả dẫn đến `TooManyResultsException`. Khi dùng framework tích hợp, exception có thể được bọc hoặc chuyển đổi theo cơ chế của framework.
+In core MyBatis, querying for a single object when multiple results exist throws `TooManyResultsException`. When using an integration framework, the exception may be wrapped or translated by the framework's mechanism.
 
-Một phương thức trả `CustomerRow` không tự thêm `LIMIT 1`, không tự chọn dòng đầu và không làm điều kiện SQL trở thành duy nhất.
+A method returning `CustomerRow` does not automatically add `LIMIT 1`, pick the first row, or make the SQL condition unique.
 
-Ví dụ thiết kế đáng nghi:
+Questionable design example:
 
 ```java
 CustomerRow findActive();
 ```
 
-nếu SQL là:
+if the SQL is:
 
 ```sql
 SELECT id, full_name AS fullName, status
@@ -205,11 +205,11 @@ FROM customer
 WHERE status = 'ACTIVE';
 ```
 
-Nhiều khách hàng có thể cùng hoạt động. Hãy trả collection nếu đó là ý nghĩa truy vấn. Nếu nghiệp vụ thật sự cần một khách hàng, phải xác định tiêu chí duy nhất hoặc cách chọn một kết quả có thứ tự rõ ràng trong SQL.
+Multiple customers can be active at once. Return a collection if that is the query's meaning. If business logic genuinely expects one customer, define uniqueness criteria or an explicitly ordered single-result selection in SQL.
 
-## 4. Vì sao `resultType="java.util.List"` thường là sai?
+## 4. Why `resultType="java.util.List"` Is Usually Wrong
 
-Một cấu hình như:
+A configuration like:
 
 ```xml
 <select id="findActive" resultType="java.util.List">
@@ -219,29 +219,29 @@ Một cấu hình như:
 </select>
 ```
 
-không có nghĩa “hãy gom các hàng thành một List khách hàng”. Nó khai báo `List` tại tầng kiểu đối tượng kết quả, nơi đáng ra cần kiểu nhận các cột của hàng.
+does not mean "collect the rows into a List of customers." It declares `List` at the result-object-type layer, where the type receiving row columns belongs.
 
-Hệ quả có thể là ánh xạ không sử dụng được hoặc lỗi lúc thực thi, tùy đường xử lý và kiểu kết quả. Điều cốt lõi là MyBatis chưa được mô tả một `CustomerRow` để nhận `id`, `fullName`, `status`.
+The consequence can be an unusable mapping or a runtime error, depending on the execution path and result type. The core issue is that MyBatis has not been told about a `CustomerRow` to receive `id`, `fullName`, and `status`.
 
-Cũng không viết cú pháp generic của Java trong `resultType`:
+Do not write Java generic syntax in `resultType` either:
 
 ```xml
 resultType="java.util.List<com.example.customer.CustomerRow>"
 ```
 
-`resultType` cần một tên kiểu hoặc alias mà MyBatis phân giải được. Nó không phải nơi khai báo kiểu generic theo cú pháp Java.
+`resultType` needs a type name or alias that MyBatis can resolve. It is not a place for declaring Java generic syntax.
 
-Cấu hình đúng cho phương thức trả `List<CustomerRow>` là:
+The right configuration for a method returning `List<CustomerRow>` is:
 
 ```xml
 resultType="com.example.customer.CustomerRow"
 ```
 
-hoặc một `resultMap` có `type` là `CustomerRow`.
+or a `resultMap` whose `type` is `CustomerRow`.
 
-## 5. Khi dùng `resultMap`, nguyên tắc vẫn như vậy
+## 5. With `resultMap`, the Same Principle Applies
 
-Nếu cần ánh xạ tường minh:
+If explicit mapping is needed:
 
 ```xml
 <resultMap id="customerRowResult"
@@ -261,21 +261,21 @@ Nếu cần ánh xạ tường minh:
 </select>
 ```
 
-Chữ ký vẫn là:
+The signature remains:
 
 ```java
 List<CustomerRow> findActive();
 ```
 
-`type` của `resultMap` là kiểu đối tượng được ánh xạ. Không đổi nó thành `List` chỉ vì Mapper trả danh sách.
+`type` of `resultMap` is the mapped object type. Do not change it to `List` just because the Mapper returns a list.
 
-Với một statement, hãy chọn `resultType` hoặc `resultMap` phù hợp thay vì khai báo hai hợp đồng cạnh tranh. `resultType` gọn cho kết quả có thể tự ánh xạ; `resultMap` hữu ích khi cần mô tả tên cột, cấu trúc lồng nhau, constructor hoặc chuyển đổi riêng.
+For a single statement, choose either `resultType` or `resultMap` instead of declaring two competing contracts. `resultType` is concise for auto-mappable results; `resultMap` is useful when describing column names, nested structures, constructors, or custom conversions.
 
-## 6. Scalar cũng có kiểu phần tử và lớp bao
+## 6. Scalars Also Have Element Types and Containers
 
-Không phải mỗi kết quả đều là một POJO nhiều thuộc tính.
+Not every result is a multi-property POJO.
 
-### 6.1. Một danh sách ID
+### 6.1. A list of IDs
 
 Mapper:
 
@@ -294,11 +294,11 @@ XML:
 </select>
 ```
 
-Một kết quả được ánh xạ là một giá trị `Long`. Collection bao ngoài là `List<Long>`.
+One mapped result is a `Long` value. The outer collection is `List<Long>`.
 
-`long` ở đây là alias kiểu mà MyBatis cung cấp, không phải chỉ thị lấy toàn bộ danh sách thành một số.
+`long` here is a type alias provided by MyBatis, not an instruction to collapse the whole list into a single number.
 
-### 6.2. Một giá trị đếm
+### 6.2. A count value
 
 Mapper:
 
@@ -316,11 +316,11 @@ XML:
 </select>
 ```
 
-Truy vấn `COUNT(*)` không có `GROUP BY` thường tạo một hàng chứa giá trị đếm, kể cả khi không có khách hàng thỏa điều kiện. Mapper nhận một scalar, không cần collection.
+A `COUNT(*)` query without `GROUP BY` typically produces one row holding the count value, even when no customers match the condition. The Mapper receives a scalar, with no collection needed.
 
-### 6.3. Kết quả tổng hợp nhiều nhóm
+### 6.3. Multi-group aggregate results
 
-Nếu SQL có:
+If SQL has:
 
 ```sql
 SELECT status, COUNT(*) AS customer_count
@@ -328,13 +328,13 @@ FROM customer
 GROUP BY status;
 ```
 
-thì mỗi kết quả gồm trạng thái và số lượng. Có thể dùng một DTO như `StatusCount`, và Mapper trả `List<StatusCount>`.
+then each result contains a status and a count. You can use a DTO like `StatusCount`, and the Mapper returns `List<StatusCount>`.
 
-Không dùng `resultType="long"` chỉ vì một trong các cột là số đếm nếu bạn cần nhận cả các cột còn lại. Kiểu đối tượng kết quả phải mô tả đúng projection.
+Do not use `resultType="long"` just because one of the columns is a count if you need the remaining columns as well. The result object type must accurately describe the projection.
 
-## 7. `Map` có hai ý nghĩa rất khác nhau
+## 7. `Map` Has Two Very Different Meanings
 
-### 7.1. Map đại diện cho một hàng
+### 7.1. A Map representing one row
 
 Mapper:
 
@@ -352,20 +352,20 @@ XML:
 </select>
 ```
 
-Trong trường hợp này, một `Map` đại diện cho các cột của một hàng:
+In this case, one `Map` represents the columns of one row:
 
 ```text
-Map của một khách hàng
+Map of one customer
 ├── id
 ├── full_name
 └── status
 ```
 
-Các key phụ thuộc nhãn cột và hành vi liên quan của JDBC/MyBatis. Đừng giả định bật chuyển snake case sẽ tự đổi toàn bộ key của Map sang camel case.
+Keys depend on column labels and related JDBC/MyBatis behavior. Do not assume enabling snake-case conversion automatically converts all Map keys to camelCase.
 
-Nếu SQL trả nhiều hàng nhưng phương thức có ý nghĩa nhận một Map của một hàng và không dùng cơ chế lập chỉ mục bằng `@MapKey`, nó không tự trở thành một Map chứa toàn bộ khách hàng.
+If SQL returns multiple rows while the method intends to receive a single-row Map and does not use `@MapKey` indexing, it does not automatically become a Map holding all customers.
 
-### 7.2. Danh sách các Map, mỗi Map là một hàng
+### 7.2. A list of Maps, each Map being one row
 
 Mapper:
 
@@ -373,7 +373,7 @@ Mapper:
 List<Map<String, Object>> findRawActive();
 ```
 
-XML vẫn dùng:
+XML still uses:
 
 ```xml
 <select id="findRawActive" resultType="map">
@@ -384,18 +384,18 @@ XML vẫn dùng:
 </select>
 ```
 
-Ở đây:
+Here:
 
 ```text
 resultType = map
 return type = List<Map<String, Object>>
 ```
 
-Lớp bao ngoài là danh sách. Mỗi phần tử bên trong là một Map của một hàng.
+The outer container is a list. Each inner element is a Map of one row.
 
-### 7.3. Map lập chỉ mục theo một thuộc tính bằng `@MapKey`
+### 7.3. A Map indexed by a property using `@MapKey`
 
-Mapper có thể dùng:
+A Mapper can use:
 
 ```java
 import org.apache.ibatis.annotations.MapKey;
@@ -416,23 +416,23 @@ XML:
 </select>
 ```
 
-Lần này, một kết quả được ánh xạ là `CustomerRow`, còn Map ngoài dùng thuộc tính `id` để lập chỉ mục:
+This time, one mapped result is `CustomerRow`, while the outer Map uses the `id` property for indexing:
 
 ```text
 Map<Long, CustomerRow>
-├── 101 -> CustomerRow của Linh
-└── 102 -> CustomerRow của An
+├── 101 -> Linh's CustomerRow
+└── 102 -> An's CustomerRow
 ```
 
-`@MapKey("id")` chỉ thuộc tính trên đối tượng đã được ánh xạ, không tự có nghĩa là tên cột tùy ý của bảng.
+`@MapKey("id")` points to the property on the mapped object, not arbitrarily to a table column name.
 
-### 7.4. `@MapKey` không tự nhóm nhiều giá trị cùng key
+### 7.4. `@MapKey` does not automatically group multiple values per key
 
-Nếu nhiều đối tượng có cùng key, một Map thông thường không giữ được nhiều giá trị độc lập dưới key đó; giá trị đưa vào sau có thể thay giá trị trước.
+If multiple objects share the same key, an ordinary Map cannot retain multiple independent values under that key; a later entry may replace an earlier one.
 
-Vì vậy, `@MapKey("status")` không tự tạo `Map<String, List<CustomerRow>>` chứa nhóm khách hàng theo trạng thái.
+Therefore, `@MapKey("status")` does not automatically produce `Map<String, List<CustomerRow>>` grouping customers by status.
 
-Nếu cần nhóm nhiều khách hàng, có thể lấy danh sách rồi nhóm rõ ràng:
+If you need to group multiple customers, retrieve the list and group explicitly:
 
 ```java
 Map<String, List<CustomerRow>> grouped = mapper.findActive()
@@ -440,39 +440,39 @@ Map<String, List<CustomerRow>> grouped = mapper.findActive()
     .collect(Collectors.groupingBy(CustomerRow::getStatus));
 ```
 
-Ở đây việc nhóm do Java thực hiện sau khi Mapper đã trả danh sách, không phải do `resultType`.
+Here grouping is performed by Java after the Mapper returns the list, not by `resultType`.
 
-## 8. `Set` và array là lớp bao, không phải kiểu ánh xạ cột
+## 8. `Set` and Arrays Are Containers, Not Column Mapping Types
 
-Những chữ ký như sau vẫn cần kiểu đối tượng kết quả là `CustomerRow`:
+Signatures like these still require the result object type to be `CustomerRow`:
 
 ```java
 Set<CustomerRow> findActiveSet();
 CustomerRow[] findActiveArray();
 ```
 
-Các statement tương ứng có thể dùng cùng projection và:
+The corresponding statements can use the same projection and:
 
 ```xml
 resultType="com.example.customer.CustomerRow"
 ```
 
-MyBatis ánh xạ các kết quả rồi chuyển sang hình dạng trả về mà Mapper hỗ trợ.
+MyBatis maps the results and then converts them into the return shape supported by the Mapper.
 
-Cần lưu ý với `Set`:
+Note regarding `Set`:
 
-- Việc coi hai phần tử là trùng phụ thuộc `equals` và `hashCode` của kiểu phần tử.
-- POJO chỉ dùng định nghĩa mặc định của `Object` không tự coi hai đối tượng có cùng `id` là bằng nhau.
-- Không mặc định collection Set sẽ giữ thứ tự từ SQL.
-- Dùng Set không thay thế việc chọn đúng dữ liệu bằng SQL, `DISTINCT` hoặc cấu trúc ánh xạ phù hợp.
+- Whether two elements are considered duplicates depends on `equals` and `hashCode` of the element type.
+- A POJO using only `Object`'s default implementation does not automatically treat two objects with the same `id` as equal.
+- Do not assume a `Set` collection preserves SQL ordering.
+- Using `Set` does not replace selecting the right data with SQL, `DISTINCT`, or an appropriate mapping structure.
 
-Với `List`, thứ tự nhận theo kết quả truy vấn không có nghĩa SQL đã có thứ tự ổn định. Nếu thứ tự là một phần của hợp đồng nghiệp vụ, hãy khai báo `ORDER BY` phù hợp.
+With `List`, receiving results in query order does not mean SQL guaranteed a stable order. If order is part of the business contract, declare an appropriate `ORDER BY`.
 
-Không phải mọi lớp bao tùy ý đều được MyBatis tự hỗ trợ. Một kiểu phân trang của thư viện ngoài hoặc một wrapper riêng cần bộ tích hợp hoặc bước chuyển đổi tương ứng; không chỉ thay kiểu trả về rồi giữ nguyên cấu hình là đủ.
+Not every arbitrary wrapper is automatically supported by MyBatis. An external library's pagination type or a custom wrapper requires an integration adapter or conversion step; changing the return type alone while leaving configuration unchanged is not enough.
 
-## 9. `Cursor<T>` vẫn có kiểu kết quả là `T`
+## 9. `Cursor<T>` Still Has Result Type `T`
 
-Để duyệt kết quả theo cursor:
+To iterate results via a cursor:
 
 ```java
 Cursor<CustomerRow> scanActive();
@@ -490,9 +490,9 @@ XML:
 </select>
 ```
 
-Mỗi đối tượng đọc từ cursor vẫn là một `CustomerRow`.
+Each object read from the cursor is still a `CustomerRow`.
 
-Vòng đời tài nguyên cần được giữ đúng:
+Resource lifecycle must be preserved properly:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession();
@@ -506,35 +506,35 @@ try (SqlSession session = sqlSessionFactory.openSession();
 }
 ```
 
-Ví dụ cần thêm phương thức `scanActive` vào Mapper và import `org.apache.ibatis.cursor.Cursor`.
+This example requires adding the `scanActive` method to the Mapper and importing `org.apache.ibatis.cursor.Cursor`.
 
-Không đóng `SqlSession` trước rồi trả một cursor chưa được duyệt cho phía gọi. Cursor phụ thuộc tài nguyên JDBC và phiên đang mở. Việc chọn Cursor cũng không tự bảo đảm mọi driver sẽ truyền dữ liệu theo cùng cách hoặc dùng cùng mức bộ nhớ; fetch size và hành vi driver cần được xem riêng.
+Do not close `SqlSession` first and return an uniterated cursor to the caller. A cursor depends on JDBC resources and an open session. Choosing `Cursor` also does not automatically ensure all drivers stream data the same way or use the same memory footprint; fetch size and driver behavior must be checked separately.
 
-`Stream<CustomerRow>` không nên được coi là kiểu thay thế tự động cho `Cursor<CustomerRow>` trong MyBatis cơ bản. Nếu dự án có cơ chế hỗ trợ Stream, cần làm theo bộ tích hợp cụ thể đó.
+`Stream<CustomerRow>` should not be treated as a drop-in automatic replacement for `Cursor<CustomerRow>` in core MyBatis. If a project has a mechanism supporting `Stream`, follow that specific integration's rules.
 
-## 10. Collection bên trong đối tượng khác collection bên ngoài
+## 10. Collections Inside Objects Differ from Outer Collections
 
-Giả sử một khách hàng có nhiều địa chỉ:
+Suppose one customer has multiple addresses:
 
 ```text
-List<CustomerDetail>             collection ngoài
+List<CustomerDetail>             outer collection
 └── CustomerDetail
     ├── id
-    └── addresses                collection trong đối tượng
+    └── addresses                collection inside object
         ├── AddressRow
         └── AddressRow
 ```
 
-Hai collection này được cấu hình ở hai nơi khác nhau:
+These two collections are configured in different places:
 
-| Thành phần | Mô tả ở đâu? |
+| Component | Where is it described? |
 | --- | --- |
-| Danh sách khách hàng bên ngoài | Kiểu trả về `List<CustomerDetail>` của Mapper |
-| Đối tượng khách hàng | `type` của `resultMap` gốc |
-| Danh sách địa chỉ của một khách hàng | `<collection property="addresses">` |
-| Một địa chỉ bên trong danh sách | `ofType` của `<collection>` hoặc resultMap con |
+| Outer list of customers | Mapper return type `List<CustomerDetail>` |
+| Customer object | `type` of root `resultMap` |
+| One customer's list of addresses | `<collection property="addresses">` |
+| One address inside the list | `ofType` on `<collection>` or a child resultMap |
 
-Ví dụ cấu trúc ánh xạ:
+Example mapping structure:
 
 ```xml
 <resultMap id="customerDetailResult"
@@ -551,21 +551,21 @@ Ví dụ cấu trúc ánh xạ:
 </resultMap>
 ```
 
-Đoạn này giả định `CustomerDetail` có thuộc tính `id`, `addresses` và `AddressRow` có thuộc tính `id`, `city`, với khả năng đọc/ghi phù hợp. Projection của truy vấn phải cung cấp các nhãn `customer_id`, `address_id`, `address_city`.
+This snippet assumes `CustomerDetail` has properties `id` and `addresses`, and `AddressRow` has properties `id` and `city` with appropriate readability/writability. The query's projection must provide labels `customer_id`, `address_id`, and `address_city`.
 
-Mapper ngoài có thể là:
+The outer Mapper can be:
 
 ```java
 List<CustomerDetail> findCustomersWithAddresses();
 ```
 
-Nếu một khách hàng xuất hiện ở hai hàng join vì có hai địa chỉ, các khai báo định danh trong `resultMap` giúp MyBatis nhận diện đối tượng để xây cấu trúc kết quả. Số phần tử danh sách khách hàng không nhất thiết bằng số hàng SQL.
+If one customer appears in two joined rows because they have two addresses, the identifier declarations in `resultMap` help MyBatis recognize the object to build the result structure. The customer list size does not necessarily equal the SQL row count.
 
-`ofType` không phải kiểu collection bao ngoài của Mapper. Trong ví dụ, nó mô tả một `AddressRow` bên trong thuộc tính `addresses`.
+`ofType` is not the Mapper's outer collection type. In the example, it describes an `AddressRow` inside the `addresses` property.
 
-## 11. Với annotation, kiểu generic vẫn cần rõ ràng
+## 11. With Annotations, Generic Types Still Need Clarity
 
-Một Mapper dùng annotation có thể khai báo:
+An annotation-based Mapper can declare:
 
 ```java
 @Select("""
@@ -577,27 +577,27 @@ Một Mapper dùng annotation có thể khai báo:
 List<CustomerRow> findActive();
 ```
 
-MyBatis có thể suy ra kiểu kết quả từ hợp đồng phương thức trong các trường hợp thông thường. Khai báo generic cụ thể giúp hợp đồng rõ ràng hơn:
+MyBatis can infer the result type from the method contract in typical cases. Concrete generic declarations make the contract clearer:
 
 ```java
 List<CustomerRow> findActive();
 ```
 
-so với raw type:
+compared to a raw type:
 
 ```java
 List findActive();
 ```
 
-Raw type làm mất thông tin kiểu phần tử ở chữ ký và buộc người đọc hoặc bộ ánh xạ phải dựa vào nguồn thông tin khác. Tránh dùng nó như một cách “linh hoạt” cho truy vấn có hợp đồng cụ thể.
+Raw types strip element type information from the signature and force readers or the mapper to rely on other sources. Avoid using them as a "flexible" shortcut for queries with concrete contracts.
 
-Text block trong ví dụ cần Java hỗ trợ cú pháp tương ứng. Cũng cần import `@Select` nếu dùng annotation.
+Text blocks in the example require a Java version supporting that syntax. `@Select` must also be imported when using annotations.
 
-Không đặt đồng thời SQL annotation và XML cho cùng một statement khi điều đó gây đăng ký trùng. Dù chọn hình thức nào, nguyên tắc kiểu phần tử và lớp bao ngoài không thay đổi.
+Do not place both SQL annotations and XML for the same statement when doing so causes duplicate registration. Whichever form you choose, the principle of element type vs. outer container remains the same.
 
-## 12. `SqlSession` biểu lộ hai tầng rất rõ
+## 12. `SqlSession` Exposes Both Layers Very Clearly
 
-Khi gọi trực tiếp:
+When invoking directly:
 
 ```java
 CustomerRow one = session.selectOne(
@@ -610,34 +610,34 @@ List<CustomerRow> many = session.selectList(
 );
 ```
 
-statement `findById` và `findActive` vẫn dùng kiểu kết quả `CustomerRow`. Sự khác biệt nằm ở API nhận một hay nhiều kết quả.
+Both `findById` and `findActive` still use result type `CustomerRow`. The difference lies in the API receiving one versus multiple results.
 
-Đừng dùng `selectOne` cho một truy vấn nhiều kết quả để mong nó tự bọc danh sách. Đừng khai báo statement với `resultType="List"` chỉ vì phía gọi dùng `selectList`.
+Do not call `selectOne` for a multi-result query expecting it to wrap a list automatically. Do not declare a statement with `resultType="List"` just because the caller invokes `selectList`.
 
-Khi dùng Mapper interface, MyBatis lựa chọn cách gọi phù hợp từ chữ ký phương thức, giúp mã nghiệp vụ không phải viết ID statement bằng chuỗi. Điều đó không loại bỏ yêu cầu phải giữ SQL, kiểu kết quả và chữ ký nhất quán.
+When using a Mapper interface, MyBatis chooses the appropriate invocation from the method signature, sparing business code from writing string statement IDs. That does not remove the requirement to keep SQL, result types, and signatures consistent.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng hoặc cấu hình | Cách hiểu sai | Cách sửa |
+| Symptom or configuration | Misconception | Fix |
 | --- | --- | --- |
-| Mapper trả `List<CustomerRow>`, XML dùng `resultType="List"` | Kiểu bao ngoài được dùng làm kiểu từng kết quả | Dùng `CustomerRow` hoặc resultMap có type tương ứng |
-| Mapper trả một `CustomerRow` nhưng SQL có nhiều khách hàng | Cho rằng MyBatis lấy dòng đầu | Đổi hợp đồng sang collection hoặc làm SQL trả một kết quả có chủ đích |
-| `List<Long>` nhưng SQL trả nhiều cột cần dùng | Chỉ chú ý cột số đầu tiên | Chọn một DTO mô tả toàn bộ projection |
-| `Map<String, Object>` nhưng muốn nhiều hàng | Nhầm Map của một hàng với Map lập chỉ mục nhiều đối tượng | Dùng `List<Map<...>>` hoặc `@MapKey` với hợp đồng phù hợp |
-| Dùng `@MapKey("status")` và mất khách hàng | Mong Map tự nhóm các giá trị cùng key | Lấy danh sách rồi nhóm hoặc dùng cấu trúc xử lý rõ ràng |
-| Set vẫn có hai đối tượng cùng ID | Mong Set tự hiểu khóa cơ sở dữ liệu | Xét `equals`/`hashCode` và mục tiêu truy vấn |
-| Cursor lỗi sau khi service trả về | Phiên đã đóng trước khi duyệt | Quản lý vòng đời phiên và cursor cùng phạm vi |
-| Danh sách join ít phần tử hơn số hàng SQL | Nhầm hàng SQL với số đối tượng gốc | Xem resultMap lồng nhau và định danh đối tượng |
+| Mapper returns `List<CustomerRow>`, XML uses `resultType="List"` | Outer container type used as each result's type | Use `CustomerRow` or a `resultMap` with matching `type` |
+| Mapper returns one `CustomerRow` but SQL has many customers | Assuming MyBatis takes the first row | Switch contract to a collection or make SQL return one intended row |
+| `List<Long>` while SQL returns multiple needed columns | Looking only at the first numeric column | Choose a DTO describing the entire projection |
+| `Map<String, Object>` while wanting multiple rows | Confusing single-row Map with multi-object indexed Map | Use `List<Map<...>>` or `@MapKey` with matching contract |
+| Using `@MapKey("status")` and losing customers | Expecting Map to group values sharing a key | Fetch a list and group, or use an explicit processing structure |
+| `Set` still has two objects with the same ID | Expecting `Set` to know database keys | Check `equals`/`hashCode` and query intent |
+| `Cursor` fails after service returns | Session closed before iteration | Manage session and cursor lifecycles in the same scope |
+| Joined list has fewer elements than SQL rows | Confusing SQL rows with root object count | Inspect nested `resultMap` and object identity |
 
-Cũng cần phân biệt danh sách rỗng với phần tử có thuộc tính `null`. Danh sách không có phần tử có thể là kết quả hợp lệ của điều kiện lọc; một thuộc tính đáng lẽ có dữ liệu nhưng `null` có thể là lỗi tên cột, alias hoặc cấu hình ánh xạ.
+Also distinguish an empty list from elements with `null` properties. A list with no elements can be a valid filter outcome; a property that should hold data yet is `null` may be a column name, alias, or mapping configuration bug.
 
-Cache, batch và giao dịch không biến `resultType` từ kiểu phần tử thành collection ngoài. Tuy nhiên, vòng đời phiên và giao dịch ảnh hưởng đến cách sử dụng Cursor hoặc các tài nguyên đọc kết quả.
+Caching, batching, and transactions do not turn `resultType` from an element type into an outer collection. However, session and transaction lifecycles do affect how `Cursor` or result-reading resources are used.
 
-## 14. Kiểm thử hợp đồng trả về
+## 14. Testing the Return Contract
 
-Kiểm thử Mapper nên xác nhận cả hình dạng ngoài và dữ liệu bên trong.
+Mapper tests should verify both the outer shape and the inner data.
 
-Với dữ liệu mẫu:
+With the sample data:
 
 ```java
 CustomerRow one = mapper.findById(101L);
@@ -653,39 +653,39 @@ assertEquals(Long.valueOf(102L), active.get(1).getId());
 assertNull(mapper.findById(999L));
 ```
 
-Đoạn xác nhận JUnit này cần fixture, Mapper thật và vòng đời `SqlSession` hoặc ngữ cảnh Spring của bộ kiểm thử. Thứ tự được xác nhận vì SQL ví dụ có `ORDER BY id`.
+This JUnit verification snippet needs fixtures, a real Mapper, and the test suite's `SqlSession` lifecycle or Spring context. Order is asserted because the example SQL includes `ORDER BY id`.
 
-Các ca nên có khi dự án sử dụng những hình dạng tương ứng:
+Cases worth having when the project uses the corresponding shapes:
 
-- Không có dữ liệu: một kết quả trả `null`, danh sách trả rỗng theo hợp đồng thông thường.
-- Một kết quả: ánh xạ đủ các thuộc tính quan trọng.
-- Nhiều kết quả: đúng số phần tử và thứ tự được SQL quy định.
-- `@MapKey`: đủ key và mỗi key trỏ tới đúng đối tượng; không có key trùng ngoài ý định.
-- Scalar: kiểu và giá trị phù hợp với projection.
-- Quan hệ lồng nhau: đúng số đối tượng gốc và đúng số phần tử trong từng collection con.
-- Cursor: duyệt trong lúc phiên còn mở và đóng tài nguyên đúng cách.
+- No data: single result returns `null`, list returns empty per standard contract.
+- Single result: all important properties mapped.
+- Multiple results: exact element count and SQL-defined order.
+- `@MapKey`: all keys present and each key points to the right object; no unintended duplicate keys.
+- Scalar: type and value match the projection.
+- Nested relationships: exact root object count and exact element counts in each child collection.
+- Cursor: iterate while session is open and close resources properly.
 
-Mock Mapper không chứng minh XML có `resultType` đúng. Cần kiểm thử tích hợp thực thi statement khi cần bảo đảm hành vi ánh xạ.
+Mocking the Mapper does not prove the XML has the right `resultType`. Integration tests executing the statement are required when mapping behavior must be guaranteed.
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-Dùng bảng `customer` và lớp `CustomerRow` của bài:
+Using the lesson's `customer` table and `CustomerRow` class:
 
-1. Viết hai phương thức `findById` và `findActive` có cùng kiểu kết quả trong XML nhưng khác kiểu trả về Mapper.
-2. Thêm `findActiveIds` trả `List<Long>` và chỉ chọn cột ID.
-3. Thêm `findRawActive` trả `List<Map<String, Object>>`, quan sát một phần tử Map đại diện cho một hàng.
-4. Thêm `indexActive` dùng `@MapKey("id")`, xác nhận giá trị mỗi entry là `CustomerRow`.
-5. Thử một truy vấn nhận một đối tượng nhưng có nhiều kết quả để hiểu lỗi về số lượng.
-6. Nếu dùng quan hệ một-nhiều, vẽ hai tầng collection ngoài và collection trong trước khi viết `resultMap`.
+1. Write two methods `findById` and `findActive` sharing the same result type in XML while having different Mapper return types.
+2. Add `findActiveIds` returning `List<Long>` and selecting only the ID column.
+3. Add `findRawActive` returning `List<Map<String, Object>>`, and observe a single Map element representing one row.
+4. Add `indexActive` using `@MapKey("id")`, confirming each entry's value is a `CustomerRow`.
+5. Try a single-object query that yields multiple results to understand the multiplicity error.
+6. If using a one-to-many relationship, draw both the outer collection and inner collection layers before writing `resultMap`.
 
-Bạn hoàn thành bài khi có thể trả lời riêng hai câu: “Một kết quả có kiểu gì?” và “Phía gọi nhận các kết quả ấy qua hình dạng nào?”.
+You finish the lesson when you can answer two questions separately: "What type is a single result?" and "Through what shape does the caller receive those results?".
 
-## 16. Các điểm cần ghi nhớ
+## 16. Key Takeaways
 
-- `resultType` mô tả kiểu kết quả được ánh xạ, không phải collection bao ngoài của phương thức Mapper.
-- `List<CustomerRow>` thường đi cùng `resultType="...CustomerRow"`.
-- `resultMap.type` cũng là kiểu đối tượng kết quả; collection ngoài vẫn nằm trong chữ ký Mapper.
-- Map của một hàng, danh sách Map và Map lập chỉ mục bằng `@MapKey` là những hợp đồng khác nhau.
-- Kiểu trả về một đối tượng không tự giới hạn SQL còn một dòng.
-- Collection bên trong đồ thị đối tượng được khai báo qua ánh xạ quan hệ, khác collection ngoài.
-- Kiểm thử cần xác nhận cả hình dạng kết quả và giá trị của từng đối tượng quan trọng.
+- `resultType` describes the mapped result type, not the Mapper method's outer collection.
+- `List<CustomerRow>` usually pairs with `resultType="...CustomerRow"`.
+- `resultMap.type` is also the result object type; the outer collection still lives in the Mapper signature.
+- Single-row Map, list of Maps, and `@MapKey`-indexed Map are different contracts.
+- Returning a single object type does not automatically limit SQL to one row.
+- Collections inside an object graph are declared via relationship mapping, separate from the outer collection.
+- Tests must verify both the result shape and the values of each important object.

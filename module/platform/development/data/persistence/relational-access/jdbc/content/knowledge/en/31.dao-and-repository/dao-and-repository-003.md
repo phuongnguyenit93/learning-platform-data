@@ -1,14 +1,14 @@
-# Tách SQL, gán tham số và ánh xạ kết quả trong DAO và Repository
+# Separating SQL, Parameter Binding, and Result Mapping in DAOs and Repositories
 
-Khi ứng dụng Java truy cập cơ sở dữ liệu quan hệ bằng **JDBC**, một phương thức nghiệp vụ có thể phải làm ba việc: **xác định câu SQL cần chạy**, **gán dữ liệu vào các placeholder** và **chuyển hàng trong `ResultSet` thành đối tượng Java**. Nếu cả ba trách nhiệm nằm lẫn trong một khối mã dài, chỉ cần thay đổi alias, bổ sung cột hoặc sửa thứ tự dấu `?` là rất dễ tạo lỗi khó phát hiện.
+When a Java application accesses a relational database via **JDBC**, a single data-access method often has to do three things: **define the SQL statement to run**, **bind values to placeholders**, and **map `ResultSet` rows into Java objects**. If all three responsibilities are mixed inside one long block of code, even changing an alias, adding a column, or reordering `?` placeholders easily introduces subtle bugs.
 
-Bài học thuộc chương **DAO và Repository** của module **JDBC**. Ta sẽ tổ chức mã sử dụng `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` theo ranh giới rõ ràng, để thực hành SQL tham số hóa, CRUD, ánh xạ kiểu SQL sang Java, quản lý tài nguyên và phối hợp transaction khi nhiều thao tác phải thành công cùng nhau.
+This lesson belongs to the **DAO and Repository** chapter of the **JDBC** module. We organize code using `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` along clear boundaries to practice parameterized SQL, CRUD, SQL-to-Java type mapping, resource management, and transaction coordination when multiple operations must succeed together.
 
-> **Ý chính:** Tách **câu SQL** (mô tả dữ liệu cần truy cập), **binder** (gán giá trị cho dấu `?`), **row mapper** (đọc một hàng kết quả) khỏi **DAO/Repository** (điều phối truy cập và vòng đời JDBC). Đây là cách tổ chức mã, **không phải các interface bắt buộc của JDBC**; chỉ những interface như `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` mới thuộc API JDBC chuẩn.
+> **Key idea:** Separate the **SQL statement** (what data to access), the **binder** (assigning values to `?` placeholders), and the **row mapper** (reading one result row) from the **DAO/Repository** (orchestrating access and the JDBC lifecycle). This is a code organization pattern, **not a set of mandatory JDBC interfaces**; only interfaces like `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` belong to the standard JDBC API.
 
-## 1. Vấn đề của phương thức trộn nhiều trách nhiệm
+## 1. The problem with methods that mix responsibilities
 
-Hãy xem một ví dụ dễ gặp khi dự án bắt đầu nhỏ:
+Consider an example commonly seen when a project starts small:
 
 ```java
 public Product findProduct(DataSource dataSource, long id)
@@ -33,54 +33,54 @@ public Product findProduct(DataSource dataSource, long id)
 }
 ```
 
-Đoạn này chứa một số điểm đáng lo:
+This snippet has several concerning flaws:
 
-- Tự nối `id` vào SQL thay vì bind bằng `?`. Với `long` đã kiểm tra, nguy cơ injection ở chính biểu thức này thấp, nhưng **thói quen ghép dữ liệu vào SQL** sẽ gây lỗ hổng khi áp dụng sang chuỗi đầu vào.
-- Không đóng `ResultSet`, `PreparedStatement` và `Connection`. Nếu có connection pool, handle có thể bị giữ mãi và request khác phải chờ.
-- Câu `SELECT` và tên cột được nhúng trong phương thức; khi thay projection hoặc alias, mã Java phải sửa nhiều nơi.
-- Quy tắc chuyển một hàng `ResultSet` thành `Product` nằm trong truy vấn. Nếu thêm `findBySku` hoặc `findAll`, logic mapping có thể bị sao chép.
-- Không định nghĩa rõ trường hợp không tìm thấy bản ghi: trả `null` có thể khiến caller quên kiểm tra.
+- It concatenates `id` into the SQL instead of binding with `?`. For a validated `long`, injection risk in this specific expression is low, but the **habit of concatenating data into SQL** creates vulnerabilities when applied to string inputs.
+- It never closes `ResultSet`, `PreparedStatement`, or `Connection`. Under a connection pool, handles can remain held indefinitely, stalling other requests.
+- The `SELECT` statement and column names are embedded in the method; changing projections or aliases forces edits across multiple Java locations.
+- The rule converting a `ResultSet` row to `Product` lives inside the query method. Adding `findBySku` or `findAll` tends to duplicate mapping logic.
+- The missing-record case has no clear contract: returning `null` makes it easy for callers to forget null checks.
 
-Một phiên bản tốt hơn không chỉ dùng `try-with-resources`, mà còn **phân tách các quyết định** để dễ kiểm tra, tái sử dụng và thay đổi.
+A better version goes beyond `try-with-resources` by **separating decisions** so each piece is easier to verify, reuse, and change.
 
-## 2. DAO và Repository khác nhau ở điểm nào?
+## 2. How do DAO and Repository differ?
 
-**DAO** (*Data Access Object*) tập trung đóng gói thao tác với nguồn dữ liệu: thực thi truy vấn, cập nhật, dùng cursor và chuyển kết quả. **Repository** là một khái niệm thiết kế ở tầng miền: cung cấp giao diện để tìm và lưu các thực thể hoặc aggregate theo ngôn ngữ nghiệp vụ, hạn chế để mã gọi phải hiểu chi tiết lưu trữ.
+A **DAO** (*Data Access Object*) focuses on encapsulating data-source operations: running queries and updates, iterating cursors, and mapping results. A **Repository** is a domain-layer design concept: it exposes an interface to find and store entities or aggregates in business terms, shielding callers from persistence mechanics.
 
-Trong ứng dụng JDBC nhỏ, một lớp `JdbcProductRepository` thường đồng thời làm vai trò DAO và triển khai giao diện Repository. Không cần tạo hai lớp chỉ vì tên gọi; điều đáng quan tâm là **tầng nghiệp vụ không trực tiếp xử lý `ResultSet` hoặc ghép SQL**.
+In a small JDBC application, a `JdbcProductRepository` class often serves as both the DAO and the Repository implementation. There is no need to create two classes just for the names; what matters is that **the business layer does not directly manipulate `ResultSet` or assemble SQL**.
 
-| Thành phần | Trách nhiệm chính | Không nên ôm thêm |
+| Component | Primary Responsibility | Should Not Take On |
 |---|---|---|
-| `Product` | Biểu diễn dữ liệu/đối tượng miền. | Mở connection, chứa câu SQL hay đọc `ResultSet`. |
-| `ProductRepository` | Khai báo thao tác mà tầng gọi cần: tìm, thêm, thay đổi. | Chi tiết câu SQL hoặc API kết nối của driver. |
-| `ProductSql` | Lưu các câu SQL và hợp đồng alias/placeholder. | Tự mượn connection hoặc quyết định transaction. |
-| `ProductBinder` | Gán tham số `PreparedStatement` theo hợp đồng của từng câu SQL. | Ghép chuỗi SQL từ dữ liệu người dùng hoặc đọc `ResultSet`. |
-| `ProductRowMapper` | Chuyển **hàng hiện tại** của `ResultSet` thành `Product`. | Gọi `rs.next()`, `commit()` hoặc giữ connection. |
-| `JdbcProductRepository` | Điều phối `DataSource`, statement, binder, mapper và kết quả CRUD. | Các quy tắc nghiệp vụ phức tạp không thuộc truy cập dữ liệu. |
-| Service / transaction boundary | Phối hợp nhiều thao tác, kiểm tra invariant và quyết định commit/rollback. | Lặp lại SQL, mapping hay tự phụ thuộc tên cột nếu không cần. |
+| `Product` | Represents domain data/object. | Opening connections, holding SQL strings, or reading `ResultSet`. |
+| `ProductRepository` | Declares operations callers need: find, insert, update. | SQL statement details or driver connection APIs. |
+| `ProductSql` | Holds SQL statements and alias/placeholder contracts. | Borrowing connections or deciding transaction boundaries. |
+| `ProductBinder` | Binds `PreparedStatement` parameters per each SQL contract. | Concatenating user input into SQL or reading `ResultSet`. |
+| `ProductRowMapper` | Maps the **current row** of a `ResultSet` to a `Product`. | Calling `rs.next()`, `commit()`, or holding a connection. |
+| `JdbcProductRepository` | Coordinates `DataSource`, statements, binders, mappers, and CRUD results. | Complex business rules unrelated to data access. |
+| Service / transaction boundary | Coordinates multiple operations, checks invariants, decides commit/rollback. | Duplicating SQL, mapping, or depending on column names unnecessarily. |
 
-Sơ đồ luồng đọc:
+Read flow diagram:
 
 ```mermaid
 flowchart TD
-    A["Service gọi ProductRepository.findById(id)"] --> B["JdbcProductRepository"]
+    A["Service calls ProductRepository.findById(id)"] --> B["JdbcProductRepository"]
     B --> C["ProductSql.FIND_BY_ID"]
     B --> D["DataSource.getConnection()"]
     D --> E["Connection.prepareStatement(sql)"]
     B --> F["ProductBinder.bindFindById(ps, id)"]
     F --> E
-    E --> G["executeQuery() → ResultSet"]
+    E --> G["executeQuery() -> ResultSet"]
     G --> H["ProductRowMapper.map(rs)"]
     H --> I["Product"]
     I --> A
-    G --> J["try-with-resources: đóng ResultSet / Statement / Connection"]
+    G --> J["try-with-resources: close ResultSet / Statement / Connection"]
 ```
 
-**Ranh giới rõ không có nghĩa mọi câu SQL đều phải có một class riêng.** Với DAO chỉ có một truy vấn ngắn, để hằng SQL và một mapper private trong cùng lớp vẫn có thể tốt. Ta tách thành nhiều lớp ở đây để quan sát từng trách nhiệm khi hệ thống có nhiều thao tác.
+**Clear boundaries do not mean every SQL statement needs its own class.** For a DAO with a single short query, keeping a SQL constant and a private mapper in the same class can be perfectly fine. We split them into multiple classes here so each responsibility is visible as the system grows.
 
-## 3. CSDL mẫu: bảng sản phẩm và hợp đồng dữ liệu
+## 3. Sample database: `product` table and data contract
 
-Xét bảng `product`:
+Consider the `product` table:
 
 ```sql
 CREATE TABLE product (
@@ -94,19 +94,19 @@ CREATE TABLE product (
 );
 ```
 
-Đây là SQL minh họa dùng kiểu và constraint tương đối phổ biến. Khả năng thực thi `CHECK`, cách viết DDL và kiểu dữ liệu thực tế phải được kiểm chứng trên DBMS đang dùng; ví dụ không nhằm cung cấp một migration chung chạy không sửa trên mọi hệ.
+This is illustrative SQL using common types and constraints. Actual `CHECK` enforcement, DDL syntax, and data types must be verified against your target DBMS; the example is not intended as a universal migration running unmodified everywhere.
 
-| Cột SQL | Kiểu SQL | Trường Java dự kiến | Ghi chú |
+| SQL Column | SQL Type | Expected Java Field | Notes |
 |---|---|---|---|
-| `product_id` | `BIGINT` | `long id` | Khóa chính; dùng `setLong/getLong`. |
-| `sku` | `VARCHAR(40)` | `String sku` | Giá trị không được `NULL`, duy nhất. |
-| `display_name` | `VARCHAR(120)` | `String name` | Tên hiển thị. |
-| `unit_price` | `DECIMAL(12,2)` | `BigDecimal price` | Tránh `double` cho tiền. |
-| `stock` | `INTEGER` | `int stock` | Không âm và không `NULL`. |
+| `product_id` | `BIGINT` | `long id` | Primary key; use `setLong/getLong`. |
+| `sku` | `VARCHAR(40)` | `String sku` | Non-`NULL`, unique value. |
+| `display_name` | `VARCHAR(120)` | `String name` | Display name. |
+| `unit_price` | `DECIMAL(12,2)` | `BigDecimal price` | Avoid `double` for money. |
+| `stock` | `INTEGER` | `int stock` | Non-negative and non-`NULL`. |
 
-Ta sẽ thực hành bốn thao tác chính: tìm sản phẩm theo ID, liệt kê sản phẩm còn tồn, thêm sản phẩm mới và cập nhật giá.
+We will implement four main operations: find a product by ID, list in-stock products, insert a new product, and update price.
 
-### Bước đầu tiên: mô hình Java không chứa JDBC
+### Step one: a Java model free of JDBC
 
 ```java
 import java.math.BigDecimal;
@@ -127,7 +127,7 @@ public final class Product {
             int stock
     ) {
         if (id <= 0 || stock < 0) {
-            throw new IllegalArgumentException("ID hoặc tồn kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID or stock");
         }
 
         this.id = id;
@@ -136,7 +136,7 @@ public final class Product {
         this.price = Objects.requireNonNull(price, "price");
 
         if (price.signum() < 0) {
-            throw new IllegalArgumentException("Giá không được âm");
+            throw new IllegalArgumentException("Price cannot be negative");
         }
 
         this.stock = stock;
@@ -164,13 +164,13 @@ public final class Product {
 }
 ```
 
-`Product` không import `java.sql.*`. Điều này giúp kiểm thử quy tắc miền hoặc hiển thị dữ liệu mà không cần cơ sở dữ liệu. Trong một dự án Java 17+, có thể dùng `record` cho một DTO bất biến; ví dụ trên dùng class thông thường để dễ áp dụng với nhiều phiên bản Java.
+`Product` does not import `java.sql.*`. That allows testing domain rules or formatting without a database. In Java 17+, a `record` can represent an immutable DTO; the example uses a regular class so it applies across Java versions.
 
-**Lưu ý:** Validation trong constructor chỉ kiểm tra vài bất biến cơ bản. Ràng buộc về độ dài `sku`, độ chính xác của `unit_price` hay việc SKU có duy nhất không vẫn cần được xác nhận bởi schema và logic ứng dụng phù hợp. Validation phía Java **không thay thế** constraint của CSDL.
+**Note:** Constructor validation only checks a few basic invariants. Length bounds on `sku`, `unit_price` precision, and `sku` uniqueness still must be enforced by the schema and appropriate application logic. Java-side validation **does not replace** database constraints.
 
-## 4. Tách SQL: xác định projection và thứ tự dấu hỏi
+## 4. Separating SQL: defining projections and placeholder ordering
 
-Lớp `ProductSql` lưu tất cả câu SQL của ví dụ, đồng thời đặt alias kết quả ổn định để row mapper không lệ thuộc vào tên cột vật lý.
+`ProductSql` holds all SQL statements for the example and defines stable result aliases so the row mapper does not depend on physical column names.
 
 ```java
 public final class ProductSql {
@@ -206,11 +206,11 @@ public final class ProductSql {
 }
 ```
 
-Dấu `?` là **placeholder cho giá trị**, không phải tên cột, tên bảng hoặc toàn bộ một mệnh đề SQL. `ProductSql.FIND_BY_ID` có đúng **một** placeholder; `INSERT` có **năm** placeholder theo thứ tự cố định.
+`?` is a **value placeholder**, not a placeholder for a column name, table name, or entire SQL clause. `ProductSql.FIND_BY_ID` has exactly **one** placeholder; `INSERT` has **five** placeholders in a fixed order.
 
-### Hợp đồng alias cho ResultSet
+### Alias contract for ResultSet
 
-Các truy vấn đọc dùng projection:
+Read queries use the projection:
 
 ```sql
 SELECT
@@ -223,13 +223,13 @@ FROM product
 WHERE product_id = ?;
 ```
 
-Như vậy `ResultSet` có các **column label**: `id`, `sku`, `name`, `price`, `stock`. Mapper sẽ đọc bằng label này thay vì trộn `product_id`, `display_name`, `unit_price` với tên trường Java.
+Thus `ResultSet` exposes the **column labels**: `id`, `sku`, `name`, `price`, `stock`. The mapper reads by these labels instead of mixing `product_id`, `display_name`, and `unit_price` with Java field names.
 
-Nếu sau này schema đổi tên `display_name`, ta có thể sửa SQL để tiếp tục xuất alias `name` mà mapper không cần đổi. Đây là một ví dụ về **hợp đồng giữa SQL projection và mapping**, không có nghĩa mọi thay đổi schema đều che giấu được.
+If the schema later renames `display_name`, you can update the SQL to keep emitting the `name` alias without modifying the mapper. This illustrates a **contract between SQL projection and mapping**, though not every schema change can be hidden behind aliases.
 
-### Hợp đồng tham số phải được ghi rõ
+### Parameter contract must be explicit
 
-| Hằng SQL | Vị trí `?` | Dữ liệu gán |
+| SQL Constant | `?` Positions | Bound Values |
 |---|---|---|
 | `FIND_BY_ID` | 1 | `productId` |
 | `FIND_IN_STOCK` | 1 | `minimumStock` |
@@ -237,11 +237,11 @@ Nếu sau này schema đổi tên `display_name`, ta có thể sửa SQL để t
 | `UPDATE_PRICE` | 1, 2 | `newPrice, productId` |
 | `DECREASE_STOCK` | 1, 2, 3 | `quantity, productId, quantity` |
 
-Trong JDBC, tham số được đánh số **từ 1**, không phải từ 0. Nếu ai đó đổi thứ tự cột trong `INSERT` hoặc điều kiện `UPDATE` mà quên sửa binder, câu SQL vẫn có thể chạy nhưng ghi nhầm dữ liệu. Vì thế, **SQL và binder phải được xem như một hợp đồng duy nhất**, dù mã đặt ở hai thành phần để rõ trách nhiệm.
+In JDBC, parameters are **1-indexed**, not 0-indexed. If someone reorders columns in `INSERT` or predicates in `UPDATE` and forgets to update the binder, the SQL may still run while writing wrong data. Therefore, **SQL and binder must be treated as a single contract**, even when placed in separate components for clarity.
 
-## 5. Tách gán tham số: `ProductBinder`
+## 5. Separating parameter binding: `ProductBinder`
 
-Binder nhận một `PreparedStatement` đã được tạo và gán các giá trị bằng `setXxx(...)`. Nó **không** tự mượn connection hay thực thi câu SQL.
+The binder receives an already-prepared `PreparedStatement` and assigns values with `setXxx(...)`. It **never** borrows a connection or executes SQL itself.
 
 ```java
 import java.math.BigDecimal;
@@ -298,23 +298,23 @@ public final class ProductBinder {
 }
 ```
 
-Hàm `bindDecreaseStock(...)` gán `quantity` **hai lần**, tương ứng vế giảm tồn và điều kiện `stock >= ?`. Việc dùng một giá trị ở hai chỗ **không** có nghĩa JDBC tự nhân bản tham số: mỗi `?` vẫn cần một lệnh `setXxx` đúng index.
+`bindDecreaseStock(...)` binds `quantity` **twice**—once for the subtraction expression and once for the `stock >= ?` predicate. Reusing one value in two places **does not** mean JDBC duplicates parameters automatically: each `?` requires its own `setXxx` call at the matching index.
 
-### Lợi ích của binder tách biệt
+### Benefits of a dedicated binder
 
-- Một câu `INSERT` có nhiều tham số không làm rối vòng đời connection ở DAO.
-- Khi thứ tự placeholder thay đổi, có một nơi rõ ràng để kiểm tra mapping index.
-- Dùng lại binder `bindInsert` trong các thao tác cùng hợp đồng, kể cả khi thêm `addBatch()`.
-- Kiểm tra được null/type/validation ngay trước khi bind nếu hợp đồng SQL yêu cầu.
-- Tránh ghép chuỗi từ dữ liệu người dùng vào SQL, giúp hạn chế **SQL injection** ở vị trí giá trị.
+- A multi-parameter `INSERT` no longer clutters connection lifecycle management in the DAO.
+- When placeholder order changes, there is one clear place to inspect index mapping.
+- `bindInsert` can be reused across operations sharing the same contract, including when adding `addBatch()`.
+- Null/type/validation checks can happen right before binding if the SQL contract requires them.
+- Prevents string concatenation of user input into SQL, mitigating **SQL injection** in value positions.
 
-Tuy nhiên, **đừng trừu tượng quá mức**. Một binder riêng cho câu `SELECT id FROM product WHERE id = ?` có thể là không cần thiết trong ứng dụng rất nhỏ. Khi bài toán mở rộng và có nhiều truy vấn, tách binder giúp các review tập trung vào tính đúng đắn của dữ liệu gán.
+Still, **avoid over-abstraction**. A separate binder class for `SELECT id FROM product WHERE id = ?` can be unnecessary in a tiny app. As queries multiply, separating binders helps code reviews focus on binding correctness.
 
-## 6. Tách ánh xạ kết quả: `RowMapper<T>`
+## 6. Separating result mapping: `RowMapper<T>`
 
-Một row mapper có trách nhiệm chuyển **hàng hiện tại** của `ResultSet` thành một đối tượng Java. Nó **không gọi `rs.next()`** và không đóng `ResultSet`, vì việc duyệt/đóng cursor thuộc về DAO đang sở hữu kết quả.
+A row mapper converts the **current row** of a `ResultSet` into a Java object. It **never calls `rs.next()`** and never closes `ResultSet`, because cursor iteration and closing belong to the DAO owning the result.
 
-`RowMapper` dưới đây là **interface tự định nghĩa cho bài học**; nó không nằm trong JDBC chuẩn. Một số framework có interface cùng tên nhưng hợp đồng có thể khác.
+`RowMapper` below is a **custom interface defined for this lesson**; it is not part of standard JDBC. Some frameworks ship an interface with the same name whose contract may differ.
 
 ```java
 import java.sql.ResultSet;
@@ -326,7 +326,7 @@ public interface RowMapper<T> {
 }
 ```
 
-Mapper cho `Product`:
+Mapper for `Product`:
 
 ```java
 import java.sql.ResultSet;
@@ -346,40 +346,40 @@ public final class ProductRowMapper implements RowMapper<Product> {
 }
 ```
 
-Các label `id`, `sku`, `name`, `price` và `stock` khớp `ProductSql.COLUMNS`. `ResultSet.getBigDecimal("price")` trả `BigDecimal`, phù hợp với cột `DECIMAL(12,2)`.
+The labels `id`, `sku`, `name`, `price`, and `stock` match `ProductSql.COLUMNS`. `ResultSet.getBigDecimal("price")` returns `BigDecimal`, fitting the `DECIMAL(12,2)` column.
 
-### Vì sao mapper không gọi `rs.next()`?
+### Why doesn't the mapper call `rs.next()`?
 
-Vì DAO có thể dùng cùng mapper cho truy vấn một hàng và nhiều hàng:
+Because the DAO can reuse the same mapper for single-row and multi-row queries:
 
 ```java
-// Một hàng:
+// Single row:
 if (rs.next()) {
     Product product = mapper.map(rs);
 }
 
-// Nhiều hàng:
+// Multiple rows:
 while (rs.next()) {
     products.add(mapper.map(rs));
 }
 ```
 
-Nếu mapper tự gọi `next()`, vòng lặp bên ngoài có thể **bỏ qua hàng** hoặc đọc sai vị trí cursor. Hợp đồng mapper nên là: **“con trỏ đã ở một hàng hợp lệ; hãy đọc một hàng này và không làm thay đổi vị trí”**.
+If the mapper called `next()` itself, outer loops could **skip rows** or read from the wrong cursor position. The mapper contract should be: **"the cursor is already on a valid row; read this one row without advancing the cursor."**
 
-### Không dùng vị trí cột nếu không có lý do
+### Do not use column positions without good reason
 
-`rs.getLong(1)` có thể nhanh và tiện trong mã xử lý kết quả động, nhưng khi projection được sửa thứ tự, mã dễ đọc nhầm. Với DTO/Repository cụ thể, alias có ý nghĩa thường dễ bảo trì hơn:
+`rs.getLong(1)` can be quick and handy in dynamic result-processing code, but when a projection's column order changes, positional reads easily misread columns. For concrete DTOs/Repositories, meaningful aliases are generally much easier to maintain:
 
 ```java
-long id = rs.getLong("id");        // Phù hợp hợp đồng projection.
+long id = rs.getLong("id");        // Matches projection contract.
 String name = rs.getString("name");
 ```
 
-Đừng nhầm `ResultSetMetaData.getColumnName()` và `getColumnLabel()`. Các getter dạng `getXxx(String)` tra **column label**; bí danh `AS` nên được coi là tên đầu ra của SQL. Với `JOIN`, cần đặt alias duy nhất như `customer_id` và `order_id` để tránh trùng nhãn.
+Do not confuse `ResultSetMetaData.getColumnName()` with `getColumnLabel()`. `getXxx(String)` getters look up the **column label**; `AS` aliases act as the SQL output names. In `JOIN` queries, assign unique aliases such as `customer_id` and `order_id` to prevent label collisions.
 
-## 7. Định nghĩa giao diện Repository
+## 7. Defining the Repository interface
 
-Lớp service thường chỉ cần **thao tác nghiệp vụ**, không cần biết SQL query cụ thể được viết thế nào. Ta khai báo:
+The service layer generally only needs **business operations**, without knowing how SQL queries are written. We declare:
 
 ```java
 import java.math.BigDecimal;
@@ -399,13 +399,13 @@ public interface ProductRepository {
 }
 ```
 
-Ở đây `Optional.empty()` biểu thị **không tìm thấy hàng**. Đó là kết quả bình thường, khác với lỗi truy vấn hoặc lỗi kết nối cần được biểu diễn bằng `SQLException`.
+Here `Optional.empty()` indicates **no matching row found**. That is a normal outcome, distinct from query or connectivity errors represented by `SQLException`.
 
-**Vì sao interface vẫn `throws SQLException`?** Đây là ví dụ JDBC trực tiếp, giữ nguyên kiểu lỗi để người học thấy nguồn gốc. Trong kiến trúc phân tầng lớn, có thể chuyển `SQLException` thành ngoại lệ lưu trữ riêng hoặc phân loại lỗi tại adapter; không nên để tầng UI phân tích SQLState của từng driver. Chọn chính sách lỗi một cách nhất quán, **không bắt mọi lỗi SQL rồi trả `Optional.empty()` hoặc `false`**.
+**Why does the interface still declare `throws SQLException`?** This is a direct JDBC example keeping the raw exception type so learners can see where errors originate. In larger layered architectures, `SQLException` can be translated into a custom persistence exception or classified at the adapter boundary; the UI layer should not parse driver-specific SQLState values. Pick one consistent error policy, and **never catch all SQL errors to return `Optional.empty()` or `false`**.
 
-## 8. Triển khai Repository: nơi điều phối ba trách nhiệm
+## 8. Implementing the Repository: coordinating the three responsibilities
 
-Lớp `JdbcProductRepository` sử dụng `DataSource` được tiêm vào constructor. Mỗi phương thức mượn một `Connection`, tạo statement, gán tham số, thực thi và đóng tài nguyên.
+`JdbcProductRepository` uses a `DataSource` injected via its constructor. Each method borrows a `Connection`, prepares a statement, binds parameters, executes it, and closes resources.
 
 ```java
 import java.math.BigDecimal;
@@ -431,7 +431,7 @@ public final class JdbcProductRepository implements ProductRepository {
     public Optional<Product> findById(long productId)
             throws SQLException {
         if (productId <= 0) {
-            throw new IllegalArgumentException("productId phải dương");
+            throw new IllegalArgumentException("productId must be positive");
         }
 
         try (Connection connection = dataSource.getConnection();
@@ -447,11 +447,11 @@ public final class JdbcProductRepository implements ProductRepository {
 
                 Product found = mapper.map(rs);
 
-                // Không bắt buộc vì khóa chính đảm bảo duy nhất;
-                // kiểm tra thêm giúp phát hiện sai hợp đồng truy vấn.
+                // Not strictly required since primary key guarantees uniqueness;
+                // extra check catches broken query contracts.
                 if (rs.next()) {
                     throw new SQLException(
-                            "Query findById trả nhiều hơn một hàng");
+                            "Query findById returned more than one row");
                 }
 
                 return Optional.of(found);
@@ -464,7 +464,7 @@ public final class JdbcProductRepository implements ProductRepository {
             throws SQLException {
         if (minimumStock < 0) {
             throw new IllegalArgumentException(
-                    "minimumStock không được âm");
+                    "minimumStock cannot be negative");
         }
 
         try (Connection connection = dataSource.getConnection();
@@ -496,7 +496,7 @@ public final class JdbcProductRepository implements ProductRepository {
             int count = ps.executeUpdate();
             if (count != 1) {
                 throw new SQLException(
-                        "INSERT dự kiến một hàng nhưng được " + count);
+                        "INSERT expected one row but got " + count);
             }
         }
     }
@@ -509,7 +509,7 @@ public final class JdbcProductRepository implements ProductRepository {
         Objects.requireNonNull(newPrice, "newPrice");
 
         if (productId <= 0 || newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Đầu vào không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
         try (Connection connection = dataSource.getConnection();
@@ -520,11 +520,11 @@ public final class JdbcProductRepository implements ProductRepository {
 
             int count = ps.executeUpdate();
             if (count == 0) {
-                // Bản ghi không tồn tại, không phải SQLException.
+                // Record does not exist, not a SQLException.
                 return false;
             }
             if (count != 1) {
-                throw new SQLException("UPDATE tác động số hàng bất thường");
+                throw new SQLException("UPDATE affected unexpected row count");
             }
             return true;
         }
@@ -532,53 +532,53 @@ public final class JdbcProductRepository implements ProductRepository {
 }
 ```
 
-### Kết quả của việc tách trách nhiệm
+### The result of separating responsibilities
 
-Trong `findById`:
+In `findById`:
 
-- `ProductSql.FIND_BY_ID` quyết định **truy vấn gì**.
-- `ProductBinder.bindFindById(...)` quyết định **tham số nào gắn với placeholder nào**.
-- `mapper.map(rs)` quyết định **một hàng trở thành `Product` thế nào**.
-- `JdbcProductRepository` quyết định **mượn/đóng tài nguyên, duyệt ResultSet, xử lý số hàng và trả kết quả**.
+- `ProductSql.FIND_BY_ID` decides **what to query**.
+- `ProductBinder.bindFindById(...)` decides **which parameter binds to which placeholder**.
+- `mapper.map(rs)` decides **how a row becomes a `Product`**.
+- `JdbcProductRepository` decides **resource borrowing/closing, ResultSet iteration, row-count checks, and return handling**.
 
-Trong `insert` và `updatePrice`, không có `ResultSet` thông thường để mapper đọc; `executeUpdate()` trả **số hàng tác động** theo API JDBC. Việc kiểm tra `count` giúp phát hiện bất thường thay vì giả định cứ không ném exception là đã cập nhật đúng một hàng.
+In `insert` and `updatePrice`, there is no regular `ResultSet` for a mapper; `executeUpdate()` returns the **affected row count** per the JDBC API. Checking `count` catches anomalies instead of assuming that no exception means exactly one row was updated.
 
-### Có phải mọi thao tác đều đã nằm trong transaction?
+### Is every operation already inside a transaction?
 
-Các phương thức trên **không gọi `setAutoCommit(false)`**, nên phụ thuộc auto-commit do kết nối cấp phát quy định. Với một `DataSource` theo cấu hình phổ biến (`autoCommit=true`), mỗi câu DML đơn lẻ được xác nhận theo quy tắc JDBC. Nếu pool hoặc framework cấp kết nối với auto-commit tắt và không có transaction manager, việc chỉ gọi `executeUpdate()` mà không commit sẽ **không đủ**.
+The methods above **do not call `setAutoCommit(false)`**, so they rely on the auto-commit mode configured on the borrowed connection. With a typical `DataSource` setup (`autoCommit=true`), each single DML statement commits according to JDBC rules. If a pool or framework provides connections with auto-commit disabled and no transaction manager active, merely calling `executeUpdate()` without committing will **not suffice**.
 
-Vì vậy, giao diện trên phù hợp để học cách tách trách nhiệm và dùng cho thao tác đơn lẻ **khi hợp đồng DataSource xác định rõ auto-commit**. Với nghiệp vụ gồm nhiều câu SQL bắt buộc nguyên tử, cần thiết kế transaction boundary riêng (xem phần 12); **không gọi hai phương thức Repository mở hai kết nối riêng rồi kỳ vọng một transaction**.
+Therefore, this interface works well for learning separation of concerns and single operations **when the DataSource auto-commit contract is clear**. For business flows requiring multiple SQL statements to be atomic, design an explicit transaction boundary (see Section 12); **do not call two Repository methods that each open separate connections and expect one transaction**.
 
-## 9. Đọc theo alias, xử lý SQL NULL và kiểu dữ liệu
+## 9. Reading by alias, handling SQL NULL, and data types
 
-Một phần lớn lỗi mapper đến từ khác biệt giữa kiểu SQL và kiểu Java. Với schema hiện tại, `product_id` và `stock` là `NOT NULL`, nên getter primitive như `getLong/getInt` phù hợp. Nhưng nếu bổ sung trường tùy chọn, cách đọc phải thay đổi.
+A large share of mapper bugs stem from differences between SQL and Java types. In the current schema, `product_id` and `stock` are `NOT NULL`, so primitive getters like `getLong/getInt` work. If optional fields are added, reading logic must change.
 
-### Cột INTEGER nullable
+### Nullable INTEGER columns
 
-Giả sử có cột `reorder_level INTEGER NULL`. Khi gọi `rs.getInt("reorder_level")`, JDBC trả `0` cho cả giá trị thực `0` và SQL `NULL`. Phải gọi `wasNull()` **ngay sau getter**:
+Suppose there is a `reorder_level INTEGER NULL` column. Calling `rs.getInt("reorder_level")` returns `0` for both an actual `0` and SQL `NULL`. Call `wasNull()` **immediately after the getter**:
 
 ```java
 int rawLevel = rs.getInt("reorder_level");
 Integer reorderLevel = rs.wasNull() ? null : rawLevel;
 ```
 
-Với `String` hoặc `BigDecimal`, getter thường trả Java `null` khi cột SQL là `NULL`:
+For `String` or `BigDecimal`, getters typically return Java `null` when the SQL column is `NULL`:
 
 ```java
 String note = rs.getString("note");
 BigDecimal discount = rs.getBigDecimal("discount");
 ```
 
-Không tự chuyển `NULL` thành giá trị 0 hoặc chuỗi rỗng nếu nghiệp vụ cần phân biệt “chưa có dữ liệu” với “dữ liệu bằng 0”.
+Do not silently convert `NULL` to zero or an empty string if the business needs to tell "missing data" apart from "zero."
 
-### Bind SQL NULL đúng kiểu
+### Binding SQL NULL with the right type
 
-Khi có một tham số `VARCHAR` hoặc `INTEGER` cho phép null, có thể dùng:
+When a `VARCHAR` or `INTEGER` parameter is nullable, you can write:
 
 ```java
 import java.sql.Types;
 
-// Ví dụ minh họa; ps có placeholder tương ứng và chưa thực thi.
+// Illustrative snippet; ps has matching placeholders and has not executed yet.
 if (note == null) {
     ps.setNull(1, Types.VARCHAR);
 } else {
@@ -592,20 +592,20 @@ if (reorderLevel == null) {
 }
 ```
 
-Đây là đoạn mã minh họa cho câu SQL có **hai placeholder**, không thuộc `ProductSql.INSERT` trong ví dụ chính. Không chèn nó nguyên dạng vào `bindInsert` của schema chỉ có năm cột `NOT NULL`. `setObject(index, null, sqlType)` cũng là lựa chọn khi driver hỗ trợ phù hợp.
+This snippet illustrates a SQL statement with **two placeholders** and is not part of `ProductSql.INSERT` in the main example. Do not drop it verbatim into `bindInsert` for a schema whose five columns are all `NOT NULL`. `setObject(index, null, sqlType)` is also an option when supported appropriately by the driver.
 
-### Ngày giờ và số thập phân
+### Dates, times, and decimals
 
-- Với SQL `DECIMAL/NUMERIC`, dùng `setBigDecimal/getBigDecimal` và kiểm tra precision/scale. Tránh `double` khi tính tiền.
-- Với `DATE`, có thể dùng `getDate(...).toLocalDate()` hoặc `getObject(..., LocalDate.class)` khi JDBC driver hỗ trợ.
-- Với `TIMESTAMP` và giá trị thời điểm tuyệt đối, phải xác định loại cột, ngữ nghĩa múi giờ, phiên DBMS và cách ánh xạ Java. Không tự giả định mọi `TIMESTAMP` đã là UTC.
-- Với `BLOB/CLOB` lớn, mapper gọi `getBytes/getString` vô điều kiện có thể tăng bộ nhớ; cân nhắc streaming hoặc API riêng khi phù hợp.
+- For SQL `DECIMAL/NUMERIC`, use `setBigDecimal/getBigDecimal` and verify precision/scale. Avoid `double` for money.
+- For `DATE`, use `getDate(...).toLocalDate()` or `getObject(..., LocalDate.class)` when supported by the JDBC driver.
+- For `TIMESTAMP` and absolute instants, determine column types, timezone semantics, DBMS session behavior, and Java mapping. Never assume every `TIMESTAMP` is UTC.
+- For large `BLOB/CLOB` values, unconditionally calling `getBytes/getString` in a mapper can spike memory; consider streaming or dedicated APIs where appropriate.
 
-**Mapper là nơi quy tắc chuyển kiểu trở nên nhìn thấy được.** Nếu driver có hành vi đặc thù, có thể đặt kiểm thử vào đúng mapper thay vì phát hiện lỗi khi render giao diện.
+**The mapper is where type conversion rules become visible.** If a driver has specific quirks, write tests directly against the mapper rather than discovering issues in the UI.
 
-## 10. SQL injection: bind giá trị, allowlist định danh
+## 10. SQL injection: bind values, allowlist identifiers
 
-`PreparedStatement` cho phép truyền **giá trị** an toàn qua placeholder:
+`PreparedStatement` passes **values** safely via placeholders:
 
 ```java
 String sql = "SELECT product_id AS id, sku, "
@@ -618,21 +618,21 @@ try (Connection connection = dataSource.getConnection();
     ps.setString(1, skuFromRequest);
 
     try (ResultSet rs = ps.executeQuery()) {
-        // Dùng ProductRowMapper với đúng các alias của SELECT.
+        // Use ProductRowMapper matching the SELECT aliases.
     }
 }
 ```
 
-Nếu `skuFromRequest` chứa dấu nháy hoặc chuỗi giống SQL, driver vẫn xử lý nó là **giá trị của tham số**, không coi là cấu trúc SQL để thực thi.
+Even if `skuFromRequest` contains quotes or SQL-like fragments, the driver treats it strictly as a **parameter value**, never as executable SQL syntax.
 
-**Không thể** dùng placeholder để đại diện tên cột, tên bảng hoặc hướng sắp xếp:
+**You cannot** use placeholders for column names, table names, or sort directions:
 
 ```sql
--- Không phải cách bind tên cột:
+-- Not how to bind a column name:
 SELECT * FROM product ORDER BY ?;
 ```
 
-Dấu `?` ở đây biểu thị một **giá trị**, không phải định danh cột. Nếu UI cho chọn cách sắp xếp, phải lập allowlist:
+The `?` here represents a **value**, not a column identifier. If the UI allows choosing a sort column, enforce an allowlist:
 
 ```java
 String orderBy;
@@ -644,7 +644,7 @@ switch (sortKey) {
         orderBy = "unit_price";
         break;
     default:
-        throw new IllegalArgumentException("Cột sắp xếp không hợp lệ");
+        throw new IllegalArgumentException("Invalid sort column");
 }
 
 String sql = "SELECT product_id AS id, sku, "
@@ -652,11 +652,11 @@ String sql = "SELECT product_id AS id, sku, "
         + "FROM product ORDER BY " + orderBy + " ASC";
 ```
 
-Đoạn ví dụ chỉ nối chuỗi từ **những giá trị hằng được lựa chọn bởi ứng dụng**. Không nối trực tiếp `sortKey`, input người dùng hoặc một biểu thức SQL tùy ý vào truy vấn.
+The example only concatenates **application-selected constant strings**. Never concatenate `sortKey`, raw user input, or arbitrary SQL expressions directly into a query.
 
-## 11. Cập nhật có điều kiện: trách nhiệm SQL và binder phối hợp
+## 11. Conditional updates: SQL and binder working together
 
-Một thao tác giảm tồn kho an toàn cần đặt quy tắc **không âm** ngay trong câu `UPDATE`:
+A safe stock-decrement operation must put the **non-negative** rule directly inside the `UPDATE`:
 
 ```sql
 UPDATE product
@@ -664,53 +664,53 @@ SET stock = stock - ?
 WHERE product_id = ? AND stock >= ?;
 ```
 
-Binder có thể:
+The binder can do:
 
 ```java
 ProductBinder.bindDecreaseStock(ps, quantity, productId);
 int affected = ps.executeUpdate();
 ```
 
-Với `product_id` là khóa chính:
+With `product_id` as the primary key:
 
-- `affected == 1`: có hàng phù hợp điều kiện và được cập nhật.
-- `affected == 0`: sản phẩm không tồn tại hoặc không đủ tồn tại thời điểm DBMS đánh giá điều kiện.
-- Bất kỳ trường hợp bất thường nào khác: cần xem xét hợp đồng DBMS/driver và quy tắc nghiệp vụ.
+- `affected == 1`: a row matched the condition and was updated.
+- `affected == 0`: the product does not exist or had insufficient stock when the DBMS evaluated the condition.
+- Any other unexpected value: inspect the DBMS/driver contract and business rules.
 
-Đừng làm:
+Do not do:
 
 ```text
-SELECT stock trước
-→ if stock >= quantity ở Java
-→ UPDATE stock = giá trị đã tính sẵn
+SELECT stock first
+-> if stock >= quantity in Java
+-> UPDATE stock = precomputed value
 ```
 
-mà không có cơ chế đồng thời. Hai transaction có thể cùng đọc tồn cũ, dẫn tới lost update hoặc vượt lượng hàng thực. Câu `UPDATE ... WHERE stock >= ?` giúp DBMS kiểm tra và sửa trong **một thao tác SQL**, với ngữ nghĩa khóa/isolation do DBMS thực thi.
+without concurrency control. Two transactions can read the same initial stock, causing lost updates or overselling. `UPDATE ... WHERE stock >= ?` lets the DBMS check and modify in **one SQL operation**, under the DBMS's locking/isolation semantics.
 
-Tách câu SQL vào `ProductSql` và logic bind vào `ProductBinder` không làm mất tính nguyên tử của câu `UPDATE`. Điều quan trọng là test phải xác nhận hai phần luôn dùng cùng thứ tự placeholder.
+Separating SQL into `ProductSql` and binding into `ProductBinder` does not compromise the atomicity of the `UPDATE`. What matters is having tests verify both components always agree on placeholder order.
 
-## 12. Transaction nhiều DAO: ai sở hữu Connection?
+## 12. Multi-DAO transactions: who owns the Connection?
 
-Đây là điểm cần thiết kế từ đầu. Nếu service làm:
+This must be designed upfront. If a service writes:
 
 ```java
 repository.updatePrice(101L, newPrice);
 reservationRepository.insert(reservation);
 ```
 
-và **mỗi phương thức tự gọi `dataSource.getConnection()`**, các thao tác có thể chạy trên **hai kết nối và hai transaction riêng**. Nếu thao tác thứ hai lỗi, câu `UPDATE` đầu có thể đã commit, không thể hoàn tác bằng cách rollback trên kết nối thứ hai.
+and **each method calls `dataSource.getConnection()`**, the operations can run on **two separate connections and two separate transactions**. If the second fails, the first `UPDATE` may already have committed and cannot be undone by rolling back the second connection.
 
-Có ba mô hình chính:
+Three main patterns exist:
 
-| Mô hình | Ranh giới connection/transaction | Khi nào phù hợp? |
+| Pattern | Connection/Transaction Boundary | When Appropriate? |
 |---|---|---|
-| Mỗi DAO method tự mượn kết nối | Đơn vị một câu SQL, thường auto-commit | CRUD đơn lẻ, không đòi hỏi nhiều câu SQL nguyên tử. |
-| Service/Unit of Work nhận một `Connection` rồi truyền vào DAO | Service sở hữu transaction, DAO chỉ thực thi | JDBC thuần có nghiệp vụ nhiều bước cần atomicity. |
-| Transaction manager/framework điều phối | Framework liên kết connection với transaction context | Ứng dụng có cơ chế transaction được cấu hình rõ ràng. |
+| Each DAO method borrows a connection | Scope of one SQL statement, usually auto-commit | Simple single-statement CRUD with no multi-SQL atomicity needed. |
+| Service/Unit of Work acquires one `Connection` and passes it to DAOs | Service owns transaction; DAO only executes | Plain JDBC with multi-step flows requiring atomicity. |
+| Framework/transaction manager coordinates | Framework binds connection to transaction context | Applications with a properly configured transaction infrastructure. |
 
-Một thiết kế nhỏ có thể thêm **DAO method nhận `Connection` từ caller**. Khi đó method **không được đóng connection** mà nó không sở hữu; nó chỉ đóng statement/result set do mình tạo.
+A lightweight design can add **DAO methods accepting a caller-supplied `Connection`**. Such methods **must not close a connection** they do not own; they only close statements/result sets they create.
 
-### Ví dụ thao tác nội bộ nhận Connection
+### Example internal operation accepting Connection
 
 ```java
 import java.sql.Connection;
@@ -727,7 +727,7 @@ public final class ProductCommands {
             int quantity
     ) throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải dương");
+            throw new IllegalArgumentException("quantity must be positive");
         }
 
         try (PreparedStatement ps = connection.prepareStatement(
@@ -740,11 +740,11 @@ public final class ProductCommands {
 }
 ```
 
-Hàm này **không** gọi `connection.close()`, `commit()` hoặc `rollback()` vì nó không sở hữu giao dịch. Nó chỉ làm đúng một thao tác ghi thuộc câu SQL đã xác định.
+This method **does not** call `connection.close()`, `commit()`, or `rollback()` because it does not own the transaction. It executes just its single SQL write.
 
-### Ví dụ service phối hợp hai câu SQL nguyên tử
+### Example service coordinating two atomic SQL statements
 
-Giả sử ngoài bảng `product` còn có:
+Suppose alongside `product` there is:
 
 ```sql
 CREATE TABLE stock_reservation (
@@ -756,7 +756,7 @@ CREATE TABLE stock_reservation (
 );
 ```
 
-Service phải trừ tồn và ghi reservation bằng **cùng một connection**:
+The service must decrement stock and insert the reservation using **the same connection**:
 
 ```java
 import java.sql.Connection;
@@ -777,10 +777,10 @@ public final class ReservationService {
             int quantity
     ) throws SQLException {
         if (reservationId <= 0 || productId <= 0 || quantity <= 0) {
-            throw new IllegalArgumentException("Đầu vào không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
-        // Tính toán không cần DB nên hoàn thành trước khi mượn Connection.
+        // Complete non-DB validation before borrowing a Connection.
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
 
@@ -804,7 +804,7 @@ public final class ReservationService {
                     insert.setInt(3, quantity);
 
                     if (insert.executeUpdate() != 1) {
-                        throw new SQLException("Không thể tạo reservation");
+                        throw new SQLException("Unable to create reservation");
                     }
                 }
 
@@ -824,17 +824,17 @@ public final class ReservationService {
 }
 ```
 
-Mẫu trên tập trung minh họa **quyền sở hữu transaction**. Trong dự án thật, câu SQL của reservation cũng nên tách vào `ReservationSql` và binder tương ứng; tránh biến service thành nơi chứa toàn bộ SQL khi số câu lệnh tăng.
+The sample focuses on illustrating **transaction ownership**. In a real project, the reservation SQL should also be extracted into `ReservationSql` and a corresponding binder; avoid turning the service into a repository of inline SQL as statement counts grow.
 
-**Không đưa câu `commit()` vào `ProductCommands.decreaseStock`**, vì làm vậy sẽ khiến service không thể rollback cả hai thao tác khi chèn reservation thất bại. Nếu một framework đã quản lý transaction, không tự ý gọi commit/rollback trên connection do framework sở hữu.
+**Do not put `commit()` inside `ProductCommands.decreaseStock`**, as doing so prevents the service from rolling back both operations if inserting the reservation fails. If a framework manages transactions, do not manually commit or roll back on a framework-owned connection.
 
-### Lưu ý về lỗi commit và retry
+### Note on commit failures and retries
 
-Nếu `commit()` ném `SQLException` do mất kết nối, kết quả commit đôi khi **không xác định**: DBMS có thể đã xác nhận nhưng client không nhận phản hồi. Không retry yêu cầu giữ hàng ngay chỉ vì thấy exception. Cần idempotency theo `reservation_id` hoặc business key và bước đối soát trạng thái trước khi quyết định thử lại.
+If `commit()` throws `SQLException` due to a lost connection, the commit outcome can be **unknown**: the DBMS may have committed without the client receiving the response. Do not immediately retry a reservation request solely because an exception was thrown. You need idempotency via `reservation_id` or a business key plus a status reconciliation step before deciding to retry.
 
-## 13. Dùng mapper cho truy vấn phức tạp và nhiều bảng
+## 13. Using mappers for complex multi-table queries
 
-Tách mapper sẽ có lợi hơn khi truy vấn dùng `JOIN`, nhưng cũng dễ phát sinh **nhãn cột trùng nhau**:
+Separating mappers pays off even more with `JOIN` queries, though they easily introduce **duplicate column labels**:
 
 ```sql
 SELECT p.product_id, r.reservation_id, p.product_id
@@ -842,7 +842,7 @@ FROM product p
 JOIN stock_reservation r ON r.product_id = p.product_id;
 ```
 
-Dù SQL trên hợp lệ, mapper đọc bằng label có thể không biết đang lấy trường nào khi hai cột dùng cùng một tên/alias. Nên chỉ lấy các cột cần thiết và đặt alias duy nhất:
+Although valid SQL, a label-based mapper may not know which column it gets when two columns share a name/alias. Select only needed columns and give each a unique alias:
 
 ```sql
 SELECT
@@ -856,7 +856,7 @@ JOIN stock_reservation AS r
 WHERE r.reservation_id = ?;
 ```
 
-Với kết quả này, có thể định nghĩa một DTO dành riêng cho read model:
+For this result, define a dedicated read-model DTO:
 
 ```java
 public final class ReservationView {
@@ -891,32 +891,32 @@ RowMapper<ReservationView> reservationViewMapper = rs ->
         );
 ```
 
-**Không cố nhồi kết quả mọi câu `JOIN` vào `Product`** nếu projection chứa thông tin của đơn vị khác. Một repository có thể trả DTO đọc riêng cho báo cáo và giữ entity miền riêng cho các thao tác thay đổi dữ liệu.
+**Do not force every `JOIN` result into `Product`** when the projection holds fields from another entity. A repository can return dedicated read DTOs for queries/reports while keeping domain entities separate for write operations.
 
-### Tập kết quả có nhiều hàng thuộc cùng một thực thể
+### Result sets with multiple rows per entity
 
-Ví dụ query `JOIN` một sản phẩm với nhiều reservation trả **một hàng cho mỗi reservation**, không phải một hàng cho mỗi sản phẩm. Một mapper một-hàng-thành-một-Product có thể tạo **nhiều Product trùng nhau**. Khi dựng aggregate một-nhiều, phải có logic nhóm theo khóa (`Map<Long, ...>`) hoặc tách truy vấn; đây là trách nhiệm cấp cao hơn một `RowMapper<T>` đơn giản.
+For example, joining one product with many reservations returns **one row per reservation**, not one row per product. A one-row-to-one-Product mapper would create **duplicate Product instances**. Building one-to-many aggregates requires grouping by key (`Map<Long, ...>`) or splitting queries; that belongs at a higher level than a simple `RowMapper<T>`.
 
-## 14. Kiểm thử ba phần tách biệt
+## 14. Testing the three separated parts
 
-Tách trách nhiệm chỉ có ích nếu ta có cách kiểm tra **câu SQL, binder và mapper có cùng hợp đồng**. Có ba nhóm test:
+Separating responsibilities only helps if you verify that **SQL, binder, and mapper share the same contract**. There are three test groups:
 
-1. **Contract test SQL + binder:** chạy câu `INSERT/UPDATE/SELECT` thật trên database thử nghiệm; xác nhận số placeholder và thứ tự gán đúng.
-2. **Mapper test:** tạo những hàng có giá trị biết trước và xác nhận `ProductRowMapper` đọc đúng alias, kiểu số thập phân và `NULL`.
-3. **Repository integration test:** dùng `DataSource` thực để kiểm chứng find/insert/update, trường hợp không tìm thấy, constraint và tài nguyên kết nối.
+1. **SQL + binder contract tests:** run actual `INSERT/UPDATE/SELECT` statements on a test database; verify placeholder counts and binding order.
+2. **Mapper tests:** construct rows with known values and verify `ProductRowMapper` reads the right aliases, decimal types, and `NULL`s.
+3. **Repository integration tests:** use a real `DataSource` to verify find/insert/update, missing rows, constraints, and connection cleanup.
 
-Với JDBC trực tiếp, **integration test trên DB kiểm thử** thường đem lại tín hiệu đáng tin hơn việc mock mọi lệnh `setInt(1, ...)`. Mock có thể giúp test tương tác Java, nhưng không chứng minh SQL chạy đúng trên DBMS.
+In direct JDBC, **integration tests on a test DB** usually give a much more reliable signal than mocking every `setInt(1, ...)` call. Mocks verify Java interactions, but cannot prove SQL actually works on the DBMS.
 
-### Kịch bản test ngắn với dữ liệu xác định
+### Short test scenario with known data
 
-Giả sử schema `product` đã được dựng và fixture trống:
+Assume the `product` schema exists with an empty fixture:
 
 ```java
-// productRepository là JdbcProductRepository dùng DataSource của test.
+// productRepository is JdbcProductRepository backed by test DataSource.
 Product input = new Product(
         101L,
         "BOOK-A",
-        "Sách JDBC",
+        "JDBC Book",
         new java.math.BigDecimal("129.90"),
         4
 );
@@ -924,29 +924,29 @@ Product input = new Product(
 productRepository.insert(input);
 
 Product loaded = productRepository.findById(101L)
-        .orElseThrow(() -> new AssertionError("Thiếu product"));
+        .orElseThrow(() -> new AssertionError("Missing product"));
 
 if (!"BOOK-A".equals(loaded.getSku())) {
-    throw new AssertionError("Bind hoặc mapper sai SKU");
+    throw new AssertionError("Binder or mapper wrong SKU");
 }
 if (loaded.getPrice().compareTo(
         new java.math.BigDecimal("129.90")) != 0) {
-    throw new AssertionError("Sai giá DECIMAL");
+    throw new AssertionError("Wrong DECIMAL price");
 }
 
 boolean changed = productRepository.updatePrice(
         101L, new java.math.BigDecimal("149.50"));
 
 if (!changed) {
-    throw new AssertionError("UPDATE không tìm thấy product");
+    throw new AssertionError("UPDATE did not find product");
 }
 ```
 
-Mẫu này minh họa ý tưởng test, không phải một file `@Test` độc lập: `productRepository` và database fixture cần được khởi tạo bởi framework kiểm thử. Đối với test thực tế, thêm assert đọc lại giá đã cập nhật, kiểm tra `Optional.empty()` với ID không tồn tại, thử trùng `sku` và đảm bảo transaction không để dữ liệu dư sang test sau.
+This illustrates the test idea rather than a standalone `@Test` file: `productRepository` and the database fixture must be initialized by your test framework. In real tests, also assert reading back the updated price, verify `Optional.empty()` for a missing ID, test duplicate `sku`, and isolate transactions so data does not leak across tests.
 
-### Kiểm tra schema và alias
+### Verifying schema and aliases
 
-Khi thay đổi projection hoặc tên cột, có thể chạy `ProductSql.FIND_BY_ID` với một ID không tồn tại rồi đọc `ResultSetMetaData` dù truy vấn trả 0 hàng:
+When changing projections or column names, you can run `ProductSql.FIND_BY_ID` with a non-existent ID and inspect `ResultSetMetaData` even when 0 rows return:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -960,52 +960,52 @@ try (Connection connection = dataSource.getConnection();
 
         String[] expected = {"id", "sku", "name", "price", "stock"};
         if (md.getColumnCount() != expected.length) {
-            throw new SQLException("Sai số cột projection");
+            throw new SQLException("Wrong projection column count");
         }
 
         for (int i = 1; i <= expected.length; i++) {
             String actual = md.getColumnLabel(i);
             if (!expected[i - 1].equalsIgnoreCase(actual)) {
                 throw new SQLException(
-                        "Sai alias tại cột " + i + ": " + actual);
+                        "Wrong alias at column " + i + ": " + actual);
             }
         }
     }
 }
 ```
 
-Đây là test **hợp đồng projection**, không thay thế test thực tế trên hàng có dữ liệu. Một alias đúng không chứng minh bind đã đúng kiểu hoặc giá trị mapper đã đúng; cần phối hợp cả hai.
+This is a **projection contract test**, not a substitute for testing with populated rows. Correct aliases alone do not prove parameter types or mapped values are right; both checks work together.
 
-### Test rollback nhiều câu SQL
+### Testing multi-statement rollback
 
-Trên CSDL test hỗ trợ transaction:
+On a test database supporting transactions:
 
 1. Seed `product(101, ..., stock = 4)`.
-2. Gọi `ReservationService.reserve(...)` với reservation ID đã tồn tại để gây lỗi khóa chính ở bước `INSERT`.
-3. Kiểm tra `SQLException` được truyền ra.
-4. Mở connection mới đọc lại `stock`; giá trị phải vẫn là `4` sau rollback thành công.
-5. Xác nhận không có reservation mới bị thêm.
+2. Call `ReservationService.reserve(...)` with an existing reservation ID to trigger a primary-key error at `INSERT`.
+3. Verify `SQLException` propagates out.
+4. Open a fresh connection and read `stock` again; it must still be `4` after rollback.
+5. Verify no new reservation was added.
 
-Với test chạy trên H2, hãy nhớ H2 không đại diện hoàn toàn cho PostgreSQL, MySQL hay Oracle về lock, isolation, kiểu SQL và cú pháp. Những hành vi thuộc DBMS/driver cụ thể cần integration test trên DB mục tiêu.
+When testing on H2, remember H2 does not fully represent PostgreSQL, MySQL, or Oracle on locks, isolation, SQL types, and syntax. DBMS/driver-specific behaviors need integration tests on the target DB.
 
-## 15. Ngoại lệ và hợp đồng trả kết quả
+## 15. Exceptions and return contracts
 
-Một Repository tốt nên phân biệt **kết quả hợp lệ** và **lỗi hệ thống**:
+A good Repository distinguishes **valid results** from **system failures**:
 
-| Tình huống | Cách biểu diễn minh họa | Điều cần tránh |
+| Scenario | Illustrative Representation | What to Avoid |
 |---|---|---|
-| Tìm ID không tồn tại | `Optional.empty()` | Ném lỗi “database hỏng” cho trường hợp bình thường. |
-| `UPDATE` không tìm thấy hàng | `false` khi `affected == 0` | Coi `0` hàng là thành công đã thay đổi dữ liệu. |
-| CSDL từ chối SKU trùng | `SQLException` (hoặc ngoại lệ tầng repository đã phân loại) | Bắt rồi trả `false` chung không biết nguyên nhân. |
-| Mapper đọc sai label/kiểu cột | `SQLException` hoặc lỗi chuyển dữ liệu | Bắt lỗi rồi trả một Product toàn trường mặc định. |
-| Mất kết nối, deadlock, timeout | `SQLException` và SQLState/vendor code phù hợp | Retry vô hạn hoặc giả định transaction chưa tác động gì. |
-| `commit()` mất phản hồi | Kết quả commit có thể không xác định | Gọi lại thao tác ghi mà không có idempotency/đối soát. |
+| Lookup ID not found | `Optional.empty()` | Throwing "database broken" for a normal case. |
+| `UPDATE` matches no rows | `false` when `affected == 0` | Treating `0` rows as a successful data change. |
+| DB rejects duplicate SKU | `SQLException` (or classified repository exception) | Catching and returning generic `false` with no cause. |
+| Mapper reads wrong label/column type | `SQLException` or conversion failure | Catching and returning a Product filled with default values. |
+| Dropped connection, deadlock, timeout | `SQLException` with appropriate SQLState/vendor code | Infinite retries or assuming the transaction had no effect. |
+| `commit()` loses response | Commit outcome may be unknown | Re-issuing writes without idempotency/reconciliation. |
 
-Trong hệ thống lớn, có thể chuyển `SQLException` thành nhóm lỗi như `DataAccessException`, `DuplicateKeyException` hay `OptimisticLockFailure` do dự án định nghĩa, nhưng **phân loại phải căn cứ vào SQLState/mã driver và nghiệp vụ**, không nên đoán từ mọi câu `SQLException.getMessage()`.
+In large systems, `SQLException` can be translated into project-defined types such as `DataAccessException`, `DuplicateKeyException`, or `OptimisticLockFailure`, but **classification must rely on SQLState/vendor codes and business context**, not guesswork over arbitrary `SQLException.getMessage()` text.
 
-### Không nuốt lỗi trong mapper
+### Do not swallow errors in the mapper
 
-Sai:
+Wrong:
 
 ```java
 try {
@@ -1015,43 +1015,43 @@ try {
 }
 ```
 
-Ngoài việc ví dụ còn không hợp lệ với validation `id > 0`, cách này che mất lỗi truy vấn/mapping và tạo dữ liệu giả. Mapper nên **ném tiếp `SQLException`** để DAO/service quyết định rollback, ghi log và phản hồi phù hợp.
+Besides violating `id > 0` validation in this example, this hides query/mapping errors and fabricates fake data. Mappers should **rethrow `SQLException`** so the DAO/service can roll back, log, and respond properly.
 
-### Ai log lỗi SQL?
+### Who logs SQL errors?
 
-Thường nên log ở **ranh giới xử lý lỗi có ngữ cảnh đầy đủ**, không log trùng cùng một exception tại binder, mapper, DAO và service. Có thể ghi tên thao tác (`findById`, `updatePrice`), SQLState, mã lỗi DBMS và trace ID; tránh ghi secret hoặc dữ liệu cá nhân vào log. Câu SQL tham số hóa giúp không cần ghi trực tiếp giá trị nhạy cảm vào chuỗi SQL khi chẩn đoán.
+Usually log at an **error-handling boundary with full context**, rather than logging the same exception repeatedly in the binder, mapper, DAO, and service. Record operation name (`findById`, `updatePrice`), SQLState, DBMS error code, and trace ID; avoid logging secrets or personal data. Parameterized SQL helps avoid logging sensitive bind values when diagnosing statements.
 
-## 16. Hiệu năng: tách trách nhiệm nhưng không tạo thêm round trip
+## 16. Performance: separate concerns without adding round trips
 
-Phân lớp Java không làm câu SQL trở nên nhanh/chậm đáng kể nếu chỉ gọi các helper thuần. Nhưng cách Repository tổ chức truy vấn có thể ảnh hưởng số lượt mạng, bộ nhớ và thời gian giữ kết nối.
+Layering Java helpers adds negligible overhead compared to SQL execution. However, how a Repository structures queries affects network round trips, memory, and connection hold times.
 
-### Tránh N+1 query
+### Avoid N+1 queries
 
-Nếu ứng dụng liệt kê 1.000 sản phẩm rồi gọi `findById` hoặc truy vấn reservation riêng cho mỗi sản phẩm, có thể sinh hàng nghìn round trip. Cách giải quyết tùy dữ liệu:
+Listing 1,000 products and calling `findById` or querying reservations separately for each product can trigger thousands of round trips. Remedies depend on the data:
 
-- SQL `JOIN` hoặc truy vấn theo tập khóa phù hợp.
-- Batch lấy dữ liệu liên quan và nhóm bằng khóa trong Java.
-- Chọn projection riêng cho read model thay vì truy vấn từng object khi không cần.
-- Dùng phân trang với thứ tự ổn định cho màn hình danh sách.
-- Tách Mapper của projection phức tạp thay vì cố tái dùng sai một mapper đơn giản.
+- SQL `JOIN` or queries over key batches.
+- Batch-fetching related records and grouping by key in Java.
+- Dedicated read-model projections instead of loading full entities when unneeded.
+- Stable-ordered pagination for listing views.
+- Separate mappers for complex projections instead of misusing a simple entity mapper.
 
-### Không mặc định trả `List<Product>` khi dữ liệu rất lớn
+### Do not default to returning `List<Product>` for huge datasets
 
-`findInStock` trong ví dụ trả `List<Product>`, nên bộ nhớ tăng theo số hàng. Điều này phù hợp với danh sách nhỏ hoặc đã giới hạn bởi nghiệp vụ. Với hàng triệu hàng, cân nhắc:
+`findInStock` in our example returns `List<Product>`, so memory grows with row count. That fits small or business-bounded lists. For millions of rows, consider:
 
-- Thêm pagination vào SQL với tham số hóa đúng dialect.
-- Duyệt `ResultSet` theo luồng trong một callback, xử lý khi connection còn mở.
-- Sử dụng `setFetchSize(...)` như hint dựa trên driver, không coi nó là giới hạn số hàng.
-- Chuyển sang keyset pagination/checkpoint nếu job dài và cần resume.
+- Dialect-appropriate parameterized pagination in SQL.
+- Streaming `ResultSet` rows inside a callback while the connection remains open.
+- Using `setFetchSize(...)` as a driver hint, not as a row-count limit.
+- Keyset pagination/checkpoints for resumable long-running jobs.
 
-**Không trả trực tiếp `ResultSet` ra ngoài Repository rồi đóng connection trước khi caller đọc.** Việc này phá vỡ quyền sở hữu tài nguyên. Nếu có API streaming, nó phải biểu thị rõ vòng đời connection/cursor hoặc xử lý callback trong một phạm vi do repository sở hữu.
+**Never return a `ResultSet` outside the Repository and close the connection before the caller reads it.** That breaks resource ownership. Any streaming API must make connection/cursor lifetime explicit or run callbacks inside a repository-owned scope.
 
-### Batch insert vẫn dùng cùng binder
+### Batch inserts reuse the same binder
 
-`ProductBinder.bindInsert(...)` có thể tái sử dụng trong một `PreparedStatement` batch:
+`ProductBinder.bindInsert(...)` can be reused in a `PreparedStatement` batch:
 
 ```java
-// products là danh sách Product của một lô, connection đang mở.
+// products is a batch list of Product; connection is open.
 try (PreparedStatement ps = connection.prepareStatement(
         ProductSql.INSERT)) {
 
@@ -1061,115 +1061,115 @@ try (PreparedStatement ps = connection.prepareStatement(
     }
 
     int[] counts = ps.executeBatch();
-    // Kiểm tra SUCCESS_NO_INFO / EXECUTE_FAILED và transaction.
+    // Inspect SUCCESS_NO_INFO / EXECUTE_FAILED and transaction handling.
 }
 ```
 
-Ở batch, cần chọn kích thước lô phù hợp với driver/DBMS, kiểm tra `BatchUpdateException`, và quản lý transaction khi yêu cầu toàn bộ nhóm thành công hoặc rollback. `addBatch()` không thay thế binder: mỗi bộ tham số vẫn cần được bind trước khi được thêm vào batch.
+With batching, pick batch sizes suited to your driver/DBMS, handle `BatchUpdateException`, and wrap the batch in a transaction when all-or-nothing semantics are required. `addBatch()` does not replace the binder: each parameter set must still be bound before adding it to the batch.
 
-## 17. Sai lầm phổ biến khi tách SQL, binder và mapper
+## 17. Common mistakes when separating SQL, binder, and mapper
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Ghép giá trị request vào `WHERE` thay vì bind | SQL injection, lỗi dấu nháy, giảm khả năng tái sử dụng truy vấn. | Dùng `?` và `setXxx`. |
-| Sửa thứ tự placeholder nhưng không sửa binder | Có thể ghi nhầm cột hoặc sinh lỗi kiểu SQL. | Duy trì bảng hợp đồng index; integration test. |
-| Mapper gọi `rs.next()` | Duyệt sai hàng, có thể bỏ qua hàng đầu. | Mapper chỉ đọc hàng hiện tại; DAO điều khiển cursor. |
-| Mapper gọi `rs.close()` | DAO không thể duyệt thêm hàng; khó quản lý vòng đời. | DAO giữ quyền sở hữu ResultSet. |
-| Mapper dùng cột vật lý khi SQL đã đặt alias khác | `SQLException` không tìm thấy column label. | Đọc theo alias projection. |
-| Hai cột của `JOIN` cùng tên `id` | Mapper có thể lấy nhầm ID. | Đặt alias duy nhất. |
-| Chuyển SQL `NULL` thành 0 mà không kiểm tra | Mất thông tin nullable. | Dùng `wasNull()` ngay sau getter primitive. |
-| Repository bắt mọi `SQLException` rồi trả rỗng | Không phân biệt không có hàng và DB hỏng. | Trả `Optional.empty()` chỉ sau truy vấn thành công không có hàng. |
-| Mỗi DAO mở connection riêng nhưng service nghĩ có một transaction | Thao tác đầu có thể commit khi thao tác sau thất bại. | Service/manager phải sở hữu transaction và connection chung. |
-| DAO tự `commit()` khi caller đang điều phối transaction | Phá atomicity của nghiệp vụ nhiều bước. | Xác định rõ ai sở hữu commit/rollback. |
-| Repository trả `ResultSet` đã gắn với connection sắp đóng | Caller đọc lỗi hoặc connection leak. | Trả DTO/List hoặc callback streaming có vòng đời rõ. |
-| Tạo class generic phức tạp cho mọi câu SQL | Trừu tượng khó hiểu, vẫn không giảm lặp có ý nghĩa. | Bắt đầu từ SQL + binder + mapper đơn giản. |
-| Xem `updatePrice` thành công vì không có exception, bỏ qua update count | Có thể không có bản ghi nào bị sửa. | Kiểm tra `executeUpdate()`. |
-| Kiểm thử chỉ bằng mock `ResultSet` | Không kiểm tra SQL dialect, constraint hay parameter index thực. | Integration test với DB test có schema xác định. |
-| Đặt SQL trong service và mapper trong controller | Phá ranh giới dữ liệu, khó test và bảo trì. | Giữ chi tiết JDBC trong DAO/Repository. |
+| Concatenating request values into `WHERE` instead of binding | SQL injection, quote errors, poor plan reuse. | Use `?` and `setXxx`. |
+| Changing placeholder order without updating binder | Writes to wrong columns or SQL type errors. | Maintain index contract table; integration test. |
+| Mapper calls `rs.next()` | Misaligned cursor, can skip first row. | Mapper reads current row only; DAO drives cursor. |
+| Mapper calls `rs.close()` | DAO cannot iterate further; broken lifecycle. | DAO owns `ResultSet`. |
+| Mapper uses physical column names when SQL defines aliases | `SQLException` column label not found. | Read using projection aliases. |
+| Two `JOIN` columns share the name `id` | Mapper may pick the wrong ID. | Use unique aliases. |
+| Treating SQL `NULL` as 0 without checking | Loses nullability information. | Call `wasNull()` right after primitive getters. |
+| Repository catches all `SQLException` and returns empty | Cannot distinguish missing rows from broken DB. | Return `Optional.empty()` only after a successful empty query. |
+| Each DAO opens its own connection when service expects one transaction | First step commits even if later steps fail. | Service/manager owns shared transaction and connection. |
+| DAO calls `commit()` while caller orchestrates transaction | Breaks multi-step atomicity. | Clearly define who owns commit/rollback. |
+| Repository returns `ResultSet` tied to a closing connection | Caller errors or connection leaks. | Return DTO/List or lifecycle-bounded streaming callback. |
+| Over-engineered generic class for every SQL query | Hard-to-follow abstraction without real deduplication. | Start with simple SQL + binder + mapper. |
+| Assuming `updatePrice` succeeded because no exception was thrown, ignoring count | Zero rows may have been modified. | Check `executeUpdate()`. |
+| Testing only with mocked `ResultSet` | Misses SQL dialect, constraints, and real parameter indexes. | Integration test with test DB and defined schema. |
+| Putting SQL in services and mappers in controllers | Breaks data boundaries, hard to test and maintain. | Keep JDBC details in DAO/Repository. |
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài 1 — Tách phương thức trộn trách nhiệm
+### Exercise 1 — Refactor a mixed-responsibility method
 
-Từ một phương thức `findProductBySku(...)` viết toàn bộ SQL, bind và mapping trong một khối, hãy refactor thành:
+Take a `findProductBySku(...)` method that puts SQL, binding, and mapping in one block and refactor it into:
 
 - `ProductSql.FIND_BY_SKU`.
 - `ProductBinder.bindFindBySku(...)`.
 - `ProductRowMapper.map(rs)`.
 - `JdbcProductRepository.findBySku(...)`.
 
-Kiểm tra SKU có dấu nháy được bind như dữ liệu, không bị ghép vào SQL. Khi không tìm thấy hàng, trả `Optional.empty()`; khi SQL lỗi, không trả một kết quả rỗng giả.
+Verify that an SKU containing quotes is bound as data rather than concatenated into SQL. When no row matches, return `Optional.empty()`; on SQL failure, never return a fake empty result.
 
-### Bài 2 — Kiểm tra thứ tự tham số trong INSERT
+### Exercise 2 — Verify parameter ordering in INSERT
 
-Tạo schema `product` và chèn một sản phẩm `id=101, sku='BOOK-A', price=129.90, stock=4`. Đọc lại bằng `findById` để xác nhận từng trường. Sau đó cố ý đổi thứ tự gọi `setString(2, ...)` và `setString(3, ...)` trong test riêng, ghi nhận kiểu sai dữ liệu có thể xảy ra ngay cả khi câu SQL không ném ngoại lệ.
+Create the `product` schema and insert `id=101, sku='BOOK-A', price=129.90, stock=4`. Read it back via `findById` to verify every field. Then intentionally swap `setString(2, ...)` and `setString(3, ...)` in a separate test and observe the silent data corruption that can happen even when SQL throws no exception.
 
-### Bài 3 — Sửa projection nhưng giữ alias ổn định
+### Exercise 3 — Change projection while keeping aliases stable
 
-Đổi tên một cột vật lý trong schema test hoặc tạo view phù hợp, sau đó sửa chỉ `ProductSql.COLUMNS` để tiếp tục xuất alias `id/name/price`. Xác nhận `ProductRowMapper` không cần thay đổi nếu contract vẫn giống nhau. Nếu alias đổi, viết test thất bại để biết hợp đồng mapping đã bị phá.
+Rename a physical column in a test schema or create a matching view, then update only `ProductSql.COLUMNS` so it still emits `id/name/price` aliases. Confirm `ProductRowMapper` needs no edits when the contract stays intact. If an alias changes, write a failing test demonstrating the mapping contract broke.
 
-### Bài 4 — Kiểm tra nullable
+### Exercise 4 — Test nullability
 
-Bổ sung cột `reorder_level INTEGER NULL` và thay mapper để trả `Integer` thay vì `int`. Chèn một hàng `reorder_level = NULL` và một hàng `reorder_level = 0`; dùng `wasNull()` để chứng minh hai trạng thái không bị nhầm.
+Add a `reorder_level INTEGER NULL` column and update the mapper to return `Integer` instead of `int`. Insert one row with `reorder_level = NULL` and one with `reorder_level = 0`; use `wasNull()` to prove the two states are not confused.
 
-### Bài 5 — Dùng cùng Connection cho hai DAO
+### Exercise 5 — Share a Connection across two DAOs
 
-Viết `ReservationRepository.insert(Connection, ...)` không đóng connection, rồi phối hợp cùng `ProductCommands.decreaseStock(...)` trong một transaction ở service. Cố tình gây lỗi trùng reservation ID ở bước hai; xác nhận tồn kho được rollback. So sánh với phiên bản mỗi DAO tự mở connection và auto-commit để nhận thấy khác biệt.
+Implement `ReservationRepository.insert(Connection, ...)` without closing the connection, and coordinate it with `ProductCommands.decreaseStock(...)` inside one service transaction. Intentionally trigger a duplicate reservation ID failure on the second step; verify stock rolls back. Compare with a version where each DAO opens its own auto-commit connection.
 
-### Bài 6 — Batch cùng binder
+### Exercise 6 — Batching with the binder
 
-Cho danh sách 100 `Product`, dùng `ProductBinder.bindInsert(...)` trước mỗi `addBatch()`. Kiểm tra `executeBatch()` và số hàng sau commit; xử lý lỗi trùng SKU bằng rollback toàn nhóm. Xác định điều kiện nào khiến việc chia batch theo nhóm là cần thiết.
+Given a list of 100 `Product` instances, call `ProductBinder.bindInsert(...)` before each `addBatch()`. Inspect `executeBatch()` and row counts after commit; trigger a duplicate SKU error and roll back the entire batch. Identify when splitting batches into chunks becomes necessary.
 
-### Bài 7 — Giới hạn dữ liệu lớn
+### Exercise 7 — Bounding large results
 
-Chạy `findInStock(0)` trên bảng nhiều hàng và đo heap. Thiết kế thêm phương thức phân trang có `ORDER BY product_id` ổn định, hoặc callback streaming giữ connection trong phạm vi ngắn có kiểm soát. Giải thích vì sao `setFetchSize(100)` không tự ngăn một `List<Product>` tăng bộ nhớ.
+Run `findInStock(0)` on a large table and measure heap usage. Design an additional paginated method with a stable `ORDER BY product_id`, or a streaming callback keeping the connection in a short controlled scope. Explain why `setFetchSize(100)` alone does not stop `List<Product>` from growing in memory.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-**1. Vì sao tách `ProductSql` khỏi `ProductBinder`?**
+**1. Why separate `ProductSql` from `ProductBinder`?**
 
-Vì SQL quyết định cấu trúc truy vấn và thứ tự placeholder; binder quyết định giá trị/kiểu gán vào từng vị trí. Tách giúp xem xét và kiểm thử rõ trách nhiệm, nhưng phải duy trì hợp đồng index giữa hai phần.
+Because SQL defines query structure and placeholder positions, while the binder defines values and types assigned to each slot. Separating them clarifies inspection and testing, though the index contract between both must still be maintained.
 
-**2. Tại sao `RowMapper.map(rs)` không nên gọi `rs.next()`?**
+**2. Why shouldn't `RowMapper.map(rs)` call `rs.next()`?**
 
-Vì nó chỉ chuyển hàng hiện tại thành đối tượng. DAO điều khiển vòng lặp, do đó cùng mapper dùng được cho một hàng hoặc nhiều hàng mà không bỏ sót dữ liệu.
+Because it only maps the current row into an object. The DAO controls iteration, allowing the same mapper to serve single-row and multi-row queries without skipping rows.
 
-**3. `rs.getString("name")` đọc tên trường Java hay cột SQL vật lý?**
+**3. Does `rs.getString("name")` read a Java field name or a physical SQL column?**
 
-Nó đọc **column label** của `ResultSet`. SQL `display_name AS name` cung cấp label `name`; getter không biết tên trường Java nếu không có code mapper.
+It reads the **`ResultSet` column label**. SQL `display_name AS name` supplies the label `name`; the getter has no knowledge of Java field names outside the mapper code.
 
-**4. Vì sao `getBigDecimal("price")` phù hợp hơn `getDouble("price")` cho `DECIMAL(12,2)`?**
+**4. Why is `getBigDecimal("price")` better than `getDouble("price")` for `DECIMAL(12,2)`?**
 
-Vì `BigDecimal` biểu diễn số thập phân chính xác, hạn chế sai số nhị phân của `double` khi xử lý tiền.
+Because `BigDecimal` represents base-10 decimals accurately, avoiding binary floating-point rounding errors of `double` in monetary calculations.
 
-**5. Tại sao `findById` dùng `Optional.empty()` còn lỗi kết nối vẫn ném exception?**
+**5. Why does `findById` return `Optional.empty()` while connection failures throw an exception?**
 
-Không có hàng là kết quả hợp lệ của truy vấn thành công. Kết nối hỏng là lỗi thực thi; trả rỗng sẽ đánh lừa caller rằng sản phẩm không tồn tại.
+No row found is a valid outcome of a successful query. A broken connection is an execution failure; returning empty would mislead callers into thinking the product does not exist.
 
-**6. Hai phương thức Repository đều được gọi trong một service có tự thuộc cùng transaction không?**
+**6. Do two Repository methods called inside one service automatically share a transaction?**
 
-Không. Nếu mỗi phương thức mượn connection riêng và auto-commit, chúng có thể là hai transaction độc lập. Cần cùng connection hoặc transaction manager có cơ chế liên kết rõ ràng.
+No. If each method borrows its own auto-commit connection, they can run as two independent transactions. They must share a connection or use a transaction manager with an explicit binding mechanism.
 
-**7. `ProductBinder.bindDecreaseStock` gán `quantity` hai lần vì sao?**
+**7. Why does `ProductBinder.bindDecreaseStock` bind `quantity` twice?**
 
-Vì câu `UPDATE` dùng giá trị đó ở hai placeholder: phép trừ `stock - ?` và điều kiện `stock >= ?`. JDBC không tự đồng nhất hai placeholder.
+Because the `UPDATE` statement uses that value at two placeholders: the subtraction `stock - ?` and the predicate `stock >= ?`. JDBC does not automatically link two placeholders.
 
-**8. Khi nào nên tạo read model/mapper mới?**
+**8. When should you create a new read model/mapper?**
 
-Khi projection khác biệt đáng kể (ví dụ kết quả `JOIN` chứa reservation và sản phẩm), một `ProductRowMapper` chỉ hiểu các label của `Product` có thể không đúng hợp đồng.
+When the projection differs significantly (for instance, a `JOIN` returning both reservation and product fields), a `ProductRowMapper` expecting only `Product` labels no longer fits the contract.
 
-## 20. Checklist trước khi đưa DAO/Repository vào ứng dụng
+## 20. Checklist before shipping a DAO/Repository
 
-- **SQL:** Đã tập trung hoặc tổ chức câu SQL ở nơi rõ ràng, projection có alias ổn định và không dùng `SELECT *` vô điều kiện?
-- **Tham số:** Mọi giá trị từ request đều bind bằng `PreparedStatement`; binder có khớp số lượng, thứ tự và kiểu của các placeholder?
-- **Định danh động:** Tên bảng/cột/sort nếu được chọn động có qua allowlist, không ghép trực tiếp input?
-- **Mapper:** Chỉ đọc **hàng hiện tại** của `ResultSet`, không tự điều khiển cursor hay đóng tài nguyên?
-- **Kiểu SQL/Java:** Đã dùng `BigDecimal` cho decimal, `wasNull()` cho primitive nullable, xử lý thời gian và LOB đúng kiểu?
-- **Kết quả:** Có phân biệt `Optional.empty()`/update count 0 với lỗi `SQLException`; không nuốt lỗi dữ liệu?
-- **Tài nguyên:** `ResultSet`, `PreparedStatement` và `Connection` được đóng bằng `try-with-resources` ở nơi sở hữu?
-- **Transaction:** Đã xác định service/DAO/manager nào sở hữu connection và `commit()/rollback()`; không vô tình mở nhiều transaction cho một nghiệp vụ nguyên tử?
-- **Hiệu năng:** Có tránh N+1, giới hạn danh sách lớn và giữ connection đúng vòng đời?
-- **Kiểm thử:** SQL, binder, mapper, constraint, rollback và hợp đồng alias đã được integration test trên database thử nghiệm có schema xác định, cùng DBMS/driver thật khi cần?
-- **Bảo trì:** Các lớp tách biệt có thực sự làm mã dễ thay đổi/test hơn, thay vì tạo quá nhiều tầng trừu tượng không mang lại giá trị?
+- **SQL:** Are SQL statements centralized or clearly organized, with stable projection aliases and no careless `SELECT *`?
+- **Parameters:** Are all request values bound via `PreparedStatement`; do binders match placeholder count, order, and types?
+- **Dynamic identifiers:** Do dynamic table/column/sort names pass through an allowlist rather than direct input concatenation?
+- **Mapper:** Does it read only the **current row** of `ResultSet` without driving the cursor or closing resources?
+- **SQL/Java types:** Are `BigDecimal` for decimals, `wasNull()` for nullable primitives, and proper date/time and LOB handling in place?
+- **Outcomes:** Does the code distinguish `Optional.empty()` / 0 update count from `SQLException`, without swallowing data errors?
+- **Resources:** Are `ResultSet`, `PreparedStatement`, and `Connection` closed with `try-with-resources` by their respective owners?
+- **Transactions:** Is it clear which service/DAO/manager owns the connection and `commit()/rollback()`, avoiding accidental split transactions in atomic workflows?
+- **Performance:** Are N+1 queries avoided, large lists bounded, and connections held strictly for their intended lifetime?
+- **Testing:** Have SQL, binders, mappers, constraints, rollbacks, and alias contracts been integration-tested against a test database with a defined schema and real DBMS/driver where needed?
+- **Maintainability:** Do the separated classes genuinely make the code easier to change and test, rather than adding hollow abstraction layers?
 
-**Ghi nhớ:** Với JDBC, **DAO/Repository nên điều phối truy cập dữ liệu**, còn **SQL xác định truy vấn**, **binder gán đúng giá trị vào `?`**, và **row mapper chuyển một hàng `ResultSet` thành đối tượng Java**. Duy trì hợp đồng giữa projection, alias, placeholder và kiểu dữ liệu; đóng tài nguyên đúng nơi sở hữu; đặt ranh giới transaction ở tầng có đủ thông tin nghiệp vụ. Tách ba trách nhiệm này giúp các thao tác CRUD, truy vấn tham số hóa và xử lý lỗi trở nên dễ đọc, dễ kiểm thử và an toàn hơn khi hệ thống phát triển.
+**Remember:** In JDBC, **the DAO/Repository orchestrates data access**, **SQL defines the query**, **the binder assigns the right values to `?`**, and **the row mapper turns a `ResultSet` row into a Java object**. Keep the contract aligned across projections, aliases, placeholders, and types; close resources at the owner; and place transaction boundaries at the layer with full business context. Separating these three responsibilities makes CRUD operations, parameterized queries, and error handling cleaner, easier to test, and safer as systems evolve.

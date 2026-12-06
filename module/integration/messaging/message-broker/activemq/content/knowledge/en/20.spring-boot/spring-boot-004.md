@@ -1,12 +1,12 @@
-# Chế độ kết nối broker bên ngoài và điều kiện dùng embedded broker
+# External Broker Connection Mode and Conditions for Using an Embedded Broker
 
-> **Chương:** Spring Boot  
-> **Phạm vi:** Ứng dụng Java dùng Spring Boot 3.x, **Jakarta Messaging (`jakarta.jms`)** và Apache ActiveMQ Artemis. Có đối chiếu ngắn với ActiveMQ Classic để tránh nhầm cấu hình.  
-> **Mục tiêu:** Chọn đúng giữa **broker chạy bên ngoài ứng dụng** (`spring.artemis.mode=native`) và **Artemis nhúng cùng JVM** (`spring.artemis.mode=embedded`); xác định dependency, lifecycle, connection factory, persistence, bảo mật và loại phép thử nào được phép dùng embedded.
+> **Chapter:** Spring Boot  
+> **Scope:** Java applications using Spring Boot 3.x, **Jakarta Messaging (`jakarta.jms`)**, and Apache ActiveMQ Artemis. Includes a brief comparison with ActiveMQ Classic to avoid configuration mix-ups.  
+> **Objective:** Choose correctly between an **external broker running outside the application** (`spring.artemis.mode=native`) and **Artemis embedded in the same JVM** (`spring.artemis.mode=embedded`); identify dependencies, lifecycles, connection factories, persistence, security, and which types of tests are permitted to use embedded mode.
 
-## 1. Hai chế độ dùng cùng `JmsTemplate`, nhưng kiến trúc rất khác
+## 1. Two modes share the same `JmsTemplate`, yet their architectures differ sharply
 
-Một ứng dụng Spring Boot có thể viết cùng logic gửi/nhận JMS:
+A Spring Boot application can write the exact same JMS send/receive logic:
 
 ```java
 @Service
@@ -31,48 +31,48 @@ public class OrderListener {
 }
 ```
 
-Nhưng broker phía dưới có hai cách triển khai:
+Yet the underlying broker can be deployed in two ways:
 
 ```mermaid
 flowchart TB
-    subgraph N["Chế độ native: broker ngoài JVM ứng dụng"]
+    subgraph N["Native mode: broker outside application JVM"]
       A1["Spring Boot App A\nJmsTemplate / @JmsListener"] --> C1["Artemis JMS client"]
       A2["Spring Boot App B\nJmsTemplate / @JmsListener"] --> C2["Artemis JMS client"]
-      C1 -->|TCP/TLS| BR["Artemis broker riêng\njournal, paging, security, HA"]
+      C1 -->|TCP/TLS| BR["Dedicated Artemis broker\njournal, paging, security, HA"]
       C2 -->|TCP/TLS| BR
     end
-    subgraph E["Chế độ embedded: broker trong một JVM"]
+    subgraph E["Embedded mode: broker in the same JVM"]
       APP["Spring Boot App\nJMS components"] --> VM["in-VM connection"]
-      VM --> EMB["Embedded Artemis server\ncùng process/lifecycle"]
+      VM --> EMB["Embedded Artemis server\nsame process/lifecycle"]
     end
 ```
 
-**Khác biệt cốt lõi:**
+**Core differences:**
 
-- **Native/external:** ứng dụng chỉ là JMS client, kết nối tới Artemis broker do tiến trình/container/cluster khác vận hành.
-- **Embedded:** ứng dụng còn chạy một Artemis **server trong chính JVM của nó**; khi ứng dụng bị dừng, broker nhúng cũng bị dừng.
-- **Cùng API JMS:** `JmsTemplate`, `@JmsListener` và `ConnectionFactory` vẫn có thể giữ nguyên, nhưng **không thể suy ra độ bền, mạng, TLS, HA và cách chia sẻ queue là tương đương**.
+- **Native/external:** the application is strictly a JMS client connecting to an Artemis broker operated by another process/container/cluster.
+- **Embedded:** the application also runs an Artemis **server inside its own JVM**; when the application stops, the embedded broker stops too.
+- **Same JMS API:** `JmsTemplate`, `@JmsListener`, and `ConnectionFactory` can stay the same, yet **you cannot assume durability, networking, TLS, HA, and queue sharing are equivalent**.
 
-Trong Spring Boot, từ `native` ở `spring.artemis.mode` nghĩa là **kết nối tới một broker native/ngoài ứng dụng theo cấu hình Boot**, không có nghĩa JVM native image, GraalVM hoặc “tự khởi động một broker trên hệ điều hành”.
+In Spring Boot, the word `native` in `spring.artemis.mode` means **connecting to a native/external broker outside the application per Boot configuration**—it does not mean JVM native image, GraalVM, or "automatically starting an OS-level broker."
 
-## 2. Bảng quyết định: khi nào chọn chế độ nào?
+## 2. Decision table: when to pick which mode?
 
-| Câu hỏi | `native` — broker ngoài ứng dụng | `embedded` — broker nhúng |
+| Question | `native` — external broker | `embedded` — embedded broker |
 | --- | --- | --- |
-| Broker chạy ở đâu? | Process/VM/container/service khác | **Cùng JVM** Spring Boot |
-| Nhiều service độc lập dùng chung queue? | **Phù hợp**: nhiều client cùng trỏ một broker | **Không mặc định**; mỗi app thường tự có broker riêng |
-| Broker sống khi app restart? | Có thể tiếp tục hoạt động độc lập | Server nhúng dừng cùng app; durability phụ thuộc cấu hình và disk |
-| Security mạng, TLS, firewall? | Kiểm chứng đúng đường kết nối thực | Đường in-VM không đại diện TCP/TLS; chỉ kiểm chứng nếu tự cấu hình transport tương ứng |
-| Cluster/HA/failover thực? | Có thể thử trên topology broker thật | Không nên dùng embedded đơn lẻ để khẳng định hành vi HA |
-| Integration test JMS logic nhanh? | Được nhưng nặng hơn nếu tạo broker ngoài | **Phù hợp** cho test đơn tiến trình, phạm vi hẹp |
-| Thử paging/journal/disk recovery? | **Ưu tiên broker riêng**, có volume và cấu hình giống production | Chỉ phù hợp bài thử có kiểm soát; embedded mặc định thường không persistent |
-| Vận hành production nhiều replica? | **Ưu tiên** dùng broker service riêng | Thường **không phù hợp**, dễ tạo các broker độc lập theo từng replica |
+| Where does the broker run? | Another process/VM/container/service | **Same JVM** as Spring Boot |
+| Multiple independent services sharing a queue? | **Suitable**: multiple clients point to one broker | **Not by default**; each app usually gets its own broker |
+| Does the broker survive app restarts? | Can continue running independently | Embedded server stops with the app; durability depends on config and disk |
+| Network security, TLS, firewalls? | Verifies the real connection path | In-VM path does not represent TCP/TLS; only tested if you manually configure such a transport |
+| Real cluster/HA/failover? | Can be tested on real broker topology | Do not use a standalone embedded broker to claim HA behavior |
+| Fast JMS logic integration tests? | Possible, though heavier when spinning up an external broker | **Suitable** for single-process, narrow-scope tests |
+| Testing paging/journal/disk recovery? | **Prefer a dedicated broker** with production-like volumes and settings | Only suitable for controlled experiments; default embedded is often non-persistent |
+| Multi-replica production operation? | **Prefer** a dedicated broker service | Usually **unsuitable**; tends to spawn independent brokers per replica |
 
-**Quy tắc chọn ngắn gọn:** Dùng **native** khi ứng dụng phải nói chuyện với broker dùng chung hoặc muốn kiểm thử đặc tính vận hành thực. Dùng **embedded** cho test/dev khi chỉ cần chứng minh logic JMS trong cùng process và chấp nhận những giới hạn của mô phỏng.
+**Short selection rule:** Use **native** whenever the application must talk to a shared broker or you want to test real operational characteristics. Use **embedded** for test/dev when you only need to prove JMS logic within a single process and accept the simulation's limits.
 
-## 3. Spring Boot tự cấu hình Artemis như thế nào?
+## 3. How does Spring Boot auto-configure Artemis?
 
-Với Spring Boot 3.x, starter Artemis mang các thư viện cần thiết để Boot tự tạo **JMS `ConnectionFactory`** và hỗ trợ tích hợp Spring JMS. Các thành phần chính:
+With Spring Boot 3.x, the Artemis starter brings the libraries needed for Boot to auto-create a **JMS `ConnectionFactory`** and integrate Spring JMS. Key pieces:
 
 ```text
 application-{profile}.yml
@@ -84,7 +84,7 @@ Spring Boot Artemis auto-configuration
         |        |
         |        +--> native: broker URL / credentials
         |        |
-        |        +--> embedded: server trong JVM nếu có server libraries
+        |        +--> embedded: in-JVM server if server libraries exist
         |
         +--> Spring JMS infrastructure
                  |
@@ -92,17 +92,17 @@ Spring Boot Artemis auto-configuration
                  +--> @JmsListener container
 ```
 
-Một số điều kiện thường gây nhầm lẫn:
+Several commonly misunderstood conditions:
 
-1. **Client dependency không phải server dependency.** Có `spring-boot-starter-artemis` không có nghĩa bạn đã cố ý nhúng một broker chạy production.
-2. Chế độ `embedded` đòi hỏi **Artemis server implementation** phù hợp nằm trên runtime/test classpath. Chỉ đổi một property không tạo ra các class server còn thiếu.
-3. Spring Boot có khả năng **phát hiện mode dựa trên classpath/configuration** tùy phiên bản. Với môi trường triển khai, nên **đặt mode tường minh** để tránh tình huống một dependency mới vô tình đổi cách broker được khởi tạo.
-4. Boot tự cấu hình connection factory khi điều kiện auto-configuration thỏa; nếu ứng dụng tự khai báo `ConnectionFactory` bean, kết quả phụ thuộc điều kiện “back off” của Boot và bean thực tế. Cần xác minh thay vì giả định properties `spring.artemis.*` vẫn được dùng.
-5. Các thông số connection pool, session cache và listener container là **mối quan tâm riêng**, không tự quyết định broker nằm trong hay ngoài JVM.
+1. **Client dependency is not server dependency.** Having `spring-boot-starter-artemis` does not mean you intentionally embedded a production broker.
+2. `embedded` mode requires a compatible **Artemis server implementation** on the runtime/test classpath. Flipping one property does not conjure up missing server classes.
+3. Spring Boot can **detect the mode from classpath/configuration** depending on version. For deployed environments, **set the mode explicitly** so a newly added dependency never accidentally alters how the broker is initialized.
+4. Boot auto-configures the connection factory when auto-configuration conditions hold; if the app declares its own `ConnectionFactory` bean, the outcome depends on Boot's back-off conditions and the actual bean. Verify rather than assuming `spring.artemis.*` properties are still honored.
+5. Connection pool, session cache, and listener container settings are **separate concerns** and do not decide whether the broker lives inside or outside the JVM.
 
-### 3.1. Dependency cơ bản cho client Spring Boot
+### 3.1. Basic dependency for a Spring Boot client
 
-Giả sử dự án đã có Spring Boot parent/BOM tương thích:
+Assume the project already has a compatible Spring Boot parent/BOM:
 
 ```xml
 <dependencies>
@@ -119,13 +119,13 @@ Giả sử dự án đã có Spring Boot parent/BOM tương thích:
 </dependencies>
 ```
 
-Để Boot BOM quản lý các phiên bản Spring JMS, Artemis client và Jakarta API đồng bộ. **Không** thêm `activemq-client` của ActiveMQ Classic rồi nghĩ đó là Artemis embedded server. Hai nhánh Classic/Artemis có artifact, protocol và properties khác nhau.
+Let the Boot BOM manage Spring JMS, Artemis client, and Jakarta API versions together. **Do not** add ActiveMQ Classic's `activemq-client` thinking it is the Artemis embedded server. The Classic and Artemis lines have different artifacts, protocols, and properties.
 
-Trong ví dụ của bài, code sử dụng **`jakarta.jms`** vì Spring Boot 3.x dựa trên Jakarta EE 9+; không trộn `javax.jms` từ client Classic 5.x vào Spring Boot 3.x.
+In this article's examples, code uses **`jakarta.jms`** because Spring Boot 3.x is based on Jakarta EE 9+; do not mix `javax.jms` from Classic 5.x clients into Spring Boot 3.x.
 
-### 3.2. Đặt mode tường minh thay vì tin hoàn toàn vào auto-detection
+### 3.2. Set mode explicitly instead of relying entirely on auto-detection
 
-Hai cấu hình tối giản:
+Two minimal configurations:
 
 ```yaml
 # External / native
@@ -136,7 +136,7 @@ spring:
 ```
 
 ```yaml
-# Embedded / in-JVM — chỉ khi có Artemis server dependency tương thích
+# Embedded / in-JVM — only when compatible Artemis server dependency is present
 spring:
   artemis:
     mode: embedded
@@ -145,13 +145,13 @@ spring:
       queues: lab.orders
 ```
 
-**Không ghép hai cấu hình trên vào cùng một profile rồi kỳ vọng mọi thuộc tính có hiệu lực như nhau.** `broker-url` là địa chỉ của broker bên ngoài; embedded có lifecycle và các tham số riêng.
+**Do not combine both configurations into the same profile and expect every property to take effect identically.** `broker-url` addresses an external broker; embedded has its own lifecycle and parameters.
 
-Trong các bản Spring Boot hỗ trợ Artemis, các khóa như `spring.artemis.mode`, `spring.artemis.broker-url`, `spring.artemis.embedded.*` được dùng cho cấu hình mode. Tuy nhiên tập property/thư viện nhúng có thể thay đổi theo release: luôn đối chiếu **configuration metadata/reference của đúng Spring Boot version** và Artemis do BOM quản lý.
+In Spring Boot versions supporting Artemis, keys like `spring.artemis.mode`, `spring.artemis.broker-url`, and `spring.artemis.embedded.*` configure the mode. However, exact property sets and embedded libraries can vary by release: always cross-check the **configuration metadata/reference of your exact Spring Boot version** and BOM-managed Artemis version.
 
-## 4. Chế độ `native`: một ứng dụng là client của broker bên ngoài
+## 4. `native` mode: the application as a client of an external broker
 
-### 4.1. Cấu hình `application-production.yml`
+### 4.1. `application-production.yml` configuration
 
 ```yaml
 spring:
@@ -162,7 +162,7 @@ spring:
     password: ${ARTEMIS_PASSWORD}
 ```
 
-Ví dụ cấu hình thực tế cho môi trường container:
+Practical example for a container environment:
 
 ```text
 ARTEMIS_BROKER_URL=tcp://artemis-broker:61616
@@ -171,11 +171,11 @@ ARTEMIS_PASSWORD=<secret injected at runtime>
 SPRING_PROFILES_ACTIVE=production
 ```
 
-Tên host `artemis-broker` là **DNS service trên network**, không phải tên mặc định có sẵn của Artemis. Trong Kubernetes/Docker, `localhost` trong **app container** trỏ về chính app container, thường **không phải** broker container; đây là lỗi triển khai thường gặp.
+The hostname `artemis-broker` is a **network service DNS name**, not an Artemis built-in default. In Kubernetes/Docker, `localhost` inside the **app container** points to the app container itself, usually **not** the broker container; this is a frequent deployment mistake.
 
-**Về bảo mật:** Không đặt mật khẩu cố định vào `application-production.yml` trong Git. Lấy từ secret manager/biến môi trường hoặc cơ chế cấp bí mật của nền tảng. Với broker TLS, phải cấu hình transport URL và truststore/keystore theo Artemis client, kiểm tra hostname verification và quyền broker — việc đổi `mode` sang native **không tự bật TLS**.
+**Security note:** Never put static passwords into `application-production.yml` in Git. Pull them from a secret manager/environment variables or the platform's secret injection mechanism. For TLS brokers, configure the transport URL and truststore/keystore per the Artemis client, verifying hostname verification and broker permissions—switching `mode` to native **does not enable TLS automatically**.
 
-### 4.2. Broker có thể nằm ở đâu?
+### 4.2. Where can the broker live?
 
 ```text
 Spring Boot App (container A)
@@ -189,10 +189,10 @@ Artemis Broker (container B / VM / broker service)
       +-- journal / bindings / paging / DLQ / security
 ```
 
-Với queue công việc, có thể provision trước trong `broker.xml` của **broker bên ngoài**:
+For a work queue, you can pre-provision it in the **external broker's** `broker.xml`:
 
 ```xml
-<!-- Fragment đặt bên trong <addresses> của broker Artemis -->
+<!-- Fragment placed inside <addresses> of the Artemis broker -->
 <address name="orders.tasks">
     <anycast>
         <queue name="orders.tasks" durable="true"/>
@@ -200,22 +200,22 @@ Với queue công việc, có thể provision trước trong `broker.xml` của 
 </address>
 ```
 
-Đoạn XML này do người vận hành broker quản lý; **không** đặt bên trong `application.yml` của Spring Boot. `@JmsListener(destination="orders.tasks")` chỉ khai báo đích consumer cần đọc; queue thực có thể phải tồn tại, tùy chính sách auto-create và quyền.
+This XML snippet is managed by the broker operator; **do not** put it inside Spring Boot's `application.yml`. `@JmsListener(destination="orders.tasks")` only declares which destination the consumer reads; the actual queue may have to exist beforehand depending on auto-create policies and permissions.
 
-### 4.3. Tách lifecycle application khỏi broker
+### 4.3. Decoupling application lifecycle from the broker
 
-Trong mode native:
+In native mode:
 
-- Start/stop Spring Boot app **không** nên start/stop broker service.
-- Broker có thể phục vụ nhiều producer và competing consumers từ các service độc lập.
-- Broker persistence/HA được triển khai và giám sát riêng; app cần sẵn sàng xử lý reconnect, redelivery, idempotency.
-- Khi network hoặc broker lỗi, `JmsTemplate`/listener có thể báo exception, retry kết nối hoặc không khởi tạo tùy thời điểm. **Đặt `mode=native` không đồng nghĩa ứng dụng chắc chắn fail-fast ngay lúc start**: connection factory có thể chỉ thực sự kết nối khi có lệnh gửi/nhận hoặc listener container khởi động.
+- Starting/stopping the Spring Boot app **should not** start/stop the broker service.
+- The broker can serve multiple producers and competing consumers from independent services.
+- Broker persistence/HA are deployed and monitored separately; the app must be ready to handle reconnects, redeliveries, and idempotency.
+- When the network or broker fails, `JmsTemplate`/listeners may throw exceptions, retry connections, or fail initialization depending on timing. **Setting `mode=native` does not guarantee the app fails fast at startup**: the connection factory may only connect when a send/receive runs or listener containers start.
 
-Do đó readiness nên dựa trên một **kiểm tra kết nối/chức năng broker phù hợp SLA**, không chỉ `HTTP /actuator/health` mặc định hay trạng thái JVM. Nếu cần readiness gate, xác minh health indicator JMS và listener trạng thái hoạt động theo Spring Boot version; một ping TCP thành công chưa chứng minh đủ quyền `send`/`consume` hoặc đúng destination.
+Consequently, readiness should rely on a **broker connection/functional check matching your SLA**, not just default `HTTP /actuator/health` or JVM state. When a readiness gate is needed, verify the JMS health indicator and active listener state for your Spring Boot version; a successful TCP ping does not prove `send`/`consume` permissions or the right destination.
 
-### 4.4. External broker dùng chung cho nhiều replica
+### 4.4. External broker shared across multiple replicas
 
-Giả sử chạy ba replica của service:
+Suppose three replicas of the service run:
 
 ```text
 orders-consumer-1 ──┐
@@ -223,19 +223,19 @@ orders-consumer-2 ──┼──> Artemis broker ──> orders.tasks
 orders-consumer-3 ──┘
 ```
 
-Nếu ba replica dùng cùng queue ANYCAST, broker có thể phân phối các message giữa các consumer theo mô hình **competing consumers**. Cần kiểm soát concurrency, prefetch/window, transaction, idempotency; các replica không nhất thiết xử lý theo thứ tự gửi toàn cục.
+If all three replicas use the same ANYCAST queue, the broker distributes messages across consumers using the **competing consumers** pattern. You must manage concurrency, prefetch/window, transactions, and idempotency; replicas do not necessarily finish processing in global send order.
 
-Đây là lý do chính **không thay broker ngoài bằng embedded trên mỗi replica**: ba broker nhúng độc lập sẽ có ba queue `orders.tasks` **khác nhau**, không tự hợp lại thành một queue được chia sẻ.
+This is the main reason **never to replace an external broker with embedded brokers on each replica**: three independent embedded brokers create three **separate** `orders.tasks` queues rather than merging into a shared queue.
 
-## 5. Chế độ `embedded`: broker khởi động trong cùng JVM
+## 5. `embedded` mode: broker starting inside the same JVM
 
-### 5.1. Thư viện server là điều kiện bắt buộc
+### 5.1. Server library is mandatory
 
-Để khởi tạo embedded server, classpath cần **Artemis server artifacts** tương thích với client và Spring Boot version. Đối với Spring Boot 3.x (Jakarta), một dạng dependency test-scope thường gặp là:
+To initialize an embedded server, the classpath requires **Artemis server artifacts** compatible with the client and Spring Boot version. For Spring Boot 3.x (Jakarta), a common test-scope dependency looks like:
 
 ```xml
-<!-- Ví dụ khi Spring Boot BOM đang quản lý Artemis 2.x
-     với Maven groupId org.apache.activemq -->
+<!-- Example when Spring Boot BOM manages Artemis 2.x
+     under Maven groupId org.apache.activemq -->
 <dependency>
     <groupId>org.apache.activemq</groupId>
     <artifactId>artemis-jakarta-server</artifactId>
@@ -243,9 +243,9 @@ Nếu ba replica dùng cùng queue ANYCAST, broker có thể phân phối các m
 </dependency>
 ```
 
-**Cảnh báo phiên bản:** Maven groupId của Artemis thay đổi từ **Artemis 2.50.0** sang `org.apache.artemis`. Nếu BOM/client version của dự án sử dụng nhánh đó, cần chọn **groupId và dependency management tương ứng** cho server artifact; không máy móc sao chép `org.apache.activemq`. Nếu bạn cố thêm cả server artifact nhóm cũ và client mới không tương thích, ứng dụng có thể gặp lỗi classpath hoặc khởi động server thất bại.
+**Version warning:** The Artemis Maven groupId changed starting with **Artemis 2.50.0** to `org.apache.artemis`. If your project's BOM/client version uses that branch, select the **matching groupId and dependency management** for the server artifact; do not mechanically copy `org.apache.activemq`. Mixing an older-group server artifact with an incompatible newer client can cause classpath errors or server startup failure.
 
-Ví dụ artifact theo nhóm mới, **chỉ dùng nếu BOM/version thực tế hỗ trợ**:
+Example artifact under the newer group, **use only if your BOM/version actually supports it**:
 
 ```xml
 <dependency>
@@ -255,9 +255,9 @@ Ví dụ artifact theo nhóm mới, **chỉ dùng nếu BOM/version thực tế 
 </dependency>
 ```
 
-Hai fragment trên là **hai lựa chọn thay thế**, không khai báo cả hai. Trong một build thực tế, xác nhận các tọa độ đúng với **dependency tree của chính bản Spring Boot/Artemis đã chọn**. Một số tổ hợp cũ dùng server artifact khác; chế độ embedded không được bật chỉ bằng tên artifact nếu thiếu các server classes.
+The two fragments above are **alternatives**; never declare both. In a real build, verify the exact coordinates against the **dependency tree of your chosen Spring Boot/Artemis release**. Some older combinations use different server artifacts; embedded mode will not activate by artifact name alone if server classes are missing.
 
-### 5.2. Cấu hình dành riêng cho test profile
+### 5.2. Configuration dedicated to the test profile
 
 ```yaml
 # src/test/resources/application-test.yml
@@ -269,19 +269,19 @@ spring:
       queues: lab.test.orders
 ```
 
-Điều kiện của profile này:
+Conditions for this profile:
 
-- Server library được đưa vào **test classpath**, không vô tình đóng gói vào production runtime.
-- Embedded broker chạy khi Spring test application context khởi tạo và đóng theo context.
-- `persistent: false` giúp đơn giản hóa bài thử **logic JMS**, không phải phép thử dữ liệu sống qua broker restart.
-- `queues` ở đây tạo queue **của embedded broker**, không tự tạo queue bên ngoài nào.
-- Nếu app có listener thực cho queue nghiệp vụ, dùng **tên queue test khác** để tránh competing consumer làm test không xác định.
+- The server library sits on the **test classpath**, not accidentally packaged into production runtime.
+- The embedded broker starts when the Spring test application context initializes and shuts down with the context.
+- `persistent: false` simplifies testing **JMS logic**, rather than testing whether data survives broker restarts.
+- `queues` here creates queues **on the embedded broker**, not any external queue.
+- If the app has a real listener on a business queue, use a **different test queue name** so competing consumers do not make tests non-deterministic.
 
-**Quan trọng:** Một số phiên bản Boot còn có cấu hình như `spring.artemis.embedded.enabled`, `server-id`, `data-directory` và `topics`. Đừng tự thêm mọi thuộc tính từ ví dụ trên mạng; cần kiểm tra có thật trên release đang dùng và thiết lập đủ dependency server.
+**Important:** Some Boot versions also offer settings like `spring.artemis.embedded.enabled`, `server-id`, `data-directory`, and `topics`. Do not copy every property you see online; verify what actually exists on your active release and ensure server dependencies are present.
 
-### 5.3. Embedded kết nối in-VM khác TCP/TLS
+### 5.3. Embedded in-VM connection differs from TCP/TLS
 
-Trong chế độ nhúng điển hình, client trong chính JVM có thể dùng **in-VM transport**, không qua network stack sản xuất:
+In typical embedded mode, clients inside the same JVM can use the **in-VM transport**, bypassing the production network stack:
 
 ```text
 Test / app JVM
@@ -293,31 +293,31 @@ Test / app JVM
                     +-- Embedded Artemis server
 ```
 
-Kết quả test gửi/nhận bằng embedded có thể PASS trong khi production vẫn FAIL do:
+An embedded send/receive test can PASS while production still FAILS due to:
 
-- Sai DNS, firewall, broker listener port hoặc TLS trust chain.
-- Credential/role gửi–nhận không đúng.
-- Broker thực không có address/queue hoặc routing mismatch.
-- Protocol/acceptor bên ngoài không hỗ trợ kiểu client.
-- Failover/HA/network timeout và mất kết nối.
-- Cấu hình journal, paging, DLQ/expiry và security khác lab.
+- Wrong DNS, firewall, broker listener port, or TLS trust chain.
+- Incorrect send–receive credentials or roles.
+- Real broker missing the address/queue or having a routing mismatch.
+- External protocol/acceptor not supporting the client type.
+- Failover/HA/network timeouts and connection drops.
+- Journal, paging, DLQ/expiry, and security settings differing from the lab.
 
-Có thể tùy biến embedded server để bật network acceptor trong một số trường hợp, nhưng khi ấy bạn đang **tự cấu hình một broker trong app**, không còn bài test embedded tối giản. Nó vẫn bị ràng buộc với lifecycle process và không đại diện cho cluster production.
+You can customize an embedded server to enable network acceptors in certain cases, but then you are **configuring a full broker inside your app** rather than a minimal embedded test. It remains bound to the process lifecycle and does not represent a production cluster.
 
-### 5.4. Khi nào embedded có thể persistent?
+### 5.4. When can embedded be persistent?
 
-Embedded không bắt buộc “in-memory và mất dữ liệu” về mặt sản phẩm. Artemis embedded có thể dùng persistence nếu cấu hình server/data directory phù hợp và volume được giữ lại. Tuy nhiên:
+Embedded is not strictly "in-memory and lossy" at the product level. Embedded Artemis can use persistence if server/data directory settings are properly configured and volumes are retained. However:
 
-- Với `persistent: false` như ví dụ, **không** kỳ vọng message còn sau dừng JVM.
-- Nếu bật persistent, kiểm tra **cùng data directory**, version tương thích, khóa store và quyền filesystem.
-- Một ứng dụng tự động scale nhiều replica, mỗi replica có local volume riêng sẽ không có một shared durable queue.
-- Test persistence/upgrade/crash thực nên chạy trên **broker process/container riêng** để mô phỏng đúng khả năng chết độc lập của broker và app.
+- With `persistent: false` as in the example, do **not** expect messages to survive a JVM stop.
+- If enabling persistence, verify **consistent data directory**, compatible versions, store locking, and filesystem permissions.
+- An auto-scaled application with multiple replicas each having its own local volume will not share one durable queue.
+- Real persistence/upgrade/crash tests should run against a **separate broker process/container** to accurately simulate independent failure of broker and app.
 
-**Chọn embedded persistent không biến ứng dụng thành một dịch vụ broker HA**.
+**Making embedded persistent does not turn the application into an HA broker service.**
 
-## 6. Chia cấu hình theo profile để không vô tình nhúng broker trong production
+## 6. Splitting configuration by profile to avoid accidental embedded brokers in production
 
-Một cách tổ chức có thể kiểm soát:
+A controllable organization:
 
 ```text
 src/
@@ -330,7 +330,7 @@ src/
       application-test.yml
 ```
 
-`application.yml` chỉ giữ những cấu hình JMS chung, không nhét cả native và embedded vào cùng file:
+`application.yml` keeps only shared JMS settings rather than mixing native and embedded in one file:
 
 ```yaml
 # src/main/resources/application.yml
@@ -340,7 +340,7 @@ spring:
       auto-startup: true
 ```
 
-`application-production.yml` chỉ dùng native:
+`application-production.yml` uses only native:
 
 ```yaml
 spring:
@@ -351,7 +351,7 @@ spring:
     password: ${ARTEMIS_PASSWORD}
 ```
 
-`application-test.yml` chỉ dùng embedded và không đặt broker URL bên ngoài:
+`application-test.yml` uses only embedded and sets no external broker URL:
 
 ```yaml
 spring:
@@ -362,11 +362,11 @@ spring:
       queues: lab.test.orders
 ```
 
-**Đặt production mode tường minh** còn giúp phát hiện cấu hình sai nếu một dependency Artemis server được thêm vào classpath. Trước khi deploy, in ra **active profiles, bean `ConnectionFactory` loại gì, URL/transport (không kèm credential), và kết quả broker connection test**, thay vì chỉ log “JMS initialized”.
+**Setting production mode explicitly** also catches misconfigurations if an Artemis server dependency ends up on the classpath. Before deploying, log **active profiles, the `ConnectionFactory` bean type, URL/transport (redacting credentials), and broker connection test results**, instead of just logging "JMS initialized."
 
-### 6.1. Cấu hình bằng biến môi trường trên container
+### 6.1. Container configuration via environment variables
 
-Khi không muốn dùng placeholder trong YAML, Spring Boot relaxed binding cho phép cấu hình bằng biến môi trường:
+When avoiding placeholders in YAML, Spring Boot relaxed binding lets you configure via environment variables:
 
 ```text
 SPRING_ARTEMIS_MODE=native
@@ -375,22 +375,22 @@ SPRING_ARTEMIS_USER=orders-app
 SPRING_ARTEMIS_PASSWORD=<injected secret>
 ```
 
-`SPRING_ARTEMIS_BROKER_URL` nên là hostname/port mà **app container có thể truy cập**. Không dùng URL HTTP của Artemis Console làm endpoint JMS Core.
+`SPRING_ARTEMIS_BROKER_URL` should be a hostname/port **reachable by the app container**. Do not use the Artemis Console HTTP URL as the JMS Core endpoint.
 
-### 6.2. Precedence và rủi ro test profile bị override
+### 6.2. Precedence and the risk of test profiles being overridden
 
-Spring Boot kết hợp nhiều property sources, trong đó environment variables, command-line arguments và profile-specific files có thể có độ ưu tiên khác nhau. Ví dụ test đặt `mode=embedded` nhưng CI lại khai báo `SPRING_ARTEMIS_MODE=native`, khiến test kết nối nhầm broker thật.
+Spring Boot merges multiple property sources, where environment variables, command-line arguments, and profile-specific files can have varying priority. For instance, tests might set `mode=embedded` while CI defines `SPRING_ARTEMIS_MODE=native`, causing tests to hit a real broker by mistake.
 
-Biện pháp:
+Mitigations:
 
-- Test nên **khẳng định mode** đang kỳ vọng; không chỉ dựa vào tên `@ActiveProfiles`.
-- CI secrets production không được inject vào job unit/integration test embedded.
-- Test native dùng broker riêng và đặt các property kết nối tường minh.
-- Không chia sẻ queue hoặc tài khoản production giữa test và triển khai thực.
+- Tests should **assert the expected mode** rather than trusting `@ActiveProfiles` names alone.
+- CI production secrets must never be injected into embedded unit/integration test jobs.
+- Native tests should use a dedicated broker and set connection properties explicitly.
+- Never share production queues or accounts between tests and live deployments.
 
-## 7. Ví dụ ứng dụng Spring Boot có thể đổi mode mà không sửa code
+## 7. Example Spring Boot app that switches modes without code changes
 
-### 7.1. Ứng dụng và listener
+### 7.1. Application and listener
 
 ```java
 package example.messaging;
@@ -438,19 +438,19 @@ import org.springframework.stereotype.Component;
 public class OrderListener {
     @JmsListener(destination = "orders.tasks")
     public void handle(String orderId) {
-        // Demo: production phải lưu idempotency key trước khi side effect.
+        // Demo: production must store an idempotency key before side effects.
         System.out.println("Order received: " + orderId);
     }
 }
 ```
 
-Spring JMS đảm nhiệm chuyển `String` sang JMS `TextMessage` qua default message converter, với điều kiện configuration mặc định phù hợp. Code nghiệp vụ trên **không hard-code broker URL**, không tự new `ActiveMQConnectionFactory`, và không buộc gọi `Connection.start/stop` thủ công.
+Spring JMS handles converting `String` to a JMS `TextMessage` via the default message converter, provided default configuration applies. This business code **does not hard-code the broker URL**, never calls `new ActiveMQConnectionFactory`, and does not require manual `Connection.start/stop` calls.
 
-**Vấn đề riêng cần giải quyết khi triển khai thật:** annotation `@JmsListener` không tự cho biết bạn đang dùng transaction hay ACK mode nào. Với xử lý có side effect, cần cấu hình listener container transaction/ack và idempotency phù hợp. Đây là yêu cầu vận hành **ở cả native và embedded**; test đơn giản gửi/nhận không chứng minh tính an toàn khi crash.
+**Operational concern to solve separately in real deployments:** `@JmsListener` alone does not tell you which transaction or ACK mode is active. For handlers with side effects, configure listener container transactions/ACK and idempotency appropriately. This is required **in both native and embedded**; a basic send/receive test does not prove crash safety.
 
-### 7.2. Một phương thức gửi bằng HTTP hoặc CLI
+### 7.2. An HTTP or CLI trigger endpoint
 
-Có thể thêm một endpoint test đơn giản:
+You can add a simple test endpoint:
 
 ```java
 package example.messaging;
@@ -474,20 +474,20 @@ public class OrderTestController {
 }
 ```
 
-Nếu thực sự dùng `@RestController`, dự án cần thêm `spring-boot-starter-web`. Endpoint này chỉ dành cho **lab**, không triển khai không có authentication/authorization vào production vì bất kỳ caller nào cũng có thể kích hoạt message.
+If you actually use `@RestController`, the project needs `spring-boot-starter-web`. This endpoint is strictly for **lab use**; never deploy it without authentication/authorization to production because any caller could trigger messages.
 
-Cùng một artifact ứng dụng có thể chạy:
+The same application artifact can run:
 
-- `production` profile → JMS client tới external broker.
-- `test` profile → embedded server trong JVM, **nếu** runtime/test dependency có Artemis server classes.
+- `production` profile → JMS client to external broker.
+- `test` profile → embedded server in JVM, **if** runtime/test dependencies include Artemis server classes.
 
-**Lưu ý:** Các class service ví dụ dùng queue `orders.tasks`; profile embedded phần 6 tạo `lab.test.orders` để cô lập test, nên các listener nghiệp vụ không tự xử lý queue test. Khi muốn thử đúng ứng dụng end-to-end, provision `orders.tasks` riêng trong embedded test hoặc tùy biến tên destination qua property nhất quán, tránh test treo vì gửi/nhận ở hai queue khác nhau.
+**Note:** The example service classes use queue `orders.tasks`, whereas the section 6 embedded profile creates `lab.test.orders` to isolate tests, so business listeners do not pick up test queue messages automatically. When testing the app end-to-end, provision `orders.tasks` in the embedded test or externalize destination names via consistent properties so tests do not hang sending and listening on different queues.
 
-## 8. Integration test embedded: kiểm tra đúng điều nó có thể kiểm tra
+## 8. Embedded integration tests: testing exactly what they can test
 
-Bài test dưới đây chỉ xác nhận: với Spring Boot context và embedded Artemis, `JmsTemplate` gửi được `String` và `@JmsListener` nhận được. Nó **không** kiểm tra DNS, TLS, external authorization hay failover.
+The test below verifies only that with a Spring Boot context and embedded Artemis, `JmsTemplate` sends a `String` and `@JmsListener` receives it. It **does not** verify DNS, TLS, external authorization, or failover.
 
-### 8.1. Cấu hình test
+### 8.1. Test configuration
 
 ```yaml
 # src/test/resources/application-test.yml
@@ -499,7 +499,7 @@ spring:
       queues: lab.test.orders
 ```
 
-Test server dependency là **test scope** theo đúng groupId mà BOM quản lý (xem phần 5.1). Main app có `@EnableJms` và `spring-boot-starter-artemis`.
+The test server dependency is **test scope** using the exact groupId managed by the BOM (see section 5.1). The main app has `@EnableJms` and `spring-boot-starter-artemis`.
 
 ### 8.2. Test class
 
@@ -560,217 +560,217 @@ class EmbeddedMessagingIT {
 }
 ```
 
-**Điều cần kiểm tra sau khi chạy test:**
+**What to verify after running the test:**
 
-- Embedded server đã được khởi động, không có lệnh kết nối tới `localhost:61616` của một external broker.
-- `@JmsListener` được đăng ký và hoạt động.
-- Gửi `event-1001` qua `JmsTemplate`, nhận đúng string trong thời hạn 5 giây.
-- Môi trường CI có đủ server implementation trên test classpath và không bị property bên ngoài override sang native.
+- The embedded server started, with no connection attempt to an external broker on `localhost:61616`.
+- `@JmsListener` is registered and active.
+- Sending `event-1001` via `JmsTemplate` delivers the exact string within 5 seconds.
+- The CI environment has the server implementation on the test classpath and no external property overrides it to native.
 
-**Điều test này không chứng minh:** message sống qua broker restart, giao dịch JMS/DB là nguyên tử, bảo mật TLS, cluster HA, exact-once hay performance/paging production. Chỉ nhìn `@SpringBootTest` PASS rồi kết luận “broker ngoài chắc chắn hoạt động” là sai tầng kiểm thử.
+**What this test does not prove:** message survival across broker restarts, atomic JMS/DB transactions, TLS security, cluster HA, exactly-once semantics, or production performance/paging. Seeing `@SpringBootTest` PASS and concluding "the external broker definitely works" confuses test layers.
 
-**Cách cô lập test:** dùng queue test riêng, tạo/test context riêng khi cần, tránh dùng cùng queue bởi các `@JmsListener` khác. Nếu test phải chạy song song và chia sẻ embedded instance, đặt destination/run ID riêng hoặc tắt chạy song song để tránh cạnh tranh.
+**How to isolate tests:** use dedicated test queues, separate contexts when needed, and avoid sharing the same queue with other `@JmsListener` components. If tests must run in parallel against a shared embedded instance, assign unique destination/run IDs or disable parallel execution to avoid contention.
 
-## 9. Integration test với broker ngoài: khi nào bắt buộc?
+## 9. External broker integration tests: when are they mandatory?
 
-Không nên dùng embedded để kết luận các yêu cầu dưới đây đã đạt:
+Never rely on embedded tests to sign off on the following requirements:
 
-| Yêu cầu cần nghiệm thu | Vì sao embedded tối giản không đủ? | Phép thử phù hợp |
-| --- | --- | --- |
-| **Network/DNS/firewall** | In-VM không sử dụng đường TCP thật | Broker/container độc lập, kết nối qua TCP |
-| **TLS/truststore/mTLS** | Không thực hiện handshake production | Broker ngoài có TLS acceptor và chứng chỉ tương ứng |
-| **Broker authentication/ACL** | Embedded test thường không có role production | Tạo user/role thử nghiệm, kiểm tra send/consume bị cho phép/từ chối |
-| **Restart broker mà app vẫn chạy** | Embedded chết cùng process | Restart broker process/container độc lập khi client vẫn tồn tại |
-| **Failover/HA/cluster** | Không có topology broker thật | Nhiều broker, cấu hình HA/failover đúng version |
-| **Persistent journal/paging/recovery** | Embedded test thường `persistent=false` và không có disk setup như production | Broker ngoài có persistent volume, fault injection |
-| **AMQP/OpenWire/STOMP/MQTT** | In-VM JMS không kiểm tra acceptor/network protocol khác | Client thật qua acceptor phù hợp |
-| **Nhiều service dùng chung queue** | Các embedded server riêng không tự chia sẻ state | Nhiều app connect một broker chung |
+| Requirement to verify | Why minimal embedded is insufficient | Appropriate test |
+|---|---|---|
+| **Network/DNS/firewall** | In-VM does not traverse real TCP paths | Standalone broker/container connected over TCP |
+| **TLS/truststore/mTLS** | Does not perform production handshakes | External broker with TLS acceptor and matching certs |
+| **Broker authentication/ACL** | Embedded tests often lack production roles | Test user/roles, verifying allowed and denied send/consume |
+| **Broker restart while app runs** | Embedded dies with the process | Restart independent broker process/container while client stays up |
+| **Failover/HA/cluster** | Lacks real multi-broker topology | Multiple brokers with version-matched HA/failover configuration |
+| **Persistent journal/paging/recovery** | Embedded tests typically use `persistent=false` without production disk layout | External broker with persistent volume and fault injection |
+| **AMQP/OpenWire/STOMP/MQTT** | In-VM JMS does not test other network protocol acceptors | Real client over the corresponding acceptor |
+| **Multiple services sharing a queue** | Separate embedded servers do not share state | Multiple apps connected to one shared broker |
 
-### 9.1. Ví dụ test với broker container
+### 9.1. Example test with a broker container
 
-Có thể dùng Testcontainers hoặc một broker do CI tạo sẵn. Nguyên tắc cấu hình Spring context:
+You can use Testcontainers or a CI-provisioned broker. Spring context configuration principle:
 
 ```java
-// Pseudocode về ý tưởng kết nối broker test ngoài:
-// 1. Khởi động Artemis broker test container riêng.
-// 2. Lấy host và mapped TCP 61616.
-// 3. Đặt spring.artemis.mode=native.
-// 4. Đặt spring.artemis.broker-url=tcp://<host>:<mappedPort>.
-// 5. Đặt credential test nếu broker yêu cầu.
-// 6. Chạy Spring Boot context/producer/consumer qua network.
-// 7. Restart container và kiểm tra reconnect/ACK theo tình huống.
+// Pseudocode illustrating external test broker connection:
+// 1. Start an isolated Artemis broker test container.
+// 2. Obtain host and mapped TCP 61616 port.
+// 3. Set spring.artemis.mode=native.
+// 4. Set spring.artemis.broker-url=tcp://<host>:<mappedPort>.
+// 5. Set test credentials if the broker requires them.
+// 6. Run Spring Boot context/producer/consumer over the network.
+// 7. Restart container and verify reconnect/ACK per scenario.
 ```
 
-Đây là **pseudocode kế hoạch test**, không phải source Java biên dịch trực tiếp. Các bản Testcontainers có thể cung cấp module Artemis chuyên dụng; chọn container image, API và startup wait strategy tương thích phiên bản đang dùng. Nên dùng **mapped port**, không hard-code `localhost:61616` nếu broker chạy container trên host khác.
+This is **test-plan pseudocode**, not directly compilable Java source. Testcontainers releases may offer a dedicated Artemis module; pick a container image, API, and startup wait strategy compatible with your version. Always use the **mapped port** rather than hard-coding `localhost:61616` when the broker runs in a container on another host.
 
-Một test contract tốt có thể:
+A strong contract test can:
 
-1. Provision queue ANYCAST `lab.external.orders` ở broker test.
-2. Start Spring Boot với profile native/credential test.
-3. Gửi message chứa `eventId`, nhận bằng `@JmsListener` hoặc consumer độc lập.
-4. Tắt broker đúng **giữa** hai bước ACK/commit đã chọn.
-5. Bật broker lại, kiểm tra chính sách reconnect/redelivery, idempotency và trạng thái broker.
-6. Kiểm tra cả case **sai password, thiếu quyền, sai TLS**: test phải thất bại như dự kiến, không fallback sang embedded.
+1. Provision ANYCAST queue `lab.external.orders` on the test broker.
+2. Start Spring Boot with the native profile and test credentials.
+3. Send a message with `eventId`, receiving it via `@JmsListener` or an independent consumer.
+4. Stop the broker **between** the chosen ACK/commit steps.
+5. Restart the broker and verify reconnect/redelivery policies, idempotency, and broker state.
+6. Test **wrong password, missing permissions, and invalid TLS**: tests must fail as expected rather than falling back to embedded.
 
-## 10. So sánh embedded Artemis với ActiveMQ Classic “embedded”
+## 10. Comparing embedded Artemis with ActiveMQ Classic "embedded"
 
-ActiveMQ Classic và Artemis **không dùng cùng Spring Boot properties**:
+ActiveMQ Classic and Artemis **do not share Spring Boot properties**:
 
-| Thành phần | Artemis | ActiveMQ Classic |
+| Component | Artemis | ActiveMQ Classic |
 | --- | --- | --- |
-| Starter thường dùng | `spring-boot-starter-artemis` | `spring-boot-starter-activemq` |
-| Namespace config | `spring.artemis.*` | `spring.activemq.*` |
-| ConnectionFactory client | Artemis JMS client (thường Core protocol) | Classic JMS client (thường OpenWire) |
-| Embedded mechanism | Artemis embedded server + in-VM transport | Classic broker embedded/In-VM theo starter/version |
-| Storage | Artemis journal/paging | Classic KahaDB/JDBC theo cấu hình |
-| Java namespace với Boot 3.x | `jakarta.jms` | Cần chọn Classic client tương thích Jakarta |
+| Typical starter | `spring-boot-starter-artemis` | `spring-boot-starter-activemq` |
+| Config namespace | `spring.artemis.*` | `spring.activemq.*` |
+| Client ConnectionFactory | Artemis JMS client (typically Core protocol) | Classic JMS client (typically OpenWire) |
+| Embedded mechanism | Artemis embedded server + in-VM transport | Classic embedded/in-VM broker per starter/version |
+| Storage | Artemis journal/paging | Classic KahaDB/JDBC per config |
+| Java namespace in Boot 3.x | `jakarta.jms` | Must choose Jakarta-compatible Classic client |
 
-**Không copy `spring.activemq.in-memory=true`/`spring.activemq.broker-url` của Classic sang Artemis.** Tương tự không đưa `spring.artemis.mode=embedded` cho Classic rồi kỳ vọng nó bật broker Classic.
+**Do not copy Classic's `spring.activemq.in-memory=true`/`spring.activemq.broker-url` into Artemis.** Likewise, do not give `spring.artemis.mode=embedded` to Classic expecting it to launch a Classic broker.
 
-Nếu đang migration Classic → Artemis, hãy tách ba quyết định:
+If migrating Classic → Artemis, separate three decisions:
 
-1. **Broker sản phẩm nào**: Classic hay Artemis?
-2. **Broker ở đâu**: external hay embedded?
-3. **Client/protocol/API nào**: `javax.jms` hay `jakarta.jms`, OpenWire/Core/AMQP?
+1. **Which broker product:** Classic or Artemis?
+2. **Where the broker runs:** external or embedded?
+3. **Which client/protocol/API:** `javax.jms` or `jakarta.jms`, OpenWire/Core/AMQP?
 
-Việc chuyển thư viện JMS hoặc đổi mode không tự migrate queue/data store. Đặc biệt Artemis không hiểu KahaDB directory của Classic như một dữ liệu store có thể mount trực tiếp.
+Switching JMS libraries or changing modes does not migrate queues or data stores. In particular, Artemis cannot directly mount or read a Classic KahaDB directory as its store.
 
-## 11. Những tình huống khiến cấu hình tưởng đúng nhưng chạy sai
+## 11. Scenarios where configuration looks right yet runs wrong
 
-### 11.1. Thêm server dependency vào runtime production
+### 11.1. Adding the server dependency to production runtime
 
-Dự án trước chỉ có client, sau đó thêm Artemis server dependency ở `compile/runtime` để chạy test. Nếu dựa hoàn toàn vào auto-detection, Boot có thể chọn embedded theo classpath/config. Biện pháp:
+A project initially has only the client, then adds the Artemis server dependency in `compile/runtime` scope for tests. If relying solely on auto-detection, Boot may select embedded mode from the classpath/config. Mitigations:
 
-- Server dependency phục vụ test → **`test` scope**.
-- Production → luôn đặt `spring.artemis.mode=native` và broker URL tường minh.
-- Startup logging → kiểm tra mode và endpoint thực; không log password.
+- Test server dependency → **`test` scope**.
+- Production → always set `spring.artemis.mode=native` and an explicit broker URL.
+- Startup logging → inspect active mode and endpoint; never log passwords.
 
-### 11.2. Docker/Kubernetes dùng `localhost` sai
+### 11.2. Misusing `localhost` in Docker/Kubernetes
 
-`tcp://localhost:61616` bên trong app container không thể mặc nhiên đến broker container. Phải dùng DNS/container service name và mạng cho phép. Broker bên ngoài cũng phải có acceptor bind đúng interface, port, TLS/security.
+`tcp://localhost:61616` inside an app container will not magically reach the broker container. Use the service/container DNS name over an allowed network. The external broker must also bind its acceptor to the right interface, port, and TLS/security settings.
 
-### 11.3. Chạy hai ứng dụng embedded rồi mong chúng chia sẻ queue
+### 11.3. Running two embedded apps expecting them to share a queue
 
-Mỗi ứng dụng embedded thường có một Artemis server riêng trong JVM:
+Each embedded app usually gets its own JVM-local Artemis server:
 
 ```text
-App A: embedded broker A -> queue orders.tasks (chỉ A)
-App B: embedded broker B -> queue orders.tasks (chỉ B)
+App A: embedded broker A -> queue orders.tasks (A only)
+App B: embedded broker B -> queue orders.tasks (B only)
 ```
 
-Đặt tên queue giống nhau **không chia sẻ dữ liệu**. Muốn mô hình competing consumers giữa hai app, dùng broker chung ở chế độ native.
+Using the same queue name **does not share data**. For competing consumers across two apps, use a shared broker in native mode.
 
-### 11.4. Test PASS nhưng prod gửi message lỗi
+### 11.4. Tests PASS yet production message sends fail
 
-Có thể do:
+Possible causes:
 
-- Embedded test không bật authentication, production bật quyền send/consume.
-- Embedded auto-create queue, production tắt auto-create.
-- Test không có network/TLS.
-- Production có selector, transaction, concurrency hoặc redelivery policy khác.
-- Listener test nhận qua in-VM nhưng production acceptor chỉ bật AMQP hoặc OpenWire, không nhận native Core client.
-- Container image/volume production khác, broker bị restart khi client gửi.
+- Embedded tests had authentication disabled while production enforces send/consume permissions.
+- Embedded auto-created the queue while production disables auto-create.
+- Tests bypassed networking/TLS.
+- Production has different selectors, transactions, concurrency, or redelivery policies.
+- Test listener received over in-VM while production acceptor enables only AMQP or OpenWire, rejecting the native Core client.
+- Production container image/volume differs, and the broker restarts mid-send.
 
-Cách xử lý: thêm **external broker integration tests** theo các trục còn thiếu. Không sửa business code để che lỗi cấu hình nếu nguyên nhân là broker environment.
+Resolution: add **external broker integration tests** covering the missing axes. Do not alter business code to mask configuration bugs caused by the broker environment.
 
-### 11.5. Tự tạo `ConnectionFactory` và tưởng Boot properties luôn thắng
+### 11.5. Creating a custom `ConnectionFactory` while expecting Boot properties to always win
 
-Nếu dự án có:
+If a project defines:
 
 ```java
 @Bean
 jakarta.jms.ConnectionFactory myFactory() {
-    // Kết nối tự cấu hình, có thể bỏ qua spring.artemis.mode
+    // Custom connection configuration; may ignore spring.artemis.mode
     ...
 }
 ```
 
-Boot có thể không tạo bean `ConnectionFactory` của nó do điều kiện auto-configuration. Kiểm tra bean thực tế và quyết định **một nơi quản lý connection factory**, thay vì cho cả auto-config và factory thủ công cạnh tranh.
+Boot may back off from creating its own `ConnectionFactory` bean due to auto-configuration conditions. Inspect the actual bean and establish **a single owner for the connection factory**, rather than letting auto-config and a manual factory compete.
 
-Đoạn trên là ví dụ **cố tình chưa hoàn chỉnh**, chỉ minh họa nguyên nhân nhầm cấu hình, không phải code cần copy. Trong ứng dụng bình thường, ưu tiên Boot auto-config trừ khi có yêu cầu provider/SSL/failover rất cụ thể.
+The snippet above is **deliberately incomplete**, illustrating only why misconfiguration occurs, not code to copy. In ordinary applications, prefer Boot auto-config unless specific provider/SSL/failover requirements dictate otherwise.
 
-## 12. Checklist code review và vận hành
+## 12. Code review and operations checklist
 
-- [ ] Xác định broker dùng **Artemis**, không lẫn với Classic starter/properties.
-- [ ] Với Spring Boot 3.x, các library/DTO JMS dùng **`jakarta.jms`**, không trộn `javax.jms`.
-- [ ] Production có `spring.artemis.mode=native` và `broker-url` từ cấu hình môi trường.
-- [ ] Secret lấy từ cơ chế cấp bí mật phù hợp, không commit vào repository.
-- [ ] Đã kiểm tra DNS, TCP/TLS, authentication/authorization, acceptor và destination trên broker ngoài.
-- [ ] App không tự chạy embedded broker ngoài ý muốn chỉ vì dependency server mới.
-- [ ] Server artifact dùng cho embedded test ở **test scope** và tương thích BOM/Artemis version.
-- [ ] Embedded test dùng profile/destination riêng, `persistent=false` khi chỉ test logic JMS.
-- [ ] Không dùng embedded để xác nhận HA, shared queue giữa nhiều service, network/TLS hoặc persistent storage production.
-- [ ] Có external broker integration test cho những yêu cầu vận hành quan trọng.
-- [ ] Có probe/metrics cho listener connection, reconnect và error rate; readiness không chỉ phụ thuộc HTTP endpoint.
-- [ ] Nếu dùng nhiều replica, chúng phải trỏ tới **một broker service/topology chung** theo thiết kế.
-- [ ] Consumer có idempotency và ACK/transaction phù hợp; mode kết nối không tự bảo đảm exactly-once.
-- [ ] Nếu broker embedded persistent, có đường dữ liệu nhất quán, test restart và không nhầm với HA.
-- [ ] Chọn đúng Maven groupId/server artifact theo Spring Boot BOM và Artemis version, đặc biệt ở mốc Artemis 2.50.0.
+- [ ] Confirmed broker is **Artemis**, not mixed with Classic starter/properties.
+- [ ] For Spring Boot 3.x, JMS libraries/DTOs use **`jakarta.jms`**, without mixing `javax.jms`.
+- [ ] Production specifies `spring.artemis.mode=native` and `broker-url` from environment configuration.
+- [ ] Secrets come from an appropriate secret provider, never committed to the repository.
+- [ ] Verified DNS, TCP/TLS, authentication/authorization, acceptor, and destination on the external broker.
+- [ ] App does not accidentally start an embedded broker simply due to a new server dependency.
+- [ ] Server artifact for embedded tests is in **test scope** and matches the BOM/Artemis version.
+- [ ] Embedded tests use dedicated profiles/destinations and `persistent=false` when testing JMS logic only.
+- [ ] Never use embedded mode to validate HA, cross-service shared queues, network/TLS, or production persistent storage.
+- [ ] External broker integration tests exist for critical operational requirements.
+- [ ] Probes/metrics cover listener connections, reconnects, and error rates; readiness does not rely on HTTP endpoints alone.
+- [ ] Multiple replicas point to **one shared broker service/topology** by design.
+- [ ] Consumers enforce idempotency and appropriate ACK/transactions; connection mode alone does not guarantee exactly-once.
+- [ ] If using persistent embedded broker, data paths are consistent, restarts are tested, and it is never mistaken for HA.
+- [ ] Correct Maven groupId/server artifact chosen per Spring Boot BOM and Artemis version, especially around the Artemis 2.50.0 milestone.
 
-## 13. Bài thực hành tự kiểm tra
+## 13. Self-verification exercises
 
-### Bài A — Chứng minh embedded không cần broker ngoài
+### Exercise A — Prove embedded requires no external broker
 
-1. Chạy Spring Boot test với `@ActiveProfiles("test")`, mode embedded và server dependency test.
-2. Đảm bảo không có broker đang listen tại `localhost:61616`.
-3. Gửi `event-1001` tới `lab.test.orders` và xác minh listener nhận.
-4. Tắt Spring test context: embedded broker cũng ngừng hoạt động.
-5. Ghi rõ kết luận: **đường JMS trong process hoạt động**, không phải kiểm tra broker network.
+1. Run a Spring Boot test with `@ActiveProfiles("test")`, embedded mode, and the test server dependency.
+2. Ensure no broker is listening on `localhost:61616`.
+3. Send `event-1001` to `lab.test.orders` and verify the listener receives it.
+4. Close the Spring test context: the embedded broker shuts down as well.
+5. Explicitly record the conclusion: **in-process JMS path works**, not broker network verification.
 
-### Bài B — Chứng minh native phụ thuộc broker ngoài
+### Exercise B — Prove native depends on an external broker
 
-1. Chạy một Artemis broker riêng và provision `lab.external.orders`.
-2. Chạy Spring Boot với `mode=native` và broker URL thực.
-3. Xác minh consumer nhận message khi broker đang hoạt động.
-4. Dừng broker, thử gửi message: quan sát lỗi/retry/reconnect theo cấu hình, **không fallback sang embedded**.
-5. Khởi động lại broker, xác minh app kết nối lại theo tính năng client/container và message state còn đúng.
+1. Start a separate Artemis broker and provision `lab.external.orders`.
+2. Run Spring Boot with `mode=native` and the real broker URL.
+3. Verify the consumer receives messages while the broker is up.
+4. Stop the broker and attempt to send a message: observe errors/retries/reconnects per configuration, **without falling back to embedded**.
+5. Restart the broker and verify the app reconnects per client/container behavior and message state remains accurate.
 
-### Bài C — Chứng minh hai embedded server không tự chia sẻ dữ liệu
+### Exercise C — Prove two embedded servers do not share data automatically
 
-1. Chạy hai process Spring Boot riêng biệt, mỗi process có embedded server.
-2. Đặt cùng tên queue `lab.same.name`.
-3. Gửi message tại process A.
-4. Quan sát process B **không tự nhận** message của A nếu hai server không có network bridge/cluster được cấu hình riêng.
-5. Chuyển cả A/B sang native trỏ một broker chung; kiểm chứng mô hình chia sẻ queue.
+1. Start two separate Spring Boot processes, each with its own embedded server.
+2. Use the same queue name `lab.same.name`.
+3. Send a message from process A.
+4. Observe that process B **does not receive** A's message unless a separate network bridge/cluster is configured between the servers.
+5. Switch both A and B to native pointing at one shared broker; verify shared-queue behavior.
 
-### Ma trận nghiệm thu
+### Acceptance matrix
 
-| ID | Chế độ | Test | Kết quả đúng |
+| ID | Mode | Test | Expected result |
 | --- | --- | --- | --- |
-| M1 | Embedded | Spring `JmsTemplate` → `@JmsListener` cùng JVM | PASS với server classes có mặt |
-| M2 | Native | App → Artemis ngoài qua TCP | PASS khi URL/network/credential đúng |
-| M3 | Native | Broker ngoài tắt | Fail/retry có kiểm soát, **không tự khởi chạy embedded** |
-| M4 | Native | Sai credential/ACL | Bị từ chối; ghi lỗi an toàn |
-| M5 | Native | TLS chain sai | TLS handshake failure, không tự hạ xuống plaintext |
-| M6 | Embedded | Hai Spring processes độc lập | Không mặc định chia sẻ queue |
-| M7 | Native | Hai Spring processes cùng broker | Có thể cạnh tranh consumer trên cùng ANYCAST queue |
-| M8 | Embedded nonpersistent | Restart toàn JVM | Không dựa vào lưu giữ message |
-| M9 | Native persistent | Restart broker riêng | Kiểm chứng message đã commit/ACK đúng |
-| M10 | Cả hai | Đổi profile khi server artifact thiếu | Startup báo thiếu điều kiện, không lặng lẽ thay semantics |
+| M1 | Embedded | Spring `JmsTemplate` → `@JmsListener` in same JVM | PASS when server classes are present |
+| M2 | Native | App → external Artemis over TCP | PASS when URL/network/credentials are valid |
+| M3 | Native | External broker stopped | Controlled fail/retry, **never auto-starts embedded** |
+| M4 | Native | Wrong credentials/ACL | Rejected; safe error logged |
+| M5 | Native | Invalid TLS chain | TLS handshake failure, no silent downgrade to plaintext |
+| M6 | Embedded | Two independent Spring processes | Do not share queues by default |
+| M7 | Native | Two Spring processes on same broker | Can compete as consumers on the same ANYCAST queue |
+| M8 | Embedded nonpersistent | Full JVM restart | Do not rely on message retention |
+| M9 | Native persistent | Standalone broker restart | Verify committed/ACKed messages properly |
+| M10 | Both | Switch profile when server artifact is missing | Startup reports missing condition rather than silently changing semantics |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. `spring.artemis.mode=native` có nghĩa broker chạy cùng JVM nhưng thông qua native transport không?
-2. Chỉ thêm `spring-boot-starter-artemis` có đủ để chạy embedded broker trong mọi Spring Boot version không?
-3. Vì sao `mode=embedded` với `persistent=false` không đủ để kiểm thử JMS message sống qua restart?
-4. App container trỏ `tcp://localhost:61616` trong khi broker nằm ở container khác có thể lỗi gì?
-5. Hai replica mỗi replica dùng embedded broker và queue cùng tên có tạo thành competing consumer của một queue chung không?
-6. `JmsTemplate` và `@JmsListener` có cần viết lại hoàn toàn khi đổi mode không?
-7. Những yêu cầu nào bắt buộc phải dùng broker ngoài: TLS, HA/failover, paging production, hay test conversion từ `String` sang `TextMessage`?
-8. Tại sao test embedded PASS không chứng minh producer có quyền gửi trên broker production?
-9. Tại sao nên đặt mode production tường minh ngay cả khi Boot có auto-detection?
-10. Sự khác nhau giữa `spring.artemis.*` và `spring.activemq.*` là gì?
+1. Does `spring.artemis.mode=native` mean the broker runs in the same JVM over a native transport?
+2. Is adding `spring-boot-starter-artemis` alone sufficient to run an embedded broker in every Spring Boot version?
+3. Why is `mode=embedded` with `persistent=false` insufficient to test JMS message survival across restarts?
+4. What fails when an app container targets `tcp://localhost:61616` while the broker runs in another container?
+5. Do two replicas each running an embedded broker with the same queue name act as competing consumers on one shared queue?
+6. Must `JmsTemplate` and `@JmsListener` be completely rewritten when switching modes?
+7. Which requirements mandate an external broker: TLS, HA/failover, production paging, or testing `String` to `TextMessage` conversion?
+8. Why does a passing embedded test not prove the producer has permission to send on the production broker?
+9. Why set production mode explicitly even when Boot supports auto-detection?
+10. What is the difference between `spring.artemis.*` and `spring.activemq.*`?
 
-**Gợi ý:** (1) không, native kết nối broker ngoài; (2) không, còn server implementation và config; (3) broker test nonpersistent; (4) localhost sai network namespace; (5) không; (6) thường không, nếu vẫn dùng Spring JMS API; (7) TLS/HA/paging vận hành cần broker ngoài, conversion cơ bản có thể embedded; (8) ACL khác; (9) tránh classpath/profile đổi mode ngoài ý muốn; (10) hai sản phẩm/bộ auto-configuration khác nhau.
+**Hints:** (1) no, native connects to an external broker; (2) no, server implementation and config are also needed; (3) test broker is nonpersistent; (4) `localhost` hits the wrong network namespace; (5) no; (6) typically no, if using Spring JMS APIs; (7) TLS/HA/paging operations require an external broker, basic conversion can use embedded; (8) ACLs differ; (9) prevents classpath/profile changes from accidentally switching modes; (10) two distinct products/auto-configuration sets.
 
-## 15. Tài liệu đối chiếu
+## 15. Reference documentation
 
-- [Spring Boot Reference — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): Artemis auto-configuration, `spring.artemis.mode`, embedded và kết nối native.
-- [Spring Boot Reference — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profile-specific YAML và lựa chọn cấu hình runtime.
-- [Spring Framework — JMS Annotated Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@EnableJms`, `@JmsListener` và listener container.
-- [Spring Boot — JMS Artemis Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): tra đúng `spring.artemis.*` và `spring.jms.*` cho version đang dùng.
-- [Apache ActiveMQ Artemis — Embedding](https://artemis.apache.org/components/artemis/documentation/latest/embedding-activemq.html): mô hình nhúng server và vòng đời JVM.
-- [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): tạo JMS client/connection factory và broker.
-- [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): TCP, in-VM, SSL/TLS và acceptor/connector.
+- [Spring Boot Reference — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): Artemis auto-configuration, `spring.artemis.mode`, embedded, and native connections.
+- [Spring Boot Reference — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): profile-specific YAML and runtime configuration selection.
+- [Spring Framework — JMS Annotated Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@EnableJms`, `@JmsListener`, and listener containers.
+- [Spring Boot — JMS Artemis Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): look up exact `spring.artemis.*` and `spring.jms.*` properties for your version.
+- [Apache ActiveMQ Artemis — Embedding](https://artemis.apache.org/components/artemis/documentation/latest/embedding-activemq.html): embedded server model and JVM lifecycle.
+- [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): creating JMS client/connection factories and brokers.
+- [Apache ActiveMQ Artemis — Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): TCP, in-VM, SSL/TLS, and acceptors/connectors.
 
-> **Kết luận:** **Native** kết nối Spring Boot tới **broker Artemis độc lập**, phù hợp chia sẻ queue giữa dịch vụ và kiểm thử mạng/bảo mật/durability/HA thực tế. **Embedded** khởi động broker trong **cùng JVM**, hữu ích cho một lớp test JMS nhanh, nhưng không tự đại diện hệ thống phân tán. Chọn mode **tường minh theo profile**, giữ server dependency embedded ở phạm vi test, dùng `JmsTemplate`/`@JmsListener` độc lập môi trường và dành các bài kiểm thử network, failover, paging, security, persistent restart cho **broker ngoài**.
+> **Conclusion:** **Native** connects Spring Boot to a **standalone Artemis broker**, suitable for sharing queues across services and testing real networking, security, durability, and HA. **Embedded** launches a broker inside the **same JVM**, useful for fast JMS unit/integration tests, yet cannot stand in for a distributed system. Pick mode **explicitly per profile**, keep embedded server dependencies in test scope, write environment-agnostic `JmsTemplate`/`@JmsListener` code, and reserve network, failover, paging, security, and persistent-restart verification for an **external broker**.

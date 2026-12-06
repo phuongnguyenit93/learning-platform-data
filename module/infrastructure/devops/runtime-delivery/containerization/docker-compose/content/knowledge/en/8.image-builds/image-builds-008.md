@@ -1,54 +1,54 @@
-# Truyền build secrets hoặc SSH theo khả năng hỗ trợ trong Docker Compose
+# Passing Build Secrets or SSH Forwarding Where Supported in Docker Compose
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một số image không thể build chỉ từ mã nguồn công khai: quá trình cài dependency cần token truy cập private package registry, hoặc bước lấy thư viện từ Git phải xác thực bằng SSH. Nếu truyền token bằng `ARG`, `ENV` hoặc sao chép private key vào build context, bạn có thể vô tình lưu thông tin nhạy cảm vào layer, metadata, lịch sử build hoặc log.
+Some images cannot be built solely from public sources: installing dependencies may require a token for a private package registry, or fetching libraries from Git may require SSH authentication. Passing tokens via `ARG`, `ENV`, or copying private keys into the build context can accidentally persist sensitive data in image layers, metadata, build history, or logs.
 
-Docker Compose hỗ trợ khai báo **đầu vào bí mật ở thời điểm build** thông qua `build.secrets` và **chuyển tiếp quyền xác thực SSH** qua `build.ssh` khi builder, Dockerfile frontend và phiên bản Compose đang dùng hỗ trợ. Đây là những tính năng của quá trình **xây dựng image**, khác với secrets mà container sử dụng sau khi đã chạy.
+Docker Compose supports declaring **build-time secret inputs** via `build.secrets` and **forwarding SSH authentication** via `build.ssh` when supported by your active builder, Dockerfile frontend, and Compose version. These are features of the **image build** process, distinct from secrets consumed by containers after startup.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `build.args`, `build.secrets`, `build.ssh` và `services.<service>.secrets` theo thời điểm, mục đích và cách sử dụng.
-- Khai báo build secret từ một file cục bộ và đọc file đó tại một chỉ thị `RUN --mount=type=secret` trong Dockerfile.
-- Xác định khi nào cần `RUN --mount=type=ssh`, cách dùng SSH agent và các điều kiện cần để lấy private Git dependency.
-- Kiểm tra hỗ trợ BuildKit/Compose, phát hiện lỗi thiếu secret, thiếu agent, lỗi quyền truy cập hoặc lỗi host key.
-- Giữ bí mật ngoài Git, build context, image, log và pipeline; hiểu giới hạn của cơ chế mount tạm.
-- Thực hành build một service, chạy healthcheck và xác nhận build secret không tự trở thành runtime secret.
+- Distinguish `build.args`, `build.secrets`, `build.ssh`, and `services.<service>.secrets` by timing, purpose, and usage.
+- Declare a build secret from a local file and read it within a `RUN --mount=type=secret` instruction in a Dockerfile.
+- Identify when `RUN --mount=type=ssh` is appropriate, how SSH agents work, and the prerequisites for fetching private Git dependencies.
+- Check BuildKit/Compose support and troubleshoot missing secrets, missing agents, permission errors, or host key failures.
+- Keep secrets out of Git, build contexts, images, logs, and pipelines; understand the limits of temporary mounts.
+- Practice building a service, running a healthcheck, and verifying that build secrets do not automatically become runtime secrets.
 
-> Ví dụ dưới đây dùng giao diện Compose v2 (`docker compose`) với builder hỗ trợ Dockerfile BuildKit mounts. Tính năng phụ thuộc phiên bản của Docker Compose, Docker Engine, BuildKit/Buildx, driver builder và hệ điều hành. Không mặc định mọi môi trường CI, remote builder hoặc Docker cũ đều hỗ trợ giống nhau; hãy kiểm tra năng lực công cụ trước khi áp dụng.
+> Examples below use the Compose v2 interface (`docker compose`) with a builder supporting Dockerfile BuildKit mounts. Feature availability depends on your Docker Compose, Docker Engine, BuildKit/Buildx, builder driver, and operating system versions. Do not assume all CI environments, remote builders, or older Docker installs behave identically; verify tool capabilities before adopting.
 
-## 1. Hai giai đoạn khác nhau của vòng đời container
+## 1. Two Distinct Stages of the Container Lifecycle
 
-Khi khai báo service trong Compose, cần tách **build time** và **run time**:
+When declaring services in Compose, separate **build time** from **run time**:
 
 ~~~mermaid
 flowchart LR
-    Host["Máy build / CI<br/>file secret hoặc SSH agent"]
+    Host["Build host / CI<br/>secret file or SSH agent"]
     Compose["Docker Compose<br/>build.secrets / build.ssh"]
-    Build["BuildKit: Dockerfile RUN<br/>mount tạm theo chỉ thị"]
-    Image["Image tạo thành"]
-    Run["Container chạy<br/>service + network + volume"]
-    Runtime["Runtime secrets (nếu khai báo)"]
+    Build["BuildKit: Dockerfile RUN<br/>temporary mount per instruction"]
+    Image["Resulting image"]
+    Run["Running container<br/>service + network + volume"]
+    Runtime["Runtime secrets (if declared)"]
     Host --> Compose --> Build --> Image --> Run
     Runtime --> Run
 ~~~
 
-| Cơ chế | Thời điểm | Đường truyền điển hình | Mục đích |
+| Mechanism | Timing | Typical Delivery Path | Purpose |
 |---|---|---|---|
-| `build.args` | Build | `build.args` → Dockerfile `ARG` | Tham số build **không nhạy cảm**, ví dụ chọn target hoặc cờ tính năng. |
-| `build.secrets` | Build | Secret source → `RUN --mount=type=secret` | Tạm cấp token, file cấu hình registry hoặc chứng chỉ cho một bước build. |
-| `build.ssh` | Build | SSH agent/key source → `RUN --mount=type=ssh` | Xác thực tới private Git server mà không chép private key vào image. |
-| `services.web.environment` | Run | Biến môi trường → tiến trình trong container | Cấu hình runtime, ví dụ `APP_MODE` hoặc host database. |
-| `services.web.secrets` | Run | Secret source → file trong container đang chạy | Mật khẩu hoặc khóa mà ứng dụng phải đọc **sau** khi image đã build. |
-| `volumes` | Run | Named volume hoặc bind mount → filesystem container | Dữ liệu bền vững hoặc chia sẻ file ở thời điểm chạy. |
+| `build.args` | Build | `build.args` → Dockerfile `ARG` | **Non-sensitive** build parameters, e.g., target selection or feature flags. |
+| `build.secrets` | Build | Secret source → `RUN --mount=type=secret` | Temporarily supply tokens, registry config files, or certificates to a build step. |
+| `build.ssh` | Build | SSH agent/key source → `RUN --mount=type=ssh` | Authenticate to private Git servers without copying private keys into the image. |
+| `services.web.environment` | Run | Environment variables → container process | Runtime config such as `APP_MODE` or database host. |
+| `services.web.secrets` | Run | Secret source → file inside running container | Passwords or keys that the application must read **after** the image is built. |
+| `volumes` | Run | Named volume or bind mount → container filesystem | Persistent data or file sharing at runtime. |
 
-**Quy tắc quan trọng:** Đặt secret ở mục `secrets` cấp cao của Compose mới chỉ khai báo **nguồn**. Để dùng khi build, service phải liệt kê ở `build.secrets`; để đọc khi chạy, service phải liệt kê ở `services.<name>.secrets`. Hai phạm vi **không tự động cấp quyền thay cho nhau**.
+**Key rule:** Placing a secret under Compose's top-level `secrets` key only declares the **source**. To use it at build time, the service must list it under `build.secrets`; to read it at runtime, the service must list it under `services.<name>.secrets`. Neither scope **automatically grants access to the other**.
 
-Mục tiêu của `RUN --mount=type=secret` và `RUN --mount=type=ssh` là đưa đầu vào đến đúng bước build cần sử dụng, thay vì lưu chúng trong một layer. Tuy nhiên, lệnh trong `RUN` vẫn có thể cố ý hoặc vô tình ghi secret vào file output, stdout, cache ứng dụng hoặc artifact. Mount tạm **không bảo vệ được một Dockerfile hay builder không đáng tin cậy**.
+The purpose of `RUN --mount=type=secret` and `RUN --mount=type=ssh` is to deliver inputs strictly to the build step that needs them instead of storing them in a layer. However, commands inside `RUN` can still intentionally or accidentally write secrets to output files, stdout, application caches, or artifacts. Temporary mounts **do not protect against an untrusted Dockerfile or builder**.
 
-## 2. Vì sao không truyền mật khẩu bằng `ARG`, `ENV` hoặc `COPY`?
+## 2. Why Not Pass Secrets via `ARG`, `ENV`, or `COPY`?
 
-Ví dụ sau có rủi ro:
+The following pattern carries risk:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -65,9 +65,9 @@ services:
         PRIVATE_TOKEN: ${PRIVATE_TOKEN}
 ~~~
 
-Nếu dùng cách này, token có thể lọt vào log build, metadata/provenance, lịch sử image, dữ liệu lưu trong layer hoặc hệ thống CI. Dù kết quả cụ thể còn tùy builder và cách ghi Dockerfile, **build arg không được thiết kế để giữ bí mật**.
+With this pattern, tokens can leak into build logs, metadata/provenance, image history, layer data, or CI systems. Even though exact details vary by builder and Dockerfile instructions, **build args are not designed to protect secrets**.
 
-Cách khác cũng không phù hợp:
+Another unsuitable approach:
 
 ~~~dockerfile
 COPY .ssh/id_ed25519 /root/.ssh/id_ed25519
@@ -75,15 +75,15 @@ RUN git clone git@github.com:example/private-repo.git
 RUN rm /root/.ssh/id_ed25519
 ~~~
 
-Lệnh `rm` ở một layer sau không chắc loại private key khỏi layer trước đó. Nếu đưa key vào build context hoặc copy vào image, nguy cơ lộ khóa tồn tại cả khi file không còn hiện ở filesystem cuối.
+Running `rm` in a later layer does not reliably remove the private key from the earlier layer. Putting keys into the build context or copying them into the image leaves exposure risk even when the file is absent from the final filesystem.
 
-Tương tự, không nên dùng `ENV TOKEN=...`, truyền credential trong URL `https://token@host/...` hoặc đặt password trực tiếp ở `command` chỉ để build. Các giá trị này có thể bị lộ qua image config, logs hoặc lệnh kiểm tra cấu hình.
+Similarly, avoid `ENV TOKEN=...`, embedding credentials in URLs like `https://token@host/...`, or putting passwords directly into `command` just for builds. Those values can leak via image configs, logs, or config inspection commands.
 
-**Thay thế phù hợp:** Dùng BuildKit secret mount cho file/token; dùng SSH forwarding cho xác thực Git bằng SSH; và thiết kế bước build để đầu ra không chứa credential.
+**Proper alternative:** Use BuildKit secret mounts for files/tokens; use SSH forwarding for SSH-based Git authentication; and design build steps so outputs contain no credentials.
 
-## 3. Kiểm tra điều kiện hỗ trợ trước khi thực hành
+## 3. Verifying Support Before Practicing
 
-Trên máy đã cài Docker, kiểm tra:
+On a machine with Docker installed, check:
 
 ~~~bash
 docker compose version
@@ -92,26 +92,26 @@ docker info
 docker compose build --help
 ~~~
 
-- `docker compose version` xác nhận đang dùng Compose v2; các bản quá cũ có thể thiếu hoặc xử lý khác một số mục trong Compose Build Specification.
-- `docker buildx version` cho biết Buildx CLI có sẵn. Các lệnh `RUN --mount=type=secret` và `RUN --mount=type=ssh` cần BuildKit frontend/builder hỗ trợ.
-- `docker info` kiểm tra khả năng kết nối Docker Engine và thông tin môi trường.
-- `docker compose build --help` giúp xác nhận các cờ build mà phiên bản thực tế cung cấp; cùng với `docker compose config` để kiểm tra khai báo Compose.
+- `docker compose version` confirms Compose v2 is active; older versions may lack or handle parts of the Compose Build Specification differently.
+- `docker buildx version` confirms the Buildx CLI is available. `RUN --mount=type=secret` and `RUN --mount=type=ssh` require BuildKit frontend/builder support.
+- `docker info` checks Docker Engine connectivity and environment details.
+- `docker compose build --help` confirms available build flags in your actual version; combine with `docker compose config` to validate Compose declarations.
 
-Dockerfile ví dụ bắt đầu bằng:
+Example Dockerfiles begin with:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 ~~~
 
-Chỉ thị này chọn Dockerfile frontend theo nhánh ổn định v1 trong môi trường có hỗ trợ tải và chạy frontend đó. Nếu builder bị chặn tải image frontend hoặc quá cũ, bước build có thể thất bại trước khi tới secret. Hãy xử lý điều kiện hạ tầng hoặc chọn frontend phù hợp thay vì thay secret bằng `ARG`.
+This directive selects the stable v1 Dockerfile frontend in environments able to pull and run that frontend. If the builder is blocked from pulling the frontend image or is too old, the build may fail before reaching secrets. Address infrastructure requirements or select a compatible frontend rather than falling back to `ARG` for secrets.
 
-**Khi nào nên có phương án khác?** Nếu builder đang dùng không hỗ trợ `build.secrets` hoặc `build.ssh`, hãy nâng cấp Compose/BuildKit hoặc dùng quy trình build được môi trường đó hỗ trợ và có bảo vệ credential tương đương. Không nên tự động hạ cấp sang `COPY` private key hay `ARG` password để “build cho qua”.
+**When do you need an alternative?** If your active builder lacks `build.secrets` or `build.ssh`, upgrade Compose/BuildKit or use a build workflow supported by that environment with equivalent credential protection. Never downgrade to `COPY`ing private keys or putting passwords in `ARG` just to "make the build pass."
 
-## 4. Bài thực hành A: truyền build secret từ một file
+## 4. Lab A: Passing a Build Secret from a File
 
-Ví dụ này cố tình **không dùng token thật để truy cập dịch vụ bên ngoài**. Nó kiểm tra rằng secret file được BuildKit cấp tạm ở bước build rồi không xuất hiện trong container chạy, giúp học viên thử ngay trên máy phát triển.
+This example deliberately **uses no real token to reach external services**. It verifies that BuildKit mounts a temporary secret file during a build step without leaking it into the running container, allowing safe testing on a developer workstation.
 
-Tạo cấu trúc sau:
+Create the following layout:
 
 ~~~text
 build-secret-lab/
@@ -125,25 +125,25 @@ build-secret-lab/
     └── build_token.txt
 ~~~
 
-### 4.1. Chuẩn bị file secret
+### 4.1. Prepare the Secret File
 
-Trên Linux/macOS/WSL với shell Bash:
+On Linux/macOS/WSL with Bash:
 
 ~~~bash
 mkdir -p secrets public
 printf 'local-demo-token-change-me\n' > secrets/build_token.txt
 ~~~
 
-Đây là **giá trị giả dành cho lab**, không phải token production. Nếu dùng credential thật trong các bài nâng cao, lấy từ nguồn được phép, cấp quyền file phù hợp và không đưa nội dung vào terminal, commit hay log.
+This is a **dummy value for the lab**, not a production token. When using real credentials in advanced workflows, obtain them from an authorized source, restrict file permissions appropriately, and never print contents to terminals, commits, or logs.
 
-Trong `.gitignore`:
+In `.gitignore`:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-Trong `.dockerignore`:
+In `.dockerignore`:
 
 ~~~dockerignore
 secrets/
@@ -151,20 +151,20 @@ secrets/
 .env
 ~~~
 
-`.gitignore` giúp tránh commit local secret; `.dockerignore` loại secret khỏi **build context** nên câu lệnh `COPY . .` trong Dockerfile về sau khó vô tình đưa chúng vào image. Hai cơ chế có vai trò khác nhau. Tệp secret vẫn có thể được Compose đọc **từ host** như nguồn riêng của BuildKit, dù thư mục `secrets/` bị loại khỏi build context.
+`.gitignore` keeps local secrets out of Git; `.dockerignore` excludes secrets from the **build context** so later `COPY . .` instructions cannot inadvertently pull them into the image. Both serve different roles. Compose can still read the secret file **from the host** as a dedicated BuildKit secret source even though `secrets/` is excluded from the build context.
 
-Tạo `public/index.html`:
+Create `public/index.html`:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <meta charset="utf-8">
   <title>Build secret lab</title>
   <body><h1>Image built successfully</h1></body>
 </html>
 ~~~
 
-### 4.2. Dockerfile đọc secret chỉ trong một `RUN`
+### 4.2. Dockerfile Reading the Secret in a Single `RUN`
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -183,15 +183,15 @@ EXPOSE 8000
 CMD ["python", "-m", "http.server", "8000", "--bind", "0.0.0.0"]
 ~~~
 
-Lệnh `RUN` dùng mount loại `secret`, có `id=build_token` và `required=true`. Với vị trí mặc định, secret xuất hiện **trong bước RUN đó** ở `/run/secrets/build_token`. `test -s` chỉ kiểm tra file tồn tại và không rỗng; nó không in token.
+The `RUN` instruction uses a `secret` mount with `id=build_token` and `required=true`. At the default mount location, the secret appears **inside that RUN step** at `/run/secrets/build_token`. `test -s` only checks that the file exists and is non-empty without printing the token.
 
-Phần `echo` chỉ in một thông điệp cố định. Không dùng `cat /run/secrets/build_token` trong log build, không copy file secret vào `/srv` và không truyền nội dung secret vào `ENV`. Các chỉ thị `RUN` tiếp theo không được mặc nhiên nhìn thấy cùng mount trừ khi khai báo lại `--mount=type=secret`.
+`echo` prints only a fixed message. Do not run `cat /run/secrets/build_token` in build logs, do not copy the secret into `/srv`, and do not export its contents to `ENV`. Subsequent `RUN` instructions do not automatically see the same mount unless they declare `--mount=type=secret` again.
 
-`required=true` giúp fail sớm khi BuildKit không nhận được secret mà bước build bắt buộc phải có. Trạng thái cache có thể ảnh hưởng việc có thực thi lại bước `RUN` hay không; phần 7 sẽ xử lý điều này.
+`required=true` ensures early failure if BuildKit does not receive a mandatory secret. Cache state can affect whether the `RUN` step re-executes; Section 7 covers this behavior.
 
-### 4.3. Khai báo Compose: `build.secrets`
+### 4.3. Compose Declaration: `build.secrets`
 
-Tạo `compose.yaml`:
+Create `compose.yaml`:
 
 ~~~yaml
 name: build-secret-lab
@@ -222,16 +222,16 @@ secrets:
     file: ./secrets/build_token.txt
 ~~~
 
-Có **hai nơi tham chiếu cùng tên**:
+Notice **two references to the same name**:
 
-1. `secrets.build_token.file` cấp nguồn file secret trên host; đường dẫn tương đối theo ngữ cảnh của project/tệp Compose.
-2. `services.web.build.secrets: [build_token]` cấp secret đó cho build của service `web`.
+1. `secrets.build_token.file` defines the host secret file source; relative paths resolve per project/Compose file rules.
+2. `services.web.build.secrets: [build_token]` grants that secret to the `web` service build.
 
-Trong Dockerfile, `id=build_token` trùng với tên secret mà build nhận được. Không khai báo `services.web.secrets`, vì server HTTP sau khi khởi động **không cần** token này.
+In the Dockerfile, `id=build_token` matches the secret name passed to the build. `services.web.secrets` is omitted because the running HTTP server **does not need** this token.
 
-### 4.4. Build, chạy và xác nhận
+### 4.4. Build, Run, and Verify
 
-Từ thư mục lab:
+From the lab directory:
 
 ~~~bash
 docker compose config -q
@@ -242,35 +242,35 @@ docker compose logs --tail=50 web
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- `config -q` trả mã 0 nếu Compose chấp nhận mô hình.
-- Lệnh `build` chạy được bước `RUN --mount=type=secret` và in `Build secret mount is available`, không in nội dung token.
-- `web` khởi động và lần lượt đạt `running` rồi `healthy` nếu healthcheck thành công.
-- `curl` trả HTTP `200` và nội dung `Image built successfully` từ file HTML.
+- `config -q` returns exit code 0 if Compose accepts the model.
+- `build` runs the `RUN --mount=type=secret` step and prints `Build secret mount is available` without printing token contents.
+- `web` starts and transitions to `running` then `healthy` once the healthcheck succeeds.
+- `curl` returns HTTP `200` and `Image built successfully` from the HTML file.
 
-Thử chứng minh secret **không được khai báo cho runtime**:
+Verify that the secret **is not declared for runtime**:
 
 ~~~bash
 docker compose exec -T web sh -c \
   'if [ -e /run/secrets/build_token ]; then echo unexpected-runtime-secret; exit 1; else echo no-runtime-secret; fi'
 ~~~
 
-Nếu chỉ dùng đúng Compose/Dockerfile của bài, kết quả kỳ vọng là `no-runtime-secret`. Việc secret không được tự động gắn vào container **không phải bằng chứng tuyệt đối rằng image không thể chứa secret do một lệnh build khác ghi lại**; để bảo vệ dữ liệu thật phải kiểm tra cả Dockerfile, script build và artifact đầu ra.
+Using this lesson's Compose/Dockerfile, the expected result is `no-runtime-secret`. Not mounting the secret automatically into the container **does not prove by itself that another build command didn't persist the secret inside the image**; protecting real credentials requires auditing the Dockerfile, build scripts, and output artifacts.
 
-Sau khi thực hành:
+After finishing:
 
 ~~~bash
 docker compose down
 ~~~
 
-Stack này không cần named volume. Nếu mở rộng sang ứng dụng có database và dữ liệu bền vững, `down` thông thường giữ named volume, còn `down -v` xóa volume do project quản lý. Build secret và runtime volume giải quyết những vấn đề khác nhau.
+This stack needs no named volumes. When extending to database-backed apps with persistent data, regular `down` preserves named volumes whereas `down -v` deletes project-managed volumes. Build secrets and runtime volumes solve unrelated concerns.
 
-## 5. Mẫu dùng secret cho tác vụ thật: private package registry
+## 5. Real-World Secret Pattern: Private Package Registry
 
-Trong thực tế, build secret hữu ích khi cần cài dependency riêng tư. Giả sử một ứng dụng Node.js có `package.json` và `package-lock.json` tham chiếu package trong private registry; công cụ `npm` cần file `.npmrc` chứa thông tin xác thực.
+In practice, build secrets are valuable when installing private dependencies. Suppose a Node.js application has `package.json` and `package-lock.json` referencing packages in a private registry; `npm` needs an `.npmrc` file with authentication details.
 
-Ví dụ Compose:
+Compose example:
 
 ~~~yaml
 services:
@@ -286,7 +286,7 @@ secrets:
     file: ./secrets/npmrc
 ~~~
 
-Ví dụ một phần Dockerfile:
+Partial Dockerfile example:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -303,49 +303,49 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ~~~
 
-Ở đây:
+Here:
 
-- `id=npmrc` liên kết tới build secret trong Compose.
-- `target=/root/.npmrc` đặt file credential vào vị trí mà `npm` đang chạy với user root có thể đọc.
-- `npm ci` dùng file đó trong **duy nhất bước RUN** để tải dependency.
-- File `.npmrc` từ secret mount không bị BuildKit tự đưa vào layer, miễn là script không tự copy hoặc ghi nội dung của nó sang vị trí khác.
+- `id=npmrc` links to the build secret declared in Compose.
+- `target=/root/.npmrc` mounts the credentials where `npm` (running as `root`) expects to read them.
+- `npm ci` uses that file during **only this `RUN` step** to fetch dependencies.
+- The `.npmrc` from the secret mount is not baked into the layer by BuildKit, provided scripts do not copy or write its contents elsewhere.
 
-Nếu Dockerfile chuyển sang `USER node` trước bước cài dependency, đường dẫn `/root/.npmrc` và quyền đọc có thể không phù hợp. Hãy đặt `target` ở vị trí user thực thi có quyền đọc hoặc sử dụng các tùy chọn mount như `uid`, `gid` và `mode` theo khả năng frontend. Kiểm tra lại bằng build thật; không bật chế độ debug in token.
+If the Dockerfile switches to `USER node` before installing dependencies, `/root/.npmrc` and its permissions may not be readable. Set `target` to a path readable by the active user or configure mount options like `uid`, `gid`, and `mode` per frontend capabilities. Verify with an actual build without enabling debug modes that dump tokens.
 
-Ví dụ này **cần một registry thật và file npmrc hợp lệ**; đó là tình huống áp dụng, không phải một bài lab chạy được chỉ bằng cách sao chép snippet. File `secrets/npmrc` cần được cấp phát an toàn bởi người có quyền hoặc CI secret store, không để trong repository. Khi dùng CI, hãy cung cấp file secret tạm theo cơ chế của CI và xóa an toàn sau phiên build phù hợp.
+This example **requires a real registry and valid `.npmrc` file**; it illustrates an application pattern rather than a standalone copy-paste lab. `secrets/npmrc` must be provisioned securely by authorized personnel or a CI secret store, never committed to the repository. In CI, write temporary secret files safely via CI mechanisms and delete them securely after the build.
 
-Một số công cụ package manager có cache riêng và cách ghi log riêng. Mount secret đúng cách không bảo đảm mọi script dependency đều an toàn; hãy kiểm soát chính sách build và nội dung package được tải.
+Some package managers maintain their own caches or verbose logs. Mounting a secret properly does not guarantee third-party dependency install scripts behave safely; enforce build policies and vet downloaded packages.
 
-## 6. Khi nào dùng SSH forwarding thay cho secret file?
+## 6. When to Use SSH Forwarding Instead of a Secret File
 
-**SSH build mount** phù hợp khi một bước Dockerfile cần truy cập Git server hoặc dịch vụ tương thích với SSH public-key authentication. Ý tưởng là để builder sử dụng **khả năng ký/xác thực của agent**, thay vì sao chép private key vào layer của image.
+An **SSH build mount** fits when a Dockerfile step needs to reach a Git server or service supporting SSH public-key authentication. The idea is letting the builder use the **agent's signing/authentication capability** rather than copying a private key into an image layer.
 
-Ví dụ lấy thông tin từ repository riêng tư:
+Example fetching from a private repository:
 
 ~~~text
 git@github.com:YOUR_ORG/PRIVATE_REPOSITORY.git
 ~~~
 
-Đây là địa chỉ **minh họa**. Để chạy thật, thay bằng repository bạn có quyền đọc và cấu hình đúng SSH host. Lệnh sẽ không thành công nếu chưa có key được cấp quyền hoặc builder không nhận được SSH agent.
+This is an **illustrative** address. To run it for real, substitute a repository you have read access to and configure the SSH host properly. It will fail without an authorized key or if the builder cannot reach the SSH agent.
 
-### 6.1. Kiểm tra SSH agent trên máy build
+### 6.1. Checking the SSH Agent on the Build Host
 
-Trên Linux, macOS hoặc WSL, một cách kiểm tra thường dùng:
+On Linux, macOS, or WSL, common checks are:
 
 ~~~bash
 echo "$SSH_AUTH_SOCK"
 ssh-add -l
 ~~~
 
-- `SSH_AUTH_SOCK` thường chỉ đường dẫn socket của SSH agent đang hoạt động.
-- `ssh-add -l` liệt kê identity mà agent đang quản lý; nó không in private key.
-- Nếu agent chưa có key, cần khởi động/cấu hình agent và nạp **key được phép dùng** theo quy trình của môi trường đó.
+- `SSH_AUTH_SOCK` typically holds the socket path of the running SSH agent.
+- `ssh-add -l` lists identities managed by the agent without printing private keys.
+- If the agent holds no keys, start/configure the agent and load **only authorized keys** per your environment's workflow.
 
-Windows PowerShell, Windows OpenSSH agent, WSL hoặc Docker Desktop có cơ chế tích hợp khác nhau; việc `ssh-add -l` chạy được trên host **chưa đủ** bảo đảm Docker builder trong máy ảo/remote nhận được agent. Hãy kiểm tra khả năng chuyển tiếp của builder đang chọn. Trong CI, cần service/credential forwarding được nền tảng đó hỗ trợ; không mặc định socket từ máy phát triển tồn tại trong runner.
+Windows PowerShell, Windows OpenSSH agent, WSL, and Docker Desktop integrate differently; `ssh-add -l` succeeding on the host **does not guarantee** a Docker builder inside a VM or remote host can access the agent. Verify agent forwarding support on your chosen builder. In CI, use platform-supported service/credential forwarding rather than assuming a developer socket exists on runners.
 
-### 6.2. Khai báo `build.ssh` trong Compose
+### 6.2. Declaring `build.ssh` in Compose
 
-Một ví dụ riêng, đặt trong file `compose.ssh.yaml`:
+A separate example placed in `compose.ssh.yaml`:
 
 ~~~yaml
 name: ssh-build-lab
@@ -360,13 +360,13 @@ services:
     image: local/ssh-build-lab:dev
 ~~~
 
-`build.ssh: [default]` yêu cầu Compose cấp định danh SSH tên `default` cho builder từ khả năng SSH agent hoặc nguồn SSH mà môi trường build hỗ trợ. Không có mục `services.verify-private-repo.secrets`, vì đây là xác thực phục vụ **build**, không phải cấp private key cho container cuối.
+`build.ssh: [default]` asks Compose to forward the SSH identity named `default` to the builder using the SSH agent or source supported by the build environment. `services.verify-private-repo.secrets` is absent because this authentication serves the **build**, not granting private keys to the final container.
 
-Trên hệ thống hỗ trợ và khi cần chỉ định nguồn cụ thể, cú pháp Compose có thể nhận dạng như `default=${SSH_AUTH_SOCK}` hoặc một SSH ID gắn với key source. Cách lựa chọn nguồn thay đổi theo Compose/builder và hệ điều hành; ưu tiên agent forwarding được kiểm soát, kiểm tra `docker compose build --help` cùng tài liệu phiên bản đang dùng. Không commit đường dẫn hay nội dung private key như một thành phần cố định của dự án.
+Where supported and when specifying an explicit source, Compose syntax may accept forms like `default=${SSH_AUTH_SOCK}` or an SSH ID mapped to a key source. Source selection varies by Compose/builder and OS; prefer controlled agent forwarding and check `docker compose build --help` plus version-specific docs. Never commit private key paths or contents into the project.
 
-### 6.3. Dockerfile dùng `RUN --mount=type=ssh`
+### 6.3. Dockerfile Using `RUN --mount=type=ssh`
 
-Ví dụ `Dockerfile.ssh`:
+Example `Dockerfile.ssh`:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -375,8 +375,8 @@ FROM alpine:3.20
 RUN apk add --no-cache git openssh-client
 RUN mkdir -p -m 0700 /root/.ssh
 
-# Tệp này chỉ chứa SSH host public keys đã xác minh,
-# không chứa private key hay nội dung agent.
+# This file contains verified SSH host public keys only,
+# never private keys or agent details.
 COPY build/known_hosts /root/.ssh/known_hosts
 RUN chmod 600 /root/.ssh/known_hosts
 
@@ -386,136 +386,136 @@ RUN --mount=type=ssh,id=default,required=true \
 CMD ["sh", "-c", "echo SSH verification image built"]
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `id=default` phải phù hợp với SSH ID được Compose cấp.
-- `required=true` giúp build báo lỗi nếu builder không nhận được SSH forwarding bắt buộc.
-- `git ls-remote` xác minh khả năng đọc repository mà không copy private key hoặc toàn bộ repository vào image.
-- `build/known_hosts` chứa **public host keys đã xác minh từ nguồn đáng tin cậy** để SSH kiểm tra đúng máy chủ. Không lấy `ssh-keyscan` rồi tin ngay khóa vừa nhận được mà không đối chiếu fingerprint với thông tin được nhà cung cấp công bố hoặc quy trình tin cậy của tổ chức.
+- `id=default` must match the SSH ID supplied by Compose.
+- `required=true` causes the build to fail if mandatory SSH forwarding is unavailable.
+- `git ls-remote` verifies repository read access without copying private keys or the whole repository into the image.
+- `build/known_hosts` contains **verified public host keys from trusted sources** so SSH validates the server. Never blindly trust `ssh-keyscan` output without verifying fingerprints against vendor-published values or organizational trust procedures.
 
-Nếu mục tiêu là clone dependency thật, có thể dùng:
+If cloning a real dependency, you might write:
 
 ~~~dockerfile
 RUN --mount=type=ssh,id=default,required=true \
     git clone --depth 1 git@github.com:YOUR_ORG/PRIVATE_REPOSITORY.git /tmp/private-src
 ~~~
 
-Nhưng khi clone mã riêng tư, **nội dung repository** có thể bị lưu vào image layer ở build stage; chỉ **private key** được forwarding tạm. Hãy dùng multi-stage build và copy đúng artifact được phép sang stage cuối. Không lẫn “SSH key không nằm trong image” với “mã nguồn lấy bằng SSH sẽ không thể xuất hiện trong artifact”.
+However, when cloning private code, **repository contents** may remain in that build stage's image layer; only the **private key** is forwarded temporarily. Use multi-stage builds and copy only permitted artifacts to the final stage. Do not equate "the SSH key isn't in the image" with "private source fetched via SSH won't appear in the artifact."
 
-### 6.4. Chạy build SSH khi môi trường đã sẵn sàng
+### 6.4. Running an SSH Build Once the Environment Is Ready
 
-Từ thư mục có `compose.ssh.yaml`, `Dockerfile.ssh` và `build/known_hosts` đã chuẩn bị:
+From the directory holding `compose.ssh.yaml`, `Dockerfile.ssh`, and prepared `build/known_hosts`:
 
 ~~~bash
 docker compose -f compose.ssh.yaml config -q
 docker compose -f compose.ssh.yaml build --no-cache verify-private-repo
 ~~~
 
-Để thành công, cần **đồng thời** có BuildKit hỗ trợ SSH mount, SSH agent/identity được chuyển tiếp đúng, host key được xác thực và tài khoản có quyền đọc private repository. Nếu thiếu một điều kiện, build có thể thất bại ở bước kết nối hoặc xác thực.
+Success requires **all** of: BuildKit SSH mount support, properly forwarded SSH agent/identity, verified host keys, and repository read permissions. Missing any condition causes connection or authentication failures.
 
-Lệnh này không có kỳ vọng chạy thành công với nguyên địa chỉ `YOUR_ORG/PRIVATE_REPOSITORY.git`. Hãy thay bằng repository mà bạn được quyền sử dụng. Khi xử lý lỗi, nên kiểm tra khả năng kết nối từ host, SSH ID và tài liệu host key; không tắt `StrictHostKeyChecking` chỉ để bỏ qua lỗi xác minh máy chủ.
+This command is not expected to succeed verbatim with `YOUR_ORG/PRIVATE_REPOSITORY.git`. Substitute a repository you have access to. When troubleshooting, test host connectivity, SSH IDs, and host keys; never disable `StrictHostKeyChecking` just to bypass host verification errors.
 
-## 7. Hai loại mount khác nhau và vòng đời của cache
+## 7. Comparing the Two Mount Types and Cache Lifecycles
 
-### So sánh BuildKit mounts
+### Comparing BuildKit Mounts
 
-| Thuộc tính | `RUN --mount=type=secret` | `RUN --mount=type=ssh` |
+| Property | `RUN --mount=type=secret` | `RUN --mount=type=ssh` |
 |---|---|---|
-| Nguồn | File hoặc nguồn secret được cấp cho builder. | SSH agent/socket hoặc nguồn xác thực SSH được builder hỗ trợ. |
-| Dockerfile | `id=build_token`, có thể thêm `target`, `required`. | `id=default`, thường thêm `required=true`. |
-| Cách ứng dụng dùng | Đọc file token/config trong bước build. | SSH client dùng socket/agent để xác thực. |
-| Cách cấp quyền từ Compose | `build.secrets`. | `build.ssh`. |
-| Có tự vào image cuối? | Không do mount tạm; lệnh build vẫn có thể làm rò rỉ. | Private key không tự được copy từ SSH mount; nội dung clone có thể nằm trong layer. |
-| Có tự xuất hiện khi container chạy? | Không. | Không. |
-| Điều kiện | BuildKit secret mount và source secret hợp lệ. | BuildKit SSH mount, agent/identity hợp lệ, quyền repo và host key đáng tin. |
+| Source | File or secret source supplied to the builder. | SSH agent/socket or SSH auth source supported by the builder. |
+| Dockerfile | `id=build_token`, optionally `target`, `required`. | `id=default`, typically with `required=true`. |
+| How tools use it | Reads token/config file during build step. | SSH client authenticates via forwarded socket/agent. |
+| Compose declaration | `build.secrets`. | `build.ssh`. |
+| Persisted in final image? | Not automatically from temporary mount; build commands could still leak it. | Private keys are not copied from SSH mounts; cloned contents can stay in layers. |
+| Present at container runtime? | No. | No. |
+| Requirements | BuildKit secret mount and valid secret source. | BuildKit SSH mount, valid agent/identity, repo access, trusted host key. |
 
-### Cache không tự thay đổi khi secret đổi
+### Cache Does Not Automatically Invalidate When Secrets Change
 
-Điểm dễ gây nhầm: **nội dung build secret không tự tạo cache key mới** cho một bước `RUN`. Nếu bạn đổi file `secrets/build_token.txt` nhưng các input build được theo dõi vẫn không đổi, builder có thể sử dụng cache cũ và **không chạy lại** bước cần secret.
+A common surprise: **build secret contents do not automatically generate a new cache key** for a `RUN` step. If you edit `secrets/build_token.txt` while tracked build inputs remain unchanged, the builder may reuse the cached layer and **skip re-running** the secret-consuming step.
 
-Để ép thực hiện lại khi điều tra lab:
+To force re-execution during lab investigation:
 
 ~~~bash
 docker compose build --no-cache web
 ~~~
 
-Trong pipeline thật, hãy thiết kế chính sách cache phù hợp. Có thể dùng tham số build không nhạy cảm làm dấu thay đổi nếu cần, hoặc chủ động làm mới một stage; **không** đặt token vào `ARG` chỉ để vô hiệu hóa cache.
+In real pipelines, design a deliberate cache policy. You can use a non-sensitive build parameter as a cache-invalidation signal if needed, or explicitly refresh a stage; **never** put real tokens in `ARG` solely to bust cache.
 
-Tương tự, kết quả build phụ thuộc vào mạng, tình trạng private registry, commit/ref được tải và thời điểm chạy. Build secret hoặc SSH cung cấp quyền truy cập, **không tự bảo đảm image có thể tái tạo byte-for-byte**. Với dependency riêng tư, nên pin phiên bản/commit, dùng lockfile và kiểm soát nguồn.
+Similarly, build outputs depend on network state, private registries, fetched commits/refs, and timing. Build secrets or SSH grant access; they **do not guarantee byte-for-byte reproducible images**. For private dependencies, pin versions/commits, use lockfiles, and control sources.
 
-### Mỗi `RUN` là một phạm vi sử dụng
+### Each `RUN` Instruction Has Its Own Scope
 
-Ví dụ:
+Example:
 
-~~~dockerfile
+```dockerfile
 RUN --mount=type=secret,id=build_token,required=true \
     test -r /run/secrets/build_token
 
 RUN test -e /run/secrets/build_token
-~~~
+```
 
-Bước `RUN` thứ hai **không có secret mount** nên thường thất bại nếu file chỉ tồn tại nhờ mount ở bước trước. Muốn đọc lại secret ở `RUN` khác, phải khai báo lại mount trên bước đó. Đừng giải quyết bằng cách copy secret vào filesystem trung gian.
+The second `RUN` step **lacks the secret mount** and normally fails if the file existed solely via the previous step's mount. To read the secret in another `RUN`, re-declare the mount on that instruction. Never work around this by copying the secret onto the intermediate filesystem.
 
-Cũng vậy, `RUN --mount=type=ssh` chỉ cấp khả năng SSH trong chính chỉ thị `RUN` chứa mount. Một bước clone Git ở RUN khác không tự được cấp agent forwarding.
+Likewise, `RUN --mount=type=ssh` grants SSH capability only within that specific `RUN` instruction. A `git clone` in a separate `RUN` does not inherit agent forwarding.
 
-## 8. Tránh rò rỉ credential trong pipeline build
+## 8. Preventing Credential Leaks in Build Pipelines
 
-Một cách khai báo đúng vẫn có thể không an toàn nếu câu lệnh build tự in hoặc ghi credential. Áp dụng những nguyên tắc sau:
+Even a valid declaration becomes unsafe if build commands print or write credentials. Follow these rules:
 
-1. **Không ghi token vào Dockerfile, Compose, `ARG`, `ENV` hoặc URL chứa thông tin đăng nhập.** Dùng build secret hoặc SSH agent khi phù hợp.
-2. **Không `cat` secret ra stdout/stderr.** Build log có thể được lưu lâu trong CI, artifact hay hệ thống quan sát.
-3. **Không `COPY` thư mục chứa secret/private key vào build context.** Dùng `.dockerignore` và kiểm tra nội dung artifact; `.gitignore` chỉ kiểm soát commit, không thay thế `.dockerignore`.
-4. **Chỉ cấp đúng secret/SSH ID cho service cần build.** Không đưa mọi credential của tổ chức vào mọi bước build.
-5. **Xác minh nguồn build đáng tin.** Một Dockerfile, script `npm install` hoặc dependency không đáng tin có thể đọc secret khi mount được cấp và gửi ra mạng.
-6. **Bảo vệ file nguồn trên host và CI.** BuildKit không tự quản lý vòng đời, luân chuyển hay phân quyền credential ngoài host. Secret store, chính sách truy cập và thời hạn sống vẫn do môi trường chịu trách nhiệm.
-7. **Không chia sẻ nguyên output `docker compose config --environment` hoặc log verbose nếu có biến nhạy cảm.** `docker compose config` có thể in giá trị biến được nội suy trong `environment`/`build.args`; riêng build secret file thường chỉ hiện tham chiếu nguồn, nhưng cần review trước khi đăng.
-8. **Kiểm tra artifact đầu ra theo yêu cầu bảo mật.** Secret mount không tự có mặt trong image, nhưng lệnh build có thể ghi lại credential trong file, cache package manager, layer hoặc tập tin xuất ra.
+1. **Never put tokens in Dockerfiles, Compose files, `ARG`, `ENV`, or URLs with embedded credentials.** Use build secrets or SSH agents where appropriate.
+2. **Never `cat` secrets to stdout/stderr.** Build logs often persist in CI systems, artifacts, or observability platforms.
+3. **Never `COPY` folders holding secrets/private keys into the build context.** Use `.dockerignore` and inspect artifacts; `.gitignore` only governs Git commits and does not replace `.dockerignore`.
+4. **Grant only the exact secret/SSH ID required by each service build.** Never expose all organizational credentials to every build.
+5. **Verify build sources are trusted.** Untrusted Dockerfiles, `npm install` scripts, or dependencies can read mounted secrets and exfiltrate them over the network.
+6. **Protect host and CI source files.** BuildKit does not manage credential lifecycles, rotation, or host file permissions. Secret stores, access policies, and TTLs remain the environment's responsibility.
+7. **Never share raw `docker compose config --environment` output or verbose logs containing sensitive values.** `docker compose config` can print interpolated values inside `environment`/`build.args`; build secret files normally show only source references, yet always review before posting.
+8. **Inspect output artifacts per security requirements.** Secret mounts do not enter images automatically, yet build commands can still write credentials into files, package-manager caches, layers, or exported artifacts.
 
-Khi cần truyền mật khẩu hoặc token tới **ứng dụng ở runtime**, hãy dùng `services.<service>.secrets` và API/biến `*_FILE` mà image hỗ trợ. Đừng giữ build secret trong image để ứng dụng đọc sau khi đã start.
+When passing passwords or tokens to **applications at runtime**, use `services.<service>.secrets` and `*_FILE` variables/APIs supported by the image. Never keep build secrets inside the image for the application to read after startup.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Check / Resolution |
 |---|---|---|
-| Compose báo không biết `build.secrets` hoặc `build.ssh` | Compose/Build Specification implementation quá cũ hoặc không hỗ trợ trường đó. | Xem `docker compose version`, `docker compose config -q`, tài liệu của phiên bản và cân nhắc nâng cấp. |
-| Dockerfile báo không hiểu `RUN --mount` | Builder/frontend không hỗ trợ BuildKit Dockerfile mounts. | Kiểm tra `# syntax=docker/dockerfile:1`, BuildKit/Buildx và builder đang chọn. |
-| `RUN --mount=type=secret` báo secret không được cung cấp | Chưa liệt kê trong `build.secrets`, sai `id`, source file không tồn tại hoặc builder không nhận source. | Đối chiếu tên top-level secret, `build.secrets`, `id` Dockerfile, đường dẫn và quyền đọc host. |
-| Secret file có mặt nhưng ứng dụng không đọc được | `target` không đúng, user thực thi không có quyền hoặc công cụ tìm file ở vị trí khác. | Kiểm tra đường dẫn/`uid`/`gid`/`mode` và user của bước `RUN`; không in giá trị secret. |
-| Thay nội dung secret mà bước build không chạy lại | Layer `RUN` được lấy từ cache. | Thử `docker compose build --no-cache SERVICE` trong lab; thiết kế cache policy ở CI. |
-| `SSH_AUTH_SOCK` rỗng hoặc `ssh-add -l` không có identity | Agent chưa chạy hoặc chưa có key được phép sử dụng. | Cấu hình agent theo hệ điều hành/CI; xác minh identity mà không xuất private key. |
-| Build báo `invalid empty ssh agent socket` hoặc không có SSH ID | Builder không nhận được forwarding/SSH ID được cấp. | Đối chiếu `build.ssh` với `id` trong Dockerfile, agent socket và khả năng hỗ trợ của builder. |
-| `Permission denied (publickey)` | Agent chuyển tiếp được nhưng key không có quyền hoặc Git host từ chối. | Kiểm tra tài khoản, key công khai đã đăng ký, quyền repo và URL SSH. |
-| `Host key verification failed` | Thiếu/sai `known_hosts` hoặc host key thay đổi. | Xác minh fingerprint từ nguồn tin cậy, cập nhật file host keys; không tắt xác minh host. |
-| Build SSH thành công trên máy cá nhân nhưng lỗi trong CI | Runner không có agent/key, network bị chặn hoặc cơ chế forwarding khác. | Xác định CI secret/SSH setup, quyền repo và hỗ trợ BuildKit trong runner. |
-| Build thành công nhưng app runtime không thấy token | Secret chỉ được cấp trong build; không có runtime secret. | Nếu app cần token khi chạy, khai báo `services.<name>.secrets` theo đúng yêu cầu; không bake token vào image. |
-| `docker compose config -q` PASS nhưng `build` FAIL | Parse Compose thành công không có nghĩa builder truy cập được registry, key hay nguồn secret. | Đọc lỗi từng bước trong `docker compose build`, phân biệt cấu hình với quyền và hạ tầng. |
+| Compose rejects `build.secrets` or `build.ssh` | Older Compose/Build Specification implementation lacking support | Check `docker compose version`, `docker compose config -q`, version docs, and consider upgrading. |
+| Dockerfile fails on `RUN --mount` | Builder/frontend lacks BuildKit Dockerfile mount support | Check `# syntax=docker/dockerfile:1`, BuildKit/Buildx, and active builder. |
+| `RUN --mount=type=secret` reports secret not provided | Missing from `build.secrets`, wrong `id`, missing source file, or builder didn't receive source | Match top-level secret name, `build.secrets`, Dockerfile `id`, host path, and read permissions. |
+| Secret file exists yet tool fails to read it | Wrong `target`, execution user lacks permission, or tool looks elsewhere | Check path/`uid`/`gid`/`mode` and `RUN` user; never print secret value. |
+| Edited secret contents yet build step does not re-run | `RUN` layer came from cache | Test `docker compose build --no-cache SERVICE` in lab; design CI cache policy. |
+| `SSH_AUTH_SOCK` empty or `ssh-add -l` lists no identities | Agent not running or authorized key not loaded | Configure agent per OS/CI; verify identities without exporting private keys. |
+| Build reports `invalid empty ssh agent socket` or missing SSH ID | Builder did not receive forwarded agent/SSH ID | Match `build.ssh` with Dockerfile `id`, agent socket, and builder capabilities. |
+| `Permission denied (publickey)` | Agent forwarded, yet key lacks access or Git host rejected it | Check account, registered public key, repo permissions, and SSH URL. |
+| `Host key verification failed` | Missing/mismatched `known_hosts` or host key changed | Verify fingerprint from trusted source and update host keys; never disable host verification. |
+| SSH build succeeds locally yet fails in CI | Runner lacks agent/key, network blocked, or forwarding differs | Check CI secret/SSH setup, repo access, and runner BuildKit support. |
+| Build succeeds yet runtime app cannot find token | Secret supplied only at build time; no runtime secret configured | If app needs token at runtime, declare `services.<name>.secrets` appropriately; never bake token into image. |
+| `docker compose config -q` passes yet `build` fails | Valid Compose parsing does not prove builder access to registries, keys, or secret files | Read step-by-step errors in `docker compose build`, separating config from permissions and infrastructure. |
 
-### Quy trình điều tra theo lớp
+### Layered Investigation Flow
 
 ~~~mermaid
 flowchart TD
-    Start["Build thất bại"] --> A{"Compose chấp nhận YAML?"}
-    A -->|Không| B["Kiểm tra build.secrets / build.ssh<br/>và Compose version"]
-    A -->|Có| C{"BuildKit hiểu RUN --mount?"}
-    C -->|Không| D["Kiểm tra Dockerfile frontend<br/>BuildKit / builder"]
-    C -->|Có| E{"Đang dùng secret hay SSH?"}
-    E -->|Secret| F["Kiểm tra source file, id, target,<br/>required, quyền đọc, cache"]
-    E -->|SSH| G["Kiểm tra agent/SSH ID,<br/>host key, quyền repo, kết nối"]
-    F --> H["Sửa nguyên nhân, build lại<br/>không in credential"]
+    Start["Build fails"] --> A{"Does Compose accept YAML?"}
+    A -->|No| B["Check build.secrets / build.ssh<br/>and Compose version"]
+    A -->|Yes| C{"Does BuildKit understand RUN --mount?"}
+    C -->|No| D["Check Dockerfile frontend<br/>BuildKit / builder"]
+    C -->|Yes| E{"Using secret or SSH?"}
+    E -->|Secret| F["Check source file, id, target,<br/>required, read permissions, cache"]
+    E -->|SSH| G["Check agent/SSH ID,<br/>host key, repo permissions, network"]
+    F --> H["Fix root cause, rebuild<br/>without printing credentials"]
     G --> H
 ~~~
 
-Thao tác xem log chi tiết có thể hữu ích:
+Viewing detailed logs can help:
 
 ~~~bash
 docker compose build --progress=plain web
 ~~~
 
-Tuy nhiên, **chỉ dùng khi log có thể được bảo vệ và Dockerfile không tự in bí mật**. Chế độ plain khiến các bước lệnh dễ quan sát hơn, không tự làm secret an toàn hay dễ lộ hơn; rủi ro nằm ở nội dung lệnh, công cụ được gọi và nơi lưu output.
+However, **use this only when logs are protected and the Dockerfile does not print secrets**. Plain mode makes command steps more visible without inherently making secrets safer or riskier; risk lies in command contents, invoked tools, and where output is stored.
 
-## 10. Lựa chọn cơ chế cho một stack nhiều container
+## 10. Choosing Mechanisms for a Multi-Container Stack
 
-Một ứng dụng có thể đồng thời cần **build secret**, **SSH forwarding** và **runtime secret**, nhưng mỗi thứ phục vụ một mục tiêu khác nhau:
+An application may simultaneously need **build secrets**, **SSH forwarding**, and **runtime secrets**, each serving a distinct purpose:
 
 ~~~yaml
 services:
@@ -567,23 +567,23 @@ secrets:
     file: ./secrets/db_root_password.txt
 ~~~
 
-Đây là **mẫu kiến trúc để phân tích**, chưa phải ứng dụng chạy độc lập: thư mục `./api` cần Dockerfile, mã nguồn và package registry phù hợp; SSH agent chỉ cần khi Dockerfile dùng `--mount=type=ssh`; MariaDB cần file mật khẩu hợp lệ. Khi áp dụng, cần kết nối `api` và `db` bằng network (Compose default network dùng được nếu không khai báo mạng khác), kiểm tra log, healthcheck và request thực tế.
+This is an **architectural pattern for analysis**, not a standalone runnable app: `./api` needs a matching Dockerfile, source code, and package registry; an SSH agent is only needed if the Dockerfile uses `--mount=type=ssh`; MariaDB needs valid password files. In practice, connect `api` and `db` via a network (Compose's default network works if none is declared) and verify logs, healthchecks, and live requests.
 
-Luồng truy cập:
+Access flows:
 
-- `npmrc` được cấp cho build của `api` qua `build.secrets`; Dockerfile phải chủ động mount và dùng nó.
-- `default` SSH ID được cấp cho build qua `build.ssh`; nếu Dockerfile không dùng SSH mount thì không cần khai báo.
-- `db_password` và `db_root_password` là **runtime secrets**. Chúng được liệt kê trong từng service cần đọc và image dùng đường dẫn `*_FILE`.
-- `db_data` là named volume giữ dữ liệu MariaDB qua lần tạo lại container; nó không phải nơi lưu hoặc vận chuyển build secrets.
-- `depends_on: condition: service_healthy` hỗ trợ đợi database healthy khi khởi tạo API; kết nối runtime vẫn cần retry nếu database mất kết nối sau này.
+- `npmrc` is passed to `api`'s build via `build.secrets`; the Dockerfile must explicitly mount and use it.
+- The `default` SSH ID is passed to the build via `build.ssh`; omit it if the Dockerfile does not use SSH mounts.
+- `db_password` and `db_root_password` are **runtime secrets**. They are listed on each service needing them, and images read the `*_FILE` paths.
+- `db_data` is a named volume persisting MariaDB data across container recreations; it does not store or transport build secrets.
+- `depends_on: condition: service_healthy` waits for the database to become healthy during API startup; runtime connections still need retry logic if the DB drops later.
 
-Trong một pipeline CI, quy trình hợp lý là: cung cấp secret/agent đúng quyền → `docker compose config -q` → `docker compose build` → `docker compose up -d --wait` nếu bản Compose hỗ trợ → chạy kiểm thử HTTP/DB → thu log khi lỗi → dọn tài nguyên đúng phạm vi. Mỗi bước có mã thoát riêng, vì vậy đừng chỉ dựa vào việc build thành công để khẳng định ứng dụng nhiều container đã hoạt động.
+In a CI pipeline, a sensible flow is: provide properly scoped secrets/agents → `docker compose config -q` → `docker compose build` → `docker compose up -d --wait` (if supported by Compose) → run HTTP/DB tests → collect logs on failure → clean up scoped resources. Each step has its own exit code, so never rely on build success alone to claim the multi-container app works.
 
-## 11. Bài thực hành kiểm tra hiểu bài
+## 11. Practice Exercises to Verify Understanding
 
-### Bài A — Mount tạm có hoạt động?
+### Exercise A — Does the Temporary Mount Work?
 
-Tạo project `build-secret-lab` ở phần 4. Chạy:
+Create the `build-secret-lab` project from Section 4. Run:
 
 ~~~bash
 docker compose config -q
@@ -593,59 +593,58 @@ docker compose ps
 curl -i http://127.0.0.1:8080/
 ~~~
 
-**Tiêu chí đạt:** Build thành công khi file secret tồn tại và không rỗng; output không chứa giá trị token; HTTP server hoạt động; runtime container không có secret chỉ được cấp lúc build.
+**Pass criteria:** Build succeeds when the secret file exists and is non-empty; output does not contain the token value; HTTP server responds; runtime container does not contain the build-only secret.
 
-### Bài B — Thiếu secret phải fail
+### Exercise B — Missing Secret Must Fail
 
-Dùng file lab với credential giả, đổi tên file `secrets/build_token.txt` thành một tên tạm (đừng làm điều này với secret production), sau đó chạy:
+Using the lab with dummy credentials, temporarily rename `secrets/build_token.txt` (never do this with production secrets), then run:
 
 ~~~bash
 docker compose build --no-cache web
 ~~~
 
-**Tiêu chí đạt:** Compose/builder báo lỗi vì không tìm thấy nguồn secret hoặc vì `required=true` không nhận được secret; không giả định build sẽ tự dùng mật khẩu từ biến môi trường. Khôi phục đúng file sau bài.
+**Pass criteria:** Compose/builder fails because the secret source is missing or `required=true` did not receive the secret; never assume the build will fall back to an environment password. Restore the file afterward.
 
-Lưu ý `--no-cache` giúp bạn không nhầm một layer lấy từ cache với việc bước mount secret vừa được thực thi thành công.
+Note that `--no-cache` prevents mistaking a cached layer hit for a successful secret mount execution.
 
-### Bài C — Chọn cơ chế cho từng tình huống
+### Exercise C — Choose the Mechanism per Scenario
 
-Giải thích lựa chọn phù hợp:
+Explain the right choice:
 
-| Tình huống | Cơ chế nên chọn |
+| Scenario | Recommended Mechanism |
 |---|---|
-| Build cần `npm ci` từ private registry với file `npmrc` | `build.secrets` + `RUN --mount=type=secret`. |
-| Build cần `git clone` qua SSH từ private repository | `build.ssh` + `RUN --mount=type=ssh`. |
-| API đang chạy cần password kết nối MariaDB | `services.api.secrets` hoặc cơ chế runtime credential phù hợp. |
-| Build chọn `NODE_ENV=production` hoặc target không bí mật | `build.args` / biến cấu hình thích hợp. |
-| Database cần giữ bản ghi sau lần tạo lại container | Named `volume`; không liên quan build secret. |
+| Build needs `npm ci` against a private registry using an `npmrc` file | `build.secrets` + `RUN --mount=type=secret`. |
+| Build needs `git clone` over SSH from a private repository | `build.ssh` + `RUN --mount=type=ssh`. |
+| Running API needs a password to connect to MariaDB | `services.api.secrets` or suitable runtime credential mechanism. |
+| Build selects `NODE_ENV=production` or a non-secret target | `build.args` / appropriate config variable. |
+| Database needs to retain records across container recreations | Named `volume`; unrelated to build secrets. |
 
-### Bài D — Phân tích lỗi SSH trong CI
+### Exercise D — Analyzing an SSH Failure in CI
 
-Giả sử trên máy phát triển đã dùng `ssh-add -l` và clone repo thành công, nhưng build ở CI báo `Permission denied (publickey)`. Hãy xác định ít nhất bốn kiểm tra cần làm: Compose/builder hỗ trợ `build.ssh`, SSH ID khớp Dockerfile, CI agent được chuyển tiếp, public key có quyền với repository. Sau đó kiểm tra `known_hosts` và quyền kết nối nếu có dấu hiệu host verification hoặc network.
+Suppose `ssh-add -l` and cloning work on a developer machine, yet CI fails with `Permission denied (publickey)`. Identify at least four checks to perform: Compose/builder `build.ssh` support, matching SSH ID in Dockerfile, CI agent forwarding, and repository permissions for the public key. Also check `known_hosts` and network connectivity if host verification or connection symptoms appear.
 
-Không đưa private key vào `compose.yaml` hoặc Dockerfile để xử lý lỗi xác thực.
+Never put private keys in `compose.yaml` or the Dockerfile to work around auth failures.
 
-### Bài E — Thiết kế kiểm soát rò rỉ
+### Exercise E — Designing Leak Prevention
 
-Hãy review một Dockerfile có đoạn:
+Review a Dockerfile snippet:
 
 ~~~dockerfile
 ARG TOKEN
 RUN curl -H "Authorization: Bearer $TOKEN" https://private.example.invalid/archive -o /tmp/archive
 ~~~
 
-Chỉ ra các vị trí token có thể bị lộ (arg, metadata, logs, cách dùng command) và phác thảo cách thay bằng mount file secret ở một bước `RUN`, nơi công cụ tải file đọc credential an toàn theo khả năng hỗ trợ. Đảm bảo token không được in hoặc lưu vào artifact; không cần cố truy cập domain `example.invalid` vì đây là ví dụ minh họa.
+Identify where the token can leak (arg, metadata, logs, command invocation) and outline how to replace it with a secret mount in `RUN` where the downloader reads credentials securely as supported. Ensure the token is never printed or saved in artifacts; do not attempt to reach `example.invalid` as it is purely illustrative.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `build.args` không nên dùng để truyền password hoặc token truy cập private registry?
-2. Trong Compose, vì sao chỉ khai báo `secrets: {build_token: ...}` ở cấp cao chưa đủ để Dockerfile `RUN --mount=type=secret` nhận được secret?
-3. Vì sao secret mount không tự xuất hiện trong image cuối? Điều gì vẫn có thể khiến secret bị lộ?
-4. `RUN --mount=type=ssh` cần những điều kiện nào bên ngoài Dockerfile để hoạt động với private Git?
-5. Vì sao cần xác minh `known_hosts` thay vì bỏ kiểm tra host key khi SSH báo lỗi?
-6. Vì sao thay đổi nội dung file secret đôi khi không khiến bước `RUN` chạy lại?
-7. Khi nào phải dùng `services.<name>.secrets` dù đã có `build.secrets`?
-8. Sau khi image build thành công, cần kiểm tra thêm gì để xác nhận stack nhiều container, network, volume và healthcheck hoạt động đúng?
+1. Why should `build.args` never pass passwords or private registry tokens, even though `ARG` differs from runtime `ENV`?
+2. In Compose, why is declaring top-level `secrets: {build_token: ...}` alone insufficient for `RUN --mount=type=secret` in a Dockerfile to receive the secret?
+3. Why don't secret mounts automatically persist in the final image? What could still leak a secret?
+4. What prerequisites outside the Dockerfile must be satisfied for `RUN --mount=type=ssh` to work with private Git?
+5. Why should you verify `known_hosts` rather than disabling host key checking when SSH fails?
+6. Why might editing a secret file sometimes fail to re-run the `RUN` step?
+7. When must you use `services.<name>.secrets` even when `build.secrets` is already configured?
+8. After an image builds cleanly, what else must be verified to confirm the multi-container stack, network, volume, and healthcheck work properly?
 
-**Ghi nhớ:** `build.secrets` đưa file bí mật đến những bước `RUN --mount=type=secret` cần nó; `build.ssh` cấp xác thực SSH tạm cho `RUN --mount=type=ssh` khi builder hỗ trợ. Cả hai phục vụ **build time**, không tự cấp credential cho container đang chạy. Kiểm tra năng lực BuildKit/Compose, bảo vệ secret nguồn và log, kiểm soát kết quả build, rồi xác minh ứng dụng bằng healthcheck và request thực tế.
-
+**Key takeaway:** `build.secrets` supplies secret files to `RUN --mount=type=secret` steps that need them; `build.ssh` provides temporary SSH auth to `RUN --mount=type=ssh` where supported by the builder. Both serve **build time** and never automatically grant credentials to running containers. Verify BuildKit/Compose capabilities, protect source secrets and logs, audit build outputs, and then validate the application with healthchecks and live requests.

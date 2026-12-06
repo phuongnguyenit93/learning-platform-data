@@ -1,39 +1,39 @@
-# Phối hợp begin, commit và rollback có xử lý lỗi
+# Coordinating begin, commit, and rollback with Error Handling
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Giao dịch
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Transactions
 
-Một thao tác JPA không chỉ cần “gọi `persist()` để lưu dữ liệu”. Với các use case tạo, sửa hoặc xóa dữ liệu, ứng dụng cần xác định **khi nào bắt đầu giao dịch**, **điều kiện nào cho phép commit**, **lỗi nào buộc rollback**, và **tài nguyên nào phải được giải phóng dù xử lý thành công hay thất bại**.
+A JPA operation is not just "calling `persist()` to save data." For create, update, or delete use cases, the application must determine **when to start a transaction**, **what conditions allow committing**, **which errors force a rollback**, and **which resources must be released whether processing succeeds or fails**.
 
-Hãy xét nghiệp vụ chuyển tiền giữa hai tài khoản. Nếu đã trừ tiền ở tài khoản nguồn nhưng không cộng được tiền vào tài khoản đích, hệ thống phải tránh trạng thái chỉ một nửa nghiệp vụ được xác nhận. Transaction cho phép nhóm các thao tác database trong một đơn vị nguyên tử. Tuy nhiên, chương trình chỉ an toàn khi phối hợp đúng các lệnh `begin()`, `commit()` và `rollback()`; đồng thời phải xử lý các lỗi xảy ra ở **bất kỳ bước nào**, kể cả khi flush hoặc chính thao tác commit thất bại.
+Consider a money transfer between two accounts. If money has been debited from the source account yet cannot be credited to the destination account, the system must avoid a state where only half of the business operation is confirmed. A transaction groups database operations into an atomic unit. However, the program is only safe when `begin()`, `commit()`, and `rollback()` are properly coordinated, and errors occurring at **any step**—including during flush or the commit operation itself—are handled.
 
-Bài này dùng **Jakarta Persistence (JPA)** làm ngữ cảnh chính, phân biệt hai cách quản lý giao dịch thường gặp:
+This lesson uses **Jakarta Persistence (JPA)** as the primary context and distinguishes two common transaction management approaches:
 
-- **`RESOURCE_LOCAL`:** ứng dụng điều khiển `EntityTransaction` bằng `begin()`, `commit()` và `rollback()`.
-- **JTA/container hoặc Spring:** transaction manager điều khiển giao dịch, code nghiệp vụ thường dùng `@Transactional` thay vì thao tác trực tiếp trên `EntityTransaction`.
+- **`RESOURCE_LOCAL`:** the application controls `EntityTransaction` via `begin()`, `commit()`, and `rollback()`.
+- **JTA/container or Spring:** a transaction manager controls the transaction; business code typically uses `@Transactional` instead of operating directly on `EntityTransaction`.
 
-Trọng tâm là **quy trình điều khiển giao dịch với xử lý lỗi đúng**, không chỉ là cú pháp ba phương thức.
+The focus is on **the transaction control workflow with proper error handling**, not just the syntax of the three methods.
 
 ---
 
-## 1. Kết quả cần đạt
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò riêng của `begin()`, `flush()`, `commit()`, `rollback()` và `EntityManager.close()`.
-2. Viết một khối `try/catch/finally` đúng cho giao dịch JPA `RESOURCE_LOCAL`.
-3. Chỉ rollback khi transaction còn active, không gọi rollback một cách mù quáng sau commit.
-4. Giữ lại **lỗi gốc** nếu thao tác rollback hoặc đóng tài nguyên cũng phát sinh lỗi.
-5. Phân biệt exception xảy ra trước `begin`, khi xử lý nghiệp vụ, tại `flush`, tại `commit` và tại `close`.
-6. Biết vì sao `commit()` có thể tự kích hoạt flush, và vì sao SQL đã được phát không đồng nghĩa dữ liệu đã commit.
-7. Xử lý đúng transaction đã bị đánh dấu **rollback-only**.
-8. Phân biệt giao dịch `RESOURCE_LOCAL` với JTA, Spring `@Transactional` và chính sách rollback theo loại exception.
-9. Nhận biết các rủi ro như nuốt exception, retry trong cùng persistence context, commit không rõ kết quả, optimistic locking và tác động ngoài database.
-10. Thiết kế bài thực hành có thể chứng minh tính nguyên tử của nhiều thao tác ghi.
+1. Explain the distinct roles of `begin()`, `flush()`, `commit()`, `rollback()`, and `EntityManager.close()`.
+2. Write a proper `try/catch/finally` block for a JPA `RESOURCE_LOCAL` transaction.
+3. Roll back only while the transaction is still active, never blindly calling rollback after commit.
+4. Preserve the **original error** if rollback or resource closing also throws an error.
+5. Distinguish exceptions occurring before `begin`, during business processing, at `flush`, at `commit`, and at `close`.
+6. Understand why `commit()` can automatically trigger flush, and why emitted SQL does not mean data is committed.
+7. Properly handle a transaction marked **rollback-only**.
+8. Distinguish `RESOURCE_LOCAL` transactions from JTA, Spring `@Transactional`, and exception-based rollback policies.
+9. Recognize risks such as swallowing exceptions, retrying in the same persistence context, ambiguous commit outcomes, optimistic locking, and effects outside the database.
+10. Design hands-on exercises that prove the atomicity of multiple write operations.
 
-## 2. Vì sao ba lệnh này phải được phối hợp?
+## 2. Why Must These Three Commands Be Coordinated?
 
-Một transaction database có thể được hình dung như sau:
+A database transaction can be pictured as follows:
 
 ```text
           begin()
@@ -41,72 +41,72 @@ Một transaction database có thể được hình dung như sau:
              v
      Transaction ACTIVE
              |
-       đọc / ghi entity
+       read / write entities
        persist / remove
-       thay đổi managed fields
+       modify managed fields
              |
-             +-- thành công ----> commit()
+             +-- success --------> commit()
              |                        |
              |                        +-- COMMITTED
              |                        |
-             |                        +-- commit thất bại
-             |                              -> xử lý lỗi và trạng thái TX
+             |                        +-- commit fails
+             |                              -> handle error and TX state
              |
-             +-- thất bại -----> rollback()
+             +-- failure --------> rollback()
                                       |
                                       +-- ROLLED BACK
 ```
 
-### 2.1. begin(): bắt đầu một đơn vị công việc
+### 2.1. begin(): Starting a Unit of Work
 
-Với `EntityTransaction`:
+With `EntityTransaction`:
 
 ```java
-EntityTransaction tx = em.getTransaction();
+EntityTransaction tx = entityManager.getTransaction();
 tx.begin();
 ```
 
-`begin()` làm transaction bắt đầu ở phạm vi mà `EntityTransaction` quản lý. Nó **không tự thực hiện một thao tác lưu entity**, không tự INSERT và không bảo đảm mọi tác động ngoài database sẽ được rollback.
+`begin()` starts the transaction within the scope managed by `EntityTransaction`. It **does not itself save an entity**, does not emit an INSERT on its own, and does not guarantee all side effects outside the database will be rolled back.
 
-Nếu transaction đã active, gọi `begin()` thêm lần nữa không phải cách tạo “transaction lồng nhau”; API có thể báo lỗi. Muốn làm việc với nested savepoint hoặc transaction propagation, phải dùng cơ chế transaction manager/database hỗ trợ rõ ràng.
+If a transaction is already active, calling `begin()` again is not how you create a "nested transaction"; the API may throw an error. If you need nested savepoints or transaction propagation, you must use mechanisms explicitly supported by the transaction manager/database.
 
-### 2.2. commit(): xác nhận những thay đổi của giao dịch
+### 2.2. commit(): Confirming Transaction Changes
 
 ```java
 tx.commit();
 ```
 
-Khi commit thành công, những thay đổi database thuộc transaction được xác nhận theo quy tắc isolation/durability của hệ quản trị cơ sở dữ liệu. Trước commit, provider thường sẽ đồng bộ những thay đổi còn pending của persistence context bằng flush.
+When commit succeeds, database changes belonging to the transaction are confirmed according to the DBMS's isolation/durability rules. Before commit, the provider will normally synchronize pending changes from the persistence context via flush.
 
-**Commit không phải thao tác đóng EntityManager.** Một EntityManager do ứng dụng tạo vẫn có thể mở sau commit. Việc các entity còn managed hay detached phụ thuộc scope của persistence context và thao tác quản lý tiếp theo.
+**Commit does not close the EntityManager.** An application-created EntityManager can remain open after commit. Whether entities stay managed or become detached depends on the persistence context scope and subsequent management operations.
 
-### 2.3. rollback(): hủy những thay đổi chưa commit
+### 2.3. rollback(): Discarding Uncommitted Changes
 
 ```java
 tx.rollback();
 ```
 
-Rollback nhằm hủy các thao tác database chưa được commit trong transaction hiện tại. Nó không:
+Rollback is intended to discard uncommitted database operations in the current transaction. It does not:
 
-- Hủy một transaction khác đã commit trước đó.
-- Xóa các email đã gửi, HTTP request đã gọi hoặc file đã ghi ra ngoài database.
-- Hoàn tác tất cả mutation của object Java trong bộ nhớ.
-- Đảm bảo object/entity trong persistence context cũ có thể tiếp tục dùng an toàn ngay sau lỗi.
+- Undo another transaction that already committed earlier.
+- Delete already sent emails, already executed HTTP requests, or files already written outside the database.
+- Revert all in-memory mutations of Java objects.
+- Guarantee that objects/entities in the old persistence context can safely continue to be used right after an error.
 
-Một giao dịch bị lỗi cần **rollback đúng lúc**, sau đó thường kết thúc unit of work và tải lại dữ liệu trong context mới nếu muốn tiếp tục.
+A failed transaction needs **timely rollback**, followed normally by ending the unit of work and reloading data in a fresh context if continuing.
 
-## 3. Phân biệt flush, commit và close
+## 3. Distinguishing flush, commit, and close
 
-Đây là ba mốc thường bị nhầm:
+These are three milestones that are often confused:
 
-| Thao tác | Nhiệm vụ | Có xác nhận dữ liệu bền vững? | Có tự kết thúc EntityManager? |
+| Operation | Responsibility | Confirms Durable Data? | Automatically Closes EntityManager? |
 |---|---|---|---|
-| `em.flush()` | Đồng bộ các thay đổi pending từ persistence context vào database trong transaction | **Không**; rollback vẫn có thể hủy | Không |
-| `tx.commit()` | Kết thúc transaction bằng cách xác nhận; có thể kích hoạt flush | **Có**, nếu commit thành công | Không mặc nhiên |
-| `tx.rollback()` | Kết thúc transaction bằng cách hủy thay đổi chưa commit | Không | Không mặc nhiên |
-| `em.close()` | Giải phóng EntityManager do ứng dụng quản lý và kết thúc context của nó theo lifecycle thích hợp | **Không phải commit** | Có |
+| `em.flush()` | Synchronizes pending changes from the persistence context to the database inside the transaction | **No**; rollback can still undo it | No |
+| `tx.commit()` | Ends the transaction by confirming; may trigger flush | **Yes**, if commit succeeds | Not by default |
+| `tx.rollback()` | Ends the transaction by discarding uncommitted changes | No | Not by default |
+| `em.close()` | Releases an application-managed EntityManager and ends its context per appropriate lifecycle | **Not a commit** | Yes |
 
-Một timeline thường gặp:
+A common timeline:
 
 ```text
 tx.begin()
@@ -115,25 +115,25 @@ tx.begin()
     | order.addLine(...)
     | customer.rename(...)
     |
-    | em.flush()           <- có thể phát INSERT/UPDATE/DELETE
-    |                        nhưng transaction vẫn chưa commit
+    | em.flush()           <- may emit INSERT/UPDATE/DELETE
+    |                        yet transaction is still uncommitted
     |
-    | tx.commit()          <- xác nhận nếu thành công
+    | tx.commit()          <- confirms if successful
     |
-em.close()                 <- giải phóng EM
+em.close()                 <- releases EM
 ```
 
-SQL có thể xảy ra **sớm hơn** flush hoặc commit, chẳng hạn `GenerationType.IDENTITY` đôi khi khiến provider INSERT để lấy generated ID. Mặt khác, một thay đổi trên managed entity có thể chỉ nằm trong bộ nhớ cho đến flush. Do đó, **đừng coi thời điểm nhìn thấy SQL là ranh giới commit**.
+SQL may execute **earlier** than flush or commit—for example, `GenerationType.IDENTITY` sometimes forces the provider to INSERT to obtain the generated ID. On the other hand, a change on a managed entity may stay only in memory until flush. Therefore, **do not treat the moment SQL becomes visible as the commit boundary**.
 
 ---
 
-## 4. Điều kiện tiên quyết: xác định loại transaction
+## 4. Prerequisite: Identify the Transaction Type
 
-Trước khi viết code, cần biết ai quản lý transaction.
+Before writing code, you must know who manages the transaction.
 
-### 4.1. RESOURCE_LOCAL với EntityTransaction
+### 4.1. RESOURCE_LOCAL with EntityTransaction
 
-Trong ứng dụng Java SE hoặc cấu hình `RESOURCE_LOCAL`:
+In a Java SE application or `RESOURCE_LOCAL` configuration:
 
 ```java
 EntityManagerFactory emf =
@@ -145,7 +145,7 @@ EntityTransaction tx = em.getTransaction();
 tx.begin();
 
 try {
-    // Các thao tác tạo/sửa/xóa database.
+    // Database create/update/delete operations.
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -157,46 +157,46 @@ try {
 }
 ```
 
-Đây là mô hình mà ứng dụng điều khiển begin/commit/rollback trực tiếp. Đoạn trên minh họa ý tưởng ban đầu; những phần sau sẽ viết mẫu chắc chắn hơn để xử lý **lỗi ở `begin`, rollback và close**.
+This is the model where the application controls begin/commit/rollback directly. The snippet above illustrates the basic idea; later sections show a more robust pattern handling **errors in `begin`, rollback, and close**.
 
-### 4.2. JTA/container-managed transaction
+### 4.2. JTA/Container-Managed Transaction
 
-Với một EntityManager tham gia JTA transaction do container quản lý:
+With an EntityManager participating in a container-managed JTA transaction:
 
 ```java
 @PersistenceContext
 private EntityManager em;
 ```
 
-Ứng dụng thường để container điều khiển transaction bằng cơ chế transactional service/EJB/Jakarta Transactions. Không gọi:
+The application typically lets the container control transactions via transactional services/EJB/Jakarta Transactions. Do not call:
 
 ```java
 em.getTransaction().begin();
 ```
 
-trên JTA EntityManager rồi kỳ vọng nó hoạt động như `RESOURCE_LOCAL`. `EntityManager.getTransaction()` không phải API để tự điều khiển JTA-managed EntityManager; việc dùng sai thường dẫn đến exception.
+on a JTA EntityManager expecting it to behave like `RESOURCE_LOCAL`. `EntityManager.getTransaction()` is not the API for manually controlling a JTA-managed EntityManager; misusing it usually throws an exception.
 
 ### 4.3. Spring @Transactional
 
-Với Spring:
+With Spring:
 
 ```java
 @Transactional
 public void createOrder(CreateOrderCommand command) {
-    // Thực hiện nghiệp vụ.
-    // Transaction manager xử lý begin/commit/rollback.
+    // Perform business logic.
+    // Transaction manager handles begin/commit/rollback.
 }
 ```
 
-Spring AOP/transaction manager điều khiển transaction khi lời gọi đi qua cơ chế interceptor phù hợp. Không tự gọi `em.getTransaction().begin()` trong một phương thức Spring `@Transactional` thông thường.
+Spring AOP/transaction manager controls the transaction when the call goes through the appropriate interceptor mechanism. Do not manually call `em.getTransaction().begin()` inside a normal Spring `@Transactional` method.
 
-**Quy tắc chọn đúng API:** `EntityTransaction` dành cho resource-local transaction; JTA/Spring sử dụng transaction manager tương ứng. Phần tiếp theo bắt đầu từ `RESOURCE_LOCAL` để nhìn rõ từng bước, sau đó chuyển sang cách áp dụng với framework.
+**Rule for picking the right API:** `EntityTransaction` is for resource-local transactions; JTA/Spring use their respective transaction managers. The next sections start with `RESOURCE_LOCAL` to make every step visible, then move to framework usage.
 
 ---
 
-## 5. Mẫu giao dịch RESOURCE_LOCAL tối thiểu, có rollback khi lỗi
+## 5. Minimal RESOURCE_LOCAL Transaction Pattern with Rollback on Error
 
-Đây là cấu trúc nên nắm vững trước tiên:
+This is the structure to master first:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -206,8 +206,8 @@ try {
     tx.begin();
 
     try {
-        // Đọc managed entities, kiểm tra invariant,
-        // thực hiện các thay đổi thuộc một nghiệp vụ.
+        // Read managed entities, check invariants,
+        // perform changes belonging to one business operation.
         performBusinessOperation(em);
 
         tx.commit();
@@ -223,23 +223,23 @@ try {
 }
 ```
 
-Luồng:
+Flow:
 
-1. Tạo `EntityManager`.
-2. Lấy `EntityTransaction`.
-3. Gọi `begin()`.
-4. Thực hiện **tất cả thao tác database cần nguyên tử**.
-5. Nếu không có lỗi, gọi `commit()`.
-6. Nếu có `RuntimeException`, rollback khi transaction còn active rồi ném lại lỗi.
-7. Dù thành công hay thất bại, đóng EntityManager do ứng dụng tạo.
+1. Create `EntityManager`.
+2. Obtain `EntityTransaction`.
+3. Call `begin()`.
+4. Perform **all database operations that must be atomic**.
+5. If there are no errors, call `commit()`.
+6. On `RuntimeException`, roll back if the transaction is still active and rethrow the error.
+7. Whether successful or failed, close the application-created EntityManager.
 
-### 5.1. Vì sao phải có finally?
+### 5.1. Why Must There Be a finally Block?
 
-Nếu code phát sinh lỗi ở `find`, `persist`, query, `flush` hoặc `commit`, câu lệnh close đặt cuối phương thức thông thường có thể không được thực thi. `finally` giúp giải phóng tài nguyên theo kiểm soát rõ ràng.
+If code raises an error during `find`, `persist`, query, `flush`, or `commit`, a close statement placed at the end of a regular method might not execute. `finally` ensures resources are released in a clearly controlled manner.
 
-`EntityManagerFactory` thường tồn tại ở lifecycle ứng dụng; không nên đóng EMF mỗi lần thực hiện một nghiệp vụ. `EntityManager` lại thường ngắn hơn, theo unit of work.
+`EntityManagerFactory` normally lives for the application's lifecycle; do not close the EMF on every business operation. `EntityManager`, by contrast, is typically shorter-lived, scoped to a unit of work.
 
-### 5.2. Vì sao ném lại exception?
+### 5.2. Why Rethrow the Exception?
 
 ```java
 catch (RuntimeException failure) {
@@ -251,28 +251,28 @@ catch (RuntimeException failure) {
 }
 ```
 
-Ném lại cho phép tầng gọi biết nghiệp vụ **thất bại**. Nếu chỉ rollback rồi im lặng trả kết quả thành công, API có thể báo một đơn hàng đã tạo dù database không lưu.
+Rethrowing lets the caller know the business operation **failed**. If you only roll back and silently return success, an API might report an order was created even though the database saved nothing.
 
-Có thể chuyển exception persistence thành domain/application exception phù hợp, nhưng phải giữ nguyên sự thật rằng transaction thất bại và có logging/cause để điều tra.
+You can translate persistence exceptions into appropriate domain/application exceptions, but you must preserve the fact that the transaction failed and retain logging/cause for investigation.
 
-### 5.3. Tại sao chỉ rollback khi tx.isActive()?
+### 5.3. Why Only Roll Back When tx.isActive()?
 
-Có nhiều điểm lỗi:
+There are multiple failure points:
 
-- `tx.begin()` có thể lỗi trước khi transaction active.
-- `tx.commit()` có thể thành công và kết thúc transaction.
-- `tx.commit()` có thể thất bại, một số trường hợp transaction đã kết thúc/rollback.
-- `tx.rollback()` chỉ có ý nghĩa khi còn transaction cần rollback.
+- `tx.begin()` can fail before the transaction becomes active.
+- `tx.commit()` can succeed and end the transaction.
+- `tx.commit()` can fail, in some cases leaving the transaction already ended/rolled back.
+- `tx.rollback()` only makes sense while a transaction still needs rolling back.
 
-Gọi rollback không điều kiện có thể ném thêm lỗi, che mất nguyên nhân ban đầu. Kiểm tra `isActive()` giúp giảm rủi ro này, nhưng bản thân việc kiểm tra trạng thái cũng có thể ném exception trong một số tình huống lỗi bất thường. Mẫu vững hơn ở phần tiếp theo xử lý cả trường hợp đó.
+Calling rollback unconditionally can throw another exception, masking the original root cause. Checking `isActive()` reduces this risk, though checking status itself can also throw an exception in certain abnormal failure situations. The stronger pattern in the next section handles that case as well.
 
 ---
 
-## 6. Mẫu chắc chắn hơn: bảo toàn lỗi gốc khi rollback cũng thất bại
+## 6. Stronger Pattern: Preserving the Original Error When Rollback Also Fails
 
-Một vấn đề thực tế: `performBusinessOperation` ném exception **A**, nhưng `rollback` lại ném exception **B** vì connection gặp sự cố. Nếu cứ gọi rollback trong catch mà không xử lý B, log có thể chỉ còn B và che mất A.
+A real-world problem: `performBusinessOperation` throws exception **A**, and then `rollback` throws exception **B** because the connection failed. If you just call rollback in catch without handling B, logs may only show B and lose A.
 
-Java hỗ trợ `Throwable.addSuppressed` để giữ lại những lỗi phát sinh trong quá trình cleanup.
+Java supports `Throwable.addSuppressed` to retain errors thrown during cleanup.
 
 ```java
 import jakarta.persistence.EntityTransaction;
@@ -291,13 +291,13 @@ private static void rollbackIfActive(
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 try {
     tx.begin();
 
-    // Các thao tác nghiệp vụ...
+    // Business operations...
     tx.commit();
 } catch (RuntimeException | Error failure) {
     rollbackIfActive(tx, failure);
@@ -305,19 +305,19 @@ try {
 }
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `RuntimeException` bao gồm nhiều lỗi thường gặp từ JPA.
-- `Error` được ném lại sau khi cố rollback; không bị nuốt im lặng.
-- Nếu `rollback()` hoặc `isActive()` ném `RuntimeException`, lỗi đó được thêm vào `failure.getSuppressed()`.
-- **Lỗi gốc** vẫn là exception chính đi tới tầng gọi.
-- Không biến lỗi rollback thành tín hiệu “mọi thứ đã được hoàn tác”: nếu rollback thất bại, trạng thái transaction/resource có thể không xác định và cần ngừng sử dụng unit of work đó.
+- `RuntimeException` covers most common JPA errors.
+- `Error` is rethrown after attempting rollback; it is not silently swallowed.
+- If `rollback()` or `isActive()` throws a `RuntimeException`, that error is added to `failure.getSuppressed()`.
+- **The original error** remains the primary exception reaching the caller.
+- Do not turn a rollback error into a signal that "everything was undone": if rollback fails, transaction/resource state may be indeterminate and that unit of work must no longer be used.
 
-Trong Java, một số lỗi cực đoan như JVM termination hoặc mất process không thể được `try/catch/finally` bảo đảm dọn dẹp. Độ bền dữ liệu và recovery khi process chết vẫn thuộc database/transaction manager cùng kiến trúc hệ thống.
+In Java, extreme failures such as JVM termination or process crashes cannot be guaranteed cleanup by `try/catch/finally`. Data durability and recovery on process death remain the responsibility of the database/transaction manager and overall system architecture.
 
-### 6.1. Đặt begin() bên trong vùng catch
+### 6.1. Put begin() Inside the try/catch Scope
 
-So sánh hai vị trí:
+Compare two placements:
 
 ```java
 tx.begin();
@@ -330,7 +330,7 @@ try {
 }
 ```
 
-Nếu `begin()` thất bại, catch trên **không chạy**, vì begin nằm ngoài vùng try đó. Một cách rõ hơn:
+If `begin()` fails, the catch above **does not run**, because begin is outside that try block. A clearer approach:
 
 ```java
 try {
@@ -343,29 +343,29 @@ try {
 }
 ```
 
-Khi đó lỗi bắt đầu transaction cũng đi qua cơ chế ghi nhận/cố rollback phù hợp. Trong mọi trường hợp, `em.close()` vẫn cần được tổ chức ở `finally`.
+Then failures starting the transaction also go through appropriate logging/rollback attempts. In all cases, `em.close()` still needs to be placed in `finally`.
 
-### 6.2. Nếu close cũng thất bại?
+### 6.2. What If close() Also Fails?
 
-Mẫu:
+The pattern:
 
 ```java
 try {
-    // Giao dịch...
+    // Transaction...
 } finally {
     em.close();
 }
 ```
 
-đủ tốt cho nhiều chương trình. Nhưng nếu phần try đã ném lỗi A và `close()` cũng ném lỗi B, Java có thể để B che A.
+is good enough for many programs. However, if the try block already threw error A and `close()` also throws error B, Java may let B mask A.
 
-Với code hạ tầng yêu cầu bảo toàn đầy đủ lỗi, có thể lưu nguyên nhân chính và gắn lỗi close thành suppressed:
+For infrastructure code requiring full error preservation, you can store the primary cause and attach close errors as suppressed:
 
 ```java
 Throwable primaryFailure = null;
 
 try {
-    // Giao dịch...
+    // Transaction...
 } catch (RuntimeException | Error failure) {
     primaryFailure = failure;
     throw failure;
@@ -382,13 +382,13 @@ try {
 }
 ```
 
-**Quan trọng:** exception khi close **sau commit thành công** là lỗi cleanup, không có nghĩa transaction đã rollback. Nếu API phân loại tất cả exception là “chưa tạo dữ liệu”, nó có thể retry và vô tình tạo trùng. Khi thiết kế API production, cần phân biệt **outcome của transaction** với **outcome của cleanup**.
+**Important:** an exception during close **after a successful commit** is a cleanup error, not proof that the transaction rolled back. If an API classifies every exception as "data was not created", it might retry and accidentally create duplicates. When designing production APIs, distinguish **transaction outcome** from **cleanup outcome**.
 
 ---
 
-## 7. Viết một TransactionRunner tái sử dụng được
+## 7. Writing a Reusable TransactionRunner
 
-Đối với ứng dụng Java SE nhỏ, có thể gom boilerplate transaction vào một helper, để business function chỉ tập trung vào thay đổi dữ liệu.
+For small Java SE applications, transaction boilerplate can be extracted into a helper so business functions focus solely on data changes.
 
 ```java
 package demo.persistence;
@@ -460,11 +460,11 @@ public final class TransactionRunner {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 Long savedId = TransactionRunner.execute(emf, em -> {
-    Customer customer = new Customer("Công ty An");
+    Customer customer = new Customer("An Company");
 
     em.persist(customer);
 
@@ -472,40 +472,40 @@ Long savedId = TransactionRunner.execute(emf, em -> {
 });
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Function nhận một `EntityManager` **đã có transaction active**.
-- TransactionRunner chỉ trả kết quả bình thường khi `commit()` không báo lỗi.
-- Lỗi trong Function hoặc ở `commit()` đi qua quy trình rollback nếu transaction còn active.
-- Lỗi rollback/close không che lỗi gốc.
-- Dù lỗi, EntityManager do helper tạo được cố gắng đóng.
-- Không dùng chung EntityManager cho nhiều thread.
-- Helper không tự retry: retry phải xét **nghiệp vụ và loại lỗi**.
+- The Function receives an `EntityManager` **that already has an active transaction**.
+- TransactionRunner returns normally only when `commit()` reports no error.
+- Errors inside the Function or at `commit()` go through the rollback flow if the transaction is still active.
+- Rollback/close errors do not mask the original error.
+- Even on error, the EntityManager created by the helper is attempted to be closed.
+- Do not share an EntityManager across multiple threads.
+- The helper does not auto-retry: retries must consider **business logic and error type**.
 
-**Giới hạn quan trọng:** `Function<EntityManager,T>` chỉ cho phép ném unchecked exception trực tiếp. Nếu nghiệp vụ cần checked exception, hãy thiết kế functional interface riêng có `throws` và chiến lược catch/rollback rõ ràng. Đừng chuyển mọi checked exception thành unchecked mà không giữ cause.
+**Important limitation:** `Function<EntityManager,T>` only allows throwing unchecked exceptions directly. If business logic needs checked exceptions, design a custom functional interface with `throws` and an explicit catch/rollback strategy. Do not convert every checked exception into an unchecked one without preserving the cause.
 
-### 7.1. TransactionRunner có phù hợp với Spring không?
+### 7.1. Is TransactionRunner Suitable for Spring?
 
-Không nên sử dụng helper `RESOURCE_LOCAL` này trong một ứng dụng Spring mà EntityManager do `JpaTransactionManager`/JTA quản lý. Spring đã cung cấp cơ chế transaction boundary và propagation; điều khiển thêm một `EntityTransaction` thủ công có thể xung đột.
+Do not use this `RESOURCE_LOCAL` helper in a Spring application where EntityManager is managed by `JpaTransactionManager`/JTA. Spring already provides transaction boundaries and propagation mechanisms; manually controlling an `EntityTransaction` alongside it can conflict.
 
-Trong Spring, nên dùng service `@Transactional` hoặc `TransactionTemplate` phù hợp, không tự tạo một “transaction runner” bên cạnh transaction manager trừ khi có kiến trúc yêu cầu rõ ràng.
+In Spring, use a `@Transactional` service or `TransactionTemplate` as appropriate, rather than creating a separate "transaction runner" alongside the transaction manager unless a clear architectural requirement demands it.
 
-### 7.2. Không giữ entity managed bên ngoài helper với giả định còn managed
+### 7.2. Do Not Keep Entities Outside the Helper Assuming They Stay Managed
 
-`TransactionRunner.execute` đóng EM trước khi trả quyền điều khiển về caller. Vì vậy entity được trả ra từ Function có thể trở thành **detached** sau khi helper kết thúc.
+`TransactionRunner.execute` closes the EM before returning control to the caller. Therefore, an entity returned from the Function can become **detached** once the helper finishes.
 
-Ví dụ:
+Example:
 
 ```java
 Customer returned = TransactionRunner.execute(emf, em ->
     em.find(Customer.class, customerId)
 );
 
-// returned không còn thuộc EntityManager đã bị đóng.
-returned.rename("Tên mới"); // Chỉ sửa object detached.
+// returned no longer belongs to the closed EntityManager.
+returned.rename("New Name"); // Only modifies a detached object.
 ```
 
-Khi API chỉ cần dữ liệu đọc, nên trả DTO thay vì entity JPA:
+When an API only needs read data, return a DTO instead of a JPA entity:
 
 ```java
 record CustomerView(Long id, String name) {}
@@ -524,24 +524,24 @@ CustomerView view = TransactionRunner.execute(emf, em -> {
 });
 ```
 
-Đây là ví dụ về ranh giới persistence; với read-only query đơn giản, không phải mọi môi trường đều bắt buộc một resource-local transaction cho `find()`, nhưng transaction rõ ràng có thể hữu ích khi unit of work cần consistency.
+This illustrates a persistence boundary; for simple read-only queries, not every environment strictly requires a resource-local transaction for `find()`, though an explicit transaction can be useful when the unit of work needs consistency.
 
 ---
 
-## 8. Ví dụ nghiệp vụ hoàn chỉnh: chuyển tiền giữa hai tài khoản
+## 8. Complete Business Example: Transferring Money Between Two Accounts
 
-Một ví dụ dễ thấy tính nguyên tử là chuyển tiền.
+An easy example to see atomicity is a money transfer.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Tài khoản nguồn và đích phải tồn tại và khác nhau.
-- Số tiền chuyển phải dương.
-- Không cho chuyển nhiều hơn số dư.
-- Nếu bất kỳ bước nào thất bại, transaction không được xác nhận một phần.
-- Nếu hai request đồng thời sửa cùng tài khoản, cần cơ chế phát hiện hoặc điều khiển xung đột.
-- Cả hai row phải được xử lý trong một transaction database phù hợp.
+- Source and destination accounts must exist and be distinct.
+- Transfer amount must be positive.
+- Do not allow transferring more than the balance.
+- If any step fails, the transaction must not partially confirm.
+- If two requests modify the same account concurrently, a mechanism is needed to detect or control conflicts.
+- Both rows must be processed in an appropriate database transaction.
 
-### 8.1. Entity BankAccount
+### 8.1. The BankAccount Entity
 
 ```java
 package demo.domain;
@@ -629,14 +629,14 @@ public class BankAccount {
 }
 ```
 
-Tại sao dùng `BigDecimal`?
+Why use `BigDecimal`?
 
-- Tiền tệ không nên được mô hình hóa bằng `double`/`float` nếu cần tính toán chính xác theo thang số thập phân.
-- `@Column(precision=19, scale=2)` chỉ định metadata cột tiền trong ví dụ.
-- Nghiệp vụ thực tế còn cần quản lý currency, rounding policy, ledger/audit và những quy tắc kế toán khác.
-- `@Version` giúp optimistic locking trong một số tình huống concurrent update, nhưng **không thay thế** kiểm soát giao dịch và các ràng buộc nghiệp vụ.
+- Money should not be modeled with `double`/`float` when exact decimal-scale arithmetic is required.
+- `@Column(precision=19, scale=2)` specifies the monetary column metadata in the example.
+- Real-world business systems also need currency management, rounding policies, ledger/audit records, and other accounting rules.
+- `@Version` aids optimistic locking in certain concurrent-update situations, but **does not replace** transaction control and business constraints.
 
-### 8.2. Schema minh họa
+### 8.2. Illustrative Schema
 
 ```sql
 CREATE TABLE bank_accounts (
@@ -648,9 +648,9 @@ CREATE TABLE bank_accounts (
 );
 ```
 
-Cú pháp IDENTITY phụ thuộc database. Constraint `CHECK (balance >= 0)` là lớp bảo vệ cuối cùng cho invariant không âm, nhưng không tự giải quyết tất cả tình huống đồng thời hoặc ledger nhiều bên.
+IDENTITY syntax depends on the database. The `CHECK (balance >= 0)` constraint is a final safety net for the non-negative invariant, though it does not by itself solve all concurrency scenarios or multi-party ledgers.
 
-### 8.3. Service RESOURCE_LOCAL dùng TransactionRunner
+### 8.3. RESOURCE_LOCAL Service Using TransactionRunner
 
 ```java
 package demo.service;
@@ -702,29 +702,29 @@ public class TransferService {
 }
 ```
 
-Trong trường hợp bình thường:
+In the normal case:
 
-1. TransactionRunner tạo EM và bắt đầu transaction.
-2. Service tải hai `BankAccount` là managed.
-3. `from.debit(amount)` giảm số dư nguồn.
-4. `to.credit(amount)` tăng số dư đích.
-5. JPA dirty checking đồng bộ các UPDATE khi flush/commit.
-6. `commit()` xác nhận hai cập nhật thuộc cùng transaction.
+1. TransactionRunner creates an EM and starts a transaction.
+2. The service loads two managed `BankAccount` entities.
+3. `from.debit(amount)` reduces the source balance.
+4. `to.credit(amount)` increases the destination balance.
+5. JPA dirty checking synchronizes the UPDATEs on flush/commit.
+6. `commit()` confirms both updates belonging to the same transaction.
 
-Nếu `from.debit` phát sinh `IllegalStateException` do thiếu tiền, lệnh `credit` không chạy và transaction được rollback.
+If `from.debit` throws `IllegalStateException` due to insufficient funds, `credit` never runs and the transaction is rolled back.
 
-Nếu UPDATE thứ hai thất bại ở flush/commit do database hoặc optimistic locking, transaction không được xác nhận một nửa theo transaction semantics. Nhưng **không nên coi ví dụ này đã đủ làm hệ thống chuyển tiền thực tế**: production cần nhiều lớp như ledger, idempotency, audit, quy tắc chống double-spend, isolation phù hợp, xử lý commit outcome và bảo mật.
+If the second UPDATE fails at flush/commit due to the database or optimistic locking, the transaction is not half-confirmed under transaction semantics. Still, **do not consider this example sufficient as a real-world money transfer system**: production requires multiple layers such as a ledger, idempotency, auditing, double-spend prevention rules, suitable isolation, commit outcome handling, and security.
 
-### 8.4. SQL ở mức ý tưởng
+### 8.4. Conceptual SQL
 
-Với dữ liệu:
+With data:
 
 ```text
 BankAccount#1: balance = 500.00
 BankAccount#2: balance = 100.00
 ```
 
-Chuyển `120.00`:
+Transferring `120.00`:
 
 ```sql
 BEGIN;
@@ -742,31 +742,31 @@ WHERE id = 2 AND version = ?;
 COMMIT;
 ```
 
-Đây là SQL mô phỏng ý nghĩa; provider có thể thay đổi thứ tự UPDATE, cách tăng version và các alias/parameter. Một số provider có thể chỉ gửi SQL ở giai đoạn commit.
+This is conceptual SQL illustrating the intent; the provider may alter UPDATE order, version increment expressions, and aliases/parameters. Some providers may send SQL only at the commit stage.
 
-Nếu transaction rollback, kết quả dữ liệu đã commit trước đó vẫn là `500.00` và `100.00`. Không có trạng thái hợp lệ mà nguồn đã bị trừ còn đích chưa được cộng **trong cùng transaction đã rollback**.
+If the transaction rolls back, the previously committed data remains `500.00` and `100.00`. There is no valid state where the source was debited while the destination was not credited **within the rolled-back transaction**.
 
 ---
 
-## 9. Các vị trí có thể phát sinh lỗi
+## 9. Places Where Errors Can Occur
 
-Một transaction có nhiều điểm thất bại, không chỉ phần business code.
+A transaction has many failure points, not just the business code itself.
 
-| Vị trí lỗi | Ví dụ | Cách xử lý |
+| Failure Point | Example | How to Handle |
 |---|---|---|
-| Trước `begin()` | Input thiếu, số tiền âm | Trả lỗi sớm; không cần tạo TX nếu chưa bắt đầu |
-| `begin()` | Transaction đã active, resource/connection lỗi | Catch và kiểm tra active trước khi rollback |
-| `find()/query` | JDBC exception, timeout, SQL không hợp lệ | Rollback nếu active, không tiếp tục unit of work lỗi |
-| Business validation | Không đủ tiền, vi phạm invariant | Ném exception và rollback |
-| `persist()/remove()` | Mapping/lifecycle không hợp lệ | Rollback nếu active |
-| `flush()` | NOT NULL/FK/UNIQUE/optimistic lock conflict | Rollback; không coi context cũ là sạch |
-| `commit()` | Constraint phát hiện muộn, deadlock, connection failure | Xử lý exception, trạng thái TX và khả năng outcome không rõ |
-| `rollback()` | Kết nối hỏng, transaction manager gặp lỗi | Bảo toàn lỗi gốc + lưu lỗi rollback thành suppressed |
-| `close()` | Resource cleanup lỗi | Không che lỗi chính; phân biệt lỗi cleanup với transaction failure |
+| Before `begin()` | Missing input, negative amount | Return error early; no need to create TX if not started |
+| `begin()` | Transaction already active, resource/connection failure | Catch and check active before rollback |
+| `find()/query` | JDBC exception, timeout, invalid SQL | Roll back if active, do not continue broken unit of work |
+| Business validation | Insufficient funds, invariant violation | Throw exception and roll back |
+| `persist()/remove()` | Invalid mapping/lifecycle | Roll back if active |
+| `flush()` | NOT NULL/FK/UNIQUE/optimistic lock conflict | Roll back; do not treat old context as clean |
+| `commit()` | Late-detected constraint, deadlock, connection failure | Handle exception, TX state, and possible ambiguous outcome |
+| `rollback()` | Broken connection, transaction manager error | Preserve original error + attach rollback error as suppressed |
+| `close()` | Resource cleanup error | Do not mask primary error; distinguish cleanup error from transaction failure |
 
-### 9.1. Lỗi có thể đến muộn ở commit
+### 9.1. Errors Can Arrive Late at Commit
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -774,40 +774,40 @@ tx.begin();
 Customer customer = new Customer("A");
 em.persist(customer);
 
-tx.commit(); // Có thể mới phát hiện UNIQUE/FK constraint.
+tx.commit(); // UNIQUE/FK constraints might only be detected here.
 ```
 
-Không có exception ngay tại `persist` **không có nghĩa** dữ liệu đã hợp lệ. Provider có thể trì hoãn SQL đến `flush` hoặc `commit`, nên khối catch phải bao gồm **cả lời gọi `commit()`**.
+No exception immediately at `persist` **does not mean** the data is valid. The provider may defer SQL until `flush` or `commit`, so the catch block must cover **the `commit()` call as well**.
 
-### 9.2. Ranh giới transaction không chỉ bao quanh một phương thức repository
+### 9.2. Transaction Boundaries Do Not Wrap Only One Repository Method
 
-Giả sử một nghiệp vụ cần:
+Suppose a business operation requires:
 
 ```text
-1. Tạo đơn hàng.
-2. Trừ tồn kho.
-3. Ghi sự kiện vào outbox database.
+1. Create order.
+2. Decrement inventory.
+3. Write event to database outbox.
 4. Commit.
 ```
 
-Nếu mỗi bước dùng một transaction riêng, bước 1 có thể commit trước khi bước 2 thất bại. Kết quả không còn nguyên tử.
+If each step uses a separate transaction, step 1 may commit before step 2 fails. The result is no longer atomic.
 
-Nên xác định **unit of work ở tầng service** và để các repository thao tác trong cùng transaction phù hợp. Đừng tạo/commit transaction riêng ở mỗi repository method nếu chúng là một phần của cùng nghiệp vụ nguyên tử.
+Define the **unit of work at the service layer** and let repositories operate within the same appropriate transaction. Do not create/commit a separate transaction inside each repository method if they are part of the same atomic business operation.
 
 ---
 
-## 10. Xử lý lỗi ở flush()
+## 10. Handling Errors at flush()
 
-`flush()` là điểm hữu ích để buộc provider đồng bộ và phát hiện sớm một số lỗi trước khi chạy logic tiếp theo.
+`flush()` is a useful point to force provider synchronization and detect certain errors early before executing further logic.
 
 ```java
 tx.begin();
 
 try {
     em.persist(order);
-    em.flush(); // Có thể ném PersistenceException.
+    em.flush(); // May throw PersistenceException.
 
-    // Chỉ chạy tiếp nếu flush không báo lỗi.
+    // Only proceed if flush reports no errors.
     updateOtherTables(em);
 
     tx.commit();
@@ -817,51 +817,51 @@ try {
 }
 ```
 
-Tại sao có thể gọi flush sớm?
+Why might you call flush early?
 
-- Muốn phát hiện constraint violation trước khi làm một bước tính toán tốn kém.
-- Muốn có dữ liệu database cần thiết để chạy query tiếp theo trong cùng transaction.
-- Muốn xác định lỗi phát sinh ở một nhóm thao tác cụ thể.
+- To detect constraint violations before running an expensive computation step.
+- To have database data needed to run a subsequent query inside the same transaction.
+- To isolate an error to a specific group of operations.
 
-Tuy nhiên:
+However:
 
-- Flush **không phải** commit.
-- Flush có thể tăng round-trip và giảm khả năng batching.
-- Không nên thêm `flush()` sau mọi `persist()` một cách máy móc.
-- Nếu flush ném lỗi, transaction có thể đã bị đánh dấu rollback-only; không nên cố “chữa” field rồi tiếp tục commit như chưa có gì xảy ra.
+- Flush **is not** commit.
+- Flush can increase round-trips and reduce batching effectiveness.
+- Do not mechanically add `flush()` after every `persist()`.
+- If flush throws an error, the transaction may already be marked rollback-only; do not try to "patch" a field and continue committing as if nothing happened.
 
-### 10.1. Không sửa lỗi bằng cách bỏ flush
+### 10.1. Do Not "Fix" an Error by Removing flush
 
-Nếu một `INSERT` vi phạm `NOT NULL` và bạn xóa lời gọi `em.flush()`, lỗi thường chỉ chuyển tới lần flush khác hoặc commit. Bản chất là schema/invariant/mapping không hợp lệ, không phải flush “gây lỗi”.
+If an `INSERT` violates `NOT NULL` and you delete the `em.flush()` call, the error simply moves to another flush or to commit. The root cause is an invalid schema/invariant/mapping, not flush "causing the bug."
 
-Cần sửa input, association, constraint hoặc nghiệp vụ; sau failure, rollback unit of work rồi thử lại từ trạng thái hợp lệ trong context mới.
+Fix the input, association, constraint, or business logic; after failure, roll back the unit of work and retry from a valid state in a new context.
 
-### 10.2. FlushMode.AUTO và truy vấn
+### 10.2. FlushMode.AUTO and Queries
 
-Trong `FlushModeType.AUTO`, một JPQL query có thể khiến provider đồng bộ những thay đổi liên quan để bảo đảm kết quả query phù hợp:
+Under `FlushModeType.AUTO`, a JPQL query may cause the provider to synchronize relevant changes so query results remain consistent:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-Vì vậy, exception do ghi dữ liệu có thể xuất hiện **ở một câu query tưởng chỉ đọc**, không nhất thiết đúng dòng `persist`/`update`. Điều này càng củng cố lý do mọi thao tác nằm trong một khối xử lý transaction thống nhất.
+Consequently, a write-related exception can surface **on a seemingly read-only query**, not necessarily on the `persist`/`update` line. This further reinforces why all operations must sit inside a unified transaction handling block.
 
 ---
 
-## 11. Rollback-only: giao dịch đã bị đánh dấu không thể commit
+## 11. Rollback-Only: Transaction Marked Unable to Commit
 
-JPA `EntityTransaction` có API:
+JPA `EntityTransaction` provides the API:
 
 ```java
 tx.setRollbackOnly();
 boolean rollbackOnly = tx.getRollbackOnly();
 ```
 
-Các phương thức này dành cho tình huống transaction phù hợp đang active. Khi transaction bị đánh dấu **rollback-only**, ứng dụng không được kỳ vọng commit thành công; thao tác commit có thể dẫn đến rollback và exception theo quy tắc JPA.
+These methods are for cases where a suitable transaction is active. Once a transaction is marked **rollback-only**, the application must not expect a successful commit; attempting commit can result in rollback and an exception per JPA rules.
 
-### 11.1. Khi nào đánh dấu rollback-only?
+### 11.1. When to Mark Rollback-Only?
 
-Giả sử tầng xử lý phát hiện invariant bị vi phạm nhưng không muốn ném exception ở đúng vị trí đó:
+Suppose a processing layer detects an invariant violation yet does not want to throw an exception at that exact spot:
 
 ```java
 if (!businessRuleSatisfied) {
@@ -869,83 +869,83 @@ if (!businessRuleSatisfied) {
 }
 ```
 
-Sau đó luồng xử lý phải dừng/đưa ra kết quả lỗi đúng cách. Nếu vẫn chạy hết business flow rồi gọi commit, commit không thể xác nhận transaction đã được đánh dấu rollback-only.
+Afterwards, the processing flow must stop or return an error result properly. If execution runs through to the end of the business flow and calls commit, commit cannot confirm a transaction marked rollback-only.
 
-Trong hầu hết use case RESOURCE_LOCAL, **ném exception rõ ràng** sau khi phát hiện lỗi thường đơn giản hơn: helper catch và rollback. `setRollbackOnly` phù hợp trong một số cơ chế hạ tầng hoặc khi cần buộc transaction bị hủy mặc dù caller có xử lý exception.
+In most RESOURCE_LOCAL use cases, **throwing an explicit exception** upon detecting an error is simpler: the helper catches and rolls back. `setRollbackOnly` is suitable in certain infrastructure mechanisms or when forcing a transaction to abort even if a caller catches exceptions.
 
-### 11.2. Tránh đọc rollback-only ngoài transaction
+### 11.2. Avoid Reading rollback-only Outside a Transaction
 
 ```java
 tx.getRollbackOnly();
 ```
 
-có thể không hợp lệ nếu transaction không active. Không gọi để “hỏi transaction vừa commit trước đó có rollback-only không”. Trạng thái transaction phải được hiểu theo lifecycle hiện tại và kết quả phương thức transaction manager.
+can be invalid when no transaction is active. Do not call it to "ask whether the previously committed transaction was rollback-only." Transaction status must be tracked via the active lifecycle and transaction manager method outcomes.
 
-### 11.3. Một số exception khiến transaction bị rollback-only
+### 11.3. Some Exceptions Mark the Transaction Rollback-Only
 
-Sau exception từ provider, transaction có thể đã được đánh dấu rollback-only hoặc không còn hợp lệ để tiếp tục. Đừng giả định mọi `PersistenceException` đều cho phép sửa dữ liệu và tiếp tục trong cùng context.
+After an exception from the provider, the transaction may already be marked rollback-only or no longer be valid to continue. Do not assume every `PersistenceException` allows fixing data and continuing in the same context.
 
-Nếu đã có exception trong một thao tác ghi của JPA, một cách an toàn là rollback, đóng EM hoặc clear phù hợp, rồi bắt đầu unit of work mới. Không nên bắt lỗi constraint, bỏ qua rồi vẫn commit những thay đổi trước đó trừ khi bạn đã hiểu chính xác contract của provider và transaction manager.
+Once an exception occurs in a JPA write operation, a safe approach is to roll back, close or clear the EM appropriately, and start a fresh unit of work. Do not catch a constraint violation, ignore it, and still commit prior changes unless you know the exact contract of the provider and transaction manager.
 
 ---
 
-## 12. Lỗi ở commit: điều gì được bảo đảm, điều gì không?
+## 12. Errors at Commit: What Is Guaranteed and What Is Not?
 
-Một tình huống thường bị đơn giản hóa:
+A scenario that is often oversimplified:
 
 ```java
 try {
     tx.commit();
 } catch (RuntimeException ex) {
-    // "Chắc chắn chưa ghi gì" — kết luận này có thể sai.
+    // "Nothing was written for sure" — this conclusion can be wrong.
 }
 ```
 
-Nếu commit ném exception vì database từ chối transaction, ứng dụng biết commit **không báo thành công**, và thường transaction bị rollback theo cơ chế phù hợp.
+If commit throws an exception because the database rejected the transaction, the application knows commit **did not report success**, and usually the transaction is rolled back accordingly.
 
-Nhưng nếu lỗi đến từ **mất kết nối đúng thời điểm commit**, client có thể không biết database đã xác nhận commit hay chưa. Ví dụ:
+However, if the error stems from **losing the connection at the exact moment of commit**, the client may not know whether the database already confirmed commit. Example:
 
 ```text
 Application                     Database
     |                              |
     | -------- COMMIT ------------>|
-    |                              | commit thành công
+    |                              | commit succeeds
     |<------ connection lost ------X
     |
-    | nhận network exception
-    | không chắc DB có commit hay không
+    | receives network exception
+    | unsure whether DB committed
 ```
 
-Đây là trường hợp **ambiguous commit outcome**. Cố gọi rollback không thể đảm bảo đảo ngược một transaction đã thực sự commit ở database.
+This is an **ambiguous commit outcome**. Trying to call rollback cannot guarantee reversing a transaction that actually committed on the database.
 
-### 12.1. Vì sao retry mù quáng nguy hiểm?
+### 12.1. Why Blind Retries Are Dangerous
 
-Với nghiệp vụ “tạo đơn hàng”:
+For an "create order" business operation:
 
 ```text
-Lần 1:
+Attempt 1:
     INSERT order
     Database COMMIT
-    Mất kết nối trước khi application nhận ACK
+    Connection lost before application receives ACK
 
-Ứng dụng tưởng thất bại, retry lần 2:
-    INSERT order lần nữa
+Application thinks it failed, retries Attempt 2:
+    INSERT order again
     Database COMMIT
 
-Kết quả: hai đơn hàng cho một yêu cầu.
+Result: two orders for one request.
 ```
 
-Cần cơ chế như:
+Mechanisms needed include:
 
-- **Idempotency key** ổn định cho một yêu cầu nghiệp vụ.
-- Database `UNIQUE` trên khóa yêu cầu/natural key phù hợp.
-- Kiểm tra trạng thái bằng một truy vấn độc lập sau khi resource phục hồi.
-- Retry có giới hạn và có chính sách theo loại lỗi.
-- Transaction boundary rõ ràng; không retry bằng graph JPA vừa gặp lỗi.
+- Stable **idempotency key** for a single business request.
+- Database `UNIQUE` constraint on the request key / appropriate natural key.
+- Checking status with an independent query after resource recovery.
+- Bounded retries with policies based on error type.
+- Clear transaction boundaries; do not retry using the failed JPA object graph.
 
-### 12.2. Idempotency key ở mức dữ liệu
+### 12.2. Data-Level Idempotency Key
 
-Ví dụ bảng:
+Example table:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -956,29 +956,29 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Nếu một API nhận cùng `request_key` hai lần, database constraint có thể ngăn tạo hai order trùng yêu cầu. Ứng dụng phải định nghĩa rõ khi duplicate key: đọc lại kết quả đã tạo, so sánh payload và trả phản hồi phù hợp; không chỉ nuốt constraint violation rồi coi là thành công.
+If an API receives the same `request_key` twice, the database constraint can prevent creating two duplicate orders for one request. The application must clearly define what happens on a duplicate key: read back the already created result, compare payloads, and return an appropriate response; never merely swallow the constraint violation and treat it as success.
 
-**Idempotency không đồng nghĩa retry vô điều kiện.** Nó là thiết kế nghiệp vụ để nhiều lần thực thi cùng một yêu cầu không tạo thêm tác động không mong muốn.
+**Idempotency does not mean unconditional retry.** It is a business design so multiple executions of the same request do not cause unwanted duplicate effects.
 
 ---
 
-## 13. Lỗi rollback và nguyên tắc bảo toàn lỗi
+## 13. Rollback Errors and Error-Preservation Principles
 
-Khi rollback thất bại, cần báo cáo trung thực rằng không thể xác nhận transaction đã được hủy bằng lời gọi đó.
+When rollback fails, you must honestly report that the transaction cannot be confirmed cancelled by that call.
 
-Sai:
+Incorrect:
 
 ```java
 try {
     doWork();
     tx.commit();
 } catch (RuntimeException e) {
-    tx.rollback(); // Nếu lỗi, exception ban đầu có thể bị che.
+    tx.rollback(); // If this throws, the original exception may be masked.
     throw e;
 }
 ```
 
-Cách cẩn thận hơn:
+More careful approach:
 
 ```java
 catch (RuntimeException | Error failure) {
@@ -994,26 +994,26 @@ catch (RuntimeException | Error failure) {
 }
 ```
 
-Nếu log exception:
+When logging the exception:
 
 ```java
 logger.error("Transaction failed", failure);
 ```
 
-nhiều logging framework sẽ hiển thị cả suppressed exceptions. Khi quan sát, cần phân biệt:
+many logging frameworks print suppressed exceptions too. When observing logs, distinguish:
 
-- Lỗi chính: ví dụ vi phạm UNIQUE constraint.
-- Lỗi rollback: ví dụ kết nối DB không còn hoạt động.
-- Lỗi close: lỗi giải phóng resource.
-- Trạng thái commit cuối cùng: đã biết thành công, đã biết rollback, hay có thể không rõ.
+- Primary error: e.g., UNIQUE constraint violation.
+- Rollback error: e.g., DB connection no longer active.
+- Close error: resource release error.
+- Final commit state: known succeeded, known rolled back, or possibly unknown.
 
-Không nên “báo rollback thành công” chỉ vì code **đã thử gọi rollback**; muốn khẳng định phải dựa vào kết quả thực tế và khả năng transaction manager báo cáo.
+Do not "report rollback succeeded" merely because code **attempted to call rollback**; assertions must rest on actual results and what the transaction manager can report.
 
 ---
 
-## 14. Không tái sử dụng EntityManager như chưa có gì sau rollback
+## 14. Do Not Reuse EntityManager After Rollback as If Nothing Happened
 
-Một transaction thất bại có thể để object Java chứa những thay đổi chưa được commit:
+A failed transaction can leave Java objects containing uncommitted modifications:
 
 ```java
 tx.begin();
@@ -1023,40 +1023,40 @@ source.debit(amount);
 
 tx.rollback();
 
-// Object source có thể vẫn giữ số dư đã bị giảm trong bộ nhớ.
+// The source object may still hold the debited balance in memory.
 ```
 
-Database đã rollback không có nghĩa setter Java tự được đảo ngược. Tùy scope/provider, các entity có thể bị detach hoặc state của persistence context không còn phù hợp để tiếp tục.
+Database rollback does not mean Java setters were automatically reversed. Depending on scope/provider, entities may become detached or persistence context state may no longer be fit to continue.
 
-### 14.1. Cách tiếp tục an toàn
+### 14.1. How to Continue Safely
 
 ```text
-Giao dịch thất bại
+Transaction fails
     |
-    +-- rollback nếu còn active
+    +-- roll back if still active
     |
-    +-- kết thúc unit of work
+    +-- end unit of work
     |
-    +-- close/clear context phù hợp
+    +-- close/clear context appropriately
     |
-    +-- mở transaction và context mới
+    +-- open new transaction and context
     |
-    +-- load lại entity từ database
+    +-- reload entities from database
     |
-    +-- tái áp dụng input nghiệp vụ hợp lệ
+    +-- reapply valid business input
 ```
 
-Không nên lấy object cũ sau rollback rồi gọi `em.merge` vào transaction mới mà không kiểm tra, vì bạn có thể vô tình ghi lại chính các thay đổi đáng lẽ bị hủy.
+Do not take an old object after rollback and call `em.merge` in a new transaction without checking, as you might accidentally persist the very changes that were supposed to be discarded.
 
-### 14.2. Generated ID sau rollback
+### 14.2. Generated ID After Rollback
 
-Với `GenerationType.IDENTITY` hoặc sequence, entity mới có thể đã nhận ID trước khi transaction rollback. ID đó **không phải bằng chứng** bản ghi đã commit.
+With `GenerationType.IDENTITY` or sequences, a new entity may already have received an ID before the transaction rolled back. That ID **is not proof** that the record committed.
 
-Nếu cần retry tạo entity, thường nên tạo **object mới từ dữ liệu yêu cầu** sau khi xác định outcome và idempotency, thay vì `persist` lại object bị rollback còn giữ generated ID. Provider có thể xem object cũ là detached hoặc báo lỗi state.
+If retrying entity creation, usually create a **new object from the request data** after checking outcome and idempotency, rather than calling `persist` again on a rolled-back object still carrying a generated ID. The provider may treat the old object as detached or throw a state error.
 
-### 14.3. Rollback không phải undo bên ngoài DB
+### 14.3. Rollback Is Not an Undo Outside the DB
 
-Nếu đã làm:
+If you wrote:
 
 ```java
 tx.begin();
@@ -1065,28 +1065,28 @@ emailSender.sendOrderConfirmation(order);
 tx.rollback();
 ```
 
-email có thể đã gửi thành công dù order bị rollback. Transaction database không thể kéo email quay lại hộp thư người nhận.
+the email may have been sent successfully even though the order rolled back. A database transaction cannot pull an email back out of the recipient's inbox.
 
-Các tác động ngoại vi như email, message broker, gọi thanh toán, ghi object storage hoặc HTTP API cần chiến lược phối hợp riêng. Một phương án phổ biến là **transactional outbox**: ghi sự kiện vào một bảng outbox **trong cùng transaction** với dữ liệu nghiệp vụ, rồi một worker gửi sau commit. Cần cơ chế retry/idempotency ở phía worker để xử lý gửi lặp.
+External side effects such as emails, message brokers, payment charges, object storage writes, or HTTP APIs require their own coordination strategy. A common approach is **transactional outbox**: write the event to an outbox table **in the same transaction** as business data, then have a worker deliver it after commit. Retry/idempotency mechanisms are needed on the worker side to handle duplicate deliveries.
 
 ---
 
-## 15. Kiểm tra điều kiện nghiệp vụ trước khi commit
+## 15. Checking Business Conditions Before Commit
 
-Một use case thường gồm:
+A use case typically consists of:
 
 ```text
 begin()
     |
     +-- load entities
-    +-- kiểm tra quyền/điều kiện nghiệp vụ
-    +-- thay đổi dữ liệu
-    +-- có thể flush
+    +-- check permissions / business conditions
+    +-- modify data
+    +-- optional flush
     |
 commit()
 ```
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -1112,44 +1112,44 @@ try {
 }
 ```
 
-Code minh họa giả định có entity `InventoryItem` với getter và domain method `reserve`. Validation trước update giúp trả lỗi có ý nghĩa, nhưng trong hệ thống đồng thời còn cần:
+The illustrative code assumes an `InventoryItem` entity with getters and a `reserve` domain method. Validating before updating helps return meaningful errors, yet in concurrent systems you also need:
 
 - Optimistic locking (`@Version`).
-- Pessimistic locking nếu phù hợp.
-- Constraint database để bảo vệ invariant.
-- Transaction isolation và chính sách retry có kiểm soát.
+- Pessimistic locking if appropriate.
+- Database constraints to protect invariants.
+- Transaction isolation and a controlled retry policy.
 
-**Không đủ** chỉ dùng `if (quantity >= requested)` để chống hai transaction đồng thời đặt cùng lượng tồn kho. Cần bảo đảm dữ liệu kiểm tra và cập nhật nằm trong cơ chế concurrency phù hợp.
+Using `if (quantity >= requested)` alone is **not enough** to prevent two concurrent transactions from reserving the same inventory. You must ensure checked and updated data participate in an appropriate concurrency mechanism.
 
 ---
 
-## 16. Optimistic locking và rollback transaction
+## 16. Optimistic Locking and Transaction Rollback
 
-Với entity có:
+With an entity having:
 
 ```java
 @Version
 private Long version;
 ```
 
-provider có thể kiểm tra version khi UPDATE/DELETE.
+the provider can check the version on UPDATE/DELETE.
 
 ```text
-TX A đọc Product#10, version=5.
-TX B đọc Product#10, version=5.
+TX A reads Product#10, version=5.
+TX B reads Product#10, version=5.
 
 TX B:
-  thay đổi, commit -> version=6.
+  modifies, commits -> version=6.
 
 TX A:
-  thay đổi, flush/commit với version=5.
+  modifies, flushes/commits with version=5.
   -> optimistic locking conflict.
-  -> transaction không thể hoàn tất như mong muốn.
+  -> transaction cannot finish as desired.
 ```
 
-JPA có thể phát sinh `OptimisticLockException` tại flush hoặc commit, không nhất thiết tại setter.
+JPA can throw `OptimisticLockException` at flush or commit, not necessarily at the setter.
 
-Mẫu xử lý:
+Handling pattern:
 
 ```java
 try {
@@ -1165,22 +1165,22 @@ try {
 }
 ```
 
-Code trên chỉ là bộ khung, giả định entity `Product` có `adjustStock`. Nếu cần retry khi optimistic conflict:
+The code above is just a skeleton assuming entity `Product` has `adjustStock`. If retry on optimistic conflict is needed:
 
-1. Xác định exception có thực sự là conflict có thể retry.
-2. Rollback và giải phóng context cũ.
-3. Mở transaction mới, đọc version và dữ liệu mới.
-4. Kiểm tra lại quy tắc nghiệp vụ.
-5. Áp dụng lại **ý định** thay đổi, không copy cả state cũ.
-6. Commit, giới hạn số lần retry.
+1. Determine whether the exception is genuinely a retryable conflict.
+2. Roll back and release the old context.
+3. Open a new transaction and read the fresh version and data.
+4. Re-check business rules.
+5. Reapply the **intent** of the change, do not copy the entire old state.
+6. Commit, capping the maximum number of retries.
 
-Không retry cho mọi `PersistenceException`; syntax error, mapping sai, thiếu bảng, quyền không hợp lệ thường không tự hết khi chạy lại.
+Do not retry every `PersistenceException`; syntax errors, wrong mappings, missing tables, or invalid permissions will not heal themselves on rerun.
 
 ---
 
-## 17. Spring @Transactional: phiên bản khai báo của begin/commit/rollback
+## 17. Spring @Transactional: Declarative Version of begin/commit/rollback
 
-Trong Spring Data JPA, service thường dùng:
+In Spring Data JPA, services commonly use:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -1206,22 +1206,22 @@ public class OrderService {
 }
 ```
 
-`OrderRepository`, `CreateOrderCommand` và `Order` là các thành phần domain của ứng dụng giả định.
+`OrderRepository`, `CreateOrderCommand`, and `Order` are hypothetical application domain components.
 
-Theo cấu hình Spring proxy thông dụng:
+Under standard Spring proxy configuration:
 
-1. Lời gọi tới service đi qua transaction interceptor.
-2. Transaction manager bắt đầu hoặc tham gia transaction hiện hành.
-3. Repository làm việc với EntityManager/context được quản lý cho transaction.
-4. Nếu method hoàn tất bình thường, transaction manager cố commit.
-5. Nếu exception cần rollback thoát khỏi method, transaction manager rollback theo policy.
-6. Resource được dọn theo framework; service không tự `em.close()` trên injected EntityManager.
+1. Calls to the service go through the transaction interceptor.
+2. The transaction manager starts or joins the current transaction.
+3. Repositories operate with the EntityManager/context managed for the transaction.
+4. If the method completes normally, the transaction manager attempts to commit.
+5. If an exception requiring rollback exits the method, the transaction manager rolls back according to policy.
+6. Resources are cleaned up by the framework; the service does not manually call `em.close()` on the injected EntityManager.
 
-### 17.1. Spring rollback theo loại exception
+### 17.1. Spring Rollback by Exception Type
 
-Trong cách cấu hình Spring mặc định phổ biến, rollback tự động áp dụng khi method ném **unchecked `RuntimeException` hoặc `Error`**; với **checked exception** thông thường, transaction có thể vẫn commit nếu không cấu hình thêm.
+In Spring's common default configuration, rollback automatically applies when a method throws an **unchecked `RuntimeException` or `Error`**; for normal **checked exceptions**, the transaction may still commit unless configured otherwise.
 
-Ví dụ checked business exception:
+Example checked business exception:
 
 ```java
 public class PaymentRejectedException extends Exception {
@@ -1232,25 +1232,25 @@ public class PaymentRejectedException extends Exception {
 }
 ```
 
-Nếu muốn rollback với loại exception đó:
+If rollback is desired for that exception type:
 
 ```java
 @Transactional(rollbackFor = PaymentRejectedException.class)
 public void confirmPayment(PaymentCommand command)
         throws PaymentRejectedException {
 
-    // Ghi dữ liệu, kiểm tra nghiệp vụ...
+    // Write data, check business logic...
     if (paymentRejected(command)) {
         throw new PaymentRejectedException("Payment rejected");
     }
 }
 ```
 
-`paymentRejected` và `PaymentCommand` là logic nghiệp vụ giả định. Spring có thể được cấu hình chính sách rollback mặc định khác, nên phải kiểm tra version và transaction config thực tế thay vì tuyệt đối hóa mọi ứng dụng Spring.
+`paymentRejected` and `PaymentCommand` represent hypothetical business logic. Spring can be configured with different default rollback policies, so check your actual version and transaction configuration instead of generalizing across all Spring apps.
 
-### 17.2. Đừng nuốt RuntimeException trong @Transactional
+### 17.2. Do Not Swallow RuntimeException Inside @Transactional
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Transactional
@@ -1259,20 +1259,20 @@ public void createOrder(CreateOrderCommand command) {
         repository.save(createEntity(command));
     } catch (RuntimeException ex) {
         logger.error("Create order failed", ex);
-        // Method trở về bình thường: interceptor có thể cố commit.
+        // Method returns normally: interceptor may try to commit.
     }
 }
 ```
 
-Nếu lỗi bị bắt rồi nuốt, interceptor có thể thấy method thành công và thực hiện commit, trừ khi transaction/provider đã đánh dấu rollback-only. Kết quả có thể là partial changes hoặc `UnexpectedRollbackException` tùy tình huống.
+If an error is caught and swallowed, the interceptor may see the method succeed and attempt commit, unless the transaction/provider already marked rollback-only. The result can be partial changes or `UnexpectedRollbackException` depending on the situation.
 
-Hướng tốt hơn là:
+Better approaches:
 
-- Ném lại exception hoặc chuyển sang exception phù hợp vẫn kích hoạt rollback.
-- Nếu bắt buộc trả kết quả không ném exception, cần đánh dấu transaction rollback-only theo cách Spring hỗ trợ.
-- Không đánh dấu rollback-only rồi tiếp tục xử lý như thể có thể commit.
+- Rethrow the exception or translate it to an appropriate exception that still triggers rollback.
+- If forced to return a result without throwing, mark the transaction rollback-only using Spring's supported API.
+- Never mark rollback-only and then keep processing as if commit could succeed.
 
-Ví dụ dùng API Spring:
+Example using Spring's API:
 
 ```java
 import org.springframework.transaction.interceptor
@@ -1293,18 +1293,18 @@ public OperationResult attemptOperation(Command command) {
 }
 ```
 
-Đoạn này minh họa trường hợp có yêu cầu trả object lỗi thay vì ném exception; `OperationResult`, `KnownBusinessException` và `Command` là các type ứng dụng. Nó phụ thuộc vào việc code thực sự chạy trong transaction được Spring interceptor quản lý. Trong nhiều dự án, ném exception và để tầng API chuyển thành response lỗi vẫn đơn giản, rõ ràng hơn.
+This snippet illustrates the case where returning an error object instead of throwing is required; `OperationResult`, `KnownBusinessException`, and `Command` are application types. It relies on code actually running inside a transaction managed by the Spring interceptor. In many projects, throwing an exception and letting the API layer convert it into an error response remains simpler and clearer.
 
-### 17.3. @Transactional self-invocation
+### 17.3. @Transactional Self-Invocation
 
-Ví dụ:
+Example:
 
 ```java
 @Service
 public class PaymentService {
 
     public void outer() {
-        inner(); // Gọi trực tiếp cùng instance.
+        inner(); // Direct call on the same instance.
     }
 
     @Transactional
@@ -1314,20 +1314,20 @@ public class PaymentService {
 }
 ```
 
-Ở chế độ Spring proxy AOP phổ biến, lời gọi nội bộ `inner()` từ cùng object thường **không đi qua proxy**, nên annotation `@Transactional` của `inner` có thể không được áp dụng như dự định.
+In common Spring proxy AOP mode, an internal call to `inner()` on the same object typically **does not pass through the proxy**, so `inner`'s `@Transactional` annotation may not apply as intended.
 
-Giải pháp phổ biến là đặt transactional boundary ở public service method được gọi từ bên ngoài proxy, hoặc tách một service hợp lý và gọi qua bean proxy. Không nên nghĩ “có annotation trên method” là đủ để bảo đảm giao dịch đã bắt đầu.
+Common solutions are placing the transactional boundary on a public service method called through the proxy from outside, or splitting into a separate service and calling via the injected bean proxy. Do not assume "having the annotation on the method" guarantees a transaction has started.
 
 ---
 
-## 18. Transaction propagation và nguy cơ commit một phần
+## 18. Transaction Propagation and Partial Commit Risks
 
-Spring có các propagation policy. Hai loại thường gặp:
+Spring has propagation policies. Two common ones:
 
-- `Propagation.REQUIRED`: tham gia transaction hiện hành nếu có, nếu không thì tạo mới.
-- `Propagation.REQUIRES_NEW`: mở một transaction độc lập, tạm đình chỉ transaction bên ngoài theo cơ chế transaction manager.
+- `Propagation.REQUIRED`: joins the active transaction if present, otherwise creates a new one.
+- `Propagation.REQUIRES_NEW`: opens an independent transaction, suspending the outer transaction per the transaction manager mechanism.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1336,15 +1336,15 @@ public void placeOrder() {
     orderRepository.save(order);
 
     inventoryService.reserveInNewTransaction(...);
-    // Transaction B có thể đã commit độc lập.
+    // Transaction B may have already committed independently.
 }
 ```
 
-Nếu `reserveInNewTransaction` thực sự chạy với `REQUIRES_NEW` qua Spring proxy, reservation có thể commit riêng dù transaction A về sau rollback. Khi hai thao tác phải cùng nguyên tử, đây có thể là **thiết kế sai**.
+If `reserveInNewTransaction` actually runs with `REQUIRES_NEW` via a Spring proxy, the reservation can commit separately even if transaction A later rolls back. When both operations must be atomic together, this can be a **design bug**.
 
-### 18.1. Một transaction cho một use case nguyên tử
+### 18.1. One Transaction per Atomic Use Case
 
-Nếu tạo Order và trừ Inventory phải cùng thành công:
+If creating Order and decrementing Inventory must succeed together:
 
 ```java
 @Transactional
@@ -1355,25 +1355,25 @@ public void placeOrder(CreateOrderCommand command) {
 }
 ```
 
-Các repository/service bên trong nên tham gia transaction hiện hành theo thiết kế, không tự ý commit riêng. Điều này không có nghĩa mọi lời gọi service phải gộp vào một transaction dài; cần định nghĩa unit of work theo invariant nghiệp vụ.
+Inner repositories/services should join the current transaction by design, not arbitrarily commit separately. This does not mean every service call must be lumped into one giant transaction; define the unit of work according to business invariants.
 
-### 18.2. REQUIRES_NEW đôi khi có mục đích riêng
+### 18.2. REQUIRES_NEW Sometimes Has a Specific Purpose
 
-Ví dụ ghi nhận audit về việc một nghiệp vụ thất bại trong transaction độc lập. Khi đó commit audit dù transaction chính rollback có thể là yêu cầu hợp lệ.
+For example, recording an audit log of a failed business operation in an independent transaction. In that case, committing the audit even when the main transaction rolls back may be a valid requirement.
 
-Cần mô tả rõ kết quả của từng transaction thay vì giả định tất cả đều rollback theo transaction bên ngoài. Nếu audit mang tính bảo mật/tuân thủ, vẫn cần cân nhắc lỗi audit và tính nhất quán.
+Document each transaction's outcome clearly rather than assuming everything rolls back with the outer transaction. If the audit is security/compliance-critical, audit failures and consistency must still be considered.
 
 ### 18.3. UnexpectedRollbackException
 
-Một transaction bên trong có thể đánh dấu cùng transaction hiện hành rollback-only rồi ném exception; tầng ngoài bắt exception và muốn commit tiếp. Khi outer commit, Spring có thể báo `UnexpectedRollbackException` vì transaction đã bị đánh dấu không thể commit.
+An inner transaction may mark the shared current transaction rollback-only and then throw an exception; an outer layer catches the exception and tries to continue and commit. When the outer transaction commits, Spring can throw `UnexpectedRollbackException` because the transaction was already marked uncommittable.
 
-Điều này là tín hiệu cần thiết: caller không được nhận kết quả “thành công” khi những thay đổi đã bị rollback. Đừng cố nuốt exception rồi tuyên bố giao dịch đã commit.
+This is a necessary signal: the caller must not receive a "success" result when changes were rolled back. Never try to swallow the exception and claim the transaction committed.
 
 ---
 
-## 19. JTA: ai gọi begin/commit/rollback?
+## 19. JTA: Who Calls begin/commit/rollback?
 
-Trong môi trường Jakarta EE, container có thể quản lý transaction qua JTA và component transaction attributes. Với declarative transaction, ứng dụng tập trung vào nghiệp vụ:
+In a Jakarta EE environment, the container can manage transactions via JTA and component transaction attributes. With declarative transactions, the application focuses on business logic:
 
 ```java
 @Stateless
@@ -1389,49 +1389,49 @@ public class OrderApplicationService {
 }
 ```
 
-Ví dụ giả định dùng Jakarta Enterprise Beans với container-managed transaction mặc định thích hợp; `Order` và `OrderData` là các class domain. Container bắt đầu/tham gia transaction, cố commit khi method kết thúc, rollback theo chính sách exception/transaction attributes.
+This example assumes Jakarta Enterprise Beans with suitable default container-managed transactions; `Order` and `OrderData` are domain classes. The container starts/joins the transaction, attempts commit when the method finishes, and rolls back according to exception/transaction-attribute policies.
 
-### 19.1. UserTransaction cho trường hợp programmatic JTA
+### 19.1. UserTransaction for Programmatic JTA
 
-Trong một số môi trường cho phép quản lý JTA bằng chương trình, có `jakarta.transaction.UserTransaction`:
+In environments allowing programmatic JTA management, `jakarta.transaction.UserTransaction` is available:
 
 ```java
 @Resource
 private UserTransaction userTransaction;
 ```
 
-API cung cấp các phương thức như `begin()`, `commit()`, `rollback()`. Tuy nhiên:
+The API provides methods like `begin()`, `commit()`, `rollback()`. However:
 
-- Chỉ dùng ở component/môi trường cho phép bean-managed transaction.
-- Không điều khiển JTA bằng `EntityManager.getTransaction()`.
-- Nếu EntityManager không tự đồng bộ với JTA, cần hiểu `joinTransaction()` và synchronization type.
-- Xử lý checked exceptions từ JTA API theo contract.
-- Không tự lồng `begin()` trên cùng transaction mà không có cơ chế nesting thích hợp.
+- Use only in components/environments permitting bean-managed transactions.
+- Do not control JTA using `EntityManager.getTransaction()`.
+- If the EntityManager does not auto-synchronize with JTA, understand `joinTransaction()` and synchronization types.
+- Handle checked exceptions from the JTA API per contract.
+- Do not nest `begin()` calls on the same transaction without a proper nesting mechanism.
 
-### 19.2. Khi cần đánh dấu rollback ở container-managed transaction
+### 19.2. When Marking Rollback Is Needed in Container-Managed Transactions
 
-Ở các container-managed component, có thể dùng API container/transaction manager phù hợp để đánh dấu rollback-only thay vì tự gọi `UserTransaction.rollback()` trên một transaction do container sở hữu.
+In container-managed components, use the appropriate container/transaction manager API to mark rollback-only instead of manually calling `UserTransaction.rollback()` on a container-owned transaction.
 
-Mục tiêu giống nhau: ngăn transaction bị commit khi nghiệp vụ có lỗi. Cơ chế cụ thể khác `RESOURCE_LOCAL` nên không sao chép boilerplate `EntityTransaction` sang mọi môi trường.
+The goal is the same: prevent the transaction from committing when business logic fails. The specific mechanism differs from `RESOURCE_LOCAL`, so do not copy `EntityTransaction` boilerplate across all environments.
 
-### 19.3. JTA có thể bao gồm nhiều resource
+### 19.3. JTA Can Span Multiple Resources
 
-JTA có khả năng điều phối giao dịch qua nhiều resource theo cấu hình transaction manager và khả năng XA của resource. Tuy nhiên, **không phải mọi kết nối hoặc service đều mặc nhiên được enlist** trong JTA transaction. HTTP API, gửi email hoặc những message không được phối hợp transaction phù hợp vẫn có thể có tác động ngoài giao dịch.
+JTA is capable of coordinating transactions across multiple resources depending on transaction manager configuration and resource XA support. However, **not every connection or service is automatically enlisted** in a JTA transaction. HTTP APIs, email sending, or uncoordinated messages can still produce effects outside the transaction.
 
-Không dùng tên “JTA” để khẳng định mọi thứ trong một method đều rollback được.
+Do not use the name "JTA" to claim everything inside a method can automatically be rolled back.
 
 ---
 
-## 20. Transaction boundary, exception và tầng API
+## 20. Transaction Boundaries, Exceptions, and the API Layer
 
-Một API backend thường phân tầng:
+A backend API typically has layers:
 
 ```text
 Controller
    |
    v
 Application Service
-   |    <- transaction boundary ở đây
+   |    <- transaction boundary here
    +--> Repository A
    +--> Repository B
    +--> Domain validation
@@ -1444,34 +1444,34 @@ Commit
 Response
 ```
 
-Tầng controller không nên báo thành công trước khi service transaction đã hoàn tất theo semantics framework. Đồng thời, controller cần chuyển exception thành HTTP response phù hợp.
+The controller layer must not report success before the service transaction has finished per framework semantics. Meanwhile, the controller needs to map exceptions to appropriate HTTP responses.
 
-Ví dụ:
+Examples:
 
-| Tình huống | Phản hồi API có thể phù hợp |
+| Scenario | Potentially Appropriate API Response |
 |---|---|
-| Validation request không hợp lệ | 400 |
-| Không đủ tồn kho/vi phạm quy tắc domain | 409 hoặc mã lỗi nghiệp vụ đã thống nhất |
+| Invalid request validation | 400 |
+| Insufficient stock / domain rule violation | 409 or agreed business error code |
 | Optimistic locking conflict | 409 |
-| Không có resource | 404 |
-| DB unavailable | 503 hoặc 500 tùy kiến trúc |
-| Commit outcome không xác định | Response lỗi với idempotency/reconciliation policy |
-| Thành công và đã commit | 200/201 theo semantics API |
+| Resource not found | 404 |
+| DB unavailable | 503 or 500 depending on architecture |
+| Ambiguous commit outcome | Error response with idempotency/reconciliation policy |
+| Success and committed | 200/201 per API semantics |
 
-Bảng chỉ gợi ý định hướng HTTP; không phải quy tắc cố định của JPA. Quan trọng là **đừng chuyển exception transaction thành response “thành công”** nếu không có căn cứ về kết quả bền vững.
+The table merely suggests HTTP directions; it is not a fixed JPA rule. What matters is **never turning a transaction exception into a "success" response** without proof of a durable outcome.
 
-### 20.1. Logging ở đâu?
+### 20.1. Where to Log?
 
-Không cần mỗi tầng đều log cùng một stack trace như lỗi mới. Một cách quản lý là:
+Not every layer needs to log the exact same stack trace as a brand-new error. A manageable approach is:
 
-- Tầng transaction helper/service xử lý rollback và ném lỗi.
-- Tầng API boundary log lỗi có context an toàn, correlation ID và trả response.
-- Logging không đưa password, dữ liệu nhạy cảm hoặc SQL parameter nhạy cảm lên log công khai.
-- Nếu rollback/close thất bại, log suppressed exceptions đi cùng lỗi chính.
+- The transaction helper/service layer handles rollback and rethrows.
+- The API boundary layer logs the error with safe context and correlation ID, then returns the response.
+- Logging does not expose passwords, sensitive data, or sensitive SQL parameters in public logs.
+- If rollback/close failed, log suppressed exceptions alongside the primary error.
 
-### 20.2. Không bắt exception quá rộng rồi tiếp tục
+### 20.2. Do Not Catch Exceptions Too Broadly and Continue
 
-Sai:
+Incorrect:
 
 ```java
 catch (Exception ex) {
@@ -1480,13 +1480,13 @@ catch (Exception ex) {
 tx.commit();
 ```
 
-Bắt mọi exception để “giữ hệ thống hoạt động” có thể khiến transaction bị ghi một phần hoặc commit khi invariant đã bị vi phạm. Nếu lỗi làm use case không còn hợp lệ, transaction phải bị hủy và caller cần biết outcome.
+Catching every exception to "keep the system running" can leave the transaction partially written or committing when invariants are already violated. If an error invalidates the use case, the transaction must be aborted and the caller must know the outcome.
 
 ---
 
-## 21. Tác động ngoài database: chọn đúng thời điểm
+## 21. Side Effects Outside the Database: Choose the Right Timing
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
 tx.begin();
@@ -1500,11 +1500,11 @@ emailSender.sendConfirmation(order);
 tx.commit();
 ```
 
-Nếu charge thành công, email đã gửi, nhưng commit DB thất bại, transaction database không thể đảo ngược các tác động ngoài nó. Ngược lại, nếu commit DB thành công nhưng network timeout làm ứng dụng tưởng thất bại, retry có thể charge hai lần nếu thiếu idempotency.
+If charging succeeds and the email is sent, yet DB commit fails, the database transaction cannot reverse external effects. Conversely, if DB commit succeeds yet a network timeout tricks the app into thinking it failed, retrying could double-charge without idempotency.
 
-### 21.1. Transactional outbox
+### 21.1. Transactional Outbox
 
-Một giải pháp phổ biến để gửi sự kiện sau commit:
+A common solution for emitting events after commit:
 
 ```text
 BEGIN DB TRANSACTION
@@ -1512,44 +1512,44 @@ BEGIN DB TRANSACTION
     INSERT outbox_events(..., event_id, payload, status='NEW')
 COMMIT
 
-Worker đọc outbox_events đã commit
+Worker reads committed outbox_events
     |
-    +-- gửi message/email qua hệ thống ngoài
-    +-- đánh dấu đã gửi
-    +-- retry khi lỗi
+    +-- sends message/email via external system
+    +-- marks as sent
+    +-- retries on error
 ```
 
-Cả Order và OutboxEvent được ghi trong cùng database transaction. Nếu rollback, cả hai bản ghi không được xác nhận. Worker chỉ thấy outbox đã commit theo chính sách isolation của DB.
+Both Order and OutboxEvent are written in the same database transaction. On rollback, neither record is confirmed. The worker only sees committed outbox records per DB isolation policy.
 
-Tuy nhiên, outbox **không tự bảo đảm exactly-once delivery**. Worker có thể gửi rồi gặp lỗi trước khi đánh dấu “đã gửi”; event được gửi lần nữa khi retry. Người nhận/cơ chế gửi cần idempotency hoặc deduplication phù hợp.
+However, outbox **does not by itself guarantee exactly-once delivery**. The worker may send and then fail before marking "sent"; the event is sent again on retry. Receivers/delivery mechanisms need proper idempotency or deduplication.
 
-### 21.2. Không giải quyết bằng cách giữ transaction mở trong lúc chờ network
+### 21.2. Do Not Solve This by Holding the Transaction Open While Waiting on the Network
 
-Gọi HTTP service chậm bên trong transaction database có thể giữ lock/connection lâu, tăng deadlock, timeout và giảm throughput. Nên thiết kế workflow/outbox/saga cho các tác động dài hoặc phân tán.
+Calling a slow HTTP service inside a database transaction can hold locks/connections for a long time, increasing deadlocks, timeouts, and reducing throughput. Design workflows/outbox/sagas for long-running or distributed side effects.
 
-Transaction ngắn không đồng nghĩa phải bỏ tính nhất quán: có thể dùng outbox, state machine và các bước xác nhận/hủy bù theo kiến trúc phù hợp.
+Short transactions do not mean giving up consistency: use outbox, state machines, and confirmation/compensation steps according to your architecture.
 
 ---
 
-## 22. Trường hợp yêu cầu savepoint hoặc transaction lồng
+## 22. Cases Requiring Savepoints or Nested Transactions
 
-`EntityTransaction` không định nghĩa API portable kiểu:
+`EntityTransaction` does not define a portable API like:
 
 ```java
 tx.begin();
-tx.begin(); // Không phải cách mở nested transaction JPA.
+tx.begin(); // Not a way to open a JPA nested transaction.
 ```
 
-Nếu use case cần rollback riêng một phần mà giữ transaction ngoài, có thể cần:
+If a use case needs to roll back one part independently while keeping the outer transaction, you may need:
 
-- JDBC savepoint trong một môi trường được kiểm soát.
-- Cơ chế transaction manager hỗ trợ nested propagation.
-- Chia transaction và thiết kế lại invariant.
-- Một workflow bù trừ, saga hoặc outbox.
+- JDBC savepoints in a controlled environment.
+- Transaction manager mechanisms supporting nested propagation.
+- Splitting transactions and redesigning invariants.
+- A compensating workflow, saga, or outbox.
 
-Không tự ý trộn thao tác JDBC trên connection với JPA EntityManager mà không kiểm soát flush, persistence context, connection enlistment và transaction manager. Bulk SQL/JDBC có thể làm trạng thái managed entity bị stale.
+Do not arbitrarily mix raw JDBC operations on the connection with a JPA EntityManager without controlling flushing, the persistence context, connection enlistment, and the transaction manager. Bulk SQL/JDBC can make managed entity state stale.
 
-### 22.1. Bulk JPQL cũng cần transaction
+### 22.1. Bulk JPQL Also Requires a Transaction
 
 ```java
 int updated = em.createQuery(
@@ -1562,19 +1562,19 @@ int updated = em.createQuery(
 .executeUpdate();
 ```
 
-Bulk update yêu cầu transaction phù hợp và có thể bỏ qua dirty checking trên từng managed entity; context có thể còn giữ dữ liệu cũ. Sau bulk operation, phải xử lý flush/clear/refresh theo chiến lược thích hợp.
+Bulk updates require an appropriate transaction and can bypass dirty checking on individual managed entities; the context may still hold old data. After bulk operations, handle flush/clear/refresh with an appropriate strategy.
 
-Đừng dùng bulk query để “vượt qua” transaction failure mà không làm rõ consistency. Nó là một dạng thao tác database khác trong cùng transaction boundary.
+Do not use bulk queries to "bypass" transaction failures without ensuring consistency. They are just another form of database operation within the same transaction boundary.
 
 ---
 
-## 23. Bài thực hành: thử từng nhánh begin/commit/rollback
+## 23. Hands-on Practice: Testing Each begin/commit/rollback Branch
 
-Có thể dùng Java SE với một JPA provider và database quan hệ để quan sát SQL/transaction.
+You can use Java SE with a JPA provider and a relational database to observe SQL/transactions.
 
-### 23.1. persistence.xml tham khảo
+### 23.1. Reference persistence.xml
 
-File `src/main/resources/META-INF/persistence.xml` dành cho Hibernate ORM và H2:
+File `src/main/resources/META-INF/persistence.xml` for Hibernate ORM and H2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1601,7 +1601,7 @@ File `src/main/resources/META-INF/persistence.xml` dành cho Hibernate ORM và H
             <property name="jakarta.persistence.jdbc.password"
                       value=""/>
 
-            <!-- Chỉ dùng với database học tập. -->
+            <!-- Only for learning databases. -->
             <property name="hibernate.hbm2ddl.auto"
                       value="create-drop"/>
             <property name="hibernate.show_sql"
@@ -1613,138 +1613,138 @@ File `src/main/resources/META-INF/persistence.xml` dành cho Hibernate ORM và H
 </persistence>
 ```
 
-Cần dependency tương thích cho Jakarta Persistence API, Hibernate ORM provider và H2 JDBC driver. `hibernate.hbm2ddl.auto=create-drop` có thể xóa dữ liệu, nên **không dùng trên production database**.
+Compatible dependencies for Jakarta Persistence API, Hibernate ORM provider, and H2 JDBC driver are needed. `hibernate.hbm2ddl.auto=create-drop` can wipe data, so **do not use it on a production database**.
 
-### 23.2. Phần A — Transaction thành công
+### 23.2. Part A — Successful Transaction
 
-1. Tạo hai tài khoản với số dư `500.00` và `100.00`.
-2. Dùng `TransactionRunner` để persist từng tài khoản hoặc cùng một transaction.
-3. Ghi lại ID sau commit.
-4. Chạy service chuyển `120.00` từ tài khoản A sang B.
-5. Mở EntityManager mới đọc hai số dư.
-6. Kết quả mong đợi: `380.00` và `220.00`.
-7. Quan sát thời điểm SQL UPDATE và commit.
+1. Create two accounts with balances `500.00` and `100.00`.
+2. Use `TransactionRunner` to persist each account or both in one transaction.
+3. Record the IDs after commit.
+4. Run the service transferring `120.00` from account A to B.
+5. Open a new EntityManager and read both balances.
+6. Expected result: `380.00` and `220.00`.
+7. Observe the timing of SQL UPDATE and commit.
 
-Đây là đường đi bình thường:
+This is the happy path:
 
 ```text
 begin -> load -> debit -> credit -> commit -> close
 ```
 
-### 23.3. Phần B — Business validation thất bại
+### 23.3. Part B — Business Validation Failure
 
-1. Tiếp tục với tài khoản A còn `380.00`.
-2. Thử chuyển `999.00`.
-3. `debit` ném `IllegalStateException`.
-4. TransactionRunner gọi rollback nếu transaction còn active.
-5. Mở EM mới, kiểm tra hai số dư không đổi.
-6. Xác nhận tầng gọi nhận lỗi, không nhận phản hồi thành công.
+1. Continue with account A having `380.00`.
+2. Attempt to transfer `999.00`.
+3. `debit` throws `IllegalStateException`.
+4. TransactionRunner calls rollback if the transaction is still active.
+5. Open a new EM and verify both balances remain unchanged.
+6. Confirm the caller receives an error, not a success response.
 
-Đường đi:
+Path:
 
 ```text
 begin -> load -> validation failure -> rollback -> close
 ```
 
-### 23.4. Phần C — Constraint violation tại flush
+### 23.4. Part C — Constraint Violation at Flush
 
-1. Thêm constraint `CHECK (balance >= 0)` hoặc một bảng thử có `UNIQUE`.
-2. Tạo dữ liệu vi phạm constraint trong transaction.
-3. Gọi `em.flush()` để quan sát exception xuất hiện ở đâu.
-4. Bắt exception, rollback và close.
-5. Đọc dữ liệu bằng EM mới để chứng minh không có hàng vi phạm được commit.
-6. Thử bỏ flush và xem liệu lỗi có xuất hiện muộn ở commit không.
+1. Add a `CHECK (balance >= 0)` constraint or a test table with `UNIQUE`.
+2. Create data violating the constraint inside a transaction.
+3. Call `em.flush()` to observe where the exception appears.
+4. Catch the exception, roll back, and close.
+5. Read data with a new EM to prove no violating row was committed.
+6. Try removing flush and see whether the error surfaces late at commit.
 
-Không cố dùng lại transaction đã gặp lỗi ghi rồi tiếp tục commit.
+Never try to reuse a transaction that hit a write error and continue committing.
 
-### 23.5. Phần D — Lỗi sau khi đã sửa object Java
+### 23.5. Part D — Error After Modifying a Java Object
 
-1. Tải tài khoản nguồn vào persistence context.
-2. Gọi `debit` để làm giảm balance trong bộ nhớ.
-3. Cố tình ném exception trước bước `credit`.
-4. Rollback.
-5. In số dư của object Java cũ (có thể đã giảm).
-6. Dùng EM mới đọc số dư database đã commit.
-7. Giải thích khác biệt giữa **rollback DB** và **khôi phục Java object**.
+1. Load the source account into the persistence context.
+2. Call `debit` to decrease the balance in memory.
+3. Intentionally throw an exception before the `credit` step.
+4. Roll back.
+5. Print the balance of the old Java object (it may still show decreased).
+6. Use a new EM to read the committed database balance.
+7. Explain the difference between **DB rollback** and **reverting Java objects**.
 
-### 23.6. Phần E — Trường hợp commit phát hiện lỗi
+### 23.6. Part E — Error Detected at Commit
 
-1. Tạo mapping/constraint có thể phát hiện lỗi khi flush/commit.
-2. Không gọi flush tường minh.
-3. Gọi commit.
-4. Quan sát exception và trạng thái transaction.
-5. Ghi lại liệu rollback còn được phép/được gọi hay không.
-6. Không khẳng định đã commit chỉ vì `persist()` trước đó không lỗi.
+1. Set up a mapping/constraint whose error is detected at flush/commit.
+2. Do not call flush explicitly.
+3. Call commit.
+4. Observe the exception and transaction state.
+5. Note whether rollback is still permitted/called.
+6. Do not assert commit succeeded merely because `persist()` earlier did not error.
 
-Không cần mô phỏng network failure thực tế nếu không có môi trường chaos testing; phần commit outcome không rõ có thể phân tích bằng timeline mô phỏng.
+There is no need to simulate real network failure without a chaos testing environment; ambiguous commit outcomes can be analyzed via a simulated timeline.
 
-### 23.7. Phần F — Rollback cũng ném exception
+### 23.7. Part F — Rollback Also Throws an Exception
 
-Không cần phá kết nối database thật. Có thể kiểm tra ở mức unit test bằng một fake/mock `EntityTransaction` sao cho:
+No need to break a real database connection. You can verify at unit-test level using a fake/mock `EntityTransaction` such that:
 
 ```text
-doWork()      -> ném IllegalStateException("Business failed")
+doWork()      -> throws IllegalStateException("Business failed")
 tx.isActive() -> true
-tx.rollback() -> ném RuntimeException("Rollback failed")
+tx.rollback() -> throws RuntimeException("Rollback failed")
 ```
 
-Kết quả cần kiểm tra:
+Expected checks:
 
-- Lỗi chính vẫn là `IllegalStateException("Business failed")`.
-- Lỗi rollback nằm trong `getSuppressed()` của lỗi chính.
-- Caller biết giao dịch không thành công và không coi rollback là chắc chắn đã hoàn tất.
-- EntityManager vẫn được cố gắng close.
+- The primary error remains `IllegalStateException("Business failed")`.
+- The rollback error appears in `getSuppressed()` of the primary error.
+- The caller knows the transaction failed and does not assume rollback definitely completed.
+- EntityManager is still attempted to close.
 
-### 23.8. Phần G — Spring rollbackFor
+### 23.8. Part G — Spring rollbackFor
 
-1. Tạo Spring service `@Transactional` ném checked exception.
-2. Quan sát policy rollback mặc định của version/config đang dùng.
-3. Thêm `rollbackFor = CheckedException.class`.
-4. Chạy lại và kiểm tra dữ liệu bằng transaction mới.
-5. Thử bắt exception trong service rồi trả về bình thường.
-6. So sánh với việc ném lại exception hoặc đánh dấu rollback-only.
-7. Giải thích vì sao method trả về bình thường không luôn đồng nghĩa business operation hợp lệ.
+1. Create a Spring `@Transactional` service throwing a checked exception.
+2. Observe the default rollback policy of your current version/config.
+3. Add `rollbackFor = CheckedException.class`.
+4. Rerun and check data in a new transaction.
+5. Try catching the exception inside the service and returning normally.
+6. Compare with rethrowing the exception or marking rollback-only.
+7. Explain why a method returning normally does not always mean the business operation was valid.
 
-### 23.9. Phần H — Idempotency và retry
+### 23.9. Part H — Idempotency and Retries
 
-1. Tạo bảng order có `request_key UNIQUE`.
-2. Gửi hai lần cùng request key.
-3. Xác minh không có hai order cho một yêu cầu.
-4. Thiết kế phản hồi khi key đã tồn tại: tra lại kết quả và so sánh payload.
-5. Mô phỏng tình huống mất ACK sau commit.
-6. Giải thích vì sao retry không có idempotency có thể tạo trùng.
+1. Create an order table with `request_key UNIQUE`.
+2. Send the same request key twice.
+3. Verify there are not two orders for one request.
+4. Design the response when the key already exists: look up the existing result and compare payloads.
+5. Simulate losing the ACK after commit.
+6. Explain why retrying without idempotency can create duplicates.
 
-### 23.10. Bảng ghi kết quả
+### 23.10. Results Table
 
-| Kịch bản | Điểm lỗi | Giao dịch cần làm gì? | Trạng thái DB kỳ vọng |
+| Scenario | Failure Point | What Must the Transaction Do? | Expected DB State |
 |---|---|---|---|
-| Chuyển tiền hợp lệ | Không có | Commit | Hai số dư đổi đồng thời |
-| Không đủ tiền | Business validation | Rollback | Không đổi |
-| UNIQUE/FK/NOT NULL lỗi | Flush hoặc commit | Rollback nếu còn active; báo lỗi | Không có dữ liệu vi phạm được commit |
-| Optimistic locking conflict | Flush/commit | Rollback; cân nhắc retry context mới | Không ghi đè im lặng |
-| begin thất bại | `begin()` | Không commit; rollback nếu active | Không xác nhận unit of work |
-| rollback thất bại | `rollback()` | Giữ lỗi gốc + suppressed | Outcome cần xác minh |
-| close thất bại sau commit | Cleanup | Báo đúng loại lỗi | Commit có thể đã thành công |
-| Mất kết nối lúc commit | `commit()` | Không retry mù; dùng idempotency/reconciliation | Có thể không rõ |
-| SQL đã flush, sau đó rollback | Sau flush | Rollback | Thay đổi chưa commit bị hủy |
-| Checked exception trong Spring | Business layer | Tùy rollback policy | Có thể commit nếu chưa cấu hình rollback |
+| Valid transfer | None | Commit | Both balances change together |
+| Insufficient funds | Business validation | Roll back | Unchanged |
+| UNIQUE/FK/NOT NULL error | Flush or commit | Roll back if active; report error | No violating data committed |
+| Optimistic locking conflict | Flush/commit | Roll back; consider new-context retry | No silent overwrite |
+| begin fails | `begin()` | Do not commit; roll back if active | Unit of work not confirmed |
+| rollback fails | `rollback()` | Keep original error + suppressed | Outcome needs verification |
+| close fails after commit | Cleanup | Report exact error type | Commit may have succeeded |
+| Connection lost during commit | `commit()` | Do not retry blindly; use idempotency/reconciliation | Possibly unknown |
+| SQL flushed, then rollback | After flush | Roll back | Uncommitted changes discarded |
+| Checked exception in Spring | Business layer | Depends on rollback policy | May commit if rollback not configured |
 
 ---
 
-## 24. Những lỗi lập trình phổ biến
+## 24. Common Programming Mistakes
 
-### 24.1. Quên begin trước khi ghi
+### 24.1. Forgetting begin Before Writing
 
 ```java
 em.persist(order);
 em.flush();
 ```
 
-Nếu transaction phù hợp chưa active, các thao tác yêu cầu transaction có thể ném `TransactionRequiredException` hoặc có hành vi provider-specific. Trong `RESOURCE_LOCAL`, hãy bắt đầu transaction trước các thao tác ghi.
+If an appropriate transaction is not active, operations requiring a transaction may throw `TransactionRequiredException` or show provider-specific behavior. In `RESOURCE_LOCAL`, start the transaction before write operations.
 
-### 24.2. Commit trong finally
+### 24.2. Committing Inside finally
 
-Sai:
+Incorrect:
 
 ```java
 try {
@@ -1754,13 +1754,13 @@ try {
 }
 ```
 
-Khi `performOperation` ném exception, finally vẫn cố commit những thay đổi đã thực hiện trước lỗi. Đây là điều **không được làm** với một unit of work cần nguyên tử.
+When `performOperation` throws an exception, finally still attempts to commit changes made before the error. This **must not be done** for a unit of work requiring atomicity.
 
-Commit chỉ nằm trên nhánh thành công, không phải nhánh cleanup vô điều kiện.
+Commit belongs only on the success branch, never in unconditional cleanup.
 
-### 24.3. Rollback trong finally không kiểm tra trạng thái
+### 24.3. Rolling Back in finally Without Checking State
 
-Sai:
+Incorrect:
 
 ```java
 try {
@@ -1772,11 +1772,11 @@ try {
 }
 ```
 
-Sau commit thành công, transaction thường không còn active. Rollback thêm có thể gây exception. Đặc biệt lỗi rollback có thể làm caller tưởng operation thất bại dù commit đã thành công.
+After a successful commit, the transaction is normally no longer active. An extra rollback can throw an exception. In particular, a rollback error may trick the caller into thinking the operation failed even though commit succeeded.
 
-### 24.4. Nuốt exception sau rollback
+### 24.4. Swallowing Exceptions After Rollback
 
-Sai:
+Incorrect:
 
 ```java
 catch (RuntimeException ex) {
@@ -1785,90 +1785,90 @@ catch (RuntimeException ex) {
 }
 ```
 
-Một giao dịch rollback không thể được báo thành công chỉ vì “hệ thống đã bắt được lỗi”. Trả failure result hoặc ném lại exception theo API contract.
+A rolled-back transaction cannot be reported as successful just because "the system caught the error." Return a failure result or rethrow the exception per the API contract.
 
-### 24.5. Bắt lỗi rollback làm mất lỗi gốc
+### 24.5. Letting Rollback Errors Mask the Original Error
 
-Sai:
+Incorrect:
 
 ```java
 catch (RuntimeException ex) {
-    tx.rollback(); // Nếu rollback ném, ex bị che.
+    tx.rollback(); // If rollback throws, ex is masked.
     throw ex;
 }
 ```
 
-Dùng suppressed exception hoặc cơ chế logging phù hợp.
+Use suppressed exceptions or an appropriate logging mechanism.
 
-### 24.6. Tưởng em.flush() đã commit
+### 24.6. Thinking em.flush() Already Committed
 
-Sau flush, dữ liệu vẫn có thể rollback. Không gửi thông báo “đơn hàng đã xác nhận” chỉ vì SQL INSERT xuất hiện trong log.
+After flush, data can still roll back. Do not send an "order confirmed" notification just because SQL INSERT appeared in the logs.
 
-### 24.7. Cố tiếp tục transaction sau PersistenceException
+### 24.7. Trying to Continue a Transaction After PersistenceException
 
-Nếu flush thất bại do constraint, JPA provider/transaction manager có thể đánh dấu rollback-only. Chỉnh sửa một field rồi commit tiếp thường không phải pattern đáng tin cậy. Rollback và tạo unit of work mới.
+If flush fails due to a constraint, the JPA provider/transaction manager may mark rollback-only. Editing a field and trying to commit again is generally not a reliable pattern. Roll back and create a new unit of work.
 
-### 24.8. Dùng cùng EntityManager qua nhiều thread
+### 24.8. Using the Same EntityManager Across Multiple Threads
 
-`EntityManager` không an toàn để chia sẻ đồng thời giữa nhiều request/thread. `EntityManagerFactory` được tái sử dụng theo lifecycle ứng dụng; EntityManager được tạo/gắn theo unit of work thích hợp.
+`EntityManager` is not safe to share concurrently across multiple requests/threads. `EntityManagerFactory` is reused across the application lifecycle; EntityManager is created/bound per appropriate unit of work.
 
-### 24.9. Nghĩ mọi RuntimeException đều retry được
+### 24.9. Thinking Every RuntimeException Is Retryable
 
-Các lỗi validation như không đủ tiền hoặc permission denied không tự giải quyết sau vài lần retry. Chỉ retry khi chính sách nghiệp vụ và loại lỗi cho phép, với số lần giới hạn.
+Validation errors such as insufficient funds or permission denied do not resolve themselves after a few retries. Retry only when business policy and error type allow, with a bounded retry limit.
 
-### 24.10. Không phân biệt lỗi commit với lỗi close
+### 24.10. Failing to Distinguish Commit Errors from Close Errors
 
-Một exception xảy ra sau `tx.commit()` thành công nhưng trong `em.close()` không chứng minh thao tác ghi đã rollback. Logging/monitoring và retry policy nên giữ được thông tin phase của lỗi.
+An exception occurring after `tx.commit()` succeeded but inside `em.close()` does not prove the write operation rolled back. Logging/monitoring and retry policies should preserve the error phase.
 
-### 24.11. Để một repository tự commit giữa nghiệp vụ
+### 24.11. Letting a Repository Commit Mid-Operation
 
-Nếu nghiệp vụ cần ba thay đổi cùng nguyên tử, đừng tự commit ở từng repository và kỳ vọng service bên ngoài rollback được tất cả. Xác định boundary ở tầng service.
+If a business operation needs three changes to be atomic together, do not commit inside each repository and expect the outer service to roll them all back. Define the boundary at the service layer.
 
-### 24.12. Gọi em.getTransaction() trên JTA-managed EntityManager
+### 24.12. Calling em.getTransaction() on a JTA-Managed EntityManager
 
-API resource-local không phải API để điều khiển JTA. Trong Jakarta EE/Spring dùng transaction manager đúng cấu hình.
+The resource-local API is not for controlling JTA. In Jakarta EE/Spring, use the properly configured transaction manager.
 
-### 24.13. Dùng checked exception trong Spring mà quên rollback policy
+### 24.13. Using Checked Exceptions in Spring While Forgetting Rollback Policy
 
-Nếu method đánh dấu `@Transactional` ném checked exception, Spring có thể không rollback theo chính sách mặc định phổ biến. Dùng `rollbackFor` hoặc policy toàn ứng dụng phù hợp với loại lỗi.
+If a `@Transactional` method throws a checked exception, Spring may not roll back under common default policies. Use `rollbackFor` or an application-wide policy suitable for the error type.
 
-### 24.14. Tự tạo transaction trong method nội bộ Spring không qua proxy
+### 24.14. Relying on Spring Internal Calls Bypassing Proxies
 
-`@Transactional` trên method được gọi bằng self-invocation có thể không được áp dụng trong Spring proxy mode. Kiểm tra ranh giới thực tế thay vì dựa vào việc có annotation.
+`@Transactional` on a method called via self-invocation may not be applied in Spring proxy mode. Verify actual boundaries rather than relying on the presence of an annotation.
 
-### 24.15. Gọi external API khi DB transaction còn mở rồi coi rollback là toàn diện
+### 24.15. Calling External APIs While DB Transaction Is Open and Assuming Rollback Covers Everything
 
-Rollback DB không hủy tác động bên ngoài. Dùng outbox/saga/idempotency hoặc kiến trúc điều phối phù hợp.
+DB rollback does not undo external side effects. Use outbox/saga/idempotency or a suitable coordination architecture.
 
 ---
 
-## 25. Checklist thiết kế transaction có xử lý lỗi
+## 25. Error-Handling Transaction Design Checklist
 
-Trước khi hoàn tất một use case ghi dữ liệu bằng JPA, hãy trả lời:
+Before finalizing a JPA data-writing use case, answer:
 
-| Câu hỏi | Điều cần quyết định |
+| Question | Decision to Make |
 |---|---|
-| Ai sở hữu transaction? | RESOURCE_LOCAL, JTA hay Spring transaction manager |
-| Khi nào bắt đầu? | Trước nhóm thao tác cần nguyên tử |
-| Nghiệp vụ nào phải cùng transaction? | Ghi nhiều bảng theo một invariant |
-| Khi nào commit? | Chỉ sau khi logic hợp lệ và không có lỗi ngăn xác nhận |
-| Nếu begin lỗi? | Không commit; kiểm tra active trước rollback |
-| Nếu business validation lỗi? | Rollback và trả lỗi đúng contract |
-| Nếu flush lỗi? | Không tiếp tục dùng transaction như bình thường |
-| Nếu commit lỗi? | Phân biệt fail/rollback với outcome không rõ do network |
-| Nếu rollback cũng lỗi? | Bảo toàn lỗi gốc và gắn suppressed |
-| Nếu close cũng lỗi? | Không che lỗi chính; không coi lỗi close là rollback |
-| Entity còn dùng sau rollback? | Tải lại trong context mới khi cần |
-| Có tác động ngoài DB? | Outbox, idempotency, saga hoặc cơ chế phối hợp |
-| Có xử lý concurrent updates? | Version/locking/isolation/constraints |
-| Có retry không? | Chỉ cho lỗi được phân loại, dùng unit of work mới và giới hạn |
-| Có transaction propagation khác? | Đảm bảo không vô tình commit một phần |
-| Có test nhánh lỗi? | Test begin, business, flush, commit, rollback, cleanup |
-| Có quan sát DB sau commit/rollback? | Dùng context mới để tránh first-level cache gây nhầm |
+| Who owns the transaction? | RESOURCE_LOCAL, JTA, or Spring transaction manager |
+| When does it start? | Before the group of operations that must be atomic |
+| Which operations must share the transaction? | Multi-table writes bound by a shared invariant |
+| When does it commit? | Only after logic is valid and no error prevents confirmation |
+| What if begin fails? | Do not commit; check active before rollback |
+| What if business validation fails? | Roll back and return error per contract |
+| What if flush fails? | Do not continue using the transaction normally |
+| What if commit fails? | Distinguish failure/rollback from unknown network outcomes |
+| What if rollback also fails? | Preserve original error and attach suppressed |
+| What if close also fails? | Do not mask primary error; do not treat close error as rollback |
+| Are entities reused after rollback? | Reload in a new context when needed |
+| Are there effects outside the DB? | Outbox, idempotency, saga, or coordination mechanism |
+| Are concurrent updates handled? | Version/locking/isolation/constraints |
+| Are there retries? | Only for classified errors, using a new unit of work and limits |
+| Is there different transaction propagation? | Ensure no accidental partial commits |
+| Are error branches tested? | Test begin, business, flush, commit, rollback, cleanup |
+| How is DB observed after commit/rollback? | Use a new context to avoid first-level cache confusion |
 
 ---
 
-## 26. Sơ đồ ghi nhớ
+## 26. Mnemonic Diagram
 
 ```text
 RESOURCE_LOCAL JPA
@@ -1899,70 +1899,69 @@ EntityManager em = emf.createEntityManager()
                     em.close()
 
 
-Ghi nhớ 5 nguyên tắc:
-  1. BEGIN trước unit of work cần nguyên tử.
-  2. COMMIT chỉ ở nhánh thành công.
-  3. ROLLBACK khi có lỗi và TX còn active.
-  4. Đừng che lỗi gốc bằng lỗi rollback/close.
-  5. Không xem SQL đã flush là dữ liệu đã commit.
+Remember 5 rules:
+  1. BEGIN before the unit of work needing atomicity.
+  2. COMMIT only on the success branch.
+  3. ROLLBACK on error if TX is still active.
+  4. Never mask the original error with rollback/close errors.
+  5. Never treat flushed SQL as committed data.
 ```
 
-## 27. Câu hỏi ôn tập
+## 27. Review Questions
 
-1. Vì sao `begin()`, `commit()` và `rollback()` phải cùng được thiết kế quanh một unit of work?
-2. `EntityTransaction` phù hợp với RESOURCE_LOCAL hay JTA-managed EntityManager?
-3. Nếu một phương thức nghiệp vụ đổi hai entity rồi ném exception trước commit, chuyện gì nên xảy ra?
-4. Vì sao commit không được đặt vào finally?
-5. Vì sao rollback cũng không nên được gọi vô điều kiện trong finally?
-6. `tx.isActive()` giúp ích gì trước rollback?
-7. Nếu `tx.isActive()` hoặc `tx.rollback()` ném exception khi đang xử lý lỗi gốc, làm sao giữ cả hai lỗi?
-8. `Throwable.addSuppressed` có vai trò gì trong cleanup?
-9. `flush()` phát SQL nhưng `rollback()` vẫn hủy được — vì sao?
-10. Vì sao một exception có thể xuất hiện ở `commit()` thay vì `persist()`?
-11. Transaction đánh dấu rollback-only có thể được commit thành công không?
-12. Có nên tiếp tục dùng cùng persistence context sau khi flush thất bại không?
-13. Vì sao entity đã nhận ID không bảo đảm INSERT đã commit?
-14. Nếu close thất bại sau commit thành công, có nên tự retry tạo entity không?
-15. Mất kết nối đúng thời điểm commit có thể tạo trạng thái kết quả nào?
-16. Idempotency key giúp giải quyết nguy cơ gì khi retry?
-17. `@Version` hỗ trợ xử lý xung đột đồng thời ra sao?
-18. Spring `@Transactional` khác gì việc gọi `EntityTransaction.begin()` trực tiếp?
-19. Với checked exception trong Spring, khi nào cần `rollbackFor`?
-20. Vì sao bắt exception rồi trả về bình thường trong `@Transactional` có thể làm code cố commit?
-21. `Propagation.REQUIRES_NEW` có thể phá vỡ tính nguyên tử của một use case như thế nào?
-22. Vì sao self-invocation có thể khiến `@Transactional` không được kích hoạt trong Spring proxy mode?
-23. Có thể rollback một email đã gửi bằng cách rollback database không?
-24. Transactional outbox giải quyết điều gì và vẫn cần idempotency ở đâu?
-25. Tại sao retry sau optimistic lock conflict nên mở transaction/context mới?
-26. Vì sao không nên giữ database transaction mở trong lúc chờ HTTP service lâu?
-27. Khi viết test, vì sao nên đọc lại bằng EntityManager mới sau rollback?
-28. Khác biệt giữa lỗi xảy ra trong transaction và lỗi cleanup sau transaction là gì?
+1. Why must `begin()`, `commit()`, and `rollback()` be designed together around a unit of work?
+2. Is `EntityTransaction` meant for RESOURCE_LOCAL or JTA-managed EntityManagers?
+3. If a business method modifies two entities and then throws an exception before commit, what should happen?
+4. Why must commit never be placed in `finally`?
+5. Why should rollback not be called unconditionally in `finally`?
+6. How does `tx.isActive()` help before rollback?
+7. If `tx.isActive()` or `tx.rollback()` throws an exception while handling an original error, how do you keep both errors?
+8. What role does `Throwable.addSuppressed` play in cleanup?
+9. `flush()` emits SQL yet `rollback()` can still undo it — why?
+10. Why can an exception surface at `commit()` instead of `persist()`?
+11. Can a transaction marked rollback-only be committed successfully?
+12. Should you continue using the same persistence context after flush fails?
+13. Why does an entity having received an ID not guarantee the INSERT committed?
+14. If close fails after a successful commit, should you automatically retry creating the entity?
+15. What outcome state can losing the connection right at commit produce?
+16. What risk does an idempotency key solve during retries?
+17. How does `@Version` support handling concurrent conflicts?
+18. How does Spring `@Transactional` differ from calling `EntityTransaction.begin()` directly?
+19. With checked exceptions in Spring, when is `rollbackFor` needed?
+20. Why can catching an exception and returning normally inside `@Transactional` cause the code to attempt commit?
+21. How can `Propagation.REQUIRES_NEW` break use-case atomicity?
+22. Why can self-invocation cause `@Transactional` not to activate in Spring proxy mode?
+23. Can rolling back the database undo an email that was already sent?
+24. What does transactional outbox solve, and where is idempotency still required?
+25. Why should a retry after an optimistic lock conflict open a new transaction/context?
+26. Why should you avoid keeping a database transaction open while waiting on a slow HTTP service?
+27. When writing tests, why should you read back with a new EntityManager after rollback?
+28. What is the difference between an error inside the transaction and a cleanup error after the transaction?
 
-## 28. Tổng kết
+## 28. Summary
 
 ```text
-THÀNH CÔNG
+SUCCESS
     begin
-      -> thao tác nghiệp vụ hợp lệ
-      -> flush nếu cần
-      -> commit thành công
+      -> valid business operations
+      -> flush if needed
+      -> commit succeeds
       -> close EntityManager
 
-THẤT BẠI
-    begin hoặc doWork hoặc flush hoặc commit ném lỗi
-      -> nếu còn active: cố rollback
-      -> giữ lỗi gốc, gắn lỗi rollback thành suppressed
+FAILURE
+    begin or doWork or flush or commit throws error
+      -> if still active: attempt rollback
+      -> keep original error, attach rollback error as suppressed
       -> close EntityManager
-      -> báo thất bại / xử lý outcome không rõ
+      -> report failure / handle indeterminate outcome
 
-KHÔNG ĐƯỢC
-    - commit vô điều kiện trong finally
-    - nuốt exception và báo thành công
-    - xem flush là commit
-    - retry mù sau lỗi commit
-    - tái sử dụng graph bị rollback như state sạch
-    - dùng EntityTransaction để điều khiển JTA-managed EM
+NEVER
+    - commit unconditionally in finally
+    - swallow exceptions and report success
+    - treat flush as commit
+    - retry blindly after commit failure
+    - reuse rolled-back graph as clean state
+    - use EntityTransaction to control a JTA-managed EM
 ```
 
-**Nguyên tắc cuối bài:** Hãy coi **`begin()` — xử lý nghiệp vụ — `commit()`** là một tuyến thành công; mọi lỗi có thể làm tuyến đó không hợp lệ phải đi qua **rollback nếu transaction còn active, bảo toàn exception gốc và giải phóng tài nguyên**. Trong hệ thống dùng JTA hoặc Spring, vẫn áp dụng đúng nguyên tắc này nhưng giao việc điều khiển transaction cho transaction manager. Đồng thời, phải phân biệt lỗi nghiệp vụ, lỗi database, lỗi rollback/cleanup và trường hợp kết quả commit không rõ để quyết định retry, idempotency và phản hồi chính xác.
-
+**Closing rule:** Treat **`begin()` — business logic — `commit()`** as a single success path; any error that can invalidate that path must go through **rollback if the transaction is still active, preservation of the original exception, and resource release**. In systems using JTA or Spring, apply the exact same principle while delegating transaction control to the transaction manager. At the same time, distinguish business errors, database errors, rollback/cleanup errors, and indeterminate commit outcomes to make accurate decisions about retries, idempotency, and responses.

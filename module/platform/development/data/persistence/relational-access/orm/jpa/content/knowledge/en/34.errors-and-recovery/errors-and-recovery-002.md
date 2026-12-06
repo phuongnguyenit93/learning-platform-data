@@ -1,39 +1,39 @@
-# Xử lý NoResultException và NonUniqueResultException theo hợp đồng truy vấn trong JPA
+# Handling NoResultException and NonUniqueResultException by Query Contract in JPA
 
-Một ứng dụng dùng Java Persistence API (JPA) thường cần truy vấn **một đối tượng**: tìm tài khoản theo email, đọc đơn hàng theo mã nghiệp vụ, kiểm tra một cấu hình duy nhất cho tenant, hoặc lấy bản ghi đang có hiệu lực cho một thời điểm. Lỗi không nằm ở câu JPQL có chạy được hay không, mà ở câu hỏi: **nếu truy vấn trả về không có kết quả, một kết quả hoặc nhiều kết quả thì ứng dụng phải làm gì?**
+An application using the Java Persistence API (JPA) frequently needs to query **a single object**: finding an account by email, reading an order by business code, checking a unique tenant configuration, or retrieving the active record for a point in time. The problem is not whether the JPQL runs, but rather: **if the query returns zero results, one result, or multiple results, what should the application do?**
 
-JPA cung cấp `Query.getSingleResult()` và `TypedQuery.getSingleResult()` để thực thi truy vấn được kỳ vọng trả đúng một result. Hai exception liên quan trực tiếp là:
+JPA provides `Query.getSingleResult()` and `TypedQuery.getSingleResult()` to execute queries expected to return exactly one result. The two directly related exceptions are:
 
-- **`NoResultException`**: truy vấn không trả result nào.
-- **`NonUniqueResultException`**: truy vấn trả nhiều hơn một result trong trường hợp đòi một result.
+- **`NoResultException`**: the query returns no results.
+- **`NonUniqueResultException`**: the query returns more than one result when a single result is required.
 
-Hai trạng thái này **khác nhau về ý nghĩa nghiệp vụ**. Không tìm thấy một giỏ hàng chưa tạo có thể là trạng thái bình thường; không tìm thấy đơn hàng bắt buộc có thể là `404` hoặc lỗi domain. Ngược lại, tìm thấy hai bản ghi khi hệ thống cam kết chỉ có một thường là dấu hiệu query sai, dữ liệu vi phạm uniqueness hoặc thay đổi schema, **không phải** lời mời chọn bừa bản ghi đầu tiên.
+These two states **differ in business meaning**. Not finding a shopping cart that has not been created yet may be normal; not finding a mandatory order may be a `404` or a domain error. Conversely, finding two records when the system guarantees only one is usually a sign of a wrong query, data violating uniqueness, or a schema change—**not** an invitation to arbitrarily pick the first record.
 
-Bài này hướng dẫn xử lý hai exception theo **hợp đồng truy vấn**: trước khi viết `catch`, phải xác định kết quả 0/1/nhiều có ý nghĩa gì, có cần ràng buộc uniqueness ở database không, và sau lỗi có được tiếp tục transaction hay phải rollback theo chính sách ứng dụng.
+This article explains how to handle both exceptions according to the **query contract**: before writing `catch`, determine what 0/1/many results mean, whether a database uniqueness constraint is needed, and whether after the error the transaction may continue or must roll back under application policy.
 
-Nội dung sử dụng Jakarta Persistence (`jakarta.persistence.*`), ví dụ Java, JPQL, Criteria, SQL và Spring Data JPA. Với codebase dùng JPA 2.x (`javax.persistence.*`) hoặc phiên bản Spring/Hibernate cũ, cần dùng package và APIs tương ứng.
+The content uses Jakarta Persistence (`jakarta.persistence.*`), with Java, JPQL, Criteria, SQL, and Spring Data JPA examples. For codebases on JPA 2.x (`javax.persistence.*`) or older Spring/Hibernate versions, use the corresponding packages and APIs.
 
 ---
 
-## 1. Hợp đồng truy vấn là gì?
+## 1. What Is a Query Contract?
 
-**Hợp đồng truy vấn (query contract)** là thỏa thuận giữa service/repository và caller về:
+A **query contract** is the agreement between a service/repository and its caller regarding:
 
-1. **Phạm vi tìm kiếm**: entity nào, tenant nào, trạng thái nào, thời điểm nào.
-2. **Số lượng kết quả hợp lệ**: `0..1`, `1`, `0..n`, hay `1..n`.
-3. **Kiểu kết quả**: managed entity, scalar, DTO, `Tuple`, aggregate hoặc collection.
-4. **Ý nghĩa của không có dữ liệu**: bình thường, lỗi nghiệp vụ hay dữ liệu chưa đồng bộ.
-5. **Ý nghĩa của nhiều kết quả**: bình thường, trùng lặp hợp lệ hay vi phạm invariant.
-6. **Trách nhiệm khi lỗi**: trả Optional, ném domain exception, rollback, ghi log/metric hoặc kích hoạt quy trình khắc phục dữ liệu.
-7. **Tính nhất quán**: dữ liệu có thể đọc từ replica/cache không, transaction isolation ra sao và những writers nào có thể sửa dữ liệu.
+1. **Search scope**: which entity, which tenant, which status, which point in time.
+2. **Valid result cardinality**: `0..1`, `1`, `0..n`, or `1..n`.
+3. **Result type**: managed entity, scalar, DTO, `Tuple`, aggregate, or collection.
+4. **Meaning of absent data**: normal, business error, or unsynchronized data.
+5. **Meaning of multiple results**: normal, valid multiplicity, or invariant violation.
+6. **Responsibility on failure**: return Optional, throw a domain exception, roll back, log/emit metrics, or trigger a data-remediation process.
+7. **Consistency**: whether reads may come from a replica/cache, transaction isolation, and which writers can modify data.
 
-Ví dụ yêu cầu:
+Example requirement:
 
-> Trong mỗi tenant, chỉ tồn tại tối đa một `Customer` hoạt động có `normalizedEmail` bằng một giá trị. Nếu không có Customer, caller nhận `Optional.empty()`. Nếu có hai Customer khớp, đó là lỗi dữ liệu cần phát hiện chứ không chọn một bản ghi tùy ý.
+> Within each tenant, at most one active `Customer` exists with a given `normalizedEmail`. If no Customer exists, the caller receives `Optional.empty()`. If two matching Customers exist, that is a data error to detect rather than arbitrarily picking one record.
 
-Đây là hợp đồng **`0..1`**. Cùng câu truy vấn đó có thể được một command khác dùng với hợp đồng **`exactly 1`**, khi customer bắt buộc phải tồn tại.
+This is a **`0..1`** contract. The same query could be used by a different command with an **`exactly 1`** contract when the customer must exist.
 
-### 1.1. Một JPQL không tự định nghĩa hợp đồng nghiệp vụ
+### 1.1. JPQL Alone Does Not Define the Business Contract
 
 ```java
 SELECT c
@@ -42,11 +42,11 @@ WHERE c.tenantId = :tenantId
   AND c.normalizedEmail = :email
 ```
 
-Câu JPQL chỉ định điều kiện tìm kiếm, không thể hiện `0` là thành công hay lỗi, và cũng không bảo đảm uniqueness nếu database không có constraint tương ứng.
+The JPQL statement specifies the search condition; it does not express whether `0` is success or failure, nor does it guarantee uniqueness if the database lacks a corresponding constraint.
 
-### 1.2. Đừng bắt exception trước khi xác định kỳ vọng
+### 1.2. Do Not Catch Exceptions Before Defining Expectations
 
-Sai về tư duy:
+Wrong mindset:
 
 ```java
 try {
@@ -56,23 +56,23 @@ try {
 }
 ```
 
-Mọi lỗi SQL, timeout, mapping hay connection đều bị biến thành “không tìm thấy”. Caller không thể biết database đang hỏng hay chỉ đơn giản là không có Customer.
+Every SQL error, timeout, mapping bug, or connection failure gets turned into "not found." The caller cannot tell whether the database is broken or whether no Customer exists.
 
-Đúng về tư duy: xác định query contract, chỉ xử lý **những trạng thái được hợp đồng cho phép** và để lỗi khác đi theo error policy riêng.
+Right mindset: define the query contract, handle only **states permitted by the contract**, and let other errors follow their dedicated error policy.
 
 ---
 
-## 2. Kết quả 0, 1 và nhiều bản ghi
+## 2. Zero, One, and Multiple Records
 
-Với `getSingleResult()`:
+With `getSingleResult()`:
 
-| Số result của truy vấn | Hành vi chính | Ý nghĩa cần quyết định |
+| Number of query results | Primary behavior | Decision to make |
 |---|---|---|
-| 0 | Ném `NoResultException` | Vắng dữ liệu là bình thường hay lỗi? |
-| 1 | Trả chính result đó | Kiểm tra giá trị, quyền và trạng thái nghiệp vụ |
-| Từ 2 trở lên | Ném `NonUniqueResultException` | Query sai hay vi phạm uniqueness? |
+| 0 | Throws `NoResultException` | Is absence normal or an error? |
+| 1 | Returns that result | Validate value, permissions, and business state |
+| 2 or more | Throws `NonUniqueResultException` | Wrong query or violated uniqueness? |
 
-Đây là **số result của query theo JPA**, không nhất thiết trùng với số rows vật lý được database xử lý trước khi provider ánh xạ entity, join hoặc projection.
+This is the **number of query results as seen by JPA**, which does not necessarily match the number of physical rows processed by the database before the provider maps entities, joins, or projections.
 
 ### 2.1. `NoResultException`
 
@@ -85,7 +85,7 @@ Customer c = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu không có result, JPA ném `jakarta.persistence.NoResultException`.
+If there is no result, JPA throws `jakarta.persistence.NoResultException`.
 
 ### 2.2. `NonUniqueResultException`
 
@@ -101,17 +101,17 @@ Customer c = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu nhiều Customers cùng thành phố, đó là một tình huống hợp lệ của dữ liệu nhưng **không hợp lệ với API yêu cầu một result**. Thường cần `getResultList()` thay vì “sửa” bằng `catch`.
+If multiple Customers live in the same city, that is a valid data situation but **invalid for an API requiring a single result**. Usually `getResultList()` is needed rather than "fixing" it with `catch`.
 
-### 2.3. Không phải mọi truy vấn single đều phải bắt cả hai
+### 2.3. Not Every Single-Entity Lookup Needs to Catch Both
 
-Nếu truy vấn theo primary key, hãy cân nhắc `EntityManager.find()`, vốn có hợp đồng khác: trả entity hoặc `null` nếu không có, và primary key không cho phép nhiều rows cùng identity trong mô hình quan hệ hợp lệ.
+If querying by primary key, consider `EntityManager.find()`, which has a different contract: it returns the entity or `null` if absent, and a primary key prevents multiple rows with the same identity in a valid relational model.
 
 ---
 
-## 3. Entity mẫu cho các ví dụ
+## 3. Sample Entity for Examples
 
-Sử dụng domain nhiều tenant. Một Customer có thể được tra cứu bằng ID hoặc business key `normalizedEmail` trong một tenant.
+Using a multi-tenant domain. A Customer can be looked up by ID or by business key `normalizedEmail` within a tenant.
 
 ```java
 package com.example.customer.domain;
@@ -162,7 +162,7 @@ public class Customer {
 }
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 CREATE TABLE customer (
@@ -177,23 +177,23 @@ CREATE TABLE customer (
 );
 ```
 
-SQL identity/type syntax thay đổi theo database. Tùy mô hình soft delete hoặc yêu cầu cho phép đăng ký lại email của bản ghi không hoạt động, uniqueness policy có thể khác; phần sau sẽ phân tích.
+SQL identity/type syntax varies by database. Depending on soft-delete models or requirements allowing inactive records' emails to be re-registered, the uniqueness policy may differ; later sections analyze this.
 
-### 3.1. Vì sao dùng `normalizedEmail`?
+### 3.1. Why Use `normalizedEmail`?
 
-Nếu chỉ so sánh email theo dạng raw input, ứng dụng có thể coi `" USER@example.com "` và `"user@example.com"` là hai giá trị khác nhau. Các quy tắc chuẩn hóa phải được định nghĩa nhất quán tại service/domain layer; một số hệ thống còn phụ thuộc quy định về case folding và database collation.
+If emails are compared as raw input, the application might treat `" USER@example.com "` and `"user@example.com"` as two distinct values. Normalization rules must be defined consistently at the service/domain layer; some systems also depend on case-folding rules and database collation.
 
-### 3.2. Vì sao cần tenant predicate?
+### 3.2. Why Is the Tenant Predicate Needed?
 
-Truy vấn business key phải giữ đúng phạm vi dữ liệu. Cùng email có thể xuất hiện ở những tenants khác nhau. Thiếu `tenantId` có thể vừa tạo `NonUniqueResultException`, vừa tạo nguy cơ lộ dữ liệu cross-tenant.
+Business key queries must preserve proper data scope. The same email may appear across different tenants. Omitting `tenantId` can both trigger `NonUniqueResultException` and create a cross-tenant data leak risk.
 
 ---
 
-## 4. Hợp đồng `0..1`: Không tìm thấy là bình thường
+## 4. `0..1` Contract: Not Found Is Normal
 
-Một use case như “tìm Customer theo email, nếu chưa có thì cho phép onboarding” có kết quả hợp lệ là **không có hoặc có đúng một**.
+A use case like "find Customer by email; if none exists, allow onboarding" has valid outcomes of **none or exactly one**.
 
-Repository/service nên biểu đạt điều này bằng `Optional<Customer>`:
+The repository/service should express this with `Optional<Customer>`:
 
 ```java
 public Optional<Customer> findByEmail(
@@ -223,25 +223,25 @@ public Optional<Customer> findByEmail(
 }
 ```
 
-Điều quan trọng là **không bắt `NonUniqueResultException` để trả empty**. Với hợp đồng `0..1`, nhiều result là bất thường.
+Crucially, **do not catch `NonUniqueResultException` to return empty**. Under a `0..1` contract, multiple results are abnormal.
 
-### 4.1. Không tìm thấy không phải database error
+### 4.1. Not Found Is Not a Database Error
 
-`Optional.empty()` nói “không có Customer khớp” theo truy vấn hiện tại; nó không có nghĩa connection hỏng, query timeout hoặc permission error.
+`Optional.empty()` means "no matching Customer" for the current query; it does not mean the connection is broken, the query timed out, or a permission error occurred.
 
-### 4.2. Optional thể hiện kỳ vọng rõ hơn null
+### 4.2. Optional Expresses Expectations Better Than Null
 
-`Optional<Customer>` buộc caller nhìn thấy khả năng thiếu dữ liệu, giảm nguy cơ `NullPointerException` do quên kiểm tra. Trong một số API khác, trả `null` cũng có thể là hợp đồng được chấp nhận, nhưng phải nhất quán.
+`Optional<Customer>` forces callers to acknowledge possible absence, reducing the risk of `NullPointerException` from forgotten checks. In some other APIs, returning `null` may also be an accepted contract, provided it is consistent.
 
-### 4.3. Không trả `Optional.empty()` khi duplicate
+### 4.3. Do Not Return `Optional.empty()` on Duplicates
 
-Nếu dữ liệu có hai rows cùng `(tenantId, normalizedEmail)`, `getSingleResult()` ném `NonUniqueResultException`. Để exception này được phát hiện hoặc translate thành lỗi rõ, thay vì biến thành “chưa đăng ký”.
+If data has two rows with the same `(tenantId, normalizedEmail)`, `getSingleResult()` throws `NonUniqueResultException`. Allow this exception to be detected or translated into a clear error instead of turning it into "not yet registered."
 
 ---
 
-## 5. Hợp đồng `exactly 1`: Không tìm thấy là lỗi nghiệp vụ
+## 5. `exactly 1` Contract: Not Found Is a Business Error
 
-Trong command “cập nhật Customer theo mã bắt buộc tồn tại”, không tìm thấy có thể là lỗi.
+In a command to "update a Customer by mandatory code," not finding one is an error.
 
 ```java
 public Customer requireCustomer(
@@ -273,7 +273,7 @@ public Customer requireCustomer(
 }
 ```
 
-`CustomerNotFoundException` là domain exception ứng dụng tự định nghĩa:
+`CustomerNotFoundException` is an application-defined domain exception:
 
 ```java
 public class CustomerNotFoundException
@@ -291,25 +291,25 @@ public class CustomerNotFoundException
 }
 ```
 
-Thông điệp public-facing không nên chứa email/PII nếu log policy hoặc API response không cho phép. Ví dụ minh họa giữ cause để chẩn đoán.
+Public-facing messages should not include email/PII if log policies or API responses forbid it. The illustrative example retains `cause` for diagnostics.
 
-### 5.1. Domain exception có ngữ nghĩa khác JPA exception
+### 5.1. Domain Exceptions Carry Different Semantics Than JPA Exceptions
 
-`NoResultException` báo điều gì xảy ra khi thực thi `getSingleResult()`. `CustomerNotFoundException` báo ý nghĩa của sự kiện đó đối với một use case cụ thể.
+`NoResultException` reports what happened when executing `getSingleResult()`. `CustomerNotFoundException` reports what that event means for a specific use case.
 
-### 5.2. Không bắt NonUnique ở đây như “not found”
+### 5.2. Do Not Catch NonUnique Here as "Not Found"
 
-Đối với `exactly 1`, `0` và `>1` đều vi phạm kỳ vọng nhưng **không phải một lỗi**. `0` có thể map sang not found; `>1` thường là data integrity/ambiguous selection và cần quy trình xử lý riêng.
+For `exactly 1`, both `0` and `>1` violate expectations, yet **they are not the same error**. `0` can map to not found; `>1` is usually data integrity / ambiguous selection and requires its own handling flow.
 
-### 5.3. Không che các lỗi persistence khác
+### 5.3. Do Not Mask Other Persistence Errors
 
-Nếu database unavailable, syntax JPQL sai hoặc transaction rollback-only, phải để lỗi đi theo persistence/infrastructure error path.
+If the database is unavailable, JPQL syntax is wrong, or the transaction is rollback-only, let the error follow the persistence/infrastructure error path.
 
 ---
 
-## 6. Hợp đồng `0..n` hoặc `1..n`: Dùng getResultList
+## 6. `0..n` or `1..n` Contract: Use getResultList
 
-Nếu nhiều customers khớp là bình thường, ví dụ tìm theo thành phố:
+When matching multiple customers is normal, such as searching by city:
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -324,15 +324,15 @@ List<Customer> customers = em.createQuery(
     .getResultList();
 ```
 
-`getResultList()` trả một danh sách kết quả; khi không có result, nó trả **danh sách rỗng** thay vì ném `NoResultException` cho tình huống thông thường.
+`getResultList()` returns a list of results; when there are no results, it returns an **empty list** rather than throwing `NoResultException` for normal absence.
 
-### 6.1. Không dùng getSingleResult chỉ để lấy một item của danh sách
+### 6.1. Do Not Use getSingleResult Just to Grab One List Item
 
-Nếu query có thể trả nhiều records đúng nghiệp vụ, `NonUniqueResultException` là dấu hiệu **API đã chọn sai**.
+If a query can legitimately return multiple records, `NonUniqueResultException` indicates **the wrong API was chosen**.
 
-### 6.2. Hợp đồng `1..n`
+### 6.2. `1..n` Contract
 
-Nếu ít nhất một result bắt buộc tồn tại:
+If at least one result must exist:
 
 ```java
 List<Customer> matches = query.getResultList();
@@ -344,33 +344,33 @@ if (matches.isEmpty()) {
 }
 ```
 
-Khi số result hợp lệ là nhiều, không cần catch `NonUniqueResultException`.
+When multiple results are valid, there is no need to catch `NonUniqueResultException`.
 
-### 6.3. List trả empty không có nghĩa lỗi hạ tầng biến mất
+### 6.3. Returning an Empty List Does Not Eliminate Infrastructure Errors
 
-DB connection exception, timeout hoặc mapping failure vẫn có thể xảy ra trong quá trình lấy danh sách; không thay `catch (RuntimeException) return List.of()`.
+DB connection exceptions, timeouts, or mapping failures can still happen while fetching a list; do not replace proper handling with `catch (RuntimeException) return List.of()`.
 
 ---
 
-## 7. Bảng lựa chọn API theo số lượng hợp lệ
+## 7. API Selection Table by Valid Cardinality
 
-| Hợp đồng | Kết quả 0 | Kết quả 1 | Kết quả 2+ | API đề xuất |
+| Contract | 0 results | 1 result | 2+ results | Recommended API |
 |---|---|---|---|---|
-| `0..1` | Bình thường | Bình thường | Lỗi | `Optional<T>` qua `getSingleResult` hoặc `getSingleResultOrNull` khi hỗ trợ |
-| `exactly 1` | Lỗi domain | Bình thường | Lỗi uniqueness | `getSingleResult` |
-| `0..n` | Danh sách rỗng | Danh sách một phần tử | Danh sách | `getResultList` |
-| `1..n` | Lỗi domain | Danh sách | Danh sách | `getResultList` + kiểm tra empty |
-| “Lấy bản ghi mới nhất” | Có thể empty | Một bản ghi | Nhiều bản ghi theo thứ tự | `ORDER BY` + `setMaxResults(1)` theo contract |
-| “Kiểm tra tồn tại” | false | true | true | COUNT/EXISTS hoặc query có giới hạn tùy mục đích |
-| Tra theo primary key | null | Entity | DB PK ngăn duplicate | `EntityManager.find` |
+| `0..1` | Normal | Normal | Error | `Optional<T>` via `getSingleResult` or `getSingleResultOrNull` when supported |
+| `exactly 1` | Domain error | Normal | Uniqueness error | `getSingleResult` |
+| `0..n` | Empty list | Single-element list | List | `getResultList` |
+| `1..n` | Domain error | List | List | `getResultList` + empty check |
+| "Get latest record" | Can be empty | One record | Multiple ordered records | `ORDER BY` + `setMaxResults(1)` per contract |
+| "Check existence" | false | true | true | COUNT/EXISTS or bounded query depending on purpose |
+| Lookup by primary key | null | Entity | DB PK prevents duplicates | `EntityManager.find` |
 
-**Không dùng `setMaxResults(1)` thay cho unique query nếu hợp đồng đòi `0..1`.** Nó chuyển việc phát hiện duplicate thành chọn một bản ghi.
+**Do not use `setMaxResults(1)` in place of a unique query if the contract requires `0..1`.** It turns duplicate detection into picking an arbitrary record.
 
 ---
 
-## 8. `getSingleResult()` và `getSingleResultOrNull()`
+## 8. `getSingleResult()` and `getSingleResultOrNull()`
 
-Trong Jakarta Persistence API có các phiên bản khác nhau. Những môi trường hỗ trợ **Jakarta Persistence 3.2** có thêm `getSingleResultOrNull()` cho query.
+Jakarta Persistence API has different versions. Environments supporting **Jakarta Persistence 3.2** add `getSingleResultOrNull()` on queries.
 
 ### 8.1. getSingleResult
 
@@ -378,13 +378,13 @@ Trong Jakarta Persistence API có các phiên bản khác nhau. Những môi tr�
 Customer result = query.getSingleResult();
 ```
 
-- `0` result: `NoResultException`.
-- `1` result: trả result.
+- `0` results: `NoResultException`.
+- `1` result: returns result.
 - `2+` results: `NonUniqueResultException`.
 
-### 8.2. getSingleResultOrNull (kiểm tra phiên bản)
+### 8.2. getSingleResultOrNull (Check Version)
 
-Trên Jakarta Persistence **3.2 trở lên**, có thể viết:
+On Jakarta Persistence **3.2 and above**, you can write:
 
 ```java
 Customer result = query.getSingleResultOrNull();
@@ -392,25 +392,25 @@ Customer result = query.getSingleResultOrNull();
 return Optional.ofNullable(result);
 ```
 
-- `0` result: trả `null`.
-- `1` result: trả result.
-- `2+` results: vẫn có thể ném `NonUniqueResultException`.
+- `0` results: returns `null`.
+- `1` result: returns result.
+- `2+` results: can still throw `NonUniqueResultException`.
 
-**Đừng copy method này vào dự án Jakarta Persistence 3.0/3.1 hoặc JPA 2.x nếu API dependency chưa có nó.** Cần kiểm tra version `jakarta.persistence-api` và implementation. Đừng thêm method bằng cách cast provider-specific interface rồi tuyên bố code portable.
+**Do not copy this method into Jakarta Persistence 3.0/3.1 or JPA 2.x projects if the API dependency does not have it.** Check your `jakarta.persistence-api` version and implementation. Do not add the method by casting to a provider-specific interface and claiming the code is portable.
 
-### 8.3. Không dùng getSingleResultOrNull để nuốt duplicate
+### 8.3. Do Not Use getSingleResultOrNull to Swallow Duplicates
 
-Method chỉ thay cách diễn đạt tình huống **không có kết quả**, không loại bỏ quy tắc một result tối đa.
+This method only changes how **absence of results** is expressed; it does not remove the at-most-one-result rule.
 
-### 8.4. Khác biệt với `find`
+### 8.4. Difference from `find`
 
-`em.find(Customer.class, id)` trả `null` nếu entity theo PK không tồn tại. Không cần convert `NoResultException` cho `find`, vì đó không phải hợp đồng của `find`.
+`em.find(Customer.class, id)` returns `null` if the entity for that PK does not exist. There is no need to catch/convert `NoResultException` for `find`, because that is not `find`'s contract.
 
 ---
 
-## 9. Dùng getResultList và giới hạn hai kết quả để biểu diễn `0..1`
+## 9. Using getResultList with a Limit of Two Results to Express `0..1`
 
-Một số codebase muốn tránh phụ thuộc `getSingleResult()` exceptions cho normal absence:
+Some codebases want to avoid relying on `getSingleResult()` exceptions for normal absence:
 
 ```java
 public Optional<Customer> findOptional(
@@ -445,31 +445,31 @@ public Optional<Customer> findOptional(
 }
 ```
 
-`DuplicateCustomerIdentityException` là exception domain riêng.
+`DuplicateCustomerIdentityException` is a dedicated domain exception.
 
-### 9.1. Vì sao giới hạn 2, không giới hạn 1?
+### 9.1. Why Limit to 2 Instead of 1?
 
-Để phân biệt ba trạng thái `0`, `1`, `2+`, tối đa **hai** kết quả là đủ cho tình huống entity query đơn giản.
+To distinguish the three states `0`, `1`, and `2+`, fetching at most **two** results is enough for a simple entity query.
 
-### 9.2. Giới hạn hai chỉ là phương pháp kiểm tra cardinality
+### 9.2. A Limit of Two Is Only a Cardinality Check Method
 
-Nó không thay database UNIQUE constraint, không thay transaction isolation và không đảm bảo phát hiện mọi duplicate nếu query dùng collection fetch join, pagination in-memory hoặc projections làm cardinality khó diễn giải.
+It does not replace a database UNIQUE constraint, does not replace transaction isolation, and does not guarantee detecting all duplicates if the query uses collection fetch joins, in-memory pagination, or projections that complicate cardinality.
 
-### 9.3. Tránh collection fetch join trong phép kiểm tra uniqueness
+### 9.3. Avoid Collection Fetch Joins in Uniqueness Checks
 
-Nếu mục tiêu là kiểm tra một Customer theo business key, query entity root đơn giản và đúng predicate. Fetch children bằng query riêng/fetch plan sau khi xác định Customer phù hợp nếu cần.
+If the goal is to check a single Customer by business key, query the simple root entity with the proper predicate. Fetch children in a separate query/fetch plan after identifying the Customer if needed.
 
-### 9.4. Thao tác không đảm bảo atomic với writers
+### 9.4. The Operation Is Not Atomic Against Concurrent Writers
 
-Query `setMaxResults(2)` chỉ quan sát kết quả tại thời điểm query/transaction semantics. Một transaction khác vẫn có thể INSERT duplicate giữa read và write nếu không có unique constraint hoặc locking/isolation phù hợp.
+A `setMaxResults(2)` query only observes results at the moment dictated by query/transaction semantics. Another transaction can still INSERT a duplicate between read and write if no unique constraint or appropriate locking/isolation exists.
 
-### 9.5. Khi nào nên chọn cách này?
+### 9.5. When Should You Choose This Approach?
 
-Có thể hợp lý nếu team thích `List` + explicit branching, muốn quan sát `0/1/>1` hoặc cần code chạy trên JPA version không có `getSingleResultOrNull()`. Nếu provider có `getSingleResult()` ổn định và not-found là exception đúng domain, không cần viết lại mọi query.
+It can make sense if the team prefers `List` + explicit branching, wants to observe `0/1/>1`, or needs code to run on a JPA version lacking `getSingleResultOrNull()`. If the provider handles `getSingleResult()` reliably and not-found is a valid domain exception, there is no need to rewrite every query.
 
 ---
 
-## 10. `setMaxResults(1)` không chứng minh uniqueness
+## 10. `setMaxResults(1)` Does Not Prove Uniqueness
 
 Anti-pattern:
 
@@ -486,11 +486,11 @@ Customer customer = em.createQuery(
     .getSingleResult();
 ```
 
-Nếu có nhiều Customers trùng email, query vẫn có thể trả một result do LIMIT/row restriction. Caller tưởng hợp đồng “một Customer duy nhất” được thỏa mãn.
+If multiple Customers share the same email, the query can still return one result due to LIMIT/row restriction. The caller mistakenly believes the "single unique Customer" contract holds.
 
-### 10.1. Khi `setMaxResults(1)` là đúng
+### 10.1. When `setMaxResults(1)` Is Right
 
-Nếu requirement là “lấy **sự kiện mới nhất** theo thời gian, chấp nhận có nhiều events”:
+If the requirement is "get the **latest event** by timestamp, allowing multiple events":
 
 ```java
 List<LoginEvent> latest = em.createQuery(
@@ -506,23 +506,23 @@ List<LoginEvent> latest = em.createQuery(
     .getResultList();
 ```
 
-Đây là hợp đồng **chọn một phần tử theo thứ tự**, không phải xác nhận uniqueness.
+This is a **select-one-by-order** contract, not a uniqueness verification.
 
-### 10.2. Luôn có ORDER BY khi “lấy đầu tiên” theo nghiệp vụ
+### 10.2. Always Include ORDER BY When Fetching "First" by Business Logic
 
-Không có ordering rõ ràng, database có thể trả những rows khác nhau sau khi thay query plan/indexes. Thêm tie-breaker ổn định, chẳng hạn `id DESC`.
+Without explicit ordering, the database can return different rows after query plan or index changes. Add a stable tie-breaker such as `id DESC`.
 
-### 10.3. “First” không có nghĩa dữ liệu unique
+### 10.3. "First" Does Not Mean Unique Data
 
-`findFirstBy...` trong repository cũng là chọn theo một chính sách, không thay unique constraint.
+`findFirstBy...` in a repository also picks according to a policy and does not replace a unique constraint.
 
 ---
 
-## 11. Hành vi đặc biệt của aggregate queries
+## 11. Special Behavior of Aggregate Queries
 
-Không phải tất cả query không match entity rows đều ném `NoResultException`.
+Not all queries matching zero entity rows throw `NoResultException`.
 
-### 11.1. COUNT trả một aggregate result
+### 11.1. COUNT Returns One Aggregate Result
 
 ```java
 Long count = em.createQuery(
@@ -539,9 +539,9 @@ Long count = em.createQuery(
     .getSingleResult();
 ```
 
-Ngay cả khi không có Customer khớp, `COUNT` không có GROUP BY thường trả **một scalar result bằng 0**, nên không có `NoResultException`.
+Even when no Customer matches, `COUNT` without `GROUP BY` normally returns **one scalar result of 0**, so `NoResultException` is not thrown.
 
-### 11.2. SUM/AVG/MIN/MAX trên tập rỗng
+### 11.2. SUM/AVG/MIN/MAX Over an Empty Set
 
 ```java
 BigDecimal total = em.createQuery(
@@ -556,13 +556,13 @@ BigDecimal total = em.createQuery(
     .getSingleResult();
 ```
 
-Với tập rỗng, các aggregate khác COUNT có thể trả **một result mang giá trị `null`**, không nhất thiết ném `NoResultException`.
+Over an empty set, aggregates other than COUNT can return **one result with value `null`**, without necessarily throwing `NoResultException`.
 
-Vì vậy phải phân biệt:
-- Không có **result row**.
-- Có một **result row với scalar value null**.
+Therefore, distinguish:
+- No **result row**.
+- One **result row with a null scalar value**.
 
-### 11.3. GROUP BY thay đổi số result
+### 11.3. GROUP BY Changes Result Count
 
 ```java
 SELECT c.status, COUNT(c)
@@ -570,21 +570,21 @@ FROM Customer c
 GROUP BY c.status
 ```
 
-Có thể trả nhiều groups hoặc không có group nào. Nếu gọi `getSingleResult()`, `NonUniqueResultException` có thể xuất hiện khi có nhiều groups; không có group có thể dẫn đến NoResult. Dùng `getResultList()` cho báo cáo grouped aggregates.
+This can return multiple groups or zero groups. Calling `getSingleResult()` can produce `NonUniqueResultException` when multiple groups exist, and no groups can lead to NoResult. Use `getResultList()` for grouped aggregate reports.
 
-### 11.4. HAVING và điều kiện query
+### 11.4. HAVING and Query Predicates
 
-Một aggregate với GROUP BY/HAVING có thể loại bỏ các nhóm. Không áp dụng suy luận “mọi aggregate đều trả đúng một result” một cách máy móc.
+An aggregate with `GROUP BY`/`HAVING` can filter out groups. Do not mechanically apply the assumption "every aggregate returns exactly one result."
 
-### 11.5. Scalar NULL và Optional
+### 11.5. Scalar NULL and Optional
 
-`Optional.of(query.getSingleResult())` sẽ ném `NullPointerException` nếu scalar result là null. Nếu scalar query có thể trả null, dùng `Optional.ofNullable(...)` và xác định có cần phân biệt null aggregate với hoàn toàn không có result hay không.
+`Optional.of(query.getSingleResult())` throws `NullPointerException` if the scalar result is null. If a scalar query can return null, use `Optional.ofNullable(...)` and decide whether you need to distinguish a null aggregate from no result at all.
 
 ---
 
-## 12. `NoResultException` khác `null` trong result
+## 12. `NoResultException` Differs from `null` Inside a Result
 
-Xét:
+Consider:
 
 ```java
 String alias = em.createQuery(
@@ -599,26 +599,26 @@ String alias = em.createQuery(
     .getSingleResult();
 ```
 
-Có thể có hai tình huống:
+Two scenarios are possible:
 
-1. Không có Customer với ID: query có **0 results**, `getSingleResult()` ném `NoResultException`.
-2. Có Customer nhưng `nickname` là SQL NULL: query có **1 result** với value `null`, `getSingleResult()` có thể trả null.
+1. No Customer with that ID: the query has **0 results**, `getSingleResult()` throws `NoResultException`.
+2. Customer exists but `nickname` is SQL NULL: the query has **1 result** with value `null`, `getSingleResult()` may return null.
 
-Hai trường hợp có ý nghĩa khác nhau. Nếu nghiệp vụ cần phân biệt “Customer không tồn tại” với “Customer có nickname null”, query entity hoặc projection có dấu nhận diện khác, thay vì chỉ trả một scalar nullable.
+These two cases have different meanings. If business logic needs to distinguish "Customer does not exist" from "Customer has a null nickname," query the entity or a projection with a distinguishing marker instead of returning only a nullable scalar.
 
-### 12.1. `getSingleResultOrNull` có thể làm hai trạng thái này trông giống nhau
+### 12.1. `getSingleResultOrNull` Can Make These Two States Look Identical
 
-Một method trả null cho no result có thể trả null cả khi scalar result null. Nếu caller cần phân biệt, dùng query/mô hình kết quả khác.
+A method that returns null for no result can also return null when a scalar result is null. If callers must distinguish them, use a different query/result model.
 
-### 12.2. Tránh catch NoResult rồi coi như null field
+### 12.2. Avoid Catching NoResult and Treating It as a Null Field
 
-Không tìm thấy entity là khác với thuộc tính của entity tồn tại nhưng rỗng. Hợp đồng dữ liệu phải thể hiện được sự khác biệt đó.
+An entity not existing is different from a property of an existing entity being empty. The data contract must reflect that distinction.
 
 ---
 
-## 13. JOIN làm cardinality khó hiểu hơn
+## 13. JOIN Complicates Cardinality
 
-Một query:
+A query:
 
 ```java
 SELECT o
@@ -627,13 +627,13 @@ JOIN o.lines l
 WHERE o.orderNumber = :number
 ```
 
-có thể tạo nhiều SQL joined rows nếu Order có nhiều Lines, dù cùng một Order root.
+can produce multiple SQL joined rows if the Order has multiple Lines, even though it is the same Order root.
 
-### 13.1. Result cardinality là điều JPA Query API nhìn thấy
+### 13.1. Result Cardinality Is What the JPA Query API Sees
 
-`getSingleResult()` kiểm tra cardinality của **query results** sau khi provider xử lý mapping/projection. Không kết luận chỉ từ số SQL rows mà provider trả đúng một hay nhiều entity results.
+`getSingleResult()` checks the cardinality of **query results** after the provider handles mapping/projection. Do not infer solely from the SQL row count whether the provider returns one or multiple entity results.
 
-### 13.2. DISTINCT khi cần một entity root
+### 13.2. DISTINCT When One Root Entity Is Needed
 
 ```java
 SELECT DISTINCT o
@@ -642,13 +642,13 @@ JOIN o.lines l
 WHERE o.orderNumber = :number
 ```
 
-`DISTINCT` có thể loại duplicate entity results do join tạo ra. Nhưng nó **không sửa** dữ liệu có hai Orders khác nhau cùng `orderNumber`.
+`DISTINCT` can eliminate duplicate entity results caused by joins. However, it **does not fix** data where two different Orders share the same `orderNumber`.
 
-### 13.3. Collection fetch join và provider behavior
+### 13.3. Collection Fetch Joins and Provider Behavior
 
-Với `JOIN FETCH o.lines`, Hibernate và những providers/versions khác có thể de-duplicate entity roots theo cách khác nhau, đặc biệt khi pagination. Không dùng `setMaxResults(2)` trên một fetch join to-many phức tạp như bằng chứng chắc chắn về uniqueness.
+With `JOIN FETCH o.lines`, Hibernate and other providers/versions may deduplicate entity roots differently, especially with pagination. Do not use `setMaxResults(2)` on a complex to-many fetch join as definitive proof of uniqueness.
 
-### 13.4. Projection có thể tạo nhiều results dù root unique
+### 13.4. Projections Can Produce Multiple Results Even When Root Is Unique
 
 ```java
 SELECT l.productId
@@ -657,19 +657,19 @@ JOIN o.lines l
 WHERE o.orderNumber = :number
 ```
 
-Nếu Order có năm lines, đây là **năm scalar results**. `getSingleResult()` là lựa chọn sai, kể cả database có UNIQUE(order_number).
+If an Order has five lines, this yields **five scalar results**. `getSingleResult()` is the wrong choice, even if the database has `UNIQUE(order_number)`.
 
-### 13.5. Query theo ID trước, fetch graph sau
+### 13.5. Query by ID First, Fetch Graph Later
 
-Nếu cần uniqueness của Order theo business key, tra Order root đơn giản. Sau khi có root, tải associations theo fetch plan riêng của use case.
+If you need Order uniqueness by business key, look up the simple Order root. Once you have the root, load associations according to the use case's dedicated fetch plan.
 
 ---
 
-## 14. DISTINCT không thay UNIQUE constraint
+## 14. DISTINCT Does Not Replace a UNIQUE Constraint
 
-`SELECT DISTINCT c` loại duplicate **query results** theo SQL/JPA semantics. Nó không ngăn hai entity rows khác nhau có cùng email.
+`SELECT DISTINCT c` removes duplicate **query results** per SQL/JPA semantics. It does not prevent two distinct entity rows from having the same email.
 
-Ví dụ dữ liệu:
+Example data:
 
 ```text
 id  tenant_id  normalized_email
@@ -686,21 +686,21 @@ WHERE c.tenantId = 10
   AND c.normalizedEmail = 'a@example.com'
 ```
 
-vẫn có **hai Customers khác identity**. Đây là vi phạm business uniqueness nếu contract đòi tối đa một.
+still yields **two Customers with different identities**. This violates business uniqueness if the contract demands at most one.
 
-### 14.1. GROUP BY không phải cách che duplicate
+### 14.1. GROUP BY Is Not a Way to Hide Duplicates
 
-Gộp kết quả theo email rồi lấy một arbitrary `MAX(id)` có thể làm mất dữ liệu/ẩn lỗi. Chỉ dùng aggregation nếu nghiệp vụ **thực sự** muốn aggregate hoặc có rule chọn bản ghi.
+Grouping by email and taking an arbitrary `MAX(id)` can lose data/hide bugs. Only use aggregation if the business **truly** wants an aggregate or has a defined record-selection rule.
 
-### 14.2. DISTINCT có thể tác động hiệu năng
+### 14.2. DISTINCT Can Impact Performance
 
-`DISTINCT` trên query có join lớn có thể thêm sorting/hashing và thay SQL execution plan. Nên hiểu nguyên nhân duplicate trước khi thêm DISTINCT.
+`DISTINCT` on a query with large joins can add sorting/hashing and alter the SQL execution plan. Understand the cause of duplicates before adding DISTINCT.
 
 ---
 
-## 15. `EntityManager.find()` có hợp đồng khác
+## 15. `EntityManager.find()` Has a Different Contract
 
-Tra primary key:
+Primary key lookup:
 
 ```java
 Customer customer =
@@ -713,15 +713,15 @@ if (customer == null) {
 }
 ```
 
-`find` có semantics entity-or-null cho một primary key. Không mong `NoResultException` từ `find` chỉ vì không có row.
+`find` has entity-or-null semantics for a primary key. Do not expect `NoResultException` from `find` just because no row exists.
 
-### 15.1. Primary key đại diện identity uniqueness
+### 15.1. Primary Key Represents Identity Uniqueness
 
-Database phải bảo vệ primary key, nên lỗi duplicate PK về nguyên tắc xuất hiện khi ghi/migration, không phải trạng thái query `find` trả nhiều rows.
+The database must protect the primary key, so duplicate PK errors in principle occur on write/migration, not as a `find` query returning multiple rows.
 
-### 15.2. Tenant authorization vẫn cần
+### 15.2. Tenant Authorization Is Still Required
 
-`find(Customer.class, id)` không tự áp điều kiện tenant trên một trường business bình thường. Nếu ID do client đưa vào, cần kiểm tra ownership hoặc query scoped:
+`find(Customer.class, id)` does not automatically apply a tenant condition on a normal business column. If the ID comes from the client, verify ownership or use a scoped query:
 
 ```java
 SELECT c FROM Customer c
@@ -729,17 +729,17 @@ WHERE c.id = :id
   AND c.tenantId = :tenantId
 ```
 
-Đừng làm lộ liệu một ID của tenant khác có tồn tại.
+Do not leak whether an ID belonging to another tenant exists.
 
-### 15.3. `getReference()` không tương đương `find()`
+### 15.3. `getReference()` Is Not Equivalent to `find()`
 
-`em.getReference()` có thể trả lazy reference và phát hiện entity không tồn tại khi truy cập state theo provider semantics, thường qua `EntityNotFoundException`. Không dùng nó như API portable để kiểm tra tồn tại ngay lập tức.
+`em.getReference()` can return a lazy reference and detect a missing entity when state is accessed per provider semantics, typically via `EntityNotFoundException`. Do not use it as a portable API to immediately verify existence.
 
 ---
 
-## 16. Criteria API có cùng cardinality contract
+## 16. Criteria API Has the Same Cardinality Contract
 
-Criteria Query chỉ thay cách xây query, không thay semantics của `getSingleResult`.
+Criteria Query only changes how the query is constructed, not the semantics of `getSingleResult`.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -762,30 +762,30 @@ TypedQuery<Customer> query = em.createQuery(cq);
 Customer customer = query.getSingleResult();
 ```
 
-Tùy result:
+Depending on results:
 - 0 → `NoResultException`.
 - 1 → Customer.
-- nhiều → `NonUniqueResultException`.
+- multiple → `NonUniqueResultException`.
 
-### 16.1. Static metamodel
+### 16.1. Static Metamodel
 
-Nếu có generated `Customer_`:
+If a generated `Customer_` exists:
 
 ```java
 cb.equal(root.get(Customer_.tenantId), tenantId)
 ```
 
-có thể giúp giảm lỗi tên field. Nhưng static metamodel không tự bảo vệ uniqueness dữ liệu.
+it can help reduce field-name typos. However, the static metamodel does not protect data uniqueness by itself.
 
-### 16.2. Criteria JOIN cũng có thể nhân results
+### 16.2. Criteria JOINs Can Also Multiply Results
 
-Một Criteria query join to-many vẫn cần xem result cardinality, DISTINCT và query purpose tương tự JPQL.
+A Criteria query joining a to-many association still requires checking result cardinality, DISTINCT, and query purpose just like JPQL.
 
 ---
 
-## 17. NamedQuery và native query
+## 17. NamedQuery and Native Query
 
-`@NamedQuery` là cách đặt tên query tại mapping/configuration:
+`@NamedQuery` is a way to name a query at mapping/configuration time:
 
 ```java
 @NamedQuery(
@@ -802,7 +802,7 @@ public class Customer {
 }
 ```
 
-Gọi:
+Invocation:
 
 ```java
 Customer c = em.createNamedQuery(
@@ -814,9 +814,9 @@ Customer c = em.createNamedQuery(
     .getSingleResult();
 ```
 
-Exception semantics của `getSingleResult()` không biến đổi vì query có tên.
+The exception semantics of `getSingleResult()` do not change just because the query is named.
 
-### 17.1. Native query
+### 17.1. Native Query
 
 ```java
 Object result = em.createNativeQuery(
@@ -832,17 +832,17 @@ Object result = em.createNativeQuery(
     .getSingleResult();
 ```
 
-Native query vẫn có cardinality semantics tương ứng JPA Query API. Nhưng scalar JDBC/JPA result types, mapping và database dialect có thể khác JPQL typed query.
+Native queries still have the corresponding JPA Query API cardinality semantics. However, scalar JDBC/JPA result types, mappings, and database dialects can differ from typed JPQL queries.
 
-### 17.2. Đừng suy luận tên query quyết định uniqueness
+### 17.2. Do Not Assume Query Names Enforce Uniqueness
 
-Một named query tên `findUniqueCustomer` không tạo unique constraint. Hợp đồng phải được hỗ trợ bằng dữ liệu/schema và tests.
+A named query called `findUniqueCustomer` does not create a unique constraint. The contract must be backed by data/schema and tests.
 
 ---
 
-## 18. Khi nào `NonUniqueResultException` là lỗi nghiêm trọng?
+## 18. When Is `NonUniqueResultException` a Serious Error?
 
-Ví dụ repository cam kết:
+Suppose a repository promises:
 
 ```java
 Optional<Customer> findByTenantAndEmail(
@@ -851,33 +851,33 @@ Optional<Customer> findByTenantAndEmail(
 );
 ```
 
-Nếu database thực sự cho phép nhiều Customers cùng key, có hai khả năng:
+If the database actually allows multiple Customers with the same key, there are two possibilities:
 
-1. **Query contract sai**: email không unique như business tưởng; cần trả List hoặc xác định rule chọn một.
-2. **Data invariant sai**: đáng lẽ phải unique nhưng schema/migration/writers đã tạo duplicate.
+1. **Wrong query contract**: email is not unique as the business assumed; should return a List or define a rule to pick one.
+2. **Broken data invariant**: it was supposed to be unique, yet the schema/migrations/writers produced duplicates.
 
-Cả hai đều cần **chẩn đoán**, không nên đổi ngay sang `setMaxResults(1)`.
+Both require **diagnosis**, not immediately switching to `setMaxResults(1)`.
 
-### 18.1. Dữ liệu duplicate và business impact
+### 18.1. Duplicate Data and Business Impact
 
-Nếu hai Customer records cùng email thuộc tenant, hệ thống có thể:
-- Gửi thông tin cho sai người.
-- Ghi payment dưới account sai.
-- Gắn order vào Customer tùy ý.
-- Phát sinh authorization leak.
-- Tạo identity mapping không ổn định.
+If two Customer records share the same email in a tenant, the system could:
+- Send information to the wrong person.
+- Record payments under the wrong account.
+- Attach orders to an arbitrary Customer.
+- Cause an authorization leak.
+- Create unstable identity mapping.
 
-### 18.2. Phân biệt duplicate do query join
+### 18.2. Distinguish Duplicates Caused by Query Joins
 
-Trước khi kết luận dữ liệu duplicate, xem query có JOIN to-many/projection không. Có thể dữ liệu root unique nhưng query shape tạo nhiều results.
+Before concluding the data itself is duplicated, check whether the query has a to-many JOIN or projection. The root data may be unique while the query shape produces multiple results.
 
-### 18.3. NonUnique không phải kết quả “có cũng được”
+### 18.3. NonUnique Is Not an "Optional" Outcome
 
-Một optional single lookup hứa tối đa một. Khi có hai, lời hứa đã bị vi phạm; optional empty không giải quyết được.
+An optional single lookup promises at most one. When two exist, that promise has been broken; returning optional empty does not solve it.
 
 ---
 
-## 19. Unique constraint là lớp bảo vệ cần thiết
+## 19. Unique Constraints Are a Necessary Layer of Defense
 
 Annotation:
 
@@ -894,7 +894,7 @@ Annotation:
 )
 ```
 
-Có thể hỗ trợ generate DDL, nhưng trong production nên quản lý schema qua migrations và xác minh constraint tồn tại thật.
+This can assist DDL generation, but in production you should manage schemas through migrations and verify the constraint actually exists.
 
 SQL:
 
@@ -904,9 +904,9 @@ ADD CONSTRAINT uk_customer_tenant_email
 UNIQUE (tenant_id, normalized_email);
 ```
 
-### 19.1. Tại sao không chỉ SELECT trước INSERT?
+### 19.1. Why Not Just SELECT Before INSERT?
 
-Hai transactions cùng chạy:
+Two transactions running concurrently:
 
 ```text
 Transaction A                 Transaction B
@@ -916,29 +916,29 @@ INSERT same email             INSERT same email
 COMMIT                        COMMIT
 ```
 
-Nếu không có database constraint/concurrency control, cả hai có thể tạo duplicate. Precheck chỉ cho trải nghiệm thông báo sớm, không thay uniqueness ở DB.
+Without a database constraint/concurrency control, both can create duplicates. A precheck only improves early user feedback; it does not replace DB uniqueness.
 
-### 19.2. Conflict có thể xuất hiện tại flush/commit
+### 19.2. Conflicts May Surface at Flush/Commit
 
-Unique violation thường phát sinh khi INSERT/UPDATE được gửi tới DB hoặc khi constraint được kiểm tra. Nó có thể được provider/Spring translate thành `PersistenceException`/`DataIntegrityViolationException`, **không phải** `NonUniqueResultException` vì không phải lỗi một single-result read.
+Unique violations typically arise when INSERT/UPDATE is sent to the DB or when constraints are checked. They may be translated by the provider/Spring into `PersistenceException`/`DataIntegrityViolationException`, **not** `NonUniqueResultException`, since it is not a single-result read error.
 
-### 19.3. Không phải constraint nào cũng portable giữa databases
+### 19.3. Not All Constraints Are Portable Across Databases
 
-Unique NULL handling, case-insensitive collation, functional indexes, partial indexes và deferrable constraints khác nhau theo vendor. Phải test DB target.
+Unique NULL handling, case-insensitive collations, functional indexes, partial indexes, and deferrable constraints vary by vendor. Always test on the target DB.
 
-### 19.4. Không tạo constraint từ `@Table` rồi tưởng migration đã chạy
+### 19.4. Do Not Write `@Table` Constraints and Assume Migrations Ran
 
-Annotation là mapping metadata. Nếu ứng dụng không bật automatic schema generation hoặc dùng migration tool, cần bảo đảm DDL tương ứng đã được áp dụng trên database thật.
+Annotations are mapping metadata. If automatic schema generation is off or a migration tool is used, ensure the corresponding DDL has been applied to the real database.
 
 ---
 
-## 20. Soft delete làm uniqueness phức tạp hơn
+## 20. Soft Delete Complicates Uniqueness
 
-Có thể có rule:
+A rule might state:
 
-> Trong mỗi tenant, tối đa một Customer **đang active** được phép dùng một normalizedEmail; các records đã soft-delete có thể giữ lại lịch sử.
+> Within each tenant, at most one **active** Customer may use a given normalizedEmail; soft-deleted records may be kept for history.
 
-Nếu query chỉ lọc email mà không lọc `deleted=false`, bản ghi cũ + mới có thể trả nhiều rows:
+If a query filters only by email without `deleted=false`, old + new records can return multiple rows:
 
 ```java
 SELECT c FROM Customer c
@@ -947,75 +947,75 @@ WHERE c.tenantId = :tenantId
   AND c.deleted = false
 ```
 
-### 20.1. Business contract phải định nghĩa active
+### 20.1. The Business Contract Must Define Active
 
-Một lookup để đăng nhập thường chỉ cần active Customer. Một audit lookup có thể cần cả deleted records và nên dùng List thay vì single.
+A login lookup typically needs only the active Customer. An audit lookup may need deleted records too and should use a List rather than single result.
 
-### 20.2. Unique constraint phải đồng bộ với rule
+### 20.2. Unique Constraints Must Align with the Rule
 
-Một unique constraint trên `(tenant_id, normalized_email)` ngăn duplicate cả khi soft-deleted. Nếu policy cho phép reuse, cần thiết kế schema khác (ví dụ filtered/partial unique index ở DB hỗ trợ hoặc một identity table riêng), không chỉ thêm `deleted=false` vào JPQL.
+A unique constraint on `(tenant_id, normalized_email)` blocks duplicates even when soft-deleted. If policy allows reuse, a different schema design is needed (such as a filtered/partial unique index where supported by the DB, or a separate identity table), not merely adding `deleted=false` to JPQL.
 
-### 20.3. Không phụ thuộc provider filter một cách mù quáng
+### 20.3. Do Not Blindly Rely on Provider Filters
 
-Hibernate filters/soft-delete mapping là tính năng/cấu hình theo phiên bản và có thể ảnh hưởng mọi query. Hợp đồng truy vấn cần rõ liệu deleted rows có được loại trừ tự động hay không.
+Hibernate filters/soft-delete mappings are version-dependent features/configurations and can affect all queries. The query contract must be explicit about whether deleted rows are excluded automatically.
 
 ---
 
-## 21. Email case-insensitive uniqueness cần thống nhất
+## 21. Case-Insensitive Email Uniqueness Must Be Consistent
 
-Giả sử hai rows:
+Suppose two rows exist:
 
 ```text
 User@Example.com
 user@example.com
 ```
 
-Các databases/collations có thể xử lý so sánh và unique constraint khác nhau.
+Databases/collations can handle comparison and unique constraints differently.
 
-Một số chiến lược:
-- Lưu `normalizedEmail` theo quy tắc đã thống nhất.
-- Dùng unique index trên biểu thức/collation nếu DB hỗ trợ.
-- Kiểm tra cùng quy tắc trong application service và database.
-- Quản lý migration khi chuyển normalization policy.
+Strategies include:
+- Storing `normalizedEmail` per an agreed-upon rule.
+- Using a unique index on an expression/collation if supported by the DB.
+- Enforcing the same rule in both the application service and database.
+- Managing migrations when changing normalization policies.
 
-### 21.1. Không viết `LOWER()` rồi nghĩ đã bảo đảm uniqueness
+### 21.1. Do Not Write `LOWER()` and Assume Uniqueness Is Guaranteed
 
 ```java
 WHERE LOWER(c.email) = LOWER(:email)
 ```
 
-có thể làm query trả hai Customers cũ có email khác case. Nếu không có unique constraint tương ứng, `NonUniqueResultException` vẫn có thể xuất hiện.
+can cause a query to return two legacy Customers whose emails differ in case. Without a corresponding unique constraint, `NonUniqueResultException` can still occur.
 
-### 21.2. Unicode và locale
+### 21.2. Unicode and Locale
 
-Normalization email và usernames có nhiều cạnh kỹ thuật (case folding, Unicode, local part policy). Đừng áp dụng quy tắc chung không được business chấp nhận rồi coi là identity đúng cho mọi hệ thống.
+Email and username normalization have many technical edge cases (case folding, Unicode, local-part rules). Do not apply a generic rule unapproved by the business and treat it as universal identity for every system.
 
 ---
 
-## 22. Transaction semantics của hai JPA exceptions
+## 22. Transaction Semantics of the Two JPA Exceptions
 
-Điểm quan trọng trong đặc tả JPA: **`NoResultException` và `NonUniqueResultException` không khiến transaction hiện tại tự động bị đánh dấu rollback-only chỉ vì chính exception đó được JPA ném ra**.
+An important point in the JPA specification: **`NoResultException` and `NonUniqueResultException` do not automatically cause the current transaction to be marked rollback-only solely because JPA threw the exception**.
 
-Điều này có nghĩa JPA không coi hai kết quả cardinality là loại lỗi transaction-level bắt buộc hủy mọi việc đã làm.
+This means JPA does not treat these two cardinality outcomes as transaction-level errors that must abort all prior work.
 
-### 22.1. Không suy luận mọi RuntimeException JPA đều rollback giống nhau
+### 22.1. Do Not Assume Every JPA RuntimeException Rolls Back Identically
 
-Một số persistence failures khác có thể khiến transaction marked rollback-only; NoResult/NonUnique có quy tắc riêng trong JPA API.
+Some other persistence failures can mark the transaction rollback-only; NoResult/NonUnique have special rules in the JPA API.
 
-### 22.2. Ứng dụng vẫn có thể quyết định rollback
+### 22.2. The Application Can Still Decide to Roll Back
 
-Một command đã sửa inventory rồi phát hiện thiếu Customer bắt buộc phải rollback toàn command, dù JPA `NoResultException` tự nó không yêu cầu rollback. Quyết định thuộc **hợp đồng nghiệp vụ/transaction owner**.
+A command that already modified inventory and then discovers a mandatory Customer is missing must roll back the entire command, even though JPA `NoResultException` itself does not mandate rollback. The decision belongs to the **business contract / transaction owner**.
 
-### 22.3. Phân biệt exception của JPA và quy tắc Spring
+### 22.3. Distinguish JPA Exceptions from Spring Rules
 
-Spring `@Transactional` thường rollback trên unchecked exception nếu exception **thoát ra khỏi transactional method/proxy** theo default rollback rules. Điều đó bao gồm một exception domain hoặc một `NoResultException` không bị xử lý.
+Spring `@Transactional` normally rolls back on unchecked exceptions if the exception **escapes the transactional method/proxy** under default rollback rules. That includes a domain exception or an unhandled `NoResultException`.
 
-Vì vậy hai câu sau có thể cùng đúng:
+Thus, both statements can be true simultaneously:
 
-- Theo JPA, riêng `NoResultException` không tự mark transaction rollback-only.
-- Theo Spring, khi unchecked exception thoát ra từ `@Transactional` method, transaction interceptor có thể đánh dấu rollback.
+- Under JPA, `NoResultException` alone does not mark the transaction rollback-only.
+- Under Spring, when an unchecked exception escapes a `@Transactional` method, the transaction interceptor may mark rollback.
 
-### 22.4. Catch bên trong service có thể làm transaction tiếp tục
+### 22.4. Catching Inside the Service Can Allow the Transaction to Continue
 
 ```java
 @Transactional
@@ -1024,21 +1024,21 @@ public void optionalLookupAndContinue() {
         Customer c = singleQuery.getSingleResult();
         // ...
     } catch (NoResultException ex) {
-        // "Not found" là trạng thái bình thường.
+        // "Not found" is a normal state.
     }
 
-    // Có thể tiếp tục nếu transaction vẫn hợp lệ
-    // và nghiệp vụ cho phép.
+    // Can continue if the transaction is still valid
+    // and business logic permits.
 }
 ```
 
-Tuy nhiên không nên đoán state transaction chỉ từ tên exception nếu trước đó đã có lỗi khác hoặc framework/provider đã đánh dấu rollback vì nguyên nhân khác.
+However, do not guess transaction state solely from the exception name if an earlier error occurred or the framework/provider marked rollback for another reason.
 
 ---
 
-## 23. RESOURCE_LOCAL: Xử lý trong transaction
+## 23. RESOURCE_LOCAL: Handling Inside a Transaction
 
-Ví dụ JPA thuần:
+Pure JPA example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1067,7 +1067,7 @@ try {
         result = Optional.empty();
     }
 
-    // Xử lý nghiệp vụ tiếp theo khi transaction hợp lệ.
+    // Continue business processing while transaction is valid.
     tx.commit();
 
 } catch (RuntimeException failure) {
@@ -1084,21 +1084,21 @@ try {
 }
 ```
 
-Mẫu trên chỉ minh họa transaction ownership và catch NoResult theo optional contract. Trong ứng dụng thực tế, biến `result` nên được sử dụng/trả theo service design, và mọi changes đã tạo trước đó cần được đánh giá trước khi commit.
+The template above only illustrates transaction ownership and catching NoResult under an optional contract. In a real application, `result` should be used/returned per service design, and any prior changes should be evaluated before committing.
 
-### 23.1. Khi NonUnique xuất hiện
+### 23.1. When NonUnique Appears
 
-Nếu contract đòi một Customer duy nhất, có thể để NonUnique đi vào catch ngoài để rollback command. Hoặc translate thành domain exception và để transaction owner xử lý.
+If the contract requires a unique Customer, let NonUnique propagate to the outer catch to roll back the command, or translate it into a domain exception for the transaction owner to handle.
 
-### 23.2. Không gọi commit khi DB/transaction đã lỗi
+### 23.2. Do Not Call Commit When DB/Transaction Has Already Failed
 
-`NoResultException` có JPA semantics riêng, nhưng một lỗi SQL/flush khác có thể đã làm transaction rollback-only. Không catch tất cả persistence exceptions rồi cố commit.
+`NoResultException` has special JPA semantics, yet another SQL/flush error may already have marked the transaction rollback-only. Do not catch all persistence exceptions and try to commit.
 
 ---
 
-## 24. Spring @Transactional: Ngoại lệ thoát ra và rollback
+## 24. Spring @Transactional: Escaping Exceptions and Rollback
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -1117,11 +1117,11 @@ public class CustomerCommandService {
 }
 ```
 
-Nếu `requireCustomer` ném `CustomerNotFoundException extends RuntimeException` và exception thoát khỏi method, Spring transaction interceptor thường đánh dấu rollback theo default.
+If `requireCustomer` throws `CustomerNotFoundException extends RuntimeException` and the exception escapes the method, the Spring transaction interceptor typically marks rollback by default.
 
-### 24.1. Read-only query
+### 24.1. Read-Only Queries
 
-Nếu method chỉ tra dữ liệu:
+If a method only looks up data:
 
 ```java
 @Transactional(readOnly = true)
@@ -1130,29 +1130,29 @@ public Optional<Customer> lookup(...) {
 }
 ```
 
-`Optional.empty()` thường là kết quả bình thường, không cần exception/rollback. Nhưng read-only transaction không tự tạo uniqueness và không biến một database read replica thành strongly consistent source.
+`Optional.empty()` is normally a valid result requiring no exception/rollback. However, a read-only transaction does not create uniqueness and does not turn a database read replica into a strongly consistent source.
 
-### 24.2. Catch ở ngoài proxy khác catch bên trong proxy
+### 24.2. Catching Outside the Proxy Differs from Catching Inside
 
 ```java
 try {
     service.updateEmail(...);
 } catch (CustomerNotFoundException ex) {
-    // Transaction của service có thể đã rollback.
+    // The service's transaction may already have rolled back.
 }
 ```
 
-Khác với việc bắt not found bên trong service rồi tiếp tục cùng transaction. Hãy hiểu transaction interceptor đặt ở đâu.
+This differs from catching not-found inside the service and continuing in the same transaction. Understand where the transaction interceptor sits.
 
-### 24.3. noRollbackFor là chính sách riêng
+### 24.3. noRollbackFor Is a Specific Policy
 
-Spring hỗ trợ cấu hình rollback rules, nhưng không nên sử dụng `noRollbackFor` chỉ để che một data integrity failure. Thay vào đó, thiết kế rõ các trường hợp `0` bình thường (`Optional`) và các command phải rollback.
+Spring allows configuring rollback rules, but `noRollbackFor` should not be used merely to mask a data integrity failure. Instead, cleanly separate normal `0` cases (`Optional`) from commands that must roll back.
 
 ---
 
-## 25. Spring Data JPA và Optional<T>
+## 25. Spring Data JPA and Optional<T>
 
-Một repository:
+A repository:
 
 ```java
 public interface CustomerRepository
@@ -1166,21 +1166,21 @@ public interface CustomerRepository
 }
 ```
 
-Ngữ nghĩa khai báo mong muốn:
+Expected declarative semantics:
 
-- Không có Customer → `Optional.empty()`.
-- Một Customer → `Optional.of(customer)`.
-- Nhiều Customers → vi phạm single-result contract, thường được biểu diễn qua exception của Spring Data/provider.
+- No Customer → `Optional.empty()`.
+- One Customer → `Optional.of(customer)`.
+- Multiple Customers → violates single-result contract, usually represented via a Spring Data/provider exception.
 
-### 25.1. Không cam kết exception class duy nhất trên mọi phiên bản
+### 25.1. Do Not Rely on a Single Concrete Exception Class Across All Versions
 
-Spring exception translation có thể chuyển JPA `NonUniqueResultException` thành `IncorrectResultSizeDataAccessException` hoặc những exceptions trong hierarchy DataAccessException tùy query path/version. Không viết code chỉ bắt một concrete vendor exception ở mọi tầng và khẳng định portable.
+Spring exception translation may convert JPA `NonUniqueResultException` into `IncorrectResultSizeDataAccessException` or other exceptions in the `DataAccessException` hierarchy depending on query path/version. Do not write code catching only one concrete vendor exception across all layers and claim it is portable.
 
-### 25.2. Derived query không tạo DB UNIQUE
+### 25.2. Derived Queries Do Not Create DB UNIQUE
 
-Tên `findByTenantIdAndNormalizedEmail` diễn đạt query structure. Database unique constraint vẫn là lớp bảo vệ khi nhiều transactions insert/update.
+The name `findByTenantIdAndNormalizedEmail` expresses query structure. A database unique constraint remains the guard when concurrent transactions insert/update.
 
-### 25.3. @Query cũng có contract tương tự
+### 25.3. @Query Also Shares the Same Contract
 
 ```java
 @Query("""
@@ -1194,7 +1194,7 @@ Optional<Customer> findUnique(
 );
 ```
 
-Return type Optional có nghĩa method kỳ vọng tối đa một entity, không làm duplicates biến mất.
+An `Optional` return type states the method expects at most one entity; it does not eliminate duplicates.
 
 ### 25.4. `findFirstBy`/`findTopBy`
 
@@ -1205,13 +1205,13 @@ Optional<LoginEvent>
     );
 ```
 
-Hợp lý với query “latest event”, **không** dùng để né data duplicate của business key vốn phải unique.
+Appropriate for a "latest event" query, **not** to bypass duplicate data for a business key that should be unique.
 
 ---
 
-## 26. Exception translation qua các tầng
+## 26. Exception Translation Across Layers
 
-Một hệ thống thường có nhiều lớp:
+A system typically has multiple layers:
 
 ```text
 Database / JDBC
@@ -1220,142 +1220,142 @@ JPA provider (Hibernate/EclipseLink)
        |
 PersistenceException / NoResult / NonUnique
        |
-Spring DataAccessException translation (nếu dùng)
+Spring DataAccessException translation (if used)
        |
 Repository/service domain contract
        |
 HTTP/API error mapping
 ```
 
-### 26.1. Không expose JPA exception trực tiếp tới client
+### 26.1. Do Not Expose Raw JPA Exceptions Directly to Clients
 
-Một API công khai không nên trả stack trace, JPQL query, table names hay normalizedEmail của người khác. Service nên chuyển tình huống có ý nghĩa nghiệp vụ thành mã lỗi rõ ràng.
+A public API should not return stack traces, JPQL queries, table names, or someone else's `normalizedEmail`. Services should convert business-meaningful cases into clear error codes.
 
-### 26.2. Nguyên tắc translate có chọn lọc
+### 26.2. Selective Translation Principle
 
-- `NoResultException` trong query optional → Optional.empty.
-- `NoResultException` trong query required → `CustomerNotFoundException`.
-- `NonUniqueResultException` trong unique lookup → data integrity/ambiguous lookup exception.
-- SQL timeout/connection/mapping errors → infrastructure error policy khác.
-- Unique constraint failure khi INSERT → conflict policy riêng, không phải NonUniqueResultException.
+- `NoResultException` in an optional query → `Optional.empty`.
+- `NoResultException` in a required query → `CustomerNotFoundException`.
+- `NonUniqueResultException` in a unique lookup → data integrity / ambiguous lookup exception.
+- SQL timeout/connection/mapping errors → separate infrastructure error policy.
+- Unique constraint failure on INSERT → separate conflict policy, not `NonUniqueResultException`.
 
-### 26.3. Giữ cause để chẩn đoán
+### 26.3. Preserve Cause for Diagnostics
 
-Domain exception có thể giữ exception gốc trong cause chain, nhưng response ra client nên dùng message/codes đã được kiểm soát.
+Domain exceptions can keep the original exception in the cause chain, while client responses use controlled messages/codes.
 
 ---
 
-## 27. Mapping HTTP status theo nghiệp vụ
+## 27. Mapping HTTP Statuses by Business Semantics
 
-Không có bảng “NoResultException luôn = HTTP 404”. HTTP mapping phụ thuộc API contract.
+There is no rule that "`NoResultException` always = HTTP 404." HTTP mapping depends on the API contract.
 
-| Tình huống | Response thường phù hợp | Lý do |
+| Scenario | Usually appropriate response | Reason |
 |---|---|---|
-| `GET /customers/{id}` không có resource trong scope | 404 | Resource không được tìm thấy |
-| `GET /customers?email=...` là search | 200 + list rỗng, hoặc contract khác | Search không có kết quả có thể bình thường |
-| Create flow kiểm tra email chưa dùng | Không có Customer là trạng thái hợp lệ | Không phải HTTP 500 |
-| Request cố liên kết một Customer bắt buộc không tồn tại | 404/422 tùy API semantics | Input reference không hợp lệ |
-| Unique lookup trả nhiều Customers | 500/incident hoặc error code nội bộ | Dữ liệu/query vi phạm invariant |
-| Client gửi key trùng khi tạo mới | 409 trong nhiều API designs | Conflict với unique constraint |
-| Database unavailable | 503/5xx theo vận hành | Không thể coi là “not found” |
-| Cross-tenant ID | 404/403 theo security policy | Tránh lộ existence |
+| `GET /customers/{id}` resource not in scope | 404 | Resource not found |
+| `GET /customers?email=...` search endpoint | 200 + empty list, or other contract | Search returning no results can be normal |
+| Create flow checking email availability | Absence of Customer is valid | Not an HTTP 500 |
+| Request tries to link a mandatory non-existent Customer | 404/422 per API semantics | Invalid input reference |
+| Unique lookup returns multiple Customers | 500/incident or internal error code | Data/query violated invariant |
+| Client sends duplicate key on create | 409 in many API designs | Conflict with unique constraint |
+| Database unavailable | 503/5xx per operations | Cannot be treated as "not found" |
+| Cross-tenant ID | 404/403 per security policy | Avoid leaking existence |
 
-### 27.1. Không tự động map NonUnique thành 409
+### 27.1. Do Not Automatically Map NonUnique to 409
 
-Nếu client chỉ đọc theo email nhưng DB có duplicate sai, đây thường là lỗi server/data integrity. `409` thường dùng cho conflict do request hợp lệ gây ra hoặc resource state conflict, chứ không phải mọi lỗi dữ liệu nội bộ.
+If a client only reads by email and the DB holds erroneous duplicates, this is normally a server/data integrity error. `409` is usually for conflicts caused by a valid request or resource state conflicts, not every internal data error.
 
-### 27.2. Không tiết lộ identity của bản ghi thứ hai
+### 27.2. Do Not Reveal the Second Record's Identity
 
-Nếu `NonUnique` liên quan email/username, response không nên liệt kê các Customer IDs của người khác. Log correlation ID và context đã được redacted.
+If `NonUnique` involves an email/username, the response must not list other people's Customer IDs. Log correlation IDs and redacted context.
 
 ---
 
-## 28. Logging và monitoring hai lỗi
+## 28. Logging and Monitoring the Two Errors
 
-`NoResultException` trên optional lookup có thể là normal path. Nếu log ERROR và stack trace mỗi lần, hệ thống sẽ tràn logs và cảnh báo giả.
+`NoResultException` on an optional lookup can be a normal path. Logging ERROR with a stack trace every time will flood logs and trigger false alerts.
 
-### 28.1. Phân loại observability
+### 28.1. Observability Classification
 
-- Optional no result: có thể chỉ metric hoặc DEBUG nếu cần.
-- Required no result: WARN/INFO tùy nghiệp vụ, không tự coi database outage.
-- NonUnique trên unique contract: ERROR/alert vì cần kiểm tra dữ liệu hoặc query.
-- Infrastructure failure: ERROR theo timeout/connection policy.
+- Optional no result: metric or DEBUG if needed.
+- Required no result: WARN/INFO per business logic; do not treat as a database outage.
+- NonUnique on a unique contract: ERROR/alert because data or query needs inspection.
+- Infrastructure failure: ERROR per timeout/connection policy.
 
-### 28.2. Metadata log hữu ích
+### 28.2. Useful Log Metadata
 
-Log có thể chứa:
-- Query name hoặc use-case identifier.
-- Tenant ID nếu policy cho phép.
+Logs can include:
+- Query name or use-case identifier.
+- Tenant ID if permitted by policy.
 - Correlation/request ID.
 - Result cardinality category.
 - Provider exception class/cause (internal).
 - Transaction/operation type.
 - Schema migration/version reference.
 
-Tránh ghi raw password, access token, toàn email hoặc dữ liệu cá nhân không cần thiết.
+Avoid logging raw passwords, access tokens, full emails, or unnecessary personal data.
 
-### 28.3. Số lần no-result cao không luôn có lỗi
+### 28.3. High No-Result Counts Are Not Always Errors
 
-Một autocomplete/search endpoint có thể thường xuyên trả empty. Quan sát tỷ lệ cùng bối cảnh nghiệp vụ, đừng alert chỉ vì thấy NoResultException nếu code đã dùng hợp đồng optional hợp lý.
+An autocomplete/search endpoint may frequently return empty. Monitor rates in business context; do not alert simply because `NoResultException` occurred when the code already uses an appropriate optional contract.
 
-### 28.4. NonUnique phải có quy trình xử lý
+### 28.4. NonUnique Must Have a Remediation Process
 
-Khi xảy ra duplicate bất thường, cần biết team nào chịu trách nhiệm dữ liệu, có migration để dọn dữ liệu không, và constraint nào nên được áp dụng sau remediation.
-
----
-
-## 29. Có nên retry khi NoResultException?
-
-Thông thường, **retry cùng query ngay lập tức không làm bản ghi xuất hiện** nếu không có một nguyên nhân transient rõ ràng.
-
-### 29.1. Read-after-write / eventual consistency
-
-Nếu hệ thống đọc từ read replica hoặc projection có độ trễ, không tìm thấy có thể là tình trạng tạm thời. Khi đó retry phải dựa trên thiết kế consistency (read primary, bounded retries, backoff, SLA) chứ không phải vì NoResultException nói rằng DB hỏng.
-
-### 29.2. Retry trong transaction snapshot
-
-Dưới isolation có snapshot cố định, lặp lại cùng query trong cùng transaction có thể tiếp tục thấy snapshot cũ. Hãy hiểu isolation level trước khi thiết kế retry.
-
-### 29.3. Không retry vô hạn
-
-Một resource không tồn tại thực sự không nên giữ request chờ quá lâu. Nên có timeout và trả trạng thái phù hợp.
+When abnormal duplicates occur, it must be clear which team owns the data, whether a migration will clean up data, and which constraint will be applied after remediation.
 
 ---
 
-## 30. Có nên retry khi NonUniqueResultException?
+## 29. Should You Retry on NoResultException?
 
-Thông thường **không**. Nếu query trả nhiều results vì dữ liệu duplicate hoặc query contract sai, chạy lại sẽ rất có khả năng nhận cùng kết quả.
+Normally, **immediately retrying the same query will not make a record appear** unless there is a clear transient cause.
 
-### 30.1. Trước khi retry hãy xác định nguyên nhân
+### 29.1. Read-After-Write / Eventual Consistency
 
-- JOIN tạo result multiplicity?
-- Thiếu tenant predicate?
-- Thiếu soft-delete/active status filter?
-- Thiếu effective date/validity interval?
-- Dữ liệu lịch sử được phép trùng?
-- Database unique constraint chưa tồn tại?
-- Query projection trả nhiều scalar/tuple rows?
+If the system reads from a read replica or delayed projection, not found may be temporary. In that case, retries must be grounded in consistency design (read primary, bounded retries, backoff, SLA)—not because `NoResultException` indicates a broken DB.
 
-### 30.2. Không tự chọn record có ID nhỏ nhất
+### 29.2. Retrying Inside a Snapshot Transaction
 
-Một lệnh:
+Under fixed snapshot isolation, repeating the same query in the same transaction may keep seeing the old snapshot. Understand your isolation level before designing retries.
+
+### 29.3. Do Not Retry Infinitely
+
+A genuinely non-existent resource should not keep requests waiting indefinitely. Enforce timeouts and return the proper status.
+
+---
+
+## 30. Should You Retry on NonUniqueResultException?
+
+Normally **no**. If a query returns multiple results due to duplicate data or a wrong query contract, re-running it will very likely produce the same result.
+
+### 30.1. Identify the Cause Before Any Retry
+
+- Did a JOIN create result multiplicity?
+- Is the tenant predicate missing?
+- Is a soft-delete/active status filter missing?
+- Is an effective date/validity interval missing?
+- Is historical data allowed to repeat?
+- Is a database unique constraint missing?
+- Does a query projection return multiple scalar/tuple rows?
+
+### 30.2. Do Not Arbitrarily Pick the Record with the Lowest ID
+
+A clause like:
 
 ```java
 ORDER BY c.id
 setMaxResults(1)
 ```
 
-có thể ẩn duplicate nghiêm trọng. Chỉ dùng khi **business contract định nghĩa rõ** bản ghi ưu tiên, ví dụ effective configuration với priority/validity rules.
+can hide serious duplicates. Only use it when the **business contract explicitly defines** a precedence rule, such as effective configuration with priority/validity rules.
 
-### 30.3. Data repair không nên nằm trong catch
+### 30.3. Data Repair Does Not Belong in a Catch Block
 
-Không viết code tự xóa/sáp nhập một Customer ngay trong catch NonUnique mà chưa có domain migration/approval. Duplicate identity có thể liên quan orders, payments và permissions.
+Do not write code that automatically deletes or merges a Customer inside a NonUnique catch block without a domain migration/approval. Duplicate identities can involve orders, payments, and permissions.
 
 ---
 
-## 31. “Latest active configuration” là hợp đồng khác unique config
+## 31. "Latest Active Configuration" Differs from a Unique Config Contract
 
-Ví dụ mỗi tenant có nhiều versions của cấu hình và API cần **bản mới nhất đang hiệu lực**.
+For example, each tenant has multiple configuration versions and the API needs **the latest currently active one**.
 
 ```java
 List<TenantConfiguration> configs = em.createQuery(
@@ -1372,19 +1372,19 @@ List<TenantConfiguration> configs = em.createQuery(
     .getResultList();
 ```
 
-Đây là hợp đồng **chọn result theo precedence rule**, không phải assert database chỉ có một active configuration.
+This is a **select-result-by-precedence-rule** contract, not an assertion that the database holds only one active configuration.
 
-### 31.1. Thời gian hiệu lực có thể cần điều kiện
+### 31.1. Effective Windows May Require Predicates
 
-Nếu business rule là đúng một config active cho mỗi thời điểm, query cần predicate theo `effectiveFrom/effectiveTo`, và constraint/non-overlap policy phù hợp.
+If the business rule is strictly one active config at any point in time, the query needs predicates on `effectiveFrom/effectiveTo`, plus appropriate constraints/non-overlap policies.
 
-### 31.2. Không nhầm “first” với “unique”
+### 31.2. Do Not Confuse "First" with "Unique"
 
-Việc chọn mới nhất là ý định nghiệp vụ khác với integrity rule của unique business key.
+Selecting the latest record is a different business intent from a unique business key integrity rule.
 
 ---
 
-## 32. Hai câu truy vấn `COUNT` rồi `SELECT` không bảo đảm atomic
+## 32. Two Queries (`COUNT` Then `SELECT`) Are Not Atomic
 
 Anti-pattern:
 
@@ -1396,7 +1396,7 @@ if (count == 1L) {
 }
 ```
 
-Giữa hai queries, transaction khác có thể INSERT/DELETE/UPDATE, tùy isolation level. Dẫn đến kết quả không nhất quán:
+Between the two queries, another transaction can INSERT/DELETE/UPDATE depending on isolation level, leading to inconsistent outcomes:
 
 ```text
 A: COUNT -> 1
@@ -1404,7 +1404,7 @@ B: DELETE matching Customer -> COMMIT
 A: SELECT -> 0
 ```
 
-Hoặc:
+Or:
 
 ```text
 A: COUNT -> 1
@@ -1412,53 +1412,53 @@ B: INSERT duplicate -> COMMIT
 A: SELECT -> 2
 ```
 
-### 32.1. Hướng đúng
+### 32.1. Right Direction
 
-Một `getSingleResult()` hoặc `getResultList()` với max 2 quan sát cardinality trong **một query operation**, và unique constraint bảo vệ write invariant. Nếu phải bảo vệ nhiều-step decision, dùng transaction isolation/locking/conditional DML phù hợp.
+A single `getSingleResult()` or `getResultList()` capped at 2 observes cardinality in **one query operation**, while a unique constraint protects the write invariant. If a multi-step decision must be protected, use appropriate transaction isolation, locking, or conditional DML.
 
-### 32.2. COUNT chỉ để tồn tại có thể tốn chi phí
+### 32.2. Using COUNT Just for Existence Can Be Costly
 
-Nếu business chỉ cần “có ít nhất một row không?”, một query được thiết kế để tìm existence có thể hiệu quả hơn COUNT toàn bộ. Nhưng đừng làm tối ưu đó phá contract về uniqueness.
-
----
-
-## 33. Kết quả không unique do dữ liệu bị duplicate
-
-Một quy trình điều tra nội bộ:
-
-1. Xác định query, parameters và tenant scope từ logs/metrics an toàn.
-2. Kiểm tra JPQL có join/projection gây multiplicity không.
-3. Chạy diagnostic SQL theo cùng filter trên dữ liệu đã kiểm soát.
-4. Xác định các distinct entity IDs cùng business key.
-5. Kiểm tra migration/constraint state.
-6. Xác định writer đã tạo duplicate.
-7. Sửa logic ghi và backfill/dedupe theo domain rule.
-8. Thêm database UNIQUE constraint hoặc index phù hợp.
-9. Viết regression test cho concurrent create/update.
-10. Monitor incident sau rollout.
-
-### 33.1. Dedupe có thể không đơn giản
-
-Hai Customers trùng email có thể đều có orders, addresses, payments và audit history. Chọn “giữ ID nhỏ nhất” có thể làm mất dữ liệu. Cần business rule và migration an toàn.
-
-### 33.2. Unique index có thể không tạo được khi dữ liệu cũ còn trùng
-
-Đầu tiên cần phát hiện và xử lý duplicates, sau đó áp constraint trong migration. Đừng coi constraint DDL thất bại là một lỗi runtime nhỏ có thể bỏ qua.
+If business logic only asks "does at least one row exist?", a query designed for existence checking can be more efficient than counting all rows. Just ensure the optimization does not break uniqueness contracts.
 
 ---
 
-## 34. Multi-tenant lookup và bảo mật
+## 33. Non-Unique Results Caused by Duplicate Data
 
-Sai:
+An internal investigation workflow:
+
+1. Identify the query, parameters, and tenant scope from safe logs/metrics.
+2. Check whether JPQL has joins/projections causing multiplicity.
+3. Run diagnostic SQL with the same filters on controlled data.
+4. Identify the distinct entity IDs sharing the business key.
+5. Check migration/constraint state.
+6. Identify which writer created the duplicates.
+7. Fix write logic and backfill/deduplicate per domain rules.
+8. Add a database UNIQUE constraint or appropriate index.
+9. Write a regression test for concurrent create/update.
+10. Monitor the incident after rollout.
+
+### 33.1. Deduplication May Not Be Simple
+
+Two Customers with the same email may both have orders, addresses, payments, and audit history. Picking "keep lowest ID" can lose data. Domain rules and safe migrations are required.
+
+### 33.2. Unique Indexes Cannot Be Created While Duplicates Remain
+
+First detect and resolve existing duplicates, then apply the constraint in a migration. Do not treat constraint DDL failure as a minor runtime error to ignore.
+
+---
+
+## 34. Multi-Tenant Lookups and Security
+
+Wrong:
 
 ```java
 SELECT c FROM Customer c
 WHERE c.normalizedEmail = :email
 ```
 
-Nếu cùng email tồn tại ở nhiều tenants, query có thể trả nhiều Customer và ném NonUnique. Nhưng còn nghiêm trọng hơn: nếu chỉ có một Customer của tenant khác, API có thể trả **dữ liệu không thuộc quyền truy cập**.
+If the same email exists across multiple tenants, the query can return multiple Customers and throw NonUnique. Even worse: if only one Customer exists in another tenant, the API could return **unauthorized data**.
 
-Đúng về scope:
+Properly scoped:
 
 ```java
 SELECT c FROM Customer c
@@ -1466,23 +1466,23 @@ WHERE c.tenantId = :authenticatedTenantId
   AND c.normalizedEmail = :email
 ```
 
-### 34.1. Tenant ID phải đến từ nguồn đáng tin
+### 34.1. Tenant ID Must Come from a Trusted Source
 
-Không mặc định dùng tenantId do caller tự gửi là đã được authorize. Service cần xác nhận tenant từ security context hoặc quan hệ được phép.
+Do not trust a caller-supplied `tenantId` as authorized by default. The service must verify the tenant from the security context or permitted relationship.
 
-### 34.2. Đừng dùng “hết NonUnique” làm bằng chứng security đúng
+### 34.2. Do Not Use "No More NonUnique" as Proof of Security
 
-Thiếu tenant predicate có thể chỉ trả một result và không ném exception nhưng vẫn lộ data. Cardinality và authorization là hai requirements độc lập.
+A missing tenant predicate may return a single result without throwing any exception and still leak data. Cardinality and authorization are two independent requirements.
 
-### 34.3. Hợp đồng not-found của cross-tenant ID
+### 34.3. Not-Found Contract for Cross-Tenant IDs
 
-Một API có thể chọn trả 404 thay vì 403 để không tiết lộ entity của tenant khác có tồn tại. Phải theo security policy nhất quán, không tự quyết định trong repository catch.
+An API may choose to return 404 rather than 403 to avoid disclosing that another tenant's entity exists. Follow a consistent security policy rather than deciding ad hoc in a repository catch block.
 
 ---
 
-## 35. DTO projection và Tuple có thể có kết quả không như entity query
+## 35. DTO Projections and Tuples Can Differ from Entity Queries
 
-Một query:
+A query:
 
 ```java
 List<OrderSummary> items = em.createQuery(
@@ -1499,55 +1499,55 @@ List<OrderSummary> items = em.createQuery(
  .getResultList();
 ```
 
-Có thể tạo nhiều DTO results do join lines. Khi cần đúng một OrderSummary, phải xác định predicate business key/ID và loại bỏ join multiplicity.
+can produce multiple DTO results due to joining lines. When you need exactly one `OrderSummary`, specify the business-key/ID predicate and remove join multiplicity.
 
-### 35.1. Constructor projection khác entity identity map
+### 35.1. Constructor Projections Differ from the Entity Identity Map
 
-Hai DTOs có cùng `o.id` vẫn có thể là hai Java objects khác nhau nếu query trả duplicate rows. Provider entity de-duplication assumptions không nên áp dụng máy móc cho DTO.
+Two DTOs with the same `o.id` can still be two distinct Java objects if the query returns duplicate rows. Do not mechanically apply provider entity-deduplication assumptions to DTOs.
 
-### 35.2. Tuple projection
+### 35.2. Tuple Projection
 
-`SELECT o.id, l.productId` có nhiều tuples khi Order có nhiều lines; `getSingleResult()` không hợp lệ nếu query contract cho phép nhiều.
+`SELECT o.id, l.productId` returns multiple tuples when an Order has multiple lines; `getSingleResult()` is invalid if the query contract permits multiplicity.
 
-### 35.3. DISTINCT DTO projection
+### 35.3. DISTINCT DTO Projections
 
-`DISTINCT` có thể giải quyết duplicate tuples giống hệt nhau, nhưng nếu mỗi tuple chứa productId khác nhau, sẽ vẫn có nhiều results.
+`DISTINCT` can collapse identical duplicate tuples, but if each tuple contains a different `productId`, multiple results will still remain.
 
 ---
 
-## 36. Exception semantics với query execution failure khác
+## 36. Exception Semantics vs. Other Query Execution Failures
 
-Không gom tất cả vào NoResult/NonUnique.
+Do not lump everything into NoResult/NonUnique.
 
-| Tình huống | Có thể gặp | Hướng phân loại |
+| Scenario | Possible exception | Classification direction |
 |---|---|---|
-| 0 results từ single lookup | `NoResultException` | Cardinality theo contract |
-| 2+ results từ single lookup | `NonUniqueResultException` | Cardinality/query/data issue |
-| Query parameter chưa bind | `IllegalArgumentException`/provider exception | Programming/config issue |
-| JPQL sai | Persistence/provider exception | Code/query issue |
-| SQL timeout | QueryTimeout/Persistence exception theo semantics | Infrastructure/timeouts |
-| Lock timeout | `LockTimeoutException` trong locking query | Contention policy |
+| 0 results from single lookup | `NoResultException` | Cardinality per contract |
+| 2+ results from single lookup | `NonUniqueResultException` | Cardinality/query/data issue |
+| Unbound query parameter | `IllegalArgumentException`/provider exception | Programming/config issue |
+| Invalid JPQL | Persistence/provider exception | Code/query issue |
+| SQL timeout | QueryTimeout/Persistence exception per semantics | Infrastructure/timeouts |
+| Lock timeout | `LockTimeoutException` in locking query | Contention policy |
 | DB connection failure | Persistence/JDBC exception | Infrastructure |
-| INSERT vi phạm unique | Constraint/Persistence exception | Write conflict |
+| INSERT violates unique | Constraint/Persistence exception | Write conflict |
 | Optimistic version conflict | `OptimisticLockException` | Concurrency control |
-| Entity bị xóa trong khi reference được dùng | `EntityNotFoundException` hoặc khác theo path | Entity lifecycle/reference |
+| Entity deleted while reference used | `EntityNotFoundException` or other per path | Entity lifecycle/reference |
 
-Không catch `PersistenceException` rồi trả `Optional.empty()` cho mọi tình huống. Đó là mất thông tin lỗi nghiêm trọng.
+Do not catch `PersistenceException` and return `Optional.empty()` for all scenarios. That causes severe loss of error information.
 
 ---
 
-## 37. `getResultStream()` không phải phép giải uniqueness miễn phí
+## 37. `getResultStream()` Is Not Free Uniqueness Protection
 
-JPA cung cấp `getResultStream()` trong những phiên bản hỗ trợ:
+JPA provides `getResultStream()` in supported versions:
 
 ```java
 Stream<Customer> stream =
     query.getResultStream();
 ```
 
-Một số provider dùng streaming thực, một số có fallback qua `getResultList().stream()`.
+Some providers use true streaming; others fall back to `getResultList().stream()`.
 
-### 37.1. Stream.findFirst() không bảo vệ uniqueness
+### 37.1. Stream.findFirst() Does Not Protect Uniqueness
 
 ```java
 Customer c = query.getResultStream()
@@ -1555,19 +1555,19 @@ Customer c = query.getResultStream()
     .orElse(null);
 ```
 
-Cách này có thể bỏ qua duplicate. Nếu contract đòi tối đa một, phải kiểm tra cardinality, không chỉ lấy đầu tiên.
+This approach can ignore duplicates. If the contract requires at most one, verify cardinality rather than just taking the first item.
 
-### 37.2. Resource lifecycle
+### 37.2. Resource Lifecycle
 
-Streaming kết quả có thể gắn với JDBC resources/transaction, tùy provider. Dùng try-with-resources khi cần và không đưa stream còn mở ra ngoài transaction boundary.
+Result streaming can tie up JDBC resources/transactions depending on the provider. Use try-with-resources when needed and do not pass an open stream outside the transaction boundary.
 
-### 37.3. Hiệu năng không mặc định tốt hơn
+### 37.3. Performance Is Not Better by Default
 
-Đối với query cần kiểm tra tối đa hai rows, `setMaxResults(2).getResultList()` thường đơn giản, rõ ràng hơn phụ thuộc provider streaming semantics.
+For queries that need to check at most two rows, `setMaxResults(2).getResultList()` is usually simpler and clearer than relying on provider streaming semantics.
 
 ---
 
-## 38. Code mẫu kết hợp hai hợp đồng trong một repository
+## 38. Sample Code Combining Two Contracts in One Repository
 
 ```java
 public final class CustomerLookupRepository {
@@ -1623,27 +1623,27 @@ public final class CustomerLookupRepository {
 }
 ```
 
-### 38.1. Cả hai methods vẫn phát hiện NonUnique
+### 38.1. Both Methods Still Detect NonUnique
 
-`findOptional` không bắt NonUnique, vì đó là vi phạm uniqueness. `require` thừa hưởng behavior đó.
+`findOptional` does not catch NonUnique, because that is a uniqueness violation. `require` inherits that behavior.
 
-### 38.2. Bổ sung domain normalization trước query
+### 38.2. Normalize in the Domain Before Querying
 
-Trong application service, chuẩn hóa email theo policy rồi truyền vào repository. Đừng để mỗi query tự thực hiện một quy tắc khác nhau.
+In the application service, normalize the email per policy before passing it to the repository. Do not let each query invent a different rule.
 
-### 38.3. DTO/domain return type
+### 38.3. DTO/Domain Return Types
 
-Với read APIs, entity có thể được map thành DTO sau repository. Không dùng detached entity trực tiếp làm API contract nếu có lazy associations, security hoặc serialization concerns.
+For read APIs, entities can be mapped to DTOs after the repository call. Do not expose detached entities directly as an API contract when lazy associations, security, or serialization concerns exist.
 
 ---
 
-## 39. Testing: 0, 1 và 2+ results
+## 39. Testing: 0, 1, and 2+ Results
 
-Tối thiểu cần ba bộ fixture cho mỗi single-result query contract.
+At minimum, prepare three fixture sets for every single-result query contract.
 
 ### 39.1. Case 0
 
-Không seed Customer tương ứng; gọi lookup:
+Do not seed a matching Customer; call lookup:
 
 ```java
 Optional<Customer> found =
@@ -1652,7 +1652,7 @@ Optional<Customer> found =
 assertTrue(found.isEmpty());
 ```
 
-Đối với require:
+For `require`:
 
 ```java
 assertThrows(
@@ -1663,18 +1663,18 @@ assertThrows(
 
 ### 39.2. Case 1
 
-Seed đúng một Customer có tenantId/email; assert returned ID/value chính xác.
+Seed exactly one Customer with `tenantId`/`email`; assert the returned ID/value matches accurately.
 
 ### 39.3. Case 2+
 
-Nếu database đã có unique constraint, **không thể seed hai records vi phạm cùng constraint** trong integration test bình thường. Có các lựa chọn:
+If the database already enforces a unique constraint, **you cannot seed two records violating that constraint** in a normal integration test. Options include:
 
-- Test một query cố tình không unique, như `WHERE city = :city`, với hai Customers hợp lệ.
-- Dùng query join/projection tạo nhiều results theo thiết kế.
-- Test duplicate legacy data trong schema/fixture riêng trước migration.
-- Dùng repository-level test với provider phù hợp nhưng không giả vờ đã kiểm tra DB uniqueness nếu chỉ mock.
+- Testing an intentionally non-unique query, such as `WHERE city = :city`, with two valid Customers.
+- Using a join/projection query that produces multiple results by design.
+- Testing legacy duplicate data in a separate pre-migration schema/fixture.
+- Using repository-level tests with an appropriate provider, without pretending DB uniqueness was tested if mocked.
 
-Ví dụ:
+Example:
 
 ```java
 TypedQuery<Customer> query = em.createQuery(
@@ -1693,65 +1693,65 @@ assertThrows(
 );
 ```
 
-Điều kiện là fixture thực sự có nhiều Customer trong city đó; class mẫu ban đầu cần bổ sung city field cho test này.
+The precondition is that the fixture actually has multiple Customers in that city; the initial sample class needs a `city` field added for this test.
 
-### 39.4. Test constraint riêng
+### 39.4. Testing Constraints Separately
 
-Thêm integration test hai concurrent transactions cùng tạo một Customer key và xác nhận database chỉ cho tối đa một transaction commit theo constraint/isolation. Đây là test write-side uniqueness, khác test NonUnique read.
-
----
-
-## 40. Test transaction semantics trong JPA thuần và Spring
-
-### 40.1. JPA test không tự mark rollback
-
-Có thể mở transaction, thực hiện optional single query không có result, catch `NoResultException`, rồi tiếp tục một thao tác hợp lệ và commit. Điều này kiểm chứng JPA exception semantics trên provider đang dùng.
-
-### 40.2. Spring test về exception thoát proxy
-
-Một `@Transactional` service ném unchecked domain exception ra caller thường bị rollback theo Spring default. Integration test phải gọi qua proxy thực, không tự gọi method trong cùng bean rồi tưởng interceptor đã áp dụng.
-
-### 40.3. Chú ý @Transactional trên test method
-
-Spring test framework có thể rollback test transaction sau khi test kết thúc. Đừng xem dữ liệu biến mất sau test là bằng chứng service `@Transactional` rollback đúng cho exception. Nên dùng transaction boundaries rõ, `TransactionTemplate` hoặc test runner phù hợp để quan sát committed state.
-
-### 40.4. Đừng mix hai trường hợp
-
-Test “JPA NoResult không tự mark rollback” khác với test “Spring rollback vì unchecked exception thoát transactional boundary”. Cả hai đều cần được ghi rõ expectation.
+Add an integration test where two concurrent transactions attempt to create the same Customer key and verify the database allows at most one transaction to commit under the constraint/isolation. That tests write-side uniqueness, separate from a NonUnique read test.
 
 ---
 
-## 41. Unit tests không đủ chứng minh JPA cardinality
+## 40. Testing Transaction Semantics in Pure JPA and Spring
 
-Một mock:
+### 40.1. JPA Test Showing No Automatic Rollback Mark
+
+You can open a transaction, run an optional single query with no result, catch `NoResultException`, then continue with a valid operation and commit. This verifies JPA exception semantics on your active provider.
+
+### 40.2. Spring Test for Exceptions Escaping a Proxy
+
+A `@Transactional` service throwing an unchecked domain exception to its caller normally rolls back under Spring defaults. Integration tests must invoke through the real proxy rather than calling a method within the same bean and assuming the interceptor ran.
+
+### 40.3. Watch Out for @Transactional on Test Methods
+
+The Spring test framework may roll back the test transaction after the test completes. Do not treat disappearing data after a test as proof that the service's `@Transactional` rolled back properly on an exception. Use explicit transaction boundaries, `TransactionTemplate`, or an appropriate test runner to observe committed state.
+
+### 40.4. Do Not Mix the Two Cases
+
+Testing "JPA NoResult does not mark rollback by itself" differs from testing "Spring rolls back when an unchecked exception escapes a transactional boundary." Both expectations should be explicitly documented.
+
+---
+
+## 41. Unit Tests Alone Do Not Prove JPA Cardinality
+
+A mock:
 
 ```java
 when(query.getSingleResult())
     .thenThrow(new NoResultException());
 ```
 
-có thể giúp test exception mapping ở repository adapter, nhưng không chứng minh:
-- JPQL thực sự trả 0/2 results.
-- Query có đúng tenant predicate.
-- Provider de-duplicate entity roots ra sao.
-- DB unique constraint tồn tại.
-- Transaction rollback semantics hoạt động.
-- Aggregate null/COUNT results như mong đợi.
+can test exception mapping in a repository adapter, but does not prove:
+- JPQL actually returns 0/2 results.
+- The query includes the proper tenant predicate.
+- How the provider deduplicates entity roots.
+- That the DB unique constraint exists.
+- That transaction rollback semantics work.
+- That aggregate null/COUNT results behave as expected.
 
-### 41.1. Nên có cả hai loại tests
+### 41.1. Have Both Types of Tests
 
-- Unit test: domain mapping/error policy.
-- Integration test: JPA/provider/DB result cardinality, SQL constraints, transaction behaviors.
+- Unit tests: domain mapping / error policy.
+- Integration tests: JPA/provider/DB result cardinality, SQL constraints, transaction behaviors.
 
-### 41.2. Test trên DB mục tiêu
+### 41.2. Test on the Target DB
 
-H2 có thể khác PostgreSQL, MySQL, SQL Server hoặc Oracle về unique NULL, collation, isolation và SQL execution. Các ràng buộc critical cần test trên DB tương đương production.
+H2 can differ from PostgreSQL, MySQL, SQL Server, or Oracle on unique NULLs, collation, isolation, and SQL execution. Critical constraints must be tested on a database equivalent to production.
 
 ---
 
-## 42. Dùng two-result probe để audit contract cũ
+## 42. Using a Two-Result Probe to Audit Legacy Contracts
 
-Nếu đang nâng cấp một repository legacy chưa rõ dữ liệu unique hay không, có thể tạm dùng `setMaxResults(2)` với query root đơn giản và đo:
+When upgrading a legacy repository where data uniqueness is uncertain, you can temporarily use `setMaxResults(2)` with a simple root query and measure:
 
 ```java
 List<Customer> matches = query
@@ -1760,35 +1760,35 @@ List<Customer> matches = query
 
 switch (matches.size()) {
     case 0 -> {
-        // Không có result theo query.
+        // No result for query.
     }
     case 1 -> {
-        // Một result theo query.
+        // One result for query.
     }
     default -> {
-        // Ít nhất hai results: review contract/data.
+        // At least two results: review contract/data.
     }
 }
 ```
 
-Ví dụ `switch` sử dụng cú pháp Java hiện đại; nếu dự án dùng Java version cũ hơn, dùng `if/else`.
+The `switch` example uses modern Java syntax; if the project uses an older Java version, use `if/else`.
 
-### 42.1. Không duy trì “silent choose one” sau giai đoạn audit
+### 42.1. Do Not Keep "Silent Choose One" After the Audit Phase
 
-Nếu phát hiện duplicates, phải quyết định là query đúng trả List hay uniqueness phải được sửa bằng data cleanup + database constraint.
+If duplicates are detected, decide whether the query should legitimately return a List or whether uniqueness must be fixed via data cleanup + database constraint.
 
-### 42.2. Metrics phải tránh PII
+### 42.2. Metrics Must Avoid PII
 
-Đếm số single-result lookup có cardinality >1 và ghi query identifier, tenant scope/correlation ID phù hợp, tránh xuất toàn bộ raw emails/addresses.
+Count how many single-result lookups have cardinality >1 and record the query identifier and appropriate tenant scope/correlation ID, avoiding emitting raw emails/addresses.
 
 ---
 
-## 43. Một chiến lược phục hồi có cấu trúc
+## 43. A Structured Recovery Strategy
 
-Khi lỗi xảy ra:
+When an error occurs:
 
 ```text
-               Query kỳ vọng một result
+               Query expecting single result
                            |
                            v
                     getSingleResult()
@@ -1796,237 +1796,237 @@ Khi lỗi xảy ra:
           +----------------+----------------+
           |                |                |
           v                v                v
-      Không có           Một result       Nhiều results
+      No result        One result     Multiple results
           |                |                |
           v                v                v
-    NoResultException     Thành công   NonUniqueResultException
+    NoResultException    Success   NonUniqueResultException
           |                                 |
           v                                 v
-    Query contract?                   Kiểm tra query shape
+    Query contract?                   Check query shape
       /       \                       + data invariant
    0..1    exactly 1                        |
      |         |                            v
      v         v                    Join duplication?
  Optional    Domain                       /     \
- empty       not-found                 Có       Không
+ empty       not-found                 Yes       No
                                        |          |
                                        v          v
-                                  Sửa query   Dọn dữ liệu/
-                                  projection  ràng buộc UNIQUE
+                                  Fix query   Clean data /
+                                  projection  UNIQUE constraint
 ```
 
-Những nguyên tắc phục hồi:
+Recovery principles:
 
-1. Không biến mọi lỗi thành not-found.
-2. Không biến duplicate thành first result nếu contract đòi unique.
-3. Không retry vô hạn nếu data/query vẫn không thay đổi.
-4. Không “sửa dữ liệu” âm thầm trong một exception handler giao dịch thông thường.
-5. Luôn xem xét transaction ownership và dữ liệu đã thay đổi trước lỗi.
+1. Do not turn every error into not-found.
+2. Do not turn duplicates into the first result when the contract requires uniqueness.
+3. Do not retry infinitely when the data/query has not changed.
+4. Do not silently "fix data" inside an ordinary transactional exception handler.
+5. Always review transaction ownership and any data modified before the error.
 
 ---
 
-## 44. Những anti-pattern thường gặp
+## 44. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách đúng |
+| Anti-pattern | Consequence | Right approach |
 |---|---|---|
-| Catch `RuntimeException`, trả null | Che DB failure và bug | Catch đúng `NoResultException` theo contract |
-| Catch NonUnique rồi trả empty | Che vi phạm uniqueness | Fail/report + điều tra |
-| `setMaxResults(1)` cho unique lookup | Chọn record tùy ý | Unique constraint + single-result API |
-| `findFirstBy...` thay unique key | Không phát hiện duplicate | Dùng Optional unique lookup |
-| Đếm rồi SELECT như atomic check | Race condition | Một query + DB constraint/locks |
-| Không filter tenant | Duplicate/lộ dữ liệu chéo | Authenticated tenant scoping |
-| Không filter deleted/status | Lookup trả records ngoài scope | Business predicate đầy đủ |
-| Thêm DISTINCT tùy tiện | Che join duplication, tốn SQL | Sửa query shape đúng |
-| Dùng getSingleResult trên GROUP BY | Có nhiều groups | getResultList |
-| Tưởng COUNT=0 ném NoResult | Sai aggregate semantics | COUNT trả 0 với no-group |
-| Tưởng SUM empty luôn ném NoResult | Có thể trả null | Xử lý scalar null |
-| Tưởng `find()` ném NoResult | Sai API contract | `find()` trả null nếu không có |
-| Tưởng JPA NoResult luôn rollback | Sai JPA exception semantics | Phân biệt JPA và Spring rollback |
-| Tưởng Spring không rollback vì JPA không mark | Bỏ qua unchecked exception proxy rule | Test @Transactional behavior |
-| Bắt unique-violation INSERT như NonUnique | Nhầm read/write failures | Translate DB constraint exception |
-| Chỉ `@Table(uniqueConstraints)` và không migrate | Production không có constraint | Schema migration/verification |
-| Chọn customer ID nhỏ nhất khi trùng email | Gán nhầm identity/payments | Domain data repair |
-| Log mọi optional miss mức ERROR | Alert noise | Theo query contract |
-| Expose raw JPQL/PII ra HTTP | Security/privacy risk | Redacted API errors |
-| Retry duplicate query liên tục | Tốn DB, không tự sửa | Điều tra dữ liệu/query |
-| Dùng mock để kết luận SQL semantics | Test sai tầng | Provider integration test |
+| Catch `RuntimeException`, return null | Hides DB failures and bugs | Catch specifically `NoResultException` per contract |
+| Catch NonUnique and return empty | Hides uniqueness violations | Fail/report + investigate |
+| `setMaxResults(1)` for unique lookup | Picks an arbitrary record | Unique constraint + single-result API |
+| `findFirstBy...` instead of unique key | Fails to detect duplicates | Use Optional unique lookup |
+| Count then SELECT as atomic check | Race condition | Single query + DB constraint/locks |
+| Omit tenant filter | Cross-tenant duplicates/data leaks | Authenticated tenant scoping |
+| Omit deleted/status filter | Lookup returns out-of-scope records | Complete business predicates |
+| Add DISTINCT arbitrarily | Masks join duplication, costs SQL work | Fix proper query shape |
+| Use getSingleResult on GROUP BY | Multiple groups possible | `getResultList` |
+| Assume COUNT=0 throws NoResult | Wrong aggregate semantics | COUNT returns 0 with no-group |
+| Assume SUM empty always throws NoResult | Can return null | Handle scalar null |
+| Assume `find()` throws NoResult | Wrong API contract | `find()` returns null when absent |
+| Assume JPA NoResult always rolls back | Wrong JPA exception semantics | Distinguish JPA vs. Spring rollback |
+| Assume Spring won't roll back because JPA doesn't mark | Ignores unchecked exception proxy rule | Test `@Transactional` behavior |
+| Catch INSERT unique violation as NonUnique | Confuses read/write failures | Translate DB constraint exception |
+| Only `@Table(uniqueConstraints)` with no migration | Production lacks constraint | Schema migration/verification |
+| Pick lowest customer ID on email duplicate | Assigns wrong identity/payments | Domain data repair |
+| Log every optional miss at ERROR | Alert noise | Log per query contract |
+| Expose raw JPQL/PII to HTTP | Security/privacy risk | Redacted API errors |
+| Continuously retry duplicate query | Wastes DB, fixes nothing | Investigate data/query |
+| Use mocks to prove SQL semantics | Tests the wrong layer | Provider integration test |
 
 ---
 
-## 45. Bài tập thực hành
+## 45. Practice Exercises
 
-### Bài 1: Không có Customer trong optional lookup
+### Exercise 1: No Customer in Optional Lookup
 
-Repository trả `Optional<Customer>`.
+Repository returns `Optional<Customer>`.
 
-**Đáp án:** Khi 0 result, trả `Optional.empty()`; không coi là infrastructure failure.
+**Answer:** When 0 results, return `Optional.empty()`; do not treat as an infrastructure failure.
 
-### Bài 2: Không có Customer trong required command
+### Exercise 2: No Customer in Required Command
 
-Command cập nhật một Customer bắt buộc tồn tại.
+A command updates a Customer that must exist.
 
-**Đáp án:** Translate `NoResultException` thành domain not-found, rollback/HTTP theo command contract.
+**Answer:** Translate `NoResultException` into domain not-found, with rollback/HTTP status per command contract.
 
-### Bài 3: Hai Customers trùng email cùng tenant
+### Exercise 3: Two Customers Share Email in Same Tenant
 
-Query mong `0..1`.
+Query expects `0..1`.
 
-**Đáp án:** NonUnique là vi phạm contract. Không chọn bừa first result; kiểm tra constraint, query, dữ liệu.
+**Answer:** NonUnique is a contract violation. Do not arbitrarily pick the first result; check constraints, query, and data.
 
-### Bài 4: Query theo city có nhiều Customers
+### Exercise 4: Query by City Has Multiple Customers
 
-**Đáp án:** Dùng `getResultList()`, không `getSingleResult()`.
+**Answer:** Use `getResultList()`, not `getSingleResult()`.
 
-### Bài 5: COUNT không match
+### Exercise 5: COUNT Matches Nothing
 
-`SELECT COUNT(c) ...` trên tập rỗng, không GROUP BY.
+`SELECT COUNT(c) ...` over an empty set, no GROUP BY.
 
-**Đáp án:** Một scalar result 0, không phải NoResult.
+**Answer:** One scalar result of 0, not NoResult.
 
-### Bài 6: SUM không match
+### Exercise 6: SUM Matches Nothing
 
-**Đáp án:** Có thể trả scalar null; phân biệt với 0 query results.
+**Answer:** Can return scalar null; distinguish from 0 query results.
 
-### Bài 7: GROUP BY status
+### Exercise 7: GROUP BY status
 
-**Đáp án:** Trả nhiều groups, dùng List.
+**Answer:** Returns multiple groups; use a List.
 
-### Bài 8: JOIN OrderLines
+### Exercise 8: JOIN OrderLines
 
-Một Order có 5 Lines, SELECT Order cùng join.
+An Order has 5 Lines; SELECT Order with join.
 
-**Đáp án:** Xem query multiplicity, root DISTINCT/projection và provider behavior; không suy từ 5 SQL rows rằng có 5 distinct Orders.
+**Answer:** Inspect query multiplicity, root DISTINCT/projection, and provider behavior; do not infer from 5 SQL rows that 5 distinct Orders exist.
 
-### Bài 9: Query DTO product IDs theo Order
+### Exercise 9: Query DTO Product IDs for an Order
 
-**Đáp án:** Có thể có nhiều results hợp lệ; dùng List.
+**Answer:** Multiple valid results are possible; use a List.
 
-### Bài 10: `setMaxResults(1)` unique lookup
+### Exercise 10: `setMaxResults(1)` Unique Lookup
 
-**Đáp án:** Che duplicate; không phù hợp.
+**Answer:** Hides duplicates; inappropriate.
 
-### Bài 11: `setMaxResults(2)`
+### Exercise 11: `setMaxResults(2)`
 
-**Đáp án:** Có thể dùng để phân biệt 0/1/2+ trong entity root query đơn giản; không thay UNIQUE constraint.
+**Answer:** Useful for distinguishing 0/1/2+ in simple root entity queries; does not replace a UNIQUE constraint.
 
-### Bài 12: `getSingleResultOrNull`
+### Exercise 12: `getSingleResultOrNull`
 
-**Đáp án:** Có ở Jakarta Persistence 3.2+; trả null nếu không có, vẫn phải xử lý NonUnique; phiên bản cũ không có.
+**Answer:** Available in Jakarta Persistence 3.2+; returns null when absent, still must handle NonUnique; absent in older versions.
 
-### Bài 13: `EntityManager.find`
+### Exercise 13: `EntityManager.find`
 
-**Đáp án:** Theo primary key trả entity/null, không dùng NoResult catch cho absence.
+**Answer:** By primary key returns entity/null; do not catch NoResult for absence.
 
-### Bài 14: Unique constraint và concurrency
+### Exercise 14: Unique Constraint and Concurrency
 
-Hai transactions đều query “chưa có email” trước khi INSERT.
+Two transactions both query "email doesn't exist" before INSERT.
 
-**Đáp án:** Precheck không đủ. Database UNIQUE cần bảo vệ conflicting INSERT.
+**Answer:** Prechecks are insufficient. Database UNIQUE must guard conflicting INSERTs.
 
-### Bài 15: Multi-tenant query thiếu tenantId
+### Exercise 15: Multi-Tenant Query Missing tenantId
 
-**Đáp án:** Sửa query scope/security; không chỉ xử lý exception.
+**Answer:** Fix query scope/security; do not just handle exceptions.
 
-### Bài 16: Soft delete
+### Exercise 16: Soft Delete
 
-Một record deleted và một active trùng email.
+One deleted record and one active record share the same email.
 
-**Đáp án:** Hợp đồng phải quy định chỉ active hay cả history, và unique index/constraint phải phù hợp.
+**Answer:** The contract must specify active-only vs. history, and the unique index/constraint must align.
 
-### Bài 17: Case-insensitive email
+### Exercise 17: Case-Insensitive Email
 
-Hai values khác chữ hoa/thường.
+Two values differ in letter case.
 
-**Đáp án:** Normalization/collation/unique constraint phải nhất quán; LOWER query đơn thuần không ngăn duplicates.
+**Answer:** Normalization/collation/unique constraints must be consistent; a bare LOWER query does not prevent duplicates.
 
-### Bài 18: NoResult trong JPA transaction
+### Exercise 18: NoResult in JPA Transaction
 
-**Đáp án:** Riêng NoResult không tự mark rollback-only theo JPA spec; business/framework vẫn có thể rollback.
+**Answer:** NoResult alone does not mark rollback-only per JPA spec; business logic/framework may still roll back.
 
-### Bài 19: Spring unchecked exception thoát @Transactional
+### Exercise 19: Spring Unchecked Exception Escaping @Transactional
 
-**Đáp án:** Spring mặc định rollback theo interceptor rules, dù JPA NoResult tự nó không buộc.
+**Answer:** Spring rolls back by default under interceptor rules, even though JPA NoResult alone does not require it.
 
-### Bài 20: NonUnique có nên retry?
+### Exercise 20: Should You Retry NonUnique?
 
-**Đáp án:** Thường không; chẩn đoán query/data trước.
+**Answer:** Normally no; diagnose the query/data first.
 
-### Bài 21: Read replica lag gây NoResult
+### Exercise 21: Read Replica Lag Causing NoResult
 
-**Đáp án:** Có thể cần read-primary/bounded retry theo consistency contract, không retry vô hạn.
+**Answer:** May need read-primary / bounded retry per consistency contract; do not retry infinitely.
 
-### Bài 22: Search endpoint không match
+### Exercise 22: Search Endpoint Finds No Match
 
-**Đáp án:** Thường trả 200 + empty list nếu API contract là search; không tự map sang 404.
+**Answer:** Usually returns 200 + empty list if the API contract is search; do not automatically map to 404.
 
-### Bài 23: GET theo ID không match
+### Exercise 23: GET by ID Finds No Match
 
-**Đáp án:** Thường 404 trong scope được phép, theo security policy.
+**Answer:** Usually 404 within authorized scope, per security policy.
 
-### Bài 24: Database INSERT unique violation
+### Exercise 24: Database INSERT Unique Violation
 
-**Đáp án:** Đây là write-side constraint failure; không phải NonUniqueResultException của getSingleResult.
+**Answer:** This is a write-side constraint failure; not a `getSingleResult` `NonUniqueResultException`.
 
-### Bài 25: Mock JPA query
+### Exercise 25: Mocking JPA Query
 
-**Đáp án:** Unit mock test được exception mapping, không chứng minh query thực sự trả 0/2 results hoặc constraint DB tồn tại.
+**Answer:** Unit mocks test exception mapping, not whether the real query returns 0/2 results or whether the DB constraint exists.
 
-### Bài 26: Spring Data Optional
+### Exercise 26: Spring Data Optional
 
-**Đáp án:** Optional là kỳ vọng tối đa một; khi có nhiều results vẫn có thể ném exception, không biến thành List hay chọn arbitrary entity.
+**Answer:** Optional expresses an expectation of at most one; multiple results can still throw an exception rather than turning into a List or picking an arbitrary entity.
 
-### Bài 27: DTO scalar null
+### Exercise 27: DTO Scalar Null
 
-**Đáp án:** Phân biệt một result giá trị null với không có result; cần query/projection phù hợp nếu business cần hai trạng thái khác nhau.
+**Answer:** Distinguish one result with null value from no result; use an appropriate query/projection if business logic separates the two states.
 
-### Bài 28: `findFirstBy...OrderBy...`
+### Exercise 28: `findFirstBy...OrderBy...`
 
-**Đáp án:** Hợp lý để lấy bản mới nhất nếu nhiều records hợp lệ và ordering rõ; không chứng minh uniqueness.
+**Answer:** Appropriate for retrieving the latest record when multiple records are valid and ordering is explicit; does not prove uniqueness.
 
 ---
 
-## 46. Checklist trước khi hoàn thiện một single-result query
+## 46. Checklist Before Finalizing a Single-Result Query
 
-1. Query contract là `0..1`, `exactly 1`, `0..n` hay latest/first?
-2. Caller có hiểu `Optional.empty()` hay domain exception không?
-3. Đã phân biệt không có result và scalar result null?
-4. Có dùng `getSingleResult()` đúng trường hợp?
-5. Có cân nhắc `getSingleResultOrNull()` theo đúng API version?
-6. Có dùng `getResultList()` nếu nhiều records là hợp lệ?
-7. Có tránh `setMaxResults(1)` để che duplicate?
-8. Nếu dùng `setMaxResults(2)`, query có đơn giản, không collection fetch join/pagination khó đoán?
-9. Có kiểm tra JOIN/DTO projection tạo multiple results?
-10. Có dùng DISTINCT chỉ khi phù hợp với semantics?
-11. Có tenant predicate từ authenticated context?
-12. Có filters cho active/deleted/effective date?
-13. Có unique constraint/index thực trong production schema?
-14. Normalization/collation có nhất quán với unique constraint?
-15. Có hiểu race giữa SELECT và INSERT?
-16. Có phân biệt duplicate read với unique violation khi write?
-17. NoResult có phải trạng thái nghiệp vụ bình thường?
-18. NonUnique có được phát hiện/report thay vì nuốt?
-19. Có tránh catch rộng mọi PersistenceException như not-found?
-20. Có phân biệt JPA rollback semantics và Spring @Transactional rules?
-21. Nếu command đã sửa dữ liệu, có policy rollback phù hợp khi lookup thất bại?
-22. Có xử lý external writers/migrations gây duplicates?
-23. Có telemetry/correlation ID nhưng không log PII?
-24. API status mapping có đúng search/resource/command contract?
-25. Có unit tests cho error mapping?
-26. Có integration tests 0, 1, nhiều results?
-27. Có test DB unique constraint và concurrent writes?
-28. Có test aggregate COUNT/SUM/GROUP BY nếu dùng?
-29. Có test query trên DB target/dialect?
-30. Có remediation plan cho duplicate legacy data?
+1. Is the query contract `0..1`, `exactly 1`, `0..n`, or latest/first?
+2. Does the caller expect `Optional.empty()` or a domain exception?
+3. Did you distinguish no result from a null scalar result?
+4. Is `getSingleResult()` used in the right scenario?
+5. Was `getSingleResultOrNull()` considered per the exact API version?
+6. Is `getResultList()` used if multiple records are valid?
+7. Did you avoid `setMaxResults(1)` to hide duplicates?
+8. If using `setMaxResults(2)`, is the query simple without unpredictable collection fetch joins/pagination?
+9. Did you check whether JOINs/DTO projections produce multiple results?
+10. Is DISTINCT used only when semantically appropriate?
+11. Is there a tenant predicate from an authenticated context?
+12. Are active/deleted/effective-date filters included?
+13. Does a real unique constraint/index exist in the production schema?
+14. Are normalization/collation consistent with the unique constraint?
+15. Is the race between SELECT and INSERT accounted for?
+16. Are duplicate reads distinguished from write-time unique violations?
+17. Is NoResult a normal business state?
+18. Is NonUnique detected/reported instead of swallowed?
+19. Did you avoid catching all `PersistenceException` instances as not-found?
+20. Are JPA rollback semantics distinguished from Spring `@Transactional` rules?
+21. If a command already modified data, is there an appropriate rollback policy when lookup fails?
+22. Are external writers/migrations that might introduce duplicates handled?
+23. Is telemetry/correlation ID logged without logging PII?
+24. Does API status mapping fit the search/resource/command contract?
+25. Are there unit tests for error mapping?
+26. Are there integration tests for 0, 1, and multiple results?
+27. Are there tests for DB unique constraints and concurrent writes?
+28. Are aggregate COUNT/SUM/GROUP BY tests present if used?
+29. Are queries tested against the target DB/dialect?
+30. Is there a remediation plan for legacy duplicate data?
 
 ---
 
-## 47. Sơ đồ lựa chọn cách xử lý
+## 47. Handling Decision Diagram
 
 ```text
-                 Query của service/repository
+                 Service/repository query
                              |
                              v
-                   Hợp đồng số lượng?
+                    Cardinality contract?
             +----------------+------------------+
             |                |                  |
             v                v                  v
@@ -2034,7 +2034,7 @@ Hai values khác chữ hoa/thường.
             |                |                  |
             v                v                  v
        single-result     single-result      getResultList()
-       hoặc bounded 2    query
+       or bounded 2      query
             |                |
       +-----+------+     +---+----+
       |     |      |     |   |    |
@@ -2047,32 +2047,32 @@ Hai values khác chữ hoa/thường.
       \     /        \        /
        \   /          \      /
         \ /            v    v
-      Optional<T>     Chẩn đoán
+      Optional<T>     Diagnose
                      query/data,
                      UNIQUE policy,
                      transaction
 ```
 
-Nếu mục tiêu là “lấy bản mới nhất” thay vì unique, rẽ sang một contract riêng có `ORDER BY ...` và limit một, với behavior cho empty được xác định rõ.
+If the goal is "get the latest record" rather than uniqueness, branch to a separate contract with `ORDER BY ...` and limit one, with explicitly defined empty behavior.
 
 ---
 
-## 48. Tổng kết
+## 48. Summary
 
-1. **`NoResultException` nói truy vấn `getSingleResult()` có 0 results; `NonUniqueResultException` nói có nhiều hơn một result** theo JPA Query API.
-2. **Kết quả 0 không luôn là lỗi**. Với hợp đồng `0..1`, có thể trả `Optional.empty()`; với `exactly 1`, translate thành domain not-found.
-3. **Kết quả nhiều không luôn là dữ liệu sai**. Nếu nghiệp vụ cho phép nhiều records, phải dùng `getResultList()` thay vì `getSingleResult()`.
-4. **Không nuốt `NonUniqueResultException`** trong unique lookup. Nó có thể tiết lộ query shape sai hoặc invariant/constraint bị vi phạm.
-5. **`setMaxResults(1)` không bảo vệ uniqueness**. Giới hạn hai kết quả có thể giúp detect multiple matches trong query đơn giản, nhưng vẫn cần DB UNIQUE.
-6. **`getSingleResultOrNull()` trong Jakarta Persistence 3.2+** giúp biểu diễn empty mà không ném NoResult; vẫn có NonUnique khi nhiều.
-7. **`EntityManager.find()` theo primary key có hợp đồng entity-or-null**; không đồng nhất nó với JPQL single-result query.
-8. **COUNT trên tập rỗng thường trả 0, còn SUM/AVG/MIN/MAX có thể trả null** khi không GROUP BY; cần phân biệt scalar null với không có result.
-9. **JOIN, fetch join và DTO projection ảnh hưởng result cardinality**; DISTINCT không thay database uniqueness.
-10. **Unique constraints, tenant scoping, soft-delete filters và normalization phải nhất quán với query contract**.
-11. **JPA NoResult/NonUnique không tự đánh dấu transaction rollback-only theo spec**, nhưng Spring @Transactional có thể rollback khi unchecked exception thoát proxy.
-12. **Read-replica lag và eventual consistency có thể làm NoResult tạm thời**; retry chỉ hợp lý khi có consistency policy rõ.
-13. **Không chuyển mọi exception thành null/empty**, vì như thế sẽ che lỗi DB, mapping, timeout hoặc constraint violation.
-14. **Không tự sửa duplicate trong catch**; chẩn đoán, remediation migration và uniqueness constraint là quy trình riêng.
-15. **Kiểm thử cả 0, 1, nhiều results và rollback semantics** trên provider/database thực tế.
+1. **`NoResultException` indicates `getSingleResult()` returned 0 results; `NonUniqueResultException` indicates more than one result** per the JPA Query API.
+2. **Zero results is not always an error**. Under a `0..1` contract, return `Optional.empty()`; under `exactly 1`, translate to domain not-found.
+3. **Multiple results do not always mean bad data**. If business rules allow multiple records, use `getResultList()` instead of `getSingleResult()`.
+4. **Do not swallow `NonUniqueResultException`** in unique lookups. It can reveal an incorrect query shape or a violated invariant/constraint.
+5. **`setMaxResults(1)` does not protect uniqueness**. A limit of two results can help detect multiple matches in simple queries, yet DB UNIQUE is still needed.
+6. **`getSingleResultOrNull()` in Jakarta Persistence 3.2+** expresses absence without throwing NoResult; NonUnique still applies when multiple exist.
+7. **`EntityManager.find()` by primary key has an entity-or-null contract**; do not equate it with a JPQL single-result query.
+8. **COUNT over an empty set usually returns 0, while SUM/AVG/MIN/MAX can return null** without GROUP BY; distinguish scalar null from no result.
+9. **JOINs, fetch joins, and DTO projections affect result cardinality**; DISTINCT does not replace database uniqueness.
+10. **Unique constraints, tenant scoping, soft-delete filters, and normalization must align with the query contract**.
+11. **JPA NoResult/NonUnique do not mark a transaction rollback-only per spec**, yet Spring `@Transactional` may roll back when unchecked exceptions escape a proxy.
+12. **Read-replica lag and eventual consistency can make NoResult temporary**; retries are only justified with an explicit consistency policy.
+13. **Do not turn every exception into null/empty**, as doing so hides DB, mapping, timeout, or constraint violations.
+14. **Do not repair duplicates inside a catch block**; diagnosis, remediation migrations, and uniqueness constraints are separate workflows.
+15. **Test 0, 1, multiple results, and rollback semantics** against a real provider/database.
 
-Điểm quyết định của bài học là: **trước khi chọn `getSingleResult()` hay viết `catch`, hãy mô tả chính xác hợp đồng truy vấn**. Khi hợp đồng đã rõ, `NoResultException` có thể trở thành `Optional.empty()` hoặc not-found đúng ngữ cảnh, còn `NonUniqueResultException` được xem là tín hiệu cần kiểm tra truy vấn, dữ liệu và ràng buộc uniqueness — thay vì bị che bởi một kết quả chọn ngẫu nhiên.
+The decisive takeaway of this lesson is: **before choosing `getSingleResult()` or writing `catch`, describe the query contract precisely**. Once the contract is clear, `NoResultException` can become `Optional.empty()` or a contextual not-found, while `NonUniqueResultException` serves as a signal to inspect the query, data, and uniqueness constraints—instead of being hidden behind a randomly selected record.

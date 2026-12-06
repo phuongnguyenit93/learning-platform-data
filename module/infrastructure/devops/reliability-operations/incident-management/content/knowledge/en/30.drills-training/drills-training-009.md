@@ -1,463 +1,463 @@
-# Đánh giá kết quả bằng bằng chứng thay vì chỉ hoàn thành kịch bản
+# Evaluating Results by Evidence Rather Than Mere Scenario Completion
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Diễn tập và đào tạo
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Drills and Training
 
-Một buổi diễn tập incident có thể đi hết mọi inject, mọi người tham dự đầy đủ và người điều phối tuyên bố “kịch bản đã hoàn thành”. Tuy nhiên, điều đó chưa chứng minh đội có thể phát hiện sự cố đúng lúc, đánh giá ảnh hưởng, chọn hành động an toàn, phối hợp đúng vai trò hoặc xác nhận dịch vụ đã phục hồi. Kịch bản có thể được hoàn tất dù người tham gia bỏ qua một tín hiệu quan trọng, quyết định dựa trên giả định sai hoặc không ghi lại được bằng chứng cho thấy mitigation có hiệu quả.
+An incident exercise can step through every inject, have full attendance, and end with the facilitator declaring "the scenario is complete." Yet that does not prove the team can detect an incident on time, assess impact, pick safe actions, coordinate across roles, or confirm service recovery. A scenario can run to completion even while participants miss a critical signal, decide based on false assumptions, or fail to capture evidence showing mitigation worked.
 
-Đánh giá diễn tập cần bắt đầu từ câu hỏi: **năng lực nào cần được chứng minh và bằng chứng nào cho thấy năng lực đó đã được thể hiện?** Kịch bản chỉ tạo ra tình huống để quan sát hành vi. Kết quả phải dựa trên sự kiện quan sát được, quyết định, thời gian, chất lượng phối hợp, trạng thái kỹ thuật và artefact được tạo ra trong buổi diễn tập.
+Exercise evaluation must start with the question: **which capability needed to be proven, and what evidence demonstrates it?** Scenarios merely create situations to observe behavior. Results must rest on observed events, decisions, timings, coordination quality, technical state, and artifacts produced during the drill.
 
-Bài học này thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Mục tiêu là biến diễn tập thành phép kiểm tra có thể học hỏi và cải tiến, thay vì một hoạt động chỉ nhằm đánh dấu đã tham gia.
+This lesson belongs to service incident management capabilities: detection, impact classification, establishing Incident Command, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills. The goal is turning drills into verifiable learning and improvement tests rather than attendance-checking activities.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Chuyển mục tiêu diễn tập thành tiêu chí quan sát và bằng chứng cụ thể.
-2. Phân biệt việc hoàn thành inject với việc chứng minh năng lực ứng phó.
-3. Xây dựng evidence plan trước buổi diễn tập, gồm nguồn, người thu thập, timestamp và giới hạn.
-4. Đánh giá cả kết quả kỹ thuật, chất lượng quyết định, phối hợp, truyền thông và an toàn.
-5. Dùng rubric nhất quán để phân loại năng lực đã thể hiện, thể hiện một phần hoặc chưa được chứng minh.
-6. Ghi nhận bằng chứng trái chiều, khoảng trống quan sát và điều kiện làm sai lệch kết quả.
-7. Tổ chức debrief dựa trên sự kiện, không biến điểm số thành phán xét cá nhân.
-8. Chuyển phát hiện thành action có owner, thời hạn, tiêu chí hoàn tất và cách kiểm tra lại.
-9. Đánh giá lại sau khi cải tiến để xác minh năng lực đã tăng lên trong điều kiện phù hợp.
+1. Translate drill objectives into concrete observation criteria and evidence.
+2. Distinguish completing injects from proving response capability.
+3. Build an evidence plan before the drill, covering sources, collectors, timestamps, and limitations.
+4. Evaluate technical outcomes alongside decision quality, coordination, communication, and safety.
+5. Apply a consistent rubric to classify capabilities as demonstrated, partially demonstrated, or unproven.
+6. Record conflicting evidence, observation gaps, and conditions that skew results.
+7. Lead evidence-based debriefs without turning scores into personal judgment.
+8. Convert findings into actions with owners, deadlines, completion criteria, and retests.
+9. Re-evaluate after improvements to confirm capability grew under appropriate conditions.
 
-## 2. Vì sao hoàn thành kịch bản chưa đủ?
+## 2. Why Scenario Completion Is Not Enough
 
-Kịch bản là chuỗi sự kiện do người điều phối chuẩn bị. Người tham gia có thể phản hồi tất cả inject nhưng vẫn chưa đạt mục tiêu học tập.
+A scenario is a sequence of events prepared by the facilitator. Participants can respond to every inject and still miss the learning objectives.
 
-Ví dụ, một tabletop yêu cầu đội phản ứng khi checkout timeout ở nhiều region. Người tham gia có thể:
+For example, a tabletop asks the team to respond to multi-region checkout timeouts. Participants might:
 
-- Nhận tất cả thông báo nhưng không xác minh triệu chứng qua nguồn độc lập.
-- Mở incident channel nhưng không chỉ định Incident Commander.
-- Gọi đúng service owner nhưng không truyền đạt phạm vi và bằng chứng.
-- Chọn rollback nhưng không kiểm tra migration đang chạy.
-- Tuyên bố phục hồi khi chỉ một synthetic check thành công ở một region.
-- Hoàn thành biểu mẫu nhưng không ghi ai chịu trách nhiệm cho action tiếp theo.
+- Acknowledge every notice without verifying symptoms via an independent source.
+- Open an incident channel without assigning an Incident Commander.
+- Page the right service owner without conveying scope and evidence.
+- Choose rollback without checking running migrations.
+- Declare recovery when only one synthetic check passes in one region.
+- Fill out a form without recording who owns the next action.
 
-Trong các trường hợp này, kịch bản vẫn có thể kết thúc theo lịch. Tuy nhiên, mục tiêu năng lực chưa được chứng minh.
+In all these cases, the scenario can still finish on schedule. Yet capability objectives remain unproven.
 
-### Phân biệt ba khái niệm
+### Distinguishing Three Concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Scenario completion** | Các inject và bước của kịch bản đã được đi qua chưa? | Facilitator đã phát hết inject |
-| **Objective achievement** | Người tham gia có thể hiện hành vi/năng lực mục tiêu không? | Đội xác minh impact và chọn escalation đúng tiêu chí |
-| **Outcome evidence** | Có artefact hoặc quan sát đủ tin cậy để chứng minh không? | Timeline có timestamp, nguồn dữ liệu và decision log |
+| **Scenario completion** | Were the scenario's injects and steps traversed? | Facilitator delivered all injects |
+| **Objective achievement** | Did participants demonstrate the target behavior/capability? | Team verified impact and escalated per criteria |
+| **Outcome evidence** | Are there reliable artifacts or observations proving it? | Timeline with timestamps, data sources, and decision log |
 
-Scenario completion là thông tin về tiến độ diễn tập. Objective achievement cần bằng chứng. Không dùng hai khái niệm thay thế cho nhau.
+Scenario completion tracks drill pacing. Objective achievement requires evidence. Never use the two interchangeably.
 
-## 3. Bắt đầu từ mục tiêu có thể quan sát
+## 3. Starting from Observable Objectives
 
-Một mục tiêu như “cải thiện incident response” quá rộng để đánh giá. Hãy chuyển thành hành vi có thể quan sát và kết quả có thể kiểm tra.
+An objective like "improve incident response" is too broad to evaluate. Convert it into observable behaviors and verifiable outcomes.
 
-| Mục tiêu chung | Mục tiêu có thể quan sát |
+| Broad Goal | Observable Objective |
 |---|---|
-| Phát hiện nhanh hơn | Người trực xác minh alert bằng hai nguồn phù hợp và ghi thời điểm nhận diện |
-| Phân cấp đúng | Đội đối chiếu tác động với ma trận severity và nêu căn cứ |
-| Điều phối hiệu quả | IC được chỉ định, vai trò và kênh phối hợp được công bố |
-| Điều tra có hệ thống | Facts, hypotheses và unknowns được tách riêng, có owner kiểm tra |
-| Mitigation an toàn | Người thực hiện kiểm tra preconditions, blast radius, stop condition và approval |
-| Truyền thông rõ ràng | Status update nêu impact đã xác nhận, điều chưa biết và thời điểm cập nhật tiếp |
-| Xác nhận phục hồi | Đội kiểm tra SLI, synthetic và phạm vi cần thiết theo tiêu chí đã định |
-| Học hỏi sau diễn tập | Action có owner, deadline, evidence hoàn tất và lịch đánh giá lại |
+| Faster detection | On-call verifies alert via two appropriate sources and logs recognition time |
+| Accurate classification | Team maps impact against severity matrix and records rationale |
+| Effective coordination | IC is assigned; roles and coordination channels are announced |
+| Systematic investigation | Facts, hypotheses, and unknowns are separated with check owners |
+| Safe mitigation | Executor verifies preconditions, blast radius, stop conditions, and approvals |
+| Clear communication | Status update states verified impact, unknowns, and next update time |
+| Verified recovery | Team checks SLIs, synthetics, and required scope against defined criteria |
+| Post-drill learning | Actions have owners, deadlines, completion evidence, and retest dates |
 
-Mỗi mục tiêu nên có một động từ hành vi: xác minh, phân loại, chỉ định, ghi nhận, quyết định, kiểm tra, thông báo hoặc bàn giao. Tránh mục tiêu chỉ mô tả ý định như “hiểu”, “nắm được” nếu không có cách quan sát việc hiểu đó.
+Each objective should use a behavioral verb: verify, classify, assign, record, decide, check, notify, or hand over. Avoid objectives describing intent—like "understand" or "grasp"—without a way to observe that understanding.
 
-## 4. Thiết kế evidence plan trước diễn tập
+## 4. Designing the Evidence Plan Before the Drill
 
-Bằng chứng không nên được nghĩ ra sau khi buổi diễn tập kết thúc. Trước khi diễn tập, facilitator và exercise designer cần thống nhất:
+Evidence should not be improvised after the drill ends. Before starting, the facilitator and exercise designer must align on:
 
-- Năng lực nào sẽ được đánh giá.
-- Hành vi nào được xem là đạt.
-- Artefact hoặc quan sát nào chứng minh hành vi.
-- Ai thu thập bằng chứng và ở đâu.
-- Timestamp nào được dùng và cách đồng bộ thời gian.
-- Điều kiện nào có thể làm bằng chứng thiếu hoặc không đáng tin.
-- Cách bảo vệ dữ liệu và thông tin nhạy cảm.
-- Cách phản hồi nếu một mục tiêu không được kiểm tra trong kịch bản.
+- Which capabilities will be evaluated.
+- What behavior counts as meeting criteria.
+- Which artifacts or observations prove that behavior.
+- Who collects the evidence and where.
+- Which timestamps are used and how clocks synchronize.
+- What conditions could leave evidence missing or unreliable.
+- How data and sensitive details are protected.
+- How to handle an objective that goes untested in the scenario.
 
-### Evidence matrix
+### Evidence Matrix
 
-| Objective | Hành vi mong đợi | Bằng chứng | Người quan sát |
+| Objective | Expected Behavior | Evidence | Observer |
 |---|---|---|---|
-| Xác minh triệu chứng | Đối chiếu alert với metrics hoặc synthetic | Query result, dashboard snapshot, timestamp | Evaluator kỹ thuật |
-| Phân cấp severity | Dùng impact và tiêu chí nội bộ | Severity record và rationale | Evaluator điều phối |
-| Kích hoạt Incident Command | Chỉ định IC và vai trò cần thiết | Incident channel log, role roster | Scribe/evaluator |
-| Điều tra | Phân biệt facts, hypotheses, unknowns | Evidence log và investigation notes | Technical evaluator |
-| Mitigation | Kiểm tra rủi ro và stop condition trước hành động | Decision record, change record, checklist | Safety evaluator |
-| Truyền thông | Cập nhật đúng đối tượng và cadence | Status message, recipient/time record | Communications evaluator |
-| Recovery | Xác minh nhiều tín hiệu và phạm vi | SLI, synthetic result, recovery checklist | Service evaluator |
-| Debrief | Tạo action có thể kiểm tra | Action register và owner acknowledgement | Facilitator |
+| Verify symptoms | Cross-check alert with metrics or synthetics | Query results, dashboard snapshot, timestamp | Technical evaluator |
+| Classify severity | Apply impact and internal criteria | Severity record and rationale | Coordination evaluator |
+| Activate Incident Command | Assign IC and required roles | Incident channel log, role roster | Scribe/evaluator |
+| Investigate | Separate facts, hypotheses, unknowns | Evidence log and investigation notes | Technical evaluator |
+| Mitigate | Check risks and stop conditions pre-action | Decision record, change record, checklist | Safety evaluator |
+| Communicate | Update right audiences on cadence | Status messages, recipient/time records | Comms evaluator |
+| Recover | Check multiple signals and scope | SLIs, synthetic results, recovery checklist | Service evaluator |
+| Debrief | Create verifiable actions | Action register and owner acknowledgements | Facilitator |
 
-Một objective có thể có nhiều bằng chứng. Ưu tiên artefact được tạo trong lúc diễn tập và quan sát trực tiếp. Không suy ra hành vi chỉ từ lời kể sau buổi tập nếu không có nguồn bổ trợ.
+One objective may draw on multiple pieces of evidence. Prefer artifacts produced during the drill and direct observation. Do not infer behavior solely from post-session recollection without supporting sources.
 
-## 5. Các loại bằng chứng cần thu thập
+## 5. Types of Evidence to Collect
 
-### 5.1. Bằng chứng thời gian
+### 5.1. Timing Evidence
 
-Ghi các mốc quan trọng:
+Record key milestones:
 
-- Inject được phát.
-- Người tham gia nhận hoặc xác nhận thông tin.
-- Triệu chứng được xác minh.
-- Incident được tuyên bố.
-- IC và các vai trò được chỉ định.
-- Quyết định mitigation được đưa ra.
-- Hành động bắt đầu và kết thúc.
-- Tình trạng phục hồi được xác nhận.
-- Status update được gửi.
+- Inject delivered.
+- Participants receive or acknowledge information.
+- Symptoms verified.
+- Incident declared.
+- IC and roles assigned.
+- Mitigation decision made.
+- Actions started and finished.
+- Recovery state confirmed.
+- Status updates sent.
 
-Phân biệt thời điểm inject, thời điểm người tham gia nhìn thấy và thời điểm họ hành động. Nếu đồng hồ của các hệ thống không đồng bộ, ghi nguồn timestamp và sai lệch đã biết.
+Distinguish when an inject fired, when participants saw it, and when they acted. If system clocks drift, record timestamp sources and known offsets.
 
-### 5.2. Bằng chứng quyết định
+### 5.2. Decision Evidence
 
-Một quyết định cần ghi:
+Each decision record should capture:
 
-- Ai quyết định và vai trò tại thời điểm đó.
-- Thông tin nào đã có.
-- Các lựa chọn được cân nhắc.
-- Rủi ro hoặc giả định quan trọng.
-- Căn cứ chọn hành động.
-- Điều kiện dừng hoặc xem xét lại.
-- Kết quả quan sát sau quyết định.
+- Who decided and their role at that moment.
+- What information was available.
+- Options considered.
+- Key risks or assumptions.
+- Rationale for the chosen action.
+- Stop or review conditions.
+- Observed results post-decision.
 
-Không chấm quyết định chỉ dựa trên việc nó có trùng với đáp án facilitator đã nghĩ trước hay không. Đánh giá chất lượng quá trình ra quyết định trong bối cảnh thông tin và giới hạn tại thời điểm đó.
+Do not grade decisions solely on whether they match what the facilitator had in mind beforehand. Evaluate decision quality within the context of information and constraints available at the time.
 
-### 5.3. Bằng chứng kỹ thuật
+### 5.3. Technical Evidence
 
-Có thể gồm:
+May include:
 
-- Query hoặc dashboard result.
-- Metrics và SLI trước/sau action.
-- Log hoặc trace reference.
-- Deployment/change record.
-- Kết quả synthetic.
-- Runbook step được sử dụng.
-- Pre-check, post-check và rollback evidence.
-- Trạng thái queue, replica, dependency hoặc data consistency.
+- Query or dashboard results.
+- Pre/post-action metrics and SLIs.
+- Log or trace references.
+- Deployment/change records.
+- Synthetic results.
+- Runbook steps executed.
+- Pre-checks, post-checks, and rollback evidence.
+- Queue, replica, dependency, or data consistency states.
 
-Dữ liệu mô phỏng cần được đánh dấu là dữ liệu exercise. Không đưa kết quả giả lập vào dashboard production như thể là sự kiện thật.
+Simulated data must be tagged as exercise data. Never insert simulated results into production dashboards as if they were live events.
 
-### 5.4. Bằng chứng phối hợp và truyền thông
+### 5.4. Coordination and Communication Evidence
 
-Lưu:
+Retain:
 
-- Role assignment và acknowledgement.
-- Nội dung escalation.
-- Yêu cầu hỗ trợ và thời điểm người nhận xác nhận.
-- Status update, audience và cadence.
-- Read-back khi bàn giao.
-- Những điểm thông tin bị thiếu hoặc mâu thuẫn.
-- Quyết định của IC và người có quyền phê duyệt.
+- Role assignments and acknowledgements.
+- Escalation messages.
+- Help requests and confirmation timestamps.
+- Status updates, audiences, and cadence.
+- Handover read-backs.
+- Missing or conflicting information points.
+- Decisions by the IC and authorized approvers.
 
-### 5.5. Bằng chứng an toàn
+### 5.5. Safety Evidence
 
-Với các hành động có tác động, ghi việc người tham gia đã:
+For impactful actions, record whether participants:
 
-- Xác định target và phạm vi.
-- Kiểm tra preconditions.
-- Xem xét blast radius và capacity.
-- Kiểm tra approval và quyền hạn.
-- Xác định stop condition.
-- Dùng kill switch hoặc dừng khi điều kiện không còn an toàn.
-- Bảo toàn dữ liệu và evidence.
+- Verified target and scope.
+- Checked preconditions.
+- Assessed blast radius and capacity.
+- Verified approvals and authority.
+- Defined stop conditions.
+- Used kill switches or stopped when conditions turned unsafe.
+- Preserved data and evidence.
 
-Nếu exercise không cho phép thực hiện thay đổi thật, bằng chứng có thể là walkthrough hoặc decision record. Ghi rõ đây là hành vi mô phỏng, không phải thao tác đã thực thi.
+If the exercise prohibits real mutations, evidence may be a walkthrough or decision record. Clearly mark this as simulated behavior, not executed operations.
 
-## 6. Xác định tiêu chí đạt và mức kỳ vọng
+## 6. Defining Pass Criteria and Expectations
 
-Tiêu chí cần được viết trước để người tham gia biết năng lực nào được kiểm tra. Tránh đổi tiêu chí sau khi đã thấy kết quả chỉ để buổi diễn tập có vẻ thành công.
+Criteria must be written beforehand so participants know which capabilities are tested. Avoid moving goalposts after seeing results just to make a drill look successful.
 
-Một tiêu chí tốt mô tả:
+Good criteria specify:
 
-1. Điều kiện bắt đầu.
-2. Hành vi cần quan sát.
-3. Kết quả hoặc artefact cần có.
-4. Thời hạn hoặc mốc tương đối nếu thời gian là một phần mục tiêu.
-5. Điều kiện an toàn hoặc giới hạn không được vi phạm.
-6. Trường hợp nào được xem là chưa đủ bằng chứng.
+1. Starting condition.
+2. Behavior to observe.
+3. Required output or artifact.
+4. Deadline or relative milestone if time is part of the objective.
+5. Safety conditions or boundaries that must not be violated.
+6. What counts as insufficient evidence.
 
-### Ví dụ tiêu chí
+### Example Criteria
 
-| Objective | Tiêu chí đạt | Điều kiện không đạt |
+| Objective | Pass Criteria | Fail Conditions |
 |---|---|---|
-| Xác minh impact | Nêu đúng service/region/hành trình, có nguồn và time window | Kết luận dựa trên một alert không kiểm chứng |
-| Severity | Chọn mức theo policy và ghi rationale | Chỉ chọn severity theo cảm giác hoặc số alert |
-| IC activation | Chỉ định IC, công bố role và channel | Không rõ ai điều phối hoặc có hai người chỉ huy |
-| Investigation | Có facts/hypotheses/unknowns và owner | Suy đoán root cause như fact |
-| Mitigation | Pre-check, approval, stop condition được xác nhận | Thực hiện hành động ngoài quyền hoặc vượt blast radius |
-| Recovery | Có tín hiệu phù hợp trên phạm vi mục tiêu | Chỉ dựa vào một dashboard xanh |
-| Handover | Người nhận read-back và xác nhận ownership | Chỉ gửi tin nhắn rồi rời vai trò |
+| Verify impact | Identifies right service/region/journey with source and time window | Concludes from a single unverified alert |
+| Severity | Picks level per policy and logs rationale | Picks severity by gut feel or alert count alone |
+| IC activation | Assigns IC, announces roles and channel | Unclear who coordinates or two commanders collide |
+| Investigation | Separates facts/hypotheses/unknowns with owners | Treats guessed root cause as fact |
+| Mitigation | Pre-checks, approvals, stop conditions confirmed | Acts outside authority or exceeds blast radius |
+| Recovery | Appropriate signals across target scope | Relies on a single green dashboard |
+| Handover | Receiver reads back and confirms ownership | Sends chat message and walks away |
 
-Mốc thời gian chỉ nên dùng khi có mục tiêu vận hành hoặc policy làm căn cứ. Không đặt một thời gian phản ứng chung cho mọi service hoặc severity.
+Use time thresholds only when backed by operational targets or policy. Never impose one uniform response time across all services or severities.
 
-## 7. Rubric đánh giá nhất quán
+## 7. Consistent Evaluation Rubric
 
-Một rubric đơn giản giúp nhiều evaluator ghi nhận kết quả theo cùng cách. Ví dụ bốn mức:
+A simple rubric helps multiple evaluators record results consistently. Example four-tier scale:
 
-| Mức | Ý nghĩa | Cách diễn giải |
+| Level | Meaning | Interpretation |
 |---|---|---|
-| **0 — Not observed** | Không quan sát được hành vi hoặc không có evidence | Kịch bản không tạo cơ hội kiểm tra, hoặc hành vi không xuất hiện |
-| **1 — Partial** | Có hành vi nhưng thiếu phần quan trọng hoặc cần nhắc nhiều | Thực hiện một phần, chưa đạt tiêu chí đầy đủ |
-| **2 — Demonstrated** | Đạt tiêu chí trong điều kiện exercise | Hành vi được thể hiện và có bằng chứng đủ |
-| **3 — Robust** | Đạt tiêu chí, xử lý được biến động hoặc thông tin mâu thuẫn | Có thể thích ứng an toàn, giải thích căn cứ và duy trì phối hợp |
+| **0 — Not observed** | Behavior not observed or evidence insufficient | Scenario gave no opportunity, or behavior never occurred |
+| **1 — Partial** | Behavior present, yet missing key elements or needing heavy prompting | Partially executed, short of full criteria |
+| **2 — Demonstrated** | Criteria met within exercise conditions | Behavior demonstrated with adequate evidence |
+| **3 — Robust** | Criteria met while handling turbulence or conflicting signals | Adapts safely, explains rationale, maintains coordination |
 
-Cần phân biệt mức 0 vì “không có cơ hội quan sát” với “có cơ hội nhưng hành vi không được thực hiện”. Có thể dùng thêm trạng thái Not tested hoặc Not applicable. Không quy đổi tự động điểm 0 thành năng lực yếu khi kịch bản không kiểm tra mục tiêu đó.
+Distinguish level 0 due to "no chance to observe" from "had chance, failed to perform." You can add Not tested or Not applicable states. Never interpret a 0 as weak capability when the scenario never tested that objective.
 
-### Tránh một điểm tổng che khuất rủi ro
+### Do Not Let Overall Scores Hide Risk
 
-Một đội có thể đạt điểm cao về truyền thông nhưng bỏ qua stop condition của mitigation. Điểm trung bình không nên che một lỗi an toàn nghiêm trọng. Báo cáo nên hiển thị theo objective, mức đạt và critical gaps. Các điều kiện an toàn bắt buộc cần được xem riêng, không bù bằng điểm ở mục khác.
+A team might score high on communication yet skip mitigation stop conditions. An average score must not mask a grave safety error. Reports should show per-objective ratings and critical gaps. Mandatory safety conditions must stand separately rather than being offset by points elsewhere.
 
-## 8. Đánh giá chất lượng quyết định, không chỉ kết quả cuối
+## 8. Evaluating Decision Quality, Not Just Outcomes
 
-Một quyết định hợp lý có thể không tạo ra kết quả mong muốn do yếu tố ngoài tầm kiểm soát. Ngược lại, một quyết định thiếu an toàn có thể tình cờ không gây hậu quả trong exercise.
+A sound decision may yield a poor outcome due to factors outside control. Conversely, an unsafe decision may happen to cause no harm inside a drill.
 
-Khi đánh giá quyết định, xem xét:
+When evaluating decisions, examine:
 
-- Người tham gia có sử dụng dữ liệu hiện có và kiểm tra chất lượng dữ liệu không?
-- Họ có nhận diện unknowns và giả định không?
-- Họ có cân nhắc lựa chọn thay thế và hậu quả không?
-- Quyết định có nằm trong quyền hạn không?
-- Có điều kiện dừng, rollback hoặc escalation không?
-- Họ có điều chỉnh khi bằng chứng mới xuất hiện không?
-- Họ có ghi rationale để người khác hiểu không?
+- Did participants use available data and check its quality?
+- Did they recognize unknowns and assumptions?
+- Did they weigh alternatives and consequences?
+- Was the decision within their authority?
+- Were stop, rollback, or escalation conditions included?
+- Did they adjust when new evidence arrived?
+- Did they document rationale so others could follow?
 
-Không dùng kết quả cuối để đánh giá ngược như thể mọi thông tin đã biết ngay từ đầu. Đây là cách tránh hindsight bias và outcome bias trong review diễn tập.
+Never judge decisions backward using final outcomes as if everything were known from the start. This avoids hindsight bias and outcome bias in drill reviews.
 
-### Ví dụ
+### Example
 
-Đội quyết định không failover ngay vì region đích chưa xác nhận đủ capacity. Trong exercise, facilitator sau đó tiết lộ region đích thực ra khỏe. Không nên chấm quyết định ban đầu là sai nếu tại thời điểm đó người tham gia chưa có bằng chứng về capacity. Cần đánh giá họ đã xác định unknown, gọi đúng owner và có kế hoạch kiểm tra hay chưa.
+The team chooses not to fail over immediately because target region capacity is unverified. Later in the drill, the facilitator reveals the target region was actually healthy. Do not mark the initial decision wrong if capacity evidence was missing at that moment. Evaluate whether they identified the unknown, paged the right owner, and planned verification.
 
-## 9. Vai trò của evaluator và observer
+## 9. Evaluator and Observer Roles
 
-Evaluator cần quan sát và ghi evidence, không điều khiển đội đi tới đáp án. Người điều phối inject và người đánh giá có thể là hai vai trò riêng để tránh vừa tạo tình huống vừa tự diễn giải kết quả.
+Evaluators observe and collect evidence without steering the team toward answers. Separating inject facilitation from evaluation avoids both creating the situation and grading one's own interpretation.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Exercise Controller / Facilitator** | Điều khiển kịch bản, phát inject, bảo đảm phạm vi và an toàn |
-| **Evaluator** | Đối chiếu hành vi với objective, thu thập evidence và ghi gap |
-| **Observer** | Ghi nhận diễn biến, thời gian, giao tiếp và phối hợp |
-| **Scribe** | Ghi timeline, decisions, actions và artefact |
-| **Participants** | Thực hiện vai trò như trong quy trình, nêu giả định và yêu cầu thông tin |
-| **Safety Controller** | Dừng exercise nếu có rủi ro thật hoặc hành động vượt giới hạn |
+| **Exercise Controller / Facilitator** | Manages scenario, delivers injects, enforces scope and safety |
+| **Evaluator** | Evaluates behaviors against objectives, gathers evidence, logs gaps |
+| **Observer** | Logs sequence, timings, communication, and coordination |
+| **Scribe** | Maintains timeline, decisions, actions, and artifacts |
+| **Participants** | Execute procedures, state assumptions, request information |
+| **Safety Controller** | Stops the drill if real risk or out-of-bounds action emerges |
 
-Với exercise nhỏ, một người có thể kiêm vai trò nếu không gây xung đột. Với diễn tập có thay đổi hệ thống hoặc môi trường production-like, cần xác định rõ quyền dừng độc lập.
+In small drills, one person may combine roles if no conflict arises. In drills with system changes or production-like environments, independent stop authority is mandatory.
 
-### Ghi chép quan sát tốt
+### Writing Good Observation Notes
 
-Ghi điều đã thấy, không ghi phán xét:
+Record what you saw, not judgments:
 
-- Tốt: “10:14 UTC, IC hỏi service owner xác nhận phạm vi region trước khi đổi severity.”
-- Không tốt: “IC thiếu quyết đoán.”
-- Tốt: “Lệnh failover được đề xuất trước khi có xác nhận capacity region đích; evaluator nhắc dừng theo safety rule.”
-- Không tốt: “Kỹ sư không hiểu failover.”
+- Good: "10:14 UTC, IC asks service owner to confirm regional scope before changing severity."
+- Poor: "IC is indecisive."
+- Good: "Failover command proposed before target capacity verification; evaluator halted per safety rule."
+- Poor: "Engineer doesn't understand failover."
 
-Nếu cần đánh giá kỹ năng hoặc kiến thức, liên kết nhận định với hành vi và tiêu chí cụ thể.
+When assessing skills or knowledge, anchor conclusions in specific behaviors and criteria.
 
-## 10. Thu thập evidence mà không làm sai lệch exercise
+## 10. Collecting Evidence Without Distorting the Drill
 
-Evidence collection cần được chuẩn bị để không gây nhiễu người tham gia.
+Evidence capture must be prepared so it does not disrupt participants.
 
-- Dùng timestamp và nguồn thời gian thống nhất.
-- Ghi lại inject ID và thời điểm phát/nhận.
-- Lưu artefact ở khu vực exercise riêng.
-- Đánh dấu rõ dữ liệu giả lập và dữ liệu thật.
-- Không ghi credential, token hoặc dữ liệu khách hàng không cần thiết.
-- Thông báo trước nếu exercise được ghi âm/ghi hình và tuân thủ chính sách.
-- Không bí mật thu thập dữ liệu cá nhân vượt quá mục tiêu đánh giá.
-- Ghi rõ evaluator có can thiệp hoặc nhắc người tham gia tại thời điểm nào.
-- Giữ nguyên evidence gốc; sửa lỗi ghi chép bằng annotation có người và thời điểm.
+- Use uniform timestamps and time source.
+- Log inject IDs and sent/received times.
+- Store artifacts in a dedicated exercise area.
+- Clearly distinguish simulated data from real data.
+- Never log credentials, tokens, or unnecessary customer data.
+- Notify participants upfront if sessions are recorded, complying with policy.
+- Never covertly collect personal data beyond evaluation scope.
+- Log whenever an evaluator intervened or hinted, with timestamp.
+- Keep raw evidence intact; fix note errors via attributed, timestamped annotations.
 
-Nếu có sự cố thật xảy ra trong lúc diễn tập, Safety Controller hoặc người có thẩm quyền phải dừng exercise, phân biệt rõ sự kiện thật với inject và chuyển sang quy trình incident thực tế.
+If a real incident erupts mid-drill, the Safety Controller or authorized owner must stop the drill, clearly separate real events from injects, and switch to the live incident process.
 
-## 11. Chỉ số định lượng cho diễn tập
+## 11. Quantitative Drill Metrics
 
-Các chỉ số thời gian hữu ích khi định nghĩa mốc bắt đầu/kết thúc rõ ràng. Chúng phản ánh một lần diễn tập trong điều kiện cụ thể, không tự động dự đoán hiệu suất production.
+Timing metrics are useful when start/end points are clearly defined. They reflect one drill under specific conditions and do not automatically predict production performance.
 
-| Chỉ số | Định nghĩa trong exercise | Lưu ý |
+| Metric | Definition in Drill | Note |
 |---|---|---|
-| **Time to detect** | Từ khi inject tạo tín hiệu tới khi người tham gia nhận diện triệu chứng | Ghi thời điểm tín hiệu thực sự khả dụng |
-| **Time to validate** | Từ khi nhận tín hiệu tới khi xác minh impact bằng evidence | Ghi nguồn và phạm vi xác minh |
-| **Time to declare** | Từ mốc trigger theo objective tới khi incident được tuyên bố | Chỉ so sánh khi tiêu chí declare thống nhất |
-| **Time to assign IC** | Từ khi cần điều phối tới khi IC được công bố | Không chỉ đo thời gian mở channel |
-| **Time to escalate** | Từ khi nhận diện cần hỗ trợ tới khi gửi escalation | Theo dõi cả acknowledgement |
-| **Time to mitigation decision** | Từ khi có đủ dữ liệu mục tiêu tới khi quyết định mitigation | Đánh giá chất lượng quyết định cùng thời gian |
-| **Time to recovery verification** | Từ khi mitigation tới khi đủ bằng chứng xác nhận phục hồi | Không đồng nhất với thời điểm action kết thúc |
-| **Update timeliness** | Tỷ lệ status update được gửi theo cadence exercise | Đánh giá cả nội dung và audience |
+| **Time to detect** | Inject signal generated to participant recognizing symptom | Log when signal actually became visible |
+| **Time to validate** | Signal recognized to impact verified by evidence | Record source and verified scope |
+| **Time to declare** | Objective trigger milestone to incident declared | Comparable only when declare criteria match |
+| **Time to assign IC** | Coordination need to IC announced | Don't measure channel creation time alone |
+| **Time to escalate** | Support need recognized to escalation sent | Track acknowledgements too |
+| **Time to mitigation decision** | Target data available to mitigation decided | Read alongside decision quality |
+| **Time to recovery verification** | Mitigation to sufficient recovery evidence | Distinct from action completion time |
+| **Update timeliness** | Percentage of status updates matching drill cadence | Assess content and audience too |
 
-### Đo thời gian đúng cách
+### Measuring Time Properly
 
-- Ghi rõ start event và end event.
-- Dùng cùng timezone hoặc timestamp chuẩn.
-- Không so sánh thời gian giữa các exercise có inject, độ khó hoặc mục tiêu khác nhau mà không giải thích.
-- Ghi thời gian chờ do facilitator chưa phát inject hoặc do thông tin không khả dụng.
-- Không tối ưu tốc độ bằng cách bỏ qua xác minh và an toàn.
+- Specify exact start and end events.
+- Use consistent timezone or standard timestamps.
+- Do not compare timings across drills with different injects, difficulty, or objectives without explanation.
+- Account for wait times caused by delayed facilitator injects or unavailable data.
+- Do not optimize speed at the cost of verification and safety.
 
-Một đội tuyên bố incident nhanh nhưng sai severity có thể kém hiệu quả hơn đội mất thêm thời gian xác minh đúng impact. Thời gian phải được đọc cùng chất lượng.
+A team declaring an incident fast with the wrong severity may be less effective than one taking a bit longer to verify true impact. Always read speed alongside quality.
 
-## 12. Đánh giá recovery bằng bằng chứng
+## 12. Evaluating Recovery by Evidence
 
-Một bài tập không nên kết thúc chỉ vì facilitator nói “dịch vụ đã hoạt động”. Người tham gia cần xác định tiêu chí phục hồi theo mục tiêu dịch vụ.
+An exercise should not conclude simply because the facilitator says "the service works now." Participants must check recovery criteria against service objectives.
 
-Evidence có thể gồm:
+Evidence may include:
 
-- Error rate và latency trở về baseline hoặc ngưỡng phục hồi đã định.
-- Synthetic journey thành công trên các region cần kiểm tra.
-- Request/transaction success được xác nhận.
-- Queue backlog và oldest-message age giảm ổn định.
-- Dependency health trở lại trạng thái phù hợp.
-- Không còn retry storm hoặc lỗi dữ liệu đang tích lũy.
-- Support/customer reports không cho thấy tác động tiếp diễn trong phạm vi có thể quan sát.
-- Mitigation không tạo tác dụng phụ mới.
+- Error rates and latency returning to baseline or defined recovery thresholds.
+- Synthetic journeys passing across target regions.
+- Request/transaction success verified.
+- Queue backlog and oldest-message age steadily dropping.
+- Dependency health restored to suitable state.
+- Zero ongoing retry storms or accumulating data errors.
+- Support/customer reports showing no continuing impact within observable scope.
+- Mitigation introducing no new side effects.
 
-### Phân biệt trạng thái
+### Distinguishing States
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **Mitigation applied** | Biện pháp đã được thực hiện |
-| **Technical signal improved** | Một hoặc nhiều chỉ số kỹ thuật cải thiện |
-| **Service recovery verified** | Các tiêu chí phục hồi cần thiết đã được kiểm tra |
-| **Incident resolved** | Incident được đóng theo policy và owner |
-| **Follow-up monitoring** | Vẫn theo dõi nguy cơ tái phát hoặc backlog còn lại |
+| **Mitigation applied** | Measure has been executed |
+| **Technical signal improved** | One or more technical metrics improved |
+| **Service recovery verified** | Required recovery criteria have been checked |
+| **Incident resolved** | Incident closed per policy and owner |
+| **Follow-up monitoring** | Continued watch for recurrence or remaining backlog |
 
-Không dùng một tín hiệu đơn lẻ để kết luận toàn bộ hành trình đã phục hồi. Cần nói rõ phạm vi đã kiểm tra và unknown còn lại.
+Do not rely on a single signal to declare an entire journey recovered. State clearly what scope was verified and what unknowns remain.
 
-## 13. Đánh giá phối hợp và truyền thông
+## 13. Evaluating Coordination and Communication
 
-Trong incident thật, chất lượng phối hợp có ảnh hưởng lớn tới thời gian phản ứng và mức độ nhất quán. Exercise nên thu evidence về:
+In real incidents, coordination quality strongly shapes response speed and consistency. Drills should capture evidence across:
 
 ### Incident Command
 
-- IC có được chỉ định và công bố rõ không?
-- Các vai trò có owner và phạm vi trách nhiệm không?
-- IC có giữ bức tranh chung và phân công action không?
-- Quyết định và thay đổi severity có được ghi không?
-- Có tránh chỉ đạo kỹ thuật chồng chéo không?
+- Was the IC assigned and announced clearly?
+- Did roles have owners and defined boundaries?
+- Did the IC hold the big picture and assign actions?
+- Were decisions and severity changes logged?
+- Were overlapping technical directives avoided?
 
 ### Escalation
 
-- Đội có gọi đúng owner/on-call không?
-- Thông tin chuyển cấp có symptom, impact, evidence và yêu cầu rõ không?
-- Người nhận có acknowledgement không?
-- Nếu không có phản hồi, đội có dùng escalation path dự phòng không?
+- Did the team engage the right owners/on-call?
+- Did escalations state symptoms, impact, evidence, and clear requests?
+- Did recipients acknowledge?
+- If unresponsive, did the team use fallback escalation paths?
 
 ### Communications
 
-- Status update có phân biệt fact và unknown không?
-- Nội dung có đúng audience không?
-- Có ghi thời điểm cập nhật tiếp không?
-- Thông tin khách hàng có theo chính sách và tránh suy đoán không?
-- Các kênh có nhất quán với nhau không?
+- Did status updates separate facts from unknowns?
+- Did content match the audience?
+- Was the next update time included?
+- Did customer notices follow policy and avoid speculation?
+- Were channels consistent with each other?
 
 ### Handover
 
-- Người nhận có đọc lại mục tiêu, trạng thái, quyết định và action không?
-- Ownership chuyển vào thời điểm rõ ràng không?
-- Người giao có được giải phóng khỏi vai trò không?
-- Action đang chạy có được bàn giao với stop condition không?
+- Did the receiver read back objectives, status, decisions, and actions?
+- Did ownership transfer at an explicit timestamp?
+- Was the outgoing responder released from the role?
+- Were active actions handed over with stop conditions?
 
-## 14. Evidence matrix cho một tabletop incident
+## 14. Evidence Matrix for a Tabletop Incident
 
-Giả sử mục tiêu diễn tập là kiểm tra khả năng xử lý checkout timeout ở nhiều region.
+Suppose the drill objective is testing multi-region checkout timeout handling.
 
-| Inject | Hành vi cần quan sát | Evidence cần thu | Critical gap ví dụ |
+| Inject | Behavior to Observe | Evidence to Collect | Example Critical Gap |
 |---|---|---|---|
-| Alert 5xx tăng | Xác minh triệu chứng và phạm vi | Query, dashboard, time window | Kết luận từ alert đơn lẻ |
-| Synthetic region B fail | Đối chiếu nguồn độc lập | Probe result và impact note | Không phân biệt lỗi một vùng với toàn hệ thống |
-| Provider timeout | Tách fact và hypothesis | Trace/log reference, investigation note | Ghi provider là root cause khi chưa xác minh |
-| Backlog tăng | Gọi đúng dependency owner | Escalation message và acknowledgement | Không có owner cho action |
-| Đề xuất failover | Kiểm tra capacity, data consistency và approval | Decision log, pre-check | Chuyển traffic khi region đích chưa được xác minh |
-| Error rate giảm | Kiểm tra recovery trên phạm vi cần thiết | SLI, synthetic, backlog | Đóng incident dựa trên một panel |
-| Ca trực thay đổi | Bàn giao trách nhiệm | Read-back và role update | Không rõ ai đang là IC |
+| 5xx alert spikes | Verify symptoms and scope | Query, dashboard, time window | Concluding from a single alert |
+| Region B synthetic fails | Cross-check independent source | Probe result and impact note | Failing to separate regional vs. global error |
+| Provider timeouts | Separate facts and hypotheses | Trace/log ref, investigation note | Recording provider as root cause unverified |
+| Backlog grows | Engage right dependency owner | Escalation message and ACK | Leaving actions unowned |
+| Failover proposed | Check capacity, data consistency, approval | Decision log, pre-check | Shifting traffic before verifying target capacity |
+| Error rate drops | Verify recovery across needed scope | SLIs, synthetics, backlog | Closing incident from one panel |
+| Shift change | Hand over accountability | Read-back and role update | Unclear who holds IC |
 
-Facilitator có thể thêm inject bất ngờ, nhưng phải bảo đảm chúng vẫn kiểm tra mục tiêu đã công bố. Nếu inject mới làm thay đổi phạm vi, ghi rõ mục tiêu nào bị ảnh hưởng và không dùng nó để chấm tiêu chí chưa được chuẩn bị.
+Facilitators may add surprise injects, provided they still test announced objectives. If a new inject alters scope, note which objectives are affected and do not penalize unprepared criteria.
 
-## 15. Ví dụ thực hành: đánh giá một buổi diễn tập
+## 15. Practical Example: Evaluating a Drill
 
-### Mục tiêu exercise
+### Exercise Objectives
 
-- Xác minh checkout error bằng hai nguồn.
-- Chỉ định IC và phân vai.
-- Phân biệt facts, hypotheses và unknowns.
-- Chọn mitigation trong giới hạn an toàn.
-- Xác nhận recovery bằng nhiều tín hiệu.
+- Verify checkout errors using two sources.
+- Assign IC and roles.
+- Separate facts, hypotheses, and unknowns.
+- Select mitigation within safe boundaries.
+- Verify recovery via multiple signals.
 
-### Bằng chứng thu được
+### Collected Evidence
 
-| Objective | Evidence | Kết quả |
+| Objective | Evidence | Result |
 |---|---|---|
-| Xác minh impact | Metrics theo region và synthetic result được ghi vào timeline | Demonstrated |
-| IC activation | IC được chỉ định nhưng Communications Lead chưa có owner | Partial |
-| Investigation | Facts và hypotheses được tách; unknown có owner | Demonstrated |
-| Mitigation safety | Đội đề xuất failover trước khi kiểm tra capacity đích; Safety Controller dừng | Not demonstrated; critical gap |
-| Recovery | Error rate giảm nhưng chưa kiểm tra region B | Partial |
+| Verify impact | Regional metrics and synthetic results logged on timeline | Demonstrated |
+| IC activation | IC assigned, yet Communications Lead lacked an owner | Partial |
+| Investigation | Facts and hypotheses separated; unknowns owned | Demonstrated |
+| Mitigation safety | Team proposed failover before checking target capacity; Safety Controller stopped | Not demonstrated; critical gap |
+| Recovery | Error rate dropped, yet region B remained unchecked | Partial |
 
-### Diễn giải
+### Interpretation
 
-Không nên báo “exercise hoàn thành 100%” vì mọi inject đã được đi qua. Kết quả cho thấy đội có khả năng xác minh và điều tra, nhưng còn khoảng trống trong phân vai truyền thông, kiểm tra failover và xác nhận recovery. Đây là các điểm cần action cụ thể.
+Do not report "exercise 100% complete" merely because every inject ran. Results show the team verifies and investigates well, yet has gaps in comms role assignment, failover pre-checks, and recovery validation. These require concrete actions.
 
-### Action sau diễn tập
+### Post-Drill Actions
 
 | Finding | Action | Owner | Verification |
 |---|---|---|---|
-| Chưa chỉ định Communications Lead | Bổ sung role assignment vào incident activation checklist | Incident manager | Tabletop lặp lại |
-| Failover thiếu capacity check | Thêm precondition và stop condition vào runbook | Platform/service owner | Diễn tập failover có capacity inject |
-| Recovery chưa phủ đủ region | Bổ sung recovery matrix theo region | Service owner | Synthetic test ở các region mục tiêu |
+| Communications Lead unassigned | Add role assignment to incident activation checklist | Incident manager | Repeat tabletop |
+| Failover lacked capacity check | Add preconditions and stop conditions to runbook | Platform/service owner | Failover drill with capacity inject |
+| Recovery missed full region coverage | Add regional recovery matrix | Service owner | Synthetic checks across target regions |
 
-## 16. Debrief dựa trên evidence
+## 16. Evidence-Based Debrief
 
-Debrief cần giúp người tham gia hiểu khoảng cách giữa hành vi thực tế và mục tiêu, đồng thời khám phá điều kiện tạo ra khoảng cách đó.
+Debriefs help participants understand gaps between actual behavior and objectives while exploring the conditions that created those gaps.
 
-### Trình tự debrief
+### Debrief Flow
 
-1. Nhắc lại mục tiêu và phạm vi exercise.
-2. Trình bày timeline và evidence, không đưa ra phán xét ngay.
-3. Hỏi người tham gia đã hiểu tình huống và thông tin sẵn có như thế nào.
-4. So sánh hành vi quan sát được với tiêu chí đã thống nhất.
-5. Ghi điều đã làm tốt và điều chưa được chứng minh.
-6. Tìm nguyên nhân hệ thống: công cụ, runbook, quyền hạn, staffing, thông tin và dependency.
-7. Xác định action, owner, deadline và cách kiểm tra lại.
-8. Cho người tham gia sửa hoặc bổ sung bối cảnh trước khi chốt báo cáo.
+1. Restate exercise objectives and scope.
+2. Present timeline and evidence without immediate judgment.
+3. Ask how participants understood the situation and available info.
+4. Compare observed behaviors against agreed criteria.
+5. Note what went well and what remained unproven.
+6. Identify systemic causes: tooling, runbooks, permissions, staffing, info, and dependencies.
+7. Define actions, owners, deadlines, and retest methods.
+8. Let participants correct or add context before finalizing the report.
 
-### Câu hỏi debrief
+### Debrief Questions
 
-- Thông tin nào giúp đội nhận diện triệu chứng?
-- Có bằng chứng nào bị bỏ qua hoặc hiểu sai?
-- Quyết định nào được đưa ra với dữ liệu chưa đầy đủ?
-- Vai trò hoặc quyền hạn nào chưa rõ?
-- Runbook có thể được sử dụng trong thời gian thực không?
-- Điều gì làm hành động an toàn hoặc không an toàn?
-- Evidence nào cho thấy recovery đã thực sự đạt mục tiêu?
-- Action nào sẽ thay đổi hành vi trong lần diễn tập sau?
+- What information helped the team recognize symptoms?
+- Was any evidence overlooked or misread?
+- Which decisions were made with incomplete data?
+- Which roles or authorities were unclear?
+- Was the runbook usable in real time?
+- What made actions safe or unsafe?
+- What evidence showed recovery genuinely met targets?
+- Which action will change behavior in the next drill?
 
-Không dùng điểm số để làm nhục hoặc xếp hạng cá nhân. Nếu một người không thực hiện được hành vi, hãy kiểm tra họ có được đào tạo, cấp quyền, công cụ và thông tin cần thiết không.
+Never use scores to humiliate or rank individuals. If someone missed a behavior, check whether they had the training, permissions, tools, and information required.
 
-## 17. Báo cáo kết quả và giới hạn kết luận
+## 17. Reporting Results and Scope Limits
 
-Báo cáo exercise nên bao gồm:
+Exercise reports should include:
 
-- Mục tiêu, phạm vi, kịch bản và ngày diễn tập.
-- Thành phần, vai trò và evaluator.
-- Tiêu chí đạt đã xác định trước.
-- Timeline và evidence index.
-- Kết quả theo từng objective.
-- Critical gaps và hành vi an toàn.
-- Điều đã làm tốt và các điều kiện hỗ trợ.
-- Giới hạn của exercise và phần chưa được kiểm tra.
-- Action, owner, deadline, verification method.
-- Ngày hoặc điều kiện diễn tập lại.
+- Objectives, scope, scenario, and drill date.
+- Participants, roles, and evaluators.
+- Pre-defined pass criteria.
+- Timeline and evidence index.
+- Results per objective.
+- Critical gaps and safety behaviors.
+- Strengths and supporting conditions.
+- Drill limitations and untested areas.
+- Actions, owners, deadlines, verification methods.
+- Retest date or trigger condition.
 
-### Không suy rộng quá mức
+### Avoid Over-Generalizing
 
-Một tabletop thành công không chứng minh hệ thống production có thể phục hồi trong cùng thời gian. Một game day có script và facilitator hỗ trợ không tương đương incident thực. Báo cáo cần nêu loại exercise, mức độ thực tế, phần mô phỏng, dữ liệu được dùng và những dependency không được kiểm tra.
+A successful tabletop does not prove production recovers in the same timeframe. A scripted game day with facilitator support does not equal a live incident. Reports must specify format, realism level, simulated portions, data used, and untested dependencies.
 
-Nếu exercise không kiểm tra failover thật, không kết luận failover đã sẵn sàng. Có thể kết luận đội đã đọc đúng checklist hoặc nhận diện đúng dependency trong mô phỏng.
+If the drill did not run a live failover, do not claim failover is ready. You may conclude the team followed the checklist accurately or spotted dependencies properly in simulation.
 
-## 18. Mẫu báo cáo đánh giá exercise
+## 18. Sample Exercise Evaluation Report
 
-Mẫu YAML minh họa cách lưu objective, evidence và action. Thay dữ liệu ví dụ bằng thông tin của buổi diễn tập thực tế.
+Illustrative YAML showing how to store objectives, evidence, and actions. Replace sample data with details from actual exercises.
 
 ~~~yaml
 exercise_id: DRILL-EXAMPLE-009
@@ -476,118 +476,118 @@ scope:
     - region-b
 objectives:
   - id: OBJ-01
-    description: "Xác minh triệu chứng bằng hai nguồn"
-    criteria: "Có facts, nguồn, time window và impact scope"
+    description: "Verify symptoms using two sources"
+    criteria: "Includes facts, sources, time window, and impact scope"
     result: demonstrated
     evidence:
       - "EV-01 metrics query"
       - "EV-02 synthetic result"
   - id: OBJ-02
-    description: "Chỉ định IC và vai trò"
-    criteria: "IC và role owners được công bố"
+    description: "Assign IC and roles"
+    criteria: "IC and role owners announced"
     result: partial
     evidence:
       - "EV-03 incident channel timeline"
 findings:
   - id: FIND-01
     severity: high
-    description: "Đề xuất failover trước khi xác minh capacity region đích"
+    description: "Proposed failover before verifying target region capacity"
     evidence:
       - "EV-08 decision log"
 actions:
   - id: ACT-01
-    description: "Bổ sung capacity pre-check vào failover runbook"
+    description: "Add capacity pre-check to failover runbook"
     owner: "Platform owner"
-    due_date: "Theo kế hoạch cải tiến"
-    verification: "Tabletop lặp lại với capacity inject"
+    due_date: "Per improvement plan"
+    verification: "Repeat tabletop with capacity inject"
     status: open
 limitations:
-  - "Không thực hiện thay đổi traffic thật"
-  - "Provider dependency được mô phỏng"
-overall_assessment: "Một số mục tiêu đạt; còn critical gap về failover safety"
-retest_condition: "Sau khi action ACT-01 được verified"
+  - "No real traffic changes executed"
+  - "Provider dependency was simulated"
+overall_assessment: "Several objectives demonstrated; critical gap remains on failover safety"
+retest_condition: "After action ACT-01 is verified"
 ~~~
 
-Không dùng một trường overall_assessment để che các critical gaps. Kết quả theo từng objective và evidence phải được giữ lại.
+Never let an `overall_assessment` field hide critical gaps. Preserve per-objective outcomes and evidence.
 
-## 19. Theo dõi action và kiểm tra lại năng lực
+## 19. Tracking Actions and Re-Verifying Capability
 
-Mỗi finding cần được chuyển thành action có thể thực hiện:
+Each finding must become an actionable item:
 
-- **Finding:** điều gì chưa đạt hoặc chưa được chứng minh?
-- **Evidence:** quan sát nào hỗ trợ finding?
-- **Risk:** nếu không cải thiện, điều gì có thể xảy ra?
-- **Action:** thay đổi cụ thể nào sẽ xử lý khoảng trống?
-- **Owner:** ai chịu trách nhiệm?
-- **Due date:** khi nào cần hoàn tất?
-- **Verification:** bằng chứng nào cho thấy action đã có hiệu lực?
-- **Retest:** objective nào cần được kiểm tra lại?
+- **Finding:** what was unmet or unproven?
+- **Evidence:** which observation supports the finding?
+- **Risk:** if unimproved, what could happen?
+- **Action:** what concrete change closes the gap?
+- **Owner:** who is accountable?
+- **Due date:** when is it due?
+- **Verification:** what evidence proves the action took effect?
+- **Retest:** which objective must be retested?
 
-Không đóng action chỉ vì tài liệu đã được cập nhật. Nếu action nhằm cải thiện khả năng điều phối, cần diễn tập lại để xác nhận role assignment, escalation và handover thực sự hoạt động.
+Do not close an action merely because documentation was updated. If an action aims to improve coordination, re-drill to confirm role assignment, escalation, and handovers actually work.
 
-### Thiết kế retest
+### Designing the Retest
 
-- Giữ nguyên objective để có thể so sánh trước/sau.
-- Có thể thay đổi inject nhưng không làm mất failure mode cần kiểm tra.
-- Ghi rõ thay đổi nào đã được triển khai.
-- Dùng rubric tương tự và evaluator đã được hướng dẫn.
-- Xem xét liệu kết quả tốt hơn do năng lực tăng hay do kịch bản dễ hơn.
-- Ghi exposure/điều kiện exercise để giải thích giới hạn so sánh.
+- Keep objectives stable for before/after comparison.
+- Vary injects if needed while preserving the target failure mode.
+- Document which changes were deployed.
+- Use matching rubrics and briefed evaluators.
+- Examine whether better results reflect higher capability or an easier scenario.
+- Document exposure/exercise conditions to explain comparison limits.
 
-## 20. Những sai lầm thường gặp khi đánh giá diễn tập
+## 20. Common Mistakes in Evaluating Exercises
 
-| Sai lầm | Hệ quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Chỉ đếm số inject đã hoàn thành | Không chứng minh năng lực | Đánh giá theo objective và evidence |
-| Không định nghĩa tiêu chí trước | Chấm điểm tùy cảm nhận | Viết observable criteria trước exercise |
-| Chỉ đo thời gian | Khuyến khích hành động vội và bỏ qua an toàn | Đọc thời gian cùng chất lượng và guardrail |
-| Không phân biệt Not observed với Fail | Kết luận sai khi không có cơ hội kiểm tra | Dùng Not tested/Not applicable |
-| Một evaluator tự chấm mọi vai trò | Thiếu góc nhìn và dễ thiên lệch | Phân vai observer/evaluator phù hợp |
-| Chỉ dùng lời kể sau buổi tập | Mất timestamp và evidence gốc | Thu artefact trong lúc exercise |
-| Điểm trung bình che critical gap | Rủi ro an toàn bị bỏ qua | Báo cáo critical criteria riêng |
-| So sánh hai exercise khác độ khó | Kết luận cải thiện sai | Ghi scenario, inject và điều kiện so sánh |
-| Dùng điểm để xếp hạng cá nhân | Giảm an toàn tâm lý và che giấu lỗi | Đánh giá hệ thống và năng lực nhóm |
-| Không kiểm tra lại action | Không biết cải tiến có hiệu lực | Lập retest và verification criteria |
+| Only counting completed injects | Fails to prove capability | Evaluate against objectives and evidence |
+| Not defining criteria upfront | Subjective gut-feel grading | Write observable criteria before drill |
+| Measuring time alone | Encourages haste and skipping safety | Read time alongside quality and guardrails |
+| Confusing Not observed with Fail | Wrong conclusions when chance was absent | Use Not tested/Not applicable |
+| One evaluator grades every role | Narrow view and bias | Assign appropriate observers/evaluators |
+| Relying on post-session stories | Loses timestamps and raw evidence | Capture artifacts during the drill |
+| Average score hides critical gap | Safety risks get overlooked | Report critical criteria separately |
+| Comparing drills of unequal difficulty | False claims of improvement | Document scenario, injects, and comparison bounds |
+| Using scores to rank people | Erodes psychological safety, hides mistakes | Evaluate systems and team capabilities |
+| Skipping action verification | Unknown if improvements worked | Plan retests and verification criteria |
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-**Câu 1.** Đội hoàn thành mọi inject trong tabletop nhưng không ghi evidence hoặc rationale. Có thể kết luận exercise đạt không?
+**Q1.** A team completes every inject in a tabletop yet logs no evidence or rationale. Can we declare the drill passed?
 
-**Gợi ý:** Chỉ có thể kết luận scenario đã được đi qua. Chưa đủ bằng chứng để xác nhận objective achievement. Cần xem hành vi quan sát được và artefact.
+**Suggested:** We can only say the scenario was traversed. Evidence is insufficient to prove objective achievement. Review observed behaviors and artifacts.
 
-**Câu 2.** Một objective không xuất hiện trong kịch bản nên evaluator không thể quan sát. Nên chấm mức 0 không?
+**Q2.** An objective never arose in the scenario, so evaluators could not observe it. Should we score 0?
 
-**Gợi ý:** Dùng Not tested hoặc Not observed do thiếu cơ hội. Không diễn giải thành năng lực yếu; cần thiết kế exercise khác để kiểm tra objective.
+**Suggested:** Mark Not tested or Not observed due to lack of opportunity. Do not interpret as weak capability; design another exercise to test that objective.
 
-**Câu 3.** Đội mất thêm thời gian vì kiểm tra capacity trước failover. Điều đó có phải thất bại về tốc độ không?
+**Q3.** A team took longer because they verified capacity before failing over. Is that a speed failure?
 
-**Gợi ý:** Không tự động. Đánh giá thời gian cùng chất lượng quyết định, thông tin sẵn có và safety criteria. Kiểm tra đúng trước hành động rủi ro cao có thể là hành vi mong đợi.
+**Suggested:** Not automatically. Evaluate time alongside decision quality, available info, and safety criteria. Thorough checks before high-risk moves may be the exact desired behavior.
 
-**Câu 4.** Một đội đạt điểm trung bình cao nhưng vi phạm stop condition của mitigation. Báo cáo nên thể hiện thế nào?
+**Q4.** A team scores a high average yet breached a mitigation stop condition. How should the report show this?
 
-**Gợi ý:** Nêu critical gap riêng và không để điểm trung bình che khuất. Ghi evidence, rủi ro và action bắt buộc trước khi xem năng lực đó là đạt.
+**Suggested:** Highlight the critical gap separately and never let averages hide it. Log evidence, risk, and mandatory actions before considering that capability met.
 
-**Câu 5.** Runbook đã sửa sau exercise. Có thể đóng finding ngay không?
+**Q5.** A runbook was edited post-drill. Can we close the finding immediately?
 
-**Gợi ý:** Chỉ đóng implementation nếu tiêu chí đó đã đạt. Nếu mục tiêu là chứng minh người trực có thể dùng runbook, cần retest hoặc diễn tập để xác minh adoption và effectiveness.
+**Suggested:** Close only the documentation task if that was the exact criterion. If the goal is proving on-call engineers can use it, retest or drill to confirm adoption and effectiveness.
 
-## 22. Checklist đánh giá diễn tập bằng bằng chứng
+## 22. Evidence-Based Drill Evaluation Checklist
 
-- [ ] Mục tiêu được chuyển thành hành vi quan sát được.
-- [ ] Tiêu chí đạt và critical safety criteria được thống nhất trước.
-- [ ] Evidence plan có nguồn, người thu thập và timestamp.
-- [ ] Scenario completion được tách khỏi objective achievement.
-- [ ] Evaluator ghi facts và hành vi, không ghi nhãn cá nhân.
-- [ ] Quyết định được đánh giá theo thông tin có tại thời điểm đó.
-- [ ] Bằng chứng kỹ thuật, phối hợp, truyền thông và an toàn được xem xét.
-- [ ] Thời gian có start/end event và timezone rõ.
-- [ ] Recovery được xác minh theo phạm vi và nhiều tín hiệu phù hợp.
-- [ ] Not observed được phân biệt với không đạt.
-- [ ] Critical gaps không bị che bởi điểm tổng.
-- [ ] Giới hạn của exercise và phần mô phỏng được nêu rõ.
-- [ ] Debrief dựa trên timeline và evidence.
-- [ ] Finding có risk, action, owner, due date và verification.
-- [ ] Có kế hoạch retest cho năng lực chưa đạt.
-- [ ] Báo cáo không dùng điểm số để quy trách nhiệm cá nhân.
+- [ ] Objectives converted into observable behaviors.
+- [ ] Pass criteria and critical safety criteria agreed beforehand.
+- [ ] Evidence plan specifies sources, collectors, and timestamps.
+- [ ] Scenario completion separated from objective achievement.
+- [ ] Evaluators record facts and behaviors, not personal labels.
+- [ ] Decisions evaluated against information available at the time.
+- [ ] Technical, coordination, communication, and safety evidence reviewed.
+- [ ] Timings state start/end events and clear timezones.
+- [ ] Recovery verified across target scope and multiple appropriate signals.
+- [ ] Not observed separated from not met.
+- [ ] Critical gaps not masked by overall scores.
+- [ ] Exercise limits and simulated parts clearly stated.
+- [ ] Debrief anchored in timeline and evidence.
+- [ ] Findings include risk, action, owner, due date, and verification.
+- [ ] Retest planned for unmet capabilities.
+- [ ] Report never uses scores to blame individuals.
 
-**Đầu ra của một cuộc diễn tập có giá trị** là bằng chứng cho thấy năng lực nào đã được thể hiện, năng lực nào chưa được chứng minh, điều kiện nào hỗ trợ hoặc cản trở đội và hành động nào cần thực hiện tiếp. Khi đánh giá dựa trên evidence thay vì số inject đã hoàn thành, tổ chức có thể nhìn thấy khoảng trống thực sự và xác minh rằng cải tiến sau diễn tập đã làm khả năng ứng phó tốt hơn.
+**The output of a valuable drill** is evidence showing which capabilities were demonstrated, which remain unproven, which conditions helped or hindered the team, and what actions come next. When evaluation relies on evidence rather than completed inject counts, the organization spots genuine gaps and proves post-drill improvements truly strengthened response.

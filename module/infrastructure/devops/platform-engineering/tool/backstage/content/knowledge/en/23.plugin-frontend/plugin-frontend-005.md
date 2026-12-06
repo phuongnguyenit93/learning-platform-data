@@ -1,89 +1,89 @@
-# Định nghĩa route và liên kết route giữa các plugin
+# Defining Routes and Linking Routes Between Plugins
 
-> **Chương: Plugin frontend.** Trong **DEVOPS_BACKSTAGE**, trang entity của Software Catalog có thể liên kết tới các page do plugin khác cung cấp. Nếu mỗi plugin tự ghép URL bằng chuỗi path, thay đổi route hoặc cách tổ chức portal có thể làm hỏng liên kết ở nhiều nơi. Backstage dùng route reference để tách nơi tạo liên kết khỏi path cụ thể: plugin công bố đích điều hướng, còn app quyết định tham chiếu đó được gắn với route nào. Bài này hướng dẫn định nghĩa route, khai báo tham số, tạo subroute, liên kết Catalog với Scaffolder và kiểm tra điều hướng trong cả old frontend system lẫn new frontend system.
+> **Chapter: Frontend Plugins.** In **DEVOPS_BACKSTAGE**, Software Catalog entity pages can link to pages provided by other plugins. If each plugin builds URLs using raw path strings, changing routes or reorganizing the portal can break links in many places. Backstage uses route references to decouple link generation from concrete paths: plugins publish navigation targets, while the app decides which route each reference binds to. This lesson explains how to define routes, declare parameters, create subroutes, link Catalog with Scaffolder, and test navigation in both the old frontend system and the new frontend system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt URL/path, route, route reference và route binding.
-2. Xác định plugin nào sở hữu route và app nào chịu trách nhiệm mount route.
-3. Tạo regular RouteRef, SubRouteRef và ExternalRouteRef.
-4. Khai báo route có path parameters và tạo link có tham số.
-5. Dùng useRouteRef để tạo URL và useRouteRefParams để đọc tham số.
-6. Công bố route của plugin qua routes và khai báo điểm đến ngoài qua externalRoutes.
-7. Liên kết route giữa hai plugin bằng bindRoutes hoặc cấu hình app.
-8. Thiết kế default target và optional external route.
-9. Định nghĩa route cho old frontend system bằng createRoutableExtension.
-10. Định nghĩa page route trong new frontend system bằng PageBlueprint.
-11. Phân biệt app routing với nested router bên trong một page.
-12. Kiểm thử điều hướng, xử lý route không khả dụng và chẩn đoán lỗi.
+1. Distinguish URL/path, route, route reference, and route binding.
+2. Identify which plugin owns a route and which app is responsible for mounting routes.
+3. Create regular `RouteRef`, `SubRouteRef`, and `ExternalRouteRef`.
+4. Declare routes with path parameters and build parameterized links.
+5. Use `useRouteRef` to generate URLs and `useRouteRefParams` to read parameters.
+6. Publish plugin routes via `routes` and declare outgoing targets via `externalRoutes`.
+7. Bind routes between two plugins using `bindRoutes` or app configuration.
+8. Design default targets and optional external routes.
+9. Define routes for the old frontend system using `createRoutableExtension`.
+10. Define page routes in the new frontend system using `PageBlueprint`.
+11. Distinguish app routing from nested routing inside a page.
+12. Test navigation, handle unavailable routes, and diagnose routing errors.
 
-## 2. Mô hình routing của Backstage
+## 2. Backstage Routing Model
 
-Backstage là một ứng dụng được lắp ghép từ nhiều plugin. Một plugin không nên phải biết plugin khác được mount ở URL nào. Routing system tạo lớp trung gian giữa nơi phát sinh liên kết và nơi cung cấp trang đích.
+Backstage is an application composed from multiple plugins. One plugin should not need to know the URL at which another plugin is mounted. The routing system creates an indirection layer between where a link originates and where the target page is provided.
 
-### 2.1 Bốn khái niệm
+### 2.1 Four Core Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Path | Đường dẫn cụ thể trong browser | /catalog/default/component/payments-service |
-| Route | Quy tắc nhận path và render page/extension | /catalog/:kind/:namespace/:name |
-| Route reference | Tham chiếu có tên tới một route, chưa phải URL cụ thể | entityDetailsRouteRef |
-| Route binding | Quy tắc nối external route của plugin gọi tới route của plugin đích | catalog.createComponent → scaffolder.createComponent |
+| Path | Concrete path in the browser | `/catalog/default/component/payments-service` |
+| Route | Rule matching a path and rendering a page/extension | `/catalog/:kind/:namespace/:name` |
+| Route reference | Named reference to a route, not yet a concrete URL | `entityDetailsRouteRef` |
+| Route binding | Rule connecting a caller plugin's external route to a target plugin's route | `catalog.createComponent -> scaffolder.createComponent` |
 
-RouteRef là giá trị opaque đại diện cho một đích điều hướng. Nó không chứa URL mà component cần tự ghép. Khi app khởi động, Backstage resolve tham chiếu đó thành path theo cấu hình route của app.
+A `RouteRef` is an opaque value representing a navigation destination. It does not contain a URL for components to concatenate manually. When the app starts, Backstage resolves that reference into a path according to the app's route configuration.
 
-### 2.2 Plugin và app chia sẻ trách nhiệm
+### 2.2 Shared Responsibility Between Plugins and the App
 
-- Plugin cung cấp page thì tạo route reference cho page đó.
-- Plugin cần đi tới một page thuộc plugin khác thì tạo external route reference.
-- Plugin instance công bố route đi ra và route được cung cấp.
-- App kết nối external route với route đích.
-- Component gọi useRouteRef để tạo đường dẫn tại runtime.
+- The plugin providing a page creates a route reference for that page.
+- A plugin needing to navigate to a page belonging to another plugin creates an external route reference.
+- The plugin instance publishes outgoing routes and provided routes.
+- The app binds external routes to target routes.
+- Components call `useRouteRef` to generate paths at runtime.
 
 ```mermaid
 flowchart LR
-  A["Plugin Catalog"] -->|"externalRoutes.createComponent"| X["ExternalRouteRef"]
+  A["Catalog Plugin"] -->|"externalRoutes.createComponent"| X["ExternalRouteRef"]
   X --> B["App route binding"]
-  B -->|"bind tới"| C["Plugin Scaffolder"]
-  C -->|"routes.createComponent"| D["RouteRef đích"]
-  D --> E["Path cụ thể trong app"]
+  B -->|"binds to"| C["Scaffolder Plugin"]
+  C -->|"routes.createComponent"| D["Target RouteRef"]
+  D --> E["Concrete path in app"]
   F["Catalog component"] -->|"useRouteRef"| X
   E --> G["Scaffolder page"]
 ```
 
-Nhờ lớp tham chiếu này, app có thể đổi URL hoặc thay page đích mà không cần sửa mọi plugin đang tạo link.
+Thanks to this reference layer, the app can change URLs or swap target pages without modifying every plugin that generates links.
 
-## 3. Ba loại route reference
+## 3. Three Types of Route References
 
-Backstage cung cấp ba loại route reference chính. Chọn đúng loại theo mối quan hệ giữa các page.
+Backstage provides three main types of route references. Choose the right type based on the relationship between pages.
 
-| Loại | Dùng khi | Có path riêng? | Có cần app binding? |
+| Type | When to use | Has its own path? | Requires app binding? |
 |---|---|---|---|
-| RouteRef | Route do plugin hiện tại cung cấp, hoặc page nội bộ cùng plugin | Path được gắn khi page được mount | Không cần external binding |
-| SubRouteRef | Một route con nằm dưới route cha | Khai báo path tương đối với parent | Không cần external binding |
-| ExternalRouteRef | Plugin muốn liên kết tới page thuộc plugin khác | Chưa biết path đích | Có, trừ khi có default target hợp lệ |
+| `RouteRef` | Route provided by the current plugin, or internal page within the same plugin | Path is attached when the page is mounted | No external binding required |
+| `SubRouteRef` | A child route nested under a parent route | Declares a path relative to the parent | No external binding required |
+| `ExternalRouteRef` | Plugin wants to link to a page owned by another plugin | Target path unknown to caller | Yes, unless a valid default target exists |
 
 ### 3.1 Regular RouteRef
 
-Plugin tạo RouteRef để đại diện cho một page hoặc route mà nó cung cấp. Route reference thường được khai báo trong file riêng như src/routes.ts, tránh import vòng giữa component và plugin definition.
+A plugin creates a `RouteRef` to represent a page or route it provides. Route references are typically declared in a dedicated file such as `src/routes.ts` to avoid circular imports between components and the plugin definition.
 
 ### 3.2 SubRouteRef
 
-Subroute đại diện cho một phần đường dẫn nằm dưới regular route hoặc một subroute khác. Nó phù hợp với trang có các màn hình con như overview, revisions và attachments.
+A subroute represents a path segment underneath a regular route or another subroute. It fits pages with child views such as overview, revisions, and attachments.
 
 ### 3.3 ExternalRouteRef
 
-External route biểu diễn một điểm đến mà plugin không sở hữu. Plugin không tự quyết định URL hay phụ thuộc trực tiếp vào package của plugin đích. App tích hợp quyết định route thực tế thông qua binding.
+An external route represents a destination the plugin does not own. The plugin neither dictates the URL nor depends directly on the target plugin's package. The integrating app determines the actual route through bindings.
 
-## 4. Định nghĩa route trong new frontend system
+## 4. Defining Routes in the New Frontend System
 
-New frontend system dùng API routing từ @backstage/frontend-plugin-api. Ví dụ dưới đây tạo trang danh sách và trang chi tiết entity cho một plugin Catalog nội bộ.
+The new frontend system uses routing APIs from `@backstage/frontend-plugin-api`. The example below creates a list page and an entity detail page for an internal Catalog plugin.
 
-### 4.1 Khai báo route reference
+### 4.1 Declaring Route References
 
-Tạo src/routes.ts:
+Create `src/routes.ts`:
 
 ```ts
 import { createRouteRef } from '@backstage/frontend-plugin-api';
@@ -95,11 +95,11 @@ export const entityDetailsRouteRef = createRouteRef({
 });
 ```
 
-Route chi tiết cần ba path parameter. Tên parameter trong params phải khớp với path mà page extension khai báo.
+The detail route requires three path parameters. Parameter names in `params` must match the path declared by the page extension.
 
-### 4.2 Gắn RouteRef vào page extension
+### 4.2 Attaching RouteRef to a Page Extension
 
-Tạo page extension bằng PageBlueprint:
+Create page extensions using `PageBlueprint`:
 
 ```tsx
 import {
@@ -142,13 +142,13 @@ export const catalogPlugin = createFrontendPlugin({
 });
 ```
 
-routeRef gắn page extension với tham chiếu. routes công bố các route mà plugin cung cấp để component khác hoặc app có thể sử dụng. Path trong PageBlueprint là path mặc định của page trong app.
+`routeRef` binds the page extension to its reference. `routes` publishes the routes the plugin provides so other components or the app can reference them. `path` in `PageBlueprint` serves as the default path for the page in the app.
 
-Đặt route refs ở routes.ts giúp các component dùng lại chúng mà không cần import plugin instance, đồng thời giảm nguy cơ circular dependency.
+Placing route refs in `routes.ts` lets components reuse them without importing the plugin instance, reducing the risk of circular dependencies.
 
-### 4.3 Tạo link tới route cùng plugin
+### 4.3 Linking to a Route in the Same Plugin
 
-Trong component danh sách entity:
+Inside the entity list component:
 
 ```tsx
 import { useRouteRef } from '@backstage/frontend-plugin-api';
@@ -164,16 +164,16 @@ export function IndexPage() {
   });
 
   return path ? (
-    <a href={path}>Mở Payments Service</a>
+    <a href={path}>Open Payments Service</a>
   ) : null;
 }
 ```
 
-useRouteRef trả về hàm tạo URL. Hàm đó nhận object chứa các parameter mà route yêu cầu. Với route không khả dụng, giá trị trả về có thể là undefined; kiểm tra trước khi render link.
+`useRouteRef` returns a URL generator function. That function accepts an object containing the parameters required by the route. If the route is unavailable, the return value may be `undefined`; check before rendering the link.
 
-### 4.4 Đọc path parameters trong page đích
+### 4.4 Reading Path Parameters in the Target Page
 
-Trong component của trang chi tiết:
+Inside the detail page component:
 
 ```tsx
 import { useRouteRefParams } from '@backstage/frontend-plugin-api';
@@ -194,15 +194,15 @@ export function EntityDetailsPage() {
 }
 ```
 
-Dùng useRouteRefParams khi page cần lấy các parameter thuộc route reference. Không tự parse window.location.pathname vì cách đó làm component phụ thuộc vào URL cụ thể và dễ hỏng khi app thay đổi route.
+Use `useRouteRefParams` when a page needs parameters defined on its route reference. Do not manually parse `window.location.pathname`, as that couples the component to a specific URL and breaks if the app changes routes.
 
-## 5. Liên kết giữa hai plugin bằng ExternalRouteRef
+## 5. Linking Two Plugins with ExternalRouteRef
 
-Giả sử Catalog muốn hiển thị nút “Tạo Component” dẫn sang trang tạo mới của Scaffolder. Catalog không nên import route path hoặc component từ Scaffolder. Catalog chỉ công bố một external route mô tả ý định điều hướng.
+Suppose Catalog wants to show a "Create Component" button leading to Scaffolder's creation page. Catalog should not import route paths or components from Scaffolder. Catalog only declares an external route describing the navigation intent.
 
-### 5.1 Khai báo external route trong plugin gọi
+### 5.1 Declaring an External Route in the Calling Plugin
 
-Trong package Catalog, tạo src/routes.ts:
+In the Catalog package, create `src/routes.ts`:
 
 ```ts
 import { createExternalRouteRef } from '@backstage/frontend-plugin-api';
@@ -211,7 +211,7 @@ export const createComponentExternalRouteRef =
   createExternalRouteRef();
 ```
 
-Trong plugin definition:
+In the plugin definition:
 
 ```tsx
 import { createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -223,14 +223,14 @@ export const catalogPlugin = createFrontendPlugin({
     createComponent: createComponentExternalRouteRef,
   },
   extensions: [
-    // Các page extension của Catalog
+    // Catalog page extensions
   ],
 });
 ```
 
-Tên createComponent là key mà app dùng để binding. createComponentExternalRouteRef là tham chiếu mà component trong Catalog sử dụng.
+`createComponent` is the key the app uses for binding. `createComponentExternalRouteRef` is the reference used by Catalog components.
 
-### 5.2 Sử dụng external route trong component
+### 5.2 Using an External Route in a Component
 
 ```tsx
 import { useRouteRef } from '@backstage/frontend-plugin-api';
@@ -242,16 +242,16 @@ export function CatalogHeader() {
   );
 
   return getCreateComponentPath ? (
-    <a href={getCreateComponentPath()}>Tạo Component</a>
+    <a href={getCreateComponentPath()}>Create Component</a>
   ) : null;
 }
 ```
 
-Component chỉ biết ý nghĩa của liên kết là “create component”. Nó không cần biết Scaffolder đang dùng path nào.
+The component only knows the link's intent is "create component". It does not need to know which path Scaffolder uses.
 
-### 5.3 Plugin đích công bố route của mình
+### 5.3 Target Plugin Exposes Its Route
 
-Scaffolder công bố route tạo Component trong plugin instance. Ví dụ cách truy cập route đích:
+Scaffolder exposes the component creation route on its plugin instance. Example of accessing the target route:
 
 ```ts
 export const scaffolderPlugin = createFrontendPlugin({
@@ -260,16 +260,16 @@ export const scaffolderPlugin = createFrontendPlugin({
     createComponent: createComponentRouteRef,
   },
   extensions: [
-    // Page extension tạo Component
+    // Component creation page extension
   ],
 });
 ```
 
-Tên route trong ví dụ là minh họa. Khi tích hợp plugin thực tế, dùng đúng route key mà package Scaffolder phiên bản đang cài công bố.
+The route name in this example is illustrative. When integrating real plugins, use the exact route key exported by your installed Scaffolder package version.
 
-### 5.4 App binding hai plugin
+### 5.4 App Binds the Two Plugins
 
-Trong app dùng new frontend system, cấu hình binding trong createApp:
+In an app using the new frontend system, configure bindings in `createApp`:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -287,15 +287,15 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Binding nối key createComponent của Catalog với route createComponent do Scaffolder cung cấp. Từ đó, useRouteRef(createComponentExternalRouteRef) tạo path thực tế tới trang Scaffolder.
+The binding connects Catalog's `createComponent` key to Scaffolder's `createComponent` route. From there, `useRouteRef(createComponentExternalRouteRef)` resolves to the actual path to the Scaffolder page.
 
-Nếu plugin đích không được cài hoặc route không được bind, external route bắt buộc có thể khiến app không resolve được liên kết. Nếu điểm đến có thể không tồn tại trong một số deployment, thiết kế external route optional và ẩn link khi không có target.
+If the target plugin is not installed or the route is unbound, a required external route can prevent the app from resolving the link. If the destination might be absent in some deployments, design the external route as optional and hide the link when no target is present.
 
-## 6. Default target và optional external route
+## 6. Default Targets and Optional External Routes
 
-Không phải mọi app đều muốn cấu hình lại cùng một binding. Plugin có thể cung cấp default target hợp lý, còn app có thể override khi cần.
+Not every app wants to manually configure the same bindings. A plugin can supply a sensible default target, while apps can override it when needed.
 
-### 6.1 Default target
+### 6.1 Default Target
 
 ```ts
 import { createExternalRouteRef } from '@backstage/frontend-plugin-api';
@@ -306,13 +306,13 @@ export const createComponentExternalRouteRef =
   });
 ```
 
-defaultTarget dùng dạng pluginId.routeId. Framework dùng target mặc định khi plugin đích và route tương ứng có trong app. App vẫn có thể thay đổi binding.
+`defaultTarget` uses the `pluginId.routeId` format. The framework applies the default target when the target plugin and corresponding route exist in the app. The app can still change the binding.
 
-Default target giúp tích hợp có cấu hình mặc định tốt, đặc biệt với plugin cộng đồng được dùng trong nhiều Backstage app.
+Default targets provide good out-of-the-box integration, especially for community plugins used across many Backstage apps.
 
-### 6.2 Optional external route
+### 6.2 Optional External Routes
 
-Nếu liên kết là tùy chọn, khai báo:
+If a link is optional, declare:
 
 ```ts
 export const documentationRouteRef = createExternalRouteRef({
@@ -320,21 +320,21 @@ export const documentationRouteRef = createExternalRouteRef({
 });
 ```
 
-Khi app không bind route này, useRouteRef(documentationRouteRef) trả về undefined. Component có thể bỏ link hoặc hiển thị thông báo phù hợp.
+When the app does not bind this route, `useRouteRef(documentationRouteRef)` returns `undefined`. Components can omit the link or display a suitable message.
 
-Optional route phù hợp khi plugin hỗ trợ tích hợp với một plugin khác nhưng không bắt buộc mọi app phải cài plugin đích.
+Optional routes fit cases where a plugin supports integrating with another plugin without forcing every app to install that target plugin.
 
-### 6.3 Tắt binding
+### 6.3 Disabling a Binding
 
-Trong route binding configuration, app có thể gán external route thành false để vô hiệu hóa liên kết đó. Khi route bị tắt, các component dùng route ref phải xử lý trường hợp không có URL.
+In route binding configuration, an app can assign `false` to an external route to disable that link. When a route is disabled, components using that route ref must handle the missing URL case.
 
-Không dùng optional route để che lỗi cấu hình bắt buộc. Nếu app cần Scaffolder để hoàn thành luồng tự phục vụ, binding thiếu phải được phát hiện trong kiểm thử cấu hình.
+Do not use optional routes to mask missing required configuration. If the app requires Scaffolder to complete a self-service workflow, missing bindings should be caught in configuration tests.
 
-## 7. SubRouteRef và cấu trúc page nhiều cấp
+## 7. SubRouteRef and Multi-Level Page Structures
 
-Subroute giúp chia route của một page thành các đích nhỏ hơn mà vẫn giữ quan hệ với route cha.
+Subroutes break a page's route into smaller targets while preserving the relationship with the parent route.
 
-### 7.1 Khai báo subroute
+### 7.1 Declaring Subroutes
 
 ```ts
 import {
@@ -355,9 +355,9 @@ export const docsRevisionRouteRef = createSubRouteRef({
 });
 ```
 
-Subroute path là tương đối với parent trực tiếp. Trong ví dụ, revision route nằm dưới details route. Nếu subroute có path parameter, parameter phải xuất hiện trong path của subroute và được kế thừa theo chuỗi parent.
+A subroute path is relative to its direct parent. In this example, the revision route sits under the details route. If a subroute has path parameters, those parameters must appear in the subroute's path and are inherited along the parent chain.
 
-### 7.2 Dùng subroute để điều hướng
+### 7.2 Using Subroutes for Navigation
 
 ```tsx
 import { useRouteRef } from '@backstage/frontend-plugin-api';
@@ -367,54 +367,54 @@ export function RevisionLink() {
   const getRevisionPath = useRouteRef(docsRevisionRouteRef);
   const path = getRevisionPath?.({ revision: 'v2' });
 
-  return path ? <a href={path}>Xem revision v2</a> : null;
+  return path ? <a href={path}>View revision v2</a> : null;
 }
 ```
 
-Khi dùng subroute lồng nhau, tên parameter phải duy nhất trong toàn bộ parent chain. Tránh khai báo lại cùng một tên parameter ở hai cấp khác nhau.
+When nesting subroutes, parameter names must be unique across the entire parent chain. Avoid re-declaring the same parameter name at two different levels.
 
-### 7.3 Khi nào nên dùng subroute?
+### 7.3 When to Use Subroutes?
 
-Dùng subroute khi:
+Use subroutes when:
 
-- Các trang con thuộc cùng một khu vực chức năng.
-- URL có cấu trúc cha/con rõ ràng.
-- Nhiều component cần link tới một màn hình con.
-- Muốn giữ tham số route cha trong các màn hình con.
+- Sub-pages belong to the same functional area.
+- URLs follow a clear parent/child hierarchy.
+- Multiple components need to link directly to a sub-screen.
+- You want to retain parent route parameters in child views.
 
-Nếu chỉ cần một tab nội bộ không được điều hướng từ plugin khác, không nhất thiết phải tạo thêm route reference. Giữ cấu trúc đơn giản theo nhu cầu thực tế.
+If you only need an internal tab that is never linked to from other plugins, creating extra route references is unnecessary. Keep the structure as simple as actual needs require.
 
-## 8. Route parameters, query string và hash
+## 8. Route Parameters, Query Strings, and Hashes
 
-Path parameters, query parameters và hash có mục đích khác nhau.
+Path parameters, query parameters, and hashes serve different purposes.
 
-| Loại | Ví dụ | Dùng cho |
+| Type | Example | Used for |
 |---|---|---|
-| Path parameter | /entities/:kind/:namespace/:name | Định danh tài nguyên hoặc page con |
-| Query parameter | ?status=failed&page=2 | Filter, phân trang, trạng thái hiển thị |
-| Hash | #logs | Vị trí hoặc anchor trong page |
+| Path parameter | `/entities/:kind/:namespace/:name` | Identifying resources or sub-pages |
+| Query parameter | `?status=failed&page=2` | Filtering, pagination, display state |
+| Hash | `#logs` | Position or anchor inside a page |
 
-Route reference khai báo path parameters để tạo URL đúng cấu trúc. Query string thường được quản lý bằng app location/search params hoặc router của page. Không khai báo query key như path parameter.
+Route references declare path parameters to construct properly structured URLs. Query strings are usually managed via app location/search params or the page's router. Do not declare query keys as path parameters.
 
-Ví dụ đường dẫn:
+Example URL:
 
 ```text
 /catalog/component/default/payments-service?tab=overview#owners
 ```
 
-- component, default, payments-service là các phần path.
-- tab=overview là query parameter.
-- owners là hash anchor.
+- `component`, `default`, `payments-service` are path segments.
+- `tab=overview` is a query parameter.
+- `owners` is a hash anchor.
 
-Với new frontend system, dùng framework routing APIs như useAppLocation và useAppSearchParams khi cần đọc app location hoặc query state. Chỉ dùng router adapter nếu page cần nested route tree hoặc API riêng của routing library.
+In the new frontend system, use framework routing APIs such as `useAppLocation` and `useAppSearchParams` when reading app location or query state. Only use a router adapter if the page needs nested route trees or routing-library-specific APIs.
 
-## 9. Định nghĩa route trong old frontend system
+## 9. Defining Routes in the Old Frontend System
 
-Old frontend system sử dụng routing APIs từ @backstage/core-plugin-api. Plugin định nghĩa RouteRef, tạo routable extension và app mount extension bằng React Router.
+The old frontend system uses routing APIs from `@backstage/core-plugin-api`. Plugins define `RouteRef`, create routable extensions, and the app mounts extensions using React Router.
 
-### 9.1 Khai báo RouteRef
+### 9.1 Declaring RouteRef
 
-Trong src/routes.ts:
+In `src/routes.ts`:
 
 ```ts
 import { createRouteRef } from '@backstage/core-plugin-api';
@@ -429,11 +429,11 @@ export const detailsRouteRef = createRouteRef({
 });
 ```
 
-Trong old frontend system, route reference thường có id để nhận diện trong cấu hình và thông báo lỗi.
+In the old frontend system, route references typically take an `id` for identification in config and error messages.
 
-### 9.2 Tạo routable extension
+### 9.2 Creating a Routable Extension
 
-Trong src/plugin.ts:
+In `src/plugin.ts`:
 
 ```tsx
 import {
@@ -460,11 +460,11 @@ export const PaymentsPage = paymentsPlugin.provide(
 );
 ```
 
-mountPoint gắn routable extension với route reference. Page được lazy load khi cần.
+`mountPoint` binds the routable extension to the route reference. The page is lazy-loaded when needed.
 
-### 9.3 Mount extension trong app
+### 9.3 Mounting Extensions in the App
 
-Trong App.tsx, app dùng FlatRoutes và khai báo path:
+In `App.tsx`, the app uses `FlatRoutes` and declares paths:
 
 ```tsx
 import { FlatRoutes } from '@backstage/core-app-api';
@@ -478,9 +478,9 @@ const appRoutes = (
 );
 ```
 
-Đưa appRoutes trực tiếp vào cây React do AppProvider, AppRouter và Root của Backstage tạo ra. Không bọc route extensions trong một component trung gian tùy ý vì app cần quan sát element tree để resolve route references. Path /payments là nơi app mount extension. Plugin không cần tự biết app đã chọn path nào nếu component dùng useRouteRef(rootRouteRef) để tạo link.
+Place `appRoutes` directly inside the React tree created by Backstage's `AppProvider`, `AppRouter`, and `Root`. Do not wrap route extensions inside arbitrary intermediate components because the app needs to inspect the element tree to resolve route references. `/payments` is where the app mounts the extension. The plugin does not need to know which path the app chose if components use `useRouteRef(rootRouteRef)` to build links.
 
-### 9.4 Tạo link trong old frontend system
+### 9.4 Creating Links in the Old Frontend System
 
 ```tsx
 import { useRouteRef } from '@backstage/core-plugin-api';
@@ -493,13 +493,13 @@ export function PaymentsLink() {
 }
 ```
 
-Old frontend app có thể sử dụng Link của Backstage hoặc React Router tùy component. Điểm quan trọng là URL cần được sinh từ route ref thay vì lặp lại chuỗi path.
+Old frontend apps can use Backstage's `Link` or React Router links depending on the component. The key principle is generating URLs from route refs instead of repeating path strings.
 
-## 10. Liên kết plugin trong old frontend system
+## 10. Linking Plugins in the Old Frontend System
 
-Old frontend system cũng hỗ trợ external route reference. Plugin gọi khai báo ExternalRouteRef, còn app bind nó tới route được plugin đích công bố.
+The old frontend system also supports external route references. The calling plugin declares an `ExternalRouteRef`, and the app binds it to a route exposed by the target plugin.
 
-### 10.1 Khai báo external route
+### 10.1 Declaring an External Route
 
 ```ts
 import { createExternalRouteRef } from '@backstage/core-plugin-api';
@@ -510,7 +510,7 @@ export const createServiceRouteRef = createExternalRouteRef({
 });
 ```
 
-Trong plugin definition:
+In the plugin definition:
 
 ```ts
 export const catalogPlugin = createPlugin({
@@ -521,9 +521,9 @@ export const catalogPlugin = createPlugin({
 });
 ```
 
-### 10.2 Bind route trong app
+### 10.2 Binding Routes in the App
 
-Ví dụ app tạo từ createApp của old app defaults:
+Example app created with legacy `createApp` from app-defaults:
 
 ```tsx
 import { createApp } from '@backstage/app-defaults';
@@ -539,9 +539,9 @@ const app = createApp({
 });
 ```
 
-Khi binding, dùng route map từ plugin instance. Không import một route ref riêng lẻ từ package đích rồi tự quản lý mapping nếu plugin đã công bố route qua routes.
+When binding, use the route maps from plugin instances. Do not import an individual route ref from the target package and manage mappings manually if the plugin already exposes routes via `routes`.
 
-Old frontend system cũng có thể dùng cấu hình tĩnh trong app-config.yaml:
+The old frontend system also supports static configuration in `app-config.yaml`:
 
 ```yaml
 app:
@@ -550,172 +550,172 @@ app:
       catalog.createService: scaffolder.createComponent
 ```
 
-Cấu hình tĩnh thuận tiện cho app integrator nhưng không có mức kiểm tra kiểu ở compile time như binding trong TypeScript. Chỉ chọn một cách binding cho cùng một route để tránh cấu hình khó hiểu.
+Static configuration is convenient for app integrators but lacks compile-time type checking compared to TypeScript bindings. Pick only one binding approach for a given route to avoid confusing configuration.
 
-## 11. So sánh old và new frontend routing
+## 11. Comparing Old and New Frontend Routing
 
-| Nội dung | Old frontend system | New frontend system |
+| Aspect | Old frontend system | New frontend system |
 |---|---|---|
-| Route API package | @backstage/core-plugin-api | @backstage/frontend-plugin-api |
-| Định nghĩa plugin | createPlugin | createFrontendPlugin |
-| Định nghĩa page | createRoutableExtension | PageBlueprint |
-| Gắn route vào page | mountPoint | routeRef |
-| Công bố route | routes trong plugin instance | routes trong frontend plugin |
-| External route | createExternalRouteRef | createExternalRouteRef |
-| Dùng route trong component | useRouteRef | useRouteRef |
-| Mount page | FlatRoutes và Route | Page extension được app lắp ghép |
-| Binding | bindRoutes hoặc app.routes.bindings | bindRoutes hoặc app.routes.bindings |
+| Route API package | `@backstage/core-plugin-api` | `@backstage/frontend-plugin-api` |
+| Plugin definition | `createPlugin` | `createFrontendPlugin` |
+| Page definition | `createRoutableExtension` | `PageBlueprint` |
+| Attaching route to page | `mountPoint` | `routeRef` |
+| Publishing routes | `routes` on plugin instance | `routes` on frontend plugin |
+| External route | `createExternalRouteRef` | `createExternalRouteRef` |
+| Using route in component | `useRouteRef` | `useRouteRef` |
+| Mounting page | `FlatRoutes` and `Route` | Page extension composed by app |
+| Binding | `bindRoutes` or `app.routes.bindings` | `bindRoutes` or `app.routes.bindings` |
 
-Tên API có phần tương đồng, nhưng import source và cách page được mount khác nhau. Không trộn RouteRef tạo từ hai package khác nhau trong cùng một luồng plugin. Khi migrate plugin, chuyển route definition, page extension, external routes và app bindings cùng một đợt.
+API names look similar, but import sources and how pages mount differ. Do not mix `RouteRef`s created from both packages in the same plugin flow. When migrating a plugin, migrate route definitions, page extensions, external routes, and app bindings together.
 
-## 12. App routing và router nội bộ của page
+## 12. App Routing vs. Internal Page Routers
 
-Backstage app quản lý browser history và navigation giữa các plugin. Một page có thể cần router riêng cho các màn hình con, nhưng điều đó không có nghĩa mỗi page phải tự tạo một router.
+The Backstage app manages browser history and cross-plugin navigation. A page may need its own router for sub-views, but that does not mean every page must instantiate its own router.
 
-### 12.1 Dùng framework routing trước
+### 12.1 Use Framework Routing First
 
-Trong new frontend system, useRouteRef, useRouteRefParams, useAppHref, useAppLocation và useAppSearchParams giải quyết phần lớn nhu cầu điều hướng hoặc đọc URL. Chúng hoạt động với các page không dùng router library cụ thể.
+In the new frontend system, `useRouteRef`, `useRouteRefParams`, `useAppHref`, `useAppLocation`, and `useAppSearchParams` cover most navigation and URL-reading needs. They work even for pages without a specific router library.
 
-Path do framework quản lý cần là app-absolute path bắt đầu bằng / và không bao gồm deployment basename. Dùng route ref để tạo path theo route mount thay vì hardcode path.
+Framework-managed paths must be app-absolute paths starting with `/` and excluding any deployment basename. Use route refs to generate paths according to route mounts instead of hard-coding paths.
 
-### 12.2 Khi nào cần page router adapter?
+### 12.2 When Is a Page Router Adapter Needed?
 
-Chỉ thêm adapter khi page cần nested routes, outlets hoặc APIs riêng của một routing library. Backstage cung cấp adapter cho React Router v6, React Router v7 và TanStack Router.
+Only add an adapter when a page needs nested routes, outlets, or APIs specific to a routing library. Backstage provides adapters for React Router v6, React Router v7, and TanStack Router.
 
-Adapter được render bên trong lazy-loaded page component. Không thêm adapter thứ hai vào entity tab hoặc card vốn đã được render bên trong route scope của page cha; làm vậy có thể khiến relative route match bị lệch.
+The adapter is rendered inside the lazy-loaded page component. Do not add a second adapter to an entity tab or card that is already rendered inside the parent page's route scope; doing so can skew relative route matching.
 
-### 12.3 Tránh tự sửa browser history
+### 12.3 Avoid Mutating Browser History Directly
 
-Không gọi trực tiếp window.history.pushState hoặc replaceState để điều hướng trong Backstage. Cách đó bỏ qua app history và có thể làm trạng thái route của app không đồng bộ. Dùng route refs hoặc app navigation API được cung cấp.
+Do not call `window.history.pushState` or `replaceState` directly for navigation inside Backstage. That bypasses app history and can desynchronize the app's route state. Use route refs or the provided app navigation APIs.
 
-## 13. Quy tắc thiết kế route và bảo mật
+## 13. Route Design Rules and Security
 
-Route reference là cơ chế điều hướng, không phải cơ chế kiểm soát truy cập.
+Route references are a navigation mechanism, not an access control mechanism.
 
-- Không dùng việc ẩn link hoặc không bind route làm authorization cho dữ liệu backend.
-- Backend API vẫn phải xác thực caller và kiểm tra permission ở từng operation.
-- Kiểm tra quyền ở page đích và API đích, không dựa vào việc người dùng chỉ có thể tới page qua menu.
-- Không đưa token hoặc secret vào path/query string.
-- Tránh nhúng dữ liệu nhạy cảm vào path parameters vì URL có thể xuất hiện trong browser history, logs và referrer.
-- Dùng path parameters cho identifier ổn định, không dùng cho payload lớn.
-- Dùng query parameters cho filter không nhạy cảm; validate giá trị ở page/backend.
-- Với external links ra ngoài Backstage, phân biệt rõ route reference nội bộ và URL ngoài.
+- Do not rely on hiding links or unbinding routes as authorization for backend data.
+- Backend APIs must still authenticate callers and check permissions on every operation.
+- Enforce permissions on target pages and target APIs rather than assuming users only reach pages via menus.
+- Do not put tokens or secrets in paths or query strings.
+- Avoid embedding sensitive data in path parameters because URLs can appear in browser history, logs, and referrers.
+- Use path parameters for stable identifiers, not large payloads.
+- Use query parameters for non-sensitive filters; validate values on the page/backend.
+- For external links leaving Backstage, clearly distinguish internal route references from external URLs.
 
-Nếu route trỏ tới page optional, component phải xử lý trường hợp route không được bind. Nếu route bắt buộc, kiểm thử app startup để phát hiện binding thiếu trước khi rollout.
+If a route points to an optional page, components must handle the unbound-route case. If a route is required, test app startup to catch missing bindings prior to rollout.
 
-## 14. Kiểm thử và lỗi thường gặp
+## 14. Testing and Common Errors
 
-### 14.1 Checklist kiểm thử
+### 14.1 Testing Checklist
 
-1. Mở trực tiếp path của page và xác nhận đúng extension được render.
-2. Tạo link bằng useRouteRef và xác nhận URL đúng.
-3. Thử route có path parameters với nhiều giá trị.
-4. Xác nhận page đích đọc đúng parameter.
-5. Kiểm tra external route khi binding tồn tại.
-6. Kiểm tra external route optional khi plugin đích không được cài.
-7. Kiểm tra app binding thay đổi target mà plugin gọi không cần sửa.
-8. Kiểm tra subroute lồng nhau và parameter kế thừa.
-9. Thử browser back/forward và refresh trang.
-10. Kiểm tra deployment dưới basename hoặc reverse proxy prefix.
-11. Xác nhận permission ở backend độc lập với khả năng hiển thị link.
-12. Chạy build/typecheck của app sau khi thay đổi plugin route.
+1. Navigate directly to the page path and confirm the correct extension renders.
+2. Generate links with `useRouteRef` and confirm URLs are accurate.
+3. Test routes with path parameters using multiple values.
+4. Confirm the target page reads parameters accurately.
+5. Test external routes when bindings exist.
+6. Test optional external routes when the target plugin is not installed.
+7. Test app bindings changing targets without modifying the calling plugin.
+8. Test nested subroutes and inherited parameters.
+9. Test browser back/forward navigation and full page refresh.
+10. Test deployment under a basename or reverse proxy prefix.
+11. Verify backend permissions independently of link visibility.
+12. Run app build/typecheck after modifying plugin routes.
 
-### 14.2 Lỗi thường gặp
+### 14.2 Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Link tạo ra undefined hoặc không render | Route không có trong app hoặc optional route chưa bind | Kiểm tra plugin đã được cài và route binding |
-| App báo thiếu route binding khi khởi động | External route bắt buộc chưa được nối | Bind external route tới route đích hoặc cung cấp default target |
-| Click link nhưng tới sai page | Binding trỏ nhầm plugin route key | Đối chiếu externalRoutes và routes của plugin instance |
-| Page không nhận được parameter | params và path không khớp | Đồng bộ tên parameter giữa route ref và page path |
-| TypeScript báo thiếu parameter | Gọi route generator không truyền đủ keys | Truyền object đủ tham số đã khai báo |
-| Link cùng plugin hoạt động nhưng link khác plugin lỗi | Chưa công bố route hoặc chưa bind external route | Kiểm tra routes, externalRoutes và app binding |
-| Subroute tạo path sai | Dùng path tuyệt đối hoặc parent không đúng | Đặt path tương đối với parent trực tiếp |
-| Parameter subroute không được nhận | Path thiếu parameter hoặc tên trùng parent | Kiểm tra toàn bộ parent chain |
-| Import gây circular dependency | Route refs khai báo trong plugin file và component import chéo | Tách routes.ts riêng |
-| New frontend page có relative link không đúng | Chưa có router adapter trong page cần nested route | Dùng app-absolute route ref hoặc thêm adapter phù hợp |
-| Refresh trang trả 404 | Reverse proxy/server chưa fallback về Backstage app entry point | Cấu hình SPA fallback và basename đúng |
-| Browser back/forward không cập nhật UI | Dùng window.history trực tiếp | Dùng Backstage routing/navigation API |
-| Người không có quyền vẫn mở được URL trực tiếp | Chỉ ẩn link ở frontend | Enforce permission tại page/backend API |
-| Old plugin không hoạt động sau migration | Dùng lẫn core-plugin-api và frontend-plugin-api hoặc bỏ route mount | Chuyển đồng bộ page, refs, plugin instance và bindings |
+| Generated link is `undefined` or not rendered | Route absent in app or optional route unbound | Verify plugin is installed and route binding exists |
+| App reports missing route binding on startup | Required external route has not been bound | Bind external route to target route or provide a default target |
+| Clicking link opens the wrong page | Binding points to the wrong plugin route key | Check `externalRoutes` and `routes` of the plugin instances |
+| Page does not receive parameters | `params` and `path` mismatch | Align parameter names between route ref and page path |
+| TypeScript reports missing parameter | Route generator called without all keys | Pass an object containing all declared parameters |
+| Intra-plugin links work but cross-plugin links fail | Route not published or external route unbound | Check `routes`, `externalRoutes`, and app bindings |
+| Subroute produces wrong path | Absolute path used or wrong parent | Set path relative to the direct parent |
+| Subroute parameter not received | Path missing parameter or duplicates parent param name | Inspect the entire parent chain |
+| Imports cause circular dependency | Route refs declared inside plugin file and cross-imported by components | Extract a separate `routes.ts` file |
+| New frontend page has broken relative links | Missing router adapter on a page needing nested routes | Use app-absolute route refs or add the appropriate adapter |
+| Page refresh returns 404 | Reverse proxy/server lacks SPA fallback to Backstage app entry point | Configure SPA fallback and correct basename |
+| Browser back/forward does not update UI | Direct `window.history` usage | Use Backstage routing/navigation APIs |
+| Unauthorized user can still open URL directly | Only hid link in frontend | Enforce permissions at page/backend API |
+| Old plugin fails after migration | Mixed `core-plugin-api` and `frontend-plugin-api` or dropped route mount | Migrate pages, refs, plugin instance, and bindings together |
 
-## 15. Bài thực hành: liên kết Catalog và Scaffolder
+## 15. Practice Lab: Linking Catalog and Scaffolder
 
-### Bối cảnh
+### Context
 
-DEVOPS_BACKSTAGE có hai plugin:
+DEVOPS_BACKSTAGE has two plugins:
 
-- Catalog hiển thị danh sách Component và trang chi tiết entity.
-- Scaffolder cung cấp trang tạo Component mới.
+- Catalog displays Component lists and entity detail pages.
+- Scaffolder provides a page to create new Components.
 
-Mục tiêu là thêm nút “Tạo Component” ở Catalog và liên kết từ Scaffolder về trang chi tiết entity sau khi task hoàn tất. App integrator phải có thể thay đổi page đích mà không sửa component của plugin gọi.
+The goal is to add a "Create Component" button in Catalog and link from Scaffolder back to the entity detail page after a task completes. App integrators must be able to change the target page without modifying the calling plugin's components.
 
-### Phần A — Công bố route đích
+### Part A — Publishing Target Routes
 
-1. Kiểm tra Scaffolder plugin instance công bố route tạo Component qua routes.
-2. Xác định route key chính xác của phiên bản package đang cài.
-3. Kiểm tra route Catalog details có đủ kind, namespace, name.
+1. Check that the Scaffolder plugin instance publishes the component creation route via `routes`.
+2. Identify the exact route key for your installed package version.
+3. Verify Catalog's details route includes `kind`, `namespace`, and `name`.
 
-### Phần B — Tạo external route từ Catalog
+### Part B — Creating the External Route from Catalog
 
-1. Tạo createComponentExternalRouteRef trong routes.ts.
-2. Đăng ký nó vào externalRoutes.createComponent.
-3. Dùng useRouteRef trong Catalog header.
-4. Chỉ render link khi route generator có giá trị.
+1. Create `createComponentExternalRouteRef` in `routes.ts`.
+2. Register it under `externalRoutes.createComponent`.
+3. Use `useRouteRef` in the Catalog header.
+4. Render the link only when the route generator returns a value.
 
-### Phần C — Bind trong app
+### Part C — Binding in the App
 
-1. Import Catalog và Scaffolder plugin instances.
-2. Trong createApp, bind catalog.externalRoutes.createComponent tới route tạo Component của Scaffolder.
-3. Nếu dùng app config, khai báo binding tương ứng dưới app.routes.bindings.
-4. Chạy app và kiểm tra link tạo Component.
+1. Import the Catalog and Scaffolder plugin instances.
+2. In `createApp`, bind `catalog.externalRoutes.createComponent` to Scaffolder's create Component route.
+3. If using app config, declare the matching binding under `app.routes.bindings`.
+4. Run the app and test the Create Component link.
 
-### Phần D — Điều hướng về Catalog details
+### Part D — Navigating Back to Catalog Details
 
-Phần này minh họa new frontend system. Với old frontend system, tài liệu Composability hiện hành chưa hỗ trợ parameterized ExternalRouteRef hoặc bind external route vào route đích có path parameters; cần thiết kế luồng khác hoặc dùng một route trung gian không tham số.
+This part illustrates the new frontend system. In the old frontend system, current Composability documentation does not support parameterized `ExternalRouteRef` or binding an external route to a target route with path parameters; you need an alternative flow or a parameterless intermediate route.
 
-1. Tạo external route ở Scaffolder có kind, namespace, name.
-2. Công bố external route qua scaffolder.externalRoutes.
-3. Bind nó tới catalog.routes.entityDetails.
-4. Sau khi Scaffolder tạo xong entity, gọi route generator với đúng ba parameter.
-5. Xác minh trang Catalog mở đúng entity.
+1. Create an external route in Scaffolder with `kind`, `namespace`, and `name`.
+2. Publish the external route via `scaffolder.externalRoutes`.
+3. Bind it to `catalog.routes.entityDetails`.
+4. After Scaffolder finishes creating the entity, invoke the route generator with all three parameters.
+5. Verify the Catalog page opens the right entity.
 
-### Phần E — Kiểm thử trường hợp thiếu plugin
+### Part E — Testing Missing Plugin Scenarios
 
-1. Bỏ binding tạo Component trong một môi trường thử nghiệm.
-2. Nếu route optional, xác minh link không xuất hiện.
-3. Nếu route bắt buộc, xác minh app cấu hình thiếu được phát hiện.
-4. Khôi phục binding và kiểm tra browser refresh/back/forward.
+1. Remove the Create Component binding in a test environment.
+2. If the route is optional, verify the link does not appear.
+3. If the route is required, verify missing app configuration is detected.
+4. Restore the binding and test browser refresh/back/forward.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Định nghĩa được regular, sub và external route refs.
-- Gắn RouteRef vào page extension đúng cách.
-- Tạo link bằng useRouteRef.
-- Truyền và đọc path parameters chính xác.
-- Liên kết Catalog với Scaffolder qua external route.
-- Cấu hình binding trong app bằng TypeScript hoặc YAML.
-- Phân biệt optional route và route bắt buộc.
-- Biết khi nào dùng subroute và page router adapter.
-- Phân biệt old và new frontend APIs.
-- Không dùng route visibility thay cho backend authorization.
+- Can define regular, sub, and external route refs.
+- Properly attach `RouteRef` to page extensions.
+- Generate links using `useRouteRef`.
+- Pass and read path parameters accurately.
+- Link Catalog with Scaffolder via external routes.
+- Configure bindings in the app via TypeScript or YAML.
+- Distinguish optional routes from required routes.
+- Know when to use subroutes and page router adapters.
+- Distinguish old and new frontend APIs.
+- Do not use route visibility in place of backend authorization.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Route path khác RouteRef như thế nào?
-2. Vì sao plugin không nên hardcode path của plugin khác?
-3. routes và externalRoutes khác nhau ở vai trò nào?
-4. App chịu trách nhiệm gì khi binding external route?
-5. Khi nào cần createSubRouteRef?
-6. Path parameters được khai báo ở đâu?
-7. useRouteRef trả về gì khi route optional không được bind?
-8. Default target có tác dụng gì?
-9. Vì sao nên đặt route refs trong file routes.ts?
-10. Old frontend system dùng mountPoint như thế nào?
-11. Khi nào new frontend page cần router adapter?
-12. Vì sao route binding không phải authorization?
+1. How does a route path differ from a `RouteRef`?
+2. Why shouldn't a plugin hard-code another plugin's path?
+3. How do `routes` and `externalRoutes` differ in role?
+4. What is the app responsible for when binding external routes?
+5. When is `createSubRouteRef` needed?
+6. Where are path parameters declared?
+7. What does `useRouteRef` return when an optional route is unbound?
+8. What is the purpose of `defaultTarget`?
+9. Why should route refs be placed in a `routes.ts` file?
+10. How does the old frontend system use `mountPoint`?
+11. When does a new frontend page need a router adapter?
+12. Why is route binding not authorization?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
 - [Backstage — Frontend Routes](https://backstage.io/docs/frontend-system/architecture/routes/)
 - [Backstage — Frontend Plugin Architecture](https://backstage.io/docs/frontend-system/architecture/plugins/)
@@ -726,5 +726,4 @@ Phần này minh họa new frontend system. Với old frontend system, tài li�
 - [Backstage — useRouteRef API](https://backstage.io/api/stable/functions/_backstage_frontend-plugin-api.index.useRouteRef.html)
 - [Backstage — createExternalRouteRef API](https://backstage.io/api/next/functions/_backstage_core-plugin-api.index.createExternalRouteRef.html)
 
-> **Lưu ý phiên bản:** Ví dụ new frontend system dùng @backstage/frontend-plugin-api, PageBlueprint và createFrontendPlugin; ví dụ old frontend system dùng @backstage/core-plugin-api, createPlugin và createRoutableExtension. Tên route key và export cụ thể của plugin bên thứ ba phải được đối chiếu với phiên bản package đang cài. Bài này tập trung vào định nghĩa và liên kết route; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** New frontend system examples use `@backstage/frontend-plugin-api`, `PageBlueprint`, and `createFrontendPlugin`; old frontend system examples use `@backstage/core-plugin-api`, `createPlugin`, and `createRoutableExtension`. Exact route keys and exports of third-party plugins must be verified against the installed package versions. This lesson focuses on defining and linking routes; a dedicated Content QA pass has not yet been performed.

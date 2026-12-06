@@ -1,34 +1,34 @@
-# Đo số lượng và lý do dữ liệu bị loại ở mỗi nhánh
+# Measuring Counts and Reasons for Dropped Records at Each Branch
 
-> **Chương:** Lọc và định tuyến  
+> **Chapter:** Filtering and Routing  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Thiết kế cách ghi nhận số bản ghi được chấp nhận, bị lọc, lỗi, trùng, quá muộn và được chuyển tới từng nhánh; giữ được lý do loại bỏ, đối soát không thất thoát; vận dụng với Java Collections, Stream API, batch, streaming và hệ xử lý phân tán có trạng thái, cửa sổ thời gian, backpressure và phục hồi.
+> **Goal:** Design how to record counts of accepted, filtered, invalid, duplicate, too-late, and per-branch routed records; preserve exclusion reasons and reconcile without loss; apply across Java Collections, the Stream API, batch, streaming, and stateful distributed systems with time windows, backpressure, and recovery.
 
-Một pipeline xử lý sự kiện thanh toán có thể hiển thị dòng nhật ký “đã xử lý 1 triệu bản ghi”, trong khi bảng doanh thu chỉ có 740 nghìn bản ghi hợp lệ. Khoảng chênh 260 nghìn có thể là dữ liệu chưa thanh toán, bản gửi lại, giao dịch quá muộn, lỗi định dạng hoặc thông điệp bị mất trước khi ghi xuống nơi nhận. Nếu không đo từng **nhánh** và **lý do**, ta không biết dữ liệu bị loại đúng theo hợp đồng hay bị thất thoát ngoài ý muốn.
+A payment-event pipeline might log "processed 1 million records", while the revenue table contains only 740 thousand valid records. The 260 thousand difference could be unpaid data, redeliveries, too-late transactions, formatting errors, or messages dropped before reaching the sink. Without measuring each **branch** and **reason**, you cannot tell whether data was excluded per contract or lost unintentionally.
 
-Bài học này xây dựng một bộ phân loại có **đường ra minh bạch** cho mỗi bản ghi, tạo số liệu kiểm chứng được và liên hệ các chỉ số ấy với hoạt động của pipeline DATA_PROCESSING: chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp trong Java Collections/Stream API, sau đó mở rộng sang batch, streaming và phân tán.
+This lesson builds a classifier with **transparent outputs** for every record, produces verifiable statistics, and connects those metrics to DATA_PROCESSING pipeline operations: normalization, filtering, transformation, joining, grouping, and aggregation in Java Collections/Stream API, then extending to batch, streaming, and distributed systems.
 
-## 1. Bài toán nghiệp vụ: Vì sao có 15 dòng nhưng chỉ 4 dòng được tính?
+## 1. Business Problem: Why Are There 15 Rows Yet Only 4 Counted?
 
-Giả sử một nguồn gửi sự kiện thanh toán. Pipeline cần:
+Suppose a source emits payment events. The pipeline must:
 
-- Chỉ tính những sự kiện thanh toán trạng thái **PAID**, sản phẩm được nhận diện, số tiền hợp lệ, có eventId và eventTime.
-- Với sự kiện hợp lệ đã thanh toán, chuyển số tiền **từ 100.00 USD trở lên** tới nhánh HIGH_VALUE; các khoản nhỏ hơn tới nhánh STANDARD.
-- Loại khỏi doanh thu các trạng thái PENDING, CANCELLED và FAILED theo hợp đồng minh họa.
-- Không xử lý hai lần một sự kiện bị nguồn gửi lại; nếu cùng eventId mà nội dung khác nhau, ghi nhận xung đột.
-- Đưa sự kiện trước một cutoff minh họa tới nhánh TOO_LATE để xem xét; không âm thầm cộng vào cửa sổ đã chốt.
-- Báo cáo được cả **số lượng từng nhánh** lẫn **lý do cụ thể**.
+- Count only payment events with status **PAID**, a recognized product, a valid amount, an `eventId`, and an `eventTime`.
+- For valid paid events, route amounts of **100.00 USD or more** to `HIGH_VALUE`; smaller amounts to `STANDARD`.
+- Exclude `PENDING`, `CANCELLED`, and `FAILED` statuses from revenue under the illustrative contract.
+- Never double-process an event re-sent by the source; if the same `eventId` has different contents, record a conflict.
+- Route events before an illustrative cutoff to `TOO_LATE` for inspection; never silently add them to a closed window.
+- Report both **per-branch counts** and **specific reasons**.
 
-Tập dữ liệu kiểm chứng:
+Verification dataset:
 
-| # | eventId | productId | amountText | status | Event time (UTC) | Kết quả kỳ vọng |
+| # | eventId | productId | amountText | status | Event time (UTC) | Expected Outcome |
 | ---: | --- | --- | --- | --- | --- | --- |
 | 1 | E01 | SP1 | 150.00 | PAID | 09:11 | HIGH_VALUE |
 | 2 | E02 | SP2 | 80.00 | PAID | 09:12 | STANDARD |
 | 3 | E03 | SP1 | 20.00 | PENDING | 09:13 | FILTER_PENDING |
 | 4 | E04 | SP2 | 30.00 | CANCELLED | 09:14 | FILTER_CANCELLED |
 | 5 | E05 | SP1 | abc | PAID | 09:15 | INVALID_AMOUNT_FORMAT |
-| 6 | E06 | *(rỗng)* | 11.00 | PAID | 09:16 | INVALID_MISSING_FIELD |
+| 6 | E06 | *(blank)* | 11.00 | PAID | 09:16 | INVALID_MISSING_FIELD |
 | 7 | E02 | SP2 | 80.00 | PAID | 09:12 | DUPLICATE_REPLAY |
 | 8 | E02 | SP2 | 90.00 | PAID | 09:12 | CONFLICT_EVENT_ID |
 | 9 | E07 | SP1 | 50.00 | PAID | 08:59 | TOO_LATE |
@@ -39,33 +39,33 @@ Tập dữ liệu kiểm chứng:
 | 14 | E12 | SP2 | 17.00 | FAILED | 09:20 | FILTER_FAILED |
 | 15 | E13 | SP2 | 17.00 | ARCHIVED | 09:20 | INVALID_STATUS |
 
-Trong ví dụ, cutoff cố định là **09:00 UTC ngày 29/11/2026**; đơn vị tiền là USD; chỉ SP1 và SP2 có trong danh mục hợp lệ. Cutoff là **quy tắc minh họa để kiểm tra**, không phải mô hình watermark động của mọi hệ streaming.
+In this example, the fixed cutoff is **09:00 UTC on 2026-11-29**; currency is USD; only SP1 and SP2 exist in the valid catalog. The cutoff is an **illustrative rule for testing**, not the dynamic watermark model of all streaming systems.
 
-Tổng hợp kỳ vọng:
+Expected summary:
 
-| Nhánh kết thúc | Số dòng | Ý nghĩa |
+| Terminal Branch | Row Count | Meaning |
 | --- | ---: | --- |
-| HIGH_VALUE | 2 | PAID hợp lệ, amount ≥ 100.00 |
-| STANDARD | 2 | PAID hợp lệ, amount nhỏ hơn 100.00 |
-| FILTERED | 3 | Trạng thái hợp lệ nhưng bị loại theo quy tắc nghiệp vụ |
-| INVALID | 6 | Sai schema/giá trị hoặc mâu thuẫn eventId |
-| DUPLICATE | 1 | Sự kiện hợp lệ được gửi lại với payload giống |
-| TOO_LATE | 1 | Event time trước cutoff |
-| **Tổng** | **15** | Mỗi dòng nằm đúng một nhánh kết thúc |
+| HIGH_VALUE | 2 | Valid PAID, amount ≥ 100.00 |
+| STANDARD | 2 | Valid PAID, amount less than 100.00 |
+| FILTERED | 3 | Valid status excluded by business rules |
+| INVALID | 6 | Schema/value error or `eventId` conflict |
+| DUPLICATE | 1 | Valid event re-sent with identical payload |
+| TOO_LATE | 1 | Event time before cutoff |
+| **Total** | **15** | Each row lands in exactly one terminal branch |
 
-Hai nhánh được chấp nhận có 4 dòng, tổng số tiền là **429.99 USD**, gồm SP1 = **249.99 USD** và SP2 = **180.00 USD**. Số tiền của dữ liệu bị lọc, lỗi hoặc quá muộn **không được cộng vào tổng** của bản báo cáo này.
+The two accepted branches have 4 rows totaling **429.99 USD**, comprising SP1 = **249.99 USD** and SP2 = **180.00 USD**. Amounts from filtered, invalid, or too-late data **are not added to this report's total**.
 
-## 2. Phân biệt đếm tại một công đoạn và đếm tại một nhánh kết thúc
+## 2. Distinguishing Stage Counters from Terminal Branch Counters
 
-Không phải mọi bộ đếm đều có cùng ý nghĩa.
+Not all counters share the same meaning.
 
-**Bộ đếm tại công đoạn (stage counter)** cho biết bao nhiêu dòng đi qua một bước: received, parsed, normalized, deduplicated, routed, written. Cùng một bản ghi có thể được tính vào **nhiều stage**, vì nó đi qua một đường xử lý.
+**Stage counters** show how many rows pass through a step: received, parsed, normalized, deduplicated, routed, written. The same record can be counted across **multiple stages** as it travels down a pipeline.
 
-**Bộ đếm nhánh kết thúc (terminal branch counter)** cho biết kết quả phân loại cuối cùng của mỗi dòng đầu vào ở phạm vi đang xét: HIGH_VALUE, STANDARD, FILTERED, INVALID, DUPLICATE hoặc TOO_LATE. Nếu thiết kế **mỗi dòng đi đúng một nhánh**, các bộ đếm terminal có thể cộng thành số dòng đầu vào.
+**Terminal branch counters** show the final classification outcome of each input row within the considered scope: `HIGH_VALUE`, `STANDARD`, `FILTERED`, `INVALID`, `DUPLICATE`, or `TOO_LATE`. When designed so **each row enters exactly one branch**, terminal counters sum to the input row count.
 
-**Bộ đếm lần thử (attempt counter)** ghi nhận mỗi lần chương trình nhận/xử lý hoặc ghi một bản ghi, bao gồm retry. Nó có thể lớn hơn số sự kiện logic hoặc số dòng nguồn duy nhất. Không được cộng attempt vào terminal mà không giải thích mẫu số.
+**Attempt counters** record every time the program receives/processes or writes a record, including retries. They can exceed unique logical events or unique source rows. Never add attempt counts into terminal counts without explaining the denominator.
 
-Ví dụ:
+Example:
 
 ~~~text
 received_attempts = 16
@@ -74,101 +74,101 @@ terminal_classifications = 15
 accepted_unique_paid = 4
 ~~~
 
-Nếu một worker nhận lại một dòng sau crash, số lần nhận có thể là 16, dù snapshot nguồn chỉ chứa 15 dòng. Bộ đếm được chọn để đối soát phải nêu rõ **đang đếm bản ghi logic, bản ghi nguồn, hay lần xử lý**.
+If a worker re-receives a row after a crash, received attempts may be 16 even though the source snapshot holds only 15 rows. Counters chosen for reconciliation must state explicitly **whether they count logical records, source rows, or processing attempts**.
 
-### Minh họa công đoạn và các đường rẽ
+### Illustrating Stages and Branching Paths
 
 ~~~mermaid
 flowchart TD
-    A["15 dòng đầu vào"] --> B["Parse + validate"]
-    B -->|"Sai schema/giá trị"| I["INVALID"]
-    B -->|"Hợp lệ"| C["Dedup theo eventId"]
+    A["15 input rows"] --> B["Parse + validate"]
+    B -->|"Schema/value error"| I["INVALID"]
+    B -->|"Valid"| C["Dedup by eventId"]
     C -->|"Replay"| D["DUPLICATE"]
-    C -->|"Cùng ID, khác payload"| I
-    C -->|"Sự kiện mới"| E["Kiểm tra cutoff"]
-    E -->|"Quá muộn"| L["TOO_LATE"]
-    E -->|"Trong phạm vi"| F["Kiểm tra status"]
+    C -->|"Same ID, different payload"| I
+    C -->|"New event"| E["Check cutoff"]
+    E -->|"Too late"| L["TOO_LATE"]
+    E -->|"In range"| F["Check status"]
     F -->|"PENDING/CANCELLED/FAILED"| X["FILTERED"]
     F -->|"PAID"| G{"amount ≥ 100?"}
-    G -->|"Có"| H["HIGH_VALUE"]
-    G -->|"Không"| S["STANDARD"]
+    G -->|"Yes"| H["HIGH_VALUE"]
+    G -->|"No"| S["STANDARD"]
 ~~~
 
-Đây là luồng phân loại **một nhánh kết thúc trên mỗi dòng**. Những nơi nhận như audit log hoặc monitoring có thể nhận **bản sao** sự kiện, nhưng không nên tính bản sao ấy như một dòng nguồn mới trong bất biến phân loại.
+This is a **one-terminal-branch-per-row** classification flow. Targets like audit logs or monitoring may receive **copies** of an event, yet those copies should not be counted as new source rows in the classification invariant.
 
-## 3. Xây bộ từ vựng lý do có ý nghĩa
+## 3. Building a Meaningful Reason Vocabulary
 
-Đếm “rejected = 11” không đủ để điều tra nguyên nhân. Mỗi dòng bị loại cần một **reason code** ổn định và có định nghĩa.
+Counting "rejected = 11" is not enough to investigate root causes. Every excluded row needs a stable, well-defined **reason code**.
 
-| Nhóm kết quả | Reason code ví dụ | Ý nghĩa | Hành động thường gặp |
+| Outcome Group | Example Reason Code | Meaning | Common Action |
 | --- | --- | --- | --- |
-| Chấp nhận | ACCEPT_PAID_HIGH | PAID hợp lệ, amount ≥ ngưỡng | Gửi nhánh HIGH_VALUE |
-| Chấp nhận | ACCEPT_PAID_STANDARD | PAID hợp lệ, amount dưới ngưỡng | Gửi nhánh STANDARD |
-| Lọc nghiệp vụ | FILTER_PENDING | Giao dịch chưa thanh toán | Bỏ khỏi báo cáo PAID; có thể theo dõi trạng thái |
-| Lọc nghiệp vụ | FILTER_CANCELLED | Giao dịch đã hủy | Bỏ theo hợp đồng báo cáo |
-| Lọc nghiệp vụ | FILTER_FAILED | Giao dịch thất bại | Bỏ theo hợp đồng báo cáo |
-| Dữ liệu sai | INVALID_MISSING_FIELD | Thiếu khóa hoặc trường bắt buộc | Quarantine, kiểm tra nguồn |
-| Dữ liệu sai | INVALID_AMOUNT_FORMAT | Số tiền không parse được/vi phạm scale | Quarantine |
-| Dữ liệu sai | INVALID_AMOUNT_RANGE | Số tiền không thuộc miền cho phép | Quarantine |
-| Dữ liệu sai | INVALID_PRODUCT | Mã sản phẩm không có trong danh mục được phép | Quarantine hoặc chờ tham chiếu theo hợp đồng |
-| Dữ liệu sai | INVALID_STATUS | Giá trị status ngoài bộ mã đã công bố | Quarantine, kiểm tra phiên bản schema |
-| Dữ liệu sai | INVALID_TIMESTAMP | Event time không parse được | Quarantine |
-| Dữ liệu xung đột | CONFLICT_EVENT_ID | Cùng eventId nhưng nội dung chuẩn hóa khác | Cần điều tra/upstream correction |
-| Gửi lại | DUPLICATE_REPLAY | Cùng eventId và nội dung chuẩn hóa | Bỏ tác động lần lặp |
-| Đến muộn | TOO_LATE_FOR_REPORT | Sự kiện nằm ngoài phạm vi đã chốt | Luồng correction/reprocess hoặc cách ly theo policy |
+| Accepted | `ACCEPT_PAID_HIGH` | Valid PAID, amount ≥ threshold | Send to `HIGH_VALUE` branch |
+| Accepted | `ACCEPT_PAID_STANDARD` | Valid PAID, amount below threshold | Send to `STANDARD` branch |
+| Business filter | `FILTER_PENDING` | Unpaid transaction | Exclude from PAID report; optionally monitor status |
+| Business filter | `FILTER_CANCELLED` | Cancelled transaction | Exclude per report contract |
+| Business filter | `FILTER_FAILED` | Failed transaction | Exclude per report contract |
+| Invalid data | `INVALID_MISSING_FIELD` | Missing key or required field | Quarantine, inspect source |
+| Invalid data | `INVALID_AMOUNT_FORMAT` | Unparseable amount/scale violation | Quarantine |
+| Invalid data | `INVALID_AMOUNT_RANGE` | Amount outside allowed domain | Quarantine |
+| Invalid data | `INVALID_PRODUCT` | Product ID absent from allowed catalog | Quarantine or wait for reference per contract |
+| Invalid data | `INVALID_STATUS` | Status outside published code set | Quarantine, check schema version |
+| Invalid data | `INVALID_TIMESTAMP` | Unparseable event time | Quarantine |
+| Conflicting data | `CONFLICT_EVENT_ID` | Same `eventId` with differing normalized content | Needs investigation/upstream correction |
+| Redelivery | `DUPLICATE_REPLAY` | Same `eventId` and normalized content | Discard repeat effect |
+| Late arrival | `TOO_LATE_FOR_REPORT` | Event outside finalized scope | Correction/reprocess stream or quarantine per policy |
 
-**Tách “lọc đúng nghiệp vụ” khỏi “dữ liệu sai”.** PENDING có thể hoàn toàn hợp lệ nhưng không thuộc metric doanh thu PAID. Một giá trị “abc” không parse được là lỗi chất lượng dữ liệu. Gộp cả hai vào ERROR tạo cảnh báo giả và làm mờ tỷ lệ nguồn thực sự có lỗi.
+**Separate "valid business filtering" from "invalid data".** `PENDING` may be completely valid yet outside the PAID revenue metric. A value `"abc"` that fails parsing is a data-quality error. Lumping both into `ERROR` triggers false alarms and obscures the true source error rate.
 
-**Tách “gửi lại” khỏi “xung đột”.** Hai thông điệp có cùng eventId và cùng nội dung có thể là replay bình thường của hệ thống at-least-once. Hai nội dung khác nhau cùng eventId thường vi phạm hợp đồng hoặc đòi logic version riêng. Coi cả hai là duplicate rồi loại bỏ sẽ che sai sót.
+**Separate "replay" from "conflict".** Two messages with identical `eventId` and identical contents may be a normal at-least-once replay. Two differing contents with the same `eventId` usually violate the contract or require separate versioning logic. Treating both as duplicates and dropping them hides data bugs.
 
-## 4. Chọn một lý do chính, giữ thêm lý do phụ khi cần
+## 4. Pick One Primary Reason, Keep Secondary Findings When Needed
 
-Một dòng có thể cùng lúc không có productId, amount bị lỗi và thời điểm quá muộn. Nếu tăng **cả ba bộ đếm terminal reasons** cho cùng một dòng, tổng lý do vượt số dòng lỗi. Cần quyết định cách đo:
+One row can simultaneously lack `productId`, have a malformed amount, and be too late. Incrementing **all three terminal reason counters** for one row causes total reasons to exceed error row counts. Decide how to measure:
 
-**Cách A — Một lý do chính (primary reason):** Xây thứ tự ưu tiên kiểm tra. Mỗi dòng có một route và một reason chính. Đây là lựa chọn dễ đối soát trên một tập dữ liệu, nhất là khi mỗi bản ghi chỉ được xử lý tới bước đầu tiên thất bại.
+**Approach A — One primary reason:** Establish a validation priority order. Each row gets one route and one primary reason. This is straightforward to reconcile over a dataset, especially when each record stops at the first failing check.
 
-**Cách B — Nhiều lỗi quan sát được (all findings):** Thu thập một danh sách lỗi cho mỗi dòng, ví dụ MISSING_PRODUCT và INVALID_AMOUNT. Một dòng vẫn vào đúng **một terminal route**, nhưng có nhiều finding. Khi đó số findings có thể lớn hơn số dòng INVALID; không dùng tổng findings làm tổng số dòng.
+**Approach B — Multiple observed findings (all findings):** Collect a list of violations per row, e.g., `MISSING_PRODUCT` and `INVALID_AMOUNT`. One row still goes to **one terminal route**, yet carries multiple findings. Total findings can exceed `INVALID` row counts; never treat total findings as total rows.
 
-| Loại bộ đếm | Có thể nhiều lần trên một dòng? | Dùng cho |
+| Counter Type | Can Occur Multiple Times per Row? | Used For |
 | --- | --- | --- |
-| Primary terminal reason | Không | Đối soát số dòng theo kết quả |
-| Secondary validation finding | Có | Phân tích chất lượng dữ liệu nhiều chiều |
-| Stage passed/failed | Có, ở các bước khác nhau | Giám sát mức chuyển đổi của pipeline |
-| Delivery attempt | Có | Kiểm tra retry, lỗi hạ tầng |
-| Event delivery success | Tùy semantics; phải xác định khóa và lần commit | Theo dõi kết quả ghi thực tế |
+| Primary terminal reason | No | Reconciling row counts by outcome |
+| Secondary validation finding | Yes | Multidimensional data-quality analysis |
+| Stage passed/failed | Yes, across different steps | Monitoring pipeline conversion rates |
+| Delivery attempt | Yes | Inspecting retries and infrastructure errors |
+| Event delivery success | Depends on semantics; must define key and commit point | Tracking actual write outcomes |
 
-Thứ tự ưu tiên ví dụ của bài này: **validate → dedup/conflict → kiểm tra quá muộn → lọc status → định tuyến PAID theo ngưỡng**.
+This lesson's example priority order: **validate → dedup/conflict → check lateness → filter status → route PAID by threshold**.
 
-Vì vậy, một bản ghi không parse được timestamp nhưng trùng eventId với bản hợp lệ có thể được ghi nhận là INVALID_TIMESTAMP thay vì DUPLICATE. Nếu muốn “mọi bản ghi lặp đều được ghi nhận trước cả parse”, phải thay thứ tự hoặc định nghĩa dedup trên envelope/raw ID; đó là **một hợp đồng đếm khác**, không tự động đúng hay sai.
+Thus, a record with an unparseable timestamp whose `eventId` matches a valid record may be recorded as `INVALID_TIMESTAMP` rather than `DUPLICATE`. If you want "every repeated `eventId` recognized before parsing", change the order or define deduplication on envelope/raw IDs; that is **a different counting contract**, neither inherently right nor wrong.
 
-## 5. Những trường dữ liệu cần đi cùng kết quả định tuyến
+## 5. Metadata That Must Accompany Routing Outcomes
 
-Một sự kiện được phân loại nên có metadata đủ để truy vết:
+A classified event should carry enough metadata for traceability:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| eventId | Xác định sự kiện logic và replay |
-| source, partition, offset hoặc file/row | Biết nơi bản ghi được đọc |
-| ingestionAt và eventTime | Đo độ trễ nguồn, so với cutoff/window |
-| schemaVersion và ruleVersion | Giải thích bộ quy tắc nào đã phân loại |
-| route | Nhánh kết thúc được chọn |
-| reasonCode | Lý do chính có giá trị ổn định |
-| reasonDetails | Thông tin chẩn đoán có kiểm soát |
-| originalReference | Tham chiếu tới payload gốc hoặc dữ liệu quarantined |
-| decisionAt | Thời điểm quyết định phân loại |
-| batchId/windowId | Phạm vi dùng để đối soát |
+| `eventId` | Identify logical events and replays |
+| `source`, `partition`, `offset`, or `file/row` | Know where the record was read |
+| `ingestionAt` and `eventTime` | Measure source lag, compare against cutoff/window |
+| `schemaVersion` and `ruleVersion` | Explain which rule set classified the record |
+| `route` | Selected terminal branch |
+| `reasonCode` | Primary reason with stable value |
+| `reasonDetails` | Controlled diagnostic info |
+| `originalReference` | Reference to original payload or quarantined data |
+| `decisionAt` | Timestamp when classification decision occurred |
+| `batchId`/`windowId` | Scope used for reconciliation |
 
-Không dùng eventId, email khách hàng, payload hay thông báo exception chứa dữ liệu người dùng làm **nhãn metric**. Các nhãn có số lượng giá trị không giới hạn dễ khiến hệ thống giám sát tăng cardinality và tốn bộ nhớ. Reason code nên nằm trong **tập hữu hạn có phiên bản**, còn thông tin chi tiết theo từng sự kiện nên nằm trong nhật ký có kiểm soát/quarantine.
+Never use `eventId`, customer email, payloads, or free-form exception messages containing user data as **metric labels**. Unbounded label values cause cardinality explosions and high memory usage in monitoring systems. Reason codes should come from a **finite, versioned set**, while event-level details belong in access-controlled logs/quarantine.
 
-## 6. Java 17: phân loại một nhánh cho từng bản ghi
+## 6. Java 17: Single-Branch Classification per Record
 
-Ví dụ sau có thể chạy với Java 17+. Nó gồm:
+The following example runs on Java 17+. It includes:
 
-- Record cho raw event, event đã chuẩn hóa và quyết định cuối cùng.
-- Validate từng trường, sản phẩm và đơn vị tiền theo hợp đồng minh họa.
-- Dedup theo eventId sau chuẩn hóa, phát hiện payload xung đột.
-- Kiểm tra cutoff event time và định tuyến HIGH_VALUE/STANDARD.
-- Dùng Java Collections để giữ trạng thái trong một batch và Stream API để đếm từng nhánh, từng lý do, tổng tiền theo sản phẩm.
+- Records for raw events, normalized events, and final decisions.
+- Validation of each field, product, and currency unit per the illustrative contract.
+- Post-normalization deduplication by `eventId`, detecting conflicting payloads.
+- Event-time cutoff check and `HIGH_VALUE`/`STANDARD` routing.
+- Java Collections to hold within-batch state and the Stream API to count per branch, per reason, and sum amounts per product.
 
 ~~~java
 import java.math.BigDecimal;
@@ -223,7 +223,7 @@ public class FilteringRoutingMetricsDemo {
     static final BigDecimal HIGH_THRESHOLD =
         new BigDecimal("100.00");
 
-    // Cutoff cố định chỉ dùng cho ví dụ batch.
+    // Fixed cutoff used solely for this batch example.
     static final Instant CUTOFF =
         Instant.parse("2026-11-29T09:00:00Z");
 
@@ -294,7 +294,7 @@ public class FilteringRoutingMetricsDemo {
                                 e.getMessage(), null);
         }
 
-        // Đếm replay trên dữ liệu đã chuẩn hóa.
+        // Count replays on normalized data.
         Event first = seen.putIfAbsent(event.eventId(), event);
         if (first != null) {
             if (first.equals(event)) {
@@ -373,14 +373,14 @@ public class FilteringRoutingMetricsDemo {
             raw("E13", "SP2", "17.00", "ARCHIVED", "09:20")
         );
 
-        // Vòng lặp có state dedup rõ ràng theo thứ tự input.
+        // Loop with explicit input-ordered dedup state.
         Map<String, Event> seen = new LinkedHashMap<>();
         List<Decision> decisions = new ArrayList<>();
         for (RawEvent event : input) {
             decisions.add(decide(event, seen));
         }
 
-        // Đếm mỗi dòng đúng một terminal route.
+        // Count each row into exactly one terminal route.
         Map<Route, Long> perRoute = decisions.stream()
             .collect(Collectors.groupingBy(
                 Decision::route,
@@ -388,7 +388,7 @@ public class FilteringRoutingMetricsDemo {
                 Collectors.counting()
             ));
 
-        // Đếm reason code hữu hạn, phục vụ phân tích chất lượng.
+        // Count finite reason codes for quality analysis.
         Map<String, Long> perReason = decisions.stream()
             .collect(Collectors.groupingBy(
                 Decision::reason,
@@ -396,7 +396,7 @@ public class FilteringRoutingMetricsDemo {
                 Collectors.counting()
             ));
 
-        // Chỉ tính các nhánh thực sự được chấp nhận.
+        // Aggregate only genuinely accepted branches.
         Map<String, BigDecimal> totals = decisions.stream()
             .filter(d -> d.route() == Route.HIGH_VALUE
                       || d.route() == Route.STANDARD)
@@ -432,7 +432,7 @@ public class FilteringRoutingMetricsDemo {
 }
 ~~~
 
-Các dòng kết quả chính:
+Key output lines:
 
 ~~~text
 raw=15
@@ -440,49 +440,49 @@ routes={HIGH_VALUE=2, STANDARD=2, FILTERED=3, INVALID=6, DUPLICATE=1, TOO_LATE=1
 byProduct={SP1=249.99, SP2=180.00}
 ~~~
 
-Bản đồ reasons gồm 15 quyết định. Các lý do FILTER_PENDING, FILTER_CANCELLED, FILTER_FAILED có một dòng mỗi loại. INVALID có sáu dòng: hai lỗi số tiền, một thiếu trường, một mã sản phẩm không hợp lệ, một status không được hỗ trợ và một xung đột eventId. Hai nhánh ACCEPT_PAID có bốn dòng.
+The `reasons` map covers 15 decisions. `FILTER_PENDING`, `FILTER_CANCELLED`, and `FILTER_FAILED` have one row each. `INVALID` has six rows: two amount errors, one missing field, one invalid product ID, one unsupported status, and one `eventId` conflict. The two `ACCEPT_PAID` branches have four rows.
 
-### Vì sao code dùng vòng lặp rồi mới dùng Stream API?
+### Why Use a Loop First and the Stream API Afterward?
 
-Phân loại cần giữ trạng thái **seen theo eventId**. Vòng lặp tuần tự làm thứ tự đánh giá dedup rõ ràng. Sau khi mọi dòng đã được gắn Route và Reason, Stream API phù hợp để thực hiện **groupingBy, counting, map, filter và reducing** trên kết quả bất biến.
+Classification maintains **seen state by `eventId`**. A sequential loop makes deduplication evaluation order explicit. Once every row has been tagged with a Route and Reason, the Stream API fits **groupingBy, counting, map, filter, and reducing** cleanly over immutable decisions.
 
-Không nên tăng các bộ đếm có tác dụng phụ ngay trong một pipeline parallelStream rồi giả định mọi thứ sẽ chỉ chạy đúng một lần. Với hệ thống phân tán, việc đếm và lưu quyết định cần đồng bộ cùng checkpoint/commit hoặc có cơ chế tính lại từ quyết định đã ghi bền vững.
+Avoid incrementing side-effecting counters inside a `parallelStream` pipeline and assuming everything runs once. In distributed systems, counting and decision storage must synchronize with checkpoints/commits or be recomputable from durably persisted decisions.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-- CUTOFF là mốc tĩnh của bộ dữ liệu minh họa; trong hệ streaming, quá muộn thường được xác định bằng watermark, cấu hình allowed lateness và trạng thái cửa sổ tương ứng.
-- Set PRODUCTS là bảng tham chiếu nhỏ trong bộ nhớ; dữ liệu thực cần phiên bản danh mục và chính sách cho khóa chưa có/khóa xuất hiện muộn.
-- seen chỉ tồn tại trong một lần chạy Java; không có state bền vững giữa các lần restart và không có TTL. Nếu chạy lại toàn bộ batch, kết quả có thể tái tạo giống nhau, nhưng nếu đang streaming thì phải khôi phục trạng thái dedup phù hợp.
-- Quá trình parse fail-fast cho từng dòng được biến thành quyết định INVALID; code chưa lưu thực tế vào dead-letter storage hay ghi transactionally tới sink.
-- Bản ghi INVALID không được thêm vào seen vì quy tắc đặt **validate trước dedup**. Nếu gửi lại cùng payload invalid, mỗi lần sẽ được đếm INVALID, không thành DUPLICATE. Đây là một chính sách đo cụ thể cần ghi rõ cho người vận hành.
-- ReasonCode là chuỗi trong ví dụ để dễ đọc; hệ production nên quản lý bằng enum/bảng cấu hình có version và không cho phát sinh giá trị tự do.
-- Việc bắt lỗi chỉ áp dụng lỗi dữ liệu được dự kiến. Không bắt mọi RuntimeException rồi tự ghi INVALID; lỗi lập trình hoặc hạ tầng cần được xử lý ở đường lỗi hệ thống riêng.
+- `CUTOFF` is a static milestone for the illustrative dataset; in streaming systems, lateness is typically governed by watermarks, allowed lateness configuration, and corresponding window state.
+- `PRODUCTS` is a small in-memory reference set; real pipelines need catalog versioning and policies for missing or late-arriving keys.
+- `seen` exists only for a single Java run; there is no durable state across restarts and no TTL. Re-running the entire batch reproduces identical results, whereas streaming requires recovering appropriate dedup state.
+- Fail-fast parsing per row produces an `INVALID` decision; the code does not actually write to dead-letter storage or transactionally commit to sinks.
+- `INVALID` records are not added to `seen` because the rule runs **validate before dedup**. Resending the same invalid payload counts `INVALID` each time rather than `DUPLICATE`. This is a specific measurement policy that must be documented for operators.
+- `ReasonCode` uses strings here for readability; production systems should manage them via enums or versioned config tables without allowing arbitrary ad-hoc values.
+- Exception catching applies strictly to expected data errors. Never catch all `RuntimeException`s and mark them `INVALID`; programming or infrastructure errors require a separate system-error path.
 
-## 7. Bất biến đối soát số lượng và số tiền
+## 7. Count and Amount Reconciliation Invariants
 
-Với một **đầu vào cố định** và một pipeline phân loại **đúng một nhánh kết thúc mỗi bản ghi**, ta có:
+Given a **fixed input** and a pipeline assigning **exactly one terminal branch per record**, we have:
 
 \[
 N_{\mathrm{input}} = \sum_{r \in Routes}N_r
 \]
 
-Đối với ví dụ:
+For the example:
 
 \[
 15 = 2 + 2 + 3 + 6 + 1 + 1
 \]
 
-Đồng thời:
+At the same time:
 
 \[
 N_{\mathrm{input}} = \sum_{reason \in PrimaryReasons} N_{reason}
 \]
 
-Nếu mỗi dòng có đúng một primary reason. Nếu cho phép nhiều lý do phụ, **không** áp dụng đẳng thức này cho số lượng secondary findings.
+when every row has exactly one primary reason. When multiple secondary findings are permitted, **do not** apply this equality to secondary finding counts.
 
-### Bất biến theo công đoạn
+### Per-Stage Invariants
 
-Giả sử bước validate nhận 15 dòng và xác định 5 dòng invalid do schema/giá trị trước khi dedup. Ta có:
+Suppose validation receives 15 rows and flags 5 rows as invalid due to schema/value errors before deduplication:
 
 ~~~text
 validated_input = 15
@@ -490,7 +490,7 @@ invalid_at_parse_or_schema = 5
 valid_for_dedup = 10
 ~~~
 
-Trong 10 dòng parse thành công, có 1 replay và 1 conflict, còn 8 dòng mới để tiếp tục. Trong 8 dòng mới có 1 quá muộn, 3 filtered và 4 accepted.
+Among the 10 successfully parsed rows, there is 1 replay and 1 conflict, leaving 8 new rows to continue. Among those 8 new rows, 1 is too late, 3 are filtered, and 4 are accepted.
 
 ~~~text
 15 = 5 invalid at validation + 10 valid for dedup
@@ -499,11 +499,11 @@ Trong 10 dòng parse thành công, có 1 replay và 1 conflict, còn 8 dòng m�
 4  = 2 high value + 2 standard
 ~~~
 
-Lưu ý tổng terminal INVALID là **6** vì bao gồm 5 invalid ban đầu và 1 conflict từ bước dedup. Sơ đồ stage cho thấy **mỗi giai đoạn** vừa có đầu vào vừa có nhánh loại, tránh nhầm giữa tổng invalid của toàn pipeline và invalid tại riêng bước validate.
+Notice total terminal `INVALID` is **6** because it combines 5 initial invalid rows plus 1 conflict from deduplication. The stage flow makes clear that **each stage** has both inputs and dropout branches, preventing confusion between pipeline-wide invalid totals and validation-only invalid counts.
 
-### Bất biến tổng hợp
+### Aggregation Invariants
 
-Chỉ lấy các bản ghi được chấp nhận:
+Taking only accepted records:
 
 \[
 \sum_{product}\mathrm{paidAmount}(product)
@@ -511,76 +511,76 @@ Chỉ lấy các bản ghi được chấp nhận:
 \sum_{e:\,route(e)\in\{HIGH,STANDARD\}}\mathrm{amount}(e)
 \]
 
-Trong ví dụ:
+In the example:
 
 \[
-249{,}99 + 180{,}00 = 429{,}99\ \mathrm{USD}
+249{.}99 + 180{.}00 = 429{.}99\ \mathrm{USD}
 \]
 
-Nếu có nhiều currency, phải đối soát theo currency hoặc có hợp đồng tỷ giá rõ ràng. Một hệ thống có tiền hoàn lại, bản ghi chỉnh sửa hay nghiệp vụ thanh toán nhiều trạng thái sẽ cần công thức khác; không tự cộng mọi giá trị của các event mang trường amount.
+With multiple currencies, reconcile per currency or define an explicit FX contract. Systems with refunds, amendment records, or multi-state payments need different formulas; never blindly sum every event carrying an amount field.
 
-## 8. Định tuyến có fan-out: Một sự kiện được gửi tới nhiều nơi
+## 8. Fan-Out Routing: One Event Sent to Multiple Places
 
-Không phải luồng nào cũng có **một nơi nhận duy nhất**. Một sự kiện PAID có thể đi vào nhánh doanh thu, nhánh kiểm toán và nhánh phát cảnh báo. Khi đó:
+Not every flow has a **single destination**. A `PAID` event may go to the revenue branch, audit branch, and alerting branch:
 
 ~~~mermaid
 flowchart LR
-    A["PAID hợp lệ"] --> B["Revenue sink"]
+    A["Valid PAID"] --> B["Revenue sink"]
     A --> C["Audit sink"]
     A --> D["Notification sink"]
 ~~~
 
-Nếu một sự kiện được gửi ba nơi, **delivery attempts = 3** nhưng **source records = 1**. Có ít nhất hai bộ đếm khác nhau:
+If one event is sent to three targets, **delivery attempts = 3** while **source records = 1**. At least two distinct counter concepts exist:
 
-- **Terminal decision:** Sự kiện được chấp nhận hay bị loại khỏi nghiệp vụ, thường một kết quả logic.
-- **Destination delivery:** Sự kiện được gửi tới sink nào, bao nhiêu lần thử, số thành công và số thất bại.
+- **Terminal decision:** whether the event was accepted or excluded by business logic, typically one logical outcome.
+- **Destination delivery:** which sinks received the event, how many attempts, successes, and failures.
 
-Khi fan-out, công thức **số dòng nguồn = tổng số bản ghi từng sink** không còn đúng vì một dòng có thể được gửi nhiều nơi. Thay vào đó, đối soát một terminal decision per source row và theo dõi **từng cặp (eventId, destination)** để biết có nơi nhận nào thiếu dữ liệu.
+Under fan-out, **source rows = sum of records across sinks** no longer holds because a single row can go to multiple destinations. Instead, reconcile one terminal decision per source row and track **each `(eventId, destination)` pair** to spot any sink missing data.
 
-Ví dụ, quyết định ACCEPT_PAID_HIGH có thể tạo hai lệnh ghi revenue và audit. Nếu ghi revenue thành công còn audit thất bại, metric **accepted** vẫn có thể là 1; metric **delivered_audit** phải phản ánh thất bại hoặc retry theo đúng ranh giới commit đã định. Không ghi “đã giao tới tất cả nơi nhận” chỉ vì đã phân loại thành công.
+For instance, an `ACCEPT_PAID_HIGH` decision may emit two writes: revenue and audit. If revenue succeeds while audit fails, the **accepted** metric can remain 1, while **delivered_audit** must reflect the failure or retry per the defined commit boundary. Never record "delivered to all destinations" merely because classification succeeded.
 
-## 9. Lý do bị loại: Phải chọn cách lưu và chính sách xử lý
+## 9. Exclusion Reasons: Choosing Storage and Remediation Policies
 
-Không phải mọi bản ghi bị loại đều cần lưu nguyên payload mãi mãi. Nhưng nếu chỉ có counter, việc tái hiện một lỗi hiếm sẽ khó khăn.
+Not every excluded record needs its full raw payload stored forever. Yet with counters alone, reproducing a rare bug becomes difficult.
 
-Một kiến trúc thường chia thành:
+A common architecture divides outputs as follows:
 
-| Nhánh | Đầu ra | Thời gian lưu / hành động |
+| Branch | Output | Retention / Action |
 | --- | --- | --- |
-| ACCEPTED | Bảng giao dịch sạch, aggregate, topic tiếp theo | Theo hợp đồng nghiệp vụ |
-| FILTERED | Count + reason; log mẫu hoặc vùng lưu nếu cần audit | Theo yêu cầu truy vết |
-| INVALID | Quarantine hoặc dead-letter có cấu trúc | Cho phép kiểm tra và sửa nguồn |
-| DUPLICATE | Count + idempotency record/state | Theo cửa sổ dedup/replay |
-| TOO_LATE | Side output/correction queue | Theo chính sách late data/backfill |
-| CONFLICT | Luồng điều tra dữ liệu, cảnh báo | Không âm thầm chọn giá trị |
+| ACCEPTED | Clean transaction table, aggregates, next topic | Per business contract |
+| FILTERED | Count + reason; sample logs or storage if audit requires | Per traceability requirements |
+| INVALID | Structured quarantine or dead-letter store | Enables inspection and source fixes |
+| DUPLICATE | Count + idempotency record/state | Per dedup/replay window |
+| TOO_LATE | Side output / correction queue | Per late-data / backfill policy |
+| CONFLICT | Data investigation stream, alerts | Never silently pick a value |
 
-**Quarantine** nên giữ enough metadata để sửa lỗi, ví dụ nguồn, offset, reason, schemaVersion và tham chiếu payload. Phải hạn chế truy cập và tránh lưu trái phép thông tin nhạy cảm. Dead-letter là **cơ chế xử lý dữ liệu lỗi có quản lý**, không đơn giản là nơi đổ toàn bộ ngoại lệ của code.
+**Quarantine** should retain enough metadata to fix issues—source, offset, reason, `schemaVersion`, and payload reference. Restrict access and avoid unauthorized storage of sensitive data. A dead-letter store is a **managed error-data handling mechanism**, not simply a dumping ground for every code exception.
 
-Dữ liệu bị lọc đúng nghiệp vụ như PENDING thường không cần retry. Dữ liệu sai schema thường cần sửa dữ liệu hoặc đổi schema rồi **reprocess có kiểm soát**. Lỗi tạm thời của sink cần **retry/backoff** chứ không nên đổi reason thành INVALID_AMOUNT.
+Records legitimately excluded by business rules like `PENDING` usually do not need retries. Schema-invalid data usually needs data or schema fixes followed by **controlled reprocessing**. Transient sink errors need **retry/backoff** rather than renaming the reason to `INVALID_AMOUNT`.
 
-## 10. Chọn metric để quan sát chất lượng và luồng dữ liệu
+## 10. Choosing Metrics to Observe Data Quality and Flow
 
-Một hệ thống giám sát nên có bộ nhãn **nhỏ, hữu hạn** như service, stage, route, reason, ruleVersion hoặc sourceType nếu cardinality được kiểm soát.
+A monitoring setup should use a **small, bounded** label set such as `service`, `stage`, `route`, `reason`, `ruleVersion`, or `sourceType` with controlled cardinality.
 
-Ví dụ tên metric trung lập:
+Neutral example metric names:
 
-| Metric | Loại | Diễn giải |
+| Metric | Type | Interpretation |
 | --- | --- | --- |
-| records_received_total | Counter | Số lần/đơn vị đầu vào nhận theo contract metric |
-| records_classified_total{route,reason} | Counter | Số quyết định phân loại theo route/reason |
-| records_delivered_total{destination,result} | Counter | Số lần ghi thành công/thất bại hoặc logic delivery đã định nghĩa |
-| records_retry_total{destination} | Counter | Số lần thử lại |
-| records_inflight | Gauge | Số dòng đang xử lý/chờ |
-| quarantine_size | Gauge | Số bản ghi tồn trong vùng lỗi |
-| routing_latency_seconds | Histogram | Độ trễ từ nhận tới quyết định |
-| delivery_latency_seconds | Histogram | Độ trễ từ quyết định tới ghi thành công |
-| event_time_lag_seconds | Histogram/Gauge tùy cách đo | Mức trễ event time so với xử lý |
-| watermark_lag_seconds | Gauge | Độ trễ watermark theo luồng/phân vùng |
-| checkpoint_failure_total | Counter | Số checkpoint thất bại |
+| `records_received_total` | Counter | Input units/deliveries received per metric contract |
+| `records_classified_total{route,reason}` | Counter | Classification decisions by route/reason |
+| `records_delivered_total{destination,result}` | Counter | Write successes/failures or defined logical deliveries |
+| `records_retry_total{destination}` | Counter | Retry attempts |
+| `records_inflight` | Gauge | Rows currently processing/waiting |
+| `quarantine_size` | Gauge | Records currently backlogged in error storage |
+| `routing_latency_seconds` | Histogram | Latency from receipt to decision |
+| `delivery_latency_seconds` | Histogram | Latency from decision to durable write |
+| `event_time_lag_seconds` | Histogram/Gauge per setup | Lag of event time behind processing time |
+| `watermark_lag_seconds` | Gauge | Watermark lag per stream/partition |
+| `checkpoint_failure_total` | Counter | Failed checkpoints |
 
-**Counter** thường chỉ tăng trong tiến trình. Nếu worker restart, counter trong bộ nhớ có thể bắt đầu lại; hệ giám sát cần xử lý reset khi tính tốc độ. Đừng coi counter trong một tiến trình riêng lẻ là sổ cái dữ liệu đã commit.
+**Counters** typically increase only within a process. If a worker restarts, in-memory counters reset; monitoring systems handle resets when computing rates. Do not treat an individual process's in-memory counter as a committed data ledger.
 
-Ví dụ một truy vấn minh họa kiểu Prometheus cho **tỷ lệ dòng terminal INVALID** trong 5 phút:
+Illustrative Prometheus-style query for the **rate of terminal INVALID rows** over 5 minutes:
 
 ~~~promql
 sum(rate(records_classified_total{route="INVALID"}[5m]))
@@ -588,9 +588,9 @@ sum(rate(records_classified_total{route="INVALID"}[5m]))
 sum(rate(records_classified_total[5m]))
 ~~~
 
-Mẫu số ở đây là **tất cả terminal decisions** của cùng phạm vi, nơi mỗi dòng tạo đúng một lần ghi counter logic. Nếu metric bị tăng lại do replay hoặc có nhiều phiên bản quyết định cho cùng bản ghi, tỷ lệ là tỷ lệ **lần phân loại**, không phải tỷ lệ **sự kiện nguồn duy nhất**. Khi mẫu số không có sự kiện, cần xử lý việc không có tỷ lệ có nghĩa, tránh báo 0% như thể đã đo đủ dữ liệu.
+The denominator here is **all terminal decisions** in the same scope where each row records exactly one logical counter increment. If metrics increment again on replays or multiple decision versions for one record, the ratio reflects **classification attempts**, not **unique source events**. When the denominator has zero events, handle the undefined ratio cleanly rather than reporting 0% as if sufficient data were measured.
 
-Một truy vấn nhóm theo reason có thể giúp thấy lỗi nào tăng:
+Grouping by reason reveals which error is climbing:
 
 ~~~promql
 sum by (reason) (
@@ -598,39 +598,39 @@ sum by (reason) (
 )
 ~~~
 
-**Tuyệt đối tránh nhãn eventId, orderId, exceptionMessage tự do hoặc payload**, vì số lượng nhãn có thể tăng theo từng bản ghi. Nếu cần chi tiết theo sự kiện, dùng lưu trữ bản ghi có chính sách retention riêng.
+**Strictly avoid labels like `eventId`, `orderId`, free-form `exceptionMessage`, or payloads**, as label counts can grow per record. When event-level detail is required, use record storage with its own retention policy.
 
-## 11. Cảnh báo theo tỷ lệ, khối lượng và biến động
+## 11. Alerting on Rates, Volume, and Volatility
 
-Một tỷ lệ lỗi cao chưa đủ nếu lượng dữ liệu quá nhỏ. Ví dụ 1 lỗi trong 1 dòng nhận là 100%, nhưng chưa đủ bằng chứng hệ thống hỏng trên diện rộng. Tùy nghiệp vụ, cảnh báo có thể kết hợp:
+A high error percentage alone is inconclusive if volume is tiny. For example, 1 error in 1 received row is 100%, yet hardly proves widespread system failure. Depending on the business, alerts can combine:
 
-1. **Tỷ lệ lỗi:** invalid / total terminal decisions trong một cửa sổ giám sát đủ dài.
-2. **Số tuyệt đối:** Có ít nhất một số lượng lỗi đáng kể trong cùng khoảng.
-3. **Xu hướng:** So với baseline theo nguồn, phiên bản schema và giờ trong ngày.
-4. **Phân nhóm nguyên nhân:** Tỷ lệ INVALID_AMOUNT tăng sau bản cập nhật nguồn hay FILTER_PENDING tăng do hành vi người dùng?
-5. **Độ trễ và backlog:** Invalid thấp nhưng số sự kiện pending xử lý rất lớn có thể là dữ liệu **chưa được phân loại**, không phải dữ liệu sạch.
-6. **Delivery health:** 100% accepted nhưng nhiều bản ghi không vào sink là lỗi vận chuyển, không phải lỗi lọc.
+1. **Error rate:** `invalid / total terminal decisions` over a sufficiently long monitoring window.
+2. **Absolute volume:** at least a meaningful count of errors within the same interval.
+3. **Trend:** compare against baselines by source, schema version, and hour of day.
+4. **Reason breakdown:** did `INVALID_AMOUNT` surge after a producer deploy, or did `FILTER_PENDING` rise due to user behavior?
+5. **Latency and backlog:** low `invalid` alongside huge pending backlogs can mean data is **not yet classified**, not that data is clean.
+6. **Delivery health:** 100% accepted yet records missing from sinks indicates transport failure, not filtering failure.
 
-Khi giá trị thay đổi bất thường, điều tra theo thứ tự: nhận nguồn → parse → phân loại → xuất nhánh → ghi sink → publish. Một chỉ số rơi đột ngột có thể do **pipeline không nhận dữ liệu**, không phải do mọi dòng đều hợp lệ.
+When values shift unexpectedly, investigate in order: ingestion → parsing → classification → branching → sink writes → publish. A sudden drop in errors might mean **the pipeline stopped receiving data**, not that every row is suddenly valid.
 
-### Gợi ý một SLO có thể kiểm chứng
+### Suggesting a Testable SLO
 
-Ví dụ yêu cầu vận hành: “Với những lô đã chốt, ít nhất 99,9% dòng đầu vào có một terminal decision bền vững trong 5 phút; 100% dòng INVALID có reason hợp lệ; các dòng accepted phải được phản ánh trong sink hoặc có trạng thái delivery đang retry.”
+Example operational target: "For finalized batches, at least 99.9% of input rows obtain a durable terminal decision within 5 minutes; 100% of `INVALID` rows carry a valid reason; accepted rows are reflected in sinks or in an active delivery-retry state."
 
-Đây chỉ là ví dụ cách diễn đạt SLO. Ngưỡng 99,9% và 5 phút **không mặc định phù hợp** với mọi pipeline; phải được thống nhất theo yêu cầu kinh doanh và chi phí vận hành.
+This is merely an example of phrasing an SLO. The 99.9% and 5-minute numbers **do not suit every pipeline by default**; agree on targets based on business needs and operational cost.
 
-## 12. Batch: Đối soát từng lô và xử lý chạy lại
+## 12. Batch: Per-Batch Reconciliation and Rerun Handling
 
-Trong batch, một snapshot dữ liệu hữu hạn là cơ sở đối soát tốt. Thiết kế nên có:
+In batch, a finite data snapshot forms a solid basis for reconciliation. Design for:
 
-- **batchId và input fingerprint:** Số dòng, checksum/phiên bản file, ranh giới thời gian và dữ liệu tham chiếu.
-- **ruleVersion:** Các quy tắc validate/filter/route có thể thay đổi. Cùng input nhưng ruleVersion khác thì kết quả phân loại có thể khác.
-- **Bảng quyết định:** Một dòng cho mỗi bản ghi nguồn đã được phân loại, gồm source row key, route, reason, policy version.
-- **Bảng tổng hợp:** Count theo batchId/route/reason; có thể tính lại bằng SQL/Stream API từ bảng quyết định.
-- **Publish gate:** Chỉ đánh dấu batch hoàn tất khi đối soát số dòng và đầu ra sink đạt yêu cầu.
-- **Idempotent rerun:** Dùng replace/upsert theo batchId + source row key hoặc ghi phiên bản mới rồi chuyển con trỏ publish atomically.
+- **`batchId` and input fingerprint:** row count, file checksum/version, time bounds, and reference data.
+- **`ruleVersion`:** validation/filter/routing rules evolve. Same input with different `ruleVersion` can yield different classifications.
+- **Decision table:** one row per classified source record containing source row key, route, reason, policy version.
+- **Summary table:** counts by `batchId`/route/reason; recomputable via SQL/Stream API from the decision table.
+- **Publish gate:** mark batch complete only when row counts and sink outputs reconcile.
+- **Idempotent rerun:** replace/upsert by `batchId + source row key`, or write a new version and swap the publish pointer atomically.
 
-Một cách lưu kết quả:
+One way to store decisions:
 
 ~~~text
 batch_id | source_row_key | event_id | route       | reason
@@ -640,11 +640,11 @@ B-001    | row-0007       | E02      | DUPLICATE   | DUPLICATE_REPLAY
 ...
 ~~~
 
-**source_row_key** khác eventId: bản phát lại eventId vẫn là một **dòng vật lý riêng** của lô, có thể được ghi nhận là DUPLICATE. Nếu chỉ dùng eventId làm khóa của bảng quyết định, dòng replay có thể ghi đè dòng accepted và làm mất khả năng đối soát số dòng nguồn.
+**`source_row_key` differs from `eventId`**: a replayed `eventId` is still a **distinct physical row** in the batch and may be recorded as `DUPLICATE`. Using only `eventId` as the decision table's primary key would let the replay row overwrite the accepted row and break source row-count reconciliation.
 
-Trường hợp cùng batch bị chạy lại, không được **append thêm 15 quyết định** mỗi lần mà vẫn công bố raw=15. Hãy phân biệt lần thực thi của job với dataset version đã publish, và không nhân đôi tổng đếm logic.
+If the same batch is re-run, never **append 15 more decisions** each run while still claiming `raw=15`. Separate job execution attempts from the published dataset version, and never double-count logical totals.
 
-### Một truy vấn SQL đối soát
+### A Reconciliation SQL Query
 
 ~~~sql
 SELECT batch_id, route, reason, COUNT(*) AS decision_count
@@ -654,7 +654,7 @@ GROUP BY batch_id, route, reason
 ORDER BY route, reason;
 ~~~
 
-Đối soát tổng số dòng đã phân loại với metadata nguồn ở cùng batchId:
+Reconcile total classified rows against source metadata for the same `batchId`:
 
 ~~~sql
 SELECT COUNT(*) AS terminal_decisions
@@ -662,34 +662,34 @@ FROM classified_records
 WHERE batch_id = :batch_id;
 ~~~
 
-Chỉ so số đếm này với **số dòng đầu vào thuộc cùng phạm vi**, sau khi đảm bảo bảng quyết định chứa đúng một dòng cho mỗi source row key trong phiên bản đã công bố.
+Compare this count strictly against **input rows within the exact same scope**, after confirming the decision table holds exactly one row per `source_row_key` in the published version.
 
-## 13. Streaming: Watermark, sự kiện đến muộn và đếm theo cửa sổ
+## 13. Streaming: Watermarks, Late Events, and Windowed Counting
 
-Trong streaming, dữ liệu không có điểm kết thúc tự nhiên. Một sự kiện có thể được xử lý tại thời điểm khác với event time. Các loại cửa sổ phải được phân biệt:
+In streaming, data has no natural end. An event can be processed at a different time from its event time. Distinguish window types:
 
-| Cửa sổ | Dùng thời gian nào? | Mục tiêu |
+| Window | Time Used | Goal |
 | --- | --- | --- |
-| Cửa sổ metric vận hành | Thường processing/observation time | Biết lỗi đang xảy ra ngay lúc này |
-| Cửa sổ nghiệp vụ | Event time | Đếm/tổng theo thời điểm sự kiện phát sinh |
-| Cửa sổ publish/cutoff | Theo watermark và policy | Xác định provisional/final |
-| Cửa sổ dedup/state TTL | Theo bảo đảm của hệ xử lý | Chống replay trong phạm vi cần thiết |
+| Operational metric window | Usually processing/observation time | Know errors happening right now |
+| Business window | Event time | Count/sum by when events occurred |
+| Publish/cutoff window | Watermark and policy | Determine provisional vs. final |
+| Dedup/state TTL window | Per processing guarantees | Guard against replays within needed horizon |
 
-Ví dụ E07 có event time **08:59**, tới khi báo cáo đã chốt dữ liệu trước 09:00. Nếu hợp đồng không cho nhận thêm dữ liệu trước cutoff, E07 đi TOO_LATE. Nhưng trong engine streaming thực tế, watermark là tín hiệu tiến độ event time theo phân vùng và cấu hình, **không tự đồng nghĩa** với cutoff cố định ở ví dụ Java. Cần xác định allowed lateness, việc chốt cửa sổ và chính sách correction.
+For example, E07 has event time **08:59**, arriving after the report finalized data before 09:00. If the contract forbids late additions before cutoff, E07 goes to `TOO_LATE`. Yet in real streaming engines, a watermark signals event-time progress per partition and configuration—it is **not automatically identical** to the fixed cutoff in the Java example. Define allowed lateness, window finalization, and correction policies.
 
-### Điều gì xảy ra khi kết quả bị cập nhật?
+### What Happens When Results Are Updated?
 
-Giả sử lúc 09:05 báo cáo cửa sổ 09:00–09:05 đã phát ACCEPTED=120. Tới 09:07 nhận một sự kiện thuộc cửa sổ ấy. Nếu hệ thống cho phép cập nhật:
+Suppose at 09:05 the `[09:00, 09:05)` window emits `ACCEPTED=120`. At 09:07 an event belonging to that window arrives. If the system allows updates:
 
-- Có thể phát kết quả mới ACCEPTED=121 cùng windowId và revision.
-- Có thể phát một **delta +1** và consumer áp dụng đúng một lần.
-- Có thể gửi sự kiện muộn vào một correction queue rồi chạy lại batch.
+- Emit a new result `ACCEPTED=121` with `windowId` and revision.
+- Emit a **`+1` delta** applied exactly once by the consumer.
+- Send late events to a correction queue and re-run a batch.
 
-Không tăng lại counter terminal của cùng một nguồn khi chỉ đang **tái xuất bản revision** của aggregate; nếu cần đếm lượt publish, dùng metric publish_attempt riêng. Nếu late event được xử lý lần đầu, phải rõ việc nó được phân loại vào ACCEPTED của một window được mở lại hay vào TOO_LATE của báo cáo đã chốt.
+Do not re-increment terminal counters for the same source record merely when **republishing an aggregate revision**; use a separate `publish_attempt` metric if counting publishes. If a late event is processed for the first time, clarify whether it counts as `ACCEPTED` in a reopened window or `TOO_LATE` for a finalized report.
 
-### State và độ bền của bộ đếm
+### State and Counter Durability
 
-Một streaming processor có thể cần state:
+A streaming processor may need state:
 
 ~~~text
 Key: (source, eventId)
@@ -699,127 +699,127 @@ Key: (windowId, route, reason)
 Value: committedCount, lastUpdatedVersion
 ~~~
 
-Cần thiết kế TTL theo khoảng replay và allowed lateness. Nếu dedup state hết hạn trước khi sự kiện cũ được gửi lại, bản replay có thể bị coi là mới. Với delta count, điều này làm số lượng sai; với kết quả materialized dạng upsert, version/key có thể giúp hạn chế tác động nhưng cần chứng minh end-to-end.
+Size TTLs to cover replay horizons and allowed lateness. If dedup state expires before an older event is replayed, the replay can look new. For delta counts, that corrupts counts; for materialized upsert outputs, versioning/keys can limit impact yet still require end-to-end verification.
 
-## 14. Phân tán và lỗi: Số đếm có thể bị nhân đôi như thế nào?
+## 14. Distributed Processing and Failures: How Can Counts Be Double-Counted?
 
-Khi chạy nhiều worker, một bản ghi có thể:
+When running multiple workers, a record can:
 
-1. Được đọc ở worker A.
-2. Được phân loại và worker A tăng một counter trong bộ nhớ.
-3. Được ghi ra sink hoặc chưa ghi xong.
-4. Worker A crash trước khi xác nhận offset.
-5. Worker B nhận lại bản ghi sau rebalance.
+1. Be read by worker A.
+2. Be classified and have worker A increment an in-memory counter.
+3. Be written to the sink, or partially written.
+4. Worker A crashes before acknowledging the offset.
+5. Worker B re-reads the record after rebalance.
 
-Nếu worker B tăng lại counter, tổng metric theo **attempt** là 2. Nếu ta báo đây là **số sự kiện duy nhất đã commit** thì sai. Phải quyết định các counters thuộc nhóm nào:
+If worker B increments the counter again, total metrics by **attempt** equal 2. Reporting that as **committed unique events** is wrong. Separate counters into categories:
 
-- **Diagnostic processing counters**: cho phép phản ánh cả retry; hữu ích theo dõi vận hành và không nhất thiết đối soát được với dữ liệu nguồn.
-- **Logical committed counts**: phải có cách duy trì đúng một quyết định bền vững theo source row/event key và version; có thể tính lại từ bảng quyết định, state transactional hoặc sink upsert.
-- **Sink delivery counters**: phản ánh thành công theo ranh giới commit của sink, tách khỏi việc phân loại.
+- **Diagnostic processing counters:** allowed to reflect retries; helpful for operations and not expected to reconcile 1:1 with source data.
+- **Logical committed counts:** must maintain exactly one durable decision per source row/event key and version; recomputable from a decision table, transactional state, or sink upserts.
+- **Sink delivery counters:** reflect success per sink commit boundaries, separate from classification.
 
-Bật checkpoint **không tự bảo đảm** exactly-once end-to-end khi sink bên ngoài không phối hợp giao dịch/idempotency. Với dữ liệu phân tán, cần cùng bộ ruleVersion, schema, danh mục tham chiếu và ranh giới thời gian để các worker quyết định nhất quán.
+Enabling checkpoints **does not automatically guarantee** end-to-end exactly-once when external sinks lack transactional/idempotent coordination. In distributed processing, enforce uniform `ruleVersion`, schemas, reference catalogs, and time boundaries so workers decide consistently.
 
-### Phân vùng, backpressure và chậm nhánh phụ
+### Partitioning, Backpressure, and Slow Side Branches
 
-- Dedup theo eventId có thể cần partition theo eventId hoặc state store chia sẻ phù hợp.
-- Aggregate theo productId có thể cần shuffle sau bước dedup; số đếm theo route/reason có thể gộp partial counts theo khóa.
-- Nếu nhánh quarantine chậm hơn nhánh accepted, không được chỉ nhìn throughput accepted rồi tuyên bố toàn pipeline khỏe.
-- Buffer vô hạn cho invalid messages có thể làm đầy RAM khi nguồn lỗi hàng loạt; dùng backpressure, queue hữu hạn và chính sách lỗi rõ ràng.
-- Nếu một nhánh sink ngừng hoạt động, cần quyết định **chặn toàn pipeline, retry độc lập hay ghi vào vùng tạm bền vững**. Quyết định này ảnh hưởng đến khả năng chứng minh không mất dữ liệu.
-- Nếu count của từng worker được cộng, cần phân biệt số đo trong một khoảng có retry với trạng thái đã commit; metric tổng từ nhiều worker không thay thế đối soát theo source keys.
+- Dedup by `eventId` may require partitioning by `eventId` or using a suitable shared state store.
+- Aggregating by `productId` may require shuffling after deduplication; route/reason counts can merge partial counts by key.
+- If quarantine is slower than accepted, never look solely at accepted throughput and declare the whole pipeline healthy.
+- Unbounded buffers for invalid messages can exhaust RAM during mass source errors; use backpressure, bounded queues, and clear error policies.
+- If one sink branch goes down, decide whether to **block the entire pipeline, retry independently, or spill to durable staging**. That choice affects provable zero-loss guarantees.
+- When summing per-worker counts, distinguish interval metrics with retries from committed state; summed worker metrics never replace reconciliation against source keys.
 
-## 15. Kiểm thử tính đúng của thống kê định tuyến
+## 15. Testing Routing Statistics Accuracy
 
-Một bộ kiểm thử cần kiểm tra **số lượng, lý do, dữ liệu đầu ra và phục hồi**.
+A test suite should verify **counts, reasons, output records, and recovery**.
 
-| Kiểm thử | Kết quả cần có |
+| Test | Required Result |
 | --- | --- |
-| Fixture 15 dòng | Tổng terminal = 15 |
-| HIGH_VALUE/ STANDARD | 2 / 2, ngưỡng 100.00 thuộc HIGH_VALUE |
-| FILTERED | 3, mỗi trạng thái PENDING/CANCELLED/FAILED có một reason |
-| INVALID | 6, có cả lỗi schema/giá trị và CONFLICT_EVENT_ID |
-| DUPLICATE | 1, E02 replay không vào doanh thu |
-| TOO_LATE | 1, E07 trước cutoff |
-| Lọc trạng thái | PENDING hợp lệ không bị gắn nhãn invalid |
-| Không có productId | INVALID_MISSING_FIELD |
-| Số tiền “abc” hoặc 0 | INVALID_AMOUNT_FORMAT hoặc INVALID_AMOUNT_RANGE |
-| Mã sản phẩm lạ | INVALID_PRODUCT |
-| Giá trị status ngoài tập cho phép | INVALID_STATUS |
-| Xung đột eventId | Không âm thầm giữ bản 90.00 làm doanh thu |
-| Đối soát tổng tiền | SP1=249.99, SP2=180.00; tổng=429.99 USD |
-| Đảo thứ tự hai khoản thuộc các product khác nhau | Phân nhóm không đổi |
-| Đảo thứ tự bản cùng eventId nhưng payload khác | Có thể thay đổi bản được giữ; phải phát hiện xung đột |
-| Gửi replay sau restart | Kết quả logic không cộng lặp khi khôi phục state đúng |
-| Vi phạm quota/backpressure | Không mất bản ghi âm thầm; ghi nhận backlog/failure |
-| Nhánh quarantine bị lỗi | Có trạng thái retry/delivery failure, không báo đã giao |
-| Fan-out accepted + audit | Đếm một source decision, nhiều delivery riêng |
-| Reprocess bằng ruleVersion mới | Báo cáo mới có version, không trộn vào số đếm cũ |
+| 15-row fixture | Total terminal = 15 |
+| HIGH_VALUE / STANDARD | 2 / 2; threshold 100.00 lands in HIGH_VALUE |
+| FILTERED | 3; one reason each for PENDING/CANCELLED/FAILED |
+| INVALID | 6; includes both schema/value errors and `CONFLICT_EVENT_ID` |
+| DUPLICATE | 1; E02 replay excluded from revenue |
+| TOO_LATE | 1; E07 before cutoff |
+| Status filtering | Valid PENDING is not labeled invalid |
+| Missing `productId` | `INVALID_MISSING_FIELD` |
+| Amount `"abc"` or `0` | `INVALID_AMOUNT_FORMAT` or `INVALID_AMOUNT_RANGE` |
+| Unknown product ID | `INVALID_PRODUCT` |
+| Out-of-set status value | `INVALID_STATUS` |
+| `eventId` conflict | Does not silently keep 90.00 in revenue |
+| Amount total reconciliation | SP1=249.99, SP2=180.00; total=429.99 USD |
+| Swap order of two amounts for different products | Grouping stays identical |
+| Swap order of same `eventId` with different payloads | May change which record is kept; must detect conflict |
+| Replay after restart | Logical results not double-counted when state recovers properly |
+| Quota/backpressure violation | No silent record loss; backlog/failure recorded |
+| Quarantine branch failure | Shows retry/delivery failure state; does not report delivered |
+| Fan-out accepted + audit | One source decision counted; multiple separate deliveries |
+| Reprocess with new `ruleVersion` | New report carries version; never mixes into old counts |
 
-**Lưu ý về tính xác định:** Với cùng eventId nhưng hai payload khác nhau, ví dụ code giữ nội dung gặp đầu tiên rồi đánh dấu bản tiếp theo là conflict. Nếu đảo thứ tự hai payload, bộ dữ liệu có thể được phân loại accepted khác nhau trước khi phát hiện conflict. Khi xung đột có ảnh hưởng nghiệp vụ, hệ production nên **cách ly toàn bộ khóa mâu thuẫn hoặc dùng phiên bản nghiệp vụ có quy tắc ưu tiên đáng tin cậy**, thay vì dựa vào thứ tự đến. Bộ đếm conflict vẫn phải được giữ đầy đủ để điều tra.
+**Note on determinism:** With identical `eventId` and two different payloads, the example keeps the first seen content and marks the second as conflict. Reversing arrival order changes which record gets accepted before conflict detection. When conflicts matter to the business, production systems should **quarantine the entire conflicting key or use reliable business versioning precedence**, rather than relying on arrival order. Conflict counters must still be preserved for investigation.
 
-### Kiểm chứng bằng hai tầng
+### Two-Layer Verification
 
-**Tầng quyết định:** Cứ mỗi source row key thuộc một batch/snapshot có đúng một route và primary reason. Tổng route = số dòng; reason hợp lệ và có thể tra cứu bản ghi nguồn.
+**Decision layer:** Every source row key in a batch/snapshot receives exactly one route and primary reason. Route sum equals row count; reasons are valid and traceable to source records.
 
-**Tầng giao hàng:** Mỗi quyết định được gửi tới những sink nào theo policy; mỗi sink có kết quả thành công/chưa thành công theo khóa có thể idempotent. Không công bố dữ liệu chốt nếu đường ghi bắt buộc vẫn thiếu dữ liệu.
+**Delivery layer:** Each decision goes to its policy-defined sinks; each sink tracks success/failure under idempotent keys. Do not publish finalized figures while required write paths remain incomplete.
 
-Hai tầng này giúp phân biệt **lỗi quy tắc lọc** với **lỗi vận chuyển hoặc ghi dữ liệu**.
+These two layers separate **filtering-rule bugs** from **transport or storage bugs**.
 
-## 16. Bài thực hành tăng dần
+## 16. Progressive Practice Exercises
 
-### Bài 1 — Phân loại bằng tay
+### Exercise 1 — Classify by Hand
 
-Lấy bảng 15 dòng, tự ghi route và reasonCode. Tính số dòng theo route, số dòng theo từng reason và tổng tiền hai nhánh chấp nhận.
+Take the 15-row table and manually assign route and `reasonCode`. Count rows by route, rows by reason, and total amount across the two accepted branches.
 
-**Đạt khi:** Tổng terminal = 15, tổng tiền 429.99 USD; có thể giải thích vì sao E02 xuất hiện ba lần nhưng chỉ một bản đóng góp tiền.
+**Done when:** Terminal total = 15, amount total = 429.99 USD; you can explain why E02 appears three times yet contributes only once to revenue.
 
-### Bài 2 — Xây Java router có kiểm chứng
+### Exercise 2 — Build a Verifiable Java Router
 
-Cài mã phần 6, mở rộng để in mọi reason và xuất danh sách quarantine. Thêm một dòng thiếu timestamp và một dòng PAID đúng ngưỡng 100.00. Đổi thứ tự validation nếu muốn quan sát sự khác biệt của primary reason.
+Implement section 6's code, extend it to print all reasons and export the quarantine list. Add one row missing timestamp and one PAID row right at threshold 100.00. Reorder validation checks if desired to observe how primary reasons change.
 
-**Đạt khi:** Mỗi dòng có đúng một quyết định; bảng tổng route/reason và từng dòng cùng nhất quán.
+**Done when:** Every row has exactly one decision; route/reason summary tables stay consistent with individual row decisions.
 
-### Bài 3 — Tách primary reason và secondary findings
+### Exercise 3 — Separate Primary Reason and Secondary Findings
 
-Cho một bản ghi đồng thời thiếu productId và amount sai. Thu thập danh sách secondary findings nhưng vẫn chọn một primary reason. Báo cáo riêng hai số đo.
+Create a record missing `productId` while also having an invalid amount. Collect secondary findings yet pick a single primary reason. Report the two counts separately.
 
-**Đạt khi:** Số primary decisions vẫn bằng số nguồn; tổng findings có thể lớn hơn và được ghi nhãn đúng.
+**Done when:** Primary decision count still equals source count; total findings can be larger and are properly labeled.
 
-### Bài 4 — Định tuyến fan-out
+### Exercise 4 — Fan-Out Routing
 
-Cho mỗi khoản HIGH_VALUE đi tới revenue sink và audit sink, khoản STANDARD chỉ tới revenue sink. Mô phỏng audit thất bại một lần rồi retry. Ghi rõ số quyết định logical và số lần delivery attempt.
+Send every `HIGH_VALUE` transaction to both a revenue sink and an audit sink, and `STANDARD` transactions only to the revenue sink. Simulate audit failing once and retrying. Record logical decision count vs. delivery attempt count.
 
-**Đạt khi:** Không tăng source count khi phát tới nhiều sink; có thể đối soát từng destination và nhận biết audit đang thiếu.
+**Done when:** Source counts do not inflate across multiple sinks; each destination reconciles independently and missing audits are visible.
 
-### Bài 5 — Streaming, sự kiện đến muộn và state
+### Exercise 5 — Streaming, Late Events, and State
 
-Chia các sự kiện theo event time vào cửa sổ 5 phút. Thêm watermark, allowed lateness và một sự kiện tới sau khi đã phát bản provisional. Thử gửi lại E02 sau restart và cho dedup state tồn tại qua checkpoint.
+Bucket events by event time into 5-minute windows. Add watermarks, allowed lateness, and an event arriving after provisional emission. Replay E02 after a restart with dedup state persisted across checkpoints.
 
-**Đạt khi:** Biết sự kiện nào được thêm vào một window, sự kiện nào vào TOO_LATE, số đếm nào đo attempt và số đếm nào phản ánh quyết định đã commit.
+**Done when:** You can identify which events enter a window vs. `TOO_LATE`, which counters measure attempts, and which reflect committed decisions.
 
-### Bài 6 — Benchmark và lỗi phân tán
+### Exercise 6 — Benchmark and Distributed Failures
 
-Chia nguồn thành nhiều partition, tăng tốc độ nhận để sink chậm, gây crash sau khi ghi quyết định trước khi xác nhận offset. Thiết kế idempotent keys, checkpoint/replay và backpressure; đối chiếu với bản batch chuẩn.
+Partition the source across multiple partitions, raise ingestion rate to slow down sinks, and crash after writing decisions before committing offsets. Design idempotent keys, checkpoints/replays, and backpressure; compare against the reference batch run.
 
-**Đạt khi:** Tổng committed decisions theo snapshot vẫn đúng, lỗi sink có số đo riêng, không mất hoặc đếm lặp dữ liệu nghiệp vụ.
+**Done when:** Committed snapshot decision counts match the baseline, sink errors have dedicated metrics, and zero business data is lost or double-counted.
 
-## 17. Checklist đưa vào vận hành
+## 17. Production Readiness Checklist
 
-- [ ] Phân biệt stage counter, terminal decision, attempt và delivery metric.
-- [ ] Mỗi terminal route có ý nghĩa rõ; mọi dòng vào một route hoặc fan-out có hợp đồng riêng.
-- [ ] Có tập reasonCode hữu hạn, có phiên bản và quy tắc ưu tiên lý do chính.
-- [ ] Lọc nghiệp vụ khác invalid data; duplicate khác conflict; quá muộn khác lỗi timestamp.
-- [ ] Ghi đủ metadata nguồn, ruleVersion, batchId/cutoff và khả năng truy vết.
-- [ ] Quarantine/dead-letter có giới hạn truy cập, retention và cách reprocess.
-- [ ] Số terminal theo route, reason đối soát được với snapshot đầu vào.
-- [ ] Bộ đếm accepted không thay thế số bản ghi đã ghi thành công vào sink.
-- [ ] Tỷ lệ lỗi có mẫu số, khoảng thời gian và ngưỡng khối lượng rõ ràng.
-- [ ] Metrics không dùng eventId hoặc payload làm nhãn có cardinality cao.
-- [ ] Batch retry/upsert không tạo thêm logical decisions.
-- [ ] Streaming định nghĩa event time, watermark, allowed lateness, window và TTL.
-- [ ] State dedup, checkpoint, offset và sink bảo toàn tính nhất quán sau restart.
-- [ ] Từng nhánh chậm có backpressure, hàng đợi hữu hạn và số đo delivery lag.
-- [ ] Phân tán theo khóa phù hợp; bộ đếm từng worker được gộp theo đúng semantics.
-- [ ] Có kiểm thử replay, xung đột, dữ liệu sai, quá muộn, fan-out và sink thất bại.
+- [ ] Distinguished stage counters, terminal decisions, attempts, and delivery metrics.
+- [ ] Every terminal route has clear semantics; every row enters one route or follows an explicit fan-out contract.
+- [ ] Have a finite, versioned `reasonCode` set and primary-reason precedence rules.
+- [ ] Business filtering differs from invalid data; duplicates differ from conflicts; too-late differs from timestamp errors.
+- [ ] Recorded sufficient source metadata, `ruleVersion`, `batchId`/cutoff, and traceability.
+- [ ] Quarantine/dead-letter storage has access controls, retention, and reprocessing paths.
+- [ ] Terminal counts by route and reason reconcile with the input snapshot.
+- [ ] Accepted counters do not substitute for successful sink-write counts.
+- [ ] Error rates specify denominator, time interval, and volume thresholds.
+- [ ] Metrics avoid `eventId` or payloads as high-cardinality labels.
+- [ ] Batch retries/upserts do not create extra logical decisions.
+- [ ] Streaming defines event time, watermarks, allowed lateness, windows, and TTLs.
+- [ ] Dedup state, checkpoints, offsets, and sinks stay consistent across restarts.
+- [ ] Slow branches have backpressure, bounded queues, and delivery lag metrics.
+- [ ] Distributed partitioning matches keys; per-worker counters aggregate with matching semantics.
+- [ ] Tested replays, conflicts, invalid data, late events, fan-out, and sink failures.
 
-**Điểm cốt lõi:** Đo số lượng và lý do dữ liệu bị loại ở mỗi nhánh là một phần của **hợp đồng xử lý**, không chỉ là bổ sung log cho đẹp. Khi mọi bản ghi có quyết định rõ ràng, reasonCode ổn định, số đếm có mẫu số xác định và đầu ra được đối soát, pipeline DATA_PROCESSING có thể chứng minh bước lọc, định tuyến, chuẩn hóa, join và tổng hợp hoạt động đúng. Những nguyên tắc ấy phải được giữ nguyên khi chuyển từ Java Collections/Stream API sang batch, streaming hoặc xử lý phân tán có trạng thái và phục hồi.
+**Core takeaway:** Measuring counts and reasons for dropped data at every branch is part of the **processing contract**, not mere decorative logging. When every record has an explicit decision, stable `reasonCode`, well-defined count denominators, and reconciled outputs, a DATA_PROCESSING pipeline can prove its filtering, routing, normalization, joining, and aggregation steps work correctly. Those principles must hold when moving from Java Collections/Stream API to batch, streaming, or stateful, recoverable distributed processing.

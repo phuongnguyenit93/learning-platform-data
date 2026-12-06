@@ -1,151 +1,151 @@
-# Lỗi ở cấp channel khác lỗi ở cấp connection như thế nào
+# How Channel-Level Errors Differ from Connection-Level Errors
 
-Trong RabbitMQ, ứng dụng Java hoặc Spring AMQP kết nối đến broker để publish message vào **exchange**, định tuyến qua **binding** đến **queue**, rồi consume và xác nhận xử lý. Cùng là tình huống “RabbitMQ báo lỗi”, nhưng broker có thể đóng **một AMQP channel** hoặc **cả AMQP connection**. Hai trường hợp này có phạm vi ảnh hưởng, nguyên nhân và cách khôi phục khác nhau rõ rệt.
+In RabbitMQ, a Java or Spring AMQP application connects to the broker to publish messages to an **exchange**, route them via **bindings** to **queues**, and then consume and acknowledge processing. Under the same umbrella of "RabbitMQ returned an error," the broker might close **a single AMQP channel** or **the entire AMQP connection**. These two cases differ sharply in blast radius, root causes, and recovery steps.
 
-Bài học nằm trong chương **Kết nối và channel** của hệ thống nhắn tin bất đồng bộ RabbitMQ. Sau bài này, bạn có thể nhận biết lỗi từ `channel.close`, `connection.close` hoặc việc mất TCP/TLS; xử lý lỗi hợp lý trong RabbitMQ Java Client và Spring AMQP; đồng thời đánh giá ảnh hưởng lên publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue và vận hành cluster.
+This lesson belongs to the **Connections and Channels** chapter for RabbitMQ asynchronous messaging systems. After this lesson, you will be able to recognize errors from `channel.close`, `connection.close`, or TCP/TLS drops; handle errors appropriately in the RabbitMQ Java Client and Spring AMQP; and evaluate impacts on publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, and cluster operations.
 
-## 1. Connection và channel là hai cấp khác nhau
+## 1. Connection and Channel Are Two Distinct Levels
 
-Trong **AMQP 0-9-1**, một **connection** là phiên giao thức chạy trên một kết nối mạng, thường qua TCP hoặc TLS. Sau khi xác thực và chọn virtual host (*vhost*), ứng dụng có thể mở nhiều **channel** logic trên cùng connection. Mỗi channel mang lệnh publish, consume, declare, ack và trạng thái riêng như delivery tag hoặc publisher confirm sequence number.
+In **AMQP 0-9-1**, a **connection** is a protocol session running over a network link, typically TCP or TLS. After authenticating and selecting a virtual host (*vhost*), the application can open multiple logical **channels** on the same connection. Each channel carries commands for publishing, consuming, declaring, and acking, along with its own state such as delivery tags and publisher confirm sequence numbers.
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Java / Spring AMQP"] --> TCP["TCP/TLS connection tới RabbitMQ node"]
-    TCP --> AMQP["AMQP connection: xác thực, vhost, heartbeat"]
+    APP["Java / Spring AMQP Application"] --> TCP["TCP/TLS connection to RabbitMQ node"]
+    TCP --> AMQP["AMQP connection: auth, vhost, heartbeat"]
     AMQP --> CH1["Channel 1: publish"]
     AMQP --> CH2["Channel 2: consume"]
-    AMQP --> CH3["Channel 3: khai báo topology"]
-    CH1 --> BROKER["Exchange / queue / delivery phía broker"]
+    AMQP --> CH3["Channel 3: declare topology"]
+    CH1 --> BROKER["Broker-side exchange / queue / delivery"]
     CH2 --> BROKER
     CH3 --> BROKER
 ```
 
-| Đặc điểm | Connection | Channel |
+| Characteristic | Connection | Channel |
 | --- | --- | --- |
-| Đơn vị | Phiên AMQP gắn với socket mạng | Kênh logic *multiplexed* trong connection |
-| Trạng thái | Xác thực, vhost, heartbeat, thương lượng thông số giao thức | Lệnh AMQP, consumer, delivery tag, publisher confirm của channel |
-| Chi phí | Tương đối lớn: socket, TLS, xác thực và trạng thái kết nối | Nhẹ hơn; vẫn tốn tài nguyên broker và client |
-| Lệnh đóng trong giao thức | `connection.close` / `connection.close-ok` | `channel.close` / `channel.close-ok` |
-| Khi bị đóng do lỗi | Tất cả channel và consumer phụ thuộc connection không còn dùng được | Chỉ channel đó bị đóng; channel khác có thể tiếp tục nếu connection còn khỏe |
-| Khả năng dùng lại | Connection đã đóng cần kết nối mới hoặc cơ chế recovery của client | Channel đã đóng cần tạo channel mới sau khi sửa nguyên nhân |
+| Unit | AMQP session bound to a network socket | Logical stream *multiplexed* inside a connection |
+| State | Authentication, vhost, heartbeat, protocol parameter negotiation | AMQP commands, consumers, delivery tags, channel publisher confirms |
+| Cost | Relatively high: socket, TLS, authentication, and connection state | Lighter; still consumes broker and client resources |
+| Protocol close command | `connection.close` / `connection.close-ok` | `channel.close` / `channel.close-ok` |
+| When closed by error | All channels and consumers depending on the connection become unusable | Only that channel closes; other channels can continue if the connection is healthy |
+| Reusability | Closed connection requires a new connection or client recovery mechanism | Closed channel requires creating a new channel after fixing the cause |
 
-**Nguyên tắc:** channel thuộc về connection. Khi connection mất, mọi channel của nó mất theo. Khi một channel hỏng, connection thường vẫn sống và các channel khác không mặc nhiên hỏng. Tuy nhiên, lỗi channel lặp lại trên nhiều channel có thể vẫn làm ứng dụng ngừng hoạt động về mặt nghiệp vụ.
+**Principle:** channels belong to a connection. When the connection drops, all its channels drop with it. When one channel fails, the connection usually stays alive and other channels do not automatically fail. However, repeated channel failures across many channels can still halt the application functionally.
 
-Ví dụ, cùng một connection có channel A dành cho publisher và channel B dành cho consumer. Lỗi khai báo queue trên A có thể đóng **chỉ A**, còn B tiếp tục nhận message. Ngược lại, mất TCP làm **A và B đều mất khả năng giao tiếp** với broker.
+For example, the same connection has channel A for publishing and channel B for consuming. A queue declaration error on A may close **only A**, while B keeps receiving messages. Conversely, losing TCP causes **both A and B to lose communication** with the broker.
 
-## 2. Phân loại lỗi theo phạm vi và tín hiệu
+## 2. Classifying Errors by Scope and Signal
 
-### 2.1. Lỗi cấp channel: AMQP operation không hợp lệ
+### 2.1. Channel-Level Errors: Invalid AMQP Operations
 
-RabbitMQ có thể gửi phương thức **`channel.close`** khi một lệnh trên channel vi phạm điều kiện của tài nguyên hoặc giao thức. Broker thường kèm **reply code**, **reply text**, và thông tin phương thức liên quan. Client gửi phản hồi `channel.close-ok`; channel đó không được dùng tiếp để publish hoặc ack.
+RabbitMQ may send the **`channel.close`** method when a command on a channel violates a resource or protocol condition. The broker typically attaches a **reply code**, **reply text**, and details of the offending method. The client replies with `channel.close-ok`; that channel must no longer be used to publish or ack.
 
-Những ví dụ thường gặp:
+Common examples:
 
-- **`404 NOT_FOUND`**: publish tới exchange không tồn tại, hoặc `basic.consume` / `queue.declare-passive` nhắm vào queue không tồn tại trong vhost hiện tại.
-- **`406 PRECONDITION_FAILED`**: khai báo lại một queue với thuộc tính không tương đương queue đã có, chẳng hạn `durable` khác nhau; hoặc gửi `basic.ack` với delivery tag không hợp lệ trên channel đó.
-- **`403 ACCESS_REFUSED`**: thực hiện thao tác trên tài nguyên khi người dùng không có quyền tương ứng; phạm vi đóng tùy giai đoạn và phương thức phát sinh lỗi.
+- **`404 NOT_FOUND`**: publishing to a nonexistent exchange, or `basic.consume` / `queue.declare-passive` targeting a nonexistent queue in the current vhost.
+- **`406 PRECONDITION_FAILED`**: redeclaring a queue with properties inequivalent to the existing queue, such as differing `durable` flags; or sending `basic.ack` with an invalid delivery tag on that channel.
+- **`403 ACCESS_REFUSED`**: performing an operation on a resource for which the user lacks the required permissions; close scope depends on the phase and method raising the error.
 
-Một ví dụ lỗi khai báo queue:
+Example queue declaration error:
 
 ```text
 Channel shutdown: 406 PRECONDITION_FAILED
 inequivalent arg 'durable' for queue 'billing.jobs' in vhost '/'
 ```
 
-Giả sử `billing.jobs` đã tồn tại với `durable=true`, nhưng client tiếp tục khai báo cùng tên với `durable=false`: broker từ chối sự không tương đương và **đóng channel phát lệnh**. Không có chuyện broker tự đổi queue hiện hữu từ durable sang non-durable. Sau lỗi này, ứng dụng cần sửa khai báo/migration topology rồi mở channel mới; mở lại channel và gửi đúng lệnh sai cũ sẽ chỉ tái tạo lỗi.
+Suppose `billing.jobs` already exists with `durable=true`, yet the client redeclares the same name with `durable=false`: the broker rejects the mismatch and **closes the issuing channel**. The broker does not silently convert an existing queue from durable to non-durable. After this error, the application must fix the declaration or migrate topology before opening a new channel; opening a new channel and resending the exact same invalid command will simply reproduce the error.
 
-**Phân biệt:** publish tới **exchange có tồn tại nhưng không có binding khớp** thường là *unroutable message*, không phải lỗi `404` do exchange mất. Với `mandatory=true`, broker có thể gửi `basic.return`; nếu publisher confirms được bật, vẫn cần xử lý confirm riêng. Không nên suy ra “không có queue nhận” chỉ từ việc channel vẫn mở hoặc publisher nhận confirm.
+**Distinction:** publishing to an **existing exchange that has no matching binding** is normally an *unroutable message*, not a `404` missing-exchange error. With `mandatory=true`, the broker can send `basic.return`; if publisher confirms are enabled, confirms must still be handled separately. Do not infer "no queue received it" merely from the channel staying open or the publisher receiving a confirm.
 
-### 2.2. Lỗi cấp connection: phiên giao thức hoặc đường truyền không dùng được
+### 2.2. Connection-Level Errors: Protocol Session or Transport Unusable
 
-RabbitMQ có thể phát **`connection.close`** khi có lỗi ở phạm vi connection, chẳng hạn các lỗi liên quan bắt tay, chính sách phiên hoặc một vi phạm giao thức nghiêm trọng. Client cũng có thể mất connection mà **không nhận được `connection.close`**, ví dụ TCP reset, tiến trình broker dừng, mạng đứt hoặc heartbeat timeout.
+RabbitMQ may emit **`connection.close`** when a connection-scoped error occurs, such as handshake failures, session policy violations, or severe protocol breaches. A client can also lose a connection **without receiving `connection.close`**, e.g., TCP reset, broker process termination, network outage, or heartbeat timeout.
 
-Các tình huống cần phân biệt:
+Situations to distinguish:
 
-1. **Lỗi khi thiết lập connection:** sai thông tin đăng nhập, vhost không được phép truy cập, sai thông số TLS hoặc không thương lượng được protocol. Connection có thể chưa đi tới trạng thái mở hoàn chỉnh. Chi tiết phản hồi phụ thuộc giai đoạn bắt tay.
-2. **Broker chủ động đóng connection:** có thể thấy `connection.close` kèm mã/phần mô tả phù hợp. Nếu đóng theo giao thức, đôi bên trao đổi `connection.close` và `connection.close-ok` khi còn liên lạc được.
-3. **Mất đường truyền:** socket bị đóng/timeout hoặc heartbeat không còn nhận được; không nhất thiết tồn tại mã lỗi AMQP từ broker.
-4. **Ứng dụng chủ động đóng:** `connection.close()` trong client là quá trình đóng bình thường, không nên tự động ghi nhận như sự cố production.
+1. **Error during connection setup:** invalid credentials, unauthorized vhost, mismatched TLS settings, or protocol negotiation failure. The connection may never reach a fully open state. Exact error details depend on the handshake phase.
+2. **Broker-initiated connection close:** `connection.close` may appear with a reply code and description. In a protocol-level close, both sides exchange `connection.close` and `connection.close-ok` while still reachable.
+3. **Transport loss:** socket closes/times out or heartbeats stop arriving; an AMQP error code from the broker may not exist.
+4. **Application-initiated close:** `connection.close()` in the client is a normal shutdown sequence and should not automatically be treated as a production incident.
 
 ```mermaid
 flowchart TB
     C["AMQP connection"] --> A["Channel A: publisher"]
     C --> B["Channel B: consumer"]
     C --> D["Channel C: topology"]
-    X["channel.close trên A"] -.->|"Chỉ A đóng"| A
-    Y["connection.close / mất TCP"] -->|"Cả phiên kết thúc"| C
+    X["channel.close on A"] -.->|"Only A closes"| A
+    Y["connection.close / TCP loss"] -->|"Entire session ends"| C
     style X stroke-dasharray: 5 5
 ```
 
-Trong một node RabbitMQ, **memory/disk alarm** có thể kích hoạt cơ chế chặn publisher connection (*connection.blocked*). Đây là **flow control**, không đồng nghĩa connection đã bị đóng. Tương tự, client chậm, `prefetch` nhỏ hoặc queue backlog tăng là dấu hiệu hiệu năng, chưa đủ để kết luận lỗi channel/connection.
+On a RabbitMQ node, a **memory/disk alarm** can trigger publisher connection throttling (*connection.blocked*). This is **flow control**, not a closed connection. Likewise, slow clients, small `prefetch` values, or growing queue backlogs are performance signals, not sufficient grounds to conclude a channel/connection error.
 
-### 2.3. So sánh nhanh qua các tình huống
+### 2.3. Quick Comparison Across Scenarios
 
-| Tình huống | Cấp lỗi thường gặp | Ảnh hưởng ngay lập tức | Bước xử lý đầu tiên |
+| Scenario | Common Error Level | Immediate Impact | First Action to Take |
 | --- | --- | --- | --- |
-| Publish tới exchange chưa tồn tại | Channel, thường `404 NOT_FOUND` | Channel phát lệnh bị đóng | Kiểm tra exchange, vhost, thứ tự khai báo/deployment |
-| Khai báo lại queue với thuộc tính không tương đương | Channel, thường `406 PRECONDITION_FAILED` | Channel declare bị đóng | So sánh `durable`, `exclusive`, `autoDelete`, arguments/policy |
-| Ack bằng delivery tag không thuộc channel hoặc đã ack | Channel, thường `406 PRECONDITION_FAILED` | Channel ack bị đóng; delivery chưa được ack an toàn | Xem cách quản lý delivery tag và consumer threading |
-| Consumer để delivery quá hạn xác nhận theo cấu hình broker | Channel, có thể `406 PRECONDITION_FAILED` | Channel consumer đóng; message chưa ack có thể được requeue | Kiểm tra thời gian xử lý, timeout, prefetch |
-| Sai mật khẩu/vhost khi bắt tay | Thiết lập connection | Connection không mở thành công | Kiểm tra credentials, permission trên vhost, TLS và log |
-| Broker restart hoặc TCP reset | Connection/transport | Mọi channel thuộc connection mất | Kiểm tra broker/network và cơ chế reconnect |
-| Broker gửi `connection.blocked` do alarm | **Không phải lỗi đóng** | Publishing có thể bị chặn, consuming/giám sát tùy trạng thái | Kiểm tra memory/disk alarm và tốc độ xử lý |
-| Consumer `basic.nack(requeue=false)` hợp lệ | **Không phải lỗi giao thức** | Delivery được reject; có thể đi DLX nếu cấu hình | Theo dõi dead-letter và retry của ứng dụng |
+| Publishing to a nonexistent exchange | Channel, usually `404 NOT_FOUND` | Issuing channel closes | Check exchange, vhost, declaration/deployment order |
+| Redeclaring queue with inequivalent properties | Channel, usually `406 PRECONDITION_FAILED` | Declaring channel closes | Compare `durable`, `exclusive`, `autoDelete`, arguments/policies |
+| Acking with a delivery tag not belonging to the channel or already acked | Channel, usually `406 PRECONDITION_FAILED` | Acking channel closes; delivery not safely acked | Review delivery tag management and consumer threading |
+| Consumer exceeds broker-configured ack timeout | Channel, possibly `406 PRECONDITION_FAILED` | Consumer channel closes; unacked messages may requeue | Check processing duration, timeout, prefetch |
+| Wrong password/vhost during handshake | Connection setup | Connection fails to open | Check credentials, vhost permissions, TLS, and logs |
+| Broker restart or TCP reset | Connection/transport | All channels on the connection are lost | Check broker/network and reconnect mechanism |
+| Broker sends `connection.blocked` due to alarm | **Not a close error** | Publishing may block; consuming/monitoring depends on state | Check memory/disk alarms and processing speed |
+| Valid consumer `basic.nack(requeue=false)` | **Not a protocol error** | Delivery rejected; may go to DLX if configured | Monitor dead-lettering and application retries |
 
-Lưu ý: bảng mô tả hành vi **thường gặp trong AMQP 0-9-1**, không phải quy tắc rằng mọi trường hợp có cùng reply code đều luôn đóng ở một cấp. Cần đọc **phương thức đóng, giai đoạn xảy ra lỗi và log thực tế**.
+Note: this table describes **typical AMQP 0-9-1 behavior**, not an invariant rule that every occurrence of a given reply code always closes at the same level. Always inspect **the close method, the phase where the error occurred, and actual logs**.
 
-## 3. Vì sao broker chỉ đóng một channel trong nhiều trường hợp?
+## 3. Why Does the Broker Close Only One Channel in Many Cases?
 
-AMQP multiplexing cho phép các channel độc lập chia sẻ một connection. Một phương thức không hợp lệ trên channel A thường không bắt buộc phá hủy channel B. Cách phân cấp này giúp cô lập lỗi logic của một luồng publish/consume, giảm chi phí reconnect toàn bộ TCP/TLS và cho phép ứng dụng xử lý có chủ đích.
+AMQP multiplexing lets independent channels share one connection. An invalid method on channel A usually does not require tearing down channel B. This hierarchy isolates logic errors to a single publish/consume flow, avoids full TCP/TLS reconnect overhead, and lets the application react purposefully.
 
-Tuy vậy, **channel không phải ranh giới bảo mật tuyệt đối hoặc giao dịch biệt lập giữa các service**. Các channel trên cùng connection chia sẻ định danh đã xác thực, vhost và kết nối mạng. Nếu vhost sai, broker process chết hoặc đường truyền lỗi thì mọi channel cùng chịu ảnh hưởng.
+Nevertheless, **a channel is not a hard security boundary or an isolated transaction domain between services**. Channels on the same connection share the authenticated identity, vhost, and network link. If the vhost is wrong, the broker process crashes, or the network fails, all channels are affected together.
 
-Khi thiết kế ứng dụng, cần lưu ý:
+When designing applications, remember:
 
-- **Tài nguyên queue/exchange thuộc vhost**, không thuộc channel. Một channel bị đóng vì declare sai không làm queue tự mất đi.
-- **Delivery tag có phạm vi channel**. Ack trên channel khác hoặc ack trùng tag có thể khiến broker đóng channel vì `unknown delivery tag`.
-- **Publisher confirm sequence number cũng có phạm vi channel**. Không trộn trạng thái confirm giữa các channel, nhất là khi channel được tạo lại.
-- **Consumer gắn với channel đăng ký nhận**. Khi channel đóng, consumer đó bị hủy; các message đã giao nhưng chưa ack thường trở lại trạng thái có thể giao lại theo cơ chế của queue khi broker xử lý đóng channel.
-- **Queue bền vững không có nghĩa channel bền vững**. Classic/quorum queue quyết định cách lưu và chịu lỗi message; channel vẫn là phiên giao tiếp tạm thời.
+- **Queue/exchange resources belong to the vhost**, not the channel. A channel closing from a bad declaration does not automatically delete the queue.
+- **Delivery tags are channel-scoped**. Acking on another channel or double-acking a tag can cause the broker to close the channel with `unknown delivery tag`.
+- **Publisher confirm sequence numbers are also channel-scoped**. Do not mix confirm states across channels, especially when a channel is recreated.
+- **Consumers are bound to the channel they subscribed on**. When the channel closes, that consumer is canceled; delivered-but-unacked messages typically become eligible for redelivery per queue rules when the broker handles the channel close.
+- **Durable queues do not imply durable channels**. Classic/quorum queues govern message persistence and fault tolerance; channels remain transient communication sessions.
 
-## 4. Tác động đến publish và publisher confirms
+## 4. Impact on Publishing and Publisher Confirms
 
-Publisher confirm cho biết broker đã xử lý lệnh publish theo mức cam kết của đường dữ liệu liên quan; nó không xác nhận consumer đã commit nghiệp vụ.
+Publisher confirm tells you the broker processed the publish per the guarantee level of the relevant data path; it does not confirm that a consumer committed business logic.
 
-Khi **channel publisher bị đóng** trước khi ứng dụng quan sát đủ confirm, những publish còn chờ xác nhận trở nên **không chắc chắn**: một số có thể đã được broker nhận/lưu, số khác có thể chưa. Đóng channel **không chứng minh toàn bộ các message chưa confirm đều thất bại**, và cũng không bảo đảm chúng đã thành công.
+When a **publisher channel closes** before the application observes all confirms, pending publishes become **uncertain**: some may have been received/persisted by the broker, others may not. Channel closure **neither proves all unconfirmed messages failed**, nor guarantees they succeeded.
 
-Khi **connection bị mất**, tình thế tương tự áp dụng cho mọi publisher channel nằm trên connection. Dù client có tự reconnect, việc mở lại connection/channel **không tự khôi phục được đầy đủ kết quả của từng publish đang chờ**.
+When a **connection drops**, the same applies to every publisher channel on that connection. Even if the client automatically reconnects, reopening connections/channels **cannot automatically reconstruct the outcome of every in-flight publish**.
 
-Một chiến lược publisher đáng tin cậy thường cần:
+A reliable publisher strategy typically requires:
 
-1. Tạo **ID ổn định** cho message hoặc event nghiệp vụ.
-2. Theo dõi các publish đang chờ confirm theo từng channel, xử lý **ack/nack/return** theo semantics tương ứng.
-3. Khi channel/connection mất trước confirm, đưa message chưa rõ kết quả vào quy trình **retry có kiểm soát** hoặc outbox; tránh đánh dấu “đã gửi chắc chắn” khi chưa có căn cứ.
-4. Thiết kế consumer **idempotent**, vì retry message đã được broker nhận có thể tạo delivery trùng.
-5. Theo dõi queue đích, binding/routing key, quyền và vhost; với message cần đảm bảo route, bật và xử lý **mandatory return** phù hợp.
+1. Generating a **stable ID** for each message or business event.
+2. Tracking in-flight confirms per channel, handling **ack/nack/return** according to their semantics.
+3. When a channel/connection drops before confirm, routing uncertain messages into a **controlled retry workflow** or outbox; avoid marking them "definitely sent" without proof.
+4. Designing **idempotent** consumers, since retrying a message already accepted by the broker can produce duplicate deliveries.
+5. Monitoring target queues, bindings/routing keys, permissions, and vhosts; when routing guarantees matter, enable and handle **mandatory returns** appropriately.
 
-**Ví dụ:** Order Service publish `order.created` rồi connection đứt ngay trước lúc callback confirm chạy. Nếu retry cùng event, Billing Service có thể nhận hai lần. Cần dùng `eventId`/`orderId` để bảo đảm xử lý một lần ở cấp nghiệp vụ, chẳng hạn lưu dấu ID đã xử lý cùng transaction database. Đừng coi “broker chỉ trả một confirm” là bảo đảm exactly-once từ đầu đến cuối.
+**Example:** Order Service publishes `order.created` and the connection drops right before the confirm callback runs. If it retries the same event, Billing Service may receive it twice. Use `eventId`/`orderId` to guarantee once-only business execution, such as recording processed IDs inside the database transaction. Never treat "the broker only returns one confirm" as end-to-end exactly-once delivery.
 
-## 5. Tác động đến consumer acknowledgement, retry và dead-letter
+## 5. Impact on Consumer Acknowledgements, Retries, and Dead-Lettering
 
-Delivery đã gửi tới consumer nhưng **chưa được broker ghi nhận ack** vẫn có khả năng được giao lại khi channel hoặc connection đóng. Điều này quan trọng ở cả classic queue lẫn quorum queue, dù chi tiết lưu trữ và chính sách delivery khác nhau.
+Deliveries sent to a consumer whose **ack has not yet been recorded by the broker** remain eligible for redelivery when the channel or connection closes. This matters for both classic queues and quorum queues, even though storage and delivery policies differ.
 
-Giả sử Billing Service đọc message, ghi database xong rồi mất connection **trước khi `basic.ack` tới broker**. Broker không có bằng chứng message đã được xử lý; message có thể được giao lại. Đây là hành vi hợp lệ theo mô hình *at-least-once*, không phải lỗi “RabbitMQ gửi trùng vô lý”.
+Suppose Billing Service reads a message, commits to the database, and then loses the connection **before `basic.ack` reaches the broker**. The broker has no evidence the message was processed, so it may redeliver it. This is expected *at-least-once* behavior, not a bug where "RabbitMQ duplicates messages randomly."
 
-Nếu consumer sử dụng manual acknowledgement:
+If a consumer uses manual acknowledgement:
 
-- Gọi **`basic.ack(deliveryTag, false)`** sau khi kết quả cần thiết đã được commit. Delivery tag phải lấy từ delivery của **đúng channel**.
-- Dùng **`basic.nack`** hoặc **`basic.reject`** để từ chối delivery khi phù hợp. `requeue=true` có thể đưa message trở lại để xử lý; dùng liên tục dễ tạo vòng lặp lỗi.
-- Với **`requeue=false`**, message có thể được chuyển tới dead-letter exchange (DLX) **nếu có cấu hình và điều kiện dead-letter phù hợp**; nếu không có đích thích hợp, message có thể bị loại bỏ.
-- Nếu channel đã bị broker đóng, **không ack/nack lại trên channel đó**. Phần mềm cần tái lập consumer/channel rồi để broker quyết định redelivery theo trạng thái message.
+- Call **`basic.ack(deliveryTag, false)`** after required results have been committed. The delivery tag must come from a delivery on the **same channel**.
+- Use **`basic.nack`** or **`basic.reject`** to refuse a delivery when appropriate. `requeue=true` puts the message back for processing; doing so endlessly creates failure loops.
+- With **`requeue=false`**, the message can be routed to a dead-letter exchange (DLX) **if proper dead-letter configuration and conditions exist**; without a valid target, the message may be dropped.
+- If the broker already closed the channel, **do not retry ack/nack on that closed channel**. The application must re-establish the consumer/channel and let the broker handle redelivery based on message state.
 
-Lỗi `406 PRECONDITION_FAILED - unknown delivery tag` thường là tín hiệu kỹ thuật rằng logic ack đang sai, chẳng hạn dùng tag từ consumer này trên channel khác hoặc ack cùng tag hai lần. **Tăng số lần retry hoặc tự reconnect không sửa được lỗi logic đó.**
+`406 PRECONDITION_FAILED - unknown delivery tag` is usually a technical signal that ack logic is broken, such as using a tag from one consumer on another channel or acking the same tag twice. **Increasing retry counts or reconnecting will not fix that logic bug.**
 
-Ở hệ thống nhiều message, giới hạn **prefetch** ngăn consumer giữ quá nhiều delivery chưa ack. Nếu logic xử lý lâu hơn giới hạn timeout acknowledgement của broker, RabbitMQ có thể đóng channel tiêu thụ; khi đó cần kiểm tra độ dài xử lý, timeout đã cấu hình và cách chia nhỏ tác vụ, thay vì vô điều kiện nâng timeout.
+In high-throughput systems, **prefetch** limits how many unacked deliveries a consumer holds. If processing exceeds the broker's acknowledgement timeout limit, RabbitMQ may close the consuming channel; in that case inspect handler duration, configured timeout, and task breakdown instead of blindly raising the timeout.
 
-## 6. Ví dụ RabbitMQ Java Client: một channel hỏng, connection vẫn sống
+## 6. RabbitMQ Java Client Example: One Channel Fails, Connection Stays Alive
 
-Ví dụ sau dùng RabbitMQ Java Client (AMQP 0-9-1). Nó cố ý khai báo một queue hai lần với thuộc tính `durable` khác nhau. Bản khai báo thứ hai bị broker từ chối và **channel A** đóng; **channel B** vẫn có thể thực hiện `queueDeclarePassive` nếu connection hoạt động bình thường.
+The following example uses the RabbitMQ Java Client (AMQP 0-9-1). It intentionally declares the same queue twice with different `durable` flags. The second declaration is rejected by the broker and **channel A** closes; **channel B** can still run `queueDeclarePassive` if the connection remains healthy.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -157,7 +157,7 @@ import java.io.IOException;
 public class ChannelErrorDemo {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("localhost"); // Thay bằng host và cấu hình xác thực thực tế.
+        factory.setHost("localhost"); // Replace with actual host and auth config.
 
         try (Connection connection = factory.newConnection()) {
             Channel channelA = connection.createChannel();
@@ -171,38 +171,38 @@ public class ChannelErrorDemo {
             channelA.queueDeclare("demo.jobs", true, false, false, null);
 
             try {
-                // Queue này đã tồn tại với durable=true -> cố ý tạo 406.
+                // Queue already exists with durable=true -> intentionally triggers 406.
                 channelA.queueDeclare("demo.jobs", false, false, false, null);
             } catch (IOException expected) {
-                System.out.println("Declare trên A thất bại: " + expected);
+                System.out.println("Declare on A failed: " + expected);
             }
 
             System.out.println("Connection open: " + connection.isOpen());
             System.out.println("Channel A open: " + channelA.isOpen());
             System.out.println("Channel B open: " + channelB.isOpen());
 
-            // Vẫn truy vấn được queue bằng B khi connection còn khỏe.
+            // Can still query the queue using B while the connection is healthy.
             channelB.queueDeclarePassive("demo.jobs");
         }
     }
 }
 ```
 
-Trước khi chạy, chuẩn bị broker có thể truy cập tại `localhost:5672` với credentials/vhost hợp lệ và dependency RabbitMQ Java Client. Mẫu dùng tên queue `demo.jobs`; **chỉ chạy trong môi trường thử nghiệm**, vì lệnh khai báo chủ đích gây `PRECONDITION_FAILED`. Ở production, cần sửa cấu hình khai báo hoặc thực hiện kế hoạch migration thay đổi thuộc tính queue; không nên xoá queue có message để làm hết lỗi.
+Before running, prepare a reachable broker at `localhost:5672` with valid credentials/vhost and the RabbitMQ Java Client dependency. The sample uses queue name `demo.jobs`; **run only in a test environment**, because the declaration deliberately triggers `PRECONDITION_FAILED`. In production, fix the declaration config or plan a migration to change queue attributes; never delete a queue holding messages just to silence the error.
 
-Trong Java Client, `ShutdownSignalException` cung cấp thông tin về tín hiệu đóng, gồm `getReason()` và `isHardError()`; `isHardError()` giúp phân biệt shutdown ở cấp **connection (hard error)** với **channel (soft error)** khi có shutdown signal tương ứng. Dù vậy, một lần lỗi TCP có thể xuất hiện dưới dạng `IOException`/shutdown ở nhiều vị trí; luôn đọc nguyên nhân gốc và phân biệt shutdown do ứng dụng chủ động gọi `close()`.
+In the Java Client, `ShutdownSignalException` provides details on the close signal, including `getReason()` and `isHardError()`; `isHardError()` helps distinguish **connection-level (hard error)** shutdowns from **channel-level (soft error)** ones when a matching shutdown signal arrives. Still, a TCP failure can surface as `IOException`/shutdowns in several places; always inspect the root cause and distinguish application-initiated `close()` calls.
 
-### Sau lỗi, có thể mở channel mới được không?
+### After an Error, Can a New Channel Be Opened?
 
-Nếu connection còn mở và **nguyên nhân đã được sửa**, có thể tạo một channel mới bằng `connection.createChannel()` để tiếp tục. Không có API nào “hồi sinh” chính channel đã bị broker đóng. Nếu connection đã đóng, phải tạo connection mới hoặc sử dụng cơ chế phục hồi phù hợp của client.
+If the connection is still open and **the root cause has been fixed**, you can create a new channel via `connection.createChannel()` to continue. There is no API to "revive" the exact channel the broker already closed. If the connection itself closed, you must create a new connection or rely on the client's recovery mechanism.
 
-Đặc biệt, **không dùng cùng một Channel Java Client đồng thời từ nhiều thread** nếu thiếu thiết kế đồng bộ/đảm bảo phù hợp. Java Client khuyến nghị tránh chia sẻ channel tùy tiện giữa các thread, nhất là khi publish đồng thời; việc dùng chung sai có thể gây xen kẽ frame, lỗi xác nhận hoặc hoạt động khó dự đoán. Với consumer, phải bảo đảm ack đi trên channel phát delivery và không ack trùng.
+In particular, **do not use the same Java Client `Channel` concurrently from multiple threads** without proper synchronization/guarantees. The Java Client advises against arbitrarily sharing channels across threads, especially during concurrent publishing; improper sharing causes interleaved frames, confirm errors, or unpredictable behavior. For consumers, ensure acks go out on the channel that delivered the message and never double-ack.
 
-## 7. Spring AMQP xử lý lỗi channel và connection ra sao?
+## 7. How Does Spring AMQP Handle Channel and Connection Errors?
 
-Trong Spring AMQP, ứng dụng thường dùng **`CachingConnectionFactory`**, `RabbitTemplate` và listener container. Framework quản lý connection/channel thay cho việc mỗi lời gọi nghiệp vụ tự tạo socket. Channel lỗi có thể bị loại khỏi cache và được thay bằng channel mới, tùy cơ chế quản lý và cấu hình. **Điều đó không có nghĩa framework tự sửa sai topology, quyền, routing hay logic ACK**.
+In Spring AMQP, applications typically use **`CachingConnectionFactory`**, `RabbitTemplate`, and listener containers. The framework manages connections/channels so individual business calls do not open sockets manually. A failed channel may be evicted from the cache and replaced by a new channel, depending on management mechanics and settings. **That does not mean the framework automatically fixes broken topology, permissions, routing, or ACK logic.**
 
-Ví dụ khai báo topology:
+Topology declaration example:
 
 ```java
 @Configuration
@@ -226,9 +226,9 @@ class MessagingConfig {
 }
 ```
 
-Nếu service khác từng khai báo `billing.jobs` với thuộc tính không tương đương, các thao tác declare của Spring có thể gặp **`406 PRECONDITION_FAILED`**. Khi đó cần kiểm tra definitions/policies hiện có và thống nhất cấu hình giữa các service. Khởi động lại listener nhiều lần không làm broker đổi thuộc tính queue đang tồn tại.
+If another service previously declared `billing.jobs` with incompatible attributes, Spring's declaration calls can hit **`406 PRECONDITION_FAILED`**. Check existing definitions/policies and align configurations across services. Restarting the listener repeatedly will not make the broker alter the properties of an existing queue.
 
-Ví dụ consumer manual ACK; lưu ý callback lấy đúng delivery tag từ message và ack qua **channel nhận message**:
+Manual ACK consumer example; notice the callback retrieves the exact delivery tag from the message and acks via **the receiving channel**:
 
 ```java
 @Component
@@ -247,7 +247,7 @@ class BillingListener {
         try {
             billingService.processIdempotently(message.getBody());
         } catch (BusinessProcessingException ex) {
-            // requeue=false: đi DLX nếu topology cấu hình phù hợp.
+            // requeue=false: routes to DLX if topology is configured appropriately.
             channel.basicNack(tag, false, false);
             return;
         }
@@ -257,98 +257,98 @@ class BillingListener {
 }
 ```
 
-`BillingService` và `BusinessProcessingException` là các thành phần nghiệp vụ cần tự định nghĩa. Đây là mẫu minh hoạ cho **trường hợp lỗi xử lý có chủ đích đưa sang DLX**; cần phân loại riêng lỗi tạm thời để retry phù hợp. Nếu `basicAck` ném lỗi do channel hoặc connection đã đóng, **không tiếp tục `basicNack` trên chính channel bị đóng**. Redelivery có thể xảy ra nên nghiệp vụ vẫn phải idempotent. Khi dùng ack tự động của listener container (`AcknowledgeMode.AUTO`), container thường ack sau khi listener hoàn thành thành công; `AUTO` của Spring không đồng nghĩa AMQP `autoAck=true`.
+`BillingService` and `BusinessProcessingException` are business components you define yourself. This pattern illustrates **intentionally sending processing failures to a DLX**; classify transient errors separately for proper retries. If `basicAck` throws because the channel or connection closed, **do not follow up with `basicNack` on the same closed channel**. Redelivery can occur, so business processing must remain idempotent. When using listener container automatic ack (`AcknowledgeMode.AUTO`), the container normally acks after the listener finishes successfully; Spring's `AUTO` is not equivalent to AMQP's `autoAck=true`.
 
-### Connection recovery khác với sửa lỗi channel
+### Connection Recovery Differs from Fixing Channel Errors
 
-Khi mạng mất, connection có thể được tái lập và listener container của Spring khởi tạo lại consumer. RabbitMQ Java Client cũng có cơ chế automatic network recovery với điều kiện cấu hình phù hợp; khi dùng Spring AMQP, cần tuân theo cách quản lý recovery của **phiên bản Spring đang dùng**, tránh cấu hình hai cơ chế recovery xung đột.
+When the network drops, connections can be re-established and Spring listener containers re-create consumers. RabbitMQ Java Client also has automatic network recovery when suitably configured; when using Spring AMQP, follow the recovery model of **your Spring version** and avoid configuring two conflicting recovery mechanisms.
 
-Không nên coi việc **automatic recovery** là giải pháp cho lỗi lệnh AMQP sai như `404` exchange không tồn tại, `406` queue declare mismatch hay ack sai delivery tag. Những lỗi này cần **sửa code, topology, permission hoặc cách quản lý channel**. Trong mọi trường hợp, ứng dụng vẫn phải xử lý trạng thái publish chưa confirm và redelivery sau recovery.
+Do not treat **automatic recovery** as a fix for invalid AMQP commands like `404` missing exchange, `406` queue declare mismatch, or bad delivery-tag acks. Those errors require **fixing code, topology, permissions, or channel management**. In all cases, applications must still handle unconfirmed publishes and redeliveries after recovery.
 
-## 8. Quan sát và chẩn đoán ở broker
+## 8. Observing and Diagnosing on the Broker
 
-Muốn biết lỗi thuộc cấp nào, hãy đọc **tín hiệu đóng đầu tiên**, sau đó kiểm tra sự kiện phát sinh gần thời điểm đó. Không nên chỉ nhìn dòng “RabbitMQ connection lost” chung ở lớp framework.
+To tell which level failed, read the **first close signal**, then inspect events occurring around that timestamp. Do not look only at a generic framework-layer "RabbitMQ connection lost" message.
 
-Với RabbitMQ CLI trên node có quyền thích hợp, có thể kiểm tra:
+With RabbitMQ CLI on a node where you have proper permissions, you can inspect:
 
 ```bash
-# Node đang sống và tình trạng runtime.
+# Node liveness and runtime status.
 rabbitmq-diagnostics status
 
-# Connection hiện có; connection đã đóng sẽ không còn trong danh sách.
+# Active connections; closed connections no longer appear in the list.
 rabbitmqctl list_connections name state channels
 
-# Các channel hiện tồn tại; channel đã đóng cũng không còn trong danh sách.
+# Active channels; closed channels also disappear from the list.
 rabbitmqctl list_channels connection name number consumer_count
 
-# Kiểm tra topology và khả năng nhận message trong vhost mặc định.
+# Inspect topology and message readiness in the default vhost.
 rabbitmqctl list_exchanges -p / name type durable
 rabbitmqctl list_queues -p / name durable messages_ready messages_unacknowledged consumers
 
-# Nếu sự cố liên quan mất node hoặc failover.
+# If the incident involves node loss or failover.
 rabbitmqctl cluster_status
 ```
 
-Tên cột lệnh CLI có thể khác giữa các release; dùng trợ giúp của đúng phiên bản RabbitMQ nếu một tham số không được hỗ trợ. Log broker thường hữu ích nhất để xem **reply code, vhost, tên queue/exchange, tài khoản, channel/connection và thông báo heartbeat**. Management UI (nếu bật) hỗ trợ quan sát connection, channel, consumer, throughput và resource alarms, nhưng các thực thể đã đóng có thể biến mất khỏi danh sách hiện thời; cần đối chiếu log trước đó.
+CLI column names can vary across releases; consult the help output for your exact RabbitMQ version if a field is unsupported. Broker logs are typically the most helpful source for inspecting **reply codes, vhosts, queue/exchange names, accounts, channels/connections, and heartbeat messages**. The Management UI (if enabled) helps observe connections, channels, consumers, throughput, and resource alarms, though closed entities vanish from live lists; correlate with earlier logs.
 
-### Cách đọc tín hiệu trong log
+### Reading Signals in Logs
 
-| Dấu hiệu | Suy luận hợp lý | Không nên vội kết luận |
+| Signal | Reasonable Inference | Premature Conclusion to Avoid |
 | --- | --- | --- |
-| `channel.close`, `NOT_FOUND`, tên exchange/queue | Kiểm tra topology trong đúng vhost | Không phải cứ có lỗi channel là TCP đã mất |
-| `channel.close`, `PRECONDITION_FAILED`, `inequivalent arg` | Tài nguyên đã tồn tại với thuộc tính khác | Không phải broker tự động sửa cấu hình |
-| `unknown delivery tag` | ACK/NACK dùng tag sai phạm vi hoặc lặp | Không phải nên retry ack trên channel mới với tag cũ |
-| `connection.close` kèm reply code | Broker đóng ở phạm vi connection | Không phải chắc chắn mọi queue đang lỗi |
-| `missed heartbeats`, socket reset hoặc I/O timeout | Connection mạng không còn dùng được | Không chắc publish cuối cùng đã thất bại hay thành công |
-| `connection.blocked` / alarm | Broker đang giới hạn tốc độ vì tài nguyên | Không đồng nghĩa connection đã bị đóng |
+| `channel.close`, `NOT_FOUND`, exchange/queue name | Check topology in the right vhost | A channel error does not mean TCP was lost |
+| `channel.close`, `PRECONDITION_FAILED`, `inequivalent arg` | Resource already exists with different attributes | Broker will not automatically alter existing configuration |
+| `unknown delivery tag` | ACK/NACK used an out-of-scope or duplicate tag | Do not retry ack on a new channel with the old tag |
+| `connection.close` with reply code | Broker closed at connection scope | Not every queue is necessarily broken |
+| `missed heartbeats`, socket reset, or I/O timeout | Network connection is no longer usable | Unknown whether the last publish failed or succeeded |
+| `connection.blocked` / alarm | Broker is throttling due to resource pressure | Does not mean the connection has closed |
 
-### Khi cluster có nhiều node
+### When a Cluster Has Multiple Nodes
 
-Client gắn với một RabbitMQ node cụ thể cho mỗi connection, dù có load balancer phía trước. Khi node đó hỏng, **connection đến node hỏng bị gián đoạn**; việc ứng dụng kết nối sang node khác không bảo đảm queue nào cũng sẵn sàng. Phải kiểm tra loại queue và trạng thái dữ liệu: **quorum queue** cần đa số thành viên khả dụng, trong khi classic queue thông thường không tự động có bản sao trên mọi node.
+A client binds each connection to one specific RabbitMQ node, even behind a load balancer. When that node fails, **connections to the failed node drop**; reconnecting to another node does not guarantee every queue is available. Check queue type and data state: **quorum queues** require a majority of members available, whereas classic queues do not automatically have replicas on every node.
 
-Lỗi `404` khi client chuyển node không nên bị quy kết ngay cho replication: cũng có thể do vhost khác, tài nguyên chưa khai báo, quyền hoặc thứ tự khởi động. Sức khỏe cluster và vấn đề lỗi channel là **hai lớp chẩn đoán cần xem cùng nhau**.
+A `404` when a client switches nodes should not immediately be blamed on replication: it can also stem from a different vhost, undeclared resources, permissions, or startup ordering. Cluster health and channel errors are **two diagnostic layers that must be examined together**.
 
-## 9. Runbook xử lý theo tình huống
+## 9. Incident Runbooks by Scenario
 
-### A. Chỉ một channel bị đóng do `404` hoặc `406`
+### A. Only One Channel Closed Due to `404` or `406`
 
-1. Trích xuất **reply code**, tên resource, vhost, phương thức phát sinh lỗi và stack trace đầu tiên.
-2. So sánh topology/arguments/permissions giữa code, cấu hình Spring và broker hiện hữu. Với `unknown delivery tag`, kiểm tra luồng nhận và ACK.
-3. Sửa nguyên nhân: tạo đúng exchange/queue, chỉnh binding, thống nhất kiểu queue, sửa permission hoặc ack trên đúng channel.
-4. Tạo channel mới/khởi động lại thành phần cần thiết theo framework, thử một publish/consume nhỏ và quan sát log.
-5. Xử lý publish chưa confirm hoặc consumer delivery chưa ack theo cơ chế retry + idempotency.
+1. Extract the **reply code**, resource name, vhost, failing method, and first stack trace.
+2. Compare topology/arguments/permissions across code, Spring config, and the live broker. For `unknown delivery tag`, inspect the receive and ACK flow.
+3. Fix the root cause: create the right exchange/queue, adjust bindings, align queue types, fix permissions, or ack on the proper channel.
+4. Open a new channel / restart the affected component per framework rules, test a small publish/consume, and watch logs.
+5. Reconcile unconfirmed publishes or unacked deliveries via retry + idempotency.
 
-### B. Connection bị đóng hoặc mất TCP
+### B. Connection Closed or TCP Lost
 
-1. Phân biệt **application close**, **server-initiated close**, lỗi bắt tay và **network loss** qua log/time stamp.
-2. Kiểm tra host/port, DNS, firewall, TLS, credentials, vhost, heartbeat, broker health và load balancer.
-3. Dùng cơ chế reconnect/recovery có giới hạn, exponential backoff và jitter phù hợp; không mở connection mới trong vòng lặp nóng không kiểm soát.
-4. Tạo lại consumer/channel/topology theo trách nhiệm của client/framework; kiểm tra queue availability và quyền trên node mới.
-5. Đối soát publish chưa confirm, message có thể redeliver và trạng thái nghiệp vụ đã commit.
+1. Distinguish **application close**, **server-initiated close**, handshake error, and **network loss** via logs/timestamps.
+2. Check host/port, DNS, firewall, TLS, credentials, vhost, heartbeat, broker health, and load balancers.
+3. Use bounded reconnect/recovery with exponential backoff and jitter; do not open new connections in an uncontrolled tight loop.
+4. Recreate consumers/channels/topology per client/framework responsibility; verify queue availability and permissions on the new node.
+5. Reconcile unconfirmed publishes, potential redeliveries, and committed business state.
 
-### C. Không có `close`, nhưng message bị chậm
+### C. No `close`, but Messages Are Delayed
 
-Kiểm tra `messages_ready`, `messages_unacknowledged`, publish/deliver/ack rate, prefetch, số consumer, memory/disk alarm, connection blocked và độ trễ downstream. Nếu message vẫn được publish nhưng thiếu route, kiểm tra `mandatory` returns và bindings. **Latency hoặc backlog tăng tự nó chưa phải lỗi channel/connection**.
+Check `messages_ready`, `messages_unacknowledged`, publish/deliver/ack rates, prefetch, consumer count, memory/disk alarms, connection blocked state, and downstream latency. If messages are published without reaching queues, check `mandatory` returns and bindings. **Increased latency or backlog alone is not a channel/connection error.**
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Một channel lỗi thì mọi channel đều bị đóng.” | Lỗi channel thường chỉ đóng channel đó; lỗi connection mới ảnh hưởng toàn bộ channel thuộc connection. |
-| “Reconnect sẽ sửa mọi `PRECONDITION_FAILED`.” | Reconnect không thay đổi thuộc tính queue đã tồn tại hoặc delivery tag bị dùng sai. |
-| “Channel mới có thể ACK delivery của channel cũ.” | Delivery tag có phạm vi channel; channel mới không sở hữu tag cũ. |
-| “Publisher mất connection tức là message cuối chưa tới broker.” | Kết quả của publish chưa confirm là không chắc chắn; retry có thể dẫn đến trùng. |
-| “Publisher confirm thành công nghĩa là consumer đã hoàn tất.” | Confirm của broker và consumer acknowledgement là hai giai đoạn độc lập. |
-| “`basic.nack` là lỗi protocol.” | NACK là phương thức điều khiển delivery hợp lệ; việc sử dụng sai tag mới có thể gây lỗi. |
-| “Chỉ cần quorum queue thì không cần recovery phía client.” | Quorum giúp chịu lỗi dữ liệu khi còn đa số, không giữ sống connection TCP hoặc xóa nhu cầu xử lý retry/duplicate. |
+| "If one channel fails, every channel closes." | A channel error normally closes only that channel; a connection error affects all channels on that connection. |
+| "Reconnecting fixes every `PRECONDITION_FAILED`." | Reconnecting does not alter existing queue attributes or improperly used delivery tags. |
+| "A new channel can ACK deliveries from an old channel." | Delivery tags are channel-scoped; a new channel does not own old tags. |
+| "Publisher connection loss means the last message never reached the broker." | The outcome of unconfirmed publishes is uncertain; retrying can produce duplicates. |
+| "Publisher confirm success means the consumer finished." | Broker confirmation and consumer acknowledgement are two independent phases. |
+| "`basic.nack` is a protocol error." | NACK is a valid delivery control method; only misusing tags causes errors. |
+| "Quorum queues alone eliminate the need for client-side recovery." | Quorum provides data fault tolerance while majority holds; it does not keep TCP connections alive or eliminate retry/duplicate handling. |
 
-## 11. Tự kiểm tra bằng tình huống
+## 11. Scenario-Based Self-Check
 
-1. Một ứng dụng có một connection, ba channel. Channel khai báo `orders.queue` với `durable=false` trong khi queue đã tồn tại với `durable=true`. Channel nào bị ảnh hưởng? Bạn sửa gì trước khi mở channel mới?
-2. Publisher nhận callback lỗi connection ngay sau `basic.publish`, trước khi nhận confirm. Có thể kết luận message chưa được broker lưu không? Làm thế nào tránh trùng khi gửi lại?
-3. Consumer xử lý xong database rồi ACK bằng delivery tag lấy từ một channel khác. Broker có thể phản ứng ra sao? Vì sao mở channel mới và gửi lại tag cũ không giải quyết được lỗi?
-4. Trong cluster ba node, một node restart làm client mất TCP. Tại sao cần kiểm tra cả recovery của connection **và** tình trạng quorum queue?
-5. Broker báo `connection.blocked` khi vượt memory watermark nhưng chưa `connection.close`. Có nên coi đây là mất connection không? Nên kiểm tra số liệu nào?
-6. Spring AMQP liên tục báo `PRECONDITION_FAILED` khi tự khai báo queue. Restart pod có khắc phục triệt để không? Cần kiểm tra cấu hình nào ở client và broker?
+1. An application has one connection and three channels. One channel declares `orders.queue` with `durable=false` while the queue already exists with `durable=true`. Which channel is affected? What must you fix before opening a new channel?
+2. A publisher receives a connection error callback right after `basic.publish`, before receiving a confirm. Can you conclude the broker did not persist the message? How do you prevent duplicates when resending?
+3. A consumer finishes its database update and then ACKs using a delivery tag taken from another channel. How might the broker react? Why won't opening a new channel and resending the old tag fix the error?
+4. In a three-node cluster, one node restarts and drops client TCP connections. Why must you check both connection recovery **and** quorum queue status?
+5. The broker reports `connection.blocked` upon exceeding the memory watermark without sending `connection.close`. Should this be treated as a lost connection? Which metrics should you check?
+6. Spring AMQP repeatedly logs `PRECONDITION_FAILED` when auto-declaring a queue. Will restarting the pod permanently fix it? Which client and broker settings should be inspected?
 
-**Ghi nhớ:** **Channel error** thường là lỗi thao tác AMQP trong phạm vi một channel, cần sửa lệnh, topology hoặc cách ACK rồi tạo channel mới. **Connection error** làm mất phiên giao thức và tất cả channel liên quan, đòi hỏi kiểm tra đường truyền, xác thực, broker và cơ chế reconnect. Cả hai đều có thể khiến publish chưa confirm hoặc delivery chưa ack rơi vào trạng thái phải đối soát; vì vậy **publisher confirm, consumer acknowledgement, retry có kiểm soát, idempotency và giám sát** là các phần không thể tách rời khi vận hành RabbitMQ tin cậy.
+**Key takeaway:** A **channel error** is typically an AMQP operation failure scoped to one channel, requiring fixing the command, topology, or ACK logic and creating a new channel. A **connection error** terminates the protocol session and all associated channels, requiring investigation of transport, auth, broker health, and reconnect behavior. Both can leave unconfirmed publishes or unacked deliveries requiring reconciliation; therefore **publisher confirms, consumer acknowledgements, controlled retries, idempotency, and monitoring** are inseparable parts of reliable RabbitMQ operations.

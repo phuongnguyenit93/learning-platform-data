@@ -1,61 +1,61 @@
-# ARG trong lúc dựng và ENV trong cấu hình image
+# ARG at Build Time and ENV in Image Configuration
 
-Trong Dockerfile, cả `ARG` và `ENV` đều có vẻ là cách khai báo biến. Tuy nhiên, hai chỉ dẫn này phục vụ **hai thời điểm khác nhau**. `ARG` chủ yếu nhận tham số để **xây dựng image**, còn `ENV` đặt biến môi trường được **lưu trong cấu hình image** và sẽ có mặt khi khởi chạy container, trừ khi được ghi đè.
+In a Dockerfile, both `ARG` and `ENV` appear to be ways of declaring variables. However, these two instructions serve **two different moments in time**. `ARG` primarily accepts parameters for **building the image**, while `ENV` sets environment variables **stored in the image configuration** that remain available when running a container, unless overridden.
 
-Nhầm lẫn giữa chúng có thể khiến người mới học gặp những tình huống như: build với `--build-arg APP_MODE=production` nhưng khi chạy container không thấy `APP_MODE`; thay biến môi trường lúc `docker run` nhưng phát hiện package đã được cài theo cấu hình build khác; hoặc đưa mật khẩu vào `ARG` vì tưởng rằng giá trị sẽ tự biến mất hoàn toàn sau khi build.
+Confusing them leads newcomers into situations like: building with `--build-arg APP_MODE=production` yet not seeing `APP_MODE` when the container runs; overriding an env variable during `docker run` only to discover packages were installed under a different build-time setting; or putting passwords into `ARG` assuming the value vanishes completely after the build.
 
-Bài học này thuộc chương **Dockerfile** của module Docker. Trọng tâm là phạm vi và vòng đời của `ARG`/`ENV`, cách ảnh hưởng đến Dockerfile, BuildKit, image layer, cache, Compose và bảo mật chuỗi cung ứng.
+This lesson belongs to the **Dockerfile** chapter of the Docker module. It focuses on the scope and lifecycle of `ARG`/`ENV`, and how they affect Dockerfiles, BuildKit, image layers, caching, Compose, and supply chain security.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tham số **build-time** với cấu hình **image/runtime**, lựa chọn `ARG` hay `ENV` đúng mục đích.
-2. Truyền giá trị bằng `docker build --build-arg`, hiểu giá trị mặc định và cách phạm vi `ARG` thay đổi trước/sau `FROM`.
-3. Giải thích `ENV` tồn tại trong metadata image, được các bước build phía sau sử dụng và được kế thừa khi chạy container.
-4. Hiểu quan hệ giữa `ARG`, `ENV`, nhiều stage, biến đặc biệt của BuildKit và cache build.
-5. Kiểm chứng bằng `docker image inspect`, `docker run -e`, `docker history` và một Dockerfile có thể tự thực hành.
-6. Tránh đưa secret vào `ARG` hoặc `ENV`; sử dụng BuildKit secret mounts và phương án cấp secret runtime phù hợp.
+1. Distinguish **build-time** parameters from **image/runtime** configuration, picking `ARG` or `ENV` for the right purpose.
+2. Pass values with `docker build --build-arg`, understand defaults, and understand how `ARG` scope changes before vs. after `FROM`.
+3. Explain how `ENV` persists in image metadata, is available to subsequent build steps, and is inherited when running containers.
+4. Understand the relationship between `ARG`, `ENV`, multiple stages, special BuildKit variables, and build caching.
+5. Verify behavior using `docker image inspect`, `docker run -e`, `docker history`, and a hands-on Dockerfile.
+6. Avoid putting secrets into `ARG` or `ENV`; use BuildKit secret mounts and appropriate runtime secret delivery mechanisms.
 
-## 1. Hai giai đoạn: build image và chạy container
+## 1. Two phases: building the image and running the container
 
-Một Dockerfile là bản hướng dẫn tạo image. Trong quá trình build, Docker/BuildKit xử lý `FROM`, `RUN`, `COPY` và các chỉ dẫn khác để tạo filesystem layer cùng cấu hình image. Sau đó, Docker Engine sử dụng image để tạo container, áp dụng thêm những thiết lập runtime như port, network, volume, biến môi trường hoặc giới hạn tài nguyên.
+A Dockerfile is a recipe for creating an image. During build, Docker/BuildKit processes `FROM`, `RUN`, `COPY`, and other instructions to produce filesystem layers and image config. Later, Docker Engine uses the image to create containers, applying additional runtime settings like ports, networks, volumes, environment variables, or resource limits.
 
 ```mermaid
 flowchart LR
     A["Dockerfile"] --> B["docker build / BuildKit"]
     BA["--build-arg KEY=value"] --> B
-    B --> I["Image: layer + image config"]
+    B --> I["Image: layers + image config"]
     I --> R["docker run / Compose"]
     RE["-e KEY=value / environment"] --> R
-    R --> C["Container đang chạy"]
+    R --> C["Running container"]
 ```
 
-Ở sơ đồ trên:
+In the diagram above:
 
-- `ARG` cung cấp dữ liệu cho **bản dựng**. Giá trị của nó không tự động xuất hiện như biến môi trường trong container được tạo từ image.
-- `ENV` là chỉ dẫn thuộc Dockerfile, được lưu vào **image config**. Những `RUN` phía sau có thể dùng biến đó; khi container chạy, biến thường được cấp cho tiến trình trong container.
-- Biến truyền ở runtime bằng `docker run -e` hoặc Compose `environment` có thể ghi đè mặc định `ENV` cho container cụ thể; nó không sửa image đã build.
+- `ARG` feeds data into the **build**. Its value does not automatically appear as an environment variable inside containers created from the image.
+- `ENV` is a Dockerfile instruction saved into **image config**. Subsequent `RUN` steps can read that variable; when a container runs, the variable is normally supplied to container processes.
+- Variables passed at runtime via `docker run -e` or Compose `environment` can override `ENV` defaults for a specific container; they do not modify the built image.
 
-### Bảng so sánh nhanh
+### Quick comparison table
 
-| Tiêu chí | `ARG` | `ENV` |
+| Criterion | `ARG` | `ENV` |
 | --- | --- | --- |
-| Mục đích chính | Tham số hóa quá trình build | Thiết lập môi trường build về sau và mặc định runtime |
-| Khai báo | `ARG NAME[=default]` | `ENV NAME=value` |
-| Truyền giá trị từ lệnh build | `docker build --build-arg NAME=value` | Không có tham số `--env` tương ứng cho Dockerfile build; có thể gián tiếp đặt qua `ARG` rồi `ENV` |
-| Các bước `RUN` phía sau đọc được? | Có, **trong phạm vi stage** mà `ARG` có hiệu lực | Có, kể từ `ENV` được khai báo |
-| Tồn tại trong cấu hình image sau build? | **Không tự động** như `Config.Env` | **Có** trong `Config.Env` |
-| Có trong biến môi trường khi `docker run`? | Không, trừ khi được chuyển thành `ENV` hoặc cấp runtime | Có, trừ khi bị ghi đè |
-| Có thể thay khi `docker run -e`? | Không thay đổi tham số đã dùng ở build | Có thể ghi đè giá trị ENV của container |
-| Ảnh hưởng đến cache/layer? | Có thể làm thay đổi kết quả và cache key của bước phụ thuộc | Thay đổi metadata và có thể ảnh hưởng các bước build tiếp theo |
-| Dùng để chứa secret? | **Không** | **Không** |
+| Primary purpose | Parameterize the build process | Set environment for later build steps and runtime defaults |
+| Declaration | `ARG NAME[=default]` | `ENV NAME=value` |
+| Passing value from build command | `docker build --build-arg NAME=value` | No direct `--env` flag for Dockerfile builds; can be set indirectly via `ARG` then `ENV` |
+| Readable by subsequent `RUN` steps? | Yes, **within the stage scope** where `ARG` is active | Yes, from the `ENV` declaration onward |
+| Persists in image config after build? | **Not automatically** in `Config.Env` | **Yes**, in `Config.Env` |
+| Present as env var on `docker run`? | No, unless promoted to `ENV` or passed at runtime | Yes, unless overridden |
+| Overridable with `docker run -e`? | Does not change parameters already used at build time | Overrides the container's ENV value |
+| Impact on cache/layers? | Can change outputs and cache keys of dependent steps | Modifies metadata and can affect subsequent build steps |
+| Safe for storing secrets? | **No** | **No** |
 
-**Phân biệt “không tồn tại trong `Config.Env`” với “không để lại dấu vết”.** Giá trị `ARG` vẫn có thể xuất hiện trong lịch sử build, provenance, log, cache hoặc file được tạo bởi một lệnh `RUN`. Vì vậy `ARG` **không phải cơ chế bảo mật secret**.
+**Distinguish "absent from `Config.Env`" from "leaves no trace."** An `ARG` value can still appear in build history, provenance, logs, cache, or files written by a `RUN` command. Thus `ARG` is **not a secret-protection mechanism**.
 
-## 2. `ARG`: biến cho quá trình dựng image
+## 2. `ARG`: variables for the image build process
 
-Ví dụ đơn giản:
+Simple example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -63,31 +63,31 @@ ARG BUILD_CHANNEL=dev
 RUN printf 'Building channel: %s\n' "$BUILD_CHANNEL"
 ```
 
-Nếu build mà không truyền giá trị:
+If built without passing a value:
 
 ```bash
 docker build -t arg-demo:dev .
 ```
 
-Bước `RUN` sử dụng mặc định `dev`. Nếu truyền tham số:
+The `RUN` step uses the default `dev`. If passing an argument:
 
 ```bash
 docker build --build-arg BUILD_CHANNEL=staging -t arg-demo:staging .
 ```
 
-Bước `RUN` nhận `staging`. Lưu ý `--build-arg` là **đầu vào của lần build cụ thể**; lệnh này không thiết lập biến môi trường vĩnh viễn cho host hoặc cho mọi container chạy về sau.
+The `RUN` step receives `staging`. Note that `--build-arg` is an **input to a single build invocation**; it does not set a permanent environment variable on the host or on future containers.
 
-### Định nghĩa có và không có mặc định
+### Definitions with and without defaults
 
 ```dockerfile
 ARG CHANNEL=dev
 ARG BUILD_NUMBER
 ```
 
-- `CHANNEL` có giá trị mặc định `dev` nếu lệnh build không truyền giá trị mới.
-- `BUILD_NUMBER` không có giá trị mặc định; nếu không được cấp, nó thường được xem như chưa có giá trị trong ngữ cảnh shell.
-- Khi truyền `--build-arg CHANNEL=release`, giá trị từ CLI thay thế giá trị mặc định của `ARG` trong lần build đó.
-- Có thể truyền nhiều tham số bằng cách lặp `--build-arg`.
+- `CHANNEL` defaults to `dev` if the build command omits a new value.
+- `BUILD_NUMBER` has no default; if omitted, it is typically treated as unset/empty in shell contexts.
+- Passing `--build-arg CHANNEL=release` overrides the `ARG` default for that build.
+- Multiple arguments can be passed by repeating `--build-arg`.
 
 ```bash
 docker build \
@@ -96,11 +96,11 @@ docker build \
   -t app:release .
 ```
 
-Không phải mọi biến môi trường ở terminal tự được Docker gửi vào build. Hãy phân biệt biến host, tham số `--build-arg` và biến môi trường của từng bước build. Nếu không muốn phụ thuộc shell đang dùng, hãy truyền giá trị một cách tường minh.
+Not every environment variable in your terminal is automatically sent into the Docker build. Distinguish host variables, `--build-arg` flags, and build-step environment variables. To avoid depending on shell state, pass values explicitly.
 
-### `ARG` không tự biến thành ENV runtime
+### `ARG` does not automatically become runtime ENV
 
-Giả sử Dockerfile:
+Given this Dockerfile:
 
 ```dockerfile
 FROM alpine:3.21
@@ -108,13 +108,13 @@ ARG BUILD_CHANNEL=dev
 CMD ["sh", "-c", "echo BUILD_CHANNEL=${BUILD_CHANNEL:-unset}"]
 ```
 
-Khi build với `--build-arg BUILD_CHANNEL=release` rồi chạy, đầu ra của lệnh `CMD` thường là `BUILD_CHANNEL=unset`. Nguyên nhân: thời điểm chạy container, Docker không tự đưa `BUILD_CHANNEL` vào môi trường; `ARG` chỉ có hiệu lực ở build.
+When built with `--build-arg BUILD_CHANNEL=release` and run, `CMD` typically outputs `BUILD_CHANNEL=unset`. Reason: at container runtime, Docker does not carry `BUILD_CHANNEL` into the environment; `ARG` is scoped only to the build.
 
-Có thể tạo nội dung file dựa trên `ARG` trong `RUN`, và **nội dung file đó vẫn có trong image nếu đã được lưu vào layer**. Điều này không có nghĩa bản thân biến `ARG` trở thành biến môi trường runtime.
+You can write file contents based on `ARG` inside `RUN`, and **that file content remains in the image if saved to a layer**. That still does not make the `ARG` variable itself a runtime environment variable.
 
-## 3. `ENV`: mặc định được lưu trong image
+## 3. `ENV`: defaults persisted inside the image
 
-Chỉ dẫn `ENV` đặt một cặp khóa–giá trị trong cấu hình image:
+The `ENV` instruction stores a key–value pair in the image configuration:
 
 ```dockerfile
 FROM alpine:3.21
@@ -124,7 +124,7 @@ RUN echo "Building in mode=$APP_MODE"
 CMD ["sh", "-c", "echo APP_MODE=$APP_MODE LOG_LEVEL=$LOG_LEVEL"]
 ```
 
-Khi build, `RUN` có thể nhìn thấy `APP_MODE` do `ENV` đã được khai báo trước đó. Khi chạy container, `APP_MODE` và `LOG_LEVEL` cũng có trong môi trường mặc định.
+During build, `RUN` sees `APP_MODE` because `ENV` precedes it. When the container runs, `APP_MODE` and `LOG_LEVEL` also appear in the default environment.
 
 ```bash
 docker build -t env-demo:1.0 .
@@ -132,26 +132,26 @@ docker run --rm env-demo:1.0
 docker run --rm -e APP_MODE=production env-demo:1.0
 ```
 
-Lần chạy đầu sử dụng mặc định `APP_MODE=development`. Lần chạy thứ hai ghi đè thành `APP_MODE=production` **cho container đó**, còn cấu hình image vẫn giữ giá trị mặc định ban đầu.
+The first run uses the default `APP_MODE=development`. The second run overrides it to `APP_MODE=production` **for that container**, while the image config retains its original default.
 
-`ENV` có thể khai báo theo kiểu:
+`ENV` also supports multiple assignments:
 
 ```dockerfile
 ENV APP_MODE=development LOG_LEVEL=info
 ```
 
-Ưu tiên cú pháp `ENV KEY=value` thay cho dạng cũ có dấu cách, vì dễ đọc và giảm nhầm lẫn khi khai báo nhiều biến.
+Prefer the `ENV KEY=value` syntax over the legacy space-separated form, as it is clearer and avoids confusion when declaring multiple variables.
 
-### Docker lưu `ENV` ở đâu?
+### Where does Docker store `ENV`?
 
-Kiểm tra trực tiếp image:
+Inspect the image directly:
 
 ```bash
 docker image inspect env-demo:1.0 \
   --format '{{json .Config.Env}}'
 ```
 
-Nếu chạy một container từ image rồi ghi đè giá trị runtime, kiểm tra cấu hình container:
+If you run a container from the image and override a value at runtime, inspect the container configuration:
 
 ```bash
 docker run -d --name env-check -e APP_MODE=production \
@@ -161,9 +161,9 @@ docker inspect env-check --format '{{json .Config.Env}}'
 docker rm -f env-check
 ```
 
-Lưu ý: với Dockerfile ví dụ đã đặt `CMD`, khi truyền `sleep 60` ở cuối `docker run` Docker sẽ **ghi đè `CMD`**, vì image không định nghĩa `ENTRYPOINT` riêng. Điều này giúp container sống đủ lâu để inspect. Không dùng lệnh dọn tên `env-check` trên tài nguyên production.
+Note: because the example Dockerfile defines `CMD`, passing `sleep 60` after the image name in `docker run` **overrides `CMD`**, as the image has no separate `ENTRYPOINT`. This keeps the container alive long enough to inspect. Never run cleanup commands named `env-check` blindly on production resources.
 
-### `ENV` cũng có mặt trong các bước build kế tiếp
+### `ENV` is also present in subsequent build steps
 
 ```dockerfile
 FROM alpine:3.21
@@ -171,15 +171,15 @@ ENV CACHE_DIR=/tmp/cache
 RUN mkdir -p "$CACHE_DIR"
 ```
 
-Biến `CACHE_DIR` được truyền đến shell trong `RUN` vì `ENV` xuất hiện phía trước. Các biến `ENV` có thể được các stage sau kế thừa nếu stage đó dựa trên stage đã định nghĩa ENV; không phải mọi stage độc lập đều tự nhận ENV từ stage khác.
+`CACHE_DIR` is passed to the shell in `RUN` because `ENV` appears earlier. `ENV` variables can be inherited by later stages if those stages build on top of the stage defining the ENV; independent stages do not automatically receive ENVs from other stages.
 
-**Không nhầm `ENV` với runtime-only configuration.** `ENV` đặt một giá trị **vào image**. Những giá trị nhạy cảm hoặc phụ thuộc môi trường như password, private key hay token không nên nhúng ở đây; hãy cấp từ môi trường triển khai qua cơ chế secret phù hợp.
+**Do not confuse `ENV` with runtime-only configuration.** `ENV` bakes a value **into the image**. Sensitive or environment-specific values like passwords, private keys, or tokens should not be baked here; inject them from the deployment environment through appropriate secret mechanisms.
 
-## 4. Thực hành đầy đủ: build một lần, chạy với nhiều cấu hình
+## 4. Full hands-on lab: build once, run with multiple configurations
 
-Thí nghiệm dưới đây không cần mã nguồn bên ngoài Dockerfile. Chỉ cần Docker Engine hoặc Docker Desktop chạy Linux container, có thể tải `alpine:3.21` nếu máy chưa có image này.
+The experiment below needs no source code outside the Dockerfile. It only needs Docker Engine or Docker Desktop running Linux containers, able to pull `alpine:3.21` if not already cached.
 
-Tạo file `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -187,40 +187,40 @@ Tạo file `Dockerfile`:
 ARG ALPINE_VERSION=3.21
 FROM alpine:${ALPINE_VERSION}
 
-# Khai báo lại để dùng ARG toàn cục trong các lệnh của stage.
+# Redeclare to use global ARG inside this stage's instructions.
 ARG ALPINE_VERSION
 ARG BUILD_CHANNEL=dev
 
-# ENV trở thành mặc định runtime của image.
+# ENV becomes a runtime default of the image.
 ENV APP_MODE=development
 
 WORKDIR /app
 
-# Cố ý lưu build parameters vào file để minh họa sự khác nhau
-# giữa giá trị ARG và hệ quả mà RUN ghi vào layer.
+# Intentionally persist build parameters into a file to illustrate the difference
+# between ARG values and effects written by RUN into a layer.
 RUN printf 'base=%s\nchannel=%s\n' \
     "$ALPINE_VERSION" "$BUILD_CHANNEL" > /app/build-info.txt
 
-# Dùng shell để mở rộng biến lúc container chạy.
+# Use shell to expand variables at container startup.
 CMD ["sh", "-c", "echo \"APP_MODE=$APP_MODE BUILD_CHANNEL=${BUILD_CHANNEL:-unset}\"; cat /app/build-info.txt"]
 ```
 
-Giải thích:
+Explanation:
 
-- `ARG ALPINE_VERSION` trước `FROM` cho phép chọn tag của base image.
-- `ARG ALPINE_VERSION` được khai báo lại trong stage để bước `RUN` dùng được nó.
-- `BUILD_CHANNEL` là ARG riêng của stage; nó quyết định nội dung file được ghi tại thời điểm build.
-- `ENV APP_MODE=development` được giữ trong image config và được cung cấp cho container.
-- `CMD` có shell để mở rộng biến khi ứng dụng chạy. Nếu dùng exec form kiểu `CMD ["echo","$APP_MODE"]`, đối số `$APP_MODE` **không được Docker tự mở rộng**, vì không có shell làm việc đó.
+- `ARG ALPINE_VERSION` before `FROM` allows selecting the base image tag.
+- `ARG ALPINE_VERSION` is redeclared inside the stage so `RUN` can read it.
+- `BUILD_CHANNEL` is a stage-local ARG; it controls file content written at build time.
+- `ENV APP_MODE=development` is saved in image config and provided to containers.
+- `CMD` invokes a shell so variables expand when the app runs. If using exec form like `CMD ["echo","$APP_MODE"]`, `$APP_MODE` is **not automatically expanded by Docker**, since no shell runs.
 
-### Bước 1. Build với giá trị mặc định
+### Step 1. Build with default values
 
 ```bash
 docker build -t arg-env-lab:dev .
 docker run --rm arg-env-lab:dev
 ```
 
-Kết quả dạng:
+Output looks like:
 
 ```text
 APP_MODE=development BUILD_CHANNEL=unset
@@ -228,9 +228,9 @@ base=3.21
 channel=dev
 ```
 
-Dòng `channel=dev` đến từ **file được tạo trong một bước `RUN`**, không phải một biến runtime. Trong khi đó, `BUILD_CHANNEL=unset` trên dòng đầu cho thấy giá trị ARG không tự được truyền đến môi trường container.
+`channel=dev` comes from the **file created during a `RUN` step**, not a runtime variable. Meanwhile, `BUILD_CHANNEL=unset` on the first line shows that the ARG value was not automatically carried into the container environment.
 
-### Bước 2. Truyền một ARG tại build-time
+### Step 2. Pass an ARG at build time
 
 ```bash
 docker build \
@@ -240,7 +240,7 @@ docker build \
 docker run --rm arg-env-lab:qa
 ```
 
-Kết quả dạng:
+Output looks like:
 
 ```text
 APP_MODE=development BUILD_CHANNEL=unset
@@ -248,15 +248,15 @@ base=3.21
 channel=qa
 ```
 
-Vậy giá trị ARG đã thay đổi **hành vi build** và làm thay đổi file trong image mới, nhưng vẫn không trở thành environment variable tự động ở runtime.
+Thus the ARG value altered **build behavior** and changed the file inside the new image, yet still did not become an automatic runtime environment variable.
 
-### Bước 3. Ghi đè ENV lúc chạy
+### Step 3. Override ENV at runtime
 
 ```bash
 docker run --rm -e APP_MODE=production arg-env-lab:qa
 ```
 
-Kết quả dạng:
+Output looks like:
 
 ```text
 APP_MODE=production BUILD_CHANNEL=unset
@@ -264,9 +264,9 @@ base=3.21
 channel=qa
 ```
 
-`APP_MODE` thay đổi cho lần chạy đó; file `build-info.txt` vẫn mang giá trị được ghi ở build. Thao tác runtime **không chạy lại `RUN`** và không rebuild image.
+`APP_MODE` changed for that run; `build-info.txt` still holds the value written at build time. Runtime overrides **do not re-run `RUN`** or rebuild the image.
 
-### Bước 4. So sánh metadata image
+### Step 4. Compare image metadata
 
 ```bash
 docker image inspect arg-env-lab:qa \
@@ -278,25 +278,25 @@ docker image inspect arg-env-lab:qa \
 docker image history arg-env-lab:qa
 ```
 
-Bạn có thể thấy `APP_MODE=development` trong `Config.Env` nhưng không có một biến `BUILD_CHANNEL=qa` được tự lưu vào `Config.Env`. Trong bài lab, giá trị ARG đã được cố ý ghi vào `/app/build-info.txt`; do đó vẫn có dấu vết ở filesystem image.
+You see `APP_MODE=development` inside `Config.Env`, with no `BUILD_CHANNEL=qa` stored in `Config.Env`. In this lab, the ARG value was deliberately written into `/app/build-info.txt`; therefore a trace still exists in the image filesystem.
 
-**Kết luận thực nghiệm:** `ARG` là đầu vào để tạo **nội dung image**; `ENV` là một phần của **cấu hình image** và trở thành mặc định ở runtime. Cả hai có thể ảnh hưởng build, nhưng mức tồn tại sau build là khác nhau.
+**Experimental conclusion:** `ARG` is input for producing **image contents**; `ENV` is part of **image configuration** and serves as runtime defaults. Both can influence a build, but their persistence after the build differs.
 
-## 5. `ARG` trước và sau `FROM`: khác biệt về phạm vi
+## 5. `ARG` before and after `FROM`: scoping differences
 
-Đây là một trong những lỗi Dockerfile phổ biến nhất. `ARG` khai báo **trước `FROM` đầu tiên** có phạm vi toàn cục dành cho các dòng `FROM`; nó không tự động trở thành ARG có thể đọc trong từng stage của Dockerfile.
+This is one of the most common Dockerfile pitfalls. An `ARG` declared **before the first `FROM`** has global scope for `FROM` lines; it does not automatically become readable inside each stage of the Dockerfile.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 ARG ALPINE_VERSION=3.21
 FROM alpine:${ALPINE_VERSION}
 
-# Trong stage này chưa có ARG ALPINE_VERSION được khai báo.
+# In this stage, ARG ALPINE_VERSION has not been redeclared yet.
 RUN echo "value=${ALPINE_VERSION:-not-set}"
 ```
 
-Ở dòng `FROM`, Dockerfile builder sử dụng được `ALPINE_VERSION` để chọn base image. Nhưng trong `RUN`, một biến có tên `ALPINE_VERSION` không được khai báo lại trong stage có thể rỗng/chưa có. Cách sửa:
+On the `FROM` line, the Dockerfile builder resolves `ALPINE_VERSION` to select the base image. Yet in `RUN`, a variable named `ALPINE_VERSION` not redeclared inside the stage will be empty/unset. Fix:
 
 ```dockerfile
 ARG ALPINE_VERSION=3.21
@@ -306,9 +306,9 @@ ARG ALPINE_VERSION
 RUN echo "Base tag: $ALPINE_VERSION"
 ```
 
-Việc khai báo lại `ARG ALPINE_VERSION` trong stage **tiêu thụ giá trị** đã được xác định ở global scope, bao gồm giá trị từ `--build-arg` nếu được truyền. Không cần lặp lại mặc định nếu bạn muốn dùng giá trị global. Việc gán một default khác trong stage có thể khiến logic khó đọc; ưu tiên một nguồn mặc định rõ ràng.
+Redeclaring `ARG ALPINE_VERSION` inside the stage **consumes the value** already determined in global scope, including any `--build-arg` override. You do not need to repeat the default if you want the global value. Assigning a different default inside the stage makes logic harder to read; prefer a single clear source of defaults.
 
-### Phạm vi trong multi-stage build
+### Scope in multi-stage builds
 
 ```dockerfile
 ARG ALPINE_VERSION=3.21
@@ -318,29 +318,29 @@ ARG ALPINE_VERSION
 ARG BUILD_CHANNEL=dev
 RUN echo "Base=$ALPINE_VERSION channel=$BUILD_CHANNEL"
 
-# Stage kế thừa từ stage base.
+# Stage inheriting from stage base.
 FROM base AS child
 RUN echo "Inherited build channel=$BUILD_CHANNEL"
 
-# Stage độc lập: không tự kế thừa ARG của stage base.
+# Independent stage: does not automatically inherit ARG from stage base.
 FROM alpine:${ALPINE_VERSION} AS independent
 ARG ALPINE_VERSION
 ARG BUILD_CHANNEL
 RUN echo "Independent base=$ALPINE_VERSION channel=${BUILD_CHANNEL:-unset}"
 ```
 
-Các quy tắc:
+Rules:
 
-1. `ARG` có hiệu lực từ **vị trí được khai báo trở đi** trong stage.
-2. Stage bắt đầu bằng `FROM base` có thể kế thừa ARG đã được khai báo/tiêu thụ trong stage `base`.
-3. Stage bắt đầu từ một image khác **không tự nhận** ARG khai báo trong stage độc lập trước đó; muốn dùng thì khai báo lại tại nơi cần.
-4. Global ARG trước `FROM` dùng được khi chọn base image ở các dòng `FROM`, nhưng để dùng trong `RUN` của một stage thì cần khai báo lại.
+1. An `ARG` takes effect from **its declaration point onward** within a stage.
+2. A stage starting with `FROM base` inherits ARGs already declared/consumed in stage `base`.
+3. A stage starting from another image **does not automatically inherit** ARGs declared in an earlier independent stage; redeclare them where needed.
+4. Global ARGs before `FROM` work in `FROM` lines, but must be redeclared inside a stage to be used in `RUN`.
 
-Cần đặc biệt chú ý khi copy một Dockerfile multi-stage: một biến có trong stage build không có nghĩa nó sẽ xuất hiện trong stage runtime cuối cùng. Đây có thể là điều **mong muốn**, nhất là khi không cần mang các giá trị build vào image cuối.
+Pay close attention when copying multi-stage Dockerfiles: a variable present in a build stage will not appear in the final runtime stage. This is often **desirable**, especially to avoid carrying build values into the final image.
 
-## 6. `ARG` và `ENV` trùng tên: cái nào thắng?
+## 6. `ARG` and `ENV` with the same name: which wins?
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -352,9 +352,9 @@ RUN echo "During build: $APP_MODE"
 CMD ["sh", "-c", "echo Runtime: $APP_MODE"]
 ```
 
-Trong bước `RUN` sau chỉ dẫn `ENV`, shell thấy giá trị `production`. Ở runtime, container mặc định cũng thấy `production`. Dù build với `--build-arg APP_MODE=staging`, `ENV APP_MODE=production` sẽ đặt giá trị môi trường được dùng ở các bước sau.
+In the `RUN` step after `ENV`, the shell sees `production`. At runtime, containers also default to `production`. Even when building with `--build-arg APP_MODE=staging`, `ENV APP_MODE=production` sets the environment value used by subsequent steps.
 
-Nếu muốn **chủ động chuyển** một ARG sang ENV của image:
+If you want to **intentionally promote** an ARG into an image ENV:
 
 ```dockerfile
 FROM alpine:3.21
@@ -364,32 +364,32 @@ ENV APP_MODE=$APP_MODE
 CMD ["sh", "-c", "echo APP_MODE=$APP_MODE"]
 ```
 
-Khi build:
+When building:
 
 ```bash
 docker build --build-arg APP_MODE=staging -t promoted-env:staging .
 docker run --rm promoted-env:staging
 ```
 
-Image mới sẽ giữ `APP_MODE=staging` làm giá trị ENV mặc định. Đây là một hành động **cố ý làm giá trị build-time tồn tại ở runtime**.
+The new image keeps `APP_MODE=staging` as its default ENV. This is a **deliberate promotion of a build-time value into runtime config**.
 
-### Khi nào nên và không nên làm vậy?
+### When should and shouldn't you do this?
 
-Phù hợp khi muốn đặt giá trị mặc định **không nhạy cảm** thực sự gắn với image, chẳng hạn:
+Suitable when setting **non-sensitive** defaults truly tied to the image, such as:
 
-- Phiên bản dữ liệu/tài nguyên được đóng gói.
-- Chế độ ứng dụng mặc định mà tổ chức muốn đi cùng image.
-- Metadata ứng dụng cần được truy cập bởi tiến trình runtime (đã cân nhắc loại thông tin và khả năng ghi đè).
+- Version of packaged data/assets.
+- Default application mode that the organization wants shipped with the image.
+- Application metadata needed by runtime processes (having reviewed sensitivity and overridability).
 
-Không phù hợp nếu chỉ cần build bằng proxy, token truy cập dependency, password hoặc key. Những giá trị đó không nên trở thành `ENV` của image.
+Unsuitable for build proxies, dependency access tokens, passwords, or keys. Those values must never become `ENV` in an image.
 
-**Khuyến nghị:** nhiều cấu hình phụ thuộc môi trường triển khai như hostname database, địa chỉ API và log level nên được cấp tại **runtime** thay vì khiến team phải build lại một image cho mỗi môi trường. Điều đó hỗ trợ mô hình **build một lần, triển khai cùng image đã kiểm thử ở nhiều nơi**.
+**Recommendation:** environment-specific settings like database hostnames, API URLs, and log levels should be supplied at **runtime** rather than forcing teams to rebuild an image per environment. That supports **build once, deploy the same tested image everywhere**.
 
-## 7. Docker Compose: `build.args` khác `environment`
+## 7. Docker Compose: `build.args` vs. `environment`
 
-Compose thường là nơi sự nhầm lẫn xuất hiện rõ nhất, vì YAML có cả biến dùng lúc build và biến dùng lúc chạy.
+Compose is often where confusion surfaces most clearly, because YAML holds both build-time variables and runtime variables.
 
-Giả sử sử dụng Dockerfile ở phần thực hành. File `compose.yaml`:
+Suppose we use the Dockerfile from the hands-on lab. File `compose.yaml`:
 
 ```yaml
 services:
@@ -404,41 +404,41 @@ services:
       APP_MODE: ${APP_MODE:-production}
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose config
 docker compose up --build
 ```
 
-Giải thích:
+Explanation:
 
-- `build.args` truyền các giá trị **cho quá trình build image**; chúng tương đương mục đích `docker build --build-arg`.
-- `environment` thiết lập biến môi trường **cho container được tạo**, ghi đè mặc định `ENV` của image nếu trùng tên.
-- Biểu thức `${NAME:-default}` là cú pháp **nội suy biến của Docker Compose** từ môi trường gọi lệnh và/hoặc tệp cấu hình môi trường mà Compose sử dụng, không phải lệnh `ARG` trong Dockerfile.
-- `env_file` của một Compose service cấp biến **runtime** cho container; không tự đồng nghĩa với `build.args`.
-- Thay giá trị Compose `environment` có thể chỉ cần tạo lại container, còn thay `build.args` có thể yêu cầu build image lại để kết quả khác đi.
+- `build.args` passes values **to the image build process**; equivalent in purpose to `docker build --build-arg`.
+- `environment` sets environment variables **for created containers**, overriding image `ENV` defaults if names match.
+- `${NAME:-default}` is **Docker Compose variable interpolation** from the invoking shell environment and/or Compose env files, not a Dockerfile `ARG` instruction.
+- `env_file` on a Compose service provides **runtime** variables to the container; it does not populate `build.args`.
+- Changing Compose `environment` may require only recreating the container, whereas changing `build.args` requires rebuilding the image for the build result to change.
 
-Trong dự án thật, hãy phân biệt ba nơi: tệp `.env` mà Compose dùng để nội suy YAML, cấu hình `build.args` cho builder và `environment`/`env_file` cho container runtime. Không coi các vị trí đó là một kho biến duy nhất.
+In real projects, distinguish three places: the `.env` file Compose uses for YAML interpolation, `build.args` sent to the builder, and `environment`/`env_file` supplied to container runtime. Do not treat them as one unified variable store.
 
-**Bảo mật:** `docker compose config` có thể in ra giá trị biến đã nội suy, bao gồm dữ liệu nhạy cảm được cấu hình sai. Không dán nguyên đầu ra này vào issue hoặc pipeline log công khai.
+**Security:** `docker compose config` prints interpolated variable values, including misconfigured sensitive data. Never paste its raw output into public issues or public pipeline logs.
 
-### Tái sử dụng một image trên nhiều môi trường
+### Reusing one image across environments
 
-Một cách triển khai phổ biến:
+A common deployment pattern:
 
-- CI build image đã kiểm thử, lưu vào registry với tag/digest rõ ràng.
-- Staging và production kéo **cùng image digest**.
-- Mỗi môi trường cấp `APP_MODE`, URL dịch vụ, tài nguyên, mount và secret ở runtime.
-- Không sử dụng `ARG` cho dữ liệu nhất thiết phải thay đổi khi container đã được tạo.
+- CI builds a tested image and pushes it to a registry with clear tags/digests.
+- Staging and production pull the **exact same image digest**.
+- Each environment provides `APP_MODE`, service URLs, resources, mounts, and secrets at runtime.
+- Never use `ARG` for values that must change once a container is created.
 
-Cách làm này hỗ trợ truy vết bản phát hành. Nó cũng tránh tình trạng “staging và production đều ghi version 1.0 nhưng thực chất đã build ra hai image khác nhau với cấu hình cứng khác nhau”.
+This supports release traceability and prevents "staging and production both say version 1.0 yet are actually two different images with different hardcoded configs."
 
-## 8. Cache BuildKit và thay đổi giá trị biến
+## 8. BuildKit caching and changing variable values
 
-Dockerfile và BuildKit tận dụng cache để tránh chạy lại những bước đã có kết quả phù hợp. `ARG` và `ENV` có thể ảnh hưởng cache, nhưng không theo quy tắc đơn giản “mỗi khi đổi ARG thì mọi layer đều bị rebuild”.
+Dockerfiles and BuildKit use caching to avoid re-running steps whose inputs haven't changed. `ARG` and `ENV` can affect caching, though not by a simplistic rule like "every ARG change rebuilds every layer."
 
-Xét:
+Consider:
 
 ```dockerfile
 FROM alpine:3.21
@@ -450,13 +450,13 @@ COPY app.sh /app.sh
 CMD ["/bin/sh", "/app.sh"]
 ```
 
-Nếu đổi `BUILD_CHANNEL` từ `dev` sang `qa`, bước `RUN` có sử dụng giá trị đó nên kết quả và cache liên quan có thể thay đổi. Những bước về sau phụ thuộc kết quả trước cũng có thể cần build lại. Một bước không phụ thuộc đầu vào vừa thay đổi có thể vẫn dùng cache, tùy cấu trúc build và khả năng phân tích của builder.
+If `BUILD_CHANNEL` changes from `dev` to `qa`, the `RUN` step consumes that value so its output and related cache change. Subsequent steps depending on prior results may also need to rebuild. Steps independent of the changed input may still hit cache, depending on build graph structure and builder analysis.
 
-`ENV` còn là metadata của image; nếu đổi một ENV được sử dụng ở các bước sau, lệnh `RUN` phía sau có thể nhận giá trị khác và tạo filesystem khác.
+`ENV` is also image metadata; if an ENV used in later steps changes, subsequent `RUN` commands can see different values and produce different filesystems.
 
-### Cách tổ chức để tận dụng cache
+### Organizing instructions to leverage caching
 
-Đối với ứng dụng Node.js, mẫu thường gặp:
+For Node.js apps, a common pattern is:
 
 ```dockerfile
 FROM node:22-alpine
@@ -469,24 +469,24 @@ COPY . .
 CMD ["node", "server.js"]
 ```
 
-Bước cài dependency được đặt trước bước copy toàn bộ mã ứng dụng để nó có thể được cache khi chỉ đổi source code và lockfile không thay đổi.
+The dependency install step sits before copying full app code so it stays cached when only source code changes and the lockfile stays the same.
 
-Nếu `ARG` chỉ dùng cho bước đóng gói cuối, nên khai báo và dùng nó gần chỗ cần thiết, tránh đưa các giá trị thường thay đổi vào trước những bước cài package tốn thời gian mà không cần.
+If an `ARG` is only needed in final packaging steps, declare and use it near where it's needed rather than placing volatile values before slow package-install steps unnecessarily.
 
-**Phân biệt cache với ENV runtime:** ghi đè `APP_MODE` bằng `docker run -e` không làm Docker build lại image và không tạo lại cache; đó là thay đổi cấu hình của **lần chạy**, không phải của bản dựng.
+**Distinguish caching from runtime ENV:** overriding `APP_MODE` via `docker run -e` does not trigger a Docker rebuild or cache invalidation; it changes configuration for a **run**, not a build.
 
-## 9. Các ARG đặc biệt dành cho build đa nền tảng
+## 9. Special ARGs for multi-platform builds
 
-BuildKit cung cấp một số tham số build được định nghĩa sẵn, thường gặp:
+BuildKit provides several predefined build arguments, commonly:
 
-| Tên | Ý nghĩa |
+| Name | Meaning |
 | --- | --- |
-| `BUILDPLATFORM` | Nền tảng nơi builder đang thực hiện build |
-| `BUILDOS` / `BUILDARCH` / `BUILDVARIANT` | Thành phần hệ điều hành, CPU và biến thể của nền tảng build |
-| `TARGETPLATFORM` | Nền tảng mục tiêu của image đang build |
-| `TARGETOS` / `TARGETARCH` / `TARGETVARIANT` | Các thành phần của nền tảng đích |
+| `BUILDPLATFORM` | Platform where the builder is executing the build |
+| `BUILDOS` / `BUILDARCH` / `BUILDVARIANT` | OS, CPU, and variant components of the build platform |
+| `TARGETPLATFORM` | Target platform of the image being built |
+| `TARGETOS` / `TARGETARCH` / `TARGETVARIANT` | Components of the target platform |
 
-Ví dụ:
+Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -498,42 +498,42 @@ ARG TARGETARCH
 RUN echo "Target: $TARGETPLATFORM (arch=$TARGETARCH)"
 ```
 
-Các build arguments tự động này có sẵn trong phạm vi toàn cục của Dockerfile khi dùng BuildKit; nếu muốn đọc chúng từ các lệnh `RUN` trong stage, cần khai báo bằng `ARG` ở stage đó.
+These automatic build arguments exist in Dockerfile global scope under BuildKit; to read them in `RUN` commands inside a stage, declare them via `ARG` in that stage.
 
-Có thể chọn nền tảng đích từ lệnh:
+Select the target platform from the command line:
 
 ```bash
 docker buildx build --platform linux/amd64 -t demo-platform:amd64 .
 ```
 
-Ví dụ trên minh họa tùy chọn nền tảng; khả năng thực hiện build và chạy đúng nền tảng còn phụ thuộc builder, máy host, emulation và trình điều khiển Buildx. Không nên hiểu `ARG TARGETARCH` là một cơ chế tự động biến mã native AMD64 thành ARM64: mã biên dịch và dependency phải thực sự hỗ trợ nền tảng được chọn.
+This command illustrates the platform flag; actual ability to build and run a given platform depends on the builder, host machine, emulation, and Buildx driver. Do not treat `ARG TARGETARCH` as magic that converts AMD64 native code into ARM64: compiled code and dependencies must genuinely support the chosen target platform.
 
-## 10. Vì sao không lưu mật khẩu vào `ARG` hoặc `ENV`?
+## 10. Why never store passwords in `ARG` or `ENV`?
 
-Cả `ARG` và `ENV` đều không phải kênh bảo mật thông tin xác thực.
+Neither `ARG` nor `ENV` is a secure credential channel.
 
-### Rủi ro khi dùng `ENV`
+### Risk of using `ENV`
 
 ```dockerfile
-# KHÔNG LÀM TRONG PRODUCTION
+# DO NOT DO IN PRODUCTION
 ENV DATABASE_PASSWORD=super-secret-value
 ```
 
-Giá trị sẽ tồn tại trong cấu hình image và có thể được đọc bằng `docker image inspect` hoặc có mặt trong môi trường container. Bất cứ ai được phép truy cập image hoặc cấu hình môi trường tương ứng có thể nhìn thấy thông tin.
+The value persists in image configuration and can be read with `docker image inspect` or inspected in the container environment. Anyone permitted to pull the image or read container config can see it.
 
-### Rủi ro khi dùng `ARG`
+### Risk of using `ARG`
 
 ```dockerfile
-# KHÔNG LÀM TRONG PRODUCTION
+# DO NOT DO IN PRODUCTION
 ARG API_TOKEN
 RUN curl -H "Authorization: Bearer $API_TOKEN" https://example.invalid/api
 ```
 
-Tưởng rằng `ARG` biến mất sau build nên an toàn là sai. Giá trị có thể lộ qua lịch sử image, metadata/provenance build, cache, log CI, script hoặc những file được ghi trong các bước build. Khi sử dụng remote builder hoặc hệ thống CI, số nơi tiếp cận metadata còn có thể nhiều hơn.
+Assuming `ARG` disappears after the build and is therefore safe is false. The value can leak through image history, build metadata/provenance, cache, CI logs, scripts, or files written during build steps. With remote builders or CI systems, even more systems handle that metadata.
 
-### Dùng BuildKit secret mount khi build cần secret
+### Use BuildKit secret mounts when builds need secrets
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -550,116 +550,116 @@ Build command:
 docker build --secret id=package_token,env=PACKAGE_TOKEN -t secret-demo:lab .
 ```
 
-Với cú pháp trên, builder đọc secret từ biến môi trường `PACKAGE_TOKEN` **của shell chạy lệnh build**, rồi gắn nó tạm thời tại `/run/secrets/package_token` **chỉ trong bước `RUN` được chỉ định**. Secret không tự trở thành một filesystem layer của image kết quả.
+With this syntax, the builder reads the secret from the `PACKAGE_TOKEN` env var **of the shell running the build command**, and mounts it temporarily at `/run/secrets/package_token` **only for that `RUN` step**. The secret does not become a filesystem layer in the output image.
 
-Để ví dụ chạy được, bạn phải đặt biến môi trường `PACKAGE_TOKEN` trong shell trước khi build bằng một giá trị thử không nhạy cảm hoặc nguồn secret được cho phép. Nếu biến rỗng/chưa có, `test -s` sẽ thất bại. Trong ví dụ, secret chỉ được kiểm tra tồn tại và **không được in ra**.
+For this example to succeed, export `PACKAGE_TOKEN` in your shell before building with a harmless test value or authorized secret source. If empty/unset, `test -s` fails. In the example, the secret is only checked for non-empty presence and **never printed**.
 
-Tuy vậy, secret vẫn có thể lộ nếu chính lệnh `RUN` sao chép nó vào file của image, in ra log, gửi đến endpoint không đáng tin hoặc đưa vào artifact. Secret mount chỉ giảm nguy cơ bị giữ lại theo mặc định; trách nhiệm xử lý dữ liệu an toàn vẫn thuộc quy trình build.
+Even so, a secret can still leak if the `RUN` command itself copies it into an image file, prints it to logs, sends it to an untrusted endpoint, or embeds it in an artifact. Secret mounts prevent accidental default persistence; safe handling still depends on your build scripts.
 
-### Secret ở runtime
+### Runtime secrets
 
-Runtime secret nên được cấp qua cơ chế secret manager, secret mount, quyền truy cập được kiểm soát hoặc cơ chế phù hợp với nền tảng triển khai. Biến môi trường runtime có thể cần thiết cho một số ứng dụng, nhưng cũng có rủi ro bị in ra log, lộ qua inspect hoặc quy trình hỗ trợ. Không hardcode secret trong Dockerfile, Compose YAML được commit công khai hoặc shell history.
+Runtime secrets should be delivered via a secret manager, secret mounts, access-controlled files, or platform-native mechanisms. Runtime env vars may be required by some apps, though they carry risks of leaking into logs, inspect outputs, or support dumps. Never hardcode secrets in Dockerfiles, publicly committed Compose YAML, or shell history.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common misconceptions
 
-| Nhận định | Đánh giá | Giải thích |
+| Claim | Assessment | Explanation |
 | --- | --- | --- |
-| “`ARG` và `ENV` chỉ khác cú pháp.” | Sai | Chúng có mục đích và vòng đời khác nhau |
-| “`ARG` được truyền bằng `--build-arg` sẽ tự có trong container.” | Sai | Cần chủ động chuyển sang `ENV` hoặc cấp lại ở runtime |
-| “`ENV` chỉ có tác dụng khi container chạy.” | Sai | Nó cũng có hiệu lực với các bước build phía sau |
-| “`ARG` trước `FROM` dùng được ở mọi lệnh `RUN`.” | Sai | Cần khai báo lại ARG trong từng stage muốn tiêu thụ |
-| “Dùng `ENV NAME=$NAME` sau `ARG NAME` khiến giá trị build trở thành mặc định runtime.” | Đúng | Đây là chủ đích chuyển giá trị vào image config |
-| “Dùng `-e NAME=value` sẽ sửa image đã build.” | Sai | Nó áp dụng cho cấu hình container khi tạo |
-| “Dùng `ARG` để truyền token luôn an toàn vì Docker không lưu biến ARG trong `Config.Env`.” | Sai | Có thể lộ qua history, provenance, cache, log hoặc file |
-| “`ARG` thay đổi có thể ảnh hưởng cache build.” | Đúng | Tùy bước sử dụng giá trị và quan hệ phụ thuộc |
-| “Stage mới bắt đầu bằng một base image độc lập tự kế thừa mọi ARG của stage trước.” | Sai | Phạm vi ARG phải được khai báo hoặc kế thừa từ stage cha |
-| “Mọi giá trị nội suy trong `compose.yaml` đều là ARG.” | Sai | `build.args` là đầu vào build; `environment` là runtime |
+| "`ARG` and `ENV` only differ in syntax." | False | They have different purposes and lifecycles |
+| "`ARG` passed via `--build-arg` automatically exists in the container." | False | Must be explicitly promoted to `ENV` or supplied at runtime |
+| "`ENV` only takes effect when the container runs." | False | It is also active in subsequent build steps |
+| "`ARG` before `FROM` works in every `RUN` command." | False | Must redeclare ARG inside each stage that consumes it |
+| "Using `ENV NAME=$NAME` after `ARG NAME` makes the build value a runtime default." | True | That intentionally promotes the value into image config |
+| "Using `-e NAME=value` modifies the built image." | False | It applies only to the created container configuration |
+| "Passing tokens via `ARG` is always safe because Docker omits ARGs from `Config.Env`." | False | Can leak via history, provenance, cache, logs, or files |
+| "Changing `ARG` can affect build caching." | True | Depending on steps consuming the value and dependency relationships |
+| "A new stage starting from an independent base image inherits all ARGs from earlier stages." | False | ARG scope must be redeclared or inherited from a parent stage |
+| "Every interpolated value in `compose.yaml` is an ARG." | False | `build.args` are build inputs; `environment` is runtime |
 
-## 12. Chẩn đoán lỗi ARG/ENV trong thực tế
+## 12. Diagnosing ARG/ENV issues in practice
 
-### Lỗi A: biến có ở build nhưng trống khi chạy
+### Issue A: variable exists during build but is empty at runtime
 
-**Triệu chứng:** `RUN echo "$BUILD_CHANNEL"` đúng nhưng `docker run IMAGE env` không thấy `BUILD_CHANNEL`.
+**Symptom:** `RUN echo "$BUILD_CHANNEL"` works, yet `docker run IMAGE env` shows no `BUILD_CHANNEL`.
 
-**Nguyên nhân:** Giá trị chỉ tồn tại trong phạm vi `ARG` lúc build.
+**Cause:** The value existed only in build-time `ARG` scope.
 
-**Cách xử lý:** Nếu ứng dụng cần giá trị mặc định ở runtime và nó không nhạy cảm, chuyển có chủ đích bằng `ENV BUILD_CHANNEL=$BUILD_CHANNEL`. Nếu giá trị thuộc cấu hình của từng môi trường, dùng `docker run -e` hoặc Compose `environment` thay vì bake vào image.
+**Fix:** If the app needs a non-sensitive runtime default, intentionally promote it via `ENV BUILD_CHANNEL=$BUILD_CHANNEL`. If the value varies per environment, pass it via `docker run -e` or Compose `environment` instead of baking it into the image.
 
-### Lỗi B: biến dùng được trong `FROM` nhưng rỗng trong `RUN`
+### Issue B: variable works in `FROM` yet is empty in `RUN`
 
-**Triệu chứng:** `FROM alpine:${ALPINE_VERSION}` hợp lệ, `RUN echo "$ALPINE_VERSION"` lại in trống.
+**Symptom:** `FROM alpine:${ALPINE_VERSION}` succeeds, yet `RUN echo "$ALPINE_VERSION"` prints empty.
 
-**Nguyên nhân:** ARG được định nghĩa trong global scope trước `FROM` chưa được khai báo lại trong stage.
+**Cause:** Global-scope ARG defined before `FROM` was not redeclared inside the stage.
 
-**Cách xử lý:** Thêm `ARG ALPINE_VERSION` ngay sau `FROM` của stage cần đọc.
+**Fix:** Add `ARG ALPINE_VERSION` right after `FROM` in the stage that reads it.
 
-### Lỗi C: giá trị runtime thay đổi nhưng file build vẫn cũ
+### Issue C: runtime value changed yet built file stays stale
 
-**Triệu chứng:** chạy `-e APP_MODE=production` nhưng file `/app/build-info.txt` vẫn chứa giá trị `dev`.
+**Symptom:** Running `-e APP_MODE=production` still leaves `/app/build-info.txt` containing `dev`.
 
-**Nguyên nhân:** File đã được tạo trong `RUN` khi build; thay ENV runtime không chạy lại Dockerfile.
+**Cause:** The file was created during `RUN` at build time; changing runtime ENV does not re-execute the Dockerfile.
 
-**Cách xử lý:** Nếu dữ liệu cần thay theo môi trường, tạo nó tại thời điểm ứng dụng khởi động hoặc cấp từ config/volume phù hợp; không trộn build-time artifact với runtime setting.
+**Fix:** If data must vary per environment, generate it at container startup or supply it via config/volumes; do not mix build-time artifacts with runtime settings.
 
-### Lỗi D: ARG bị ảnh hưởng bởi ENV cùng tên
+### Issue D: ARG shadowed by an ENV of the same name
 
-**Triệu chứng:** build dùng `--build-arg APP_MODE=qa` nhưng sau `ENV APP_MODE=production`, bước `RUN` thấy `production`.
+**Symptom:** Build uses `--build-arg APP_MODE=qa`, yet after `ENV APP_MODE=production`, `RUN` sees `production`.
 
-**Nguyên nhân:** ENV cùng tên có hiệu lực trong môi trường của lệnh build phía sau.
+**Cause:** The same-named ENV takes effect in the environment of subsequent build steps.
 
-**Cách xử lý:** Đặt tên khác nhau cho build input và runtime setting nếu chúng mang ý nghĩa khác nhau, hoặc chủ động gán `ENV APP_MODE=$BUILD_DEFAULT_MODE` để tránh nhập nhằng.
+**Fix:** Use distinct names for build inputs and runtime settings if they mean different things, or assign `ENV APP_MODE=$BUILD_DEFAULT_MODE` explicitly to avoid ambiguity.
 
-### Lỗi E: đổi `compose.yaml` nhưng image không được build lại
+### Issue E: edited `compose.yaml` yet image wasn't rebuilt
 
-**Triệu chứng:** sửa `build.args` rồi chạy một container cũ nhưng không thấy hiệu lực.
+**Symptom:** Edited `build.args` and started an old container without seeing changes take effect.
 
-**Nguyên nhân:** `build.args` chỉ tác động khi build. Một image hoặc container hiện có không tự thay đổi vì file YAML sửa.
+**Cause:** `build.args` only apply during builds. Existing images or containers do not automatically change when YAML is edited.
 
-**Cách xử lý:** Chạy `docker compose up --build` hoặc quy trình build/recreate được tổ chức sử dụng; kiểm tra image tag/digest và container vừa được tạo.
+**Fix:** Run `docker compose up --build` or your team's build/recreate workflow; verify the image tag/digest and newly created container.
 
-### Quy trình kiểm tra ngắn
+### Short verification workflow
 
 ```bash
-# Xác định daemon/context đang dùng.
+# Identify active daemon/context.
 docker context show
 
-# Xem metadata ENV của image.
+# Inspect image ENV metadata.
 docker image inspect IMAGE --format '{{json .Config.Env}}'
 
-# Xem cấu hình ENV trên một container cụ thể.
+# Inspect ENV config on a specific container.
 docker inspect CONTAINER --format '{{json .Config.Env}}'
 
-# Xem history để điều tra các bước build (cẩn thận thông tin nhạy cảm).
+# Check history to investigate build steps (watch out for sensitive data).
 docker image history IMAGE
 ```
 
-Thay `IMAGE` và `CONTAINER` bằng tham chiếu thực tế. Không dán đầu ra chứa secret vào kênh công khai; ở một số môi trường cần thu thập bằng chứng mà không làm lộ giá trị.
+Replace `IMAGE` and `CONTAINER` with real references. Never paste output containing secrets into public channels; in restricted environments collect evidence without exposing sensitive values.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-check exercises
 
-**Bài 1.** Dockerfile có `ARG APP_PORT=8080`, rồi `CMD ["sh","-c","echo $APP_PORT"]`. Build với `--build-arg APP_PORT=9090`. Vì sao khi chạy container không chắc thấy `9090`? Sửa thế nào nếu đây là giá trị runtime mặc định không nhạy cảm?
+**Exercise 1.** A Dockerfile has `ARG APP_PORT=8080`, then `CMD ["sh","-c","echo $APP_PORT"]`. Built with `--build-arg APP_PORT=9090`. Why won't `9090` necessarily appear when the container runs? How do you fix it if it's a non-sensitive runtime default?
 
-**Bài 2.** Dockerfile khai báo `ARG BASE=alpine:3.21` trước `FROM ${BASE}`. Trong `RUN`, `$BASE` trống. Nêu cách sửa và giải thích phạm vi biến.
+**Exercise 2.** A Dockerfile declares `ARG BASE=alpine:3.21` before `FROM ${BASE}`. Inside `RUN`, `$BASE` is empty. State the fix and explain variable scoping.
 
-**Bài 3.** Một image có `ENV LOG_LEVEL=info`. Môi trường staging muốn `debug`, production muốn `warn`. Có cần build hai image không? Hãy viết hai lệnh `docker run` dùng cùng một image nhưng khác log level.
+**Exercise 3.** An image has `ENV LOG_LEVEL=info`. Staging wants `debug`, production wants `warn`. Do you need to build two images? Write two `docker run` commands using the same image with different log levels.
 
-**Bài 4.** Một build pipeline dùng `--build-arg NPM_TOKEN=...` để cài package private. Vì sao không an toàn ngay cả khi image inspect không cho thấy biến `NPM_TOKEN` trong `Config.Env`? Nêu giải pháp với BuildKit.
+**Exercise 4.** A build pipeline uses `--build-arg NPM_TOKEN=...` to install private packages. Why is this unsafe even if `docker image inspect` does not show `NPM_TOKEN` in `Config.Env`? State the BuildKit solution.
 
-**Bài 5.** Trong Compose, nhóm đổi `APP_MODE` trong `environment` nhưng không đổi `build.args`. Những phần nào của image/container có thể khác khi tạo lại service?
+**Exercise 5.** In Compose, a team updates `APP_MODE` under `environment` without changing `build.args`. Which parts of the image/container change when recreating the service?
 
-**Bài 6.** Dockerfile dùng `ARG CHANNEL=dev`, `ENV CHANNEL=prod` rồi `RUN echo "$CHANNEL"`. Dự đoán kết quả nếu build với `--build-arg CHANNEL=qa`. Làm thế nào để biến build và runtime không tranh chấp tên?
+**Exercise 6.** A Dockerfile has `ARG CHANNEL=dev`, `ENV CHANNEL=prod`, then `RUN echo "$CHANNEL"`. Predict the output if built with `--build-arg CHANNEL=qa`. How do you keep build and runtime variables from colliding?
 
-### Đáp án định hướng
+### Reference answers
 
-1. `ARG` không tự tồn tại ở runtime. Có thể dùng `ARG APP_PORT=8080` rồi `ENV APP_PORT=$APP_PORT` nếu giá trị cần đi cùng image; hoặc cấp runtime bằng `-e APP_PORT=9090`.
-2. Khai báo lại `ARG BASE` sau `FROM` để dùng trong stage.
-3. Không cần hai image. Có thể dùng `docker run --rm -e LOG_LEVEL=debug IMAGE` và `docker run --rm -e LOG_LEVEL=warn IMAGE` (điều chỉnh lệnh chạy theo ứng dụng thật).
-4. ARG có thể lộ qua metadata, history/provenance, log hoặc kết quả build; dùng BuildKit `RUN --mount=type=secret` và truyền secret bằng `docker build --secret`.
-5. `environment` ảnh hưởng cấu hình container khi tạo; image không cần build lại nếu chỉ đổi runtime env. Cần tạo lại container/áp dụng cấu hình Compose đúng cách.
-6. `RUN` thấy `prod` do `ENV` cùng tên. Dùng tên khác như `ARG BUILD_CHANNEL` và `ENV APP_CHANNEL=...`, chỉ chuyển giá trị khi có chủ đích.
+1. `ARG` does not automatically persist at runtime. Use `ARG APP_PORT=8080` then `ENV APP_PORT=$APP_PORT` if the value belongs with the image; or pass `-e APP_PORT=9090` at runtime.
+2. Redeclare `ARG BASE` after `FROM` to use it inside the stage.
+3. No need for two images. Use `docker run --rm -e LOG_LEVEL=debug IMAGE` and `docker run --rm -e LOG_LEVEL=warn IMAGE` (adjusting commands to the real app).
+4. ARG can leak via metadata, history/provenance, logs, or build outputs; use BuildKit `RUN --mount=type=secret` and supply the secret with `docker build --secret`.
+5. `environment` affects container configuration at creation time; the image does not need rebuilding if only runtime env changed. Recreate the container / apply Compose config appropriately.
+6. `RUN` sees `prod` due to the same-named `ENV`. Use distinct names such as `ARG BUILD_CHANNEL` and `ENV APP_CHANNEL=...`, promoting intentionally only when needed.
 
-## Kết luận
+## Conclusion
 
-**`ARG` trả lời câu hỏi “cần tham số gì để tạo image?”; `ENV` trả lời câu hỏi “image định nghĩa biến môi trường mặc định nào cho bước build tiếp theo và container khi chạy?”** Hai chỉ dẫn có mối liên hệ nhưng không thể dùng thay thế hoàn toàn.
+**`ARG` answers "what parameters are needed to build the image?"; `ENV` answers "which default environment variables does the image define for later build steps and running containers?"** The two instructions are related, yet not interchangeable.
 
-Khi viết Dockerfile, hãy xác định thời điểm biến được cần đến, phạm vi stage, khả năng ghi đè ở runtime và nguy cơ xuất hiện trong layer/metadata/cache. Dùng `ARG` cho lựa chọn build không nhạy cảm, `ENV` cho mặc định ứng dụng được phép nằm trong image, cấp cấu hình đặc thù môi trường tại runtime và dùng cơ chế secret chuyên dụng cho thông tin xác thực. Cách phân tách này giúp Dockerfile rõ nghĩa, build bằng BuildKit hiệu quả hơn và triển khai cùng image qua nhiều môi trường có khả năng kiểm soát và truy vết tốt hơn.
+When writing Dockerfiles, identify when a variable is needed, its stage scope, runtime overridability, and risks of persisting in layers/metadata/cache. Use `ARG` for non-sensitive build options, `ENV` for application defaults permitted inside the image, supply environment-specific config at runtime, and use dedicated secret mechanisms for credentials. This separation keeps Dockerfiles clear, leverages BuildKit caching better, and lets you deploy the exact same image across environments with stronger control and traceability.

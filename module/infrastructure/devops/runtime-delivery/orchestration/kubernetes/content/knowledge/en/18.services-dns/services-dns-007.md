@@ -1,72 +1,72 @@
-# Headless Service và khám phá từng endpoint
+# Headless Services and Individual Endpoint Discovery
 
-Khi một ứng dụng gọi `http://orders` trong Kubernetes, tên `orders` thường trỏ tới **Service ClusterIP**, một địa chỉ ảo ổn định nằm trước các Pod của ứng dụng. Nhưng không phải hệ thống nào cũng muốn kết nối qua một địa chỉ ảo và để dataplane phân phối kết nối. Một số hệ thống cần biết **đích danh từng replica** để kết nối, bầu leader, đồng bộ dữ liệu, chia partition hoặc thực hiện replication. Kubernetes hỗ trợ yêu cầu này qua **Headless Service**: Service có `spec.clusterIP: None`.
+When an application calls `http://orders` in Kubernetes, the name `orders` usually points to a **ClusterIP Service**, a stable virtual IP sitting in front of the app's Pods. Not every system, however, wants to connect through a virtual IP and let the dataplane distribute connections. Some systems need to know **each individual replica** to connect directly, elect a leader, synchronize data, shard partitions, or perform replication. Kubernetes supports this with a **Headless Service**: a Service with `spec.clusterIP: None`.
 
-Headless Service vẫn có **tên DNS, selector, port và EndpointSlice** phù hợp, nhưng **không được cấp ClusterIP ảo để proxy/load-balance theo mô hình Service thông thường**. Với Service có selector, DNS có thể trả về **các địa chỉ Pod endpoint** thay vì một VIP. Điều này mở ra khả năng khám phá từng Pod, đồng thời chuyển nhiều trách nhiệm như chọn endpoint, timeout, retry và failover sang phía client hoặc giao thức ứng dụng.
+A Headless Service still has a **DNS name, selector, ports, and EndpointSlices**, yet it **is not assigned a virtual ClusterIP for traditional Service proxying/load balancing**. For a selector-based Headless Service, DNS returns **Pod endpoint addresses** instead of a single VIP. This enables per-Pod discovery while shifting responsibilities such as endpoint selection, timeouts, retries, and failover to the client or application protocol.
 
-Bài học nằm trong chương **Service và DNS** thuộc mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Các nội dung liên kết Pod, Deployment, StatefulSet, Service, networking, lưu trữ, scheduling, RBAC, autoscaling, giám sát và xử lý sự cố workload theo nguyên tắc **trạng thái mong muốn và vận hành an toàn**.
+This lesson belongs to the **Services and DNS** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects Pods, Deployments, StatefulSets, Services, networking, storage, scheduling, RBAC, autoscaling, monitoring, and workload troubleshooting under the principles of **desired state and safe operations**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa `clusterIP: None` và điểm khác **ClusterIP Service**, **ExternalName Service** và **headless Service**.
-- Mô tả đường đi **selector → EndpointSlice → DNS A/AAAA/SRV → IP Pod → kết nối trực tiếp**.
-- Phân biệt **khám phá danh sách endpoint** với **phân phối tải, health check, failover và danh tính ổn định**.
-- Hiểu vai trò của `readinessProbe`, `publishNotReadyAddresses`, DNS cache và các thay đổi khi Pod bị thay thế.
-- Cấu hình Headless Service làm **governing Service của StatefulSet**, dùng DNS để truy cập `pod-0`, `pod-1` theo tên ổn định.
-- Thực hành so sánh Service thông thường và Headless Service, xem EndpointSlice, truy vấn DNS và gửi HTTP đến từng backend trong namespace lab.
-- Chẩn đoán các lỗi không có bản ghi DNS, endpoint NotReady, kết nối tới Pod IP thất bại, NetworkPolicy chặn traffic và ứng dụng dùng cache IP cũ.
+- Explain the meaning of `clusterIP: None` and how it differs from a **ClusterIP Service** and an **ExternalName Service**.
+- Trace the flow **selector → EndpointSlice → DNS A/AAAA/SRV → Pod IP → direct connection**.
+- Distinguish **discovering the endpoint list** from **load distribution, health checking, failover, and stable identity**.
+- Understand the roles of `readinessProbe`, `publishNotReadyAddresses`, DNS caching, and changes when Pods are replaced.
+- Configure a Headless Service as the **governing Service of a StatefulSet**, using DNS to reach `pod-0` and `pod-1` by stable names.
+- Practice comparing a standard ClusterIP Service and a Headless Service, inspecting EndpointSlices, querying DNS, and sending HTTP requests to individual backends in a lab namespace.
+- Diagnose missing DNS records, NotReady endpoints, failed Pod IP connections, blocking NetworkPolicies, and clients holding stale cached IPs.
 
-## 1. Vì sao cần khám phá từng endpoint?
+## 1. Why Discover Individual Endpoints?
 
-Giả sử một cụm dữ liệu có ba thành viên:
+Suppose a data cluster has three members:
 
 ```text
-database-0 → giữ một phần dữ liệu hoặc vai trò leader
-database-1 → replica đồng bộ, thành viên của nhóm
-database-2 → replica đồng bộ, thành viên của nhóm
+database-0 → holds a data shard or acts as leader
+database-1 → synchronous replica, cluster member
+database-2 → synchronous replica, cluster member
 ```
 
-Trong hệ thống này, client nội bộ có thể cần kết nối **đúng database-1** để đồng bộ một partition, thay vì gửi request ngẫu nhiên tới một Pod bất kỳ. Một số hệ thống phân tán yêu cầu:
+In this system, internal clients may need to connect to **specifically `database-1`** to replicate a partition rather than hitting any random Pod. Distributed systems often need to:
 
-1. **Biết danh sách thành viên hiện tại** qua DNS/service discovery.
-2. **Gọi trực tiếp một thành viên cụ thể** bằng tên ổn định.
-3. **Phân biệt vai trò** leader/follower hoặc shard, không dùng cân bằng tải chung cho mọi thao tác.
-4. **Tự xử lý thay đổi membership**, Pod restart, node failure, network partition và retry.
+1. **Discover the current member list** via DNS/service discovery.
+2. **Call a specific member directly** using a stable name.
+3. **Distinguish roles** like leader/follower or shard rather than load-balancing every operation uniformly.
+4. **Handle membership changes**, Pod restarts, node failures, network partitions, and retries themselves.
 
-Headless Service cung cấp **nền tảng DNS discovery** cho một số yêu cầu trên. Nó **không tự tổ chức replication, consensus, leader election, phân vùng dữ liệu hoặc failover ứng dụng**.
+A Headless Service provides the **DNS discovery foundation** for some of those needs. It **does not implement replication, consensus, leader election, sharding, or application failover**.
 
-### 1.1. Khác biệt cốt lõi với ClusterIP
+### 1.1. Core Differences from ClusterIP
 
-| Tiêu chí | Service thông thường (`ClusterIP`) | Headless Service (`clusterIP: None`) |
+| Criterion | Standard Service (`ClusterIP`) | Headless Service (`clusterIP: None`) |
 | --- | --- | --- |
-| ClusterIP ảo | Có một IP ảo chính; có thể thêm IP họ thứ hai nếu dual-stack | **Không có ClusterIP ảo** |
-| Trả lời DNS A/AAAA của Service có selector | Thường trỏ tới ClusterIP của Service | Trỏ trực tiếp tới **IP các endpoint đủ điều kiện** |
-| Chuyển tiếp qua Service VIP | Được dataplane/kube-proxy hoặc giải pháp thay thế xử lý | Không qua một VIP Service headless |
-| Cân bằng tải mặc định qua VIP | Có thể phân phối kết nối theo triển khai dataplane | Không có lớp load-balance qua VIP; client phải chọn endpoint |
-| Pod thay thế | Tên Service và VIP thường giữ ổn định | Bản ghi endpoint có thể thay khi Pod IP thay |
-| Truy cập một Pod cụ thể | Cần cơ chế riêng để chỉ đích | Có thể dùng địa chỉ endpoint; với StatefulSet dùng DNS Pod ổn định |
-| Thích hợp | API stateless, service-to-service thông thường | Peer discovery, cluster membership, thành viên StatefulSet |
-| Có tự bảo đảm phân phối công bằng? | Không bảo đảm chính xác tỉ lệ HTTP request, nhưng có dataplane Service | **Không**; DNS chỉ cung cấp địa chỉ để client chọn |
+| Virtual ClusterIP | Has a primary VIP; may add second family IP if dual-stack | **No virtual ClusterIP** |
+| DNS A/AAAA answer for selector-based Service | Normally points to the Service ClusterIP | Points directly to **IPs of eligible endpoints** |
+| Forwarding through Service VIP | Handled by kube-proxy / dataplane replacement | Does not pass through a headless Service VIP |
+| Default load balancing via VIP | Dataplane distributes connections | No VIP load-balancing layer; clients pick endpoints |
+| Pod replacement | Service name and VIP usually stay stable | Returned endpoint records change when Pod IPs change |
+| Reaching a specific Pod | Needs separate targeting mechanism | Can use endpoint addresses; StatefulSet gives stable per-Pod DNS |
+| Best suited for | Stateless APIs, general service-to-service calls | Peer discovery, cluster membership, StatefulSet members |
+| Guarantees fair request split? | Does not guarantee exact HTTP ratios, though dataplane distributes | **No**; DNS merely supplies addresses for clients to choose |
 
-**Quy tắc lựa chọn:** nếu client chỉ muốn “gọi một replica khỏe” mà không cần biết replica nào, Service ClusterIP thường đơn giản hơn. Chọn Headless Service khi ứng dụng **thực sự cần nhận diện endpoint/peer** hoặc muốn tự chủ về cách chọn đích.
+**Rule of thumb:** if clients only want to "call any healthy replica" without caring which one, a ClusterIP Service is simpler. Choose a Headless Service when the app **genuinely needs peer/endpoint awareness** or wants direct control over target selection.
 
-### 1.2. Phân biệt với `ExternalName`
+### 1.2. Distinguishing from `ExternalName`
 
-`ExternalName` là loại Service trả về **DNS CNAME đến tên ngoài** theo cấu hình, không tự quản lý Pod backend bằng selector thông thường. Headless Service là **Service không có VIP**, và với selector khớp Pod, DNS trả IP của các endpoint Kubernetes.
+`ExternalName` returns a **DNS CNAME to an external name** per config and does not manage Pod backends with a selector. A Headless Service is a **VIP-less Service**, and when its selector matches Pods, DNS returns Kubernetes endpoint IPs.
 
-Hai khái niệm không đồng nghĩa:
+These two concepts are not synonymous:
 
 ```text
-ClusterIP Service:       tên Service → VIP → endpoint(s)
-Headless + selector:     tên Service → địa chỉ endpoint Pod
-ExternalName Service:    tên Service → DNS CNAME đã cấu hình
+ClusterIP Service:       Service name → VIP → endpoint(s)
+Headless + selector:     Service name → Pod endpoint addresses
+ExternalName Service:    Service name → configured DNS CNAME
 ```
 
-Đừng sử dụng `ExternalName` như cách “thay thế trực tiếp” cho headless khi bạn cần danh sách Pod và EndpointSlice.
+Never treat `ExternalName` as a "drop-in substitute" for headless when you need Pod lists and EndpointSlices.
 
-## 2. Cơ chế Headless Service từ selector tới DNS
+## 2. How a Headless Service Works from Selector to DNS
 
-Một Headless Service có selector:
+A Headless Service with a selector:
 
 ```yaml
 apiVersion: v1
@@ -83,50 +83,50 @@ spec:
       targetPort: http
 ```
 
-Điểm đáng chú ý:
+Notable points:
 
-- `clusterIP: None` là chuỗi đặc biệt với **chữ N viết hoa**; không phải IP `0.0.0.0`, `null`, hay một ClusterIP tùy chọn.
-- `spec.selector.app: orders` xác định nhóm Pod backend có nhãn phù hợp; label sai khiến Service không có endpoint.
-- `ports[].name: http` đặt tên cổng, hữu ích cho `targetPort` dạng tên và DNS SRV.
-- `port: 8080` mô tả cổng mà ứng dụng quảng bá qua Service; với headless có selector, kết nối thực tế tới IP endpoint và cổng tương ứng.
-- `targetPort: http` là **tên container port** phải được khai báo phù hợp trên Pod, ví dụ `containerPort: 8080, name: http`.
+- `clusterIP: None` uses a special string with a **capital N**—not `0.0.0.0`, `null`, or a custom ClusterIP.
+- `spec.selector.app: orders` picks backend Pods with matching labels; wrong labels leave the Service with zero endpoints.
+- `ports[].name: http` names the port, supporting named `targetPort` and DNS SRV records.
+- `port: 8080` describes the port advertised via the Service; for headless with a selector, clients actually connect to endpoint IPs and their corresponding ports.
+- `targetPort: http` is the **container port name** that must be declared on Pods, e.g., `containerPort: 8080, name: http`.
 
-### 2.1. Controller không tạo Service VIP
+### 2.1. Controller Creates No Service VIP
 
 ```mermaid
 flowchart TB
-    D["Deployment / StatefulSet tạo Pod"] --> P1["Pod A (app=orders, Ready)"]
+    D["Deployment / StatefulSet creates Pods"] --> P1["Pod A (app=orders, Ready)"]
     D --> P2["Pod B (app=orders, Ready)"]
-    D --> P3["Pod C (app=orders, chưa Ready)"]
+    D --> P3["Pod C (app=orders, Not Ready)"]
     S["Headless Service: clusterIP=None, selector app=orders"] --> EC["EndpointSlice controller"]
     P1 --> EC
     P2 --> EC
     P3 --> EC
     EC --> E["EndpointSlices: IP, port, addressType, conditions"]
-    E --> DNS["Cluster DNS: A / AAAA / SRV phù hợp"]
+    E --> DNS["Cluster DNS: matching A / AAAA / SRV"]
     C["Client Pod"] --> DNS
-    DNS -->|"Trả endpoint IP đủ điều kiện"| C
-    C -->|"Kết nối trực tiếp tới endpoint đã chọn"| P1
-    C -->|"Có thể chọn IP Pod B"| P2
+    DNS -->|"Returns eligible endpoint IPs"| C
+    C -->|"Direct connection to chosen endpoint"| P1
+    C -->|"Can select Pod B IP"| P2
 ```
 
-Trong sơ đồ, Pod C chưa Ready thường **không được DNS công bố như endpoint sẵn sàng**, trừ khi cấu hình đặc biệt như `publishNotReadyAddresses` thay đổi ngữ nghĩa xuất bản. EndpointSlice vẫn có thể chứa endpoint đang NotReady kèm condition để controller/dataplane đánh giá.
+In the diagram, unready Pod C is normally **excluded from DNS publication as a ready endpoint**, unless special settings such as `publishNotReadyAddresses` alter publication semantics. EndpointSlices may still list unready endpoints with their conditions for controllers/dataplanes to inspect.
 
-### 2.2. EndpointSlice là cầu nối giữa Pod và DNS
+### 2.2. EndpointSlice Bridges Pods and DNS
 
-Với Service có selector, controller quản lý các `EndpointSlice` tương ứng. Một EndpointSlice thường có:
+For selector-based Services, the controller maintains corresponding `EndpointSlice` objects. Typical fields:
 
-| Trường | Dùng để làm gì |
+| Field | Purpose |
 | --- | --- |
-| `metadata.labels["kubernetes.io/service-name"]` | Liên kết EndpointSlice với Service |
-| `addressType` | Họ địa chỉ `IPv4` hoặc `IPv6` |
-| `endpoints[].addresses[]` | Địa chỉ IP endpoint |
-| `endpoints[].conditions.ready` | Endpoint có sẵn sàng theo ngữ nghĩa controller hay chưa |
-| `endpoints[].conditions.serving` / `terminating` | Tín hiệu phục vụ/đang kết thúc nếu được công bố |
-| `ports[].name` / `ports[].port` / `ports[].protocol` | Port/protocol mà endpoint có thể sử dụng |
-| `endpoints[].targetRef` | Liên kết tới đối tượng Pod tương ứng khi có |
+| `metadata.labels["kubernetes.io/service-name"]` | Links the EndpointSlice to the Service |
+| `addressType` | Address family `IPv4` or `IPv6` |
+| `endpoints[].addresses[]` | Endpoint IP addresses |
+| `endpoints[].conditions.ready` | Whether the endpoint is ready per controller semantics |
+| `endpoints[].conditions.serving` / `terminating` | Serving/terminating signals when published |
+| `ports[].name` / `ports[].port` / `ports[].protocol` | Port and protocol usable at the endpoint |
+| `endpoints[].targetRef` | Link to the corresponding Pod object when applicable |
 
-Ví dụ rút gọn **chỉ minh họa cấu trúc**:
+Abbreviated structural example **for illustration only**:
 
 ```yaml
 apiVersion: discovery.k8s.io/v1
@@ -149,110 +149,110 @@ endpoints:
       ready: true
 ```
 
-**Không apply manifest EndpointSlice rút gọn này vào cluster.** Khi Headless Service có selector, EndpointSlice do Kubernetes controller quản lý; tạo hoặc sửa tay có thể gây xung đột với nguồn sự thật của controller.
+**Do not apply this abbreviated EndpointSlice manifest to a cluster.** When a Headless Service has a selector, Kubernetes controllers own EndpointSlices; manually creating or editing them conflicts with the controller's source of truth.
 
-### 2.3. Khi số replica tăng hoặc Pod đổi IP
+### 2.3. When Replicas Scale Up or Pods Change IPs
 
-Với Deployment hoặc StatefulSet được scale thêm một replica:
+When a Deployment or StatefulSet scales up by one replica:
 
-1. Workload controller tạo Pod mới.
-2. Scheduler và kubelet chuẩn bị node, network, container.
-3. CNI cấp Pod IP và readiness được cập nhật.
-4. EndpointSlice controller phản ánh danh sách endpoint mới.
-5. Cluster DNS trả dữ liệu dựa trên EndpointSlice, chịu cache/TTL ở DNS và client.
+1. The workload controller creates a new Pod.
+2. Scheduler and kubelet prepare the node, network, and container.
+3. CNI assigns a Pod IP and readiness is evaluated.
+4. The EndpointSlice controller reflects the updated endpoint list.
+5. Cluster DNS serves answers based on EndpointSlices, subject to DNS and client caching/TTL.
 
-**Headless Service không “gắn vĩnh viễn” Pod IP vào một tên Service**. Khi Pod bị tái tạo trên node khác, Pod IP có thể thay; DNS cuối cùng có thể trả địa chỉ mới. Client phải xử lý thông tin endpoint thay đổi theo thời gian.
+**A Headless Service does not permanently bind Pod IPs to a Service name.** When a Pod is recreated on another node, its Pod IP can change, and DNS eventually returns the new address. Clients must handle endpoint changes over time.
 
-## 3. DNS A, AAAA, SRV và tên Service
+## 3. DNS A, AAAA, SRV, and Service Names
 
-Kubernetes DNS thường có namespace và cluster domain, ví dụ:
+Kubernetes DNS uses namespace and cluster domain, for example:
 
 ```text
 orders-headless.team-a.svc.cluster.local
 ```
 
-Trong đó:
+Here:
 
-- `orders-headless` là tên Service.
-- `team-a` là namespace.
-- `svc` là nhánh DNS dành cho Service.
-- `cluster.local` là **cluster domain ví dụ**, có thể được cấu hình khác.
+- `orders-headless` is the Service name.
+- `team-a` is the namespace.
+- `svc` is the Service DNS branch.
+- `cluster.local` is an **example cluster domain**, which can be configured differently.
 
-Từ Pod trong **cùng namespace**, thường có thể dùng tên ngắn `orders-headless`. Từ namespace khác, dùng `orders-headless.team-a` hoặc tên đầy đủ theo cluster domain thực tế.
+From a Pod in the **same namespace**, you can normally use the short name `orders-headless`. From another namespace, use `orders-headless.team-a` or the full name matching the real cluster domain.
 
-### 3.1. Bản ghi A/AAAA của Service
+### 3.1. Service A/AAAA Records
 
-Giả sử Pod Ready có IP:
+Suppose Ready Pods have IPs:
 
 ```text
 Pod orders-a: 10.244.1.11
 Pod orders-b: 10.244.2.18
 ```
 
-DNS của Headless Service có thể trả:
+Headless Service DNS can return:
 
 ```text
 orders-headless.team-a.svc.cluster.local. A 10.244.1.11
 orders-headless.team-a.svc.cluster.local. A 10.244.2.18
 ```
 
-Đây là địa chỉ **minh họa**, không phải kết quả cluster cụ thể. Với Pod có IPv6 endpoint phù hợp, DNS có thể trả **AAAA** tương ứng. Trong cluster dual-stack, A và AAAA phải được kiểm tra **tách biệt**, vì việc Service có tên headless không tự cấp thêm IPv6 cho Pod.
+These are **illustrative addresses**, not specific cluster output. For Pods with eligible IPv6 endpoints, DNS can return **AAAA** records. In dual-stack clusters, verify A and AAAA **separately**, since making a Service headless does not grant IPv6 addresses to Pods on its own.
 
-Trái lại, một ClusterIP Service thông thường có thể có:
+By contrast, a standard ClusterIP Service has:
 
 ```text
 orders.team-a.svc.cluster.local. A 10.96.8.20
 ```
 
-`10.96.8.20` là **Service VIP ví dụ**, không phải một Pod IP.
+where `10.96.8.20` is an **illustrative Service VIP**, not a Pod IP.
 
-### 3.2. Bản ghi SRV cho cổng có tên
+### 3.2. SRV Records for Named Ports
 
-Nếu Service có port name `http` và protocol `TCP`, client có hỗ trợ SRV có thể truy vấn:
+If a Service has port name `http` and protocol `TCP`, SRV-aware clients can query:
 
 ```text
 _http._tcp.orders-headless.team-a.svc.cluster.local
 ```
 
-SRV cung cấp thông tin về **tên mục tiêu và cổng**. Với headless, bản ghi có thể hướng tới từng Pod/hostname endpoint theo dữ liệu DNS tương ứng, thay vì một VIP chung. Với StatefulSet, mục tiêu gắn với hostname ổn định của thành viên là trường hợp đặc biệt hữu ích.
+SRV records provide **target names and ports**. For headless Services, records can point to individual Pod/endpoint hostnames per DNS data rather than a single VIP. With StatefulSets, targets linked to stable member hostnames are especially useful.
 
-**Không phải mọi HTTP client đều tự truy vấn SRV**. Nhiều client chỉ gọi A/AAAA của tên URL. Để tận dụng SRV, ứng dụng hoặc thư viện discovery phải thực sự hỗ trợ và xử lý kết quả. Không mặc định SRV tạo health check, leader election hoặc trọng số cân bằng tải.
+**Not every HTTP client queries SRV records automatically.** Most clients only resolve A/AAAA records for URL hostnames. To leverage SRV, the application or discovery library must explicitly query and process SRV records. Never assume SRV provides health checks, leader election, or weighted load balancing.
 
-### 3.3. `/etc/resolv.conf` và DNS search path
+### 3.3. `/etc/resolv.conf` and DNS Search Paths
 
-Pod thường nhận search suffix thông qua kubelet/DNS policy. Ví dụ:
+Pods normally receive search suffixes via kubelet and DNS policy. Example:
 
 ```text
 search team-a.svc.cluster.local svc.cluster.local cluster.local
 options ndots:5
 ```
 
-Đây là cấu hình minh họa; cluster domain, `ndots` và DNS servers thực tế có thể khác. Xem trong Pod:
+This is an illustrative config; actual cluster domain, `ndots`, and DNS servers may differ. Inspect inside a Pod:
 
 ```bash
 kubectl -n headless-discovery-lab exec pod/dns-client -- cat /etc/resolv.conf
 ```
 
-Giá trị `ndots` và search path ảnh hưởng số lần truy vấn/tên được thử, đặc biệt khi ứng dụng gọi tên có nhiều dấu chấm. Trên một số cluster, DNS cache tại node hoặc phía client còn ảnh hưởng thời điểm ứng dụng nhìn thấy endpoint mới.
+`ndots` and search paths affect query counts and resolution order, especially for names with multiple dots. In some clusters, node-local or client DNS caching also affects how quickly apps see new endpoints.
 
-### 3.4. Cần nhìn nhận đúng DNS cache
+### 3.4. Accounting Properly for DNS Caching
 
-Headless Service dựa vào DNS để cung cấp địa chỉ hiện thời nhưng:
+Headless Services rely on DNS to deliver current addresses, yet:
 
-- CoreDNS và các lớp cache có TTL/negative caching.
-- Resolver của ngôn ngữ/runtime có thể cache địa chỉ lâu hơn hoặc ngắn hơn DNS server.
-- Connection pool có thể tiếp tục giữ kết nối tới một IP cũ ngay cả khi DNS đã đổi.
-- Không có cam kết **DNS trả số endpoint chính xác ngay lập tức sau mỗi thay đổi readiness**.
+- CoreDNS and caching layers apply TTLs and negative caching.
+- Language/runtime resolvers may cache results longer or shorter than the DNS server.
+- Connection pools can hold connections to old IPs even after DNS updates.
+- There is no guarantee that **DNS reflects the exact endpoint count instantaneously after every readiness change**.
 
-Khi ứng dụng có yêu cầu failover nhanh, cần thiết kế **refresh, timeout, retry có giới hạn, loại bỏ endpoint lỗi** và metric phù hợp. DNS là công cụ discovery, không tự đóng các connection cũ hoặc bảo đảm membership nhất quán toàn hệ thống.
+For fast failover, design **periodic refreshes, timeouts, bounded retries, bad-endpoint eviction**, and metrics. DNS is a discovery mechanism; it does not close stale connections or guarantee cluster-wide membership consistency.
 
-## 4. Readiness và `publishNotReadyAddresses`
+## 4. Readiness and `publishNotReadyAddresses`
 
-Mặc định, Kubernetes phân biệt endpoint sẵn sàng và chưa sẵn sàng dựa trên trạng thái Pod và controller. Với Headless Service, DNS thường công bố các endpoint **đủ điều kiện phục vụ**.
+By default, Kubernetes separates ready and unready endpoints based on Pod state and controllers. For Headless Services, DNS normally publishes only **eligible serving endpoints**.
 
-### 4.1. Vai trò của readinessProbe
+### 4.1. Role of readinessProbe
 
-Ví dụ một container HTTP có:
+Example HTTP container with:
 
 ```yaml
 readinessProbe:
@@ -263,17 +263,17 @@ readinessProbe:
   failureThreshold: 3
 ```
 
-Đây là **mảnh container spec**, không phải manifest độc lập. Nếu readiness thất bại, Pod có thể tồn tại và có Pod IP, nhưng endpoint có thể chưa được DNS công bố như một endpoint Ready.
+This is a **container spec snippet**, not a standalone manifest. If readiness fails, the Pod exists and has a Pod IP, yet its endpoint may not be published in DNS as Ready.
 
-Điều này tránh gửi traffic ứng dụng bình thường tới một Pod chưa sẵn sàng, nhưng cũng dẫn tới tình huống khó:
+This prevents sending regular application traffic to unready Pods, but creates a bootstrap dilemma:
 
-> Một cụm phân tán chỉ đánh dấu Pod Ready sau khi tìm đủ peer; trong khi DNS chỉ công bố peer sau khi các Pod Ready.
+> A distributed cluster marks a Pod Ready only after discovering enough peers, while DNS publishes peers only after Pods become Ready.
 
-Nếu tất cả peer chờ DNS của nhau trước khi Ready, hệ thống có thể tự mắc vào vòng chờ bootstrap.
+If every peer waits for DNS to find the others before reporting Ready, the cluster enters a bootstrap deadlock.
 
 ### 4.2. `publishNotReadyAddresses: true`
 
-Service có thể cấu hình:
+A Service can configure:
 
 ```yaml
 apiVersion: v1
@@ -291,72 +291,72 @@ spec:
       targetPort: peer
 ```
 
-Với lựa chọn này, Kubernetes xử lý endpoint/DNS theo hướng **công bố địa chỉ ngay cả khi Pod chưa Ready**. Nó hữu ích cho **peer discovery lúc khởi tạo StatefulSet** khi các Pod phải tìm thấy nhau trước khi đạt readiness.
+With this setting, Kubernetes handles endpoints/DNS to **publish addresses even when Pods are not Ready**. It is designed for **StatefulSet peer discovery at startup** when members must locate each other before passing readiness.
 
-**Đánh đổi rất quan trọng:** một địa chỉ được DNS trả về **không còn đồng nghĩa backend đã sẵn sàng nhận request ứng dụng**. Các client/peer phải chịu trách nhiệm:
+**Crucial trade-off:** an address returned by DNS **no longer implies the backend is ready for application requests**. Clients and peers must:
 
-1. Thử kết nối theo giao thức có timeout.
-2. Chấp nhận peer đang khởi động hoặc chưa phục vụ.
-3. Retry có backoff/jitter để không tạo storm.
-4. Không dùng lookup DNS thành công như health check duy nhất.
+1. Attempt protocol connections with bounded timeouts.
+2. Tolerate peers still starting up or unavailable.
+3. Retry with backoff and jitter to avoid retry storms.
+4. Never treat a successful DNS lookup as a health check.
 
-Không bật `publishNotReadyAddresses` trên mọi Headless Service chỉ để “DNS luôn có kết quả”. Trên Service phục vụ ứng dụng thường, nó có thể khiến client tìm đến Pod chưa sẵn sàng.
+Do not enable `publishNotReadyAddresses` on every Headless Service just so "DNS always returns something." On standard app Services, it directs clients to unready Pods.
 
-### 4.3. Pod đang kết thúc và endpoint conditions
+### 4.3. Terminating Pods and Endpoint Conditions
 
-EndpointSlice có thể biểu diễn `ready`, `serving` và `terminating`. Trong giai đoạn graceful termination:
+EndpointSlices represent `ready`, `serving`, and `terminating`. During graceful termination:
 
-- DNS/endpoint membership có thể thay đổi.
-- Client đang giữ connection có thể còn kết nối tới Pod cũ.
-- Việc xóa Pod không được đồng bộ tức thời với mọi resolver hoặc network connection.
-- `publishNotReadyAddresses` thay đổi cách hiểu `ready` của endpoint được công bố; cần xem trạng thái Pod thực và hành vi client.
+- DNS and endpoint membership change asynchronously.
+- Clients with existing connections may still talk to the old Pod.
+- Pod deletion does not synchronize instantaneously across every resolver or open socket.
+- `publishNotReadyAddresses` alters `ready` interpretation on published endpoints; inspect real Pod state and client behavior.
 
-Khi thiết kế hệ thống phân tán, nên có **drain/leadership handoff/leave protocol** ở tầng ứng dụng, không trông chờ riêng cơ chế gỡ record DNS để ngăn mọi request tới thành viên sắp dừng.
+For distributed systems, implement **draining, leadership handoff, or leave protocols** at the application layer rather than relying solely on DNS record removal to stop traffic to departing members.
 
-## 5. Headless Service không phải bộ cân bằng tải DNS hoàn chỉnh
+## 5. A Headless Service Is Not a Complete DNS Load Balancer
 
-Một số client thấy nhiều A records và nghĩ rằng DNS sẽ chia request 50/50. Điều đó **không được bảo đảm**.
+Some developers see multiple A records and assume DNS splits requests 50/50. That **is never guaranteed**.
 
-### 5.1. Tại sao DNS nhiều A records không đồng nghĩa cân bằng tải?
+### 5.1. Why Multiple DNS A Records Do Not Mean Load Balancing
 
-- DNS trả **tập địa chỉ**, không điều phối từng HTTP request.
-- Resolver có thể chọn địa chỉ đầu tiên hoặc giữ kết quả trong cache.
-- Một client có thể mở một kết nối keep-alive dài tới cùng Pod.
-- Một Pod có thể nhận lượng request lớn hơn vì dữ liệu/shard của nó hoặc vì client pin phiên.
-- Round-robin DNS nếu có cũng chỉ đổi thứ tự/trả lời, **không bảo đảm tỷ lệ request**.
-- IPv4/IPv6, retry và caching có thể làm phân phối khác dự tính.
+- DNS returns a **set of addresses**; it does not route individual HTTP requests.
+- Resolvers may pick the first address or cache one result.
+- Clients may open one long-lived keep-alive connection to a single Pod.
+- One Pod may attract heavier load due to its shard/data or client session pinning.
+- DNS round-robin, when present, only shuffles record order—**it does not enforce request proportions**.
+- IPv4/IPv6 preferences, retries, and caching skew distribution.
 
-### 5.2. Trách nhiệm của ứng dụng/SDK
+### 5.2. Application / SDK Responsibilities
 
-Khi client tự chọn endpoint, nó cần trả lời:
+When clients pick endpoints directly, they must handle:
 
-| Vấn đề | Khả năng cần triển khai |
+| Concern | Capability Needed |
 | --- | --- |
-| Đọc danh sách endpoint | DNS resolver hoặc thư viện service discovery có refresh |
-| Phân phối yêu cầu | Round-robin client-side, consistent hashing, leader routing hoặc quy tắc riêng |
-| Endpoint chết | Connect/read timeout, retry có giới hạn, loại endpoint lỗi |
-| Backpressure | Circuit breaker, concurrency cap, rate limiting |
-| DNS/IP thay đổi | Refresh định kỳ, tái tạo connection pool, xử lý DNS cache |
-| Thêm/bớt replica | Rebalance shard/peer list, membership protocol |
-| Quan sát | Metric theo peer, lỗi kết nối, failover time, số endpoint được khám phá |
-| Bảo mật | TLS/mTLS, kiểm tra danh tính peer, NetworkPolicy và ServiceAccount phù hợp |
+| Reading endpoint list | DNS resolver or discovery library with periodic refresh |
+| Distributing requests | Client-side round-robin, consistent hashing, leader routing, or custom rules |
+| Dead endpoints | Connect/read timeouts, bounded retries, bad-endpoint eviction |
+| Backpressure | Circuit breakers, concurrency caps, rate limiting |
+| DNS/IP changes | Periodic re-resolution, connection pool recycling, cache handling |
+| Replica scaling | Shard/peer list rebalancing, membership protocol |
+| Observability | Per-peer metrics, connect errors, failover latency, discovered endpoint count |
+| Security | TLS/mTLS, peer identity verification, NetworkPolicy, and proper ServiceAccounts |
 
-Một Headless Service **không thể thay thế** logic consensus của database, logic leader election hay hệ thống membership phức tạp.
+A Headless Service **cannot replace** database consensus, leader election, or complex membership logic.
 
-### 5.3. Trường hợp không nên dùng headless
+### 5.3. When Not to Use Headless
 
-Nếu API stateless đơn giản chỉ cần địa chỉ ổn định và có nhiều Pod backend, Service ClusterIP thường tốt hơn:
+If a simple stateless API just needs a stable address backed by multiple Pods, a ClusterIP Service is usually better:
 
-- Client không phải trực tiếp quản lý danh sách Pod IP.
-- Có điểm truy cập chung ngay cả khi Pod bị tạo lại.
-- Dataplane Service có thể chuyển kết nối tới endpoint Ready.
-- Một số công cụ observability/networking có cách tích hợp rõ với VIP Service.
+- Clients do not manage lists of Pod IPs.
+- Provides a shared entry point even across Pod recreations.
+- Service dataplane forwards connections to Ready endpoints.
+- Observability and networking tools integrate cleanly with Service VIPs.
 
-Tránh tạo Headless Service chỉ để “tối ưu hiệu năng” khi chưa đo độ trễ và hiểu trách nhiệm load balancing chuyển sang client.
+Avoid choosing Headless Services just to "optimize performance" without measuring latency and accounting for the load-balancing burden shifted to clients.
 
-## 6. StatefulSet và DNS ổn định của từng Pod
+## 6. StatefulSets and Stable Per-Pod DNS
 
-**StatefulSet** quản lý Pod với danh tính ổn định theo ordinal:
+A **StatefulSet** manages Pods with stable ordinal identities:
 
 ```text
 peer-web-0
@@ -364,24 +364,24 @@ peer-web-1
 peer-web-2
 ```
 
-Khi kết hợp với một Headless Service được đặt tại `StatefulSet.spec.serviceName`, Kubernetes tạo quy ước DNS **theo Pod**:
+When paired with a Headless Service named in `StatefulSet.spec.serviceName`, Kubernetes provides **per-Pod DNS names**:
 
 ```text
 <pod-name>.<service-name>.<namespace>.svc.<cluster-domain>
 ```
 
-Ví dụ với StatefulSet `peer-web`, Service `peer-headless` và namespace `headless-discovery-lab`:
+For StatefulSet `peer-web`, Service `peer-headless`, and namespace `headless-discovery-lab`:
 
 ```text
 peer-web-0.peer-headless.headless-discovery-lab.svc.cluster.local
 peer-web-1.peer-headless.headless-discovery-lab.svc.cluster.local
 ```
 
-**Chú ý:** `cluster.local` là ví dụ. Nếu cluster domain khác, phải dùng suffix thực được cấu hình.
+**Note:** `cluster.local` is an example. If your cluster uses a different domain, adjust the suffix accordingly.
 
 ### 6.1. Governing Service
 
-Phần quan trọng của StatefulSet:
+Key StatefulSet structure:
 
 ```yaml
 apiVersion: apps/v1
@@ -407,7 +407,7 @@ spec:
               containerPort: 80
 ```
 
-Kết hợp với Service:
+Paired with the Service:
 
 ```yaml
 apiVersion: v1
@@ -424,38 +424,38 @@ spec:
       targetPort: http
 ```
 
-Đây là ví dụ cấu trúc. Service governing phải ở **cùng namespace**, có tên khớp `serviceName` và selector chọn được Pod. StatefulSet tạo tên Pod ordinal và hostname/subdomain tương ứng để DNS có thể tạo tên thành viên.
+This is a structural example. The governing Service must live in the **same namespace**, match `serviceName`, and select the Pods via its selector. StatefulSet assigns ordinal Pod names and matching hostname/subdomain fields so DNS creates per-member names.
 
-### 6.2. Danh tính DNS ổn định không có nghĩa Pod IP ổn định
+### 6.2. Stable DNS Identity Does Not Mean Stable Pod IP
 
-Khi `peer-web-0` bị thay thế:
+When `peer-web-0` is replaced:
 
-- StatefulSet thường duy trì **tên/ordinal** `peer-web-0`.
-- Pod mới có **UID khác**, có thể chuyển node và nhận **Pod IP mới**.
-- DNS tên `peer-web-0.peer-headless...` được cập nhật theo endpoint hiện tại sau khi readiness/hệ thống DNS hội tụ.
-- Client vẫn cần resolve lại, không được coi IP cũ là vĩnh viễn.
+- The StatefulSet preserves the **name/ordinal** `peer-web-0`.
+- The replacement Pod has a **new UID**, may land on a different node, and gets a **new Pod IP**.
+- The DNS name `peer-web-0.peer-headless...` updates to the new endpoint once readiness and DNS converge.
+- Clients must still re-resolve DNS and never treat an old IP as permanent.
 
-**Stable network identity là tên DNS/ordinal được duy trì, không phải cam kết giữ nguyên địa chỉ IP hay node vật lý.**
+**Stable network identity means the DNS name/ordinal is preserved—not a fixed IP address or physical node.**
 
-### 6.3. Headless Service không tự tạo persistent storage
+### 6.3. A Headless Service Does Not Create Persistent Storage
 
-StatefulSet có thể đi với `volumeClaimTemplates` để mỗi ordinal có PVC riêng, nhưng **Headless Service không tạo PVC, không cung cấp replication, không đồng bộ dữ liệu**. Storage identity và network identity là hai phần cần thiết kế độc lập.
+A StatefulSet can use `volumeClaimTemplates` so each ordinal gets its own PVC, yet a **Headless Service does not create PVCs, replicate data, or synchronize state**. Storage identity and network identity must be designed independently.
 
-Một mô hình thường gặp:
+A common pattern:
 
 ```text
-peer-db-0 → DNS cố định theo ordinal → PVC data-peer-db-0
-peer-db-1 → DNS cố định theo ordinal → PVC data-peer-db-1
-peer-db-2 → DNS cố định theo ordinal → PVC data-peer-db-2
+peer-db-0 → stable ordinal DNS → PVC data-peer-db-0
+peer-db-1 → stable ordinal DNS → PVC data-peer-db-1
+peer-db-2 → stable ordinal DNS → PVC data-peer-db-2
 ```
 
-Tính đúng đắn dữ liệu vẫn do ứng dụng/database và storage driver bảo đảm. Không lấy DNS record làm dấu hiệu rằng dữ liệu trên PVC an toàn hoặc replica đồng bộ thành công.
+Data correctness remains the responsibility of the application/database and storage driver. Never treat a DNS record as proof that PVC data is intact or replicas are in sync.
 
-## 7. Headless Service có selector và không có selector
+## 7. Selector-Based vs. Selectorless Headless Services
 
-### 7.1. Có selector: Kubernetes quản lý EndpointSlice
+### 7.1. With Selector: Kubernetes Manages EndpointSlices
 
-Mô hình phổ biến:
+Common pattern:
 
 ```yaml
 spec:
@@ -464,11 +464,11 @@ spec:
     app: web-demo
 ```
 
-Đây là **mảnh Service spec**. Controller sử dụng selector để theo dõi Pods và quản lý EndpointSlice, DNS có thể trả địa chỉ endpoint phù hợp. Đây là trường hợp bạn sẽ thực hành.
+This is a **Service spec snippet**. The controller uses the selector to watch Pods and manage EndpointSlices, and DNS returns eligible endpoint addresses. This is what you will practice in the lab.
 
-### 7.2. Không có selector: phải có nguồn endpoint riêng
+### 7.2. Without Selector: Requires an External Endpoint Source
 
-Một Headless Service cũng có thể không khai báo `selector`:
+A Headless Service can also omit `selector`:
 
 ```yaml
 apiVersion: v1
@@ -483,59 +483,59 @@ spec:
       targetPort: 7000
 ```
 
-**Kubernetes không tự tìm Pods để tạo EndpointSlice cho Service không selector.** Muốn DNS công bố endpoint, một controller hoặc người vận hành được cấp quyền cần quản lý EndpointSlice phù hợp và liên kết bằng nhãn `kubernetes.io/service-name`; địa chỉ, port và readiness phải chính xác.
+**Kubernetes does not search Pods to create EndpointSlices for selectorless Services.** For DNS to publish endpoints, an authorized controller or operator must maintain EndpointSlices linked via `kubernetes.io/service-name` with accurate addresses, ports, and readiness.
 
-Đây **không phải manifest hoàn chỉnh để kết nối một backend thật**. Không apply ví dụ rồi kỳ vọng DNS tự biết IP của hệ thống bên ngoài. Nếu một Service không selector trỏ tới địa chỉ tùy ý, phải đánh giá bảo mật/route và quy tắc Kubernetes API proxying/port-forward; API server không cho phép tùy ý proxy tới endpoint không được ánh xạ an toàn tới Pod.
+This is **not a complete manifest to reach a real backend**. Do not apply it expecting DNS to magically know external system IPs. If a selectorless Service targets arbitrary addresses, evaluate security/routing and Kubernetes API proxy/port-forward restrictions; the API server restricts proxying to endpoints not safely mapped to Pods.
 
-### 7.3. Khi nào dùng không selector?
+### 7.3. When to Use Selectorless Headless?
 
-Có thể cân nhắc khi endpoints được quản lý bởi một hệ thống ngoài Kubernetes, nhưng:
+Consider it when endpoints are managed outside Kubernetes, noting:
 
-- Người vận hành phải chịu trách nhiệm **cập nhật và dọn endpoint** khi IP/port thay đổi.
-- DNS/EndpointSlice không tự chạy health check ứng dụng của backend ngoài.
-- Phải kiểm soát RBAC đối với `discovery.k8s.io/endpointslices` vì thao tác sai có thể điều hướng traffic nhầm.
-- Client Pod còn cần đường route/NetworkPolicy tới endpoint thực.
-- Nếu chỉ cần một alias DNS tới tên bên ngoài, `ExternalName` có thể là giải pháp phù hợp hơn tùy yêu cầu, nhưng phải xét TLS/SNI và hành vi client.
+- Operators are responsible for **updating and cleaning up endpoints** when IPs/ports change.
+- DNS/EndpointSlices do not run application health checks against external backends.
+- Restrict RBAC on `discovery.k8s.io/endpointslices`, since bad writes misroute traffic.
+- Client Pods still need routes and NetworkPolicies allowing paths to the real endpoints.
+- If you only need a DNS alias to an external hostname, `ExternalName` may fit better depending on requirements, though TLS/SNI and client behavior must be checked.
 
-## 8. Readiness, mạng và bảo mật khi kết nối trực tiếp Pod IP
+## 8. Readiness, Networking, and Security When Connecting Directly to Pod IPs
 
-Headless DNS trả Pod IP không biến Pod IP thành địa chỉ công khai toàn Internet.
+Headless DNS returning Pod IPs does not make Pod IPs public on the Internet.
 
-### 8.1. Phạm vi kết nối
+### 8.1. Connectivity Scope
 
-| Nơi gọi | Khả năng kết nối tới Pod IP |
+| Caller Location | Reachability to Pod IP |
 | --- | --- |
-| Pod khác trong cùng cluster | Thường có đường Pod-to-Pod nếu CNI và policy cho phép |
-| Pod namespace khác | Có thể được route nội bộ, nhưng chịu NetworkPolicy và ranh giới bảo mật |
-| Host/node | Phụ thuộc CNI, route và chính sách node |
-| Client bên ngoài cluster | **Không mặc nhiên** truy cập được Pod IP; cần routing/proxy/Ingress/LB/Gateway phù hợp |
-| Client chỉ có IPv4 tới Pod IPv6-only | Không tự thông được khi thiếu cơ chế proxy/translation |
+| Another Pod in same cluster | Normally reachable Pod-to-Pod if CNI and policies permit |
+| Pod in another namespace | Internally routable, subject to NetworkPolicies and security boundaries |
+| Host / node | Depends on CNI, routing, and node policy |
+| Client outside cluster | **Not reachable by default**; requires approved routing/proxy/Ingress/LB/Gateway |
+| IPv4-only client to IPv6-only Pod IP | Cannot connect directly without proxy/translation |
 
-Đừng trỏ DNS public trực tiếp vào Pod IP riêng chỉ vì Headless Service đã có nhiều A/AAAA. Pod IP có thể đổi, không nhất thiết định tuyến ngoài cluster và có thể không có TLS/auth phù hợp.
+Never publish private Pod IPs into public DNS just because a Headless Service returns multiple A/AAAA records. Pod IPs change, usually lack external routes, and may lack perimeter TLS/auth.
 
-### 8.2. NetworkPolicy vẫn có hiệu lực
+### 8.2. NetworkPolicy Still Applies
 
-Khi client nối thẳng đến IP Pod:
+When clients connect directly to Pod IPs:
 
-- CNI/NetworkPolicy vẫn có thể kiểm tra **nguồn và đích Pod traffic** theo khả năng implementation.
-- Một policy ingress default-deny trên backend có thể chặn TCP 80 dù DNS trả IP hợp lệ.
-- Một policy egress default-deny trên client có thể chặn kết nối Pod IP hoặc truy vấn DNS tới CoreDNS.
-- Quy tắc cho Service VIP và Pod IP có thể tương tác khác nhau tùy dataplane, nên phải test luồng thật.
+- CNI/NetworkPolicy still inspects **source and destination Pod traffic** per implementation support.
+- A default-deny ingress policy on the backend blocks TCP 80 even when DNS returns valid IPs.
+- A default-deny egress policy on the client can block Pod IP connections or DNS queries to CoreDNS.
+- Rules for Service VIPs vs. Pod IPs can interact differently depending on the dataplane; always test real traffic.
 
-**DNS thành công không phải bằng chứng TCP/HTTP được phép.** Hãy kiểm tra theo lớp: DNS record → endpoint readiness → Pod IP/port → NetworkPolicy → CNI routing → ứng dụng listen.
+**Successful DNS is not proof TCP/HTTP is permitted.** Verify layer by layer: DNS record → endpoint readiness → Pod IP/port → NetworkPolicy → CNI routing → app listener.
 
-### 8.3. Mô hình danh tính và TLS
+### 8.3. Identity Models and TLS
 
-Headless DNS không phải cơ chế xác thực peer. Đối với kết nối TLS/mTLS:
+Headless DNS is not peer authentication. For TLS/mTLS connections:
 
-- Chứng chỉ cần khớp identity/TLS name mà ứng dụng kiểm tra.
-- Nếu client dùng tên theo từng Pod, phải biết certificate SAN/wildcard hoặc hệ thống identity phù hợp.
-- Không tắt xác minh TLS để “làm cho kết nối Pod IP thành công”.
-- Nếu cần identity dựa trên ServiceAccount/workload, hãy thiết kế cùng service mesh hoặc PKI được tổ chức vận hành, không mặc định DNS name đảm bảo tính xác thực.
+- Certificates must match the identity/TLS names verified by the app.
+- If clients connect by per-Pod DNS names, ensure certificate SANs, wildcards, or identity systems match.
+- Never disable TLS verification just to "make Pod IP connections succeed."
+- If workload identity based on ServiceAccounts is needed, pair with an organization-managed service mesh or PKI rather than assuming DNS names imply authenticity.
 
-### 8.4. RBAC và quyền chỉnh sửa selector
+### 8.4. RBAC and Selector Modification Permissions
 
-User có quyền tạo/sửa Service hoặc EndpointSlice có thể gây ảnh hưởng khám phá endpoint. User có quyền sửa label Pod cũng có thể làm Pod bị chọn vào hoặc ra khỏi Service nếu có quyền phù hợp. Hãy review quyền:
+Users authorized to create/edit Services or EndpointSlices can alter endpoint discovery. Users authorized to edit Pod labels can pull Pods into or out of a Service. Review permissions:
 
 ```bash
 kubectl auth can-i get services -n headless-discovery-lab
@@ -543,24 +543,24 @@ kubectl auth can-i patch services -n headless-discovery-lab
 kubectl auth can-i list endpointslices.discovery.k8s.io -n headless-discovery-lab
 ```
 
-Không cấp `cluster-admin` chỉ để debug DNS trong namespace; dùng quyền đọc tối thiểu theo phạm vi công việc.
+Never grant `cluster-admin` just to debug DNS in a namespace; grant minimal read permissions scoped to the task.
 
-## 9. Các tình huống ứng dụng Headless Service
+## 9. Use Cases for Headless Services
 
-### 9.1. Cơ sở dữ liệu phân tán và hệ thống lưu trữ
+### 9.1. Distributed Databases and Storage Systems
 
-Database hoặc hệ thống queue phân tán có thể dùng tên DNS từng replica để:
+Databases or distributed queues can use per-replica DNS names to:
 
-- Kết nối trực tiếp peer cụ thể.
-- Nhận diện ordinal khi khởi tạo/khôi phục cụm.
-- Đồng bộ log hoặc replica state giữa các thành viên.
-- Điều hướng request theo leader/shard dựa trên metadata ứng dụng.
+- Connect directly to a specific peer.
+- Identify ordinals during cluster initialization or recovery.
+- Replicate logs or state among members.
+- Route requests to leaders or shards using application metadata.
 
-Nhưng **một DNS name ổn định không giải quyết split-brain**. Cần cơ chế membership/consensus, quorum và quy trình khởi tạo riêng. Với hệ thống lưu trữ, phải xét PVC/PV, zone topology, disk failure và tính bền vững dữ liệu.
+However, **stable DNS names do not prevent split-brain**. You still need membership/consensus protocols, quorums, and safe initialization workflows. Storage systems must also account for PVCs/PVs, zone topology, disk failures, and durability.
 
-### 9.2. Stateful worker theo shard
+### 9.2. Sharded Stateful Workers
 
-Một ứng dụng phân phối dữ liệu theo ordinal có thể dùng:
+An app distributing partitions by ordinal can use:
 
 ```text
 worker-0.peer-workers.namespace.svc.cluster.local
@@ -568,27 +568,27 @@ worker-1.peer-workers.namespace.svc.cluster.local
 worker-2.peer-workers.namespace.svc.cluster.local
 ```
 
-Ứng dụng phải xử lý chuyện scale từ 3 lên 4 replica, ordinal thay đổi, phân bố lại shard và node failure. DNS cho biết **địa chỉ thành viên hiện có**, không tự quyết định partition allocation.
+The application must handle scaling from 3 to 4 replicas, ordinal changes, shard rebalancing, and node failures. DNS supplies **current member addresses**; it does not manage partition ownership.
 
-### 9.3. Hệ thống muốn tự cân bằng tải
+### 9.3. Systems Performing Custom Client-Side Load Balancing
 
-Một client có logic riêng như consistent hashing hoặc routing theo leader có thể dùng danh sách endpoint từ DNS. Cần kiểm tra:
+Clients with custom logic like consistent hashing or leader routing can consume DNS endpoint lists. Verify:
 
-- Client có refresh kết quả sau khi Pod đổi IP không?
-- Có loại endpoint NotReady hoặc failing khỏi danh sách không?
-- Có bảo vệ tránh retry storm không?
-- Có log/metric theo peer không?
-- Khi DNS trống tạm thời, client có backoff thay vì crash vô hạn không?
+- Does the client refresh DNS after Pods change IPs?
+- Does it drop NotReady or failing endpoints from its pool?
+- Is it protected against retry storms?
+- Does it emit per-peer logs and metrics?
+- When DNS temporarily returns empty results, does it back off cleanly instead of crash-looping?
 
-Nếu câu trả lời chưa rõ, ClusterIP Service có thể an toàn và đơn giản hơn cho giai đoạn đầu.
+If the answers are unclear, a ClusterIP Service is usually safer and simpler initially.
 
-## 10. Thực hành: so sánh ClusterIP và Headless Service
+## 10. Hands-on Lab: Comparing ClusterIP and Headless Services
 
-Lab tạo **hai Pod nginx qua một Deployment**, một Service ClusterIP thường, một Headless Service cùng chọn các Pod ấy và một Pod client để truy vấn DNS/HTTP. Nội dung mỗi Pod có **tên Pod của chính nó** nên bạn có thể nhận ra backend nào trả lời.
+This lab creates **two nginx Pods via a Deployment**, one standard ClusterIP Service, one Headless Service selecting the same Pods, and a client Pod for DNS/HTTP queries. Each Pod serves **its own Pod name** so you can identify which backend answered.
 
-**Điều kiện:** cluster thử nghiệm có `kubectl`, quyền tạo namespace/Deployment/Service/Pod và xem EndpointSlice/Pod logs; node pull được `nginx:stable-alpine` và `busybox:1.36`. Manifest nginx demo ghi trang tĩnh và chạy trên cổng 80; cluster dùng Pod Security Restricted/non-root bắt buộc có thể từ chối. Nếu vậy, dùng image unprivileged đã được duyệt với port tương ứng thay vì tắt chính sách bảo mật.
+**Prerequisites:** test cluster with `kubectl`, permissions to create namespaces/Deployments/Services/Pods and inspect EndpointSlices/Pod logs, and nodes able to pull `nginx:stable-alpine` and `busybox:1.36`. The demo nginx manifest writes a static page and runs on port 80; clusters enforcing Pod Security Restricted / non-root may reject it. If so, use an approved unprivileged image with the matching port instead of disabling security policies.
 
-### 10.1. Tạo namespace riêng
+### 10.1. Create a Dedicated Namespace
 
 ```bash
 kubectl config current-context
@@ -601,9 +601,9 @@ kubectl auth can-i create pods -n headless-discovery-lab
 kubectl auth can-i list endpointslices.discovery.k8s.io -n headless-discovery-lab
 ```
 
-Nếu namespace đã tồn tại hoặc không do bạn sở hữu, dùng tên namespace thử nghiệm khác và thay nhất quán. Không ghi đè tài nguyên dùng chung.
+If the namespace already exists or belongs to someone else, pick another test namespace name and update it consistently. Never overwrite shared resources.
 
-### 10.2. Lưu manifest `headless-lab.yaml`
+### 10.2. Save Manifest `headless-lab.yaml`
 
 ```yaml
 apiVersion: apps/v1
@@ -710,16 +710,16 @@ spec:
           drop: ["ALL"]
 ```
 
-Giải thích:
+Explanation:
 
-1. Deployment tạo hai Pod, mỗi Pod ghi tên mình vào `/usr/share/nginx/html/index.html` và phục vụ HTTP.
-2. Hai Service chọn **cùng một tập Pod** nhờ `app: headless-web`.
-3. `web-headless` đặt `clusterIP: None`, không có VIP; `web-clusterip` nhận VIP từ API server.
-4. `readinessProbe` giúp EndpointSlice phản ánh trạng thái sẵn sàng phục vụ ở mức HTTP cơ bản.
-5. `dns-client` không cần Kubernetes API token, quyền host hay image có tiện ích đặc quyền.
-6. Một tập Pod có thể được chọn bởi **nhiều Service** cùng lúc; điều này không tạo thêm Pod.
+1. The Deployment runs two Pods, each writing its own name to `/usr/share/nginx/html/index.html` and serving HTTP.
+2. Both Services select the **same set of Pods** via `app: headless-web`.
+3. `web-headless` sets `clusterIP: None` (no VIP); `web-clusterip` gets a VIP from the API server.
+4. `readinessProbe` ensures EndpointSlices reflect basic HTTP readiness.
+5. `dns-client` requires no Kubernetes API token, host privileges, or privileged image.
+6. One Pod group can be selected by **multiple Services** simultaneously without creating extra Pods.
 
-### 10.3. Dry-run, apply và chờ Pod sẵn sàng
+### 10.3. Dry-Run, Apply, and Wait for Pods Ready
 
 ```bash
 kubectl -n headless-discovery-lab apply --dry-run=server \
@@ -735,29 +735,29 @@ kubectl -n headless-discovery-lab wait \
 kubectl -n headless-discovery-lab get deployments,pods,services -o wide
 ```
 
-Kỳ vọng **nếu cluster và image phù hợp**:
+Expected **if cluster and images succeed**:
 
 ```text
 Service web-headless   CLUSTER-IP None
-Service web-clusterip  CLUSTER-IP <một IP ảo do cluster cấp>
-Pod headless-web-...   2 replica Ready
+Service web-clusterip  CLUSTER-IP <cluster-allocated virtual IP>
+Pod headless-web-...   2 Ready replicas
 Pod dns-client         Running/Ready
 ```
 
-Đây là **dự kiến**, không phải kết quả đã chạy. Nếu Deployment không Ready, cần xem image pull, Pod Events, resource requests và readiness trước khi suy luận DNS lỗi.
+This is an **expected outcome**, not live run output. If the Deployment does not become Ready, check image pulls, Pod Events, resource requests, and readiness before assuming DNS is broken.
 
-### 10.4. Xem Service VIP và EndpointSlice
+### 10.4. Inspect Service VIP and EndpointSlices
 
 ```bash
-# Headless có clusterIP None
+# Headless has clusterIP None
 kubectl -n headless-discovery-lab get service web-headless \
   -o jsonpath='{.spec.clusterIP}{"\n"}'
 
-# ClusterIP Service có địa chỉ ảo
+# ClusterIP Service has a virtual IP
 kubectl -n headless-discovery-lab get service web-clusterip \
   -o jsonpath='{.spec.clusterIP}{"\n"}'
 
-# Xem từng Pod IP thực và các endpoint
+# Inspect real Pod IPs and endpoints
 kubectl -n headless-discovery-lab get pods \
   -l app=headless-web -o wide
 
@@ -768,9 +768,9 @@ kubectl -n headless-discovery-lab get endpointslices \
   -l kubernetes.io/service-name=web-clusterip -o yaml
 ```
 
-**Hai Service có selector giống nhau có thể có các EndpointSlice mang cùng địa chỉ Pod backend, nhưng tên/owner Service khác nhau.** Khác biệt chính nằm ở **cách DNS trả địa chỉ và đường xử lý qua VIP**, không phải việc headless phải tạo một bộ Pod độc lập.
+**Two Services with identical selectors have separate EndpointSlices containing the same backend Pod addresses, owned by their respective Service names.** The real difference lies in **how DNS resolves them and whether traffic passes through a VIP**, not in creating separate Pods for headless.
 
-### 10.5. So sánh DNS
+### 10.5. Compare DNS Responses
 
 ```bash
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
@@ -783,35 +783,35 @@ kubectl -n headless-discovery-lab exec pod/dns-client -- \
   cat /etc/resolv.conf
 ```
 
-Kỳ vọng:
+Expected:
 
-- `web-headless` thường trả **một hoặc nhiều IP Pod Ready**, ví dụ hai IPv4 nếu hai Pod Ready trên cluster IPv4-only.
-- `web-clusterip` thường trả **ClusterIP VIP** của Service, không phải hai địa chỉ Pod.
-- Nếu cluster dual-stack, có thể thấy A/AAAA tùy địa chỉ Pod/Service được cấu hình.
+- `web-headless` normally returns **one or more Ready Pod IPs**, e.g., two IPv4 addresses when two Pods are Ready on an IPv4-only cluster.
+- `web-clusterip` normally returns the Service's **ClusterIP VIP**, not the two Pod addresses.
+- On dual-stack clusters, A and/or AAAA records appear per configured Pod/Service addresses.
 
-Không có cam kết DNS sẽ luôn hiển thị đúng hai dòng trong mọi công cụ/trạng thái. Có thể thấy một endpoint đang NotReady, cache chưa cập nhật hoặc client resolver trình bày câu trả lời khác.
+DNS is not guaranteed to print exactly two lines across every tool or timing state. You may see an unready endpoint, stale cache, or tool-specific formatting.
 
-### 10.6. Gửi HTTP và nhận diện backend
+### 10.6. Send HTTP Requests and Identify Backends
 
 ```bash
-# Có thể gặp một trong các Pod Ready
+# May hit one of the Ready Pods
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
   wget -qO- http://web-headless/
 
-# Qua VIP ClusterIP
+# Through the ClusterIP VIP
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
   wget -qO- http://web-clusterip/
 ```
 
-Ví dụ output:
+Example output:
 
 ```text
 served-by=headless-web-6cbddf8c4a-abcde
 ```
 
-Tên Pod là **minh họa**. Gửi nhiều lần **không bảo đảm lần lượt nhận đúng 50/50 Pod**: với headless phụ thuộc resolver/client, với ClusterIP phụ thuộc dataplane và các connection được tạo.
+Pod name is **illustrative**. Repeated requests **do not guarantee an even 50/50 split**: headless depends on resolver/client choices, while ClusterIP depends on the dataplane and new connections.
 
-Muốn thử từng endpoint cụ thể, liệt kê địa chỉ:
+To test a specific endpoint directly, list addresses:
 
 ```bash
 kubectl -n headless-discovery-lab get pods \
@@ -819,19 +819,19 @@ kubectl -n headless-discovery-lab get pods \
   -o custom-columns='NAME:.metadata.name,IP:.status.podIP,NODE:.spec.nodeName'
 ```
 
-Từ `dns-client`, dùng IP **thực** sao chép từ kết quả trên (ví dụ IPv4):
+From `dns-client`, use a **real** IP copied from above (e.g., IPv4):
 
 ```bash
-# Thay IP_POD_THUC_TE bằng IPv4 lấy từ kubectl get pods
+# Replace ACTUAL_POD_IP with an IPv4 from kubectl get pods
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
-  wget -qO- http://IP_POD_THUC_TE:80/
+  wget -qO- http://ACTUAL_POD_IP:80/
 ```
 
-Nếu Pod chỉ có IPv6, client và URL phải hỗ trợ IPv6 literal với dấu ngoặc vuông `[IPv6]`. Không dùng các IP ví dụ như thể chúng là đích có thật.
+If Pods use IPv6 only, client and URL must use bracketed IPv6 literals `[IPv6]`. Never treat example IPs as real destinations.
 
-### 10.7. Quan sát khi scale hoặc không còn endpoint
+### 10.7. Observe Scaling or Losing All Endpoints
 
-Trong namespace **chỉ dành cho lab**, bạn có thể scale Deployment về 0 để xem danh sách endpoint trở nên trống:
+In a **lab-only** namespace, scale the Deployment to 0 to watch the endpoint list become empty:
 
 ```bash
 kubectl -n headless-discovery-lab scale deployment/headless-web --replicas=0
@@ -839,21 +839,21 @@ kubectl -n headless-discovery-lab get pods -l app=headless-web
 kubectl -n headless-discovery-lab get endpointslices \
   -l kubernetes.io/service-name=web-headless -o yaml
 
-# Sau khi quan sát, phục hồi replica
+# Restore replicas immediately after observing
 kubectl -n headless-discovery-lab scale deployment/headless-web --replicas=2
 kubectl -n headless-discovery-lab rollout status \
   deployment/headless-web --timeout=180s
 ```
 
-Khi **không có endpoint Ready**, truy vấn Headless Service có thể trả kết quả trống hoặc lỗi DNS tùy CoreDNS/config/caching. Điều đó không nhất thiết chứng minh Service object đã bị xóa. Với ClusterIP, DNS VIP có thể vẫn tồn tại dù không có backend Ready; kết nối có thể thất bại.
+When **no Ready endpoints exist**, querying a Headless Service may return empty answers or DNS errors depending on CoreDNS/config/caching. That does not mean the Service object was deleted. With ClusterIP, the VIP DNS record still resolves even with zero Ready backends, while connections fail.
 
-Không thực hiện thao tác scale-to-zero này với workload production để thử DNS.
+Never perform scale-to-zero tests on production workloads to test DNS.
 
-## 11. Thực hành mở rộng: StatefulSet và tên DNS từng Pod
+## 11. Extended Practice: StatefulSet and Per-Pod DNS Names
 
-Phần này **tùy chọn** nhưng minh họa rõ nhất giá trị của Headless Service: client có thể gọi **một Pod theo tên**, không chỉ chọn một IP từ danh sách service.
+This section is **optional**, yet it best illustrates why Headless Services exist: clients can call **a specific Pod by name**, rather than picking an IP from a service list.
 
-### 11.1. Lưu file `stateful-peers-lab.yaml`
+### 11.1. Save `stateful-peers-lab.yaml`
 
 ```yaml
 apiVersion: v1
@@ -914,9 +914,9 @@ spec:
             periodSeconds: 5
 ```
 
-StatefulSet này **không có `volumeClaimTemplates`**, vì lab chỉ cần quan sát identity DNS, không có dữ liệu bền vững. Với database thật, hãy thiết kế storage, replication và backup riêng.
+This StatefulSet **omits `volumeClaimTemplates`** because the lab observes DNS identity without persistent data. For real databases, design storage, replication, and backups explicitly.
 
-### 11.2. Triển khai và truy vấn peer
+### 11.2. Deploy and Query Peers
 
 ```bash
 kubectl -n headless-discovery-lab apply --dry-run=server \
@@ -931,14 +931,14 @@ kubectl -n headless-discovery-lab get endpointslices \
   -l kubernetes.io/service-name=peer-headless -o yaml
 ```
 
-Trên cluster domain thông dụng, DNS đầy đủ sẽ có dạng:
+On common cluster domains, full DNS names look like:
 
 ```text
 peer-web-0.peer-headless.headless-discovery-lab.svc.cluster.local
 peer-web-1.peer-headless.headless-discovery-lab.svc.cluster.local
 ```
 
-Để tránh giả định cluster domain, thử tên theo **hostname và subdomain** từ `dns-client` trong cùng namespace:
+To avoid assuming the cluster domain, query by **hostname and subdomain** from `dns-client` in the same namespace:
 
 ```bash
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
@@ -947,7 +947,7 @@ kubectl -n headless-discovery-lab exec pod/dns-client -- \
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
   nslookup peer-web-1.peer-headless
 
-# Gọi rõ từng Pod bằng DNS peer
+# Call each Pod explicitly by peer DNS
 kubectl -n headless-discovery-lab exec pod/dns-client -- \
   wget -qO- http://peer-web-0.peer-headless/
 
@@ -955,18 +955,18 @@ kubectl -n headless-discovery-lab exec pod/dns-client -- \
   wget -qO- http://peer-web-1.peer-headless/
 ```
 
-Kỳ vọng lần lượt:
+Expected in order:
 
 ```text
 stateful-peer=peer-web-0
 stateful-peer=peer-web-1
 ```
 
-Đây là **output minh họa**. Nếu DNS chưa có ngay sau Pod Ready, xét cache/propagation, EndpointSlice và trạng thái Pod trước khi sửa cấu hình.
+These are **illustrative outputs**. If DNS is not available immediately once a Pod turns Ready, check caching/propagation, EndpointSlices, and Pod state before changing config.
 
-### 11.3. Kiểm chứng tên giữ nguyên khi Pod được tái tạo
+### 11.3. Verify Name Persists Across Pod Recreation
 
-Chỉ trong namespace lab, có thể xóa **một Pod StatefulSet** để controller tạo lại:
+Only inside the lab namespace, delete **one StatefulSet Pod** so the controller recreates it:
 
 ```bash
 kubectl -n headless-discovery-lab delete pod peer-web-0
@@ -978,45 +978,45 @@ kubectl -n headless-discovery-lab exec pod/dns-client -- \
   nslookup peer-web-0.peer-headless
 ```
 
-**Tên `peer-web-0` được duy trì**, nhưng Pod UID mới và Pod IP **có thể khác**. DNS có thể phải chờ Pod mới Ready và cache hết hạn. Không xóa Pod StatefulSet production đang chứa dữ liệu chỉ để thử sự ổn định của DNS; thao tác có thể gây gián đoạn replication/quorum.
+**The name `peer-web-0` is preserved**, while the new Pod UID and Pod IP **may change**. DNS updates after the new Pod turns Ready and caches expire. Never delete a StatefulSet Pod in production holding live data just to test DNS stability; doing so can disrupt replication or quorum.
 
-### 11.4. Dọn phần StatefulSet trước
+### 11.4. Clean Up StatefulSet First
 
 ```bash
 kubectl -n headless-discovery-lab delete -f stateful-peers-lab.yaml
 ```
 
-Sau đó dọn phần đầu lab:
+Then clean up the initial lab resources:
 
 ```bash
 kubectl -n headless-discovery-lab delete -f headless-lab.yaml
 ```
 
-Chỉ xóa namespace nếu **chính bạn tạo riêng** và đã kiểm tra nó không chứa tài nguyên người khác:
+Delete the namespace only if **you created it exclusively** and verified it contains no one else's resources:
 
 ```bash
 kubectl delete namespace headless-discovery-lab
 ```
 
-## 12. Kiểm chứng đúng đường đi: từ Service tới Pod
+## 12. Verifying the Full Path: From Service to Pod
 
-Khi một tên Headless Service không hoạt động, nên kiểm tra theo thứ tự **API object → selector → endpoint → DNS → kết nối → ứng dụng**, không sửa nhiều lớp cùng lúc.
+When a Headless Service name fails, inspect in order: **API object → selector → endpoints → DNS → connectivity → app**, avoiding simultaneous edits across multiple layers.
 
-### 12.1. Bảng bằng chứng
+### 12.1. Evidence Table
 
-| Câu hỏi | Lệnh/nguồn | Kết luận có thể rút ra |
+| Question | Command / Source | Valid Conclusion |
 | --- | --- | --- |
-| Có đúng là headless? | `get svc web-headless -o yaml` | `spec.clusterIP: None` |
-| Selector chọn Pod nào? | `get svc -o yaml` + `get pods --show-labels` | Nhãn có khớp không |
-| Pod đã có IP chưa? | `get pods -o wide` hoặc `status.podIPs` | Backend được CNI cấp địa chỉ |
-| Pod đã Ready chưa? | `describe pod` hoặc `get pods` | Endpoint có thể đủ điều kiện công bố |
-| EndpointSlice có địa chỉ đúng? | `get endpointslices -l ... -o yaml` | Tập backend và conditions thực |
-| DNS trả gì? | `nslookup` từ Pod client | A/AAAA/SRV theo DNS hiện tại |
-| TCP/HTTP có thông không? | `wget`/`curl` trong client Pod | Kiểm tra kết nối tới backend thực |
-| NetworkPolicy chặn? | `get networkpolicies`, flow/log CNI | Kiểm tra egress/ingress theo policy |
-| Client còn giữ IP cũ? | App logs, DNS cache/connection pool metrics | Xử lý refresh và retry |
+| Is it truly headless? | `get svc web-headless -o yaml` | `spec.clusterIP: None` |
+| Which Pods match selector? | `get svc -o yaml` + `get pods --show-labels` | Whether labels match |
+| Do Pods have IPs yet? | `get pods -o wide` or `status.podIPs` | CNI assigned addresses to backends |
+| Are Pods Ready? | `describe pod` or `get pods` | Endpoints eligible to be published |
+| Do EndpointSlices have right IPs? | `get endpointslices -l ... -o yaml` | Actual backend set and conditions |
+| What does DNS return? | `nslookup` from client Pod | Current A/AAAA/SRV records |
+| Does TCP/HTTP connect? | `wget`/`curl` inside client Pod | End-to-end connectivity to real backend |
+| Is NetworkPolicy blocking? | `get networkpolicies`, CNI logs/flows | Verify egress/ingress policy |
+| Is client holding stale IP? | App logs, DNS cache/pool metrics | Fix refresh and retries |
 
-### 12.2. Lệnh chẩn đoán ít rủi ro
+### 12.2. Low-Risk Diagnostic Commands
 
 ```bash
 kubectl config current-context
@@ -1033,87 +1033,87 @@ kubectl -n headless-discovery-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu Pod đã Ready nhưng không có endpoint:
+If Pods are Ready yet endpoints are missing:
 
-1. Kiểm tra selector/label chính xác, bao gồm namespace.
-2. Kiểm tra `EndpointSlice` thuộc Service nào qua nhãn service-name.
-3. Kiểm tra Pod có terminationTimestamp, readiness conditions hoặc policy `publishNotReadyAddresses`.
-4. Kiểm tra EndpointSlice controller/CNI nếu vấn đề ảnh hưởng nhiều Service và bạn có quyền hạ tầng phù hợp.
+1. Verify exact selector/labels, including namespace.
+2. Check which Service an `EndpointSlice` belongs to via the `service-name` label.
+3. Check for `deletionTimestamp`, readiness conditions, or `publishNotReadyAddresses`.
+4. Check the EndpointSlice controller/CNI if multiple Services are affected and you have appropriate infrastructure access.
 
-Nếu DNS trả endpoint nhưng HTTP thất bại:
+If DNS returns endpoints yet HTTP fails:
 
-1. Kiểm tra TCP port và `targetPort`/container port name.
-2. Kiểm tra tiến trình bind trên interface phù hợp, không chỉ `localhost`.
-3. Xem ingress/egress NetworkPolicy và route CNI.
-4. Kiểm tra log ứng dụng, timeout, TLS và khả năng client dùng địa chỉ đã stale.
+1. Verify TCP port and `targetPort`/container port names.
+2. Verify the process binds an accessible interface, not only `localhost`.
+3. Check ingress/egress NetworkPolicies and CNI routing.
+4. Check app logs, timeouts, TLS, and whether clients hold stale addresses.
 
-## 13. Các lỗi thường gặp và cách khắc phục
+## 13. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remedy |
 | --- | --- | --- |
-| `kubectl get svc` hiển thị `CLUSTER-IP None` | Đây là hành vi **đúng** của Headless Service | Không “sửa” thành ClusterIP nếu mục tiêu là peer discovery |
-| DNS Headless Service không trả IP | Không có Pod Ready, selector sai, DNS cache, không có EndpointSlice | Xem Pod labels/readiness, EndpointSlice và resolver |
-| DNS trả chỉ một IP dù có hai Pod | Một Pod chưa Ready, endpoint bị loại, DNS/cache hoặc hạ tầng chưa cập nhật | So EndpointSlice conditions và Pod status |
-| DNS có A records nhưng HTTP timeout | NetworkPolicy, CNI route, firewall, ứng dụng không listen | Thử tới Pod IP/port, xem Pod logs và policy |
-| Nhiều DNS A records nhưng request đều vào một Pod | Client cache/chọn một IP và giữ connection | Đọc resolver/connection pool, thiết kế client load balancing |
-| Pod StatefulSet có tên ổn định nhưng IP khác | Pod đã bị recreate trên node khác | Đây là bình thường; client phải re-resolve |
-| `peer-web-0.peer-headless` không phân giải | ServiceName sai, Service không tồn tại/khác namespace, Pod NotReady, DNS cache | Xem StatefulSet `serviceName`, Service selector, Pod hostname/subdomain |
-| Cluster phân tán chờ nhau mãi trước khi Ready | DNS chỉ công bố endpoint Ready, bootstrap loop | Xem xét `publishNotReadyAddresses` có kiểm soát và giao thức startup |
-| Bật `publishNotReadyAddresses` rồi request lỗi | Client kết nối Pod chưa phục vụ được | Thiết kế retry/health riêng, không coi DNS success là Ready |
-| Headless Service có selector nhưng EndpointSlice bị sửa tay | Tranh chấp với controller quản lý | Không quản lý thủ công EndpointSlice của Service có selector |
-| Headless Service không selector không có endpoints | Controller không tự tạo EndpointSlice | Quản lý EndpointSlice đúng và có quyền phù hợp |
-| `nslookup` được nhưng từ ngoài cluster không vào | Pod IP không có route public, thiếu Gateway/LB | Dùng đường ingress được phê duyệt |
-| Headless Service trả IPv4 nhưng không IPv6 | Pod/CNI IP family chỉ IPv4 hoặc DNS client chưa truy vấn AAAA | Kiểm tra `status.podIPs`, EndpointSlice.addressType, DNS |
-| SRV record không như mong đợi | Port không có tên, DNS client thiếu SRV query, endpoint/hostname chưa Ready | Kiểm tra named port và DNS implementation |
-| Pod đang Terminating vẫn có connection | DNS cache/connection đã mở và grace period | Draining, client failover, theo dõi endpoint conditions |
-| Pod Ready nhưng client 503 sau scale | Client giữ IP stale, retry thiếu, Pod mới chưa xử lý được | Refresh DNS, timeout/retry, readiness app và logs |
+| `kubectl get svc` displays `CLUSTER-IP None` | **Expected** Headless Service behavior | Do not "fix" to ClusterIP if peer discovery is intended |
+| Headless Service DNS returns no IPs | No Ready Pods, wrong selector, DNS cache, missing EndpointSlice | Inspect Pod labels/readiness, EndpointSlice, and resolver |
+| DNS returns only one IP despite two Pods | One Pod not Ready, endpoint excluded, DNS/cache, or sync lag | Compare EndpointSlice conditions with Pod status |
+| DNS has A records yet HTTP times out | NetworkPolicy, CNI routing, firewall, app not listening | Test `PodIP:port`, check Pod logs and policies |
+| Multiple DNS A records yet all requests hit one Pod | Client caches/picks first IP and reuses connection | Check resolver/connection pool; implement client load balancing |
+| StatefulSet Pod keeps name yet IP changes | Pod recreated on another node | Normal behavior; client must re-resolve |
+| `peer-web-0.peer-headless` fails to resolve | Wrong `serviceName`, missing/wrong-namespace Service, Pod NotReady, DNS cache | Inspect StatefulSet `serviceName`, Service selector, Pod hostname/subdomain |
+| Distributed cluster deadlocks waiting for peers | DNS publishes only Ready endpoints; bootstrap loop | Consider controlled `publishNotReadyAddresses` and startup protocol |
+| Enabled `publishNotReadyAddresses` and requests fail | Clients connect to unready Pods | Design retries and protocol health checks; DNS success != Ready |
+| Selector-based Headless Service has manually edited EndpointSlice | Contention with managing controller | Never manually manage EndpointSlices for selector-based Services |
+| Selectorless Headless Service has no endpoints | Controller does not auto-generate EndpointSlices | Manage EndpointSlices explicitly with proper permissions |
+| `nslookup` works yet unreachable from outside cluster | Pod IPs lack public routes; no Gateway/LB | Use an approved ingress mechanism |
+| Headless returns IPv4 without IPv6 | Pod/CNI family is IPv4-only or client did not query AAAA | Inspect `status.podIPs`, `EndpointSlice.addressType`, DNS |
+| SRV record missing or unexpected | Port unnamed, client lacks SRV query, unready endpoint/hostname | Check named ports and DNS implementation |
+| Terminating Pod still receives connections | DNS cache/open connections and grace period | Draining, client failover, watch endpoint conditions |
+| Pod Ready yet clients see 503 after scale | Clients hold stale IPs, lack retries, or new Pod not handling app traffic | Refresh DNS, tune timeouts/retries, check app readiness/logs |
 
-### 13.1. Ba tình huống phân tích
+### 13.1. Three Analytical Scenarios
 
-**Tình huống A — Headless Service chọn hai Pod nhưng `nslookup` chỉ trả một A record.** Có thể một Pod chưa Ready, EndpointSlice chưa được cập nhật hoặc DNS/client cache còn giá trị cũ. Kiểm tra `get pods -o wide`, readiness và `EndpointSlice.endpoints[].conditions` trước khi kết luận DNS hỏng.
+**Scenario A — Headless Service selects two Pods, yet `nslookup` returns only one A record.** One Pod may not be Ready, EndpointSlice may not have synced yet, or DNS/client caches hold old records. Check `get pods -o wide`, readiness, and `EndpointSlice.endpoints[].conditions` before blaming DNS.
 
-**Tình huống B — StatefulSet Pod `peer-web-0` bị thay thế, ứng dụng peer khác vẫn dùng IP cũ.** Tên DNS ordinal có thể vẫn đúng nhưng client cache/connection pool chưa refresh. Cần re-resolve và quản lý kết nối; **không cố giữ IP Pod bằng thao tác thủ công trên CNI**.
+**Scenario B — StatefulSet Pod `peer-web-0` is replaced and peers still hit the old IP.** The ordinal DNS name still resolves correctly once updated, yet client caches or connection pools did not refresh. Re-resolve DNS and recycle connections; **never try to pin Pod IPs manually in the CNI**.
 
-**Tình huống C — DNS trả đủ cả hai endpoint và HTTP tới Pod A thành công, tới Pod B thất bại.** Headless Service đã làm nhiệm vụ discovery; lỗi có thể ở Pod B readiness/probe, port, ứng dụng bind, NetworkPolicy hoặc route node. Điều tra ở endpoint cụ thể thay vì đổi Headless Service thành ClusterIP để che triệu chứng.
+**Scenario C — DNS returns both endpoints and HTTP succeeds to Pod A yet fails to Pod B.** The Headless Service completed discovery; the fault lies in Pod B's readiness/probes, ports, app bind address, NetworkPolicy, or node routing. Investigate the failing endpoint rather than converting to ClusterIP to mask symptoms.
 
-## 14. Checklist dùng Headless Service trong production
+## 14. Production Checklist for Headless Services
 
-1. **Có nhu cầu chọn peer cụ thể:** nếu chỉ cần một địa chỉ cho API, ưu tiên ClusterIP Service.
-2. **Hiểu DNS không cân bằng tải request:** client phải có lựa chọn endpoint, retry, timeout và cơ chế loại peer lỗi.
-3. **Khớp selector/labels và named ports:** đảm bảo EndpointSlice chứa đúng Pod và port cần kết nối.
-4. **Thiết kế readiness:** mặc định chỉ công bố endpoint phù hợp; bật `publishNotReadyAddresses` khi thực sự cần bootstrap peer và app chịu được Pod NotReady.
-5. **Không đồng nhất DNS identity và Pod IP:** đặc biệt với StatefulSet; DNS tên ordinal ổn định nhưng IP/UID có thể đổi.
-6. **Kiểm tra cache/TTL:** resolver, NodeLocal DNSCache, CoreDNS, SDK và connection pool có thể giữ kết quả.
-7. **Bảo vệ network:** CNI, NetworkPolicy, DNS egress, pod-to-pod routing, firewall và dual-stack theo nhu cầu.
-8. **Thiết kế security identity:** TLS/mTLS, certificate SAN, ServiceAccount và secrets không tự được Headless Service cung cấp.
-9. **Đảm bảo storage và consensus:** nếu dùng database, network discovery không thay thế PVC, backup, membership hay quorum.
-10. **Quan sát từng endpoint:** metric kết nối/latency/error theo peer, Pod readiness, EndpointSlice updates và DNS lookup failure.
-11. **Theo dõi rollout/scale:** Pod mới Ready sau khi scheduler, image, probe thành công; client phải cập nhật membership.
-12. **Không sửa tay EndpointSlice có selector:** controller mới là nguồn quản lý; Service không selector cần controller endpoint riêng.
-13. **Không nhầm nội bộ với public:** Pod IP cần route; muốn truy cập từ Internet phải có kiến trúc LB/Gateway/Ingress phù hợp.
-14. **Diễn tập failure:** xóa/recreate một Pod trong staging, mô phỏng DNS stale, mất một node và đánh giá failover thực.
-15. **Quản lý quyền:** người sửa Service selector, Pod labels và EndpointSlice có thể ảnh hưởng đường traffic; áp dụng RBAC và audit.
+1. **Clear need for peer selection:** if an API only needs one address, prefer a ClusterIP Service.
+2. **Understand DNS does not load-balance requests:** clients must implement endpoint selection, retries, timeouts, and failing-peer eviction.
+3. **Match selectors/labels and named ports:** ensure EndpointSlices include the exact Pods and ports needed.
+4. **Design readiness carefully:** default to publishing only Ready endpoints; enable `publishNotReadyAddresses` only when peer bootstrap truly requires it and apps handle unready peers safely.
+5. **Do not equate DNS identity with Pod IP:** especially for StatefulSets; ordinal DNS names remain stable while IPs and UIDs can change.
+6. **Account for caches and TTLs:** resolvers, NodeLocal DNSCache, CoreDNS, SDKs, and connection pools all cache results.
+7. **Secure networking:** CNI, NetworkPolicy, DNS egress, pod-to-pod routing, firewalls, and dual-stack as needed.
+8. **Design security identity:** TLS/mTLS, certificate SANs, ServiceAccounts, and Secrets are not supplied automatically by Headless Services.
+9. **Ensure storage and consensus:** for databases, network discovery does not replace PVCs, backups, membership, or quorum.
+10. **Monitor per endpoint:** per-peer connection/latency/error metrics, Pod readiness, EndpointSlice updates, and DNS lookup failures.
+11. **Track rollouts and scaling:** new Pods become Ready after scheduling, image pull, and probes pass; clients must refresh membership.
+12. **Never manually edit selector-based EndpointSlices:** the controller owns them; selectorless Services need their own endpoint controller.
+13. **Do not confuse internal with public:** Pod IPs require routing; Internet access demands proper LB/Gateway/Ingress architecture.
+14. **Rehearse failures:** delete/recreate a Pod in staging, simulate stale DNS, lose a node, and measure real failover.
+15. **Control permissions:** anyone able to edit Service selectors, Pod labels, or EndpointSlices can alter traffic paths; enforce RBAC and auditing.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Headless Service được khai báo bằng trường nào? Giá trị `None` có phải một IP đặc biệt không?
-2. DNS của ClusterIP Service và Headless Service có selector khác nhau về loại địa chỉ trả về như thế nào?
-3. Headless Service có selector dùng resource nào để công bố danh sách endpoint? Ai thường quản lý resource đó?
-4. Khi Pod bị recreate và nhận IP khác, DNS của Headless Service có thể thay đổi không?
-5. Tại sao DNS có hai A records không bảo đảm 50% HTTP request đi tới mỗi Pod?
-6. Mặc định một Pod NotReady có được công bố như endpoint Ready của Headless Service không? `publishNotReadyAddresses` thay đổi điều gì?
-7. Vì sao một hệ thống phân tán có thể mắc vòng chờ nếu mọi peer chỉ Ready sau khi tìm thấy nhau qua DNS?
-8. `StatefulSet.spec.serviceName` liên quan gì đến Headless Service và tên DNS của `pod-0`?
-9. Tên DNS ổn định của StatefulSet có bảo đảm Pod IP, UID hoặc node không thay đổi không?
-10. Headless Service có tự cấp PVC, sao lưu hoặc bầu leader cho database không?
-11. Trong cùng namespace, client có thể gọi tên Service ngắn không? Khi khác namespace cần tên như thế nào?
-12. Một Service không có selector có tự sinh EndpointSlice từ Pod không?
-13. Tại sao cần đặt tên cho `ports[].name` khi muốn khai thác SRV record?
-14. DNS trả Pod IP chính xác nhưng kết nối vẫn timeout: nên kiểm tra những lớp nào?
-15. Có thể dùng `kubectl port-forward service/web-headless` làm bằng chứng rằng client DNS đang phân phối tới đủ Pod không?
-16. Khi Headless Service trả AAAA, những điều kiện mạng/app nào vẫn cần để client IPv6 kết nối thành công?
-17. Vì sao không nên đưa Pod IP từ Headless Service lên DNS public để thay thế LoadBalancer?
+1. Which field declares a Headless Service, and is `None` a special IP address?
+2. How does DNS for a ClusterIP Service differ from DNS for a selector-based Headless Service in terms of returned addresses?
+3. Which resource does a selector-based Headless Service use to publish its endpoint list, and who manages it?
+4. When a Pod is recreated with a different IP, can Headless Service DNS change?
+5. Why do two DNS A records not guarantee 50% of HTTP requests reach each Pod?
+6. By default, is a NotReady Pod published as a Ready endpoint of a Headless Service? What does `publishNotReadyAddresses` change?
+7. Why can a distributed system deadlock if every peer waits to discover all others via DNS before becoming Ready?
+8. How does `StatefulSet.spec.serviceName` relate to a Headless Service and the DNS name of `pod-0`?
+9. Does a StatefulSet's stable DNS name guarantee the Pod IP, UID, or node never changes?
+10. Does a Headless Service automatically provision PVCs, backups, or leader election for a database?
+11. Inside the same namespace, can clients call the short Service name? What name is needed across namespaces?
+12. Does a selectorless Service automatically generate EndpointSlices from Pods?
+13. Why must `ports[].name` be set to query SRV records?
+14. DNS returns accurate Pod IPs yet connections time out: which layers should you inspect?
+15. Can `kubectl port-forward service/web-headless` serve as proof that client DNS load-balances across all Pods?
+16. When a Headless Service returns AAAA records, what network/app prerequisites are still needed for IPv6 clients to succeed?
+17. Why should you not put Pod IPs from a Headless Service into public DNS instead of a LoadBalancer?
 
-**Gợi ý trả lời:** (1) `spec.clusterIP: None`; không có VIP. (2) ClusterIP trả VIP; headless có selector trả địa chỉ endpoint phù hợp. (3) EndpointSlice, thường do controller Kubernetes quản lý. (4) Có, Pod IP mới được phản ánh sau khi controller/DNS hội tụ. (5) DNS không route từng request; client/connection pool có thể pin một IP. (6) Thường không; `publishNotReadyAddresses` có thể công bố Pod chưa Ready để bootstrap. (7) Không có peer nào được DNS công bố trước readiness. (8) Nó xác định governing headless Service cho danh tính DNS ordinal. (9) Không. (10) Không; đó là trách nhiệm storage/application. (11) Có, khác namespace dùng `service.namespace` hoặc FQDN theo domain thực. (12) Không, cần nguồn EndpointSlice riêng. (13) DNS SRV gắn với cổng có tên và protocol. (14) Readiness, port, NetworkPolicy, CNI route, TLS và client cache. (15) Không; port-forward có thể chọn một Pod và không kiểm tra vòng DNS discovery của client. (16) Pod IPv6, EndpointSlice IPv6, app listen, CNI route, policy và client hỗ trợ. (17) Pod IP thường không route Internet, dễ đổi, không có kiến trúc bảo mật/frontend phù hợp.
+**Suggested Answers:** (1) `spec.clusterIP: None`; no VIP is allocated. (2) ClusterIP returns a VIP; selector-based headless returns eligible endpoint addresses. (3) EndpointSlice, normally managed by a Kubernetes controller. (4) Yes, the new Pod IP appears after controller/DNS convergence. (5) DNS does not route per request; clients/connection pools can pin one IP. (6) Normally no; `publishNotReadyAddresses` can publish unready Pods for bootstrap. (7) No peer gets published in DNS prior to readiness. (8) It identifies the governing headless Service for ordinal DNS identity. (9) No. (10) No; that is storage/application responsibility. (11) Yes; across namespaces use `service.namespace` or the FQDN for the real domain. (12) No, it requires a separate EndpointSlice source. (13) DNS SRV records are keyed by named port and protocol. (14) Readiness, ports, NetworkPolicy, CNI routing, TLS, and client caches. (15) No; port-forward connects to one Pod and bypasses client DNS discovery. (16) Pod IPv6, EndpointSlice IPv6, app listening, CNI routing, policies, and client support. (17) Pod IPs normally lack Internet routes, change frequently, and lack perimeter security/frontend controls.
 
-**Ghi nhớ:** **Headless Service là cơ chế khám phá endpoint, không phải một VIP cân bằng tải.** Với `clusterIP: None` và selector đúng, DNS có thể trả **IP các Pod Ready** từ EndpointSlice. Khi kết hợp `StatefulSet.spec.serviceName`, bạn còn có **tên DNS ổn định theo từng Pod ordinal**, nhưng **Pod IP vẫn có thể thay**. Hãy kiểm chứng theo đường **Service selector → Pod labels/readiness → EndpointSlice → DNS A/AAAA/SRV → kết nối Pod IP → ứng dụng, CNI và NetworkPolicy**, đồng thời thiết kế client để xử lý cache, retry, failover và membership thay đổi.
+**Key Takeaways:** **A Headless Service is an endpoint discovery mechanism, not a load-balancing VIP.** With `clusterIP: None` and an accurate selector, DNS returns **Ready Pod IPs** from EndpointSlices. Paired with `StatefulSet.spec.serviceName`, you also gain **stable per-ordinal Pod DNS names**, though **Pod IPs can still change**. Verify along the path **Service selector → Pod labels/readiness → EndpointSlice → DNS A/AAAA/SRV → Pod IP connection → app, CNI, and NetworkPolicy**, and design clients to handle caching, retries, failover, and changing membership.

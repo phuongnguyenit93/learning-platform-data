@@ -1,57 +1,57 @@
-# Đóng gói plugin và module vào collection có tài liệu sử dụng
+# Packaging Plugins and Modules into a Documented Collection
 
-Một tổ chức vận hành nhiều máy thường có những bước cấu hình hoặc kiểm tra riêng: đối chiếu cấu hình nội bộ, chuẩn hóa tên tài nguyên, truy vấn API quản trị, xác minh ràng buộc trước triển khai hoặc thu thập thông tin mà module Ansible có sẵn chưa hỗ trợ. Khi nhu cầu đó xuất hiện, cách giải quyết vội vàng là đặt một đoạn `shell` trong playbook, chép file Python vào repository, hoặc mỗi role giữ một phiên bản plugin khác nhau. Cách này nhanh lúc đầu nhưng khó kiểm thử, khó nâng cấp, khó biết phiên bản nào đang chạy trên CI/AWX và khó tái sử dụng giữa các nhóm.
+An organization managing a fleet of servers often faces custom configuration or verification steps: checking internal config entries, normalizing resource names, querying management APIs, enforcing pre-deployment constraints, or gathering details unsupported by built-in Ansible modules. When such needs arise, a hasty workaround is dropping a `shell` snippet into a playbook, copying Python files across repositories, or letting each role drift with its own copy of a plugin. That feels fast initially, yet quickly becomes hard to test, hard to upgrade, hard to track in CI/AWX, and hard to share across teams.
 
-**Ansible collection** giúp đóng gói những thành phần mở rộng thành một đơn vị có tên, phiên bản, cấu trúc, phụ thuộc, tài liệu và quy trình phát hành rõ ràng. Một collection có thể chứa **module**, các **loại plugin** (filter, lookup, inventory, callback, action...), `module_utils`, roles, playbooks, tài liệu và kiểm thử.
+An **Ansible collection** packages extensions into a single unit with a clear name, version, layout, dependencies, documentation, and release workflow. A collection can bundle **modules**, **plugins** (filter, lookup, inventory, callback, action, etc.), `module_utils`, roles, playbooks, documentation, and tests.
 
-Bài học thuộc chương **Mở rộng Ansible** của module quản lý cấu hình hạ tầng. Chúng ta sẽ tạo collection minh họa `acme.ops_tools` gồm một **module kiểm tra dòng cấu hình trên host** và một **filter plugin chuẩn hóa tên dịch vụ trên controller**, viết tài liệu để người khác sử dụng được, kiểm thử, build, cài đặt, chốt phiên bản và tích hợp vào playbook/CI/AWX.
+This lesson belongs to the **Extending Ansible** chapter of the infrastructure configuration management module. We will build an illustrative collection `acme.ops_tools` containing a **host configuration line-checking module** and a **controller-side service-name normalization filter plugin**, document it for consumers, test, build, install, pin versions, and integrate it with playbooks, CI, and AWX.
 
-> `acme` và `ops_tools` là tên minh họa; hãy thay bằng namespace/collection đã được tổ chức sở hữu khi thực hiện trên hệ thống thật. Ví dụ chỉ đọc cấu hình và chuẩn hóa chuỗi, không chạm vào credential, không mở firewall và không khởi động lại dịch vụ.
+> `acme` and `ops_tools` are illustrative names; replace them with an organization-owned namespace/collection in real environments. Examples only read configuration and normalize strings—touching no credentials, firewall rules, or service restarts.
 
-## 1. Khi nào nên mở rộng Ansible?
+## 1. When should you extend Ansible?
 
-Trước khi viết mã, hãy tìm xem **module đã có** trong `ansible.builtin` hoặc collection được tổ chức cho phép có đáp ứng yêu cầu không. Nhiều tác vụ như tạo file, sửa một dòng, quản lý package, service, cloud resource hay Windows đã có module chuyên dụng và hỗ trợ idempotence.
+Before writing code, verify whether **existing modules** in `ansible.builtin` or organization-approved collections already meet your need. Many tasks—creating files, editing lines, managing packages, services, cloud resources, or Windows—have dedicated idempotent modules.
 
-| Nhu cầu | Hướng giải quyết ưu tiên | Khi nào cân nhắc extension |
+| Need | Preferred approach | When to consider an extension |
 | --- | --- | --- |
-| Tạo file/thư mục | `ansible.builtin.file`, `copy`, `template` | Cần giao thức hoặc trạng thái đặc thù không có module phù hợp |
-| Xử lý chuỗi trong Jinja2 | Bộ lọc có sẵn như `lower`, `regex_replace` | Logic chuẩn hóa dùng lặp lại và cần kiểm thử/thống nhất |
-| Đọc dữ liệu từ hệ thống ngoài | Lookup/plugin/API module có sẵn | Hệ thống nội bộ cần xử lý auth, phân trang, schema riêng |
-| Kiểm tra trạng thái một host | `stat`, `assert`, module facts | Cần phép kiểm tra có hợp đồng rõ ràng, dùng lại trong nhiều role |
-| Chạy lệnh tùy ý | Module khai báo trạng thái trước | Giao thức đặc thù không thể biểu diễn an toàn bằng module có sẵn |
-| Tích hợp inventory động | Inventory plugin của provider | Nguồn host nội bộ chưa có plugin tương thích |
+| Create files/directories | `ansible.builtin.file`, `copy`, `template` | Specialized protocol or state lacking a matching module |
+| Process strings in Jinja2 | Built-in filters like `lower`, `regex_replace` | Repeated normalization logic requiring shared testing/standardization |
+| Fetch data from external systems | Built-in lookups/plugins/API modules | Internal systems needing custom auth, pagination, or schemas |
+| Inspect host state | `stat`, `assert`, fact modules | Checks needing a strict contract reused across many roles |
+| Run arbitrary commands | State-declaring modules first | Specialized protocols impossible to express safely via built-ins |
+| Dynamic inventory integration | Provider inventory plugins | Internal host sources lacking compatible plugins |
 
-**Không nên viết module chỉ để bọc một lệnh `echo` hoặc `systemctl`** mà không thêm khả năng mô tả trạng thái, báo lỗi, check mode hoặc tái sử dụng có ý nghĩa. Phần mở rộng trở thành mã cần bảo trì và phải được kiểm tra bảo mật như các thành phần phần mềm khác.
+**Never write a module just to wrap an `echo` or `systemctl` command** without adding meaningful state modeling, error handling, check mode, or reusability. Extensions become maintained code and must undergo the same security review as any software component.
 
-## 2. Collection, module, plugin và role khác nhau thế nào?
+## 2. How collections, modules, plugins, and roles differ
 
-| Thành phần | Bản chất | Chạy ở đâu? | Ví dụ sử dụng |
+| Component | Nature | Where it runs | Usage example |
 | --- | --- | --- | --- |
-| **Collection** | Gói phân phối nội dung Ansible có namespace và phiên bản | Được nạp bởi Ansible, bản thân không phải task | `acme.ops_tools` |
-| **Module** | Thực thi một tác vụ, nhận tham số và trả JSON có cấu trúc | Thường thực thi trên managed node, trừ các trường hợp delegate/connection đặc biệt | `acme.ops_tools.config_line_check` |
-| **Filter plugin** | Hàm biến đổi dữ liệu trong biểu thức Jinja2 | Controller hoặc nơi templating được thực hiện | `acme.ops_tools.normalize_service_name` |
-| **Lookup plugin** | Đọc/lấy dữ liệu cho biểu thức template | Controller | Lookup nguồn cấu hình/secret |
-| **Action plugin** | Điều phối hành vi task ở phía controller | Controller; có thể gọi module từ xa | Logic tiền/xử lý sau module |
-| **Inventory plugin** | Xây dựng host/group từ nguồn động | Controller | Đọc danh sách VM từ API |
-| **Role** | Tập hợp tasks, handlers, defaults, templates... | Theo task của role | `acme.ops_tools.os_baseline` |
-| **Module utility** | Mã Python dùng chung cho module | Theo môi trường của module nhập nó | Hàm validate API payload |
+| **Collection** | Namespaced, versioned distribution package of Ansible content | Loaded by Ansible; not a task itself | `acme.ops_tools` |
+| **Module** | Executes a task, accepts args, returns structured JSON | Usually on managed node, except delegated/local connections | `acme.ops_tools.config_line_check` |
+| **Filter plugin** | Data transformation function inside Jinja2 expressions | Controller or wherever templating evaluates | `acme.ops_tools.normalize_service_name` |
+| **Lookup plugin** | Reads/fetches data for template expressions | Controller | Config/secret source lookup |
+| **Action plugin** | Coordinates task behavior on the controller | Controller; may invoke a remote module | Pre/post-module orchestration |
+| **Inventory plugin** | Builds hosts/groups from dynamic sources | Controller | Fetching VM lists from an API |
+| **Role** | Bundle of tasks, handlers, defaults, templates, etc. | Per each task inside the role | `acme.ops_tools.os_baseline` |
+| **Module utility** | Shared Python code imported by modules | Same environment as the importing module | API payload validation helpers |
 
-Không đồng nhất **plugin** với **module**: filter, lookup và callback không phải module chạy qua `ansible.builtin.command`. Đặt chúng vào đúng thư mục plugin và dùng đúng giao diện mở rộng của Ansible.
+Do not conflate **plugins** with **modules**: filters, lookups, and callbacks are not modules executed like `ansible.builtin.command`. Place them in their proper plugin directories and follow Ansible's extension interfaces.
 
-Một collection thường được gọi qua **Fully Qualified Collection Name (FQCN)**:
+Collection content is typically referenced via its **Fully Qualified Collection Name (FQCN)**:
 
 ```yaml
-- name: Kiểm tra cấu hình bằng module của collection
+- name: Inspect configuration using collection module
   acme.ops_tools.config_line_check:
     path: /etc/demo-api/app.conf
     line: 'port=8080'
 ```
 
-Dùng FQCN trong nội dung dùng chung để hạn chế nhầm lẫn với plugin/module cùng tên từ collection khác. Khai báo `collections:` trong play có thể rút ngắn tên một số thành phần, nhưng **không thay thế được** cơ chế phân phối và phiên bản collection.
+Use FQCNs in shared content to prevent collisions with identically named plugins/modules from other collections. Play-level `collections:` declarations shorten some names, yet **do not replace** proper collection distribution and versioning.
 
-## 3. Kiến trúc một collection dùng được trong dự án thật
+## 3. Architecture of a production-usable collection
 
-Một mẫu cấu trúc:
+Sample layout:
 
 ```text
 repo/
@@ -81,46 +81,46 @@ repo/
                     └── integration/
 ```
 
-Những thành phần quan trọng:
+Key files and folders:
 
-- `galaxy.yml`: metadata dùng khi build/phát hành collection (namespace, name, version, tác giả, license, dependencies).
-- `meta/runtime.yml`: khai báo tương thích Ansible Core và các metadata runtime mà phiên bản công cụ hỗ trợ.
-- `plugins/modules/`: Python module được gọi như task.
-- `plugins/filter/`: các hàm biến đổi cho Jinja2.
-- `plugins/module_utils/`: tiện ích Python tái sử dụng bởi các module.
-- `roles/`: role dùng chung, có thể gọi bằng FQCN.
-- `README.md` và `docs/`: giải thích cài đặt, ví dụ, phiên bản và giới hạn.
-- `tests/`: các bài kiểm tra tự động; cần có trước khi phát hành.
+- `galaxy.yml`: metadata for building/publishing the collection (namespace, name, version, authors, license, dependencies).
+- `meta/runtime.yml`: Ansible Core compatibility bounds and runtime metadata supported by your tooling.
+- `plugins/modules/`: Python modules invoked as tasks.
+- `plugins/filter/`: transformation functions for Jinja2.
+- `plugins/module_utils/`: reusable Python utilities shared across modules.
+- `roles/`: shared roles callable by FQCN.
+- `README.md` and `docs/`: installation guides, examples, versions, and limitations.
+- `tests/`: automated test suites required before release.
 
-Đường dẫn `ansible_collections/acme/ops_tools` có ý nghĩa đối với cơ chế nạp collection. Chỉ đặt file `config_line_check.py` ở `library/` của một playbook riêng có thể cho phép dùng thử cục bộ, nhưng **không tạo ra một collection phân phối có namespace, version và tài liệu thống nhất**.
+The `ansible_collections/acme/ops_tools` path matters for collection discovery. Dropping `config_line_check.py` into a playbook's `library/` works for local testing, but **does not produce a distributable collection with a namespace, version, and unified documentation**.
 
-### Cấu trúc bài lab sẽ tạo gì?
+### What will our lab build?
 
-Bài này triển khai hai thành phần:
+This lesson implements two components:
 
-1. `config_line_check`: đọc file UTF-8 trên host, kiểm tra có dòng khớp chính xác; **không chỉnh file**, luôn trả `changed: false` khi kiểm tra bình thường.
-2. `normalize_service_name`: chuẩn hóa tên dịch vụ gồm ký tự ASCII thành slug chữ thường, các nhóm ký tự không hợp lệ thành dấu gạch nối; **chạy ở phía templating**.
+1. `config_line_check`: reads a UTF-8 file on the host to verify an exact line match; **never modifies files**, always returning `changed: false` during normal inspection.
+2. `normalize_service_name`: normalizes service names containing ASCII characters into lowercase slugs, collapsing invalid character runs into hyphens; **runs during templating**.
 
-Tách hai thành phần giúp làm rõ module và filter có hợp đồng/API khác nhau ngay cả khi cùng nằm trong một collection.
+Separating these two highlights how modules and filters have distinct contracts and APIs even inside the same collection.
 
-## 4. Khởi tạo bộ khung bằng Ansible Galaxy CLI
+## 4. Initializing the skeleton with the Ansible Galaxy CLI
 
-Tại thư mục `repo/` của lab:
+From the lab's `repo/` directory:
 
 ```bash
 ansible-galaxy collection init acme.ops_tools \
   --init-path ./collections/ansible_collections
 ```
 
-Sau thao tác, thư mục collection sẽ nằm tại:
+Afterward, the collection resides at:
 
 ```text
 collections/ansible_collections/acme/ops_tools/
 ```
 
-Đây là thao tác **tạo file trên controller**, không kết nối host và không làm thay đổi hệ thống production. Một số phiên bản Galaxy CLI có thể tạo bộ file skeleton khác nhau; hãy giữ đúng thư mục do công cụ tạo ra và bổ sung các file ở bài học.
+This **creates files locally on the controller**, connects to no hosts, and touches no production systems. Different Galaxy CLI versions generate slightly different skeleton files; keep the generated structure and populate the lesson files below.
 
-Tên namespace/collection phải phù hợp quy tắc đặt tên của Galaxy, thường dùng chữ thường và dấu gạch dưới. Khi tổ chức phát hành collection nội bộ, namespace cần được đăng ký/quản trị để tránh xung đột tên với đơn vị khác.
+Namespace and collection names must obey Galaxy naming rules—typically lowercase letters and underscores. When publishing internal collections, govern namespaces centrally to prevent name collisions across teams.
 
 ### `galaxy.yml`
 
@@ -134,7 +134,7 @@ version: 1.0.0
 readme: README.md
 authors:
   - Platform Automation Team
-description: "Module và plugin kiểm tra cấu hình nội bộ"
+description: "Internal configuration validation module and plugin"
 license:
   - MIT
 tags:
@@ -144,9 +144,9 @@ tags:
 dependencies: {}
 ```
 
-Metadata cần phản ánh dự án thật. Ví dụ dùng license MIT chỉ phù hợp nếu tổ chức thực sự có quyền phát hành theo giấy phép đó. `dependencies: {}` nghĩa là mẫu hiện chưa khai báo collection phụ thuộc; nếu dùng module của một collection khác tại runtime, hãy khai báo và kiểm tra chính sách tương thích.
+Metadata must accurately reflect the real project. Using `MIT` here fits only if your organization actually intends to license under it. `dependencies: {}` declares no dependent collections; if runtime relies on modules from another collection, declare them and test version compatibility.
 
-**`version` trong `galaxy.yml` là phiên bản gói collection**, không phải version của một VM hoặc Ansible Core. Khi thay đổi API đã phát hành, cần cập nhật phiên bản, changelog và tài liệu tương ứng.
+**`version` in `galaxy.yml` versions the collection package itself**, not a VM or Ansible Core. When changing published APIs, update the version, changelog, and docs accordingly.
 
 ### `meta/runtime.yml`
 
@@ -155,21 +155,21 @@ Metadata cần phản ánh dự án thật. Ví dụ dùng license MIT chỉ ph�
 requires_ansible: ">=2.18.0"
 ```
 
-Đây là **minh họa cách khai báo mức tối thiểu** chứ không phải tuyên bố mã ví dụ đã được kiểm thử với mọi Ansible Core từ 2.18.0 trở lên. Hãy chọn dải phiên bản thực sự nằm trong ma trận CI của tổ chức. `requires_ansible` là metadata kiểm soát tương thích; người sử dụng vẫn cần đúng Python, thư viện và collection dependency.
+This **illustrates declaring a minimum version**, not a claim that the example code was tested against every Ansible Core release from 2.18.0 upward. Set bounds matching your organization's actual CI matrix. `requires_ansible` enforces compatibility metadata; consumers still need matching Python, libraries, and collection dependencies.
 
-## 5. Viết module Ansible có hợp đồng rõ ràng
+## 5. Writing an Ansible module with a clear contract
 
-Một module có trách nhiệm nhận input, thực thi logic và trả về các trường theo giao thức Ansible. Với Python module đơn giản, dùng `AnsibleModule` để khai báo `argument_spec`, validate kiểu dữ liệu, hỗ trợ check mode và phát kết quả bằng `exit_json`/`fail_json`.
+A module accepts inputs, executes logic, and returns fields per Ansible's protocol. For simple Python modules, use `AnsibleModule` to define `argument_spec`, validate types, declare check-mode support, and return via `exit_json`/`fail_json`.
 
-Yêu cầu của module `config_line_check`:
+Requirements for `config_line_check`:
 
-- Nhận `path` (đường dẫn file trên managed node) và `line` (chuỗi cần tìm).
-- Đọc file theo UTF-8, so sánh từng dòng sau khi bỏ ký tự xuống dòng CR/LF.
-- Trả `exists`, `matches`, `line_number` nếu tìm thấy, cùng `changed: false`.
-- `fail_on_mismatch: true` làm task thất bại nếu không tìm thấy file/dòng.
-- Không ghi vào file, nên check mode và chạy thật có cùng ngữ nghĩa chỉ đọc.
+- Accept `path` (file path on managed node) and `line` (string to match).
+- Read file as UTF-8, comparing each line after stripping CR/LF line endings.
+- Return `exists`, `matches`, `line_number` if found, and `changed: false`.
+- `fail_on_mismatch: true` fails the task if the file or line is missing.
+- Never modify files, so check mode and normal mode share identical read-only semantics.
 
-### 5.1. Code module đầy đủ
+### 5.1. Complete module code
 
 **`plugins/modules/config_line_check.py`**
 
@@ -180,25 +180,25 @@ Yêu cầu của module `config_line_check`:
 DOCUMENTATION = r'''
 ---
 module: config_line_check
-short_description: Kiểm tra một dòng trong file cấu hình UTF-8
+short_description: Check for a line in a UTF-8 configuration file
 version_added: "1.0.0"
 description:
-  - Kiểm tra một file tồn tại và có dòng khớp chính xác.
-  - Module chỉ đọc, không sửa file và luôn báo changed là false.
+  - Checks whether a file exists and contains an exact matching line.
+  - This module is read-only, modifies no files, and always reports changed as false.
 options:
   path:
     description:
-      - Đường dẫn file trên managed node.
+      - File path on the managed node.
     type: path
     required: true
   line:
     description:
-      - Nội dung dòng cần đối chiếu, không gồm ký tự xuống dòng.
+      - Line content to match, excluding newline characters.
     type: str
     required: true
   fail_on_mismatch:
     description:
-      - Làm task thất bại nếu file hoặc dòng cần tìm không tồn tại.
+      - Fail the task if the target file or line is missing.
     type: bool
     default: false
 author:
@@ -206,13 +206,13 @@ author:
 '''
 
 EXAMPLES = r'''
-- name: Kiểm tra một cấu hình
+- name: Check a configuration entry
   acme.ops_tools.config_line_check:
     path: /etc/demo-api/app.conf
     line: "port=8080"
   register: config_check
 
-- name: Dừng nếu thiếu dòng bắt buộc
+- name: Stop if required line is missing
   acme.ops_tools.config_line_check:
     path: /etc/demo-api/app.conf
     line: "port=8080"
@@ -222,17 +222,17 @@ EXAMPLES = r'''
 RETURN = r'''
 exists:
   description:
-    - File đích có tồn tại và là file thông thường hay không.
+    - Whether the target file exists and is a regular file.
   returned: always
   type: bool
 matches:
   description:
-    - Có tìm thấy dòng khớp chính xác hay không.
+    - Whether an exact matching line was found.
   returned: always
   type: bool
 line_number:
   description:
-    - Số thứ tự dòng đầu tiên khớp, tính từ 1.
+    - 1-based line number of the first match.
   returned: when a matching line is found
   type: int
 '''
@@ -259,7 +259,7 @@ def run_module():
     if not os.path.isfile(path):
         result = dict(changed=False, exists=False, matches=False)
         if strict:
-            module.fail_json(msg='File không tồn tại', **result)
+            module.fail_json(msg='File does not exist', **result)
         module.exit_json(**result)
 
     try:
@@ -274,13 +274,13 @@ def run_module():
                     )
     except (OSError, UnicodeError) as exc:
         module.fail_json(
-            msg='Không đọc được file UTF-8: %s' % exc,
+            msg='Cannot read UTF-8 file: %s' % exc,
             changed=False,
         )
 
     result = dict(changed=False, exists=True, matches=False)
     if strict:
-        module.fail_json(msg='Không tìm thấy dòng yêu cầu', **result)
+        module.fail_json(msg='Requested line not found', **result)
     module.exit_json(**result)
 
 
@@ -292,42 +292,42 @@ if __name__ == '__main__':
     main()
 ```
 
-**Chú ý tính chất module:**
+**Module design notes:**
 
-- `changed=False` **là đúng vì module này chỉ đọc**, không phải cách che một thao tác thay đổi.
-- `supports_check_mode=True` phù hợp vì logic không cần tác động hệ thống; khi check mode, module vẫn kiểm tra file.
-- `fail_json` thể hiện điều kiện thất bại khi người gọi yêu cầu bắt buộc có dòng.
-- Không đưa `expected` vào thông báo lỗi: có thể tránh vô tình đưa một giá trị nhạy cảm vào output, dù module vẫn **không được dùng để kiểm tra secret tùy tiện**.
-- Đường dẫn `path` thuộc **managed node**, không thuộc controller. File phải đọc được bằng quyền của connection user hoặc `become`.
-- Ví dụ chỉ phục vụ text UTF-8; file binary, encoding khác hoặc filesystem đặc thù cần xử lý riêng.
+- `changed=False` **is accurate because the module is read-only**, not a trick hiding a mutation.
+- `supports_check_mode=True` fits because the logic mutates nothing; in check mode, the module still inspects the file.
+- `fail_json` enforces failure when callers require the line to exist.
+- `expected` is omitted from error messages: this avoids accidentally echoing sensitive search strings into output, though the module still **must not be used to probe secrets arbitrarily**.
+- `path` resides on the **managed node**, not the controller. It must be readable by the connection user or via `become`.
+- This example targets UTF-8 text only; binary files, other encodings, or special filesystems need custom handling.
 
-Đây là module minh họa một hợp đồng kiểm tra; với bài toán chỉ kiểm tra file/từng dòng đơn giản, các module sẵn có như `slurp`/`assert` có thể đã đủ. Điểm đáng học là **cách đóng gói, tài liệu hóa, kiểm thử và phân phối** module nội bộ.
+This module illustrates a clean inspection contract; for simple file/line checks, built-in `slurp`/`assert` may already suffice. The core takeaway is **how to package, document, test, and distribute** internal modules.
 
-### 5.2. Tại sao không dùng `os.path.exists` rồi vẫn báo thành công?
+### 5.2. Why not use `os.path.exists` and still report success?
 
-Nếu chỉ gọi `os.path.exists` mà không phân biệt file với directory, tác vụ có thể trả thành công ngay cả khi `path` là thư mục. Trong ví dụ, `os.path.isfile` đặt một giả định cụ thể về đối tượng cần đọc. Khi mở rộng module thực tế, hãy tài liệu hóa symlink, permission, symbolic link, file encoding và tương thích đa OS.
+Checking `os.path.exists` without distinguishing files from directories would let the task proceed even if `path` is a directory. Using `os.path.isfile` enforces a concrete assumption about the target object. When expanding real-world modules, explicitly document symlink handling, permissions, encoding, and cross-OS behavior.
 
-Nếu module **thay đổi trạng thái thật**, phải thiết kế tiếp logic:
+If a module **modifies real state**, implement the full lifecycle:
 
-1. Kiểm tra trạng thái hiện tại.
-2. Tính khác biệt so với tham số.
-3. Trong check mode, **không ghi file** nhưng có thể báo `changed=True` khi dự kiến sẽ thay.
-4. Khi chạy thật, thay đổi an toàn, xử lý rollback/tính nguyên tử khi cần.
-5. Trả `changed=True` chỉ khi có thay đổi thực tế.
-6. Hỗ trợ `diff` ở các module phù hợp và không rò secret.
+1. Inspect current state.
+2. Compute difference against parameters.
+3. In check mode, **write nothing**, returning `changed=True` when changes are predicted.
+4. On normal execution, apply safely, handling rollbacks and atomicity where needed.
+5. Return `changed=True` only when actual modifications occurred.
+6. Support `diff` where appropriate without leaking secrets.
 
-Không thêm code ghi file chỉ để cho module có `changed=True` trong ví dụ kiểm tra thuần đọc này.
+Never add dummy file writes just to emit `changed=True` in a read-only check example.
 
-## 6. Viết filter plugin dùng chung cho Jinja2
+## 6. Writing a shared Jinja2 filter plugin
 
-Filter plugin xử lý dữ liệu trước khi module nhận tham số, phù hợp với quy tắc biến đổi chuỗi lặp lại trong nhiều role. Filter **không nên tự ý sửa file, gọi API có side effect hoặc tiết lộ bí mật**, vì nó có thể được đánh giá nhiều lần trong quá trình template.
+Filter plugins transform data before modules receive arguments, fitting string normalization rules shared across roles. Filters **should never modify files, call side-effecting APIs, or expose secrets**, as they may evaluate repeatedly during template rendering.
 
-Mục tiêu của `normalize_service_name`:
+Goals for `normalize_service_name`:
 
-- Nhận một chuỗi Unicode nhưng chỉ **giữ nhóm ký tự ASCII** từ `a-z`, `0-9` sau khi chuyển chữ thường.
-- Biến một hoặc nhiều ký tự không hợp lệ thành một dấu `-`.
-- Bỏ `-` ở đầu/cuối.
-- Báo lỗi khi input không phải string hoặc kết quả rỗng.
+- Accept a Unicode string yet **retain only ASCII characters** `a-z` and `0-9` after lowercasing.
+- Collapse one or more disallowed characters into a single `-`.
+- Strip leading/trailing `-`.
+- Raise an error if the input is not a string or the resulting slug is empty.
 
 **`plugins/filter/normalize_service_name.py`**
 
@@ -337,16 +337,16 @@ Mục tiêu của `normalize_service_name`:
 DOCUMENTATION = r'''
 ---
 name: normalize_service_name
-short_description: Chuẩn hóa tên dịch vụ thành slug ASCII
+short_description: Normalize a service name into an ASCII slug
 version_added: "1.0.0"
 description:
-  - Chuyển tên dịch vụ thành chuỗi chữ thường ASCII và dấu gạch nối.
+  - Converts a service name into lowercase ASCII letters and hyphens.
 positional:
   - _input
 options:
   _input:
     description:
-      - Tên dịch vụ cần chuẩn hóa.
+      - Service name to normalize.
     type: str
     required: true
 '''
@@ -359,7 +359,7 @@ service_id: "{{ 'Demo API Staging' | acme.ops_tools.normalize_service_name }}"
 RETURN = r'''
 _value:
   description:
-    - Slug ASCII chuẩn hóa.
+    - Normalized ASCII slug.
   type: str
 '''
 
@@ -370,11 +370,11 @@ from ansible.errors import AnsibleFilterError
 
 def normalize_service_name(value):
     if not isinstance(value, str):
-        raise AnsibleFilterError('Tên dịch vụ phải là chuỗi')
+        raise AnsibleFilterError('Service name must be a string')
 
     slug = re.sub(r'[^a-z0-9]+', '-', value.strip().lower()).strip('-')
     if not slug:
-        raise AnsibleFilterError('Tên dịch vụ không tạo được slug ASCII')
+        raise AnsibleFilterError('Service name did not produce an ASCII slug')
     return slug
 
 
@@ -385,37 +385,37 @@ class FilterModule:
         }
 ```
 
-**Giao diện bắt buộc của filter plugin Python** là `FilterModule` với phương thức `filters()` trả dictionary ánh xạ tên filter tới hàm. Các khối `DOCUMENTATION`, `EXAMPLES`, `RETURN` cung cấp thông tin để công cụ tài liệu hóa nhận diện; cú pháp và metadata cần được kiểm thử với phiên bản Ansible đang dùng.
+**The required Python filter plugin interface** is `FilterModule` with a `filters()` method returning a dictionary mapping filter names to callables. `DOCUMENTATION`, `EXAMPLES`, and `RETURN` blocks feed documentation tools; verify metadata syntax against your active Ansible version.
 
-Sử dụng:
+Usage:
 
 ```yaml
 vars:
   app_display_name: "Demo API Staging"
 
 tasks:
-  - name: Hiển thị tên đã chuẩn hóa
+  - name: Display normalized name
     ansible.builtin.debug:
       msg: "{{ app_display_name | acme.ops_tools.normalize_service_name }}"
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 demo-api-staging
 ```
 
-Với tên có dấu, ví dụ `Ứng dụng Hà Nội`, bộ lọc minh họa sẽ **loại những ký tự ngoài ASCII** theo biểu thức đã định. Đây có thể không phải chính sách phù hợp cho tên tài nguyên thật. Nếu cần hỗ trợ Unicode hoặc chuyển dấu tiếng Việt, hãy quy định và kiểm thử một thuật toán riêng, tránh thay đổi âm thầm quy tắc slug trong bản vá nhỏ.
+For accented strings like `Ứng dụng Hà Nội`, this sample filter **strips non-ASCII characters** per its regex. That may violate real resource-naming policies. If Unicode or Vietnamese diacritic transliteration is required, specify and test a dedicated algorithm—never silently change slug rules in a patch release.
 
-### Module và filter có phạm vi chạy khác nhau
+### Modules and filters execute in different scopes
 
-`config_line_check` đọc file trên **managed node**; `normalize_service_name` biến đổi input lúc render Jinja2 ở phía controller. Vì vậy đừng viết filter để giả định thư mục `/etc/demo-api` của managed node có mặt trên controller.
+`config_line_check` reads files on the **managed node**; `normalize_service_name` transforms values during Jinja2 rendering on the controller. Never write a filter assuming `/etc/demo-api` from a managed node exists on the controller.
 
-## 7. Module utilities và cách tránh trùng mã
+## 7. Module utilities and avoiding code duplication
 
-Khi nhiều module cùng cần xử lý token, validate schema, parse response hoặc kiểm tra mã lỗi, có thể đặt mã Python dùng chung tại `plugins/module_utils/`.
+When multiple modules share token handling, schema validation, response parsing, or error checks, place shared Python code in `plugins/module_utils/`.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 plugins/
@@ -426,7 +426,7 @@ plugins/
     └── text_validation.py
 ```
 
-Với một collection đã cài đúng cấu trúc, import utility nội bộ có thể dùng đường dẫn namespace của collection:
+In a properly structured collection, import internal utilities via the collection namespace:
 
 ```python
 from ansible_collections.acme.ops_tools.plugins.module_utils.text_validation import (
@@ -434,100 +434,100 @@ from ansible_collections.acme.ops_tools.plugins.module_utils.text_validation imp
 )
 ```
 
-Hàm `validate_text` trong ví dụ chỉ là tên minh họa; cần tạo và kiểm thử file tương ứng nếu muốn sử dụng. **Không import mã từ một đường dẫn local tùy tiện trên controller** và mặc định module sẽ tìm thấy nó khi chạy ở host đích.
+`validate_text` is illustrative; create and test that file if used. **Never import code from arbitrary local controller paths** expecting remote modules to find it on target hosts.
 
-Ansible có cơ chế đóng gói/đẩy `module_utils` cho module Python tương ứng. Tuy nhiên các runtime, loại plugin và môi trường thực thi khác nhau có giới hạn; nên kiểm thử trên đúng Python/OS/Execution Environment mục tiêu.
+Ansible packages and ships `module_utils` alongside Python modules. Still, different runtimes, plugin types, and execution environments impose limits; always test on your target Python, OS, and Execution Environment.
 
-## 8. Tài liệu sử dụng là một phần của hợp đồng API
+## 8. Usage documentation is part of the API contract
 
-Một collection có mã chạy được nhưng không có hướng dẫn cài đặt, ví dụ gọi, trả về và giới hạn sẽ rất khó tái sử dụng. Có ít nhất **hai lớp tài liệu**:
+A collection with working code yet missing installation instructions, usage examples, return schemas, and limits is hard to adopt. Maintain at least **two documentation layers**:
 
-1. **Tài liệu máy đọc được trong module/filter**, gồm `DOCUMENTATION`, `EXAMPLES` và `RETURN` để `ansible-doc` và tooling khai thác.
-2. **Tài liệu dành cho người dùng** như `README.md`, `docs/usage.md`, changelog và mô tả upgrade/compatibility.
+1. **Machine-readable plugin/module docs** (`DOCUMENTATION`, `EXAMPLES`, `RETURN`) for `ansible-doc` and tooling.
+2. **Human-readable docs** (`README.md`, `docs/usage.md`, changelogs, upgrade/compatibility notes).
 
-### 8.1. Nội dung tối thiểu của `README.md`
+### 8.1. Minimum contents for `README.md`
 
-Một README thực tế nên có:
+A practical README covers:
 
-- Collection tên gì, giải quyết vấn đề nào, ai chịu trách nhiệm.
-- Phiên bản hỗ trợ của Ansible Core và Python/OS mục tiêu.
-- Cách cài bản đã phát hành hoặc dùng bản local để phát triển.
-- Cách tìm help bằng `ansible-doc` và danh sách FQCN chính.
-- Ví dụ playbook **có thể chạy** và expected return.
-- Phụ thuộc collection/Python bên ngoài, network và quyền cần thiết.
-- Các giới hạn như UTF-8, case-sensitivity và check mode.
-- Cách kiểm thử, báo bug, đóng góp, security policy và changelog.
-- Hướng dẫn upgrade/breaking changes nếu có.
+- Collection name, problem solved, and owning maintainer.
+- Supported Ansible Core and target Python/OS versions.
+- Installing published releases vs running locally during development.
+- Checking help via `ansible-doc` and listing primary FQCNs.
+- **Runnable** playbook examples and expected returns.
+- External collection/Python dependencies, network access, and required permissions.
+- Limitations such as UTF-8, case sensitivity, and check mode.
+- Testing, bug reporting, contributing, security policy, and changelog.
+- Upgrade/breaking-change instructions when relevant.
 
-Ví dụ đoạn README cho người dùng:
+Sample user-facing README snippet:
 
 ```markdown
 # acme.ops_tools
 
-Collection minh họa kiểm tra cấu hình và chuẩn hóa tên dịch vụ.
+Illustrative collection for checking configuration and normalizing service names.
 
-## Yêu cầu
+## Requirements
 
-- Ansible Core và Python theo ma trận đã kiểm thử.
-- Managed node cho config_line_check đọc được file UTF-8.
+- Ansible Core and Python per tested matrix.
+- Managed nodes for config_line_check must hold readable UTF-8 files.
 
-## Cài đặt
+## Installation
 
 ansible-galaxy collection install acme.ops_tools:==1.0.0
 
-## Tra cứu
+## Documentation lookup
 
 ansible-doc acme.ops_tools.config_line_check
 ansible-doc -t filter acme.ops_tools.normalize_service_name
 
-## Ví dụ
+## Examples
 
-Xem docs/usage.md để dùng FQCN, kiểm tra check mode và xử lý lỗi.
+See docs/usage.md for FQCN usage, check mode, and error handling.
 ```
 
-Trong tài liệu thật, nên đặt lệnh shell trong fenced code block có ngôn ngữ và không dùng tag phiên bản không tồn tại. Đoạn trên minh họa cấu trúc README; việc collection tên `acme.ops_tools` được công bố trên Galaxy/HUB chưa được giả định.
+In real docs, wrap shell commands in language-tagged fenced blocks and avoid nonexistent version tags. The snippet illustrates README structure; it does not assume `acme.ops_tools` is published on Galaxy/Hub.
 
-### 8.2. Ví dụ `docs/usage.md` có đầu vào, kết quả và giới hạn
+### 8.2. Example `docs/usage.md` with inputs, outputs, and limits
 
 ```markdown
-# Sử dụng collection acme.ops_tools
+# Using the acme.ops_tools collection
 
 ## config_line_check
 
-Input:
-- path: file UTF-8 trên managed node (bắt buộc)
-- line: nội dung một dòng cần kiểm tra (bắt buộc)
-- fail_on_mismatch: nếu true, thiếu file/dòng làm task failed
+Inputs:
+- path: UTF-8 file on managed node (required)
+- line: single-line content to check (required)
+- fail_on_mismatch: if true, missing file/line fails the task
 
-Output:
-- changed: luôn false
-- exists: file thông thường có tồn tại không
-- matches: có dòng khớp không
-- line_number: số dòng đầu tiên khớp, nếu có
+Outputs:
+- changed: always false
+- exists: whether regular file exists
+- matches: whether matching line was found
+- line_number: 1-based line number of first match, if found
 
-Phạm vi:
-- Chỉ đọc, hỗ trợ check mode
-- Cần quyền đọc file; không hỗ trợ tệp binary
-- Không dùng để dò nội dung secret qua log
+Scope:
+- Read-only, supports check mode
+- Requires file read access; binary files unsupported
+- Never use to probe secrets into logs
 
 ## normalize_service_name
 
-Input: tên dịch vụ dạng string.
-Output: slug ASCII chữ thường, dùng dấu - để ngăn cách.
-Có thể báo lỗi nếu chuỗi không tạo được slug.
+Input: service name string.
+Output: lowercase ASCII slug separated by hyphens.
+Raises an error if input cannot yield a slug.
 ```
 
-Đối với module thay đổi trạng thái thật, tài liệu cần nói rõ **idempotence, check mode, diff mode, backup, quyền nâng cao, rủi ro side effect và cách rollback**. Đó là thông tin người sử dụng cần để quyết định có an toàn khi chạy trên production không.
+For modules that mutate state, clearly document **idempotence, check mode, diff mode, backups, elevated privileges, side-effect risks, and rollback steps**. Operators need this to judge production safety.
 
-## 9. Tạo playbook sử dụng cả module và filter
+## 9. Writing a playbook using both the module and filter
 
-Giả sử host lab có file `/etc/demo-api/app.conf` với dòng `port=8080`. Playbook sau **chỉ đọc và kiểm tra** file:
+Suppose a lab host has `/etc/demo-api/app.conf` containing `port=8080`. The playbook below **is strictly read-only**:
 
 **`playbooks/verify-config.yml`**
 
 ```yaml
 ---
-- name: Kiểm tra cấu hình ứng dụng với collection nội bộ
+- name: Verify application config using internal collection
   hosts: app
   gather_facts: false
 
@@ -535,18 +535,18 @@ Giả sử host lab có file `/etc/demo-api/app.conf` với dòng `port=8080`. P
     app_display_name: "Demo API Staging"
 
   tasks:
-    - name: Chuẩn hóa định danh dịch vụ
+    - name: Normalize service identifier
       ansible.builtin.debug:
         msg: "{{ app_display_name | acme.ops_tools.normalize_service_name }}"
 
-    - name: Xác nhận cổng cấu hình có mặt trên host
+    - name: Confirm configured port exists on host
       acme.ops_tools.config_line_check:
         path: /etc/demo-api/app.conf
         line: "port=8080"
         fail_on_mismatch: true
       register: config_probe
 
-    - name: Kiểm tra hợp đồng kết quả module
+    - name: Validate module return contract
       ansible.builtin.assert:
         that:
           - config_probe.exists
@@ -554,17 +554,17 @@ Giả sử host lab có file `/etc/demo-api/app.conf` với dòng `port=8080`. P
           - not config_probe.changed
 ```
 
-Đặc điểm:
+Highlights:
 
-- `gather_facts: false` vì bài thử chỉ cần inventory và file đích.
-- Filter chuẩn hóa tên chạy trong quá trình render debug message.
-- Module đọc file trên host `app`; thiếu file hoặc dòng sẽ làm task failed.
-- Module không thay đổi trạng thái; `PLAY RECAP` có thể có `changed=0`.
-- `assert` kiểm tra rõ các trường output, không dựa vào cảm giác “job xanh”.
+- `gather_facts: false` since this check needs only inventory and the target file.
+- The filter normalizes the name while rendering the debug message.
+- The module reads the file on `app` hosts; missing file or line fails the task.
+- The module mutates nothing; `PLAY RECAP` shows `changed=0`.
+- `assert` explicitly verifies output fields rather than trusting a "green job."
 
-**Không chạy trên host chưa chuẩn bị file** rồi coi lỗi là vấn đề module. Có thể dùng VM lab và một playbook khác `copy` tạo fixture trước khi thực thi verify.
+**Never run against an unprepared host** and blame the module for failing. Use a lab VM and a separate setup playbook with `copy` to create the fixture before running verification.
 
-### Inventory tối thiểu
+### Minimal inventory
 
 ```yaml
 ---
@@ -578,11 +578,11 @@ all:
         ansible_user: automation
 ```
 
-IP thuộc dải tài liệu. Hãy thay bằng host lab thuộc quyền quản lý, xác minh SSH host key và dùng credential thích hợp. Nếu file chỉ root có quyền đọc, cân nhắc `become: true` **cho task cần thiết**, không cấp root toàn playbook nếu không cần.
+The IP is from a documentation range. Substitute an authorized lab host, verify SSH host keys, and use valid credentials. If the file is root-readable only, add `become: true` **only on the required task**, avoiding playbook-wide root escalation unnecessarily.
 
-## 10. Kiểm tra tài liệu và khả năng nạp plugin
+## 10. Verifying documentation and plugin loading
 
-Sau khi collection nằm ở cây `collections/ansible_collections/acme/ops_tools`, chạy từ thư mục `repo/` với collections path bao gồm `./collections`. Ví dụ trên Linux:
+Once the collection lives at `collections/ansible_collections/acme/ops_tools`, run from `repo/` with `./collections` in the collections path (Linux example):
 
 ```bash
 export ANSIBLE_COLLECTIONS_PATH="$PWD/collections"
@@ -592,22 +592,22 @@ ansible-doc -t filter acme.ops_tools.normalize_service_name
 ansible-doc -l | grep acme.ops_tools
 ```
 
-`ANSIBLE_COLLECTIONS_PATH` cần trỏ tới **thư mục cha của `ansible_collections`**, không phải thư mục `acme/ops_tools`. `ansible-doc` không cần SSH tới host, vì nó kiểm tra tài liệu và cơ chế load plugin ở controller.
+`ANSIBLE_COLLECTIONS_PATH` must point to the **parent directory of `ansible_collections`**, not `acme/ops_tools`. `ansible-doc` requires no SSH to hosts, as it verifies docs and plugin loading locally on the controller.
 
-Nếu `ansible-doc -t filter` không tìm thấy plugin hoặc báo lỗi parse documentation, hãy kiểm tra tên `plugins/filter/`, các trường trong `DOCUMENTATION` và phiên bản Ansible Core. Nếu module không load, kiểm tra namespace, đường cài collection, tên file và các dependency Python.
+If `ansible-doc -t filter` cannot find the plugin or fails to parse docs, check `plugins/filter/`, `DOCUMENTATION` fields, and your Ansible Core version. If the module fails to load, verify namespace, install path, filename, and Python dependencies.
 
-### Kiểm tra syntax của playbook
+### Playbook syntax check
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/verify-config.yml --syntax-check
 ```
 
-Lệnh giả định bạn đã tạo inventory và playbook đúng vị trí ở dự án. `--syntax-check` giúp phát hiện một số lỗi cấu trúc và resolution, nhưng **không chứng minh module đọc file được**, không kiểm thử logic Python đầy đủ và không bảo đảm ứng dụng hoạt động.
+This assumes inventory and playbook files exist in the project. `--syntax-check` catches structural and resolution issues, yet **does not prove the module can read target files**, test full Python logic, or confirm application health.
 
-## 11. Kiểm thử unit cho filter plugin
+## 11. Unit testing the filter plugin
 
-Filter là một hàm thuần, rất phù hợp để test các trường hợp bình thường và input lỗi. Ví dụ dùng Python `pytest` trong test harness của collection:
+Since the filter is a pure function, it is ideal for testing normal and error cases. Example using `pytest` in the collection harness:
 
 **`tests/unit/plugins/filter/test_normalize_service_name.py`**
 
@@ -638,46 +638,46 @@ def test_rejects_empty_result():
         normalize_service_name("!!!")
 ```
 
-Thử cả tên Unicode có dấu theo chính sách đã mô tả và tên chứa ký tự đặc biệt. **Không thay đổi thuật toán slug mà không cập nhật test và release note**: một thay đổi tưởng là “đẹp hơn” có thể đổi tên tài nguyên mà playbook đang tạo.
+Also test accented Unicode inputs per your documented policy and special characters. **Never alter the slug algorithm without updating tests and release notes**: a seemingly "cleaner" tweak can silently rename resources created by downstream playbooks.
 
-Nếu chạy test qua `ansible-test`, cần layout collection chuẩn và dependencies test đã cài trong môi trường được hỗ trợ. Test code đơn thuần không chứng minh hành vi qua giao diện Jinja2; cần thêm integration test để đảm bảo FQCN được Ansible nạp đúng.
+Running via `ansible-test` requires standard collection layout and installed test dependencies. Unit tests alone do not prove Jinja2 integration; add integration tests ensuring Ansible resolves the FQCN properly.
 
-## 12. Kiểm thử integration cho module
+## 12. Integration testing the module
 
-Module cần được kiểm tra ở mức Ansible thực thi thực tế, vì nhiều lỗi chỉ xuất hiện khi đóng gói module Python và truyền kết quả JSON qua connection.
+Modules must be tested under real Ansible execution, because many bugs surface only during Python module packaging and JSON transport over connections.
 
-Một target integration có thể nằm ở:
+An integration target can live at:
 
 ```text
 tests/integration/targets/config_line_check/tasks/main.yml
 ```
 
-Ví dụ tác vụ tạo fixture trong thư mục tạm của managed node rồi kiểm tra:
+Example creating a fixture in a managed node temp directory and verifying behavior:
 
 ```yaml
 ---
-- name: Tạo thư mục tạm cho integration test
+- name: Create temporary directory for integration test
   ansible.builtin.tempfile:
     state: directory
     suffix: config_check
   register: tmp_dir
 
-- name: Thử module và dọn fixture
+- name: Exercise module and clean up fixture
   block:
-    - name: Tạo file cấu hình thử
+    - name: Create test config file
       ansible.builtin.copy:
         dest: "{{ tmp_dir.path }}/app.conf"
         content: "port=8080\nmode=staging\n"
         mode: "0600"
 
-    - name: Kiểm tra dòng tồn tại
+    - name: Verify existing line
       acme.ops_tools.config_line_check:
         path: "{{ tmp_dir.path }}/app.conf"
         line: "port=8080"
         fail_on_mismatch: true
       register: probe
 
-    - name: Kiểm tra module không báo thay đổi
+    - name: Confirm module reports unchanged
       ansible.builtin.assert:
         that:
           - probe.exists
@@ -685,13 +685,13 @@ Ví dụ tác vụ tạo fixture trong thư mục tạm của managed node rồi
           - probe.line_number == 1
           - not probe.changed
 
-    - name: Kiểm tra dòng không tồn tại mà không fail
+    - name: Verify missing line without failing
       acme.ops_tools.config_line_check:
         path: "{{ tmp_dir.path }}/app.conf"
         line: "port=9999"
       register: missing_probe
 
-    - name: Kiểm tra kết quả mismatch
+    - name: Confirm mismatch result
       ansible.builtin.assert:
         that:
           - missing_probe.exists
@@ -699,44 +699,44 @@ Ví dụ tác vụ tạo fixture trong thư mục tạm của managed node rồi
           - not missing_probe.changed
 
   always:
-    - name: Xóa toàn bộ fixture thử nghiệm
+    - name: Remove entire test fixture
       ansible.builtin.file:
         path: "{{ tmp_dir.path }}"
         state: absent
 ```
 
-Tất cả thao tác `copy`/`file` chỉ nên chạy trên **máy thử nghiệm được phép**; target test này có bước tạo/xóa file tạm dù bản thân module chỉ đọc. Nếu muốn kiểm chứng check mode của module, cần chuẩn bị fixture **trước** khi bật `--check`; nếu tạo file bằng `copy` trong check mode, file có thể chưa tồn tại thật.
+All `copy`/`file` operations must target **authorized test hosts only**; this target creates and removes temporary files even though the module itself is read-only. To test the module in check mode, stage fixtures **before** enabling `--check`; running `copy` inside check mode will not create the real file.
 
-Trong collection layout chuẩn có thể chạy bộ test bằng `ansible-test` theo phiên bản đã cài:
+Inside a standard collection layout, run `ansible-test` per your installed version:
 
 ```bash
-# Đứng trong thư mục gốc collection
+# From the collection root directory
 ansible-test sanity
 ansible-test units
 ansible-test integration config_line_check
 ```
 
-Công cụ test có thể cần Python interpreter, dependency và container/VM phù hợp; một số test bắt buộc sử dụng môi trường được Ansible hỗ trợ. Không coi việc chạy `ansible-test sanity` thành công là bằng chứng module đã đúng mọi trường hợp nghiệp vụ.
+Test runners require matching Python interpreters, dependencies, and containers/VMs; some tests require official Ansible-supported environments. Never equate passing `ansible-test sanity` with proof of business correctness.
 
-### Những trường hợp module nên được test
+### Scenarios the module should test
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected outcome |
 | --- | --- |
-| File UTF-8 chứa dòng chính xác | `exists=true`, `matches=true`, `line_number` đúng, `changed=false` |
-| File không chứa dòng | `matches=false`, không fail nếu strict false |
-| File không tồn tại | `exists=false`, không fail nếu strict false |
-| `fail_on_mismatch=true` và thiếu dòng/file | Task failed, message không lộ nội dung cần tìm |
-| File không đọc được | Task failed có thông báo phù hợp, không sửa file |
-| File encoding không hợp lệ | Task failed, nêu giới hạn UTF-8 |
-| Chạy trong check mode | Không thay đổi file, kết quả kiểm tra nhất quán |
-| Dòng có khoảng trắng, CRLF | So khớp theo hợp đồng đã mô tả |
-| Thực thi qua FQCN sau khi build/install | Plugin được tìm đúng namespace |
+| UTF-8 file contains exact line | `exists=true`, `matches=true`, accurate `line_number`, `changed=false` |
+| File lacks the line | `matches=false`, no failure if strict is false |
+| File does not exist | `exists=false`, no failure if strict is false |
+| `fail_on_mismatch=true` with missing file/line | Task fails; message does not leak searched content |
+| Unreadable file | Task fails with clear message; file untouched |
+| Invalid file encoding | Task fails citing UTF-8 limit |
+| Running in check mode | Modifies no files; consistent check output |
+| Lines with spaces, CRLF | Matches per documented contract |
+| Invoking via FQCN post-build/install | Plugin resolves under proper namespace |
 
-Những test trên giúp phát hiện bug và thay đổi không tương thích trước khi các role ở nhiều repository nâng version collection.
+These tests catch regressions and breaking changes before downstream roles across multiple repos upgrade collection versions.
 
-## 13. Build gói và cài thử trên môi trường sạch
+## 13. Building the package and testing in a clean environment
 
-Từ **thư mục gốc collection**:
+From the **collection root directory**:
 
 ```bash
 cd collections/ansible_collections/acme/ops_tools
@@ -745,15 +745,15 @@ ansible-galaxy collection build . \
   --output-path /tmp/ansible-collection-dist
 ```
 
-Với version `1.0.0` trong `galaxy.yml`, artifact dự kiến có dạng:
+With `version: 1.0.0` in `galaxy.yml`, the artifact should be:
 
 ```text
 /tmp/ansible-collection-dist/acme-ops_tools-1.0.0.tar.gz
 ```
 
-Gói này là file phân phối collection. Không nhầm với `tar.gz` dữ liệu ứng dụng dùng trên managed node.
+This is a collection distribution archive—do not confuse it with application `tar.gz` bundles deployed to managed nodes.
 
-Cài bản build vào một thư mục thử riêng, tránh vô tình sử dụng bản collection đã cài từ trước:
+Install the built package into an isolated test directory to avoid accidentally picking up pre-installed copies:
 
 ```bash
 ansible-galaxy collection install \
@@ -767,32 +767,32 @@ ANSIBLE_COLLECTIONS_PATH=/tmp/ansible-collection-test \
   ansible-doc -t filter acme.ops_tools.normalize_service_name
 ```
 
-Nếu test thành công trong cây source nhưng thất bại sau khi cài bản build, có thể có vấn đề **tệp bị loại khỏi gói, manifest, đường dẫn package hoặc dependency**. Mục tiêu là kiểm thử **artifact mà người dùng thực sự sẽ cài**, không chỉ thư mục mã nguồn ở máy tác giả.
+If tests pass from the source tree yet fail after installing the built tarball, suspect **excluded files, manifest errors, package paths, or missing dependencies**. Always test **the exact artifact users will install**, not just your local working directory.
 
-Hãy xem danh sách file trong artifact trước khi công bố; không để lẫn private key, Vault password, file `.env`, output build cũ, log, test secrets hoặc cache Python. Kiểm soát nội dung build bằng metadata/quy tắc loại trừ phù hợp, đồng thời xác minh README và tài liệu vẫn được đóng gói.
+Inspect the file list inside the tarball before publishing; ensure no private keys, Vault passwords, `.env` files, stale build outputs, logs, test secrets, or Python caches slipped in. Control build contents via metadata/exclusion rules while confirming README and docs are included.
 
-## 14. Quản lý dependency và phiên bản collection
+## 14. Managing collection dependencies and versions
 
-Collection có thể phụ thuộc:
+A collection can depend on:
 
-1. **Ansible Core:** phiên bản interpreter và API plugin/module.
-2. **Collections khác:** khai báo trong `galaxy.yml` và giải quyết qua Galaxy/Automation Hub.
-3. **Python libraries:** như SDK cloud, thư viện HTTP hoặc thư viện của vendor. Không phải lúc nào hệ thống cài collection cũng tự cài chúng.
-4. **Executable/OS packages:** chạy ở controller hay managed node tùy loại plugin/module.
-5. **External API:** endpoint, auth, network, giới hạn và phiên bản schema.
+1. **Ansible Core:** interpreter versions and plugin/module APIs.
+2. **Other collections:** declared in `galaxy.yml` and resolved via Galaxy/Automation Hub.
+3. **Python libraries:** cloud SDKs, HTTP clients, or vendor packages. Collection installers do not automatically install these.
+4. **Executables / OS packages:** needed on controller or managed node depending on plugin/module type.
+5. **External APIs:** endpoints, auth, network, limits, and schema versions.
 
-Ví dụ một collection có phụ thuộc collection khác:
+Example dependency declaration:
 
 ```yaml
 dependencies:
   ansible.posix: ">=1.5.0,<3.0.0"
 ```
 
-Đây là ví dụ thay thế phần `dependencies: {}` trong `galaxy.yml`, không phải yêu cầu thật của module `config_line_check`. Nếu phát hành, phải chốt dải version dựa trên test matrix và quy tắc tương thích. Với yêu cầu reproducibility, **manifest được người dùng cài** nên chốt collection ở version cụ thể, đồng thời dùng Execution Environment đã kiểm thử.
+This illustrates replacing `dependencies: {}` in `galaxy.yml`, not an actual requirement of `config_line_check`. Before publishing, bound version ranges based on your test matrix and compatibility rules. For reproducibility, **consumer manifests** should pin exact collection versions alongside tested Execution Environments.
 
-### Consumer cài collection bằng requirements
+### Installing via consumer requirements
 
-**`requirements.yml`** ở repository dùng collection:
+**`requirements.yml`** in a consumer repository:
 
 ```yaml
 ---
@@ -801,62 +801,62 @@ collections:
     version: "==1.0.0"
 ```
 
-Cài:
+Install:
 
 ```bash
 ansible-galaxy collection install -r requirements.yml
 ```
 
-Ví dụ trên chỉ chạy nếu `acme.ops_tools` đã được publish tới một Galaxy/Automation Hub mà controller truy cập được. Trước khi publish, dùng đường dẫn artifact local như mục 13.
+This works only once `acme.ops_tools` is published to a Galaxy/Automation Hub reachable by the controller. Before publishing, install from the local artifact path as shown in Section 13.
 
-Version pin giúp tránh việc pipeline vô tình cài bản mới khi release được cập nhật. Nhưng Git commit playbook + collection version **chưa đủ** nếu Python runtime/EE, API ngoài và inventory vẫn thay đổi; hãy lưu dấu vết toàn bộ các thành phần ảnh hưởng kết quả chạy.
+Pinning collection versions prevents pipelines from silently pulling new releases. Still, pinning playbook commits and collection versions **is not enough** if Python/EE runtimes, external APIs, or inventories shift; track every component influencing execution outcomes.
 
-## 15. Quy ước phát hành và tương thích ngược
+## 15. Release conventions and backward compatibility
 
-Áp dụng một chính sách phiên bản nhất quán, thường dựa trên **Semantic Versioning**:
+Adopt a consistent versioning policy, typically **Semantic Versioning**:
 
-| Loại thay đổi | Ví dụ | Tác động phiên bản thường gặp |
+| Change type | Example | Typical version bump |
 | --- | --- | --- |
-| Sửa bug không làm đổi hợp đồng đã công bố | Xử lý đúng CRLF, giữ output như cũ | Patch |
-| Thêm option tùy chọn với default an toàn | Thêm `ignore_case` mặc định false | Minor |
-| Đổi tên tham số hoặc output không tương thích | Bỏ `fail_on_mismatch`, đổi `matches` thành `found` | Major |
-| Đổi logic chuẩn hóa tên | Một số input tạo slug khác trước | Cần đánh giá breaking change |
-| Thay Python/Ansible Core tối thiểu | Loại bỏ runtime đang được hỗ trợ | Cần đánh giá và công bố rõ |
+| Bug fix preserving published contract | Proper CRLF handling with identical output | Patch |
+| Optional parameter with safe default | Adding `ignore_case` defaulting to false | Minor |
+| Incompatible parameter rename or output change | Removing `fail_on_mismatch`; renaming `matches` to `found` | Major |
+| Changing slug normalization logic | Some inputs yield different slugs than before | Evaluate as breaking change |
+| Raising minimum Python/Ansible Core | Dropping a currently supported runtime | Evaluate and announce clearly |
 
-**`version_added` trong module/filter documentation** cho biết thành phần được giới thiệu từ version collection nào. Khi thêm option mới, có thể tài liệu hóa version tương ứng. Giữ changelog để người dùng quyết định nâng cấp.
+**`version_added` in module/filter docs** records the collection version that introduced the item. Document versions for new options too, and keep a changelog so consumers can plan upgrades.
 
-Đừng gán version `1.0.0` ở `galaxy.yml` nhưng trong README lại viết bản phát hành khác. Tài liệu, artifact và tag/release Git nên có quan hệ một-một rõ ràng.
+Never put `version: 1.0.0` in `galaxy.yml` while citing a different release version in `README.md`. Documentation, artifacts, and Git tags/releases must map one-to-one.
 
 ### Release checklist
 
-1. Review code và kiểm tra phạm vi quyền của module/plugin.
-2. Chạy lint, sanity, unit và integration tests trong ma trận OS/Ansible đã công bố.
-3. Kiểm tra `DOCUMENTATION`, `EXAMPLES`, `RETURN` bằng `ansible-doc`.
-4. Cập nhật `README.md`, hướng dẫn upgrade, changelog và version.
-5. Build artifact từ commit/tag đã được review.
-6. Kiểm tra chính xác nội dung artifact; không chứa credentials.
-7. Cài và chạy thử **bản build**, không chỉ chạy từ source tree.
-8. Công bố lên kho được tổ chức phê duyệt, phân quyền publish riêng.
-9. Ghi checksum/digest hoặc provenance/chữ ký theo chính sách chuỗi cung ứng.
-10. Nâng version ở consumer repository sau khi staging đã được kiểm thử.
+1. Review code and audit module/plugin privilege scope.
+2. Run lint, sanity, unit, and integration suites across the published OS/Ansible matrix.
+3. Verify `DOCUMENTATION`, `EXAMPLES`, and `RETURN` via `ansible-doc`.
+4. Update `README.md`, upgrade guides, changelog, and version.
+5. Build the artifact from the reviewed commit/tag.
+6. Inspect exact tarball contents; ensure zero credentials.
+7. Install and test **the built tarball**, not just the source tree.
+8. Publish to an organization-approved registry with scoped publish permissions.
+9. Record checksums/digests or provenance/signatures per supply-chain policy.
+10. Bump versions in consumer repositories after staging verification passes.
 
-## 16. Phát hành nội bộ và tích hợp AWX/Automation Controller
+## 16. Internal publishing and AWX/Automation Controller integration
 
-Trong doanh nghiệp, collection có thể được phát hành lên **private Automation Hub hoặc Galaxy server** được quản trị. Luồng khái quát:
+In enterprise setups, collections are published to a managed **private Automation Hub or Galaxy server**. Overview flow:
 
 ```mermaid
 flowchart TD
-    A["Commit/tag collection đã review"] --> B["Sanity + unit + integration"]
+    A["Reviewed collection commit/tag"] --> B["Sanity + unit + integration"]
     B --> C["Build collection tar.gz"]
-    C --> D["Kiểm artifact và dependency"]
-    D --> E["Publish tới kho nội bộ"]
-    E --> F["Consumer pin version trong requirements"]
+    C --> D["Inspect artifact and dependencies"]
+    D --> E["Publish to internal hub"]
+    E --> F["Consumers pin version in requirements"]
     F --> G["Execution Environment / Project Sync"]
-    G --> H["Job Template chạy staging"]
-    H --> I["Health / bằng chứng chạy / release production"]
+    G --> H["Job Template runs in staging"]
+    H --> I["Health / run evidence / production release"]
 ```
 
-Ví dụ lệnh publish **chỉ là minh họa giao diện** khi client đã cấu hình Galaxy server và credential qua cơ chế an toàn:
+Publish command example (**illustrates CLI interface** once Galaxy server and secure credentials are configured):
 
 ```bash
 ansible-galaxy collection publish \
@@ -864,151 +864,151 @@ ansible-galaxy collection publish \
   --server internal_hub
 ```
 
-Câu lệnh trên **đẩy gói lên kho bên ngoài**, chỉ thực hiện khi được phép. Phải cấu hình server, credential và chính sách xuất bản đúng phiên bản client; tránh đặt API token vào lệnh hoặc commit cấu hình chứa secret.
+This command **pushes the archive to an external repository**; run only when authorized. Configure servers, credentials, and publish rules per your client version; never embed API tokens on the command line or commit configs containing secrets.
 
-### Collection được cung cấp cho job AWX ở đâu?
+### How do AWX jobs receive collections?
 
-Tùy phiên bản AWX/Controller và chính sách tổ chức, collection có thể được:
+Depending on AWX/Controller version and policy, collections can be:
 
-- Đóng trong **Execution Environment (EE)** đã build và pin image digest.
-- Tải theo `collections/requirements.yml` của Project nếu cơ chế Controller hỗ trợ và được bật.
-- Cấp bằng một quy trình chuẩn bị dependency khác được nền tảng hỗ trợ.
+- Baked into an **Execution Environment (EE)** image built and pinned by digest.
+- Installed via a Project's `collections/requirements.yml` if Controller supports and enables it.
+- Supplied via another platform-supported dependency staging process.
 
-Không mặc định collection nằm trong source repo nên runtime job chắc chắn thấy nó. Khi chạy AWX, kiểm tra **EE thực tế, collection path, manifest dependency và Job Template**. Bản `ansible-doc` chạy trên laptop không phải bằng chứng cho runtime của job Controller.
+Never assume a collection inside a source repo is automatically visible to job runtimes. In AWX, verify the **actual EE, collection path, dependency manifest, and Job Template**. `ansible-doc` working on your laptop proves nothing about Controller job runtimes.
 
-### Git source và dependency version phải được liên kết
+### Linking Git sources and dependency versions
 
-Một báo cáo triển khai có ích nên chứa:
+A useful deployment record captures:
 
-- Git commit của playbook/role/collection consumer.
-- Collection `acme.ops_tools` version và nguồn artifact được cài.
-- Phiên bản Ansible Core, Python và EE digest.
-- Inventory/limit và job ID.
-- Kết quả module, recap, health check và lỗi.
-- Chứng cứ phê duyệt nếu có.
+- Git commit of the consumer playbook/role/collection.
+- `acme.ops_tools` collection version and installed artifact source.
+- Ansible Core, Python, and EE image digest.
+- Inventory/limit and job ID.
+- Module results, recap, health checks, and errors.
+- Approval evidence if applicable.
 
-Điều này giúp điều tra khi một job hôm trước dùng module v1.0.0 nhưng hôm nay đã nâng v1.1.0 và thay đổi cách xác định kết quả.
+This enables rapid diagnosis when yesterday's job used module v1.0.0 and today's upgraded to v1.1.0 with altered output semantics.
 
-## 17. Bảo mật khi viết plugin và module
+## 17. Security when writing plugins and modules
 
-Phần mở rộng chạy với quyền của controller hoặc managed node nên cần thiết kế an toàn ngay từ đầu.
+Extensions run with controller or managed-node privileges and must be designed securely from day one.
 
-| Rủi ro | Ví dụ | Cách giảm thiểu |
+| Risk | Example | Mitigation |
 | --- | --- | --- |
-| Secret trong log | In API token từ input/output | Option có `no_log` phù hợp, không debug dữ liệu nhạy cảm |
-| Quyền quá cao | Module luôn yêu cầu root | Chỉ dùng `become` cho task cần quyền |
-| Lệnh shell không an toàn | Ghép input trực tiếp vào shell | Tránh shell hoặc dùng API/argv và validate input |
-| Ghi file không an toàn | Mở file nhạy cảm với mode mặc định rộng | Ghi nguyên tử khi cần, owner/mode rõ, không lộ file tạm |
-| Module không idempotent | Ghi file ở mọi lượt | Kiểm tra hiện trạng; trả `changed` trung thực |
-| Plugin phụ thuộc network không ổn định | Gọi API lúc render mà không timeout | Timeout, retry có kiểm soát, nêu side effect và error |
-| Dependency độc hại/lỗi thời | Cài SDK/collection nguồn không kiểm duyệt | Pin, scan, review và kho đáng tin |
-| Upload nhầm file nhạy cảm | Gói `tar.gz` chứa token hoặc key | Kiểm manifest/artifact, ignore file và CI gate |
-| Trộn code và credential | API key hardcode trong plugin | Credential store/Vault, không lưu secret trong source |
-| Thu thập dữ liệu quá mức | Module trả toàn bộ config/hostvars | Chỉ trả trường cần thiết, phân quyền và retention |
+| Secrets in logs | Printing API tokens from inputs/outputs | Set `no_log` on options; never debug sensitive data |
+| Excessive privileges | Module always requires root | Apply `become` only on tasks needing privilege |
+| Unsafe shell commands | Concatenating input straight into shell | Avoid shell; use APIs/argv and validate inputs |
+| Insecure file writes | Opening sensitive files with broad default modes | Atomic writes when needed, explicit owner/mode, protect temp files |
+| Non-idempotent modules | Rewriting files on every run | Check current state; report `changed` honestly |
+| Unstable network dependencies in plugins | Calling APIs during render with no timeout | Set timeouts, bounded retries, document side effects/errors |
+| Malicious/outdated dependencies | Installing unvetted SDKs/collections | Pin, scan, review, and use trusted registries |
+| Accidental sensitive artifacts | `tar.gz` bundling tokens or keys | Inspect manifests/artifacts, configure ignores and CI gates |
+| Mixing code and credentials | Hardcoded API keys inside plugins | Use credential stores/Vault; keep secrets out of source |
+| Over-collection of data | Module returns entire configs/`hostvars` | Return only needed fields; enforce access/retention controls |
 
-**`no_log` không thay thế quyền và cơ chế bảo vệ khác.** Nếu module nhận một option `token`, có thể khai báo `token=dict(type='str', no_log=True)` trong `argument_spec` để Ansible hạn chế hiển thị giá trị trong kết quả thông thường; đồng thời không tự in token trong message hoặc traceback. Với secret, cần thiết kế test bảo mật trước khi phát hành.
+**`no_log` does not replace permissions and layered safeguards.** If a module takes a `token` option, declare `token=dict(type='str', no_log=True)` in `argument_spec` so Ansible suppresses it in normal output, while also keeping tokens out of messages and tracebacks. Add security tests for secrets prior to release.
 
-Filter trong ví dụ chỉ biến đổi chuỗi, không sử dụng network hoặc shell. Đây là mẫu tốt cho những biểu thức Jinja2 nên có tính quyết định (*deterministic*) và dễ kiểm thử.
+Our example filter only transforms strings without network or shell access—a sound pattern keeping Jinja2 expressions *deterministic* and easy to test.
 
-## 18. Khi build/install thành công nhưng người dùng vẫn không gọi được module
+## 18. When build/install succeeds yet users still cannot invoke the module
 
-Những lỗi hay gặp:
+Common issues:
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `couldn't resolve module/action` | Collection không ở search path, namespace sai, filename sai | `ansible-doc`, `ANSIBLE_COLLECTIONS_PATH`, cây `ansible_collections` |
-| Filter báo “No filter named ...” | Plugin không được nạp hoặc tên trả trong `filters()` khác | File `plugins/filter/`, FQCN và `ansible-doc -t filter` |
-| Galaxy build từ chối | `galaxy.yml` thiếu/sai metadata, version không hợp lệ | Kiểm `galaxy.yml` và command build |
-| README có ví dụ nhưng `ansible-doc` không hiển thị | `DOCUMENTATION` lỗi định dạng hoặc file không được đóng gói | `ansible-test sanity` và cài artifact kiểm tra |
-| Cài source chạy, cài tarball lỗi | Build bỏ sót file hoặc nguồn path khác | Kiểm nội dung tar.gz và môi trường cài sạch |
-| Module import thất bại | Thiếu Python package trên node hoặc module_utils sai | Kiểm traceback, EE và môi trường managed node |
-| Kết quả luôn changed | Logic module trả changed sai | So sánh trạng thái trước/sau; test idempotence |
-| Check mode vẫn ghi file | Module bỏ qua `module.check_mode` | Bổ sung nhánh dự đoán và không ghi trong check mode |
-| Role nội bộ gọi nhầm module | Dùng short name trùng với module khác | Chuyển sang FQCN |
-| AWX không nhận collection mới | EE hoặc Project dependency chưa cập nhật, sync cache | Kiểm job metadata, collection path, EE digest và Project Update |
-| Release mới làm consumer lỗi | Thay đổi API chưa báo breaking change | Kiểm semver/changelog, pin bản cũ và sửa/test migration |
-| Publish từ CI bị từ chối | Token hoặc namespace thiếu quyền | Cấp publish credential đúng nơi, không in token |
+| `couldn't resolve module/action` | Collection missing from search path, wrong namespace, wrong filename | Check `ansible-doc`, `ANSIBLE_COLLECTIONS_PATH`, `ansible_collections` tree |
+| Filter error "No filter named ..." | Plugin not loaded or key returned in `filters()` differs | Inspect `plugins/filter/`, FQCN, and `ansible-doc -t filter` |
+| Galaxy build rejected | Missing/invalid `galaxy.yml` metadata or bad version | Inspect `galaxy.yml` and build output |
+| README has examples yet `ansible-doc` shows nothing | Malformed `DOCUMENTATION` or file excluded from build | Run `ansible-test sanity` and test installed tarball |
+| Runs from source, fails from tarball | Build omitted files or path mismatch | Inspect tarball contents and test clean install |
+| Module import fails | Missing Python package on node or bad `module_utils` path | Inspect traceback, EE, and managed node environment |
+| Always reports changed | Broken `changed` logic | Compare before/after state; add idempotency tests |
+| Check mode still writes files | Module ignores `module.check_mode` | Add prediction branch; skip writes in check mode |
+| Internal role calls wrong module | Short name collides with another module | Switch to FQCN |
+| AWX misses new collection | Stale EE or Project dependency cache | Check job metadata, collection path, EE digest, Project Update |
+| New release breaks consumers | Unannounced breaking API change | Check semver/changelog, pin older version, fix/test migration |
+| CI publish rejected | Missing token or namespace permissions | Configure publish credentials properly; never print tokens |
 
-**Chẩn đoán theo lớp**: source tree → metadata → build artifact → install path → plugin resolution → runtime dependency → playbook input → hành vi trên host. Không cố sửa bằng cách copy thủ công module tới `library/` của từng playbook vì sẽ mất kiểm soát phiên bản collection.
+**Troubleshoot layer by layer**: source tree → metadata → build artifact → install path → plugin resolution → runtime dependencies → playbook inputs → host behavior. Never patch around issues by copying modules manually into individual playbooks' `library/` folders, which breaks collection version tracking.
 
-## 19. Quy trình thực hành end-to-end
+## 19. End-to-end hands-on workflow
 
-Một cách triển khai có thể lặp lại từ lab đến phát hành:
+A repeatable path from lab to release:
 
 ```mermaid
 flowchart TD
-    A["Xác nhận module/plugin có sẵn chưa"] --> B["Thiết kế hợp đồng input/output"]
-    B --> C["Tạo collection và galaxy.yml"]
-    C --> D["Viết module + filter + docs"]
-    D --> E["Sanity, unit và integration test"]
+    A["Check if existing module/plugin exists"] --> B["Design input/output contract"]
+    B --> C["Create collection and galaxy.yml"]
+    C --> D["Write module + filter + docs"]
+    D --> E["Sanity, unit, and integration tests"]
     E --> F["Build tar.gz"]
-    F --> G["Cài sạch và thử bằng FQCN"]
-    G --> H["Pin version ở consumer"]
-    H --> I["Duyệt release và phát hành"]
-    I --> J["Chạy staging/CI/AWX và thu evidence"]
+    F --> G["Clean install and test via FQCN"]
+    G --> H["Pin version in consumers"]
+    H --> I["Approve release and publish"]
+    I --> J["Run in staging/CI/AWX and collect evidence"]
 ```
 
-Gợi ý trình tự thực hành:
+Recommended practice sequence:
 
-1. Tạo collection `acme.ops_tools` bằng Galaxy CLI trong thư mục lab.
-2. Thêm `galaxy.yml`, `meta/runtime.yml`, hai file `plugins/modules/` và `plugins/filter/`.
-3. Viết README và docs, xác định giới hạn UTF-8/ASCII/check mode.
-4. Thử `ansible-doc` để chắc rằng người dùng có thể tìm help.
-5. Tạo test filter chuẩn hóa slug và integration test module đọc file tạm.
-6. Chạy `ansible-test sanity`, `units` và `integration` trong môi trường được chuẩn bị.
-7. Build tarball, cài vào một collections path sạch.
-8. Dùng playbook gọi FQCN module và filter trên host thử nghiệm.
-9. Pin collection version trong requirements của consumer, kiểm tra EE nếu dùng AWX.
-10. Tạo release/changelog sau review và lưu commit, checksum cùng kết quả CI.
+1. Create `acme.ops_tools` via Galaxy CLI in a lab directory.
+2. Add `galaxy.yml`, `meta/runtime.yml`, and the two files under `plugins/modules/` and `plugins/filter/`.
+3. Write README and docs noting UTF-8/ASCII/check-mode limits.
+4. Test `ansible-doc` so consumers can view help.
+5. Write filter normalization unit tests and module temp-file integration tests.
+6. Run `ansible-test sanity`, `units`, and `integration` in a prepared environment.
+7. Build the tarball and install it into a clean collections path.
+8. Run a playbook calling the module and filter by FQCN against a test host.
+9. Pin collection versions in consumer requirements, checking EE config if using AWX.
+10. Tag the release/changelog post-review and archive commit, checksum, and CI evidence.
 
-**Không cần chờ publish** mới kiểm thử nội dung. Build local + install local giúp phát hiện nhiều lỗi cấu trúc trước khi người dùng khác phụ thuộc vào version đã công bố.
+**You do not need to publish publicly** before testing. Building and installing locally catches structural bugs long before other teams depend on a released version.
 
-## 20. Bài tập thực hành
+## 20. Practice exercises
 
-**Bài 1 — Chọn đúng loại extension.** Với các yêu cầu “chuẩn hóa tên”, “kiểm tra một file trên host”, “lấy danh sách host từ API”, “ghi log sau mỗi job” và “cập nhật cloud resource”, hãy chọn filter, module, inventory plugin, callback hoặc module sẵn có. Giải thích nơi chạy và đầu ra.
+**Exercise 1 — Pick the right extension type.** For "normalize a name," "check a file on a host," "fetch hosts from an API," "log metrics after each job," and "update a cloud resource," choose among filter, module, inventory plugin, callback, or existing module. Explain execution locations and outputs.
 
-**Bài 2 — Tạo collection.** Khởi tạo `acme.ops_tools` trong cấu trúc chuẩn. Xác định nhiệm vụ của `galaxy.yml`, `meta/runtime.yml`, `plugins/modules/` và `plugins/filter/`. Không tạo file outside workspace lab.
+**Exercise 2 — Create the collection.** Initialize `acme.ops_tools` using standard structure. Explain the roles of `galaxy.yml`, `meta/runtime.yml`, `plugins/modules/`, and `plugins/filter/`. Keep all files inside the lab workspace.
 
-**Bài 3 — Hoàn thiện module.** Viết `config_line_check.py` theo mục 5. Thử với file UTF-8 chứa dòng `port=8080`, sau đó thử file thiếu và dòng không có. Kiểm tra `changed=false` và kết quả `fail_on_mismatch`.
+**Exercise 3 — Complete the module.** Implement `config_line_check.py` per Section 5. Test against a UTF-8 file containing `port=8080`, then test missing files and missing lines. Verify `changed=false` and `fail_on_mismatch` behavior.
 
-**Bài 4 — Check mode và idempotence.** Chạy module ở check mode và chạy thật hai lượt trên cùng file. Chứng minh module không ghi file, cả hai lượt không báo changed. Giải thích tại sao đây là hợp đồng đúng với module chỉ đọc.
+**Exercise 4 — Check mode and idempotence.** Run the module in check mode and twice in normal mode against the same file. Prove no files are modified and both runs report unchanged. Explain why this contract fits read-only modules.
 
-**Bài 5 — Viết filter.** Triển khai `normalize_service_name` và test input `Demo API Staging`, `API__Web 02`, chuỗi rỗng và số nguyên. Xác định chính sách nếu người dùng truyền tên tiếng Việt có dấu.
+**Exercise 5 — Write the filter.** Implement `normalize_service_name` and test `Demo API Staging`, `API__Web 02`, empty strings, and integers. Define a policy if users supply accented Vietnamese strings.
 
-**Bài 6 — Tài liệu sử dụng.** Viết `README.md` và `docs/usage.md` với installation, version, FQCN, input/output, hạn chế, check mode và ví dụ. Xác nhận help bằng `ansible-doc` cho module và filter.
+**Exercise 6 — Usage docs.** Author `README.md` and `docs/usage.md` covering installation, versioning, FQCNs, inputs/outputs, limits, check mode, and examples. Confirm `ansible-doc` renders both module and filter help.
 
-**Bài 7 — Kiểm thử trong collection.** Viết unit tests cho filter và integration test module với `tempfile`/`copy`/`assert`/cleanup. Chạy test trong môi trường lab đã được chuẩn bị.
+**Exercise 7 — Collection testing.** Write unit tests for the filter and integration tests for the module using `tempfile`/`copy`/`assert`/cleanup. Run them in a prepared lab environment.
 
-**Bài 8 — Build và cài sạch.** Build tarball, cài vào thư mục khác với source tree, nạp FQCN của hai plugin và kiểm nội dung gói. Giải thích vì sao test từ source thôi chưa đủ.
+**Exercise 8 — Build and clean install.** Build the tarball, install into a directory separate from the source tree, invoke both plugins by FQCN, and inspect archive contents. Explain why testing only from source is insufficient.
 
-**Bài 9 — Mô phỏng nâng phiên bản.** Giả lập thêm option filter không bắt buộc, cập nhật changelog và version. Trình bày tiêu chí đánh giá thay đổi nào cần major release.
+**Exercise 9 — Simulate a version bump.** Add an optional filter option, updating changelog and version. State criteria determining when a change requires a major release.
 
-**Bài 10 — CI và Controller.** Thiết kế pipeline để review, chạy test, build, kiểm artifact, publish nội bộ sau phê duyệt, cài pin version trong EE/Project và chạy staging. Liệt kê secret tuyệt đối không được đóng gói hoặc lưu trong log.
+**Exercise 10 — CI and Controller.** Design a pipeline to review, test, build, inspect artifacts, publish internally post-approval, pin versions in EE/Projects, and run staging. List secrets that must never enter packages or logs.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Collection khác role và module như thế nào?
-2. Vì sao dùng FQCN giúp giảm xung đột tên plugin/module?
-3. `galaxy.yml` quản lý những metadata nào?
-4. Vì sao module nên có `DOCUMENTATION`, `EXAMPLES` và `RETURN`?
-5. `exit_json` khác `fail_json` ở tình huống nào?
-6. Tại sao module chỉ đọc có thể hỗ trợ check mode và luôn `changed=false`?
-7. `FilterModule.filters()` trả về cấu trúc nào, và filter chạy ở đâu?
-8. Khi nào nên đặt mã ở `plugins/module_utils/`?
-9. Vì sao cần kiểm thử artifact tarball sau build thay vì chỉ kiểm thử source?
-10. Pin Project Git revision có đủ để pin dependency collection của job không?
-11. `ansible-doc` giúp gì và không chứng minh được điều gì?
-12. Nếu collection cần Python SDK trên managed node, chỉ khai trong `galaxy.yml` đã đủ chưa?
-13. Vì sao đổi thuật toán filter có thể là breaking change?
-14. Cần lưu bằng chứng nào để truy vết collection version đã dùng trong một job AWX?
-15. Vì sao không nên đưa SSH private key hoặc Vault password vào artifact collection?
+1. How does a collection differ from a role and a module?
+2. Why do FQCNs reduce plugin/module name collisions?
+3. What metadata does `galaxy.yml` manage?
+4. Why should modules include `DOCUMENTATION`, `EXAMPLES`, and `RETURN`?
+5. When do you use `exit_json` versus `fail_json`?
+6. Why can a read-only module support check mode while always reporting `changed=false`?
+7. What structure does `FilterModule.filters()` return, and where do filters run?
+8. When should code be placed in `plugins/module_utils/`?
+9. Why test the built tarball artifact rather than only the source tree?
+10. Is pinning a Project's Git revision enough to pin a job's collection dependencies?
+11. What does `ansible-doc` verify, and what can't it prove?
+12. If a collection requires a Python SDK on managed nodes, is declaring it in `galaxy.yml` enough?
+13. Why can changing a filter's algorithm be a breaking change?
+14. What evidence should be captured to trace which collection version an AWX job used?
+15. Why must SSH private keys or Vault passwords never enter collection artifacts?
 
-## Ghi nhớ
+## Key takeaways
 
-- **Collection là đơn vị phân phối và version hóa** nội dung Ansible, không chỉ là thư mục chứa mã Python.
-- **Module có hợp đồng task**, input/output và `changed`/check mode; **filter plugin biến đổi dữ liệu Jinja2** theo giao diện plugin riêng.
-- **FQCN, `galaxy.yml` và layout `ansible_collections`** giúp Ansible tìm đúng thành phần và người dùng cài đúng phiên bản.
-- **`DOCUMENTATION`/`EXAMPLES`/`RETURN`, README và docs** là một phần của API công khai; mã chạy được nhưng thiếu tài liệu vẫn khó vận hành an toàn.
-- **Sanity/unit/integration tests + build/install thử trên môi trường sạch** giúp phát hiện lỗi trước khi phát hành.
-- **Pin dependency, tách credential, kiểm artifact và lưu job evidence** giúp dùng collection nhất quán trong CI/CD, AWX/Controller và nhiều host.
-- **Ưu tiên module có sẵn trước khi mở rộng**, và khi đã tự viết thì phải bảo trì bảo mật, tương thích và phiên bản như một sản phẩm phần mềm thực thụ.
+- **Collections are the unit of distribution and versioning** for Ansible content—not just folders of Python scripts.
+- **Modules implement task contracts** with inputs/outputs and `changed`/check mode; **filter plugins transform Jinja2 data** under a distinct plugin interface.
+- **FQCNs, `galaxy.yml`, and the `ansible_collections` layout** let Ansible resolve components reliably and let users pin exact versions.
+- **`DOCUMENTATION`/`EXAMPLES`/`RETURN`, README, and docs** form part of the public API; working code without docs remains risky to operate.
+- **Sanity/unit/integration tests plus clean build/install tests** catch defects prior to release.
+- **Pinning dependencies, isolating credentials, inspecting artifacts, and recording job evidence** keep collection usage consistent across CI/CD, AWX/Controller, and fleets.
+- **Prefer existing modules before extending**, and once built, maintain security, compatibility, and versioning like any real software product.

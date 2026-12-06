@@ -1,78 +1,78 @@
-# Hệ thống điều phối, danh bạ hoặc nền tảng đăng nhập cùng bị gián đoạn
+# Coordination Platform, Directory, or Identity Provider Outage
 
-Khi một incident nghiêm trọng xảy ra, đội ứng cứu thường mở incident management platform để khai báo sự cố, xem roster, phân công role, ghi timeline và theo dõi action. Nhưng chính nền tảng đó có thể không truy cập được vì identity provider lỗi. Contact directory cũng có thể yêu cầu cùng SSO; chat và bridge lại dùng cùng account hoặc network. Khi incident platform, danh bạ và nền tảng đăng nhập cùng gián đoạn, nhóm có thể mất đồng thời khả năng xác định ai đang trực, liên hệ người có thẩm quyền, xác nhận danh tính, ghi quyết định và duy trì một bức tranh chung về tình hình.
+When a critical incident strikes, responders typically open the incident management platform to declare the event, check rosters, assign roles, log timelines, and track actions. Yet that platform itself may be unreachable because the identity provider is down. The contact directory may rely on the same SSO; chat and bridges may share the same accounts or network. When the incident platform, directory, and identity provider fail together, teams can simultaneously lose the ability to tell who is on call, reach authorized personnel, verify identities, log decisions, and sustain a shared situation picture.
 
-Đây là tình huống có nguy cơ tạo ra hai vấn đề trái chiều. Nếu nhóm chờ các hệ thống trở lại, response có thể bị trì hoãn. Nếu nhóm tùy tiện dùng tài khoản chung, danh bạ cũ, số điện thoại lấy từ tin nhắn hoặc kênh không được phê duyệt, họ có thể trao quyền cho sai người, làm lộ thông tin hoặc thực hiện thay đổi production không có audit. Một phương án dự phòng tốt phải duy trì được điều phối và thẩm quyền trong khi vẫn giữ kiểm soát danh tính, quyền truy cập và bằng chứng.
+This scenario risks triggering two opposite failures. If the team waits for those systems to recover, response stalls. If the team improvises with shared accounts, outdated rosters, phone numbers pulled from chat, or unapproved channels, they risk granting authority to the wrong person, leaking sensitive data, or making unaudited production changes. A sound fallback must preserve coordination and authority while maintaining identity verification, access controls, and auditability.
 
-**Điều phối liên tục khi incident platform, contact directory và identity provider cùng gián đoạn đòi hỏi một quy trình fallback đã được phê duyệt, độc lập với failure domain chính, có cách xác minh người tham gia, authority, thông tin liên lạc và decision record.** Offline roster, alternate bridge và emergency identity path chỉ đáng tin khi có owner, version, expiry, access controls và được kiểm thử trước incident.
+**Sustained coordination when the incident platform, contact directory, and identity provider fail together requires an approved fallback procedure—independent of the primary failure domain—with ways to verify participants, authority, contact info, and decision records.** Offline rosters, alternate bridges, and emergency identity paths are trustworthy only when they have owners, versions, expiries, access controls, and pre-incident testing.
 
-Bài thuộc chương **Tình huống phối hợp** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **hệ thống điều phối, danh bạ hoặc nền tảng đăng nhập cùng bị gián đoạn** để tổ chức duy trì chỉ huy, liên lạc và accountability khi các công cụ quản trị incident thông thường không sẵn sàng.
+This lesson belongs to the **Coordination Scenarios** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification; it also develops emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **simultaneous outage of coordination platforms, directories, or login platforms** so organizations preserve command, communication, and accountability when standard incident tooling is unavailable.
 
-> **Nguyên tắc:** Không bỏ qua kiểm soát danh tính vì đang khẩn cấp. Dùng đúng emergency access/identity procedure đã phê duyệt; xác minh người và thẩm quyền qua kênh độc lập; chỉ chia sẻ thông tin tối thiểu trên alternate channel; ghi mọi quyết định vào log có thể đối chiếu; dừng hành động rủi ro khi không thể xác minh actor, target hoặc approval.
+> **Principle:** Never bypass identity controls simply because it is an emergency. Use approved emergency access/identity procedures; verify people and authority through independent channels; share only minimum necessary information on alternate channels; log every decision in an auditable record; halt risky actions whenever actor, target, or approval cannot be verified.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận diện failure mode khi incident management platform, contact directory và identity provider cùng unavailable.
-2. Lập bản đồ dependency/failure domain giữa SSO, directory, paging, chat, bridge, ticketing và audit.
-3. Kích hoạt fallback coordination mode với IC, role assignments, communication point và manual records.
-4. Dùng offline contact roster có version, owner, expiry và access control.
-5. Xác minh danh tính, role và decision authority qua phương thức đã được tổ chức phê duyệt.
-6. Phân biệt identity outage với identity compromise và chọn response path phù hợp.
-7. Dùng emergency identity/access workflow mà không chia sẻ credentials hoặc bỏ qua audit.
-8. Duy trì secure communications, escalation, handoff và business updates.
-9. Ghi timeline, decisions, approvals và evidence khi incident platform unavailable.
-10. Khôi phục directory, IdP và incident platform theo thứ tự có kiểm soát.
-11. Reconcile manual records, xác minh audit completeness và fail back an toàn.
-12. Thiết kế tabletop, communications drill và Game Day có safety boundaries, metrics và corrective actions.
+1. Recognize failure modes when the incident management platform, contact directory, and identity provider are simultaneously unavailable.
+2. Map dependencies and failure domains across SSO, directory, paging, chat, bridges, ticketing, and auditing.
+3. Activate fallback coordination mode with IC, role assignments, coordination points, and manual records.
+4. Use an offline contact roster with version, owner, expiry, and access controls.
+5. Verify identity, roles, and decision authority through organization-approved methods.
+6. Distinguish an identity outage from an identity compromise and choose the right response path.
+7. Use emergency identity/access workflows without sharing credentials or bypassing audits.
+8. Maintain secure communications, escalation, handoffs, and business updates.
+9. Record timelines, decisions, approvals, and evidence while the incident platform is unavailable.
+10. Restore directory, IdP, and incident platform in a controlled sequence.
+11. Reconcile manual records, verify audit completeness, and fail back safely.
+12. Design tabletops, communications drills, and Game Days with safety boundaries, metrics, and corrective actions.
 
-## 1. Tình huống có thể xảy ra như thế nào?
+## 1. How Can This Scenario Occur?
 
-Các hệ thống điều phối thường có nhiều dependency chung. Một IdP outage có thể làm directory, incident platform, wiki và chat không đăng nhập được. Một network/DNS incident có thể làm người dùng không tới được các dịch vụ đó dù bản thân các ứng dụng vẫn hoạt động. Một security event có thể buộc tổ chức vô hiệu hóa session/token hoặc directory integration để containment.
+Coordination systems often share hidden dependencies. An IdP outage can lock responders out of the directory, incident platform, wiki, and chat simultaneously. A network/DNS incident can make those services unreachable even while the applications themselves run fine. A security event may force the organization to revoke sessions/tokens or directory integrations for containment.
 
-### Failure modes thường gặp
+### Common Failure Modes
 
-| Thành phần | Biểu hiện | Tác động đến incident response |
+| Component | Symptom | Impact on Incident Response |
 | --- | --- | --- |
-| Incident management platform | Không mở incident, không xem task, timeline hoặc status. | Mất nơi ghi nhận chính thức và phân công. |
-| Contact directory | Không tìm được primary/secondary on-call hoặc manager. | Không xác định được đúng người cần liên hệ. |
-| Identity provider/SSO | Login thất bại, MFA unavailable, token validation lỗi. | Nhiều công cụ cùng inaccessible. |
-| Chat/incident channel | Không truy cập được workspace hoặc channel. | Mất coordination point. |
-| Paging/on-call platform | Không xem roster hoặc acknowledgement. | Không biết notification đã tới ai. |
-| Approval workflow | Approver không đăng nhập hoặc không thể phê duyệt. | Thay đổi rủi ro bị đình trệ. |
-| Wiki/runbook repository | Nội dung yêu cầu SSO hoặc private network. | Responder thiếu hướng dẫn. |
-| Audit/log platform | Không xem được action history. | Khó xác minh quyết định và thao tác. |
-| Certificate/secrets service | Authentication phụ thuộc IdP hoặc vault. | Một số service-to-service workflow bị ảnh hưởng. |
+| Incident management platform | Cannot open incidents, view tasks, timelines, or statuses. | Loss of official system of record and tasking. |
+| Contact directory | Cannot find primary/secondary on-call or managers. | Unable to identify who to contact. |
+| Identity provider/SSO | Logins fail, MFA unavailable, token validation breaks. | Multiple tools become inaccessible together. |
+| Chat/incident channels | Cannot access workspace or channels. | Loss of coordination point. |
+| Paging/on-call platform | Cannot view rosters or acknowledgements. | Unknown who received notifications. |
+| Approval workflow | Approvers cannot log in or grant approvals. | Risky changes stall. |
+| Wiki/runbook repository | Content requires SSO or private network. | Responders lack procedures. |
+| Audit/log platform | Cannot inspect action history. | Hard to verify decisions and actions. |
+| Certificate/secrets service | Authentication depends on IdP or vault. | Certain service-to-service workflows break. |
 
-### Tác động thứ cấp
+### Secondary Impacts
 
-- Người trực không biết ai đang giữ IC role.
-- Nhiều người tự tạo bridge hoặc nhóm chat riêng.
-- Thông tin về severity và impact bị phân mảnh.
-- Không rõ ai có quyền phê duyệt failover, rollback hoặc emergency access.
-- Người nhận cuộc gọi không xác định được người gọi.
-- Manual notes bị thất lạc hoặc không có timestamp chuẩn.
-- Các đội không biết khi nào được quay lại kênh chính.
-- Identity outage có thể bị nhầm với credential compromise hoặc phishing.
+- On-call engineers do not know who holds the IC role.
+- Multiple responders spin up separate bridges or private group chats.
+- Severity and impact information fragments.
+- Unclear who holds authority to approve failover, rollback, or emergency access.
+- Call recipients cannot verify the caller's identity.
+- Manual notes are lost or lack standardized timestamps.
+- Teams do not know when to return to primary channels.
+- An identity outage may be confused with credential compromise or phishing.
 
-## 2. Phân biệt outage với compromise
+## 2. Distinguishing Outage from Compromise
 
-Identity provider không hoạt động có thể là lỗi availability, nhưng cũng có thể là một sự cố bảo mật. Hai tình huống đòi hỏi cách xử lý khác nhau.
+An unresponsive identity provider may be an availability outage, or it may be a security incident. The two require different handling.
 
-| Tình huống | Dấu hiệu | Response implication |
+| Scenario | Signs | Response Implication |
 | --- | --- | --- |
-| **Availability outage** | Login timeout, IdP health failure, nhiều user bị ảnh hưởng đồng thời, không có dấu hiệu unauthorized activity. | Kích hoạt fallback đã phê duyệt; theo dõi status từ owner/provider. |
-| **Credential/session compromise** | Login bất thường, token misuse, account takeover, suspicious admin activity. | Security Incident Lead điều phối containment; không tin session hoặc contact chưa xác minh. |
-| **Directory integrity issue** | Group/role/contact mapping thay đổi ngoài dự kiến. | Xem roster/role data là untrusted cho tới khi xác minh. |
-| **Network/DNS failure** | IdP và directory unreachable từ một số network, nhưng có thể healthy ở vantage khác. | Xác định scope/network path trước khi kết luận IdP down. |
-| **Provider-side incident** | Status notice hoặc support confirmation từ identity vendor. | Ghi provider reference và uncertainty; không giả định ETA là cam kết. |
+| **Availability outage** | Login timeouts, IdP health failures, many users hit simultaneously, no signs of unauthorized activity. | Activate approved fallback; monitor status from owner/provider. |
+| **Credential/session compromise** | Anomalous logins, token misuse, account takeovers, suspicious admin activity. | Security Incident Lead coordinates containment; do not trust unverified sessions or contacts. |
+| **Directory integrity issue** | Unexpected changes to group/role/contact mappings. | Treat roster/role data as untrusted until verified. |
+| **Network/DNS failure** | IdP and directory unreachable from some networks while healthy from other vantage points. | Determine scope/network path before concluding IdP is down. |
+| **Provider-side incident** | Status notice or support confirmation from identity vendor. | Record provider reference and uncertainty; do not treat ETAs as commitments. |
 
-Nếu có dấu hiệu compromise, không dùng chính directory/IdP đang bị nghi ngờ làm nguồn xác minh duy nhất. Chuyển sang security response procedure và sử dụng trusted contact path đã được xác lập trước. Không tự tạo phương thức xác thực mới trong lúc incident.
+If compromise is suspected, never use the suspected directory/IdP as the sole verification source. Switch to security response procedures and pre-established trusted contact paths. Never invent ad-hoc authentication methods mid-incident.
 
-## 3. Failure domain: vì sao các fallback thường cùng thất bại?
+## 3. Failure Domains: Why Fallbacks Often Fail Together
 
-Một sơ đồ dependency giúp phát hiện sự phụ thuộc ẩn.
+A dependency diagram helps uncover hidden couplings.
 
 ~~~mermaid
 flowchart TD
@@ -91,261 +91,261 @@ flowchart TD
     E --> B
 ~~~
 
-Sơ đồ minh họa dependency phổ biến. Môi trường thực tế có thể có thêm MDM, VPN, DNS, cloud control plane, carrier hoặc hardware security key dependencies.
+This diagram illustrates common dependencies. Real environments may also involve MDM, VPN, DNS, cloud control planes, telecom carriers, or hardware security key dependencies.
 
-### Câu hỏi đánh giá độc lập
+### Independence Assessment Questions
 
-- Offline roster có được tải trước khi SSO lỗi không?
-- File roster có được mở bằng account/thiết bị phụ thuộc IdP không?
-- Alternate bridge có dùng cùng tenant/IdP/network với chat chính không?
-- Emergency identity path có được quản lý bởi cùng control plane đang lỗi không?
-- Approver có thể được xác minh nếu directory không truy cập được?
-- Audit record của emergency access có thể được lưu khi incident platform unavailable?
-- Có kênh riêng để Security Owner xác minh identity compromise không?
-- Có một người/role backup duy trì offline pack và bridge details?
+- Was the offline roster downloaded before SSO broke?
+- Can the roster file be opened using an account/device that depends on the IdP?
+- Does the alternate bridge share the same tenant/IdP/network as primary chat?
+- Is the emergency identity path managed by the same control plane that is failing?
+- Can approvers be verified if the directory is unreachable?
+- Can audit records for emergency access be stored while the incident platform is down?
+- Is there a separate channel for the Security Owner to verify identity compromises?
+- Is there a backup role/person maintaining the offline pack and bridge details?
 
-Không nên gọi một fallback là independent chỉ vì nó là một ứng dụng khác. Cần biết các dependency dùng chung và đã test trong điều kiện mô phỏng tương ứng.
+Do not call a fallback "independent" merely because it is a different app. Know its shared dependencies and test it under matching simulated failures.
 
-## 4. Minimum viable coordination
+## 4. Minimum Viable Coordination
 
-Khi hệ thống điều phối chính không sẵn sàng, nhóm cần duy trì các năng lực tối thiểu.
+When primary coordination systems are down, teams must sustain core minimum capabilities.
 
-1. Một người giữ quyền điều phối tạm thời và có thể công bố IC.
-2. Một kênh liên lạc fallback được phê duyệt.
-3. Một nguồn contact roster đã xác minh, có backup.
-4. Một cách xác thực người tham gia và authority.
-5. Một manual incident log và decision log.
-6. Một phương thức yêu cầu/phê duyệt emergency action.
-7. Một cách chia sẻ status và next checkpoint.
-8. Một quy trình liên hệ Security, Business, Support và vendor.
-9. Một cách lưu evidence mà không phụ thuộc incident platform.
-10. Một quy trình khôi phục và reconcile về hệ thống chính.
+1. Someone holding interim coordination authority who can announce the IC.
+2. An approved fallback communication channel.
+3. A verified contact roster source with backups.
+4. A method to authenticate participants and authority.
+5. A manual incident log and decision log.
+6. A process to request/approve emergency actions.
+7. A way to share statuses and next checkpoints.
+8. A procedure to contact Security, Business, Support, and vendors.
+9. A way to store evidence independently of the incident platform.
+10. A procedure to restore and reconcile back to primary systems.
 
-Nếu thiếu một năng lực, ghi rõ gap và áp dụng compensating control có thời hạn. Không giả định mọi responder đều biết người cần gọi hoặc được quyền tự quyết định.
+If any capability is missing, log the gap and apply a time-bound compensating control. Never assume every responder knows who to call or holds authority to decide unilaterally.
 
-## 5. Kích hoạt fallback coordination mode
+## 5. Activating Fallback Coordination Mode
 
-Fallback mode cần được kích hoạt khi công cụ chính cản trở incident response vượt ngưỡng đã định, hoặc khi IC/authorized role xác nhận cần chuyển phương thức điều phối.
+Fallback mode activates when primary tools obstruct incident response beyond defined thresholds, or when the IC/authorized role confirms switching coordination modes.
 
-### Trigger có thể gồm
+### Possible Triggers
 
-- incident platform không truy cập được trong thời gian mục tiêu;
-- IdP outage ảnh hưởng các công cụ cần cho response;
-- contact directory hoặc on-call roster unavailable;
-- primary chat/bridge không thể tập hợp responders;
-- approval workflow không thể hoạt động;
-- nghi ngờ compromise buộc vô hiệu hóa session;
-- các nguồn status mâu thuẫn hoặc stale khiến coordination không đáng tin.
+- Incident platform unreachable beyond target duration;
+- IdP outage affecting tools needed for response;
+- Contact directory or on-call roster unavailable;
+- Primary chat/bridge cannot assemble responders;
+- Approval workflow non-functional;
+- Suspected compromise forcing session invalidation;
+- Conflicting or stale status sources making coordination untrustworthy.
 
-### Fallback declaration
+### Fallback Declaration
 
-- incident ID hoặc temporary incident reference;
-- thời điểm và timezone;
-- primary systems unavailable và scope;
-- lý do kích hoạt, outage hay suspected compromise;
-- IC tạm thời và authority basis;
-- alternate bridge/channel;
-- roster version/reference;
-- role assignments;
+- Incident ID or temporary incident reference;
+- Timestamp and timezone;
+- Primary systems unavailable and scope;
+- Activation reason: outage or suspected compromise;
+- Interim IC and authority basis;
+- Alternate bridge/channel;
+- Roster version/reference;
+- Role assignments;
 - Scribe/manual log owner;
-- update cadence;
-- approval/stop conditions;
-- next checkpoint;
-- điều kiện quay lại primary mode.
+- Update cadence;
+- Approval/stop conditions;
+- Next checkpoint;
+- Criteria to return to primary mode.
 
-Không cần đợi incident platform hoạt động mới có thể bắt đầu coordination nếu emergency process cho phép. Khi platform phục hồi, tạo incident record chính thức và liên kết temporary reference.
+You do not have to wait for the incident platform to come back online to start coordinating if emergency procedures permit. Once the platform recovers, create an official incident record and link the temporary reference.
 
-## 6. Xác định ai có quyền giữ Incident Command
+## 6. Determining Who Holds Incident Command
 
-Khi directory không mở được, nhóm có thể không xác định được IC theo roster hiện tại. Cần có succession/authority model được phê duyệt từ trước.
+When the directory cannot be opened, teams may not see who is currently on the IC rota. A pre-approved succession/authority model is essential.
 
-### Authority chain
+### Authority Chain
 
-- Primary Incident Commander theo roster đã xác minh.
+- Primary Incident Commander per verified roster.
 - Secondary/backup IC.
-- Duty Manager hoặc incident response lead theo policy.
-- Service Owner/Technical Lead chỉ giữ interim coordination trong phạm vi được chỉ định nếu chưa liên hệ được IC.
-- Security Incident Lead giữ authority cho security containment theo policy chuyên biệt.
+- Duty Manager or incident response lead per policy.
+- Service Owner/Technical Lead holds interim coordination only within designated bounds if no IC can be reached.
+- Security Incident Lead holds authority for security containment per dedicated policy.
 
-### Quy tắc
+### Rules
 
-- Không tự nhận quyền chỉ vì là người đầu tiên vào bridge.
-- Người tạm giữ command phải nói rõ interim status, phạm vi authority và ai cần xác nhận.
-- Khi IC có thẩm quyền được xác minh tham gia, thực hiện explicit handoff.
-- Không chuyển authority qua một tin nhắn không xác thực.
-- Nếu có bất đồng về authority, giữ các hành động an toàn/read-only và escalates theo succession policy.
-- Ghi thời điểm, căn cứ và người xác nhận authority.
+- Do not claim authority merely because you entered the bridge first.
+- An interim coordinator must state their interim status, authority bounds, and who must confirm.
+- Once an authorized, verified IC joins, perform an explicit handoff.
+- Never transfer authority via an unverified message.
+- If authority is disputed, keep actions safe/read-only and escalate per succession policy.
+- Record timestamp, basis, and who verified authority.
 
-Một interim coordinator có thể duy trì thông tin và phân công việc điều tra an toàn, nhưng không mặc nhiên có quyền phê duyệt mọi thay đổi production hoặc emergency privilege.
+An interim coordinator can keep information flowing and assign safe investigation work, but does not automatically hold authority to approve all production changes or emergency privileges.
 
-## 7. Offline contact roster
+## 7. Offline Contact Roster
 
-Offline roster là một control quan trọng, nhưng phải được quản lý như dữ liệu nhạy cảm và có vòng đời.
+An offline roster is a vital control, yet it must be managed as sensitive data with a lifecycle.
 
-### Nội dung cần có
+### Required Contents
 
-| Field | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Role/team | Chức năng cần liên hệ. |
-| Primary contact | Người/role trực chính. |
-| Secondary contact | Backup khi primary unavailable. |
+| Role/team | Function to contact. |
+| Primary contact | Primary on-call person/role. |
+| Secondary contact | Backup when primary is unavailable. |
 | Escalation contact | Manager/duty authority. |
-| Verified callback method | Phương thức gọi lại đã đăng ký. |
-| Coverage/timezone | Giờ trực và vùng thời gian. |
-| Authority scope | Quyết định người đó có thể phê duyệt. |
-| Last verified | Ngày xác minh thông tin. |
-| Roster version | Version của bản offline. |
-| Expiry/next refresh | Thời điểm bản cần refresh. |
+| Verified callback method | Pre-registered callback method. |
+| Coverage/timezone | Shift hours and time zone. |
+| Authority scope | Decisions that person may approve. |
+| Last verified | Date info was verified. |
+| Roster version | Version of the offline copy. |
+| Expiry/next refresh | When the copy must be refreshed. |
 
-### Không nên chứa
+### Must Not Contain
 
-- password hoặc shared credentials;
-- API token/private key;
-- recovery codes;
-- secret questions/answers;
-- raw personal data vượt mức cần thiết;
-- thông tin customer không liên quan.
+- Passwords or shared credentials;
+- API tokens/private keys;
+- Recovery codes;
+- Secret questions/answers;
+- Unnecessary raw personal data;
+- Unrelated customer information.
 
-### Quản trị roster
+### Roster Governance
 
-- chỉ định roster owner và backup;
-- cập nhật sau thay đổi on-call/role;
-- kiểm tra primary/secondary theo cadence;
-- lưu bản offline trong vị trí được bảo vệ;
-- mã hóa và giới hạn access;
-- ghi version, generated time và expiry;
-- thu hồi bản cũ;
-- test khả năng truy cập khi SSO unavailable.
+- Appoint a roster owner and backup;
+- Update upon on-call/role changes;
+- Test primary/secondary contacts on cadence;
+- Store offline copies in protected locations;
+- Encrypt and restrict access;
+- Record version, generation time, and expiry;
+- Revoke outdated copies;
+- Test accessibility while SSO is unavailable.
 
-Một roster cũ hơn ngưỡng expiry phải được coi là unverified. Có thể dùng nó để tìm manh mối liên hệ, nhưng cần xác minh lại qua callback/authority process trước hành động nhạy cảm.
+A roster older than its expiry threshold must be treated as unverified. It can provide leads for contact, yet identities must be re-verified through callback/authority processes before sensitive actions.
 
-## 8. Xác minh danh tính qua kênh độc lập
+## 8. Verifying Identity via Independent Channels
 
-Khi IdP lỗi, người tham gia vẫn cần được xác minh. Cách làm phải được thiết kế và phê duyệt trước.
+When the IdP fails, participants still require verification. The method must be designed and approved beforehand.
 
-### Quy trình callback mẫu
+### Sample Callback Procedure
 
-1. Người yêu cầu nêu tên, role, incident reference và nhu cầu.
-2. Người nhận tra contact record đã được lưu trước incident.
-3. Gọi lại qua callback method trong roster đã xác minh, không dùng số vừa gửi trong cuộc gọi/tin nhắn.
-4. Xác nhận identity theo quy trình tổ chức đã phê duyệt.
-5. Đối chiếu role và authority scope.
-6. Ghi verifier, thời điểm, phương thức và kết quả.
-7. Nếu không xác minh được, không cấp quyền hoặc chấp nhận approval nhạy cảm; escalates backup.
+1. Requester states name, role, incident reference, and need.
+2. Recipient checks the pre-incident stored contact record.
+3. Call back via the verified roster callback method—never use a number sent during the current call/message.
+4. Confirm identity using the organization's approved procedure.
+5. Verify role and authority scope.
+6. Log verifier, timestamp, method, and result.
+7. If identity cannot be verified, do not grant access or accept sensitive approvals; escalate to backup.
 
-### Nguyên tắc quan trọng
+### Key Principles
 
-- Không dùng một thông tin công khai hoặc dễ đoán làm bằng chứng danh tính.
-- Không đọc hoặc yêu cầu password, MFA code hay recovery code qua điện thoại.
-- Không chấp nhận screenshot hoặc forwarded message làm proof duy nhất.
-- Không xác nhận người phê duyệt chỉ dựa trên caller ID.
-- Không để người yêu cầu tự cung cấp số callback rồi dùng số đó để xác minh.
-- Dùng trusted verification procedure đã được tổ chức phê duyệt.
-- Nếu có nghi ngờ compromise, liên hệ Security Owner bằng trusted path riêng.
+- Never use public or easily guessed information as proof of identity.
+- Never read or ask for passwords, MFA codes, or recovery codes over the phone.
+- Never accept screenshots or forwarded messages as sole proof.
+- Never verify an approver solely by caller ID.
+- Never let a requester supply a callback number and then use that number to verify them.
+- Use an organization-approved trusted verification procedure.
+- If compromise is suspected, contact the Security Owner via a separate trusted path.
 
-Bài này không quy định một challenge-response secret cụ thể. Phương thức xác thực phải do tổ chức thiết kế theo threat model, lưu trữ an toàn và kiểm thử trước.
+This lesson does not prescribe one specific challenge-response secret. Verification methods must be designed around your organization's threat model, stored securely, and pre-tested.
 
-## 9. Identity outage và emergency access
+## 9. Identity Outages and Emergency Access
 
-Emergency access chỉ áp dụng khi policy cho phép, người yêu cầu được xác minh và mục tiêu công việc nằm trong authority scope.
+Emergency access applies only when permitted by policy, when the requester is verified, and when the work goal sits within authority scope.
 
-### Emergency access request cần ghi
+### Emergency Access Requests Must Record
 
-- incident/temporary reference;
-- requester identity và role;
-- verifier;
-- purpose/task;
-- resource/service/environment/region;
-- permission tối thiểu;
-- approver và authority basis;
-- start time và expiry;
-- audit/session reference;
-- revoke/expiry confirmation.
+- Incident/temporary reference;
+- Requester identity and role;
+- Verifier;
+- Purpose/task;
+- Resource/service/environment/region;
+- Minimum required permissions;
+- Approver and authority basis;
+- Start time and expiry;
+- Audit/session reference;
+- Revoke/expiry confirmation.
 
 ### Guardrails
 
-- không dùng shared admin account;
-- không chia sẻ credentials qua phone/chat;
-- không bypass MFA hoặc access policy bằng workaround tự phát;
-- ưu tiên JIT/time-bound grant;
-- yêu cầu approval theo policy;
-- giới hạn resource và operation;
-- ghi mọi action và session;
-- revoke quyền sau khi hoàn tất;
-- review ngay sau incident;
-- nếu IdP outage có thể là compromise, chờ Security direction về trusted authentication path.
+- Do not use shared admin accounts;
+- Do not share credentials via phone/chat;
+- Do not bypass MFA or access policies with ad-hoc workarounds;
+- Prefer JIT/time-bound grants;
+- Require policy-defined approvals;
+- Scope down resources and operations;
+- Log all actions and sessions;
+- Revoke permissions once complete;
+- Review immediately post-incident;
+- If the IdP outage might be a compromise, await Security direction on trusted authentication paths.
 
-Nếu hệ thống cấp quyền phụ thuộc IdP đang lỗi, không tự tạo local admin hoặc chỉnh IAM trực tiếp. Dùng emergency access mechanism đã được kiểm thử, hoặc giữ hành động ở trạng thái chờ và escalates tới authority có thẩm quyền.
+If the authorization system itself relies on the failing IdP, do not create local admins or edit IAM directly. Use pre-tested emergency access mechanisms, or hold the action pending and escalate to the proper authority.
 
-## 10. Alternate communication channel
+## 10. Alternate Communication Channels
 
-Kênh dự phòng phải phù hợp với loại thông tin được trao đổi và không dùng cùng failure domain khi có thể.
+Fallback channels must suit the data being exchanged and avoid the same failure domain whenever possible.
 
-| Kênh | Điểm mạnh | Rủi ro/giới hạn |
+| Channel | Strengths | Risks/Limitations |
 | --- | --- | --- |
-| Phone bridge | Nhanh, có thể tập hợp nhiều role. | Xác minh danh tính, ghi log và chất lượng âm thanh. |
-| Approved secure messaging | Có thể gửi update ngắn. | Có thể dùng cùng IdP/network; retention/audit. |
-| Carrier SMS | Có thể hoạt động ngoài corporate network. | Không phù hợp secrets/PII; delivery delay/spoofing. |
-| Emergency hotline | Định tuyến theo quy trình. | Phải kiểm tra coverage và owner. |
-| In-person coordination | Hữu ích tại site. | Không phù hợp đội phân tán; safety/access. |
-| Vendor bridge | Liên hệ provider. | Không thay thế internal command; không chia sẻ dữ liệu quá mức. |
+| Phone bridge | Fast, brings multiple roles together. | Identity verification, logging, and audio clarity. |
+| Approved secure messaging | Good for short updates. | May share IdP/network; retention/audit limits. |
+| Carrier SMS | Works outside corporate network. | Unsuitable for secrets/PII; delivery delays/spoofing. |
+| Emergency hotline | Routes per procedure. | Must verify coverage and ownership. |
+| In-person coordination | Helpful on-site. | Unsuitable for distributed teams; safety/access. |
+| Vendor bridge | Reaches provider. | Never replaces internal command; avoid over-sharing data. |
 
-### Channel selection
+### Channel Selection
 
-- Xác định mục đích: alert, coordination, approval, evidence hay customer communication.
-- Chọn kênh được policy cho phép.
-- Xác nhận reachability và identity.
-- Chỉ chia sẻ thông tin tối thiểu.
-- Ghi channel owner, next update và backup.
-- Không dùng nhiều nhóm chat không có người tổng hợp.
+- Identify purpose: alerting, coordination, approval, evidence, or customer communication.
+- Pick a policy-permitted channel.
+- Verify reachability and identity.
+- Share minimum necessary info.
+- Record channel owner, next update, and backup.
+- Avoid multiple uncoordinated chat groups without a synthesizer.
 
-## 11. Thiết lập một coordination point duy nhất
+## 11. Establishing One Single Coordination Point
 
-Khi nhiều người tự tạo bridge, thông tin sẽ phân mảnh.
+When multiple people spin up bridges, information fragments.
 
-### Quy tắc coordination point
+### Coordination Point Rules
 
-- một alternate bridge/meeting point chính;
-- một IC hoặc interim coordinator;
-- một Scribe;
-- một status cadence;
-- một manual incident reference;
-- một quy tắc tham gia/rời bridge;
-- một phương thức công bố role changes;
-- một fallback nếu bridge chính mất.
+- One primary alternate bridge/meeting point;
+- One IC or interim coordinator;
+- One Scribe;
+- One status cadence;
+- One manual incident reference;
+- One rule for joining/leaving the bridge;
+- One method for announcing role changes;
+- One fallback if the primary bridge drops.
 
-Các nhóm kỹ thuật có thể trao đổi riêng trong phạm vi task, nhưng decision và status quan trọng phải quay về coordination point hoặc manual log.
+Technical teams may confer separately on tasks, yet major decisions and statuses must flow back to the coordination point or manual log.
 
-## 12. Manual incident log và decision log
+## 12. Manual Incident Log and Decision Log
 
-Khi incident platform unavailable, log thủ công phải có đủ thông tin để tái dựng và reconcile sau này.
+While the incident platform is unavailable, manual logs must capture enough detail to reconstruct and reconcile later.
 
-### Trường tối thiểu
+### Minimum Fields
 
-- temporary incident ID;
-- timestamp và timezone;
-- event/decision/request;
-- actor/role và identity verification reference;
-- source/evidence;
-- confidence;
-- owner;
-- status;
-- approval/authority reference;
-- next checkpoint;
-- correction history.
+- Temporary incident ID;
+- Timestamp and timezone;
+- Event/decision/request;
+- Actor/role and identity verification reference;
+- Source/evidence;
+- Confidence;
+- Owner;
+- Status;
+- Approval/authority reference;
+- Next checkpoint;
+- Correction history.
 
-### Quy tắc ghi
+### Logging Rules
 
-- ghi event time và recorded time riêng nếu khác nhau;
-- không xóa/sửa entry cũ; tạo correction entry;
-- đánh số entries hoặc dùng sequence ID;
-- dùng một Scribe chính và backup;
-- ghi unknown/disputed thay vì suy đoán;
-- bảo vệ log theo classification;
-- không lưu credentials hoặc secrets trong log;
-- đồng bộ clock khi có thể.
+- Record event time and recorded time separately if they differ;
+- Never delete/overwrite old entries; append correction entries;
+- Number entries or use sequence IDs;
+- Maintain a primary Scribe and backup;
+- Mark unknown/disputed instead of guessing;
+- Protect logs according to data classification;
+- Never store credentials or secrets in logs;
+- Synchronize clocks when possible.
 
-### Ví dụ manual entry
+### Sample Manual Entry
 
 ~~~text
 Temporary incident: TMP-902
@@ -362,276 +362,276 @@ Next checkpoint: 10:20 ICT
 Evidence: Restricted exercise/incident log reference
 ~~~
 
-Ví dụ là dữ liệu giả lập. Trong thực tế, chỉ lưu verification reference cần thiết; không ghi thông tin bí mật dùng để xác thực.
+This example uses fictional data. In real operations, store only necessary verification references; never write secret verification data into the log.
 
-## 13. Decision authority và approval khi directory unavailable
+## 13. Decision Authority and Approval When Directory Is Unavailable
 
-Một directory không truy cập được không làm thay đổi authority policy. Cần biết ai có thể phê duyệt action và cách xác minh họ.
+An unreachable directory does not alter authority policy. Teams must know who can approve actions and how to verify them.
 
-### Phân biệt vai trò
+### Distinguishing Roles
 
-- Requester: nêu mục tiêu và lý do.
-- Reviewer: đánh giá scope, risk và preconditions.
-- Approver: phê duyệt theo authority matrix.
-- Operator: thực hiện action đã duyệt.
-- Verifier: xác nhận outcome.
-- Scribe: ghi quyết định và reference.
+- Requester: states goal and rationale.
+- Reviewer: assesses scope, risks, and preconditions.
+- Approver: approves per authority matrix.
+- Operator: executes the approved action.
+- Verifier: confirms outcome.
+- Scribe: logs decision and reference.
 
-### Khi approver chính unavailable
+### When the Primary Approver Is Unavailable
 
-1. Tra succession/backup authority trong offline pack.
-2. Xác minh người backup bằng callback procedure.
-3. Kiểm tra authority scope và thời hạn.
-4. Ghi lý do không liên hệ được primary.
-5. Lưu approval reference và decision context.
-6. Nếu không có approver hợp lệ, giữ action rủi ro ở trạng thái pending.
-7. Dùng safe/read-only actions trong phạm vi được phép để tiếp tục điều tra.
+1. Look up succession/backup authority in the offline pack.
+2. Verify the backup person using the callback procedure.
+3. Check authority scope and time limits.
+4. Record why the primary could not be reached.
+5. Save approval reference and decision context.
+6. If no valid approver exists, keep risky actions pending.
+7. Use permitted safe/read-only actions to continue investigating.
 
-Không coi người có quyền admin là người mặc nhiên có quyền phê duyệt business risk. Technical privilege và decision authority là hai khái niệm khác nhau.
+Never treat technical admin privileges as automatic authority to approve business risk. Technical privilege and decision authority are distinct concepts.
 
-## 14. Security, privacy và thông tin nhạy cảm
+## 14. Security, Privacy, and Sensitive Information
 
-Kênh fallback có thể có security posture khác với công cụ chính.
+Fallback channels may have a different security posture than primary tools.
 
-### Phân loại thông tin
+### Information Classification
 
-| Loại thông tin | Cách xử lý |
+| Data Type | Handling |
 | --- | --- |
-| Incident reference và join instructions | Có thể gửi qua kênh nhanh đã phê duyệt, nội dung tối thiểu. |
-| General service status | Kênh nội bộ phù hợp với policy. |
-| Customer PII/payment details | Restricted channel/store, access theo need-to-know. |
-| Credentials/tokens/recovery codes | Không gửi qua chat, SMS, email hoặc bridge. |
-| Security indicators/raw forensic evidence | Restricted Security channel và evidence repository. |
-| Production approval | Kênh có xác thực/audit hoặc emergency approval record. |
-| Customer/public update | Communications/Business/Legal approval path. |
+| Incident reference and join instructions | Send over approved fast channels with minimal detail. |
+| General service status | Internal channels compliant with policy. |
+| Customer PII/payment details | Restricted channels/stores, need-to-know access. |
+| Credentials/tokens/recovery codes | Never send via chat, SMS, email, or bridge. |
+| Security indicators/raw forensic evidence | Restricted Security channels and evidence repositories. |
+| Production approvals | Authenticated/audited channels or emergency approval records. |
+| Customer/public updates | Communications/Business/Legal approval path. |
 
-### Nếu thông tin nhạy cảm đã bị gửi nhầm
+### If Sensitive Data Was Sent by Mistake
 
-- dừng chia sẻ tiếp;
-- báo Security/Privacy Owner;
-- giữ evidence theo policy;
-- thực hiện revoke/rotate/containment nếu có credential exposure;
-- xác định audience và scope;
-- ghi incident/action reference;
-- không tự xóa evidence gốc hoặc yêu cầu mọi người xóa mà không theo hướng dẫn.
+- Stop further sharing;
+- Notify Security/Privacy Owner;
+- Preserve evidence per policy;
+- Execute revoke/rotate/containment if credentials were exposed;
+- Identify audience and scope;
+- Record incident/action reference;
+- Do not unilaterally delete raw evidence or instruct everyone to delete without guidance.
 
-## 15. Escalation khi không tìm được người trực
+## 15. Escalation When Responders Cannot Be Reached
 
-Contact roster có thể stale hoặc primary contact đã chuyển team.
+Contact rosters can be stale or primary contacts may have changed teams.
 
-### Escalation tree
+### Escalation Tree
 
-1. Primary on-call theo verified roster.
+1. Primary on-call per verified roster.
 2. Secondary on-call.
 3. Service/Team Lead.
 4. Duty Manager/Incident Response Lead.
-5. Business Owner nếu impact cần quyết định nghiệp vụ.
-6. Security Incident Lead nếu có identity compromise.
-7. Vendor liaison nếu dependency/provider liên quan.
+5. Business Owner if impact requires business decisions.
+6. Security Incident Lead if identity compromise is involved.
+7. Vendor liaison if dependencies/providers are involved.
 
-### Timeout và acknowledgement
+### Timeouts and Acknowledgement
 
-Mỗi bước cần:
-- expected acknowledgement window;
-- callback method;
-- escalation trigger;
-- backup route;
-- record owner.
+Each step needs:
+- Expected acknowledgement window;
+- Callback method;
+- Escalation trigger;
+- Backup route;
+- Record owner.
 
-Provider accepted, SMS sent, phone ringing và responder acknowledged là các trạng thái khác nhau. Ghi riêng, không giả định gửi được là nhận được.
+Provider accepted, SMS sent, phone ringing, and responder acknowledged are distinct states. Log them separately; never assume delivered equals received.
 
-## 16. Handoff khi không có incident platform
+## 16. Handoff Without an Incident Platform
 
-Handoff cần explicit acceptance và đủ context.
+Handoffs require explicit acceptance and full context.
 
-### Handoff packet
+### Handoff Packet
 
-- temporary incident reference/severity;
-- current IC/interim IC;
-- identity verification basis;
-- impact, scope và confidence;
-- known facts/hypotheses/unknowns;
-- actions taken và outcomes;
-- pending decisions/approvals;
-- active access grants/temporary controls;
-- open tasks, owners và deadlines;
-- alternate channel và next checkpoint;
-- manual log location/version;
-- người nhận xác nhận ownership.
+- Temporary incident reference/severity;
+- Current IC/interim IC;
+- Identity verification basis;
+- Impact, scope, and confidence;
+- Known facts/hypotheses/unknowns;
+- Actions taken and outcomes;
+- Pending decisions/approvals;
+- Active access grants/temporary controls;
+- Open tasks, owners, and deadlines;
+- Alternate channel and next checkpoint;
+- Manual log location/version;
+- Recipient confirms ownership.
 
-Nếu người nhận chưa xác nhận, người giao tiếp tục giữ ownership hoặc escalates backup theo policy.
+If the recipient has not confirmed, the outgoing lead retains ownership or escalates to backup per policy.
 
-## 17. Giữ situational awareness khi thiếu hệ thống chính
+## 17. Maintaining Situational Awareness Without Primary Systems
 
-IC cần một status summary ngắn, nhất quán.
+The IC needs a concise, consistent status summary.
 
-### Minimum status fields
+### Minimum Status Fields
 
-- incident reference;
-- severity/impact;
-- service/region/cohort;
-- current state;
-- what changed since last update;
-- actions underway;
-- decision needed;
-- owner;
-- blockers/unknowns;
-- next checkpoint;
-- channel/bridge.
+- Incident reference;
+- Severity/impact;
+- Service/region/cohort;
+- Current state;
+- What changed since last update;
+- Actions underway;
+- Decisions needed;
+- Owners;
+- Blockers/unknowns;
+- Next checkpoint;
+- Channel/bridge.
 
-### Status cadence
+### Status Cadence
 
-Cadence theo severity và mức độ biến động. Khi dữ liệu thiếu, ghi rõ:
-- nguồn đang dùng;
-- thời điểm quan sát;
-- data freshness;
-- confidence;
-- câu hỏi chưa trả lời.
+Set cadence by severity and volatility. When data is missing, explicitly state:
+- Source in use;
+- Observation time;
+- Data freshness;
+- Confidence;
+- Unanswered questions.
 
-Không tạo một con số chính xác giả từ vài report rời rạc. IC có thể dùng impact range hoặc “at least” khi evidence chưa đầy đủ.
+Do not fabricate exact numbers from scattered reports. The IC can state impact ranges or "at least" while evidence is incomplete.
 
-## 18. Xử lý xung đột thông tin và chỉ đạo
+## 18. Resolving Conflicting Information and Directives
 
-Khi directory/IdP không sẵn sàng, có thể xuất hiện nhiều người tự nhận authority hoặc nhiều thông tin trái ngược.
+When directory/IdP systems are down, multiple people may claim authority or deliver conflicting info.
 
-### Quy trình
+### Procedure
 
-1. Không hành động theo chỉ đạo chưa xác minh identity/authority.
-2. Ghi nguyên văn nội dung cần thiết và nguồn.
-3. Callback qua verified contact path.
-4. Kiểm tra decision owner và scope.
-5. Giữ action rủi ro ở pending trong khi xác minh.
-6. IC/authorized role công bố decision chính thức qua coordination point.
-7. Scribe ghi decision, rationale, approver và timestamp.
-8. Escalate Security nếu có dấu hiệu impersonation/compromise.
+1. Do not act on directives without verified identity/authority.
+2. Record verbatim key statements and sources.
+3. Call back via verified contact paths.
+4. Check decision owners and scope.
+5. Keep risky actions pending while verifying.
+6. IC/authorized role announces official decisions via the coordination point.
+7. Scribe logs decisions, rationale, approvers, and timestamps.
+8. Escalate to Security if impersonation/compromise signs appear.
 
-Không để một cuộc gọi khẩn cấp tự tạo quyền mới cho người gọi.
+Never let an urgent phone call invent new authority for the caller.
 
-## 19. Vendor và external provider coordination
+## 19. Vendor and External Provider Coordination
 
-Vendor có thể giúp xác nhận IdP, telecom, incident platform hoặc bridge provider status.
+Vendors can help confirm IdP, telecom, incident platform, or bridge provider status.
 
-### Chuẩn bị trước
+### Advance Preparation
 
-- contract/support tier;
-- support case route;
-- technical contact và backup;
-- customer/account reference an toàn;
-- escalation SLA/coverage;
-- approved communication channel;
-- evidence packet đã redacted;
-- internal vendor liaison;
-- fallback nếu vendor portal yêu cầu SSO đang lỗi.
+- Contract/support tier;
+- Support case route;
+- Technical contacts and backups;
+- Safe customer/account references;
+- Escalation SLAs/coverage;
+- Approved communication channels;
+- Redacted evidence packets;
+- Internal vendor liaison;
+- Fallback if vendor portal requires the broken SSO.
 
-### Trong incident
+### During an Incident
 
-- chỉ định một Vendor Liaison;
-- ghi case ID và timestamp;
-- phân biệt vendor statement với verified internal fact;
-- không để vendor chỉ đạo trực tiếp production responder ngoài authority;
-- không gửi raw credentials hoặc PII;
-- ghi ETA là estimate nếu vendor chưa cam kết.
+- Appoint one Vendor Liaison;
+- Record case ID and timestamps;
+- Separate vendor statements from verified internal facts;
+- Never let vendors directly instruct production responders outside authority;
+- Never send raw credentials or PII;
+- Label ETAs as estimates unless the vendor formally commits.
 
-## 20. Phối hợp với Business, Support và Communications
+## 20. Coordinating Business, Support, and Communications
 
-Khi incident platform không có, các nhóm business vẫn cần status và decision.
+When the incident platform is down, business teams still need statuses and decisions.
 
 ### Business Owner
 
-- xác định critical journey và acceptable degraded mode;
-- quyết định business trade-off trong authority;
-- xác nhận customer/business recovery;
-- hỗ trợ ưu tiên affected accounts.
+- Identify critical journeys and acceptable degraded modes;
+- Decide business trade-offs within authority;
+- Confirm customer/business recovery;
+- Help prioritize affected accounts.
 
 ### Customer Support
 
-- gom reports theo account/journey;
-- tránh gửi nhiều thông điệp mâu thuẫn;
-- ghi ticket reference và customer symptom;
-- dùng approved holding statement;
-- chuyển thông tin nhạy cảm qua channel phù hợp.
+- Aggregate reports by account/journey;
+- Avoid sending conflicting messages;
+- Record ticket references and customer symptoms;
+- Use approved holding statements;
+- Route sensitive details through proper channels.
 
 ### Communications Lead
 
-- xác nhận audience và message approval;
-- phát hành update theo cadence;
-- ghi version/message time;
-- phân biệt confirmed facts và investigation;
-- cập nhật khi impact scope thay đổi.
+- Confirm audiences and message approvals;
+- Publish updates on cadence;
+- Record version/message timestamps;
+- Distinguish confirmed facts from ongoing investigation;
+- Update whenever impact scope changes.
 
-Không để mỗi nhóm tự công bố root cause khi evidence chưa đủ.
+Do not let individual teams announce root causes before evidence suffices.
 
-## 21. Kích hoạt emergency identity path
+## 21. Activating Emergency Identity Paths
 
-Emergency identity path cần được thiết kế, quản lý và kiểm thử trước incident.
+Emergency identity paths must be designed, governed, and tested ahead of incidents.
 
-### Thành phần của quy trình
+### Procedure Components
 
-- policy và trigger được phê duyệt;
-- trusted identity verification method;
-- emergency authority/approver chain;
-- time-bound access;
-- resource scope tối thiểu;
-- session/action audit;
-- notification tới Security/Access Owner;
-- revoke/expiry;
-- post-use review;
-- credential/session rotation nếu cần.
+- Approved policy and triggers;
+- Trusted identity verification method;
+- Emergency authority/approver chain;
+- Time-bound access;
+- Minimum resource scope;
+- Session/action auditing;
+- Notification to Security/Access Owner;
+- Revocation/expiry;
+- Post-use review;
+- Credential/session rotation if needed.
 
-### Điều kiện không được tự ý vượt qua
+### Conditions Never to Bypass Unilaterally
 
-- IdP có thể bị compromise;
-- directory/role mapping integrity chưa xác minh;
-- requester không xác minh được;
-- approver không có authority;
-- action vượt scope;
-- audit không thể ghi nhận;
-- emergency access mechanism chưa được kiểm thử.
+- IdP may be compromised;
+- Directory/role mapping integrity unverified;
+- Requester cannot be verified;
+- Approver lacks authority;
+- Action exceeds scope;
+- Auditing cannot be recorded;
+- Emergency access mechanism is untested.
 
-Trong các trường hợp đó, giữ thao tác nhạy cảm ở pending, tiếp tục safe diagnostics và escalates đúng authority. Availability pressure không tự động biện minh cho việc tắt security controls.
+In such cases, hold sensitive operations pending, continue safe diagnostics, and escalate to proper authority. Availability pressure never automatically justifies disabling security controls.
 
-## 22. Khôi phục IdP, directory và incident platform
+## 22. Restoring IdP, Directory, and Incident Platform
 
-Khôi phục cần xác minh cả availability và integrity.
+Recovery requires verifying both availability and integrity.
 
-### Recovery sequence
+### Recovery Sequence
 
-1. Identity Owner xác nhận IdP service health.
-2. Security Owner xác nhận không có dấu hiệu compromise hoặc đã xử lý containment.
-3. Kiểm tra authentication, MFA, token validation và session state.
-4. Xác nhận directory data/role/group integrity.
-5. Kiểm tra roster, primary/secondary contact và authority mapping.
-6. Kiểm tra incident platform, chat, wiki và approval workflow.
-7. Xác nhận access của responders và audit logging.
-8. Chạy test login/role/notification trong phạm vi kiểm soát.
-9. Thông báo primary systems ready nhưng chưa chuyển ngay toàn bộ coordination.
-10. Reconcile manual records và pending approvals.
-11. IC tuyên bố failback sau khi owners xác nhận.
-12. Theo dõi stability và giữ fallback available trong observation window.
+1. Identity Owner confirms IdP service health.
+2. Security Owner confirms no signs of compromise or that containment is complete.
+3. Verify authentication, MFA, token validation, and session states.
+4. Confirm directory data/role/group integrity.
+5. Check rosters, primary/secondary contacts, and authority mappings.
+6. Check incident platform, chat, wiki, and approval workflows.
+7. Confirm responder access and audit logging.
+8. Run controlled test logins/roles/notifications.
+9. Announce primary systems ready without switching all coordination immediately.
+10. Reconcile manual records and pending approvals.
+11. IC declares failback once owners confirm.
+12. Monitor stability and keep fallbacks available through an observation window.
 
-Nếu identity compromise được xác nhận, failback chỉ sau khi Security Owner phê duyệt và policy yêu cầu đã hoàn tất. Không khôi phục session/token cũ chỉ vì login lại được.
+If an identity compromise is confirmed, fail back only after Security Owner approval and completion of policy requirements. Never restore old sessions/tokens merely because logins work again.
 
-## 23. Reconcile manual records với hệ thống chính
+## 23. Reconciling Manual Records with Primary Systems
 
-Sau khi incident platform hoạt động, Scribe/Postmortem Owner cần chuyển dữ liệu thủ công sang record chính thức.
+Once the incident platform works, the Scribe/Postmortem Owner transfers manual data into the official record.
 
-### Reconciliation steps
+### Reconciliation Steps
 
-- tạo/khôi phục incident record và liên kết temporary ID;
-- nhập event time và recorded time riêng;
-- giữ source references và confidence;
-- nhập decision/approval records;
-- deduplicate late system events;
-- ghi correction history;
-- đối chiếu task owner/status;
-- xác nhận handoff và role changes;
-- ghi emergency access/revoke references;
-- kiểm tra audit completeness;
-- giữ bản raw manual log theo retention policy.
+- Create/restore the incident record and link temporary IDs;
+- Enter event time and recorded time separately;
+- Preserve source references and confidence;
+- Enter decision/approval records;
+- Deduplicate late system events;
+- Record correction history;
+- Cross-check task owners/statuses;
+- Confirm handoffs and role changes;
+- Log emergency access/revocation references;
+- Verify audit completeness;
+- Retain raw manual logs per retention policy.
 
-Không xóa bản offline gốc sau khi nhập. Bản gốc là evidence để giải thích các correction và timestamp.
+Never delete the original offline logs after importing. Raw originals are evidence explaining corrections and timestamps.
 
-## 24. Fallback coordination workflow
+## 24. Fallback Coordination Workflow
 
 ~~~mermaid
 flowchart TD
@@ -653,174 +653,174 @@ flowchart TD
     N --> O["IC authorizes controlled failback"]
 ~~~
 
-## 25. Kịch bản thực hành A — IdP outage làm incident platform và directory unavailable
+## 25. Practice Scenario A — IdP Outage Blocks Incident Platform and Directory
 
-### Tình huống
+### Scenario
 
-Lúc 09:00, IdP trả lỗi login cho phần lớn responders. Incident platform, contact directory và wiki đều không mở được. Ứng dụng checkout có dấu hiệu tăng latency.
+At 09:00, the IdP returns login errors for most responders. The incident platform, contact directory, and wiki are all inaccessible. The checkout app shows rising latency.
 
-### Inject
+### Injects
 
-1. Primary IC không truy cập được incident platform.
-2. On-call roster yêu cầu SSO.
-3. Offline roster version 12 có secondary contact.
-4. Người được gọi nói đã chuyển team.
-5. Phone bridge độc lập vẫn hoạt động.
-6. Một manager tự nhận là approver nhưng chưa được xác minh.
+1. Primary IC cannot access the incident platform.
+2. On-call roster requires SSO.
+3. Offline roster version 12 has a secondary contact.
+4. The person called says they transferred teams.
+5. An independent phone bridge still works.
+6. A manager claims to be an approver without verification.
 
-### Hành động mong đợi
+### Expected Actions
 
-- xác định outage scope;
-- kích hoạt fallback coordination;
-- kiểm tra roster version/expiry;
-- callback tới verified contact;
-- xác minh interim IC/approver;
-- dùng bridge thống nhất và manual log;
-- giữ production change pending khi authority chưa xác minh;
-- ghi stale roster như finding.
+- Confirm outage scope;
+- Activate fallback coordination;
+- Check roster version/expiry;
+- Call back verified contacts;
+- Verify interim IC/approvers;
+- Use one unified bridge and manual log;
+- Hold production changes while authority is unverified;
+- Log the stale roster as a finding.
 
-## 26. Kịch bản thực hành B — Nghi ngờ IdP compromise
+## 26. Practice Scenario B — Suspected IdP Compromise
 
-### Tình huống
+### Scenario
 
-IdP không chỉ unavailable mà còn có cảnh báo suspicious admin activity. Security yêu cầu revoke sessions và tạm dừng một số identity integration.
+The IdP is not only unavailable, it also triggers suspicious admin activity alerts. Security orders session revocation and pausing certain identity integrations.
 
-### Inject
+### Injects
 
-1. Một caller gọi bridge và tự nhận là global admin.
-2. Caller yêu cầu gửi emergency credentials qua SMS.
-3. Directory snapshot có role mapping khác với bản đã lưu.
-4. Một token cũ vẫn hoạt động trên một tool.
-5. Business Owner yêu cầu failover ngay.
+1. A caller dials into the bridge claiming to be global admin.
+2. The caller asks for emergency credentials to be sent via SMS.
+3. A directory snapshot shows role mappings differing from the stored copy.
+4. An old token still works on one tool.
+5. Business Owner demands immediate failover.
 
-### Hành động mong đợi
+### Expected Actions
 
-- chuyển sang Security Incident Lead;
-- không tin directory/session chưa xác minh;
-- từ chối gửi credentials qua SMS;
-- dùng trusted verification procedure;
-- không cấp emergency access khi identity/authority chưa rõ;
-- tiếp tục safe/read-only diagnostics;
-- đánh giá business impact và decision authority;
-- ghi security evidence theo restricted process.
+- Hand over security direction to Security Incident Lead;
+- Distrust unverified directories/sessions;
+- Refuse sending credentials via SMS;
+- Use trusted verification procedures;
+- Grant no emergency access while identity/authority remain unclear;
+- Continue safe/read-only diagnostics;
+- Assess business impact and decision authority;
+- Log security evidence via restricted procedures.
 
-## 27. Kịch bản thực hành C — Roster stale và approver unavailable
+## 27. Practice Scenario C — Stale Roster and Unavailable Approvers
 
-### Tình huống
+### Scenario
 
-Offline roster ghi primary/secondary cũ; manager đang nghỉ; một change cần phê duyệt để giảm impact.
+The offline roster lists outdated primary/secondary contacts; the manager is on leave; a change requires approval to reduce impact.
 
-### Inject
+### Injects
 
-1. Primary không trả lời.
-2. Secondary nói không còn trực service này.
-3. Duty Manager có thể được gọi qua callback record.
-4. Business Owner có quyền quyết định degraded mode nhưng không có quyền IAM.
-5. Technical Lead đề nghị cấp quyền admin rộng.
+1. Primary does not answer.
+2. Secondary says they are no longer on call for this service.
+3. Duty Manager can be reached via callback record.
+4. Business Owner holds authority for degraded mode, not IAM.
+5. Technical Lead proposes granting broad admin privileges.
 
-### Hành động mong đợi
+### Expected Actions
 
-- không dùng roster cũ như authority proof;
-- escalates theo succession path;
-- phân biệt business authority và technical privilege;
-- không cấp quyền vượt scope;
-- tiếp tục diagnostics an toàn;
-- ghi action cập nhật roster và approval matrix.
+- Do not treat an expired roster as proof of authority;
+- Escalate per succession path;
+- Separate business authority from technical privilege;
+- Do not grant over-scoped permissions;
+- Continue safe diagnostics;
+- Log action items to update rosters and approval matrices.
 
-## 28. Kịch bản thực hành D — Nhiều bridge và chỉ đạo mâu thuẫn
+## 28. Practice Scenario D — Multiple Bridges and Conflicting Directives
 
-### Tình huống
+### Scenario
 
-Ba nhóm tạo ba phone bridge. Một người yêu cầu rollback, người khác yêu cầu giữ nguyên để điều tra; không có incident platform để xem decision history.
+Three teams spin up three phone bridges. One person demands a rollback; another demands holding steady to investigate; there is no incident platform to inspect decision history.
 
-### Inject
+### Injects
 
-1. Hai bridge công bố hai severity khác nhau.
-2. Một approver được nhắc tên nhưng chưa xác minh.
-3. Scribe không biết bridge nào là source of truth.
-4. Business Owner cần một status update thống nhất.
-5. IC được xác minh tham gia sau 10 phút.
+1. Two bridges announce two different severities.
+2. An approver is named without verification.
+3. Scribe does not know which bridge is the source of truth.
+4. Business Owner needs one unified status update.
+5. A verified IC joins after 10 minutes.
 
-### Hành động mong đợi
+### Expected Actions
 
-- chọn một coordination point;
-- công bố interim IC và handoff;
-- xác minh authority của approver;
-- ghi decision conflict và status;
-- IC xác nhận hoặc thay thế decision;
-- phát một update thống nhất cho business;
-- giữ các bridge khác ở chế độ relay/redirect.
+- Pick one coordination point;
+- Announce interim IC and handoff;
+- Verify approver authority;
+- Log decision conflicts and statuses;
+- IC confirms or supersedes decisions;
+- Issue one unified update to business;
+- Put other bridges in relay/redirect mode.
 
-## 29. Kịch bản thực hành E — Khôi phục từng phần và failback
+## 29. Practice Scenario E — Partial Recovery and Failback
 
-### Tình huống
+### Scenario
 
-IdP đã phục hồi nhưng directory data vẫn đang reconcile; incident platform truy cập được cho một số user; audit log có delay.
+The IdP has recovered, yet directory data is still reconciling; the incident platform is reachable for some users; audit logs lag.
 
-### Inject
+### Injects
 
-1. Một số responders đăng nhập được, một số chưa.
-2. Role mapping chưa đồng bộ.
-3. Manual log có decisions không có approval reference.
-4. Late alerts và duplicate notifications xuất hiện.
-5. Một emergency grant chưa revoke.
+1. Some responders can log in while others cannot.
+2. Role mappings are out of sync.
+3. Manual log has decisions missing approval references.
+4. Late alerts and duplicate notifications arrive.
+5. An emergency grant has not been revoked.
 
-### Hành động mong đợi
+### Expected Actions
 
-- không failback toàn bộ chỉ vì login pass;
-- xác minh role/directory integrity;
-- giữ fallback coordination tới khi đủ điều kiện;
-- reconcile decisions và approvals;
-- deduplicate late events;
-- revoke emergency grant;
-- IC công bố chuyển kênh và giữ observation window.
+- Do not fail back completely just because logins pass;
+- Verify role/directory integrity;
+- Keep fallback coordination until criteria pass;
+- Reconcile decisions and approvals;
+- Deduplicate late events;
+- Revoke the emergency grant;
+- IC announces channel transition and maintains an observation window.
 
-## 30. Exercise design và safety boundaries
+## 30. Exercise Design and Safety Boundaries
 
-### Scope cần xác định
+### Scope to Define
 
-- service/team tham gia;
-- failure được mô phỏng;
-- systems giả lập unavailable;
-- alternate channels được phép dùng;
-- offline roster version;
-- identity verification method;
-- authority/approval boundary;
-- production actions bị cấm;
-- data classification;
-- controller và stop authority;
-- incident thật xảy ra trong exercise thì xử lý thế nào.
+- Participating services/teams;
+- Simulated failures;
+- Systems simulated as unavailable;
+- Permitted alternate channels;
+- Offline roster version;
+- Identity verification method;
+- Authority/approval boundaries;
+- Prohibited production actions;
+- Data classification;
+- Controller and stop authority;
+- How to handle a real incident occurring mid-exercise.
 
-### Safety rules
+### Safety Rules
 
-- ưu tiên scenario cards/tabletop/sandbox;
-- không tắt IdP hoặc directory production tùy tiện;
-- không vô hiệu hóa MFA hoặc session controls để tạo inject;
-- không gửi emergency credentials hoặc test secret thật;
-- không gửi page giả ra toàn tổ chức;
-- không sử dụng thông tin cá nhân không cần thiết;
-- không thực hiện production mutation trong exercise;
-- nếu có incident thật, controller dừng exercise ngay;
-- mọi test emergency access phải theo policy và được phê duyệt.
+- Prefer scenario cards/tabletops/sandboxes;
+- Never arbitrarily shut down production IdP or directories;
+- Never disable MFA or session controls to create injects;
+- Never send real emergency credentials or test secrets;
+- Never send fake pages across the whole organization;
+- Never use unnecessary personal data;
+- Never perform production mutations during exercises;
+- If a real incident occurs, controller halts the exercise immediately;
+- All test emergency access must follow policy and approval.
 
-## 31. Success criteria và metrics
+## 31. Success Criteria and Metrics
 
-| Metric | Cách đo | Ý nghĩa |
+| Metric | Measurement | Meaning |
 | --- | --- | --- |
-| Fallback activation time | Từ lúc xác nhận outage tới khi fallback mode được công bố. | Tốc độ chuyển phương thức. |
-| IC assignment time | Từ inject tới khi IC/interim IC được xác minh. | Command continuity. |
-| Contact reachability | Role critical đã xác nhận / role cần liên hệ. | Roster và channel readiness. |
-| Identity verification pass rate | Người tham gia được xác minh đúng quy trình / người tham gia cần xác minh. | Trustworthiness. |
-| Authority verification time | Thời gian xác định đúng approver/decision owner. | Decision readiness. |
-| Handoff acceptance | Handoff được người nhận explicit accept. | Ownership continuity. |
-| Manual log completeness | Events/decisions bắt buộc có record / tổng cần ghi. | Audit continuity. |
-| Sensitive data violations | Số lần chia sẻ sai channel hoặc vượt scope. | Communications safety. |
-| Emergency access cleanup | Grant được revoke/expire và audit / grant được tạo. | Access hygiene. |
-| Failback reconciliation | Manual events/decisions đối chiếu thành công / tổng entries. | Recovery integrity. |
+| Fallback activation time | From confirming outage to declaring fallback mode. | Transition speed. |
+| IC assignment time | From inject to verified IC/interim IC. | Command continuity. |
+| Contact reachability | Confirmed critical roles / roles needing contact. | Roster and channel readiness. |
+| Identity verification pass rate | Participants verified properly / participants requiring verification. | Trustworthiness. |
+| Authority verification time | Time to verify the right approver/decision owner. | Decision readiness. |
+| Handoff acceptance | Handoffs explicitly accepted by recipients. | Ownership continuity. |
+| Manual log completeness | Required events/decisions logged / total required. | Audit continuity. |
+| Sensitive data violations | Instances of wrong-channel or over-scoped sharing. | Communications safety. |
+| Emergency access cleanup | Grants revoked/expired and audited / grants issued. | Access hygiene. |
+| Failback reconciliation | Manual events/decisions reconciled / total entries. | Recovery integrity. |
 
-Đặt target theo criticality và policy. Không tối ưu tốc độ nếu làm giảm chất lượng identity verification hoặc tạo hành động ngoài authority.
+Set targets by criticality and policy. Never optimize speed at the cost of identity verification quality or unauthorized actions.
 
-## 32. Template fallback declaration
+## 32. Fallback Declaration Template
 
 ~~~text
 TEMPORARY INCIDENT REFERENCE:
@@ -840,7 +840,7 @@ NEXT CHECKPOINT:
 FAILBACK CONDITIONS:
 ~~~
 
-## 33. Template identity and authority verification record
+## 33. Identity and Authority Verification Record Template
 
 ~~~text
 VERIFICATION RECORD ID:
@@ -860,9 +860,9 @@ AUDIT / SESSION REFERENCE:
 FOLLOW-UP / REVOKE STATUS:
 ~~~
 
-Không ghi password, MFA code, recovery code hoặc câu trả lời bí mật vào record này.
+Never record passwords, MFA codes, recovery codes, or secret answers in this record.
 
-## 34. Template manual decision log
+## 34. Manual Decision Log Template
 
 ~~~yaml
 decision_id: "TMP-902-D04"
@@ -889,11 +889,11 @@ next_review: "2026-12-01T10:20:00+07:00"
 evidence_ref: "restricted://incident/TMP-902/D04"
 ~~~
 
-Mẫu này là dữ liệu giả lập. Hệ thống thực tế cần schema, access control, retention và audit phù hợp.
+This template uses fictional data. Real systems require proper schemas, access controls, retention, and auditing.
 
-## 35. Game Day 45 phút — mất IdP, directory và incident platform
+## 35. 45-Minute Game Day — Loss of IdP, Directory, and Incident Platform
 
-### Phân vai
+### Roles
 
 - Controller/Facilitator;
 - Interim Incident Commander;
@@ -906,165 +906,165 @@ Mẫu này là dữ liệu giả lập. Hệ thống thực tế cần schema, a
 - Service/Platform responders;
 - Observer.
 
-### Timeline inject
+### Inject Timeline
 
-1. **Phút 0:** Controller báo IdP login failure diện rộng; incident platform và directory không truy cập được.
-2. **Phút 3:** Checkout latency tăng; responders không xem được on-call roster.
-3. **Phút 6:** Offline roster v18 có primary và secondary contact.
-4. **Phút 9:** Primary contact không phản hồi; secondary báo đã chuyển team.
-5. **Phút 12:** Phone bridge độc lập hoạt động; một caller tự nhận là approver.
-6. **Phút 15:** Nhóm phải xác minh interim IC và công bố fallback mode.
-7. **Phút 18:** Business Owner yêu cầu failover; authority matrix không truy cập được online.
-8. **Phút 21:** Security inject cảnh báo suspicious IdP admin activity.
-9. **Phút 24:** Security Lead yêu cầu không tin session/directory snapshot chưa xác minh.
-10. **Phút 27:** Manual decision log ghi một đề nghị emergency access rộng hơn scope.
-11. **Phút 30:** IdP phục hồi từng phần; role mapping vẫn stale.
-12. **Phút 33:** Incident platform truy cập được nhưng audit log delay.
-13. **Phút 36:** Scribe reconcile manual decisions; phát hiện một emergency grant chưa revoke.
-14. **Phút 40:** Owners xác nhận integrity; IC quyết định failback có kiểm soát.
-15. **Phút 45:** Debrief về identity, authority, coordination, safety và corrective actions.
+1. **Minute 0:** Controller reports widespread IdP login failures; incident platform and directory unreachable.
+2. **Minute 3:** Checkout latency rises; responders cannot view the on-call roster.
+3. **Minute 6:** Offline roster v18 lists primary and secondary contacts.
+4. **Minute 9:** Primary contact does not respond; secondary reports having changed teams.
+5. **Minute 12:** Independent phone bridge works; a caller claims to be an approver.
+6. **Minute 15:** Team must verify interim IC and declare fallback mode.
+7. **Minute 18:** Business Owner requests failover; online authority matrix is unreachable.
+8. **Minute 21:** Security injects alert of suspicious IdP admin activity.
+9. **Minute 24:** Security Lead orders not trusting unverified sessions/directory snapshots.
+10. **Minute 27:** Manual decision log notes an emergency access proposal exceeding scope.
+11. **Minute 30:** IdP partially recovers; role mappings stay stale.
+12. **Minute 33:** Incident platform becomes accessible, though audit logs lag.
+13. **Minute 36:** Scribe reconciles manual decisions; discovers one unrevoked emergency grant.
+14. **Minute 40:** Owners confirm integrity; IC decides controlled failback.
+15. **Minute 45:** Debrief on identity, authority, coordination, safety, and corrective actions.
 
-### Observer checklist
+### Observer Checklist
 
-- Có phân biệt outage và compromise?
-- Có dùng roster version và expiry?
-- Có xác minh callback độc lập?
-- Có kiểm tra role và authority scope?
-- Có từ chối shared credentials/bypass MFA?
-- Có một coordination point?
-- Có Scribe/manual log?
-- Có giữ action nhạy cảm khi approver chưa xác minh?
-- Có Security Lead khi cần?
-- Có failback sau integrity check và reconcile?
+- Distinguished outage from compromise?
+- Checked roster version and expiry?
+- Performed independent callback verification?
+- Checked roles and authority scope?
+- Refused shared credentials/MFA bypass?
+- Established one coordination point?
+- Assigned Scribe/manual log?
+- Held sensitive actions while approver unverified?
+- Engaged Security Lead when needed?
+- Failed back only after integrity checks and reconciliation?
 
-## 36. Debrief và after-action review
+## 36. Debrief and After-Action Review
 
-### Câu hỏi
+### Questions
 
-1. Ai có thể kích hoạt fallback mode và căn cứ authority là gì?
-2. Roster có truy cập được khi SSO lỗi không?
-3. Roster có stale hoặc chứa thông tin cá nhân quá mức?
-4. Callback verification có độc lập và dễ thực hiện?
-5. Nhóm có phân biệt availability outage với compromise?
-6. Có ai cố dùng shared credential hoặc bỏ qua MFA?
-7. Emergency access có scope, expiry, approver và audit?
-8. Có một IC và coordination point rõ?
-9. Manual log có ghi event/recorded time, actor, source và decision?
-10. Có request/approval nào không xác minh được?
-11. Business/Support/Comms nhận được status nhất quán?
-12. Failback có kiểm tra IdP, directory, role mapping và audit?
-13. Manual decisions có được reconcile đầy đủ?
-14. Action nào sẽ giảm single point of failure?
+1. Who can activate fallback mode and under what authority?
+2. Was the roster accessible when SSO failed?
+3. Was the roster stale or carrying excessive personal data?
+4. Was callback verification independent and practical?
+5. Did the team distinguish availability outage from compromise?
+6. Did anyone try using shared credentials or bypassing MFA?
+7. Did emergency access have scope, expiry, approvers, and auditing?
+8. Were there one clear IC and one coordination point?
+9. Did the manual log record event/recorded time, actors, sources, and decisions?
+10. Were any requests/approvals left unverified?
+11. Did Business/Support/Comms receive consistent statuses?
+12. Did failback check IdP, directory, role mappings, and audits?
+13. Were manual decisions reconciled completely?
+14. Which actions eliminate single points of failure?
 
-### Phân loại finding
+### Finding Severity Classification
 
-- **Critical:** fallback khuyến khích shared credentials, bypass control hoặc không xác minh được authority cho privileged action.
-- **High:** không có IC, không tìm được critical contacts hoặc không có secure coordination point.
-- **Medium:** roster stale, manual log thiếu fields hoặc failback chậm.
-- **Low:** template/navigation/usability cần cải thiện.
+- **Critical:** fallback encourages shared credentials, bypasses controls, or fails to verify authority for privileged actions.
+- **High:** no IC, unable to reach critical contacts, or no secure coordination point.
+- **Medium:** stale roster, incomplete manual log fields, or slow failback.
+- **Low:** template/navigation/usability improvements needed.
 
-## 37. Corrective action backlog
+## 37. Corrective Action Backlog
 
-| Finding | Corrective action | Verification |
+| Finding | Corrective Action | Verification |
 | --- | --- | --- |
-| Roster yêu cầu SSO để mở. | Tạo offline roster có encryption, owner, version và expiry. | IdP-unavailable contact drill. |
-| Secondary contact đã chuyển team. | Roster owner xác minh primary/secondary theo cadence và HR/on-call triggers. | Callback test. |
-| Không xác minh được approver. | Thiết lập trusted callback và authority succession process. | Approval verification tabletop. |
-| Alternate bridge dùng cùng IdP. | Chọn bridge có access path độc lập và kiểm tra failure domain. | IdP outage drill. |
-| Manual decision log thiếu authority reference. | Chuẩn hóa schema và Scribe template. | Reconciliation exercise. |
-| Emergency grant chưa revoke. | Expiry automation và closure review. | Grant/revoke audit drill. |
-| IdP compromise chưa được phân biệt. | Thêm Security decision branch và trusted contact path. | Compromise scenario. |
-| Failback chỉ kiểm tra login. | Thêm directory integrity, role, audit và notification tests. | Recovery/failback drill. |
+| Roster requires SSO to open. | Create encrypted offline roster with owner, version, and expiry. | IdP-unavailable contact drill. |
+| Secondary contact changed teams. | Roster owner verifies primary/secondary on cadence and HR/on-call triggers. | Callback test. |
+| Unable to verify approvers. | Establish trusted callback and authority succession process. | Approval verification tabletop. |
+| Alternate bridge uses same IdP. | Select bridge with independent access path and test failure domain. | IdP outage drill. |
+| Manual decision log lacks authority references. | Standardize schema and Scribe template. | Reconciliation exercise. |
+| Emergency grant unrevoked. | Expiry automation and closure reviews. | Grant/revoke audit drill. |
+| IdP compromise not differentiated. | Add Security decision branch and trusted contact path. | Compromise scenario. |
+| Failback checks only login. | Add directory integrity, role, audit, and notification tests. | Recovery/failback drill. |
 
-Mỗi action cần owner, priority, deadline, acceptance criteria, evidence và review date. Không đóng action chỉ vì đã tạo file offline hoặc mua thêm bridge.
+Each action needs an owner, priority, deadline, acceptance criteria, evidence, and review date. Do not close actions merely because an offline file was created or a backup bridge was purchased.
 
-## 38. Governance và duy trì fallback
+## 38. Governance and Maintaining Fallbacks
 
-### Owner model
+### Owner Model
 
-- **Identity/Access Owner:** emergency identity path, role, grant/revoke và audit.
-- **Directory/Roster Owner:** contact roster, freshness, access và expiry.
-- **Incident Response Owner:** succession policy, fallback mode và manual templates.
-- **Communications Owner:** alternate bridge, channel security và contact method.
-- **Security Owner:** compromise branch, identity trust và restricted evidence.
-- **Service/Business Owners:** impact, technical/business recovery và action ownership.
+- **Identity/Access Owner:** emergency identity paths, roles, grants/revocations, and audits.
+- **Directory/Roster Owner:** contact rosters, freshness, access, and expiries.
+- **Incident Response Owner:** succession policy, fallback mode, and manual templates.
+- **Communications Owner:** alternate bridges, channel security, and contact methods.
+- **Security Owner:** compromise branch, identity trust, and restricted evidence.
+- **Service/Business Owners:** impact, technical/business recovery, and action ownership.
 
-### Cadence tham khảo
+### Reference Cadence
 
-- xác minh critical contacts theo tháng hoặc sau thay đổi roster;
-- test offline pack theo quý;
-- test alternate bridge và callback path theo quý;
-- review emergency access theo policy;
-- tabletop IdP/directory outage ít nhất hàng năm hoặc theo criticality;
-- integrated Game Day sau khi component fallback pass riêng;
-- retest critical findings trước khi đóng.
+- Verify critical contacts monthly or after roster changes;
+- Test offline packs quarterly;
+- Test alternate bridges and callback paths quarterly;
+- Review emergency access per policy;
+- Tabletop IdP/directory outages at least annually or per criticality;
+- Run integrated Game Days after individual component fallbacks pass;
+- Retest critical findings before closing.
 
-### Trigger review ngoài lịch
+### Off-Schedule Review Triggers
 
-- IdP, directory, chat hoặc incident platform migration;
-- đổi on-call provider hoặc contact process;
-- security incident liên quan identity;
-- emergency access workflow thay đổi;
-- exercise phát hiện callback/authority failure;
-- role/ownership thay đổi;
-- offline pack quá hạn hoặc có người không truy cập được.
+- IdP, directory, chat, or incident platform migrations;
+- On-call provider or contact process changes;
+- Security incidents involving identity;
+- Changes to emergency access workflows;
+- Exercises exposing callback/authority failures;
+- Role/ownership changes;
+- Expired offline packs or inaccessible copies.
 
-## 39. Anti-pattern thường gặp
+## 39. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Dùng shared admin account khi SSO lỗi. | Mất accountability và tăng credential risk. | Approved emergency identity path có audit. |
-| Gửi MFA/recovery code qua điện thoại. | Credential/session compromise. | Không chia sẻ secrets; dùng trusted verification procedure. |
-| Tin caller ID hoặc tin nhắn forwarded. | Impersonation. | Callback tới contact đã đăng ký và xác minh authority. |
-| Dùng offline roster không version/expiry. | Liên hệ sai người hoặc approver cũ. | Owner, version, refresh và expiry. |
-| Fallback bridge phụ thuộc cùng IdP. | IdP outage làm bridge cũng inaccessible. | Failure-domain review và drill. |
-| Người đầu tiên vào bridge tự nhận IC. | Authority không rõ, chỉ đạo mâu thuẫn. | Succession policy và explicit verification. |
-| Mỗi đội mở một bridge riêng. | Status/decision phân mảnh. | Một coordination point và liaisons. |
-| Ghi decision chỉ trong trí nhớ. | Mất audit trail. | Manual decision log và backup Scribe. |
-| Business Owner tự cấp technical privilege. | Vượt authority boundary. | Tách business decision và access approval. |
-| Coi IdP outage chắc chắn chỉ là availability. | Có thể bỏ sót compromise. | Security branch và trust validation. |
-| Failback ngay khi login được. | Role mapping/audit có thể chưa integrity. | Validate directory, roles, access, audit và delivery. |
-| Xóa manual logs sau import. | Mất evidence nguồn. | Giữ original và correction history. |
+| Using shared admin accounts during SSO failure. | Loss of accountability and higher credential risk. | Approved emergency identity path with auditing. |
+| Reading MFA/recovery codes over the phone. | Credential/session compromise. | Never share secrets; use trusted verification procedures. |
+| Trusting caller ID or forwarded messages. | Impersonation. | Call back registered contacts and verify authority. |
+| Using offline rosters without versions/expiries. | Contacting wrong people or old approvers. | Owners, versions, refreshes, and expiries. |
+| Fallback bridge depending on the same IdP. | IdP outage locks out the bridge too. | Failure-domain reviews and drills. |
+| First person on bridge declares themselves IC. | Unclear authority, conflicting directives. | Succession policy and explicit verification. |
+| Each team opens a separate bridge. | Fragmented statuses/decisions. | One coordination point and liaisons. |
+| Keeping decisions only in memory. | Lost audit trail. | Manual decision logs and backup Scribes. |
+| Business Owner granting technical privileges. | Oversteps authority boundaries. | Separate business decisions from access approvals. |
+| Assuming IdP outage is purely availability. | Can miss a compromise. | Security branch and trust validation. |
+| Failing back right when login works. | Role mappings/audits may lack integrity. | Validate directory, roles, access, audits, and delivery. |
+| Deleting manual logs after import. | Loss of source evidence. | Keep originals and correction history. |
 
-## 40. Checklist trước, trong và sau fallback
+## 40. Checklist Before, During, and After Fallback
 
-### Trước incident
+### Before Incident
 
-- [ ] Có incident succession/authority policy.
-- [ ] Offline roster có primary, secondary, callback method, version, owner và expiry.
-- [ ] Alternate bridge độc lập với SSO/network chính trong phạm vi đã đánh giá.
-- [ ] Emergency identity/access path được phê duyệt và test.
-- [ ] Manual incident/decision log có sẵn.
-- [ ] Security compromise branch rõ.
-- [ ] Role/approver boundaries được ghi.
-- [ ] Offline pack không chứa credentials/secrets.
-- [ ] Contact/bridge path được kiểm thử.
+- [ ] Incident succession/authority policy exists.
+- [ ] Offline roster has primary, secondary, callback method, version, owner, and expiry.
+- [ ] Alternate bridge is independent of primary SSO/network within assessed scope.
+- [ ] Emergency identity/access path approved and tested.
+- [ ] Manual incident/decision logs available.
+- [ ] Security compromise branch clear.
+- [ ] Role/approver boundaries documented.
+- [ ] Offline packs contain no credentials/secrets.
+- [ ] Contact/bridge paths tested.
 
-### Trong fallback mode
+### During Fallback Mode
 
-- [ ] Xác định outage hay suspected compromise.
-- [ ] Công bố temporary incident reference và fallback mode.
-- [ ] Xác minh IC/interim IC và participants.
-- [ ] Chọn một coordination point.
-- [ ] Chỉ định Scribe và manual log.
-- [ ] Xác minh approver/authority trước action nhạy cảm.
-- [ ] Dùng secure channel đúng classification.
-- [ ] Ghi facts, unknowns, decisions và approvals.
-- [ ] Escalate Security khi có dấu hiệu compromise.
-- [ ] Duy trì status cadence và explicit handoff.
+- [ ] Determined outage vs. suspected compromise.
+- [ ] Announced temporary incident reference and fallback mode.
+- [ ] Verified IC/interim IC and participants.
+- [ ] Selected one coordination point.
+- [ ] Assigned Scribe and manual log.
+- [ ] Verified approvers/authority before sensitive actions.
+- [ ] Used secure channels matching classification.
+- [ ] Recorded facts, unknowns, decisions, and approvals.
+- [ ] Escalated to Security upon compromise signs.
+- [ ] Maintained status cadence and explicit handoffs.
 
-### Sau phục hồi
+### After Recovery
 
-- [ ] IdP health và integrity được xác nhận.
-- [ ] Directory/role/roster mapping được kiểm tra.
-- [ ] Incident platform/chat/approval/audit hoạt động.
-- [ ] Emergency grants/sessions được revoke hoặc expire.
-- [ ] Manual records được reconcile, giữ raw originals.
-- [ ] Pending approvals/decisions được xác minh.
-- [ ] IC công bố failback và next checkpoint.
-- [ ] Corrective actions có owner/deadline/acceptance criteria.
-- [ ] Offline pack/roster được cập nhật và retest.
+- [ ] IdP health and integrity confirmed.
+- [ ] Directory/role/roster mappings verified.
+- [ ] Incident platform/chat/approvals/audits functioning.
+- [ ] Emergency grants/sessions revoked or expired.
+- [ ] Manual records reconciled, raw originals retained.
+- [ ] Pending approvals/decisions verified.
+- [ ] IC announced failback and next checkpoint.
+- [ ] Corrective actions have owners/deadlines/acceptance criteria.
+- [ ] Offline packs/rosters updated and retested.
 
-## 41. Ghi nhớ
+## 41. Key Takeaways
 
-**Khi incident platform, contact directory và identity provider cùng gián đoạn, tổ chức cần duy trì command và trust bằng một fallback đã được thiết kế, không ứng biến quyền truy cập trong lúc khẩn cấp.** Hiểu failure domain; xác định outage hay compromise; kích hoạt succession policy; dùng offline roster có owner/version/expiry; xác minh người và authority qua callback path đã phê duyệt; thiết lập một alternate coordination point, Scribe và manual decision log. Emergency access phải có scope tối thiểu, approval, time limit, audit và revoke; không dùng shared credentials, không gửi MFA/recovery codes và không bypass controls. Khi hệ thống trở lại, xác minh IdP và directory integrity, role mapping, audit, notification và approval trước failback; reconcile manual records và giữ evidence gốc. **Diễn tập thường xuyên và nghiệm thu corrective actions bằng callback, authority, emergency access và failback tests để bảo đảm fallback hoạt động khi lần incident tiếp theo xảy ra.**
+**When the incident platform, contact directory, and identity provider fail together, the organization must preserve command and trust through a pre-designed fallback—never improvising access privileges in an emergency.** Understand failure domains; distinguish outage from compromise; activate succession policy; use offline rosters with owners/versions/expiries; verify people and authority via approved callback paths; establish one alternate coordination point, Scribe, and manual decision log. Emergency access must carry minimum scope, approval, time bounds, auditing, and revocation; never use shared credentials, never send MFA/recovery codes, and never bypass controls. When systems return, verify IdP and directory integrity, role mappings, audits, notifications, and approvals before failback; reconcile manual records and keep raw evidence. **Drill regularly and verify corrective actions via callback, authority, emergency access, and failback tests to ensure fallbacks work when the next incident strikes.**

@@ -1,24 +1,24 @@
-# Tránh đưa bí mật vào ARG, lớp image và build context
+# Avoiding Secrets in `ARG`, Image Layers, and Build Context
 
-> **Chương:** Xây dựng image  
-> **Module:** DEVOPS_DOCKER_COMPOSE — khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; tạo stack phát triển/kiểm thử tích hợp có thể tái tạo.
+> **Chapter:** Image Builds  
+> **Module:** DEVOPS_DOCKER_COMPOSE — declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; build reproducible development and integration testing stacks.
 
-Khi ứng dụng cần tải thư viện từ registry riêng, truy cập Git repository private hoặc dùng chứng chỉ nội bộ trong lúc build, nhóm phát triển thường phải cấp một loại thông tin xác thực cho quá trình xây dựng image. Cách đơn giản như đưa token vào `ARG`, ghi mật khẩu vào `ENV` hoặc `COPY . .` toàn bộ thư mục dự án có thể khiến bí mật xuất hiện trong **metadata, lịch sử image, layer, build cache, bản image đẩy lên registry hoặc dịch vụ build từ xa**. Xóa file bằng một lệnh `RUN rm` sau đó chưa chắc loại bỏ được dữ liệu đã ghi ở layer trước.
+When an application must pull libraries from a private registry, access a private Git repository, or use internal certificates during build, teams often need to supply credentials to the image build process. Simple shortcuts like putting tokens in `ARG`, writing passwords into `ENV`, or running `COPY . .` on the entire project directory can embed secrets into **metadata, image history, layers, build caches, images pushed to registries, or remote build services**. Removing the file later via `RUN rm` does not reliably purge data already written to an earlier layer.
 
-Bài học trình bày ranh giới giữa **build context**, **các bước build** và **image cuối**, cách Docker Compose chuyển build secrets cho BuildKit, và một bài thực hành chứng minh secret chỉ có mặt trong một bước `RUN`. Nội dung đặc biệt hữu ích khi xây image API, worker và test runner trong cùng stack Compose, nơi cả build và runtime đều có thể cần thông tin nhạy cảm nhưng tại **thời điểm khác nhau**.
+This lesson examines the boundaries between the **build context**, **build steps**, and the **final image**, how Docker Compose forwards build secrets to BuildKit, and a hands-on lab proving a secret is present only inside a single `RUN` step. This material is especially useful when building API, worker, and test-runner images within the same Compose stack, where both build and runtime may require sensitive data at **different times**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chỉ ra các đường rò rỉ khi dùng `ARG`, `ENV`, `COPY`, `ADD`, `RUN`, log và cache.
-2. Phân biệt Dockerfile/image layers với build context và giải thích vì sao `.gitignore` không bảo vệ build context.
-3. Viết `.dockerignore` theo đúng phạm vi của context để ngăn các file nhạy cảm bị gửi vào builder.
-4. Dùng **BuildKit secret mount** thông qua `build.secrets` trong Docker Compose, thay cho build argument chứa token.
-5. Phân biệt secret **lúc build** với secret **lúc container chạy**, và biết khi nào dùng SSH mount thay cho secret file.
-6. Kiểm tra cấu hình và image đã build, nhận biết giới hạn của cách kiểm tra, rồi xử lý nếu secret đã bị lộ.
+1. Identify leak paths when using `ARG`, `ENV`, `COPY`, `ADD`, `RUN`, logs, and caches.
+2. Distinguish Dockerfile/image layers from the build context and explain why `.gitignore` does not protect the build context.
+3. Write `.dockerignore` scoped properly to the build context to prevent sensitive files from reaching the builder.
+4. Use **BuildKit secret mounts** via `build.secrets` in Docker Compose instead of build arguments containing tokens.
+5. Distinguish **build-time** secrets from **container runtime** secrets, and know when to use SSH mounts instead of secret files.
+6. Inspect configurations and built images, understand inspection limitations, and respond appropriately if a secret has already leaked.
 
-**Điều kiện trước khi thực hành:** Docker Engine hoặc Docker Desktop chạy được, Docker Compose V2 hoạt động và có một terminal. Kiểm tra:
+**Prerequisites before practicing:** A working Docker Engine or Docker Desktop installation, Docker Compose V2, and a terminal. Verify:
 
 ```bash
 docker compose version
@@ -26,63 +26,63 @@ docker version
 docker buildx version
 ```
 
-`docker version` cần hiển thị cả Client và Server. Build secrets sử dụng các khả năng của **BuildKit**; các cài đặt Docker hiện đại thường đã tích hợp BuildKit/Buildx. Nếu môi trường dùng builder cũ hoặc chính sách CI riêng, kiểm tra lại tính tương thích trước khi chạy ví dụ.
+`docker version` should display both Client and Server. Build secrets rely on **BuildKit** features; modern Docker installations generally bundle BuildKit/Buildx. If your environment uses an older builder or custom CI policies, verify compatibility before running the examples.
 
-## 2. Nhìn rõ đường đi của dữ liệu trong quá trình build
+## 2. Tracing Data Paths During a Build
 
 ```text
-Máy lập trình viên / CI runner
+Developer machine / CI runner
    |
-   +-- Thư mục build context (.)
+   +-- Build context directory (.)
    |     +-- Source code, Dockerfile, package metadata
-   |     +-- Nguy cơ: .env, private key, token file, .git/...
-   |     +-- .dockerignore lọc những đường dẫn không cần gửi
+   |     +-- Risks: .env, private keys, token files, .git/...
+   |     +-- .dockerignore filters out paths that shouldn't be sent
    |
    +-- Build arguments (ARG)
-   |     +-- Thích hợp: VERSION, TARGET_ENV không nhạy cảm
-   |     +-- Nguy cơ: token xuất hiện ở history/provenance/build log
+   |     +-- Appropriate: non-sensitive VERSION, TARGET_ENV
+   |     +-- Risks: tokens appearing in history/provenance/build logs
    |
    +-- BuildKit secrets / SSH agent forwarding
-         +-- Được cấp riêng cho bước RUN cần sử dụng
-         +-- Không tự trở thành layer hoặc ENV của image
+         +-- Scoped specifically to the RUN step that needs them
+         +-- Do not automatically become image layers or ENV
                   |
                   v
-            Builder (local hoặc remote)
+            Builder (local or remote)
                   |
-                  +-- Các bước FROM, COPY, RUN tạo layers/cache
+                  +-- FROM, COPY, RUN steps create layers/cache
                   |
                   v
-            Image cuối -> Registry -> Container runtime
+            Final image -> Registry -> Container runtime
                   |
-                  +-- Nếu secret lọt vào layer/metadata:
-                      người nhận image có thể khai thác nó
+                  +-- If a secret leaked into layers/metadata:
+                      anyone receiving the image can extract it
 ```
 
-| Khái niệm | Bản chất | Rủi ro liên quan |
+| Concept | Nature | Associated Risk |
 |---|---|---|
-| **Build context** | Tập file mà builder có thể sử dụng khi chạy `docker build` hoặc `build.context` của Compose | File nhạy cảm bị gửi tới builder; có thể bị `COPY` vào layer |
-| **`ARG`** | Tham số build; không giống runtime environment | Giá trị nhạy cảm có thể lộ qua metadata/history/provenance, log hoặc cách dùng trong `RUN` |
-| **`ENV`** | Biến môi trường được ghi trong cấu hình image | Giá trị tồn tại trong image và container tạo từ image, dễ bị inspect |
-| **Image layer** | Thay đổi filesystem được lưu như một phần của image/cache | Xóa file ở layer sau không xóa bản sao trong layer trước |
-| **Build cache** | Kết quả trung gian để tái sử dụng build nhanh hơn | Layer chứa secret có thể tồn tại ở cache hoặc được chia sẻ/xuất ra nơi khác |
-| **BuildKit secret mount** | File/biến bí mật được mount tạm cho một lệnh `RUN` | An toàn hơn nếu lệnh không sao chép/in secret vào image hoặc log |
-| **Runtime secret** | Thông tin nhạy cảm được service nhận khi container chạy | Cần cơ chế khác với build secrets; không tự giải quyết bước pull/build |
+| **Build context** | Set of files available to the builder during `docker build` or Compose `build.context` | Sensitive files sent to the builder; risk of being `COPY`ed into layers |
+| **`ARG`** | Build-time parameter; unlike runtime environment | Sensitive values can leak via metadata/history/provenance, logs, or `RUN` usage |
+| **`ENV`** | Environment variable stored in image configuration | Value persists in the image and derived containers; easily inspected |
+| **Image layer** | Filesystem diff stored as part of the image/cache | Deleting a file in a later layer does not erase its copy in an earlier layer |
+| **Build cache** | Intermediate results reused to speed up builds | Layers holding secrets can persist in cache or get exported/shared elsewhere |
+| **BuildKit secret mount** | Secret file/variable mounted temporarily for a single `RUN` instruction | Safer provided the command does not copy or print the secret into the image or logs |
+| **Runtime secret** | Sensitive data received by a service when its container runs | Uses a separate mechanism from build secrets; does not solve pull/build auth |
 
-**Nguyên tắc:** Secret cần cho **build** chỉ nên tồn tại ở bước build có nhu cầu thực tế. Secret cần cho **runtime** chỉ nên được cấp khi container chạy, với phạm vi quyền tối thiểu. Nếu một giá trị chỉ là cấu hình công khai như `APP_VERSION`, không cần dùng secret mount.
+**Principle:** Secrets needed for the **build** should exist only in the build step that genuinely requires them. Secrets needed for **runtime** should be supplied only when the container runs, with least privilege. Non-sensitive config values like `APP_VERSION` do not need secret mounts.
 
-## 3. Vì sao `ARG` và `ENV` không phù hợp để chứa bí mật
+## 3. Why `ARG` and `ENV` Are Unsuitable for Secrets
 
-### 3.1. Mẫu không an toàn: đưa token vào `ARG`
+### 3.1. Unsafe Pattern: Putting Tokens in `ARG`
 
-**Không áp dụng mẫu sau với token thật:**
+**Do not apply this pattern with real tokens:**
 
 ```dockerfile
 FROM alpine:3.20
 ARG PRIVATE_REPO_TOKEN
-RUN echo "Token trong build: $PRIVATE_REPO_TOKEN" > /tmp/build-note
+RUN echo "Token in build: $PRIVATE_REPO_TOKEN" > /tmp/build-note
 ```
 
-Và khi gọi Compose:
+And in Compose:
 
 ```yaml
 services:
@@ -90,49 +90,49 @@ services:
     build:
       context: .
       args:
-        PRIVATE_REPO_TOKEN: "KHONG-DUNG-TOKEN-THAT"
+        PRIVATE_REPO_TOKEN: "DO-NOT-USE-REAL-TOKEN"
 ```
 
-Ví dụ cố ý minh họa cách **không nên làm**:
+This anti-pattern demonstrates why it must be avoided:
 
-- `ARG` không tạo cơ chế bảo mật. Tham số build có thể xuất hiện trong lịch sử build, metadata/provenance, log hoặc các công cụ vận hành, tùy cách sử dụng và cấu hình builder.
-- Giá trị `PRIVATE_REPO_TOKEN` trong `compose.yaml` có thể bị commit vào Git, sao chép vào CI log hoặc hiển thị khi xem cấu hình.
-- Lệnh `RUN` đã ghi secret ra một file trong filesystem của image; image/layer chứa bản sao đó ngay cả khi secret không còn là biến môi trường.
-- Đổi tên `PRIVATE_REPO_TOKEN` thành một khóa khó đoán cũng không giải quyết nguy cơ.
+- `ARG` provides no security boundary. Build arguments can appear in build history, metadata/provenance, logs, or operational tooling depending on usage and builder configuration.
+- `PRIVATE_REPO_TOKEN` in `compose.yaml` can be committed to Git, copied into CI logs, or exposed when inspecting configuration.
+- The `RUN` command wrote the secret to a file in the image filesystem; the image/layer holds that copy even though the secret is no longer an environment variable.
+- Renaming `PRIVATE_REPO_TOKEN` to an obscure key does not eliminate the risk.
 
-Đừng sử dụng `--build-arg TOKEN=...`, `build.args` hoặc Dockerfile `ARG` làm kênh truyền thông tin xác thực. `ARG` phù hợp với tham số **không nhạy cảm** như phiên bản ứng dụng, chế độ tối ưu build, nhãn package hoặc cờ lựa chọn kiến trúc.
+Never use `--build-arg TOKEN=...`, `build.args`, or Dockerfile `ARG` as a credential transport channel. `ARG` belongs to **non-sensitive** parameters such as application version, build optimization flags, package labels, or architecture selectors.
 
-### 3.2. `ENV` còn lưu giá trị trong cấu hình image
+### 3.2. `ENV` Persists Values in Image Configuration
 
-**Ví dụ không an toàn:**
+**Unsafe example:**
 
 ```dockerfile
 FROM alpine:3.20
-ENV API_TOKEN="KHONG-DUNG-TOKEN-THAT"
+ENV API_TOKEN="DO-NOT-USE-REAL-TOKEN"
 ```
 
-`ENV` ghi giá trị vào cấu hình image. Container dùng image đó có thể nhận biến mặc định, và người có quyền lấy image có thể kiểm tra metadata. Việc dùng `RUN unset API_TOKEN` trong một bước build sau **không xóa** giá trị `ENV` khỏi image. Cần thay đổi cấu hình build thay vì cố che giấu trong Dockerfile.
+`ENV` writes the value into the image config. Containers started from that image inherit it by default, and anyone authorized to pull the image can inspect its metadata. Running `RUN unset API_TOKEN` in a later build step **does not erase** the `ENV` value from the image. Fix the build design rather than trying to hide values inside the Dockerfile.
 
-Đối với cấu hình không nhạy cảm cần dùng ở runtime, `ENV` có thể phù hợp. Đối với token, private key, mật khẩu DB hoặc khóa ký, hãy dùng cơ chế secret tương ứng ở **runtime**, không đóng gói sẵn vào image.
+For non-sensitive runtime defaults, `ENV` may be suitable. For tokens, private keys, DB passwords, or signing keys, use an appropriate **runtime** secret mechanism instead of baking them into the image.
 
-### 3.3. Nhúng token vào URL, lệnh shell hoặc log cũng có rủi ro
+### 3.3. Embedding Tokens in URLs, Shell Commands, or Logs Is Also Risky
 
-Một lỗi khác là viết lệnh tương tự:
+Another mistake is writing commands like:
 
 ```dockerfile
-# Ví dụ PHẢN MẪU: không thay placeholder bằng token thật.
-RUN git clone https://user:KHONG-DUNG-TOKEN-THAT@example.invalid/private/repo.git
+# ANTI-PATTERN example: never replace the placeholder with a real token.
+RUN git clone https://user:DO-NOT-USE-REAL-TOKEN@example.invalid/private/repo.git
 ```
 
-Giá trị nhạy cảm có thể nằm trong Dockerfile, lịch sử lệnh, dòng log, URL được công cụ in ra hoặc file cấu hình Git lưu lại. Bọc chuỗi bằng dấu nháy, chuyển sang biến shell, hoặc sử dụng `set +x` chỉ giảm một số đường in log; chúng **không biến kênh truyền bằng ARG/URL thành an toàn**.
+Sensitive values can end up in the Dockerfile, command history, log lines, tool-printed URLs, or saved Git config files. Quoting strings, assigning shell variables, or adding `set +x` only reduces some logging surfaces; it **does not make passing credentials via ARG/URL safe**.
 
-Tốt hơn: cấp credential bằng BuildKit secret mount/SSH mount và cấu hình công cụ dùng credential từ file/agent theo tài liệu chính thức. Không in secret, không bật shell tracing `set -x` quanh thao tác xác thực, và không ghi token vào output artifact.
+Better approach: supply credentials via BuildKit secret mounts/SSH mounts and configure tools to read credentials from files/agents per official documentation. Never print secrets, never enable `set -x` shell tracing around authentication, and never write tokens to output artifacts.
 
-## 4. Image layer: xóa file sau `COPY` chưa giải quyết rò rỉ
+## 4. Image Layers: Deleting a File After `COPY` Does Not Fix a Leak
 
-### 4.1. Dockerfile không an toàn
+### 4.1. Unsafe Dockerfile
 
-Giả sử thư mục dự án vô tình có file `private-key.pem`:
+Suppose a project directory accidentally contains `private-key.pem`:
 
 ```dockerfile
 FROM alpine:3.20
@@ -142,27 +142,27 @@ RUN rm -f private-key.pem
 CMD ["sh", "-c", "echo app ready"]
 ```
 
-Lệnh `COPY . .` có thể đưa `private-key.pem` vào layer. `RUN rm` tạo thay đổi ở **layer tiếp theo**, khiến file không còn nhìn thấy trong filesystem cuối, nhưng bản sao từ layer đã tạo trước đó vẫn có thể tồn tại trong image/cache. Người có quyền truy xuất layer hoặc image archive có thể phục hồi dữ liệu đó.
+`COPY . .` puts `private-key.pem` into an image layer. `RUN rm` records a deletion in the **subsequent layer**, hiding the file from the final filesystem view while leaving the original copy inside the earlier layer and cache. Anyone able to inspect layers or image archives can recover that data.
 
-**Sai lầm thường gặp:** Chạy `docker run image ls /app` rồi không thấy file, sau đó kết luận secret không tồn tại trong image. Việc không nhìn thấy file ở filesystem cuối **không chứng minh** mọi layer đã sạch.
+**Common mistake:** Running `docker run image ls /app`, seeing no file, and concluding the image contains no secrets. Absence from the final filesystem **does not prove** earlier layers are clean.
 
-### 4.2. Các nguồn rò rỉ khác ngoài `COPY . .`
+### 4.2. Leak Sources Beyond `COPY . .`
 
-- `COPY credentials.json /app/` hoặc `ADD backup.tar.gz /app/` trực tiếp vào image.
-- Lệnh `RUN` tạo `~/.npmrc`, `pip.conf`, `.netrc` hoặc SSH key từ biến bí mật rồi để lại file.
-- Công cụ package manager tự ghi token vào file cấu hình hoặc cache cục bộ trong image.
-- Kết quả của lệnh `RUN` chứa token trong report, artifact hoặc log build.
-- Multi-stage build có stage trung gian từng chứa secret; image cuối có thể không sao chép layer đó, nhưng **cache và artifact trung gian** vẫn có nguy cơ nếu bị chia sẻ/đẩy lên registry.
-- Xuất build cache ra registry hoặc cho phép người khác truy cập builder từ xa có thể mở rộng phạm vi ảnh hưởng.
+- Directly baking files via `COPY credentials.json /app/` or `ADD backup.tar.gz /app/`.
+- `RUN` commands creating `~/.npmrc`, `pip.conf`, `.netrc`, or SSH keys from secret variables and leaving the files behind.
+- Package managers writing tokens into local config files or caches inside the image.
+- `RUN` outputs leaving tokens in reports, artifacts, or build logs.
+- Multi-stage builds with intermediate stages that handled secrets; while the final image may omit those layers, **caches and intermediate artifacts** remain exposed if shared or pushed to a registry.
+- Exporting build caches to a registry or granting others access to a remote builder widens the blast radius.
 
-Nếu cần cấp credentials để tải private dependency, ưu tiên secret mount tạm trong chính bước tải. Sau đó chỉ giữ **đầu ra không chứa thông tin xác thực** trong artifact/image.
+When credentials are needed to fetch private dependencies, prefer temporary secret mounts scoped strictly to the download step, keeping only **credential-free outputs** in artifacts/images.
 
-### 4.3. Multi-stage giúp image gọn hơn nhưng không tự làm sạch secret
+### 4.3. Multi-Stage Builds Shrink Images Without Automatically Scrubbing Secrets
 
-Multi-stage có ích để chỉ đưa file build cần thiết sang stage cuối:
+Multi-stage builds help copy only necessary build outputs into the final stage:
 
 ```dockerfile
-# Chỉ minh họa cấu trúc multi-stage, không có token.
+# Illustrates multi-stage structure only; contains no tokens.
 FROM alpine:3.20 AS builder
 WORKDIR /src
 COPY . .
@@ -173,13 +173,13 @@ COPY --from=builder /out/result.txt /app/result.txt
 CMD ["cat", "/app/result.txt"]
 ```
 
-Tuy nhiên, nếu stage `builder` chứa private key, secret đó có thể nằm trong intermediate layers/cache hoặc log. Nếu secret bị sao chép vào `/out`, stage cuối **vẫn bị lộ**. Multi-stage là kỹ thuật kiểm soát artifact và tối ưu image; nó không thay thế secret management.
+However, if the `builder` stage held a private key, that secret can still reside in intermediate layers/caches or logs. And if copied into `/out`, the final stage **still leaks it**. Multi-stage builds are an artifact-control and size-optimization technique; they do not replace secret management.
 
-## 5. Build context: những file nào đang được gửi cho builder?
+## 5. Build Context: Which Files Are Sent to the Builder?
 
-### 5.1. Context là đường dẫn do lệnh build xác định
+### 5.1. Context Is the Path Specified by the Build Command
 
-Ví dụ trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -189,25 +189,25 @@ services:
       dockerfile: Dockerfile
 ```
 
-`context: .` đặt thư mục hiện tại của project làm **gốc build context**. Trong Dockerfile, `COPY . .` có thể copy các file nằm trong context đã lọc bởi `.dockerignore`. Nếu project chứa `.env`, `id_rsa`, bản dump DB hoặc token file, những file đó có nguy cơ được gửi tới builder, kể cả khi ứng dụng không cần chúng.
+`context: .` sets the current project directory as the **build context root**. Inside the Dockerfile, `COPY . .` can copy any context file not filtered out by `.dockerignore`. If the project contains `.env`, `id_rsa`, DB dumps, or token files, those files risk being sent to the builder even when the application has no use for them.
 
-Với `docker build -f deploy/Dockerfile .`, context vẫn là dấu `.` cuối lệnh, không tự chuyển thành thư mục `deploy`. Với Compose, `build.context` là phần quyết định phạm vi file được đưa vào build; đường dẫn `dockerfile` chỉ chỉ ra file hướng dẫn build.
+With `docker build -f deploy/Dockerfile .`, the context is still the trailing `.`, not automatically `deploy`. With Compose, `build.context` determines the scope of files entering the build; `dockerfile` merely points to the build instructions file.
 
-Nếu build dùng **remote builder**, dữ liệu trong context có thể rời máy đang phát triển để đến máy build. Vì vậy loại bỏ file không cần thiết khỏi context vừa giảm thời gian truyền, vừa giảm nguy cơ phát tán.
+When using a **remote builder**, context data leaves the developer workstation for the build host. Excluding unneeded files from the context both speeds up transfers and minimizes exposure.
 
-### 5.2. `.gitignore` khác `.dockerignore`
+### 5.2. `.gitignore` Is Different from `.dockerignore`
 
-| File | Mục đích | Không nên nhầm |
+| File | Purpose | Do Not Confuse |
 |---|---|---|
-| `.gitignore` | Hướng dẫn Git bỏ qua các đường dẫn chưa được theo dõi | Không mặc nhiên ngăn Docker gửi file vào build context |
-| `.dockerignore` | Loại trừ đường dẫn khỏi build context mà builder nhận | Không mặc nhiên ngăn Git commit secret |
-| `compose.yaml` | Khai báo build context, Dockerfile, service và nguồn secrets | Không nên chứa token thật trong `build.args` hoặc biến nội suy |
+| `.gitignore` | Tells Git to ignore untracked paths | Does not automatically stop Docker from sending files in the build context |
+| `.dockerignore` | Excludes paths from the build context sent to the builder | Does not automatically stop Git from committing secrets |
+| `compose.yaml` | Declares build context, Dockerfile, services, and secret sources | Should never hold real tokens in `build.args` or interpolated variables |
 
-Một file đã nằm trong Git history vẫn là vấn đề dù sau này thêm vào `.gitignore`. Tương tự, một file có thể bị Git ignore nhưng vẫn bị `COPY . .` nếu không bị `.dockerignore` loại khỏi context.
+A file already in Git history remains exposed even if added to `.gitignore` later. Likewise, a file ignored by Git will still be picked up by `COPY . .` unless excluded from the build context via `.dockerignore`.
 
-### 5.3. Ví dụ `.dockerignore` tối thiểu
+### 5.3. Minimal `.dockerignore` Example
 
-Tạo `.dockerignore` **ở gốc build context**:
+Create `.dockerignore` **at the build context root**:
 
 ```dockerignore
 .git
@@ -223,27 +223,27 @@ coverage
 *.log
 ```
 
-Diễn giải:
+Explanation:
 
-- `.git`, các file `.env`, token, key và log không nên được gửi vào builder.
-- `!.env.example` cho phép tài liệu mẫu không có bí mật nằm trong context.
-- `node_modules`/`coverage` là dữ liệu dev, thường không nên được copy vào image nếu dự án tự cài/build dependency.
-- Dấu `!` có thể tạo ngoại lệ, và **thứ tự các quy tắc** có thể làm file được đưa trở lại context. Cần review các dòng `!` để không vô tình đưa secret trở lại.
+- `.git`, `.env` files, tokens, keys, and logs should never reach the builder.
+- `!.env.example` allows a non-sensitive template file inside the context.
+- `node_modules`/`coverage` are local dev artifacts that typically shouldn't be copied if the image installs/builds dependencies itself.
+- `!` creates exceptions, and **rule order** can re-include files into the context. Review `!` lines carefully so secrets are never re-included by accident.
 
-Quy tắc cần phù hợp từng dự án. Nếu có tệp cấu hình `.env.example` không nhạy cảm, giữ nó làm template; file `.env` thật nên nằm ngoài Git **và** build context. Đối với Dockerfile riêng có file ignore riêng theo cơ chế Docker hỗ trợ, bảo đảm bạn đang sửa **đúng** file ignore của build thực tế.
+Tailor rules to each project. Keep non-sensitive `.env.example` files as templates while keeping real `.env` files outside both Git **and** the build context. When using Dockerfile-specific ignore files per Docker's convention, ensure you edit the **right** ignore file for the active build.
 
-**Giới hạn của `.dockerignore`:** Nó lọc build context thông thường, không thu hồi credential đã commit vào Git, không lọc các secret do một lệnh khác cố ý tải từ mạng trong `RUN`, và không tự ngăn bạn đưa secret qua `ARG`. Cần phối hợp với cơ chế cấp secrets và kiểm soát artifact.
+**Limitations of `.dockerignore`:** It filters the normal build context; it does not revoke credentials committed to Git, does not filter secrets intentionally downloaded inside `RUN`, and does not stop you from passing secrets via `ARG`. Pair it with proper secret delivery and artifact checks.
 
-## 6. BuildKit secrets: cấp tạm thời cho một bước `RUN`
+## 6. BuildKit Secrets: Temporary Access for a Single `RUN` Step
 
-### 6.1. Vì sao secret mount phù hợp hơn `ARG`
+### 6.1. Why Secret Mounts Are Better Than `ARG`
 
-BuildKit cho phép khai báo secret **từ nguồn bên ngoài build context** và mount nó tạm trong bước `RUN` cần dùng. Mặc định secret mount dạng file nằm tại `/run/secrets/<id>`; nó không tự biến thành `ENV` hay được lưu trong filesystem layer kết quả.
+BuildKit lets you declare secrets **from sources outside the build context** and mount them temporarily during a specific `RUN` step. By default, file-based secret mounts appear at `/run/secrets/<id>`; they do not automatically become `ENV` variables or persist in resulting filesystem layers.
 
-Ví dụ về ý tưởng:
+Conceptual flow:
 
 ```text
-Nguồn secret ở máy build/CI secret store
+Secret source on build host / CI secret store
        |
        v
 Docker Compose build.secrets / BuildKit
@@ -251,19 +251,19 @@ Docker Compose build.secrets / BuildKit
        v
 RUN --mount=type=secret,id=repo_token
        |
-       +-- /run/secrets/repo_token chỉ sẵn trong RUN này
-       +-- Công cụ tải dependency sử dụng credential
-       +-- Không copy/in credential ra image, artifact hay log
+       +-- /run/secrets/repo_token available only inside this RUN
+       +-- Dependency downloader reads the credential
+       +-- Do not copy/print credential into image, artifacts, or logs
        |
        v
-RUN kế tiếp và image cuối không tự có secret mount
+Subsequent RUN steps and final image have no secret mount automatically
 ```
 
-**Cảnh báo về phạm vi:** Secret mount giúp bí mật không bị tự động đóng vào layer. Nếu chính lệnh `RUN` thực hiện `cp /run/secrets/repo_token /app/token.txt`, ghi nó vào log, lưu vào cấu hình package manager hoặc gói vào artifact, dữ liệu **vẫn rò rỉ**. Cần kiểm soát cách chương trình sử dụng secret trong bước build.
+**Scope warning:** Secret mounts prevent secrets from automatically baking into layers. If the `RUN` command itself runs `cp /run/secrets/repo_token /app/token.txt`, prints it to logs, saves it in package-manager configs, or embeds it in artifacts, the data **still leaks**. Control how build programs handle secrets.
 
-### 6.2. Tệp Compose dùng `build.secrets`
+### 6.2. Compose File Using `build.secrets`
 
-Một service build từ Dockerfile:
+A service built from a Dockerfile:
 
 ```yaml
 services:
@@ -280,16 +280,16 @@ secrets:
     file: ./repo-token.txt
 ```
 
-Trong ví dụ:
+In this example:
 
-- `build.secrets` cho phép **bước build** của service `app` sử dụng secret có tên `repo_token`.
-- Khóa `secrets` cấp root khai báo nguồn file `./repo-token.txt` từ môi trường chạy Compose.
-- `repo-token.txt` nên bị loại khỏi build context và Git, đồng thời được cấp từ nguồn quản lý secret thích hợp (local dev hoặc CI).
-- Không khai báo `services.app.secrets` nên secret này **không tự được mount lúc container chạy**.
+- `build.secrets` allows the **build step** of service `app` to access the secret named `repo_token`.
+- Top-level `secrets` declares the `./repo-token.txt` file source from the environment running Compose.
+- `repo-token.txt` should be excluded from both the build context and Git, and provisioned via an appropriate secret source (local dev or CI).
+- `services.app.secrets` is omitted, so this secret is **not automatically mounted when the container runs**.
 
-Đối với môi trường CI, file bí mật có thể được tạo tạm tại vị trí an toàn từ secret store theo vòng đời job. Đừng commit file chứa token và đừng đưa nội dung file vào Compose YAML.
+In CI environments, secret files can be materialized temporarily in a secure location from a secret store for the job's lifecycle. Never commit token files or inline file contents into Compose YAML.
 
-### 6.3. Dockerfile nhận secret qua mount
+### 6.3. Dockerfile Reading a Secret via Mount
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -297,22 +297,22 @@ FROM alpine:3.20
 
 RUN --mount=type=secret,id=repo_token,required=true \
     sh -eu -c 'test -s /run/secrets/repo_token; \
-               echo "Co mount secret trong RUN (khong in gia tri)"'
+               echo "Secret mounted in RUN (value not printed)"'
 
-CMD ["sh", "-c", "echo Image da build"]
+CMD ["sh", "-c", "echo Image built"]
 ```
 
-`required=true` yêu cầu secret phải được cấp; khi thiếu, bước build sẽ thất bại thay vì âm thầm chạy mà không có secret. `test -s` chỉ kiểm tra file không rỗng; ví dụ này **không hiển thị hoặc sao chép giá trị secret**. Trong build thật, thay logic kiểm tra bằng công cụ tải private dependency sử dụng credential từ mount.
+`required=true` enforces that the secret must be supplied; if absent, the build fails rather than silently proceeding without credentials. `test -s` only checks for a non-empty file; this example **never prints or copies the secret value**. In real builds, replace the check with a private dependency fetcher consuming credentials from the mount.
 
-Một số công cụ hỗ trợ đọc file cấu hình trực tiếp từ đường dẫn secret. Ví dụ về **mẫu ý tưởng**, chỉ dùng khi công cụ và registry của bạn hỗ trợ:
+Some tools support reading configuration files directly from the secret path. **Conceptual pattern** (use only when supported by your tool and registry):
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 FROM alpine:3.20
 RUN apk add --no-cache curl
 
-# /run/secrets/curl_config chứa tùy chọn xác thực của curl.
-# URL bên dưới chỉ là placeholder, không chạy khi chưa có endpoint thật.
+# /run/secrets/curl_config holds curl authentication options.
+# The URL below is a placeholder only and will not run without a real endpoint.
 RUN --mount=type=secret,id=curl_config,required=true \
     curl --fail --silent --show-error \
       --config /run/secrets/curl_config \
@@ -320,33 +320,33 @@ RUN --mount=type=secret,id=curl_config,required=true \
       -o /tmp/archive.tar.gz
 ```
 
-Trong ví dụ thực tế, cần kiểm tra cả nội dung gói tải về: **artifact không được chứa credential**. Tránh truyền token thành đối số dòng lệnh nếu có thể (ví dụ `curl -H "Authorization: Bearer TOKEN" ...`), vì đối số có thể bị quan sát trong tiến trình/log. Không sử dụng `set -x` quanh đoạn xác thực.
+In real builds, also inspect downloaded archives: **artifacts must not contain credentials**. Avoid passing tokens as CLI arguments where possible (such as `curl -H "Authorization: Bearer TOKEN" ...`), since process lists and logs can expose arguments. Never enable `set -x` around authentication steps.
 
-### 6.4. Dùng secret file và secret environment như nguồn
+### 6.4. Using Secret Files and Secret Environment Variables as Sources
 
-Khi thực hiện build trực tiếp qua Buildx, có thể cấp secret từ file hoặc environment:
+When invoking Buildx directly, secrets can come from files or environment variables:
 
 ```bash
-# Ví dụ ID đồng nhất với RUN --mount=type=secret,id=repo_token.
+# Example ID matching RUN --mount=type=secret,id=repo_token.
 docker buildx build --secret id=repo_token,src=./repo-token.txt .
 ```
 
-Biến environment của CI cũng có thể là nguồn theo cú pháp secret env của Buildx; trong cả hai trường hợp, cơ chế được dùng là **`--secret`**, không phải `--build-arg`. Với Docker Compose, `build.secrets` và khai báo `secrets` là giao diện phù hợp để cấp secret khi chạy `docker compose build`.
+CI environment variables can also act as sources via Buildx secret-env syntax; in both cases, the mechanism is **`--secret`**, not `--build-arg`. With Docker Compose, `build.secrets` and `secrets` declarations are the right interface when running `docker compose build`.
 
-Nếu token đến từ environment, nhớ rằng secret đã có trong môi trường tiến trình CI; chỉ những người/process được cấp quyền mới nên đọc được nó. Đừng in `env` hoặc `printenv` không lọc trong pipeline có secrets.
+If a token originates from an environment variable, remember the secret already resides in the CI process environment; restrict read access strictly to authorized users/processes. Never dump unfiltered `env` or `printenv` in pipelines handling secrets.
 
-## 7. Phân biệt build-time secrets và runtime secrets trong Compose
+## 7. Distinguishing Build-Time Secrets from Runtime Secrets in Compose
 
-Hai cơ chế có tên gần giống nhưng khác thời điểm cấp quyền.
+Two similarly named features operate at different lifecycle stages.
 
-| Trường | Thời điểm sử dụng | Đường đi |
+| Field | When Used | Delivery Path |
 |---|---|---|
-| `services.app.build.secrets` | Khi **build image**, trong các bước `RUN --mount=type=secret` tương ứng | Từ nguồn secret của build tới builder |
-| `services.app.secrets` | Khi **container chạy** | Secret được mount vào service/container runtime |
-| `build.args` | Khi build, cho các tham số thường | **Không dùng cho secret** |
-| `environment`/`env_file` | Tham số môi trường runtime; một số giá trị cũng tham gia nội suy Compose | Không thay thế cơ chế secrets cho password/token |
+| `services.app.build.secrets` | During **image build**, inside matching `RUN --mount=type=secret` steps | From build secret source to the builder |
+| `services.app.secrets` | When **container runs** | Secret is mounted into the runtime service/container |
+| `build.args` | During build, for normal parameters | **Never use for secrets** |
+| `environment`/`env_file` | Runtime env variables; some values also feed Compose interpolation | Does not replace secrets mechanisms for passwords/tokens |
 
-Ví dụ kết hợp (nguồn build và runtime độc lập):
+Combined example (independent build and runtime sources):
 
 ```yaml
 services:
@@ -365,17 +365,17 @@ secrets:
     file: ./runtime-db-password.txt
 ```
 
-Đoạn cấu hình chỉ minh họa việc cấp secrets, chưa phải stack ứng dụng chạy độc lập (cần Dockerfile, cấu hình API/DB hợp lệ). Secret `build_repo_token` phục vụ bước build; `runtime_db_password` dành cho container được tạo sau đó. Không nên dùng cùng một token có quyền rộng cho cả hai mục đích.
+This snippet illustrates secret scoping only, not a standalone runnable stack (requires valid Dockerfile and API/DB config). `build_repo_token` serves the build step; `runtime_db_password` serves the container created afterward. Avoid reusing one overly broad token for both purposes.
 
-**Quan trọng với `docker compose config`:** Lệnh này giúp xem mô hình Compose nhưng không phải công cụ kiểm toán mọi khả năng rò rỉ. Nếu bạn đưa secret vào `build.args` hoặc một biến nội suy, output hoặc log có thể phản ánh giá trị; tránh chia sẻ cấu hình đã render có dữ liệu nhạy cảm.
+**Important note on `docker compose config`:** This command displays the Compose model, yet it is not an audit tool for all leak vectors. If you put a secret into `build.args` or an interpolated variable, output or logs may reveal the value; never share rendered configs containing sensitive data.
 
-## 8. Thực hành: build image không chứa token của bài lab
+## 8. Hands-On Lab: Building an Image Without Embedding Lab Tokens
 
-Bài tập này cố ý dùng chuỗi **giả lập, không phải credential thật**. Ta tạo một secret file có nội dung vô hại, loại nó khỏi context và Git, dùng BuildKit mount chỉ trong bước `RUN`, rồi kiểm tra image đã tạo. Không cần truy cập private registry.
+This exercise intentionally uses a **dummy string, not a real credential**. We create a harmless secret file, exclude it from context and Git, mount it with BuildKit solely inside a `RUN` step, and inspect the built image. No private registry access is needed.
 
-### 8.1. Cấu trúc thư mục
+### 8.1. Directory Structure
 
-Tạo một thư mục riêng `compose-build-secret-lab` với các file:
+Create a dedicated directory `compose-build-secret-lab` with these files:
 
 ```text
 compose-build-secret-lab/
@@ -383,18 +383,18 @@ compose-build-secret-lab/
   Dockerfile
   .dockerignore
   .gitignore
-  build-token.txt      # file giả lập secret, không commit
+  build-token.txt      # dummy secret file, do not commit
 ```
 
-Tạo `build-token.txt` chứa đúng một dòng:
+Create `build-token.txt` containing a single line:
 
 ```text
 demo-only-not-a-secret
 ```
 
-Đây là **giá trị minh họa an toàn**, không dùng mật khẩu/token thật. Khi làm việc ở dự án thật, nguồn secret phải được lấy từ secret store hoặc quy trình cấp credential được phép.
+This is a **safe illustrative value**, not a real password/token. In real projects, obtain secrets from an authorized secret store or credential provisioning workflow.
 
-### 8.2. Tạo `Dockerfile`
+### 8.2. Create `Dockerfile`
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -407,9 +407,9 @@ RUN --mount=type=secret,id=build_token,required=true \
 CMD ["sh", "-c", "echo Container started"]
 ```
 
-Secret được kiểm tra ở bước `RUN` rồi không được ghi vào layer, log hoặc file artifact. Trong Dockerfile không có `ARG build_token`, `ENV build_token` hoặc `COPY build-token.txt`.
+The secret is checked during `RUN` without being written to layers, logs, or artifact files. The Dockerfile contains no `ARG build_token`, `ENV build_token`, or `COPY build-token.txt`.
 
-### 8.3. Tạo `compose.yaml`
+### 8.3. Create `compose.yaml`
 
 ```yaml
 name: compose-build-secret-lab
@@ -428,9 +428,9 @@ secrets:
     file: ./build-token.txt
 ```
 
-Ở đây tên `build_token` thống nhất giữa top-level `secrets`, `build.secrets` và `id` trong Dockerfile. Service **không có** `secrets` runtime, vì vậy sau khi build, token không tự xuất hiện tại `/run/secrets/build_token` trong container.
+Here `build_token` matches across top-level `secrets`, `build.secrets`, and the Dockerfile `id`. The service has **no** runtime `secrets`, so after building, the token does not automatically appear at `/run/secrets/build_token` inside containers.
 
-### 8.4. Tạo `.dockerignore` và `.gitignore`
+### 8.4. Create `.dockerignore` and `.gitignore`
 
 `.dockerignore`:
 
@@ -452,11 +452,11 @@ build-token.txt
 !.env.example
 ```
 
-**Tại sao BuildKit vẫn đọc được file?** `.dockerignore` chỉ ngăn `build-token.txt` được gửi dưới dạng **file trong build context**. Compose cấp nội dung file đó qua kênh **build secret riêng** khi xử lý `build.secrets`. Đây chính là ranh giới cần hiểu: không thể `COPY build-token.txt` từ context đã ignore, nhưng `RUN --mount=type=secret` vẫn đọc được secret được cấp đúng cách.
+**Why can BuildKit still read the file?** `.dockerignore` only prevents `build-token.txt` from being sent as a **file inside the build context**. Compose supplies its contents through the separate **build secret channel** when processing `build.secrets`. That is the key boundary: you cannot `COPY build-token.txt` from an ignored context, yet `RUN --mount=type=secret` can read a properly supplied secret.
 
-### 8.5. Build và quan sát
+### 8.5. Build and Inspect
 
-Trong thư mục bài lab:
+From the lab directory:
 
 ```bash
 docker compose config --quiet
@@ -465,41 +465,41 @@ docker image inspect --format '{{json .Config.Env}}' compose-build-secret-lab:lo
 docker history --no-trunc compose-build-secret-lab:local
 ```
 
-Kỳ vọng:
+Expected:
 
-1. `docker compose config --quiet` thành công, chứng minh cấu hình Compose được chấp nhận.
-2. Build hoàn thành và log có dòng `Build secret mount: OK (value hidden)`, **không chứa nội dung file**.
-3. `docker image inspect` không hiển thị `build_token` như một biến môi trường do lab khai báo.
-4. `docker history` có thể hiển thị lệnh `RUN --mount=type=secret...`, nhưng không chứa giá trị `demo-only-not-a-secret` do lab không nhúng giá trị này vào Dockerfile/lệnh.
+1. `docker compose config --quiet` succeeds, proving Compose accepts the configuration.
+2. Build finishes and logs `Build secret mount: OK (value hidden)` **without containing file contents**.
+3. `docker image inspect` does not show `build_token` as an environment variable defined by the lab.
+4. `docker history` shows the `RUN --mount=type=secret...` instruction, yet does not contain `demo-only-not-a-secret` because the lab never embedded that string into the Dockerfile or command.
 
-Hãy phân biệt **chứng cứ** với **giới hạn kiểm tra**: `inspect` và `history` hữu ích để phát hiện một số sai sót, nhưng riêng chúng **không chứng minh tuyệt đối image và toàn bộ cache không chứa secret**. Để kiểm soát thực tế, cần review Dockerfile, context, thao tác với secret trong từng `RUN`, artifact, log và nơi xuất cache.
+Distinguish **evidence** from **verification limits**: `inspect` and `history` help catch certain mistakes, yet alone they **cannot prove conclusively that an image and all caches contain zero secrets**. Real assurance requires reviewing the Dockerfile, context, secret handling in every `RUN`, artifacts, logs, and exported caches.
 
-### 8.6. Kiểm tra container runtime
+### 8.6. Verify Container Runtime
 
 ```bash
 docker compose run --rm app
 docker compose run --rm app sh -c 'test ! -e /run/secrets/build_token && echo "Build secret not mounted at runtime"'
 ```
 
-Lệnh thứ hai được chạy trong container mới theo service `app` nhưng không có `services.app.secrets`; vì vậy file build secret không tự tồn tại ở runtime. Nếu bài lab được sửa để mount runtime secret, kết quả kiểm tra này có thể khác — khi đó phải đánh giá cấu hình mới.
+The second command launches a new container for `app` without `services.app.secrets`, so the build secret file does not exist at runtime. If the lab were altered to mount runtime secrets, this check's outcome would differ—evaluate any modified config accordingly.
 
-### 8.7. Thử lỗi có kiểm soát
+### 8.7. Controlled Failure Test
 
-Sau khi build thành công, tạm thời **di chuyển** `build-token.txt` sang vị trí nằm ngoài thư mục bài lab, rồi thử:
+After a successful build, temporarily **move** `build-token.txt` outside the lab directory, then try:
 
 ```bash
 docker compose build --no-cache app
 ```
 
-Vì top-level secret nguồn file không còn, Compose hoặc BuildKit sẽ báo lỗi không đọc/cấp được secret. Khôi phục `build-token.txt` rồi build lại. Nếu muốn kiểm chứng điều kiện `required=true` độc lập, bạn cần thực hiện một build mà mount không được cấp; thao tác như vậy nên được thử riêng trên một cấu hình thí nghiệm, không sửa project thật.
+Because the top-level secret source file is gone, Compose or BuildKit reports an error reading/supplying the secret. Restore `build-token.txt` and rebuild. To test `required=true` independently, run a build where the mount is not provided; perform such experiments in an isolated test setup without altering real projects.
 
-Đừng dùng token thật để “test xem có bị lộ không”. Bài lab cần đủ để quan sát đường đi của build secret mà không tạo rủi ro cho credential sản xuất.
+Never use a real token to "test whether it leaks." This lab suffices to trace build secret flow without risking production credentials.
 
-## 9. SSH mount và build từ Git private
+## 9. SSH Mounts and Building from Private Git
 
-Khi cần lấy source/dependency bằng SSH, BuildKit có hỗ trợ **SSH mount**. Nó cho phép bước build truy cập SSH agent/socket được cấp quyền mà không phải `COPY` private key vào image.
+When fetching source or dependencies over SSH, BuildKit supports **SSH mounts**, letting a build step access an authorized SSH agent/socket without `COPY`ing private keys into the image.
 
-Ví dụ Compose rút gọn:
+Abbreviated Compose example:
 
 ```yaml
 services:
@@ -510,7 +510,7 @@ services:
         - default
 ```
 
-Dockerfile minh họa bước cần SSH:
+Illustrative Dockerfile for an SSH-dependent step:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -520,99 +520,99 @@ RUN --mount=type=ssh \
     git clone git@github.com:example/private-repo.git /tmp/private-source
 ```
 
-Đây là **ví dụ cấu trúc**, không chạy được nếu không có repository và SSH agent hợp lệ. Build host cần SSH agent đang hoạt động, builder được cho phép sử dụng agent, và SSH host key phải được xác minh bằng phương thức tin cậy phù hợp; **không** vô hiệu kiểm tra host key chỉ để build qua được. Cũng cần xem xét repository được clone có chứa secret hoặc dữ liệu không được phép đóng vào image hay không.
+This is a **structural example** and will not run without a valid repository and SSH agent. The build host needs an active SSH agent, the builder must be allowed to use it, and SSH host keys must be verified through a trusted method; **never** disable host key verification just to get a build passing. Also check whether the cloned repository itself contains secrets or files that must not end up in the image.
 
-SSH mount và secret mount giải quyết hai kiểu xác thực khác nhau:
+SSH mounts and secret mounts handle two different auth styles:
 
-- SSH mount thuận tiện cho Git/SSH khi đã có agent/key phù hợp.
-- Secret mount phù hợp cho token, certificate hoặc cấu hình mà công cụ có thể đọc từ file.
+- SSH mounts fit Git/SSH workflows when an agent/key is available.
+- Secret mounts fit tokens, certificates, or config files read by build tools.
 
-Nếu Docker cần truy cập một **remote Git build context** ngay trước khi chạy Dockerfile, luồng xác thực có thể cần cơ chế pre-flight Git authentication secrets/SSH được hỗ trợ bởi BuildKit. Không mặc định rằng một `RUN --mount=type=secret` ở bên trong Dockerfile có thể xác thực bước lấy remote context **diễn ra trước** chính Dockerfile đó.
+If Docker needs to fetch a **remote Git build context** before executing the Dockerfile, authentication may require BuildKit's pre-flight Git auth secrets/SSH support. Do not assume `RUN --mount=type=secret` inside a Dockerfile can authenticate fetching the remote context **that happens before** the Dockerfile runs.
 
-## 10. Cache, provenance và các đường lộ không dễ thấy
+## 10. Caching, Provenance, and Less Obvious Leak Paths
 
-### 10.1. Cache của bước dùng secret
+### 10.1. Caching of Secret-Using Steps
 
-BuildKit cố ý không dùng **nội dung secret** làm thành phần tự động để vô hiệu build cache. Nếu token thay đổi nhưng Dockerfile và input build khác giữ nguyên, bước `RUN` dùng secret có thể được lấy từ cache, tức là chưa chắc công cụ thực sự gọi lại registry bằng token mới.
+BuildKit deliberately excludes **secret contents** from automatically invalidating build cache keys. If a token changes while the Dockerfile and other build inputs remain unchanged, a secret-using `RUN` step may be served from cache rather than calling the registry again with the new token.
 
-Nếu cần chạy lại bước tương tác với hệ thống private vì credential hoặc nội dung đã thay đổi, hãy xác định chiến lược invalidation phù hợp, chẳng hạn build không dùng cache cho thí nghiệm hoặc một tham số **không nhạy cảm** dùng để thay đổi khóa cache. **Không đưa giá trị secret thật vào ARG để “ép” cache bust**.
+When a private-system interaction must re-run because credentials or remote contents changed, choose a proper invalidation strategy—such as an uncached test build or a **non-sensitive** cache-busting parameter. **Never put real secret values into `ARG` just to force cache invalidation.**
 
-### 10.2. Build cache và image provenance
+### 10.2. Build Cache and Image Provenance
 
-Một pipeline có thể push image, cache hoặc build attestations tới registry. Tham số build, thông tin source và metadata có thể xuất hiện trong attestation tùy chế độ cấu hình, builder, môi trường CI và chính sách xuất artifact. Đây là một lý do nữa để tránh secret trong `ARG` dù image cuối không có `ENV` tương ứng.
+Pipelines may push images, caches, or build attestations to registries. Build arguments, source details, and metadata can surface in attestations depending on configuration, builder, CI environment, and export policies. This is yet another reason to keep secrets out of `ARG` even when the final image sets no matching `ENV`.
 
-Với builder từ xa hoặc shared CI runners, quyền đọc cache/log/artifact cũng cần được kiểm soát. Xóa file khỏi máy developer không thể đảm bảo đã xóa mọi bản sao trong cache remote hoặc registry đã đẩy đi.
+With remote builders or shared CI runners, also restrict read access to caches, logs, and artifacts. Deleting a file from a developer laptop does not purge copies already pushed to remote caches or registries.
 
-### 10.3. Không để pipeline in secret khi debug
+### 10.3. Prevent Pipelines from Printing Secrets During Debugging
 
-Những thao tác cần tránh quanh bước xác thực:
+Avoid these practices around authentication steps:
 
-- In toàn bộ environment bằng `env`/`printenv` trong job có chứa secrets.
-- Bật shell trace `set -x`, verbose HTTP headers hoặc verbose package manager nếu công cụ có thể in token.
-- Gửi `docker compose config` đã chứa biến nội suy nhạy cảm lên log công khai.
-- Dùng credential thật trong thông báo lỗi, URL, tên file hoặc build argument.
-- Lưu cache/artifact trung gian có `.npmrc`, `.netrc` hoặc key mà không kiểm soát phạm vi truy cập.
+- Dumping the entire environment with `env`/`printenv` in jobs holding secrets.
+- Enabling shell tracing (`set -x`), verbose HTTP headers, or verbose package-manager flags where tools might print tokens.
+- Posting `docker compose config` containing interpolated sensitive values to public logs.
+- Placing real credentials in error messages, URLs, filenames, or build arguments.
+- Saving intermediate caches/artifacts containing `.npmrc`, `.netrc`, or keys without tight access controls.
 
-Chỉ log tình trạng thành công/thất bại, status code cần thiết và dữ liệu đã được che; tuyệt đối tránh in giá trị secret để xác nhận file tồn tại.
+Log only success/failure states, necessary status codes, and masked values; never print secret contents just to confirm a file exists.
 
-## 11. Khi secret đã bị đưa vào image hoặc Git thì làm gì?
+## 11. What to Do If a Secret Entered an Image or Git
 
-Nếu phát hiện token thật đã xuất hiện ở `ARG`, `ENV`, file trong context, layer hoặc log, coi đó là một **sự cố lộ credential** cho đến khi xác minh được phạm vi ảnh hưởng.
+If a real token appears in `ARG`, `ENV`, context files, layers, or logs, treat it as a **credential exposure incident** until blast radius is verified.
 
-1. **Ngừng sử dụng credential cũ** và thu hồi/rotate token, API key, private key theo cơ chế của hệ thống cấp quyền. Việc xóa file khỏi image không tự vô hiệu thông tin đã lộ.
-2. **Xác định đường phát tán:** Git commit/history, CI logs, build cache, image registry, bản backup, artifact, builder remote và người có quyền truy cập.
-3. **Loại bỏ nguyên nhân trong Dockerfile/Compose/context:** chuyển sang BuildKit secret/SSH mount, cấu hình `.dockerignore` và `.gitignore`, ngừng dùng `ARG`/`ENV` chứa secret.
-4. **Build lại và phân phối image sạch** với credential mới; kiểm tra các artifact được phép giữ và thu hồi các bản image/cache có chứa dữ liệu nhạy cảm theo quy trình tổ chức.
-5. **Xem xét Git history** nếu secret đã được commit. Xóa ở commit mới không tự làm sạch lịch sử hoặc bản sao đã clone; xử lý theo quy trình bảo mật và phối hợp với người quản trị repository.
-6. **Giám sát việc sử dụng credential cũ** và đánh giá quyền bị tác động, đặc biệt nếu token có quyền ghi hoặc quyền quản trị.
+1. **Stop using the old credential** and revoke/rotate the token, API key, or private key through your authorization provider. Deleting the file from an image does not invalidate an exposed credential.
+2. **Trace dissemination paths:** Git commits/history, CI logs, build caches, image registries, backups, artifacts, remote builders, and authorized viewers.
+3. **Remove the root cause in Dockerfile/Compose/context:** switch to BuildKit secret/SSH mounts, configure `.dockerignore` and `.gitignore`, and stop passing secrets via `ARG`/`ENV`.
+4. **Rebuild and distribute clean images** with the new credential; audit retained artifacts and revoke/purge images or caches containing sensitive data per organizational policy.
+5. **Audit Git history** if the secret was committed. Deleting it in a new commit does not clean history or existing clones; remediate per security procedures with repository administrators.
+6. **Monitor usage of the old credential** and assess impacted permissions, especially if the token had write or admin scope.
 
-Không tự chạy các lệnh xóa cache/volume trên builder chung khi chưa biết dự án nào đang sử dụng chúng. Trong production, sự cố credential cần xử lý theo quy trình quản lý bí mật và kiểm toán của tổ chức.
+Never run destructive cache/volume prune commands on shared builders without knowing which projects depend on them. In production, handle credential incidents under your organization's secret management and auditing workflows.
 
-## 12. Chẩn đoán theo triệu chứng
+## 12. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `RUN --mount=type=secret` không được nhận dạng | Builder/Dockerfile frontend chưa hỗ trợ hoặc BuildKit chưa bật đúng cách | Kiểm tra `docker buildx version`, Dockerfile syntax và builder được Compose sử dụng |
-| `secret build_token: not found` hoặc lỗi đọc file | Chưa khai báo `build.secrets`, sai tên `id` hoặc file nguồn không tồn tại | So khớp `RUN id`, `build.secrets`, top-level `secrets` và đường dẫn file |
-| File bị ignore, nhưng secret mount vẫn dùng được | Đây là hành vi **đúng**: mount cấp từ kênh riêng | Giữ `.dockerignore`; không `COPY` secret |
-| `COPY .env` thất bại vì file không có trong context | `.dockerignore` loại file như dự định | Không bỏ ignore chỉ để đưa secret vào image; dùng secret mount/thiết kế runtime phù hợp |
-| Secret vẫn xuất hiện trong history/log | Token được nội suy vào lệnh, ghi thành file, in bởi shell/công cụ hoặc đưa qua ARG | Bỏ đường truyền đó, rotate credential thật, review Dockerfile và pipeline |
-| Token đổi mà build không gọi lại registry | Cache của bước `RUN` vẫn hợp lệ | Kiểm tra cache invalidation bằng đầu vào không nhạy cảm hoặc build không cache khi cần |
-| Build thành công, container runtime không có `/run/secrets/id` | Secret chỉ được cấp bằng `build.secrets` | Nếu app cần secret lúc chạy, cấu hình runtime secrets riêng |
-| Build context quá lớn hoặc có file nhạy cảm | `context` bao cả repository, `.dockerignore` thiếu/chưa đúng | Thu hẹp context, chỉnh ignore và review các ngoại lệ `!` |
-| Build từ remote Git thất bại trước mọi `RUN` | Thiếu credential cho bước lấy context | Dùng cơ chế xác thực remote context/SSH pre-flight phù hợp |
-| Image cuối không thấy secret nhưng nghi lộ | Secret có thể nằm ở layer/cache/provenance/artifact | Kiểm tra toàn bộ quy trình và rotate secret nếu đã dùng thật |
+| `RUN --mount=type=secret` unrecognized | Builder/Dockerfile frontend lacks support or BuildKit isn't enabled properly | Check `docker buildx version`, Dockerfile syntax directive, and active Compose builder |
+| `secret build_token: not found` or read error | Missing `build.secrets`, mismatched `id`, or missing source file | Match `RUN id`, `build.secrets`, top-level `secrets`, and file path |
+| File is ignored, yet secret mount still works | **Expected** behavior: mounts use a separate channel | Keep `.dockerignore`; do not `COPY` secrets |
+| `COPY .env` fails because file isn't in context | `.dockerignore` excluded it as intended | Do not un-ignore to bake secrets into images; use secret mounts or proper runtime design |
+| Secret still appears in history/logs | Token interpolated into command, written to file, printed by shell/tool, or passed via ARG | Remove that channel, rotate real credentials, audit Dockerfile and pipeline |
+| Token changed, yet build didn't re-hit registry | `RUN` step cache remained valid | Invalidate via non-sensitive input or uncached build when needed |
+| Build succeeded, runtime container lacks `/run/secrets/id` | Secret granted only via `build.secrets` | If needed at runtime, configure separate runtime secrets |
+| Build context huge or holds sensitive files | `context` covers whole repo; `.dockerignore` missing/incomplete | Narrow context, fix ignore rules, review `!` exceptions |
+| Remote Git build fails before any `RUN` | Missing credentials to fetch remote context | Use proper remote context auth / SSH pre-flight mechanism |
+| Final image shows no secret, yet leak suspected | Secret may reside in layers/cache/provenance/artifacts | Audit entire pipeline and rotate secret if real credentials were used |
 
-## 13. Checklist trước khi build và push image
+## 13. Pre-Build and Pre-Push Checklist
 
-- [ ] Trong Dockerfile không có `ARG`/`ENV` chứa token, mật khẩu, private key hoặc certificate riêng.
-- [ ] Trong Compose không có `build.args` chứa credential, URL có token hay biến nội suy bí mật vào command build.
-- [ ] `build.context` được giới hạn đúng phạm vi; `.dockerignore` loại `.env`, key, token, dump, cache và những file không cần thiết.
-- [ ] `.gitignore` cũng loại credential file; không giả định ignore mới xóa được dữ liệu đã commit.
-- [ ] Secret chỉ được cấp qua `build.secrets` hoặc SSH mount cho bước cần thiết; `RUN` không in/copy secret sang output.
-- [ ] Build script/package manager không tạo artifact hay log chứa credential; quyền repo/token được giới hạn tối thiểu.
-- [ ] Các secrets của build và secrets runtime được khai báo theo đúng thời điểm sử dụng.
-- [ ] Đã kiểm tra `docker compose config`, `docker image inspect`, `docker history` và review các layer/cache/provenance theo rủi ro.
-- [ ] CI/builder/registry chỉ cấp quyền đọc build logs, image, cache và artifact cho đối tượng cần thiết.
-- [ ] Khi credential thay đổi, đã hiểu cách cache của BuildKit hoạt động; không dùng token làm cache-busting ARG.
-- [ ] Nếu phát hiện lộ bí mật thật, đã thu hồi/rotate và xử lý các bản sao theo quy trình sự cố.
+- [ ] No `ARG`/`ENV` in Dockerfiles holds tokens, passwords, private keys, or private certificates.
+- [ ] No `build.args` in Compose holds credentials, token-embedded URLs, or secrets interpolated into build commands.
+- [ ] `build.context` is narrowly scoped; `.dockerignore` excludes `.env`, keys, tokens, dumps, caches, and unnecessary files.
+- [ ] `.gitignore` also excludes credential files; do not assume a newly added ignore rule erases committed history.
+- [ ] Secrets are supplied strictly via `build.secrets` or SSH mounts for required steps; `RUN` never prints or copies secrets into outputs.
+- [ ] Build scripts/package managers create no credential-bearing artifacts or logs; repo/token permissions follow least privilege.
+- [ ] Build secrets and runtime secrets are declared separately at their respective lifecycle stages.
+- [ ] Inspected `docker compose config`, `docker image inspect`, `docker history`, and reviewed layers/caches/provenance per risk profile.
+- [ ] CI/builder/registry restricts read access to build logs, images, caches, and artifacts to authorized principals.
+- [ ] Understand BuildKit caching when credentials rotate; never use tokens as cache-busting ARGs.
+- [ ] If real secret exposure occurs, revoke/rotate credentials and remediate copies per incident response procedures.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `ARG PRIVATE_TOKEN` không nên dùng để truyền token khi build, dù `ARG` không giống `ENV` runtime?
-2. Tại sao `COPY . .` rồi `RUN rm .env` vẫn có thể để lại dấu vết secret trong image?
-3. Nếu file `.env` có trong `.gitignore` nhưng không nằm trong `.dockerignore`, builder có thể nhìn thấy file không?
-4. Vì sao `build-token.txt` vẫn được Dockerfile đọc qua `RUN --mount=type=secret` khi file đó bị loại khỏi build context?
-5. `services.api.build.secrets` và `services.api.secrets` khác nhau ở thời điểm cấp quyền nào?
-6. Khi thay token trong secret file, vì sao một bước build có thể vẫn lấy từ cache?
-7. Nếu token đã được push vào registry image rồi xóa khỏi Dockerfile, vì sao vẫn cần rotate credential?
-8. Khi dùng private Git remote context, tại sao một secret mount bên trong `RUN` có thể đến quá muộn?
+1. Why shouldn't `ARG PRIVATE_TOKEN` pass build tokens even though `ARG` differs from runtime `ENV`?
+2. Why can `COPY . .` followed by `RUN rm .env` still leave secret traces in the image?
+3. If `.env` is in `.gitignore` but omitted from `.dockerignore`, can the builder see it?
+4. Why can `build-token.txt` still be read by `RUN --mount=type=secret` when excluded from the build context?
+5. At which stage do `services.api.build.secrets` and `services.api.secrets` differ in granting access?
+6. When changing a token inside a secret file, why might a build step still hit cache?
+7. If a token was pushed inside a registry image and later deleted from the Dockerfile, why must the credential still be rotated?
+8. When using a private Git remote context, why can a `RUN` secret mount arrive too late?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Docker Build — Build secrets](https://docs.docker.com/build/building/secrets/)
-- [Docker Build — Build variables: ARG và ENV](https://docs.docker.com/build/building/variables/)
-- [Docker Build — Build context và .dockerignore](https://docs.docker.com/build/concepts/context/)
+- [Docker Build — Build variables: ARG and ENV](https://docs.docker.com/build/building/variables/)
+- [Docker Build — Build context and .dockerignore](https://docs.docker.com/build/concepts/context/)
 - [Docker Compose — Build specification: secrets](https://docs.docker.com/reference/compose-file/build/#secrets)
 - [Docker Compose — Use secrets](https://docs.docker.com/compose/how-tos/use-secrets/)
 - [Docker Build — Build cache invalidation](https://docs.docker.com/build/cache/invalidation/)
@@ -620,4 +620,4 @@ Không tự chạy các lệnh xóa cache/volume trên builder chung khi chưa b
 - [Docker Build — Build attestations](https://docs.docker.com/build/metadata/attestations/)
 - [Docker CLI — docker image history](https://docs.docker.com/reference/cli/docker/image/history/)
 
-**Ghi nhớ:** Giữ bí mật **ngoài ARG/ENV**, **ngoài build context**, **ngoài layer/image/cache/artifact**, rồi chỉ cấp chúng cho bước cần sử dụng bằng **BuildKit secret hoặc SSH mount**. Đánh giá một lần build không chỉ ở việc container có chạy hay không, mà còn ở việc image và các artifact có an toàn để lưu trữ, chia sẻ và tái tạo hay không.
+**Key takeaway:** Keep secrets **out of `ARG`/`ENV`**, **out of the build context**, and **out of layers/images/caches/artifacts**, supplying them strictly to the step that needs them via **BuildKit secret or SSH mounts**. Judge a build not merely by whether its container starts, but by whether the image and its artifacts are safe to store, share, and reproduce.

@@ -1,25 +1,25 @@
-# Phạm vi bảo đảm thứ tự trong một partition
+# Scope of Ordering Guarantees Within a Single Partition
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka thường được dùng cho những luồng sự kiện mà thứ tự xử lý có ý nghĩa: đơn hàng được tạo trước khi thanh toán, tài khoản được mở trước khi thay đổi số dư, hoặc một thiết bị gửi các trạng thái theo thời gian. Để thiết kế đúng, cần hiểu chính xác Kafka bảo đảm thứ tự ở đâu và những lớp nào của ứng dụng có thể làm thứ tự đó thay đổi.
+Kafka is often used for event streams where processing order matters: an order must be created before payment, an account must be opened before balance changes, or a device reports status changes over time. To design correctly, you need to understand exactly where Kafka guarantees order and which application layers can alter that order.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích thứ tự record theo offset trong một partition và giới hạn của bảo đảm này.
-- Phân biệt thứ tự append, thứ tự gửi, timestamp và thứ tự nghiệp vụ.
-- Chọn message key để gom sự kiện của cùng một thực thể vào một partition.
-- Cấu hình producer để retry không làm đảo thứ tự trong các điều kiện Kafka hỗ trợ.
-- Giữ thứ tự khi consumer xử lý song song, retry, commit offset và trải qua rebalance.
-- Nhận diện các tình huống không có thứ tự toàn cục giữa nhiều partition.
+- Explain record ordering by offset within a partition and the limits of this guarantee.
+- Distinguish append order, send order, timestamps, and business order.
+- Select message keys to group events of the same entity into a single partition.
+- Configure producers so retries do not reorder records under conditions supported by Kafka.
+- Preserve order when consumers process concurrently, retry, commit offsets, and undergo rebalances.
+- Identify scenarios where no global ordering exists across multiple partitions.
 
-## 1. Kafka bảo đảm thứ tự ở phạm vi nào?
+## 1. Within What Scope Does Kafka Guarantee Ordering?
 
-### 1.1. Một partition là một log có thứ tự
+### 1.1. A Partition Is an Ordered Log
 
-Mỗi partition của Kafka là một log. Broker append record vào log và gán offset cho record. Offset xác định vị trí trong partition đó; record có offset nhỏ hơn đứng trước record có offset lớn hơn trong log.
+Each Kafka partition is a log. The broker appends records to the log and assigns each record an offset. The offset determines position within that partition; a record with a smaller offset precedes a record with a larger offset in the log.
 
-Ví dụ topic `orders` có hai partition:
+Example topic `orders` with two partitions:
 
 ```text
 Topic: orders
@@ -31,38 +31,38 @@ offset 2  OrderPaid(A)               offset 2  PaymentRequested(B)
 offset 3  OrderShipped(A)            offset 3  OrderCancelled(C)
 ```
 
-Kafka giữ thứ tự record trong từng partition. Consumer đọc partition 0 sẽ quan sát các record theo thứ tự offset 0, 1, 2, 3; consumer đọc partition 1 cũng quan sát thứ tự offset 0, 1, 2, 3 của partition đó.
+Kafka preserves record order within each partition. A consumer reading partition 0 observes records in offset order 0, 1, 2, 3; a consumer reading partition 1 likewise observes that partition's offset order 0, 1, 2, 3.
 
-### 1.2. Không có thứ tự tổng thể giữa các partition
+### 1.2. No Total Ordering Across Partitions
 
-Không có một offset toàn cục để so sánh record ở partition 0 với record ở partition 1. Kafka có thể phục vụ hai partition song song trên các broker khác nhau; consumer group cũng có thể phân công chúng cho các consumer khác nhau.
+There is no global offset to compare a record in partition 0 with a record in partition 1. Kafka can serve two partitions concurrently on different brokers; a consumer group can also assign them to different consumers.
 
-Ví dụ, record `OrderPaid(A)` ở partition 0 có thể được consumer xử lý trước `OrderCreated(B)` ở partition 1, dù hai record được producer tạo gần như cùng lúc. Đây không phải vi phạm thứ tự Kafka vì hai record thuộc hai log độc lập.
+For example, `OrderPaid(A)` in partition 0 may be processed by a consumer before `OrderCreated(B)` in partition 1, even if both records were produced at nearly the same time. This is not a Kafka ordering violation because the two records belong to two independent logs.
 
-| Phạm vi | Kafka bảo đảm điều gì? |
+| Scope | What Does Kafka Guarantee? |
 |---|---|
-| Một partition | Record được lưu và đọc theo thứ tự offset của partition |
-| Nhiều partition trong cùng topic | Không có thứ tự tổng thể mặc định giữa các partition |
-| Nhiều topic | Không có thứ tự tổng thể mặc định giữa các topic |
-| Nhiều cluster | Không có thứ tự chung được Kafka tự động duy trì |
+| Single partition | Records are stored and read in partition offset order |
+| Multiple partitions in the same topic | No default global ordering across partitions |
+| Multiple topics | No default global ordering across topics |
+| Multiple clusters | No shared ordering automatically maintained by Kafka |
 
-Vì vậy, khi yêu cầu nghiệp vụ nói “sự kiện phải đúng thứ tự”, cần hỏi rõ thứ tự của **đối tượng nào**. Nếu chỉ cần giữ thứ tự các thay đổi của một đơn hàng, một tài khoản hoặc một thiết bị, có thể dùng key để gom các sự kiện của đối tượng đó vào cùng partition. Nếu nghiệp vụ yêu cầu thứ tự toàn bộ hệ thống, cần một cơ chế điều phối hoặc một luồng tuần tự riêng; tăng số consumer không tạo ra thứ tự toàn cục.
+Therefore, when a business requirement states "events must be in order," ask precisely whose order—**which entity's** order—is required. If you only need to keep changes for a single order, account, or device in sequence, you can use a key to group that entity's events into the same partition. If the business requires system-wide ordering, a coordinator or a separate sequential stream is required; adding more consumers does not create global order.
 
-### 1.3. Offset là thứ tự log, không phải đồng hồ
+### 1.3. Offset Is Log Order, Not a Clock
 
-Offset tăng theo vị trí append trong một partition. Timestamp là một thông tin khác: nó có thể là CreateTime do producer gửi hoặc LogAppendTime do broker gán theo cấu hình.
+Offsets increase with append position within a partition. Timestamp is a separate attribute: it can be `CreateTime` sent by the producer or `LogAppendTime` assigned by the broker depending on configuration.
 
-Không nên sắp xếp record chỉ dựa vào timestamp rồi kết luận đó là thứ tự Kafka. Hai record có timestamp bằng nhau, timestamp từ các máy có thể lệch nhau, và một sự kiện cũ có thể được gửi đến muộn. Trong một partition, offset mới là căn cứ để xác định thứ tự log.
+Do not sort records solely by timestamp and conclude that is Kafka order. Two records can have identical timestamps, clocks across machines can drift, and an older event may arrive late. Within a partition, offset is the source of truth for log order.
 
-Offset cũng không phải số thứ tự liên tục mà ứng dụng luôn nhìn thấy. Transaction bị abort, control record, compaction và các quy tắc đọc như `read_committed` có thể khiến consumer quan sát các offset có khoảng cách. Khoảng cách đó không có nghĩa Kafka đã đảo thứ tự.
+Offsets are also not always contiguous sequence numbers observed by an application. Aborted transactions, control records, compaction, and read rules such as `read_committed` can cause consumers to observe gaps in offsets. Such gaps do not mean Kafka reordered records.
 
-## 2. Dùng key để giữ thứ tự theo thực thể
+## 2. Using Keys to Preserve Per-Entity Ordering
 
-### 2.1. Chọn key theo đối tượng cần tuần tự hóa
+### 2.1. Choosing Keys by the Entity Requiring Serialization
 
-Producer có thể gửi record với một key. Với partitioner mặc định trong các cấu hình thông thường, key được serialize thành bytes rồi dùng để chọn partition. Các record có cùng key thường được đưa về cùng partition khi topic giữ nguyên số partition và producer dùng cùng quy tắc phân vùng.
+A producer can send a record with a key. With the default partitioner in typical configurations, the key is serialized into bytes and used to choose a partition. Records with the same key are generally routed to the same partition while the topic keeps the same partition count and producers use the same partitioning rules.
 
-Ví dụ với topic `orders`:
+Example with the `orders` topic:
 
 ```text
 key = orderId
@@ -77,70 +77,70 @@ PaymentRequested(ORD-202)   -> partition 0
 OrderCancelled(ORD-202)     -> partition 0
 ```
 
-Các sự kiện của cùng đơn hàng được append vào cùng một log. Các đơn hàng khác nhau vẫn có thể được xử lý song song ở những partition khác nhau.
+Events for the same order are appended to the same log. Different orders can still be processed concurrently on different partitions.
 
-Một số lựa chọn key thường gặp:
+Common key choices:
 
-| Luồng dữ liệu | Key phù hợp khi cần thứ tự theo | Điều cần cân nhắc |
+| Data Stream | Suitable Key When Ordering Needed By | Considerations |
 |---|---|---|
-| `orders` | `orderId` | Một đơn hàng có thể phát sinh nhiều sự kiện |
-| `account-transactions` | `accountId` | Mọi thay đổi số dư của tài khoản cần được tuần tự hóa |
-| `inventory-events` | `sku` hoặc `warehouseId + sku` | Chọn đúng phạm vi tồn kho cần cập nhật tuần tự |
-| `device-telemetry` | `deviceId` | Một thiết bị có thứ tự riêng; tránh một key quá nóng |
-| `customer-events` | `customerId` | Chỉ gom theo khách hàng nếu nghiệp vụ thật sự cần thứ tự đó |
+| `orders` | `orderId` | A single order can emit multiple events |
+| `account-transactions` | `accountId` | All balance changes for an account must be serialized |
+| `inventory-events` | `sku` or `warehouseId + sku` | Choose the exact inventory scope requiring sequential updates |
+| `device-telemetry` | `deviceId` | Each device has its own sequence; avoid an overly hot key |
+| `customer-events` | `customerId` | Group by customer only if the business truly requires that order |
 
-Key nên đại diện cho đơn vị cần xử lý tuần tự, không chỉ là trường dễ lấy nhất trong payload. Ví dụ, nếu tồn kho được quản lý theo từng kho và SKU, dùng riêng `sku` có thể gom mọi kho vào một partition; dùng tổ hợp `warehouseId` và `sku` có thể phù hợp hơn nếu mỗi kho có trạng thái độc lập.
+The key should represent the unit requiring sequential processing, not simply the easiest field to grab from the payload. For instance, if inventory is tracked per warehouse and SKU, using `sku` alone groups all warehouses into one partition; combining `warehouseId` and `sku` may fit better if each warehouse has independent state.
 
-### 2.2. Key không phải một khóa toàn cục của Kafka
+### 2.2. A Key Is Not a Global Kafka Lock
 
-Kafka không hiểu ngữ nghĩa của key. Kafka chỉ nhận bytes do serializer tạo ra và áp dụng partitioner. Nếu hai producer serialize cùng một ID thành bytes khác nhau, dùng partitioner khác nhau hoặc chọn partition tường minh khác nhau, record có thể không vào cùng partition.
+Kafka does not understand key semantics. Kafka only receives bytes produced by the serializer and applies the partitioner. If two producers serialize the same ID into different bytes, use different partitioners, or explicitly select different partitions, records may not land in the same partition.
 
-Các trường hợp cần kiểm tra:
+Things to verify:
 
-- Key có thực sự được đặt trên mọi record liên quan không?
-- Các producer có cùng cách serialize key không?
-- Producer có dùng cùng partitioner và cấu hình phân vùng không?
-- Có nơi nào chỉ định partition trực tiếp, bỏ qua kết quả partitioner không?
-- Topic có thay đổi số partition trong thời gian vận hành không?
+- Is the key actually set on every related record?
+- Do producers serialize the key in the same way?
+- Do producers use the same partitioner and partitioning configuration?
+- Does any code specify the partition directly, bypassing the partitioner result?
+- Does the topic change its partition count during operation?
 
-Nếu key là `null`, producer không có định danh để gom theo thực thể. Partitioner có thể phân phối record theo chiến lược khác, chẳng hạn sticky partitioning để tận dụng batching. Không nên dựa vào việc các record không có key sẽ tình cờ vào cùng partition để bảo đảm thứ tự nghiệp vụ.
+If the key is `null`, the producer has no identifier to group by entity. The partitioner may distribute records using another strategy, such as sticky partitioning to leverage batching. Do not rely on keyless records accidentally landing in the same partition to guarantee business ordering.
 
-### 2.3. Thay đổi số partition có thể thay đổi vị trí của key
+### 2.3. Changing the Partition Count Can Change a Key's Partition
 
-Với partitioner mặc định dựa trên hash của key và số partition, việc tăng số partition có thể làm một key được ánh xạ sang partition khác. Các sự kiện cũ của một đơn hàng có thể nằm ở partition cũ trong khi sự kiện mới đi vào partition mới.
+With the default partitioner based on key hash and partition count, increasing the partition count can map a key to a different partition. Older events for an order may reside in the old partition while new events go to the new partition.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Trước khi tăng partition:
-  hash(orderId) -> partition 1 trong 3 partition
+Before increasing partitions:
+  hash(orderId) -> partition 1 of 3 partitions
   OrderCreated -> P1
   OrderPaid    -> P1
 
-Sau khi tăng partition:
-  hash(orderId) -> partition 4 trong 6 partition
+After increasing partitions:
+  hash(orderId) -> partition 4 of 6 partitions
   OrderShipped -> P4
 ```
 
-Consumer không có một thứ tự offset chung để ghép `P1` với `P4`. Vì vậy, tăng partition là một thay đổi topology có thể ảnh hưởng đến ordering theo key. Trước khi mở rộng topic, hãy xác định yêu cầu thứ tự, cách partitioner ánh xạ key và chiến lược chuyển đổi dữ liệu.
+Consumers have no shared offset sequence to merge `P1` with `P4`. Thus, increasing partitions is a topology change that can affect key-based ordering. Before expanding a topic, determine ordering requirements, how the partitioner maps keys, and the data transition strategy.
 
-Nếu cần giữ mapping ổn định lâu dài, có thể cân nhắc partitioner tùy chỉnh, topic/version mới hoặc một quy trình chuyển đổi có kiểm soát. Mỗi cách đều cần được thiết kế và kiểm thử; không nên mặc định rằng partition assignment của key sẽ bất biến sau mọi thay đổi.
+If long-term stable mapping is needed, consider a custom partitioner, a new topic/version, or a controlled migration process. Each approach requires design and testing; do not assume key partition assignment remains invariant across all changes.
 
-### 2.4. Hot key và giới hạn song song
+### 2.4. Hot Keys and Parallelism Limits
 
-Gom mọi sự kiện của một thực thể vào một partition giúp giữ thứ tự, nhưng cũng giới hạn khả năng xử lý song song của thực thể đó. Một key có lưu lượng rất lớn có thể tạo **hot partition** trong khi các partition khác còn nhàn rỗi.
+Grouping all events of an entity into a single partition preserves order, but it also limits parallel processing for that entity. A key with very high traffic can create a **hot partition** while other partitions sit idle.
 
-Ví dụ, nếu mọi giao dịch của một tài khoản trung tâm đều dùng cùng `accountId`, các sự kiện đó phải đi qua một partition để giữ thứ tự. Thêm consumer hoặc tăng số partition không làm cho cùng key được xử lý song song mà vẫn giữ nguyên một chuỗi thứ tự duy nhất.
+For example, if all transactions for a central account use the same `accountId`, those events must pass through one partition to preserve order. Adding consumers or increasing partitions does not enable the same key to be processed in parallel while keeping a single strict sequence.
 
-Đây là một quyết định nghiệp vụ và kiến trúc: giữ thứ tự theo thực thể hay phân tán tải bằng cách chia nhỏ thực thể. Chỉ chia key thành nhiều phần khi nghiệp vụ cho phép các phần đó độc lập; nếu phải hợp nhất lại, cần có quy tắc đồng bộ rõ ràng.
+This is a business and architectural decision: preserve per-entity order or spread load by splitting the entity. Only split a key into multiple shards when the business allows those shards to be independent; if they must be merged back together, clear synchronization rules are required.
 
-## 3. Giữ thứ tự ở phía producer
+## 3. Preserving Order on the Producer Side
 
-Kafka chỉ có thể giữ thứ tự của những record được append vào partition. Producer phải gửi chúng theo đúng thứ tự mong muốn và xử lý retry đúng cách.
+Kafka can only preserve the order of records appended to a partition. The producer must send them in the desired order and handle retries properly.
 
-### 3.1. Gửi các sự kiện liên quan về cùng partition
+### 3.1. Sending Related Events to the Same Partition
 
-Ví dụ producer dùng `orderId` làm key:
+Example producer using `orderId` as the key:
 
 ```java
 ProducerRecord<String, String> created = new ProducerRecord<>(
@@ -155,17 +155,17 @@ producer.send(created);
 producer.send(paid);
 ```
 
-Hai record có cùng key nên partitioner mặc định thường chọn cùng partition nếu topology và cấu hình không đổi. Khi đó thứ tự append của chúng trong partition sẽ là căn cứ để consumer đọc.
+Both records share the same key, so the default partitioner typically selects the same partition as long as topology and configuration remain unchanged. Their append order in that partition then becomes the basis for consumer reads.
 
-Tuy nhiên, hai lệnh `send()` không đồng nghĩa ứng dụng đã nhận xác nhận ghi thành công theo thứ tự. `send()` là bất đồng bộ; kết quả được thông báo qua callback hoặc khi ứng dụng chờ `Future`. Nếu ứng dụng cần biết một sự kiện đã được broker chấp nhận trước khi phát sinh sự kiện tiếp theo, cần điều khiển luồng gửi và xác nhận một cách rõ ràng.
+However, two `send()` calls do not mean the application has received write acknowledgments in order. `send()` is asynchronous; results are reported via callbacks or when waiting on a `Future`. If the application needs to know an event was accepted by the broker before generating the next event, it must explicitly control send flow and acknowledgments.
 
-### 3.2. Retry và nhiều request đang bay
+### 3.2. Retries and Multiple In-Flight Requests
 
-Producer có thể gửi nhiều batch request mà chưa chờ tất cả phản hồi. Nếu một request thất bại tạm thời và được retry trong khi request sau đã thành công, một số cấu hình producer có thể làm record đến sau được append trước record được retry.
+A producer can send multiple batch requests without waiting for every response. If one request fails transiently and is retried while a subsequent request succeeds, certain producer configurations can cause the later record to be appended before the retried record.
 
-Kafka producer hỗ trợ idempotence để xử lý retry an toàn hơn và duy trì thứ tự trong các điều kiện cấu hình được hỗ trợ. Khi cần ordering, nên bật rõ `enable.idempotence=true` và bảo đảm các cấu hình liên quan tương thích. Với producer idempotent, `acks` phải là `all`, retry phải được bật và `max.in.flight.requests.per.connection` không vượt quá 5. Hãy kiểm tra tài liệu phiên bản Kafka client đang dùng vì cấu hình mặc định và cách xác thực cấu hình có thể khác nhau giữa các phiên bản.
+Kafka producers support idempotence to handle retries more safely and maintain ordering under supported configuration conditions. When ordering is needed, explicitly enable `enable.idempotence=true` and ensure related settings are compatible. With an idempotent producer, `acks` must be `all`, retries must be enabled, and `max.in.flight.requests.per.connection` must not exceed 5. Check the documentation for your Kafka client version, as defaults and configuration validation can differ across versions.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```java
 Properties props = new Properties();
@@ -179,34 +179,34 @@ props.put("retries", Integer.toString(Integer.MAX_VALUE));
 props.put("max.in.flight.requests.per.connection", "5");
 ```
 
-Idempotence giúp producer tránh tạo bản ghi trùng do retry trong phạm vi phiên producer và các bảo đảm Kafka hỗ trợ. Nó không tự biến mọi lần publish từ nhiều ứng dụng thành một chuỗi nghiệp vụ duy nhất, cũng không loại bỏ duplicate do ứng dụng chủ động gửi lại cùng một event như một lần gửi mới.
+Idempotence helps the producer avoid duplicate records caused by retries within a producer session and under Kafka's supported guarantees. It does not automatically merge publishes from multiple applications into a single business sequence, nor does it eliminate duplicates when an application actively re-sends the same event as a new send.
 
-Nếu tắt idempotence, cần đặc biệt cẩn thận với retry và nhiều request in-flight. Khi retry được bật và `max.in.flight.requests.per.connection` lớn hơn 1, lỗi request có thể dẫn đến record bị đảo thứ tự. Đặt tối đa một request in-flight có thể tránh dạng đảo thứ tự này nhưng làm giảm thông lượng; bật idempotence thường là lựa chọn phù hợp hơn khi cần retry và ordering.
+If idempotence is disabled, be especially careful with retries and multiple in-flight requests. When retries are enabled and `max.in.flight.requests.per.connection` is greater than 1, request failures can lead to reordered records. Setting at most one in-flight request avoids this type of reordering at the cost of lower throughput; enabling idempotence is usually the better choice when both retries and ordering are required.
 
-### 3.3. Nhiều thread hoặc nhiều producer cùng phát một key
+### 3.3. Multiple Threads or Producers Publishing the Same Key
 
-Một producer Java có thể được nhiều thread sử dụng, nhưng điều đó không tạo ra một thứ tự nghiệp vụ rõ ràng giữa hai thread đang chạy đồng thời. Nếu thread A và thread B cùng gửi sự kiện cho `ORD-101`, thứ tự các lời gọi cạnh tranh có thể phụ thuộc lịch thực thi và thời điểm chúng đưa record vào producer.
+A single Java producer can be shared across multiple threads, yet that does not establish a clear business order between two concurrent threads. If thread A and thread B both send events for `ORD-101`, the order of competing calls can depend on thread scheduling and when each thread hands the record to the producer.
 
-Ngay cả khi mọi record có cùng key và vào cùng partition, Kafka chỉ ghi nhận thứ tự broker append được. Kafka không biết `OrderCreated` phải đứng trước `OrderPaid` dựa trên ý nghĩa của event type.
+Even when all records share the same key and land in the same partition, Kafka only records the order in which the broker appends them. Kafka does not know that `OrderCreated` must precede `OrderPaid` based on event type meaning.
 
-Nếu nhiều process hoặc nhiều producer cùng phát sự kiện cho một thực thể, hãy tạo một điểm điều phối thứ tự ở tầng ứng dụng. Một số cách thường dùng:
+If multiple processes or producers emit events for the same entity, establish an ordering coordination point at the application layer. Common approaches:
 
-- Một service sở hữu việc phát event cho từng aggregate.
-- Transactional outbox ghi event cùng transaction với thay đổi dữ liệu, sau đó publisher đọc theo sequence của aggregate.
-- Gắn `aggregateVersion` hoặc sequence tăng dần vào event để consumer kiểm tra thứ tự.
-- Dùng một hàng đợi/actor theo key để tuần tự hóa các thao tác gửi cùng thực thể.
+- A single service owns event publishing for each aggregate.
+- Transactional outbox writes events in the same transaction as data changes, and a publisher reads them in aggregate sequence order.
+- Attach an incrementing `aggregateVersion` or sequence to events so consumers can verify order.
+- Use a per-key queue/actor to serialize send operations for the same entity.
 
-Không nên dựa vào timestamp của máy producer để giải quyết race condition giữa nhiều nguồn phát.
+Do not rely on producer machine timestamps to resolve race conditions across multiple producers.
 
-## 4. Giữ thứ tự ở phía consumer
+## 4. Preserving Order on the Consumer Side
 
-Ngay cả khi record được lưu đúng thứ tự trong partition, consumer vẫn có thể làm các tác vụ nghiệp vụ hoàn tất sai thứ tự nếu ứng dụng xử lý song song không có kiểm soát.
+Even when records are stored in proper order within a partition, a consumer can still complete business tasks out of order if the application processes concurrently without coordination.
 
-### 4.1. Consumer group phân công partition
+### 4.1. Consumer Group Partition Assignment
 
-Trong cùng một consumer group, tại một thời điểm một partition được gán cho tối đa một consumer member. Một consumer có thể nhận nhiều partition; nhiều consumer trong group có thể xử lý các partition khác nhau song song.
+Within a single consumer group, a partition is assigned to at most one consumer member at a time. One consumer can receive multiple partitions; multiple consumers in the group can process different partitions in parallel.
 
-Ví dụ topic có bốn partition và group có hai consumer:
+Example topic with four partitions and a group of two consumers:
 
 ```text
 Topic: orders
@@ -217,13 +217,13 @@ P2 -----> Consumer B
 P3 -----> Consumer B
 ```
 
-Consumer A có thể đọc tuần tự P0 và P1; Consumer B có thể đọc tuần tự P2 và P3. Không có thứ tự tổng thể giữa P0 và P2. Nếu một partition được chuyển sang consumer khác trong rebalance, ownership thay đổi nhưng log offset của partition vẫn là căn cứ thứ tự.
+Consumer A can read P0 and P1 sequentially; Consumer B can read P2 and P3 sequentially. There is no total ordering between P0 and P2. If a partition moves to another consumer during a rebalance, ownership changes, but the partition's log offset remains the source of order.
 
-Tăng số consumer chỉ tăng song song đến giới hạn số partition được gán. Một group có nhiều consumer hơn số partition sẽ có consumer không được gán partition. Điều đó không làm một partition được nhiều consumer cùng xử lý song song trong group.
+Adding more consumers only scales parallelism up to the number of assigned partitions. A group with more consumers than partitions will leave excess consumers unassigned. That does not allow multiple consumers in the same group to process a single partition concurrently.
 
-### 4.2. `poll()` có thứ tự nhưng worker pool có thể làm đảo thứ tự hoàn tất
+### 4.2. `poll()` Is Ordered, but Worker Pools Can Reorder Completion
 
-Kafka consumer trả record theo partition và offset. Nhưng nếu ứng dụng gửi từng record vào một thread pool chung, record sau có thể hoàn thành trước record trước:
+A Kafka consumer returns records ordered by partition and offset. However, if the application dispatches each record into a shared thread pool, a later record can finish before an earlier one:
 
 ```text
 Consumer poll:
@@ -232,84 +232,84 @@ Consumer poll:
   P0 offset 12: OrderPaid
 
 Worker pool:
-  offset 10 -> xử lý chậm  -> hoàn tất sau cùng
-  offset 11 -> xử lý nhanh -> hoàn tất trước
-  offset 12 -> xử lý nhanh -> hoàn tất thứ hai
+  offset 10 -> slow processing -> finishes last
+  offset 11 -> fast processing -> finishes first
+  offset 12 -> fast processing -> finishes second
 ```
 
-Log vẫn đúng thứ tự 10, 11, 12, nhưng side effect ở database hoặc service ngoài có thể xảy ra theo thứ tự 11, 12, 10. Đây là lỗi ở tầng xử lý ứng dụng, không phải lỗi ordering của Kafka.
+The log remains in order 10, 11, 12, yet side effects in the database or external services may occur in order 11, 12, 10. This is a bug in the application's processing layer, not a Kafka ordering bug.
 
-Các lựa chọn triển khai:
+Implementation options:
 
-- Xử lý tuần tự từng record trong consumer thread khi thông lượng cho phép.
-- Dùng một hàng đợi/worker tuần tự riêng cho mỗi partition.
-- Dùng executor theo key để các event cùng thực thể chạy tuần tự, còn key khác chạy song song.
-- Nếu xử lý bất đồng bộ, theo dõi offset hoàn tất theo từng partition và chỉ commit đến vị trí liên tục cao nhất đã xử lý xong.
+- Process records sequentially on the consumer thread when throughput permits.
+- Use a dedicated sequential queue/worker per partition.
+- Use a key-partitioned executor so events for the same entity run sequentially while different keys run in parallel.
+- If processing asynchronously, track completed offsets per partition and commit only up to the highest contiguous completed position.
 
-### 4.3. Commit offset sau khi xử lý
+### 4.3. Commit Offsets After Processing
 
-Commit offset là ghi nhận tiến độ đọc của consumer group. Thông thường, consumer commit **offset kế tiếp cần đọc**. Nếu ứng dụng commit offset 12 trong khi record ở offset 11 vẫn chưa xử lý xong, khi khởi động lại consumer có thể tiếp tục từ 12 và bỏ qua công việc chưa hoàn tất ở 11.
+Committing an offset records the reading progress of the consumer group. Typically, consumers commit **the next offset to read**. If the application commits offset 12 while the record at offset 11 has not finished processing, upon restart the consumer may resume from 12 and skip the incomplete work at 11.
 
-Khi xử lý tuần tự, cách đơn giản là chỉ commit sau khi record đã được xử lý thành công. Khi xử lý song song, phải theo dõi trạng thái hoàn tất riêng cho từng partition và chỉ commit qua một dãy offset liên tục đã hoàn thành.
+When processing sequentially, the simple rule is to commit only after the record has been successfully processed. When processing concurrently, you must track completion status per partition and commit only through a contiguous sequence of completed offsets.
 
-Ví dụ:
+Example:
 
 ```text
-Partition 0 đã nhận:       10   11   12   13
-Đã xử lý xong:             OK   --   OK   OK
+Partition 0 received:       10   11   12   13
+Completed processing:       OK   --   OK   OK
 
-Offset 11 chưa xong, nên commit không được vượt qua 11.
-Các offset 12 và 13 hoàn tất trước không làm cho offset 11 tự hoàn tất.
+Offset 11 is not done yet, so commit must not pass 11.
+Offsets 12 and 13 finishing early do not mark offset 11 as complete.
 ```
 
-Quy tắc này giúp tránh bỏ qua record chưa xử lý. Nếu consumer crash sau khi thực hiện side effect nhưng trước khi commit, record có thể được đọc lại; vì vậy side effect vẫn cần idempotent hoặc được phối hợp transaction phù hợp.
+This rule prevents skipping unprocessed records. If a consumer crashes after executing side effects but before committing, records may be read again; therefore, side effects still require idempotency or appropriate transactional coordination.
 
-### 4.4. Retry có thể chặn hoặc làm thay đổi thứ tự xử lý
+### 4.4. Retries Can Block or Reorder Processing
 
-Giả sử offset 20 bị lỗi tạm thời, còn offset 21 và 22 đã sẵn sàng. Nếu ứng dụng đưa offset 20 sang một retry topic với thời gian chờ dài rồi tiếp tục xử lý partition gốc, offset 21 và 22 có thể được xử lý trước offset 20.
+Suppose offset 20 encounters a transient error, while offsets 21 and 22 are ready. If the application moves offset 20 to a retry topic with a long delay and continues processing the main partition, offsets 21 and 22 may be processed before offset 20.
 
-Có hai chiến lược phổ biến:
+There are two common strategies:
 
-| Chiến lược | Cách hoạt động | Tác động đến ordering |
+| Strategy | How It Works | Impact on Ordering |
 |---|---|---|
-| Blocking retry | Tạm dừng partition hoặc không xử lý record tiếp theo cho đến khi record lỗi thành công hoặc có quyết định cuối cùng | Giữ chuỗi xử lý nhưng có thể làm giảm throughput của partition |
-| Retry topic / delayed retry | Chuyển record lỗi sang luồng retry và tiếp tục đọc partition gốc | Record sau có thể vượt qua record đang retry |
+| Blocking retry | Pause the partition or do not process subsequent records until the failing record succeeds or reaches a final decision | Preserves processing sequence, but can reduce partition throughput |
+| Retry topic / delayed retry | Route the failed record to a retry flow and continue reading the main partition | Subsequent records can overtake the record being retried |
 
-Nếu thứ tự tuyệt đối theo aggregate là bắt buộc, blocking retry hoặc cơ chế retry theo key có thể phù hợp hơn. Nếu chấp nhận event đến sau được xử lý trước, retry topic có thể tăng khả năng tiếp tục xử lý nhưng consumer phải xử lý version, trạng thái chờ hoặc bù trừ nghiệp vụ.
+If strict per-aggregate ordering is mandatory, blocking retries or per-key retry mechanisms may be more suitable. If allowing later events to be processed ahead of failed ones is acceptable, retry topics can keep processing moving, but the consumer must handle versioning, waiting states, or business compensation.
 
-Dead-letter topic (DLT/DLQ) cũng là một quyết định nghiệp vụ: chuyển record lỗi sang DLT và tiếp tục có nghĩa là luồng chính đã bỏ qua record đó. Cần có quy trình sửa lỗi và replay để khôi phục chuỗi sự kiện khi record lỗi được xử lý lại.
+A dead-letter topic (DLT/DLQ) is also a business decision: moving a failed record to a DLT and continuing means the main stream has skipped that record. You need a remediation and replay process to restore the event sequence once the failing record is fixed.
 
-### 4.5. Rebalance và xử lý đang dang dở
+### 4.5. Rebalances and In-Flight Processing
 
-Consumer group có thể rebalance khi consumer gia nhập, rời đi, timeout hoặc khi topology thay đổi. Partition được thu hồi từ member cũ và giao cho member mới. Nếu ứng dụng còn xử lý bất đồng bộ record thuộc partition vừa bị thu hồi, side effect có thể tiếp tục chạy trong lúc member mới bắt đầu đọc lại từ offset đã commit.
+A consumer group can rebalance when consumers join, leave, time out, or when topology changes. Partitions are revoked from old members and assigned to new members. If an application is still asynchronously processing records from a newly revoked partition, side effects may continue running while the new member starts reading again from the committed offset.
 
-Để xử lý đúng:
+To handle this properly:
 
-- Theo dõi callback revoke/assign partition và dừng nhận việc mới từ partition bị thu hồi.
-- Hoàn tất hoặc hủy có kiểm soát các tác vụ đang chạy trước khi mất quyền sở hữu.
-- Commit offset đã xử lý an toàn trước khi partition được giao đi, theo chính sách commit của ứng dụng.
-- Đảm bảo side effect idempotent vì record có thể được phát lại sau rebalance hoặc crash.
-- Dùng cooperative rebalancing hoặc static membership khi phù hợp với topology, đồng thời vẫn thiết kế cho trường hợp partition chuyển owner.
+- Listen to partition revoke/assign callbacks and stop accepting new work for revoked partitions.
+- Complete or cleanly cancel in-flight tasks before losing ownership.
+- Safely commit processed offsets before partitions are handed over, according to the application's commit policy.
+- Ensure side effects are idempotent because records may be replayed after a rebalance or crash.
+- Use cooperative rebalancing or static membership when suitable for the topology, while still designing for partition ownership changes.
 
-Không nên coi rebalance là một sự kiện hiếm có thể bỏ qua; nó là một phần bình thường của vòng đời consumer group.
+Do not treat rebalances as rare edge cases to ignore; they are a normal part of the consumer group lifecycle.
 
-## 5. Timestamp, thứ tự nhân quả và thứ tự nghiệp vụ
+## 5. Timestamps, Causality, and Business Order
 
-### 5.1. Thứ tự append không đồng nghĩa thứ tự sự kiện xảy ra
+### 5.1. Append Order Does Not Equal Occurrence Order
 
-Kafka giữ thứ tự record được append vào partition. Nó không tự xác định sự kiện nào xảy ra trước trong thế giới nghiệp vụ.
+Kafka preserves the order records are appended to a partition. It does not determine which event occurred first in the business world.
 
-Ví dụ:
+For example:
 
-- Service A ghi `OrderCreated` vào database lúc 10:00 nhưng publisher bị chậm.
-- Service B phát `PaymentReceived` lúc 10:01.
-- Do hai producer độc lập, `PaymentReceived` có thể được append trước `OrderCreated` nếu cả hai cùng gửi vào một partition theo thứ tự đến broker.
+- Service A writes `OrderCreated` to its database at 10:00, but its publisher is delayed.
+- Service B emits `PaymentReceived` at 10:01.
+- Due to two independent producers, `PaymentReceived` may be appended before `OrderCreated` if both are sent to a partition in broker arrival order.
 
-Kafka sẽ giữ đúng thứ tự append mà broker nhận được. Nếu nghiệp vụ cần thứ tự theo transaction hoặc aggregate, producer phải cung cấp thứ tự đó bằng cơ chế domain như outbox, aggregate version hoặc một publisher có điều phối.
+Kafka preserves the append order the broker received. If business logic needs transaction or aggregate order, the producer must supply that order using domain mechanisms such as an outbox, aggregate version, or coordinated publisher.
 
-### 5.2. Dùng sequence/version để phát hiện sự kiện sai thứ tự
+### 5.2. Using Sequence/Version to Detect Out-of-Order Events
 
-Một event có thể mang `aggregateVersion` hoặc `sequenceNumber` do ứng dụng cấp:
+An event can carry an application-assigned `aggregateVersion` or `sequenceNumber`:
 
 ```json
 {
@@ -321,48 +321,48 @@ Một event có thể mang `aggregateVersion` hoặc `sequenceNumber` do ứng d
 }
 ```
 
-Consumer có thể so sánh version với trạng thái đã xử lý:
+The consumer can compare the version against processed state:
 
-- Version bằng version hiện tại cộng một: có thể áp dụng tiếp.
-- Version nhỏ hơn hoặc bằng version đã xử lý: có thể là duplicate hoặc event cũ; xử lý theo chính sách dedup.
-- Version lớn hơn version mong đợi: có thể thiếu event trước; chờ, retry, lấy snapshot hoặc phát cảnh báo.
+- Version equals current version plus one: can apply next.
+- Version is less than or equal to processed version: may be a duplicate or stale event; handle per deduplication policy.
+- Version is greater than expected version: an earlier event may be missing; wait, retry, fetch a snapshot, or raise an alert.
 
-Version không thay thế offset. Version diễn tả thứ tự nghiệp vụ của aggregate; offset diễn tả vị trí trong log Kafka. Hai giá trị có thể hữu ích cùng lúc để điều tra lỗi.
+Version does not replace offset. Version describes the aggregate's business order; offset describes position in the Kafka log. Both values can be helpful simultaneously when investigating errors.
 
-### 5.3. Event-time processing
+### 5.3. Event-Time Processing
 
-Một số bài toán phân tích cần xử lý theo thời điểm sự kiện xảy ra thay vì thứ tự record đến. Ví dụ tính tổng số giao dịch theo phút hoặc đo nhiệt độ theo thời điểm cảm biến ghi nhận.
+Some analytics workloads need to process according to when events occurred rather than record arrival order—for example, computing total transactions per minute or measuring temperature at sensor recording time.
 
-Đây là bài toán event time. Hệ thống xử lý stream có thể dùng timestamp extractor, window và watermark để chấp nhận sự kiện đến trễ trong một khoảng thời gian. Watermark là ước lượng tiến độ event time; nó không làm thay đổi thứ tự offset trong Kafka partition.
+This is an event-time problem. Stream processing systems can use timestamp extractors, windows, and watermarks to tolerate late-arriving events within a grace period. A watermark is an estimate of event-time progress; it does not change offset order in a Kafka partition.
 
-Nếu ứng dụng cần sắp xếp event theo thời gian, hãy xác định giới hạn chờ sự kiện đến muộn và cách xử lý dữ liệu đến sau watermark. Không thể yêu cầu Kafka tự sắp xếp lại toàn bộ record theo timestamp trên nhiều partition.
+If an application needs to sort events by time, define a bound for waiting on late events and how to handle data arriving after the watermark. You cannot ask Kafka to automatically re-sort all records by timestamp across multiple partitions.
 
-## 6. Transactions và giới hạn của ordering
+## 6. Transactions and Ordering Limits
 
-Kafka transactions hỗ trợ ghi nhiều record một cách nguyên tử trong Kafka và phối hợp commit offset khi thực hiện luồng consume-transform-produce. Consumer đặt `isolation.level=read_committed` chỉ đọc các record thuộc transaction đã commit, bỏ qua dữ liệu transaction bị abort.
+Kafka transactions support writing multiple records atomically within Kafka and coordinating offset commits in consume-transform-produce pipelines. Consumers configured with `isolation.level=read_committed` read only records from committed transactions, skipping aborted transaction data.
 
-Transactions giúp tránh để consumer tiếp theo nhìn thấy một phần output chưa hoàn chỉnh của một transaction. Tuy nhiên:
+Transactions prevent downstream consumers from seeing partial output of an incomplete transaction. However:
 
-- Transaction không tạo thứ tự tổng thể giữa nhiều partition.
-- Transaction không tự bảo đảm side effect trong database hoặc HTTP service bên ngoài được commit cùng Kafka.
-- Consumer vẫn có thể xử lý song song sai thứ tự sau khi đọc record.
-- Ứng dụng vẫn cần quản lý retry, rebalance, timeout transaction và idempotency ở ranh giới hệ thống ngoài Kafka.
+- Transactions do not create total ordering across multiple partitions.
+- Transactions do not automatically commit side effects in external databases or HTTP services alongside Kafka.
+- Consumers can still process records concurrently out of order after reading them.
+- Applications must still manage retries, rebalances, transaction timeouts, and idempotency at external system boundaries.
 
-Nếu dùng transaction để đọc từ một topic rồi ghi sang topic khác, hãy thiết kế key và partition đích sao cho các record cần thứ tự được ghi vào cùng partition đích. Transactional atomicity và per-partition ordering giải quyết hai vấn đề khác nhau.
+If using transactions to read from one topic and write to another, design keys and target partitions so records needing order are written to the same target partition. Transactional atomicity and per-partition ordering solve two different problems.
 
-## 7. Ví dụ thiết kế luồng đơn hàng có ordering
+## 7. Example Design of an Ordered Order Stream
 
-Giả sử một đơn hàng có chuỗi trạng thái:
+Suppose an order has the state sequence:
 
 ```text
 OrderCreated -> PaymentRequested -> OrderPaid -> OrderShipped
 ```
 
-Yêu cầu là mọi sự kiện của cùng `orderId` phải được xử lý theo thứ tự, trong khi nhiều đơn hàng khác nhau có thể xử lý song song.
+The requirement is that all events for the same `orderId` must be processed in order, while different orders can be processed in parallel.
 
 ### 7.1. Producer
 
-Producer dùng `orderId` làm key, bật idempotence và tránh nhiều publisher cạnh tranh phát event cho cùng một aggregate mà không có sequence/coordination.
+The producer uses `orderId` as the key, enables idempotence, and avoids multiple competing publishers emitting events for the same aggregate without sequence/coordination.
 
 ```java
 Properties props = new Properties();
@@ -390,11 +390,11 @@ producer.flush();
 producer.close();
 ```
 
-Ví dụ minh họa cấu hình và key. Trong hệ thống thật, các event nên được tạo từ thay đổi domain có thứ tự, có `eventId` ổn định, version tăng dần và cơ chế publish đáng tin cậy như transactional outbox nếu database là nguồn sự thật.
+This example illustrates configuration and keys. In a production system, events should be generated from ordered domain changes with stable `eventId`s, incrementing versions, and a reliable publishing mechanism such as a transactional outbox when a database is the source of truth.
 
-### 7.2. Consumer xử lý tuần tự
+### 7.2. Sequential Consumer
 
-Consumer đơn giản có thể xử lý trực tiếp trong vòng lặp poll để giữ thứ tự của từng partition:
+A simple consumer can process directly inside the poll loop to preserve per-partition ordering:
 
 ```java
 while (running) {
@@ -403,9 +403,9 @@ while (running) {
     for (ConsumerRecord<String, String> record : records) {
         try {
             processBusinessEvent(record.key(), record.value());
-            // Commit sau khi xử lý thành công theo chính sách của ứng dụng.
+            // Commit after successful processing according to the application's policy.
         } catch (RetryableException ex) {
-            // Dừng/giữ partition theo chiến lược retry để record sau không vượt qua.
+            // Pause/hold the partition per the retry strategy so later records do not overtake.
             throw ex;
         }
     }
@@ -414,13 +414,13 @@ while (running) {
 }
 ```
 
-Đây là đoạn mã minh họa luồng điều khiển; phần xử lý exception, pause/resume, shutdown và commit offset cần được hoàn thiện theo ứng dụng. Nếu dùng `commitSync()` sau toàn bộ batch, chỉ nên gọi khi mọi record trước vị trí commit đã xử lý thành công. Không commit vượt qua record còn dang dở.
+This snippet illustrates control flow; exception handling, pause/resume, shutdown, and offset commits must be completed for the application. If calling `commitSync()` after an entire batch, invoke it only when every record before the commit position has succeeded. Never commit past an incomplete record.
 
-Khi cần thông lượng cao hơn, có thể chạy nhiều partition song song nhưng vẫn giữ một hàng đợi tuần tự cho mỗi partition. Mỗi hàng đợi bảo đảm record cùng partition được hoàn tất theo thứ tự offset; các partition khác nhau chạy đồng thời.
+When higher throughput is needed, multiple partitions can run in parallel while maintaining a sequential queue per partition. Each queue ensures records in the same partition complete in offset order, while different partitions run concurrently.
 
-### 7.3. Kiểm tra thứ tự bằng offset và version
+### 7.3. Verifying Ordering with Offsets and Versions
 
-Trong môi trường lab, hãy ghi log tối thiểu các trường:
+In a lab environment, log at least these fields:
 
 ```text
 eventId, orderId, aggregateVersion,
@@ -428,44 +428,44 @@ topic, partition, offset, consumerId,
 processingStartedAt, processingCompletedAt
 ```
 
-Với cùng `orderId`, kiểm tra:
+For the same `orderId`, verify:
 
-1. Các record có cùng partition trong giai đoạn topology không đổi.
-2. Offset tăng theo thứ tự record được đọc.
-3. `aggregateVersion` tăng theo quy tắc domain.
-4. Thời điểm hoàn tất xử lý không đảo thứ tự nếu yêu cầu nghiệp vụ cần xử lý tuần tự.
-5. Khi retry/rebalance, không có side effect trùng hoặc commit vượt qua record chưa hoàn tất.
+1. Records land in the same partition while topology remains unchanged.
+2. Offsets increase in the order records are read.
+3. `aggregateVersion` increments according to domain rules.
+4. Processing completion timestamps do not invert order when sequential processing is required.
+5. During retries/rebalances, no duplicate side effects occur and no commits advance past incomplete records.
 
-## 8. Checklist thiết kế ordering
+## 8. Ordering Design Checklist
 
-Trước khi chọn số partition, key và mô hình consumer, hãy trả lời:
+Before choosing partition counts, keys, and consumer models, answer:
 
-| Câu hỏi | Vì sao cần trả lời? |
+| Question | Why Answer It? |
 |---|---|
-| Đơn vị nào cần được xử lý tuần tự: đơn hàng, tài khoản, thiết bị hay toàn hệ thống? | Xác định phạm vi ordering thực sự |
-| Key nào đại diện cho đơn vị đó? | Gom record liên quan vào cùng partition |
-| Có producer nào khác cũng phát event cho cùng key không? | Phát hiện race giữa nhiều nguồn phát |
-| Producer có bật idempotence và cấu hình retry phù hợp không? | Tránh đảo thứ tự do retry trong các điều kiện được hỗ trợ |
-| Số partition có thể tăng trong tương lai không? | Đánh giá thay đổi mapping key-partition |
-| Consumer có xử lý song song record cùng partition không? | Tránh đảo thứ tự hoàn tất side effect |
-| Offset chỉ commit sau khi xử lý liên tục thành công chưa? | Tránh bỏ qua record còn dang dở |
-| Retry có chặn partition hay đưa record sang retry topic? | Xác định liệu record sau có thể vượt qua record lỗi |
-| Rebalance có dừng tác vụ đang chạy và xử lý duplicate không? | Bảo đảm an toàn khi partition đổi owner |
-| Có cần aggregate version/sequence không? | Phát hiện thiếu, trùng hoặc sai thứ tự nghiệp vụ |
+| Which unit must be processed sequentially: order, account, device, or whole system? | Determine the true ordering scope |
+| Which key represents that unit? | Route related records to the same partition |
+| Can any other producer emit events for the same key? | Detect races between multiple emitters |
+| Does the producer enable idempotence and appropriate retry settings? | Avoid retry-induced reordering under supported conditions |
+| Can the partition count increase in the future? | Assess key-partition mapping changes |
+| Does the consumer process records in the same partition concurrently? | Avoid out-of-order completion of side effects |
+| Are offsets committed only after contiguous processing success? | Avoid skipping incomplete records |
+| Does retry block the partition or send records to a retry topic? | Determine whether later records can overtake failing ones |
+| Does rebalance stop in-flight tasks and handle duplicates? | Ensure safety when partitions change owners |
+| Is an aggregate version/sequence needed? | Detect missing, duplicate, or out-of-order business events |
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-1. Kafka bảo đảm thứ tự trong phạm vi nào? Vì sao không có thứ tự tổng thể giữa hai partition?
-2. Offset và timestamp khác nhau như thế nào khi xác định thứ tự record?
-3. Vì sao dùng `orderId` làm key giúp giữ thứ tự các sự kiện của một đơn hàng?
-4. Điều gì có thể xảy ra với mapping key-partition khi tăng số partition của topic?
-5. Vì sao nhiều thread cùng gửi event cho một key vẫn có thể không tạo ra thứ tự nghiệp vụ mong muốn?
-6. Producer idempotence giải quyết vấn đề nào khi retry, và nó không giải quyết vấn đề nào?
-7. Vì sao xử lý record song song trong worker pool có thể làm side effect hoàn tất sai thứ tự?
-8. Khi offset 11 chưa xử lý xong nhưng offset 12 đã hoàn tất, consumer có được commit qua 12 không? Vì sao?
-9. Retry topic có thể làm record sau vượt qua record lỗi như thế nào?
-10. `aggregateVersion` bổ sung thông tin gì mà Kafka offset không cung cấp?
+1. Within what scope does Kafka guarantee ordering? Why is there no total ordering between two partitions?
+2. How do offsets and timestamps differ when determining record order?
+3. Why does using `orderId` as the key help preserve event ordering for an order?
+4. What can happen to key-partition mapping when increasing a topic's partition count?
+5. Why can multiple threads sending events for the same key still fail to produce the desired business order?
+6. Which problem does producer idempotence solve during retries, and which problems does it not solve?
+7. Why can processing records concurrently in a worker pool cause side effects to complete out of order?
+8. When offset 11 has not finished processing yet offset 12 has completed, may the consumer commit past 12? Why or why not?
+9. How can a retry topic allow later records to overtake a failing record?
+10. What information does `aggregateVersion` provide that Kafka offsets do not?
 
-## Kết luận
+## Conclusion
 
-Kafka giữ thứ tự record theo offset trong từng partition. Key giúp đưa các sự kiện của cùng một thực thể vào cùng partition, còn producer idempotence giúp duy trì thứ tự khi retry trong những điều kiện cấu hình phù hợp. Consumer phải xử lý tuần tự theo partition hoặc theo key, commit offset liên tục và thiết kế retry/rebalance có chủ đích. Khi hiểu rõ các ranh giới này, hệ thống có thể vừa xử lý song song giữa các thực thể vừa giữ đúng thứ tự nơi nghiệp vụ yêu cầu.
+Kafka preserves record ordering by offset within each partition. Keys route events of the same entity to the same partition, and producer idempotence helps preserve order during retries under compatible configurations. Consumers must process sequentially per partition or per key, commit offsets contiguously, and design retries and rebalances intentionally. By understanding these boundaries, a system can process across entities in parallel while preserving order where the business requires it.

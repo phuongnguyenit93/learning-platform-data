@@ -1,21 +1,21 @@
-# Đọc hoặc ghi theo luồng để giới hạn bộ nhớ
+# Streaming Reads or Writes to Bound Memory
 
-Một Java service cần chuyển năm triệu bản ghi lịch sử đơn hàng từ MongoDB sang một kho đọc chuyên dụng. Khi thử với 1.000 bản ghi, cách triển khai `find(...).into(new ArrayList<>())` rồi gọi `bulkWrite(...)` trông đơn giản. Khi khối lượng thực tăng lên, chương trình giữ hàng triệu object trong heap, GC tăng vọt, kết nối database bị giữ lâu và quá trình bị `OutOfMemoryError` trước khi ghi xong. Việc thay `List` bằng `Flux` không tự giải quyết vấn đề nếu code sau đó vẫn `collectList()` mọi phần tử.
+A Java service must migrate five million order-history records from MongoDB into a dedicated read store. When tested on 1,000 records, `find(...).into(new ArrayList<>())` followed by `bulkWrite(...)` looked simple. At real scale, the program retains millions of objects on the heap, GC spikes, database connections stay open too long, and the process crashes with `OutOfMemoryError` before finishing. Swapping `List` for `Flux` fixes nothing if the code still calls `collectList()` on every item.
 
-Giải pháp là tổ chức **đường đọc và đường ghi có giới hạn tại mọi tầng**: cursor hoặc phân trang phía nguồn, từng nhóm record có kích thước/byte budget phù hợp, xử lý và ghi theo batch nhỏ, giới hạn số công việc đang chờ, chỉ checkpoint sau khi có bằng chứng hoàn tất, và cho phép chạy lại mà không nhân đôi tác dụng. **Streaming** điều khiển dữ liệu được đưa tới ứng dụng thế nào; **batching** gom thao tác để giảm overhead; cả hai đều **không tự tạo giao dịch toàn bộ tập dữ liệu**.
+The solution is enforcing **bounded read and write paths at every layer**: source cursors or pagination, record batches sized to a proper record/byte budget, small-batch processing and writing, bounded pending work, post-confirmation checkpointing, and safe replay without duplicating effects. **Streaming** controls how data flows into the application; **batching** groups operations to cut overhead; neither **automatically makes the whole dataset a transaction**.
 
-Bài **“Đọc hoặc ghi theo luồng để giới hạn bộ nhớ”** thuộc chương **Thao tác hàng loạt**, module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. Module khảo sát cách ứng dụng Java truy cập NoSQL dạng document, key–value, wide-column và graph với MongoDB, Redis, Cassandra và Neo4j, đồng thời đánh giá truy vấn, chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Các ví dụ tập trung vào Java, MongoDB cursor/bulk write, Reactor, Cassandra paging, Neo4j Result và Redis SCAN; các driver khác có thể cung cấp ý tưởng tương đương nhưng không nhất thiết cùng API hoặc cùng bảo đảm.
+The lesson **"Streaming reads or writes to bound memory"** belongs to the **Batch Operations** chapter of module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`. The module examines how Java applications access document, key–value, wide-column, and graph NoSQL stores via MongoDB, Redis, Cassandra, and Neo4j, while evaluating queries, indexes, consistency, transactions, scaling, and error handling. Examples focus on Java, MongoDB cursors/bulk writes, Reactor, Cassandra paging, Neo4j `Result`, and Redis `SCAN`; other drivers offer equivalent ideas though not necessarily identical APIs or guarantees.
 
-**Mục tiêu học tập:** người học biết thiết kế luồng dữ liệu lớn có bộ nhớ hữu hạn, chọn batch size và fetch size dựa trên số record lẫn byte, giữ vòng đời cursor/transaction đúng, bảo vệ idempotency khi retry và partial failure, tạo checkpoint phục hồi, đánh giá tác động tới nguồn/cụm đích và kiểm thử được các tình huống OOM, timeout, cancel, mất ACK hoặc dữ liệu thay đổi trong lúc đọc.
+**Learning objectives:** learners will know how to design large data flows with bounded memory, select batch sizes and fetch sizes by both record count and bytes, manage cursor/transaction lifecycles properly, protect idempotency across retries and partial failures, create recoverable checkpoints, assess source/target cluster impact, and test OOM, timeouts, cancellations, lost ACKs, and source mutations mid-scan.
 
-## 1. Phải giới hạn bộ nhớ ở cả đường đọc lẫn đường ghi
+## 1. Memory Must Be Bounded on Both Read and Write Paths
 
-Một job thường có nhiều tầng có khả năng giữ dữ liệu:
+A job typically has several layers capable of holding data:
 
 ```text
-MongoDB / Cassandra / Neo4j / Redis (nguồn)
+MongoDB / Cassandra / Neo4j / Redis (source)
           |
-          | cursor, paging, SCAN hoặc Result
+          | cursor, paging, SCAN, or Result
           v
     Driver fetch buffer
           |
@@ -35,37 +35,37 @@ MongoDB / Cassandra / Neo4j / Redis (nguồn)
  durable checkpoint / metrics
 ```
 
-Ngay cả khi chỉ đọc một trang tại một thời điểm, tổng bộ nhớ vẫn có thể tăng không giới hạn nếu:
+Even when reading one page at a time, total memory can grow unbounded if:
 
-- Driver fetch trước nhiều trang cùng lúc.
-- `map` biến một row 2 KB thành object chứa các quan hệ lồng nhau 200 KB.
-- `buffer` không có giới hạn số phần tử hoặc giữ nguyên toàn bộ `Document` thô.
-- `flatMap` mở hàng trăm inner publishers; mỗi publisher lại có buffer riêng.
-- Writer ghép tất cả chunks vào một list để “commit sau cùng”.
-- HTTP/JSON serializer tạo một chuỗi response khổng lồ.
-- Job giữ `Set` toàn bộ record ID đã xử lý để tránh trùng.
+- The driver prefetches many pages simultaneously.
+- `map` expands a 2 KB row into an object with 200 KB of nested relationships.
+- `buffer` has no item cap or retains full raw `Document`s.
+- `flatMap` opens hundreds of inner publishers, each buffering independently.
+- The writer collects all chunks into a list to "commit at the end."
+- An HTTP/JSON serializer builds one giant response string.
+- The job keeps an in-heap `Set` of every processed record ID for deduplication.
 
-Ngược lại, giới hạn bộ nhớ phía Java **không đủ** nếu query ở database dùng `sort`, `collect`, `GROUP BY` hay traversal khiến server phải tạo state trung gian rất lớn. Cần phân biệt **bộ nhớ phía server**, **buffer của driver** và **heap của ứng dụng**.
+Conversely, bounding Java-side memory is **not enough** if the database query uses `sort`, `collect`, `GROUP BY`, or traversals forcing the server to build huge intermediate state. Distinguish **server-side memory**, **driver buffers**, and **application heap**.
 
-### Nguyên tắc thiết kế
+### Design Principle
 
-> Hệ thống chỉ được giữ một số lượng **có giới hạn** các record/chunk đang xử lý, và chỉ nhận thêm dữ liệu khi đường ghi có năng lực tiếp tục.
+> The system may retain only a **bounded** number of in-flight records/chunks, pulling additional data only when the write path has capacity to proceed.
 
-Đó là yêu cầu end-to-end. Tên method như `stream()`, `iterator()` hoặc `Flux` không tự bảo đảm nguyên tắc này.
+This is an end-to-end requirement. Method names like `stream()`, `iterator()`, or `Flux` do not automatically enforce it.
 
-## 2. Streaming, fetch size, batch size và concurrency là bốn núm điều khiển khác nhau
+## 2. Streaming, Fetch Size, Batch Size, and Concurrency Are Four Distinct Knobs
 
-| Khái niệm | Kiểm soát | Không kiểm soát |
+| Concept | Controls | Does not control |
 | --- | --- | --- |
-| **Cursor/paged read** | Đọc dần thay vì materialize toàn tập | Server-side query plan, sort/aggregation |
-| **Fetch size / page size** | Số hàng mỗi lượt driver lấy từ nguồn (tùy API) | Tổng hàng của job, tổng payload byte mỗi record |
-| **Write batch size** | Số thao tác gom vào một lần ghi đích | Tính nguyên tử của mọi thao tác trừ khi API hỗ trợ |
-| **Max in-flight batches** | Số chunks đang được xử lý đồng thời | Tổng giới hạn memory nếu row size không bị chặn |
-| **Byte budget** | Tổng byte ước lượng của chunk/response | Java object overhead không được đo thực tế |
-| **Query LIMIT / projection** | Tập hàng hoặc field server trả về | Phần việc cần duyệt/sort trước LIMIT |
-| **Deadline / backpressure** | Thời gian chờ và tốc độ nhận dữ liệu | Kết quả của lệnh ghi đã được server áp dụng |
+| **Cursor/paged read** | Gradual reading instead of materializing the whole set | Server-side query plans, sorts/aggregations |
+| **Fetch size / page size** | Rows retrieved per driver round-trip (API-dependent) | Total job rows, total payload bytes per record |
+| **Write batch size** | Operations grouped into one target write call | Atomicity across operations unless API supports it |
+| **Max in-flight batches** | Chunks actively processed concurrently | Total memory bound if row size is uncapped |
+| **Byte budget** | Estimated total bytes of chunk/response | Unmeasured Java object overhead |
+| **Query LIMIT / projection** | Rows or fields returned by the server | Work required to scan/sort before `LIMIT` |
+| **Deadline / backpressure** | Wait times and intake speed | Whether a sent write applied on the server |
 
-Ví dụ một service cấu hình:
+Example service configuration:
 
 ```text
 read fetchSize       = 256 records
@@ -79,30 +79,30 @@ Approximate application record buffers:
   queued/writing:   2 x 100 x 5 KiB
   mapper/driver/JSON/GC overhead: extra
 
-Đây là ước lượng, không phải bộ nhớ JVM được bảo đảm.
+This is an estimate, not guaranteed JVM memory.
 ```
 
-Phải đo phân bố kích thước **P95/P99 và maximum**; một tài liệu 8 MB phá vỡ giả định “100 records luôn nhỏ”. Với dữ liệu có giới hạn item do từng database quy định, validation ở nguồn và trước ghi vẫn cần thiết.
+Measure **P95/P99 and maximum** size distributions; a single 8 MB document shatters the assumption that "100 records are always small." For stores with per-item limits, validate both at source and pre-write.
 
-### Vì sao batch càng lớn không phải càng nhanh?
+### Why Are Bigger Batches Not Always Faster?
 
-Batch lớn giảm round-trips nhưng cũng:
+Larger batches cut round-trips, yet also:
 
-- tăng kích thước request/buffer, làm mất cân bằng RAM;
-- giữ nhiều mutation chưa có kết quả khi timeout;
-- tăng latency của từng chunk và thời gian retry;
-- dễ vượt giới hạn request, write concern hoặc throughput;
-- làm xung đột/partial failure khó phục hồi;
-- gây tải đột biến cho partition/shard nóng.
+- bloat request/buffer sizes, destabilizing RAM;
+- leave more mutations undetermined on timeout;
+- increase per-chunk latency and retry duration;
+- easily hit request, write concern, or throughput limits;
+- make conflicts/partial failures harder to recover from;
+- send traffic spikes into hot partitions/shards.
 
-Nên chọn kích thước dựa trên **throughput, latency, memory, rate limits, payload bytes và khả năng phục hồi**, không dựa trên một “con số tối ưu” dùng cho tất cả MongoDB/Redis/Cassandra/Neo4j.
+Pick sizes based on **throughput, latency, memory, rate limits, payload bytes, and recoverability**, rather than one "magic number" applied across MongoDB/Redis/Cassandra/Neo4j.
 
-## 3. Đọc một lượt rồi giữ tất cả: anti-pattern đầu tiên
+## 3. Reading Everything at Once: The First Anti-Pattern
 
-Ví dụ với MongoDB Java Sync Driver:
+MongoDB Java Sync Driver example:
 
 ```java
-// SAI cho tập dữ liệu rất lớn: nạp tất cả document vào heap.
+// WRONG for huge datasets: loads every document into heap.
 List<Document> all = collection.find(
         Filters.eq("tenantId", tenantId))
     .into(new ArrayList<>());
@@ -112,25 +112,25 @@ for (Document document : all) {
 }
 ```
 
-`find(...).into(list)` có thể liên tục thêm records cho đến hết cursor. Với năm triệu items, `all` tăng theo N và bộ nhớ xấp xỉ **O(N × object size)**, chưa kể decode/cache/buffers. Việc đặt `batchSize(200)` trên query không sửa anti-pattern nếu sau đó vẫn gom tất cả vào một list.
+`find(...).into(list)` keeps appending records until the cursor exhausts. With five million items, `all` grows linearly with N (`O(N × object size)`), plus decode/cache/buffers. Setting `batchSize(200)` on the query does not fix the anti-pattern if you still collect everything into one list.
 
-Tương tự:
+Similarly:
 
 ```java
 // MongoDB Reactive Streams / Project Reactor
 Flux<Order> orders = reactiveOrders.findAll();
-Mono<List<Order>> everything = orders.collectList(); // Vẫn nạp hết.
+Mono<List<Order>> everything = orders.collectList(); // Still loads everything.
 
 // Neo4j Java Driver
-List<Record> records = tx.run(cypher, params).list(); // Không giới hạn.
+List<Record> records = tx.run(cypher, params).list(); // Unbounded.
 
 // Java Stream
-List<Event> events = sourceStream.collect(Collectors.toList()); // Vẫn gom hết.
+List<Event> events = sourceStream.collect(Collectors.toList()); // Still collects all.
 ```
 
-Những method này **không sai** nếu query trả tối đa 20 hoặc 100 DTO nhỏ; điều nguy hiểm là dùng chúng trên tập không có giới hạn hoặc không biết kích thước. Review phải nhìn **mức dữ liệu tối đa** từ contract/query, không nhìn tên phương thức.
+These methods are **not wrong** when a query returns at most 20 or 100 small DTOs; the danger is calling them on unbounded or unknown-size sets. Code reviews must check **maximum dataset bounds** from the contract/query, not method names.
 
-### Đọc từng phần nhưng giữ toàn bộ ở nơi khác
+### Reading Piece by Piece Yet Retaining Everything Elsewhere
 
 ```java
 Map<String, Order> allOrders = new HashMap<>();
@@ -141,27 +141,27 @@ while (cursor.hasNext()) {
 }
 ```
 
-Đọc cursor theo từng record nhưng `allOrders` vẫn tăng theo tổng record. Nếu cần dedup, cân nhắc:
+Reading a cursor one record at a time still grows `allOrders` with total record count. When deduplication is needed, consider:
 
-- unique constraint/business key ở kho đích;
-- checkpoint theo key/version;
-- dedup theo **mỗi chunk** nếu hợp đồng cho phép;
-- một ledger bền thay vì `HashSet` vô hạn trong heap;
-- sort/keyset để xử lý lại an toàn.
+- unique constraints/business keys in the target store;
+- checkpoints by key/version;
+- **per-chunk** deduplication if the contract allows;
+- a durable ledger rather than an unbounded in-heap `HashSet`;
+- sorting/keyset pagination for safe reprocessing.
 
-**Streaming thực sự** là không có bất kỳ tập hợp trung gian nào tăng không giới hạn cùng số record đã đi qua.
+**True streaming** means no intermediate collection grows unboundedly with the number of records traversed.
 
-## 4. MongoDB Java Sync Driver: cursor, projection, batchSize và close
+## 4. MongoDB Java Sync Driver: Cursor, Projection, `batchSize`, and Close
 
-Với MongoDB, `find` trả về `FindIterable`; khi gọi `iterator()` có `MongoCursor` để lấy dần. Có thể kết hợp:
+In MongoDB, `find` returns a `FindIterable`; calling `iterator()` yields a `MongoCursor` for incremental reads. Combine:
 
-- **`filter`:** chỉ dữ liệu cần xử lý.
-- **`projection`:** chỉ field cần dùng, giảm bytes và chi phí decode.
-- **`sort`:** thứ tự ổn định hỗ trợ checkpoint, nhưng cần index/plan.
-- **`batchSize`:** gợi ý số document mỗi batch được server trả (không phải memory cap tuyệt đối).
-- **`try-with-resources`:** luôn đóng cursor kể cả khi xử lý/ghi lỗi.
+- **`filter`:** fetch only needed data.
+- **`projection`:** fetch only needed fields, reducing bytes and decoding cost.
+- **`sort`:** stable ordering aiding checkpoints, requiring an index/plan.
+- **`batchSize`:** hints documents per server batch (not an absolute memory cap).
+- **`try-with-resources`:** always close the cursor even when processing/writing throws.
 
-Ví dụ đọc dữ liệu theo tenant:
+Tenant read example:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -210,24 +210,24 @@ public final class OrderCursorReader {
 }
 ```
 
-Phần trên cố ý chỉ đếm và validate; đây không phải phương án ghi đích. Nó minh họa rằng **cursor được sở hữu và đóng trong một method**. Trong thực tế cần validate tenant ở security boundary, index cho filter/sort và chính sách xử lý record lỗi.
+This snippet deliberately only counts and validates; it is not a target-writing solution. It illustrates that **the cursor is owned and closed inside one method**. Production code must also enforce tenant validation at the security boundary, index filter/sort fields, and define policies for invalid records.
 
-### Chi tiết kỹ thuật quan trọng
+### Important Technical Details
 
-- `batchSize(256)` không bảo đảm server gửi đúng 256 records trong mỗi response; giới hạn kích thước phản hồi và semantics driver vẫn áp dụng.
-- Nếu mỗi Document lớn, 256 records có thể quá nặng; cần giới hạn trường bằng `projection` và đo kích thước thực.
-- Cursor có thể bị timeout vì network, server cursor lifecycle, session/transaction hoặc một chunk xử lý quá lâu. Không giữ cursor mở qua tác vụ chậm tùy ý.
-- Đọc từ replica hay primary theo `readPreference`/`readConcern` có consistency/freshness khác; cursor không tự là snapshot bất biến của toàn collection.
-- `sort(_id)` giúp tạo thứ tự xác định theo key trong một số workflow, **không tự bảo đảm không mất/không lặp khi source đang thay đổi**.
-- Không chia sẻ `MongoCursor` giữa nhiều thread nếu API/driver không cho phép; nếu cần nhiều worker, chia partition/range theo khóa với boundary không giao nhau.
+- `batchSize(256)` does not guarantee the server sends exactly 256 records per response; response size limits and driver semantics still apply.
+- If individual Documents are large, 256 records can still be heavy; trim fields with `projection` and measure actual sizes.
+- Cursors can time out due to network issues, server cursor lifetimes, session/transaction limits, or slow chunk processing. Never hold a cursor open across arbitrarily slow tasks.
+- Reading from secondaries vs. primary per `readPreference`/`readConcern` yields different consistency/freshness; a cursor is not an immutable collection snapshot.
+- `sort(_id)` provides deterministic key ordering in certain workflows, **yet does not prevent misses/duplicates while the source mutates**.
+- Never share a `MongoCursor` across threads if unsupported by the API/driver; for parallel workers, split into non-overlapping key partitions/ranges.
 
-### Đừng coi việc đóng cursor là rollback
+### Never Treat Closing a Cursor as Rollback
 
-Cursor chỉ phục vụ đọc; đóng nó giải phóng tài nguyên phía client/server theo khả năng hỗ trợ. Nếu trong vòng lặp có các ghi sang kho khác, đóng cursor **không hoàn tác** những ghi đã thành công.
+Cursors only serve reads; closing one releases client/server resources as supported. If writes to other stores occurred inside the loop, closing the cursor **does not undo** succeeded writes.
 
-## 5. MongoDB bulk write theo từng chunk có giới hạn
+## 5. MongoDB Bulk Writes in Bounded Chunks
 
-Đọc từng record không đủ nếu đường ghi tích lũy tất cả mutation đến cuối job. Một pipeline gọn là:
+Streaming reads do not help if the write path accumulates all mutations until the end of the job. A clean pipeline:
 
 ```text
 MongoCursor reads one source Document
@@ -249,7 +249,7 @@ target.bulkWrite(chunk)
 clear chunk, read next records
 ```
 
-Ví dụ writer dùng `ReplaceOneModel` với khóa `(tenantId, orderId)` để replay **cùng phiên bản** có thể thay lại cùng item mà không tạo bản sao:
+Example writer using `ReplaceOneModel` keyed by `(tenantId, orderId)` so replaying **the same version** replaces the item idempotently without duplicates:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -330,26 +330,26 @@ public final class BoundedMongoCopy {
 }
 ```
 
-**Quan trọng:** đây là ví dụ **copy có kích thước bounded**, không phải job production có checkpoint/payload version guard. `ReplaceOneModel` cùng business key chỉ hạn chế duplicate **nếu target đã có unique compound index** tương ứng; nếu source thay đổi giữa các lượt, bản copy cũ vẫn có thể **ghi đè phiên bản mới** ở target. Muốn bảo vệ version, thiết kế conditional update hoặc một protocol generation/cutover; đừng cho rằng `upsert` tự kiểm tra version. `ordered(false)` cũng không làm toàn chunk trở thành transaction.
+**Important:** this is a **bounded-size copy example**, not a production job with checkpoints/payload version guards. `ReplaceOneModel` with a business key prevents duplicates **only if the target has a matching unique compound index**; if the source changes between runs, an older copy can still **overwrite a newer version** at the target. To protect versions, use conditional updates or a generation/cutover protocol—never assume `upsert` checks versions automatically. Nor does `ordered(false)` turn the chunk into a transaction.
 
-### Vì sao flush từng 100 bản ghi vẫn có partial failure?
+### Why Can Flushing 100 Records at a Time Still Partially Fail?
 
-Với bulk unordered, một số mutation có thể thành công và số khác gặp lỗi. Ngay cả bulk ordered, những thao tác trước điểm lỗi có thể đã có hiệu lực. Trong trường hợp driver trả `MongoBulkWriteException`, cần phân tích errors, write concern, successful operations và có thể đối soát. Nếu mất response, outcome từng thao tác có thể **không rõ**.
+With unordered bulk, some mutations can succeed while others fail. Even with ordered bulk, operations before the failure point can already take effect. When the driver throws `MongoBulkWriteException`, inspect errors, write concern, successful operations, and reconcile if needed. If the response is lost, per-operation outcomes may be **unknown**.
 
-Không checkpoint nguyên chunk chỉ vì đã **gửi** request. Khi `flush` ném exception, ví dụ trên kết thúc và không lưu checkpoint; khi chạy lại có thể gửi trùng những item đã được áp dụng. Vì thế phải bảo vệ target bằng business keys, constraints và version protocol thích hợp.
+Never checkpoint a whole chunk just because the request was **sent**. When `flush` throws, this example terminates without advancing a checkpoint; rerunning may resend items that already applied. Therefore protect the target with business keys, constraints, and version protocols.
 
-### Không giữ record nguồn sau khi ánh xạ
+### Drop Source Records After Mapping
 
-Trong ví dụ, `pending` chỉ chứa tối đa 100 `WriteModel`, sau khi `bulkWrite` thành công được xóa. Không cần giữ danh sách 5 triệu `Document` hoặc mọi WriteResult. Nếu mỗi document có thể rất lớn, nên bổ sung **max chunk bytes** bên cạnh giới hạn 100 dòng.
+Here, `pending` holds at most 100 `WriteModel`s and clears after each `bulkWrite` succeeds. No 5-million `Document` list or `WriteResult` history is retained. If documents can be very large, add a **max chunk bytes** limit alongside the 100-row cap.
 
-## 6. Checkpoint phải đi theo phần ghi đã được xác nhận
+## 6. Checkpoints Must Follow Confirmed Writes
 
-Một job cần phục hồi sau crash. Nếu cursor đọc đến ID `O-5000` nhưng target mới xác nhận ghi đến `O-4900`, checkpoint không được lưu `O-5000`. Mặt khác, nếu target đã ghi `O-4900` nhưng checkpoint lưu thất bại, lần chạy lại có thể đọc và ghi lại các dòng đó.
+A job must recover from crashes. If the cursor read up to `O-5000` while the target only confirmed writes up to `O-4900`, the checkpoint must not record `O-5000`. Conversely, if the target wrote `O-4900` yet checkpoint saving failed, restarting will re-read and rewrite those rows.
 
-### Hai quy tắc
+### Two Rules
 
-1. **Lưu checkpoint sau khi sink xác nhận một đơn vị công việc thành công**, không sau khi đọc xong.
-2. **Sink phải idempotent hoặc có khả năng phát hiện replay**, vì crash giữa sink ACK và checkpoint là không thể loại bỏ bằng cách đổi thứ tự hai bước nếu chúng nằm ở hai kho không có transaction chung.
+1. **Save the checkpoint after the sink confirms a unit of work succeeded**, not after reading it.
+2. **The sink must be idempotent or capable of detecting replays**, because crashing between sink ACK and checkpoint cannot be eliminated by reordering the two steps when they span two stores without a shared transaction.
 
 ```text
 Read chunk [101..200]
@@ -364,7 +364,7 @@ Write to sink
       +-- timeout -> outcome unknown; readback/retry idempotently
 ```
 
-Một checkpoint có thể chứa:
+A checkpoint might contain:
 
 ```json
 {
@@ -379,9 +379,9 @@ Một checkpoint có thể chứa:
 }
 ```
 
-Đây là schema minh họa, không phải một driver-specific checkpoint. `lastCommittedKey` phải theo **đúng thứ tự query** và khóa không thay đổi. Nếu query sort theo `_id` nhưng checkpoint theo `orderId` có thứ tự khác, resume có thể lặp/thiếu records; cần chọn cùng một key/order semantics.
+This is an illustrative schema, not a driver-specific checkpoint. `lastCommittedKey` must match the **exact query sort order** on an immutable key. If the query sorts by `_id` yet checkpoints `orderId` which orders differently, resuming can duplicate/skip records; use identical key/ordering semantics.
 
-### Một protocol phục hồi
+### A Recovery Protocol
 
 ```text
 1. Load checkpoint -> lastCommittedKey.
@@ -393,13 +393,13 @@ Một checkpoint có thể chứa:
 7. Continue until page empty and a completion check succeeds.
 ```
 
-Nếu sink đã nhận trang nhưng response mất, bước 4 **không xác nhận thất bại**: cần xử lý `UNKNOWN`, đọc lại theo ID/version hoặc retry an toàn. Với source đang đổi, checkpoint key đơn thuần không tạo snapshot; phần sau giải thích watermark, change stream và generation.
+If the sink applied the page yet the response was lost, step 4 **does not prove failure**: handle `UNKNOWN`, read back by ID/version, or retry safely. Over a mutating source, a key checkpoint alone does not create a snapshot; later sections cover watermarks, change streams, and generations.
 
-## 7. Pagination theo khóa và giới hạn thời gian giữ cursor
+## 7. Key-Based Pagination and Cursor Lifetime Limits
 
-Một cursor đơn có thể phù hợp khi scan ngắn, nhưng job chạy hàng giờ/qua đợt deploy nên ưu tiên **những trang có thể tiếp tục lại**, thay vì phụ thuộc cursor server sống lâu.
+A single cursor works well for short scans, yet multi-hour jobs spanning deployments should prefer **resumable pages** rather than long-lived server cursors.
 
-### Offset pagination và chi phí
+### Offset Pagination and Its Cost
 
 ```text
 page 1: skip=0,        limit=100
@@ -409,11 +409,11 @@ page 3: skip=200,      limit=100
 page N: skip=5_000_000, limit=100
 ```
 
-Ở dataset lớn, `skip` sâu có thể phải duyệt và bỏ rất nhiều records, làm query chậm; nếu có insert/delete giữa các trang, offset thay đổi gây duplicate/skip. Không coi `skip/limit` là checkpoint phù hợp cho import dài.
+On large datasets, deep `skip` scans and discards huge numbers of records, slowing queries; inserts/deletes between pages shift offsets and cause duplicates/skips. Never treat `skip/limit` as a valid checkpoint for long imports.
 
-### Keyset/cursor theo khóa đơn điệu
+### Keyset/Cursor by Monotonic Key
 
-Giả sử mọi order có `_id` kiểu ObjectId, và query sort `_id ASC` trong cùng tenant:
+Suppose every order has an `ObjectId` `_id`, and the query sorts `_id ASC` within one tenant:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -457,24 +457,24 @@ public final class PageByObjectId {
 }
 ```
 
-Đây là snippet chỉ minh họa **tập trang bounded và predicate**; một job hoàn chỉnh phải trả lại bản ghi/last ID của trang và checkpoint **sau khi sink xác nhận**. Việc phân trang theo `_id` tránh chi phí offset sâu nhưng không bảo đảm `ObjectId` là thứ tự commit chính xác hay snapshot toàn bộ lịch sử; ObjectId có thành phần thời gian, không phải một global transactional sequence.
+This snippet illustrates only **bounded page selection and predicates**; a complete job returns the page's records/last ID and checkpoints **only after sink confirmation**. Paginating by `_id` avoids deep offset cost, yet does not guarantee `ObjectId` equals exact commit order or a full historical snapshot; `ObjectId` has a time component, not a global transactional sequence.
 
-Nếu sort theo `createdAt ASC, orderId ASC`, predicate trang sau phải dùng đúng cặp khóa và tie-break; không dùng mỗi timestamp vì nhiều record có cùng thời gian. Nếu key có thể đổi trong lúc quét, cần thiết kế khác hoặc cố định view bằng snapshot/cutoff.
+If sorting by `createdAt ASC, orderId ASC`, the next-page predicate must use both keys as a tie-breaker—never timestamp alone since multiple records share timestamps. If keys can mutate mid-scan, redesign or pin the view with a snapshot/cutoff.
 
-### Source vẫn có thể thay đổi giữa các trang
+### The Source Can Still Change Between Pages
 
-- Document mới có sort key **nhỏ hơn checkpoint** có thể bị bỏ qua.
-- Document bị xóa sau page trước có thể không còn ở page sau.
-- Document được cập nhật ở cùng key có thể xuất hiện với version mới trong một lượt, nhưng lượt trước đã ghi version cũ.
-- Replica lag/read preference có thể khiến hai trang không có cùng mức độ mới.
+- Newly inserted documents with sort keys **below the checkpoint** can be missed.
+- Documents deleted after an earlier page vanish from later pages.
+- A document updated at the same key may appear at a newer version on one pass while an earlier pass wrote an older version.
+- Replica lag/read preference can give two pages different freshness.
 
-Vì vậy, với copy toàn tập một lần, có thể cần **mốc cắt dữ liệu, snapshot/backup semantics phù hợp** và sau đó **tail change stream/outbox** đến khi bắt kịp. Không tự hứa cursor hoặc phân trang là một snapshot serializable dài nhiều giờ.
+Therefore, for a one-off full copy, consider **a data cutoff, suitable snapshot/backup semantics**, and then **tailing a change stream/outbox** until caught up. Never promise that a cursor or pagination loop acts as a multi-hour serializable snapshot.
 
-## 8. Reactor: từ Flux đọc nguồn đến các batch bounded
+## 8. Reactor: From Source `Flux` to Bounded Batches
 
-Với MongoDB Reactive Streams Driver hoặc Spring Data MongoDB Reactive, có thể biểu diễn đường đọc dưới dạng `Flux`. Để ghi theo nhóm nhỏ, dùng các operator như `buffer(n)`, `concatMap` hoặc `flatMap` có giới hạn.
+With the MongoDB Reactive Streams Driver or Spring Data MongoDB Reactive, the read path can be expressed as a `Flux`. To write in small groups, use operators like `buffer(n)`, `concatMap`, or bounded `flatMap`.
 
-Một đường xử lý độc lập theo tenant, sử dụng các abstraction application service:
+A per-tenant processing flow using application service abstractions:
 
 ```java
 import java.util.List;
@@ -525,50 +525,50 @@ public final class ReactiveOrderBatchJob {
 }
 ```
 
-Đây là **ví dụ kiến trúc**: việc ánh xạ MongoDB `_id` sang `OrderRow.id` cần cấu hình Spring Data phù hợp (`@Id`/mapping) trong dự án thực; nên xác nhận schema, indexes và quy tắc conversion. `sink` không phải class của driver, mà là một adapter phải triển khai ghi có ACK/đối soát.
+This is an **architectural example**: mapping MongoDB `_id` to `OrderRow.id` requires proper Spring Data configuration (`@Id`/mapping) in a real project; verify schemas, indexes, and conversion rules. `sink` is not a driver class, but an adapter responsible for writes with ACKs/reconciliation.
 
-Ý nghĩa:
+Meaning:
 
-- `buffer(100)` gom tối đa 100 row vào list trước khi chuyển cho sink.
-- `concatMap` xử lý một inner write publisher theo thứ tự, giúp tránh nhiều batch cùng ghi một entity; nhưng không tự bảo đảm một checkpoint bền hoặc snapshot.
-- `then()` trả `Mono<Void>` kết thúc khi tất cả phần tử hoàn tất theo tín hiệu upstream/sink; nếu một chunk lỗi, lỗi được truyền downstream.
-- Đây chưa phải import job resumable qua crash; một luồng từ đầu đến cuối có thể cần cải tiến theo keyset/checkpoint.
+- `buffer(100)` gathers up to 100 rows into a list before passing to the sink.
+- `concatMap` runs one inner write publisher sequentially, preventing multiple batches from concurrently overwriting the same entity; yet it does not provide a durable checkpoint or snapshot on its own.
+- `then()` returns a `Mono<Void>` completing when all items finish per upstream/sink signals; if one chunk errors, the error propagates downstream.
+- This is not yet a crash-resumable import job; full end-to-end flows should add keyset/checkpoint tracking.
 
-### Giới hạn số row không đồng nghĩa giới hạn heap tuyệt đối
+### Bounding Row Count Does Not Bound Heap Absolutely
 
-`buffer(100)` vẫn có thể giữ 100 tài liệu cực lớn. Operator và driver có thể prefetch; một `Flux` từ server có thể có batch network riêng. Cần **byte budget**, giới hạn số record tối đa trong request, giới hạn write concurrency và kiểm tra kích thước payload.
+`buffer(100)` can still hold 100 huge documents. Operators and drivers prefetch, and a server `Flux` may use its own network batch sizes. Enforce a **byte budget**, cap max records per request, bound write concurrency, and validate payload sizes.
 
-### Buffer theo thời gian
+### Time-Bounded Buffering
 
-`bufferTimeout(100, Duration.ofMillis(500))` có thể flush khi đủ 100 phần tử hoặc sau khoảng thời gian phù hợp, hữu ích với dòng liên tục. Nhưng khi không có dữ liệu, các semantics timer/flush khác nhau theo operator; không dùng nó như một cơ chế commit transaction. Nếu sự kiện đến liên tục, cần phân biệt “flush do số record” với “flush do deadline” và đảm bảo không checkpoint những sự kiện chưa được ACK.
+`bufferTimeout(100, Duration.ofMillis(500))` flushes upon reaching 100 items or an elapsed timeout—useful for continuous streams. Yet under empty periods, timer/flush semantics vary by operator; never treat it as a transaction commit mechanism. On continuous arrivals, distinguish "flushed by count" from "flushed by deadline" and never checkpoint un-ACKed events.
 
-### Vì sao không `collectList` cuối pipeline?
+### Why Avoid `collectList` at the End of the Pipeline?
 
 ```java
-// SAI cho tập lớn: không giới hạn List ở phía Java.
+// WRONG for large sets: unbounded List on the Java side.
 return rows.collectList()
     .flatMap(all -> sink.writeIdempotent(all));
 
-// ĐÚNG HƯỚNG: chia chunk nhỏ và ghi khi có thể.
+// RIGHT DIRECTION: chunk small and write incrementally.
 return rows.buffer(100)
     .concatMap(sink::writeIdempotent)
     .then();
 ```
 
-Nếu `sink.writeIdempotent` có timeout không rõ outcome, cần xử lý riêng trong adapter; đừng dùng `onErrorResume(e -> Mono.empty())` để mất chunk âm thầm.
+If `sink.writeIdempotent` hits a timeout with an unknown outcome, handle it inside the adapter; never attach `onErrorResume(e -> Mono.empty())` to silently drop chunks.
 
-## 9. Backpressure và max in-flight: vì sao Flux chưa đủ?
+## 9. Backpressure and Max In-Flight: Why `Flux` Alone Is Not Enough
 
-Reactive Streams đưa **demand** từ downstream lên upstream qua `request(n)`. Khi sink chậm, chuỗi được thiết kế đúng có thể giảm tốc độ yêu cầu thêm record. Tuy nhiên, backpressure có giới hạn:
+Reactive Streams propagate **demand** from downstream to upstream via `request(n)`. When the sink slows down, a properly wired chain slows record requests. Yet backpressure has limits:
 
-- Database có thể đã đọc/prefetch một batch trước khi downstream dừng.
-- Driver, network hoặc adapter khác có thể không hỗ trợ cancellation của lệnh đã gửi.
-- Server có thể đang sort/aggregate một tập lớn trước khi phát record đầu tiên.
-- `flatMap` với concurrency cao tạo nhiều truy vấn/ghi đồng thời và mỗi inner có queue.
-- Các operator như `collectList`, `buffer(Integer.MAX_VALUE)` hoặc `onBackpressureBuffer()` không có giới hạn có thể phá mục tiêu bộ nhớ.
-- Một thư viện blocking được bọc bằng `Mono.just(blockingCall())` vẫn block ngay; `boundedElastic` chỉ cách ly blocking threads, không thay I/O thành non-blocking.
+- The database may have already read/prefetched a batch before downstream stopped.
+- Drivers, networks, or adapters may not support canceling already-sent commands.
+- The server may sort/aggregate a large dataset before emitting the first record.
+- High-concurrency `flatMap` opens many simultaneous reads/writes, each buffering internally.
+- Operators like `collectList`, `buffer(Integer.MAX_VALUE)`, or unbounded `onBackpressureBuffer()` destroy memory bounds.
+- Wrapping a blocking library in `Mono.just(blockingCall())` blocks immediately; `boundedElastic` only isolates blocking threads rather than making I/O non-blocking.
 
-### Ghi có giới hạn concurrency
+### Writing with Bounded Concurrency
 
 ```java
 return rows
@@ -577,11 +577,11 @@ return rows
     .then();
 ```
 
-Cấu hình `flatMap(..., 2)` cho phép tối đa hai publisher ghi chunk hoạt động đồng thời theo semantics operator. Đây có thể tăng throughput nhưng **thứ tự hoàn tất không còn được bảo đảm**. Nếu hai chunks có cùng business key hoặc thứ tự sự kiện quan trọng, hai writer có thể ghi phiên bản cũ sau phiên bản mới. Khi đó ưu tiên `concatMap`, route theo partition key với một writer/aggregate hoặc bảo vệ bằng version/conditional writes ở database.
+`flatMap(..., 2)` allows at most two active chunk-write publishers concurrently per operator semantics. This can boost throughput, yet **completion order is no longer guaranteed**. If two chunks touch the same business key or event order matters, two writers can land an older version after a newer one. In those cases prefer `concatMap`, route by partition key with one writer per aggregate, or enforce database-side version/conditional writes.
 
-### Giới hạn theo cả byte
+### Bounding by Bytes Too
 
-Pseudocode cho một bộ gom chunk an toàn:
+Pseudocode for a safe chunk builder:
 
 ```text
 maxRecords = 100
@@ -605,15 +605,15 @@ for record in source:
 flush remaining chunk
 ```
 
-Size 1 MiB chỉ minh họa. Một phép ước lượng byte nên sử dụng representation thực gửi sang target hoặc upper bound đáng tin, không lấy độ dài `String` Java để suy ra BSON/CQL/Bolt bytes chính xác. Java object overhead và transient allocations vẫn cần benchmark heap.
+`1 MiB` is illustrative. Byte estimation should use the actual representation sent to the target or a reliable upper bound—never assume Java `String` length equals exact BSON/CQL/Bolt bytes. Java object overhead and transient allocations still require heap benchmarking.
 
-## 10. Cassandra: paging bằng token/keyset của driver, không giữ mọi row
+## 10. Cassandra: Paging via Driver Tokens/Keysets, Never Retaining Every Row
 
-Apache Cassandra được thiết kế theo partition/clustering keys và access patterns. Đọc “toàn bộ bảng” thường là một thao tác tốn kém, không phù hợp đường phục vụ HTTP; một batch job nên quét **các partition hoặc bucket đã định nghĩa**, có concurrency và query budget.
+Apache Cassandra is designed around partition/clustering keys and access patterns. Reading an "entire table" is usually expensive and unfit for HTTP serving paths; batch jobs should scan **defined partitions or buckets** with bounded concurrency and query budgets.
 
-Với DataStax/Apache Cassandra Java Driver 4.x, `AsyncResultSet` chứa **một trang dữ liệu hiện tại**; `currentPage()` trả Iterable rows của trang, `hasMorePages()` và `fetchNextPage()` điều phối trang tiếp.
+In DataStax/Apache Cassandra Java Driver 4.x, `AsyncResultSet` holds **one current page of data**; `currentPage()` returns an `Iterable` of rows for that page, while `hasMorePages()` and `fetchNextPage()` drive subsequent pages.
 
-### Ví dụ đọc partition/bucket bất đồng bộ
+### Asynchronous Partition/Bucket Read Example
 
 ```java
 import java.util.Objects;
@@ -670,25 +670,25 @@ public final class CassandraPagedEvents {
 }
 ```
 
-`nextCount` là biến *effectively final* để có thể dùng trong lambda Java. Cách đếm bằng completion-stage recursion nhằm minh họa paging API; một job hàng triệu trang cần kiểm tra stack/trampoline và quản lý backpressure/throughput thay vì mặc định recursion này phù hợp vô hạn. Không gọi `toList()` trên toàn kết quả trong ứng dụng lớn.
+`nextCount` is *effectively final* for capture in the Java lambda. Counting via `CompletionStage` recursion illustrates the paging API; jobs spanning millions of pages must check stack/trampoline behavior and manage backpressure/throughput rather than assuming unbounded recursion works everywhere. Never call `toList()` over all results in large applications.
 
-### Paging state là gì và không phải là gì?
+### What Paging State Is and Is Not
 
-- Driver cung cấp **paging state** cho một số API/phiên bản, giúp tiếp tục một câu truy vấn theo điều kiện tương thích.
-- Paging state không phải business checkpoint trường tồn mãi mãi; có thể phụ thuộc query, parameters, protocol/driver/version, topology và thời gian.
-- Không dùng paging-state bytes như một capability token không được bảo vệ trong URL công khai.
-- Với job cần phục hồi dài hạn, ưu tiên phân chia theo **partition/bucket + clustering key/event ID** hoặc lưu checkpoint phù hợp với access pattern, và xử lý replay.
-- Consistency level, write timestamps, LWT, tombstones và thiết kế partition không được thay thế bằng fetch size.
+- The driver exposes **paging state** in certain APIs/versions to resume a query under compatible conditions.
+- Paging state is not an eternal business checkpoint; it depends on query, parameters, protocol/driver/version, topology, and time.
+- Never expose raw paging-state bytes as an unprotected capability token in public URLs.
+- For long-running resumable jobs, prefer partitioning by **partition/bucket + clustering key/event ID** or storing checkpoints aligned with access patterns, plus replay handling.
+- Fetch size does not replace consistency levels, write timestamps, LWTs, tombstones, or partition design.
 
-### Đừng quét Cassandra bằng ALLOW FILTERING để cho “giống cursor”
+### Never Scan Cassandra with `ALLOW FILTERING` to "Simulate a Cursor"
 
-`SELECT * FROM events_by_tenant WHERE tenant_id = ? AND bucket = ?` minh họa một partition key đầy đủ, phù hợp hơn việc `SELECT *` trên bảng lớn rồi lọc ở Java. Nếu access pattern cần toàn history theo thời gian, hãy thiết kế bucket/partition và clustering order từ trước, tránh một hot partition hàng triệu rows hoặc full-table scan không kiểm soát.
+`SELECT * FROM events_by_tenant WHERE tenant_id = ? AND bucket = ?` uses a complete partition key, far better than scanning an entire large table with `SELECT *` and filtering in Java. If an access pattern needs full time-ordered history, design buckets/partitions and clustering order upfront rather than creating a multi-million-row hot partition or uncontrolled full-table scan.
 
-## 11. Neo4j: Result streaming nhưng không trả cả graph như một bản ghi
+## 11. Neo4j: Stream `Result` Without Returning an Entire Graph as One Record
 
-Neo4j Java Driver cho phép đọc `Result` từng `Record` trong session/transaction, nhưng `Result.list()` trên hàng triệu rows hoặc `RETURN collect(p)` vẫn có thể làm tăng bộ nhớ.
+The Neo4j Java Driver lets you read `Result` one `Record` at a time inside a session/transaction, yet `Result.list()` over millions of rows or `RETURN collect(p)` will still blow up memory.
 
-Ví dụ kết quả scalar bounded:
+Bounded scalar result example:
 
 ```java
 import java.util.ArrayList;
@@ -741,35 +741,35 @@ public final class Neo4jOrderPage {
 }
 ```
 
-Đặc điểm:
+Key characteristics:
 
-- `withFetchSize(128)` hướng dẫn driver pull batches, không đặt giới hạn tổng rows hoặc server-side query memory.
-- `LIMIT` và projection một scalar giúp giữ danh sách nhỏ.
-- Mapping diễn ra **trong transaction callback**, không trả `Result` còn streaming sau khi session đóng.
-- `executeRead` có thể retry callback khi transient error; không đưa sink write không-idempotent vào callback.
-- Query `ORDER BY` vẫn có thể phải sort nhiều node trước khi trả 100 records. Cần index/`EXPLAIN`/`PROFILE` và thử trên khách có degree lớn.
-- Nếu cần xuất đồ thị lớn, phân trang theo business key + timestamp có tie-break hoặc job theo partition/cursor; không giữ một transaction Neo4j mở qua nhiều giờ.
+- `withFetchSize(128)` instructs the driver to pull in batches; it does not cap total rows or server-side query memory.
+- `LIMIT` and scalar projection keep the returned list small.
+- Mapping happens **inside the transaction callback**, never returning a streaming `Result` after the session closes.
+- `executeRead` may retry the callback on transient errors; never put non-idempotent sink writes inside the callback.
+- An `ORDER BY` query may still sort many nodes before returning 100 records. Check indexes/`EXPLAIN`/`PROFILE` and test on high-degree customers.
+- To export a large graph, paginate by business key + timestamp with tie-breaker or partition/cursor jobs; never hold one Neo4j transaction open for hours.
 
-### Cảnh báo với graph paths
+### Warning on Graph Paths
 
 ```cypher
 MATCH p=(c:Customer {tenantId: $tenantId})-[*]->(x)
 RETURN collect(p) AS allPaths;
 ```
 
-Đây là **anti-pattern** cho job lớn: variable-length expansion không bound có thể nổ số đường đi; `collect` giữ cả list graph. Fetch size 128 cũng không sửa được **một Record chứa một list Path khổng lồ**. Truy vấn đúng phải giới hạn loại relationship, direction, số hop, starting point và trả DTO thật sự cần.
+This is an **anti-pattern** for large jobs: unbounded variable-length expansion can blow up path counts, and `collect` retains the entire graph list. Fetch size 128 cannot fix **a single `Record` containing a giant `List` of `Path`s**. Proper queries bound relationship types, direction, hop counts, and starting points, returning only needed DTOs.
 
-## 12. Redis: SCAN theo cursor, không dùng KEYS để đọc toàn keyspace
+## 12. Redis: Cursor-Based `SCAN` Instead of `KEYS` Over the Entire Keyspace
 
-Redis có `SCAN` để duyệt keyspace theo từng lượt mà không cần trả toàn bộ keys trong một response. So với `KEYS pattern` trên keyspace lớn, `SCAN` thường phù hợp hơn cho công việc bảo trì có kiểm soát. Nhưng `SCAN` có semantics riêng:
+Redis provides `SCAN` to iterate the keyspace incrementally without returning every key in one response. Compared to `KEYS pattern` on large keyspaces, `SCAN` is far safer for controlled maintenance jobs. Yet `SCAN` has specific semantics:
 
-- `COUNT` là **hint**, không đảm bảo đúng số keys mỗi response.
-- Một lần gọi có thể trả ít hoặc không key, dù cursor chưa kết thúc.
-- Trong một vòng quét đủ trên tập tương đối ổn định, một key có thể xuất hiện **nhiều lần**; key thêm/xóa trong lúc quét có kết quả không xác định theo contract.
-- `SCAN` không là snapshot. Không coi kết quả là một transaction toàn keyspace.
-- Trong Redis Cluster, việc quét từng node/shard và xử lý topology riêng có thể cần thiết; một cursor trên một node không mặc nhiên bao toàn cluster.
+- `COUNT` is a **hint**, never a guarantee of exact keys per response.
+- A call may return few or zero keys even before iteration ends.
+- Over a full scan of a relatively stable keyspace, a key can appear **multiple times**; keys added/deleted mid-scan yield contract-defined non-deterministic results.
+- `SCAN` is not a snapshot. Never treat results as a keyspace-wide transaction.
+- In Redis Cluster, scanning each node/shard and managing cluster topology separately may be required; one node's cursor does not scan the entire cluster.
 
-Ví dụ với Lettuce sync API:
+Lettuce sync API example:
 
 ```java
 import io.lettuce.core.KeyScanCursor;
@@ -806,46 +806,46 @@ public final class RedisKeyScanner {
 }
 ```
 
-Lưu ý `matches(prefix + "*")` là pattern Redis glob, **không phải escaped exact-prefix matcher**. Với tenant/caller input, không đưa pattern tùy ý vào API có quyền quét cache; prefix phải được server xác định và encode đúng. `seen` đếm **lượt xuất hiện**, không chắc là số distinct keys.
+Note that `matches(prefix + "*")` is a Redis glob pattern, **not an escaped exact-prefix matcher**. With tenant/caller input, never pass arbitrary patterns into a cache-scanning API; prefixes must be server-determined and properly encoded. `seen` counts **occurrences visited**, not necessarily distinct keys.
 
-### Đọc giá trị theo chunk và giới hạn payload
+### Reading Values in Chunks and Bounding Payloads
 
-Sau mỗi `SCAN` page, có thể dùng `MGET` cho các string keys hoặc pipelining có giới hạn. Nhưng:
+After each `SCAN` page, you can use `MGET` for string keys or bounded pipelining. However:
 
-- một key có thể hết TTL giữa `SCAN` và `GET`;
-- `MGET` toàn bộ key nếu có thousands/huge values lại tăng memory;
-- pipelining tối ưu round-trip, **không** phải transaction hay rollback;
-- phải giới hạn số request in-flight, bytes và xử lý kết quả theo từng key;
-- với Redis Cluster, `MGET` đa key có giới hạn theo hash slot/route; không tự giả định mọi keys cùng slot.
+- a key's TTL may expire between `SCAN` and `GET`;
+- `MGET` over thousands of keys or huge values spikes memory;
+- pipelining optimizes round-trips, **not** transactions or rollback;
+- bound in-flight requests, bytes, and handle per-key results;
+- in Redis Cluster, multi-key `MGET` has hash-slot/routing limits; never assume all keys share one slot.
 
-Nếu mục tiêu là xóa key lớn mà không chặn Redis event loop quá lâu, cân nhắc semantics `UNLINK` ở deployment hỗ trợ thay vì delete từng value lớn một cách đồng bộ, nhưng vẫn phải kiểm soát patterns/ủy quyền và quota. Không dùng `KEYS *` trên production cluster chỉ để có một “list cho Java duyệt”.
+If the goal is deleting large keys without blocking the Redis event loop for too long, consider `UNLINK` semantics where supported rather than synchronous big-value deletes, while controlling patterns, authorization, and quotas. Never run `KEYS *` on a production cluster just to get a "list for Java to iterate."
 
-## 13. Bulk write, pipeline và transaction không thể thay thế nhau
+## 13. Bulk Writes, Pipelines, and Transactions Cannot Substitute for One Another
 
-| Hệ/primitive | Giúp gom gì? | Có phải transaction toàn bộ không? | Xử lý lỗi quan trọng |
+| System/primitive | What it groups | Whole-batch transaction? | Key error handling |
 | --- | --- | --- | --- |
-| MongoDB `bulkWrite` | Nhiều write models, ordered/unordered | **Không mặc nhiên** toàn batch ACID | Partial writes, write errors, write concern, unknown response |
-| MongoDB transaction | Các lệnh trong session/transaction hỗ trợ | Có, **trong phạm vi MongoDB** và giới hạn tương ứng | Retry/unknown commit, session, timeouts |
-| Redis pipelining | Nhiều lệnh trên kết nối giảm RTT | Không | Response/lệnh có thể lỗi độc lập, unknown writes |
-| Redis `MULTI/EXEC` | Nhóm lệnh với semantics Redis | Không phải SQL rollback toàn bộ khi runtime error | Error per command, failover/persistence |
-| Cassandra async paging | Đọc từng trang | Không | Page fetch error, consistency và replay |
-| Cassandra `BATCH` | Nhiều mutation với semantics Cassandra | Không tương đương một RDBMS transaction tổng quát | Chi phí coordinator, logged/unlogged, LWT khác nhau |
-| Neo4j transaction | Nhóm graph statements | Có trong phạm vi Neo4j transaction | Commit/rollback theo server, driver retry |
-| DynamoDB `BatchWriteItem` | Nhiều Put/Delete độc lập | Không | `UnprocessedItems`, retry subset |
-| DynamoDB `TransactWriteItems` | Nhiều item phụ thuộc nhau | Có, trong phạm vi DynamoDB hỗ trợ | Transaction canceled, unknown outcome/token |
-| Search `_bulk` | Nhiều index/delete/update actions | Không | Item-level errors, refresh/replay |
+| MongoDB `bulkWrite` | Multiple write models, ordered/unordered | **Not by default** ACID across the batch | Partial writes, write errors, write concern, unknown responses |
+| MongoDB transaction | Commands within a supported session/transaction | Yes, **within MongoDB** and its limits | Retries/unknown commit, sessions, timeouts |
+| Redis pipelining | Multiple commands on a connection to cut RTT | No | Commands/replies can fail independently; unknown writes |
+| Redis `MULTI/EXEC` | Command group with Redis semantics | Not full SQL rollback on runtime errors | Per-command errors, failover/persistence |
+| Cassandra async paging | Page-by-page reads | No | Page fetch errors, consistency, and replay |
+| Cassandra `BATCH` | Multiple mutations under Cassandra semantics | Not equivalent to a general RDBMS transaction | Coordinator cost, logged/unlogged, LWT differ |
+| Neo4j transaction | Group of graph statements | Yes within Neo4j transaction scope | Server commit/rollback, driver retries |
+| DynamoDB `BatchWriteItem` | Multiple independent Put/Delete calls | No | `UnprocessedItems`, subset retries |
+| DynamoDB `TransactWriteItems` | Multiple interdependent items | Yes within DynamoDB-supported bounds | Transaction canceled, unknown outcome/token |
+| Search `_bulk` | Multiple index/delete/update actions | No | Item-level errors, refresh/replay |
 
-**Streaming/batching giới hạn việc nạp và gửi dữ liệu; transaction bảo vệ invariant của một ranh giới ghi.** Đừng tạo một transaction bao 5 triệu documents chỉ để “có all-or-nothing” mà không đánh giá giới hạn tài nguyên, lock, timeout, write concern, topology và tác động tới vận hành.
+**Streaming/batching bounds data ingestion and transmission; transactions protect invariants across a write boundary.** Never wrap 5 million documents in one transaction just to "get all-or-nothing" without evaluating resource limits, locks, timeouts, write concern, topology, and operational impact.
 
-### Khi dùng batch kết quả từng phần
+### When Using Batches with Partial Results
 
-Ví dụ 100 thao tác độc lập, trong đó 97 thành công, 3 lỗi. Nếu nghiệp vụ cho phép **at-least-once + idempotent upsert**, lưu danh sách 3 lỗi hoặc replay toàn chunk an toàn. Nếu 100 thao tác phải cùng commit, thay đổi API/protocol để giao dịch hóa **đúng phạm vi hỗ trợ**, hoặc dùng một đơn vị công việc nhỏ hơn với trạng thái workflow và compensation.
+Suppose 100 independent operations produce 97 successes and 3 errors. If business rules allow **at-least-once + idempotent upsert**, store the 3 failures or safely replay the chunk. If all 100 must commit together, switch to an API/protocol supporting transactions **within valid bounds**, or use smaller units of work with workflow state and compensation.
 
-Một `HTTP 200` từ bulk endpoint không tự chứng minh mọi item đều được xử lý: MongoDB bulk, DynamoDB batch, Elasticsearch bulk và một số API khác có cách báo lỗi từng phần khác nhau. Phải đọc **response semantics của chính API đang dùng**, không xử lý mọi batch giống nhau.
+An `HTTP 200` from a bulk endpoint never proves every item processed: MongoDB bulk, DynamoDB batch, Elasticsearch bulk, and similar APIs report partial errors differently. Always read **the exact response semantics of the API in use**, never treating all batches alike.
 
-## 14. Cancel, timeout và kết quả chưa biết trong một job đang ghi
+## 14. Cancellation, Timeouts, and Unknown Outcomes During a Write Job
 
-Giả sử worker đọc chunk 201–300, gửi sang target rồi client hoặc job supervisor hủy sau 300 ms. Có các khả năng:
+Suppose a worker reads chunk 201–300, sends it to the target, and the client or job supervisor cancels after 300 ms. Possibilities include:
 
 ```text
 T0  Reader fetches chunk [201..300].
@@ -856,27 +856,27 @@ T4  Worker receives timeout or cancellation.
 T5  Remaining items may or may not have been applied.
 ```
 
-**Hủy subscription/đóng cursor không rollback các thao tác đã gửi sang target.** Timeout cũng không chứng minh “75 đã ghi, 25 chưa ghi” trừ khi server trả response tin cậy có thông tin đó. Bỏ toàn chunk và tiến checkpoint lên 300 sẽ **mất dữ liệu**; tạo IDs mới khi retry sẽ **trùng dữ liệu**.
+**Canceling a subscription or closing a cursor never rolls back writes already sent to the target.** Nor does a timeout prove "75 wrote, 25 did not" unless the server returned a trustworthy response stating so. Skipping the chunk and advancing the checkpoint to 300 **loses data**; minting fresh IDs on retry **duplicates data**.
 
-### Quy tắc phục hồi
+### Recovery Rules
 
-1. Không tiến checkpoint khi chunk có outcome `UNKNOWN`.
-2. Giữ stable business ID/event ID và target uniqueness/condition/version.
-3. Đối soát source/target theo các keys và version tương ứng.
-4. Khi có thể retry idempotently, retry có giới hạn và backoff/jitter.
-5. Với lỗi vĩnh viễn (schema invalid, phân quyền, constraint conflict khác payload), đưa vào dead-letter/error queue có thông tin đủ sửa, không retry vô hạn.
-6. Nếu target ghi một phần, ghi nhận rõ **số đã xác nhận, số chưa xử lý, số chưa rõ** thay vì đánh dấu toàn chunk thành công.
-7. Khi shutdown, ngừng nhận thêm chunks, để in-flight operations được xử lý theo deadline graceful; nếu hết thời gian, vẫn phải phục hồi từ checkpoint.
+1. Never advance the checkpoint when a chunk has outcome `UNKNOWN`.
+2. Preserve stable business/event IDs and target uniqueness/conditions/versions.
+3. Reconcile source/target by keys and versions.
+4. When idempotent retries are safe, retry within limits using backoff/jitter.
+5. For permanent errors (invalid schema, authorization, differing-payload constraint conflict), send to a dead-letter/error queue with enough context to fix rather than retrying forever.
+6. When the target partially applies, explicitly record **confirmed, unprocessed, and unknown counts** instead of marking the entire chunk succeeded.
+7. On shutdown, stop accepting new chunks and let in-flight operations finish within a graceful deadline; if time expires, still recover from the checkpoint.
 
-### Reactor cancellation và callback retry
+### Reactor Cancellation and Callback Retries
 
-Trong Reactor, `Mono.timeout` thường cancel upstream khi hết thời hạn; `retryWhen` subscribe lại upstream khi được chọn. Nếu upstream chứa `bulkWrite` rồi update cache, retry có thể lặp cả hai bước. **Không dùng `onErrorResume(e -> Mono.empty())` cho mọi lỗi**: nó khiến chuỗi hoàn tất thành công dù một batch đã bị mất.
+In Reactor, `Mono.timeout` cancels upstream on expiration; `retryWhen` resubscribes upstream when triggered. If upstream executes `bulkWrite` followed by cache updates, retrying can repeat both steps. **Never attach `onErrorResume(e -> Mono.empty())` globally**: it makes the stream report completion while silently dropping a failed batch.
 
-Các driver có thể không dừng lệnh database đã gửi khi Java Future bị cancel hoặc subscription dispose. **Cancellation là ý định tại client**, còn trạng thái commit cần được xác nhận theo hợp đồng server/driver.
+Drivers may not abort an already-dispatched database command when a Java `Future` cancels or a subscription disposes. **Cancellation is client intent**; actual commit status must be verified per server/driver contracts.
 
-## 15. Đọc và ghi xuyên nhiều kho: cần tách nguồn chuẩn với read model
+## 15. Cross-Store Reads and Writes: Separate Authoritative Source from Read Models
 
-Một pipeline thường gặp trong module:
+A common pipeline in this module:
 
 ```text
 MongoDB authoritative Orders
@@ -894,32 +894,32 @@ MongoDB authoritative Orders
              +--> reconciliation / projection status
 ```
 
-Không có transaction ACID chung cho MongoDB, Redis, Cassandra và Neo4j chỉ vì Java chạy trong một `for` hoặc `Flux.concatMap`. Khi đọc snapshot cũ rồi cập nhật incrementally, phải phân biệt:
+There is no shared ACID transaction across MongoDB, Redis, Cassandra, and Neo4j merely because Java loops over them in a `for` loop or `Flux.concatMap`. When backfilling an older snapshot and catching up incrementally, distinguish:
 
-- **Source-of-truth version:** version hoặc commit sequence từ nguồn.
-- **Snapshot cutover/watermark:** mốc những thay đổi cần replay sau backfill.
-- **Target generation/index version:** có thể tồn tại v1 và v2 trong giai đoạn rebuild.
-- **Event/operation ID:** cơ sở dedup và idempotent replay.
-- **Per-target progress:** Redis có thể xong trước Cassandra; Neo4j có thể chậm hoặc thất bại riêng.
+- **Source-of-truth version:** authoritative version or commit sequence from the source.
+- **Snapshot cutover/watermark:** boundary after which changes must replay post-backfill.
+- **Target generation/index version:** v1 and v2 may coexist during rebuilds.
+- **Event/operation ID:** basis for deduplication and idempotent replay.
+- **Per-target progress:** Redis may finish ahead of Cassandra; Neo4j may lag or fail independently.
 
-### Chiến lược backfill rồi catch up
+### Backfill-Then-Catch-Up Strategy
 
-1. Ghi nhận mốc bắt đầu và cách lấy change stream/outbox sau mốc (phù hợp consistency của nguồn).
-2. Quét snapshot hoặc các trang có checkpoint, ghi target generation mới.
-3. Áp incremental changes có version cao hơn trạng thái point/item ở target.
-4. Tiếp tục cho đến khi projection bắt kịp watermark/SLO đã chọn.
-5. Verify counts, checksums, missing keys, phiên bản và các relationship quan trọng.
-6. Chuyển read alias/route hoặc bật generation mới theo một bước kiểm soát.
-7. Giữ đường rollback và retention hợp lệ; không xóa nguồn trước khi verify.
+1. Capture the starting point and mechanism to read change streams/outbox afterward (aligned with source consistency).
+2. Scan the snapshot or checkpointed pages, writing into the new target generation.
+3. Apply incremental changes whose version exceeds the target item's state.
+4. Continue until projections catch up to the chosen watermark/SLO.
+5. Verify counts, checksums, missing keys, versions, and key relationships.
+6. Switch read aliases/routing or activate the new generation in a controlled step.
+7. Maintain rollback paths and valid retention; never purge the source before verification.
 
-Không tuyên bố “snapshot tại T0” nếu cách đọc chỉ là nhiều trang thông thường không có snapshot semantics. Ngay cả change streams cũng có retention, resume-token lifetime và topology conditions; khi outage vượt cửa sổ cho phép phải có kế hoạch rebuild.
+Never claim "snapshot at T0" if reading via ordinary non-snapshot pages. Even change streams have retention limits, resume-token lifetimes, and topology conditions; when outages exceed allowed windows, have a rebuild plan ready.
 
-## 16. Bounded pipeline với checkpoint theo chunk: pseudocode triển khai
+## 16. Bounded Pipeline with Per-Chunk Checkpointing: Implementation Pseudocode
 
-Một job có thể được tổ chức thành API domain tách biệt khỏi driver cụ thể:
+A job can be structured around domain APIs decoupled from specific drivers:
 
 ```java
-// Interfaces minh họa, không phải API MongoDB/Cassandra/Neo4j SDK.
+// Illustrative interfaces, not MongoDB/Cassandra/Neo4j SDK APIs.
 public interface SourcePageReader<Row, Cursor> {
     Page<Row, Cursor> readAfter(
         String tenantId, Cursor after, int maxRows, long maxBytes);
@@ -942,11 +942,11 @@ public record WriteAck(
     String operationId, boolean definitelyApplied) {}
 ```
 
-Một vòng điều phối:
+An orchestration loop:
 
 ```java
-// Pseudocode của application service có reader/writer/checkpoints.
-// Không phải class Java độc lập có thể chạy ngay.
+// Pseudocode for an application service with reader/writer/checkpoints.
+// Not a standalone runnable Java class.
 Cursor cursor = checkpoints.load(jobId);
 
 while (true) {
@@ -973,22 +973,22 @@ while (true) {
 }
 ```
 
-Các type `Row`, `Cursor`, `stableChunkId`, `UnknownWriteOutcomeException` là abstraction/pseudocode để biểu diễn protocol; khi triển khai cần source reader thật, sink thật và checkpoint store có khả năng ghi bền.
+`Row`, `Cursor`, `stableChunkId`, and `UnknownWriteOutcomeException` are abstractions/pseudocode expressing the protocol; real implementations need concrete source readers, sinks, and durable checkpoint stores.
 
-### Những điều còn phải thêm trước production
+### What Must Still Be Added Before Production
 
-- **Empty page không luôn bằng EOF** với Redis SCAN hoặc những API trả trang rỗng mà cursor chưa kết thúc. `Page` nên có field `endOfStream` hoặc cursor-state tương ứng; pseudo-loop trên **chỉ phù hợp khi nguồn cam kết page rỗng là EOF**.
-- **Concurrent job ownership:** dùng lease/fencing token cho checkpoint writer hoặc một job coordinator để hai worker không cùng tiến checkpoint trái thứ tự.
-- **Stable chunk identity:** nếu page boundaries thay đổi do source mutation, dùng operation/row IDs và phiên bản bền thay vì chỉ hash cặp cursor mơ hồ.
-- **Partial ack:** một boolean `definitelyApplied` không đủ cho bulk API có partial successes; model production cần danh sách per-item outcomes và đối soát.
-- **Cancellation:** khi supervisor hủy, phải đóng cursor và ngừng nhận trang mới; in-flight chunk có thể có outcome unknown.
-- **Schema/version:** mọi record phải có tenant/business ID và version. Nếu không có, chiến lược dedup và reconciliation phải được thiết kế khác.
-- **Byte budget:** `maxBytes` được enforce bằng encoded bytes hoặc upper bound, không chỉ truyền qua interface mà bỏ kiểm tra.
-- **Job completion:** đọc đến hết snapshot chưa đồng nghĩa event stream incremental đã bắt kịp source hoặc mọi read model đã cutover.
+- **Empty page does not always equal EOF** in Redis `SCAN` or APIs returning empty pages before cursor termination. `Page` should include an `endOfStream` flag or cursor state; this pseudo-loop **only fits sources guaranteeing empty page = EOF**.
+- **Concurrent job ownership:** enforce leases/fencing tokens on the checkpoint writer or use a job coordinator so two workers cannot advance checkpoints out of order.
+- **Stable chunk identity:** if page boundaries shift due to source mutations, use operation/row IDs and durable versions instead of hashing ambiguous cursor pairs.
+- **Partial ACKs:** a single boolean `definitelyApplied` cannot represent bulk APIs with partial successes; production models need per-item outcome lists and reconciliation.
+- **Cancellation:** when a supervisor cancels, close the cursor and stop reading new pages; in-flight chunks may have unknown outcomes.
+- **Schema/version:** every record needs tenant/business IDs and versions; without them, dedup and reconciliation must be designed differently.
+- **Byte budget:** `maxBytes` must be enforced via encoded bytes or verified upper bounds, not passed as an unchecked parameter.
+- **Job completion:** finishing a snapshot scan does not mean incremental event streams caught up or all read models cut over.
 
-## 17. Ước lượng bộ nhớ, thông lượng và giới hạn vận hành
+## 17. Estimating Memory, Throughput, and Operational Limits
 
-Có thể dùng một mô hình đơn giản:
+A simple working-memory model:
 
 \[
 M_{\text{working}} \approx
@@ -1000,7 +1000,7 @@ M_{\text{serialization}} +
 M_{\text{overhead}}
 \]
 
-Trong đó:
+Where:
 
 \[
 M_{\text{chunk}} \lesssim
@@ -1010,52 +1010,52 @@ M_{\text{chunk}} \lesssim
 )
 \]
 
-Dấu “\(\lesssim\)” ở đây mang nghĩa ước lượng chứ không phải upper bound JVM tuyệt đối. Object overhead, byte arrays trung gian, compression, GC và driver implementation khiến kích thước thực khác nhiều. Nếu field payload cực lớn, cần hard size checks và mục xử lý riêng.
+Here "\(\lesssim\)" denotes an approximation, not a hard JVM upper bound. Object headers, intermediate byte arrays, compression, GC, and driver internals alter real footprints. When payload fields can be huge, add hard size checks and dedicated handling.
 
-### Bốn chỉ số phải đo cùng nhau
+### Four Metric Groups to Measure Together
 
-1. **Throughput:** records/s, chunks/s, bytes/s, theo tenant/partition group phù hợp.
-2. **Resource:** JVM heap live set/GC, driver pool, server memory, DB CPU/disk/network.
+1. **Throughput:** records/s, chunks/s, bytes/s per tenant/partition group.
+2. **Resource:** JVM heap live set/GC, driver pools, server memory, DB CPU/disk/network.
 3. **Reliability:** chunk retries, partial failures, unknown outcomes, cursor timeouts, checkpoint lag.
-4. **Quality/integrity:** missing IDs, duplicate effects, version regressions, projection lag, checksum mismatch.
+4. **Quality/integrity:** missing IDs, duplicate effects, version regressions, projection lag, checksum mismatches.
 
-### Little's law và concurrency
+### Little's Law and Concurrency
 
-Nếu trung bình một chunk mất 100 ms để target xác nhận, một worker tuần tự lý tưởng xử lý gần 10 chunks/s trước overhead. Tăng concurrency lên 2 có thể tăng throughput nếu target chưa bão hòa, nhưng cũng tăng buffers, contention và write-order hazards. Đừng tăng concurrency đến hàng trăm chỉ vì máy Java còn CPU; limit thực thường nằm ở partition hot, disk I/O, pool hoặc network.
+If a chunk averages 100 ms to confirm at the target, a sequential worker handles close to 10 chunks/s before overhead. Raising concurrency to 2 can boost throughput if the target is unsaturated, yet also increases buffers, contention, and write-ordering hazards. Never crank concurrency to hundreds just because the Java host has spare CPU; real bottlenecks usually sit in hot partitions, disk I/O, pools, or network.
 
-### Admission control
+### Admission Control
 
-Một service có 10 tenants lớn cùng chạy export cần **queue và giới hạn job concurrent**, không để mỗi request tự mở một cursor toàn collection. Có thể đặt per-tenant quota, global memory budget, max open cursors, max in-flight bytes, write rate limit và deadline. Nếu không còn capacity, trả trạng thái `QUEUED` hoặc lỗi quá tải có thể retry với backoff, không mở thêm nguồn vô hạn.
+A service running exports concurrently for 10 large tenants needs **queueing and concurrent-job limits**, never letting every request open an unthrottled collection-wide cursor. Enforce per-tenant quotas, global memory budgets, max open cursors, max in-flight bytes, write rate limits, and deadlines. When out of capacity, return `QUEUED` or a retryable overload error with backoff instead of opening unbounded resources.
 
-## 18. Kiểm thử: chứng minh không tăng bộ nhớ theo tổng dữ liệu
+## 18. Testing: Proving Memory Does Not Grow with Dataset Size
 
-Một unit test chỉ kiểm tra `buffer(100)` trả list 100 phần tử chưa chứng minh job xử lý được 5 triệu items. Cần integration/load/fault tests với database phiên bản phù hợp, distribution row size và thực tế concurrency.
+A unit test checking that `buffer(100)` emits 100-item lists does not prove a job can process 5 million items. Run integration/load/fault tests against matching database versions, realistic row size distributions, and concurrency.
 
-| Tình huống | Thiết lập | Oracle |
+| Scenario | Setup | Oracle |
 | --- | --- | --- |
-| MongoDB cursor 10.000 records | `batchSize=200`, mapper chỉ scalar | Heap ổn định tương đối theo chunks, không có all-record list |
-| Target bulk chunk 100 | Seed 350 records | Flush 3 lần ×100 và 1 lần ×50, không mất remainder |
-| Một document cực lớn | 100 nhỏ + 1 record cận giới hạn | Byte budget chặn chunk quá lớn hoặc route riêng |
-| Source cursor lỗi ở trang 3 | Fault injection network/driver | Không checkpoint các record chưa ACK |
-| Sink timeout sau ghi | Drop response sau apply | UNKNOWN; replay theo stable ID không nhân dữ liệu |
-| Unordered MongoDB partial failure | Một item lỗi validation, số còn lại hợp lệ | Không đánh dấu toàn chunk success; có per-item repair |
-| Restart sau sink ACK trước checkpoint | Kill worker ở điểm nhạy cảm | Replay an toàn và cuối cùng đúng trạng thái |
-| Restart trước sink ACK | Kill worker khi request in-flight | Đối soát, không skip chunk |
-| Hai worker cùng job | Chạy đồng thời với cùng checkpoint | Lease/fencing hoặc xử lý trùng có kiểm soát |
-| MongoDB document update trong scan | Source có record đổi version | Không hứa snapshot nếu chưa có; có incremental catch-up |
-| Cassandra nhiều pages | Partition/bucket có >1 page | Chỉ giữ page hiện tại, xử lý lỗi fetch/retry |
-| Redis SCAN duplicate | Mock/Redis quét key lặp | Không double side effects |
-| Redis SCAN page rỗng | Cursor vẫn chưa finished | Không dừng sớm |
-| Redis Cluster | Keys phân tán nhiều nodes | Không tưởng một cursor bao toàn cluster |
-| Neo4j graph fan-out | Customer có 100.000 edges | Query LIMIT/plan, không RETURN collect(allPaths) |
-| Reactive 2 in-flight writes | `flatMap(...,2)` | Không hơn 2 writers, không mất ordering nếu semantics yêu cầu |
-| Reactive cancellation | Cancel lúc writer gửi chunk | Cleanup, UNKNOWN handling, không báo complete |
-| Client HTTP disconnect | Ngắt response sau một phần export | Resume/checkpoint contract, không coi toàn bộ thành công |
-| Cross-tenant data | Hai tenant có trùng business key | Filter + authorization, không lộ/ghi chéo |
-| Source-to-target lag | MongoDB mới hơn Neo4j/Redis | Watermark và reconciliation phản ánh đúng |
-| High concurrency | 10 tenants, nhiều jobs | Heap/GC/pool/sink latency trong ngân sách |
+| MongoDB 10,000-record cursor | `batchSize=200`, scalar-only mapper | Heap stays relatively flat by chunk; no all-record list |
+| Target 100-item bulk chunks | Seed 350 records | Flushes 3×100 and 1×50; zero lost remainder |
+| One oversized document | 100 small + 1 near-limit record | Byte budget blocks oversized chunk or routes separately |
+| Source cursor error on page 3 | Network/driver fault injection | Never checkpoints un-ACKed records |
+| Sink timeout after write | Drop response after apply | `UNKNOWN`; stable-ID replay creates no duplicates |
+| Unordered MongoDB partial failure | One validation-failing item, rest valid | Never marks whole chunk succeeded; per-item repair runs |
+| Restart after sink ACK before checkpoint | Kill worker at sensitive point | Safe replay converges cleanly to correct state |
+| Restart before sink ACK | Kill worker while request in-flight | Reconciles rather than skipping chunk |
+| Two workers on same job | Run concurrently against same checkpoint | Lease/fencing or controlled duplicate handling holds |
+| MongoDB document updated mid-scan | Source record changes version | No false snapshot promise; incremental catch-up runs |
+| Cassandra multi-page partition | Partition/bucket with >1 page | Retains only current page; handles fetch errors/retries |
+| Redis `SCAN` duplicates | Mock/Redis returns duplicate keys | No double side effects |
+| Redis `SCAN` empty page | Cursor not yet finished | Does not terminate early |
+| Redis Cluster | Keys spread across multiple nodes | Never assumes one cursor covers the cluster |
+| Neo4j graph fan-out | Customer with 100,000 edges | Bounded `LIMIT`/query plan; never `RETURN collect(allPaths)` |
+| Reactive 2 in-flight writes | `flatMap(...,2)` | At most 2 writers; preserves order if semantics require |
+| Reactive cancellation | Cancel while writer sends chunk | Cleanup, `UNKNOWN` handling, never reports complete |
+| HTTP client disconnect | Drop connection partway through export | Resume/checkpoint contract; never marks whole export done |
+| Cross-tenant data | Two tenants share business key | Filters + authorization hold; no cross-tenant leaks/writes |
+| Source-to-target lag | MongoDB ahead of Neo4j/Redis | Watermarks and reconciliation reflect true state |
+| High concurrency | 10 tenants, multiple jobs | Heap/GC/pool/sink latency stay within budget |
 
-### Test nhỏ kiểm tra flush remainder
+### Small Test Checking Remainder Flush
 
 ```text
 Input: 253 records
@@ -1072,80 +1072,79 @@ Assert:
   If chunk 2 fails, checkpoint must not advance to 253.
 ```
 
-Bài test này phải phân biệt **số lượt gọi writer** với số writes thực tế đã commit. Một writer có thể bị gọi một lần nhưng target áp dụng một phần hoặc kết quả bị mất do timeout.
+This test must distinguish **writer invocation count** from actually committed writes. A writer may be called once yet partially apply on the target or lose results to a timeout.
 
 ### PASS, FAIL, INCONCLUSIVE
 
-- **PASS:** số bản ghi/phiên bản đúng sau đối soát, bộ nhớ và thời gian nằm trong ngân sách đã đo, lỗi partial/unknown được xử lý không làm sai invariant.
-- **FAIL:** heap tăng theo N, mất remainder, checkpoint vượt qua chunk chưa ACK, cross-tenant leak, version cũ ghi đè mới, duplicate business effect ngoài hợp đồng.
-- **INCONCLUSIVE:** không tạo được fault, không có ledger để biết commit, không có watermark/snapshot để xác minh source trong lúc dữ liệu thay đổi.
+- **PASS:** record counts/versions match after reconciliation, memory and duration stay within measured budgets, and partial/unknown errors resolve without breaking invariants.
+- **FAIL:** heap grows with N, remainder lost, checkpoint advances past un-ACKed chunk, cross-tenant leak, older version overwrites newer, or duplicate business effects exceed contract.
+- **INCONCLUSIVE:** fault not injected, no ledger to verify commits, or no watermark/snapshot to validate mutating sources.
 
-Không chạy full-scan, failover hoặc test write-throttling mạnh trên production dùng chung. Dùng môi trường test với dữ liệu đại diện và công cụ đo heap/GC/server metrics.
+Never run full scans, failovers, or aggressive write-throttling tests against shared production environments. Use isolated test environments with representative data and heap/GC/server metrics.
 
-## 19. Checklist và runbook cho job đọc/ghi hàng loạt
+## 19. Checklist and Runbook for Streaming Read/Write Batch Jobs
 
-Khi thiết kế hoặc xử lý một job đang chạy:
+When designing or troubleshooting a running job:
 
-1. **Scope:** source, target, tenant, business IDs, phiên bản và quyền truy cập đã rõ chưa?
-2. **Query shape:** có index/partition phù hợp, projection nhỏ, sort/cursor có thể tiếp tục không?
-3. **Memory budgets:** max rows, max bytes, prefetch, active chunks và số job đồng thời?
-4. **Resource lifecycle:** cursor/session/future/publisher được đóng khi complete/error/cancel?
-5. **Sink semantics:** batch hỗ trợ gì (ordered/unordered, per-item error, transaction, retry)?
-6. **Idempotency:** cùng chunk/event được phát lại có tạo record/side effect khác không?
-7. **Checkpoint:** lưu sau ACK, có thể phân biệt complete vs pending vs unknown?
-8. **Source changes:** snapshot, cutoff, change stream/outbox và version protocol được thiết kế chưa?
-9. **Timeout:** kết quả write không nhận response được xử lý `UNKNOWN` hay bị ghi nhầm thành FAIL?
-10. **Retry:** có jitter, max attempts/deadline, loại bỏ lỗi vĩnh viễn, rate limit?
-11. **Observability:** có records read, records written, chunks pending, error codes, bytes, heap, GC, pool, lag?
-12. **Security:** tenant lấy từ authentication, không log raw payload, không scan ngoài quyền?
-13. **Recovery:** sau crash ở từng điểm nhạy cảm, có thể resume/replay và đối soát?
-14. **Completion:** chỉ công bố hoàn thành sau khi quét hết tập đúng scope và các chunk đã được xác nhận, không chỉ khi source cursor kết thúc?
+1. **Scope:** Are source, target, tenant, business IDs, versions, and access rights clear?
+2. **Query shape:** Are indexes/partitions aligned, projections slim, and sorts/cursors resumable?
+3. **Memory budgets:** Are max rows, max bytes, prefetch, active chunks, and concurrent jobs capped?
+4. **Resource lifecycle:** Do cursors/sessions/futures/publishers close on completion, error, and cancellation?
+5. **Sink semantics:** What does batching support (ordered/unordered, per-item errors, transactions, retries)?
+6. **Idempotency:** Does replaying the same chunk/event produce duplicate records or side effects?
+7. **Checkpoints:** Saved post-ACK, distinguishing complete vs. pending vs. unknown?
+8. **Source changes:** Are snapshots, cutoffs, change streams/outboxes, and version protocols designed?
+9. **Timeouts:** Are unacknowledged write outcomes marked `UNKNOWN` rather than falsely marked `FAIL`?
+10. **Retries:** Are jitter, max attempts/deadlines, permanent-error filtering, and rate limits active?
+11. **Observability:** Are records read, written, pending chunks, error codes, bytes, heap, GC, pools, and lag tracked?
+12. **Security:** Does tenant come from auth, are raw payloads excluded from logs, and are out-of-scope scans blocked?
+13. **Recovery:** Can the job resume/replay and reconcile cleanly after crashes at every sensitive point?
+14. **Completion:** Only declare complete after scanning the full scope and confirming all chunks—not merely when the source cursor ends?
 
-### Khi heap tăng bất thường
+### When Heap Grows Unexpectedly
 
-- Xem heap profile để xác định object bị giữ (`ArrayList<Document>`, `WriteModel`, `Record`, `Path`, byte arrays).
-- Tìm `collectList()`, `into(new ArrayList<>())`, `Result.list()`, `collect(p)`, `groupingBy` và cache không giới hạn.
-- Đo rows/bytes mỗi fetch và mỗi chunk; giảm concurrency/batch nếu cần, nhưng không chỉ tăng JVM heap.
-- Kiểm tra server query plan, sorting, graph expansion, Cassandra partition size và Redis keyspace scan.
-- Đọc lại pipeline để xác định source đang đẩy nhanh hơn sink và backpressure có thực sự được truyền không.
-- Khi phát hiện đang ghi dở, dừng có kiểm soát và bảo toàn checkpoint; không xóa checkpoint để “chạy lại cho chắc” nếu đích không idempotent.
+- Inspect a heap profile to identify retained objects (`ArrayList<Document>`, `WriteModel`, `Record`, `Path`, byte arrays).
+- Hunt for `collectList()`, `into(new ArrayList<>())`, `Result.list()`, `collect(p)`, `groupingBy`, and unbounded caches.
+- Measure rows/bytes per fetch and per chunk; reduce concurrency/batch size instead of merely raising JVM heap.
+- Check server query plans, sorting, graph expansion, Cassandra partition sizes, and Redis keyspace scans.
+- Review the pipeline to see if the source outpaces the sink and whether backpressure actually propagates.
+- When mid-write issues surface, stop gracefully and preserve checkpoints; never delete checkpoints to "rerun safely" if targets are non-idempotent.
 
-## 20. Bài tập tổng hợp: chuyển 5 triệu đơn hàng với Java và ba loại kho
+## 20. Capstone Exercise: Migrating 5 Million Orders with Java and Three Store Types
 
-Một nhóm Java xây dựng job tạo read model mới:
+A Java team is building a job to populate new read models:
 
-- **MongoDB** lưu `Orders` là nguồn chuẩn, mỗi đơn có `(tenantId, orderId, version)`.
-- **Cassandra** giữ lịch sử event theo `(tenantId, bucket, eventId)`, được đọc theo partition và paging.
-- **Redis** cache trạng thái `OrderStatus`, được làm ấm theo nhóm key có TTL.
-- **Neo4j** lưu relationship `Order-[:PLACED_BY]->Customer`, được cập nhật bằng event có ID.
-- Job backfill theo tenant, có thể xử lý 5 triệu orders; trung bình mỗi record sau projection 2 KiB nhưng P99 đạt 200 KiB.
-- Process có heap 512 MiB, writer có giới hạn request payload và một số tenant có số records lớn bất thường.
-- Worker có thể bị kill giữa flush và checkpoint, target có thể áp dụng một phần bulk request, source có thể nhận update trong lúc copy.
+- **MongoDB** holds authoritative `Orders`, each with `(tenantId, orderId, version)`.
+- **Cassandra** stores event history by `(tenantId, bucket, eventId)`, read per partition with paging.
+- **Redis** caches `OrderStatus`, warmed in key batches with TTL.
+- **Neo4j** stores `Order-[:PLACED_BY]->Customer` relationships, updated by identified events.
+- The backfill job runs per tenant over up to 5 million orders; projected records average 2 KiB yet P99 reaches 200 KiB.
+- Process heap is 512 MiB, the writer enforces request payload limits, and some tenants hold unusually large record counts.
+- Workers may be killed between flush and checkpoint, targets may partially apply bulk requests, and the source may receive updates mid-copy.
 
-**Yêu cầu thực hành:**
+**Practice tasks:**
 
-1. Giải thích vì sao `find().into(all)`, `Flux.collectList()` và `Result.list()` không phù hợp nếu không có giới hạn tập kết quả.
-2. Viết MongoDB `find(filter).projection(...).sort(...).batchSize(...).iterator()` với `try-with-resources`; phân tích tại sao cursor không phải snapshot.
-3. Tạo một writer dùng `List<WriteModel>` tối đa 100 phần tử **và** byte budget, flush remainder khi EOF; so sánh `ordered(true)`/`ordered(false)` và các dạng partial failure.
-4. Thiết kế checkpoint theo đúng key sort, tiến checkpoint chỉ sau sink ACK. Thử hai điểm crash: **sau ACK trước checkpoint** và **sau gửi trước ACK**.
-5. Giải thích cách dùng version/idempotency key để event cũ không ghi đè dữ liệu mới hoặc tạo Neo4j relationships trùng.
-6. Viết Reactor `Flux.buffer(100).concatMap(sink::writeIdempotent)`; giải thích khi nào đổi sang `flatMap(...,2)` làm sai thứ tự.
-7. Dùng Cassandra `AsyncResultSet.currentPage()/fetchNextPage()` cho một partition, không gom tất cả pages vào List.
-8. Dùng Redis `SCAN` thay `KEYS`; xử lý page rỗng, duplicate keys, TTL, Redis Cluster và `COUNT` chỉ là hint.
-9. Với Neo4j, trả scalar `orderId`/`customerId` thay vì `collect(allPaths)`; kiểm tra `EXPLAIN` và giới hạn query.
-10. Tính sơ bộ memory từ driver prefetch + max in-flight chunks + serialization; nêu lý do phải đo P99 row size.
-11. Xây các tests cho record 200 KiB, mạng timeout giữa chunk, partial write, client cancel, 2 worker cạnh tranh và tenant isolation.
-12. Đề xuất snapshot/backfill + incremental outbox/change stream và checkpoint per target khi dữ liệu nguồn liên tục thay đổi.
-13. Thiết kế metrics throughput, heap/GC, partial errors, retries, projection lag và memory budgets; giải thích lúc nào dừng job thay vì tiếp tục gây tải.
+1. Explain why `find().into(all)`, `Flux.collectList()`, and `Result.list()` fail without result-set bounds.
+2. Write MongoDB `find(filter).projection(...).sort(...).batchSize(...).iterator()` with `try-with-resources`; analyze why cursors are not snapshots.
+3. Build a writer using `List<WriteModel>` capped at 100 items **and** a byte budget, flushing any remainder at EOF; compare `ordered(true)`/`ordered(false)` and partial failure modes.
+4. Design a checkpoint aligned with the sort key, advancing only after sink ACK. Test two crash points: **post-ACK pre-checkpoint** and **post-send pre-ACK**.
+5. Explain how versions/idempotency keys prevent stale events from overwriting newer data or duplicating Neo4j relationships.
+6. Write Reactor `Flux.buffer(100).concatMap(sink::writeIdempotent)`; explain when switching to `flatMap(...,2)` breaks ordering.
+7. Use Cassandra `AsyncResultSet.currentPage()/fetchNextPage()` on a partition without collecting all pages into a `List`.
+8. Use Redis `SCAN` instead of `KEYS`; handle empty pages, duplicate keys, TTLs, Redis Cluster, and `COUNT` being only a hint.
+9. With Neo4j, return scalar `orderId`/`customerId` instead of `collect(allPaths)`; verify `EXPLAIN` and query bounds.
+10. Estimate memory from driver prefetch + max in-flight chunks + serialization; explain why P99 row size must be measured.
+11. Build tests for 200 KiB records, mid-chunk network timeouts, partial writes, client cancellations, 2 competing workers, and tenant isolation.
+12. Propose snapshot/backfill + incremental outbox/change stream with per-target checkpoints over continuously mutating sources.
+13. Design metrics for throughput, heap/GC, partial errors, retries, projection lag, and memory budgets; explain when to halt the job instead of keeping load high.
 
-### Gợi ý tự đối chiếu
+### Self-Check Guidelines
 
-- **Đường đọc:** query/filter/sort/index đúng access pattern, chỉ lấy field cần, dùng cursor hoặc keyset pages. Fetch size **không** giới hạn tổng records và không ngăn server sort/collect phình bộ nhớ.
-- **Đường ghi:** gom chunks nhỏ theo số lượng **và kích thước byte**, giới hạn in-flight, bảo vệ idempotency/version. Bulk write không mặc nhiên all-or-nothing; đọc per-item outcomes/unknown.
-- **Checkpoint:** sau ACK, stable source cursor/key, có ledger/replay khi mất response. Không nhảy qua chunk chưa rõ hoặc đánh dấu hoàn thành khi chỉ hết một trang nguồn.
-- **Bộ nhớ:** không giữ `allRows`, `allIDs`, `allGraphPaths`; đo worst-case row, buffers và concurrency. Nếu cùng một dữ liệu phải xử lý nhiều bước, chuyển theo DTO nhỏ và release references sớm.
-- **Cạnh tranh:** nhiều workers cần partition/lease/fencing hoặc target conditional writes; event version, source watermark và reconciliation ngăn projection lùi về bản cũ.
-- **Đa kho:** MongoDB, Redis, Cassandra, Neo4j có consistency/transaction khác nhau; `Flux` hoặc vòng `for` không cấp ACID xuyên chúng.
+- **Read path:** query/filter/sort/indexes aligned with access patterns, slim projections, cursors or keyset pages. Fetch size **does not** cap total records or prevent server-side sort/collect memory growth.
+- **Write path:** group small chunks by both count **and byte size**, bound in-flight work, and guard idempotency/versions. Bulk writes are not all-or-nothing by default; inspect per-item outcomes/unknowns.
+- **Checkpoints:** post-ACK, stable source cursor/key, ledger/replays on lost responses. Never skip unknown chunks or mark complete merely on finishing a source page.
+- **Memory:** never hold `allRows`, `allIDs`, or `allGraphPaths`; measure worst-case rows, buffers, and concurrency. When data flows through multiple steps, pass slim DTOs and release references early.
+- **Concurrency:** multiple workers need partitioning/leases/fencing or target conditional writes; event versions, source watermarks, and reconciliation prevent projection regressions.
+- **Multi-store:** MongoDB, Redis, Cassandra, and Neo4j differ in consistency/transactions; `Flux` or `for` loops never provide ACID across them.
 
-**Điểm cần nhớ:** **đọc hoặc ghi theo luồng để giới hạn bộ nhớ** là một **hợp đồng end-to-end**: giới hạn tập query, rows và bytes mỗi lần fetch, số records/chunk, số chunks đang chạy, trạng thái đang giữ tại mapper/sink và vòng đời cursor/transaction. Không đánh đồng streaming với `list()` cuối đường, fetch size với total limit, batch với transaction, hay cancellation với rollback. Khi có retry, partial writes và dữ liệu thay đổi, checkpoint sau ACK kết hợp business ID/version/idempotency và đối soát mới giúp job lớn **có thể dừng, phục hồi và hoàn tất mà không sai dữ liệu**.
-
+**Key takeaway:** **streaming reads or writes to bound memory** is an **end-to-end contract**: bound the query set, rows and bytes per fetch, records/bytes per chunk, concurrent in-flight chunks, mapper/sink retained state, and cursor/transaction lifecycles. Never equate streaming with trailing `list()`, fetch size with total limit, batching with transactions, or cancellation with rollback. Across retries, partial writes, and mutating data, post-ACK checkpoints paired with business IDs/versions/idempotency and reconciliation enable large jobs to **stop, recover, and finish with intact data**.

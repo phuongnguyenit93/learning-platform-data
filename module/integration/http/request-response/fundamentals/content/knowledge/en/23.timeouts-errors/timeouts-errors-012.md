@@ -1,118 +1,118 @@
-# Truyền ngữ cảnh thời hạn giữa các dịch vụ theo hợp đồng hệ thống
+# Propagating Deadline Context Across Services Under a System Contract
 
-Một người dùng gọi `GET /checkout/quote` với kỳ vọng nhận kết quả trong **3 giây**. API Gateway chuyển yêu cầu tới Pricing, Pricing gọi Inventory, Inventory lại chờ một dịch vụ khác. Mỗi dịch vụ đều đặt `timeout=3s` riêng. Sau nhiều bước hoặc retry, tổng thời gian có thể vượt xa 3 giây, dù không thành phần nào “vi phạm timeout cục bộ”. Tệ hơn, gateway đã ngừng chờ nhưng Inventory vẫn tiếp tục tính toán, giữ connection DB và tiêu thụ CPU cho một kết quả không còn người nhận.
+A user calls `GET /checkout/quote` expecting a result within **3 seconds**. The API Gateway forwards the request to Pricing, Pricing calls Inventory, and Inventory waits on another service. Every service configures its own `timeout=3s`. Across multiple hops or retries, total latency can far exceed 3 seconds even though no individual component "violated its local timeout." Worse, the gateway has already stopped waiting while Inventory keeps computing, holding DB connections and burning CPU for a result nobody is listening for anymore.
 
-Để giải quyết, hệ thống cần một **hợp đồng truyền ngữ cảnh thời hạn** (*deadline context propagation*): mỗi hop phải biết **thời gian còn lại của thao tác tổng**, giới hạn công việc của mình và chuyển một ngân sách **không tăng** cho downstream. Việc này phải được quy định rõ trong API/gateway/service contract; **HTTP nói chung không tự động truyền một deadline nghiệp vụ qua mọi dịch vụ**.
+To solve this, the system needs a **deadline context propagation contract**: each hop must know the **remaining time of the overall operation**, bound its own work, and pass a **non-increasing** budget downstream. This must be explicitly defined in API/gateway/service contracts; **standard HTTP does not automatically propagate a business deadline across services**.
 
-Bài thuộc chương **Thời gian và lỗi** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Ta kết nối URL, method, status, header, body, phiên bản HTTP, kết nối, gateway, retry và timeout để thiết kế deadline xuyên nhiều hop. Có công thức, timeline, HTTP message mẫu, Java 17 HttpClient/HttpServer, JavaScript Fetch, `curl`, quy tắc bảo mật, tracing và bài tập tự kiểm tra.
+This lesson belongs to the **Timeouts and Errors** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. We connect URLs, methods, statuses, headers, bodies, HTTP versions, connections, gateways, retries, and timeouts to design multi-hop deadlines. It includes formulas, timelines, sample HTTP messages, Java 17 HttpClient/HttpServer, JavaScript Fetch, `curl`, security rules, tracing, and self-check exercises.
 
-## 1. Timeout và deadline là hai đại lượng khác nhau
+## 1. Timeout and Deadline Are Two Different Quantities
 
-**Timeout** là một **khoảng thời gian** mà một thành phần cho phép cho một pha hoặc một lời gọi; **deadline** là **mốc kết thúc của một thao tác**.
+A **timeout** is a **duration** a component allows for a phase or call; a **deadline** is the **cutoff point at which an operation ends**.
 
-| Khái niệm | Ví dụ | Giải thích |
+| Concept | Example | Explanation |
 |---|---|---|
-| Connect timeout | 500 ms | Giới hạn thiết lập kết nối mới |
-| Per-request timeout | 2 s | Giới hạn một lần gọi HTTP theo API của thư viện |
-| Read idle timeout | 5 s giữa hai lần đọc | Giới hạn khoảng thiếu tiến triển, **không nhất thiết là deadline tổng** |
-| Overall operation budget | 3 s | Tổng thời gian được phép để cung cấp kết quả cho một thao tác |
-| Absolute deadline | `2026-11-29T10:00:03Z` | Mốc thời gian tường ứng với lúc ngân sách tổng kết thúc |
-| Remaining budget | 1.450 ms | Thời gian **còn lại ngay lúc đo** |
-| Cancellation request | “Ngừng chờ/đang yêu cầu hủy” | Một tín hiệu điều khiển; **không chứng minh side effect đã rollback** |
+| Connect timeout | 500 ms | Limits establishing a new connection |
+| Per-request timeout | 2 s | Limits one HTTP call per library API |
+| Read idle timeout | 5 s between two reads | Limits lack of progress, **not necessarily total deadline** |
+| Overall operation budget | 3 s | Total time permitted to deliver a result for one operation |
+| Absolute deadline | `2026-11-29T10:00:03Z` | Wall-clock instant corresponding to total budget expiration |
+| Remaining budget | 1,450 ms | Time **still left right when measured** |
+| Cancellation request | "Stop waiting / cancel requested" | A control signal; **does not prove side effects rolled back** |
 
-### Hai cách biểu diễn deadline
+### Two Ways to Represent a Deadline
 
-**Dạng mốc tuyệt đối:**
+**Absolute timestamp form:**
 
 \[
 D = t_{\mathrm{start}} + B
 \]
 
-Trong đó `B` là ngân sách thao tác tổng, `D` là thời điểm dự kiến hết hạn.
+Where `B` is the overall operation budget and `D` is the expected expiration instant.
 
-**Dạng ngân sách còn lại:**
+**Remaining budget form:**
 
 \[
 R(t) = \max(0,\ B - E(t))
 \]
 
-Trong đó `E(t)` là elapsed time tính **từ đầu cùng một thao tác**, bao gồm network, queue, xử lý và các retry đã thực hiện nếu hợp đồng là end-to-end.
+Where `E(t)` is elapsed time measured **from the start of the same operation**, including network, queuing, processing, and retries performed if the contract is end-to-end.
 
-Không được reset `B=3000ms` mỗi khi chuyển sang dịch vụ mới. Một lời gọi downstream chỉ được dành **một phần của `R`**.
+Never reset `B=3000ms` upon entering a new service. A downstream call may receive only **a portion of `R`**.
 
-## 2. Không truyền deadline: mỗi hop tự cấp lại thời gian
+## 2. Without Deadline Propagation: Every Hop Re-Grants Time
 
-Đây là kiến trúc dễ gây trễ vượt SLO:
+This architecture easily breaks SLOs:
 
 ```text
 Browser deadline = 3s
     │
     ▼
-Gateway ── timeout tới Pricing = 3s
+Gateway ── timeout to Pricing = 3s
                          │
                          ▼
-Pricing ── timeout tới Inventory = 3s
+Pricing ── timeout to Inventory = 3s
                                   │
                                   ▼
 Inventory ── DB timeout = 3s
 ```
 
-Có thể xảy ra:
+What can happen:
 
 ```text
-t=0.0s   Browser gửi GET /checkout/quote
-t=0.5s   Gateway mới chuyển tới Pricing
-t=1.4s   Pricing mới gọi Inventory
-t=2.7s   Inventory bắt đầu DB query
-t=3.0s   Browser hết deadline, ngừng chờ
-t=4.1s   Inventory vẫn đang chạy vì timeout DB tính từ t=2.7s
-t=4.8s   Pricing/gateway có thể vẫn xử lý hoặc gặp write failure
+t=0.0s   Browser sends GET /checkout/quote
+t=0.5s   Gateway finally forwards to Pricing
+t=1.4s   Pricing finally calls Inventory
+t=2.7s   Inventory starts DB query
+t=3.0s   Browser deadline expires, stops waiting
+t=4.1s   Inventory still runs because DB timeout started at t=2.7s
+t=4.8s   Pricing/gateway may still process or hit write failure
 ```
 
-Một timeout 3 giây **tính từ mỗi hop** không tạo nên một deadline tổng 3 giây. Hệ quả:
+A 3-second timeout **measured fresh at each hop** does not produce a 3-second overall deadline. Consequences:
 
-- Người dùng đã từ bỏ request nhưng backend tiếp tục tiêu thụ CPU/DB/connection.
-- Thread/connection pool có thể bị giữ quá lâu trong tình huống quá tải.
-- Retry ở nhiều tầng khuếch đại số calls, làm latency tail và sự cố nặng hơn.
-- Các dịch vụ có thể quan sát `HttpTimeoutException`, `Broken pipe`, `502`/`504` khác nhau nên khó truy nguồn.
-- HTTP response có thể bị cắt sau khi status đã gửi; hủy caller không bảo đảm server đã ngừng.
+- Users already gave up while the backend keeps burning CPU/DB/connections.
+- Thread/connection pools stay occupied too long during overload.
+- Multi-layer retries multiply calls, worsening tail latency and incidents.
+- Services observe different `HttpTimeoutException`, `Broken pipe`, and `502`/`504` failures, obscuring the root cause.
+- HTTP responses can truncate after status is sent; caller abort does not guarantee the server stopped.
 
-### Mục tiêu đúng
+### Right Goal
 
-**Một thao tác logic có một ngân sách tổng**. Mỗi hop phải xử lý như sau:
+**One logical operation has one overall budget.** Every hop must follow:
 
 ```text
-Nhận request
-  → kiểm tra quyền + xác định deadline hợp lệ
-  → đo thời gian còn lại tại thời điểm quyết định
-  → nếu không đủ budget: từ chối/hoàn thành sớm theo contract
-  → nếu đủ: dùng timeout cục bộ <= remaining có margin
-  → chỉ chuyển ngân sách đã giảm cho downstream
-  → ghi trace và kết quả thực tế
+Receive request
+  → verify auth + determine valid deadline
+  → measure remaining time at decision point
+  → if insufficient budget: reject/finish early per contract
+  → if sufficient: apply local timeout <= remaining with margin
+  → pass only reduced budget downstream
+  → log trace and actual outcome
 ```
 
-Deadline propagation giúp giảm việc làm vô ích; nó **không bảo đảm mọi service chắc chắn ngừng ngay**, không thay transaction rollback hoặc idempotency.
+Deadline propagation reduces wasted work; it **does not guarantee every service stops instantaneously**, nor does it replace transaction rollbacks or idempotency.
 
-## 3. Timeline xuyên dịch vụ: ngân sách chỉ có thể giảm
+## 3. Cross-Service Timeline: Budget Can Only Shrink
 
-Giả sử gateway xác định **overall budget 3.000 ms** khi nhận request; các mốc đo trong cùng ví dụ:
+Suppose the gateway establishes an **overall budget of 3,000 ms** on receiving the request; milestones in the same example:
 
-| Sự kiện | Elapsed từ gateway | Budget còn lại lý tưởng |
+| Event | Elapsed from gateway | Ideal remaining budget |
 |---|---:|---:|
-| Gateway nhận request | 0 ms | 3.000 ms |
-| Hoàn tất auth/routing | 180 ms | 2.820 ms |
-| Tới Pricing qua network/queue | 300 ms | 2.700 ms |
-| Pricing tính dữ liệu cục bộ | 650 ms | 2.350 ms |
-| Pricing bắt đầu gọi Inventory | 720 ms | 2.280 ms |
-| Inventory nhận request | 850 ms | 2.150 ms |
-| Inventory bắt đầu DB query | 1.100 ms | 1.900 ms |
-| DB trả kết quả | 1.750 ms | 1.250 ms |
-| Pricing tổng hợp và tạo response | 2.200 ms | 800 ms |
-| Gateway gửi xong response | 2.400 ms | 600 ms |
+| Gateway receives request | 0 ms | 3,000 ms |
+| Auth/routing complete | 180 ms | 2,820 ms |
+| Reaches Pricing via network/queue | 300 ms | 2,700 ms |
+| Pricing local computation | 650 ms | 2,350 ms |
+| Pricing begins calling Inventory | 720 ms | 2,280 ms |
+| Inventory receives request | 850 ms | 2,150 ms |
+| Inventory starts DB query | 1,100 ms | 1,900 ms |
+| DB returns result | 1,750 ms | 1,250 ms |
+| Pricing aggregates and builds response | 2,200 ms | 800 ms |
+| Gateway finishes sending response | 2,400 ms | 600 ms |
 
-Con số minh họa này giả định có thể quan sát các mốc trong một timeline chung. Trong thực tế **không thể đem `System.nanoTime()` của máy A trừ trực tiếp `System.nanoTime()` của máy B**. Mỗi tiến trình đo elapsed bằng đồng hồ đơn điệu riêng; các span và timestamp giữa máy cần được correlate, xét clock skew.
+These illustrative numbers assume milestones can be viewed on a common timeline. In reality **you cannot subtract machine A's `System.nanoTime()` directly from machine B's `System.nanoTime()`**. Each process measures elapsed time with its own monotonic clock; cross-machine spans and timestamps must be correlated accounting for clock skew.
 
-Với mỗi downstream call, deadline chung vẫn phải dành chỗ cho **serialization, network về, parsing và response cuối**. Nếu `R=350ms` mà caller còn cần 200ms để đóng gói trả về, gọi downstream mất 350ms có thể là quyết định sai.
+For each downstream call, the shared deadline must still leave room for **serialization, return network transit, parsing, and final response**. If `R=350ms` while the caller needs 200ms to assemble the reply, launching a 350ms downstream call may be the wrong choice.
 
 ```mermaid
 sequenceDiagram
@@ -122,21 +122,21 @@ sequenceDiagram
     participant I as Inventory
     participant D as Database
     C->>G: GET /checkout/quote (budget <=3000ms)
-    Note over G: Chốt budget và tính elapsed
+    Note over G: Lock budget and measure elapsed
     G->>P: GET /price (remaining <=2820ms)
-    Note over P: Trừ queue/compute tại Pricing
+    Note over P: Subtract Pricing queue/compute
     P->>I: GET /stock (remaining <=2280ms)
-    Note over I: Kiểm tra budget trước DB
+    Note over I: Check budget before DB
     I->>D: Query (timeout <= remaining - margin)
     D-->>I: Stock
     I-->>P: HTTP 200
     P-->>G: HTTP 200
-    G-->>C: HTTP 200 + response đầy đủ
+    G-->>C: HTTP 200 + complete response
 ```
 
-## 4. Hợp đồng deadline trong HTTP: **header tự định nghĩa** không tự là chuẩn
+## 4. Deadline Contracts in HTTP: **Custom Headers** Are Not Automatically Standard
 
-HTTP có những header và status liên quan thời gian, nhưng **không có một request header HTTP tổng quát bắt buộc mọi HTTP client/gateway/backend phải tự hiểu là “overall deadline”**. Một tổ chức có thể thiết kế header nội bộ:
+HTTP has headers and statuses related to time, yet **no universal HTTP request header forces every HTTP client/gateway/backend to obey an "overall deadline" automatically**. An organization can define an internal header:
 
 ```http
 GET /inventory/items/SKU-42 HTTP/1.1
@@ -146,94 +146,94 @@ X-Operation-Remaining-Ms: 2150
 Traceparent: 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
 ```
 
-**`X-Operation-Remaining-Ms` là header hợp đồng giả định của hệ thống trong bài**, không phải header chuẩn được RFC 9110 quy định. Tên, đơn vị, format và quy tắc trust boundary phải được tài liệu API nêu rõ. Ví dụ này dùng **milliseconds nguyên không âm** và chỉ tin header sau khi **một gateway/service đáng tin** đã chuẩn hóa.
+**`X-Operation-Remaining-Ms` is a hypothetical system-contract header in this lesson**, not a standard header defined by RFC 9110. Its name, units, format, and trust boundaries must be specified in API documentation. This example uses **non-negative integer milliseconds**, trusted only after **a trusted gateway/service** normalizes it.
 
-### Hợp đồng cần định nghĩa tối thiểu
+### Minimum Contract Rules to Define
 
-| Quy tắc | Câu hỏi phải trả lời |
+| Rule | Questions to answer |
 |---|---|
-| Tên/đơn vị/format | Header nào, số mili giây nguyên, min/max, có decimal không? |
-| Nguồn tin cậy | Browser được đề nghị budget hay gateway áp policy của mình? |
-| Missing/invalid | Dùng default, reject hay coi không có deadline? |
-| Giá trị 0/hết hạn | Trả sớm, cancel work hay xử lý fallback? |
-| Per-hop cap | Service được phép đặt timeout local nhỏ hơn incoming budget thế nào? |
-| Truyền tiếp | Lúc nào đo lại remaining? Ai trừ elapsed và margin? |
-| Clock model | Relative budget, absolute deadline hay cả hai? |
-| Retry/redirect/fan-out | Có giữ một overall budget hay mỗi attempt có budget mới? |
-| Telemetry | Header có vào trace/log ra sao mà không lộ dữ liệu? |
-| Streaming/async | Deadline bao gồm body transfer, parse, queue và xử lý nền không? |
+| Name/unit/format | Which header, integer ms, min/max, are decimals allowed? |
+| Trusted source | Can browsers propose a budget, or does the gateway enforce its own policy? |
+| Missing/invalid | Use default, reject, or treat as unbounded? |
+| Zero/expired value | Return early, cancel work, or fall back? |
+| Per-hop cap | How may a service cap its local timeout below the incoming budget? |
+| Propagation | When is remaining recalculated? Who subtracts elapsed and margin? |
+| Clock model | Relative budget, absolute deadline, or both? |
+| Retries/redirects/fan-out | Share one overall budget, or does each attempt get a fresh one? |
+| Telemetry | How do headers enter traces/logs without leaking data? |
+| Streaming/async | Does the deadline include body transfer, parsing, queuing, and background work? |
 
-### Không nhầm với các header khác
+### Do Not Confuse with Other Headers
 
-- `traceparent` của **W3C Trace Context** là header cho **tracing**, **không chứa overall deadline**.
-- `baggage` của OpenTelemetry có thể truyền metadata theo lựa chọn ứng dụng, nhưng không tự đặt deadline; tránh nhét secret/untrusted policy vào đó.
-- `Retry-After` diễn tả thời gian đề nghị thử lại trong các ngữ cảnh HTTP và contract; **không phải thời hạn hoàn tất thao tác**.
-- `Keep-Alive: timeout=...` (nếu stack sử dụng) liên quan connection idle/persistence, **không phải nghiệp vụ request deadline**.
-- `Prefer: wait=5` được RFC 7240 mô tả trong cơ chế preference; nó **không tự trở thành overall deadline xuyên dịch vụ**.
-- `grpc-timeout` có định dạng riêng trong **gRPC over HTTP/2**. Nó không tự là header chung cho mọi HTTP/REST API. gRPC còn có khả năng deadline propagation theo runtime/config của nó; cần kiểm chứng contract trên từng hop.
+- **`traceparent`** from **W3C Trace Context** carries **tracing** context, **not an overall deadline**.
+- OpenTelemetry **`baggage`** can carry app-chosen metadata, yet does not enforce deadlines automatically; avoid stuffing secrets or untrusted policies into it.
+- **`Retry-After`** indicates suggested retry wait in certain HTTP contexts and contracts; **it is not an operation completion deadline**.
+- **`Keep-Alive: timeout=...`** (if used by a stack) relates to connection idle/persistence, **not business request deadlines**.
+- **`Prefer: wait=5`** is described in RFC 7240 as a preference; it **does not automatically become a cross-service overall deadline**.
+- **`grpc-timeout`** has a specialized format in **gRPC over HTTP/2**. It is not automatically a generic header for all HTTP/REST APIs. gRPC also has runtime/config-driven deadline propagation; verify contracts on every hop.
 
-## 5. Relative remaining budget và absolute deadline: lợi ích và nhược điểm
+## 5. Relative Remaining Budget vs. Absolute Deadline: Pros and Cons
 
-Hai mô hình thông dụng:
+Two common models:
 
-### A. Relative budget: truyền `remainingMs`
+### A. Relative Budget: Sending `remainingMs`
 
 ```http
 X-Operation-Remaining-Ms: 2150
 ```
 
-Ưu điểm:
+Pros:
 
-- Không cần chia sẻ thời điểm `System.nanoTime` giữa máy.
-- Một service có thể dùng đồng hồ **monotonic của chính nó** để trừ phần elapsed kể từ khi nhận header.
-- Dễ clamp theo local policy.
+- No need to share `System.nanoTime` origins across machines.
+- A service can use its **own monotonic clock** to subtract elapsed time since receiving the header.
+- Easy to clamp against local policies.
 
-Nhược điểm:
+Cons:
 
-- Thời gian **request đang trên đường truyền** không tự bị trừ khỏi giá trị đã gửi trong header.
-- Một service chỉ biết số còn lại **tại lúc upstream đóng gói request**, không thể đo chính xác one-way transit nếu không có clock/latency model bổ sung.
-- Nếu service copy nguyên giá trị qua nhiều hop thay vì trừ thời gian đã tiêu, budget sẽ bị cấp lại ngầm.
-- Rounding, queue và proxy buffering có thể tạo sai lệch; nên có margin và local hard caps.
+- Time the **request spends in flight on the network** is not automatically subtracted from the sent header value.
+- A service only sees what remained **when upstream serialized the request**, and cannot accurately measure one-way transit without extra clock/latency models.
+- If a service blindly copies the value across hops without subtracting consumed time, budget is silently re-granted.
+- Rounding, queuing, and proxy buffering introduce drift; use margins and local hard caps.
 
-### B. Absolute deadline: truyền thời điểm UTC
+### B. Absolute Deadline: Sending UTC Timestamp
 
 ```http
 X-Operation-Deadline-At: 2026-11-29T10:00:03.000Z
 ```
 
-Ưu điểm:
+Pros:
 
-- Mốc thời gian gốc vẫn như nhau qua các hop, **không bị reset** bằng cách vô tình ghi lại duration.
-- Thời gian truyền mạng cũng góp vào việc “deadline gần tới” theo đồng hồ UTC mà receiver quan sát.
-- Dễ correlate với log khi clock sync tương đối tốt.
+- The origin cutoff stays identical across hops, **never reset** by accidentally re-writing a duration.
+- Network transit time naturally counts toward "deadline approaching" on the receiver's UTC clock.
+- Easy to correlate in logs when clock sync is reasonably tight.
 
-Nhược điểm:
+Cons:
 
-- Máy A và B có thể lệch đồng hồ; một server nhanh/chậm vài giây có thể tưởng deadline đã qua hoặc còn quá dài.
-- Không được dùng wall clock để đo elapsed nội bộ nếu có thể sử dụng monotonic clock.
-- Parse format/timezone sai có thể gây lỗi nghiêm trọng; “giờ local” không timezone không đủ rõ.
+- Machine A and B can have clock skew; a server fast/slow by a few seconds may think the deadline already passed or still has plenty left.
+- Do not use wall clocks for internal elapsed intervals when monotonic clocks are available.
+- Format/timezone parsing bugs cause severe errors; "local time" without timezone is ambiguous.
 
-### C. Kết hợp theo hợp đồng có trust boundary
+### C. Combining Under a Contract with Trust Boundaries
 
-Một số kiến trúc giữ **deadline timestamp** cho tính nhất quán và **remainingMs** để service tự đặt timeout. Khi cả hai xuất hiện, phải quy định cách hòa giải, ví dụ lấy giới hạn **ngắn hơn sau khi đã xét sai lệch đồng hồ và clamp policy**, rồi khởi tạo deadline monotonic cục bộ. Không đơn giản coi hai giá trị là ngang nhau và chọn giá trị dài hơn.
+Some architectures carry both a **deadline timestamp** for consistency and **`remainingMs`** for local timeouts. When both appear, define reconciliation — e.g., pick the **tighter limit after accounting for clock skew and clamp policy**, then initialize a local monotonic deadline. Never lazily treat both as equal and pick the longer one.
 
-**Không có giải pháp truyền deadline qua nhiều máy nào bỏ qua hoàn toàn network latency và clock skew chỉ bằng một header.** Cần thiết kế margin, local caps và kiểm thử biên. Với hệ thống có đồng hồ UTC đồng bộ đủ tốt, absolute deadline có thể hữu ích; với relative budget, đo elapsed chính xác ở từng hop và giữ biên an toàn.
+**No multi-machine deadline propagation scheme eliminates network latency and clock skew via a header alone.** Design margins, local caps, and boundary tests. With well-synchronized UTC clocks, absolute deadlines work well; with relative budgets, measure elapsed accurately at each hop and keep safety margins.
 
-## 6. Đồng hồ đơn điệu ở trong tiến trình; đồng hồ tường để diễn giải thời điểm
+## 6. Monotonic Clocks Inside a Process; Wall Clocks to Express Instants
 
-Trong Java:
+In Java:
 
 ```java
 long startedNanos = System.nanoTime();
 
-// ... xử lý một phần thao tác trên chính process ...
+// ... execute part of operation within the same process ...
 
 long elapsedNanos = System.nanoTime() - startedNanos;
 ```
 
-`System.nanoTime()` phù hợp đo khoảng thời gian **giữa hai lần gọi trong cùng tiến trình**. Giá trị tuyệt đối của nó **không có nghĩa thời gian UTC** và không được đưa vào HTTP header gửi sang máy khác như một timestamp có thể so sánh.
+`System.nanoTime()` is suited for measuring duration **between two calls in the same process**. Its raw value **is not UTC time** and must never be put into an HTTP header sent to another machine as a comparable timestamp.
 
-Để biểu diễn thời điểm UTC:
+To represent a UTC instant:
 
 ```java
 import java.time.Instant;
@@ -245,41 +245,41 @@ Instant deadlineAt = Instant.now().plus(
 String wireValue = deadlineAt.toString();
 ```
 
-`Instant.now()` dựa trên nguồn wall clock, có thể chịu đồng bộ NTP và điều chỉnh thời gian hệ thống. Nó phù hợp mô tả **mốc thời gian lịch**, nhưng elapsed budget trong handler nên đo bằng monotonic clock.
+`Instant.now()` relies on the wall clock, subject to NTP sync and system clock adjustments. It suits describing **calendar instants**, whereas elapsed budgets inside handlers should be tracked with a monotonic clock.
 
-### Lỗi do lệch clock
+### Errors from Clock Skew
 
 ```text
 Gateway clock:    10:00:00.000
-Inventory clock:  10:00:01.200  (nhanh hơn 1,2s)
+Inventory clock:  10:00:01.200  (1.2s ahead)
 
-Gateway gửi deadlineAt=10:00:03.000
-Inventory thấy ngay còn ~1,8s thay vì ~3s
+Gateway sends deadlineAt=10:00:03.000
+Inventory immediately sees ~1.8s left instead of ~3s
 ```
 
-Nếu clock lệch theo chiều ngược lại, Inventory có thể **nghĩ còn nhiều thời gian hơn** rồi tiếp tục xử lý quá deadline caller thực. Bởi vậy hợp đồng absolute deadline phải có giới hạn clock skew, local maximum và chiến lược fail-safe.
+If skewed the opposite way, Inventory can **think more time remains** and keep working past the caller's real deadline. Therefore, absolute-deadline contracts require clock-skew bounds, local maximums, and fail-safe policies.
 
-**Không bù skew bằng cách tự ý cộng thêm vài giây ở mọi hop.** Cộng thêm có thể phá deadline tổng. Khi độ chính xác rất quan trọng, thiết kế dựa trên clock sync, measurement và dành biên hợp lý, đồng thời đặt local cap chặt hơn.
+**Do not compensate for skew by arbitrarily adding a few seconds at every hop.** Adding buffer at each hop blows past the overall deadline. Where precision matters, rely on clock sync, measurement, sensible margins, and tighter local caps.
 
-## 7. Công thức chọn timeout cục bộ tại từng hop
+## 7. Formula for Choosing a Local Timeout at Each Hop
 
-Giả sử:
+Suppose:
 
-- `R`: remaining budget được coi là hợp lệ khi bắt đầu một bước;
-- `C`: local cap của bước đó (service policy);
-- `M`: safety margin dành cho đóng gói response, network và phần việc sau;
-- `Q`: tài nguyên/queue overhead đã biết hoặc dự phòng.
+- `R`: valid remaining budget when starting a step;
+- `C`: local cap for that step (service policy);
+- `M`: safety margin for response assembly, network, and post-call work;
+- `Q`: known or reserved resource/queue overhead.
 
-Một quy tắc minh họa:
+An illustrative rule:
 
 \[
 T_{\mathrm{call}} =
 \max\!\big(0,\ \min(R,C) - M - Q\big)
 \]
 
-**Nếu `T_call ≤ 0`, không khởi động downstream call mới** mà cần xử lý theo contract (fallback, từ chối sớm, hoặc đổi sang async workflow).
+**If `T_call ≤ 0`, do not launch a new downstream call**; handle per contract (fallback, early rejection, or async workflow).
 
-Ví dụ:
+Example:
 
 ```text
 Incoming remaining      R = 1250 ms
@@ -290,40 +290,40 @@ Queue allowance         Q = 100 ms
 Downstream timeout      T =  750 ms
 ```
 
-Trong thực tế, đừng trừ `Q` hai lần nếu thời gian queue đã thực sự tiêu và được tính vào `R` tại lúc đo lại. `Q` ở ví dụ là **chi phí dự phòng còn chưa xảy ra**. Nên tính lại `R` **ngay trước khi gọi downstream**, thay vì dùng số đo lúc request mới vào gateway.
+In practice, do not subtract `Q` twice if queue time was already spent and reflected in `R` when re-measured. `Q` here represents **unspent reserved overhead**. Recompute `R` **right before calling downstream**, rather than reusing a measurement taken when the request first entered the gateway.
 
-### Một phép toán quan trọng: chỉ giảm
+### One Key Operation: Strictly Non-Increasing
 
 ```text
 Parent incoming budget: 1250ms
 → spent 250ms before forwarding
-→ remaining theo monotonic local: ~1000ms
+→ local monotonic remaining: ~1000ms
 → reserve 150ms for response path
 → propagated child budget <=850ms
 ```
 
-Nếu child callback trả sau 700ms, parent chỉ còn khoảng 150ms trong phạm vi kế hoạch ấy. Không được đặt `childTimeout=1250ms` chỉ vì inbound header có số 1250 đã đọc từ đầu handler.
+If the child returns after 700 ms, the parent has about 150 ms left in that plan. Never set `childTimeout=1250ms` just because the inbound header read 1250 at handler entry.
 
-### Budget theo pha
+### Budget by Phase
 
-Một request có thể có các pha:
+A request can involve phases:
 
 ```text
 DNS/connect/TLS
-→ gửi request headers/body
-→ chờ response headers
-→ đọc response body
-→ giải content coding
+→ send request headers/body
+→ wait for response headers
+→ read response body
+→ decode content coding
 → parse/validate JSON
-→ tổng hợp kết quả
-→ gửi response về caller
+→ aggregate results
+→ send response to caller
 ```
 
-Nếu API chỉ giới hạn **response headers** nhưng sau đó body stream kéo dài, tổng thao tác vẫn có thể vượt deadline. Deadline contract phải xác định **phạm vi kết thúc**: nhận headers, nhận đủ body, parse xong, hay commit nghiệp vụ. Với tác vụ cần trả JSON hoàn chỉnh, thường phải tính cả **body read và parse** vào budget workflow, dù một HTTP library chỉ tự giới hạn một phần vòng đời.
+If an API only bounds **response headers** and then the body stream drags on, the overall operation can still exceed its deadline. The deadline contract must specify the **completion boundary**: headers received, full body received, parsing done, or business commit. For tasks returning complete JSON, include **body reading and parsing** inside the workflow budget, even if an HTTP library only automatically bounds part of the lifecycle.
 
-## 8. Edge/gateway là nơi chốt hợp đồng đáng tin
+## 8. Edge/Gateway Establishes the Trusted Contract
 
-Một browser hoặc client bên ngoài có thể gửi:
+A browser or external client may send:
 
 ```http
 GET /checkout/quote HTTP/1.1
@@ -331,20 +331,20 @@ Host: api.example.test
 X-Operation-Remaining-Ms: 3600000
 ```
 
-**Không được tin ngay số 3.600.000 ms (1 giờ)** và truyền tiếp tới backend. Nếu client được phép tự đặt deadline quá dài, attacker có thể giữ thread/connection và quota lâu, gây rủi ro tài nguyên.
+**Never trust 3,600,000 ms (1 hour) and forward it to the backend.** If clients can dictate arbitrarily long deadlines, attackers can pin threads, connections, and quotas, creating resource exhaustion risks.
 
-Gateway nên:
+The gateway should:
 
-1. **Authenticate/authorize** caller và xác định loại operation.
-2. **Xóa/ghi đè header deadline nội bộ** do client bên ngoài gửi để tránh giả mạo.
-3. Nếu sản phẩm cho phép caller đề nghị timeout, parse giá trị trên **header công khai khác** theo contract.
-4. Clamp vào **min/max theo service, route, tenant, gói dịch vụ**.
-5. Tạo deadline cho operation với monotonic timer tại edge.
-6. Tính remaining ở mỗi hop theo elapsed đã tiêu; truyền tiếp chỉ qua **kênh nội bộ được tin cậy** (TLS/mTLS và policy phù hợp).
-7. Áp local hard cap dù header upstream bị lỗi/bị chỉnh sửa.
-8. Ghi request ID/trace ID và deadline policy version vào logs thích hợp.
+1. **Authenticate/authorize** the caller and identify operation type.
+2. **Strip/overwrite internal deadline headers** sent by external clients to prevent spoofing.
+3. If the product lets callers suggest a timeout, parse it from a **separate public header** per contract.
+4. Clamp within **min/max bounds per service, route, tenant, or tier**.
+5. Start the operation deadline with a monotonic timer at the edge.
+6. Recalculate remaining time at each hop from elapsed consumption; propagate only over **trusted internal channels** (TLS/mTLS and appropriate policy).
+7. Enforce local hard caps even if upstream headers are corrupt or tampered with.
+8. Log request ID/trace ID and deadline policy version cleanly.
 
-Ví dụ contract:
+Example contract:
 
 ```text
 Route: GET /checkout/quote
@@ -357,39 +357,39 @@ Downstream local max: service-specific
 Invalid/untrusted internal header from Internet: strip and replace
 ```
 
-Các tên và số liệu chỉ là **hợp đồng tự thiết kế**, không phải tiêu chuẩn bắt buộc của HTTP. Trong service mesh, proxy có thể áp request timeout độc lập; contract phải thống nhất với cấu hình mesh/ingress.
+Names and numbers here are a **custom-designed contract**, not mandatory HTTP standards. In service meshes, sidecar proxies may enforce independent request timeouts; the contract must align with mesh/ingress config.
 
-## 9. Nếu thiếu, sai hoặc đã hết deadline: phản ứng theo contract
+## 9. Missing, Invalid, or Expired Deadlines: Contract-Defined Responses
 
-| Tình huống | Hành động an toàn gợi ý |
+| Situation | Suggested safe action |
 |---|---|
-| Không có header nội bộ tại ingress | Gateway đặt default budget theo route |
-| Không có header ở downstream đáng tin | Dùng fallback local hard cap; log contract violation nếu kỳ vọng phải có |
-| Giá trị không phải số nguyên | Reject/ignore theo policy; không parse thành 0 hoặc vô hạn tùy ý |
-| Giá trị âm/overflow/quá lớn | Reject hoặc clamp theo contract; không cấp thêm thời gian |
-| Giá trị `0` hoặc đã hết | Không mở thêm downstream call; trả response/fallback có ngữ nghĩa phù hợp |
-| Giá trị nhỏ hơn thời gian cần để nhận body/validate | Trả sớm hoặc async, không cố chờ vượt hạn |
-| Absolute deadline đã qua theo local clock | Kiểm tra skew policy và hard cap; không tự cộng budget |
-| Hai header relative/absolute mâu thuẫn | Dùng precedence/fail-safe có tài liệu; không chọn giá trị lớn hơn vì tiện |
-| Propagation sang hệ thống không hiểu deadline | Local timer vẫn giới hạn caller wait; downstream có thể tiếp tục, cần cancellation/recovery |
+| Missing internal header at ingress | Gateway assigns route default budget |
+| Missing header at trusted downstream | Fall back to local hard cap; log contract violation if expected |
+| Non-integer value | Reject/ignore per policy; never arbitrarily parse as 0 or infinity |
+| Negative/overflow/huge value | Reject or clamp per contract; never grant extra time |
+| Value `0` or already expired | Do not open new downstream calls; return semantically suitable response/fallback |
+| Value smaller than time needed to read body/validate | Return early or go async, do not wait past expiry |
+| Absolute deadline already past per local clock | Apply skew policy and hard cap; never add budget on your own |
+| Conflicting relative/absolute headers | Follow documented precedence/fail-safe; never pick the larger one for convenience |
+| Propagating to a deadline-unaware system | Local timer still caps caller wait; downstream may keep running, needing cancellation/recovery |
 
-### HTTP status nào cho “không còn ngân sách”?
+### Which HTTP Status Means "Out of Budget"?
 
-**Không có một HTTP status chuẩn duy nhất cho mọi trường hợp application-level deadline exceeded.** Tùy service đang là client, origin hay gateway và đã gửi response headers chưa:
+**There is no single standard HTTP status for all application-level deadline-exceeded cases.** Depending on whether the service is a client, origin, or gateway and whether response headers were sent:
 
-- **`504 Gateway Timeout`:** phù hợp khi một **gateway/proxy không nhận upstream response đúng hạn**; không nên gán cho mọi service origin tự hết CPU budget.
-- **`408 Request Timeout`:** server **không nhận request message hoàn chỉnh** kịp, không phải mọi tình huống xử lý business quá hạn.
-- **`503 Service Unavailable`:** có thể dùng khi dịch vụ không sẵn sàng/overload theo contract, nhưng không đại diện mặc định cho mọi deadline.
-- **`429 Too Many Requests`:** khi caller vượt rate/quota.
-- **`500 Internal Server Error`** hoặc một **problem code chuyên biệt** theo contract có thể xuất hiện cho lỗi xử lý nội bộ; cần tránh biến status thành suy đoán.
-- Nếu **client đã timeout trước khi nhận response**, có thể **không có HTTP status nào** để đọc.
-- Nếu đã gửi `200` rồi response body bị cắt, **không thể đổi status đã gửi thành `504`** hồi tố.
+- **`504 Gateway Timeout`:** appropriate when a **gateway/proxy did not receive a timely upstream response**; should not be emitted by every origin service running out of local CPU budget.
+- **`408 Request Timeout`:** server **did not receive a complete request message** in time, not for arbitrary business processing timeouts.
+- **`503 Service Unavailable`:** usable when a service is unavailable/overloaded per contract, though not the default for every deadline expiry.
+- **`429 Too Many Requests`:** when caller exceeds rate/quota.
+- **`500 Internal Server Error`** or a **dedicated problem code** per contract can appear for internal processing failures; avoid turning statuses into guesswork.
+- If the **client timed out before receiving a response**, there may be **no HTTP status** to read.
+- If **`200`** was already sent and the body truncated, **you cannot retroactively switch the sent status to `504`**.
 
-Một API có thể trả **RFC 9457 Problem Details** khi còn khả năng gửi body lỗi rõ ràng. `type`/`title`/`status`/`detail` nên mô tả lỗi và không lộ internals.
+An API can return **RFC 9457 Problem Details** when it can still send a clear error body. `type`/`title`/`status`/`detail` should describe the failure without leaking internals.
 
-## 10. `traceparent`, correlation ID và deadline context không giống nhau
+## 10. `traceparent`, Correlation IDs, and Deadline Context Are Not the Same
 
-Ví dụ request nội bộ:
+Example internal request:
 
 ```http
 GET /pricing?sku=SKU-42 HTTP/1.1
@@ -400,25 +400,25 @@ X-Operation-Id: quote-874
 Accept: application/json
 ```
 
-Ba giá trị có mục đích khác nhau:
+The three values serve different purposes:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `traceparent` | Truyền trace identity/span context cho quan sát phân tán |
-| `X-Operation-Remaining-Ms` | Truyền **ngân sách thời gian** theo hợp đồng nội bộ |
-| `X-Operation-Id` | Liên kết các attempts/các bước của một thao tác logic |
+| `traceparent` | Carries trace identity/span context for distributed observability |
+| `X-Operation-Remaining-Ms` | Carries **time budget** per internal contract |
+| `X-Operation-Id` | Links attempts/steps of a single logical operation |
 
-**Tracing không tự áp timeout.** Có traceparent không có nghĩa HTTP client, DB driver và worker sẽ dừng đúng thời hạn. Deadline thực sự có hiệu lực khi mỗi hop **đọc, validate, propagate và áp dụng** nó.
+**Tracing does not enforce timeouts.** Having `traceparent` does not make HTTP clients, DB drivers, and workers stop on time. A deadline takes effect only when each hop **reads, validates, propagates, and enforces** it.
 
-Cũng không nên nhét deadline policy vào baggage rồi mong mọi downstream tự hiểu. Baggage có thể được propagate rộng, chứa dữ liệu nhạy cảm nếu thiết kế sai và không có ý nghĩa điều khiển thời hạn mặc định.
+Nor should you stuff deadline policy into baggage expecting every downstream to understand it automatically. Baggage propagates widely, can leak sensitive data if misused, and carries no built-in timeout enforcement semantics.
 
-## 11. Deadline và HTTP caching, redirect, content negotiation
+## 11. Deadlines and HTTP Caching, Redirects, and Content Negotiation
 
-### Cache hit có thể trả nhanh, nhưng vẫn phải kiểm tra contract
+### Cache Hits Can Return Fast, Yet Still Require Contract Checks
 
-Một `GET` có thể lấy dữ liệu từ cache hợp lệ mà không gọi origin. Điều đó giúp giảm elapsed và tránh dùng downstream budget. Tuy nhiên cache phải tuân theo `Cache-Control`/`Vary`, validation và quyền dữ liệu; không tự bỏ qua deadline cho các bước parse/response của client.
+A `GET` can serve data from a valid cache without calling origin. That lowers elapsed time and spares downstream budget. Still, caches must respect `Cache-Control`/`Vary`, validation, and data authorization; do not skip client-side deadlines for parsing/response handling.
 
-### Conditional GET có thể tiết kiệm data transfer
+### Conditional GET Saves Data Transfer
 
 ```http
 GET /catalog/items/SKU-42 HTTP/1.1
@@ -426,11 +426,11 @@ If-None-Match: "v12"
 Accept: application/json
 ```
 
-Nếu representation không đổi, `304 Not Modified` không mang body mới. Có thể tiết kiệm truyền tải, nhưng không có nghĩa deadline ngừng áp dụng: client vẫn phải nhận response đúng hạn và dùng representation cache đã lưu hợp lệ.
+If the representation is unchanged, `304 Not Modified` carries no new body. This saves transfer time, yet does not mean deadlines stop applying: the client must still receive the response on time and use the valid cached representation.
 
-### Redirect tiêu hao ngân sách
+### Redirects Consume Budget
 
-Nếu một client được cấu hình tự theo redirect:
+If a client is configured to follow redirects automatically:
 
 ```text
 GET /catalog → 302 Location: /v2/catalog
@@ -438,36 +438,36 @@ GET /v2/catalog → 307 Location: /region/catalog
 GET /region/catalog → 200
 ```
 
-Ba HTTP exchanges **cùng thuộc một thao tác người dùng** nếu contract đặt overall deadline cho thao tác. Không tự cấp `timeout=3s` mới cho mỗi redirect rồi tuyên bố tổng 3 giây. Đồng thời phải giới hạn redirect count, bảo vệ token khi đổi origin và hiểu phương thức thay đổi theo status `301`/`302`/`303`/`307`/`308`.
+All three HTTP exchanges **belong to one user operation** if the contract sets an overall operation deadline. Never grant a fresh `timeout=3s` on each redirect and claim a 3-second total. Also cap redirect count, protect tokens when switching origins, and respect method changes for `301`/`302`/`303`/`307`/`308`.
 
-### Content negotiation và body download
+### Content Negotiation and Body Downloads
 
-`Accept`/`Accept-Encoding` có thể làm server chọn representation khác nhau. Một response gzip nhỏ trên wire nhưng tốn thời gian/CPU giải nén, parse JSON hoặc kiểm tra schema. Nếu deadline của operation bao gồm việc **sử dụng được dữ liệu**, phải tính những bước đó, không chỉ thời điểm headers đến.
+`Accept`/`Accept-Encoding` can cause the server to pick different representations. A small gzipped response on the wire can still take CPU/time to decompress, parse JSON, or validate schema. If the operation deadline covers **usable data**, count those steps too, not merely header arrival time.
 
-## 12. Retry: mỗi lần thử phải dùng **phần ngân sách còn lại**
+## 12. Retries: Every Attempt Must Use **Remaining Budget**
 
-Retry có thể giúp vượt qua lỗi tạm thời, nhưng nếu mỗi attempt được cấp lại toàn bộ timeout, caller có thể giữ tác vụ rất lâu.
+Retries help overcome transient errors, yet if each attempt gets a full timeout again, the caller can hold work far too long.
 
 ```text
 Overall budget: 3000ms
 
 Attempt 1:
-  connect + wait = 1400ms → timeout/lỗi 503
+  connect + wait = 1400ms → timeout/503 error
 
 Backoff:
   250ms
 
-Remaining theo deadline tổng:
+Remaining per overall deadline:
   ~1350ms
 
 Attempt 2:
-  timeout tối đa <=1350ms trừ response margin
-  KHÔNG được cấp lại 3000ms
+  max timeout <=1350ms minus response margin
+  MUST NOT be re-granted 3000ms
 ```
 
-Nếu attempt thứ hai mất 1.000ms, chỉ còn khoảng 350ms để parse/response hoặc trả fallback. Không có “ngân sách miễn phí” cho retry tiếp theo.
+If the second attempt takes 1,000 ms, only ~350 ms remains for parsing/responding or returning a fallback. There is no "free budget" for another retry.
 
-### Ngân sách bao gồm cả backoff
+### Budget Includes Backoff
 
 \[
 B \geq \sum_i T_{\mathrm{attempt}_i}
@@ -475,36 +475,36 @@ B \geq \sum_i T_{\mathrm{attempt}_i}
 + T_{\mathrm{other\ work}}
 \]
 
-Đây là cách **phân bổ giới hạn thời gian**, không phải lời hứa mọi attempt luôn chạy hết timeout. Mỗi lần thử có thể thành công hoặc thất bại sớm.
+This describes **budget allocation limits**, not a promise every attempt runs until full timeout. Any attempt can succeed or fail early.
 
-Nếu `Retry-After` từ upstream đề nghị chờ 2 giây nhưng **remaining budget chỉ còn 600ms**, một lời gọi đồng bộ thường không nên chờ 2 giây rồi tự tạo deadline mới. Có thể trả kết quả chưa sẵn sàng, fallback hoặc chuyển thành job bất đồng bộ theo contract.
+If upstream sends `Retry-After: 2` while **remaining budget is only 600 ms**, a synchronous call usually should not sleep 2 seconds and invent a new deadline. Return an unready error, fallback, or switch to an async job per contract.
 
-### Idempotency và khả năng phát lại request
+### Idempotency and Request Replayability
 
-**Có đủ thời gian không đồng nghĩa được phép retry.** Theo ngữ nghĩa HTTP:
+**Having remaining time does not mean retrying is allowed.** Per HTTP semantics:
 
-- `GET` và `HEAD` là safe/idempotent theo semantics;
-- `PUT` và `DELETE` có idempotent intended effects nhưng vẫn phải xét contract, preconditions và side effects;
-- `POST`/`PATCH` không được bảo đảm idempotent chỉ vì gửi lại cùng body.
+- `GET` and `HEAD` are semantically safe/idempotent;
+- `PUT` and `DELETE` have idempotent intended effects, yet still require checking contracts, preconditions, and side effects;
+- `POST`/`PATCH` are not guaranteed idempotent just because the same body is resent.
 
-Một `POST /payments` timeout có thể đã commit. Nếu retry, cần **idempotency key được server thực thi** hoặc đối soát theo operation ID. Deadline propagation **không giải quyết duplicate side effects**, chỉ hạn chế thời gian mà các attempts chiếm dụng.
+A timed-out `POST /payments` may already have committed. Before retrying, you need a **server-enforced idempotency key** or reconciliation by operation ID. Deadline propagation **does not prevent duplicate side effects**; it only bounds how much time attempts consume.
 
-### Retry amplification nhiều tầng
+### Multi-Layer Retry Amplification
 
 ```text
-Client retry 3 lần
-Gateway retry upstream 2 lần
-Service A retry DB 3 lần
+Client retries 3 times
+Gateway retries upstream 2 times
+Service A retries DB 3 times
 
-Tổng trường hợp xấu có thể tới:
-3 × 2 × 3 = 18 DB attempts cho một ý định
+Worst-case total can reach:
+3 × 2 × 3 = 18 DB attempts for one intent
 ```
 
-Phải chọn **tầng sở hữu retry**, giới hạn quota và giữ **một overall budget** qua các attempts. Ngoài backoff/jitter, cần circuit breaker/concurrency limits để giảm tải dịch vụ đang suy yếu.
+Choose a **retry-owning layer**, cap quotas, and keep **one overall budget** across attempts. Beyond backoff/jitter, use circuit breakers and concurrency limits to protect struggling downstreams.
 
-## 13. Fan-out: một deadline cha cho nhiều nhánh song song
+## 13. Fan-Out: One Parent Deadline Across Parallel Branches
 
-Một API tổng hợp dữ liệu:
+An aggregating API:
 
 ```text
                   ┌── Pricing
@@ -512,9 +512,9 @@ GET /product ─────┼── Inventory
                   └── Recommendations
 ```
 
-Nếu ba calls chạy **song song**, deadline tổng không nhất thiết bằng **tổng duration** của chúng; thường bị chi phối bởi nhánh chậm nhất trên critical path.
+When three calls run in **parallel**, the total deadline is not their **summed duration**; it is governed by the slowest branch on the critical path.
 
-Ví dụ parent còn `1.000ms` sau khi parse input. Parent dành 150ms cho response assembly và mạng về:
+Suppose the parent has `1,000ms` left after parsing input and reserves 150 ms for response assembly and return transit:
 
 ```text
 Parent remaining: 1000ms
@@ -527,67 +527,67 @@ Inventory call:        cap 700ms
 Recommendations call:  cap 800ms
 ```
 
-Tất cả **cùng bị giới hạn bởi parent deadline**. Không nhân `850ms` lên 3 vì có ba nhánh: chạy đồng thời khác chạy tuần tự.
+All branches are **bounded by the parent deadline**. Never multiply `850ms` by 3 because there are three branches: parallel execution differs from sequential execution.
 
-### Xử lý partial results theo contract
+### Handling Partial Results per Contract
 
-Nếu Recommendations chậm nhưng Pricing và Inventory đã có dữ liệu, parent có thể:
+If Recommendations is slow while Pricing and Inventory already returned, the parent can:
 
-- Trả `200` với recommendation không có, **chỉ nếu response contract cho phép degradation rõ ràng**;
-- Trả lỗi đã được quy định nếu Recommendations là dữ liệu bắt buộc;
-- Chuyển sang `202 Accepted` nếu toàn việc phù hợp xử lý bất đồng bộ;
-- Trả dữ liệu cache hợp lệ nếu được phép về freshness và security.
+- Return `200` without recommendations, **only if the response contract explicitly permits graceful degradation**;
+- Return a documented error if Recommendations is mandatory data;
+- Switch to `202 Accepted` if the whole workload fits async processing;
+- Serve valid cached data if freshness and security policies permit.
 
-**Không tự biến partial response thành thành công đầy đủ**. Các field `missing`, `partial`, `sourceStatus` hoặc metadata chất lượng cần thống nhất với consumer để tránh hiểu sai.
+**Never disguise a partial response as complete success.** Fields like `missing`, `partial`, `sourceStatus`, or quality metadata must be agreed with consumers to prevent misunderstandings.
 
-### Hedged requests
+### Hedged Requests
 
-Một số hệ thống gửi request dự phòng tới một replica khác để giảm latency tail. Hedging tăng số attempt và tải, nên:
+Some systems send a backup request to another replica to reduce tail latency. Hedging increases attempt count and load, so:
 
-1. Chỉ thực hiện với operations có semantics phù hợp, thường là **đọc idempotent**.
-2. Hai nhánh sử dụng **cùng parent deadline**, không cấp lại `B`.
-3. Cancel nhánh thua theo khả năng, nhưng **cancellation best effort**.
-4. Giới hạn số hedges và quota; không áp dụng tùy tiện khi downstream đã quá tải.
+1. Apply only to semantically suitable operations, typically **idempotent reads**.
+2. Both branches share the **same parent deadline**, never re-granting `B`.
+3. Cancel the losing branch when possible, keeping in mind **cancellation is best effort**.
+4. Cap hedge frequency and quotas; never hedge indiscriminately when downstream is already overloaded.
 
-Với `POST` có side effects, hedging mù quáng có thể tạo tác dụng lặp.
+For side-effecting `POST`s, blind hedging can cause duplicate execution.
 
-## 14. Queue và thread pool: ngân sách tiêu ngay cả khi chưa chạy handler
+## 14. Queues and Thread Pools: Budget Burns Even Before Handlers Run
 
-Một request đi qua gateway rồi chờ trong thread pool 1.000ms trước khi handler bắt đầu. Nếu handler chỉ đọc header `X-Operation-Remaining-Ms: 2500` và dùng nguyên giá trị đó cho downstream, nó **đã bỏ quên 1.000ms elapsed**.
+A request enters the gateway and waits in a thread pool for 1,000 ms before the handler starts. If the handler reads `X-Operation-Remaining-Ms: 2500` and forwards 2,500 ms downstream untouched, it **forgot 1,000 ms already elapsed**.
 
-### Thời gian queue phải được tính
+### Queue Time Must Be Counted
 
 ```text
-t=0ms    Service nhận request với budget 2500ms
-t=100ms  Được enqueue
-t=1200ms Worker/handler mới được chạy
-t=1300ms Bắt đầu gọi DB
+t=0ms    Service receives request with budget 2500ms
+t=100ms  Enqueued
+t=1200ms Worker/handler starts running
+t=1300ms Starts DB call
 
-Remaining đúng (bỏ qua in-flight skew):
+True remaining (ignoring in-flight skew):
   <= 2500 - 1300 = 1200ms
 
-Không phải 2500ms.
+Not 2500ms.
 ```
 
-Nên **khởi tạo local monotonic deadline ngay ở điểm tiếp nhận** (hoặc ngay trước khi đưa vào queue), chuyển **context nội bộ** cùng task khi queue, rồi kiểm tra khi worker claim.
+**Initialize the local monotonic deadline right at ingress** (or right before enqueuing), attach the **internal context** to the queued task, and re-check it when a worker claims the task.
 
-Nếu chỉ lưu integer remaining tại lúc enqueue mà không lưu time-base cục bộ, handler có thể cấp lại một phần ngân sách đã tiêu. Một scheduler tốt có thể ưu tiên/loại bỏ những việc đã hết deadline **trước khi lấy tài nguyên đắt tiền**.
+Storing only an integer remaining value at enqueue time without a local monotonic anchor lets the handler re-grant spent time. A smart scheduler can prioritize or drop already-expired work **before acquiring expensive resources**.
 
-### Bounded queue và admission control
+### Bounded Queues and Admission Control
 
-Nếu request còn 200ms nhưng dự báo queue wait ~2.000ms, việc đưa vào queue thường vô ích và làm tắc những request khác. Cần xét:
+If a request has 200 ms left while estimated queue wait is ~2,000 ms, enqueuing it is usually futile and delays other requests. Consider:
 
-- Queue depth và expected queue delay;
-- Time budget còn lại;
+- Queue depth and expected queue delay;
+- Remaining time budget;
 - Per-tenant capacity;
-- Request cost và priority theo policy;
-- Circuit breaker/overload protection.
+- Request cost and priority per policy;
+- Circuit breakers/overload protection.
 
-Khi không thể phục vụ, API phải trả **status phù hợp contract** nếu còn khả năng trả response; `503` hoặc `429` có thể phù hợp các trường hợp không sẵn sàng/quota. Không sử dụng `408` chỉ vì handler đợi queue lâu.
+When unable to serve, return an **appropriate contract status** if a reply is still possible; `503` or `429` suit unavailability or quota rejection. Never return `408` merely because a handler sat in an internal queue too long.
 
-## 15. Deadline propagation qua tác vụ bất đồng bộ và `202 Accepted`
+## 15. Deadline Propagation Through Async Tasks and `202 Accepted`
 
-Đối với công việc chạy nhiều phút, việc ép **deadline HTTP request 3 giây** xuống toàn bộ job là một sai lầm nếu product muốn job tiếp tục sau khi caller rời đi.
+For multi-minute work, forcing a **3-second HTTP request deadline** onto the entire job is wrong if the product expects the job to continue after the caller leaves.
 
 ```text
 POST /report-jobs
@@ -595,30 +595,30 @@ POST /report-jobs
   ├─ Persist job/intent
   └─ HTTP 202 Accepted + jobId
 
-Worker xử lý:
-  ├─ Job execution deadline: 5 phút
+Worker execution:
+  ├─ Job execution deadline: 5 minutes
   ├─ Queue wait/lease policy
   └─ Durable operation state
 
 GET /report-jobs/{id}
-  └─ Status request deadline: 2s, có thể poll nhiều lần
+  └─ Status request deadline: 2s, pollable multiple times
 ```
 
-**Deadline của HTTP submit và deadline của job là hai hợp đồng khác nhau.** Nếu server đã **bền vững hóa job** rồi `202` bị mất, client timeout không tự làm mất job. Cần stable operation key/idempotency và tra cứu status.
+**The HTTP submit deadline and the job execution deadline are two separate contracts.** If the server **durably persisted the job** and `202` was lost, a client timeout does not delete the job. You need a stable operation key/idempotency and status lookup.
 
-### Khi nào được “tách” deadline?
+### When Is "Splitting" Deadlines Valid?
 
-Khi API nói rõ **accept job để xử lý độc lập với caller** (`202` + job status), worker có thể có budget mới do **hợp đồng nghiệp vụ job** xác định. Đây **không phải lách** deadline 3 giây: nó là **một operation khác với vòng đời khác** được chấp nhận rõ.
+When the API explicitly states it **accepts a job to run independently of the caller** (`202` + job status), the worker may hold a new budget defined by the **job business contract**. This is **not bypassing** the 3-second deadline: it is **a distinct operation with an explicitly accepted separate lifecycle**.
 
-Ngược lại, nếu request đồng bộ chỉ muốn trả JSON trước 3 giây, không nên âm thầm chuyển toàn bộ work sang task nền với deadline 5 phút mà không có status/ownership/cleanup; điều đó gây side effects bất ngờ.
+Conversely, for synchronous requests meant to return JSON under 3 seconds, never quietly offload work into a 5-minute background task with no status, ownership, or cleanup; that causes unexpected side effects.
 
-### Cancellation và commit
+### Cancellation and Commits
 
-Caller hủy HTTP request, `AbortController.abort()` hoặc Java `future.cancel(true)` không bảo đảm backend đã ngừng. Một payment đã commit có thể không rollback, dù response bị hủy trước khi tới client. Deadline propagation **hữu ích để yêu cầu các service ngừng công việc không còn giá trị**, nhưng transaction/PSP/email/queue cần **idempotency, trạng thái `UNKNOWN` và reconciliation** riêng.
+Caller HTTP abort, `AbortController.abort()`, or Java `future.cancel(true)` does not guarantee the backend stopped. A committed payment cannot be rolled back merely because the response was cancelled before reaching the client. Deadline propagation **helps ask services to stop pointless work**, while transactions/PSPs/emails/queues still need their own **idempotency, `UNKNOWN` state, and reconciliation**.
 
-## 16. Java 17: lớp `DeadlineBudget` dùng monotonic clock
+## 16. Java 17: A `DeadlineBudget` Class Using a Monotonic Clock
 
-Ví dụ sau minh họa một lớp tạo local budget **được clamp từ trước**, tính remaining bằng `System.nanoTime()` và không tự cấp lại thời gian khi gọi downstream.
+The example below illustrates a class that creates a **pre-clamped** local budget, computes remaining time via `System.nanoTime()`, and never re-grants time on downstream calls.
 
 ```java
 import java.time.Duration;
@@ -635,7 +635,7 @@ public final class DeadlineBudget {
             );
         }
 
-        // Contract: duration đã được clamp nhỏ (ví dụ <=5s).
+        // Contract: duration already clamped small (e.g., <=5s).
         this.totalNanos = budget.toNanos();
         this.startNanos = System.nanoTime();
     }
@@ -676,17 +676,17 @@ public final class DeadlineBudget {
 }
 ```
 
-### Quy tắc cho lớp này
+### Rules for This Class
 
-- `DeadlineBudget` **chỉ dùng trong một JVM/process**. Không serialize `startNanos` sang máy khác.
-- `Duration.toNanos()` có thể overflow với duration cực lớn. Ví dụ giả định **input đã được clamp**; code production cần validate trước khi tạo budget.
-- `childBudget` là **giới hạn cho một child call**, không chứng minh gọi ấy sẽ hoàn thành.
-- `remainingMillisFloor` làm tròn xuống để **không cấp dư thời gian** khi chuyển thành integer milliseconds.
-- Khi còn dưới 1ms, hàm trả 0ms, nên dừng/không chuyển request mới.
-- Cần truyền budget cục bộ vào queue task khi xử lý asynchronous; nếu tạo `DeadlineBudget` mới ở thời điểm worker bắt đầu bằng original budget, sẽ **reset deadline** sai.
-- `responseMargin` là bảo lưu thời gian theo policy. Nếu sau khi tính toán route/network latency thay đổi, cần đo lại budget ngay trước khi tạo HTTP request.
+- `DeadlineBudget` is **strictly for one JVM/process**. Never serialize `startNanos` to another machine.
+- `Duration.toNanos()` can overflow on huge durations. This example assumes **inputs were already clamped**; production code must validate before constructing a budget.
+- `childBudget` is a **cap for one child call**, not a promise that call will finish.
+- `remainingMillisFloor` rounds down to avoid **over-allocating time** when converting to integer milliseconds.
+- When under 1 ms remains, it returns 0 ms, so stop and do not issue a new request.
+- Pass the local budget object into queued async tasks; constructing a new `DeadlineBudget` from the original budget when the worker starts would **wrongly reset the deadline**.
+- `responseMargin` reserves time per policy. If routing or network checks consume time afterward, recompute budget right before creating the HTTP request.
 
-### Ví dụ sử dụng với Java HttpClient
+### Usage Example with Java HttpClient
 
 ```java
 import java.net.URI;
@@ -696,7 +696,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
-// Giả định đã tạo "budget" lúc operation bắt đầu.
+// Assume "budget" was created when the operation began.
 DeadlineBudget budget =
     new DeadlineBudget(Duration.ofSeconds(3));
 
@@ -705,10 +705,10 @@ HttpClient client = HttpClient.newBuilder()
     .followRedirects(HttpClient.Redirect.NEVER)
     .build();
 
-// Một ít local work có thể đã trôi qua:
+// Some local work may already have elapsed:
 performAuthenticationAndRouting();
 
-// Tính lại ngay trước khi forward.
+// Recompute right before forwarding.
 Duration childDuration = budget.childBudget(
     Duration.ofSeconds(2),
     Duration.ofMillis(200)
@@ -743,23 +743,23 @@ HttpResponse<byte[]> result = client.send(
 );
 ```
 
-**Đây là đoạn code minh họa đặt trong method có `performAuthenticationAndRouting()` do ứng dụng tự định nghĩa, không phải file Java biên dịch độc lập.** Khi sản phẩm thật dùng request/response lớn, cần giới hạn kích thước/streaming thay vì `ofByteArray()` không có cap trước khi tải vào RAM.
+**This snippet illustrates code inside a method with an app-defined `performAuthenticationAndRouting()`, not a standalone compilable Java file.** For large real-world requests/responses, enforce size limits or streaming instead of unbounded `ofByteArray()` loading into RAM.
 
-### Điểm quan trọng của API Java
+### Key Points of the Java API
 
-- `HttpRequest.Builder.timeout(Duration)` giới hạn **một HTTP request theo semantics thư viện**, không tự bảo đảm deadline cho việc parse sau `send()`, retry ngoài method hay job phía server.
-- `HttpClient.Builder.connectTimeout(Duration)` có phạm vi kết nối mới; kết nối keep-alive tái sử dụng có thể không đi qua connect phase mới.
-- `HttpTimeoutException` là **exception cục bộ**, không tự là HTTP `408`/`504`.
-- `HttpResponse.statusCode()==504` nghĩa đã nhận response `504` thật, khác `HttpTimeoutException`.
-- Một `send()` bị timeout/hủy không bảo đảm backend đã rollback; với POST cần đối soát/idempotency.
+- `HttpRequest.Builder.timeout(Duration)` bounds **one HTTP request per library semantics**; it does not enforce deadlines on post-`send()` parsing, outer retries, or server-side jobs.
+- `HttpClient.Builder.connectTimeout(Duration)` applies to new connections; reused keep-alive connections may skip the connect phase.
+- `HttpTimeoutException` is a **local exception**, not HTTP `408`/`504`.
+- `HttpResponse.statusCode()==504` means a real `504` response arrived, distinct from `HttpTimeoutException`.
+- A timed-out/cancelled `send()` does not guarantee backend rollback; POSTs still need reconciliation/idempotency.
 
-### Race sát deadline
+### Races Near the Deadline
 
-Sau khi tính `outgoingMs`, có thể có elapsed nhỏ trước khi `client.send()` bắt đầu. Điều đó có thể làm parent mất vài ms ngoài dự kiến. Cần **safety margin**, không thiết kế deadline cứng chính xác đến nanosecond qua các hop network.
+Between computing `outgoingMs` and `client.send()` starting, a few milliseconds may pass, causing the parent to overrun slightly. Always keep **safety margins**, never designing hard nanosecond-exact deadlines across network hops.
 
-## 17. JavaScript Fetch: deadline của thao tác ở browser
+## 17. JavaScript Fetch: Client-Side Operation Deadlines in Browsers
 
-Trình duyệt có thể áp một **overall observation/interaction deadline** và mỗi request có signal, nhưng browser **không thể ra lệnh backend commit/rollback** chỉ bằng `AbortController`.
+The browser can enforce an **overall observation/interaction deadline** with a signal per request, yet the browser **cannot command the backend to commit or roll back** via `AbortController`.
 
 ```javascript
 async function loadCheckoutQuote({ userSignal } = {}) {
@@ -790,8 +790,8 @@ async function loadCheckoutQuote({ userSignal } = {}) {
   const data = await response.json();
   const elapsedMs = performance.now() - startedAt;
 
-  // Ứng dụng kiểm tra elapsed theo contract của UI.
-  // DeadlineSignal cũng có thể abort lúc đọc body.
+  // App checks elapsed time per UI contract.
+  // DeadlineSignal can also abort while reading body.
   if (elapsedMs > totalBudgetMs) {
     throw new Error("Quote arrived after UI deadline");
   }
@@ -800,77 +800,77 @@ async function loadCheckoutQuote({ userSignal } = {}) {
 }
 ```
 
-Trong môi trường hỗ trợ, `AbortSignal.timeout()` và `AbortSignal.any()` giúp dừng Fetch/body consumption theo signal. **Nó không tự gửi header budget nội bộ**, không tự chuyển deadline xuyên API Gateway → backend và không rollback một transaction đã commit.
+In supporting environments, `AbortSignal.timeout()` and `AbortSignal.any()` stop Fetch/body consumption on signal abort. **They do not automatically send internal budget headers**, propagate deadlines across API Gateway → backend, or roll back committed transactions.
 
-Nếu sản phẩm cho phép client đề nghị timeout, có thể có một **header công khai đã công bố**:
+If the product lets clients propose a timeout, use a **documented public header**:
 
 ```http
 X-Client-Preferred-Timeout-Ms: 3000
 ```
 
-Gateway **phải validate/clamp** và tạo header **nội bộ đáng tin**. Không để browser tự ghi `X-Operation-Remaining-Ms` rồi coi đó là authority.
+The gateway **must validate/clamp** it and emit the **trusted internal header**. Never let browsers write `X-Operation-Remaining-Ms` and treat it as authoritative.
 
-### Clock ở browser cũng có giới hạn
+### Browser Clocks Have Limits Too
 
-`performance.now()` thích hợp đo elapsed trong cùng browser context; không gửi giá trị của nó sang server như timestamp so sánh được. `AbortSignal.timeout` có semantics theo runtime, tab suspension/main-thread scheduling có thể làm thời gian thực tế khác con số nominal. Server luôn cần enforce deadline/resource caps của mình; client timer chỉ bổ sung UX và giải phóng network.
+`performance.now()` measures elapsed time within the same browser context; never send its values to servers as comparable timestamps. `AbortSignal.timeout` follows runtime semantics where tab suspension or main-thread scheduling can delay firing past nominal ms. Servers must always enforce their own deadlines/resource caps; client timers only assist UX and free client networking.
 
-### Redirect và signal
+### Redirects and Signals
 
-Cùng một `fetch` với signal có thể bao gồm redirect chain do Fetch xử lý theo policy; nhưng nếu code ứng dụng **tự tạo nhiều fetch calls** cho follow-up hoặc retry, cần truyền **một overall deadline** xuyên các calls, không tạo một `AbortSignal.timeout(3000)` mới rồi cho rằng tổng vẫn 3 giây.
+A single `fetch` with a signal can cover a redirect chain handled by Fetch per policy; however, if application code **issues multiple fetch calls** for follow-ups or retries, pass **one shared overall deadline** across calls rather than creating a fresh `AbortSignal.timeout(3000)` and pretending the total is still 3 seconds.
 
-## 18. gRPC deadline propagation: một ví dụ chuyên biệt, **không phải mọi HTTP API**
+## 18. gRPC Deadline Propagation: A Specialized Example, **Not Every HTTP API**
 
-gRPC có khái niệm **deadline** trong RPC contract và giao thức `grpc-timeout`, cùng APIs ở client/server để đọc thời gian còn lại. Trong một số runtime cấu hình đúng, deadline có thể được truyền qua các RPC và server thấy deadline exceeded/cancellation.
+gRPC defines **deadlines** in its RPC contract and the `grpc-timeout` wire header, along with client/server APIs to inspect remaining time. In properly configured runtimes, deadlines can propagate across RPCs so servers observe deadline exceeded or cancellation.
 
-Ví dụ về header gRPC:
+Example gRPC header:
 
 ```http
 grpc-timeout: 1500m
 ```
 
-Trong định dạng `grpc-timeout`, `m` biểu thị **milliseconds**, nên `1500m` là 1.500ms. Đây là **header trong giao thức gRPC**, không phải một header REST chung được mọi HTTP server hiểu. Khác biệt quan trọng:
+In `grpc-timeout` formatting, `m` denotes **milliseconds**, so `1500m` is 1,500 ms. This is a **gRPC protocol header**, not a generic REST header understood by arbitrary HTTP servers. Important distinctions:
 
-- Một HTTP REST API **không tự hiểu `grpc-timeout`** chỉ vì chạy HTTP/2.
-- Một gRPC service gọi REST downstream vẫn cần **bridge deadline** vào hợp đồng REST.
-- Một REST client gọi gRPC backend phải convert từ **remaining budget hợp lệ** sang deadline gRPC với giới hạn local.
-- gRPC server có thể thấy deadline exceeded nhưng **tác dụng phụ đã commit vẫn không tự rollback**.
-- Không giả định propagation tự hoạt động qua từng language/runtime/interceptor nếu chưa kiểm thử.
+- An HTTP REST API **does not automatically understand `grpc-timeout`** merely because it runs on HTTP/2.
+- A gRPC service calling a REST downstream still must **bridge the deadline** into the REST contract.
+- A REST client calling a gRPC backend must convert a **valid remaining budget** into a gRPC deadline with local caps.
+- A gRPC server may observe deadline exceeded while **committed side effects still do not auto-roll back**.
+- Never assume propagation works automatically across every language/runtime/interceptor without testing.
 
-### Tracing context không thay cho gRPC deadline
+### Trace Context Does Not Replace gRPC Deadlines
 
-`traceparent` giúp correlate các spans; `grpc-timeout` điều khiển thời gian trong gRPC; hợp đồng custom `X-Operation-Remaining-Ms` của REST điều khiển thời gian ở HTTP services. Ba thứ có thể cùng xuất hiện, nhưng **mỗi thứ có semantics riêng**.
+`traceparent` correlates spans; `grpc-timeout` governs gRPC deadlines; custom `X-Operation-Remaining-Ms` governs REST service contracts. All three can coexist, each with **distinct semantics**.
 
-## 19. HTTP/1.1, HTTP/2 và HTTP/3: timeout contract không phụ thuộc framing
+## 19. HTTP/1.1, HTTP/2, and HTTP/3: Deadline Contracts Do Not Depend on Framing
 
-**Ngữ nghĩa deadline** là hợp đồng ứng dụng/gateway, không biến đổi chỉ vì version HTTP thay đổi.
+**Deadline semantics** are an application/gateway contract, unchanged merely because HTTP version changes.
 
-| Giao thức | Khả năng liên quan deadline | Điều không nên nhầm |
+| Protocol | Deadline-related capabilities | What not to confuse |
 |---|---|---|
-| HTTP/1.1 | Connection/keep-alive; framing Content-Length/chunked; proxy timeout | Connection close ≠ business cancellation |
-| HTTP/2 | Multiplex streams; `RST_STREAM` có thể hủy một stream | `RST_STREAM` ≠ HTTP `504` |
+| HTTP/1.1 | Connections/keep-alive; Content-Length/chunked framing; proxy timeouts | Connection close ≠ business cancellation |
+| HTTP/2 | Multiplexed streams; `RST_STREAM` can cancel one stream | `RST_STREAM` ≠ HTTP `504` |
 | HTTP/3 | QUIC streams; `RESET_STREAM`/`STOP_SENDING` | QUIC reset ≠ gRPC/REST deadline header |
-| TLS/HTTPS | Bảo mật hop; có TLS handshake timeout | TLS thành công ≠ response body đầy đủ |
+| TLS/HTTPS | Hop security; has TLS handshake timeout | TLS success ≠ complete response body |
 
-Một call có thể kết thúc bằng:
+A call can end via:
 
-1. **HTTP response `200`/`503`/`504`** thật, có status và headers.
-2. **Client local exception** trước response.
-3. **Status `200` đã tới nhưng body bị cắt** vì reset/timeout.
-4. **Stream reset** ở HTTP/2/3 không mang HTTP status mới.
-5. **Job tiếp tục chạy** dù caller đã bỏ chờ.
+1. Real **HTTP response `200`/`503`/`504`** with status and headers.
+2. **Client local exception** before a response.
+3. **`200` arrived, body truncated** due to reset/timeout.
+4. **Stream reset** in HTTP/2/3 carrying no new HTTP status.
+5. **Job keeps running** even after caller stopped waiting.
 
-Nếu một middleware muốn ghi `http_status`, chỉ ghi giá trị thật sự đã được gửi/nhận ở hop tương ứng; không map mọi `TimeoutException` thành `504` trong log client.
+If middleware logs `http_status`, record only the real status sent/received on that hop; never map every `TimeoutException` to `504` in client logs.
 
-## 20. Java HttpServer localhost: minh họa truyền budget qua hai hop
+## 20. Java HttpServer Localhost: Demonstrating Budget Propagation Across Two Hops
 
-Ta dựng một **gateway và backend giả lập trong cùng chương trình Java 17**, chỉ nghe trên `127.0.0.1`:
+We build a **simulated gateway and backend inside one Java 17 program**, listening strictly on `127.0.0.1`:
 
-- `GET /edge?workMs=...&budgetMs=...`: mô phỏng gateway nhận request từ client; **clamp requested budget**, tiêu một ít thời gian, tính remaining rồi gọi HTTP tới backend.
-- `GET /backend?workMs=...`: mô phỏng service **hợp tác** kiểm tra budget nội bộ theo các checkpoint.
-- `GET /legacy?workMs=...`: mô phỏng service **không quan tâm deadline**, cứ ngủ rồi cố gửi response.
-- Gateway trả **HTTP `504` thật** khi lời gọi upstream bị local `HttpTimeoutException`, vì nó đang đóng vai trò gateway chờ upstream quá lâu.
+- `GET /edge?workMs=...&budgetMs=...`: simulates a gateway receiving a client request; **clamps requested budget**, spends a little time, computes remaining, and makes an HTTP call to the backend.
+- `GET /backend?workMs=...`: simulates a **cooperative** service checking its internal budget at checkpoints.
+- `GET /legacy?workMs=...`: simulates a **deadline-unaware** service that sleeps and tries to reply anyway.
+- Gateway returns a **real HTTP `504`** when the upstream call hits a local `HttpTimeoutException`, because it is acting as a gateway whose upstream wait timed out.
 
-**Đây là demo học tập trên loopback, không dùng để xử lý dữ liệu production.** Một process có nhiều contexts chỉ minh họa logic budget giữa hai HTTP exchanges; ở hệ thống thật mỗi hop chạy trên máy/instance khác và cần mTLS, tracing, policy.
+**This is a loopback learning demo, not for production data.** Hosting multiple contexts in one process merely demonstrates budget mechanics across two HTTP exchanges; real systems run each hop on separate machines/instances with mTLS, tracing, and policies.
 
 ### Code `DeadlineGatewayDemo.java`
 
@@ -903,7 +903,7 @@ public final class DeadlineGatewayDemo {
         final long allowedNanos;
 
         Budget(long milliseconds) {
-            // Chỉ dùng sau validation/clamp: 1 <= ms <= 4000.
+            // Use only after validation/clamp: 1 <= ms <= 4000.
             this.allowedNanos = milliseconds * 1_000_000L;
         }
 
@@ -987,13 +987,13 @@ public final class DeadlineGatewayDemo {
             return;
         }
 
-        // Edge chốt budget từ hint đã validate/clamp.
-        // Bỏ qua mọi inbound X-Operation-Remaining-Ms:
-        // client bên ngoài KHÔNG sở hữu header nội bộ.
+        // Edge locks budget from validated/clamped hint.
+        // Ignores any inbound X-Operation-Remaining-Ms:
+        // external clients do NOT own internal headers.
         long overallMs = Math.min(requestedMs, 4000);
         Budget budget = new Budget(overallMs);
 
-        // Mô phỏng auth/routing; thời gian này CŨNG tiêu budget.
+        // Simulate auth/routing; this ALSO consumes budget.
         Thread.sleep(150);
 
         long remaining = budget.leftMs();
@@ -1001,7 +1001,7 @@ public final class DeadlineGatewayDemo {
             1500, remaining - 300
         );
 
-        // Dành 300ms cho response path/overhead.
+        // Reserve 300ms for response path/overhead.
         if (childMs < 1) {
             reply(x, 503, "application/problem+json",
                 "{\"type\":\"about:blank\","
@@ -1021,7 +1021,7 @@ public final class DeadlineGatewayDemo {
                 "X-Operation-Remaining-Ms",
                 Long.toString(childMs)
             )
-            // Chừa một khoảng để gateway đóng gói reply.
+            // Leave headroom for gateway to package reply.
             .timeout(Duration.ofMillis(
                 Math.min(
                     remaining - 100, childMs + 200
@@ -1044,8 +1044,8 @@ public final class DeadlineGatewayDemo {
                 )
             );
 
-            // Demo response rất nhỏ. Production phải giới hạn
-            // response size và parse Content-Type.
+            // Demo responses are tiny. Production must bound
+            // response size and inspect Content-Type.
             int status = upstream.statusCode();
             reply(
                 x,
@@ -1057,15 +1057,15 @@ public final class DeadlineGatewayDemo {
             );
 
         } catch (HttpTimeoutException timeout) {
-            // Đây là GATEWAY chờ upstream quá lâu.
-            // Chỉ trong tình huống này demo tạo HTTP 504.
+            // GATEWAY waited too long for upstream.
+            // Only in this case does the demo generate HTTP 504.
             reply(x, 504, "application/problem+json",
                 "{\"type\":\"about:blank\","
                 + "\"title\":\"Gateway Timeout\","
                 + "\"detail\":\"Upstream exceeded local wait\"}");
 
         } catch (IOException networkFailure) {
-            // Mapping 502 ở đây là policy của gateway demo.
+            // Mapping to 502 here is the demo gateway's policy.
             reply(x, 502, "application/problem+json",
                 "{\"type\":\"about:blank\","
                 + "\"title\":\"Bad Gateway\"}");
@@ -1098,8 +1098,8 @@ public final class DeadlineGatewayDemo {
             return;
         }
 
-        // Chỉ hợp lệ ở demo localhost hoặc kênh nội bộ
-        // đã xác thực. Không tin deadline từ caller công khai.
+        // Valid only on localhost demo or authenticated internal
+        // channel. Never trust deadlines from public callers.
         String incoming = x.getRequestHeaders()
             .getFirst("X-Operation-Remaining-Ms");
 
@@ -1124,8 +1124,8 @@ public final class DeadlineGatewayDemo {
         );
 
         if (!cooperative) {
-            // Service cũ không kiểm tra lại deadline.
-            // Caller có thể rời đi khi nó vẫn đang ngủ.
+            // Legacy service ignores deadline.
+            // Caller may leave while it keeps sleeping.
             Thread.sleep(workMs);
         } else {
             long worked = 0;
@@ -1136,9 +1136,8 @@ public final class DeadlineGatewayDemo {
                 worked += piece;
 
                 if (budget.leftMs() == 0) {
-                    // 503 ở đây là CHÍNH SÁCH API demo
-                    // cho một origin không thể hoàn tất
-                    // trong budget, không phải HTTP rule.
+                    // 503 here is a demo API POLICY for an
+                    // origin unable to finish in budget, not an HTTP rule.
                     reply(x, 503, "application/problem+json",
                         "{\"type\":\"about:blank\","
                         + "\"title\":\"Service Unavailable\","
@@ -1168,7 +1167,7 @@ public final class DeadlineGatewayDemo {
                     reply(x, 503, "text/plain",
                         "Edge interrupted");
                 } catch (IOException ignored) {
-                    // Caller có thể đã đóng connection.
+                    // Caller may already have closed connection.
                 }
             } finally {
                 x.close();
@@ -1213,41 +1212,41 @@ public final class DeadlineGatewayDemo {
         System.out.println(
             "Demo http://127.0.0.1:8098/edge"
         );
-        // Dừng bằng Ctrl+C sau bài thử.
+        // Stop with Ctrl+C after the exercise.
     }
 }
 ```
 
-### Vì sao có ba endpoint?
+### Why Three Endpoints?
 
-| Endpoint | Mục đích học tập |
+| Endpoint | Learning purpose |
 |---|---|
-| `/edge` | Chốt budget, trừ elapsed, giữ response margin, truyền header nội bộ và tạo 504 khi upstream timeout |
-| `/backend` | Kiểm tra deadline ở các checkpoint và trả lỗi theo contract nếu không thể hoàn tất |
-| `/legacy` | Minh họa backend **có thể vẫn chạy** khi caller/gateway đã hết hạn và hủy chờ |
+| `/edge` | Locks budget, subtracts elapsed, reserves response margin, sends internal header, returns `504` on upstream timeout |
+| `/backend` | Checks deadline at checkpoints and returns policy error when unable to finish |
+| `/legacy` | Demonstrates a backend that **may keep running** after caller/gateway timed out and stopped waiting |
 
-### Điều demo cố ý không thực hiện
+### What the Demo Intentionally Omits
 
-- Không có auth, mTLS, rate limiting, header integrity hay server-to-server trust boundary thực.
-- Không có database, idempotency, queue, durable job hoặc giao dịch nghiệp vụ.
-- Không có cancellation propagation chủ động từ `HttpTimeoutException` sang thread `/legacy`. Legacy có thể tiếp tục ngủ rồi phát hiện socket đã đóng khi ghi.
-- Chỉ chạy trên loopback, không được coi `budgetMs` ngoài Internet là chính sách đáng tin. Production phải đặt budget tại gateway theo route/tenant.
-- Số ms từ header là relative budget tại lúc edge gửi; thời gian network trên đường truyền thực tế chưa được trừ chính xác. Demo dùng loopback để giảm sai số, nhưng contract production vẫn cần margin và local caps.
-- `Thread.sleep`, fixed thread pool và response buffering ở đây không thể scale thành service hàng chục nghìn requests; demo chỉ chứng minh mechanics.
-- Tùy timing, service cooperative có thể trả `503` nhưng gateway local timeout trước khi kịp nhận body; **race gần deadline là hiện tượng thật**, cần biên an toàn.
-- Code source-file mode dùng JDK 17+ module `jdk.httpserver`.
+- No auth, mTLS, rate limiting, header integrity, or real server-to-server trust boundaries.
+- No database, idempotency, queues, durable jobs, or business transactions.
+- No active cancellation propagation from `HttpTimeoutException` into the `/legacy` thread. Legacy can keep sleeping and only discover the closed socket on write.
+- Runs strictly on loopback; never treat `budgetMs` from the Internet as trustworthy policy. Production must establish budgets at the gateway per route/tenant.
+- Header ms is relative budget when sent by edge; real network transit time is not subtracted precisely. Loopback keeps skew tiny, whereas production contracts still need margins and local caps.
+- `Thread.sleep`, fixed thread pools, and buffered responses here cannot scale to tens of thousands of requests; this solely demonstrates mechanics.
+- Depending on timing, the cooperative service may return `503` while the gateway hits its local timeout just before reading the body; **races near the deadline are real**, requiring safety margins.
+- Source-file launch uses JDK 17+ module `jdk.httpserver`.
 
-## 21. Thực hành `curl` trên demo deadline
+## 21. Practicing `curl` Against the Deadline Demo
 
-Chạy ở terminal A:
+Run in terminal A:
 
 ```bash
 java --add-modules jdk.httpserver DeadlineGatewayDemo.java
 ```
 
-Dùng terminal B để thử ba tình huống. Các lệnh chỉ gọi `127.0.0.1`.
+Use terminal B to test these scenarios. Commands call `127.0.0.1` only.
 
-### A. Đủ ngân sách: downstream hoàn tất trước hạn
+### A. Sufficient Budget: Downstream Finishes Before Deadline
 
 ```bash
 curl --silent --show-error --include \
@@ -1256,15 +1255,15 @@ curl --silent --show-error --include \
   'http://127.0.0.1:8098/edge?budgetMs=2000&workMs=400'
 ```
 
-Kỳ vọng trong điều kiện localhost ổn định:
+Expectations under steady localhost conditions:
 
-- Edge clamp/cấp budget tổng 2.000ms.
-- Trừ khoảng 150ms mô phỏng auth/routing.
-- Child được cấp giới hạn không quá 1.500ms và margin.
-- `/backend` hoàn tất sau khoảng 400ms.
-- Edge thường trả `200 OK` với JSON `state=DONE`.
+- Edge clamps/grants 2,000 ms overall budget.
+- Subtracts ~150 ms simulated auth/routing.
+- Child gets a limit capped at 1,500 ms minus margin.
+- `/backend` finishes in ~400 ms.
+- Edge normally returns `200 OK` with JSON `state=DONE`.
 
-### B. Service hợp tác với deadline, hết budget xử lý
+### B. Deadline-Cooperative Service Runs Out of Processing Budget
 
 ```bash
 curl --silent --show-error --include \
@@ -1272,11 +1271,11 @@ curl --silent --show-error --include \
   'http://127.0.0.1:8098/edge?budgetMs=1200&workMs=1800'
 ```
 
-Edge còn ít thời gian và chỉ truyền khoảng vài trăm ms cho child. Backend cooperative kiểm tra `budget.leftMs()` ở mỗi chunk 50ms; khi hết, nó trả một response lỗi theo **policy demo**.
+Edge has little time left and passes only several hundred ms to child. The cooperative backend checks `budget.leftMs()` every 50 ms chunk; when exhausted, it returns an error response per **demo policy**.
 
-Thông thường client có thể nhận `503 Service Unavailable` từ backend được gateway chuyển về. Nhưng do network/response margin/scheduling, gateway có thể hết local timeout trước rồi trả `504 Gateway Timeout`. **Không dùng con số output của một lần chạy như bảo đảm cứng**: cần xem log `Edge budget / remaining / forwarded` và status thực nhận.
+Normally the client receives `503 Service Unavailable` forwarded from the backend by the gateway. However, due to network/margin/scheduling, the gateway may hit its local timeout first and return `504 Gateway Timeout`. **Never treat one run's output numbers as a hard guarantee**: inspect `Edge budget / remaining / forwarded` logs and actual status.
 
-### C. Service không tuân deadline, gateway tự hết hạn
+### C. Service Ignores Deadline, Gateway Times Out
 
 ```bash
 curl --silent --show-error --include \
@@ -1284,11 +1283,11 @@ curl --silent --show-error --include \
   'http://127.0.0.1:8098/edge?budgetMs=1200&workMs=2500&legacy=1'
 ```
 
-`/legacy` cố ngủ 2.500ms, trong khi edge chỉ chờ một phần của budget 1.200ms. Edge có thể ném `HttpTimeoutException` khi gọi upstream và **tạo HTTP `504`** để trả cho curl.
+`/legacy` sleeps 2,500 ms while edge waits only a slice of its 1,200 ms budget. Edge throws `HttpTimeoutException` on the upstream call and **synthesizes HTTP `504`** to return to curl.
 
-**Nguyên nhân:** edge đóng vai trò gateway chờ upstream quá lâu. `504` ở đây **khác** tình huống curl tự hết hạn `--max-time`.
+**Cause:** edge is acting as a gateway waiting too long on upstream. This `504` **differs** from curl expiring its own `--max-time`.
 
-### D. Client tự hết thời gian trước gateway
+### D. Client Expires Before Gateway
 
 ```bash
 curl --silent --show-error \
@@ -1297,9 +1296,9 @@ curl --silent --show-error \
   'http://127.0.0.1:8098/edge?budgetMs=2000&workMs=1200'
 ```
 
-Client có thể hết hạn sau 300ms **trước khi edge/backend hoàn tất**. Curl thường báo **exit 28** và có thể `http=000` nếu chưa nhận status. Đây là timeout **của curl**, không tự là HTTP `408`/`504`. Backend vẫn có thể tiếp tục đến lúc nhận được cancel hoặc tự hết budget.
+The client expires after 300 ms **before edge/backend finish**. Curl usually reports **exit 28** and `http=000` if no status arrived. That is **curl's** timeout, not HTTP `408`/`504`. The backend may keep running until cancelled or its own budget expires.
 
-### E. Giả mạo header nội bộ từ client
+### E. Spoofing Internal Header from Client
 
 ```bash
 curl --silent --show-error --include \
@@ -1307,53 +1306,53 @@ curl --silent --show-error --include \
   'http://127.0.0.1:8098/edge?budgetMs=1000&workMs=300'
 ```
 
-Edge của demo **không dùng** giá trị header `3600000` từ client; nó chỉ lấy `budgetMs` đã validate/clamp, rồi tạo header nội bộ mới khi gọi `/backend`. Trong production, đừng tin cả `budgetMs` như quyền điều khiển tài nguyên vô hạn; demo dùng tham số đó chỉ để học, còn gateway thật cần policy theo route/tenant.
+The demo's edge **ignores** the `3600000` header from the client; it reads only the validated/clamped `budgetMs` and constructs a fresh internal header when calling `/backend`. In production, never trust even `budgetMs` to grant unbounded resources; the demo accepts that query parameter strictly for learning, while real gateways enforce policy per route/tenant.
 
-### Quan sát curl exit code khác HTTP status
+### Observing Curl Exit Codes Differing from HTTP Statuses
 
-| Curl kết quả | Ý nghĩa |
+| Curl output | Meaning |
 |---|---|
-| `exit=0 http=200` | Có response 200 hoàn chỉnh theo curl |
-| `exit=0 http=503` | Có HTTP 503 thật; curl mặc định có thể exit 0 với 5xx |
-| `exit=0 http=504` | Có HTTP 504 thật do gateway tạo |
-| `exit=28 http=000` | Curl local timeout trước khi có status phù hợp |
-| `exit=28 http=200` | Có thể đã nhận headers 200 rồi timeout body |
-| `exit=22 http=504` | Curl bật fail-on-HTTP-status thích hợp và nhận 504 |
-| `exit=18 http=200` | Có thể transfer body không đủ theo framing |
+| `exit=0 http=200` | Complete `200` response per curl |
+| `exit=0 http=503` | Real HTTP `503`; curl exits 0 on 5xx by default |
+| `exit=0 http=504` | Real HTTP `504` generated by gateway |
+| `exit=28 http=000` | Curl local timeout before applicable status |
+| `exit=28 http=200` | Likely received `200` headers then timed out on body |
+| `exit=22 http=504` | Curl fail-on-HTTP-status enabled appropriately and received `504` |
+| `exit=18 http=200` | Transfer body short per framing |
 
-`http=000` **không phải HTTP status code**. `--max-time` giới hạn curl transfer, không chỉnh timeout của gateway hoặc service. Dùng `--fail-with-body` nếu muốn curl nonzero khi gặp nhiều HTTP 4xx/5xx, nhưng nó **không thay thế** việc phân loại transport error và response status riêng.
+`http=000` **is not an HTTP status code**. `--max-time` bounds the curl transfer without changing gateway or service timeouts. Use `--fail-with-body` if you want curl to exit non-zero on HTTP 4xx/5xx, though it **does not replace** separately classifying transport errors and response statuses.
 
-## 22. JavaScript, Java và gateway phải có cùng **budget ownership**
+## 22. JavaScript, Java, and Gateways Must Share **Budget Ownership**
 
-Để một hệ thống có ngữ nghĩa rõ ràng, nên tách **ai đặt deadline** và **ai thực thi**.
+For clear system semantics, separate **who sets the deadline** from **who enforces it**.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 |---|---|
-| Browser/mobile | UX deadline, AbortSignal, dừng chờ khi user rời đi |
-| Public ingress/gateway | Xác thực, clamp client hint, tạo trusted overall budget và trace |
-| Service A | Đo remaining bằng local monotonic clock, giữ margin, forward budget nhỏ hơn |
-| Service B | Áp remaining vào HTTP/DB/queue operations, kiểm tra cancellation an toàn |
-| Database driver | Query/lock timeout và cancellation theo semantics driver |
-| Worker async | Deadline riêng theo job contract, không tự dùng lại caller HTTP timeout |
-| Observability | Correlate timestamps/span/operation ID, ghi remaining và lý do kết thúc |
+| Browser/mobile | UX deadlines, `AbortSignal`, stop waiting when user leaves |
+| Public ingress/gateway | Authenticate, clamp client hints, establish trusted overall budget and trace |
+| Service A | Measure remaining with local monotonic clock, reserve margin, forward smaller budget |
+| Service B | Apply remaining to HTTP/DB/queue operations, check cancellation safely |
+| Database driver | Query/lock timeouts and cancellation per driver semantics |
+| Async worker | Dedicated deadline per job contract, never reusing caller HTTP timeout |
+| Observability | Correlate timestamps/spans/operation IDs, record remaining and end reason |
 
-### Header không phải cơ chế enforce
+### Headers Alone Do Not Enforce
 
-Một hệ thống có thể chuyển `X-Operation-Remaining-Ms: 500` qua 10 hop mà **không hop nào dùng nó** để đặt timeout. Khi đó deadline **không có hiệu lực**, chỉ là metadata.
+A system can forward `X-Operation-Remaining-Ms: 500` across 10 hops with **zero hops using it** to configure timeouts. The deadline then **has no effect**, remaining pure metadata.
 
-Ngược lại, một service có thể **enforce local cap 500ms** nhưng không forward giảm dần. Upstream vẫn có thể trải qua nhiều khoảng 500ms nối tiếp vượt budget tổng.
+Conversely, a service can **enforce a local 500 ms cap** without propagating a decreasing value. Upstream can still stack consecutive 500 ms steps past the overall budget.
 
-Muốn đúng cần **cả hai**: contract **truyền** và logic **áp dụng/đo lại/cleanup** ở từng hop.
+Getting it right requires **both**: a contract to **propagate** and logic to **enforce/recompute/clean up** at every hop.
 
-### Response đã gửi một phần thì sao?
+### What If a Response Was Already Partially Sent?
 
-Nếu gateway đã chuyển `200 OK` và body bytes xuống client, rồi deadline hết khi đang streaming, gateway không thể hồi tố đổi status thành `504` trong cùng response. Client có thể nhận `200` + truncated body/stream reset.
+If the gateway already streamed `200 OK` and body bytes to the client and then the deadline expires mid-stream, the gateway cannot retroactively rewrite status to `504` in the same response. The client sees `200` + truncated body/stream reset.
 
-Không tự “chữa” tình huống này bằng cách tăng deadline ở hop cuối; phải thiết kế deadline bao gồm response body transfer, áp giới hạn response size/streaming protocol và phát hiện incomplete body đúng HTTP framing.
+Do not try to "fix" this by raising the final hop's deadline; design deadlines to cover response body transfer, cap response sizes/streaming protocols, and detect incomplete bodies via HTTP framing.
 
-## 23. Tracing: quan sát budget và sự kiện ở từng hop
+## 23. Tracing: Observing Budgets and Events at Every Hop
 
-Ví dụ telemetry minh họa (không phải HTTP headers chuẩn):
+Illustrative telemetry (not standard HTTP headers):
 
 ```text
 trace_id=tr-874
@@ -1368,7 +1367,7 @@ response_status=200
 response_body_complete=true
 ```
 
-Một span của Pricing:
+A span from Pricing:
 
 ```text
 trace_id=tr-874
@@ -1381,7 +1380,7 @@ inventory_timeout_ms=1700
 call_result=http_200
 ```
 
-Một timeout do gateway:
+A gateway timeout:
 
 ```text
 trace_id=tr-875
@@ -1394,270 +1393,270 @@ http_status_sent_to_client=504
 upstream_business_state=unknown
 ```
 
-**Các con số phải được đo, không được ghi thành giả định.** Ví dụ `inbound_budget_ms` là thời gian được công bố khi hop nhận header; nó không nhất thiết trùng remaining lý tưởng của client sau network transit.
+**Numbers must be measured, never logged as guesses.** For example, `inbound_budget_ms` is the value advertised when the hop reads the header; it does not necessarily equal the client's ideal remaining time after network transit.
 
-### Field nên log và cảnh báo
+### Fields to Log and Alert On
 
-| Field / metric | Công dụng |
+| Field / metric | Purpose |
 |---|---|
-| `trace_id` / `operation_id` | Ghép các service và retries cùng ý định |
-| `overall_budget_ms` tại ingress | Policy gốc theo route/tenant |
-| `remaining_at_receive_ms` | Hop nhận bao nhiêu budget |
-| `remaining_before_downstream_ms` | Đã tiêu bao nhiêu trước khi forward |
-| `outbound_budget_ms` | Có giảm dần và dành margin không |
-| `queue_wait_ms` | Budget có bị mất trong queue |
-| `connect_ms` / `ttfb_ms` / `body_read_ms` | Pha nào chiếm thời gian |
-| `retry_attempt` / `backoff_ms` | Retry có cấp lại budget không |
+| `trace_id` / `operation_id` | Links services and retries sharing one intent |
+| `overall_budget_ms` at ingress | Baseline policy per route/tenant |
+| `remaining_at_receive_ms` | How much budget the hop received |
+| `remaining_before_downstream_ms` | How much burned before forwarding |
+| `outbound_budget_ms` | Whether it shrunk and reserved margin |
+| `queue_wait_ms` | Whether budget burned in queues |
+| `connect_ms` / `ttfb_ms` / `body_read_ms` | Which phase consumed time |
+| `retry_attempt` / `backoff_ms` | Whether retries re-granted budget |
 | `deadline_exceeded_stage` | DNS/connect/TLS/queue/DB/upstream/body/parse |
-| `http_status_received` + `http_status_sent` | Phân biệt status thật và lỗi local |
-| `exception_class` / `cancel_reason` | Lý do dừng của từng hop |
-| `upstream_commit_state` | Tác dụng nghiệp vụ đã xảy ra chưa |
-| `budget_violation_count` | Service nào chạy quá deadline đã nhận |
-| `client_aborted_requests` | Hủy phía caller có được giải phóng resources không |
+| `http_status_received` + `http_status_sent` | Separates real statuses from local errors |
+| `exception_class` / `cancel_reason` | Stop reason at each hop |
+| `upstream_commit_state` | Whether business side effect happened |
+| `budget_violation_count` | Which service ran past its received deadline |
+| `client_aborted_requests` | Whether caller aborts freed resources |
 
-**Không cộng các duration span lồng nhau**. Một trace client→gateway→Pricing→DB có các span chạy bao nhau; sử dụng critical path/waterfall. Với fan-out song song, tổng duration các child có thể lớn hơn elapsed toàn thao tác mà không vi phạm deadline.
+**Do not sum nested span durations**. A client → gateway → Pricing → DB trace contains enclosing spans; use critical paths/waterfalls. For parallel fan-out, summed child durations can exceed overall elapsed time without violating the deadline.
 
-### Bảo mật telemetry
+### Telemetry Security
 
-Không ghi raw `Authorization`, cookie, API key, payment card, body chứa PII hoặc full query chứa credential. Các field budget thường ít nhạy cảm hơn nhưng vẫn có thể tiết lộ policy/service capacity; không cho untrusted user điều khiển log cardinality vô hạn qua header.
+Never log raw `Authorization`, cookies, API keys, payment cards, bodies containing PII, or full queries with credentials. Budget fields are less sensitive yet can still reveal policy/service capacity; prevent untrusted users from driving unbounded log cardinality via headers.
 
-## 24. Hợp đồng deadline giữa các team: cần ghi ra giấy trước khi triển khai
+## 24. Cross-Team Deadline Contract: Put It in Writing Before Implementing
 
-Khi nhiều team sở hữu gateway, Java services, database, gRPC worker và frontend, một “header timeout” không đủ làm giao diện giữa các đội. Một bản hợp đồng kỹ thuật nên mô tả:
+When separate teams own gateways, Java services, databases, gRPC workers, and frontends, a single "timeout header" is insufficient as a cross-team interface. An engineering contract should specify:
 
-| Mục trong contract | Quy tắc minh họa |
+| Contract item | Illustrative rule |
 |---|---|
-| Operation | `GET /checkout/quote`, đồng bộ, cần JSON đủ body trước hạn |
-| Ingress policy | Default 3.000ms, max 5.000ms, clamp theo tenant/route |
-| Public client hint | `X-Client-Preferred-Timeout-Ms`; chỉ là đề nghị |
+| Operation | `GET /checkout/quote`, synchronous, needs full JSON body before cutoff |
+| Ingress policy | Default 3,000 ms, max 5,000 ms, clamped per tenant/route |
+| Public client hint | `X-Client-Preferred-Timeout-Ms`; advisory only |
 | Trusted internal header | `X-Operation-Remaining-Ms`; integer milliseconds |
-| Trust boundary | Ingress strip header nội bộ từ Internet, mTLS/internal auth |
-| Clock | Mỗi process đo elapsed bằng local monotonic clock |
-| Budget propagation | Chuyển `remaining - margin`, không bao giờ cấp tăng |
-| Rounding | Làm tròn xuống ms, 0 là expired |
-| Missing header | Fallback theo route/service cap, ghi contract violation |
-| Invalid/oversized | Reject hoặc clamp theo chính sách được công bố |
-| Per-hop local cap | Ví dụ Pricing 1.500ms, Inventory 800ms |
-| Queue waiting | Tính vào deadline; không reset khi task được worker nhận |
-| Retries | Bounded attempts/backoff/jitter, cùng overall deadline |
-| Fan-out | Child branch deadline ≤ parent; partial result theo contract |
-| Cancellation | Best effort; không tự rollback commit |
-| Response completion | Đủ body và parse/validate trong phạm vi workflow |
-| Error mapping | 408 vs 504 vs local timeout, Problem Details |
-| Streaming | Quy định budget là tới headers, đủ body hay stream lifetime |
-| Async jobs | `202` + job ID, worker execution deadline riêng |
+| Trust boundary | Ingress strips internal headers from Internet, mTLS/internal auth |
+| Clock | Each process measures elapsed via local monotonic clock |
+| Budget propagation | Pass `remaining - margin`, never increase |
+| Rounding | Floor to ms, 0 means expired |
+| Missing header | Fall back to route/service cap, log contract violation |
+| Invalid/oversized | Reject or clamp per published policy |
+| Per-hop local cap | e.g., Pricing 1,500 ms, Inventory 800 ms |
+| Queue waiting | Counts against deadline; never reset when worker picks up |
+| Retries | Bounded attempts/backoff/jitter, sharing overall deadline |
+| Fan-out | Child branch deadline ≤ parent; partial results per contract |
+| Cancellation | Best effort; never auto-rolls back commits |
+| Response completion | Full body and parse/validate inside workflow scope |
+| Error mapping | `408` vs `504` vs local timeout, Problem Details |
+| Streaming | Specify whether budget covers headers, full body, or stream lifetime |
+| Async jobs | `202` + job ID, separate worker execution deadline |
 | Tracing | Log ingress budget, remaining, outbound budget, failure stage |
-| Security | Header policy không do untrusted caller kiểm soát |
-| Testing | Có ca caller sớm hạn, downstream chậm, retry, clock skew |
+| Security | Header policy never controlled by untrusted callers |
+| Testing | Include early caller expiry, slow downstream, retries, clock skew cases |
 
-### Một điều khoản mẫu bằng lời
+### A Sample Prose Clause
 
-> Với `GET /checkout/quote`, ingress cấp tối đa 3.000ms từ khi chấp nhận request đến khi server hoàn tất response. Mỗi hop tính budget còn lại bằng monotonic clock cục bộ, không tin header nội bộ từ client công khai, trừ chi phí đã tiêu và margin trước khi gọi downstream. Hop không đủ budget phải trả sớm/fallback theo contract, không mở công việc đắt tiền chỉ vì timeout cục bộ có thể đặt dài hơn. Một status `504` chỉ được ghi khi gateway thực sự tạo/trả response 504; caller local timeout không tự là HTTP status.
+> For `GET /checkout/quote`, ingress grants at most 3,000 ms from accepting the request until the server finishes the response. Each hop computes remaining budget with a local monotonic clock, never trusts internal headers from public clients, and subtracts elapsed cost and margin before calling downstream. Hops lacking sufficient budget must return early or fall back per contract, never starting expensive work merely because local timeouts allow more. Status `504` is recorded only when a gateway actually generates/returns a `504` response; caller local timeouts are not HTTP statuses.
 
-Đây là **ví dụ điều khoản**, không phải chuẩn HTTP universal. Một dịch vụ streaming hoặc batch có thể cần phạm vi deadline khác; điều đó phải được làm rõ.
+This is an **example clause**, not a universal HTTP standard. Streaming or batch services may require different deadline boundaries, which must be stated explicitly.
 
-### Cần thống nhất cách xử lý khi mất một hop
+### Agree on Handling a Missing Intermediate Hop
 
-Nếu service A chuyển header nhưng service B bỏ qua, service C không thể biết A/B đã dùng bao nhiêu budget trong thời gian request bị queue và truyền. Vấn đề không thể được sửa đơn thuần bằng cách C đọc một số còn lại do A gửi từ trước. Cần **đọc lại và giảm tại từng hop**, đồng thời có fallback hard cap khi không nhận metadata hợp lệ.
+If service A sends the header and service B drops it, service C cannot tell how much budget A and B burned during queuing and transit. This cannot be fixed merely by having C read a stale remaining value sent earlier by A. **Re-read and decrement at every hop**, and enforce fallback hard caps when valid metadata is absent.
 
-## 25. Ma trận kiểm thử deadline propagation
+## 25. Deadline Propagation Test Matrix
 
-Chỉ thực hiện thử nghiệm trên loopback, staging hoặc môi trường được phép. Đừng cố tạo quá tải, giữ connection hay ngắt dịch vụ thật để kiểm tra deadline.
+Run tests only on loopback, staging, or authorized environments. Never cause overload, pin connections, or disrupt live services to test deadlines.
 
-| Ca | Tình huống | Điều cần xác minh |
+| Case | Scenario | What to verify |
 |---|---|---|
-| **A. Sớm hơn deadline** | Child hoàn tất nhanh | Response thành công đầy đủ, budget giảm hợp lệ |
-| **B. Header không có ở ingress** | Client không gửi hint | Gateway dùng default, không đợi vô hạn |
-| **C. Header giả mạo** | Public client gửi internal budget 1h | Gateway strip/overwrite, không tin |
-| **D. Header âm/không phải số** | `-5`, `abc`, overflow | Reject/clamp đúng policy, không cấp budget vô hạn |
-| **E. Deadline hết trước khi gọi** | Parent có 0ms | Không gọi downstream; fallback/error được định nghĩa |
-| **F. Queue chờ lâu** | Request nằm chờ 1s | Remaining giảm trong queue, không reset lúc handler start |
-| **G. Local cap nhỏ hơn inbound** | R=2s, service cap=700ms | Child timeout ≤cap sau margin |
-| **H. Local cap lớn hơn inbound** | R=500ms, cap=5s | Child timeout không được >remaining |
-| **I. Retry có backoff** | Attempt 1 tiêu 1,4s | Attempt 2 chỉ dùng remaining trừ backoff |
-| **J. Retry POST có side effect** | POST timeout sau khi server commit | Không phát lại mù; idempotency/reconciliation |
-| **K. Fan-out song song** | Ba nhánh có timeout khác nhau | Nhánh nào cũng tuân parent deadline; partial policy |
-| **L. Gateway timeout upstream** | Child không trả response kịp | Gateway có thể tạo HTTP 504 thật trước headers |
-| **M. Local client timeout trước gateway** | Curl `--max-time 0.3` | Curl exit 28, không tự HTTP 504 |
-| **N. Response body cắt** | HTTP 200 rồi stream reset | Body incomplete, không đánh success chỉ vì status |
-| **O. UTC clock skew** | B clock nhanh hơn A | Absolute deadline handling theo skew policy |
-| **P. Relative budget trên mạng chậm** | Transit 200ms | Không được nghĩ header ở receiver còn nguyên budget lý tưởng |
-| **Q. Cache hit/304** | Không cần gọi origin | Không tiêu child budget vô ích; response/cache hợp lệ |
-| **R. Redirect chain** | Nhiều redirect | Overall deadline không reset qua redirects |
-| **S. Connection reuse** | Keep-alive HTTP/2 | Local connect timeout không thay overall deadline |
-| **T. gRPC → REST bridge** | gRPC deadline sang custom REST header | Convert đúng đơn vị, clamp và propagate |
-| **U. REST → gRPC bridge** | Relative budget sang grpc timeout | Có contract, không nhầm với HTTP 408/504 |
-| **V. `202 Accepted`** | Submit xong, job chạy phút | Submit deadline không bị áp cứng cho worker độc lập |
-| **W. Người dùng hủy** | Abort Fetch | Caller ngừng chờ; commit state cần kiểm tra riêng |
-| **X. Overload** | Thread/DB pool đầy | Admission/rate limit, giữ overall budget, không queue vô hạn |
-| **Y. Streaming** | Headers tới sớm, body kéo dài | Contract về thời điểm complete và idle/total caps |
-| **Z. Rolling deploy** | Service restart giữa request | Caller có lỗi transport hợp lệ; operation ID để trace/recovery |
+| **A. Finishes early** | Child completes quickly | Full success response, budget decremented cleanly |
+| **B. Missing header at ingress** | Client sends no hint | Gateway applies default, never waits forever |
+| **C. Spoofed header** | Public client sends 1h internal budget | Gateway strips/overwrites, ignores untrusted value |
+| **D. Negative/non-numeric header** | `-5`, `abc`, overflow | Rejects/clamps per policy, never grants infinite budget |
+| **E. Deadline expired before call** | Parent has 0 ms | Does not call downstream; defined fallback/error |
+| **F. Long queue wait** | Request queued 1s | Remaining drops during queue wait, not reset on handler start |
+| **G. Local cap smaller than inbound** | R=2s, service cap=700ms | Child timeout ≤ cap after margin |
+| **H. Local cap larger than inbound** | R=500ms, cap=5s | Child timeout never exceeds remaining |
+| **I. Retry with backoff** | Attempt 1 spends 1.4s | Attempt 2 uses remaining minus backoff only |
+| **J. Side-effecting POST retry** | POST times out after server commit | Never blindly replays; idempotency/reconciliation |
+| **K. Parallel fan-out** | Three branches with distinct caps | Every branch respects parent deadline; partial policy |
+| **L. Gateway upstream timeout** | Child fails to respond in time | Gateway can emit real HTTP `504` before headers |
+| **M. Client local timeout before gateway** | Curl `--max-time 0.3` | Curl exits 28, no fabricated HTTP `504` |
+| **N. Truncated response body** | HTTP 200 then stream reset | Body incomplete, never marked success solely from status |
+| **O. UTC clock skew** | B's clock 1s fast vs A | Absolute deadline handled per skew policy |
+| **P. Relative budget on slow network** | 200ms transit | Receiver must not assume header reflects full ideal client budget |
+| **Q. Cache hit/304** | No origin call needed | Spares child budget; valid response/cache |
+| **R. Redirect chain** | Multiple redirects | Overall deadline does not reset across redirects |
+| **S. Connection reuse** | Keep-alive HTTP/2 | Local connect timeout does not replace overall deadline |
+| **T. gRPC → REST bridge** | gRPC deadline to custom REST header | Proper unit conversion, clamping, propagation |
+| **U. REST → gRPC bridge** | Relative budget to gRPC timeout | Explicit contract, not confused with HTTP `408`/`504` |
+| **V. `202 Accepted`** | Submit finishes, job runs minutes | Submit deadline not forced onto independent worker |
+| **W. User cancels** | Abort Fetch | Caller stops waiting; commit state checked separately |
+| **X. Overload** | Thread/DB pool saturated | Admission/rate limits preserve overall budgets without unbounded queues |
+| **Y. Streaming** | Headers early, long body | Contract defines completion point and idle/total caps |
+| **Z. Rolling deploy** | Service restarts mid-request | Caller sees valid transport failure; operation ID aids trace/recovery |
 
-### Cách đánh giá kết quả
+### How to Evaluate Results
 
-Đối với mỗi ca, kiểm tra **tối thiểu bốn tín hiệu**:
+For each case, check **at least four signals**:
 
-1. **Remaining budget tại từng hop** có giảm sau khi tiêu thời gian không?
-2. **Timeout hiệu lực** của connect/HTTP/DB/queue có tuân local cap và parent deadline không?
-3. **HTTP response status thật** và **exception cục bộ** đã được phân biệt chưa?
-4. **Trạng thái nghiệp vụ** (commit, result, job) có được ghi/đối soát độc lập với việc caller ngừng chờ không?
+1. Did **remaining budget at each hop** shrink after time was consumed?
+2. Did **effective timeouts** of connect/HTTP/DB/queues obey local caps and the parent deadline?
+3. Were **real HTTP response statuses** separated from **local exceptions**?
+4. Was **business state** (commits, results, jobs) recorded/reconciled independently of the caller stopping waiting?
 
-Một bài test chỉ kiểm tra “curl trả 504” chưa đủ: nếu 504 do gateway trả trước khi upstream xử lý, kết quả khác hẳn nếu upstream đã commit nhưng gateway không nhận response.
+A test asserting only "curl returned 504" is insufficient: a 504 returned by a gateway before upstream processed differs completely from upstream having committed while the gateway missed the reply.
 
-## 26. Những sai lầm thiết kế thường gặp
+## 26. Common Design Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why it is wrong | Right approach |
 |---|---|---|
-| Mỗi service `timeout=3s` rồi tổng vẫn 3s | Timeout reset theo hop | Một overall budget, propagate remaining |
-| Dùng `System.nanoTime()` gửi qua network | Monotonic origin khác nhau giữa machines | Chỉ dùng nội bộ; truyền relative/UTC có contract |
-| Dùng UTC timestamp mà không xét clock skew | Service nhanh/chậm giờ gây expiry giả | Clock sync, local caps và skew policy |
-| Copy nguyên budget inbound qua các hop | Không trừ elapsed | Tính lại ngay trước mỗi call |
-| Trừ thời gian queue hai lần | Budget quá ngắn không cần thiết | Phân biệt elapsed đã tiêu và margin tương lai |
-| Cho client tự tăng budget nội bộ | Giữ tài nguyên lâu, DOS risk | Ingress strip/clamp theo trust policy |
-| Header có nghĩa tự áp timeout | Metadata không enforce resource | HTTP/DB/queue local timeouts + cancellation |
-| `traceparent` = deadline | Trace chỉ định danh span | Header/deadline contract riêng |
-| `Retry-After` = deadline | Retry hint không quy định overall budget | Parse rồi so với remaining |
-| `grpc-timeout` là chuẩn REST chung | Chỉ thuộc gRPC protocol | Bridge có explicit mapping |
-| Timeout headers nghĩa body đã đủ | Body có thể stream lâu/đứt giữa chừng | Deadline completion + body integrity |
-| Tăng timeout proxy đến vô hạn | Giữ nhiều resources và tail latency | Bounded wait/concurrency/queue |
-| `proxy_read_timeout` là tổng deadline | Nhiều proxy đo idle giữa reads | Phân biệt per-phase và total |
-| Retry mọi lỗi trước khi hết hạn | POST có thể đã commit, tải tăng | Safe/idempotent semantics + quota |
-| Đặt deadline mới cho mỗi retry | Vượt overall SLO | Remaining chung qua attempts |
-| Hedge POST thanh toán | Có thể tạo double charge | Chỉ hedge operations an toàn theo contract |
-| Cho worker async cùng timeout 3s của POST | Job dài bị hủy nhầm | `202` + job deadline riêng |
-| Client Abort = server rollback | Cancellation best effort | Operation state/reconciliation |
-| HTTP 408 = client response wait lâu | 408 là server nhận request chưa hoàn chỉnh | Phân biệt caller timeout và 408 |
-| HTTP 504 = mọi timeout | 504 là gateway upstream timeout response | Chỉ ghi 504 khi có HTTP response thật |
-| Stream reset = HTTP 504 | Tín hiệu protocol khác tầng | Log transport/stream signal riêng |
-| Proxy đã gửi 200 rồi đổi thành 504 | HTTP status đã gửi không hồi tố | Đánh body incomplete/stream reset |
-| Không để margin cho response về | Child chiếm hết parent budget | Reserve headroom |
-| Chỉ log total latency client | Không biết timeout tại hop nào | Trace, remaining, failure stage |
-| Không xác thực deadline trên ingress | Untrusted input điều khiển policy | Verify + clamp + internal transport |
+| Every service `timeout=3s` gives 3s total | Timeouts reset per hop | One overall budget, propagate remaining |
+| Sending `System.nanoTime()` over network | Monotonic origins differ across machines | Internal use only; pass relative/UTC per contract |
+| Using UTC timestamps without clock-skew policy | Fast/slow clocks cause false expirations | Clock sync, local caps, and skew policy |
+| Forwarding inbound budget unchanged across hops | Fails to subtract elapsed time | Recompute right before each call |
+| Subtracting queue time twice | Overly tight artificial budgets | Separate spent elapsed from future margin |
+| Letting clients inflate internal budgets | Pins resources, DoS risk | Ingress strips/clamps per trust policy |
+| Assuming headers auto-enforce timeouts | Metadata does not free resources | Enforce HTTP/DB/queue timeouts + cancellation |
+| Treating `traceparent` as a deadline | Traces identify spans only | Dedicated header/deadline contract |
+| Treating `Retry-After` as deadline | Retry hint does not set overall budget | Parse and compare against remaining |
+| Assuming `grpc-timeout` is universal REST | Specific to gRPC protocol | Explicit bridge mapping |
+| Header timeout means body finished | Body can stream slowly or break mid-way | Completion deadline + body integrity |
+| Raising proxy timeouts to infinity | Pins resources and worsens tail latency | Bounded waits/concurrency/queues |
+| Treating `proxy_read_timeout` as total deadline | Many proxies measure idle between reads | Separate per-phase from total |
+| Retrying all errors before deadline | POST may have committed, adds load | Safe/idempotent semantics + quotas |
+| Granting a new deadline per retry | Breaks overall SLO | Shared remaining across attempts |
+| Hedging payment POSTs | Can double-charge | Hedge only contract-safe operations |
+| Giving async workers the 3s POST timeout | Long jobs get killed prematurely | `202` + dedicated job deadline |
+| Client Abort = server rollback | Cancellation is best effort | Operation state/reconciliation |
+| HTTP 408 = slow server response | 408 means server received incomplete request | Separate caller timeout from `408` |
+| HTTP 504 = all timeouts | 504 is gateway upstream timeout response | Record `504` only on real HTTP response |
+| Stream reset = HTTP 504 | Different protocol layer signal | Log transport/stream signals separately |
+| Gateway sent `200` then switches to `504` | Sent HTTP status cannot be rewritten | Flag incomplete body/stream reset |
+| Omitting margin for return response | Child exhausts parent budget | Reserve headroom |
+| Logging only client total latency | Hides which hop timed out | Traces, remaining, failure stage |
+| Failing to validate deadlines at ingress | Untrusted input steers policy | Verify + clamp + internal transport |
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-**Câu 1.** Gateway có overall budget 3 giây. Gateway tiêu 600ms rồi gọi service A, A tiêu thêm 400ms trước khi gọi B. Nếu bỏ qua transit, còn tối đa bao nhiêu trước khi gọi B?
+**Question 1.** Gateway has a 3-second overall budget. Gateway spends 600 ms then calls service A; A spends 400 ms before calling B. Ignoring transit, at most how much remains before calling B?
 
-**Đáp án:** Khoảng `3000-600-400=2000ms`, còn phải dành margin cho response/network/parse; không được cấp B đủ 3 giây mới.
+**Answer:** About `3000-600-400=2000ms`, minus margins for responses/network/parsing; B must never be granted a fresh 3 seconds.
 
-**Câu 2.** `HttpRequest.Builder.timeout(Duration.ofSeconds(3))` ở từng hop có bảo đảm toàn chuỗi microservices hoàn tất trong 3 giây không?
+**Question 2.** Does `HttpRequest.Builder.timeout(Duration.ofSeconds(3))` at each hop ensure the whole microservices chain finishes within 3 seconds?
 
-**Đáp án:** Không. Đó là timeout của một request theo Java API, không tự propagate overall deadline sang các calls tiếp theo.
+**Answer:** No. That is one request's timeout per Java API; it does not automatically propagate an overall deadline to subsequent calls.
 
-**Câu 3.** Vì sao không gửi `System.nanoTime()` trực tiếp trong header rồi so ở service B?
+**Question 3.** Why must you not send `System.nanoTime()` directly in a header and compare it on service B?
 
-**Đáp án:** Giá trị monotonic chỉ so sánh có nghĩa trong cùng tiến trình/nguồn clock thích hợp; giữa máy không chia sẻ mốc chung.
+**Answer:** Monotonic values are only meaningful within the same process/clock source; separate machines do not share a common origin.
 
-**Câu 4.** Absolute deadline UTC luôn chính xác tuyệt đối giữa hai máy không?
+**Question 4.** Are UTC absolute deadlines always exact across two machines?
 
-**Đáp án:** Không. Clock skew/NTP điều chỉnh có thể làm server tính remaining quá ngắn hoặc dài, cần contract và local caps.
+**Answer:** No. Clock skew or NTP adjustments can make a server compute remaining time too short or too long; contracts and local caps are needed.
 
-**Câu 5.** `X-Operation-Remaining-Ms` trong bài có phải một header HTTP chuẩn mọi server phải hiểu không?
+**Question 5.** Is `X-Operation-Remaining-Ms` in this lesson a standard HTTP header every server must understand?
 
-**Đáp án:** Không. Đây là header nội bộ **tự thiết kế**; phải thống nhất tên, đơn vị, semantics, trust boundary, validation và propagation.
+**Answer:** No. It is a **custom-designed** internal header; teams must agree on name, units, semantics, trust boundaries, validation, and propagation.
 
-**Câu 6.** Client công khai gửi internal header với budget 1 giờ. Gateway nên tin không?
+**Question 6.** A public client sends the internal header with a 1-hour budget. Should the gateway trust it?
 
-**Đáp án:** Không. Strip/overwrite header không tin cậy và xác lập policy theo route/tenant; nếu cho caller chọn timeout thì dùng hint riêng có clamp.
+**Answer:** No. Strip/overwrite untrusted headers and establish policy per route/tenant; if letting callers hint timeouts, use a separate clamped hint header.
 
-**Câu 7.** Nhận header `remainingMs=500`, service tiêu 300ms xử lý rồi chuyển nguyên `500` cho downstream. Sai ở đâu?
+**Question 7.** A service receives `remainingMs=500`, spends 300 ms processing, and forwards `500` unchanged downstream. What is wrong?
 
-**Đáp án:** Đã cấp lại 300ms đã tiêu. Phải đo lại monotonic elapsed và chuyển tối đa 200ms trừ margin còn cần.
+**Answer:** It re-granted the 300 ms already spent. Re-measure monotonic elapsed and pass at most 200 ms minus needed margin.
 
-**Câu 8.** Parent còn 900ms, local cap 2.000ms và response margin 150ms. Child budget tối đa khoảng bao nhiêu nếu không tính chi phí khác?
+**Question 8.** Parent has 900 ms left, local cap is 2,000 ms, and response margin is 150 ms. Roughly what is the max child budget ignoring other costs?
 
-**Đáp án:** Khoảng `min(900,2000)-150=750ms`, không phải 2.000ms.
+**Answer:** About `min(900,2000)-150=750ms`, not 2,000 ms.
 
-**Câu 9.** Retry lần đầu tiêu 1.400ms trong 3.000ms, backoff 300ms. Attempt sau được nhận 3.000ms mới không?
+**Question 9.** Retry attempt 1 used 1,400 ms out of 3,000 ms, backoff took 300 ms. Does the next attempt get a fresh 3,000 ms?
 
-**Đáp án:** Không. Còn khoảng 1.300ms trước margin/overhead; attempts dùng chung deadline tổng.
+**Answer:** No. About 1,300 ms remains before margins/overhead; attempts share one overall deadline.
 
-**Câu 10.** `Retry-After: 5` khi budget chỉ còn 500ms có nghĩa caller phải đợi 5 giây trong cùng operation không?
+**Question 10.** Does `Retry-After: 5` when only 500 ms of budget remains mean the caller must sleep 5 seconds inside the same operation?
 
-**Đáp án:** Không. Retry-After là hint theo HTTP/context; phải xét deadline, có thể dừng, fallback hoặc workflow async.
+**Answer:** No. `Retry-After` is a hint per HTTP/context; obey the deadline, stopping, falling back, or moving to an async workflow.
 
-**Câu 11.** Một API gateway trả `504` khi chờ Pricing quá hạn. Có thể kết luận Pricing chưa commit gì không?
+**Question 11.** An API gateway returns `504` after timing out on Pricing. Can you conclude Pricing committed nothing?
 
-**Đáp án:** Không. Pricing có thể đã xử lý/commit mà response không đến gateway đúng hạn.
+**Answer:** No. Pricing may have processed/committed while its response failed to reach the gateway in time.
 
-**Câu 12.** Java client ném `HttpTimeoutException` nhưng không có HTTP response. Có nên log `http_status=504` không?
+**Question 12.** Java client throws `HttpTimeoutException` with no HTTP response. Should it log `http_status=504`?
 
-**Đáp án:** Không. Ghi local timeout/exception và `http_status` không có dữ liệu; 504 chỉ là HTTP status nếu thật sự được gửi/nhận.
+**Answer:** No. Log local timeout/exception and missing `http_status`; `504` is an HTTP status only when actually sent/received.
 
-**Câu 13.** `408 Request Timeout` có phải mã HTTP dành cho mọi trường hợp server xử lý DB quá lâu không?
+**Question 13.** Is `408 Request Timeout` the HTTP code for any case where a server spends too long querying a DB?
 
-**Đáp án:** Không. 408 liên quan server chưa nhận đủ request message đúng hạn.
+**Answer:** No. `408` applies when the server did not receive the complete request message in time.
 
-**Câu 14.** Trong một fan-out có ba calls chạy song song, có phải tổng deadline bằng tổng ba timeout không?
+**Question 14.** In a fan-out with three parallel calls, does the overall deadline equal the sum of the three timeouts?
 
-**Đáp án:** Không. Các nhánh chia sẻ parent deadline; tổng latency thường bị chi phối bởi critical path, cần riêng caps/margin.
+**Answer:** No. Branches share the parent deadline; total latency is governed by the critical path, needing separate caps/margins.
 
-**Câu 15.** Proxy có `proxy_read_timeout 20s`. Nó có luôn là hard total deadline 20s cho mọi request không?
+**Question 15.** A proxy has `proxy_read_timeout 20s`. Is that always a hard 20s total deadline for every request?
 
-**Đáp án:** Không. Với NGINX, proxy_read_timeout thường đo khoảng giữa các lần đọc upstream. Cần total deadline riêng khi contract yêu cầu.
+**Answer:** No. In NGINX, `proxy_read_timeout` usually measures the gap between reads from upstream. Enforce a separate total deadline when required by contract.
 
-**Câu 16.** Tại sao một response `200 OK` có thể vẫn là lỗi truyền tải?
+**Question 16.** Why can a `200 OK` response still represent a transport failure?
 
-**Đáp án:** Status headers có thể đã tới, nhưng body có thể bị timeout/reset, thiếu byte hoặc JSON chưa parse được. Cần kiểm tra body completion.
+**Answer:** Status headers may have arrived while the body timed out/reset, lost bytes, or failed JSON parsing. Verify body completion.
 
-**Câu 17.** `traceparent` có tự buộc JDBC query timeout theo overall deadline không?
+**Question 17.** Does `traceparent` automatically force JDBC query timeouts to match the overall deadline?
 
-**Đáp án:** Không. Trace context dùng quan sát; phải chuyển và áp dụng deadline vào DB driver/statement/transaction policy riêng.
+**Answer:** No. Trace context is for observability; explicitly propagate and enforce deadlines in DB drivers, statements, and transaction policies.
 
-**Câu 18.** `grpc-timeout: 1500m` có thể dùng làm deadline chung cho mọi REST endpoint không?
+**Question 18.** Can `grpc-timeout: 1500m` serve as a universal deadline across all REST endpoints?
 
-**Đáp án:** Không. Đây là format của giao thức gRPC, với `m` là milliseconds; REST chỉ hiểu nếu có bridge/contract explicit.
+**Answer:** No. It is a gRPC protocol format where `m` means milliseconds; REST endpoints only honor it through an explicit bridge/contract.
 
-**Câu 19.** Request được enqueue 2 giây rồi handler mới chạy. Khi bắt đầu handler có nên dùng nguyên inbound budget 3 giây không?
+**Question 19.** A request sat in a queue for 2 seconds before the handler ran. At handler start, should it use the full inbound 3-second budget?
 
-**Đáp án:** Không. Queue time đã tiêu ngân sách, handler phải dùng remaining tính từ lúc request/operation bắt đầu.
+**Answer:** No. Queue time burned budget; the handler must use remaining time measured from request/operation arrival.
 
-**Câu 20.** User đóng trình duyệt trong khi `POST /payments` đang xử lý. Hệ thống có chắc rollback không?
+**Question 20.** User closes browser while `POST /payments` is processing. Is the system guaranteed to roll back?
 
-**Đáp án:** Không. Abort/timeout của caller không bảo đảm transaction/PSP rollback; cần idempotency key và reconciliation.
+**Answer:** No. Caller aborts/timeouts do not guarantee transaction/PSP rollback; idempotency keys and reconciliation are needed.
 
-**Câu 21.** `POST /report-jobs` được nhận thành `202 Accepted`, worker chạy 4 phút. Có nên buộc worker cũng hết hạn sau 3 giây vì HTTP submit timeout 3 giây?
+**Question 21.** `POST /report-jobs` is accepted with `202 Accepted`, and the worker runs for 4 minutes. Should the worker be forced to expire after 3 seconds because the HTTP submit timeout was 3 seconds?
 
-**Đáp án:** Không nếu contract là job bất đồng bộ độc lập. Worker dùng job execution deadline riêng; submit status và operation status phải tách biệt.
+**Answer:** Not if the contract defines an independent async job. The worker uses its own job execution deadline; submit status and operation status remain separate.
 
-**Câu 22.** Khi clock ở server B chạy nhanh hơn A một giây, chọn deadline lớn hơn hai giá trị header để tránh báo timeout sớm có an toàn không?
+**Question 22.** When server B's clock runs one second ahead of A's, is picking the larger of two deadline header values safe to avoid premature timeouts?
 
-**Đáp án:** Không. Chọn giá trị lớn hơn có thể vi phạm parent deadline. Cần precedence, skew policy, local caps và fail-safe.
+**Answer:** No. Picking the larger value can violate the parent deadline. Enforce precedence, skew policies, local caps, and fail-safes.
 
-**Câu 23.** Vì sao phải để response margin khi gọi downstream?
+**Question 23.** Why reserve a response margin when calling downstream?
 
-**Đáp án:** Vì sau khi child trả về, parent còn cần truyền response, encode/parse/validate hoặc tổng hợp kết quả. Dùng hết remaining cho child sẽ khiến overall operation trễ.
+**Answer:** Because once the child replies, the parent still needs time to transmit the response, encode/parse/validate, or aggregate results. Giving all remaining time to the child makes the overall operation overrun.
 
-**Câu 24.** Nếu một service nhận header deadline hợp lệ nhưng không đặt timeout cho network/DB và không kiểm tra lại trước queue work, propagation có tác dụng gì?
+**Question 24.** If a service receives a valid deadline header yet sets no timeouts on network/DB and skips checking before queued work, what good does propagation do?
 
-**Đáp án:** Hầu như chỉ làm metadata. Cần enforcement ở pha phù hợp và cleanup/recovery để deadline có hiệu lực.
+**Answer:** Practically pure metadata. Enforcement at relevant stages, cleanup, and recovery are required for deadlines to have teeth.
 
-**Câu 25.** Nếu gateway đã gửi `200` và 30% body rồi upstream hết deadline, có thể đổi status thành `504` trên cùng response không?
+**Question 25.** Once a gateway has sent `200` and 30% of the body before upstream expires, can it switch the status to `504` on the same response?
 
-**Đáp án:** Không. Status đã được gửi; downstream nhận body lỗi/truncated hoặc stream reset, cần báo incomplete.
+**Answer:** No. The status was already sent; downstream gets an incomplete/truncated body or stream reset and must flag incomplete.
 
-**Câu 26.** Một cache trả `304 Not Modified`. Có nghĩa caller có thể bỏ deadline cho tất cả bước còn lại không?
+**Question 26.** A cache returns `304 Not Modified`. Does that mean the caller can drop the deadline for all remaining steps?
 
-**Đáp án:** Không. 304 không có body mới nhưng client vẫn cần dùng cached representation hợp lệ và hoàn tất thao tác trong budget.
+**Answer:** No. `304` carries no new body, yet the client still must apply the valid cached representation and finish the operation within budget.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Timeout là khoảng chờ của một pha/lời gọi; deadline là mốc giới hạn của một thao tác tổng.** Nhiều timeout cục bộ bằng nhau không tạo nên một overall deadline.
-- **Một overall budget phải giảm theo thời gian** và được tái tính trước downstream call, sau queue wait và qua retries/redirects; không cấp lại từ đầu ở mỗi hop.
-- HTTP REST **không tự có deadline header universal**. `X-Operation-Remaining-Ms` trong bài là contract tự định nghĩa, cần thống nhất format, trust boundary, clamp, fallback và error mapping.
-- **Monotonic clock** đo elapsed trong một tiến trình; không gửi `System.nanoTime()` sang máy khác. **UTC absolute deadline** cần xét clock skew, còn **relative budget** cần trừ elapsed/in-flight overhead và margin.
-- **Gateway chốt deadline đáng tin**; không cho client bên ngoài tự cấp một giờ budget bằng header nội bộ.
-- **Deadline propagation + enforcement** phải đi cùng: HTTP timeout, DB query/cancellation, queue limits, retry budget, resource cleanup và observability.
-- **`408` khác `504`, local timeout khác HTTP status.** Hết deadline client không tự tạo HTTP response 504, và không chứng minh backend chưa commit.
-- **Fan-out/retry chỉ dùng remaining của parent**; với side effects phải xét idempotency, trạng thái `UNKNOWN` và đối soát.
-- **`202 Accepted` tách HTTP submit deadline với job execution deadline** nếu API có hợp đồng xử lý bất đồng bộ rõ ràng.
-- **Truy vết** cần lưu ingress budget, remaining trước mỗi hop, propagated budget, failure stage, response completion và business state; không chỉ đếm số 5xx.
+- **Timeout is a wait duration for one phase/call; deadline is the cutoff for an overall operation.** Multiple identical local timeouts do not add up to an overall deadline.
+- **One overall budget must strictly shrink over time** and be recomputed before downstream calls, after queue waits, and across retries/redirects; never reset it at each hop.
+- HTTP REST **has no universal built-in deadline header**. `X-Operation-Remaining-Ms` here is a custom contract requiring agreed format, trust boundaries, clamping, fallbacks, and error mapping.
+- **Monotonic clocks** measure elapsed time within one process; never send `System.nanoTime()` to other machines. **UTC absolute deadlines** must account for clock skew, while **relative budgets** must subtract elapsed/in-flight overhead and margins.
+- **The gateway establishes trusted deadlines**; never let external clients grant themselves one-hour budgets via internal headers.
+- **Deadline propagation + enforcement** go hand in hand: HTTP timeouts, DB queries/cancellation, queue bounds, retry budgets, resource cleanup, and observability.
+- **`408` differs from `504`, and local timeouts differ from HTTP statuses.** Client deadline expiry does not create an HTTP `504`, nor prove the backend failed to commit.
+- **Fan-out/retries only spend the parent's remaining budget**; side effects still require idempotency, `UNKNOWN` state, and reconciliation.
+- **`202 Accepted` decouples HTTP submit deadlines from job execution deadlines** when the API defines an explicit async contract.
+- **Traces** should record ingress budget, remaining before each hop, propagated budget, failure stage, response completion, and business state — not just count 5xx responses.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: HTTP methods, status 408/429/502/503/504, Retry-After, content negotiation](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9110 — HTTP Semantics: HTTP methods, statuses 408/429/502/503/504, Retry-After, content negotiation](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 9112 — HTTP/1.1 message framing, incomplete messages, connection management](https://www.rfc-editor.org/rfc/rfc9112.html)
-- [RFC 9113 — HTTP/2 stream semantics và RST_STREAM](https://www.rfc-editor.org/rfc/rfc9113.html)
+- [RFC 9113 — HTTP/2 stream semantics and RST_STREAM](https://www.rfc-editor.org/rfc/rfc9113.html)
 - [RFC 9114 — HTTP/3 stream semantics](https://www.rfc-editor.org/rfc/rfc9114.html)
 - [RFC 9111 — HTTP Caching, conditional requests, ETag](https://www.rfc-editor.org/rfc/rfc9111.html)
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
@@ -1676,5 +1675,5 @@ Một bài test chỉ kiểm tra “curl trả 504” chưa đủ: nếu 504 do 
 - [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API)
 - [MDN — AbortSignal.timeout()](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static)
 - [curl — manpage: --connect-timeout, --max-time, --write-out](https://curl.se/docs/manpage.html)
-- [NGINX — proxy_read_timeout và các timeout upstream](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
+- [NGINX — proxy_read_timeout and upstream timeouts](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
 - [OpenTelemetry — Distributed tracing](https://opentelemetry.io/docs/concepts/signals/traces/)

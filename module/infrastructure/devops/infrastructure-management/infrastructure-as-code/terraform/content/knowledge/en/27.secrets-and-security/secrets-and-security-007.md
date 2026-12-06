@@ -1,108 +1,108 @@
-# Kiểm soát truy cập state và các đầu ra giữa root module
+# Controlling State Access and Outputs Between Root Modules
 
-Terraform state là dữ liệu vận hành có giá trị cao: nó liên kết resource address với tài nguyên thật và lưu nhiều thuộc tính mà provider đọc được. Một số thuộc tính có thể chứa thông tin nhạy cảm. Vì vậy, quyền đọc state cũng cần được xem là quyền truy cập dữ liệu nhạy cảm, còn quyền ghi state có thể ảnh hưởng trực tiếp đến cách Terraform quản lý hạ tầng.
+Terraform state is high-value operational data: it binds resource addresses to real infrastructure and stores many attributes read by providers. Some attributes may contain sensitive information. Consequently, state read access must be treated as sensitive data access, while state write access can directly impact how Terraform manages infrastructure.
 
-Khi nhiều root module chia sẻ dữ liệu, `terraform_remote_state` là một cách thuận tiện để đọc root outputs từ state khác. Tuy nhiên, quyền backend cần thiết để đọc state có thể cho phép truy cập toàn bộ state snapshot, không chỉ các output mà consumer sử dụng. Thiết kế an toàn cần phân biệt state storage với public module contract, cấp quyền theo nguyên tắc tối thiểu và công bố các giá trị cần thiết qua một kênh có phạm vi truy cập phù hợp.
+When multiple root modules share data, `terraform_remote_state` is a convenient way to read root outputs from another state. However, the backend permissions required to read state can grant access to the entire state snapshot, not just the outputs a consumer uses. A secure design separates state storage from the public module contract, applies least-privilege permissions, and publishes needed values through an appropriately scoped channel.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao Terraform state cần được bảo vệ như dữ liệu nhạy cảm.
-- Phân biệt quyền đọc state, ghi state, locking và quyền thao tác cloud qua provider.
-- Thiết kế backend access theo root module, môi trường và nhóm sở hữu.
-- Hiểu giới hạn bảo mật của `sensitive` đối với state, outputs và plan files.
-- Giải thích `terraform_remote_state` cung cấp root outputs nhưng backend access có thể đọc toàn bộ state snapshot.
-- Thiết kế root outputs như contract nhỏ, ổn định và không chứa secret.
-- Chọn giữa remote state, data source, Parameter Store, secret manager, DNS hoặc service registry.
-- Tách quyền producer và consumer giữa các root module.
-- Thiết kế CI identity, plan/apply roles và audit trail phù hợp.
-- Quản lý thay đổi contract outputs mà không làm hỏng consumer.
+- Explain why Terraform state must be protected as sensitive data.
+- Distinguish state read, state write, locking, and cloud provider operation permissions.
+- Design backend access by root module, environment, and owning team.
+- Understand the security limits of `sensitive` for state, outputs, and plan files.
+- Explain that `terraform_remote_state` exposes root outputs while backend access may allow reading the entire state snapshot.
+- Design root outputs as small, stable, secret-free contracts.
+- Choose among remote state, data sources, Parameter Store, secret managers, DNS, or service registries.
+- Separate producer and consumer permissions between root modules.
+- Design appropriate CI identities, plan/apply roles, and audit trails.
+- Manage output contract changes without breaking consumers.
 
-## 2. Vì sao Terraform state cần được bảo vệ?
+## 2. Why Must Terraform State Be Protected?
 
-### 2.1. State không chỉ chứa resource IDs
+### 2.1. State Contains More Than Resource IDs
 
-State lưu binding giữa resource address và remote object, cùng các thuộc tính cần thiết để Terraform lập kế hoạch và quản lý tài nguyên. Tùy provider và resource, state có thể chứa:
+State stores bindings between resource addresses and remote objects, along with attributes Terraform needs to plan and manage resources. Depending on the provider and resource, state may contain:
 
-- Resource IDs, ARNs, endpoints, IP addresses và metadata.
-- Cấu hình network, IAM, database và storage.
-- Các thuộc tính do API trả về, kể cả thuộc tính không hiển thị trong HCL.
-- Giá trị từ input variables hoặc provider attributes có thể nhạy cảm.
-- Root outputs đã được công bố từ module.
+- Resource IDs, ARNs, endpoints, IP addresses, and metadata.
+- Network, IAM, database, and storage configurations.
+- Attributes returned by APIs, including attributes not visible in HCL.
+- Potentially sensitive values from input variables or provider attributes.
+- Published root outputs from the module.
 
-Không giả định state chỉ chứa các giá trị công khai. Một số resource có thể lưu password, token, connection string hoặc dữ liệu nhạy cảm khác trong state tùy schema provider và cách cấu hình.
+Never assume state holds only public values. Some resources can store passwords, tokens, connection strings, or other sensitive data in state depending on the provider schema and configuration.
 
-### 2.2. State có thể chứa secret dù variable được đánh dấu sensitive
+### 2.2. State Can Contain Secrets Even When Variables Are Marked `sensitive`
 
-`sensitive = true` giúp Terraform che giá trị trong nhiều đầu ra CLI và UI. Nó không mã hóa, loại bỏ hoặc ngăn Terraform lưu giá trị vào state và plan file.
+`sensitive = true` instructs Terraform to mask values in many CLI and UI outputs. It does not encrypt, strip, or prevent Terraform from storing the value in state and plan files.
 
-Ví dụ một database password được truyền qua sensitive variable vẫn có thể xuất hiện trong state của resource nếu provider lưu thuộc tính đó. Vì vậy, phải bảo vệ backend, backup, saved plan, log và các hệ thống có thể đọc state.
+For example, a database password passed via a sensitive variable can still appear in the resource's state if the provider persists that attribute. Therefore, you must protect the backend, backups, saved plans, logs, and systems capable of reading state.
 
-### 2.3. Đọc state cũng là một quyền nhạy cảm
+### 2.3. Reading State Is Also a Sensitive Permission
 
-Người có quyền đọc state có thể lấy được nhiều dữ liệu hơn những gì cần cho một thay đổi cụ thể. Nếu state chứa credentials, cấu hình nội bộ hoặc topology hạ tầng, quyền đọc có thể giúp người dùng thu thập thông tin để truy cập hệ thống.
+Anyone authorized to read state may obtain far more data than needed for a specific change. If state contains credentials, internal configurations, or infrastructure topology, read access can help an actor gather information to access systems.
 
-Quyền đọc state cần được giới hạn theo owner, root module và môi trường, tương tự cách giới hạn quyền truy cập secret store.
+State read permissions must be restricted by owner, root module, and environment, just like access to a secret store.
 
-### 2.4. Ghi state là quyền có tác động lớn
+### 2.4. Writing State Is a High-Impact Permission
 
-Người có quyền ghi state có thể thay đổi binding, metadata hoặc các giá trị Terraform dùng để đối chiếu hạ tầng. Một thao tác state sai có thể khiến Terraform đề xuất tạo mới, bỏ quản lý hoặc thay thế tài nguyên thật.
+Anyone authorized to write state can alter bindings, metadata, or values Terraform uses to reconcile infrastructure. An improper state operation can cause Terraform to propose creating new resources, abandoning management, or replacing live resources.
 
-Quyền ghi backend nên chỉ cấp cho pipeline hoặc operator chịu trách nhiệm apply và state migration. Không cấp quyền ghi state rộng cho mọi contributor chỉ vì họ cần xem plan.
+Backend write permissions should be granted only to pipelines or operators responsible for apply and state migrations. Do not grant broad state write access to every contributor merely because they need to view plans.
 
-## 3. Phân biệt các lớp quyền
+## 3. Distinguishing Permission Layers
 
-Terraform thường tương tác với backend và provider qua hai luồng xác thực độc lập. Ngoài ra còn có quyền ở CI và quyền đọc artifact.
+Terraform typically interacts with the backend and providers via two independent authentication flows, alongside CI and artifact access permissions.
 
-| Lớp quyền | Cho phép | Cần kiểm soát |
+| Permission Layer | Grants | What to Control |
 |---|---|---|
-| Backend read | Đọc state và metadata theo backend | Nội dung state có thể chứa dữ liệu nhạy cảm |
-| Backend write | Ghi state snapshot và metadata | Có thể thay đổi binding Terraform quản lý |
-| Backend lock | Tạo, kiểm tra và giải phóng lock nếu backend hỗ trợ | Tránh thao tác ghi đồng thời |
-| Provider read | Đọc resource và data source từ cloud API | Có thể tiết lộ topology và metadata |
-| Provider write | Tạo, cập nhật hoặc xóa tài nguyên | Có tác động trực tiếp đến hạ tầng |
-| CI artifact access | Tải plan, logs hoặc test outputs | Artifact có thể chứa secret hoặc state data |
+| Backend read | Read state and metadata per backend | State contents may include sensitive data |
+| Backend write | Write state snapshots and metadata | Can alter Terraform-managed bindings |
+| Backend lock | Create, check, and release locks if supported by backend | Prevent concurrent write operations |
+| Provider read | Read resources and data sources from cloud APIs | Can reveal topology and metadata |
+| Provider write | Create, update, or delete resources | Directly affects live infrastructure |
+| CI artifact access | Download plans, logs, or test outputs | Artifacts may contain secrets or state data |
 
-### 3.1. Backend credentials khác provider credentials
+### 3.1. Backend Credentials Differ from Provider Credentials
 
-Backend credentials cho phép Terraform truy cập nơi lưu state. Provider credentials cho phép Terraform gọi API của nền tảng để quản lý resource.
+Backend credentials allow Terraform to access where state is stored. Provider credentials allow Terraform to call platform APIs to manage resources.
 
-Ví dụ, S3 backend có thể dùng một identity để đọc/ghi object state, trong khi AWS provider dùng một role khác để tạo EC2 hoặc VPC. Cùng một tiến trình Terraform có thể cần cả hai loại quyền; chúng không tự động giống nhau.
+For example, an S3 backend might use one identity to read/write state objects, while the AWS provider uses a different role to create EC2 or VPC resources. The same Terraform process may require both sets of permissions; they are not automatically identical.
 
-Không đưa access key, secret key, token hoặc password trực tiếp vào backend block hay provider block được commit. Dùng workload identity, role assumption, environment được bảo vệ hoặc cơ chế xác thực ngắn hạn của nền tảng.
+Never place access keys, secret keys, tokens, or passwords directly in committed backend or provider blocks. Use workload identity, role assumption, protected environments, or the platform's short-lived authentication mechanisms.
 
-### 3.2. Plan role và apply role
+### 3.2. Plan Role and Apply Role
 
-Job chỉ tạo plan thường cần đọc state, truy vấn provider và có thể cần quyền thao tác backend lock. Nó không nhất thiết cần quyền tạo hoặc xóa cloud resource.
+A plan-only job generally needs to read state, query providers, and possibly perform backend lock operations. It does not necessarily need permission to create or delete cloud resources.
 
-Job apply cần quyền backend để đọc/ghi state và quyền provider để thực hiện các hành động trong plan. Cấp các quyền này cho protected deployment environment hoặc identity riêng.
+An apply job needs backend permissions to read/write state and provider permissions to execute actions in the plan. Grant these rights to a protected deployment environment or dedicated identity.
 
-Chi tiết permission phụ thuộc backend. Ví dụ backend có thể cần quyền ghi object lock metadata dù job không ghi state snapshot. Đọc tài liệu backend để cấp đúng quyền, không suy luận chỉ từ tên lệnh.
+Exact permission details depend on the backend. For example, a backend may require write permission for lock object metadata even when a job does not write a state snapshot. Read the backend documentation to grant accurate permissions rather than inferring them solely from command names.
 
-### 3.3. Workspace không tự tạo security boundary
+### 3.3. Workspaces Do Not Automatically Create a Security Boundary
 
-Terraform CLI workspace tách state instance trong cùng root module, nhưng các workspace dùng chung cấu hình HCL và provider configuration. Chọn workspace `prod` không tự cấp identity production, cũng không giới hạn quyền đọc state ở workspace đó.
+Terraform CLI workspaces separate state instances within the same root module, yet workspaces share the same HCL and provider configuration. Selecting a `prod` workspace neither grants a production identity automatically nor restricts who can read state in that workspace.
 
-Nếu cần cách ly quyền truy cập mạnh, tách backend key/storage boundary, root module hoặc workspace quản trị có RBAC của dịch vụ từ xa. Sau đó áp dụng IAM/backend policy để thực thi ranh giới.
+When strong access isolation is needed, separate backend keys/storage boundaries, root modules, or managed workspaces with remote service RBAC. Then enforce those boundaries with IAM/backend policies.
 
-## 4. Bảo vệ backend state
+## 4. Protecting Backend State
 
-### 4.1. Dùng remote backend được quản trị
+### 4.1. Use a Managed Remote Backend
 
-Với nhóm làm việc, dùng backend remote có cơ chế xác thực, locking và backup/versioning phù hợp thay vì chia sẻ local `terraform.tfstate` qua Git hoặc chat.
+For teams, use a remote backend with authentication, locking, and appropriate backup/versioning instead of sharing local `terraform.tfstate` via Git or chat.
 
-Backend remote giúp tập trung quyền truy cập và lịch sử state. Tuy nhiên, chỉ chuyển state lên remote không tự làm nó an toàn; cần cấu hình encryption, IAM, locking, logging và recovery.
+A remote backend centralizes access control and state history. However, simply moving state to a remote backend does not make it secure on its own; configure encryption, IAM, locking, logging, and recovery.
 
-### 4.2. Mã hóa khi lưu và khi truyền
+### 4.2. Encrypt at Rest and in Transit
 
-Backend nên mã hóa state khi lưu trữ và sử dụng kết nối TLS khi truyền. Với object storage, cấu hình encryption at rest và policy yêu cầu HTTPS/TLS theo khả năng dịch vụ.
+Backends should encrypt state at rest and use TLS connections in transit. For object storage, configure encryption at rest and policies requiring HTTPS/TLS per service capabilities.
 
-Nếu dùng customer-managed encryption key, giới hạn quyền sử dụng key cho identity thực sự cần đọc/ghi state. Quyền đọc object và quyền giải mã có thể là hai lớp policy riêng.
+If using customer-managed encryption keys, restrict key usage permissions to identities that genuinely need to read/write state. Object read permissions and decryption permissions can be two distinct policy layers.
 
-### 4.3. Giới hạn quyền theo state key
+### 4.3. Restrict Permissions by State Key
 
-Nếu backend lưu nhiều root module trong cùng bucket/container, đặt key prefix hoặc storage boundary theo domain và môi trường:
+If a backend stores multiple root modules in one bucket/container, organize key prefixes or storage boundaries by domain and environment:
 
 ```text
 terraform-state/
@@ -112,37 +112,37 @@ terraform-state/
   applications/orders/prod/terraform.tfstate
 ```
 
-Backend policy nên giới hạn identity của team orders chỉ đọc/ghi state mà team đó sở hữu. Network team có thể công bố một số output cho consumer mà không cấp quyền ghi state network.
+Backend policies should restrict the orders team's identity to reading/writing only the state owned by that team. The network team can publish selected outputs for consumers without granting write access to the network state.
 
-### 4.4. Bật versioning và backup
+### 4.4. Enable Versioning and Backups
 
-Backend nên có lịch sử phiên bản hoặc cơ chế backup state được kiểm soát. Backup giúp khôi phục sau thao tác state sai, nhưng bản backup cũng chứa dữ liệu nhạy cảm và cần quyền truy cập, encryption, retention tương ứng.
+Backends should provide version history or controlled state backups. Backups support recovery after erroneous state operations, yet backups also contain sensitive data and require matching access controls, encryption, and retention.
 
-Không lưu state backup trong repository, thư mục chia sẻ công khai hoặc artifact không giới hạn người tải. Ghi rõ ai được phép restore và quy trình xác minh backend/workspace trước khi phục hồi.
+Never store state backups in repositories, public shared folders, or unrestricted artifacts. Document who is authorized to restore and the procedure for verifying the backend/workspace before restoring.
 
-### 4.5. Dùng state locking
+### 4.5. Use State Locking
 
-Locking giúp ngăn nhiều tiến trình cùng ghi một state khi backend hỗ trợ. Giữ locking mặc định trong plan/apply và state operations.
+Locking helps prevent multiple processes from writing to the same state concurrently when supported by the backend. Keep locking enabled by default during plan/apply and state operations.
 
-Không tắt lock để xử lý nhanh một lỗi lock. Xác định tiến trình đang giữ lock, kiểm tra session còn hoạt động hay không và chỉ force-unlock theo quy trình khi chắc chắn lock bị bỏ lại.
+Do not disable locking as a quick fix for a lock error. Identify the process holding the lock, check whether the session is still active, and force-unlock via runbook only when certain the lock is stale.
 
-Lock chỉ bảo vệ state tương ứng; nó không khóa các state khác hoặc các thao tác cloud thực hiện ngoài Terraform.
+A lock protects only its corresponding state; it does not lock other states or cloud operations performed outside Terraform.
 
-### 4.6. Audit access
+### 4.6. Audit Access
 
-Bật audit log hoặc access log phù hợp để truy vết:
+Enable appropriate audit or access logs to trace:
 
-- Identity nào đọc hoặc ghi state.
-- Thời điểm truy cập và backend key được truy cập.
-- Thao tác lock/unlock hoặc state migration.
-- Ai tải plan artifact hoặc backup nếu hệ thống hỗ trợ theo dõi.
-- Thay đổi IAM/backend policy liên quan.
+- Which identity read or wrote state.
+- Access timestamps and accessed backend keys.
+- Lock/unlock or state migration operations.
+- Who downloaded plan artifacts or backups if tracking is supported.
+- Changes to related IAM/backend policies.
 
-Log cần tránh ghi secret hoặc toàn bộ nội dung state. Lưu audit evidence theo retention và quyền truy cập của tổ chức.
+Logs should avoid recording secrets or full state contents. Retain audit evidence per organizational retention and access rules.
 
-## 5. Ví dụ backend có cấu hình bảo vệ
+## 5. Example of a Protected Backend Configuration
 
-Ví dụ S3 backend minh họa bucket, key, region, encryption và locking:
+S3 backend example illustrating bucket, key, region, encryption, and locking:
 
 ```hcl
 terraform {
@@ -156,15 +156,15 @@ terraform {
 }
 ```
 
-Ví dụ yêu cầu phiên bản Terraform và backend hỗ trợ `use_lockfile` phù hợp. Xác nhận phiên bản CLI được pin và cấu hình bucket versioning, encryption key, public access block, TLS policy và IAM riêng trong nền tảng.
+This example requires Terraform and backend versions supporting `use_lockfile`. Verify the pinned CLI version and separately configure bucket versioning, encryption keys, public access blocks, TLS policies, and IAM in the platform.
 
-Không thêm access key hoặc secret vào backend block. Cơ chế xác thực cần được cung cấp từ environment/role hoặc phương thức được backend hỗ trợ.
+Do not add access keys or secrets to the backend block. Authentication must come from the environment/role or a backend-supported method.
 
-## 6. Root outputs là contract công khai giữa các root module
+## 6. Root Outputs as Public Contracts Between Root Modules
 
-### 6.1. Output ở module con và root module
+### 6.1. Child Module Outputs vs. Root Module Outputs
 
-Output của child module chỉ có thể được dùng trực tiếp bởi module gọi nó thông qua biểu thức `module.<name>.<output>`. Muốn công bố giá trị ra khỏi root module qua state, root module phải khai báo output riêng.
+A child module's output can only be used directly by its calling module via `module.<name>.<output>`. To expose values outside a root module via state, the root module must declare its own output.
 
 ```hcl
 module "network" {
@@ -172,32 +172,32 @@ module "network" {
 }
 
 output "vpc_id" {
-  description = "ID VPC dùng chung cho các ứng dụng"
+  description = "Shared VPC ID for applications"
   value       = module.network.vpc_id
 }
 ```
 
-Root output trở thành một phần state snapshot và có thể được đọc bởi consumer qua remote state hoặc một cơ chế công bố khác.
+Root outputs become part of the state snapshot and can be read by consumers via remote state or another publication mechanism.
 
-### 6.2. Chỉ công bố giá trị consumer cần
+### 6.2. Publish Only Values Consumers Need
 
-Output contract nên nhỏ, có tên rõ ràng và ổn định. Ví dụ:
+An output contract should be small, clearly named, and stable. Examples:
 
-- VPC ID hoặc subnet IDs.
-- Internal DNS name hoặc service endpoint.
-- ARN/ID của role mà consumer được phép assume.
-- ID hoặc path của secret trong secret manager.
-- Kết quả cấu hình không nhạy cảm mà consumer cần để kết nối.
+- VPC ID or subnet IDs.
+- Internal DNS names or service endpoints.
+- ARNs/IDs of roles consumers are permitted to assume.
+- Secret IDs or paths in a secret manager.
+- Non-sensitive configuration results consumers need to connect.
 
-Tránh output toàn bộ resource object hoặc toàn bộ cấu hình provider. Consumer chỉ nên nhận các thuộc tính cần thiết để tích hợp.
+Avoid outputting entire resource objects or full provider configurations. Consumers should receive only the attributes needed for integration.
 
-### 6.3. Không công bố secret value
+### 6.3. Never Publish Secret Values
 
-Không đưa password, private key, API token, database connection secret hoặc credential vào root output để consumer lấy qua remote state.
+Do not place passwords, private keys, API tokens, database connection secrets, or credentials into root outputs for consumers to read via remote state.
 
-Nếu consumer cần secret, công bố secret reference như ARN, resource ID hoặc path. Consumer dùng identity riêng để đọc secret value từ secret manager theo quyền tối thiểu.
+If a consumer needs a secret, publish a secret reference such as an ARN, resource ID, or path. The consumer uses its own identity to read the secret value from the secret manager under least privilege.
 
-### 6.4. Output sensitive không làm state an toàn hơn
+### 6.4. Sensitive Outputs Do Not Make State Safer
 
 ```hcl
 output "database_password" {
@@ -206,15 +206,15 @@ output "database_password" {
 }
 ```
 
-`sensitive = true` giúp che giá trị trong một số CLI/UI output. Giá trị vẫn được lưu trong state snapshot và có thể được đọc bởi principal có quyền truy cập state. Không dùng sensitive output làm kênh chia sẻ secret giữa root module.
+`sensitive = true` masks the value in certain CLI/UI outputs. The value is still stored in the state snapshot and can be read by any principal with access to state. Never use sensitive outputs as a secret-sharing channel between root modules.
 
-### 6.5. Thiết kế output có schema và version
+### 6.5. Designing Outputs with Schemas and Versioning
 
-Khi nhiều consumer phụ thuộc output, có thể nhóm các giá trị liên quan thành một object có schema rõ ràng:
+When many consumers depend on outputs, related values can be grouped into an object with a clear schema:
 
 ```hcl
 output "network_contract" {
-  description = "Các định danh mạng được công bố cho consumer"
+  description = "Network identifiers published for consumers"
   value = {
     schema_version     = 1
     vpc_id             = module.network.vpc_id
@@ -223,15 +223,15 @@ output "network_contract" {
 }
 ```
 
-`schema_version` là quy ước của contract do nhóm thiết kế. Khi đổi tên key hoặc semantics, cần thông báo và có migration path cho consumer.
+`schema_version` is a team-designed contract convention. When renaming keys or changing semantics, announce changes and provide a migration path for consumers.
 
-Không đưa secret value vào object này. Nếu một trường không cần cho mọi consumer, cân nhắc output riêng hoặc một kênh publication khác.
+Never put secret values inside this object. If a field is not needed by every consumer, consider a separate output or a different publication channel.
 
-## 7. Dùng terraform_remote_state và hiểu rủi ro
+## 7. Using `terraform_remote_state` and Understanding Its Risks
 
-### 7.1. Cách remote_state hoạt động
+### 7.1. How `remote_state` Works
 
-`terraform_remote_state` là data source cho phép một root module đọc root outputs từ state của root module khác.
+`terraform_remote_state` is a data source that allows one root module to read root outputs from another root module's state.
 
 ```hcl
 data "terraform_remote_state" "network" {
@@ -250,44 +250,44 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Consumer chỉ tham chiếu root output `network_contract.vpc_id`. Backend được data source cấu hình để đọc state của producer.
+The consumer references only the root output `network_contract.vpc_id`. The backend is configured by the data source to read the producer's state.
 
-### 7.2. Output interface hẹp không đồng nghĩa backend permission hẹp
+### 7.2. A Narrow Output Interface Does Not Mean Narrow Backend Permissions
 
-Data source cung cấp root outputs cho biểu thức Terraform, nhưng để lấy các output đó, consumer cần truy cập state snapshot ở backend. Quyền đọc object state có thể cho phép đọc toàn bộ nội dung state, bao gồm thuộc tính không được công bố trong outputs.
+The data source exposes root outputs to Terraform expressions, but to fetch those outputs, the consumer must access the state snapshot in the backend. Read permission on the state object can allow reading the entire state contents, including attributes not published in outputs.
 
-Do đó, không cấp quyền đọc state chỉ vì consumer cần một VPC ID nếu state đó còn chứa nhiều dữ liệu nhạy cảm không liên quan.
+Therefore, never grant state read access just because a consumer needs a VPC ID if that state also contains unrelated sensitive data.
 
-### 7.3. Consumer state có thể lưu giá trị đã đọc
+### 7.3. Consumer State Can Persist Read Values
 
-Giá trị data source được dùng trong cấu hình consumer có thể được ghi vào state của consumer theo cách Terraform quản lý data source. Vì vậy, output được đọc từ producer có thể tiếp tục xuất hiện trong state consumer.
+Data source values used in a consumer configuration can be written into the consumer's state per how Terraform manages data sources. Thus, an output read from a producer can persist inside the consumer's state.
 
-Không truyền secret qua remote state với giả định nó chỉ tồn tại trong một lần đọc. Bảo vệ cả producer state, consumer state và các plan/artifact liên quan.
+Do not pass secrets through remote state assuming they exist only during a single read. Protect producer state, consumer state, and related plans/artifacts.
 
-### 7.4. Remote state không tạo dependency deployment tự động
+### 7.4. Remote State Does Not Create Automatic Deployment Dependencies
 
-Terraform không tạo một transaction hay dependency graph xuyên hai root module độc lập. Consumer đọc output hiện có; nó không tự apply producer trước khi chạy.
+Terraform does not build a transaction or dependency graph across two independent root modules. The consumer reads existing outputs; it does not automatically apply the producer first.
 
-Pipeline cần xác định thứ tự triển khai và cách xử lý khi contract thay đổi. State lock ở producer không khóa state consumer.
+Pipelines must define deployment order and handle contract changes. A state lock on the producer does not lock consumer state.
 
-### 7.5. Khi nào remote_state phù hợp?
+### 7.5. When Is `remote_state` Appropriate?
 
-Có thể phù hợp khi:
+It can be suitable when:
 
-- Consumer cần một số output không nhạy cảm.
-- Producer state được bảo vệ và consumer được phép đọc state snapshot.
-- Số lượng consumer nhỏ hoặc quyền truy cập đã được quản lý rõ.
-- Contract output ổn định và có quy trình versioning.
+- Consumers need a small set of non-sensitive outputs.
+- Producer state is protected and consumers are permitted to read the state snapshot.
+- The number of consumers is small or access permissions are clearly governed.
+- The output contract is stable and follows a versioning process.
 
-Nếu consumer chỉ cần một vài giá trị và không nên có quyền đọc toàn state, dùng kênh publication có phạm vi quyền hẹp hơn.
+If consumers need only a few values and should not have read access to the entire state, use a publication channel with narrower permission scope.
 
-## 8. Các cách công bố dữ liệu thay cho remote_state
+## 8. Alternatives to `remote_state` for Publishing Data
 
-### 8.1. Parameter Store hoặc configuration registry
+### 8.1. Parameter Store or Configuration Registry
 
-Producer có thể công bố metadata không nhạy cảm như VPC ID, subnet IDs hoặc endpoint nội bộ vào Parameter Store/configuration registry. Consumer chỉ cần quyền đọc đúng path.
+The producer can publish non-sensitive metadata such as VPC IDs, subnet IDs, or internal endpoints to Parameter Store/a configuration registry. Consumers need read access only to that exact path.
 
-Ví dụ AWS SSM Parameter Store:
+AWS SSM Parameter Store example:
 
 ```hcl
 resource "aws_ssm_parameter" "network_contract_vpc_id" {
@@ -297,7 +297,7 @@ resource "aws_ssm_parameter" "network_contract_vpc_id" {
 }
 ```
 
-Consumer đọc giá trị:
+Consumer reading the value:
 
 ```hcl
 data "aws_ssm_parameter" "network_vpc_id" {
@@ -310,217 +310,217 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Consumer có thể được cấp quyền đọc đúng parameter path mà không cần quyền đọc producer state. Giá trị công bố cần có owner, naming convention và quy trình cập nhật.
+Consumers can be granted read access to the exact parameter path without permission to read producer state. Published values require an owner, naming convention, and update process.
 
-### 8.2. Secret Manager hoặc Vault cho secret
+### 8.2. Secret Manager or Vault for Secrets
 
-Secret value nên nằm trong secret manager hoặc hệ thống quản lý secret chuyên dụng. Producer có thể công bố secret ARN, name hoặc path; consumer lấy giá trị bằng identity được cấp quyền.
+Secret values belong in a secret manager or dedicated secrets management system. The producer can publish the secret ARN, name, or path; the consumer retrieves the value using an authorized identity.
 
-Không xuất secret value qua Terraform root outputs, remote state, tfvars đã commit hoặc plan artifact. Secret manager vẫn cần policy, rotation, audit và quyền tối thiểu.
+Never export secret values through Terraform root outputs, remote state, committed tfvars, or plan artifacts. Secret managers still require policies, rotation, auditing, and least privilege.
 
-### 8.3. DNS và service discovery
+### 8.3. DNS and Service Discovery
 
-Với endpoint dịch vụ, DNS hoặc service registry có thể phù hợp hơn remote state. Consumer tra cứu tên dịch vụ ổn định thay vì đọc state của producer.
+For service endpoints, DNS or a service registry can be a better fit than remote state. Consumers resolve a stable service name instead of reading producer state.
 
-Ví dụ, ứng dụng dùng `orders.internal.example` thay vì lấy IP instance hoặc load balancer từ state. Điều này giảm coupling với resource address và cho phép producer thay hạ tầng phía sau mà không đổi contract consumer.
+For example, applications use `orders.internal.example` rather than reading instance or load balancer IPs from state. This reduces coupling to resource addresses and lets the producer replace underlying infrastructure without breaking the consumer contract.
 
-### 8.4. Pipeline variables hoặc artifact contract
+### 8.4. Pipeline Variables or Artifact Contracts
 
-CI có thể lấy output đã được kiểm duyệt từ producer rồi truyền các giá trị không nhạy cảm cho consumer dưới dạng pipeline variables hoặc artifact có kiểm soát.
+CI can extract vetted outputs from a producer and pass non-sensitive values to consumers as pipeline variables or controlled artifacts.
 
-Artifact phải có provenance, commit/version, quyền truy cập và thời hạn lưu. Không đưa state JSON hoặc secret value vào artifact chỉ để chia sẻ một ID.
+Artifacts must carry provenance, commit/version, access controls, and retention limits. Never put state JSON or secret values into an artifact just to share an ID.
 
-### 8.5. Chọn kênh theo loại dữ liệu
+### 8.5. Choosing a Channel by Data Type
 
-| Dữ liệu | Kênh thường phù hợp |
+| Data | Typically Suitable Channel |
 |---|---|
-| VPC ID, subnet IDs, account metadata | Parameter Store/config registry hoặc remote_state khi quyền phù hợp |
-| Service endpoint | DNS/service discovery hoặc registry |
-| Secret value | Secret Manager/Vault và identity runtime |
-| Secret reference | Output/registry có kiểm soát quyền |
-| Contract phức tạp, version hóa | API/config registry hoặc artifact contract có version |
+| VPC ID, subnet IDs, account metadata | Parameter Store/config registry, or `remote_state` when permissions align |
+| Service endpoint | DNS/service discovery or registry |
+| Secret value | Secret Manager/Vault and runtime identity |
+| Secret reference | Access-controlled output/registry |
+| Complex, versioned contract | API/config registry or versioned artifact contract |
 
-## 9. Phân quyền producer và consumer
+## 9. Separating Producer and Consumer Permissions
 
-### 9.1. Producer sở hữu state
+### 9.1. Producer Owns State
 
-Producer root module là chủ sở hữu các resource và state tương ứng. Nhóm producer chịu trách nhiệm:
+The producer root module owns its resources and corresponding state. The producer team is responsible for:
 
-- Cấp quyền backend read/write cho operator/pipeline của mình.
-- Review và apply thay đổi state.
-- Công bố outputs hoặc metadata được phép chia sẻ.
-- Duy trì contract version và thông báo breaking changes.
-- Quản lý backup, locking và khôi phục.
+- Granting backend read/write permissions to its own operators/pipelines.
+- Reviewing and applying state changes.
+- Publishing outputs or shareable metadata.
+- Maintaining contract versions and announcing breaking changes.
+- Managing backups, locking, and recovery.
 
-Consumer không nên có quyền ghi producer state hoặc thay đổi resource mà producer sở hữu.
+Consumers should never hold write permissions to producer state or modify producer-owned resources.
 
-### 9.2. Consumer chỉ nhận thông tin cần thiết
+### 9.2. Consumers Receive Only Required Information
 
-Consumer cần các giá trị cụ thể để cấu hình resource của mình. Ưu tiên truyền qua input variables từ pipeline hoặc đọc từ publication channel.
+Consumers need specific values to configure their resources. Prefer passing them via input variables from pipelines or reading from a publication channel.
 
-Nếu dùng remote_state, cấp read access có chủ đích và hiểu rằng quyền đó có thể tiết lộ toàn bộ state snapshot. Không cấp write access producer state cho consumer.
+If using `remote_state`, grant read access intentionally and recognize that permission may expose the entire state snapshot. Never grant producer state write access to consumers.
 
-### 9.3. Quyền đọc và ghi khác nhau
+### 9.3. Read and Write Permissions Differ
 
-Ví dụ ma trận quyền:
+Example permission matrix:
 
-| Identity | Producer state | Consumer state | Cloud producer resources | Cloud consumer resources |
+| Identity | Producer State | Consumer State | Cloud Producer Resources | Cloud Consumer Resources |
 |---|---|---|---|---|
-| Network plan job | Read + lock permissions | Không cần | Read-only nếu cần refresh | Không cần |
-| Network apply job | Read/write + lock | Không cần | Quyền thay đổi network | Không cần |
-| Application plan job dùng Parameter Store | Không cần | Read + lock permissions | Read metadata path cần thiết | Read-only nếu cần refresh |
-| Application apply job | Không cần | Read/write + lock | Read metadata path cần thiết | Quyền thay đổi application |
-| Security auditor | Read-only có phê duyệt hoặc audit API | Read-only theo scope | Read-only theo nhiệm vụ | Read-only theo nhiệm vụ |
+| Network plan job | Read + lock permissions | Not needed | Read-only if refresh needed | Not needed |
+| Network apply job | Read/write + lock | Not needed | Network modification rights | Not needed |
+| Application plan job using Parameter Store | Not needed | Read + lock permissions | Read required metadata paths | Read-only if refresh needed |
+| Application apply job | Not needed | Read/write + lock | Read required metadata paths | Application modification rights |
+| Security auditor | Approved read-only or audit API | Scoped read-only | Task-scoped read-only | Task-scoped read-only |
 
-Ma trận thực tế phải theo backend, cloud IAM và workflow. Một job plan có thể cần quyền ghi lock metadata dù không được phép ghi resource hoặc state snapshot.
+Actual matrices must follow the backend, cloud IAM, and workflow. A plan job may require write permission for lock metadata even when barred from modifying resources or state snapshots.
 
-### 9.4. Tách quyền theo môi trường
+### 9.4. Separating Permissions by Environment
 
-Production nên có backend path, identity và approval khác biệt với dev khi yêu cầu bảo mật/lifecycle khác nhau. Không dùng một credential toàn quyền cho mọi môi trường.
+Production should have distinct backend paths, identities, and approvals from dev when security/lifecycle requirements differ. Never use one full-privilege credential across all environments.
 
-CLI workspace chỉ tách state; backend policy hoặc dịch vụ remote phải thực thi quyền truy cập. Với yêu cầu cách ly mạnh, dùng root module/backend boundary riêng.
+CLI workspaces only separate state; backend policies or remote services must enforce access control. For strong isolation, use separate root modules/backend boundaries.
 
-## 10. CI/CD an toàn cho state và outputs
+## 10. Secure CI/CD for State and Outputs
 
-### 10.1. Pull request plan
+### 10.1. Pull Request Plan
 
-Plan job nên:
+A plan job should:
 
-1. Dùng identity ngắn hạn hoặc workload identity.
-2. Có quyền đọc đúng state và quyền lock cần thiết.
-3. Có provider read permissions cần cho refresh/plan.
-4. Không có quyền cloud write nếu job chỉ lập kế hoạch.
-5. Lưu plan artifact trong kho giới hạn quyền tải.
-6. Hiển thị summary đã lọc, không in secret hoặc state.
+1. Use short-lived or workload identities.
+2. Have read permission for the exact state and required lock permissions.
+3. Have provider read permissions needed for refresh/plan.
+4. Have no cloud write permissions if the job only computes plans.
+5. Save plan artifacts in a download-restricted store.
+6. Display a filtered summary without printing secrets or state.
 
-### 10.2. Protected apply
+### 10.2. Protected Apply
 
-Apply job nên:
+An apply job should:
 
-- Chạy từ commit đã review.
-- Dùng protected environment và approval theo rủi ro.
-- Dùng identity riêng với quyền backend/provider cần thiết.
-- Áp dụng plan artifact đúng commit nếu quy trình sử dụng saved plan.
-- Ghi audit trail người phê duyệt, identity, backend/workspace và kết quả.
-- Hạn chế quyền ghi state cho pipeline chịu trách nhiệm.
+- Run from a reviewed commit.
+- Use a protected environment and risk-appropriate approvals.
+- Use a dedicated identity with required backend/provider permissions.
+- Apply the plan artifact matching the commit if the workflow uses saved plans.
+- Record an audit trail of approver, identity, backend/workspace, and result.
+- Restrict state write permissions to the responsible pipeline.
 
-### 10.3. Bảo vệ plan files
+### 10.3. Protecting Plan Files
 
-Saved plan có thể chứa giá trị nhạy cảm, kể cả khi CLI che một số output. Plan JSON có thể hiển thị nhiều dữ liệu hơn dạng text.
+Saved plans can contain sensitive values even when the CLI masks certain outputs. Plan JSON can reveal even more data than text format.
 
-Không commit `.tfplan`, plan JSON hoặc state file vào Git. Hạn chế artifact download, mã hóa nơi lưu, đặt retention ngắn và xóa artifact theo policy.
+Never commit `.tfplan`, plan JSON, or state files to Git. Restrict artifact downloads, encrypt storage, set short retention, and expire artifacts per policy.
 
-### 10.4. Không dùng output để truyền secret qua job
+### 10.4. Never Use Outputs to Pass Secrets Across Jobs
 
-Không chạy `terraform output -json` rồi chuyển toàn bộ output vào log hoặc artifact công khai. Output JSON có thể bao gồm giá trị sensitive ở dạng rõ cho tiến trình có quyền truy cập.
+Do not run `terraform output -json` and pipe all outputs into public logs or artifacts. Output JSON can include sensitive values in plaintext for any process with access.
 
-Nếu job cần secret, lấy secret trực tiếp từ secret manager bằng identity của job. Truyền secret qua secure environment/secret channel, không qua Terraform outputs.
+If a job needs a secret, fetch the secret directly from the secret manager using the job's identity. Pass secrets via secure environment/secret channels, not Terraform outputs.
 
-### 10.5. Audit cross-root dependency
+### 10.5. Auditing Cross-Root Dependencies
 
-Khi consumer phụ thuộc producer, CI nên ghi nhận:
+When a consumer depends on a producer, CI should record:
 
-- Producer root module và contract version/commit.
-- Output hoặc parameter path được tiêu thụ.
-- Consumer root module và commit.
-- Identity đã đọc contract.
-- Thứ tự triển khai và trạng thái approval.
+- Producer root module and contract version/commit.
+- Consumed output or parameter path.
+- Consumer root module and commit.
+- Identity that read the contract.
+- Deployment order and approval status.
 
-Điều này giúp truy vết khi producer thay đổi subnet, endpoint hoặc role và consumer bị ảnh hưởng.
+This establishes traceability when a producer changes a subnet, endpoint, or role and consumers are affected.
 
-## 11. Version hóa outputs giữa root module
+## 11. Versioning Outputs Between Root Modules
 
-### 11.1. Output là public interface
+### 11.1. Outputs Are a Public Interface
 
-Khi một root module công bố output cho nhiều consumer, output name, type và semantics trở thành contract. Đổi tên key, đổi map sang list hoặc thay ý nghĩa giá trị có thể phá vỡ consumer.
+When a root module publishes outputs to multiple consumers, output names, types, and semantics form a contract. Renaming keys, changing a map to a list, or changing value semantics can break consumers.
 
-### 11.2. Thêm output theo hướng tương thích
+### 11.2. Adding Outputs in a Compatible Way
 
-Thêm output mới thường ít phá vỡ hơn xóa/đổi output hiện có. Tuy nhiên, cần review xem output có làm lộ dữ liệu nhạy cảm hoặc mở rộng quyền truy cập không.
+Adding a new output is usually less breaking than removing or altering an existing one. Still, review whether the new output exposes sensitive data or expands access scope.
 
-### 11.3. Deprecate trước khi xóa
+### 11.3. Deprecate Before Removing
 
-Khi muốn loại bỏ output cũ:
+When removing an old output:
 
-1. Xác định tất cả consumer đang dùng output.
-2. Công bố output mới và giữ output cũ trong giai đoạn chuyển tiếp.
-3. Cập nhật consumer theo thứ tự triển khai.
-4. Xác nhận không còn consumer phụ thuộc output cũ.
-5. Xóa output cũ trong thay đổi được review và thông báo.
+1. Identify all consumers using the output.
+2. Publish the new output while keeping the old output during the transition window.
+3. Update consumers in deployment order.
+4. Confirm no consumers still depend on the old output.
+5. Remove the old output in a reviewed and announced change.
 
-### 11.4. Version hóa contract rõ ràng
+### 11.4. Explicit Contract Versioning
 
-Với contract phức tạp, có thể dùng schema version hoặc path version như `/platform/network/v1/...`. Không thay semantics trong cùng version mà không thông báo.
+For complex contracts, use a schema version or path version such as `/platform/network/v1/...`. Never alter semantics within the same version without notice.
 
-Versioning không thay thế access control. Một parameter path `v1` vẫn cần IAM policy và audit.
+Versioning does not replace access control. A `v1` parameter path still requires IAM policies and auditing.
 
-## 12. Quy trình thiết kế cross-root data sharing
+## 12. Cross-Root Data Sharing Design Process
 
-1. Xác định producer và resource owner của dữ liệu.
-2. Liệt kê chính xác giá trị consumer cần, không lấy toàn bộ resource object.
-3. Phân loại từng giá trị là public metadata, sensitive metadata hay secret.
-4. Chọn publication channel: remote_state, Parameter Store, secret manager, DNS, service registry hoặc pipeline contract.
-5. Nếu dùng remote_state, đánh giá quyền đọc toàn state và nội dung nhạy cảm trong state.
-6. Thiết kế root outputs nhỏ, ổn định và có description.
-7. Cấp producer read/write và consumer read theo nguyên tắc tối thiểu.
-8. Tách backend/provider identities và plan/apply roles.
-9. Định nghĩa contract version, owner và migration path.
-10. Thiết lập CI identity, approval, artifact protection và audit.
-11. Kiểm thử consumer với dữ liệu contract đã công bố.
-12. Theo dõi access logs và rà soát quyền định kỳ.
+1. Identify the producer and resource owner of the data.
+2. List the exact values consumers need, rather than exposing entire resource objects.
+3. Classify each value as public metadata, sensitive metadata, or secret.
+4. Choose a publication channel: `remote_state`, Parameter Store, secret manager, DNS, service registry, or pipeline contract.
+5. If using `remote_state`, evaluate full-state read permissions and sensitive state contents.
+6. Design small, stable, documented root outputs.
+7. Grant producer read/write and consumer read permissions under least privilege.
+8. Separate backend/provider identities and plan/apply roles.
+9. Define contract version, owner, and migration path.
+10. Configure CI identities, approvals, artifact protection, and auditing.
+11. Test consumers against published contract data.
+12. Monitor access logs and review permissions periodically.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ state chỉ chứa IDs | Bỏ qua khả năng state lưu secret/metadata nhạy cảm | Bảo vệ state như dữ liệu nhạy cảm |
-| Dùng sensitive như mã hóa | Secret vẫn nằm trong state/plan | Mã hóa backend và giới hạn quyền truy cập |
-| Cấp consumer quyền đọc state chỉ để lấy một ID | Consumer có thể đọc toàn bộ state snapshot | Dùng parameter/config registry hoặc kênh hẹp hơn |
-| Đưa password vào root output | Secret lan sang state và consumer | Chỉ công bố secret reference |
-| Dùng remote_state như secret manager | Tăng phạm vi người có thể đọc secret | Dùng secret manager với identity riêng |
-| Cấp consumer quyền ghi producer state | Có thể thay đổi binding producer | Chỉ cấp quyền đọc dữ liệu công bố |
-| Dùng chung credential dev/prod | Một identity có thể tác động nhiều môi trường | Tách identity, backend policy và approval |
-| Commit plan/state/backup | Lộ thông tin và mở rộng quyền truy cập | Lưu artifact trong kho bảo vệ, retention giới hạn |
-| In output JSON vào log | Sensitive output có thể lộ giá trị rõ | Không dump toàn bộ outputs; lọc trường công khai |
-| Không version hóa output contract | Thay đổi producer làm consumer hỏng | Thêm output mới, deprecate và migration có kế hoạch |
-| Nhầm state lock là quyền truy cập | Lock không giới hạn ai đọc state | Dùng IAM/backend RBAC riêng |
+| Thinking state only contains IDs | Overlooks secrets/sensitive metadata stored in state | Protect state as sensitive data |
+| Treating `sensitive` as encryption | Secrets remain in state/plans | Encrypt backend and restrict access |
+| Granting consumers full state read access just for one ID | Consumers can read the entire state snapshot | Use parameter/config registry or a narrower channel |
+| Putting passwords in root outputs | Secrets spread into state and consumers | Publish only secret references |
+| Using `remote_state` as a secret manager | Expands who can read secrets | Use a secret manager with dedicated identities |
+| Granting consumers write access to producer state | Can corrupt producer bindings | Grant read access only to published data |
+| Sharing credentials across dev/prod | One identity can affect multiple environments | Separate identities, backend policies, and approvals |
+| Committing plans/state/backups | Leaks information and widens access | Store artifacts in protected storage with limited retention |
+| Printing output JSON to logs | Sensitive outputs can appear in plaintext | Never dump all outputs; filter public fields |
+| Not versioning output contracts | Producer changes break consumers | Add new outputs, deprecate, and migrate cleanly |
+| Confusing state locking with access control | Locks do not restrict who reads state | Use dedicated IAM/backend RBAC |
 
-## 14. Checklist bảo mật state và outputs
+## 14. State and Outputs Security Checklist
 
-- [ ] State được lưu trong backend remote được quản trị.
-- [ ] Backend encryption at rest và TLS in transit được bật theo yêu cầu.
-- [ ] IAM giới hạn quyền theo root module, môi trường và owner.
-- [ ] Quyền đọc state được xem là quyền truy cập dữ liệu nhạy cảm.
-- [ ] Quyền ghi state chỉ cấp cho operator/pipeline có trách nhiệm.
-- [ ] Backend locking được bật và không bị tắt trong vận hành thường lệ.
-- [ ] Versioning/backup có retention và quyền restore rõ ràng.
-- [ ] Audit log ghi nhận truy cập state và thay đổi policy.
-- [ ] Backend credentials và provider credentials được quản lý riêng.
-- [ ] Plan role không có quyền cloud write nếu không cần.
-- [ ] Apply role dùng protected environment và approval phù hợp.
-- [ ] Root outputs chỉ công bố dữ liệu consumer cần.
-- [ ] Không có secret value trong root outputs hoặc remote_state contract.
-- [ ] Sensitive không bị hiểu nhầm là mã hóa hoặc không lưu state.
-- [ ] `terraform_remote_state` được đánh giá theo quyền đọc toàn state.
-- [ ] Consumer chỉ có quyền đọc publication path cần thiết.
-- [ ] Secret value được lấy từ secret manager bằng identity riêng.
-- [ ] Contract output có owner, schema/version và migration path.
-- [ ] Plan/state/JSON/log artifacts được bảo vệ và có retention.
-- [ ] Không commit state, backup hoặc saved plan vào Git.
+- [ ] State stored in a managed remote backend.
+- [ ] Backend encryption at rest and TLS in transit enabled per requirements.
+- [ ] IAM restricts permissions by root module, environment, and owner.
+- [ ] State read permission treated as sensitive data access.
+- [ ] State write permission granted only to responsible operators/pipelines.
+- [ ] Backend locking enabled and never disabled during routine operations.
+- [ ] Versioning/backups have clear retention and restore permissions.
+- [ ] Audit logs capture state access and policy changes.
+- [ ] Backend credentials and provider credentials managed separately.
+- [ ] Plan role has no cloud write permissions unless required.
+- [ ] Apply role uses protected environments and appropriate approvals.
+- [ ] Root outputs publish only data consumers need.
+- [ ] No secret values in root outputs or `remote_state` contracts.
+- [ ] `sensitive` is not mistaken for encryption or non-storage in state.
+- [ ] `terraform_remote_state` evaluated against full-state read permissions.
+- [ ] Consumers hold read access only to required publication paths.
+- [ ] Secret values fetched from secret manager via separate identities.
+- [ ] Output contracts have owners, schema/version, and migration paths.
+- [ ] Plan/state/JSON/log artifacts protected with retention policies.
+- [ ] State, backups, and saved plans never committed to Git.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-1. Vì sao state cần được bảo vệ như dữ liệu nhạy cảm?
-2. `sensitive = true` che giá trị ở đâu và không bảo vệ điều gì?
-3. Backend credentials khác provider credentials như thế nào?
-4. Vì sao quyền đọc state cũng có rủi ro bảo mật cao?
-5. Plan job và apply job cần các quyền khác nhau ra sao?
-6. `terraform_remote_state` cung cấp dữ liệu nào cho consumer?
-7. Vì sao quyền đọc remote state có thể rộng hơn root outputs mà consumer sử dụng?
-8. Tại sao không nên truyền secret value qua root outputs?
-9. Khi nào Parameter Store hoặc service registry phù hợp hơn remote_state?
-10. Secret reference khác secret value ở điểm nào?
-11. Vì sao workspace không tự tạo backend RBAC?
-12. Làm thế nào version hóa output contract để không phá consumer?
+1. Why must Terraform state be protected as sensitive data?
+2. Where does `sensitive = true` mask values, and what does it fail to protect?
+3. How do backend credentials differ from provider credentials?
+4. Why does state read permission carry high security risk?
+5. How do plan job permissions differ from apply job permissions?
+6. What data does `terraform_remote_state` provide to a consumer?
+7. Why can remote state read permissions be broader than the root outputs a consumer actually uses?
+8. Why should secret values not be passed via root outputs?
+9. When is Parameter Store or a service registry preferable to `remote_state`?
+10. How does a secret reference differ from a secret value?
+11. Why do workspaces not automatically provide backend RBAC?
+12. How do you version output contracts without breaking consumers?
 
-Người học sẵn sàng thiết kế chia sẻ dữ liệu giữa root module khi có thể giới hạn quyền backend theo owner, bảo vệ state và plan như dữ liệu nhạy cảm, công bố outputs tối thiểu và chọn kênh chia sẻ phù hợp với độ nhạy của từng giá trị.
+Learners are ready to design data sharing across root modules when they can restrict backend access by owner, protect state and plans as sensitive data, publish minimal outputs, and choose sharing channels matching each value's sensitivity.

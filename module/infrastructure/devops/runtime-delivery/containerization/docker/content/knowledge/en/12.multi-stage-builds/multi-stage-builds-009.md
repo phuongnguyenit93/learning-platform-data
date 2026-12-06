@@ -1,30 +1,30 @@
-# Ví dụ đóng gói ứng dụng Java với bộ công cụ biên dịch và môi trường chạy riêng
+# Example packaging a Java application with separate build toolchain and runtime environment
 
-Khi triển khai một ứng dụng Java bằng Docker, bạn cần **JDK** để chạy `javac`, `jar` và các công cụ biên dịch/kiểm thử. Nhưng khi ứng dụng đã được đóng gói thành file `.jar`, tiến trình phục vụ người dùng thường chỉ cần **môi trường chạy Java (JRE/JVM)** và những thư viện runtime phù hợp. Đưa toàn bộ JDK, compiler, mã nguồn và cache build vào image phát hành thường làm image cồng kềnh hơn, mở rộng bề mặt tấn công và khiến việc quản lý artifact khó khăn.
+When deploying a Java application with Docker, you need a **JDK** to run `javac`, `jar`, and compilation/testing tools. Yet once the application is packaged into a `.jar` file, the user-facing process typically needs only a **Java Runtime Environment (JRE/JVM)** and matching runtime libraries. Shipping the entire JDK, compiler, source code, and build cache inside the release image bloats the image, widens the attack surface, and complicates artifact management.
 
-**Multi-stage build (build đa giai đoạn)** giải quyết vấn đề đó bằng cách dùng **một stage có bộ công cụ biên dịch** để tạo và kiểm tra artifact, sau đó **một stage runtime riêng** chỉ nhận những file cần chạy. Đây là kỹ thuật cốt lõi trong chương **Build đa giai đoạn** của module Docker về Docker Engine, image/layer, Dockerfile, BuildKit và Compose. Bài học sẽ hướng dẫn một ứng dụng Java 21 hoàn chỉnh, trình bày cách build, kiểm chứng, đo kích thước, quản lý cache, cấu hình tài nguyên, bảo mật và chẩn đoán lỗi khi triển khai.
+**Multi-stage builds** solve this by using **one stage equipped with the build toolchain** to produce and verify artifacts, followed by **a separate runtime stage** receiving only the files required to run. This is a core technique in the **Multi-stage builds** chapter of the Docker module covering Docker Engine, images/layers, Dockerfiles, BuildKit, and Compose. This lesson walks through a complete Java 21 application, covering building, verification, size measurement, caching, resource configuration, security, and deployment troubleshooting.
 
-## 1. Vì sao cần tách JDK và JRE?
+## 1. Why separate the JDK and JRE?
 
-**JDK (Java Development Kit)** cung cấp những công cụ phục vụ phát triển như `javac`, `jar`, `javadoc` và các công cụ chẩn đoán/biên dịch khác, bên cạnh khả năng chạy ứng dụng Java. **JRE (Java Runtime Environment)** tập trung vào JVM và các thành phần cần để thực thi mã Java đã biên dịch. Tùy bản phân phối, phiên bản và image, những công cụ cụ thể đi kèm có thể khác nhau.
+The **JDK (Java Development Kit)** provides development tools such as `javac`, `jar`, `javadoc`, and diagnostic/compilation utilities alongside the ability to run Java applications. The **JRE (Java Runtime Environment)** focuses on the JVM and components needed to execute compiled Java code. Depending on the distribution, version, and image, the exact included utilities vary.
 
-Với một ứng dụng chỉ triển khai file JAR:
+For an application deployed solely as a JAR file:
 
-| Nhu cầu | Trong stage build dùng JDK | Trong stage runtime dùng JRE |
+| Requirement | In the JDK build stage | In the JRE runtime stage |
 |---|---|---|
-| Biên dịch `.java` thành `.class` | **Có** — dùng `javac` hoặc Maven/Gradle | Không cần |
-| Đóng gói `.class` thành `.jar` | **Có** — dùng `jar` hay plugin build | Không cần |
-| Chạy kiểm tra trong lúc build | Có thể chạy bằng JDK/test framework | Thường không bắt buộc |
-| Chạy `java -jar app.jar` | Có thể | **Có** — đây là mục tiêu của runtime |
-| Mang theo mã nguồn và compiler | Cần cho tác vụ build | **Không cần** nếu chỉ chạy JAR |
-| Mang theo thư viện phục vụ runtime | Phụ thuộc app | **Bắt buộc** đối với phần mà app thực sự cần |
-| Tài nguyên và bản vá bảo mật | Phải kiểm soát JDK, build tools | Phải kiểm soát JRE, OS packages và dependency runtime |
+| Compile `.java` into `.class` | **Yes** — via `javac` or Maven/Gradle | Not needed |
+| Package `.class` into `.jar` | **Yes** — via `jar` or build plugins | Not needed |
+| Run build-time checks | Can run with JDK/test frameworks | Usually not mandatory |
+| Run `java -jar app.jar` | Possible | **Yes** — this is the runtime's purpose |
+| Carry source code and compiler | Needed for building | **Not needed** if only running the JAR |
+| Carry runtime libraries | Depends on app | **Mandatory** for everything the app actually uses |
+| Resources and security patches | Must manage JDK and build tools | Must manage JRE, OS packages, and runtime dependencies |
 
-**Không nên suy rằng JRE luôn nhỏ hơn JDK cùng một tỷ lệ cố định**. Dung lượng phụ thuộc nhà cung cấp, nền Linux, kiến trúc CPU và các module Java có trong image. Multi-stage build chủ yếu cho phép **kiểm soát chính xác những gì đi sang image cuối**, chứ không bảo đảm mọi trường hợp image sẽ nhỏ nhất có thể.
+**Do not assume a JRE is always smaller than a JDK by a fixed percentage.** Size varies by vendor, Linux base, CPU architecture, and Java modules included in the image. Multi-stage builds primarily let you **control exactly what enters the final image**, rather than guaranteeing the smallest possible image in every scenario.
 
-### 1.1. Nếu chỉ dùng một stage thì sao?
+### 1.1. What happens with a single stage?
 
-Một Dockerfile đơn giản có thể là:
+A simple Dockerfile might look like:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk
@@ -36,79 +36,79 @@ RUN mkdir -p classes \
 CMD ["java", "-jar", "app.jar"]
 ~~~
 
-Image này chạy được nếu file nguồn và ứng dụng đúng, nhưng **stage cuối cũng là stage dùng JDK**: image có thể giữ compiler, công cụ phát triển và phần source đã `COPY`. Nếu sau đó thêm `RUN rm -rf src classes`, nội dung source ở layer trước vẫn có thể tồn tại trong lịch sử image. Dọn ở layer sau **không tự loại bỏ layer cũ**.
+This image works if the sources and application are valid, yet **the final stage is also the JDK stage**: the image retains the compiler, development tools, and `COPY`-ed source code. Even if you append `RUN rm -rf src classes`, source contents from earlier layers can persist in image history. Cleaning up in a later layer **does not automatically purge earlier layers**.
 
-Với multi-stage, stage cuối bắt đầu từ một `FROM` **hoàn toàn khác** và chỉ copy artifact cần thiết:
+With multi-stage builds, the final stage starts from an **entirely separate `FROM`** and copies only the needed artifact:
 
 ~~~mermaid
 flowchart LR
-    SRC["Mã nguồn Java"] --> JDK["Stage build<br/>JDK 21, javac, jar"]
-    JDK --> JAR["app.jar đã biên dịch"]
-    JAR --> TEST["Stage test<br/>kiểm tra artifact"]
-    TEST --> RUNTIME["Stage runtime<br/>JRE 21 + app.jar"]
-    RUNTIME --> CONTAINER["Container production<br/>java -jar app.jar"]
-    JDK -.->|"Không copy"| OMIT["Source / compiler / cache build<br/>không đi sang runtime"]
+    SRC["Java source code"] --> JDK["Build stage<br/>JDK 21, javac, jar"]
+    JDK --> JAR["Compiled app.jar"]
+    JAR --> TEST["Test stage<br/>verify artifact"]
+    TEST --> RUNTIME["Runtime stage<br/>JRE 21 + app.jar"]
+    RUNTIME --> CONTAINER["Production container<br/>java -jar app.jar"]
+    JDK -.->|"Not copied"| OMIT["Source / compiler / build cache<br/>do not enter runtime"]
 ~~~
 
-Chỉ những file **được copy có chủ đích** và nội dung từ image nền runtime trở thành filesystem của image cuối. BuildKit vẫn có thể lưu các kết quả stage trung gian trong **build cache** để lần build tiếp theo nhanh hơn; đó là vùng cache của builder, **không đồng nghĩa chúng nằm trong runtime image**.
+Only **intentionally copied** files and contents from the runtime base image form the final image's filesystem. BuildKit can still retain intermediate stage outputs in **build cache** to accelerate future builds; that belongs to the builder's cache area, **not inside the runtime image**.
 
-## 2. Kiến trúc multi-stage và các chỉ thị cần hiểu
+## 2. Multi-stage architecture and key instructions
 
-Một Dockerfile có thể chứa nhiều chỉ thị `FROM`. Mỗi `FROM` bắt đầu một **stage** với filesystem và môi trường riêng.
+A Dockerfile can hold multiple `FROM` instructions. Each `FROM` opens a **stage** with its own filesystem and environment.
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jdk AS build
-# Compile source, tạo file JAR
+# Compile source, create JAR file
 
 FROM build AS test
-# Kiểm tra artifact đã build
+# Verify built artifact
 
 FROM eclipse-temurin:21-jre AS runtime
-# Chỉ COPY JAR, chạy bằng java
+# COPY only the JAR, run with java
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `AS build` đặt **tên cho stage**, cho phép tham chiếu bằng `COPY --from=build`.
-- `FROM build AS test` tạo một stage kế thừa kết quả của stage `build`, để chạy kiểm tra.
-- `FROM eclipse-temurin:21-jre AS runtime` bắt đầu lại từ image JRE, **không tự kế thừa filesystem của stage build/test**.
-- `COPY --from=test /work/app.jar /app/app.jar` lấy **đúng artifact** từ filesystem của stage `test` sang runtime.
-- `WORKDIR`, `ENV`, `USER`, `CMD` và `ENTRYPOINT` cần được xác định ở **stage runtime** nếu chúng phải có hiệu lực trong container cuối.
+- `AS build` gives a **stage name**, enabling references like `COPY --from=build`.
+- `FROM build AS test` creates a stage inheriting `build`'s output to run verification checks.
+- `FROM eclipse-temurin:21-jre AS runtime` starts fresh from the JRE image and **does not inherit the build/test stage filesystems**.
+- `COPY --from=test /work/app.jar /app/app.jar` transfers **only the exact artifact** from `test`'s filesystem into runtime.
+- `WORKDIR`, `ENV`, `USER`, `CMD`, and `ENTRYPOINT` must be declared in the **runtime stage** to take effect in the final container.
 
-### 2.1. Vì sao nên đặt tên stage?
+### 2.1. Why name stages?
 
-Docker cũng cho phép `COPY --from=0`, tham chiếu stage theo chỉ số từ 0. Nhưng khi thêm hoặc sắp xếp lại `FROM`, chỉ số có thể thay đổi và trở nên khó đọc. Tên như `build`, `test`, `runtime` diễn đạt mục đích và an toàn hơn khi duy trì Dockerfile.
+Docker also permits `COPY --from=0`, indexing stages starting at 0. However, adding or reordering `FROM` blocks shifts indices and hurts readability. Names such as `build`, `test`, and `runtime` state intent clearly and make Dockerfiles safer to maintain.
 
-### 2.2. Stage cuối có ý nghĩa gì?
+### 2.2. What does the final stage mean?
 
-Với `docker build -t java-demo:runtime .` không truyền `--target`, builder thường xuất **stage cuối** làm image kết quả — trong Dockerfile của bài này là `runtime`. Khi dùng `--target build`, bạn chủ động chọn image của stage build để kiểm tra hoặc debug.
+With `docker build -t java-demo:runtime .` and no `--target`, the builder normally exports the **final stage** as the output image—in this lesson's Dockerfile, `runtime`. Passing `--target build` explicitly outputs the build stage image for inspection or debugging.
 
-BuildKit chỉ cần thực thi những stage nằm trong **đồ thị phụ thuộc** của target đang build. Nếu runtime copy artifact từ stage `test`, việc build runtime phải xử lý dependency chain `build → test → runtime`. Nhờ vậy, có thể thiết kế một bài kiểm tra bắt buộc trước khi copy artifact vào image phát hành.
+BuildKit executes only stages inside the **dependency graph** of the target being built. If runtime copies its artifact from stage `test`, building runtime must resolve the `build → test → runtime` chain. This lets you enforce a mandatory check before copying artifacts into the release image.
 
-### 2.3. Copy từ stage khác không phải mount volume
+### 2.3. Copying from another stage is not mounting a volume
 
-`COPY --from=test` thực hiện trong **lúc build** để đưa dữ liệu vào layer của image kết quả. Nó khác:
+`COPY --from=test` runs at **build time** to embed data into the output image's layers. It differs from:
 
-- `docker run -v ...`: mount volume/bind mount **lúc chạy** container.
-- `RUN --mount=type=cache`: vùng cache tạm **trong bước build** để tăng tốc công cụ.
-- `RUN --mount=type=secret`: cấp bí mật tạm cho một bước build mà không tự đưa secret vào layer.
-- `docker cp`: copy file đến hoặc từ **container đang tồn tại**, không định nghĩa image artifact.
+- `docker run -v ...`: mounts volumes/bind mounts at container **runtime**.
+- `RUN --mount=type=cache`: temporary cache area **during a build step** to speed up tooling.
+- `RUN --mount=type=secret`: provides temporary secrets to a single build step without committing them into layers.
+- `docker cp`: copies files to or from an **existing container**, rather than defining an image artifact.
 
-Nhầm các cơ chế này dẫn tới lỗi “runtime image không thấy file” hoặc vô tình đưa dữ liệu không cần thiết vào image cuối.
+Confusing these mechanisms leads to "runtime image missing files" or accidentally baking unwanted data into the final image.
 
-## 3. Chuẩn bị ứng dụng Java 21 tự chứa
+## 3. Preparing a self-contained Java 21 application
 
-Để tập trung vào ranh giới JDK/JRE, ví dụ chính dùng **Java chuẩn, không có dependency bên ngoài và không cần Maven/Gradle**. Ứng dụng cung cấp endpoint HTTP `/`, endpoint `/health`, đồng thời có chế độ `--self-test` phục vụ một stage kiểm thử độc lập.
+To stay focused on the JDK/JRE boundary, the primary example uses **standard Java with zero external dependencies and no Maven/Gradle**. The application exposes HTTP `/` and `/health` endpoints, plus a `--self-test` mode for an independent test stage.
 
-Chương trình dùng module `jdk.httpserver`, có trong bộ runtime Java 21 đầy đủ của những image Temurin tương ứng. Khi sử dụng runtime đã được thu gọn riêng bằng `jlink` hoặc image Java tùy biến, phải bảo đảm module này vẫn hiện diện.
+The program uses module `jdk.httpserver`, included in the full Java 21 runtime of corresponding Temurin images. If using a stripped-down `jlink` runtime or custom Java image, ensure this module remains included.
 
-Tạo thư mục thực hành trống:
+Create an empty lab directory:
 
 ~~~text
 java-multistage-lab/
 ├── Dockerfile
 ├── .dockerignore
-├── compose.yaml              # Tạo ở mục 8
+├── compose.yaml              # Created in section 8
 └── src/
     └── main/
         └── java/
@@ -117,9 +117,9 @@ java-multistage-lab/
                     └── App.java
 ~~~
 
-Thư mục này là **dự án thực hành độc lập**. Các tên image, container, cổng và file đều dùng cho bài học; không áp dụng lệnh xóa/làm sạch lên hệ thống khác khi chưa xác nhận phạm vi.
+This directory is an **independent hands-on project**. All image names, containers, ports, and files are for learning; never run delete/cleanup commands against other systems without confirming scope.
 
-### 3.1. Nội dung `App.java`
+### 3.1. Contents of `App.java`
 
 ~~~java
 package org.example;
@@ -175,19 +175,19 @@ public final class App {
 }
 ~~~
 
-Điều cần hiểu:
+Points to understand:
 
-- `HttpServer` là công cụ HTTP đơn giản để minh họa build/deploy; **không phải framework production**, không thay thế TLS, giới hạn request, auth, timeout, metrics hay một server đã được kiểm thử tải.
-- `--self-test` kiểm tra tính sẵn sàng của artifact về mặt khởi chạy/phiên bản Java và thoát. Đây chỉ là **smoke test tối thiểu**, không thay thế unit/integration tests.
-- `APP_MESSAGE` là biến môi trường **không nhạy cảm** được đọc ở **lúc chạy container**, không cần rebuild image khi chỉ đổi nội dung thông báo.
-- `0.0.0.0:8080` cho phép ứng dụng nhận kết nối ở interface bên trong container. Cần dùng `-p` hoặc cấu hình Compose nếu muốn publish ra host.
-- Shutdown hook chạy khi JVM xử lý yêu cầu kết thúc có trật tự; `CountDownLatch` giữ main thread sống đến khi tiến trình shutdown. Khi Docker gửi `SIGTERM` và JVM xử lý bình thường, log có thể xuất hiện `shutdown-requested`. `SIGKILL` không cho ứng dụng cơ hội chạy hook.
+- `HttpServer` is a simple HTTP utility illustrating build/deploy; **it is not a production framework** and does not replace TLS, request limits, auth, timeouts, metrics, or a load-tested server.
+- `--self-test` verifies basic artifact startup/Java version readiness and exits. It is a **minimal smoke test**, not a substitute for unit/integration tests.
+- `APP_MESSAGE` is a **non-sensitive** environment variable read at **container runtime**, avoiding image rebuilds when changing the message text.
+- `0.0.0.0:8080` lets the app accept connections on container interfaces. Use `-p` or Compose config to publish to the host.
+- The shutdown hook executes when the JVM processes an orderly shutdown request; `CountDownLatch` keeps the main thread alive until shutdown completes. When Docker sends `SIGTERM` and the JVM handles it normally, logs show `shutdown-requested`. `SIGKILL` gives the app no chance to run the hook.
 
-**Tách compiler khỏi runtime không tự đảm bảo graceful shutdown**. Điều đó vẫn phụ thuộc ứng dụng và cách ENTRYPOINT/CMD/PID 1 được cấu hình.
+**Separating the compiler from runtime does not automatically guarantee graceful shutdown.** That still depends on the application and how `ENTRYPOINT`/`CMD`/PID 1 are configured.
 
 ### 3.2. `.dockerignore`
 
-Tạo file:
+Create file:
 
 ~~~text
 .git
@@ -206,18 +206,18 @@ logs/
 .DS_Store
 ~~~
 
-File `.dockerignore` loại bỏ output build cũ, metadata của editor/Git và dữ liệu không cần thiết khỏi **build context**. Như vậy các thay đổi ngoài mã nguồn không gây invalidation không đáng có, và giảm rủi ro `COPY` nhầm file nhạy cảm.
+`.dockerignore` strips old build outputs, editor/Git metadata, and unneeded files from the **build context**. That prevents non-source changes from triggering needless cache invalidations and lowers the risk of accidentally `COPY`-ing sensitive files.
 
-Vì bài lab chỉ `COPY` đúng file `App.java`, không cần gửi nguyên repository vào stage build. Không coi `.dockerignore` là secret manager: nếu đã commit credential vào Git, chỉ thêm dòng ignore không xóa nó khỏi lịch sử.
+Because the lab `COPY`s only `App.java`, the entire repository is not sent into the build stage anyway. Never treat `.dockerignore` as a secret manager: if credentials were committed to Git, adding an ignore line does not erase them from history.
 
-## 4. Dockerfile hoàn chỉnh: JDK → test → JRE
+## 4. Complete Dockerfile: JDK → test → JRE
 
-Tạo `Dockerfile` ở thư mục gốc của lab:
+Create `Dockerfile` in the lab root directory:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage 1: Có JDK để biên dịch và đóng gói.
+# Stage 1: JDK available for compilation and packaging.
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /work
 
@@ -231,11 +231,11 @@ RUN mkdir -p classes \
     && jar --create --file app.jar \
        --main-class org.example.App -C classes .
 
-# Stage 2: Kiểm tra artifact trên môi trường JDK.
+# Stage 2: verify artifact in the JDK environment.
 FROM build AS test
 RUN java --add-modules jdk.httpserver -jar /work/app.jar --self-test
 
-# Stage 3: Image phát hành chỉ dùng môi trường chạy Java.
+# Stage 3: release image using only the Java runtime environment.
 FROM eclipse-temurin:21-jre AS runtime
 WORKDIR /app
 
@@ -246,85 +246,85 @@ EXPOSE 8080
 ENTRYPOINT ["java", "--add-modules", "jdk.httpserver", "-jar", "/app/app.jar"]
 ~~~
 
-Dockerfile này có **ba stage với hai loại image nền**:
+This Dockerfile has **three stages built from two base images**:
 
-| Stage | Image nền | Việc làm | Có mặt trong image runtime cuối? |
+| Stage | Base image | Work done | Included in final runtime image? |
 |---|---|---|---|
-| `build` | `eclipse-temurin:21-jdk` | Copy source, chạy `javac` và `jar` | Chỉ file JAR được chọn để copy |
-| `test` | Kế thừa `build` | Thực thi `java -jar ... --self-test`; lỗi nếu exit khác 0 | Không mang theo JDK/source; chỉ làm nguồn lấy JAR |
-| `runtime` | `eclipse-temurin:21-jre` | Nhận `app.jar`, cấu hình user/cổng/ENTRYPOINT | **Có — đây là image được chạy** |
+| `build` | `eclipse-temurin:21-jdk` | Copy source, run `javac` and `jar` | Only the selected JAR file copied out |
+| `test` | Inherits `build` | Run `java -jar ... --self-test`; fail on non-zero exit | Does not carry JDK/source; serves solely as JAR source |
+| `runtime` | `eclipse-temurin:21-jre` | Receive `app.jar`, configure user/port/ENTRYPOINT | **Yes — this is the runnable image** |
 
-**Vì sao `COPY --from=test` thay vì `--from=build`?** Để runtime phụ thuộc stage `test`. Khi build target `runtime`, BuildKit phải tạo được output stage `test` (hoặc tái sử dụng cache kết quả kiểm thử đã hợp lệ), giúp tránh bỏ qua bước smoke test theo cấu trúc Dockerfile. Đây không phải sự thay thế cho pipeline test chuyên nghiệp; khi source/test thay đổi, cần có quy trình kiểm thử phù hợp.
+**Why `COPY --from=test` instead of `--from=build`?** So runtime depends on `test`. When building target `runtime`, BuildKit must produce `test`'s output (or reuse a valid cached test result), preventing the Dockerfile structure from skipping the smoke check. This is not a replacement for dedicated test pipelines; when source or tests change, proper testing workflows are still required.
 
-### 4.1. Giải thích các chỉ thị quan trọng
+### 4.1. Explaining key instructions
 
-**`FROM ... AS build`**: khởi tạo stage có JDK. Tên stage giúp `COPY --from` dễ đọc và không phụ thuộc thứ tự số.
+**`FROM ... AS build`**: initializes the JDK stage. Stage names make `COPY --from` readable and independent of numeric ordering.
 
-**`WORKDIR /work`**: xác định thư mục làm việc khi copy/compile. Đường dẫn source dùng trong `COPY` là tương đối với **build context**; đường dẫn đích tương đối với `WORKDIR`. Đường dẫn trong `RUN` cũng dựa trên `WORKDIR` nếu không chỉ định tuyệt đối.
+**`WORKDIR /work`**: sets the working directory for copying/compiling. Source paths in `COPY` are relative to the **build context**; destination paths are relative to `WORKDIR`. Paths in `RUN` also resolve from `WORKDIR` unless absolute.
 
-**`javac --release 21`**: biên dịch mã phù hợp Java 21. `--add-modules jdk.httpserver` cho compiler biết module cần dùng. File `.class` được đặt ở `/work/classes` theo tên package `org.example`.
+**`javac --release 21`**: compiles code targeting Java 21. `--add-modules jdk.httpserver` informs the compiler of the required module. `.class` files are placed under `/work/classes` matching package `org.example`.
 
-**`jar --create --main-class org.example.App`**: tạo JAR có manifest chứa main class, để `java -jar` biết entrypoint của ứng dụng. Nếu thiếu main class hoặc JAR bị lỗi, runtime có thể báo `no main manifest attribute` hoặc `Could not find or load main class`.
+**`jar --create --main-class org.example.App`**: creates a JAR with a manifest specifying the main class so `java -jar` knows the application entrypoint. Missing main-class metadata or a malformed JAR yields `no main manifest attribute` or `Could not find or load main class` at runtime.
 
-**`FROM ... AS runtime`**: khởi tạo filesystem từ image JRE, **không kế thừa compiler và source** chỉ vì chúng xuất hiện ở các stage trên.
+**`FROM ... AS runtime`**: initializes the filesystem from the JRE image, **without inheriting the compiler or source** just because they appeared in earlier stages.
 
-**`COPY --from=test --chown=10001:10001`**: copy artifact và đặt owner phù hợp với user runtime. File JAR thường vẫn đọc được bằng chế độ mặc định; `--chown` giúp quyền sở hữu rõ ràng khi đổi chính sách filesystem.
+**`COPY --from=test --chown=10001:10001`**: copies the artifact and assigns ownership matching the runtime user. JARs are normally readable under default permissions too; `--chown` keeps ownership explicit under stricter filesystem policies.
 
-**`USER 10001:10001`**: chạy ứng dụng bằng UID/GID không phải root. Người dùng số này không nhất thiết có tên trong `/etc/passwd`; Java có thể cần thư mục ghi tạm hoặc HOME phù hợp tùy ứng dụng. Đừng dùng `USER root` mặc định trong runtime chỉ để tránh lỗi quyền.
+**`USER 10001:10001`**: runs the app under a non-root UID/GID. This numeric user does not necessarily exist in `/etc/passwd`; Java may still require a writable temp directory or valid `HOME` depending on the app. Avoid defaulting to `USER root` at runtime merely to bypass permission issues.
 
-**`EXPOSE 8080`**: khai báo ý định ứng dụng nghe cổng 8080 bên trong container; **không tự mở cổng trên host**.
+**`EXPOSE 8080`**: documents the app's intent to listen on port 8080 inside the container; **does not open host ports automatically**.
 
-**`ENTRYPOINT ["java", ...]`**: dùng **exec form**, tránh shell wrapper thừa; Java làm tiến trình chính/PID 1 trong cấu hình Docker thông thường khi không chèn init. JVM vẫn cần shutdown logic phù hợp khi nhận SIGTERM.
+**`ENTRYPOINT ["java", ...]`**: uses **exec form**, avoiding an extra shell wrapper; Java runs as the main process/PID 1 in standard Docker setups when no init wrapper is inserted. The JVM still needs proper shutdown logic for `SIGTERM`.
 
-### 4.2. Vì sao dùng cùng Java major version?
+### 4.2. Why match the Java major version?
 
-Stage build dùng **Java 21**, runtime cũng dùng **Java 21**. Nếu compile cho Java 21 nhưng chạy trên Java 17, JVM có thể báo lỗi:
+The build stage uses **Java 21**, and runtime also uses **Java 21**. Compiling for Java 21 while running on Java 17 triggers:
 
 ~~~text
 UnsupportedClassVersionError: ... has been compiled by a more recent version
 ~~~
 
-`javac --release 21` xác định mức ngôn ngữ/API đầu ra, không “biến” Java 17 thành runtime tương thích. Về nguyên tắc, class được biên dịch nhắm Java cũ hơn có thể chạy trên runtime Java mới hơn trong phạm vi tương thích; nhưng với ứng dụng production cần kiểm thử và quản lý phiên bản runtime rõ ràng.
+`javac --release 21` sets the output language/API level; it does not turn Java 17 into a compatible runtime. In principle, classes compiled for an older Java target can run on a newer Java runtime within compatibility bounds, yet production apps should explicitly test and align runtime versions.
 
-Với JAR có **native libraries/JNI**, còn phải tương thích hệ điều hành, kiến trúc CPU và libc của runtime. Multi-stage **không tự bảo đảm** rằng một binary được compile ở môi trường bất kỳ sẽ chạy trên nền Linux khác.
+For JARs with **native libraries/JNI**, OS, CPU architecture, and runtime libc must also match. Multi-stage builds **do not automatically guarantee** a binary compiled in one environment runs on a different Linux base.
 
-### 4.3. Không copy nguyên thư mục build
+### 4.3. Never copy the entire build directory
 
-Những lệnh sau **không phù hợp** với mục tiêu tách công cụ:
+These commands **defeat** toolchain separation:
 
 ~~~dockerfile
-# Không nên: copy cả mã nguồn, output tạm, cache vào runtime
+# Avoid: copies source code, temp outputs, and caches into runtime
 COPY --from=build /work /app
 
-# Không nên: đưa nguyên JDK sang image JRE
+# Avoid: drags the full JDK into the JRE image
 COPY --from=build /opt/java /opt/java
 ~~~
 
-Thay vào đó chỉ copy `app.jar`, file cấu hình công khai, thư viện native thật sự cần và những resource runtime đã được xác minh. **Không copy secret, file .env, cache package, chứng chỉ riêng hoặc token build vào image**.
+Instead copy only `app.jar`, non-sensitive config files, genuinely needed native libraries, and verified runtime resources. **Never copy secrets, `.env` files, package caches, private certificates, or build tokens into the image.**
 
-## 5. Build và kiểm chứng từng stage
+## 5. Building and verifying individual stages
 
-Đứng trong thư mục `java-multistage-lab` chứa Dockerfile và `src`.
+Run inside `java-multistage-lab` containing `Dockerfile` and `src`.
 
-### 5.1. Xây image runtime
+### 5.1. Build the runtime image
 
 ~~~bash
 docker build --progress=plain -t java-multistage:lab .
 ~~~
 
-BuildKit sẽ xử lý stage `build`, stage `test` theo dependency, rồi stage `runtime`. Lần build đầu có thể cần tải image JDK/JRE nền; các lần sau có thể tận dụng layer/cache nếu đầu vào chưa đổi.
+BuildKit processes `build`, `test` via dependency, and then `runtime`. The first build pulls JDK/JRE base images; subsequent builds can reuse layers/caches if inputs remain unchanged.
 
-Nếu hệ điều hành người học dùng PowerShell, lệnh Docker một dòng này vẫn chạy được khi Docker Desktop/Linux Engine đã sẵn sàng.
+On PowerShell, this single-line Docker command runs cleanly once Docker Desktop/Linux Engine is ready.
 
-Dấu hiệu thành công: trong output của stage test xuất hiện:
+Success indicator: in `test` stage output you see:
 
 ~~~text
 self-test=PASS
 ~~~
 
-Nếu bước test được phục hồi từ cache, dòng log có thể hiển thị `CACHED` thay vì in lại `self-test=PASS`; không được xem đây là bằng chứng test vừa được thực thi. Khi cần chạy kiểm tra thật trên CI, cần có chiến lược invalidation cache hoặc bước test riêng ngoài build.
+If the test step hits cache, logs may show `CACHED` instead of printing `self-test=PASS` again; do not mistake that for proof tests re-ran just now. When CI requires fresh execution, use controlled cache invalidation or a dedicated test step outside the build.
 
-### 5.2. Build stage compile để quan sát khác biệt
+### 5.2. Build the compile stage to compare differences
 
 ~~~bash
 docker build --target build -t java-multistage:builder .
@@ -333,16 +333,16 @@ docker image inspect java-multistage:lab --format 'id={{.Id}} size={{.Size}}'
 docker image inspect java-multistage:builder --format 'id={{.Id}} size={{.Size}}'
 ~~~
 
-Bạn sẽ thấy hai image **khác nhau**:
+You will observe two **distinct** images:
 
-- `java-multistage:builder` chứa nội dung stage `build`: JDK, source và output compile.
-- `java-multistage:lab` là stage `runtime`: JRE và file JAR đã copy.
+- `java-multistage:builder` holds the `build` stage: JDK, source code, and compiled classes.
+- `java-multistage:lab` is the `runtime` stage: JRE and the copied JAR file.
 
-Thông thường runtime nhỏ hơn builder trong bài lab này, nhưng **dung lượng hiển thị** không phải số byte ổ đĩa tăng thêm. Các image có thể chia sẻ layer/cache với các image đã tồn tại. Số liệu tuyệt đối thay đổi theo phiên bản image nền và backend lưu trữ.
+Runtime is typically smaller than builder in this lab, though **displayed sizes** do not represent incremental disk bytes used. Images can share layers/caches with existing images. Exact figures vary with base image versions and storage backends.
 
-**Nếu dùng `docker build --target test -t java-multistage:test .`**, bạn sẽ nhận một image có nội dung stage kiểm thử, không phải image runtime phát hành. Tùy `--target` mà Docker xuất target khác nhau; đừng push nhầm tag của stage build/test lên registry production.
+**Running `docker build --target test -t java-multistage:test .`** outputs an image of the test stage, not the production runtime image. Depending on `--target`, Docker exports different stages; never push build/test tags to a production registry by mistake.
 
-### 5.3. Kiểm tra runtime có Java, không cần compiler
+### 5.3. Verify runtime has Java without the compiler
 
 ~~~bash
 docker run --rm --entrypoint java java-multistage:lab -version
@@ -350,11 +350,11 @@ docker run --rm --entrypoint sh java-multistage:lab \
   -c 'command -v javac >/dev/null && echo compiler-found || echo compiler-not-in-runtime'
 ~~~
 
-Lệnh thứ hai dùng shell có trong image Temurin được chọn và kiểm tra `javac` qua `PATH`. Kết quả mong đợi là `compiler-not-in-runtime`. Với image distroless/tối giản không có `sh`, cần dùng phương án kiểm tra khác, không suy luận image lỗi chỉ vì shell vắng mặt.
+The second command uses the shell present in the chosen Temurin image and checks `javac` on `PATH`. Expected output is `compiler-not-in-runtime`. On distroless/minimal images lacking `sh`, use a different verification method rather than assuming the image is broken because no shell exists.
 
-Việc không có `javac` cho thấy mục tiêu tách công cụ đã đạt ở mức ví dụ; **không phải bằng chứng image không còn lỗ hổng bảo mật**. Phải kiểm tra JRE, thư viện OS, dependency và artifact.
+Absence of `javac` confirms tool separation for this example; **it does not prove the image is free of vulnerabilities**. You must still inspect the JRE, OS libraries, dependencies, and artifacts.
 
-### 5.4. Kiểm tra filesystem và image history
+### 5.4. Inspect filesystem and image history
 
 ~~~bash
 docker image history --no-trunc java-multistage:lab
@@ -363,11 +363,11 @@ docker image inspect java-multistage:lab --format '{{json .Config.User}}'
 docker image inspect java-multistage:lab --format '{{json .Config.ExposedPorts}}'
 ~~~
 
-Đọc history và image config giúp biết image runtime được định nghĩa thế nào. Chỉ từ `history` không thể chứng minh tuyệt đối rằng image không chứa file nhạy cảm; cần xem cả nội dung các layer, những gì được `COPY` và cách ứng dụng tạo artifact.
+Reading history and image config clarifies how the runtime image was constructed. `history` alone cannot definitively prove the image contains no sensitive files; inspect layer contents, what was `COPY`-ed, and how the app creates artifacts.
 
-## 6. Chạy container Java từ image JRE
+## 6. Running the Java container from the JRE image
 
-### 6.1. Chạy API và kiểm tra HTTP
+### 6.1. Start the API and check HTTP
 
 ~~~bash
 docker run -d \
@@ -377,9 +377,9 @@ docker run -d \
   java-multistage:lab
 ~~~
 
-Trong PowerShell, có thể nhập toàn bộ lệnh `docker run -d --name java-multistage-app -p 127.0.0.1:8080:8080 -e APP_MESSAGE=hello-from-docker java-multistage:lab` trên một dòng.
+In PowerShell, enter `docker run -d --name java-multistage-app -p 127.0.0.1:8080:8080 -e APP_MESSAGE=hello-from-docker java-multistage:lab` on one line.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker ps --filter name=java-multistage-app
@@ -388,16 +388,16 @@ curl http://127.0.0.1:8080/
 curl http://127.0.0.1:8080/health
 ~~~
 
-Với PowerShell, dùng `curl.exe` để tránh khác biệt alias trên một số phiên bản. Kết quả mong đợi lần lượt:
+In PowerShell, use `curl.exe` to avoid alias differences on some versions. Expected responses respectively:
 
 ~~~text
 hello-from-docker
 ok
 ~~~
 
-`docker run -e APP_MESSAGE=...` thay đổi hành vi ứng dụng khi chạy **mà không cần biên dịch lại JAR**. Đây là lợi ích của việc tách **artifact bất biến** khỏi **cấu hình không nhạy cảm theo môi trường**.
+`docker run -e APP_MESSAGE=...` alters runtime behavior **without recompiling the JAR**. This demonstrates separating **immutable artifacts** from **non-sensitive environment-specific configuration**.
 
-### 6.2. Kiểm tra PID 1, stop signal và graceful shutdown
+### 6.2. Inspect PID 1, stop signal, and graceful shutdown
 
 ~~~bash
 docker top java-multistage-app
@@ -406,38 +406,38 @@ docker logs --tail 30 java-multistage-app
 docker inspect java-multistage-app --format 'exit={{.State.ExitCode}}'
 ~~~
 
-Dấu hiệu mong đợi khi JVM nhận và xử lý SIGTERM bình thường là log `shutdown-requested` rồi container kết thúc. Nếu ứng dụng không dừng trong thời gian chờ, Docker có thể dùng SIGKILL, lúc đó shutdown hook không bảo đảm chạy.
+When the JVM receives and handles `SIGTERM` cleanly, logs show `shutdown-requested` before the container exits. If the app fails to stop within the timeout, Docker sends `SIGKILL`, which does not allow shutdown hooks to run.
 
-Trong production, cần đo thời gian dừng thực tế của API, request đang xử lý, kết nối database/queue, khả năng flush dữ liệu và readiness; lab chỉ có HTTP server đơn giản.
+In production, measure real API drain times, in-flight requests, database/queue connections, buffer flushing, and readiness; this lab uses only a minimal HTTP server.
 
-Dọn container lab:
+Clean up the lab container:
 
 ~~~bash
 docker rm java-multistage-app
 ~~~
 
-Nếu container vẫn chạy do sai khác môi trường, xác định nguyên nhân qua `docker ps -a` và log trước khi dùng `docker rm -f`.
+If the container is still running due to environment differences, check `docker ps -a` and logs before forcing removal with `docker rm -f`.
 
-### 6.3. Phân biệt stop/start với triển khai image mới
+### 6.3. Distinguish stop/start from deploying a new image
 
-Sửa `App.java`, build lại `java-multistage:lab` rồi `docker restart` container **đã tạo** sẽ không làm container đó tự chuyển sang image ID mới. Quy trình triển khai phải **tạo container mới** từ image đã build và kiểm tra ứng dụng.
+Editing `App.java`, rebuilding `java-multistage:lab`, and running `docker restart` on an **existing** container will not switch that container to the new image ID. Deployment must **create a new container** from the newly built image and verify the service.
 
-Đừng dùng `docker restart` như một cơ chế phát hành bản mới. Với Docker Compose, `docker compose up -d --build` hỗ trợ build và tái tạo service khi image/cấu hình thay đổi.
+Never treat `docker restart` as a release mechanism. With Docker Compose, `docker compose up -d --build` handles rebuilding and recreating services when images or configs change.
 
-## 7. Dung lượng, layer và cache trong multi-stage build
+## 7. Size, layers, and caching in multi-stage builds
 
-### 7.1. Vì sao runtime có thể gọn hơn?
+### 7.1. Why can runtime be leaner?
 
-Image runtime bắt đầu ở `eclipse-temurin:21-jre` và chỉ copy `app.jar`. Nó không cần chứa:
+The runtime image starts from `eclipse-temurin:21-jre` and copies only `app.jar`. It excludes:
 
-- `javac`, `jar` và các công cụ dành cho phát triển ở JDK.
-- File `App.java`, thư mục `classes` và output compile tạm.
-- Bộ công cụ Maven/Gradle và phần lớn cache dependency build, nếu dự án có dùng chúng.
-- Source/test/resources chỉ phục vụ quá trình build mà không cần khi chạy.
+- `javac`, `jar`, and JDK development tools.
+- `App.java`, the `classes` directory, and intermediate compiler outputs.
+- Maven/Gradle tools and most build dependency caches, when projects use them.
+- Source/tests/resources needed only at build time.
 
-Nhưng cần hiểu **builder image và build cache có thể vẫn chiếm dung lượng trong Docker Engine**. Multi-stage giúp image phát hành gọn hơn; nó **không tự dọn sạch toàn bộ cache** của máy đang build.
+Keep in mind that **builder images and build caches can still occupy space in Docker Engine**. Multi-stage builds slim down the released image; they **do not automatically purge caches** on the build host.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 docker image ls java-multistage
@@ -446,28 +446,28 @@ docker system df -v
 docker buildx du
 ~~~
 
-`docker buildx du` hiển thị cache theo builder được chọn nếu Buildx hỗ trợ. `docker system df` thống kê những phần Docker quản lý, không đồng nhất với phép đo trực tiếp file VHDX của Docker Desktop hoặc mọi filesystem của host.
+`docker buildx du` reports cache usage for the selected builder when supported. `docker system df` tracks Docker-managed storage, which differs from direct host measurements like Docker Desktop's VHDX file size.
 
-### 7.2. Build cache và package-manager cache là khác nhau
+### 7.2. Build cache vs. package-manager cache
 
-Với Dockerfile chính sử dụng `javac`, BuildKit có thể reuse kết quả `COPY`/`RUN` khi file nguồn và các input liên quan không đổi. Nếu sửa `App.java`, bước biên dịch và các bước phụ thuộc cần chạy lại.
+In the primary `javac` Dockerfile, BuildKit reuses `COPY`/`RUN` results whenever source files and inputs stay unchanged. Editing `App.java` triggers re-running compilation and dependent steps.
 
-Với dự án Maven/Gradle, còn có **package-manager cache** (ví dụ Maven repository `~/.m2` hoặc Gradle cache `~/.gradle`). BuildKit cache mount có thể giúp giữ dependency tải về khi một bước cài/build bị invalidated, nhưng:
+In Maven/Gradle projects, there is also **package-manager cache** (e.g., Maven `~/.m2` or Gradle `~/.gradle`). BuildKit cache mounts preserve downloaded dependencies when a build/install step is invalidated, though:
 
-- `RUN` được **build cache hit** thì không có Maven/Gradle thực thi; package cache không được truy cập.
-- `RUN` cần chạy lại thì cache của Maven/Gradle có thể giảm việc tải dependency, nếu mount còn dữ liệu hợp lệ.
-- Nội dung cache mount không tự đi vào runtime image; chỉ những artifact được `COPY --from` sang runtime được đưa qua.
-- Cache là **tối ưu**, không phải nơi lưu artifact nguồn chân lý hay credential dài hạn; build phải thành công khi cache rỗng.
+- If `RUN` gets a **build cache hit**, Maven/Gradle does not run and package cache is untouched.
+- When `RUN` re-executes, Maven/Gradle cache cuts down re-downloads if valid data remains in the mount.
+- Cache mount contents never leak into the runtime image; only artifacts explicitly moved via `COPY --from` cross over.
+- Caches are an **optimization**, not a source of truth for artifacts or long-term credentials; builds must still succeed with an empty cache.
 
-### 7.3. Đặt thứ tự COPY để tránh invalidation không cần thiết
+### 7.3. Order COPY instructions to avoid needless invalidation
 
-Trong ứng dụng Maven thật, `pom.xml` và lock/dependency metadata thường thay ít hơn source Java. Tách chúng ra trước `COPY src` giúp BuildKit reuse kết quả chuẩn bị dependency tốt hơn.
+In real Maven apps, `pom.xml` and lock/dependency metadata change less often than Java source code. Separating them before `COPY src` lets BuildKit reuse prepared dependency layers better.
 
-Với lab không có dependency ngoài, việc `COPY` đúng một file source đã đủ minh họa. Đừng copy cả repository vào build trước khi cần, vì thay README/test output có thể làm mất cache bước biên dịch không cần thiết.
+For this zero-dependency lab, copying a single source file already illustrates the principle. Avoid copying the whole repository into build early, since touching a README or test report would needlessly invalidate compilation caches.
 
-## 8. Docker Compose: vận hành runtime image như một service
+## 8. Docker Compose: running the runtime image as a service
 
-Tạo file `compose.yaml` trong thư mục lab:
+Create `compose.yaml` in the lab directory:
 
 ~~~yaml
 services:
@@ -489,19 +489,19 @@ services:
       - /tmp
 ~~~
 
-Ý nghĩa các thành phần:
+Meaning of each setting:
 
-- `build.target: runtime` yêu cầu Compose xuất **đúng stage runtime**, tránh dùng nhầm stage build/test.
-- `image` đặt tag cho image phát hành cục bộ.
-- `ports` publish dịch vụ trên **loopback host**, phù hợp lab khi không cần mở cho mạng bên ngoài.
-- `environment` là cấu hình khi tạo container, **không phải bí mật**. Với password/token cần secret manager hoặc mount runtime phù hợp.
-- `init: true` cho Docker dùng init nhỏ để chuyển tiếp tín hiệu và thu gom tiến trình mồ côi; Java không còn trực tiếp là PID 1 trong trường hợp này.
-- `stop_grace_period` cho ứng dụng thời gian dừng mềm.
-- `restart: unless-stopped` quản lý hành vi restart khi container kết thúc; không tự build image mới.
-- `mem_limit` minh họa giới hạn bộ nhớ container; cần đo heap/native memory của JVM và tài nguyên thật thay vì chọn 256 MiB cho mọi ứng dụng.
-- `read_only: true` làm root filesystem của container chỉ đọc; `tmpfs: /tmp` cho phép ghi dữ liệu tạm khi cần. Ứng dụng có đường dẫn ghi khác cần mount thích hợp.
+- `build.target: runtime` tells Compose to export **specifically the runtime stage**, avoiding build/test stages.
+- `image` sets the local release tag.
+- `ports` publishes the service on **host loopback**, fitting local labs that do not need external network exposure.
+- `environment` sets container runtime config, **not secrets**. Passwords/tokens require dedicated secret managers or secure runtime mounts.
+- `init: true` inserts a lightweight init process to forward signals and reap zombie processes; Java is no longer PID 1 directly here.
+- `stop_grace_period` grants the app time for graceful shutdown.
+- `restart: unless-stopped` controls container restart policy on exit; it never rebuilds images.
+- `mem_limit` illustrates a container memory cap; measure real JVM heap/native memory needs rather than picking 256 MiB blindly for all apps.
+- `read_only: true` makes the container root filesystem read-only; `tmpfs: /tmp` allows temporary writes when needed. Apps writing elsewhere require dedicated mounts.
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config --quiet
@@ -512,9 +512,9 @@ curl http://127.0.0.1:8080/health
 curl http://127.0.0.1:8080/
 ~~~
 
-Dự kiến endpoint `/health` trả `ok`; endpoint `/` trả `hello-from-compose`.
+`/health` should return `ok`; `/` should return `hello-from-compose`.
 
-Thử stop/dọn:
+Test stopping and cleanup:
 
 ~~~bash
 docker compose stop
@@ -522,11 +522,11 @@ docker compose logs --tail 30 java-app
 docker compose down
 ~~~
 
-`docker compose down` xóa các container/network do dự án quản lý theo phạm vi lệnh, **không mặc nhiên xóa named volume** nếu sau này dự án bổ sung volume. Không thêm `--volumes` chỉ để dọn bài lab khi chưa kiểm tra dữ liệu cần lưu.
+`docker compose down` deletes project-managed containers and networks within command scope, **not named volumes by default** if added later. Never pass `--volumes` just to clean up a lab before checking whether persistent data matters.
 
-### 8.1. Khi đổi mã nguồn và redeploy
+### 8.1. Changing source code and redeploying
 
-Sửa `App.java` rồi chạy `docker compose up -d --build` để build lại image, đồng bộ service và tái tạo container nếu image/cấu hình thay đổi. Dùng:
+Edit `App.java` and run `docker compose up -d --build` to rebuild the image, reconcile the service, and recreate the container if the image or config changed. Inspect with:
 
 ~~~bash
 docker compose ps
@@ -534,15 +534,15 @@ docker compose logs --tail 30 java-app
 docker compose images
 ~~~
 
-Cần phân biệt **image build mới** với **container cũ**. Việc thay Dockerfile không thay config của container đang chạy chỉ bằng restart.
+Distinguish a **newly built image** from an **old container**. Editing a Dockerfile does not update a running container via simple restart.
 
-## 9. Biến thể thực tế: dự án Java dùng Maven hoặc Gradle
+## 9. Real-world variant: Java projects using Maven or Gradle
 
-Nhiều dự án Java dùng Maven/Gradle để giải quyết dependency, biên dịch, chạy test và đóng gói artifact. Multi-stage vẫn giữ nguyên ý tưởng: **builder có build tool + JDK**, còn **runtime chỉ có JRE và artifact**.
+Many Java projects rely on Maven/Gradle to resolve dependencies, compile, run tests, and package artifacts. Multi-stage builds keep the exact same core idea: **builder holds build tools + JDK**, while **runtime holds only JRE and runnable artifacts**.
 
-### 9.1. Ví dụ Maven với BuildKit cache mount
+### 9.1. Maven example with BuildKit cache mount
 
-Giả sử một dự án Maven đã có `pom.xml`, mã nguồn `src`, các bài test và cấu hình tạo **file JAR có tên chính xác `app.jar`**, có manifest `Main-Class` hoặc bootable JAR phù hợp. Một Dockerfile minh họa:
+Suppose a Maven project has `pom.xml`, `src`, tests, and config outputting **a JAR literally named `app.jar`** with a proper `Main-Class` manifest or bootable JAR packaging. Illustrative Dockerfile:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -565,18 +565,18 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-**Đây là biến thể cho dự án Maven thực tế, không phải Dockerfile của lab `javac` ở mục 4.** Muốn chạy nguyên mẫu Maven này, dự án phải có POM tạo đúng file `target/app.jar` và JAR có thể khởi chạy bằng `java -jar`. Với Maven thông thường, chỉ tạo JAR bằng plugin mặc định chưa chắc đã tạo manifest Main-Class hoặc đóng gói thư viện bên thứ ba.
+**This is a variant for real Maven projects, not the `javac` lab Dockerfile from section 4.** Running this Maven template verbatim requires a POM producing `target/app.jar` runnable via `java -jar`. With standard Maven, the default JAR plugin alone may omit `Main-Class` or third-party dependencies.
 
-Nếu ứng dụng có dependency ngoài và JAR không phải **fat/uber/bootable JAR**, copy duy nhất file JAR có thể chưa đủ; cần đóng gói dependency đúng cách, hoặc copy runtime libraries theo cấu trúc classpath được thiết kế rõ ràng. Không nên copy nguyên `~/.m2` sang image runtime chỉ để “đủ thư viện”.
+If the app has external dependencies and the JAR is not a **fat/uber/bootable JAR**, copying just the JAR is insufficient; package dependencies properly or copy runtime libraries into a well-defined classpath layout. Never copy `~/.m2` wholesale into the runtime image just to "have all libraries."
 
-**`mvn verify`** trong Dockerfile mẫu chạy vòng đời build/test theo cấu hình POM, khác với `mvn package -DskipTests`. Các kiểm tra nào thực sự được chạy phụ thuộc plugin và dự án; pipeline CI vẫn cần test phù hợp, kiểm soát network, flaky tests, chất lượng artifact và bảo mật dependency.
+**`mvn verify`** in this sample executes the build/test lifecycle configured in the POM, unlike `mvn package -DskipTests`. Exactly which checks run depends on project plugins; CI pipelines still need proper test gates, network controls, flaky-test management, artifact quality checks, and dependency security reviews.
 
-### 9.2. Gradle cũng cùng nguyên tắc
+### 9.2. Gradle follows the same principles
 
-Với Gradle, thường dùng image builder có JDK + Gradle hoặc dùng Gradle Wrapper từ repository:
+With Gradle, builds commonly use an image with JDK + Gradle or the repository's Gradle Wrapper:
 
 ~~~dockerfile
-# Ví dụ khái niệm, không thay thế cấu hình dự án thật
+# Conceptual example, does not replace real project configuration
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 COPY gradlew settings.gradle.kts build.gradle.kts ./
@@ -587,45 +587,45 @@ RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew --no-daemon build
 ~~~
 
-Stage cuối của một dự án Gradle vẫn sẽ bắt đầu `FROM eclipse-temurin:21-jre`, sau đó `COPY --from=build` **đúng JAR có khả năng chạy**. Nếu dùng Spring Boot Gradle plugin, tên và nội dung boot JAR có thể khác JAR thông thường. Phải cấu hình tên artifact hoặc copy theo đường dẫn đã xác minh, không dựa vào wildcard có thể khớp nhiều JAR (ví dụ cả plain JAR lẫn boot JAR).
+A Gradle project's final stage still starts with `FROM eclipse-temurin:21-jre`, then `COPY --from=build` grabs **the exact runnable JAR**. With the Spring Boot Gradle plugin, bootable JAR names and contents differ from plain JARs. Configure explicit artifact names or copy verified exact paths rather than wildcards that could match multiple JARs (such as both plain and boot JARs).
 
-Với **Gradle Wrapper**, tập tin `gradle/wrapper/gradle-wrapper.jar` là phần của wrapper phải được quản lý và xác minh nguồn tin cậy; không tự bỏ nó khỏi context rồi kỳ vọng `./gradlew` tải/build đúng.
+With **Gradle Wrapper**, `gradle/wrapper/gradle-wrapper.jar` is part of the wrapper and must be managed and verified from a trusted source; do not exclude it from context and still expect `./gradlew` to bootstrap and build cleanly.
 
-### 9.3. Tối ưu đúng mục tiêu
+### 9.3. Targeted optimizations
 
-| Mục tiêu | Thực hành |
+| Goal | Practice |
 |---|---|
-| Không cài dependency lại khi chỉ sửa Java source | Tách `COPY pom.xml`/metadata trước `COPY src` khi phù hợp |
-| Tái sử dụng dependency khi bước Maven/Gradle chạy lại | BuildKit `RUN --mount=type=cache` đúng đường dẫn/user |
-| Không đưa compiler/build tool vào runtime | `FROM JRE AS runtime` và `COPY --from=build` chỉ artifact cần chạy |
-| Giữ runtime image dễ chạy | Tạo bootable JAR hoặc cấu trúc classpath đầy đủ |
-| Chạy test trước phát hành | Stage/test task phụ thuộc vào build runtime, đồng thời có test CI rõ ràng |
-| Build đa kiến trúc | Kiểm tra bytecode, native libraries, platform và digest theo kiến trúc |
-| Kiểm soát chuỗi cung ứng | Pin image/dependency, dùng SBOM/scanner, build secrets, xác minh artifact |
+| Avoid re-fetching dependencies on Java source edits | Separate `COPY pom.xml`/metadata before `COPY src` where suitable |
+| Reuse dependencies when Maven/Gradle steps re-run | BuildKit `RUN --mount=type=cache` with matching path/user |
+| Keep compiler/build tools out of runtime | `FROM JRE AS runtime` and `COPY --from=build` runnable artifacts only |
+| Keep runtime image easy to start | Build a bootable JAR or complete classpath structure |
+| Run tests before release | Wire test stage/task into runtime build or explicit CI test gate |
+| Multi-architecture builds | Verify bytecode, native libraries, platform, and per-arch digests |
+| Supply chain control | Pin images/dependencies, use SBOMs/scanners, build secrets, verify artifacts |
 
-## 10. Bảo mật image runtime và chuỗi cung ứng
+## 10. Runtime image and supply chain security
 
-Multi-stage build tạo một **ranh giới artifact**, nhưng bản thân nó không phải công cụ bảo mật tuyệt đối.
+Multi-stage builds create an **artifact boundary**, yet are not a standalone security solution.
 
-### 10.1. Giữ runtime image tối thiểu và đúng quyền
+### 10.1. Keep the runtime image minimal with proper permissions
 
-- Chỉ copy **JAR và runtime resources** cần thiết; tránh copy source, test data, output build thừa hoặc các công cụ tải package.
-- Dùng `USER` không phải root và mở những quyền/mount thực sự cần; `EXPOSE` không phải cơ chế firewall.
-- Hạn chế ghi vào filesystem container; dùng volume cho dữ liệu bền vững và tmpfs hoặc vùng tạm phù hợp khi cần.
-- Kiểm tra JRE image có những OS libraries/JVM modules nào; runtime càng gọn không đồng nghĩa không có lỗ hổng.
-- Sử dụng cấu hình CPU/RAM/PID phù hợp. JVM có heap, native memory, thread stack, metaspace, JIT code cache; **giới hạn memory của container không bằng giới hạn heap JVM**.
+- Copy only needed **JARs and runtime resources**; keep out sources, test fixtures, extra build outputs, and package downloaders.
+- Use a non-root `USER` and grant only genuinely needed permissions/mounts; `EXPOSE` is not a firewall.
+- Limit writes to the container filesystem; use volumes for persistent data and tmpfs or suitable temp areas where needed.
+- Inspect which OS libraries and JVM modules reside in the JRE image; a leaner runtime does not guarantee zero vulnerabilities.
+- Configure appropriate CPU/RAM/PID limits. The JVM allocates heap, native memory, thread stacks, metaspace, and JIT code cache; **container memory limit is not equal to JVM heap limit**.
 
-### 10.2. Đừng đưa bí mật vào layer build rồi tin rằng runtime đã an toàn
+### 10.2. Never put secrets into build layers assuming runtime is safe
 
-Multi-stage build giúp runtime không tự kế thừa các file ở builder, nhưng:
+Multi-stage builds prevent runtime from automatically inheriting builder files, yet:
 
-- Nếu token đã đi vào image layer hoặc cache của **stage build**, nó vẫn có thể xuất hiện trong build cache, artifact trung gian hoặc logs của CI dù không được copy sang runtime.
-- Nếu artifact được copy chứa token hoặc file cấu hình nhạy cảm, token vẫn đến runtime.
-- `ARG` và `ENV` không phải cơ chế cấp bí mật an toàn cho build.
-- Dùng **BuildKit secret mount** cho dependency private và SSH mount đúng trường hợp, kết hợp kiểm soát quyền, log, cache và builder.
-- Với secret mà ứng dụng **cần lúc chạy**, dùng cơ chế runtime secret riêng; không bake nó vào JAR hoặc Dockerfile.
+- If a token enters an image layer or cache of the **build stage**, it can still persist in build caches, intermediate artifacts, or CI logs even when never copied to runtime.
+- If a copied artifact embeds a token or sensitive config file, the token reaches runtime anyway.
+- `ARG` and `ENV` are unsafe mechanisms for passing build secrets.
+- Use **BuildKit secret mounts** for private dependencies and SSH mounts where appropriate, alongside access controls for logs, caches, and builders.
+- For secrets the app **needs at runtime**, use dedicated runtime secret mechanisms; never bake them into JARs or Dockerfiles.
 
-Ví dụ một bước Maven cần file cấu hình riêng có thể dùng ý tưởng sau (không áp dụng trực tiếp nếu chưa có file hợp lệ):
+For instance, a Maven step needing custom private settings can follow this idea (not directly runnable without a valid file):
 
 ~~~dockerfile
 RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml,required=true \
@@ -633,86 +633,86 @@ RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml,required
     mvn -B -ntp verify
 ~~~
 
-Secret mount không tự commit file settings vào image; cache mount giữ dependency tải về. Nhưng nếu build script ghi secret vào file kết quả/log, hoặc cache repository bị chia sẻ không đúng quyền, vẫn có nguy cơ lộ thông tin. Chỉ cấp secret cho các stage/bước thực sự cần.
+Secret mounts do not commit settings files into image layers; cache mounts retain downloaded dependencies. Still, if build scripts write secrets into output artifacts/logs, or cache repositories have loose permissions, exposure risks remain. Grant secrets only to the exact stages/steps requiring them.
 
-### 10.3. Pin image và tái build có kiểm soát
+### 10.3. Pin images and rebuild under control
 
-Tag như `eclipse-temurin:21-jdk` hoặc `eclipse-temurin:21-jre` hữu ích trong lab, nhưng **tag có thể cập nhật**. Với production, nên xác minh và pin digest của image nền theo nền tảng/chu kỳ phát hành, quản lý lockfile và có lịch nâng cấp JDK/JRE để nhận bản vá.
+Tags like `eclipse-temurin:21-jdk` or `eclipse-temurin:21-jre` work nicely in labs, yet **tags mutate**. In production, verify and pin base image digests per platform/release cycle, lock dependencies, and schedule JDK/JRE upgrades to pick up security patches.
 
-Không pin hai stage vào các runtime không tương thích; cần biết phiên bản Java, package/native compatibility và image architecture. Nếu sử dụng registry private, kiểm tra provenance, SBOM, vulnerability scanning và quyền đọc image.
+Never pin the two stages to incompatible runtimes; verify Java versions, OS package/native compatibility, and image architectures. With private registries, enforce provenance, SBOMs, vulnerability scanning, and image pull access controls.
 
-### 10.4. Multi-stage không thay thế kiểm thử ứng dụng
+### 10.4. Multi-stage does not replace application testing
 
-Stage test với `--self-test` chỉ khẳng định JVM chạy được một nhánh đơn giản. Một pipeline phát hành còn có thể cần:
+A test stage running `--self-test` only verifies the JVM launches a trivial branch. A full release pipeline may also need:
 
-1. Unit tests và integration tests phù hợp.
-2. Kiểm tra API/healthcheck sau khi tạo container từ runtime image.
-3. Phân tích dependency/SBOM và quét lỗ hổng image.
-4. Kiểm tra quyền của user, mount, network và cấu hình secrets.
-5. Kiểm tra graceful shutdown, tài nguyên JVM và rollback.
-6. Tạo image theo digest/version xác minh được và lưu thông tin phục vụ truy xuất.
+1. Appropriate unit and integration tests.
+2. API/healthcheck verification against a container started from the runtime image.
+3. Dependency/SBOM analysis and image vulnerability scanning.
+4. Verification of user permissions, mounts, networks, and secrets configuration.
+5. Testing graceful shutdown, JVM memory sizing, and rollback.
+6. Exporting images with verifiable digests/versions for traceability.
 
-## 11. Những lỗi thường gặp khi chuyển sang multi-stage build
+## 11. Common issues when adopting multi-stage builds
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách chẩn đoán/khắc phục |
+| Symptom | Common cause | Diagnosis / resolution |
 |---|---|---|
-| `COPY --from=build ...` báo không tìm thấy file | Đường dẫn output của `javac`, `jar`, Maven/Gradle sai; stage name sai | Xác minh `WORKDIR`, output path, stage được đặt tên và artifact thật |
-| `no main manifest attribute` | JAR thiếu `Main-Class` | Dùng `jar --main-class` hoặc cấu hình plugin tạo bootable/executable JAR |
-| `ClassNotFoundException`/`NoClassDefFoundError` | Copy thiếu dependency runtime hoặc sai main class/classpath | Đóng gói bootable JAR hoặc đầy đủ lib/classpath tương ứng |
-| `UnsupportedClassVersionError` | Builder dùng Java mới hơn runtime | Đồng bộ major version hoặc compile đúng `--release` và kiểm thử runtime |
-| `Module jdk.httpserver not found` | Runtime `jlink`/JRE tùy biến thiếu module | Bổ sung module hoặc chọn runtime Java có module đó |
-| Image runtime vẫn có `javac` | Stage cuối vẫn là image JDK; hoặc copy nhầm toàn bộ JDK | Xem `FROM` cuối, `docker image inspect`, `docker run --entrypoint ...` |
-| Docker build qua stage test nhưng không in lại `self-test=PASS` | BuildKit reuse kết quả stage test từ cache | Xem `CACHED`; cần test thực thi thật thì chạy test CI hoặc invalidate có kiểm soát |
-| Container không nghe cổng host | Thiếu `-p`, app chỉ bind loopback trong container, sai port hoặc không chạy | `docker ps`, `docker logs`, `curl` đúng địa chỉ/cổng |
-| Chạy image bằng UID 10001 bị `permission denied` | File copy có quyền sai hoặc app ghi vào thư mục không được phép | `COPY --chown`, mount/permission phù hợp, tránh chuyển sang root vô cớ |
-| Runtime chỉ đọc làm app lỗi | JVM/app ghi cache/temp/log vào đường dẫn trên root filesystem | Cấp `tmpfs` hoặc writable volume đúng chỗ, cấu hình temp path và log stdout |
-| `docker compose restart` vẫn chạy mã cũ | Container cũ được tạo từ image trước; restart không recreate | `docker compose up -d --build` và kiểm tra container/image ID |
-| Runtime image lớn hơn dự kiến | Base JRE lớn, dependency đóng gói thừa, artifact không tối ưu | `docker image ls`/`history`, multi-stage copy chọn lọc, phân tích package |
-| Builder cache đầy đĩa dù image runtime nhỏ | BuildKit giữ intermediate snapshots/dependency cache | `docker system df`, `docker buildx du` và garbage collection có kiểm soát |
-| Build trên amd64 nhưng runtime arm64 lỗi | Native artifact không phù hợp platform; tham chiếu base sai kiến trúc | Kiểm tra `--platform`, native libs/JNI, multi-arch manifest và builder |
-| Build cần secret private repo nhưng token bị lộ | Đưa token qua `ARG`/`COPY` hoặc lệnh in log | Dùng BuildKit secret mount và xác minh output/cache; thu hồi token đã lộ |
+| `COPY --from=build ...` reports file not found | Wrong output path from `javac`, `jar`, Maven/Gradle; wrong stage name | Verify `WORKDIR`, output path, stage naming, and actual artifact |
+| `no main manifest attribute` | JAR lacks `Main-Class` | Use `jar --main-class` or configure bootable/executable JAR plugin |
+| `ClassNotFoundException`/`NoClassDefFoundError` | Missing copied runtime dependencies or wrong main class/classpath | Package a bootable JAR or complete lib/classpath directory |
+| `UnsupportedClassVersionError` | Builder used newer Java than runtime | Align major versions or compile with `--release` and test runtime |
+| `Module jdk.httpserver not found` | Custom `jlink`/minimal JRE lacks module | Add module or choose a Java runtime containing it |
+| Runtime image still has `javac` | Final stage is still a JDK image, or whole JDK was copied | Check final `FROM`, `docker image inspect`, `docker run --entrypoint ...` |
+| Docker build passes test stage without printing `self-test=PASS` | BuildKit reused cached test stage result | Check `CACHED`; for live execution, run CI tests or invalidate cache intentionally |
+| Container unreachable on host port | Missing `-p`, app bound to container loopback only, wrong port, or crashed | `docker ps`, `docker logs`, `curl` right address/port |
+| Running as UID 10001 fails with `permission denied` | Wrong copied file permissions or app writes to forbidden directory | `COPY --chown`, proper mounts/permissions; avoid reverting to root |
+| Read-only runtime crashes the app | JVM/app writes cache/temp/logs to root filesystem | Provide `tmpfs` or writable volume, set temp path and stdout logging |
+| `docker compose restart` still runs old code | Existing container uses prior image; restart does not recreate | Run `docker compose up -d --build` and inspect container/image IDs |
+| Runtime image larger than expected | Large JRE base, bloated dependencies, unoptimized artifact | `docker image ls`/`history`, selective multi-stage copy, inspect packages |
+| Builder cache fills disk even with small runtime image | BuildKit retains intermediate snapshots/dependency caches | `docker system df`, `docker buildx du`, and controlled garbage collection |
+| Built on amd64 fails on arm64 runtime | Native artifact mismatches platform; wrong base architecture | Check `--platform`, native libs/JNI, multi-arch manifests, and builder |
+| Build needs private repo secret yet token leaks | Passed token via `ARG`/`COPY` or printed to logs | Use BuildKit secret mounts, inspect outputs/caches, revoke exposed token |
 
-### 11.1. Trình tự điều tra khi image cuối không chạy
+### 11.1. Investigation sequence when the final image fails to start
 
-1. **Build có tạo ra JAR không?** Chọn `--target build`, kiểm tra exit code và output của bước `jar`/Maven.
-2. **JAR có main class và bytecode tương thích không?** Kiểm tra manifest và phiên bản Java; nếu thiếu dependency, xử lý packaging.
-3. **Stage runtime copy đúng đường dẫn không?** Xem tên stage và `COPY --from=...`; kiểm tra file artifact thực sự tồn tại.
-4. **ENTRYPOINT có đúng không?** Dùng `docker image inspect ... .Config.Entrypoint` và logs.
-5. **Có lỗi quyền/user không?** Kiểm tra owner, permission, read-only rootfs và đường dẫn cần ghi.
-6. **Đúng cổng và network không?** Phân biệt `EXPOSE` với `ports`/`-p`, quan sát log và HTTP health.
-7. **Có đang chạy image/container cũ không?** Đối chiếu image ID và cách Compose tạo container.
-8. **Tài nguyên JVM có đủ không?** Xem memory, CPU, số thread, lỗi OOM và exit code; đừng chỉ tăng heap theo cảm tính.
+1. **Did the build create the JAR?** Target `--target build`, check exit codes and `jar`/Maven outputs.
+2. **Does the JAR have a main class and compatible bytecode?** Check manifest and Java version; fix packaging if dependencies are missing.
+3. **Does the runtime stage copy from the right path?** Verify stage name and `COPY --from=...`; confirm the artifact actually exists.
+4. **Is `ENTRYPOINT` right?** Check `docker image inspect ... .Config.Entrypoint` and logs.
+5. **Are there user/permission errors?** Inspect owner, permissions, read-only rootfs, and writable paths.
+6. **Are ports and networks right?** Distinguish `EXPOSE` from `ports`/`-p`; inspect logs and HTTP health.
+7. **Is an old image/container still running?** Compare image IDs and how Compose recreates containers.
+8. **Are JVM resources sufficient?** Inspect memory, CPU, thread count, OOM flags, and exit codes rather than bumping heap blindly.
 
-## 12. Bài tập tổng hợp và tiêu chí hoàn thành
+## 12. Comprehensive exercise and completion criteria
 
-**Tình huống:** một nhóm có ứng dụng Java 21 chạy trên Docker Compose. Dockerfile hiện dùng JDK để compile và chạy luôn trong image; runtime chứa source và tools không cần thiết. Sau khi chuyển sang JRE, ứng dụng gặp lỗi vì copy nhầm đường dẫn JAR, và pipeline không kiểm tra việc khởi động thật sự của image.
+**Scenario:** a team has a Java 21 application running on Docker Compose. Their current Dockerfile uses a JDK both to compile and run inside the same image, leaving source code and unnecessary tools in runtime. After switching to a JRE, the app breaks due to copying the wrong JAR path, and the pipeline does not test whether the image actually starts.
 
-Hãy hoàn thành các bước sau:
+Complete the following steps:
 
-| Bước | Minh chứng | Cần giải thích |
+| Step | Evidence | What to explain |
 |---|---|---|
-| 1 | Vẽ các stage `build`, `test`, `runtime` | Vì sao stage runtime không tự kế thừa filesystem của builder? |
-| 2 | Build image Java theo Dockerfile ở mục 4 | `javac` và `jar` chạy ở đâu, JAR đi qua stage bằng lệnh nào? |
-| 3 | Build `--target build` và image runtime | Vì sao hai target có nội dung và kích thước khác nhau? |
-| 4 | Kiểm tra stage test cho `self-test=PASS` | Vì sao test stage phụ thuộc build, và cache hit có ý nghĩa gì? |
-| 5 | Chạy runtime container, kiểm tra `/` và `/health` | `EXPOSE`, `-p`, ứng dụng bind interface khác nhau thế nào? |
-| 6 | Dừng container và kiểm tra log shutdown | ENTRYPOINT, PID 1 và graceful stop ảnh hưởng gì đến vận hành? |
-| 7 | Chạy ứng dụng bằng Compose với `init: true`, read-only root | Vì sao cần cấu hình quyền, tmpfs và giới hạn RAM/JVM? |
-| 8 | Đổi mã, build lại và recreate container | Vì sao restart container cũ không tự áp dụng JAR mới? |
-| 9 | Phác thảo biến thể Maven/Gradle và cache mount | Cách chỉ copy JAR chạy được, không đưa Maven/Gradle vào runtime? |
-| 10 | Review bảo mật artifact và image | Secrets, SBOM, digest, dependency, user không root và quyền truy cập được kiểm soát ra sao? |
+| 1 | Diagram `build`, `test`, and `runtime` stages | Why doesn't the runtime stage automatically inherit the builder's filesystem? |
+| 2 | Build the Java image per section 4's Dockerfile | Where do `javac` and `jar` run, and which command moves the JAR across stages? |
+| 3 | Build `--target build` and the runtime image | Why do the two targets differ in contents and size? |
+| 4 | Verify test stage prints `self-test=PASS` | Why does test depend on build, and what does a cache hit mean? |
+| 5 | Run runtime container, test `/` and `/health` | How do `EXPOSE`, `-p`, and the app's bind interface differ? |
+| 6 | Stop container and check shutdown logs | How do ENTRYPOINT, PID 1, and graceful stop impact operations? |
+| 7 | Run via Compose with `init: true` and read-only root | Why configure permissions, tmpfs, and RAM/JVM limits? |
+| 8 | Edit code, rebuild, and recreate container | Why doesn't restarting the old container apply the new JAR? |
+| 9 | Sketch a Maven/Gradle variant with cache mounts | How to copy only a runnable JAR without shipping Maven/Gradle to runtime? |
+| 10 | Perform artifact and image security review | How are secrets, SBOMs, digests, dependencies, non-root users, and access controlled? |
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- **Có cần JDK trong runtime image chỉ để chạy JAR thông thường không?** Thường không; JRE phù hợp có thể đủ, trừ khi ứng dụng cần công cụ/module JDK bổ sung trong lúc chạy.
-- **`COPY --from=build` thực hiện lúc build hay lúc chạy container?** Lúc build; nó tạo nội dung trong image kết quả, không phải mount volume runtime.
-- **Vì sao `RUN rm -rf src` ở layer cuối của image một stage không tương đương multi-stage?** Source có thể vẫn còn trong layer lịch sử; runtime bắt đầu từ một `FROM` riêng mới tránh tự mang theo layer builder.
-- **Nếu image runtime chỉ copy `app.jar` nhưng thiếu thư viện bên ngoài thì sao?** Phải tạo JAR tự chứa dependency hoặc copy đúng runtime libraries/classpath, không chỉ sửa ENTRYPOINT.
-- **Tại sao compiler Java 21 và runtime Java 17 có thể không tương thích?** Bytecode/API yêu cầu JVM phù hợp; target Java phải được xác định và kiểm tra.
-- **Build test stage có bảo đảm test đã chạy lại trong lần build hiện tại không?** Không nhất thiết, builder có thể tái sử dụng cache của bước kiểm tra.
-- **Image runtime gọn có nghĩa Docker host không còn build cache?** Không. Build cache và intermediate stages có thể được lưu riêng trong builder.
-- **Tại sao dùng UID không phải root?** Để giảm quyền của tiến trình trong container; vẫn cần kiểm soát mount, capability, network và secrets.
-- **Đổi `APP_MESSAGE` có cần rebuild image không?** Không. Đây là cấu hình runtime có thể cấp khi tạo container.
-- **Khi nào phải tạo lại container?** Khi muốn áp dụng image/JAR mới hoặc các cấu hình tạo container thay đổi, thay vì chỉ start/restart container cũ.
+- **Is a JDK required in the runtime image solely to run a standard JAR?** Usually no; an appropriate JRE suffices unless the app needs extra JDK tools/modules at runtime.
+- **Does `COPY --from=build` run at build time or container runtime?** At build time; it embeds contents into the resulting image, rather than mounting a runtime volume.
+- **Why isn't `RUN rm -rf src` in the final layer of a single-stage image equivalent to multi-stage?** Source may persist in earlier image history layers; starting runtime from its own `FROM` avoids carrying builder layers at all.
+- **What if the runtime image copies only `app.jar` yet lacks external libraries?** Package a self-contained JAR or copy matching runtime libraries/classpath, rather than tweaking `ENTRYPOINT` alone.
+- **Why can a Java 21 compiler and Java 17 runtime be incompatible?** Bytecode/APIs require a matching JVM; target Java versions must be aligned and tested.
+- **Does building the test stage guarantee tests re-executed during the current build?** Not necessarily; the builder may have reused cached test-step results.
+- **Does a lean runtime image mean the Docker host holds zero build cache?** No. Build caches and intermediate stages can remain stored separately in the builder.
+- **Why use a non-root UID?** To restrict container process privileges; mounts, capabilities, networks, and secrets still require oversight.
+- **Does changing `APP_MESSAGE` require rebuilding the image?** No. It is runtime configuration passed at container creation.
+- **When must you recreate a container?** Whenever applying a new image/JAR or modified container creation config, instead of simply starting/restarting an existing container.
 
-Từ ví dụ này, bạn có thể ghi nhớ nguyên tắc **“build bằng bộ công cụ đủ mạnh, phát hành bằng môi trường chạy đủ dùng”**. Multi-stage build phân định rõ JDK/compiler/tests với JRE và artifact chạy; BuildKit giúp tái sử dụng cache, còn Docker Compose và Docker Engine cung cấp cách cấu hình, giám sát và thay container khi triển khai. Khi kết hợp với kiểm thử, cấp secret đúng pha, quản lý tài nguyên JVM và xác minh image, bạn sẽ có một quy trình đóng gói Java gọn hơn, dễ dự đoán hơn và an toàn hơn cho môi trường vận hành.
+From this example, remember the rule: **"build with a capable toolchain, ship with a purpose-fit runtime."** Multi-stage builds cleanly divide JDK/compilers/tests from the JRE and runnable artifacts; BuildKit speeds rebuilds with cache reuse, while Docker Compose and Docker Engine handle configuration, monitoring, and container replacement in deployment. Combined with testing, proper secret injection, JVM resource sizing, and image verification, you achieve a leaner, more predictable, and safer Java packaging workflow for operations.

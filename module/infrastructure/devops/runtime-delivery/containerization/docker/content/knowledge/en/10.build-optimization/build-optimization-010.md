@@ -1,116 +1,116 @@
-# Đọc kết quả bản dựng để tìm bước chậm và bước bị mất cache
+# Reading Build Output to Find Slow Steps and Cache Misses
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objective and Real-World Scenario
 
-Một nhóm phát triển có Dockerfile chỉ vài chục dòng, nhưng trong CI mỗi lần build lại kéo dài nhiều phút. Lần chạy trên laptop chỉ mất vài giây, còn lần chạy trong pipeline mất vài phút. Đổi một dòng trong mã nguồn cũng khiến bước cài thư viện chạy lại, mặc dù tệp khai báo dependency không thay đổi. Những hiện tượng đó không thể xử lý hiệu quả chỉ bằng lời khuyên “dùng image nhỏ hơn” hoặc “bật cache”.
+A development team has a Dockerfile only a few dozen lines long, yet in CI every build takes several minutes. Runs on a laptop finish in seconds, while pipeline runs drag on for minutes. Changing one line of source code also forces library installation to rerun, even though the dependency manifest did not change. Those symptoms cannot be fixed effectively with vague advice like "use a smaller image" or "turn on caching."
 
-Để tối ưu có cơ sở, trước hết phải **đọc được bản ghi tiến trình build**, xác định bước nào tốn thời gian, bước nào được tái sử dụng và **vì sao lần build sau không đạt cache hit**. Với Docker hiện đại, BuildKit hiển thị các bước theo đồ thị công việc, thường có ID dạng `#7`, mô tả thao tác, trạng thái `CACHED`/`DONE` và thời gian chạy.
+To optimize with evidence, you must first **read the build progress output**, pinpoint which steps consume time, which are reused, and **why a subsequent build failed to hit the cache**. In modern Docker, BuildKit prints steps as a task graph, typically showing IDs like `#7`, operation descriptions, `CACHED`/`DONE` states, and execution durations.
 
-Bài thuộc chương **Tối ưu bản dựng** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, nối kiến thức Dockerfile, image/layer, Docker Engine, BuildKit và Buildx với thực hành tối ưu CI, kiểm soát dung lượng, nguồn gốc dependency, bảo mật chuỗi cung ứng và xử lý lỗi triển khai.
+This lesson belongs to the **Build Optimization** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module, connecting Dockerfiles, images/layers, Docker Engine, BuildKit, and Buildx with CI optimization, disk management, dependency provenance, supply-chain security, and deployment troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Bật đầu ra build **`--progress=plain`** để phân tích từng bước thay vì chỉ nhìn thanh tiến độ.
-- Phân biệt thời gian xử lý **build context**, tải metadata/image, `RUN`, `COPY`, build đa kiến trúc và xuất image.
-- Nhận diện **cache hit**, **cache miss**, **cache invalidation** và giới hạn của thông tin `CACHED`.
-- Xác định nguyên nhân: thứ tự Dockerfile sai, build context lớn, `COPY . .` quá sớm, dependency thay đổi, base image đổi, builder mới hoặc cache ngoài không được import.
-- Biết khác nhau giữa **layer/instruction cache** và **cache mount** của BuildKit.
-- Thực hiện bài lab đo ba trường hợp: không thay đổi đầu vào, chỉ sửa mã ứng dụng và thay file dependency.
-- Đề xuất tối ưu phù hợp và kiểm tra lại bằng số liệu, không hy sinh tính tái lập hay bí mật build.
+- Enable **`--progress=plain`** build output to analyze individual steps instead of staring at a collapsing progress bar.
+- Distinguish time spent on **build context**, fetching metadata/images, `RUN`, `COPY`, multi-platform builds, and exporting images.
+- Identify **cache hits**, **cache misses**, **cache invalidation**, and the limits of `CACHED` status.
+- Diagnose root causes: poor Dockerfile ordering, oversized build contexts, premature `COPY . .`, dependency edits, base image updates, fresh builders, or unimported external caches.
+- Tell the difference between BuildKit **layer/instruction cache** and **cache mounts**.
+- Run a lab measuring three scenarios: unchanged inputs, application-code-only edits, and dependency-file edits.
+- Propose targeted optimizations and verify them quantitatively without sacrificing reproducibility or build secrets.
 
-## 2. Các giai đoạn cần đọc trong một lần Docker build
+## 2. Stages to Inspect During a Docker Build
 
-Khi dùng BuildKit, lệnh build không chỉ thực thi Dockerfile tuần tự như một shell script. Builder dựng một **đồ thị phụ thuộc** từ Dockerfile và build context, có thể xử lý song song những công việc không phụ thuộc nhau, kiểm tra cache, lấy nội dung từ registry và xuất các lớp image.
+Under BuildKit, a build does not execute a Dockerfile strictly linearly like a shell script. The builder constructs a **dependency graph** from the Dockerfile and build context, can run independent tasks in parallel, evaluates caches, fetches registry content, and exports image layers.
 
 ```mermaid
 flowchart TD
-    START["docker buildx build"] --> DEF["Đọc Dockerfile và frontend"]
-    START --> CTX["Đọc .dockerignore và build context"]
-    DEF --> META["Tra metadata/image base từ registry hoặc cache"]
-    CTX --> COPY["COPY / ADD: tính checksum đầu vào"]
-    META --> DAG["Đồ thị các build steps"]
+    START["docker buildx build"] --> DEF["Load Dockerfile and frontend"]
+    START --> CTX["Load .dockerignore and build context"]
+    DEF --> META["Resolve base image metadata from registry or cache"]
+    CTX --> COPY["COPY / ADD: compute input checksums"]
+    META --> DAG["Build step graph"]
     COPY --> DAG
-    DAG --> HIT{"Cache key phù hợp?"}
-    HIT -->|"Có"| CACHED["CACHED: tái sử dụng kết quả"]
-    HIT -->|"Không"| RUN["Thực thi RUN/COPY/ADD liên quan"]
-    RUN --> STORE["Lưu kết quả vào cache nếu hỗ trợ"]
+    DAG --> HIT{"Cache key match?"}
+    HIT -->|"Yes"| CACHED["CACHED: reuse stored result"]
+    HIT -->|"No"| RUN["Execute relevant RUN/COPY/ADD"]
+    RUN --> STORE["Save result to cache if supported"]
     CACHED --> EXPORT["Export image / push / load"]
     STORE --> EXPORT
 ```
 
-Các pha chính thường thấy:
+Commonly observed phases:
 
-| Nhóm dòng tiến trình | Ý nghĩa | Dấu hiệu bottleneck |
+| Progress line group | Meaning | Bottleneck indicators |
 | --- | --- | --- |
-| `load build definition from Dockerfile` | Nạp Dockerfile và cú pháp frontend | Tệp không truy cập được hoặc frontend khó tải |
-| `resolve image config`, `load metadata for ...` | Phân giải image nền, manifest/tag/digest | DNS, registry, xác thực hoặc mạng chậm |
-| `load .dockerignore` | Đọc quy tắc loại file khỏi context | File ignore sai dẫn đến context quá lớn |
-| `load build context` | Đưa các file cần thiết cho builder | Nhiều file, dung lượng lớn, thay đổi liên tục |
-| `[stage n/m] COPY ...` | Sao chép tập file vào một stage | File đổi khiến cache của bước COPY và các bước sau bị ảnh hưởng |
-| `[stage n/m] RUN ...` | Chạy lệnh như cài package, compile, test | Package download, compiler, I/O hoặc CPU chậm |
-| `CACHED` | Kết quả của vertex được tái sử dụng | Tốt cho tốc độ, nhưng phải kiểm tra có đủ tươi và đúng input không |
-| `exporting layers`, `exporting manifest` | Xuất image/config/manifest | Ghi layer, nén, tải về hoặc push có thể chiếm nhiều thời gian |
-| `importing cache manifest`, `exporting cache` | Đọc/ghi cache bên ngoài | Registry cache không truy cập được hoặc overhead truyền cache |
+| `load build definition from Dockerfile` | Loads Dockerfile and frontend syntax | Unreachable file or slow frontend pull |
+| `resolve image config`, `load metadata for ...` | Resolves base image manifest/tag/digest | Slow DNS, registry, authentication, or network |
+| `load .dockerignore` | Reads context exclusion rules | Missing/wrong ignore rules leading to huge context |
+| `load build context` | Provides needed files to the builder | Many files, large size, continuously changing files |
+| `[stage n/m] COPY ...` | Copies a file set into a stage | Changed files invalidate `COPY` and downstream steps |
+| `[stage n/m] RUN ...` | Runs commands such as package install, compile, tests | Slow downloads, compiler, I/O, or CPU |
+| `CACHED` | Vertex result was reused | Good for speed, though verify freshness and exact inputs |
+| `exporting layers`, `exporting manifest` | Exports image/config/manifest | Layer writes, compression, downloads, or pushes take long |
+| `importing cache manifest`, `exporting cache` | Reads/writes external cache | Unreachable registry cache or cache transfer overhead |
 
-**Điểm cốt lõi:** thời gian `docker build` đo bằng đồng hồ có thể khác tổng thời gian của các bước trong log vì BuildKit làm một số việc song song. Không cộng mọi dòng thời gian rồi mặc định đó là thời gian thực thi tổng.
+**Key point:** wall-clock `docker build` duration can differ from the sum of step durations in logs because BuildKit executes some tasks concurrently. Never add up every line's timing and assume that equals total execution time.
 
-## 3. Cách mở output có thể phân tích
+## 3. Enabling Analyzable Output
 
-### 3.1 Dùng BuildKit plain progress
+### 3.1 Using BuildKit Plain Progress
 
-Tại thư mục có Dockerfile:
+In the directory containing your Dockerfile:
 
 ```bash
 docker build --progress=plain -t build-analysis:demo .
 ```
 
-Hoặc Buildx:
+Or with Buildx:
 
 ```bash
 docker buildx build --progress=plain --load -t build-analysis:demo .
 ```
 
-- `--progress=plain` in các dòng có thể đọc, lưu và so sánh; phù hợp CI logs hơn giao diện `auto` dạng thanh tiến độ.
-- `--load` yêu cầu nạp kết quả image vào local Docker image store, thường dùng cho **bản dựng một nền tảng** và builder hỗ trợ; khi build đa nền tảng/driver khác, cách xuất kết quả có thể cần `--push` hoặc `--output` thích hợp.
-- `-t` đặt tên image kết quả; `.` là build context.
-- Các ví dụ trên yêu cầu Dockerfile và source hợp lệ; không phải lệnh phải chạy trong thư mục repository học liệu.
+- `--progress=plain` prints readable, loggable, diff-friendly lines; far better for CI logs than the dynamic `auto` progress UI.
+- `--load` loads the resulting image into the local Docker image store, typically for **single-platform builds** on compatible builders; multi-platform builds or other drivers may require `--push` or appropriate `--output` flags.
+- `-t` names the resulting image; `.` is the build context.
+- These examples require a valid Dockerfile and source files; they are not commands to run inside a documentation repository.
 
-Có thể đặt biến môi trường trên shell dùng cú pháp phù hợp:
+You can also set the environment variable using your shell's syntax:
 
 ```bash
 BUILDKIT_PROGRESS=plain docker buildx build -t build-analysis:demo .
 ```
 
-Dạng gán biến trước lệnh ở trên thuộc shell kiểu POSIX; PowerShell dùng cú pháp môi trường riêng, chẳng hạn `$env:BUILDKIT_PROGRESS = "plain"` trước khi chạy lệnh. Khi đã có `--progress=plain` trên lệnh, không cần đặt thêm biến này.
+Inline variable assignment before a command uses POSIX shell syntax; PowerShell uses its own environment syntax, such as `$env:BUILDKIT_PROGRESS = "plain"` prior to running the command. When `--progress=plain` is passed directly on the command line, setting the environment variable is unnecessary.
 
-### 3.2 Đầu ra mặc định và đầu ra JSON
+### 3.2 Default Output vs. JSON Output
 
-Trong terminal tương tác, `--progress=auto`/`tty` có thể liên tục cập nhật một vị trí trên màn hình. Khi muốn tìm nguyên nhân build chậm từ **CI**, dùng `plain` thường dễ theo dõi hơn.
+In interactive terminals, `--progress=auto`/`tty` continually overwrites lines on screen. When diagnosing slow builds in **CI**, `plain` is much easier to follow.
 
-Trên phiên bản Buildx hỗ trợ, có thể xem dạng tiến trình máy đọc:
+On supported Buildx versions, you can inspect machine-readable progress:
 
 ```bash
 docker buildx build --progress=rawjson -t build-analysis:demo .
 ```
 
-`rawjson` cung cấp sự kiện tiến trình để công cụ có thể phân tích, nhưng cấu trúc và phạm vi trường phụ thuộc Buildx/BuildKit. Không suy ra đây là hệ thống metric bền vững. Nếu chỉ cần đọc thủ công, `plain` là điểm khởi đầu đơn giản.
+`rawjson` emits progress events for tooling to parse, though schemas and fields depend on Buildx/BuildKit versions. Do not treat it as a stable long-term metrics API. For human inspection, `plain` is the straightforward starting point.
 
-### 3.3 Giữ điều kiện đo có thể so sánh
+### 3.3 Holding Measurement Conditions Comparable
 
-Trước khi đo, ghi rõ:
+Before measuring, record:
 
-1. **Builder và driver:** `docker buildx ls`, `docker buildx inspect` cho biết builder đang chọn, driver và nền tảng hỗ trợ.
-2. **Docker context/Engine:** `docker context show` giúp biết builder/daemon có thể nằm ở máy nào.
-3. **Build command:** `--platform`, `--target`, `--build-arg`, `--pull`, `--no-cache`, cache-from/to và output.
-4. **Đầu vào:** commit, Dockerfile, `.dockerignore`, dependency lockfile, base image tag/digest.
-5. **Trạng thái cache:** builder hiện có cache nào, dùng cache nội bộ hay remote.
-6. **Môi trường:** CPU, RAM, storage, mạng tới registry và tải đồng thời của runner.
+1. **Builder and driver:** `docker buildx ls` and `docker buildx inspect` show the active builder, driver, and supported platforms.
+2. **Docker context/Engine:** `docker context show` clarifies which host the builder/daemon may run on.
+3. **Build command:** `--platform`, `--target`, `--build-arg`, `--pull`, `--no-cache`, cache-from/to, and output flags.
+4. **Inputs:** commit, Dockerfile, `.dockerignore`, dependency lockfiles, base image tag/digest.
+5. **Cache state:** what caches the builder holds locally or remotely.
+6. **Environment:** CPU, RAM, storage, network to registry, and concurrent runner load.
 
-Một bản build “chậm hơn hôm qua” chưa chứng minh Dockerfile tệ hơn nếu hôm qua cache đã ấm, còn hôm nay CI tạo builder mới hoặc mạng registry đang chậm.
+A build that is "slower than yesterday" does not prove the Dockerfile got worse if yesterday's cache was warm while today CI spun up a fresh builder or the registry network slowed down.
 
-## 4. Đọc một đoạn BuildKit log điển hình
+## 4. Reading a Typical BuildKit Log
 
-Ví dụ **đầu ra minh họa**, không phải kết quả chạy thực tế; ID và thời gian sẽ thay đổi giữa các builder:
+**Illustrative sample output**, not an actual run log; IDs and timings vary across builders:
 
 ```text
 #1 [internal] load build definition from Dockerfile
@@ -148,127 +148,127 @@ Ví dụ **đầu ra minh họa**, không phải kết quả chạy thực tế;
 #10 DONE 0.3s
 ```
 
-### 4.1 Đọc ID, mô tả và trạng thái
+### 4.1 Reading IDs, Descriptions, and Statuses
 
-- `#8` là ID **vertex** BuildKit dùng để gắn các dòng liên quan. Nó không phải layer ID cố định hay số lệnh Dockerfile bất biến.
-- `[4/5]` thể hiện vị trí công việc trong stage được trình bày, không có nghĩa toàn bộ quá trình build luôn chạy đúng thứ tự in.
-- `RUN pip install ...` là thao tác logic. `CACHED` nghĩa builder **không phải thực thi lại thao tác đó trong lần build này** vì có kết quả được tái sử dụng.
-- `DONE 0.1s` cho biết công việc hoàn thành, nhưng thời gian đó không chắc là CPU time của riêng chương trình; có thể gồm truyền dữ liệu, chờ I/O và overhead.
-- `COPY app.py` chạy lại nhưng `RUN pip install` vẫn `CACHED` là trạng thái **mong muốn** khi chỉ thay mã ứng dụng.
+- `#8` is a BuildKit **vertex** ID used to group related lines. It is neither a permanent layer ID nor an immutable Dockerfile line number.
+- `[4/5]` shows the step's position in the displayed stage; it does not mean the entire build strictly executes in print order.
+- `RUN pip install ...` is the logical operation. `CACHED` means the builder **did not need to re-execute that operation during this build** because a reusable result existed.
+- `DONE 0.1s` marks completion of that work, though that duration is not strictly process CPU time; it can include transfers, I/O waits, and overhead.
+- `COPY app.py` rerunning while `RUN pip install` stays `CACHED` is the **desired** state when only application code changed.
 
-### 4.2 Dòng `transferring context` quan trọng thế nào?
+### 4.2 How Important Is the `transferring context` Line?
 
-`transferring context: 2.8kB` cho thấy lượng dữ liệu builder nhận trong phần build context của lần đó. Với BuildKit, context có thể được truyền theo nhu cầu, do cache và loại source, nên không nên lấy một dòng duy nhất làm phép đo tuyệt đối tổng kích thước thư mục repository.
+`transferring context: 2.8kB` indicates how much build context data the builder received in that run. Because BuildKit can stream context on demand depending on cache and source type, do not treat one single figure as an absolute measure of total repository disk size.
 
-Nếu log báo chuyển hàng trăm MB hoặc mất lâu, cần kiểm tra `.dockerignore`, build context và các lệnh `COPY`. Repository có `node_modules`, `.git`, video, log hoặc artifact build cũ rất dễ gây overhead hoặc cache invalidation không mong muốn.
+If logs show hundreds of MB transferred or lengthy delays, audit `.dockerignore`, build context scope, and `COPY` instructions. Repositories with `node_modules`, `.git`, videos, logs, or old build artifacts readily trigger overhead and unwanted cache invalidations.
 
-### 4.3 Một lần build nhanh có thể vẫn pull base image?
+### 4.3 Can a Fast Cached Build Still Pull Base Metadata?
 
-`CACHED` ở một bước Dockerfile không có nghĩa **mọi hoạt động** đều không dùng mạng. Builder có thể vẫn cần phân giải metadata tag từ registry hoặc import cache bên ngoài; những thao tác này xuất hiện ở các vertex `[internal]` riêng.
+`CACHED` on a Dockerfile step does not mean **every action** bypassed the network. The builder may still resolve tag metadata from a registry or import external cache; those tasks show up in separate `[internal]` vertices.
 
-Ngược lại, một bước `RUN` không hiện `CACHED` chưa chắc vì Dockerfile “sai”: lần đầu builder chưa có kết quả phù hợp hoặc base image đã đổi là nguyên nhân hợp lệ.
+Conversely, a `RUN` step without `CACHED` does not automatically mean the Dockerfile is "wrong": on a first build, the builder has no matching result yet, and a changed base image is also a valid cause.
 
-### 4.4 Bảng đọc nhanh các dấu hiệu
+### 4.4 Quick Reference for Log Signals
 
-| Dấu hiệu trong log | Diễn giải ban đầu | Việc kiểm tra tiếp |
+| Log signal | Initial interpretation | Next check |
 | --- | --- | --- |
-| `#N CACHED` | Có kết quả cache cho vertex | Cache có dựa trên đầu vào đúng và đã được cập nhật không? |
-| `#N DONE 87.4s` ở `RUN pip install` | Cài phụ thuộc là bước chậm | Download, wheel build, DNS/proxy, platform, cache mount |
-| `load build context ... 500MB` | Builder nhận lượng context đáng kể | `.dockerignore`, file cần COPY, tệp phát sinh không cần thiết |
-| `load metadata ... DONE 40s` | Phân giải metadata base chậm | Registry, mạng, auth, DNS, proxy và khả năng cache |
-| `COPY . .` không `CACHED` mỗi build | Đầu vào COPY thay đổi hoặc cache không tồn tại | Tệp nào đổi, build context, git metadata, file sinh ra |
-| Nhiều bước sau một `RUN` chạy lại | Một step thượng nguồn làm mất cache | Tìm **bước đầu tiên** không được cache, không chỉ bước đắt nhất |
-| `exporting layers` tốn nhiều thời gian | Export/compress/write image có chi phí lớn | Kích thước layer, output mode, disk/registry throughput |
-| `importing cache manifest` lỗi | Cache ngoài không được lấy thành công | Ref, credentials, registry support, cache type, builder |
-| Build AMD64 nhanh, ARM64 qua giả lập chậm | Compiler/tool chạy dưới emulation | Cross-compile hoặc builder native phù hợp |
+| `#N CACHED` | Cached result found for vertex | Is the cache based on intended, up-to-date inputs? |
+| `#N DONE 87.4s` on `RUN pip install` | Dependency install is the slow step | Downloads, wheel compilation, DNS/proxy, platform, cache mount |
+| `load build context ... 500MB` | Builder received substantial context data | `.dockerignore`, `COPY` targets, unnecessary generated files |
+| `load metadata ... DONE 40s` | Base metadata resolution is slow | Registry, network, auth, DNS, proxy, cacheability |
+| `COPY . .` misses cache every build | `COPY` inputs change or no cache exists | Identify changed files, build context, Git metadata, generated files |
+| Many steps rerun after one `RUN` | An upstream step invalidated cache | Find the **first** uncached step, not only the most expensive one |
+| `exporting layers` takes a long time | Exporting/compressing/writing image is expensive | Layer sizes, output mode, disk/registry throughput |
+| `importing cache manifest` fails | External cache could not be fetched | Reference, credentials, registry support, cache type, builder |
+| AMD64 fast, ARM64 via emulation slow | Compiler/tools running under emulation | Cross-compile or use native builders |
 
-## 5. Cách xác định bước chậm, không nhầm triệu chứng với nguyên nhân
+## 5. Isolating Slow Steps Without Confusing Symptoms and Root Causes
 
-### 5.1 Phân loại chi phí theo giai đoạn
+### 5.1 Categorizing Cost by Phase
 
-Đọc log theo nhóm:
+Group log lines by phase:
 
-1. **Trước Dockerfile RUN:** thời gian tạo context, nạp Dockerfile, resolve image metadata, download image layers.
-2. **Giữa Dockerfile:** dependency installation, compilation, asset build, test, file COPY.
-3. **Sau khi stage xong:** export layers, write manifest, load vào Docker Engine, push tới registry hoặc xuất cache.
-4. **Vượt ngoài builder:** runner khởi động, chờ CI resource, login registry và các bước deploy.
+1. **Before Dockerfile `RUN`:** context loading, Dockerfile loading, image metadata resolution, base image layer downloads.
+2. **Mid-Dockerfile:** dependency installation, compilation, asset builds, tests, file `COPY`.
+3. **Post-stage:** layer exporting, manifest writing, loading into Docker Engine, registry pushes, or cache exports.
+4. **Outside the builder:** runner provisioning, CI queue wait times, registry login, deployment steps.
 
-Nếu tổng pipeline mất 10 phút nhưng BuildKit log chỉ ghi vài chục giây, cần đo phần **ngoài** Docker build trước khi sửa Dockerfile.
+If the total pipeline takes 10 minutes while BuildKit logs report only tens of seconds, measure what happens **outside** `docker build` before touching the Dockerfile.
 
-### 5.2 Tìm bước đầu tiên làm mất cache
+### 5.2 Finding the First Cache Miss
 
-Khi so sánh hai lần build có cùng Dockerfile, hãy đi từ những bước sớm nhất:
+When comparing two builds of the same Dockerfile, walk from the earliest steps downward:
 
-- Base image tag/digest có đổi không?
-- `COPY requirements.txt` có còn `CACHED`?
-- `RUN pip install` có mất cache sau khi file dependency đổi không?
-- `COPY app.py` có mất cache vì bạn thực sự sửa code không?
-- Có bước `COPY . .` sao chép cả file phát sinh ở mỗi build và làm mọi bước sau đó chạy lại không?
+- Did the base image tag/digest change?
+- Is `COPY requirements.txt` still `CACHED`?
+- Did `RUN pip install` lose cache because the dependency file changed?
+- Did `COPY app.py` miss cache because you actually edited code?
+- Is there a `COPY . .` picking up files regenerated on every build and forcing all downstream steps to rerun?
 
-**Bước chậm nhất** có thể là `RUN npm ci`, nhưng **nguyên nhân** khiến nó chạy lại có thể nằm ở `COPY . .` **trước** đó. Tối ưu thứ tự Dockerfile thường quan trọng hơn việc thay lệnh cài dependency.
+The **slowest step** might be `RUN npm ci`, yet the **root cause** forcing it to rerun may sit at `COPY . .` **above** it. Fixing Dockerfile instruction ordering often matters far more than tweaking the install command itself.
 
-### 5.3 Độ trễ không bằng tổng thời gian vertex
+### 5.3 Wall-Clock Latency Does Not Equal the Sum of Vertex Times
 
-BuildKit có thể tải metadata và xử lý source song song. Một vertex ghi `DONE 20s` có thể chạy đồng thời với vertex khác ghi `DONE 15s`; tổng wall-clock không nhất thiết 35 giây.
+BuildKit can resolve metadata and process sources concurrently. One vertex reporting `DONE 20s` can overlap with another reporting `DONE 15s`; total wall-clock time need not be 35 seconds.
 
-Khi quyết định ưu tiên, hãy:
+When prioritizing fixes:
 
-- Đo **wall-clock** toàn lệnh build.
-- Xem các vertex dài nhất trong output plain.
-- Tìm **đường phụ thuộc quan trọng** khiến stage cuối phải chờ.
-- Chỉ sửa một yếu tố mỗi lần rồi chạy lại trong cùng điều kiện.
+- Measure overall build **wall-clock** duration.
+- Inspect the longest vertices in `plain` output.
+- Trace the **critical dependency path** that blocks the final stage.
+- Change one variable at a time and re-run under identical conditions.
 
-Nếu mạng tới registry chậm, việc tăng CPU cho Dockerfile compile có thể không cải thiện thời gian tổng. Nếu `exporting` chậm, thay thứ tự `RUN` cũng có thể không giải quyết.
+If registry networking is slow, adding CPU cores for Dockerfile compilation may barely move total time. If `exporting` is the bottleneck, reordering `RUN` steps will not fix it.
 
-## 6. Cache của BuildKit hoạt động ở mức nào?
+## 6. At What Level Does BuildKit Caching Operate?
 
-Builder xây dựng cache key cho các bước từ nhiều yếu tố: chỉ thị Dockerfile, cấu hình stage, kết quả parent, đầu vào của `COPY`/`ADD`, build args và các thông số liên quan.
+The builder computes step cache keys from multiple inputs: Dockerfile instructions, stage config, parent state, `COPY`/`ADD` file inputs, build args, and related settings.
 
-Khi một bước có cache key khớp với kết quả được lưu và có thể truy xuất, BuildKit sử dụng lại kết quả đó thay vì chạy lại thao tác. Khi **cache miss**, BuildKit phải thực hiện bước và có thể làm các bước phụ thuộc phía sau mất cache theo.
+When a step's cache key matches a stored, accessible result, BuildKit reuses it instead of re-executing the step. On a **cache miss**, BuildKit executes the step and downstream dependent steps may miss cache too.
 
-### 6.1 Điều gì thường làm cache miss?
+### 6.1 What Commonly Triggers a Cache Miss?
 
-| Thay đổi | Khả năng ảnh hưởng cache | Ghi chú |
+| Change | Likely cache impact | Notes |
 | --- | --- | --- |
-| Sửa `requirements.txt` rồi `COPY` file đó | `COPY` và `RUN pip install` kế tiếp mất cache | Hợp lý vì input dependency đã đổi |
-| Sửa `app.py` nhưng `RUN pip install` nằm **trước** `COPY app.py` | Thường chỉ `COPY app.py` và các bước phụ thuộc sau đó miss | Mẫu mong muốn |
-| `COPY . .` trước cài dependency | Thay mã nguồn có thể khiến `RUN pip install` miss | Cần tách COPY dependency manifest |
-| Sửa Dockerfile `RUN` command | Vertex RUN và các bước phụ thuộc sau có thể miss | Cache key gồm mô tả thao tác |
-| Thay `ARG` được sử dụng ở bước liên quan | Có thể làm các bước liên quan miss | Phụ thuộc phạm vi và cách ARG tham gia cache key |
-| Đổi base image/digest | Các bước dựa trên base có thể phải tính lại | Không phải lúc nào tag cố định cũng đồng nghĩa digest cố định |
-| Builder CI mới không import cache cũ | Hầu hết các bước sẽ chạy lại | Cache không tự xuất hiện trên máy mới |
-| Sửa `.dockerignore` làm thay đổi file đầu vào COPY | Có thể thay đổi checksum bước COPY | Context rộng và thay đổi liên tục làm cache kém ổn định |
-| Chạy `--no-cache` | Bỏ tái sử dụng cache kết quả build thích hợp | Là phép thử cold-ish, không phải tối ưu hiệu năng |
-| Pull base mới với `--pull` | Có thể thay đổi parent image | Cần làm để cập nhật bản vá nhưng ảnh hưởng cache là hợp lý |
+| Edit `requirements.txt` and `COPY` it | `COPY` and subsequent `RUN pip install` miss cache | Expected because dependency inputs changed |
+| Edit `app.py` while `RUN pip install` precedes `COPY app.py` | Usually only `COPY app.py` and downstream steps miss | Desired layout |
+| `COPY . .` before dependency install | Source edits can force `RUN pip install` to miss | Separate copying of dependency manifests |
+| Edit Dockerfile `RUN` command | That `RUN` vertex and downstream dependents miss | Cache key incorporates the operation definition |
+| Change an `ARG` used in a step | Can invalidate related steps | Depends on scope and where `ARG` is consumed |
+| Change base image or digest | Steps built atop that base recompute | Fixed tags do not always mean fixed digests |
+| Fresh CI runner lacks prior cache | Most steps run anew | Caches do not magically transfer to fresh hosts |
+| Edit `.dockerignore` changing `COPY` inputs | Can change `COPY` step checksum | Broad, volatile contexts destabilize cache |
+| Pass `--no-cache` | Skips reusing applicable step cache results | Cold-ish diagnostic test, not a speed optimization |
+| Pull newer base with `--pull` | Can change parent image | Needed for security updates; cache invalidation is expected |
 
-**Không đánh đồng mtime với nội dung.** Với `COPY`/`ADD`, BuildKit/Docker tính thông tin liên quan đến tập file để xác định cache; **chỉ thay thời gian sửa đổi của file, không đổi các thuộc tính/nội dung liên quan, thường không đủ để làm cache miss**. Ngược lại, chmod, thay nội dung hoặc thay các file nằm trong phạm vi COPY có thể làm cache miss.
+**Do not equate mtime with content.** For `COPY`/`ADD`, BuildKit/Docker evaluates relevant file attributes to key the cache; **changing only a file's modification time without changing content or tracked attributes usually does not cause a cache miss**. By contrast, `chmod`, content edits, or adding/removing files in `COPY` scope can miss cache.
 
-### 6.2 Build cache không tự phát hiện dữ liệu từ Internet trong `RUN`
+### 6.2 Build Cache Does Not Detect External Internet Changes Inside `RUN`
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN curl -fsSL https://example.invalid/script.sh -o /tmp/script.sh
 ```
 
-Nếu Dockerfile và input cache key không đổi, builder có thể trả kết quả `CACHED` mà **không truy cập lại URL**. Điều này có lợi cho tốc độ nhưng nguy hiểm nếu bạn tưởng mỗi build luôn lấy bản cập nhật mới.
+If the Dockerfile and input cache key stay unchanged, the builder can return `CACHED` **without ever hitting that URL again**. That boosts speed yet becomes dangerous if you assume every build pulls fresh external scripts.
 
-Đối với dependency, ưu tiên **khóa phiên bản và checksum**, giữ lockfile trong source control, quản lý nguồn tin cậy và chủ động cập nhật. Tránh lệnh tải script không kiểm soát từ mạng vào image. Không dùng `--no-cache` như giải pháp thay thế cho việc quản lý dependency an toàn.
+For dependencies, favor **pinned versions and checksums**, commit lockfiles to source control, govern trusted sources, and update intentionally. Avoid piping unverified remote scripts into images. Never rely on `--no-cache` as a substitute for safe dependency management.
 
-### 6.3 Cache miss có thể là kết quả đúng
+### 6.3 A Cache Miss Can Be the Right Result
 
-Một bản vá base image hoặc thay lockfile nên tạo ra các bước build mới. Mục tiêu tối ưu không phải đạt 100% `CACHED` trong mọi tình huống, mà là:
+A base image patch or lockfile update should trigger fresh build steps. Optimization does not mean hitting 100% `CACHED` everywhere; it means:
 
-- Khi **input logic không đổi**, tận dụng cache phù hợp.
-- Khi **input quan trọng đổi**, thực thi lại đúng bước cần cập nhật.
-- Không làm các bước nặng mất cache chỉ vì thay file không liên quan.
-- Không chấp nhận cache cũ che lấp yêu cầu vá lỗi hoặc nâng dependency.
+- When **logical inputs are unchanged**, reuse cache properly.
+- When **material inputs change**, re-execute the exact steps needing updates.
+- Never invalidate heavy steps due to unrelated file edits.
+- Never let stale caches mask security patches or dependency updates.
 
-## 7. Thứ tự Dockerfile quyết định phạm vi invalidation
+## 7. Dockerfile Ordering Dictates Invalidation Scope
 
-### 7.1 Mẫu chưa tối ưu
+### 7.1 Unoptimized Pattern
 
-Ví dụ Dockerfile dùng Python dependency:
+Example Dockerfile using Python dependencies:
 
 ```dockerfile
 FROM python:3.13-slim-bookworm
@@ -278,11 +278,11 @@ RUN pip install -r requirements.txt
 CMD ["python", "app.py"]
 ```
 
-Nhược điểm: khi sửa `app.py` hoặc file bất kỳ trong tập được `COPY . .` sao chép, kết quả bước COPY có thể đổi. Vì bước `RUN pip install` nằm sau COPY, nó có thể bị chạy lại dù `requirements.txt` không đổi.
+Drawback: editing `app.py` or any file swept up by `COPY . .` alters the `COPY` output. Because `RUN pip install` comes afterward, it can rerun even though `requirements.txt` never changed.
 
-Nếu source có nhiều file phát sinh như `.git`, `__pycache__`, test reports hoặc virtual environment, tình hình càng khó đoán.
+If the directory contains generated files like `.git`, `__pycache__`, test reports, or virtual environments, invalidation becomes even less predictable.
 
-### 7.2 Mẫu tách dependency và source
+### 7.2 Separating Dependencies and Source
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -298,19 +298,19 @@ USER 65532:65532
 CMD ["python", "app.py"]
 ```
 
-Ưu điểm:
+Benefits:
 
-1. `COPY requirements.txt` chỉ phụ thuộc file khai báo dependency.
-2. `RUN pip install` có thể **CACHED** khi manifest không thay đổi và builder có cache phù hợp.
-3. `COPY app.py` đặt **sau** cài dependency, vì thế sửa app thường không làm lại bước cài thư viện.
-4. BuildKit cache mount cho phép tái sử dụng các file download/cache của pip **khi RUN thật sự cần chạy lại**.
-5. Chạy ứng dụng dưới UID/GID không phải root khi không cần quyền root.
+1. `COPY requirements.txt` depends solely on the dependency declaration file.
+2. `RUN pip install` can show **`CACHED`** when the manifest is unchanged and the builder has matching cache.
+3. `COPY app.py` comes **after** dependency installation, so code edits skip reinstalling libraries.
+4. BuildKit cache mount lets pip reuse downloaded packages **when `RUN` actually needs to rerun**.
+5. Runs the app under a non-root UID/GID when root privileges are unnecessary.
 
-**Lưu ý:** `pip install` trong ví dụ ghi package vào các vị trí site-packages của image, còn cache mount chỉ giữ cache tải về của pip; các package đã cài vẫn nằm trong image layer kết quả RUN. Với ứng dụng thật, cần có lockfile/phiên bản được kiểm soát, chọn base còn hỗ trợ và quét bảo mật.
+**Note:** `pip install` in this example installs packages into the image's `site-packages`, while the cache mount holds only pip's download cache; installed packages still reside in the `RUN` step's output image layer. For real applications, use lockfiles/pinned versions, supported base images, and vulnerability scanning.
 
-### 7.3 Mẫu `.dockerignore`
+### 7.3 `.dockerignore` Baseline
 
-Một file `.dockerignore` ở root build context có thể bắt đầu bằng:
+A `.dockerignore` at the build context root can start with:
 
 ```dockerignore
 .git
@@ -325,70 +325,70 @@ node_modules/
 *.log
 ```
 
-Chỉ loại những gì **không cần** để build. Không copy nguyên danh sách ignore sang mọi dự án: có project cần các artifact được tạo từ trước hoặc metadata Git cho versioning; khi đó phải thiết kế cách đưa chúng vào build có kiểm soát.
+Exclude only what is **unneeded** for the build. Never copy this list blindly to every project: some projects consume pre-built artifacts or Git metadata for versioning; design controlled inputs for those cases.
 
-`.dockerignore` giúp giảm dữ liệu được gửi, giảm nhiễu cache và tránh vô tình đưa file nhạy cảm vào context. Tuy nhiên **không coi .dockerignore là ranh giới bảo mật tuyệt đối**: không đưa secret vào source/build context, và dùng BuildKit secrets cho thao tác cần xác thực.
+`.dockerignore` reduces transferred data, cuts cache noise, and helps avoid pulling sensitive files into the context. Still, **never treat `.dockerignore` as an absolute security boundary**: keep secrets out of source/build contexts, and use BuildKit secrets for authenticated steps.
 
-### 7.4 Khi có nhiều thư mục source
+### 7.4 When Multiple Source Directories Exist
 
-Nếu chỉ cần đưa `src/` và một số file cấu hình, `COPY src/ ./src/` thường có phạm vi thay đổi rõ hơn `COPY . .`. Tuy vậy, cần kiểm tra đủ file cho build/test để không tạo image thiếu runtime resources.
+If only `src/` and specific configs are needed, `COPY src/ ./src/` narrows the invalidation surface better than `COPY . .`. Still verify every runtime resource needed by build/tests is copied so the image lacks nothing.
 
-Ở dự án monorepo, cần chọn **build context** phù hợp thay vì luôn truyền toàn bộ repository. Không được bỏ file dependency/lockfile dùng chung hoặc dữ liệu cần thiết chỉ để đạt cache hit.
+In monorepos, choose a narrow **build context** where possible rather than sending the entire repository every time. Never omit shared dependency/lockfiles or required inputs solely to chase cache hits.
 
-## 8. Cache mount và layer cache: hai cơ chế khác nhau
+## 8. Cache Mounts vs. Layer Cache: Two Separate Mechanisms
 
-BuildKit hỗ trợ `RUN --mount=type=cache` để giữ thư mục cache phục vụ các lệnh như pip, npm, Go hoặc package manager.
+BuildKit supports `RUN --mount=type=cache` to retain cache directories for tools like pip, npm, Go, or OS package managers.
 
 ```dockerfile
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 ```
 
-Phân biệt:
+Comparison:
 
-| Cơ chế | Khi nào được dùng? | Ví dụ |
+| Mechanism | When is it used? | Example |
 | --- | --- | --- |
-| **Build step/layer result cache** | Khi cache key khớp và kết quả còn khả dụng, bước `RUN` được bỏ qua | Log hiện `CACHED`, không chạy pip |
-| **Cache mount** | Khi lệnh `RUN` cần thực thi, tool bên trong có thể dùng nội dung cache của thư mục mount | Lockfile đổi, pip chạy lại nhưng tải package nhanh hơn vì còn wheel/download cache |
-| **External cache import/export** | Đưa kết quả build/cache record giữa builder/runner nếu cấu hình và quyền cho phép | CI nhận `--cache-from` từ registry |
-| **Registry/image store** | Lưu hoặc phân phối image/artifact | `--push`, `--load`, không đồng nhất với mọi dạng BuildKit cache nội bộ |
+| **Build step/layer result cache** | When the cache key matches and stored result exists, `RUN` is skipped | Log prints `CACHED`; pip does not execute |
+| **Cache mount** | When `RUN` executes, tools inside can read/write the mounted cache directory | Lockfile changed, pip reruns yet installs faster using cached wheels/downloads |
+| **External cache import/export** | Transfers build/cache records across builders/runners when configured and authorized | CI passes `--cache-from` pointing to a registry |
+| **Registry / image store** | Stores or distributes final images/artifacts | `--push`, `--load`; distinct from internal BuildKit caches |
 
-`RUN --mount=type=cache` **không tự đảm bảo** `RUN` hiện `CACHED`: đó là hai lớp tối ưu riêng. Cache mount không được cam kết tồn tại vĩnh viễn; BuildKit có thể dọn nó, hoặc runner mới không có dữ liệu mount. Công việc build phải **đúng ngay cả khi mount rỗng**.
+`RUN --mount=type=cache` **does not cause `RUN` to print `CACHED`**: they are two independent optimization layers. Cache mounts are not guaranteed to persist forever; BuildKit can garbage-collect them, or fresh runners may lack mount contents. Builds must **succeed even when the mount is empty**.
 
-Đối với cache mount dùng chung, việc truy cập đồng thời có thể gây xung đột với công cụ không an toàn khi ghi cùng thư mục; Dockerfile hỗ trợ cấu hình `sharing` thích hợp như `locked` khi cần. Không truyền secret vào cache mount rồi coi nó được bảo vệ như secret mount.
+For shared cache mounts, concurrent access can corrupt tools unsafe for parallel writes; Dockerfiles support appropriate `sharing` modes like `locked` when needed. Never store secrets in a cache mount as if it offered secret-mount isolation.
 
-### 8.1 Không dùng `--no-cache-dir` của pip nếu muốn lưu pip cache
+### 8.1 Do Not Combine pip `--no-cache-dir` When You Want to Keep pip Cache
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 ```
 
-Nếu thêm `pip install --no-cache-dir`, pip không dùng cache tải về theo cách mong đợi, khiến cache mount kém giá trị. Khi dùng BuildKit cache mount, nội dung cache tải về không nằm trong final image layer theo cách thông thường nên không cần `--no-cache-dir` chỉ để tránh phình image.
+Adding `pip install --no-cache-dir` stops pip from writing/using its download cache, undermining the cache mount. With a BuildKit cache mount, downloaded cache stays out of final image layers automatically, so `--no-cache-dir` is unnecessary to prevent image bloat.
 
-### 8.2 `--no-cache` và cache mount
+### 8.2 `--no-cache` and Cache Mounts
 
-Lệnh:
+Running:
 
 ```bash
 docker buildx build --no-cache --progress=plain -t build-analysis:nocache .
 ```
 
-yêu cầu builder không tái sử dụng cache kết quả các bước build theo cơ chế liên quan. Tuy nhiên, cache mount có thể vẫn có dữ liệu được lưu từ những lần build trước tùy builder và cấu hình. Vì vậy “dùng `--no-cache`” không đồng nghĩa một phép đo **cold build tuyệt đối** từ môi trường hoàn toàn sạch.
+instructs the builder not to reuse cached build step outputs. However, cache mounts may still contain data retained from earlier builds depending on builder and config. Thus `--no-cache` does not guarantee an **absolute zero-cache cold build** from scratch.
 
-Tránh dùng `--no-cache` cho mọi build CI: điều đó thường triệt tiêu ưu điểm của layer cache và có thể tăng tải mạng/package registry. Dùng có chủ đích để phân tích hoặc khi phải làm mới nội dung.
+Avoid enabling `--no-cache` for routine CI builds: it throws away layer caching and increases network/registry load. Use it intentionally for diagnostics or forced refreshes.
 
-## 9. Thực hành: xác định cache miss qua ba lần build
+## 9. Practice: Identifying Cache Misses Across Three Builds
 
-**Mục tiêu:** đối chiếu BuildKit output khi (A) đầu vào không đổi, (B) chỉ mã ứng dụng đổi, (C) file dependency đổi. Thực hành trên **Docker Engine thử nghiệm** và thư mục lab riêng, không chạy lệnh dọn cache của builder chung.
+**Goal:** compare BuildKit output when (A) inputs are unchanged, (B) only application code changes, and (C) the dependency file changes. Practice on a **test Docker Engine** inside a dedicated lab directory; never run cache-pruning commands on shared builders.
 
-**Điều kiện:** Docker CLI và Buildx hoạt động, Engine pull được `python:3.13-slim-bookworm` và có mạng tới package index khi cài Flask. Lệnh dùng shell kiểu POSIX; trên PowerShell có thể chạy từng dòng riêng thay vì nối bằng dấu gạch chéo ngược.
+**Prerequisites:** working Docker CLI and Buildx, Engine able to pull `python:3.13-slim-bookworm` and reach the package index to install Flask. Commands use POSIX shell syntax; in PowerShell, run single lines rather than backslash line continuations.
 
-### 9.1 Tạo ba file
+### 9.1 Create Three Files
 
-File `requirements.txt` (chỉ để học, tổ chức thực tế cần cập nhật phiên bản an toàn theo quy trình):
+File `requirements.txt` (for learning only; real teams update and secure versions per policy):
 
 ```text
 Flask==3.1.0
@@ -426,11 +426,11 @@ EXPOSE 8080
 CMD ["python", "app.py"]
 ```
 
-Tùy chọn: thêm `.dockerignore` ở thư mục lab để loại `.git`, `__pycache__` và các file không cần. Flask development server chỉ phục vụ bài lab; không nên dùng làm production server.
+Optional: add `.dockerignore` in the lab directory to exclude `.git`, `__pycache__`, and unneeded files. Flask's development server is for lab use only, not production serving.
 
-### 9.2 Build A1: ghi nhận baseline
+### 9.2 Build A1: Record Baseline
 
-Trong thư mục chứa ba file:
+Inside the directory holding the three files:
 
 ```bash
 docker context show
@@ -438,29 +438,29 @@ docker buildx ls
 docker buildx build --progress=plain --load -t build-inspect-010:demo .
 ```
 
-Ghi lại:
+Record:
 
-- Thời gian `load metadata`, `load build context`.
-- Thời gian `COPY requirements.txt`.
-- Thời gian `RUN ... pip install`.
-- Thời gian `COPY app.py` và `exporting to image`.
-- Vertex nào có `CACHED`.
+- Duration of `load metadata` and `load build context`.
+- Duration of `COPY requirements.txt`.
+- Duration of `RUN ... pip install`.
+- Duration of `COPY app.py` and `exporting to image`.
+- Which vertices report `CACHED`.
 
-**Chú ý:** lần A1 chưa chắc là “cold build” vì builder có thể đã cache cùng image và source từ lần trước. Không xóa cache toàn hệ thống để ép cold build; chỉ ghi rõ trạng thái cache quan sát được.
+**Note:** A1 is not necessarily a "cold build" if your builder already cached the base image or files earlier. Do not wipe system-wide caches to force a cold build; simply document the observed cache state.
 
-### 9.3 Build A2: không sửa file nào
+### 9.3 Build A2: Edit Nothing
 
 ```bash
 docker buildx build --progress=plain --load -t build-inspect-010:demo .
 ```
 
-Kỳ vọng khi builder/cache không đổi: nhiều bước Dockerfile có thể hiện `CACHED`, trong đó có `RUN pip install`. Vẫn có thể thấy thời gian resolve metadata và export, vì đó là công việc độc lập với việc thực thi lại pip.
+Expected with unchanged builder/cache: most Dockerfile steps report `CACHED`, including `RUN pip install`. You may still see metadata resolution and export times, since those run independently of re-executing pip.
 
-Nếu A2 không có cache hit, kiểm tra: builder đã đổi chưa, flag build có khác A1 không, base image có đổi không, file trong build context có bị công cụ khác cập nhật không?
+If A2 misses cache, check: did the builder change, did build flags differ from A1, did the base image update, or did background tooling alter context files?
 
-### 9.4 Build B: chỉ sửa nội dung `app.py`
+### 9.4 Build B: Edit Only `app.py` Content
 
-Thay duy nhất chuỗi phản hồi từ `version-a` sang `version-b` trong `app.py`, không đổi `requirements.txt`.
+Change only the response string from `version-a` to `version-b` in `app.py`, leaving `requirements.txt` untouched.
 
 ```python
 @app.get("/")
@@ -468,89 +468,89 @@ def index():
     return "version-b\n"
 ```
 
-Đây là **đoạn thay thế trong file đang có**, không phải file app.py hoàn chỉnh cần ghi đè. Build lại:
+This is a **replacement snippet inside the existing file**, not a complete standalone `app.py` overwrite. Rebuild:
 
 ```bash
 docker buildx build --progress=plain --load -t build-inspect-010:demo .
 ```
 
-Kết quả kỳ vọng:
+Expected outcome:
 
-| Step | Sau khi chỉ sửa app.py |
+| Step | After editing only `app.py` |
 | --- | --- |
-| `COPY requirements.txt ./` | Thường `CACHED` |
-| `RUN ... pip install -r requirements.txt` | Thường `CACHED` |
-| `COPY app.py ./` | Thực thi lại vì input đổi |
-| `exporting to image` | Có thể tạo/export layer hoặc manifest mới |
+| `COPY requirements.txt ./` | Usually `CACHED` |
+| `RUN ... pip install -r requirements.txt` | Usually `CACHED` |
+| `COPY app.py ./` | Reruns because input changed |
+| `exporting to image` | Can create/export updated layer or manifest |
 
-Nếu `pip install` cũng chạy lại, hãy tìm biến khác đã đổi: base tag mới, builder/cache khác, Dockerfile khác, `requirements.txt` thay đổi, hoặc cache record bị dọn.
+If `pip install` reran too, identify what else changed: updated base tag, different builder/cache, edited Dockerfile, touched `requirements.txt`, or evicted cache records.
 
-### 9.5 Build C: sửa dependency input
+### 9.5 Build C: Edit Dependency Input
 
-Thay đổi `requirements.txt` theo một phiên bản đã được xác minh và cho phép trong môi trường lab, hoặc bổ sung package được quản lý, rồi build:
+Update `requirements.txt` to a verified version permitted in your lab environment, or add a governed package, then build:
 
 ```bash
 docker buildx build --progress=plain --load -t build-inspect-010:demo .
 ```
 
-`COPY requirements.txt` và `RUN pip install` sẽ cần kết quả mới nếu file thực sự thay đổi. **Cache mount** `/root/.cache/pip` vẫn có thể giúp pip tái sử dụng package đã tải; nhưng `RUN` **không còn `CACHED`** khi đầu vào dependency đổi.
+`COPY requirements.txt` and `RUN pip install` must recompute when the file truly changed. The `/root/.cache/pip` **cache mount** can still let pip reuse previously downloaded packages, yet `RUN` **is no longer `CACHED`** when dependency inputs change.
 
-Không thêm package tùy tiện từ nguồn không xác thực; trong pipeline thực tế nên khóa dependency transitive bằng công cụ/lockfile phù hợp và rà soát bản vá.
+Never add arbitrary packages from unverified sources; in real pipelines, lock transitive dependencies with proper lockfile tooling and review patches.
 
-### 9.6 Bảng ghi chép khi thực hành
+### 9.6 Lab Observation Worksheet
 
-Điền theo **log thực tế**, không đoán số giây:
+Fill from **actual logs**, never guessed seconds:
 
-| Quan sát | Build A1 | Build A2 | Build B | Build C |
+| Observation | Build A1 | Build A2 | Build B | Build C |
 | --- | --- | --- | --- | --- |
-| Builder/cache source có giữ nguyên không? | | | | |
-| `load metadata` (thời gian) | | | | |
-| `load build context` (thời gian/bytes) | | | | |
-| `COPY requirements` (CACHED hay DONE) | | | | |
-| `RUN pip install` (CACHED hay DONE, thời gian) | | | | |
-| `COPY app.py` (CACHED hay DONE) | | | | |
-| `exporting` (thời gian) | | | | |
-| Tổng thời gian wall-clock | | | | |
+| Did builder/cache source stay identical? | | | | |
+| `load metadata` (duration) | | | | |
+| `load build context` (duration/bytes) | | | | |
+| `COPY requirements` (`CACHED` or `DONE`) | | | | |
+| `RUN pip install` (`CACHED` or `DONE`, duration) | | | | |
+| `COPY app.py` (`CACHED` or `DONE`) | | | | |
+| `exporting` (duration) | | | | |
+| Total wall-clock duration | | | | |
 
-**Kết luận mong đợi:** tối ưu tốt không có nghĩa mọi bước luôn `CACHED`; nó có nghĩa thay đổi mã không buộc cài lại dependency, còn thay đổi dependency phải được thực thi đúng. Số liệu đo giúp xác nhận điều này.
+**Expected conclusion:** good optimization does not mean every step always prints `CACHED`; it means source edits avoid reinstalling dependencies while dependency edits trigger proper rebuilds. Measured logs verify this behavior.
 
-### 9.7 Kiểm tra image sau build
+### 9.7 Inspect Image After Building
 
 ```bash
 docker image inspect build-inspect-010:demo
 docker image history build-inspect-010:demo
 ```
 
-Lệnh `history` cho hình dung các lệnh/layer của image, nhưng **không phải** bộ đếm cache hit/miss hoặc thời gian BuildKit từng vertex. Một `RUN` hiện trong image history không chứng minh nó thực thi lại trong lần build gần nhất.
+`history` outlines the image's instructions/layers, yet **is not** a per-build cache hit/miss counter or BuildKit vertex timer. A `RUN` entry in image history does not prove it executed during the latest build.
 
-Có thể xóa riêng image **do lab tạo** khi không còn cần:
+You can remove just the **lab-created** image when done:
 
 ```bash
 docker image rm build-inspect-010:demo
 ```
 
-Không xóa `python:3.13-slim-bookworm` hoặc xóa toàn bộ builder cache chỉ để dọn bài lab khi Engine dùng chung.
+Do not remove `python:3.13-slim-bookworm` or wipe the entire builder cache just to clean up a lab on a shared Engine.
 
-## 10. CI dùng builder mới: vì sao local nhanh nhưng pipeline chậm?
+## 10. CI Uses Ephemeral Builders: Why Is Local Fast Yet Pipeline Slow?
 
-Ở laptop, builder thường giữ cache qua nhiều lần chạy. Với CI dùng runner tạm thời, mỗi job có thể khởi động builder mới với cache trống. Dù Dockerfile có thứ tự tốt, `RUN pip install` vẫn phải chạy lại nếu không có nguồn cache được import.
+On a laptop, the builder keeps cache across runs. In CI with ephemeral runners, each job may spin up a fresh builder with an empty cache. Even a well-ordered Dockerfile must rerun `RUN pip install` unless an external cache is imported.
 
-### 10.1 Phân biệt các điểm mất cache trong CI
+### 10.1 Troubleshooting Cache Misses in CI
 
-Khi A2 ở local có `CACHED` nhưng CI không, kiểm tra theo trình tự:
+When A2 hits `CACHED` locally yet misses in CI, check in order:
 
-1. CI có sử dụng cùng Dockerfile/context/lockfile và target platform không?
-2. Runner có tạo builder mới mỗi job không?
-3. Có cấu hình `--cache-from` để import cache phù hợp không?
-4. Cache reference ở registry đã được xuất trước đó và có đủ quyền đọc không?
-5. Có thông báo `importing cache manifest` thành công hay lỗi authentication/network?
-6. Cấu hình `--cache-to` có lưu kết quả cần dùng không, đúng stage và đúng scope/branch không?
-7. Image base hoặc build args ở CI có khác laptop không?
-8. CI có chủ động truyền `--no-cache` hoặc ép `--pull` trong lúc cần đánh giá warm cache không?
+1. Does CI use the exact same Dockerfile, context, lockfile, and target platform?
+2. Does the runner create a fresh builder for every job?
+3. Is `--cache-from` configured to import an appropriate cache?
+4. Was the registry cache reference previously exported, and does CI have read permissions?
+5. Did `importing cache manifest` succeed, or did authentication/network fail?
+6. Does `--cache-to` save needed outputs for the right stage and branch/scope?
+7. Do CI base images or build args differ from the laptop?
+8. Does CI pass `--no-cache` or force `--pull` when you expected warm caching?
 
-### 10.2 Ví dụ registry-backed cache của Buildx
+### 10.2 Buildx Registry-Backed Cache Example
 
-Một ví dụ cú pháp cho môi trường **đã cấp quyền registry**:
+Syntax example for an environment **already granted registry permissions**:
 
 ```bash
 docker buildx build \
@@ -561,78 +561,78 @@ docker buildx build \
   -t registry.example.com/team/app:1.0 .
 ```
 
-Đây là **ví dụ minh họa**, không chạy nguyên trạng: registry.example.com phải được thay bằng registry thực, credentials phù hợp và chính sách ghi đè cache riêng. Hình thức cache export/import được hỗ trợ tùy builder driver, cấu hình và registry; không được giả định mọi phiên bản/driver đều cho phép `type=registry`.
+This is an **illustrative example**, not runnable verbatim: `registry.example.com` must be replaced with a real registry, proper credentials, and a suitable cache-overwrite policy. Cache export/import support depends on the builder driver, config, and registry; never assume every version/driver supports `type=registry`.
 
-Ý nghĩa:
+Meaning:
 
-- `--cache-from` yêu cầu BuildKit tìm cache result đã được xuất ở reference chỉ định.
-- `--cache-to` xuất metadata/nội dung cache để build sau có thể dùng lại.
-- `mode=max` hướng tới xuất thêm cache cho các bước/stage phù hợp (khác mức mặc định tối thiểu), hữu ích với multi-stage build nhưng có thể tăng dung lượng và chi phí.
-- `--push` phát hành image output đến registry; việc build cache và image output là **hai khái niệm khác nhau**.
+- `--cache-from` asks BuildKit to look for cached results exported at the specified reference.
+- `--cache-to` exports cache metadata/contents so later builds can reuse them.
+- `mode=max` exports cache for eligible intermediate stages/steps (unlike minimal default mode), aiding multi-stage builds at the cost of higher storage and transfer volume.
+- `--push` publishes the built image to the registry; build cache and image output are **two separate concepts**.
 
-Một reference cache dùng chung có thể bị ghi đè bởi pipeline khác. Cần thiết kế nhánh/cache scope, phân quyền và chính sách retention để tránh xung đột và cache poisoning.
+A shared cache reference can be overwritten by concurrent pipelines. Scope cache refs by branch/trust boundary, enforce least-privilege access, and define retention policies to avoid collisions and cache poisoning.
 
-### 10.3 Không mọi lần import cache đều là cache hit
+### 10.3 Not Every Cache Import Guarantees a Cache Hit
 
-Log có dòng `importing cache manifest` **không chứng minh** `RUN` sẽ `CACHED`. Input vẫn cần khớp: base image, lockfile, build args, platform, frontend và các yếu tố liên quan. Khi cache record phù hợp không có hoặc không truy cập được, builder phải chạy lại.
+Seeing `importing cache manifest` in logs **does not prove** `RUN` will print `CACHED`. Inputs must still match: base image, lockfile, build args, platform, frontend, and related settings. When no matching record exists or can be fetched, the builder reruns the step.
 
-Ngược lại, cache remote còn có chi phí mạng. Với build rất nhỏ, thời gian tải/import cache có thể lớn hơn lợi ích thu được; phải đo trước khi mở rộng cấu hình.
+Remote caching also incurs network transfer overhead. For very small builds, downloading/importing cache can cost more time than running the step directly; measure before rolling it out widely.
 
-## 11. Những bottleneck ngoài `RUN`: context, base, export, platform
+## 11. Bottlenecks Outside `RUN`: Context, Base, Export, Platform
 
-### 11.1 Build context lớn
+### 11.1 Oversized Build Context
 
-Dấu hiệu:
+Signal:
 
 ```text
 #4 [internal] load build context
 #4 transferring context: 462.3MB 18.6s
 ```
 
-Các con số minh họa. Nguyên nhân thường là build context bao gồm file không cần thiết hoặc bị tạo lại mỗi lần. Hướng xử lý:
+Illustrative numbers. Usually caused by unneeded files or regenerated outputs inside the context. Remedies:
 
-- Thêm `.dockerignore` và chỉ định đúng source cần COPY.
-- Chọn build context hẹp nếu monorepo cho phép.
-- Không dùng `COPY . .` khi chỉ cần vài thư mục.
-- Tránh tạo artifact lớn trong context trước build nếu không thật sự cần.
+- Add `.dockerignore` and narrow `COPY` sources.
+- Select a tighter build context if a monorepo allows.
+- Avoid `COPY . .` when only a few directories are needed.
+- Avoid generating large artifacts inside the context before building unless required.
 
-### 11.2 Base image metadata hoặc pull chậm
+### 11.2 Slow Base Image Metadata or Pulls
 
-Dấu hiệu `load metadata for ...` lâu hoặc lỗi `401`, `429`, DNS/proxy. Hướng kiểm tra:
+Slow `load metadata for ...` or errors like `401`, `429`, DNS/proxy issues. Checks:
 
-- Registry endpoint, quyền pull, throttling/rate limit.
-- Docker context và builder có mạng giống bạn nghĩ không.
-- Tag/digest có thực sự tồn tại trên target platform không.
-- Base image có đang được update hoặc repo đã ngừng hỗ trợ không.
+- Registry endpoint, pull permissions, rate limits/throttling.
+- Whether the Docker context and builder have the network access you expect.
+- Whether the tag/digest actually exists for the target platform.
+- Whether the base image is being updated or its repo was retired.
 
-Không khắc phục bằng cách tắt xác thực TLS hoặc chuyển sang image không rõ nguồn gốc. Hãy chọn registry được phê duyệt, cấu hình mirror/proxy theo quy trình quản trị và quản lý credentials đúng.
+Never bypass TLS verification or switch to untrusted images as a workaround. Use approved registries, governed mirrors/proxies, and proper credential management.
 
-### 11.3 `RUN` compile/install chậm
+### 11.3 Slow `RUN` Compilation/Installation
 
-Cần phân biệt:
+Distinguish between:
 
-- **Download chậm:** package registry/proxy/DNS, cache package manager.
-- **Compile chậm:** CPU/RAM thấp, native extension, toolchain, QEMU emulation.
-- **I/O chậm:** lưu trữ runner, số lượng file quá lớn, antivirus/indexer trên host.
-- **Cache miss liên tục:** Dockerfile COPY không hợp lý hoặc builder không giữ cache.
+- **Slow downloads:** package registry/proxy/DNS, missing package-manager cache.
+- **Slow compilation:** low CPU/RAM, native extensions, toolchain overhead, QEMU emulation.
+- **Slow I/O:** runner disk performance, huge file counts, host antivirus/indexers.
+- **Frequent cache misses:** poor Dockerfile `COPY` placement or builders not retaining cache.
 
-Nếu `RUN` chậm **cả khi input không đổi nhưng log cho thấy CACHED**, thời gian thực tế có thể nằm ở vertex khác. Hãy theo log thay vì suy đoán từ tên lệnh.
+If a build feels slow **even though `RUN` shows `CACHED`**, the time is going into another vertex. Follow the logs instead of guessing from command names.
 
-### 11.4 Export/push chậm
+### 11.4 Slow Export/Push
 
-`exporting layers` hoặc `pushing layers` có thể chiếm nhiều thời gian dù toàn bộ phần build trước đó `CACHED`. Khi đó xem:
+`exporting layers` or `pushing layers` can dominate runtime even when every upstream build step is `CACHED`. Check:
 
-- Image/layer nào lớn, có copy nhầm toolchain hoặc test artifacts không.
-- Multi-stage runtime đã loại dependency build chưa.
-- Output mode: local `--load`, registry `--push`, OCI/tar có thể khác.
-- Network throughput và registry region.
-- Có đang push lại nội dung đã tồn tại hay bị thay đổi digest mỗi lần không.
+- Which image/layer is large; were toolchains or test artifacts accidentally copied?
+- Did a multi-stage runtime strip build dependencies?
+- Output mode: local `--load`, registry `--push`, OCI/tar differ in cost.
+- Network throughput and registry region.
+- Are you re-pushing unchanged blobs or generating a new digest every run?
 
-Không dùng `docker image history` làm phép đo thời gian export; nó phục vụ quan sát cấu trúc image. Chỉ số kích thước layer và output build log giúp định hướng tối ưu.
+Never use `docker image history` as a timer for export duration; it inspects image structure. Layer sizes and build logs guide export optimization.
 
-### 11.5 Multi-platform build và giả lập
+### 11.5 Multi-Platform Builds and Emulation
 
-Ví dụ:
+Example:
 
 ```bash
 docker buildx build --progress=plain \
@@ -641,114 +641,114 @@ docker buildx build --progress=plain \
   -t registry.example.com/team/app:multi .
 ```
 
-Lệnh minh họa cần registry và builder đã chuẩn bị; không chạy trên môi trường chung nếu chưa được cấp quyền.
+Illustrative command requiring a prepared registry and builder; never run against shared environments without authorization.
 
-Khi target ARM64 nhưng builder vật lý AMD64, một số lệnh `RUN` có thể thực thi qua QEMU emulation và chậm đáng kể. Với Go hoặc toolchain hỗ trợ cross-compile, có thể dùng pattern `FROM --platform=$BUILDPLATFORM` cho build stage và truyền `TARGETOS`/`TARGETARCH`, rồi cho runtime stage chọn target platform. Nhưng không áp dụng máy móc cho ứng dụng cần native compilation/cgo/ABI riêng.
+When targeting ARM64 on an AMD64 builder, `RUN` commands can execute under QEMU emulation and run markedly slower. With Go or cross-compile-capable toolchains, you can use `FROM --platform=$BUILDPLATFORM` on the build stage with `TARGETOS`/`TARGETARCH`, while keeping the runtime stage on the target platform. Do not apply that blindly when apps require native compilation, cgo, or platform-specific ABIs.
 
-Mỗi nền tảng có thể tạo cache key/result khác nhau. Không so build ARM64 với AMD64 như thể cache luôn dùng chung 100%.
+Each platform produces distinct cache keys and outputs. Do not compare ARM64 and AMD64 builds expecting 100% shared cache hits.
 
-## 12. Chọn công cụ kiểm tra cache và lịch sử build
+## 12. Choosing Tools to Inspect Caching and Build History
 
-| Công cụ | Dùng để xem | Không thay thế |
+| Tool | Use it to see | Does NOT replace |
 | --- | --- | --- |
-| `docker buildx build --progress=plain` | Tiến trình từng vertex, `CACHED`, `DONE` và thời gian | Profiling CPU/IO chi tiết của hệ thống |
-| `docker buildx ls` | Các builder và driver đã cấu hình | Danh sách cache record chi tiết |
-| `docker buildx inspect` | Builder đang chọn, endpoint/driver và platform có hỗ trợ | Xác nhận toàn bộ input build là giống nhau |
-| `docker buildx du` | Dung lượng/cache record của builder khi phiên bản và driver hỗ trợ | Thời gian của từng `RUN` hoặc nguyên nhân cache miss |
-| `docker image history` | Lệnh/layer của image đầu ra | Bằng chứng `RUN` được thực thi lại trong build vừa rồi |
-| `docker image inspect` | Config, kích thước, ID/digest/platform của image | Lịch sử chi tiết của build |
-| `docker system df` | Dung lượng image/container/volume/build cache trên Engine tương ứng | Tiến trình build hay nguồn cache của builder ngoài |
-| CI timing, metrics, traces | Wall-clock và tài nguyên runner/registry | Cache key của từng instruction |
+| `docker buildx build --progress=plain` | Per-vertex progress, `CACHED`, `DONE`, and timings | Detailed OS CPU/IO profiling |
+| `docker buildx ls` | Configured builders and drivers | Detailed list of cache records |
+| `docker buildx inspect` | Active builder, endpoints/drivers, supported platforms | Verifying all build inputs match |
+| `docker buildx du` | Builder disk/cache usage when supported by version and driver | Per-`RUN` timings or root causes of cache misses |
+| `docker image history` | Instructions/layers in the built image | Proof that a `RUN` actually executed in the latest build |
+| `docker image inspect` | Image config, size, ID/digest/platform | Detailed build execution history |
+| `docker system df` | Image/container/volume/build-cache disk usage on that Engine | Build progress or external builder caches |
+| CI timing, metrics, traces | Wall-clock durations and runner/registry resource metrics | Per-instruction cache keys |
 
-Một số phiên bản Buildx có thêm tính năng lịch sử build/inspect record riêng; chỉ dùng nếu hệ thống thực tế hỗ trợ và theo hướng dẫn phiên bản đang cài.
+Some Buildx versions offer dedicated build history/record inspection features; use them only if supported by your setup and per your installed version's documentation.
 
-**Dọn cache có tác động rộng.** Các lệnh như `docker builder prune`, `docker buildx prune` hoặc `docker system prune` có thể làm mất cache đang được pipeline/đồng nghiệp dùng; `docker system prune` còn tác động đến đối tượng Docker khác. Không sử dụng chúng như bước mặc định khi chẩn đoán build chậm. Muốn xóa cache phải xác định builder, phạm vi ảnh hưởng, quyền sở hữu và kế hoạch khôi phục hiệu năng.
+**Cache pruning has broad impact.** `docker builder prune`, `docker buildx prune`, and `docker system prune` can wipe caches relied on by pipelines or teammates; `docker system prune` also affects other Docker objects. Never treat pruning as a default diagnostic step for slow builds. Before deleting cache, check the builder, blast radius, ownership, and recovery plan.
 
-## 13. Bảo mật và tính tái lập khi tối ưu cache
+## 13. Security and Reproducibility When Optimizing Caches
 
-### 13.1 Không đánh đổi tính đúng đắn để có chữ `CACHED`
+### 13.1 Never Trade Correctness for a `CACHED` Label
 
-Nếu `RUN apt-get update` được cache nhưng việc cài package dựa trên trạng thái repository cập nhật, kết quả build có thể không nhận bản vá mong muốn. Mặt khác, ép build lại mọi thứ ở mọi commit sẽ tốn tài nguyên và tăng tải.
+If `RUN apt-get update` hits cache while package installation assumes fresh repository metadata, the build may miss desired security patches. Conversely, forcing a full rebuild on every commit wastes resources and increases load.
 
-Hướng cân bằng:
+Balanced approach:
 
-- Pin dependency trực tiếp và dependency transitives theo cơ chế lockfile phù hợp.
-- Xác minh và quản lý base image tag/digest, có quy trình cập nhật bản vá.
-- Gộp thao tác update/install liên quan trong cùng `RUN` khi dùng package manager mà thao tác update phải đi kèm install; kiểm soát version và nguồn package.
-- Chạy kiểm tra bảo mật và test sau khi cập nhật dependency/base.
-- Đặt cache lifetime/refresh policy phù hợp mức chấp nhận rủi ro.
+- Pin direct and transitive dependencies using appropriate lockfile mechanisms.
+- Verify and govern base image tags/digests with a patch-update schedule.
+- Group coupled update/install commands in the same `RUN` when package managers require synchronized indexes; control versions and sources.
+- Run security scans and tests after updating dependencies or bases.
+- Set cache lifetimes/refresh policies matching your risk tolerance.
 
-### 13.2 Cache và secret
+### 13.2 Caching and Secrets
 
-Không dùng `ARG SECRET=...` hoặc `ENV TOKEN=...` trong Dockerfile để cấp credentials cho package index: giá trị có thể lộ qua metadata, build logs hoặc lịch sử tùy cách dùng. Với BuildKit, ưu tiên:
+Never pass `ARG SECRET=...` or `ENV TOKEN=...` in a Dockerfile to supply private package-index credentials: values can leak in metadata, build logs, or history depending on usage. Under BuildKit, prefer:
 
 ```dockerfile
-# Ví dụ pattern: lệnh dùng /run/secrets/repo_token được ứng dụng tự xử lý.
+# Pattern example: command reads /run/secrets/repo_token as handled by your tooling.
 RUN --mount=type=secret,id=repo_token \
     /usr/local/bin/install-private-deps --token-file /run/secrets/repo_token
 ```
 
-Đây là **pattern minh họa**, chỉ hoạt động khi image thực sự có chương trình `install-private-deps` và công cụ build được cấp secret. Ví dụ CLI cấp secret từ biến môi trường:
+This is an **illustrative pattern**, functional only when the image contains `install-private-deps` and the build command supplies the secret. CLI example passing a secret from an environment variable:
 
 ```bash
 docker buildx build --secret id=repo_token,env=REPO_TOKEN -t private-app:demo .
 ```
 
-Secret mount chỉ tồn tại trong phiên chạy bước `RUN` theo cơ chế BuildKit, không được chủ động đưa vào layer kết quả. Tuy nhiên **thay giá trị secret không mặc nhiên đổi cache key** của bước RUN: nếu output phụ thuộc secret và cần làm mới có chủ đích, phải thiết kế cơ chế invalidation phù hợp mà không đưa nội dung secret vào ARG/log.
+The secret mount exists only during that `RUN` invocation via BuildKit and is not automatically committed into the output layer. However, **changing a secret's value does not automatically change the `RUN` step's cache key**: if outputs depend on the secret and must refresh deliberately, design an invalidation mechanism without exposing secret contents in `ARG` or logs.
 
-Không export cache chứa artifact proprietary hoặc dữ liệu nhạy cảm ra registry/public scope chưa được kiểm soát. Remote cache là một phần chuỗi cung ứng: cần bảo vệ quyền ghi, quyền đọc, nguồn của cache và quá trình xác thực.
+Never export caches containing proprietary artifacts or sensitive data to uncontrolled registries or public scopes. Remote caches are part of your supply chain: secure write permissions, read permissions, cache provenance, and authentication.
 
-### 13.3 Cache poisoning và quyền CI
+### 13.3 Cache Poisoning and CI Permissions
 
-Pipeline có thể dùng cache từ nhiều nhánh, fork hoặc môi trường không tin cậy. Nếu nhánh chưa được kiểm tra có quyền ghi đè reference cache chung mà production build import, bạn có nguy cơ sử dụng artifact không đáng tin.
+Pipelines may handle builds from multiple branches, forks, or untrusted environments. If an untrusted branch can overwrite a shared cache reference imported by production builds, you risk pulling untrusted artifacts.
 
-Nên áp dụng:
+Apply these controls:
 
-- Scope cache theo nhánh/tính tin cậy, không cho workflow không đáng tin ghi vào cache production.
-- Quyền registry tối thiểu, tránh đưa credentials write vào job public không cần thiết.
-- Cơ chế xác minh artifact và builder/CI provenance theo chính sách.
-- Không bỏ qua build/test/security scan chỉ vì layer được `CACHED`.
+- Scope caches by branch and trust boundary; block untrusted workflows from writing to production caches.
+- Enforce least-privilege registry permissions; keep write credentials out of public/untrusted jobs.
+- Verify artifact and builder/CI provenance per policy.
+- Never skip builds, tests, or security scans simply because layers reported `CACHED`.
 
-Tối ưu hiệu năng là **một phần** của mục tiêu phát hành image đúng, có thể truy vết và an toàn, không phải mục tiêu duy nhất.
+Speed is **one part** of shipping accurate, traceable, secure images—never the sole goal.
 
-## 14. Bảng xử lý sự cố khi đọc build output
+## 14. Troubleshooting Table for Build Output
 
-| Biểu hiện | Nguyên nhân có thể | Cách xác minh và cải thiện |
+| Symptom | Possible cause | How to verify and improve |
 | --- | --- | --- |
-| Mỗi build đều chạy lại `pip install` | `COPY . .` đặt trước RUN, lockfile đổi hoặc builder không giữ cache | Tìm step đầu tiên miss, tách COPY dependency, so builder và input |
-| Local `CACHED`, CI luôn `DONE 100s` | CI runner tạm thời/builder mới không import remote cache | Kiểm tra `buildx ls`, `--cache-from`, log import và quyền registry |
-| `load build context` tốn hàng chục giây | Context lớn, artifact/build output bị include | Kiểm tra `.dockerignore`, phạm vi COPY/context, file sinh tự động |
-| `load metadata` chậm | Registry/DNS/proxy/auth hoặc nền tảng không tồn tại | Kiểm tra nguồn image, network từ builder và credentials |
-| Chỉ sửa README nhưng bước build tốn CPU chạy lại | README nằm trong `COPY . .` sớm | Giới hạn phạm vi COPY, đặt dependency và compile trước input không liên quan nếu logic cho phép |
-| `RUN` không `CACHED` dù source không đổi | Base/tag cập nhật, args khác, thay builder, cache bị dọn | So digest, CLI flags, lockfile, cache state; không giả định lệnh giống là input giống |
-| `RUN` đã miss nhưng package download nhanh | Cache mount hiệu quả | Đọc log: lệnh thực thi lại nhưng package manager dùng local cache |
-| `RUN` đã `CACHED` nhưng pipeline vẫn chậm | Metadata, context, export/push hoặc CI overhead | Đo ngoài RUN, wall-clock, registry/network |
-| `exporting layers` chậm | Image/layer quá lớn, I/O hoặc push yếu | Multi-stage, kiểm tra layer size, registry throughput |
-| Build multi-platform rất chậm | Chạy compiler qua emulation, nền tảng khác cache | Kiểm tra `--platform`, native builder, cross-compile phù hợp |
-| Dùng `--no-cache` mà vẫn nhanh hơn kỳ vọng | Cache mount/package proxy/layer base vẫn có ích | Phân biệt cold step cache với cache download/tooling |
-| Đã thêm `--cache-from` nhưng không thấy hit | Ref không tồn tại, auth sai, import lỗi, cache key mismatch | Xem log import, cache ref, platform, base và build args |
-| Thấy `CACHED` nhưng dependency đã có bản vá mới | Cache không tự nhận thay đổi upstream | Pin version, lên lịch update base/deps, kiểm thử và scan |
-| Dung lượng BuildKit cache tăng quá cao | Nhiều output/platform, retention chưa được quản trị | Quan sát `buildx du`, lập chính sách GC theo builder thay vì prune bừa |
-| Không biết bước nào chậm vì chỉ có thanh tiến độ | Build đang dùng TTY progress hoặc log bị rút gọn | Chạy lại với `--progress=plain`, giữ output đầy đủ trong CI |
-| File source không vào image dù build nhanh | `.dockerignore` loại nhầm hoặc COPY thiếu | Xem nội dung context, Dockerfile COPY, test chạy image |
-| Build khác nhau giữa máy dù cùng tag | Base tag thay, platform khác hoặc dependency không khóa | Ghi digest/lockfile/platform và kiểm tra provenance |
+| Every build reruns `pip install` | `COPY . .` precedes `RUN`, lockfile changed, or builder drops cache | Find first missed step, separate dependency `COPY`, compare builder and inputs |
+| Local `CACHED`, CI always `DONE 100s` | Ephemeral CI runner/fresh builder not importing remote cache | Check `buildx ls`, `--cache-from`, import logs, registry permissions |
+| `load build context` takes tens of seconds | Huge context, artifacts/build outputs included | Check `.dockerignore`, `COPY`/context scope, auto-generated files |
+| `load metadata` is slow | Registry/DNS/proxy/auth issues or missing platform | Check image source, network from builder, credentials |
+| Editing README reruns CPU-heavy build step | README swept into an early `COPY . .` | Narrow `COPY` scope; place dependencies and compile ahead of unrelated files when valid |
+| `RUN` not `CACHED` despite unchanged source | Updated base/tag, different args, switched builder, pruned cache | Compare digests, CLI flags, lockfiles, cache state; same command does not guarantee identical inputs |
+| `RUN` missed yet package downloads were fast | Cache mount working effectively | Read logs: command reran while package manager used local cache |
+| `RUN` is `CACHED` yet pipeline stays slow | Metadata, context, export/push, or CI overhead | Measure outside `RUN`, wall-clock, registry/network |
+| `exporting layers` is slow | Oversized image/layers, weak I/O or push link | Multi-stage, inspect layer sizes, registry throughput |
+| Multi-platform build is very slow | Compiler running under emulation, unshared per-platform cache | Check `--platform`, native builders, cross-compilation |
+| `--no-cache` runs faster than expected | Cache mounts, package proxies, or cached base layers still help | Distinguish step cache from download/tooling caches |
+| Added `--cache-from` yet zero hits | Missing ref, bad auth, import failure, cache key mismatch | Inspect import logs, cache ref, platform, base, and build args |
+| `CACHED` shown while dependency has a newer patch | Cache does not track upstream updates automatically | Pin versions, schedule base/dependency updates, test and scan |
+| BuildKit cache disk usage balloons | Multiple outputs/platforms, unmanaged retention | Inspect `buildx du`; set per-builder GC policy instead of indiscriminate pruning |
+| Progress bar hides which step is slow | Build uses TTY progress or truncated logs | Rerun with `--progress=plain` and retain full CI logs |
+| Source files missing from image despite fast build | `.dockerignore` over-excluded or incomplete `COPY` | Inspect context contents, Dockerfile `COPY`, and test running the image |
+| Builds differ across machines despite same tag | Base tag shifted, differing platform, or unpinned dependencies | Record digests, lockfiles, platforms, and verify provenance |
 
-## 15. Quy trình tối ưu có thể áp dụng cho dự án thật
+## 15. An Eight-Step Optimization Workflow for Real Projects
 
-Có thể sử dụng quy trình điều tra 8 bước:
+Follow an 8-step diagnostic workflow:
 
-1. **Xác định mục tiêu:** giảm wall-clock CI, giảm network, giảm image size hay giảm tải builder. Các mục tiêu có thể khác nhau.
-2. **Thu log có thể đọc:** bật `--progress=plain`; ghi build command và thời điểm.
-3. **Ghi context:** builder/driver, Docker Engine, platform, Dockerfile, lockfile, base digest, cache source và runner.
-4. **Phân loại thời gian:** metadata/context, build steps, export/cache export, overhead ngoài build.
-5. **Xác định cache miss đầu tiên:** tìm input hoặc parent thay đổi trước khi đến bước đắt.
-6. **Sửa ít nhất một nguyên nhân:** tách COPY, thêm `.dockerignore`, cache mount, cache import phù hợp hoặc tối ưu công cụ compile.
-7. **Đo lặp lại:** cùng builder và input, so build ổn định và build với thay đổi source/dependency có chủ đích; so cả wall-clock lẫn các vertex.
-8. **Giữ tính đúng và an toàn:** khóa dependency, scan/test image, bảo vệ secrets và cache, giám sát kết quả khi triển khai.
+1. **Define the goal:** cut CI wall-clock time, cut network traffic, shrink image size, or reduce builder load. Goals can differ.
+2. **Capture readable logs:** enable `--progress=plain`; record the exact build command and timestamp.
+3. **Record context:** builder/driver, Docker Engine, platform, Dockerfile, lockfile, base digest, cache source, and runner.
+4. **Classify time spent:** metadata/context, build steps, export/cache export, external CI overhead.
+5. **Find the first cache miss:** identify which input or parent changed before the expensive step.
+6. **Fix one root cause:** separate `COPY`, refine `.dockerignore`, add a cache mount, configure cache import, or optimize compile tools.
+7. **Re-measure:** using the same builder and inputs, compare steady-state builds with intentional source-only and dependency-only edits; track both wall-clock time and individual vertices.
+8. **Preserve correctness and security:** pin dependencies, scan/test images, guard secrets and caches, and monitor deployed results.
 
-### Ví dụ phân tích nhanh
+### Quick Analysis Example
 
-Một bản build có ba điểm đáng chú ý:
+A build log highlights three lines:
 
 ```text
 #4 [internal] load build context
@@ -759,33 +759,32 @@ Một bản build có ba điểm đáng chú ý:
 #15 DONE 27.0s
 ```
 
-Một người vận hành mới có thể vội chỉnh `npm ci` vì `95s` là dòng lớn nhất. Nhưng người có phương pháp sẽ kiểm tra:
+An inexperienced operator might immediately tweak `npm ci` because `95s` is the largest single number. A methodical engineer checks:
 
-- Vì sao context là **850 MB**? Có thể đã sao chép cả `node_modules` hoặc `.git`.
-- `RUN npm ci` có `CACHED` ở lần build không đổi không? Nếu không, tìm bước COPY trước đó.
-- `exporting` mất 27 giây do image runtime chứa quá nhiều artifact hay do I/O?
-- Nếu đang có CI runner mới, build cache có được import hay không?
+- Why is the context **850 MB**? Perhaps `node_modules` or `.git` is being copied.
+- Does `RUN npm ci` show `CACHED` on an unchanged rebuild? If not, inspect the preceding `COPY` step.
+- Did `exporting` take 27 seconds because the runtime image carries unnecessary artifacts, or due to I/O?
+- If running on a fresh CI runner, is build cache being imported?
 
-Đôi khi chỉ tách `COPY package*.json` trước `RUN npm ci`, đặt `COPY . .` sau và thêm `node_modules/` vào `.dockerignore` đã sửa phần lớn nguyên nhân. Nhưng cần **đo lại** thay vì mặc định kết quả đúng trong mọi dự án.
+Often, simply moving `COPY package*.json` ahead of `RUN npm ci`, moving `COPY . .` afterward, and adding `node_modules/` to `.dockerignore` resolves most of the delay. Still, **re-measure** rather than assuming identical gains in every project.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **Vì sao bật `--progress=plain`?** Để nhìn rõ từng vertex BuildKit, trạng thái `CACHED`/`DONE`, thời gian và các thao tác metadata/context/export.
-2. **`#8 CACHED` nghĩa là gì?** BuildKit tái sử dụng kết quả của bước đó; không chạy lại lệnh của bước ấy trong build hiện tại.
-3. **`RUN pip install` vẫn chạy lại sau khi đổi `app.py` có thể do đâu?** Một nguyên nhân phổ biến là `COPY . .` đứng trước RUN; cũng cần kiểm tra builder, base, args và dependency input.
-4. **Vì sao `COPY requirements.txt` nên đứng trước `RUN pip install`, còn `COPY app.py` đứng sau?** Để thay mã app không vô hiệu hóa cache cài dependency nếu dependency manifest không đổi.
-5. **Thay mtime file có nhất thiết làm `COPY` cache miss không?** Không. Docker/BuildKit không chỉ dựa vào mtime trong việc xác định checksum liên quan.
-6. **`RUN --mount=type=cache` khác `CACHED` thế nào?** Cache mount giúp chương trình tái sử dụng file khi RUN thực thi; `CACHED` nghĩa là RUN được bỏ qua vì kết quả build được tái sử dụng.
-7. **`--no-cache` có bảo đảm môi trường hoàn toàn không cache không?** Không. Package-manager cache mounts, base image và các hệ thống cache khác có thể vẫn tồn tại.
-8. **CI dùng runner mới mỗi lần thì làm sao có cache hit?** Cần lưu/import cache phù hợp, ví dụ qua registry cache, khi driver và quyền hỗ trợ.
-9. **Đo thời gian build bằng cách cộng mọi vertex có chính xác không?** Không hẳn, vì BuildKit có thể xử lý song song; cần đo wall-clock toàn lệnh.
-10. **Vì sao `--pull` có thể khiến nhiều bước phải build lại?** Base image có thể được cập nhật nội dung, làm thay đổi parent của các bước phụ thuộc.
-11. **Cache hit có chứng minh image an toàn và dependency mới nhất không?** Không; phải kiểm soát lockfile, cập nhật bản vá và scan/test.
-12. **Nếu export mất nhiều thời gian dù tất cả RUN đều CACHED, nên làm gì?** Xem kích thước layer, output mode, registry/network và throughput, không chỉ sửa RUN.
-13. **Build AMD64 nhanh còn ARM64 chậm thì xem gì?** Nền tảng builder/target, khả năng QEMU emulation, dependency native và chiến lược cross-compile.
-14. **Vì sao không nên chạy `docker system prune` để kiểm tra cache?** Nó có phạm vi phá hủy rộng, có thể xóa dữ liệu/cache của workload khác và làm các lần build sau chậm hơn.
-15. **Nếu đổi secret nhưng bước RUN vẫn CACHED thì sao?** Giá trị secret không tự làm cache key thay đổi; cần chiến lược invalidation đúng mà không lộ secret.
-16. **Khi nào nên chấp nhận cache miss?** Khi đầu vào thực sự đổi, base được vá hoặc dependency cập nhật, vì tính đúng và an toàn quan trọng hơn tỷ lệ hit.
+1. **Why enable `--progress=plain`?** To inspect every BuildKit vertex clearly, including `CACHED`/`DONE` states, durations, and metadata/context/export steps.
+2. **What does `#8 CACHED` mean?** BuildKit reused that step's stored result instead of executing its command during the current build.
+3. **What can cause `RUN pip install` to rerun after editing `app.py`?** A common cause is `COPY . .` placed before `RUN`; also check builder, base, args, and dependency inputs.
+4. **Why should `COPY requirements.txt` precede `RUN pip install` while `COPY app.py` follows it?** So editing application code does not invalidate the dependency-installation cache when the dependency manifest is unchanged.
+5. **Does changing a file's mtime necessarily make `COPY` miss cache?** No. Docker/BuildKit does not rely solely on mtime when computing relevant checksums.
+6. **How does `RUN --mount=type=cache` differ from `CACHED`?** A cache mount lets tools reuse downloaded files when `RUN` executes; `CACHED` means `RUN` was skipped altogether by reusing a prior step result.
+7. **Does `--no-cache` guarantee a completely cache-free environment?** No. Package-manager cache mounts, base images, and external caches may still exist.
+8. **How can CI using fresh runners on every job achieve cache hits?** By storing and importing caches via a supported mechanism such as a registry cache, given compatible drivers and permissions.
+9. **Is summing all vertex durations an accurate way to measure build time?** Not necessarily, because BuildKit executes independent vertices in parallel; measure overall wall-clock duration.
+10. **Why can `--pull` cause multiple steps to rebuild?** The base image may pull updated content, altering the parent state of downstream steps.
+11. **Does a cache hit prove an image is secure and has the latest dependencies?** No; maintain lockfiles, patch update schedules, and scans/tests.
+12. **If exporting takes a long time even though every `RUN` is `CACHED`, what should you check?** Inspect layer sizes, output mode, registry/network performance, and disk throughput rather than editing `RUN`.
+13. **If AMD64 builds fast yet ARM64 builds slowly, what should you inspect?** Builder/target platforms, QEMU emulation, native dependencies, and cross-compilation strategies.
+14. **Why should you avoid running `docker system prune` just to inspect cache behavior?** It has a destructive broad scope, can wipe data/caches for other workloads, and slows future builds.
+15. **What if a secret changes yet the `RUN` step stays `CACHED`?** Secret values do not automatically alter the cache key; design explicit invalidation without exposing secrets.
+16. **When should you welcome a cache miss?** When real inputs changed, bases were patched, or dependencies updated—correctness and security outweigh cache hit percentages.
 
-**Ghi nhớ:** Đọc build output theo **bốn vùng**: *metadata/context → các bước Dockerfile → kết quả cache → export*. Hãy tìm **bước cache miss đầu tiên** và **bước ngốn thời gian thực tế**, rồi đối chiếu với Dockerfile, builder, platform và nguồn cache. Tối ưu đúng nghĩa là **cùng đầu vào thì tái sử dụng hợp lý, đầu vào đổi thì xây dựng lại chính xác**, đồng thời giữ hiệu năng CI, khả năng bảo trì và an toàn chuỗi cung ứng.
-
+**Remember:** Read build output across **four zones**: *metadata/context → Dockerfile steps → cache outcomes → export*. Locate **the first cache miss** and **the true time-consuming steps**, then cross-check against the Dockerfile, builder, platform, and cache sources. True optimization means **reusing safely when inputs match, rebuilding accurately when inputs change**, while protecting CI performance, maintainability, and supply-chain security.

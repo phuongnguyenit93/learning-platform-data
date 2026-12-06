@@ -1,29 +1,29 @@
-# Truyền List, array và collection có tên rõ ràng
+# Passing List, Array, and Collection with Explicit Names
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một danh sách ID thường được truyền vào MyBatis để tạo điều kiện `IN`, thêm nhiều dòng hoặc cập nhật một tập bản ghi. Khó khăn không nằm ở việc Java có `List` hay array, mà ở tên tham số MyBatis nhìn thấy, đường dẫn mà XML sử dụng và hợp đồng khi tập đầu vào không có phần tử.
+A list of IDs is commonly passed into MyBatis to build an `IN` clause, insert multiple rows, or update a set of records. The difficulty lies not in Java having `List` or arrays, but in the parameter name MyBatis sees, the path XML uses, and the contract when the input collection has no elements.
 
-Bài thuộc chương **Tham số** của module **MYBATIS**. Nội dung giúp lập trình viên chủ động viết SQL đồng thời bind dữ liệu nhất quán, tạo nền tảng cho SQL động, `BoundSql`, `TypeHandler`, giao dịch, batch, kiểm thử và tích hợp Spring Boot.
+This lesson belongs to the **Parameters** chapter of the **MYBATIS** module. Its contents help developers write SQL deliberately while binding data consistently, forming a foundation for dynamic SQL, `BoundSql`, `TypeHandler`, transactions, batching, testing, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Truyền `List`, array và `Collection` bằng tên rõ ràng qua `@Param`.
-- Chọn đúng giá trị `collection` trong `foreach` khi có một hoặc nhiều tham số.
-- Phân biệt tên tập đầu vào, biến phần tử và biến chỉ mục.
-- Thiết kế hành vi cho collection null, rỗng, có phần tử null và trùng giá trị.
-- Tránh ghép chuỗi để tạo `IN` hoặc vô tình bỏ điều kiện của thao tác ghi.
-- Kiểm tra SQL sau xử lý động và xác nhận kết quả bằng dữ liệu thử nghiệm.
+- Pass `List`, arrays, and `Collection` with explicit names via `@Param`.
+- Pick the right `collection` attribute in `foreach` with one or multiple parameters.
+- Distinguish the collection name, item variable, and index variable.
+- Design behavior for `null`, empty, `null`-element, and duplicate-value collections.
+- Avoid string concatenation for `IN` clauses or accidentally dropping conditions in write operations.
+- Inspect SQL after dynamic processing and verify results with test data.
 
-## 1. Đặt tên là một phần của hợp đồng Mapper
+## 1. Naming Is Part of the Mapper Contract
 
-Xét phương thức:
+Consider the method:
 
 ```java
 List<Customer> findByIds(@Param("ids") List<Long> ids);
 ```
 
-`@Param("ids")` là annotation `org.apache.ibatis.annotations.Param`. Nó đặt một tên mà SQL Mapper có thể tham chiếu rõ ràng:
+`@Param("ids")` is `org.apache.ibatis.annotations.Param`. It establishes a name that the SQL Mapper can reference explicitly:
 
 ```xml
 <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -31,32 +31,32 @@ List<Customer> findByIds(@Param("ids") List<Long> ids);
 </foreach>
 ```
 
-Ba tên có vai trò khác nhau:
+Three names have different roles:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Tên tham số | `ids` | Tập đầu vào được Mapper công bố |
-| Biến phần tử | `id` | Giá trị của một phần tử trong mỗi lượt lặp |
-| Biến chỉ mục tùy chọn | `index` | Chỉ mục khi lặp list hoặc array |
+| Parameter name | `ids` | Input collection exposed by the Mapper |
+| Item variable | `id` | Value of a single element on each iteration |
+| Optional index variable | `index` | Index when iterating a list or array |
 
-`collection="ids"` là một biểu thức truy cập tập dữ liệu trong ngữ cảnh tham số. Nó không phải tên bảng, tên cột hoặc từ khóa bắt buộc phải là `list`.
+`collection="ids"` is an expression accessing the data collection in the parameter context. It is not a table name, column name, or a keyword forced to be `list`.
 
 ```mermaid
 flowchart TD
-    A[Java List hoặc array] --> B[Mapper có @Param ids]
-    B --> C[Ngữ cảnh tham số có tên ids]
-    C --> D[foreach duyệt từng phần tử]
-    D --> E[SQL với các vị trí JDBC]
-    D --> F[Ánh xạ giá trị của từng phần tử]
-    E --> G[Bind qua TypeHandler và JDBC]
+    A[Java List or array] --> B[Mapper with @Param ids]
+    B --> C[Parameter context named ids]
+    C --> D[foreach iterates each element]
+    D --> E[SQL with JDBC placeholders]
+    D --> F[Mapping for each element's value]
+    E --> G[Bind via TypeHandler and JDBC]
     F --> G
 ```
 
-Đặt tên tường minh giúp XML ổn định khi phương thức có thêm tham số hoặc cấu hình biên dịch Java thay đổi.
+Explicit naming keeps XML stable when the method gains extra parameters or Java compiler settings change.
 
-## 2. Ví dụ cơ bản với List
+## 2. Basic Example with List
 
-### 2.1. Interface có hai tham số rõ tên
+### 2.1. Interface with Two Explicitly Named Parameters
 
 ```java
 package example;
@@ -72,9 +72,9 @@ public interface CustomerMapper {
 }
 ```
 
-Ở đây `tenantId` là điều kiện phạm vi bắt buộc. Ứng dụng phải kiểm tra quyền đối với tenant trước khi gọi Mapper.
+Here `tenantId` is a required scope condition. The application must verify permission for that tenant before calling the Mapper.
 
-### 2.2. Mapper XML xử lý tập không có phần tử
+### 2.2. Mapper XML Handling an Empty Collection
 
 ```xml
 <select id="findByIds" resultMap="customerResultMap">
@@ -97,16 +97,16 @@ public interface CustomerMapper {
 </select>
 ```
 
-Trong ví dụ, tập rỗng không có nghĩa “bỏ bộ lọc ID”. Nó có nghĩa “không có ID nào được chọn”, nên SQL trả không có kết quả. Nhánh dự phòng cũng ngăn một lời gọi trực tiếp với `ids = null` mở rộng truy vấn ngoài dự kiến; tầng ứng dụng vẫn có thể từ chối null theo hợp đồng chặt hơn.
+In this example, an empty collection does not mean "drop the ID filter." It means "no IDs were selected," so the SQL returns no results. The fallback branch also prevents a direct call with `ids = null` from widening the query unexpectedly; the application layer can still reject `null` under a stricter contract.
 
-Với đầu vào:
+With the inputs:
 
 ```text
 tenantId = 7
 ids = [11, 19, 25]
 ```
 
-SQL về ý nghĩa là:
+the SQL in effect is:
 
 ```sql
 SELECT id, tenant_id, email
@@ -116,31 +116,31 @@ WHERE tenant_id = ?
 ORDER BY id
 ```
 
-Các giá trị bind theo thứ tự:
+The bound values in order are:
 
 ```text
 7L, 11L, 19L, 25L
 ```
 
-Khoảng trắng do MyBatis tạo có thể khác cách trình bày trên, nhưng cấu trúc điều kiện và vị trí bind phải tương ứng.
+Whitespace generated by MyBatis may differ from the formatting above, but the condition structure and bind positions must match.
 
-## 3. Vì sao ưu tiên @Param thay vì dựa vào tên mặc định?
+## 3. Why Prefer @Param Over Relying on Default Names?
 
-MyBatis có quy tắc bọc tham số cho collection và array khi chỉ có một tham số thông thường không dùng `@Param`.
+MyBatis has parameter-wrapping rules for collections and arrays when there is only a single ordinary parameter without `@Param`.
 
-| Chữ ký đơn giản không có @Param | Tên bọc thường dùng trong MyBatis core |
+| Simple Signature Without @Param | Conventional Wrapper Names in MyBatis Core |
 |---|---|
-| Một `List` | `list` và `collection` |
-| Một `Collection` không phải List | `collection` |
-| Một array | `array` |
+| A `List` | `list` and `collection` |
+| A non-List `Collection` | `collection` |
+| An array | `array` |
 
-Ví dụ:
+For example:
 
 ```java
 List<Customer> findByIds(List<Long> ids);
 ```
 
-có thể được viết với:
+can be written with:
 
 ```xml
 <foreach collection="list" item="id" open="(" separator="," close=")">
@@ -148,21 +148,21 @@ có thể được viết với:
 </foreach>
 ```
 
-Tuy nhiên, quy tắc bọc trên không phải một lời hứa rằng tên `list` tồn tại trong mọi Mapper có tham số kiểu List.
+However, this wrapping rule is not a promise that the name `list` exists in every Mapper with a `List` parameter.
 
-### 3.1. Thêm tham số làm thay đổi cách đóng gói
+### 3.1. Adding Parameters Changes Packaging
 
-Nếu sau đó đổi thành:
+If you later change the signature to:
 
 ```java
 List<Customer> findByIds(long tenantId, List<Long> ids);
 ```
 
-MyBatis phải biểu diễn nhiều tham số cùng nhau. Không nên giữ nguyên XML và giả định collection vẫn có tên mặc định `list` như khi chỉ truyền một List.
+MyBatis must represent multiple parameters together. Do not leave the XML unchanged and assume the collection still has the default name `list` as when passing a single `List`.
 
-Tên thực tế có thể liên quan metadata tên tham số, cấu hình `useActualParamName`, tùy chọn biên dịch hoặc các tên tổng quát như `param1`, `param2`. Phụ thuộc vào những tên đó làm hợp đồng khó đọc và dễ thay đổi ngoài ý muốn.
+The actual available names may involve parameter-name metadata, `useActualParamName`, compiler options, or generic names like `param1` and `param2`. Depending on those makes the contract hard to read and fragile to change.
 
-Cách rõ ràng hơn:
+A clearer approach:
 
 ```java
 List<Customer> findByIds(
@@ -171,25 +171,25 @@ List<Customer> findByIds(
 );
 ```
 
-### 3.2. Có @Param thì dùng tên đã khai báo
+### 3.2. With @Param, Use the Declared Name
 
-Với:
+With:
 
 ```java
 List<Customer> findByIds(@Param("ids") List<Long> ids);
 ```
 
-hãy dùng `collection="ids"`. Không tiếp tục yêu cầu tên `list` hoặc `collection` mặc định phải tồn tại như đường truyền một tham số không có annotation.
+use `collection="ids"`. Do not keep expecting default names `list` or `collection` to exist as in the unannotated single-parameter path.
 
-### 3.3. Chỉ đổi tên biến Java chưa chắc đổi tên trong XML
+### 3.3. Renaming the Java Variable May Not Rename It in XML
 
-Đổi biến từ `ids` thành `customerIds` trong mã nguồn không đồng nghĩa XML được phép dùng tên mới ở mọi cấu hình build. `@Param("customerIds")` công bố tên một cách chủ động và dễ kiểm tra hơn.
+Renaming the variable from `ids` to `customerIds` in source code does not mean XML can use the new name under every build configuration. `@Param("customerIds")` declares the name proactively and is easier to verify.
 
-Khi đổi tên trong `@Param`, cần đổi đồng thời các biểu thức `test`, `collection` và placeholder liên quan trong XML.
+When changing the name in `@Param`, update the related `test`, `collection`, and placeholder expressions in XML at the same time.
 
-## 4. Truyền array bằng tên tường minh
+## 4. Passing Arrays with Explicit Names
 
-### 4.1. Array đối tượng
+### 4.1. Object Array
 
 ```java
 List<Customer> findByIdArray(
@@ -198,7 +198,7 @@ List<Customer> findByIdArray(
 );
 ```
 
-XML tương ứng:
+Corresponding XML:
 
 ```xml
 <select id="findByIdArray" resultMap="customerResultMap">
@@ -221,11 +221,11 @@ XML tương ứng:
 </select>
 ```
 
-`List` dùng `size()`, còn array có `length`. Đừng đổi chữ ký sang array nhưng giữ một biểu thức điều kiện giả định đối tượng có phương thức List.
+`List` uses `size()`, whereas arrays use `length`. Do not switch the signature to an array while leaving a conditional expression that assumes the object has a `List` method.
 
-### 4.2. Array nguyên thủy
+### 4.2. Primitive Array
 
-Có thể truyền array nguyên thủy qua `foreach`:
+You can pass a primitive array into `foreach`:
 
 ```java
 List<Customer> findByPrimitiveIds(
@@ -234,15 +234,15 @@ List<Customer> findByPrimitiveIds(
 );
 ```
 
-Cách tham chiếu vẫn là `collection="ids"`, và điều kiện độ dài dùng `ids.length`. Chỉ tên statement cần khớp phương thức mới nếu sử dụng mẫu này.
+The reference remains `collection="ids"`, and the length check uses `ids.length`. Only the statement name needs to match the new method if you use this pattern.
 
-Array nguyên thủy không chứa phần tử null; array `Long[]` có thể có. Cả hai vẫn có khả năng chính array là null hoặc có độ dài 0.
+A primitive array cannot contain `null` elements; a `Long[]` array can. Both can still be `null` themselves or have length `0`.
 
-Không cần đổi tên collection thành `array` khi đã đặt `@Param("ids")`.
+You do not need to rename the collection to `array` once `@Param("ids")` is set.
 
-## 5. Collection, Set và Iterable
+## 5. Collection, Set, and Iterable
 
-### 5.1. Collection cho phép hợp đồng rộng hơn
+### 5.1. Collection Allows a Broader Contract
 
 ```java
 List<Customer> findByCollection(
@@ -251,33 +251,33 @@ List<Customer> findByCollection(
 );
 ```
 
-Với `Collection`, có thể dùng `size()` để kiểm tra và `foreach` để duyệt. Một `List` hoặc `Set` phù hợp đều có thể là đầu vào.
+With `Collection`, you can use `size()` to check and `foreach` to iterate. Either a suitable `List` or `Set` can be passed.
 
-Chọn interface rộng khi bạn thực sự không cần đặc điểm riêng như truy cập theo chỉ mục hoặc giữ phần tử trùng. Không mở rộng kiểu chỉ để tránh quyết định hợp đồng dữ liệu.
+Choose the broader interface when you truly do not need list-specific traits like index access or preserving duplicates. Do not broaden types merely to avoid making a data-contract decision.
 
-### 5.2. Set không bảo đảm thứ tự kết quả SQL
+### 5.2. Set Does Not Guarantee SQL Result Order
 
-Một Set có thể loại phần tử trùng ở đầu vào theo quy tắc của Java. Nhưng:
+A `Set` deduplicates input elements per Java rules. However:
 
-- Thứ tự duyệt phụ thuộc triển khai Set.
-- `IN` không yêu cầu hệ quản trị trả dữ liệu theo thứ tự phần tử đầu vào.
-- Muốn kết quả có thứ tự, phải có `ORDER BY` phù hợp.
+- Iteration order depends on the `Set` implementation.
+- `IN` does not require the database engine to return rows in the order of input elements.
+- To guarantee result ordering, include an appropriate `ORDER BY`.
 
-Ví dụ `ids = [25, 11]` cùng `ORDER BY id` trả theo ID tăng dần, không theo thứ tự mà người gọi chọn.
+For example, `ids = [25, 11]` with `ORDER BY id` returns rows in ascending ID order, not the order chosen by the caller.
 
-Nếu nghiệp vụ cần giữ thứ tự đầu vào, phải thiết kế SQL hoặc bước sắp xếp lại có chủ đích, đồng thời quyết định xử lý ID không tồn tại và ID trùng.
+If business logic requires preserving input order, design the SQL or an explicit re-sorting step deliberately, and decide how to handle non-existent IDs and duplicate IDs.
 
-### 5.3. Iterable cần cẩn thận với kiểm tra kích thước
+### 5.3. Be Careful with Size Checks on Iterable
 
-`foreach` hỗ trợ các nguồn lặp phù hợp như `Iterable`. Tuy nhiên, không phải mọi `Iterable` đều có `size()` hoặc có thể duyệt lại nhiều lần với cùng kết quả.
+`foreach` supports iterable sources such as `Iterable`. However, not every `Iterable` has `size()` or can be iterated multiple times with the same result.
 
-Nếu cần kiểm tra số phần tử, loại null, chia nhóm hoặc dựng lại SQL để chẩn đoán, thường dễ kiểm soát hơn khi chuyển đầu vào thành một List ổn định trước khi gọi Mapper.
+If you need to check element count, filter `null`s, chunk batches, or inspect SQL for diagnostics, it is usually easier to convert the input into a stable `List` before calling the Mapper.
 
-Không truyền trực tiếp một `Stream` rồi giả định nó là collection mà `foreach` tự xử lý như List. Hãy thu thập dữ liệu theo hợp đồng đầu vào đã chọn.
+Do not pass a `Stream` directly expecting `foreach` to treat it like a `List`. Collect the data according to the chosen input contract.
 
-## 6. Một DTO chứa collection: truy cập theo đường dẫn thuộc tính
+## 6. A DTO Containing a Collection: Accessing via Property Path
 
-Khi có nhiều điều kiện tìm kiếm, dùng một đối tượng có cấu trúc có thể dễ quản lý hơn một danh sách tham số dài.
+When there are multiple search conditions, using a structured object can be easier to manage than a long parameter list.
 
 ```java
 package example;
@@ -302,7 +302,7 @@ Mapper:
 List<Customer> search(@Param("filter") CustomerFilter filter);
 ```
 
-XML dùng đường dẫn từ tên đã công bố:
+XML uses the path from the declared name:
 
 ```xml
 <select id="search" resultMap="customerResultMap">
@@ -325,27 +325,27 @@ XML dùng đường dẫn từ tên đã công bố:
 </select>
 ```
 
-Ứng dụng nên từ chối `filter = null` và `filter.tenantId = null` trước lời gọi. Nhánh điều kiện là bảo vệ cho collection, không thay thế kiểm tra toàn bộ đối tượng đầu vào.
+The application should reject `filter = null` and `filter.tenantId = null` before the call. The conditional branch protects the collection; it does not replace validating the entire input object.
 
-Nếu truyền trực tiếp một bean không có `@Param`, đường dẫn thường bắt đầu từ thuộc tính của bean, ví dụ `ids`. Khi đã dùng `@Param("filter")`, đường dẫn là `filter.ids`. Không trộn hai mô hình trong cùng một statement.
+If passing a single bean directly without `@Param`, paths start from the bean's properties, e.g., `ids`. Once `@Param("filter")` is used, the path is `filter.ids`. Do not mix both models in the same statement.
 
-Với Mapper nhiều tham số hoặc có `@Param`, thường có thể bỏ `parameterType` trong XML để MyBatis xác định theo ngữ cảnh. Không thêm `parameterType="java.util.List"` chỉ vì một thuộc tính đầu vào là List trong khi cấu trúc tham số thực tế đã có tên hoặc là một DTO.
+With Mappers that have multiple parameters or `@Param`, you can usually omit `parameterType` in XML so MyBatis resolves it from context. Do not add `parameterType="java.util.List"` just because one input property is a `List` while the actual parameter structure is named or is a DTO.
 
-## 7. Thiết kế riêng ba trạng thái null, rỗng và có phần tử
+## 7. Design Null, Empty, and Populated States Separately
 
-Không có một quy tắc nghiệp vụ duy nhất cho mọi collection.
+There is no single business rule for every collection.
 
-| Đầu vào | Hợp đồng tìm theo lựa chọn ID trong bài | Cách xử lý chính |
+| Input | ID-Selection Contract in This Lesson | Primary Handling |
 |---|---|---|
-| `null` | Đầu vào không hợp lệ | Service từ chối; XML có thể phòng vệ bằng điều kiện không khớp |
-| `[]` | Không chọn ID nào | Trả danh sách rỗng hoặc không tác động dòng nào |
-| `[11, 19]` | Chỉ xét hai ID được chọn | Tạo `IN (?, ?)` |
+| `null` | Invalid input | Service rejects it; XML can guard with a non-matching condition |
+| `[]` | No IDs selected | Return an empty list or affect zero rows |
+| `[11, 19]` | Match only the two selected IDs | Generate `IN (?, ?)` |
 
-Trong một bộ lọc tìm kiếm khác, null có thể có nghĩa “không lọc theo ID”. Nếu chọn hợp đồng đó, phải công bố rõ và viết SQL tương ứng. Không dùng cùng một Mapper mơ hồ để phục vụ cả “không chọn gì” và “chọn tất cả”.
+In a different search filter, `null` might mean "do not filter by ID." If you choose that contract, state it clearly and write matching SQL. Do not use one ambiguous Mapper to serve both "select nothing" and "select everything."
 
-### 7.1. Collection rỗng không được tạo `IN ()`
+### 7.1. An Empty Collection Must Not Produce `IN ()`
 
-Mẫu chỉ có:
+A snippet with only:
 
 ```xml
 AND id IN
@@ -354,55 +354,55 @@ AND id IN
 </foreach>
 ```
 
-không tự xác định đầy đủ hành vi khi `ids` rỗng. Phần vòng lặp có thể không tạo nội dung, để lại một mảnh SQL thiếu biểu thức.
+does not fully define behavior when `ids` is empty. The loop body produces no content, leaving an incomplete SQL fragment.
 
-Nếu bỏ cả điều kiện bằng `if`, truy vấn lại có thể mở rộng phạm vi thay vì trả rỗng. Cần một nhánh `choose` hoặc xử lý trước lời gọi, như ví dụ ở mục 2.
+If you drop the whole condition with `<if>`, the query may broaden its scope instead of returning empty. Use a `<choose>` branch or handle it before the call, as shown in Section 2.
 
-### 7.2. `nullable` không định nghĩa nghiệp vụ collection rỗng
+### 7.2. `nullable` Does Not Define Empty-Collection Business Semantics
 
-Một số phiên bản/cấu hình MyBatis cho phép điều chỉnh cách `foreach` xử lý collection null bằng thuộc tính `nullable` hoặc setting liên quan.
+Some MyBatis versions/settings let you adjust how `foreach` handles `null` collections via a `nullable` attribute or related setting.
 
-Khả năng bỏ qua một collection null không tự có nghĩa truy vấn an toàn hay đúng nghiệp vụ. Nếu phần `IN` nằm ngoài vòng lặp, SQL vẫn có thể sai; nếu cả điều kiện biến mất, thao tác có thể rộng hơn dự kiến.
+Being able to skip a `null` collection does not make the query safe or business-correct. If `IN` sits outside the loop, the SQL can still break; if the whole condition disappears, the operation may become broader than intended.
 
-Ưu tiên biểu đạt rõ null và rỗng ở hợp đồng, thay vì dùng một setting toàn cục để thay thế quyết định đó.
+Prefer expressing `null` and empty semantics explicitly in the contract rather than relying on a global setting to make that decision.
 
-## 8. Phần tử null, trùng và thứ tự
+## 8. Null Elements, Duplicates, and Ordering
 
-### 8.1. Null trong danh sách giá trị
+### 8.1. Null Inside the Value List
 
 ```text
 ids = [11, null, 19]
 ```
 
-Danh sách này không có nghĩa `IN` tự tìm thêm các dòng có ID NULL. SQL dùng logic ba giá trị với NULL, không coi NULL như một giá trị bằng nhau thông thường.
+This list does not mean `IN` will also find rows whose ID is `NULL`. SQL uses three-valued logic with `NULL` and does not treat `NULL` as an ordinary equal value.
 
-Với các khóa ID bắt buộc, cách dễ hiểu là từ chối phần tử null trước Mapper. Nếu nghiệp vụ thật sự cần tìm cột nullable, viết nhánh `IS NULL` riêng và định nghĩa cách kết hợp điều kiện.
+For required ID keys, the clear choice is to reject `null` elements before the Mapper. If business logic genuinely needs to match nullable columns, write a separate `IS NULL` branch and define how conditions combine.
 
-Đặc biệt, `NOT IN` với tập chứa NULL có thể làm kết quả khác xa kỳ vọng, do các phép so sánh rơi vào trạng thái unknown. Không dùng việc bỏ qua lỗi bind để “xử lý” trường hợp này.
+In particular, `NOT IN` with a set containing `NULL` can produce unexpected results because comparisons evaluate to `unknown`. Do not "handle" this by swallowing bind errors.
 
-Khai báo `jdbcType` giúp điều khiển cách bind giá trị null khi cần, nhưng không đổi ngữ nghĩa SQL của NULL.
+Declaring `jdbcType` controls how `null` values are bound when needed, but it does not change SQL `NULL` semantics.
 
-### 8.2. Giá trị trùng trong IN
+### 8.2. Duplicate Values in IN
 
 ```text
 ids = [11, 11, 19]
 ```
 
-Với truy vấn thông thường trên bảng có ID duy nhất, `IN` không nhân đôi dòng có ID 11 chỉ vì giá trị đầu vào xuất hiện hai lần. Tuy nhiên, SQL có thêm vị trí bind, làm câu lệnh dài hơn.
+In a normal query on a table with unique IDs, `IN` does not duplicate the row with ID `11` just because the input value appears twice. However, the SQL gets extra bind positions, making the statement longer.
 
-Nếu chọn loại trùng, phải xác định đây là xử lý đúng hợp đồng. Trong INSERT nhiều dòng, lặp lại một khóa không còn chỉ là chi phí thừa: nó có thể vi phạm ràng buộc hoặc mang ý nghĩa nghiệp vụ khác.
+If you choose to deduplicate, confirm that doing so matches the contract. In a multi-row `INSERT`, repeating a key is no longer harmless overhead: it can violate constraints or carry a different business meaning.
 
-### 8.3. Không thay đổi collection trong lúc Mapper đang sử dụng
+### 8.3. Do Not Mutate the Collection While the Mapper Uses It
 
-`foreach` cần duyệt đầu vào để dựng SQL và binding. Nếu luồng khác thay đổi collection cùng lúc, có thể phát sinh lỗi duyệt hoặc một tập giá trị không như người gọi dự kiến.
+`foreach` iterates the input to build SQL and perform binding. If another thread mutates the collection concurrently, iteration errors or unexpected value sets can occur.
 
-Tạo một bản sao phù hợp trước lời gọi giúp ổn định tập đầu vào, nhưng bản sao nông không làm các đối tượng phần tử trở nên bất biến. Với phần tử là DTO có thể thay đổi, cũng cần quản lý quyền sở hữu dữ liệu.
+Making an appropriate copy before the call stabilizes the input collection, though a shallow copy does not make mutable element objects immutable. When elements are mutable DTOs, manage data ownership as well.
 
-## 9. Ví dụ đầy đủ: hợp đồng đầu vào và SQL nhất quán
+## 9. Complete Example: Consistent Input Contract and SQL
 
-### 9.1. Bảng và đối tượng kết quả
+### 9.1. Table and Result Object
 
-Ví dụ dùng bảng quan hệ:
+The example uses a relational table:
 
 ```sql
 CREATE TABLE customers (
@@ -433,9 +433,9 @@ public class Customer {
 }
 ```
 
-### 9.2. Mapper XML hoàn chỉnh cho List
+### 9.2. Complete Mapper XML for List
 
-Dùng interface `example.CustomerMapper` ở mục 2:
+Using the `example.CustomerMapper` interface from Section 2:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -470,7 +470,7 @@ Dùng interface `example.CustomerMapper` ở mục 2:
 </mapper>
 ```
 
-### 9.3. Service kiểm tra và chụp tập đầu vào
+### 9.3. Service Validating and Snapshotting the Input Collection
 
 ```java
 package example;
@@ -492,13 +492,13 @@ public class CustomerQueryService {
     public List<Customer> findSelected(long authorizedTenantId,
                                        List<Long> requestedIds) {
         if (requestedIds == null) {
-            throw new IllegalArgumentException("Danh sách ID không được null");
+            throw new IllegalArgumentException("ID list must not be null");
         }
 
         List<Long> ids = new ArrayList<>(requestedIds);
         for (Long id : ids) {
             if (id == null) {
-                throw new IllegalArgumentException("ID không được null");
+                throw new IllegalArgumentException("ID must not be null");
             }
         }
         if (ids.isEmpty()) {
@@ -513,21 +513,21 @@ public class CustomerQueryService {
 }
 ```
 
-Giả sử factory đã được cấu hình, Mapper đăng ký và `authorizedTenantId` đã qua kiểm tra quyền. Service không cần mở session cho danh sách rỗng. XML vẫn có nhánh phòng vệ nếu Mapper được gọi trực tiếp từ một đường khác.
+Assume `factory` is configured, the Mapper is registered, and `authorizedTenantId` has passed authorization checks. The service skips opening a session for an empty list. The XML still keeps the defensive branch in case the Mapper is invoked directly from another path.
 
-Hợp đồng trên không hứa trả đủ một phần tử cho mỗi ID đầu vào: ID không tồn tại hoặc không thuộc tenant sẽ không có trong kết quả. Nó cũng không hứa giữ phần tử trùng hoặc thứ tự đầu vào, vì SQL đang sắp xếp theo ID.
+This contract does not promise returning one element per input ID: non-existent IDs or IDs belonging to another tenant will not appear in the result. Nor does it promise preserving duplicates or input order, because the SQL sorts by ID.
 
-Nếu ứng dụng yêu cầu “mọi ID phải tồn tại và được phép truy cập”, cần một bước xác nhận riêng dựa trên tập ID hợp lệ. Không so `result.size()` với `requestedIds.size()` một cách máy móc nếu đầu vào cho phép trùng.
+If the application requires "every ID must exist and be accessible," perform an explicit verification step against the valid ID set. Do not mechanically compare `result.size()` with `requestedIds.size()` if duplicates are allowed in the input.
 
-## 10. Collection phần tử là đối tượng
+## 10. Collections Whose Elements Are Objects
 
-Với phần tử phức hợp, `item` là tên đại diện cho một đối tượng, rồi truy cập thuộc tính của nó:
+With complex elements, `item` represents an object, and you access its properties:
 
 ```java
 int insertRows(@Param("rows") List<CustomerInput> rows);
 ```
 
-Giả sử `CustomerInput` có getter cho `id`, `tenantId`, `email`. SQL nhiều dòng:
+Assume `CustomerInput` has getters for `id`, `tenantId`, and `email`. Multi-row SQL:
 
 ```xml
 <insert id="insertRows">
@@ -539,17 +539,17 @@ Giả sử `CustomerInput` có getter cho `id`, `tenantId`, `email`. SQL nhiều
 </insert>
 ```
 
-Service phải từ chối hoặc xử lý `rows` null/rỗng trước lời gọi, vì câu `INSERT ... VALUES` không có nhóm giá trị không phải câu lệnh hoàn chỉnh trong ví dụ này. Cũng cần kiểm tra phần tử null và các trường bắt buộc.
+The service must reject or handle `null`/empty `rows` before the call, because `INSERT ... VALUES` with no value tuples is not a valid statement here. It must also validate against `null` elements and missing required fields.
 
-Đây là một câu INSERT có nhiều nhóm VALUES. Nó không tự đồng nghĩa executor đang dùng `ExecutorType.BATCH`. Hai cách có khác biệt về hình dạng SQL, số lần gọi, generated keys và thời điểm nhận lỗi.
+This is a single `INSERT` with multiple `VALUES` tuples. It does not mean the executor is using `ExecutorType.BATCH`. The two approaches differ in SQL shape, call count, generated keys, and when errors surface.
 
-Nếu bên gọi được phép chỉ định tenant cho mỗi phần tử, phải kiểm tra tất cả phần tử thuộc phạm vi được phép. Đặt tên collection rõ ràng không tự tạo cơ chế phân quyền.
+If the caller is allowed to specify a tenant per element, validate that every element belongs to an authorized scope. Naming the collection explicitly does not create access control.
 
-## 11. Collection trong thao tác UPDATE hoặc DELETE
+## 11. Collections in UPDATE or DELETE Operations
 
-Với thao tác ghi, việc collection rỗng làm mất bộ lọc có thể gây hậu quả lớn. Hãy giữ điều kiện bắt buộc và nhánh không khớp rõ ràng.
+In write operations, an empty collection causing a filter to be dropped can have severe consequences. Keep required conditions and the no-match branch explicit.
 
-Ví dụ một Mapper riêng cho cập nhật trạng thái, trên bảng có thêm cột `status`:
+Example of a separate Mapper for updating status on a table with an additional `status` column:
 
 ```java
 int updateStatusByIds(
@@ -579,41 +579,41 @@ int updateStatusByIds(
 </update>
 ```
 
-Ứng dụng cần kiểm tra collection, từng ID và trạng thái đích trước khi thực hiện. Đặt commit/rollback theo đơn vị nghiệp vụ; số dòng ảnh hưởng không tự chứng minh giao dịch đã commit.
+The application must validate the collection, each ID, and the target status before executing. Manage commit/rollback per unit of work; an affected row count alone does not prove the transaction was committed.
 
-Không viết điều kiện ID chỉ dưới một `if` khiến khi danh sách rỗng câu UPDATE còn lại có thể sửa mọi khách hàng trong tenant. Nhánh `AND 1 = 0` trong ví dụ giữ ý nghĩa “không có lựa chọn thì không tác động dòng nào”.
+Do not wrap the ID condition in a bare `<if>` that leaves an `UPDATE` able to modify every customer in the tenant when the list is empty. The `AND 1 = 0` branch here preserves the meaning "no selection means no rows affected."
 
-Tùy hợp đồng, service có thể trả 0 ngay cho danh sách rỗng hoặc báo lỗi đầu vào. Cả hai đều cần được xác định trước và kiểm thử.
+Depending on the contract, the service may return `0` immediately for an empty list or raise an input error. Either choice must be defined upfront and tested.
 
-## 12. Không bind cả collection vào một placeholder đơn
+## 12. Do Not Bind an Entire Collection to a Single Placeholder
 
-Mẫu không tạo danh sách vị trí JDBC như mong đợi:
+This pattern does not generate multiple JDBC placeholders as desired:
 
 ```xml
 WHERE id IN (#{ids})
 ```
 
-Một placeholder `#{ids}` là một vị trí tham số. Nó không tự mở rộng List thành `?, ?, ?` trong điều kiện IN thông thường.
+A single `#{ids}` placeholder is one parameter slot. It does not expand a `List` into `?, ?, ?` in a normal `IN` clause.
 
-Cũng không nên làm:
+Nor should you do:
 
 ```java
 String ids = "11,19,25";
 ```
 
-rồi:
+followed by:
 
 ```xml
 WHERE id IN (${ids})
 ```
 
-Cách chèn văn bản này làm dữ liệu trở thành cấu trúc SQL và tạo rủi ro nếu nguồn chuỗi không được kiểm soát. Nó còn gây khó khăn với kiểm tra kiểu, null và quy tắc tạo câu lệnh.
+This text substitution turns data into SQL structure and introduces risks if the string source is uncontrolled. It also complicates type checking, `null` handling, and statement construction rules.
 
-Dùng `foreach` với `#{id}` cho từng phần tử. Nếu chủ động sử dụng kiểu array đặc thù của cơ sở dữ liệu và cú pháp như phép so sánh với một SQL array, đó là một thiết kế khác, cần driver, kiểu JDBC và `TypeHandler` phù hợp; không phải tính năng tự có của `IN (#{ids})`.
+Use `foreach` with `#{id}` for each element. If you intentionally use a database-specific array type and syntax such as comparing against a SQL array, that is a separate design requiring an appropriate driver, JDBC type, and `TypeHandler`—not an automatic feature of `IN (#{ids})`.
 
-## 13. Quan sát BoundSql và lỗi tên tham số
+## 13. Inspecting BoundSql and Parameter-Name Errors
 
-Có thể dựng `BoundSql` từ statement đã đăng ký để kiểm tra số vị trí bind và SQL sau vòng lặp:
+You can build `BoundSql` from a registered statement to check the bind slot count and SQL after loop expansion:
 
 ```java
 Map<String, Object> parameters = new HashMap<>();
@@ -630,82 +630,82 @@ System.out.println("mappingCount="
     + boundSql.getParameterMappings().size());
 ```
 
-Đoạn mã dùng các kiểu `java.util.Map`, `HashMap`, `Arrays`, `org.apache.ibatis.mapping.MappedStatement`, `BoundSql`; giả sử `factory` đã khởi tạo.
+This snippet uses `java.util.Map`, `HashMap`, `Arrays`, `org.apache.ibatis.mapping.MappedStatement`, and `BoundSql`; assume `factory` is initialized.
 
-Với ví dụ có hai ID, có ba mapping giá trị: tenant và hai ID. Khi gọi thẳng `getBoundSql`, cần tự tạo Map với đúng tên `tenantId`, `ids`; nó không tự mô phỏng mọi bước đóng gói tham số của Mapper proxy.
+With two IDs, there are three value mappings: `tenantId` and the two IDs. When calling `getBoundSql` directly, build the `Map` with the exact keys `tenantId` and `ids`; it does not simulate every parameter-packaging step of the Mapper proxy.
 
-Tên mapping nội bộ của phần tử vòng lặp không nhất thiết là `ids[0]`, `ids[1]`. Cách MyBatis bảo toàn binding cho từng phần tử phụ thuộc triển khai; các giá trị có thể liên quan additional parameters hoặc thông tin binding tương ứng.
+Internal mapping names for loop items are not necessarily `ids[0]`, `ids[1]`. How MyBatis preserves binding for each element is implementation-dependent; values may live in additional parameters or corresponding binding metadata.
 
-Không tìm mọi giá trị bằng `parameters.get("id")` rồi kết luận MyBatis bind null, vì `id` là biến vòng lặp chứ không phải khóa đầu vào độc lập.
+Do not look up every value via `parameters.get("id")` and conclude MyBatis bound `null`, because `id` is a loop variable rather than a standalone input key.
 
-### Bảng chẩn đoán nhanh
+### Quick Diagnostic Table
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| Không tìm thấy tham số `ids` | `@Param` có đúng tên không, XML có dùng tên cũ không |
-| Không tìm thấy `list` sau khi thêm tenant | XML đang dựa vào quy tắc một tham số cũ |
-| Biểu thức `size()` lỗi với array | Dùng `length` cho array, kiểm tra null trước |
-| SQL thiếu phần sau IN | Collection rỗng và vị trí mảnh SQL ngoài foreach |
-| Kết quả trả toàn bộ phạm vi | Điều kiện ID bị bỏ khi collection null/rỗng |
-| SQL có một placeholder cho cả danh sách | Đang dùng `#{ids}` thay vì foreach |
-| Kết quả không theo thứ tự đầu vào | SQL thiếu hoặc có ORDER BY khác hợp đồng mong đợi |
-| Log không tìm được giá trị phần tử | Công cụ log bỏ qua binding do foreach tạo |
+| Parameter `ids` not found | Is `@Param` named right, or does XML use an old name? |
+| `list` not found after adding tenant | XML still relies on the old single-parameter rule |
+| `size()` expression fails on array | Use `length` for arrays, and guard `null` first |
+| SQL missing expression after `IN` | Empty collection and SQL keyword placed outside `foreach` |
+| Query returns entire scope | ID condition was omitted when collection was `null`/empty |
+| SQL has a single placeholder for the whole list | Using `#{ids}` instead of `foreach` |
+| Results not in input order | SQL lacks or has an `ORDER BY` differing from expectations |
+| Logger cannot find element value | Logging helper ignores bindings generated by `foreach` |
 
-## 14. Danh sách lớn và giới hạn truy vấn
+## 14. Large Lists and Query Limits
 
-Mỗi phần tử trong `IN` thông thường tạo thêm một vị trí bind. Khi số lượng tăng, cần xem:
+Each element in a normal `IN` clause adds one bind slot. As size grows, consider:
 
-- Giới hạn số tham số của driver/hệ quản trị.
-- Giới hạn cú pháp cho danh sách hoặc câu lệnh.
-- Kích thước SQL, chi phí chuẩn bị và lập kế hoạch.
-- Bộ nhớ để giữ đầu vào và kết quả.
-- Số lần truy cập dữ liệu nếu chia thành nhiều nhóm.
+- Driver/database parameter count limits.
+- Syntax limits on list length or statement size.
+- SQL text size, prepare cost, and query planning cost.
+- Memory needed to hold inputs and results.
+- Number of round trips if split into chunks.
 
-Không có một kích thước nhóm cố định phù hợp mọi cơ sở dữ liệu. Chọn theo hệ quản trị và phép đo thực tế.
+There is no fixed chunk size suitable for all databases. Choose based on the engine and real measurements.
 
-Nếu chia truy vấn thành nhiều nhóm, phải thiết kế việc hợp nhất: thứ tự, phần tử trùng, phân trang và tính nhất quán giữa các lần đọc. Nếu chia thao tác ghi thành nhiều nhóm, quyết định chúng cùng một giao dịch hay được commit độc lập.
+If splitting a query into chunks, design how results are merged: ordering, duplicates, pagination, and consistency across reads. If splitting write operations into chunks, decide whether they share one transaction or commit independently.
 
-Các chiến lược như bảng tạm, bảng staging hoặc SQL array là lựa chọn riêng theo hệ quản trị. `foreach` không tự chọn chiến lược tối ưu cho bạn.
+Strategies such as temporary tables, staging tables, or SQL arrays are database-specific choices. `foreach` does not automatically pick an optimal strategy for you.
 
-## 15. Kiểm thử hợp đồng collection
+## 15. Testing Collection Contracts
 
-| Đầu vào hoặc tình huống | Điều nên xác nhận |
+| Input or Scenario | What to Verify |
 |---|---|
-| Null collection | Service báo lỗi theo hợp đồng; không mở rộng truy vấn ngoài ý muốn |
-| List rỗng | Trả rỗng hoặc không ghi theo chính sách đã công bố |
-| Một ID | Một vị trí IN, bind đúng kiểu |
-| Nhiều ID | Đúng số vị trí và đúng tập kết quả |
-| Có phần tử null | Bị từ chối hoặc có ngữ nghĩa SQL được thiết kế rõ |
-| Có ID trùng | Không suy sai số bản ghi; chính sách loại trùng nhất quán |
-| ID không tồn tại | Kết quả phản ánh hợp đồng tìm kiếm hoặc kiểm tra tồn tại |
-| ID thuộc tenant khác | Không trả hoặc sửa dữ liệu ngoài phạm vi |
-| Long[] và long[] | Dùng đúng tên và biểu thức độ dài |
-| DTO chứa collection | Đường dẫn `filter.ids` và tham số bắt buộc đúng |
-| UPDATE với tập rỗng | Không tác động những dòng ngoài lựa chọn |
-| Danh sách gần giới hạn thực tế | Hành vi driver/hệ quản trị và chiến lược chia nhóm được xác minh |
+| `null` collection | Service throws error per contract; never widens query unexpectedly |
+| Empty `List` | Returns empty or writes nothing per declared policy |
+| Single ID | One `IN` placeholder, bound with the right type |
+| Multiple IDs | Right placeholder count and right result set |
+| Contains `null` element | Rejected or handled with explicit SQL semantics |
+| Contains duplicate IDs | Does not miscount records; deduplication policy is consistent |
+| Non-existent ID | Result reflects search or existence-check contract |
+| ID from another tenant | Neither returns nor modifies out-of-scope data |
+| `Long[]` and `long[]` | Uses right name and `length` expression |
+| DTO containing collection | `filter.ids` path and required parameters are correct |
+| `UPDATE` with empty set | Affects no rows outside selection |
+| List near practical limits | Driver/database behavior and chunking strategy verified |
 
-Mock Mapper hữu ích để kiểm tra service từ chối null hoặc trả rỗng sớm, nhưng không chứng minh `foreach` tạo SQL đúng. Cần kiểm thử tích hợp với Mapper và cơ sở dữ liệu mục tiêu cho những nhánh quan trọng.
+Mocking the Mapper verifies that the service rejects `null` or returns early on empty lists, but does not prove `foreach` produces valid SQL. Integration tests with the Mapper and target database are needed for important branches.
 
-Nếu kiểm tra thao tác ghi, đối chiếu dữ liệu sau khi commit hoặc rollback bằng một phiên làm việc phù hợp. Chỉ thấy count trả về không đủ để chứng minh phạm vi thay đổi đúng.
+When testing writes, verify database state after commit or rollback using an independent session. Seeing a returned row count alone is insufficient to prove the scope of changes was right.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Với `@Param("ids") List<Long> ids`, tại sao nên viết `collection="ids"` thay vì `collection="list"`?
-2. Vì sao thêm một tham số `tenantId` có thể làm XML dựa trên tên mặc định bị lỗi?
-3. `Long[]` dùng `size()` hay `length` trong điều kiện độ dài?
-4. Danh sách rỗng có nên tự động mang nghĩa bỏ bộ lọc không?
-5. `IN (#{ids})` có tự mở rộng thành nhiều vị trí JDBC không?
-6. Vì sao đầu vào `[19, 11]` không bảo đảm kết quả theo thứ tự đó?
-7. INSERT có foreach nhiều nhóm VALUES có mặc nhiên là executor BATCH không?
+1. With `@Param("ids") List<Long> ids`, why write `collection="ids"` instead of `collection="list"`?
+2. Why can adding a `tenantId` parameter break XML that relied on default names?
+3. Does `Long[]` use `size()` or `length` in length checks?
+4. Should an empty list automatically mean "drop the filter"?
+5. Does `IN (#{ids})` automatically expand into multiple JDBC placeholders?
+6. Why does input `[19, 11]` not guarantee results in that order?
+7. Is a multi-tuple `VALUES` `INSERT` using `foreach` automatically using the `BATCH` executor?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. `ids` là tên hợp đồng đã công bố bằng annotation; các alias mặc định của đường truyền không annotation không nên được giả định tồn tại ở đây.
-2. Nhiều tham số được đóng gói khác với một collection đơn. Đặt tên tường minh cho cả hai giúp XML ổn định.
-3. Dùng `length`; List/Collection mới có `size()`.
-4. Không. Phải quyết định theo nghiệp vụ; trong ví dụ, rỗng có nghĩa không chọn dòng nào.
-5. Không. Dùng foreach hoặc một thiết kế kiểu dữ liệu đặc thù đã cấu hình riêng.
-6. `IN` xác định tập điều kiện, không sắp xếp kết quả theo thứ tự phần tử. Cần hợp đồng ORDER BY hoặc bước sắp xếp riêng.
-7. Không. Một SQL nhiều dòng và cơ chế JDBC batch là hai cách thực thi khác nhau.
+1. `ids` is the contract name published by the annotation; default aliases from the unannotated path must not be assumed to exist here.
+2. Multiple parameters are packaged differently from a single collection. Explicitly naming both keeps XML stable.
+3. Use `length`; `List`/`Collection` use `size()`.
+4. No. It must be decided by business requirements; in this example, empty means select no rows.
+5. No. Use `foreach` or a separately configured database-specific type design.
+6. `IN` specifies set membership, not element ordering. You need an `ORDER BY` contract or explicit sorting step.
+7. No. A single multi-row SQL statement and JDBC batching are two different execution mechanisms.
 
-Một collection có tên rõ ràng cần đi cùng hợp đồng về null, rỗng, phần tử và thứ tự. Đặt tên bằng `@Param`, truy cập đúng đường dẫn và bind từng giá trị bằng `#{...}` giúp Mapper dễ đọc, đồng thời làm các nhánh SQL động có thể dự đoán và kiểm thử được.
+An explicitly named collection must go hand in hand with clear contracts for `null`, empty, element validity, and ordering. Naming via `@Param`, accessing the right path, and binding each element with `#{...}` keep Mappers readable and make dynamic SQL branches predictable and testable.

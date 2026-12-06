@@ -1,155 +1,155 @@
-# Đánh giá việc thử lại khi không rõ kết quả xuất bản
+# Evaluating Retries When Publication Results Are Unclear
 
-## 1. Vấn đề: pipeline báo lỗi nhưng artifact có thể đã được lưu
+## 1. Problem: Pipeline Reports Failure, Yet the Artifact May Already Be Stored
 
-Trong quy trình build và phát hành với **Sonatype Nexus Repository**, một CI job thường tạo artifact, kiểm thử rồi publish vào repository **hosted**. Maven Deploy Plugin có thể gửi JAR/POM; Gradle <code>maven-publish</code> gửi publication; npm publish một package; Docker/OCI push image manifest cùng các layer. Nexus lưu metadata trong database và payload trong blob store, sau đó trả HTTP response cho client.
+In a build and release workflow with **Sonatype Nexus Repository**, a CI job typically builds an artifact, runs tests, and publishes it to a **hosted** repository. The Maven Deploy Plugin can send JAR/POM files; Gradle <code>maven-publish</code> sends publications; npm publishes packages; Docker/OCI pushes image manifests and layers. Nexus persists metadata in its database and payloads in its blob store, then returns an HTTP response to the client.
 
-Sự cố khó xử lý xảy ra khi **client không nhận được kết quả cuối cùng**. Ví dụ, CI đã gửi hết JAR lên Nexus, nhưng kết nối qua reverse proxy bị ngắt ngay trước khi nhận HTTP response. Job kết thúc bằng timeout hoặc mã lỗi, trong khi Nexus có thể đã lưu nội dung thành công.
+A tricky incident occurs when **the client never receives the final outcome**. For example, CI finishes sending the JAR to Nexus, but the connection through a reverse proxy drops right before the HTTP response arrives. The job ends with a timeout or error code, even though Nexus may have saved the content successfully.
 
-**Không thể kết luận “publish thất bại” chỉ vì lệnh client trả exit code khác 0 khi kết quả server chưa được xác nhận.** Thử lại ngay có thể tạo artifact trùng, làm thay đổi snapshot metadata, ghi đè tag hoặc gây xung đột với chính sách không cho redeploy. Ngược lại, không thử lại khi upload thật sự chưa thành công sẽ khiến pipeline thiếu artifact.
+**You cannot conclude "publish failed" solely because the client command returned a non-zero exit code when server state is unconfirmed.** Retrying blindly can produce duplicate artifacts, alter snapshot metadata, overwrite tags, or collide with no-redeploy policies. Conversely, failing to retry when the upload genuinely never succeeded leaves the pipeline missing an artifact.
 
-Mục tiêu của bài trong chương **Quy trình xuất bản**:
+Lesson objectives in the **Publishing Workflow** chapter:
 
-1. Phân biệt lỗi rõ nguyên nhân với **kết quả xuất bản chưa xác định**.
-2. Hiểu vì sao HTTP retry và tính **idempotent ở mức nghiệp vụ** không đồng nghĩa.
-3. Xác minh trạng thái trên **đúng hosted repository**, đúng artifact và đúng checksum/digest trước khi quyết định.
-4. Thiết lập quyết định **chấp nhận thành công, thử lại an toàn, dừng điều tra hoặc báo xung đột**.
-5. Áp dụng cho Maven/Gradle release, Maven snapshot, npm package và Docker/OCI image.
-6. Tạo quy trình CI/CD có log, số lần retry hữu hạn, tránh phát hành sai hoặc tự động ghi đè dữ liệu.
+1. Distinguish known-cause errors from **indeterminate publication results**.
+2. Understand why HTTP-level retries and **business-level idempotency** are not synonymous.
+3. Verify state on the **exact hosted repository**, exact artifact, and exact checksum/digest before deciding.
+4. Establish decisions to **accept success, safely retry, halt for investigation, or report a conflict**.
+5. Apply these rules to Maven/Gradle releases, Maven snapshots, npm packages, and Docker/OCI images.
+6. Build CI/CD workflows with logging, bounded retries, and protection against mis-releases or automatic data overwrites.
 
-> **Nguyên tắc quan trọng nhất:** Khi kết quả chưa rõ, **đọc và xác minh trạng thái phía Nexus trước khi gửi lại lệnh ghi**. Một artifact trùng tên không đủ: cần kiểm tra định danh, version và **byte nội dung** của đúng bản build.
+> **Most important rule:** When the outcome is unclear, **read and verify Nexus-side state before sending another write command**. A matching artifact name is not enough: verify identity, version, and the **content bytes** of that exact build.
 
-## 2. “Không rõ kết quả” khác “thất bại đã xác nhận” thế nào?
+## 2. How Does "Unclear Result" Differ from "Confirmed Failure"?
 
-Một thao tác publish không phải chỉ có hai trạng thái “thành công/thất bại” từ góc nhìn CI. Cần phân biệt **trạng thái quan sát ở client** và **trạng thái đã commit tại server**.
+A publish operation does not have just two states—"success/failure"—from CI's viewpoint. Distinguish **client-observed status** from **server-committed state**.
 
-| Quan sát ở client | Server có thể đã làm gì? | Kết luận an toàn |
+| Client observation | What might the server have done? | Safe conclusion |
 |---|---|---|
-| HTTP success và client nhận đủ response | Có thể đã hoàn tất thao tác được API xác nhận | Ghi nhận kết quả và thực hiện read-back hậu kiểm |
-| Client timeout khi chờ response | Request có thể đã được xử lý hoặc chưa | **UNKNOWN**: xác minh từ server |
-| TCP reset/mất kết nối sau khi upload dữ liệu | Server có thể đã ghi nội dung trước khi kết nối bị ngắt | **UNKNOWN** |
-| Reverse proxy trả HTTP 502/504 | Backend có thể đã commit nhưng proxy không nhận phản hồi kịp | **UNKNOWN**, kiểm tra Nexus và proxy |
-| HTTP 500/503 từ đường publish | Có thể lỗi trước, trong hoặc sau bước ghi metadata/blob | **UNKNOWN** cho đến khi kiểm tra trạng thái |
-| HTTP 401/403 được nhận đầy đủ | Yêu cầu bị từ chối do xác thực/quyền, theo thông tin từ endpoint | Thường là lỗi xác định; sửa credential/role, không retry mù |
-| HTTP 400 do version/layout policy | Dữ liệu hoặc repository policy không phù hợp | Sửa cấu hình/version, không retry nguyên request |
-| HTTP 409 hoặc thông báo artifact đã tồn tại | Có xung đột hoặc chính sách không cho ghi đè | Kiểm tra artifact hiện có trước khi quyết định |
-| HTTP 429 / Retry-After | Bị giới hạn lưu lượng hoặc chính sách gateway | Đánh giá request đã thực hiện đến đâu; đọc trạng thái trước retry |
+| HTTP success and client received full response | API-confirmed operation likely completed | Record result and perform post-publish readback |
+| Client timeout waiting for response | Request may or may not have been processed | **UNKNOWN**: verify from server |
+| TCP reset/disconnect after uploading data | Server may have written content before connection broke | **UNKNOWN** |
+| Reverse proxy returns HTTP 502/504 | Backend may have committed while proxy missed response in time | **UNKNOWN**; check Nexus and proxy |
+| HTTP 500/503 from publish path | Failure may have occurred before, during, or after metadata/blob writes | **UNKNOWN** until state is checked |
+| HTTP 401/403 received cleanly | Request rejected due to authentication/authorization per endpoint | Usually deterministic error; fix credentials/roles, do not retry blindly |
+| HTTP 400 from version/layout policy | Invalid data or repository policy mismatch | Fix configuration/version; do not retry unchanged request |
+| HTTP 409 or "artifact already exists" | Conflict or overwrite-blocking policy | Inspect existing artifact before deciding |
+| HTTP 429 / Retry-After | Rate-limited or gateway throttled | Assess how far request progressed; read state before retrying |
 
-Mã HTTP có thể khác theo format, Nexus version, plugin, reverse proxy và đường truy cập. **Một mã 5xx không chứng minh dữ liệu đã bị rollback**, còn HTTP 409 sau khi CI retry **không chứng minh lần đầu thất bại**. Hãy xác định **postcondition** của publish: nội dung được chấp nhận, lưu đúng repository và có thể tải lại.
+HTTP status codes vary by format, Nexus version, plugin, reverse proxy, and access path. **A 5xx code does not prove data was rolled back**, and HTTP 409 on a CI retry **does not prove the first attempt failed**. Define the **postcondition** of publishing: content accepted, stored in the exact repository, and downloadable back.
 
-### Ba kết quả server có thể xảy ra
+### Three Possible Server Outcomes
 
 ~~~mermaid
 sequenceDiagram
     participant CI as CI / Publisher
     participant PX as Proxy / Gateway
     participant NX as Nexus Repository
-    participant BS as DB và blob store
+    participant BS as DB & Blob Store
     CI->>PX: Upload artifact
-    PX->>NX: Chuyển tiếp request
-    NX->>BS: Ghi metadata / payload
-    alt Lưu thành công, response tới client
-        BS-->>NX: Đã ghi
+    PX->>NX: Forward request
+    NX->>BS: Write metadata / payload
+    alt Saved successfully, response reaches client
+        BS-->>NX: Written
         NX-->>PX: HTTP success
         PX-->>CI: HTTP success
-    else Lưu thành công nhưng response thất lạc
-        BS-->>NX: Đã ghi
-        NX--xPX: Response bị mất / quá hạn
-        PX-->>CI: Timeout hoặc gateway error
-    else Ghi không hoàn tất
-        NX-->>PX: Lỗi hoặc không có response
-        PX-->>CI: Lỗi / timeout
+    else Saved successfully, response lost
+        BS-->>NX: Written
+        NX--xPX: Response lost / timed out
+        PX-->>CI: Timeout or gateway error
+    else Write incomplete
+        NX-->>PX: Error or no response
+        PX-->>CI: Error / timeout
     end
 ~~~
 
-Đây là sơ đồ **logic**, không mô tả transaction nội bộ chính xác của mọi version Nexus. Một publish có thể gồm **nhiều request** (JAR, POM, metadata, sources, checksum, manifest/layer). Một số file thành công không đồng nghĩa **toàn bộ publication** đã hoàn tất.
+This is a **logical diagram**, not describing exact internal transactions of every Nexus version. A single publish can span **multiple requests** (JAR, POM, metadata, sources, checksums, manifest/layers). Some files succeeding does not mean **the entire publication** completed.
 
-## 3. Vì sao thử lại không mặc nhiên an toàn?
+## 3. Why Is Retrying Not Automatically Safe?
 
-Retry là việc phát lại một thao tác sau lỗi tạm thời. Nhưng “gửi lại giống hệt” có hai khía cạnh khác nhau:
+Retrying means replaying an operation after a transient failure. However, "sending the exact same request again" has two distinct dimensions:
 
-- **Idempotency của phương thức/transport:** HTTP <code>PUT</code> được thiết kế có semantics idempotent đối với tài nguyên đích, nhưng điều đó **không bảo đảm** mọi implementation của registry hay publication nhiều request có tác động giống hệt nhau.
-- **Idempotency nghiệp vụ:** sau một hoặc nhiều lần thực hiện, trạng thái repository và bản phát hành vẫn đúng **một ý định xuất bản**, không bị thay đổi sang binary khác, không tạo trạng thái thiếu hoặc vượt policy.
+- **Method/transport idempotency:** HTTP <code>PUT</code> is designed with idempotent semantics for a target resource, yet that **does not guarantee** every registry implementation or multi-request publication produces identical side effects.
+- **Business-level idempotency:** after one or more executions, repository state and the release still reflect **a single publishing intent**, without swapping binaries, leaving partial state, or violating policies.
 
-Ví dụ: một pipeline Maven snapshot chạy lại <code>deploy</code> có thể tạo timestamped snapshot khác và cập nhật <code>maven-metadata.xml</code>. Một Docker push có thể ghi lại tag trỏ đến manifest mới. Việc đều dùng một version/tag logic không bảo đảm byte hoặc lịch sử publish bất biến.
+For example, a Maven snapshot pipeline re-running <code>deploy</code> may generate a new timestamped snapshot and update <code>maven-metadata.xml</code>. A Docker push may repoint a tag to a new manifest. Reusing a logical version or tag does not guarantee immutable bytes or publish history.
 
-### Các rủi ro điển hình khi retry mù
+### Typical Risks of Blind Retries
 
-| Rủi ro | Trường hợp minh họa | Hậu quả |
+| Risk | Illustrative case | Consequence |
 |---|---|---|
-| **Trùng artifact** | Một upload đã hoàn tất, lần retry lặp lại | Bị từ chối do redeploy policy hoặc phát sinh bản mới |
-| **Ghi đè release** | Hosted cho phép redeploy và cùng version được build lại | Mất tính bất biến và khả năng tái hiện |
-| **Snapshot mới ngoài ý định** | Chạy lại Maven/Gradle build + deploy | Metadata trỏ tới snapshot timestamp mới |
-| **Ghi đè Docker tag** | Tag như <code>staging</code> được push lại từ một image khác | Consumer pull ra image không phải bản đã kiểm thử |
-| **Xung đột publish đồng thời** | Hai CI run cùng phát hành một GAV/version | Kết quả phụ thuộc thứ tự hoàn tất; khó xác định owner |
-| **Publication không đầy đủ** | JAR được lưu nhưng POM hoặc nguồn/Javadoc chưa xong | Consumer resolve sai, thiếu dependency hoặc tài liệu |
-| **Lạm dụng tài nguyên** | Retry liên tục trong khi storage/database gặp lỗi | Tăng tải, làm sự cố Nexus nghiêm trọng hơn |
+| **Duplicate artifact** | First upload succeeded; retry repeats it | Rejected by redeploy policy or creates extra versions |
+| **Overwriting a release** | Hosted allows redeploy and same version is rebuilt | Breaks immutability and reproducibility |
+| **Unintended new snapshot** | Re-running Maven/Gradle build + deploy | Metadata points to new snapshot timestamp |
+| **Overwriting a Docker tag** | Tag like <code>staging</code> repushed from a different image | Consumers pull an image different from the tested one |
+| **Concurrent publish collision** | Two CI runs publish the same GAV/version simultaneously | Outcome depends on finish order; unclear ownership |
+| **Incomplete publication** | JAR saved, while POM or sources/Javadoc failed | Consumers resolve wrongly, missing dependencies or docs |
+| **Resource exhaustion** | Continuous retries while storage/database is degraded | Amplifies load, worsening the Nexus outage |
 
-**Quy tắc thiết kế:** nếu quy trình cho phép retry, hãy làm cho **ý định xuất bản được định danh** bằng một key rõ ràng như repository + package coordinate/version + CI run/commit + checksum/digest. Không sử dụng chỉ một “tag/latest” làm bằng chứng về identity.
+**Design rule:** if a workflow allows retries, identify the **publishing intent** with an explicit key such as repository + package coordinate/version + CI run/commit + checksum/digest. Never use just a "tag/latest" as identity proof.
 
-## 4. Phân loại lỗi theo quyết định hành động
+## 4. Classifying Errors by Decision Action
 
-Một runbook tốt không gán duy nhất một hành động cho mọi exit code khác 0. Có thể chia thành bốn nhóm:
+A good runbook does not map every non-zero exit code to one action. Group them into four categories:
 
-| Nhóm | Dấu hiệu | Hành động ưu tiên |
+| Category | Signals | Preferred action |
 |---|---|---|
-| **Xác định lỗi cấu hình (deterministic)** | Credential sai, thiếu quyền, repository URL sai, version policy không cho phép | **Dừng**, sửa nguyên nhân rồi thực hiện run mới có kiểm soát |
-| **Kết quả chưa biết (ambiguous)** | Timeout, 502/504, connection reset, một số 5xx | **Read-back** trên hosted, log và checksum trước retry |
-| **Xung đột nội dung (conflict)** | Đúng GAV/version đã tồn tại nhưng checksum khác | **Dừng và báo xung đột**; không overwrite |
-| **Lỗi tạm thời đã khoanh vùng (transient)** | Gateway overload, 429, DB/network ngắn hạn và xác nhận đích chưa commit | Retry **hữu hạn**, backoff có jitter, kiểm tra sau mỗi lần |
+| **Deterministic config errors** | Bad credentials, missing permissions, wrong repository URL, disallowed version policy | **Stop**, fix root cause, then run a controlled new execution |
+| **Ambiguous outcomes** | Timeout, 502/504, connection reset, certain 5xx errors | **Read back** from hosted, check logs and checksum before retrying |
+| **Content conflicts** | Same GAV/version exists with a different checksum | **Stop and report conflict**; never overwrite |
+| **Isolated transient errors** | Gateway overload, 429, brief DB/network blip with confirmed non-commit at target | **Bounded** retry, backoff with jitter, re-verify after each attempt |
 
-Không coi <code>404</code> từ một yêu cầu đọc là bằng chứng chắc chắn artifact chưa có: client có thể truy cập sai URL, nhầm group, thiếu quyền, search index chưa cập nhật hoặc trạng thái chưa nhất quán. Với tài nguyên private, một số hệ thống có thể chủ động che giấu tài nguyên bằng status không dễ phân biệt. Trước khi quyết định “chưa tồn tại”, xác nhận **đúng hosted + credential đọc hợp lệ + đường asset chính xác**, đồng thời kiểm tra server log và trạng thái metadata khi cần.
+Never treat a <code>404</code> from a read request as definitive proof an artifact is absent: the client might hit the wrong URL, wrong group, lack permissions, or encounter lagging search indexes or inconsistent state. For private resources, some systems intentionally mask resources with indistinguishable statuses. Before deciding "absent," confirm **exact hosted repo + valid read credentials + exact asset path**, checking server logs and metadata state when needed.
 
-## 5. Quy trình quyết định trước khi retry
+## 5. Decision Workflow Before Retrying
 
 ~~~mermaid
 flowchart TD
-    A["Publish trả lỗi / mất phản hồi"] --> B["Ghi nhận CI run, GAV/tag, repository, checksum, request log"]
-    B --> C{"Lỗi xác định do auth, policy, config?"}
-    C -- "Có" --> F["Dừng, sửa nguyên nhân, không retry mù"]
-    C -- "Không / chưa chắc" --> D["Read-back từ đúng hosted, đủ quyền"]
-    D --> E{"Artifact có thể tải và khớp checksum/digest?"}
-    E -- "Có, đủ asset" --> S["Đánh dấu publish thành công đã xác minh; không retry"]
-    E -- "Tồn tại nhưng khác" --> X["Dừng: content conflict; điều tra owner/version"]
-    E -- "Không / dữ liệu thiếu" --> G{"Đã xác nhận chưa commit hoặc có đường khắc phục an toàn?"}
-    G -- "Chưa" --> U["UNKNOWN: giữ bằng chứng, khoanh vùng và chuyển xử lý thủ công"]
-    G -- "Có" --> H{"Retry còn hợp lệ theo policy và quota?"}
-    H -- "Không" --> U
-    H -- "Có" --> R["Retry hữu hạn, backoff + jitter, cùng input bất biến"]
+    A["Publish returns error / lost response"] --> B["Record CI run, GAV/tag, repository, checksum, request logs"]
+    B --> C{"Deterministic auth, policy, or config error?"}
+    C -- "Yes" --> F["Stop, fix root cause, no blind retry"]
+    C -- "No / unsure" --> D["Read back from exact hosted with proper permissions"]
+    D --> E{"Downloadable and matches checksum/digest?"}
+    E -- "Yes, all assets" --> S["Mark verified publish success; no retry"]
+    E -- "Exists but differs" --> X["Stop: content conflict; investigate owner/version"]
+    E -- "No / missing data" --> G{"Confirmed uncommitted or safe recovery path?"}
+    G -- "No" --> U["UNKNOWN: preserve evidence, isolate, escalate manually"]
+    G -- "Yes" --> H{"Retry permitted by policy and budget?"}
+    H -- "No" --> U
+    H -- "Yes" --> R["Bounded retry, backoff + jitter, same immutable inputs"]
     R --> D
 ~~~
 
-Điểm dừng an toàn là **UNKNOWN** nếu bằng chứng chưa đủ. Tự động “xóa rồi làm lại” trong trường hợp này có thể xóa thành quả của pipeline khác hoặc phá vỡ tham chiếu đang được consumer sử dụng.
+The safe stopping point is **UNKNOWN** whenever evidence is insufficient. Automatically "deleting and redoing" in that state can wipe another pipeline's output or break references already in use by consumers.
 
-### Bảng trạng thái mà pipeline nên ghi nhận
+### State Table Pipelines Should Record
 
-| Trạng thái nội bộ | Điều kiện | Quyết định |
+| Internal state | Condition | Decision |
 |---|---|---|
-| <code>VERIFIED_SUCCESS</code> | Đã đọc lại mọi asset bắt buộc; checksum/digest trùng build; metadata đúng | Chấp nhận publish; chuyển sang quality gate tiếp theo |
-| <code>VERIFIED_ABSENT</code> | Có bằng chứng tin cậy rằng request không được commit, chưa có artifact và không có ghi đang chạy | Được xét retry theo policy |
-| <code>PARTIAL</code> | Một số asset tồn tại nhưng publication thiếu | Dừng và dùng quy trình repair/re-publish được phê duyệt |
-| <code>CONTENT_CONFLICT</code> | Cùng identity đã tồn tại với nội dung khác | Dừng; không redeploy/overwrite |
-| <code>UNKNOWN</code> | Không đủ quyền, log thiếu, backend không đọc được, hoặc nhiều writer đang chạy | Dừng tự động, báo người phụ trách |
-| <code>CONFIG_ERROR</code> | Lỗi xác thực, đường dẫn, version policy hoặc cấu hình được xác nhận | Sửa cấu hình, không retry nguyên trạng |
+| <code>VERIFIED_SUCCESS</code> | All required assets read back; checksum/digest matches build; metadata valid | Accept publish; advance to next quality gate |
+| <code>VERIFIED_ABSENT</code> | Reliable evidence request was not committed, no artifact exists, no active write | Eligible for policy-governed retry |
+| <code>PARTIAL</code> | Some assets exist, publication incomplete | Stop and apply approved repair/re-publish procedure |
+| <code>CONTENT_CONFLICT</code> | Same identity already exists with different content | Stop; never redeploy/overwrite |
+| <code>UNKNOWN</code> | Insufficient permissions, missing logs, unreadable backend, or concurrent writers | Stop automation; notify owner |
+| <code>CONFIG_ERROR</code> | Confirmed auth, path, version policy, or configuration failure | Fix config; never retry unchanged |
 
-<code>VERIFIED_ABSENT</code> phải dựa trên nhiều yếu tố phù hợp bối cảnh; một kết quả Search API rỗng ngay sau upload **không đủ** để đặt trạng thái này.
+<code>VERIFIED_ABSENT</code> must rely on multiple context-appropriate signals; an empty Search API result right after upload is **insufficient** to set this state.
 
-## 6. Chuẩn bị bằng chứng trước khi phát hành
+## 6. Preparing Evidence Before Release
 
-Muốn xác minh sau timeout, pipeline cần có thông tin từ **trước khi bắt đầu publish**, không chỉ log lỗi cuối cùng.
+To verify after a timeout, pipelines need data captured **before publishing begins**, not just the final error log.
 
-| Bằng chứng | Ví dụ | Dùng để làm gì? |
+| Evidence | Example | Purpose |
 |---|---|---|
-| **Package identity** | <code>com.example:catalog-api:2.4.0</code> | Xác định chính xác release cần kiểm tra |
-| **Repository đích** | <code>maven-releases</code> (hosted) | Tránh kiểm nhầm group/proxy |
-| **Build identity** | Git full SHA + CI run ID | Phân biệt các build cùng version |
-| **Tệp thực tế** | JAR, POM, sources, Javadoc, npm tarball, OCI manifest | Xác định phạm vi một publication |
-| **Digest** | SHA-256 của JAR; integrity npm; OCI manifest digest | Xác minh byte không bị thay |
-| **Thời điểm** | Bắt đầu/được nhận lần cuối, thời điểm lỗi | Ghép log CI, reverse proxy, Nexus |
-| **Publisher identity** | Tên service account/role | Kiểm tra quyền và ownership |
-| **Trạng thái retry** | Attempt ID và số lần đã gửi | Tránh có nhiều writer vô tình cùng phát hành |
+| **Package identity** | <code>com.example:catalog-api:2.4.0</code> | Identify the exact release to inspect |
+| **Target repository** | <code>maven-releases</code> (hosted) | Avoid checking wrong group/proxy |
+| **Build identity** | Full Git SHA + CI run ID | Distinguish builds sharing a version |
+| **Actual files** | JAR, POM, sources, Javadoc, npm tarball, OCI manifest | Define scope of a publication |
+| **Digests** | JAR SHA-256; npm integrity; OCI manifest digest | Verify bytes were not altered |
+| **Timestamps** | Start/last-received time, failure time | Correlate CI, reverse proxy, and Nexus logs |
+| **Publisher identity** | Service account/role name | Verify permissions and ownership |
+| **Retry state** | Attempt ID and attempt count | Prevent multiple writers publishing concurrently |
 
-Ví dụ một publish intent lưu trong CI artifact/log đã che thông tin nhạy cảm:
+Example publish intent saved in redacted CI artifacts/logs:
 
 ~~~yaml
 publish_intent:
@@ -168,164 +168,164 @@ publish_intent:
   approved_retry_count: 0
 ~~~
 
-Đây là **minh họa của bản ghi kiểm toán**, không phải cấu hình tự động mà Nexus bắt buộc hỗ trợ. Chỉ điền digest thật của cùng lần build; không tạo lại JAR từ source rồi mặc định hash sẽ luôn giống nếu toolchain hoặc timestamp không được kiểm soát.
+This is an **illustrative audit record**, not an automatic configuration Nexus is required to support. Populate only real digests from that exact build; never regenerate the JAR from source assuming hashes will match unless toolchain and timestamps are controlled.
 
-**Không lưu password, access token, bearer token, raw Authorization header hay đường URL chứa secret** trong bản ghi intent hoặc log phục vụ điều tra.
+**Never store passwords, access tokens, bearer tokens, raw Authorization headers, or URLs containing secrets** in intent records or investigation logs.
 
-## 7. Kiểm chứng sau lỗi: đọc đúng hosted và đúng asset
+## 7. Post-Failure Verification: Read the Exact Hosted Repo and Exact Assets
 
-### Phạm vi xác minh
+### Verification Scope
 
-Để kết luận một publication Maven đã hoàn tất, phải nhìn **tập asset kỳ vọng**, không chỉ một dòng component trên UI:
+To conclude a Maven publication is complete, inspect the **expected asset set**, not just one component row in the UI:
 
-1. Tọa độ groupId/artifactId/version nằm ở **hosted repository định publish**.
-2. JAR/WAR hoặc artifact chính **có thể tải**.
-3. POM có thể tải và mô tả đúng dependency/tọa độ.
-4. Nếu pipeline yêu cầu, sources JAR, Javadoc JAR, chữ ký hoặc metadata khác cũng có mặt và hợp lệ.
-5. Byte tải xuống khớp **digest ghi trước publish**; với snapshot cần xác định exact timestamped asset trước khi so.
+1. `groupId`/`artifactId`/`version` coordinates exist in the **target hosted repository**.
+2. JAR/WAR or primary artifact is **downloadable**.
+3. POM is downloadable and declares accurate dependencies/coordinates.
+4. If required by pipeline, sources JAR, Javadoc JAR, signatures, or other metadata are present and valid.
+5. Downloaded bytes match **pre-publish digests**; for snapshots, identify the exact timestamped asset before comparing.
 
-Nexus có REST API để duyệt/tìm component và asset, nhưng **Search API có thể chưa phản ánh ngay lập tức một lần upload** nếu chỉ mục chưa cập nhật. Một truy vấn tìm kiếm rỗng không đủ để xác định không có dữ liệu. Đọc trực tiếp asset qua endpoint hosted và đối chiếu log/metadata thường cho bằng chứng mạnh hơn.
+Nexus provides REST APIs to browse/search components and assets, yet **Search API may not reflect an upload immediately** if indexes lag. An empty search query never proves data is absent. Reading assets directly from the hosted endpoint and checking logs/metadata gives stronger evidence.
 
-### Ví dụ chỉ đọc: xác minh JAR release qua HTTPS
+### Read-Only Example: Verifying a Release JAR over HTTPS
 
-Giả sử CI đã lưu <code>EXPECTED_SHA256</code> của JAR trước khi publish và có một URL **chính xác** đến hosted. Đoạn Bash dưới đây chỉ thực hiện đọc, không publish hay xóa gì:
+Suppose CI recorded <code>EXPECTED_SHA256</code> for the JAR pre-publish and has an **exact** hosted URL. This Bash script is read-only—it neither publishes nor deletes anything:
 
 ~~~bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Các biến này phải được CI cung cấp từ publish intent đã lưu.
-# ASSET_URL là đường JAR thuộc hosted, không phải URL tìm kiếm/group.
+# Variables must be provided by CI from the saved publish intent.
+# ASSET_URL is the hosted JAR path, not a search/group URL.
 test -n "$ASSET_URL"
 test -n "$EXPECTED_SHA256"
 
 DOWNLOADED="$(mktemp)"
 trap 'rm -f "$DOWNLOADED"' EXIT
 
-# Đối với private repo, cấu hình credential đọc trong môi trường runner
-# theo chính sách tổ chức. Không thêm password/token vào URL.
+# For private repos, configure read credentials in the runner environment
+# per org policy. Never append passwords/tokens to the URL.
 curl --fail --silent --show-error \
   --proto '=https' --max-redirs 0 \
   --output "$DOWNLOADED" "$ASSET_URL"
 
-# Chỉ trả kết quả OK khi byte của đúng asset khớp digest đã ghi.
+# Succeeds only when the exact asset bytes match the recorded digest.
 printf '%s  %s\n' "$EXPECTED_SHA256" "$DOWNLOADED" | sha256sum --check -
 ~~~
 
-Đoạn ví dụ cần có <code>ASSET_URL</code> và <code>EXPECTED_SHA256</code> được khai báo ở runner; lệnh <code>curl</code> sẽ không thành công với private repo nếu thiếu credential đọc. Dùng kênh xác thực an toàn đã được phê duyệt (ví dụ netrc file có quyền tối thiểu được CI cấp hoặc client Maven đã cấu hình), không in secret ra dòng lệnh/log. Việc dùng <code>--max-redirs 0</code> tránh vô tình gửi credential qua đích redirect không được kiểm soát; nếu hạ tầng hợp lệ cần redirect thì phải kiểm tra điểm đích theo chính sách.
+This example requires <code>ASSET_URL</code> and <code>EXPECTED_SHA256</code> to be set on the runner; <code>curl</code> will fail against private repos without read credentials. Use an approved secure auth mechanism (e.g., a least-privilege netrc file provisioned by CI or a configured Maven client), never printing secrets on command lines or logs. Using <code>--max-redirs 0</code> prevents accidentally leaking credentials across uncontrolled redirects; if valid infrastructure requires redirects, validate targets per policy.
 
-**Trường hợp không match** không đủ để kết luận lần publish trước chưa thành công. Có thể artifact đã tồn tại với nội dung **khác**, URL đọc nhầm hoặc file bị thay đổi sau upload. Khi hash khác, chuyển sang trạng thái <code>CONTENT_CONFLICT</code> và điều tra, **không retry tự động**.
+**A mismatch** does not prove the previous publish failed. The artifact might already exist with **different** content, the read URL might be wrong, or the file changed post-upload. On hash mismatch, transition to <code>CONTENT_CONFLICT</code> and investigate—**never auto-retry**.
 
-### Xác minh metadata và log
+### Verifying Metadata and Logs
 
-Nếu đọc JAR thành công nhưng POM không có, đó là trạng thái **publication chưa đầy đủ**. Không đánh dấu <code>VERIFIED_SUCCESS</code> chỉ nhờ JAR khớp hash. Cần kiểm tra Nexus access/request log theo thời gian, HTTP method và asset path, đồng thời kiểm tra dữ liệu ở hosted chứ không nhầm bản cache từ group hoặc Maven local repository.
+If reading the JAR succeeds while the POM is absent, that is an **incomplete publication**. Never mark <code>VERIFIED_SUCCESS</code> just because the JAR hash matched. Inspect Nexus access/request logs by timestamp, HTTP method, and asset path, verifying data in hosted rather than confusing cached copies from a group or local Maven repo.
 
-## 8. Maven release: không ghi đè phiên bản đã phát hành
+## 8. Maven Release: Never Overwrite Published Versions
 
-Maven release điển hình:
+Typical Maven release:
 
 ~~~text
 com.example:catalog-api:2.4.0
 Hosted: maven-releases
-Đường asset:
+Asset paths:
 com/example/catalog-api/2.4.0/catalog-api-2.4.0.jar
 com/example/catalog-api/2.4.0/catalog-api-2.4.0.pom
 ~~~
 
-**Khuyến nghị:** hosted release cấu hình **không cho redeploy** và account CI chỉ có quyền đủ để xuất bản theo quy trình. Nếu lần đầu Nexus đã ghi thành công nhưng client mất response, lần retry có thể nhận lỗi “artifact already exists” hoặc conflict. Đây có thể là dấu hiệu **lần đầu đã commit**, chứ không phải chứng minh hỏng.
+**Recommendation:** configure release hosted with **no redeploy**, and give the CI account only permissions required by workflow. If Nexus committed the first run while the client lost the response, a retry may receive "artifact already exists" or conflict. That can indicate **the first run actually committed**, not proof of failure.
 
-### Runbook riêng cho release
+### Release-Specific Runbook
 
-1. CI phải giữ bản JAR/POM và SHA-256 từ build đã kiểm thử. **Không rebuild khi đang điều tra**.
-2. Nếu client timeout/5xx, đọc đúng JAR và POM từ <code>maven-releases</code> bằng quyền thích hợp.
-3. Nếu **mọi asset bắt buộc khớp hash** và repository/path đúng: ghi <code>VERIFIED_SUCCESS</code> dù lệnh deploy trước báo lỗi kết nối.
-4. Nếu asset tồn tại nhưng hash khác: **dừng**; kiểm tra publish trùng version, version đã có trước CI run, hoặc một publisher khác ghi đè.
-5. Nếu chỉ có JAR hoặc chỉ có POM: **dừng và xử lý trạng thái partial** theo runbook Nexus, thay vì bật Allow redeploy cho toàn kho.
-6. Nếu được chứng minh không có dữ liệu và không có upload đang chạy: có thể retry **cùng tệp, cùng GAV, cùng account**, với retry budget hữu hạn và xác minh lại.
+1. CI must retain the JAR/POM and SHA-256 from the tested build. **Never rebuild while investigating.**
+2. On client timeout/5xx, read the exact JAR and POM from <code>maven-releases</code> with appropriate permissions.
+3. If **all required assets match hashes** and repository/paths are right: record <code>VERIFIED_SUCCESS</code> even though the prior deploy logged a connection error.
+4. If assets exist with different hashes: **stop**; check duplicate version publishes, pre-existing versions, or another publisher overwriting.
+5. If only the JAR or only the POM exists: **stop and handle partial state** per Nexus runbook, rather than enabling Allow redeploy repository-wide.
+6. If confirmed absent with no active upload: retry **same files, same GAV, same account**, within a bounded retry budget, and re-verify.
 
-Ví dụ Maven Deploy Plugin:
+Maven Deploy Plugin example:
 
 ~~~bash
 mvn -B -ntp -s ci-settings.xml clean deploy
 ~~~
 
-Lệnh trên chạy cả build/test và deploy; **không dùng lại nguyên lệnh như một “retry truyền tải”** khi nó có thể tạo JAR khác. Nếu cần khôi phục riêng bước publish, phải dùng pipeline có artifact **đã đóng băng** và cơ chế upload lại được cho phép, hoặc một công cụ được kiểm soát sử dụng chính xác binary/POM đã được kiểm thử. Nếu không có cách tách build và publish an toàn, nên đưa run sang quy trình điều tra thay vì rebuild tùy tiện.
+That command runs both build/test and deploy; **do not reuse it verbatim as a "transport retry"** when it can produce a different JAR. To recover only the publish step, use a pipeline with **frozen** artifacts and an authorized re-upload mechanism, or a controlled tool deploying the exact tested binary/POM. Without a safe split between build and publish, escalate the run for investigation instead of arbitrarily rebuilding.
 
-## 9. Maven snapshot: cùng base version có thể khác binary
+## 9. Maven Snapshot: Same Base Version Can Differ in Binaries
 
-Snapshot như <code>2.5.0-SNAPSHOT</code> thường được publish dưới dạng **unique snapshot** có timestamp/build number và metadata trỏ đến bản mới nhất. Một lần retry gọi lại plugin deploy từ project có thể:
+A snapshot like <code>2.5.0-SNAPSHOT</code> is normally published as a **unique snapshot** with timestamp/build number and metadata pointing to the latest. A retry re-invoking the deploy plugin from the project can:
 
-- Sinh hoặc upload bản timestamped mới.
-- Cập nhật <code>maven-metadata.xml</code> trỏ đến snapshot khác.
-- Tạo kết quả khó đối chiếu khi hai pipeline có cùng baseVersion.
-- Khiến Maven consumer nhận nội dung mới nếu chính sách refresh metadata cho phép.
+- Generate or upload a new timestamped build.
+- Update <code>maven-metadata.xml</code> to point to a different snapshot.
+- Produce hard-to-reconcile results when two pipelines share a baseVersion.
+- Cause Maven consumers to receive newer content if metadata refresh policies allow.
 
-Ví dụ:
+Example:
 
 ~~~text
-Coordinate logic: com.example:catalog-api:2.5.0-SNAPSHOT
+Logical coordinate: com.example:catalog-api:2.5.0-SNAPSHOT
 
-Lần publish A: catalog-api-2.5.0-20261130.083000-2.jar
-Lần publish B: catalog-api-2.5.0-20261130.083200-3.jar
+Publish A: catalog-api-2.5.0-20261130.083000-2.jar
+Publish B: catalog-api-2.5.0-20261130.083200-3.jar
 ~~~
 
-Tên file là ví dụ minh họa. **Một bản mới không tự động là lần retry “giống y hệt”**; có thể đó là một publication mới.
+Filenames are illustrative only. **A newer build is not automatically an "identical retry"**; it may be a brand-new publication.
 
-Quy trình an toàn hơn:
+Safer workflow:
 
-1. Ghi **unique snapshot version**, timestamp/build number thực và checksum của CI run khi có.
-2. Kiểm tra <code>maven-metadata.xml</code> từ hosted cùng các asset timestamped có liên quan. Đừng chỉ kiểm tra tồn tại đường <code>2.5.0-SNAPSHOT</code>.
-3. Đối chiếu đúng file được upload bởi CI run; ghi lại metadata có thể đã bị run khác cập nhật sau đó.
-4. Serialize/khóa publish theo baseVersion hoặc dùng định danh build riêng để tránh hai writer đè metadata của nhau.
-5. Chỉ tạo một snapshot mới nếu điều đó là **ý định phát hành mới được phép**, chứ không gọi nó là retry của artifact cũ.
+1. Record the **unique snapshot version**, actual timestamp/build number, and checksum from the CI run where available.
+2. Inspect <code>maven-metadata.xml</code> from hosted alongside related timestamped assets. Never check only whether the `2.5.0-SNAPSHOT` folder exists.
+3. Match the exact file uploaded by that CI run, noting metadata may have been updated afterward by another run.
+4. Serialize/lock publishes per baseVersion or use distinct build identifiers so two writers do not clobber each other's metadata.
+5. Create a new snapshot only if it represents an **authorized new release intent**, not as a retry of an old artifact.
 
-Nếu pipeline phát hiện unique snapshot từ run này đã có trên Nexus và đúng hash, **không upload thêm chỉ để làm sạch trạng thái CI**. Có thể ghi nhận <code>VERIFIED_SUCCESS</code> với chứng cứ thực tế.
+If the pipeline finds the unique snapshot from this run already in Nexus with a matching hash, **do not upload again just to make CI look green**. Record <code>VERIFIED_SUCCESS</code> with actual evidence.
 
-## 10. Gradle maven-publish: publication có nhiều asset
+## 10. Gradle `maven-publish`: Multi-Asset Publications
 
-Gradle có thể publish JAR, sources JAR, Javadoc JAR, Maven POM và Gradle Module Metadata qua task như:
+Gradle can publish JAR, sources JAR, Javadoc JAR, Maven POM, and Gradle Module Metadata via tasks like:
 
 ~~~bash
 ./gradlew --no-daemon \
   publishMavenJavaPublicationToNexusRepository
 ~~~
 
-Một lỗi timeout sau khi Gradle upload binary JAR **không bảo đảm** POM, sources, Javadoc hay file <code>.module</code> đã được upload. Ngoài ra, chạy lại Gradle task có thể tạo artifact khác nếu build không tái lập hoàn toàn.
+A timeout after Gradle uploads the binary JAR **does not guarantee** the POM, sources, Javadoc, or <code>.module</code> file uploaded. Moreover, re-running the Gradle task can produce different artifacts if builds are not fully reproducible.
 
-Nên kiểm:
+Verify:
 
-| Asset | Yêu cầu sau lỗi |
+| Asset | Post-failure requirement |
 |---|---|
-| Binary JAR | Đúng GAV và SHA-256 |
-| POM | Khớp metadata/dependency mong đợi |
-| Sources/Javadoc JAR | Nếu pipeline yêu cầu, phải hiện diện và khớp |
-| Gradle Module Metadata | Nếu xuất bản, phải hợp lệ, truy cập được |
-| Snapshot metadata | Trỏ đến bản dự kiến hoặc được ghi rõ nếu có cập nhật tiếp |
+| Binary JAR | Exact GAV and SHA-256 |
+| POM | Matches expected metadata/dependencies |
+| Sources/Javadoc JAR | If required by pipeline, present and matching |
+| Gradle Module Metadata | If published, valid and accessible |
+| Snapshot metadata | Points to intended build, or notes subsequent updates |
 
-**Không sửa trực tiếp file trong blob store hay bản ghi database** để điền phần thiếu. Dùng task xuất bản, API hoặc quy trình khôi phục được Nexus hỗ trợ, đồng thời giữ nguyên log để điều tra nếu publication đã ở trạng thái partial.
+**Never manually edit files in the blob store or database records** to fill in missing pieces. Use publishing tasks, APIs, or Nexus-supported recovery procedures, preserving logs to investigate partial publications.
 
-## 11. npm: package version, integrity và nguy cơ publish trùng
+## 11. npm: Package Version, Integrity, and Duplicate Publish Risks
 
-Với npm hosted repository trong Nexus, một lần <code>npm publish</code> có thể gặp timeout ngay sau khi registry đã nhận tarball và metadata package. Chính sách có cho phép ghi đè cùng tên/version hay không phụ thuộc cấu hình registry, tính năng và quy tắc quản trị. **Không mặc định npm hosted hoạt động giống registry.npmjs.org hoặc cho phép publish lại mọi version.**
+With an npm hosted repository in Nexus, <code>npm publish</code> can time out right after the registry accepts the tarball and package metadata. Whether overwriting the same name/version is permitted depends on registry settings, capabilities, and governance rules. **Never assume npm hosted behaves identically to `registry.npmjs.org` or allows republishing any version.**
 
-Ví dụ package <code>@example/catalog-client@2.4.0</code>:
+Example package <code>@example/catalog-client@2.4.0</code>:
 
 ~~~bash
-# Ví dụ minh họa; cần cấu hình .npmrc và quyền publish từ CI secret store.
+# Illustrative example; .npmrc and publish permissions must come from CI secret store.
 npm publish ./example-catalog-client-2.4.0.tgz \
   --registry "https://nexus.example.internal/repository/npm-hosted/"
 ~~~
 
-Với tình huống UNKNOWN, thay vì publish lại ngay:
+In an UNKNOWN case, instead of immediately republishing:
 
-1. Truy vấn **đúng registry hosted**, không phải một group có thể lấy package từ member khác.
-2. Xác nhận <code>name</code>, <code>version</code> và metadata phân phối; kiểm tra <code>dist.integrity</code> hoặc <code>dist.shasum</code> nếu registry trả về.
-3. Tải tarball thực bằng client được cấp quyền, so nội dung/hash với **tarball đã đóng băng trước publish**.
-4. Nếu có đúng version với integrity/hash khớp và metadata đầy đủ, đánh dấu thành công.
-5. Nếu cùng version nhưng nội dung khác, dừng và điều tra. **Không sử dụng unpublish rồi publish lại** làm cách sửa tự động.
-6. Nếu chưa có bằng chứng commit và không có xung đột, chỉ retry trong giới hạn policy và bằng chính tarball đã đóng băng.
+1. Query **the exact hosted registry**, not a group that might return packages from another member.
+2. Confirm <code>name</code>, <code>version</code>, and distribution metadata; inspect <code>dist.integrity</code> or <code>dist.shasum</code> if returned by the registry.
+3. Download the actual tarball with an authorized client and compare contents/hashes against **the frozen pre-publish tarball**.
+4. If the exact version exists with matching integrity/hash and complete metadata, mark success.
+5. If the same version exists with different content, stop and investigate. **Never use unpublish followed by republish** as an automated fix.
+6. If uncommitted and free of conflicts, retry only within policy limits using the exact frozen tarball.
 
-Truy vấn chỉ đọc minh họa:
+Illustrative read-only query:
 
 ~~~bash
 npm view "@example/catalog-client@2.4.0" \
@@ -333,58 +333,58 @@ npm view "@example/catalog-client@2.4.0" \
   --registry "https://nexus.example.internal/repository/npm-hosted/"
 ~~~
 
-Đoạn lệnh này có thể cần authentication được cấu hình qua <code>.npmrc</code> tạm của CI. Giá trị <code>dist.integrity</code> nếu có thường ở dạng **Subresource Integrity** (ví dụ SHA-512 base64), không phải chuỗi SHA-256 hex. Không so sánh thô hai định dạng hash khác nhau. Nếu registry không trả integrity, dùng phương án tải tarball và đối chiếu byte cùng chính sách của tổ chức.
+This command may require auth configured via a temporary CI <code>.npmrc</code>. <code>dist.integrity</code>, if present, is typically formatted as **Subresource Integrity** (e.g., base64 SHA-512), not a hex SHA-256 string. Never compare two different hash formats raw. If the registry omits integrity, download the tarball and compare bytes per organizational policy.
 
-**Nên pack một lần, publish nhiều nơi từ cùng tarball khi được cho phép**, thay vì chạy lại các bước build/pack có thể tạo file khác. Một lần retry upload phải giữ cùng nội dung đã được kiểm thử.
+**Pack once and publish everywhere from the same tarball when permitted**, rather than re-running build/pack steps that can alter bytes. Any upload retry must preserve the exact tested content.
 
-## 12. Docker/OCI: cần kiểm tra manifest digest, không chỉ tag
+## 12. Docker/OCI: Verify Manifest Digest, Not Just Tag
 
-Quá trình Docker push gồm nhiều bước: upload hoặc xác nhận sự tồn tại của layer/config blob, sau đó đẩy **manifest** để định danh image. Registry có thể đã lưu một số layer nhưng chưa có manifest; hoặc manifest đã được ghi nhưng client mất response.
+Docker push is multi-step: uploading or confirming layer/config blobs, then pushing the **manifest** identifying the image. A registry may hold some layers without a manifest, or have written the manifest while the client lost the response.
 
-Một tag như <code>registry.example.internal/catalog-api:staging</code> là **nhãn tham chiếu có thể thay đổi**. Cần phân biệt:
+A tag like <code>registry.example.internal/catalog-api:staging</code> is a **mutable reference label**. Distinguish:
 
-| Định danh | Ý nghĩa | Độ tin cậy khi xác minh |
+| Identifier | Meaning | Verification reliability |
 |---|---|---|
-| <code>catalog-api:staging</code> | Tag logic, có thể được gán lại | Không chứng minh image vẫn là bản CI đã push |
-| <code>catalog-api:2.4.0</code> | Tag theo phiên bản, nên được bảo vệ bởi policy | Vẫn cần kiểm tra digest; tag có thể thay đổi nếu registry cho phép |
-| <code>catalog-api@sha256:...</code> | Digest của manifest (hoặc index) cụ thể | Định danh nội dung chính xác hơn nếu so đúng loại manifest |
+| <code>catalog-api:staging</code> | Logical tag; can be reassigned | Does not prove image is still what CI pushed |
+| <code>catalog-api:2.4.0</code> | Version tag; should be policy-protected | Still verify digest; tags can move if registry allows |
+| <code>catalog-api@sha256:...</code> | Digest of a specific manifest (or index) | Precise content identifier when comparing matching manifest type |
 
-Sau timeout từ <code>docker push</code>, phải kiểm tra:
+After a <code>docker push</code> timeout, check:
 
-1. Registry/namespace đúng **Docker hosted**, không bị nhầm proxy/group hoặc hostname.
-2. Manifest có tồn tại tại tag hoặc digest dự kiến hay không.
-3. Digest từ registry có khớp **expected manifest/index digest** ghi từ bản build/push không.
-4. Các layer có thể pull được, image kiểm tra hoạt động đúng theo pipeline.
-5. Nếu manifest chưa có, xem log và chính sách hỗ trợ resumable upload; layer hiện có **chưa đủ** để coi publish đã thành công.
+1. Correct **Docker hosted** registry/namespace—not a proxy/group or wrong hostname.
+2. Whether the manifest exists at the expected tag or digest.
+3. Whether the registry digest matches the **expected manifest/index digest** recorded from build/push.
+4. Whether layers pull cleanly and the image passes pipeline checks.
+5. If the manifest is absent, check logs and resumable upload support; existing layers alone are **insufficient** to consider publish successful.
 
-Ví dụ với Docker Buildx khi công cụ hỗ trợ đọc registry:
+Example using Docker Buildx when tooling supports registry inspection:
 
 ~~~bash
 docker buildx imagetools inspect \
   "registry.example.internal/catalog-api:2.4.0"
 ~~~
 
-Lệnh đọc metadata ở registry; có thể cần Docker credentials. Để kiểm chứng đầy đủ, dùng image/manifest digest đã ghi từ cùng CI run, không so bừa <code>docker image inspect</code> local image ID với **remote manifest digest**: chúng là các định danh khác nhau. Với multi-platform image, cần phân biệt **OCI image index/manifest list digest** với digest của từng platform manifest.
+This reads metadata on the registry and may require Docker credentials. For full verification, use the image/manifest digest recorded from the same CI run—never blindly compare local <code>docker image inspect</code> image IDs with **remote manifest digests**, as they are different identifiers. For multi-platform images, distinguish the **OCI image index/manifest list digest** from individual platform manifest digests.
 
-**Không retry Docker push đến tag production đang thay đổi** khi chưa khóa quyền ghi/tag ownership. Tốt hơn là publish một tag duy nhất theo build và deploy bằng digest đã kiểm chứng, sau đó thực hiện promotion/đổi tag qua bước có phê duyệt theo chính sách.
+**Never retry Docker push onto a mutable production tag** without locking write access/tag ownership. Prefer publishing a unique per-build tag, deploying by verified digest, and handling promotions/tag moves through an approved policy step.
 
-## 13. Retry policy: giới hạn, backoff, jitter và quyền sở hữu
+## 13. Retry Policy: Limits, Backoff, Jitter, and Ownership
 
-Retry chỉ nên diễn ra khi **đã qua bước xác minh trạng thái** và còn cơ sở tin rằng thao tác có thể lặp an toàn. Không dùng chuỗi retry vô hạn hoặc retry trên mọi mã HTTP.
+Retries should occur only **after verifying state** and when grounds exist to believe replaying is safe. Never use infinite retry loops or retry every HTTP code.
 
-Một chính sách minh họa:
+Illustrative policy:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 |---|---|
-| Timeout/502/504 nhưng read-back đủ và hash khớp | **Dừng retry, ghi success đã xác minh** |
-| Read-back thấy version tồn tại nhưng hash khác | **Dừng**, báo conflict |
-| Read-back thiếu một phần asset | **Dừng**, áp dụng quy trình recovery cho partial |
-| Read-back không thể thực hiện do Nexus DB/storage lỗi | **UNKNOWN**, không ghi thêm |
-| Đã xác nhận request không commit và endpoint hồi phục | Thử lại **cùng input**, số lần hữu hạn |
-| HTTP 429 với <code>Retry-After</code> | Tôn trọng thời gian chờ và giới hạn; vẫn xác minh trạng thái trước retry |
-| HTTP 401/403/400 do policy | Sửa cấu hình hoặc quyền, không retry nguyên trạng |
+| Timeout/502/504, yet readback complete and hashes match | **Stop retrying; record verified success** |
+| Readback shows version exists with different hash | **Stop**, report conflict |
+| Readback missing partial assets | **Stop**, follow partial-recovery procedure |
+| Readback impossible due to Nexus DB/storage failure | **UNKNOWN**, perform no further writes |
+| Confirmed request uncommitted and endpoint recovered | Retry **same inputs**, bounded attempts |
+| HTTP 429 with <code>Retry-After</code> | Respect wait duration and limits; still verify state before retry |
+| HTTP 401/403/400 from policy | Fix configuration or permissions; never retry unchanged |
 
-Ví dụ logic thuật toán ở mức khái niệm, không gắn với công cụ CI cụ thể:
+Conceptual algorithm example, independent of any specific CI tool:
 
 ~~~text
 publish_with_verification(intent):
@@ -420,134 +420,134 @@ publish_with_verification(intent):
     return UNKNOWN
 ~~~
 
-Đây là **pseudocode**, không phải một script có thể chạy trực tiếp. Mỗi môi trường cần thiết kế khóa publish, log và giao diện truy vấn phù hợp. Với CI runner, khóa theo tọa độ/version hoặc tag giúp giảm rủi ro hai run cùng upload, nhưng **khóa trong CI không thay thế quyền và policy phía Nexus** khi có publisher bên ngoài hệ thống CI.
+This is **pseudocode**, not a runnable script. Each environment must design appropriate publish locks, logging, and query interfaces. On CI runners, locking by coordinates/version or tag lowers the risk of concurrent uploads, yet **CI locks do not replace Nexus permissions and policies** when publishers exist outside CI.
 
-### Quy tắc vận hành cho backoff
+### Operational Rules for Backoff
 
-- Đặt **MAX_ATTEMPTS** nhỏ, rõ ràng theo SLO; mỗi lần retry phải có kết quả read-back mới.
-- Dùng **exponential backoff có jitter** để không đồng loạt tăng tải lúc Nexus vừa hồi phục.
-- Tôn trọng <code>Retry-After</code> từ gateway/registry nếu có, nhưng không bỏ bước xác minh commit.
-- Retry cùng **đường hosted, account, nội dung bất biến**; không thay GAV, nâng version hoặc đổi URL chỉ để làm hết lỗi.
-- Sau khi hết budget hoặc thiếu bằng chứng, **trả trạng thái UNKNOWN** thay vì tự chấp nhận thành công/thất bại giả.
+- Keep **MAX_ATTEMPTS** small and explicit per SLO; each retry requires a fresh readback result.
+- Use **exponential backoff with jitter** so runners do not slam Nexus simultaneously as it recovers.
+- Honor <code>Retry-After</code> from gateways/registries if present, without skipping commit verification.
+- Retry with the **exact same hosted path, account, and immutable content**; never change GAV, bump version, or switch URLs just to clear errors.
+- Once budget runs out or evidence is lacking, **return UNKNOWN** rather than inventing false success or failure.
 
-## 14. Xung đột đồng thời và tính bất biến của release
+## 14. Concurrent Collisions and Release Immutability
 
-Một kịch bản nguy hiểm:
+A dangerous scenario:
 
 ~~~text
-CI #482  build commit A  -> com.example:catalog-api:2.4.0
-CI #483  build commit B  -> com.example:catalog-api:2.4.0
+CI #482  builds commit A  -> com.example:catalog-api:2.4.0
+CI #483  builds commit B  -> com.example:catalog-api:2.4.0
 
-CI #482 upload hoàn tất nhưng mất response.
-CI #483 chạy sau đó và thấy version 2.4.0 đã tồn tại.
+CI #482 upload completes, loses response.
+CI #483 runs next and sees version 2.4.0 already exists.
 ~~~
 
-Nếu chỉ kiểm tra “GAV đã có”, CI #483 có thể nhầm artifact của #482 là của mình. **So checksum với artifact của chính CI run** sẽ phát hiện binary khác. Không được tự xóa phiên bản trên Nexus để #483 upload lại.
+If CI #483 only checks "does GAV exist," it could mistake #482's artifact for its own. **Comparing checksums against that CI run's own artifact** catches the binary mismatch. Never auto-delete the Nexus version so #483 can re-upload.
 
-Thiết kế nên dùng:
+Recommended design:
 
-1. **Một owner cho mỗi release version**: version/tag được cấp bởi một quy trình phát hành duy nhất.
-2. **Không cho redeploy release** nếu công cụ và edition hỗ trợ policy thích hợp.
-3. **Lock publish** theo GAV/tag để tránh hai CI run phát hành trùng.
-4. **Build once, publish/promote cùng một artifact**: lưu binary đã kiểm thử, không rebuild khi retry.
-5. **Digest làm bằng chứng cuối**: GAV/tag cho biết tên, digest cho biết chính xác nội dung.
-6. **Tách giai đoạn**: CI build → kiểm tra → publish → read-back → phê duyệt → CD deploy.
+1. **Single owner per release version**: versions/tags are issued by one release workflow.
+2. **Disable release redeploys** wherever tooling and edition support appropriate policies.
+3. **Lock publishes** by GAV/tag to prevent two CI runs colliding.
+4. **Build once, publish/promote the exact artifact**: keep tested binaries; never rebuild on retry.
+5. **Digest as final proof**: GAV/tag states the name; digest states the exact content.
+6. **Separate stages**: CI build → verify → publish → readback → approve → CD deploy.
 
-Một sự kiện “đã tồn tại” với hash **khớp** có thể cho phép kết luận thao tác dự kiến đã được hoàn thành, nếu đã kiểm tra đầy đủ metadata và quyền sở hữu. Nếu hash **khác**, kết quả là xung đột, không phải một cơ hội “force push”.
+An "already exists" event with a **matching** hash can confirm the intended operation completed, once metadata and ownership are verified. If hashes **differ**, the outcome is a conflict—not an invitation to "force push."
 
-## 15. Khi dữ liệu chỉ được ghi một phần
+## 15. When Data Was Only Partially Written
 
-Với một publication Maven/Gradle có nhiều asset, server có thể tiếp nhận JAR nhưng thất bại khi ghi POM hoặc metadata; với OCI, layer có thể tồn tại mà chưa có manifest; với npm, metadata hoặc tarball có thể chưa đồng nhất. Tình trạng này không nên bị che bằng một phép kiểm “repository có package rồi”.
+In a multi-asset Maven/Gradle publication, the server may accept the JAR yet fail writing the POM or metadata; in OCI, layers may exist without a manifest; in npm, metadata and tarball may be out of sync. Never paper over this with a naive "repo has package" check.
 
-**Quy trình xử lý:**
+**Handling procedure:**
 
-1. Cô lập quyết định publish: tạm dừng consumer sử dụng version bị nghi ngờ nếu có rủi ro.
-2. Ghi nhận **tập asset hiện có** và từng digest, không chỉ tên component.
-3. Kiểm tra log Nexus, blob store, DB và policy; xác định upload nào thực sự hoàn tất.
-4. Nếu có quy trình **repair/redeploy phần thiếu** được version Nexus/format hỗ trợ và chủ sở hữu phê duyệt, thực hiện với binary/POM gốc.
-5. Nếu không có đường sửa an toàn, dừng sử dụng version đó, ghi nhận incident và xem xét phát hành **version mới** sau khi đã hoàn tất thủ tục xử lý bản lỗi.
-6. Chỉ mở lại luồng CD sau khi các kiểm tra read-back, checksum và dependency resolution đạt.
+1. Isolate the publish decision: pause consumers from using the suspect version if risk exists.
+2. Inventory **all present assets** and each digest, not just the component name.
+3. Inspect Nexus logs, blob store, DB, and policies to see which uploads truly completed.
+4. If a **repair/redeploy-missing-part** workflow supported by your Nexus version/format is approved by the owner, execute using the original binary/POM.
+5. If no safe repair exists, retire that version, log the incident, and consider releasing a **new version** once broken-artifact handling is complete.
+6. Re-enable CD only after readback, checksum, and dependency resolution checks pass.
 
-**Không tự chỉnh sửa metadata DB, xóa file trong blob store hoặc gọi API delete trên một component đang được người khác sử dụng.** Các thao tác phục hồi và dọn dẹp phải theo quy trình Nexus hỗ trợ cùng kế hoạch backup/rollback.
+**Never directly edit metadata DBs, delete blob store files, or call delete APIs on a component consumers actively rely on.** Recovery and cleanup must follow Nexus-supported procedures with backup/rollback plans.
 
-## 16. Runbook thực chiến khi CI báo publish timeout
+## 16. Field Runbook When CI Reports a Publish Timeout
 
-Giả sử CI release Java <code>catalog-api:2.4.0</code> dùng Maven Deploy Plugin, Nexus hosted <code>maven-releases</code>. Job báo:
+Suppose Java release CI for <code>catalog-api:2.4.0</code> uses Maven Deploy Plugin to Nexus hosted <code>maven-releases</code>. The job logs:
 
 ~~~text
 Upload artifact... connection reset / read timeout
 Process exit code: non-zero
-Không nhận được HTTP response cuối cùng
+Did not receive final HTTP response
 ~~~
 
-### Giai đoạn A — Khoanh vùng
+### Phase A — Isolate
 
-1. **Không bấm retry ngay** và không chạy lại <code>mvn clean deploy</code> nếu có khả năng rebuild JAR.
-2. Ghi thời điểm, URL đích, user CI, version, commit, CI run và checksum JAR/POM đã build.
-3. Xác nhận đúng repository <code>maven-releases</code>, không phải <code>maven-public</code> group.
-4. Tìm HTTP request tương ứng trong log Nexus/reverse proxy bằng thời điểm, method, path và thông tin correlation nếu có; không log secret.
+1. **Do not click retry immediately** and do not re-run <code>mvn clean deploy</code> if it might rebuild the JAR.
+2. Record timestamp, target URL, CI user, version, commit, CI run, and built JAR/POM checksums.
+3. Confirm the exact repository <code>maven-releases</code>, not the <code>maven-public</code> group.
+4. Locate matching HTTP requests in Nexus/reverse proxy logs by timestamp, method, path, and correlation IDs if available; never log secrets.
 
-### Giai đoạn B — Xác minh trạng thái phía Nexus
+### Phase B — Verify Nexus-Side State
 
-1. Tải trực tiếp JAR qua hosted bằng tài khoản đọc hợp lệ và so SHA-256.
-2. Tải POM, kiểm tra GAV/dependency và so với nội dung đã build hoặc bản ghi publication.
-3. Kiểm tra sources/Javadoc/chữ ký nếu quy trình release yêu cầu.
-4. Nếu UI/API Search chưa hiển thị, không vội kết luận absent; kiểm tra URL asset thực và log.
-5. Kiểm tra có publisher khác vừa ghi cùng version không.
+1. Download the JAR directly from hosted using a valid read account and compare SHA-256.
+2. Download the POM, inspect GAV/dependencies, and compare against built content or publication records.
+3. Check sources/Javadoc/signatures if required by the release workflow.
+4. If UI/Search API does not list it yet, do not rush to conclude absent; check real asset URLs and logs.
+5. Check whether another publisher recently wrote the same version.
 
-### Giai đoạn C — Ra quyết định
+### Phase C — Decide
 
-| Quan sát sau điều tra | Quyết định | Trạng thái cuối |
+| Post-investigation observation | Decision | Final state |
 |---|---|---|
-| JAR + POM + asset bắt buộc đủ, hash đúng, repository đúng | Không retry; ghi success đã xác minh | <code>VERIFIED_SUCCESS</code> |
-| Có version cùng tên nhưng checksum khác | Dừng, kiểm tra source/owner; giữ bằng chứng | <code>CONTENT_CONFLICT</code> |
-| JAR đủ nhưng POM thiếu, hoặc metadata lỗi | Tạm dừng, dùng quy trình recovery được duyệt | <code>PARTIAL</code> |
-| Không thể truy vấn vì Nexus offline/DB lỗi | Đợi phục hồi quan sát; không phát sinh ghi mới | <code>UNKNOWN</code> |
-| Có bằng chứng chắc chắn không commit, không có writer khác | Retry cùng artifact và budget hữu hạn | <code>RETRY_ALLOWED</code> |
+| JAR + POM + required assets complete, hashes match, exact repo | Do not retry; record verified success | <code>VERIFIED_SUCCESS</code> |
+| Same version exists with different checksum | Stop, check source/owner; preserve evidence | <code>CONTENT_CONFLICT</code> |
+| JAR complete but POM missing, or broken metadata | Pause, follow approved recovery procedure | <code>PARTIAL</code> |
+| Cannot query because Nexus offline/DB error | Wait for observability recovery; emit no new writes | <code>UNKNOWN</code> |
+| Confirmed uncommitted, no competing writer | Retry same artifacts within bounded budget | <code>RETRY_ALLOWED</code> |
 
-### Giai đoạn D — Kết thúc
+### Phase D — Close Out
 
-1. Lưu log điều tra, kết quả checksum, link artifact và lý do quyết định.
-2. Cập nhật kết quả CI bằng trạng thái thực sự được xác minh; nếu vẫn UNKNOWN thì không đánh dấu xanh giả.
-3. Cho consumer/CD chạy khi artifact đủ, bất biến theo release policy và đã qua quality gate.
-4. Cập nhật retry policy, timeout của client/proxy, monitoring Nexus và hướng dẫn vận hành nếu sự cố tái diễn.
+1. Archive investigation logs, checksum outputs, artifact links, and decision rationale.
+2. Update CI outcome to the true verified state; if still UNKNOWN, never fake a green status.
+3. Unblock consumer/CD only once artifacts are complete, immutable per release policy, and pass quality gates.
+4. Update retry policies, client/proxy timeouts, Nexus monitoring, and runbooks if recurring.
 
-## 17. Kiểm thử chính sách retry bằng fault injection an toàn
+## 17. Testing Retry Policies Safely with Fault Injection
 
-Một chính sách chưa được diễn tập có thể thất bại đúng khi production gặp sự cố. Nên kiểm thử trong **Nexus lab** hoặc môi trường staging với artifact giả, không đụng release đang dùng.
+An untested policy tends to fail right when production breaks. Test in a **Nexus lab** or staging environment using dummy artifacts, never touching active releases.
 
-| Tình huống kiểm thử | Cách tạo tình huống ở mức kiểm soát | Kết quả mong đợi |
+| Test scenario | Controlled way to induce | Expected outcome |
 |---|---|---|
-| Client nhận success | Publish thử bình thường | Read-back khớp, <code>VERIFIED_SUCCESS</code> |
-| Server lưu thành công nhưng client mất response | Mô phỏng lỗi response tại test gateway sau khi backend hoàn tất | Read-back khớp, **không retry** |
-| Request bị chặn trước khi tới Nexus | Chặn request ở test gateway có log xác nhận | Sau xác minh absent, retry hữu hạn |
-| Artifact đã tồn tại cùng hash | Publish intent lại đúng version/content đã ghi | Xác nhận đúng content; không cần upload lại |
-| Artifact tồn tại khác hash | Hai build thử cùng GAV nhưng byte khác | Dừng với <code>CONTENT_CONFLICT</code> |
-| Publication thiếu POM | Mô phỏng thất bại giữa các asset ở môi trường thử nghiệm | <code>PARTIAL</code>, không tự xóa/overwrite |
-| Docker tag đổi bởi writer khác | Một test publisher cập nhật tag được phép | So digest phát hiện drift, không coi là success |
-| Nexus/search tạm không sẵn sàng | Mô phỏng lỗi đọc/độ trễ trên hạ tầng test | <code>UNKNOWN</code>, không ghi thêm |
+| Client receives success | Normal test publish | Readback matches, <code>VERIFIED_SUCCESS</code> |
+| Server saves, client loses response | Simulate response drop at test gateway after backend finishes | Readback matches, **no retry** |
+| Request blocked before reaching Nexus | Block request at test gateway with confirmed logs | After verified absent, bounded retry |
+| Artifact exists with same hash | Replay publish intent for matching version/content | Confirm exact content; skip re-upload |
+| Artifact exists with different hash | Two test builds share GAV with differing bytes | Stop with <code>CONTENT_CONFLICT</code> |
+| Publication missing POM | Simulate failure between assets in test environment | <code>PARTIAL</code>, no auto-delete/overwrite |
+| Docker tag changed by another writer | Authorized test publisher moves tag | Digest check detects drift; not treated as success |
+| Nexus/search temporarily unavailable | Simulate read errors/latency on test infra | <code>UNKNOWN</code>, no further writes |
 
-Điểm kiểm thử quan trọng là **khả năng nhận ra tình huống đã commit nhưng response thất lạc**. Hệ thống retry đúng phải tránh tạo thêm bản publish trong trường hợp này.
+The key test is **recognizing a server-committed, lost-response scenario**. A proper retry system must avoid issuing duplicate publishes in that case.
 
-## 18. Checklist đưa quy trình retry vào CI/CD
+## 18. Checklist for Integrating Retries into CI/CD
 
-- [ ] Pipeline lưu đúng **publish intent**: repository hosted, package identity, commit, CI run, danh sách asset.
-- [ ] Đã tính checksum/digest của **bản build cố định** trước khi publish.
-- [ ] Xử lý timeout, HTTP 502/504/5xx và connection reset như **kết quả chưa xác định** cho đến khi read-back.
-- [ ] Kiểm tra đủ asset bắt buộc, không dựa vào Search API hoặc trạng thái “có component” đơn lẻ.
-- [ ] Với Maven/Gradle, kiểm JAR/POM cùng sources/Javadoc/module metadata theo policy.
-- [ ] Với snapshot, xác định **unique timestamped asset** và thay đổi metadata liên quan.
-- [ ] Với npm, so đúng package version và integrity/tarball; không tự động unpublish.
-- [ ] Với Docker/OCI, so manifest/index digest; không chỉ nhìn tag hay layer tồn tại.
-- [ ] CI không rebuild để retry cùng version trừ khi có quy trình bảo đảm byte thực sự bất biến.
-- [ ] Release có policy chống redeploy, khóa publish và owner rõ ràng.
-- [ ] Retry có giới hạn lần thử, exponential backoff/jitter, tuân thủ Retry-After khi phù hợp.
-- [ ] Các trạng thái <code>PARTIAL</code>, <code>UNKNOWN</code>, <code>CONTENT_CONFLICT</code> đều chặn tiếp tục CD.
-- [ ] Có log quan sát, tài khoản đọc tối thiểu để verify và runbook khôi phục được phê duyệt.
-- [ ] Chính sách đã được kiểm thử trong môi trường an toàn bằng các tình huống mất response và ghi thành công.
+- [ ] Pipeline records explicit **publish intent**: hosted repository, package identity, commit, CI run, asset list.
+- [ ] Computed checksums/digests of the **frozen build** before publishing.
+- [ ] Treats timeouts, HTTP 502/504/5xx, and connection resets as **indeterminate** until readback completes.
+- [ ] Verifies all required assets rather than relying solely on Search API or "component exists."
+- [ ] For Maven/Gradle, checks JAR/POM plus sources/Javadoc/module metadata per policy.
+- [ ] For snapshots, identifies the **unique timestamped asset** and related metadata updates.
+- [ ] For npm, verifies exact package version and integrity/tarball; never auto-unpublishes.
+- [ ] For Docker/OCI, verifies manifest/index digest rather than tags or layer existence alone.
+- [ ] CI never rebuilds to retry the same version unless an explicit process guarantees byte-identical output.
+- [ ] Releases enforce anti-redeploy policies, publish locks, and explicit ownership.
+- [ ] Retries have bounded attempts, exponential backoff/jitter, and honor `Retry-After` when applicable.
+- [ ] <code>PARTIAL</code>, <code>UNKNOWN</code>, and <code>CONTENT_CONFLICT</code> states all block CD progression.
+- [ ] Observability logs, least-privilege read verification accounts, and approved recovery runbooks exist.
+- [ ] Policy has been exercised safely against lost-response and partial-write scenarios.
 
-## 19. Tóm tắt
+## 19. Summary
 
-Trong Nexus Repository, publish không phải một hành động “chắc chắn thất bại” chỉ vì CI mất phản hồi. Lệnh client có thể timeout sau khi server đã ghi artifact; với publication gồm nhiều asset, kết quả còn có thể chỉ **thành công một phần**. Do đó, trước khi retry cần **kiểm tra trạng thái từ đúng hosted repository, đối chiếu toàn bộ nội dung với checksum/digest của bản build gốc, phân biệt thành công/xung đột/partial/unknown**, sau đó mới xét retry hữu hạn.
+In Nexus Repository, a publish is not "guaranteed failed" merely because CI lost the response. Client commands can time out after the server already wrote the artifact; in multi-asset publications, outcomes can also be **partially successful**. Therefore, before retrying, **check state directly from the target hosted repository, compare full contents against original build checksums/digests, and classify success/conflict/partial/unknown** before considering bounded retries.
 
-Nguyên tắc này xuyên suốt Maven, Gradle, npm và Docker/OCI, dù cách xác minh chi tiết khác nhau. Một quy trình CI/CD an toàn phải coi **tính bất biến, quyền xuất bản và khả năng truy vết artifact** là điều kiện của việc retry — không phải các bước làm sau khi đã ghi đè dữ liệu.
+This principle holds across Maven, Gradle, npm, and Docker/OCI despite format-specific verification details. A safe CI/CD workflow treats **immutability, publish permissions, and artifact traceability** as prerequisites for retrying—never afterthoughts after data has been overwritten.

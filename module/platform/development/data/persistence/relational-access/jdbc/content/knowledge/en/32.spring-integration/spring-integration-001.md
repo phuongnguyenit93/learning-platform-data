@@ -1,58 +1,58 @@
-# Vai trò của Spring JDBC trên nền API JDBC
+# The Role of Spring JDBC on Top of the JDBC API
 
-## 1. Spring JDBC đứng ở đâu trong một ứng dụng Java?
+## 1. Where Does Spring JDBC Sit in a Java Application?
 
-Trong Java, **JDBC** là bộ API tiêu chuẩn để ứng dụng trao đổi với cơ sở dữ liệu quan hệ: nạp driver thích hợp, lấy `Connection`, dùng `PreparedStatement` thực thi SQL có tham số, đọc `ResultSet` và điều phối `commit()`/`rollback()` khi cần. Những API này đầy đủ nhưng mã ứng dụng phải tự lặp lại nhiều thao tác: tạo statement, gắn tham số, đóng tài nguyên, chuyển `SQLException` thành lỗi nghiệp vụ và gắn các câu SQL vào cùng transaction.
+In Java, **JDBC** is the standard API suite for applications to communicate with relational databases: loading the appropriate driver, obtaining a `Connection`, using `PreparedStatement` to execute parameterized SQL, reading a `ResultSet`, and coordinating `commit()`/`rollback()` when needed. These APIs are complete, yet application code must manually repeat many operations: creating statements, binding parameters, closing resources, translating `SQLException` into business errors, and associating SQL statements with the same transaction.
 
-**Spring JDBC** là lớp hỗ trợ của Spring Framework xây dựng **trên JDBC**, không phải một giao thức kết nối khác. Nó vẫn sử dụng `DataSource`, JDBC driver, `Connection`, `PreparedStatement` và `ResultSet` bên dưới, nhưng cung cấp các thành phần như `JdbcTemplate` để tổ chức phần mã lặp lại.
+**Spring JDBC** is a Spring Framework support layer built **on top of JDBC**, not a different connection protocol. It still uses `DataSource`, the JDBC driver, `Connection`, `PreparedStatement`, and `ResultSet` underneath, while providing components such as `JdbcTemplate` to organize the repetitive code.
 
-Giả sử một dịch vụ cần:
+Suppose a service needs to:
 
-- Lấy danh sách đơn hàng của một tenant.
-- Thêm đơn và nhận khóa chính do database sinh.
-- Cập nhật trạng thái bằng SQL có điều kiện để chống ghi đè.
-- Cập nhật hai bảng trong cùng một transaction.
-- Ghi nhận ngoại lệ theo nhóm mà không lặp lại mọi nhánh `try/catch/finally`.
+- Retrieve a list of orders for a tenant.
+- Insert an order and receive a database-generated primary key.
+- Update status using conditional SQL to prevent overwrites.
+- Update two tables within the same transaction.
+- Record exceptions by category without repeating every `try/catch/finally` branch.
 
-Có thể thực hiện toàn bộ bằng JDBC thuần. Với Spring JDBC, ứng dụng **vẫn kiểm soát câu SQL**, nhưng thư viện hỗ trợ xử lý vòng đời tài nguyên, ánh xạ dữ liệu, tham số và giao dịch.
+Everything can be done with plain JDBC. With Spring JDBC, the application **still controls the SQL statements**, while the library helps manage resource lifecycles, data mapping, parameters, and transactions.
 
-> **Ý chính:** Spring JDBC giúp sử dụng JDBC gọn, nhất quán và dễ tích hợp vào Spring; nó **không** tự động biến ứng dụng thành ORM, không loại bỏ SQL và không thay thế driver hoặc khả năng transaction của database.
+> **Key takeaway:** Spring JDBC makes using JDBC concise, consistent, and easy to integrate into Spring; it does **not** automatically turn an application into an ORM, does not eliminate SQL, and does not replace the driver or the database's transaction capabilities.
 
-Sau bài này, bạn sẽ hiểu kiến trúc Spring JDBC, tự so sánh đoạn mã JDBC thuần với `JdbcTemplate`, sử dụng `RowMapper` và tham số hóa, phân biệt các API Spring JDBC, nhận biết việc quản lý connection và transaction, xử lý `DataAccessException`, đồng thời biết khi nào nên chọn Spring JDBC thay vì JDBC thuần hoặc một công cụ ORM.
+After this lesson, you will understand the Spring JDBC architecture, be able to compare plain JDBC code with `JdbcTemplate`, use `RowMapper` and parameterization, distinguish among Spring JDBC APIs, recognize how connections and transactions are managed, handle `DataAccessException`, and know when to choose Spring JDBC over plain JDBC or an ORM tool.
 
-## 2. Kiến trúc: Spring JDBC bổ sung một lớp hỗ trợ, không bỏ JDBC
+## 2. Architecture: Spring JDBC Adds a Support Layer Without Replacing JDBC
 
 ```mermaid
 flowchart TD
-    A["Controller / Service"] --> B["Repository dùng Spring JDBC"]
+    A["Controller / Service"] --> B["Repository using Spring JDBC"]
     B --> C["JdbcTemplate / NamedParameterJdbcTemplate"]
-    C --> D["DataSource và transaction integration"]
+    C --> D["DataSource and transaction integration"]
     D --> E["JDBC driver"]
-    E --> F["Database quan hệ"]
+    E --> F["Relational Database"]
     C --> G["RowMapper / ResultSetExtractor"]
     C --> H["SQLExceptionTranslator"]
     H --> I["DataAccessException"]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-1. **Ứng dụng** lựa chọn SQL, điều kiện `WHERE`, dữ liệu tham số, kết quả nghiệp vụ và ranh giới transaction.
-2. **Spring JDBC** thực thi quy trình mở/lấy connection, tạo statement, gắn tham số, thực thi, duyệt/ánh xạ kết quả, xử lý tài nguyên và chuyển đổi ngoại lệ.
-3. **`DataSource`** cấp các kết nối JDBC; có thể là một connection pool hoặc một implementation khác theo cấu hình.
-4. **JDBC driver** chuyển các yêu cầu JDBC thành giao thức của PostgreSQL, MySQL, SQL Server hoặc database tương ứng.
-5. **Database** chịu trách nhiệm thực thi SQL, bảo đảm ràng buộc, khóa, transaction isolation và lưu dữ liệu bền vững.
+1. **The application** chooses the SQL, `WHERE` conditions, parameter data, business outcome, and transaction boundaries.
+2. **Spring JDBC** executes the workflow of opening/acquiring a connection, creating a statement, binding parameters, executing, iterating/mapping results, managing resources, and translating exceptions.
+3. **`DataSource`** supplies JDBC connections; it may be a connection pool or another implementation depending on configuration.
+4. **The JDBC driver** translates JDBC requests into the protocol of PostgreSQL, MySQL, SQL Server, or the corresponding database.
+5. **The database** is responsible for executing SQL, enforcing constraints, locks, transaction isolation, and persisting data durably.
 
-Spring JDBC không thể tự sửa một truy vấn SQL sai, tự tối ưu tất cả execution plan hoặc tự làm cho database hỗ trợ tính năng mà driver/server không có.
+Spring JDBC cannot automatically fix an incorrect SQL query, automatically optimize all execution plans, or make a database support a feature that the driver/server lacks.
 
-### Spring JDBC khác Spring Boot ở điểm nào?
+### How Does Spring JDBC Differ from Spring Boot?
 
-**Spring Framework** cung cấp các API như `JdbcTemplate`, `NamedParameterJdbcTemplate` và quản lý transaction. **Spring Boot** hỗ trợ cấu hình tự động các bean `DataSource`, `JdbcTemplate` và thành phần liên quan khi có dependency/cấu hình thích hợp.
+**Spring Framework** provides APIs such as `JdbcTemplate`, `NamedParameterJdbcTemplate`, and transaction management. **Spring Boot** supports auto-configuring beans such as `DataSource`, `JdbcTemplate`, and related components when the appropriate dependencies and configuration are present.
 
-Vì vậy, có thể dùng Spring JDBC trong một ứng dụng Spring Framework **không dùng Boot**; ngược lại, dự án Spring Boot thường dùng Spring JDBC thông qua starter và dependency injection.
+Therefore, you can use Spring JDBC in a Spring Framework application **without Boot**; conversely, Spring Boot projects typically use Spring JDBC via a starter and dependency injection.
 
-## 3. Cùng một truy vấn: JDBC thuần và Spring JdbcTemplate
+## 3. The Same Query: Plain JDBC vs. Spring JdbcTemplate
 
-Giả sử database có bảng:
+Suppose the database has the table:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -67,9 +67,9 @@ CREATE INDEX idx_purchase_orders_tenant_id
     ON purchase_orders (tenant_id, id);
 ```
 
-Ví dụ này giả định ID đã có trong dữ liệu mẫu. Các ví dụ về khóa tự sinh ở phần sau cần cấu hình cột ID theo cú pháp `IDENTITY`, `AUTO_INCREMENT` hoặc cơ chế tương đương của database đích.
+This example assumes IDs are already present in the sample data. Later examples covering auto-generated keys require configuring the ID column with `IDENTITY`, `AUTO_INCREMENT`, or the equivalent mechanism of the target database.
 
-Mô hình đọc ứng dụng:
+Application read model:
 
 ```java
 import java.math.BigDecimal;
@@ -83,7 +83,7 @@ public record OrderView(
 }
 ```
 
-### 3.1. JDBC thuần: lập trình viên quản lý vòng đời trực tiếp
+### 3.1. Plain JDBC: The Developer Manages the Lifecycle Directly
 
 ```java
 import java.sql.Connection;
@@ -132,9 +132,9 @@ public final class PlainJdbcOrderRepository {
 }
 ```
 
-Đây là JDBC chuẩn, không có gì sai. `try-with-resources` bảo vệ tài nguyên, `PreparedStatement` truyền tham số đúng kiểu và `ResultSet` cung cấp dữ liệu theo hàng. Nhưng mỗi phương thức repository thường phải viết lại phần lớn cấu trúc tương tự.
+This is standard JDBC—nothing is wrong with it. `try-with-resources` protects resources, `PreparedStatement` passes strongly typed parameters, and `ResultSet` provides data row by row. However, each repository method usually has to rewrite most of the same structure.
 
-### 3.2. Spring JDBC: giữ SQL và mapping, bớt boilerplate
+### 3.2. Spring JDBC: Keep SQL and Mapping, Reduce Boilerplate
 
 ```java
 import java.util.List;
@@ -169,34 +169,34 @@ public final class SpringOrderRepository {
 }
 ```
 
-`JdbcTemplate` thực hiện công việc mà mã JDBC thuần phải viết:
+`JdbcTemplate` performs the work that plain JDBC code had to write:
 
-- Lấy và giải phóng `Connection` thông qua hạ tầng JDBC/transaction của Spring.
-- Tạo `PreparedStatement`, gắn `tenantId` vào dấu `?` và thực thi SQL.
-- Duyệt `ResultSet`; với mỗi hàng gọi `RowMapper` để tạo `OrderView`.
-- Đóng statement/result set và giải phóng connection theo đúng ngữ cảnh.
-- Chuyển `SQLException` thành ngoại lệ truy cập dữ liệu của Spring.
+- Acquiring and releasing the `Connection` through Spring's JDBC/transaction infrastructure.
+- Creating the `PreparedStatement`, binding `tenantId` to the `?` placeholder, and executing the SQL.
+- Iterating through the `ResultSet`; invoking the `RowMapper` for each row to create an `OrderView`.
+- Closing the statement/result set and releasing the connection according to the context.
+- Translating `SQLException` into Spring's data access exception hierarchy.
 
-**Điều không thay đổi** là câu SQL và bản chất thực thi: database vẫn chạy `SELECT`, driver JDBC vẫn gửi dữ liệu và ứng dụng vẫn quyết định những cột nào cần lấy. `JdbcTemplate` không tự sinh một mô hình bảng/quan hệ kiểu ORM.
+**What does not change** is the SQL statement and the nature of execution: the database still runs `SELECT`, the JDBC driver still transmits the data, and the application still decides which columns to fetch. `JdbcTemplate` does not automatically generate an ORM-style table/relationship model.
 
-## 4. JdbcTemplate hỗ trợ những thao tác JDBC nào?
+## 4. Which JDBC Operations Does JdbcTemplate Support?
 
-`JdbcTemplate` nằm trong `org.springframework.jdbc.core`. Những nhóm phương thức phổ biến:
+`JdbcTemplate` resides in `org.springframework.jdbc.core`. Common method groups include:
 
-| Nhu cầu | API Spring JDBC | JDBC phía dưới |
+| Need | Spring JDBC API | Underlying JDBC |
 |---|---|---|
-| Đọc nhiều hàng | `jdbc.query(sql, mapper, args...)` | `PreparedStatement.executeQuery()` + `ResultSet` |
-| Đọc một giá trị | `jdbc.queryForObject(sql, Long.class, args...)` | SELECT và đọc một kết quả |
-| Thực thi INSERT/UPDATE/DELETE | `jdbc.update(sql, args...)` | `PreparedStatement.executeUpdate()` |
-| DML nhiều bộ tham số | `jdbc.batchUpdate(...)` | `addBatch()` / `executeBatch()` theo khả năng |
-| Lấy khóa tự sinh | `jdbc.update(creator, keyHolder)` | `RETURN_GENERATED_KEYS` / `getGeneratedKeys()` |
-| Tùy biến việc đặt tham số | `PreparedStatementSetter` | `ps.setXxx()` |
-| Tùy biến xử lý kết quả | `RowMapper`, `RowCallbackHandler`, `ResultSetExtractor` | Duyệt và đọc `ResultSet` |
-| Tùy biến công việc JDBC đặc biệt | `ConnectionCallback`, `PreparedStatementCallback` | Sử dụng trực tiếp JDBC trong vòng đời do template quản lý |
+| Read multiple rows | `jdbc.query(sql, mapper, args...)` | `PreparedStatement.executeQuery()` + `ResultSet` |
+| Read a single value | `jdbc.queryForObject(sql, Long.class, args...)` | SELECT and read one result |
+| Execute INSERT/UPDATE/DELETE | `jdbc.update(sql, args...)` | `PreparedStatement.executeUpdate()` |
+| DML with multiple parameter sets | `jdbc.batchUpdate(...)` | `addBatch()` / `executeBatch()` as supported |
+| Retrieve generated keys | `jdbc.update(creator, keyHolder)` | `RETURN_GENERATED_KEYS` / `getGeneratedKeys()` |
+| Customize parameter binding | `PreparedStatementSetter` | `ps.setXxx()` |
+| Customize result processing | `RowMapper`, `RowCallbackHandler`, `ResultSetExtractor` | Iterate and read `ResultSet` |
+| Customize specialized JDBC work | `ConnectionCallback`, `PreparedStatementCallback` | Use JDBC directly within the template-managed lifecycle |
 
-Spring JDBC vẫn sử dụng các kiểu SQL phổ biến như `VARCHAR`, `BIGINT`, `DECIMAL` và `TIMESTAMP`. Với dữ liệu tiền, tiếp tục dùng `BigDecimal` thay vì `double` nếu muốn tránh sai số nhị phân.
+Spring JDBC still uses common SQL types such as `VARCHAR`, `BIGINT`, `DECIMAL`, and `TIMESTAMP`. For monetary data, continue using `BigDecimal` instead of `double` if you want to avoid binary floating-point rounding errors.
 
-### `queryForObject()` có nghĩa là “đúng một kết quả”
+### `queryForObject()` Means “Exactly One Result”
 
 ```java
 Long numberOfOrders = jdbc.queryForObject(
@@ -206,21 +206,21 @@ Long numberOfOrders = jdbc.queryForObject(
 );
 ```
 
-Câu `COUNT(*)` thường trả đúng một hàng. Nếu dùng `queryForObject()` với truy vấn chi tiết không có kết quả, Spring JDBC có thể ném `EmptyResultDataAccessException`; nếu trả quá nhiều hàng, có thể có `IncorrectResultSizeDataAccessException`. Vì thế đừng coi `queryForObject()` là `Optional` tự động.
+A `COUNT(*)` query normally returns a single row. If you use `queryForObject()` with a detail query that returns no rows, Spring JDBC may throw `EmptyResultDataAccessException`; if it returns too many rows, you may get `IncorrectResultSizeDataAccessException`. Therefore, do not treat `queryForObject()` as an automatic `Optional`.
 
-Khi “không tìm thấy” là trạng thái nghiệp vụ bình thường, một lựa chọn rõ ràng là dùng `query(...)` và kiểm tra danh sách, hoặc thiết kế một helper chuyển riêng lỗi “không có hàng” thành `Optional.empty()` mà không nuốt các lỗi DB khác.
+When “not found” is a normal business state, a clear option is to use `query(...)` and inspect the list, or design a helper that translates specifically the “no rows” error into `Optional.empty()` without swallowing other DB errors.
 
-## 5. RowMapper: ranh giới giữa ResultSet và đối tượng Java
+## 5. RowMapper: The Boundary Between ResultSet and Java Objects
 
-`RowMapper<T>` chuyển **một hàng** thành **một đối tượng**. Với ứng dụng JDBC, đây là nơi thích hợp để:
+`RowMapper<T>` converts **one row** into **one object**. For a JDBC application, this is the right place to:
 
-- Đọc tên cột và kiểu `ResultSet` đúng cách.
-- Chuyển `DECIMAL` thành `BigDecimal`, `DATE/TIMESTAMP` sang kiểu thời gian Java phù hợp.
-- Kiểm tra `NULL` khi getter trả kiểu nguyên thủy, hoặc dùng kiểu tham chiếu.
-- Chuyển chuỗi SQL sang enum/record/domain value object.
-- Tách phụ thuộc tên cột khỏi phần lớn mã nghiệp vụ.
+- Read column names and `ResultSet` types properly.
+- Convert `DECIMAL` to `BigDecimal` and `DATE/TIMESTAMP` to an appropriate Java temporal type.
+- Check for `NULL` when getters return primitive types, or use reference types.
+- Convert SQL strings into enums, records, or domain value objects.
+- Decouple column name dependencies from most of the business logic.
 
-Ví dụ tạo mapper dùng lại:
+Example of creating a reusable mapper:
 
 ```java
 import java.sql.ResultSet;
@@ -242,18 +242,18 @@ public final class OrderViewMapper implements RowMapper<OrderView> {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<OrderView> orders =
         jdbc.query(sql, new OrderViewMapper(), tenantId);
 ```
 
-`RowMapper` **không cần tự gọi `rs.next()`**. `JdbcTemplate` chịu trách nhiệm duyệt con trỏ và gọi mapper cho từng hàng. Không đóng `ResultSet` hoặc `Connection` trong `mapRow()`.
+`RowMapper` **does not need to call `rs.next()` itself**. `JdbcTemplate` is responsible for advancing the cursor and invoking the mapper for each row. Do not close `ResultSet` or `Connection` inside `mapRow()`.
 
-### Khi nào không dùng RowMapper?
+### When Should You Not Use RowMapper?
 
-Nếu cần xử lý toàn bộ kết quả như một cấu trúc duy nhất, Spring có `ResultSetExtractor<T>`. Nếu chỉ cần xử lý từng hàng và **không lưu cả danh sách**, có thể dùng `RowCallbackHandler`.
+If you need to process the entire result set as a single structure, Spring provides `ResultSetExtractor<T>`. If you only need to process each row and **not store the whole list**, you can use `RowCallbackHandler`.
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -266,13 +266,13 @@ jdbc.query(
 );
 ```
 
-Đoạn này sử dụng overload `RowCallbackHandler`: template tự duyệt các hàng, callback xử lý hàng hiện tại. Nó không đảm bảo driver stream từng hàng với bộ nhớ cố định; với dữ liệu rất lớn cần đánh giá fetch size, cursor và cách buffer của driver. Nếu bài toán là tính số hàng, câu `SELECT COUNT(*)` thường đơn giản hơn ví dụ cộng bộ đếm, nhưng đoạn code giúp minh họa vai trò callback.
+This snippet uses the `RowCallbackHandler` overload: the template iterates over the rows, and the callback processes the current row. It does not guarantee that the driver streams row by row in constant memory; for very large datasets, you need to evaluate fetch size, cursors, and driver buffering behavior. If the task is simply counting rows, a `SELECT COUNT(*)` query is usually simpler than incrementing a counter, though this code illustrates the callback's role.
 
-Không dùng `BeanPropertyRowMapper` mặc định cho mọi trường hợp rồi bỏ qua vấn đề ánh xạ tên cột, kiểu dữ liệu và bất biến domain. Với bản ghi quan trọng, mapper rõ ràng thường dễ kiểm thử hơn.
+Do not blindly default to `BeanPropertyRowMapper` for every case and overlook column-name mapping, data types, and domain invariants. For critical records, an explicit mapper is usually easier to test.
 
-## 6. NamedParameterJdbcTemplate: đặt tên tham số thay vì nhớ vị trí
+## 6. NamedParameterJdbcTemplate: Naming Parameters Instead of Memorizing Positions
 
-Trong JDBC thuần, thứ tự bind bắt đầu từ 1:
+In plain JDBC, bind indices start at 1:
 
 ```java
 ps.setString(1, "CONFIRMED");
@@ -281,7 +281,7 @@ ps.setLong(3, tenantId);
 ps.setLong(4, expectedVersion);
 ```
 
-Khi SQL có nhiều `?`, việc đảo vị trí tham số dễ gây sai. `NamedParameterJdbcTemplate` cho phép viết:
+When SQL has many `?` placeholders, reordering parameters easily causes bugs. `NamedParameterJdbcTemplate` lets you write:
 
 ```sql
 UPDATE purchase_orders
@@ -292,7 +292,7 @@ WHERE id = :id
   AND version = :expectedVersion;
 ```
 
-Ví dụ Java:
+Java example:
 
 ```java
 import javax.sql.DataSource;
@@ -335,13 +335,13 @@ public final class OrderCommandRepository {
 }
 ```
 
-`NamedParameterJdbcTemplate` chuyển cú pháp `:newStatus`, `:tenantId`… thành các placeholder `?` và bộ giá trị tương ứng trước khi dùng JDBC bên dưới. Nó **không** biến `:tableName` thành một tham số tên bảng hợp lệ và không bảo vệ việc nối thẳng tên cột/`ORDER BY` tùy ý từ client.
+`NamedParameterJdbcTemplate` translates `:newStatus`, `:tenantId`, and similar syntax into `?` placeholders and the corresponding value list before using JDBC underneath. It does **not** turn `:tableName` into a valid table-name parameter and does not protect against concatenating arbitrary column names or `ORDER BY` clauses from a client.
 
-**Ví dụ an toàn:** trạng thái mới và ID được truyền dưới dạng giá trị bind; `tenantId` phải đến từ ngữ cảnh phân quyền đáng tin, không phải cứ có tham số hóa là được quyền sửa hàng.
+**Security note:** the new status and ID are passed as bound values; `tenantId` must come from a trusted authorization context—parameterization alone does not grant permission to modify rows.
 
-### Danh sách giá trị trong IN
+### Lists of Values in IN
 
-`NamedParameterJdbcTemplate` có thể mở rộng tham số collection cho biểu thức `IN (:ids)`:
+`NamedParameterJdbcTemplate` can expand a collection parameter for an `IN (:ids)` expression:
 
 ```java
 String sql = """
@@ -360,11 +360,11 @@ List<OrderView> result =
         namedJdbc.query(sql, params, new OrderViewMapper());
 ```
 
-Phải xử lý **danh sách rỗng** trước khi tạo SQL, vì `IN ()` có thể không hợp lệ. Danh sách rất lớn còn bị giới hạn bởi số tham số/bộ nhớ của driver và DB; chia đợt hoặc dùng cấu trúc tạm khi phù hợp.
+You must handle **empty lists** before building the SQL, because `IN ()` can be invalid. Very large lists are also constrained by driver and DB parameter/memory limits; split into batches or use a temporary structure when appropriate.
 
-### JdbcClient: facade có cú pháp fluent trong Spring Framework mới
+### JdbcClient: A Fluent-API Facade in Newer Spring Framework Versions
 
-Từ **Spring Framework 6.1**, `JdbcClient` là một lựa chọn viết code theo chuỗi phương thức (fluent API) ở phía trên các khả năng `JdbcTemplate` và `NamedParameterJdbcTemplate`. Nó không phải driver mới, không thay đổi cách database thực thi SQL.
+Starting in **Spring Framework 6.1**, `JdbcClient` offers a fluent-API option layered over the capabilities of `JdbcTemplate` and `NamedParameterJdbcTemplate`. It is not a new driver and does not change how the database executes SQL.
 
 ```java
 import java.util.List;
@@ -384,34 +384,34 @@ List<OrderView> rows = client.sql("""
         .list();
 ```
 
-Đoạn này giả định `dataSource` và `tenantId` đã được khai báo. Cú pháp `JdbcClient` phụ thuộc phiên bản Spring; với dự án dùng Spring Framework cũ hơn, tiếp tục sử dụng `JdbcTemplate`/`NamedParameterJdbcTemplate`. Dù chọn API nào, ứng dụng vẫn chịu trách nhiệm viết SQL, xác thực tenant, xử lý transaction và lựa chọn mapper phù hợp.
+This snippet assumes `dataSource` and `tenantId` are already declared. `JdbcClient` syntax depends on the Spring version; in projects using older Spring Framework versions, continue using `JdbcTemplate`/`NamedParameterJdbcTemplate`. Regardless of which API you choose, the application remains responsible for writing SQL, validating tenant authorization, managing transactions, and choosing appropriate mappers.
 
-## 7. Connection và DataSource: Spring quản lý tài nguyên như thế nào?
+## 7. Connection and DataSource: How Does Spring Manage Resources?
 
-JDBC thuần thường viết:
+Plain JDBC typically looks like this:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(sql)) {
-    // Gán tham số, executeQuery(), ResultSet...
+    // Bind parameters, executeQuery(), ResultSet...
 }
 ```
 
-Spring JDBC dùng `DataSourceUtils` và hạ tầng transaction để lấy connection đúng ngữ cảnh. Nếu một transaction Spring đã bind connection vào thread hiện tại, `JdbcTemplate` sẽ tham gia transaction đó thay vì tùy ý mở một transaction không liên quan.
+Spring JDBC uses `DataSourceUtils` and the transaction infrastructure to acquire a connection appropriate to the context. If a Spring transaction has already bound a connection to the current thread, `JdbcTemplate` participates in that transaction rather than arbitrarily opening an unrelated one.
 
-Điều này giải quyết tình huống: tầng service gọi hai repository trong một transaction và muốn cả hai lệnh dùng **cùng tài nguyên giao dịch**.
+This solves the scenario where the service layer calls two repositories within one transaction and needs both commands to share **the same transactional resource**.
 
-### Quy tắc trong repository dùng JdbcTemplate
+### Rules in Repositories Using JdbcTemplate
 
-- Thông thường chỉ inject `JdbcTemplate` hoặc `NamedParameterJdbcTemplate` rồi gọi `query()`/`update()`.
-- Không gọi thủ công `Connection.commit()`, `rollback()` hoặc `setAutoCommit(false)` trong mỗi phương thức template.
-- Không giữ `Connection`/`ResultSet` sau khi callback của template đã kết thúc.
-- Không cất `PreparedStatement` hay `ResultSet` vào field của singleton service/repository.
-- Một `JdbcTemplate` đã cấu hình có thể được dùng lại giữa nhiều request; **không** gán các giá trị SQL vào field mutable của template như trạng thái riêng của từng request.
+- Typically, simply inject `JdbcTemplate` or `NamedParameterJdbcTemplate` and call `query()`/`update()`.
+- Do not manually call `Connection.commit()`, `rollback()`, or `setAutoCommit(false)` inside each template method.
+- Do not retain `Connection`/`ResultSet` after the template callback finishes.
+- Do not store `PreparedStatement` or `ResultSet` in fields of a singleton service/repository.
+- A configured `JdbcTemplate` can be reused across multiple requests; **do not** assign SQL parameter values to mutable fields on the template as per-request state.
 
-### Nếu cần dùng API JDBC trực tiếp bên trong Spring transaction
+### If You Need Direct JDBC APIs Inside a Spring Transaction
 
-Thay vì mượn connection thô mà không nhận biết transaction, có thể dùng `DataSourceUtils`:
+Instead of checking out a raw connection unaware of transactions, you can use `DataSourceUtils`:
 
 ```java
 import java.sql.Connection;
@@ -437,15 +437,15 @@ public static int updateWithJDBC(
 }
 ```
 
-Đây là **phương thức minh họa**. `DataSourceUtils.releaseConnection()` biết connection có đang được Spring quản lý trong transaction hay không; nó không tự đóng connection đã được bind cho transaction hiện tại. Không bọc connection nhận từ `DataSourceUtils` trong `try (Connection ...)` rồi vô tình đóng connection do transaction manager sở hữu.
+This is an **illustrative method**. `DataSourceUtils.releaseConnection()` knows whether the connection is currently managed by Spring in a transaction; it does not close a connection already bound to the active transaction. Do not wrap a connection obtained from `DataSourceUtils` in `try (Connection ...)` and accidentally close the connection owned by the transaction manager.
 
-Trong dự án sử dụng transaction manager, nên nhất quán về `DataSource`: JdbcTemplate, phần JDBC trực tiếp và transaction manager phải trỏ tới **cùng nguồn kết nối phù hợp**. Nếu dùng hai database độc lập, `@Transactional` với một `DataSourceTransactionManager` thông thường **không** tạo transaction nguyên tử xuyên cả hai database.
+In a project using a transaction manager, stay consistent about the `DataSource`: `JdbcTemplate`, direct JDBC code, and the transaction manager must all point to **the same appropriate connection source**. If two independent databases are used, `@Transactional` with a regular `DataSourceTransactionManager` does **not** create an atomic transaction spanning both databases.
 
-## 8. Chuyển đổi SQLException thành DataAccessException
+## 8. Translating SQLException to DataAccessException
 
-Với JDBC thuần, các phương thức thường khai báo `throws SQLException`. Code tầng gọi phải phân tích `SQLState`, mã vendor hoặc loại `SQLException`.
+With plain JDBC, methods typically declare `throws SQLException`. Calling code must inspect `SQLState`, vendor codes, or `SQLException` subtypes.
 
-`JdbcTemplate` thường bắt `SQLException` và chuyển thành **`DataAccessException`**, họ ngoại lệ *unchecked* của Spring:
+`JdbcTemplate` generally catches `SQLException` and translates it into **`DataAccessException`**, Spring's *unchecked* exception hierarchy:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -454,31 +454,31 @@ import org.springframework.dao.DuplicateKeyException;
 try {
     repository.insertNewOrder(orderDraft);
 } catch (DuplicateKeyException duplicate) {
-    // Một ràng buộc unique/primary key có thể bị vi phạm.
-    // Tùy DB và translator mà phân loại cụ thể có thể khác.
+    // A unique/primary key constraint may have been violated.
+    // Specific classification can vary by DB and translator.
 } catch (DataAccessException databaseFailure) {
-    // Lỗi truy cập dữ liệu khác: giữ ngữ cảnh và phản hồi phù hợp.
+    // Other data access error: preserve context and respond appropriately.
 }
 ```
 
-Đây là ví dụ **luồng xử lý**, giả định `repository.insertNewOrder(orderDraft)` và `orderDraft` do ứng dụng định nghĩa. Các lớp con có thể gồm `DuplicateKeyException`, `DataIntegrityViolationException`, `DataAccessResourceFailureException`, `CannotAcquireLockException`, `QueryTimeoutException` và các loại khác tùy khả năng phân loại.
+This is an **error-handling flow example**, assuming `repository.insertNewOrder(orderDraft)` and `orderDraft` are defined by the application. Subclasses can include `DuplicateKeyException`, `DataIntegrityViolationException`, `DataAccessResourceFailureException`, `CannotAcquireLockException`, `QueryTimeoutException`, and others depending on translation capabilities.
 
-**Lưu ý về tính di động:**
+**Portability notes:**
 
-- Cùng lỗi ràng buộc ở các DB có thể trả SQLState/vendor code khác nhau.
-- `SQLExceptionTranslator` ánh xạ sang họ ngoại lệ Spring; không bảo đảm cùng một subclass chính xác trên mọi driver.
-- Một số lỗi nằm ngoài `SQLException`, ví dụ bug lập trình Java, vẫn là lỗi khác và không được “dịch” thành lỗi DB.
-- `DataAccessException` là unchecked, nhưng không có nghĩa có thể bỏ qua xử lý transaction, log hoặc retry.
+- The same constraint violation across different DBs may return different SQLState/vendor codes.
+- `SQLExceptionTranslator` maps to Spring's exception hierarchy; it does not guarantee the exact same subclass across every driver.
+- Errors outside `SQLException`, such as Java programming bugs, remain separate errors and are not “translated” into DB errors.
+- `DataAccessException` is unchecked, but that does not mean you can skip transaction handling, logging, or retry logic.
 
-Không ghi `exception.getMessage()`, SQL đã nội suy giá trị hoặc toàn bộ tham số nhạy cảm vào log chia sẻ khi có khả năng rò rỉ dữ liệu. Có thể ghi mã thao tác cố định, nhóm lỗi, SQLState/vendor code được kiểm soát và correlation ID do ứng dụng cấp.
+Do not write `exception.getMessage()`, interpolated SQL, or sensitive parameter values into shared logs when data leakage is possible. You can log a fixed operation code, error category, controlled SQLState/vendor code, and an application-assigned correlation ID.
 
-### Spring exception không đồng nghĩa rollback đã hoàn tất
+### A Spring Exception Does Not Guarantee Rollback Has Completed
 
-`DataAccessException` cho biết truy cập dữ liệu thất bại theo hợp đồng API. Nó **không** tự chứng minh transaction đã được rollback hoặc commit. Tầng transaction phải quản lý ranh giới; nếu lỗi kết nối xảy ra trong `commit()`, trạng thái thực tế có thể chưa rõ và cần đối soát.
+`DataAccessException` indicates that data access failed according to the API contract. It does **not** by itself prove that the transaction has been rolled back or committed. The transaction layer must manage boundaries; if a connection error occurs during `commit()`, the actual state may be indeterminate and require reconciliation.
 
-## 9. Spring transaction phối hợp các lời gọi JdbcTemplate
+## 9. Spring Transactions Coordinate JdbcTemplate Calls
 
-Trong một ứng dụng Spring, bạn có thể dùng `@Transactional` ở tầng service để gom nhiều lời gọi repository vào một đơn vị transaction.
+In a Spring application, you can place `@Transactional` at the service layer to group multiple repository calls into a single transactional unit.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -506,51 +506,51 @@ public final class OrderWorkflowService {
                     "Order not found or version conflict");
         }
 
-        // Thành phần audit cũng dùng JdbcTemplate cùng DataSource.
+        // The audit component also uses JdbcTemplate with the same DataSource.
         audit.recordConfirmation(orderId, tenantId);
     }
 }
 ```
 
-`AuditJdbcRepository` là repository ứng dụng giả định, cung cấp `recordConfirmation(...)`. Nếu hai repository sử dụng đúng `DataSource` được transaction manager quản lý, `@Transactional` có thể khiến lệnh cập nhật đơn và lệnh thêm audit cùng commit hoặc rollback.
+`AuditJdbcRepository` is a hypothetical application repository providing `recordConfirmation(...)`. If both repositories use the exact `DataSource` managed by the transaction manager, `@Transactional` ensures that the order update and the audit insert commit or roll back together.
 
-**Điều Spring hỗ trợ:** lấy đúng connection đang tham gia transaction, điều phối `setAutoCommit(false)`/`commit()`/`rollback()` ở ranh giới giao dịch khi cần, và giải phóng connection khi transaction kết thúc.
+**What Spring handles:** acquiring the connection participating in the transaction, coordinating `setAutoCommit(false)`/`commit()`/`rollback()` at transaction boundaries as needed, and releasing the connection when the transaction finishes.
 
-**Điều developer vẫn chịu trách nhiệm:** SQL bảo vệ điều kiện nghiệp vụ, xử lý `executeUpdate() == 0`, định nghĩa rollback policy, tránh side effect ngoài DB bị thực hiện trước commit, và xác định mức isolation/locking khi có cập nhật đồng thời.
+**What the developer remains responsible for:** SQL enforcing business preconditions, handling `executeUpdate() == 0`, defining rollback policies, avoiding external side effects executed before commit, and determining isolation/locking levels under concurrent updates.
 
-### Transaction manager nào?
+### Which Transaction Manager?
 
-Đối với JDBC local transaction với một `DataSource`, Spring có `DataSourceTransactionManager`; `JdbcTransactionManager` là biến thể tích hợp chuyển đổi ngoại lệ JDBC ở các thao tác commit/rollback.
+For local JDBC transactions with a single `DataSource`, Spring provides `DataSourceTransactionManager`; `JdbcTransactionManager` is a variant that integrates JDBC exception translation during commit/rollback operations.
 
-Khi dùng Spring Boot với một `DataSource` và các dependency phù hợp, transaction manager có thể được cấu hình tự động. Nếu ứng dụng có nhiều datasource/transaction manager, phải chỉ định rõ bean nào quản lý phương thức; không giả định mọi `@Transactional` đều thuộc đúng DB mà repository sử dụng.
+When using Spring Boot with one `DataSource` and appropriate dependencies, a transaction manager may be auto-configured. If the application has multiple datasources or transaction managers, you must explicitly specify which bean manages a method; do not assume every `@Transactional` automatically targets the exact DB used by a repository.
 
-### Các điểm dễ nhầm với @Transactional
+### Common Pitfalls with @Transactional
 
-| Tình huống | Điều cần nhớ |
+| Situation | Key takeaway |
 |---|---|
-| Phương thức public gọi từ bên ngoài qua Spring proxy | Đây là trường hợp phổ biến để interceptor transaction hoạt động. |
-| Một phương thức trong cùng object gọi `this.otherTransactionalMethod()` | Trong mô hình proxy mặc định, self-invocation thường **không** đi qua interceptor. |
-| Runtime exception phát ra khỏi phương thức | Mặc định thường kích hoạt rollback. |
-| Checked exception được ném ra | Mặc định không phải lúc nào cũng rollback; cấu hình `rollbackFor` khi cần. |
-| Exception bị bắt và nuốt trong service | Transaction có thể tiếp tục/commit nếu không đánh dấu rollback hoặc ném lại. |
-| `@Transactional(readOnly = true)` | Là hint/thiết lập tùy transaction manager/DB, không là lớp phân quyền cấm ghi tuyệt đối. |
-| Thao tác HTTP/email/object storage ở trong transaction | JDBC transaction không rollback được tác dụng ở hệ thống ngoài. |
-| Dùng thread mới hoặc `CompletableFuture` không có tích hợp ngữ cảnh phù hợp | Thread khác thường không tự kế thừa transaction đồng bộ với thread hiện tại. |
+| Public method called externally via Spring proxy | This is the standard case where the transaction interceptor runs. |
+| A method in the same object calls `this.otherTransactionalMethod()` | In the default proxy model, self-invocation generally does **not** pass through the interceptor. |
+| Runtime exception thrown out of the method | Triggers rollback by default. |
+| Checked exception thrown | Does not always roll back by default; configure `rollbackFor` when needed. |
+| Exception caught and swallowed in the service | The transaction may continue/commit if not marked rollback-only or rethrown. |
+| `@Transactional(readOnly = true)` | Acts as a hint/setting depending on transaction manager/DB, not an absolute write-blocking authorization layer. |
+| HTTP/email/object storage operations inside a transaction | A JDBC transaction cannot roll back side effects in external systems. |
+| Spawning a new thread or `CompletableFuture` without context propagation | Other threads do not automatically inherit the current thread's synchronous transaction. |
 
-Ví dụ một chính sách rollback rõ:
+Example of an explicit rollback policy:
 
 ```java
 @Transactional(rollbackFor = BusinessCheckedException.class)
 public void importOrders() throws BusinessCheckedException {
-    // Các JDBC update cùng một DataSource và transaction hiện tại.
+    // JDBC updates sharing the same DataSource and current transaction.
 }
 ```
 
-`BusinessCheckedException` là checked exception do ứng dụng định nghĩa. Nếu không cấu hình, Spring theo chính sách mặc định thường rollback khi `RuntimeException`/`Error` thoát khỏi phương thức, không mặc định rollback mọi checked exception.
+`BusinessCheckedException` is an application-defined checked exception. Unless configured otherwise, Spring's default policy typically rolls back when `RuntimeException`/`Error` exits the method, not automatically for every checked exception.
 
-## 10. Batch và generated keys: Spring giảm mã, JDBC vẫn thực thi
+## 10. Batching and Generated Keys: Spring Reduces Code, JDBC Still Executes
 
-### 10.1. Batch update nhiều bộ tham số
+### 10.1. Batch Updates Across Multiple Parameter Sets
 
 ```java
 import java.math.BigDecimal;
@@ -583,18 +583,18 @@ public static int[] applyPrices(
 }
 ```
 
-`JdbcTemplate.batchUpdate()` sử dụng khả năng batch của JDBC khi driver hỗ trợ. Tùy API/driver và cấu hình, Spring có thể sử dụng đường xử lý khác nếu batch không được hỗ trợ. Giá trị update count cần được diễn giải theo hợp đồng:
+`JdbcTemplate.batchUpdate()` leverages JDBC batch capabilities when the driver supports them. Depending on the API/driver and configuration, Spring may fall back to another execution path if batching is unsupported. Update count values must be interpreted according to contract:
 
-- `1`: driver báo một hàng được cập nhật.
-- `0`: không có hàng nào thỏa điều kiện.
-- `Statement.SUCCESS_NO_INFO` (`-2`): thành công nhưng không có số dòng chính xác.
-- `Statement.EXECUTE_FAILED` (`-3`): báo phần tử thất bại ở những driver tiếp tục batch sau lỗi.
+- `1`: the driver reports one row updated.
+- `0`: no rows matched the condition.
+- `Statement.SUCCESS_NO_INFO` (`-2`): succeeded, but exact row count is unavailable.
+- `Statement.EXECUTE_FAILED` (`-3`): indicates a failed element for drivers that continue batch execution after errors.
 
-Nếu nghiệp vụ bắt buộc **mỗi ID cập nhật đúng một hàng**, `SUCCESS_NO_INFO` không đủ để xác nhận điều đó. Batch cũng không tự tạo transaction: nếu tất cả thay đổi phải nguyên tử, hãy dùng `@Transactional` hoặc transaction manager phù hợp.
+If business rules require **every ID to update exactly one row**, `SUCCESS_NO_INFO` is insufficient to confirm that. Batching also does not create a transaction automatically: if all changes must be atomic, use `@Transactional` or an appropriate transaction manager.
 
-### 10.2. Lấy khóa tự sinh
+### 10.2. Retrieving Auto-Generated Keys
 
-JDBC thuần dùng `Statement.RETURN_GENERATED_KEYS` và `PreparedStatement.getGeneratedKeys()`. Spring JDBC có `GeneratedKeyHolder` để nhận kết quả đó:
+Plain JDBC uses `Statement.RETURN_GENERATED_KEYS` and `PreparedStatement.getGeneratedKeys()`. Spring JDBC provides `GeneratedKeyHolder` to receive those results:
 
 ```java
 import java.sql.PreparedStatement;
@@ -628,13 +628,13 @@ public static long insertProduct(
 }
 ```
 
-Ví dụ này **giả định** bảng `products` có cột `id` do DB sinh, driver hỗ trợ lấy khóa và khóa phù hợp `long`. Hình dạng của `getGeneratedKeys()` và hỗ trợ khai báo cột khóa phụ thuộc driver. Có DB hỗ trợ `INSERT ... RETURNING` hoặc cơ chế khác phù hợp hơn. `KeyHolder` giảm mã thao tác trên `ResultSet`, không tạo ra khả năng lấy khóa mới nếu driver/DB không cung cấp.
+This example **assumes** the `products` table has a DB-generated `id` column, the driver supports key retrieval, and the key fits in a `long`. The shape of `getGeneratedKeys()` and support for specifying key column names depend on the driver. Some databases support `INSERT ... RETURNING` or another mechanism that is more suitable. `KeyHolder` reduces boilerplate over `ResultSet`, rather than creating key-retrieval capabilities if the driver/DB does not provide them.
 
-Nếu key không trả về trong chế độ auto-commit, `INSERT` có thể đã được commit dù phương thức ném lỗi. Với nghiệp vụ phải nhận được khóa mới coi là thành công, cần ranh giới transaction rõ và rollback khi thiếu khóa, thay vì tin rằng ném exception tự xóa hàng đã chèn.
+If no key is returned while in auto-commit mode, the `INSERT` may already have been committed even though the method throws an error. For operations that must receive a key to be considered successful, use explicit transaction boundaries and roll back when the key is missing, rather than assuming throwing an exception automatically deletes the inserted row.
 
-## 11. Cấu hình DataSource và JdbcTemplate trong ứng dụng Spring
+## 11. Configuring DataSource and JdbcTemplate in a Spring Application
 
-Một cấu hình Java không dùng Spring Boot có thể khai báo `JdbcTemplate` dựa trên `DataSource` được cấp sẵn:
+A Java configuration without Spring Boot can declare `JdbcTemplate` based on a provided `DataSource`:
 
 ```java
 import javax.sql.DataSource;
@@ -658,13 +658,13 @@ public class JdbcConfiguration {
 }
 ```
 
-`DataSource` có thể được cấu hình thông qua connection pool, nhưng không cần tạo connection mới cho từng bean: một bean template dùng lại nguồn kết nối để thực thi nhiều truy vấn.
+`DataSource` may be backed by a connection pool, and there is no need to create a new connection per bean: a template bean reuses the connection source to execute multiple queries.
 
-### Với Spring Boot
+### With Spring Boot
 
-Trong một dự án Spring Boot có dependency `spring-boot-starter-jdbc` và driver database thích hợp, Boot thường tự cấu hình `DataSource` và `JdbcTemplate` khi các điều kiện auto-configuration được đáp ứng.
+In a Spring Boot project with the `spring-boot-starter-jdbc` dependency and an appropriate database driver, Boot usually auto-configures `DataSource` and `JdbcTemplate` when auto-configuration conditions are met.
 
-Ví dụ cấu hình minh họa (giá trị phải lấy từ secret store hoặc cơ chế cấu hình an toàn, không hardcode):
+Illustrative configuration example (values should come from a secret store or secure configuration mechanism, never hardcoded):
 
 ```yaml
 spring:
@@ -677,48 +677,48 @@ spring:
       query-timeout: 10s
 ```
 
-Cấu hình cụ thể còn phụ thuộc phiên bản Spring Boot, connection pool và JDBC driver. Nếu yêu cầu TLS, cần đặt thuộc tính xác minh server (ví dụ chế độ xác minh hostname của driver) trong cấu hình nguồn kết nối; chỉ dùng `spring.datasource.url` với endpoint là chưa đủ chứng minh kết nối được bảo vệ đầy đủ.
+Exact configuration depends on the Spring Boot version, connection pool, and JDBC driver. If TLS is required, set server verification properties (such as the driver's hostname verification mode) in the connection source configuration; merely providing an endpoint in `spring.datasource.url` is not enough to prove the connection is fully secured.
 
-**Không nên đặt mật khẩu thật trong tài liệu cấu hình commit vào repository.** Hệ thống triển khai cần cung cấp secret và không ghi raw connection properties ra log.
+**Never place real passwords in configuration files committed to a repository.** The deployment system should supply secrets and avoid writing raw connection properties to logs.
 
-### Không mở rộng Spring quá mức khi không cần
+### Do Not Over-Engineer Spring When Unnecessary
 
-Một thư viện Java nhỏ chạy vài truy vấn độc lập có thể chỉ cần `DataSource` và JDBC thuần. Spring JDBC phát huy lợi ích khi ứng dụng đã có Spring container, nhiều repository, transaction cần phối hợp và muốn giảm lặp mã, chứ không phải mọi chương trình JDBC đều phải sử dụng Spring.
+A small Java library running a few standalone queries may only need a `DataSource` and plain JDBC. Spring JDBC pays off when the application already has a Spring container, multiple repositories, coordinated transactions, and a need to reduce boilerplate—not every JDBC program needs Spring.
 
-## 12. Spring JDBC không phải ORM
+## 12. Spring JDBC Is Not an ORM
 
-Đây là khác biệt dễ gây hiểu sai:
+This is a distinction that is easily misunderstood:
 
-| Công cụ | Bạn thường viết SQL? | Chuyển kết quả | Theo dõi thay đổi entity tự động? |
+| Tool | Do you usually write SQL? | Result conversion | Automatic entity change tracking? |
 |---|---|---|---|
-| JDBC thuần | Có | Tự duyệt `ResultSet` | Không |
-| Spring JDBC (`JdbcTemplate`) | Có | `RowMapper` / callback | Không |
-| Spring Data JDBC | Có thể ít hơn cho thao tác repository cơ bản; vẫn cho phép SQL tùy chỉnh | Mapping theo quy ước aggregate | Không có persistence context/dirty checking kiểu JPA |
-| JPA/Hibernate | Có thể dùng JPQL/Criteria hoặc SQL; ORM sinh nhiều SQL | ORM ánh xạ entity/quan hệ | Có persistence context và dirty checking theo mô hình JPA |
+| Plain JDBC | Yes | Manual `ResultSet` iteration | No |
+| Spring JDBC (`JdbcTemplate`) | Yes | `RowMapper` / callbacks | No |
+| Spring Data JDBC | Potentially less for basic repository ops; custom SQL still allowed | Aggregate-based mapping by convention | No JPA-style persistence context / dirty checking |
+| JPA/Hibernate | Can use JPQL/Criteria or SQL; ORM generates much of the SQL | ORM maps entities/relationships | Has persistence context and dirty checking per JPA model |
 
-Spring JDBC thích hợp khi:
+Spring JDBC is well suited when:
 
-- SQL là một phần quan trọng cần kiểm soát trực tiếp (lọc, join, CTE, thủ tục lưu trữ, tối ưu truy vấn).
-- Mô hình dữ liệu không cần một persistence context để theo dõi entity.
-- Nhóm phát triển hiểu SQL/JDBC và muốn giảm boilerplate mà không thêm quá nhiều quy ước ORM.
-- Cần tích hợp transaction và exception handling vào ứng dụng Spring có sẵn.
+- SQL is a core asset requiring direct control (filtering, joins, CTEs, stored procedures, query tuning).
+- The data model does not need a persistence context to track entity state.
+- The team understands SQL/JDBC and wants less boilerplate without introducing heavy ORM conventions.
+- Transaction and exception handling need to integrate cleanly into an existing Spring application.
 
-JPA/Hibernate có thể phù hợp khi ứng dụng ưu tiên quản lý entity/quan hệ với nhiều thao tác theo vòng đời entity. Spring Data JDBC là một lựa chọn khác dựa trên quan niệm aggregate, không đồng nghĩa với `JdbcTemplate` và cũng không phải JPA.
+JPA/Hibernate may fit better when the application prioritizes entity/relationship management with heavy entity-lifecycle operations. Spring Data JDBC is another option centered on aggregate roots—it is neither identical to `JdbcTemplate` nor equivalent to JPA.
 
-Không có công cụ nào làm mất nhu cầu hiểu **chỉ mục, isolation, locking, transaction, SQL injection và quyền truy cập dữ liệu**.
+No tool eliminates the need to understand **indexes, isolation, locking, transactions, SQL injection, and data access authorization**.
 
-## 13. Hiệu năng: giảm boilerplate chứ không miễn phí chi phí DB
+## 13. Performance: Less Boilerplate Does Not Mean Zero Database Cost
 
-`JdbcTemplate` không tự sửa các vấn đề hiệu năng như:
+`JdbcTemplate` does not automatically fix performance issues such as:
 
-- Câu `SELECT *` kéo dữ liệu lớn dù UI chỉ cần vài cột.
-- Query thiếu chỉ mục, quét bảng lớn hoặc `ORDER BY` tốn tài nguyên.
-- Truy vấn N+1 do service gọi repository lặp qua từng hàng.
-- Không giới hạn kích thước trang, không có query timeout và không có chính sách retry.
-- Transaction giữ connection hoặc khóa quá lâu.
-- Batch quá lớn gây tăng bộ nhớ và độ trễ.
+- `SELECT *` queries pulling large payloads even when the UI only needs a few columns.
+- Queries missing indexes, causing large table scans or expensive `ORDER BY` operations.
+- N+1 queries caused by a service calling a repository repeatedly in a loop over rows.
+- Unbounded page sizes, missing query timeouts, and lack of retry policies.
+- Transactions holding connections or locks for too long.
+- Oversized batches spiking memory usage and latency.
 
-Một số cấu hình cho phép:
+Some allowed configurations:
 
 ```java
 JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -726,28 +726,28 @@ jdbc.setFetchSize(200);
 jdbc.setQueryTimeout(10);
 ```
 
-`setFetchSize()` là **gợi ý** dành cho JDBC driver về việc lấy dữ liệu theo đợt; cách dùng bộ nhớ thực tế có thể phụ thuộc driver, cursor và chế độ transaction. `setQueryTimeout()` theo giây; các timeout mở connection, mượn connection từ pool và network timeout cần được quản lý ở tầng tương ứng.
+`setFetchSize()` is a **hint** to the JDBC driver regarding batching rows per fetch; actual memory usage depends on the driver, cursor behavior, and transaction mode. `setQueryTimeout()` is measured in seconds; timeouts for opening connections, borrowing from a pool, and network timeouts must be managed at their respective layers.
 
-Nếu dùng bean singleton cho nhiều request, việc gọi các setter cấu hình lúc request đang chạy có thể ảnh hưởng request khác. Hãy thiết lập cấu hình template khi khởi tạo ứng dụng hoặc dùng API có callback được quản lý rõ ràng.
+If a singleton bean serves multiple requests, calling configuration setters during live requests can affect other requests. Configure template settings at application startup or use APIs with explicitly scoped callbacks.
 
-Khi xuất hàng triệu hàng, cả `jdbc.query(..., RowMapper)` trả `List` lẫn `List` tạo bằng JDBC thuần đều có thể giữ rất nhiều dữ liệu trong RAM. Cân nhắc phân trang keyset, `RowCallbackHandler`, xử lý luồng phù hợp driver hoặc công cụ xuất dữ liệu chuyên biệt.
+When exporting millions of rows, both `jdbc.query(..., RowMapper)` returning a `List` and a `List` built with plain JDBC can hold huge amounts of data in RAM. Consider keyset pagination, `RowCallbackHandler`, driver-appropriate streaming, or dedicated data-export tooling.
 
-## 14. Kiểm thử Spring JDBC và SQL thật
+## 14. Testing Spring JDBC and Real SQL
 
-Spring JDBC giúp dễ kiểm thử mapping bằng cách tạo `RowMapper` độc lập; nhưng test mock không đủ để chứng minh câu SQL hợp lệ, database thực thi đúng khóa hoặc transaction thực sự rollback.
+Spring JDBC makes testing mapping logic straightforward by isolating `RowMapper`; however, mock tests are insufficient to prove that SQL syntax is valid, the database enforces locks properly, or transactions actually roll back.
 
-### Test đơn vị và test tích hợp
+### Unit Tests and Integration Tests
 
-| Loại test | Thứ nên kiểm tra | Giới hạn |
+| Test Type | What to Verify | Limitations |
 |---|---|---|
-| Unit test cho service | Nhánh nghiệp vụ khi repository trả 0/1, timeout, conflict | Không chứng minh SQL đúng |
-| Unit test cho `RowMapper` | Chuyển đổi cột, `NULL`, enum, `BigDecimal` | Không chứng minh truy vấn chạy được |
-| JDBC integration test | SQL CRUD, ràng buộc, số dòng tác động, generated keys, transaction | Cần DB thật hoặc test DB tương thích |
-| Test timeout/concurrency | Isolation, lock, rollback, cancel, pool | Embedded DB có thể khác DB production |
+| Service unit test | Business branches when repository returns 0/1, timeouts, conflicts | Does not prove SQL correctness |
+| `RowMapper` unit test | Column conversion, `NULL`, enums, `BigDecimal` | Does not prove the query runs |
+| JDBC integration test | SQL CRUD, constraints, affected row counts, generated keys, transactions | Requires a real DB or compatible test DB |
+| Timeout/concurrency test | Isolation, locks, rollbacks, cancellation, pool behavior | Embedded DBs may differ from production DBs |
 
-Với Spring Boot, `@JdbcTest` có thể dùng để tạo một test slice tập trung vào JDBC. Tùy cấu hình, Boot có thể chọn database nhúng; những phép thử phụ thuộc cú pháp và hành vi PostgreSQL/MySQL nên chạy trên đúng DB mục tiêu.
+With Spring Boot, `@JdbcTest` can be used to create a test slice focused on JDBC. Depending on configuration, Boot may pick an embedded database; tests that rely on PostgreSQL/MySQL syntax and behavior should run against the actual target DB.
 
-Ví dụ phác họa với schema và fixture được chuẩn bị cho test. Đoạn import `@JdbcTest` dưới đây phù hợp với cách tổ chức package của **Spring Boot 3.x**; nếu dùng phiên bản khác, kiểm tra module/package tương ứng của Spring Boot Test thay vì sao chép nguyên import.
+Example outline with schema and fixtures prepared for testing. The `@JdbcTest` import below matches **Spring Boot 3.x** package organization; if using another version, verify the corresponding Spring Boot Test module/package rather than copying the import verbatim.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -764,7 +764,7 @@ class OrderJdbcQueryTest {
 
     @Test
     void countOrdersByTenant() {
-        // Giả sử test fixture đã tạo bảng purchase_orders và dữ liệu.
+        // Assume test fixtures created purchase_orders table and data.
         Long count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM purchase_orders WHERE tenant_id = ?",
                 Long.class, 7L);
@@ -774,55 +774,55 @@ class OrderJdbcQueryTest {
 }
 ```
 
-`@JdbcTest` là tính năng của **Spring Boot Test**, không phải một class trong JDBC chuẩn. Nên dùng `@Sql`, migration dành cho test hoặc setup fixture nhất quán để tạo dữ liệu, và dọn test giữa các ca. Với môi trường có nhiều phiên bản Spring Boot, kiểm tra package/autoconfiguration của starter test đang dùng.
+`@JdbcTest` is a **Spring Boot Test** feature, not a standard JDBC class. Use `@Sql`, test migrations, or consistent fixture setup to populate data, and clean up between test cases. In environments spanning multiple Spring Boot versions, verify the packages and auto-configuration of the test starter in use.
 
-**Không coi việc test thành công trên H2 là bằng chứng cú pháp, lock hay generated keys sẽ giống PostgreSQL/MySQL/SQL Server.** Các test quan trọng nên chạy trên loại DB mục tiêu, có thể qua container được cách ly.
+**Do not treat passing tests on H2 as proof that syntax, locking, or generated keys behave identically on PostgreSQL/MySQL/SQL Server.** Critical tests should run against the target database type, such as via isolated containers.
 
-## 15. Những sai lầm phổ biến khi tích hợp Spring với JDBC
+## 15. Common Mistakes When Integrating Spring with JDBC
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ Spring JDBC không dùng JDBC driver | Thiếu driver, lỗi kết nối | Vẫn cấu hình driver và `DataSource` cho DB đích |
-| Nghĩ `JdbcTemplate` tự sinh mọi SQL | Bỏ sót điều kiện nghiệp vụ và tối ưu | Viết SQL rõ ràng, dùng `PreparedStatement` qua template |
-| Nối giá trị người dùng vào SQL thay vì bind | Nguy cơ SQL injection | Dùng `?` hoặc `:namedParameter` |
-| Đưa tên bảng/cột vào named parameter | JDBC không bind được SQL identifier | Dùng whitelist/cấu trúc SQL cố định |
-| Trả `ResultSet` từ callback để đọc sau | Tài nguyên có thể đã bị template đóng | Ánh xạ dữ liệu trước khi callback kết thúc |
-| Đóng connection Spring đang quản lý transaction | Gây lỗi transaction hoặc commit/rollback sai | Dùng template hoặc `DataSourceUtils` đúng cách |
-| Mở transaction trên một `DataSource`, truy vấn trên nguồn khác | Các SQL không thuộc cùng local transaction | Cấu hình cùng nguồn kết nối và đúng transaction manager |
-| Gọi `@Transactional` qua `this.method()` rồi chờ proxy áp dụng | Không có interception theo mô hình proxy mặc định | Đưa transaction boundary vào lời gọi qua bean/proxy |
-| Nuốt ngoại lệ bên trong `@Transactional` | Transaction có thể commit ngoài ý muốn | Ném lại hoặc đánh dấu rollback rõ ràng |
-| Nghĩ mọi `DataAccessException` đều retry được | Có thể thử lại thao tác ghi gây trùng | Phân loại lỗi và đối soát/idempotency |
-| Dùng `queryForObject()` khi 0 hàng là bình thường mà không xử lý | `EmptyResultDataAccessException` | Chọn cách trả `Optional` rõ ràng |
-| Nghĩ `batchUpdate()` mặc định all-or-nothing | Có thể có cập nhật một phần | Dùng transaction và kiểm tra update count |
-| Nghĩ lấy khóa qua `KeyHolder` nghĩa là transaction đã commit | Dữ liệu có thể rollback hoặc commit fail | Xác nhận ranh giới transaction phù hợp |
-| Dùng `@Transactional(readOnly = true)` như lớp phân quyền | Không bảo đảm chặn mọi ghi | Cấp quyền DB tối thiểu và kiểm tra quyền nghiệp vụ |
-| Chỉ viết mock test cho repository | Không phát hiện lỗi SQL/driver | Thêm test tích hợp trên database đích |
+| Thinking Spring JDBC does not use a JDBC driver | Missing driver, connection failure | Still configure the driver and `DataSource` for the target DB |
+| Thinking `JdbcTemplate` auto-generates all SQL | Missing business conditions and optimizations | Write explicit SQL and use `PreparedStatement` via the template |
+| Concatenating user values into SQL instead of binding | SQL injection risk | Use `?` or `:namedParameter` |
+| Putting table/column names into named parameters | JDBC cannot bind SQL identifiers | Use allowlists or fixed SQL structures |
+| Returning `ResultSet` from a callback to read later | Resource may already be closed by the template | Map data before the callback finishes |
+| Closing a connection managed by a Spring transaction | Causes transaction errors or wrong commit/rollback | Use the template or `DataSourceUtils` properly |
+| Starting a transaction on one `DataSource`, querying another | SQL statements do not share the same local transaction | Configure the same connection source and matching transaction manager |
+| Calling `@Transactional` via `this.method()` expecting proxy interception | No interception in the default proxy model | Place the transaction boundary on calls going through a bean/proxy |
+| Swallowing exceptions inside `@Transactional` | Transaction may commit unexpectedly | Rethrow or explicitly mark for rollback |
+| Thinking every `DataAccessException` is retryable | May retry writes and cause duplicates | Classify errors and use reconciliation/idempotency |
+| Using `queryForObject()` when 0 rows is normal without handling it | `EmptyResultDataAccessException` | Choose an explicit `Optional`-returning approach |
+| Thinking `batchUpdate()` is all-or-nothing by default | May leave partial updates | Wrap in a transaction and inspect update counts |
+| Thinking obtaining a key via `KeyHolder` means the transaction committed | Data may still roll back or commit may fail | Verify proper transaction boundaries |
+| Using `@Transactional(readOnly = true)` as an authorization layer | Does not guarantee blocking all writes | Grant least-privilege DB permissions and enforce business authorization |
+| Writing only mock tests for repositories | Misses SQL/driver errors | Add integration tests against the target database |
 
-## 16. Bài thực hành tự kiểm chứng
+## 16. Self-Verification Practice Exercises
 
-**Chuẩn bị:** một ứng dụng Spring có `spring-jdbc`, JDBC driver tương ứng, `DataSource` test và bảng `purchase_orders`. Tạo hai hàng mẫu thuộc tenant 7 và ít nhất một hàng thuộc tenant khác.
+**Setup:** a Spring application with `spring-jdbc`, the corresponding JDBC driver, a test `DataSource`, and the `purchase_orders` table. Insert two sample rows for tenant 7 and at least one row for another tenant.
 
-1. **JDBC thuần và JdbcTemplate:** viết hai repository đọc đơn hàng theo `tenant_id = ?`. So sánh số dòng mã và xác nhận cả hai cho cùng dữ liệu với `BigDecimal`, `version` đúng.
-2. **RowMapper:** tách `OrderViewMapper` thành class riêng. Thêm một cột nullable vào fixture và dùng getter/`wasNull()` hoặc kiểu tham chiếu phù hợp để không mất thông tin `NULL`.
-3. **Named parameters:** viết `UPDATE` với `:newStatus`, `:id`, `:tenantId` và `:expectedVersion`. Kiểm thử `update() == 1` khi version khớp và `0` khi bản ghi đã đổi version.
-4. **Tích hợp transaction:** tạo service gọi hai repository cùng `DataSource` trong `@Transactional`. Cố tình ném `RuntimeException` sau lệnh đầu; xác nhận DB rollback cả hai thay đổi bằng kết nối mới.
-5. **Exception translation:** thử vi phạm unique constraint trong database test; xem loại `DataAccessException` thực tế. Không hardcode mọi driver phải trả một subclass giống nhau.
-6. **Batch:** dùng `batchUpdate()` cập nhật nhiều hàng; kiểm tra update count và thử lỗi ở phần tử giữa batch trong transaction để xác minh rollback.
-7. **Generated keys:** thay `id` bằng kiểu ID sinh tự động phù hợp DB, gọi `GeneratedKeyHolder` rồi đọc lại hàng. Thử thiếu khóa trong transaction để quyết định có rollback không.
-8. **Lỗi phân quyền:** thử tenant khác; xác nhận không đọc hoặc sửa được hàng ngoài phạm vi, dù câu SQL có dùng template.
-9. **Hiệu năng:** so sánh kế hoạch SQL, fetch size, query timeout và thời gian giữ connection giữa các cách. Không kết luận framework luôn làm câu SQL nhanh hơn.
+1. **Plain JDBC and JdbcTemplate:** write two repositories reading orders by `tenant_id = ?`. Compare lines of code and verify both return identical data with accurate `BigDecimal` and `version` values.
+2. **RowMapper:** extract `OrderViewMapper` into its own class. Add a nullable column to the fixture and use an appropriate getter/`wasNull()` or reference type so `NULL` information is not lost.
+3. **Named parameters:** write an `UPDATE` with `:newStatus`, `:id`, `:tenantId`, and `:expectedVersion`. Test that `update() == 1` when the version matches and `0` when the record's version has already changed.
+4. **Transaction integration:** create a service calling two repositories sharing the same `DataSource` inside `@Transactional`. Intentionally throw a `RuntimeException` after the first statement; verify via a fresh connection that the DB rolled back both changes.
+5. **Exception translation:** trigger a unique constraint violation in the test database; inspect the actual `DataAccessException` subclass thrown. Do not hardcode an expectation that every driver returns the exact same subclass.
+6. **Batching:** use `batchUpdate()` to update multiple rows; check update counts and simulate an error mid-batch inside a transaction to verify rollback.
+7. **Generated keys:** switch `id` to an auto-generated ID type supported by the DB, call `GeneratedKeyHolder`, and read the row back. Test missing keys inside a transaction to decide whether to roll back.
+8. **Authorization flaw:** test with a different tenant; verify out-of-scope rows cannot be read or modified even though the SQL uses a template.
+9. **Performance:** compare execution plans, fetch sizes, query timeouts, and connection hold times across approaches. Never assume a framework automatically makes SQL faster.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Spring JDBC nằm ở lớp nào giữa service, `DataSource`, driver và database?
-- `JdbcTemplate` thay bạn quản lý những tài nguyên gì, và SQL còn do ai viết?
-- Tại sao `RowMapper` không nên gọi `ResultSet.next()`?
-- Khi nào `NamedParameterJdbcTemplate` có ích hơn cách bind tham số theo vị trí?
-- `DataAccessException` khác `SQLException` ở đâu; nó có bảo đảm rollback đã hoàn tất không?
-- Vì sao nhiều lời gọi `JdbcTemplate` chỉ cùng transaction khi chúng tham gia đúng transaction manager/`DataSource`?
-- Spring JDBC có tự theo dõi entity thay đổi và flush như ORM/JPA không?
-- Vì sao `@Transactional` không thay thế điều kiện `WHERE version = ?` để phát hiện ghi đè?
+- At which layer does Spring JDBC sit between the service, `DataSource`, driver, and database?
+- Which resources does `JdbcTemplate` manage for you, and who still writes the SQL?
+- Why should `RowMapper` never call `ResultSet.next()`?
+- When is `NamedParameterJdbcTemplate` more helpful than positional parameter binding?
+- How does `DataAccessException` differ from `SQLException`, and does it guarantee that a rollback has completed?
+- Why do multiple `JdbcTemplate` calls share a transaction only when they participate in the right transaction manager/`DataSource`?
+- Does Spring JDBC automatically track entity changes and flush them like an ORM/JPA?
+- Why does `@Transactional` not replace a `WHERE version = ?` condition for detecting lost updates?
 
-### Ghi nhớ
+### Takeaways
 
-**Spring JDBC là lớp hỗ trợ được xây dựng trên API JDBC chuẩn**, không phải giải pháp thay thế SQL hay JDBC driver. `JdbcTemplate` dùng `DataSource` để lấy connection, thực thi `PreparedStatement`, duyệt `ResultSet`, ánh xạ qua `RowMapper`, dọn tài nguyên và chuyển `SQLException` thành `DataAccessException`. `NamedParameterJdbcTemplate` giúp đặt tên tham số; các tiện ích batch/khóa sinh vẫn dựa vào khả năng JDBC/DB. `@Transactional` và transaction manager của Spring có thể phối hợp nhiều repository trong một transaction khi cấu hình đúng. Tuy vậy, ứng dụng vẫn phải hiểu SQL, transaction, isolation, update count, bảo mật, hiệu năng và kiểm thử trên database đích. Chọn Spring JDBC khi cần quyền kiểm soát SQL như JDBC thuần nhưng muốn giảm mã lặp và tích hợp nhất quán vào hệ sinh thái Spring.
+**Spring JDBC is a support layer built on top of the standard JDBC API**, not a replacement for SQL or JDBC drivers. `JdbcTemplate` uses a `DataSource` to acquire connections, execute `PreparedStatement`, iterate `ResultSet`, map rows via `RowMapper`, clean up resources, and translate `SQLException` into `DataAccessException`. `NamedParameterJdbcTemplate` enables named parameters; batch and generated-key utilities still rely on underlying JDBC/DB capabilities. Spring's `@Transactional` and transaction manager can coordinate multiple repositories in a single transaction when configured properly. Even so, applications must still understand SQL, transactions, isolation, update counts, security, performance, and testing against the target database. Choose Spring JDBC when you want the SQL control of plain JDBC while reducing boilerplate and integrating consistently into the Spring ecosystem.

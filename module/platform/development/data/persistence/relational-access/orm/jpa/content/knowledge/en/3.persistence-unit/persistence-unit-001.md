@@ -1,17 +1,17 @@
-# Thiết kế một persistence unit cho một mô hình dữ liệu
+# Designing a Persistence Unit for a Data Model
 
-Một ứng dụng Java dùng JPA cần một nơi xác định **những entity nào thuộc cùng một vùng quản lý**, **provider nào thực thi ánh xạ**, **kết nối dữ liệu được lấy ở đâu** và **transaction được quản lý theo cách nào**. Tập hợp cấu hình logic đó được gọi là **persistence unit** (đơn vị persistence).
+A Java application using JPA needs a place to specify **which entities belong to the same management scope**, **which provider executes the mapping**, **where data connections are obtained from**, and **how transactions are managed**. That logical configuration set is called a **persistence unit**.
 
-Bài này thiết kế một persistence unit hoàn chỉnh cho mô hình đặt hàng đơn giản, từ ranh giới nghiệp vụ, quan hệ giữa các entity và cấu trúc bảng cho đến cấu hình `persistence.xml`, khởi tạo `EntityManagerFactory`, thực hiện transaction và các quyết định khi đưa vào ứng dụng Spring.
+This lesson designs a complete persistence unit for a simple ordering model, from business boundaries, entity relationships, and table structure to `persistence.xml` configuration, `EntityManagerFactory` initialization, transaction execution, and decisions when integrating into a Spring application.
 
-## 1. Persistence unit là gì?
+## 1. What Is a Persistence Unit?
 
-Trong Jakarta Persistence (thường vẫn gọi là JPA), **persistence unit** là một tập các lớp có thể được quản lý theo mô hình persistence và cấu hình liên quan để provider tạo ra một `EntityManagerFactory`. Mỗi persistence unit được nhận diện bằng một tên, ví dụ `shopPU`.
+In Jakarta Persistence (still commonly called JPA), a **persistence unit** is a set of classes that can be managed under the persistence model along with the associated configuration for the provider to create an `EntityManagerFactory`. Each persistence unit is identified by a name, such as `shopPU`.
 
-Có thể hình dung mối liên hệ:
+You can visualize the relationship as follows:
 
 ~~~text
-Một ứng dụng Java
+A Java application
     |
     +-- Persistence unit: shopPU
            |
@@ -21,66 +21,66 @@ Một ứng dụng Java
            +-- Entity: OrderLine
            |
            +-- JPA provider: Hibernate ORM
-           +-- Cấu hình database / DataSource
-           +-- Kiểu transaction: RESOURCE_LOCAL hoặc JTA
+           +-- Database / DataSource configuration
+           +-- Transaction type: RESOURCE_LOCAL or JTA
            |
-           +-- EntityManagerFactory (dùng chung)
+           +-- EntityManagerFactory (shared)
                   |
                   +-- EntityManager #1 -> persistence context #1
                   +-- EntityManager #2 -> persistence context #2
                   +-- ...
 ~~~
 
-Bốn khái niệm dễ nhầm có nhiệm vụ khác nhau:
+Four easily confused concepts have distinct responsibilities:
 
-| Khái niệm | Nhiệm vụ |
+| Concept | Responsibility |
 |---|---|
-| **Persistence unit** | Định nghĩa tập entity được quản lý và cấu hình persistence thống nhất |
-| **EntityManagerFactory** | Được tạo cho một persistence unit; là đối tượng tương đối tốn chi phí khởi tạo, có thể dùng chung giữa nhiều luồng |
-| **EntityManager** | Điểm vào để `find`, `persist`, `remove`, tạo truy vấn; **không dùng chung đồng thời giữa nhiều luồng** |
-| **Persistence context** | Theo dõi tập entity managed, danh tính đối tượng và các thay đổi cần đồng bộ trong phạm vi của nó |
+| **Persistence unit** | Defines the set of managed entities and unified persistence configuration |
+| **EntityManagerFactory** | Created for a persistence unit; relatively expensive to initialize, can be shared across multiple threads |
+| **EntityManager** | Entry point for `find`, `persist`, `remove`, creating queries; **must not be shared concurrently across multiple threads** |
+| **Persistence context** | Tracks the set of managed entities, object identity, and changes that need to be synchronized within its scope |
 
-Persistence unit **không đồng nghĩa với một bảng**: một đơn vị thường quản lý nhiều entity có quan hệ với nhau. Nó cũng **không nhất thiết tương ứng một database vật lý**; cấu hình có thể trỏ đến một schema hoặc nguồn dữ liệu thích hợp. Ngược lại, việc khai báo nhiều persistence unit không tự động tạo transaction thống nhất hoặc quan hệ JPA xuyên qua các đơn vị đó.
+A persistence unit **is not synonymous with a single table**: a unit typically manages multiple related entities. Nor does it **necessarily correspond to a single physical database**; the configuration can point to an appropriate schema or data source. Conversely, declaring multiple persistence units does not automatically create a unified transaction or JPA relationships across those units.
 
-### Kết quả cần đạt khi thiết kế
+### Expected Design Outcomes
 
-Sau khi thiết kế xong, phải trả lời được:
+Once the design is complete, you should be able to answer:
 
-1. Bài toán nghiệp vụ và phạm vi entity nào cùng thuộc một persistence unit?
-2. Các quan hệ một-nhiều, nhiều-một, khóa và ràng buộc được biểu diễn thế nào?
-3. Ai quản lý transaction, JPA provider nào được dùng, kết nối database cấu hình ra sao?
-4. Khi ứng dụng chạy, một thao tác nghiệp vụ tạo ra những entity managed nào, và khi nào dữ liệu được lưu?
-5. Nếu mô hình thay đổi, quản lý migration và phạm vi persistence context như thế nào?
+1. What is the business problem, and which entities belong to the same persistence unit?
+2. How are one-to-many, many-to-one relationships, keys, and constraints represented?
+3. Who manages transactions, which JPA provider is used, and how is the database connection configured?
+4. When the application runs, which managed entities does a business operation create, and when is data persisted?
+5. If the model changes, how are migrations and persistence context scope managed?
 
-## 2. Bài toán mẫu: quản lý đơn đặt hàng
+## 2. Sample Problem: Order Management
 
-Giả sử cần xây dựng một phần của hệ thống bán hàng với các yêu cầu:
+Suppose we need to build part of a sales system with the following requirements:
 
-- Khách hàng có thể đặt nhiều đơn hàng.
-- Mỗi đơn hàng thuộc về đúng một khách hàng.
-- Một đơn hàng có nhiều dòng hàng; mỗi dòng ghi một sản phẩm, số lượng và **đơn giá tại thời điểm đặt hàng**.
-- Một sản phẩm có thể xuất hiện trong nhiều đơn hàng.
-- Giá sản phẩm có thể thay đổi trong danh mục, nhưng tổng tiền của đơn đã đặt phải được tính từ giá được chốt ở các dòng hàng.
-- Trong ví dụ này, khách hàng và sản phẩm đã tồn tại trước khi tạo đơn; chức năng tồn kho, thanh toán và giao hàng nằm ngoài phạm vi.
+- A customer can place multiple orders.
+- Each order belongs to exactly one customer.
+- An order has multiple order lines; each line records a product, a quantity, and the **unit price at the time of ordering**.
+- A product can appear in multiple orders.
+- Product prices may change in the catalog, but the total amount of a placed order must be calculated from the prices captured on its order lines.
+- In this example, customers and products already exist before an order is created; inventory, payment, and shipping features are out of scope.
 
-Từ yêu cầu đó, chọn bốn entity:
+From those requirements, we choose four entities:
 
-| Entity Java | Bảng database | Ý nghĩa | Thuộc tính cốt lõi |
+| Java Entity | Database Table | Meaning | Core Attributes |
 |---|---|---|---|
-| `Customer` | `customers` | Khách mua hàng | `id`, `email`, `fullName` |
-| `Product` | `products` | Danh mục sản phẩm | `id`, `sku`, `name`, `unitPrice` |
-| `PurchaseOrder` | `purchase_orders` | Thông tin một đơn đặt hàng | `id`, `customer`, `orderedAt` |
-| `OrderLine` | `order_lines` | Một dòng trong đơn hàng | `id`, `order`, `product`, `quantity`, `unitPriceAtPurchase` |
+| `Customer` | `customers` | Purchasing customer | `id`, `email`, `fullName` |
+| `Product` | `products` | Product catalog | `id`, `sku`, `name`, `unitPrice` |
+| `PurchaseOrder` | `purchase_orders` | Purchase order details | `id`, `customer`, `orderedAt` |
+| `OrderLine` | `order_lines` | A line item in an order | `id`, `order`, `product`, `quantity`, `unitPriceAtPurchase` |
 
-Chọn tên `PurchaseOrder` và bảng `purchase_orders` để tránh xung đột với từ khóa SQL `ORDER`.
+We choose the name `PurchaseOrder` and table `purchase_orders` to avoid conflicts with the SQL keyword `ORDER`.
 
-### 2.1. Mối quan hệ dữ liệu
+### 2.1. Data Relationships
 
 ~~~mermaid
 erDiagram
-    CUSTOMER ||--o{ PURCHASE_ORDER : "dat"
-    PURCHASE_ORDER ||--|{ ORDER_LINE : "gom"
-    PRODUCT ||--o{ ORDER_LINE : "duoc-mua-trong"
+    CUSTOMER ||--o{ PURCHASE_ORDER : "places"
+    PURCHASE_ORDER ||--|{ ORDER_LINE : "contains"
+    PRODUCT ||--o{ ORDER_LINE : "purchased-in"
 
     CUSTOMER {
         bigint id PK
@@ -107,31 +107,31 @@ erDiagram
     }
 ~~~
 
-Ở mức thiết kế nghiệp vụ, mỗi đơn được tạo cùng ít nhất một dòng hàng. Sơ đồ biểu diễn ràng buộc đó; để cưỡng chế quy tắc “ít nhất một dòng” thường cần logic nghiệp vụ hoặc ràng buộc nâng cao vì một khóa ngoại thông thường không tự bảo đảm bảng cha có ít nhất một bản ghi con.
+At the business design level, each order is created with at least one order line. The diagram represents that constraint; enforcing the "at least one line" rule usually requires business logic or advanced constraints because an ordinary foreign key does not by itself guarantee that a parent table row has at least one child record.
 
-Cần phân biệt hai quan hệ:
+Two relationships must be distinguished:
 
-- `PurchaseOrder → OrderLine` là quan hệ **sở hữu vòng đời**: một dòng hàng tồn tại để mô tả một đơn cụ thể. Khi xóa dòng khỏi đơn, có thể xóa hẳn dòng tương ứng.
-- `OrderLine → Product` là quan hệ **tham chiếu**: xóa dòng hàng không được xóa sản phẩm trong danh mục.
+- `PurchaseOrder → OrderLine` is a **lifecycle ownership** relationship: an order line exists to describe a specific order. When a line is removed from an order, the corresponding row can be deleted outright.
+- `OrderLine → Product` is a **reference** relationship: deleting an order line must not delete the product from the catalog.
 
-Đây là căn cứ quan trọng để quyết định cascade và orphan removal ở bước ánh xạ JPA.
+This is an important basis for deciding cascade and orphan removal in the JPA mapping step.
 
-### 2.2. Chọn ranh giới persistence unit
+### 2.2. Choosing Persistence Unit Boundaries
 
-Bốn entity cùng phục vụ một luồng nghiệp vụ: tạo đơn, đọc đơn và xem giá đã chốt. Ta gom chúng vào **một persistence unit tên `shopPU`** vì:
+The four entities serve a single business flow: creating an order, reading an order, and viewing captured prices. We group them into **one persistence unit named `shopPU`** because:
 
-- Một thao tác tạo đơn cần truy cập `Customer`, `Product`, `PurchaseOrder` và `OrderLine` trong cùng transaction.
-- Các quan hệ dùng khóa ngoại nằm trong cùng cơ sở dữ liệu quan hệ.
-- Các entity có thể được quản lý trong cùng một persistence context, cho phép provider duy trì tính nhất quán của đối tượng managed.
-- Mô hình đủ gắn kết để có thể triển khai và tiến hóa schema thống nhất.
+- An order creation operation needs to access `Customer`, `Product`, `PurchaseOrder`, and `OrderLine` within the same transaction.
+- The foreign-key relationships reside in the same relational database.
+- The entities can be managed within the same persistence context, allowing the provider to maintain consistency of managed objects.
+- The model is cohesive enough for unified schema deployment and evolution.
 
-Không tạo một persistence unit riêng cho mỗi entity. Nếu sau này tách một hệ thống billing dùng database khác, quyết định tách persistence unit phải xét ranh giới transaction, quyền sở hữu dữ liệu và cách giao tiếp giữa các hệ thống; không chỉ vì muốn chia package Java.
+Do not create a separate persistence unit for each entity. If a billing system using a different database is later separated out, the decision to split persistence units must consider transaction boundaries, data ownership, and inter-system communication—not merely the desire to split Java packages.
 
-## 3. Thiết kế ánh xạ các entity
+## 3. Designing Entity Mappings
 
-Ví dụ dùng **Jakarta Persistence 3.x**, import từ `jakarta.persistence.*`, Java có hỗ trợ `BigDecimal` và `Instant`, và một JPA provider như Hibernate ORM. Đặt các lớp trong package `com.example.shop.domain`.
+The example uses **Jakarta Persistence 3.x**, imports from `jakarta.persistence.*`, Java with `BigDecimal` and `Instant` support, and a JPA provider such as Hibernate ORM. Place the classes in package `com.example.shop.domain`.
 
-### 3.1. Customer: entity độc lập
+### 3.1. Customer: Independent Entity
 
 ~~~java
 package com.example.shop.domain;
@@ -152,7 +152,7 @@ public class Customer {
     private String fullName;
 
     protected Customer() {
-        // JPA cần constructor không tham số (public hoặc protected).
+        // JPA requires a no-arg constructor (public or protected).
     }
 
     public Customer(String email, String fullName) {
@@ -174,16 +174,16 @@ public class Customer {
 }
 ~~~
 
-Các quyết định:
+Design decisions:
 
-- `@Entity` xác định đây là một entity do provider quản lý.
-- `@Table` đặt tên bảng rõ ràng.
-- `@Id` xác định danh tính entity; `IDENTITY` yêu cầu cơ chế sinh khóa tương ứng của database.
-- Email có ràng buộc duy nhất ở mức ánh xạ; cần tạo ràng buộc **UNIQUE thực sự** trong schema để ngăn dữ liệu trùng khi có concurrent transactions.
+- `@Entity` identifies this as an entity managed by the provider.
+- `@Table` sets the table name explicitly.
+- `@Id` defines entity identity; `IDENTITY` requires the database's corresponding key-generation mechanism.
+- Email has a uniqueness constraint at the mapping level; an **actual UNIQUE constraint** must be created in the schema to prevent duplicate data under concurrent transactions.
 
-Ở ví dụ này, `Customer` không cần giữ một `List<PurchaseOrder>`. Chỉ khai báo quan hệ một chiều từ đơn hàng đến khách hàng sẽ đơn giản hơn nếu không có nhu cầu điều hướng từ khách hàng sang các đơn.
+In this example, `Customer` does not need to hold a `List<PurchaseOrder>`. Declaring only a unidirectional relationship from order to customer is simpler when there is no need to navigate from a customer to their orders.
 
-### 3.2. Product: giá hiện tại trong danh mục
+### 3.2. Product: Current Price in the Catalog
 
 ~~~java
 package com.example.shop.domain;
@@ -229,11 +229,11 @@ public class Product {
 }
 ~~~
 
-Dùng `BigDecimal` và kiểu SQL `NUMERIC/DECIMAL` cho tiền, tránh sai số biểu diễn nhị phân thường gặp với `float`/`double`. Mô hình dùng một đơn vị tiền tệ thống nhất để giữ ví dụ gọn; nếu hỗ trợ nhiều loại tiền tệ, phải thêm mã tiền tệ và quy tắc làm tròn rõ ràng.
+Use `BigDecimal` and the SQL `NUMERIC/DECIMAL` type for money, avoiding the binary representation inaccuracies common with `float`/`double`. The model uses a single unified currency to keep the example concise; if multiple currencies are supported, a currency code and explicit rounding rules must be added.
 
-Không đặt cascade từ `OrderLine` sang `Product`: sản phẩm là dữ liệu danh mục tồn tại độc lập với đơn.
+Do not place a cascade from `OrderLine` to `Product`: a product is catalog data that exists independently of orders.
 
-### 3.3. PurchaseOrder: gốc quản lý các dòng hàng
+### 3.3. PurchaseOrder: Root Managing Order Lines
 
 ~~~java
 package com.example.shop.domain;
@@ -274,7 +274,7 @@ public class PurchaseOrder {
 
     public void addLine(Product product, int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         OrderLine line = new OrderLine(
@@ -300,19 +300,19 @@ public class PurchaseOrder {
 }
 ~~~
 
-Ý nghĩa các annotation quan hệ:
+Meaning of the relationship annotations:
 
-- `@ManyToOne` biểu thị nhiều đơn hàng tham chiếu đến một khách hàng.
-- `@JoinColumn(name = "customer_id")` ánh xạ thuộc tính Java sang cột khóa ngoại.
-- `@OneToMany(mappedBy = "order")` nói rằng phía `OrderLine.order` nắm cột khóa ngoại; phía `PurchaseOrder.lines` là phía nghịch đảo của quan hệ.
-- `cascade = CascadeType.ALL` cho phép thao tác persistence/lifecycle từ đơn hàng lan sang **dòng hàng** của nó. Trong ứng dụng cụ thể có thể giới hạn cascade vào những thao tác cần thiết.
-- `orphanRemoval = true` cho phép xóa entity con khi nó bị loại khỏi quan hệ sở hữu. Ví dụ chỉ cung cấp thao tác thêm dòng; nếu bổ sung thao tác xóa dòng, cần giữ hai phía của quan hệ đồng bộ.
+- `@ManyToOne` indicates many orders reference one customer.
+- `@JoinColumn(name = "customer_id")` maps the Java attribute to the foreign-key column.
+- `@OneToMany(mappedBy = "order")` states that the `OrderLine.order` side owns the foreign-key column; the `PurchaseOrder.lines` side is the inverse side of the relationship.
+- `cascade = CascadeType.ALL` allows persistence/lifecycle operations from the order to propagate to its **order lines**. In a concrete application, you can restrict the cascade to only the operations needed.
+- `orphanRemoval = true` allows deleting a child entity when it is removed from the owning relationship. The example only provides adding a line; if a remove-line operation is added, both sides of the relationship must be kept synchronized.
 
-Dùng `FetchType.LAZY` cho quan hệ many-to-one để tránh tải khách hàng không cần thiết khi đọc một đơn. Trong JPA, lazy loading ở quan hệ đơn là một gợi ý theo khả năng provider; nên kiểm tra hành vi thực tế.
+Use `FetchType.LAZY` for the many-to-one relationship to avoid loading the customer unnecessarily when reading an order. In JPA, lazy loading on a single-valued association is a hint depending on provider capabilities; actual behavior should be verified.
 
-Trong mô hình này, `PurchaseOrder` quản lý tập `OrderLine` như một aggregate ở tầng nghiệp vụ. Khái niệm aggregate thuộc thiết kế domain; annotation JPA chỉ cung cấp các cơ chế giúp biểu diễn quan hệ và vòng đời.
+In this model, `PurchaseOrder` manages the collection of `OrderLine` as an aggregate at the business layer. The aggregate concept belongs to domain design; JPA annotations only provide the mechanisms to represent relationships and lifecycles.
 
-### 3.4. OrderLine: entity con với giá chốt
+### 3.4. OrderLine: Child Entity with Captured Price
 
 ~~~java
 package com.example.shop.domain;
@@ -374,15 +374,15 @@ public class OrderLine {
 }
 ~~~
 
-Khi thêm dòng hàng, `OrderLine` giữ tham chiếu đến cả đơn và sản phẩm. **Phía `OrderLine.order` là phía sở hữu quan hệ trong JPA**, vì chính bảng `order_lines` có cột `order_id`; việc thêm đối tượng vào `PurchaseOrder.lines` đồng thời với thiết lập `order` giúp hai phía nhất quán.
+When an order line is added, `OrderLine` holds references to both the order and the product. **The `OrderLine.order` side is the owning side of the relationship in JPA**, because the `order_lines` table itself has the `order_id` column; adding the object to `PurchaseOrder.lines` while setting `order` keeps both sides consistent.
 
-Giá mua được sao chép tại thời điểm tạo dòng. Nếu giá danh mục sau này đổi từ 100.000 thành 120.000, giá trên đơn cũ không tự đổi theo. Đây là một quyết định nghiệp vụ độc lập với chuyện đơn và sản phẩm cùng thuộc persistence unit.
+The purchase price is copied at the time the line is created. If the catalog price later changes from 100,000 to 120,000, the price on old orders does not automatically change along with it. This is a business decision independent of whether the order and product belong to the same persistence unit.
 
-> Mã mẫu tập trung vào ánh xạ và vòng đời JPA. Hệ thống thật thường cần bổ sung xác thực dữ liệu đầu vào, quy tắc giá/thuế, tính đồng thời, và quyết định khi khách hàng hay sản phẩm bị vô hiệu hóa.
+> The sample code focuses on JPA mapping and lifecycle. Real systems typically need to add input data validation, pricing/tax rules, concurrency handling, and decisions for when a customer or product is deactivated.
 
-## 4. Thiết kế schema vật lý
+## 4. Designing the Physical Schema
 
-Annotation mô tả ánh xạ giữa Java và database; schema thực tế cần có bảng, khóa, ràng buộc và chỉ mục tương thích. Ví dụ sau dùng **PostgreSQL** và cú pháp identity column của PostgreSQL:
+Annotations describe the mapping between Java and the database; the actual schema needs compatible tables, keys, constraints, and indexes. The following example uses **PostgreSQL** and PostgreSQL's identity column syntax:
 
 ~~~sql
 CREATE TABLE customers (
@@ -421,18 +421,18 @@ CREATE INDEX idx_lines_order ON order_lines(order_id);
 CREATE INDEX idx_lines_product ON order_lines(product_id);
 ~~~
 
-Thiết kế này cần hai mức bảo vệ:
+This design requires two levels of protection:
 
-1. **Ở domain/service**, không tạo đơn rỗng, số lượng âm hoặc giá không hợp lệ. Ví dụ `addLine` đã từ chối số lượng không dương.
-2. **Ở database**, ràng buộc `NOT NULL`, `UNIQUE`, `FOREIGN KEY` và `CHECK` bảo vệ dữ liệu ngay cả khi có nhiều chương trình cùng ghi.
+1. **In the domain/service**, do not create empty orders, negative quantities, or invalid prices. For example, `addLine` already rejects non-positive quantities.
+2. **In the database**, `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` constraints protect data even when multiple programs write concurrently.
 
-Không phải mọi ràng buộc ở database đều biểu diễn được bằng annotation JPA chuẩn. Ví dụ `CHECK` và chỉ mục có thể được quản lý trực tiếp bằng migration. Các cột thời gian như `Instant` cần được kiểm tra tương thích giữa provider, JDBC driver và kiểu cột; với PostgreSQL, `TIMESTAMP WITH TIME ZONE` phù hợp với nhu cầu lưu mốc thời gian tuyệt đối trong ví dụ này.
+Not every database constraint can be expressed with standard JPA annotations. For example, `CHECK` constraints and indexes can be managed directly through migrations. Temporal columns such as `Instant` must be checked for compatibility across the provider, JDBC driver, and column type; with PostgreSQL, `TIMESTAMP WITH TIME ZONE` fits the need to store absolute points in time in this example.
 
-**Thực hành triển khai:** dùng Flyway, Liquibase hoặc cơ chế migration tương đương để áp dụng schema theo phiên bản. Tránh mặc định tự động cập nhật bảng từ entity khi vận hành production; một migration có thể được kiểm soát, review và phục hồi rõ hơn.
+**Deployment practice:** use Flyway, Liquibase, or an equivalent migration mechanism to apply versioned schemas. Avoid automatically updating tables from entities by default in production; a migration can be controlled, reviewed, and rolled back more clearly.
 
-## 5. Tạo persistence unit bằng persistence.xml
+## 5. Creating a Persistence Unit with persistence.xml
 
-Với ứng dụng Java SE dùng JPA trực tiếp, có thể đặt file cấu hình tại:
+For a Java SE application using JPA directly, you can place the configuration file at:
 
 ~~~text
 shop-app/
@@ -449,9 +449,9 @@ shop-app/
         └── persistence.xml
 ~~~
 
-Khi build, `META-INF/persistence.xml` phải nằm trên **runtime classpath** để JPA tìm thấy persistence unit.
+When built, `META-INF/persistence.xml` must be on the **runtime classpath** for JPA to find the persistence unit.
 
-### 5.1. Cấu hình mẫu cho Java SE và Hibernate
+### 5.1. Sample Configuration for Java SE and Hibernate
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -490,25 +490,25 @@ Khi build, `META-INF/persistence.xml` phải nằm trên **runtime classpath** �
 </persistence>
 ~~~
 
-Cấu hình này cố ý không để mật khẩu trong XML: ứng dụng sẽ lấy từ biến môi trường và đưa vào lúc tạo factory. Với production, thường ưu tiên DataSource có connection pool và secret manager của môi trường chạy.
+This configuration intentionally omits the password from XML: the application will retrieve it from an environment variable and pass it when creating the factory. For production, a connection-pooled `DataSource` and the runtime environment's secret manager are usually preferred.
 
-| Thành phần cấu hình | Ý nghĩa thiết kế |
+| Configuration Element | Design Meaning |
 |---|---|
-| `name="shopPU"` | Định danh duy nhất để mã Java chọn persistence unit cần khởi tạo |
-| `transaction-type="RESOURCE_LOCAL"` | Ứng dụng tự quản lý transaction qua `EntityTransaction` |
-| `provider` | Chỉ định Hibernate làm JPA provider thực thi |
-| Các thẻ `class` | Liệt kê chính xác những entity thuộc persistence unit |
-| `exclude-unlisted-classes=true` | Không dựa vào quét tự động những entity chưa liệt kê |
-| `jakarta.persistence.jdbc.*` | Thông tin JDBC cơ bản cho kết nối |
-| `hibernate.hbm2ddl.auto=validate` | Tùy chọn **riêng của Hibernate** để kiểm tra schema lúc khởi động, không tự tạo/cập nhật bảng |
+| `name="shopPU"` | Unique identifier for Java code to select the persistence unit to initialize |
+| `transaction-type="RESOURCE_LOCAL"` | Application manages transactions itself via `EntityTransaction` |
+| `provider` | Specifies Hibernate as the executing JPA provider |
+| `class` elements | Explicitly list the entities belonging to the persistence unit |
+| `exclude-unlisted-classes=true` | Do not rely on automatic scanning of unlisted entities |
+| `jakarta.persistence.jdbc.*` | Basic JDBC connection information |
+| `hibernate.hbm2ddl.auto=validate` | **Hibernate-specific** option to validate the schema at startup without creating/updating tables |
 
-Để ví dụ chạy được, cần khai báo dependencies tương thích với thế hệ API đang dùng, tối thiểu là **JPA provider (Hibernate ORM)** và **JDBC driver PostgreSQL**. Trong Maven/Gradle, nên quản lý các phiên bản theo dependency management hoặc BOM phù hợp; nếu dùng Jakarta Persistence 3.x, tránh vô tình trộn các thư viện dùng `javax.persistence.*` cũ.
+For the example to run, dependencies compatible with the API generation in use must be declared—at minimum a **JPA provider (Hibernate ORM)** and the **PostgreSQL JDBC driver**. In Maven/Gradle, versions should be managed via appropriate dependency management or a BOM; if using Jakarta Persistence 3.x, avoid accidentally mixing libraries that use the old `javax.persistence.*`.
 
-**Không suy ra rằng `persistence.xml` luôn bắt buộc**: trong Spring Boot, persistence unit và EntityManagerFactory thường được Spring Boot tự cấu hình từ datasource, entity scanning và properties. Phần này chủ động dùng XML để thấy đầy đủ một persistence unit chứa những gì.
+**Do not infer that `persistence.xml` is always mandatory**: in Spring Boot, the persistence unit and `EntityManagerFactory` are usually auto-configured by Spring Boot from the datasource, entity scanning, and properties. This section deliberately uses XML to show everything a persistence unit contains.
 
-### 5.2. RESOURCE_LOCAL hay JTA?
+### 5.2. RESOURCE_LOCAL or JTA?
 
-Trong ví dụ Java SE này, chọn `RESOURCE_LOCAL` vì thao tác đơn hàng diễn ra trên một nguồn dữ liệu quan hệ và ứng dụng tự điều khiển transaction:
+In this Java SE example, `RESOURCE_LOCAL` is chosen because order operations occur against a single relational data source and the application controls transactions itself:
 
 ~~~text
 EntityManager.getTransaction()
@@ -520,22 +520,22 @@ EntityManager.getTransaction()
   commit / rollback
 ~~~
 
-Khi chạy trong container hoặc môi trường có transaction manager hỗ trợ JTA, persistence unit có thể dùng `transaction-type="JTA"` và một `jta-data-source` do môi trường cấp. Khi đó transaction manager kiểm soát transaction; không viết code `em.getTransaction().begin()` theo ví dụ RESOURCE_LOCAL.
+When running in a container or an environment with a JTA-supporting transaction manager, the persistence unit can use `transaction-type="JTA"` and an environment-provided `jta-data-source`. In that case, the transaction manager controls transactions; do not write `em.getTransaction().begin()` as in the `RESOURCE_LOCAL` example.
 
-| Khía cạnh | RESOURCE_LOCAL | JTA |
+| Aspect | RESOURCE_LOCAL | JTA |
 |---|---|---|
-| Ai điều khiển transaction? | Ứng dụng/JPA qua `EntityTransaction` | Transaction manager của môi trường |
-| Nguồn dữ liệu điển hình | Một DB và một transaction tại một thời điểm | Nguồn dữ liệu được quản lý, có thể tham gia transaction phân tán nếu được cấu hình hỗ trợ |
-| Cách bắt đầu/commit | `begin()`/`commit()` | Cơ chế quản lý transaction của framework/container |
-| Phù hợp bài này? | Có, khi chạy Java SE đơn giản | Chỉ khi đã có hạ tầng JTA thích hợp |
+| Who controls the transaction? | Application/JPA via `EntityTransaction` | Environment's transaction manager |
+| Typical data source | One DB and one transaction at a time | Managed data source, can participate in distributed transactions if configured to support them |
+| How to begin/commit | `begin()`/`commit()` | Framework/container transaction management mechanism |
+| Suitable for this article? | Yes, for simple Java SE execution | Only when appropriate JTA infrastructure is present |
 
-**JTA không tự động bảo đảm hai hệ thống bất kỳ sẽ cùng commit**. Transaction phân tán cần sự tham gia của resource và cấu hình transaction manager tương ứng. Với dịch vụ tách database và giao tiếp qua mạng, thường còn phải xem xét outbox, saga hoặc mô hình nhất quán khác thay vì giả định JPA tự giải quyết.
+**JTA does not automatically guarantee that any two systems will commit together.** Distributed transactions require resource participation and corresponding transaction manager configuration. For services with separate databases communicating over a network, patterns like outbox, saga, or other consistency models often need to be considered instead of assuming JPA solves it automatically.
 
-## 6. Khởi tạo EntityManagerFactory và thực hiện một transaction
+## 6. Initializing EntityManagerFactory and Executing a Transaction
 
-### 6.1. Tạo factory cho đúng persistence unit
+### 6.1. Creating the Factory for the Right Persistence Unit
 
-Trong ứng dụng Java SE, có thể khởi tạo factory như sau:
+In a Java SE application, the factory can be initialized as follows:
 
 ~~~java
 package com.example.shop;
@@ -549,7 +549,7 @@ public final class App {
     public static void main(String[] args) {
         String password = Objects.requireNonNull(
             System.getenv("SHOP_DB_PASSWORD"),
-            "Cần đặt biến môi trường SHOP_DB_PASSWORD"
+            "SHOP_DB_PASSWORD environment variable must be set"
         );
 
         EntityManagerFactory emf = Persistence.createEntityManagerFactory(
@@ -559,7 +559,7 @@ public final class App {
 
         try {
             Long orderId = new OrderService(emf).placeOrder(1L, 10L, 2);
-            System.out.println("Đã tạo đơn #" + orderId);
+            System.out.println("Created order #" + orderId);
         } finally {
             emf.close();
         }
@@ -567,11 +567,11 @@ public final class App {
 }
 ~~~
 
-Tên `shopPU` trong lời gọi factory **phải khớp** với thuộc tính `name` trong XML. Hãy tạo một `EntityManagerFactory` cho persistence unit khi ứng dụng khởi động và đóng khi ứng dụng dừng; không tạo một factory mới cho mỗi request.
+The name `shopPU` in the factory call **must match** the `name` attribute in XML. Create one `EntityManagerFactory` for the persistence unit when the application starts and close it when the application stops; do not create a new factory for every request.
 
-Đoạn code giả định database đã có một khách hàng `id = 1` và một sản phẩm `id = 10`. Các ID này chỉ phục vụ ví dụ, không phải giá trị có sẵn ở mọi cơ sở dữ liệu.
+The code assumes the database already has a customer `id = 1` and a product `id = 10`. These IDs are for the example only, not built-in values present in every database.
 
-### 6.2. Viết use case tạo đơn
+### 6.2. Writing the Place-Order Use Case
 
 ~~~java
 package com.example.shop;
@@ -597,7 +597,7 @@ public class OrderService {
         int quantity
     ) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         EntityManager em = emf.createEntityManager();
@@ -611,7 +611,7 @@ public class OrderService {
 
             if (customer == null || product == null) {
                 throw new IllegalArgumentException(
-                    "Không tìm thấy khách hàng hoặc sản phẩm"
+                    "Customer or product not found"
                 );
             }
 
@@ -621,7 +621,7 @@ public class OrderService {
             );
             order.addLine(product, quantity);
 
-            em.persist(order); // Cascade PERSIST xuống các OrderLine.
+            em.persist(order); // Cascades PERSIST down to OrderLine items.
             tx.commit();
 
             return order.getId();
@@ -637,41 +637,41 @@ public class OrderService {
 }
 ~~~
 
-Phân tích theo thứ tự dữ liệu thay đổi:
+Step-by-step analysis of how data changes:
 
-1. `createEntityManager()` tạo một context làm việc; `begin()` mở transaction.
-2. `em.find(Customer.class, ...)` và `em.find(Product.class, ...)` tìm entity. Nếu tồn tại, chúng trở thành managed trong persistence context của `em`.
-3. `new PurchaseOrder(...)` và `new OrderLine(...)` ban đầu chỉ là đối tượng Java mới.
-4. `em.persist(order)` yêu cầu quản lý đơn hàng mới; cascade `PERSIST` kéo các dòng hàng vào context. Quan hệ tới `Customer` và `Product` chỉ được tham chiếu, không cascade persist tới chúng.
-5. Provider đồng bộ entity mới thành các câu `INSERT`. Thời điểm SQL được thực thi có thể trước lúc commit, đặc biệt với `GenerationType.IDENTITY` khi cần nhận ID.
-6. `tx.commit()` xác nhận transaction. Nếu thao tác lỗi, `rollback()` hủy các thay đổi thuộc transaction đó.
-7. `em.close()` giải phóng context; `EntityManagerFactory` vẫn dùng được cho các lần gọi sau.
+1. `createEntityManager()` creates a working context; `begin()` opens a transaction.
+2. `em.find(Customer.class, ...)` and `em.find(Product.class, ...)` look up the entities. If they exist, they become managed in `em`'s persistence context.
+3. `new PurchaseOrder(...)` and `new OrderLine(...)` are initially just new Java objects.
+4. `em.persist(order)` requests management of the new order; cascade `PERSIST` pulls the order lines into the context. The relationships to `Customer` and `Product` are only referenced, not cascade-persisted.
+5. The provider synchronizes new entities into `INSERT` statements. The exact moment SQL executes may be before commit, especially with `GenerationType.IDENTITY` when retrieving the generated ID is needed.
+6. `tx.commit()` commits the transaction. If an operation fails, `rollback()` discards changes belonging to that transaction.
+7. `em.close()` releases the context; `EntityManagerFactory` remains usable for subsequent calls.
 
-**Không dùng cùng một `EntityManager` đồng thời cho nhiều request/thread.** Factory có thể dùng chung; mỗi transaction hoặc đơn vị công việc nên có phạm vi `EntityManager` phù hợp. Entity đã detached sau khi context đóng không còn tự động được theo dõi thay đổi bởi context cũ.
+**Do not use the same `EntityManager` concurrently across multiple requests/threads.** The factory can be shared; each transaction or unit of work should have an appropriate `EntityManager` scope. Entities that become detached after the context closes are no longer automatically tracked for changes by the old context.
 
-### 6.3. Khi nào dữ liệu được ghi?
+### 6.3. When Is Data Written?
 
-Phân biệt ba mốc:
+Distinguish three milestones:
 
-- **`persist()`**: đưa entity mới vào trạng thái managed và lên lịch thao tác chèn, với những ngoại lệ có thể thực hiện SQL sớm.
-- **`flush()`**: đồng bộ trạng thái persistence context thành SQL; **không đồng nghĩa** với transaction đã commit.
-- **`commit()`**: xác nhận transaction sau khi các thao tác cần thiết hoàn tất; lỗi có thể dẫn đến rollback.
+- **`persist()`**: transitions a new entity into the managed state and schedules an insert operation, with exceptions where SQL may execute early.
+- **`flush()`**: synchronizes the persistence context state to SQL; **does not mean** the transaction has committed.
+- **`commit()`**: confirms the transaction after the required operations complete; errors may lead to a rollback.
 
-Nếu dùng khóa `IDENTITY`, provider có thể chèn hàng sớm để lấy khóa sinh từ database. Không nên suy luận rằng mọi câu `INSERT` chỉ xuất hiện ở dòng `tx.commit()`.
+If using `IDENTITY` keys, the provider may insert rows early to obtain the database-generated key. Do not assume all `INSERT` statements appear only at the `tx.commit()` line.
 
-## 7. Đọc dữ liệu và thiết kế chiến lược fetch
+## 7. Reading Data and Designing a Fetch Strategy
 
-Một persistence unit giúp provider biết cách quản lý các mối quan hệ, nhưng **không bảo đảm cách tải dữ liệu luôn tối ưu**.
+A persistence unit helps the provider know how to manage relationships, but **does not guarantee that data loading is always optimal**.
 
-Ví dụ chỉ đọc thông tin đơn:
+For example, reading just the order information:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
 ~~~
 
-Vì `PurchaseOrder.customer` được khai báo LAZY và `PurchaseOrder.lines` là quan hệ to-many, việc đọc thêm khách hàng hoặc dòng hàng có thể tạo các truy vấn tiếp theo. Với Hibernate, truy cập quan hệ lazy sau khi `EntityManager` đóng có thể gây `LazyInitializationException`.
+Because `PurchaseOrder.customer` is declared `LAZY` and `PurchaseOrder.lines` is a to-many relationship, accessing the customer or order lines may trigger follow-up queries. With Hibernate, accessing a lazy relationship after `EntityManager` closes can cause `LazyInitializationException`.
 
-Nếu màn hình chi tiết đơn cần thông tin khách hàng và toàn bộ dòng hàng, có thể chủ động fetch trong transaction:
+If an order detail screen needs customer information and all order lines, you can proactively fetch them inside the transaction:
 
 ~~~java
 PurchaseOrder order = em.createQuery(
@@ -688,29 +688,29 @@ PurchaseOrder order = em.createQuery(
     .getResultStream()
     .findFirst()
     .orElseThrow(() ->
-        new IllegalArgumentException("Không tìm thấy đơn hàng")
+        new IllegalArgumentException("Order not found")
     );
 ~~~
 
-Ở đây JPQL dùng **tên entity Java**, không phải bảng `purchase_orders`. `JOIN FETCH` và `LEFT JOIN FETCH` yêu cầu tải các quan hệ ngay trong truy vấn. Sản phẩm của từng dòng vẫn có thể cần truy vấn riêng khi truy cập vì `OrderLine.product` đang LAZY; nếu cần các thông tin sản phẩm, phải thiết kế truy vấn/projection phù hợp.
+Here JPQL uses **Java entity names**, not the `purchase_orders` table name. `JOIN FETCH` and `LEFT JOIN FETCH` request loading the relationships immediately in the query. Each line's product may still require a separate query when accessed because `OrderLine.product` is `LAZY`; if product details are needed, an appropriate query/projection must be designed.
 
-Không áp dụng fetch join collection một cách máy móc cho trang danh sách đơn có phân trang: tập kết quả SQL có thể bị nhân số hàng, dẫn đến phân trang không hiệu quả hoặc hành vi phụ thuộc provider. Với API danh sách lớn, projection/DTO hoặc truy vấn nhiều bước thường dễ kiểm soát hơn.
+Do not mechanically apply collection fetch joins to paginated order list views: the SQL result set can experience row multiplication, leading to inefficient pagination or provider-dependent behavior. For large list APIs, projections/DTOs or multi-step queries are usually easier to control.
 
-### 7.1. Transaction, danh tính entity và dirty checking
+### 7.1. Transactions, Entity Identity, and Dirty Checking
 
-Trong cùng persistence context, nếu hai lần `find` cùng khóa entity đều trả về một bản ghi managed, JPA đảm bảo tính nhất quán của danh tính entity trong context đó. Điều này giúp xử lý quan hệ không tạo nhiều bản sao managed khác nhau cho cùng một ID.
+Within the same persistence context, if two `find` calls with the same entity key return a managed record, JPA guarantees entity identity consistency within that context. This prevents relationship handling from creating multiple distinct managed copies for the same ID.
 
-Nếu thay đổi thuộc tính trên entity managed trong transaction, provider theo dõi và đồng bộ thay đổi tương ứng khi flush (*dirty checking*). Tuy nhiên, khi object đã detached, thay đổi trong Java không tự biến thành SQL; cần tải lại managed entity hoặc xử lý merge một cách có chủ đích.
+If attributes on a managed entity are modified inside a transaction, the provider tracks and synchronizes the corresponding changes on flush (*dirty checking*). However, once an object is detached, Java changes do not automatically turn into SQL; you must reload the managed entity or handle `merge` intentionally.
 
-### 7.2. Tính đồng thời
+### 7.2. Concurrency
 
-Khi nhiều request có thể thay đổi cùng một bản ghi, nên cân nhắc **optimistic locking** với `@Version` hoặc cơ chế khóa khác. Ví dụ entity sản phẩm có số lượng tồn kho sẽ cần quy tắc cập nhật đồng thời chặt chẽ hơn dữ liệu danh mục chỉ để đọc.
+When multiple requests can modify the same record, consider **optimistic locking** with `@Version` or another locking mechanism. For example, a product entity with an inventory count will need stricter concurrent update rules than read-only catalog data.
 
-Ví dụ bài này **không** mô hình hóa trừ tồn kho, nên không đưa ra cam kết rằng chỉ nhờ một persistence unit thì hệ thống đã xử lý được mọi race condition. Persistence unit tập hợp cấu hình persistence; ràng buộc nghiệp vụ và chiến lược đồng thời vẫn phải thiết kế riêng.
+This lesson's example **does not** model inventory deduction, so it makes no claim that a single persistence unit alone handles every race condition. A persistence unit groups persistence configuration; business constraints and concurrency strategies still must be designed separately.
 
-## 8. Tổ chức persistence unit trong ứng dụng Spring Boot
+## 8. Organizing the Persistence Unit in a Spring Boot Application
 
-Trong Spring Boot, cách thường gặp là khai báo datasource và để framework tạo `EntityManagerFactory`, persistence unit và transaction manager thích hợp. Với Hibernate làm provider, có thể cấu hình:
+In Spring Boot, the common approach is to declare a datasource and let the framework create the `EntityManagerFactory`, persistence unit, and appropriate transaction manager. With Hibernate as the provider, you can configure:
 
 ~~~yaml
 spring:
@@ -723,9 +723,9 @@ spring:
       ddl-auto: validate
 ~~~
 
-Các entity vẫn dùng annotation JPA như ở trên. Khi đặt chúng trong vùng package được Spring Boot quét, ứng dụng thường không cần thêm `META-INF/persistence.xml`. Nếu entity ở package khác, cần cấu hình entity scanning (ví dụ `@EntityScan`). Đây là **cách cấu hình thay thế** cho ví dụ Java SE ở mục 5–6; không nên mặc định chép cả hai cấu hình vào một ứng dụng mà không hiểu cơ chế tạo factory.
+Entities still use JPA annotations as shown above. When placed in packages scanned by Spring Boot, the application usually does not need an extra `META-INF/persistence.xml`. If entities are in another package, entity scanning (such as `@EntityScan`) must be configured. This is an **alternative configuration approach** to the Java SE example in sections 5–6; do not blindly copy both configurations into one application without understanding how the factory is created.
 
-Với Spring Data JPA, có thể khai báo:
+With Spring Data JPA, you can declare:
 
 ~~~java
 package com.example.shop.repository;
@@ -738,7 +738,7 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Hoặc nếu muốn trực tiếp dùng `EntityManager` mà vẫn để Spring quản lý transaction:
+Or if you want to use `EntityManager` directly while still letting Spring manage transactions:
 
 ~~~java
 @Service
@@ -752,7 +752,7 @@ public class SpringOrderService {
         Product product = em.find(Product.class, productId);
 
         if (customer == null || product == null) {
-            throw new IllegalArgumentException("Thiếu dữ liệu tham chiếu");
+            throw new IllegalArgumentException("Missing reference data");
         }
 
         PurchaseOrder order = new PurchaseOrder(customer, Instant.now());
@@ -763,14 +763,14 @@ public class SpringOrderService {
 }
 ~~~
 
-Ví dụ Spring phía trên giả định đã import các kiểu liên quan, dùng `@Service` của Spring, `@PersistenceContext` của Jakarta Persistence và `@Transactional` của Spring. Transaction được Spring mở/commit qua proxy gọi service, vì vậy **không tự gọi `em.getTransaction()`** trong phương thức này. Cần gọi thông qua bean Spring đúng cách để transaction advice được áp dụng.
+The Spring example above assumes the relevant types are imported and uses Spring's `@Service`, Jakarta Persistence's `@PersistenceContext`, and Spring's `@Transactional`. Transactions are opened/committed by Spring via a proxy calling the service, so **do not manually call `em.getTransaction()`** inside this method. Calls must go through the Spring bean properly so transaction advice is applied.
 
-Dù dùng cách cấu hình nào, mô hình vẫn là:
+Regardless of the configuration approach, the model remains:
 
 ~~~text
 Business service
     |
-    +-- EntityManager (API JPA) hoặc Repository (Spring Data JPA)
+    +-- EntityManager (JPA API) or Repository (Spring Data JPA)
           |
           +-- EntityManagerFactory / Persistence unit
                 |
@@ -779,88 +779,88 @@ Business service
                       +-- JDBC -> PostgreSQL
 ~~~
 
-Trong ứng dụng Spring có nhiều datasource hoặc nhiều persistence unit, phải khai báo rõ entity package, factory, transaction manager và repository thuộc đơn vị nào. Không giả định rằng `@Transactional` sẽ tự kết hợp transaction của tất cả các database.
+In a Spring application with multiple datasources or multiple persistence units, you must explicitly declare which entity packages, factory, transaction manager, and repositories belong to which unit. Do not assume that `@Transactional` automatically combines transactions across all databases.
 
-## 9. Khi nào cần một hay nhiều persistence unit?
+## 9. When Do You Need One or Multiple Persistence Units?
 
-**Một persistence unit** thường phù hợp khi các entity dùng cùng provider/cấu hình persistence, chung một vùng transaction và một nguồn dữ liệu quan hệ. Ví dụ `Customer`, `PurchaseOrder`, `OrderLine` và `Product` ở bài này.
+**One persistence unit** is usually appropriate when entities share the same provider/persistence configuration, a single transaction boundary, and one relational data source—for example, `Customer`, `PurchaseOrder`, `OrderLine`, and `Product` in this article.
 
-**Nhiều persistence unit** có thể hợp lý khi:
+**Multiple persistence units** may make sense when:
 
-- Ứng dụng thực sự dùng hai database với thông tin kết nối và chu kỳ vận hành độc lập, ví dụ `salesPU` và `reportingPU`.
-- Hai nhóm entity cần thiết lập provider hoặc quyền truy cập khác nhau.
-- Một hệ thống legacy cần tách bối cảnh persistence của các module trong giai đoạn chuyển đổi.
+- The application genuinely uses two databases with independent connection details and operational lifecycles, such as `salesPU` and `reportingPU`.
+- Two groups of entities require different provider settings or access permissions.
+- A legacy system needs to separate persistence contexts across modules during a transition phase.
 
-Tuy nhiên, cần chú ý:
+However, note the following:
 
-| Lựa chọn | Hệ quả |
+| Choice | Consequence |
 |---|---|
-| Một persistence unit với nhiều entity | Dễ điều hướng quan hệ JPA, quản lý entity cùng một context/transaction khi dùng cùng `EntityManager` |
-| Hai persistence unit trên hai datasource | Mỗi unit có factory/context riêng; không tạo quan hệ JPA trực tiếp xuyên unit |
-| Hai persistence unit cùng một database | Vẫn là hai phạm vi quản lý entity độc lập; không vì dùng chung DB mà context tự hòa làm một |
-| Transaction cần cập nhật nhiều nguồn dữ liệu | Cần chiến lược transaction và nhất quán riêng; JTA chỉ khả thi khi toàn bộ hạ tầng tham gia hỗ trợ đúng |
+| One persistence unit with many entities | Easy JPA relationship navigation; entities managed in the same context/transaction when using the same `EntityManager` |
+| Two persistence units on two datasources | Each unit has its own factory/context; cannot create direct cross-unit JPA relationships |
+| Two persistence units on the same database | Still two independent entity management scopes; sharing a DB does not merge their contexts |
+| Transaction needing to update multiple data sources | Requires a dedicated transaction and consistency strategy; JTA is only feasible when all infrastructure properly participates |
 
-Khi chia persistence unit, tránh đặt cùng một kiểu entity vào nhiều context rồi giả định các đối tượng cùng định danh sẽ là một Java object thống nhất. Mỗi persistence context quản lý danh tính và thay đổi theo phạm vi của chính nó.
+When splitting persistence units, avoid placing the same entity type in multiple contexts and assuming objects with the same identity will be one unified Java object. Each persistence context manages identity and changes within its own scope.
 
-## 10. Các lỗi thiết kế thường gặp và cách nhận biết
+## 10. Common Design Mistakes and How to Recognize Them
 
-### 10.1. Không tìm thấy persistence unit
+### 10.1. Persistence Unit Not Found
 
-Triệu chứng: provider không tìm thấy `shopPU` khi gọi `Persistence.createEntityManagerFactory("shopPU")`.
+Symptom: the provider cannot find `shopPU` when calling `Persistence.createEntityManagerFactory("shopPU")`.
 
-Nguyên nhân cần xem:
+Causes to check:
 
-- Tên gọi không khớp `persistence-unit name="shopPU"`.
-- `META-INF/persistence.xml` không được đưa lên runtime classpath.
-- Thiếu JPA provider hoặc không tương thích phiên bản API với provider.
-- XML sai namespace/version/schema.
+- Name does not match `persistence-unit name="shopPU"`.
+- `META-INF/persistence.xml` is not placed on the runtime classpath.
+- Missing JPA provider or incompatible API and provider versions.
+- Invalid XML namespace/version/schema.
 
-### 10.2. “Not a managed type” hoặc “Unknown entity”
+### 10.2. "Not a managed type" or "Unknown entity"
 
-Thường xảy ra khi một class được dùng trong repository/query nhưng không thuộc tập entity được factory quản lý. Kiểm tra `@Entity`, danh sách `<class>`, `exclude-unlisted-classes` và cấu hình entity scanning.
+Usually occurs when a class is used in a repository/query but is not part of the entity set managed by the factory. Check `@Entity`, the `<class>` list, `exclude-unlisted-classes`, and entity scanning configuration.
 
-**Cùng package Java không có nghĩa tự động được nhận diện** nếu persistence unit đang bật cơ chế liệt kê tường minh và loại trừ unlisted classes.
+**Being in the same Java package does not mean automatic discovery** if the persistence unit enables explicit listing and excludes unlisted classes.
 
-### 10.3. Trùng lặp hoặc mất đồng bộ quan hệ hai chiều
+### 10.3. Duplication or Desynchronization of Bidirectional Relationships
 
-Nếu chỉ sửa `order.getLines()` mà quên thiết lập `line.order`, phía sở hữu khóa ngoại không đúng như mong muốn. Dùng phương thức domain như `addLine(...)` để cập nhật cả collection và thuộc tính `order`. Không đặt `CascadeType.REMOVE` từ `OrderLine` sang `Product`, vì một dòng hàng bị xóa không được làm mất dữ liệu danh mục.
+If you only modify `order.getLines()` and forget to set `line.order`, the side owning the foreign key is not updated as intended. Use a domain method such as `addLine(...)` to update both the collection and the `order` field. Do not put `CascadeType.REMOVE` from `OrderLine` to `Product`, because deleting an order line must not remove catalog data.
 
-### 10.4. Không có transaction hoặc lạm dụng EntityManager
+### 10.4. Missing Transaction or Misusing EntityManager
 
-Trong ứng dụng Java SE với `RESOURCE_LOCAL`, thao tác ghi cần transaction phù hợp. Lỗi `TransactionRequiredException` có thể xuất hiện khi gọi một thao tác yêu cầu transaction mà transaction chưa hoạt động. Dùng chung một `EntityManager` cho nhiều request cũng có thể gây lỗi trạng thái và vấn đề an toàn luồng.
+In a Java SE application with `RESOURCE_LOCAL`, write operations require an active transaction. `TransactionRequiredException` can occur when calling an operation that requires a transaction while none is active. Sharing one `EntityManager` across multiple requests can also cause state corruption and thread-safety issues.
 
-### 10.5. Cấu hình schema không tương thích
+### 10.5. Incompatible Schema Configuration
 
-`@GeneratedValue(strategy = IDENTITY)` phải phù hợp cách database sinh khóa. Kiểu `BigDecimal`/`NUMERIC` cần đồng bộ precision và scale. `Instant` và kiểu timestamp cần cách lưu timezone nhất quán. Lỗi kiểm tra schema lúc khởi động có thể là dấu hiệu migration chưa chạy hoặc mapping/schema không đồng bộ.
+`@GeneratedValue(strategy = IDENTITY)` must match how the database generates keys. `BigDecimal`/`NUMERIC` types need synchronized precision and scale. `Instant` and timestamp columns need consistent timezone handling. Schema validation failures at startup may indicate unapplied migrations or mismatched mapping/schema.
 
-### 10.6. Quan hệ LAZY bị truy cập quá muộn
+### 10.6. LAZY Relationships Accessed Too Late
 
-Khi `EntityManager` đã đóng, việc mở thêm một quan hệ lazy chưa được tải có thể không thực hiện được. Tránh trả trực tiếp entity ra bên ngoài rồi dựa vào việc JSON serializer tự lấy mọi quan hệ. Hãy chủ động chọn fetch plan và chuyển thành DTO trong transaction.
+Once `EntityManager` is closed, opening an unloaded lazy relationship may fail. Avoid returning entities directly to external layers and relying on a JSON serializer to load every association. Proactively choose a fetch plan and map to a DTO inside the transaction.
 
-### 10.7. Chạy SQL quá nhiều dù chỉ gọi một repository
+### 10.7. Too Many SQL Queries Executed from a Single Repository Call
 
-Một câu lệnh JPA không đồng nghĩa với một câu SQL. Chẳng hạn truy cập 100 đơn hàng rồi lần lượt lấy dòng hàng của từng đơn có thể tạo dạng truy vấn N+1. Cần quan sát SQL log, execution plan và số lượt DB round-trip trước khi chọn fetch join, entity graph, batch fetching hoặc DTO.
+One JPA statement does not equal one SQL statement. For example, fetching 100 orders and then accessing each order's lines one by one can trigger N+1 queries. Inspect SQL logs, execution plans, and DB round-trip counts before choosing fetch joins, entity graphs, batch fetching, or DTOs.
 
-## 11. Quy trình thực hiện khi thiết kế một persistence unit mới
+## 11. Workflow for Designing a New Persistence Unit
 
-Có thể áp dụng quy trình sau cho một dự án thực tế:
+You can apply the following workflow to a real-world project:
 
-1. **Xác định use case và transaction boundary.** Những thông tin nào phải được đọc/ghi cùng nhau? Ví dụ tạo đơn cần khách hàng, sản phẩm, đơn và các dòng hàng.
-2. **Chọn ranh giới mô hình entity.** Xác định entity nào có vòng đời độc lập, entity nào phụ thuộc entity cha, entity nào chỉ là tham chiếu.
-3. **Vẽ lược đồ quan hệ.** Định nghĩa khóa chính, khóa ngoại, unique, nullable, kiểu tiền tệ/thời gian, chỉ mục và ràng buộc nghiệp vụ.
-4. **Ánh xạ JPA.** Chọn `@Entity`, `@Id`, `@ManyToOne`, `@OneToMany`, `mappedBy`, `cascade`, `orphanRemoval` và chiến lược fetch có chủ đích.
-5. **Chọn cấu hình persistence unit.** Đặt tên, chọn provider, liệt kê/quét entity, chọn DataSource và RESOURCE_LOCAL/JTA dựa trên môi trường chạy.
-6. **Triển khai schema migration.** Đảm bảo database thật tương thích với mapping, không phụ thuộc vào thao tác cập nhật schema không kiểm soát.
-7. **Thiết kế phạm vi context và transaction.** Sử dụng factory dài hạn, context theo đơn vị công việc, commit/rollback rõ ràng.
-8. **Thiết kế cách đọc dữ liệu.** Mỗi use case xác định fetch plan, DTO/projection và giới hạn phân trang phù hợp.
-9. **Chuẩn bị cho thay đổi.** Quy hoạch versioning/migration, đồng thời, logging truy vấn và tách persistence unit nếu ranh giới dữ liệu thực sự thay đổi.
+1. **Identify use cases and transaction boundaries.** Which pieces of information must be read/written together? For example, placing an order requires customer, product, order, and order lines.
+2. **Choose entity model boundaries.** Determine which entities have independent lifecycles, which depend on a parent entity, and which are purely references.
+3. **Draw the relational schema.** Define primary keys, foreign keys, unique, nullable, monetary/temporal types, indexes, and business constraints.
+4. **Apply JPA mappings.** Choose `@Entity`, `@Id`, `@ManyToOne`, `@OneToMany`, `mappedBy`, `cascade`, `orphanRemoval`, and intentional fetch strategies.
+5. **Choose persistence unit configuration.** Name the unit, select the provider, list/scan entities, choose the DataSource, and decide between `RESOURCE_LOCAL` and `JTA` based on the runtime environment.
+6. **Implement schema migrations.** Ensure the actual database matches the mapping without relying on uncontrolled schema auto-updates.
+7. **Design context and transaction scope.** Use a long-lived factory, unit-of-work-scoped contexts, and explicit commit/rollback.
+8. **Design data reads.** For each use case, choose the appropriate fetch plan, DTO/projection, and pagination limits.
+9. **Prepare for change.** Plan versioning/migrations, concurrency handling, query logging, and splitting persistence units if data boundaries truly change.
 
-### Bài tập mở rộng
+### Extended Exercises
 
-Với mô hình ở trên, thử bổ sung ba yêu cầu:
+With the model above, try adding three requirements:
 
-- **Một đơn có nhiều sản phẩm:** dùng `PurchaseOrder.addLine(...)` nhiều lần, rồi kiểm tra cách `cascade` lưu các dòng hàng trong cùng transaction.
-- **Lấy lịch sử đơn của khách hàng:** viết JPQL truy vấn `PurchaseOrder` theo `customer.id`, có sắp xếp theo `orderedAt` và phân trang; không bắt buộc thêm `List<PurchaseOrder>` vào entity khách hàng.
-- **Đơn đã đặt không được sửa giá:** tiếp tục lưu `unitPriceAtPurchase`, đồng thời quyết định trường hợp chỉnh sửa dòng, hủy đơn, giảm giá hoặc áp mã khuyến mãi trong domain mà không dựa vào giá hiện tại của `Product`.
+- **One order with multiple products:** call `PurchaseOrder.addLine(...)` multiple times, then observe how `cascade` saves the order lines within the same transaction.
+- **Fetch a customer's order history:** write a JPQL query for `PurchaseOrder` by `customer.id`, ordered by `orderedAt` with pagination; you do not have to add `List<PurchaseOrder>` to the customer entity.
+- **Placed orders must not change price:** continue storing `unitPriceAtPurchase`, while deciding in the domain how line edits, order cancellations, discounts, or promo codes work without relying on `Product`'s current price.
 
-Một persistence unit tốt là một ranh giới cấu hình phù hợp với **mô hình dữ liệu và transaction thực tế**: nó gom những entity cần được provider quản lý thống nhất, chỉ rõ kết nối/transaction, và giúp mã Java làm việc thông qua `EntityManager` hoặc repository mà vẫn giữ nguyên các ràng buộc của cơ sở dữ liệu.
+A good persistence unit is a configuration boundary aligned with the **actual data model and transactions**: it groups entities that must be managed consistently by the provider, specifies connections/transactions clearly, and lets Java code work through `EntityManager` or repositories while preserving database constraints.

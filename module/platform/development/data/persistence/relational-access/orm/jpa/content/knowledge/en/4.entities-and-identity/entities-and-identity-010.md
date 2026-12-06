@@ -1,61 +1,61 @@
-# Ràng buộc lớp entity và khả năng dùng đối tượng bất biến theo phiên bản
+# Entity Class Constraints and Support for Immutable Objects Across Versions
 
-Trong Java thuần, một đối tượng bất biến (*immutable object*) thường được thiết kế bằng `final class`, các trường `private final`, khởi tạo đầy đủ qua constructor và không cho sửa trạng thái sau khi tạo. Cách thiết kế này có nhiều ưu điểm: dễ suy luận, ít lỗi do thay đổi ngoài ý muốn và thuận tiện khi dùng làm value object.
+In plain Java, an *immutable object* is typically designed with a `final class`, `private final` fields, full initialization via constructor, and no state mutation after creation. This design has clear advantages: easier reasoning, fewer bugs from unintended mutation, and convenience as a value object.
 
-Nhưng **entity của JPA không phải một Java object tùy ý**. Entity có định danh lâu dài trong cơ sở dữ liệu, phải được provider khởi tạo khi truy vấn, được theo dõi trong persistence context và có thể được đồng bộ lại khi trạng thái thay đổi. Vì vậy, đặc tả JPA đặt ra ràng buộc về **loại lớp, constructor, từ khóa `final`, trường dữ liệu và cách truy cập trạng thái**.
+However, **a JPA entity is not an arbitrary Java object**. An entity has durable identity in the database, must be instantiated by the provider during queries, is tracked in a persistence context, and can be synchronized back when its state changes. Therefore, the JPA specification imposes constraints on **class kind, constructors, the `final` modifier, fields, and state access**.
 
-Điểm dễ nhầm là **không cho mã nghiệp vụ thay đổi entity** khác với **entity bất biến tuyệt đối theo cú pháp Java**. Một lớp không có public setter vẫn có thể hợp lệ với JPA; ngược lại, một `record` Java là immutable nhưng không thể được đánh dấu `@Entity` theo Jakarta Persistence 3.2. Khả năng dùng `record` trong mapping cũng khác nhau giữa các phiên bản đặc tả.
+A common point of confusion is conflating **preventing business code from mutating an entity** with **strict Java-level immutability**. A class without public setters can still be completely valid in JPA; conversely, a Java `record` is immutable yet cannot be annotated with `@Entity` under Jakarta Persistence 3.2. Support for using `record` in mappings also differs across specification versions.
 
-Bài học này giải thích các giới hạn đó, cách thiết kế entity có kiểm soát thay đổi, và cách tận dụng immutable value object mà vẫn giữ tính tương thích với JPA.
+This lesson explains those constraints, how to design entities with controlled mutability, and how to leverage immutable value objects while preserving JPA compatibility.
 
-## 1. Vì sao JPA đặt ra ràng buộc đối với entity?
+## 1. Why Does JPA Impose Constraints on Entities?
 
-Một đoạn mã đơn giản:
+A simple snippet:
 
 ```java
 Book book = em.find(Book.class, 42L);
 book.changeTitle("Jakarta Persistence");
-// Khi flush/commit, provider có thể phát hiện thay đổi và gửi UPDATE.
+// At flush/commit, the provider can detect changes and send an UPDATE.
 ```
 
-Ẩn sau `find()` là nhiều công việc của provider:
+Behind `find()`, the provider performs multiple tasks:
 
-1. Dùng metadata xác định `Book` ánh xạ đến bảng nào và khóa chính nằm ở đâu.
-2. Tạo hoặc tìm lại một instance tương ứng trong persistence context.
-3. Đọc dữ liệu từ JDBC và điền vào những thuộc tính được ánh xạ.
-4. Có thể chuẩn bị proxy hoặc enhancement để hỗ trợ lazy loading và theo dõi thay đổi.
-5. Phát hiện sự thay đổi của entity đang được quản lý rồi đồng bộ xuống cơ sở dữ liệu.
+1. Uses metadata to determine which table `Book` maps to and where its primary key lies.
+2. Creates or retrieves a corresponding instance in the persistence context.
+3. Reads data from JDBC and populates the mapped attributes.
+4. Optionally prepares proxies or bytecode enhancement for lazy loading and change tracking.
+5. Detects modifications on managed entities and synchronizes them to the database.
 
-Một đối tượng thiết kế theo kiểu `final class`, chỉ có constructor nhận mọi thuộc tính và mọi trường đều `final` không đáp ứng trực tiếp những cơ chế này theo hợp đồng portable của JPA. Một số provider hỗ trợ thêm các trường hợp riêng; nhưng **chạy được với một provider không đồng nghĩa với tuân thủ đặc tả để chuyển sang provider khác**.
+An object designed as a `final class` with only an all-arguments constructor and all `final` fields does not directly satisfy these mechanisms under JPA's portable contract. Some providers support additional proprietary cases; however, **working with one provider does not mean specification compliance for migrating to another**.
 
-### Entity và value object không có cùng nhiệm vụ
+### Entities and Value Objects Have Different Jobs
 
-| Đặc tính | Entity | Value object |
+| Characteristic | Entity | Value Object |
 |---|---|---|
-| Cách xác định cùng một đối tượng nghiệp vụ | Dựa trên định danh ổn định, ví dụ khóa chính | Dựa trên giá trị các thuộc tính |
-| Vòng đời | New, managed, detached, removed | Thường tạo ra rồi thay bằng instance khác |
-| Quan hệ với JPA | Có persistence identity và persistence context | Thường là basic type, embeddable hoặc DTO |
-| Khả năng thay đổi | Có thể được provider theo dõi và cập nhật | Thường ưu tiên immutable |
-| Ví dụ | `Book`, `Customer`, `Order` | `Address`, `Money`, `DateRange` |
+| How the same domain object is identified | Based on stable identity, such as a primary key | Based on attribute values |
+| Lifecycle | New, managed, detached, removed | Typically created and replaced wholesale with another instance |
+| Relationship with JPA | Has persistence identity and persistence context | Typically basic types, embeddables, or DTOs |
+| Mutability | Tracked and updated by the provider | Usually prefers immutability |
+| Examples | `Book`, `Customer`, `Order` | `Address`, `Money`, `DateRange` |
 
-Trong thiết kế hướng miền (DDD), bất biến hóa value object và giới hạn quyền sửa entity thường bổ trợ nhau: entity giữ identity, còn các giá trị cấu thành có thể được thay nguyên khối.
+In Domain-Driven Design (DDD), making value objects immutable and constraining entity mutations complement each other: entities hold identity, while constituent values can be replaced as whole units.
 
-## 2. Những yêu cầu bắt buộc đối với lớp `@Entity`
+## 2. Mandatory Requirements for `@Entity` Classes
 
-Với **Jakarta Persistence 3.2**, quy tắc cốt lõi ở mục *The Entity Class* là:
+Under **Jakarta Persistence 3.2**, the core rules in the *The Entity Class* section are:
 
-- Lớp được đánh dấu `@Entity` hoặc khai báo là entity trong XML mapping.
-- Entity phải là **lớp top-level** hoặc **lớp lồng tĩnh** (`static nested class`). Không được dùng `enum`, `record` hoặc `interface` làm entity.
-- Entity phải có constructor **không tham số, `public` hoặc `protected`** để provider tạo instance. Có thể có thêm constructor khác cho ứng dụng.
-- Bản thân lớp entity **không được `final`**.
-- Các phương thức của entity và những **instance field được persistence quản lý** **không được `final`**.
-- Entity có thể là lớp `abstract` hoặc lớp cụ thể, có thể tham gia quan hệ kế thừa phù hợp.
-- Trạng thái persistent phải được biểu diễn thông qua field hoặc JavaBeans property theo quy tắc access type của JPA.
-- Mọi entity phải có khóa chính, được khai báo trên entity root hoặc mapped superclass trong hierarchy.
+- The class is annotated with `@Entity` or declared as an entity in XML mapping.
+- The entity must be a **top-level class** or a **static nested class** (`static nested class`). `enum`, `record`, and `interface` cannot be used as entities.
+- The entity must have a **`public` or `protected` no-argument constructor** so the provider can instantiate it. Additional constructors may exist for application code.
+- The entity class itself **must not be `final`**.
+- Entity methods and **persistent instance fields** **must not be `final`**.
+- An entity can be an `abstract` class or a concrete class, and can participate in suitable inheritance hierarchies.
+- Persistent state must be represented via fields or JavaBeans properties following JPA access-type rules.
+- Every entity must have a primary key, declared on the root entity or a mapped superclass in the hierarchy.
 
-Những quy tắc này là yêu cầu của **đặc tả**. Một provider có thể mở rộng khả năng ánh xạ ngoài đặc tả, nhưng mã dựa vào hành vi mở rộng sẽ mất bớt tính di động.
+These rules are requirements of the **specification**. A provider may extend mapping capabilities beyond the specification, but code relying on extended behavior sacrifices portability.
 
-### 2.1. Entity hợp lệ với field access
+### 2.1. Valid Entity Using Field Access
 
 ```java
 package example.domain;
@@ -85,7 +85,7 @@ public class Book {
     private long version;
 
     protected Book() {
-        // JPA provider dùng constructor này khi khởi tạo entity.
+        // JPA provider uses this constructor when instantiating the entity.
     }
 
     public Book(String title) {
@@ -109,13 +109,13 @@ public class Book {
 }
 ```
 
-Lớp `Book` không phải `final`, có `protected Book()`, các field persistent không phải `final`, và có một `@Id`. Nhờ `@Access(AccessType.FIELD)`, provider có thể đọc/ghi các field được ánh xạ mà ứng dụng không cần tạo public setter cho `id` hoặc `version`.
+`Book` is non-`final`, has `protected Book()`, has non-`final` persistent fields, and has an `@Id`. Thanks to `@Access(AccessType.FIELD)`, the provider can read/write mapped fields without the application exposing public setters for `id` or `version`.
 
-Ứng dụng vẫn giữ một **giao diện nghiệp vụ có kiểm soát**: muốn đổi tiêu đề phải đi qua `changeTitle()`, nơi kiểm tra quy tắc hợp lệ. Đây là ví dụ của **encapsulation/controlled mutability**, không phải immutable object tuyệt đối.
+The application still enforces a **controlled domain API**: changing the title must go through `changeTitle()`, which validates business rules. This is an example of **encapsulation / controlled mutability**, not a strictly immutable object.
 
-### 2.2. Constructor không tham số là để provider khởi tạo
+### 2.2. The No-Argument Constructor Is for Provider Instantiation
 
-**Không đúng nếu muốn portable:**
+**Invalid if portability is required:**
 
 ```java
 @Entity
@@ -130,9 +130,9 @@ public class Book {
 }
 ```
 
-Khi có constructor nhận tham số do lập trình viên khai báo, Java không tự tạo constructor không tham số. Entity trên thiếu constructor mà JPA yêu cầu.
+When a developer declares a parameterized constructor, Java stops generating a no-argument constructor automatically. The entity above lacks the constructor JPA requires.
 
-**Sửa:**
+**Fix:**
 
 ```java
 @Entity
@@ -150,15 +150,15 @@ public class Book {
 }
 ```
 
-Constructor không tham số không cần làm tất cả công việc của constructor nghiệp vụ. Provider có thể khởi tạo một instance tạm thời rồi nạp trạng thái từ cơ sở dữ liệu. Vì thế, đừng viết logic nghiệp vụ quan trọng trong no-arg constructor với giả định mọi trường đã có giá trị đầy đủ tại thời điểm đó.
+The no-argument constructor does not need to repeat all logic from the business constructor. The provider may instantiate a blank instance and then populate state from the database. Therefore, avoid putting critical business logic in the no-arg constructor assuming all fields already hold complete values at that instant.
 
-Constructor `private` hoặc package-private có thể được một số provider chấp nhận trong các điều kiện riêng, nhưng không đáp ứng yêu cầu portable `public`/`protected` của Jakarta Persistence 3.2.
+`private` or package-private constructors may be accepted by certain providers under specific conditions, yet they fail the portable `public`/`protected` requirement of Jakarta Persistence 3.2.
 
-### 2.3. Entity không được `final`
+### 2.3. Entities Must Not Be `final`
 
 ```java
 @Entity
-public final class Book { // Không hợp lệ theo chuẩn JPA.
+public final class Book { // Invalid under standard JPA.
     @Id
     private Long id;
 
@@ -166,44 +166,44 @@ public final class Book { // Không hợp lệ theo chuẩn JPA.
 }
 ```
 
-Một lý do thực tiễn là nhiều provider sử dụng cơ chế **proxy kế thừa từ entity** để thực hiện lazy loading. Lớp `final` không thể được subclass; phương thức `final` không thể bị override. Tuy nhiên, ràng buộc `final` là yêu cầu của đặc tả, không chỉ là một mẹo để tránh lỗi lazy loading: ngay cả khi truy vấn hiện tại không dùng proxy, class `final` vẫn không phải thiết kế entity portable.
+One practical reason is that many providers use **subclass proxies extending the entity** to implement lazy loading. A `final` class cannot be subclassed; `final` methods cannot be overridden. However, the `final` restriction is a specification requirement, not merely a trick to avoid lazy-loading bugs: even if a given query uses no proxy, a `final` class is still not a portable entity design.
 
-Các entity `abstract` được chấp nhận và hữu ích cho inheritance mapping. Ví dụ một entity trừu tượng `Payment` có các entity con `CardPayment` và `TransferPayment`. Việc một entity là `abstract` không xóa bỏ các quy tắc về constructor hoặc field persistent.
+`abstract` entities are allowed and useful for inheritance mapping. For example, an abstract `Payment` entity can have child entities `CardPayment` and `TransferPayment`. Making an entity `abstract` does not remove constructor or persistent-field rules.
 
-### 2.4. Field persistent không được `final`
+### 2.4. Persistent Fields Must Not Be `final`
 
 ```java
 @Entity
 public class Book {
     @Id
-    private final Long id;      // Không hợp lệ theo JPA chuẩn.
+    private final Long id;      // Invalid under standard JPA.
 
-    private final String title; // Persistent field cũng không được final.
+    private final String title; // Persistent fields must also not be final.
 
     // ...
 }
 ```
 
-Các field Java `final` thường chỉ được gán một lần khi khởi tạo. Trái lại, provider cần đưa dữ liệu truy vấn từ database vào entity theo access strategy và có thể thay đổi trạng thái khi merge, refresh hoặc đồng bộ relationship.
+Java `final` fields can typically only be assigned once during initialization. By contrast, the provider needs to populate database query results into the entity according to the access strategy and may update state during merge, refresh, or association synchronization.
 
-Từ khóa `final` của field còn cần phân biệt với **định danh bất biến về mặt nghiệp vụ**. Không cho người dùng thay khóa chính **không đòi hỏi khai báo Java field `final`**. Ta có thể dùng `private Long id`, không có `setId()`, chỉ cung cấp `getId()`. Provider vẫn có thể nạp/gán id khi cần.
+Field `final` must also be distinguished from **business-level identifier immutability**. Preventing callers from changing the primary key **does not require declaring the Java field `final`**. You can use `private Long id`, omit `setId()`, and expose only `getId()`. The provider can still hydrate/assign `id` as needed.
 
-Các hằng số không phải persistent state, chẳng hạn `private static final String TYPE = "BOOK";`, không nằm trong nhóm *persistent instance variable* này. Tránh hiểu nhầm rằng mọi khai báo `final` trên bất kỳ dữ liệu nào trong entity đều bị cấm.
+Constants that are not persistent state, such as `private static final String TYPE = "BOOK";`, do not fall under *persistent instance variables*. Avoid misunderstanding this as forbidding every `final` declaration on any constant inside an entity.
 
-### 2.5. Visibility của field và access type
+### 2.5. Field Visibility and Access Type
 
-Theo đặc tả, các instance field của entity dùng để biểu diễn trạng thái phải có visibility `private`, `protected` hoặc package-private. Field persistent không nên được phơi ra dưới dạng `public`.
+Per the specification, entity instance fields representing state must have `private`, `protected`, or package-private visibility. Persistent fields should not be exposed as `public`.
 
-JPA có hai cách truy cập chủ yếu:
+JPA has two primary access strategies:
 
-| Cách truy cập | Metadata thường đặt ở đâu? | Cách provider đọc và ghi giá trị |
+| Access Strategy | Where Metadata Typically Sits | How the Provider Reads and Writes Values |
 |---|---|---|
-| **Field access** | Field, ví dụ `@Id private Long id` | Provider truy cập trực tiếp field |
-| **Property access** | Getter, ví dụ `@Id public Long getId()` | Provider dùng JavaBeans property accessors |
+| **Field access** | Fields, e.g., `@Id private Long id` | Provider accesses fields directly |
+| **Property access** | Getters, e.g., `@Id public Long getId()` | Provider uses JavaBeans property accessors |
 
-Khi dùng **field access**, có thể ẩn setter và chỉ cung cấp business method. Khi dùng **property access**, getter phải có visibility phù hợp, và phần truy cập property phải cho phép provider thực hiện những thao tác đọc/ghi cần thiết. Đặc tả định nghĩa chi tiết yêu cầu với JavaBeans property; không nên xóa setter một cách tùy tiện trong mô hình property access chỉ để ép class “immutable”.
+With **field access**, setters can be omitted and only business methods exposed. With **property access**, getters must have suitable visibility, and property accessors must allow the provider to perform necessary reads and writes. The specification details requirements for JavaBeans properties; never delete setters arbitrarily under property access just to force a class to look "immutable".
 
-Ví dụ property access:
+Property access example:
 
 ```java
 @Entity
@@ -233,11 +233,11 @@ public class Category {
 }
 ```
 
-Mã nghiệp vụ không nhận public setter ở đây; provider vẫn có setter cần thiết. Trong thực hành, field access thường đơn giản hơn khi thiết kế entity với các hành vi nghiệp vụ thay cho setter hàng loạt.
+Business code sees no public setters here, while the provider still has the setters it needs. In practice, field access is usually simpler when designing entities around domain behaviors instead of bulk setters.
 
-### 2.6. Entity identity và trạng thái persistent
+### 2.6. Entity Identity and Persistent State
 
-Entity cần khóa chính `@Id` hoặc `@EmbeddedId` để định danh trong persistence context và cơ sở dữ liệu. Tính bất biến của **khóa chính sau khi entity đã persistent** là một nguyên tắc quan trọng:
+An entity needs an `@Id` or `@EmbeddedId` primary key to establish identity in the persistence context and database. **Immutability of the primary key once an entity is persistent** is an important rule:
 
 ```java
 @Id
@@ -248,36 +248,36 @@ public Long getId() {
     return id;
 }
 
-// Không cung cấp public setId(Long).
+// Do not provide public setId(Long).
 ```
 
-Khi entity đang managed, ứng dụng không nên tự sửa khóa chính. Việc thay đổi khóa chính của một entity đã persistent không được JPA bảo đảm có ngữ nghĩa portable. Nếu cần một mã nghiệp vụ có thể thay đổi, hãy cân nhắc mô hình hóa nó như một thuộc tính riêng, không phải identifier.
+While an entity is managed, the application should never alter its primary key. Mutating the primary key of an already-persistent entity has no portable semantics guaranteed by JPA. If a mutable business code is needed, model it as a separate attribute rather than the identifier.
 
-Một entity khác biệt với immutable value object ở chỗ nó có **identity và lifecycle**. Trong cùng persistence context, JPA duy trì một managed instance nhất quán cho một entity identity; nếu muốn sửa đối tượng đó, thường thay đổi state trên instance managed, không tạo một instance mới mỗi lần giống như thay `record`.
+An entity differs from an immutable value object by having **identity and lifecycle**. Within the same persistence context, JPA maintains one consistent managed instance for a given entity identity; to update that entity, you normally mutate state on the managed instance rather than creating a brand-new instance every time like replacing a `record`.
 
-## 3. Java immutable object và “entity chỉ đọc” khác nhau thế nào?
+## 3. How Do Java Immutable Objects and "Read-Only Entities" Differ?
 
-Khái niệm “bất biến” có ít nhất bốn cấp độ dễ bị trộn lẫn:
+The concept of "immutability" spans at least four levels that are easily conflated:
 
-| Mục tiêu | Cách thực hiện thường gặp | Có biến entity thành Java immutable object không? |
+| Goal | Common Implementation | Does It Make the Entity a Java Immutable Object? |
 |---|---|---|
-| **Không công khai khả năng sửa** | Private field, không public setter, chỉ có business method | Không; field vẫn thay đổi nội bộ/provider |
-| **Không cho sửa một số thuộc tính sau INSERT** | Mapping như `@Column(updatable = false)` | Không; chỉ ảnh hưởng SQL cập nhật thuộc tính đó |
-| **Provider xem một entity là read-only** | Cơ chế provider-specific như Hibernate `@Immutable` | Không; Java object vẫn có thể bị sửa trong RAM |
-| **Bất biến thực sự ở cấp ngôn ngữ** | `final class`, `private final` field, constructor đầy đủ/`record` | Không portable dưới dạng `@Entity` theo JPA 3.2 |
+| **Hide mutation APIs** | Private fields, no public setters, business methods only | No; fields still change internally / via provider |
+| **Prevent updating certain columns after INSERT** | Mapping such as `@Column(updatable = false)` | No; only affects generated SQL updates for that column |
+| **Provider treats an entity as read-only** | Provider-specific mechanism such as Hibernate `@Immutable` | No; the Java object can still be mutated in RAM |
+| **True language-level immutability** | `final class`, `private final` fields, full constructor / `record` | Not portable as `@Entity` under JPA 3.2 |
 
-Ví dụ:
+Example:
 
 ```java
 @Column(name = "created_by", updatable = false)
 private String createdBy;
 ```
 
-`updatable = false` khiến cột này bị loại khỏi các câu lệnh `UPDATE` sinh từ mapping tương ứng. Nó **không ngăn** code gọi một setter hay thay field trong bộ nhớ, không bảo vệ bản ghi trước thao tác SQL trực tiếp, và cũng không tự động áp dụng cơ chế read-only cho toàn bộ entity.
+`updatable = false` omits this column from `UPDATE` statements generated from the mapping. It **does not prevent** code from calling a setter or modifying the field in memory, does not guard records against direct SQL, and does not automatically make the whole entity read-only.
 
-Tương tự, `@Version` hỗ trợ **optimistic locking** để phát hiện xung đột cập nhật. Nó không làm entity immutable.
+Similarly, `@Version` supports **optimistic locking** to detect concurrent update conflicts. It does not make an entity immutable.
 
-### “Không có setter” chưa phải immutable
+### "No Setters" Does Not Equal Immutable
 
 ```java
 @Entity
@@ -299,27 +299,27 @@ public class UserAccount {
 }
 ```
 
-Về API, mã ngoài không được gán tùy ý qua `setDisplayName(...)`. Nhưng `rename()` vẫn thay đổi state. Khi entity managed, provider có thể dirty-check rồi cập nhật CSDL.
+At the API level, external code cannot assign arbitrarily via `setDisplayName(...)`. Yet `rename()` still mutates state. When the entity is managed, the provider can dirty-check and update the DB.
 
-Đó thường là thiết kế **phù hợp hơn cho entity JPA**: giới hạn điểm thay đổi, giữ invariant, nhưng vẫn cho provider thực hiện vòng đời ORM.
+That is usually the **more appropriate design for JPA entities**: constraining mutation entry points and protecting invariants while still allowing the provider to run the ORM lifecycle.
 
-## 4. Quy tắc thay đổi qua các phiên bản JPA/Jakarta Persistence
+## 4. Evolution of Rules Across JPA / Jakarta Persistence Versions
 
-Ràng buộc entity có lịch sử lâu dài và nhìn chung không thay đổi đột ngột. Những thay đổi đáng chú ý liên quan tới immutable data object chủ yếu nằm ở **embeddable và composite-key classes**, không phải việc biến `@Entity` thành Java `record`.
+Entity constraints have a long history and generally do not change abruptly. Notable changes around immutable data objects mainly concern **embeddables and composite-key classes**, not turning `@Entity` into a Java `record`.
 
-| Đặc tả | Namespace / đặc điểm | Entity class | Khả năng dùng immutable record |
+| Specification | Namespace / Characteristics | Entity Class | Support for Immutable Records |
 |---|---|---|---|
-| **JPA 2.2** | `javax.persistence` | Top-level class; có no-arg `public`/`protected`; class/method/persistent field không `final` | Java `record` không phải mô hình portable của JPA 2.2 |
-| **Jakarta Persistence 3.0** | Chuyển sang `jakarta.persistence` | Vẫn giữ yêu cầu top-level, non-final, no-arg | Chưa chuẩn hóa record embeddable |
-| **Jakarta Persistence 3.1** | Bổ sung nhiều API, giữ ràng buộc class cốt lõi | Vẫn yêu cầu top-level, non-final, no-arg | Record chưa là embeddable portable theo chuẩn 3.1 |
-| **Jakarta Persistence 3.2** | Mở rộng mô hình class và khóa | Entity có thể top-level **hoặc static nested**; vẫn không nhận `record`/`final` | **Cho phép record làm `@Embeddable` và lớp composite primary key** |
-| **Jakarta Persistence 4.0 (bản nháp đang phát triển)** | API đang được thiết kế và thay đổi | Tài liệu nháp vẫn giữ entity non-final, no-arg, không dùng record làm entity | Chỉ dựa vào tính năng của bản chính thức được provider hỗ trợ khi triển khai |
+| **JPA 2.2** | `javax.persistence` | Top-level class; `public`/`protected` no-arg; non-`final` class/methods/persistent fields | Java `record` is not a portable JPA 2.2 model |
+| **Jakarta Persistence 3.0** | Moved to `jakarta.persistence` | Keeps top-level, non-final, no-arg requirements | Record embeddable not yet standardized |
+| **Jakarta Persistence 3.1** | Added APIs, kept core class constraints | Still requires top-level, non-final, no-arg | Records are not yet portable embeddables in 3.1 |
+| **Jakarta Persistence 3.2** | Expanded class and key models | Entity may be top-level **or static nested**; still rejects `record`/`final` | **Allows `record` as `@Embeddable` and composite primary key classes** |
+| **Jakarta Persistence 4.0 (working draft)** | API under active design and evolution | Drafts still keep entities non-final, no-arg, without records as entities | Rely only on finalized features supported by your provider at deployment |
 
-**Lưu ý về phiên bản:** bảng trên nói về mức đảm bảo của **đặc tả**, không khẳng định từng bản Hibernate/EclipseLink đều đã triển khai đầy đủ các tính năng tương ứng. Trước khi chọn code dùng record, hãy kiểm tra *phiên bản Jakarta Persistence API*, *provider*, *phiên bản Java* và kết quả kiểm chứng trên CSDL mục tiêu.
+**Version note:** the table above describes **specification** guarantees, not claims that every Hibernate/EclipseLink release implements every feature completely. Before choosing record-based mappings, verify *Jakarta Persistence API version*, *provider*, *Java version*, and test results on the target DB.
 
-### 4.1. Đổi `javax.persistence` sang `jakarta.persistence` không xóa ràng buộc entity
+### 4.1. Switching `javax.persistence` to `jakarta.persistence` Does Not Remove Entity Constraints
 
-Ví dụ hai import thuộc hai thế hệ API:
+Two imports from two API generations:
 
 ```java
 // JPA 2.2
@@ -329,11 +329,11 @@ import javax.persistence.Entity;
 import jakarta.persistence.Entity;
 ```
 
-Việc đổi namespace là một thay đổi quan trọng cho dependency và môi trường chạy. Nó **không tự động cho phép** dùng `final entity`, `record @Entity` hoặc bỏ no-arg constructor trong chương trình portable.
+Changing the namespace is an important dependency and runtime migration step. It **does not automatically allow** `final` entities, `record @Entity`, or omitting no-arg constructors in portable code.
 
-### 4.2. Bước ngoặt ở 3.2: record làm embeddable, không phải entity
+### 4.2. The 3.2 Milestone: Records as Embeddables, Not Entities
 
-Java `record` thường phù hợp để chứa **giá trị**. Trong Jakarta Persistence 3.2, một `record` có thể được đánh dấu `@Embeddable`:
+Java `record` naturally fits **value** containers. In Jakarta Persistence 3.2, a `record` can be annotated with `@Embeddable`:
 
 ```java
 package example.domain;
@@ -348,25 +348,25 @@ public record Address(
 ) {}
 ```
 
-Một record có các thành phần `final` và constructor nhận giá trị, không có constructor không tham số. Ở phiên bản 3.2, đây vẫn là **embeddable hợp lệ theo đặc tả** vì record được hỗ trợ bằng cách khởi tạo qua constructor phù hợp với thành phần của record.
+A record has `final` components and a canonical constructor taking values, with no no-argument constructor. In version 3.2, this is a **valid embeddable per the specification** because records are supported via instantiation through the constructor matching their components.
 
-Record vẫn **không được** khai báo:
+Records still **cannot** be declared as:
 
 ```java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 
-@Entity // Sai theo chuẩn Jakarta Persistence 3.2.
+@Entity // Invalid under Jakarta Persistence 3.2.
 public record Book(Long id, String title) {}
 ```
 
-Nguyên nhân không phải annotation sai cú pháp Java, mà là `record` không thỏa yêu cầu của một entity class JPA: bản thân record là `final`, thành phần của nó là `final`, không có mô hình setter/mutation như entity và không đáp ứng quy tắc entity.
+The reason is not invalid Java syntax for the annotation, but that a `record` does not satisfy JPA entity class requirements: the record itself is `final`, its components are `final`, it lacks the entity mutation/state model, and it violates entity rules.
 
-## 5. Thiết kế entity mutable có kiểm soát + embeddable immutable
+## 5. Designing a Controlled-Mutability Entity + Immutable Embeddable
 
-Một mô hình mạnh là để entity giữ khóa chính và lifecycle, trong khi các phần mô tả bằng giá trị được tạo dưới dạng immutable record.
+A strong pattern is letting the entity hold the primary key and lifecycle, while value-based descriptors are modeled as immutable records.
 
-### 5.1. Entity sở hữu một `Address` bất biến
+### 5.1. Entity Owning an Immutable `Address`
 
 ```java
 package example.domain;
@@ -420,7 +420,7 @@ public class Customer {
 }
 ```
 
-Khi thay địa chỉ:
+When changing address:
 
 ```java
 Customer customer = em.find(Customer.class, 10L);
@@ -431,18 +431,18 @@ customer.moveTo(new Address(
 ));
 ```
 
-Không có thao tác `customer.getAddress().setCity(...)` vì `Address` là record bất biến. Thay vì sửa từng thuộc tính của value object, ứng dụng **tạo một giá trị mới và gán vào field của entity đang managed**. Provider nhận biết entity state đã thay đổi rồi đồng bộ các cột của địa chỉ theo mapping.
+There is no `customer.getAddress().setCity(...)` because `Address` is an immutable record. Instead of editing individual attributes of a value object, the application **creates a new value and assigns it to the managed entity's field**. The provider detects that the entity's state changed and synchronizes the address columns according to the mapping.
 
-Điểm phân biệt quan trọng:
+Important distinctions:
 
-- `Customer` vẫn là entity mutable: field `address` không phải `final`.
-- `Address` là embeddable không có identity riêng: giá trị sống như một phần state của `Customer`.
-- Không dùng `em.persist(address)` để lưu riêng `Address` như entity.
-- Không được xem cùng một embedded object chia sẻ giữa nhiều entity là một đối tượng có vòng đời độc lập; với record bất biến, có thể tái sử dụng giá trị tại tầng Java nhưng mỗi mapping embeddable vẫn là state của entity sở hữu.
+- `Customer` remains a mutable entity: the `address` field is not `final`.
+- `Address` is an embeddable without its own identity: its values live as part of `Customer`'s state.
+- Do not call `em.persist(address)` to save `Address` independently like an entity.
+- Do not treat one embedded object shared across multiple entities as an object with an independent lifecycle; with an immutable record, values can be reused at the Java layer, yet each embeddable mapping remains state belonging to its owning entity.
 
-### 5.2. Ví dụ trước phiên bản 3.2: embeddable class thông thường
+### 5.2. Pre-3.2 Example: Plain Embeddable Class
 
-Trong JPA 2.2 hoặc Jakarta Persistence 3.0/3.1, để giữ mã portable, có thể biểu diễn `Address` bằng lớp `@Embeddable` thông thường:
+In JPA 2.2 or Jakarta Persistence 3.0/3.1, to keep code portable, `Address` can be modeled as a regular `@Embeddable` class:
 
 ```java
 import jakarta.persistence.Embeddable;
@@ -475,15 +475,15 @@ public class Address {
 }
 ```
 
-Mã ví dụ dùng namespace Jakarta 3.0/3.1; nếu phải biên dịch với JPA 2.2, hãy thay import thành `javax.persistence.Embeddable`.
+This snippet uses the Jakarta 3.0/3.1 namespace; if compiling against JPA 2.2, change the import to `javax.persistence.Embeddable`.
 
-Class này không có public setter, nên ứng dụng khó sửa nó từ bên ngoài. Tuy vậy các field **không `final`**, và lớp vẫn được thiết kế để provider có thể khởi tạo/nạp dữ liệu. Đây là **giao diện gần bất biến**, chưa phải immutable theo quy tắc của ngôn ngữ Java.
+This class has no public setters, making external mutation difficult. Still, its fields are **not `final`**, and the class is structured so the provider can instantiate and populate data. This provides a **near-immutable API**, though not language-level immutability in Java.
 
-Nếu một provider cũ hỗ trợ record embeddable thông qua tiện ích riêng trước Jakarta Persistence 3.2, đó là khả năng **provider-specific**, không nên gọi là bảo đảm của Jakarta Persistence 3.1.
+If an older provider supported record embeddables through proprietary extensions prior to Jakarta Persistence 3.2, that is a **provider-specific** capability and should not be cited as a Jakarta Persistence 3.1 guarantee.
 
-### 5.3. Khi cần immutable composite key
+### 5.3. When You Need an Immutable Composite Key
 
-Trong Jakarta Persistence 3.2, lớp khóa chính tổng hợp có thể là Java record. Ví dụ dùng `@EmbeddedId`:
+In Jakarta Persistence 3.2, a composite primary key class can be a Java record. Example using `@EmbeddedId`:
 
 ```java
 package example.domain;
@@ -525,36 +525,36 @@ public class OrderLine {
 }
 ```
 
-Khóa `OrderLineId` có semantics theo **giá trị** và được Java sinh `equals()`, `hashCode()`. Đây là lợi thế của record cho composite key, nhưng cần lưu ý:
+The `OrderLineId` key has **value** semantics and Java-generated `equals()` and `hashCode()`. That is a real benefit of records for composite keys, though note:
 
-- Các thành phần của khóa phải có type phù hợp với các cột CSDL.
-- Equality của khóa phải nhất quán với equality của các kiểu dữ liệu trong CSDL.
-- Sau khi entity được lưu, không nên thay `id` sang một giá trị khóa chính khác.
-- Khả năng dùng record làm `@EmbeddedId` hoặc `@IdClass` cần provider thực sự hỗ trợ Jakarta Persistence 3.2 hoặc tính năng tương đương.
+- Key components must have types matching the DB columns.
+- Key equality must stay consistent with equality of the database data types.
+- Once the entity is saved, never replace `id` with a different primary key value.
+- Using a record as `@EmbeddedId` or `@IdClass` requires a provider actually supporting Jakarta Persistence 3.2 or an equivalent feature.
 
-Khóa tổng hợp với `@IdClass` cũng có thể dùng record từ 3.2, miễn ánh xạ tên và kiểu thuộc tính giữa id class với entity tuân thủ quy tắc của JPA. Không được suy ra rằng **mọi record** đều là entity; record ở đây chỉ đóng vai trò **lớp biểu diễn khóa**.
+Composite keys with `@IdClass` can also use records starting in 3.2, provided attribute name and type mappings between the id class and entity follow JPA rules. Never infer from this that **every record** is an entity; the record here merely acts as the **key representation class**.
 
-## 6. Hibernate có thể chấp nhận thiết kế ngoài chuẩn ra sao?
+## 6. How Might Hibernate Accept Non-Standard Designs?
 
-Hibernate ORM cung cấp một số khả năng linh hoạt hơn yêu cầu portable của JPA. Chẳng hạn, tùy phiên bản và cách cấu hình bytecode enhancement:
+Hibernate ORM provides more flexibility than portable JPA requires. For example, depending on version and bytecode enhancement configuration:
 
-- Có thể chấp nhận entity `final` hoặc phương thức `final` ở một số trường hợp; nhưng proxy-based lazy loading có thể bị giới hạn.
-- Có thể chấp nhận no-arg constructor package-private, hoặc bổ sung constructor trong quá trình enhancement.
-- Có thể xử lý một số persistent field `final`; tuy nhiên cách nạp giá trị, reflection và tương thích với phiên bản Java có thể gây rủi ro.
-- Có thể hỗ trợ record value type trước khi tính năng đó được tiêu chuẩn hóa.
+- It may accept `final` entities or `final` methods in certain cases; however, proxy-based lazy loading can be limited.
+- It may accept package-private no-arg constructors, or synthesize constructors during enhancement.
+- It may handle certain `final` persistent fields; however, value hydration, reflection, and Java-version compatibility carry risks.
+- It supported record value types before the feature was standardized.
 
-Vì vậy, câu hỏi không nên chỉ là **“Hibernate chạy được không?”**, mà còn là:
+Therefore, the question should never be just **"Does Hibernate run it?"**, but also:
 
-1. Phiên bản Hibernate đang dùng có hỗ trợ trường hợp này không?
-2. Cấu hình enhancement và cách tạo proxy có ảnh hưởng gì không?
-3. Khi đổi provider hoặc nâng Java/JPA, mã có còn hoạt động không?
-4. Có thực sự cần phá ràng buộc chuẩn, hay chỉ cần ẩn setter và dùng immutable embeddable?
+1. Does the Hibernate version in use support this case?
+2. Do enhancement settings and proxy generation impose side effects?
+3. When switching providers or upgrading Java/JPA, will the code keep working?
+4. Do we genuinely need to break standard constraints, or can we simply hide setters and use immutable embeddables?
 
-Nếu mục tiêu là giáo trình JPA và mã có thể di chuyển giữa provider, nên **tuân thủ ràng buộc non-final + no-arg + persistent fields non-final** cho entity. Chỉ sử dụng ngoại lệ provider-specific khi đã chấp nhận ràng buộc kỹ thuật và kiểm chứng tác động của nó.
+If the goal is JPA fundamentals and cross-provider portability, **adhere to non-final + no-arg + non-final persistent fields** for entities. Use provider-specific exceptions only after accepting the technical trade-offs and verifying their impact.
 
-### 6.1. `@Immutable` của Hibernate không biến entity thành Java record
+### 6.1. Hibernate's `@Immutable` Does Not Turn an Entity into a Java Record
 
-Hibernate cung cấp `org.hibernate.annotations.Immutable`:
+Hibernate offers `org.hibernate.annotations.Immutable`:
 
 ```java
 import jakarta.persistence.Entity;
@@ -581,33 +581,33 @@ public class AuditSnapshot {
 }
 ```
 
-Với một entity được Hibernate đánh dấu `@Immutable`, thay đổi state của entity trong bộ nhớ **không được Hibernate đồng bộ xuống database** như cập nhật thông thường; Hibernate cũng có thể giảm chi phí dirty checking/snapshot cho entity này. Đó là **chính sách ORM ở runtime** của Hibernate.
+For an entity annotated with Hibernate `@Immutable`, in-memory state changes **are not synchronized down to the database** as normal updates by Hibernate; Hibernate can also reduce dirty-checking/snapshot overhead for that entity. This is a **Hibernate runtime ORM policy**.
 
-Điều này **không đồng nghĩa**:
+It **does not mean**:
 
-- Class trở thành Java `final` hoặc field trở thành `final`.
-- Trạng thái được bảo vệ trước mọi câu lệnh SQL trực tiếp, hệ thống khác hay thao tác ngoài ORM.
-- Có thể dùng `@Immutable` theo chuẩn JPA trên mọi provider; annotation này thuộc Hibernate.
-- Mọi thao tác thay đổi state đều phát sinh exception. Theo tài liệu Hibernate, các thay đổi bộ nhớ với immutable entity thường bị bỏ qua khi đồng bộ.
+- The class becomes Java `final` or fields become `final`.
+- State is protected from direct SQL statements, other systems, or non-ORM access.
+- `@Immutable` is portable JPA across all providers; this annotation belongs to Hibernate.
+- Every state modification throws an exception. Per Hibernate documentation, in-memory changes on immutable entities are typically ignored during synchronization.
 
-Trong ứng dụng cần tính bất biến bắt buộc ở **mức database**, có thể phải bổ sung quyền truy cập phù hợp, constraint, trigger hoặc kiến trúc chỉ cho insert dữ liệu mới theo yêu cầu nghiệp vụ. Annotation ORM một mình không phải cơ chế bảo mật hay bảo vệ tính toàn vẹn tuyệt đối.
+In applications needing mandatory immutability at the **database level**, you may need database permissions, constraints, triggers, or an append-only insert architecture per business requirements. An ORM annotation alone is neither a security boundary nor an absolute integrity guarantee.
 
-### 6.2. `@Column(updatable = false)` và `@Immutable` khác nhau
+### 6.2. `@Column(updatable = false)` vs. `@Immutable`
 
-| Thiết lập | Phạm vi | Giới hạn cần hiểu |
+| Setting | Scope | Limitations to Understand |
 |---|---|---|
-| `@Column(updatable = false)` | Từng cột trong SQL `UPDATE` do JPA sinh ra | Không chặn thay đổi giá trị trong RAM; cột vẫn có thể được đưa vào `INSERT` |
-| `@Immutable` của Hibernate | Entity/collection/attribute theo phạm vi annotation Hibernate | Không portable; không thay đổi luật Java về `final` |
-| Không public setter | API của lớp Java | Provider vẫn có quyền nạp hoặc thay đổi persistent field |
-| Ràng buộc CSDL | CSDL thực thi theo định nghĩa schema/permissions | Không quyết định entity có hợp lệ theo JPA hay không |
+| `@Column(updatable = false)` | Individual column in JPA-generated SQL `UPDATE` | Does not block in-RAM mutations; column is still included in `INSERT` |
+| Hibernate `@Immutable` | Entity/collection/attribute within Hibernate annotation scope | Not portable; does not alter Java `final` rules |
+| No public setters | Java class API | Provider still retains permission to hydrate or modify persistent fields |
+| DB constraints | Enforced by DBMS via schema/permissions | Does not determine whether an entity is valid under JPA |
 
-## 7. Lựa chọn thiết kế bất biến phù hợp với từng lớp
+## 7. Choosing an Immutability Design Fitted to Each Layer
 
-Không phải đối tượng nào có dữ liệu từ cơ sở dữ liệu cũng cần trở thành entity. Phân loại đúng thường giải quyết nhu cầu immutable hiệu quả hơn việc ép một entity thành `final`.
+Not every object holding database data needs to be an entity. Proper classification usually solves immutability needs better than forcing an entity to be `final`.
 
-### 7.1. Entity có identity: quản lý thay đổi qua nghiệp vụ
+### 7.1. Entities with Identity: Manage Mutations Through Domain Behavior
 
-Ví dụ một tài khoản:
+Account example:
 
 ```java
 @Entity
@@ -633,11 +633,11 @@ public class Account {
 }
 ```
 
-Mã ngoài không có `setActive(boolean)` để gán trạng thái tùy ý; hành vi `deactivate()` diễn đạt một chuyển trạng thái nghiệp vụ. Provider vẫn có thể quản lý và đồng bộ thay đổi này.
+External callers have no `setActive(boolean)` to flip state arbitrarily; `deactivate()` expresses a domain state transition. The provider can still manage and synchronize this change.
 
-### 7.2. Value object không có identity riêng: ưu tiên record nếu phiên bản cho phép
+### 7.2. Value Objects Without Independent Identity: Prefer Records When Version Permits
 
-Ví dụ số tiền:
+Money example:
 
 ```java
 import java.math.BigDecimal;
@@ -653,9 +653,9 @@ public record Money(BigDecimal amount, String currencyCode) {
 }
 ```
 
-Trong Jakarta Persistence 3.2, `Money` có thể là một value object embeddable. Cần bổ sung xử lý chuẩn hóa tiền tệ/làm tròn theo miền nghiệp vụ thực tế; ví dụ chỉ minh họa cách lưu giá trị trong một record.
+In Jakarta Persistence 3.2, `Money` can serve as an embeddable value object. Real domains should add currency normalization/rounding rules; the example simply illustrates holding values in a record.
 
-Entity có thể chứa:
+An entity can contain:
 
 ```java
 @Embedded
@@ -669,11 +669,11 @@ public void reprice(Money newPrice) {
 }
 ```
 
-Tùy mapping và ngữ cảnh, `@AttributeOverride` có thể cần để đặt tên cột hoặc tránh trùng cột khi cùng entity có nhiều embedded object cùng loại.
+Depending on mapping and context, `@AttributeOverride` may be needed to name columns or avoid column collisions when the same entity holds multiple embedded objects of the same type.
 
-### 7.3. DTO trả dữ liệu: record là lựa chọn độc lập với entity mapping
+### 7.3. Output DTOs: Records Are Independent of Entity Mapping
 
-Record cũng phù hợp với **DTO/projection**, kể cả khi entity phải được biểu diễn bằng lớp mutable:
+Records also fit **DTOs/projections**, even when entities must be mutable classes:
 
 ```java
 package example.api;
@@ -688,13 +688,13 @@ List<BookView> views = em.createQuery(
     .getResultList();
 ```
 
-`BookView` không có `@Entity`, không được persistence context theo dõi, và không cần constructor không tham số. Nó chỉ là kiểu dữ liệu chứa kết quả truy vấn.
+`BookView` has no `@Entity`, is not tracked by the persistence context, and needs no no-argument constructor. It is simply a data carrier holding query results.
 
-Đây là cách rất hữu ích khi muốn API trả một cấu trúc bất biến, tránh vô tình đưa entity managed và các quan hệ lazy trực tiếp ra ngoài ranh giới transaction.
+This is very helpful when APIs need to return an immutable structure without accidentally leaking managed entities and lazy associations across transaction boundaries.
 
-### 7.4. Đưa collection ra ngoài bằng giao diện chỉ đọc
+### 7.4. Exposing Collections via Read-Only Views
 
-Một entity có quan hệ `@OneToMany` thường phải cho provider quản lý collection. Có thể hạn chế mã gọi sửa trực tiếp:
+An entity with a `@OneToMany` association usually lets the provider manage the collection. You can restrict callers from mutating it directly:
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
@@ -705,26 +705,26 @@ public List<OrderLine> getLines() {
 }
 
 public void addLine(OrderLine line) {
-    // Kiểm tra quy tắc nghiệp vụ, đồng bộ cả hai phía của quan hệ.
+    // Validate business rules and synchronize both sides of the association.
     lines.add(line);
     line.attachTo(this);
 }
 ```
 
-Đoạn code chỉ minh họa API, giả định `OrderLine.attachTo(...)` được định nghĩa phù hợp. Collection persistent bên trong vẫn mutable để provider và các business method quản lý; danh sách trả về không cho caller chỉnh sửa trực tiếp. Nếu `lines` được tải lazy, việc truy cập nó vẫn tuân theo vòng đời persistence context.
+This snippet illustrates API design, assuming `OrderLine.attachTo(...)` is defined appropriately. The internal persistent collection remains mutable for the provider and business methods to manage, while the returned list prevents callers from modifying it directly. If `lines` is lazy-loaded, accessing it still obeys the persistence context lifecycle.
 
-## 8. Những mẫu code cần tránh khi muốn tối ưu immutability
+## 8. Code Patterns to Avoid When Optimizing for Immutability
 
-### 8.1. Gắn `@Entity` lên record
+### 8.1. Putting `@Entity` on a `record`
 
 ```java
 @Entity
 public record Customer(@Id Long id, String name) {}
 ```
 
-**Vấn đề:** `record` không hợp lệ làm entity trong Jakarta Persistence 3.2; việc Java hỗ trợ record không đồng nghĩa ORM coi nó là entity. Chuyển record thành `@Embeddable` nếu nó là value object, hoặc giữ entity dưới dạng non-final class và dùng record làm DTO.
+**Issue:** `record` is invalid as an entity in Jakarta Persistence 3.2; Java supporting records does not mean the ORM treats them as entities. Convert the record to `@Embeddable` if it is a value object, or keep the entity as a non-final class and use records for DTOs.
 
-### 8.2. Dùng Lombok `@Value` cho entity portable
+### 8.2. Using Lombok `@Value` for Portable Entities
 
 ```java
 @Entity
@@ -737,9 +737,9 @@ public class Customer {
 }
 ```
 
-Lombok `@Value` hướng tới immutable value class, thông thường sinh class và field `final` cùng constructor nhận giá trị; điều này xung đột với các yêu cầu entity portable. Nếu dùng Lombok với JPA, cần hiểu code sau biên dịch, bảo đảm có constructor không tham số và không tạo `final` trên class/persistent field.
+Lombok `@Value` targets immutable value classes, typically generating a `final` class, `final` fields, and an all-args constructor; this conflicts with portable entity requirements. When using Lombok with JPA, verify the post-processed code to ensure a valid no-arg constructor exists and neither the class nor persistent fields are `final`.
 
-### 8.3. Đánh dấu toàn bộ getter `final`
+### 8.3. Marking All Getters `final`
 
 ```java
 @Entity
@@ -753,32 +753,32 @@ public class Customer {
 }
 ```
 
-Các method `final` không thỏa yêu cầu entity portable. Với proxy-based lazy loading, method `final` còn có thể hạn chế khả năng provider override hành vi đọc dữ liệu.
+`final` methods violate portable entity requirements. With proxy-based lazy loading, `final` methods can also block the provider from overriding data-access behavior.
 
-### 8.4. Thay entity managed bằng object mới như thay record
+### 8.4. Replacing a Managed Entity with a New Object Like Swapping a Record
 
 ```java
 Book existing = em.find(Book.class, 7L);
 Book replacement = new Book("New title");
-// 'replacement' không tự thay thế 'existing' trong persistence context.
+// 'replacement' does not automatically replace 'existing' in the persistence context.
 ```
 
-Tạo instance mới không có cùng ngữ nghĩa với sửa entity managed. Nếu `persist(replacement)`, ứng dụng thường yêu cầu tạo một entity mới; không phải cập nhật row của `existing`. Muốn thay dữ liệu của entity cũ, hãy gọi business method trên managed entity hoặc dùng `merge()` đúng ngữ nghĩa với một entity detached có identity phù hợp.
+Creating a new instance does not carry the same semantics as updating a managed entity. Calling `persist(replacement)` asks to create a new entity, not update `existing`'s row. To modify an existing entity's data, call business methods on the managed entity or use `merge()` appropriately with a detached entity holding the right identity.
 
-### 8.5. Hiểu nhầm `@Version` là “phiên bản class hỗ trợ immutable”
+### 8.5. Mistaking `@Version` for "Class Version Supporting Immutability"
 
 ```java
 @Version
 private long version;
 ```
 
-`@Version` trong JPA nói đến **phiên bản của một bản ghi entity để optimistic locking**, không phải phiên bản của Jakarta Persistence, và cũng không làm object immutable. Bài học đang phân biệt *phiên bản JPA* khi quy tắc mapping thay đổi; không nên trộn khái niệm ấy với thuộc tính `@Version`.
+`@Version` in JPA refers to **an entity record's version for optimistic locking**, not the Jakarta Persistence specification version, and it does not make objects immutable. This lesson compares *JPA versions* where mapping rules evolve; do not confuse that with the `@Version` attribute.
 
-## 9. Bài toán minh họa: địa chỉ nhận hàng không được sửa từng phần
+## 9. Illustrative Problem: Shipping Address Must Not Be Partially Edited
 
-Giả sử hệ thống đặt hàng yêu cầu địa chỉ giao hàng phải là một tập dữ liệu nhất quán: đường, thành phố và mã quốc gia luôn đi cùng nhau. Cho phép từng setter có thể làm đối tượng ở trạng thái nửa cập nhật trong một khoảng thời gian.
+Suppose an order system requires shipping addresses to stay consistent as an atomic bundle: street, city, and country code must always move together. Exposing individual setters would allow the object to enter a half-updated state temporarily.
 
-Một thiết kế theo Jakarta Persistence 3.2:
+A design under Jakarta Persistence 3.2:
 
 ```java
 @Embeddable
@@ -827,7 +827,7 @@ public class PurchaseOrder {
 }
 ```
 
-Khi xử lý nghiệp vụ:
+Business usage:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, orderId);
@@ -836,84 +836,84 @@ order.changeShippingAddress(
 );
 ```
 
-Thiết kế này đạt ba mục tiêu:
+This design achieves three goals:
 
-1. **Entity còn tương thích với JPA:** `PurchaseOrder` là class non-final, có `protected` no-arg constructor và field persistent không `final`.
-2. **Giá trị địa chỉ là immutable:** `ShippingAddress` chỉ tồn tại dưới dạng record đầy đủ, không thể sửa từng thành phần.
-3. **Provider vẫn hoạt động bình thường:** nó theo dõi entity managed và đồng bộ việc thay giá trị embeddable.
+1. **The entity stays JPA-compatible:** `PurchaseOrder` is a non-final class with a `protected` no-arg constructor and non-`final` persistent fields.
+2. **The address value is immutable:** `ShippingAddress` exists only as a complete record; individual components cannot be mutated.
+3. **The provider works normally:** it tracks the managed entity and synchronizes replacing the embeddable value.
 
-Nếu chạy trên hệ thống chỉ hỗ trợ Jakarta Persistence 3.1, có thể dùng `@Embeddable class` thông thường với constructor không tham số, field không final và không public setter. Cách đó cung cấp phần lớn lợi ích **đóng gói** nhưng không đạt tính immutable đầy đủ của record ở cấp ngôn ngữ.
+When running on a stack supporting only Jakarta Persistence 3.1, use a normal `@Embeddable class` with a no-arg constructor, non-final fields, and no public setters. That captures most of the **encapsulation** benefits without full language-level record immutability.
 
-## 10. Khả năng di chuyển giữa provider và nâng cấp phiên bản
+## 10. Provider Portability and Version Upgrades
 
-Khi một ứng dụng muốn chuyển từ JPA 2.2/`javax.persistence` sang Jakarta Persistence 3.x/`jakarta.persistence` hoặc nâng provider, cần xem xét:
+When an application migrates from JPA 2.2/`javax.persistence` to Jakarta Persistence 3.x/`jakarta.persistence` or upgrades its provider, check:
 
-| Điều cần xác định | Hướng kiểm tra |
+| What to Verify | How to Check |
 |---|---|
-| Dependency API thuộc phiên bản nào? | Kiểm tra `javax.persistence`/`jakarta.persistence` và phiên bản artifact |
-| Provider hỗ trợ đặc tả nào? | Xem release notes và ma trận tương thích chính thức |
-| Java runtime hỗ trợ record không? | Record là tính năng Java hiện đại; Jakarta Persistence 3.2 yêu cầu Java SE 17 trở lên |
-| Class entity có tuân thủ đặc tả không? | No-arg, non-final, loại class phù hợp, identifier và access strategy |
-| Có dùng record embeddable/composite key không? | Chỉ xem là portable khi đặc tả và provider cùng hỗ trợ |
-| Có annotation riêng của provider không? | Phân biệt `org.hibernate.annotations.Immutable` với annotation chuẩn |
-| Lazy loading và proxy có bị ảnh hưởng không? | Xem cấu hình enhancement, final modifiers và các truy vấn thực tế |
-| Dữ liệu có được đọc và cập nhật đúng không? | Kiểm chứng mapping, vòng đời entity, transaction và SQL của các trường hợp nghiệp vụ |
+| Which version is the API dependency? | Inspect `javax.persistence`/`jakarta.persistence` and artifact versions |
+| Which specification does the provider support? | Check official release notes and compatibility matrices |
+| Does the Java runtime support records? | Records are a modern Java feature; Jakarta Persistence 3.2 requires Java SE 17+ |
+| Do entity classes obey the specification? | No-arg, non-final, valid class kind, identifier, and access strategy |
+| Are record embeddables / composite keys used? | Treat as portable only when both the spec and provider support them |
+| Are provider-specific annotations present? | Distinguish `org.hibernate.annotations.Immutable` from standard annotations |
+| Are lazy loading and proxies affected? | Check enhancement settings, `final` modifiers, and actual queries |
+| Is data read and updated accurately? | Verify mappings, entity lifecycle, transactions, and SQL for business scenarios |
 
-Đừng chỉ kiểm tra rằng ứng dụng khởi động thành công. Một mapping có thể load được metadata nhưng gặp vấn đề ở lazy association, merge, refresh, detach, dirty checking hoặc cơ chế tạo khóa trong những luồng chạy khác.
+Do not check merely that the application boots. A mapping can load metadata cleanly yet fail on lazy associations, merge, refresh, detach, dirty checking, or key generation in other execution paths.
 
-**Với Java record dùng làm embeddable:** khi nâng lên Jakarta Persistence 3.2, có thể cân nhắc chuyển các value object từ class thường sang record. Đó là thay đổi biểu diễn và cách khởi tạo giá trị; vẫn phải kiểm tra mapping tên cột, nullability, validation, equality và dữ liệu cũ.
+**Regarding Java records as embeddables:** when upgrading to Jakarta Persistence 3.2, you can consider refactoring value objects from plain classes to records. That changes value representation and instantiation; still verify column mappings, nullability, validation, equality, and legacy data.
 
-## 11. Một số câu hỏi thường gặp
+## 11. Frequently Asked Questions
 
-**1. Entity không có setter có hợp lệ không?**
+**1. Is an entity without setters valid?**
 
-Có thể. Với field access, provider có thể thao tác trực tiếp với persistent field, nên entity có thể chỉ công khai getter và business method. Không có public setter không đồng nghĩa mọi trạng thái bất biến.
+Yes, potentially. With field access, the provider can manipulate persistent fields directly, so an entity may expose only getters and business methods. Lacking public setters does not mean all state is immutable.
 
-**2. Có thể khai báo entity là `final` nếu dùng Hibernate không?**
+**2. Can an entity be declared `final` when using Hibernate?**
 
-Một số phiên bản/cấu hình Hibernate có thể xử lý, nhưng đó không phải thiết kế portable theo JPA. Final entity có thể hạn chế cơ chế proxy lazy loading hoặc phụ thuộc enhancement. Nên ưu tiên entity non-final nếu muốn tuân chuẩn.
+Some Hibernate versions/configurations may handle it, yet it is not a portable JPA design. A `final` entity can limit proxy lazy loading or depend on bytecode enhancement. Prefer non-final entities for standard compliance.
 
-**3. Nếu không muốn khóa chính thay đổi, có nên viết `private final Long id`?**
+**3. If I never want the primary key to change, should I write `private final Long id`?**
 
-Không. Persistent field `final` xung đột ràng buộc chuẩn. Hãy để `id` non-final, không cung cấp public setter và không tự thay id sau khi entity có identity.
+No. A `final` persistent field conflicts with standard constraints. Keep `id` non-final, omit a public setter, and never modify `id` once the entity has identity.
 
-**4. Jakarta Persistence 3.2 cho phép `record` làm entity chưa?**
+**4. Does Jakarta Persistence 3.2 allow `record` as an entity yet?**
 
-Chưa. Bản 3.2 cho phép record dùng làm embeddable và composite primary key class, nhưng `@Entity` vẫn yêu cầu một class non-final phù hợp.
+No. Version 3.2 allows records as embeddables and composite primary key classes, yet `@Entity` still requires an appropriate non-final class.
 
-**5. Có thể dùng record cho kết quả JPQL ở phiên bản JPA cũ không?**
+**5. Can records be used for JPQL results in older JPA versions?**
 
-Record là một Java class có constructor theo thành phần, nên có thể dùng làm DTO qua constructor projection nếu Java/runtime và provider hỗ trợ việc tạo kết quả đó. Đây **không phải** mapping `@Entity` hoặc `@Embeddable`, nên cần phân biệt với tính năng record embeddable chuẩn hóa ở 3.2.
+A record is a Java class with a canonical constructor, so it can serve as a DTO via constructor projections if the Java runtime and provider support instantiating it. This is **not** an `@Entity` or `@Embeddable` mapping, so distinguish it from standardized record embeddables in 3.2.
 
-**6. Entity được đánh dấu `@Immutable` có bất biến ở mọi tầng không?**
+**6. Is an entity annotated with `@Immutable` immutable across every layer?**
 
-Không. `@Immutable` của Hibernate ảnh hưởng đến cách ORM đồng bộ state; mã Java và các client khác vẫn có thể thay dữ liệu theo các đường khác. Nếu cần đảm bảo ở mức CSDL phải có cơ chế riêng.
+No. Hibernate's `@Immutable` affects how the ORM synchronizes state; Java code and other clients can still alter data via other paths. Database-level guarantees require database-level mechanisms.
 
-**7. Có nên dùng `record` cho `@EmbeddedId`?**
+**7. Should I use a `record` for `@EmbeddedId`?**
 
-Có thể là lựa chọn phù hợp trong Jakarta Persistence 3.2 vì khóa tổng hợp thường có semantics theo giá trị. Vẫn cần bảo đảm mapping, equality phù hợp với CSDL và không thay identity của entity sau khi lưu.
+It can be a great fit in Jakarta Persistence 3.2 because composite keys naturally carry value semantics. Still ensure mappings and equality align with the database, and never change an entity's identity after persisting.
 
-**8. Lớp `static nested` là entity được từ phiên bản nào?**
+**8. Since which version can a `static nested` class be an entity?**
 
-Jakarta Persistence 3.2 cho phép entity là lớp top-level hoặc static nested. Trong các phiên bản cũ hơn, thiết kế portable là top-level class.
+Jakarta Persistence 3.2 permits entities to be top-level or static nested classes. In older versions, the portable design is a top-level class.
 
-**9. `@Version` có liên quan tới Java immutable object không?**
+**9. Does `@Version` relate to Java immutable objects?**
 
-Không trực tiếp. `@Version` quản lý optimistic locking đối với cập nhật đồng thời; nó không cấm việc thay đổi thuộc tính entity và không quyết định class có thể `final` hay không.
+Not directly. `@Version` manages optimistic locking for concurrent updates; it neither forbids mutating entity attributes nor determines whether a class can be `final`.
 
-## 12. Ghi nhớ khi thiết kế
+## 12. Design Reminders
 
-Khi cần một mô hình dữ liệu vừa rõ ràng vừa phù hợp JPA, hãy phân chia trách nhiệm:
+When needing a data model that is both clean and JPA-compatible, divide responsibilities:
 
-- **Entity:** có identity, non-final, public/protected no-arg constructor, persistent fields non-final, không cần public setter cho mọi thuộc tính. Dùng business method để bảo vệ invariant.
-- **Embeddable/value object:** mô tả giá trị không có identity riêng; với Jakarta Persistence 3.2 có thể dùng Java record để đạt tính immutable mạnh hơn.
-- **Composite key:** ưu tiên tính ổn định và equality theo giá trị; record key là một khả năng chuẩn từ Jakarta Persistence 3.2.
-- **DTO:** có thể dùng record để truyền dữ liệu bất biến ra API, độc lập với persistence lifecycle của entity.
-- **Provider-specific read-only:** chỉ dùng khi hiểu chính xác tác động, dependency và giới hạn của nó.
+- **Entity:** has identity, non-final, `public`/`protected` no-arg constructor, non-final persistent fields, no need for public setters on every attribute. Use business methods to guard invariants.
+- **Embeddable / value object:** describes values without independent identity; with Jakarta Persistence 3.2, Java records can provide stronger immutability.
+- **Composite key:** prioritize stability and value equality; record keys are standard starting in Jakarta Persistence 3.2.
+- **DTO:** records work well for passing immutable data out through APIs, decoupled from entity persistence lifecycles.
+- **Provider-specific read-only features:** use only when you understand their exact effects, dependencies, and boundaries.
 
-Đối với các hệ thống hỗ trợ nhiều phiên bản JPA, **đừng đồng nhất tính bất biến của miền nghiệp vụ với từ khóa `final` trong entity**. Entity nên được **đóng gói thay đổi**, còn những thành phần có semantics theo giá trị mới là nơi thích hợp để áp dụng thiết kế immutable.
+For systems spanning multiple JPA versions, **never equate domain-level immutability with the `final` keyword on entities**. Entities should **encapsulate change**, while value-semantic components are the proper place to apply immutable design.
 
-## Tài liệu tham khảo
+## References
 
 - [Jakarta Persistence 3.2 Specification — 2.1 The Entity Class](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#the-entity-class)
 - [Jakarta Persistence 3.2 Specification — 2.4.1 Composite primary keys](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html#composite-primary-keys)

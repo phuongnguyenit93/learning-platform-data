@@ -1,32 +1,32 @@
-# Kiểm chứng mô hình quan hệ qua SQL và dữ liệu thực tế
+# Verifying Relationship Models with SQL and Real Data
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Quan hệ thực thể
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Entity Relationships
 
-Một mô hình JPA có thể trông hợp lý khi đọc các annotation như `@ManyToOne`, `@OneToMany` và `@JoinColumn`, nhưng chỉ có thể khẳng định nó hoạt động đúng khi đối chiếu với **schema thực tế**, **các hàng dữ liệu được ghi**, **SQL provider thực thi** và **hành vi trong transaction**. Ví dụ, khai báo “một đơn hàng thuộc một khách hàng” chưa đủ để biết cột khóa ngoại có được ghi đúng hay không, database có bắt buộc khách hàng tồn tại hay không, hoặc truy vấn có vô tình làm nhân bản đơn hàng hay không.
+A JPA model may look reasonable when reading annotations like `@ManyToOne`, `@OneToMany`, and `@JoinColumn`, yet you can only confirm it works properly by cross-checking against the **actual schema**, **written data rows**, **SQL executed by the provider**, and **transactional behavior**. For example, declaring "an order belongs to a customer" is not enough to know whether the foreign key column is populated correctly, whether the database requires the customer to exist, or whether a query accidentally duplicates orders.
 
-Bài này xây một mô hình khách hàng – đơn hàng – dòng đơn – sản phẩm, rồi đi từ annotation JPA tới DDL, dữ liệu mẫu, truy vấn JOIN, constraint, cập nhật quan hệ, cascade và kiểm thử tích hợp. Mục đích là hình thành phương pháp **kiểm chứng bằng bằng chứng có thể quan sát**, thay vì chỉ dự đoán từ tên annotation.
+This lesson builds a customer–order–order-line–product model, moving from JPA annotations to DDL, sample data, JOIN queries, constraints, relationship updates, cascades, and integration tests. The goal is to build a habit of **verifying through observable evidence**, rather than guessing from annotation names.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chuyển một quan hệ giữa các entity thành **cột khóa ngoại, khóa chính, unique constraint và bảng liên kết** tương ứng.
-- Phân biệt **cardinality** (1–1, 1–N, N–N), **optionality**, **owning side**, **cascade** và **fetch strategy**.
-- Chuẩn bị dữ liệu mẫu có cả trường hợp thông thường, không có quan hệ con và nhiều bản ghi con.
-- Dùng SQL `JOIN`, `LEFT JOIN`, `COUNT`, `GROUP BY` và điều kiện khóa ngoại để kiểm tra quan hệ.
-- Kiểm tra entity được persist đã tạo đúng giá trị FK, và thay đổi quan hệ có cập nhật FK như dự kiến.
-- Tái hiện và lý giải lỗi FK, `NOT NULL`, `UNIQUE`, xóa bản ghi được tham chiếu và orphan removal.
-- Nhận biết truy vấn thừa, N+1, nhân bản hàng và khác biệt giữa số hàng SQL với số entity trong persistence context.
-- Viết integration test kiểm tra **database thật**, tránh kết luận chỉ từ object graph trong bộ nhớ.
-- Phân biệt điều JPA mô tả với điều ràng buộc database đang thực thi.
+- Translate an entity relationship into corresponding **foreign key columns, primary keys, unique constraints, and join tables**.
+- Distinguish **cardinality** (1–1, 1–N, N–N), **optionality**, **owning side**, **cascade**, and **fetch strategy**.
+- Prepare sample datasets covering normal cases, missing children, and multiple child records.
+- Use SQL `JOIN`, `LEFT JOIN`, `COUNT`, `GROUP BY`, and foreign key conditions to inspect relationships.
+- Verify that persisted entities populate FKs properly and that relationship changes update FKs as expected.
+- Reproduce and explain FK, `NOT NULL`, `UNIQUE`, referenced-record deletion, and orphan removal errors.
+- Spot redundant queries, N+1, row multiplication, and discrepancies between SQL row counts and entity counts in the persistence context.
+- Write integration tests checking the **real database**, avoiding conclusions drawn solely from in-memory object graphs.
+- Distinguish what JPA describes from what database constraints actually enforce.
 
-## 2. Bắt đầu từ ba lớp cần đối chiếu
+## 2. Start by Cross-Checking Three Layers
 
-Khi kiểm chứng một association, hãy nhìn ba lớp cùng lúc:
+When verifying an association, inspect all three layers together:
 
 ```text
-LỚP 1 — MÔ HÌNH JAVA / JPA
+LAYER 1 — JAVA / JPA MODEL
 Customer  1 ------ * PurchaseOrder
                      1 ------ * OrderLine
                                   * ------ 1 Product
@@ -34,14 +34,14 @@ Customer  1 ------ * PurchaseOrder
     @OneToMany / @ManyToOne / @JoinColumn
                  |
                  v
-LỚP 2 — SCHEMA DATABASE
+LAYER 2 — DATABASE SCHEMA
 customers(id PK)
 purchase_orders(id PK, customer_id FK)
 order_lines(id PK, order_id FK, product_id FK)
 products(id PK)
                  |
                  v
-LỚP 3 — DỮ LIỆU VÀ SQL THỰC THI
+LAYER 3 — DATA AND EXECUTED SQL
 purchase_orders.customer_id = customers.id
 order_lines.order_id = purchase_orders.id
 order_lines.product_id = products.id
@@ -49,35 +49,35 @@ order_lines.product_id = products.id
 INSERT / UPDATE / DELETE / SELECT / JOIN
 ```
 
-Lớp thứ nhất là **ý định mapping**. Lớp thứ hai quyết định những quy tắc mà database bảo vệ. Lớp thứ ba cho thấy thực tế những row nào được tạo, truy vấn nào chạy và kết quả có đúng nghiệp vụ hay không.
+Layer 1 represents **mapping intent**. Layer 2 determines which rules the database enforces. Layer 3 reveals which rows are actually created, which queries run, and whether outcomes match business rules.
 
-Một lỗi có thể xuất hiện ở bất kỳ lớp nào: Java tham chiếu sai object, mapping viết sai cột FK, schema thiếu constraint, dữ liệu nhập từ công cụ khác không hợp lệ, hoặc query tự viết nối nhầm khóa.
+A bug can surface at any layer: Java references the wrong object, mapping specifies the wrong FK column, schema lacks constraints, data imported by another tool is invalid, or hand-written queries join on wrong keys.
 
-### 2.1. Đọc quan hệ bằng câu hỏi cụ thể
+### 2.1. Reading Relationships with Concrete Questions
 
-| Câu hỏi | Phải xem ở đâu? |
+| Question | Where to check? |
 |---|---|
-| Một order có bắt buộc thuộc một customer? | `optional` trên association, `NOT NULL` của FK, validation và dữ liệu thực tế |
-| Bên nào quyết định giá trị `customer_id`? | `@JoinColumn`/owning side, SQL `INSERT/UPDATE` thực tế |
-| Xóa customer có xóa các order? | Cascade ở JPA, hành vi `remove` và FK `ON DELETE` trong schema |
-| Lấy 100 order có tải customer không? | Fetch strategy, JPQL, log SQL/metrics, persistence context |
-| Có thể tồn tại hai order cùng customer? | Cardinality, dữ liệu mẫu và constraint; FK đơn không tự mang tính unique |
-| Có thể tồn tại một order không có dòng hàng? | Optionality của collection, nghiệp vụ và dữ liệu thử |
-| Hai entity Java là cùng một bản ghi? | PK, persistence context và kết quả truy vấn từ context mới |
+| Must an order belong to a customer? | `optional` on the association, FK `NOT NULL`, validation, and actual data |
+| Which side determines `customer_id`? | `@JoinColumn`/owning side, actual SQL `INSERT/UPDATE` |
+| Does deleting a customer delete its orders? | JPA cascade, `remove` behavior, and schema FK `ON DELETE` |
+| Does fetching 100 orders load customers? | Fetch strategy, JPQL, SQL logs/metrics, persistence context |
+| Can two orders share the same customer? | Cardinality, sample data, and constraints; a plain FK is not inherently unique |
+| Can an order exist with zero order lines? | Collection optionality, business rules, and test data |
+| Are two Java entities the same record? | PK, persistence context, and query results from a fresh context |
 
-**Một annotation không trả lời được tất cả câu hỏi.** Ví dụ `@ManyToOne(optional = false)` mô tả association bắt buộc tại tầng JPA, nhưng muốn bảo vệ dữ liệu ngay cả khi có ứng dụng khác ghi SQL trực tiếp thì phải có `NOT NULL` và `FOREIGN KEY` ở database.
+**A single annotation cannot answer every question.** For instance, `@ManyToOne(optional = false)` describes a mandatory association at the JPA layer, yet protecting data even when another application writes raw SQL requires `NOT NULL` and `FOREIGN KEY` in the database.
 
-## 3. Mô hình xuyên suốt: khách hàng, đơn hàng, sản phẩm
+## 3. Running Model: Customers, Orders, and Products
 
-Xét một hệ thống bán hàng đơn giản:
+Consider a simple sales system:
 
-- Một `Customer` có thể tạo **nhiều** `PurchaseOrder`.
-- Một `PurchaseOrder` thuộc **đúng một** `Customer`.
-- Một `PurchaseOrder` có thể có **nhiều** `OrderLine`, kể cả chưa có dòng hàng trong trạng thái bản nháp.
-- Mỗi `OrderLine` thuộc **đúng một** `PurchaseOrder` và tham chiếu **đúng một** `Product`.
-- Một `Product` có thể xuất hiện trong nhiều `OrderLine`.
+- A `Customer` can create **many** `PurchaseOrder`s.
+- A `PurchaseOrder` belongs to **exactly one** `Customer`.
+- A `PurchaseOrder` can have **many** `OrderLine`s, including zero lines while in draft state.
+- Each `OrderLine` belongs to **exactly one** `PurchaseOrder` and references **exactly one** `Product`.
+- A `Product` can appear in many `OrderLine`s.
 
-### 3.1. Sơ đồ ER rút gọn
+### 3.1. Concise ER Diagram
 
 ```mermaid
 erDiagram
@@ -108,11 +108,11 @@ erDiagram
     }
 ```
 
-Ký hiệu `||--o{` thể hiện một phía có đúng một đối tượng được tham chiếu, phía còn lại có thể có 0 hoặc nhiều đối tượng. Sơ đồ là mô hình ngữ nghĩa; **cấu trúc SQL thực tế** ở phần tiếp theo sẽ xác định constraint cụ thể.
+The notation `||--o{` indicates one side has exactly one referenced object while the other side can have 0 or many objects. The diagram is a semantic model; the **actual SQL structure** in the next section defines concrete constraints.
 
-### 3.2. DDL để kiểm chứng
+### 3.2. Verification DDL
 
-Ví dụ SQL gần với H2/PostgreSQL, dùng ID cấp tường minh trong bài học để dữ liệu mẫu có số cố định dễ kiểm tra. Hệ thống production có thể thay bằng `IDENTITY`, `SEQUENCE` hoặc một generator phù hợp.
+SQL example close to H2/PostgreSQL, using explicitly assigned IDs in this lesson so sample data has fixed numbers easy to verify. Production systems can substitute `IDENTITY`, `SEQUENCE`, or a suitable generator.
 
 ```sql
 CREATE TABLE customers (
@@ -149,23 +149,23 @@ CREATE TABLE order_lines (
 );
 ```
 
-Trong ví dụ này:
+In this example:
 
-- PK bảo đảm mỗi hàng có định danh duy nhất.
-- FK bảo đảm một đơn hàng không tham chiếu đến customer không tồn tại; tương tự cho order line.
-- `NOT NULL` bảo đảm association bắt buộc ở mức cột.
-- `UNIQUE` bảo đảm không có hai product cùng SKU.
-- `CHECK` bảo vệ các giá trị cơ bản của dòng hàng, kể cả khi có SQL ghi ngoài JPA.
-- Không có `UNIQUE (customer_id)` trong `purchase_orders` vì một customer được phép có nhiều order.
-- Không có `ON DELETE CASCADE` ở FK; vì vậy database thông thường từ chối xóa parent còn child tham chiếu. Đây là **quyết định schema**, độc lập với cascade của JPA.
+- PK ensures every row has a unique identifier.
+- FK prevents an order from referencing a non-existent customer; similarly for order lines.
+- `NOT NULL` enforces mandatory associations at the column level.
+- `UNIQUE` prevents two products from sharing the same SKU.
+- `CHECK` protects basic order-line values even against non-JPA SQL writes.
+- There is no `UNIQUE (customer_id)` in `purchase_orders` because a customer can have multiple orders.
+- There is no `ON DELETE CASCADE` on FKs; thus the database typically rejects deleting a parent that still has referencing children. This is a **schema decision**, independent of JPA cascades.
 
-Để kiểm chứng hệ thống đang chạy, hãy xem DDL hoặc metadata của **database thật**, không chỉ nhìn file migration trong repository. Một migration chưa được áp dụng hoặc schema đã bị chỉnh ngoài quy trình có thể khiến trạng thái database khác nguồn code.
+To verify a running system, inspect DDL or metadata of the **real database**, not just migration files in the repository. An unapplied migration or out-of-band schema edit can cause database state to diverge from source code.
 
-## 4. Dữ liệu mẫu đủ để phát hiện lỗi
+## 4. Sample Data Good Enough to Catch Bugs
 
-Chọn dữ liệu có những “góc cạnh” quan trọng: hai khách hàng, một khách có hai đơn, một đơn có nhiều dòng, một đơn không có dòng, và một sản phẩm được dùng trong nhiều đơn.
+Pick data covering important edge cases: two customers, one customer with two orders, one order with multiple lines, one order with no lines, and one product used across multiple orders.
 
-### 4.1. SQL tạo dữ liệu
+### 4.1. SQL Seed Data
 
 ```sql
 INSERT INTO customers (id, full_name) VALUES
@@ -173,9 +173,9 @@ INSERT INTO customers (id, full_name) VALUES
     (2, 'Binh');
 
 INSERT INTO products (id, sku, display_name) VALUES
-    (10, 'PEN-001',  'But'),
-    (11, 'NOTE-01',  'So tay'),
-    (12, 'BAG-001',  'Tui');
+    (10, 'PEN-001',  'Pen'),
+    (11, 'NOTE-01',  'Notebook'),
+    (12, 'BAG-001',  'Bag');
 
 INSERT INTO purchase_orders (id, customer_id, status) VALUES
     (100, 1, 'NEW'),
@@ -190,24 +190,24 @@ VALUES
     (1002, 102, 10, 3, 15.00);
 ```
 
-Nếu database không hỗ trợ cú pháp multi-row `INSERT ... VALUES (...), (...)`, hãy tách thành các câu INSERT riêng. Nên thực hiện dữ liệu mẫu trong **database test độc lập** và xóa/tái tạo giữa các kịch bản để kết quả có thể lặp lại.
+If the database does not support multi-row `INSERT ... VALUES (...), (...)`, split into separate INSERT statements. Run sample data in an **isolated test database** and reset/recreate between scenarios so results are repeatable.
 
-### 4.2. Dự kiến quan hệ
+### 4.2. Expected Relationships
 
-| Bản ghi | Quan hệ mong đợi |
+| Record | Expected relationship |
 |---|---|
-| `Customer 1 (An)` | Có 2 order: 100 và 101 |
-| `Customer 2 (Binh)` | Có 1 order: 102 |
-| `Order 100` | Thuộc customer 1, có 2 line: 1000 và 1001 |
-| `Order 101` | Thuộc customer 1, **không có line** |
-| `Order 102` | Thuộc customer 2, có 1 line: 1002 |
-| `Product 10 (PEN-001)` | Có mặt ở hai order line: 1000 và 1002 |
-| `Product 11 (NOTE-01)` | Có mặt ở line 1001 |
-| `Product 12 (BAG-001)` | Chưa được tham chiếu ở line nào |
+| `Customer 1 (An)` | Has 2 orders: 100 and 101 |
+| `Customer 2 (Binh)` | Has 1 order: 102 |
+| `Order 100` | Belongs to customer 1, has 2 lines: 1000 and 1001 |
+| `Order 101` | Belongs to customer 1, **has no lines** |
+| `Order 102` | Belongs to customer 2, has 1 line: 1002 |
+| `Product 10 (PEN-001)` | Appears in two order lines: 1000 and 1002 |
+| `Product 11 (NOTE-01)` | Appears in line 1001 |
+| `Product 12 (BAG-001)` | Not yet referenced in any line |
 
-Bộ dữ liệu này cho phép kiểm chứng không chỉ trường hợp có quan hệ, mà cả trường hợp **không có con**, **nhiều con**, **tái sử dụng cùng product** và **cần LEFT JOIN để giữ đủ bản ghi**.
+This dataset allows verifying not only linked cases, but also **no children**, **multiple children**, **reusing the same product**, and **needing LEFT JOIN to retain all records**.
 
-### 4.3. Truy vấn kiểm tra ban đầu
+### 4.3. Initial Verification Queries
 
 ```sql
 SELECT id, customer_id, status
@@ -219,11 +219,11 @@ FROM order_lines
 ORDER BY id;
 ```
 
-Kết quả phải khớp các giá trị vừa INSERT. Nếu không, cần tìm nguyên nhân tại transaction, schema, test fixture hoặc database đang kết nối trước khi đánh giá mapping JPA.
+Results must match the newly INSERTed values. If not, investigate transactions, schema, test fixtures, or which database is connected before evaluating JPA mappings.
 
-## 5. Mapping JPA: phía nào sở hữu khóa ngoại?
+## 5. JPA Mapping: Which Side Owns the Foreign Key?
 
-Trong JPA, **owning side** của quan hệ quyết định cách association được ánh xạ để ghi vào database. Với quan hệ một-nhiều hai chiều, phía `@ManyToOne` thường giữ FK.
+In JPA, the **owning side** of a relationship determines how the association maps for database writes. In a bidirectional one-to-many relationship, the `@ManyToOne` side usually holds the FK.
 
 ### 5.1. Customer
 
@@ -269,7 +269,7 @@ public class Customer {
 }
 ```
 
-`mappedBy = "customer"` chỉ **tên thuộc tính Java `customer`** ở class `PurchaseOrder`. Nó không chỉ tên cột `customer_id` trong database. Phía `Customer.orders` là inverse side trong mapping hai chiều này.
+`mappedBy = "customer"` specifies **the Java property name `customer`** on class `PurchaseOrder`. It does not refer to the `customer_id` column name in the database. `Customer.orders` is the inverse side in this bidirectional mapping.
 
 ### 5.2. PurchaseOrder
 
@@ -340,16 +340,16 @@ public class PurchaseOrder {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `PurchaseOrder.customer` là owning side của FK `purchase_orders.customer_id`.
-- `PurchaseOrder.lines` là inverse side của FK `order_lines.order_id`.
-- `CascadeType.PERSIST` từ order xuống line giúp persist line mới khi persist order; **không** nói rằng database FK tự tạo cascade.
-- `orphanRemoval = true` biểu thị rằng một line bị bỏ khỏi quan hệ sở hữu vòng đời sẽ được xóa theo cơ chế JPA trong ngữ cảnh phù hợp.
-- `removeLine()` gỡ line khỏi collection và xóa tham chiếu Java để giữ object graph nhất quán. Với line đã managed, orphan removal sẽ lên lịch xóa; không nên tiếp tục sửa/gắn lại chính entity đã đánh dấu xóa như thể nó còn nguyên vòng đời.
-- Với danh sách đơn hàng trong `Customer`, code ví dụ chưa có helper đồng bộ hai phía; nếu cần cập nhật `Customer.orders` trong bộ nhớ, phải thiết kế helper cho cả hai phía. **Đổi riêng `PurchaseOrder.customer` chỉ thay FK qua owning side**, collection đã load trong context có thể vẫn chưa phản ánh thay đổi đó cho đến khi được quản lý/refresh thích hợp.
+- `PurchaseOrder.customer` is the owning side of FK `purchase_orders.customer_id`.
+- `PurchaseOrder.lines` is the inverse side of FK `order_lines.order_id`.
+- `CascadeType.PERSIST` from order to line persists new lines when persisting the order; it **does not** mean the database FK auto-cascades.
+- `orphanRemoval = true` indicates that a line removed from the lifecycle-owning relationship is deleted by JPA in an appropriate context.
+- `removeLine()` removes the line from the collection and clears the Java reference to keep the object graph consistent. For a managed line, orphan removal schedules deletion; do not keep mutating/reattaching an entity marked for deletion as if its lifecycle were untouched.
+- For `Customer`'s order list, the sample code omits bidirectional sync helpers; if in-memory updates to `Customer.orders` are needed, design helpers for both sides. **Changing `PurchaseOrder.customer` alone updates the FK via the owning side**; collections already loaded in the context might not reflect that change until properly managed/refreshed.
 
-### 5.3. Product và OrderLine
+### 5.3. Product and OrderLine
 
 ```java
 package demo.jpa;
@@ -451,13 +451,13 @@ public class OrderLine {
 }
 ```
 
-Với quan hệ từ line tới product, phía `OrderLine.product` ghi cột `order_lines.product_id`. Một product có thể tham gia nhiều line; vì vậy không đặt `UNIQUE (product_id)` ở bảng line.
+For the relationship from line to product, `OrderLine.product` writes the `order_lines.product_id` column. One product can participate in many lines; therefore, do not put `UNIQUE (product_id)` on the line table.
 
-**Chú ý về ví dụ:** bốn class ở trên dùng ID cấp sẵn để khớp DDL và bộ dữ liệu mẫu, nên **không** gắn `@GeneratedValue`. Trong dự án dùng khóa sinh tự động, cần khai báo generator tương thích schema; không trộn hai chiến lược định danh trong cùng bảng một cách tùy tiện.
+**Note on examples:** the four classes above use pre-assigned IDs to match the DDL and sample dataset, so they **do not** carry `@GeneratedValue`. In projects using auto-generated keys, declare generators compatible with the schema; do not arbitrarily mix two identity strategies on the same table.
 
-## 6. Kiểm chứng từng loại quan hệ qua SQL JOIN
+## 6. Verifying Each Relationship Type via SQL JOINs
 
-### 6.1. Nhiều đơn hàng thuộc một khách hàng
+### 6.1. Many Orders Belong to One Customer
 
 ```sql
 SELECT
@@ -469,7 +469,7 @@ JOIN customers c ON c.id = o.customer_id
 ORDER BY o.id;
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 | order_id | customer_id | full_name |
 |---:|---:|---|
@@ -477,9 +477,9 @@ Kết quả mong đợi:
 | 101 | 1 | An |
 | 102 | 2 | Binh |
 
-Bài kiểm chứng: **mỗi order khớp đúng một customer**. Nếu join ra nhiều customer cho một order, rất có thể khóa hoặc điều kiện join đã sai. Nếu order biến mất khi inner join, có thể có dữ liệu mồ côi, FK nullable hoặc constraint chưa được áp dụng.
+Check: **each order matches exactly one customer**. If a join produces multiple customers for one order, keys or join conditions are likely wrong. If orders vanish under an inner join, there may be orphaned data, nullable FKs, or unapplied constraints.
 
-### 6.2. Kiểm tra một-nhiều bằng COUNT
+### 6.2. Checking One-to-Many with COUNT
 
 ```sql
 SELECT
@@ -492,16 +492,16 @@ GROUP BY c.id, c.full_name
 ORDER BY c.id;
 ```
 
-Kết quả:
+Result:
 
 | customer_id | full_name | order_count |
 |---:|---|---:|
 | 1 | An | 2 |
 | 2 | Binh | 1 |
 
-`COUNT(o.id)` đếm các order thực sự khớp. `COUNT(*)` với `LEFT JOIN` có thể trả `1` cho một customer **không có order**, do vẫn tồn tại một hàng kết quả với các cột `o` là null. Vì vậy chọn cột đếm phù hợp với ý định.
+`COUNT(o.id)` counts actual matching orders. `COUNT(*)` with `LEFT JOIN` would return `1` for a customer **with no orders**, because a result row still exists with null `o` columns. Thus, choose the count expression matching your intent.
 
-### 6.3. Đơn hàng có thể không có line
+### 6.3. Orders Can Have Zero Lines
 
 ```sql
 SELECT
@@ -513,7 +513,7 @@ GROUP BY o.id
 ORDER BY o.id;
 ```
 
-Kết quả:
+Result:
 
 | order_id | line_count |
 |---:|---:|
@@ -521,9 +521,9 @@ Kết quả:
 | 101 | 0 |
 | 102 | 1 |
 
-`LEFT JOIN` giữ order 101, dù không có line nào. Nếu dùng `INNER JOIN`, order 101 sẽ không xuất hiện. **Đây là khác biệt quan trọng giữa “không có con” và “không có bản ghi cha”.**
+`LEFT JOIN` preserves order 101 even with zero lines. With `INNER JOIN`, order 101 disappears. **This is a crucial distinction between "having no children" and "missing the parent record".**
 
-### 6.4. Kiểm tra line nối đến đúng product
+### 6.4. Checking Lines Join to the Right Product
 
 ```sql
 SELECT
@@ -538,7 +538,7 @@ JOIN products p ON p.id = ol.product_id
 ORDER BY ol.id;
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 | line_id | order_id | sku | quantity | unit_price | line_total |
 |---:|---:|---|---:|---:|---:|
@@ -546,9 +546,9 @@ Kết quả mong đợi:
 | 1001 | 100 | NOTE-01 | 1 | 40.00 | 40.00 |
 | 1002 | 102 | PEN-001 | 3 | 15.00 | 45.00 |
 
-Với hệ thống thật, dùng kiểu số học thập phân phù hợp cho tiền và xác định quy tắc currency, rounding ở domain. Bảng trên chỉ kiểm tra phép nhân số lượng × đơn giá theo dữ liệu minh họa.
+In real systems, use appropriate decimal arithmetic types for money and define currency/rounding rules in the domain. The table above only checks quantity × unit price on the illustrative data.
 
-### 6.5. Tổng đơn hàng và trường hợp không có line
+### 6.5. Order Totals and the Zero-Line Case
 
 ```sql
 SELECT
@@ -560,7 +560,7 @@ GROUP BY o.id
 ORDER BY o.id;
 ```
 
-Kết quả:
+Result:
 
 | order_id | total |
 |---:|---:|
@@ -568,13 +568,13 @@ Kết quả:
 | 101 | 0.00 |
 | 102 | 45.00 |
 
-Khi không có line, `SUM(...)` trả `NULL`, nên dùng `COALESCE` để hiện `0` nếu đó là quy tắc hiển thị phù hợp. Không nhầm `NULL` của aggregate với việc hàng order không tồn tại.
+With zero lines, `SUM(...)` returns `NULL`, so `COALESCE` displays `0` if that matches display rules. Do not confuse an aggregate `NULL` with the order row not existing.
 
-## 7. Đọc đúng kết quả JOIN: vấn đề nhân bản hàng
+## 7. Reading JOIN Results Correctly: The Row Multiplication Issue
 
-Một lỗi rất phổ biến là cho rằng số hàng SQL sau khi JOIN bằng số entity cha.
+A very common mistake is assuming the SQL row count after a JOIN equals the parent entity count.
 
-Với dữ liệu mẫu:
+With sample data:
 
 ```sql
 SELECT o.id AS order_id, ol.id AS line_id
@@ -583,7 +583,7 @@ LEFT JOIN order_lines ol ON ol.order_id = o.id
 ORDER BY o.id, ol.id;
 ```
 
-Kết quả:
+Result:
 
 | order_id | line_id |
 |---:|---:|
@@ -592,11 +592,11 @@ Kết quả:
 | 101 | `NULL` |
 | 102 | 1002 |
 
-**Có 4 hàng SQL nhưng chỉ có 3 order.** Order 100 bị lặp trên hai hàng vì có hai line.
+**There are 4 SQL rows yet only 3 orders.** Order 100 repeats across two rows because it has two lines.
 
-### 7.1. Đếm sai sau khi nối collection
+### 7.1. Wrong Counts After Joining a Collection
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT
@@ -609,9 +609,9 @@ GROUP BY c.id
 ORDER BY c.id;
 ```
 
-Với customer 1, giá trị `COUNT(o.id)` có thể bằng **3** vì order 100 xuất hiện 2 lần, order 101 xuất hiện 1 lần. Nhưng customer 1 chỉ có **2 order**.
+For customer 1, `COUNT(o.id)` can evaluate to **3** because order 100 appears twice and order 101 appears once. Yet customer 1 has only **2 orders**.
 
-Nếu ý định là đếm order duy nhất:
+If the intent is counting unique orders:
 
 ```sql
 SELECT
@@ -624,11 +624,11 @@ GROUP BY c.id
 ORDER BY c.id;
 ```
 
-`COUNT(DISTINCT o.id)` trả 2 cho customer 1 và 1 cho customer 2.
+`COUNT(DISTINCT o.id)` returns 2 for customer 1 and 1 for customer 2.
 
-### 7.2. JPQL và entity identity
+### 7.2. JPQL and Entity Identity
 
-JPQL có thể dùng `DISTINCT` khi truy vấn entity qua collection:
+JPQL can use `DISTINCT` when querying entities across collections:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -638,15 +638,15 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-Mục đích là tránh trả nhiều tham chiếu cùng entity root theo semantics phù hợp. Tuy nhiên, provider/phiên bản có thể xử lý loại trùng ở SQL hoặc Java khác nhau. Ngay cả khi danh sách Java chỉ có 3 entity, SQL JOIN vẫn có thể trả 4 hàng trước khi ORM ghép object graph.
+The goal is avoiding duplicate references to the same root entity per expected semantics. However, providers/versions may handle deduplication in SQL or Java differently. Even when the Java list holds only 3 entities, the SQL JOIN may still return 4 rows before the ORM assembles the object graph.
 
-**Không lấy `DISTINCT` làm giải pháp mặc định cho mọi vấn đề hiệu năng.** Với nhiều collection, JOIN có thể nhân số hàng rất lớn; với pagination, fetch join collection có thể khiến provider không thể phân trang SQL như mong muốn. Khi cần một trang order, thường nên phân trang order IDs trước rồi tải association theo nhu cầu, hoặc dùng DTO projection.
+**Do not treat `DISTINCT` as a default silver bullet for performance problems.** Across multiple collections, JOINs can multiply row counts dramatically; with pagination, collection fetch joins can prevent the provider from paginating cleanly in SQL. When a page of orders is needed, usually paginate order IDs first then load associations as needed, or use DTO projections.
 
-## 8. WHERE và ON có thể thay đổi ý nghĩa LEFT JOIN
+## 8. WHERE and ON Can Change the Meaning of a LEFT JOIN
 
-Giả sử muốn liệt kê **mọi order**, đồng thời cho biết line nào chứa product 10.
+Suppose you want to list **all orders**, while showing which lines contain product 10.
 
-Câu truy vấn:
+Query:
 
 ```sql
 SELECT o.id, ol.id AS matching_line_id
@@ -657,7 +657,7 @@ LEFT JOIN order_lines ol
 ORDER BY o.id, ol.id;
 ```
 
-Giữ cả ba order, kể cả order không có line sản phẩm 10. Ngược lại:
+This keeps all three orders, even orders lacking product 10 lines. Conversely:
 
 ```sql
 SELECT o.id, ol.id AS matching_line_id
@@ -667,17 +667,17 @@ WHERE ol.product_id = 10
 ORDER BY o.id, ol.id;
 ```
 
-Điều kiện trong `WHERE` loại bỏ hàng có `ol` là null, khiến kết quả tương tự một inner join đối với điều kiện đó. Chỉ các order có line chứa product 10 xuất hiện.
+The condition in `WHERE` filters out rows where `ol` is null, making the result behave like an inner join for that predicate. Only orders containing a line with product 10 appear.
 
-Đây là một kỹ năng kiểm chứng quan trọng: khi thấy “mất order” trong kết quả, đừng vội kết luận mapping `@OneToMany` sai. Hãy xem điều kiện lọc nằm ở `ON` hay `WHERE` và có vô tình loại các bản ghi không có con không.
+This is an important verification skill: when seeing "missing orders" in results, do not jump to blaming the `@OneToMany` mapping. Check whether filter conditions sit in `ON` or `WHERE` and whether they inadvertently discard parent records without children.
 
-## 9. Kiểm chứng persistence: Java thay đổi FK ra sao?
+## 9. Verifying Persistence: How Does Java Modify FKs?
 
-Một object graph mới **chưa phải dữ liệu đã commit**. Muốn biết association được ghi đúng, cần tạo trong transaction, commit rồi đọc lại từ database hoặc một persistence context mới.
+A new object graph **is not committed data**. To know an association was saved properly, create it inside a transaction, commit, and read it back from the database or a fresh persistence context.
 
-### 9.1. Persist order và line mới
+### 9.1. Persisting a New Order and Line
 
-Ví dụ sử dụng `EntityManager` với persistence unit `RESOURCE_LOCAL` và hai bản ghi customer/product đã có trong database:
+Example using `EntityManager` with a `RESOURCE_LOCAL` persistence unit and existing customer/product rows in the database:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -705,7 +705,7 @@ try {
         );
 
     order.addLine(line);
-    em.persist(order);  // CascadeType.PERSIST đăng ký line mới.
+    em.persist(order);  // CascadeType.PERSIST registers the new line.
 
     tx.commit();
 } catch (RuntimeException failure) {
@@ -718,7 +718,7 @@ try {
 }
 ```
 
-Đoạn trên giả định đã có `emf`, import `jakarta.persistence.*` và `java.math.BigDecimal`. Quan hệ được thiết lập ở phía `OrderLine.order` bằng `order.addLine(line)`. Sau commit, có thể kiểm tra trực tiếp:
+This snippet assumes `emf`, `jakarta.persistence.*`, and `java.math.BigDecimal` imports are present. The link is established on `OrderLine.order` via `order.addLine(line)`. After commit, verify directly:
 
 ```sql
 SELECT id, customer_id, status
@@ -730,7 +730,7 @@ FROM order_lines
 WHERE id = 1003;
 ```
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 purchase_orders:
@@ -741,18 +741,18 @@ order_lines:
     quantity = 1, unit_price = 15.00
 ```
 
-Việc nhìn thấy `order.getLines().size() == 1` **trước commit** chỉ xác nhận collection Java đã chứa phần tử. Nó chưa chứng minh FK được ghi, transaction thành công hay row tồn tại trong database.
+Seeing `order.getLines().size() == 1` **before commit** only confirms the Java collection contains the element. It does not prove the FK was written, the transaction succeeded, or the row exists in the database.
 
-### 9.2. Vì sao chỉ cập nhật inverse side chưa đủ?
+### 9.2. Why Is Updating Only the Inverse Side Insufficient?
 
-Trong quan hệ hai chiều:
+In a bidirectional relationship:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 ```
 
-`mappedBy` chỉ phía inverse. Giá trị `order_lines.order_id` được biểu diễn bởi:
+`mappedBy` marks the inverse side. The value `order_lines.order_id` is represented by:
 
 ```java
 @ManyToOne
@@ -760,7 +760,7 @@ private List<OrderLine> lines;
 private PurchaseOrder order;
 ```
 
-Ví dụ sai về ý nghĩa mô hình:
+Semantically flawed model example:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 100L);
@@ -768,21 +768,21 @@ OrderLine line = new OrderLine(
     1004L, product, 2, new BigDecimal("15.00")
 );
 
-// Chỉ thêm collection, chưa gán line.order:
+// Only added to collection, forgot to set line.order:
 order.getLines().add(line);
 ```
 
-Nếu mã sau đó persist line, cột `order_id` có thể bị thiếu và vi phạm `NOT NULL`, hoặc provider không xác lập association như lập trình viên kỳ vọng. Cách đúng là thao tác qua helper cập nhật owning side:
+If code subsequently persists the line, `order_id` may be missing and violate `NOT NULL`, or the provider may not establish the association as expected. The right approach is operating through a helper that updates the owning side:
 
 ```java
 order.addLine(line);
 ```
 
-Trong bộ dữ liệu thật, hãy xem trực tiếp `order_lines.order_id` sau commit. Bảng là nguồn chứng cứ cuối cùng của quan hệ được lưu.
+In real datasets, inspect `order_lines.order_id` directly after commit. The table is the final proof of persisted relationships.
 
-### 9.3. Đổi customer của một order
+### 9.3. Changing an Order's Customer
 
-Khi muốn chuyển order 100 từ customer 1 sang customer 2:
+To transfer order 100 from customer 1 to customer 2:
 
 ```java
 tx.begin();
@@ -797,7 +797,7 @@ order.assignCustomer(newCustomer);
 tx.commit();
 ```
 
-Vì `PurchaseOrder.customer` là owning side, provider có thể phát SQL về bản chất như:
+Because `PurchaseOrder.customer` is the owning side, the provider can issue SQL essentially like:
 
 ```sql
 UPDATE purchase_orders
@@ -805,7 +805,7 @@ SET customer_id = 2
 WHERE id = 100;
 ```
 
-Sau commit, chạy:
+After commit, run:
 
 ```sql
 SELECT id, customer_id
@@ -813,24 +813,24 @@ FROM purchase_orders
 WHERE id = 100;
 ```
 
-để xác nhận `customer_id = 2`. Nếu `Customer.orders` đã được load trong persistence context, collection phía inverse không nhất thiết tự được cập nhật trong bộ nhớ chỉ vì `assignCustomer` đổi FK; cần helper đồng bộ hai chiều hoặc nạp lại trạng thái trong ngữ cảnh kiểm tra phù hợp.
+to confirm `customer_id = 2`. If `Customer.orders` was already loaded in the persistence context, the inverse-side collection does not automatically update in memory just because `assignCustomer` changed the FK; you need bidirectional sync helpers or reload state in an appropriate verification context.
 
-**Chú ý:** đây là biến thể thí nghiệm; nếu chạy trên dữ liệu mẫu và còn các bài test khác, hãy rollback hoặc tái tạo dữ liệu test sau đó.
+**Note:** this is an experimental mutation; if running against seed data with further tests ahead, roll back or re-seed test data afterward.
 
-## 10. Cách chứng minh constraint database thực sự hoạt động
+## 10. Proving Database Constraints Actually Work
 
-JPA annotation có thể cung cấp metadata; database constraint mới kiểm tra tính hợp lệ của các thao tác được gửi qua JDBC hoặc SQL khác. Các truy vấn lỗi sau nên chạy **trong database test**, mỗi trường hợp ở một transaction riêng để không làm nhiễu kết quả.
+JPA annotations provide metadata; database constraints validate operations sent via JDBC or other SQL paths. The following failing queries should be run **in a test database**, each in its own transaction so they do not interfere with other results.
 
-### 10.1. Foreign key không tồn tại
+### 10.1. Non-Existent Foreign Key
 
 ```sql
 INSERT INTO purchase_orders (id, customer_id, status)
 VALUES (200, 999, 'NEW');
 ```
 
-Nếu FK `fk_order_customer` được tạo và thực thi đúng, database từ chối vì customer ID 999 không tồn tại.
+If FK `fk_order_customer` is properly created and enforced, the database rejects this because customer ID 999 does not exist.
 
-Tương tự:
+Similarly:
 
 ```sql
 INSERT INTO order_lines
@@ -839,27 +839,27 @@ VALUES
     (2000, 100, 999, 1, 10.00);
 ```
 
-phải bị từ chối vì product 999 không tồn tại.
+must be rejected because product 999 does not exist.
 
-### 10.2. NOT NULL bảo vệ association bắt buộc
+### 10.2. NOT NULL Protects Mandatory Associations
 
 ```sql
 INSERT INTO purchase_orders (id, customer_id, status)
 VALUES (201, NULL, 'NEW');
 ```
 
-Phải bị từ chối vì `customer_id NOT NULL`. Nếu DB chấp nhận, schema đang chạy có thể khác DDL dự kiến hoặc constraint đã bị vô hiệu hóa.
+Must be rejected due to `customer_id NOT NULL`. If the DB accepts it, the running schema may differ from expected DDL or the constraint is disabled.
 
-### 10.3. Unique bảo vệ mã nghiệp vụ
+### 10.3. Unique Protects Business Codes
 
 ```sql
 INSERT INTO products (id, sku, display_name)
-VALUES (20, 'PEN-001', 'But khac');
+VALUES (20, 'PEN-001', 'Another pen');
 ```
 
-Phải bị từ chối vì đã có product SKU `PEN-001`. Nếu chỉ kiểm tra SKU qua service trước khi insert, hai transaction đồng thời vẫn có thể cùng đọc “chưa tồn tại”. Unique constraint tại database là thành phần bắt buộc để bảo vệ dữ liệu khi có cạnh tranh.
+Must be rejected because product SKU `PEN-001` already exists. If you only check SKU in the service before insert, two concurrent transactions can both read "does not exist". A database unique constraint is essential to protect data under contention.
 
-### 10.4. CHECK bảo vệ số lượng và đơn giá
+### 10.4. CHECK Protects Quantities and Unit Prices
 
 ```sql
 INSERT INTO order_lines
@@ -868,37 +868,37 @@ VALUES
     (2001, 100, 10, 0, 15.00);
 ```
 
-Phải vi phạm `CHECK (quantity > 0)`. Tương tự một giá âm sẽ vi phạm `chk_order_lines_price`.
+Must violate `CHECK (quantity > 0)`. Similarly, a negative price violates `chk_order_lines_price`.
 
-### 10.5. Xóa parent đang được tham chiếu
+### 10.5. Deleting a Referenced Parent
 
 ```sql
 DELETE FROM customers WHERE id = 1;
 ```
 
-Với dữ liệu mẫu, customer 1 có hai order. Vì DDL **không** khai báo `ON DELETE CASCADE`, database thường từ chối xóa do còn FK từ `purchase_orders`.
+With the sample data, customer 1 has two orders. Because the DDL **did not** declare `ON DELETE CASCADE`, the database typically rejects deleting due to existing FKs from `purchase_orders`.
 
-Nếu ứng dụng dùng `em.remove(customer)` với cascade phù hợp, JPA có thể chủ động xóa các child trước parent. Đó là **cơ chế cascade ở tầng ORM**; không đồng nhất với `ON DELETE CASCADE` của database. Cần xác định chính sách vòng đời trước khi bật một trong hai.
+If the application calls `em.remove(customer)` with matching cascade, JPA can proactively delete children before the parent. That is an **ORM-layer cascade mechanism**; it is not identical to database `ON DELETE CASCADE`. Define lifecycle policy before enabling either.
 
-### 10.6. Bảng kiểm chứng ràng buộc
+### 10.6. Constraint Verification Table
 
-| Thao tác thử | Ràng buộc đang được kiểm tra | Kết quả kỳ vọng |
+| Test operation | Constraint under test | Expected outcome |
 |---|---|---|
-| Order tham chiếu customer 999 | FK `purchase_orders.customer_id` | Bị từ chối |
-| Order có `customer_id = NULL` | `NOT NULL` | Bị từ chối |
-| Line tham chiếu product 999 | FK `order_lines.product_id` | Bị từ chối |
-| Product có SKU trùng | `UNIQUE(products.sku)` | Bị từ chối |
-| Line có `quantity = 0` | `CHECK(quantity > 0)` | Bị từ chối |
-| Xóa customer còn order | FK từ order sang customer | Bị từ chối nếu không có cơ chế xóa child hợp lệ |
-| Order 101 không có line | Không ràng buộc bắt buộc tối thiểu một line trong schema này | Được phép |
+| Order referencing customer 999 | FK `purchase_orders.customer_id` | Rejected |
+| Order with `customer_id = NULL` | `NOT NULL` | Rejected |
+| Line referencing product 999 | FK `order_lines.product_id` | Rejected |
+| Product with duplicate SKU | `UNIQUE(products.sku)` | Rejected |
+| Line with `quantity = 0` | `CHECK(quantity > 0)` | Rejected |
+| Delete customer with orders | FK from order to customer | Rejected without valid child-deletion handling |
+| Order 101 without lines | No minimum-one-line constraint in this schema | Allowed |
 
-Không nên viết test chỉ khớp một loại exception cụ thể từ provider cho tất cả DB. Với lỗi SQL, thời điểm phát lỗi có thể là `persist()`, `flush()` hoặc `commit()`; cách exception được wrap cũng phụ thuộc JPA provider và transaction manager.
+Do not write tests matching only a single provider-specific exception class across all DBs. With SQL errors, failure timing may be `persist()`, `flush()`, or `commit()`; exception wrapping also depends on the JPA provider and transaction manager.
 
-## 11. Cascade, orphanRemoval và ON DELETE là ba vấn đề khác nhau
+## 11. Cascade, orphanRemoval, and ON DELETE Are Three Separate Issues
 
-Khi nhìn thấy một association giữa parent và child, nhiều người suy ra xóa parent sẽ tự xóa child. Điều này chỉ đúng khi **vòng đời được cấu hình phù hợp**.
+Seeing a parent-child association, many assume deleting the parent automatically deletes children. That is only true when **the lifecycle is configured accordingly**.
 
-### 11.1. Cascade của JPA
+### 11.1. JPA Cascade
 
 ```java
 @OneToMany(
@@ -908,9 +908,9 @@ Khi nhìn thấy một association giữa parent và child, nhiều người suy
 private List<OrderLine> lines;
 ```
 
-`CascadeType.PERSIST` cho phép persist lan từ order mới sang line mới trong trường hợp được quản lý đúng; nó **không** có nghĩa `remove(order)` sẽ xóa line. Với cascade đầy đủ `CascadeType.ALL`, các thao tác như persist/remove/merge có thể lan sang child theo đặc tả và cấu hình cụ thể. Chỉ dùng loại cascade hợp với quyền sở hữu vòng đời của domain.
+`CascadeType.PERSIST` lets persist propagate from a new order to new lines when properly managed; it **does not** mean `remove(order)` deletes lines. With full `CascadeType.ALL`, operations like persist/remove/merge can propagate to children per specification and configuration. Only use cascade types matching domain lifecycle ownership.
 
-### 11.2. Orphan removal
+### 11.2. Orphan Removal
 
 ```java
 @OneToMany(
@@ -920,21 +920,21 @@ private List<OrderLine> lines;
 private List<OrderLine> lines;
 ```
 
-Nếu `OrderLine` là phần tử được `PurchaseOrder` sở hữu vòng đời và bị loại khỏi association một cách hợp lệ, provider có thể lên lịch `DELETE` cho dòng con. Điều này khác với việc “đặt order_id thành NULL”: trong schema mẫu, cột FK là `NOT NULL` nên để line mồ côi không có nghĩa nghiệp vụ.
+If `OrderLine` is lifecycle-owned by `PurchaseOrder` and validly removed from the association, the provider can schedule `DELETE` for the child row. This differs from "setting `order_id` to NULL": in the sample schema, the FK column is `NOT NULL`, so leaving an orphaned line makes no business sense.
 
-Kiểm chứng bằng hai ảnh chụp dữ liệu:
+Verify with two data snapshots:
 
 ```sql
--- Trước khi thao tác:
+-- Before operation:
 SELECT id, order_id FROM order_lines WHERE id = 1000;
 
--- Sau khi removeLine(...) và commit:
+-- After removeLine(...) and commit:
 SELECT id, order_id FROM order_lines WHERE id = 1000;
 ```
 
-Nếu orphan removal đã thực thi, bản ghi line tương ứng không còn tồn tại. Nếu chỉ có thay đổi collection trong Java nhưng row vẫn còn, hãy kiểm tra phía owning side, transaction, flush và trạng thái entity.
+If orphan removal ran, the corresponding line record no longer exists. If only the Java collection changed while the row remains, check owning side, transactions, flush, and entity state.
 
-### 11.3. ON DELETE CASCADE của database
+### 11.3. Database ON DELETE CASCADE
 
 ```sql
 FOREIGN KEY (order_id)
@@ -942,25 +942,25 @@ REFERENCES purchase_orders(id)
 ON DELETE CASCADE
 ```
 
-Đây là chỉ dẫn cho **database** xóa dòng con khi hàng cha bị xóa bằng SQL phù hợp. Nó khác cascade/remove của JPA: các entity đang managed trong persistence context có thể không tự cập nhật theo thao tác xóa do DB trực tiếp thực hiện. Nếu dùng DB cascade, cần hiểu tương tác với cache và persistence context.
+This directs the **database** to delete child rows when a parent row is deleted via matching SQL. It differs from JPA cascade/remove: managed entities in the persistence context might not automatically update for deletions executed directly by the DB. When using DB cascade, understand interactions with caching and the persistence context.
 
-| Cơ chế | Ai thực thi? | Tình huống |
+| Mechanism | Who executes it? | Situation |
 |---|---|---|
-| `CascadeType.PERSIST` | JPA provider | Persist parent và đăng ký persist child |
-| `CascadeType.REMOVE` | JPA provider | Xóa parent, lan thao tác remove đến child |
-| `orphanRemoval = true` | JPA provider | Child bị bỏ khỏi quan hệ sở hữu vòng đời |
-| `ON DELETE CASCADE` | Database | DELETE parent khiến database xóa các row FK liên quan |
-| FK mặc định không cascade | Database | Ngăn xóa parent nếu vẫn còn child tham chiếu |
+| `CascadeType.PERSIST` | JPA provider | Persists parent and registers child persistence |
+| `CascadeType.REMOVE` | JPA provider | Deletes parent, propagates remove to children |
+| `orphanRemoval = true` | JPA provider | Child removed from lifecycle-owning relationship |
+| `ON DELETE CASCADE` | Database | Parent DELETE makes database delete related FK rows |
+| Default non-cascading FK | Database | Blocks parent deletion while referencing children exist |
 
-Không bật tất cả chỉ vì chúng đều liên quan đến xóa. Một domain có thể yêu cầu giữ order lịch sử ngay cả khi customer không hoạt động; khi đó không nên dùng cascade xóa vô điều kiện từ customer tới order.
+Do not enable all of them just because they all relate to deletion. A domain may require keeping historical orders even if a customer becomes inactive; in that case, avoid unconditional delete cascades from customer to order.
 
-## 12. Kiểm chứng quan hệ OneToOne và ManyToMany
+## 12. Verifying OneToOne and ManyToMany Relationships
 
-Mô hình chính dùng `@ManyToOne`/`@OneToMany`. Hai loại quan hệ còn lại cần đối chiếu riêng với constraint/schema.
+The primary model uses `@ManyToOne`/`@OneToMany`. The other two relationship types need separate cross-checking against constraints/schema.
 
-### 12.1. OneToOne: FK thôi chưa đủ
+### 12.1. OneToOne: FK Alone Is Not Enough
 
-Giả sử mỗi order có tối đa một bộ thông tin giao hàng:
+Suppose each order has at most one delivery detail record:
 
 ```sql
 CREATE TABLE order_delivery_details (
@@ -971,9 +971,9 @@ CREATE TABLE order_delivery_details (
 );
 ```
 
-`order_id` vừa là PK của `order_delivery_details`, vừa là FK sang `purchase_orders`. Vì `order_id` là PK, **không thể có hai delivery detail cho cùng một order**.
+`order_id` is both the PK of `order_delivery_details` and an FK to `purchase_orders`. Because `order_id` is the PK, **there cannot be two delivery details for the same order**.
 
-Mapping minh họa:
+Illustrative mapping:
 
 ```java
 @Entity
@@ -1000,9 +1000,9 @@ public class OrderDeliveryDetail {
 }
 ```
 
-`@MapsId` thể hiện rằng ID của detail được dẫn xuất từ ID của order. Ở phía inverse, `PurchaseOrder` có thể có `@OneToOne(mappedBy = "order")` nếu cần điều hướng ngược.
+`@MapsId` expresses that the detail's ID derives from the order's ID. On the inverse side, `PurchaseOrder` can have `@OneToOne(mappedBy = "order")` if reverse navigation is needed.
 
-Nếu dùng một cột FK riêng `order_id` và không đặt unique constraint, database có thể chứa **nhiều** detail cùng tham chiếu một order dù Java viết `@OneToOne`. Hãy kiểm tra bằng:
+If using a separate FK column `order_id` without a unique constraint, the database can hold **multiple** details referencing one order even though Java says `@OneToOne`. Check with:
 
 ```sql
 SELECT order_id, COUNT(*) AS detail_count
@@ -1011,11 +1011,11 @@ GROUP BY order_id
 HAVING COUNT(*) > 1;
 ```
 
-Với schema có `order_id` là PK, kết quả phải rỗng. Một-to-one cần được bảo vệ bằng **PK hoặc UNIQUE tương ứng** ở database.
+With `order_id` as PK, this result must be empty. One-to-one must be protected by **matching PK or UNIQUE** in the database.
 
-### 12.2. ManyToMany: bảng nối là dữ liệu thật
+### 12.2. ManyToMany: The Join Table Is Real Data
 
-Giả sử product có nhiều tag dùng chung, mỗi tag có thể thuộc nhiều product:
+Suppose a product has many shared tags, and each tag can belong to many products:
 
 ```sql
 CREATE TABLE tags (
@@ -1032,7 +1032,7 @@ CREATE TABLE product_tags (
 );
 ```
 
-Mapping trên phía owning side `Product`:
+Mapping on the owning side `Product`:
 
 ```java
 @ManyToMany
@@ -1044,21 +1044,21 @@ Mapping trên phía owning side `Product`:
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Phía `Tag` nếu cần điều hướng ngược có thể dùng:
+`Tag` side if reverse navigation is needed:
 
 ```java
 @ManyToMany(mappedBy = "tags")
 private Set<Product> products = new HashSet<>();
 ```
 
-Cần có entity `Tag` với `@Id` ánh xạ `code`, import `jakarta.persistence.*`, `java.util.Set` và `java.util.HashSet` trong class thực tế.
+In real code, you need a `Tag` entity with `@Id` mapping `code`, plus `jakarta.persistence.*`, `java.util.Set`, and `java.util.HashSet` imports.
 
-Kiểm chứng qua SQL:
+Verify via SQL:
 
 ```sql
 INSERT INTO tags (code, label) VALUES
-    ('OFFICE', 'Van phong'),
-    ('POPULAR', 'Pho bien');
+    ('OFFICE', 'Office'),
+    ('POPULAR', 'Popular');
 
 INSERT INTO product_tags (product_id, tag_code) VALUES
     (10, 'OFFICE'),
@@ -1072,23 +1072,23 @@ JOIN tags t ON t.code = pt.tag_code
 ORDER BY p.id, t.code;
 ```
 
-Kết quả phải chứa ba cặp liên kết. **Bảng nối mới là nơi thể hiện membership**, không phải bảng `products` hoặc `tags` tự mang một cột FK đơn. `PRIMARY KEY (product_id, tag_code)` ngăn liên kết trùng trong database; `Set` trong Java ngăn trùng theo `equals()/hashCode()` của phần tử trong bộ nhớ.
+The result must contain three link pairs. **The join table is where membership is expressed**, not a single FK column on `products` or `tags`. `PRIMARY KEY (product_id, tag_code)` prevents duplicate links in the database; `Set` in Java prevents duplicates per element `equals()/hashCode()` in memory.
 
-Không mặc định dùng `CascadeType.REMOVE` từ product sang tag dùng chung: xóa một product không nên xóa luôn tag mà các product khác còn sử dụng. Khi bảng nối có thuộc tính riêng như ngày gắn tag hoặc người gắn, nên cân nhắc biến quan hệ thành một entity trung gian.
+Do not default to `CascadeType.REMOVE` from product to shared tags: deleting a product should not delete tags still used by other products. When the join table gains its own attributes such as tagging timestamp or actor, consider turning the relationship into an intermediate entity.
 
-### 12.3. Bảng nhận diện đúng cấu trúc
+### 12.3. Table for Identifying Correct Structures
 
-| Quan hệ JPA | Cấu trúc database thường gặp | Điều phải kiểm chứng |
+| JPA relationship | Common database structure | What to verify |
 |---|---|---|
-| `@ManyToOne` | FK tại bảng nguồn | Cột FK đúng, parent tồn tại, optionality |
-| `@OneToMany(mappedBy=...)` | Cùng FK phía many, không thêm FK mới ở parent | Owning side ghi đúng FK; collection nạp đủ con |
-| `@OneToOne` | FK có unique constraint hoặc shared PK | Một owner không trỏ đến nhiều detail |
-| `@ManyToMany` | Join table có hai FK | Cặp liên kết đúng, không nhân bản ngoài ý muốn |
-| `@ElementCollection` | Bảng collection hoặc các cột giá trị tùy mapping | Phần tử không có entity identity độc lập |
+| `@ManyToOne` | FK on source table | Correct FK column, parent exists, optionality |
+| `@OneToMany(mappedBy=...)` | Same FK on many side, no new FK on parent | Owning side writes FK properly; collection loads all children |
+| `@OneToOne` | FK with unique constraint or shared PK | One owner cannot point to multiple details |
+| `@ManyToMany` | Join table with two FKs | Accurate link pairs, no unintended duplication |
+| `@ElementCollection` | Collection table or value columns per mapping | Elements lack independent entity identity |
 
-## 13. Kiểm tra schema đang chạy, không chỉ nhìn annotation
+## 13. Inspect the Running Schema, Not Just Annotations
 
-Để xác nhận database thực sự có FK, PK, unique và not-null, trước tiên kiểm tra metadata của bảng. Nhiều database hỗ trợ một phần chuẩn `INFORMATION_SCHEMA`:
+To confirm the database truly has FKs, PKs, uniques, and not-nulls, first inspect table metadata. Many databases support parts of the `INFORMATION_SCHEMA` standard:
 
 ```sql
 SELECT
@@ -1105,15 +1105,15 @@ WHERE table_name IN (
 ORDER BY table_name, constraint_type, constraint_name;
 ```
 
-Tên/cách tổ chức schema, chữ hoa chữ thường và độ đầy đủ của metadata tùy database. Khi cần danh sách cột của từng constraint, tra thêm `information_schema.key_column_usage`, `referential_constraints` hoặc catalog chuyên dụng của database.
+Schema naming/organization, letter casing, and metadata completeness vary by database. For column lists per constraint, also inspect `information_schema.key_column_usage`, `referential_constraints`, or database-specific catalogs.
 
-Ví dụ, với PostgreSQL có thể xem mô tả bảng bằng công cụ `psql` (`\d purchase_orders`) hoặc xem DDL/migration đã áp dụng. Với MySQL/MariaDB có `SHOW CREATE TABLE purchase_orders`; với Oracle/SQL Server cần tra catalog tương ứng.
+For example, in PostgreSQL check table definitions with `psql` (`\d purchase_orders`) or inspect applied DDL/migrations. In MySQL/MariaDB use `SHOW CREATE TABLE purchase_orders`; in Oracle/SQL Server query the corresponding catalogs.
 
-**Điều cần xác minh không chỉ là tên constraint.** Phải xác định nó trỏ từ **đúng cột nguồn** đến **đúng cột đích**, có `NOT NULL`/`UNIQUE` theo ý định và đang được bật/thực thi.
+**What must be verified is not just constraint names.** Confirm it points from the **right source column** to the **right target column**, has intended `NOT NULL`/`UNIQUE`, and is enabled/enforced.
 
-### 13.1. Kiểm tra mồ côi bằng truy vấn dữ liệu
+### 13.1. Checking for Orphans with Data Queries
 
-Nếu dữ liệu được nhập trước khi tạo FK hoặc database từng tắt constraint, có thể tìm các hàng đang mồ côi:
+If data was imported before creating FKs or the database ever disabled constraints, look for existing orphaned rows:
 
 ```sql
 SELECT
@@ -1124,9 +1124,9 @@ LEFT JOIN customers c ON c.id = o.customer_id
 WHERE c.id IS NULL;
 ```
 
-Với schema mẫu có FK và NOT NULL đang thực thi, kết quả phải rỗng.
+With our sample schema enforcing FKs and NOT NULL, the result must be empty.
 
-Tương tự cho line:
+Similarly for lines:
 
 ```sql
 SELECT
@@ -1139,9 +1139,9 @@ LEFT JOIN products p ON p.id = ol.product_id
 WHERE o.id IS NULL OR p.id IS NULL;
 ```
 
-Nếu có hàng trả về, dữ liệu hoặc constraint hiện tại không phù hợp mô hình giả định. Đừng chỉ sửa mapping JPA rồi bỏ qua dữ liệu cũ; cần kế hoạch backfill/cleanup/migration nhất quán.
+If rows are returned, current data or constraints violate the assumed model. Do not just fix JPA mappings and ignore legacy data; establish a consistent backfill/cleanup/migration plan.
 
-### 13.2. Cần xem cả null và uniqueness
+### 13.2. Check Nulls and Uniqueness Too
 
 ```sql
 SELECT *
@@ -1149,7 +1149,7 @@ FROM purchase_orders
 WHERE customer_id IS NULL;
 ```
 
-Và:
+And:
 
 ```sql
 SELECT sku, COUNT(*) AS n
@@ -1158,13 +1158,13 @@ GROUP BY sku
 HAVING COUNT(*) > 1;
 ```
 
-Nếu database thiếu constraint nhưng dữ liệu hiện tại tình cờ sạch, những truy vấn trên có thể vẫn trả rỗng. Vì vậy phải **kết hợp kiểm tra schema và dữ liệu**; chỉ một trong hai chưa đủ để khẳng định mô hình được bảo vệ.
+If the database lacks constraints yet current data happens to be clean, those queries still return empty results. Thus you must **combine schema inspection and data queries**; either one alone is insufficient to confirm the model is protected.
 
-## 14. Mối liên hệ giữa SQL log và kết quả thực tế
+## 14. Relation Between SQL Logs and Real Outcomes
 
-JPA provider có thể sinh SQL đúng mapping nhưng không nhất thiết giống điều người đọc dự đoán từ code Java.
+A JPA provider can generate valid SQL for the mapping that does not necessarily look like what a reader guesses from Java code.
 
-Ví dụ truy cập:
+Example access:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 100L);
@@ -1172,11 +1172,11 @@ Customer customer = order.getCustomer();
 String name = customer.getFullName();
 ```
 
-Với `fetch = FetchType.LAZY`, provider có thể tải order trước rồi tải customer khi truy cập thuộc tính; nếu customer đã có trong persistence context, có thể không cần SQL bổ sung. Nếu association được fetch eager, provider có thể dùng join hoặc nhiều query, tùy provider và truy vấn.
+With `fetch = FetchType.LAZY`, the provider may load the order first and then load the customer when accessing its property; if the customer is already in the persistence context, no extra SQL may be needed. If the association is eagerly fetched, the provider may use a join or multiple queries depending on provider and query.
 
-### 14.1. Bật log Hibernate trong môi trường học tập
+### 14.1. Enabling Hibernate Logs in Learning Environments
 
-Ví dụ properties:
+Example properties:
 
 ```properties
 hibernate.show_sql=true
@@ -1184,27 +1184,27 @@ hibernate.format_sql=true
 hibernate.generate_statistics=true
 ```
 
-Với hệ thống logging Hibernate 6, các category thường dùng là:
+In Hibernate 6 logging systems, common categories are:
 
 ```properties
-# Cú pháp key cụ thể tùy framework logging:
+# Exact key syntax depends on the logging framework:
 org.hibernate.SQL=DEBUG
 org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Cấu hình thực tế của Spring Boot/Logback/Log4j có tiền tố và dạng cấu hình riêng. Bật log tham số bind chỉ trong môi trường test/dev khi phù hợp, vì query có thể chứa dữ liệu nhạy cảm và log có thể rất lớn.
+Actual Spring Boot/Logback/Log4j configs use framework-specific prefixes and syntax. Enable bind parameter logging only in test/dev environments when appropriate, as queries can contain sensitive data and logs can grow large.
 
-Quan sát cả:
+Observe all of these:
 
-1. SQL thực thi gồm những bảng/cột/điều kiện JOIN nào.
-2. Giá trị tham số bind nào được gửi nếu cần xác định FK.
-3. Số câu SQL và số lần gọi JDBC.
-4. Dữ liệu thật sau commit từ một context/connection mới.
-5. Constraint lỗi xuất hiện tại `persist()`, `flush()` hay `commit()`.
+1. Which tables/columns/JOIN conditions appear in executed SQL.
+2. Which bind parameter values are sent when verifying FKs.
+3. SQL statement count and JDBC call count.
+4. Real data post-commit from a fresh context/connection.
+5. Whether constraint errors surface at `persist()`, `flush()`, or `commit()`.
 
-**Log SQL là bằng chứng về lệnh được gửi; SELECT sau commit là bằng chứng về trạng thái đã lưu.** Hai loại bằng chứng bổ sung nhau.
+**SQL logs are evidence of sent commands; post-commit SELECTs are evidence of persisted state.** Both types of evidence complement each other.
 
-### 14.2. N+1 xảy ra thế nào?
+### 14.2. How Does N+1 Happen?
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1217,9 +1217,9 @@ for (PurchaseOrder o : orders) {
 }
 ```
 
-Một query tải danh sách order, sau đó có thể phát thêm query tải các customer chưa nằm trong persistence context. Với dữ liệu mẫu, vì 3 order chỉ tham chiếu 2 customer, các lần tải customer có thể được tái sử dụng và số truy vấn thêm không nhất thiết bằng đúng số order. Với bộ dữ liệu lớn, đây là nguồn N+1 phổ biến.
+One query loads the order list, followed potentially by extra queries loading customers not yet in the persistence context. In our sample data, since 3 orders reference only 2 customers, customer loads may be reused and extra queries need not equal order count. On large datasets, this is a common source of N+1.
 
-Khi use case cần customer cho mọi order, có thể dùng:
+When a use case needs the customer for every order, you can use:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -1230,27 +1230,27 @@ List<PurchaseOrder> orders = em.createQuery(
 ).getResultList();
 ```
 
-So sánh log SQL và kết quả của hai phiên bản. `JOIN FETCH` không làm thay đổi cardinality nghiệp vụ; nó chỉ yêu cầu tải dữ liệu association trong truy vấn tương ứng.
+Compare SQL logs and results of both versions. `JOIN FETCH` does not change domain cardinality; it only instructs loading the association data in that query.
 
-### 14.3. Quan sát N+1 mà không bị first-level cache che khuất
+### 14.3. Observing N+1 Without First-Level Cache Masking It
 
-Nếu trong cùng context trước đó đã `find` toàn bộ customer, vòng lặp trên có thể không phát thêm SELECT. Điều đó không chứng minh query không có nguy cơ N+1.
+If the same context previously called `find` on all customers, the loop above might not issue extra SELECTs. That does not prove the query is free of N+1 risk.
 
-Để thí nghiệm dễ đọc:
+To make experiments readable:
 
-- Tạo dataset độc lập và **EntityManager mới** cho mỗi kịch bản.
-- Không tải trước customer trong cùng context.
-- Chạy một thao tác, ghi số SQL/metrics.
-- Đóng context, tạo context mới cho kịch bản khác.
-- So sánh cùng dataset và điều kiện truy vấn.
+- Create an isolated dataset and a **fresh EntityManager** for each scenario.
+- Do not preload customers in the same context.
+- Run one operation, recording SQL counts/metrics.
+- Close the context and open a fresh one for the next scenario.
+- Compare under identical datasets and query conditions.
 
-Bộ nhớ cấp persistence context, cache cấp hai, batch fetching và cấu hình provider có thể thay đổi số query. Khi đo, ghi rõ các cơ chế cache/batch đang bật.
+Persistence context memory, second-level cache, batch fetching, and provider settings can all alter query counts. When benchmarking, explicitly record which cache/batch mechanisms are enabled.
 
-## 15. Persistence context có thể làm lệch kết luận khi kiểm chứng
+## 15. Persistence Context Can Skew Verification Conclusions
 
-JPA quản lý entity thông qua persistence context và first-level cache. Điều đó hữu ích khi thực thi nghiệp vụ, nhưng có thể làm sai cách diễn giải kết quả kiểm thử.
+JPA manages entities via the persistence context and first-level cache. That is helpful during business execution, yet can mislead interpretation of test outcomes.
 
-### 15.1. Object trong bộ nhớ khác dữ liệu trong DB
+### 15.1. In-Memory Objects Differ from DB Data
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 100L);
@@ -1258,13 +1258,13 @@ Customer customer2 = em.find(Customer.class, 2L);
 
 order.assignCustomer(customer2);
 
-// Tại đây object Java đã trỏ sang customer2,
-// nhưng transaction có thể chưa flush/commit.
+// Here the Java object already points to customer2,
+// yet the transaction may not have flushed/committed.
 ```
 
-Ngay lúc này, `order.getCustomer().getId()` bằng `2` chưa đủ để khẳng định database đã có `customer_id = 2`. Muốn kiểm chứng commit, cần kết thúc transaction thành công rồi đọc từ context mới.
+At this exact point, `order.getCustomer().getId()` equaling `2` is insufficient to assert the database has `customer_id = 2`. To verify commit, complete the transaction successfully and read from a new context.
 
-### 15.2. Flush khác commit
+### 15.2. Flush Differs from Commit
 
 ```java
 tx.begin();
@@ -1272,45 +1272,45 @@ tx.begin();
 PurchaseOrder order = em.find(PurchaseOrder.class, 100L);
 order.assignCustomer(em.find(Customer.class, 2L));
 
-em.flush();    // SQL UPDATE có thể đã chạy trong transaction.
-tx.rollback(); // Thay đổi bị hủy.
+em.flush();    // SQL UPDATE may have executed inside the transaction.
+tx.rollback(); // Changes are undone.
 ```
 
-Một truy vấn thực hiện bên trong cùng transaction sau flush có thể nhìn thấy cập nhật chưa commit. Nhưng database ở transaction khác có thể chưa nhìn thấy theo isolation level. **Dữ liệu sau rollback mới là kết quả bền vững cần dùng để đánh giá transaction thất bại.**
+A query executed within the same transaction after flush may see uncommitted updates. Yet the database in another transaction might not see them depending on isolation level. **Post-rollback data is the durable outcome needed to evaluate failed transactions.**
 
-### 15.3. SQL ghi trực tiếp có thể làm entity đang managed bị stale
+### 15.3. Direct SQL Writes Can Make Managed Entities Stale
 
-Giả sử em đã load order 100, rồi một công cụ khác cập nhật `purchase_orders.customer_id` trực tiếp. Object managed có thể vẫn giữ trạng thái đã đọc trước đó.
+Suppose `em` loaded order 100, and another tool updates `purchase_orders.customer_id` directly. The managed object may still retain the previously read state.
 
-Trong môi trường kiểm chứng, có thể dùng `em.refresh(order)` khi phù hợp hoặc đóng context rồi mở mới, để lấy trạng thái thực tế. Không nên dùng mã `em.find()` nhiều lần trong cùng persistence context để chứng minh database đã thay đổi; lần thứ hai có thể lấy ngay object đang managed.
+During verification, use `em.refresh(order)` when appropriate or close and reopen a context to read actual state. Do not call `em.find()` repeatedly inside the same persistence context to prove the database changed; the second call can immediately return the already-managed object.
 
-### 15.4. Transaction isolation và dữ liệu cạnh tranh
+### 15.4. Transaction Isolation and Concurrent Data
 
-Với nhiều transaction đồng thời, một SELECT có thể nhìn thấy dữ liệu khác nhau tùy `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` hoặc cấu hình database. Nếu integration test kiểm tra dữ liệu “sau commit”, đảm bảo transaction ghi đã commit thành công và transaction đọc mới có phạm vi/isolation phù hợp.
+With concurrent transactions, a SELECT can see different data depending on `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`, or database settings. When an integration test checks "post-commit" data, ensure the write transaction committed successfully and the new read transaction has an appropriate scope/isolation.
 
-## 16. Kiểm thử tích hợp: xác nhận relation ở tầng database
+## 16. Integration Testing: Confirming Relations at the Database Layer
 
-Unit test gọi `order.addLine(line)` có thể kiểm tra helper Java, nhưng muốn chứng minh FK đúng cần **integration test thực sự persist và đọc lại**.
+Unit tests calling `order.addLine(line)` can test Java helpers, yet proving FKs work properly requires **integration tests that actually persist and read back**.
 
-### 16.1. Kịch bản kiểm thử mẫu
+### 16.1. Sample Test Scenarios
 
-Cho model ở phần 5, các kịch bản có giá trị gồm:
+For the model in Section 5, valuable scenarios include:
 
-| Kịch bản | Thao tác | Điều cần xác nhận ở database |
+| Scenario | Operation | What to verify in the database |
 |---|---|---|
-| Tạo order | Persist order gắn Customer 1 | Row `purchase_orders.customer_id = 1` |
-| Tạo line qua cascade | Persist order có 2 line | Hai row có `order_id` đúng |
-| Đổi customer | Đổi owning side rồi commit | Cột `customer_id` được cập nhật |
-| Bỏ line với orphan removal | Gỡ child khỏi collection, commit | Row line bị xóa |
-| Customer không có order | Tạo customer độc lập | `LEFT JOIN + COUNT(o.id) = 0` |
-| FK không hợp lệ | Tham chiếu ID không tồn tại | Database từ chối |
-| One-to-one | Thử tạo hai detail cho cùng order | PK/UNIQUE từ chối bản ghi thứ hai |
-| Many-to-many | Thêm/xóa tag của product | Bảng nối phản ánh các cặp liên kết |
-| Fetching | Tải danh sách order và customer | SQL/metrics phù hợp kế hoạch tải |
+| Create order | Persist order attached to Customer 1 | Row `purchase_orders.customer_id = 1` |
+| Create lines via cascade | Persist order with 2 lines | Both rows have the right `order_id` |
+| Change customer | Change owning side and commit | `customer_id` column updated |
+| Remove line with orphan removal | Detach child from collection, commit | Line row deleted |
+| Customer without orders | Create standalone customer | `LEFT JOIN + COUNT(o.id) = 0` |
+| Invalid FK | Reference non-existent ID | Database rejects |
+| One-to-one | Try creating two details for same order | PK/UNIQUE rejects second record |
+| Many-to-many | Add/remove product tags | Join table reflects link pairs |
+| Fetching | Load order list and customers | SQL/metrics match fetch plan |
 
-### 16.2. Ví dụ JUnit minh họa kiểm tra dữ liệu sau commit
+### 16.2. Illustrative JUnit Example Checking Data Post-Commit
 
-Giả sử test fixture có `EntityManagerFactory emf` và đã seed customer 1 cùng product 10. Mã dùng Java/JUnit 5 theo cấu trúc:
+Assume the test fixture provides `EntityManagerFactory emf` and seeded customer 1 and product 10. Code uses Java/JUnit 5 structure:
 
 ```java
 @Test
@@ -1340,7 +1340,7 @@ void persistingOrderWritesForeignKeys() {
         em.close();
     }
 
-    // Dùng EM mới để tránh chỉ đọc object graph trong context cũ.
+    // Use a fresh EM to avoid merely reading the old context's object graph.
     EntityManager verify = emf.createEntityManager();
     try {
         Object[] row = (Object[]) verify.createNativeQuery(
@@ -1360,13 +1360,13 @@ void persistingOrderWritesForeignKeys() {
 }
 ```
 
-Ví dụ giả định import JUnit `@Test`, `assertEquals`, JPA và `BigDecimal`. Vì test fixture có thể chạy nhiều lần, cần tạo database riêng hoặc reset dữ liệu để tránh trùng ID 300/3000; cũng cần tự tạo `emf` theo persistence unit phù hợp và đóng sau suite.
+The example assumes imports for JUnit `@Test`, `assertEquals`, JPA, and `BigDecimal`. Because a test fixture may run multiple times, use an isolated database or reset data to avoid ID 300/3000 collisions; also create `emf` for the right persistence unit and close it after the suite.
 
-Đây là một **mẫu kiểm thử đề xuất**, không phải kết quả test đã chạy. Với ứng dụng Spring Data JPA, transaction test có thể tự rollback mặc định; muốn kiểm chứng dữ liệu **đã commit** từ context/transaction mới, cần cấu hình ranh giới test phù hợp để transaction ghi thực sự commit trước bước xác nhận.
+This is a **proposed test pattern**, not an observed test run result. In Spring Data JPA applications, test transactions may auto-rollback by default; to verify **committed** data from a fresh context/transaction, configure test boundaries properly so the write transaction actually commits before verification.
 
-### 16.3. Thử constraint violation trong transaction riêng
+### 16.3. Testing Constraint Violations in an Isolated Transaction
 
-Để kiểm tra FK, nên chạy một transaction mới và rollback khi lỗi:
+To verify an FK, run a fresh transaction and roll back on error:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1391,95 +1391,95 @@ try {
     if (em.getTransaction().isActive()) {
         em.getTransaction().rollback();
     }
-    // Trong test thực, kiểm tra nguyên nhân SQL/constraint cụ thể.
+    // In real tests, inspect the specific SQL/constraint cause.
 } finally {
     em.close();
 }
 ```
 
-Ví dụ này chỉ diễn đạt một hướng thử, không phải harness kiểm tra exception đầy đủ. Tùy database/provider, exception có thể được wrap hoặc xuất hiện ở commit, do đó test thực tế nên dùng công cụ assertion phù hợp, cô lập transaction và bảo đảm không nuốt những lỗi ngoài dự kiến. Nếu constraint có thể kiểm tra muộn (deferred), phải đẩy transaction đến mốc nó thực sự được kiểm tra.
+This snippet illustrates a testing direction, not a complete exception-testing harness. Depending on database/provider, exceptions may be wrapped or thrown at commit, so real tests should use proper assertion utilities, isolate transactions, and ensure unexpected exceptions are not swallowed. If a constraint can be deferred, push the transaction to the point where it is actually checked.
 
-**Một integration test tốt phải trả lời “SQL đã ghi điều gì?”** thay vì chỉ “Java object trả về điều gì?”.
+**A good integration test must answer "What did SQL write?"** rather than just "What did the Java object return?".
 
-## 17. Cách xây bộ dữ liệu kiểm chứng có giá trị
+## 17. Building Valuable Verification Datasets
 
-Bộ dữ liệu gồm một parent và một child quá đơn giản. Rất nhiều lỗi mapping vẫn qua được test:
+A dataset with one parent and one child is too simplistic. Many mapping bugs still pass tests:
 
-- `INNER JOIN` không lộ lỗi nếu parent nào cũng có child.
-- Khóa ghép thiếu một thành phần không lộ lỗi nếu giá trị còn lại tình cờ luôn unique.
-- `@OneToOne` thiếu UNIQUE không lộ lỗi nếu chưa thử hai child cùng tham chiếu một parent.
-- N+1 khó nhận diện nếu chỉ truy vấn một entity.
-- Cascade remove sai khó phát hiện nếu chưa có dữ liệu dùng chung hoặc child lịch sử.
+- `INNER JOIN` hides bugs if every parent has a child.
+- A composite key missing one component hides bugs if the remaining value happens to be unique.
+- `@OneToOne` missing UNIQUE hides bugs until two children reference the same parent.
+- N+1 is hard to spot when querying only one entity.
+- Wrong cascade remove is hard to detect without shared data or historical children.
 
-Nên tổ chức dataset theo những trường hợp:
+Organize datasets around these cases:
 
-| Kiểu dữ liệu | Mục đích |
+| Data pattern | Purpose |
 |---|---|
-| Parent không có child | Kiểm tra optionality và LEFT JOIN |
-| Parent có một child | Kiểm tra mapping cơ bản |
-| Parent có nhiều child | Kiểm tra 1–N và nhân bản hàng JOIN |
-| Hai parent tham chiếu cùng entity dùng chung | Kiểm tra N–1, quan hệ product/tag và cascade nguy hiểm |
-| Child tham chiếu ID không tồn tại | Kiểm tra FK |
-| Hai row trùng business key | Kiểm tra UNIQUE |
-| Field FK bị NULL | Kiểm tra NOT NULL |
-| Dữ liệu nhiều tenant/khóa ghép (nếu có) | Kiểm tra đủ thành phần khóa và phạm vi truy cập |
-| Dữ liệu đủ lớn | Kiểm tra query plan, index, N+1 và pagination |
+| Parent without children | Verify optionality and LEFT JOIN |
+| Parent with one child | Verify basic mapping |
+| Parent with multiple children | Verify 1–N and JOIN row multiplication |
+| Two parents referencing the same shared entity | Verify N–1, product/tag relationships, and dangerous cascades |
+| Child referencing non-existent ID | Verify FK |
+| Two rows with duplicate business keys | Verify UNIQUE |
+| NULL FK field | Verify NOT NULL |
+| Multi-tenant/composite-key data (if applicable) | Verify full key components and access scoping |
+| Sufficiently large dataset | Verify query plans, indexes, N+1, and pagination |
 
-Mỗi bộ test nên có dữ liệu khởi tạo, expected rows và cleanup rõ ràng. Nếu thử các tình huống phá constraint, nên chạy trên database test có thể reset, không thực hiện trên dữ liệu production.
+Every test suite should have clear seed data, expected rows, and cleanup. When testing constraint-breaking cases, run on a resettable test database, never on production data.
 
-## 18. Lược đồ quan hệ và migration: giới hạn của annotation
+## 18. Relational Schemas and Migrations: Limits of Annotations
 
-JPA có khả năng tạo/điều chỉnh schema trong một số provider, nhưng với hệ thống có dữ liệu thật, schema nên được quản lý bằng migration. Ví dụ, một annotation được sửa từ:
+JPA can generate/adjust schemas in some providers, yet for systems with real data, schemas should be managed via migrations. For example, changing an annotation from:
 
 ```java
 @JoinColumn(name = "customer_id")
 ```
 
-sang:
+to:
 
 ```java
 @JoinColumn(name = "buyer_id")
 ```
 
-không tự bảo đảm cột `customer_id` cũ đã được migrate, dữ liệu đã copy sang `buyer_id`, FK/index cũ được thay bằng constraint mới và ứng dụng đã tương thích.
+does not ensure the old `customer_id` column was migrated, data was copied to `buyer_id`, old FKs/indexes were replaced with new constraints, and applications are compatible.
 
-Quy trình kiểm chứng một thay đổi quan hệ nên gồm:
+A verification workflow for a relationship change should include:
 
-1. Đọc mô hình nghiệp vụ: cardinality, optionality, ownership và lifecycle.
-2. Cập nhật mapping JPA.
-3. Viết migration DDL tương ứng.
-4. Xác định cách chuyển/backfill dữ liệu hiện có.
-5. Chạy migration trên database test có dữ liệu đại diện.
-6. Kiểm tra metadata/constraints thực tế.
-7. Chạy truy vấn SQL kiểm chứng các giá trị FK và số hàng quan hệ.
-8. Chạy integration test CRUD, cascade, xóa và truy vấn.
-9. Quan sát SQL/EXPLAIN nếu thay đổi ảnh hưởng hiệu năng.
+1. Read the business model: cardinality, optionality, ownership, and lifecycle.
+2. Update JPA mappings.
+3. Write corresponding DDL migrations.
+4. Plan how existing data will be migrated/backfilled.
+5. Run migrations on a test database with representative data.
+6. Inspect actual metadata/constraints.
+7. Run SQL queries verifying FK values and relationship row counts.
+8. Run integration tests for CRUD, cascade, deletion, and queries.
+9. Check SQL/EXPLAIN if changes affect performance.
 
-**Đổi tên field Java không nhất thiết đổi tên cột SQL**, và ngược lại. Mapping và migration phải cùng diễn đạt một mô hình nhất quán.
+**Renaming a Java field does not automatically rename a SQL column**, and vice versa. Mappings and migrations must express one consistent model together.
 
-### 18.1. Chỉ nhìn `show_sql` chưa đủ
+### 18.1. Watching `show_sql` Alone Is Not Enough
 
-Một câu `INSERT` thành công trên database test đang thiếu FK vẫn có thể tạo hàng tham chiếu sai. Vì vậy trong pipeline nên xác minh **constraint tồn tại** và **test cố ý vi phạm constraint phải bị từ chối**.
+A successful `INSERT` on a test database missing an FK can still create bad reference rows. Therefore, in pipelines verify **constraints exist** and **tests intentionally violating constraints are rejected**.
 
-### 18.2. Trình tự thay đổi khi quan hệ trở nên bắt buộc
+### 18.2. Sequence of Changes When a Relationship Becomes Mandatory
 
-Giả sử `purchase_orders.customer_id` trước đây nullable, nay nghiệp vụ yêu cầu NOT NULL. Một migration an toàn về mặt dữ liệu cần:
+Suppose `purchase_orders.customer_id` was previously nullable, and business rules now require NOT NULL. A data-safe migration needs to:
 
-- Tìm các row hiện có có `customer_id IS NULL`.
-- Có quy tắc sửa/backfill dữ liệu sai.
-- Thêm `NOT NULL` và FK phù hợp khi dữ liệu đã hợp lệ.
-- Cập nhật `optional=false`/`nullable=false` và validation.
-- Kiểm chứng trường hợp tạo order thiếu customer bị từ chối.
+- Find existing rows with `customer_id IS NULL`.
+- Apply a rule to fix/backfill bad data.
+- Add `NOT NULL` and the appropriate FK once data is valid.
+- Update `optional=false`/`nullable=false` and validation.
+- Verify creating an order without a customer is rejected.
 
-Không nên chỉ đổi annotation rồi hy vọng database tự làm sạch dữ liệu đã lưu.
+Do not just edit annotations hoping the database cleans up existing data on its own.
 
-## 19. Kiểm chứng hiệu năng quan hệ bằng SQL thực tế
+## 19. Verifying Relationship Performance with Real SQL
 
-Một mô hình **đúng dữ liệu** vẫn có thể chưa phù hợp về hiệu năng. Khi đánh giá, bắt đầu từ SQL phát ra và số hàng được xử lý.
+A **data-correct** model may still fall short on performance. When evaluating, start from emitted SQL and processed row counts.
 
-### 19.1. Index cho FK
+### 19.1. Indexes for FKs
 
-Trong nhiều hệ quản trị, PK của bảng đích có index, nhưng **index trên cột FK của bảng nguồn không luôn được tạo tự động**. Với truy vấn thường lấy order theo customer hoặc line theo order, có thể cân nhắc:
+In many DBMSs, target-table PKs are indexed, yet **indexes on source-table FK columns are not always created automatically**. For queries frequently fetching orders by customer or lines by order, consider:
 
 ```sql
 CREATE INDEX idx_orders_customer_id
@@ -1492,11 +1492,11 @@ CREATE INDEX idx_order_lines_product_id
     ON order_lines(product_id);
 ```
 
-Index cải thiện một số truy vấn/kiểm tra FK nhưng có chi phí lưu trữ và ghi dữ liệu. Phải đo trên workload và data volume thực tế, không thêm index chỉ vì một cột là FK.
+Indexes improve certain queries/FK checks yet carry storage and write overhead. Measure on real workloads and data volumes rather than adding indexes blindly just because a column is an FK.
 
-### 19.2. EXPLAIN kế hoạch JOIN
+### 19.2. EXPLAINing JOIN Plans
 
-Ví dụ:
+Example:
 
 ```sql
 EXPLAIN
@@ -1506,205 +1506,205 @@ JOIN customers c ON c.id = o.customer_id
 WHERE c.id = 1;
 ```
 
-Cú pháp `EXPLAIN` và các chỉ số kế hoạch phụ thuộc database. Ở dữ liệu mẫu chỉ ba order, database có thể chọn sequential/table scan dù có index, và điều đó không nhất thiết là sai. Cần chạy với dữ liệu đại diện để đánh giá.
+`EXPLAIN` syntax and plan metrics depend on the database. On sample data with just three orders, the database may pick a sequential/table scan despite an index, which is not necessarily wrong. Evaluate with representative data volumes.
 
-### 19.3. Đo số SQL của một use case
+### 19.3. Measuring SQL Count of a Use Case
 
-Một màn hình “20 đơn hàng mới nhất kèm customer và tổng tiền” có thể được triển khai bằng nhiều cách:
+A screen showing "20 latest orders with customer and total amount" can be implemented in multiple ways:
 
-- Query lấy order rồi truy cập lazy customer/lines.
-- `JOIN FETCH` customer và lines.
-- Hai query: phân trang order, sau đó lấy line và tính tổng.
-- DTO projection hoặc aggregate SQL trực tiếp.
+- Query orders then lazily access customer/lines.
+- `JOIN FETCH` customer and lines.
+- Two queries: paginate orders, then fetch lines and compute totals.
+- DTO projection or direct aggregate SQL.
 
-Mỗi cách có số query, số hàng JOIN và chi phí mapping khác nhau. Nên ghi ít nhất: số SQL, tổng thời gian, số row đọc, số entity tạo trong persistence context và số lần truy vấn bổ sung. Không suy ra hiệu năng từ một annotation `fetch = LAZY` hay `EAGER`.
+Each approach differs in query count, JOIN row count, and mapping cost. Record at least: SQL count, total time, rows read, entities created in the persistence context, and extra query count. Do not infer performance from a `fetch = LAZY` or `EAGER` annotation alone.
 
-### 19.4. Phân trang khi join một-nhiều
+### 19.4. Paginating When Joining One-to-Many
 
-Nếu query:
+If the query:
 
 ```java
 "select o from PurchaseOrder o left join fetch o.lines"
 ```
 
-được phân trang bằng `setMaxResults(20)`, một số provider có thể cần áp dụng phân trang ở bộ nhớ hoặc đưa ra cảnh báo vì JOIN collection tạo nhiều hàng SQL cho mỗi order. Để đảm bảo phân trang chính xác và hiệu quả, thường cần phân trang theo order ID trước rồi tải dữ liệu liên quan, hoặc dùng aggregate/projection phù hợp.
+is paginated with `setMaxResults(20)`, some providers may paginate in memory or emit warnings because a collection JOIN yields multiple SQL rows per order. For accurate, efficient pagination, typically paginate by order IDs first then load related data, or use suitable aggregates/projections.
 
-Không kết luận cách phân trang nào đúng nếu chưa kiểm tra số order, thứ tự ổn định và SQL thực tế.
+Do not conclude a pagination approach works until you verify order counts, deterministic ordering, and actual SQL.
 
-## 20. Quy trình chẩn đoán khi kết quả JPA không khớp mong đợi
+## 20. Diagnostic Workflow When JPA Outcomes Do Not Match Expectations
 
-Khi gặp lỗi “đơn hàng không có khách hàng”, “danh sách bị trùng”, “xóa không hết child” hay “N+1”, hãy thực hiện theo luồng sau:
+When encountering bugs like "order missing customer", "duplicated list items", "incomplete child deletion", or "N+1", follow this flow:
 
 ```text
-1. Xác định kỳ vọng nghiệp vụ
+1. Clarify business expectation
    |
    v
-2. Vẽ PK, FK, cardinality, optionality
+2. Sketch PK, FK, cardinality, optionality
    |
    v
-3. Xem schema thực tế: cột, FK, UNIQUE, NOT NULL
+3. Inspect actual schema: columns, FKs, UNIQUE, NOT NULL
    |
    v
-4. SELECT trực tiếp các row liên quan
+4. SELECT relevant rows directly
    |
    v
-5. JOIN bằng SQL để xác định số hàng đúng
+5. JOIN in SQL to verify true row counts
    |
    v
-6. Đối chiếu mapping @JoinColumn / mappedBy / @JoinTable
+6. Cross-check @JoinColumn / mappedBy / @JoinTable mappings
    |
    v
-7. Xác định transaction và trạng thái EntityManager
+7. Check transaction and EntityManager state
    |
    v
-8. Xem SQL provider phát ra, bind values, số truy vấn
+8. Inspect provider-emitted SQL, bind values, query counts
    |
    v
-9. Tái hiện với dữ liệu test tối thiểu
+9. Reproduce with minimal test dataset
    |
    v
-10. Sửa đúng tầng, rồi kiểm chứng lại DB và object graph
+10. Fix at the right layer, then re-verify DB and object graph
 ```
 
-### 20.1. Ví dụ: “Order có line trong Java nhưng DB không có”
+### 20.1. Example: "Order Has Lines in Java, Yet DB Has None"
 
-Kiểm tra tuần tự:
+Check sequentially:
 
-- `order.getLines()` có chứa line trước persist không?
-- `line.getOrder()` có trỏ về order không, hay chỉ inverse collection được sửa?
-- Có `CascadeType.PERSIST` phù hợp nếu muốn persist line thông qua order không?
-- Transaction có commit thành công không?
-- Log có `INSERT INTO order_lines` không?
-- `order_lines.order_id` trong DB có đúng PK của order không?
-- Query kiểm tra có mở EM mới sau commit không?
+- Did `order.getLines()` contain the line before persist?
+- Did `line.getOrder()` point to order, or was only the inverse collection modified?
+- Is there an appropriate `CascadeType.PERSIST` if persisting lines through order?
+- Did the transaction commit successfully?
+- Did the log show `INSERT INTO order_lines`?
+- Does `order_lines.order_id` in the DB match the order's PK?
+- Did the verification query open a fresh EM after commit?
 
-### 20.2. Ví dụ: “Lấy ba order nhưng query trả bốn hàng”
+### 20.2. Example: "Fetched Three Orders Yet Query Returned Four Rows"
 
-Kiểm tra:
+Check:
 
-- Có JOIN đến `order_lines` không?
-- Order 100 có hai line không?
-- Kết quả đang nói tới **SQL rows** hay **distinct entity root**?
-- Có `COUNT(o.id)` bị nhân bản bởi JOIN collection không?
-- Dùng `COUNT(DISTINCT o.id)` hoặc query aggregate/phân trang phù hợp với nhu cầu không?
+- Is there a JOIN to `order_lines`?
+- Does Order 100 have two lines?
+- Are results counting **SQL rows** or **distinct root entities**?
+- Is `COUNT(o.id)` multiplied by a collection JOIN?
+- Are `COUNT(DISTINCT o.id)` or appropriate aggregate/pagination queries used for the requirement?
 
-### 20.3. Ví dụ: “Xóa order bị lỗi khóa ngoại”
+### 20.3. Example: "Deleting Order Fails with Foreign Key Error"
 
-Kiểm tra:
+Check:
 
-- Database có `order_lines.order_id` FK không?
-- Đã chọn chính sách lifecycle cho line chưa?
-- `CascadeType.REMOVE`, `orphanRemoval` hoặc `ON DELETE CASCADE` có được dùng theo đúng quy tắc không?
-- Ứng dụng có quên xóa line còn tham chiếu order không?
-- Có transaction/flush nào chưa hoàn thành không?
-- Nếu dùng DB cascade, persistence context/cache hiện tại có còn các managed line cũ không?
+- Does the database have the `order_lines.order_id` FK?
+- Has a line lifecycle policy been chosen?
+- Are `CascadeType.REMOVE`, `orphanRemoval`, or `ON DELETE CASCADE` used consistently with rules?
+- Did the app forget to delete lines still referencing the order?
+- Is there an incomplete transaction/flush?
+- If using DB cascade, does the current persistence context/cache still hold stale managed lines?
 
-Mỗi bước đưa ra bằng chứng cụ thể, giúp khoanh vùng **mapping**, **schema**, **lifecycle** hoặc **truy vấn**, thay vì sửa annotation theo cảm tính.
+Each step yields concrete evidence, isolating **mapping**, **schema**, **lifecycle**, or **query** issues rather than guessing annotation edits.
 
-## 21. Bài thực hành tổng hợp
+## 21. Comprehensive Practice Lab
 
-Xây một ứng dụng Java với bốn entity ở phần 5 và database test chứa dataset phần 4. Dùng Jakarta Persistence API và một provider phù hợp. Bắt đầu từ DDL do migration tạo, sau đó thực hiện các phần:
+Build a Java application using the four entities from Section 5 and a test database containing the dataset from Section 4. Use Jakarta Persistence API and a suitable provider. Start from migration-created DDL, then complete these parts:
 
-### Phần A — Xác minh mô hình tĩnh
+### Part A — Verifying the Static Model
 
-1. Vẽ sơ đồ ER từ các class JPA.
-2. Đối chiếu từng `@JoinColumn` với tên FK ở schema.
-3. Chỉ rõ owning side/inverse side cho mỗi quan hệ.
-4. Kiểm tra cột nào là `NOT NULL`, `UNIQUE` và bảng nào giữ FK.
-5. Chạy truy vấn metadata để chắc chắn constraint thực sự tồn tại.
+1. Draw an ER diagram from the JPA classes.
+2. Match every `@JoinColumn` against FK names in the schema.
+3. Identify owning side/inverse side for each relationship.
+4. Check which columns are `NOT NULL`, `UNIQUE`, and which tables hold FKs.
+5. Run metadata queries to confirm constraints actually exist.
 
-### Phần B — Xác minh dữ liệu
+### Part B — Verifying Data
 
-1. Seed khách hàng, sản phẩm, order và line.
-2. Chạy `JOIN` để lấy order cùng customer; ghi lại 3 hàng dự kiến.
-3. Chạy `LEFT JOIN` và `COUNT(ol.id)`; quan sát order 101 có 0 line.
-4. Tính tổng tiền từng order; kiểm tra 70.00, 0.00, 45.00.
-5. Thử join order–line và giải thích vì sao có 4 hàng SQL cho 3 order.
+1. Seed customers, products, orders, and lines.
+2. Run `JOIN` to fetch orders with customers; note the 3 expected rows.
+3. Run `LEFT JOIN` and `COUNT(ol.id)`; observe order 101 having 0 lines.
+4. Compute total per order; verify 70.00, 0.00, 45.00.
+5. Join order–line and explain why there are 4 SQL rows for 3 orders.
 
-### Phần C — Xác minh cập nhật và lifecycle
+### Part C — Verifying Updates and Lifecycles
 
-1. Persist order mới và hai line trong cùng transaction.
-2. Commit, mở context mới rồi SELECT FK thực tế.
-3. Đổi customer của order qua owning side, commit và đọc lại.
-4. Gỡ một line khỏi collection được cấu hình orphan removal; xác nhận row bị xóa.
-5. Thử xóa customer còn order; quan sát FK constraint.
-6. Thử rollback sau `flush`; dùng context mới xác nhận dữ liệu không được commit.
+1. Persist a new order and two lines in one transaction.
+2. Commit, open a fresh context, and SELECT actual FKs.
+3. Change an order's customer via the owning side, commit, and read back.
+4. Remove a line from an orphan-removal collection; confirm the row is deleted.
+5. Try deleting a customer with orders; observe the FK constraint.
+6. Roll back after `flush`; use a fresh context to confirm data was not committed.
 
-### Phần D — Xác minh hiệu năng
+### Part D — Verifying Performance
 
-1. Tải danh sách order và truy cập customer trong vòng lặp.
-2. Ghi số query và so với `JOIN FETCH`.
-3. Thử JOIN tới collection lines rồi đếm distinct order.
-4. Kiểm tra query plan khi lọc theo customer ID.
-5. Quan sát ảnh hưởng của index khi dataset tăng quy mô.
+1. Load an order list and access customer inside a loop.
+2. Record query count and compare with `JOIN FETCH`.
+3. Join to the `lines` collection and count distinct orders.
+4. Inspect query plans when filtering by customer ID.
+5. Observe index impact as dataset size grows.
 
-### Phần E — Mở rộng loại quan hệ
+### Part E — Extending Relationship Types
 
-1. Tạo bảng `order_delivery_details` có shared PK và FK tới order; kiểm tra tính một-một.
-2. Tạo `tags` và `product_tags`; kiểm tra liên kết nhiều-nhiều và unique cặp khóa.
-3. Thử một cập nhật association chỉ trên inverse side và giải thích vì sao chưa đủ.
-4. So sánh cascade JPA với `ON DELETE CASCADE` trong database test.
+1. Create table `order_delivery_details` with shared PK and FK to order; verify one-to-one behavior.
+2. Create `tags` and `product_tags`; verify many-to-many links and key-pair uniqueness.
+3. Attempt an association update solely on the inverse side and explain why it is insufficient.
+4. Compare JPA cascade against `ON DELETE CASCADE` in the test database.
 
-Bảng ghi nhận kết quả:
+Result tracking table:
 
-| Kịch bản | Kỳ vọng | SQL/row/constraint cần quan sát |
+| Scenario | Expectation | SQL/rows/constraints to observe |
 |---|---|---|
-| Đọc order–customer | Mỗi order có đúng một customer | FK `customer_id` và JOIN |
-| Đọc order–line | Order 101 có 0 line | `LEFT JOIN` |
-| Persist order mới | FK đúng sau commit | `INSERT` và SELECT từ context mới |
-| Đổi customer | FK thay đổi | `UPDATE purchase_orders` |
-| Remove orphan line | Line biến mất | `DELETE order_lines` |
-| Trùng SKU | Không tạo thêm product | UNIQUE |
-| Xóa parent còn child | Tùy chính sách xóa | FK / cascade |
-| Tải 100 order với association | Không phát truy vấn ngoài ý muốn | SQL count/metrics |
-| Phân trang qua collection JOIN | Số order và thứ tự đúng | SQL và kết quả phân trang |
+| Read order–customer | Each order has exactly one customer | `customer_id` FK and JOIN |
+| Read order–line | Order 101 has 0 lines | `LEFT JOIN` |
+| Persist new order | FK right after commit | `INSERT` and SELECT from fresh context |
+| Change customer | FK changes | `UPDATE purchase_orders` |
+| Remove orphan line | Line disappears | `DELETE order_lines` |
+| Duplicate SKU | No extra product created | UNIQUE |
+| Delete parent with children | Depends on deletion policy | FK / cascade |
+| Load 100 orders with association | No unintended extra queries | SQL count/metrics |
+| Paginate across collection JOIN | Order count and order accurate | SQL and pagination output |
 
-Không cần thuộc từng câu SQL mà provider sinh ra. Cần hiểu **ngữ nghĩa database** của từng quan hệ, biết kiểm chứng bằng dữ liệu cụ thể và giải thích được những khác biệt quan sát thấy.
+You do not need to memorize every SQL string a provider generates. You need to understand the **database semantics** of each relationship, know how to verify with concrete data, and explain observed differences.
 
-## 22. Những hiểu nhầm thường gặp
+## 22. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Có `@OneToMany` nghĩa là bảng cha có cột FK.” | Với `mappedBy` hai chiều, FK thường ở bảng phía many. |
-| “`mappedBy` chỉ tên cột database.” | `mappedBy` chỉ tên thuộc tính association Java của owning side. |
-| “Thêm child vào collection là chắc chắn DB ghi FK.” | Cần cập nhật owning side và thao tác persistence/transaction phù hợp. |
-| “`optional=false` tự bảo vệ mọi dữ liệu trong DB.” | Cần constraint `NOT NULL`/FK thực tế và validation. |
-| “`@OneToOne` tự chặn hai row cùng tham chiếu một parent ở DB.” | Database cần UNIQUE hoặc shared PK tương ứng. |
-| “`@ManyToMany` không cần bảng liên kết.” | Quan hệ nhiều-nhiều trong RDBMS thường cần join table với hai FK. |
-| “Hai entity giống nhau trong Java chứng minh dữ liệu đã lưu.” | Phải commit và kiểm tra từ context/transaction mới. |
-| “`flush()` nghĩa là dữ liệu đã commit.” | Flush gửi thay đổi trong transaction; rollback vẫn có thể hủy. |
-| “Có 4 hàng JOIN thì có 4 order.” | Một order có nhiều line có thể xuất hiện trên nhiều hàng SQL. |
-| “`COUNT(*)` sau LEFT JOIN luôn là số child.” | Parent không có child vẫn có thể tạo một hàng; nên đếm cột child không null. |
-| “LEFT JOIN luôn giữ parent dù WHERE lọc child.” | Điều kiện WHERE trên child có thể loại row null và làm mất parent. |
-| “`CascadeType.REMOVE` và `ON DELETE CASCADE` như nhau.” | Một cơ chế ở ORM, một ở database; tác động lên persistence context khác nhau. |
-| “`LAZY` bảo đảm không có N+1.” | Lazy có thể dẫn tới nhiều SELECT khi truy cập relation trong vòng lặp. |
-| “H2 chạy tốt thì chắc chắn production DB giống hệt.” | Dialect, constraint, isolation, index và execution plan có thể khác. |
-| “Đúng annotation là đủ.” | Cần đúng schema, dữ liệu, SQL, transaction và nghiệp vụ. |
+| "Having `@OneToMany` means the parent table has an FK column." | In bidirectional `mappedBy`, the FK usually sits on the many-side table. |
+| "`mappedBy` specifies a database column name." | `mappedBy` specifies the Java association property name on the owning side. |
+| "Adding child to collection guarantees the DB writes the FK." | Must update owning side and perform appropriate persistence/transaction steps. |
+| "`optional=false` protects all data in the DB by itself." | Real `NOT NULL`/FK constraints and validation are needed. |
+| "`@OneToOne` stops two rows from referencing one parent in the DB." | Database needs matching UNIQUE or shared PK. |
+| "`@ManyToMany` needs no link table." | Many-to-many in RDBMS typically needs a join table with two FKs. |
+| "Equal entities in Java prove data is saved." | Must commit and verify from a fresh context/transaction. |
+| "`flush()` means data is committed." | Flush sends changes inside the transaction; rollback can still undo them. |
+| "4 JOIN rows mean 4 orders." | One order with multiple lines can span multiple SQL rows. |
+| "`COUNT(*)` after LEFT JOIN is always child count." | A parent with zero children still produces a row; count a non-null child column. |
+| "LEFT JOIN always keeps parent even if WHERE filters child." | WHERE predicates on child can eliminate null rows and drop parents. |
+| "`CascadeType.REMOVE` and `ON DELETE CASCADE` are identical." | One acts at the ORM layer, one at the database; impact on persistence context differs. |
+| "`LAZY` guarantees no N+1." | Lazy can lead to many SELECTs when accessing relations in loops. |
+| "If H2 passes, production DB is identical." | Dialects, constraints, isolation, indexes, and execution plans can differ. |
+| "Right annotations are enough." | Schema, data, SQL, transactions, and domain rules must all align. |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Trong quan hệ `Customer`–`PurchaseOrder`, cột FK nằm ở bảng nào và field Java nào là owning side?
-2. Nếu `Customer.orders` chứa một order nhưng `PurchaseOrder.customer` chưa được gán, vì sao SQL có thể không lưu quan hệ?
-3. Vì sao `LEFT JOIN` với `COUNT(ol.id)` hiển thị order không có dòng hàng, còn `INNER JOIN` thì không?
-4. Tại sao một đơn có hai dòng hàng có thể làm `COUNT(o.id)` sai khi join và group?
-5. Để chứng minh `@OneToOne` ở database, FK cần thêm tính chất nào?
-6. Nếu muốn tag được dùng chung bởi nhiều product, bảng nối nên có những FK và constraint nào?
-7. `orphanRemoval=true` khác `ON DELETE CASCADE` ở đâu?
-8. Khi test vừa gọi `persist` và `flush`, vì sao cần commit hoặc rollback rõ ràng?
-9. Khi đọc lại entity trong cùng persistence context, tại sao không thể chắc chắn SQL SELECT đã chạy?
-10. Vì sao N+1 có thể không xuất hiện trong test một order nhưng lại xuất hiện ở màn hình 100 order?
-11. Nếu query JOIN đúng nhưng dữ liệu có FK mồ côi, cần xem tầng nào?
-12. Khi thay đổi field mapping từ `customer_id` sang `buyer_id`, những việc nào ngoài sửa annotation cần được thực hiện?
+1. In `Customer`–`PurchaseOrder`, which table holds the FK column and which Java field is the owning side?
+2. If `Customer.orders` contains an order yet `PurchaseOrder.customer` is unassigned, why might SQL fail to save the link?
+3. Why does `LEFT JOIN` with `COUNT(ol.id)` display orders lacking order lines, whereas `INNER JOIN` does not?
+4. Why can an order with two lines make `COUNT(o.id)` inaccurate after joining and grouping?
+5. To enforce `@OneToOne` in the database, what extra property does the FK need?
+6. If tags are shared by many products, which FKs and constraints should the join table have?
+7. How does `orphanRemoval=true` differ from `ON DELETE CASCADE`?
+8. When a test calls `persist` and `flush`, why are explicit commit or rollback steps still needed?
+9. When re-reading an entity inside the same persistence context, why can you not be sure a SQL SELECT executed?
+10. Why might N+1 not show up when testing one order, yet appear on a 100-order screen?
+11. If a JOIN query is correct yet data has orphaned FKs, which layer should you inspect?
+12. When changing a mapped field from `customer_id` to `buyer_id`, what tasks beyond editing annotations must be performed?
 
-## 24. Ghi nhớ trọng tâm
+## 24. Core Takeaways
 
 ```text
-Ý định JPA:
+JPA intent:
     @ManyToOne / @OneToMany / @OneToOne / @ManyToMany
     @JoinColumn / @JoinTable / mappedBy
              |
              v
-Bằng chứng schema:
+Schema evidence:
     PRIMARY KEY
     FOREIGN KEY
     NOT NULL
@@ -1712,23 +1712,22 @@ Bằng chứng schema:
     CHECK
              |
              v
-Bằng chứng dữ liệu:
-    SELECT các FK đã ghi
-    JOIN đúng cột
-    COUNT(DISTINCT ...) khi cần
-    LEFT JOIN cho parent không có child
+Data evidence:
+    SELECT written FKs
+    JOIN on the right columns
+    COUNT(DISTINCT ...) when needed
+    LEFT JOIN for childless parents
              |
              v
-Bằng chứng vòng đời:
+Lifecycle evidence:
     persist / dirty checking / remove
     flush / commit / rollback
-    context mới sau commit
+    fresh context post-commit
              |
              v
-Bằng chứng vận hành:
-    log SQL, bind parameters, query count
-    execution plan, index, pagination
+Operational evidence:
+    SQL logs, bind parameters, query counts
+    execution plans, indexes, pagination
 ```
 
-**Nguyên tắc cốt lõi:** một quan hệ JPA chỉ được kiểm chứng đầy đủ khi mô hình đối tượng, ràng buộc schema và dữ liệu sau transaction cùng thể hiện đúng một quy tắc nghiệp vụ. Hãy bắt đầu bằng PK/FK và dataset nhỏ có trường hợp biên, viết SQL độc lập để xác nhận cardinality, sau đó mới đánh giá object graph, cascade, fetching và hiệu năng mà provider JPA tạo ra.
-
+**Core principle:** a JPA relationship is only fully verified when the object model, schema constraints, and post-transaction data all express the exact same business rule. Start with PKs/FKs and a small dataset with edge cases, write independent SQL to confirm cardinality, and only then evaluate object graphs, cascades, fetching, and performance produced by the JPA provider.

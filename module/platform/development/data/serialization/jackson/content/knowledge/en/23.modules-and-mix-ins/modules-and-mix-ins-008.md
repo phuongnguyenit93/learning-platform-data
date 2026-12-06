@@ -1,20 +1,20 @@
-# Giải quyết xung đột giữa module, annotation và cấu hình
+# Resolving Conflicts Between Modules, Annotations, and Configuration
 
-Trong Jackson, cùng một kiểu Java có thể chịu ảnh hưởng từ nhiều nguồn cấu hình: annotation đặt trực tiếp trên class hoặc property, annotation bổ sung qua Mix-in, serializer/deserializer được đăng ký trong `Module`, và các feature ở cấp `ObjectMapper`. Khi những nguồn này cùng định nghĩa cách đọc hoặc ghi một giá trị, kết quả có thể khác với điều mà người viết cấu hình mong đợi.
+In Jackson, the same Java type can be influenced by multiple configuration sources: annotations placed directly on the class or property, annotations added via Mix-ins, serializers/deserializers registered in a `Module`, and `ObjectMapper`-level features. When these sources simultaneously define how a value is read or written, the outcome may differ from what the author of the configuration expected.
 
-Để giải quyết xung đột, trước hết cần phân biệt vai trò của từng nguồn:
+To resolve conflicts, first distinguish the role of each source:
 
-- **Annotation trên mô hình** mô tả cách một class hoặc property tham gia vào JSON.
-- **Mix-in** bổ sung hoặc ghi đè metadata annotation cho một kiểu mà không sửa source class.
-- **Module** đăng ký serializer, deserializer, key serializer, subtype, modifier và các thành phần mở rộng khác.
-- **Mapper configuration** đặt chính sách chung như visibility, naming, inclusion, coercion và các feature serialize/deserialize.
-- **ObjectReader/ObjectWriter** tạo cấu hình bất biến cho một lần đọc hoặc ghi cụ thể.
+- **Model annotations** describe how a class or property participates in JSON.
+- **Mix-ins** add or override annotation metadata for a type without editing the source class.
+- **Modules** register serializers, deserializers, key serializers, subtypes, modifiers, and other extension components.
+- **Mapper configuration** sets global policies such as visibility, naming, inclusion, coercion, and serialization/deserialization features.
+- **ObjectReader/ObjectWriter** creates immutable configurations for a specific read or write operation.
 
-Không có một quy tắc “nguồn A luôn thắng nguồn B” áp dụng cho mọi extension point. Jackson có những điểm ưu tiên phổ biến trong quá trình tìm serializer/deserializer, nhưng modifier, contextual serializer, loại property và phiên bản thư viện có thể làm thay đổi kết quả. Cách an toàn là hiểu từng tầng, tránh khai báo cạnh tranh không cần thiết và kiểm tra bằng đúng `ObjectMapper` mà ứng dụng đang dùng.
+There is no universal "source A always beats source B" rule across all extension points. Jackson has common precedence points when looking up serializers/deserializers, though modifiers, contextual serializers, property kinds, and library versions can alter the result. The safe approach is understanding each layer, avoiding unnecessary competing declarations, and verifying with the exact `ObjectMapper` the application uses.
 
-## 1. Các nguồn cấu hình của Jackson
+## 1. Jackson Configuration Sources
 
-Hãy xem một property `Money total` cần được ghi thành JSON. Cách ghi có thể được chỉ định ở nhiều nơi:
+Consider a property `Money total` that needs to be written to JSON. How it is written can be specified in multiple places:
 
 ```java
 @JsonSerialize(using = MoneyAnnotationSerializer.class)
@@ -24,14 +24,14 @@ public class Money {
 }
 ```
 
-Một module cũng có thể đăng ký serializer cho `Money`:
+A module can also register a serializer for `Money`:
 
 ```java
 SimpleModule module = new SimpleModule("money-module");
 module.addSerializer(Money.class, new MoneyModuleSerializer());
 ```
 
-Mix-in có thể gắn một annotation serializer khác vào `Money`:
+A Mix-in can attach a different serializer annotation to `Money`:
 
 ```java
 @JsonSerialize(using = MoneyMixinSerializer.class)
@@ -39,7 +39,7 @@ abstract class MoneyMixin {
 }
 ```
 
-Mapper còn có thể tắt annotation hoặc thay đổi chính sách serialize:
+The mapper can also disable annotations or change serialization policies:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -47,25 +47,25 @@ mapper.disable(MapperFeature.USE_ANNOTATIONS);
 mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ```
 
-Nếu tất cả cấu hình trên cùng xuất hiện, không nên suy luận kết quả chỉ bằng cách nhìn thứ tự các dòng code. Cần biết Jackson đang chọn serializer từ annotation hay module, Mix-in được ghép vào annotation metadata ra sao, và có modifier nào can thiệp sau đó hay không.
+If all of these configurations appear together, do not infer the outcome merely by looking at the order of lines in code. You must know whether Jackson selects the serializer from annotations or modules, how the Mix-in merges into annotation metadata, and whether any modifiers intervene afterward.
 
-## 2. Vai trò và phạm vi của annotation
+## 2. Role and Scope of Annotations
 
-Annotation như `@JsonProperty`, `@JsonIgnore`, `@JsonInclude`, `@JsonSerialize` và `@JsonDeserialize` được Jackson đọc thông qua cơ chế annotation introspection.
+Annotations such as `@JsonProperty`, `@JsonIgnore`, `@JsonInclude`, `@JsonSerialize`, and `@JsonDeserialize` are read by Jackson through annotation introspection.
 
-Một số annotation tác động đến tên và khả năng xuất hiện của property; một số chọn serializer/deserializer; một số thay đổi null handling hoặc type metadata. Annotation có thể nằm trên:
+Some annotations affect property names and presence; some select serializers/deserializers; others alter null handling or type metadata. Annotations can be placed on:
 
-- Class hoặc record.
+- Class or record.
 - Field.
-- Getter hoặc setter.
+- Getter or setter.
 - Constructor/creator parameter.
-- Property cụ thể trong một DTO.
+- A specific property inside a DTO.
 
-Phạm vi càng cụ thể thì cấu hình càng gắn với một vị trí dữ liệu cụ thể. Ví dụ, serializer đặt trên một property thường chỉ điều khiển property đó, trong khi serializer đặt trên class có thể ảnh hưởng mọi nơi kiểu đó được sử dụng.
+The narrower the scope, the more tightly bound the configuration is to a specific data location. For instance, a serializer placed on a property normally governs only that property, whereas a serializer placed on a class can affect everywhere that type is used.
 
-### 2.1. Property-level và type-level
+### 2.1. Property-Level vs. Type-Level
 
-Giả sử `Money` có serializer ở cấp class:
+Suppose `Money` has a class-level serializer:
 
 ```java
 @JsonSerialize(using = MoneyObjectSerializer.class)
@@ -75,7 +75,7 @@ public class Money {
 }
 ```
 
-Một DTO có thể cần ghi riêng property `total` thành chuỗi:
+A DTO may need to write the `total` property specifically as a string:
 
 ```java
 public class Invoice {
@@ -86,15 +86,15 @@ public class Invoice {
 }
 ```
 
-Ở vị trí `total`, annotation gắn trực tiếp vào property là chỉ dẫn cụ thể cho property đó. `subtotal` vẫn dùng cách serialize thông thường của `Money`. Đây là cách hợp lý khi cùng kiểu Java cần nhiều wire format theo ngữ cảnh.
+At the `total` position, the annotation attached directly to the property is a specific instruction for that property. `subtotal` continues using `Money`'s normal serialization. This is a reasonable approach when the same Java type requires multiple wire formats depending on context.
 
-Đừng đặt serializer ở cấp class chỉ để xử lý một trường hợp đơn lẻ trong một DTO; điều đó có thể ảnh hưởng các API khác sử dụng cùng kiểu.
+Do not put a serializer at the class level solely to handle a single case in one DTO; doing so can affect other APIs using the same type.
 
-## 3. Mix-in là lớp annotation bổ sung
+## 3. Mix-ins Are an Additional Annotation Layer
 
-Mix-in cho phép Jackson nhìn thấy annotation từ một class khác như metadata gắn với target type hoặc member tương ứng. Nó không phải một serializer và không tự biến đổi dữ liệu. Mix-in chỉ cung cấp annotation metadata; chính annotation đó mới yêu cầu Jackson thực hiện hành vi cụ thể.
+A Mix-in allows Jackson to see annotations from another class as metadata attached to the target type or matching member. It is not a serializer and does not transform data itself. A Mix-in only provides annotation metadata; those annotations instruct Jackson to perform specific behavior.
 
-Ví dụ, `ExternalMoney` thuộc thư viện bên thứ ba nên không thể sửa source:
+For example, `ExternalMoney` belongs to a third-party library so its source cannot be modified:
 
 ```java
 public class ExternalMoney {
@@ -103,7 +103,7 @@ public class ExternalMoney {
 }
 ```
 
-Tạo Mix-in:
+Create a Mix-in:
 
 ```java
 @JsonSerialize(using = ExternalMoneySerializer.class)
@@ -111,34 +111,34 @@ abstract class ExternalMoneyMixin {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(ExternalMoney.class, ExternalMoneyMixin.class);
 ```
 
-Sau khi đăng ký, Jackson sử dụng annotation từ `ExternalMoneyMixin` khi introspect `ExternalMoney`. Điều này giúp thêm serializer mà không sửa class gốc.
+After registration, Jackson uses annotations from `ExternalMoneyMixin` when introspecting `ExternalMoney`. This allows adding a serializer without editing the original class.
 
-### 3.1. Mix-in có thể ghi đè annotation trên target
+### 3.1. Mix-ins Can Override Annotations on the Target
 
-Mix-in được ghép vào annotation view của target. Khi cùng một annotation được khai báo trên cùng class/member, metadata từ Mix-in thường được ưu tiên cho mục đích tương ứng; Mix-in cũng có thể bổ sung annotation mà target chưa khai báo.
+Mix-ins are merged into the target's annotation view. When the same annotation is declared on the same class/member, metadata from the Mix-in is normally prioritized for that purpose; Mix-ins can also add annotations the target did not declare.
 
-Tuy nhiên, không nên hiểu đây là phép thay thế văn bản đơn giản cho mọi annotation. Một số annotation có quy tắc hợp nhất hoặc tích lũy metadata riêng; kết quả phụ thuộc cách `AnnotationIntrospector` diễn giải annotation đó. Ví dụ, các khai báo subtype, property và creator có thể được xử lý theo quy tắc chuyên biệt.
+However, do not view this as simple text replacement for every annotation. Some annotations have dedicated merging or metadata accumulation rules; the result depends on how `AnnotationIntrospector` interprets that annotation. For example, subtype, property, and creator declarations can be processed using specialized rules.
 
-Nếu Mix-in được dùng để thay một cấu hình cũ, hãy kiểm tra đúng member và đúng annotation cần thay. Mix-in áp dụng theo target class đã đăng ký, không phải theo một request riêng.
+If a Mix-in is used to replace an older configuration, check the exact member and exact annotation being replaced. Mix-ins apply per registered target class on the mapper, not per individual request.
 
-### 3.2. Một target class chỉ có một Mix-in đang áp dụng
+### 3.2. One Target Class Has One Active Mix-in
 
-`addMixIn(Target.class, Mixin.class)` gắn Mix-in cho target trong mapper. Nếu gọi lại cho cùng target bằng một Mix-in khác, mapping hiện tại được thay bằng mapping mới theo cấu hình mapper; không nên giả định nhiều Mix-in độc lập sẽ tự động cộng dồn.
+`addMixIn(Target.class, Mixin.class)` binds a Mix-in to the target in the mapper. If called again for the same target with a different Mix-in, the current mapping is replaced with the new one in mapper configuration; do not assume multiple independent Mix-ins automatically stack.
 
-Nếu hai API cần hai cách Mix-in khác nhau cho cùng class, hãy cân nhắc hai `ObjectMapper` được cấu hình riêng, hoặc thiết kế DTO/wire model riêng. Không nên thay Mix-in trên mapper dùng chung trong lúc request đang chạy.
+If two APIs need two different Mix-in configurations for the same class, consider two separately configured `ObjectMapper` instances, or design separate DTO/wire models. Do not swap Mix-ins on a shared mapper while requests are running.
 
-## 4. Module chịu trách nhiệm đăng ký thành phần mở rộng
+## 4. Modules Register Extension Components
 
-Module là cơ chế mở rộng cấp mapper/factory. `SimpleModule` thường được dùng để đăng ký serializer, deserializer, key serializer, key deserializer, abstract type mapping, subtype và serializer/deserializer modifier.
+Modules are a mapper/factory-level extension mechanism. `SimpleModule` is commonly used to register serializers, deserializers, key serializers, key deserializers, abstract type mappings, subtypes, and serializer/deserializer modifiers.
 
-Ví dụ đăng ký serializer:
+Example registering a serializer:
 
 ```java
 SimpleModule module = new SimpleModule("money-module");
@@ -148,7 +148,7 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Ví dụ đăng ký deserializer:
+Example registering a deserializer:
 
 ```java
 SimpleModule module = new SimpleModule("money-module");
@@ -156,31 +156,31 @@ module.addDeserializer(Money.class, new MoneyDeserializer());
 mapper.registerModule(module);
 ```
 
-Module phù hợp khi muốn cấu hình tập trung, tích hợp kiểu bên thứ ba hoặc giữ domain model không phụ thuộc Jackson annotation.
+Modules fit when you want centralized configuration, third-party type integration, or domain models kept free of Jackson annotations.
 
-### 4.1. Các điểm mở rộng thường gặp trong Module
+### 4.1. Common Extension Points in a Module
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `addSerializer()` | Đăng ký serializer cho kiểu Java |
-| `addDeserializer()` | Đăng ký deserializer cho kiểu Java |
-| `addKeySerializer()` | Đăng ký cách ghi key của Map |
-| `addKeyDeserializer()` | Đăng ký cách đọc key của Map |
-| `registerSubtypes()` | Đăng ký subtype cho polymorphic handling |
-| `addAbstractTypeMapping()` | Ánh xạ abstract type sang kiểu triển khai |
-| `setSerializerModifier()` | Can thiệp vào quá trình xây dựng/chỉnh serializer |
-| `setDeserializerModifier()` | Can thiệp vào quá trình xây dựng/chỉnh deserializer |
-| `setMixInAnnotation()` | Đăng ký Mix-in qua module |
+| `addSerializer()` | Registers a serializer for a Java type |
+| `addDeserializer()` | Registers a deserializer for a Java type |
+| `addKeySerializer()` | Registers how Map keys are written |
+| `addKeyDeserializer()` | Registers how Map keys are read |
+| `registerSubtypes()` | Registers subtypes for polymorphic handling |
+| `addAbstractTypeMapping()` | Maps an abstract type to an implementation type |
+| `setSerializerModifier()` | Intervenes in building/modifying serializers |
+| `setDeserializerModifier()` | Intervenes in building/modifying deserializers |
+| `setMixInAnnotation()` | Registers a Mix-in through the module |
 
-Không phải mọi module đều dùng tất cả điểm mở rộng. Module có thể đóng gói một nhóm cấu hình liên quan, ví dụ Java Time module đăng ký hỗ trợ các kiểu ngày giờ.
+Not every module uses all extension points. A module can package a related group of configurations, such as the Java Time module registering support for date/time types.
 
-## 5. Annotation serializer và serializer đăng ký qua Module
+## 5. Annotation Serializers vs. Module-Registered Serializers
 
-Đây là một xung đột thường gặp. Một class có `@JsonSerialize(using = ...)`, đồng thời module cũng đăng ký serializer cho cùng kiểu.
+This is a frequent conflict. A class has `@JsonSerialize(using = ...)`, while a module also registers a serializer for the same type.
 
-Trong luồng Databind thông dụng, Jackson tìm serializer được chỉ định bằng annotation trước khi tìm custom serializer đăng ký qua factory/module. Vì vậy, serializer annotation thường được chọn thay cho serializer đăng ký bằng `SimpleModule` cho cùng kiểu.
+In the standard Databind flow, Jackson checks for a serializer specified by annotations before looking up custom serializers registered via factories/modules. Thus, the annotation serializer is normally selected instead of a serializer registered via `SimpleModule` for the same type.
 
-Ví dụ:
+Example:
 
 ```java
 @JsonSerialize(using = MoneyAnnotationSerializer.class)
@@ -197,21 +197,21 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(module);
 ```
 
-Nếu annotation vẫn được bật và được nhận diện, hãy kỳ vọng `MoneyAnnotationSerializer` là serializer được chọn trong đường xử lý thông thường. Đăng ký module không đồng nghĩa với việc tự động thay thế serializer đã được chỉ định rõ bằng annotation.
+If annotations remain enabled and recognized, expect `MoneyAnnotationSerializer` to be chosen on the normal processing path. Registering a module does not automatically replace a serializer explicitly specified via annotation.
 
-Điều tương tự cần được xem xét ở chiều deserialize với `@JsonDeserialize(using = ...)` và deserializer đăng ký trong module. Hãy kiểm tra bằng test trên đúng phiên bản Jackson thay vì giả định serializer và deserializer có mọi chi tiết ưu tiên giống nhau trong tất cả extension path.
+The same must be considered on the deserialization side with `@JsonDeserialize(using = ...)` and module-registered deserializers. Verify with tests on the exact Jackson version rather than assuming serializers and deserializers share identical precedence details across all extension paths.
 
-### 5.1. Muốn module trở thành nguồn cấu hình chính
+### 5.1. Making the Module the Primary Configuration Source
 
-Nếu module phải kiểm soát cách biểu diễn kiểu, cách rõ ràng nhất là bỏ annotation serializer cạnh tranh khỏi class/property do ứng dụng sở hữu. Nếu không thể sửa class bên thứ ba, hãy cân nhắc Mix-in để quản lý annotation view có chủ đích, hoặc dùng mapper riêng với chính sách annotation phù hợp.
+If the module must control how the type is represented, the clearest approach is removing competing serializer annotations from application-owned classes/properties. If third-party classes cannot be edited, consider Mix-ins to manage the annotation view intentionally, or use a dedicated mapper with suitable annotation policies.
 
-Tắt `MapperFeature.USE_ANNOTATIONS` sẽ vô hiệu hóa annotation introspection nói chung, bao gồm cả annotation trên target và Mix-in. Đây là thay đổi rộng, có thể làm mất `@JsonProperty`, `@JsonIgnore`, `@JsonCreator`, `@JsonTypeInfo` và nhiều metadata khác. Không nên tắt chỉ để sửa một serializer nếu ứng dụng còn phụ thuộc vào các annotation đó.
+Disabling `MapperFeature.USE_ANNOTATIONS` disables annotation introspection broadly, including annotations on targets and Mix-ins. This is a wide-ranging change that can drop `@JsonProperty`, `@JsonIgnore`, `@JsonCreator`, `@JsonTypeInfo`, and much other metadata. Do not disable it just to fix one serializer if the application still relies on those annotations.
 
-Một `BeanSerializerModifier` hoặc `BeanDeserializerModifier` có thể can thiệp vào serializer/deserializer ở giai đoạn factory xây dựng chúng. Tuy nhiên, modifier không phải công tắc universal để ghi đè mọi serializer đã được chọn từ annotation; phạm vi modifier được áp dụng phụ thuộc đường tạo serializer/deserializer. Hãy xác định loại serializer cụ thể và kiểm thử trước khi dùng modifier làm cơ chế override.
+A `BeanSerializerModifier` or `BeanDeserializerModifier` can intervene in serializers/deserializers during the factory build stage. However, a modifier is not a universal switch for overriding every serializer already chosen by annotations; modifier applicability depends on the serializer/deserializer creation path. Identify the specific serializer kind and test before using modifiers as an override mechanism.
 
-## 6. Thứ tự đăng ký Module và xung đột giữa nhiều Module
+## 6. Module Registration Order and Conflicts Across Multiple Modules
 
-Một mapper có thể đăng ký nhiều module:
+A mapper can register multiple modules:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -220,22 +220,22 @@ mapper.registerModule(applicationModule);
 mapper.registerModule(integrationModule);
 ```
 
-Module được setup vào mapper/factory theo thứ tự đăng ký. Bên trong một `SimpleModule`, việc thêm nhiều handler trùng kiểu vào cùng registry có thể thay entry trước đó. Nhưng giữa nhiều module khác nhau, kết quả lookup còn phụ thuộc cách factory thu thập và duyệt extension objects, loại registry và phiên bản Jackson. Không nên suy ra rằng module đăng ký sau luôn thay module trước.
+Modules are set up on the mapper/factory in registration order. Inside a single `SimpleModule`, adding multiple handlers for the same type in the same registry may replace the previous entry. Across multiple distinct modules, however, lookup outcomes also depend on how the factory collects and iterates extension objects, the registry kind, and the Jackson version. Do not conclude that a later-registered module always replaces an earlier one.
 
-Lý do là các module có thể đóng góp những loại thành phần khác nhau:
+The reason is that modules can contribute different kinds of components:
 
-- Custom serializer/deserializer lookup.
-- Serializer/deserializer modifiers được áp dụng theo chuỗi.
-- Abstract type resolver.
-- Subtype resolver.
-- Annotation introspector hoặc Mix-in.
-- Các feature/configuration được module thay đổi trong quá trình setup.
+- Custom serializer/deserializer lookups.
+- Serializer/deserializer modifiers applied in a chain.
+- Abstract type resolvers.
+- Subtype resolvers.
+- Annotation introspectors or Mix-ins.
+- Features/configurations mutated by the module during setup.
 
-Mỗi loại có quy tắc kết hợp riêng. Với modifier, nhiều modifier có thể lần lượt nhận serializer/deserializer đã được tạo hoặc đã được modifier trước đó xử lý. Với subtype, mapping có thể được tích lũy. Với Mix-in, mapping cho cùng target có thể bị thay thế. Vì vậy, thứ tự module có ý nghĩa nhưng kết quả phụ thuộc loại cấu hình mà module đăng ký.
+Each kind has its own combination rules. For modifiers, multiple modifiers can sequentially receive serializers/deserializers already created or processed by prior modifiers. For subtypes, mappings can accumulate. For Mix-ins, mappings for the same target can be replaced. Thus, module order matters, though the outcome depends on the type of configuration each module registers.
 
-### 6.1. Cách quản lý module có trật tự
+### 6.1. Managing Modules in Order
 
-Nên có một điểm bootstrap tạo mapper và đăng ký module theo thứ tự được tài liệu hóa:
+Have a single bootstrap point that creates the mapper and registers modules in a documented order:
 
 ```java
 public final class JsonMapperFactory {
@@ -251,19 +251,19 @@ public final class JsonMapperFactory {
 }
 ```
 
-Đặt module nền tảng trước, sau đó đến module domain và module tích hợp của ứng dụng nếu thứ tự đó phù hợp với cách các extension được đăng ký. Quan trọng nhất là không để nhiều module cùng tranh quyền định nghĩa một kiểu mà không có quy ước rõ ràng.
+Place foundational modules first, followed by application domain and integration modules if that order matches how extensions are registered. Most importantly, do not let multiple modules compete over defining the same type without an explicit convention.
 
-Đặt tên module có ý nghĩa và dùng `getRegisteredModuleIds()` để quan sát các module đã đăng ký:
+Give modules meaningful names and use `getRegisteredModuleIds()` to inspect registered modules:
 
 ```java
 System.out.println(mapper.getRegisteredModuleIds());
 ```
 
-Danh sách này hữu ích để kiểm tra module nào đã được đăng ký, nhưng không cho biết đầy đủ serializer nào cuối cùng được chọn cho từng property. Muốn xác nhận hành vi, cần serialize/deserialize một input đại diện.
+This list helps inspect which modules are registered, though it does not fully show which serializer is ultimately chosen for each property. To verify behavior, serialize/deserialize a representative input.
 
-## 7. Mapper-wide configuration và annotation
+## 7. Mapper-Wide Configuration vs. Annotations
 
-Mapper có các feature mặc định áp dụng rộng cho quá trình serialize/deserialize. Ví dụ:
+Mappers have default features applied broadly to serialization/deserialization. Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -273,17 +273,17 @@ mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ```
 
-Các cấu hình này tạo chính sách mặc định của mapper. Annotation trên class/property có thể cung cấp chỉ dẫn cụ thể hơn cho một kiểu hoặc property. Ví dụ, mapper đặt inclusion mặc định là `NON_NULL`, nhưng một property có thể dùng `@JsonInclude(ALWAYS)` để yêu cầu ghi cả null theo cấu hình annotation mà Jackson hỗ trợ.
+These settings establish the mapper's default policies. Annotations on classes/properties can provide more specific instructions for a type or property. For example, the mapper sets default inclusion to `NON_NULL`, yet a property can use `@JsonInclude(ALWAYS)` to require writing nulls under Jackson-supported annotation rules.
 
-Tương tự, naming strategy ở cấp mapper có thể chuyển `firstName` thành `first_name`, trong khi `@JsonProperty("displayName")` đặt tên wire rõ ràng cho property đó. Khi có xung đột, cần hiểu annotation nào có ý nghĩa explicit và cấu hình mapper nào là mặc định.
+Similarly, a mapper-level naming strategy may convert `firstName` to `first_name`, while `@JsonProperty("displayName")` assigns an explicit wire name to that property. When conflicts arise, understand which annotation carries explicit intent and which mapper setting acts as a default.
 
-Không nên xem mọi `MapperFeature`, `SerializationFeature` và `DeserializationFeature` là cùng một loại ưu tiên. Mỗi feature điều khiển một phần khác nhau của pipeline; có feature chỉ ảnh hưởng hành vi mặc định, có feature thay đổi cách Jackson introspect mô hình, có feature tác động parser/generator.
+Do not treat every `MapperFeature`, `SerializationFeature`, and `DeserializationFeature` as having the same precedence category. Each feature controls a different part of the pipeline: some affect only default behavior, some alter how Jackson introspects models, and some affect parsers/generators.
 
-## 8. ObjectReader và ObjectWriter cho cấu hình theo lần gọi
+## 8. ObjectReader and ObjectWriter for Per-Call Configuration
 
-Nếu một endpoint cần hành vi khác mapper chung, không nhất thiết phải thay đổi cấu hình toàn cục. `ObjectReader` và `ObjectWriter` là các đối tượng cấu hình bất biến, có thể tạo từ mapper và thêm/bớt feature cho một lần đọc/ghi.
+If an endpoint needs behavior different from the shared mapper, you do not necessarily have to alter global configuration. `ObjectReader` and `ObjectWriter` are immutable configuration objects that can be derived from a mapper to add/remove features for a single read/write.
 
-Ví dụ reader riêng chấp nhận unknown property:
+Example dedicated reader tolerating unknown properties:
 
 ```java
 ObjectReader tolerantReader = mapper.readerFor(PartnerPayload.class)
@@ -292,14 +292,14 @@ ObjectReader tolerantReader = mapper.readerFor(PartnerPayload.class)
 PartnerPayload payload = tolerantReader.readValue(json);
 ```
 
-Reader khác vẫn strict theo mapper mặc định:
+Another reader remains strict per the default mapper:
 
 ```java
 ObjectReader strictReader = mapper.readerFor(InternalCommand.class)
         .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Writer riêng bật pretty print:
+Dedicated writer enabling pretty printing:
 
 ```java
 ObjectWriter prettyWriter = mapper.writer()
@@ -308,68 +308,68 @@ ObjectWriter prettyWriter = mapper.writer()
 String json = prettyWriter.writeValueAsString(value);
 ```
 
-Cách này giảm nguy cơ thay đổi mapper dùng chung ảnh hưởng các request khác. Tuy nhiên, ObjectReader/ObjectWriter không phải nơi đăng ký tùy ý mọi module hoặc thay Mix-in cho từng lần gọi; nếu cần một annotation/module registry khác, hãy dùng mapper riêng được cấu hình trước.
+This reduces the risk of mutating the shared mapper and affecting other requests. However, `ObjectReader`/`ObjectWriter` are not places to arbitrarily register modules or swap Mix-ins per call; if a different annotation/module registry is needed, use a separately pre-configured mapper.
 
-## 9. Không thay đổi ObjectMapper dùng chung sau khi bắt đầu sử dụng
+## 9. Do Not Mutate Shared ObjectMapper After Use Begins
 
-`ObjectMapper` được thiết kế để cấu hình rồi tái sử dụng. Sau khi mapper đã được dùng để đọc/ghi, thay đổi cấu hình hoặc đăng ký module trong lúc nhiều request đang chạy có thể gây hành vi khó dự đoán, đặc biệt nếu serializer/deserializer đã được cache.
+`ObjectMapper` is designed to be configured once and reused. After a mapper has been used for reads/writes, changing configuration or registering modules while multiple requests are running can cause unpredictable behavior, especially if serializers/deserializers have already been cached.
 
-Quy tắc thực tế:
+Practical rules:
 
-1. Tạo mapper ở giai đoạn khởi tạo ứng dụng.
-2. Đăng ký module, Mix-in và feature cần thiết.
-3. Hoàn tất cấu hình trước khi chia sẻ mapper cho nhiều thread.
-4. Sau đó dùng mapper như cấu hình ổn định.
-5. Tạo `ObjectReader`/`ObjectWriter` cho khác biệt theo lần gọi.
-6. Nếu cần một bộ annotation/module hoàn toàn khác, tạo mapper riêng thay vì mutate mapper dùng chung.
+1. Create the mapper during application startup.
+2. Register required modules, Mix-ins, and features.
+3. Finalize configuration before sharing the mapper across threads.
+4. Thereafter use the mapper as a stable configuration.
+5. Create `ObjectReader`/`ObjectWriter` for per-call differences.
+6. If a completely different set of annotations/modules is needed, create a dedicated mapper instead of mutating the shared mapper.
 
-Nếu cần bản sao để tạo cấu hình độc lập, `ObjectMapper.copy()` có thể tạo mapper mới với cấu hình được sao chép. Việc copy có chi phí và nên thực hiện lúc khởi tạo, không tạo mapper mới cho mỗi request.
+If you need a copy to create an independent configuration, `ObjectMapper.copy()` can create a new mapper with copied configuration. Copying has overhead and should occur at startup, not per request.
 
-## 10. Một số xung đột thường gặp
+## 10. Common Conflicts
 
-### 10.1. @JsonSerialize trên class và serializer trong Module
+### 10.1. @JsonSerialize on Class vs. Serializer in Module
 
-**Triệu chứng:** module đã đăng ký serializer nhưng output vẫn theo serializer annotation.
+**Symptom:** module has a serializer registered, yet output still follows the annotation serializer.
 
-**Nguyên nhân:** trong đường Databind thông thường, serializer được chỉ định trực tiếp bằng annotation thường được phát hiện trước custom serializer đăng ký qua module.
+**Cause:** in the normal Databind path, serializers specified directly by annotations are typically discovered before custom serializers registered via modules.
 
-**Cách xử lý:** bỏ annotation nếu module phải quản lý kiểu đó, hoặc chấp nhận annotation là quy ước của kiểu. Nếu class bên ngoài, dùng Mix-in một cách có chủ đích. Viết test xác nhận serializer thực tế được gọi.
+**Resolution:** remove the annotation if the module must manage that type, or accept the annotation as the type's convention. For external classes, use a Mix-in intentionally. Write tests confirming the actual serializer invoked.
 
-### 10.2. Annotation trên property và annotation trên class
+### 10.2. Annotation on Property vs. Annotation on Class
 
-**Triệu chứng:** một field không dùng serializer chung của kiểu.
+**Symptom:** one field does not use the type's shared serializer.
 
-**Nguyên nhân:** property có cấu hình cụ thể riêng, ví dụ `@JsonSerialize(using = ...)`.
+**Cause:** the property has its own specific configuration, such as `@JsonSerialize(using = ...)`.
 
-**Cách xử lý:** xác định đây có phải ngoại lệ chủ ý không. Nếu không, bỏ annotation property; nếu có, ghi rõ hợp đồng cho field đó.
+**Resolution:** determine whether this is an intentional exception. If not, remove the property annotation; if so, document the contract for that field.
 
-### 10.3. Annotation trên target và Mix-in
+### 10.3. Annotation on Target vs. Mix-in
 
-**Triệu chứng:** annotation Mix-in không tạo hành vi như mong muốn.
+**Symptom:** Mix-in annotations do not produce expected behavior.
 
-**Nguyên nhân:** Mix-in gắn vào sai class/member, mapper khác đang được dùng, annotation bị tắt, hoặc annotation có quy tắc hợp nhất riêng.
+**Cause:** Mix-in attached to the wrong class/member, a different mapper is used, annotations are disabled, or the annotation has special merging rules.
 
-**Cách xử lý:** kiểm tra target class, member signature, `MapperFeature.USE_ANNOTATIONS`, mapper thực tế và output bằng test. Đừng giả định Mix-in tự thay thế mọi metadata ở mọi cấp.
+**Resolution:** check target class, member signatures, `MapperFeature.USE_ANNOTATIONS`, the actual mapper, and output via tests. Do not assume Mix-ins automatically replace all metadata at every level.
 
-### 10.4. Hai Module đăng ký serializer cho cùng kiểu
+### 10.4. Two Modules Registering Serializers for the Same Type
 
-**Triệu chứng:** serializer khác nhau được gọi tùy cấu hình bootstrap.
+**Symptom:** different serializers are invoked depending on bootstrap configuration.
 
-**Nguyên nhân:** nhiều module cùng đăng ký handler cho một kiểu hoặc cùng tác động qua modifier.
+**Cause:** multiple modules register handlers for the same type or interact via modifiers.
 
-**Cách xử lý:** chỉ định một module sở hữu kiểu đó, gom đăng ký vào một nơi hoặc dùng mapper riêng cho từng hợp đồng. Nếu dựa vào thứ tự đăng ký, ghi rõ thứ tự và khóa hành vi bằng test trên phiên bản Jackson đang dùng.
+**Resolution:** designate one module as owner of that type, consolidate registrations in one place, or use separate mappers per contract. If relying on registration order, document the order explicitly and lock down behavior with tests on the active Jackson version.
 
-### 10.5. Cấu hình mapper khác với cấu hình của framework
+### 10.5. Mapper Configuration Differs from Framework Configuration
 
-**Triệu chứng:** unit test dùng `new ObjectMapper()` cho kết quả khác endpoint HTTP.
+**Symptom:** unit tests using `new ObjectMapper()` yield different results than HTTP endpoints.
 
-**Nguyên nhân:** Spring Boot hoặc framework đã đăng ký module, customizer, Mix-in và feature trên mapper mà HTTP converter thực sự dùng.
+**Cause:** Spring Boot or the framework registered modules, customizers, Mix-ins, and features on the mapper actually used by HTTP converters.
 
-**Cách xử lý:** kiểm tra bean mapper và converter thực tế. Test qua đúng cấu hình ứng dụng hoặc inject mapper được cấu hình thay vì tạo mapper mới trong test.
+**Resolution:** inspect the actual mapper bean and converters. Test through the real application configuration or inject the configured mapper rather than creating a new mapper in tests.
 
-## 11. Ví dụ tổng hợp: annotation, Mix-in và Module cùng xuất hiện
+## 11. Combined Example: Annotation, Mix-in, and Module Coexisting
 
-Giả sử class thuộc thư viện bên ngoài:
+Suppose a class comes from an external library:
 
 ```java
 public class ExternalCode {
@@ -385,7 +385,7 @@ public class ExternalCode {
 }
 ```
 
-Ứng dụng có serializer đăng ký qua module:
+The application has a serializer registered via a module:
 
 ```java
 public class CodeModuleSerializer extends StdSerializer<ExternalCode> {
@@ -411,7 +411,7 @@ SimpleModule codeModule = new SimpleModule("code-module");
 codeModule.addSerializer(ExternalCode.class, new CodeModuleSerializer());
 ```
 
-Sau đó một Mix-in gắn serializer annotation khác:
+Then a Mix-in attaches another serializer annotation:
 
 ```java
 @JsonSerialize(using = CodeMixinSerializer.class)
@@ -419,7 +419,7 @@ abstract class ExternalCodeMixin {
 }
 ```
 
-Đăng ký cả hai:
+Register both:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -427,65 +427,65 @@ mapper.registerModule(codeModule);
 mapper.addMixIn(ExternalCode.class, ExternalCodeMixin.class);
 ```
 
-Trong đường xử lý annotation thông thường, Mix-in làm annotation serializer hiện diện trong annotation view của `ExternalCode`; serializer được chỉ định bằng annotation thường được chọn trước serializer custom đăng ký từ module. Do đó, chỉ nhìn thấy `codeModule` đã đăng ký không đủ để kết luận `CodeModuleSerializer` sẽ chạy.
+In the normal annotation processing path, the Mix-in makes the serializer annotation present in `ExternalCode`'s annotation view; serializers specified via annotations are normally picked before custom serializers registered from modules. Hence, merely seeing `codeModule` registered is not enough to conclude `CodeModuleSerializer` will run.
 
-Nếu muốn module là nguồn duy nhất, hãy bỏ cấu hình Mix-in serializer hoặc dùng mapper khác không có Mix-in cạnh tranh. Nếu muốn Mix-in là nguồn duy nhất, không đăng ký serializer module cho cùng kiểu. Một kiểu chỉ nên có một chủ sở hữu rõ ràng cho wire format trong một mapper.
+If the module is meant to be the single source, remove the competing Mix-in serializer configuration or use another mapper without the competing Mix-in. If the Mix-in is meant to be the single source, do not register a module serializer for the same type. A type should have one clear owner for its wire format within a mapper.
 
-## 12. Cấu hình cho serialize và deserialize có thể khác nhau
+## 12. Serialization and Deserialization Configurations Can Differ
 
-Đừng giả định rằng một lựa chọn serializer sẽ tự quyết định cách deserialize ngược lại. Jackson có hai pipeline:
+Do not assume a serializer choice automatically determines reverse deserialization. Jackson has two pipelines:
 
-| Chiều | Annotation | Module API |
+| Direction | Annotation | Module API |
 | --- | --- | --- |
 | Java → JSON | `@JsonSerialize` | `addSerializer()` |
 | JSON → Java | `@JsonDeserialize` | `addDeserializer()` |
 | Map key → JSON field name | `@JsonSerialize(keyUsing = ...)` | `addKeySerializer()` |
 | JSON field name → Map key | `@JsonDeserialize(keyUsing = ...)` | `addKeyDeserializer()` |
 
-Ví dụ một kiểu được ghi thành string nhưng khi đọc lại cần parse theo format riêng. Phải đăng ký cả serializer lẫn deserializer hoặc dùng module có cả hai. Nếu chỉ có serializer, JSON output có thể hợp lệ nhưng quá trình đọc ngược vẫn theo deserializer mặc định và có thể thất bại.
+For instance, a type written as a string may require custom parsing when read back. Both the serializer and deserializer must be registered, or a module providing both must be used. With only a serializer, JSON output may be valid while reading back still uses the default deserializer and fails.
 
-## 13. Kiểm soát annotation toàn cục bằng USE_ANNOTATIONS
+## 13. Global Annotation Control with USE_ANNOTATIONS
 
-`MapperFeature.USE_ANNOTATIONS` điều khiển việc Jackson có sử dụng annotation introspection hay không.
+`MapperFeature.USE_ANNOTATIONS` controls whether Jackson uses annotation introspection.
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.disable(MapperFeature.USE_ANNOTATIONS);
 ```
 
-Khi tắt, Jackson bỏ qua annotation trên mô hình và Mix-in trong quá trình introspection. Điều này có thể hữu ích khi muốn mapper hoạt động dựa trên module và cấu hình lập trình, nhưng ảnh hưởng rất rộng:
+When disabled, Jackson ignores annotations on models and Mix-ins during introspection. This can be useful when a mapper should operate purely on modules and programmatic configuration, though its impact is very broad:
 
-- `@JsonProperty` có thể không còn đổi tên field.
-- `@JsonIgnore` có thể không còn loại property.
-- `@JsonCreator` có thể không còn định nghĩa creator.
-- `@JsonSerialize` và `@JsonDeserialize` không còn chỉ định handler.
-- `@JsonTypeInfo` và metadata liên quan có thể không còn được áp dụng.
+- `@JsonProperty` may no longer rename fields.
+- `@JsonIgnore` may no longer exclude properties.
+- `@JsonCreator` may no longer define creators.
+- `@JsonSerialize` and `@JsonDeserialize` no longer select handlers.
+- `@JsonTypeInfo` and related metadata may no longer apply.
 
-Vì vậy, chỉ tắt annotation khi mapper được thiết kế để bỏ qua toàn bộ annotation. Nếu mục tiêu chỉ là thay serializer cho một kiểu, giải quyết xung đột tại kiểu/property/module tương ứng sẽ an toàn và dễ hiểu hơn.
+Therefore, only disable annotations when the mapper is designed to ignore all annotations. If the goal is merely changing the serializer for one type, resolving the conflict at that type/property/module is safer and clearer.
 
-## 14. Naming strategy, property name và Mix-in
+## 14. Naming Strategy, Property Names, and Mix-ins
 
-Mapper có thể dùng naming strategy:
+A mapper can use a naming strategy:
 
 ```java
 mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 ```
 
-Khi đó `firstName` thường được chuyển thành `first_name`. Một annotation explicit như `@JsonProperty("displayName")` cung cấp tên wire cụ thể cho property đó. Mix-in cũng có thể bổ sung `@JsonProperty` cho class bên ngoài.
+Then `firstName` is normally converted to `first_name`. An explicit annotation like `@JsonProperty("displayName")` assigns a specific wire name for that property. A Mix-in can also add `@JsonProperty` for an external class.
 
-Nếu JSON output có tên field không như mong đợi, hãy kiểm tra theo thứ tự:
+If JSON output has unexpected field names, check in order:
 
-1. Có `@JsonProperty` hoặc `@JsonAlias` trên target không?
-2. Có Mix-in gắn annotation tên khác không?
-3. Mapper có naming strategy nào?
-4. Mapper có bật annotation introspection không?
-5. Có custom serializer ghi tên field thủ công không?
+1. Is there `@JsonProperty` or `@JsonAlias` on the target?
+2. Is there a Mix-in attaching a different name annotation?
+3. Which naming strategy does the mapper use?
+4. Does the mapper have annotation introspection enabled?
+5. Is a custom serializer writing field names manually?
 
-Custom serializer tự ghi `writeFieldName()` không nhất thiết tuân theo naming strategy của bean property, vì serializer đang tự tạo cấu trúc JSON. Đây là một lý do nên dùng `provider.defaultSerializeValue()` cho các giá trị con hoặc dùng bean serializer mặc định khi không cần thay đổi cấu trúc.
+A custom serializer writing `writeFieldName()` manually does not necessarily follow bean property naming strategies, because the serializer builds the JSON structure itself. This is one reason to use `provider.defaultSerializeValue()` for child values or stick to the default bean serializer when structural changes are unnecessary.
 
-## 15. Cấu hình null và inclusion từ nhiều nguồn
+## 15. Null and Inclusion Configuration from Multiple Sources
 
-Một property có thể chịu ảnh hưởng từ inclusion mặc định của mapper và annotation trên class/property:
+A property can be influenced by the mapper's default inclusion and annotations on classes/properties:
 
 ```java
 mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
@@ -496,13 +496,13 @@ mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 private String note;
 ```
 
-Mapper cung cấp chính sách chung; annotation có thể chỉ định hành vi riêng. Ngoài `NON_NULL`, Jackson có các lựa chọn như `NON_EMPTY`, `NON_DEFAULT` và `CUSTOM`, mỗi lựa chọn có ý nghĩa riêng đối với kiểu dữ liệu và serializer.
+The mapper provides the global policy; annotations can specify per-type or per-property behavior. Besides `NON_NULL`, Jackson has options like `NON_EMPTY`, `NON_DEFAULT`, and `CUSTOM`, each with specific semantics for data types and serializers.
 
-Nếu một field vẫn xuất hiện dù mapper đặt `NON_NULL`, hãy kiểm tra annotation và custom serializer. Serializer tự ghi property không nhất thiết đi qua cùng cơ chế inclusion của bean property. Đừng giả định cấu hình inclusion toàn cục có thể loại bỏ một token mà custom serializer đã chủ động ghi.
+If a field still appears despite the mapper setting `NON_NULL`, inspect annotations and custom serializers. A serializer writing properties manually does not necessarily pass through the same bean property inclusion mechanism. Do not assume global inclusion settings will strip tokens actively written by a custom serializer.
 
-## 16. Cách kiểm tra serializer/deserializer thực sự được chọn
+## 16. Verifying Which Serializer/Deserializer Is Actually Selected
 
-Đừng chỉ kiểm tra mapper có đăng ký module hay Mix-in. Hãy tạo một test nhỏ với input/output thể hiện rõ handler được gọi:
+Do not check only whether the mapper registered the module or Mix-in. Write a small test with inputs/outputs clearly showing which handler was invoked:
 
 ```java
 public class MarkerSerializer extends StdSerializer<Money> {
@@ -521,63 +521,63 @@ public class MarkerSerializer extends StdSerializer<Money> {
 }
 ```
 
-Serializer module có marker khác:
+The module serializer has a different marker:
 
 ```java
 generator.writeString("MARKER-MODULE");
 ```
 
-Serialize cùng một object bằng mapper production và kiểm tra marker. Với deserialize, mỗi deserializer có thể trả về một marker field hoặc ném lỗi riêng trong test. Cách này cho biết handler thực tế được chọn thay vì dựa vào suy đoán về thứ tự cấu hình.
+Serialize the same object with the production mapper and inspect the marker. For deserialization, each deserializer can populate a marker field or throw a distinct error in tests. This reveals the actual handler selected instead of guessing from configuration order.
 
-Nên kiểm tra các trường hợp:
+Verify cases including:
 
-- Kiểu được serialize trực tiếp ở root.
-- Kiểu xuất hiện trong property của DTO.
-- Kiểu nằm trong collection/map.
-- Property-level annotation có khác type-level không.
-- Mix-in được đăng ký và khi không đăng ký.
-- Module được đăng ký theo thứ tự thực tế của ứng dụng.
-- Annotation bị bật/tắt.
-- ObjectReader/ObjectWriter có feature override.
+- Type serialized directly at root.
+- Type appearing as a DTO property.
+- Type inside a collection/map.
+- Whether property-level annotations differ from type-level.
+- With Mix-in registered and without Mix-in registered.
+- Modules registered in the application's actual order.
+- Annotations enabled/disabled.
+- `ObjectReader`/`ObjectWriter` feature overrides.
 
-## 17. Quy tắc thiết kế để tránh xung đột
+## 17. Design Rules to Prevent Conflicts
 
-1. **Chọn một nơi sở hữu wire format của mỗi kiểu.** Nếu class annotation đã quy định serializer, đừng đăng ký một serializer module khác cho cùng kiểu trừ khi có chủ đích rõ ràng.
-2. **Dùng property-level cho ngoại lệ cục bộ.** Không thay serializer toàn kiểu chỉ để đổi một field.
-3. **Dùng Mix-in cho class không thể sửa.** Xem Mix-in là lớp annotation overlay, không phải nơi đăng ký handler độc lập.
-4. **Dùng Module cho cấu hình tập trung.** Gom serializer, deserializer và subtype liên quan vào module có tên rõ ràng.
-5. **Quản lý thứ tự module.** Ghi rõ thứ tự bootstrap, nhưng không dựa vào một quy tắc “last wins” chung cho mọi extension point.
-6. **Giữ mapper ổn định sau bootstrap.** Tạo reader/writer cho khác biệt theo lần gọi; dùng mapper riêng nếu cần registry khác.
-7. **Test trên mapper production.** Mapper tự tạo trong unit test có thể thiếu module, Mix-in hoặc customizer của framework.
-8. **Không tắt annotation toàn cục vì một xung đột đơn lẻ.** `USE_ANNOTATIONS` ảnh hưởng nhiều metadata quan trọng.
-9. **Tách serializer và deserializer.** Hai chiều có cấu hình và handler riêng.
-10. **Ghi nhận phiên bản Jackson.** Quy tắc chi tiết của factory, module và modifier cần được xác nhận với dependency thực tế.
+1. **Choose one owner for each type's wire format.** If a class annotation already specifies a serializer, do not register another module serializer for the same type unless explicitly intended.
+2. **Use property-level configuration for local exceptions.** Do not change the type-wide serializer just to alter a single field.
+3. **Use Mix-ins for unmodifiable classes.** Treat Mix-ins as an annotation overlay layer, not a standalone handler registry.
+4. **Use Modules for centralized configuration.** Group related serializers, deserializers, and subtypes into a clearly named module.
+5. **Manage module ordering.** Document bootstrap order clearly, but do not rely on a universal "last wins" rule for all extension points.
+6. **Keep mappers stable after bootstrap.** Create readers/writers for per-call variations; use separate mappers when a different registry is needed.
+7. **Test against the production mapper.** Manually created mappers in unit tests may lack framework modules, Mix-ins, or customizers.
+8. **Do not disable annotations globally for a single conflict.** `USE_ANNOTATIONS` affects much critical metadata.
+9. **Separate serializers and deserializers.** Both directions have separate configurations and handlers.
+10. **Record the Jackson version.** Detailed factory, module, and modifier rules must be verified against the actual dependency.
 
-## 18. Bảng xử lý nhanh theo triệu chứng
+## 18. Quick Troubleshooting Table by Symptom
 
-| Triệu chứng | Nguồn cần kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Source to Check | Resolution |
 | --- | --- | --- |
-| Module serializer không chạy | `@JsonSerialize` trên class/property hoặc Mix-in | Xác định serializer annotation có đang được chọn trước module không |
-| Serializer chung bị một field thay thế | `@JsonSerialize` ở property-level | Giữ nếu là ngoại lệ có chủ đích; nếu không thì bỏ annotation cục bộ |
-| Mix-in không có tác dụng | `USE_ANNOTATIONS`, target mapping, mapper thực tế | Kiểm tra mapper, class/member signature và annotation introspection |
-| Module A và B ghi khác nhau | Cùng đăng ký handler hoặc modifier | Chỉ định một module sở hữu kiểu; khóa thứ tự bằng test |
-| Tên JSON không đúng | `@JsonProperty`, Mix-in, naming strategy, custom serializer | Xác định tên được tạo từ introspection hay viết thủ công |
-| Null vẫn xuất hiện | Property inclusion, class annotation, custom serializer | Kiểm tra inclusion cụ thể và đường ghi property |
-| Test khác endpoint | Mapper production có module/customizer khác | Inject mapper thật hoặc test qua application context |
-| Đọc được nhưng ghi không được (hoặc ngược lại) | Serializer/deserializer được đăng ký không đối xứng | Cấu hình và kiểm tra riêng hai chiều |
+| Module serializer does not run | `@JsonSerialize` on class/property or Mix-in | Check whether annotation serializer is chosen before module |
+| Shared serializer overridden on one field | Property-level `@JsonSerialize` | Keep if intentional exception; otherwise remove local annotation |
+| Mix-in has no effect | `USE_ANNOTATIONS`, target mapping, actual mapper | Inspect mapper, class/member signatures, and annotation introspection |
+| Modules A and B write differently | Duplicate handler or modifier registrations | Assign one module to own the type; lock order with tests |
+| Wrong JSON field names | `@JsonProperty`, Mix-in, naming strategy, custom serializer | Determine whether names come from introspection or manual writes |
+| Null still appears | Property inclusion, class annotation, custom serializer | Check specific inclusion and property serialization path |
+| Test differs from endpoint | Production mapper has different modules/customizers | Inject the real mapper or test via application context |
+| Reads work but writes fail (or vice versa) | Asymmetric serializer/deserializer registration | Configure and test both directions separately |
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-- Annotation trên class/property mô tả metadata của mô hình; property-level thường là chỉ dẫn cụ thể cho một property.
-- Mix-in bổ sung hoặc ghi đè annotation metadata trên target mà không sửa class gốc; nó không phải serializer riêng.
-- `Module` đăng ký serializer, deserializer, key handler, subtype, abstract mapping và modifier.
-- Trong đường Databind thông thường, serializer/deserializer được chỉ định trực tiếp bằng annotation thường được tìm trước custom handler đăng ký qua module.
-- Module đăng ký sau thường thay mapping trùng trong một số registry đơn giản, nhưng không có quy tắc “module cuối luôn thắng” cho mọi extension point.
-- Modifier có pipeline riêng; không nên xem nó là cách override universal cho handler annotation.
-- Mapper-wide features đặt chính sách chung; annotation có thể cung cấp hành vi cụ thể hơn cho kiểu/property.
-- `ObjectReader` và `ObjectWriter` cho phép override một số feature theo lần gọi mà không mutate mapper dùng chung.
-- `MapperFeature.USE_ANNOTATIONS` tắt annotation introspection rộng, bao gồm cả Mix-in; chỉ dùng khi mapper được thiết kế để bỏ qua annotation.
-- Đăng ký module/Mix-in trước khi mapper được chia sẻ; dùng mapper riêng nếu cần registry khác.
-- Kiểm tra hành vi bằng đúng mapper production và test thể hiện rõ serializer/deserializer thực tế được chọn.
+- Class/property annotations describe model metadata; property-level annotations are usually specific instructions for a single property.
+- Mix-ins add or override annotation metadata on a target without editing the original class; they are not standalone serializers.
+- `Module` registers serializers, deserializers, key handlers, subtypes, abstract mappings, and modifiers.
+- In the normal Databind path, serializers/deserializers specified directly via annotations are normally looked up before custom handlers registered via modules.
+- Later-registered modules often replace duplicate mappings in some simple registries, but there is no universal "last module always wins" rule across all extension points.
+- Modifiers have their own pipeline; do not treat them as a universal override for annotation handlers.
+- Mapper-wide features establish general policies; annotations can supply more specific behavior per type/property.
+- `ObjectReader` and `ObjectWriter` allow overriding certain features per call without mutating the shared mapper.
+- `MapperFeature.USE_ANNOTATIONS` disables annotation introspection broadly, including Mix-ins; use only when a mapper is designed to ignore annotations.
+- Register modules/Mix-ins before sharing the mapper; use a separate mapper if a different registry is needed.
+- Verify behavior using the actual production mapper and tests clearly showing which serializer/deserializer is selected.
 
-Khi nhiều nguồn cấu hình cùng tác động một kiểu, hãy xác định nguồn nào chịu trách nhiệm cho wire format đó. Dùng annotation cho quy ước gần mô hình, Mix-in cho metadata của class không thể sửa, Module cho đăng ký tập trung và reader/writer cho khác biệt theo lần gọi. Tránh khai báo cạnh tranh và xác nhận kết quả trên đúng phiên bản Jackson sẽ giúp cấu hình dễ dự đoán, dễ kiểm thử và ít bị thay đổi ngoài ý muốn.
+When multiple configuration sources affect the same type, determine which source owns that wire format. Use annotations for conventions close to the model, Mix-ins for metadata on unmodifiable classes, Modules for centralized registration, and readers/writers for per-call differences. Avoiding competing declarations and verifying results on your exact Jackson version keeps configuration predictable, testable, and safe from unintended changes.

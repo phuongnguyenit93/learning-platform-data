@@ -1,33 +1,33 @@
-# Chuyển đổi dữ liệu với jsonencode, jsondecode, yamlencode và yamldecode
+# Transforming Data with jsonencode, jsondecode, yamlencode, and yamldecode
 
-Terraform thường phải trao đổi dữ liệu với hệ thống bên ngoài: tạo chính sách IAM dạng JSON, sinh cấu hình cloud-init dạng YAML, đọc tệp cấu hình môi trường hoặc nhận dữ liệu từ một API. HCL có kiểu dữ liệu riêng, trong khi các hệ thống đó thường dùng JSON hoặc YAML. Bốn hàm `jsonencode`, `jsondecode`, `yamlencode` và `yamldecode` tạo cầu nối giữa hai cách biểu diễn này.
+Terraform frequently exchanges data with external systems: creating IAM policies in JSON, generating cloud-init configuration in YAML, reading environment config files, or consuming data from an API. HCL has its own data types, whereas those systems typically use JSON or YAML. The four functions `jsonencode`, `jsondecode`, `yamlencode`, and `yamldecode` bridge these two representations.
 
-Hiểu đúng các hàm này giúp cấu hình dữ liệu có cấu trúc an toàn, tránh lỗi dấu nháy và escape khi ghép chuỗi thủ công, đồng thời kiểm soát được những khác biệt về kiểu dữ liệu khi chuyển qua lại giữa HCL, JSON và YAML. Đây là kỹ năng quan trọng khi thực hành Terraform từ resource, module và biểu thức đến triển khai hạ tầng có kiểm soát.
+Understanding these functions properly helps configure structured data safely, avoid quote and escaping bugs from manual string concatenation, and control data type differences when converting back and forth between HCL, JSON, and YAML. This is an important skill when practicing Terraform from resources, modules, and expressions to controlled infrastructure deployment.
 
-## 1. Hai hướng chuyển đổi dữ liệu
+## 1. Two Directions of Data Conversion
 
-Các hàm encode và decode có hướng hoạt động ngược nhau:
+The encode and decode functions operate in opposite directions:
 
-| Hàm | Đầu vào | Kết quả | Mục đích |
+| Function | Input | Result | Purpose |
 | --- | --- | --- | --- |
-| `jsonencode(value)` | Giá trị Terraform | Chuỗi JSON | Sinh JSON từ dữ liệu HCL |
-| `jsondecode(string)` | Chuỗi JSON hợp lệ | Giá trị Terraform | Đọc JSON thành dữ liệu có thể truy cập trong biểu thức |
-| `yamlencode(value)` | Giá trị Terraform | Chuỗi YAML | Sinh YAML từ dữ liệu HCL |
-| `yamldecode(string)` | Chuỗi YAML hợp lệ theo tập con Terraform hỗ trợ | Giá trị Terraform | Đọc YAML thành dữ liệu có thể truy cập trong biểu thức |
+| `jsonencode(value)` | Terraform value | JSON string | Generate JSON from HCL data |
+| `jsondecode(string)` | Valid JSON string | Terraform value | Parse JSON into data accessible in expressions |
+| `yamlencode(value)` | Terraform value | YAML string | Generate YAML from HCL data |
+| `yamldecode(string)` | Valid YAML string within Terraform's supported subset | Terraform value | Parse YAML into data accessible in expressions |
 
-Có thể ghi nhớ đơn giản: `encode` chuyển giá trị Terraform thành văn bản có định dạng; `decode` phân tích văn bản định dạng thành giá trị Terraform. Các hàm này xử lý biểu diễn dữ liệu trong quá trình đánh giá cấu hình. Chúng không tự gửi dữ liệu đến API, tạo tài nguyên hoặc lưu nội dung vào tệp.
+A simple way to remember: `encode` converts a Terraform value into formatted text; `decode` parses formatted text into a Terraform value. These functions handle data representation during configuration evaluation. They do not send data to APIs, create resources, or save content to files on their own.
 
-Ví dụ, một object HCL có thể được chuyển thành chuỗi JSON để gán cho thuộc tính `policy` của resource. Ở chiều ngược lại, một tệp JSON có thể được đọc bằng `file` rồi phân tích bằng `jsondecode` để truy cập các trường cấu hình.
+For example, an HCL object can be converted into a JSON string to assign to a resource's `policy` attribute. Conversely, a JSON file can be read with `file` and parsed with `jsondecode` to access configuration fields.
 
-## 2. Chuyển giá trị Terraform thành JSON với jsonencode
+## 2. Converting Terraform Values to JSON with jsonencode
 
-`jsonencode` nhận một giá trị Terraform và trả về chuỗi JSON. Hàm này phù hợp khi một thuộc tính resource, provider hoặc công cụ bên ngoài yêu cầu nội dung JSON.
+`jsonencode` takes a Terraform value and returns a JSON string. This function is appropriate when a resource attribute, provider, or external tool expects JSON content.
 
-Ví dụ, tạo chính sách truy cập cho một bucket:
+For example, creating an access policy for a bucket:
 
 ```hcl
 variable "bucket_arn" {
-  description = "ARN của bucket chứa tài liệu"
+  description = "ARN of the bucket storing documents"
   type        = string
 }
 
@@ -47,9 +47,9 @@ locals {
 }
 ```
 
-`local.read_policy` là object Terraform chứa một list statement. `jsonencode` chuyển toàn bộ cấu trúc thành chuỗi JSON hợp lệ, tự xử lý dấu nháy, dấu phẩy, dấu ngoặc và escape ký tự cần thiết. Khi một resource cần chuỗi JSON, có thể truyền `local.read_policy_json` vào thuộc tính tương ứng theo schema của provider.
+`local.read_policy` is a Terraform object containing a statement list. `jsonencode` converts the entire structure into a valid JSON string, automatically handling quotes, commas, braces, and necessary character escaping. When a resource needs a JSON string, you can pass `local.read_policy_json` to the corresponding attribute per the provider schema.
 
-Ví dụ đầu ra có cấu trúc tương đương:
+An example output has an equivalent structure:
 
 ```json
 {
@@ -64,27 +64,27 @@ Ví dụ đầu ra có cấu trúc tương đương:
 }
 ```
 
-Đầu ra thực tế của `jsonencode` thường là JSON rút gọn trên một dòng. Hình thức xuống dòng ở trên chỉ để dễ đọc. Không nên dựa vào khoảng trắng hay cách trình bày của chuỗi được sinh ra; hãy quan tâm đến cấu trúc và giá trị JSON.
+The actual output of `jsonencode` is normally compact single-line JSON. The line breaks above are only for readability. Do not depend on whitespace or formatting of the generated string; focus on the JSON structure and values.
 
-### Ánh xạ kiểu Terraform sang JSON
+### Mapping Terraform Types to JSON
 
-JSON có các kiểu string, number, boolean, null, array và object. Terraform ánh xạ các kiểu dữ liệu sang những dạng tương ứng:
+JSON has string, number, boolean, null, array, and object types. Terraform maps its data types to corresponding forms:
 
-| Giá trị Terraform | Dạng JSON |
+| Terraform Value | JSON Form |
 | --- | --- |
 | `string` | String |
 | `number` | Number |
 | `bool` | Boolean |
 | `null` | Null |
-| `list` hoặc `tuple` | Array |
+| `list` or `tuple` | Array |
 | `set` | Array |
-| `map` hoặc `object` | Object |
+| `map` or `object` | Object |
 
-JSON không có kiểu riêng cho `set`, `tuple` hay `object` có schema. Vì vậy, khi encode, một số khác biệt kiểu của Terraform bị mất. Ví dụ, `list` và `tuple` đều trở thành array; `set` cũng trở thành array và không nên dùng để biểu diễn dữ liệu mà thứ tự phần tử có ý nghĩa. Với set chuỗi, Terraform sắp xếp phần tử theo thứ tự từ điển khi encode; với các kiểu phần tử khác, không nên dựa vào thứ tự của array tạo ra.
+JSON does not have separate types for `set`, `tuple`, or schema-bound `object`. Therefore, during encoding, some Terraform type distinctions are lost. For example, both `list` and `tuple` become arrays; `set` also becomes an array and should not be used to represent data where element order matters. For string sets, Terraform sorts elements lexicographically when encoding; for other element types, do not rely on the generated array's order.
 
-## 3. Đọc JSON thành giá trị Terraform với jsondecode
+## 3. Reading JSON into Terraform Values with jsondecode
 
-`jsondecode` nhận một chuỗi JSON hợp lệ và trả về giá trị Terraform tương ứng. Hàm này thường kết hợp với `file` để đọc tệp JSON có sẵn trong dự án:
+`jsondecode` takes a valid JSON string and returns the corresponding Terraform value. This function is often combined with `file` to read an existing JSON file in the project:
 
 ```hcl
 locals {
@@ -99,7 +99,7 @@ resource "example_service" "app" {
 }
 ```
 
-Giả sử `application-config.json` có nội dung:
+Suppose `application-config.json` contains:
 
 ```json
 {
@@ -110,31 +110,31 @@ Giả sử `application-config.json` có nội dung:
 }
 ```
 
-Sau khi decode, Terraform có thể truy cập các thuộc tính như `local.application_config.service_name`, `local.application_config.port` và `local.application_config.enabled`. JSON object trở thành object Terraform; JSON array trở thành tuple; các giá trị string, number, boolean và null giữ ý nghĩa tương ứng.
+After decoding, Terraform can access attributes such as `local.application_config.service_name`, `local.application_config.port`, and `local.application_config.enabled`. JSON objects become Terraform objects; JSON arrays become tuples; string, number, boolean, and null values retain their corresponding meanings.
 
-Kiểu cụ thể của kết quả được suy ra từ nội dung JSON. Vì vậy, nếu một tệp có thể thay đổi giữa các môi trường, hãy kiểm tra rằng các trường bắt buộc vẫn tồn tại và có kiểu phù hợp trước khi truyền chúng vào resource hoặc module.
+The exact type of the result is inferred from the JSON content. Therefore, if a file can vary across environments, verify that required fields still exist and have appropriate types before passing them into resources or modules.
 
-### Truy cập thuộc tính và phần tử
+### Accessing Attributes and Elements
 
-Với object được decode, có thể truy cập thuộc tính bằng dấu chấm khi tên thuộc tính phù hợp:
+For a decoded object, attributes can be accessed using dot notation when the attribute name is valid:
 
 ```hcl
 local.application_config.service_name
 ```
 
-Nếu tên khóa có ký tự đặc biệt hoặc không phù hợp với cú pháp thuộc tính, dùng cú pháp chỉ mục:
+If a key name contains special characters or does not fit attribute syntax, use index syntax:
 
 ```hcl
 local.application_config["service-name"]
 ```
 
-Với array hoặc tuple, dùng chỉ mục bắt đầu từ `0`, ví dụ `local.application_config.allowed_origins[0]`. Trước khi truy cập, cần biết cấu trúc JSON có chứa khóa hoặc phần tử đó hay không; truy cập khóa không tồn tại có thể gây lỗi đánh giá.
+For arrays or tuples, use zero-based indices, such as `local.application_config.allowed_origins[0]`. Before accessing, confirm whether the JSON structure contains that key or element; accessing a non-existent key can cause an evaluation error.
 
-## 4. Chuyển giá trị Terraform thành YAML với yamlencode
+## 4. Converting Terraform Values to YAML with yamlencode
 
-`yamlencode` chuyển giá trị Terraform thành chuỗi YAML. YAML thường được dùng trong cloud-init, Kubernetes manifest, công cụ cấu hình và các hệ thống cần tệp cấu hình dễ đọc.
+`yamlencode` converts a Terraform value into a YAML string. YAML is commonly used in cloud-init, Kubernetes manifests, configuration tools, and systems requiring human-readable configuration files.
 
-Ví dụ, tạo dữ liệu cloud-config cho máy ảo:
+For example, generating cloud-config data for a virtual machine:
 
 ```hcl
 variable "app_port" {
@@ -162,13 +162,13 @@ locals {
 }
 ```
 
-`yamlencode` tạo nội dung YAML từ object, list và các giá trị nguyên thủy. Trong ví dụ, thuộc tính `content` là một chuỗi JSON được tạo bằng `jsonencode`; khi `yamlencode` xử lý object ngoài, chuỗi JSON đó được biểu diễn như một scalar YAML. Cách kết hợp này hữu ích khi một định dạng cấu hình bên ngoài chứa một tệp con ở định dạng khác.
+`yamlencode` generates YAML content from objects, lists, and primitive values. In this example, the `content` attribute is a JSON string produced by `jsonencode`; when `yamlencode` processes the outer object, that JSON string is represented as a YAML scalar. This combination is useful when an external configuration format embeds a sub-file in another format.
 
-YAML hỗ trợ nhiều kiểu trình bày như block style và flow style. `yamlencode` chọn cách biểu diễn phù hợp với giá trị đầu vào; không nên phụ thuộc vào khoảng trắng, dấu nháy hay thứ tự trình bày để kiểm tra kết quả. Hãy kiểm tra nội dung sau khi parse nếu cần xác nhận cấu trúc.
+YAML supports multiple presentation styles such as block style and flow style. `yamlencode` chooses an appropriate representation for the input value; do not depend on whitespace, quotes, or formatting order to test the output. Inspect the parsed content if you need to verify structure.
 
-## 5. Đọc YAML thành giá trị Terraform với yamldecode
+## 5. Reading YAML into Terraform Values with yamldecode
 
-`yamldecode` nhận một chuỗi YAML và chuyển thành giá trị Terraform. Khi đọc tệp YAML trong repository, có thể kết hợp với `file`:
+`yamldecode` takes a YAML string and converts it into a Terraform value. When reading a YAML file in a repository, you can combine it with `file`:
 
 ```hcl
 locals {
@@ -183,7 +183,7 @@ resource "example_service" "app" {
 }
 ```
 
-Tệp `deployment.yaml`:
+File `deployment.yaml`:
 
 ```yaml
 service:
@@ -195,11 +195,11 @@ service:
     - 8443
 ```
 
-Sau khi decode, có thể truy cập `local.deployment.service.name`, `local.deployment.service.replicas` và các phần tử trong `local.deployment.service.ports`. Mapping YAML trở thành object Terraform; sequence trở thành tuple; scalar được chuyển thành string, number, bool hoặc null theo cách phân tích YAML mà Terraform hỗ trợ.
+After decoding, you can access `local.deployment.service.name`, `local.deployment.service.replicas`, and the elements in `local.deployment.service.ports`. YAML mappings become Terraform objects; sequences become tuples; scalars are converted into string, number, bool, or null according to Terraform's supported YAML parsing rules.
 
-### YAML có quy tắc nhận diện scalar
+### YAML Scalar Typing Rules
 
-YAML có thể suy luận kiểu từ cách viết scalar. Ví dụ:
+YAML can infer types from how scalars are written. Example:
 
 ```yaml
 port: 8080
@@ -208,52 +208,52 @@ description: "true"
 empty_value: null
 ```
 
-Trong ví dụ, `port` được đọc thành number, `enabled` thành bool, `description` vẫn là string vì đã đặt trong dấu nháy, và `empty_value` thành null. Nếu một giá trị cần được giữ nguyên như chuỗi, hãy đặt trong dấu nháy để tránh việc parser hiểu nó là số, boolean hoặc null.
+In this example, `port` is read as a number, `enabled` as a bool, `description` remains a string because it is quoted, and `empty_value` becomes null. If a value must remain a string, enclose it in quotes to prevent the parser from interpreting it as a number, boolean, or null.
 
-Các chuỗi như mã vùng, số tài khoản giả lập, phiên bản có số 0 ở đầu hoặc ngày tháng cần đặc biệt chú ý. Ví dụ, `version: "01.02"` thể hiện rõ đây là chuỗi; nếu bỏ dấu nháy, parser có thể diễn giải theo quy tắc scalar và làm thay đổi kiểu hoặc giá trị. Với dữ liệu định danh, nên khai báo rõ dạng chuỗi.
+Strings like region codes, mock account numbers, versions with leading zeros, or dates require special attention. For example, `version: "01.02"` explicitly indicates a string; omitting quotes lets the parser interpret it under scalar rules and alter the type or value. For identifier data, explicitly declare it as a string.
 
-## 6. Ánh xạ kiểu YAML và giới hạn của yamldecode
+## 6. YAML Type Mapping and Limitations of yamldecode
 
-Terraform hỗ trợ một tập con của YAML 1.2 và ánh xạ các cấu trúc YAML sang kiểu Terraform:
+Terraform supports a subset of YAML 1.2 and maps YAML structures to Terraform types:
 
-| Cấu trúc YAML | Giá trị Terraform |
+| YAML Construct | Terraform Value |
 | --- | --- |
-| Scalar chuỗi | `string` |
-| Scalar số nguyên hoặc số thực | `number` |
-| Scalar boolean | `bool` |
-| Scalar null | `null` |
+| String scalar | `string` |
+| Integer or float scalar | `number` |
+| Boolean scalar | `bool` |
+| Null scalar | `null` |
 | Sequence (`- item`) | `tuple` |
 | Mapping (`key: value`) | `object` |
-| Scalar timestamp được nhận diện | `string` |
+| Recognized timestamp scalar | `string` |
 
-Một số giới hạn quan trọng:
+Several important limitations:
 
-- Nội dung đầu vào phải là một tài liệu YAML duy nhất. `yamldecode` không dùng để đọc một stream gồm nhiều tài liệu YAML được ngăn cách bằng `---`.
-- Khóa của mapping phải là chuỗi để có thể chuyển thành object Terraform.
-- Terraform hỗ trợ một tập con kiểu và tag YAML; tag tùy chỉnh hoặc cấu trúc không ánh xạ được sang kiểu Terraform sẽ gây lỗi.
-- YAML anchor và alias được hỗ trợ trong giới hạn của hàm; alias phải tham chiếu anchor đã khai báo trước đó và cấu trúc tham chiếu vòng không được hỗ trợ.
-- Timestamp YAML được chuyển thành chuỗi, không trở thành kiểu ngày giờ riêng của Terraform.
+- Input content must be a single YAML document. `yamldecode` cannot read a stream containing multiple YAML documents separated by `---`.
+- Mapping keys must be strings to be converted into a Terraform object.
+- Terraform supports a subset of YAML types and tags; custom tags or structures that cannot map to Terraform types will fail.
+- YAML anchors and aliases are supported within the function's limits; aliases must reference previously declared anchors, and circular references are not supported.
+- YAML timestamps are converted to strings rather than a dedicated Terraform date/time type.
 
-Khi nhận YAML do hệ thống khác sinh ra, hãy kiểm tra định dạng, tag, anchor và số lượng tài liệu. Nếu hệ thống tạo multi-document YAML, cần tách từng tài liệu ở bước xử lý phù hợp trước khi đưa từng chuỗi vào `yamldecode`.
+When receiving YAML generated by another system, verify formatting, tags, anchors, and document count. If a system outputs multi-document YAML, split each document in an appropriate preprocessing step before passing each string into `yamldecode`.
 
-## 7. So sánh JSON và YAML khi trao đổi dữ liệu
+## 7. Comparing JSON and YAML for Data Exchange
 
-| Tiêu chí | JSON | YAML |
+| Criterion | JSON | YAML |
 | --- | --- | --- |
-| Cú pháp | Chặt chẽ, dùng dấu ngoặc, dấu phẩy và dấu nháy | Linh hoạt, thường dùng thụt lề và scalar |
-| Khả năng đọc | Rõ ràng với cấu trúc nhỏ; nhiều dấu ngoặc khi lồng sâu | Dễ đọc với cấu trúc nhiều tầng |
-| Kiểu dữ liệu | String, number, boolean, null, array, object | Scalar, sequence, mapping và một số tag |
-| Comment | Không hỗ trợ comment trong chuẩn JSON | Có hỗ trợ comment |
-| Tương thích | Rất phổ biến trong API và policy | Phổ biến trong cấu hình triển khai và công cụ DevOps |
-| Hàm Terraform | `jsonencode`, `jsondecode` | `yamlencode`, `yamldecode` |
+| Syntax | Strict, uses braces, commas, and quotes | Flexible, commonly uses indentation and scalars |
+| Readability | Clear for small structures; brace-heavy when deeply nested | Easy to read for multi-level structures |
+| Data types | String, number, boolean, null, array, object | Scalar, sequence, mapping, and some tags |
+| Comments | Comments not supported in standard JSON | Comments supported |
+| Compatibility | Very common in APIs and policies | Common in deployment configs and DevOps tools |
+| Terraform functions | `jsonencode`, `jsondecode` | `yamlencode`, `yamldecode` |
 
-Chọn định dạng theo hợp đồng của hệ thống nhận dữ liệu. Nếu API yêu cầu JSON, dùng JSON dù YAML dễ đọc hơn. Nếu cloud-init hoặc công cụ triển khai yêu cầu YAML, dùng YAML. Không nên chọn định dạng chỉ theo sở thích cá nhân vì định dạng là một phần giao diện giữa Terraform và hệ thống bên ngoài.
+Choose the format according to the contract of the receiving system. If an API requires JSON, use JSON even if YAML is easier to read. If cloud-init or a deployment tool requires YAML, use YAML. Do not pick a format solely based on personal preference because the format is part of the interface between Terraform and external systems.
 
-## 8. Round-trip không bảo toàn mọi chi tiết
+## 8. Round-Trips Do Not Preserve Every Detail
 
-Một thao tác encode rồi decode thường giữ được ý nghĩa dữ liệu có thể biểu diễn ở cả hai định dạng, nhưng không bảo toàn mọi chi tiết ban đầu.
+Encoding and then decoding usually preserves data semantics representable in both formats, but does not preserve every original detail.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -267,51 +267,51 @@ locals {
 }
 ```
 
-`decoded` có cấu trúc dữ liệu tương đương với `original`, nhưng kiểu cấu trúc chi tiết có thể khác: object được decode thành object, array thành tuple; Terraform không khôi phục được ý định ban đầu là `list`, `set`, `tuple`, `map` hay `object` chỉ từ JSON.
+`decoded` has an equivalent data structure to `original`, but exact structural types may differ: decoded objects become objects, arrays become tuples; Terraform cannot recover whether the original intent was `list`, `set`, `tuple`, `map`, or `object` from JSON alone.
 
-Tương tự, `yamlencode` rồi `yamldecode` không giữ comment, cách thụt lề, cách đặt dấu nháy hoặc phong cách trình bày của tệp YAML ban đầu. Các kiểu đặc thù của YAML cũng có thể được quy về kiểu Terraform gần nhất theo tập con được hỗ trợ. Vì vậy, không dùng round-trip như một công cụ định dạng lại tệp nguồn nếu cần giữ nguyên comment hoặc cấu trúc trình bày.
+Similarly, `yamlencode` followed by `yamldecode` does not preserve comments, indentation, quoting style, or formatting of the original YAML file. YAML-specific types can also be normalized to the closest Terraform type in the supported subset. Therefore, do not use a round-trip as a formatter for source files if comments or presentation layout must be preserved.
 
-Đối với dữ liệu cần một kiểu đích cụ thể, hãy khai báo type constraint ở input variable hoặc chuyển đổi tường minh bằng các hàm phù hợp. Ví dụ, nếu giá trị decode là tuple nhưng resource hoặc module cần `list(string)`, có thể dùng `tolist(...)` sau khi bảo đảm các phần tử tương thích.
+For data requiring a specific target type, declare a type constraint on an input variable or convert explicitly with appropriate functions. For example, if a decoded value is a tuple while a resource or module requires `list(string)`, use `tolist(...)` after ensuring the elements are compatible.
 
-## 9. Kiểm tra dữ liệu trước khi sử dụng
+## 9. Validating Data Before Use
 
-Một tệp JSON/YAML hợp lệ về cú pháp vẫn có thể thiếu trường bắt buộc hoặc chứa kiểu không phù hợp với module. Cần tách hai bước: parse định dạng và kiểm tra cấu trúc/ý nghĩa dữ liệu.
+A syntactically valid JSON/YAML file can still lack required fields or contain types incompatible with the module. Separate two steps: parsing the format and validating data structure/semantics.
 
-### Kiểm tra chuỗi JSON có parse được không
+### Checking Whether a JSON String Can Be Parsed
 
-Nếu nhận JSON qua input variable, có thể dùng `can` trong validation để kiểm tra việc parse:
+When receiving JSON via an input variable, you can use `can` in validation to test parsing:
 
 ```hcl
 variable "raw_config_json" {
-  description = "Cấu hình dịch vụ ở dạng JSON"
+  description = "Service configuration in JSON format"
   type        = string
 
   validation {
     condition     = can(jsondecode(var.raw_config_json))
-    error_message = "raw_config_json phải chứa một tài liệu JSON hợp lệ."
+    error_message = "raw_config_json must contain a valid JSON document."
   }
 }
 ```
 
-Nếu yêu cầu giá trị gốc phải là JSON object, có thể kiểm tra khả năng lấy khóa ngay trong validation của biến:
+If the root value must be a JSON object, you can check whether keys can be extracted right inside variable validation:
 
 ```hcl
 variable "raw_config_json" {
-  description = "Cấu hình dịch vụ ở dạng JSON object"
+  description = "Service configuration as a JSON object"
   type        = string
 
   validation {
     condition     = can(keys(jsondecode(var.raw_config_json)))
-    error_message = "Cấu hình JSON phải có object ở cấp cao nhất."
+    error_message = "JSON configuration must have an object at the top level."
   }
 }
 ```
 
-Điều kiện này kiểm tra khả năng lấy khóa của giá trị sau khi decode, phù hợp với JSON object ở cấp cao nhất. Sau khi parse, tiếp tục kiểm tra các trường cần thiết, kiểu dữ liệu và miền giá trị.
+This condition checks whether keys can be retrieved from the decoded value, matching a top-level JSON object. After parsing, continue checking required fields, data types, and allowed ranges.
 
-### Xử lý trường tùy chọn
+### Handling Optional Fields
 
-Khi dữ liệu bên ngoài có trường tùy chọn, `try` có thể cung cấp giá trị dự phòng cho trường hợp truy cập gây lỗi:
+When external data has optional fields, `try` can supply a fallback value if access causes an error:
 
 ```hcl
 locals {
@@ -320,17 +320,17 @@ locals {
 }
 ```
 
-Trong ví dụ, nếu đường dẫn `service.replicas` không tồn tại hoặc không thể truy cập, Terraform dùng `1`. Chỉ nên dùng fallback khi giá trị mặc định đó có ý nghĩa nghiệp vụ. Với trường bắt buộc như tên tài nguyên, nên để validation báo lỗi rõ ràng thay vì âm thầm tạo giá trị thay thế.
+In this example, if `service.replicas` does not exist or cannot be accessed, Terraform uses `1`. Only use fallbacks when the default has valid business meaning. For required fields such as resource names, let validation report a clear error rather than silently supplying a substitute value.
 
-### Kiểm tra cấu hình trong console
+### Testing Configuration in the Console
 
-`terraform console` giúp thử hàm encode/decode và quan sát kiểu kết quả trong ngữ cảnh của module:
+`terraform console` helps test encode/decode functions and inspect result types within the module context:
 
 ```bash
 terraform console
 ```
 
-Một số biểu thức có thể thử:
+Some expressions to test:
 
 ```hcl
 jsondecode("{\"port\": 8080, \"enabled\": true}")
@@ -339,11 +339,11 @@ jsonencode({ name = "catalog-api", port = 8080 })
 yamlencode({ name = "catalog-api", enabled = true })
 ```
 
-Có thể dùng `type(...)` trong Terraform console để xem kiểu của kết quả decode, ví dụ `type(jsondecode("[1, 2, 3]"))`. Hàm `type` là công cụ quan sát trong console, không phải hàm để dùng trực tiếp trong biểu thức cấu hình thông thường.
+You can use `type(...)` in Terraform console to view the decoded result's type, such as `type(jsondecode("[1, 2, 3]"))`. The `type` function is a console inspection tool, not a function to call directly in ordinary configuration expressions.
 
-## 10. Đọc tệp dữ liệu và ranh giới đánh giá của Terraform
+## 10. Reading Data Files and Terraform Evaluation Boundaries
 
-Mẫu kết hợp thường gặp là:
+A common pattern is:
 
 ```hcl
 locals {
@@ -352,11 +352,11 @@ locals {
 }
 ```
 
-`path.module` giúp tham chiếu tệp tương đối với thư mục module đang chứa biểu thức. Điều này hữu ích khi module được gọi từ nhiều root module hoặc từ vị trí khác nhau trong repository.
+`path.module` helps reference files relative to the module directory containing the expression. This is useful when a module is called from multiple root modules or different locations in a repository.
 
-Các hàm `file`, `jsondecode` và `yamldecode` xử lý tệp có sẵn trong môi trường nơi Terraform đang chạy. Terraform không dùng `file()` để đọc một tệp sẽ được tạo ra bởi resource trong cùng lần `apply`, vì các hàm xử lý tệp được đánh giá trước khi các hành động resource thực thi. Nếu dữ liệu được tạo trong quá trình triển khai, hãy dùng output hoặc thuộc tính của resource/provider để truyền dữ liệu theo đồ thị phụ thuộc thay vì trông chờ `file()` đọc tệp tương lai.
+`file`, `jsondecode`, and `yamldecode` process files already present in the environment where Terraform runs. Terraform cannot use `file()` to read a file that will be created by a resource during the same `apply`, because file-reading functions are evaluated before resource actions execute. If data is generated during deployment, use resource/provider outputs or attributes to pass data along the dependency graph instead of expecting `file()` to read a future file.
 
-Đối với nội dung template, `templatefile` có thể đọc một tệp mẫu và thay thế các biến được truyền vào. Khi template cần nhúng JSON, nên dùng `jsonencode` cho giá trị có cấu trúc thay vì tự ghép dấu nháy và dấu phẩy:
+For templated content, `templatefile` can read a template file and substitute passed variables. When a template needs embedded JSON, use `jsonencode` for structured values rather than manually concatenating quotes and commas:
 
 ```hcl
 locals {
@@ -370,48 +370,48 @@ locals {
 }
 ```
 
-Trong tệp template, giá trị `settings` có thể được chèn như một chuỗi JSON đã encode. Cách làm này giúp dữ liệu chứa dấu nháy hoặc ký tự đặc biệt được escape đúng định dạng JSON.
+Inside the template file, the `settings` value can be inserted as an encoded JSON string. This ensures data containing quotes or special characters is properly JSON-escaped.
 
-## 11. Bảo mật và chất lượng dữ liệu
+## 11. Security and Data Quality
 
-Encode dữ liệu không làm dữ liệu trở nên bí mật. Nếu JSON/YAML chứa mật khẩu, token, khóa truy cập hoặc thông tin nhạy cảm, chuỗi sau encode vẫn chứa dữ liệu đó ở dạng có thể đọc được sau khi decode. State, plan, log CI và artifact triển khai cũng có thể lưu hoặc hiển thị các giá trị này.
+Encoding data does not make it secret. If JSON/YAML contains passwords, tokens, access keys, or sensitive information, the encoded string still contains that data in readable form once decoded. State, plans, CI logs, and deployment artifacts may also store or display these values.
 
-Một số nguyên tắc nên áp dụng:
+Several principles to follow:
 
-- Không commit tệp JSON/YAML có bí mật vào repository công khai.
-- Giới hạn quyền đọc tệp đầu vào, state, plan và log pipeline.
-- Lấy bí mật từ secret manager hoặc nguồn được kiểm soát; tránh hard-code vào HCL hay template.
-- Dùng `sensitive = true` cho input/output phù hợp để giảm hiển thị ngoài ý muốn, đồng thời nhớ rằng điều này không tự loại dữ liệu khỏi state.
-- Kiểm tra dữ liệu sau decode bằng type constraint và validation trước khi dùng để tạo tài nguyên.
-- Dùng `jsonencode` hoặc `yamlencode` để serialize cấu trúc thay vì nối chuỗi thủ công, giảm nguy cơ sai escape và lỗi cú pháp.
+- Do not commit JSON/YAML files containing secrets to public repositories.
+- Restrict read permissions for input files, state, plans, and pipeline logs.
+- Fetch secrets from a secret manager or controlled source; avoid hardcoding them into HCL or templates.
+- Use `sensitive = true` for appropriate inputs/outputs to reduce unintended display, while remembering this does not remove the data from state.
+- Validate decoded data using type constraints and validation before using it to create resources.
+- Use `jsonencode` or `yamlencode` to serialize structures rather than manual string concatenation, reducing escaping bugs and syntax errors.
 
-Đặc biệt, không dùng `jsondecode` hoặc `yamldecode` trên dữ liệu không đáng tin cậy rồi mặc định mọi trường đều an toàn. Parser chỉ xác nhận cấu trúc định dạng; module vẫn cần kiểm tra trường nào được phép ảnh hưởng đến resource, quyền truy cập hoặc cấu hình mạng.
+In particular, never run `jsondecode` or `yamldecode` on untrusted data and assume every field is safe. Parsers only validate format structure; the module still must validate which fields are allowed to affect resources, permissions, or network configurations.
 
-## 12. Những lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `jsondecode` báo lỗi | Chuỗi JSON sai dấu nháy, dấu phẩy, escape hoặc ngoặc | Kiểm tra chuỗi nguồn và thử trong `terraform console` |
-| `yamldecode` báo lỗi | Thụt lề sai, nhiều tài liệu, tag hoặc cấu trúc không được hỗ trợ | Kiểm tra YAML bằng parser phù hợp và bảo đảm một tài liệu |
-| Truy cập thuộc tính báo lỗi | Khóa không tồn tại hoặc tên khóa không dùng được với cú pháp dấu chấm | Dùng cú pháp `["key"]`, kiểm tra nội dung sau decode |
-| Resource nhận sai kiểu | JSON/YAML suy luận scalar thành number/bool/null thay vì string | Đặt dấu nháy cho scalar cần giữ kiểu chuỗi |
-| Mất phần tử trùng hoặc thứ tự | Dữ liệu đã được chuyển qua `set` | Dùng `list` nếu cần giữ thứ tự và phần tử trùng |
-| Tệp không được tìm thấy | Đường dẫn tương đối không đúng với module hoặc tệp chưa tồn tại | Dùng `${path.module}` và xác minh tệp đầu vào |
-| Dữ liệu bị lộ trong plan/log | Encode không che giấu nội dung nhạy cảm | Rà soát quyền truy cập và cách truyền bí mật |
+| `jsondecode` raises an error | JSON string has invalid quotes, commas, escaping, or brackets | Inspect source string and test in `terraform console` |
+| `yamldecode` raises an error | Bad indentation, multiple documents, unsupported tags, or unsupported constructs | Check YAML with a proper parser and ensure a single document |
+| Attribute access raises an error | Key does not exist or key name cannot be used with dot syntax | Use `["key"]` syntax and inspect decoded contents |
+| Resource receives wrong type | JSON/YAML inferred scalar as number/bool/null instead of string | Quote scalars that must remain strings |
+| Duplicate elements or order lost | Data was passed through a `set` | Use `list` if order and duplicates must be preserved |
+| File not found | Relative path is wrong for the module or file does not yet exist | Use `${path.module}` and verify input file |
+| Data exposed in plan/logs | Encoding does not hide sensitive content | Audit access permissions and secret delivery |
 
-## 13. Quy trình thực hành
+## 13. Practical Workflow
 
-Khi tích hợp JSON hoặc YAML vào module Terraform, có thể làm theo quy trình:
+When integrating JSON or YAML into a Terraform module, follow this workflow:
 
-1. Xác định hệ thống nhận dữ liệu yêu cầu JSON hay YAML và cấu trúc chính xác của hợp đồng.
-2. Khai báo dữ liệu bằng object, map, list hoặc các kiểu Terraform phù hợp.
-3. Dùng `jsonencode` hoặc `yamlencode` để tạo chuỗi đầu ra; tránh tự nối chuỗi có dấu nháy và dấu phẩy.
-4. Khi đọc tệp, dùng `file` kết hợp `jsondecode` hoặc `yamldecode`.
-5. Kiểm tra dữ liệu sau decode: trường bắt buộc, kiểu, giá trị cho phép và trường tùy chọn.
-6. Dùng `terraform fmt`, `terraform validate` và `terraform plan` để kiểm tra cấu hình trước khi apply.
-7. Bảo vệ tệp dữ liệu, state, plan và log nếu chúng có thể chứa thông tin nhạy cảm.
+1. Determine whether the receiving system requires JSON or YAML and the exact structure of the contract.
+2. Declare data using Terraform objects, maps, lists, or other appropriate types.
+3. Use `jsonencode` or `yamlencode` to generate output strings; avoid manually concatenating quotes and commas.
+4. When reading files, combine `file` with `jsondecode` or `yamldecode`.
+5. Validate decoded data: required fields, types, allowed values, and optional fields.
+6. Run `terraform fmt`, `terraform validate`, and `terraform plan` to check the configuration before apply.
+7. Protect data files, state, plans, and logs if they may contain sensitive information.
 
-Ví dụ, có thể kiểm tra module bằng các lệnh:
+For example, you can validate the module with:
 
 ```bash
 terraform init
@@ -420,30 +420,30 @@ terraform validate
 terraform plan
 ```
 
-Các lệnh này kiểm tra module và kế hoạch thay đổi. Chúng không thay thế việc xác minh hợp đồng JSON/YAML với hệ thống tiêu thụ dữ liệu; cần kiểm tra cấu trúc đầu ra thực tế trong môi trường phù hợp trước khi tích hợp.
+These commands verify the module and planned changes. They do not replace verifying the JSON/YAML contract against the consuming system; test the actual output structure in an appropriate environment before integrating.
 
-## 14. Những nhầm lẫn cần tránh
+## 14. Misconceptions to Avoid
 
-**“`jsonencode` tạo file JSON.”** Không đúng. Hàm trả về một chuỗi JSON; việc ghi chuỗi ra tệp cần một cơ chế khác và không diễn ra tự động.
+**“`jsonencode` creates a JSON file.”** Incorrect. The function returns a JSON string; writing that string to a file requires another mechanism and does not happen automatically.
 
-**“`jsondecode` trả về một chuỗi.”** Không đúng. Hàm phân tích JSON và trả về giá trị Terraform như string, number, bool, null, tuple hoặc object tùy dữ liệu.
+**“`jsondecode` returns a string.”** Incorrect. The function parses JSON and returns a Terraform value such as string, number, bool, null, tuple, or object depending on the data.
 
-**“JSON/YAML giữ nguyên mọi kiểu collection của Terraform.”** Không đúng. Các định dạng này không lưu đầy đủ khác biệt giữa list, tuple, set, map và object; một số kiểu sẽ được ánh xạ về array hoặc object.
+**“JSON/YAML preserves all Terraform collection types.”** Incorrect. These formats do not store the full distinction between list, tuple, set, map, and object; several types map to arrays or objects.
 
-**“`yamlencode` rồi `yamldecode` sẽ giữ comment và định dạng YAML.”** Không đúng. Các hàm chuyển đổi dữ liệu, không bảo toàn phong cách trình bày của tài liệu.
+**“`yamlencode` followed by `yamldecode` preserves YAML comments and formatting.”** Incorrect. These functions transform data; they do not preserve document presentation style.
 
-**“Dữ liệu encode đã được bảo mật.”** Không đúng. Encode chỉ thay đổi cách biểu diễn; bí mật vẫn nằm trong chuỗi và có thể xuất hiện trong state hoặc log.
+**“Encoded data is secured.”** Incorrect. Encoding only changes representation; secrets remain in the string and can appear in state or logs.
 
-**“Terraform có thể dùng `file()` để đọc tệp do resource tạo trong cùng lần apply.”** Không đúng. Hàm đọc tệp xử lý tệp đã tồn tại trong lúc Terraform đánh giá cấu hình.
+**“Terraform can use `file()` to read a file created by a resource in the same apply.”** Incorrect. File-reading functions process files already on disk when Terraform evaluates the configuration.
 
-## 15. Tự kiểm tra mức độ hiểu bài
+## 15. Self-Check Questions
 
-1. Khi nào nên dùng `jsonencode` thay vì tự ghép chuỗi JSON bằng interpolation?
-2. `jsondecode` chuyển JSON array và JSON object thành kiểu Terraform nào?
-3. Vì sao một scalar YAML cần được đặt trong dấu nháy nếu muốn giữ nó là chuỗi?
-4. `yamlencode` và `yamldecode` có bảo toàn comment, thứ tự trình bày và cách thụt lề ban đầu không?
-5. Vì sao không thể dùng `file()` để đọc một tệp chỉ được tạo bởi resource trong cùng lần `apply`?
-6. Cần kiểm tra những gì sau khi decode một tệp cấu hình do hệ thống bên ngoài cung cấp?
-7. Vì sao dữ liệu bí mật vẫn cần được bảo vệ dù đã được chuyển thành JSON hoặc YAML?
+1. When should you use `jsonencode` instead of building a JSON string via interpolation?
+2. Which Terraform types does `jsondecode` convert a JSON array and a JSON object into?
+3. Why does a YAML scalar need quotes if it must remain a string?
+4. Do `yamlencode` and `yamldecode` preserve comments, original ordering, and indentation?
+5. Why can `file()` not be used to read a file that is only created by a resource in the same `apply`?
+6. What checks should be performed after decoding a configuration file supplied by an external system?
+7. Why does secret data still need protection even after being converted to JSON or YAML?
 
-Khi trả lời được các câu hỏi này, người học có thể lựa chọn đúng định dạng trao đổi, chuyển đổi cấu trúc HCL sang JSON/YAML và ngược lại, kiểm tra dữ liệu đầu vào trước khi dùng, đồng thời tránh các lỗi thường gặp về kiểu dữ liệu, định dạng và bảo mật.
+When you can answer these questions, you can select the right exchange format, convert HCL structures to JSON/YAML and back, validate input data before use, and avoid common pitfalls with types, formatting, and security.

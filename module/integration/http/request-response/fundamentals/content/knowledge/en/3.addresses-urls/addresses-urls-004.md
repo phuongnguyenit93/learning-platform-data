@@ -1,21 +1,21 @@
-# Tên miền, địa chỉ IP và vai trò của DNS
+# Domain Names, IP Addresses, and the Role of DNS
 
-Khi một HTTP client gọi **https://api.example.com/v1/books/42**, URL chứa tên **api.example.com** chứ thường không chứa địa chỉ IP của máy chủ. Vậy client biết phải kết nối tới đâu? **DNS (Domain Name System)** thường đóng vai trò tìm thông tin địa chỉ mạng từ tên mà con người và ứng dụng sử dụng. Tuy nhiên, DNS chỉ là một phần của hành trình: client còn phải chọn cổng, thiết lập kết nối, thực hiện TLS nếu dùng HTTPS và gửi HTTP request đến đúng dịch vụ.
+When an HTTP client calls **https://api.example.com/v1/books/42**, the URL contains the name **api.example.com** rather than the server's IP address. So how does the client know where to connect? **DNS (Domain Name System)** usually finds network addressing information from names used by humans and applications. However, DNS is only one part of the journey: the client still has to choose a port, establish a connection, perform TLS if using HTTPS, and send the HTTP request to the right service.
 
-Bài học thuộc chương **Địa chỉ và URL** trong module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, tập trung vào cách tên miền, IP và DNS phối hợp để tạo nên hành trình HTTP request-response. Hiểu các lớp này giúp phân biệt lỗi phân giải tên với lỗi kết nối, TLS, định tuyến HTTP, cache, redirect và content negotiation.
+This lesson belongs to the **Addresses and URLs** chapter in the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, focusing on how domain names, IPs, and DNS work together to make the HTTP request-response journey happen. Understanding these layers helps distinguish name-resolution errors from connection, TLS, HTTP routing, caching, redirect, and content negotiation errors.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **domain name**, **hostname**, **địa chỉ IPv4/IPv6**, **port** và **URL**.
-- Giải thích vai trò của các bản ghi DNS thường gặp như **A**, **AAAA**, **CNAME**, **NS** và **TXT**.
-- Mô tả quy trình phân giải DNS, caching và ý nghĩa của **TTL**.
-- Phân tích chính xác DNS liên quan gì đến **HTTP Host**, **HTTPS/TLS**, origin và virtual hosting.
-- Nhận biết trường hợp lỗi DNS, lỗi kết nối và lỗi HTTP response.
-- Dùng các lệnh tra cứu và Java để kiểm chứng giả thuyết khi debug API.
+- Distinguish **domain name**, **hostname**, **IPv4/IPv6 address**, **port**, and **URL**.
+- Explain the roles of common DNS records such as **A**, **AAAA**, **CNAME**, **NS**, and **TXT**.
+- Describe the DNS resolution process, caching, and the meaning of **TTL**.
+- Accurately analyze how DNS relates to **HTTP Host**, **HTTPS/TLS**, origin, and virtual hosting.
+- Recognize DNS errors, connection errors, and HTTP response errors.
+- Use lookup commands and Java to verify hypotheses when debugging APIs.
 
-## 1. Bắt đầu từ một URL: tên miền, IP và cổng là ba khái niệm khác nhau
+## 1. Starting from a URL: domain name, IP, and port are three different concepts
 
-Xét URL:
+Consider the URL:
 
 ~~~text
 https://api.example.com:8443/v1/books/42?lang=vi#overview
@@ -23,33 +23,33 @@ https://api.example.com:8443/v1/books/42?lang=vi#overview
 scheme      host         port     path          query   fragment
 ~~~
 
-Trong URL này:
+In this URL:
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 |---|---|---|
-| Scheme | **https** | Chọn cơ chế HTTP qua kết nối bảo mật |
-| Host | **api.example.com** | Định danh máy chủ/dịch vụ cần liên hệ |
-| Port | **8443** | Chỉ định cổng truy cập |
-| Path | **/v1/books/42** | Mục tiêu yêu cầu ở không gian địa chỉ của server |
-| Query | **lang=vi** | Thông tin bổ sung cho mục tiêu HTTP |
-| Fragment | **overview** | Được client xử lý; không gửi trong HTTP request target |
+| Scheme | **https** | Selects HTTP mechanism over a secure connection |
+| Host | **api.example.com** | Identifies the server/service to contact |
+| Port | **8443** | Specifies the access port |
+| Path | **/v1/books/42** | Request target in the server's address space |
+| Query | **lang=vi** | Additional information for the HTTP target |
+| Fragment | **overview** | Handled by the client; not sent in HTTP request target |
 
-**Host trong URL không đồng nghĩa với IP.** Host có thể là tên miền cần được phân giải thành IP, hoặc là địa chỉ IP được ghi trực tiếp. **Port không phải một phần của tên miền**: **api.example.com:8443** là authority gồm host và port, không phải một tên DNS duy nhất.
+**Host in a URL is not synonymous with IP.** A host can be a domain name needing resolution to an IP, or an IP address written directly. **Port is not part of the domain name**: **api.example.com:8443** is an authority consisting of host and port, not a single DNS name.
 
-Ví dụ khi URL sử dụng địa chỉ IP trực tiếp:
+Examples where the URL uses an IP address directly:
 
 ~~~text
 http://192.0.2.20:8080/health
 https://[2001:db8::20]:8443/health
 ~~~
 
-Đây là các địa chỉ dành cho minh họa, không phải endpoint thực tế. Địa chỉ IPv6 trong URL phải đặt trong dấu **[ ]** để phân biệt dấu hai chấm bên trong IPv6 với dấu hai chấm phân cách port.
+These are addresses reserved for documentation, not real endpoints. An IPv6 address in a URL must be enclosed in **[ ]** to distinguish colons inside IPv6 from the colon separating the port.
 
-**Ghi nhớ:** DNS có thể giúp tìm IP của host dạng tên, nhưng DNS không tự quyết định URL có dùng HTTP hay HTTPS, method là GET hay POST, hay HTTP response có status code nào.
+**Key takeaway:** DNS can help find IPs for a named host, yet DNS does not decide whether the URL uses HTTP or HTTPS, whether the method is GET or POST, or what status code the HTTP response has.
 
-## 2. Tên miền (domain name) và hostname
+## 2. Domain name and hostname
 
-Tên miền là tên trong không gian phân cấp do DNS quản lý. Một tên điển hình:
+A domain name is a name in the hierarchical namespace managed by DNS. A typical name:
 
 ~~~text
 api.example.com
@@ -57,61 +57,61 @@ api.example.com
 api example com
 ~~~
 
-Các thành phần phân cấp ngăn nhau bằng dấu chấm:
+Hierarchical labels are separated by dots:
 
-- **com** là top-level domain (TLD) trong ví dụ.
-- **example.com** là tên miền thuộc nhánh **com**; **example.com** được dành cho tài liệu minh họa.
-- **api.example.com** là một tên bên dưới **example.com**, thường được gọi là subdomain.
+- **com** is the top-level domain (TLD) in the example.
+- **example.com** is a domain under the **com** branch; **example.com** is reserved for illustrative documentation.
+- **api.example.com** is a name beneath **example.com**, commonly called a subdomain.
 
-Độ sâu có thể lớn hơn, ví dụ **internal.api.example.com**. Các nhãn tên miền được phân tách bởi dấu chấm, còn chức năng thực tế của từng tên do quản trị DNS và hệ thống triển khai quyết định.
+Depth can be greater, such as **internal.api.example.com**. Domain labels are separated by dots, while the actual role of each name is determined by DNS administration and deployment systems.
 
-### Domain name và hostname có hoàn toàn giống nhau không?
+### Are domain name and hostname completely identical?
 
-Trong trao đổi về HTTP, **hostname** thường là tên mà client sử dụng để liên hệ endpoint, chẳng hạn **api.example.com**. **Domain name** là khái niệm DNS rộng hơn; không phải mọi tên DNS đều trực tiếp đại diện cho một host chạy HTTP. Một tên có thể chỉ được dùng để phân quyền DNS, lưu TXT record hoặc cung cấp thông tin dịch vụ.
+In HTTP discussions, **hostname** is usually the name a client uses to contact an endpoint, such as **api.example.com**. **Domain name** is a broader DNS concept; not every DNS name directly represents a host running HTTP. A name might only be used for DNS delegation, storing a TXT record, or providing service metadata.
 
-Trong thực tế:
+In practice:
 
 ~~~text
-www.example.com       -> có thể là hostname cho website
-api.example.com       -> có thể là hostname cho API
-example.com           -> cũng có thể dùng trực tiếp làm host của URL
-_acme-challenge...    -> có thể là tên phục vụ TXT record
+www.example.com       -> may be a hostname for a website
+api.example.com       -> may be a hostname for an API
+example.com           -> may also be used directly as a URL's host
+_acme-challenge...    -> may be a name serving a TXT record
 ~~~
 
-Tên DNS về cơ bản không phân biệt chữ hoa/chữ thường khi so khớp tên. Ví dụ **API.EXAMPLE.COM** và **api.example.com** được phân giải như cùng tên DNS, dù ứng dụng thường chuẩn hóa chữ thường cho dễ quản lý.
+DNS names are fundamentally case-insensitive when matching names. For example, **API.EXAMPLE.COM** and **api.example.com** resolve as the same DNS name, though applications typically normalize to lowercase for manageability.
 
-### FQDN và dấu chấm cuối
+### FQDN and the trailing dot
 
-**Fully Qualified Domain Name (FQDN)** là tên miền được xác định đầy đủ tới gốc không gian DNS. Trong biểu diễn DNS, có thể viết:
+A **Fully Qualified Domain Name (FQDN)** is a domain name fully specified all the way to the root of the DNS space. In DNS notation, it can be written:
 
 ~~~text
 api.example.com.
 ~~~
 
-Dấu chấm cuối biểu thị root của không gian tên DNS. Khi nhập URL trên trình duyệt, người dùng thường viết **api.example.com** không có dấu chấm cuối. Không nên tự thêm hoặc bỏ dấu chấm trong URL lúc kiểm tra cookie, chứng chỉ hay chính sách bảo mật nếu chưa hiểu cách phần mềm xử lý.
+The trailing dot denotes the root of the DNS namespace. When typing a URL in a browser, users normally write **api.example.com** without a trailing dot. Do not arbitrarily add or strip a trailing dot in URLs when checking cookies, certificates, or security policies without understanding how the software handles it.
 
-### Tên miền quốc tế hóa
+### Internationalized domain names
 
-Tên hiển thị cho người dùng có thể chứa ký tự Unicode. Khi xử lý tên miền quốc tế hóa (IDN), các ứng dụng và hệ thống DNS dùng các quy tắc như **IDNA** để tạo dạng ASCII thích hợp. Việc này khác với percent-encoding dữ liệu trong path hoặc query. Cắt chuỗi URL tùy ý để suy ra host rất dễ sai ở tên Unicode, địa chỉ IPv6 hoặc URL có userinfo.
+Display names shown to users can contain Unicode characters. When handling internationalized domain names (IDNs), applications and DNS systems apply rules such as **IDNA** to produce a suitable ASCII form. This differs from percent-encoding data in path or query. Slicing URL strings ad-hoc to extract a host fails easily on Unicode names, IPv6 addresses, or URLs with userinfo.
 
-## 3. Địa chỉ IP: nơi dữ liệu được chuyển đến trên mạng
+## 3. IP address: where data is delivered on the network
 
-**IP (Internet Protocol)** định nghĩa cách đánh địa chỉ và vận chuyển gói tin qua mạng. DNS thường trả các địa chỉ IP mà client có thể dùng để bắt đầu giao tiếp với endpoint.
+**IP (Internet Protocol)** defines how packets are addressed and routed across a network. DNS usually returns IP addresses that a client can use to initiate communication with an endpoint.
 
-Hai họ địa chỉ phổ biến:
+Two common address families:
 
-| Họ IP | Định dạng | Ví dụ dành cho tài liệu | Bản ghi DNS ánh xạ đến IP |
+| IP family | Format | Documentation example | DNS record mapping to IP |
 |---|---|---|---|
-| **IPv4** | 32 bit; thường hiển thị bốn số thập phân | **192.0.2.20** | **A** |
-| **IPv6** | 128 bit; thường viết các nhóm số hexadecimal | **2001:db8::20** | **AAAA** |
+| **IPv4** | 32-bit; typically displayed as four decimal numbers | **192.0.2.20** | **A** |
+| **IPv6** | 128-bit; typically written in hexadecimal groups | **2001:db8::20** | **AAAA** |
 
-Dải **192.0.2.0/24** và **2001:db8::/32** được dành cho tài liệu, không dùng để chỉ một dịch vụ công khai có thật.
+The ranges **192.0.2.0/24** and **2001:db8::/32** are reserved for documentation and are not used to refer to any real public service.
 
-Địa chỉ IP trả lời “có thể gửi gói tin đến địa chỉ mạng nào?”, còn **port** trả lời “sử dụng điểm dịch vụ nào trên host đó?”. Kết nối TCP thường được phân biệt theo bộ thông tin gồm địa chỉ nguồn/đích và cổng nguồn/đích; HTTP/3 sử dụng QUIC trên UDP, có cơ chế kết nối riêng.
+An IP address answers “which network address can packets be sent to?”, while **port** answers “which service endpoint on that host should be used?”. TCP connections are typically distinguished by source/destination addresses and source/destination ports; HTTP/3 uses QUIC over UDP with its own connection mechanism.
 
-### Một tên không bắt buộc chỉ có một IP
+### One name does not have to have only one IP
 
-Ví dụ DNS hoàn toàn có thể cung cấp:
+For example, DNS can easily provide:
 
 ~~~text
 api.example.com.    A       192.0.2.20
@@ -119,38 +119,38 @@ api.example.com.    A       192.0.2.21
 api.example.com.    AAAA    2001:db8::20
 ~~~
 
-Từ một tên, client có thể nhận nhiều địa chỉ khả dụng và chọn địa chỉ để thử kết nối theo chính sách của resolver, thư viện mạng và hệ điều hành. **Không có quy tắc rằng bản ghi A đầu tiên luôn là server mà mọi client sẽ dùng**. Một số client có thể thử IPv6 và IPv4 theo chiến lược giảm độ trễ kết nối, chẳng hạn các biến thể của Happy Eyeballs.
+From a single name, a client may receive multiple usable addresses and choose which to try connecting to based on resolver, network library, and OS policies. **There is no rule that the first A record is always the server every client will use**. Some clients try IPv6 and IPv4 using strategies to reduce connection latency, such as variants of Happy Eyeballs.
 
-### Nhiều tên cũng có thể cùng trỏ đến một IP
+### Multiple names can also point to the same IP
 
 ~~~text
 api.example.com.      A    192.0.2.20
 docs.example.com.     A    192.0.2.20
 ~~~
 
-Hai hostname có thể cùng dùng một IP nhưng vẫn là hai dịch vụ hoặc hai **origin** khác nhau. Reverse proxy hoặc web server có thể dựa trên **Host** (HTTP/1.1) hay **:authority** (HTTP/2/3) để chọn ứng dụng phù hợp. Với HTTPS, tên host cũng có thể được dùng trong TLS SNI và khi kiểm tra chứng chỉ.
+Two hostnames can share an IP and still be two distinct services or two distinct **origins**. A reverse proxy or web server can rely on **Host** (HTTP/1.1) or **:authority** (HTTP/2/3) to select the right application. With HTTPS, the hostname can also be used in TLS SNI and during certificate verification.
 
-**Hệ quả:** Biết IP thôi chưa chắc đủ để gửi HTTP request tới đúng website hoặc xác minh đúng danh tính TLS.
+**Consequence:** Knowing the IP alone may not be enough to send an HTTP request to the right website or verify the right TLS identity.
 
-## 4. DNS thực sự làm gì?
+## 4. What does DNS actually do?
 
-**DNS (Domain Name System)** là hệ thống cơ sở dữ liệu phân tán, phân cấp, cho phép truy vấn các **bản ghi tài nguyên (resource records)** gắn với tên DNS.
+**DNS (Domain Name System)** is a distributed, hierarchical database system allowing queries for **resource records** attached to DNS names.
 
-Nói “DNS đổi tên miền thành IP” là cách nhớ hữu ích, nhưng chưa đầy đủ: DNS còn có thể trả thông tin về máy chủ email, alias, quyền quản lý zone, tham số kết nối dịch vụ và nhiều loại bản ghi khác.
+Saying “DNS turns domain names into IPs” is a helpful memory aid, yet incomplete: DNS can also return information about mail servers, aliases, zone delegation, service connection parameters, and many other record types.
 
-### Các loại bản ghi phổ biến
+### Common record types
 
-| Bản ghi | Chức năng chính | Liên hệ với HTTP |
+| Record | Primary function | Relation to HTTP |
 |---|---|---|
-| **A** | Tên DNS → địa chỉ IPv4 | Client có thể tìm IPv4 để kết nối |
-| **AAAA** | Tên DNS → địa chỉ IPv6 | Client có thể tìm IPv6 để kết nối |
-| **CNAME** | Một tên là alias của tên DNS khác | Resolver có thể phải tiếp tục tìm địa chỉ của tên đích |
-| **NS** | Chỉ ra nameserver có thẩm quyền với một zone hoặc nhánh được ủy quyền | Hỗ trợ quá trình tìm nguồn trả lời có thẩm quyền |
-| **SOA** | Thông tin quản lý và tham số của zone | Liên quan vận hành DNS và một số cơ chế negative caching |
-| **TXT** | Lưu thông tin văn bản theo quy ước ứng dụng | Thường dùng xác thực tên miền, chính sách và metadata |
-| **MX** | Xác định máy chủ tiếp nhận thư của domain | Phục vụ email, không dùng thay A/AAAA cho HTTP |
+| **A** | DNS name → IPv4 address | Client can find IPv4 to connect |
+| **AAAA** | DNS name → IPv6 address | Client can find IPv6 to connect |
+| **CNAME** | One name is an alias of another DNS name | Resolver may have to continue resolving the target name's address |
+| **NS** | Points to authoritative nameservers for a zone or delegated branch | Supports finding the authoritative source of answers |
+| **SOA** | Administrative info and parameters of a zone | Relates to DNS operations and some negative caching mechanisms |
+| **TXT** | Stores text information per application conventions | Often used for domain verification, policies, and metadata |
+| **MX** | Identifies mail servers for a domain | Serves email; not used in place of A/AAAA for HTTP |
 
-Ví dụ cấu hình giả lập:
+Simulated configuration example:
 
 ~~~dns
 api.example.com.          300 IN A     192.0.2.20
@@ -158,128 +158,128 @@ api.example.com.          300 IN AAAA  2001:db8::20
 www.example.com.          600 IN CNAME edge.example.net.
 ~~~
 
-Các con số **300** và **600** minh họa TTL tính bằng giây trong dữ liệu DNS. **IN** là lớp bản ghi Internet. Ví dụ chỉ minh họa cú pháp; không khẳng định các bản ghi trên tồn tại thật.
+The numbers **300** and **600** illustrate TTL in seconds in DNS data. **IN** is the Internet record class. The example illustrates syntax only; it does not assert these records exist in reality.
 
-**CNAME không phải địa chỉ IP.** Nếu **www.example.com** trỏ CNAME tới **edge.example.net**, resolver phải xác định địa chỉ phù hợp của tên đích để kết nối (có thể qua kết quả trong cache hoặc tra cứu tiếp). CNAME cũng không có nghĩa trình duyệt sẽ đổi URL trên thanh địa chỉ thành tên đích; DNS alias không phải HTTP redirect.
+**CNAME is not an IP address.** If **www.example.com** points via CNAME to **edge.example.net**, the resolver must determine the appropriate address of the target name to connect (via cached results or further lookups). CNAME also does not mean the browser will change the URL in the address bar to the target name; a DNS alias is not an HTTP redirect.
 
-Một số triển khai hiện đại dùng bản ghi **HTTPS/SVCB** để mô tả thêm các tham số dịch vụ như điểm kết nối thay thế hoặc khả năng hỗ trợ giao thức. Đây là cơ chế DNS bổ sung, không thay thế mọi quy tắc URL, TLS hay HTTP redirect.
+Some modern deployments use **HTTPS/SVCB** records to describe additional service parameters such as alternative endpoints or protocol support. This is a supplementary DNS mechanism and does not replace URL, TLS, or HTTP redirect rules.
 
-## 5. Từ hostname đến IP: quá trình phân giải DNS
+## 5. From hostname to IP: the DNS resolution process
 
-Giả sử client cần truy cập:
+Suppose a client needs to access:
 
 ~~~text
 https://api.example.com/v1/books
 ~~~
 
-Luồng khái quát:
+Conceptual flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Ứng dụng HTTP
-    participant R as Resolver cục bộ
-    participant D as Recursive DNS resolver
-    participant N as Hệ thống DNS có thẩm quyền
-    A->>R: Cần địa chỉ cho api.example.com
-    R->>D: Hỏi A/AAAA nếu chưa có kết quả phù hợp
-    D->>N: Truy vấn theo hệ phân cấp khi cần
-    N-->>D: Bản ghi DNS hoặc chỉ dẫn phù hợp
-    D-->>R: Kết quả và TTL
-    R-->>A: Các địa chỉ IP khả dụng
-    A->>A: Chọn địa chỉ và kết nối đến cổng của URL
+    participant A as HTTP Application
+    participant R as Local Resolver
+    participant D as Recursive DNS Resolver
+    participant N as Authoritative DNS System
+    A->>R: Need address for api.example.com
+    R->>D: Query A/AAAA if no suitable cached result
+    D->>N: Query through hierarchy as needed
+    N-->>D: DNS records or appropriate referrals
+    D-->>R: Result and TTL
+    R-->>A: Usable IP addresses
+    A->>A: Pick address and connect to URL port
 ~~~
 
-Đây là sơ đồ khái niệm. Trong thực tế, trình duyệt, hệ điều hành, ứng dụng, DNS resolver, proxy hoặc mạng có thể có cache và cơ chế tra cứu khác nhau; không phải lần truy cập nào cũng phải liên hệ toàn bộ hệ thống DNS.
+This is a conceptual diagram. In practice, browsers, operating systems, applications, DNS resolvers, proxies, or networks may have different caches and lookup mechanisms; not every access contacts the entire DNS hierarchy.
 
-### Bước 1 — Ứng dụng biết hostname cần phân giải
+### Step 1 — Application identifies the hostname to resolve
 
-HTTP client tách **api.example.com** từ URL. Client cần địa chỉ mạng để kết nối, trừ khi đã có kết nối tái sử dụng, đang dùng proxy xử lý phân giải thay, hoặc có cơ chế định tuyến thích hợp khác.
+The HTTP client extracts **api.example.com** from the URL. The client needs a network address to connect, unless it already has a reusable connection, is using a proxy that handles resolution instead, or has another appropriate routing mechanism.
 
-### Bước 2 — Bộ phân giải cục bộ kiểm tra thông tin có sẵn
+### Step 2 — Local resolver checks available information
 
-Hệ điều hành hoặc runtime có thể dùng cache, cấu hình resolver, hoặc ánh xạ tĩnh như file **hosts**. Ví dụ một môi trường phát triển có thể cấu hình một tên nội bộ trỏ đến **127.0.0.1** mà không cần gửi truy vấn Internet.
+The operating system or runtime may consult caches, resolver settings, or static mappings like the **hosts** file. For example, a development environment might map an internal name to **127.0.0.1** without sending Internet queries.
 
-Vì thế, câu “DNS public trả IP X” không đảm bảo máy người dùng nhất định sẽ dùng IP X nếu máy có hosts override, cache hoặc resolver riêng.
+Therefore, “public DNS returns IP X” does not guarantee a user's machine will definitely use IP X if that machine has a hosts override, cache, or custom resolver.
 
-### Bước 3 — Resolver đệ quy tìm câu trả lời
+### Step 3 — Recursive resolver finds the answer
 
-Khi chưa có kết quả phù hợp trong cache, recursive resolver có thể hỏi theo chuỗi phân cấp: root nameservers, nameservers của TLD (như **com**), và authoritative nameservers của zone quản lý tên đích.
+When no suitable cached result exists, the recursive resolver can query down the hierarchy: root nameservers, TLD nameservers (like **com**), and authoritative nameservers for the zone managing the target name.
 
-Một cách hình dung:
+One way to visualize it:
 
 ~~~text
-Resolver -> root DNS -> DNS của .com -> authoritative DNS cho example.com
-                                              |
-                                              +-> Trả A/AAAA/CNAME...
+Resolver -> root DNS -> .com DNS -> authoritative DNS for example.com
+                                          |
+                                          +-> Returns A/AAAA/CNAME...
 ~~~
 
-Root nameserver không chứa sẵn danh sách mọi IP của mọi website; hệ thống hoạt động theo cơ chế **ủy quyền và phân cấp**. Resolver có thể bỏ qua một hoặc nhiều bước nếu đã có dữ liệu trong cache.
+Root nameservers do not store a prebuilt list of every IP for every website; the system works via **delegation and hierarchy**. A resolver can skip one or more steps if it already has data cached.
 
-### Bước 4 — Ứng dụng nhận kết quả và chọn kết nối
+### Step 4 — Application receives the result and chooses a connection
 
-Sau khi có các địa chỉ IP khả dụng, client có thể thử kết nối đến **IP + effective port**. Với URL **https://api.example.com** không chỉ rõ port, effective port thường là **443**. Nếu URL ghi **:8443**, client dùng cổng 8443 thay vì 443.
+Once usable IP addresses are obtained, the client can attempt connecting to **IP + effective port**. For **https://api.example.com** with no explicit port, the effective port is normally **443**. If the URL specifies **:8443**, the client uses port 8443 instead of 443.
 
-**DNS thường không biết và không cần biết path /v1/books**, query, fragment hoặc HTTP method của ứng dụng. Các chi tiết đó thuộc URL/request và được xử lý trong các lớp khác.
+**DNS normally does not know and does not need to know the path /v1/books**, query, fragment, or HTTP method of the application. Those details belong to the URL/request and are processed at other layers.
 
-## 6. TTL, cache và vì sao đổi DNS không có hiệu lực đồng thời
+## 6. TTL, caching, and why DNS changes do not take effect simultaneously
 
-Mỗi bản ghi DNS có thể mang **TTL (Time To Live)**, thể hiện thời gian mà câu trả lời có thể được giữ trong cache theo quy tắc DNS.
+Each DNS record can carry a **TTL (Time To Live)** indicating how long an answer may be retained in cache per DNS rules.
 
-Ví dụ:
+Example:
 
 ~~~dns
 api.example.com.  300 IN A 192.0.2.20
 ~~~
 
-TTL **300 giây** nghĩa là cache tuân thủ TTL có thể giữ bản ghi trong tối đa khoảng năm phút kể từ khi nhận kết quả với TTL tương ứng. Không có nghĩa mọi client đồng loạt cập nhật sau đúng năm phút:
+A **300-second** TTL means a TTL-compliant cache may keep the record for up to roughly five minutes from when it received the result with that TTL. It does not mean all clients update in unison after exactly five minutes:
 
-- Các cache nhận bản ghi ở **những thời điểm khác nhau**.
-- Ứng dụng hoặc runtime có thể có **chính sách cache riêng**, có khi khác TTL của bản ghi.
-- Kết nối HTTP đã được thiết lập có thể tiếp tục được **tái sử dụng** mà không cần phân giải lại tên.
-- Một resolver có thể trả kết quả khác do vị trí địa lý, chính sách vận hành hoặc phân phối tải.
-- Câu trả lời **không tồn tại** cũng có thể được cache theo cơ chế **negative caching**.
+- Caches receive records at **different times**.
+- Applications or runtimes may maintain **their own cache policies**, sometimes differing from the record's TTL.
+- Already-established HTTP connections can continue to be **reused** without re-resolving the name.
+- Different resolvers may return different answers due to geography, operational policy, or load distribution.
+- **Non-existence** answers can also be cached via **negative caching**.
 
-Ví dụ cập nhật:
+Update example:
 
 ~~~text
-Trước: api.example.com -> 192.0.2.20
-Sau:   api.example.com -> 192.0.2.21
+Before: api.example.com -> 192.0.2.20
+After:  api.example.com -> 192.0.2.21
 ~~~
 
-Trong khoảng chuyển đổi, một số client có thể gọi IP cũ trong khi client khác đã gọi IP mới. Vì vậy, khi thay đổi hạ tầng, nên xây dựng phương án **chuyển tiếp dịch vụ và duy trì tương thích** trong giai đoạn cập nhật, thay vì giả định mọi request ngay lập tức tới địa chỉ mới.
+During the transition window, some clients may call the old IP while others already call the new IP. Hence, during infrastructure changes, plan for **service transition and parallel compatibility** during the update window rather than assuming every request hits the new address immediately.
 
-### DNS cache không phải HTTP cache
+### DNS cache is not HTTP cache
 
-| Tiêu chí | DNS cache | HTTP cache |
+| Criterion | DNS cache | HTTP cache |
 |---|---|---|
-| Cache cái gì? | Kết quả phân giải tên và thông tin DNS | HTTP response hoặc representation theo chính sách cache |
-| Đơn vị quan trọng | Tên DNS, loại bản ghi, TTL, resolver | Method, target URI, headers liên quan, cache directives |
-| Tác động | Chọn địa chỉ để kết nối | Có cần gửi request mới hoặc dùng lại response không |
-| Cơ chế thường thấy | DNS TTL, negative caching | Cache-Control, Expires, ETag, Last-Modified, Vary |
+| What is cached? | Name resolution results and DNS info | HTTP responses or representations per cache policy |
+| Key dimensions | DNS name, record type, TTL, resolver | Method, target URI, relevant headers, cache directives |
+| Effect | Selects address to connect to | Whether to send a new request or reuse a response |
+| Common mechanisms | DNS TTL, negative caching | Cache-Control, Expires, ETag, Last-Modified, Vary |
 
-Một HTTP response được cache hợp lệ có thể được sử dụng mà không cần kết nối mới; khi đó DNS lookup cũng có thể không diễn ra. Ngược lại, có DNS cache hợp lệ không đồng nghĩa response HTTP được cache.
+A valid cached HTTP response can be served without a new connection; in that case, a DNS lookup might not occur either. Conversely, having a valid DNS cache does not mean the HTTP response is cached.
 
-## 7. DNS, TLS và HTTP Host làm việc cùng nhau thế nào?
+## 7. How do DNS, TLS, and HTTP Host work together?
 
-Đây là điểm dễ nhầm nhất khi học hành trình request-response: **IP dùng cho kết nối** không thay thế **hostname dùng để xác thực và định tuyến ứng dụng**.
+This is one of the easiest points to confuse when learning the request-response journey: **the IP used to connect** does not replace the **hostname used for authentication and application routing**.
 
-Giả sử:
+Suppose:
 
 ~~~text
 URL:      https://api.example.com/v1/books
 DNS:      api.example.com -> 192.0.2.20
-Port:     443 (mặc định HTTPS)
+Port:     443 (HTTPS default)
 ~~~
 
-Client có thể thực hiện:
+The client may perform:
 
-1. Phân giải **api.example.com** lấy địa chỉ **192.0.2.20**.
-2. Tạo kết nối tới **192.0.2.20:443** (đối với HTTP/1.1/2 thường là TCP; HTTP/3 dùng QUIC/UDP).
-3. Với HTTPS, thực hiện bảo mật TLS; thông thường client dùng tên **api.example.com** để xác minh danh tính server theo chứng chỉ, và có thể truyền tên này qua **SNI**.
-4. Gửi HTTP request với authority phù hợp là **api.example.com**.
-5. Server hoặc reverse proxy chọn virtual host/route và trả HTTP response.
+1. Resolve **api.example.com** to obtain address **192.0.2.20**.
+2. Open a connection to **192.0.2.20:443** (for HTTP/1.1/2 usually TCP; HTTP/3 uses QUIC/UDP).
+3. For HTTPS, establish TLS security; typically the client uses **api.example.com** to verify server identity against the certificate, and may send this name via **SNI**.
+4. Send the HTTP request with the matching authority **api.example.com**.
+5. The server or reverse proxy selects the virtual host/route and returns the HTTP response.
 
-Ví dụ HTTP/1.1:
+HTTP/1.1 example:
 
 ~~~http
 GET /v1/books HTTP/1.1
@@ -287,7 +287,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Với HTTP/2, các pseudo-header tương ứng có thể là:
+With HTTP/2, the corresponding pseudo-headers may be:
 
 ~~~http
 :method: GET
@@ -297,40 +297,40 @@ Với HTTP/2, các pseudo-header tương ứng có thể là:
 accept: application/json
 ~~~
 
-**DNS lookup không gửi HTTP method, path hay header Host đến DNS server**. Host/authority được sử dụng trong trao đổi HTTP, còn DNS chỉ là một nguồn thông tin để thiết lập điểm kết nối mạng.
+**DNS lookup does not send HTTP method, path, or Host header to the DNS server**. Host/authority is used within the HTTP exchange, while DNS is solely an information source to establish the network connection endpoint.
 
-### SNI và Host có cùng vai trò không?
+### Do SNI and Host serve the same role?
 
-Không. Trong mô hình HTTPS thông thường:
+No. In a typical HTTPS model:
 
-- **SNI (Server Name Indication)** giúp server biết tên host mong muốn trong quá trình **TLS handshake**, để chọn cấu hình và chứng chỉ thích hợp.
-- **Host** (HTTP/1.1) hoặc **:authority** (HTTP/2/3) xác định authority của **HTTP request target**, giúp định tuyến đến ứng dụng/tài nguyên phù hợp.
-- **Xác minh chứng chỉ** là việc client kiểm tra server có đáng tin và chứng chỉ khớp với tên endpoint hay không. SNI không tự chứng minh danh tính.
+- **SNI (Server Name Indication)** informs the server of the desired hostname during the **TLS handshake** so it can select the right configuration and certificate.
+- **Host** (HTTP/1.1) or **:authority** (HTTP/2/3) specifies the authority of the **HTTP request target**, helping route to the right application/resource.
+- **Certificate verification** is the client checking whether the server is trusted and whether the certificate matches the target endpoint name. SNI does not prove identity by itself.
 
-Các lớp này phối hợp nhưng không đồng nhất. Chỉ thay header **Host** không làm client tự đổi địa chỉ TCP đích hoặc chứng chỉ TLS đã được thỏa thuận. Với HTTP/2 hoặc HTTP/3, còn có các cơ chế tái sử dụng kết nối cho nhiều origin trong điều kiện phù hợp; không thể suy rằng cứ mỗi request tới một hostname là chắc chắn một kết nối mạng mới.
+These layers cooperate without being identical. Changing only the **Host** header does not automatically switch the destination TCP address or the already-negotiated TLS certificate. With HTTP/2 or HTTP/3, there are also mechanisms to coalesce connections across multiple origins under qualifying conditions; you cannot assume every request to a hostname always opens a brand-new network connection.
 
-### Truy cập bằng IP trực tiếp có luôn tương đương tên miền?
+### Is accessing directly by IP always equivalent to using the domain name?
 
-Không nhất thiết:
+Not necessarily:
 
 ~~~text
 https://api.example.com/v1/books
 https://192.0.2.20/v1/books
 ~~~
 
-Ngay cả khi hostname đang phân giải ra **192.0.2.20**, hai URL có host khác nhau. Server có thể định tuyến khác; chứng chỉ có thể hợp lệ với **api.example.com** nhưng không chứa IP đó trong subject alternative name; origin cũng khác.
+Even when the hostname currently resolves to **192.0.2.20**, the two URLs have different hosts. The server may route differently; the certificate may be valid for **api.example.com** without listing that IP in its subject alternative name; and their origins differ.
 
-Khi kiểm thử kết nối qua IP, cần giữ đúng hostname trong bối cảnh SNI, chứng chỉ và Host nếu muốn đo hành vi của virtual host. Các công cụ HTTP có khả năng hỗ trợ việc này; không nên kết luận hostname “bị lỗi” chỉ vì gọi thẳng IP cho kết quả khác.
+When testing connectivity through an IP, preserve the proper hostname context for Host, SNI, and certificate verification if you want to measure virtual host behavior. HTTP tools support doing this; do not conclude a hostname is “broken” simply because calling the IP directly yields a different result.
 
-## 8. DNS không định nghĩa origin và cũng không phải redirect
+## 8. DNS does not define origin and is not a redirect
 
-Trong mô hình bảo mật web, **origin** được xác định bởi:
+In the web security model, **origin** is defined by:
 
 ~~~text
 (scheme, hostname, effective port)
 ~~~
 
-Ví dụ:
+Examples:
 
 | URL | Origin |
 |---|---|
@@ -340,28 +340,28 @@ Ví dụ:
 | https://api.example.com:8443/books | (https, api.example.com, 8443) |
 | https://docs.example.com/books | (https, docs.example.com, 443) |
 
-Hai hostname khác nhau vẫn khác origin nếu cùng trỏ đến một IP. Một hostname chuyển sang IP mới cũng không tự làm URL đổi origin, vì bộ ba scheme/host/effective port vẫn giữ nguyên.
+Two different hostnames still have different origins even if they resolve to the same IP. A hostname switching to a new IP does not change the URL's origin either, because the scheme/host/effective port tuple remains unchanged.
 
-**DNS CNAME không phải HTTP 301/302/307/308 redirect.** CNAME chỉ cung cấp ánh xạ tên DNS theo quy tắc DNS; HTTP redirect là response có status 3xx và thường dùng header **Location** chỉ URI reference mới.
+**A DNS CNAME is not an HTTP 301/302/307/308 redirect.** CNAME merely provides a DNS name mapping per DNS rules; an HTTP redirect is a 3xx response usually carrying a **Location** header pointing to a new URI reference.
 
-Ví dụ:
+Example:
 
 ~~~text
 DNS CNAME:
 www.example.com -> edge.example.net
-Người dùng vẫn yêu cầu URL https://www.example.com/home
+The user still requests URL https://www.example.com/home
 
 HTTP redirect:
 GET https://www.example.com/old
 <- 308 + Location: /new
-Client có thể tạo request tiếp theo đến /new
+The client may issue the next request to /new
 ~~~
 
-Do đó, khi nhìn thấy URL trong thanh địa chỉ đổi từ **/old** sang **/new**, nguyên nhân có thể là redirect hoặc logic client; bản ghi A/CNAME thông thường không tự đổi path của URL.
+Therefore, when you see the URL in the address bar change from **/old** to **/new**, the cause can be a redirect or client logic; ordinary A/CNAME records do not change a URL's path on their own.
 
-## 9. DNS hỗ trợ phân phối tải và CDN như thế nào?
+## 9. How does DNS support load distribution and CDNs?
 
-Hạ tầng lớn thường đặt nhiều server sau cùng một tên miền, hoặc dùng CDN và các bộ cân bằng tải:
+Large infrastructures often place many servers behind a single domain name, or use CDNs and load balancers:
 
 ~~~text
              api.example.com
@@ -370,72 +370,72 @@ Hạ tầng lớn thường đặt nhiều server sau cùng một tên miền, h
                    |
           +--------+--------+
           |                 |
-       IP vùng A         IP vùng B
+       Region A IP       Region B IP
           |                 |
-      Edge/Proxy A       Edge/Proxy B
+      Edge/Proxy A      Edge/Proxy B
           |                 |
        Backend A         Backend B
 ~~~
 
-Resolver có thể trả một hoặc nhiều IP dựa trên cấu hình, vị trí, chính sách hoặc sức khỏe hạ tầng; phương thức thực tế phụ thuộc nhà cung cấp DNS/CDN. Cũng có những mô hình dùng **một địa chỉ IP anycast** được quảng bá từ nhiều vị trí mạng.
+A resolver can return one or more IPs based on configuration, geography, policy, or infrastructure health; exact behavior depends on the DNS/CDN provider. Some architectures also use **a single anycast IP address** announced from many network locations.
 
-Điều quan trọng là:
+Important takeaways:
 
-- **Một DNS answer không cam kết chỉ dẫn tới một máy vật lý duy nhất.**
-- DNS có thể hỗ trợ điều hướng tới vùng/edge phù hợp, nhưng **tải và health check** còn có thể được xử lý ở load balancer, proxy và tầng ứng dụng.
-- Các cache, TTL và kết nối tái sử dụng khiến thay đổi DNS không nhất thiết tức thời.
-- Cùng URL có thể tới những backend khác nhau qua các lần kết nối mà vẫn có cùng **host/authority** và ngữ nghĩa API.
+- **A DNS answer does not promise a single physical machine.**
+- DNS can help steer traffic toward an appropriate region/edge, while **load balancing and health checks** may also happen at load balancers, proxies, and the application tier.
+- Caches, TTLs, and connection reuse mean DNS changes are not necessarily instantaneous.
+- The same URL can reach different backends across connections while preserving the same **host/authority** and API semantics.
 
-Vì vậy, không gắn trạng thái phiên làm việc vào giả định “một tên miền = một máy chủ”. Ứng dụng phân tán thường cần quản lý session, dữ liệu và routing thống nhất giữa các node.
+Therefore, do not tie session state to an assumption that “one domain name = one server.” Distributed applications generally require unified session, data, and routing management across nodes.
 
-## 10. Các lỗi thường gặp: DNS, kết nối, TLS hay HTTP?
+## 10. Common errors: DNS, connection, TLS, or HTTP?
 
-Một lỗi API không nhất thiết bắt nguồn từ HTTP handler. Chẩn đoán chính xác bằng cách xác định **lỗi xảy ra ở tầng nào**.
+An API failure does not necessarily originate from the HTTP handler. Diagnose accurately by identifying **which layer the error occurs at**.
 
-| Biểu hiện | Lớp nghi vấn | Cần kiểm tra |
+| Symptom | Suspected layer | What to check |
 |---|---|---|
-| **NXDOMAIN** | DNS | Tên không tồn tại theo câu trả lời DNS; tên gõ sai hoặc zone chưa cấu hình |
-| Có tên nhưng không có bản ghi A/AAAA phù hợp (**NODATA** theo cách gọi thông dụng) | DNS | Loại bản ghi, IPv4/IPv6, cấu hình dịch vụ |
-| **SERVFAIL** hoặc timeout truy vấn | DNS/resolver/mạng | Authoritative server, DNSSEC validation, resolver, kết nối DNS |
-| **UnknownHostException** trong Java | Phân giải tên | Host sai, resolver không cung cấp địa chỉ, lỗi tên hoặc cấu hình |
-| **Connection refused** | Kết nối | Có listener ở IP + port không; firewall, proxy |
-| **Connect timeout** | Kết nối/mạng | Địa chỉ không tới được, mạng bị chặn, dịch vụ không trả kết nối |
-| **TLS certificate mismatch** | TLS/HTTPS | URL dùng đúng hostname chưa; SAN trên chứng chỉ |
-| **TLS handshake failure** | TLS | Sai scheme/port, cấu hình phiên bản TLS, chứng chỉ |
-| **HTTP 404** | HTTP/application | Request đã nhận response; kiểm tra path, router, quyền hay logic |
-| **HTTP 502/504** | Gateway/upstream | Proxy có thể không liên hệ được upstream hoặc chờ quá hạn |
+| **NXDOMAIN** | DNS | Name does not exist per DNS answer; typo or unconfigured zone |
+| Name exists yet no matching A/AAAA record (**NODATA** in common parlance) | DNS | Record type, IPv4/IPv6, service configuration |
+| **SERVFAIL** or query timeout | DNS/resolver/network | Authoritative server, DNSSEC validation, resolver, DNS connectivity |
+| **UnknownHostException** in Java | Name resolution | Wrong host, resolver returned no address, name or config error |
+| **Connection refused** | Connection | Is there a listener at IP + port; firewall, proxy |
+| **Connect timeout** | Connection/network | Address unreachable, network blocked, service not accepting connections |
+| **TLS certificate mismatch** | TLS/HTTPS | Did URL use the right hostname; SAN on certificate |
+| **TLS handshake failure** | TLS | Wrong scheme/port, TLS version config, certificate |
+| **HTTP 404** | HTTP/application | Request received a response; check path, router, permissions, or logic |
+| **HTTP 502/504** | Gateway/upstream | Proxy may be unable to reach upstream or timed out waiting |
 
-**Không đồng nhất NXDOMAIN và 404**:
+**Do not confuse NXDOMAIN and 404**:
 
 ~~~text
-NXDOMAIN (DNS) :
-  Không phân giải được tên theo câu trả lời DNS.
-  Thường chưa có HTTP response từ origin.
+NXDOMAIN (DNS):
+  Name could not be resolved per DNS response.
+  Usually no HTTP response from the origin yet.
 
 404 Not Found (HTTP):
-  Đã có HTTP response từ một server/gateway.
-  Cần xem request target và logic xử lý tài nguyên.
+  An HTTP response was already received from a server/gateway.
+  Inspect the request target and resource-handling logic.
 ~~~
 
-Một URL có thể phân giải tên thành công nhưng server không lắng nghe ở cổng được yêu cầu. Ngược lại, server có thể hoạt động bình thường ở một IP trong khi resolver của một client trả kết quả lỗi hoặc lỗi thời.
+A URL can resolve cleanly while the server is not listening on the requested port. Conversely, a server may be running fine at an IP while a client's resolver returns a broken or stale result.
 
-### Trường hợp đặc biệt: DNS hoạt động nhưng truy cập vẫn thất bại
+### Special cases: DNS works yet access still fails
 
-1. **IP đúng, port sai:** DNS trả A/AAAA hợp lệ, nhưng ứng dụng gọi nhầm **:8081** trong khi dịch vụ mở **:8080**.
-2. **IP đúng, scheme sai:** gọi **https://** đến một listener chỉ hiểu HTTP thường có thể gây lỗi TLS.
-3. **DNS có IPv6 nhưng mạng không truy cập được:** client có thể thử địa chỉ IPv4 khác hoặc thất bại tùy cấu hình và thuật toán chọn kết nối.
-4. **CNAME trỏ tên đúng nhưng chứng chỉ không hợp lệ với hostname gốc:** TLS có thể bị từ chối dù đã tìm được IP.
-5. **Resolver thay IP nhưng client vẫn dùng kết nối cũ:** cần kiểm tra connection pool, DNS cache và thời điểm tạo kết nối.
+1. **Right IP, wrong port:** DNS returns valid A/AAAA, yet the app mistakenly calls **:8081** while the service listens on **:8080**.
+2. **Right IP, wrong scheme:** calling **https://** against a listener expecting plain HTTP can cause a TLS error.
+3. **DNS has IPv6 yet network cannot reach it:** the client may fall back to IPv4 or fail depending on configuration and connection-selection algorithms.
+4. **CNAME points to the right target yet certificate is invalid for the original hostname:** TLS may be rejected even after an IP is found.
+5. **Resolver updated the IP yet the client keeps using an old connection:** check connection pools, DNS caches, and when connections were created.
 
-Nếu đã nhận **HTTP 401/403**, đó là phản hồi ở tầng HTTP; đừng kết luận DNS không hoạt động chỉ từ việc API trả từ chối truy cập.
+If **HTTP 401/403** was received, that is an HTTP-layer response; do not conclude DNS is broken just because the API denied access.
 
-## 11. Công cụ thực hành kiểm tra DNS và HTTP
+## 11. Practical tools to inspect DNS and HTTP
 
-Các lệnh dưới đây là ví dụ để bạn chạy tại môi trường phát triển nếu cần. Tên miền **example.com** được dành cho ví dụ, nên kết quả không phải dữ liệu của một API nghiệp vụ cụ thể.
+The commands below are examples you can run in a development environment if needed. The domain **example.com** is reserved for examples, so results are not data from any specific business API.
 
-### 11.1. Tra cứu bản ghi DNS
+### 11.1. Looking up DNS records
 
-Trên nhiều hệ điều hành có **nslookup**:
+Many operating systems provide **nslookup**:
 
 ~~~bash
 nslookup example.com
@@ -444,7 +444,7 @@ nslookup -type=AAAA example.com
 nslookup -type=CNAME www.example.com
 ~~~
 
-Nếu môi trường có **dig**:
+If your environment has **dig**:
 
 ~~~bash
 dig example.com A
@@ -452,42 +452,42 @@ dig example.com AAAA
 dig www.example.com CNAME
 ~~~
 
-Kết quả phụ thuộc thời điểm, resolver, mạng và dữ liệu DNS thực tế. Không nên giả định một hostname luôn có cả A và AAAA hoặc phải có CNAME.
+Results depend on timing, resolver, network, and live DNS data. Do not assume every hostname always has both A and AAAA or must have a CNAME.
 
-### 11.2. Kiểm tra HTTP response tách biệt DNS
+### 11.2. Inspecting HTTP responses separately from DNS
 
 ~~~bash
 curl -v https://example.com/
 ~~~
 
-Chế độ **-v** giúp quan sát những thông tin kết nối và HTTP response mà curl có thể hiển thị. Nếu công cụ bị lỗi trước lúc có HTTP response, hãy xem thông báo phân giải tên, kết nối hoặc TLS thay vì chỉ nhìn status.
+Verbose mode **-v** helps observe the connection and HTTP response details curl can display. If the tool fails before any HTTP response, read the name-resolution, connection, or TLS messages rather than looking only for a status code.
 
-Một phép kiểm thử hữu ích khi cần kiểm soát IP kết nối mà vẫn giữ hostname trong URL là tùy chọn **--resolve**:
+A useful test when you need to force a connection IP while keeping the hostname in the URL is **--resolve**:
 
 ~~~bash
 curl --resolve example.com:443:192.0.2.20 -v https://example.com/
 ~~~
 
-Lệnh minh họa này gắn **example.com:443** với IP tài liệu **192.0.2.20** trong lần chạy curl; nó không được kỳ vọng kết nối thành công. Điểm cần hiểu là **URL vẫn dùng example.com**, nên curl có thể giữ ngữ cảnh hostname cho Host, SNI và xác minh chứng chỉ. Tùy chọn này phục vụ kiểm thử đích mạng, không chứng minh bản ghi DNS công khai đang trỏ tới IP chỉ định.
+This illustrative command binds **example.com:443** to documentation IP **192.0.2.20** for that curl invocation; it is not expected to connect successfully. The key concept is that **the URL still uses example.com**, so curl preserves hostname context for Host, SNI, and certificate verification. This option tests network targeting and does not prove public DNS records point to the specified IP.
 
-**Không dùng tùy chọn bỏ qua xác minh chứng chỉ** để làm cho kết quả HTTPS “thành công” giả. Nếu cần xác minh chứng chỉ của endpoint, phải kiểm tra đúng hostname và chuỗi tin cậy.
+**Do not use options that skip certificate verification** to fake a “successful” HTTPS result. If you need to verify an endpoint's certificate, test with the right hostname and trust chain.
 
-### 11.3. Câu hỏi cần tự kiểm tra khi phân tích kết quả
+### 11.3. Self-check questions when analyzing results
 
-- Host lấy từ URL là gì, và resolver nào trả lời?
-- Có bản ghi A/AAAA phù hợp không; client chọn IP nào?
-- URL chọn scheme và effective port nào?
-- Có proxy, file hosts, container network hay DNS riêng của VPN ảnh hưởng không?
-- TLS có dùng đúng hostname và chứng chỉ phù hợp không?
-- Nếu đã có HTTP response, status và header **Location**, **Content-Type**, **Cache-Control** cho biết điều gì?
+- What is the host extracted from the URL, and which resolver answered?
+- Are suitable A/AAAA records present; which IP did the client pick?
+- Which scheme and effective port does the URL choose?
+- Could a proxy, hosts file, container network, or VPN-specific DNS affect resolution?
+- Does TLS use the right hostname and an appropriate certificate?
+- Once an HTTP response arrives, what do status and **Location**, **Content-Type**, and **Cache-Control** headers indicate?
 
-**Ping không phải phép thử HTTP**: ICMP có thể bị chặn trong khi HTTPS vẫn hoạt động. Cũng không dùng thành công của DNS lookup làm bằng chứng API endpoint đã trả response đúng.
+**Ping is not an HTTP test**: ICMP may be blocked while HTTPS still works fine. Nor should a successful DNS lookup be used as proof that an API endpoint returned a valid response.
 
-## 12. Phân giải hostname và gọi API bằng Java
+## 12. Resolving hostnames and calling APIs in Java
 
-Java cung cấp **java.net.InetAddress** để làm việc với địa chỉ IP và phân giải tên, cùng **java.net.URI** và **java.net.http.HttpClient** để biểu diễn URL và gửi HTTP request.
+Java provides **java.net.InetAddress** to work with IP addresses and name resolution, alongside **java.net.URI** and **java.net.http.HttpClient** to represent URLs and send HTTP requests.
 
-### 12.1. Tách hostname khỏi URL trước khi lookup
+### 12.1. Extracting hostname from URL before lookup
 
 ~~~java
 import java.net.InetAddress;
@@ -515,17 +515,17 @@ public class DnsLookupDemo {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **URI.getHost()** lấy hostname từ URL; không truyền cả chuỗi **https://example.com/docs?lang=vi** vào API cần hostname.
-- **URI.getPort()** trả **-1** khi URL không ghi port tường minh; HTTPS sẽ dùng effective port 443 nếu client chọn mặc định.
-- **InetAddress.getAllByName()** lấy các địa chỉ khả dụng theo cơ chế phân giải của môi trường chạy Java. Kết quả có thể là IPv4, IPv6 hoặc khác nhau ở những lần chạy.
-- Phân giải tên có thể sử dụng cache và cấu hình hệ điều hành/runtime; không nên coi đó là bằng chứng rằng Java vừa gửi truy vấn trực tiếp đến một authoritative DNS server.
-- **UnknownHostException** là lỗi phân giải tên; nó không phải một HTTP status code.
+- **URI.getHost()** extracts the hostname from the URL; do not pass the entire **https://example.com/docs?lang=vi** string to an API expecting a hostname.
+- **URI.getPort()** returns **-1** when no port is explicitly specified; HTTPS uses effective port 443 if the client chooses the default.
+- **InetAddress.getAllByName()** retrieves usable addresses per the Java runtime environment's resolution mechanism. Results can be IPv4, IPv6, or vary across runs.
+- Name resolution may use caches and OS/runtime settings; do not treat it as proof that Java just sent a direct query to an authoritative DNS server.
+- **UnknownHostException** is a name-resolution error; it is not an HTTP status code.
 
-Ví dụ có thể thực hiện truy vấn DNS khi chạy; không yêu cầu một API thật tồn tại tại đường dẫn **/docs**.
+This example may perform a DNS query when run; it does not require a real API to exist at **/docs**.
 
-### 12.2. Gọi HTTP sau khi client tự quản lý việc kết nối
+### 12.2. Calling HTTP while letting the client manage connections
 
 ~~~java
 import java.net.URI;
@@ -559,51 +559,51 @@ public class HttpViaHostnameDemo {
 }
 ~~~
 
-Trong ví dụ, chương trình truyền **URI chứa hostname** cho **HttpClient**. Thư viện và môi trường mạng xử lý phân giải tên, chọn địa chỉ, tạo/tái sử dụng kết nối, TLS và gửi HTTP request. Bạn không cần bắt buộc gọi **getAllByName()** trước mọi HTTP request.
+In this example, the program passes a **URI containing a hostname** to **HttpClient**. The library and network environment handle name resolution, address selection, connection creation/reuse, TLS, and sending the HTTP request. You do not have to call **getAllByName()** manually before every HTTP request.
 
-**HttpResponse.statusCode()** chỉ có giá trị nếu đã nhận HTTP response hợp lệ. Khi DNS, kết nối hoặc TLS thất bại, lệnh **send()** có thể ném ngoại lệ thay vì trả status HTTP. Thực tế cũng có thể đi qua proxy tùy môi trường, nên thông tin kết nối vật lý không nhất thiết giống một sơ đồ truy cập trực tiếp đơn giản.
+**HttpResponse.statusCode()** is meaningful only once a valid HTTP response is received. When DNS, connection, or TLS fails, **send()** throws an exception instead of returning an HTTP status. Traffic may also go through a proxy depending on the environment, so actual physical connections may not match a simple direct-access diagram.
 
-### 12.3. Không dùng IP đã tra cứu để thay hostname một cách máy móc
+### 12.3. Do not mechanically replace hostname with the looked-up IP
 
-Đoạn xử lý kiểu “tra cứu IP của api.example.com rồi thay URL bằng https://IP” có thể gây thay đổi **authority, origin, SNI và chứng chỉ mong đợi**. Nếu ứng dụng cần ép IP đích vì mục đích kiểm thử hoặc điều phối, hãy dùng cơ chế client/network phù hợp mà vẫn giữ đúng hostname và xác thực TLS theo chính sách; đừng tự hạ mức kiểm tra bảo mật.
+Logic like “look up the IP of api.example.com and replace the URL with https://IP” can alter **authority, origin, SNI, and the expected certificate**. If an application needs to pin a destination IP for testing or orchestration, use an appropriate client/network mechanism that keeps the original hostname and TLS verification per policy; never lower security checks.
 
-## 13. Những vấn đề bảo mật cần nắm ở mức nền tảng
+## 13. Foundational security considerations to know
 
-### DNS thường không mã hóa toàn bộ truy vấn
+### DNS normally does not encrypt all queries
 
-DNS truyền thống thường dùng UDP hoặc TCP trên cổng **53** mà không có mã hóa bảo mật như HTTPS. Các cơ chế như **DNS over TLS (DoT)** và **DNS over HTTPS (DoH)** có thể mã hóa kênh trao đổi giữa DNS client và resolver hỗ trợ.
+Traditional DNS commonly uses UDP or TCP on port **53** without transport encryption like HTTPS. Mechanisms like **DNS over TLS (DoT)** and **DNS over HTTPS (DoH)** can encrypt the channel between a DNS client and a supporting resolver.
 
-Điều này khác với bảo mật của request HTTPS:
+This differs from HTTPS request security:
 
-- **TLS cho HTTPS** bảo vệ trao đổi HTTP giữa các endpoint liên quan.
-- **DoT/DoH** bảo vệ một chặng trao đổi truy vấn DNS theo cơ chế tương ứng.
-- **DNSSEC** giúp xác thực nguồn gốc và tính toàn vẹn của dữ liệu DNS được ký khi có chuỗi xác thực hợp lệ; DNSSEC **không mã hóa** dữ liệu DNS.
+- **TLS for HTTPS** protects HTTP exchanges between the participating endpoints.
+- **DoT/DoH** protects a hop of DNS query exchange per the corresponding mechanism.
+- **DNSSEC** helps authenticate origin and integrity of signed DNS data when a valid validation chain exists; DNSSEC **does not encrypt** DNS data.
 
-Không nên nhầm “DNS có trả IP” với “IP đó chắc chắn là server đáng tin”. Với HTTPS, việc **kiểm tra chứng chỉ khớp hostname** vẫn là phần thiết yếu khi xác thực endpoint.
+Do not confuse “DNS returned an IP” with “that IP is definitely a trusted server.” With HTTPS, **verifying that the certificate matches the hostname** remains essential for endpoint authentication.
 
-### Cẩn thận khi server nhận URL tùy ý từ người dùng
+### Be careful when a server accepts arbitrary URLs from users
 
-Ứng dụng backend có tính năng “tải nội dung từ URL người dùng nhập” có thể bị dẫn đến các địa chỉ nội bộ hoặc endpoint không được phép. Kiểm tra đơn giản trên chuỗi hostname là chưa đủ: DNS có thể trả IP thay đổi theo thời gian, nhiều địa chỉ hoặc IP vùng nội bộ; redirect cũng có thể dẫn sang đích mới.
+A backend with a “fetch content from user-supplied URL” feature can be steered toward internal addresses or disallowed endpoints. Simple checks on the hostname string are not enough: DNS can return time-varying IPs, multiple addresses, or internal IP ranges; redirects can also lead to new targets.
 
-Khi thiết kế loại tính năng này, cần áp dụng chính sách rõ ràng về scheme, host, port, IP kết nối và redirect, cũng như kiểm tra ở thời điểm thực hiện kết nối. Đây là nguyên tắc phòng tránh rủi ro **server-side request forgery (SSRF)**, không phải một thao tác sửa DNS đơn thuần.
+When designing such features, enforce clear policies on scheme, host, port, connected IP, and redirects, and validate at connection time. This is the principle behind defending against **server-side request forgery (SSRF)**, not a simple DNS tweak.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài 1 — DNS nhận gì từ URL?
+### Exercise 1 — What does DNS receive from a URL?
 
-Cho URL:
+Given the URL:
 
 ~~~text
 https://api.example.com:9443/v2/orders?state=paid#recent
 ~~~
 
-Hỏi: DNS cần tên nào để tra cứu địa chỉ? DNS có cần biết **/v2/orders**, **state=paid** hoặc **recent** không?
+Question: Which name does DNS need to look up an address? Does DNS need to know **/v2/orders**, **state=paid**, or **recent**?
 
-**Đáp án:** Host cần phân giải là **api.example.com**. Với truy vấn địa chỉ thông thường, DNS tra tên/loại bản ghi (chẳng hạn A, AAAA), không cần path, query hay fragment. Port **9443** do URL/client dùng khi kết nối; fragment không gửi trong HTTP request target.
+**Answer:** The host to resolve is **api.example.com**. For ordinary address lookups, DNS queries the name and record type (such as A, AAAA); it does not need path, query, or fragment. Port **9443** is used by the URL/client when connecting; fragments are not sent in the HTTP request target.
 
-### Bài 2 — A, AAAA và CNAME
+### Exercise 2 — A, AAAA, and CNAME
 
-Cho:
+Given:
 
 ~~~dns
 api.example.com.   A      192.0.2.20
@@ -611,78 +611,78 @@ api.example.com.   AAAA   2001:db8::20
 www.example.com.   CNAME  api.example.com.
 ~~~
 
-Hỏi: A và AAAA khác nhau ở đâu? CNAME có thay thế một địa chỉ IP không?
+Question: How do A and AAAA differ? Does a CNAME take the place of an IP address?
 
-**Đáp án:** A cung cấp địa chỉ IPv4; AAAA cung cấp IPv6. CNAME tạo alias DNS từ **www.example.com** sang **api.example.com**, không trực tiếp mang IP; resolver cần có kết quả địa chỉ tương ứng của tên đích.
+**Answer:** A provides an IPv4 address; AAAA provides an IPv6 address. CNAME creates a DNS alias from **www.example.com** to **api.example.com** without carrying an IP directly; the resolver needs the corresponding address result for the target name.
 
-### Bài 3 — Một IP, hai website
+### Exercise 3 — One IP, two websites
 
-**api.example.com** và **docs.example.com** cùng trả **192.0.2.20**. Có thể coi hai URL **https://api.example.com** và **https://docs.example.com** cùng origin không?
+**api.example.com** and **docs.example.com** both return **192.0.2.20**. Can **https://api.example.com** and **https://docs.example.com** be considered the same origin?
 
-**Đáp án:** **Không.** Origin dựa trên scheme, hostname và effective port. Hai host khác nhau vẫn khác origin ngay cả khi phân giải ra cùng IP. Server có thể phục vụ các virtual host khác nhau.
+**Answer:** **No.** Origin is based on scheme, hostname, and effective port. Two different hosts still have different origins even when resolving to the same IP. The server can serve distinct virtual hosts.
 
-### Bài 4 — DNS thành công, API vẫn lỗi
+### Exercise 4 — DNS succeeds, API still fails
 
-**nslookup** trả IPv4 cho **api.example.com**, nhưng gọi **https://api.example.com:8443/health** bị **connection refused**. Kết luận DNS sai có hợp lý không?
+**nslookup** returns an IPv4 address for **api.example.com**, yet calling **https://api.example.com:8443/health** gets **connection refused**. Is it reasonable to conclude DNS is wrong?
 
-**Đáp án:** Chưa có cơ sở. DNS đã cung cấp IP; cần kiểm tra listener ở cổng **8443**, firewall, địa chỉ client thực sự dùng và cấu hình kết nối. Lỗi từ chối kết nối khác lỗi phân giải tên.
+**Answer:** Not yet substantiated. DNS already provided an IP; check the listener on port **8443**, firewalls, the address the client actually used, and connection settings. Connection refused differs from a name-resolution error.
 
-### Bài 5 — NXDOMAIN và 404
+### Exercise 5 — NXDOMAIN vs. 404
 
-Một lời gọi trả **NXDOMAIN**, lời gọi khác trả **HTTP 404 Not Found**. Hai lỗi xảy ra ở cùng tầng không?
+One call returns **NXDOMAIN**, another returns **HTTP 404 Not Found**. Do both errors happen at the same layer?
 
-**Đáp án:** Không. NXDOMAIN là câu trả lời DNS báo tên không tồn tại theo truy vấn/không gian DNS liên quan. HTTP 404 là response của server/gateway HTTP sau khi yêu cầu được xử lý đến tầng HTTP.
+**Answer:** No. NXDOMAIN is a DNS response reporting that the name does not exist in the queried DNS space. HTTP 404 is an HTTP server/gateway response after the request reached the HTTP layer.
 
-### Bài 6 — Đổi DNS sau 30 giây
+### Exercise 6 — DNS change after 30 seconds
 
-Đội vận hành đổi A record từ **192.0.2.20** sang **192.0.2.21** với TTL cấu hình 300 giây. Có thể khẳng định mọi client dùng IP mới ngay sau 30 giây?
+Operations changes an A record from **192.0.2.20** to **192.0.2.21** with a configured TTL of 300 seconds. Can you guarantee every client uses the new IP after 30 seconds?
 
-**Đáp án:** Không. Cache có thời điểm nhận dữ liệu khác nhau, resolver/runtime có chính sách cache, kết nối cũ có thể được tái sử dụng. Chuyển đổi IP cần tính đến quá trình hội tụ và thời gian phục vụ song song.
+**Answer:** No. Caches fetch data at different times, resolvers/runtimes have cache policies, and old connections can be reused. IP cutovers must account for convergence and dual-serving overlap.
 
-### Bài 7 — Thay hostname bằng IP khi gọi HTTPS
+### Exercise 7 — Replacing hostname with IP when calling HTTPS
 
-Một lập trình viên thấy DNS trả **192.0.2.20** cho **api.example.com** nên thay URL **https://api.example.com/secure** thành **https://192.0.2.20/secure**. Vì sao response có thể khác?
+A developer sees DNS return **192.0.2.20** for **api.example.com** and changes **https://api.example.com/secure** to **https://192.0.2.20/secure**. Why might the response differ?
 
-**Đáp án:** Host của URL đã đổi, dẫn đến authority/origin khác; server có thể chọn virtual host khác và chứng chỉ TLS không nhất thiết hợp lệ cho IP. Cần giữ đúng tên host và xác minh TLS thay vì cho rằng IP và hostname luôn tương đương.
+**Answer:** The URL's host changed, producing a different authority/origin; the server may pick a different virtual host, and the TLS certificate may not be valid for the IP. Keep the proper hostname and verify TLS instead of assuming IP and hostname are always interchangeable.
 
-### Bài 8 — DNS cache và HTTP cache
+### Exercise 8 — DNS cache vs. HTTP cache
 
-Client có bản ghi A được cache còn hiệu lực nhưng server trả header **Cache-Control: no-store**. Có thể cache HTTP response chỉ vì DNS cache còn hiệu lực không?
+A client has a still-valid cached A record, yet the server returned **Cache-Control: no-store**. Can the HTTP response be cached just because the DNS cache is still valid?
 
-**Đáp án:** Không. DNS cache chỉ lưu kết quả phân giải tên; HTTP cache phải tuân theo ngữ nghĩa HTTP và các chỉ thị cache như **no-store**. Hai loại cache phục vụ mục đích khác nhau.
+**Answer:** No. DNS cache only stores name-resolution results; HTTP caching must obey HTTP semantics and cache directives such as **no-store**. The two caches serve different purposes.
 
-## 15. Tóm tắt hành trình và nguyên tắc thực hành
+## 15. Journey summary and practical principles
 
 ~~~text
-URL HTTP(S)
+HTTP(S) URL
    |
-   +-- Scheme (http/https) --------> Cơ chế kết nối và bảo mật
+   +-- Scheme (http/https) --------> Connection and security mechanism
    |
-   +-- Hostname -------------------> DNS/hosts/cache -> IP khả dụng
+   +-- Hostname -------------------> DNS/hosts/cache -> Usable IP
    |                                                       |
-   +-- Port (tường minh/mặc định) --------------------------+
+   +-- Port (explicit/default) ----------------------------+
                                                            |
-                                                Thiết lập kết nối
+                                                 Establish connection
                                                            |
-                                                   TLS nếu HTTPS
+                                                   TLS if HTTPS
                                                            |
-   +-- Path và query -----------------------------> HTTP request
+   +-- Path and query ------------------------------> HTTP request
                                                            |
-                                                HTTP response
-                                           status + headers + body
+                                                 HTTP response
+                                            status + headers + body
 ~~~
 
-**Tên miền** là tên trong hệ thống DNS; **IP** là địa chỉ ở tầng mạng; **DNS** giúp tìm các bản ghi cần thiết để client định vị endpoint. **Port** thuộc URL và lựa chọn kết nối, không phải bản ghi A/AAAA. **Scheme** xác định HTTP hay HTTPS và cổng mặc định; **path/query** quyết định mục tiêu HTTP, **fragment** được xử lý ở client.
+**Domain name** is a name in the DNS system; **IP** is a network-layer address; **DNS** helps look up records needed for the client to locate the endpoint. **Port** belongs to the URL and connection selection, not A/AAAA records. **Scheme** selects HTTP or HTTPS and default port; **path/query** define the HTTP target, while **fragment** is handled on the client.
 
-Khi debug, hãy hỏi lần lượt: “Phân giải hostname thành công chưa?”, “IP và cổng có kết nối được không?”, “TLS và chứng chỉ có hợp lệ không?”, “HTTP request gửi đúng authority/path/method không?”, cuối cùng mới phân tích **status, headers, body, redirect, cache** và logic ứng dụng. Trình tự này giúp xác định nguyên nhân thay vì gộp mọi lỗi thành “API không chạy”.
+When debugging, ask in sequence: “Did hostname resolution succeed?”, “Are IP and port reachable?”, “Are TLS and certificates valid?”, “Did the HTTP request send the right authority/path/method?”, and only then analyze **status, headers, body, redirects, caching**, and application logic. This sequence pinpoints the root cause instead of lumping every failure into “the API is down.”
 
-### Tài liệu chuẩn để tra cứu
+### Standard references
 
-- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): cấu trúc tên miền, phân cấp và cơ chế resolver.
-- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): định dạng bản ghi và thông điệp DNS.
-- [RFC 2308 — Negative Caching of DNS Queries](https://www.rfc-editor.org/rfc/rfc2308): cache các kết quả DNS âm.
-- [RFC 3986 — URI: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): host, authority và các thành phần URL/URI.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI, HTTP semantics và redirect.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): thiết lập và bảo vệ kết nối TLS.
-- [RFC 9460 — SVCB and HTTPS DNS Resource Records](https://www.rfc-editor.org/rfc/rfc9460): bản ghi DNS mô tả thông tin dịch vụ.
-- [Java SE API — InetAddress](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/InetAddress.html): phân giải tên và biểu diễn địa chỉ mạng trong Java.
+- [RFC 1034 — Domain Names: Concepts and Facilities](https://www.rfc-editor.org/rfc/rfc1034): domain structure, hierarchy, and resolver mechanics.
+- [RFC 1035 — Domain Names: Implementation and Specification](https://www.rfc-editor.org/rfc/rfc1035): DNS record formats and messages.
+- [RFC 2308 — Negative Caching of DNS Queries](https://www.rfc-editor.org/rfc/rfc2308): caching negative DNS results.
+- [RFC 3986 — URI: Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): host, authority, and URL/URI components.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): target URI, HTTP semantics, and redirects.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): establishing and protecting TLS connections.
+- [RFC 9460 — SVCB and HTTPS DNS Resource Records](https://www.rfc-editor.org/rfc/rfc9460): DNS records describing service parameters.
+- [Java SE API — InetAddress](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/InetAddress.html): name resolution and network address representation in Java.

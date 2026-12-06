@@ -1,37 +1,37 @@
-# Phân biệt chỉ số kết nối, luồng tương tác, payload và nghiệp vụ
+# Distinguishing Connection, Interaction Stream, Payload, and Business Metrics
 
-RSocket hỗ trợ kết nối lâu dài, multiplex nhiều interaction và trao đổi dữ liệu hai chiều. Khi một dashboard chỉ hiển thị tổng số request hoặc tỷ lệ lỗi, người vận hành khó biết vấn đề nằm ở kết nối, một stream cụ thể, payload quá lớn hay logic nghiệp vụ phía sau.
+RSocket supports long-lived connections, multiplexing multiple interactions, and bidirectional data exchange. When a dashboard only displays total request counts or error rates, operators find it difficult to determine whether the issue lies in the connection, a specific stream, an oversized payload, or the underlying business logic.
 
-Để quan sát đúng hệ thống RSocket, cần tách chỉ số thành bốn lớp:
+To properly observe an RSocket system, metrics must be separated into four layers:
 
-1. **Connection:** trạng thái và vòng đời TCP/WebSocket/RSocket session.
-2. **Interaction và stream:** từng request-response, fire-and-forget, request-stream hoặc request-channel.
-3. **Payload:** kích thước, codec, MIME type và lỗi chuyển đổi dữ liệu.
-4. **Business:** kết quả và độ trễ của thao tác nghiệp vụ như tạo đơn, cập nhật thiết bị hoặc xử lý sự kiện.
+1. **Connection:** the state and lifecycle of the TCP/WebSocket/RSocket session.
+2. **Interaction and stream:** each request-response, fire-and-forget, request-stream, or request-channel.
+3. **Payload:** size, codec, MIME type, and data conversion errors.
+4. **Business:** the outcome and latency of business operations such as creating an order, updating a device, or processing an event.
 
-Bốn lớp liên kết với nhau nhưng trả lời các câu hỏi khác nhau. Connection mở thành công không có nghĩa request được xử lý thành công; request trả response nhanh không có nghĩa nghiệp vụ đã commit; payload nhỏ không bảo đảm dữ liệu hợp lệ. Quan sát cần kết hợp metrics, logs và traces để đi từ triệu chứng đến nguyên nhân.
+The four layers are interconnected, yet they answer different questions. A successfully opened connection does not mean requests are processed successfully; a fast request response does not mean the business operation has committed; a small payload does not guarantee valid data. Observability requires combining metrics, logs, and traces to move from symptom to root cause.
 
-## 1. Vì sao phải tách bốn lớp?
+## 1. Why Separate the Four Layers?
 
-Giả sử dashboard báo tỷ lệ request thành công giảm. Có thể có nhiều nguyên nhân:
+Suppose a dashboard reports a drop in the request success rate. There can be many causes:
 
-- Connection bị đóng liên tục do proxy timeout hoặc mạng không ổn định.
-- SETUP thành công nhưng route handler bị chậm.
-- Một request-stream giữ quá nhiều phần tử trong buffer.
-- Payload JSON lớn làm decode tốn CPU.
-- Service nghiệp vụ chờ database hoặc downstream API.
-- Handler trả response thành công nhưng transaction nghiệp vụ bị rollback sau đó.
+- Connections are closing repeatedly due to proxy timeouts or unstable networks.
+- SETUP succeeds, but the route handler is slow.
+- A request-stream is buffering too many elements.
+- Large JSON payloads make decoding CPU-intensive.
+- A business service is waiting on a database or downstream API.
+- The handler returns a successful response, but the business transaction is rolled back afterward.
 
-Nếu chỉ có một metric tổng như requests_total, các trường hợp này dễ bị trộn lẫn. Mỗi lớp cần metric riêng và một số chiều phân loại có giới hạn.
+If there is only a single aggregate metric such as requests_total, these cases are easily conflated. Each layer needs its own metrics and a bounded set of classification dimensions.
 
-| Lớp | Câu hỏi chính | Ví dụ chỉ số |
+| Layer | Primary Question | Example Metrics |
 |---|---|---|
-| Connection | Có bao nhiêu phiên đang mở? Có thường xuyên disconnect không? | Active connections, setup failures, connection duration |
-| Interaction/stream | Route nào chậm hoặc lỗi? Stream nào bị hủy? | Interaction rate, duration, active streams, cancellation |
-| Payload | Dữ liệu có quá lớn hoặc decode lỗi không? | Data bytes, metadata bytes, encode/decode failures |
-| Business | Người dùng có hoàn tất được công việc không? | Orders accepted, commands rejected, processing lag |
+| Connection | How many sessions are currently open? Are disconnects happening frequently? | Active connections, setup failures, connection duration |
+| Interaction/stream | Which route is slow or failing? Which stream was cancelled? | Interaction rate, duration, active streams, cancellation |
+| Payload | Is data too large or failing to decode? | Data bytes, metadata bytes, encode/decode failures |
+| Business | Are users able to complete their tasks? | Orders accepted, commands rejected, processing lag |
 
-## 2. Kiến trúc quan sát bốn lớp
+## 2. Four-Layer Observability Architecture
 
 ~~~mermaid
 flowchart TD
@@ -52,60 +52,60 @@ flowchart TD
     O --> P[Prometheus / OTLP / Dashboard]
 ~~~
 
-Điểm đặt instrumentation nên nằm sát nơi có thể xác định ý nghĩa của dữ liệu:
+Instrumentation points should be placed close to where the meaning of the data can be determined:
 
-- Transport/connection layer biết connection mở, đóng và lỗi transport.
-- RSocket interaction layer biết loại interaction, route và vòng đời stream.
-- Codec hoặc payload boundary biết số byte thực tế và lỗi encode/decode.
-- Domain service biết một đơn hàng được chấp nhận, từ chối hay commit.
+- The transport/connection layer knows about connection opens, closes, and transport errors.
+- The RSocket interaction layer knows the interaction type, route, and stream lifecycle.
+- The codec or payload boundary knows the actual byte count and encode/decode errors.
+- The domain service knows whether an order is accepted, rejected, or committed.
 
-Không nên suy đoán metric nghiệp vụ từ trạng thái transport. Ví dụ client gửi fire-and-forget thành công không chứng minh server đã lưu lệnh.
+Do not infer business metrics from transport state. For example, a client successfully sending a fire-and-forget does not prove the server persisted the command.
 
-## 3. Metrics, logs và traces bổ sung cho nhau
+## 3. Metrics, Logs, and Traces Complement Each Other
 
-Ba tín hiệu quan sát có mục đích khác nhau:
+The three observability signals serve different purposes:
 
-| Tín hiệu | Dùng để trả lời | Đặc điểm |
+| Signal | Used to Answer | Characteristics |
 |---|---|---|
-| Metrics | Điều gì đang tăng, giảm hoặc vượt ngưỡng? | Tổng hợp, nhẹ, phù hợp dashboard và alert |
-| Logs | Sự kiện cụ thể nào đã xảy ra? | Có ngữ cảnh chi tiết, cần lọc và bảo vệ dữ liệu |
-| Traces | Một interaction đi qua những thành phần nào và chậm ở đâu? | Theo dõi đường đi xuyên service |
+| Metrics | What is increasing, decreasing, or exceeding thresholds? | Aggregated, lightweight, suitable for dashboards and alerts |
+| Logs | What specific event occurred? | Detailed context, requires filtering and data protection |
+| Traces | Which components did an interaction traverse and where was it slow? | Follows execution path across services |
 
-Ví dụ:
+For example:
 
-- Metric cho biết p95 của route orders.find tăng từ 80 ms lên 900 ms.
-- Trace cho thấy phần lớn thời gian nằm ở database query.
-- Log có correlation ID cho biết request thuộc deployment và partition nào.
+- Metrics show that the p95 of route orders.find increased from 80 ms to 900 ms.
+- A trace shows that most of the time was spent in a database query.
+- A log with a correlation ID shows which deployment and partition the request belonged to.
 
-Không ghi toàn bộ payload để thay thế metrics hoặc traces. Payload có thể chứa dữ liệu cá nhân, token hoặc thông tin nghiệp vụ nhạy cảm.
+Do not log entire payloads as a substitute for metrics or traces. Payloads may contain personal data, tokens, or sensitive business information.
 
-## 4. Lớp connection: quan sát vòng đời phiên
+## 4. Connection Layer: Observing Session Lifecycle
 
-Connection metrics mô tả trạng thái transport và RSocket session. Nên theo dõi:
+Connection metrics describe the state of the transport and RSocket session. You should track:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| rsocket.connections.active | Gauge | Số connection hiện đang mở |
-| rsocket.connections.opened | Counter | Tổng connection được mở |
-| rsocket.connections.closed | Counter | Tổng connection đã đóng |
-| rsocket.setup.accepted | Counter | SETUP được chấp nhận |
-| rsocket.setup.rejected | Counter | SETUP bị từ chối |
-| rsocket.connection.duration | Timer | Thời gian sống của connection |
-| rsocket.connection.errors | Counter | Lỗi transport/session |
-| rsocket.connection.reconnects | Counter | Số lần client reconnect |
-| rsocket.connection.keepalive.timeouts | Counter | Số lần timeout keepalive |
+| rsocket.connections.active | Gauge | Number of currently open connections |
+| rsocket.connections.opened | Counter | Total opened connections |
+| rsocket.connections.closed | Counter | Total closed connections |
+| rsocket.setup.accepted | Counter | Accepted SETUP frames |
+| rsocket.setup.rejected | Counter | Rejected SETUP frames |
+| rsocket.connection.duration | Timer | Connection lifetime |
+| rsocket.connection.errors | Counter | Transport/session errors |
+| rsocket.connection.reconnects | Counter | Number of client reconnects |
+| rsocket.connection.keepalive.timeouts | Counter | Number of keepalive timeouts |
 
-Các chiều phân loại hữu ích có thể gồm transport (tcp/websocket), kết quả (accepted/rejected), nguyên nhân đóng (normal/timeout/error) và service role. Dùng giá trị cố định, không dùng địa chỉ socket hoặc session ID làm tag metric.
+Useful classification dimensions may include transport (tcp/websocket), outcome (accepted/rejected), close reason (normal/timeout/error), and service role. Use fixed values; do not use socket addresses or session IDs as metric tags.
 
-### Active connection khác connection opened
+### Active Connections vs. Connections Opened
 
-- Active connections là số phiên hiện tại, nên dùng Gauge.
-- Opened/closed là sự kiện tích lũy, nên dùng Counter.
-- Connection duration là phân phối thời gian sống, nên dùng Timer.
+- Active connections represent the current number of sessions, so use a Gauge.
+- Opened/closed are cumulative events, so use a Counter.
+- Connection duration is a lifetime distribution, so use a Timer.
 
-Một server có 5.000 connection opened trong một giờ nhưng chỉ có 300 active connections tại thời điểm hiện tại. Không thể dùng tổng opened để suy ra tải đang hoạt động.
+A server may have 5,000 connections opened in an hour but only 300 active connections at the current moment. You cannot use total opened connections to infer current active load.
 
-### Ví dụ đăng ký Gauge và Counter
+### Example: Registering a Gauge and Counter
 
 ~~~java
 @Component
@@ -144,39 +144,39 @@ public class RSocketConnectionMetrics {
 }
 ~~~
 
-Đây là bộ đếm minh họa ở application boundary. Trong ứng dụng thực, gọi onOpen/onClose từ lifecycle callback của transport hoặc RSocket session và bảo đảm mỗi connection chỉ tăng/giảm đúng một lần, kể cả khi lỗi xảy ra trong lúc SETUP.
+This is an illustrative counter at the application boundary. In a real application, call onOpen/onClose from the lifecycle callback of the transport or RSocket session and ensure each connection increments/decrements exactly once, even when an error occurs during SETUP.
 
-Nếu một process có nhiều instance, mỗi instance có Gauge riêng. Dashboard tổng hợp bằng phép sum theo các instance đang hoạt động; không cộng dồn Counter tuyệt đối giữa các lần restart mà nên dùng rate/increase.
+If a process has multiple instances, each instance has its own Gauge. Dashboards aggregate by summing across active instances; do not sum absolute Counter values across restarts—use rate/increase instead.
 
-## 5. Lớp interaction: đo từng loại request
+## 5. Interaction Layer: Measuring Each Request Type
 
-RSocket có bốn interaction model chính:
+RSocket has four primary interaction models:
 
-- **Request-response:** một request, tối đa một response.
-- **Fire-and-forget:** một request, không có response payload.
-- **Request-stream:** một request mở đầu, nhiều response.
-- **Request-channel:** hai hướng đều có thể truyền stream.
+- **Request-response:** one request, at most one response.
+- **Fire-and-forget:** one request, no response payload.
+- **Request-stream:** one initial request, multiple responses.
+- **Request-channel:** both directions can transmit streams.
 
-Nên đo riêng theo interaction type và route ổn định:
+Measure separately by interaction type and stable route:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| rsocket.interactions | Số interaction được bắt đầu |
-| rsocket.interaction.duration | Thời gian xử lý interaction |
-| rsocket.interactions.errors | Số interaction kết thúc bằng lỗi |
-| rsocket.streams.active | Số stream đang hoạt động |
-| rsocket.streams.cancelled | Số stream bị hủy |
-| rsocket.streams.completed | Số stream hoàn tất |
-| rsocket.stream.items.in | Số payload phần tử nhận vào |
-| rsocket.stream.items.out | Số payload phần tử phát ra |
-| rsocket.flow_control.request_n.frames | Số REQUEST_N frame quan sát được |
-| rsocket.flow_control.demand.items | Tổng demand units trong initial request và các REQUEST_N tiếp theo |
+| rsocket.interactions | Number of started interactions |
+| rsocket.interaction.duration | Interaction processing duration |
+| rsocket.interactions.errors | Number of interactions ending in error |
+| rsocket.streams.active | Number of active streams |
+| rsocket.streams.cancelled | Number of cancelled streams |
+| rsocket.streams.completed | Number of completed streams |
+| rsocket.stream.items.in | Number of inbound item payloads |
+| rsocket.stream.items.out | Number of outbound item payloads |
+| rsocket.flow_control.request_n.frames | Number of observed REQUEST_N frames |
+| rsocket.flow_control.demand.items | Total demand units in the initial request and subsequent REQUEST_N frames |
 
-Initial demand được mang trong frame mở interaction như REQUEST_STREAM hoặc REQUEST_CHANNEL; REQUEST_N là frame cấp thêm demand sau đó. Nếu instrument ở protocol layer, hãy tách số frame khỏi tổng demand units để biết consumer gửi bao nhiêu lần cập nhật credit và yêu cầu bao nhiêu phần tử.
+Initial demand is carried in the frame that opens an interaction such as REQUEST_STREAM or REQUEST_CHANNEL; REQUEST_N is the frame that grants additional demand afterward. If instrumenting at the protocol layer, separate the frame count from total demand units to see how many credit updates the consumer sent and how many items were requested.
 
-Không gộp số interaction với số payload. Một request-stream chỉ là một interaction nhưng có thể phát hàng triệu payload. Một request-channel có thể có hàng nghìn phần tử ở cả hai hướng.
+Do not conflate interaction counts with payload counts. A single request-stream is one interaction, yet it can emit millions of payloads. A request-channel can have thousands of items in both directions.
 
-### Đo thời gian cho request-response
+### Measuring Duration for Request-Response
 
 ~~~java
 @Component
@@ -219,26 +219,26 @@ public class OrderHandlerMetrics {
 }
 ~~~
 
-Trong code sản phẩm, nên chọn một cách ghi Timer nhất quán. Ví dụ trên minh họa Timer.Sample để chỉ quyết định outcome khi interaction kết thúc; có thể viết gọn bằng một Timer được đăng ký trước và gọi sample.stop(timer). Không tạo thêm Counter chỉ để đếm cùng event đã được Timer ghi nhận vì Timer đã có count.
+In production code, choose a consistent way to record Timers. The example above illustrates Timer.Sample so the outcome is determined only when the interaction ends; you can write this more concisely with a pre-registered Timer and call sample.stop(timer). Do not create an extra Counter just to count the same events already recorded by the Timer, because a Timer already includes a count.
 
-Với request-stream, đo ít nhất hai thời gian khác nhau:
+For request-stream, measure at least two distinct durations:
 
-- Time to first response: từ lúc mở stream đến payload đầu tiên.
-- Stream lifetime: từ lúc mở đến complete, error hoặc cancel.
+- Time to first response: from opening the stream until the first payload.
+- Stream lifetime: from opening until complete, error, or cancel.
 
-Một stream kéo dài 30 phút có thể hoàn toàn bình thường; nếu chỉ nhìn duration tổng, dashboard sẽ nhầm stream khỏe mạnh với request bị treo. Nên theo dõi cả thời gian tới payload đầu tiên, inter-arrival time và tiến độ phát dữ liệu. Timer ghi thời gian khi interaction kết thúc; LongTaskTimer phù hợp để quan sát thời lượng hiện tại của stream/connection vẫn đang chạy.
+A 30-minute stream can be completely normal; if you only look at total duration, a dashboard will confuse a healthy stream with a hung request. Track time to first payload, inter-arrival time, and emission progress. A Timer records duration when an interaction finishes; a LongTaskTimer is suitable for observing the current duration of streams/connections that are still running.
 
-## 6. Theo dõi stream đang chạy và cancellation
+## 6. Tracking Active Streams and Cancellation
 
-Stream metrics giúp trả lời:
+Stream metrics help answer:
 
-- Có bao nhiêu stream đang hoạt động?
-- Stream nào không phát dữ liệu trong thời gian dài?
-- Consumer hủy stream bao nhiêu lần?
-- Một route có nhiều stream tồn tại lâu bất thường không?
-- Khi client disconnect, publisher có được cancel và cleanup không?
+- How many streams are currently active?
+- Which streams have not emitted data for a long time?
+- How many times have consumers cancelled streams?
+- Does a route have unusually many long-lived streams?
+- When a client disconnects, is the publisher cancelled and cleaned up?
 
-Ví dụ Gauge cho active stream:
+Example Gauge for active streams:
 
 ~~~java
 @Component
@@ -265,29 +265,29 @@ public class StreamMetrics {
 }
 ~~~
 
-Dùng Flux.defer để tăng gauge cho từng subscription thay vì lúc tạo publisher. doFinally được gọi khi complete, error hoặc cancel nên có thể giảm gauge trong mọi nhánh kết thúc.
+Use Flux.defer to increment the gauge per subscription rather than when creating the publisher. doFinally is invoked on complete, error, or cancel, so it decrements the gauge in all terminal branches.
 
-Không dùng một Gauge cho số stream đã mở trong cả vòng đời process. Đó là Counter. Gauge phải phản ánh giá trị hiện tại.
+Do not use a Gauge for the total number of streams opened over the entire process lifetime. That is a Counter. A Gauge must reflect the current value.
 
-## 7. Lớp payload: quan sát kích thước và codec
+## 7. Payload Layer: Observing Size and Codecs
 
-Payload metrics mô tả kích thước và khả năng chuyển đổi dữ liệu, không mô tả ý nghĩa nghiệp vụ.
+Payload metrics describe data size and conversion capability, not business meaning.
 
-Các chỉ số nên cân nhắc:
+Metrics to consider:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| rsocket.payload.data.size | DistributionSummary | Phân phối kích thước data theo byte |
-| rsocket.payload.metadata.size | DistributionSummary | Phân phối kích thước metadata |
-| rsocket.payload.encode.errors | Counter | Lỗi serialize |
-| rsocket.payload.decode.errors | Counter | Lỗi deserialize |
-| rsocket.payload.rejected | Counter | Payload bị từ chối do giới hạn |
-| rsocket.payload.codec.duration | Timer | Thời gian encode/decode |
-| rsocket.payload.content_type | Tag có giới hạn | MIME type đã chuẩn hóa |
+| rsocket.payload.data.size | DistributionSummary | Distribution of data size in bytes |
+| rsocket.payload.metadata.size | DistributionSummary | Distribution of metadata size |
+| rsocket.payload.encode.errors | Counter | Serialization errors |
+| rsocket.payload.decode.errors | Counter | Deserialization errors |
+| rsocket.payload.rejected | Counter | Payloads rejected due to limits |
+| rsocket.payload.codec.duration | Timer | Encode/decode duration |
+| rsocket.payload.content_type | Bounded tag | Normalized MIME type |
 
-Kích thước nên đo bằng byte thực tế sau encode nếu cần đánh giá network và allocator. Không dùng String.length() hoặc object.toString().length() làm kích thước wire payload vì chúng không phản ánh byte UTF-8, binary encoding hoặc framing overhead.
+Size should be measured in actual encoded bytes if evaluating network and allocator impact. Do not use String.length() or object.toString().length() as wire payload size, as they do not reflect UTF-8 bytes, binary encoding, or framing overhead.
 
-### Ví dụ DistributionSummary
+### DistributionSummary Example
 
 ~~~java
 @Component
@@ -320,34 +320,34 @@ public class PayloadMetrics {
 }
 ~~~
 
-DistributionSummary phù hợp với giá trị số như kích thước payload. Timer phù hợp với thời gian. Cả hai đều cung cấp count, nên không cần counter trùng cho cùng phép đo.
+DistributionSummary is appropriate for numeric values such as payload size. Timer is appropriate for durations. Both provide a count, so you do not need a duplicate counter for the same measurement.
 
-### Không log nội dung payload theo mặc định
+### Do Not Log Payload Contents by Default
 
-Để điều tra decode error, ghi MIME type, codec, route đã chuẩn hóa, kích thước byte và loại lỗi. Tránh ghi token, password, thông tin cá nhân hoặc toàn bộ payload. Nếu cần debug nội dung, dùng sampling có kiểm soát, redaction và thời hạn lưu ngắn.
+To investigate decode errors, log the MIME type, codec, normalized route, byte size, and error type. Avoid logging tokens, passwords, personal information, or full payloads. If content debugging is necessary, use controlled sampling, redaction, and short retention.
 
-## 8. Lớp business: đo kết quả mà người dùng thực sự quan tâm
+## 8. Business Layer: Measuring Outcomes Users Actually Care About
 
-Business metrics trả lời hệ thống có hoàn thành công việc hay không. Chúng được ghi ở domain/service boundary sau khi đã xác định kết quả nghiệp vụ.
+Business metrics answer whether the system completed the work. They are recorded at the domain/service boundary once the business outcome has been determined.
 
-Ví dụ:
+Examples:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| orders.accepted | Số đơn được chấp nhận |
-| orders.rejected | Số đơn bị từ chối |
-| orders.processed.duration | Thời gian xử lý đơn |
-| commands.executed | Số command đã thực thi |
-| commands.failed | Số command thất bại |
-| events.duplicates | Số event trùng bị loại |
-| events.gaps | Số khoảng trống sequence được phát hiện |
-| events.consumer.lag | Độ trễ xử lý so với producer |
-| devices.online | Số thiết bị đang online theo trạng thái nghiệp vụ |
+| orders.accepted | Number of accepted orders |
+| orders.rejected | Number of rejected orders |
+| orders.processed.duration | Order processing time |
+| commands.executed | Number of executed commands |
+| commands.failed | Number of failed commands |
+| events.duplicates | Number of duplicate events dropped |
+| events.gaps | Number of sequence gaps detected |
+| events.consumer.lag | Processing lag relative to the producer |
+| devices.online | Number of devices online by business state |
 
-Ví dụ ghi kết quả đơn hàng:
+Example recording an order outcome:
 
 ~~~java
-// Đoạn method nằm trong một bean đã inject MeterRegistry.
+// This method resides in a bean with MeterRegistry injected.
 public Mono<OrderResult> createOrder(CreateOrderCommand command) {
     return orderService.create(command)
         .doOnNext(result -> {
@@ -360,13 +360,13 @@ public Mono<OrderResult> createOrder(CreateOrderCommand command) {
 }
 ~~~
 
-Metric orders.completed chỉ tăng khi service phát kết quả. Nếu cần xác nhận đã commit database, hãy ghi metric ở sau ranh giới commit hoặc từ event/outbox đã commit. Không tăng metric accepted chỉ vì handler nhận được request.
+The orders.completed metric only increments when the service emits a result. If confirmation of a database commit is required, record the metric after the commit boundary or from a committed event/outbox. Do not increment an accepted metric merely because a handler received the request.
 
-Business metrics cần thống nhất định nghĩa. Ví dụ “đơn thành công” có thể là accepted, paid, fulfilled hoặc delivered; các trạng thái này không nên gộp thành một metric mơ hồ.
+Business metrics require consistent definitions. For example, a “successful order” might mean accepted, paid, fulfilled, or delivered; these states should not be collapsed into a single ambiguous metric.
 
-## 9. Không nhầm transport success với business success
+## 9. Do Not Confuse Transport Success with Business Success
 
-Một request có thể đi qua các trạng thái:
+A request can pass through the following states:
 
 ~~~text
 WebSocket connected
@@ -379,34 +379,34 @@ WebSocket connected
                             -> business result emitted
 ~~~
 
-Mỗi bước có thể thành công hoặc thất bại độc lập.
+Each step can succeed or fail independently.
 
-| Quan sát | Chứng minh được | Không chứng minh được |
+| Observation | What It Proves | What It Does Not Prove |
 |---|---|---|
-| WebSocket open | Transport handshake thành công | RSocket SETUP hoặc authentication thành công |
-| SETUP accepted | RSocket session được thiết lập | User được phép gọi mọi route |
-| Request frame received | Server nhận interaction | Payload decode hoặc business handler thành công |
-| Response emitted | Responder phát response | Tác dụng phụ bên ngoài đã commit nếu response được phát quá sớm |
-| FNF send completed | Client hoàn tất API gửi theo giao thức | Server đã xử lý bền vững |
-| Business committed event | Domain transaction đã commit theo hợp đồng | Client chắc chắn đã nhận được response |
+| WebSocket open | Transport handshake succeeded | RSocket SETUP or authentication succeeded |
+| SETUP accepted | RSocket session established | User is authorized to call every route |
+| Request frame received | Server received the interaction | Payload decoding or business handler succeeded |
+| Response emitted | Responder emitted a response | External side effects committed if response was emitted prematurely |
+| FNF send completed | Client completed the protocol send API | Server processed it durably |
+| Business committed event | Domain transaction committed per contract | Client definitely received the response |
 
-Khi thiết kế dashboard, hãy hiển thị các lớp này cạnh nhau để xác định ranh giới lỗi.
+When designing dashboards, display these layers side by side to pinpoint failure boundaries.
 
-## 10. Metrics cơ bản với Micrometer
+## 10. Core Metrics with Micrometer
 
-Spring Boot Actuator cung cấp hạ tầng Micrometer và auto-configuration cho các registry được thêm vào classpath. Các loại meter thường dùng:
+Spring Boot Actuator provides Micrometer infrastructure and auto-configuration for registries added to the classpath. Commonly used meter types:
 
-| Meter | Khi dùng |
+| Meter | When to Use |
 |---|---|
-| Counter | Đếm sự kiện tích lũy như setup failure hoặc decode error |
-| Gauge | Giá trị hiện tại như active connection, active stream, queue depth |
-| Timer | Thời gian và số lần xảy ra của interaction |
-| DistributionSummary | Phân phối giá trị không phải thời gian như payload bytes |
-| LongTaskTimer | Theo dõi thời lượng hiện tại và số tác vụ/stream đang chạy lâu |
+| Counter | Counting cumulative events such as setup failures or decode errors |
+| Gauge | Current values such as active connections, active streams, or queue depth |
+| Timer | Duration and occurrence count of interactions |
+| DistributionSummary | Distribution of non-time values such as payload bytes |
+| LongTaskTimer | Tracking current duration and count of long-running tasks/streams |
 
-Không tăng Counter bằng một giá trị âm hoặc dùng Gauge cho tổng sự kiện tích lũy. Đối với latency, dùng Timer thay vì tự tính thời gian rồi ghi DistributionSummary.
+Do not increment a Counter by a negative value or use a Gauge for cumulative event totals. For latency, use a Timer instead of computing durations manually and recording them in a DistributionSummary.
 
-### Ví dụ ghi lỗi theo loại cố định
+### Example: Recording Errors by Fixed Category
 
 ~~~java
 Counter.builder("rsocket.interactions.errors")
@@ -417,29 +417,29 @@ Counter.builder("rsocket.interactions.errors")
     .increment();
 ~~~
 
-Giá trị tag error.type nên thuộc một tập hữu hạn như transport, protocol, authentication, decode, timeout, business. Không dùng error message hoặc stack trace làm tag.
+The error.type tag value should belong to a finite set such as transport, protocol, authentication, decode, timeout, or business. Do not use error messages or stack traces as tags.
 
-## 11. Observation và tracing cho một interaction
+## 11. Observation and Tracing for an Interaction
 
-Micrometer Observation có thể tạo metrics và spans từ cùng một observation. Spring Boot cung cấp ObservationRegistry và Micrometer Tracing auto-configuration khi có dependency tracer phù hợp.
+Micrometer Observation can produce both metrics and spans from a single observation. Spring Boot provides ObservationRegistry and Micrometer Tracing auto-configuration when an appropriate tracer dependency is present.
 
-Ở application boundary, tạo observation với tên ổn định và các low-cardinality key như route template, interaction type và outcome. Với code reactive, observation phải sống từ lúc subscribe đến khi publisher complete/error/cancel. Không bọc một Mono bằng Observation.observe(() -> mono) theo cách đồng bộ rồi coi observation đã đo xong: supplier chỉ trả về publisher, trong khi công việc bất đồng bộ vẫn chưa chạy hoặc chưa hoàn tất. Dùng instrumentation hỗ trợ Reactor/context propagation hoặc gắn lifecycle start/stop theo subscription và terminal signal.
+At the application boundary, create an observation with a stable name and low-cardinality keys such as route template, interaction type, and outcome. In reactive code, the observation must remain active from subscription until the publisher completes, errors, or cancels. Do not synchronously wrap a Mono with Observation.observe(() -> mono) and treat the observation as finished: the supplier only returns the publisher, while the asynchronous work has not yet run or completed. Use instrumentation that supports Reactor/context propagation, or attach lifecycle start/stop hooks to subscription and terminal signals.
 
-Tên route cần là route template ổn định. Không đưa orderId vào low-cardinality key vì mỗi đơn hàng có thể tạo một time series mới.
+The route name should be a stable route template. Do not put orderId into a low-cardinality key, because each order could create a new time series.
 
-Micrometer Observation phân biệt low-cardinality key values dùng cho metrics và high-cardinality key values phù hợp với trace/span. Dù trace có thể chứa ID cụ thể để điều tra, vẫn cần cân nhắc PII, quyền truy cập và retention trước khi ghi.
+Micrometer Observation distinguishes low-cardinality key values used for metrics from high-cardinality key values suitable for traces/spans. Even though traces may include specific IDs for investigation, consider PII, access permissions, and retention before recording them.
 
-Nếu cần message ID hoặc connection ID để điều tra một lần cụ thể, có thể đưa vào trace/span hoặc structured log ở mức phù hợp, nhưng cần đánh giá quyền riêng tư và chi phí lưu trữ. Không đưa chúng thành metric tag.
+If a message ID or connection ID is needed to investigate a specific occurrence, it can be placed in a trace/span or structured log at an appropriate level, while evaluating privacy and storage cost. Do not make them metric tags.
 
-### Trace propagation qua RSocket
+### Trace Propagation over RSocket
 
-Để trace xuyên qua các peer, cần truyền trace context và cấu hình phía nhận extract context. Dùng instrumentation tương thích với phiên bản Spring/RSocket đang triển khai hoặc một metadata convention rõ ràng cho W3C trace context.
+To trace across peers, trace context must be propagated and the receiving side configured to extract it. Use instrumentation compatible with your Spring/RSocket version or an explicit metadata convention for W3C trace context.
 
-Không giả định RSocket tự động mang trace context chỉ vì ứng dụng đã có HTTP tracing. Hãy kiểm thử trace xuyên qua WebSocket/TCP, request-response, stream và channel. Với stream dài, cân nhắc một span cho vòng đời stream và span riêng cho từng batch/operation thay vì tạo một trace khổng lồ chứa mọi payload.
+Do not assume RSocket automatically carries trace context just because the application already has HTTP tracing. Test trace propagation across WebSocket/TCP, request-response, stream, and channel. For long-lived streams, consider one span for the stream lifecycle and separate spans for individual batches/operations instead of creating one giant trace containing every payload.
 
-## 12. Structured logs và correlation
+## 12. Structured Logs and Correlation
 
-Log nên ghi sự kiện có cấu trúc, chẳng hạn:
+Logs should record structured events, for example:
 
 ~~~json
 {
@@ -454,37 +454,37 @@ Log nên ghi sự kiện có cấu trúc, chẳng hạn:
 }
 ~~~
 
-Ví dụ chỉ minh họa schema log. Stream ID có thể hữu ích để điều tra frame trong phạm vi connection nhưng không phải khóa metric và không có ý nghĩa toàn cục. Nếu log connection ID hoặc principal, cần bảo vệ log access và tránh dữ liệu nhận diện không cần thiết.
+The example only illustrates a log schema. Stream ID can be helpful for inspecting frames within a connection, but it is not a metric key and has no global meaning. If logging connection ID or principal, protect log access and avoid unnecessary identifying data.
 
-Với Micrometer Tracing, Spring Boot có thể thêm traceId/spanId vào MDC để log liên quan cùng trace có thể được tìm kiếm. Không tự ghi access token, cookie, credential metadata hoặc payload nhạy cảm.
+With Micrometer Tracing, Spring Boot can add traceId/spanId to MDC so logs related to the same trace can be searched. Do not log access tokens, cookies, credential metadata, or sensitive payloads.
 
-## 13. Cardinality: chọn tag có giới hạn
+## 13. Cardinality: Choosing Bounded Tags
 
-Một metric có thể tạo nhiều time series khi kết hợp tên meter và các tag. Nếu tag có quá nhiều giá trị, Prometheus và backend sẽ tốn bộ nhớ, CPU và chi phí lưu trữ.
+A metric can generate many time series across combinations of meter names and tags. If a tag has too many values, Prometheus and the backend will consume excessive memory, CPU, and storage costs.
 
-**Tag phù hợp:**
+**Suitable tags:**
 
-- route template đã chuẩn hóa, ví dụ orders.find.
-- interaction type: request-response, fire-and-forget, request-stream, request-channel.
-- transport: tcp hoặc websocket.
-- outcome: success, error, cancelled.
-- error type: timeout, decode, auth, protocol.
-- codec/MIME type từ allowlist.
-- deployment/service role nếu tập giá trị được kiểm soát.
+- Normalized route template, e.g., orders.find.
+- Interaction type: request-response, fire-and-forget, request-stream, request-channel.
+- Transport: tcp or websocket.
+- Outcome: success, error, cancelled.
+- Error type: timeout, decode, auth, protocol.
+- Codec/MIME type from an allowlist.
+- Deployment/service role if the value set is controlled.
 
-**Không nên dùng làm metric tag:**
+**Should not be used as metric tags:**
 
 - userId, tenantId, orderId, deviceId.
 - connectionId, sessionId, Stream ID.
 - messageId, traceId, correlationId.
-- raw route chứa ID động.
-- payload, exception message hoặc URL query string.
+- Raw routes containing dynamic IDs.
+- Payloads, exception messages, or URL query strings.
 
-Nếu cần tìm một orderId cụ thể, dùng trace hoặc log đã được kiểm soát. Metrics dành cho xu hướng tổng hợp, không phải công cụ tra cứu từng người dùng.
+If you need to look up a specific orderId, use controlled traces or logs. Metrics are for aggregate trends, not per-user lookup tools.
 
-## 14. Cấu hình Spring Boot Actuator và Prometheus
+## 14. Configuring Spring Boot Actuator and Prometheus
 
-Thêm Actuator và registry Prometheus phù hợp với phiên bản Spring Boot của dự án. Ví dụ cấu hình endpoint:
+Add Actuator and the Prometheus registry compatible with your project's Spring Boot version. Example endpoint configuration:
 
 ~~~yaml
 management:
@@ -498,13 +498,13 @@ management:
         rsocket.interaction.duration: true
 ~~~
 
-Endpoint Prometheus thường được cung cấp tại /actuator/prometheus khi có registry tương ứng. Chỉ expose endpoint cần thiết và bảo vệ chúng bằng network policy hoặc Spring Security; không để metrics endpoint công khai nếu nó tiết lộ thông tin vận hành.
+The Prometheus endpoint is typically exposed at /actuator/prometheus when the corresponding registry is present. Expose only necessary endpoints and protect them with network policies or Spring Security; do not leave metrics endpoints public if they reveal operational details.
 
-Spring Boot auto-configures MeterRegistry khi registry implementation có trên classpath. Các metric RSocket nghiệp vụ tùy chỉnh vẫn cần được ghi ở code của ứng dụng. Không mặc định rằng HTTP server metrics phản ánh đầy đủ interaction RSocket.
+Spring Boot auto-configures MeterRegistry when a registry implementation is on the classpath. Custom business RSocket metrics still need to be recorded in application code. Do not assume HTTP server metrics fully reflect RSocket interactions.
 
-### Một số truy vấn PromQL tham khảo
+### Reference PromQL Queries
 
-Tỷ lệ interaction lỗi trong 5 phút:
+Interaction error rate over 5 minutes:
 
 ~~~promql
 sum(rate(rsocket_interactions_errors_total[5m]))
@@ -512,13 +512,13 @@ sum(rate(rsocket_interactions_errors_total[5m]))
 sum(rate(rsocket_interactions_total[5m]))
 ~~~
 
-Tổng số connection đang hoạt động trên các instance:
+Total active connections across instances:
 
 ~~~promql
 sum(rsocket_connections_active)
 ~~~
 
-p95 latency của request-response theo route:
+p95 latency of request-response by route:
 
 ~~~promql
 histogram_quantile(
@@ -531,125 +531,125 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric xuất Prometheus phụ thuộc naming convention và registry. Hãy kiểm tra tên thực tế tại endpoint trước khi dùng query trong alert.
+Prometheus exported metric names depend on naming conventions and the registry. Check the actual names at the endpoint before using queries in alerts.
 
-## 15. Dashboard theo bốn lớp
+## 15. Four-Layer Dashboard
 
-Một dashboard vận hành nên có bốn nhóm panel.
+An operational dashboard should contain four panel groups.
 
-| Nhóm | Panel nên có |
+| Group | Recommended Panels |
 |---|---|
-| Connection | Active connections, setup accepted/rejected, connection duration, disconnect/reconnect rate, keepalive timeout |
-| Interaction | Rate theo route/type, p50/p95/p99 duration, error rate, active streams, cancellation, time to first item |
-| Payload | Data/metadata bytes p50/p95/max, codec errors, decode duration, rejected oversized payload |
+| Connection | Active connections, setup accepted/rejected, connection duration, disconnect/reconnect rate, keepalive timeouts |
+| Interaction | Rate by route/type, p50/p95/p99 duration, error rate, active streams, cancellation, time to first item |
+| Payload | Data/metadata bytes p50/p95/max, codec errors, decode duration, rejected oversized payloads |
 | Business | Orders accepted/rejected, command success, event processing lag, duplicate/gap count, SLA latency |
 
-Thêm panel JVM và dependency để giải thích nguyên nhân: heap/direct memory, GC pause, CPU, thread/event-loop saturation, database pool, downstream latency và queue depth.
+Add JVM and dependency panels to explain root causes: heap/direct memory, GC pauses, CPU, thread/event-loop saturation, database pools, downstream latency, and queue depth.
 
-Không đặt quá nhiều panel ở cùng một mức chi tiết. Bắt đầu bằng overview, sau đó drill down theo route, interaction type và instance.
+Do not place too many panels at the same level of detail. Start with an overview, then drill down by route, interaction type, and instance.
 
-## 16. SLO và cảnh báo
+## 16. SLOs and Alerting
 
-Alert nên gắn với tác động tới người dùng hoặc nghiệp vụ, không chỉ với một con số kỹ thuật riêng lẻ.
+Alerts should be tied to user or business impact rather than a single isolated technical number.
 
-Ví dụ:
+Examples:
 
-| Tín hiệu | Điều kiện cảnh báo tham khảo | Tác động cần kiểm tra |
+| Signal | Reference Alert Condition | Impact to Check |
 |---|---|---|
-| Setup rejection | Tăng bất thường so với baseline | Auth/config/certificate hoặc client rollout |
-| Connection churn | Open/close rate tăng mạnh | Proxy timeout, mạng hoặc reconnect loop |
-| Interaction p95 | Vượt SLO liên tục | Handler hoặc dependency chậm |
-| Stream cancellation | Tăng đột biến | Client rời đi, timeout hoặc server lỗi |
-| Payload decode error | Tăng theo codec/version | Schema hoặc MIME type không tương thích |
-| Active stream/queue | Tiến gần giới hạn | Slow consumer, leak hoặc producer quá nhanh |
-| Business rejection | Tăng theo loại nghiệp vụ | Validation, policy hoặc dependency |
-| Event lag/gap | Vượt ngưỡng SLA | Consumer không theo kịp hoặc mất dữ liệu |
+| Setup rejection | Unusual increase compared to baseline | Auth/config/certificate or client rollout |
+| Connection churn | Sharp increase in open/close rate | Proxy timeout, network, or reconnect loop |
+| Interaction p95 | Continuously exceeding SLO | Slow handler or dependency |
+| Stream cancellation | Sudden spike | Client leaving, timeout, or server error |
+| Payload decode error | Increasing by codec/version | Incompatible schema or MIME type |
+| Active stream/queue | Approaching limits | Slow consumer, leak, or overly fast producer |
+| Business rejection | Increasing by business category | Validation, policy, or dependency |
+| Event lag/gap | Exceeding SLA threshold | Consumer falling behind or data loss |
 
-Dùng multi-window alert hoặc burn-rate alert cho SLO quan trọng để tránh cảnh báo từ một spike ngắn. Tách alert theo mức độ ảnh hưởng: connection failures toàn hệ thống cần xử lý nhanh hơn một route thử nghiệm có ít người dùng.
+Use multi-window alerts or burn-rate alerts for critical SLOs to avoid alerting on short spikes. Separate alerts by impact severity: system-wide connection failures require faster response than an experimental route with few users.
 
-## 17. Phân tích sự cố bằng cách đi từ ngoài vào trong
+## 17. Incident Analysis from the Outside In
 
-| Triệu chứng | Lớp cần xem trước | Hướng điều tra |
+| Symptom | Layer to Inspect First | Investigation Direction |
 |---|---|---|
-| Nhiều client không kết nối được | Connection | WebSocket upgrade, TCP, TLS, SETUP, proxy |
-| Connection ổn định nhưng route chậm | Interaction | Handler duration, scheduler, downstream span |
-| Chỉ payload lớn bị lỗi | Payload | Frame/payload limit, codec, direct memory |
-| Response thành công nhưng đơn không hoàn tất | Business | Transaction, outbox, async worker và commit |
-| Stream active tăng nhưng không có item mới | Interaction/stream | Source stalled, demand, cancellation, timeout |
-| Một instance lỗi nhiều hơn instance khác | Tất cả lớp theo instance | Deployment, resource, network path, config drift |
-| Business lag tăng nhưng network bình thường | Business | Consumer throughput, database, broker, queue |
+| Many clients cannot connect | Connection | WebSocket upgrade, TCP, TLS, SETUP, proxy |
+| Connections are stable but route is slow | Interaction | Handler duration, scheduler, downstream spans |
+| Only large payloads fail | Payload | Frame/payload limits, codec, direct memory |
+| Response succeeds but order does not complete | Business | Transaction, outbox, async worker, and commit |
+| Active streams increase with no new items | Interaction/stream | Source stalled, demand, cancellation, timeout |
+| One instance fails more than others | All layers by instance | Deployment, resources, network path, config drift |
+| Business lag rises while network is normal | Business | Consumer throughput, database, broker, queue |
 
-Quy trình điều tra:
+Investigation procedure:
 
-1. Xác định thời điểm và route bị ảnh hưởng.
-2. Kiểm tra connection/setup có ổn định không.
-3. Kiểm tra interaction latency và outcome.
-4. Kiểm tra payload size, codec và lỗi decode.
-5. Mở trace để xác định dependency chậm.
-6. Kiểm tra business commit, queue lag và kết quả cuối.
-7. Đối chiếu logs theo trace/correlation ID.
+1. Identify the start time and affected route.
+2. Check whether connections/setup are stable.
+3. Check interaction latency and outcomes.
+4. Check payload sizes, codecs, and decode errors.
+5. Open traces to identify slow dependencies.
+6. Check business commits, queue lag, and final outcomes.
+7. Correlate logs by trace/correlation ID.
 
-## 18. Những lỗi thiết kế observability thường gặp
+## 18. Common Observability Design Mistakes
 
-- Chỉ đếm request mà không đo stream lifetime và payload count.
-- Dùng Gauge cho tổng sự kiện thay vì Counter.
-- Tạo Counter riêng trùng với count mà Timer đã cung cấp.
-- Gắn userId, orderId, Stream ID hoặc traceId làm metric tag.
-- Đo payload bằng số ký tự thay vì byte đã encode.
-- Coi FNF send completion là business acknowledgement.
-- Coi SETUP success là mọi route đều được phép.
-- Đo thời gian stream dài nhưng không đo time to first response.
-- Chỉ log exception message, không có route/interaction/outcome.
-- Tạo trace quá dài cho stream chạy nhiều giờ.
-- Expose Actuator/Prometheus endpoint mà không kiểm soát truy cập.
-- Ghi token hoặc payload nhạy cảm vào log.
+- Counting requests without measuring stream lifetime and payload counts.
+- Using a Gauge for cumulative event counts instead of a Counter.
+- Creating a separate Counter that duplicates the count already provided by a Timer.
+- Using userId, orderId, Stream ID, or traceId as metric tags.
+- Measuring payload by character count instead of encoded bytes.
+- Treating FNF send completion as business acknowledgement.
+- Treating SETUP success as authorization for all routes.
+- Measuring long stream duration without measuring time to first response.
+- Logging only the exception message without route/interaction/outcome.
+- Creating overly long traces for multi-hour streams.
+- Exposing Actuator/Prometheus endpoints without access control.
+- Logging tokens or sensitive payloads.
 
-## 19. Kiểm thử instrumentation
+## 19. Testing Instrumentation
 
-Instrumentation cũng cần được kiểm thử để tránh metric sai hoặc bị rò rỉ cardinality.
+Instrumentation should also be tested to avoid inaccurate metrics or cardinality leaks.
 
-Các trường hợp nên có:
+Cases to cover:
 
-1. Connection mở rồi đóng làm active gauge trở về giá trị ban đầu.
-2. SETUP rejected tăng đúng counter.
-3. Request-response success/error/cancel được ghi đúng outcome.
-4. Request-stream complete/error/cancel đều giảm active stream gauge.
-5. Một stream có nhiều payload tăng payload count nhưng chỉ tăng interaction count một lần.
-6. Payload size ghi đúng byte sau encode.
-7. Codec error không bị tính nhầm thành business rejection.
-8. Business success chỉ ghi sau khi commit theo hợp đồng.
-9. Route template được chuẩn hóa, không chứa ID động.
-10. Trace context đi qua client/server và downstream.
-11. Logs không chứa token, cookie hoặc payload nhạy cảm.
-12. Prometheus endpoint chỉ expose và truy cập theo policy.
+1. Opening and closing a connection returns the active gauge to its initial value.
+2. Rejected SETUP increments the correct counter.
+3. Request-response success/error/cancel records the right outcome.
+4. Request-stream complete/error/cancel all decrement the active stream gauge.
+5. A stream with multiple payloads increments the payload count while incrementing the interaction count only once.
+6. Payload size records actual post-encode bytes.
+7. Codec errors are not miscounted as business rejections.
+8. Business success is recorded only after commit per contract.
+9. Route templates are normalized and contain no dynamic IDs.
+10. Trace context propagates across client/server and downstream services.
+11. Logs contain no tokens, cookies, or sensitive payloads.
+12. Prometheus endpoints are exposed and accessible only per policy.
 
-Có thể dùng SimpleMeterRegistry trong unit test để kiểm tra số lần tăng, gauge và Timer. Integration test với RSocket TCP/WebSocket thật giúp kiểm tra lifecycle callback, stream cancellation và context propagation.
+You can use SimpleMeterRegistry in unit tests to verify increments, gauges, and Timers. Integration tests with real RSocket TCP/WebSocket help verify lifecycle callbacks, stream cancellation, and context propagation.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- Đã tách connection, interaction, payload và business metrics.
-- Có Gauge cho active connections và active streams.
-- Có Counter cho setup/error/reconnect/duplicate/gap.
-- Có Timer cho interaction latency và business processing time.
-- Có DistributionSummary cho payload bytes.
-- Đã tách first-response latency và stream lifetime.
-- Có route template và interaction type làm tag có giới hạn.
-- Không dùng ID động hoặc PII làm metric tag.
-- Có trace propagation và structured log correlation.
-- Đã phân biệt transport success với business commit.
-- Có dashboard theo bốn lớp và SLO alert.
-- Actuator/Prometheus endpoint được bảo vệ.
-- Có test cho success, error, cancel và cardinality.
+- Separated connection, interaction, payload, and business metrics.
+- Gauge for active connections and active streams.
+- Counter for setup/error/reconnect/duplicate/gap events.
+- Timer for interaction latency and business processing time.
+- DistributionSummary for payload bytes.
+- Separated first-response latency and stream lifetime.
+- Bounded tags for route template and interaction type.
+- No dynamic IDs or PII used as metric tags.
+- Trace propagation and structured log correlation in place.
+- Transport success distinguished from business commit.
+- Four-layer dashboard and SLO alerts configured.
+- Actuator/Prometheus endpoints secured.
+- Tests covering success, error, cancel, and cardinality.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Connection metrics cho biết phiên RSocket có ổn định hay không. Interaction metrics cho biết route và stream hoạt động thế nào. Payload metrics cho biết kích thước và khả năng encode/decode dữ liệu. Business metrics cho biết thao tác mà người dùng cần có thực sự hoàn tất hay không.
+Connection metrics tell you whether RSocket sessions are stable. Interaction metrics tell you how routes and streams are behaving. Payload metrics tell you about data sizes and encode/decode health. Business metrics tell you whether the operations users depend on actually complete.
 
-Kết hợp bốn lớp với logs và traces sẽ giúp xác định lỗi ở đúng ranh giới. Micrometer cung cấp Counter, Gauge, Timer và DistributionSummary; Spring Boot Actuator cung cấp hạ tầng xuất metrics, còn instrumentation tại handler và domain service cần được thiết kế theo semantics của ứng dụng.
+Combining the four layers with logs and traces pinpoints failures at the exact boundary. Micrometer provides Counter, Gauge, Timer, and DistributionSummary; Spring Boot Actuator provides the metrics export infrastructure, while instrumentation at handlers and domain services must be designed around your application's semantics.
 
-Hãy dùng tag có cardinality thấp, giữ ID cụ thể trong trace/log có kiểm soát và định nghĩa rõ mỗi metric đo điều gì. Một hệ thống observability tốt không chỉ cho biết có lỗi, mà còn giúp trả lời lỗi bắt đầu ở connection, interaction, payload hay nghiệp vụ và ảnh hưởng đến người dùng ra sao.
+Use low-cardinality tags, keep specific IDs in controlled traces/logs, and clearly define what each metric measures. A strong observability system does not just tell you that an error occurred—it helps answer whether the fault began at the connection, interaction, payload, or business layer and how it affects users.
 
-Tài liệu tham khảo:
+References:
 - [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
 - [Spring Boot – Metrics and Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
@@ -657,4 +657,3 @@ Tài liệu tham khảo:
 - [Micrometer – Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html)
 - [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Micrometer – Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html)
-

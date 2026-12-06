@@ -1,168 +1,168 @@
-# Quan hệ giữa acks, min.insync.replicas và độ bền dữ liệu
+# Relationship between acks, min.insync.replicas, and data durability
 
-## Mục tiêu
+## Objectives
 
-Kafka nhân bản partition để một broker gặp sự cố không nhất thiết làm mất dữ liệu hoặc dừng toàn bộ luồng xử lý. Tuy nhiên, replication factor lớn chưa đủ để xác định một record được xác nhận an toàn đến mức nào. Producer chọn `acks`, topic/broker đặt `min.insync.replicas`, còn trạng thái ISR cho biết những replica nào đang theo kịp leader. Ba yếu tố này phối hợp để quyết định một lần ghi có được chấp nhận hay không và cần bao nhiêu replica xác nhận.
+Kafka replicates partitions so that a single broker failure does not necessarily cause data loss or halt the entire processing stream. However, a high replication factor alone is not enough to determine how safely a record is acknowledged. The producer chooses `acks`, the topic/broker sets `min.insync.replicas`, and the ISR state shows which replicas are keeping up with the leader. These three factors work together to decide whether a write is accepted and how many replicas must confirm it.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt replication factor, replica leader, follower và ISR.
-- Giải thích chính xác `acks=0`, `acks=1` và `acks=all`.
-- Hiểu `min.insync.replicas` là ngưỡng tối thiểu của ISR đối với ghi `acks=all`.
-- Dự đoán kết quả ghi khi ISR giảm hoặc leader thay đổi.
-- Phân biệt xác nhận replication với việc flush dữ liệu xuống thiết bị lưu trữ.
-- Cấu hình producer Java/Spring Kafka và topic để cân bằng durability với availability.
-- Kiểm chứng hành vi bằng Kafka CLI và mô phỏng broker failure.
+- Distinguish replication factor, leader replica, follower, and ISR.
+- Accurately explain `acks=0`, `acks=1`, and `acks=all`.
+- Understand `min.insync.replicas` as the minimum ISR threshold for `acks=all` writes.
+- Predict write outcomes when ISR shrinks or leadership changes.
+- Distinguish replication acknowledgement from flushing data to storage devices.
+- Configure Java/Spring Kafka producers and topics to balance durability with availability.
+- Verify behavior using the Kafka CLI and simulated broker failures.
 
-## 1. Replication và ISR
+## 1. Replication and ISR
 
-Một partition có thể có nhiều replica nằm trên các broker khác nhau. Một replica giữ vai trò leader; các replica còn lại là follower. Producer gửi record tới leader. Follower chủ động fetch dữ liệu từ leader và nối record vào log cục bộ của mình.
+A partition can have multiple replicas distributed across different brokers. One replica holds the leader role; the remaining replicas are followers. Producers send records to the leader. Followers actively fetch data from the leader and append records to their local logs.
 
-Ví dụ topic `orders` có replication factor bằng ba. Partition `orders-0` có ba replica trên broker 1, 2 và 3:
+For example, topic `orders` has a replication factor of three. Partition `orders-0` has three replicas on brokers 1, 2, and 3:
 
 ```mermaid
 flowchart LR
     P[Producer] --> L[Broker 1\nLeader]
-    L -->|Fetch record| F1[Broker 2\nFollower]
-    L -->|Fetch record| F2[Broker 3\nFollower]
-    L --> C[Consumer đọc từ leader]
+    L -->|Fetch records| F1[Broker 2\nFollower]
+    L -->|Fetch records| F2[Broker 3\nFollower]
+    L --> C[Consumer reads from leader]
 ```
 
-Replication factor (RF) là số replica được gán cho partition. RF bằng ba nghĩa là Kafka dự kiến duy trì ba bản sao theo assignment. Nó không có nghĩa cả ba replica luôn online hoặc luôn đồng bộ.
+Replication factor (RF) is the number of replicas assigned to a partition. RF equal to three means Kafka intends to maintain three copies per the assignment. It does not mean all three replicas are always online or always synchronized.
 
-**ISR (in-sync replicas)** là tập replica đang được Kafka xem là theo kịp leader và đủ điều kiện tham gia bầu leader an toàn theo trạng thái replication hiện tại. ISR thường bao gồm leader và những follower đáp ứng điều kiện đồng bộ. Khi follower chậm quá ngưỡng cấu hình hoặc broker mất kết nối, follower có thể bị loại khỏi ISR. Khi follower bắt kịp lại, nó có thể được thêm trở lại ISR.
+**ISR (in-sync replicas)** is the set of replicas currently considered by Kafka to be keeping up with the leader and eligible for safe leader election under current replication state. The ISR usually consists of the leader and followers meeting synchronization requirements. When a follower lags beyond the configured threshold or a broker loses connectivity, the follower can be removed from the ISR. When the follower catches up again, it can be added back to the ISR.
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Replication factor | Số replica được gán cho partition |
-| Leader | Replica nhận request đọc/ghi của partition |
-| Follower | Replica fetch record từ leader để duy trì bản sao |
-| ISR | Các replica hiện được xem là đồng bộ với leader |
-| LEO (Log End Offset) | Vị trí cuối log của một replica; LEO giữa leader và follower có thể khác nhau |
-| High watermark (HW) | Ranh giới record đã được replicate tới các ISR cần thiết; consumer thông thường chỉ đọc record dưới HW |
+| Replication factor | Number of replicas assigned to a partition |
+| Leader | Replica handling read/write requests for the partition |
+| Follower | Replica fetching records from the leader to maintain a copy |
+| ISR | Replicas currently considered synchronized with the leader |
+| LEO (Log End Offset) | End position of a replica's log; LEOs of leader and followers can differ |
+| High watermark (HW) | Boundary of records replicated to the required ISR; normal consumers only read records below HW |
 
-Giả sử partition có RF=3. Khi mọi broker đồng bộ, `Replicas` và `Isr` có thể cùng gồm broker 1, 2, 3. Nếu broker 3 chậm và bị loại khỏi ISR, `Replicas` vẫn là 1, 2, 3 nhưng `Isr` chỉ còn 1, 2. Dữ liệu được gán cho broker 3 vẫn có thể còn trên đĩa; nó chỉ không còn được tính là replica đồng bộ cho quyết định ghi và bầu leader.
+Suppose a partition has RF=3. When all brokers are synchronized, `Replicas` and `Isr` may both list brokers 1, 2, and 3. If broker 3 lags and is removed from the ISR, `Replicas` remains 1, 2, 3 while `Isr` drops to 1, 2. The data assigned to broker 3 may still remain on disk; it simply no longer counts as an in-sync replica for write and leader election decisions.
 
-## 2. Producer `acks` quyết định điều gì?
+## 2. What does producer `acks` decide?
 
-`acks` là cấu hình producer chỉ định mức xác nhận mà producer chờ từ Kafka cho mỗi produce request. Ba giá trị thường gặp là `0`, `1` và `all` (tương đương `-1`).
+`acks` is the producer configuration specifying the level of confirmation the producer waits for from Kafka on each produce request. The three common values are `0`, `1`, and `all` (equivalent to `-1`).
 
-| Giá trị | Broker xác nhận khi nào? | Đặc điểm |
+| Value | When does the broker acknowledge? | Characteristics |
 |---|---|---|
-| `acks=0` | Producer không chờ phản hồi xác nhận từ broker | Độ trễ thấp, nhưng producer không biết broker đã nhận hoặc ghi record hay chưa |
-| `acks=1` | Leader đã append record vào log cục bộ | Không chờ follower xác nhận; record có thể mất nếu leader hỏng trước khi follower nhận được record |
-| `acks=all` hoặc `acks=-1` | Tất cả replica hiện thuộc ISR đã xác nhận append record | Mức xác nhận replication mạnh nhất trong Kafka; kết hợp với `min.insync.replicas` để đặt ngưỡng ISR tối thiểu |
+| `acks=0` | Producer does not wait for acknowledgement from the broker | Low latency, but producer does not know whether the broker received or wrote the record |
+| `acks=1` | Leader has appended the record to its local log | Does not wait for follower confirmation; records can be lost if the leader fails before followers receive them |
+| `acks=all` or `acks=-1` | All replicas currently in the ISR have confirmed appending the record | Strongest replication confirmation in Kafka; pairs with `min.insync.replicas` to enforce a minimum ISR threshold |
 
 ### 2.1. `acks=0`
 
-Producer gửi request và tiếp tục mà không chờ broker trả kết quả. Producer không thể biết request bị từ chối, broker mất kết nối hay record đã được append. Cấu hình này chỉ phù hợp với dữ liệu mà ứng dụng chấp nhận mất và ưu tiên throughput/latency hơn độ tin cậy.
+The producer sends the request and continues without waiting for the broker to return a result. The producer cannot know if the request was rejected, the broker disconnected, or the record was appended. This setting is only suitable for data the application can afford to lose and where throughput/latency outweighs reliability.
 
-Không nên dùng `acks=0` cho đơn hàng, thanh toán, tồn kho, sự kiện nghiệp vụ quan trọng hoặc dữ liệu cần đối soát.
+Do not use `acks=0` for orders, payments, inventory, critical business events, or data requiring reconciliation.
 
 ### 2.2. `acks=1`
 
-Leader append record vào log cục bộ rồi gửi acknowledgement cho producer. Follower có thể fetch record sau đó. Nếu leader dừng ngay sau khi gửi acknowledgement nhưng trước khi follower nhận được record, leader mới được bầu có thể không chứa record vừa được xác nhận.
+The leader appends the record to its local log and sends an acknowledgement to the producer. Followers may fetch the record afterward. If the leader stops immediately after sending the acknowledgement but before followers receive the record, the newly elected leader might not contain the just-acknowledged record.
 
-Vì vậy `acks=1` có độ bền tốt hơn `acks=0`, nhưng vẫn có cửa sổ mất dữ liệu khi leader gặp sự cố trước replication.
+Thus `acks=1` offers better durability than `acks=0`, but still has a window of data loss if the leader fails prior to replication.
 
 ### 2.3. `acks=all`
 
-Leader chỉ trả acknowledgement sau khi tất cả replica hiện thuộc ISR xác nhận append record. Đây là mức xác nhận replication mạnh nhất của producer Kafka. Tuy nhiên, `all` có nghĩa là tất cả replica trong ISR hiện tại, không phải tất cả replica được gán trong replication factor và cũng không có nghĩa phải chờ mọi broker trong cluster.
+The leader returns an acknowledgement only after all replicas currently in the ISR confirm appending the record. This is the strongest replication guarantee for a Kafka producer. However, `all` means all replicas in the current ISR, not all replicas assigned in the replication factor and certainly not every broker in the cluster.
 
-Ví dụ RF=3:
+Example with RF=3:
 
-- ISR có broker 1, 2, 3: `acks=all` chờ cả ba replica trong ISR xác nhận.
-- Broker 3 bị loại khỏi ISR, ISR còn broker 1, 2: `acks=all` chờ hai replica còn trong ISR.
-- ISR chỉ còn broker 1: `acks=all` về mặt replication sẽ chỉ có leader trong ISR; `min.insync.replicas` quyết định có cho phép ghi ở trạng thái này hay không.
+- ISR contains brokers 1, 2, 3: `acks=all` waits for all three replicas in the ISR to confirm.
+- Broker 3 is removed from ISR, leaving brokers 1, 2: `acks=all` waits for the two replicas remaining in the ISR.
+- Only broker 1 remains in ISR: from a replication standpoint, `acks=all` only has the leader in the ISR; `min.insync.replicas` decides whether writes are permitted in this state.
 
-Điểm quan trọng: `acks=all` tự nó không quy định phải có ít nhất hai hoặc ba replica. Ngưỡng tối thiểu đó thuộc về `min.insync.replicas`.
+Key point: `acks=all` by itself does not mandate having at least two or three replicas. That minimum threshold belongs to `min.insync.replicas`.
 
-## 3. `min.insync.replicas` là ngưỡng tối thiểu của ISR
+## 3. `min.insync.replicas` is the minimum ISR threshold
 
-`min.insync.replicas` (min ISR) quy định số replica tối thiểu phải có trong ISR để broker chấp nhận một produce request dùng `acks=all`. Giá trị này có thể được đặt ở cấu hình topic; nếu topic không override thì broker dùng giá trị mặc định `min.insync.replicas`.
+`min.insync.replicas` (min ISR) specifies the minimum number of replicas that must be in the ISR for a broker to accept a produce request using `acks=all`. This value can be set at the topic level; if a topic does not override it, the broker uses its default `min.insync.replicas`.
 
-Ví dụ:
+Example:
 
 ```properties
-# Cấu hình broker mặc định cho topic không có override
+# Default broker setting for topics without an override
 min.insync.replicas=2
 ```
 
-Hoặc đặt riêng cho topic `orders`:
+Or set specifically for topic `orders`:
 
 ```text
 min.insync.replicas=2
 ```
 
-Khi producer dùng `acks=all`:
+When a producer uses `acks=all`:
 
-- Nếu `ISR size >= min.insync.replicas`, broker có thể nhận ghi và chờ tất cả ISR xác nhận.
-- Nếu `ISR size < min.insync.replicas`, broker từ chối ghi vì không còn đủ replica đồng bộ theo chính sách.
+- If `ISR size >= min.insync.replicas`, the broker can accept the write and wait for all ISR members to confirm.
+- If `ISR size < min.insync.replicas`, the broker rejects the write because there are not enough synchronized replicas per policy.
 
-Min ISR là ngưỡng admission, không phải số lượng replica mà leader chỉ cần chờ. Với RF=3, min ISR=2 và ISR hiện có ba replica, `acks=all` vẫn chờ cả ba. Nếu ISR giảm còn hai, nó chờ cả hai. Min ISR chỉ bảo đảm ISR không được nhỏ hơn hai tại thời điểm broker chấp nhận ghi.
+Min ISR is an admission threshold, not the number of replicas the leader settles for waiting on. With RF=3, min ISR=2, and three replicas currently in the ISR, `acks=all` still waits for all three. If the ISR shrinks to two, it waits for both. Min ISR only ensures the ISR is never smaller than two at the moment the broker accepts a write.
 
-`min.insync.replicas` chỉ áp dụng cho produce request có `acks=all` (`-1`). Producer dùng `acks=1` vẫn có thể được leader xác nhận ngay cả khi ISR nhỏ hơn min ISR. Vì vậy, đặt min ISR bằng hai nhưng để producer dùng `acks=1` không tạo ra chính sách durability mong muốn.
+`min.insync.replicas` applies only to produce requests with `acks=all` (`-1`). A producer using `acks=1` can still be acknowledged by the leader even when the ISR is smaller than min ISR. Therefore, setting min ISR to two while leaving producers on `acks=1` does not achieve the intended durability policy.
 
-## 4. Kết hợp RF, ISR, acks và min ISR
+## 4. Combining RF, ISR, acks, and min ISR
 
-Giả sử topic `orders` có RF=3 và `min.insync.replicas=2`.
+Assume topic `orders` has RF=3 and `min.insync.replicas=2`.
 
-| Trạng thái partition | ISR size | Producer `acks=all` | Producer `acks=1` |
+| Partition state | ISR size | Producer `acks=all` | Producer `acks=1` |
 |---|---:|---|---|
-| Ba replica đều đồng bộ | 3 | Ghi được; chờ cả ba ISR xác nhận | Ghi được sau khi leader append |
-| Một follower mất kết nối, leader và follower còn lại vẫn trong ISR | 2 | Ghi được; chờ hai ISR xác nhận | Ghi được sau khi leader append |
-| Hai follower không còn trong ISR, leader là replica duy nhất | 1 | Bị từ chối vì ISR nhỏ hơn 2 | Có thể được leader xác nhận; rủi ro mất record cao |
-| Leader dừng khi ISR trước sự cố là 3 | Sau bầu leader có thể còn 2 | Có thể ghi tiếp khi leader mới có đủ hai ISR | Có thể ghi khi leader mới sẵn sàng |
-| Leader dừng sau khi ISR đã giảm còn 2 | Sau bầu leader có thể chỉ còn 1 | Tạm thời bị từ chối cho tới khi ISR trở lại ít nhất 2 | Có thể ghi nếu leader mới hoạt động |
+| All three replicas in sync | 3 | Write succeeds; waits for all three ISR members | Write succeeds after leader append |
+| One follower disconnected, leader and remaining follower in ISR | 2 | Write succeeds; waits for both ISR members | Write succeeds after leader append |
+| Both followers out of ISR, leader is the only replica | 1 | Rejected because ISR is below 2 | May be acknowledged by leader; high risk of record loss |
+| Leader stops when pre-failure ISR was 3 | After election, ISR may have 2 | Writes can continue once new leader has at least two in ISR | Writes can proceed once new leader is ready |
+| Leader stops after ISR had already dropped to 2 | After election, ISR may have only 1 | Temporarily rejected until ISR returns to at least 2 | Writes can proceed if new leader is active |
 
-Bảng này giả định follower còn lại đủ điều kiện được bầu làm leader và cluster không gặp thêm sự cố. Kết quả thực tế còn phụ thuộc ISR ngay trước thời điểm lỗi, replica assignment, controller/metadata state và chính sách leader election.
+This table assumes the remaining follower is eligible for election as leader and the cluster suffers no additional failures. Actual results also depend on the ISR immediately before the failure, replica assignment, controller/metadata state, and leader election policy.
 
-### 4.1. Min ISR bằng hai với RF bằng ba
+### 4.1. Min ISR of two with RF of three
 
-Đây là cấu hình phổ biến khi muốn cân bằng durability và khả năng tiếp tục ghi:
+This is a common configuration when balancing durability and write availability:
 
-- Khi cả ba replica đồng bộ, `acks=all` chờ cả ba.
-- Khi một follower rời ISR nhưng leader và follower còn lại vẫn hoạt động, ghi tiếp tục với hai ISR.
-- Khi ISR giảm xuống một, ghi `acks=all` bị từ chối. Kafka buộc producer chờ replica phục hồi thay vì xác nhận record chỉ tồn tại trên một replica.
+- When all three replicas are in sync, `acks=all` waits for all three.
+- When one follower leaves the ISR while the leader and the other follower remain active, writes continue with two in the ISR.
+- When the ISR drops to one, `acks=all` writes are rejected. Kafka forces the producer to wait for replica recovery rather than acknowledging a record existing on only one replica.
 
-Lưu ý tình huống leader failure: nếu ban đầu ISR có ba replica, sau khi leader dừng, hai follower còn lại có thể bầu một leader mới và vẫn có ISR size hai. Nhưng nếu trước đó một follower đã rời ISR, leader dừng tiếp thì có thể chỉ còn một replica trong ISR; ghi `acks=all` phải chờ replica thứ hai bắt kịp.
+Note the leader failure case: if the ISR originally had three replicas, after the leader stops, the two remaining followers can elect a new leader and still have an ISR size of two. However, if one follower had already left the ISR beforehand and then the leader stops, only one replica may remain in the ISR; `acks=all` writes must wait until a second replica catches up.
 
-### 4.2. Min ISR bằng ba với RF bằng ba
+### 4.2. Min ISR of three with RF of three
 
-Với min ISR bằng ba, mọi produce request dùng `acks=all` cần cả ba replica trong ISR. Khi một replica rời ISR, ghi bị từ chối dù hai replica còn lại vẫn có thể phục vụ đọc và bầu leader. Cấu hình này ưu tiên yêu cầu có ba bản sao đồng bộ trước khi xác nhận ghi, nhưng giảm khả năng ghi khi có sự cố đơn lẻ hoặc bảo trì broker.
+With min ISR equal to three, every produce request using `acks=all` requires all three replicas in the ISR. When a single replica leaves the ISR, writes are rejected even though the remaining two replicas could still serve reads and elect a leader. This configuration prioritizes requiring three synchronized copies before confirming a write, at the cost of lower write availability during single failures or broker maintenance.
 
-### 4.3. Min ISR bằng một
+### 4.3. Min ISR of one
 
-Min ISR bằng một cho phép `acks=all` tiếp tục ghi khi chỉ còn leader trong ISR. Producer vẫn chờ tất cả replica hiện thuộc ISR, nhưng lúc đó ISR chỉ có một node. Record có thể chỉ tồn tại trên leader và dễ mất nếu broker đó hỏng trước khi follower phục hồi.
+Min ISR equal to one allows `acks=all` to continue accepting writes when only the leader remains in the ISR. The producer still waits for all replicas currently in the ISR, which at that moment is just one node. Records may exist solely on the leader and can easily be lost if that broker fails before followers recover.
 
-Đặt RF=3 không tự bảo đảm có ba bản sao cho mỗi record. Cần theo dõi ISR và chọn min ISR phù hợp với yêu cầu nghiệp vụ.
+Setting RF=3 does not automatically guarantee three copies for every record. Monitor the ISR and choose a min ISR appropriate for business requirements.
 
-## 5. Độ bền dữ liệu và giới hạn của acknowledgement
+## 5. Data durability and the limits of acknowledgement
 
-`acks=all` cùng min ISR tạo ra một chính sách replication, nhưng không đồng nghĩa mỗi acknowledgement đều chờ thao tác `fsync` đồng bộ trên tất cả ổ đĩa.
+`acks=all` together with min ISR establishes a replication policy, but it does not mean every acknowledgement waits for synchronous `fsync` operations across all disks.
 
-Kafka ghi record vào partition log thông qua cơ chế I/O và page cache của hệ điều hành. Follower fetch và append record vào log của nó. Broker có thể flush dữ liệu xuống thiết bị lưu trữ theo lịch và cấu hình flush; Kafka dựa nhiều vào replication để bảo vệ dữ liệu thay vì ép flush đồng bộ từng record trước mỗi acknowledgement. Do đó:
+Kafka writes records to partition logs via OS I/O and the page cache. Followers fetch and append records to their own logs. Brokers can flush data to storage devices according to schedules and flush settings; Kafka relies primarily on replication to protect data rather than forcing synchronous flushes per record before every acknowledgement. Therefore:
 
-- `acks=all` xác nhận replica trong ISR đã append record theo giao thức replication.
-- Nó không phải cam kết rằng mọi bản sao đã được fsync xuống thiết bị vật lý trước khi response trả về.
-- Hỏng đồng thời nhiều broker/ổ đĩa, mất điện diện rộng, lỗi storage hoặc lỗi vận hành có thể vượt quá mô hình chịu lỗi của RF/min ISR.
-- Replication trên các broker cùng một rack hoặc cùng một failure domain không bảo vệ tốt trước sự cố toàn rack/zone.
+- `acks=all` confirms that replicas in the ISR have appended the record under the replication protocol.
+- It is not a guarantee that every copy has been fsynced to physical media before the response returns.
+- Simultaneous multi-broker/disk failures, widespread power outages, storage bugs, or operational mistakes can exceed the fault tolerance of RF/min ISR.
+- Replicating across brokers in the same rack or same failure domain does not protect well against an entire rack/zone outage.
 
-Để tăng khả năng chịu lỗi, hãy phân bố replica qua các rack/failure domain bằng cấu hình rack-aware như `broker.rack`, theo dõi ISR, bảo đảm storage và network khỏe mạnh, và có backup/replication liên cluster khi yêu cầu nghiệp vụ cần thêm lớp bảo vệ.
+To improve fault tolerance, distribute replicas across racks/failure domains using rack-aware settings like `broker.rack`, monitor ISR, keep storage and networks healthy, and maintain backups or cross-cluster replication when business requirements demand another layer of protection.
 
 ### 5.1. Unclean leader election
 
-Nếu không còn replica nào trong ISR có thể làm leader, Kafka phải lựa chọn giữa availability và durability. Khi cho phép unclean leader election, một replica ngoài ISR có thể được chọn làm leader để partition hoạt động trở lại, nhưng replica đó có thể thiếu các record đã được xác nhận trước đó. Việc bầu leader như vậy có thể làm mất dữ liệu hoặc làm log bị truncate theo trạng thái replica mới.
+If no replicas remain in the ISR to become leader, Kafka must choose between availability and durability. When unclean leader election is allowed, an out-of-ISR replica can be chosen as leader so the partition resumes operating, but that replica may be missing previously acknowledged records. Such an election can cause data loss or cause logs to be truncated to match the new replica's state.
 
-Nếu ưu tiên durability, cấu hình `unclean.leader.election.enable=false` để Kafka không bầu replica ngoài ISR làm leader. Partition có thể tạm thời unavailable cho tới khi một replica đủ điều kiện phục hồi. Nếu bật unclean election, availability có thể tăng nhưng chấp nhận nguy cơ mất record. Hãy chọn theo yêu cầu nghiệp vụ và phiên bản Kafka đang vận hành.
+If prioritizing durability, set `unclean.leader.election.enable=false` so Kafka never elects an out-of-ISR replica as leader. The partition may become temporarily unavailable until a qualified replica recovers. If unclean election is enabled, availability can increase at the cost of risking record loss. Choose based on business requirements and your running Kafka version.
 
-### 5.2. Producer timeout và kết quả ghi không xác định
+### 5.2. Producer timeouts and uncertain write outcomes
 
-Một producer có thể timeout khi leader đã append record nhưng chưa gửi được acknowledgement về client. Client không thể kết luận chắc chắn record chưa được ghi. Nếu retry, record có thể được gửi lại.
+A producer can time out when the leader has appended a record but failed to deliver the acknowledgement back to the client. The client cannot conclude with certainty that the record was not written. If it retries, the record may be sent again.
 
-Với producer idempotent, Kafka dùng producer ID, epoch và sequence để nhận diện retry trong phạm vi producer session và tránh duplicate do retry protocol. Idempotence không thay thế event ID ở tầng nghiệp vụ và không tự chống việc ứng dụng tạo lại cùng một sự kiện ở hai lần xử lý khác nhau.
+With an idempotent producer, Kafka uses producer ID, epoch, and sequence numbers to recognize retries within a producer session and avoid duplicates caused by protocol retries. Idempotence does not replace business-level event IDs and does not prevent an application from generating the same event across two separate executions.
 
-Nên bật idempotence khi cần độ tin cậy của producer:
+Enable idempotence when producer reliability is needed:
 
 ```properties
 acks=all
@@ -171,32 +171,32 @@ retries=2147483647
 max.in.flight.requests.per.connection=5
 ```
 
-Ở Kafka client hiện đại, idempotence thường được bật mặc định nếu không có cấu hình xung đột; khai báo tường minh trong cấu hình ứng dụng giúp ý định rõ ràng hơn. Các giá trị tương thích cần tuân theo phiên bản client đang dùng. Không giảm retry hoặc thay đổi max in-flight tùy tiện nếu chưa hiểu tác động tới thứ tự và idempotence.
+In modern Kafka clients, idempotence is often enabled by default unless conflicting configurations are present; declaring it explicitly in application configs makes intent clearer. Compatible parameter values must follow the client version in use. Do not arbitrarily lower retries or change max in-flight requests without understanding their effect on ordering and idempotence.
 
-## 6. Chọn cấu hình theo yêu cầu nghiệp vụ
+## 6. Choosing configurations by business requirements
 
-Không có một cấu hình duy nhất phù hợp với mọi topic. Hãy xác định mức độ chấp nhận mất dữ liệu, thời gian gián đoạn có thể chấp nhận và khả năng chịu lỗi của cluster.
+No single configuration fits every topic. Determine acceptable data loss, acceptable downtime, and cluster fault tolerance.
 
-| Loại dữ liệu | RF gợi ý | `min.insync.replicas` gợi ý | Producer `acks` | Nhận xét |
+| Data type | Suggested RF | Suggested `min.insync.replicas` | Producer `acks` | Notes |
 |---|---:|---:|---|---|
-| Log telemetry có thể mất một phần | 2 hoặc 3 | 1 hoặc 2 | 1 hoặc all | Ưu tiên throughput; chấp nhận rủi ro đã được định lượng |
-| Sự kiện nghiệp vụ quan trọng | 3 | 2 | all | Tiếp tục ghi khi còn ít nhất hai ISR; không xác nhận khi chỉ còn một |
-| Ledger/thanh toán cần chính sách chặt | 3 hoặc theo failure-domain design | 3 hoặc 2 tùy SLA | all | Min ISR cao tăng độ bền nhưng giảm khả năng ghi khi replica lỗi; cần thiết kế DR và idempotency |
-| Local development một broker | 1 | 1 | all | Chỉ kiểm tra luồng ứng dụng, không đại diện durability production |
+| Telemetry logs where partial loss is acceptable | 2 or 3 | 1 or 2 | 1 or all | Prioritizes throughput; accepts quantified risk |
+| Critical business events | 3 | 2 | all | Continues writing when at least two are in ISR; stops confirming when only one remains |
+| Ledgers/payments needing strict policy | 3 or per failure-domain design | 3 or 2 depending on SLA | all | High min ISR boosts durability but reduces write availability on replica errors; requires DR and idempotency design |
+| Single-broker local development | 1 | 1 | all | Tests application flow only; does not represent production durability |
 
-Các RF/min ISR trong bảng là điểm khởi đầu để thảo luận, không phải chuẩn bắt buộc. Với dữ liệu thanh toán, durability Kafka không thay thế transaction database, đối soát, outbox, idempotency ở consumer và kế hoạch disaster recovery.
+The RF/min ISR values in the table are starting points for discussion, not mandatory standards. For payment data, Kafka durability does not replace transactional databases, reconciliation, the outbox pattern, consumer idempotency, and disaster recovery plans.
 
-### Một vài cấu hình cần tránh
+### Configurations to avoid
 
-- RF=3 nhưng producer dùng `acks=1`: producer không chờ replication; RF cao không phát huy đầy đủ lợi ích đối với acknowledgement.
-- `acks=all` nhưng min ISR=1: vẫn có thể xác nhận khi chỉ còn một replica trong ISR.
-- min ISR lớn hơn khả năng duy trì ISR bình thường: ghi sẽ bị từ chối thường xuyên, gây gián đoạn ngoài dự kiến.
-- RF=1 cho dữ liệu production quan trọng: không có follower để tiếp quản khi broker chứa leader gặp sự cố.
-- Bật unclean leader election mà không chấp nhận rõ rủi ro mất dữ liệu: có thể khôi phục availability bằng replica thiếu record.
+- RF=3 while the producer uses `acks=1`: the producer does not wait for replication; high RF fails to deliver its full acknowledgement benefit.
+- `acks=all` with min ISR=1: writes can still be acknowledged when only one replica remains in the ISR.
+- Min ISR higher than the cluster's ability to sustain ISR normally: writes will be rejected frequently, causing unexpected outages.
+- RF=1 for critical production data: no followers exist to take over if the leader broker fails.
+- Enabling unclean leader election without explicitly accepting data loss risk: availability may be restored using a replica missing records.
 
-## 7. Cấu hình topic và producer bằng Kafka CLI
+## 7. Configuring topics and producers via Kafka CLI
 
-Phần thực hành cần cluster có ít nhất ba broker đang hoạt động. Ví dụ sử dụng bootstrap server `localhost:9092`; thay bằng địa chỉ của cluster lab. Lệnh tạo topic với RF=3 và min ISR=2:
+The hands-on steps require a cluster with at least three active brokers. Examples use bootstrap server `localhost:9092`; replace with your lab cluster address. Command to create a topic with RF=3 and min ISR=2:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -207,29 +207,29 @@ bin/kafka-topics.sh --bootstrap-server localhost:9092 \
   --config min.insync.replicas=2
 ```
 
-Kiểm tra leader, replica và ISR:
+Check leader, replicas, and ISR:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic orders
 ```
 
-Ví dụ một dòng output:
+Example output line:
 
 ```text
 Topic: orders  Partition: 0  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
 ```
 
-Trong ví dụ này, partition 0 có leader broker 1, ba replica được gán trên broker 1/2/3 và cả ba đang ở ISR.
+In this example, partition 0 has leader broker 1, three replicas assigned across brokers 1/2/3, and all three are in the ISR.
 
-Xem cấu hình topic:
+View topic configuration:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --entity-type topics --entity-name orders --describe
 ```
 
-Thay min ISR khi cần thử nghiệm:
+Change min ISR when testing:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -237,7 +237,7 @@ bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --add-config min.insync.replicas=3
 ```
 
-Sau khi kiểm tra, có thể đặt lại thành hai:
+After testing, you can set it back to two:
 
 ```bash
 bin/kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -245,7 +245,7 @@ bin/kafka-configs.sh --bootstrap-server localhost:9092 \
   --add-config min.insync.replicas=2
 ```
 
-Gửi record với `acks=all`:
+Send records with `acks=all`:
 
 ```bash
 bin/kafka-console-producer.sh --bootstrap-server localhost:9092 \
@@ -253,71 +253,71 @@ bin/kafka-console-producer.sh --bootstrap-server localhost:9092 \
   --producer-property enable.idempotence=true
 ```
 
-Gõ một vài record, ví dụ `order-1001 created`, rồi nhấn `Ctrl+C` để đóng producer. Có thể thử `acks=1` trong một cửa sổ khác để so sánh hành vi khi ISR giảm:
+Type a few records, such as `order-1001 created`, then press `Ctrl+C` to close the producer. You can test `acks=1` in another window to compare behavior when ISR shrinks:
 
 ```bash
 bin/kafka-console-producer.sh --bootstrap-server localhost:9092 \
   --topic orders --producer-property acks=1
 ```
 
-## 8. Mô phỏng ISR giảm và quan sát lỗi ghi
+## 8. Simulating ISR reduction and observing write errors
 
-Thực hiện trong cluster lab có ba broker và topic `orders` RF=3, min ISR=2. Không chạy thử nghiệm này trên topic production.
+Run this in a lab cluster with three brokers and topic `orders` configured with RF=3, min ISR=2. Do not run these experiments on production topics.
 
-### 8.1. Trạng thái bình thường
+### 8.1. Normal state
 
-Chạy `kafka-topics.sh --describe --topic orders` và xác nhận mỗi partition có ISR đủ ba broker. Gửi record bằng producer `acks=all`; ghi nhận kết quả thành công.
+Run `kafka-topics.sh --describe --topic orders` and confirm each partition has all three brokers in its ISR. Send records with an `acks=all` producer; note successful delivery.
 
-### 8.2. Dừng một follower
+### 8.2. Stopping one follower
 
-Chọn một partition và xác định broker leader cùng các follower trong output `--describe`. Dừng một broker đang giữ follower của partition đó, không dừng leader. Ví dụ nếu broker 3 là follower:
+Pick a partition and identify its leader broker and followers in the `--describe` output. Stop one broker holding a follower of that partition—do not stop the leader. For example, if broker 3 is a follower:
 
 ```bash
 docker compose stop broker-3
 ```
 
-Chạy lại `--describe`. Khi follower bị loại khỏi ISR, partition có thể hiển thị `Replicas: 1,2,3` nhưng `Isr: 1,2`. Gửi record với `acks=all`: request vẫn được chấp nhận vì ISR size bằng min ISR là hai và producer chờ cả hai replica còn trong ISR.
+Run `--describe` again. Once the follower is removed from the ISR, the partition may show `Replicas: 1,2,3` but `Isr: 1,2`. Send records with `acks=all`: requests are still accepted because the ISR size equals the min ISR of two, and the producer waits for both remaining ISR replicas.
 
-Khởi động lại follower:
+Restart the follower:
 
 ```bash
 docker compose start broker-3
 ```
 
-Chờ follower bắt kịp và trở lại ISR trước khi sang bước tiếp theo. Container running không đồng nghĩa replica đã đồng bộ.
+Wait for the follower to catch up and rejoin the ISR before moving to the next step. A running container does not automatically mean the replica is synchronized.
 
-### 8.3. Để ISR thấp hơn min ISR
+### 8.3. Letting ISR drop below min ISR
 
-Sau khi cluster đã ổn định, dừng hai follower của partition thử nghiệm trong khi giữ leader hoạt động. Khi ISR chỉ còn leader, thử ghi bằng producer `acks=all`. Broker sẽ từ chối request do ISR size nhỏ hơn hai. Producer có thể báo lỗi như `NotEnoughReplicasException`; nếu ISR giảm trong lúc record đã được append và đang chờ xác nhận, có thể gặp lỗi `NotEnoughReplicasAfterAppendException`.
+Once the cluster is stable, stop both followers of the test partition while keeping the leader running. When only the leader remains in the ISR, try writing with an `acks=all` producer. The broker rejects the request because ISR size is less than two. The producer may report errors such as `NotEnoughReplicasException`; if the ISR drops after the record was already appended and while waiting for confirmation, it may encounter `NotEnoughReplicasAfterAppendException`.
 
-Trong cùng trạng thái thử nghiệm, producer dùng `acks=1` có thể vẫn nhận acknowledgement từ leader. Đây là minh họa cho việc min ISR không bảo vệ request `acks=1`.
+In the same test state, a producer using `acks=1` can still receive acknowledgement from the leader. This illustrates that min ISR does not protect `acks=1` requests.
 
-Khởi động lại các follower và đợi ISR trở về đủ ba:
+Restart the followers and wait for ISR to return to three:
 
 ```bash
 docker compose start broker-2 broker-3
 ```
 
-### 8.4. So sánh min ISR bằng ba
+### 8.4. Comparing with min ISR of three
 
-Khi cả ba replica đã đồng bộ, thay cấu hình topic thành `min.insync.replicas=3`. Dừng một follower trong khi leader vẫn hoạt động. Lúc này ISR size là hai, thấp hơn min ISR bằng ba nên ghi `acks=all` bị từ chối. Khởi động lại follower, chờ ISR đủ ba và kiểm tra ghi hoạt động trở lại.
+Once all three replicas are synchronized, change the topic config to `min.insync.replicas=3`. Stop one follower while keeping the leader active. Now the ISR size is two, below min ISR of three, so `acks=all` writes are rejected. Restart the follower, wait for three in ISR, and verify writes resume.
 
-### 8.5. Bài học từ thử nghiệm
+### 8.5. Lessons from the experiment
 
-Ghi lại kết quả theo bảng:
+Record results in a table:
 
-| RF | Min ISR | ISR hiện tại | `acks=all` | `acks=1` |
+| RF | Min ISR | Current ISR | `acks=all` | `acks=1` |
 |---:|---:|---:|---|---|
-| 3 | 2 | 3 | Thành công, chờ 3 ISR | Thành công sau leader append |
-| 3 | 2 | 2 | Thành công, chờ 2 ISR | Thành công sau leader append |
-| 3 | 2 | 1 | Bị từ chối | Có thể thành công nếu leader còn hoạt động |
-| 3 | 3 | 2 | Bị từ chối | Có thể thành công nếu leader còn hoạt động |
+| 3 | 2 | 3 | Succeeds, waits for 3 ISR | Succeeds after leader append |
+| 3 | 2 | 2 | Succeeds, waits for 2 ISR | Succeeds after leader append |
+| 3 | 2 | 1 | Rejected | May succeed if leader remains active |
+| 3 | 3 | 2 | Rejected | May succeed if leader remains active |
 
-Kết quả chỉ đúng khi partition leader còn hoạt động và broker failure đúng với trạng thái được mô tả. Nếu dừng leader, Kafka cần bầu leader mới; kết quả phụ thuộc số replica còn trong ISR và thời gian failover.
+These outcomes apply only when the partition leader remains active and broker failures match the described states. If the leader stops, Kafka must elect a new leader; outcomes then depend on how many replicas remain in the ISR and the failover duration.
 
-## 9. Cấu hình Java và Spring Kafka
+## 9. Java and Spring Kafka configuration
 
-Với Kafka Java client, có thể cấu hình producer như sau:
+With the Kafka Java client, you can configure the producer as follows:
 
 ```java
 Properties props = new Properties();
@@ -334,9 +334,9 @@ props.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
 props.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, 5);
 ```
 
-Producer idempotent giúp xử lý retry ở tầng Kafka protocol. Ứng dụng vẫn nên tạo event ID ổn định, ghi log correlation ID và xử lý kết quả timeout theo hướng có thể kiểm tra/deduplicate ở consumer.
+An idempotent producer handles retries at the Kafka protocol layer. Applications should still generate stable event IDs, log correlation IDs, and handle timeout outcomes in ways that allow checking or deduplicating at the consumer.
 
-Với Spring Boot, cấu hình tương đương có thể khai báo trong `application.yml`:
+With Spring Boot, equivalent configuration can be declared in `application.yml`:
 
 ```yaml
 spring:
@@ -349,70 +349,70 @@ spring:
         max.in.flight.requests.per.connection: 5
 ```
 
-Topic cần có cấu hình min ISR riêng hoặc nhận giá trị mặc định từ broker. Spring producer config không tự đặt `min.insync.replicas` cho topic. Hãy quản lý cấu hình topic qua Admin API, provisioning script hoặc công cụ quản trị cluster.
+Topics need their own min ISR configuration or inherit the broker default. Spring producer config does not automatically set `min.insync.replicas` on topics. Manage topic configuration via the Admin API, provisioning scripts, or cluster administration tools.
 
-## 10. Theo dõi durability trong vận hành
+## 10. Monitoring durability in operations
 
-Theo dõi `acks` và min ISR trong cấu hình là chưa đủ. Cần quan sát trạng thái thực tế của replica và lỗi produce.
+Checking `acks` and min ISR in configuration files is not enough. You must monitor actual replica state and produce errors.
 
-| Chỉ số/trạng thái | Ý nghĩa vận hành |
+| Metric/state | Operational meaning |
 |---|---|
-| ISR count theo partition | Số replica hiện đủ điều kiện đồng bộ |
-| Under-replicated partitions | Partition có replica chưa theo kịp hoặc không sẵn sàng |
-| Offline partitions | Partition không có leader hoạt động |
-| Produce request latency | Độ trễ có thể tăng khi leader phải chờ follower chậm xác nhận `acks=all` |
-| Produce error rate | Có thể tăng khi ISR nhỏ hơn min ISR hoặc broker không sẵn sàng |
-| `NotEnoughReplicas` errors | Broker từ chối ghi vì ISR không đạt ngưỡng |
-| `NotEnoughReplicasAfterAppend` errors | ISR không còn đủ trong lúc request đang chờ acknowledgement sau append |
-| Leader election/unclean election | Cho biết thay đổi leader và nguy cơ chọn replica thiếu dữ liệu |
+| ISR count per partition | Number of replicas currently qualifying as in sync |
+| Under-replicated partitions | Partitions with replicas not keeping up or unavailable |
+| Offline partitions | Partitions with no active leader |
+| Produce request latency | Latency can increase when the leader waits for slow followers to confirm `acks=all` |
+| Produce error rate | Can rise when ISR falls below min ISR or brokers are unavailable |
+| `NotEnoughReplicas` errors | Broker rejected writes because ISR did not meet threshold |
+| `NotEnoughReplicasAfterAppend` errors | ISR dropped below threshold while the request was waiting for acknowledgement after append |
+| Leader election/unclean election | Indicates leader changes and risk of choosing a replica missing data |
 
-Khi thấy produce latency tăng, hãy kiểm tra follower lag, disk I/O, network giữa broker, request queue và trạng thái ISR. Tăng timeout producer không làm replica đồng bộ nhanh hơn; nó chỉ thay đổi thời gian client chờ trước khi kết luận request thất bại.
+When produce latency increases, check follower lag, disk I/O, inter-broker network, request queues, and ISR state. Increasing producer timeouts does not make replicas synchronize faster; it only changes how long the client waits before concluding a request failed.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ RF=3 đồng nghĩa mọi lần ghi có ba bản sao | Follower có thể nằm ngoài ISR hoặc chưa bắt kịp | Theo dõi ISR và kết hợp min ISR với `acks=all` |
-| Nghĩ `acks=all` luôn chờ đúng RF replica | `all` chỉ chờ các replica hiện thuộc ISR | Đặt min ISR để quy định ngưỡng tối thiểu |
-| Đặt min ISR=2 nhưng producer dùng `acks=1` | Broker vẫn có thể xác nhận khi ISR chỉ còn một | Cấu hình producer `acks=all` cho dữ liệu quan trọng |
-| Đặt min ISR=RF mà không tính bảo trì/sự cố | Chỉ cần một replica rời ISR là ghi bị từ chối | Chọn ngưỡng theo availability và durability SLA |
-| Bật unclean leader election để partition luôn có leader | Có thể bầu replica thiếu record và mất dữ liệu đã xác nhận | Tắt unclean election khi ưu tiên durability |
-| Xem acknowledgement là fsync trên mọi ổ đĩa | Đánh giá sai giới hạn bảo vệ của replication | Hiểu ack là xác nhận replication; thiết kế thêm storage/DR phù hợp |
-| Retry nhưng tạo event ID mới mỗi lần | Consumer không nhận ra cùng một sự kiện nghiệp vụ | Giữ event ID ổn định và dùng producer idempotence |
-| Chỉ theo dõi broker up/down | Không phát hiện follower lag hoặc ISR giảm | Theo dõi ISR, under-replicated partition, produce latency và errors |
+| Thinking RF=3 means every write has three copies | Followers may be out of ISR or lagging | Monitor ISR and combine min ISR with `acks=all` |
+| Thinking `acks=all` always waits for exactly RF replicas | `all` only waits for replicas currently in the ISR | Set min ISR to enforce the minimum threshold |
+| Setting min ISR=2 while producers use `acks=1` | Broker can still acknowledge when ISR drops to one | Configure producers with `acks=all` for critical data |
+| Setting min ISR=RF without accounting for maintenance/faults | One replica leaving ISR causes writes to be rejected | Choose thresholds aligned with availability and durability SLAs |
+| Enabling unclean leader election so partitions always have a leader | May elect a replica missing records and lose confirmed data | Disable unclean election when prioritizing durability |
+| Treating acknowledgement as fsync on every disk | Misjudges the protective scope of replication | Understand ack as replication confirmation; design storage/DR accordingly |
+| Retrying with a new event ID each time | Consumers cannot recognize the same business event | Keep event IDs stable and use producer idempotence |
+| Monitoring only broker up/down status | Misses follower lag or shrinking ISR | Monitor ISR, under-replicated partitions, produce latency, and errors |
 
-## 12. Checklist cấu hình cho topic quan trọng
+## 12. Configuration checklist for critical topics
 
-- [ ] Replication factor phù hợp số broker và failure domain.
-- [ ] Producer dùng `acks=all`.
-- [ ] `min.insync.replicas` phản ánh số bản sao tối thiểu mà nghiệp vụ chấp nhận.
-- [ ] Producer idempotence được bật và các cấu hình tương thích.
-- [ ] Unclean leader election được chọn theo yêu cầu durability/availability.
-- [ ] Replica được phân bố qua rack/zone khi hạ tầng hỗ trợ.
-- [ ] Consumer xử lý idempotent để chịu được retry và replay.
-- [ ] Có cảnh báo khi ISR giảm, under-replicated/offline partition tăng hoặc produce errors xuất hiện.
-- [ ] Có quy trình bảo trì broker và phục hồi replica trước khi tiếp tục thay đổi node khác.
-- [ ] Có backup hoặc chiến lược disaster recovery cho sự cố vượt quá replication factor.
+- [ ] Replication factor matches broker count and failure domains.
+- [ ] Producers use `acks=all`.
+- [ ] `min.insync.replicas` reflects the minimum number of copies acceptable to the business.
+- [ ] Producer idempotence is enabled with compatible settings.
+- [ ] Unclean leader election is set per durability/availability priorities.
+- [ ] Replicas are distributed across racks/zones when infrastructure supports it.
+- [ ] Consumers process idempotently to handle retries and replays.
+- [ ] Alerts trigger when ISR drops, under-replicated/offline partitions rise, or produce errors occur.
+- [ ] Broker maintenance procedures wait for replica recovery before moving to another node.
+- [ ] Backups or disaster recovery strategies exist for incidents exceeding the replication factor.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-1. Replication factor bằng ba có đảm bảo ba replica luôn nằm trong ISR không? Giải thích.
-2. `acks=1` có thể mất record trong tình huống leader failure nào?
-3. `acks=all` chờ những replica nào xác nhận? Vì sao không phải lúc nào cũng chờ đúng RF replica?
-4. `min.insync.replicas` là ngưỡng admission hay số replica mà leader chỉ cần chờ?
-5. Với RF=3 và min ISR=2, điều gì xảy ra khi ISR giảm từ ba xuống hai? Điều gì xảy ra khi ISR chỉ còn một?
-6. Vì sao min ISR không bảo vệ được một produce request dùng `acks=1`?
-7. Khi leader dừng sau khi ISR đã giảm còn hai, vì sao leader mới có thể chỉ còn một ISR?
-8. `acks=all` có đồng nghĩa tất cả replica đã fsync xuống thiết bị lưu trữ không?
-9. Unclean leader election đánh đổi điều gì giữa availability và durability?
-10. Producer idempotence giải quyết loại duplicate nào và vì sao vẫn cần event ID nghiệp vụ?
+1. Does a replication factor of three guarantee that three replicas are always in the ISR? Explain.
+2. Under what leader failure scenario can `acks=1` lose records?
+3. Which replicas does `acks=all` wait for? Why does it not always wait for exactly RF replicas?
+4. Is `min.insync.replicas` an admission threshold or the maximum number of replicas the leader needs to wait for?
+5. With RF=3 and min ISR=2, what happens when ISR drops from three to two? What happens when ISR drops to one?
+6. Why does min ISR not protect a produce request using `acks=1`?
+7. When a leader stops after ISR had already dropped to two, why might the new leader have only one replica in the ISR?
+8. Does `acks=all` mean all replicas have fsynced data to storage devices?
+9. What does unclean leader election trade off between availability and durability?
+10. What type of duplicates does producer idempotence solve, and why are business event IDs still needed?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka — Topic-level configuration](https://kafka.apache.org/documentation/#topicconfigs): `min.insync.replicas`, replication và các cấu hình liên quan đến topic.
-- [Apache Kafka — Producer configuration](https://kafka.apache.org/documentation/#producerconfigs): `acks`, idempotence, retries và giới hạn in-flight request.
-- [Apache Kafka — Design: Replication](https://kafka.apache.org/documentation/#replication): leader/follower, ISR, high watermark và replication protocol.
-- [Apache Kafka — Broker configuration](https://kafka.apache.org/documentation/#brokerconfigs): `unclean.leader.election.enable` và các cấu hình broker liên quan.
-- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): cấu hình producer và tích hợp Kafka client trong Spring.
+- [Apache Kafka — Topic-level configuration](https://kafka.apache.org/documentation/#topicconfigs): `min.insync.replicas`, replication, and topic-related settings.
+- [Apache Kafka — Producer configuration](https://kafka.apache.org/documentation/#producerconfigs): `acks`, idempotence, retries, and in-flight request limits.
+- [Apache Kafka — Design: Replication](https://kafka.apache.org/documentation/#replication): leader/follower, ISR, high watermark, and the replication protocol.
+- [Apache Kafka — Broker configuration](https://kafka.apache.org/documentation/#brokerconfigs): `unclean.leader.election.enable` and related broker settings.
+- [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/): producer configuration and Kafka client integration in Spring.
 
-> `acks=all` cùng `min.insync.replicas` là nền tảng quan trọng cho durability của Kafka, nhưng không thay thế idempotency nghiệp vụ, transaction với database, backup hoặc kế hoạch disaster recovery. Hãy kiểm tra cấu hình và hành vi trên đúng phiên bản Kafka trước khi áp dụng cho dữ liệu production.
+> `acks=all` together with `min.insync.replicas` forms an essential foundation for Kafka durability, but does not replace business-level idempotency, database transactions, backups, or disaster recovery plans. Verify configurations and behavior on your exact Kafka version before applying to production data.

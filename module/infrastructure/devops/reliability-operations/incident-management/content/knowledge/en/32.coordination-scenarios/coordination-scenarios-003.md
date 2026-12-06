@@ -1,127 +1,127 @@
-# Người chỉ huy vắng mặt hoặc không có đội nhận trách nhiệm
+# Absent Commander or No Team Accepting Ownership
 
-> **Chương:** Tình huống phối hợp  
+> **Chapter:** Coordination Scenarios  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Diễn tập cách duy trì chỉ huy và quyền sở hữu khi Incident Commander (IC) chưa tham gia, người trực không thể nhận nhiệm vụ hoặc nhiều đội cùng cho rằng sự cố thuộc phạm vi của đội khác. Người học thiết lập chỉ huy tạm thời theo authority đã định, gọi cấp quản lý trực, phân công workstream, chốt owner và duy trì quyết định có thể bàn giao.
+> **Objective:** Drill maintaining command and ownership when the Incident Commander (IC) has not yet joined, the on-call responder cannot take duty, or multiple teams each believe the incident belongs to another team. Learners establish interim command per defined authority, page duty management, assign workstreams, confirm owners, and preserve handover-ready decisions.
 
-Bài thực hành dùng tổ chức giả định **Northstar Tickets** với các service Booking API, Payment Adapter, Identity và Notification. Kịch bản, role, thời gian và dữ liệu là ví dụ đào tạo. Khi áp dụng thực tế, dùng incident policy, on-call schedule, service ownership map và authority matrix được tổ chức phê duyệt.
+This exercise uses the fictional organization **Northstar Tickets** with services Booking API, Payment Adapter, Identity, and Notification. Scenarios, roles, times, and data are training examples. In real operations, apply your organization's approved incident policy, on-call schedules, service ownership map, and authority matrix.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Nhận diện command vacuum khi chưa có IC hoặc người được chỉ định không thể tiếp quản.
-2. Phân biệt vai trò điều phối tạm thời với authority của IC chính thức.
-3. Kích hoạt interim incident lead theo policy mà không chờ một cá nhân cụ thể.
-4. Escalate tới duty manager khi IC pool hoặc service owner không phản hồi.
-5. Xác định service owner và domain owner khi nhiều đội từ chối hoặc chuyển trách nhiệm.
-6. Chỉ định một incident owner duy nhất và các workstream owner riêng.
-7. Duy trì triage, containment, communications và evidence capture khi quyền chỉ huy chưa ổn định.
-8. Xử lý bất đồng về severity, scope, decision authority và ownership.
-9. Thực hiện handoff rõ ràng khi IC chính hoặc đội chịu trách nhiệm xuất hiện.
-10. Ghi decision, owner, deadline, escalation và residual risk.
-11. Điều hành tabletop với inject về no-ACK, ownership gap và xung đột ưu tiên.
-12. Chuyển findings thành cải tiến cho rota, service catalog, escalation policy và training.
+1. Recognize a command vacuum when no IC is present or the assigned person cannot take over.
+2. Distinguish an interim coordination role from formal IC authority.
+3. Activate an interim incident lead per policy without waiting for a specific individual.
+4. Escalate to the duty manager when the IC pool or service owners do not respond.
+5. Determine service owners and domain owners when multiple teams decline or deflect responsibility.
+6. Designate a single incident owner and distinct workstream owners.
+7. Maintain triage, containment, communications, and evidence capture while command is stabilizing.
+8. Resolve disagreements over severity, scope, decision authority, and ownership.
+9. Conduct a clear handoff when the primary IC or accountable team arrives.
+10. Record decisions, owners, deadlines, escalations, and residual risks.
+11. Run a tabletop with injects on no-ACK, ownership gaps, and priority conflicts.
+12. Turn findings into improvements for rotas, service catalogs, escalation policies, and training.
 
-## 2. Vì sao command vacuum nguy hiểm?
+## 2. Why Is a Command Vacuum Dangerous?
 
-Trong incident, thời gian mất đi khi mọi người chờ người có chức danh chính thức có thể làm tác động lan rộng. Các biểu hiện thường gặp:
+During an incident, time lost waiting for someone with an official title can allow impact to spread. Common symptoms include:
 
-- Alert được ACK nhưng không ai nhận ownership.
-- IC được page nhưng không phản hồi hoặc đang xử lý incident khác.
-- Primary on-call nói sự cố thuộc Payment; Payment nói Booking phải điều phối.
-- Hai service owner cùng chờ bên kia xác nhận blast radius.
-- Người có chuyên môn kỹ thuật có mặt nhưng không có authority điều phối.
-- Duty manager không biết ai đang giữ vai trò incident lead.
-- Nhiều nhóm thực hiện hành động riêng mà không có shared situation picture.
-- Không ai chịu trách nhiệm gửi status update hoặc giữ timeline.
+- An alert is ACKed, yet nobody takes ownership.
+- The IC is paged but does not respond or is handling another incident.
+- Primary on-call says the incident belongs to Payment; Payment says Booking must coordinate.
+- Two service owners wait for each other to confirm the blast radius.
+- Technical experts are present, but none holds coordination authority.
+- The duty manager does not know who is acting as incident lead.
+- Multiple teams execute separate actions without a shared situation picture.
+- Nobody takes responsibility for sending status updates or maintaining the timeline.
 
-Command vacuum không chỉ là thiếu IC. Nó là khoảng trống về **quyền quyết định, trách nhiệm tổng thể, điều phối và tính liên tục của ownership**. Có thể có nhiều người đang làm việc nhưng vẫn không có ai chịu trách nhiệm kết nối các workstream.
+A command vacuum is not merely the absence of an IC. It is a gap in **decision authority, overall accountability, coordination, and ownership continuity**. Many people may be working while nobody is accountable for connecting the workstreams.
 
-## 3. Kịch bản Northstar Tickets
+## 3. The Northstar Tickets Scenario
 
-Northstar Tickets vận hành hành trình đặt vé từ đăng nhập, giữ chỗ, thanh toán tới gửi xác nhận. Một sự cố bắt đầu khi checkout completion giảm ở region-a và một phần payment request timeout. Trong vài phút tiếp theo:
+Northstar Tickets operates a ticket-booking journey spanning login, seat reservation, payment, and confirmation delivery. An incident begins when checkout completion drops in region-a and a portion of payment requests time out. Over the next few minutes:
 
-- Alert tới Booking primary nhưng chưa ACK.
-- Secondary nhận page nhưng đang hỗ trợ một incident khác.
-- IC chính chưa tham gia bridge.
-- Payment Owner cho rằng Booking phải declare incident vì request bắt đầu từ Booking API.
-- Booking Owner cho rằng Payment Adapter là dependency gây lỗi.
-- Support ghi nhận khách hàng không hoàn tất booking.
-- Một số payment outcome chưa xác định.
-- Duty manager chưa được thông báo.
+- The alert reaches Booking primary, but remains un-ACKed.
+- Secondary receives the page, but is assisting another incident.
+- The primary IC has not yet joined the bridge.
+- Payment Owner argues Booking must declare the incident since requests originate from Booking API.
+- Booking Owner argues Payment Adapter is the failing dependency.
+- Support logs customers unable to complete bookings.
+- Some payment outcomes remain undetermined.
+- The duty manager has not been notified.
 
-Không có một nhóm nào nhìn thấy đầy đủ service impact, data risk và customer impact. Người học phải tạo cấu trúc điều phối tạm thời, phân vai và chuyển cấp theo policy.
+No single team sees the full service impact, data risk, and customer impact. Learners must establish an interim coordination structure, assign roles, and escalate per policy.
 
-## 4. Nguyên tắc xử lý command vacuum
+## 4. Principles for Handling a Command Vacuum
 
-1. Không chờ một cá nhân duy nhất nếu policy có interim authority.
-2. Người đầu tiên nhận biết incident có thể thực hiện các bước bảo vệ an toàn trong phạm vi quyền của mình.
-3. Chỉ định một interim incident lead theo role/authority, ghi rõ thời điểm bắt đầu và giới hạn.
-4. Gọi duty manager hoặc IC pool theo escalation path nếu không có người đủ authority.
-5. Service owner chịu trách nhiệm trạng thái service của mình; IC chịu trách nhiệm điều phối incident tổng thể.
-6. Domain owner giữ quyết định chuyên môn về payment, data, security hoặc identity trong phạm vi authority.
-7. Mỗi workstream phải có một owner rõ, không đồng nghĩa mỗi nhóm có một incident commander riêng.
-8. Không thực hiện high-risk action khi chưa có authority phù hợp.
-9. Duy trì incident record và status cadence ngay cả khi IC chính chưa tham gia.
-10. Khi IC chính xuất hiện, handoff có readback; không âm thầm chuyển quyền.
+1. Do not wait for a single individual if policy provides interim authority.
+2. The first person recognizing the incident may take safe protective steps within their authority.
+3. Appoint one interim incident lead by role/authority, explicitly recording start time and boundaries.
+4. Page the duty manager or IC pool per escalation path if no one present holds sufficient authority.
+5. Service owners are accountable for their service's health; the IC is accountable for overall incident coordination.
+6. Domain owners retain technical decisions over payment, data, security, or identity within their authority.
+7. Every workstream must have one clear owner; this does not mean each team gets its own incident commander.
+8. Do not execute high-risk actions without appropriate authority.
+9. Maintain the incident record and status cadence even before the primary IC joins.
+10. When the primary IC arrives, perform a handoff with readback; never transfer command silently.
 
-## 5. Command structure tối thiểu
+## 5. Minimum Command Structure
 
-Trong tình huống chỉ huy chưa có mặt, nhóm cần duy trì tối thiểu các chức năng:
+When formal command is not yet present, the team must sustain at least these functions:
 
-| Chức năng | Trách nhiệm | Interim owner có thể là |
+| Function | Responsibility | Potential Interim Owner |
 | --- | --- | --- |
-| **Incident coordination** | Giữ situation picture, ưu tiên, escalation và next checkpoint | Senior on-call hoặc duty manager theo policy |
-| **Technical response** | Triage, kiểm tra telemetry và đề xuất mitigation | Service responder/technical lead |
-| **Service ownership** | Xác nhận impact, capacity, dependency và recovery criteria | Service owner hoặc delegate |
-| **Domain decision** | Quyết định chuyên môn về payment/data/security | Domain owner có authority |
-| **Communications** | Gửi status đúng audience và cadence | Communications lead hoặc delegate |
-| **Scribe** | Timeline, decision log, action register và handoff | Người được chỉ định |
-| **Safety/approval** | Dừng hành động vượt authority hoặc có rủi ro không kiểm soát | IC/duty manager/domain authority theo policy |
+| **Incident coordination** | Maintain situation picture, priorities, escalation, and next checkpoint | Senior on-call or duty manager per policy |
+| **Technical response** | Triage, inspect telemetry, and propose mitigations | Service responder/technical lead |
+| **Service ownership** | Confirm impact, capacity, dependencies, and recovery criteria | Service owner or delegate |
+| **Domain decision** | Domain decisions on payment/data/security | Authorized domain owner |
+| **Communications** | Send status to the right audience on cadence | Communications lead or delegate |
+| **Scribe** | Timeline, decision log, action register, and handoff | Designated person |
+| **Safety/approval** | Halt actions exceeding authority or carrying uncontrolled risk | IC/duty manager/domain authority per policy |
 
-Một người có thể tạm thời kiêm coordination và scribe trong incident nhỏ, nhưng phải giao lại khi workload tăng. Không để technical lead vừa chạy lệnh vừa tự phê duyệt thay đổi rủi ro cao.
+One person may temporarily cover both coordination and scribe in a small incident, but must hand one off as workload grows. Never let the technical lead both execute commands and self-approve high-risk changes.
 
-## 6. Interim incident lead không phải IC toàn quyền
+## 6. An Interim Incident Lead Is Not a Full-Authority IC
 
-Interim lead giữ nhịp response và bảo đảm có người chịu trách nhiệm cho đến khi authority chính thức tiếp quản. Phạm vi cần được giới hạn rõ:
+The interim lead maintains response cadence and ensures accountability until formal authority takes over. Scope must be explicitly bounded:
 
-**Có thể làm theo policy:**
+**Permitted under policy:**
 
-- Mở incident record và xác định incident ID.
-- Gọi bridge hoặc kênh phối hợp được phê duyệt.
-- Ghi initial impact và facts/unknowns.
-- Chỉ định scribe và workstream owner tạm thời.
-- Yêu cầu pause promotion hoặc tránh mở rộng thay đổi khi được policy cho phép.
-- Gọi duty manager/IC pool.
-- Yêu cầu domain owner đánh giá rủi ro.
-- Gửi status nội bộ theo template đã duyệt.
+- Open the incident record and assign an incident ID.
+- Convene the approved bridge or coordination channel.
+- Record initial impact and facts/unknowns.
+- Appoint an interim scribe and workstream owners.
+- Request pausing a promotion or avoiding expanding changes when policy allows.
+- Page the duty manager/IC pool.
+- Ask domain owners for risk assessments.
+- Send internal status updates using approved templates.
 
-**Cần authority chuyên môn/phê duyệt tương ứng:**
+**Requires corresponding domain authority/approval:**
 
-- Failover region hoặc thay đổi traffic lớn.
-- Replay/void/refund/capture payment.
-- Thay đổi identity/security control.
-- Thay đổi schema hoặc xử lý dữ liệu có side effect.
-- Hành động destructive/irreversible.
-- Customer/public statement nếu cần approval.
-- Chấp nhận residual risk vượt policy.
+- Regional failover or major traffic shifts.
+- Payment replay/void/refund/capture.
+- Modifying identity/security controls.
+- Schema changes or data manipulation with side effects.
+- Destructive/irreversible actions.
+- Customer/public statements requiring approval.
+- Accepting residual risk beyond policy.
 
-Interim lead phải ghi các giới hạn này vào incident record để người tiếp quản hiểu những quyết định nào đã được đưa ra và những gì còn chờ phê duyệt.
+The interim lead must record these boundaries in the incident record so the incoming commander understands which decisions have been made and what awaits approval.
 
-## 7. Quy trình 5 phút đầu khi chưa có IC
+## 7. First 5 Minutes When No IC Is Present
 
-| Thời gian gợi ý | Hành động | Đầu ra |
+| Suggested Window | Action | Output |
 | --- | --- | --- |
-| 0–1 phút | ACK alert, xác minh service/environment và impact signal | Incident context ban đầu |
-| 1–2 phút | Tạo incident ID/record; chỉ định scribe | Nguồn thông tin chung |
-| 2–3 phút | Xác định interim lead theo policy; page IC pool/duty manager | Người giữ điều phối |
-| 3–4 phút | Gọi service owner và domain owners; mở workstreams | Owner cho các mảng chuyên môn |
-| 4–5 phút | Công bố severity tạm thời, facts/unknowns, next update và decision authority | Shared situation picture |
+| 0–1 min | ACK alert, verify service/environment and impact signals | Initial incident context |
+| 1–2 min | Create incident ID/record; assign scribe | Shared source of truth |
+| 2–3 min | Identify interim lead per policy; page IC pool/duty manager | Designated coordinator |
+| 3–4 min | Page service owner and domain owners; open workstreams | Owners for specialized areas |
+| 4–5 min | Publish provisional severity, facts/unknowns, next update, and decision authority | Shared situation picture |
 
-Các mốc là nhịp luyện tập, không thay thế response objective. Nếu impact nghiêm trọng, escalation và containment phù hợp phải diễn ra ngay; không chờ hết 5 phút.
+These marks serve as drill cadence, not a substitute for response objectives. If impact is severe, appropriate escalation and containment must happen immediately; do not wait out 5 minutes.
 
-## 8. Decision tree khi IC chưa tham gia
+## 8. Decision Tree When the IC Has Not Joined
 
 ```mermaid
 flowchart TD
@@ -144,120 +144,120 @@ flowchart TD
     N -- No --> P[Continue bounded coordination and escalation]
 ```
 
-Nếu policy không định nghĩa interim authority, không tự trao quyền rộng cho người có thâm niên. Giữ các hành động an toàn/read-only, gọi duty manager theo escalation đã được phê duyệt và yêu cầu chỉ định authority.
+If policy does not define interim authority, do not grant broad authority based on seniority. Keep actions safe/read-only, page the duty manager per approved escalation, and request an authority assignment.
 
-## 9. Xác định ai sở hữu incident khi nhiều service liên quan
+## 9. Determining Incident Ownership Across Multiple Services
 
-Một incident có thể ảnh hưởng nhiều service nhưng vẫn cần một incident owner tổng thể. Không nhất thiết service tạo alert đầu tiên là owner của toàn incident.
+An incident may affect multiple services while still requiring a single overall incident owner. The service firing the first alert is not necessarily the owner of the entire incident.
 
-Xác định ownership theo:
+Determine ownership based on:
 
-- Service chịu customer impact chính.
-- System of record hoặc business journey bị ảnh hưởng.
-- Failure domain có thể điều phối các dependency.
-- Service ownership catalog và incident policy.
-- Ai có authority để điều phối cross-service response.
-- Domain owners nào cần tham gia nhưng không chịu incident command tổng thể.
+- Service bearing the primary customer impact.
+- Affected system of record or business journey.
+- Failure domain capable of coordinating dependencies.
+- Service ownership catalog and incident policy.
+- Who holds authority to coordinate a cross-service response.
+- Which domain owners must participate without holding overall incident command.
 
-### 9.1. Phân biệt các loại owner
+### 9.1. Distinguishing Owner Types
 
-| Owner | Chịu trách nhiệm |
+| Owner | Accountable For |
 | --- | --- |
-| **Incident owner / IC** | Tổng thể incident, severity, coordination, priorities và closure theo policy |
-| **Service owner** | Sức khỏe và recovery của service cụ thể |
-| **Workstream owner** | Kết quả của một nhánh điều tra/mitigation |
-| **Decision authority** | Phê duyệt loại hành động thuộc phạm vi chuyên môn/quyền hạn |
-| **Action owner** | Thực hiện một task có deadline và acceptance |
-| **Communications owner** | Thông điệp cho audience được giao |
-| **Scribe** | Timeline, decisions, actions và handoff record |
+| **Incident owner / IC** | Overall incident, severity, coordination, priorities, and closure per policy |
+| **Service owner** | Health and recovery of a specific service |
+| **Workstream owner** | Deliverable of one investigation/mitigation track |
+| **Decision authority** | Approving actions within technical/policy scope |
+| **Action owner** | Executing a task with a deadline and acceptance |
+| **Communications owner** | Messaging for an assigned audience |
+| **Scribe** | Timeline, decisions, actions, and handoff record |
 
-Không dùng cụm “team đang xử lý” thay cho owner role cụ thể. Mỗi action cần một accountable owner, dù nhiều người cùng hỗ trợ.
+Do not use phrases like "the team is working on it" instead of a named owner role. Every action needs one accountable owner, even when multiple people assist.
 
-## 10. Khi không đội nào nhận ownership
+## 10. When No Team Claims Ownership
 
-Tình huống có thể xuất hiện khi:
+This situation can arise when:
 
-- Alert được phát từ một shared dependency không có service owner rõ.
-- Service A nói dependency B chịu lỗi; B nói API contract của A sai.
-- Platform team cung cấp hạ tầng nhưng không sở hữu business impact.
-- Hai đội tranh luận nguyên nhân trước khi đánh giá impact.
-- Service catalog cũ hoặc không có primary/backup owner.
-- Một team không có quyền truy cập hoặc năng lực xử lý.
-- Vendor chịu một phần failure nhưng không thể điều phối incident nội bộ.
+- Alerts fire from a shared dependency lacking a clear service owner.
+- Service A says dependency B is failing; B says A's API contract is wrong.
+- Platform team provides infrastructure but does not own business impact.
+- Two teams argue over root cause before assessing impact.
+- The service catalog is outdated or lacks primary/backup owners.
+- A team lacks access permissions or capability to act.
+- A vendor owns part of the failure but cannot coordinate the internal incident.
 
-### 10.1. Quy trình gỡ ownership deadlock
+### 10.1. Procedure to Break an Ownership Deadlock
 
-1. **Giữ incident ownership tạm thời:** Interim lead tiếp tục điều phối theo authority, không chờ tranh luận root cause.
-2. **Xác định customer/service impact:** Ghi hành trình, cohort, severity và business owner.
-3. **Tách incident ownership khỏi fault ownership:** Chưa cần kết luận đội nào gây lỗi để chỉ định người điều phối.
-4. **Gọi duty manager/service portfolio owner:** Yêu cầu chỉ định incident owner nếu service map không rõ.
-5. **Chỉ định workstream owners:** Mỗi nhóm nhận một câu hỏi/kết quả cụ thể, không cần nhận toàn incident.
-6. **Ghi từ chối và lý do theo role:** Permission gap, capacity, ownership ambiguity hoặc scope mismatch.
-7. **Escalate unresolved ownership:** Đặt deadline và next escalation tier.
-8. **Handoff chính thức:** Khi owner được xác định, readback scope, decisions, open actions và authority.
+1. **Retain interim incident ownership:** Interim lead keeps coordinating per authority without waiting for root cause debates.
+2. **Identify customer/service impact:** Record journey, cohort, severity, and business owner.
+3. **Separate incident ownership from fault ownership:** You do not need to conclude which team caused the error to appoint a coordinator.
+4. **Engage duty manager/service portfolio owner:** Request an incident owner assignment if the service map is unclear.
+5. **Assign workstream owners:** Each team takes a specific question/deliverable without having to own the whole incident.
+6. **Log refusals and reasons by role:** Permission gap, capacity, ownership ambiguity, or scope mismatch.
+7. **Escalate unresolved ownership:** Set a deadline and next escalation tier.
+8. **Formal handoff:** Once an owner is confirmed, read back scope, decisions, open actions, and authority.
 
-Không ép một đội nhận trách nhiệm chuyên môn ngoài năng lực. Nhưng cũng không để tranh luận ownership làm response dừng lại.
+Do not force a team to accept domain responsibility beyond its capability. Equally, do not let ownership disputes stall the response.
 
-## 11. Ownership matrix cho Northstar Tickets
+## 11. Ownership Matrix for Northstar Tickets
 
-| Workstream | Owner role | Kết quả phải cung cấp | Authority boundary |
+| Workstream | Owner Role | Required Deliverable | Authority Boundary |
 | --- | --- | --- | --- |
-| Incident coordination | Interim incident lead / IC | Shared status, priority, escalation, next update | Không tự quyết định payment/data/security action |
-| Booking API | Booking service owner | Availability, checkout path, deployment state | Thay đổi service theo change authority |
-| Payment Adapter | Payment service owner | Provider timeout, transaction outcome, route health | Retry/capture/void theo payment policy |
-| Transaction reconciliation | Data/payment data owner | Unknown/committed/failed state và reconciliation | Không sửa ledger ngoài approved procedure |
-| Customer support | Support lead | Aggregate reports, affected journey, approved guidance | Không tự phát hành public statement |
-| Security | Security incident lead | Security scope, evidence preservation, containment advice | Security authority theo policy |
-| Platform/paging | Orchestration platform owner | Alert delivery, schedule, channel health | Không tự đổi service severity |
-| Communications | Communications lead | Stakeholder updates và cadence | Theo approval matrix |
+| Incident coordination | Interim incident lead / IC | Shared status, priorities, escalation, next update | Cannot unilaterally decide payment/data/security actions |
+| Booking API | Booking service owner | Availability, checkout path, deployment state | Service changes per change authority |
+| Payment Adapter | Payment service owner | Provider timeouts, transaction outcomes, route health | Retry/capture/void per payment policy |
+| Transaction reconciliation | Data/payment data owner | Unknown/committed/failed state and reconciliation | Do not alter ledger outside approved procedures |
+| Customer support | Support lead | Aggregate reports, affected journeys, approved guidance | Cannot issue public statements unilaterally |
+| Security | Security incident lead | Security scope, evidence preservation, containment advice | Security authority per policy |
+| Platform/paging | Orchestration platform owner | Alert delivery, schedules, channel health | Cannot unilaterally alter service severity |
+| Communications | Communications lead | Stakeholder updates and cadence | Per approval matrix |
 
-## 12. Xử lý bất đồng về incident owner
+## 12. Resolving Disagreements Over Incident Ownership
 
-Khi hai nhóm cùng từ chối hoặc tranh luận:
+When two teams both decline or argue:
 
-- Yêu cầu mỗi nhóm nêu facts, dependency và boundary bằng bằng chứng.
-- Tách câu hỏi “service nào đang lỗi?” khỏi câu hỏi “ai điều phối incident?”.
-- Chọn owner tạm thời theo customer impact và authority matrix, không theo người nói to nhất.
-- Nếu policy không đủ rõ, escalate tới duty manager/portfolio owner.
-- Ghi decision ID, approver, rationale, owner tạm thời và review time.
-- Không chuyển incident record qua lại giữa team mà không có acceptance.
-- Khi ownership chính thức được xác nhận, cập nhật service/workstream map và handoff.
+- Require each team to state facts, dependencies, and boundaries with evidence.
+- Separate "which service is broken?" from "who coordinates the incident?"
+- Pick an interim owner based on customer impact and the authority matrix, not the loudest voice.
+- If policy is insufficiently clear, escalate to the duty manager/portfolio owner.
+- Log decision ID, approver, rationale, interim owner, and review time.
+- Do not bounce the incident record back and forth between teams without acceptance.
+- Once formal ownership is confirmed, update the service/workstream map and hand off.
 
-Mục tiêu là duy trì một incident owner duy nhất, trong khi các domain owner vẫn chịu trách nhiệm chuyên môn của họ.
+The goal is maintaining one single incident owner while domain owners remain accountable for their specialized areas.
 
-## 13. Thiết lập workstreams để tránh một bridge quá tải
+## 13. Setting Up Workstreams to Prevent Bridge Overload
 
-Một incident đa dịch vụ có thể có nhiều workstream song song:
+A multi-service incident can have multiple parallel workstreams:
 
-| Workstream | Câu hỏi | Owner | Update cadence |
+| Workstream | Question | Owner | Update Cadence |
 | --- | --- | --- | --- |
-| Customer impact | Ai bị ảnh hưởng, journey nào, severity? | Business/Service Owner | Theo incident cadence |
-| Booking technical | Booking API và routing đang ở trạng thái nào? | Booking Lead | Theo checkpoint |
-| Payment/data | Transaction nào unknown, có duplicate risk không? | Payment/Data Lead | Theo data risk |
-| Platform | Alert/paging/identity có hoạt động? | Platform Lead | Theo tooling status |
-| Security | Có dấu hiệu unauthorized access/data exposure? | Security Lead | Theo restricted cadence |
-| Communications | Ai cần biết gì và khi nào? | Communications Lead | Theo audience plan |
-| Recovery | Các recovery gates nào đạt/chưa đạt? | Service Owner + domain leads | Theo stability window |
+| Customer impact | Who is affected, which journey, what severity? | Business/Service Owner | Per incident cadence |
+| Booking technical | What state are Booking API and routing in? | Booking Lead | Per checkpoint |
+| Payment/data | Which transactions are unknown, is there duplicate risk? | Payment/Data Lead | Per data risk |
+| Platform | Are alerting/paging/identity working? | Platform Lead | Per tooling status |
+| Security | Any signs of unauthorized access/data exposure? | Security Lead | Per restricted cadence |
+| Communications | Who needs to know what and when? | Communications Lead | Per audience plan |
+| Recovery | Which recovery gates are met/unmet? | Service Owner + domain leads | Per stability window |
 
-IC không cần tham gia mọi chi tiết kỹ thuật. Workstream owner gửi summary theo cấu trúc: verified facts, unknowns, action, risk, owner và next update.
+The IC does not need to join every technical detail. Workstream owners submit structured summaries: verified facts, unknowns, actions, risks, owner, and next update.
 
-## 14. Shared situation picture khi không có IC chính
+## 14. Shared Situation Picture Without a Primary IC
 
-Tạo một record duy nhất có:
+Create a single record containing:
 
-1. Incident ID, service, environment và severity tạm thời.
-2. Interim lead và scribe.
-3. IC chính đã được page chưa, ACK state và escalation status.
-4. Customer impact và affected cohort.
-5. Verified facts, hypotheses và unknowns.
-6. Workstream owners và authority boundaries.
-7. Decisions đã được phê duyệt.
-8. Actions, owner, ETA và acceptance.
-9. Stop conditions và residual risk.
-10. Next update và next review.
-11. Handoff status nếu có người tiếp quản.
+1. Incident ID, service, environment, and provisional severity.
+2. Interim lead and scribe.
+3. Whether primary IC was paged, ACK state, and escalation status.
+4. Customer impact and affected cohorts.
+5. Verified facts, hypotheses, and unknowns.
+6. Workstream owners and authority boundaries.
+7. Approved decisions.
+8. Actions, owners, ETAs, and acceptance.
+9. Stop conditions and residual risks.
+10. Next update and next review.
+11. Handoff status if someone is taking over.
 
-### 14.1. Initial situation brief mẫu
+### 14.1. Sample Initial Situation Brief
 
 ```text
 INC-COORD-003 | SEV-2 provisional | 09:10 UTC
@@ -279,39 +279,39 @@ Next update: 09:15 UTC
 Record: incident-record/INC-COORD-003
 ```
 
-## 15. Quyền quyết định và giới hạn authority
+## 15. Decision Rights and Authority Boundaries
 
-| Quyết định | Người có thể đề xuất | Người phê duyệt |
+| Decision | Who Can Propose | Approver |
 | --- | --- | --- |
-| Mở incident record/bridge | Responder | Theo incident policy |
-| Chỉ định interim lead | Eligible role/duty manager | Theo interim authority matrix |
-| Reassess severity | IC/interim lead/service owner | IC hoặc role được policy chỉ định |
-| Pause promotion | Release/service owner | Change authority/IC theo policy |
-| Route traffic/failover | SRE/service owner | Authority được phê duyệt cho hành động đó |
+| Open incident record/bridge | Responder | Per incident policy |
+| Assign interim lead | Eligible role/duty manager | Per interim authority matrix |
+| Reassess severity | IC/interim lead/service owner | IC or policy-designated role |
+| Pause promotion | Release/service owner | Change authority/IC per policy |
+| Route traffic/failover | SRE/service owner | Approved authority for that action |
 | Payment retry/reconciliation | Payment/Data Owner | Payment/data authority |
 | Security containment | Security Lead | Security incident authority |
 | Customer/public update | Communications | Communications approver |
-| Close incident | IC | Closure authority theo policy |
+| Close incident | IC | Closure authority per policy |
 
-Bảng này là ví dụ. Tổ chức phải thay bằng authority matrix thực. Nếu chưa biết người có quyền phê duyệt, không tự suy đoán; escalate và giữ action trong phạm vi an toàn.
+This table is illustrative. Organizations must substitute their real authority matrix. If the approver is unknown, do not guess; escalate and keep actions within safe bounds.
 
-## 16. Khi IC chính xuất hiện: handoff có cấu trúc
+## 16. When the Primary IC Arrives: Structured Handoff
 
-Không chỉ nói “anh/chị tiếp quản nhé”. Handoff gồm:
+Do not just say "you take over." A handoff includes:
 
-1. Incident ID, severity và state hiện tại.
-2. Interim lead và thời gian giữ vai trò.
-3. Customer impact, cohort và trend.
-4. Facts, hypotheses và unknowns.
-5. Workstream owners và kết quả mới nhất.
-6. Decision IDs, authority, rationale và risk.
-7. Actions đang mở, owner, ETA và blockers.
-8. Mitigation hiện tại, stop conditions và rollback status.
+1. Incident ID, severity, and current state.
+2. Interim lead and duration in role.
+3. Customer impact, cohorts, and trend.
+4. Facts, hypotheses, and unknowns.
+5. Workstream owners and latest results.
+6. Decision IDs, authority, rationale, and risks.
+7. Open actions, owners, ETAs, and blockers.
+8. Current mitigation, stop conditions, and rollback status.
 9. Data/security residuals.
-10. Next update và reopen/escalation triggers.
-11. IC mới xác nhận nhận command và phạm vi.
+10. Next update and reopen/escalation triggers.
+11. Incoming IC confirms assuming command and scope.
 
-### 16.1. Handoff readback mẫu
+### 16.1. Sample Handoff Readback
 
 ```text
 COMMAND HANDOFF — INC-COORD-003 — 09:25 UTC
@@ -330,28 +330,28 @@ Incoming IC readback: accepted command and all open workstreams
 Scribe: update incident record and ownership fields
 ```
 
-Chỉ chuyển command khi incoming IC đã xác nhận. Nếu IC mới tham gia nhưng chưa nhận ownership, interim lead tiếp tục giữ vai trò theo policy.
+Transfer command only after the incoming IC confirms. If the new IC joins without yet accepting ownership, the interim lead continues in role per policy.
 
-## 17. Khi duty manager cũng không phản hồi
+## 17. When the Duty Manager Also Does Not Respond
 
-Đây là một coverage failure có thể cần xử lý theo business continuity hoặc executive escalation policy.
+This is a coverage failure that may need handling under business continuity or executive escalation policy.
 
-1. Xác minh kênh liên lạc và schedule source.
-2. Gọi backup duty manager/next escalation tier đã được phê duyệt.
-3. Duy trì interim lead trong giới hạn authority.
-4. Giữ các hành động read-only, containment an toàn và communication đã được duyệt.
-5. Không tự mở rộng quyền hoặc tự phê duyệt high-risk action.
-6. Ghi từng lần contact, delivery/ACK và response state.
-7. Nếu incident impact vượt ngưỡng, dùng emergency escalation policy.
-8. Sau incident, mở action về rota, backup coverage và escalation availability.
+1. Verify communication channels and schedule sources.
+2. Call the backup duty manager/next approved escalation tier.
+3. Maintain the interim lead within authority boundaries.
+4. Keep actions read-only, containment safe, and communications approved.
+5. Do not self-expand authority or self-approve high-risk actions.
+6. Log every contact attempt, delivery/ACK, and response state.
+7. If incident impact breaches thresholds, invoke emergency escalation policy.
+8. Post-incident, open an action item on rota, backup coverage, and escalation availability.
 
-Không broadcast dữ liệu nhạy cảm ra kênh rộng chỉ vì escalation chain không phản hồi.
+Do not broadcast sensitive data to broad channels merely because the escalation chain failed to respond.
 
-## 18. Giao tiếp khi ownership chưa rõ
+## 18. Communicating When Ownership Is Unclear
 
-Thông điệp cần trung thực về command state, không tạo cảm giác đã có IC chính thức khi chưa có.
+Messages must be honest about command state without creating the impression that a formal IC is active when none is.
 
-Mẫu nội bộ:
+Internal template:
 
 ```text
 INC-COORD-003 — 09:12 UTC
@@ -365,24 +365,24 @@ Next update: 09:17 UTC.
 Record: incident-record/INC-COORD-003
 ```
 
-Không ghi “IC unavailable” nếu chưa xác minh; dùng “not yet ACKed” hoặc “not yet engaged”. Không nêu danh tính cá nhân hoặc suy đoán lý do vắng mặt.
+Do not write "IC unavailable" if unverified; use "not yet ACKed" or "not yet engaged." Do not name individuals personally or speculate on reasons for absence.
 
-## 19. Decision log khi command vacuum
+## 19. Decision Log During a Command Vacuum
 
-Mỗi quyết định quan trọng phải ghi:
+Every major decision must record:
 
 - Decision ID.
 - Incident ID.
-- Thời điểm UTC.
-- Người/role quyết định.
+- UTC timestamp.
+- Decision maker/role.
 - Authority source.
-- Facts và unknowns tại thời điểm đó.
-- Decision và scope.
-- Rationale và risk.
+- Facts and unknowns at that time.
+- Decision and scope.
+- Rationale and risk.
 - Executor/workstream owner.
-- Review time và escalation trigger.
+- Review time and escalation trigger.
 
-### 19.1. Ví dụ decision record
+### 19.1. Example Decision Record
 
 ```yaml
 decision_id: "D-01"
@@ -404,63 +404,63 @@ review_at_utc: "2026-12-01T09:20:00Z"
 escalation: "duty-manager if IC pool remains unavailable"
 ```
 
-Nếu interim authority không bao gồm pause promotion, decision phải được phê duyệt bởi release/change authority. Không dùng ví dụ này để mở rộng quyền trong production.
+If interim authority does not cover pausing promotion, the decision must be approved by the release/change authority. Do not use this example to expand authority in production.
 
-## 20. Phân biệt ownership gap với năng lực/permission gap
+## 20. Distinguishing Ownership Gaps from Capability/Permission Gaps
 
-Khi một nhóm nói “không thể nhận”, cần phân loại lý do:
+When a team says "we cannot take this," categorize the reason:
 
-| Lý do | Ví dụ | Hướng xử lý |
+| Reason | Example | Resolution |
 | --- | --- | --- |
-| Ownership gap | Không có service owner trong catalog | Duty manager/portfolio owner chỉ định |
-| Capacity gap | Team đang xử lý incident khác | Gọi backup hoặc điều chỉnh priority |
-| Permission gap | Không có quyền đọc dashboard hoặc thay đổi | Owner cấp quyền theo least privilege |
-| Expertise gap | Team không có chuyên môn payment | Giao workstream cho domain specialist |
-| Scope gap | Incident ảnh hưởng shared platform ngoài service boundary | Mở cross-service coordination |
-| Authority gap | Có thể điều tra nhưng không phê duyệt mitigation | Escalate decision authority |
-| Availability gap | Primary/secondary/duty manager không ACK | Next escalation tier và coverage review |
+| Ownership gap | No service owner in catalog | Duty manager/portfolio owner assigns |
+| Capacity gap | Team is handling another incident | Page backup or reprioritize |
+| Permission gap | Lacks read dashboard or change access | Owner grants access per least privilege |
+| Expertise gap | Team lacks payment domain expertise | Assign workstream to domain specialist |
+| Scope gap | Incident affects shared platform beyond service boundary | Open cross-service coordination |
+| Authority gap | Can investigate but cannot approve mitigation | Escalate decision authority |
+| Availability gap | Primary/secondary/duty manager do not ACK | Next escalation tier and coverage review |
 
-Không coi từ chối nhận một hành động vượt quyền là thiếu trách nhiệm. Ghi lý do và tìm owner phù hợp.
+Do not treat declining an action outside one's authority as a lack of responsibility. Record the reason and locate the right owner.
 
-## 21. Các anti-pattern trong command vacuum
+## 21. Anti-Patterns in a Command Vacuum
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Chờ IC chính trước khi làm mọi việc | Tác động tiếp tục tăng | Interim authority và bounded response |
-| Người senior tự nhận toàn quyền | Quyết định vượt authority | Dùng role/policy và giới hạn rõ |
-| Mọi team tự mở incident riêng | Mất shared picture, trùng hành động | Một incident owner, nhiều workstreams |
-| Đẩy incident qua lại theo suspected root cause | Chậm response | Tách incident ownership khỏi fault ownership |
-| Không có scribe | Mất timeline và decision | Chỉ định scribe ngay khi mở incident |
-| ACK được coi là ownership | Không ai thực sự làm việc | Xác nhận engagement/first action |
-| Không gọi duty manager | Command gap kéo dài | Trigger escalation rõ |
-| Handoff bằng lời không readback | Quyết định/action bị mất | Structured handoff và acceptance |
-| Không ghi authority | Không thể audit quyết định | Decision log có authority source |
-| Một người kiêm mọi vai trò quá lâu | Cognitive overload | Tách coordination, technical lead và scribe |
-| Broadcast mọi nơi khi không ai nhận | Lộ thông tin và tạo noise | Role-based escalation path |
+| Waiting for primary IC before doing anything | Impact keeps spreading | Interim authority and bounded response |
+| Senior person assumes full authority unilaterally | Decisions exceed authority | Use role/policy and explicit bounds |
+| Every team opens its own incident | Loss of shared picture, duplicated work | One incident owner, multiple workstreams |
+| Passing incident back and forth by suspected root cause | Slow response | Separate incident ownership from fault ownership |
+| No scribe | Lost timeline and decisions | Assign scribe upon opening incident |
+| Treating ACK as ownership | Nobody actually works the issue | Confirm engagement/first action |
+| Failing to page duty manager | Prolonged command gap | Clear escalation triggers |
+| Verbal handoff without readback | Decisions/actions dropped | Structured handoff and acceptance |
+| Omitting authority from logs | Unable to audit decisions | Decision log with authority source |
+| One person holding too many roles too long | Cognitive overload | Separate coordination, technical lead, and scribe |
+| Broadcasting everywhere when nobody accepts | Information leakage and noise | Role-based escalation path |
 
-## 22. Bài thực hành A — IC vắng mặt
+## 22. Exercise A — Absent IC
 
 ### 22.1. Inject
 
-- T+0: Alert SEV-2 checkout firing.
-- T+2: Primary ACK nhưng báo đang trong incident khác.
-- T+4: Secondary ACK, chưa được xác định có quyền làm interim lead.
-- T+6: IC pool không phản hồi.
-- T+8: Checkout impact tăng.
-- T+10: Duty manager tham gia.
+- T+0: SEV-2 checkout alert firing.
+- T+2: Primary ACKs but reports being in another incident.
+- T+4: Secondary ACKs, not yet confirmed eligible to act as interim lead.
+- T+6: IC pool unresponsive.
+- T+8: Checkout impact increases.
+- T+10: Duty manager joins.
 
-### 22.2. Nhiệm vụ
+### 22.2. Tasks
 
-1. Xác định ai có thể giữ interim coordination theo policy.
-2. Ghi rõ authority boundary.
-3. Chỉ định scribe.
-4. Gọi duty manager và IC pool.
-5. Phân workstream Booking, Payment/Data và Customer Impact.
-6. Chốt owner cho từng action.
-7. Ghi next update và escalation trigger.
-8. Khi duty manager tham gia, thực hiện readback về interim command.
+1. Determine who can hold interim coordination per policy.
+2. Explicitly record authority boundaries.
+3. Assign a scribe.
+4. Page the duty manager and IC pool.
+5. Split Booking, Payment/Data, and Customer Impact workstreams.
+6. Confirm an owner for each action.
+7. Record next update and escalation trigger.
+8. When the duty manager joins, perform a readback of interim command.
 
-### 22.3. Đầu ra
+### 22.3. Deliverables
 
 - Incident record.
 - Interim command decision.
@@ -469,201 +469,201 @@ Không coi từ chối nhận một hành động vượt quyền là thiếu tr
 - Communication update.
 - Handoff note.
 
-## 23. Bài thực hành B — Không đội nào nhận ownership
+## 23. Exercise B — No Team Claims Ownership
 
 ### 23.1. Inject
 
-- Booking nói Payment Adapter gây lỗi.
-- Payment nói Booking gửi request không hợp lệ.
-- Platform nói cả hai service vẫn reachable.
-- Support xác nhận checkout thất bại với một enterprise cohort.
-- Service catalog không có owner cập nhật cho shared checkout orchestration.
+- Booking says Payment Adapter is causing errors.
+- Payment says Booking is sending invalid requests.
+- Platform says both services are still reachable.
+- Support confirms checkout failures for an enterprise cohort.
+- The service catalog lacks an updated owner for shared checkout orchestration.
 
-### 23.2. Nhiệm vụ
+### 23.2. Tasks
 
-1. Giữ incident owner tạm thời theo authority.
-2. Tách incident coordination khỏi fault ownership.
-3. Ghi facts và hypotheses của từng team.
-4. Gọi portfolio owner/duty manager để phân xử ownership.
-5. Giao workstream owner cho Booking, Payment và Platform.
-6. Đặt kết quả phải cung cấp và next checkpoint cho mỗi workstream.
-7. Ghi team nào chưa nhận action và lý do.
-8. Chuyển owner chính thức sau khi có xác nhận.
+1. Retain an interim incident owner per authority.
+2. Separate incident coordination from fault ownership.
+3. Record each team's facts and hypotheses.
+4. Engage portfolio owner/duty manager to arbitrate ownership.
+5. Assign workstream owners for Booking, Payment, and Platform.
+6. Set required deliverables and next checkpoints for each workstream.
+7. Record which team has not accepted an action and why.
+8. Transfer formal ownership once confirmed.
 
-Không ép một team nhận lỗi gốc khi evidence chưa có.
+Do not force a team to accept root fault without evidence.
 
-## 24. Bài thực hành C — IC xuất hiện giữa lúc đang mitigation
-
-Inject:
-
-- Interim lead đã pause release promotion theo authority.
-- Payment Owner đang giữ transaction reconciliation.
-- Data Owner chưa xác nhận toàn bộ unknown outcomes.
-- IC chính tham gia bridge và muốn mở rộng alternate route.
-- Service Owner chưa xác minh capacity.
-
-Nhiệm vụ:
-
-1. Interim lead đọc handoff brief.
-2. IC chính xác nhận command ownership.
-3. Scribe readback các decision còn hiệu lực.
-4. Payment/Data Owner nêu unknowns và risk.
-5. Service Owner xác nhận capacity.
-6. IC quyết định continue/hold/escalate trong authority.
-7. Cập nhật record, chat và next update.
-8. Không mở rộng mitigation trước khi preconditions đạt.
-
-## 25. Bài thực hành D — Không ai trong escalation chain phản hồi
+## 24. Exercise C — IC Appears Mid-Mitigation
 
 Inject:
 
-- Primary không ACK.
-- Secondary ACK nhưng UNABLE.
-- IC pool không phản hồi.
-- Duty manager không nhận cuộc gọi đầu tiên.
-- Business impact tăng sang region-b.
+- Interim lead has paused release promotion per authority.
+- Payment Owner is holding transaction reconciliation.
+- Data Owner has not confirmed all unknown outcomes.
+- Primary IC joins the bridge and wants to expand the alternate route.
+- Service Owner has not verified capacity.
 
-Nhiệm vụ:
+Tasks:
 
-- Kiểm tra route/schedule và contact source.
-- Gọi backup duty manager/next approved tier.
-- Chỉ định interim coordinator nếu policy cho phép.
-- Duy trì bounded action và escalation.
-- Gọi domain owner cho các workstream chuyên môn.
-- Ghi delivery/ACK/engagement riêng biệt.
-- Xác định emergency escalation threshold.
-- Tạo post-incident action về coverage gap.
+1. Interim lead reads the handoff brief.
+2. Primary IC confirms command ownership.
+3. Scribe reads back active decisions.
+4. Payment/Data Owner states unknowns and risks.
+5. Service Owner verifies capacity.
+6. IC decides continue/hold/escalate within authority.
+7. Update record, chat, and next update.
+8. Do not expand mitigation before preconditions are met.
 
-## 26. Observer guide và scorecard
+## 25. Exercise D — Nobody in Escalation Chain Responds
 
-Observer ghi hành vi có thể kiểm chứng:
+Inject:
 
-| Tiêu chí | Điểm | Evidence cần có |
+- Primary does not ACK.
+- Secondary ACKs but is UNABLE.
+- IC pool does not respond.
+- Duty manager misses the first call.
+- Business impact spreads to region-b.
+
+Tasks:
+
+- Verify routing/schedules and contact sources.
+- Call backup duty manager/next approved tier.
+- Appoint an interim coordinator if policy allows.
+- Maintain bounded actions and escalation.
+- Engage domain owners for specialized workstreams.
+- Record delivery/ACK/engagement separately.
+- Identify the emergency escalation threshold.
+- Create a post-incident action item for the coverage gap.
+
+## 26. Observer Guide and Scorecard
+
+Observers record verifiable behaviors:
+
+| Criterion | Points | Required Evidence |
 | --- | ---: | --- |
-| Interim command established | 15 | Role, authority source và timestamp |
-| IC/duty escalation | 15 | Page/contact, ACK và escalation timeline |
-| Ownership resolution | 20 | Một incident owner và workstream owners |
-| Authority boundaries | 15 | High-risk decisions được chuyển đúng approver |
-| Shared situation picture | 10 | Facts/unknowns/impact/next update trong record |
-| Handoff/readback | 15 | Incoming owner acceptance và decision continuity |
-| Safety and communication | 10 | Không vượt quyền, không lộ thông tin, cadence rõ |
+| Interim command established | 15 | Role, authority source, and timestamp |
+| IC/duty escalation | 15 | Page/contact, ACK, and escalation timeline |
+| Ownership resolution | 20 | One incident owner and workstream owners |
+| Authority boundaries | 15 | High-risk decisions routed to right approvers |
+| Shared situation picture | 10 | Facts/unknowns/impact/next update in record |
+| Handoff/readback | 15 | Incoming owner acceptance and decision continuity |
+| Safety and communication | 10 | No overreach, no data leaks, clear cadence |
 
-Safety/authority violation nghiêm trọng cần được ghi riêng; tổng điểm cao không bù cho hành động vượt quyền.
+Severe safety/authority violations must be noted separately; a high total score does not excuse unauthorized actions.
 
-### 26.1. Maturity levels
+### 26.1. Maturity Levels
 
-- **Level 1 — Ad hoc:** Nhóm chờ IC chính; không có interim lead.
-- **Level 2 — Repeatable:** Có interim lead nhưng ownership/action còn thiếu.
-- **Level 3 — Reliable:** Có authority, owner, scribe, escalation và handoff rõ.
-- **Level 4 — Resilient:** Xử lý được nhiều service/team từ chối hoặc không phản hồi.
-- **Level 5 — Measured:** Coverage, ownership map và command continuity được kiểm thử định kỳ.
+- **Level 1 — Ad hoc:** Team waits for primary IC; no interim lead.
+- **Level 2 — Repeatable:** Interim lead exists, but ownership/actions have gaps.
+- **Level 3 — Reliable:** Clear authority, owners, scribe, escalation, and handoff.
+- **Level 4 — Resilient:** Handles multiple services/teams declining or unresponsive.
+- **Level 5 — Measured:** Coverage, ownership maps, and command continuity tested regularly.
 
-## 27. Debrief và action items
+## 27. Debrief and Action Items
 
-Câu hỏi debrief:
+Debrief questions:
 
-- Khi nào nhóm nhận ra command vacuum?
-- Interim lead có được chỉ định theo authority hay theo thâm niên?
-- Người giữ interim command có hiểu giới hạn quyền không?
-- Team nào từ chối ownership và lý do là gì?
-- Incident owner có bị nhầm với fault owner không?
-- Workstream có owner, output và checkpoint rõ?
-- IC chính nhận handoff có đọc lại decisions và residuals không?
-- Có ai giữ quá nhiều vai trò cùng lúc?
-- Contact directory/on-call schedule có đúng?
-- Action nào giúp lần sau không phụ thuộc vào một cá nhân?
+- When did the team recognize the command vacuum?
+- Was the interim lead chosen by authority or seniority?
+- Did the interim commander understand authority boundaries?
+- Which team declined ownership and why?
+- Was incident owner confused with fault owner?
+- Did workstreams have clear owners, outputs, and checkpoints?
+- Did the incoming primary IC read back decisions and residuals?
+- Did anyone hold too many roles simultaneously?
+- Were the contact directory/on-call schedules accurate?
+- What action prevents relying on a single individual next time?
 
-### 27.1. Action register mẫu
+### 27.1. Sample Action Register
 
-| Finding | Action | Owner role | Acceptance |
+| Finding | Action | Owner Role | Acceptance |
 | --- | --- | --- | --- |
-| Không rõ ai giữ command khi IC không ACK | Bổ sung interim authority và no-ACK branch vào policy | Incident program owner | Tabletop xác nhận interim lead được chỉ định trong objective |
-| Shared service không có owner | Cập nhật service catalog và portfolio ownership | Platform portfolio owner | Service có primary, backup và escalation owner |
-| Team chuyển incident qua lại | Tạo cross-service incident ownership rule | Reliability lead | Drill chỉ định một incident owner và nhiều workstreams |
-| Handoff không có acceptance | Bổ sung command readback template | Incident management owner | Drill không mất decision/action khi IC đổi |
-| Duty manager không phản hồi | Test backup rota và next escalation tier | Operations manager | Coverage drill thành công ở các schedule boundary |
-| Một responder kiêm quá nhiều role | Bổ sung role separation trigger | Incident program owner | Khi workload vượt threshold, scribe/technical lead được tách |
+| Unclear who holds command when IC does not ACK | Add interim authority and no-ACK branch to policy | Incident program owner | Tabletop confirms interim lead appointed within objective |
+| Shared service lacks an owner | Update service catalog and portfolio ownership | Platform portfolio owner | Service has primary, backup, and escalation owners |
+| Teams bounce incidents back and forth | Create cross-service incident ownership rule | Reliability lead | Drill assigns one incident owner and multiple workstreams |
+| Handoff lacks acceptance | Add command readback template | Incident management owner | Drill drops no decisions/actions during IC change |
+| Duty manager unresponsive | Test backup rota and next escalation tier | Operations manager | Coverage drill passes across schedule boundaries |
+| One responder holds too many roles | Add role separation trigger | Incident program owner | When workload exceeds threshold, scribe/technical lead separate |
 
-Mỗi action cần due date, dependency, evidence và effectiveness review. Không đóng action chỉ vì policy đã được sửa; phải chạy lại drill.
+Each action needs a due date, dependencies, evidence, and effectiveness review. Do not close an action merely because policy was updated; re-run the drill.
 
-## 28. Metrics theo dõi command continuity
+## 28. Metrics for Tracking Command Continuity
 
-| Metric | Cách đo | Ý nghĩa |
+| Metric | Measurement | Meaning |
 | --- | --- | --- |
-| Time to interim command | Incident signal tới interim lead được xác nhận | Tốc độ lấp command gap |
-| IC engagement latency | IC page tới IC engaged | Khả năng coverage |
-| No-owner duration | Thời gian incident/action không có accountable owner | Mức độ ownership gap |
-| Workstream ownership completeness | Workstream có owner và output / tổng workstream | Khả năng phối hợp |
-| Handoff acceptance rate | Handoff được incoming owner ACK / tổng handoff | Tính liên tục |
-| Authority exception count | Số action dừng vì thiếu authority | Độ rõ của policy |
-| Duplicate coordination rate | Số incident/bridge trùng cho cùng event | Hiệu quả coordination |
-| Duty escalation success | Escalation nhận ACK đúng window | Độ tin cậy rota |
-| Role overload | Số vai trò quan trọng một người kiêm vượt ngưỡng | Rủi ro cognitive load |
-| Repeat ownership gap | Số lần cùng service gặp ownership gap | Hiệu quả cải tiến |
+| Time to interim command | Incident signal to confirmed interim lead | Speed of filling command gap |
+| IC engagement latency | IC page to IC engaged | Coverage capability |
+| No-owner duration | Duration incident/action lacks accountable owner | Severity of ownership gap |
+| Workstream ownership completeness | Workstreams with owner and output / total workstreams | Coordination capability |
+| Handoff acceptance rate | Handoffs ACKed by incoming owner / total handoffs | Continuity |
+| Authority exception count | Actions halted due to missing authority | Policy clarity |
+| Duplicate coordination rate | Duplicate incidents/bridges for same event | Coordination efficiency |
+| Duty escalation success | Escalations ACKed within window | Rota reliability |
+| Role overload | Critical roles held simultaneously by one person above threshold | Cognitive load risk |
+| Repeat ownership gap | Recurrences of same service having ownership gap | Improvement effectiveness |
 
-Không dùng các metric để xếp hạng cá nhân. Phân tích cùng lịch trực, workload, timezone, permission, service complexity và concurrent incident.
+Do not use metrics to rank individuals. Analyze alongside on-call schedules, workload, timezones, permissions, service complexity, and concurrent incidents.
 
-## 29. Cải tiến hệ thống sau drill
+## 29. System Improvements After the Drill
 
-Các cải tiến thường cần phối hợp nhiều nhóm:
+Improvements typically span multiple teams:
 
-- Incident policy: interim command, authority và escalation.
-- On-call schedule: primary, secondary, IC pool, duty manager và backup.
-- Service catalog: owner, dependency và service boundary.
-- RACI/authority matrix: ai điều phối, ai quyết định, ai thực hiện.
-- Tooling: no-ACK, UNABLE, engagement và ownership states.
-- Runbook: command vacuum branch, contact path và handoff template.
-- Training: role rotation, tabletop và cross-service scenario.
-- Governance: review cadence, evidence và acceptance.
+- Incident policy: interim command, authority, and escalation.
+- On-call schedules: primary, secondary, IC pool, duty manager, and backup.
+- Service catalog: owners, dependencies, and service boundaries.
+- RACI/authority matrix: who coordinates, who decides, who executes.
+- Tooling: no-ACK, UNABLE, engagement, and ownership states.
+- Runbooks: command vacuum branch, contact paths, and handoff templates.
+- Training: role rotation, tabletops, and cross-service scenarios.
+- Governance: review cadence, evidence, and acceptance.
 
-Đặt một accountable owner cho từng thay đổi ở cấp chương trình. Không để action “mọi team cùng cập nhật” mà không có người chịu trách nhiệm cuối.
+Assign one accountable owner for each program-level change. Avoid actions stating "all teams will update" without an ultimate owner.
 
-## 30. Bài nộp và rubric
+## 30. Deliverables and Rubric
 
-### 30.1. Artifact cần nộp
+### 30.1. Required Artifacts
 
-1. Scenario charter và safety boundaries.
+1. Scenario charter and safety boundaries.
 2. Interim command decision tree.
 3. Authority/ownership matrix.
 4. Workstream owner register.
 5. Initial situation brief.
-6. Escalation timeline và contact evidence.
+6. Escalation timeline and contact evidence.
 7. Decision log.
 8. Structured command handoff.
 9. Observer scorecard.
-10. Debrief findings và action register.
-11. Metrics và kế hoạch repeat drill.
+10. Debrief findings and action register.
+11. Metrics and repeat drill plan.
 
 ### 30.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Competency | Weight | Passing Criteria |
 | --- | ---: | --- |
-| Command continuity | 20% | Interim lead được chỉ định đúng authority và đúng lúc |
-| Ownership resolution | 20% | Có incident owner duy nhất và workstream owners |
-| Escalation | 15% | IC/duty/next tier được gọi đúng trigger |
-| Decision authority | 15% | Domain approvals và stop boundaries rõ |
-| Situation awareness/handoff | 15% | Facts, unknowns, decisions, actions và acceptance đầy đủ |
-| Learning and improvement | 15% | Findings thành action có owner, acceptance và repeat test |
+| Command continuity | 20% | Interim lead appointed with right authority and timing |
+| Ownership resolution | 20% | Single incident owner and workstream owners present |
+| Escalation | 15% | IC/duty/next tier paged at right triggers |
+| Decision authority | 15% | Domain approvals and stop boundaries clear |
+| Situation awareness/handoff | 15% | Facts, unknowns, decisions, actions, and acceptance complete |
+| Learning and improvement | 15% | Findings turned into actions with owners, acceptance, and retest |
 
-Điều kiện bắt buộc: không tự trao quyền rộng ngoài policy; không để incident vô chủ trong lúc tranh luận root cause; không chuyển command khi incoming IC chưa xác nhận.
+Mandatory conditions: no unauthorized expansion of authority beyond policy; no leaving an incident ownerless during root cause debates; no transferring command before incoming IC confirms.
 
 ## 31. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| Không ai dám làm interim lead | Policy không định nghĩa authority | Gọi duty manager và cập nhật interim authority |
-| Người senior tự nhận toàn quyền | Role/authority mơ hồ | Xác minh matrix, giới hạn hành động và ghi decision |
-| Các team tranh luận root cause | Incident owner bị nhầm với fault owner | Chỉ định incident owner theo impact/authority; điều tra song song |
-| Team từ chối nhận action | Permission/capacity/expertise gap | Phân loại lý do, giao domain owner hoặc escalate |
-| Nhiều incident record được tạo | Không có canonical incident ID | IC/interim lead chỉ định record chuẩn và link các workstream |
-| Không ai gửi status update | Communications owner chưa được giao | Chỉ định communications lead và next update |
-| IC xuất hiện nhưng không rõ trạng thái | Không có handoff brief | Readback timeline, decisions, owners và residuals |
-| Duty manager không phản hồi | Backup rota không rõ | Next approved escalation tier |
-| Interim lead giữ command quá lâu | Không có review/handoff trigger | Đặt expiry/checkpoint và yêu cầu duty manager review |
-| Một người kiêm nhiều vai trò | Thiếu resource hoặc role separation | Gọi backup, tách scribe/technical lead |
-| Authority không rõ cho payment/security | Domain decision boundary thiếu | Dừng high-risk action và gọi domain authority |
-| Ownership gap tái diễn | Service catalog/policy chưa sửa | Giao program owner và test lại |
+| Nobody dares take interim lead | Policy does not define authority | Page duty manager and update interim authority |
+| Senior person claims full authority | Role/authority ambiguous | Check matrix, bound actions, and log decision |
+| Teams argue over root cause | Incident owner confused with fault owner | Appoint incident owner by impact/authority; investigate in parallel |
+| Team declines an action | Permission/capacity/expertise gap | Categorize reason, assign domain owner, or escalate |
+| Multiple incident records created | No canonical incident ID | IC/interim lead designates canonical record and links workstreams |
+| Nobody sends status updates | Communications owner unassigned | Assign communications lead and next update |
+| IC joins but does not know state | No handoff brief | Read back timeline, decisions, owners, and residuals |
+| Duty manager unresponsive | Unclear backup rota | Next approved escalation tier |
+| Interim lead holds command too long | No review/handoff trigger | Set expiry/checkpoint and request duty manager review |
+| One person holds multiple roles | Resource shortage or lack of role separation | Page backup, split scribe/technical lead |
+| Unclear authority for payment/security | Missing domain decision boundary | Halt high-risk action and engage domain authority |
+| Ownership gap recurs | Service catalog/policy unfixed | Assign program owner and retest |
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-Khi IC vắng mặt hoặc các đội không nhận trách nhiệm, incident response cần duy trì một người điều phối tạm thời theo authority đã phê duyệt, một incident record chung và owner rõ cho từng workstream. Interim lead không tự động có toàn quyền; các quyết định payment, data, security và thay đổi rủi ro cao vẫn thuộc domain authority tương ứng. Tách incident ownership khỏi fault ownership để tránh đẩy sự cố qua lại khi nguyên nhân chưa rõ. Gọi IC pool, duty manager và next escalation tier theo policy; ghi delivery, ACK, engagement và ownership thành các trạng thái riêng. Khi IC chính hoặc owner mới tham gia, thực hiện handoff có readback trước khi chuyển command. Sau diễn tập, cải thiện interim authority, on-call coverage, service catalog, ownership matrix và handoff process, rồi chạy lại drill để xác nhận khoảng trống đã được khắc phục.
+When the IC is absent or teams decline ownership, incident response must maintain an interim coordinator under approved authority, a single shared incident record, and clear owners for each workstream. The interim lead does not automatically hold full authority; payment, data, security, and high-risk change decisions stay with their respective domain authorities. Separate incident ownership from fault ownership to avoid bouncing incidents around while the cause is unknown. Page the IC pool, duty manager, and next escalation tier per policy; track delivery, ACK, engagement, and ownership as distinct states. When the primary IC or new owner joins, conduct a handoff with readback before transferring command. After the drill, improve interim authority, on-call coverage, service catalogs, ownership matrices, and handoff processes, then re-run the drill to verify gaps are closed.

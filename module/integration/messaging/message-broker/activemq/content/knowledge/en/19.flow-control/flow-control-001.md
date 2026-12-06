@@ -1,119 +1,119 @@
-# Backpressure và quan hệ tốc độ gửi, tốc độ xử lý với backlog
+# Backpressure and the Relationship Between Send Rate, Processing Rate, and Backlog
 
-> **Chương:** Điều tiết lưu lượng  
-> **Phạm vi:** ActiveMQ Classic và ActiveMQ Artemis trong hệ thống Java/JMS. Trọng tâm là **tốc độ thực tế, lượng message tồn đọng, khả năng làm chậm producer và giới hạn tài nguyên broker**. Các cơ chế ACK, transaction và DLQ chỉ được nhắc ở mức cần thiết để giải thích dòng chảy.
+> **Chapter:** Flow Control  
+> **Scope:** ActiveMQ Classic and ActiveMQ Artemis in Java/JMS systems. The focus is on **actual rates, message backlog, producer throttling, and broker resource limits**. ACK, transaction, and DLQ mechanisms are mentioned only as needed to explain the flow.
 
-## 1. Backpressure xuất hiện khi tốc độ vào vượt khả năng xử lý
+## 1. Backpressure Occurs When Ingress Rate Exceeds Processing Capacity
 
-Giả sử dịch vụ `order-api` gửi lệnh `GenerateInvoice` vào queue. Ban ngày producer gửi trung bình **150 message/giây**, nhưng nhóm invoice worker chỉ xử lý và xác nhận được **100 message/giây**. Broker vẫn có thể tiếp nhận trong một thời gian, nhưng **50 message/giây** bắt đầu tích lũy.
+Suppose the `order-api` service sends `GenerateInvoice` commands to a queue. During the day, the producer sends an average of **150 messages/second**, while the invoice worker group can only process and acknowledge **100 messages/second**. The broker can keep accepting messages for a while, but **50 messages/second** begin to accumulate.
 
 ```mermaid
 flowchart LR
-    P["Order API / Producer<br/>150 msg/s"] -->|"Tốc độ gửi thực tế λ"| B["Broker queue<br/>Backlog tăng +50 msg/s"]
-    B -->|"Tốc độ hoàn tất μ"| C["Invoice consumers<br/>100 msg/s"]
-    B -.->|"Flow control nếu chạm ngưỡng"| P
+    P["Order API / Producer<br/>150 msg/s"] -->|"Actual send rate λ"| B["Broker queue<br/>Backlog grows +50 msg/s"]
+    B -->|"Completion rate μ"| C["Invoice consumers<br/>100 msg/s"]
+    B -.->|"Flow control if threshold reached"| P
 ```
 
-Đây là điểm xuất phát của **backpressure**: thay vì để backlog và mức tiêu thụ tài nguyên tăng không giới hạn, hệ thống **phản hồi sự quá tải về phía nguồn phát** bằng cách chờ, giảm credit, từ chối, giới hạn tốc độ hoặc áp dụng một chính sách có chủ đích.
+This is the starting point of **backpressure**: instead of letting the backlog and resource consumption grow without bound, the system **propagates overload back to the source** by waiting, reducing credit, rejecting, rate limiting, or applying an intentional policy.
 
-**Không đồng nhất backpressure với mất message.** Một producer bị chặn vì broker đầy không có nghĩa message đã biến mất. Ngược lại, một broker vẫn nhận message vào đĩa chưa chắc hệ thống ổn định: backlog có thể tiếp tục tăng đến khi hết dung lượng.
+**Do not equate backpressure with message loss.** A producer blocked because the broker is full does not mean messages have disappeared. Conversely, a broker that still accepts messages to disk does not guarantee the system is stable: the backlog can keep growing until storage runs out.
 
-### 1.1. Các biến phải đo đúng
+### 1.1. Variables That Must Be Measured Accurately
 
-| Ký hiệu | Ý nghĩa | Nguồn số liệu nên dùng |
+| Symbol | Meaning | Recommended metric source |
 |---|---|---|
-| `λ_requested` | Tốc độ ứng dụng **muốn** gửi (message/s) | Request đến API, số lần producer cố gửi |
-| `λ_admitted` | Tốc độ message **được broker chấp nhận/commit** (message/s) | Producer commit thành công và enqueue rate ở broker |
-| `μ_completed` | Tốc độ message được consumer xử lý thành công và **ACK/commit** (message/s) | Dequeue/ACK rate và business success metric |
-| `B` | Backlog/outstanding message của luồng công việc | Queue metrics, phân biệt ready với in-flight |
-| `C` | Số worker hoặc mức xử lý song song thực tế | Consumer count, concurrency limit |
-| `S` | Thời gian xử lý một message | Handler latency + DB/network dependencies |
+| `λ_requested` | Rate the application **wants** to send (messages/s) | Incoming API requests, producer send attempts |
+| `λ_admitted` | Rate of messages **accepted/committed by the broker** (messages/s) | Successful producer commits and broker enqueue rate |
+| `μ_completed` | Rate of messages successfully processed and **ACKed/committed** by consumers (messages/s) | Dequeue/ACK rate and business success metric |
+| `B` | Backlog / outstanding messages of the workflow | Queue metrics, distinguishing ready from in-flight |
+| `C` | Number of workers or actual processing concurrency | Consumer count, concurrency limit |
+| `S` | Processing time per message | Handler latency + DB/network dependencies |
 
-Khi broker đang chịu backpressure, `λ_requested` có thể tiếp tục tăng, trong khi `λ_admitted` giảm xuống vì producer chờ. Nếu chỉ nhìn enqueue rate, bạn có thể tưởng tải đã giảm dù thực tế **caller đang xếp hàng hoặc timeout**.
+When the broker is experiencing backpressure, `λ_requested` may keep rising while `λ_admitted` drops because producers are waiting. If you only look at the enqueue rate, you might mistakenly think load has decreased when in fact **callers are queuing up or timing out**.
 
-## 2. Phương trình backlog: con số cần tính trước khi chỉnh cấu hình
+## 2. The Backlog Equation: Numbers to Calculate Before Tuning
 
-Trong một khoảng đo đủ ngắn và cùng một queue, giả sử không có message hết hạn, bị loại hoặc được chuyển DLQ, ta có:
+Over a sufficiently short measurement interval on the same queue, assuming no messages expire, are dropped, or are moved to a DLQ, we have:
 
 \[
 \Delta B \approx (\lambda_{\mathrm{admitted}}-\mu_{\mathrm{completed}})\Delta t
 \]
 
-hoặc:
+or:
 
 \[
 \frac{dB}{dt}\approx \lambda_{\mathrm{admitted}}-\mu_{\mathrm{completed}}
 \]
 
-khi backlog dương; `B` không thể âm. Khi tính chính xác theo broker, cần hiệu chỉnh những luồng rời queue **không phải business ACK** (expiration, DLQ, quản trị viên xóa message), và không cộng trùng message đang dispatch nếu metric đã bao gồm chúng.
+when the backlog is positive; `B` cannot be negative. When calculating precisely at the broker, adjust for flows leaving the queue that are **not business ACKs** (expiration, DLQ, administrator deletion), and do not double-count dispatched messages if the metric already includes them.
 
-### 2.1. Bài toán quá tải 30 phút
+### 2.1. A 30-Minute Overload Problem
 
-Ví dụ producer được nhận ở **150 msg/s**, consumer xử lý thành công **100 msg/s** liên tục trong 30 phút.
+For example, the producer is admitted at **150 msg/s** and consumers successfully process **100 msg/s** continuously for 30 minutes.
 
 \[
 \Delta B=(150-100)\times30\times60=90\,000\ \text{messages}
 \]
 
-Nếu mỗi message có payload khoảng **2 KiB**, riêng dữ liệu payload đã xấp xỉ:
+If each message has a payload of about **2 KiB**, the payload data alone is approximately:
 
 \[
 90\,000\times2\,048\ \text{bytes}\approx175.8\ \text{MiB}
 \]
 
-Đó **chưa phải** số byte broker thực sự tiêu thụ: metadata, index, journal/WAL, page files, replication, transaction và queue/subscription references làm footprint khác đáng kể.
+This is **not yet** the actual number of bytes consumed by the broker: metadata, indexes, journal/WAL, page files, replication, transactions, and queue/subscription references make the footprint significantly different.
 
-### 2.2. Khi lưu lượng giảm, mất bao lâu để xả backlog?
+### 2.2. When Traffic Drops, How Long Does It Take to Drain the Backlog?
 
-Sau đợt cao điểm, producer còn **60 msg/s**, consumer vẫn xử lý **100 msg/s**. Tốc độ giảm backlog lý tưởng là:
+After the peak, the producer drops to **60 msg/s**, while consumers still process **100 msg/s**. The ideal backlog drain rate is:
 
 \[
 100-60=40\ \text{messages/s}
 \]
 
-Với `B_0=90\,000`:
+With `B_0=90\,000`:
 
 \[
-T_{\mathrm{drain}}\approx \frac{90\,000}{100-60}=2\,250\ \text{s}=37.5\ \text{phút}
+T_{\mathrm{drain}}\approx \frac{90\,000}{100-60}=2\,250\ \text{s}=37.5\ \text{minutes}
 \]
 
-Công thức **chỉ có ý nghĩa nếu `μ > λ_admitted`** trong giai đoạn xả, tốc độ tương đối ổn định và không có công việc đặc biệt như retry storm.
+This formula is **meaningful only if `μ > λ_admitted`** during the drain phase, rates are relatively stable, and there is no special workload such as a retry storm.
 
-Nếu `μ \le \lambda`, backlog **không thể được xả hết bằng cách chờ**. Tăng dung lượng đĩa có thể kéo dài thời gian trước sự cố, nhưng không sửa được bất cân bằng tốc độ.
+If `μ \le \lambda`, the backlog **cannot be drained by waiting**. Increasing disk space can prolong the time before failure, but it does not fix a rate imbalance.
 
-### 2.3. Tốc độ xử lý không chỉ bằng số worker
+### 2.3. Processing Rate Is Not Just the Number of Workers
 
-Một ước lượng thô cho workload đồng nhất:
+A rough estimate for a uniform workload:
 
 \[
 \mu_{\mathrm{ideal}}\approx \frac{C}{E[S]}
 \]
 
-với `E[S]` tính bằng giây/message. Ví dụ bốn worker, mỗi worker tốn trung bình 40 ms thì năng lực lý tưởng khoảng 100 msg/s. Tuy nhiên, nếu PostgreSQL downstream chỉ chịu được 70 cập nhật/giây, **năng lực thực tế không vượt qua nút thắt đó**.
+where `E[S]` is in seconds/message. For example, with four workers each taking an average of 40 ms, the ideal capacity is about 100 msg/s. However, if the downstream PostgreSQL database can handle only 70 updates/second, **actual capacity cannot exceed that bottleneck**.
 
 ```text
-4 workers × (1 / 0.04 s) = 100 msg/s lý tưởng
-Database giới hạn           =  70 commits/s
-Throughput thực tế          ≤  70 msg/s
+4 workers × (1 / 0.04 s) = 100 msg/s ideal
+Database limit            =  70 commits/s
+Actual throughput         ≤  70 msg/s
 ```
 
-Tăng consumer count từ 4 lên 12 trong trường hợp này có thể khiến DB lock contention và retry tăng, làm throughput **tệ hơn**.
+Increasing the consumer count from 4 to 12 in this case can increase DB lock contention and retries, making throughput **worse**.
 
-### 2.4. Little's Law không áp dụng bừa cho hệ đang tích lũy mãi
+### 2.4. Do Not Blindly Apply Little's Law to a Continuously Growing System
 
-Khi hệ thống **ổn định** trong thời gian dài, có thể tham khảo:
+When the system is **stable** over a long period, you can refer to:
 
 \[
 L=\lambda W
 \]
 
-trong đó `L` là số message trung bình trong phạm vi đo, `λ` là throughput trung bình và `W` là thời gian trung bình ở trong phạm vi đó. Muốn ước tính **thời gian chờ queue**, dùng số message **đang chờ**, không lấy tùy tiện cả in-flight/processing để ra latency queue.
+where `L` is the average number of messages within the measurement boundary, `λ` is the average throughput, and `W` is the average time spent within that boundary. To estimate **queue waiting time**, use the number of **waiting** messages—do not arbitrarily include in-flight/processing messages to derive queue latency.
 
-Nếu `λ > μ` kéo dài, backlog đang tăng và hệ thống **không ở steady state**: không áp công thức này như thể đã có thời gian chờ trung bình cố định.
+If `λ > μ` persists, the backlog is growing and the system is **not in steady state**: do not apply this formula as if a fixed average waiting time existed.
 
-## 3. Backpressure đi qua những tầng nào?
+## 3. Which Layers Does Backpressure Pass Through?
 
-Một hệ thống thường có nhiều “vùng đệm” nối tiếp. Nếu chỉ giới hạn một vùng, hàng đợi có thể chuyển sang vùng khác.
+A system usually has multiple "buffers" in series. If you limit only one layer, the queue can simply shift to another layer.
 
 ```mermaid
 flowchart LR
@@ -126,46 +126,46 @@ flowchart LR
     W -->|"ACK / commit"| B
 ```
 
-### 3.1. Backpressure phía producer
+### 3.1. Producer-Side Backpressure
 
-Khi broker chặn hoặc báo lỗi gửi vì chạm giới hạn, thời gian `send()` hoặc `Session.commit()` có thể tăng, hoặc call thất bại, tùy JMS client/transport và cấu hình.
+When the broker blocks or returns a send error due to hitting a limit, the duration of `send()` or `Session.commit()` may increase, or the call may fail, depending on the JMS client/transport and configuration.
 
-**Không giả định mọi `send()` luôn block trực tiếp:** client có thể buffer/asynchronous send, còn thao tác đồng bộ hoặc transaction commit mới là nơi lộ ra giới hạn. Vì vậy cần đo **cả send latency và commit latency**.
+**Do not assume every `send()` always blocks directly:** the client may buffer or send asynchronously, while synchronous operations or transaction commits are where the limit surfaces. Therefore, you must measure **both send latency and commit latency**.
 
-### 3.2. Giới hạn bộ nhớ broker khác giới hạn đĩa
+### 3.2. Broker Memory Limits Differ from Disk Limits
 
-Broker có thể kiểm soát:
+The broker can control:
 
-- Bộ nhớ giữ message đang chờ dispatch.
-- Kho lưu trữ persistent hoặc journal.
-- Khu vực temporary storage/paging.
-- Số kết nối, session, producer/consumer và credit/window.
+- Memory holding messages waiting for dispatch.
+- Persistent storage or journal.
+- Temporary storage / paging areas.
+- Number of connections, sessions, producers/consumers, and credits/windows.
 
-Cho phép spill-to-disk hoặc paging thường chỉ **dịch áp lực từ RAM sang disk**, không xóa chênh lệch `λ-μ`. Khi disk hoặc I/O cạn, thời gian gửi/ACK tăng mạnh và broker có nguy cơ không còn phục vụ bình thường.
+Allowing spill-to-disk or paging usually only **shifts pressure from RAM to disk** without eliminating the `λ-μ` gap. When disk space or I/O is exhausted, send/ACK times spike and the broker risks failing to serve normally.
 
-### 3.3. Prefetch và consumer credit chưa phải kiểm soát tốc độ producer
+### 3.3. Prefetch and Consumer Credit Are Not Producer Rate Controls
 
-ActiveMQ Classic có prefetch; Artemis có consumer window/credit theo client và protocol. Chúng giới hạn lượng message **đã giao cho consumer nhưng chưa hoàn tất**, hữu ích khi consumer chậm.
+ActiveMQ Classic has prefetch; Artemis has per-client and per-protocol consumer windows/credits. They limit the number of messages **delivered to a consumer but not yet completed**, which is useful when consumers are slow.
 
-Giảm prefetch từ 1000 xuống 10 có thể giảm message giữ ở client và cải thiện chia tải, nhưng nếu producer vẫn gửi 150 msg/s còn consumer chỉ ACK 100 msg/s, backlog **vẫn tăng 50 msg/s** ở broker. Prefetch không tạo thêm năng lực xử lý.
+Reducing prefetch from 1000 to 10 can reduce client-held messages and improve load balancing, but if the producer still sends 150 msg/s while consumers ACK only 100 msg/s, the backlog **still grows by 50 msg/s** on the broker. Prefetch does not create additional processing capacity.
 
-### 3.4. Phải phản hồi tới upstream mới gọi là điều tiết đầu-cuối
+### 3.4. End-to-End Flow Control Requires Propagating Feedback Upstream
 
-Nếu thread HTTP giữ request trong lúc `JMS send` bị block, nhưng server cho phép tạo thêm vô hạn thread/requests, hàng đợi chỉ chuyển từ broker sang app server.
+If HTTP threads hold requests while `JMS send` is blocked, yet the server allows unlimited threads/requests to be created, the queue simply moves from the broker to the app server.
 
-Thiết kế tốt hơn:
+A better design:
 
-1. Giới hạn số request đang xử lý và số send đang in-flight.
-2. Đặt timeout rõ ràng cho việc gửi/commit và cho HTTP caller.
-3. Khi hết capacity, trả `429 Too Many Requests` hoặc `503 Service Unavailable` theo hợp đồng API (không tùy tiện retry vô hạn).
-4. Nếu cần retry, dùng exponential backoff + jitter + giới hạn tổng số lần/độ tuổi.
-5. Đo số request bị từ chối, độ trễ gửi và độ dài queue, không chỉ số message được broker nhận.
+1. Limit the number of in-progress requests and in-flight sends.
+2. Set explicit timeouts for send/commit and for HTTP callers.
+3. When out of capacity, return `429 Too Many Requests` or `503 Service Unavailable` per the API contract (do not retry indefinitely).
+4. If retries are needed, use exponential backoff + jitter + a cap on total attempts/age.
+5. Measure rejected requests, send latency, and queue depth—not just the number of messages accepted by the broker.
 
-**Không ACK HTTP thành công “đã nhận đơn hàng” khi không chắc JMS message đã được broker chấp nhận**, trừ khi có durable outbox hoặc một cơ chế lưu chờ được thiết kế riêng.
+**Do not return an HTTP success ACK ("order received") when you are not sure the JMS message was accepted by the broker**, unless there is a durable outbox or a purpose-built staging mechanism.
 
-## 4. ActiveMQ Classic: `producerFlowControl` và `systemUsage`
+## 4. ActiveMQ Classic: `producerFlowControl` and `systemUsage`
 
-ActiveMQ Classic có cơ chế **producer flow control** để làm chậm hoặc chặn producer khi destination/store sử dụng đến ngưỡng tài nguyên. Ví dụ trong `activemq.xml`, đặt cấu hình ở **broker hiện có**, không tạo một broker thứ hai:
+ActiveMQ Classic has a **producer flow control** mechanism to slow down or block producers when a destination/store reaches resource thresholds. For example, in `activemq.xml`, place the configuration inside the **existing broker**—do not create a second broker:
 
 ```xml
 <destinationPolicy>
@@ -194,48 +194,48 @@ ActiveMQ Classic có cơ chế **producer flow control** để làm chậm hoặ
 </systemUsage>
 ```
 
-Đây là **mảnh cấu hình minh họa**, phải gộp vào đúng phần `destinationPolicy`/`systemUsage` sẵn có. Đặc biệt, giới hạn `storeUsage` phải phù hợp dung lượng store **đang sử dụng**, và tuyệt đối không copy các giá trị nhỏ này nguyên xi vào broker production.
+This is an **illustrative configuration snippet** and must be merged into the existing `destinationPolicy`/`systemUsage` sections. In particular, the `storeUsage` limit must match the capacity of the store **currently in use**, and never copy these small values verbatim into a production broker.
 
-### 4.1. Các giới hạn tác động khác nhau
+### 4.1. Limits Have Different Effects
 
-| Thành phần Classic | Chức năng chính | Sai lầm thường gặp |
+| Classic Component | Primary Function | Common Mistake |
 |---|---|---|
-| `producerFlowControl=true` | Cho phép broker điều tiết producer khi destination chạm giới hạn phù hợp | Nghĩ rằng bật lên thì producer luôn bị chặn ở một tốc độ cố định |
-| `policyEntry memoryLimit` | Ngưỡng usage bộ nhớ cho destination | Nghĩa là “queue chỉ chứa tối đa 1 MiB message vật lý” |
-| `systemUsage.memoryUsage` | Ngân sách sử dụng bộ nhớ broker | Không đồng nghĩa heap JVM tối đa |
-| `systemUsage.storeUsage` | Giới hạn phần persistence store được hạch toán theo broker | Không đồng nhất với kích thước payload hoặc free disk thật |
-| `systemUsage.tempUsage` | Giới hạn vùng lưu tạm khi broker cần | Không phải giới hạn kích thước một message |
+| `producerFlowControl=true` | Allows the broker to throttle producers when a destination reaches the relevant limit | Thinking that enabling it always caps producers at a fixed rate |
+| `policyEntry memoryLimit` | Memory usage threshold for a destination | Thinking "the queue can hold at most 1 MiB of physical messages" |
+| `systemUsage.memoryUsage` | Broker memory usage budget | Not synonymous with maximum JVM heap |
+| `systemUsage.storeUsage` | Limit for the persistence store accounted by the broker | Not identical to payload size or actual free disk |
+| `systemUsage.tempUsage` | Limit for temporary storage when needed by the broker | Not the size limit of a single message |
 
-Với queue persistent, broker có thể sử dụng **persistent store** thay vì giữ toàn bộ backlog trong RAM; cách các giới hạn kích hoạt flow control phụ thuộc memory cursor, store usage và version. Do đó, muốn thử tình trạng producer bị chặn, cần **quan sát ngưỡng usage thực sự được chạm**, không chỉ đặt `memoryLimit` rồi mặc định chắc chắn `send()` block.
+For persistent queues, the broker can use the **persistent store** instead of keeping the entire backlog in RAM; how limits trigger flow control depends on memory cursors, store usage, and version. Therefore, to test producer blocking, you must **observe the actual usage threshold being reached**, rather than setting `memoryLimit` and assuming `send()` will definitely block.
 
-### 4.2. Nếu producer bị chặn thì điều gì xảy ra?
+### 4.2. What Happens If a Producer Is Blocked?
 
-Một luồng khả dĩ:
+One possible flow:
 
 ```text
-Producer gửi nhanh -> Destination/store usage tăng
-                    -> Chạm resource limit
-                    -> Broker ngừng cấp capacity hoặc điều tiết send
-                    -> send()/commit() chậm, có thể timeout/fail
-                    -> Consumer ACK làm tài nguyên được giải phóng
-                    -> Producer tiếp tục
+Producer sends fast -> Destination/store usage rises
+                    -> Reaches resource limit
+                    -> Broker stops granting capacity or throttles send
+                    -> send()/commit() slows down, may timeout/fail
+                    -> Consumer ACK frees resources
+                    -> Producer resumes
 ```
 
-Thời điểm gửi được unblock có thể phụ thuộc store cleanup, cursor, transaction và tình trạng các queue khác. **Không nên** sử dụng call `send()` bị block như semaphore đáng tin cậy giữa các thread ứng dụng. Ứng dụng vẫn cần giới hạn concurrency/timeout của chính nó.
+When a send becomes unblocked can depend on store cleanup, cursors, transactions, and the state of other queues. **Do not** use a blocked `send()` call as a reliable semaphore across application threads. The application still needs its own concurrency limits and timeouts.
 
-### 4.3. Tùy chọn chặn, trả lỗi và timeout
+### 4.3. Blocking, Error, and Timeout Options
 
-Classic có các tùy chọn về xử lý khi hết tài nguyên và producer flow control, ví dụ cấu hình `sendFailIfNoSpace` hoặc các chính sách timeout thích hợp theo phiên bản. Hành vi **chờ** và **trả lỗi** khác nhau về mặt hợp đồng ứng dụng:
+Classic provides options for handling resource exhaustion and producer flow control, such as configuring `sendFailIfNoSpace` or appropriate timeout policies depending on the version. **Waiting** and **returning an error** behave differently in terms of the application contract:
 
-- **Chờ:** giữ producer/thread và kéo dài latency; cần deadline upstream rõ ràng.
-- **Trả lỗi:** producer biết request chưa được chấp nhận bình thường; cần có chiến lược retry an toàn.
-- **Không có kết quả rõ ràng do mất kết nối:** producer có thể không biết message đã được broker nhận chưa; cần `eventId` ổn định/idempotency.
+- **Waiting:** holds the producer/thread and increases latency; requires clear upstream deadlines.
+- **Returning an error:** the producer knows the request was not normally accepted; requires a safe retry strategy.
+- **Ambiguous outcome due to connection loss:** the producer may not know whether the broker received the message; requires a stable `eventId`/idempotency.
 
-Trước khi đổi các thuộc tính nâng cao, kiểm tra tài liệu schema/config của **phiên bản Classic đang vận hành**. Đừng áp tên field hay mặc định của Artemis vào Classic.
+Before changing advanced attributes, check the schema/config documentation for the **Classic version in operation**. Do not apply Artemis field names or defaults to Classic.
 
-## 5. ActiveMQ Artemis: `address-full-policy` quyết định điều gì?
+## 5. ActiveMQ Artemis: What Does `address-full-policy` Decide?
 
-Artemis kiểm soát bộ nhớ address và xử lý khi address đạt ngưỡng `max-size-bytes`. Trong `etc/broker.xml`, ví dụ address `flow.test`:
+Artemis controls address memory and handles what happens when an address reaches the `max-size-bytes` threshold. In `etc/broker.xml`, for example on address `flow.test`:
 
 ```xml
 <address-settings>
@@ -246,42 +246,42 @@ Artemis kiểm soát bộ nhớ address và xử lý khi address đạt ngưỡn
 </address-settings>
 ```
 
-Đặt vào phần `<address-settings>` hiện có, không tạo mục trùng không chủ đích. Với ví dụ này, threshold là **8 MiB bộ nhớ address được hạch toán theo cơ chế Artemis**, **không phải** cam kết kích thước tối đa của journal trên đĩa.
+Place this inside the existing `<address-settings>` section without creating unintended duplicates. In this example, the threshold is **8 MiB of address memory as accounted by Artemis**, **not** a guarantee of maximum journal size on disk.
 
-### 5.1. Bốn hướng xử lý khi address full
+### 5.1. Four Policies When an Address Is Full
 
-| Chính sách | Hành vi chính | Hệ quả vận hành |
+| Policy | Primary Behavior | Operational Consequence |
 |---|---|---|
-| `BLOCK` | Điều tiết/chặn producer khi address vượt ngưỡng | **Backpressure thực sự** hướng về nguồn, nhưng có thể làm sender chậm hoặc timeout |
-| `PAGE` | Chuyển message sang page files trên disk | Hấp thụ burst và mở rộng backlog trên disk; **không** tự giới hạn `λ_requested` |
-| `FAIL` | Từ chối message mới khi address full | Ứng dụng phải xử lý lỗi và chính sách retry |
-| `DROP` | Bỏ message mới theo policy | **Không phù hợp** khi nghiệp vụ không chấp nhận mất message |
+| `BLOCK` | Throttles/blocks producers when the address exceeds the threshold | **True backpressure** toward the source, but can slow down or time out senders |
+| `PAGE` | Moves messages to page files on disk | Absorbs bursts and expands backlog on disk; **does not** limit `λ_requested` on its own |
+| `FAIL` | Rejects new messages when the address is full | Application must handle errors and retry policy |
+| `DROP` | Drops new messages according to policy | **Unsuitable** when the business cannot tolerate message loss |
 
-Artemis thường được triển khai với **paging** cho nhiều workload. `PAGE` không phải vô hạn: disk usage, page limits (nếu được cấu hình), I/O và các cơ chế bảo vệ khác vẫn có giới hạn.
+Artemis is commonly deployed with **paging** for many workloads. `PAGE` is not infinite: disk usage, page limits (if configured), I/O, and other safeguards still have limits.
 
-**Cần kiểm tra protocol:** cách chặn/đẩy kết quả về `JMS send` hoặc AMQP producer có thể khác giữa Artemis Core, OpenWire và AMQP 1.0; buffer/credit ở client có thể làm việc “block” hiển lộ muộn. Không khẳng định chỉ cần `BLOCK` là mọi phương thức `send()` đều block đồng bộ ngay.
+**Check the protocol:** how blocking/feedback reaches `JMS send` or an AMQP producer can differ among Artemis Core, OpenWire, and AMQP 1.0; client-side buffers/credits can delay when "blocking" becomes visible. Do not claim that `BLOCK` alone makes every `send()` call block synchronously immediately.
 
-### 5.2. Khi dùng multicast
+### 5.2. When Using Multicast
 
-Một address MULTICAST có thể có nhiều queue/subscription. Mỗi subscription có backlog riêng nhưng tài nguyên address và disk vẫn có thể được chia sẻ. Một durable subscription offline nhiều giờ có thể giữ nhiều message, làm address memory/paging/store chịu áp lực dù những consumer khác ACK nhanh.
+A MULTICAST address can have multiple queues/subscriptions. Each subscription has its own backlog, but address and disk resources can still be shared. A durable subscription offline for hours can retain many messages, putting pressure on address memory/paging/store even if other consumers ACK quickly.
 
-Với fan-out, đừng chỉ theo dõi tổng số producer message: phải nhìn từng subscription queue, số message đang chờ, số đang giao, tuổi backlog và các giới hạn tài nguyên liên quan.
+With fan-out, do not monitor only total producer messages: you must inspect each subscription queue, pending count, delivering count, backlog age, and related resource limits.
 
-### 5.3. Phân biệt cấu hình address và consumer window
+### 5.3. Distinguishing Address Configuration from Consumer Window
 
-- `max-size-bytes` cùng `address-full-policy`: điều khiển **khi nào broker bắt đầu phản ứng với memory usage của address**.
-- Consumer window/credit: điều khiển **broker cấp bao nhiêu delivery cho consumer**.
-- Application worker limit: điều khiển **bao nhiêu nghiệp vụ được xử lý đồng thời**.
+- `max-size-bytes` with `address-full-policy`: controls **when the broker starts reacting to address memory usage**.
+- Consumer window/credit: controls **how many deliveries the broker grants to a consumer**.
+- Application worker limit: controls **how much business work runs concurrently**.
 
-Điều chỉnh một thông số không tự động thay thế hai thông số còn lại.
+Tuning one parameter does not automatically replace the other two.
 
-## 6. Ví dụ Java JMS: đo tốc độ gửi, thời gian commit và tốc độ xử lý
+## 6. Java JMS Example: Measuring Send Rate, Commit Time, and Processing Rate
 
-Mục đích bài thực hành là đo **đường đi của áp lực** khi producer nhanh hơn consumer, sau đó điều chỉnh giới hạn broker để quan sát throttling.
+The goal of this lab is to measure the **path of pressure** when the producer is faster than the consumer, and then adjust broker limits to observe throttling.
 
-Ví dụ dùng **ActiveMQ Classic OpenWire JMS client** và `javax.jms`, chạy trên Classic hoặc Artemis có **OpenWire acceptor**. Cấu hình `flow.test` ở hai broker ở mục trước là **hai phương án riêng**, không phải cấu hình cùng một broker.
+The example uses the **ActiveMQ Classic OpenWire JMS client** and `javax.jms`, running against Classic or Artemis with an **OpenWire acceptor**. The `flow.test` configurations for the two brokers in the previous sections are **two separate alternatives**, not configurations for the same broker.
 
-### 6.1. Maven dependency
+### 6.1. Maven Dependency
 
 ```xml
 <dependency>
@@ -291,14 +291,14 @@ Ví dụ dùng **ActiveMQ Classic OpenWire JMS client** và `javax.jms`, chạy 
 </dependency>
 ```
 
-Phiên bản chỉ để minh họa. Client/broker, JDK và policy thực tế cần được kiểm thử tương thích.
+The version is illustrative only. The actual client/broker, JDK, and policy must be tested for compatibility.
 
-### 6.2. Chương trình đo: `FlowControlProbe.java`
+### 6.2. Measurement Program: `FlowControlProbe.java`
 
-Chạy **hai tiến trình** trên cùng queue `flow.test`:
+Run **two processes** on the same queue `flow.test`:
 
-- Producer `produce 150 120`: cố gắng gửi khoảng 150 msg/s trong 120 giây; mỗi message khoảng 2 KiB, commit mỗi 20 message.
-- Consumer `consume 20 120`: giả lập thời gian xử lý tối thiểu 20 ms/message, commit từng message; năng lực lý tưởng dưới 50 msg/s vì còn chi phí JMS/broker.
+- Producer `produce 150 120`: attempts to send about 150 msg/s for 120 seconds; each message is about 2 KiB, committing every 20 messages.
+- Consumer `consume 20 120`: simulates a minimum processing time of 20 ms/message, committing each message; ideal capacity is under 50 msg/s due to JMS/broker overhead.
 
 ```java
 import java.util.concurrent.locks.LockSupport;
@@ -347,7 +347,7 @@ public final class FlowControlProbe {
                 : factory.createConnection(user, password);
 
         try {
-            // Mỗi process có Session riêng, không chia sẻ giữa thread.
+            // Each process has its own Session, not shared across threads.
             Session session = connection.createSession(
                     true, Session.SESSION_TRANSACTED);
             try {
@@ -410,7 +410,7 @@ public final class FlowControlProbe {
                             Math.max(maxCommitNanos, commitCost);
                 }
 
-                // Không cố "bù" backlog send bằng burst khi vừa bị block.
+                // Do not try to "catch up" send backlog with a burst right after being blocked.
                 next = Math.max(next + interval, System.nanoTime());
             }
 
@@ -423,7 +423,7 @@ public final class FlowControlProbe {
             }
         } catch (Exception e) {
             try {
-                session.rollback(); // Chỉ rollback batch chưa commit.
+                session.rollback(); // Rolls back only the uncommitted batch.
             } catch (Exception rollback) {
                 e.addSuppressed(rollback);
             }
@@ -463,9 +463,9 @@ public final class FlowControlProbe {
                 }
 
                 try {
-                    // Giả lập thời gian nghiệp vụ; production không sleep.
+                    // Simulates business processing time; do not sleep in production.
                     Thread.sleep(workMs);
-                    session.commit(); // ACK sau xử lý thành công.
+                    session.commit(); // ACK after successful processing.
                     processed++;
                 } catch (Exception e) {
                     try {
@@ -489,166 +489,166 @@ public final class FlowControlProbe {
 }
 ```
 
-**Giới hạn đo lường phải hiểu:**
+**Measurement Limitations You Must Understand:**
 
-- `sent` tăng sau `send()`, nhưng **chưa chắc tất cả batch đã commit** nếu chương trình lỗi giữa chừng. Con số `admittedRateApprox` chỉ là tốc độ gửi thành công **trong lần chạy kết thúc bình thường**, sau khi commit phần còn lại; **broker enqueue rate** vẫn là nguồn đối chiếu.
-- Đo cả `sendTotalMs` lẫn `commitTotalMs` vì flow control/DB journal có thể thể hiện chủ yếu ở bước commit.
-- `workMs=20` đưa trần lý thuyết dưới 50 message/giây với một consumer; thời gian commit JMS khiến tốc độ thực tế thấp hơn.
-- `Thread.sleep` mô phỏng service time, **không** dùng làm cách điều tiết consumer production.
-- Khi quá tải, call `send` hoặc `commit` có thể chờ lâu hơn thời gian `seconds`. Đây là điều quan sát cần ghi nhận, không phải lỗi bộ đo.
-- Bài test chỉ chạy trên queue thử nghiệm. Không bắn hàng chục nghìn message vào broker đang phục vụ khách hàng.
+- `sent` increments after `send()`, but **not all batches are guaranteed to have committed** if the program fails mid-run. The `admittedRateApprox` figure is only the successful send rate **in a normally completed run**, after committing the remainder; the **broker enqueue rate** remains the source of truth for cross-checking.
+- Measure both `sendTotalMs` and `commitTotalMs` because flow control/DB journal effects may show up primarily at the commit step.
+- `workMs=20` sets a theoretical ceiling below 50 messages/second for a single consumer; JMS commit overhead makes the actual rate lower.
+- `Thread.sleep` simulates service time—it is **not** a mechanism for throttling production consumers.
+- Under overload, a `send` or `commit` call may wait longer than `seconds`. This is an observation to record, not a bug in the probe.
+- Run this test only on a test queue. Do not blast tens of thousands of messages into a broker serving live customers.
 
-### 6.3. Cách chạy và đối chiếu
+### 6.3. How to Run and Compare
 
-Chạy hai process đã build classpath theo cấu hình của dự án:
+Run the two processes with the classpath built according to your project's configuration:
 
 ```bash
-# Terminal 1: một consumer xử lý chậm
+# Terminal 1: one slow consumer
 java -cp "target/classes:target/dependency/*" \
   FlowControlProbe consume 20 180
 
-# Terminal 2: producer cố gửi 150 msg/s
+# Terminal 2: producer attempting 150 msg/s
 java -cp "target/classes:target/dependency/*" \
   FlowControlProbe produce 150 120
 ```
 
-Trên Unix classpath tách phần tử bằng `:`, trên Windows dùng `;`. Ví dụ giả định dependency JAR đã nằm trong `target/dependency`; bài này không chạy build/test thật.
+On Unix, classpath entries are separated by `:`; on Windows, use `;`. The example assumes dependency JARs are in `target/dependency`; this guide does not execute an actual build/test.
 
-**Lượt A:** Broker có giới hạn tài nguyên đủ lớn để chưa block. So sánh tốc độ producer và consumer; queue backlog tăng.
+**Run A:** The broker has resource limits large enough not to block yet. Compare the producer and consumer rates; the queue backlog grows.
 
-**Lượt B:** Trên **broker thử nghiệm**, hạ ngưỡng tài nguyên phù hợp và áp policy `BLOCK` (Artemis) hoặc bật flow control/giới hạn usage phù hợp (Classic). Quan sát send/commit latency tăng, tốc độ admitted giảm hoặc producer báo lỗi/timeout theo chính sách.
+**Run B:** On a **test broker**, lower the resource thresholds appropriately and apply the `BLOCK` policy (Artemis) or enable flow control/appropriate usage limits (Classic). Observe send/commit latency rising, admitted rate dropping, or the producer reporting errors/timeouts per policy.
 
-**Lượt C:** Thêm một consumer process nữa; đo xem `μ_completed` có tăng tương ứng không. Nếu downstream DB là bottleneck, việc thêm consumer không nhất thiết tăng hiệu suất.
+**Run C:** Add a second consumer process; measure whether `μ_completed` increases proportionally. If the downstream DB is the bottleneck, adding consumers will not necessarily increase throughput.
 
-Mỗi lượt phải dùng queue sạch hoặc ghi nhận **backlog ban đầu**, tránh kết luận sai vì còn message từ lượt trước.
+Each run must use a clean queue or record the **initial backlog** to avoid drawing wrong conclusions from leftover messages from a previous run.
 
-## 7. Dùng metric nào để biết hệ thống đang được điều tiết?
+## 7. Which Metrics Show That the System Is Being Throttled?
 
-Nên xem ba nhóm thông số trong cùng một time window, ví dụ 10 giây/60 giây:
+You should inspect three groups of metrics within the same time window, for example 10 seconds/60 seconds:
 
-### 7.1. Broker rate: enqueue, dequeue/ACK, backlog
+### 7.1. Broker Rates: Enqueue, Dequeue/ACK, Backlog
 
-| Metric | ActiveMQ Classic | ActiveMQ Artemis | Cách diễn giải |
+| Metric | ActiveMQ Classic | ActiveMQ Artemis | Interpretation |
 |---|---|---|---|
-| Message được broker nhận | `EnqueueCount/Enqueue rate` của destination | `MessagesAdded` hoặc rate suy ra | `λ_admitted`, không phải toàn bộ request cố gửi |
-| Message được hoàn tất/ACK | `DequeueCount`/rate; chú ý metric loại destination | `MessagesAcknowledged` hoặc rate suy ra | Proxy của `μ_completed`, cần so với business success |
-| Message tồn đọng | `QueueSize` và số liệu pending theo MBean | `MessageCount` và queue statistics | Phải hiểu metric có bao gồm delivering không |
-| Đang giao chưa ACK | `InFlightCount` | `DeliveringCount` | Công việc ở consumer/client buffer |
-| Áp lực bộ nhớ/store | `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage` | Address size, paging, journal/disk usage | Biết ngưỡng tài nguyên nào đang chạm |
-| Producer bị nghẽn | Send/commit latency, timeout/error ở client | Send/commit latency, blocked/rate/timeout | Broker nhận chậm có thể là flow control chủ đích |
+| Messages accepted by broker | Destination `EnqueueCount/Enqueue rate` | `MessagesAdded` or derived rate | `λ_admitted`, not all attempted requests |
+| Messages completed/ACKed | `DequeueCount`/rate; mind destination type metrics | `MessagesAcknowledged` or derived rate | Proxy for `μ_completed`, compare against business success |
+| Backlogged messages | `QueueSize` and MBean pending metrics | `MessageCount` and queue statistics | Must know whether the metric includes delivering messages |
+| Delivered, unACKed | `InFlightCount` | `DeliveringCount` | Work sitting in consumer/client buffers |
+| Memory/store pressure | `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage` | Address size, paging, journal/disk usage | Identifies which resource threshold is being hit |
+| Throttled producer | Client send/commit latency, timeouts/errors | Send/commit latency, blocked/rate/timeouts | Slow broker acceptance may be intentional flow control |
 
-**Chú ý về tên metric:** API/JMX version có thể khác nhau. `QueueSize`/`MessageCount` không nhất thiết cùng nghĩa chính xác với “ready”; một số bộ đếm có thể đã bao gồm in-flight, scheduled hoặc paged message. **Không cộng QueueSize + InFlightCount máy móc** khi chưa biết định nghĩa metric.
+**Note on metric names:** API/JMX versions can differ. `QueueSize`/`MessageCount` do not necessarily mean "ready" strictly; some counters may already include in-flight, scheduled, or paged messages. **Do not mechanically add QueueSize + InFlightCount** without knowing the metric definition.
 
-### 7.2. Bộ chỉ báo cảnh báo sớm
+### 7.2. Early Warning Indicators
 
-- `λ_admitted > μ_completed` liên tục trong nhiều cửa sổ: backlog sẽ tăng.
-- Backlog tăng cùng **tuổi message cũ nhất** tăng: ứng dụng đang chậm dần so với nhu cầu.
-- `λ_admitted` giảm nhưng `λ_requested` không giảm, send latency/timeout tăng: flow control đã lan đến producer.
-- Paging/storage tăng liên tục: broker đang “mượn đĩa” để đệm burst, không phải workload đã ổn định.
-- Consumer count tăng nhưng ACK rate đứng yên: downstream bottleneck hoặc contention.
-- Ready queue thấp nhưng delivering/unsettled cao: prefetch/credit hoặc handler đã giữ quá nhiều message ở client.
+- `λ_admitted > μ_completed` continuously across multiple windows: the backlog will grow.
+- Growing backlog accompanied by rising **oldest message age**: the application is falling behind demand.
+- `λ_admitted` drops while `λ_requested` does not drop, and send latency/timeouts rise: flow control has propagated to the producer.
+- Paging/storage grows continuously: the broker is "borrowing disk" to buffer bursts, not running a stable workload.
+- Consumer count rises while ACK rate stays flat: downstream bottleneck or contention.
+- Low ready queue but high delivering/unsettled count: prefetch/credit or handlers are holding too many messages on the client.
 
-Chỉ có queue depth không đủ để đánh giá SLO. Một queue có 50.000 message có thể bình thường khi có capacity và thời gian xử lý rõ ràng; ngược lại, queue 500 message với một consumer chậm và deadline ngắn có thể đã quá hạn.
+Queue depth alone is not enough to assess an SLO. A queue with 50,000 messages can be normal when capacity and processing time are accounted for; conversely, a 500-message queue with one slow consumer and a tight deadline may already be breaching its SLA.
 
-### 7.3. Phân biệt queue delay với end-to-end latency
+### 7.3. Distinguishing Queue Delay from End-to-End Latency
 
-Ghi ba timestamp nghiệp vụ khi có thể:
+Record three business timestamps whenever possible:
 
 ```text
-createdAt (producer tạo event)
-brokerAcceptedAt (quan sát ở broker nếu có nguồn đáng tin)
-businessCommittedAt (consumer hoàn tất side effect)
+createdAt (producer creates event)
+brokerAcceptedAt (observed at broker if a reliable source exists)
+businessCommittedAt (consumer completes side effect)
 ```
 
-Không dựa mù vào đồng hồ của hai máy để tính microsecond latency nếu chưa đồng bộ thời gian. Kết hợp histogram `send/commit latency`, `queue waiting age` và `handler latency`. Message TTL, scheduled delivery hoặc redelivery khiến một con số `JMSTimestamp` không đủ giải thích toàn bộ.
+Do not blindly rely on clocks across two machines to compute microsecond latency if clocks are not synchronized. Combine histograms of `send/commit latency`, `queue waiting age`, and `handler latency`. Message TTL, scheduled delivery, or redelivery mean a single `JMSTimestamp` value cannot explain the entire timeline.
 
-## 8. Thiết kế điều tiết theo mục tiêu SLO, không theo cảm tính
+## 8. Designing Flow Control Around SLO Targets, Not Guesswork
 
-Giả sử dịch vụ cam kết 95% hóa đơn hoàn thành trong **2 phút**. Không nên chỉ đặt `max-size-bytes` thật lớn để tránh block; backlog dài có thể khiến message vẫn an toàn trên đĩa nhưng **trễ SLO**.
+Suppose a service commits to completing 95% of invoices within **2 minutes**. You should not simply set `max-size-bytes` very large to avoid blocking; a long backlog may keep messages safe on disk while **violating the SLO**.
 
-### 8.1. Tính budget backlog
+### 8.1. Calculating a Backlog Budget
 
-Nếu năng lực xử lý ổn định là **100 msg/s**, với tối đa **120 giây** chờ ở queue, một ước lượng sơ bộ về backlog chấp nhận được là:
+If steady processing capacity is **100 msg/s** and the maximum queue wait is **120 seconds**, a rough estimate of acceptable backlog is:
 
 \[
 B_{\mathrm{budget}}\approx100\times120=12\,000\ \text{messages}
 \]
 
-Đây là budget cho **thời gian chờ ở queue trong điều kiện năng lực xử lý duy trì**, không phải bảo đảm 95th percentile delay; cần trừ thêm thời gian xử lý, retry, downstream jitter và safety margin. Với `λ_requested` có burst, dùng phân phối độ trễ chứ không chỉ trung bình.
+This is a budget for **queue waiting time under sustained processing capacity**, not a guarantee of 95th percentile delay; you must also subtract processing time, retries, downstream jitter, and a safety margin. For bursty `λ_requested`, use latency distributions rather than averages alone.
 
-### 8.2. Hai chiến lược khác nhau
+### 8.2. Two Different Strategies
 
-**Chiến lược A — ưu tiên giữ message, chấp nhận tăng latency tạm thời:**
+**Strategy A — prioritize preserving messages, accepting temporary latency increases:**
 
-- Dùng persistent delivery và lưu trữ/paging có giám sát.
-- Có giới hạn backlog/tuổi tồn và alert trước khi cạn disk.
-- Có khả năng tăng throughput consumer hoặc hạ tốc độ upstream.
-- Rõ ràng với caller rằng request có thể đang ở trạng thái `ACCEPTED` chứ chưa `COMPLETED`.
+- Use persistent delivery and monitored storage/paging.
+- Enforce backlog/age limits and alert before disk exhaustion.
+- Have the ability to scale up consumer throughput or throttle upstream rates.
+- Be explicit with callers that a request may be in `ACCEPTED` state rather than `COMPLETED`.
 
-**Chiến lược B — ưu tiên deadline/capacity:**
+**Strategy B — prioritize deadlines/capacity:**
 
-- Đặt ngưỡng in-flight và backlog phù hợp với SLO.
-- Khi hết capacity, trả lỗi có thể retry (`429/503`) hoặc circuit-break sớm.
-- Không dùng `DROP` cho message tài chính/đơn hàng trừ khi hợp đồng nghiệp vụ cho phép.
-- Có timeout và idempotency key, tránh retry storm khi service hồi phục.
+- Set in-flight and backlog thresholds aligned with the SLO.
+- When out of capacity, return retryable errors (`429/503`) or circuit-break early.
+- Do not use `DROP` for financial/order messages unless the business contract permits it.
+- Enforce timeouts and idempotency keys, avoiding a retry storm when the service recovers.
 
-### 8.3. Không dùng DLQ hoặc retry như bộ điều tiết tốc độ
+### 8.3. Do Not Use DLQ or Retries as a Rate Limiter
 
-DLQ dành cho trường hợp không xử lý được message theo policy, không phải cách “xả bớt” workload hợp lệ khi consumer chậm. Retry không có backoff có thể **tăng tải xử lý** đúng lúc hệ thống đang yếu nhất. Nếu nguồn xử lý được 100/s mà gửi 150/s, chuyển 50/s vào retry queue không làm workload biến mất — chỉ thay thời điểm và vị trí backlog.
+A DLQ is for messages that cannot be processed according to policy—not a way to "offload" valid workload when consumers are slow. Retrying without backoff can **increase processing load** right when the system is weakest. If the downstream can process 100/s and you send 150/s, moving 50/s into a retry queue does not make the workload disappear—it only changes the timing and location of the backlog.
 
-## 9. Ma trận thử nghiệm backpressure
+## 9. Backpressure Test Matrix
 
-| Ca thử | Thiết lập | Kỳ vọng cần kiểm chứng |
+| Test Case | Setup | Expected Behavior to Verify |
 |---|---|---|
-| **λ dưới μ** | Producer 50/s, consumer 100/s | Backlog không tăng kéo dài |
-| **λ trên μ** | Producer 150/s, consumer 100/s | Backlog tăng xấp xỉ 50/s trước khi có flow control |
-| **Thay đổi λ** | Sau 30 phút đổi 150/s → 60/s | Backlog giảm nếu consumer duy trì 100/s |
-| **Classic flow control** | Usage chạm ngưỡng với `producerFlowControl=true` | Producer latency/timeout thay đổi; xác minh usage thực sự chạm |
-| **Artemis BLOCK** | `address-full-policy=BLOCK`, áp lực address tăng | Tốc độ accepted bị điều tiết, kiểm tra sender/commit behavior |
-| **Artemis PAGE** | `address-full-policy=PAGE` | Backlog dịch sang disk, đo page count/disk và send latency |
-| **Artemis FAIL** | Address full với FAIL | Ứng dụng nhận lỗi, không retry nóng |
-| **Artemis DROP** | Chỉ trong môi trường test không chứa dữ liệu thật | Thấy rủi ro mất message và dấu hiệu giám sát |
-| **Thêm consumer** | 1 → 2 → 4 consumer | ACK rate tăng tới điểm bottleneck; không mặc định tuyến tính |
-| **DB slowdown** | Tăng handler latency gấp đôi | `μ` giảm, backlog tăng; circuit breaker/alert hoạt động |
-| **Prefetch thấp/cao** | Thay giới hạn dispatch | Khác in-flight và fairness; không thay quy luật λ−μ |
-| **Producer timeout** | Broker chậm/block vượt deadline | Upstream fail fast, không tạo thread/requests vô hạn |
-| **Khôi phục sau overload** | Hạ λ hoặc nâng μ | Đo thời gian drain và độ tuổi message đến khi hết lag |
+| **λ below μ** | Producer 50/s, consumer 100/s | Backlog does not grow continuously |
+| **λ above μ** | Producer 150/s, consumer 100/s | Backlog grows ~50/s before flow control kicks in |
+| **Changing λ** | After 30 minutes change 150/s → 60/s | Backlog shrinks if consumers sustain 100/s |
+| **Classic flow control** | Usage reaches threshold with `producerFlowControl=true` | Producer latency/timeouts change; verify usage actually hit threshold |
+| **Artemis BLOCK** | `address-full-policy=BLOCK`, address pressure increases | Accepted rate is throttled; check sender/commit behavior |
+| **Artemis PAGE** | `address-full-policy=PAGE` | Backlog moves to disk; measure page count/disk and send latency |
+| **Artemis FAIL** | Address full with FAIL | Application receives errors, no hot-loop retries |
+| **Artemis DROP** | Only in a test environment without real data | Observe message-loss risk and monitoring signals |
+| **Adding consumers** | 1 → 2 → 4 consumers | ACK rate rises up to the bottleneck; do not assume linear scaling |
+| **DB slowdown** | Double handler latency | `μ` drops, backlog grows; circuit breaker/alerts fire |
+| **Low/high prefetch** | Change dispatch limit | Changes in-flight and fairness; does not alter λ−μ law |
+| **Producer timeout** | Broker slow/blocked beyond deadline | Upstream fails fast, does not spawn unbounded threads/requests |
+| **Recovery after overload** | Lower λ or raise μ | Measure drain time and message age until lag clears |
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**“Queue vẫn nhận được message nên hệ thống khỏe.”** Chưa chắc. Nếu `λ > μ`, backlog đang tiêu thụ bộ nhớ/đĩa và message mới ngày càng chờ lâu.
+**"The queue is still accepting messages, so the system is healthy."** Not necessarily. If `λ > μ`, the backlog is consuming memory/disk and new messages are waiting longer and longer.
 
-**“Tăng prefetch sẽ xử lý được nhiều message hơn.”** Chưa chắc. Nó có thể tăng số delivery in-flight nhưng không tăng sức mạnh database hoặc CPU xử lý.
+**"Increasing prefetch will process more messages."** Not necessarily. It can increase in-flight deliveries, but it does not increase database or CPU processing power.
 
-**“PAGE là backpressure.”** PAGE chủ yếu lưu trữ backlog ra disk. Cần cơ chế điều tiết/từ chối rõ ràng nếu muốn nguồn phát biết hệ thống đã quá khả năng.
+**"PAGE is backpressure."** PAGE primarily stores the backlog on disk. You need an explicit throttling or rejection mechanism if you want the source to know the system is over capacity.
 
-**“BLOCK bảo đảm không mất message trong mọi lỗi.”** Không. Broker có thể hỏng disk, producer mất connection khi commit không rõ trạng thái, hoặc client retry gây duplicate. Cần delivery mode, HA và idempotency đúng.
+**"BLOCK guarantees no message loss under any failure."** No. The broker can suffer disk failure, the producer can lose its connection during an ambiguous commit, or client retries can cause duplicates. You need proper delivery modes, HA, and idempotency.
 
-**“Thêm 10 consumer thì throughput tăng 10 lần.”** Chỉ khi bottleneck ở worker và downstream đủ năng lực. Nếu database/API là nút thắt, nhiều consumer có thể tăng lock contention và timeout.
+**"Adding 10 consumers increases throughput 10x."** Only if the bottleneck is in the workers and downstream has sufficient capacity. If a database/API is the bottleneck, more consumers can increase lock contention and timeouts.
 
-**“Backlog = queue size + in-flight.”** Chỉ đúng khi định nghĩa metric của broker bảo đảm hai số không giao nhau. Xác minh API/JMX trước khi cộng.
+**"Backlog = queue size + in-flight."** Only true when the broker's metric definitions guarantee the two counts are disjoint. Verify the API/JMX definition before adding them.
 
-**“DLQ giải quyết quá tải.”** DLQ là cơ chế cô lập thất bại, không giảm số sự kiện nghiệp vụ hợp lệ phải xử lý.
+**"DLQ solves overload."** A DLQ is a failure isolation mechanism; it does not reduce the number of valid business events that must be processed.
 
-## 11. Câu hỏi vận dụng
+## 11. Practice Questions
 
-1. Producer được broker nhận 240 message/s, consumer ACK 180 message/s liên tục 15 phút. Backlog tăng bao nhiêu? Nếu message trung bình 4 KiB, payload thô là bao nhiêu MiB?
-2. Backlog ban đầu 60.000 message; producer giảm xuống 80/s, consumer xử lý 200/s. Ước lượng thời gian xả hết nếu tốc độ ổn định.
-3. Vì sao phải đo **λ_requested** và **λ_admitted** riêng, nhất là khi Classic đang bật `producerFlowControl`?
-4. Artemis dùng `PAGE` và disk còn trống. Có thể kết luận hệ thống không cần backpressure ở upstream không? Vì sao?
-5. Classic có prefetch=1000 và consumer chỉ ACK 10/s. Hãy giải thích vì sao queue ready có thể giảm mà business completion vẫn chậm.
-6. API dùng thread-per-request, khi `send()` block thì số thread tăng không giới hạn. Thiết kế lại giới hạn concurrency, timeout, trả `429/503` và idempotency như thế nào?
-7. Có 8 consumer, mỗi consumer lý tưởng 25/s, nhưng database chỉ chịu 120 commits/s. Nếu producer gửi 170/s thì backlog tăng tối thiểu theo xấp xỉ bao nhiêu message/s?
-8. Một queue đang backlog 8.000 message, worker ACK 100/s, SLO queue waiting 90 giây. Bạn sẽ xem những metric nào để quyết định có phải giảm tốc nguồn phát ngay?
+1. A producer is accepted by the broker at 240 messages/s, while consumers ACK 180 messages/s continuously for 15 minutes. How much does the backlog grow? If the average message is 4 KiB, how many MiB is the raw payload?
+2. Initial backlog is 60,000 messages; producer drops to 80/s, consumer processes 200/s. Estimate the time to drain completely if rates stay steady.
+3. Why must **λ_requested** and **λ_admitted** be measured separately, especially when Classic has `producerFlowControl` enabled?
+4. Artemis uses `PAGE` and the disk still has free space. Can we conclude the system needs no upstream backpressure? Why or why not?
+5. Classic has `prefetch=1000` and the consumer ACKs only 10/s. Explain why the ready queue can drop while business completion remains slow.
+6. An API uses thread-per-request; when `send()` blocks, the thread count grows without bound. How would you redesign concurrency limits, timeouts, `429/503` responses, and idempotency?
+7. There are 8 consumers, each ideally capable of 25/s, but the database handles only 120 commits/s. If the producer sends 170/s, at least how many messages/s will the backlog grow by?
+8. A queue has a backlog of 8,000 messages, workers ACK 100/s, and the queue waiting SLO is 90 seconds. Which metrics would you inspect to decide whether to throttle the source immediately?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): giới hạn tài nguyên và điều tiết producer của Classic.
-- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): phân phối trước và giới hạn in-flight ở client.
-- [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): các lựa chọn cấu hình có ảnh hưởng throughput/latency.
-- [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): address-full-policy, producer và consumer flow control.
-- [ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): hành vi PAGE và giới hạn lưu trữ.
-- [ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): queue/address metrics và vận hành.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): định nghĩa `Session`, `MessageProducer`, `commit` và ACK semantics.
+- [ActiveMQ Classic — Producer Flow Control](https://activemq.apache.org/components/classic/documentation/producer-flow-control): Classic resource limits and producer throttling.
+- [ActiveMQ Classic — Prefetch Policy](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): pre-dispatching and client-side in-flight limits.
+- [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): configuration options affecting throughput/latency.
+- [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): address-full-policy, producer and consumer flow control.
+- [ActiveMQ Artemis — Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): PAGE behavior and storage limits.
+- [ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html): queue/address metrics and operations.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): definitions of `Session`, `MessageProducer`, `commit`, and ACK semantics.
 
-**Kết luận:** Backpressure không làm message tự biến mất; nó **chuyển tín hiệu thiếu năng lực xử lý trở lại phía producer/upstream** thay vì cho backlog tăng không giới hạn. Hãy đo riêng `λ_requested`, `λ_admitted` và `μ_completed`; dùng chênh lệch tốc độ để dự đoán backlog và thời gian xả; sau đó chọn chính sách Classic/Artemis dựa trên **SLO, dung lượng thực và hành vi thất bại của client**, chứ không chỉ tăng bộ nhớ hoặc số consumer.
+**Conclusion:** Backpressure does not make messages disappear; it **pushes the signal of insufficient processing capacity back to the producer/upstream** instead of letting the backlog grow unboundedly. Measure `λ_requested`, `λ_admitted`, and `μ_completed` separately; use the rate difference to predict backlog growth and drain time; then choose Classic/Artemis policies based on **SLOs, actual capacity, and client failure behavior**, rather than merely increasing memory or consumer count.

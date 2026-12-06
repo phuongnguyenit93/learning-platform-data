@@ -1,12 +1,12 @@
-# Xử lý lỗi trong callback mà không chặn luồng gửi
+# Handling Errors in Callbacks Without Blocking the Send Pipeline
 
-KafkaProducer gửi record bất đồng bộ. Khi broker trả kết quả, producer gọi callback để thông báo gửi thành công hoặc thất bại. Callback thường được thực thi trên I/O thread của producer; nếu callback làm việc lâu, chờ database, gọi HTTP, retry bằng vòng lặp hoặc ngủ chờ, nó có thể làm chậm việc hoàn tất các request khác và giảm throughput của producer.
+`KafkaProducer` sends records asynchronously. When the broker returns a result, the producer invokes a callback to report success or failure. Callbacks typically execute on the producer's I/O thread; if a callback performs slow work, waits on a database, makes HTTP calls, retries in a loop, or sleeps, it can delay completion of other requests and reduce producer throughput.
 
-Cách thiết kế phù hợp là giữ callback thật ngắn: lấy kết quả, chuyển một thông tin nhỏ sang bộ xử lý riêng và trả quyền điều khiển ngay cho producer. Phần xử lý lỗi, ghi database, retry và cập nhật trạng thái chạy trên executor hoặc worker riêng có giới hạn tài nguyên.
+The proper design keeps callbacks very short: extract the outcome, submit a small payload to a dedicated processor, and immediately return control to the producer. Error handling, database writes, retries, and state updates run on a separate resource-bounded executor or worker.
 
-## 1. Callback nằm ở đâu trong luồng gửi?
+## 1. Where does the callback sit in the send flow?
 
-Khi ứng dụng gọi send(), KafkaProducer serialize record, chọn partition, đưa record vào bộ đệm và gửi request bằng thread nền. Sau khi broker phản hồi hoặc producer kết thúc quá trình retry, callback được gọi với metadata hoặc exception.
+When an application calls `send()`, `KafkaProducer` serializes the record, selects a partition, buffers the record, and dispatches requests on a background thread. Once the broker responds or the producer finishes retrying, the callback is invoked with metadata or an exception.
 
 ~~~mermaid
 sequenceDiagram
@@ -26,89 +26,89 @@ sequenceDiagram
     Pool->>Pool: Persist outcome / retry policy
 ~~~
 
-Callback không phải một thread riêng được tạo cho từng message. Trong trường hợp thông thường, callback chạy trên thread I/O của producer. Vì vậy, một callback chậm có thể giữ thread đó lâu hơn dự kiến và ảnh hưởng đến các request gửi khác. Một số lỗi phát sinh ngay khi gọi send() có thể được ném trực tiếp trên thread ứng dụng trước khi record được đưa vào luồng gửi.
+Callbacks do not run on a dedicated per-message thread. Normally, callbacks run on the producer's I/O thread. Therefore, a slow callback ties up that thread longer than intended and affects other send requests. Some errors raised immediately when calling `send()` may be thrown directly on the application thread before the record enters the send pipeline.
 
-Hai nguyên tắc cần nhớ:
+Two principles to remember:
 
-- Callback chỉ làm thao tác nhanh, không chờ tài nguyên bên ngoài.
-- Công việc có thể blocking hoặc tốn CPU phải được chuyển sang executor/worker riêng.
+- Callbacks perform fast operations only, without waiting on external resources.
+- Potentially blocking or CPU-intensive work must be offloaded to a separate executor/worker.
 
-## 2. Phân biệt lỗi đồng bộ và lỗi bất đồng bộ
+## 2. Distinguishing synchronous and asynchronous errors
 
-Không phải mọi lỗi đều xuất hiện trong callback.
+Not every error surfaces inside the callback.
 
-| Thời điểm | Ví dụ | Cách nhận biết |
+| Timing | Examples | How to Detect |
 |---|---|---|
-| Ngay khi gọi send() | Serializer lỗi, record không hợp lệ, không lấy được metadata trong thời gian cho phép, buffer chờ quá hạn | Exception có thể được ném trên thread gọi; dùng try/catch |
-| Sau khi record được tiếp nhận | Broker từ chối, timeout khi giao, authorization lỗi, không đủ ISR sau khi retry | Callback nhận exception hoặc Future hoàn tất bất thường |
-| Ứng dụng xử lý kết quả | Executor đầy, database lỗi, retry store không khả dụng | Lỗi thuộc tầng ứng dụng; cần metric, log và cơ chế phục hồi riêng |
+| Immediately on `send()` | Serializer failure, invalid record, metadata fetch timeout, buffer wait timeout | Exception may be thrown on the calling thread; use `try/catch` |
+| After record acceptance | Broker rejection, delivery timeout, authorization error, insufficient ISR after retries | Callback receives an exception or Future completes exceptionally |
+| Application outcome handling | Executor full, database error, retry store unavailable | Application-layer error; needs separate metrics, logs, and recovery |
 
-Ví dụ xử lý cả hai đường lỗi:
+Example handling both error paths:
 
 ~~~java
 try {
     producer.send(record, (metadata, exception) -> {
-        // Callback xử lý kết quả bất đồng bộ.
+        // Callback handles asynchronous send outcome.
         dispatchResult(record, metadata, exception);
     });
 } catch (KafkaException exception) {
-    // Lỗi đồng bộ: send() chưa chấp nhận record vào luồng gửi.
+    // Synchronous error: send() did not accept the record into the send pipeline.
     handleImmediateFailure(record, exception);
 }
 ~~~
 
-Không nên giả định callback luôn được gọi nếu send() đã ném lỗi ngay trong lúc serialize hoặc kiểm tra record. Ngược lại, không nên chỉ bắt exception quanh send() rồi cho rằng đã xử lý hết lỗi gửi; lỗi cuối cùng từ broker cần được kiểm tra trong callback hoặc Future.
+Never assume the callback will always be called if `send()` already threw during serialization or record validation. Conversely, never catch only around `send()` and assume all send errors are handled; final broker errors must be checked in the callback or Future.
 
-## 3. Vì sao callback không nên thực hiện công việc nặng?
+## 3. Why should callbacks avoid heavy work?
 
-Một callback có thể được gọi rất nhiều lần khi producer đang gửi tải lớn. Nếu mỗi callback chờ một thao tác bên ngoài, thời gian hoàn tất của các callback sẽ tích lũy và tạo nghẽn.
+A callback can be invoked very frequently under heavy producer load. If each callback waits on an external operation, completion times accumulate and create a bottleneck.
 
-Các việc nên tránh trong callback:
+Operations to avoid inside callbacks:
 
-- Gọi REST/gRPC đến một dịch vụ khác và chờ phản hồi.
-- Ghi database đồng bộ hoặc chờ transaction.
-- Gọi Future.get(), join() hoặc chờ một latch.
-- Thread.sleep() để retry.
-- Parse hoặc biến đổi payload lớn không cần thiết.
-- Thực hiện retry liên tục bằng vòng lặp.
-- Gọi flush() cho từng record.
-- Ghi log đồng bộ với payload rất lớn.
+- Calling REST/gRPC services and waiting for responses.
+- Synchronous database writes or waiting on transactions.
+- Calling `Future.get()`, `join()`, or waiting on a latch.
+- `Thread.sleep()` for retry delays.
+- Unnecessary parsing or transformation of large payloads.
+- Running continuous retry loops.
+- Calling `flush()` per record.
+- Synchronous logging with huge payloads.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 producer.send(record, (metadata, exception) -> {
     if (exception != null) {
-        // Không nên: callback giữ I/O thread trong lúc ngủ.
+        // Avoid: callback ties up the I/O thread while sleeping.
         try {
             Thread.sleep(5000);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
 
-        // Không nên: retry ngay trong callback.
+        // Avoid: retrying directly inside the callback.
         producer.send(record);
     }
 
-    // Không nên: chờ database hoặc HTTP tại đây.
+    // Avoid: waiting on database or HTTP calls here.
     updateDatabaseSynchronously(record, metadata, exception);
 });
 ~~~
 
-Cách này có thể gây tắc nghẽn I/O thread, tạo vòng retry khó kiểm soát và làm record mới chậm được gửi. Nếu nhiều callback cùng lỗi, các thao tác chờ có thể làm producer suy giảm mạnh đúng lúc cluster đang gặp sự cố.
+This approach can stall the I/O thread, create hard-to-control retry loops, and delay new records. If many callbacks fail simultaneously, blocking waits severely degrade the producer right when the cluster is already stressed.
 
-## 4. Chuyển kết quả sang executor riêng
+## 4. Offloading outcomes to a separate executor
 
-Callback nên tạo một đối tượng kết quả nhỏ, sau đó gửi công việc sang executor. Worker của executor xử lý database, logging, retry hoặc cập nhật trạng thái.
+The callback should build a compact outcome object and submit the work to an executor. Executor workers then handle database updates, logging, retries, or state transitions.
 
-Một kết quả gửi có thể gồm:
+A send outcome can contain:
 
-- Event ID để liên kết với nghiệp vụ.
-- Topic, partition và offset nếu gửi thành công.
-- Exception nếu gửi thất bại.
-- Thời điểm gửi hoặc correlation ID nếu cần theo dõi.
+- Event ID to correlate with business state.
+- Topic, partition, and offset on success.
+- Exception on failure.
+- Send timestamp or correlation ID for tracing.
 
-Ví dụ dùng Java record:
+Example using a Java record:
 
 ~~~java
 public record SendOutcome(
@@ -120,7 +120,7 @@ public record SendOutcome(
 ) {}
 ~~~
 
-Tạo executor có số thread và hàng đợi giới hạn:
+Creating an executor with bounded threads and queue:
 
 ~~~java
 ThreadPoolExecutor resultExecutor = new ThreadPoolExecutor(
@@ -134,9 +134,9 @@ ThreadPoolExecutor resultExecutor = new ThreadPoolExecutor(
 );
 ~~~
 
-Hàng đợi có giới hạn giúp ứng dụng không tăng bộ nhớ vô hạn khi tốc độ callback cao hơn tốc độ xử lý kết quả. Chính sách AbortPolicy làm cho việc quá tải được phát hiện bằng RejectedExecutionException.
+A bounded queue keeps application memory from growing without limit when callback rates exceed result-processing speed. `AbortPolicy` surfaces overload via `RejectedExecutionException`.
 
-Callback chỉ chuyển kết quả:
+The callback only forwards the outcome:
 
 ~~~java
 producer.send(record, (metadata, exception) -> {
@@ -157,15 +157,15 @@ producer.send(record, (metadata, exception) -> {
 });
 ~~~
 
-Trong ví dụ, callback không thực hiện database, retry hay HTTP. Nó chỉ tạo kết quả nhỏ và submit công việc. Các thao tác đó chạy trong thread của resultExecutor.
+In this example, the callback performs no database queries, retries, or HTTP calls. It only constructs a small outcome object and submits the task. All heavy work runs on `resultExecutor` threads.
 
-Nếu executor đầy, không được âm thầm bỏ qua lỗi. Cần có metric cho số lần reject, cảnh báo, trạng thái overload và cơ chế dừng nhận thêm công việc khi cần. Với pipeline quan trọng, trạng thái gửi nên được lưu trong transactional outbox hoặc một kho bền vững để tiến trình phục hồi có thể đối soát và gửi lại. Nếu kết quả thành công bị mất khi callback không submit được, outbox có thể còn ở trạng thái pending và gửi lại; consumer cần idempotent để xử lý duplicate an toàn.
+If the executor is full, never silently drop the error. Track rejection metrics, raise alerts, set overload state, and pause intake when needed. For critical pipelines, store send state in a transactional outbox or durable store so recovery workers can reconcile and resend. If a success outcome is lost when callback submission fails, the outbox remains pending and resends; consumers must be idempotent to handle duplicates safely.
 
-Không dùng CallerRunsPolicy cho executor này. Khi hàng đợi đầy, CallerRunsPolicy có thể chạy tác vụ ngay trên thread gọi execute(), tức có thể chính là producer I/O thread đang chạy callback. Điều đó làm mất mục tiêu không chặn luồng gửi.
+Do not use `CallerRunsPolicy` for this executor. When the queue is full, `CallerRunsPolicy` runs the task on the thread calling `execute()`, which may be the producer I/O thread executing the callback—defeating the goal of not blocking the send pipeline.
 
-## 5. Xử lý kết quả thành công và thất bại ở worker
+## 5. Processing success and failure outcomes in workers
 
-Worker nhận SendOutcome và quyết định hành động:
+Workers receive `SendOutcome` and decide the next action:
 
 ~~~java
 void processOutcome(SendOutcome outcome) {
@@ -188,108 +188,108 @@ void processOutcome(SendOutcome outcome) {
 }
 ~~~
 
-Các hàm trong ví dụ đại diện cho logic ứng dụng:
+The helper methods represent application logic:
 
-- markOutboxDelivered cập nhật trạng thái nghiệp vụ sau khi broker xác nhận.
-- scheduleRetry ghi nhận lần thử tiếp theo, không ngủ chờ trong worker.
-- markAsPermanentFailure chuyển event sang trạng thái cần can thiệp hoặc quy trình xử lý lỗi riêng.
+- `markOutboxDelivered` updates business state after broker acknowledgement.
+- `scheduleRetry` records the next retry attempt without sleeping in the worker.
+- `markAsPermanentFailure` transitions the event to an intervention state or error workflow.
 
-Executor tách việc xử lý kết quả khỏi I/O thread, nhưng bản thân executor vẫn cần giới hạn số thread, hàng đợi, thời gian xử lý và khả năng phục hồi. Nếu database chậm kéo dài, worker pool có thể đầy; hãy theo dõi queue depth và thiết kế backpressure.
+The executor isolates outcome processing from the I/O thread, yet the executor itself still needs bounds on threads, queue size, processing latency, and recovery behavior. If the database slows down for a sustained period, the worker pool can fill up; monitor queue depth and implement backpressure.
 
-## 6. Phân loại lỗi trước khi retry
+## 6. Classifying errors before retrying
 
-Kafka producer đã có cơ chế retry nội bộ cho các lỗi tạm thời. Callback thường nhận kết quả cuối cùng sau khi producer đã thử lại theo cấu hình và hết điều kiện giao record, chẳng hạn delivery timeout.
+The Kafka producer already retries transient errors internally. Callbacks typically receive the final outcome after the producer has retried per configuration and exhausted delivery limits such as delivery timeout.
 
-Không nên retry mọi exception theo cùng một cách.
+Do not retry every exception the same way.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Group | Examples | Handling Strategy |
 |---|---|---|
-| Lỗi tạm thời | Broker mất kết nối ngắn, leader đang chuyển, request timeout | Xem xét retry ở tầng ứng dụng theo backoff và giới hạn |
-| Lỗi cấu hình/quyền | Topic hoặc cluster không cho phép principal ghi | Sửa cấu hình hoặc quyền; retry liên tục không giải quyết được |
-| Lỗi dữ liệu | Serialization lỗi, schema không hợp lệ, record quá lớn | Sửa dữ liệu hoặc schema; đưa vào luồng xử lý lỗi phù hợp |
-| Lỗi vòng đời producer | Producer đã đóng, transactional producer bị fencing | Khôi phục hoặc tạo lại producer theo đúng lifecycle/transaction |
-| Kết quả không chắc chắn | Timeout hoặc mất kết nối sau khi broker có thể đã append record | Dùng event ID/idempotency để tránh xử lý trùng khi gửi lại |
+| Transient errors | Brief broker disconnect, leader switch, request timeout | Consider application-level retry with backoff and cap |
+| Configuration/permission errors | Topic or cluster denies write access to principal | Fix config or permissions; continuous retries will not succeed |
+| Data errors | Serialization failure, invalid schema, record too large | Fix data or schema; route to appropriate error workflow |
+| Producer lifecycle errors | Producer closed, transactional producer fenced | Recover or recreate producer per lifecycle/transaction rules |
+| Uncertain outcome | Timeout or disconnect after broker may have appended record | Use event ID/idempotency to prevent duplicate processing on resend |
 
-Tên exception cụ thể và khả năng retry phụ thuộc phiên bản client và trạng thái request. Nên phân loại theo exception type, mã lỗi Kafka và ngữ cảnh nghiệp vụ thay vì chỉ kiểm tra chuỗi message.
+Specific exception names and retriability depend on client version and request state. Classify failures by exception type, Kafka error codes, and business context rather than matching message strings alone.
 
-### 6.1. Retry nội bộ và retry nghiệp vụ
+### 6.1. Internal retries vs. business retries
 
-Hai tầng retry có trách nhiệm khác nhau:
+Two retry layers carry distinct responsibilities:
 
-- **Retry nội bộ của KafkaProducer:** client tự xử lý lỗi tạm thời trong giới hạn cấu hình, sequence và producer session.
-- **Retry nghiệp vụ của ứng dụng:** được thực hiện sau khi producer trả kết quả thất bại cuối cùng hoặc khi hệ thống phục hồi từ outbox.
+- **Internal `KafkaProducer` retries:** the client handles transient errors within configured limits, sequence numbers, and producer session bounds.
+- **Application business retries:** executed after the producer returns a final failure or during recovery from an outbox.
 
-Không nên lặp lại ngay record trong callback khi producer vừa hết delivery timeout. Nếu retry nghiệp vụ không có giới hạn, hệ thống có thể tạo tải lớn hơn khi broker đang quá tải.
+Avoid immediately resending a record inside the callback right after the producer exhausts delivery timeout. Unbounded business retries can amplify load when brokers are already struggling.
 
-### 6.2. Backoff và jitter
+### 6.2. Backoff and jitter
 
-Retry ở tầng ứng dụng nên có khoảng chờ tăng dần, giới hạn số lần thử và thêm jitter để nhiều producer không cùng retry tại một thời điểm.
+Application-layer retries should use increasing wait intervals, an attempt cap, and jitter so multiple producers do not retry simultaneously.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
-| Lần thử | Khoảng chờ cơ sở |
+| Attempt | Base Wait Interval |
 |---:|---:|
 | 1 | 500 ms |
-| 2 | 1 giây |
-| 3 | 2 giây |
-| 4 | 4 giây |
-| Sau giới hạn | Chuyển sang trạng thái cần xử lý hoặc chờ lịch retry dài hơn |
+| 2 | 1 second |
+| 3 | 2 seconds |
+| 4 | 4 seconds |
+| After limit | Transition to manual-intervention state or longer retry schedule |
 
-Jitter thêm một độ lệch ngẫu nhiên trong khoảng đã chọn. Không dùng Thread.sleep() trong callback. Hãy dùng scheduler, hàng đợi retry hoặc cột next_attempt_at trong outbox để lên lịch.
+Jitter adds a random offset within the chosen window. Never use `Thread.sleep()` inside callbacks. Use a scheduler, retry queue, or a `next_attempt_at` column in an outbox to schedule attempts.
 
-### 6.3. Chống trùng khi gửi lại
+### 6.3. Preventing duplicates on resend
 
-Khi ứng dụng retry sau timeout, broker có thể đã ghi record nhưng acknowledgement bị mất trên đường về. Vì vậy, lần gửi lại có thể tạo một record trùng về mặt nghiệp vụ.
+When an application retries after a timeout, the broker may already have written the record while the acknowledgement was lost in transit. Resending can therefore create a business duplicate.
 
-Tạo event ID ổn định trước lần gửi đầu tiên và giữ nguyên ID qua mọi lần retry. Consumer có thể lưu event ID đã xử lý với unique constraint hoặc cơ chế idempotency phù hợp.
+Generate a stable event ID prior to the first send and preserve that ID across every retry. Consumers can store processed event IDs with a unique constraint or apply an equivalent idempotency mechanism.
 
-Producer idempotence bảo vệ retry nội bộ trong producer session; nó không tự khử duplicate do ứng dụng khởi động lại và gửi lại một event như một thao tác mới. Với nghiệp vụ cần độ tin cậy cao, transactional outbox giúp lưu event cùng transaction nghiệp vụ và hỗ trợ khôi phục sau crash.
+Producer idempotence protects internal retries within a producer session; it does not deduplicate an event when an application restarts and re-publishes it as a brand-new send. For high-reliability workflows, a transactional outbox persists events atomically with business state and enables safe crash recovery.
 
-## 7. Giữ thứ tự khi xử lý lỗi bất đồng bộ
+## 7. Preserving ordering during asynchronous error handling
 
-Việc chuyển callback sang executor có thể làm thay đổi thứ tự hoàn tất công việc xử lý kết quả. Ví dụ, event A được gửi trước event B nhưng worker xử lý kết quả B xong trước A vì tác vụ A chờ database lâu hơn.
+Offloading callbacks to an executor can alter the completion order of outcome-processing tasks. For instance, event A is sent before event B, yet a worker finishes processing B's outcome first because A's database update took longer.
 
-Kafka bảo đảm thứ tự record trong một partition theo thứ tự append. Nó không tự bảo đảm các tác vụ hậu xử lý callback trong ứng dụng hoàn tất theo đúng thứ tự đó.
+Kafka guarantees record order within a partition by append order. It does not guarantee that application-side post-processing tasks run by callbacks finish in that same order.
 
-Nếu nghiệp vụ cần thứ tự theo key:
+When business logic needs key-based ordering:
 
-- Gửi các event cùng aggregate key vào cùng partition.
-- Dùng sequence number hoặc version của aggregate để phát hiện thứ tự.
-- Có thể phân luồng worker theo key hoặc shard để các event cùng key được xử lý tuần tự.
-- Nếu event trước chưa gửi thành công, quyết định rõ có cho event sau vượt qua hay phải chờ.
-- Retry event cũ phải giữ nguyên key và event ID.
+- Route events with the same aggregate key to the same partition.
+- Use an aggregate sequence number or version to detect order.
+- Optionally shard workers by key so events with the same key process sequentially.
+- Decide explicitly whether a subsequent event may proceed or must wait if a prior event failed to send.
+- Retrying an older event must preserve the original key and event ID.
 
-Không nên dùng một executor song song không giới hạn rồi giả định thứ tự callback và thứ tự cập nhật database luôn giống nhau. Nếu thứ tự không quan trọng, xử lý song song giúp tăng throughput; nếu quan trọng, phải đưa thứ tự vào thiết kế worker.
+Do not use an unconstrained parallel executor and assume callback order matches database update order. When order does not matter, parallel processing boosts throughput; when it does, build ordering into the worker design.
 
-## 8. Backpressure khi callback nhanh hơn worker
+## 8. Backpressure when callbacks outpace workers
 
-Một executor có giới hạn sẽ bảo vệ bộ nhớ, nhưng khi queue đầy, ứng dụng phải có chính sách phản ứng. Không được để callback bị chặn vô thời hạn hoặc bỏ mất kết quả mà không có dấu vết.
+A bounded executor protects memory, but when its queue fills up, the application needs a defined response. Callbacks must never block indefinitely or silently discard outcomes without a trace.
 
-Một số cơ chế:
+Common mechanisms:
 
-| Cơ chế | Cách hoạt động | Khi phù hợp |
+| Mechanism | How It Works | When Appropriate |
 |---|---|---|
-| Bounded queue | Giới hạn số kết quả chờ xử lý | Mọi hệ thống có tải biến động |
-| Admission control | Tạm dừng nhận request mới khi quá tải | Producer phục vụ API hoặc luồng có thể điều tiết |
-| Circuit breaker | Đánh dấu downstream đang lỗi và ngừng gửi công việc mới theo chính sách | Database/API lỗi kéo dài |
-| Durable outbox | Lưu event và trạng thái gửi trong database để worker phục hồi | Luồng nghiệp vụ không được mất event |
-| Retry scheduler | Đưa event cần thử lại vào lịch có backoff | Lỗi tạm thời và có thể thử lại sau |
+| Bounded queue | Caps pending outcome tasks | Any system with fluctuating load |
+| Admission control | Temporarily pauses new requests under overload | Producers backing APIs or throttled pipelines |
+| Circuit breaker | Marks downstream unhealthy and pauses new work per policy | Prolonged database/API outages |
+| Durable outbox | Persists events and send state in a database for worker recovery | Business flows that cannot lose events |
+| Retry scheduler | Schedules retries with backoff | Transient failures recoverable later |
 
-Một số chỉ số nên theo dõi:
+Key metrics to monitor:
 
-- Độ sâu hàng đợi callback result.
-- Số lần executor reject.
-- Thời gian xử lý outcome.
-- Số event pending trong outbox.
-- Tỷ lệ send success/failure.
-- Số lần retry và tuổi của event lâu nhất.
-- Thời gian từ send đến acknowledgement.
+- Callback result queue depth.
+- Executor rejection count.
+- Outcome processing duration.
+- Pending event count in outbox.
+- Send success/failure rate.
+- Retry counts and age of oldest pending event.
+- Time from send to acknowledgement.
 
-Khi queue gần đầy, ứng dụng có thể giảm tốc độ nhận request, tạm dừng nguồn phát hoặc chuyển sang chế độ bảo vệ. Không nên tăng thread hoặc queue vô hạn để che giấu downstream không theo kịp.
+When queues approach capacity, slow down request intake, pause upstream emitters, or enter protective mode. Never raise thread or queue limits indefinitely to mask a lagging downstream dependency.
 
-## 9. Ví dụ Java: callback ngắn, worker xử lý riêng
+## 9. Java example: short callback, dedicated worker
 
-Ví dụ sau minh họa cách chuyển kết quả gửi sang executor giới hạn. Các hàm lưu outbox, phân loại lỗi và metric là điểm tích hợp với ứng dụng thực tế.
+The following example illustrates offloading send results to a bounded executor. Outbox persistence, error classification, and metrics serve as integration points for a real application.
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -355,11 +355,11 @@ public class AsyncOrderPublisher implements AutoCloseable {
                 } catch (RejectedExecutionException rejected) {
                     callbackRejected.increment();
                     overloaded.set(true);
-                    // Phát tín hiệu overload; không xử lý blocking tại đây.
+                    // Signal overload; do not perform blocking work here.
                 }
             });
         } catch (KafkaException exception) {
-            // Lỗi đồng bộ trước khi record được nhận vào luồng gửi.
+            // Synchronous error before the record entered the send pipeline.
             handleImmediateFailure(eventId, exception);
         }
     }
@@ -386,11 +386,11 @@ public class AsyncOrderPublisher implements AutoCloseable {
     public void close() {
         accepting.set(false);
 
-        // Chờ các lần gửi đã nhận được hoàn tất để callback có thể submit.
+        // Wait for accepted sends to finish so callbacks can submit outcomes.
         producer.flush();
         producer.close();
 
-        // Chỉ shutdown executor sau khi producer đã hoàn tất callback.
+        // Shut down executor only after the producer has finished all callbacks.
         resultExecutor.shutdown();
 
         try {
@@ -406,17 +406,17 @@ public class AsyncOrderPublisher implements AutoCloseable {
     private void handleImmediateFailure(
             String eventId,
             Exception exception) {
-        // Chuyển lỗi đồng bộ về tầng gọi hoặc ghi nhận vào outbox.
+        // Propagate synchronous error to caller or record in outbox.
     }
 
     private boolean isRetryableAfterProducerExhausted(
             Exception exception) {
-        // Phân loại theo exception type, mã lỗi và chính sách nghiệp vụ.
+        // Classify by exception type, error code, and business policy.
         return false;
     }
 
     private void scheduleRetry(String eventId, Exception exception) {
-        // Lưu nextAttemptAt; không Thread.sleep() trong callback.
+        // Store nextAttemptAt; never Thread.sleep() in callbacks.
     }
 
     private void markOutboxDelivered(
@@ -424,13 +424,13 @@ public class AsyncOrderPublisher implements AutoCloseable {
             String topic,
             Integer partition,
             Long offset) {
-        // Cập nhật trạng thái outbox ở worker thread.
+        // Update outbox state on the worker thread.
     }
 
     private void markPermanentFailure(
             String eventId,
             Exception exception) {
-        // Ghi trạng thái lỗi cuối cùng hoặc chuyển sang quy trình xử lý.
+        // Record terminal failure state or route to error handling.
     }
 
     public long getCallbackRejectedCount() {
@@ -451,15 +451,15 @@ public class AsyncOrderPublisher implements AutoCloseable {
 }
 ~~~
 
-Ví dụ tập trung vào luồng callback. Trong hệ thống thật, cần hoàn thiện các hàm lưu trạng thái, metric, retry và phục hồi outbox. Khi executor reject, cờ overload ngăn nhận thêm event; hệ thống giám sát cần phát hiện trạng thái này và có quy trình phục hồi rõ ràng.
+This example focuses on the callback flow. Production implementations must complete state persistence, metrics, retry scheduling, and outbox recovery. When the executor rejects tasks, the overload flag stops new event intake; monitoring must alert on this state and provide a clear recovery procedure.
 
-Nếu producer dùng trong service lâu dài, hãy để dependency injection/container quản lý lifecycle producer. Đóng publisher theo thứ tự: ngừng nhận event mới, flush/close producer để callback hoàn tất, sau đó shutdown executor và chờ worker xử lý kết quả đã được submit.
+When the producer is used inside a long-lived service, let dependency injection/the container manage the producer lifecycle. Shut down the publisher in order: stop accepting new events, flush/close the producer so callbacks finish, then shut down the executor and wait for submitted outcome tasks to complete.
 
-## 10. Tích hợp với Spring Kafka
+## 10. Integration with Spring Kafka
 
-Spring Kafka cung cấp KafkaTemplate. Phương thức send() trả về future chứa SendResult. Với các phiên bản Spring Kafka hiện đại, API thường dùng CompletableFuture; phiên bản cũ có thể dùng ListenableFuture.
+Spring Kafka provides `KafkaTemplate`. Its `send()` method returns a future holding `SendResult`. Modern Spring Kafka versions use `CompletableFuture`; older versions may use `ListenableFuture`.
 
-Có thể chuyển phần xử lý kết quả sang executor riêng:
+Outcome processing can be offloaded to a dedicated executor:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -497,57 +497,57 @@ future.whenComplete((result, exception) -> {
 });
 ~~~
 
-Đoạn code giả định các biến và hàm xử lý đã được khai báo trong service. Khi dùng Spring Kafka, cần xác định phiên bản thực tế để chọn đúng kiểu Future. Quy tắc vẫn như nhau: completion callback có thể chạy trên thread hoàn tất send; không để nó chờ database hoặc HTTP.
+This snippet assumes variables and handler methods are declared in the service. When using Spring Kafka, verify your actual version to select the right Future type. The same rule holds: the completion callback may run on the thread completing the send; never let it wait on a database or HTTP call.
 
-Một lựa chọn khác là dùng whenCompleteAsync với executor riêng. Khi đó cần xử lý trường hợp executor từ chối task: future phụ có thể hoàn tất exceptionally với RejectedExecutionException. Dù dùng cách nào, phải quan sát lỗi submit và có đường phục hồi cho kết quả không được xử lý.
+Another option is `whenCompleteAsync` with a custom executor. In that case, handle executor rejections: the derived future can complete exceptionally with `RejectedExecutionException`. Regardless of the pattern, observe submission errors and provide a recovery path for unprocessed outcomes.
 
-Không nên dùng executor mặc định không giới hạn hoặc common ForkJoinPool cho công việc blocking mà không hiểu tác động. Hãy dùng executor có cấu hình thread/queue phù hợp và theo dõi tải.
+Do not use an unbounded default executor or the common `ForkJoinPool` for blocking work without understanding the impact. Use an executor configured with appropriate thread/queue limits and monitor load.
 
-## 11. Đóng ứng dụng an toàn
+## 11. Shutting down safely
 
-Khi ứng dụng shutdown, producer có thể vẫn còn record đang chờ acknowledgement và callback đang được gọi. Nếu shutdown executor trước producer, callback đến sau đó có thể không submit được kết quả.
+During application shutdown, the producer may still hold records awaiting acknowledgement with callbacks yet to fire. If the executor shuts down before the producer, arriving callbacks will fail to submit outcomes.
 
-Thứ tự nên thực hiện:
+Recommended sequence:
 
-1. Ngừng nhận công việc mới và không tạo thêm ProducerRecord.
-2. Chờ các request nghiệp vụ đang phát event hoàn tất hoặc chuyển trạng thái pending vào outbox.
-3. Gọi flush() hoặc close producer với timeout phù hợp để hoàn tất các lần gửi đang chờ.
-4. Đợi các task kết quả đã submit vào executor xử lý xong.
-5. Đóng executor và các tài nguyên phụ trợ.
-6. Khi hết thời gian shutdown, ghi nhận các event còn pending để tiến trình sau phục hồi.
+1. Stop accepting new work and stop creating new `ProducerRecord` instances.
+2. Wait for active business requests emitting events to finish or persist pending state to the outbox.
+3. Call `flush()` or close the producer with an appropriate timeout to finish pending sends.
+4. Wait for outcome tasks already submitted to the executor to finish.
+5. Shut down the executor and supporting resources.
+6. When shutdown time expires, leave remaining pending events recorded for recovery on the next run.
 
-Không gọi shutdownNow() ngay từ đầu nếu vẫn cần callback submit kết quả. Shutdown cưỡng bức có thể làm mất phần xử lý hậu kỳ của những lần gửi đã có kết quả.
+Do not call `shutdownNow()` upfront while callbacks may still submit results. Forced shutdown can lose post-processing for sends that already completed.
 
-## 12. Kiểm thử callback và xử lý quá tải
+## 12. Testing callbacks and overload handling
 
-Một bài kiểm thử nên bao gồm cả đường thành công, lỗi broker và quá tải executor:
+Test suites should cover success paths, broker failures, and executor overload:
 
-| Kịch bản | Cách tạo tình huống | Điều cần xác minh |
+| Scenario | How to Simulate | What to Verify |
 |---|---|---|
-| Gửi thành công | Gửi record đến topic có sẵn | Callback nhận metadata, worker cập nhật trạng thái |
-| Broker tạm thời không sẵn sàng | Dừng broker hoặc chặn kết nối trong môi trường test | Producer retry nội bộ; callback nhận kết quả cuối |
-| Không đủ ISR | Giảm số replica trong ISR dưới min.insync.replicas | Callback nhận lỗi cuối; retry policy được áp dụng |
-| Serializer lỗi | Dùng serializer ném exception | Lỗi được bắt tại đường gọi send() |
-| Executor đầy | Dùng worker chậm và queue nhỏ trong test | Reject được đếm, hệ thống chuyển sang overload |
-| Database chậm | Giả lập độ trễ ở hàm xử lý outcome | Callback vẫn trả nhanh, queue depth tăng có kiểm soát |
-| Shutdown khi còn request | Gửi nhiều record rồi đóng publisher | Producer hoàn tất callback trước khi executor dừng |
-| Timeout không rõ kết quả | Ngắt phản hồi sau khi request có thể đã đến broker | Retry giữ nguyên event ID và consumer xử lý idempotent |
+| Successful send | Send record to an existing topic | Callback receives metadata; worker updates state |
+| Temporarily unavailable broker | Stop broker or block connectivity in test environment | Producer retries internally; callback receives final outcome |
+| Insufficient ISR | Drop ISR below `min.insync.replicas` | Callback receives final failure; retry policy applies |
+| Serializer error | Use a serializer that throws | Error is caught on the `send()` call path |
+| Executor full | Use slow workers and a tiny queue in tests | Rejections are counted; system enters overload state |
+| Slow database | Inject delay into outcome processor | Callback still returns fast; queue depth grows bounded |
+| Shutdown with pending requests | Send many records then close publisher | Producer finishes callbacks before executor stops |
+| Timeout with uncertain outcome | Drop response after request may have reached broker | Retries preserve event ID; consumer handles idempotently |
 
-Đo callback duration riêng với worker processing duration. Nếu callback duration tăng cùng lúc producer throughput giảm, có thể callback đang làm quá nhiều việc. Nếu callback nhanh nhưng queue depth và thời gian worker tăng, bottleneck nằm ở tầng xử lý kết quả hoặc downstream.
+Measure callback duration separately from worker processing duration. If callback duration rises while producer throughput drops, the callback is doing too much work. If callbacks stay fast while queue depth and worker latency climb, the bottleneck sits in the outcome processor or downstream systems.
 
-## 13. Checklist thiết kế callback
+## 13. Callback design checklist
 
-- [ ] Callback không gọi database, HTTP hoặc thao tác blocking.
-- [ ] Callback không gọi Future.get(), sleep() hoặc retry trong vòng lặp.
-- [ ] Callback chỉ tạo kết quả nhỏ và submit sang executor riêng.
-- [ ] Executor có giới hạn thread và queue.
-- [ ] Không dùng CallerRunsPolicy khiến callback phải chạy tác vụ nặng.
-- [ ] Có metric cho callback duration, queue depth và rejected task.
-- [ ] Xử lý riêng lỗi đồng bộ khi gọi send() và lỗi bất đồng bộ trong callback/Future.
-- [ ] Phân biệt retry nội bộ của KafkaProducer với retry nghiệp vụ.
-- [ ] Retry có backoff, jitter, giới hạn và idempotency key.
-- [ ] Có cách giữ thứ tự theo key nếu nghiệp vụ yêu cầu.
-- [ ] Kết quả quan trọng có đường phục hồi qua outbox hoặc storage bền vững.
-- [ ] Shutdown producer trước executor để callback có thể hoàn tất việc submit.
+- [ ] Callbacks make no database, HTTP, or blocking calls.
+- [ ] Callbacks never call `Future.get()`, `sleep()`, or retry loops.
+- [ ] Callbacks only build a compact outcome and submit it to a separate executor.
+- [ ] The executor enforces thread and queue limits.
+- [ ] `CallerRunsPolicy` is not used where it would force callbacks to run heavy tasks.
+- [ ] Metrics track callback duration, queue depth, and rejected tasks.
+- [ ] Synchronous `send()` errors and asynchronous callback/Future errors are handled separately.
+- [ ] Internal `KafkaProducer` retries are distinguished from business-level retries.
+- [ ] Retries use backoff, jitter, attempt caps, and idempotency keys.
+- [ ] Key-based ordering is preserved if required by business logic.
+- [ ] Critical outcomes have a recovery path via outbox or durable storage.
+- [ ] Producer shuts down before the executor so callbacks can finish submitting outcomes.
 
-Callback của KafkaProducer là điểm thông báo kết quả gửi, không nên trở thành nơi chạy toàn bộ nghiệp vụ hậu xử lý. Giữ callback ngắn, chuyển kết quả sang worker có giới hạn, kiểm soát backpressure và lưu trạng thái đủ để phục hồi sẽ giúp producer duy trì throughput ngay cả khi database hoặc dịch vụ phía sau chậm. Retry cần có chính sách và idempotency rõ ràng để xử lý lỗi mà không tạo vòng gửi lặp hoặc phá vỡ thứ tự nghiệp vụ.
+`KafkaProducer` callbacks are delivery-notification hooks, not the place to execute full post-processing workflows. Keeping callbacks short, offloading outcomes to bounded workers, enforcing backpressure, and persisting recoverable state lets the producer sustain throughput even when databases or downstream services slow down. Retries require clear policies and idempotency to handle failures without creating retry storms or breaking business ordering.

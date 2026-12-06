@@ -1,70 +1,70 @@
-# Đánh dấu vị trí đọc và khả năng tiếp tục
+# Marking Read Position and Ensuring Resumability
 
-## 1. Vấn đề: đọc dữ liệu xong nhưng chưa chắc đã xử lý xong
+## 1. The Problem: Reading Data Does Not Mean Processing Is Finished
 
-Trong module **DATA_PROCESSING**, dữ liệu sau khi được đọc sẽ trải qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc hệ thống xử lý batch, streaming, phân tán. Khi ứng dụng lỗi giữa chừng, điều quan trọng không chỉ là **đọc tiếp từ đâu** mà còn là **những dữ liệu nào đã được xử lý và công bố an toàn**.
+In the **DATA_PROCESSING** module, once data is read it goes through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections, the Stream API, or batch, streaming, and distributed engines. When an application fails mid-run, what matters is not only **where to resume reading**, but also **which data has already been safely processed and published**.
 
-Ví dụ, một job đọc 10.000 đơn hàng để tổng hợp doanh thu theo khu vực. Job đã đọc tới dòng 6.000 rồi tiến trình bị dừng. Có ít nhất ba khả năng:
+For example, a job reads 10,000 orders to aggregate regional revenue. It has read up to line 6,000 when the process stops. At least three situations are possible:
 
-- Job **đã đọc** 6.000 dòng nhưng mới xử lý 5.500 dòng.
-- Job đã xử lý 6.000 dòng nhưng **chỉ ghi thành công** kết quả đến dòng 5.800.
-- Job đã ghi được tất cả kết quả đến dòng 6.000 nhưng chưa kịp **lưu dấu vị trí đọc**.
+- The job **read** 6,000 lines but processed only 5,500 lines.
+- The job processed 6,000 lines but **successfully wrote** results only up to line 5,800.
+- The job wrote all results up to line 6,000 but crashed before **persisting its read marker**.
 
-Nếu chỉ lưu “đã đọc đến dòng 6.000”, khi khởi động lại có thể bỏ sót dữ liệu chưa được ghi. Nếu cứ đọc lại từ đầu mà đầu ra sử dụng thao tác cộng dồn hoặc append không kiểm soát, có thể tính trùng. Vì vậy, **điểm tiếp tục an toàn** phải gắn với trạng thái xử lý và cam kết đầu ra, không chỉ với vị trí của con trỏ đọc trong bộ nhớ.
+If you only save "read up to line 6,000," restarting can skip unwritten data. If you simply re-read from the beginning while outputs use additive updates or unchecked appends, numbers can be double-counted. Therefore, a **safe resume point** must tie into processing state and output commitments, not merely an in-memory read pointer.
 
-Trong chương **Đọc dữ liệu**, bài học này tập trung vào ba câu hỏi: cách biểu diễn vị trí đọc; khi nào được xác nhận vị trí mới; và cách tiếp tục sau lỗi mà không làm sai kết quả nghiệp vụ.
+In the **Data Reading** chapter, this lesson addresses three questions: how to represent a read position; when a new position may be acknowledged; and how to resume after failure without corrupting business results.
 
-## 2. Phân biệt vị trí đọc, xử lý và xác nhận
+## 2. Distinguishing Read, Processed, and Committed Positions
 
-| Khái niệm | Ý nghĩa | Có đủ để tiếp tục an toàn? |
+| Concept | Meaning | Sufficient for safe resume? |
 | --- | --- | --- |
-| **Read position** | Vị trí mà bộ đọc đã lấy dữ liệu ra khỏi nguồn | Chưa: dữ liệu có thể còn nằm trong bộ đệm |
-| **Processed position** | Vị trí đã hoàn thành các phép chuẩn hóa, lọc, biến đổi và tính toán | Chưa: đầu ra có thể chưa ghi thành công |
-| **Committed / acknowledged position** | Vị trí được nguồn hoặc kho checkpoint ghi nhận là đã hoàn thành theo hợp đồng | Có điều kiện: phải gắn với việc ghi đầu ra an toàn |
-| **Checkpoint** | Bản lưu bền vững gồm vị trí đọc đã xác nhận và trạng thái xử lý cần thiết | Dùng để khôi phục khi nhất quán với nguồn và đích |
-| **Watermark** | Ước lượng tiến độ theo **thời gian sự kiện** trong xử lý streaming | Không thay thế offset hay checkpoint |
+| **Read position** | Position up to which the reader fetched data from the source | No: data may still sit in buffers |
+| **Processed position** | Position up to which normalization, filtering, transformation, and computation completed | No: output may not yet be durably written |
+| **Committed / acknowledged position** | Position recorded by source or checkpoint store as completed per contract | Conditionally: must align with safe output writes |
+| **Checkpoint** | Durable snapshot combining confirmed read position and necessary processing state | Used for recovery when consistent with source and sink |
+| **Watermark** | Progress estimate in **event time** during stream processing | Does not replace offsets or checkpoints |
 
-Ví dụ nguồn là danh sách bất biến có chỉ số từ 0. Dấu lưu `nextIndex = 100` có nghĩa **các phần tử có chỉ số nhỏ hơn 100 đã được cam kết**, lần tiếp theo sẽ đọc phần tử có chỉ số 100. Job đọc batch `[100, 103)` gồm các dòng 100, 101, 102, xử lý và ghi đầu ra thành công thì mới nâng `nextIndex` lên **103**.
+Suppose the source is an immutable 0-indexed list. Storing `nextIndex = 100` means **elements with index < 100 are committed**, and the next read starts at index 100. The job reads batch `[100, 103)` covering lines 100, 101, 102, processes and writes output successfully, and only then advances `nextIndex` to **103**.
 
-Cần xác định ngay trong hợp đồng một dấu vị trí nghĩa là **bản ghi cuối đã hoàn thành** hay **bản ghi kế tiếp cần đọc**. Bài này sử dụng quy ước **vị trí kế tiếp**; cách này tránh nhiều lỗi lệch một đơn vị khi xử lý offset.
+Specify up front in the contract whether a marker denotes **the last completed record** or **the next record to read**. This lesson adopts the **next-position** convention, which avoids many off-by-one bugs when handling offsets.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn: bắt đầu từ vị trí đã cam kết"] --> B["Đọc batch / sự kiện"]
-    B --> C["Chuẩn hóa, lọc, join, tổng hợp"]
-    C --> D["Ghi kết quả an toàn"]
-    D --> E["Cam kết vị trí tiếp theo + trạng thái"]
-    E --> F["Đọc batch tiếp theo"]
-    B --> G["Lỗi trước commit"]
+    A["Source: start from committed position"] --> B["Read batch / events"]
+    B --> C["Normalize, filter, join, aggregate"]
+    C --> D["Write output safely"]
+    D --> E["Commit next position + state"]
+    E --> F["Read next batch"]
+    B --> G["Failure before commit"]
     C --> G
     D --> G
     G --> A
 ~~~
 
-Sơ đồ thể hiện ý tưởng phục hồi: khi lỗi **trước khi commit**, việc đọc lại có thể xảy ra. Muốn an toàn, cần cơ chế ghi kết quả có tính lũy đẳng (*idempotent*) hoặc một giao dịch cam kết dữ liệu và checkpoint nhất quán.
+The diagram illustrates the recovery loop: when a failure occurs **before commit**, re-reading may happen. For safety, either output writes must be *idempotent* or a single transaction must commit both data and checkpoint consistently.
 
-## 3. Vị trí đọc mang hình dạng khác nhau theo từng nguồn
+## 3. Read Positions Take Different Shapes per Source
 
-Không có một kiểu số nguyên duy nhất phù hợp với mọi nguồn. Cursor phải mang đủ thông tin để nhận diện **đúng nguồn, phiên bản nguồn và vị trí tiến độ**.
+No single integer fits every source. A cursor must carry enough information to identify the **exact source, source version, and progress position**.
 
-| Kiểu nguồn | Dấu vị trí thường dùng | Điều kiện để có thể tiếp tục |
+| Source type | Typical position marker | Preconditions to resume |
 | --- | --- | --- |
-| **Tệp bất biến** | Định danh tệp/phiên bản và **byte offset** hoặc số dòng | Tệp không bị thay nội dung; giữ ranh giới bản ghi và encoding |
-| **Nhiều tệp theo manifest** | Manifest/version, tệp hiện tại và offset từng tệp | Danh sách và thứ tự tệp ổn định; không đổi tệp giữa chừng |
-| **Cơ sở dữ liệu theo khóa** | Cặp khóa tăng dần như `(created_at, id)` | Thứ tự xác định, snapshot phù hợp, không bỏ sót bản ghi bị sửa |
-| **Phân trang API** | Page token/cursor hoặc khóa tiếp nối | Token còn hạn; cùng bộ lọc, quyền và snapshot/trạng thái server |
-| **Kafka hoặc log phân vùng** | Topic, partition, offset **của bản ghi kế tiếp** | Offset còn truy xuất được và mỗi partition có tiến độ riêng |
-| **CDC** (change data capture) | Log sequence/LSN, vị trí transaction hoặc resume token | Thứ tự log được giữ, schema/transaction được phục hồi nhất quán |
+| **Immutable file** | File/version ID and **byte offset** or line number | File content unchanged; preserve record boundaries and encoding |
+| **Multi-file via manifest** | Manifest/version, current file, and per-file offset | Stable file list and ordering; files do not mutate mid-run |
+| **Keyed database query** | Ascending key tuple such as `(created_at, id)` | Deterministic ordering, proper snapshot, no missed modified rows |
+| **Paginated API** | Page token/cursor or continuation key | Token still valid; identical filters, permissions, and server snapshot/state |
+| **Kafka or partitioned log** | Topic, partition, offset **of the next record** | Offset still retained; each partition tracks progress independently |
+| **CDC** (change data capture) | Log sequence/LSN, transaction position, or resume token | Log order preserved; schemas and transactions consistently recovered |
 
-### 3.1. Tệp và byte offset
+### 3.1. Files and byte offsets
 
-Nếu lưu byte offset trong tệp UTF-8, dấu đó phải trỏ vào **ranh giới bản ghi**, không được cắt vào giữa một ký tự nhiều byte hoặc một bản ghi CSV có dòng xuống hàng trong trường trích dẫn. Dùng `lineNumber` có thể dễ hiểu, nhưng khôi phục ở dòng thứ một triệu có thể phải quét lại từ đầu; nó cũng không ổn định khi tệp bị thay, xóa hoặc chèn dòng.
+When storing byte offsets in UTF-8 files, the marker must point to a **record boundary**, never slicing inside a multi-byte character or a CSV record containing newlines inside quoted fields. `lineNumber` is easy to understand, but resuming at line one million may force scanning from the start; it also breaks if lines are replaced, deleted, or inserted.
 
-Định danh bằng **đường dẫn** thôi chưa đủ nếu ứng dụng khác có thể ghi đè tệp ở cùng đường dẫn. Có thể dùng version/ETag, checksum hoặc định danh đối tượng bất biến để phát hiện nguồn thay đổi. Một bộ đọc phải từ chối tiếp tục khi checkpoint thuộc phiên bản tệp cũ mà dữ liệu hiện tại đã khác.
+Identifying a file by **path** alone is unsafe if another process can overwrite the same path. Use version/ETag, checksums, or immutable object IDs to detect source mutations. A reader must refuse to resume when a checkpoint belongs to an older file version whose current content differs.
 
-### 3.2. Phân trang và keyset trong cơ sở dữ liệu
+### 3.2. Database pagination and keysets
 
-`OFFSET 50000 LIMIT 100` biểu diễn vị trí theo thứ tự trả về và có thể bị lệch khi dữ liệu được thêm hoặc xóa. Với bộ dữ liệu lớn, thường nên dùng khóa tiếp nối xác định:
+`OFFSET 50000 LIMIT 100` expresses position by result row offset and shifts whenever rows are inserted or deleted. For large datasets, prefer deterministic continuation keys:
 
 ~~~sql
 SELECT id, created_at, amount_cents
@@ -74,11 +74,11 @@ ORDER BY created_at, id
 LIMIT 100;
 ~~~
 
-Ví dụ này giả định cơ sở dữ liệu hỗ trợ so sánh tuple và bộ khóa có thứ tự đủ ổn định. Nếu `created_at` có thể thay đổi, hoặc có bản ghi được chèn muộn với khóa nhỏ hơn dấu đã lưu, keyset **vẫn có thể bỏ sót dữ liệu**. Cần bổ sung snapshot nhất quán, mốc chặn phía trên hoặc sử dụng CDC theo yêu cầu thực tế. Với phân trang API, không được giả định mọi next-page token đều tồn tại vĩnh viễn hoặc có thể dùng lại sau khi thay bộ lọc.
+This assumes the database supports tuple comparisons and the key order is sufficiently stable. If `created_at` can be updated, or rows are backdated with keys smaller than the saved cursor, keyset pagination **can still miss rows**. Add a consistent snapshot, an upper cutoff bound, or CDC depending on requirements. For API pagination, never assume every next-page token lives forever or remains valid after changing filters.
 
-### 3.3. Log nhiều partition
+### 3.3. Multi-partition logs
 
-Một consumer đọc Kafka không có “offset tổng” cho toàn topic; nó có tiến độ **theo từng partition**. Ví dụ:
+A Kafka consumer has no single "global offset" for a topic; it tracks progress **per partition**. For example:
 
 ~~~yaml
 source: orders-events
@@ -88,62 +88,62 @@ partitions:
   "2": { next_offset: 210 }
 ~~~
 
-Đây là minh họa về vị trí tiếp theo, không phải ví dụ cấu hình bắt buộc. Khi consumer group rebalance, partition có thể chuyển sang worker khác: worker mới cần đọc **vị trí đã commit** tương ứng partition đó và khôi phục trạng thái liên quan. Không được áp offset partition 0 sang partition 1 hoặc lưu duy nhất offset lớn nhất cho tất cả partition.
+This illustrates next positions, not a mandatory config format. During consumer group rebalances, partitions can move to other workers: the new worker must read the **committed position** for that partition and restore associated state. Never apply partition 0's offset to partition 1 or store only the maximum offset across partitions.
 
-## 4. Khi nào được lưu dấu mới?
+## 4. When May a New Marker Be Saved?
 
-Một quy trình an toàn cho batch xử lý gồm:
+A safe batch processing workflow follows:
 
-1. **Khôi phục** checkpoint đã cam kết, gồm định danh snapshot và vị trí `nextIndex`.
-2. **Đọc** dữ liệu từ vị trí đó, giới hạn một batch theo kích thước hợp đồng.
-3. **Xử lý** bằng quy tắc đã chốt: chuẩn hóa, lọc, biến đổi, join, tổng hợp; tách bản ghi lỗi theo chính sách.
-4. **Ghi kết quả** bằng thao tác có thể thử lại an toàn, hoặc trong một transaction cùng checkpoint.
-5. **Chỉ khi bước ghi đạt điều kiện thành công**, cam kết vị trí tiếp theo.
-6. Khi restart, đọc lại từ **vị trí đã cam kết**, không lấy vị trí chỉ còn trong RAM.
+1. **Restore** the committed checkpoint, including snapshot identifier and `nextIndex`.
+2. **Read** from that position, bounded to one contract-sized batch.
+3. **Process** using locked rules: normalize, filter, transform, join, aggregate; isolate invalid records per policy.
+4. **Write output** using a safely retryable operation, or within the same transaction as the checkpoint.
+5. **Only once the write meets success criteria**, commit the next position.
+6. On restart, read from the **committed position**, never from an in-memory-only pointer.
 
-### Thứ tự thao tác tạo ra ba kiểu lỗi
+### Order of operations produces three failure modes
 
-| Cách thực hiện | Lỗi xảy ra ở đâu? | Hệ quả |
+| Ordering | Where does failure occur? | Consequence |
 | --- | --- | --- |
-| **Lưu cursor trước khi ghi output** | Job chết sau khi lưu cursor nhưng trước khi ghi đủ output | Có thể **mất dữ liệu** khi tiếp tục từ cursor mới |
-| **Ghi output trước rồi lưu cursor riêng** | Job chết sau khi ghi output nhưng trước khi lưu cursor | Có thể **xử lý lại** một số dòng; cần output idempotent |
-| **Ghi output và cursor trong cùng transaction** | Job chết khi transaction chưa commit | Hoặc cả hai thành công, hoặc cả hai không; dễ phục hồi nhất khi cùng hệ lưu trữ hỗ trợ |
+| **Save cursor before writing output** | Job dies after saving cursor but before finishing output writes | Risk of **data loss** when resuming from the new cursor |
+| **Write output first, save cursor separately** | Job dies after writing output but before saving cursor | May **reprocess** some rows; requires idempotent output |
+| **Write output and cursor in one transaction** | Job dies before transaction commits | Either both succeed or neither does; cleanest recovery when one store supports both |
 
-Nếu nguồn và đích nằm ở hai hệ thống khác nhau, không thể mặc định có một transaction bao trùm cả hai. Có thể dùng sink idempotent với khóa ổn định, transaction được engine hỗ trợ, giao thức giao dịch phân tán phù hợp hoặc kiến trúc outbox tùy phạm vi.
+When source and sink reside in separate systems, a single atomic transaction spanning both cannot be assumed. Use an idempotent sink keyed stably, engine-supported transactions, appropriate distributed transaction protocols, or the outbox pattern depending on scope.
 
-Một khái niệm khác là **at-most-once** (có thể mất dữ liệu khi xác nhận trước) và **at-least-once** (có thể nhận/xử lý lại, cần dedup hoặc idempotence). **Exactly-once** chỉ có giá trị khi chỉ rõ phạm vi nguồn, trạng thái và sink được bảo đảm. Việc ghi được “mỗi bản ghi một lần” ở một bước không mặc nhiên có nghĩa email, API bên ngoài hoặc mọi kết quả kinh doanh cũng chỉ phát sinh một lần.
+Related terms are **at-most-once** (possible data loss when acknowledging early) and **at-least-once** (possible redelivery/reprocessing, requiring dedup or idempotence). **Exactly-once** is meaningful only when specifying the exact source, state, and sink boundaries covered. Writing "once per record" at one stage does not automatically mean external emails, APIs, or all business effects occur only once.
 
-### Sự khác nhau giữa checkpoint và commit output
+### Difference between checkpointing and committing output
 
-Checkpoint có thể lưu **trạng thái nội bộ** của phép tổng hợp, ví dụ tổng doanh thu hiện tại, bộ khóa dedup, những bản ghi trong cửa sổ chưa hoàn tất, cùng vị trí nguồn. Cam kết đầu ra là hành động khiến người tiêu thụ có thể nhìn thấy kết quả. Hai cơ chế phải có **quan hệ nhất quán**: không được phục hồi state đã bao gồm các sự kiện mới nhưng phát lại từ vị trí cũ rồi cộng chúng lần thứ hai.
+Checkpoints can store **internal aggregation state**, such as running revenue totals, dedup key sets, or open-window records, alongside source positions. Output commits make results visible to downstream consumers. Both mechanisms must stay **mutually consistent**: never restore state that already includes newer events while replaying from an older offset and adding them a second time.
 
-## 5. Ví dụ đi từng bước
+## 5. Step-by-Step Walkthrough
 
-Giả sử nguồn dữ liệu là snapshot bất biến `orders-2026-W47-v1` với các bản ghi theo chỉ số bắt đầu từ 0, đã được xác thực schema. Checkpoint ban đầu `nextIndex = 100`.
+Suppose the source is an immutable snapshot `orders-2026-W47-v1` with 0-based row indices and a validated schema. Initial checkpoint is `nextIndex = 100`.
 
-| Giai đoạn | Đầu vào đang xử lý | Checkpoint bền vững | Điều xảy ra khi restart |
+| Phase | Input under processing | Durable checkpoint | What happens on restart |
 | --- | --- | --- | --- |
-| Trước batch | — | 100 | Đọc từ chỉ số 100 |
-| Đọc xong batch | 100, 101, 102 | 100 | Đọc lại 100–102 |
-| Biến đổi xong, chưa ghi | 100, 101, 102 | 100 | Đọc lại 100–102 |
-| Output đã ghi, chưa commit cursor | 100, 101, 102 | 100 | Đọc lại; sink phải xử lý việc gửi lại an toàn |
-| Output và cursor cùng được commit | 100, 101, 102 | 103 | Tiếp tục từ 103 |
+| Before batch | — | 100 | Read starting at index 100 |
+| Batch read | 100, 101, 102 | 100 | Re-read 100–102 |
+| Transformed, unwritten | 100, 101, 102 | 100 | Re-read 100–102 |
+| Output written, cursor uncommitted | 100, 101, 102 | 100 | Re-read; sink must handle replay safely |
+| Output and cursor committed | 100, 101, 102 | 103 | Resume from 103 |
 
-**Chính sách cho bản ghi lỗi:** nếu dòng 101 vi phạm schema, pipeline phải quyết định trước là dừng ở 101 hay đưa dòng lỗi vào **quarantine/DLQ** và xác nhận xử lý thất bại theo cách có dấu vết. Không được âm thầm tăng cursor qua dòng 101 rồi coi như dữ liệu hợp lệ. Trong trường hợp có quarantine, việc ghi bản ghi lỗi và việc cam kết cursor cũng cần đồng bộ theo hợp đồng để không thất lạc bằng chứng.
+**Policy for invalid records:** if line 101 violates the schema, the pipeline must pre-decide whether to halt at 101 or route it to **quarantine/DLQ** and record the failure traceably. Never silently advance the cursor past line 101 as if it were valid. With quarantine enabled, writing the quarantined record and committing the cursor must also align per contract so audit evidence is never lost.
 
-Giả sử mỗi đầu vào có `event_id` duy nhất và output là bảng giao dịch được **upsert theo (source_version, event_id)**. Khi đọc lại dòng 100–102, upsert sẽ không tạo thêm ba dòng trùng. Ngược lại, nếu cứ `INSERT` vào bảng không có khóa duy nhất hoặc làm `total += amount` mỗi khi nhận lại sự kiện, doanh thu có thể bị cộng hai lần.
+Assume each input has a unique `event_id` and output is a transaction table **upserted by `(source_version, event_id)`**. Re-reading rows 100–102 and upserting creates zero duplicate rows. Conversely, running raw `INSERT` into an unindexed table or executing `total += amount` on every redelivery risks doubling revenue.
 
-## 6. Minh họa bằng Java Collections và Stream API
+## 6. Illustration with Java Collections and Stream API
 
-Đoạn mã Java 17 mô hình hóa một **snapshot bất biến đã được nạp thành List**, để tập trung vào logic cursor. Đây là bài minh họa về vị trí và ranh giới commit; một hệ thống thực có thể đọc từng trang từ database, từng block tệp hoặc từng partition của log thay cho `List`.
+This Java 17 snippet models an **immutable snapshot already loaded into a `List`**, focusing on cursor logic. It illustrates positioning and commit boundaries; a real system would read database pages, file blocks, or log partitions instead of a `List`.
 
-Chúng ta chọn hợp đồng:
+Chosen contract:
 
-- `Cursor.nextIndex` là **chỉ số của bản ghi tiếp theo chưa cam kết**.
-- `sourceVersion` xác định phiên bản tập đầu vào; chạy lại trên snapshot khác phải được xử lý thành công việc riêng.
-- `process` là phép biến đổi xác định, không ghi hiệu ứng phụ.
-- `commitBatch` phải đảm bảo output và cursor **cùng được lưu bền vững**, đồng thời kiểm tra checkpoint hiện tại bằng `expected` để ngăn hai worker cam kết lùi vị trí.
-- Sink lưu đầu ra theo khóa duy nhất `(sourceVersion, eventId)` để retry không nhân bản kết quả.
+- `Cursor.nextIndex` is the **index of the next uncommitted record**.
+- `sourceVersion` identifies the input dataset version; running against a different snapshot must be handled as a separate work item.
+- `process` is a deterministic transformation without external side effects.
+- `commitBatch` guarantees outputs and cursor **are durably saved together**, verifying the stored checkpoint equals `expected` to stop two workers from committing stale regressions.
+- The sink keys outputs uniquely by `(sourceVersion, eventId)` so retries never duplicate results.
 
 ~~~java
 import java.util.*;
@@ -157,12 +157,12 @@ public final class ResumeReadingExample {
     public record Cursor(String sourceVersion, int nextIndex) {}
 
     public interface CommitStore {
-        // Với job mới, trả Cursor(sourceVersion, 0).
+        // For a new job, return Cursor(sourceVersion, 0).
         Cursor load(String jobId);
 
-        // Một transaction: kiểm tra current == expected,
-        // upsert outputs theo (sourceVersion, eventId),
-        // rồi thay cursor bằng next trước khi commit.
+        // Single transaction: verify current == expected,
+        // upsert outputs keyed by (sourceVersion, eventId),
+        // then replace cursor with next before committing.
         void commitBatch(
                 String jobId,
                 Cursor expected,
@@ -209,8 +209,8 @@ public final class ResumeReadingExample {
                     .collect(Collectors.toList());
 
             Cursor next = new Cursor(sourceVersion, to);
-            // Thành công mới được tiếp tục; exception giữ nguyên
-            // checkpoint bền vững trong kho lưu trữ.
+            // Advance only on success; exceptions leave the durable
+            // checkpoint unchanged in the store.
             store.commitBatch(jobId, checkpoint, next, output);
             checkpoint = next;
             from = to;
@@ -219,119 +219,119 @@ public final class ResumeReadingExample {
 }
 ~~~
 
-Trong ví dụ, `Stream.map` chuyển mỗi bản ghi thành đầu ra mang định danh nguồn; `subList(from, to)` giữ đúng khoảng nửa mở `[from, to)`. Mỗi lần `commitBatch` thành công thì `nextIndex` mới tiến lên. Nếu phương thức ném lỗi, chương trình dừng và lần chạy sau bắt đầu từ vị trí đã lưu.
+In the example, `Stream.map` converts each record into an output tagged with the source identifier; `subList(from, to)` slices the exact half-open interval `[from, to)`. Only when `commitBatch` succeeds does `nextIndex` advance. If it throws, the program halts and the next run restarts from the stored position.
 
-**Giới hạn quan trọng:** giao diện `CommitStore` chỉ mô tả **điều kiện bắt buộc của lớp lưu trữ**, chưa phải một triển khai transaction cụ thể. Nếu chỉ dùng `HashMap` trong RAM hoặc ghi file cursor riêng với file kết quả, không thể nhận bảo đảm phục hồi sau mất điện như mô tả. Snapshot phải không thay đổi trong suốt vòng chạy; với dữ liệu rất lớn, không nên nạp toàn bộ nguồn vào bộ nhớ mà nên thay `subList` bằng bộ đọc phân trang có cursor tương ứng.
+**Important limitation:** `CommitStore` only specifies the **storage layer contract**, not a concrete transactional implementation. Backing it with an in-memory `HashMap` or writing cursor and output to separate files will not provide power-loss recovery as described. The snapshot must remain immutable throughout the run; for very large datasets, replace in-memory `subList` loading with a paginated reader and matching cursor.
 
-### Ví dụ ranh giới commit trong một cơ sở dữ liệu
+### Example commit boundary in a database
 
-Ở mức ý tưởng, một lần commit tương ứng với:
+Conceptually, each commit maps to:
 
 ~~~text
 BEGIN TRANSACTION
-  1. Kiểm tra checkpoint hiện tại == expected
-  2. UPSERT từng đầu ra theo khóa (source_version, event_id)
-  3. UPDATE checkpoint = nextIndex mới cho job_id, source_version
+  1. Verify current checkpoint == expected
+  2. UPSERT each output keyed by (source_version, event_id)
+  3. UPDATE checkpoint = new nextIndex for job_id, source_version
 COMMIT TRANSACTION
 ~~~
 
-Nếu xảy ra xung đột checkpoint do hai worker chạy cùng job, transaction phải từ chối hoặc yêu cầu worker nạp lại trạng thái và xử lý từ vị trí hiện hành. Thao tác upsert và checkpoint cần nằm trong **cùng kho giao dịch** để đạt tính nguyên tử minh họa. Nếu output ở hệ khác, phải thiết kế bảo đảm riêng, thường kết hợp đầu ra idempotent và việc xác nhận tiến độ sau khi ghi.
+If a checkpoint conflict occurs because two workers run the same job, the transaction must reject it or require the worker to reload state and resume from the current position. Upserts and checkpoint updates belong in **the same transactional store** to achieve the illustrated atomicity. When outputs reside elsewhere, design explicit guarantees—typically idempotent outputs paired with post-write progress confirmation.
 
-## 7. Streaming: offset, cửa sổ thời gian và trạng thái
+## 7. Streaming: Offsets, Time Windows, and State
 
-Với streaming, dữ liệu đến liên tục; thường không có một mốc “đọc xong tất cả”. Consumer phải lưu tiến độ theo mỗi partition và **checkpoint trạng thái đang sử dụng**:
+In streaming, data arrives continuously; there is rarely a "finished reading everything" milestone. Consumers must track per-partition progress and **checkpoint active state**:
 
-1. Đọc sự kiện với khóa và offset.
-2. Cập nhật state như đơn hàng mới nhất, bộ khóa chống trùng, số đếm trong cửa sổ hoặc kết quả join chờ nguồn còn lại.
-3. Khi checkpoint hoàn tất, ghi dấu các offset đã bao gồm trong state đó.
-4. Khi khởi động lại, khôi phục **cùng một checkpoint** của state và source position, rồi tiếp tục nhận sự kiện.
+1. Read events with key and offset.
+2. Update state such as latest orders, dedup key sets, window counts, or pending join sides.
+3. On checkpoint completion, record the offsets included in that state.
+4. On restart, restore **the exact matching checkpoint** of both state and source position, then resume reading.
 
-Ví dụ cửa sổ giao hàng theo **event time** có thể chứa đơn đã đến nhưng chưa có sự kiện giao. Nếu chỉ lưu offset nguồn mà bỏ state, sau restart kết quả cửa sổ sẽ thiếu những đơn đang chờ. Nếu chỉ lưu state mà dùng offset quá cũ, một đơn có thể bị cộng thêm lần nữa.
+For instance, an **event-time** delivery window may hold an order awaiting its delivery event. Saving only the source offset without state loses pending orders after restart. Saving only state while reverting to a much older offset can double-count an order.
 
-**Watermark** giúp quyết định mức tiến độ theo thời gian sự kiện và chính sách sự kiện đến trễ. Watermark **không** phải offset của Kafka; hai khái niệm phục vụ hai mục đích khác nhau. Khi sự kiện đến muộn được chấp nhận, pipeline có thể cần cập nhật bản kết quả đã phát hành, theo chính sách phiên bản và sửa đổi đã quy định.
+**Watermarks** track progress in event time and drive late-event handling. A watermark is **not** a Kafka offset; the two serve distinct purposes. When late events are accepted, the pipeline may have to emit updates to previously published results according to versioning and correction rules.
 
-### Vị trí consumer khác với dấu commit
+### Consumer position differs from committed marker
 
-Một consumer có thể `poll` đến offset 110 trong RAM nhưng offset đã commit ở 104. Nếu tiến trình lỗi, nó nên bắt đầu theo offset đã commit và có thể **đọc lại** sự kiện 104–109. Khi dùng Kafka, vị trí commit thường biểu thị **offset của bản ghi kế tiếp** sau bản ghi đã xử lý, chứ không đơn thuần là offset vừa nhận được từ lời gọi `poll`.
+A consumer might `poll` up to offset 110 in RAM while its committed offset stands at 104. If the process crashes, it restarts at the committed offset and may **re-read** events 104–109. In Kafka, the committed offset typically denotes the **offset of the next record** to process, not simply the latest offset returned by `poll`.
 
-Trong một batch, sự kiện được xử lý bất đồng bộ có thể kết thúc khác thứ tự. Nếu offset 101 còn đang xử lý mà 102 đã xong, không được cam kết `nextOffset=103` như thể 101 cũng hoàn tất. Tiến độ an toàn cần thể hiện **đoạn liên tục đã được xử lý và ghi thành công**, hoặc phải lưu đủ trạng thái riêng để phát lại những phần còn thiếu.
+Within a batch, asynchronously processed events may finish out of order. If offset 101 is still running while 102 finishes, do not commit `nextOffset=103` as if 101 were also complete. Safe progress must reflect a **contiguous prefix of successfully processed and written offsets**, or explicitly persist enough state to replay incomplete gaps.
 
-## 8. Xử lý phân tán và kiểm soát đồng thời
+## 8. Distributed Processing and Concurrency Control
 
-Khi có nhiều worker, mỗi worker có thể sở hữu một phần nguồn. Hợp đồng cần quy định:
+With multiple workers, each worker owns a slice of the source. The contract must define:
 
-- **Phân quyền đọc:** partition hoặc dải khóa nào thuộc worker nào, theo epoch/generation nào; khi chia lại tải phải tránh hai worker đồng thời ghi cùng checkpoint cũ.
-- **Checkpoint theo partition:** mỗi partition có vị trí tiến độ riêng. Với phép tổng hợp cần state toàn cục, checkpoint phải tạo một **ảnh nhất quán** về nguồn và state giữa các task, thường bằng cơ chế checkpoint barrier của engine.
-- **Tranh chấp đồng thời:** cập nhật checkpoint có điều kiện theo version hoặc fencing token để worker cũ không thể ghi đè trạng thái sau khi mất quyền sở hữu partition.
-- **Tác dụng phụ:** đầu ra được commit bằng khóa, transaction hoặc cơ chế idempotent. Retry và tái cân bằng không được làm nhân đôi kết quả nghiệp vụ.
-- **Độ đầy đủ của join:** nếu job join hai nguồn, phải phục hồi tiến độ/trạng thái của cả hai nguồn tương ứng. Lưu một cursor của nguồn A rồi khôi phục với trạng thái không tương thích của nguồn B có thể tạo kết quả khác.
+- **Read ownership:** which partitions or key ranges belong to which worker, under which epoch/generation; during rebalances, prevent two workers from concurrently committing over stale checkpoints.
+- **Per-partition checkpoints:** each partition tracks its own position. For aggregations requiring global state, checkpoints must capture a **consistent snapshot** of sources and state across tasks, typically via engine checkpoint barriers.
+- **Concurrent contention:** perform conditional checkpoint updates via versions or fencing tokens so an old worker cannot overwrite progress after losing partition ownership.
+- **Side effects:** commit outputs via keys, transactions, or idempotency. Retries and rebalances must never double business effects.
+- **Join completeness:** if a job joins two sources, recover progress and state for both compatibly. Restoring source A's cursor alongside incompatible source B state can skew results.
 
-Thay số partition, thứ tự nhận hoặc mức song song có thể đổi thứ tự thực thi mà vẫn giữ cùng kết quả nghiệp vụ, **nếu** quy tắc lọc, join và tổng hợp được xác định rõ. Với số thực, thứ tự cộng song song có thể tạo sai khác nhỏ; với số đếm nguyên cần yêu cầu bằng tuyệt đối. Vị trí đọc giúp phục hồi, còn điều kiện **kết quả tương đương** phải do hợp đồng đầu ra xác định.
+Changing partition counts, arrival order, or parallelism can alter execution order while preserving business results **if** filtering, joining, and aggregation rules are well-defined. With floating-point numbers, parallel addition order can introduce minor rounding variance; with integer counts, require exact equality. Read positions enable recovery, while **output equivalence** must be defined by the output contract.
 
-## 9. Xử lý lỗi, điều tiết tải và độ bền checkpoint
+## 9. Error Handling, Load Control, and Checkpoint Durability
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate action |
 | --- | --- |
-| Lỗi mạng tạm thời khi đọc | Retry có backoff; giữ nguyên checkpoint đã commit |
-| Lỗi khi xử lý trước khi ghi | Dừng batch hoặc đưa bản ghi vào nhánh xử lý lỗi; chưa xác nhận vị trí nếu chưa hoàn tất chính sách |
-| Bản ghi lỗi vĩnh viễn (*poison pill*) | Retry giới hạn, quarantine/DLQ có id, lý do, vị trí và dấu vết; chỉ vượt qua nếu hợp đồng cho phép |
-| Ghi output thành công nhưng lưu cursor thất bại | Đọc lại batch khi restart; dùng sink idempotent hoặc transaction |
-| Cursor hiện tại không còn hợp lệ | Phát hiện version/offset/token hết hạn; không tự bắt đầu ở vị trí tùy ý |
-| Tệp bị thay đổi/truncate/rotate | So định danh và phiên bản tệp; lập cách chuyển tiếp hoặc khởi động phiên bản nguồn mới |
-| Consumer lag tăng do sink chậm | Giảm tốc đọc, giới hạn số batch in-flight, áp dụng backpressure |
-| Checkpoint lỗi hoặc hỏng | Không suy đoán vị trí mới; phục hồi checkpoint dự phòng hoặc replay từ nguồn còn đủ lịch sử |
+| Transient network read error | Retry with backoff; leave committed checkpoint unchanged |
+| Processing error before write | Halt batch or route record to error branch; do not commit position until policy completes |
+| Permanent bad record (*poison pill*) | Bounded retry, quarantine/DLQ with ID, reason, position, and trace; skip only if contract permits |
+| Output written, cursor save failed | Re-read batch on restart; rely on idempotent sink or transactions |
+| Current cursor no longer valid | Detect expired version/offset/token; never jump to an arbitrary position |
+| File modified/truncated/rotated | Verify file ID and version; transition cleanly or initiate new source version |
+| Consumer lag rising due to slow sink | Throttle reads, bound in-flight batches, apply backpressure |
+| Corrupted or failed checkpoint | Do not guess new position; recover backup checkpoint or replay from retained source history |
 
-**Checkpoint thường xuyên** giúp giảm khối lượng phải đọc lại, nhưng ghi checkpoint sau mỗi sự kiện có thể làm chậm hệ thống; checkpoint quá thưa khiến replay lớn. Tần suất nên được chọn theo độ trễ chấp nhận, chi phí ghi state, độ lớn dữ liệu và khả năng xử lý lại. Khi dùng buffer, không đồng nhất “đã nhận vào buffer” với “đã xử lý thành công”.
+**Frequent checkpoints** shrink the replay window, yet checkpointing every single event can cripple throughput; infrequent checkpoints inflate replay work. Tune frequency based on acceptable latency, state write cost, data volume, and replay feasibility. When buffering, never equate "placed in buffer" with "successfully processed."
 
-Trong pipeline tổng hợp, trạng thái và cursor phải tuân theo cùng quy tắc lưu bền vững. Không được nâng cursor chỉ vì phép `groupBy` trả về một map trong RAM. Với mỗi bản ghi bị cách ly, cũng cần xác định liệu hành động ghi DLQ đã hoàn thành và có đủ dữ liệu để xử lý lại về sau chưa.
+In aggregating pipelines, state and cursors must obey the same durability rules. Never advance a cursor simply because `groupBy` returned an in-memory map. For quarantined records, also verify that DLQ writes completed durably with enough context for later reprocessing.
 
-## 10. Quan sát và kiểm chứng khả năng tiếp tục
+## 10. Observing and Verifying Resumability
 
-Mỗi lần chạy cần có metadata để giải thích đã đọc và cam kết đến đâu:
+Every run needs metadata explaining how far reading and commitments progressed:
 
-| Trường/metric | Ý nghĩa |
+| Field/metric | Meaning |
 | --- | --- |
-| `source_id`, `source_version` | Định danh bất biến của nguồn hoặc source cut |
-| `partition_id` | Phân vùng tương ứng, nếu có |
-| `read_position` | Vị trí reader đang đọc hoặc đã đệm |
-| `committed_next_position` | Vị trí kế tiếp đã được ghi nhận an toàn |
-| `checkpoint_id`, `state_version` | Liên kết vị trí nguồn với trạng thái xử lý |
-| `run_id`, `attempt_id` | Phân biệt lần chạy logic với những lần retry |
-| `input_count`, `success_count`, `quarantine_count` | Đối soát số bản ghi đầu vào và cách xử lý |
-| `output_commit_id` | Chứng minh phiên bản đầu ra nào đã công bố |
-| `lag`, `retry_count`, `checkpoint_duration` | Theo dõi áp lực và chi phí phục hồi |
+| `source_id`, `source_version` | Immutable identifier of the source or source cut |
+| `partition_id` | Corresponding partition, if applicable |
+| `read_position` | Position currently read or buffered by the reader |
+| `committed_next_position` | Next position durably recorded as safe |
+| `checkpoint_id`, `state_version` | Links source position with processing state |
+| `run_id`, `attempt_id` | Distinguishes logical runs from retry attempts |
+| `input_count`, `success_count`, `quarantine_count` | Reconciles input record counts and dispositions |
+| `output_commit_id` | Proves which output version was published |
+| `lag`, `retry_count`, `checkpoint_duration` | Tracks pressure and recovery overhead |
 
-Không nhầm `read_position` với `committed_next_position` trong bảng giám sát. Nếu reader đang ở vị trí 2.000 nhưng checkpoint mới tới 1.850, các phần tử từ 1.850 có thể cần phát lại sau restart.
+Never confuse `read_position` with `committed_next_position` on dashboards. If the reader is at position 2,000 while checkpointing sits at 1,850, items from 1,850 onward may need replay after a restart.
 
-Các tiêu chí kiểm thử có thể đo được:
+Measurable test criteria:
 
-1. **Crash trước output:** dừng giữa xử lý; khởi động lại từ dấu cũ; không mất bản ghi.
-2. **Crash sau output trước checkpoint:** đọc lại batch; đầu ra cuối không có dòng trùng hoặc tổng cộng trùng.
-3. **Crash giữa transaction:** sau restart, chỉ thấy trạng thái đã commit hoàn chỉnh.
-4. **Thay nguồn:** cùng đường dẫn nhưng checksum/version khác; chương trình từ chối áp cursor cũ.
-5. **Nhiều partition:** restart hoặc rebalance vẫn giữ từng cursor riêng, không bỏ sót hoặc dùng sai offset.
-6. **Bản ghi lỗi:** không “nhảy qua” bản ghi chưa được xử lý theo hợp đồng; DLQ được đối soát.
-7. **Cửa sổ streaming:** checkpoint khôi phục đúng state, watermark và vị trí nguồn; kết quả không đổi ngoài những điều chỉnh được cho phép.
-8. **Backpressure:** khi downstream chậm, reader hạn chế lấy thêm dữ liệu; checkpoint đã cam kết vẫn hợp lệ.
-9. **Hai worker tranh checkpoint:** cơ chế kiểm tra version/fencing ngăn worker cũ ghi đè tiến độ mới.
-10. **Chạy lại toàn bộ snapshot:** kết quả tương đương với một lần xử lý thành công theo khóa nghiệp vụ và quy tắc làm tròn.
+1. **Crash before output:** kill mid-processing; restart from old marker; zero lost records.
+2. **Crash after output, before checkpoint:** re-read batch; final output contains no duplicate rows or doubled sums.
+3. **Crash mid-transaction:** after restart, only complete committed state is visible.
+4. **Source mutation:** same path with different checksum/version; program refuses stale cursor.
+5. **Multi-partition:** restart or rebalance preserves each partition's cursor with no gaps or cross-partition mix-ups.
+6. **Bad record:** never "skip over" an unhandled record against contract; DLQ reconciled.
+7. **Streaming windows:** checkpoint restores accurate state, watermark, and source position; results match within permitted corrections.
+8. **Backpressure:** when downstream slows, reader throttles fetching; committed checkpoints stay valid.
+9. **Two workers racing on checkpoint:** version/fencing checks block stale worker from overwriting newer progress.
+10. **Full snapshot rerun:** results match a single clean run under business keys and rounding rules.
 
-Một bất biến quan trọng là: **checkpoint đã cam kết không đi trước phần dữ liệu mà hệ thống có thể chứng minh đã ghi thành công hoặc xử lý lỗi theo hợp đồng**. Ngoài ra, trong mỗi partition, checkpoint không được lùi do một worker đã hết quyền sở hữu.
+A vital invariant: **a committed checkpoint never advances ahead of data that the system can prove was either successfully written or handled per error policy**. Furthermore, within each partition, checkpoints must never regress due to a fenced worker.
 
-## 11. Bài thực hành: chọn đúng điểm khôi phục
+## 11. Practice Exercise: Choosing the Right Recovery Point
 
-Một job xử lý 3 sự kiện có chỉ số **20, 21, 22**, bắt đầu với checkpoint `nextIndex = 20`. Job tính toán xong cả ba sự kiện. Sink đã upsert thành công ba đầu ra theo `event_id`, nhưng ứng dụng bị dừng **trước khi** lưu checkpoint `nextIndex = 23`.
+A job processes 3 events at indices **20, 21, 22**, starting from checkpoint `nextIndex = 20`. It computes all three events, and the sink successfully upserts all three outputs by `event_id`, yet the application crashes **before** persisting checkpoint `nextIndex = 23`.
 
-**Câu hỏi 1:** Khởi động lại từ chỉ số nào? — **20**, vì đó là checkpoint bền vững cuối cùng; không tự giả định 23 chỉ vì bộ nhớ đã xử lý xong.
+**Question 1:** Which index does it restart from? — **20**, because that is the last durable checkpoint; never assume 23 merely because memory finished processing.
 
-**Câu hỏi 2:** Số dòng đầu ra tăng thêm bao nhiêu khi chạy lại? — **0 dòng trùng**, nếu thao tác upsert theo khóa ổn định và nội dung xử lý có tính xác định. Nếu sink append vô điều kiện, có nguy cơ tăng thêm 3 dòng và vi phạm hợp đồng.
+**Question 2:** How many extra output rows appear on rerun? — **0 duplicate rows**, provided upserts use a stable key and processing is deterministic. Unconditional appends risk adding 3 extra rows and violating the contract.
 
-**Câu hỏi 3:** Nếu job lưu checkpoint 23 **trước khi** ghi đầu ra rồi chết, có thể mất gì? — Cả ba kết quả 20–22 có thể chưa được ghi nhưng lần sau bị bỏ qua; đây là lỗi mất dữ liệu.
+**Question 3:** If the job persisted checkpoint 23 **before** writing output and then crashed, what could be lost? — All three results (20–22) might remain unwritten yet be skipped on restart; this is data loss.
 
-**Câu hỏi 4:** Nếu đây là Kafka hai partition, partition 0 đã commit next offset 23 và partition 1 mới commit 11, có nên dùng 23 cho cả hai? — **Không**. Mỗi partition có offset riêng và phải được khôi phục theo đúng phần nguồn của nó.
+**Question 4:** If this were Kafka with two partitions where partition 0 committed next offset 23 and partition 1 committed 11, should 23 be used for both? — **No**. Each partition owns its own offset and must recover from its respective position.
 
-**Câu hỏi 5:** Nếu một sự kiện trong nhóm không hợp lệ, có được tăng checkpoint đến 23? — Chỉ khi chính sách cho phép xử lý lỗi hoàn tất, ví dụ ghi bền vững bản ghi lỗi vào quarantine và tính nó vào số lượng đối soát. Nếu lỗi chưa được xử lý, không được cam kết tiến độ bao phủ bản ghi đó.
+**Question 5:** If one event in the batch is invalid, may the checkpoint advance to 23? — Only if policy allows completed error handling, e.g., durably writing the bad record to quarantine and accounting for it in reconciliation counts. If the error remains unhandled, progress covering that record must not be committed.
 
-Trước khi triển khai bộ đọc dữ liệu, nhóm phát triển cần thống nhất **dấu vị trí biểu diễn điều gì, liên kết với phiên bản nguồn nào, khi nào được cam kết, trạng thái nào phải lưu cùng nó, và đầu ra chịu retry theo cách nào**. Khi những điều kiện này rõ ràng, pipeline có thể tiếp tục sau lỗi trên batch, streaming hay hệ thống phân tán mà vẫn giữ đúng kết quả nghiệp vụ.
+Before implementing a reader, the team should align on **what the position marker represents, which source version it binds to, when it commits, what state must be checkpointed with it, and how outputs tolerate retries**. Once those rules are explicit, pipelines can recover across failures in batch, streaming, or distributed execution while keeping business results accurate.

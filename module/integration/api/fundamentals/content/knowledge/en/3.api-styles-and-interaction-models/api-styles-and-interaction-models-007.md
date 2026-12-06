@@ -1,27 +1,27 @@
-# Các ràng buộc REST về client–server, stateless, cache và hệ thống phân lớp
+# REST Constraints: Client–Server, Stateless, Cache, and Layered System
 
-## 1. REST là một phong cách kiến trúc, không phải một định dạng API
+## 1. REST Is an Architectural Style, Not an API Format
 
-Một ứng dụng thương mại điện tử có giao diện web, ứng dụng di động, dịch vụ đơn hàng và dịch vụ thanh toán. Khi những hệ thống này giao tiếp qua mạng, chúng cần một hợp đồng đủ rõ để mỗi bên phát triển độc lập mà vẫn trao đổi dữ liệu chính xác. **REST** (*Representational State Transfer*) là phong cách kiến trúc cho hệ thống phân tán được Roy Fielding mô tả, trong đó các ràng buộc kiến trúc phối hợp để tạo ra những đặc tính như **khả năng mở rộng, tính đơn giản của giao diện, khả năng triển khai độc lập, khả năng quan sát và hiệu quả khi dùng bộ nhớ đệm**.
+An e-commerce application has a web frontend, a mobile app, an order service, and a payment service. When these systems communicate over a network, they need a clear contract so each side can evolve independently while exchanging accurate data. **REST** (*Representational State Transfer*) is an architectural style for distributed systems described by Roy Fielding, in which architectural constraints work together to yield properties such as **scalability, interface simplicity, independent deployment, visibility, and caching efficiency**.
 
-REST **không đồng nghĩa** với HTTP, JSON, URL có danh từ số nhiều hay một CRUD API. HTTP thường được dùng để triển khai API theo phong cách REST, nhưng chỉ dùng `GET /orders` và trả JSON chưa đủ chứng minh một hệ thống đáp ứng mọi ràng buộc của REST.
+REST **is not synonymous** with HTTP, JSON, plural-noun URLs, or a CRUD API. HTTP is commonly used to implement REST-style APIs, yet merely serving `GET /orders` with JSON does not prove a system satisfies all REST constraints.
 
-Các ràng buộc REST trong mô hình đầy đủ gồm:
+The constraints in the full REST model are:
 
-| Ràng buộc | Câu hỏi đặt ra | Vai trò nổi bật |
+| Constraint | Question Raised | Key Role |
 | --- | --- | --- |
-| **Client–server** | Bên nào chịu trách nhiệm giao diện, bên nào cung cấp tài nguyên/dịch vụ? | Phân tách mối quan tâm và khả năng tiến hóa độc lập. |
-| **Stateless** | Mỗi request có đủ ngữ cảnh để được hiểu độc lập không? | Giảm lệ thuộc vào trạng thái phiên hội thoại lưu tại server. |
-| **Cache** | Response nào được phép lưu và dùng lại, với điều kiện gì? | Giảm độ trễ, giảm tải, cải thiện hiệu năng. |
-| **Uniform interface** | Các thành phần có dùng cùng một bộ quy tắc tương tác tổng quát không? | Giảm sự phụ thuộc giữa bên cung cấp và bên gọi. |
-| **Layered system** | Client có thể tương tác qua các tầng trung gian mà không cần biết cấu trúc nội bộ không? | Đóng gói kiến trúc, hỗ trợ gateway, cache, cân bằng tải và chính sách bảo mật. |
-| **Code-on-demand** *(tùy chọn)* | Server có thể gửi mã để mở rộng khả năng client khi phù hợp không? | Tăng khả năng mở rộng chức năng client; không bắt buộc. |
+| **Client–server** | Which side owns UI/calling concerns and which provides resources/services? | Separates concerns and supports independent evolution. |
+| **Stateless** | Does each request carry enough context to be understood independently? | Eliminates dependence on conversational session state stored on the server. |
+| **Cache** | Which responses may be stored and reused, and under what conditions? | Cuts latency and load, improving performance. |
+| **Uniform interface** | Do components share a single general set of interaction rules? | Reduces coupling between provider and caller. |
+| **Layered system** | Can clients interact through intermediaries without knowing internal topology? | Encapsulates architecture; supports gateways, caches, load balancers, and security policies. |
+| **Code-on-demand** *(optional)* | Can the server send executable code to extend client behavior when suitable? | Extends client capabilities; optional. |
 
-Bài này tập trung vào **client–server, stateless, cache và layered system**, đồng thời giải thích mối quan hệ của chúng với uniform interface. Đây là nội dung của chương **Các kiểu API và mô hình tương tác** trong module `INTEGRATION_API_FUNDAMENTALS`: học cách lựa chọn mô hình trao đổi như một **hợp đồng giao tiếp giữa các hệ thống**, có cân nhắc bảo mật, độ tin cậy, hiệu năng và tương thích.
+This lesson focuses on **client–server, stateless, cache, and layered system**, and explains how they connect to the uniform interface. It belongs to the **API Styles and Interaction Models** chapter of `INTEGRATION_API_FUNDAMENTALS`: learning to choose interaction models as a **communication contract between systems**, balancing security, reliability, performance, and compatibility.
 
-### Tình huống xuyên suốt
+### Running Scenario
 
-Một ứng dụng mua hàng cần đọc danh sách sản phẩm, xem giỏ hàng và đặt đơn:
+A shopping application needs to browse products, view a cart, and place an order:
 
 ```text
 GET  https://api.shop.example/v1/products?category=book
@@ -30,58 +30,58 @@ PUT  https://api.shop.example/v1/carts/cart_1042/items/SKU-01
 POST https://api.shop.example/v1/orders
 ```
 
-Các endpoint là **ví dụ hợp đồng giả định**. Ta sẽ xét bốn ràng buộc REST để giải thích vì sao request được xây như vậy, trạng thái được lưu ở đâu, phản hồi nào được cache và gateway tham gia như thế nào.
+These endpoints are **illustrative contract examples**. We will apply the four REST constraints to examine why requests are structured this way, where state lives, which responses are cacheable, and how gateways participate.
 
-## 2. Client–server: tách người sử dụng khỏi người quản lý tài nguyên
+## 2. Client–Server: Separating Consumers from Resource Managers
 
-Ràng buộc **client–server** tách những trách nhiệm có thể tiến hóa độc lập. Client chú trọng trình bày, điều hướng và tương tác người dùng; server cung cấp tài nguyên cùng các quy tắc truy cập, xác thực, phân quyền và nghiệp vụ.
+The **client–server** constraint separates responsibilities that evolve at different rates. Clients focus on presentation, navigation, and user interaction; servers provide resources along with access rules, authentication, authorization, and business logic.
 
 ```mermaid
 flowchart LR
-    W["Web Client"] -->|"Hợp đồng HTTP"| A["Orders / Catalog API"]
-    M["Mobile Client"] -->|"Hợp đồng HTTP"| A
-    P["Partner Integration"] -->|"Hợp đồng HTTP"| A
+    W["Web Client"] -->|"HTTP contract"| A["Orders / Catalog API"]
+    M["Mobile Client"] -->|"HTTP contract"| A
+    P["Partner Integration"] -->|"HTTP contract"| A
     A --> B["Business logic"]
     B --> DB[("Database / cache / storage")]
 ```
 
-Ứng dụng web có thể dùng React, ứng dụng di động dùng Kotlin/Swift, còn API chạy Java hoặc Go. Miễn hai phía thực hiện **cùng hợp đồng đã công bố**, việc đổi công nghệ giao diện không bắt server đổi theo, và việc server đổi cơ sở dữ liệu không buộc client sửa code nghiệp vụ liên quan đến dữ liệu nội bộ.
+The web app might use React, mobile apps Kotlin/Swift, and the API Java or Go. As long as both sides follow the **published contract**, changing UI technology never forces the server to change, and switching the server's database never forces clients to rewrite business code tied to internal storage.
 
-### 2.1. Trách nhiệm của từng phía
+### 2.1. Responsibilities on Each Side
 
 | Client | Server |
 | --- | --- |
-| Tạo request theo URI, method, headers và schema. | Xác thực, phân quyền, kiểm tra request và thực thi quy tắc nghiệp vụ. |
-| Giữ thông tin giao diện, dữ liệu nhập và luồng tương tác người dùng. | Quản lý tài nguyên và trạng thái nghiệp vụ bền vững. |
-| Hiển thị dữ liệu, xử lý các trạng thái loading/error. | Trả status code, headers, representation và lỗi theo hợp đồng. |
-| Gửi thông tin xác thực cần thiết trong từng request. | Kiểm tra quyền trên từng tài nguyên và bảo vệ dữ liệu. |
-| Quản lý retry, cache phía client và timeout theo contract. | Đưa ra chính sách cache, giới hạn tốc độ và đảm bảo tương thích. |
+| Constructs requests following URI, method, headers, and schema. | Authenticates, authorizes, validates requests, and enforces business rules. |
+| Manages UI state, user inputs, and interactive flows. | Owns durable resources and business state. |
+| Renders data and handles loading/error states. | Returns status codes, headers, representations, and errors per contract. |
+| Sends required credentials on each request. | Enforces per-resource permissions and protects sensitive data. |
+| Implements retries, client caching, and timeouts per contract. | Publishes cache policies, rate limits, and maintains compatibility. |
 
-Một server có thể đồng thời đóng vai **client** khi gọi sang dịch vụ khác. Tên gọi mô tả **vai trò trong một tương tác**, không cố định một máy là client hoặc server trong toàn kiến trúc.
+A server can simultaneously act as a **client** when calling another service. These labels describe **roles in a single interaction**, not fixed designations across an entire architecture.
 
-### 2.2. Lợi ích và giới hạn
+### 2.2. Benefits and Trade-Offs
 
-**Lợi ích:** các đội triển khai và phát hành độc lập hơn; dữ liệu nội bộ được che sau hợp đồng; một API có thể phục vụ web, mobile và đối tác. **Đánh đổi:** phải quản lý version, schema, lỗi mạng và quyền truy cập giữa các bên. Một giao diện API ổn định chỉ giúp giảm coupling khi nó không làm lộ tên bảng, class nội bộ hay những quy tắc mà client không nên biết.
+**Benefits:** teams deploy and release more independently; internal data remains hidden behind the contract; one API serves web, mobile, and partners. **Trade-offs:** you must manage versioning, schemas, network failures, and access control across boundaries. A stable API only lowers coupling if it avoids leaking internal table names, classes, or rules clients shouldn't own.
 
-Ví dụ không nên để mobile app tự tính giá sau giảm giá từ nhiều cột database nội bộ. Nên có representation nghiệp vụ rõ ràng như `totalPayable`, `currency` và quy tắc thuế/chiết khấu đã công bố. Đưa phép tính nhạy cảm sang client vừa làm rò quyết định triển khai vừa có thể tạo sai lệch hoặc rủi ro gian lận.
+For example, never have a mobile app compute post-discount totals directly from raw internal database columns. Expose a clear business representation such as `totalPayable`, `currency`, and published tax/discount rules. Pushing sensitive calculations to the client leaks implementation choices and invites inconsistencies or tampering.
 
-Client–server cũng không đòi hỏi mỗi bên nhất thiết chạy trên một máy hoặc một dịch vụ riêng. Nó là **sự phân tách trách nhiệm tại ranh giới tương tác**.
+Client–server also does not require each side to run on a separate machine or process. It is a **separation of concerns at the interaction boundary**.
 
-## 3. Stateless: mỗi request phải tự mang ngữ cảnh cần thiết
+## 3. Stateless: Every Request Must Carry Needed Context
 
-**Stateless** là ràng buộc rằng **mỗi request từ client đến server phải chứa đủ thông tin cần thiết để server hiểu và xử lý request đó**; server không phải dựa vào trạng thái *phiên hội thoại của client* được tích lũy từ request trước để giải nghĩa request hiện tại.
+**Stateless** means **each request from client to server must contain all the information needed for the server to understand and process it**; the server must not rely on *client conversational session state* accumulated from previous requests to interpret the current one.
 
-Giả sử một API được thiết kế kiểu phiên hội thoại:
+Suppose an API were designed around conversational session state:
 
 ```text
-POST /login                -> server lưu session S với currentCustomer=42
-POST /set-current-cart     -> server lưu session S với cart=cart_1042
+POST /login                -> server stores session S with currentCustomer=42
+POST /set-current-cart     -> server stores session S with cart=cart_1042
 POST /add-item             -> body {"sku":"SKU-01","quantity":1}
 ```
 
-Endpoint cuối chỉ có thể hiểu đúng nếu server tìm lại `currentCustomer` và `cart` được cất trong phiên của hai request trước. Nếu phiên hết hạn, request sang một node khác hoặc worker bị khởi động lại, thao tác có thể thất bại dù JSON hợp lệ.
+The last endpoint can only be interpreted if the server looks up `currentCustomer` and `cart` stashed in session state from the prior two calls. If the session expires, the request hits a different node, or a worker restarts, the operation fails even though the JSON is valid.
 
-Theo hướng stateless, client chỉ rõ đích và ngữ cảnh cần thiết:
+Following statelessness, the client explicitly identifies the target and required context:
 
 ```http
 PUT /v1/carts/cart_1042/items/SKU-01 HTTP/1.1
@@ -92,46 +92,46 @@ Content-Type: application/json
 {"quantity":1}
 ```
 
-Server xử lý dựa vào **request hiện tại**, thông tin xác thực được kiểm tra và dữ liệu tài nguyên hiện có. Không cần nhớ rằng request trước đã “chọn giỏ hàng nào”.
+The server processes based on the **current request**, verified credentials, and current resource data. It never has to remember "which cart the client selected earlier."
 
-### 3.1. Stateless không đồng nghĩa server không lưu dữ liệu
+### 3.1. Stateless Does Not Mean the Server Stores No Data
 
-Đây là nhầm lẫn quan trọng nhất:
+This is the single biggest misconception:
 
-| Loại trạng thái | Lưu ở đâu, theo cách nào? | Có mâu thuẫn với REST stateless không? |
+| State Category | Where and How Is It Stored? | Does It Conflict with REST Stateless? |
 | --- | --- | --- |
-| **Resource state**: giỏ hàng, đơn hàng, số tồn kho | Provider lưu trong database hoặc nguồn dữ liệu có quyền sở hữu rõ. | **Không.** Server phải duy trì trạng thái tài nguyên và nghiệp vụ. |
-| **Application/session state**: client đang ở bước nào, đã chọn giỏ nào ở lần gọi trước | Client nắm giữ và đưa ngữ cảnh cần thiết vào request tiếp theo. | **Phù hợp** với ràng buộc stateless. |
-| **Hidden conversational session**: `currentCartId` chỉ có trong RAM/session server cho từng client | Phải nhớ chuỗi request trước để hiểu request mới. | **Xung đột** với ràng buộc stateless của REST. |
-| **Metrics, log, rate-limit counters, cache, dữ liệu xác thực** | Server/hạ tầng duy trì vì vận hành hoặc bảo mật. | **Không tự động vi phạm.** Quan trọng là chúng không trở thành ngữ cảnh phiên hội thoại ẩn để diễn giải request. |
+| **Resource state**: carts, orders, inventory counts | Provider stores in a database or authoritative store. | **No.** The server must maintain resource and business state. |
+| **Application/session state**: which step the client is on or which cart it picked | Client tracks it and includes needed context in the next request. | **Consistent** with the stateless constraint. |
+| **Hidden conversational session**: `currentCartId` kept only in server RAM/session per client | Requires remembering earlier requests to interpret a new one. | **Violates** REST's stateless constraint. |
+| **Metrics, logs, rate-limit counters, caches, auth store** | Maintained by server/infrastructure for operations or security. | **Does not automatically violate.** What matters is they do not become hidden conversational context used to parse requests. |
 
-Thí dụ `POST /v1/orders` tạo đơn `ord_81a` và lưu đơn trong database. Lần sau `GET /v1/orders/ord_81a` vẫn đọc được đơn: hoàn toàn tương thích stateless vì đơn là **tài nguyên được định danh**, không phải tiến trình hội thoại giấu trong session.
+For example, `POST /v1/orders` creates order `ord_81a` and persists it in the database. Later, `GET /v1/orders/ord_81a` reads that order: completely stateless-compliant because the order is an **identified resource**, not a hidden conversational step held in session.
 
-### 3.2. Authentication vẫn cần trong mô hình stateless
+### 3.2. Authentication Is Still Needed in a Stateless Model
 
-Mỗi request có thể mang credential/context trong header `Authorization`, cookie hoặc cơ chế xác thực phù hợp. Server kiểm tra danh tính và quyền **trong ngữ cảnh request đó**. REST **không bắt buộc dùng JWT** và cũng không cấm dùng cookie. Một token tự chứa có thể giảm một số lần tra cứu nhưng gây đánh đổi về thu hồi token, thời hạn sống và rò thông tin; một opaque token được tra cứu cũng có thể phù hợp nếu server không phụ thuộc phiên hội thoại ứng dụng ẩn.
+Each request can carry credentials/context in an `Authorization` header, cookie, or suitable authentication mechanism. The server verifies identity and permissions **within the context of that request**. REST **neither requires JWTs nor forbids cookies**. Self-contained tokens can reduce some lookups while introducing trade-offs around revocation, lifetimes, and exposure; opaque tokens looked up on the server also fit statelessness as long as the server does not rely on hidden conversational application state.
 
-Đừng nhầm:
+Keep three things distinct:
 
-- **Xác thực:** request này do ai gửi?
-- **Phân quyền:** người đó có được thao tác trên `cart_1042` không?
-- **Trạng thái hội thoại:** bước trước người dùng đã chọn gì để request này có ý nghĩa?
+- **Authentication:** who sent this request?
+- **Authorization:** is that caller permitted to act on `cart_1042`?
+- **Conversational state:** what did the user select in a prior call so this request makes sense?
 
-Hai điều đầu luôn cần được giải quyết an toàn; điều cuối không nên chỉ tồn tại dưới dạng trạng thái riêng biệt do server nhớ theo từng client.
+The first two must always be enforced securely; the third should not exist as hidden per-client memory on the server.
 
-### 3.3. Lợi ích, đánh đổi và khi mạng không ổn định
+### 3.3. Benefits, Trade-Offs, and Unreliable Networks
 
-**Đơn giản hóa việc scale:** nếu request đủ ngữ cảnh, load balancer có thể chuyển các request tiếp theo đến nhiều instance cùng thực hiện hợp đồng mà không cần “session affinity” chỉ để nhớ bước hội thoại. Điều này hỗ trợ thay node, retry và phục hồi.
+**Simpler scaling:** when requests are self-contained, load balancers can route consecutive requests to any instance implementing the contract without needing "session affinity" just to recall conversation steps. That helps instance replacement, retries, and recovery.
 
-**Đánh đổi:** client có thể phải gửi lặp metadata hoặc token; một số request lớn hơn; server phải xác thực, nạp tài nguyên và kiểm tra quyền lại. Stateless **không bảo đảm** hệ thống tự động mở rộng nếu mọi node cùng phụ thuộc vào database quá tải.
+**Trade-offs:** clients may repeat metadata or tokens; requests can be larger; servers must authenticate, load resources, and re-check permissions on each call. Statelessness **does not guarantee** automatic scaling if every node contends on an overloaded database.
 
-**Không đồng nghĩa không có giao dịch hoặc workflow.** Tạo đơn, thanh toán, giữ hàng có thể cần quy trình nhiều bước với trạng thái `pending/confirmed/failed` được lưu thành **resource state**. Client gửi `orderId` hoặc `operationId` vào các request tiếp theo, server tra cứu tài nguyên tương ứng.
+**Does not prohibit workflows or transactions.** Placing an order, paying, and reserving stock may require multi-step workflows with `pending/confirmed/failed` persisted as **resource state**. Clients pass `orderId` or `operationId` on subsequent calls, and the server looks up that resource.
 
-## 4. Ví dụ thiết kế lại API “nhiều bước” theo stateless
+## 4. Example: Redesigning a "Multi-Step" API to Be Stateless
 
-Giả sử phía gọi nhập thông tin xuất báo cáo với ba bước: chọn kỳ, chọn trường, xác nhận.
+Suppose a caller submits report-export choices across three steps: pick period, pick fields, confirm.
 
-**Thiết kế dễ phụ thuộc vào session:**
+**Session-dependent design:**
 
 ```text
 POST /reports/set-month         {"month":"2026-10"}
@@ -139,9 +139,9 @@ POST /reports/set-fields        {"fields":["revenue","orders"]}
 POST /reports/execute           {}
 ```
 
-Lệnh `execute` không thể hiểu đầy đủ nếu không có phiên server đã tích lũy `month` và `fields`.
+The `execute` call cannot be understood without server session state accumulating `month` and `fields`.
 
-**Thiết kế request tự chứa:**
+**Self-contained request design:**
 
 ```http
 POST /v1/report-jobs HTTP/1.1
@@ -166,17 +166,17 @@ Content-Type: application/json
 }
 ```
 
-Client kiểm tra bằng `GET /v1/report-jobs/JOB-817`. `JOB-817` là **tài nguyên công việc bền vững**, và trạng thái `queued/processing/completed/failed` được lưu như trạng thái nghiệp vụ, nên không mâu thuẫn với stateless. `202 Accepted` chỉ xác nhận đã chấp nhận yêu cầu xử lý, **chưa cam kết công việc hoàn thành**.
+The client polls `GET /v1/report-jobs/JOB-817`. `JOB-817` is a **durable job resource**, and `queued/processing/completed/failed` are stored as business state—so this does not conflict with statelessness. `202 Accepted` only acknowledges acceptance for processing; **it does not guarantee completion**.
 
-Đây cũng là ví dụ REST-style HTTP vẫn có thể phục vụ **xử lý bất đồng bộ**. Ràng buộc stateless không đòi mọi request phải trả kết quả nghiệp vụ cuối cùng trong cùng một cuộc gọi.
+This also demonstrates that REST-style HTTP supports **asynchronous processing**. Statelessness does not force every request to return the final business outcome within the same HTTP call.
 
-## 5. Cache: response phải nêu điều kiện cho phép sử dụng lại
+## 5. Cache: Responses Must Declare Reuse Conditions
 
-Ràng buộc **cache** trong REST yêu cầu dữ liệu trong response được biểu thị rõ, trực tiếp hoặc theo quy tắc có thể xác định, là **cacheable hay non-cacheable**. Nếu được cache, client hoặc intermediary có thể sử dụng lại bản phản hồi theo điều kiện cho phép để giảm số lần trao đổi và độ trễ.
+REST's **cache** constraint requires response data to be labeled—explicitly or via determinable rules—as **cacheable or non-cacheable**. When cacheable, clients or intermediaries may reuse the response under allowed conditions to reduce round trips and latency.
 
-Trong HTTP, công cụ chủ yếu gồm `Cache-Control`, `ETag`, `Last-Modified`, `Expires`, `Vary` và các quy tắc từ RFC 9110/9111. Không phải mọi response `200` đều nên cache, và **cache có dữ liệu không có nghĩa dữ liệu đó đang fresh**.
+In HTTP, the primary tools are `Cache-Control`, `ETag`, `Last-Modified`, `Expires`, `Vary`, and the rules in RFC 9110/9111. Not every `200` response should be cached, and **having a cached entry does not mean it is fresh**.
 
-Ví dụ catalog ít thay đổi, không chứa dữ liệu riêng từng khách hàng:
+Example of a slowly changing catalog with no customer-specific data:
 
 ```http
 GET /v1/products/SKU-01 HTTP/1.1
@@ -192,30 +192,30 @@ ETag: "product-SKU-01-v4"
 
 {
   "sku": "SKU-01",
-  "name": "Sách học lập trình",
+  "name": "Programming Textbook",
   "price": 180000,
   "currency": "VND"
 }
 ```
 
-Với chính sách minh họa này, một cache phù hợp có thể tái sử dụng representation trong khoảng thời gian fresh theo luật cache, thay vì gọi server cho mỗi lần hiển thị. Nếu giá cần chính xác hơn 60 giây, contract phải chọn freshness phù hợp hoặc cơ chế truy vấn lại; **`max-age=60` không cam kết rằng giá sẽ không đổi trong 60 giây**.
+Under this illustrative policy, an eligible cache can reuse the representation during its freshness lifetime instead of hitting the origin for every view. If prices require tighter accuracy than 60 seconds, the contract must pick a suitable freshness window or revalidation rule; **`max-age=60` does not promise the price will stay unchanged for 60 seconds**.
 
-### 5.1. Các chỉ thị Cache-Control quan trọng
+### 5.1. Key `Cache-Control` Directives
 
-| Chỉ thị | Ý nghĩa ngắn gọn | Khi cân nhắc dùng |
+| Directive | Brief Meaning | When to Consider |
 | --- | --- | --- |
-| `max-age=60` | Freshness lifetime tối đa 60 giây theo cơ chế tính tuổi của HTTP cache. | Dữ liệu đọc chấp nhận trễ trong giới hạn phù hợp. |
-| `public` | Cho phép shared cache lưu response trong những trường hợp HTTP quy định. | Dữ liệu công khai cho nhiều người dùng. |
-| `private` | Response chỉ dành cho private cache; **shared cache không được lưu**. | Dữ liệu cá nhân hóa mà local/private cache được phép lưu. |
-| `no-store` | Cache không được lưu phần nào của request/response chịu chỉ thị này. | Dữ liệu nhạy cảm không được lưu ở cache theo chính sách. |
-| `no-cache` | Có thể lưu nhưng phải revalidate trước khi tái sử dụng theo quy tắc. | Muốn giảm payload bằng conditional GET nhưng kiểm tra với origin. |
-| `must-revalidate` | Khi stale, phải revalidate thành công trước khi dùng lại theo quy tắc. | Không muốn cache trả bản cũ trong tình huống không hợp lệ. |
+| `max-age=60` | Maximum freshness lifetime of 60 seconds under HTTP cache age rules. | Read data where bounded staleness is acceptable. |
+| `public` | Allows shared caches to store the response under HTTP rules. | Public data shared across many users. |
+| `private` | Intended for a private cache only; **shared caches must not store it**. | Personalized data that a local/private cache may store. |
+| `no-store` | Caches must not store any part of the governed request/response. | Sensitive data prohibited from caching by policy. |
+| `no-cache` | May be stored, but must revalidate with origin before reuse per rules. | Want conditional GET bandwidth savings while always checking origin. |
+| `must-revalidate` | Once stale, must successfully revalidate before reuse per rules. | Must never serve expired cached entries when validation fails. |
 
-**Phân biệt `no-cache` và `no-store`:** `no-cache` không có nghĩa “cấm lưu”; nó yêu cầu kiểm tra lại trước khi sử dụng. `no-store` ngăn cache cố ý lưu theo chỉ thị. Chọn sai sẽ làm tốn tài nguyên hoặc rò dữ liệu.
+**Distinguish `no-cache` and `no-store`:** `no-cache` does not mean "do not store"; it requires revalidation before reuse. `no-store` instructs caches not to store the response at all. Picking the wrong one wastes resources or leaks data.
 
-### 5.2. Conditional GET với ETag và 304
+### 5.2. Conditional GET with `ETag` and `304`
 
-Giả sử client đã có `ETag: "product-SKU-01-v4"` và muốn hỏi liệu representation đổi chưa:
+Suppose the client already holds `ETag: "product-SKU-01-v4"` and asks whether the representation changed:
 
 ```http
 GET /v1/products/SKU-01 HTTP/1.1
@@ -223,7 +223,7 @@ Host: api.shop.example
 If-None-Match: "product-SKU-01-v4"
 ```
 
-Nếu validator còn khớp và điều kiện GET cho phép, server có thể trả:
+If the validator matches and GET conditions hold, the server may return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -231,42 +231,42 @@ ETag: "product-SKU-01-v4"
 Cache-Control: public, max-age=60
 ```
 
-`304 Not Modified` **không mang body chứa sản phẩm mới**. Cache/client có thể tái sử dụng representation đã lưu và cập nhật metadata theo quy tắc HTTP. Khi tài nguyên thay đổi, server thường trả `200 OK` cùng representation và validator mới.
+`304 Not Modified` **carries no product body**. The cache/client reuses its stored representation and updates metadata per HTTP rules. When the resource changes, the server typically returns `200 OK` with the new representation and validator.
 
-`ETag` là **opaque validator**, không bắt buộc có dạng version đọc được và client không nên tách chuỗi để suy ra thời điểm cập nhật. Strong và weak ETags có cơ chế so sánh khác nhau. Ngoài cache, strong ETag kết hợp `If-Match` còn có thể giúp cập nhật có kiểm soát version, tránh ghi đè ngoài ý muốn.
+An `ETag` is an **opaque validator**—it does not have to be a human-readable version, and clients must not parse it to infer update timestamps. Strong and weak ETags have different comparison semantics. Beyond caching, strong ETags paired with `If-Match` enable version-checked writes that prevent accidental overwrites.
 
-### 5.3. Vary, quyền truy cập và an toàn cache
+### 5.3. `Vary`, Access Control, and Cache Safety
 
-Nếu response khác nhau theo `Accept-Language`, server có thể gửi:
+If responses differ by `Accept-Language`, the server can include:
 
 ```http
 Vary: Accept-Language
 ```
 
-Cache cần xét giá trị request field tương ứng khi chọn representation. Nếu API trả dữ liệu theo tenant, người dùng hoặc quyền truy cập, phải cẩn trọng hơn nhiều:
+Caches must include the specified request headers when selecting a stored representation. When an API serves data scoped by tenant, user, or permission, much greater care is required:
 
-- Response có dữ liệu cá nhân và được phép cache cục bộ có thể dùng `Cache-Control: private` theo chính sách.
-- Response chứa bí mật hoặc dữ liệu không được phép lưu có thể dùng `Cache-Control: no-store`.
-- Không giả định URL giống nhau thì representation của hai người dùng luôn giống nhau.
-- Với request chứa `Authorization`, shared cache có các quy tắc đặc biệt; không tự ý bật shared caching nếu chưa kiểm chứng chỉ thị response và phân tách quyền theo HTTP.
-- Việc dùng cache **không thay thế phân quyền**: server vẫn phải xác định caller được xem tài nguyên nào.
+- Responses containing personal data permitted in local caches can use `Cache-Control: private` per policy.
+- Responses containing secrets or uncacheable sensitive data should use `Cache-Control: no-store`.
+- Never assume identical URLs produce identical representations for two different users.
+- Requests carrying `Authorization` follow special shared-cache rules; never enable shared caching without verifying response directives and HTTP access separation.
+- Caching **never replaces authorization**: the server must still determine which resources the caller may read.
 
-Ví dụ `GET /v1/me/profile` trả thông tin mỗi người dùng. Đặt `Cache-Control: public, max-age=3600` thiếu xem xét sẽ tạo nguy cơ shared cache trả profile sai đối tượng. Trong API chứa dữ liệu cá nhân hoặc thông tin tài chính, lỗi cấu hình cache là **rủi ro bảo mật**, không chỉ lỗi hiệu năng.
+For example, `GET /v1/me/profile` returns user-specific account data. Carelessly setting `Cache-Control: public, max-age=3600` risks a shared cache serving one user's profile to another. In APIs handling personal or financial data, cache misconfiguration is a **security vulnerability**, not merely a performance bug.
 
-### 5.4. Cache giúp gì và gây khó khăn gì?
+### 5.4. Benefits and Challenges of Caching
 
-| Lợi ích | Chi phí hoặc rủi ro |
+| Benefit | Cost or Risk |
 | --- | --- |
-| Giảm request đến origin, giảm latency và băng thông. | Dữ liệu có thể stale khi tài nguyên vừa cập nhật. |
-| Giảm tải khi nhiều client đọc nội dung giống nhau. | Invalidation phức tạp với dữ liệu liên quan nhiều tài nguyên. |
-| CDN và proxy cache giúp phân phối nội dung gần client. | Cấu hình `Vary` và shared cache sai có thể rò dữ liệu. |
-| Conditional requests giảm payload với `304`. | Vẫn có thể phải đi mạng để revalidate; phải xử lý validator đúng. |
+| Fewer requests to origin, lower latency and bandwidth. | Data may be stale immediately after updates. |
+| Offloads traffic when many clients read identical content. | Invalidation grows complex across interrelated resources. |
+| CDNs and proxy caches place content closer to clients. | Misconfigured `Vary` or shared caches can leak data. |
+| Conditional requests shrink payloads via `304`. | Revalidation still incurs a network check; validators must be handled accurately. |
 
-Thông thường các phản hồi **GET/HEAD** là ứng viên tự nhiên cho cache, tùy status, header và quy tắc HTTP. Cần đọc semantics cụ thể; không kết luận “mọi POST không bao giờ cache được” vì HTTP có các điều kiện riêng cho việc cache một số response của POST. Trong thiết kế API thực tế, hãy công bố **chính sách cache theo từng resource và operation**.
+Typically **GET/HEAD** responses are the natural candidates for caching depending on status, headers, and HTTP rules. Read the exact semantics rather than assuming "no POST can ever be cached," as HTTP defines specific conditions under which certain POST responses may be cached. In real APIs, publish **cache policies per resource and operation**.
 
-## 6. Hệ thống phân lớp: client không cần biết toàn bộ đường đi
+## 6. Layered System: Clients Need Not Know the Entire Path
 
-Ràng buộc **layered system** cho phép một thành phần chỉ nhìn thấy và tương tác với lớp liền kề trong kiến trúc; client không nhất thiết biết mình đang giao tiếp trực tiếp với server cuối cùng hay qua trung gian. Các tầng có thể cung cấp cache, cân bằng tải, định tuyến, xác thực, giới hạn tốc độ hoặc tách dịch vụ bên trong.
+The **layered system** constraint allows each component to see and interact only with its adjacent layer; the client does not need to know whether it talks directly to the origin server or through intermediaries. Layers may provide caching, load balancing, routing, authentication, rate limiting, or backend service decomposition.
 
 ```mermaid
 flowchart LR
@@ -277,49 +277,49 @@ flowchart LR
     G --> B["Other Services"]
 ```
 
-Client gửi `GET https://api.shop.example/v1/products/SKU-01`. Theo chính sách, edge có thể trả bản cache hợp lệ; nếu không, gateway chuyển yêu cầu tới application service. Client vẫn nhận **một response HTTP theo hợp đồng**. Việc đổi máy chủ nội bộ, tăng số instance hoặc thay địa chỉ upstream không nên bắt client học lại topology.
+A client sends `GET https://api.shop.example/v1/products/SKU-01`. Per policy, the edge may return a fresh cached copy; otherwise the gateway forwards the request to the application service. Either way, the client receives **an HTTP response conforming to the contract**. Swapping backend servers, scaling instances, or changing upstream addresses should never force clients to learn internal topology.
 
-### 6.1. Lợi ích của layer
+### 6.1. Benefits of Layering
 
-- **Tách triển khai:** server ứng dụng có thể được phân nhóm, dịch chuyển hoặc thay thế phía sau gateway.
-- **Quy định chính sách tập trung:** gateway có thể kiểm tra token, giới hạn tốc độ, áp dụng routing và ghi nhận telemetry.
-- **Cải thiện hiệu năng:** CDN/cache xử lý các GET phù hợp, load balancer phân phối kết nối.
-- **Giới hạn vùng tin cậy:** network policy, mTLS, ACL hoặc các kiểm tra khác có thể được đặt giữa các tầng.
-- **Phân tích lỗi:** correlation ID/tracing giúp thấy request đi qua những lớp nào.
+- **Deployment decoupling:** application servers can be grouped, moved, or replaced behind a gateway.
+- **Centralized policy enforcement:** gateways can validate tokens, enforce rate limits, route traffic, and emit telemetry.
+- **Performance:** CDNs/caches absorb eligible GETs; load balancers distribute connections.
+- **Trust boundaries:** network policies, mTLS, ACLs, or checks can sit between tiers.
+- **Failure analysis:** correlation IDs/tracing reveal which layers a request traversed.
 
-Layering **không có nghĩa** mọi API bắt buộc phải có CDN, gateway, service mesh và microservices. Một dịch vụ nhỏ có thể chỉ có client và server, vẫn áp dụng được ràng buộc cơ bản. Mức phân lớp được chọn theo yêu cầu thực tế.
+Layering **does not mean** every API must deploy a CDN, gateway, service mesh, and microservices. A small service with just a client and server still satisfies the basic constraint. Choose layering depth to match real needs.
 
-### 6.2. Chi phí của các tầng trung gian
+### 6.2. Costs of Intermediate Layers
 
-| Vấn đề | Hệ quả | Cách thiết kế hợp đồng và vận hành |
+| Issue | Consequence | Contract and Operational Mitigation |
 | --- | --- | --- |
-| Thêm hop qua gateway/proxy | Tăng latency và điểm có thể lỗi. | Theo dõi p95/p99 theo từng chặng, giữ timeout/deadline hợp lý. |
-| Header bị biến đổi | Sai `Host`, `Forwarded`, `Vary`, `Authorization`, tracing. | Thống nhất header policy và danh sách proxy tin cậy. |
-| Cache không phù hợp | Trả dữ liệu stale hoặc dữ liệu sai tenant. | Xác định cache key, `Cache-Control`, `Vary`, quyền và invalidation. |
-| Gateway thành điểm nghẽn | `429`, `502`, `503`, `504` hoặc hết pool. | Capacity planning, HA, bảo vệ downstream, retry có kiểm soát. |
-| TLS kết thúc ở edge | Đường truyền tiếp theo có boundary bảo mật khác. | Công bố chính sách TLS/mTLS nội bộ và tin cậy từng hop. |
-| Logging qua nhiều tầng | Trùng log, khó xác định nơi sinh lỗi. | Correlation/trace IDs và tránh ghi token hoặc body nhạy cảm. |
+| Extra gateway/proxy hops | Higher latency and more failure points. | Monitor p95/p99 per hop; maintain realistic timeouts/deadlines. |
+| Mutated headers | Broken `Host`, `Forwarded`, `Vary`, `Authorization`, or tracing. | Standardize header policies and trusted-proxy lists. |
+| Misconfigured cache | Serves stale or cross-tenant data. | Define cache keys, `Cache-Control`, `Vary`, permissions, and invalidation. |
+| Gateway becomes a bottleneck | `429`, `502`, `503`, `504`, or pool exhaustion. | Capacity planning, HA, downstream protection, bounded retries. |
+| TLS termination at edge | Subsequent hops cross a different security boundary. | Publish internal TLS/mTLS policies and per-hop trust rules. |
+| Multi-layer logging | Duplicate logs; hard to pinpoint failure origin. | Propagate correlation/trace IDs; redact tokens and sensitive bodies. |
 
-Ví dụ client nhận:
+For example, a client receives:
 
 ```http
 HTTP/1.1 504 Gateway Timeout
 Content-Type: application/problem+json
 
-{"title":"Upstream chưa phản hồi đúng hạn","status":504}
+{"title":"Upstream failed to respond in time","status":504}
 ```
 
-`504` có thể do gateway trả vì backend không phản hồi đúng hạn. Điều này **không chứng minh backend chưa xử lý thao tác**, đặc biệt khi client vừa gửi một POST tạo đơn hoặc thanh toán. Hợp đồng cần có idempotency key/operation ID hoặc cơ chế đối soát để client quyết định có thể retry hay không.
+A `504` may come from the gateway because the backend missed its deadline. That **does not prove the backend never processed the operation**, especially after a `POST` creating an order or payment. Contracts need an idempotency key/operation ID or reconciliation lookup so clients know whether it is safe to retry.
 
-### 6.3. Gateway không được biến thành “nguồn tin cậy tuyệt đối”
+### 6.3. Do Not Turn the Gateway into Blindly Trusted Authority
 
-Nếu gateway xác thực token rồi chuyển identity qua header nội bộ, backend chỉ nên tin header đó từ **proxy đã xác thực và được cấu hình tin cậy**. Đừng để một client bên ngoài tự gửi `X-User-ID: admin` để backend tin là quản trị viên. Tương tự, cần xử lý `Forwarded`/`X-Forwarded-For` đúng chuỗi trust và tránh tin một địa chỉ IP do client tự khai báo.
+If a gateway validates tokens and forwards identity via internal headers, the backend must trust those headers **only from authenticated, explicitly trusted proxies**. Never let an external client spoof `X-User-ID: admin` and be trusted as an admin. Similarly, parse `Forwarded`/`X-Forwarded-For` along the trusted proxy chain rather than trusting client-supplied IP headers.
 
-Layered system tăng khả năng áp dụng bảo mật theo lớp, nhưng **không miễn trách nhiệm phân quyền cấp tài nguyên** của ứng dụng. Gateway có thể kiểm tra token hợp lệ, còn server vẫn phải quyết định người dùng đó có quyền đọc đơn hàng cụ thể không.
+Layered systems enable defense in depth, yet **never absolve the application of resource-level authorization**. A gateway can verify a token is valid; the backend still decides whether that caller is allowed to view a specific order.
 
-## 7. Bốn ràng buộc phối hợp trong một luồng request
+## 7. Four Constraints Working Together in One Request Flow
 
-Xem request đọc sản phẩm có cache:
+Consider a cached product read:
 
 ```mermaid
 sequenceDiagram
@@ -328,36 +328,36 @@ sequenceDiagram
     participant S as Catalog API
     participant DB as Database
     C->>G: GET /v1/products/SKU-01
-    alt Cache có response fresh phù hợp
-        G-->>C: 200 + headers + representation đã lưu
-    else Không có bản cache hợp lệ
+    alt Cache holds matching fresh response
+        G-->>C: 200 + headers + stored representation
+    else No valid cached entry
         G->>S: GET /v1/products/SKU-01
-        S->>DB: Đọc trạng thái tài nguyên
-        DB-->>S: Thông tin sản phẩm
+        S->>DB: Read resource state
+        DB-->>S: Product details
         S-->>G: 200 + Cache-Control + ETag + JSON
-        G-->>C: Response HTTP
+        G-->>C: HTTP Response
     end
 ```
 
-Giải thích từng ràng buộc:
+How each constraint participates:
 
-1. **Client–server:** client gửi hợp đồng `GET /products/{sku}`, server sở hữu dữ liệu catalog và cách tính giá.
-2. **Stateless:** request tự định danh `SKU-01` và gửi ngữ cảnh cần thiết; backend không phải nhớ client vừa chọn sản phẩm nào ở request trước.
-3. **Cache:** `Cache-Control`/`ETag` cho cache biết khi nào được dùng lại representation hoặc revalidate.
-4. **Layered system:** client làm việc với URL công khai, có thể nhận response từ gateway/cache hoặc application server mà không cần biết cấu trúc triển khai.
+1. **Client–server:** client calls the `GET /products/{sku}` contract; server owns catalog data and pricing rules.
+2. **Stateless:** the request identifies `SKU-01` and includes all needed context; backend does not need to remember which product the client picked earlier.
+3. **Cache:** `Cache-Control`/`ETag` tell caches when representations may be reused or revalidated.
+4. **Layered system:** the client talks to the public URL and receives a contract-compliant response from either the gateway/cache or application server without knowing internal topology.
 
-Ví dụ trên minh họa một **luồng đọc**. Với `POST /orders`, quy tắc cache và retry sẽ khác; đặc biệt khi server đã commit nhưng response bị mất, client phải kiểm tra idempotency và kết quả nghiệp vụ. Không nên suy từ bốn ràng buộc rằng mọi thao tác HTTP có thể tự động retry vô hạn.
+This illustrates a **read flow**. For `POST /orders`, caching and retry rules differ—especially if the server commits and the response drops, requiring idempotency and business-outcome verification. Never infer from these four constraints that every HTTP operation can be retried infinitely.
 
-## 8. Uniform interface là mối liên hệ quan trọng với bốn ràng buộc
+## 8. Uniform Interface Connects Directly to These Four Constraints
 
-REST gắn với một **uniform interface**, không phải chỉ tách client–server rồi dùng GET/POST. Fielding mô tả các thành phần chính của ràng buộc này:
+REST depends on a **uniform interface**, not simply separating client–server and calling GET/POST. Fielding outlines four parts of that constraint:
 
-1. **Identification of resources:** tài nguyên được định danh, thường qua URI trong API HTTP.
-2. **Manipulation of resources through representations:** client và server trao đổi representation của tài nguyên; thao tác được hiểu theo ngữ nghĩa method và media type.
-3. **Self-descriptive messages:** các thông điệp có đủ thông tin và metadata cần thiết để được hiểu theo ngữ nghĩa chung, không chỉ dựa vào một giao thức riêng không được mô tả.
-4. **Hypermedia as the engine of application state (HATEOAS):** các representation hoặc media type cung cấp các điều hướng/hành động hợp lệ để client có thể tiến triển qua trạng thái ứng dụng.
+1. **Identification of resources:** resources are uniquely identified, typically via URIs in HTTP APIs.
+2. **Manipulation of resources through representations:** clients and servers exchange representations; operations follow HTTP method and media-type semantics.
+3. **Self-descriptive messages:** messages include sufficient metadata to be interpreted using shared semantics rather than undocumented custom protocols.
+4. **Hypermedia as the engine of application state (HATEOAS):** representations or media types supply valid links/actions guiding the client through application states.
 
-Ví dụ một response có liên kết điều hướng:
+Example response with navigation links:
 
 ```http
 HTTP/1.1 200 OK
@@ -374,47 +374,47 @@ Cache-Control: private, max-age=15
 }
 ```
 
-Các `links` trên là **quy ước riêng của API**. Để client thật sự theo các điều khiển hypermedia, contract còn phải chỉ ra ý nghĩa của quan hệ, phương thức tương ứng, media type, điều kiện sử dụng và khả năng liên kết thay đổi theo trạng thái. Chỉ thêm object `links` chưa tự động làm API đáp ứng đầy đủ HATEOAS.
+The `links` object above is an **API-specific convention**. For clients to genuinely follow hypermedia controls, the contract must also document relation meanings, HTTP methods, media types, preconditions, and how links change with state. Adding a `links` field alone does not automatically satisfy HATEOAS.
 
-Một API dùng HTTP, JSON và các URI tài nguyên nhưng buộc client hard-code toàn bộ luồng thao tác từ tài liệu ngoài băng thông có thể được gọi là **REST-style/REST-inspired HTTP API**. Trong cách hiểu nghiêm ngặt theo Fielding, thiếu hypermedia là thiếu một phần quan trọng của uniform interface. Điều này không tự phủ nhận giá trị thực tiễn của API; chỉ nên **mô tả mức tuân thủ kiến trúc chính xác**.
+An API using HTTP, JSON, and resource URIs that still requires clients to hard-code workflow paths from out-of-band documentation is better described as a **REST-style/REST-inspired HTTP API**. Under Fielding's strict definition, lacking hypermedia omits a core part of the uniform interface. That does not diminish the API's practical utility; simply **describe its architectural conformance accurately**.
 
-**Code-on-demand** là ràng buộc *tùy chọn* của REST: server có thể chuyển mã đến client để mở rộng chức năng khi phù hợp (ví dụ mã thực thi trong trình duyệt). Nó không bắt buộc với một API JSON phục vụ backend-to-backend và không liên quan đến việc backend “trả JavaScript thay JSON” như một tiêu chí REST duy nhất.
+**Code-on-demand** is REST's *optional* constraint: servers can deliver executable code to extend client behavior when suitable (e.g., scripts run by a browser). It is not required for backend-to-backend JSON APIs and has nothing to do with returning JavaScript instead of JSON as a REST test.
 
-## 9. Các ngộ nhận thường gặp khi thiết kế API REST
+## 9. Common Misconceptions When Designing REST APIs
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Accurate Understanding |
 | --- | --- | --- |
-| “Dùng HTTP + JSON là REST.” | Đây là protocol và representation, chưa nói đủ ràng buộc kiến trúc. | Xem client–server, stateless, cache, uniform interface và layered system; code-on-demand là tùy chọn. |
-| “Stateless nghĩa là server không có database.” | Nhầm resource state với trạng thái phiên hội thoại. | Server có thể lưu giỏ hàng, đơn hàng; request vẫn cần tự chứa ngữ cảnh cần thiết. |
-| “REST bắt buộc dùng JWT, không được dùng cookie.” | REST không quy định một loại credential duy nhất. | Mỗi request phải được xác thực/hiểu độc lập; quản lý trạng thái phiên hội thoại mới là vấn đề cần xem. |
-| “Bất kỳ GET nào cũng nên cache một giờ.” | Phụ thuộc dữ liệu, quyền, thay đổi và luật cache. | Công bố `Cache-Control`, validator và policy theo resource. |
-| “`no-cache` có nghĩa không được lưu.” | Nhầm quy tắc sử dụng lại với lưu trữ. | `no-cache` thường cho phép lưu nhưng yêu cầu revalidation; `no-store` là chỉ thị không lưu. |
-| “Có CDN nên backend không cần kiểm tra quyền.” | CDN/gateway không thay thế object-level authorization. | Xây trust boundary, xác thực và phân quyền qua từng lớp phù hợp. |
-| “REST chỉ dùng request–response đồng bộ.” | Stateless và client–server không cấm job có trạng thái. | Dùng `202` và tài nguyên job, polling hoặc callback theo hợp đồng. |
-| “Nhiều layer tự động tăng hiệu năng.” | Thêm hop và proxy cũng gây latency và lỗi. | Đo, chọn tầng phù hợp và quản lý cache, timeout, capacity. |
-| “POST timeout thì server chưa tạo đơn.” | Response có thể mất sau khi transaction đã commit. | Công bố idempotency/operation ID và cơ chế tra cứu/đối soát. |
-| “URI có ID khó đoán là đủ bảo mật.” | Không ngăn người dùng truy cập tài nguyên ngoài quyền khi có ID. | Kiểm tra quyền trên từng tài nguyên và theo tenant. |
+| "Using HTTP + JSON is REST." | Those are transport and format, not the architectural constraints. | Evaluate client–server, stateless, cache, uniform interface, and layered system; code-on-demand is optional. |
+| "Stateless means the server has no database." | Confuses resource state with conversational session state. | Servers store carts and orders; each request still carries self-contained context. |
+| "REST requires JWTs and forbids cookies." | REST does not mandate one specific credential mechanism. | Each request must authenticate/interpret independently; hidden conversational session state is what violates statelessness. |
+| "Every GET should be cached for an hour." | Depends on data volatility, access permissions, and cache rules. | Publish `Cache-Control`, validators, and policies per resource. |
+| "`no-cache` means do not store." | Confuses reuse rules with storage rules. | `no-cache` allows storage but requires revalidation; `no-store` forbids storage. |
+| "With a CDN, the backend doesn't need authorization checks." | CDNs/gateways do not replace object-level authorization. | Enforce trust boundaries, authentication, and authorization across appropriate layers. |
+| "REST only uses synchronous request–response." | Stateless and client–server do not forbid stateful async jobs. | Use `202` with job resources, polling, or callbacks per contract. |
+| "More layers automatically improve performance." | Extra hops and proxies add latency and failure points. | Measure, keep only needed layers, and manage caches, timeouts, and capacity. |
+| "A POST timeout means the server didn't create the order." | The response may be lost after the transaction committed. | Publish idempotency/operation IDs and status-reconciliation endpoints. |
+| "Unpredictable resource IDs are sufficient security." | Does not prevent unauthorized callers from accessing resources once IDs leak. | Enforce per-resource and per-tenant authorization. |
 
-## 10. REST trong thiết kế hợp đồng, độ tin cậy và tương thích
+## 10. REST in Contract Design, Reliability, and Compatibility
 
-Một ràng buộc kiến trúc có thể giúp giảm phụ thuộc, nhưng **hợp đồng API** vẫn phải nói rõ các quyết định vận hành.
+Architectural constraints reduce coupling, yet the **API contract** must still spell out operational decisions.
 
-| Phía thiết kế | Câu hỏi cần trả lời |
+| Design Dimension | Questions to Answer |
 | --- | --- |
-| **Tài nguyên và URI** | URI có ổn định, xác định đúng resource, có thể đổi cách triển khai mà không đổi ID không? |
-| **Method và ngữ nghĩa** | GET có an toàn (không có tác động được yêu cầu) không? PUT/DELETE có đáp ứng idempotency theo HTTP không? |
-| **Stateless** | Mỗi request có đủ ID, credential, precondition và các tham số cần thiết không? |
-| **Cacheability** | Resource nào được cache, bao lâu, riêng hay chung, revalidate bằng gì, cache key gồm các yếu tố nào? |
-| **Layering** | Gateway, service mesh, CDN có giữ nguyên ngữ nghĩa method/status/headers không? Có trust boundary và kiểm tra quyền đúng không? |
-| **Lỗi và phục hồi** | Khi timeout hoặc `502/504`, client có biết thao tác đã xảy ra không? Có retry an toàn không? |
-| **Phiên bản và thay đổi** | Thêm/xóa trường, đổi trạng thái, cache policy, redirect hoặc schema ảnh hưởng consumer hiện tại ra sao? |
-| **Quan sát hiệu năng** | Có đo latency đầu cuối, cache hit rate, error rate, p95/p99, upstream latency và retry count không? |
+| **Resources and URIs** | Are URIs stable, identifying genuine resources, and decoupled from internal storage? |
+| **Methods and semantics** | Is GET safe (no intended state changes)? Do PUT/DELETE honor HTTP idempotency? |
+| **Statelessness** | Does each request carry needed IDs, credentials, preconditions, and parameters? |
+| **Cacheability** | Which resources cache, for how long, private vs. shared, how revalidated, and what forms the cache key? |
+| **Layering** | Do gateways, meshes, and CDNs preserve methods/statuses/headers, trust boundaries, and authorization? |
+| **Errors and recovery** | On timeout or `502/504`, can the client tell if an action happened and retry safely? |
+| **Versioning and changes** | How do added/removed fields, status changes, cache policies, redirects, or schema updates affect existing consumers? |
+| **Observability** | Are end-to-end latency, cache hit ratio, error rates, p95/p99, upstream latency, and retry counts tracked? |
 
-### 10.1. Stateless và idempotency không phải một
+### 10.1. Statelessness and Idempotency Are Not the Same Thing
 
-Một `POST /orders` có thể hoàn toàn **stateless** ở giao diện request: body chứa đủ chi tiết đơn và access token, server không cần nhớ hội thoại trước. Nhưng nếu cùng request được gửi hai lần, nó vẫn có thể tạo **hai đơn**. Stateless **không bảo đảm idempotent**.
+A `POST /orders` request can be completely **stateless** at the interface: the body carries full order details and an access token, and the server remembers no prior conversation. Yet sending the exact same request twice can still create **two orders**. Statelessness **does not guarantee idempotency**.
 
-Nếu việc tạo đơn cần retry an toàn:
+If order creation needs safe retries:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -429,11 +429,11 @@ Content-Type: application/json
 }
 ```
 
-`Idempotency-Key` là **cơ chế theo hợp đồng ứng dụng**: provider phải định nghĩa scope, TTL, xử lý cùng key khác payload và kết quả khi retry. Việc server lưu khóa chống trùng là trạng thái vận hành/nghiệp vụ cần thiết, **không tự tạo phiên hội thoại ẩn** và không mặc nhiên phá stateless. Một request mới vẫn mang đủ dữ liệu để được giải nghĩa độc lập.
+`Idempotency-Key` is an **application-contract mechanism**: the provider must define key scope, TTL, handling of identical keys with differing payloads, and retry behavior. Storing deduplication keys on the server is necessary operational/business state—it **does not create a hidden conversational session** and does not violate statelessness. Each request still carries everything required to interpret it independently.
 
-### 10.2. Một API có thể stateless mà vẫn bảo vệ việc ghi đồng thời
+### 10.2. Protecting Concurrent Writes While Remaining Stateless
 
-Client đọc tài nguyên và nhận `ETag`; khi sửa gửi `If-Match`:
+The client reads a resource, receives an `ETag`, and sends `If-Match` when updating:
 
 ```http
 PATCH /v1/orders/ord_1042 HTTP/1.1
@@ -442,34 +442,34 @@ Authorization: Bearer <access-token>
 If-Match: "order-v5"
 Content-Type: application/merge-patch+json
 
-{"note":"Giao buổi chiều"}
+{"note":"Afternoon delivery"}
 ```
 
-Nếu version đã thay đổi, server có thể trả `412 Precondition Failed` mà không ghi đè. Điều này phù hợp stateless: precondition nằm **trong request**, trạng thái bản ghi hiện tại nằm ở **tài nguyên server**, không phụ thuộc vào một session trước đó.
+If the version changed, the server returns `412 Precondition Failed` without overwriting. This fits statelessness: the precondition travels **in the request**, while current state lives in the **server resource**, with no dependence on an earlier session.
 
-### 10.3. Compatibility khi thay cách cache hoặc phân lớp
+### 10.3. Compatibility When Changing Caching or Layering
 
-Provider chuyển từ một backend sang gateway + CDN. Dù URL và JSON giữ nguyên, thay đổi `Cache-Control`, `Vary`, `ETag`, redirects, auth headers hoặc thời gian stale có thể khiến client hành xử khác. Vì vậy:
+Suppose a provider moves from a single backend to a gateway + CDN. Even if URLs and JSON stay identical, changes to `Cache-Control`, `Vary`, `ETag`, redirects, auth headers, or staleness windows can alter client behavior. Therefore:
 
-- Thử contract qua **đường đi thật** gồm gateway/cache, không chỉ test controller riêng lẻ.
-- Kiểm tra cache key phân biệt query, representation và danh tính khi cần.
-- Kiểm tra retry/idempotency khi response bị mất hoặc gateway timeout.
-- Kiểm tra header mà client dựa vào (chẳng hạn `ETag`, `Location`, `Retry-After`) còn được chuyển đúng.
-- Có kế hoạch version/deprecation và thông báo cho consumer nếu thay đổi ảnh hưởng hành vi công khai.
+- Run contract tests across the **real request path** including gateways/caches, not only isolated controllers.
+- Verify cache keys distinguish queries, representations, and caller identity where needed.
+- Test retries/idempotency when responses drop or gateways time out.
+- Verify headers clients depend on (such as `ETag`, `Location`, `Retry-After`) pass through intact.
+- Maintain versioning/deprecation plans and notify consumers whenever public behavior changes.
 
-## 11. Một thiết kế API nhỏ áp dụng bốn ràng buộc
+## 11. A Small API Design Applying the Four Constraints
 
-Giả sử cần công bố API danh mục và giỏ hàng. Một đề xuất cân bằng:
+Suppose we expose a catalog and cart API. A balanced design:
 
-| Endpoint | Hành vi | Trạng thái và chính sách |
+| Endpoint | Behavior | Statuses and Policies |
 | --- | --- | --- |
-| `GET /v1/products/{sku}` | Đọc sản phẩm công khai. | `200` + JSON, ETag và `public, max-age=60` nếu thông tin có thể chấp nhận trễ. |
-| `GET /v1/carts/{cartId}` | Đọc giỏ của người có quyền. | `200` + JSON; `private` hoặc `no-store` tùy độ nhạy cảm. |
-| `PUT /v1/carts/{cartId}/items/{sku}` | Thiết lập số lượng của một mục trong giỏ. | Request nêu đích, số lượng và credential; kiểm tra quyền và concurrency. |
-| `POST /v1/orders` | Tạo đơn từ các dữ liệu đã quy định. | `201` + `Location` khi hoàn thành; hỗ trợ chống trùng theo hợp đồng nếu cần retry. |
-| `GET /v1/orders/{orderId}` | Đọc trạng thái đơn. | `200`, `404` hoặc lỗi quyền; cache riêng/không lưu khi chứa dữ liệu nhạy cảm. |
+| `GET /v1/products/{sku}` | Read public product. | `200` + JSON, ETag, and `public, max-age=60` if staleness is acceptable. |
+| `GET /v1/carts/{cartId}` | Read authorized user's cart. | `200` + JSON; `private` or `no-store` depending on sensitivity. |
+| `PUT /v1/carts/{cartId}/items/{sku}` | Set quantity for one cart item. | Request names target, quantity, and credentials; enforces permissions and concurrency. |
+| `POST /v1/orders` | Create an order from specified inputs. | `201` + `Location` when complete; supports duplicate prevention per contract for retries. |
+| `GET /v1/orders/{orderId}` | Read order status. | `200`, `404`, or permission error; private/no-store caching for sensitive details. |
 
-Ví dụ thiết kế response cho giỏ hàng:
+Example cart response:
 
 ```http
 HTTP/1.1 200 OK
@@ -487,11 +487,11 @@ ETag: "cart-1042-v7"
 }
 ```
 
-Ở đây `no-store` là quyết định thận trọng khi giỏ mang dữ liệu riêng theo người dùng; kết hợp `private, no-store` phần lớn là dư về mặt chỉ thị lưu cache nhưng có thể giúp người đọc thấy ý định. `ETag` vẫn có thể phục vụ kiểm soát cập nhật nếu API hỗ trợ, dù response này không được cache lưu lại. Trên thực tế cần xem việc client có cần lưu validator tại chỗ cho điều kiện cập nhật hay không.
+Here `no-store` is a cautious choice because carts carry user-specific data; writing `private, no-store` is mostly redundant as cache directives, though it helps readers see the intent. `ETag` can still support conditional updates if the API enables them, even when the response is not cached. In practice, check whether clients may keep the validator in memory for update preconditions.
 
-### 11.1. OpenAPI có thể ghi lại phần nào?
+### 11.1. What Can OpenAPI Capture?
 
-Một đoạn OpenAPI 3.1 minh họa các mã phản hồi và cache header cho `GET /products/{sku}`:
+An OpenAPI 3.1 snippet documenting response codes and cache headers for `GET /products/{sku}`:
 
 ```yaml
 openapi: 3.1.0
@@ -503,7 +503,7 @@ servers:
 paths:
   /products/{sku}:
     get:
-      summary: Đọc sản phẩm
+      summary: Read product
       parameters:
         - name: sku
           in: path
@@ -512,16 +512,16 @@ paths:
             type: string
       responses:
         "200":
-          description: Sản phẩm công khai
+          description: Public product
           headers:
             Cache-Control:
               schema:
                 type: string
-              description: Chính sách cache của representation
+              description: Cache policy for the representation
             ETag:
               schema:
                 type: string
-              description: Validator nếu server cung cấp
+              description: Validator if provided by the server
           content:
             application/json:
               schema:
@@ -538,57 +538,57 @@ paths:
                   currency:
                     type: string
         "304":
-          description: Representation chưa thay đổi, không có body
+          description: Representation unchanged, no body
         "404":
-          description: Không tìm thấy sản phẩm
+          description: Product not found
 ```
 
-OpenAPI mô tả được URI, operation, parameters, response, schema và header; nhưng **không tự kiểm chứng** stateless, tính đúng của cache, cấu trúc layer hoặc HATEOAS. Cần thêm kiểm thử và xem xét kiến trúc thực tế.
+OpenAPI documents URIs, operations, parameters, responses, schemas, and headers; however, it **does not automatically verify** statelessness, cache correctness, layering, or HATEOAS. Add automated tests and architectural reviews.
 
-## 12. Kiểm tra thực tế bốn ràng buộc
+## 12. Verifying the Four Constraints in Practice
 
-### 12.1. Kiểm tra stateless
+### 12.1. Testing Statelessness
 
-1. Gửi một request có đủ URI, credential và body.
-2. Gửi lại đúng loại request đó từ client mới không có lịch sử gọi trước (với dữ liệu/phiên bản thích hợp).
-3. Đi qua các instance khác nhau hoặc khởi động lại một instance nếu môi trường kiểm thử cho phép.
-4. Xem request có bị phụ thuộc vào “current customer”, “selected cart” hay tiến trình hội thoại cất riêng trong RAM một node không.
+1. Send a request containing full URI, credentials, and body.
+2. Send the same type of request from a fresh client with no prior call history (using appropriate test data/version).
+3. Route across different instances or restart an instance if the test environment permits.
+4. Check whether the request fails due to missing "current customer," "selected cart," or conversational progress stored in one node's RAM.
 
-Mục đích là xác minh **khả năng diễn giải request độc lập**. Không dùng một POST có side effect làm phép thử gửi lặp nếu chưa có idempotency.
+The goal is verifying **independent request interpretation**. Never test blind replay with a side-effecting `POST` unless idempotency is implemented.
 
-### 12.2. Kiểm tra caching
+### 12.2. Testing Caching
 
-Thử GET và quan sát header:
+Issue a GET and inspect headers:
 
 ```bash
 curl -i https://api.example.org/v1/products/SKU-01
 ```
 
-Nếu response có `ETag: "product-v4"`, thử conditional GET:
+If the response includes `ETag: "product-v4"`, test conditional GET:
 
 ```bash
 curl -i -H 'If-None-Match: "product-v4"' https://api.example.org/v1/products/SKU-01
 ```
 
-Trong môi trường Windows PowerShell cần xem cách trích dẫn chuỗi và có thể dùng `curl.exe` để tránh alias. Kết quả `304` chỉ phù hợp khi validator còn khớp và server hỗ trợ điều kiện tương ứng. Kiểm tra thêm `Cache-Control`, `Vary`, `Age` khi có cache trung gian, và xác minh dữ liệu cá nhân **không xuất hiện trong shared cache**.
+In Windows PowerShell, check quoting rules and consider `curl.exe` to avoid PowerShell's `Invoke-WebRequest` alias. A `304` result only occurs when the validator still matches and the server supports conditional requests. Also inspect `Cache-Control`, `Vary`, and `Age` through intermediate caches, and verify personal data **never enters shared caches**.
 
-### 12.3. Kiểm tra layered system
+### 12.3. Testing Layered Systems
 
-Gửi các request hợp lệ/không hợp lệ **qua public endpoint** và đối chiếu gateway log, backend log bằng correlation ID. Kiểm tra:
+Send valid and invalid requests **through the public endpoint** and correlate gateway logs with backend logs via correlation IDs. Check:
 
-- Gateway có giữ đúng method, path, query, headers thiết yếu và status/body không?
-- `401/403` có bị biến thành `200` sai hoặc vô tình lộ dữ liệu giữa tenant không?
-- Khi backend chậm, `502/504` được nhận diện và ghi log đúng nơi phát sinh không?
-- TLS kết thúc ở đâu; forwarded identity và network policy có được kiểm soát không?
-- Cache có thể trả nội dung sai quyền hoặc quá hạn so với contract không?
+- Does the gateway preserve method, path, query, essential headers, and status/body?
+- Are `401/403` errors ever turned into `200`s or leaking cross-tenant data?
+- When the backend stalls, are `502/504` errors detected and logged at the exact layer where they arose?
+- Where does TLS terminate; are forwarded identity headers and network policies tightly controlled?
+- Can caches serve unauthorized or stale content contrary to the contract?
 
-### 12.4. Kiểm tra tính phù hợp với client–server
+### 12.4. Testing Client–Server Separation
 
-Thay mô phỏng nguồn dữ liệu nội bộ mà giữ nguyên request/response contract; nếu client vẫn hoạt động thì API đã cách ly được một phần triển khai. Nếu đổi tên cột database khiến mobile phải cập nhật, có thể provider đang để lộ quá nhiều chi tiết nội bộ qua representation.
+Swap or mock internal data sources while preserving the request/response contract; if clients keep working unchanged, the API successfully isolates implementation details. If renaming a database column forces mobile updates, the provider is leaking too much internal structure through representations.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Stateless hay stateful?** Hệ thống có ba endpoint:
+**Exercise 1 — Stateless or stateful?** A system exposes three endpoints:
 
 ```text
 POST /session/select-customer  {"customerId":"C-1"}
@@ -596,57 +596,57 @@ POST /session/select-cart      {"cartId":"cart_1"}
 POST /cart/add                 {"sku":"SKU-01","quantity":1}
 ```
 
-Trong đó server lưu customer/cart hiện tại theo session ID. Hãy chỉ ra ràng buộc bị ảnh hưởng và đề xuất endpoint thay thế.
+Here the server keeps current customer/cart per session ID. Identify the constraint impacted and propose replacement endpoints.
 
-**Bài 2 — State của tài nguyên.** API `POST /orders` tạo order, ghi database và trả `201 Created`. Server lưu status `paid` và `shipped` để client đọc sau. Có vi phạm stateless không? Vì sao?
+**Exercise 2 — Resource state.** `POST /orders` creates an order, writes to the database, and returns `201 Created`. The server stores `paid` and `shipped` statuses for clients to read later. Does this violate statelessness? Why or why not?
 
-**Bài 3 — Cache nhạy cảm.** `GET /v1/me/profile` trả dữ liệu tài khoản và đang có `Cache-Control: public, max-age=3600`. Nêu rủi ro và cách điều chỉnh theo tính nhạy cảm.
+**Exercise 3 — Sensitive caching.** `GET /v1/me/profile` returns account data with `Cache-Control: public, max-age=3600`. Identify the risks and adjust for sensitivity.
 
-**Bài 4 — Layered system.** Client nhận `504 Gateway Timeout` sau khi POST tạo đơn. Backend đã ghi đơn nhưng chưa trả kịp. Client có thể tự động gửi lại POST không? Hợp đồng cần thông tin gì để phục hồi?
+**Exercise 4 — Layered system.** A client receives `504 Gateway Timeout` after a `POST` to create an order. The backend persisted the order before the response timed out. Can the client safely retry the `POST` automatically? What must the contract provide for recovery?
 
-**Bài 5 — Đánh giá nhận định.** Đúng hay sai: “API có JSON, `GET /products`, `POST /orders`, và dùng HTTPS thì chắc chắn tuân thủ đầy đủ REST”. Hãy nêu các ràng buộc còn cần xem.
+**Exercise 5 — Evaluating a claim.** True or false: "An API with JSON, `GET /products`, `POST /orders`, and HTTPS definitely complies fully with REST." List the remaining constraints to examine.
 
-**Bài 6 — Cache validation.** Client có bản sản phẩm với `ETag: "v12"`. Sau khi gửi `If-None-Match: "v12"`, server trả `304`. Client nên làm gì với body và bản representation đã lưu?
+**Exercise 6 — Cache validation.** A client holds a product representation with `ETag: "v12"`. After sending `If-None-Match: "v12"`, the server returns `304`. What should the client do with the body and its cached representation?
 
-**Bài 7 — Scale và session affinity.** Một API chỉ xử lý được request thứ hai nếu đi đúng instance giữ `selectedProject` trong RAM. Vì sao điều này gây khó khăn khi tăng số instance? Thiết kế thay thế ra sao?
+**Exercise 7 — Scaling and session affinity.** An API can only process a second request if routed to the exact instance holding `selectedProject` in RAM. Why does this complicate horizontal scaling? How would you redesign it?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. Vi phạm stateless vì `/cart/add` thiếu ngữ cảnh giỏ hàng, dựa vào session server. Có thể dùng `PUT /v1/carts/{cartId}/items/{sku}` với body `{"quantity":1}`, đồng thời kiểm tra quyền trên cart và user từ credential của request.
-2. Không. Status của order là **resource state** do server quản lý; request tiếp theo vẫn chỉ định `/orders/{orderId}` và có đủ thông tin cần thiết.
-3. Shared cache có thể phục vụ profile sai người hoặc lưu dữ liệu riêng tư. Dùng `private` khi private cache được phép lưu, hoặc `no-store` nếu không được lưu; kiểm tra thêm `Vary`, `Authorization`, tính đúng của cache key và phân quyền.
-4. Không thể kết luận backend chưa tạo đơn. Retry chỉ an toàn nếu hợp đồng hỗ trợ idempotency/khóa nghiệp vụ hoặc cơ chế tra cứu `operationId`; cần xử lý kết quả mơ hồ, deadline và backoff.
-5. Sai. Cần kiểm tra client–server, stateless, cache, layered system và đặc biệt uniform interface/HATEOAS; code-on-demand là tùy chọn.
-6. `304` không có body representation mới. Client/cache có thể dùng bản đã lưu sau khi revalidation thành công và cập nhật metadata theo quy tắc HTTP.
-7. Instance affinity tạo phụ thuộc vào bộ nhớ phiên của một node, khó load balance và phục hồi khi node chết. Đưa `projectId` vào request và quản lý trạng thái project như tài nguyên truy vấn được, không giấu trong RAM của một instance.
+1. Violates statelessness because `/cart/add` lacks cart context and relies on server session state. Use `PUT /v1/carts/{cartId}/items/{sku}` with body `{"quantity":1}`, while verifying access permissions on the cart and user from request credentials.
+2. No. Order status is **resource state** managed by the server; subsequent requests still target `/orders/{orderId}` and carry all required context.
+3. A shared cache can serve one user's profile to another or persist private data. Use `private` if private caching is permitted, or `no-store` if storage must be prevented; also check `Vary`, `Authorization`, cache keys, and authorization.
+4. You cannot conclude the backend never created the order. Retries are only safe if the contract supports idempotency keys or `operationId` lookup; handle uncertain outcomes, deadlines, and backoff.
+5. False. You still need to inspect client–server, stateless, cache, layered system, and especially uniform interface/HATEOAS; code-on-demand is optional.
+6. `304` carries no new representation body. The client/cache may reuse the stored representation after successful revalidation and update metadata per HTTP rules.
+7. Instance affinity ties requests to one node's in-memory session, hindering load balancing and recovery when a node dies. Pass `projectId` in the request and manage project state as a queryable resource rather than hiding it in one instance's RAM.
 
 </details>
 
-## 14. Checklist quyết định kiến trúc
+## 14. Architectural Decision Checklist
 
-Trước khi gọi một API là RESTful hoặc áp dụng các ràng buộc REST, hãy trả lời:
+Before calling an API RESTful or applying REST constraints, answer:
 
-1. **Client–server:** hai phía có thể thay đổi công nghệ/giao diện/triển khai độc lập theo một hợp đồng ổn định không?
-2. **Stateless:** mỗi request có đủ ngữ cảnh? Có hidden session state khiến request phụ thuộc vào chuỗi trước đó không?
-3. **Resource state:** server đang lưu trạng thái tài nguyên rõ URI, hay nhầm nó với session state?
-4. **Cache:** từng response được định nghĩa cacheable/non-cacheable ra sao; header `Cache-Control`, `Vary`, `ETag` có đúng?
-5. **Bảo mật cache:** representation theo người dùng/tenant có thể bị shared cache phục vụ sai người không?
-6. **Layered system:** các tầng có giữ đúng ngữ nghĩa HTTP, phân quyền, header và trust boundary không?
-7. **Uniform interface:** URI, method, representation, self-descriptive messages và hypermedia được áp dụng đến mức nào?
-8. **Độ tin cậy:** timeout, retry, idempotency, trạng thái nghiệp vụ và lỗi từ gateway được quy định thế nào?
-9. **Hiệu năng:** cache hit ratio, latency, p95/p99, tải origin, số hop và tỷ lệ timeout có phù hợp?
-10. **Tương thích:** đổi cache policy, schema, gateway routing hoặc auth có làm consumer hiện tại sai hành vi không?
+1. **Client–server:** can both sides evolve UI, technology, and deployments independently behind a stable contract?
+2. **Stateless:** is every request self-contained, free of hidden session state coupling it to prior requests?
+3. **Resource state:** does the server store resource state behind clear URIs rather than confusing it with session state?
+4. **Cache:** is each response clearly defined as cacheable or non-cacheable with accurate `Cache-Control`, `Vary`, and `ETag` headers?
+5. **Cache security:** could user- or tenant-specific representations be served to the wrong caller by a shared cache?
+6. **Layered system:** do intermediate layers preserve HTTP semantics, authorization, headers, and trust boundaries?
+7. **Uniform interface:** to what degree are URIs, methods, representations, self-descriptive messages, and hypermedia applied?
+8. **Reliability:** how are timeouts, retries, idempotency, business states, and gateway errors specified?
+9. **Performance:** are cache hit ratios, latency, p95/p99, origin load, hop count, and timeout rates acceptable?
+10. **Compatibility:** could changing cache policies, schemas, gateway routing, or auth break current consumers?
 
-Không có ràng buộc nào tự giải quyết mọi khó khăn của hệ thống phân tán. Giá trị đến từ việc **thiết kế các ranh giới nhất quán** và kiểm chứng chúng trên đường đi thật.
+No single constraint solves all challenges of distributed systems. Value comes from **designing clear boundaries** and verifying them along the real execution path.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Roy Thomas Fielding, *Architectural Styles and the Design of Network-based Software Architectures* (2000), Chương 5](https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm): nguồn gốc các ràng buộc client–server, stateless, cache, uniform interface, layered system và code-on-demand.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): phương thức, status code, định danh tài nguyên, conditional requests, validators và headers.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, `Cache-Control`, shared/private caches, `Vary` và cache validation.
-- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): định danh URI, URI reference và các thành phần URL.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): định dạng lỗi có cấu trúc cho các trường hợp HTTP phù hợp.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): đặc tả các endpoint, request, response, tham số và schema trong hợp đồng API.
+- [Roy Thomas Fielding, *Architectural Styles and the Design of Network-based Software Architectures* (2000), Chapter 5](https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm): origin of client–server, stateless, cache, uniform interface, layered system, and code-on-demand constraints.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): methods, status codes, resource identification, conditional requests, validators, and headers.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): freshness, `Cache-Control`, shared/private caches, `Vary`, and cache validation.
+- [RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI syntax, URI references, and URL components.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured error format for HTTP APIs.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): specification for endpoints, requests, responses, parameters, and schemas in API contracts.
 
-**Điểm ghi nhớ:** client–server tách trách nhiệm; stateless khiến request tự chứa ngữ cảnh; cache chỉ ra khi nào response được dùng lại; layered system cho phép thêm trung gian mà không buộc client hiểu topology. Các ràng buộc này kết hợp với uniform interface để tạo một API có **hợp đồng giao tiếp rõ ràng, dễ mở rộng, bảo mật và thay đổi có kiểm soát**.
+**Key takeaway:** client–server separates responsibilities; stateless makes requests self-contained; cache states when responses may be reused; layered system allows intermediaries without exposing internal topology. Together with the uniform interface, these constraints produce APIs with **clear communication contracts, scalability, security, and controlled evolution**.

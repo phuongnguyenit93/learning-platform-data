@@ -1,48 +1,48 @@
-# Đánh giá ảnh hưởng cold start, concurrency và hạn mức thực thi
+# Evaluating the Impact of Cold Starts, Concurrency, and Execution Limits
 
-## 1. Ba yếu tố quyết định độ trễ và khả năng chịu tải của Serverless
+## 1. Three Factors Determining Serverless Latency and Load Capacity
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-Serverless giúp đội ngũ triển khai code hoặc container mà không phải tự quản lý toàn bộ máy chủ. Nền tảng tự cấp phát execution environment, mở rộng số instance theo nhu cầu và thu hồi tài nguyên khi tải giảm. Tuy vậy, hành vi scale và cách tính phí làm phát sinh ba nhóm vấn đề cần được thiết kế ngay từ đầu:
+Serverless enables teams to deploy code or containers without managing all underlying servers themselves. The platform provisions execution environments automatically, scales instance counts based on demand, and reclaims resources when load drops. However, scaling behavior and billing models introduce three problem areas that must be designed for from the start:
 
-- **Cold start:** thời gian bổ sung khi nền tảng phải tạo hoặc khôi phục execution environment trước khi xử lý invocation.
-- **Concurrency:** số invocation/request được xử lý đồng thời. Concurrency ảnh hưởng trực tiếp đến khả năng phục vụ, số kết nối tới dependency và chi phí.
-- **Execution limits và quotas:** giới hạn thời gian chạy, bộ nhớ, CPU, payload, storage, số execution environment và các quota theo tài khoản/vùng.
+- **Cold start:** additional time spent when the platform must create or restore an execution environment before handling an invocation.
+- **Concurrency:** the number of invocations/requests processed simultaneously. Concurrency directly affects serving capacity, dependency connection counts, and cost.
+- **Execution limits and quotas:** limits on execution duration, memory, CPU, payloads, storage, execution environment counts, and account/region quotas.
 
-Ba yếu tố có quan hệ chặt chẽ. Cold start làm tăng duration và có thể khiến concurrency tăng. Concurrency cao có thể chạm quota hoặc tạo quá nhiều connection tới database. Hạn mức thấp có thể làm invocation bị throttle, retry hoặc xếp hàng; retry lại làm tải tăng thêm.
+These three factors are tightly coupled. Cold starts increase duration and can drive concurrency up. High concurrency can hit quotas or open too many database connections. Low limits can cause invocations to be throttled, retried, or queued; retries in turn increase load further.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vòng đời invocation và nguyên nhân cold start.
-2. Phân biệt cold start, warm invocation và scale-out.
-3. Đánh giá tác động của package size, runtime, initialization và dependency.
-4. Ước lượng concurrency từ request rate và duration.
-5. Phân biệt reserved concurrency, provisioned concurrency và giới hạn scale.
-6. Thiết kế backpressure, queue, retry, timeout và dead-letter handling.
-7. Xác định execution limits và quota cần kiểm tra trước release.
-8. Đánh giá ảnh hưởng tới database connection, downstream và chi phí.
-9. Đo cold start, throttling, duration và queue age theo version.
-10. Thiết kế Canary/Blue-Green và rollback cho function hoặc serverless service.
+1. Explain the invocation lifecycle and causes of cold starts.
+2. Distinguish between cold starts, warm invocations, and scale-out.
+3. Evaluate the impact of package size, runtime, initialization, and dependencies.
+4. Estimate concurrency from request rate and duration.
+5. Distinguish reserved concurrency, provisioned concurrency, and scaling limits.
+6. Design backpressure, queues, retries, timeouts, and dead-letter handling.
+7. Identify execution limits and quotas to verify before a release.
+8. Evaluate impacts on database connections, downstream services, and cost.
+9. Measure cold starts, throttling, duration, and queue age per version.
+10. Design Canary/Blue-Green deployments and rollbacks for functions or serverless services.
 
-## 2. Execution environment và vòng đời invocation
+## 2. Execution Environments and the Invocation Lifecycle
 
-### 2.1. Execution environment là gì?
+### 2.1. What Is an Execution Environment?
 
-Execution environment là đơn vị runtime mà nền tảng dùng để thực thi function hoặc container. Nó thường bao gồm:
+An execution environment is the runtime unit the platform uses to execute a function or container. It typically includes:
 
-- Runtime hoặc process khởi chạy ứng dụng.
-- Code/package hoặc container image.
-- Memory, CPU và giới hạn tài nguyên được cấp.
-- Environment variables và cấu hình.
-- Network identity và quyền truy cập.
-- Runtime state tồn tại trong vòng đời environment.
+- The runtime or process launching the application.
+- Code/package or container image.
+- Allocated memory, CPU, and resource limits.
+- Environment variables and configuration.
+- Network identity and access permissions.
+- Runtime state that persists across the environment's lifecycle.
 
-Nền tảng có thể tái sử dụng environment cho nhiều invocation, nhưng thời gian tồn tại và chính sách reuse không được bảo đảm. Khi tải tăng, nền tảng có thể tạo thêm environment; khi tải giảm, environment có thể bị thu hồi.
+The platform may reuse an environment across multiple invocations, though retention duration and reuse policies are not guaranteed. As load rises, the platform can create additional environments; as load drops, environments may be reclaimed.
 
-Đối với function serverless, một environment thường xử lý một invocation tại một thời điểm, nhưng một số nền tảng và mô hình runtime hỗ trợ concurrency bên trong một instance. Với serverless container hoặc managed container service, một instance có thể xử lý nhiều request đồng thời tùy cấu hình. Không nên áp dụng một giả định concurrency duy nhất cho mọi nhà cung cấp.
+For serverless functions, an environment typically handles one invocation at a time, though some platforms and runtime models support concurrency within a single instance. For serverless containers or managed container services, one instance may process multiple requests concurrently depending on configuration. Do not apply a single concurrency assumption across all providers.
 
-### 2.2. Vòng đời cold và warm invocation
+### 2.2. Cold and Warm Invocation Lifecycle
 
 ~~~mermaid
 flowchart TD
@@ -62,143 +62,143 @@ flowchart TD
     L -->|No| N["Environment reclaimed"]
 ~~~
 
-Một cold invocation có thể bao gồm nhiều bước:
+A cold invocation can include multiple steps:
 
-1. Scheduler chọn capacity và cấp execution environment.
-2. Runtime hoặc container được khởi chạy.
-3. Code package, layer hoặc image được tải/mount nếu cần.
-4. Runtime extension và agent khởi động.
-5. Module initialization và static initialization chạy.
-6. Client tới database, cache hoặc API được tạo.
-7. Handler bắt đầu xử lý request.
+1. The scheduler selects capacity and allocates an execution environment.
+2. The runtime or container is started.
+3. The code package, layers, or image are downloaded/mounted if needed.
+4. Runtime extensions and agents start up.
+5. Module initialization and static initialization run.
+6. Clients to databases, caches, or APIs are created.
+7. The handler begins processing the request.
 
-Warm invocation thường bỏ qua phần lớn bước cấp phát và initialization, nhưng vẫn chịu thời gian thực thi handler, network và dependency.
+Warm invocations typically skip most allocation and initialization steps, yet still incur handler execution time, network latency, and dependency calls.
 
-### 2.3. Cold start không chỉ là lần gọi đầu tiên sau deploy
+### 2.3. Cold Starts Are Not Just the First Call After Deploy
 
-Cold start có thể xuất hiện khi:
+Cold starts can occur when:
 
-- Function vừa được tạo hoặc deploy version mới.
-- Nền tảng scale từ zero.
-- Tải tăng và cần thêm environment.
-- Environment cũ đã bị thu hồi.
-- Một vùng hoặc instance pool được mở rộng.
-- Runtime hoặc container image cần được khởi tạo lại.
-- Provisioned capacity chưa đủ cho concurrency thực tế.
+- A function is newly created or a new version is deployed.
+- The platform scales from zero.
+- Load increases and additional environments are needed.
+- Old environments have been reclaimed.
+- A zone or instance pool is expanded.
+- A runtime or container image needs to be re-initialized.
+- Provisioned capacity is insufficient for actual concurrency.
 
-Vì vậy, một function đã chạy ổn định nhiều giờ vẫn có thể phát sinh cold start khi burst traffic hoặc scale-out.
+Thus, a function running stably for hours can still experience cold starts during traffic bursts or scale-out.
 
-### 2.4. Cold start và warm invocation là phân phối, không phải hai con số cố định
+### 2.4. Cold Starts and Warm Invocations Are Distributions, Not Fixed Numbers
 
-Một service có thể có phần lớn request warm nhưng vẫn có tail latency cao do cold start. Cần quan sát:
+A service may have mostly warm requests yet still suffer high tail latency due to cold starts. Observe:
 
-- p50, p95 và p99 duration.
-- Initialization duration hoặc chỉ số cold start tương đương.
-- Tỷ lệ invocation cold.
-- Tỷ lệ request chạm deadline.
-- Số environment được tạo mới.
-- Tải và latency của dependency trong lúc scale-out.
+- p50, p95, and p99 durations.
+- Initialization duration or equivalent cold-start metric.
+- Cold invocation ratio.
+- Ratio of requests hitting deadlines.
+- Number of newly created environments.
+- Dependency load and latency during scale-out.
 
-Không nên chỉ xem average duration. Người dùng thường cảm nhận các request ở p95/p99, nhất là API đồng bộ và luồng checkout.
+Do not look solely at average duration. Users notice p95/p99 requests, especially in synchronous APIs and checkout flows.
 
-## 3. Những nguyên nhân làm cold start tăng
+## 3. Causes That Increase Cold Starts
 
-### 3.1. Runtime và framework
+### 3.1. Runtime and Framework
 
-Runtime cần thời gian khởi tạo process, tải thư viện và chạy bootstrap. Một framework lớn có thể quét package, tạo dependency graph, khởi tạo reflection hoặc compile code trước khi handler chạy.
+Runtimes need time to initialize processes, load libraries, and run bootstrap code. A large framework may scan packages, build dependency graphs, initialize reflection, or compile code before the handler executes.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Runtime language và version.
-- Kích thước framework.
-- Số module cần import.
+- Runtime language and version.
+- Framework size.
+- Number of imported modules.
 - Static initialization.
-- Reflection hoặc dependency injection container.
-- Runtime extension và telemetry agent.
-- JIT compilation hoặc class loading.
+- Reflection or dependency injection containers.
+- Runtime extensions and telemetry agents.
+- JIT compilation or class loading.
 
-Tối ưu nên bắt đầu bằng đo từng phần initialization. Chuyển sang runtime khác chỉ vì một benchmark đơn lẻ có thể tạo thêm chi phí migration và rủi ro vận hành.
+Optimization should start by measuring each part of initialization. Switching to another runtime based on a single benchmark can add migration costs and operational risk.
 
-### 3.2. Package, layer và container image
+### 3.2. Packages, Layers, and Container Images
 
-Artifact lớn có thể làm tăng thời gian tải, mount, giải nén hoặc khởi động. Những nguồn thường gặp:
+Large artifacts can increase download, mount, extraction, or startup times. Common sources:
 
-- Dependency không được dùng.
-- SDK lớn được import toàn cục.
-- File model hoặc dữ liệu tham chiếu lớn.
-- Debug symbol và test fixture.
-- Layer chứa package trùng lặp.
-- Container image nhiều layer không cần thiết.
+- Unused dependencies.
+- Large SDKs imported globally.
+- Large model files or reference datasets.
+- Debug symbols and test fixtures.
+- Layers containing duplicate packages.
+- Container images with too many unnecessary layers.
 
-Cách cải thiện:
+Ways to improve:
 
-- Loại bỏ dependency không dùng.
-- Chỉ import module cần thiết.
-- Tách asset lớn khỏi package code nếu có thể tải theo nhu cầu.
-- Dùng build tối ưu và layer hợp lý.
-- Giảm tác vụ đồng bộ trong initialization.
-- Đo image/package size và initialization time qua từng release.
+- Remove unused dependencies.
+- Import only required modules.
+- Separate large assets from code packages if they can be loaded on demand.
+- Use optimized builds and clean layering.
+- Reduce synchronous tasks during initialization.
+- Track image/package size and initialization time across releases.
 
-Không chuyển toàn bộ initialization thành lazy load một cách máy móc. Nếu lần request đầu tiên phải tải quá nhiều dữ liệu, cold start có thể giảm nhưng first-request latency lại tăng.
+Do not mechanically convert all initialization to lazy loading. If the first request must load excessive data, cold start drops while first-request latency rises instead.
 
-### 3.3. Initialization code và dependency
+### 3.3. Initialization Code and Dependencies
 
-Code chạy ngoài handler có thể được thực hiện khi environment khởi tạo. Những tác vụ thường làm cold start kéo dài:
+Code running outside the handler may execute when the environment initializes. Tasks that commonly prolong cold starts:
 
-- Tạo database connection.
-- Đọc secret từ remote secret manager.
-- Gọi API ngoài để lấy metadata.
-- Nạp cache hoặc model.
-- Tải cấu hình lớn.
-- Chạy migration.
-- Khởi tạo client đồng bộ nhiều service.
+- Creating database connections.
+- Reading secrets from a remote secret manager.
+- Calling external APIs for metadata.
+- Loading caches or models.
+- Loading large configurations.
+- Running migrations.
+- Synchronously initializing clients for many services.
 
-Phân loại initialization:
+Classifying initialization:
 
-| Loại tác vụ | Cách xử lý thường phù hợp |
+| Task Type | Typically Suitable Handling |
 |---|---|
-| Validate cấu hình cục bộ | Thực hiện trong initialization |
-| Tạo client nhẹ, có thể tái sử dụng | Khởi tạo một lần theo environment |
-| Lấy secret cần cho mọi request | Dùng cache có TTL và rotation policy phù hợp |
-| Tải dữ liệu lớn | Tải theo nhu cầu hoặc dùng snapshot/cache có version |
-| Migration database | Dùng release/migration job riêng, không chạy mỗi cold start |
-| Kiểm tra dependency nặng | Dùng health/ready logic và circuit breaker phù hợp |
+| Local config validation | Perform during initialization |
+| Creating lightweight, reusable clients | Initialize once per environment |
+| Fetching secrets needed for every request | Use caching with an appropriate TTL and rotation policy |
+| Loading large data | Load on demand or use versioned snapshots/caches |
+| Database migrations | Use a separate release/migration job, not on every cold start |
+| Heavy dependency checks | Use appropriate health/readiness logic and circuit breakers |
 
-Không để mọi environment đồng thời chạy một migration hoặc một tác vụ bootstrap ghi dữ liệu dùng chung. Scale-out có thể tạo nhiều environment cùng lúc.
+Do not let every environment simultaneously run a migration or a bootstrap task writing shared data. Scale-out can spin up many environments at once.
 
-### 3.4. Network và VPC integration
+### 3.4. Network and VPC Integration
 
-Một số nền tảng cần thiết lập network interface, route hoặc tunnel trước khi function truy cập private network. Thời gian phụ thuộc provider, loại network integration và trạng thái capacity.
+Some platforms need to set up network interfaces, routes, or tunnels before a function can access a private network. Duration depends on the provider, network integration type, and capacity state.
 
-Cần đo cold start riêng cho:
+Measure cold starts separately for:
 
-- Function truy cập internet công khai.
-- Function truy cập private database.
-- Function gọi service qua VPC/private endpoint.
-- Function có extension hoặc proxy network.
+- Functions accessing the public internet.
+- Functions accessing a private database.
+- Functions calling services via VPC/private endpoints.
+- Functions with network extensions or proxies.
 
-Không giả định VPC luôn gây cùng một mức overhead. Kiến trúc network và cơ chế tích hợp thay đổi theo nhà cung cấp và thế hệ nền tảng.
+Do not assume VPCs always add the same overhead. Network architectures and integration mechanisms change across providers and platform generations.
 
-### 3.5. Runtime extension và observability agent
+### 3.5. Runtime Extensions and Observability Agents
 
-Extension có thể thu log, trace, metric, secret hoặc security signal. Chúng có ích nhưng cũng cần thời gian khởi động và tài nguyên.
+Extensions can collect logs, traces, metrics, secrets, or security signals. They are useful but also require startup time and resources.
 
-Kiểm tra:
+Check:
 
-- Số extension.
-- Initialization duration của từng extension.
+- Number of extensions.
+- Initialization duration of each extension.
 - CPU/memory overhead.
-- Retry khi collector không sẵn sàng.
-- Extension có chặn handler startup không.
-- Có thể chuyển một tác vụ sang asynchronous flush hay không.
+- Retries when a collector is unavailable.
+- Whether extensions block handler startup.
+- Whether tasks can be moved to asynchronous flushing.
 
-Không tắt observability để cải thiện cold start nếu không đánh giá tác động tới khả năng phát hiện lỗi. Tối ưu cách khởi tạo và truyền dữ liệu thường tốt hơn bỏ telemetry.
+Do not turn off observability to improve cold starts without evaluating the impact on fault detection. Optimizing initialization and data transmission is usually better than dropping telemetry.
 
-## 4. Đo và phân tích cold start
+## 4. Measuring and Analyzing Cold Starts
 
-### 4.1. Tách initialization duration khỏi handler duration
+### 4.1. Separating Initialization Duration from Handler Duration
 
-Tổng thời gian request có thể bao gồm:
+Total request time can include:
 
 ~~~text
 end_to_end_latency =
@@ -210,385 +210,385 @@ end_to_end_latency =
   + response_serialization_time
 ~~~
 
-Các thành phần có thể chồng lấp hoặc được đo theo cách khác nhau tùy nền tảng. Cần dùng trace và metric provider cung cấp để xác định ranh giới thực tế.
+Components may overlap or be measured differently depending on the platform. Use provider-supplied traces and metrics to determine actual boundaries.
 
-Không gán toàn bộ latency cao cho cold start nếu handler đang chờ database hoặc API ngoài.
+Do not attribute all high latency to cold starts if the handler is waiting on a database or external API.
 
-### 4.2. Metric cần thu thập
+### 4.2. Metrics to Collect
 
-| Metric | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | How to Use |
 |---|---|---|
-| Initialization duration | Thời gian khởi tạo environment | Đo cold start overhead |
-| Handler duration | Thời gian xử lý code | Phân tích logic và dependency |
-| Invocation count | Số lần thực thi | Đặt trong bối cảnh traffic |
-| Concurrent executions | Số invocation đồng thời | So với quota/capacity |
-| Throttles | Invocation bị từ chối hoặc trì hoãn do limit | Phát hiện thiếu concurrency/quota |
-| Error count/rate | Lỗi thực thi | Phân biệt lỗi code và hạ tầng |
-| Timeout count | Invocation vượt giới hạn thời gian | Kiểm tra deadline và dependency |
-| Queue age/iterator age | Tuổi event chờ xử lý | Phát hiện backlog |
-| Memory utilization | Mức dùng memory | Tìm OOM hoặc cấp phát quá lớn |
-| Downstream connection count | Số kết nối tới dependency | Phát hiện scale-out gây áp lực |
+| Initialization duration | Time to initialize the environment | Measure cold-start overhead |
+| Handler duration | Time spent executing handler code | Analyze logic and dependencies |
+| Invocation count | Number of executions | Contextualize traffic |
+| Concurrent executions | Number of simultaneous invocations | Compare against quotas/capacity |
+| Throttles | Invocations rejected or delayed due to limits | Detect concurrency/quota shortages |
+| Error count/rate | Execution failures | Distinguish code errors from infrastructure errors |
+| Timeout count | Invocations exceeding time limit | Check deadlines and dependencies |
+| Queue age/iterator age | Age of events waiting to be processed | Detect backlogs |
+| Memory utilization | Memory consumption | Find OOMs or over-allocation |
+| Downstream connection count | Number of connections to dependencies | Detect scale-out pressure |
 
-Tên metric khác nhau theo provider. Cần map khái niệm sang metric chính thức của nền tảng đang sử dụng.
+Metric names vary by provider. Map concepts to the official metrics of the platform in use.
 
-### 4.3. Phân đoạn theo version và loại traffic
+### 4.3. Segmenting by Version and Traffic Type
 
-Cold start của candidate có thể khác stable vì:
+A candidate's cold start may differ from stable because of:
 
-- Package size lớn hơn.
-- Runtime version mới.
-- Initialization thêm client.
-- Feature flag bật tác vụ mới.
-- Provisioned capacity chưa được cấp cho version mới.
-- Canary chỉ nhận một phần traffic và scale pattern khác.
+- Larger package size.
+- New runtime version.
+- Initialization adding a new client.
+- Feature flags enabling new tasks.
+- Provisioned capacity not yet allocated to the new version.
+- Canary receiving only part of traffic and having a different scaling pattern.
 
-Gắn release ID/version vào log và trace. Metric label cần kiểm soát cardinality; không đưa user ID, request ID hoặc token vào label.
+Attach release ID/version to logs and traces. Metric labels must control cardinality; do not put user ID, request ID, or tokens into labels.
 
-### 4.4. Thiết kế benchmark hợp lý
+### 4.4. Designing a Sound Benchmark
 
-Một phép đo cold start nên có:
+A cold-start measurement should include:
 
-1. Môi trường và cấu hình giống production.
-2. Số lần lặp đủ lớn.
-3. Tách invocation sau scale-to-zero với warm invocation.
-4. Kiểm tra burst và steady traffic.
-5. Đo p50/p95/p99.
-6. Ghi runtime, memory, package size và network mode.
-7. Đo downstream latency riêng.
-8. Lặp lại cho stable và candidate.
+1. Production-like environment and configuration.
+2. Sufficiently large number of iterations.
+3. Separating invocations after scale-to-zero from warm invocations.
+4. Testing both burst and steady traffic.
+5. Measuring p50/p95/p99.
+6. Recording runtime, memory, package size, and network mode.
+7. Measuring downstream latency separately.
+8. Repeating for both stable and candidate.
 
-Không dùng một lần gọi sau deploy làm kết luận. Environment có thể được giữ lại hoặc reuse ngoài ý muốn, khiến phép đo không còn đại diện cold start.
+Do not draw conclusions from a single call after deploy. Environments may be retained or reused unexpectedly, making the measurement unrepresentative of cold starts.
 
-## 5. Giảm cold start
+## 5. Reducing Cold Starts
 
-### 5.1. Tối ưu initialization
+### 5.1. Optimizing Initialization
 
-- Giữ initialization ngắn và có thứ tự.
-- Tránh gọi API ngoài không cần thiết trong module load.
-- Dùng client singleton theo environment nếu an toàn.
-- Reuse connection theo vòng đời environment nhưng xử lý stale connection.
-- Lazy-load module chỉ dùng ở một số code path.
-- Cache metadata có TTL và version.
-- Không chạy migration hoặc backfill trong handler initialization.
-- Tách tác vụ không cần thiết khỏi critical path.
+- Keep initialization short and ordered.
+- Avoid unnecessary external API calls during module load.
+- Use per-environment client singletons when safe.
+- Reuse connections over the environment lifecycle while handling stale connections.
+- Lazy-load modules used only in specific code paths.
+- Cache metadata with TTL and version.
+- Do not run migrations or backfills inside handler initialization.
+- Remove non-essential work from the critical path.
 
-### 5.2. Giảm kích thước artifact
+### 5.2. Reducing Artifact Size
 
-- Tree-shaking hoặc loại bỏ dependency không dùng.
-- Giảm số layer/package.
-- Dùng base image nhỏ nhưng vẫn được vá bảo mật.
-- Tách model/dataset lớn.
-- Tránh copy test data/debug tools vào production artifact.
-- Kiểm tra image pull và registry latency.
+- Tree-shaking or removing unused dependencies.
+- Reducing layer/package counts.
+- Using small base images that still receive security patches.
+- Separating large models/datasets.
+- Avoiding copying test data/debug tools into production artifacts.
+- Checking image pull and registry latency.
 
-### 5.3. Provisioned hoặc pre-warmed capacity
+### 5.3. Provisioned or Pre-Warmed Capacity
 
-Một số nền tảng cung cấp provisioned concurrency, pre-initialized environment, minimum instance hoặc cơ chế tương đương. Nền tảng giữ sẵn một số environment đã khởi tạo để giảm cold start cho phần capacity đó.
+Some platforms offer provisioned concurrency, pre-initialized environments, minimum instances, or equivalent mechanisms. The platform keeps a set of initialized environments ready to reduce cold starts for that capacity.
 
-Lợi ích:
+Benefits:
 
-- Giảm initialization latency cho request nằm trong capacity đã chuẩn bị.
-- Giúp tail latency dễ dự đoán hơn.
-- Hữu ích cho API latency-sensitive hoặc giờ cao điểm đã biết.
+- Reduces initialization latency for requests within provisioned capacity.
+- Makes tail latency more predictable.
+- Useful for latency-sensitive APIs or known peak hours.
 
-Trade-off:
+Trade-offs:
 
-- Có thể phát sinh chi phí khi capacity chưa có traffic.
-- Cần xác định số environment cần giữ.
-- Có thể cần cập nhật provisioned capacity theo version/alias.
-- Request vượt capacity vẫn có thể cần scale thêm và cold start.
-- Không thay thế quota và concurrency planning.
+- Can incur costs even when capacity has no traffic.
+- Requires sizing the number of environments to keep warm.
+- Provisioned capacity may need updating per version/alias.
+- Requests exceeding capacity may still need to scale out and cold start.
+- Does not replace quota and concurrency planning.
 
-Provisioned capacity không phải bảo đảm mọi request đều warm nếu traffic vượt mức đã cấp hoặc cấu hình sai alias/version.
+Provisioned capacity does not guarantee all requests are warm if traffic exceeds the allocated level or the alias/version is misconfigured.
 
-### 5.4. Scheduled warm-up
+### 5.4. Scheduled Warm-Up
 
-Gọi function định kỳ để giữ environment có thể làm giảm cold start trong một số điều kiện, nhưng không phải bảo đảm. Nền tảng có thể thu hồi environment bất cứ lúc nào; lịch gọi không bảo đảm environment cụ thể sẽ được reuse cho request thật.
+Calling a function periodically to keep environments alive may reduce cold starts under some conditions, but it is not a guarantee. The platform can reclaim environments at any time; scheduled pings do not guarantee a specific environment will be reused for real requests.
 
-Warm-up traffic cũng có thể tạo chi phí, gây side effect nếu handler không phân biệt invocation loại này và làm metric traffic sai lệch.
+Warm-up traffic can also incur cost, cause side effects if the handler does not distinguish such invocations, and skew traffic metrics.
 
-Nếu latency SLO yêu cầu capacity luôn sẵn sàng, dùng cơ chế provisioned/minimum capacity được nền tảng hỗ trợ và kiểm chứng. Không dựa vào ping giả như một hợp đồng availability.
+If latency SLOs require always-ready capacity, use platform-supported and verified provisioned/minimum capacity mechanisms. Do not rely on synthetic pings as an availability contract.
 
-### 5.5. Snapshot/restore và runtime optimization
+### 5.5. Snapshot/Restore and Runtime Optimization
 
-Một số runtime/provider hỗ trợ snapshot trạng thái khởi tạo hoặc tối ưu restore. Các cơ chế này có thể giảm thời gian khởi tạo nhưng có yêu cầu riêng:
+Some runtimes/providers support snapshotting initialized state or optimizing restore. These mechanisms can reduce initialization time but come with specific requirements:
 
-- Không snapshot secret hoặc credential có vòng đời ngắn theo cách không an toàn.
-- Làm mới entropy, connection và token sau restore khi cần.
-- Không giả định socket hoặc database connection còn hợp lệ.
-- Kiểm tra thread, timer và background task.
-- Đo restore latency và correctness trên runtime thực tế.
+- Do not snapshot short-lived secrets or credentials unsafely.
+- Refresh entropy, connections, and tokens after restore when necessary.
+- Do not assume sockets or database connections remain valid.
+- Check threads, timers, and background tasks.
+- Measure restore latency and correctness on the actual runtime.
 
-Đây là tính năng phụ thuộc nền tảng, không phải hành vi chung của mọi Serverless.
+This is a platform-dependent feature, not universal serverless behavior.
 
-## 6. Concurrency: số invocation xử lý đồng thời
+## 6. Concurrency: Simultaneous Invocations
 
-### 6.1. Khái niệm
+### 6.1. Concept
 
-Concurrency là số invocation đang thực thi tại cùng thời điểm. Nếu một function nhận nhiều request trong khi các invocation trước chưa kết thúc, nền tảng cần thêm execution environment hoặc concurrency slot.
+Concurrency is the number of invocations executing at the same time. If a function receives more requests while previous invocations have not finished, the platform needs more execution environments or concurrency slots.
 
-Concurrency ảnh hưởng tới:
+Concurrency affects:
 
-- Khả năng xử lý request.
-- Số instance/runtime đang hoạt động.
-- Số kết nối database và downstream.
-- Memory và CPU tổng.
-- Queue backlog và thời gian chờ.
-- Chi phí theo request/duration/capacity.
-- Khả năng chạm concurrency quota.
+- Request processing capacity.
+- Number of active instances/runtimes.
+- Database and downstream connection counts.
+- Total memory and CPU.
+- Queue backlogs and wait times.
+- Request/duration/capacity costs.
+- Likelihood of hitting concurrency quotas.
 
-### 6.2. Ước lượng concurrency bằng request rate và duration
+### 6.2. Estimating Concurrency Using Request Rate and Duration
 
-Một ước lượng cơ bản dựa trên Little’s Law:
+A basic estimate based on Little’s Law:
 
 ~~~text
 average_concurrency ≈
   arrival_rate_per_second × average_duration_seconds
 ~~~
 
-Ví dụ:
+Example:
 
-- Traffic trung bình: 80 request/giây.
-- Duration trung bình: 0,25 giây.
+- Average traffic: 80 requests/second.
+- Average duration: 0.25 seconds.
 
-Concurrency trung bình ước tính:
+Estimated average concurrency:
 
 ~~~text
 80 × 0.25 = 20 concurrent invocations
 ~~~
 
-Nếu duration tăng lên 1 giây do database chậm:
+If duration rises to 1 second due to a slow database:
 
 ~~~text
 80 × 1 = 80 concurrent invocations
 ~~~
 
-Traffic không đổi nhưng concurrency tăng gấp bốn. Vì vậy, dependency chậm có thể làm concurrency tăng, chạm quota và gây throttling dây chuyền.
+Traffic is unchanged yet concurrency quadruples. Thus, slow dependencies can increase concurrency, hit quotas, and trigger cascading throttling.
 
-Đây là ước lượng trung bình. Capacity planning cần xét peak arrival rate, duration distribution, burst, retry và thời gian scale.
+This is an average estimate. Capacity planning must account for peak arrival rates, duration distributions, bursts, retries, and scaling times.
 
-### 6.3. Ví dụ tính peak
+### 6.3. Peak Calculation Example
 
-Giả sử peak traffic là 300 request/giây và duration trung bình trong peak là 0,4 giây:
+Suppose peak traffic is 300 requests/second and average duration during peak is 0.4 seconds:
 
 ~~~text
 300 × 0.4 = 120 concurrent invocations
 ~~~
 
-Nếu cần safety margin 30%, capacity mục tiêu sơ bộ là:
+If a 30% safety margin is needed, preliminary target capacity is:
 
 ~~~text
 120 × 1.3 = 156 concurrent invocations
 ~~~
 
-Margin cần dựa trên burst, p95/p99 duration, retry và headroom thực tế. Không lấy 156 làm quota cố định cho mọi service.
+The margin must be based on bursts, p95/p99 duration, retries, and real headroom. Do not treat 156 as a fixed quota for every service.
 
-### 6.4. Duration tăng tạo hiệu ứng khuếch đại
+### 6.4. Rising Duration Creates an Amplification Loop
 
-Một downstream database chậm làm invocation giữ slot lâu hơn. Khi slot bị giữ lâu:
+A slow downstream database causes invocations to hold slots longer. When slots are held longer:
 
-1. Concurrency tăng.
-2. Nền tảng tạo thêm environment nếu còn quota.
-3. Mỗi environment có thể tạo connection mới.
-4. Database nhận nhiều connection và query đồng thời hơn.
-5. Database càng chậm.
-6. Invocation giữ slot lâu hơn nữa.
+1. Concurrency increases.
+2. The platform spawns more environments if quota remains.
+3. Each environment may open new connections.
+4. The database receives more concurrent connections and queries.
+5. The database becomes even slower.
+6. Invocations hold slots even longer.
 
-Đây là vòng lặp khuếch đại. Cần giới hạn concurrency, connection pooling, timeout, circuit breaker và backpressure để bảo vệ dependency.
+This is an amplification loop. Concurrency limits, connection pooling, timeouts, circuit breakers, and backpressure are required to protect dependencies.
 
-## 7. Các loại giới hạn concurrency
+## 7. Types of Concurrency Limits
 
-### 7.1. Account/region concurrency quota
+### 7.1. Account/Region Concurrency Quotas
 
-Provider thường có quota tổng cho concurrency trong một account/project/region. Nhiều function hoặc service có thể dùng chung quota này.
+Providers typically enforce an aggregate concurrency quota per account/project/region. Multiple functions or services may share this quota.
 
-Cần kiểm tra:
+Check:
 
-- Quota hiện tại.
-- Mức dùng peak.
-- Phần capacity được reserved cho service khác.
+- Current quota.
+- Peak usage.
+- Capacity reserved for other services.
 - Burst scaling behavior.
-- Quota increase request và lead time.
-- Các function có thể tăng tải cùng lúc.
+- Quota increase requests and lead times.
+- Functions that may spike simultaneously.
 
-Một function riêng lẻ có thể không chạm giới hạn cấu hình nhưng toàn account vẫn hết quota.
+An individual function may not hit its configured cap while the overall account still runs out of quota.
 
-### 7.2. Reserved concurrency
+### 7.2. Reserved Concurrency
 
-Reserved concurrency thường dành một phần concurrency cho function và đồng thời đặt giới hạn tối đa function được sử dụng. Nó giúp cô lập tài nguyên giữa các function.
+Reserved concurrency typically dedicates a portion of concurrency to a function while also capping the maximum it can use. It isolates resources between functions.
 
-Dùng khi:
+Use when:
 
-- Một function critical cần giữ capacity.
-- Function batch không được chiếm hết quota.
-- Cần giới hạn áp lực lên database.
-- Cần kill switch bằng cách đặt concurrency về 0 nếu provider hỗ trợ semantics này.
+- A critical function needs guaranteed capacity.
+- Batch functions must not consume the entire quota.
+- Pressure on a database needs to be bounded.
+- A kill switch is needed by setting concurrency to 0 if the provider supports this semantic.
 
-Reserved concurrency không tự tạo environment warm. Nó là quota/capacity allocation hoặc cap, không đồng nghĩa provisioned concurrency.
+Reserved concurrency does not create warm environments by itself. It is a quota/capacity allocation or cap, not provisioned concurrency.
 
-### 7.3. Provisioned concurrency
+### 7.3. Provisioned Concurrency
 
-Provisioned concurrency giữ sẵn số execution environment đã khởi tạo cho một version hoặc alias theo mô hình provider. Nó nhằm giảm cold start cho phần capacity đã chuẩn bị.
+Provisioned concurrency keeps a set number of initialized execution environments ready for a version or alias per the provider's model. It aims to reduce cold starts for the prepared capacity.
 
-Cần xác minh:
+Verify:
 
-- Capacity gắn với version hay alias nào.
-- Alias đang trỏ đúng version không.
-- Provisioned capacity đã đạt trạng thái ready chưa.
-- Request vượt provisioned capacity xử lý ra sao.
-- Có đủ account concurrency quota cho phần capacity này không.
-- Chi phí idle và scaling policy.
+- Which version or alias the capacity is attached to.
+- Whether the alias points to the right version.
+- Whether provisioned capacity has reached ready state.
+- How requests exceeding provisioned capacity are handled.
+- Whether enough account concurrency quota remains for this capacity.
+- Idle costs and scaling policies.
 
-### 7.4. Per-function hoặc per-service maximum
+### 7.4. Per-Function or Per-Service Maximums
 
-Một số nền tảng cho phép giới hạn max instances hoặc max concurrency trên service. Đây là cách bảo vệ downstream khỏi scale-out không kiểm soát.
+Some platforms allow setting max instances or max concurrency on a service. This protects downstream systems from uncontrolled scale-out.
 
-Ví dụ: nếu database chỉ an toàn với 250 connection từ một service, có thể đặt max instances và connection pool sao cho tổng connection không vượt ngân sách đó.
+For example, if a database is only safe with 250 connections from one service, max instances and connection pool size can be set so total connections stay within that budget.
 
-Cần tính thêm connection của job, admin, migration và service khác; không dùng toàn bộ database connection budget cho function này.
+Account for connections from jobs, admin tools, migrations, and other services; do not allocate the entire database connection budget to this function.
 
-### 7.5. So sánh các cơ chế
+### 7.5. Comparing Mechanisms
 
-| Cơ chế | Mục tiêu | Giảm cold start? | Giới hạn tải? |
+| Mechanism | Goal | Reduces Cold Starts? | Caps Load? |
 |---|---|---|---|
-| Account concurrency quota | Giới hạn tổng theo account/region | Không trực tiếp | Có |
-| Reserved concurrency | Dành và/hoặc cap concurrency cho function | Không trực tiếp | Có |
-| Provisioned concurrency | Giữ environment đã khởi tạo | Có cho capacity đã chuẩn bị | Không phải cap tổng |
-| Max instances | Giới hạn số instance/service | Có thể làm tải vượt giới hạn phải chờ/throttle | Có |
-| Queue buffering | Tách tốc độ nhận khỏi tốc độ xử lý | Không trực tiếp | Có, qua consumer concurrency |
+| Account concurrency quota | Aggregate limit per account/region | Not directly | Yes |
+| Reserved concurrency | Dedicate and/or cap concurrency for a function | Not directly | Yes |
+| Provisioned concurrency | Keep initialized environments ready | Yes, for prepared capacity | Not an overall cap |
+| Max instances | Limit instances/service | Excess load may wait/throttle | Yes |
+| Queue buffering | Decouple arrival rate from processing rate | Not directly | Yes, via consumer concurrency |
 
-Tên gọi và semantics cụ thể thay đổi theo provider. Luôn xác minh quota và hành vi throttling trên nền tảng đang dùng.
+Exact names and semantics vary by provider. Always verify quotas and throttling behavior on the platform in use.
 
-## 8. Throttling, backpressure và queue
+## 8. Throttling, Backpressure, and Queues
 
-### 8.1. Throttling là gì?
+### 8.1. What Is Throttling?
 
-Throttling xảy ra khi nền tảng không thể hoặc không được phép nhận thêm invocation tại concurrency/throughput hiện tại.
+Throttling occurs when the platform cannot or is not permitted to accept more invocations at the current concurrency/throughput.
 
-Biểu hiện có thể là:
+Symptoms may include:
 
-- Request đồng bộ nhận 429/5xx hoặc lỗi provider tương đương.
-- Event bất đồng bộ được giữ lại và retry theo policy.
-- Queue consumer giảm tốc độ poll.
-- Request bị trì hoãn hoặc từ chối.
-- Provider phát metric throttle và log tương ứng.
+- Synchronous requests receiving 429/5xx or equivalent provider errors.
+- Asynchronous events being retained and retried per policy.
+- Queue consumers slowing down polling.
+- Requests being delayed or rejected.
+- The provider emitting corresponding throttle metrics and logs.
 
-Không phải mọi trigger có cùng semantics. API Gateway, event source mapping, queue và direct invocation có thể phản ứng khác nhau.
+Not every trigger shares the same semantics. API Gateway, event source mappings, queues, and direct invocations may react differently.
 
 ### 8.2. Backpressure
 
-Backpressure làm chậm nguồn gửi khi consumer không đủ khả năng xử lý. Mục tiêu là giữ hệ thống trong giới hạn an toàn thay vì nhận mọi request rồi để latency và lỗi tăng không kiểm soát.
+Backpressure slows down senders when consumers lack capacity to process. The goal is keeping the system within safe boundaries rather than accepting every request and letting latency and errors grow unchecked.
 
-Cơ chế có thể gồm:
+Mechanisms can include:
 
-- Giới hạn concurrency.
-- Queue hoặc stream buffer.
-- Rate limit ở API gateway.
+- Concurrency limits.
+- Queues or stream buffers.
+- Rate limits at the API gateway.
 - Producer throttling.
-- Batch size và polling control.
-- Retry có backoff.
-- Circuit breaker.
-- Shed load cho request không critical.
+- Batch size and polling control.
+- Retries with backoff.
+- Circuit breakers.
+- Load shedding for non-critical requests.
 
-### 8.3. Queue giúp hấp thụ burst
+### 8.3. Queues Absorb Bursts
 
-Với asynchronous processing:
+With asynchronous processing:
 
-1. API nhận request và ghi event vào queue.
-2. Worker xử lý theo concurrency được phép.
-3. Nếu traffic tăng đột biến, queue giữ backlog.
-4. Consumer scale trong giới hạn capacity.
-5. Queue age cho biết event chờ lâu tới mức nào.
+1. The API receives the request and writes an event to a queue.
+2. Workers process at the allowed concurrency.
+3. If traffic spikes, the queue holds the backlog.
+4. Consumers scale within capacity limits.
+5. Queue age indicates how long events have waited.
 
-Queue tách burst khỏi tốc độ xử lý nhưng không xóa giới hạn throughput. Nếu arrival rate dài hạn lớn hơn processing rate, backlog tiếp tục tăng.
+Queues decouple bursts from processing speed, but they do not eliminate throughput limits. If sustained arrival rates exceed processing rates, the backlog continues to grow.
 
-Ví dụ:
+Example:
 
-- Producer tạo 500 event/giây.
-- Consumer xử lý 400 event/giây.
-- Backlog tăng khoảng 100 event/giây trong thời gian tải đó.
+- Producer emits 500 events/second.
+- Consumer processes 400 events/second.
+- Backlog grows by roughly 100 events/second during that load period.
 
-Cần scale consumer, giảm producer rate hoặc tăng throughput downstream. Không chỉ tăng concurrency nếu database đã bão hòa.
+You must scale consumers, reduce producer rate, or increase downstream throughput. Do not merely raise concurrency if the database is already saturated.
 
-### 8.4. Dead-letter queue và poison message
+### 8.4. Dead-Letter Queues and Poison Messages
 
-Một event có thể thất bại lặp lại do payload lỗi hoặc bug. Retry vô hạn gây tốn chi phí và chiếm capacity.
+An event may fail repeatedly due to malformed payloads or bugs. Infinite retries waste money and consume capacity.
 
-Thiết kế cần:
+Design needs:
 
 - Maximum receive/retry attempts.
 - Backoff.
 - Dead-letter queue.
-- Alert khi DLQ tăng.
-- Replay tool có kiểm soát.
-- Idempotency và deduplication.
-- Quy trình sửa payload hoặc code trước replay.
+- Alerts when the DLQ grows.
+- Controlled replay tooling.
+- Idempotency and deduplication.
+- Process to fix payloads or code before replay.
 
-DLQ không tự giải quyết lỗi; nó giữ message để điều tra và xử lý có chủ đích.
+A DLQ does not solve errors by itself; it holds messages for investigation and deliberate handling.
 
-## 9. Retry và idempotency khi concurrency tăng
+## 9. Retries and Idempotency as Concurrency Rises
 
-### 9.1. Retry có thể nhân tải
+### 9.1. Retries Can Multiply Load
 
-Nếu downstream chậm, invocation timeout và trigger retry, cùng một tác vụ có thể chạy nhiều lần. Concurrency tăng thêm trong khi dependency vốn đã chậm.
+If a downstream service is slow, invocations time out, and triggers retry, the same task can run multiple times. Concurrency rises further while the dependency is already struggling.
 
-Tránh retry đồng bộ quá nhanh. Dùng:
+Avoid aggressive synchronous retries. Use:
 
 - Exponential backoff.
 - Jitter.
 - Maximum attempts.
-- Deadline tổng.
+- Overall deadline.
 - Retry budget.
 - Circuit breaker.
-- Queue/DLQ cho xử lý bất đồng bộ.
+- Queues/DLQs for asynchronous processing.
 
 ### 9.2. Idempotency
 
-Một event có thể được gửi lại do timeout hoặc acknowledgement thất bại. Handler cần bảo đảm xử lý lặp không tạo side effect trùng.
+An event can be redelivered due to timeouts or failed acknowledgements. Handlers must ensure repeated execution does not produce duplicate side effects.
 
-Ví dụ:
+Examples:
 
-- Dùng idempotency key theo business operation.
-- Lưu trạng thái xử lý trong storage bền vững.
-- Dùng conditional write/unique constraint.
-- Ghi nhận event ID đã xử lý.
-- Thiết kế outbox/inbox khi cần phối hợp transaction và event.
+- Use an idempotency key per business operation.
+- Store processing state in durable storage.
+- Use conditional writes/unique constraints.
+- Record processed event IDs.
+- Design outbox/inbox patterns when coordinating transactions and events.
 
-Không dựa vào memory trong execution environment để chống duplicate vì environment có thể bị thu hồi hoặc invocation chạy trên environment khác.
+Do not rely on in-memory state inside an execution environment to prevent duplicates, because the environment may be reclaimed or a retry may land on a different environment.
 
-### 9.3. Giới hạn concurrency theo dependency
+### 9.3. Limiting Concurrency Based on Dependencies
 
-Nếu function gọi database:
+If a function calls a database:
 
 ~~~text
 maximum_database_connections ≈
   maximum_execution_environments × connections_per_environment
 ~~~
 
-Ví dụ 150 environment, mỗi environment mở pool 4 connection, có thể tạo tối đa khoảng 600 connection từ service đó. Thực tế còn phụ thuộc lazy connection, reuse và runtime concurrency.
+For example, 150 environments each opening a pool of 4 connections can create up to roughly 600 connections from that service alone. Actual counts also depend on lazy connections, reuse, and runtime concurrency.
 
-Giải pháp:
+Solutions:
 
-- Dùng connection pooler hoặc database proxy.
-- Giảm pool size mỗi environment.
-- Giới hạn function concurrency.
-- Giảm thời gian giữ connection.
-- Dùng async job cho tác vụ không cần response đồng bộ.
-- Theo dõi connection count và query latency.
+- Use a connection pooler or database proxy.
+- Reduce pool size per environment.
+- Cap function concurrency.
+- Reduce connection hold times.
+- Use async jobs for tasks not requiring synchronous responses.
+- Monitor connection counts and query latency.
 
-## 10. Execution limits và quotas cần kiểm tra
+## 10. Execution Limits and Quotas to Check
 
-### 10.1. Timeout/execution duration
+### 10.1. Timeout / Execution Duration
 
-Function thường có giới hạn thời gian thực thi tối đa. Nếu handler vượt timeout:
+Functions usually have a maximum execution duration limit. If a handler exceeds timeout:
 
-- Invocation bị kết thúc.
-- Request đồng bộ có thể trả lỗi.
-- Event async có thể retry.
-- Side effect đã thực hiện một phần có thể vẫn tồn tại.
-- Client có thể timeout trước hoặc sau function.
+- The invocation is terminated.
+- Synchronous requests may return errors.
+- Async events may retry.
+- Partially executed side effects may persist.
+- Clients may time out before or after the function.
 
-Đặt timeout theo deadline của toàn request:
+Set timeouts according to the full request deadline:
 
 ~~~text
 client_deadline >
@@ -597,167 +597,167 @@ client_deadline >
   downstream_timeout_budget
 ~~~
 
-Đây là thứ tự minh họa; thực tế cần phân bổ ngân sách thời gian sao cho tầng trong kết thúc trước deadline của tầng ngoài và có thời gian trả lỗi/cleanup. Nếu gateway timeout ngắn hơn function timeout, client có thể nhận lỗi trong khi function vẫn tiếp tục chạy hoặc side effect vẫn hoàn tất, tùy nền tảng.
+This is an illustrative ordering; in practice, allocate time budgets so inner layers finish before outer deadlines with time left to return errors or clean up. If the gateway timeout is shorter than the function timeout, clients may receive errors while the function keeps running or completes side effects, depending on the platform.
 
-### 10.2. Memory và CPU
+### 10.2. Memory and CPU
 
-Ở nhiều FaaS, cấu hình memory đồng thời ảnh hưởng CPU hoặc tài nguyên compute. Cấp memory thấp có thể làm CPU thấp, khiến duration tăng và concurrency tăng. Cấp memory quá cao có thể tăng chi phí.
+In many FaaS platforms, memory settings also affect CPU or compute allocation. Low memory can restrict CPU, increasing duration and concurrency. Overly high memory can raise costs.
 
-Benchmark theo cặp memory/duration/cost:
+Benchmark across memory/duration/cost combinations:
 
-- Chạy cùng workload.
-- Đo p50/p95 duration.
-- Đo memory peak.
-- Kiểm tra OOM.
-- So sánh tổng chi phí.
-- Kiểm tra cold initialization.
+- Run the same workload.
+- Measure p50/p95 duration.
+- Measure peak memory.
+- Check for OOMs.
+- Compare total cost.
+- Check cold initialization.
 
-Không chọn memory chỉ dựa trên mức sử dụng trung bình.
+Do not size memory based solely on average utilization.
 
-### 10.3. Ephemeral storage
+### 10.3. Ephemeral Storage
 
-Execution environment thường có vùng storage tạm với quota. Nó có thể dùng cho:
+Execution environments usually have temporary storage with a quota. It can be used for:
 
-- File tạm.
-- Unzip package.
-- Model cache.
-- Temporary database/export.
+- Temporary files.
+- Unzipping packages.
+- Model caches.
+- Temporary databases/exports.
 - Scratch space.
 
-Không dùng ephemeral storage làm nguồn dữ liệu bền vững. Environment có thể bị thu hồi; file tạm không phải backup. Kiểm tra quota, cleanup và khả năng chạy đồng thời nhiều request/job.
+Do not use ephemeral storage as durable data storage. Environments can be reclaimed; temp files are not backups. Verify quotas, cleanup, and concurrent execution of multiple requests/jobs.
 
-### 10.4. Payload và response size
+### 10.4. Payload and Response Sizes
 
-Các giới hạn có thể áp dụng cho:
+Limits can apply to:
 
-- Synchronous request payload.
-- Async event payload.
-- Queue message.
-- Response body.
-- Streaming response.
-- Header và URL.
-- API gateway integration.
+- Synchronous request payloads.
+- Async event payloads.
+- Queue messages.
+- Response bodies.
+- Streaming responses.
+- Headers and URLs.
+- API gateway integrations.
 
-Khi payload lớn, cân nhắc lưu file/object ở object storage và truyền reference có kiểm soát thay vì gửi toàn bộ dữ liệu qua invocation. Kiểm tra quyền truy cập, TTL và tính toàn vẹn của object.
+For large payloads, consider storing files/objects in object storage and passing controlled references instead of sending all data directly in the invocation. Verify access permissions, TTL, and object integrity.
 
-### 10.5. Package và image size
+### 10.5. Package and Image Sizes
 
-Provider có thể đặt quota cho:
+Providers may enforce quotas on:
 
-- Deployment package.
-- Uncompressed package.
-- Layer count/size.
-- Container image.
+- Deployment packages.
+- Uncompressed packages.
+- Layer counts/sizes.
+- Container images.
 - Environment variables.
-- Extension count.
+- Extension counts.
 - Number of versions/aliases.
 
-Kích thước còn ảnh hưởng cold start. Kiểm tra quota trước deploy và theo dõi tăng trưởng package qua release.
+Size also impacts cold starts. Verify quotas before deployment and track package growth across releases.
 
-### 10.6. File descriptor, process và connection limits
+### 10.6. File Descriptor, Process, and Connection Limits
 
-Runtime có thể giới hạn:
+Runtimes can limit:
 
-- File descriptor.
-- Process/thread.
-- Open socket.
-- Connection pool.
+- File descriptors.
+- Processes/threads.
+- Open sockets.
+- Connection pools.
 - Temporary files.
 - Runtime extension resources.
 
-Khi concurrency tăng, giới hạn per-environment nhân lên hoặc bị chạm cục bộ. Cần đóng resource đúng cách và tránh tạo client/connection mới cho mỗi request nếu có thể reuse an toàn.
+As concurrency rises, per-environment limits multiply or are hit locally. Close resources properly and avoid creating new clients/connections per request when safe reuse is possible.
 
-### 10.7. Quota theo vùng và tốc độ scale
+### 10.7. Regional Quotas and Scaling Rates
 
-Ngoài concurrency, provider có thể giới hạn:
+Beyond concurrency, providers may limit:
 
-- Invocation/request rate.
+- Invocation/request rates.
 - Burst scaling.
-- Instance creation rate.
+- Instance creation rates.
 - Network bandwidth.
-- Subnet IP.
-- API rate cho control plane.
-- Provisioned capacity allocation.
+- Subnet IPs.
+- Control-plane API rates.
+- Provisioned capacity allocations.
 
-Một service có thể có quota concurrency đủ lớn nhưng không scale tới mức đó tức thời. Cần kiểm tra ramp rate, burst behavior và quota theo vùng.
+A service may have a large concurrency quota yet be unable to scale to it instantaneously. Check ramp rates, burst behavior, and regional quotas.
 
-### 10.8. Quota checklist
+### 10.8. Quota Checklist
 
-| Nhóm | Câu hỏi trước release |
+| Category | Pre-Release Question |
 |---|---|
-| Concurrency | Peak và burst có vượt account/function limit không? |
-| Provisioned capacity | Có đủ warm environment cho traffic latency-sensitive không? |
-| Duration | Handler có thể hoàn tất trong timeout không? |
-| Memory/CPU | Peak memory và CPU có đủ headroom không? |
-| Payload | Request/event/response có vượt limit không? |
-| Storage | Temp file/model có vượt ephemeral quota không? |
-| Package/image | Artifact có vượt size/layer/version limit không? |
-| Network | Subnet IP, connection và bandwidth có đủ không? |
-| Trigger | Queue, stream hoặc gateway có giới hạn riêng không? |
-| Observability | Log/trace volume có tạo cost hoặc quota pressure không? |
+| Concurrency | Do peaks and bursts exceed account/function limits? |
+| Provisioned capacity | Are enough warm environments ready for latency-sensitive traffic? |
+| Duration | Can the handler complete within timeout? |
+| Memory/CPU | Do peak memory and CPU have sufficient headroom? |
+| Payload | Do requests/events/responses exceed limits? |
+| Storage | Do temp files/models exceed ephemeral quotas? |
+| Package/image | Does the artifact exceed size/layer/version limits? |
+| Network | Are subnet IPs, connections, and bandwidth sufficient? |
+| Trigger | Do queues, streams, or gateways have separate limits? |
+| Observability | Does log/trace volume create cost or quota pressure? |
 
-Giá trị cụ thể phụ thuộc nhà cung cấp, region, runtime, loại trigger và tài khoản. Cần lấy số liệu từ quota/limit hiện hành của chính environment, không sao chép giá trị từ một cloud khác.
+Exact values depend on provider, region, runtime, trigger type, and account. Pull figures from the current quotas/limits of the actual environment rather than copying values from another cloud.
 
-## 11. Scale-out và cold start trong lúc release
+## 11. Scale-Out and Cold Starts During Releases
 
-### 11.1. Version mới có thể tạo cold start mới
+### 11.1. New Versions Can Trigger Fresh Cold Starts
 
-Khi deploy version mới, execution environment cũ có thể không dùng được cho version mới. Traffic chuyển sang version mới có thể tạo environment mới và phát sinh cold start.
+When deploying a new version, old execution environments cannot be reused for the new version. Traffic shifting to the new version spins up new environments and induces cold starts.
 
-Cần đo cold start riêng cho:
+Measure cold starts separately for:
 
 - Stable version.
 - Candidate version.
-- Version có provisioned capacity.
-- Version chạy ở từng region.
-- Request đầu tiên sau traffic shift.
-- Scale-out dưới burst.
+- Versions with provisioned capacity.
+- Versions running in each region.
+- First requests after traffic shifts.
+- Scale-out under bursts.
 
-### 11.2. Canary có thể làm thay đổi concurrency
+### 11.2. Canary Can Alter Concurrency
 
-Canary chỉ nhận một phần traffic, nhưng số environment candidate không nhất thiết bằng đúng tỷ lệ phần trăm traffic. Nếu request duration candidate dài hơn, concurrency candidate có thể tăng nhanh.
+A Canary receives only a portion of traffic, yet the candidate's environment count does not necessarily equal the traffic percentage. If candidate request durations are longer, candidate concurrency can grow rapidly.
 
-Ví dụ:
+Example:
 
-- Stable nhận 90 request/giây, duration 200 ms → khoảng 18 concurrency.
-- Candidate nhận 10 request/giây, duration 1 giây → khoảng 10 concurrency.
+- Stable receives 90 requests/second, 200 ms duration → roughly 18 concurrency.
+- Candidate receives 10 requests/second, 1 second duration → roughly 10 concurrency.
 
-Candidate chỉ nhận 10% request nhưng chiếm hơn một phần ba tổng concurrency trong ví dụ. Theo dõi request share cùng concurrency và duration theo version.
+The candidate handles only 10% of requests yet consumes over a third of total concurrency in this example. Track request share alongside concurrency and duration by version.
 
-### 11.3. Provisioned capacity phải gắn đúng version/alias
+### 11.3. Provisioned Capacity Must Attach to the Right Version/Alias
 
-Khi dùng alias để chuyển traffic, xác minh provisioned concurrency được gắn với alias hoặc version đúng theo provider. Nếu alias chuyển sang version chưa có capacity warm, request đầu có thể vẫn cold start.
+When using aliases to shift traffic, verify that provisioned concurrency is attached to the proper alias or version per provider rules. If an alias switches to a version without warm capacity, initial requests can still cold start.
 
-Promotion gate cần xác nhận:
+Promotion gates should confirm:
 
-- Version candidate đã publish.
-- Alias trỏ đúng version.
-- Provisioned capacity đã đạt trạng thái ready.
-- Reserved/account quota còn đủ.
-- Candidate vượt capacity dự kiến có hành vi rõ.
-- Rollback alias vẫn có capacity phù hợp nếu cần.
+- Candidate version is published.
+- Alias points to the right version.
+- Provisioned capacity has reached ready state.
+- Reserved/account quota remains sufficient.
+- Behavior when candidate exceeds expected capacity is clear.
+- Rollback alias still retains appropriate capacity if needed.
 
-### 11.4. Traffic shift và burst
+### 11.4. Traffic Shifts and Bursts
 
-Nếu chuyển 100% traffic tức thời, candidate có thể scale đột ngột và tạo cold start đồng loạt. Progressive rollout có thể giảm burst nhưng cần bảo đảm stable vẫn đủ capacity trong lúc candidate tăng.
+Shifting 100% of traffic instantaneously can force the candidate to scale abruptly and cause simultaneous cold starts. Progressive rollout can smooth bursts, but ensure stable keeps enough capacity while the candidate ramps up.
 
-Cần đánh giá cả:
+Evaluate all of the following:
 
-- Request rate theo thời gian.
-- Concurrency theo version.
+- Request rate over time.
+- Concurrency by version.
 - Initialization duration.
-- Thời gian scale-out.
-- Throttle và error.
-- Downstream connection.
+- Scale-out time.
+- Throttles and errors.
+- Downstream connections.
 - Queue age.
 
-## 12. Serverless deployment strategies
+## 12. Serverless Deployment Strategies
 
-### 12.1. Version và alias
+### 12.1. Versions and Aliases
 
-Nhiều nền tảng function hỗ trợ publish version bất biến và alias trỏ tới version. Alias có thể đại diện môi trường hoặc kênh traffic, giúp tách deployment khỏi code artifact.
+Many function platforms support publishing immutable versions and aliases pointing to versions. An alias can represent an environment or traffic channel, decoupling deployment from code artifacts.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 orders-api:version-41  <- stable
@@ -768,285 +768,285 @@ production alias:
   version 42: 10%
 ~~~
 
-Cú pháp và tính năng weighted alias tùy provider. Nếu nền tảng không hỗ trợ traffic split trực tiếp, có thể dùng API gateway, router hoặc service mesh.
+Weighted alias syntax and features depend on the provider. If the platform lacks direct traffic splitting, use an API gateway, router, or service mesh.
 
 ### 12.2. Canary
 
-Quy trình:
+Workflow:
 
-1. Publish version mới.
-2. Cấu hình candidate alias/route.
-3. Cấp provisioned capacity nếu cần.
-4. Gửi một tỷ lệ nhỏ traffic.
-5. Đo cold start, duration, error, throttles và business metric.
-6. Đảm bảo sample size đủ.
-7. Tăng tỷ lệ từng bước.
-8. Promote hoàn toàn hoặc đưa weight về 0.
+1. Publish a new version.
+2. Configure the candidate alias/route.
+3. Allocate provisioned capacity if needed.
+4. Route a small percentage of traffic.
+5. Measure cold starts, duration, errors, throttles, and business metrics.
+6. Ensure sample size is sufficient.
+7. Increase percentage in steps.
+8. Promote fully or reset weight to 0.
 
-Không chỉ nhìn error rate. Cold start tăng có thể làm p99 vượt SLO dù phần lớn request thành công.
+Do not look solely at error rate. Increased cold starts can push p99 above SLOs even when most requests succeed.
 
 ### 12.3. Blue-Green
 
-Blue-Green trên serverless có thể dùng hai version/alias hoặc hai service endpoint:
+Blue-Green on serverless can use two versions/aliases or two service endpoints:
 
-- Blue trỏ version stable.
-- Green trỏ version candidate.
-- Green được kiểm tra và warm capacity.
-- Router chuyển traffic sang Green.
-- Blue được giữ trong rollback window.
-- Nếu lỗi, chuyển route về Blue.
+- Blue points to the stable version.
+- Green points to the candidate version.
+- Green is tested and capacity is warmed.
+- Router switches traffic to Green.
+- Blue is kept during the rollback window.
+- If errors occur, route back to Blue.
 
-Nếu cùng account/region, cả hai version có thể chia sẻ concurrency quota. Provisioned capacity của cả hai cũng có thể tiêu thụ quota và chi phí cùng lúc.
+If in the same account/region, both versions may share concurrency quotas. Provisioned capacity for both may also consume quota and budget simultaneously.
 
-### 12.4. Recreate và Rolling Update
+### 12.4. Recreate and Rolling Update
 
-Một function version mới thường được publish độc lập, nên Recreate/rolling có thể được biểu diễn ở lớp alias/traffic hoặc qua nhiều instance của serverless container.
+New function versions are typically published independently, so Recreate/rolling can be expressed at the alias/traffic layer or across instances of a serverless container.
 
-Với serverless container service:
+For serverless container services:
 
-- Rolling update thay instance theo batch.
-- Recreate có thể thay toàn bộ instance.
-- Blue-Green dùng hai revision/service.
-- Canary dùng traffic splitting.
+- Rolling updates replace instances in batches.
+- Recreate can replace all instances.
+- Blue-Green uses two revisions/services.
+- Canary uses traffic splitting.
 
-Dù mô hình runtime khác VM/Kubernetes, nguyên tắc health, capacity, traffic gate và rollback vẫn cần được giữ.
+Even though the runtime model differs from VMs/Kubernetes, health, capacity, traffic gates, and rollback principles must still be upheld.
 
 ### 12.5. Rollback
 
-Rollback có thể là:
+Rollback can consist of:
 
-- Đưa alias về version trước.
-- Đưa route weight candidate về 0.
-- Khôi phục service revision trước.
-- Tắt feature flag.
-- Khôi phục config version.
+- Pointing the alias back to the previous version.
+- Setting candidate route weight to 0.
+- Restoring the previous service revision.
+- Disabling a feature flag.
+- Restoring the config version.
 
-Trước rollback, kiểm tra database schema, event, session và side effect. Chuyển alias về code cũ không hoàn tác dữ liệu mà version mới đã ghi.
+Before rolling back, check database schemas, events, sessions, and side effects. Switching an alias back to old code does not undo data written by the new version.
 
-## 13. Timeout, deadline và cancellation
+## 13. Timeouts, Deadlines, and Cancellation
 
-### 13.1. Phân bổ timeout
+### 13.1. Timeout Budgeting
 
-Một request có thể đi qua client, gateway, function và nhiều downstream service. Tổng timeout cần được thiết kế theo deadline end-to-end.
+A request may traverse clients, gateways, functions, and multiple downstream services. Total timeouts should be designed around an end-to-end deadline.
 
-Ví dụ minh họa:
+Illustrative example:
 
-| Thành phần | Budget |
+| Component | Budget |
 |---|---:|
-| Client deadline | 8 giây |
-| API gateway | 7 giây |
-| Function timeout | 6 giây |
-| Database call | 2 giây |
-| External API call | 2 giây |
-| Cleanup/response margin | 1 giây |
+| Client deadline | 8 seconds |
+| API gateway | 7 seconds |
+| Function timeout | 6 seconds |
+| Database call | 2 seconds |
+| External API call | 2 seconds |
+| Cleanup/response margin | 1 second |
 
-Các budget cần cộng và phối hợp theo luồng thực tế, có thể có phần song song. Không cộng máy móc nếu downstream calls chạy đồng thời. Mục tiêu là function kết thúc đủ sớm để trả response trước deadline tầng ngoài.
+Budgets must be summed and coordinated around the actual flow, which may include parallel parts. Do not sum mechanically if downstream calls run concurrently. The goal is for the function to finish early enough to return a response before outer deadlines expire.
 
-### 13.2. Timeout không đảm bảo side effect dừng
+### 13.2. Timeouts Do Not Guarantee Side Effects Stop
 
-Client hoặc gateway timeout không có nghĩa function đã dừng. Có thể xảy ra:
+A client or gateway timeout does not mean the function stopped running. Possible outcomes:
 
-- Client retry trong khi invocation cũ vẫn chạy.
-- Function ghi database sau khi client đã nhận timeout.
-- External API xử lý xong nhưng response bị mất.
-- Event được gửi lại do acknowledgement không thành công.
+- The client retries while the old invocation is still running.
+- The function writes to the database after the client already timed out.
+- The external API finishes processing, but the response is lost.
+- An event is redelivered due to a failed acknowledgement.
 
-Dùng idempotency key và state transition để tránh duplicate.
+Use idempotency keys and state transitions to avoid duplicates.
 
-### 13.3. Cancellation và cleanup
+### 13.3. Cancellation and Cleanup
 
-Khi runtime/provider hỗ trợ cancellation signal:
+When the runtime/provider supports cancellation signals:
 
-- Dừng tác vụ không còn cần thiết.
-- Hủy downstream request.
-- Đóng transaction hoặc rollback transaction chưa commit.
-- Flush log có giới hạn.
-- Không bắt đầu side effect mới sau deadline.
-- Đặt timeout riêng cho cleanup.
+- Stop work that is no longer needed.
+- Cancel downstream requests.
+- Close or roll back uncommitted transactions.
+- Flush logs within a bounded window.
+- Do not start new side effects past the deadline.
+- Set a separate timeout for cleanup.
 
-Không dựa vào shutdown hook để lưu dữ liệu quan trọng vì environment có thể bị terminate đột ngột.
+Do not rely on shutdown hooks to save critical data, because environments can be terminated abruptly.
 
-## 14. Observability và SLO cho Serverless
+## 14. Observability and SLOs for Serverless
 
-### 14.1. Chỉ số kỹ thuật
+### 14.1. Technical Metrics
 
-Theo dõi theo function, version, alias, region và trigger:
+Track by function, version, alias, region, and trigger:
 
 - Invocation count.
-- Cold start count/rate.
+- Cold-start count/rate.
 - Initialization duration.
 - Handler duration.
 - p50/p95/p99 latency.
 - Concurrent executions.
 - Throttles.
-- Errors và timeouts.
-- Memory peak.
+- Errors and timeouts.
+- Peak memory.
 - Queue age/iterator age.
-- Retry count và DLQ depth.
+- Retry count and DLQ depth.
 - Downstream connection count.
 
-### 14.2. Chỉ số nghiệp vụ
+### 14.2. Business Metrics
 
-Ví dụ:
+Examples:
 
-- Tỷ lệ checkout thành công.
-- Tỷ lệ thanh toán thành công.
-- Tỷ lệ đơn được tạo đúng.
-- Tỷ lệ workflow hoàn tất.
-- Tỷ lệ event được xử lý trong SLA.
-- Số giao dịch duplicate.
-- Tỷ lệ request bị từ chối do quota.
+- Checkout success rate.
+- Payment success rate.
+- Accurate order creation rate.
+- Workflow completion rate.
+- Rate of events processed within SLA.
+- Duplicate transaction count.
+- Rate of requests rejected due to quotas.
 
-Một function có thể có error rate thấp nhưng queue age tăng hoặc business workflow hoàn tất quá chậm.
+A function may have a low error rate while queue age climbs or business workflows finish too slowly.
 
-### 14.3. Phân tích tail latency
+### 14.3. Tail Latency Analysis
 
-Cold start thường ảnh hưởng tail latency nhiều hơn median. Đặt SLO phù hợp:
+Cold starts usually impact tail latency more than the median. Set appropriate SLOs:
 
 - Availability/success rate.
-- p95 hoặc p99 latency.
+- p95 or p99 latency.
 - Event processing age.
 - Business completion time.
 - Throttle rate.
 
-Canary gate cần so sánh candidate và stable trên cùng loại traffic. Nếu candidate có tỷ lệ cold start khác, phân tích riêng warm/cold latency khi telemetry cho phép.
+Canary gates should compare candidate and stable on the same traffic type. If the candidate has a different cold-start rate, analyze warm and cold latency separately when telemetry allows.
 
-### 14.4. Alert
+### 14.4. Alerts
 
-Alert nên phát hiện:
+Alerts should detect:
 
-- Throttle tăng đột ngột.
-- Concurrent executions gần quota.
-- Cold start p95/p99 tăng.
-- Initialization duration tăng theo version.
-- Timeout/error tăng.
-- Queue age/DLQ tăng.
-- Downstream connection gần giới hạn.
-- Provisioned capacity không đạt trạng thái ready.
-- Cost tăng bất thường theo invocation/duration.
+- Sudden spikes in throttles.
+- Concurrent executions approaching quota.
+- Rising p95/p99 cold starts.
+- Increasing initialization duration by version.
+- Rising timeouts/errors.
+- Growing queue age/DLQ.
+- Downstream connections nearing limits.
+- Provisioned capacity failing to reach ready state.
+- Abnormal cost spikes per invocation/duration.
 
-## 15. Cost model và trade-off
+## 15. Cost Models and Trade-Offs
 
-### 15.1. Chi phí invocation
+### 15.1. Invocation Costs
 
-Tùy provider, chi phí có thể phụ thuộc:
+Depending on the provider, costs can depend on:
 
-- Số request/invocation.
+- Request/invocation counts.
 - Duration.
 - Memory/CPU allocation.
-- Provisioned concurrency hoặc minimum instances.
+- Provisioned concurrency or minimum instances.
 - Network transfer.
-- Log/trace.
-- Queue/event service.
-- Storage và secret retrieval.
+- Logs/traces.
+- Queue/event services.
+- Storage and secret retrieval.
 
-Cold start kéo dài duration và có thể tăng chi phí, nhưng mức ảnh hưởng phụ thuộc cách provider tính thời gian billable. Cần kiểm tra billing semantics cụ thể.
+Cold starts lengthen duration and can increase costs, though the impact depends on how the provider calculates billable time. Verify specific billing semantics.
 
-### 15.2. Provisioned capacity
+### 15.2. Provisioned Capacity
 
-Provisioned capacity giảm cold start nhưng có thể tính phí ngay cả khi không có request. Cần cân bằng:
+Provisioned capacity reduces cold starts but can incur charges even with zero requests. Balance:
 
-- Latency SLO.
-- Traffic forecast.
-- Peak schedule.
+- Latency SLOs.
+- Traffic forecasts.
+- Peak schedules.
 - Capacity utilization.
 - Idle cost.
-- Scale-out beyond provisioned amount.
+- Scale-out beyond provisioned amounts.
 
-Có thể chỉ giữ provisioned capacity cho alias/route quan trọng hoặc giờ cao điểm, nếu provider và policy hỗ trợ.
+You may retain provisioned capacity only for critical aliases/routes or peak hours if provider and policy support it.
 
-### 15.3. Tối ưu concurrency không chỉ để giảm chi phí
+### 15.3. Optimizing Concurrency Is Not Just About Cost
 
-Giảm concurrency có thể bảo vệ database nhưng làm queue age và latency tăng. Tăng concurrency có thể giảm backlog nhưng làm database quá tải.
+Lowering concurrency can protect the database, yet increases queue age and latency. Raising concurrency can clear backlogs, yet overload the database.
 
-Mục tiêu là tìm điểm vận hành an toàn theo toàn chuỗi dependency, không tối ưu một metric riêng lẻ.
+The goal is finding a safe operating point across the entire dependency chain rather than optimizing a single metric in isolation.
 
-## 16. Ma trận chẩn đoán
+## 16. Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hành động điều tra |
+| Symptom | Possible Cause | Investigation Action |
 |---|---|---|
-| p99 cao nhưng p50 ổn | Cold start hoặc downstream tail latency | Tách init duration và handler trace |
-| Throttle tăng khi traffic burst | Concurrency quota hoặc scale rate | So quota, concurrent executions và burst |
-| Duration tăng, concurrency cũng tăng | Dependency chậm hoặc CPU thấp | Kiểm tra DB/API, memory allocation |
-| DB connection tăng đột biến | Scale-out tạo nhiều environment/pool | Giới hạn concurrency, pool và dùng proxy |
-| Queue age tăng liên tục | Arrival rate vượt processing rate | Tính throughput và consumer capacity |
-| Timeout nhưng nghiệp vụ vẫn ghi thành công | Client deadline trước function completion | Idempotency và reconciliation |
-| Candidate cold start nhiều hơn stable | Package/runtime/init/provisioned config khác | So sánh artifact và alias capacity |
-| Function lỗi khi tải cao | Memory/CPU, file descriptor hoặc downstream limit | Kiểm tra peak resource và quota |
-| Chi phí tăng sau release | Duration, retries, memory hoặc provisioned capacity | So cost per successful operation |
-| Warm-up ping không giảm p99 | Environment không được reuse hoặc scale-out | Dùng provisioned/minimum capacity nếu SLO yêu cầu |
+| High p99 with stable p50 | Cold starts or downstream tail latency | Separate init duration and handler traces |
+| Throttles spike during traffic bursts | Concurrency quota or scale rate | Compare quota, concurrent executions, and bursts |
+| Duration rises and concurrency also rises | Slow dependency or low CPU | Check DB/APIs and memory allocation |
+| DB connections spike suddenly | Scale-out creates many environments/pools | Cap concurrency, pool size, and use a proxy |
+| Queue age climbs continuously | Arrival rate exceeds processing rate | Calculate throughput and consumer capacity |
+| Timeouts occur yet business writes succeed | Client deadline shorter than function completion | Idempotency and reconciliation |
+| Candidate cold starts more than stable | Different package/runtime/init/provisioned config | Compare artifacts and alias capacity |
+| Function fails under high load | Memory/CPU, file descriptor, or downstream limits | Check peak resources and quotas |
+| Cost increases after release | Duration, retries, memory, or provisioned capacity | Compare cost per successful operation |
+| Warm-up pings fail to reduce p99 | Environments not reused or scale-out occurring | Use provisioned/minimum capacity if SLO requires it |
 
-## 17. Bài thực hành: cold start, concurrency và quota
+## 17. Hands-On Exercise: Cold Starts, Concurrency, and Quotas
 
-### Mục tiêu
+### Objective
 
-Triển khai một function xử lý orders event. Người học đo cold/warm invocation, ước lượng concurrency, mô phỏng throttling, bảo vệ database và thiết kế canary cho version mới.
+Deploy a function processing order events. Learners measure cold/warm invocations, estimate concurrency, simulate throttling, protect the database, and design a canary for a new version.
 
-### Chuẩn bị
+### Preparation
 
-- Function runtime hoặc serverless container thử nghiệm.
-- Một handler có endpoint/invocation tạo order test.
-- Stable version V1 và candidate V2.
-- Queue hoặc load generator.
-- Database thử nghiệm.
-- Dashboard metric theo version.
-- Công cụ kiểm tra quota/concurrency của provider.
-- Idempotency key và DLQ mẫu.
+- Test function runtime or serverless container.
+- A handler with an endpoint/invocation creating test orders.
+- Stable version V1 and candidate V2.
+- Queue or load generator.
+- Test database.
+- Version-segmented metrics dashboard.
+- Provider quota/concurrency inspection tool.
+- Sample idempotency key and DLQ.
 
-### Bước 1 — Đo cold start
+### Step 1 — Measure Cold Starts
 
 1. Deploy V1.
-2. Ghi package size, runtime và initialization work.
-3. Gửi invocation đầu sau khi môi trường không còn warm theo cách kiểm thử được provider hỗ trợ.
-4. Ghi initialization duration và handler duration.
-5. Gửi một loạt warm invocation.
-6. So sánh p50/p95/p99.
-7. Lặp lại đủ số lần và ghi rõ điều kiện môi trường.
+2. Record package size, runtime, and initialization work.
+3. Send an initial invocation after environments are no longer warm using a provider-supported testing method.
+4. Record initialization duration and handler duration.
+5. Send a batch of warm invocations.
+6. Compare p50/p95/p99.
+7. Repeat enough times and document environmental conditions.
 
-Không giả định chỉ chờ một khoảng thời gian cố định sẽ buộc provider thu hồi environment. Dùng phương pháp kiểm thử hoặc telemetry được nền tảng hỗ trợ.
+Do not assume merely waiting a fixed interval forces the provider to reclaim an environment. Use platform-supported test methods or telemetry.
 
-### Bước 2 — Ước lượng concurrency
+### Step 2 — Estimate Concurrency
 
-1. Tạo traffic ổn định ở một request rate đã biết.
-2. Đo average handler duration.
-3. Tính concurrency sơ bộ bằng arrival rate nhân duration.
-4. Tăng traffic để tạo peak/burst.
-5. So sánh concurrency đo được với ước lượng.
-6. Ghi throttles, latency và error.
+1. Generate steady traffic at a known request rate.
+2. Measure average handler duration.
+3. Calculate preliminary concurrency by multiplying arrival rate by duration.
+4. Increase traffic to create peaks/bursts.
+5. Compare measured concurrency against estimates.
+6. Record throttles, latency, and errors.
 
-### Bước 3 — Mô phỏng downstream chậm
+### Step 3 — Simulate Slow Downstream
 
-1. Làm database/API test chậm hơn.
-2. Quan sát duration và concurrency tăng.
-3. Đặt concurrency cap an toàn.
-4. Theo dõi queue age và throttle.
-5. Thêm connection pooling/proxy hoặc giảm pool size.
-6. Xác nhận database không vượt connection budget.
+1. Slow down the test database/API.
+2. Observe rising duration and concurrency.
+3. Set a safe concurrency cap.
+4. Monitor queue age and throttles.
+5. Add connection pooling/proxy or reduce pool size.
+6. Verify the database stays within its connection budget.
 
-### Bước 4 — Mô phỏng quota và retry
+### Step 4 — Simulate Quotas and Retries
 
-1. Đặt concurrency thấp trong môi trường lab.
-2. Gửi burst request.
-3. Quan sát request bị throttle hoặc queue backlog.
-4. Bật retry theo policy có backoff.
-5. Kiểm tra duplicate event.
-6. Dùng idempotency key để ngăn side effect lặp.
-7. Đẩy poison message vào DLQ và thực hành replay sau khi sửa.
+1. Set a low concurrency limit in the lab environment.
+2. Send a burst of requests.
+3. Observe throttled requests or queue backlogs.
+4. Enable retries with backoff policy.
+5. Check for duplicate events.
+6. Use idempotency keys to prevent repeated side effects.
+7. Send poison messages to the DLQ and practice replaying after fixing.
 
-### Bước 5 — Canary version mới
+### Step 5 — Canary the New Version
 
 1. Publish V2.
-2. Xác nhận alias/version và provisioned capacity nếu có.
-3. Chuyển một phần traffic sang V2.
-4. Theo dõi cold start, duration, concurrency, throttle và business metric.
-5. Đợi đủ sample.
-6. Promote nếu gate đạt.
-7. Đưa weight về V1 nếu hard threshold fail.
-8. Kiểm tra schema/event/session compatibility trước rollback.
+2. Confirm alias/version and provisioned capacity if applicable.
+3. Shift a portion of traffic to V2.
+4. Monitor cold starts, duration, concurrency, throttles, and business metrics.
+5. Wait for sufficient samples.
+6. Promote if gates pass.
+7. Return weight to V1 if hard thresholds fail.
+8. Verify schema/event/session compatibility before rollback.
 
-### Bảng ghi kết quả
+### Results Log
 
-| Kịch bản | Request rate | Duration | Concurrency ước lượng | Concurrency đo được | Throttle | p95/p99 |
+| Scenario | Request Rate | Duration | Estimated Concurrency | Measured Concurrency | Throttles | p95/p99 |
 |---|---:|---:|---:|---:|---:|---|
 | Cold start |  |  |  |  |  |  |
 | Warm steady |  |  |  |  |  |  |
@@ -1054,64 +1054,63 @@ Không giả định chỉ chờ một khoảng thời gian cố định sẽ bu
 | Downstream slow |  |  |  |  |  |  |
 | Candidate V2 |  |  |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao cold start vẫn xảy ra sau khi function đã chạy lâu?
-- Những phần nào của initialization làm tăng cold start?
-- Vì sao duration tăng làm concurrency tăng dù request rate không đổi?
-- Reserved concurrency khác provisioned concurrency ở đâu?
-- Nếu provisioned capacity nhỏ hơn peak concurrency, phần request còn lại có thể gặp gì?
-- Vì sao tăng concurrency có thể làm database chậm hơn?
-- Khi nào nên đưa tác vụ sang queue?
-- Retry cần idempotency như thế nào?
-- Timeout của gateway và function cần phối hợp ra sao?
-- Vì sao alias rollback không hoàn tác database migration?
-- Quota nào cần kiểm tra trước một campaign có burst traffic?
-- Làm thế nào phân biệt cold start với downstream latency?
+- Why do cold starts still occur after a function has been running for a long time?
+- Which parts of initialization increase cold starts?
+- Why does rising duration increase concurrency even when request rate is constant?
+- How does reserved concurrency differ from provisioned concurrency?
+- If provisioned capacity is smaller than peak concurrency, what happens to the remaining requests?
+- Why can raising concurrency make the database slower?
+- When should tasks be moved to a queue?
+- How do retries require idempotency?
+- How should gateway and function timeouts be coordinated?
+- Why does rolling back an alias not undo database migrations?
+- Which quotas must be checked before a campaign with burst traffic?
+- How do you distinguish cold starts from downstream latency?
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Đo được cold và warm invocation với nhiều lần lặp.
-- Phân biệt initialization và handler duration.
-- Tính concurrency từ request rate và duration.
-- Giải thích reserved và provisioned concurrency.
-- Xác định được execution limits và account quotas.
-- Mô phỏng throttling và queue backlog.
-- Có backpressure, retry, DLQ và idempotency.
-- Kiểm soát được database connection khi scale-out.
-- Canary có guardrail cold start, duration, throttle và business outcome.
-- Có rollback/forward-fix plan cho version mới.
+- Measured cold and warm invocations across multiple iterations.
+- Separated initialization and handler duration.
+- Calculated concurrency from request rate and duration.
+- Explained reserved vs. provisioned concurrency.
+- Identified execution limits and account quotas.
+- Simulated throttling and queue backlogs.
+- Implemented backpressure, retries, DLQ, and idempotency.
+- Controlled database connections during scale-out.
+- Built a Canary with cold start, duration, throttle, and business outcome guardrails.
+- Prepared a rollback/forward-fix plan for the new version.
 
-## 18. Checklist trước khi phát hành Serverless
+## 18. Pre-Release Checklist for Serverless
 
-- [ ] Đã đo cold start và warm duration theo runtime/version.
-- [ ] Đã đo p95/p99 thay vì chỉ average.
-- [ ] Package/image size nằm trong quota và có xu hướng được theo dõi.
-- [ ] Initialization không chạy migration hoặc side effect dùng chung.
-- [ ] Secret retrieval và connection initialization có timeout/cache policy.
-- [ ] Đã xác định traffic peak, burst và concurrency dự kiến.
-- [ ] Đã kiểm tra account/region concurrency quota.
-- [ ] Reserved concurrency hoặc max instances bảo vệ downstream.
-- [ ] Provisioned capacity được cấp đúng version/alias nếu cần.
-- [ ] Đã tính connection pool nhân theo số execution environment.
-- [ ] Có queue/backpressure cho workload bất đồng bộ.
-- [ ] Retry có backoff, jitter, maximum attempts và DLQ.
-- [ ] Handler idempotent hoặc có deduplication.
-- [ ] Function timeout phù hợp deadline end-to-end.
-- [ ] Memory/CPU đủ cho workload và được benchmark.
-- [ ] Ephemeral storage không chứa dữ liệu cần tồn tại lâu.
-- [ ] Request/response/event payload nằm trong limit.
-- [ ] Network, subnet IP, bandwidth và downstream quotas đủ.
-- [ ] Có dashboard cold start, duration, concurrency, throttle và queue age.
-- [ ] Canary so sánh metric theo version và đủ sample.
-- [ ] Rollback alias/route và data compatibility đã được kiểm tra.
-- [ ] Chi phí provisioned capacity, retry và log đã được ước lượng.
+- [ ] Cold starts and warm durations measured per runtime/version.
+- [ ] Measured p95/p99 instead of averages alone.
+- [ ] Package/image size is within quotas and tracked over time.
+- [ ] Initialization runs no migrations or shared side effects.
+- [ ] Secret retrieval and connection initialization have timeout/cache policies.
+- [ ] Traffic peaks, bursts, and expected concurrency identified.
+- [ ] Account/region concurrency quotas checked.
+- [ ] Reserved concurrency or max instances protect downstream services.
+- [ ] Provisioned capacity attached to the right version/alias if needed.
+- [ ] Connection pools multiplied by execution environment counts calculated.
+- [ ] Queues/backpressure in place for asynchronous workloads.
+- [ ] Retries have backoff, jitter, max attempts, and a DLQ.
+- [ ] Handlers are idempotent or have deduplication.
+- [ ] Function timeout fits end-to-end deadlines.
+- [ ] Memory/CPU are sufficient for the workload and benchmarked.
+- [ ] Ephemeral storage holds no data requiring long-term persistence.
+- [ ] Request/response/event payloads are within limits.
+- [ ] Network, subnet IPs, bandwidth, and downstream quotas are sufficient.
+- [ ] Dashboards track cold starts, duration, concurrency, throttles, and queue age.
+- [ ] Canary compares metrics per version with sufficient samples.
+- [ ] Alias/route rollback and data compatibility verified.
+- [ ] Costs for provisioned capacity, retries, and logs estimated.
 
-## 19. Tự đánh giá
+## 19. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích cold start đến từ đâu, tính concurrency dự kiến, nhận diện quota có thể bị chạm và đưa ra phương án bảo vệ dependency. Người học cần chứng minh bằng metric và lab rằng một thay đổi runtime/package có thể ảnh hưởng initialization, tail latency, concurrency, throttling và cost.
+Learners complete this lesson when they can explain where cold starts come from, calculate expected concurrency, identify quotas that might be hit, and design mechanisms to protect dependencies. Learners should demonstrate with metrics and lab work how a runtime/package change affects initialization, tail latency, concurrency, throttling, and cost.
 
-**Sai lầm cần tránh:** coi environment warm sẽ luôn được giữ; gọi ping định kỳ là bảo đảm không cold start; tăng concurrency mà không kiểm tra database; dùng reserved concurrency như provisioned warm capacity; retry vô hạn; lưu state quan trọng trong memory hoặc ephemeral disk; và kết luận release ổn chỉ vì invocation không trả lỗi.
+**Mistakes to avoid:** assuming warm environments will always be retained; treating periodic pings as a zero-cold-start guarantee; raising concurrency without checking databases; using reserved concurrency as provisioned warm capacity; retrying infinitely; storing critical state in memory or ephemeral disk; and concluding a release is healthy merely because invocations return no errors.
 
-Kết quả cuối cùng là một Serverless service có cold start được đo và kiểm soát, concurrency được giới hạn theo khả năng của dependency, execution limits được kiểm tra trước release và progressive deployment có gate dựa trên latency, throttling cùng kết quả nghiệp vụ. Các con số quota cụ thể phải được xác minh trên provider, region và account thực tế trước khi triển khai.
-
+The end result is a serverless service with measured and controlled cold starts, concurrency capped to match dependency capacity, execution limits verified pre-release, and progressive deployment gated on latency, throttling, and business outcomes. Specific quota figures must be verified on the actual provider, region, and account before deployment.

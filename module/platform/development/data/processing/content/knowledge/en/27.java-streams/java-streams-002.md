@@ -1,20 +1,20 @@
-# Thực thi lười và quy tắc sử dụng Stream một lần
+# Lazy Execution and Single-Use Stream Rules
 
-Trong **DATA_PROCESSING**, một pipeline xử lý dữ liệu thường cần chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Java Stream API cho phép mô tả một chuỗi thao tác như `filter`, `map` và `collect` ngắn gọn, nhưng kết quả thực thi phụ thuộc vào **hai quy tắc nền tảng**: phần lớn thao tác trung gian được **thực thi lười** (*lazy evaluation*), và **mỗi đối tượng `Stream` là một luồng xử lý một lần** (*one-shot / single-use*). Người mới học dễ nhầm việc khai báo pipeline với việc đã xử lý dữ liệu, hoặc giữ một biến Stream rồi dùng để tạo hai báo cáo khác nhau.
+In **DATA_PROCESSING**, a data processing pipeline often needs to normalize, filter, transform, group, join, and aggregate. The Java Stream API allows expressing a chain of operations such as `filter`, `map`, and `collect` concisely, but execution outcomes depend on **two foundational rules**: most intermediate operations are **lazily evaluated**, and **each `Stream` object is a single-use (*one-shot*) processing flow**. Beginners often confuse declaring a pipeline with having already processed data, or store a Stream variable and try to reuse it to produce two different reports.
 
-Bài thuộc chương **Java Stream** giải thích chính xác khi nào dữ liệu được duyệt, vì sao nhiều thao tác không chạy ngay, quy tắc kích hoạt bằng thao tác kết thúc (*terminal operation*), ngoại lệ khi stream đã tiêu thụ hoặc đóng, cách tạo lại stream an toàn và mối liên hệ với Collections, file I/O, kiểm thử, batch, streaming phân tán. Ví dụ sử dụng **Java 17**, phân biệt rõ Stream API trong một JVM với hệ thống luồng sự kiện vận hành lâu dài.
+This lesson in the **Java Stream** chapter explains precisely when data is traversed, why many operations do not run immediately, the rules for triggering execution via a *terminal operation*, exceptions when a stream has already been consumed or closed, how to recreate streams safely, and how this relates to Collections, file I/O, testing, batch, and distributed streaming. Examples use **Java 17**, clearly distinguishing the Stream API inside a single JVM from long-running event streaming systems.
 
-**Ghi nhớ trước:** *Stream là mô tả một quá trình duyệt/tính toán chứ không phải một collection chứa sẵn kết quả*. Khai báo pipeline không đồng nghĩa chạy nó; sau khi chạy một terminal operation, **không dùng lại cùng đối tượng Stream**. Muốn tính kết quả khác, tạo **Stream mới** từ nguồn còn hợp lệ hoặc lưu **kết quả đã vật chất hóa**.
+**Keep in mind first:** *A Stream is a description of a traversal/computation process rather than a collection holding precomputed results.* Declaring a pipeline is not the same as running it; after running a terminal operation, **never reuse the same Stream object**. To compute another result, create a **new Stream** from a still-valid source or store **materialized results**.
 
-## 1. Phân biệt collection, nguồn dữ liệu và Stream pipeline
+## 1. Distinguishing collections, data sources, and Stream pipelines
 
-Xét danh sách bản ghi:
+Consider a list of records:
 
 ~~~java
 List<Integer> amounts = List.of(50, 120, 200, 80);
 ~~~
 
-Một collection như `List` lưu các phần tử và thường có thể được duyệt nhiều lần:
+A collection like `List` stores elements and can usually be traversed multiple times:
 
 ~~~java
 for (int value : amounts) {
@@ -25,25 +25,25 @@ for (int value : amounts) {
 }
 ~~~
 
-Tạo Stream từ collection:
+Creating a Stream from a collection:
 
 ~~~java
 Stream<Integer> source = amounts.stream();
 ~~~
 
-Điều này **không** sao chép toàn bộ collection thành một kết quả mới và không mặc định khởi chạy mọi phép biến đổi. `source` là một **đối tượng luồng** mô tả nguồn và khả năng tạo pipeline duyệt một lần.
+This **does not** copy the entire collection into a new result and does not by default execute all transformations. `source` is a **stream object** describing the source and the capability to build a single-pass traversal pipeline.
 
-| Đối tượng | Chứa gì về mặt khái niệm? | Có thể dùng lại trực tiếp? | Khi nào tính toán? |
+| Object | What does it conceptually hold? | Can it be reused directly? | When does computation happen? |
 |---|---|---|---|
-| `List<T>` | Phần tử trong bộ sưu tập | Thường có, tùy trạng thái/mutability | Khi thao tác collection hoặc được duyệt |
-| `Stream<T>` | Nguồn + chuỗi stage xử lý | **Không**, mỗi stream một lần | Khi terminal operation kích hoạt duyệt |
-| `Supplier<Stream<T>>` | Hàm **tạo Stream mới** | Có thể gọi nhiều lần nếu nguồn còn dùng được | Mỗi lần lấy stream rồi chạy terminal |
-| `List<T>` từ `toList()` | Kết quả đã được vật chất hóa | Có thể đọc/duyệt nhiều lần | Sau khi terminal `toList` hoàn tất |
-| `Stream<String>` từ `Files.lines` | Dòng văn bản + tài nguyên file cần đóng | **Không** | Đọc dữ liệu lúc terminal; đóng tài nguyên khi xong |
+| `List<T>` | Elements in the collection | Usually yes, depending on state/mutability | When collection operations run or it is iterated |
+| `Stream<T>` | Source + chain of processing stages | **No**, each stream is single-use | When a terminal operation triggers traversal |
+| `Supplier<Stream<T>>` | Function that **creates a new Stream** | Can be called multiple times if source remains valid | Each time a stream is obtained and a terminal runs |
+| `List<T>` from `toList()` | Materialized results | Can be read/traversed multiple times | After the terminal `toList` completes |
+| `Stream<String>` from `Files.lines` | Text lines + file resource needing closing | **No** | Reads data at terminal; closes resource when done |
 
-**Lưu ý về từ “lười”:** nguồn có thể làm công việc ngay trong lúc **tạo** stream (ví dụ mở file, khởi tạo spliterator, kiểm tra tham số). Không được suy “không có bất kỳ I/O hay lỗi nào trước terminal”. Quy tắc đúng là **phần lớn thao tác trung gian không duyệt, biến đổi hoặc tiêu thụ các phần tử cho đến khi terminal bắt đầu**.
+**Note on the word "lazy":** a source may do work immediately while **creating** the stream (for example opening a file, initializing a spliterator, validating arguments). Never infer "no I/O or errors happen before terminal." The accurate rule is that **most intermediate operations do not traverse, transform, or consume elements until the terminal operation begins**.
 
-## 2. Pipeline gồm source, intermediate operations và terminal operation
+## 2. A pipeline consists of source, intermediate operations, and terminal operation
 
 ~~~text
 Source                     Intermediate stages                 Terminal
@@ -51,13 +51,13 @@ List.of(50,120,200,80) -> filter(x>=100) -> map(x*2) -> sorted() -> toList()
                             lazy             lazy       lazy      executes
 ~~~
 
-Ba nhóm:
+Three groups:
 
-1. **Source:** collection, array, `Stream.of`, `IntStream.range`, `Files.lines`, `Stream.iterate`, `Stream.generate`, nguồn custom `Spliterator`.
-2. **Intermediate operations:** `filter`, `map`, `flatMap`, `distinct`, `sorted`, `peek`, `limit`, `skip`, `takeWhile`, `dropWhile`, `mapToInt` … tạo ra **Stream mới** mô tả stage tiếp theo.
-3. **Terminal operations:** `toList`, `collect`, `count`, `reduce`, `forEach`, `findFirst`, `anyMatch`, `allMatch`, `noneMatch`, `min`, `max`, `sum` trên primitive stream, và một số toán tử khác. Terminal **khởi động thực thi pipeline nếu cần** và khiến stream không còn dùng lại được.
+1. **Source:** collection, array, `Stream.of`, `IntStream.range`, `Files.lines`, `Stream.iterate`, `Stream.generate`, custom `Spliterator` source.
+2. **Intermediate operations:** `filter`, `map`, `flatMap`, `distinct`, `sorted`, `peek`, `limit`, `skip`, `takeWhile`, `dropWhile`, `mapToInt`, etc. produce a **new Stream** describing the next stage.
+3. **Terminal operations:** `toList`, `collect`, `count`, `reduce`, `forEach`, `findFirst`, `anyMatch`, `allMatch`, `noneMatch`, `min`, `max`, `sum` on primitive streams, and several other operators. A terminal operation **initiates pipeline execution when needed** and makes the stream no longer reusable.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Integer> amounts = List.of(50, 120, 200, 80);
@@ -66,25 +66,25 @@ Stream<Integer> selected = amounts.stream()
         .filter(n -> n >= 100)
         .map(n -> n * 2);
 
-// Tới đây chưa tạo List kết quả và filter/map
-// thường chưa được gọi cho từng n.
+// Up to here, no result List is created and filter/map
+// have typically not been called for each n.
 
 List<Integer> result = selected.toList();
 // result = [240, 400]
 ~~~
 
-`selected` không phải một list lười đang giữ `[240,400]`; nó là stream chưa tiêu thụ. Sau `selected.toList()`, **`selected` đã được sử dụng**.
+`selected` is not a lazy list holding `[240,400]`; it is an unconsumed stream. After `selected.toList()`, **`selected` has been used**.
 
-### Source có thể là một pipeline từ nguồn khác
+### A source can be a pipeline from another source
 
 ~~~java
 Stream<Integer> s1 = amounts.stream();
 Stream<Integer> s2 = s1.filter(x -> x >= 100);
 ~~~
 
-`s2` là một stream khác mô tả stage kế tiếp, nhưng **`s1` đã được liên kết để tạo pipeline**, và không được coi `s1` như một nhánh có thể tiếp tục dùng độc lập. Đừng tạo hai nhánh bằng cách gọi `s1.filter(...)` và `s1.map(...)`; việc dùng lại stream upstream có thể ném `IllegalStateException`.
+`s2` is another stream describing the next stage, but **`s1` has already been linked to build a pipeline**, and `s1` must not be treated as a branch that can continue to be used independently. Do not create two branches by calling `s1.filter(...)` and `s1.map(...)`; reusing an upstream stream can throw `IllegalStateException`.
 
-## 3. Thực thi lười: lambda chưa chạy ở thời điểm khai báo
+## 3. Lazy execution: lambdas do not run at declaration time
 
 ~~~java
 List<Integer> nums = List.of(1, 2, 3);
@@ -100,13 +100,13 @@ Stream<Integer> pipeline = nums.stream()
         });
 
 System.out.println("PIPELINE_READY");
-// Chưa in "filter" hoặc "map" trong ví dụ này.
+// Neither "filter" nor "map" is printed yet in this example.
 
 List<Integer> result = pipeline.toList();
 System.out.println(result);
 ~~~
 
-Theo cách đánh giá pipeline tuần tự thông thường, quan sát:
+Under typical sequential pipeline evaluation, observe:
 
 ~~~text
 PIPELINE_READY
@@ -118,19 +118,19 @@ map 3
 [10, 30]
 ~~~
 
-Từ đây rút ra:
+From this we conclude:
 
-- Việc gọi `filter(...)` và `map(...)` **chưa** duyệt mọi phần tử.
-- Các lambda chỉ được gọi khi terminal `toList()` yêu cầu duyệt nguồn.
-- Khi thực thi, các stage thường được **fuse** theo từng phần tử: lọc 1 rồi biến đổi 1, sau đó mới đến 2; **không phải** luôn xử lý hết filter rồi mới làm map.
-- Một phần tử bị filter loại (2) **không chạy map**.
-- Nếu không có terminal operation, kết quả thường **không được tính**.
+- Calling `filter(...)` and `map(...)` **has not yet** traversed every element.
+- Lambdas are only invoked when the terminal `toList()` requests traversal of the source.
+- During execution, stages are typically **fused** per element: filter 1 then transform 1, then move to 2; it does **not** always finish all filtering before doing any mapping.
+- An element dropped by filter (2) **does not run map**.
+- Without a terminal operation, the result is normally **not computed**.
 
-**Giới hạn của ví dụ:** `System.out.println` trong lambda là side effect để quan sát. Trong production không nên dựa vào **số lần gọi, thứ tự gọi, hoặc việc luôn gọi mọi lambda** để tạo tác dụng nghiệp vụ; Stream implementation có thể tối ưu và bỏ stage không cần thiết cho một số terminal operation.
+**Limitation of the example:** `System.out.println` inside a lambda is a side effect for observation. In production, do not rely on **invocation count, invocation order, or every lambda always running** to produce business effects; Stream implementations may optimize and skip unnecessary stages for certain terminal operations.
 
-## 4. Intermediate operations không tự materialize dữ liệu
+## 4. Intermediate operations do not materialize data by themselves
 
-Hai câu lệnh trông gần giống nhau nhưng ý nghĩa khác:
+Two statements look very similar but have different meanings:
 
 ~~~java
 Stream<String> normalizedStream = records.stream()
@@ -143,31 +143,31 @@ List<String> normalizedList = records.stream()
         .toList();
 ~~~
 
-**`normalizedStream`:** có một pipeline chưa materialize; cần terminal để lấy kết quả, chỉ tiêu thụ một lần.
+**`normalizedStream`:** holds an unmaterialized pipeline; requires a terminal operation to obtain results and can only be consumed once.
 
-**`normalizedList`:** đã duyệt và tạo ra List kết quả; có thể duyệt lại nhiều lần, truyền sang những bước cần dùng chung. `Stream.toList()` trả về **List không cho sửa** (không nên giả định concrete implementation của List).
+**`normalizedList`:** has traversed and produced a result List; can be traversed multiple times and passed to shared downstream steps. `Stream.toList()` returns an **unmodifiable List** (do not assume a specific concrete List implementation).
 
-### “Intermediate trả về Stream” không có nghĩa nó rẻ
+### "Intermediate returns a Stream" does not mean it is cheap
 
-Một số thao tác trung gian **stateful** cần giữ dữ liệu:
+Some **stateful** intermediate operations must retain data:
 
-| Intermediate | Đặc điểm khi thực thi | Hệ quả |
+| Intermediate | Execution characteristics | Consequence |
 |---|---|---|
-| `map` | Biến đổi phần tử, thường stateless | Có thể xử lý từng phần tử |
-| `filter` | Chọn phần tử, thường stateless | Có thể bỏ sớm những phần tử không hợp lệ |
-| `flatMap` | Mỗi phần tử sinh một stream con | Cần quản lý fanout, tài nguyên và thứ tự |
-| `distinct` | Cần theo dõi các phần tử đã gặp | Có thể dùng nhiều bộ nhớ |
-| `sorted` | Cần biết toàn bộ hoặc đủ tập để sắp xếp | Có thể buffer lớn trước khi phát phần tử đã sort |
-| `limit` | Short-circuit nếu đủ phần tử theo encounter order/semantics | Có thể ngừng duyệt sớm |
-| `skip` | Bỏ một số phần tử đầu theo semantics | Có thể phải duyệt qua các phần tử bị skip |
-| `takeWhile` | Dừng theo điều kiện trong stream có thứ tự | Thích hợp dữ liệu đã sắp theo mốc |
-| `dropWhile` | Bỏ tiền tố theo điều kiện trong stream có thứ tự | Không phải filter toàn bộ dữ liệu |
+| `map` | Transforms elements, usually stateless | Can process element by element |
+| `filter` | Selects elements, usually stateless | Can drop invalid elements early |
+| `flatMap` | Each element produces a substream | Must manage fanout, resources, and order |
+| `distinct` | Needs to track seen elements | Can consume substantial memory |
+| `sorted` | Needs the full or sufficient set to sort | Can buffer heavily before emitting sorted elements |
+| `limit` | Short-circuits once enough elements per encounter order/semantics | Can stop traversal early |
+| `skip` | Drops a leading number of elements per semantics | May still have to traverse skipped elements |
+| `takeWhile` | Stops on condition in an ordered stream | Suitable for data sorted by threshold |
+| `dropWhile` | Drops prefix by condition in an ordered stream | Not a full-dataset filter |
 
-**Lười không đồng nghĩa dùng O(1) bộ nhớ.** Một `sorted` trên hàng triệu records có thể cần lưu rất nhiều phần tử khi terminal kích hoạt, dù `sorted()` tự nó trả lại ngay một Stream object.
+**Lazy does not mean O(1) memory.** A `sorted` over millions of records may need to hold a very large number of elements once the terminal triggers, even though `sorted()` itself immediately returns a Stream object.
 
-## 5. Terminal operation kích hoạt pipeline nhưng có thể dừng sớm
+## 5. Terminal operations trigger the pipeline but may stop early
 
-Ví dụ cần tìm xem **có đơn hàng không hợp lệ hay không**, không cần tính cả tập:
+For example, suppose you need to check whether **any invalid order exists**, without computing over the whole set:
 
 ~~~java
 boolean anyInvalid = amounts.stream()
@@ -175,26 +175,26 @@ boolean anyInvalid = amounts.stream()
         .anyMatch(x -> x < 0);
 ~~~
 
-`anyMatch` là **short-circuiting terminal**: nếu tìm thấy một phần tử âm, không cần duyệt mọi phần tử tiếp theo. Ngược lại, nếu không có phần tử âm, một stream hữu hạn thường phải xét đủ để trả `false`.
+`anyMatch` is a **short-circuiting terminal**: if it finds a negative element, it does not need to traverse all remaining elements. Conversely, if there is no negative element, a finite stream typically must examine all elements to return `false`.
 
-Các terminal operation đáng chú ý:
+Notable terminal operations:
 
-| Terminal | Có thể short-circuit? | Kết quả |
+| Terminal | Can short-circuit? | Result |
 |---|---|---|
-| `anyMatch(predicate)` | Có, khi có phần tử khớp | `boolean` |
-| `allMatch(predicate)` | Có, khi có phần tử không khớp | `boolean` |
-| `noneMatch(predicate)` | Có, khi có phần tử khớp | `boolean` |
-| `findFirst()` | Có, cần phần tử đầu theo encounter order | `Optional<T>` |
-| `findAny()` | Có, có thể lấy bất kỳ phần tử hợp lệ | `Optional<T>` |
-| `limit(n).toList()` | Có thể ngừng sau n phần tử cần thiết | `List<T>` |
-| `toList()` | Thường cần toàn bộ dữ liệu sẽ xuất | `List<T>` |
-| `collect(...)` | Thường duyệt toàn bộ phần tử cần collect | Kết quả collector |
-| `reduce(...)` | Thường duyệt đủ để tổng hợp | Giá trị/Optional |
-| `count()` | Có thể tối ưu mà không gọi mọi stage | `long` |
+| `anyMatch(predicate)` | Yes, when a matching element is found | `boolean` |
+| `allMatch(predicate)` | Yes, when a non-matching element is found | `boolean` |
+| `noneMatch(predicate)` | Yes, when a matching element is found | `boolean` |
+| `findFirst()` | Yes, needs first element per encounter order | `Optional<T>` |
+| `findAny()` | Yes, may pick any valid element | `Optional<T>` |
+| `limit(n).toList()` | Can stop after n needed elements | `List<T>` |
+| `toList()` | Usually needs all elements to be emitted | `List<T>` |
+| `collect(...)` | Usually traverses all elements to collect | Collector result |
+| `reduce(...)` | Usually traverses enough to aggregate | Value/Optional |
+| `count()` | Can optimize without calling every stage | `long` |
 
-**Đặc biệt với `count()`:** nếu nguồn là collection có kích thước đã biết, và một số intermediate operations được xác định không làm thay đổi số lượng phần tử, implementation có thể biết count **mà không cần duyệt từng phần tử**. Vì vậy `peek` hoặc `map` chỉ để ghi log không phải cơ chế bảo đảm “mỗi record phải được kiểm toán”.
+**Especially with `count()`:** if the source is a collection with a known size, and intermediate operations are determined not to change the element count, the implementation can know the count **without traversing each element**. Thus `peek` or `map` used solely for logging is not a guarantee that "every record was audited."
 
-### Ví dụ quan trọng về tối ưu
+### Important example of optimization
 
 ~~~java
 long count = List.of("A", "B", "C").stream()
@@ -204,51 +204,51 @@ long count = List.of("A", "B", "C").stream()
 System.out.println(count);
 ~~~
 
-Theo đặc tả Java Stream API, việc xác định kích thước có thể cho phép `count()` trả về `3` **mà không thực thi `peek`**. Không dựa vào câu lệnh `println` trong `peek` để ghi log audit hay gửi side effect.
+Per the Java Stream API specification, size determination can allow `count()` to return `3` **without executing `peek`**. Do not rely on `println` inside `peek` for audit logging or emitting side effects.
 
-## 6. Quy tắc chỉ sử dụng một lần: stream đã tiêu thụ
+## 6. Single-use rule: consumed stream
 
 ~~~java
 List<Integer> nums = List.of(10, 20, 30);
 Stream<Integer> stream = nums.stream();
 
-long count = stream.count();  // terminal lần đầu: 3
+long count = stream.count();  // first terminal: 3
 
 long sum = stream.mapToInt(Integer::intValue).sum();
-// KHÔNG hợp lệ: stream đã được tiêu thụ.
+// INVALID: the stream has already been consumed.
 ~~~
 
-Với các implementation thông thường, lần dùng lại sẽ ném:
+With standard implementations, reusing it will throw:
 
 ~~~text
 java.lang.IllegalStateException:
 stream has already been operated upon or closed
 ~~~
 
-**Đừng phụ thuộc chính xác vào thông báo lỗi hoặc việc mọi implementation đều phát hiện được mọi lần dùng sai.** Hợp đồng của Stream là **không tái sử dụng**; ngoại lệ có thể được phát hiện theo implementation và thời điểm, nhưng ứng dụng phải tránh việc reuse ngay từ thiết kế.
+**Do not depend on the exact error message or assume every implementation detects every misuse.** The Stream contract is **non-reusable**; exceptions may be detected depending on implementation and timing, so applications must avoid reuse by design.
 
-### “Tiêu thụ” không cần duyệt tới cuối
+### "Consumed" does not require traversing to the end
 
 ~~~java
 Stream<Integer> s = Stream.of(1, 2, 3);
 boolean found = s.anyMatch(x -> x == 1);
 ~~~
 
-Dù terminal dừng ngay sau phần tử đầu trong một pipeline tuần tự, `s` **vẫn đã bị tiêu thụ**. Hai phần tử còn lại không có nghĩa phần còn lại có thể được lấy qua `s` như một cursor.
+Even if the terminal stops immediately after the first element in a sequential pipeline, `s` **has still been consumed**. Having two remaining elements does not mean the rest can be pulled via `s` like a cursor.
 
-### Terminal trả `Optional` cũng tiêu thụ stream
+### A terminal returning `Optional` also consumes the stream
 
 ~~~java
 Stream<String> s = Stream.of("A", "B");
 Optional<String> first = s.findFirst();
-// Không được dùng s.findAny() nữa.
+// Cannot use s.findAny() anymore.
 ~~~
 
-**Quy tắc áp dụng theo đối tượng `Stream`**, không theo số phần tử đã đọc, giá trị trả về hay việc đầu ra là `Optional.empty()`.
+**The rule applies per `Stream` object**, regardless of how many elements were read, the return value, or whether the output is `Optional.empty()`.
 
-## 7. Sử dụng một terminal cho nhiều aggregate khi có thể
+## 7. Use one terminal for multiple aggregates when possible
 
-Một sai lầm quen thuộc:
+A familiar mistake:
 
 ~~~java
 Stream<Order> s = orders.stream();
@@ -256,10 +256,10 @@ long count = s.filter(Order::isValid).count();
 BigDecimal total = s.filter(Order::isValid)
         .map(Order::amount)
         .reduce(BigDecimal.ZERO, BigDecimal::add);
-// Lần thứ hai sử dụng cùng s là sai.
+// Second use of the same s is wrong.
 ~~~
 
-Nếu dữ liệu đủ nhỏ và cần nhiều lần duyệt, có thể materialize một danh sách đã lọc:
+If the data is small enough and multiple passes are needed, you can materialize a filtered list:
 
 ~~~java
 List<Order> valid = orders.stream()
@@ -272,9 +272,9 @@ BigDecimal total = valid.stream()
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ~~~
 
-Ở đây hai lần gọi `valid.stream()` tạo ra **hai stream khác nhau** từ List, không phải dùng lại một stream. Đánh đổi: materialize giữ dữ liệu trong bộ nhớ và có thể tốn chi phí; cần cân nhắc với tập lớn.
+Here the two calls to `valid.stream()` create **two distinct streams** from the List, rather than reusing one stream. Trade-off: materializing keeps data in memory and can be costly; weigh this carefully for large datasets.
 
-Có thể dùng **một terminal collector** cho nhiều thống kê nếu kiểu dữ liệu và phép gộp cho phép (minh họa trong thân một phương thức, với các kiểu `Order` và `Summary` cục bộ):
+You can use **one terminal collector** for multiple statistics if types and combining logic allow (illustrated inside a method body, with local `Order` and `Summary` types):
 
 ~~~java
 record Order(BigDecimal amount, boolean valid) {}
@@ -309,11 +309,11 @@ Summary summary = orders.stream()
         );
 ~~~
 
-Trong đoạn minh họa này, mỗi lần `Collector` cần accumulator, supplier tạo một `SummaryBox` mới; count và total được kết hợp tại combiner. Để có một chương trình Java 17 chạy độc lập với `main`, xem mục 9. **Không được chia sẻ một accumulator mutable bên ngoài collector** giữa nhiều stream/thread.
+In this illustration, whenever `Collector` needs an accumulator, the supplier creates a new `SummaryBox`; count and total are merged in the combiner. For a standalone Java 17 program with `main`, see Section 9. **Never share a mutable accumulator outside the collector** across multiple streams/threads.
 
-## 8. Tạo Stream mới đúng cách: collection, factory và Supplier
+## 8. Creating new Streams properly: collections, factories, and Supplier
 
-Cách đơn giản nhất:
+The simplest way:
 
 ~~~java
 List<String> raw = List.of("  VN ", " SG", "VN ");
@@ -329,9 +329,9 @@ List<String> unique = raw.stream()
         .toList();
 ~~~
 
-Mỗi `raw.stream()` là **một stream mới**. Không có lỗi reuse.
+Each `raw.stream()` is **a new stream**. There is no reuse error.
 
-Nếu muốn tái dùng **mô tả pipeline**:
+If you want to reuse a **pipeline description**:
 
 ~~~java
 Supplier<Stream<String>> normalizedFactory =
@@ -343,29 +343,29 @@ long count = normalizedFactory.get().count();
 List<String> values = normalizedFactory.get().toList();
 ~~~
 
-Mỗi `get()` cần trả về một đối tượng **mới và nguồn có thể duyệt lại**. Supplier chỉ lưu một stream đã tạo trước là **sai**:
+Each `get()` must return a **new object and the source must be re-traversable**. A Supplier that merely stores a previously created stream is **wrong**:
 
 ~~~java
 Stream<String> shared = raw.stream();
 
-// SAI: get() luôn trả cùng shared Stream object.
+// WRONG: get() always returns the same shared Stream object.
 Supplier<Stream<String>> wrong = () -> shared;
 ~~~
 
-### Supplier không tự tạo snapshot
+### A Supplier does not automatically create a snapshot
 
-Nếu `raw` là danh sách mutable và bị thay đổi giữa hai lần `get()`, kết quả có thể khác nhau. Supplier cũng không thể tái tạo bản ghi nếu nguồn là socket, consumer log position đã vượt hay file đã bị xóa.
+If `raw` is a mutable list and changes between two `get()` calls, the results may differ. A Supplier also cannot recreate records if the source is a socket, an already-advanced consumer log position, or a deleted file.
 
-Muốn replay cùng dữ liệu:
+To replay the exact same data:
 
-- Giữ `List.copyOf(...)` hoặc một snapshot bất biến với các phần tử cũng phải được kiểm soát tính bất biến.
-- Hoặc giữ file/object version, source ranges, schema/rule/reference version có khả năng đọc lại.
-- Với stream sự kiện, cần cơ chế replay của nguồn/log và checkpoint tương ứng; **Java Stream API không tự ghi bền vững dữ liệu**.
+- Keep `List.copyOf(...)` or an immutable snapshot whose elements also have controlled immutability.
+- Or keep file/object versions, source ranges, and schema/rule/reference versions that can be re-read.
+- For event streams, you need the source/log replay mechanism and corresponding checkpoints; **the Java Stream API does not persist data by itself**.
 
 
-## 9. Java 17: chương trình độc lập minh họa lazy và one-shot
+## 9. Java 17: standalone program demonstrating lazy and one-shot
 
-Lưu thành `LazySingleUseDemo.java`. Ví dụ tách phần quan sát thứ tự lambda khỏi phần tổng hợp nghiệp vụ bằng collector.
+Save as `LazySingleUseDemo.java`. The example separates observing lambda order from business aggregation via a collector.
 
 ~~~java
 import java.math.BigDecimal;
@@ -445,7 +445,7 @@ public final class LazySingleUseDemo {
 }
 ~~~
 
-Output với pipeline tuần tự:
+Output with sequential pipeline:
 
 ~~~text
 BEFORE=0
@@ -458,39 +458,39 @@ UNIQUE=[VN, SG]
 SUMMARY=Summary[count=2, total=325.00]
 ~~~
 
-- `BEFORE=0` chứng minh lambda chưa chạy chỉ vì đã khai báo `filter/map`.
-- `toList` thực thi pipeline theo từng phần tử; 2 bị lọc nên không được map.
-- Stream `once` đã được terminal `count` tiêu thụ; code bắt `IllegalStateException` của implementation Java thông dụng khi cố reuse.
-- Mỗi `factory.get()` tạo một Stream khác từ List không sửa được.
-- `Collector.of` tạo accumulator riêng từ `Box::new` và dùng combiner để gộp partials nếu thực thi đòi hỏi. Không chia sẻ một `Box` global giữa nhiều luồng.
-- `BigDecimal` cho phép tính tiền theo decimal; production vẫn cần rule currency, scale/rounding, refund, validation và dedup.
-- Ví dụ chỉ thao tác trong một JVM, không có checkpoint hoặc sink bền vững.
+- `BEFORE=0` proves lambdas have not run merely by declaring `filter/map`.
+- `toList` executes the pipeline element by element; 2 is filtered out so it is not mapped.
+- Stream `once` was consumed by the terminal `count`; the code catches `IllegalStateException` from the standard Java implementation when attempting reuse.
+- Each `factory.get()` creates a separate Stream from the unmodifiable List.
+- `Collector.of` creates a dedicated accumulator from `Box::new` and uses the combiner to merge partials if execution requires it. Never share a global `Box` across multiple threads.
+- `BigDecimal` enables decimal monetary math; production still needs currency rules, scale/rounding, refunds, validation, and dedup.
+- The example operates within a single JVM, without checkpoints or durable sinks.
 
-## 10. Nguồn có thể đọc lại và nguồn một lượt
+## 10. Re-readable sources and single-pass sources
 
-| Nguồn | Tạo Stream khác có cùng dữ liệu được không? |
+| Source | Can another Stream with the same data be created? |
 |---|---|
-| `List.copyOf(input)` với phần tử bất biến | Có, gọi `list.stream()` mới; cần đảm bảo phần tử không thay đổi |
-| List mutable | Tạo mới được, nhưng dữ liệu có thể đã thay đổi |
-| File immutable theo object version | Có nếu file/version còn và mở stream mới |
-| DB query | Có thể query lại, nhưng snapshot khác nếu không pin transaction/version |
-| Socket hoặc HTTP response body | Thường là một lần đọc; cần lưu hoặc gọi lại nguồn |
-| Consumer broker | Muốn replay phải seek/restore theo log/offset contract |
-| Random/time-based Supplier | Mỗi lần có thể cho dữ liệu mới |
+| `List.copyOf(input)` with immutable elements | Yes, call a new `list.stream()`; must ensure elements do not mutate |
+| Mutable List | New stream can be created, but data may have changed |
+| Immutable file by object version | Yes if the file/version still exists and a new stream is opened |
+| DB query | Can re-query, but snapshot differs unless transaction/version is pinned |
+| Socket or HTTP response body | Usually single-read; must buffer/store or re-call the source |
+| Broker consumer | Replaying requires seek/restore per log/offset contract |
+| Random/time-based Supplier | Each call may yield new data |
 
-**Tạo mới đối tượng Stream** và **tái hiện đúng tập dữ liệu trước đó** là hai điều khác nhau. Nếu nghiệp vụ cần tính lại kết quả sau lỗi, phải giữ snapshot/raw input, schema/rule/reference version và source positions theo hợp đồng.
+**Creating a new Stream object** and **reproducing the exact previous dataset** are two different things. If business logic requires recomputing results after an error, you must preserve the snapshot/raw input, schema/rule/reference versions, and source positions per contract.
 
-### Stream upstream đã được liên kết không phải nhánh có thể dùng lại
+### An already-linked upstream Stream is not a reusable branch
 
 ~~~java
 Stream<Integer> root = List.of(1, 2, 3).stream();
 Stream<Integer> evens = root.filter(n -> n % 2 == 0);
 
-// Sai: root đã được liên kết vào pipeline evens.
+// Wrong: root is already linked to the evens pipeline.
 Stream<Integer> doubled = root.map(n -> n * 2);
 ~~~
 
-Dùng một nguồn có thể tái duyệt:
+Use a re-traversable source:
 
 ~~~java
 List<Integer> data = List.of(1, 2, 3);
@@ -500,11 +500,11 @@ List<Integer> doubled = data.stream()
         .map(n -> n * 2).toList();
 ~~~
 
-Stream không có phương thức `reset` hay `clone`. Các terminal `iterator()` và `spliterator()` cũng là cách **tiêu thụ đối tượng Stream**; lấy iterator rồi không được gọi thêm `toList` trên chính stream đó.
+Stream has no `reset` or `clone` method. The terminals `iterator()` and `spliterator()` also **consume the Stream object**; after obtaining an iterator, you cannot call `toList` on that same stream.
 
-## 11. Stream có tài nguyên nguồn phải được đóng
+## 11. Resource-backed Streams must be closed
 
-Với `List.stream()`, thường không cần đóng để giải phóng tài nguyên ngoài. Nhưng `Files.lines` giữ file handle và **phải đóng**:
+For `List.stream()`, closing is usually not needed to release external resources. But `Files.lines` holds a file handle and **must be closed**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -524,51 +524,51 @@ try (Stream<String> lines =
 }
 ~~~
 
-Snippet giả định file tồn tại; không sinh file trong hướng dẫn này. **Terminal không tự động gọi `close()`** cho mọi stream. Try-with-resources đóng cả khi terminal ném exception.
+The snippet assumes the file exists; no file is generated in this guide. **Terminal operations do not automatically call `close()`** on every stream. Try-with-resources closes even when the terminal throws an exception.
 
-### Sai: để stream phụ thuộc vào tài nguyên đã đóng
+### Wrong: letting a stream depend on an already-closed resource
 
 ~~~java
 Stream<String> escaped;
 try (Stream<String> lines = Files.lines(path)) {
     escaped = lines.filter(s -> !s.isEmpty());
 }
-return escaped.toList();  // file đã bị đóng
+return escaped.toList();  // file is already closed
 ~~~
 
-Thực thi terminal **bên trong** scope sở hữu tài nguyên, hoặc chuyển giao quyền sở hữu stream và trách nhiệm đóng cho caller thật rõ.
+Execute the terminal operation **inside** the scope owning the resource, or explicitly transfer stream ownership and closing responsibility to the caller.
 
-`onClose` cho phép đăng ký close handlers, nhưng handlers chạy khi `close` được gọi, **không** mặc định vì terminal hoàn tất.
+`onClose` lets you register close handlers, but handlers run when `close` is called, **not** automatically because a terminal finished.
 
 ~~~java
 Stream<String> s = Stream.of("A", "B")
         .onClose(() -> System.out.println("closed"));
 s.toList();
-s.close(); // gọi close handler
+s.close(); // invokes close handler
 ~~~
 
-## 12. Exception trong lazy pipeline xuất hiện lúc thực thi
+## 12. Exceptions in lazy pipelines appear at execution time
 
 ~~~java
 Stream<Integer> parsed =
         List.of("10", "20", "oops").stream()
                 .map(Integer::parseInt);
 
-// Chưa parse từng chuỗi ở đây.
+// Strings are not parsed here yet.
 int sum = parsed.mapToInt(Integer::intValue).sum();
-// NumberFormatException xảy ra khi terminal gặp "oops".
+// NumberFormatException occurs when terminal hits "oops".
 ~~~
 
-Điều này ảnh hưởng tới xử lý lỗi:
+This affects error handling:
 
-1. “Tạo pipeline thành công” **không** chứng minh dữ liệu hợp lệ.
-2. Lỗi parser, I/O hoặc lambda có thể xuất hiện trong terminal `collect/toList/reduce`.
-3. Nếu đã ghi một phần ra sink, retry cần idempotency để không tạo duplicate.
-4. Sau terminal lỗi, **không dùng lại Stream cũ**; phải khôi phục từ nguồn/snapshot.
-5. Với stream file-backed, đóng tài nguyên trong `finally`/try-with-resources.
-6. Không biến mọi exception thành giá trị mặc định 0 hoặc bỏ record âm thầm.
+1. "Pipeline created successfully" **does not** prove the data is valid.
+2. Parser, I/O, or lambda errors can surface inside terminal `collect/toList/reduce`.
+3. If partial writes were sent to a sink, retries need idempotency so duplicates are not created.
+4. After a failed terminal, **do not reuse the old Stream**; recover from the source/snapshot.
+5. For file-backed streams, close resources in `finally`/try-with-resources.
+6. Do not turn every exception into a default value 0 or silently drop records.
 
-Một thiết kế dữ liệu có thể dùng:
+A usable data design:
 
 ~~~java
 record ParseResult(
@@ -584,9 +584,9 @@ static ParseResult parse(String raw) {
 }
 ~~~
 
-Sau khi map ra `ParseResult`, materialize hoặc dùng collector phân loại thành accepted và failed theo contract. Nếu lỗi phải vào DLQ, cần **failure envelope bền vững** có source identity, error reason và checkpoint/ACK phù hợp. `peek` ghi vào List bên ngoài không bảo đảm ghi mọi failure.
+After mapping to `ParseResult`, materialize or use a collector to classify into accepted and failed per contract. If errors must go to a DLQ, you need a **durable failure envelope** with source identity, error reason, and appropriate checkpoint/ACK. `peek` writing to an external List does not guarantee recording every failure.
 
-## 13. Short-circuit phụ thuộc thứ tự stage
+## 13. Short-circuiting depends on stage order
 
 ~~~java
 List<Integer> a = Stream.iterate(1, n -> n + 1)
@@ -602,9 +602,9 @@ List<Integer> b = Stream.iterate(1, n -> n + 1)
 // [2, 4, 6, 8, 10]
 ~~~
 
-`limit(5)` **trước filter** lấy năm phần tử đầu của nguồn, rồi lọc; `limit(5)` **sau filter** lấy năm phần tử đã qua lọc. Cả hai kết thúc vì đủ số phần tử cần thiết.
+`limit(5)` **before filter** takes the first five elements of the source, then filters; `limit(5)` **after filter** takes the first five elements that pass the filter. Both terminate because enough elements are obtained.
 
-Với nguồn chưa biết kết thúc:
+With an unbounded source:
 
 ~~~java
 List<Integer> ten = Stream.iterate(1, n -> n + 1)
@@ -612,9 +612,9 @@ List<Integer> ten = Stream.iterate(1, n -> n + 1)
         .toList();
 ~~~
 
-Đây là hữu hạn. Nhưng dùng `sorted()` trên dòng không giới hạn rồi `limit(10)` có thể không tạo kết quả vì `sorted` có thể cần toàn bộ nguồn. Tương tự, `filter` không bao giờ khớp rồi `findFirst` có thể không dừng.
+This is finite. However, calling `sorted()` on an unbounded stream and then `limit(10)` may never produce a result because `sorted` may need the entire source. Similarly, a `filter` that never matches followed by `findFirst` may never terminate.
 
-### `takeWhile` không phải `filter`
+### `takeWhile` is not `filter`
 
 ~~~java
 List<Integer> xs = List.of(1, 2, 5, 3, 4);
@@ -625,9 +625,9 @@ System.out.println(xs.stream()
         .filter(n -> n < 4).toList());     // [1, 2, 3]
 ~~~
 
-Trong ordered stream, `takeWhile` lấy tiền tố liên tiếp và ngừng ngay khi gặp 5; nó không tìm mọi giá trị phù hợp ở phần sau. Nếu cắt input theo event time, phải chứng minh nguồn **đã sắp xếp đúng thứ tự**; với event đến muộn, dùng `takeWhile` để loại các phần tử sau có thể làm mất dữ liệu.
+In an ordered stream, `takeWhile` takes the contiguous prefix and stops immediately upon hitting 5; it does not look for later matching values. If slicing input by event time, you must prove the source **is sorted in the right order**; with late events, using `takeWhile` can drop later valid records.
 
-## 14. `peek` và side effects không bảo đảm chạy mỗi record
+## 14. `peek` and side effects are not guaranteed to run for every record
 
 ~~~java
 AtomicInteger observed = new AtomicInteger();
@@ -636,17 +636,17 @@ long count = records.stream()
         .count();
 ~~~
 
-Không được bảo đảm `observed.get()==count`: engine có thể tối ưu `count()` mà không duyệt stage `peek` nếu số lượng phần tử đã biết và pipeline không đổi số lượng.
+`observed.get()==count` is not guaranteed: the engine can optimize `count()` without traversing the `peek` stage if the element count is known and the pipeline does not change cardinality.
 
-Các quy tắc:
+Rules:
 
-- `peek` thích hợp quan sát/debug, **không phải commit nghiệp vụ**.
-- Các lambda trong `filter/map` nên **stateless** và **non-interfering**.
-- `anyMatch/findFirst/limit` có thể bỏ qua phần còn lại do short-circuit.
-- `parallelStream` có thể đổi thứ tự và thread gọi lambda.
-- Việc sửa collection nguồn trong khi stream đang duyệt là vi phạm thiết kế non-interference.
+- `peek` is suitable for observation/debugging, **not for business commits**.
+- Lambdas in `filter/map` should be **stateless** and **non-interfering**.
+- `anyMatch/findFirst/limit` can skip remaining elements via short-circuiting.
+- `parallelStream` can change the order and thread invoking lambdas.
+- Modifying the source collection while a stream is traversing it violates non-interference.
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 List<Integer> xs = new ArrayList<>(List.of(1, 2, 3));
@@ -655,9 +655,9 @@ xs.stream()
         .forEach(System.out::println);
 ~~~
 
-Đoạn trên có thể gây lỗi `ConcurrentModificationException` hoặc hành vi không đáng tin. Muốn fanout/biến đổi, dùng `flatMap/map` và thu thập vào **kết quả mới** hoặc stage xử lý dữ liệu có trạng thái được thiết kế rõ.
+This can throw `ConcurrentModificationException` or behave unreliably. To fan out/transform, use `flatMap/map` and collect into a **new result** or a clearly designed stateful processing stage.
 
-## 15. Parallel Stream vẫn lazy và one-shot
+## 15. Parallel Streams are still lazy and one-shot
 
 ~~~java
 Stream<Integer> parallel = numbers.parallelStream();
@@ -667,48 +667,48 @@ List<Integer> doubled = parallel
         .map(n -> n * 2)
         .toList();
 
-// Sai: parallel.count() sau terminal.
+// Wrong: parallel.count() after terminal.
 ~~~
 
-- Intermediate operations vẫn lazy, terminal vẫn kích hoạt.
-- Stream vẫn tiêu thụ **một lần**.
-- Các phép trên phần tử có thể thực hiện trên nhiều threads, không bảo đảm timing/thứ tự side effects.
-- `forEach` không bảo đảm encounter order; `forEachOrdered` ràng buộc thứ tự hơn nhưng có thể giảm hiệu năng.
-- `findAny` có thể lấy bất kỳ phần tử, `findFirst` ràng buộc encounter order nếu stream có thứ tự.
-- `limit/skip` trên parallel ordered streams có thể đắt hơn do phối hợp giữ prefix.
-- Không sửa shared `ArrayList/HashMap` bên ngoài từ nhiều lambda không đồng bộ.
+- Intermediate operations remain lazy; the terminal still triggers execution.
+- The Stream is still consumed **once**.
+- Element operations may run across multiple threads, with no guarantee on timing/order of side effects.
+- `forEach` does not guarantee encounter order; `forEachOrdered` enforces order more strictly at possible synchronization/performance cost.
+- `findAny` may pick any element; `findFirst` enforces encounter order if the stream is ordered.
+- `limit/skip` on parallel ordered streams can be more expensive due to prefix coordination.
+- Do not mutate an external shared `ArrayList/HashMap` from unsynchronized lambdas.
 
-Sai:
+Wrong:
 
 ~~~java
 List<Integer> out = new ArrayList<>();
 numbers.parallelStream().forEach(out::add);
 ~~~
 
-Đúng hơn:
+Better:
 
 ~~~java
 List<Integer> out = numbers.parallelStream().toList();
 ~~~
 
-`parallelStream` tận dụng khả năng song song trong **JVM hiện tại**, không tự cấp distributed partitions, state checkpoint hay broker replay. Collector phải tuân thủ luật combiner và tính kết hợp để chạy song song đúng.
+`parallelStream` utilizes parallelism within the **current JVM**; it does not provide distributed partitions, state checkpoints, or broker replay. Collectors must obey combiner and associativity laws to run safely in parallel.
 
-## 16. Lazy không đồng nghĩa bộ nhớ luôn nhỏ
+## 16. Lazy does not mean memory is always small
 
-Các intermediate stateful:
+Stateful intermediate operations:
 
-| Stage | Tài nguyên/rủi ro khi terminal chạy |
+| Stage | Resource/risk when terminal runs |
 |---|---|
-| `map/filter` | Thường xử lý từng phần tử; lambda có thể tốn CPU/I/O |
-| `flatMap` | Fanout có thể làm lượng output lớn hơn input rất nhiều |
-| `distinct` | Theo dõi phần tử đã gặp, có thể tiêu tốn bộ nhớ |
-| `sorted` | Có thể phải buffer/sort toàn bộ |
-| `limit` | Có thể ngừng sớm nhưng không loại bỏ buffer stage phía trước |
-| `takeWhile` | Ngừng theo tiền tố trên ordered stream; sai nếu input chưa sắp |
-| `groupingBy` collector | Tạo Map theo số key/group, không giới hạn bộ nhớ tự động |
-| `reduce` | Có thể giữ state nhỏ với accumulator thích hợp |
+| `map/filter` | Usually per-element; lambdas can still be CPU/I/O expensive |
+| `flatMap` | Fanout can make output volume much larger than input |
+| `distinct` | Tracks seen elements; can consume significant memory |
+| `sorted` | May need to buffer/sort the entire dataset |
+| `limit` | Can stop early, but does not eliminate buffering in preceding stages |
+| `takeWhile` | Stops on prefix in ordered stream; wrong if input is unsorted |
+| `groupingBy` collector | Builds a Map by key/group count; no automatic memory bound |
+| `reduce` | Can keep small state with an appropriate accumulator |
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Order> top10 = orders.stream()
@@ -718,9 +718,9 @@ List<Order> top10 = orders.stream()
         .toList();
 ~~~
 
-Không suy pipeline dùng O(10) RAM vì `sorted` có thể cần giữ mọi record trước khi chọn top 10. Với input rất lớn, cân nhắc **bounded heap top-K**, external sort hoặc engine hỗ trợ spill/backpressure.
+Do not assume the pipeline uses O(10) RAM, because `sorted` may need to hold every record before picking top 10. For very large inputs, consider a **bounded top-K heap**, external sort, or an engine supporting spill/backpressure.
 
-### Tổng tài nguyên của pipeline
+### Total pipeline resources
 
 ~~~text
 retainedMemory =
@@ -732,43 +732,43 @@ retainedMemory =
   + runtime overhead
 ~~~
 
-Một pipeline cú pháp ngắn vẫn có thể gây OOM khi nguồn không giới hạn, fanout lớn hoặc giữ mọi key.
+A syntactically short pipeline can still cause OOM with unbounded sources, large fanout, or holding all keys.
 
 
-## 17. Các terminal operations đều làm đối tượng Stream không thể tái sử dụng
+## 17. All terminal operations render a Stream object non-reusable
 
-Nhiều người chỉ nhớ `toList` hoặc `collect` là terminal rồi cho rằng `count`, `forEach` hoặc `iterator` không “thật sự dùng” stream. Điều đó sai.
+Many people remember only `toList` or `collect` as terminal and mistakenly think `count`, `forEach`, or `iterator` do not "really use up" the stream. That is false.
 
-| Mã terminal | Mục đích | Stream dùng lại được? |
+| Terminal call | Purpose | Is Stream reusable? |
 |---|---|---|
-| `s.toList()` | Tạo List không thể sửa trực tiếp | **Không** |
-| `s.collect(collector)` | Tạo kết quả collector | **Không** |
-| `s.count()` | Đếm phần tử | **Không** |
-| `s.findFirst()` | Lấy phần tử đầu nếu có | **Không** |
-| `s.findAny()` | Lấy một phần tử nếu có | **Không** |
-| `s.anyMatch(p)` | Hỏi có phần tử thỏa điều kiện? | **Không** |
-| `s.allMatch(p)` | Mọi phần tử đều thỏa? | **Không** |
-| `s.noneMatch(p)` | Không phần tử nào thỏa? | **Không** |
-| `s.reduce(...)` | Gộp kết quả | **Không** |
-| `s.min/max(comparator)` | Tìm cực trị | **Không** |
-| `s.forEach(action)` | Duyệt để thực hiện action | **Không** |
-| `s.forEachOrdered(action)` | Duyệt theo thứ tự thích hợp | **Không** |
-| `s.toArray()` | Tạo mảng | **Không** |
-| `s.iterator()` | Lấy iterator từ stream | **Không** |
-| `s.spliterator()` | Lấy spliterator từ stream | **Không** |
+| `s.toList()` | Creates an unmodifiable List directly | **No** |
+| `s.collect(collector)` | Produces collector result | **No** |
+| `s.count()` | Counts elements | **No** |
+| `s.findFirst()` | Gets first element if present | **No** |
+| `s.findAny()` | Gets an element if present | **No** |
+| `s.anyMatch(p)` | Checks if any element matches | **No** |
+| `s.allMatch(p)` | Checks if all elements match | **No** |
+| `s.noneMatch(p)` | Checks if no element matches | **No** |
+| `s.reduce(...)` | Folds results | **No** |
+| `s.min/max(comparator)` | Finds extremum | **No** |
+| `s.forEach(action)` | Traverses to execute action | **No** |
+| `s.forEachOrdered(action)` | Traverses in appropriate order | **No** |
+| `s.toArray()` | Creates an array | **No** |
+| `s.iterator()` | Obtains an iterator from stream | **No** |
+| `s.spliterator()` | Obtains a spliterator from stream | **No** |
 
-### Stream rỗng cũng chỉ dùng một lần
+### Empty streams are also single-use
 
 ~~~java
 Stream<String> empty = Stream.empty();
 long n = empty.count(); // 0
 
-// Không được tiếp tục dùng empty.toList() dù n = 0.
+// Cannot continue using empty.toList() even though n = 0.
 ~~~
 
-Nếu terminal trả kết quả rỗng, không có nghĩa Stream “chưa chạy”. Số phần tử **không liên quan** đến trạng thái đã tiêu thụ.
+If a terminal returns an empty result, that does not mean the Stream "did not run." Element count is **unrelated** to consumed state.
 
-### Có thể sử dụng kết quả terminal nhiều lần
+### Terminal results can be used multiple times
 
 ~~~java
 List<Integer> result = source.stream()
@@ -780,23 +780,23 @@ System.out.println(result);
 System.out.println(result.stream().count());
 ~~~
 
-Ở đây **`result` là List**, hai lần đọc trực tiếp và `result.stream()` là stream mới; không có lỗi reuse.
+Here **`result` is a List**; two direct reads and `result.stream()` creating a fresh stream cause no reuse error.
 
-## 18. `Stream.toList` và `Collectors.toList` khác nhau ở hợp đồng mutability
+## 18. `Stream.toList` and `Collectors.toList` differ in mutability contract
 
-Trong Java 17:
+In Java 17:
 
 ~~~java
 List<String> a = Stream.of("A", "B").toList();
-// a là unmodifiable List theo hợp đồng Stream.toList()
+// a is an unmodifiable List per Stream.toList() contract
 
 List<String> b = Stream.of("A", "B")
         .collect(Collectors.toList());
-// Không được dựa vào kiểu concrete hoặc khả năng sửa được
-// của List trả về từ Collectors.toList().
+// Do not rely on the concrete type or mutability
+// of the List returned by Collectors.toList().
 ~~~
 
-**Đừng giả định** `Collectors.toList()` chắc chắn trả `ArrayList` hoặc luôn có thể thêm phần tử theo hợp đồng API. Nếu cần chắc chắn có một List có thể sửa:
+**Do not assume** `Collectors.toList()` always returns an `ArrayList` or always allows adding elements per the API contract. If you specifically need a modifiable List:
 
 ~~~java
 List<String> modifiable = Stream.of("A", "B")
@@ -804,11 +804,11 @@ List<String> modifiable = Stream.of("A", "B")
 modifiable.add("C");
 ~~~
 
-Nếu muốn tránh sao chép không cần thiết, đừng materialize chỉ để tạo hai loại báo cáo có thể tính bằng một collector. Nếu cần truy vấn qua nhiều pass, việc materialize là lựa chọn rõ ràng nhưng phải cân đối bộ nhớ.
+If you want to avoid unnecessary copying, do not materialize just to create two reports that can be computed with a single collector. If multiple passes are needed, materializing is a clear choice, balanced against memory budget.
 
-### Null và Stream
+### Nulls and Streams
 
-`Stream` có thể mang phần tử `null` tùy nguồn. `map(String::trim)` sẽ ném `NullPointerException` **khi terminal duyệt tới phần tử null**. Một cách minh bạch:
+A `Stream` can carry `null` elements depending on its source. `map(String::trim)` will throw `NullPointerException` **when the terminal traverses to the null element**. A transparent approach:
 
 ~~~java
 List<String> safe = raw.stream()
@@ -818,13 +818,13 @@ List<String> safe = raw.stream()
         .toList();
 ~~~
 
-Thứ tự `filter(Objects::nonNull)` trước `map(String::trim)` rất quan trọng. Nếu record missing/null là **lỗi dữ liệu cần audit**, không tự bỏ null mà không ghi reason; nên dùng kiểu kết quả validate rõ ràng, rồi split accepted/quarantine ở một bước có kiểm soát.
+Putting `filter(Objects::nonNull)` before `map(String::trim)` is crucial. If a missing/null record is a **data error requiring audit**, do not silently drop nulls without recording a reason; use an explicit validation outcome type, then split accepted/quarantine in a controlled step.
 
-**Không nhầm `Stream.empty()` và `null`:** Stream rỗng là một nguồn hợp lệ có không phần tử; một giá trị `null` có thể là payload cần xử lý theo hợp đồng. `Stream.ofNullable(x)` biến một phần tử nullable thành stream rỗng hoặc một phần tử, nhưng chỉ nên dùng khi nghiệp vụ cho phép bỏ null.
+**Do not confuse `Stream.empty()` with `null`:** an empty stream is a valid source with zero elements; a `null` value may be a payload requiring handling per contract. `Stream.ofNullable(x)` turns a nullable element into an empty or single-element stream, but should only be used when business rules permit dropping nulls.
 
-## 19. DATA_PROCESSING: từ Collections pipeline tới batch processing
+## 19. DATA_PROCESSING: from Collections pipelines to batch processing
 
-Một batch báo cáo cần:
+A reporting batch requires:
 
 ~~~text
 Immutable input snapshot
@@ -838,57 +838,57 @@ Immutable input snapshot
    -> atomic publish
 ~~~
 
-Java Stream API là một cách diễn đạt **các bước tính toán trong phạm vi tập có thể duyệt**. Nó không quyết định:
+The Java Stream API is a way to express **computation steps over a traversable set**. It does not decide:
 
-- Input snapshot đã chốt và đầy đủ chưa?
-- Event ID được dedup ở phạm vi nào?
-- Reference được join theo event time hay processing time?
-- Output được ghi transactional/idempotent ra sao?
-- Khi partial task lỗi có thể retry từ source nào?
-- Có thể công bố khi một partition chưa hoàn tất không?
+- Is the input snapshot frozen and complete?
+- At what scope are event IDs deduplicated?
+- Is reference data joined by event time or processing time?
+- How is output written transactionally/idempotently?
+- When a partial task fails, from which source can it retry?
+- Can results be published when a partition has not completed?
 
-### Ví dụ: khai báo pipeline chưa đồng nghĩa input đã xử lý
+### Example: declaring a pipeline does not mean input is processed
 
 ~~~java
 Stream<Fact> valid = facts.stream()
         .filter(Fact::valid)
         .map(Fact::normalized);
 
-// Sai nếu tại đây báo job "COMPLETED":
-// chưa chạy terminal, cũng chưa commit kết quả.
+// Wrong if marking job "COMPLETED" here:
+// terminal has not run, nor have results been committed.
 
 List<Fact> snapshotResult = valid.toList();
 ~~~
 
-Cần thêm validations và publication giao dịch ở tầng application. `toList` chỉ chứng minh pipeline đã tạo một List từ nguồn đã đọc trong JVM; nó **không** chứng minh đã ghi bền vững vào sink hoặc đánh dấu source offsets chính xác.
+Additional validation and transactional publication at the application layer are required. `toList` only proves the pipeline created a List from the data read in the JVM; it **does not** prove durable sink writes or accurate source offset advancement.
 
-### Làm gì khi cần nhiều phép tính?
+### What to do when multiple computations are needed?
 
-Ví dụ cần số record hợp lệ và tổng tiền. Có thể:
+Suppose you need both valid record count and total amount. You can:
 
-- Tạo **hai stream mới** từ snapshot bất biến khi dữ liệu nhỏ.
-- Dùng **một collector** trả về cả count và sum, có accumulator/combiner đúng.
-- Materialize `List<Fact> validFacts` rồi dùng nhiều lần, nếu phù hợp memory budget.
-- Với batch lớn, local aggregate theo chunk và global merge, mỗi chunk có stable ID; kết quả được đối soát trước khi publish.
+- Create **two new streams** from an immutable snapshot when data is small.
+- Use **one collector** returning both count and sum, with a valid accumulator/combiner.
+- Materialize `List<Fact> validFacts` and reuse it, if within memory budget.
+- For large batches, aggregate locally per chunk and merge globally, with each chunk having a stable ID; reconcile results before publishing.
 
-Chọn cách nào phụ thuộc **độ lớn nguồn, số pass cần thiết, state và khả năng replay**, không chỉ cú pháp ngắn nhất.
+Which approach to choose depends on **source size, number of passes required, state, and replayability**, not just shortest syntax.
 
-## 20. Java Stream không phải hệ thống xử lý sự kiện streaming liên tục
+## 20. Java Stream is not a continuous event-streaming system
 
-Tên gọi gần nhau nhưng ranh giới khác:
+Similar names, different boundaries:
 
 | Java `Stream<T>` | Event streaming platform |
 |---|---|
-| Một pipeline duyệt phần tử trong ứng dụng | Hệ tiếp nhận dữ liệu liên tục |
-| Mỗi đối tượng stream được dùng một lần | Nguồn log có thể tiêu thụ lại theo offset khi còn retention |
-| Terminal kích hoạt traversal | Consumer/publisher chạy theo vòng đời lâu dài |
-| Không có built-in durable checkpoint | Broker/engine có checkpoint/restore protocol |
-| Không có event-time watermark | Engine streaming có thể hỗ trợ event-time/window |
-| Không có mặc định exactly-once side effects | Cần sink/state transaction, idempotency và protocol |
-| Có parallelism trong JVM | Có thể có nhiều partitions/tasks/nodes |
-| Không mặc định backpressure end-to-end | Streaming engine có demand/credits/queues tùy hệ |
+| An element-traversal pipeline inside an application | Continuous data ingestion system |
+| Each stream object is used once | Log sources can be re-consumed by offset within retention |
+| Terminal triggers traversal | Consumers/publishers run with long-lived lifecycles |
+| No built-in durable checkpoint | Brokers/engines have checkpoint/restore protocols |
+| No event-time watermarks | Streaming engines can support event-time/windows |
+| No default exactly-once side effects | Requires sink/state transactions, idempotency, and protocols |
+| Intra-JVM parallelism | Can span multiple partitions/tasks/nodes |
+| No default end-to-end backpressure | Streaming engines have demand/credits/queues depending on system |
 
-Có thể dùng Java Stream **bên trong một micro-batch**, ví dụ xử lý một `List<Event>` đã fetch trong một đợt:
+You can use Java Stream **inside a micro-batch**, e.g., processing a `List<Event>` fetched in one poll:
 
 ~~~java
 List<Normalized> batchResult = batch.stream()
@@ -897,22 +897,22 @@ List<Normalized> batchResult = batch.stream()
         .toList();
 ~~~
 
-Nhưng source checkpoint chỉ được tiến sau khi output đã commit theo policy, không khi `toList` hoàn tất trong RAM. Nếu một micro-batch bị phát lại, sink cần idempotent result keys. Nếu sự kiện đến muộn, quyết định cửa sổ được áp theo event time và allowed lateness bên ngoài Stream API.
+However, the source checkpoint must advance only after output has committed per policy, not when `toList` finishes in RAM. If a micro-batch is replayed, the sink needs idempotent result keys. If events arrive late, window decisions are applied by event time and allowed lateness outside the Stream API.
 
-### Không dùng một Stream tồn tại mãi như broker consumer
+### Do not treat a Stream as a forever-lived broker consumer
 
 ~~~java
 Stream<Event> events = consumer.fetchOnce().stream();
 long processed = events.count();
 
-// Không thể ở vòng sau dùng lại events để xử lý dữ liệu mới.
+// Cannot reuse events on the next loop iteration to process new data.
 ~~~
 
-Thay vào đó, mỗi fetch/micro-batch tạo một **stream mới**, trong khi durable source offset, state và result publication được quản lý bởi connector/processor riêng.
+Instead, each fetch/micro-batch creates a **new stream**, while durable source offsets, state, and result publication are managed by a dedicated connector/processor.
 
-## 21. Lazy pipeline và lỗi recovery: kết quả một lượt không có checkpoint
+## 21. Lazy pipelines and error recovery: single-pass execution without checkpoints
 
-Nếu một pipeline gọi `forEach` ghi dữ liệu từng record ra DB:
+If a pipeline calls `forEach` to write records one by one to a DB:
 
 ~~~java
 events.stream()
@@ -921,28 +921,28 @@ events.stream()
         .forEach(sink::insert);
 ~~~
 
-Điều gì xảy ra nếu `sink.insert` thành công với 100 record rồi thất bại ở record 101?
+What happens if `sink.insert` succeeds for 100 records and fails on record 101?
 
-- Terminal ném exception, nhưng 100 side effects đã có thể thực hiện.
-- `Stream` đã được dùng, không được “gọi tiếp `forEach`” để bắt đầu từ record 101.
-- Nếu tạo stream mới từ đầu và gọi lại, 100 record có thể bị insert trùng.
-- `forEach` không tạo transaction cho cả dataset.
-- Với parallel Stream, thứ tự commit có thể khác encounter order.
+- The terminal throws an exception, yet 100 side effects may already have occurred.
+- The `Stream` is already consumed; you cannot "call `forEach` again" to resume from record 101.
+- Creating a new stream from the start and re-running may insert the first 100 records twice.
+- `forEach` does not create a transaction over the whole dataset.
+- With parallel Streams, commit order may differ from encounter order.
 
-### Thiết kế phục hồi ở tầng nghiệp vụ
+### Designing recovery at the business layer
 
-1. **Xác định nguồn replay:** input snapshot và rule/decoder/reference version.
-2. **Ghi output có idempotent key:** `(tenantId,eventId,ruleRevision)` hoặc một result identity phù hợp.
-3. **Định nghĩa commit frontier:** chỉ tiến source checkpoint khi các record bắt buộc liên tiếp đã có kết quả bền vững/được routed bền vững.
-4. **Ghi staging/transaction:** batch có thể chốt partials rồi atomic publish.
-5. **Đối soát:** source records, accepted, filtered, quarantined và sink committed theo grain.
-6. **Khi lỗi:** tạo **Stream mới** từ nguồn có thể đọc lại, không tái sử dụng object cũ.
+1. **Identify replay sources:** input snapshot and rule/decoder/reference versions.
+2. **Write output with idempotency keys:** `(tenantId,eventId,ruleRevision)` or an appropriate result identity.
+3. **Define commit frontier:** advance the source checkpoint only when contiguous required records have durable outcomes or have been durably routed.
+4. **Stage/transact writes:** batches can finalize partials and then atomically publish.
+5. **Reconcile:** source records, accepted, filtered, quarantined, and sink committed at grain.
+6. **On error:** create a **new Stream** from a re-readable source/snapshot, never reuse the old object.
 
-**Một terminal operation thành công không tương đương exactly-once effect**, và terminal thất bại không cho biết chắc mọi side effect đã được rollback.
+**A successful terminal operation does not equal exactly-once effects**, and a failed terminal does not guarantee all side effects were rolled back.
 
-## 22. Lazy execution và quan sát/kiểm thử phải tách biệt
+## 22. Lazy execution and observation/testing must be separated
 
-Thói quen debug không an toàn:
+Unsafe debugging habit:
 
 ~~~java
 Stream<Fact> pipeline = facts.stream()
@@ -952,18 +952,18 @@ Stream<Fact> pipeline = facts.stream()
 long resultCount = pipeline.count();
 ~~~
 
-Có thể bỏ qua các lời gọi `peek` do tối ưu/short-circuit, gây audit thiếu. Đồng thời đây còn là network side effect phụ thuộc thời điểm terminal. Nếu network error xảy ra, có thể làm cả tính toán lỗi.
+`peek` calls may be skipped due to optimizations/short-circuiting, causing incomplete audits. It also introduces a network side effect tied to terminal timing. If a network error occurs, it can fail the computation itself.
 
-Thay vì vậy:
+Instead:
 
-- Dùng kết quả `ValidationOutcome` có accepted/failure reason như một **giá trị**.
-- Đặt sink/audit service sau một bước xử lý có **commit receipt**.
-- Khi cần debug, ghi log instrumentation không được dùng làm chứng cứ duy nhất cho kết quả.
-- Kiểm thử **kết quả thực tế** của terminal và đối soát, không chỉ số lần lambda chạy.
-- Phân biệt record đi qua source, record được xử lý, record được commit và record bị quarantine.
-- Không dùng `peek` để cập nhật checkpoint/offset hoặc ghi một bảng business.
+- Use a `ValidationOutcome` value carrying accepted status/failure reason as **data**.
+- Place sink/audit services after processing steps with **commit receipts**.
+- When debugging, treat log instrumentation as non-authoritative rather than sole proof of results.
+- Test **actual terminal outputs** and reconciliation, not just how many times a lambda ran.
+- Distinguish records read from source, records processed, records committed, and records quarantined.
+- Never use `peek` to update checkpoints/offsets or write to a business table.
 
-### Kiểm thử đặc tính lazy đúng cách
+### Properly testing laziness
 
 ~~~java
 List<Integer> trace = new ArrayList<>();
@@ -979,9 +979,9 @@ assert s.toList().equals(List.of(10, 20));
 assert trace.equals(List.of(1, 2));
 ~~~
 
-Đây là **một tình huống thử nhỏ, pipeline tuần tự với terminal `toList`**. Không tổng quát hóa rằng mọi intermediate action đều buộc phải được gọi trong mọi terminal, đặc biệt `count` có thể tối ưu. Với mã production, chú trọng pure functions và terminal outputs hơn thứ tự debug side effects.
+This is **a small test scenario, a sequential pipeline with terminal `toList`**. Do not generalize that every intermediate action is forced to run for every terminal, especially `count` which may optimize away traversal. In production code, focus on pure functions and terminal outputs rather than debug side-effect ordering.
 
-## 23. Các phép tính nên được đặt đúng ranh giới
+## 23. Placing computations at the right boundaries
 
 ### Pure transformations
 
@@ -992,7 +992,7 @@ List<Normalized> output = input.stream()
         .toList();
 ~~~
 
-Nếu `normalize` là hàm thuần và deterministic đối với cùng input/rule, việc tạo stream mới từ immutable input có thể cho kết quả tương đương. Khi join lookup external hoặc đọc đồng hồ, cần pin dependencies nếu muốn replay.
+If `normalize` is pure and deterministic for the same input/rules, creating a new stream from immutable input yields equivalent results. When joining external lookups or reading clocks, pin dependencies if replayability is required.
 
 ### Stateful aggregation
 
@@ -1006,7 +1006,7 @@ Map<String, BigDecimal> totals = facts.stream()
                         BigDecimal::add)));
 ~~~
 
-Đây là một **terminal collector**. Sau phép tính, có `Map` chứa kết quả, không còn được dùng lại stream đầu vào. Nếu distinct/order/window là một phần hợp đồng, phải thêm logic đúng; `groupingBy` không tự dedup sự kiện hay giữ thứ tự nhóm.
+This is a **terminal collector**. Afterward, you have a `Map` with results, and the input stream can no longer be reused. If distinctness/ordering/windowing is part of the contract, add proper logic; `groupingBy` does not automatically deduplicate events or preserve group order.
 
 ### External publication
 
@@ -1019,120 +1019,120 @@ List/Map in memory
    -> only then report durable completion
 ~~~
 
-Không “publish” chỉ vì biến Stream được khai báo. Khi dùng **parallelStream**, checkpoint/sink atomicity vẫn là trách nhiệm của ứng dụng/engine.
+Do not "publish" merely because a Stream variable was declared. When using **parallelStream**, checkpoint/sink atomicity remains the application/engine's responsibility.
 
-## 24. Ma trận kiểm thử lazy và Stream một lần
+## 24. Test matrix for lazy and single-use Streams
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test case | Setup | Expectation |
 |---|---|---|
-| Chưa terminal | Chỉ gọi `filter/map` | Lambda không duyệt phần tử trong pipeline mẫu |
-| Terminal `toList` | `filter/map/toList` tuần tự | Kết quả đúng, stage thực thi |
-| Đã `count` | Gọi tiếp `map` trên cùng stream | Vi phạm one-shot, implementation thường ném `IllegalStateException` |
-| Đã `findFirst` | Gọi `toList` trên cùng stream | Không hợp lệ dù chỉ lấy một phần tử |
-| Stream rỗng | `Stream.empty().count()` rồi reuse | Vẫn không được reuse |
-| Dùng upstream hai nhánh | `root.filter` rồi `root.map` | Vi phạm linked/consumed |
-| Hai stream từ một List | `list.stream()` hai lần | Hợp lệ |
-| Supplier tạo mới | `supplier.get()` hai lần | Hai pipeline riêng từ cùng snapshot |
-| Supplier trả shared | `() -> sameStream` | Lần sau reuse sai |
-| Source List bị mutate | Mutate giữa hai lần get | Kết quả có thể khác, không phải replay |
-| Mutable elements | `List.copyOf` chứa POJO mutable | Element state vẫn có thể đổi |
-| `count` + `peek` | Source sized | Không dựa vào side effect `peek` |
-| `anyMatch` | Có match sớm | Không cần duyệt các phần tử sau |
-| `findAny` parallel | Ordered source | Không kỳ vọng luôn là phần tử đầu |
-| `takeWhile` | `[1,2,5,3,4]` | Tiền tố `[1,2]` |
-| `filter` | `[1,2,5,3,4]` điều kiện `n<4` | `[1,2,3]` |
-| `limit` trước filter | `[1..]` limit5 rồi even | `[2,4]` |
-| `limit` sau filter | `[1..]` even rồi limit5 | `[2,4,6,8,10]` |
-| `sorted` nguồn vô hạn | `sorted().limit(10)` | Không có bảo đảm dừng hoặc bounded memory |
-| `distinct` cardinality lớn | Nhiều key phân biệt | Kiểm soát memory, không giả O(1) |
-| Null source element | `map(String::trim)` trên null | Lỗi tại traversal, cần null policy |
-| Parser error | `map(parseInt)` có "oops" | Terminal ném lỗi, không khi tạo stage |
-| Resource close | `Files.lines` trong try | File được đóng kể cả khi terminal lỗi |
-| Stream thoát try | Trả stream sau khi đóng source | Không hợp lệ về resource lifecycle |
-| `onClose` | Stream có handler, chỉ terminal | Handler không được xem là đã chạy |
-| Mutable shared list | `parallel().forEach(list::add)` | Race/rủi ro, dùng collector |
-| Parallel order | `forEach` song song | Không dựa vào thứ tự |
-| Collector count+sum | Một terminal `Collector.of` | Count=2, total=325.00 trong demo |
-| `toList` mutability | `result.add(...)` | Ném `UnsupportedOperationException` |
-| `Collectors.toList` | Cần guaranteed mutable List | Dùng `toCollection(ArrayList::new)` |
-| Empty batch source | `List.of().stream().toList()` | Result rỗng hợp lệ |
-| Replay after sink failure | Terminal ghi partial rồi lỗi | Không reuse; source reread + idempotent sink |
-| Duplicate event | Input có hai attempts cùng ID | Dedup theo business identity, không theo stream instance |
-| Số nguồn offset | Đọc broker rồi gọi terminal | Checkpoint không tự tiến chỉ vì terminal |
-| File bị thay | Supplier mở lại same path | Phát hiện snapshot/version khác, không giả cùng input |
-| Java demo | `LazySingleUseDemo` | Output minh họa và reuse rejection đúng |
+| No terminal | Only call `filter/map` | Lambdas do not traverse elements in sample pipeline |
+| Terminal `toList` | Sequential `filter/map/toList` | Correct result, stages execute |
+| After `count` | Call `map` next on same stream | Violates one-shot; implementation usually throws `IllegalStateException` |
+| After `findFirst` | Call `toList` on same stream | Invalid even though only one element taken |
+| Empty stream | `Stream.empty().count()` then reuse | Still cannot be reused |
+| Two branches from upstream | `root.filter` then `root.map` | Linked/consumed violation |
+| Two streams from one List | Call `list.stream()` twice | Valid |
+| Fresh-creating Supplier | Call `supplier.get()` twice | Two separate pipelines from same snapshot |
+| Shared-returning Supplier | `() -> sameStream` | Second call fails reuse |
+| Mutated source List | Mutate between two `get()` calls | Results may differ; not true replay |
+| Mutable elements | `List.copyOf` containing mutable POJOs | Element state can still change |
+| `count` + `peek` | Sized source | Do not rely on `peek` side effects |
+| `anyMatch` | Early match present | Does not need to traverse later elements |
+| Parallel `findAny` | Ordered source | Do not expect always the first element |
+| `takeWhile` | `[1,2,5,3,4]` | Prefix `[1,2]` |
+| `filter` | `[1,2,5,3,4]` condition `n<4` | `[1,2,3]` |
+| `limit` before filter | `[1..]` limit 5 then even | `[2,4]` |
+| `limit` after filter | `[1..]` even then limit 5 | `[2,4,6,8,10]` |
+| `sorted` unbounded source | `sorted().limit(10)` | No guarantee of termination or bounded memory |
+| Large cardinality `distinct` | Many distinct keys | Control memory; do not assume O(1) |
+| Null source element | `map(String::trim)` on null | Fails at traversal; requires null policy |
+| Parser error | `map(parseInt)` with "oops" | Terminal throws error, not at stage creation |
+| Resource closing | `Files.lines` in try | File closed even if terminal throws |
+| Stream escaping try | Return stream after source closed | Invalid resource lifecycle |
+| `onClose` | Stream with handler, terminal only | Handler not assumed to have run |
+| Shared mutable list | `parallel().forEach(list::add)` | Race/risk; use collector |
+| Parallel ordering | Parallel `forEach` | Do not rely on order |
+| Count+sum collector | Single terminal `Collector.of` | Count=2, total=325.00 in demo |
+| `toList` mutability | `result.add(...)` | Throws `UnsupportedOperationException` |
+| `Collectors.toList` | Need guaranteed mutable List | Use `toCollection(ArrayList::new)` |
+| Empty batch source | `List.of().stream().toList()` | Valid empty result |
+| Replay after sink failure | Terminal writes partial then fails | Do not reuse; reread source + idempotent sink |
+| Duplicate event | Input has two attempts same ID | Dedup by business identity, not stream instance |
+| Source offsets | Read broker then call terminal | Checkpoint does not advance just from terminal |
+| File modified | Supplier reopens same path | Detect differing snapshot/version; do not assume same input |
+| Java demo | `LazySingleUseDemo` | Demo output and reuse rejection succeed |
 
-### Phân loại kiểm thử
+### Test categories
 
-- **Unit:** hàm map/filter/normalize thuần theo input nhỏ.
-- **Property-based:** với immutable snapshot, output business tương đương theo cùng rules khi chạy bằng stream mới.
-- **Resource:** đếm số file handles/close, inject exception và kiểm tra cleanup.
-- **Failure injection:** sink ghi một phần rồi crash, replay không double count.
-- **Performance:** lượng RAM của `distinct/sorted/groupingBy` với key cardinality lớn.
-- **Concurrency:** parallel output đúng, không dựa vào thứ tự các println.
-- **Integration:** source snapshot/offset, DLQ, sink commit và report publication nhất quán.
+- **Unit:** pure map/filter/normalize functions on small inputs.
+- **Property-based:** with an immutable snapshot, equivalent business output under same rules when run with a new stream.
+- **Resource:** count open file handles/closes, inject exceptions, and verify cleanup.
+- **Failure injection:** partial sink writes then crash; replay must not double count.
+- **Performance:** RAM usage of `distinct/sorted/groupingBy` at high key cardinality.
+- **Concurrency:** correct parallel output without relying on `println` order.
+- **Integration:** consistent source snapshot/offset, DLQ, sink commit, and report publication.
 
-## 25. Sai lầm phổ biến
+## 25. Common mistakes
 
-1. **Cho rằng `filter` chạy ngay khi gọi.** Lambda thường chưa được thực thi trước terminal.
-2. **Dùng cùng Stream cho count rồi sum.** Stream chỉ dùng một lần.
-3. **Cho rằng stream rỗng vẫn dùng lại được.** Terminal rỗng cũng tiêu thụ stream.
-4. **Nghĩ `findFirst` chỉ lấy một phần nên chưa tiêu thụ stream.** Short-circuit vẫn là terminal.
-5. **Tạo hai nhánh từ cùng upstream.** Upstream đã liên kết với pipeline downstream.
-6. **Giữ `Supplier` nhưng trả shared stream.** Supplier phải tạo stream mới.
-7. **Gọi source.stream() hai lần và tin input luôn giống nhau.** Mutable source có thể đổi.
-8. **Nhầm `List.copyOf` với deep copy.** Element objects vẫn có thể mutable.
-9. **Cho `count` chắc chắn gọi mọi `peek`.** Engine có thể tối ưu bỏ traversal.
-10. **Dùng `peek` ghi audit/ACK/sink.** Side effect có thể bị bỏ hoặc thiếu.
-11. **Dùng `forEach` như một transaction.** Output trước lỗi có thể đã ghi.
-12. **Không đóng `Files.lines`.** File handle có thể rò rỉ.
-13. **Để stream lazy thoát khỏi try sau khi nguồn đóng.** Đọc sau đó không hợp lệ.
-14. **Retry terminal trên same Stream sau exception.** Đã tiêu thụ; phải tạo mới từ source.
-15. **Nghĩ lazy đồng nghĩa O(1) RAM.** `sorted/distinct/groupingBy` có thể giữ nhiều state.
-16. **Đặt `limit` sau `sorted` nguồn vô hạn.** Có thể không dừng.
-17. **Nhầm `takeWhile` với `filter`.** Tiền tố khác toàn tập.
-18. **Dựa vào thứ tự side effects trong `parallelStream`.** Có thể không ổn định.
-19. **Dùng shared mutable `ArrayList` trong parallel `forEach`.** Có nguy cơ race.
-20. **Không làm rõ null/missing policy.** Null gây lỗi muộn hoặc bị bỏ không giải thích.
-21. **Coi `Stream.toList` trả mutable `ArrayList`.** Java 17 trả unmodifiable List.
-22. **Coi `Collectors.toList` luôn mutable.** API không bảo đảm concrete mutability.
-23. **Coi Java Stream là distributed event stream.** Nó không có broker offsets/checkpoints.
-24. **Báo job COMPLETED chỉ vì pipeline đã khai báo.** Chưa có terminal/commit.
-25. **Báo output durable chỉ vì `toList` chạy xong.** Chưa ghi sink an toàn.
-26. **Cố rewind Stream thay vì thiết kế source replay.** Không có `reset()`.
-27. **Không pin rule/reference cho replay.** Tạo Stream mới nhưng kết quả có thể khác.
-28. **Dùng `double` và reduction không có chính sách cho tiền.** Dễ sai precision.
-29. **Đưa toàn bộ dataset vào `toList` không tính byte budget.** Có thể OOM.
-30. **Đo hiệu năng chỉ bằng số stage/lệnh code.** Bottleneck nằm ở I/O, state, fanout, downstream.
+1. **Assuming `filter` runs immediately when called.** Lambdas generally do not execute before the terminal.
+2. **Using the same Stream for count then sum.** A Stream is single-use.
+3. **Thinking an empty stream can be reused.** Empty terminals also consume the stream.
+4. **Thinking `findFirst` only takes one item so the stream isn't consumed.** Short-circuit terminals are still terminals.
+5. **Creating two branches from the same upstream.** The upstream is already linked to the downstream pipeline.
+6. **Keeping a `Supplier` that returns a shared stream.** The Supplier must create a new stream each time.
+7. **Calling `source.stream()` twice and assuming input is identical.** Mutable sources can change.
+8. **Confusing `List.copyOf` with deep copy.** Element objects can still be mutable.
+9. **Assuming `count` always calls every `peek`.** The engine can optimize away traversal.
+10. **Using `peek` to write audit/ACK/sink.** Side effects may be skipped or incomplete.
+11. **Treating `forEach` as a transaction.** Outputs before an error may already be written.
+12. **Not closing `Files.lines`.** File handles can leak.
+13. **Letting a lazy stream escape a try block after closing the source.** Reading afterward is invalid.
+14. **Retrying terminal on the same Stream after an exception.** Already consumed; must create a new one from source.
+15. **Thinking lazy means O(1) RAM.** `sorted/distinct/groupingBy` can hold substantial state.
+16. **Putting `limit` after `sorted` on an unbounded source.** May never terminate.
+17. **Confusing `takeWhile` with `filter`.** Prefix differs from whole-dataset filtering.
+18. **Relying on side-effect ordering in `parallelStream`.** It can be nondeterministic.
+19. **Using a shared mutable `ArrayList` in parallel `forEach`.** Causes data races.
+20. **Not clarifying null/missing policy.** Nulls cause late errors or unexplained drops.
+21. **Assuming `Stream.toList` returns a mutable `ArrayList`.** Java 17 returns an unmodifiable List.
+22. **Assuming `Collectors.toList` is always mutable.** API makes no concrete mutability guarantee.
+23. **Treating Java Stream as a distributed event stream.** It lacks broker offsets/checkpoints.
+24. **Marking job COMPLETED just because the pipeline was declared.** No terminal/commit has run.
+25. **Reporting output durable just because `toList` finished.** Not yet safely written to sink.
+26. **Trying to rewind a Stream instead of designing source replay.** There is no `reset()`.
+27. **Not pinning rules/reference for replay.** Creating a new Stream may yield different results.
+28. **Using `double` and unguarded reductions for money.** Prone to precision errors.
+29. **Putting the entire dataset into `toList` without a memory budget.** Risks OOM.
+30. **Measuring performance solely by lines of code/stages.** Bottlenecks lie in I/O, state, fanout, and downstream.
 
-## 26. Checklist sử dụng lazy Stream và one-shot đúng cách
+## 26. Checklist for proper lazy and one-shot Stream usage
 
-- [ ] Phân biệt **collection nguồn**, **Stream pipeline** và **kết quả đã materialize**.
-- [ ] Nhớ intermediate operations chủ yếu **lazy**, terminal operation kích hoạt traversal.
-- [ ] Mỗi Stream object chỉ đi qua **một pipeline và một terminal usage** theo hợp đồng.
-- [ ] Không dùng lại upstream sau khi đã liên kết với downstream.
-- [ ] Không tái sử dụng stream sau `count/findFirst/anyMatch/toList/iterator`.
-- [ ] Khi cần nhiều kết quả, chọn **tạo stream mới**, **một collector**, hoặc **materialize snapshot**.
-- [ ] Nếu dùng `Supplier<Stream<T>>`, mỗi lần `get()` tạo stream mới từ nguồn còn hợp lệ.
-- [ ] Nếu cần replay deterministic, source và rule/reference/code versions được pin rõ.
-- [ ] Không coi việc tạo stream mới là bằng chứng cùng dữ liệu đối với mutable/live sources.
-- [ ] Lambda dùng cho `map/filter` ưu tiên pure, stateless, non-interfering.
-- [ ] Không dùng `peek` để thực hiện audit, checkpoint hoặc side effects bắt buộc.
-- [ ] Không giả định mọi lambda được gọi khi terminal có tối ưu/short-circuit.
-- [ ] Kiểm tra thứ tự `filter/limit/skip/takeWhile/sorted` theo business contract.
-- [ ] Với infinite source, có điều kiện dừng hoặc short-circuit thực sự.
-- [ ] Với `Files.lines`/file-backed stream, dùng **try-with-resources** đúng scope.
-- [ ] Không để lazy stream bị đưa ra ngoài scope tài nguyên đã đóng.
-- [ ] Xử lý exception ném **tại terminal**, không chỉ thời điểm tạo pipeline.
-- [ ] Có null/invalid schema policy, failure identity và side output khi cần.
-- [ ] Parallel Stream không ghi shared mutable state thiếu đồng bộ.
-- [ ] Collector có supplier/accumulator/combiner đúng, phép merge associative phù hợp.
-- [ ] Đã đánh giá memory của `distinct/sorted/groupingBy` và fanout `flatMap`.
-- [ ] Có quota/in-flight/backpressure khi pipeline đọc nguồn lớn hoặc lâu dài.
-- [ ] Batch chỉ công bố khi đã xử lý đủ input và output/sink commit an toàn.
-- [ ] Với streaming thực, source offsets, event time, watermark, checkpoint nằm ngoài Stream API.
-- [ ] Nếu replay sau lỗi, dùng **stream mới từ nguồn có thể đọc lại**, sink idempotent và reconciliation.
-- [ ] Có tests cho lazy, one-shot, short-circuit, resource close, null, exceptions và parallel operations.
-- [ ] Không đồng nhất `Stream.toList` trong RAM với công bố kết quả bền vững.
+- [ ] Distinguish **source collection**, **Stream pipeline**, and **materialized result**.
+- [ ] Remember intermediate operations are mostly **lazy**; the terminal operation triggers traversal.
+- [ ] Each Stream object goes through **one pipeline and one terminal usage** per contract.
+- [ ] Do not reuse an upstream after linking it to a downstream.
+- [ ] Do not reuse a stream after `count/findFirst/anyMatch/toList/iterator`.
+- [ ] When multiple results are needed, choose **creating a new stream**, **a single collector**, or **materializing a snapshot**.
+- [ ] If using `Supplier<Stream<T>>`, ensure each `get()` creates a new stream from a valid source.
+- [ ] For deterministic replay, explicitly pin source and rule/reference/code versions.
+- [ ] Do not treat creating a new stream as proof of identical data for mutable/live sources.
+- [ ] Prefer pure, stateless, non-interfering lambdas for `map/filter`.
+- [ ] Do not use `peek` for audits, checkpoints, or mandatory side effects.
+- [ ] Do not assume every lambda runs when terminals optimize or short-circuit.
+- [ ] Verify the order of `filter/limit/skip/takeWhile/sorted` against the business contract.
+- [ ] For infinite sources, ensure an actual stopping condition or short-circuit.
+- [ ] For `Files.lines`/file-backed streams, use **try-with-resources** in the right scope.
+- [ ] Do not let lazy streams escape the scope of closed resources.
+- [ ] Handle exceptions thrown **at the terminal**, not only at pipeline creation time.
+- [ ] Define null/invalid schema policies, failure identity, and side outputs where needed.
+- [ ] Parallel Streams must not write to unsynchronized shared mutable state.
+- [ ] Collectors must have correct supplier/accumulator/combiner and associative merge functions.
+- [ ] Evaluate memory usage of `distinct/sorted/groupingBy` and `flatMap` fanout.
+- [ ] Enforce quotas/in-flight limits/backpressure when reading large or long-running sources.
+- [ ] Batches publish only after full input processing and safe output/sink commit.
+- [ ] For real streaming, source offsets, event time, watermarks, and checkpoints live outside the Stream API.
+- [ ] For replay after failure, use a **new stream from a re-readable source**, idempotent sinks, and reconciliation.
+- [ ] Include tests for laziness, one-shot, short-circuit, resource closing, nulls, exceptions, and parallel operations.
+- [ ] Do not equate `Stream.toList` in RAM with durable result publication.
 
-**Ghi nhớ:** Java Stream API mô tả một đường xử lý **lười**: phần lớn `filter/map/flatMap/distinct/sorted` chưa xử lý dữ liệu ở thời điểm được khai báo, cho tới khi một **terminal operation** yêu cầu thực thi. Một đối tượng `Stream` sau khi đã **liên kết vào pipeline hoặc được tiêu thụ/đóng** không phải nguồn để tiếp tục chạy lần thứ hai. Trong **DATA_PROCESSING**, muốn tính nhiều kết quả hoặc tái xử lý sau lỗi hãy tạo **stream mới từ nguồn phù hợp**, materialize có chủ đích hoặc dùng collector một lượt; đồng thời quản lý **tài nguyên file, state, nguồn có thể replay, checkpoint và sink commit** ở đúng tầng hệ thống, không gán cho Java Stream những bảo đảm mà nó không cung cấp.
+**Remember:** The Java Stream API describes a **lazy** processing path: most `filter/map/flatMap/distinct/sorted` stages do not process data when declared, waiting until a **terminal operation** demands execution. Once a `Stream` object is **linked into a pipeline or consumed/closed**, it cannot be run a second time. In **DATA_PROCESSING**, to compute multiple results or reprocess after failure, create a **new stream from an appropriate source**, materialize deliberately, or use a single-pass collector; at the same time, manage **file resources, state, replayable sources, checkpoints, and sink commits** at the right system layer rather than attributing guarantees to Java Stream that it does not provide.

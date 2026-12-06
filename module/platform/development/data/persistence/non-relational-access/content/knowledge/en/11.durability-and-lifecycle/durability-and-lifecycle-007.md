@@ -1,77 +1,77 @@
-# Dữ liệu không còn tồn tại khác với dữ liệu chưa đồng bộ tới bản sao
+# Data No Longer Existing Differs from Data Not Yet Synced to Replicas
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **không tồn tại ở nguồn dữ liệu có thẩm quyền**, **đã xóa theo nghiệp vụ**, **đã hết hạn**, **cache miss** và **bản sao chưa bắt kịp**.
-- Giải thích tại sao một câu truy vấn trả `null`, `Optional.empty()`, `nil` hoặc không có row **không đủ** để kết luận bản ghi không tồn tại trong toàn hệ thống.
-- Nhận diện hai chiều của replica lag: **bản ghi vừa tạo chưa hiện ra** và **bản ghi đã xóa vẫn còn xuất hiện**.
-- Áp dụng kiến thức về write acknowledgement, read consistency, TTL, tombstone, soft delete và change propagation khi truy cập MongoDB, Redis, Cassandra, Neo4j từ Java.
-- Thiết kế hợp đồng đọc có ngữ nghĩa rõ ràng, sử dụng version, operation ID hoặc watermark khi có điều kiện để phân biệt dữ liệu cũ với dữ liệu thực sự vắng mặt.
-- Xây dựng kế hoạch đối soát, kiểm thử lỗi mạng và giám sát độ trễ sao chép để hạn chế dữ liệu “sống lại” hoặc bị xóa nhầm.
+- Distinguish **absent at the authoritative data source**, **deleted by business rules**, **expired**, **cache miss**, and **lagging replica**.
+- Explain why a query returning `null`, `Optional.empty()`, `nil`, or zero rows **is not enough** to conclude a record does not exist anywhere in the system.
+- Recognize both directions of replica lag: **newly created records not yet appearing** and **deleted records still appearing**.
+- Apply knowledge of write acknowledgments, read consistency, TTL, tombstones, soft deletes, and change propagation when accessing MongoDB, Redis, Cassandra, and Neo4j from Java.
+- Design read contracts with explicit semantics using versions, operation IDs, or watermarks where feasible to separate stale data from truly absent data.
+- Build reconciliation plans, network fault tests, and replication lag monitoring to prevent data "resurrection" or accidental deletion.
 
-## 1. Bài toán: cùng một ID nhưng mỗi nơi trả lời khác nhau
+## 1. The Problem: One ID, Different Answers Everywhere
 
-Module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** khảo sát các mô hình lưu trữ NoSQL gồm document, key-value, wide-column và graph, với các driver Java cho MongoDB, Redis, Cassandra, Neo4j. Trong một ứng dụng phân tán, dữ liệu của một đối tượng có thể xuất hiện dưới nhiều hình thức: bản ghi nguồn, replica, cache, bảng đọc phục vụ truy vấn hoặc node/quan hệ của một mô hình graph.
+Module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** examines NoSQL storage models—document, key-value, wide-column, and graph—using Java drivers for MongoDB, Redis, Cassandra, and Neo4j. In a distributed application, an entity's data may appear in several places: source records, replicas, caches, read tables, or graph nodes and relationships.
 
-Giả sử dịch vụ tạo đơn hàng `o-117`, ghi thành công vào MongoDB rồi trả HTTP `201 Created`. Chỉ vài mili giây sau:
-
-~~~text
-MongoDB primary:        order o-117 đã tồn tại
-MongoDB secondary B:    chưa áp dụng thay đổi
-Redis cache:            chưa có key order:shop-a:o-117
-Cassandra projection:   chưa có hàng tương ứng
-Neo4j projection:       chưa có node/quan hệ của đơn
-~~~
-
-Nếu API đọc từ Redis gọi `GET` và nhận `nil`, hoặc truy vấn Neo4j không thấy node, câu trả lời chính xác có thể chỉ là **“đường đọc này chưa có dữ liệu”**. Nó không chứng minh “đơn hàng không tồn tại”.
-
-Một trường hợp ngược lại xảy ra khi xóa đơn:
+Suppose a service creates order `o-117`, writes it successfully to MongoDB, and returns HTTP `201 Created`. A few milliseconds later:
 
 ~~~text
-MongoDB nguồn:          order o-117 đã được đánh dấu deleted
-Redis cache:            còn payload cũ
-Cassandra projection:   vẫn có hàng
-Neo4j projection:       vẫn có quan hệ đến đơn
+MongoDB primary:        order o-117 already exists
+MongoDB secondary B:    has not yet applied the change
+Redis cache:            lacks key order:shop-a:o-117
+Cassandra projection:   lacks the corresponding row
+Neo4j projection:       lacks the order node/relationships
 ~~~
 
-Lúc này một đường đọc cũ có thể trả dữ liệu của **đơn đã bị xóa theo nghiệp vụ**. Vì vậy, hai câu hỏi luôn cần tách:
+If a read API calls Redis `GET` and gets `nil`, or queries Neo4j and finds no node, the accurate statement may merely be **"this read path does not have the data yet."** It does not prove "the order does not exist."
 
-1. **Dữ liệu thực sự còn tồn tại và hợp lệ tại nguồn có thẩm quyền không?**
-2. **Nơi đang đọc đã quan sát và áp dụng đủ những thay đổi liên quan chưa?**
+The opposite happens when deleting an order:
 
-Không biết câu trả lời thứ hai thì không thể suy luận chắc chắn câu thứ nhất chỉ từ một lần đọc thất bại.
+~~~text
+MongoDB source:         order o-117 marked deleted
+Redis cache:            still holds stale payload
+Cassandra projection:   row still exists
+Neo4j projection:       relationship to order still exists
+~~~
 
-## 2. Từ “không có dữ liệu” tới các trạng thái có ý nghĩa
+Here a stale read path can return data for a **business-deleted order**. Hence two questions must always stay separate:
 
-### 2.1. Các trạng thái thường bị gộp thành `null`
+1. **Does the data actually exist and remain valid at the authoritative source?**
+2. **Has the store being read observed and applied all relevant changes yet?**
 
-| Quan sát hoặc trạng thái | Ý nghĩa | Ví dụ | Có thể tự trả “không tồn tại” không? |
+Without knowing the answer to the second question, you cannot reliably deduce the first from a single empty read.
+
+## 2. From "No Data" to Meaningful States
+
+### 2.1. States Often Collapsed into `null`
+
+| Observation or state | Meaning | Example | Can you automatically return "does not exist"? |
 | --- | --- | --- | --- |
-| **Never existed** | Khóa chưa từng được tạo trong phạm vi đang xét | Chưa có đơn `o-999` tại nguồn | Có thể kết luận *không tìm thấy tại thời điểm đọc* nếu đọc đúng nguồn và bảo đảm phù hợp |
-| **Logically deleted** | Nguồn ghi nhận đối tượng đã bị xóa theo nghiệp vụ | `deletedAt != null`, trạng thái `DELETED` | Có, với API chỉ trả tài nguyên đang hoạt động; có thể cần 410 theo hợp đồng |
-| **Physically removed** | Payload hoặc row/node đã bị loại khỏi nơi lưu | MongoDB `deleteOne`, Redis `DEL` | Cần xác nhận đó là nơi có thẩm quyền và không có đồng bộ còn trễ |
-| **Expired** | Dữ liệu hết hạn theo TTL/lifecycle | Redis key hết TTL, Cassandra cell TTL | Tùy dữ liệu đó là cache hay nguồn có thẩm quyền |
-| **Evicted** | Cache loại key do chính sách bộ nhớ | Redis evict key | Không: nguồn có thể vẫn còn |
-| **Replica lag** | Bản sao chưa áp dụng phiên bản mới | Secondary vẫn ở version 7 khi nguồn ở 8 | Không |
-| **Projection lag** | Read model chưa xử lý sự kiện mới | Cassandra bảng đọc thiếu đơn vừa tạo | Không |
-| **Read filtered** | Query/ACL/status filter không chọn bản ghi | Lọc `deleted=false` hoặc sai tenant | Không, nếu chưa phân biệt lý do filter |
-| **Unavailable/timeout** | Không đọc được vì sự cố | Node mất kết nối, quorum thiếu | Không |
+| **Never existed** | Key was never created within the inspected scope | No order `o-999` at source | Can conclude *not found at read time* if reading the right source with sufficient guarantees |
+| **Logically deleted** | Source recorded business deletion | `deletedAt != null`, status `DELETED` | Yes, for APIs returning active resources; may require 410 per contract |
+| **Physically removed** | Payload, row, or node removed from storage | MongoDB `deleteOne`, Redis `DEL` | Need confirmation that it is the authoritative source and no delayed sync remains |
+| **Expired** | Data passed TTL/lifecycle deadline | Redis key expired, Cassandra cell TTL | Depends on whether the store is a cache or authoritative source |
+| **Evicted** | Cache dropped key under memory policy | Redis evicted key | No: source may still hold it |
+| **Replica lag** | Replica has not yet applied latest version | Secondary at version 7 while source is at 8 | No |
+| **Projection lag** | Read model has not yet processed new event | Cassandra read table missing newly created order | No |
+| **Read filtered** | Query/ACL/status filter excluded the record | Filtering `deleted=false` or wrong tenant | No, unless the filter reason is distinguished |
+| **Unavailable/timeout** | Unreadable due to failure | Node disconnected, missing quorum | No |
 
-**Không tìm thấy** là một **kết quả quan sát của truy vấn**, không tự động là sự thật toàn cục, vĩnh viễn về vòng đời thực thể. Ngay cả khi một lần đọc có thẩm quyền trả vắng mặt, một request khác vẫn có thể tạo thực thể sau thời điểm đó.
+**"Not found"** is a **query observation**, not automatically a global, permanent truth about entity lifecycle. Even after an authoritative read returns absent, another request can create the entity the very next moment.
 
-### 2.2. Ba tầng cần nêu rõ trong báo cáo lỗi
+### 2.2. Three Layers to Distinguish in Incident Reports
 
-- **Source truth:** nơi bảo vệ bản ghi và bất biến nghiệp vụ; ví dụ MongoDB collection đơn hàng.
-- **Replica/copy:** các node cùng tham gia lưu một dữ liệu trong một database cluster.
-- **Derived read model:** cache Redis, bảng Cassandra, đồ thị Neo4j hoặc search index được đồng bộ từ nguồn.
+- **Source truth:** protects records and business invariants; e.g., the MongoDB orders collection.
+- **Replica/copy:** nodes participating in storing data within one database cluster.
+- **Derived read model:** Redis caches, Cassandra tables, Neo4j graphs, or search indexes synced from the source.
 
-Một secondary MongoDB và một Redis cache đều có thể trả dữ liệu cũ, nhưng **không có cùng cơ chế bảo đảm tính nhất quán**. Write concern của MongoDB không điều khiển tốc độ consumer cập nhật Redis, và `WAIT` của Redis cũng không khiến Cassandra hay Neo4j bắt kịp.
+Both a MongoDB secondary and a Redis cache can return stale data, yet **they do not share the same consistency guarantees**. MongoDB write concern does not govern how fast consumers update Redis, and Redis `WAIT` does not make Cassandra or Neo4j catch up.
 
-### 2.3. Không đánh đồng field vắng mặt và bản ghi vắng mặt
+### 2.3. Do Not Equate a Missing Field with a Missing Record
 
-Hai trường hợp khác nhau:
+Two different situations:
 
 ~~~json
 {"orderId":"o-117","note":null}
@@ -81,117 +81,117 @@ Hai trường hợp khác nhau:
 Query orderId=o-117 -> 0 records
 ~~~
 
-Trong MongoDB, `note` có thể **thiếu**, **có giá trị BSON null** hoặc **có giá trị khác**. Trong Cassandra và Neo4j, “null” có thể mang semantics xóa/vắng giá trị. Nhưng đó là tình trạng **một thuộc tính**, không nhất thiết nói thực thể `o-117` đã bị xóa.
+In MongoDB, `note` can be **absent**, **BSON null**, or **another value**. In Cassandra and Neo4j, "null" can carry deletion/absence semantics. Yet that reflects **one attribute**, not necessarily that entity `o-117` was deleted.
 
-Để kiểm tra vòng đời, cần định nghĩa riêng **khóa thực thể**, **trạng thái xóa** và **ngữ nghĩa trả về của query**.
+To track lifecycle, separately define **entity identity**, **deletion status**, and **query return semantics**.
 
-## 3. Hai dòng thời gian đối xứng: tạo mới và xóa
+## 3. Two Symmetric Timelines: Creation and Deletion
 
-### 3.1. Tạo mới: dữ liệu tồn tại ở nguồn nhưng bản sao chưa thấy
+### 3.1. Creation: Data Exists at Source Yet Is Invisible on Replicas
 
 ~~~mermaid
 sequenceDiagram
     participant C as Java client
-    participant P as Nguồn/primary
-    participant R as Replica chậm
+    participant P as Source/primary
+    participant R as Lagging replica
     C->>P: CREATE order o-117
-    P->>P: Ghi, áp dụng điều kiện ACK
-    P-->>C: Success (theo write concern)
+    P->>P: Write, satisfy ACK policy
+    P-->>C: Success (per write concern)
     C->>R: GET order o-117
-    R-->>C: Không tìm thấy
-    Note over C,R: Vắng mặt tại R không chứng minh nguồn chưa có
-    P-->>R: Replica nhận và áp dụng thay đổi
+    R-->>C: Not found
+    Note over C,R: Absence at R does not prove source lacks it
+    P-->>R: Replica receives and applies change
     C->>R: GET order o-117
-    R-->>C: Order tồn tại
+    R-->>C: Order exists
 ~~~
 
-Một ứng dụng sai có thể thấy lần đọc đầu “không có đơn” rồi **tạo lại đơn bằng ID mới**, dẫn đến hai thực thể. Một ứng dụng đúng giữ **ID/idempotency key ổn định** và đọc nguồn hoặc chờ replica theo cơ chế được hỗ trợ trước khi quyết định thử lại.
+A buggy application might see the first read say "no order" and **recreate the order with a new ID**, producing two entities. A proper application keeps a **stable ID / idempotency key** and reads the source or waits for replicas via supported mechanisms before deciding to retry.
 
-### 3.2. Xóa: nguồn đã xóa nhưng bản sao vẫn trả bản cũ
+### 3.2. Deletion: Source Deleted Yet Replicas Return Old Copies
 
 ~~~mermaid
 sequenceDiagram
     participant A as Java API
-    participant P as Nguồn/primary
-    participant R as Replica chậm
+    participant P as Source/primary
+    participant R as Lagging replica
     A->>P: DELETE order o-117
-    P->>P: Áp dụng xóa, ACK theo chính sách
+    P->>P: Apply delete, ACK per policy
     P-->>A: Success
     A->>R: GET order o-117
-    R-->>A: Trả bản cũ
-    Note over A,R: Có dữ liệu tại replica không chứng minh dữ liệu còn hợp lệ
-    P-->>R: Replica áp dụng xóa
+    R-->>A: Returns stale version
+    Note over A,R: Data at replica does not prove data is still valid
+    P-->>R: Replica applies delete
     A->>R: GET order o-117
-    R-->>A: Không tìm thấy
+    R-->>A: Not found
 ~~~
 
-Điều này quan trọng đối với dữ liệu nhạy cảm: người dùng đã bị thu hồi quyền nhưng cache hoặc replica còn giữ quyền cũ, hay đơn đã bị hủy nhưng một bảng đọc vẫn hiển thị như có thể giao hàng.
+This matters for sensitive data: a user's access was revoked yet caches or replicas still grant old access, or an order was canceled while a read table still shows it ready to ship.
 
-### 3.3. Vì sao “đợi vài giây” không phải hợp đồng nhất quán?
+### 3.3. Why "Wait a Few Seconds" Is Not a Consistency Contract
 
-Độ trễ đồng bộ phụ thuộc:
+Synchronization latency depends on:
 
-- Băng thông, độ trễ mạng, phân vùng mạng và vị trí datacenter.
-- Tải trên primary/replica, queue consumer và tiến độ apply.
-- Chính sách read/write consistency, routing, timeout và failover.
-- Trạng thái index, TTL, background jobs, compaction và repair.
-- Lỗi sự kiện, retry, poison messages hoặc một consumer đã dừng.
+- Bandwidth, network latency, partitions, and datacenter placement.
+- Load on primaries/replicas, consumer queues, and apply progress.
+- Read/write consistency policies, routing, timeouts, and failovers.
+- Index state, TTLs, background jobs, compaction, and repairs.
+- Event failures, retries, poison messages, or stopped consumers.
 
-Một `Thread.sleep(1000)` chỉ làm tăng thời gian; nó **không chứng minh** replica đã bắt kịp. Với yêu cầu cần biết một phiên bản cụ thể đã hiện diện, nên dùng **session/bookmark/version check, watermark hoặc đường đọc đủ bảo đảm** theo công nghệ thật.
+A `Thread.sleep(1000)` only wastes time; it **never proves** replicas caught up. When you need to ensure a specific version is visible, use **sessions/bookmarks/version checks, watermarks, or sufficiently guaranteed read paths** supported by the technology.
 
-## 4. Xác nhận ghi khác xác nhận mọi bản sao đã hội tụ
+## 4. Write Acknowledgment Differs from All Copies Converging
 
-### 4.1. Nhận ACK ở quorum không đồng nghĩa tất cả node mới
+### 4.1. Quorum ACK Does Not Mean Every Node Is Up to Date
 
-Giả sử một bản ghi có ba replica:
+Suppose a record has three replicas:
 
 ~~~text
                  Replica A      Replica B      Replica C
-Trước ghi:       version=7      version=7      version=7
-Sau ghi bước 1:  version=8      version=7      version=7
-Sau ghi bước 2:  version=8      version=8      version=7
-Sau ghi bước 3:  version=8      version=8      version=8
+Before write:    version=7      version=7      version=7
+After step 1:    version=8      version=7      version=7
+After step 2:    version=8      version=8      version=7
+After step 3:    version=8      version=8      version=8
 ~~~
 
-Nếu hợp đồng ghi chỉ yêu cầu **hai trong ba** replica xác nhận, client có thể nhận ACK ở bước 2. Replica C vẫn ở version 7. Không thể chỉ dựa trên ACK đó để coi C đã sẵn sàng phục vụ read-your-writes.
+If the write contract requires only **two of three** replicas to acknowledge, the client receives ACK at step 2. Replica C remains at version 7. You cannot rely solely on that ACK to treat C as ready for read-your-writes.
 
-Một số database có cơ chế quorum, một số có primary–secondary, một số có đồng thuận cho các loại transaction. **Không gán cùng semantics cho một từ “majority” ở mọi engine.**
+Some databases use quorum mechanisms, some primary–secondary replication, and some consensus per transaction class. **Never assign identical semantics to the word "majority" across different engines.**
 
-### 4.2. Read concern, read preference và consistency level phải đi cùng nhau
+### 4.2. Read Concern, Read Preference, and Consistency Levels Work Together
 
-| Câu hỏi | Điều cần thiết kế |
+| Question | What must be designed |
 | --- | --- |
-| “Lệnh ghi đã được node nào xác nhận?” | Write concern/consistency level |
-| “Lệnh đã có độ bền theo phạm vi lỗi nào?” | Journal, persistence, commit semantics, quorum và backup |
-| “Một lần đọc có thể vào node nào?” | Read preference, routing và topology |
-| “Đọc thấy phiên bản nào?” | Read concern, read CL, causal token/bookmark, version |
-| “Cache đã làm mới chưa?” | Invalidation/update event, watermark, TTL, retry |
-| “Bản sao mới hơn bản khác?” | Replica lag, replication offset, applied version |
+| "Which nodes acknowledged the write?" | Write concern / consistency level |
+| "What failure scope is the write durable against?" | Journals, persistence, commit semantics, quorum, and backups |
+| "Which node can a read hit?" | Read preference, routing, and topology |
+| "Which version does a read observe?" | Read concern, read CL, causal tokens/bookmarks, versions |
+| "Has the cache refreshed yet?" | Invalidation/update events, watermarks, TTL, retries |
+| "Is one copy newer than another?" | Replica lag, replication offsets, applied versions |
 
-**Durability** là khả năng dữ liệu tồn tại sau các loại sự cố đã được thiết kế bảo vệ; **freshness/visibility** là mức mới của dữ liệu khi đọc. Một dữ liệu đã được ghi bền không tự xuất hiện tức thời trên mọi read model.
+**Durability** is whether data survives designed failures; **freshness/visibility** is how up-to-date reads are. Durably written data does not appear instantaneously across every read model.
 
-### 4.3. R + W lớn hơn RF: hữu ích nhưng không phải định lý áp dụng mọi nơi
+### 4.3. R + W > RF: Helpful, Not a Universal Theorem
 
-Với hệ quorum-style như Cassandra, công thức trực giác:
+In quorum-style systems like Cassandra, the intuition:
 
 \[
 R + W > RF
 \]
 
-cho biết các tập replica được dùng cho một phép đọc và một phép ghi có giao nhau khi cùng xét đúng phạm vi và điều kiện. Nhưng:
+indicates that replica sets used for a read and a write overlap when evaluated in the same scope and conditions. However:
 
-- Giao nhau không tự tạo **linearizability** cho mọi cập nhật có tranh chấp.
-- Timestamp, các bản ghi đồng thời, read reconciliation, repair và topology ảnh hưởng kết quả cụ thể.
-- Không áp công thức trực tiếp lên Redis primary–replica hay một projection được đồng bộ bằng event.
-- Một read từ cache ngoài database không được tính vào `R` trong công thức.
+- Overlap alone does not automatically guarantee **linearizability** under concurrent contended updates.
+- Timestamps, concurrent writes, read reconciliation, repairs, and topology affect outcomes.
+- Do not apply this formula directly to Redis primary–replica setups or event-synced projections.
+- Reading an external cache does not count toward `R` in the formula.
 
-Phải xác định **nguồn nào**, **partition nào**, **datacenter nào** và **loại thao tác nào** đang được đo.
+Always specify **which source**, **which partition**, **which datacenter**, and **which operation type** is being evaluated.
 
-## 5. Xóa logic, xóa vật lý, TTL và tombstone
+## 5. Logical Delete, Physical Delete, TTL, and Tombstones
 
-### 5.1. Xóa logic (*soft delete*)
+### 5.1. Logical Delete (*Soft Delete*)
 
-Nguồn vẫn giữ một bản ghi mang trạng thái đã xóa:
+The source retains a record carrying a deleted status:
 
 ~~~json
 {
@@ -203,47 +203,47 @@ Nguồn vẫn giữ một bản ghi mang trạng thái đã xóa:
 }
 ~~~
 
-Ưu điểm:
+Benefits:
 
-- Có bằng chứng rõ **thực thể đã tồn tại và đã được xóa**, khác với chưa từng tồn tại.
-- Consumer đến muộn có thể đối chiếu `version=12` với bản cũ `version=11`.
-- Hỗ trợ thời gian lưu giữ, audit, khôi phục có kiểm soát và phòng chống một event cũ “tạo lại” entity.
+- Clear evidence **the entity existed and was deleted**, distinct from never existing.
+- Late consumers can compare `version=12` against stale `version=11`.
+- Supports retention periods, auditing, controlled recovery, and prevents stale events from recreating the entity.
 
-Đánh đổi:
+Trade-offs:
 
-- Query phải lọc `deletedAt == null` hoặc `status != DELETED` theo hợp đồng.
-- Index, uniqueness và danh sách phân trang cần xử lý bản ghi đã xóa.
-- Việc lưu metadata của đối tượng đã xóa phải tuân thủ retention, quyền riêng tư và chính sách xóa dữ liệu.
+- Queries must filter `deletedAt == null` or `status != DELETED` per contract.
+- Indexes, uniqueness, and pagination lists must account for deleted records.
+- Keeping metadata of deleted objects must comply with retention, privacy, and data-erasure policies.
 
-**Soft delete không thay thế nghĩa vụ xóa thật** khi có yêu cầu pháp lý hoặc chính sách dữ liệu. Có thể giữ **tombstone tối thiểu, không chứa dữ liệu nhạy cảm** trong một thời gian phù hợp rồi dọn khi đủ điều kiện.
+**Soft delete does not replace actual deletion obligations** under legal or data policies. You can keep a **minimal, non-sensitive tombstone** for a suitable window and purge once eligible.
 
-### 5.2. Xóa vật lý (*hard delete*)
+### 5.2. Physical Delete (*Hard Delete*)
 
-Khi database thật sự xóa một document/row/node hoặc key, đường đọc có thể trả không có dữ liệu. Tuy nhiên:
+When the database actually deletes a document, row, node, or key, read paths may return no data. However:
 
-1. Replica khác có thể chưa áp dụng thao tác xóa.
-2. Backup/snapshot có thể vẫn chứa dữ liệu theo chính sách retention.
-3. Projection/caches có thể còn bản cũ.
-4. Một event đến sai thứ tự có thể tạo lại representation cũ nếu không có version/tombstone chống lại.
+1. Other replicas may not yet have applied the delete.
+2. Backups/snapshots may still contain the data per retention policy.
+3. Projections/caches may retain stale copies.
+4. An out-of-order event can recreate an old representation unless guarded by versions/tombstones.
 
-**Không còn trên primary** là một quan sát hữu ích, nhưng chưa chứng minh không còn ở mọi bản sao và bản sao lưu.
+**"No longer on primary"** is a useful observation, not proof that every replica and backup is clear.
 
-### 5.3. TTL không phải một mốc xóa đồng bộ tuyệt đối
+### 5.3. TTL Is Not an Absolute Synchronized Deletion Instant
 
-**TTL (time to live)** chỉ ra thời hạn tồn tại hoặc hạn sử dụng dữ liệu, nhưng cách thực thi khác nhau:
+**TTL (time to live)** sets an existence or validity duration, yet enforcement differs:
 
-- Redis xử lý expiration theo cơ chế của key và có thể xóa do eviction riêng.
-- MongoDB TTL index có background process xóa document; thời điểm xóa vật lý **không bảo đảm xảy ra đúng mili giây hết hạn**.
-- Cassandra TTL khiến các giá trị hết hạn không còn được coi là live và có thể tạo tombstone/ảnh hưởng compaction.
-- Neo4j không có một TTL property mặc định tương đương cho mọi node trong core Cypher; cần job/lifecycle logic nếu nghiệp vụ yêu cầu.
+- Redis handles expiration via key mechanisms and may also remove keys separately via eviction.
+- MongoDB TTL indexes rely on a background worker; physical removal **is not guaranteed at the exact millisecond of expiry**.
+- Cassandra TTL makes expired values cease to be live and can produce tombstones/compaction work.
+- Neo4j has no equivalent built-in default TTL property across core Cypher; requires cleanup jobs/lifecycle logic if needed.
 
-Phải phân biệt **đã quá hạn để phục vụ nghiệp vụ** với **đã dọn vật lý khỏi mọi nơi lưu trữ**.
+Distinguish **expired for business use** from **physically purged across all storage**.
 
-### 5.4. Tombstone là bằng chứng xóa, không chỉ rác cần dọn
+### 5.4. Tombstones Are Deletion Evidence, Not Mere Garbage
 
-Tombstone có thể được dùng để bảo đảm những replica nhận dữ liệu chậm biết rằng một giá trị trước đây đã bị xóa. Ở hệ có mô hình replication và reconciliation kiểu Cassandra, xóa quá sớm thông tin tombstone khi một replica chưa bắt kịp có thể dẫn đến **resurrection (zombie data)** trong những điều kiện lỗi/repair nhất định.
+Tombstones ensure lagging replicas learn that a value was previously deleted. In Cassandra-style replication and reconciliation models, dropping tombstone info prematurely while a replica lags behind can cause **resurrection (zombie data)** under certain failure/repair conditions.
 
-Ở tầng ứng dụng, event:
+At the application layer, an event:
 
 ~~~json
 {
@@ -255,13 +255,13 @@ Tombstone có thể được dùng để bảo đảm những replica nhận d�
 }
 ~~~
 
-có thể là một dạng **logical tombstone** cho read model. Consumer không nên xóa hết thông tin `entityVersion` nếu vẫn có khả năng nhận event `OrderCreated`/`OrderUpdated` version 11 đến muộn.
+serves as a **logical tombstone** for read models. Consumers must not discard `entityVersion` metadata while late `OrderCreated`/`OrderUpdated` events at version 11 might still arrive.
 
-## 6. MongoDB: document bị xóa khác secondary chưa bắt kịp
+## 6. MongoDB: Deleted Document vs. Lagging Secondary
 
-### 6.1. Tạo mới với majority write concern
+### 6.1. Creating with Majority Write Concern
 
-Giả sử MongoDB là nguồn có thẩm quyền của đơn hàng. Ứng dụng có thể chọn `w:"majority"` khi ghi:
+Suppose MongoDB is the authoritative order source. The application can specify `w:"majority"` on writes:
 
 ~~~javascript
 db.orders.insertOne(
@@ -275,9 +275,9 @@ db.orders.insertOne(
 );
 ~~~
 
-Một ACK majority **không** chứng minh tất cả secondary đã apply bản ghi. Nếu đọc qua `readPreference: secondary`, một secondary trễ có thể chưa có document. `wtimeout` cũng có thể khiến client không biết liệu ghi đã được primary áp dụng nhưng chưa đạt điều kiện ACK hay chưa.
+A majority ACK **does not** prove every secondary applied the write. Reading via `readPreference: secondary` can still hit a lagging secondary lacking the document. `wtimeout` can also leave the client uncertain whether the primary applied the write without meeting the ACK threshold in time.
 
-Trong production, hãy cấu hình write concern theo API/driver và phiên bản deployment thực tế. Nếu chỉ cần ví dụ MongoDB Java Sync Driver:
+In production, configure write concern per API/driver and deployment version. Using the MongoDB Java Sync Driver:
 
 ~~~java
 import com.mongodb.WriteConcern;
@@ -301,27 +301,27 @@ final class MongoAuthoritativeOrders {
 }
 ~~~
 
-Ví dụ không xử lý unique conflict/idempotency; trong triển khai thật cần **ID ổn định** và translator để phân loại trường hợp insert bị lặp hoặc timeout kết quả chưa rõ. `WriteConcern.MAJORITY` cũng không có nghĩa dữ liệu đã được ghi sang Redis.
+This example omits unique-conflict/idempotency handling; real deployments need **stable IDs** and translators distinguishing duplicate inserts from uncertain timeouts. `WriteConcern.MAJORITY` also does not mean data was written to Redis.
 
-### 6.2. Query `find()` không trả document: thiếu ở đâu?
+### 6.2. `find()` Returns Nothing: Where Is It Missing?
 
-Hai query có thể cho kết quả khác nhau trong một khoảng ngắn:
+Two queries can return different results briefly:
 
 ~~~javascript
-// Câu 1: đọc primary với chính sách phù hợp.
+// Query 1: read primary under appropriate policy.
 db.orders.findOne({ _id: "o-117", tenantId: "shop-a" });
 
-// Câu 2: cùng filter nhưng client được cấu hình đọc secondary.
-// Có thể trả null nếu secondary chưa áp dụng bản ghi.
+// Query 2: same filter, but client configured to read secondaries.
+// May return null if the secondary has not yet applied the write.
 ~~~
 
-`readPreference` quyết định nơi được ưu tiên đọc; `readConcern` quyết định loại dữ liệu được phép quan sát theo semantics MongoDB. **`readConcern: "majority"` trên một secondary không tự chứng minh đó là phiên bản mới nhất theo thời gian thực**, và cũng không đồng nghĩa mọi secondary đã bắt kịp.
+`readPreference` chooses which member serves the read; `readConcern` decides what state visibility is permitted per MongoDB semantics. **`readConcern: "majority"` on a secondary does not guarantee real-time latest state**, nor does it mean all secondaries caught up.
 
-Để đảm bảo **read-your-writes**, cần xây đúng đường đọc: có thể đọc nguồn/primary với mức concern phù hợp hoặc dùng causal session cho chuỗi thao tác có các điều kiện được hỗ trợ. Một session nhân quả có thể khiến thao tác đọc đợi node đáp ứng tiến độ yêu cầu, thay vì trả ngay một bản cũ.
+For **read-your-writes**, build the right read path: read the source/primary with fitting concern, or use causal sessions across supported operation sequences. A causal session allows reads to wait until a node satisfies required progress instead of immediately returning stale state.
 
-### 6.3. Soft delete để giữ bằng chứng phiên bản
+### 6.3. Soft Delete to Preserve Version Evidence
 
-Một thao tác có điều kiện trên một document:
+A conditional single-document operation:
 
 ~~~javascript
 db.orders.updateOne(
@@ -341,9 +341,9 @@ db.orders.updateOne(
 );
 ~~~
 
-MongoDB update một document là thao tác nguyên tử theo semantics engine; filter version giúp ngăn xóa dựa trên snapshot cũ. Nếu `matchedCount=0`, có thể entity không tồn tại, đã bị xóa, sai tenant hoặc stale version. Cần đọc/đối soát có kiểm soát thay vì trả 404 mù quáng.
+Single-document MongoDB updates are atomic per engine semantics; the version filter prevents deleting based on a stale snapshot. If `matchedCount=0`, the entity may not exist, already be deleted, belong to another tenant, or have a stale version. Read/reconcile intentionally rather than blindly returning 404.
 
-Khi API chỉ trả đơn đang hoạt động:
+When the API returns only active orders:
 
 ~~~javascript
 db.orders.findOne({
@@ -353,17 +353,17 @@ db.orders.findOne({
 });
 ~~~
 
-Không có kết quả sau query này **không đủ** phân biệt “chưa từng có” với “đã soft delete”: filter cố ý che đối tượng đã xóa. Nếu API cần phân biệt (ví dụ 404 và 410), phải làm thêm bước tra metadata từ nguồn được phép đọc theo chính sách bảo mật.
+Getting no result here **cannot distinguish** "never existed" from "soft-deleted": the filter deliberately hides deleted items. If the API distinguishes them (e.g., 404 vs. 410), query metadata from an authorized source per security policy.
 
-### 6.4. Xóa cứng và TTL
+### 6.4. Hard Delete and TTL
 
 ~~~javascript
 db.orders.deleteOne({ _id: "o-117", tenantId: "shop-a" });
 ~~~
 
-Khi xóa cứng và không giữ tombstone, việc phân biệt “chưa từng tồn tại” với “đã xóa” có thể không còn khả thi nếu không có audit log/record lifecycle riêng. Secondary chưa áp dụng xóa vẫn có thể trả document cũ theo read routing.
+When hard-deleting without tombstones, distinguishing "never existed" from "deleted" becomes impossible without separate audit logs or lifecycle ledgers. A secondary that has not applied the delete can still serve the stale document under secondary read routing.
 
-Một collection dành cho dữ liệu tạm có thể dùng TTL index:
+A collection for temporary items can use a TTL index:
 
 ~~~javascript
 db.temporaryTokens.createIndex(
@@ -372,69 +372,69 @@ db.temporaryTokens.createIndex(
 );
 ~~~
 
-Token đã quá thời hạn **phải bị từ chối bởi kiểm tra nghiệp vụ theo `expiresAt`**, kể cả nếu TTL worker chưa xóa document vật lý. Không dựa vào một TTL cleanup bất đồng bộ để quyết định token còn hợp lệ.
+Expired tokens **must be rejected by business checks against `expiresAt`**, even if the TTL worker has not physically removed the document yet. Never rely on asynchronous TTL cleanup to decide whether a token is valid.
 
-### 6.5. Change stream và mô hình đọc ngoài cluster
+### 6.5. Change Streams and External Read Models
 
-Nếu Redis/Cassandra/Neo4j được cập nhật từ MongoDB change stream hoặc outbox:
+When Redis/Cassandra/Neo4j are updated via MongoDB change streams or an outbox:
 
-- Một write ACK trong MongoDB chưa có nghĩa consumer đã đọc event.
-- Consumer có thể ngắt kết nối, replay event hoặc cần khôi phục token/tiến độ.
-- Event tạo và event xóa phải có thứ tự/phiên bản có thể kiểm tra.
-- Nếu resume không còn khả thi do cửa sổ lịch sử hoặc sự cố khác, cần **rebuild** và đối soát read model, không đơn giản bỏ qua sự kiện cũ.
+- A MongoDB write ACK does not mean consumers read the event.
+- Consumers can disconnect, replay events, or need resume tokens/progress recovery.
+- Creation and deletion events must carry verifiable ordering/versions.
+- If resuming is impossible due to history window expiration or failure, **rebuild** and reconcile the read model rather than ignoring old events.
 
-Replication nội bộ MongoDB và cập nhật projection liên database là **hai kênh khác nhau**, phải đo lag riêng.
+MongoDB internal replication and cross-database projection updates are **two separate channels** whose lags must be measured independently.
 
-## 7. Redis: key không có không đồng nghĩa đối tượng đã biến mất
+## 7. Redis: Missing Key Does Not Mean the Object Disappeared
 
-### 7.1. `GET nil`, TTL và eviction
+### 7.1. `GET nil`, TTL, and Eviction
 
 ~~~redis
 GET order:shop-a:o-117
 TTL order:shop-a:o-117
 ~~~
 
-Với Redis string key:
+For a Redis string key:
 
-- `GET` trả **nil** nếu key không có tại nơi đọc.
-- `TTL` trả `-2` khi key không tồn tại theo quan sát hiện tại.
-- `TTL` trả `-1` nếu key đang tồn tại nhưng không được gắn thời gian hết hạn.
-- `TTL` trả số giây TTL còn lại đối với key có thời hạn.
+- `GET` returns **nil** if absent at the queried instance.
+- `TTL` returns `-2` if the key does not exist at inspection time.
+- `TTL` returns `-1` if the key exists with no expiration.
+- `TTL` returns remaining seconds if the key has an expiry.
 
-**Quan trọng:** `GET` rồi `TTL` là hai lệnh có thể quan sát hai thời điểm khác nhau nếu key bị xóa, hết hạn hoặc được thay giữa chừng. Bộ đôi kết quả này **không đủ** để xác định nguyên nhân vắng mặt.
+**Important:** `GET` followed by `TTL` are two separate commands observing two moments if the key changes, expires, or gets deleted in between. This pair **cannot determine** why the key is absent.
 
-Một key không tồn tại có thể do:
+A key can be missing because:
 
-1. Chưa từng được cache.
-2. Cache vừa khởi động lại/chưa warm.
-3. Key đã hết TTL.
-4. Bị evict vì `maxmemory` policy.
-5. Đã được chủ động `DEL`/`UNLINK` sau sự kiện xóa.
-6. Đang đọc replica chưa nhận `SET`.
-7. Prefix/key namespace do ứng dụng dựng sai.
+1. Never cached.
+2. Cache restarted / cold.
+3. Key expired via TTL.
+4. Evicted under `maxmemory` policy.
+5. Explicitly removed via `DEL`/`UNLINK` after deletion.
+6. Read routed to a replica that missed `SET`.
+7. Wrong prefix/key namespace built by the application.
 
-Nếu Redis chỉ là cache, câu trả lời đúng sau `GET nil` thường là **cache miss, tìm nguồn có thẩm quyền**, chứ không phải HTTP 404 ngay.
+When Redis is a cache, the right response to `GET nil` is usually **cache miss—query authoritative source**, not immediately HTTP 404.
 
-### 7.2. Khi xóa key trên primary, replica vẫn có thể trả bản cũ
+### 7.2. After Primary Deletes a Key, Replicas May Still Return Old Values
 
 ~~~redis
 DEL order:shop-a:o-117
 ~~~
 
-Primary xử lý lệnh xóa theo semantics Redis. Replica chưa bắt kịp luồng replication có thể vẫn chứa giá trị cũ. Nếu client đọc replica vì tối ưu hiệu năng, sau khi `DEL` thành công có thể vẫn thấy bản cũ trong một khoảng thời gian.
+The primary executes the delete per Redis semantics. A replica lagging on the replication stream may still hold the old value. Clients reading replicas for performance can still see the stale entry briefly after `DEL` succeeds.
 
-Redis replication thường bất đồng bộ. `WAIT` có thể giúp chờ một số replica báo đã nhận các thay đổi trên connection liên quan:
+Redis replication is usually asynchronous. `WAIT` can wait for replicas to report receiving changes on the connection:
 
 ~~~redis
 DEL order:shop-a:o-117
 WAIT 1 1000
 ~~~
 
-Kết quả `WAIT` là số replica xác nhận theo cơ chế replication, có thể ít hơn số yêu cầu nếu hết thời gian. Nó **không biến Redis thành hệ thống nhất quán mạnh**, không bảo đảm fsync bền vững trên mọi node, cũng không đảm bảo một read sau đó sẽ được định tuyến tới đúng replica đã ACK.
+`WAIT` returns the count of acknowledging replicas per replication mechanics, which can be fewer than requested upon timeout. It **does not turn Redis into a strongly consistent store**, guarantee disk fsync across nodes, or route subsequent reads to the acknowledging replica.
 
-### 7.3. Cache âm (*negative cache*) và rủi ro “không có dữ liệu” giả
+### 7.3. Negative Caching and False "Does Not Exist" Risks
 
-Khi nguồn không tìm thấy bản ghi, ứng dụng đôi khi lưu một sentinel để không liên tục gọi nguồn:
+When the source lacks a record, applications sometimes cache a sentinel to avoid hammering the source:
 
 ~~~json
 {
@@ -444,21 +444,21 @@ Khi nguồn không tìm thấy bản ghi, ứng dụng đôi khi lưu một sent
 }
 ~~~
 
-Negative cache **khác** Redis key không tồn tại. Nếu không phân biệt, một cache miss có thể bị hiểu thành một kết luận “đơn thật sự không tồn tại”.
+Negative cache **differs** from an absent Redis key. Without separating them, a cache miss can be mistaken for "order genuinely does not exist."
 
-Rủi ro: người dùng tạo đơn vài giây sau khi negative cache được ghi. Sentinel vẫn tồn tại tới khi hết TTL, khiến API tiếp tục trả not found dù nguồn đã có đơn.
+Risk: a user creates the order seconds after the negative sentinel was cached. The sentinel stays until TTL expires, causing the API to return not found despite the source holding the order.
 
-Biện pháp:
+Mitigations:
 
-- TTL negative cache ngắn, phù hợp mức chấp nhận dữ liệu cũ.
-- Vô hiệu hóa sentinel khi nguồn tạo mới hoặc khôi phục đối tượng.
-- Với tác vụ quan trọng, bỏ qua negative cache và đọc nguồn.
-- Nếu có version/watermark đáng tin cậy, chỉ dùng negative cache khi nó thỏa độ mới được yêu cầu.
-- Đừng giữ thông tin nhận dạng nhạy cảm trong key/sentinel ngoài chính sách lưu trữ.
+- Short negative-cache TTL aligned with staleness tolerance.
+- Invalidate the sentinel when the source creates or restores the entity.
+- Bypass negative caches on critical flows and read the source.
+- If reliable versions/watermarks exist, use negative caches only when satisfying freshness bounds.
+- Never store sensitive identifiers in keys/sentinels beyond storage policies.
 
-### 7.4. Java: phân biệt cache miss và source not found
+### 7.4. Java: Separating Cache Miss from Source Not Found
 
-Ví dụ một service với port độc lập driver:
+Example service with driver-independent ports:
 
 ~~~java
 import java.util.Optional;
@@ -494,7 +494,7 @@ final class OrderReader {
                     return cached;
                 }
             } catch (CacheAccessException ex) {
-                // Ghi metric/cảnh báo và fallback khi cache là phụ trợ.
+                // Record metric/alert and fall back when cache is auxiliary.
             }
         }
 
@@ -503,7 +503,7 @@ final class OrderReader {
             try {
                 cache.put(tenant, actual.get());
             } catch (CacheAccessException ex) {
-                // Đọc nguồn đã thành công; cache lỗi không che kết quả.
+                // Source read succeeded; cache failure must not mask result.
             }
         }
         return actual;
@@ -517,15 +517,15 @@ final class CacheAccessException extends RuntimeException {
 }
 ~~~
 
-Ví dụ đặt chính sách “fresh” ở phía use case. **`requireFresh=true` chỉ có ý nghĩa nếu implementation của `source.findActive` thật sự sử dụng đường đọc/concern đủ bảo đảm.** Nếu source method cũng đọc một secondary trễ, cờ này chỉ là tên gọi, không chứng minh độ mới.
+This puts the "freshness" policy in the use case. **`requireFresh=true` is meaningful only if `source.findActive` actually uses a sufficiently strong read path/concern.** If the source method reads a lagging secondary, the flag is just a name and guarantees no freshness.
 
-Code đơn giản hóa không xử lý **race khi fill cache**: một read cũ có thể được cache sau khi một write mới vừa invalidated. Trong sản xuất nên dùng version/generation, conditional cache write hoặc cơ chế làm mới có kiểm soát để không đưa payload cũ trở lại.
+This simplified snippet also ignores **cache-fill races**: an old read can populate cache after a new write invalidated it. Production code should use versions/generations, conditional cache writes, or controlled refreshes to avoid reintroducing stale payloads.
 
-## 8. Cassandra: tombstone, TTL và replica chưa đồng bộ
+## 8. Cassandra: Tombstones, TTL, and Unsynced Replicas
 
-### 8.1. Một lần SELECT trả không có row chứng minh điều gì?
+### 8.1. What Does an Empty SELECT Prove?
 
-Giả sử một bảng:
+Consider a table:
 
 ~~~sql
 CREATE TABLE order_state_by_id (
@@ -538,7 +538,7 @@ CREATE TABLE order_state_by_id (
 );
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT status, version, deleted
@@ -546,11 +546,11 @@ FROM order_state_by_id
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Nếu query ở consistency level `ONE` trả không có row, một replica được chọn có thể chưa nhận ghi tạo bản ghi. Ngược lại, khi xóa, một replica chưa nhận tombstone có thể vẫn lưu giá trị cũ và trả về record.
+If a query at consistency level `ONE` returns zero rows, the chosen replica may simply not have received the create write yet. Conversely, after a delete, a replica lacking the tombstone may still hold the old value and return the record.
 
-Cần xét **RF, topology, consistency level đọc/ghi, replica health, repair** và loại thao tác. `LOCAL_QUORUM` thường tăng số replica cần tham gia so với `ONE`, nhưng không tự bảo đảm một read ngoài đúng phạm vi consistency có thể thấy bản mới ngay; và không chứng minh projection ngoài Cassandra đã cập nhật.
+Account for **RF, topology, read/write consistency levels, replica health, repair**, and operation type. `LOCAL_QUORUM` raises participating replicas compared to `ONE`, yet does not guarantee reads outside that consistency scope see new writes immediately—nor does it prove projections outside Cassandra updated.
 
-### 8.2. Cassandra xóa bằng tombstone
+### 8.2. Cassandra Deletes via Tombstones
 
 ~~~sql
 DELETE FROM order_state_by_id
@@ -558,38 +558,38 @@ WHERE tenant_id = 'shop-a'
   AND order_id = 550e8400-e29b-41d4-a716-446655440000;
 ~~~
 
-Trong Cassandra, xóa thường tạo **tombstone** thay vì ngay lập tức loại mọi dữ liệu khỏi mọi SSTable và mọi replica. Tombstone là tín hiệu để các bản sao biết rằng những giá trị cũ đã bị xóa. Sau đó, quá trình compaction và chính sách retention quyết định khi nào dữ liệu/tombstone được dọn vật lý.
+In Cassandra, deletes typically create **tombstones** rather than immediately removing data from every SSTable on every replica. Tombstones signal to copies that older values were deleted. Compaction and retention policies then determine when data and tombstones are physically reclaimed.
 
-Một sequence có thể là:
+A sequence might be:
 
 ~~~text
-Replica A: nhận ghi version 7; sau đó nhận DELETE (tombstone).
-Replica B: nhận ghi version 7; chưa nhận DELETE vì mất mạng.
-Replica C: nhận ghi version 7; nhận DELETE.
+Replica A: received write version 7; then received DELETE (tombstone).
+Replica B: received write version 7; missed DELETE due to network outage.
+Replica C: received write version 7; received DELETE.
 
-Nếu B trở lại rất muộn, cơ chế repair/reconciliation
-phải giúp B biết xóa đã xảy ra.
+If B returns very late, repair/reconciliation mechanisms
+must inform B that the deletion occurred.
 ~~~
 
-Nếu hệ dọn tombstone quá sớm trong khi có replica chứa giá trị cũ chưa được sửa, dữ liệu cũ có nguy cơ **xuất hiện trở lại** trong các điều kiện nhất định. Đây là lý do không thể coi tombstone là dữ liệu rác có thể xóa ngay mà không đánh giá tình trạng replica/repair.
+If tombstones are purged too early while a replica still holds old values unrepaired, old data risks **reappearing** under certain conditions. That is why tombstones cannot be treated as disposable garbage to wipe immediately without checking replica and repair health.
 
-### 8.3. `gc_grace_seconds` và repair
+### 8.3. `gc_grace_seconds` and Repair
 
-`gc_grace_seconds` là một phần chính sách liên quan đến khoảng thời gian tombstone cần được giữ trước khi đủ điều kiện dọn trong compaction. Nhưng **đến hạn grace không đồng nghĩa tombstone sẽ lập tức bị xóa**, cũng không bảo đảm rằng cluster đã repair đầy đủ.
+`gc_grace_seconds` is part of the policy governing how long tombstones are retained before becoming eligible for compaction cleanup. Reaching the grace deadline **does not mean tombstones vanish instantly**, nor does it guarantee the cluster was fully repaired.
 
-Cần:
+You must:
 
-- Hiểu phiên bản Cassandra và chiến lược compaction đang dùng.
-- Bảo đảm lịch repair/anti-entropy thích hợp với khoảng grace và tình trạng node.
-- Theo dõi các replica bị ngắt lâu, quá trình rebuild và các rủi ro dữ liệu cũ.
-- Không đặt `gc_grace_seconds=0` một cách máy móc chỉ để giảm tombstone nếu chưa kiểm tra các điều kiện an toàn đặc thù của workload/topology.
-- Theo dõi tombstone scan, đọc chậm, compaction và lượng dữ liệu xóa có TTL.
+- Know your Cassandra version and compaction strategy.
+- Align repair/anti-entropy schedules with grace windows and node health.
+- Monitor long-disconnected replicas, rebuilds, and stale-data risks.
+- Never blindly set `gc_grace_seconds=0` just to cut tombstones without checking specific workload/topology safety conditions.
+- Track tombstone scans, slow reads, compaction, and TTL-deleted data volumes.
 
-**TTL trong Cassandra** có thể tạo tombstone khi dữ liệu hết thời hạn. Một field/row không còn thấy khi đọc không đồng nghĩa ngay lập tức đã được loại vật lý khỏi tất cả SSTable hoặc mọi replica.
+**Cassandra TTL** can produce tombstones upon expiration. A field/row disappearing from reads does not mean immediate physical removal from all SSTables or all replicas.
 
-### 8.4. Trạng thái xóa logic cần được mô hình hóa nếu nghiệp vụ cần phân biệt
+### 8.4. Model Logical Delete Explicitly If Business Needs Distinction
 
-Một bảng CQL đã hard delete row không tự còn thông tin “vì sao không có row”. Nếu cần bảo toàn lifecycle cho projection và client, có thể **giữ row trạng thái**:
+A hard-deleted CQL row retains no info explaining "why the row is missing." If projections and clients need lifecycle preservation, **retain a status row**:
 
 ~~~sql
 UPDATE order_state_by_id
@@ -601,11 +601,11 @@ WHERE tenant_id = 'shop-a'
 IF version = 11;
 ~~~
 
-Lệnh điều kiện sử dụng **LWT** để bảo vệ version của row, có chi phí khác regular update. `[applied]=false` nghĩa điều kiện không đạt; timeout thì **kết quả chưa rõ**, không tự coi là false.
+This conditional statement uses **LWT** to guard row version, carrying higher cost than regular updates. `[applied]=false` means the condition failed; a timeout leaves the **outcome unknown**, never assume false.
 
-Nhờ giữ `deleted=true, version=12`, consumer có thể phân biệt một row `DELETED` đã được materialize với chưa có row do chưa xử lý event. Nhưng nếu phải xóa thực sự dữ liệu nhạy cảm, cần phân tách metadata tombstone tối thiểu khỏi payload cá nhân và xây retention phù hợp.
+Retaining `deleted=true, version=12` lets consumers distinguish a materialized `DELETED` row from a row missing because events have not arrived yet. However, when sensitive personal data must actually be erased, separate minimal tombstone metadata from personal payloads with proper retention.
 
-### 8.5. Java Driver 4: đọc có consistency level tường minh
+### 8.5. Java Driver 4: Explicit Read Consistency Level
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -638,24 +638,24 @@ final class CassandraOrderStateReader {
 }
 ~~~
 
-Đây là minh họa đọc một partition với Java Driver 4. `Row` phải được **map thành kiểu miền** ở adapter thực tế. `Optional.empty()` chỉ có nghĩa query ở mức `LOCAL_QUORUM` theo cấu hình đã không trả row; nó không tự chứng minh bản ghi chưa từng tồn tại, cũng không cung cấp bằng chứng mọi projection ở hệ khác đã hội tụ.
+This illustrates reading a partition with Java Driver 4. `Row` should be **mapped to a domain type** in real adapters. `Optional.empty()` means only that the query at `LOCAL_QUORUM` returned no row; it does not prove the record never existed or that projections elsewhere have converged.
 
-Khi đọc `deleted`, cần kiểm tra `row.isNull("deleted")` trước nếu schema cho phép thiếu cột; không dùng primitive boolean và tự coi thiếu cột là false. Cũng cần kiểm tra RF trong datacenter đủ hỗ trợ `LOCAL_QUORUM`.
+When reading `deleted`, check `row.isNull("deleted")` first if schema allows unset columns; avoid primitive `boolean` assumptions treating unset as false. Also ensure datacenter RF can actually satisfy `LOCAL_QUORUM`.
 
-### 8.6. Đặc biệt chú ý dữ liệu “sống lại”
+### 8.6. Beware Two Kinds of Data "Resurrection"
 
-Hai loại “resurrection” cần phân biệt:
+Distinguish two resurrection classes:
 
-1. **Resurrection ở storage:** bản ghi cũ quay lại do tình trạng tombstone/replica/repair không được quản lý đúng.
-2. **Resurrection ở application projection:** consumer nhận sự kiện `UPDATED(version=11)` sau `DELETED(version=12)` và ghi lại object cũ vì không kiểm tra version.
+1. **Storage-layer resurrection:** old records reappear due to mismanaged tombstones, replicas, or repairs.
+2. **Application-projection resurrection:** a consumer processes `UPDATED(version=11)` after `DELETED(version=12)` and overwrites the deleted state by skipping version checks.
 
-Loại thứ nhất là vấn đề vận hành và thuật toán lưu trữ; loại thứ hai có thể xảy ra **ngay cả khi Cassandra replication hoạt động đúng** nếu read model được cập nhật bằng event theo cách sai.
+The first is a storage and operational issue; the second happens **even when Cassandra replication works flawlessly** if read models process events carelessly.
 
-## 9. Neo4j: không thấy node và thiếu quan hệ là hai chuyện khác
+## 9. Neo4j: Missing Node vs. Missing Relationship Are Different
 
-### 9.1. Node có tồn tại nhưng đường duyệt không khớp
+### 9.1. Node Exists Yet Path Pattern Does Not Match
 
-Giả sử một đơn có node `Order` và tùy chọn quan hệ vận chuyển:
+Suppose an order has an `Order` node and optional shipping relationship:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, uid: $orderId})
@@ -663,17 +663,17 @@ MATCH (o)-[:HAS_SHIPMENT]->(s:Shipment)
 RETURN o.uid AS orderId, s.uid AS shipmentId;
 ~~~
 
-Query trả 0 record có thể vì:
+Returning 0 rows can occur because:
 
-- Node `Order` không tồn tại tại nơi đọc.
-- Node `Order` tồn tại nhưng **chưa có quan hệ `HAS_SHIPMENT`**.
-- Quan hệ đã bị xóa.
-- Đường đọc chưa bắt kịp transaction tạo node/quan hệ.
-- Điều kiện tenant hoặc property không khớp.
+- `Order` does not exist at the read server.
+- `Order` exists yet **lacks a `HAS_SHIPMENT` relationship**.
+- The relationship was deleted.
+- The read server has not caught up with the creating transaction.
+- Tenant or property filter mismatches.
 
-Do đó, **không có kết quả từ một pattern nhiều quan hệ không đủ để kết luận node nguồn đã bị xóa**.
+Therefore, **empty results from a multi-relationship pattern do not prove the source node was deleted**.
 
-Để phân biệt thiếu quan hệ với thiếu node:
+To separate missing relationship from missing node:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, uid: $orderId})
@@ -682,11 +682,11 @@ RETURN o.uid AS orderId,
        s.uid AS shipmentId;
 ~~~
 
-Nếu `Order` tồn tại nhưng chưa có Shipment, bản ghi có `orderId` và `shipmentId=null` có thể là kết quả hợp lệ. Nếu có nhiều Shipment, kết quả có thể có nhiều record; port Java phải diễn đạt cardinality đúng.
+If `Order` exists without a Shipment, a row with `orderId` and `shipmentId=null` is valid. If multiple Shipments exist, multiple rows return; Java ports must model cardinality properly.
 
-### 9.2. Soft delete và hard delete trong graph
+### 9.2. Soft Delete and Hard Delete in Graphs
 
-Ghi trạng thái xóa logic:
+Recording logical deletion:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, uid: $orderId})
@@ -696,38 +696,38 @@ SET o.deletedAt = datetime(),
 RETURN o.uid AS orderId, o.version AS version;
 ~~~
 
-Ví dụ là thao tác đơn giản; khi có cập nhật đồng thời, cần kiểm tra version và lock/transaction đúng cơ chế để tránh lost update. Đối tượng `Order` vẫn là một node, và một truy vấn lọc `lifecycleState='ACTIVE'` không thấy node **không chứng minh node đã hard delete**.
+This is a simple snippet; under concurrent updates, verify version and locks/transactions appropriately to avoid lost updates. `Order` remains a node, and a query filtering `lifecycleState='ACTIVE'` not finding it **does not prove the node was hard-deleted**.
 
-Xóa vật lý node cùng toàn bộ quan hệ:
+Physically deleting the node and all connected edges:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, uid: $orderId})
 DETACH DELETE o;
 ~~~
 
-`DETACH DELETE` xóa node và các quan hệ gắn với nó, có thể tạo tác động lớn lên graph. Không dùng thao tác này để giả lập việc chỉ gỡ một quan hệ hoặc xóa một property. Cần tuân thủ quyền xóa, retention/audit và chính sách khôi phục.
+`DETACH DELETE` removes the node and attached relationships, potentially affecting a large subgraph. Never use it when intending only to drop one relationship or property. Enforce deletion permissions, retention/audit rules, and recovery policies.
 
-### 9.3. Bookmark giúp người đọc đợi transaction liên quan
+### 9.3. Bookmarks Help Readers Wait for Related Transactions
 
-Trong một Neo4j cluster có routing, session ghi và session đọc có thể được phục vụ bởi những thành viên khác nhau. Nếu reader cần thấy transaction vừa commit, **bookmark** giúp truyền ngữ cảnh nhân quả giữa các session theo semantics của Neo4j Driver.
+In a routed Neo4j cluster, write and read sessions may hit different members. When a reader must observe a newly committed transaction, **bookmarks** pass causal context across sessions per Neo4j Driver semantics.
 
 ~~~text
-Session WRITE:
+WRITE Session:
   UPDATE Order o-117
   COMMIT -> bookmark B
 
-Session READ sử dụng B:
-  yêu cầu nơi đọc đã theo kịp transaction B
-  hoặc chờ/timeout theo cấu hình phù hợp
+READ Session using B:
+  requires the reader node to have caught up to transaction B
+  or wait/timeout per configuration
 ~~~
 
-Bookmark không nói các consumer Redis/Cassandra đã áp dụng sự kiện, cũng không đồng nghĩa “mọi Neo4j node đã đồng bộ”. Nếu đọc không mang ngữ cảnh bookmark và được định tuyến tới thành viên chậm, kết quả có thể cũ theo topology/phiên bản triển khai.
+Bookmarks do not tell you Redis or Cassandra consumers applied events, nor do they mean "every Neo4j node is synced." Reads without bookmark context routed to a lagging member may return stale data depending on deployment topology/version.
 
-Với API Java dùng Neo4j, một chiến lược là truyền bookmark qua request flow cần read-your-writes, hoặc dùng bookmark manager của driver khi phù hợp. Cần kiểm thử topology, session mode, transaction commit và deadline thực tế; không dùng `Thread.sleep` thay bookmark.
+In Java APIs using Neo4j, pass bookmarks through flows needing read-your-writes, or use the driver's bookmark manager where appropriate. Test actual topology, session mode, commits, and timeouts; never substitute `Thread.sleep` for bookmarks.
 
-### 9.4. Property `null` không phải node đã xóa
+### 9.4. A `null` Property Is Not a Deleted Node
 
-Trong Neo4j, `SET o.note = null` loại bỏ **property `note`** khỏi node theo semantics Cypher. Node `Order` và các quan hệ của nó vẫn tồn tại. Vì vậy:
+In Neo4j, `SET o.note = null` removes **the `note` property** from the node per Cypher semantics. The `Order` node and its relationships remain. Thus:
 
 ~~~cypher
 MATCH (o:Order {uid: $orderId})
@@ -735,13 +735,13 @@ WHERE o.note IS NULL
 RETURN o.uid;
 ~~~
 
-không chứng minh đơn đã bị xóa. Tương tự, `OPTIONAL MATCH` tạo null ở kết quả projection không có nghĩa node/relationship đã bị xóa ở nguồn.
+does not prove the order was deleted. Likewise, `OPTIONAL MATCH` yielding null in projections does not mean the node or relationship was deleted at the source.
 
-## 10. Mô hình kết quả đọc của Java: `FOUND`, `ABSENT`, `STALE`, `UNKNOWN`
+## 10. Java Read Outcome Model: `FOUND`, `ABSENT`, `STALE`, `UNKNOWN`
 
-Một adapter trả `Optional<OrderView>` rất đơn giản, nhưng nhiều use case cần nhiều bằng chứng hơn. Khi đọc từ cache hoặc projection, **không có row** và **chưa kịp xử lý event** không nên bị gộp.
+An adapter returning `Optional<OrderView>` is simple, yet many use cases require stronger evidence. When reading caches or projections, **no row found** and **event not yet processed** must not be conflated.
 
-### 10.1. Thiết kế typed outcome
+### 10.1. Designing Typed Outcomes
 
 ~~~java
 record OrderView(
@@ -766,18 +766,18 @@ record Unavailable(String source, String reason)
         implements OrderLookup {}
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- `Found`: nơi đọc có đối tượng và phiên bản quan sát được; vẫn cần đánh giá có đủ mới cho use case không.
-- `ConfirmedAbsent`: hệ **đã thực hiện kiểm tra vắng mặt theo một hợp đồng được chỉ rõ** (nguồn, scope, consistency, trạng thái lifecycle). Không được phát kết quả này chỉ từ một Redis `GET nil`.
-- `NotReady`: hệ có **bằng chứng một phiên bản yêu cầu đã tồn tại ở nguồn**, nhưng read model chưa đến phiên bản đó.
-- `Unavailable`: không lấy được bằng chứng vì timeout, lỗi node hoặc thiếu quorum.
+- `Found`: read location has the entity and an observed version; still check whether it is fresh enough for the use case.
+- `ConfirmedAbsent`: the system **verified absence under a specified contract** (source, scope, consistency, lifecycle state). Never emit this solely from a Redis `GET nil`.
+- `NotReady`: the system has **evidence a required version exists at the source**, yet the read model has not reached it.
+- `Unavailable`: evidence could not be retrieved due to timeout, node error, or lack of quorum.
 
-`ConfirmedAbsent` **không phải lời bảo đảm toàn thời gian** rằng một ID sẽ không bao giờ được tạo. Nó chỉ có giá trị trong phạm vi và thời điểm/điều kiện kiểm tra. `NotReady` cũng chỉ dùng được nếu có version hoặc tiến độ **đáng tin cậy**, không đoán từ việc query trả null.
+`ConfirmedAbsent` **is not an all-time guarantee** that the ID will never exist; it holds only within the checked scope, timestamp, and conditions. `NotReady` also works only when **reliable** version or progress tracking exists, never guessed from a null query.
 
-### 10.2. Khi nào biết projection chưa bắt kịp?
+### 10.2. How Do You Know a Projection Has Not Caught Up?
 
-Giả sử source sau tạo trả:
+Suppose the source returns after creation:
 
 ~~~json
 {
@@ -787,43 +787,43 @@ Giả sử source sau tạo trả:
 }
 ~~~
 
-Một projection hoặc read service có thể theo dõi:
+A projection or read service can track:
 
 ~~~text
 requiredVersion(o-117) = 8
 materializedVersion(o-117) = 7
 
-=> có bằng chứng projection chưa theo kịp thay đổi này
+=> evidence that projection has not yet caught up to this change
 ~~~
 
-Nhưng với bản ghi **chưa từng có trong projection**, không thể lúc nào cũng đọc `materializedVersion(o-117)`; khi đó cần một trong các cơ chế:
+For records **never previously present in the projection**, you cannot always read `materializedVersion(o-117)`; then use one of:
 
-- Read model lưu **per-entity version/tombstone** tối thiểu.
-- Consumer lưu **watermark** tiến độ xử lý đúng partition/stream liên quan và có thể chứng minh mọi sự kiện trước mốc đã được áp dụng.
-- API mang **consistency token** từ write và kiểm tra read model đã đáp ứng token.
-- Khi không có bằng chứng, chuyển sang **đọc nguồn** hoặc trả kết quả “chưa xác định”, thay vì đoán `ABSENT`.
+- Minimal **per-entity version/tombstone** stored in the read model.
+- Consumer **watermarks** tracking progress per partition/stream proving all events before the watermark applied.
+- API carrying a **consistency token** from the write and checking whether the read model satisfies it.
+- Falling back to **reading the source** or returning "unknown" when evidence is lacking, instead of guessing `ABSENT`.
 
-Một con số “last event ID” trên toàn hệ không tự là watermark an toàn nếu các partition được xử lý song song và không có thứ tự toàn cục. Watermark phải gắn với **nguồn, partition/stream, điều kiện commit và cách áp dụng event** đã được định nghĩa.
+A single global "last event ID" is not a safe watermark when partitions run in parallel without total global order. Watermarks must bind to **the defined source, partition/stream, commit rule, and event application method**.
 
-### 10.3. Đường đọc quyết định HTTP response
+### 10.3. Read Paths Governing HTTP Responses
 
-| Tình huống | Trả lời hợp lý nếu API có hợp đồng tương ứng |
+| Situation | Appropriate response if API contract defines it |
 | --- | --- |
-| Nguồn xác nhận không có tài nguyên tại thời điểm đọc | `404 Not Found` hoặc `410 Gone` khi trạng thái đã xóa được công bố |
-| Cache miss, nguồn vẫn truy cập được | Đọc nguồn, không trả 404 từ cache |
-| Read model có version cũ hơn version cần | Đợi trong deadline, fallback đọc nguồn, hoặc trả `202/đang đồng bộ` nếu API là workflow bất đồng bộ |
-| Source mất kết nối, không thể chứng minh absent | `503` hoặc lỗi tương ứng, không giả thành 404 |
-| Đã soft delete, API chỉ liệt kê active | Lọc khỏi danh sách, nhưng vẫn giữ metadata xóa theo quyền/retention |
-| Token đã quá `expiresAt` dù TTL worker chưa dọn | Từ chối token theo thời gian nghiệp vụ |
+| Source confirms resource absent at read time | `404 Not Found` or `410 Gone` when deleted status is exposed |
+| Cache miss, source reachable | Read source; do not return 404 from cache |
+| Read model version older than required | Wait within deadline, fall back to source, or return `202 / syncing` for async workflows |
+| Source unreachable, cannot prove absent | `503` or equivalent error; never fake a 404 |
+| Soft-deleted, API lists active only | Exclude from list while keeping deletion metadata per permission/retention |
+| Token past `expiresAt` though TTL worker hasn't swept | Reject token per business time rules |
 
-`202 Accepted` mang ý nghĩa request đã được chấp nhận để xử lý bất đồng bộ; không phải mã mặc định cho mọi replica lag. Cách phản hồi phải được công bố rõ theo API.
+`202 Accepted` means the request was accepted for async processing; it is not a blanket code for every replica lag. Response semantics must be explicitly documented per API.
 
-### 10.4. Phân biệt lỗi hạ tầng với dữ liệu không tồn tại
+### 10.4. Separating Infrastructure Errors from Non-Existent Data
 
-Không viết:
+Never write:
 
 ~~~java
-// Phản ví dụ: mọi exception đều biến thành dữ liệu không tồn tại.
+// Anti-pattern: collapsing every exception into non-existent data.
 try {
     return repository.findById(id);
 } catch (Exception ignored) {
@@ -831,13 +831,13 @@ try {
 }
 ~~~
 
-Một timeout, lỗi codec, thiếu quorum hoặc query sai phải được phân loại và báo metric. Biến mọi exception thành `Optional.empty()` có thể khiến ứng dụng **tạo trùng**, **xóa nhầm** hoặc **bỏ qua kiểm tra quyền**.
+Timeouts, codec errors, missing quorum, or bad queries must be classified and metered. Turning every exception into `Optional.empty()` can cause the app to **create duplicates**, **delete wrong items**, or **bypass authorization checks**.
 
-## 11. Ngăn dữ liệu sống lại khi đồng bộ nhiều kho
+## 11. Preventing Data Resurrection Across Multi-Store Sync
 
-### 11.1. Event đến trễ và đến sai thứ tự
+### 11.1. Late and Out-of-Order Events
 
-Nguồn phát ba event:
+Source emits three events:
 
 ~~~text
 v10: OrderCreated(o-117)
@@ -845,31 +845,31 @@ v11: OrderUpdated(o-117, status=PAID)
 v12: OrderDeleted(o-117)
 ~~~
 
-Nếu consumer xử lý theo thứ tự:
+If a consumer processes them in order:
 
 ~~~text
 v10 -> v12 -> v11
 ~~~
 
-và chỉ làm:
+and naively runs:
 
 ~~~text
 on UPDATE: UPSERT object
 on DELETE: DELETE object
 ~~~
 
-thì sau v12, event v11 đến trễ **tạo lại dữ liệu đã xóa**. Đây không phải replica lag bên trong một database mà là **lỗi xử lý thứ tự của application projection**.
+then after v12, late event v11 **recreates the deleted data**. This is not internal database replica lag—it is **ordering mishandling in the application projection**.
 
-### 11.2. Dùng version/tombstone cho consumer idempotent
+### 11.2. Using Versions/Tombstones for Idempotent Consumers
 
-Một chính sách:
+A policy:
 
 ~~~text
 apply(event):
   state = projection.get(event.tenantId, event.entityId)
 
   if state exists and event.version <= state.lastAppliedVersion:
-      ignore event  # cũ hoặc đã xử lý
+      ignore event  # stale or already processed
 
   if event.type == DELETE:
       projection.writeTombstone(
@@ -879,28 +879,28 @@ apply(event):
           payload, lastAppliedVersion=event.version)
 ~~~
 
-**Đây là pseudocode, không phải thuật toán hoàn chỉnh cho mọi event stream.** Phải bảo vệ **atomicity giữa kiểm tra version và cập nhật** bằng transaction/CAS phù hợp. Nếu chỉ đọc `lastAppliedVersion` rồi ghi vô điều kiện trong hai request đồng thời, vẫn có race.
+**This is pseudocode, not a complete algorithm for all event streams.** Protect **atomicity between the version check and update** with appropriate transactions/CAS. Reading `lastAppliedVersion` and writing unconditionally in concurrent requests still races.
 
-Với event chứa **delta** thay vì snapshot đầy đủ, không thể tùy tiện bỏ qua v11 rồi áp v12 nếu v12 phụ thuộc vào v11. Cần phát hiện **khoảng trống version** (`lastAppliedVersion + 1 < event.version`), đợi event thiếu, replay hoặc rebuild từ nguồn. Nếu event là snapshot độc lập hoàn chỉnh, có thể áp phiên bản mới hơn trực tiếp khi hợp đồng cho phép.
+For events carrying **deltas** instead of full snapshots, you cannot blindly skip v11 and apply v12 if v12 depends on v11. Detect **version gaps** (`lastAppliedVersion + 1 < event.version`), wait for missing events, replay, or rebuild from source. If events are self-contained full snapshots, newer versions may apply directly when permitted by contract.
 
-### 11.3. Xóa rồi tạo lại cùng ID: bài toán ABA
+### 11.3. Delete Then Recreate with the Same ID: The ABA Problem
 
 ~~~text
 Generation 1: entity o-117, version 9 -> DELETED version 10
-Generation 2: entity o-117 được tạo lại, version 1
-Event DELETE generation 1 đến muộn
+Generation 2: entity o-117 recreated, version 1
+Generation 1 DELETE event arrives late
 ~~~
 
-Nếu chỉ so version số, `10 > 1` có thể khiến consumer xóa nhầm thực thể mới. Hai phương án:
+Comparing numeric versions alone (`10 > 1`) can cause the consumer to accidentally delete the new entity. Two options:
 
-1. **Không tái sử dụng ID kỹ thuật** cho thực thể mới; tạo ID khác, giữ business key theo chính sách.
-2. Dùng **generation/epoch ID** cùng version, hoặc số phiên bản tăng đơn điệu qua toàn bộ vòng đời cùng khóa.
+1. **Never reuse technical IDs** for new entities; assign a new technical ID while keeping business keys per policy.
+2. Pair **generation/epoch ID** with version, or keep monotonically increasing versions across the key's entire lifespan.
 
-Nếu cho phép recreate cùng business key, tombstone của thế hệ cũ phải được xử lý đúng scope; không được để event cũ ghi đè hoặc xóa thế hệ mới.
+If recreating with the same business key is allowed, scope old-generation tombstones carefully so stale events never overwrite or delete the new generation.
 
-### 11.4. Đừng xóa dấu vết trước khi biết không còn event cũ
+### 11.4. Do Not Discard Traces Before Knowing No Stale Events Remain
 
-Một projection có thể giữ tombstone tối thiểu:
+A projection can store a minimal tombstone:
 
 ~~~json
 {
@@ -912,173 +912,173 @@ Một projection có thể giữ tombstone tối thiểu:
 }
 ~~~
 
-Việc dọn tombstone cần gắn với **cửa sổ replay**, consumer lag, backup restore, thời gian retention và khả năng rebuild. Nếu xóa ngay tombstone, event cũ đến sau có thể được xem như lần tạo đầu tiên. Khi có yêu cầu xóa dữ liệu cá nhân, chỉ nên giữ metadata tối thiểu cần cho tính đúng đắn trong thời hạn hợp lệ.
+Tombstone cleanup must align with **replay windows**, consumer lag, backup restores, retention durations, and rebuild capability. Dropping tombstones immediately lets late old events look like brand-new creations. When erasing personal data, keep only minimal metadata required for correctness within valid retention limits.
 
-### 11.5. Quy trình đối soát (*reconciliation*)
+### 11.5. Reconciliation Workflow
 
-Ngoài việc xử lý event online, cần một đường khôi phục:
+Alongside online event handling, maintain a recovery path:
 
-1. Đọc nguồn theo ID hoặc quét theo phạm vi có kiểm soát.
-2. Lấy trạng thái lifecycle và version/generation có thẩm quyền.
-3. So sánh với Redis/cache, bảng Cassandra hoặc graph Neo4j.
-4. Ghi sửa bằng update có điều kiện/idempotent.
-5. Ghi log và metric chênh lệch, retry có giới hạn.
-6. Sau khi backfill/rebuild, xác minh watermark/cursor và các trường hợp xóa.
+1. Read source by ID or scan controlled ranges.
+2. Fetch authoritative lifecycle state and version/generation.
+3. Compare against Redis/cache, Cassandra tables, or Neo4j graph.
+4. Repair via conditional/idempotent updates.
+5. Log and meter discrepancies with bounded retries.
+6. After backfill/rebuild, verify watermarks/cursors and deletions.
 
-Không dựa vào một lần scan Redis/Cassandra/Neo4j để kết luận nguồn đã mất đối tượng. Mục tiêu của reconciliation là **đưa bản sao logic trở lại trạng thái đúng theo nguồn**, không tạo một nguồn sự thật mới từ dữ liệu cũ.
+Never scan Redis/Cassandra/Neo4j and conclude the source lost an entity. Reconciliation exists to **bring derived copies back to source truth**, never to invent a new source of truth from stale copies.
 
-## 12. Tính nhất quán và quyền truy cập trong vòng đời dữ liệu
+## 12. Consistency and Access Control Across the Data Lifecycle
 
-### 12.1. Thu hồi quyền cần đường đọc đủ mới
+### 12.1. Revoking Access Requires Sufficiently Fresh Read Paths
 
-Giả sử quyền truy cập tài liệu được ghi nhận ở nguồn với `accessVersion=15` sau khi thu hồi. Redis cache còn `accessVersion=14` và vẫn cho phép truy cập.
+Suppose document access revocation is written at the source with `accessVersion=15`. Redis cache still holds `accessVersion=14` and permits access.
 
-Nếu một đường API chỉ kiểm tra cache cũ, người dùng có thể tiếp tục đọc dữ liệu sau khi bị thu hồi. Vì thế:
+If an API checks only the stale cache, users continue reading data after revocation. Therefore:
 
-- Các quyết định bảo mật quan trọng cần **nguồn/đường xác thực đủ mới** hoặc cơ chế revocation đủ mạnh.
-- Cache permission cần version, TTL và invalidation có thể giám sát.
-- Read-after-revocation phải có tiêu chí độ mới rõ; không tự suy ra từ TTL.
-- Không trả thông tin tồn tại của tài nguyên thuộc tenant khác chỉ vì muốn phân biệt `DELETED` với `NOT_FOUND`.
+- Security-critical decisions need **sufficiently fresh sources/auth paths** or strong revocation mechanisms.
+- Permission caches need versions, TTLs, and monitorable invalidation.
+- Read-after-revocation must define explicit freshness criteria—never guess from TTL alone.
+- Never leak existence of another tenant's resources just to distinguish `DELETED` from `NOT_FOUND`.
 
-### 12.2. “Không tìm thấy” đôi khi là chính sách che thông tin
+### 12.2. "Not Found" Is Sometimes an Information-Hiding Policy
 
-Một API có thể cố ý trả `404` cho cả “không tồn tại” và “không có quyền” để tránh làm lộ sự tồn tại của tài nguyên. Quy tắc này thuộc **security contract**, không phải sự thật nội bộ của database.
+An API may intentionally return `404` for both "does not exist" and "unauthorized" to avoid revealing resource existence. That rule belongs to the **security contract**, not internal database truth.
 
-Trong log bảo mật và domain model, nên giữ phân loại đúng (với quyền truy cập log hạn chế). Không để một truy vấn `tenantId` sai hoặc một error bị bắt bừa phá hủy ý nghĩa nghiệp vụ.
+In security logs and domain models, preserve exact classification (under restricted log access). Never let a wrong `tenantId` query or swallowed exception corrupt business meaning.
 
-### 12.3. Backup và restore không nằm ngoài vòng đời
+### 12.3. Backups and Restores Are Part of the Lifecycle
 
-Xóa dữ liệu khỏi nguồn không mặc nhiên xóa nó khỏi snapshot backup. Restore từ một backup cũ có thể đưa dữ liệu đã xóa trước đây trở lại nếu không áp lại các deletion event hoặc quy trình đồng bộ vòng đời.
+Deleting data from the source does not erase it from backup snapshots. Restoring an old backup can bring back previously deleted data unless deletion events are replayed or lifecycle sync procedures run.
 
-Kế hoạch phục hồi phải trả lời:
+Recovery plans must answer:
 
-- Backup giữ bao lâu và ai có quyền khôi phục?
-- Sau restore, hệ xác minh phiên bản/tombstone ở đâu?
-- Có cần replay các sự kiện xóa từ thời điểm backup đến hiện tại?
-- Dữ liệu nhạy cảm đã xóa có được xuất hiện lại vào môi trường thử nghiệm không?
-- Hệ nào là nguồn có thẩm quyền khi backup và projection không trùng nhau?
+- How long are backups retained and who is permitted to restore them?
+- After restore, where does the system verify versions/tombstones?
+- Must deletion events from backup time to present be replayed?
+- Could previously deleted sensitive data surface in test environments?
+- Which system is authoritative when backups and projections diverge?
 
-**Durability** không chỉ là giữ dữ liệu; còn là đảm bảo trạng thái **xóa/thu hồi** được duy trì đúng khi phục hồi.
+**Durability** is not only preserving data; it is preserving **deletion/revocation state** properly across recovery.
 
-## 13. Quan sát và kiểm thử: làm sao chứng minh sự khác biệt?
+## 13. Observability and Testing: How to Prove the Difference
 
-### 13.1. Những chỉ số cần theo dõi
+### 13.1. Metrics to Track
 
-| Nhóm | Chỉ số | Tác dụng |
+| Group | Metrics | Purpose |
 | --- | --- | --- |
-| Replica nội bộ | Replication/apply lag theo node hoặc nhóm | Xác định bản sao nào chưa bắt kịp |
-| Độ mới đọc | Requested version vs observed version | Đo stale read theo use case |
-| Projection | Consumer lag, watermark, event age | Tách lỗi consumer khỏi replication trong database |
-| Xóa | Thời gian từ source delete đến cache/projection delete | Đo độ trễ thu hồi dữ liệu |
-| TTL | Expired/evicted keys, TTL worker lag | Hiểu cache miss và dọn vật lý |
-| Cassandra | Tombstone scans, compaction, repair status | Phát hiện tombstone/repair rủi ro |
-| MongoDB | Write concern timeout, secondary lag, TTL cleanup | Đánh giá ACK, read routing và lifecycle |
-| Redis | Replication offset/lag, cache hit/miss, eviction | Tách stale cache và absent |
-| Neo4j | Catch-up latency, bookmark wait, transaction errors | Kiểm tra đọc sau ghi theo session |
-| Đối soát | Số entity được sửa từ nguồn, mismatch theo version | Phát hiện resurrection và bỏ sót event |
+| Internal replicas | Replication/apply lag per node or group | Identify which copies are lagging |
+| Read freshness | Requested version vs. observed version | Measure stale reads per use case |
+| Projections | Consumer lag, watermarks, event age | Separate consumer lag from DB replication |
+| Deletions | Time from source delete to cache/projection delete | Measure data-revocation latency |
+| TTL | Expired/evicted keys, TTL worker lag | Understand cache misses and physical cleanup |
+| Cassandra | Tombstone scans, compaction, repair status | Spot tombstone/repair risks |
+| MongoDB | Write concern timeouts, secondary lag, TTL cleanup | Assess ACKs, read routing, and lifecycle |
+| Redis | Replication offsets/lag, cache hits/misses, evictions | Separate stale cache from absent data |
+| Neo4j | Catch-up latency, bookmark waits, transaction errors | Verify session read-your-writes |
+| Reconciliation | Entities repaired from source, version mismatches | Detect resurrection and missed events |
 
-Hạn chế metric labels có cardinality cao như raw order ID, tenant ID, cache key hoặc event payload; sử dụng operation name, backend, error kind và phân loại nhóm phù hợp. Log có correlation ID nhưng phải tránh lộ dữ liệu nhạy cảm.
+Avoid high-cardinality metric labels like raw order IDs, tenant IDs, cache keys, or event payloads; use operation names, backends, error kinds, and bounded categories. Include correlation IDs in logs without exposing sensitive data.
 
-### 13.2. Ma trận kiểm thử tối thiểu
+### 13.2. Minimum Test Matrix
 
-| Kịch bản | Quan sát dễ nhầm | Bằng chứng cần kiểm tra |
+| Scenario | Easily confused observation | Evidence to verify |
 | --- | --- | --- |
-| Ghi mới nguồn rồi đọc secondary ngay | Không có row | Source đã ghi; secondary chưa bắt kịp |
-| Xóa nguồn rồi đọc secondary chậm | Row vẫn còn | Source đã xóa; secondary lag |
-| Redis key hết TTL | GET nil | Nguồn có thể vẫn có entity |
-| Redis evict key vì thiếu bộ nhớ | GET nil | Không được trả 404 từ cache |
-| Redis negative cache chưa hết TTL, nguồn vừa tạo | NOT_FOUND sentinel | Cần invalidation hoặc đọc nguồn |
-| MongoDB TTL document quá hạn nhưng chưa bị dọn | Document còn trong DB | Nghiệp vụ phải kiểm tra `expiresAt` |
-| Cassandra DELETE khi một replica offline | Node cũ còn value | Tombstone/repair phải làm hội tụ |
-| Cassandra TTL hoặc tombstone đã dọn | Row không thấy | Không đồng nghĩa mọi backup đã xóa |
-| Neo4j OPTIONAL MATCH không tìm quan hệ | `relationship=null` | Node gốc có thể vẫn tồn tại |
-| Bookmark read đợi replica bắt kịp | Đọc chậm/timeout | Không giả thành entity missing |
-| Event UPDATE v11 tới sau DELETE v12 | Object bị tạo lại | Kiểm tra version/generation của consumer |
-| Restore từ backup cũ | Entity đã xóa xuất hiện lại | Replay deletion/reconciliation |
-| Query filter sai tenant | Không thấy object | Không tiết lộ object thuộc tenant khác |
-| Source timeout | Không có kết quả | Trả lỗi nguồn, không tự suy thành not found |
+| Write new source record then read secondary immediately | No row returned | Source wrote; secondary lagging |
+| Delete at source then read slow secondary | Row still returned | Source deleted; secondary lag |
+| Redis key hits TTL | `GET nil` | Source may still hold entity |
+| Redis evicts key under memory pressure | `GET nil` | Must not return 404 from cache |
+| Unexpired Redis negative cache while source just created | `NOT_FOUND` sentinel | Requires invalidation or source read |
+| MongoDB TTL document past deadline yet uncollected | Document still in DB | Business logic must check `expiresAt` |
+| Cassandra `DELETE` while one replica offline | Old node holds value | Tombstones/repair must converge |
+| Cassandra TTL or tombstones cleaned | Row not visible | Does not mean all backups are wiped |
+| Neo4j `OPTIONAL MATCH` finds no edge | `relationship=null` | Root node may still exist |
+| Bookmark read waits for lagging replica | Slow read / timeout | Never misclassify as missing entity |
+| `UPDATE v11` arrives after `DELETE v12` | Object recreated | Consumer version/generation checks |
+| Restore from old backup | Deleted entity reappears | Deletion replay / reconciliation |
+| Query filters wrong tenant | Object missing | Must not leak cross-tenant objects |
+| Source timeout | No result | Return source error; never infer not found |
 
-### 13.3. Thử nghiệm có kiểm soát
+### 13.3. Controlled Experiments
 
-Trong môi trường test đã được cấp quyền:
+In an authorized test environment:
 
-1. Tạo một entity với ID ổn định và ghi nhận `version=1`.
-2. Giới hạn hoặc làm chậm một replica/consumer, không thay đổi logic ứng dụng.
-3. Tạo mới ở nguồn, sau đó đọc từ nguồn và read model; lưu `observedVersion` cùng timestamp.
-4. Xóa logic bằng `version=2`, thử đọc từ các đường đang trễ.
-5. Đưa replica/consumer hoạt động trở lại; đo **thời gian hội tụ**.
-6. Phát lại một update cũ sau deletion để xác nhận tombstone/version ngăn resurrection.
-7. Kiểm tra negative cache và TTL, kể cả tình huống tái tạo cùng business key.
-8. Gây timeout ở đường đọc và xác nhận API không chuyển lỗi thành 404.
+1. Create an entity with a stable ID and record `version=1`.
+2. Throttle or delay one replica/consumer without changing app logic.
+3. Create at source, then read from source and read models; record `observedVersion` and timestamps.
+4. Soft-delete at `version=2`; read from lagging paths.
+5. Restore replica/consumer speed; measure **convergence time**.
+6. Replay an old update after deletion to verify tombstones/versions block resurrection.
+7. Test negative caches and TTLs, including recreating the same business key.
+8. Inject read-path timeouts and verify the API does not translate errors into 404.
 
-Kiểm thử trên mock chỉ có thể kiểm tra **hợp đồng ứng dụng**; không đủ chứng minh replication, failover, tombstone compaction hoặc bookmark behavior của backend thật. Cần chạy integration/failure test với phiên bản, topology và cấu hình gần môi trường mục tiêu.
+Mocked tests validate only **application contracts**; they cannot prove real backend replication, failover, tombstone compaction, or bookmark behavior. Run integration/failure tests with versions, topologies, and configs resembling production.
 
-### 13.4. SLO cho dữ liệu bị xóa và dữ liệu vừa tạo
+### 13.4. SLOs for Deleted and Newly Created Data
 
-Một hợp đồng cụ thể hơn “đồng bộ nhanh”:
+A contract clearer than "sync fast":
 
 ~~~text
-Nguồn:
-  Mọi lệnh xóa quan trọng phải đạt điều kiện ACK được chọn
-  hoặc trả trạng thái UNKNOWN kèm operation ID để đối soát.
+Source:
+  All critical deletes must satisfy the chosen ACK condition
+  or return UNKNOWN with an operation ID for reconciliation.
 
 Read-your-writes:
-  Request GET cùng consistency token phải nhìn thấy version yêu cầu
-  hoặc trả TIMEOUT/NOT_READY theo hợp đồng.
+  GET requests with a consistency token must see the required version
+  or return TIMEOUT/NOT_READY per contract.
 
-Projection:
-  99% thay đổi lifecycle được materialize trong <= 3 giây.
+Projections:
+  99% of lifecycle changes materialize within <= 3 seconds.
 
-Thu hồi quyền:
-  Không phục vụ quyền đã thu hồi từ cache trễ vượt giới hạn bảo mật.
+Access revocation:
+  Never serve revoked access from caches lagging past security limits.
 ~~~
 
-Các số liệu là **ví dụ để học cách đặt SLO**, không phải mục tiêu mặc định cho mọi hệ. Phải chọn ngưỡng theo yêu cầu nghiệp vụ, tải thực tế và phạm vi lỗi được chấp nhận. Với hệ quan trọng, cần có **hành vi khi SLO bị vi phạm**, như chuyển sang đọc nguồn, chặn thao tác nhạy cảm hoặc báo “đang đồng bộ”.
+These numbers are **examples of framing SLOs**, not universal targets. Choose thresholds from business needs, real load, and acceptable failure bounds. Critical systems also need **SLO-breach fallback behaviors**, such as falling back to source reads, blocking sensitive actions, or reporting "syncing."
 
-## 14. Bài tập tình huống: thiết bị đã bị thu hồi nhưng vẫn xuất hiện
+## 14. Case Study: Revoked Device Still Appearing
 
-Một hệ thống Java quản lý thiết bị:
+A Java device-management system:
 
-- MongoDB là **nguồn hồ sơ** gồm `tenantId`, `deviceId`, `status`, `version`, `deletedAt`.
-- Redis cache cấu hình và quyền truy cập thiết bị, TTL 60 giây.
-- Cassandra lưu dữ liệu đo theo `tenantId + deviceId + dayBucket` và một bảng đọc thống kê.
-- Neo4j mô hình hóa thiết bị thuộc khu vực và nhân viên chịu trách nhiệm.
-- Dữ liệu giữa các hệ được đồng bộ qua một event worker.
+- MongoDB is the **authoritative profile store** with `tenantId`, `deviceId`, `status`, `version`, `deletedAt`.
+- Redis caches device configs and access permissions with a 60-second TTL.
+- Cassandra stores telemetry by `tenantId + deviceId + dayBucket` and a summary read table.
+- Neo4j models devices assigned to zones and responsible staff.
+- Data syncs across systems via an event worker.
 
-Một thiết bị `pump-07` được xóa logic tại MongoDB ở `version=19`. Java API trả thành công, nhưng Redis còn cấu hình cũ, Cassandra vẫn hiển thị số liệu, Neo4j vẫn có quan hệ thiết bị–khu vực.
+Device `pump-07` is logically deleted in MongoDB at `version=19`. The Java API returns success, yet Redis still holds the old config, Cassandra still shows metrics, and Neo4j still shows the device–zone link.
 
-### 14.1. Câu hỏi cần giải
+### 14.1. Questions to Solve
 
-1. `GET` Redis trả payload cũ có chứng minh thiết bị vẫn đang hoạt động không?
-2. Nếu Redis trả `nil`, điều đó có chứng minh thiết bị đã bị xóa ở MongoDB không?
-3. Nếu một replica MongoDB trả document `status=ACTIVE` sau khi nguồn đã ghi `DELETED`, có nhất thiết là source write bị thất bại không?
-4. Với Cassandra, dữ liệu đo lịch sử có phải luôn bị xóa cứng khi hồ sơ thiết bị bị xóa logic không? Ai quyết định retention?
-5. Neo4j query `MATCH (d)-[:LOCATED_IN]->(a)` trả không có record, làm sao phân biệt thiếu node và thiếu quan hệ?
-6. Nếu event `DeviceUpdated(version=18)` đến sau `DeviceDeleted(version=19)`, consumer nên làm gì?
-7. Nếu cần thu hồi quyền điều khiển thiết bị ngay, đọc từ cache Redis có thể trễ 60 giây có đáp ứng được không?
-8. Sau khi phục hồi từ backup cũ, làm sao tránh thiết bị đã xóa xuất hiện lại?
+1. Does Redis `GET` returning old payload prove the device is still active?
+2. If Redis returns `nil`, does that prove the device was deleted in MongoDB?
+3. If a MongoDB replica returns `status=ACTIVE` after the source wrote `DELETED`, did the source write necessarily fail?
+4. In Cassandra, must historical telemetry always be hard-deleted when the device profile is logically deleted? Who sets retention?
+5. A Neo4j query `MATCH (d)-[:LOCATED_IN]->(a)` returns nothing; how do you distinguish missing node vs. missing edge?
+6. If `DeviceUpdated(version=18)` arrives after `DeviceDeleted(version=19)`, what must the consumer do?
+7. If device control access must be revoked immediately, is reading a 60-second TTL Redis cache sufficient?
+8. After restoring an old backup, how do you prevent deleted devices from reappearing?
 
-### 14.2. Hướng giải
+### 14.2. Solution Guidance
 
-**Câu 1:** không. Redis có thể chứa phiên bản 18 chưa được invalidated. Dùng nguồn/đường đủ mới cho quyết định thiết bị có được phép điều khiển hay không.
+**Question 1:** No. Redis may hold version 18 not yet invalidated. Use the authoritative source / sufficiently fresh path when deciding whether device control is allowed.
 
-**Câu 2:** không. `nil` có thể do cache miss, TTL, eviction, restart hoặc replica lag; truy vấn nguồn có thẩm quyền khi cần kết luận.
+**Question 2:** No. `nil` can result from cache miss, TTL, eviction, restart, or replica lag; query the authoritative source to be certain.
 
-**Câu 3:** không nhất thiết. Secondary có thể chưa áp dụng thao tác xóa; cần kiểm tra write concern, read preference và phiên bản quan sát.
+**Question 3:** Not necessarily. The secondary may not yet have applied the delete; inspect write concern, read preference, and observed version.
 
-**Câu 4:** không mặc định. Số liệu lịch sử có thể được giữ vì yêu cầu kiểm toán, hoặc phải xóa/anonymize vì retention và chính sách dữ liệu. Thiết kế lifecycle của hồ sơ và lịch sử đo **không nhất thiết giống nhau**.
+**Question 4:** Not by default. Historical metrics may be kept for auditing or require deletion/anonymization under retention policies. Profile lifecycle and telemetry lifecycle **do not have to match**.
 
-**Câu 5:** query node gốc độc lập hoặc dùng `OPTIONAL MATCH` cho quan hệ; đồng thời xem bookmark/read routing để biết có stale read hay không.
+**Question 5:** Query the root node independently or use `OPTIONAL MATCH` for the edge; also check bookmarks/read routing for stale reads.
 
-**Câu 6:** không áp lại event cũ; consumer cần kiểm tra `version`/`generation` nguyên tử và giữ tombstone có thời hạn đủ an toàn cho replay.
+**Question 6:** Do not apply the stale event; consumers must atomically verify `version`/`generation` and retain tombstones long enough to cover replay windows.
 
-**Câu 7:** không nên mặc định đáp ứng. Nếu thao tác điều khiển có rủi ro, cần quyết định quyền từ một nguồn hoặc cơ chế revocation có độ mới đủ mạnh, thay vì chỉ TTL của cache.
+**Question 7:** Not by default. When control operations carry risk, enforce authorization from a source or revocation mechanism with strong freshness rather than relying solely on cache TTL.
 
-**Câu 8:** replay deletion events và/hoặc reconciliation từ nguồn lifecycle đúng thời điểm, đối soát version/generation trước khi mở phục vụ; không phát hành dữ liệu từ backup lỗi thời như nguồn cuối cùng.
+**Question 8:** Replay deletion events and/or reconcile from the current lifecycle source, validating versions/generations before serving traffic—never treat an outdated backup as final truth.
 
-### 14.3. Phác thảo API Java
+### 14.3. Java API Sketch
 
-Một API đọc dành cho thiết bị:
+A device read API:
 
 ~~~java
 record DeviceVersion(
@@ -1105,34 +1105,34 @@ interface DeviceProjectionPort {
 }
 ~~~
 
-Hợp đồng bổ sung cần nói rõ:
+Additional contract points to specify:
 
-- Đường đọc nào dùng khi UI chỉ cần hiển thị gần thời gian thực.
-- Đường đọc nào dùng khi phải quyết định **có cho phép bật/tắt thiết bị**.
-- `generation/version` được tạo và kiểm soát tại nguồn nào.
-- Cách projection báo **không kịp version** thay vì trả `Optional.empty()`.
-- Cách response phân biệt `DELETED`, `ABSENT` và `UNAVAILABLE` theo chính sách bảo mật.
+- Which read path serves near-real-time UI displays.
+- Which read path decides **whether toggling the device is permitted**.
+- Which source generates and enforces `generation/version`.
+- How projections signal **lagging version** rather than returning `Optional.empty()`.
+- How responses differentiate `DELETED`, `ABSENT`, and `UNAVAILABLE` per security policy.
 
-Ở mức triển khai nghiêm ngặt, dùng typed outcome như mục 10 thay vì `Optional` đơn thuần cho những trường hợp cần tách absence, lag và lỗi.
+At strict implementation tiers, use typed outcomes like Section 10 instead of plain `Optional` where absence, lag, and errors must be separated.
 
-## 15. Checklist khi thiết kế vòng đời dữ liệu phân tán
+## 15. Checklist for Distributed Data Lifecycle Design
 
-1. **Định nghĩa nguồn có thẩm quyền** cho mỗi bất biến và loại thực thể.
-2. **Phân biệt không tồn tại, soft deleted, hard deleted, expired, evicted và not-yet-replicated** trong tài liệu API.
-3. **Không suy diễn từ một cache miss** rằng nguồn không có bản ghi.
-4. **Không suy diễn từ một replica cũ** rằng bản ghi đã xóa vẫn hợp lệ.
-5. **Chọn đường đọc và mức nhất quán** theo nhu cầu, không chỉ chọn mức ACK ghi.
-6. **Giữ ID/operation ID ổn định** để đối soát các lần ghi có kết quả chưa rõ.
-7. **Có version/generation hoặc token phù hợp** nếu cần xác nhận dữ liệu đã bắt kịp.
-8. **Giữ tombstone/lifecycle metadata có kiểm soát** để ngăn event cũ tạo lại dữ liệu đã xóa.
-9. **Đừng dùng TTL làm điều kiện duy nhất** cho tính hợp lệ bảo mật hoặc mốc xóa chính xác.
-10. **Tách replication lag nội bộ khỏi projection lag** do event/consumer.
-11. **Áp update consumer bằng CAS/transaction**, không chỉ kiểm tra version trước rồi ghi vô điều kiện.
-12. **Cân nhắc retention, backup, audit và xóa dữ liệu nhạy cảm** khi chọn soft/hard delete.
-13. **Kiểm thử tạo/xóa với replica chậm**, retry, event đảo thứ tự, backup restore và thay leader.
-14. **Theo dõi lag, unknown outcome, cache eviction, tombstone/repair và reconciliation** theo operation.
-15. **Khi thiếu bằng chứng, trả UNKNOWN hoặc đọc nguồn**, không che lỗi hạ tầng thành not found.
+1. **Define authoritative sources** for each invariant and entity type.
+2. **Distinguish never-existed, soft-deleted, hard-deleted, expired, evicted, and not-yet-replicated** in API docs.
+3. **Never infer from a cache miss** that the source lacks the record.
+4. **Never infer from a stale replica** that a deleted record remains valid.
+5. **Choose read paths and consistency levels** per requirement, not only write ACK levels.
+6. **Keep stable IDs / operation IDs** to reconcile writes with unknown outcomes.
+7. **Track versions/generations or tokens** where catch-up confirmation is needed.
+8. **Maintain controlled tombstones/lifecycle metadata** to prevent stale events from recreating deleted data.
+9. **Never rely solely on TTL** for security validity or exact erasure timing.
+10. **Separate internal replication lag from projection lag** across event consumers.
+11. **Apply consumer updates via CAS/transactions**, never check-then-write unconditionally.
+12. **Account for retention, backups, audits, and sensitive-data erasure** when picking soft vs. hard delete.
+13. **Test creates/deletes with lagging replicas**, retries, out-of-order events, backup restores, and leader changes.
+14. **Monitor lag, unknown outcomes, cache eviction, tombstones/repairs, and reconciliation** per operation.
+15. **When lacking proof, return UNKNOWN or read the source**, never disguise infrastructure errors as not found.
 
-## Kết luận
+## Conclusion
 
-**Dữ liệu thật sự không còn tồn tại** và **dữ liệu chưa được đồng bộ đến nơi đang đọc** là hai trạng thái khác nhau, dù cả hai có thể tạo ra `null`, `nil` hoặc kết quả rỗng. Khi tạo mới, bản sao chậm có thể chưa thấy dữ liệu; khi xóa, bản sao chậm có thể vẫn trả dữ liệu đã bị thu hồi. MongoDB cần phối hợp write/read concern và read routing; Redis cần phân biệt cache miss, TTL, eviction và replication lag; Cassandra cần hiểu consistency level, tombstone, repair và vòng đời TTL; Neo4j cần tách node/relationship/property cùng bookmark cho đọc nhân quả. Trong ứng dụng Java, hãy mô tả rõ **nguồn sự thật, phiên bản, trạng thái lifecycle, độ mới cần thiết và cách đối soát**, để không tạo trùng thực thể, không làm sống lại dữ liệu đã xóa và không biến sự cố đồng bộ thành một kết luận sai về sự tồn tại của dữ liệu.
+**Data genuinely no longer existing** and **data not yet synchronized to the read target** are two distinct states, even though both can yield `null`, `nil`, or empty results. On creation, lagging copies may not yet show the data; on deletion, lagging copies may still serve revoked data. MongoDB requires coordinating write/read concerns and read routing; Redis requires separating cache misses, TTL, eviction, and replication lag; Cassandra requires understanding consistency levels, tombstones, repairs, and TTL lifecycles; Neo4j requires separating nodes/relationships/properties alongside bookmarks for causal reads. In Java applications, clearly specify **source of truth, versions, lifecycle states, required freshness, and reconciliation**, avoiding duplicate entities, preventing resurrection of deleted data, and never turning sync delays into false conclusions about data existence.

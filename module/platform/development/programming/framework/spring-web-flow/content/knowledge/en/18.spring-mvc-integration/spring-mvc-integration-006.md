@@ -1,61 +1,61 @@
-# Tạo ánh xạ dữ liệu đầu vào từ yêu cầu HTTP
+# Mapping Input Data from HTTP Requests
 
-## 1. Một request HTTP mang những loại dữ liệu nào?
+## 1. What Types of Data Can an HTTP Request Carry?
 
-Một ứng dụng **Spring Web Flow** (`SPRING_WEB_FLOW`) thường bắt đầu một hành trình từ URL như `/registration`, sau đó tiếp tục qua nhiều request khi người dùng nhập form, xem lại và xác nhận. Ở mỗi request, client có thể gửi nhiều loại dữ liệu: mã sản phẩm trong query string, ID trong path, dữ liệu form, header xác định kênh truy cập, cookie, file upload hoặc JSON body.
+A **Spring Web Flow** (`SPRING_WEB_FLOW`) application typically starts a journey at a URL like `/registration` and continues across multiple requests as the user fills out forms, reviews, and confirms. On each request, the client can send various kinds of data: a product code in the query string, an ID in the path, form fields, headers identifying the channel, cookies, uploaded files, or a JSON body.
 
-Muốn flow khởi chạy đúng và bind form an toàn, cần hiểu **dữ liệu đến từ đâu, thành phần nào đọc nó và dữ liệu sống trong bao lâu**.
+To launch flows properly and bind forms safely, you need to understand **where data comes from, which component reads it, and how long it lives**.
 
-Ba cơ chế thường được dùng trong cùng một ứng dụng:
+Three mechanisms are commonly used in the same application:
 
-- **Spring MVC argument binding:** Controller nhận dữ liệu qua `@RequestParam`, `@PathVariable`, `@RequestHeader`, `@ModelAttribute`, `@RequestBody` và các annotation liên quan.
-- **Spring Web Flow input mapping:** Khi một flow mới được launch, `FlowHandlerAdapter` tạo input map; các phần tử `<input>` khai báo hợp đồng đầu vào của flow.
-- **Web Flow request parameters và view binding:** Trong một request đang xử lý flow, expression `requestParameters` đọc tham số HTTP hiện tại; `view-state` có thể bind field form vào model của execution.
+- **Spring MVC argument binding:** Controllers receive data via `@RequestParam`, `@PathVariable`, `@RequestHeader`, `@ModelAttribute`, `@RequestBody`, and related annotations.
+- **Spring Web Flow input mapping:** When a new flow is launched, `FlowHandlerAdapter` creates an input map; `<input>` elements declare the flow's input contract.
+- **Web Flow request parameters and view binding:** During a flow request, the `requestParameters` expression reads current HTTP parameters; a `view-state` can bind form fields into the execution's model.
 
-Các cơ chế này có liên hệ nhưng không đồng nhất. Ví dụ, `@RequestParam("productId")` là cách một controller method nhận tham số; `<input name="productId"/>` là cách flow khai báo một input; `requestParameters.productId` là cách expression trong flow đọc request parameter hiện tại.
+These mechanisms are related but not identical. For example, `@RequestParam("productId")` is how a controller method receives a parameter; `<input name="productId"/>` is how a flow declares an input; `requestParameters.productId` is how an expression inside a flow reads the current request parameter.
 
-> **Nguyên tắc:** Xác định dữ liệu là đầu vào để **khởi chạy flow**, dữ liệu gửi trong **một lần submit của view-state**, hay dữ liệu dành cho **một controller riêng**. Sau đó mới chọn cơ chế mapping và scope.
+> **Rule of thumb:** Determine whether data is input to **launch a flow**, data submitted in **a view-state postback**, or data meant for **a dedicated controller**. Only then choose the mapping mechanism and scope.
 
-Bài thuộc chương **Tích hợp Spring MVC** của module `SPRING_WEB_FLOW`. Module học cách mô hình hóa hành trình nhiều bước qua state, event, transition và subflow, đồng thời thực hành form binding, validation, scope/phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Vì vậy, bài này tập trung vào ranh giới HTTP → handler → flow input → model.
+This lesson belongs to the **Spring MVC Integration** chapter of the `SPRING_WEB_FLOW` module. The module covers modeling multi-step journeys with states, events, transitions, and subflows, while practicing form binding, validation, scopes/sessions, Spring MVC integration, testing, and error recovery. Accordingly, this lesson focuses on the HTTP → handler → flow input → model boundary.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại query parameter, path variable, form field, header, cookie, multipart và JSON body.
-2. Chọn annotation Spring MVC thích hợp cho từng loại dữ liệu.
-3. Giải thích cách `FlowHandlerMapping` và `FlowHandlerAdapter` chuyển request tới flow.
-4. Khai báo flow input bằng `<input>` và ánh xạ kiểu dữ liệu.
-5. Đọc request parameter bằng `requestParameters` trong expression.
-6. Tùy chỉnh `FlowHandler` để chỉ nhận những input được cho phép.
-7. Bind form vào model của `view-state` với converter, validator và danh sách field an toàn.
-8. Kiểm thử request mapping, validation, security và các trường hợp dữ liệu thiếu/sai kiểu.
+1. Classify query parameters, path variables, form fields, headers, cookies, multipart uploads, and JSON bodies.
+2. Choose the appropriate Spring MVC annotation for each data source.
+3. Explain how `FlowHandlerMapping` and `FlowHandlerAdapter` pass requests into a flow.
+4. Declare flow inputs using `<input>` and convert data types.
+5. Read request parameters using `requestParameters` in expressions.
+6. Customize `FlowHandler` to accept only allowlisted inputs.
+7. Bind forms to a `view-state` model with converters, validators, and safe field allowlists.
+8. Test request mapping, validation, security, and missing/invalid-type input cases.
 
-## 2. Phân loại dữ liệu trong HTTP request
+## 2. Classifying Data in an HTTP Request
 
-Một request có thể chứa dữ liệu ở nhiều vị trí:
+A request can carry data in several places:
 
-| Nguồn dữ liệu | Ví dụ | Cơ chế thường dùng trong Spring MVC | Ý nghĩa với Web Flow |
+| Data source | Example | Common Spring MVC mechanism | Meaning for Web Flow |
 | --- | --- | --- | --- |
-| Path segment | `/products/42` | `@PathVariable` trong controller | Có thể nằm trong đường dẫn dùng để xác định flow ID; không tự thành flow input |
-| Query string | `?productId=42&campaign=email` | `@RequestParam` | Mặc định được đưa vào input map khi launch flow |
-| Form URL-encoded | `email=a%40b.test` | `@RequestParam` hoặc `@ModelAttribute` | Có thể được bind vào model của view-state |
-| Request header | `X-Channel: mobile` | `@RequestHeader` | Cần custom handler hoặc controller để đưa vào flow input |
-| Cookie | `locale=vi` | `@CookieValue` | Không tự trở thành flow input theo mặc định |
-| JSON body | `{"email":"a@b.test"}` | `@RequestBody` + HttpMessageConverter | Không được default FlowHandlerAdapter tự parse thành flow input |
-| Multipart file | `multipart/form-data` | `MultipartFile`, `@RequestPart` | Cần MultipartResolver và flow/view binding phù hợp |
+| Path segment | `/products/42` | `@PathVariable` in a controller | May be part of the path used to resolve the flow ID; does not automatically become a flow input |
+| Query string | `?productId=42&campaign=email` | `@RequestParam` | Included in the input map by default when launching a flow |
+| Form URL-encoded | `email=a%40b.test` | `@RequestParam` or `@ModelAttribute` | Can be bound to a `view-state` model |
+| Request header | `X-Channel: mobile` | `@RequestHeader` | Requires a custom handler or controller to pass into flow input |
+| Cookie | `locale=vi` | `@CookieValue` | Does not automatically become a flow input by default |
+| JSON body | `{"email":"a@b.test"}` | `@RequestBody` + `HttpMessageConverter` | Not automatically parsed into flow inputs by default `FlowHandlerAdapter` |
+| Multipart file | `multipart/form-data` | `MultipartFile`, `@RequestPart` | Requires `MultipartResolver` and appropriate flow/view binding |
 
-Trong Servlet API, query string và form data được tổng hợp trong request parameter map. Vì thế Spring MVC `@RequestParam` trong Servlet MVC có thể đọc cả query parameters và form fields; multipart fields cũng được hỗ trợ khi resolver đã cấu hình. JSON body là một nguồn khác, thường được đọc qua `HttpMessageConverter` và `@RequestBody`.
+In the Servlet API, query strings and form data are combined into the request parameter map. Thus Spring MVC's `@RequestParam` in Servlet MVC reads both query parameters and form fields; multipart fields are also supported when a resolver is configured. A JSON body is a separate source, typically read via `HttpMessageConverter` and `@RequestBody`.
 
-**Không phải mọi thứ client gửi đều là dữ liệu đáng tin cậy.** Path ID, giá tiền, user ID, role, header tùy biến và hidden fields đều phải được kiểm tra trước khi sử dụng trong nghiệp vụ.
+**Not everything sent by a client is trustworthy.** Path IDs, prices, user IDs, roles, custom headers, and hidden fields must all be validated before being used in business logic.
 
-## 3. Spring MVC: ánh xạ request vào controller method
+## 3. Spring MVC: Mapping Requests to Controller Methods
 
-Spring MVC dùng `DispatcherServlet` để nhận request và chọn handler. Khi request được ánh xạ tới controller, các argument resolver đọc dữ liệu theo annotation trên method parameters.
+Spring MVC uses `DispatcherServlet` to receive requests and pick a handler. When a request maps to a controller, argument resolvers extract data according to annotations on method parameters.
 
-### 3.1. @RequestParam: query parameter và form field
+### 3.1. @RequestParam: Query Parameters and Form Fields
 
-`@RequestParam` đọc Servlet request parameters, bao gồm query string và form data:
+`@RequestParam` reads Servlet request parameters, including query strings and form data:
 
 ```java
 @Controller
@@ -89,9 +89,9 @@ GET /products?productId=42&campaign=email HTTP/1.1
 Host: shop.example.test
 ```
 
-Spring chuyển `productId` sang `long`. Mặc định một `@RequestParam` là bắt buộc; đặt `required=false` hoặc dùng `Optional<T>` khi tham số có thể vắng mặt.
+Spring converts `productId` to `long`. By default, `@RequestParam` is required; set `required=false` or use `Optional<T>` when the parameter may be absent.
 
-Khi cùng tên xuất hiện nhiều lần, có thể nhận danh sách/array:
+When the same name appears multiple times, you can bind a list or array:
 
 ```java
 @GetMapping("/compare")
@@ -103,11 +103,11 @@ public String compare(
 }
 ```
 
-Ví dụ URL `/products/compare?id=10&id=20`. Cần giới hạn số lượng phần tử và kiểm tra quyền trên từng ID trước khi truy vấn.
+Example URL: `/products/compare?id=10&id=20`. Limit the number of items and verify access permissions for each ID before querying.
 
-### 3.2. @PathVariable: dữ liệu nằm trong đường dẫn
+### 3.2. @PathVariable: Data in the Path
 
-`@PathVariable` đọc biến trong URI template:
+`@PathVariable` reads variables from a URI template:
 
 ```java
 @GetMapping("/{productId}")
@@ -119,13 +119,13 @@ public String detail(@PathVariable("productId") long productId,
 }
 ```
 
-Với URL `/products/42`, `productId` là `42`.
+With URL `/products/42`, `productId` is `42`.
 
-**Trong controller**, Spring MVC biết `productId` là một path variable nhờ `@GetMapping("/{productId}")`. **Trong flow URL**, `FlowHandlerMapping` thường dùng path để tìm flow definition ID. Không có method parameter `@PathVariable` tự động được inject vào flow input. Nếu cần ID trong path như dữ liệu nghiệp vụ, hãy dùng custom handler hoặc controller/entry point phù hợp để trích xuất và chuyển nó vào input map.
+**In a controller**, Spring MVC recognizes `productId` as a path variable via `@GetMapping("/{productId}")`. **In a flow URL**, `FlowHandlerMapping` typically uses the path to locate the flow definition ID. There is no `@PathVariable` method parameter automatically injected into flow input. If you need a path ID as business data, use a custom handler or an appropriate controller/entry point to extract and pass it into the input map.
 
-### 3.3. @RequestHeader và @CookieValue
+### 3.3. @RequestHeader and @CookieValue
 
-Header có thể chứa ngôn ngữ, loại client hoặc correlation ID:
+Headers can carry locale, client type, or correlation IDs:
 
 ```java
 @GetMapping("/channel")
@@ -140,11 +140,11 @@ public String channel(
 }
 ```
 
-Header và cookie là dữ liệu do client gửi. Không dùng `X-User-Id` hoặc cookie tự tạo làm bằng chứng người dùng đã đăng nhập. Danh tính phải lấy từ security context/principal đã được xác thực.
+Headers and cookies are client-supplied data. Never use `X-User-Id` or a custom cookie as proof of an authenticated user. Identity must come from an authenticated security context or principal.
 
-### 3.4. @ModelAttribute: bind request parameters vào object
+### 3.4. @ModelAttribute: Binding Request Parameters to an Object
 
-`@ModelAttribute` phù hợp với form có nhiều trường:
+`@ModelAttribute` fits multi-field forms:
 
 ```java
 public class ContactForm {
@@ -179,17 +179,17 @@ public class ContactController {
             return "contact/form";
         }
 
-        // Chỉ gọi service sau khi dữ liệu form qua validation.
+        // Only call the service after form data passes validation.
         return "redirect:/contact/received";
     }
 }
 ```
 
-`BindingResult` phải đứng ngay sau argument được validate. `@ModelAttribute` tạo hoặc lấy object trong MVC model rồi bind request parameters vào các property có thể bind. Nó không phải cùng một cơ chế với `model="contactForm"` trong Web Flow; phần đó sẽ được giải thích ở mục 9.
+`BindingResult` must immediately follow the validated argument. `@ModelAttribute` creates or retrieves the object from the MVC model and binds request parameters to bindable properties. It is not the same mechanism as `model="contactForm"` in Web Flow; that mechanism is explained in section 9.
 
-### 3.5. @RequestBody: đọc JSON/XML body
+### 3.5. @RequestBody: Reading a JSON/XML Body
 
-Với REST API, body thường được deserialize thành DTO qua `HttpMessageConverter`:
+For REST APIs, the body is typically deserialized into a DTO via `HttpMessageConverter`:
 
 ```java
 @RestController
@@ -210,7 +210,7 @@ public class RegistrationApiController {
 }
 ```
 
-Ví dụ request:
+Example request:
 
 ```http
 POST /api/registrations HTTP/1.1
@@ -222,11 +222,11 @@ Content-Type: application/json
 }
 ```
 
-`@RequestBody` đọc request body; `@RequestParam` không tự deserialize JSON body. Với Spring MVC 6.2, validation của `@RequestBody` có thể phát sinh `MethodArgumentNotValidException` hoặc `HandlerMethodValidationException` tùy chữ ký method và cách khai báo constraint. Controller/API cần xử lý lỗi phù hợp.
+`@RequestBody` reads the request body; `@RequestParam` does not automatically deserialize JSON bodies. In Spring MVC 6.2, `@RequestBody` validation can raise `MethodArgumentNotValidException` or `HandlerMethodValidationException` depending on method signatures and constraint declarations. Controllers/APIs must handle these errors properly.
 
-### 3.6. @RequestPart và multipart
+### 3.6. @RequestPart and Multipart
 
-Khi form gửi file cùng dữ liệu khác, dùng `multipart/form-data` và `MultipartResolver`:
+When a form submits files alongside structured data, use `multipart/form-data` and a `MultipartResolver`:
 
 ```java
 @PostMapping(path = "/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -239,11 +239,11 @@ public String upload(
 }
 ```
 
-`@RequestPart` thường dùng để đọc một phần multipart và có thể áp dụng message converter cho phần đó. Nếu chỉ cần file upload trong controller MVC, `@RequestParam("file") MultipartFile` cũng là cách thường gặp.
+`@RequestPart` reads one part of a multipart request and can apply a message converter to that part. If you only need a file upload in an MVC controller, `@RequestParam("file") MultipartFile` is also common.
 
-## 4. Luồng request khi URL được xử lý bởi Web Flow
+## 4. Request Flow When a URL Is Handled by Web Flow
 
-Trong ứng dụng kết hợp Spring MVC và Web Flow, flow là một loại handler được `DispatcherServlet` điều phối.
+In an application combining Spring MVC and Web Flow, a flow acts as a handler coordinated by `DispatcherServlet`.
 
 ```mermaid
 sequenceDiagram
@@ -256,82 +256,82 @@ sequenceDiagram
     participant F as FlowExecution
 
     B->>D: GET /spring/registration?productId=42
-    D->>M: Tìm handler theo request path
-    M->>R: Tìm flow ID registration
+    D->>M: Find handler by request path
+    M->>R: Look up flow ID registration
     R-->>M: Flow definition
     M-->>D: Flow handler
-    D->>A: Xử lý flow request
-    A->>A: Tạo execution input map
+    D->>A: Handle flow request
+    A->>A: Create execution input map
     A->>E: Launch flow
-    E->>F: Khởi tạo execution
-    F-->>E: Vào view-state
+    E->>F: Initialize execution
+    F-->>E: Enter view-state
     E-->>A: View / execution URL
-    A-->>D: ModelAndView hoặc redirect
+    A-->>D: ModelAndView or redirect
     D-->>B: HTTP response
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `DispatcherServlet` | Điểm vào của Spring MVC |
-| `FlowHandlerMapping` | Ánh xạ request path tới flow definition theo ID |
-| `FlowHandlerAdapter` | Xử lý flow handler, quyết định launch/resume và gọi executor |
-| `FlowHandler` | Tùy chỉnh flow ID, input map, outcome và exception |
-| `FlowExecutor` | Điều phối flow execution |
-| `FlowDefinitionRegistry` | Tra cứu flow definition |
-| `FlowExecutionRepository` | Lưu/khôi phục execution theo key và cấu hình persistence |
+| `DispatcherServlet` | Spring MVC entry point |
+| `FlowHandlerMapping` | Maps request paths to flow definitions by ID |
+| `FlowHandlerAdapter` | Executes flow handlers, decides launch vs. resume, and calls the executor |
+| `FlowHandler` | Customizes flow ID, input map, outcomes, and exceptions |
+| `FlowExecutor` | Coordinates flow executions |
+| `FlowDefinitionRegistry` | Looks up flow definitions |
+| `FlowExecutionRepository` | Saves/restores executions by key and persistence configuration |
 
-Ví dụ servlet mapping `/spring/*` và flow ID `registration` thường tạo URL bên ngoài `/spring/registration`. Khi flow URL được nhận diện, `FlowHandlerMapping` tìm definition ID tương ứng trong registry. Nếu không có flow phù hợp, MVC có thể tiếp tục hỏi handler mapping khác theo thứ tự.
+For example, servlet mapping `/spring/*` with flow ID `registration` typically yields external URL `/spring/registration`. When a flow URL is recognized, `FlowHandlerMapping` looks up the corresponding definition ID in the registry. If no matching flow exists, MVC continues querying subsequent handler mappings in order.
 
-**Đường URL của flow không tương đương với một method controller.** State ID như `enterDetails` hoặc `review` được quản lý bên trong execution, còn path thường định danh flow.
+**A flow's URL is not equivalent to a controller method.** State IDs such as `enterDetails` or `review` are managed inside the execution, whereas the path typically identifies the flow.
 
-## 5. FlowHandlerAdapter mặc định ánh xạ request parameters thế nào?
+## 5. How Default FlowHandlerAdapter Maps Request Parameters
 
-Khi request khởi chạy **một flow execution mới**, `FlowHandlerAdapter` cần tạo input map để truyền vào flow.
+When a request starts **a new flow execution**, `FlowHandlerAdapter` builds an input map to pass into the flow.
 
-Theo Spring Web Flow 3.0.2, mặc định:
+Per Spring Web Flow 3.0.2, by default:
 
-- ID của flow được suy ra từ phần path phù hợp của request URI, thông qua flow URL handler.
-- **Tất cả request parameters hiện tại** được đưa vào flow execution input map khi launch.
-- Flow definition khai báo input nào cần nhận bằng phần tử `<input>`.
-- Khi execution đã tồn tại, adapter sử dụng execution key để resume thay vì coi mọi request như một lần launch mới.
+- The flow ID is derived from the matching path portion of the request URI via the flow URL handler.
+- **All current request parameters** are placed into the flow execution input map upon launch.
+- The flow definition declares which inputs it accepts using `<input>` elements.
+- When an execution already exists, the adapter uses the execution key to resume instead of treating every request as a fresh launch.
 
-Ví dụ:
+Example:
 
 ```http
 GET /spring/registration?productId=42&campaign=email HTTP/1.1
 Host: shop.example.test
 ```
 
-Nếu servlet mapping là `/spring/*`, flow ID có thể được suy ra là `registration`. Mặc định input map của lần launch chứa các request parameters `productId` và `campaign`. Flow definition sẽ quyết định input nào là một phần của contract.
+If the servlet mapping is `/spring/*`, the flow ID can be resolved as `registration`. By default, the launch input map contains request parameters `productId` and `campaign`. The flow definition decides which inputs belong to its contract.
 
-### 5.1. Request parameter map không phải toàn bộ HTTP request
+### 5.1. The Request Parameter Map Is Not the Entire HTTP Request
 
-Default input map nói trên là **request parameters** của Servlet request. Nó không có nghĩa Web Flow tự động:
+The default input map above covers Servlet **request parameters**. It does not mean Web Flow automatically:
 
-- Deserialize JSON body thành object.
-- Đưa mọi header vào flow inputs.
-- Đưa mọi cookie vào flow inputs.
-- Chuyển mọi URI segment thành named input.
-- Xác minh rằng các giá trị do client gửi là hợp lệ hoặc được phép.
+- Deserializes JSON bodies into objects.
+- Copies all headers into flow inputs.
+- Copies all cookies into flow inputs.
+- Turns every URI segment into a named input.
+- Verifies that client-sent values are valid or authorized.
 
-Khi cần những nguồn dữ liệu khác, dùng custom `FlowHandler` hoặc một controller/entry point được thiết kế rõ ràng.
+When you need other data sources, use a custom `FlowHandler` or a clearly designed controller/entry point.
 
-### 5.2. Input map chỉ phục vụ lần launch mới
+### 5.2. The Input Map Serves Only New Launches
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Flow input:** dữ liệu được truyền khi khởi chạy một execution mới, theo contract của flow.
-- **`requestParameters`:** tham số của HTTP request đang được xử lý. Nó có thể được đọc trong request launch hoặc một request resume tiếp theo.
-- **`flowScope`:** dữ liệu tồn tại trong flow session, thích hợp cho dữ liệu cần dùng qua nhiều bước.
-- **Event ID:** tín hiệu điều hướng như `next`, `cancel`, `confirm`; không phải một input nghiệp vụ.
+- **Flow input:** data passed when launching a new execution, per the flow's contract.
+- **`requestParameters`:** parameters of the HTTP request currently being processed. Readable during launch or any subsequent resume request.
+- **`flowScope`:** data surviving across the flow session, suitable for values needed across multiple steps.
+- **Event ID:** navigation signals such as `next`, `cancel`, `confirm`; not a business input.
 
-Nếu cần giữ `campaign` qua nhiều view-state, khai báo flow input để nó được lưu trong flow scope, thay vì mỗi bước lại đọc query string và giả định tham số vẫn có mặt.
+If you need to preserve `campaign` across multiple view-states, declare a flow input so it is stored in flow scope rather than re-reading the query string at each step and assuming the parameter is still present.
 
-## 6. Khai báo flow input bằng `<input>`
+## 6. Declaring Flow Inputs with `<input>`
 
-`<input>` khai báo một thuộc tính đầu vào trong contract của flow:
+`<input>` declares an input attribute in the flow's contract:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -343,24 +343,24 @@ Nếu cần giữ `campaign` qua nhiều view-state, khai báo flow input để 
     <input name="productId" type="long" required="true" />
     <input name="campaign" />
 
-    <!-- Các state được khai báo phía dưới. -->
+    <!-- States declared below. -->
 </flow>
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 | --- | --- |
-| `name` | Tên input trong flow |
-| `type` | Kiểu đích; Web Flow chuyển đổi giá trị nếu cần |
-| `required` | Bắt buộc input không null/rỗng |
-| `value` | Expression chỉ định vị trí nhận input value |
+| `name` | Name of the input in the flow |
+| `type` | Target type; Web Flow converts the value if needed |
+| `required` | Requires the input not to be null/empty |
+| `value` | Expression specifying where to assign the input value |
 
-Giá trị input được lưu trong flow scope theo tên của nó. Vì vậy, trong flow trên, expression có thể đọc `productId` và `campaign` sau khi launch.
+Input values are stored in flow scope under their names. Hence, in the flow above, expressions can read `productId` and `campaign` after launch.
 
-### 6.1. Chuyển kiểu input
+### 6.1. Input Type Conversion
 
-Nếu request gửi `productId=42`, giá trị ban đầu từ HTTP thường là chuỗi. Với `type="long"`, Web Flow chuyển đổi sang kiểu số tương ứng.
+If the request sends `productId=42`, the initial HTTP value is usually a string. With `type="long"`, Web Flow converts it to the corresponding numeric type.
 
 ```xml
 <input name="productId" type="long" required="true" />
@@ -368,13 +368,13 @@ Nếu request gửi `productId=42`, giá trị ban đầu từ HTTP thường l�
 <input name="activeOnly" type="boolean" />
 ```
 
-Tên kiểu có thể dùng alias kiểu cơ bản được conversion service hỗ trợ. Nếu cần một kiểu domain riêng, đăng ký converter phù hợp và kiểm tra nó được dùng bởi flow builder services.
+Type names can use basic type aliases supported by the conversion service. If you need a custom domain type, register an appropriate converter and verify it is wired into flow builder services.
 
-Nếu người dùng gửi `productId=abc`, conversion sẽ thất bại. Không nên để lỗi chuyển kiểu trở thành một ID rỗng rồi tiếp tục gọi service; hãy xử lý lỗi input/exception và phản hồi rõ ràng.
+If a user sends `productId=abc`, conversion fails. Never let a type conversion failure turn into a null ID and proceed to call a service; handle the input error/exception and respond clearly.
 
-### 6.2. Ánh xạ input vào expression đích bằng value
+### 6.2. Mapping Inputs to Target Expressions via value
 
-Thuộc tính `value` chỉ định expression đích để gán input:
+The `value` attribute specifies a target expression to receive the input:
 
 ```xml
 <input name="productId"
@@ -383,15 +383,15 @@ Thuộc tính `value` chỉ định expression đích để gán input:
        required="true" />
 ```
 
-Ví dụ này giả định `flowScope.requestContext` đã tồn tại và có property `productId` có thể ghi. Khi không cần ánh xạ sang object khác, dùng tên input đơn giản là rõ nhất:
+This example assumes `flowScope.requestContext` already exists and has a writable `productId` property. When you do not need to assign onto another object, a plain input name is clearest:
 
 ```xml
 <input name="productId" type="long" required="true" />
 ```
 
-Khi dùng `value`, cần bảo đảm object đích đã được khởi tạo trước và property có thể ghi. Đừng nhầm `value` với tên của query parameter; đó là expression đích trong flow context.
+When using `value`, ensure the target object is already initialized and its property is writable. Do not confuse `value` with the query parameter name; it is a destination expression in the flow context.
 
-### 6.3. Input bắt buộc và optional
+### 6.3. Required vs. Optional Inputs
 
 ```xml
 <input name="productId" type="long" required="true" />
@@ -399,15 +399,15 @@ Khi dùng `value`, cần bảo đảm object đích đã được khởi tạo t
 <input name="referralCode" required="false" />
 ```
 
-`productId` là dữ liệu bắt buộc để khởi chạy. `campaign` và `referralCode` có thể vắng mặt. Với input optional, flow phải có logic xử lý trường hợp null/rỗng thay vì giả định client luôn gửi giá trị.
+`productId` is required to launch. `campaign` and `referralCode` may be absent. For optional inputs, the flow must handle null/empty cases rather than assuming clients always send them.
 
-**Bắt buộc về mặt contract không đồng nghĩa hợp lệ về mặt nghiệp vụ.** Một `productId` chuyển thành số thành công vẫn có thể không tồn tại, đã ngừng bán hoặc không thuộc quyền truy cập của người dùng. Service phải kiểm tra tiếp.
+**Being contractually required does not mean business-valid.** A `productId` that converts to `long` cleanly may still not exist, be discontinued, or be inaccessible to the user. Services must verify further.
 
-## 7. Đọc request parameter bằng requestParameters
+## 7. Reading Request Parameters with requestParameters
 
-Web Flow cung cấp biến EL đặc biệt `requestParameters` để truy cập tham số HTTP của request hiện tại.
+Web Flow provides the special EL variable `requestParameters` to access HTTP parameters of the current request.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="searchProducts" view="catalog/search">
@@ -418,23 +418,23 @@ Ví dụ:
 </view-state>
 ```
 
-Khi người dùng gửi `sortBy=price` cùng event `sort`, transition có thể đọc giá trị hiện tại và cập nhật tiêu chí tìm kiếm.
+When the user submits `sortBy=price` alongside the `sort` event, the transition reads the current value and updates the search criteria.
 
-### 7.1. requestParameters khác flow input
+### 7.1. requestParameters vs. Flow Inputs
 
-| Tiêu chí | Flow input | `requestParameters` |
+| Criterion | Flow input | `requestParameters` |
 | --- | --- | --- |
-| Thời điểm | Khi launch execution mới | Mỗi request đang xử lý flow |
-| Nguồn | Input map truyền cho lần launch | Request parameters hiện tại |
-| Vòng đời | Được lưu trong flow scope theo tên input hoặc expression mapping | Gắn với request hiện tại |
-| Dùng cho | ID, context ban đầu, tham số khởi động | Filter, sort, page hoặc giá trị submit hiện tại |
-| Sau khi chuyển bước | Có thể đọc lại từ flow scope | Không nên giả định request sau vẫn gửi lại |
+| Timing | When launching a new execution | Every request processed by the flow |
+| Source | Input map passed at launch | Current request parameters |
+| Lifecycle | Stored in flow scope by input name or expression mapping | Tied to the current request |
+| Used for | IDs, initial context, startup parameters | Filters, sorting, pagination, or current submit values |
+| After stepping forward | Can be read again from flow scope | Should not assume later requests resend it |
 
-Ví dụ, `productId` dùng để xác định sản phẩm của toàn wizard nên là flow input. `sortBy` dùng cho một lần lọc kết quả có thể đọc từ `requestParameters` khi event tương ứng được gửi.
+For example, `productId` identifying the product for the entire wizard should be a flow input. `sortBy` used for a single result filter can be read from `requestParameters` when the corresponding event is sent.
 
-### 7.2. Lưu request parameter vào scope khi cần giữ lại
+### 7.2. Saving a Request Parameter to a Scope When Persistence Is Needed
 
-Nếu muốn giữ một giá trị qua request sau, hãy sao chép nó vào scope phù hợp:
+If you want to keep a value across subsequent requests, copy it into the appropriate scope:
 
 ```xml
 <transition on="applyFilter">
@@ -443,41 +443,41 @@ Nếu muốn giữ một giá trị qua request sau, hãy sao chép nó vào sco
 </transition>
 ```
 
-`flowScope` phù hợp nếu tiêu chí tìm kiếm cần sống qua nhiều state. Nếu chỉ dùng cho view hiện tại, có thể dùng `viewScope`. Không dùng `requestScope` nếu giá trị cần tồn tại sau request HTTP hiện tại.
+`flowScope` fits when search criteria must survive across multiple states. If only needed for the current view, use `viewScope`. Do not use `requestScope` if the value must outlive the current HTTP request.
 
-### 7.3. Truy cập nhiều giá trị cùng tên
+### 7.3. Accessing Multiple Values with the Same Name
 
-Servlet request có thể chứa nhiều parameter value cùng tên, ví dụ checkbox hoặc `id=10&id=20`. Nếu cần danh sách, hãy chọn cơ chế lấy **parameter values** thích hợp trong integration code hoặc bind vào kiểu collection có converter hỗ trợ. Đừng giả định truy cập một property đơn `requestParameters.id` luôn giữ toàn bộ mảng giá trị.
+A Servlet request can contain multiple parameter values under one name, such as checkboxes or `id=10&id=20`. If you need a list, use an appropriate mechanism to read **parameter values** in integration code or bind into a collection type supported by a converter. Do not assume accessing a single `requestParameters.id` property always yields the full array of values.
 
-## 8. Event parameter không phải dữ liệu nghiệp vụ
+## 8. Event Parameters Are Not Business Data
 
-Web Flow nhận event từ các parameter đặc biệt:
+Web Flow recognizes events from special parameters:
 
-- `_eventId=next`: gửi event `next`.
-- `_eventId_next`: nút submit có tên bắt đầu bằng `_eventId_`; phần sau là event ID.
-- `_eventId_cancel`: gửi event `cancel`.
+- `_eventId=next`: fires event `next`.
+- `_eventId_next`: submit button whose name begins with `_eventId_`; the suffix is the event ID.
+- `_eventId_cancel`: fires event `cancel`.
 
-Ví dụ form:
+Form example:
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
     <label for="email">Email</label>
     <input id="email" name="email" type="email" />
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-`flowExecutionUrl` là URL hiện hành của execution view-state. Trong JSP/Thymeleaf hoặc template engine khác, dùng cách render URL an toàn theo view technology của ứng dụng.
+`flowExecutionUrl` is the current execution URL of the view-state. In JSP, Thymeleaf, or other template engines, render the URL safely according to the application's view technology.
 
-**Event ID là tín hiệu điều hướng, không phải dữ liệu để tin cậy.** Người dùng có thể sửa request và gửi `_eventId_confirm` trực tiếp. Flow chỉ nên xử lý event nếu nó có transition hợp lệ tại state hiện tại; service vẫn phải kiểm tra quyền và điều kiện nghiệp vụ.
+**Event IDs are navigation signals, not trusted data.** A user can craft a request and send `_eventId_confirm` directly. The flow should only process an event if a valid transition exists on the current state; services must still verify permissions and business rules.
 
-## 9. Form binding trong view-state khác với flow input mapping
+## 9. Form Binding in view-state vs. Flow Input Mapping
 
-Flow input nhận dữ liệu khi **launch**. Form binding cập nhật model khi người dùng **submit view-state**.
+Flow inputs receive data at **launch**. Form binding updates the model when the user **submits a view-state**.
 
-Ví dụ:
+Example:
 
 ```xml
 <var name="registration"
@@ -497,20 +497,20 @@ Ví dụ:
 </view-state>
 ```
 
-Khi người dùng submit `next`:
+When the user submits `next`:
 
-1. Web Flow xác định execution và current view-state.
-2. Các request parameters của form được bind vào model `registration` theo binder.
-3. Conversion service chuyển chuỗi sang kiểu Java cần thiết.
-4. Validation được thực hiện theo cấu hình.
-5. Nếu hợp lệ, transition có thể chuyển sang `review`.
-6. Nếu không hợp lệ, flow thường ở lại view-state để hiển thị lỗi.
+1. Web Flow locates the execution and active `view-state`.
+2. Form request parameters are bound onto the `registration` model per the binder.
+3. The conversion service converts strings into required Java types.
+4. Validation runs as configured.
+5. If valid, the transition moves to `review`.
+6. If invalid, the flow typically stays in the `view-state` to display errors.
 
-### 9.1. Whitelist field bằng binder
+### 9.1. Allowlisting Fields with binder
 
-Tài liệu Web Flow cảnh báo rằng nếu không khai báo `<binder>`, tất cả public properties của model có thể đủ điều kiện binding tùy cấu hình. Điều đó có thể tạo rủi ro mass assignment nếu model chứa các field nhạy cảm như `role`, `approved`, `accountBalance` hoặc `ownerId`.
+Web Flow documentation warns that without a `<binder>` declaration, all public properties of the model may be eligible for binding depending on configuration. That creates a mass assignment risk if the model contains sensitive fields such as `role`, `approved`, `accountBalance`, or `ownerId`.
 
-Hãy chỉ cho phép những field thực sự được người dùng chỉnh sửa:
+Allow only properties meant to be edited by users:
 
 ```xml
 <view-state id="enterDetails"
@@ -525,13 +525,13 @@ Hãy chỉ cho phép những field thực sự được người dùng chỉnh s
 </view-state>
 ```
 
-Không đưa các thuộc tính do server quản lý vào binder. ID người dùng hiện tại nên lấy từ principal/security context, không lấy từ hidden input.
+Never place server-managed properties in the binder. Derive the current user's ID from the principal/security context, never from a hidden input.
 
-### 9.2. Conversion và validator
+### 9.2. Conversion and Validators
 
-Web Flow có thể dùng conversion service cho các field. Với Bean Validation, có thể cấu hình validator trong `flow-builder-services`. Ngoài ra, Web Flow hỗ trợ validator theo convention dựa trên tên model và state.
+Web Flow can apply a conversion service to fields. For Bean Validation, configure a validator on `flow-builder-services`. Web Flow also supports convention-based validators named after the model and state.
 
-Ví dụ model:
+Model example:
 
 ```java
 public class RegistrationDraft implements Serializable {
@@ -546,30 +546,30 @@ public class RegistrationDraft implements Serializable {
 }
 ```
 
-Flow cần được cấu hình validator tương thích. Validation form không thay thế domain validation trong service khi lưu đăng ký.
+The flow must be configured with a compatible validator. Form validation does not replace domain validation in the service when saving the registration.
 
-### 9.3. validate=false và bind=false
+### 9.3. validate=false and bind=false
 
-| Thuộc tính trên transition | Binding | Validation | Khi dùng |
+| Attribute on transition | Binding | Validation | When to use |
 | --- | --- | --- | --- |
-| Mặc định | Có | Có | Đi tiếp khi form hợp lệ |
-| `validate="false"` | Vẫn có | Không | Nút Quay lại cho phép bỏ qua validation |
-| `bind="false"` | Không | Không | Nút Hủy không cần đọc form |
+| Default | Yes | Yes | Advance when form is valid |
+| `validate="false"` | Still runs | No | Back button allowing users to skip validation |
+| `bind="false"` | No | No | Cancel button that does not need to read form inputs |
 
-Ví dụ:
+Example:
 
 ```xml
 <transition on="back" to="previousStep" validate="false" />
 <transition on="cancel" to="cancelled" bind="false" />
 ```
 
-Chọn theo ý định: nếu muốn giữ thay đổi người dùng vừa nhập khi quay lại thì `validate="false"` có thể phù hợp; nếu muốn bỏ qua toàn bộ form đang lỗi khi hủy thì `bind="false"`.
+Choose according to intent: if you want to keep changes the user just typed when going back, `validate="false"` may fit; if you want to discard an invalid form completely when canceling, use `bind="false"`.
 
-## 10. Custom FlowHandler để ánh xạ header hoặc whitelist input
+## 10. Custom FlowHandler to Map Headers or Allowlist Inputs
 
-Mặc định, khi launch flow, `FlowHandlerAdapter` đưa tất cả request parameters vào input map. Nếu chỉ muốn nhận một tập dữ liệu cụ thể hoặc cần lấy thêm header, hãy cung cấp custom `FlowHandler`.
+By default, when launching a flow, `FlowHandlerAdapter` copies all request parameters into the input map. If you only want a specific subset or need to extract headers, supply a custom `FlowHandler`.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.webflow;
@@ -610,7 +610,7 @@ public class RegistrationFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Bean name `registration` khớp flow ID `registration`. Handler tạo một input map có whitelist gồm `productId`, `campaign` và `channel`. Flow definition có thể khai báo:
+Bean name `registration` matches flow ID `registration`. The handler constructs an allowlisted input map containing `productId`, `campaign`, and `channel`. The flow definition can declare:
 
 ```xml
 <input name="productId" type="long" required="true" />
@@ -618,22 +618,22 @@ Bean name `registration` khớp flow ID `registration`. Handler tạo một inpu
 <input name="channel" />
 ```
 
-Nếu `createExecutionInputMap` trả về map cụ thể, map đó được dùng làm flow input. Nếu trả về `null`, adapter sử dụng cơ chế mặc định để lấy request parameters.
+If `createExecutionInputMap` returns a non-null map, that map is used as flow input. If it returns `null`, the adapter falls back to its default behavior of copying request parameters.
 
-### 10.1. Tại sao cần whitelist?
+### 10.1. Why Allowlist Inputs?
 
-Ví dụ request có thêm:
+Consider a request with extra parameters:
 
 ```http
 GET /spring/registration?productId=42&campaign=email&isAdmin=true&approved=true
 X-Channel: web
 ```
 
-Custom handler chỉ chuyển `productId`, `campaign` và `channel` vào flow input. Các parameter khác không nằm trong input map. Đây là một lớp kiểm soát đầu vào hữu ích, nhưng **không thay thế authorization/validation**: người dùng vẫn có thể gửi ID sản phẩm không tồn tại hoặc không được phép sử dụng.
+The custom handler passes only `productId`, `campaign`, and `channel` into flow inputs. All other parameters are excluded from the input map. This provides a useful input control layer, though it **does not replace authorization/validation**: a user could still pass a non-existent or unauthorized product ID.
 
-### 10.2. Lấy path segment, header và cookie
+### 10.2. Reading Path Segments, Headers, and Cookies
 
-Nếu dữ liệu nằm trong header/cookie/path, handler có thể đọc từ `HttpServletRequest` và đưa vào map theo contract:
+If data lives in headers, cookies, or paths, the handler can read from `HttpServletRequest` and populate the map per contract:
 
 ```java
 String channel = request.getHeader("X-Channel");
@@ -643,23 +643,23 @@ String locale = request.getLocale().toLanguageTag();
 String sessionHint = request.getParameter("sessionHint");
 ```
 
-Nếu cần đọc cookie, dùng `request.getCookies()` và chọn đúng cookie theo tên. Không truyền nguyên toàn bộ cookie/session data vào flow. Không dùng header do client tự đặt như `X-User-Id` để xác định principal.
+If you need cookies, inspect `request.getCookies()` and pick the exact cookie by name. Never dump all cookies or session data into the flow. Never trust client-set headers like `X-User-Id` to identify a principal.
 
-### 10.3. Khi nào custom handler nên chọn flow ID?
+### 10.3. When Should a Custom Handler Choose the Flow ID?
 
-`FlowHandler` cũng là extension point để tùy chỉnh flow ID, outcome và exception handling. Mặc định, flow ID thường được suy từ path của request. Chỉ tùy chỉnh khi URL không thể ánh xạ trực tiếp tới registry ID hoặc ứng dụng cần một quy tắc route đặc biệt.
+`FlowHandler` is also an extension point for customizing flow ID, outcome, and exception handling. By default, the flow ID is derived from the request path. Customize it only when the URL cannot map directly to a registry ID or the application requires a special routing rule.
 
-Không tạo custom handler chỉ để thay một query parameter thành flow ID nếu URL mapping mặc định đã rõ. Handler riêng nên giải quyết nhu cầu thực tế như whitelist input, bổ sung header hợp lệ hoặc xử lý outcome/exception.
+Do not create a custom handler merely to turn a query parameter into a flow ID when standard URL mapping is already clear. Custom handlers should address concrete needs such as allowlisting inputs, injecting valid headers, or handling outcomes/exceptions.
 
-## 11. JSON request body và Web Flow
+## 11. JSON Request Bodies and Web Flow
 
-Đây là ranh giới dễ nhầm nhất:
+This is one of the easiest boundaries to confuse:
 
-- Spring MVC controller có thể nhận JSON bằng `@RequestBody` và chuyển thành DTO qua `HttpMessageConverter`.
-- `FlowHandlerAdapter` mặc định tạo flow input map từ **request parameters**. Nó không tự động deserialize JSON body thành các flow input attributes.
-- `requestParameters` cũng là request parameter map, không phải JSON object trong body.
+- A Spring MVC controller can accept JSON using `@RequestBody` and deserialize it into a DTO via `HttpMessageConverter`.
+- Default `FlowHandlerAdapter` builds the flow input map from **request parameters**. It does not automatically deserialize JSON bodies into flow input attributes.
+- `requestParameters` is also the request parameter map, not a JSON body object.
 
-Nếu một client gửi:
+If a client sends:
 
 ```http
 POST /spring/registration HTTP/1.1
@@ -671,17 +671,17 @@ Content-Type: application/json
 }
 ```
 
-Không nên giả định flow có thể đọc `requestParameters.productId` từ JSON body. Hãy chọn một trong các cách sau:
+Do not assume the flow can read `requestParameters.productId` from that JSON body. Choose one of these approaches:
 
-1. Nếu đây là REST API, dùng `@RestController` + `@RequestBody` để deserialize, validate và gọi application service.
-2. Nếu cần launch flow từ JSON, xây dựng integration riêng để đọc body bằng message converter/ObjectMapper đã cấu hình rồi tạo flow input map có whitelist.
-3. Nếu dữ liệu có thể gửi dưới dạng form/query, dùng request parameters và flow input mapping chuẩn.
+1. If this is a REST API, use `@RestController` + `@RequestBody` to deserialize, validate, and call an application service.
+2. If you need to launch a flow from JSON, build dedicated integration using a configured message converter / `ObjectMapper` to read the body and construct an allowlisted flow input map.
+3. If the data can be sent as form/query data, use standard request parameters and flow input mapping.
 
-Không đọc raw body thủ công nhiều lần. Request body là stream; nếu filter/handler đã tiêu thụ nó, thành phần khác có thể không đọc lại được. Cần thiết kế rõ nơi deserialize, validate và chuyển DTO thành input contract.
+Never read the raw body stream manually multiple times. The request body is a stream; once a filter or handler consumes it, downstream components may not be able to read it again. Design a clear single place to deserialize, validate, and translate DTOs into the input contract.
 
-### 11.1. Mẫu controller làm entry point
+### 11.1. Controller-as-Entry-Point Pattern
 
-Một controller có thể nhận JSON và khởi chạy use case riêng:
+A controller can accept JSON and invoke a dedicated use case:
 
 ```java
 @RestController
@@ -706,22 +706,22 @@ public class RegistrationRequestController {
 }
 ```
 
-Ví dụ này trả kết quả nghiệp vụ trực tiếp qua REST; nó **không tự khởi chạy Web Flow**. Nếu yêu cầu là tạo flow execution từ DTO, cần dùng integration/API phù hợp để launch với input map, thay vì giả định `@RequestBody` được FlowHandlerAdapter xử lý.
+This example returns a business result directly via REST; it **does not automatically start a Web Flow**. If the requirement is to start a flow execution from a DTO, use appropriate integration/APIs to launch it with an input map rather than assuming `FlowHandlerAdapter` handles `@RequestBody`.
 
-## 12. Multipart file upload
+## 12. Multipart File Uploads
 
-Spring Web Flow hỗ trợ upload file kết hợp với Spring MVC `MultipartResolver`. Form phải có `enctype="multipart/form-data"`:
+Spring Web Flow supports file uploads together with Spring MVC's `MultipartResolver`. Forms must set `enctype="multipart/form-data"`:
 
 ```html
 <form method="post"
       enctype="multipart/form-data"
       action="${flowExecutionUrl}">
     <input type="file" name="document" />
-    <button type="submit" name="_eventId_upload">Tải lên</button>
+    <button type="submit" name="_eventId_upload">Upload</button>
 </form>
 ```
 
-Khi MultipartResolver được cấu hình đúng, field có thể bind vào model object có property kiểu `MultipartFile`. Transition action xử lý file:
+When `MultipartResolver` is configured properly, the field can bind to a model property of type `MultipartFile`. A transition action processes the file:
 
 ```xml
 <view-state id="uploadDocument"
@@ -734,7 +734,7 @@ Khi MultipartResolver được cấu hình đúng, field có thể bind vào mod
 </view-state>
 ```
 
-Một model minh họa:
+Illustrative model:
 
 ```java
 public class UploadHandler implements Serializable {
@@ -752,20 +752,20 @@ public class UploadHandler implements Serializable {
     }
 
     public void processFile() {
-        // Kiểm tra và lưu file qua service.
+        // Validate and persist the file via a service.
     }
 }
 ```
 
-Không giữ một `MultipartFile` hoặc stream upload lâu trong flow scope/snapshot. Xử lý file trong request phù hợp, kiểm tra kích thước, MIME/type, tên file và nội dung, sau đó lưu file vào storage và giữ lại ID/metadata bền vững trong flow.
+Never keep a `MultipartFile` or upload stream long-term inside flow scope/snapshots. Process the file in the immediate request, verify size, MIME/content type, filename, and payload, then store the file in storage and keep only its durable ID/metadata in the flow.
 
-## 13. Bảo mật khi ánh xạ dữ liệu đầu vào
+## 13. Security When Mapping Input Data
 
-Dữ liệu HTTP là dữ liệu không đáng tin cậy, kể cả khi URL do ứng dụng tạo ra.
+HTTP data is untrusted, even when the URL was generated by the application.
 
-### 13.1. Không bind toàn bộ object domain từ client
+### 13.1. Do Not Bind Entire Domain Objects from the Client
 
-Nếu model có các thuộc tính `ownerId`, `role`, `approved` hoặc `totalAmount`, không cho phép form tự ghi các thuộc tính đó. Dùng form DTO và binder allowlist:
+If a model contains `ownerId`, `role`, `approved`, or `totalAmount`, never allow the form to overwrite those fields. Use a form DTO and a binder allowlist:
 
 ```xml
 <view-state id="enterDetails" model="registration">
@@ -777,56 +777,56 @@ Nếu model có các thuộc tính `ownerId`, `role`, `approved` hoặc `totalAm
 </view-state>
 ```
 
-Các thuộc tính còn lại do server/service quản lý.
+All other properties remain managed by the server/service.
 
-### 13.2. Không lấy danh tính từ request parameter
+### 13.2. Never Take User Identity from Request Parameters
 
-Không viết:
+Do not write:
 
 ```xml
 <evaluate expression="registrationService.register(registration, requestParameters.userId)" />
 ```
 
-Thay vào đó, dùng principal đã xác thực:
+Instead, use the authenticated principal:
 
 ```xml
 <evaluate expression="registrationService.register(registration, currentUser.name)"
           result="flowScope.receipt" />
 ```
 
-`currentUser` đại diện principal hiện tại theo context bảo mật. Service vẫn phải kiểm tra quyền truy cập tài nguyên.
+`currentUser` represents the current principal from the security context. The service must still verify resource access permissions.
 
-### 13.3. Không tin header hoặc cookie tùy biến
+### 13.3. Do Not Trust Arbitrary Headers or Cookies
 
-Header `X-Channel` có thể dùng để phân tích kênh giao diện, nhưng không dùng header tùy ý để cấp quyền. Cookie locale có thể chọn ngôn ngữ hiển thị, nhưng không được dùng thay session/authentication token an toàn.
+An `X-Channel` header can be used for UI channel analytics, but never use arbitrary headers to grant privileges. A locale cookie can choose the display language, but must never replace secure session/authentication tokens.
 
-### 13.4. CSRF và method
+### 13.4. CSRF and HTTP Methods
 
-Form thay đổi trạng thái nên dùng POST và được bảo vệ CSRF theo cấu hình Spring Security. Không dùng GET để thực hiện thao tác ghi hoặc xác nhận nghiệp vụ. Flow event ID không phải CSRF token.
+State-changing forms should use POST and be protected by CSRF per Spring Security configuration. Never use GET to perform writes or business confirmations. A flow event ID is not a CSRF token.
 
-### 13.5. Validate ở cả web và domain
+### 13.5. Validate at Both Web and Domain Layers
 
-- Binding/conversion kiểm tra dữ liệu có chuyển được sang kiểu đích không.
-- Validator kiểm tra ràng buộc form/model.
-- Service/domain kiểm tra invariant và quyền tại thời điểm thực hiện.
-- Database constraint bảo vệ bất biến dữ liệu khi có request đồng thời.
+- Binding/conversion checks whether data converts to the target type.
+- Validators check form/model constraints.
+- Services/domain logic enforce invariants and permissions at execution time.
+- Database constraints protect data invariants under concurrent requests.
 
-Không có lớp nào thay thế hoàn toàn lớp còn lại.
+No single layer replaces the others.
 
-## 14. Ví dụ hoàn chỉnh: launch flow bằng query input rồi bind form
+## 14. Complete Example: Launching a Flow with Query Inputs and Binding Forms
 
-Yêu cầu: trang sản phẩm có nút **Đăng ký tư vấn**. Khi bấm, browser mở flow `registration` với `productId` và `campaign`. Người dùng nhập họ tên/email, xem lại, rồi gửi đăng ký.
+Requirement: a product page has a **Register for Consultation** button. Clicking it opens the `registration` flow with `productId` and `campaign`. The user enters full name/email, reviews, and submits the registration.
 
-### 14.1. Request khởi chạy
+### 14.1. Launch Request
 
 ```http
 GET /spring/registration?productId=42&campaign=email HTTP/1.1
 Host: shop.example.test
 ```
 
-`FlowHandlerMapping` tìm flow ID `registration`. `FlowHandlerAdapter` tạo input map từ request parameters. Flow contract nhận hai input đã khai báo.
+`FlowHandlerMapping` resolves flow ID `registration`. `FlowHandlerAdapter` creates an input map from request parameters. The flow contract accepts the two declared inputs.
 
-### 14.2. Flow definition
+### 14.2. Flow Definition
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -876,33 +876,33 @@ Host: shop.example.test
 </flow>
 ```
 
-Các bean `registrationService` và class `RegistrationDraft` là thành phần của ứng dụng. `createDraft` lấy ID sản phẩm từ flow input và danh tính principal; service cần kiểm tra sản phẩm có tồn tại và người dùng có quyền đăng ký. `submit` phải kiểm tra lại dữ liệu và bảo vệ chống submit trùng bằng idempotency/transaction thích hợp.
+`registrationService` and `RegistrationDraft` are application components. `createDraft` takes the product ID from flow input and the principal identity; the service must verify the product exists and the user is allowed to register. `submit` must re-validate data and guard against duplicate submissions using proper idempotency/transactions.
 
-### 14.3. Form view
+### 14.3. Form View
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
-    <label for="fullName">Họ tên</label>
+    <label for="fullName">Full Name</label>
     <input id="fullName" name="fullName" type="text" required />
 
     <label for="email">Email</label>
     <input id="email" name="email" type="email" required />
 
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-Khi người dùng submit, request có form fields và event ID. Web Flow bind các field vào `registration` theo binder của view-state. `productId` và `campaign` đã được lưu từ lần launch, nên không cần browser gửi lại chúng ở mọi bước.
+When the user submits, the request carries form fields and the event ID. Web Flow binds fields onto `registration` per the view-state's binder. `productId` and `campaign` were already stored at launch, so the browser does not need to resend them at every step.
 
-### 14.4. Hành trình dữ liệu
+### 14.4. Data Journey
 
 ```mermaid
 flowchart TD
     A["GET /registration?productId=42&campaign=email"] --> B["FlowHandlerAdapter"]
     B --> C["Execution input map"]
     C --> D["Flow <input> contract"]
-    D --> E["productId, campaign trong flow scope"]
+    D --> E["productId, campaign in flow scope"]
     E --> F["on-start: createDraft(productId, currentUser)"]
     F --> G["view-state enterDetails"]
     G --> H["POST form + _eventId_next"]
@@ -913,130 +913,130 @@ flowchart TD
     L --> M["end-state completed + registrationId"]
 ```
 
-Đường dữ liệu trên có ba loại input khác nhau:
+This data path contains three distinct types of input:
 
-- `productId` và `campaign` là flow inputs lúc launch.
-- `fullName` và `email` là form values bind vào model trong view-state.
-- `_eventId_next` và `_eventId_confirm` là event điều hướng.
+- `productId` and `campaign` are launch-time flow inputs.
+- `fullName` and `email` are form values bound to the model in a `view-state`.
+- `_eventId_next` and `_eventId_confirm` are navigation events.
 
-## 15. Kiểm thử ánh xạ request
+## 15. Testing Request Mapping
 
-Không chỉ kiểm tra flow XML parse được. Cần xác minh dữ liệu đi từ request tới đúng contract và model.
+Do not stop at verifying that the flow XML parses. Verify that data travels from the HTTP request to the exact contract and model.
 
-### 15.1. Test flow input
+### 15.1. Testing Flow Inputs
 
-| Request/đầu vào | Kỳ vọng |
+| Request/input | Expectation |
 | --- | --- |
-| `productId=42` | Input được chuyển thành kiểu long và có trong flow |
-| Thiếu `productId` | Required input không thỏa, launch bị từ chối theo error handling đã cấu hình |
-| `productId=abc` | Conversion thất bại; không gọi service tạo draft |
-| `campaign=email` | Flow có thể đọc campaign sau launch |
-| Thêm `isAdmin=true` | Không được bind vào thuộc tính nhạy cảm; custom handler có thể loại bỏ khỏi input map |
+| `productId=42` | Input is converted to `long` and available in the flow |
+| Missing `productId` | Required input fails; launch is rejected per configured error handling |
+| `productId=abc` | Conversion fails; draft creation service is never called |
+| `campaign=email` | Flow can read `campaign` after launch |
+| Extra `isAdmin=true` | Not bound to sensitive attributes; custom handler can exclude it from input map |
 
-### 15.2. Test requestParameters
+### 15.2. Testing requestParameters
 
-- Launch flow với `campaign=email` và xác nhận flow input có giá trị.
-- Gửi request resume chỉ có event `next`; không giả định query parameter `campaign` được gửi lại.
-- Gửi event `sort` cùng `sortBy=price`; expression `requestParameters.sortBy` đọc giá trị của request đó.
-- Không gửi `sortBy`; xử lý giá trị thiếu theo contract, không gây lỗi null ngoài ý muốn.
+- Launch the flow with `campaign=email` and verify the flow input holds the value.
+- Send a resume request with only the `next` event; do not assume query parameter `campaign` is resent.
+- Send event `sort` with `sortBy=price`; expression `requestParameters.sortBy` reads that request's value.
+- Omit `sortBy`; handle the missing value per contract without unexpected null errors.
 
-### 15.3. Test form binding/validation
+### 15.3. Testing Form Binding and Validation
 
-- Submit `fullName` và `email` hợp lệ, flow chuyển tới `review`.
-- Submit thiếu email, flow ở lại `enterDetails` và hiển thị lỗi.
-- Gửi property không nằm trong binder như `isAdmin`; xác nhận không thay đổi model.
-- Submit event `cancel` khi form lỗi; transition `bind="false"` vẫn cho phép hủy.
-- Gửi dữ liệu sai kiểu ngày/số; xác nhận conversion error được trình bày phù hợp.
+- Submit valid `fullName` and `email`; flow transitions to `review`.
+- Submit missing email; flow stays in `enterDetails` and displays errors.
+- Submit a property excluded from the binder such as `isAdmin`; confirm the model is unchanged.
+- Submit event `cancel` when the form has errors; transition `bind="false"` still allows cancellation.
+- Submit invalid number/date formats; verify conversion errors render cleanly.
 
-### 15.4. Test MVC controller mapping
+### 15.4. Testing MVC Controller Mapping
 
-Với controller riêng, dùng MockMvc hoặc integration test để kiểm tra:
+For standalone controllers, use `MockMvc` or integration tests to verify:
 
-- `@RequestParam` nhận query/form field và convert đúng kiểu.
-- `@PathVariable` đọc đúng segment.
-- `@RequestHeader`/`@CookieValue` xử lý giá trị vắng mặt.
-- `@ModelAttribute` bind và `BindingResult` chứa lỗi.
-- `@RequestBody` deserialize JSON và validation trả lỗi thích hợp.
-- `@RequestPart` nhận multipart khi resolver đã cấu hình.
+- `@RequestParam` reads query/form fields and converts types properly.
+- `@PathVariable` extracts the expected path segment.
+- `@RequestHeader`/`@CookieValue` handle absent values safely.
+- `@ModelAttribute` binds data and `BindingResult` captures errors.
+- `@RequestBody` deserializes JSON and validation returns appropriate errors.
+- `@RequestPart` receives multipart parts when a resolver is configured.
 
-### 15.5. Test custom FlowHandler
+### 15.5. Testing Custom FlowHandler
 
-- Handler bean name khớp flow ID.
-- Chỉ các input được whitelist mới được thêm vào map.
-- Header/cookie vắng mặt được xử lý an toàn.
-- Input sai kiểu không gọi service.
-- Nếu handler trả map, không vô tình dựa vào các request parameters đã bị loại.
-- Nếu handler trả null, kiểm tra lại hành vi default input map của adapter.
+- Handler bean name matches flow ID.
+- Only allowlisted inputs are placed in the map.
+- Missing headers/cookies are handled safely.
+- Invalid input types do not invoke services.
+- When the handler returns a map, excluded request parameters cannot accidentally slip in.
+- When the handler returns null, verify the adapter's default input map behavior.
 
-## 16. Lỗi thường gặp và cách xử lý
+## 16. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Flow không nhận `productId` | Chưa khai báo `<input>` hoặc URL không gửi query/form parameter | Request URL, input contract, flow ID |
-| Flow ID sai | Nhầm path variable với flow ID hoặc servlet mapping | `FlowHandlerMapping`, `pathInfo`, registry ID |
-| `productId` là chuỗi nhưng service cần long | Thiếu `type` hoặc converter | `<input type="long">`, conversion service |
-| Input bắt buộc bị thiếu | Client không gửi hoặc custom handler loại bỏ | Input map và `required` |
-| `requestParameters.campaign` null ở bước sau | Request hiện tại không gửi lại parameter | Lưu campaign vào flow input/flowScope |
-| JSON field không có trong flow | Default handler không parse JSON body | Dùng `@RequestBody` controller hoặc custom integration |
-| Header không được đưa vào flow | Default input map chỉ lấy request parameters | Custom `FlowHandler` |
-| Field nhạy cảm bị ghi đè | Binder cho phép quá nhiều property | Khai báo `<binder>` allowlist |
-| Validation không chặn transition | Validator chưa cấu hình hoặc transition tắt validation | Flow builder services, `validate` |
-| Nút bấm không kích hoạt transition | Event parameter sai tên hoặc state không có transition | `_eventId`, current state, flow XML |
-| Upload file null | Chưa cấu hình MultipartResolver hoặc sai enctype | `multipart/form-data`, resolver, property name |
-| Session/key hết hạn khi submit | Execution repository không còn snapshot/session | Execution key, session, error handling |
-| User ID do client gửi bị tin cậy | Dùng request parameter thay principal | `currentUser`/Spring Security, service authorization |
-| Giá trị query bị dùng lại như dữ liệu đáng tin | Không validate/authorize lại | Domain service và database |
+| Flow does not receive `productId` | Missing `<input>` declaration or URL omits query/form parameter | Request URL, input contract, flow ID |
+| Wrong flow ID | Confused path variable with flow ID or servlet mapping | `FlowHandlerMapping`, `pathInfo`, registry ID |
+| `productId` is String while service expects long | Missing `type` or converter | `<input type="long">`, conversion service |
+| Required input missing | Client omitted it or custom handler filtered it out | Input map and `required` |
+| `requestParameters.campaign` is null on next step | Current request did not resend parameter | Store `campaign` in flow input/`flowScope` |
+| JSON fields missing inside flow | Default handler does not parse JSON bodies | Use `@RequestBody` controller or custom integration |
+| Header not passed into flow | Default input map only reads request parameters | Custom `FlowHandler` |
+| Sensitive field overwritten | Binder allows too many properties | Declare `<binder>` allowlist |
+| Validation does not block transition | Validator not configured or transition disables validation | Flow builder services, `validate` |
+| Submit button fails to trigger transition | Misnamed event parameter or state lacks transition | `_eventId`, current state, flow XML |
+| Uploaded file is null | Missing `MultipartResolver` or wrong `enctype` | `multipart/form-data`, resolver, property name |
+| Session/key expired on submit | Execution repository no longer has snapshot/session | Execution key, session, error handling |
+| Client-supplied user ID trusted | Used request parameter instead of principal | `currentUser`/Spring Security, service authorization |
+| Query values reused as trusted data | Skipped re-validation/authorization | Domain service and database |
 
-## 17. Quy trình debug theo thứ tự
+## 17. Sequential Debugging Procedure
 
-Khi flow không nhận được dữ liệu mong đợi, kiểm tra từng tầng:
+When a flow does not receive expected data, check layer by layer:
 
-1. **HTTP request:** URL, method, query string, content type, form field, header và cookie có đúng không?
-2. **Servlet mapping:** `DispatcherServlet` có nhận request không?
-3. **Handler mapping:** request đi vào controller hay `FlowHandlerMapping`?
-4. **Flow ID:** registry có definition đúng với path không?
-5. **Input map:** default adapter hay custom handler tạo map? Có những key nào?
-6. **Flow input contract:** `<input>` có tên, kiểu, required và value mapping phù hợp không?
-7. **Expression:** `requestParameters` có đang đọc đúng request hiện tại không?
-8. **Form binding:** model, binder và property names có khớp view không?
-9. **Conversion/validation:** kiểu dữ liệu và validator có hoạt động không?
-10. **Service:** nghiệp vụ có kiểm tra quyền, invariant và trạng thái mới nhất không?
+1. **HTTP request:** Are URL, method, query string, content type, form fields, headers, and cookies correct?
+2. **Servlet mapping:** Does `DispatcherServlet` receive the request?
+3. **Handler mapping:** Did the request hit a controller or `FlowHandlerMapping`?
+4. **Flow ID:** Does the registry hold a definition matching the path?
+5. **Input map:** Did the default adapter or a custom handler build the map? Which keys are present?
+6. **Flow input contract:** Do `<input>` names, types, `required`, and `value` mappings match?
+7. **Expressions:** Is `requestParameters` reading the current request as intended?
+8. **Form binding:** Do the model, binder, and property names match the view?
+9. **Conversion/validation:** Are type converters and validators active?
+10. **Service:** Does business logic verify permissions, invariants, and latest state?
 
-Log nên ghi flow ID, state, event, tên input và kết quả conversion ở mức an toàn. Không log raw password, CSRF token, session ID hoặc toàn bộ request body chứa dữ liệu nhạy cảm.
+Log flow ID, state, event, input names, and conversion outcomes safely. Never log raw passwords, CSRF tokens, session IDs, or full request bodies containing sensitive data.
 
-## 18. Checklist thiết kế
+## 18. Design Checklist
 
-Trước khi thêm một input vào flow:
+Before adding an input to a flow:
 
-1. Xác định dữ liệu đến từ path, query, form, header, cookie, JSON hay multipart.
-2. Quyết định request thuộc controller MVC hay FlowHandler.
-3. Nếu là flow launch input, khai báo `<input>` và kiểu/required rõ ràng.
-4. Nếu cần whitelist hoặc header, dùng custom `FlowHandler` để tạo input map có kiểm soát.
-5. Dùng `requestParameters` cho dữ liệu của request hiện tại; lưu vào scope nếu cần qua nhiều request.
-6. Phân biệt event ID với business input.
-7. Bind form qua `view-state` và whitelist property trong `<binder>`.
-8. Cấu hình conversion/validation, xử lý lỗi kiểu và field thiếu.
-9. Không tin user ID, role, price hoặc quyền do client gửi.
-10. Test request mapping, flow input, binder, validation, JSON/multipart và stale execution.
+1. Identify whether data comes from path, query, form, header, cookie, JSON, or multipart.
+2. Decide whether the request belongs to an MVC controller or a `FlowHandler`.
+3. For flow launch inputs, declare `<input>` with explicit type and `required`.
+4. If allowlisting or headers are required, use a custom `FlowHandler` to build a controlled input map.
+5. Use `requestParameters` for single-request parameters; store into scope if needed across requests.
+6. Distinguish event IDs from business inputs.
+7. Bind forms via `view-state` and allowlist properties in `<binder>`.
+8. Configure conversion/validation and handle type mismatches and missing fields.
+9. Never trust client-sent user IDs, roles, prices, or permissions.
+10. Test request mapping, flow inputs, binder, validation, JSON/multipart, and stale executions.
 
-### Câu hỏi tự luyện
+### Self-Check Questions
 
-1. `@RequestParam` trong Spring MVC đọc được những nguồn request nào?
-2. `@PathVariable` trong controller có tự động trở thành flow input không?
-3. `@RequestBody` khác `requestParameters` ở điểm nào?
-4. FlowHandlerAdapter mặc định tạo input map từ dữ liệu nào khi launch execution mới?
-5. `<input name="productId" type="long"/>` lưu giá trị ở đâu?
-6. Flow input khác `requestParameters` như thế nào khi người dùng submit bước thứ hai?
-7. Khi nào cần custom `FlowHandler.createExecutionInputMap(...)`?
-8. Vì sao không nên dùng header `X-User-Id` để xác định người đăng nhập?
-9. Tại sao nên khai báo `<binder>` với các field cho phép thay vì bind toàn bộ public properties?
-10. `validate="false"` và `bind="false"` khác nhau thế nào?
-11. Khi upload file, tại sao không nên giữ `MultipartFile` lâu trong flow scope?
-12. Nếu flow cần JSON body, nên chọn controller `@RequestBody` hay custom FlowHandler trong tình huống nào?
-13. Vì sao một input chuyển thành long thành công vẫn cần service kiểm tra nghiệp vụ?
-14. Những gì cần kiểm thử khi custom handler chỉ trả một tập input whitelist?
+1. Which request sources does `@RequestParam` in Spring MVC read?
+2. Does `@PathVariable` in a controller automatically become a flow input?
+3. How does `@RequestBody` differ from `requestParameters`?
+4. From which data does default `FlowHandlerAdapter` construct the input map when launching a new execution?
+5. Where does `<input name="productId" type="long"/>` store its value?
+6. How does a flow input differ from `requestParameters` when the user submits the second step?
+7. When do you need a custom `FlowHandler.createExecutionInputMap(...)`?
+8. Why should you not rely on an `X-User-Id` header to identify the logged-in user?
+9. Why should you declare `<binder>` with explicit allowed fields instead of binding all public properties?
+10. How do `validate="false"` and `bind="false"` differ?
+11. When uploading files, why should you not keep `MultipartFile` long-term in flow scope?
+12. If a flow needs a JSON body, when should you choose a `@RequestBody` controller vs. a custom `FlowHandler`?
+13. Why does an input that converts to `long` cleanly still need business validation in the service?
+14. What should you test when a custom handler returns only an allowlisted set of inputs?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_input_output_mapping)
 - [Spring Web Flow 3.0.2 Reference Guide — Special EL Variables: requestParameters](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_the_requestparameters_variable)
@@ -1048,4 +1048,4 @@ Trước khi thêm một input vào flow:
 - [Spring Framework 6.2 Reference — MVC Controller Method Arguments](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-methods/arguments.html)
 - [Spring Framework 6.2 Reference — MVC Validation](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-controller/ann-validation.html)
 
-Các ví dụ sử dụng Spring Web Flow 3.0.2 và Spring MVC trên Servlet stack. Khi áp dụng vào dự án thật, hãy kiểm tra phiên bản Spring Framework, servlet mapping, handler order, converter, validator, MultipartResolver và security configuration đang được triển khai.
+Examples use Spring Web Flow 3.0.2 and Spring MVC on the Servlet stack. When applying them to a real project, verify your deployed Spring Framework version, servlet mapping, handler order, converters, validators, `MultipartResolver`, and security configuration.

@@ -1,108 +1,108 @@
-# Phục hồi kết nối và tránh dồn tải khi phụ thuộc hoạt động trở lại
+# Reconnecting Safely and Avoiding Load Spikes When a Dependency Recovers
 
-> **Chương:** Sự cố phụ thuộc  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Dependency Incidents  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-**Tình huống mở đầu.** Một payment provider bị gián đoạn trong 12 phút. Trong thời gian đó, circuit breaker mở, request mới bị từ chối nhanh và các worker đưa một phần công việc hợp lệ vào retry queue. Provider công bố đã khôi phục. Hàng nghìn instance cùng đóng kết nối cũ, DNS refresh, mở TLS session mới, warm cache, kéo backlog và gửi lại request gần như đồng thời. Connection pool phía provider nhanh chóng đầy, 429 tăng, latency lại vượt deadline. Một outage vừa giảm tác động đã bị kéo dài bởi chính quá trình phục hồi.
+**Opening scenario.** A payment provider suffers a 12-minute outage. During that time, circuit breakers open, new requests fail fast, and workers route eligible tasks into retry queues. The provider announces recovery. Thousands of instances simultaneously close stale sockets, refresh DNS, open new TLS sessions, warm caches, drain backlogs, and resend requests nearly in unison. Provider connection pools immediately fill up, 429s climb, and latency blows past deadlines again. An outage whose impact had started subsiding gets prolonged by the recovery process itself.
 
-**Dependency healthy không có nghĩa toàn bộ traffic có thể quay lại cùng lúc.** Sau một khoảng gián đoạn, consumer và provider có thể cùng ở trạng thái lạnh: connection đã hết hạn, cache mất nóng, worker backlog lớn, token/certificate vừa rotate, quota bị giảm hoặc autoscaler chưa sẵn sàng. Nếu mọi client reconnect và replay đồng thời, tải khởi động lại có thể tạo **reconnect storm, thundering herd hoặc recovery storm**.
+**“Dependency healthy” does not mean 100% of traffic can return at once.** After an outage, consumers and providers may both start cold: connections expired, caches cooled, worker backlogs piled up, tokens/certificates rotated, quotas tightened, or autoscalers remain unready. If every client reconnects and replays simultaneously, restart demand can unleash a **reconnect storm, thundering herd, or recovery storm**.
 
-Năng lực phục hồi kết nối cần phối hợp **khả năng phục vụ của provider, trạng thái client, giới hạn tải, backlog, tính đúng đắn dữ liệu và trải nghiệm người dùng**. Trong DEVOPS_INCIDENT_MANAGEMENT, đây là giai đoạn giảm thiểu và xác nhận khôi phục: Incident Command phải kiểm soát nhịp khôi phục, theo dõi bằng chứng, phân vai, truyền thông và giữ một phương án dừng nếu tín hiệu xấu đi.
+Connection recovery requires coordinating **provider capacity, client state, load caps, backlogs, data correctness, and user experience**. In DEVOPS_INCIDENT_MANAGEMENT, this spans mitigation and recovery verification: Incident Command must pace recovery, monitor evidence, assign roles, communicate clearly, and keep an abort switch ready if signals worsen.
 
-**Kết quả học tập:** Sau bài này, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Giải thích reconnect storm, thundering herd, cold start, cache stampede và retry amplification.
-2. Phân biệt phục hồi transport, phục hồi dependency, phục hồi business operation và hoàn tất backlog.
-3. Thiết kế reconnect/backoff/jitter cho HTTP, gRPC, database, broker và long-lived connections.
-4. Phối hợp circuit breaker, half-open probes, connection pool, keepalive, DNS và TLS lifecycle.
-5. Warm up theo tải giới hạn, tránh đồng loạt mở connection hoặc refresh cache.
-6. Drain retry queue có kiểm soát, giữ deadline, ordering, idempotency và fairness.
-7. Đặt recovery gates dựa trên capacity, quota, latency, errors, data integrity và telemetry freshness.
-8. Khôi phục theo từng cohort/region/operation, có HOLD/ABORT và điều kiện quay lui.
-9. Điều phối vendor, Platform, Data, Service Owner và Communications trong giai đoạn recovery.
-10. Xác nhận mitigated/recovered/closed bằng user outcome và trạng thái công việc tồn.
-11. Diễn tập tình huống provider vừa hồi phục nhưng consumer tạo tải đột biến.
-12. Viết postmortem và cải tiến runbook để lần khôi phục sau không lặp lại.
+1. Explain reconnect storms, thundering herds, cold starts, cache stampedes, and retry amplification.
+2. Distinguish transport recovery, dependency recovery, business operation recovery, and backlog completion.
+3. Design reconnect/backoff/jitter across HTTP, gRPC, databases, brokers, and long-lived connections.
+4. Coordinate circuit breakers, half-open probes, connection pools, keepalives, DNS, and TLS lifecycles.
+5. Warm up within bounded load limits, avoiding synchronized socket opens or cache refreshes.
+6. Drain retry queues under control while preserving deadlines, ordering, idempotency, and fairness.
+7. Set recovery gates using capacity, quotas, latency, errors, data integrity, and telemetry freshness.
+8. Restore traffic by cohort/region/operation with HOLD/ABORT and rollback triggers.
+9. Coordinate vendors, Platform, Data, Service Owners, and Communications during recovery.
+10. Verify mitigated/recovered/closed milestones via user outcomes and residual work status.
+11. Drill scenarios where a recently recovered provider triggers consumer-driven load spikes.
+12. Run postmortems and refine runbooks so future recoveries avoid repeating the storm.
 
-## 1. Vì sao dependency hồi phục vẫn có thể gây incident?
+## 1. Why can a recovering dependency still trigger an incident?
 
-Trong outage, hệ thống thường giảm tải bằng circuit breaker, rate limit, queue, load shedding hoặc fallback. Những biện pháp này giúp bảo vệ hệ thống khi dependency suy giảm. Nhưng khi dependency hoạt động trở lại, **lưu lượng bị dồn lại có thể lớn hơn nhiều so với khả năng phục vụ hiện thời**.
+During outages, systems shield themselves with circuit breakers, rate limits, queues, load shedding, or fallbacks. Those controls protect systems while degraded. Once the dependency returns, **pent-up demand can far exceed current serving capacity**.
 
-### 1.1. Các nguồn tải xuất hiện cùng lúc
+### 1.1. Load sources arriving simultaneously
 
-- Client mở lại hàng loạt TCP/TLS connections;
-- Connection pool của mọi instance cùng cố đạt min-idle/max-pool;
-- DNS cache hết TTL và nhiều resolver cùng refresh;
-- Circuit breaker chuyển half-open và nhiều probe được gửi;
-- Retry timer và scheduled jobs đồng loạt tới hạn;
-- Queue consumer tăng concurrency để drain backlog;
-- Cache miss đồng loạt gọi database/provider;
-- Autoscaler tạo instance mới và mỗi instance warm up cùng lúc;
-- Người dùng refresh/bấm lại sau khi thấy dịch vụ trở lại;
-- Callback/webhook đến trễ tạo thêm công việc downstream.
+- Clients reopening massive batches of TCP/TLS connections;
+- Every instance's connection pool rushing to hit min-idle/max-pool;
+- Expired DNS TTLs triggering fleet-wide resolver lookups;
+- Circuit breakers flipping half-open and blasting probes together;
+- Retry timers and scheduled jobs firing in lockstep;
+- Queue consumers cranking up concurrency to clear backlogs;
+- Cache misses flooding the database/provider together;
+- Autoscalers booting new instances that all warm up concurrently;
+- Users refreshing/retrying as soon as they see the service back;
+- Delayed callbacks/webhooks arriving and triggering downstream work.
 
-### 1.2. Tải phục hồi có thể khuếch đại
+### 1.2. Recovery load can amplify
 
-Một request mới có thể tạo thêm nhiều công việc: auth token refresh, connection handshake, status query, cache fill, database read, webhook processing và notification. Vì vậy cần đo **tổng tải trên từng dependency boundary**, không chỉ số HTTP requests từ user-facing service.
+One new user request may trigger multiple sub-operations: auth token refreshes, connection handshakes, status queries, cache fills, DB reads, webhook processing, and notifications. Measure **total load across every dependency boundary**, not just HTTP requests at the user-facing API.
 
-### 1.3. Recovery storm
+### 1.3. Recovery storms
 
-Recovery storm là trạng thái mà nỗ lực phục hồi đồng loạt làm tài nguyên bị bão hòa, khiến dependency vừa khỏe lại tiếp tục suy giảm. Có thể xảy ra ở:
+A recovery storm occurs when synchronized recovery efforts saturate resources, pushing an appena-healed dependency right back into degradation. Saturation can hit:
 
-- Provider API quota;
+- Provider API quotas;
 - Database connection slots;
 - NAT/ephemeral ports;
 - TLS handshake CPU;
-- DNS resolver;
+- DNS resolvers;
 - Message broker partitions;
-- Cache/database backend;
+- Cache/database backends;
 - Worker/thread pools;
-- Control plane hoặc identity provider.
+- Control planes or identity providers.
 
-**Mục tiêu của recovery plan:** đưa hệ thống từ safe/degraded mode về normal bằng các bước có giới hạn, đo được, có owner và có thể dừng.
+**Recovery plan goal:** transition the system from safe/degraded mode back to normal through bounded, measurable, owned, and stoppable steps.
 
-## 2. Phân biệt các trạng thái phục hồi
+## 2. Separating recovery states
 
-Không dùng một tín hiệu “green” cho mọi lớp. Có ít nhất năm trạng thái khác nhau:
+Never apply a single “green” indicator across all layers. Track at least five distinct states:
 
-| Lớp | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| **Provider recovery** | Vendor đã khôi phục component nào, ở scope nào? | Vendor status/support update và telemetry |
-| **Transport recovery** | Kết nối mới có thiết lập ổn định? | DNS/connect/TLS, pool, reset rate |
-| **Service recovery** | API/DB/broker có xử lý tải thực tế ổn định? | Latency, errors, quota, saturation |
-| **Business recovery** | Logical operations hoàn tất đúng, đúng hạn? | SLI, ledger, booking/order state |
-| **Backlog recovery** | Công việc bị trì hoãn đã được xử lý/đối soát? | Queue age, DLQ, pending, callbacks |
+| **Provider recovery** | Which components did the vendor restore, and in which scope? | Vendor status/support updates and telemetry |
+| **Transport recovery** | Are new connections establishing cleanly? | DNS/connect/TLS, pools, reset rates |
+| **Service recovery** | Is the API/DB/broker handling real load steadily? | Latency, errors, quotas, saturation |
+| **Business recovery** | Are logical operations completing accurately on time? | SLIs, ledgers, booking/order states |
+| **Backlog recovery** | Was deferred work processed or reconciled? | Queue age, DLQs, pending items, callbacks |
 
-Một provider có thể healthy trong khi consumer connection pool vẫn cạn. Transport có thể khỏe nhưng payment UNKNOWN còn tồn. API có thể trả 2xx nhưng queue backlog chưa được drain.
+A provider can be healthy while consumer connection pools remain starved. Transport can be healthy while UNKNOWN payments linger. APIs can return 2xx while queue backlogs stay undrained.
 
-### 2.1. Các mốc thường dùng
+### 2.1. Common milestones
 
-- **Mitigated:** tác động trước mắt đã giảm nhờ safe mode, giới hạn tải hoặc fallback.
-- **Provider recovered:** vendor công bố component đã ổn định theo phạm vi của họ.
-- **Consumer path recovered:** kết nối và call path của consumer đạt điều kiện kỹ thuật.
-- **Business recovered:** hành trình người dùng và dữ liệu đạt tiêu chí đã định.
-- **Backlog resolved:** công việc tồn đã hoàn tất, bị hủy theo nghiệp vụ hoặc có owner/plan rõ.
-- **Incident closed:** hoàn tất thông báo, handoff, cleanup và hậu kiểm theo policy.
+- **Mitigated:** immediate impact reduced via safe mode, load caps, or fallback.
+- **Provider recovered:** vendor announced component stability within their scope.
+- **Consumer path recovered:** consumer sockets and call paths pass technical criteria.
+- **Business recovered:** user journeys and data meet defined targets.
+- **Backlog resolved:** deferred work completed, cancelled under business rules, or assigned clear owners/plans.
+- **Incident closed:** communications, handoffs, cleanups, and postmortem actions settled per policy.
 
-Các mốc có thể xảy ra khác thời điểm. Ghi riêng để tránh kết luận quá sớm.
+Milestones happen at different times. Track each separately to prevent closing prematurely.
 
-## 3. Thuật ngữ và cơ chế liên quan
+## 3. Related concepts and mechanisms
 
-| Khái niệm | Ý nghĩa | Liên quan tới recovery |
+| Concept | Meaning | Relevance to recovery |
 | --- | --- | --- |
-| **Reconnect storm** | Nhiều client đồng thời thiết lập lại kết nối | Tạo burst DNS/TCP/TLS và pool pressure |
-| **Thundering herd** | Nhiều worker/client cùng thức dậy xử lý một điều kiện | Tạo tải đột biến khi timer/circuit/lock mở |
-| **Cold start** | Instance/cache/connection vừa khởi tạo, chưa warm | Latency cao và tài nguyên khởi động tăng |
-| **Cache stampede** | Nhiều request cùng làm mới một cache key hết hạn | Đẩy tải xuống DB/provider |
-| **Retry storm** | Retry attempts tăng nhanh do lỗi lặp | Tạo amplification trong recovery |
-| **Connection pool** | Tập kết nối tái sử dụng có giới hạn | Cần warm/resize/drain có kiểm soát |
-| **Half-open circuit** | Cho phép probe sau khi breaker mở | Cần số probe nhỏ, tránh dồn tải |
-| **Backpressure** | Báo ngược để caller giảm tốc hoặc chờ | Điều tiết queue và upstream demand |
-| **Warm-up** | Chuẩn bị cache, connection, worker, runtime | Phải giới hạn và quan sát |
-| **Ramp-up** | Tăng traffic/concurrency theo từng bước | Tránh chuyển 0→100% đột ngột |
-| **Drain** | Xử lý công việc đang tồn theo tốc độ cho phép | Cần giữ expiry, ordering và idempotency |
+| **Reconnect storm** | Many clients re-establish connections simultaneously | Spikes DNS/TCP/TLS and pool pressure |
+| **Thundering herd** | Many workers/clients wake together on one event | Causes load spikes when timers/circuits/locks release |
+| **Cold start** | Newly started instance/cache/socket lacks warm state | Raises latency and startup resource usage |
+| **Cache stampede** | Many requests refresh an expired cache key at once | Pushes heavy load straight to DB/provider |
+| **Retry storm** | Retry attempts surge on repeated errors | Amplifies load during recovery |
+| **Connection pool** | Bounded pool of reusable sockets | Needs controlled warming/resizing/draining |
+| **Half-open circuit** | Permits probes after breaker opens | Needs tight probe caps to avoid flooding |
+| **Backpressure** | Signals callers to slow down or wait | Regulates queues and upstream demand |
+| **Warm-up** | Pre-populating caches, sockets, workers, runtimes | Must be rate-limited and observed |
+| **Ramp-up** | Stepping traffic/concurrency up gradually | Prevents abrupt 0→100% shocks |
+| **Drain** | Processing backlogged items at sustainable speed | Must preserve expiry, ordering, and idempotency |
 
-## 4. Mô hình recovery theo từng giai đoạn
+## 4. Phased recovery model
 
 ~~~mermaid
 flowchart TD
@@ -126,96 +126,96 @@ flowchart TD
     P --> Q["Recovered / close by policy"]
 ~~~
 
-Giai đoạn có thể lặp hoặc dừng. Việc tăng tải phải dựa trên **evidence ở bước hiện tại**, không dựa trên hy vọng rằng bước tiếp theo sẽ tốt hơn.
+Stages can repeat or pause. Advancing load must rely on **evidence at the current step**, never hope that the next step will smooth out.
 
 ### 4.1. Recovery gates
 
-Trước mỗi lần tăng tải, cần xác minh:
+Before every load step-up, verify:
 
-- Provider status và support scope mới;
-- DNS/TLS/auth/credential/certificate sẵn sàng;
-- Connection pool, worker, quota và capacity có headroom;
-- Latency/errors/rate limit trong giới hạn;
-- Telemetry fresh và đủ sample;
-- Business outcomes đúng và dữ liệu nhất quán;
-- Queue/backlog có lịch drain và giới hạn;
-- Owner/approver/stop conditions rõ.
+- Fresh vendor status and support scope;
+- DNS/TLS/auth/credentials/certificates ready;
+- Connection pools, workers, quotas, and capacity hold headroom;
+- Latency/errors/rate limits within bounds;
+- Fresh telemetry with adequate samples;
+- Accurate business outcomes and consistent data;
+- Queues/backlogs have draining schedules and caps;
+- Clear owners, approvers, and stop conditions.
 
-Nếu không thể đo một guardrail quan trọng, không coi gate đó đã pass.
+If a critical guardrail cannot be measured, never treat that gate as passed.
 
-## 5. Reconnect storm và thundering herd
+## 5. Reconnect storms and thundering herds
 
-### 5.1. Ví dụ đơn giản
+### 5.1. Simple example
 
-Một dịch vụ có 500 instance. Mỗi instance có 40 worker; sau outage, mọi worker cùng reconnect. Trong thời gian ngắn, có thể có hàng nghìn TCP/TLS handshakes và hàng nghìn request probe. Provider vừa khôi phục nhưng connection accept rate, TLS CPU hoặc quota chưa trở lại mức bình thường.
+A service runs 500 instances with 40 workers each; post-outage, every worker reconnects together. Within seconds, thousands of TCP/TLS handshakes and probe requests hit the provider—whose accept rate, TLS CPU, or quotas may not yet handle full burst.
 
-Con số trên chỉ minh họa; cần đo số instance, pool size, worker count và concurrency thật.
+Numbers are illustrative; measure actual instance counts, pool sizes, worker counts, and concurrency.
 
-### 5.2. Các timer đồng bộ
+### 5.2. Synchronized timers
 
-Herd thường xuất hiện khi:
+Herds emerge whenever:
 
-- Tất cả client dùng cùng reconnect interval cố định;
-- Tất cả retry theo cùng exponential schedule không jitter;
-- Autoscaler tạo nhiều instance cùng lúc;
-- Một cache key hết TTL cùng thời điểm trên toàn fleet;
-- Circuit breaker của các instance mở/đóng gần đồng thời;
-- Một queue visibility timeout khiến hàng nghìn message cùng được redeliver.
+- All clients share the same fixed reconnect interval;
+- All retries follow identical exponential schedules without jitter;
+- Autoscalers launch batches of instances together;
+- Cache keys expire on synchronized TTL boundaries across the fleet;
+- Circuit breakers open/close nearly in sync across instances;
+- Queue visibility timeouts redeliver thousands of messages at once.
 
-### 5.3. Biện pháp
+### 5.3. Defenses
 
-- Exponential backoff với jitter;
-- Giới hạn reconnect attempts và global/per-process budgets;
-- Stagger startup/warm-up;
-- Giới hạn connection creation rate và max in-flight;
-- Circuit half-open với probe nhỏ;
-- Request coalescing/single-flight cho cache refresh;
-- Queue drain có rate/concurrency cap;
-- Autoscaler có cooldown và gradual scale-out;
-- Backpressure và admission control.
+- Exponential backoff with jitter;
+- Cap reconnect attempts with global/per-process budgets;
+- Stagger startups/warm-ups;
+- Cap connection creation rates and max in-flight handshakes;
+- Half-open circuits with tiny probe caps;
+- Request coalescing/single-flight for cache refreshes;
+- Rate/concurrency-capped queue draining;
+- Autoscalers with cooldowns and gradual scale-out;
+- Backpressure and admission control.
 
-Jitter phân tán thời điểm, nhưng không tự giới hạn tổng tải. Cần thêm **absolute rate/concurrency cap**.
+Jitter spreads timing, yet does not cap aggregate load on its own. Pair it with **absolute rate/concurrency caps**.
 
-## 6. Connection pool: không mở tất cả kết nối cùng lúc
+## 6. Connection pools: never open all connections at once
 
-Connection pool giúp tái sử dụng kết nối, giảm handshake và chi phí setup. Khi dependency outage kéo dài, connections có thể bị reset, stale hoặc hết hạn. Phục hồi cần tạo kết nối mới có kiểm soát.
+Connection pools reuse sockets to cut handshake overhead. After prolonged outages, sockets reset, go stale, or expire. Recovery requires rebuilding pools smoothly.
 
-### 6.1. Các tham số cần hiểu
+### 6.1. Parameters to understand
 
-| Tham số | Ý nghĩa | Rủi ro nếu đặt sai |
+| Parameter | Meaning | Risk if misconfigured |
 | --- | --- | --- |
-| **min idle** | Số kết nối rảnh tối thiểu mong muốn | Mọi instance cùng tạo nhiều kết nối khi khởi động |
-| **max pool size** | Số kết nối tối đa trong pool | Quá lớn gây cạn DB/provider slots; quá nhỏ gây pool wait |
-| **max lifetime** | Tuổi tối đa của connection | Đồng bộ expiration có thể tạo reconnect wave |
-| **idle timeout** | Thời gian connection rảnh trước khi đóng | Đóng/mở liên tục nếu quá ngắn |
-| **connect timeout** | Hạn thiết lập connection | Quá dài giữ worker; quá ngắn tạo false failure |
-| **validation/keepalive** | Kiểm tra hoặc duy trì connection | Probe quá dày cũng tạo tải |
-| **acquire timeout** | Hạn chờ lấy connection từ pool | Chờ lâu có thể làm queue/thread cạn |
-| **connection creation rate** | Tốc độ mở connection mới | Không giới hạn có thể làm TLS/accept storm |
+| **min idle** | Target minimum idle sockets | Whole fleet builds massive pools simultaneously on boot |
+| **max pool size** | Ceiling of sockets per pool | Too high exhausts DB/provider slots; too low causes pool waits |
+| **max lifetime** | Maximum socket age | Synchronized expiration causes reconnect waves |
+| **idle timeout** | Idle time before closing socket | Thrashing open/close cycles if too short |
+| **connect timeout** | Budget to establish socket | Too long pins workers; too short causes false errors |
+| **validation/keepalive** | Checks or maintains socket health | Overly frequent probes generate extra load |
+| **acquire timeout** | Wait limit to borrow a socket | Long waits starve queues/threads |
+| **connection creation rate** | Speed of opening fresh sockets | Uncapped creation causes TLS/accept storms |
 
-### 6.2. Tổng pool size là tổng của cả fleet
+### 6.2. Pool size sums across the fleet
 
-Nếu mỗi instance có max pool 50 và fleet có 100 instance, giới hạn lý thuyết có thể tới 5.000 connections tới một dependency, chưa tính các service khác. Khi scale-out gấp đôi, connection demand có thể gấp đôi dù user QPS không đổi.
+If one instance allows max pool 50 across 100 instances, theoretical demand reaches 5,000 connections to one dependency—before counting other services. Doubling scale-out doubles connection demand even if user QPS stays flat.
 
-Tính **fleet-wide connection budget** theo provider/DB quota, region, service, instance count và các consumer khác. Không chỉ nhìn max pool trên một pod.
+Calculate **fleet-wide connection budgets** against provider/DB quotas, regions, services, instance counts, and competing consumers—not pod-local configs alone.
 
-### 6.3. Stagger connection creation
+### 6.3. Staggering connection creation
 
-Có thể:
+You can:
 
-- Tạo một số kết nối ban đầu nhỏ rồi tăng dần;
-- Dùng jitter cho pool warm-up và connection lifetime;
-- Giới hạn số handshake đồng thời;
-- Scale-out từng đợt thay vì tạo toàn fleet cùng lúc;
-- Theo dõi connection creation rate, pool wait, reset và provider accept errors.
+- Open a small seed of connections and ramp up gradually;
+- Add jitter to pool warm-ups and connection max lifetimes;
+- Cap concurrent handshakes;
+- Scale out in waves rather than launching the whole fleet together;
+- Monitor connection creation rate, pool waits, resets, and provider accept errors.
 
-Không tăng max pool để chữa pool wait nếu upstream đã hết connection slots. Pool wait có thể là **triệu chứng bảo vệ**, không phải lỗi cần loại bỏ bằng cách tăng vô hạn.
+Never raise max pool sizes to “fix” pool waits when upstream is already out of connection slots. Pool waits can act as a **protective throttle**, not a bug to remove blindly.
 
-## 7. Keepalive, idle timeout và stale connections
+## 7. Keepalives, idle timeouts, and stale connections
 
-Kết nối persistent có thể bị firewall, NAT, load balancer hoặc provider đóng khi idle. Client tưởng socket vẫn khỏe; request tiếp theo mới phát hiện reset.
+Persistent sockets can be silently dropped by firewalls, NATs, load balancers, or providers when idle. Clients assume sockets stay healthy until the next request hits a reset.
 
-### 7.1. Cần phân biệt
+### 7.1. Mechanisms to separate
 
 - TCP keepalive;
 - HTTP connection reuse/keep-alive;
@@ -225,236 +225,236 @@ Kết nối persistent có thể bị firewall, NAT, load balancer hoặc provid
 - Load balancer idle timeout;
 - Provider max connection lifetime.
 
-Các cơ chế này không giống nhau. Cần biết lớp nào phát probe, interval, timeout và policy của peer.
+Each works differently. Know which layer emits probes, intervals, timeouts, and peer policies.
 
-### 7.2. Tránh keepalive storm
+### 7.2. Avoiding keepalive storms
 
-Khi mọi connection dùng cùng ping interval, hàng nghìn socket có thể tạo probe đồng thời. Dùng jitter/stagger nếu thư viện hỗ trợ; giữ interval phù hợp với contract và giới hạn network. Không tăng keepalive frequency chỉ vì một vài stale connections.
+When sockets share identical ping timers, thousands fire probes together. Enable jitter/staggering where supported; align intervals with contracts and network limits. Never crank keepalive frequency upward over isolated stale sockets.
 
-### 7.3. Validation trước khi dùng
+### 7.3. Pre-use validation
 
-Một pool có thể kiểm tra connection trước khi trả cho caller, nhưng validation query cũng tốn tài nguyên. Cân nhắc:
+Pools may validate sockets before lending them, though validation queries consume resources too. Weigh:
 
-- Validate on borrow hay background validation;
+- Validate-on-borrow vs. background validation;
 - Validation timeout;
-- Số validation đồng thời;
-- Cách xử lý connection lỗi;
-- Tác động tới DB/provider trong recovery.
+- Max concurrent validations;
+- Handling failed sockets;
+- Load imposed on DB/provider during recovery.
 
-## 8. DNS recovery và cache
+## 8. DNS recovery and caching
 
-Sau khi vendor chuyển endpoint, thay IP hoặc failover region, DNS có thể cần cập nhật. Nhưng DNS TTL và cache behavior khác nhau ở recursive resolver, OS, runtime, JVM, container, proxy và HTTP client.
+After endpoint failovers, IP swaps, or region moves, DNS records update—yet TTLs and caches behave differently across recursive resolvers, OSes, runtimes, JVMs, containers, proxies, and HTTP clients.
 
-### 8.1. Những điều cần xác minh
+### 8.1. Items to verify
 
-- TTL record và thời điểm thay đổi;
-- Resolver đang được workload sử dụng;
-- Positive/negative cache;
-- Runtime DNS cache policy;
-- Connection reuse có giữ IP cũ không;
-- Service discovery/load balancer có endpoint cũ;
-- Split-horizon/private DNS có khác public DNS;
-- Có certificate/SNI tương thích với hostname mới không.
+- Record TTL and change timestamp;
+- Resolvers actively used by workloads;
+- Positive/negative cache states;
+- Runtime DNS cache policies;
+- Whether connection reuse pins old IPs;
+- Stale endpoints in service discovery/load balancers;
+- Split-horizon/private vs. public DNS differences;
+- Certificate/SNI compatibility for the new hostname/endpoint.
 
-### 8.2. Không flush toàn fleet cùng lúc
+### 8.2. Never flush the whole fleet together
 
-Flush DNS cache đồng loạt có thể làm hàng nghìn instance cùng query resolver, tạo DNS QPS burst. Nếu cần refresh, stagger theo cohort và rate limit. Kiểm tra resolver capacity, cache hit/miss và resolution latency.
+Flushing DNS caches fleet-wide triggers thousands of simultaneous queries, causing DNS QPS spikes. If refreshes are needed, stagger by cohort and rate-limit. Watch resolver capacity, cache hit/miss ratios, and resolution latency.
 
-### 8.3. DNS đổi không đồng nghĩa connection đổi
+### 8.3. DNS updates do not move open sockets
 
-Connection đã mở có thể tiếp tục dùng socket/IP cũ; DNS refresh chỉ ảnh hưởng kết nối mới. Cần xác định connection pool/proxy có recreate connections hay không, và làm việc đó có kiểm soát.
+Existing persistent sockets keep targeting old IPs; DNS updates affect only new connections. Know whether connection pools/proxies recreate sockets and control that rotation safely.
 
-### 8.4. DNS và TLS phải đi cùng nhau
+### 8.4. DNS and TLS move together
 
-Khi endpoint chuyển, xác minh hostname, certificate SAN, trust chain, SNI và mTLS. Không bỏ certificate validation hoặc pinning để “khôi phục nhanh”.
+When endpoints change, verify hostnames, certificate SANs, trust chains, SNI, and mTLS. Never disable certificate validation or pinning for a “quick recovery.”
 
-## 9. Circuit breaker và half-open probes
+## 9. Circuit breakers and half-open probes
 
-Circuit breaker bảo vệ consumer bằng cách ngừng gọi dependency khi lỗi hoặc latency vượt điều kiện. Sau outage, circuit không nên đóng đồng loạt trên toàn fleet.
+Circuit breakers protect consumers by halting calls when errors or latency exceed limits. After an outage, circuits must not snap closed across the whole fleet at once.
 
-### 9.1. Half-open có giới hạn
+### 9.1. Bounded half-open probing
 
-Half-open cho phép một lượng nhỏ probe để đánh giá dependency đã sẵn sàng. Cần xác định:
+Half-open lets through tiny probe volumes to test readiness. Specify:
 
-- Số probe tối đa mỗi instance và toàn fleet;
-- Concurrency và tốc độ probe;
-- Khoảng thời gian quan sát;
-- Loại request được phép probe;
-- Tiêu chí thành công/thất bại;
-- Cách chuyển lại Open nếu probe xấu;
-- Hysteresis/cooldown để tránh flapping.
+- Max probes per instance and fleet-wide;
+- Probe concurrency and rate;
+- Observation window;
+- Permitted request types for probing;
+- Pass/fail criteria;
+- Immediate trip back to Open on bad probes;
+- Hysteresis/cooldowns against flapping.
 
-Nếu 500 instance mỗi instance cho phép 10 probe đồng thời, tổng số probe có thể lên tới 5.000. Cần tính giới hạn toàn fleet hoặc phân bổ token để kiểm soát tổng tải.
+If 500 instances each allow 10 half-open probes, 5,000 probes hit together. Enforce fleet-wide limits or token allocation to cap probe traffic.
 
-### 9.2. Probe nên tránh side effect
+### 9.2. Probes must avoid side effects
 
-Ưu tiên health/read-only operation hoặc synthetic request đã được thiết kế cho probe. Không dùng payment thật, tạo booking, gửi SMS hoặc thực hiện refund làm health check trừ khi có account/test workflow được phê duyệt và bảo vệ idempotency.
+Prefer health/read-only calls or purpose-built synthetic checks. Never use real payments, bookings, SMS sends, or refunds as probes unless running in approved test accounts protected by idempotency.
 
-### 9.3. Breaker state cục bộ và toàn cục
+### 9.3. Local vs. global breaker state
 
-Breaker cục bộ phản ứng nhanh nhưng mỗi instance có thể tự mở/đóng không đồng bộ. Breaker phân tán có thể điều phối tốt hơn nhưng phụ thuộc control plane/network. Thiết kế cần biết:
+Local breakers react quickly yet open/close asynchronously across pods. Distributed breakers coordinate better yet rely on control planes/networks. Designs must clarify:
 
-- State lưu ở đâu;
-- Khi control plane lỗi, default là gì;
-- Có giới hạn local độc lập không;
-- Cách tránh toàn fleet chuyển Half-open cùng lúc;
-- Cách quan sát số probe thực tế.
+- Where state lives;
+- Default behavior when the control plane fails;
+- Independent local safety caps;
+- How to prevent synchronized fleet transitions to Half-open;
+- How live probe volume is observed.
 
-Không giả định một config flag đồng bộ ngay trên mọi instance.
+Never assume a config flag updates every instance instantaneously.
 
-## 10. Backoff và jitter cho reconnect
+## 10. Backoff and jitter for reconnects
 
-Reconnect cần chính sách riêng với retry request. Một TCP/TLS connection mới có thể tốn CPU, socket, NAT port và quota ở load balancer.
+Reconnects require separate policies from request retries. Opening a new TCP/TLS socket burns CPU, sockets, NAT ports, and load balancer quotas.
 
-### 10.1. Exponential backoff có trần
+### 10.1. Capped exponential backoff
 
-Một mô hình khái niệm:
+Conceptual model:
 
 \[
 d_n = \min(d_{max}, d_0 \times 2^{n-1})
 \]
 
-Thêm full jitter:
+With full jitter:
 
 \[
 d_n = U(0, \min(d_{max}, d_0 \times 2^{n-1}))
 \]
 
-Trong đó d0 là delay ban đầu, dmax là trần và U là giá trị ngẫu nhiên trong khoảng. Cần reset bộ đếm theo điều kiện rõ ràng, không reset chỉ vì TCP connect thành công nếu application handshake vẫn lỗi.
+Where \(d_0\) is initial delay, \(d_{max}\) is the cap, and \(U\) is uniform random sampling. Reset attempt counters on clear readiness criteria—never reset merely because TCP connect succeeded while application handshakes still fail.
 
-### 10.2. Phân biệt connect thành công và service sẵn sàng
+### 10.2. Connect success vs. service readiness
 
-TCP connect thành công chưa chứng minh TLS, authentication, protocol handshake hoặc business operation đã hoạt động. Một client có thể reset backoff sau khi socket mở rồi tạo vòng retry dày khi application request vẫn thất bại.
+TCP connect success does not prove TLS, authentication, protocol handshakes, or business operations work. Clients resetting backoff as soon as sockets open can hammer providers with rapid loops while app requests still fail.
 
-Chỉ reset reconnect state khi đạt điều kiện readiness phù hợp, ví dụ handshake hoàn tất và một probe an toàn thành công theo policy.
+Reset reconnect backoff only after passing proper readiness, such as completed handshake plus an approved safe probe.
 
-### 10.3. Jitter không thay rate limit
+### 10.3. Jitter does not replace rate limits
 
-Jitter phân tán thời gian reconnect; nó không bảo đảm tổng QPS hoặc handshake rate nằm trong capacity. Cần thêm:
+Jitter spreads reconnect timing; it does not bound aggregate QPS or handshake rates inside capacity. Pair with:
 
 - Max connection creations per second;
 - Max concurrent handshakes;
-- Global/per-process retry budget;
-- Per-account/provider quota;
-- Admission control cho request mới.
+- Global/per-process retry budgets;
+- Per-account/provider quotas;
+- Admission control for fresh requests.
 
-### 10.4. Giới hạn retry và thời gian
+### 10.4. Bound attempts and time
 
-Không reconnect vô hạn trong vòng lặp nóng. Dùng bounded attempts hoặc bounded retry rate, deadline/cooldown và circuit. Nếu client là long-lived connection, có thể tiếp tục reconnect ở nền theo policy nhưng không được chiếm worker hoặc spam log vô hạn.
+Never reconnect endlessly in tight loops. Enforce bounded attempts or bounded reconnect rates, deadlines/cooldowns, and circuit breakers. Long-lived clients may reconnect slowly in the background per policy without tying up workers or flooding logs.
 
-## 11. Warm-up: khởi động có kiểm soát
+## 11. Warm-up: controlled startup
 
-Warm-up chuẩn bị tài nguyên trước khi đưa tải người dùng trở lại:
+Warm-up prepares resources ahead of user load:
 
-- Mở một số connection;
-- Hoàn tất DNS/TLS/auth;
-- Nạp cache/config/schema;
-- Khởi động worker và consumer;
-- Tạo connection tới DB/broker;
-- Kiểm tra quota và capacity;
-- Chạy synthetic/read-only checks.
+- Opening an initial slice of sockets;
+- Completing DNS/TLS/auth;
+- Loading caches/configs/schemas;
+- Starting workers and consumers;
+- Connecting to DBs/brokers;
+- Checking quotas and capacity;
+- Running synthetic/read-only checks.
 
-### 11.1. Warm-up có thể gây cold-start storm
+### 11.1. Warm-up can cause cold-start storms
 
-Nếu mỗi instance cùng warm toàn bộ cache hoặc mở max pool ngay khi khởi động, warm-up tự tạo tải đỉnh. Thiết kế nên:
+If every instance fills its entire cache or opens max pool immediately at boot, warm-up itself creates peak load. Design to:
 
-- Warm theo cohort/instance batch;
-- Giới hạn concurrency và rate;
-- Chọn key/route quan trọng thay vì quét toàn bộ dữ liệu;
-- Có jitter và cooldown;
-- Theo dõi backend load, cache hit/miss và handshake rate;
-- Dừng warm-up khi guardrail vượt ngưỡng.
+- Warm in cohort/instance batches;
+- Cap concurrency and rate;
+- Prioritize critical keys/routes instead of scanning full datasets;
+- Apply jitter and cooldowns;
+- Monitor backend load, cache hit/miss, and handshake rates;
+- Halt warm-up if guardrails trip.
 
-### 11.2. Warm-up không được dùng dữ liệu production tùy tiện
+### 11.2. Never warm up with arbitrary production mutations
 
-Không tạo payment, booking, email hoặc SMS thật để làm nóng. Dùng read-only, synthetic, test tenant hoặc cơ chế preload đã được phê duyệt. Nếu warm-up cần dữ liệu nhạy cảm, áp dụng policy data access/retention.
+Never send real payments, bookings, emails, or SMS to warm pipes. Use read-only calls, synthetics, test tenants, or approved preload paths. Apply data access/retention policies if warm-ups touch sensitive datasets.
 
 ### 11.3. Cache warm-up
 
-Chọn tập key có giá trị dựa trên traffic/criticality, không scan toàn bộ dataset khi database vừa hồi phục. Có thể dùng request coalescing để nhiều caller chờ một lần refresh. Nếu serve-stale, chỉ áp dụng với loại dữ liệu có freshness contract cho phép.
+Pick high-value keys by traffic/criticality rather than scanning full tables against a recovering DB. Use request coalescing so concurrent callers share one refresh. Only serve stale where data freshness contracts explicitly allow.
 
-## 12. Cache stampede sau khi dependency trở lại
+## 12. Cache stampedes after dependency recovery
 
-Cache có thể hết hạn trong lúc outage hoặc bị flush trong quá trình mitigation. Khi traffic quay lại, hàng nghìn request cùng đọc một key và đẩy tải xuống DB/provider.
+Caches often expire during outages or get flushed during mitigation. When traffic returns, thousands of simultaneous reads for one key slam the DB/provider.
 
-### 12.1. Cơ chế giảm stampede
+### 12.1. Stampede defenses
 
-- Single-flight/request coalescing theo cache key;
-- TTL jitter để không đồng bộ expiration;
-- Refresh-ahead cho key nóng khi backend còn khỏe;
-- Stale-while-revalidate nếu data contract cho phép;
-- Negative caching có thời hạn cho kết quả phù hợp;
-- Concurrency/rate limit cho cache fill;
-- Warm-up theo danh sách key ưu tiên.
+- Single-flight/request coalescing per cache key;
+- TTL jitter to desynchronize expiration;
+- Refresh-ahead for hot keys while backends remain healthy;
+- Stale-while-revalidate if data contracts allow;
+- Bounded negative caching for appropriate missing results;
+- Concurrency/rate limits on cache fills;
+- Priority-list warm-ups.
 
-### 12.2. Không dùng stale cho mọi dữ liệu
+### 12.2. Never serve stale for every data type
 
-Giá, số dư, quyền, tồn kho, trạng thái thanh toán và dữ liệu có yêu cầu consistency cao cần policy riêng. Không phục vụ dữ liệu cũ chỉ để giảm tải nếu có thể gây quyết định sai hoặc side effect.
+Prices, balances, permissions, inventory, payment states, and high-consistency data need strict rules. Never serve stale copies just to drop load if doing so risks wrong decisions or side effects.
 
-### 12.3. Cache fill cũng là tải lên dependency
+### 12.3. Cache fills add dependency load
 
-Theo dõi cache miss rate, refresh concurrency, backend QPS, latency và stale response count. Nếu cache miss tăng nhưng provider/DB còn yếu, giữ admission limits và phục vụ degraded mode phù hợp.
+Track cache miss rates, refresh concurrency, backend QPS, latency, and stale-response counts. If cache misses surge while provider/DB stays fragile, maintain admission caps and appropriate degraded modes.
 
-## 13. Queue recovery và backlog draining
+## 13. Queue recovery and backlog draining
 
-Trong outage, hệ thống có thể đã nhận công việc vào durable queue. Khi dependency trở lại, không bật toàn bộ consumer concurrency ngay.
+During outages, systems queue work into durable buffers. Once dependencies return, never unleash 100% consumer concurrency immediately.
 
-### 13.1. Trước khi drain
+### 13.1. Before draining
 
-- Xác định backlog count và oldest age;
-- Phân loại event/job còn hợp lệ, đã hết deadline hoặc cần hủy;
-- Kiểm tra dependency quota/capacity;
-- Xác minh consumer idempotency và dedup;
-- Kiểm tra ordering/partition semantics;
-- Xác định DLQ/poison messages;
-- Ước tính thời gian drain với throughput giới hạn;
-- Có owner và stop conditions.
+- Measure backlog count and oldest age;
+- Classify events/jobs into still valid, expired past deadline, or needing cancellation;
+- Verify dependency quotas/capacity;
+- Verify consumer idempotency and dedup;
+- Check ordering/partition semantics;
+- Isolate DLQ/poison messages;
+- Estimate drain duration under rate caps;
+- Assign owners and stop conditions.
 
-### 13.2. Drain theo tốc độ được phép
+### 13.2. Drain within permitted rates
 
-Tăng consumer concurrency theo từng bước nhỏ. Đo throughput thực, latency downstream, 429/5xx, queue age và business completion. Giữ capacity cho công việc mới nếu policy yêu cầu; tránh để backlog cũ chiếm hết tài nguyên.
+Step consumer concurrency up gradually. Track actual throughput, downstream latency, 429/5xx, queue age, and business completions. Reserve headroom for fresh traffic if policy requires; never let old backlogs starve live users.
 
-### 13.3. Tính toán sơ bộ thời gian drain
+### 13.3. Rough drain-time estimation
 
-Nếu backlog có B messages, tốc độ xử lý bền vững là R messages/second và trong thời gian drain vẫn có λ messages/second mới được thêm vào, thời gian lý thuyết gần đúng:
+With backlog \(B\) messages, sustainable processing rate \(R\) messages/sec, and ongoing arrival rate \(\lambda\) messages/sec during drain, approximate theoretical drain time is:
 
 \[
 T \approx \frac{B}{R-\lambda}, \quad R > \lambda
 \]
 
-Đây chỉ là mô hình đơn giản, giả định throughput ổn định và message có chi phí tương đương. Nếu R nhỏ hơn hoặc bằng λ, backlog không giảm. Thực tế cần tính retry, poison messages, partition skew, rate limit, processing time distribution và deadline.
+This simple model assumes steady throughput and uniform message cost. If \(R \le \lambda\), backlogs never shrink. Real estimates must factor in retries, poison messages, partition skew, rate limits, processing distributions, and deadlines.
 
-### 13.4. Không drain bằng cách bỏ qua guardrail
+### 13.4. Never drain by bypassing guardrails
 
-Không tăng concurrency vô hạn để queue depth về zero. Queue có thể giảm trong khi provider bị quá tải hoặc dữ liệu bị xử lý trùng. Đo **business completion và data integrity** cùng với throughput.
+Never crank concurrency endlessly just to drive queue depth to zero. Queues can empty while overloading providers or duplicating data. Measure **business completions and data integrity** alongside throughput.
 
-## 14. Retry queue, scheduled jobs và timer herd
+## 14. Retry queues, scheduled jobs, and timer herds
 
-Nếu nhiều jobs có cùng next-retry timestamp, chúng có thể thức dậy đồng thời khi dependency trở lại.
+When many jobs share the same next-retry timestamp, they wake up together when the dependency returns.
 
-### 14.1. Phân tán lịch retry
+### 14.1. Spreading retry schedules
 
-- Backoff với jitter;
-- Phân bucket theo thời gian;
-- Giới hạn dispatch rate;
-- Dùng scheduler có bounded concurrency;
-- Tôn trọng Retry-After/quota;
-- Loại bỏ công việc đã hết hạn theo policy;
-- Giữ idempotency key và operation state.
+- Backoff with jitter;
+- Time-bucketing;
+- Dispatch rate caps;
+- Bounded-concurrency schedulers;
+- Honoring `Retry-After`/quotas;
+- Expiring stale jobs per policy;
+- Preserving idempotency keys and operation states.
 
-### 14.2. Không reset mọi retry timer khi status page xanh
+### 14.2. Never reset all retry timers when a status page turns green
 
-Một status transition không nên làm mọi delayed job chạy ngay. Job vẫn phải tuân next eligible time, deadline, budget và admission gate. Có thể cần **re-evaluate** job trước khi dispatch thay vì replay hàng loạt.
+A vendor status transition must not fire every delayed job immediately. Jobs still obey next eligible timestamps, deadlines, budgets, and admission gates. Re-evaluate jobs before dispatch instead of bulk-replaying.
 
-### 14.3. Retry theo business priority
+### 14.3. Retry by business priority
 
-Ưu tiên công việc theo deadline/criticality đã được Business Owner phê duyệt. Không chỉ xử lý message cũ nhất nếu message đó đã hết giá trị; cũng không để job mới luôn lấn át job cũ. Ghi rõ policy fairness và expiry.
+Prioritize by Business Owner-approved deadlines/criticality. Avoid pure FIFO if oldest items already expired; equally avoid letting fresh work starve valid older tasks forever. Document fairness and expiry rules clearly.
 
-## 15. Ramp-up: đưa traffic trở lại theo từng bước
+## 15. Ramp-up: stepping traffic back in phases
 
-Ramp-up là tăng dần traffic hoặc concurrency tới dependency sau khi các readiness gates đã đạt.
+Ramp-up gradually increases traffic or concurrency toward a dependency after readiness gates pass.
 
-### 15.1. Các chiều cần giới hạn
+### 15.1. Dimensions to bound
 
 - Traffic share/percentage;
 - Absolute QPS;
@@ -462,406 +462,406 @@ Ramp-up là tăng dần traffic hoặc concurrency tới dependency sau khi các
 - Connection creation/handshake rate;
 - Queue consumer concurrency;
 - Tenant/account/region/operation type;
-- Retry budget;
-- Tổng quota/headroom;
-- Duration và review checkpoint.
+- Retry budgets;
+- Total quota/headroom;
+- Duration and review checkpoints.
 
-Chỉ giới hạn percentage có thể không đủ: 1% của một peak rất lớn vẫn vượt quota. Cần cả **relative và absolute caps**.
+Percentage caps alone fail at peak: 1% of a massive peak still blows quotas. Enforce **both relative and absolute caps**.
 
-### 15.2. Tăng một chiều có kiểm soát
+### 15.2. Change one dimension cleanly
 
-Tránh đồng thời tăng traffic, pool size, consumer concurrency và retry attempts. Nếu cần thay nhiều tham số, ghi thành một change plan có thứ tự, owner và cách quy kết tác động. Mỗi stage có thời gian quan sát và tiêu chí pass/fail.
+Avoid raising traffic, pool sizes, consumer concurrency, and retry attempts simultaneously. When adjusting multiple knobs, stage an ordered change plan with owners and attribution. Each stage needs an observation window and pass/fail criteria.
 
-### 15.3. Mẫu ramp stages
+### 15.3. Sample ramp stages
 
-| Stage | Phạm vi minh họa | Điều kiện đi tiếp |
+| Stage | Illustrative scope | Criteria to advance |
 | --- | --- | --- |
-| Probe | Một vài request read-only/test | Handshake, latency, errors và auth ổn |
-| Warm | Số connection/cache nhỏ | Không tăng saturation, quota còn headroom |
-| Canary | Cohort nhỏ/operation giới hạn | User SLI và data correctness đạt |
-| Ramp 1 | Tăng một bước theo policy | 429/latency/pool/queue trong giới hạn |
-| Ramp 2 | Mở rộng cohort/traffic | Ổn định qua cửa sổ đủ mẫu |
-| Normal | Khôi phục admission bình thường | Business outcome và backlog được kiểm soát |
+| Probe | Handful of read-only/test requests | Handshakes, latency, errors, and auth stable |
+| Warm | Small connection/cache set | No rising saturation; quota headroom remains |
+| Canary | Small cohort/limited operations | User SLIs and data correctness pass |
+| Ramp 1 | Step up per policy | 429s/latency/pools/queues within bounds |
+| Ramp 2 | Expand cohorts/traffic | Steady across sufficient sample window |
+| Normal | Restore normal admission | Business outcomes and backlogs controlled |
 
-Tỷ lệ cụ thể phụ thuộc capacity, load test, quota và rủi ro nghiệp vụ; bảng không đặt phần trăm chuẩn cho mọi hệ thống.
+Concrete percentages depend on capacity, load tests, quotas, and business risk; this table sets no universal numbers.
 
-## 16. Recovery gates và hard stops
+## 16. Recovery gates and hard stops
 
 ### 16.1. Readiness gates
 
-| Nhóm | Gate cần xác minh |
+| Group | Gates to verify |
 | --- | --- |
-| Vendor | Scope, status/support update và quota |
-| Network | DNS, route, egress, TLS, certificate |
-| Connection | Pool, handshake, keepalive, reset rate |
-| Application | Error/latency, worker, thread, circuit |
+| Vendor | Scope, status/support updates, and quotas |
+| Network | DNS, routes, egress, TLS, certificates |
+| Connection | Pools, handshakes, keepalives, reset rates |
+| Application | Errors/latency, workers, threads, circuits |
 | Capacity | QPS, concurrency, DB slots, provider limits |
-| Data | Idempotency, UNKNOWN, consistency, callbacks |
-| Queue | Age, backlog, DLQ, ordering, expiry |
-| Observability | Freshness, sample coverage, independent source |
-| Governance | IC, owner, approval, rollback, next checkpoint |
+| Data | Idempotency, UNKNOWNs, consistency, callbacks |
+| Queue | Age, backlogs, DLQs, ordering, expiries |
+| Observability | Freshness, sample coverage, independent sources |
+| Governance | IC, owners, approvals, rollback, next checkpoint |
 
 ### 16.2. Hard stops
 
-Dừng tăng tải nếu:
+Halt load expansion immediately if:
 
-- Duplicate payment/booking hoặc data divergence xuất hiện;
-- Provider 429/5xx hoặc tail latency vượt guardrail;
-- Connection creation/handshake hoặc pool saturation tăng mất kiểm soát;
-- Queue oldest age hoặc DLQ tăng nhanh;
-- Telemetry critical mất freshness/coverage;
-- Quota/headroom không còn được xác minh;
-- Traffic vượt scope được duyệt;
-- Callback/status query bị mất hoặc có dấu hiệu drop;
-- Circuit flapping hoặc provider lại mở incident.
+- Duplicate payments/bookings or data divergence appear;
+- Provider 429/5xx or tail latency breach guardrails;
+- Connection creation/handshakes or pool saturation climb uncontrollably;
+- Queue oldest age or DLQs surge;
+- Critical telemetry loses freshness/coverage;
+- Quota/headroom can no longer be verified;
+- Traffic leaks outside approved scope;
+- Callbacks/status queries stall or drop;
+- Circuits flap or the vendor reopens the incident.
 
-### 16.3. HOLD khác ABORT
+### 16.3. HOLD vs. ABORT
 
-- **HOLD:** Giữ nguyên stage hiện tại, không tăng thêm, tiếp tục đo/điều tra.
-- **ABORT:** Dừng bước ramp hoặc đưa hệ thống về safe mode đã duyệt vì guardrail vi phạm.
-- **ROLLBACK/FAILBACK:** Thực hiện kế hoạch đưa traffic/cấu hình về trạng thái trước, có kiểm tra dữ liệu và state.
+- **HOLD:** Stay at current stage without increasing; keep measuring/investigating.
+- **ABORT:** Stop ramping or revert to approved safe mode on guardrail breach.
+- **ROLLBACK/FAILBACK:** Revert traffic/config to prior state with data/state checks.
 
-Không gọi mọi thao tác dừng là rollback; rollback có thể gây side effect riêng.
+Never label every halt a rollback; rollbacks can carry their own side effects.
 
-## 17. Admission control và backpressure
+## 17. Admission control and backpressure
 
-Admission control quyết định request nào được nhận vào hệ thống dựa trên capacity và policy. Khi dependency vừa hồi phục, nó giúp tránh nhận nhiều công việc hơn mức có thể xử lý.
+Admission control decides which requests enter based on capacity and policy, stopping freshly recovered dependencies from drowning in demand.
 
-### 17.1. Cách dùng
+### 17.1. Practices
 
-- Giới hạn QPS/concurrency trước dependency;
-- Từ chối sớm request không đủ thời gian/deadline;
-- Ưu tiên operation critical theo policy;
-- Trả 429/503 với semantics và Retry-After phù hợp;
-- Đưa công việc vào durable queue nếu contract cho phép;
-- Duy trì capacity cho status query/reconciliation cần thiết.
+- Cap QPS/concurrency ahead of dependencies;
+- Reject requests early when remaining deadlines are insufficient;
+- Prioritize critical operations per policy;
+- Return 429/503 with accurate semantics and `Retry-After`;
+- Buffer eligible tasks in durable queues if contracts permit;
+- Reserve capacity for required status queries/reconciliation.
 
-### 17.2. Backpressure qua các tầng
+### 17.2. Cross-layer backpressure
 
-Nếu consumer giảm tốc, producer/queue cần hiểu và tôn trọng tín hiệu. Nếu chỉ chặn ở một tầng nhưng tầng trên tự retry ngay, tải vẫn tăng. Truyền deadline, retry-after hoặc bounded queue signals xuyên các boundary.
+When consumers throttle down, producers/queues must recognize and obey those signals. Blocking at one layer while upstream immediately retries adds load anyway. Propagate deadlines, `Retry-After`, or bounded-queue signals across boundaries.
 
-### 17.3. Không queue vô hạn
+### 17.3. Never queue unboundedly
 
-Queue cần max size, TTL, expiry, DLQ, owner và chính sách khi đầy. Nếu không thể nhận thêm công việc an toàn, từ chối rõ ràng có thể tốt hơn nhận rồi để quá deadline.
+Every queue needs max size, TTL, expiry, DLQs, owners, and full-queue policies. When work cannot be processed safely, explicit rejection beats accepting work destined to expire.
 
-## 18. Capacity và quota khi phục hồi
+## 18. Capacity and quotas during recovery
 
-Dependency trở lại không có nghĩa quota/limit trở lại ngay mức bình thường. Vendor có thể giữ throttling để bảo vệ hệ thống, autoscaling cần thời gian, database replica đang catch up hoặc account quota vẫn bị giới hạn.
+A vendor returning does not mean quotas/limits instantly normalize. Vendors may keep protective throttling active, autoscalers need time to boot, DB replicas lag catching up, or account quotas stay reduced.
 
-### 18.1. Kiểm tra headroom
+### 18.1. Headroom checks
 
-- Current QPS và peak expected QPS;
-- In-flight concurrency và connection slots;
-- TLS handshake/connection accept rate;
-- Per-account/endpoint/region quota;
-- DB max connections, CPU, IOPS, lock wait;
-- Broker partition throughput và consumer lag;
+- Current QPS and expected peak QPS;
+- In-flight concurrency and connection slots;
+- TLS handshake/connection accept rates;
+- Per-account/endpoint/region quotas;
+- DB max connections, CPU, IOPS, lock waits;
+- Broker partition throughput and consumer lag;
 - NAT/ephemeral ports;
 - Cache/backend QPS;
-- Autoscaler readiness/cooldown.
+- Autoscaler readiness/cooldowns.
 
-### 18.2. Không dùng một nguồn capacity
+### 18.2. Never rely on one capacity signal
 
-Provider status page không cho biết quota merchant cụ thể. Local pool free không chứng minh provider còn capacity. Cần phối hợp **vendor quota evidence và internal load/capacity measurements**.
+Vendor status pages do not show specific merchant quotas. Free local pools do not prove the provider holds capacity. Pair **vendor quota evidence with internal load/capacity measurements**.
 
-### 18.3. Tải nền cũng chiếm capacity
+### 18.3. Background load consumes capacity too
 
-Batch jobs, scheduled reports, cache refresh, webhook replay và background workers có thể chạy song song với user traffic. Lập tổng demand theo dependency, không chỉ tính request từ API gateway.
+Batches, scheduled reports, cache refreshes, webhook replays, and background workers compete against live user traffic. Sum total demand hitting each dependency, not just gateway API calls.
 
-## 19. HTTP và gRPC connection recovery
+## 19. HTTP and gRPC connection recovery
 
-### 19.1. HTTP keep-alive và connection reuse
+### 19.1. HTTP keep-alive and reuse
 
-HTTP client có thể tái sử dụng TCP/TLS connection. Sau outage, cần kiểm tra:
+HTTP clients reuse TCP/TLS sockets. Post-outage, check:
 
-- Connection pool có loại bỏ socket reset/stale không;
-- Max connection lifetime và idle timeout có phù hợp peer/LB không;
-- HTTP/1.1 connection có bị head-of-line blocking không;
-- HTTP/2 multiplexing có giới hạn concurrent streams không;
-- Client có tạo quá nhiều connection khi stream/GOAWAY reset không;
-- Retry có gửi lại request body lớn hoặc side effect không;
-- Proxy/load balancer có drain connection trước khi shutdown không.
+- Do pools evict reset/stale sockets cleanly?
+- Do max connection lifetimes and idle timeouts align with peers/LBs?
+- Do HTTP/1.1 sockets hit head-of-line blocking?
+- Are HTTP/2 max concurrent streams bounded cleanly?
+- Do resets/GOAWAYs cause connection-creation spikes?
+- Do retries re-upload huge bodies or duplicate side effects?
+- Do proxies/LBs drain sockets gracefully on shutdown?
 
-Không giả định connection reuse luôn tốt: connection quá lâu có thể stale; connection quá ngắn làm handshake và ephemeral port tăng.
+Never assume reuse is universally good: overly old sockets go stale; overly short lifetimes spike handshakes and ephemeral ports.
 
-### 19.2. HTTP/2 và gRPC
+### 19.2. HTTP/2 and gRPC
 
-HTTP/2/gRPC thường dùng một connection cho nhiều streams. Một connection bị reset có thể làm nhiều RPC cùng thất bại và retry đồng thời. Cần:
+HTTP/2/gRPC multiplex many streams over one connection. One connection reset breaks many RPCs together, sparking synchronized retries. Enforce:
 
-- Giới hạn số channel/connection;
-- Phân tán reconnect theo client/channel;
-- Tuân GOAWAY/drain semantics;
-- Đặt per-RPC deadline và retry policy;
-- Tránh retry tất cả streams cùng thời điểm;
-- Theo dõi active streams, connection age, resets và handshake rate.
+- Bounded channels/connections;
+- Staggered reconnects across clients/channels;
+- Clean `GOAWAY`/drain handling;
+- Per-RPC deadlines and retry policies;
+- Avoiding synchronized retries of all streams at once;
+- Tracking active streams, connection ages, resets, and handshake rates.
 
-### 19.3. Channel ready không đồng nghĩa mọi RPC sẵn sàng
+### 19.3. Channel READY does not guarantee every RPC works
 
-gRPC channel state READY hoặc TCP socket connected không chứng minh method/tenant/authorization path khỏe. Dùng health check/probe theo service config và business operation phù hợp; giữ deadline, retry budget và circuit gates.
+gRPC `READY` state or an open TCP socket does not prove methods, tenants, or auth paths work. Use service-config health probes and safe business checks alongside deadlines, retry budgets, and circuit gates.
 
 ## 20. Database connection recovery
 
-Database sau failover/restart có thể cần warm buffer pool, phục hồi replication, chạy recovery log, dựng connection và xử lý lock. Mở toàn bộ application pools cùng lúc có thể làm DB vừa hồi phục lại quá tải.
+After failover or restart, databases often need to warm buffer pools, catch up replication, replay recovery logs, build connections, and settle locks. Opening every application pool simultaneously can knock a recovering DB right back down.
 
-### 20.1. Các gate trước khi reconnect
+### 20.1. Pre-reconnect gates
 
-- Primary/leader ownership rõ;
-- Replication lag và consistency theo policy;
-- Database accept connections và authentication hoạt động;
-- Schema/migration tương thích;
-- Connection limit/headroom đủ cho workload;
-- Read/write endpoints đúng;
-- Transaction/lock behavior ổn định;
-- Backup/restore/replication không còn trạng thái bất thường.
+- Clear primary/leader ownership;
+- Replication lag and consistency inside policy;
+- DB accepting connections and auth succeeding;
+- Compatible schemas/migrations;
+- Connection caps/headroom sufficient for workload;
+- Accurate read/write endpoints;
+- Stable transaction/lock behavior;
+- Backups/restores/replication free of anomalies.
 
-### 20.2. Tạo pool theo đợt
+### 20.2. Rolling out pools in waves
 
-Tăng application instance/pool từng cohort. Theo dõi connection count, login rate, CPU, IOPS, lock wait, query p95/p99 và pool acquisition wait. Nếu database max connections gần giới hạn, giữ pool nhỏ và ưu tiên workload critical theo policy.
+Bring up application instances/pools by cohort. Watch connection counts, login rates, CPU, IOPS, lock waits, query p95/p99, and pool acquisition waits. If DB max connections sit near caps, keep pools small and prioritize critical workloads per policy.
 
-### 20.3. Readiness không chỉ là SELECT 1
+### 20.3. Readiness is more than `SELECT 1`
 
-Một health query đơn giản chứng minh một phần kết nối/query path. Nó không chứng minh write commit, transaction isolation, replication freshness hoặc workload peak. Dùng kiểm tra read/write an toàn theo môi trường và contract; không tạo dữ liệu nghiệp vụ thật chỉ để probe.
+A trivial health query tests basic socket/query parsing only—not write commits, transaction isolation, replication freshness, or peak capacity. Use safe environment-appropriate read/write checks per contract; never mutate real business records just to probe.
 
-### 20.4. Sau database failover
+### 20.4. Post-database failover
 
-Xác minh:
+Verify:
 
-- Writer fencing và chỉ một writer hợp lệ;
+- Writer fencing and strictly one valid writer;
 - Replica catch-up;
-- Transaction outcome UNKNOWN;
-- Connection pool không giữ endpoint cũ;
-- Prepared statements/schema cache tương thích;
-- Job/consumer không ghi lại event đã commit;
-- Failback có kế hoạch resync và owner.
+- UNKNOWN transaction states;
+- Pools cleared of old endpoint IPs;
+- Prepared statements/schema caches compatible;
+- Jobs/consumers not re-applying already-committed events;
+- Failback resync plan and owner ready.
 
-Không promote/đảo writer chỉ vì DNS hoặc health endpoint báo xanh.
+Never promote/flip writers solely because DNS or health checks turned green.
 
-## 21. Message broker và consumer recovery
+## 21. Message broker and consumer recovery
 
-Broker trở lại sau outage có thể nhận lượng producer retries, redelivery và consumer reconnect rất lớn.
+Brokers returning from outages face floods of producer retries, redeliveries, and consumer reconnects.
 
-### 21.1. Các nguồn herd
+### 21.1. Herd triggers
 
-- Consumer group cùng reconnect/rejoin;
-- Partition assignment/rebalance đồng loạt;
-- Visibility timeout khiến message redeliver;
-- Producer retry và resend batch;
-- Consumer tăng concurrency để drain lag;
-- Offset commit hoặc checkpoint bị dồn.
+- Consumer groups reconnecting/rejoining together;
+- Simultaneous partition assignments/rebalances;
+- Visibility timeouts redelivering backlogs together;
+- Producer retries and batch resends;
+- Consumers cranking concurrency to clear lag;
+- Offset commits or checkpoint bursts.
 
-### 21.2. Khôi phục theo group và partition
+### 21.2. Recovering by group and partition
 
-- Xác minh broker cluster/leader/replica health;
-- Kiểm tra consumer group lag và rebalance frequency;
-- Tăng consumer instances/concurrency từng bước;
-- Giữ partition ordering và key affinity;
-- Kiểm tra offset/ack/commit semantics;
-- Dùng idempotent consumer và dedup;
-- Theo dõi oldest age, retry topic và DLQ.
+- Verify broker cluster/leader/replica health;
+- Watch consumer group lag and rebalance frequency;
+- Step consumer instances/concurrency up incrementally;
+- Preserve partition ordering and key affinity;
+- Verify offset/ack/commit semantics;
+- Enforce idempotent consumers and dedup;
+- Monitor oldest age, retry topics, and DLQs.
 
-### 21.3. Không xóa lag bằng cách skip offset tùy tiện
+### 21.3. Never clear lag by arbitrarily skipping offsets
 
-Skip có thể làm mất event nghiệp vụ. Trước khi bỏ/hủy message, cần business owner xác nhận expiry/compensation, ghi audit và đảm bảo dữ liệu downstream nhất quán. Queue depth thấp không phải bằng chứng công việc đã hoàn tất đúng.
+Skipping offsets drops business events. Before discarding/cancelling messages, obtain business-owner expiry/compensation sign-off, log audits, and verify downstream data consistency. Low queue depth never proves work finished properly.
 
-## 22. Stateful và stateless recovery
+## 22. Stateful vs. stateless recovery
 
-### 22.1. Stateless request
+### 22.1. Stateless requests
 
-Một read-only/stateless request thường có thể chuyển traffic theo cohort khi endpoint và capacity sẵn sàng. Vẫn cần deadline, quota, cache và consistency.
+Read-only/stateless traffic can usually shift by cohort once endpoints and capacity are ready—while still enforcing deadlines, quotas, caches, and consistency rules.
 
-### 22.2. Stateful operation
+### 22.2. Stateful operations
 
-Payment, booking, inventory, identity session, database write và message processing cần giữ:
+Payments, bookings, inventory, identity sessions, DB writes, and message processing must preserve:
 
-- Operation identity;
+- Operation identities;
 - Idempotency/dedup;
-- Ordering/version;
-- Writer/owner;
-- Pending/UNKNOWN state;
-- Callback/status query;
-- Reconciliation và compensation.
+- Ordering/versioning;
+- Writers/owners;
+- Pending/UNKNOWN states;
+- Callbacks/status queries;
+- Reconciliation and compensation.
 
-Không áp cùng một ramp policy cho mọi loại operation.
+Never apply one uniform ramp policy to every operation class.
 
-### 22.3. Hành trình có nhiều dependency
+### 22.3. Multi-dependency journeys
 
-Ví dụ payment có thể cần identity, risk scoring, PSP, database và webhook. Nếu PSP khỏe nhưng ledger DB chưa sẵn sàng, mở traffic mới có thể tạo pending payments. Recovery gate phải bao phủ **đường nghiệp vụ end-to-end**, không chỉ dependency vừa báo xanh.
+For example, payments depend on identity, risk scoring, PSP, database, and webhooks. If PSP recovers while ledger DB stays unready, admitting new traffic creates pending payments. Recovery gates must cover the **end-to-end business path**, not merely the one dependency that just turned green.
 
-## 23. Reconnect và phục hồi credential/session
+## 23. Reconnecting and recovering credentials/sessions
 
-Sau outage, token, secret, certificate hoặc session có thể hết hạn/rotate trong khi client chờ reconnect.
+During outages, tokens, secrets, certificates, or sessions may expire or rotate while clients wait to reconnect.
 
-### 23.1. Phục hồi theo thứ tự
+### 23.1. Ordered recovery
 
-1. Xác minh nguồn cấp credential/token và trạng thái IAM/IdP/KMS;
-2. Kiểm tra certificate expiry, trust chain, hostname và mTLS;
-3. Làm mới token theo flow hợp lệ và có rate limit;
-4. Phân tán refresh để tránh token refresh storm;
-5. Kiểm tra clock skew và token validity window;
-6. Reconnect channel sau khi credential hợp lệ;
-7. Xác minh authorization ở operation cần thiết.
+1. Verify credential/token issuers and IAM/IdP/KMS health;
+2. Verify certificate expiry, trust chains, hostnames, and mTLS;
+3. Refresh tokens via valid, rate-limited flows;
+4. Stagger refreshes to prevent token refresh storms;
+5. Check clock skew and token validity windows;
+6. Reconnect channels once credentials validate;
+7. Verify authorization on required operations.
 
-### 23.2. Token refresh storm
+### 23.2. Token refresh storms
 
-Nếu nhiều instance cùng nhận 401/expired token và refresh ngay, IdP có thể quá tải. Dùng single-flight/token cache per scope, jitter, refresh-ahead có giới hạn và retry budget. Không chia sẻ token vượt phạm vi tenant hoặc bỏ xác minh chữ ký/audience/scope.
+If thousands of instances hit 401/expired tokens and refresh together, IdP can overload. Use single-flight/token caching per scope, jitter, bounded refresh-ahead, and retry budgets. Never share tokens across tenant boundaries or skip signature/audience/scope verification.
 
-### 23.3. Không hạ bảo mật để phục hồi
+### 23.3. Never weaken security to recover
 
-Không tắt TLS verification, signature checks, MFA, authorization hoặc certificate pinning để làm kết nối thành công. Nếu đường auth chính chưa sẵn sàng, dùng emergency access đã được phê duyệt hoặc safe mode theo Security policy.
+Never disable TLS checks, signature validation, MFA, authorization, or certificate pinning just to get sockets open. If primary auth remains down, follow approved emergency access or safe modes under Security policy.
 
-## 24. Failover và failback sau khi dependency hồi phục
+## 24. Failover and failback once dependencies recover
 
-Failover đưa traffic sang đường khác; failback đưa traffic về đường chính. Hai hành động có thể gây thay đổi connection, DNS, cache, state ownership và quota.
+Failover shifts traffic to an alternate path; failback restores traffic to primary. Both alter connections, DNS, caches, state ownership, and quotas.
 
-### 24.1. Không failback chỉ vì primary status xanh
+### 24.1. Never fail back solely off green primary status
 
-Kiểm tra:
+Check:
 
-- Primary ổn định qua một cửa sổ đủ đại diện;
-- Capacity/quota và connection headroom;
-- DNS/TLS/credentials/route;
-- Data replication và writer ownership;
-- Pending operations/callbacks ở đường dự phòng;
-- Session/affinity/cache behavior;
-- Runbook và owner phê duyệt.
+- Primary steady over a representative window;
+- Capacity/quotas and connection headroom;
+- DNS/TLS/credentials/routes;
+- Data replication and writer ownership;
+- Pending operations/callbacks on the backup path;
+- Sessions/affinity/cache behavior;
+- Runbooks and owner sign-offs.
 
-### 24.2. Chuyển về từng bước
+### 24.2. Return incrementally
 
-Giữ một phần traffic trên đường dự phòng khi policy cho phép; chuyển một cohort nhỏ về primary, quan sát user SLI và data state, rồi tăng dần. Đảm bảo cùng logical operation không bị gửi qua hai provider/primary writer nếu contract không bảo đảm.
+Leave part of traffic on the backup path if policy allows; move a small cohort back to primary, watch user SLIs and data state, then ramp gradually. Ensure the same logical operation never executes on two providers/primary writers without contract support.
 
-### 24.3. Đường dự phòng vẫn cần sống tới khi hết nghĩa vụ
+### 24.3. Keep the backup path alive until obligations settle
 
-Ngay cả khi traffic mới đã quay về primary, provider dự phòng có thể còn:
+Even after new traffic returns to primary, the backup provider may still hold:
 
-- Callback/webhook;
-- Settlement/refund/status query;
-- Queue jobs đã gửi;
-- Pending transaction;
-- Reconciliation hoặc compensation.
+- Callbacks/webhooks;
+- Settlements/refunds/status queries;
+- Queued jobs;
+- Pending transactions;
+- Reconciliation or compensation work.
 
-Không xóa credential, webhook route hay account dự phòng trước khi Data/Business Owner xác nhận không còn nghĩa vụ.
+Never delete backup credentials, webhook routes, or accounts until Data/Business Owners confirm zero open obligations.
 
-## 25. Quan sát trong recovery
+## 25. Observability during recovery
 
-### 25.1. Metric cần theo dõi
+### 25.1. Metrics to watch
 
-| Nhóm | Metric |
+| Group | Metrics |
 | --- | --- |
 | Connection | New connections/s, concurrent handshakes, connection age, resets |
-| Pool | Active/idle/max, acquisition wait, validation failures |
-| DNS | Query rate, cache hit/miss, resolve latency, NXDOMAIN/SERVFAIL |
+| Pool | Active/idle/max, acquisition waits, validation failures |
+| DNS | Query rates, cache hit/miss, resolve latency, NXDOMAIN/SERVFAIL |
 | TLS/auth | Handshake duration/failures, cert errors, token refresh rate |
-| Circuit | Open/half-open/closed counts, probe rate, transitions |
+| Circuit | Open/half-open/closed counts, probe rates, transitions |
 | Dependency | QPS, p95/p99, 429/5xx, quota/headroom |
 | Application | In-flight, thread/worker saturation, deadline exceeded |
 | Cache | Hit/miss, refresh concurrency, stale served, backend QPS |
-| Queue | Backlog, oldest age, consumer lag, redelivery, DLQ |
-| Business | Timely valid completion, UNKNOWN, duplicate, reconciliation age |
-| Telemetry | Last ingest, sample count, missing regions/cohorts |
+| Queue | Backlog, oldest age, consumer lag, redeliveries, DLQs |
+| Business | Timely valid completion, UNKNOWNs, duplicates, reconciliation age |
+| Telemetry | Last ingest, sample counts, missing regions/cohorts |
 
-### 25.2. Theo dõi theo cohort
+### 25.2. Watch by cohort
 
-Phân đoạn theo region, tenant/account, endpoint/method, operation type, client version và path (primary/fallback). Nếu chỉ xem global average, lỗi ở một cohort nhỏ có thể bị che.
+Slice by region, tenant/account, endpoint/method, operation type, client version, and path (primary/fallback). Global averages mask failures inside small cohorts.
 
-### 25.3. Quan sát nguồn độc lập
+### 25.3. Check independent sources
 
-Khi vendor status hoặc một dashboard stale, kiểm tra nguồn độc lập: RUM, synthetic, gateway counters, business ledger, provider request lookup. Nêu rõ các nguồn dùng chung collector để không đếm chúng thành bằng chứng độc lập.
+When vendor status or a dashboard stalls, inspect independent telemetry: RUM, synthetics, gateway counters, business ledgers, provider request lookups. Note any shared collectors so you do not count them as independent evidence.
 
-### 25.4. Telemetry mất thì HOLD
+### 25.4. HOLD when telemetry goes dark
 
-Nếu không thể xác minh capacity, data integrity hoặc user outcome, không tiếp tục tăng ramp. Giữ stage hiện tại hoặc quay về safe mode theo runbook cho tới khi telemetry được khôi phục.
+If capacity, data integrity, or user outcomes cannot be verified, stop ramping up. Hold the current stage or revert to safe mode per runbook until observability recovers.
 
-## 26. Recovery window và hysteresis
+## 26. Recovery windows and hysteresis
 
-Một request thành công hoặc status xanh vài giây không đủ chứng minh hệ thống ổn định. Recovery cần một cửa sổ quan sát đủ traffic, đủ sample và đủ thời gian cho các tail effects xuất hiện.
+A single passing request or green status for a few seconds proves nothing about steady-state stability. Recovery requires an observation window with adequate traffic, samples, and time for tail effects to surface.
 
 ### 26.1. Hysteresis
 
-Đặt điều kiện khác nhau cho mở và đóng circuit/ramp:
+Separate thresholds for opening vs. closing circuits/ramps:
 
-- Ngưỡng mở bảo vệ phản ứng nhanh khi lỗi tăng;
-- Ngưỡng phục hồi yêu cầu tín hiệu tốt bền vững hơn;
-- Cooldown ngăn flip-flop;
-- Probe rate giới hạn trong half-open;
-- Recovery window có sample tối thiểu.
+- Protective open thresholds react fast when failures spike;
+- Recovery thresholds require sustained clean signals;
+- Cooldowns prevent rapid flip-flopping;
+- Half-open probe rates stay capped;
+- Recovery windows require minimum sample counts.
 
-Không dùng cùng một ngưỡng sát nhau khiến circuit liên tục Open/Closed.
+Never set open and close cutoffs close enough to cause constant Open/Closed oscillation.
 
-### 26.2. Chọn cửa sổ theo loại workload
+### 26.2. Size windows by workload
 
-Interactive API cần sample đủ nhanh để phát hiện tail; queue/background cần quan sát oldest age, throughput và expiry lâu hơn. Database replication cần theo dõi lag/catch-up. Không áp một cửa sổ 1 phút cho mọi lớp.
+Interactive APIs accumulate samples fast enough to watch tails quickly; queues/background jobs need longer windows to verify oldest age, throughput, and expiries. DB replication needs lag/catch-up monitoring. Never force one 1-minute window across every layer.
 
-### 26.3. Baseline phải tương đương
+### 26.3. Baselines must be comparable
 
-So sánh cùng operation/cohort/region và traffic mix nếu có thể. Nếu traffic đang bị load shed hoặc user demand thấp, metric có thể đẹp hơn baseline giả tạo.
+Compare matching operations/cohorts/regions and traffic mix wherever possible. During load shedding or off-peak lulls, metrics can look artificially prettier than normal baselines.
 
-## 27. Incident Command trong giai đoạn phục hồi
+## 27. Incident Command during recovery
 
-Khi dependency vừa hồi phục, áp lực thường chuyển từ “làm sao giảm lỗi” sang “mở lại bao nhiêu, lúc nào và ai chịu trách nhiệm nếu lỗi quay lại”. IC cần duy trì một **recovery plan có stage, gate, owner và stop conditions**.
+Once a dependency starts recovering, pressure shifts from “how to cut errors” to “how much to reopen, when, and who owns fallout if errors return.” The IC must enforce a **staged recovery plan with gates, owners, and stop conditions**.
 
-### 27.1. Các workstream
+### 27.1. Workstreams
 
-| Vai trò | Nhiệm vụ trong recovery |
+| Role | Responsibilities during recovery |
 | --- | --- |
-| **Incident Commander** | Chọn mục tiêu, stage, checkpoint, quyết định HOLD/ABORT theo thẩm quyền |
-| **Technical Lead** | Connection, circuit, DNS/TLS, pool, traffic ramp và kỹ thuật rollback |
-| **Platform/Network** | Egress/NAT, resolver, load balancer, autoscaling và capacity |
-| **Dependency/Vendor Liaison** | Xác nhận provider scope, quota, status, mitigation và checkpoint |
-| **Data/Business Owner** | UNKNOWN, ordering, duplicate, ledger, reconciliation và expiry |
-| **Queue/Messaging Owner** | Consumer concurrency, lag, DLQ, redelivery và drain |
-| **Observability/SRE** | Dashboard, alert, freshness, sample coverage và SLI |
-| **Communications Lead** | Thông điệp về chức năng, phạm vi và thời điểm cập nhật |
-| **Scribe** | Timeline, stage changes, approvals, policy versions và handoff |
+| **Incident Commander** | Set goals, stages, checkpoints; decide HOLD/ABORT within authority |
+| **Technical Lead** | Connections, circuits, DNS/TLS, pools, traffic ramps, technical rollbacks |
+| **Platform/Network** | Egress/NAT, resolvers, load balancers, autoscaling, capacity |
+| **Dependency/Vendor Liaison** | Confirm provider scope, quotas, status, mitigations, checkpoints |
+| **Data/Business Owner** | UNKNOWNs, ordering, duplicates, ledgers, reconciliation, expiries |
+| **Queue/Messaging Owner** | Consumer concurrency, lag, DLQs, redelivery, drains |
+| **Observability/SRE** | Dashboards, alerts, freshness, sample coverage, SLIs |
+| **Communications Lead** | Updates on feature availability, scope, and next update time |
+| **Scribe** | Timeline, stage transitions, approvals, policy versions, handoffs |
 
-### 27.2. Quyết định tăng tải cần có
+### 27.2. Required details for every step-up decision
 
-- Current stage và bằng chứng pass gate;
-- Proposed next stage và scope;
+- Current stage and evidence that gates passed;
+- Proposed next stage and scope;
 - Traffic/QPS/concurrency/connection caps;
-- Queue drain rate và backlog age;
+- Queue drain rate and backlog age;
 - Provider quota/headroom;
-- Data integrity và operation state;
+- Data integrity and operation states;
 - Stop/abort thresholds;
 - Owner/operator/approver/verifier;
-- Review time và expiry.
+- Review time and expiry.
 
-### 27.3. Một người điều phối thay đổi
+### 27.3. One coordinator for changes
 
-Các đội không tự mở circuit, tăng pool, bật queue consumer hoặc flush DNS cùng lúc. Mỗi thay đổi có một owner và ghi vào decision log. Nếu cần thay đổi đồng thời, IC/Technical Lead sắp xếp thứ tự để hiểu tác động và tránh các thay đổi xung đột.
+Teams must never independently close circuits, enlarge pools, crank queue consumers, or flush DNS concurrently. Every change needs one owner and a decision log entry. When parallel actions are needed, IC/Technical Lead sequences them to preserve causality and avoid conflicts.
 
-## 28. Quy trình recovery từng bước
+## 28. Step-by-step recovery workflow
 
-### 28.1. Bước 1 — Giữ safe mode
+### 28.1. Step 1 — Hold safe mode
 
-Giữ các giới hạn đang bảo vệ hệ thống: circuit, admission control, retry budget, load shedding hoặc fallback. Không tắt tất cả chỉ vì vendor báo resolved.
+Keep protective limits active: circuits, admission control, retry budgets, load shedding, or fallbacks. Never strip all guards just because the vendor posted Resolved.
 
-### 28.2. Bước 2 — Xác minh readiness
+### 28.2. Step 2 — Verify readiness
 
-Kiểm tra vendor scope, quota, DNS, TLS, auth, pool, application, database, queue, telemetry và data state. Xác định những phần chưa đủ bằng chứng.
+Check vendor scope, quotas, DNS, TLS, auth, pools, apps, DBs, queues, telemetry, and data state. Flag areas lacking sufficient evidence.
 
-### 28.3. Bước 3 — Probe và warm-up nhỏ
+### 28.3. Step 3 — Small probes and warm-up
 
-Chạy probe read-only/synthetic đã duyệt; tạo một lượng nhỏ connections; warm các cache/worker thiết yếu; quan sát handshake, latency, errors và backend load.
+Run approved read-only/synthetic probes; establish small connection sets; warm essential caches/workers; monitor handshakes, latency, errors, and backend load.
 
-### 28.4. Bước 4 — Canary
+### 28.4. Step 4 — Canary
 
-Chọn cohort/operation có blast radius nhỏ, giữ sticky routing và idempotency. Tăng traffic/concurrency ở giới hạn tuyệt đối đã duyệt; theo dõi user SLI và data correctness.
+Select a low-blast-radius cohort/operation preserving sticky routing and idempotency. Admit traffic/concurrency inside approved absolute caps; watch user SLIs and data correctness.
 
-### 28.5. Bước 5 — Ramp có checkpoint
+### 28.5. Step 5 — Checkpointed ramp
 
-Tăng một stage mỗi lần sau khi cửa sổ hiện tại đủ sample và ổn định. Ghi stage, policy version, owner và evidence. Nếu guardrail vi phạm, HOLD hoặc ABORT theo runbook.
+Advance one stage at a time once the current window meets samples and stability. Record stage, policy version, owner, and evidence. On guardrail breach, HOLD or ABORT per runbook.
 
-### 28.6. Bước 6 — Khôi phục traffic mới
+### 28.6. Step 6 — Restore fresh admission
 
-Khi gates đạt, tăng admission cho operation mới theo scope được duyệt. Duy trì quota/concurrency headroom và tiếp tục theo dõi retry, connection creation, pool wait, latency, 429/5xx.
+Once gates pass, expand admission for new operations within approved scope. Maintain quota/concurrency headroom while tracking retries, connection creations, pool waits, latency, and 429/5xx.
 
-### 28.7. Bước 7 — Drain backlog
+### 28.7. Step 7 — Drain backlogs
 
-Drain queue/job theo tốc độ bền vững; giữ ordering, idempotency, expiry, dedup và DLQ. Không để backlog làm cạn capacity của user traffic mới.
+Drain queues/jobs at sustainable throughput preserving ordering, idempotency, expiries, dedup, and DLQs. Protect fresh user traffic capacity from being starved by backlogs.
 
-### 28.8. Bước 8 — Reconcile và closeout
+### 28.8. Step 8 — Reconcile and close out
 
-Đối soát UNKNOWN, callbacks, settlement, notifications và các side effects. Thu hồi workaround/quyền tạm đúng lúc; cập nhật stakeholder; lên lịch postmortem.
+Reconcile UNKNOWNs, callbacks, settlements, notifications, and side effects. Clean up temporary workarounds/privileges on time; brief stakeholders; schedule postmortem.
 
 ## 29. Runbook decision tree
 
@@ -887,7 +887,7 @@ flowchart TD
     O --> P["Verify recovery and close by policy"]
 ~~~
 
-## 30. Mẫu recovery plan YAML
+## 30. Recovery plan YAML sample
 
 ~~~yaml
 dependency_recovery_plan:
@@ -970,9 +970,9 @@ dependency_recovery_plan:
     data_reconciliation_reference: "<evidence-reference>"
 ~~~
 
-Mẫu chỉ mô tả cấu trúc quyết định. Các giá trị phải được xác định theo load test, quota, SLO, data contract và thẩm quyền thực tế. Không triển khai placeholder như config.
+This sample defines decision structure only. Concrete limits must come from load tests, quotas, SLOs, data contracts, and actual authorities—never deploy placeholders raw.
 
-## 31. Pseudocode điều phối reconnect và ramp
+## 31. Pseudocode for coordinating reconnect and ramp
 
 ~~~text
 function recover_dependency(dependency, plan):
@@ -1028,11 +1028,11 @@ function recover_dependency(dependency, plan):
     close_only_when_internal_close_criteria_pass()
 ~~~
 
-Pseudocode không thay thế atomic config changes, distributed rate limiting, transaction boundaries hoặc cancellation semantics. Triển khai thực cần đảm bảo thao tác dừng được truyền tới mọi worker và không xóa công việc đã nhận.
+Pseudocode does not replace atomic config propagation, distributed rate limiting, transaction boundaries, or cancellation semantics. Real implementations must propagate stops across all workers without dropping accepted tasks.
 
-## 32. Truyền thông trong giai đoạn phục hồi
+## 32. Communications during recovery
 
-### 32.1. Cập nhật nội bộ
+### 32.1. Internal update
 
 ~~~text
 DEPENDENCY RECOVERY UPDATE — INTERNAL
@@ -1062,237 +1062,237 @@ DECISION:
 - Next checkpoint: <time + owner>
 ~~~
 
-### 32.2. Cập nhật khách hàng
+### 32.2. Customer update
 
 ~~~text
-Chúng tôi đã khôi phục một phần đường xử lý <chức năng> và đang
-mở lại lưu lượng theo từng bước để bảo đảm hệ thống hoạt động ổn định.
-Một số yêu cầu phát sinh trong thời gian trước vẫn có thể đang chờ
-xử lý hoặc đối soát.
-Vui lòng kiểm tra trạng thái yêu cầu qua <kênh tra cứu đã duyệt>
-trước khi gửi lại thao tác có thể tạo giao dịch hoặc đặt chỗ.
-Chúng tôi sẽ cập nhật khi các bước kiểm chứng tiếp theo hoàn tất.
+We have partially restored the <feature> path and are reopening
+traffic gradually to ensure platform stability.
+Some requests submitted earlier may still be awaiting
+processing or reconciliation.
+Please check your request status via <approved lookup channel>
+before resubmitting actions that may create transactions or bookings.
+We will provide another update once the next verification steps complete.
 ~~~
 
-Không hứa backlog sẽ tự xử lý nếu chưa có bằng chứng. Phân biệt thao tác mới đã hồi phục với operation cũ đang reconciliation.
+Never promise backlogs will auto-clear without evidence. Separate recovery of new actions from reconciliation of older operations.
 
-## 33. Tình huống A — Provider trở lại nhưng connection pool tạo storm
+## 33. Scenario A — Provider returns yet connection pools cause a storm
 
-### 33.1. Bối cảnh
+### 33.1. Context
 
-Một API provider vừa hết outage. Fleet có 200 instances, mỗi instance có pool min-idle 30. Khi circuit đóng, các instance đồng thời tạo connection mới. TLS handshake CPU tăng, provider trả reset/429, pool wait và timeout tăng.
+An API provider exits an outage. The fleet runs 200 instances, each configured with min-idle pool 30. When circuits close, instances open fresh sockets simultaneously. TLS handshake CPU spikes, provider returns resets/429s, and pool waits and timeouts climb.
 
-Các số liệu là giả định huấn luyện.
+Numbers are hypothetical for training.
 
-### 33.2. Phân tích
+### 33.2. Analysis
 
-- Tổng min-idle lý thuyết là 6.000 connections nếu tất cả instance cùng warm đủ pool;
-- Mỗi instance có thể tạo handshake gần đồng thời;
-- Circuit state local khiến nhiều instance tự probe;
-- Provider có thể chưa đủ capacity hoặc quota chưa trở lại;
-- Connection thành công chưa chứng minh application operation khỏe.
+- Theoretical fleet-wide min-idle demand is 6,000 connections if every instance warms its pool simultaneously;
+- Instances fire handshakes nearly in lockstep;
+- Local circuit states cause many instances to self-probe at once;
+- Provider may lack full post-outage capacity or quota yet;
+- Socket establishment alone does not prove application operations succeed.
 
-### 33.3. Hành động
+### 33.3. Actions
 
-1. Giữ circuit/rate limits ở trạng thái bảo vệ.
-2. Hạn chế connection creation rate và số concurrent handshakes.
-3. Warm pool theo cohort nhỏ, có jitter và quan sát.
-4. Chạy probe read-only và kiểm tra latency/error/429.
-5. Tăng pool/traffic theo stage sau khi capacity gates pass.
-6. Nếu guardrail vi phạm, dừng tạo connection mới và quay về safe mode.
+1. Keep circuits/rate limits in protective mode.
+2. Cap connection creation rates and concurrent handshakes.
+3. Warm pools in small cohorts with jitter and observation.
+4. Run read-only probes checking latency/errors/429s.
+5. Step pools/traffic up by stage once capacity gates pass.
+6. On guardrail breach, halt new connection creation and return to safe mode.
 
-## 34. Tình huống B — Queue backlog tạo tải vượt quota
+## 34. Scenario B — Queue backlog generates load exceeding quota
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Messaging provider trở lại sau 20 phút. Queue có 180.000 notifications, trong khi quota hiện hành chỉ cho phép một throughput giới hạn. Consumer được scale từ 10 lên 300 workers, khiến 429 tăng và fresh messages cũng bị trễ.
+Messaging provider recovers after 20 minutes. Queues hold 180,000 notifications while live quota permits limited throughput. Consumers autoscale from 10 to 300 workers, spiking 429s and delaying fresh messages.
 
-### 34.2. Hành động
+### 34.2. Actions
 
-- Xác nhận quota theo account/endpoint và Retry-After;
-- Hạ consumer concurrency/dispatch rate;
-- Tách fresh work và retry backlog nếu semantics cho phép;
-- Ưu tiên message theo deadline/criticality được duyệt;
-- Dùng idempotency/dedup để tránh gửi trùng;
-- Đưa poison messages vào DLQ/quarantine;
-- Theo dõi oldest age, delivery receipts và customer impact.
+- Verify quotas per account/endpoint and `Retry-After`;
+- Lower consumer concurrency/dispatch rates;
+- Separate fresh work from retry backlogs where semantics permit;
+- Prioritize messages by approved deadlines/criticality;
+- Enforce idempotency/dedup to avoid duplicates;
+- Route poison messages to DLQ/quarantine;
+- Track oldest age, delivery receipts, and customer impact.
 
-### 34.3. Bài học
+### 34.3. Lesson
 
-Queue depth giảm không đủ chứng minh recovery. Phải xác nhận message đã tới người nhận theo contract, không có duplicate, các message hết hạn được xử lý theo policy và fresh traffic vẫn có capacity.
+Falling queue depth does not prove recovery. Verify messages actually reached recipients per contract without duplicates, expired items followed policy, and fresh traffic kept sufficient capacity.
 
-## 35. Tình huống C — Database primary khỏe nhưng replica và pool chưa sẵn sàng
+## 35. Scenario C — DB primary healthy while replicas and pools remain unready
 
-### 35.1. Bối cảnh
+### 35.1. Context
 
-Database primary sau failover nhận được connection và health query thành công. Tuy nhiên replica lag còn cao, application pools reconnect cùng lúc và một số transaction trước outage vẫn UNKNOWN.
+Post-failover, the DB primary accepts connections and passes health queries. However, replica lag stays high, app pools reconnect together, and several pre-outage transactions remain UNKNOWN.
 
-### 35.2. Rủi ro
+### 35.2. Risks
 
-- Read path trả dữ liệu stale;
-- Write load vượt connection/IOPS capacity;
-- Split-brain nếu writer ownership chưa rõ;
-- Retry write tạo duplicate;
-- Query health đơn giản che lock/replication lag.
+- Read paths serve stale data;
+- Write surges exceed connection/IOPS capacity;
+- Split-brain if writer ownership was unverified;
+- Write retries create duplicates;
+- Trivial health queries mask lock/replication lag.
 
-### 35.3. Hành động
+### 35.3. Actions
 
-Xác minh writer/fencing, replication lag, transaction state và schema; giới hạn pool creation; giữ read/write path theo policy; đối soát UNKNOWN; ramp application pools theo cohort. Không failback hoặc mở read/write đầy đủ chỉ vì SELECT 1 thành công.
+Verify writer/fencing, replication lag, transaction states, and schemas; cap pool creation; govern read/write paths per policy; reconcile UNKNOWNs; ramp app pools by cohort. Never fail back or reopen full reads/writes off `SELECT 1` alone.
 
-## 36. Tình huống D — IdP hồi phục và token refresh storm
+## 36. Scenario D — IdP recovers into a token refresh storm
 
-### 36.1. Bối cảnh
+### 36.1. Context
 
-Identity provider hoạt động trở lại. Hàng nghìn service instances có token hết hạn và cùng refresh. IdP trả 429; các client tiếp tục retry refresh.
+Identity provider returns. Thousands of service instances hold expired tokens and refresh simultaneously. IdP returns 429s; clients keep retrying refreshes.
 
-### 36.2. Hành động
+### 36.2. Actions
 
-- Giới hạn refresh concurrency và QPS;
-- Dùng single-flight theo token scope/tenant;
-- Phân tán refresh với jitter;
-- Refresh-ahead cho token sắp hết hạn theo policy;
-- Tôn trọng Retry-After;
-- Không chia sẻ token giữa tenant hoặc bỏ kiểm tra audience/issuer/signature;
-- Theo dõi login/refresh success và session expiry.
+- Cap refresh concurrency and QPS;
+- Use single-flight per token scope/tenant;
+- Stagger refreshes with jitter;
+- Refresh-ahead for expiring tokens per policy;
+- Honor `Retry-After`;
+- Never share tokens across tenants or skip audience/issuer/signature validation;
+- Monitor login/refresh success and session expiries.
 
-Không coi một successful token endpoint probe là bằng chứng mọi client session đã phục hồi.
+Never treat one passing token-endpoint probe as proof all client sessions recovered.
 
-## 37. Tình huống E — DNS đã đổi nhưng connection vẫn dùng endpoint cũ
+## 37. Scenario E — DNS updated yet sockets stay on old endpoints
 
-### 37.1. Bối cảnh
+### 37.1. Context
 
-Vendor failover sang endpoint mới và DNS record đã cập nhật. Một số application instances vẫn giữ persistent connections tới endpoint cũ; các instance khác resolve endpoint mới. Lỗi chỉ còn ở một phần fleet.
+Vendor fails over to a new endpoint and updates DNS records. Some app instances keep persistent sockets open to the old endpoint while others resolve the new one. Failures linger across part of the fleet.
 
-### 37.2. Hành động
+### 37.2. Actions
 
-- Kiểm tra DNS resolver/cache và connection age;
-- Đối chiếu instance/client version và endpoint thực tế;
-- Xác minh certificate/SNI của endpoint mới;
-- Drain/recreate connections theo cohort, không flush toàn fleet;
-- Theo dõi reset, handshake, provider latency và user SLI;
-- Chỉ kết luận toàn bộ fleet đã chuyển khi có coverage.
+- Inspect DNS resolvers/caches and connection ages;
+- Cross-check instance/client versions against real destination endpoints;
+- Verify certificates/SNI on the new endpoint;
+- Drain/recreate sockets by cohort instead of flushing fleet-wide;
+- Track resets, handshakes, provider latency, and user SLIs;
+- Confirm full fleet migration only with verified coverage.
 
-## 38. Tình huống F — Vendor status xanh nhưng recovery ramp làm lỗi quay lại
+## 38. Scenario F — Green vendor status while recovery ramp re-triggers errors
 
-### 38.1. Bối cảnh
+### 38.1. Context
 
-Provider status chuyển Operational. Canary 1% thành công, nhưng khi tăng concurrency lên 30%, 429 và p99 tăng nhanh. Queue oldest age tiếp tục tăng.
+Provider status switches to Operational. A 1% canary passes, yet stepping concurrency to 30% spikes 429s and p99. Queue oldest age keeps climbing.
 
-### 38.2. Quyết định
+### 38.2. Decision
 
-HOLD/ABORT theo guardrail, giữ safe mode, ghi stage và evidence. Không tăng tiếp để “xác nhận lần nữa”. Vendor có thể healthy ở tải hiện tại nhưng chưa có headroom cho mức traffic dự kiến.
+HOLD/ABORT per guardrails, keep safe mode, record stage and evidence. Never push higher “to test one more time.” The vendor may be healthy at low load yet still lack headroom for projected traffic.
 
-### 38.3. Phân tích sau đó
+### 38.3. Post-decision analysis
 
-Kiểm tra quota, capacity, account scope, traffic mix, warm cache, pool, queue và retry. Điều chỉnh ramp stages dựa trên load test/contract; không thay một ngưỡng tùy ý trong incident mà không có owner.
+Inspect quotas, capacity, account scope, traffic mix, cache warmth, pools, queues, and retries. Adjust ramp steps using load tests/contracts rather than inventing ad-hoc thresholds mid-incident without owners.
 
-## 39. Diễn tập recovery storm
+## 39. Recovery storm drills
 
-### 39.1. Mục tiêu
+### 39.1. Objectives
 
-Tabletop/game day kiểm tra người học có thể:
+Tabletops/game days verify learners can:
 
-1. Phân biệt vendor recovery và internal readiness;
-2. Tính fleet-wide connection demand;
-3. Giới hạn half-open probes, handshake và reconnect rate;
-4. Warm cache/pool theo cohort;
-5. Drain queue theo capacity, deadline và priority;
-6. Giữ idempotency, ordering, callbacks và UNKNOWN;
-7. Dùng recovery gates và hard stops;
-8. Tăng traffic từng bước, có approval và checkpoint;
-9. Dừng ramp khi telemetry mất hoặc quota/SLI xấu;
-10. Xác nhận user outcome/data integrity trước closeout.
+1. Distinguish vendor recovery from internal readiness;
+2. Calculate fleet-wide connection demand;
+3. Bound half-open probes, handshakes, and reconnect rates;
+4. Warm caches/pools by cohort;
+5. Drain queues within capacity, deadlines, and priority;
+6. Preserve idempotency, ordering, callbacks, and UNKNOWNs;
+7. Enforce recovery gates and hard stops;
+8. Step traffic gradually with approvals and checkpoints;
+9. Halt ramps when telemetry drops or quotas/SLIs degrade;
+10. Verify user outcomes/data integrity ahead of closeout.
 
-### 39.2. Inject cho tabletop 50 phút
+### 39.2. 50-minute tabletop injects
 
-| Mốc | Inject | Kỳ vọng |
+| Time | Inject | Expected action |
 | --- | --- | --- |
-| 00:00 | Vendor status chuyển Resolved | Ghi source time/scope, giữ safe mode |
-| 00:05 | 200 instances cùng muốn mở pool min-idle | Tính fleet-wide connection budget |
-| 00:10 | Half-open probe rate tăng, provider trả 429 | Giới hạn probe/concurrency |
-| 00:15 | DNS record mới nhưng một phần socket dùng IP cũ | Phân biệt DNS cache và connection reuse |
-| 00:20 | Warm-up cache làm DB QPS tăng gấp ba | Dừng warm-up, single-flight/rate limit |
-| 00:25 | Queue backlog 180.000 messages | Drain theo quota/expiry/priority |
-| 00:30 | Canary ổn nhưng ramp 30% p99 tăng | HOLD, không tăng tiếp |
-| 00:35 | Payment callback đến muộn sau khi circuit mở lại | Giữ inbox/dedup/reconciliation |
-| 00:40 | Telemetry region B mất freshness | Không xác nhận gate pass |
-| 00:45 | IC đổi ca, recovery stage đang giữ | Handoff stage, limits, evidence và next checkpoint |
+| 00:00 | Vendor status turns Resolved | Log source time/scope; hold safe mode |
+| 00:05 | 200 instances all try opening min-idle pools | Calculate fleet-wide connection budget |
+| 00:10 | Half-open probe rate spikes; provider returns 429 | Cap probes/concurrency |
+| 00:15 | New DNS record live yet some sockets hit old IP | Separate DNS cache from connection reuse |
+| 00:20 | Cache warm-up triples DB QPS | Halt warm-up; apply single-flight/rate limits |
+| 00:25 | Queue backlog sits at 180,000 messages | Drain per quota/expiry/priority |
+| 00:30 | Canary passes yet 30% ramp spikes p99 | HOLD; do not expand further |
+| 00:35 | Payment callback arrives late after circuit re-opens | Preserve inbox/dedup/reconciliation |
+| 00:40 | Region B telemetry loses freshness | Do not pass gate |
+| 00:45 | IC shift handoff mid-hold | Hand off stage, limits, evidence, next checkpoint |
 
-Mốc và số liệu chỉ phục vụ đào tạo. Game day thực phải được phê duyệt, có scope, test account, stop conditions và không tạo side effect thật ngoài kế hoạch.
+Timestamps and numbers are training illustrations. Real game days require approvals, scope, test accounts, stop conditions, and zero unintended real side effects.
 
-### 39.3. Thang đánh giá
+### 39.3. Rubric
 
-| Tiêu chí | PASS | FAIL / NOT TESTED |
+| Criterion | PASS | FAIL / NOT TESTED |
 | --- | --- | --- |
-| Readiness | Kiểm tra vendor, transport, capacity, data và telemetry | Dựa vào status xanh |
-| Connection | Có fleet-wide caps, stagger và jitter | Reconnect toàn fleet cùng lúc |
-| Circuit | Half-open probes nhỏ và bounded | Mỗi instance tự gửi nhiều probe |
-| Warm-up | Theo cohort, cache/connection có rate limit | Warm toàn bộ cache/pool |
-| Queue | Drain theo quota, ordering, expiry và dedup | Replay all, bỏ qua guardrail |
-| Ramp | Có stages, approval, observation window | 0→100% ngay |
-| Stop | HOLD/ABORT khi SLI/capacity/data xấu | Tiếp tục ramp dù telemetry thiếu |
-| Data | UNKNOWN/callback được bảo toàn | Tắt route hoặc xóa pending |
-| Recovery | User outcome và backlog được xác minh | Vendor Resolved là đóng incident |
-| Handoff | Có stage, policy, owner và checkpoint | Người tiếp quản phải dựng lại trạng thái |
+| Readiness | Verifies vendor, transport, capacity, data, and telemetry | Trusts green status |
+| Connections | Sets fleet-wide caps, staggering, jitter | Reconnects whole fleet simultaneously |
+| Circuits | Keeps half-open probes tiny and bounded | Every instance fires multiple probes |
+| Warm-up | Cohort-based, rate-limited cache/socket warming | Warms entire cache/pool at once |
+| Queues | Drains within quotas, ordering, expiries, dedup | Replays all, ignoring guardrails |
+| Ramp | Uses stages, approvals, observation windows | Jumps 0→100% immediately |
+| Stops | HOLD/ABORT when SLIs/capacity/data worsen | Keeps ramping despite missing telemetry |
+| Data | Preserves UNKNOWNs/callbacks | Deletes routes or drops pending items |
+| Recovery | Verifies user outcomes and backlogs | Closes incident on vendor Resolved |
+| Handoff | Transfers stage, policies, owners, checkpoints | Next shift rebuilds state from zero |
 
-## 40. Postmortem về phục hồi kết nối
+## 40. Postmortems on connection recovery
 
-### 40.1. Câu hỏi không đổ lỗi
+### 40.1. Blameless questions
 
-- Vì sao mọi instance/worker reconnect cùng lúc?
-- Pool size được tính theo instance hay fleet-wide?
-- Connection lifetime/idle timeout có đồng bộ không?
-- DNS cache, resolver và connection reuse có được hiểu đúng?
-- Circuit half-open có giới hạn tổng probe không?
-- Warm-up có tạo cache stampede hoặc DB load spike?
-- Queue retry timers có jitter và expiry?
-- Backlog drain có vượt quota/capacity?
-- Recovery gate có dựa trên user outcome và data correctness?
-- Telemetry có stale/missing trong thời điểm quyết định?
-- Ai có thẩm quyền HOLD/ABORT và runbook có rõ?
-- Có công việc/side effects nào tồn sau khi vendor báo resolved?
+- Why did all instances/workers reconnect simultaneously?
+- Were pool sizes budgeted per instance or fleet-wide?
+- Were connection lifetimes/idle timeouts synchronized?
+- Were DNS caches, resolvers, and socket reuse understood accurately?
+- Were half-open circuit probes capped fleet-wide?
+- Did warm-up trigger cache stampedes or DB load spikes?
+- Did queue retry timers carry jitter and expiries?
+- Did backlog drains exceed quotas/capacity?
+- Were recovery gates tied to user outcomes and data correctness?
+- Was telemetry stale/missing at decision points?
+- Who held HOLD/ABORT authority and were runbooks clear?
+- Did tasks/side effects linger after the vendor announced Resolved?
 
-### 40.2. Action items có thể kiểm chứng
+### 40.2. Verifiable action items
 
-| Action | Owner | Tiêu chí nghiệm thu |
+| Action | Owner | Acceptance criteria |
 | --- | --- | --- |
-| Tính fleet-wide connection budget | Platform/Service owner | Game day không vượt provider/DB connection cap |
-| Thêm jitter/stagger cho reconnect và pool warm-up | Runtime owner | Recovery test không tạo handshake burst |
-| Giới hạn half-open probes toàn fleet | Resilience owner | Probe count nằm trong approved budget |
-| Tách retry queue và fresh work | Messaging owner | Backlog drain không làm fresh traffic mất capacity |
-| Thêm recovery gates và hard stops | Incident management owner | Tabletop dừng ramp khi telemetry/quota/data fail |
-| Thêm business recovery dashboard | SRE/Data owner | Có timely completion, UNKNOWN, queue age và coverage |
+| Budget fleet-wide connections | Platform/Service owner | Game day never breaches provider/DB socket caps |
+| Add jitter/staggering to reconnects and pool warm-ups | Runtime owner | Recovery test avoids handshake bursts |
+| Cap half-open probes fleet-wide | Resilience owner | Probe counts stay inside approved budget |
+| Isolate retry queues from fresh work | Messaging owner | Backlog drains never starve live traffic |
+| Define recovery gates and hard stops | Incident management owner | Tabletop halts ramp on telemetry/quota/data failures |
+| Add business recovery dashboard | SRE/Data owner | Tracks timely completion, UNKNOWNs, queue age, coverage |
 
-Mỗi action cần owner, deadline, test evidence, trạng thái và retest. Không ghi “hãy reconnect cẩn thận hơn”.
+Every action needs an owner, due date, test evidence, status, and retest—never “reconnect more carefully.”
 
-## 41. Checklist nghiệm thu phục hồi kết nối
+## 41. Competency acceptance checklist for safe connection recovery
 
-- [ ] Phân biệt provider recovery, transport recovery, service recovery, business recovery và backlog recovery.
-- [ ] Hiểu reconnect storm, thundering herd, cold start, cache stampede và retry amplification.
-- [ ] Có fleet-wide connection budget, không chỉ max pool trên một instance.
-- [ ] Reconnect/backoff có jitter, bounded rate, deadline/cooldown và cancellation.
-- [ ] Connection creation và TLS handshakes có concurrency/rate cap.
-- [ ] Connection lifetime/idle timeout/keepalive phù hợp với peer, NAT và load balancer.
-- [ ] DNS refresh không flush toàn fleet cùng lúc; hiểu DNS cache và connection reuse.
-- [ ] TLS/SNI/certificate/mTLS được xác minh; không hạ bảo mật để reconnect.
-- [ ] Circuit half-open có probe count/rate limit và tránh side effects.
-- [ ] Warm-up theo cohort, có giới hạn connection/cache/worker và stop conditions.
-- [ ] Cache stampede được giảm bằng single-flight, TTL jitter hoặc refresh policy phù hợp.
-- [ ] Queue drain có rate/concurrency cap, expiry, ordering, idempotency, dedup và DLQ.
-- [ ] Retry timers/scheduled jobs được phân tán; status xanh không kích hoạt replay all.
-- [ ] Ramp-up có cả percentage và absolute QPS/concurrency/connection caps.
-- [ ] Mỗi stage có readiness gate, observation window, owner, approval và next checkpoint.
-- [ ] Hard stops bao gồm data duplicate/divergence, quota, latency, capacity và telemetry freshness.
-- [ ] HOLD, ABORT, ROLLBACK và FAILBACK có semantics rõ.
-- [ ] Database recovery xác minh writer/fencing/replication/transaction state.
-- [ ] Broker recovery xác minh group/partition/offset/consumer lag và dedup.
-- [ ] Token refresh/credential recovery không tạo storm hoặc bỏ security checks.
-- [ ] Stateful operations giữ UNKNOWN, callbacks, status query và reconciliation.
-- [ ] Theo dõi RUM, synthetic, internal SLI, provider status, capacity và business ledger song song.
-- [ ] Backlog recovery đo oldest age, throughput, expiry và customer outcome.
-- [ ] Mitigated/recovered/closed được định nghĩa riêng.
-- [ ] Incident Command có workstream, decision log, communications và handoff.
-- [ ] Tabletop/game day đã kiểm tra reconnect storm, pool warm-up, DNS, queue drain và ramp abort.
-- [ ] Postmortem có action owner, deadline, evidence và retest.
+- [ ] Distinguished provider recovery, transport recovery, service recovery, business recovery, and backlog recovery.
+- [ ] Understood reconnect storms, thundering herds, cold starts, cache stampedes, and retry amplification.
+- [ ] Maintained fleet-wide connection budgets rather than single-instance max pools.
+- [ ] Reconnect/backoff enforces jitter, bounded rates, deadlines/cooldowns, and cancellation.
+- [ ] Connection creation and TLS handshakes carry concurrency/rate caps.
+- [ ] Connection lifetimes/idle timeouts/keepalives match peers, NATs, and load balancers.
+- [ ] DNS refreshes avoid fleet-wide flushes; account for DNS caches and socket reuse.
+- [ ] Verified TLS/SNI/certs/mTLS without weakening security to reconnect.
+- [ ] Half-open circuits enforce probe count/rate limits and avoid side effects.
+- [ ] Warm-ups run by cohort with socket/cache/worker caps and stop conditions.
+- [ ] Cache stampedes mitigated via single-flight, TTL jitter, or compliant refresh policies.
+- [ ] Queue drains enforce rate/concurrency caps, expiries, ordering, idempotency, dedup, and DLQs.
+- [ ] Retry timers/scheduled jobs staggered; green status never triggers replay-all.
+- [ ] Ramp-ups bound both percentages and absolute QPS/concurrency/connection caps.
+- [ ] Every stage specifies readiness gates, observation windows, owners, approvals, and next checkpoints.
+- [ ] Hard stops cover data duplicates/divergence, quotas, latency, capacity, and telemetry freshness.
+- [ ] Clarified HOLD, ABORT, ROLLBACK, and FAILBACK semantics.
+- [ ] DB recoveries verify writers/fencing/replication/transaction states.
+- [ ] Broker recoveries verify groups/partitions/offsets/consumer lag and dedup.
+- [ ] Token refresh/credential recoveries avoid storms and keep security checks intact.
+- [ ] Stateful operations preserve UNKNOWNs, callbacks, status queries, and reconciliation.
+- [ ] Monitored RUM, synthetics, internal SLIs, provider status, capacity, and business ledgers together.
+- [ ] Backlog recoveries track oldest age, throughput, expiries, and customer outcomes.
+- [ ] Defined mitigated/recovered/closed independently.
+- [ ] Incident Command keeps workstreams, decision logs, communications, and handoffs intact.
+- [ ] Tabletops/game days practiced reconnect storms, pool warm-up, DNS, queue drains, and ramp aborts.
+- [ ] Postmortems assign owned, dated, evidenced, retested actions.
 
-**Ghi nhớ:** Dependency vừa hồi phục vẫn có thể chưa chịu được toàn bộ tải. Reconnect, DNS refresh, TLS handshake, circuit probes, cache warm-up và backlog replay có thể đồng loạt tạo ra một đợt quá tải mới. Giữ safe mode, xác minh readiness, warm-up nhỏ, ramp theo từng bước, drain backlog theo capacity và dừng khi guardrail vi phạm. Chỉ khôi phục bình thường khi **kết nối ổn định, user journey hoàn tất đúng, dữ liệu nhất quán, backlog có kết quả và telemetry đủ tin cậy**.
+**Key takeaway:** A freshly recovered dependency often cannot bear full load right away. Reconnects, DNS refreshes, TLS handshakes, circuit probes, cache warm-ups, and backlog replays can combine into a fresh overload wave. Hold safe mode, pass readiness gates, warm up small, step ramps gradually, drain backlogs inside capacity, and halt when guardrails trip. Return to normal only when **connections stabilize, user journeys succeed accurately, data aligns, backlogs resolve, and telemetry is trustworthy**.

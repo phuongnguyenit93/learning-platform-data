@@ -1,27 +1,27 @@
-# Lỗi Content-Length hoặc Transfer-Encoding khi phối hợp các thư viện HTTP
+# Content-Length and Transfer-Encoding Errors When Combining HTTP Libraries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **HTTP và kết nối** thuộc module **SPRING_WEB_SERVICES**, chúng ta giải quyết một nhóm lỗi tích hợp thường gặp nhưng khó chẩn đoán: **Spring Web Services tạo thông điệp SOAP bằng JAXB/SAAJ rồi một thư viện HTTP khác tiếp tục đóng gói request, dẫn đến tranh chấp trách nhiệm thiết lập `Content-Length` hoặc `Transfer-Encoding`**.
+In the **HTTP and Connections** chapter of the **SPRING_WEB_SERVICES** module, we address a common yet tricky integration failure: **Spring Web Services builds a SOAP message with JAXB/SAAJ, and another HTTP library packages the request, causing a conflict over who owns `Content-Length` or `Transfer-Encoding`**.
 
-Đây không chỉ là lỗi cấu hình lặt vặt. Hai header nói trên quyết định cách bên nhận biết **ranh giới kết thúc thông điệp HTTP/1.1**. Khai báo sai có thể làm đứt SOAP Envelope, gây chờ vô hạn, phá kết nối tái sử dụng, phát sinh HTTP 400/411/502 hoặc tạo bất đồng phân tích giữa proxy và backend. Hợp đồng SOAP **contract-first** (XSD/WSDL) vẫn có thể hoàn toàn đúng trong khi request thất bại ở tầng HTTP trước khi đến endpoint.
+This is not merely a minor configuration snag. Those two headers tell the receiver where **an HTTP/1.1 message boundary ends**. Misstating them can truncate the SOAP Envelope, cause infinite hangs, break connection reuse, trigger HTTP 400/411/502, or create parsing discrepancies between proxies and backends. A **contract-first** SOAP contract (XSD/WSDL) can be completely valid while requests still fail at the HTTP layer before reaching the endpoint.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **HTTP message framing**, XML payload, SOAP Envelope, SOAP Header, HTTP `Content-Type`, `Content-Encoding` và SOAPAction.
-2. Giải thích chính xác `Content-Length` là **số octet/byte** của HTTP message content sau khi áp dụng các biến đổi thích hợp, không phải số ký tự Java hay kích thước object JAXB.
-3. Đọc cú pháp `Transfer-Encoding: chunked` và hiểu khi nào HTTP client dùng length cố định, chunked hoặc cơ chế HTTP/2 tương ứng.
-4. Nêu quy tắc RFC 9112: **không gửi đồng thời `Content-Length` và `Transfer-Encoding` trong một message HTTP/1.1**; phân biệt quy tắc phía gửi với cách phía nhận xử lý thông điệp lỗi.
-5. Xác định xung đột giữa **SOAP message factory/SAAJ**, Spring-WS `WebServiceTemplate`, Apache HttpClient 4/5, Java `HttpURLConnection` và gateway.
-6. Dùng đúng `HttpComponents5MessageSender`, `SimpleHttpComponents5MessageSender` và `HttpComponents5ClientFactory.withDefaults()` với Spring-WS 4.1.4.
-7. Biết khi nào cần `RemoveSoapHeadersInterceptor` và vì sao phải đặt nó **trước interceptor tạo HTTP entity-framing headers**.
-8. Không nhầm `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` của Apache HttpClient 4 với `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor` của Apache HttpClient 5.
-9. Viết test để kiểm tra **bytes và framing header trên HTTP request thực**, không kết luận từ việc `MockWebServiceServer` khớp payload.
-10. Áp dụng quy trình chẩn đoán an toàn, không vô hiệu hóa HTTP protocol checks, không sửa tay length, không tạo request smuggling, và giữ TLS/WS-Security/transaction behavior đúng chính sách.
+1. Distinguish **HTTP message framing**, XML payload, SOAP Envelope, SOAP Header, HTTP `Content-Type`, `Content-Encoding`, and `SOAPAction`.
+2. Explain accurately that `Content-Length` is the **octet/byte count** of HTTP message content after applicable transforms, not Java character count or JAXB object size.
+3. Read `Transfer-Encoding: chunked` syntax and understand when an HTTP client uses fixed length, chunking, or HTTP/2 framing.
+4. State the RFC 9112 rule: **never send both `Content-Length` and `Transfer-Encoding` in an HTTP/1.1 message**; distinguish sender obligations from receiver error handling.
+5. Identify conflicts among **SOAP message factories/SAAJ**, Spring-WS `WebServiceTemplate`, Apache HttpClient 4/5, Java `HttpURLConnection`, and gateways.
+6. Properly use `HttpComponents5MessageSender`, `SimpleHttpComponents5MessageSender`, and `HttpComponents5ClientFactory.withDefaults()` with Spring-WS 4.1.4.
+7. Know when `RemoveSoapHeadersInterceptor` is required and why it must run **before the interceptor that creates HTTP entity-framing headers**.
+8. Never confuse Apache HttpClient 4's `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` with Apache HttpClient 5's `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor`.
+9. Write tests verifying **wire bytes and framing headers on real HTTP requests**, rather than relying solely on `MockWebServiceServer` payload matches.
+10. Apply a safe diagnostic workflow without disabling HTTP protocol checks, hand-computing lengths, introducing request smuggling, or breaking TLS/WS-Security/transaction policies.
 
-## 1. Tình huống: SOAP Body đúng nhưng lời gọi thất bại trước endpoint
+## 1. Scenario: Valid SOAP Body, Yet the Call Fails Before Reaching the Endpoint
 
-Giả sử bạn có client Spring-WS gọi dịch vụ đơn hàng đối tác:
+Suppose you have a Spring-WS client calling a partner's orders service:
 
 ```java
 Object response = webServiceTemplate.marshalSendAndReceive(
@@ -30,42 +30,42 @@ Object response = webServiceTemplate.marshalSendAndReceive(
         new SoapActionCallback("urn:example:orders:v1/GetOrder"));
 ```
 
-Bên đối tác công bố WSDL với `GetOrderRequest` và `GetOrderResponse`. XJC sinh JAXB classes đúng schema. Request marshal thành SOAP Envelope hợp lệ, nhưng sau khi đổi từ message sender mặc định sang Apache HttpClient tùy biến, ứng dụng báo lỗi kiểu:
+The partner publishes a WSDL with `GetOrderRequest` and `GetOrderResponse`. XJC generates schema-compliant JAXB classes. The request marshals into a valid SOAP Envelope, yet after switching from the default message sender to a custom Apache HttpClient, the application throws an error such as:
 
 ```text
 org.apache.hc.core5.http.ProtocolException:
   Content-Length header already present
 ```
 
-hoặc:
+or:
 
 ```text
 org.apache.hc.core5.http.ProtocolException:
   Transfer-encoding header already present
 ```
 
-Với Apache HttpClient 4, stack trace có thể dùng package `org.apache.http.*` thay vì `org.apache.hc.core5.*`. Lỗi tương tự cũng có thể biểu hiện ở phía server bằng HTTP 400/411, proxy 502, request bị đọc thiếu byte hoặc kết nối bị đóng.
+With Apache HttpClient 4, the stack trace uses package `org.apache.http.*` instead of `org.apache.hc.core5.*`. Similar errors can also surface on the server as HTTP 400/411, proxy 502, truncated request reads, or abrupt connection closes.
 
-**Không nên kết luận ngay “WSDL sai”, “JAXB sinh code lỗi” hoặc “SOAP Fault không được map”.** Những exception ở trên thường xảy ra tại **HTTP request processing/framing**, trước khi đối tác có SOAP message để dispatch.
+**Do not jump to conclusions like "wrong WSDL," "broken JAXB generation," or "unmapped SOAP Fault."** The exceptions above occur during **HTTP request processing/framing**, before the partner ever receives a SOAP message to dispatch.
 
-### 1.1. Dấu hiệu phân biệt
+### 1.1. Telltale Symptoms
 
-| Triệu chứng | Nghi vấn đầu tiên | Đừng sửa vội |
+| Symptom | First suspect | Do not rush to change |
 | --- | --- | --- |
-| `Content-Length header already present` | Cùng header được SOAP layer và Apache HttpClient cùng đặt. | XSD, JAXB field, `@PayloadRoot`. |
-| `Transfer-encoding header already present` | Hai tầng cùng quản lý transfer coding hoặc một HTTP interceptor đặt thủ công. | SOAPAction string. |
-| `Content-Length` sai sau khi đổi encoding/gzip | Đếm byte tại sai giai đoạn hoặc dùng số ký tự thay cho byte. | Loại field trong WSDL. |
-| HTTP 411 Length Required | Server/proxy legacy yêu cầu body length biết trước, không thích chunked. | Lỗi nghiệp vụ GetOrder. |
-| HTTP 400 khi có cả CL và TE | Framing mâu thuẫn; server từ chối theo policy bảo mật. | Exception resolver SOAP. |
-| HTTP 502 hoặc EOF khi đọc response | Proxy/server xử lý framing bất nhất, response bị cắt hoặc đóng. | Tự động retry lệnh ghi. |
-| MockWebServiceServer pass nhưng production fail | Test chỉ kiểm tra SOAP message, không thực sự gửi qua HTTP sender/proxy. | Bỏ test hợp đồng. |
-| Chỉ lỗi khi upload MTOM lớn | Streaming/buffering, multipart boundary, length, gateway body limit. | Thay MTOM thành Base64 trong Body ngay. |
+| `Content-Length header already present` | Both SOAP layer and Apache HttpClient set the header. | XSD, JAXB fields, `@PayloadRoot`. |
+| `Transfer-encoding header already present` | Two layers manage transfer coding, or an HTTP interceptor sets it manually. | `SOAPAction` string. |
+| Wrong `Content-Length` after changing encoding/gzip | Bytes counted at the wrong stage or characters counted instead of bytes. | Field types in WSDL. |
+| HTTP 411 Length Required | Legacy server/proxy requires known body length and rejects chunked. | `GetOrder` business logic. |
+| HTTP 400 when both CL and TE appear | Conflicting framing; server rejects per security policy. | SOAP exception resolver. |
+| HTTP 502 or EOF reading response | Proxy/server framing mismatch; response truncated or closed. | Auto-retrying write commands. |
+| `MockWebServiceServer` passes, production fails | Tests only check SOAP messages without traversing the real HTTP sender/proxy. | Dropping contract tests. |
+| Fails only on large MTOM uploads | Streaming/buffering, multipart boundaries, length, gateway body limits. | Replacing MTOM with inline Base64 immediately. |
 
-Đặt câu hỏi trước: **Header do lớp nào tạo, có HTTP request thật được gửi ra chưa, và byte stream trên wire thực sự trông thế nào?**
+Ask first: **Which layer emitted the header, was a real HTTP request actually sent, and what does the wire byte stream look like?**
 
-## 2. Xác định ranh giới: HTTP không phải SOAP
+## 2. Drawing the Boundary: HTTP Is Not SOAP
 
-Một lời gọi Spring Web Services có nhiều lớp:
+A Spring Web Services call spans multiple layers:
 
 ```mermaid
 flowchart TD
@@ -74,44 +74,44 @@ flowchart TD
     C --> D["WebServiceTemplate"]
     D --> E["WebServiceMessageFactory, SAAJ / SOAP Envelope"]
     E --> F["WebServiceMessageSender"]
-    F --> G["Apache HttpClient 5 / 4 hoặc HttpURLConnection"]
-    G --> H["HTTP/1.1 framing hoặc HTTP/2 framing"]
+    F --> G["Apache HttpClient 5 / 4 or HttpURLConnection"]
+    G --> H["HTTP/1.1 framing or HTTP/2 framing"]
     H --> I["TLS / proxy / gateway"]
     I --> J["Server HTTP connector"]
     J --> K["SOAP parser, WS-Security, EndpointMapping"]
     K --> L["@Endpoint / application service"]
 ```
 
-Ở hệ thống chạy SOAP/HTTP:
+In a SOAP/HTTP system:
 
-- **JAXB** xác định nội dung XML dựa trên kiểu XSD; nó **không phải** chủ sở hữu HTTP `Content-Length`.
-- **SOAP message factory** quản lý SOAP Envelope, Header, Body và serialization; một số implementation có thể cung cấp metadata HTTP/transport.
-- **`WebServiceTemplate`** điều phối message factory, callback, client interceptors, sender, response và Fault.
-- **`WebServiceMessageSender`** nối SOAP message với transport (Apache HttpClient, `HttpURLConnection`, ...).
-- **HTTP client** đóng gói HTTP request, định khung entity, quản lý connection, timeout, pooling và gửi bytes.
-- **Gateway/proxy** có thể kết thúc TLS, chuyển HTTP/2 ↔ HTTP/1.1, giải nén hoặc chuyển tiếp request.
-- **Spring-WS server** chỉ nhận SOAP Envelope sau khi HTTP connector đã đọc và bóc lớp framing.
+- **JAXB** defines XML content based on XSD types; it **does not** own HTTP `Content-Length`.
+- **SOAP message factory** manages the SOAP Envelope, Headers, Body, and serialization; some implementations may populate HTTP/transport metadata.
+- **`WebServiceTemplate`** coordinates the message factory, callbacks, client interceptors, sender, response, and Faults.
+- **`WebServiceMessageSender`** connects the SOAP message to transport (Apache HttpClient, `HttpURLConnection`, ...).
+- **HTTP client** packages the HTTP request, frames the entity, manages connections, timeouts, and pooling, and transmits bytes.
+- **Gateway/proxy** may terminate TLS, translate HTTP/2 ↔ HTTP/1.1, decompress, or forward requests.
+- **Spring-WS server** sees the SOAP Envelope only after the HTTP connector finishes reading and unwrapping framing.
 
-Khi hai thành phần cùng tự quyết định một header thuộc **framing** của HTTP connection, chúng có thể xung đột. Nguyên tắc an toàn là **một HTTP stack chịu trách nhiệm cuối cùng cho kích thước/cách truyền thực**.
+When two components independently set a **connection-framing** header, they collide. The safe rule is **one HTTP stack owns final sizing and transfer encoding**.
 
-### 2.1. Bốn header không thể dùng thay nhau
+### 2.1. Four Headers That Cannot Substitute for One Another
 
-| Header hoặc trường | Tầng | Vai trò |
+| Header or field | Layer | Role |
 | --- | --- | --- |
-| `Content-Length` | HTTP/1.1 | Số **octet** content nếu không có Transfer-Encoding. |
-| `Transfer-Encoding` | HTTP/1.1 | Cách mã hóa truyền tải theo hop, phổ biến `chunked`. |
-| `Content-Encoding` | HTTP representation | Biến đổi representation như `gzip`, **không phải** chunking. |
-| `Content-Type` | HTTP representation | Kiểu dữ liệu, ví dụ `text/xml` hoặc `application/soap+xml`. |
-| `SOAPAction` | SOAP 1.1 HTTP binding | Chỉ dấu hành động SOAP, không quyết định kích thước body. |
-| `wsa:Action` | SOAP Header | Hành động WS-Addressing nằm **trong XML Envelope**. |
+| `Content-Length` | HTTP/1.1 | Content **octet** count when `Transfer-Encoding` is absent. |
+| `Transfer-Encoding` | HTTP/1.1 | Hop-by-hop transfer coding, commonly `chunked`. |
+| `Content-Encoding` | HTTP representation | Representation transform like `gzip`, **not** chunking. |
+| `Content-Type` | HTTP representation | Media type, e.g., `text/xml` or `application/soap+xml`. |
+| `SOAPAction` | SOAP 1.1 HTTP binding | Indicates SOAP action; does not determine body size. |
+| `wsa:Action` | SOAP Header | WS-Addressing action **inside the XML Envelope**. |
 
-**SOAPAction và `Content-Length` đều có thể là HTTP header nhưng chức năng hoàn toàn khác nhau.** Đổi action hoặc thêm SOAP Header không sửa được lỗi request framing.
+**`SOAPAction` and `Content-Length` are both HTTP headers yet serve completely unrelated functions.** Changing the action or adding a SOAP Header will never fix request framing errors.
 
-## 3. `Content-Length` tính theo byte, không phải ký tự
+## 3. `Content-Length` Counts Bytes, Not Characters
 
-Theo HTTP, `Content-Length` là số octet ở dạng số thập phân không âm. Trong HTTP/1.1, khi không có `Transfer-Encoding`, nó giúp bên nhận xác định độ dài message body.
+Per HTTP specs, `Content-Length` is a non-negative decimal count of octets. In HTTP/1.1, when `Transfer-Encoding` is absent, it tells the receiver the message body's length.
 
-### 3.1. Ví dụ ASCII dễ hiểu
+### 3.1. Simple ASCII Example
 
 ```http
 POST /ws HTTP/1.1
@@ -122,9 +122,9 @@ Content-Length: 5
 hello
 ```
 
-Năm ký tự ASCII cũng là **năm byte UTF-8**. Nhưng không thể tổng quát quy tắc này cho tiếng Việt hoặc SOAP XML có ký tự đa byte.
+Five ASCII characters equal **five UTF-8 bytes**. You cannot generalize that rule to Vietnamese text or SOAP XML containing multi-byte characters.
 
-### 3.2. Ký tự Unicode làm lệch độ dài
+### 3.2. Unicode Characters Skew Length
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -135,27 +135,27 @@ int wrong = body.length();
 int correct = body.getBytes(StandardCharsets.UTF_8).length;
 ```
 
-`String.length()` đếm **UTF-16 code units**, còn `getBytes(UTF_8).length` đếm byte UTF-8. Với ký tự `Đ`, `ơ`, `à` hoặc ký tự ngoài BMP, hai số có thể khác.
+`String.length()` counts **UTF-16 code units**, whereas `getBytes(UTF_8).length` counts UTF-8 bytes. With characters like `Đ`, `ơ`, `à`, or supplementary characters, the two counts differ.
 
-**Tuy nhiên, ứng dụng Spring-WS thường không nên tự tính rồi set header kể cả bằng `getBytes(...)`.** XML có thể được serialize với encoding khác, có XML declaration, canonicalization, MTOM attachment, gzip hoặc streaming. HTTP sender mới biết **thông điệp thực sự được gửi**.
+**Still, Spring-WS applications should generally never calculate and set this header manually even with `getBytes(...)`.** XML may be serialized with another encoding, XML declaration, canonicalization, MTOM attachments, gzip, or streaming. Only the HTTP sender knows the **actual bytes transmitted**.
 
-### 3.3. Vì sao byte length còn có thể thay đổi sau marshalling?
+### 3.3. Why Byte Length Can Still Change After Marshalling
 
-- JAXB có thể tạo XML declaration/namespace prefixes khác với một chuỗi XML hiển thị trong log.
-- SAAJ hoặc message factory serialize Envelope và Header trước khi gửi.
-- WS-Security có thể thêm Timestamp, UsernameToken, Signature hoặc phần mã hóa.
-- MTOM/XOP có thể biến request thành `multipart/related` với MIME boundaries và các phần nhị phân.
-- `Content-Encoding: gzip` có thể nén representation, làm số byte thực khác.
-- Một HTTP client có thể chuyển từ buffered entity có length biết trước sang streaming entity chưa biết length.
-- Gateway có thể chuyển HTTP/2 sang HTTP/1.1 và phải tạo framing mới.
+- JAXB may emit a different XML declaration or namespace prefixes than a logged string.
+- SAAJ or the message factory serializes the Envelope and Headers before sending.
+- WS-Security may add Timestamps, UsernameTokens, Signatures, or encrypted blocks.
+- MTOM/XOP can turn the request into `multipart/related` with MIME boundaries and binary parts.
+- `Content-Encoding: gzip` compresses the representation, changing wire byte size.
+- An HTTP client may switch from a known-length buffered entity to an unknown-length streaming entity.
+- A gateway may downgrade HTTP/2 to HTTP/1.1 and regenerate framing.
 
-Vì thế, lấy kích thước riêng `<ord:GetOrderRequest>...` rồi dùng làm `Content-Length` của **SOAP Envelope hoặc multipart** là sai.
+Hence, measuring `<ord:GetOrderRequest>...` alone and setting it as `Content-Length` for the **SOAP Envelope or multipart body** is wrong.
 
-## 4. `Transfer-Encoding: chunked` hoạt động như thế nào?
+## 4. How Does `Transfer-Encoding: chunked` Work?
 
-Trong HTTP/1.1, một sender có thể dùng `Transfer-Encoding: chunked` khi muốn gửi dữ liệu mà **không biết trước toàn bộ độ dài**.
+In HTTP/1.1, a sender can use `Transfer-Encoding: chunked` when streaming data **without knowing the full length upfront**.
 
-### 4.1. Ví dụ chunked minh họa cơ chế
+### 4.1. Chunked Example Illustrating the Mechanism
 
 ```http
 POST /upload HTTP/1.1
@@ -169,43 +169,43 @@ Test
 
 ```
 
-Trong stream thực tế, mỗi kích thước chunk được viết theo **hexadecimal**, theo sau bằng CRLF, đúng số byte dữ liệu, rồi CRLF; chunk kích thước `0` đánh dấu kết thúc (có thể theo sau trailer fields và dòng rỗng).
+In the real byte stream, each chunk size is written in **hexadecimal**, followed by CRLF, the exact data bytes, and CRLF; a `0`-sized chunk marks the end (optionally followed by trailers and an empty line).
 
-Mẫu ở trên diễn giải bằng văn bản nên không thể hiện chính xác các byte CRLF. Nó chỉ mô phỏng framing; **không phải SOAP request hợp lệ** vì body chỉ có `Test`.
+The text sample above illustrates framing visually without depicting literal CRLF bytes; it is **not a valid SOAP request** because the body is just `Test`.
 
-### 4.2. Chunk size không phải kích thước cả request
+### 4.2. Chunk Size Is Not Total Request Size
 
-Trong chunked mode:
+In chunked mode:
 
-- `Transfer-Encoding: chunked` nói rằng HTTP body được chia thành các chunk.
-- Mỗi chunk có size riêng.
-- HTTP layer đọc đến chunk cuối (kích thước 0) để biết body kết thúc.
-- SOAP parser **nhận nội dung đã được HTTP layer giải mã**, không tự phân tích size chunk.
-- Client hoặc server có thể gửi nhiều chunk với kích thước tùy ý; kích thước các chunk không liên quan XSD field count.
+- `Transfer-Encoding: chunked` declares the HTTP body is split into chunks.
+- Each chunk carries its own size.
+- The HTTP layer reads until the terminating `0` chunk to know the body ended.
+- The SOAP parser **receives de-chunked content from the HTTP layer** and never parses chunk sizes itself.
+- Client or server may emit arbitrarily many chunks of varying sizes; chunk sizes are unrelated to XSD field counts.
 
-**Không** đồng thời set `Content-Length` bằng tổng kích thước chunk payload. Khi sử dụng Transfer-Encoding, HTTP framing theo transfer coding chứ không theo length do ứng dụng đặt.
+**Never** simultaneously set `Content-Length` to the sum of chunk payloads. Under `Transfer-Encoding`, HTTP framing follows transfer coding rather than an application-supplied length.
 
-### 4.3. Khi nào dùng fixed length?
+### 4.3. When Is Fixed Length Used?
 
-Nếu message body length đã biết trước, sender HTTP/1.1 thường có thể gửi:
+When the message body length is known upfront, an HTTP/1.1 sender can typically emit:
 
 ```http
 Content-Length: 1457
 ```
 
-thay vì chunked. RFC 9112 khuyến khích dùng `Content-Length` hợp lệ khi sender biết trước độ dài và không cần transfer coding khác, vì một số hệ thống legacy từ chối chunked với HTTP 411.
+instead of chunked. RFC 9112 recommends sending a valid `Content-Length` when the sender knows the length beforehand and no other transfer coding is needed, as some legacy systems reject chunked requests with HTTP 411.
 
-Điều này **không có nghĩa** người viết SOAP endpoint phải đặt length bằng tay: để HTTP client biết kích thước thông qua entity hoặc buffering phù hợp.
+That **does not mean** SOAP endpoint authors should compute length by hand: let the HTTP client determine length via a repeatable/buffered entity.
 
-## 5. Quy tắc RFC 9112: không gửi đồng thời CL và TE
+## 5. RFC 9112 Rule: Never Send Both CL and TE
 
-Đây là nguyên tắc cốt lõi của bài.
+This is the core rule of the lesson.
 
-**RFC 9112 `6.2 quy định sender không được gửi `Content-Length` trong message có `Transfer-Encoding`.**
+**RFC 9112 Section 6.2 prohibits a sender from sending `Content-Length` in any message that contains `Transfer-Encoding`.**
 
-### 5.1. Một request có framing hợp lệ
+### 5.1. Validly Framed Requests
 
-**Trường hợp A — fixed length:**
+**Case A — fixed length:**
 
 ```http
 POST /ws HTTP/1.1
@@ -214,12 +214,12 @@ Content-Type: text/xml; charset=utf-8
 Content-Length: 1234
 SOAPAction: "urn:example:orders:v1/GetOrder"
 
-...1234 byte HTTP body...
+...1234 bytes of HTTP body...
 ```
 
-`1234` chỉ là con số minh họa; độ dài thật phải được tính từ bytes thực sau serialization.
+`1234` is illustrative; the true length must match the exact serialized bytes.
 
-**Trường hợp B — chunked:**
+**Case B — chunked:**
 
 ```http
 POST /ws HTTP/1.1
@@ -228,12 +228,12 @@ Content-Type: text/xml; charset=utf-8
 Transfer-Encoding: chunked
 SOAPAction: "urn:example:orders:v1/GetOrder"
 
-...chuỗi chunk có kích thước hexadecimal và chunk cuối...
+...hex-sized chunks followed by terminating chunk...
 ```
 
-Trong hai trường hợp, SOAP Body sau khi tầng HTTP bóc framing có thể giống hệt nhau.
+In both cases, the SOAP Body after the HTTP layer strips framing is identical.
 
-### 5.2. Trường hợp không hợp lệ
+### 5.2. Invalid Framing
 
 ```http
 POST /ws HTTP/1.1
@@ -242,20 +242,20 @@ Content-Type: text/xml; charset=utf-8
 Content-Length: 1234
 Transfer-Encoding: chunked
 
-...framing mâu thuẫn...
+...conflicting framing...
 ```
 
-**Không dùng request mẫu này để thử lên hệ thống bên ngoài không được phép**. Đây là minh họa một thông điệp HTTP/1.1 không tuân thủ yêu cầu đối với sender, có thể bị server/gateway từ chối và mang rủi ro request smuggling.
+**Never send this sample against unauthorized external systems.** It illustrates an HTTP/1.1 message violating sender requirements, likely to be rejected by servers/gateways and posing request-smuggling risks.
 
-### 5.3. Thứ tự ưu tiên phía nhận không cho phép sender phát sai
+### 5.3. Receiver Precedence Does Not Excuse a Non-Compliant Sender
 
-RFC 9112 quy định khi receiver thấy cả `Transfer-Encoding` và `Content-Length`, Transfer-Encoding có ưu tiên phân định body; thông điệp nên được xem là lỗi và có liên hệ với rủi ro request smuggling/response splitting. Server có thể từ chối hoặc xử lý theo Transfer-Encoding, nhưng phải đóng kết nối sau phản hồi theo điều kiện RFC.
+RFC 9112 specifies that when a receiver sees both `Transfer-Encoding` and `Content-Length`, `Transfer-Encoding` overrides `Content-Length`; such a message should be treated as an error due to request-smuggling/response-splitting risks. A server may reject it or process it per `Transfer-Encoding`, yet must close the connection after responding under RFC rules.
 
-**Không được diễn dịch “TE override CL” thành “cứ gửi cả hai, server sẽ tự chọn”.** Phía gửi vẫn có nghĩa vụ tạo message hợp lệ. Trong hệ thống nhiều proxy hoặc thư viện HTTP không đồng nhất, dựa vào khả năng sửa lỗi của receiver là rủi ro.
+**Never misread "TE overrides CL" as "send both and let the server pick."** The sender remains obligated to emit valid framing. Across multi-proxy paths or heterogeneous HTTP libraries, relying on receiver leniency is hazardous.
 
-### 5.4. Content-Length trùng, âm, sai định dạng
+### 5.4. Duplicate, Negative, or Malformed `Content-Length`
 
-Các trường hợp như:
+Cases such as:
 
 ```text
 Content-Length: -1
@@ -264,100 +264,100 @@ Content-Length: 10
 Content-Length: 11
 ```
 
-đều phải được xem là lỗi hoặc xử lý theo quy tắc rất chặt của RFC. Đừng cố normalize bằng cách chọn đại một giá trị. Nếu một proxy và backend diễn giải khác nhau, có thể dẫn đến mất đồng bộ HTTP request boundaries.
+must be treated as errors or handled under strict RFC rules. Never attempt to "normalize" by picking one arbitrarily. If a proxy and backend interpret them differently, HTTP request boundaries desynchronize.
 
-### 5.5. Hậu quả ở mô hình proxy
+### 5.5. Consequences in Proxy Topologies
 
 ```text
 SOAP client → API gateway → reverse proxy → Spring-WS backend
 ```
 
-Nếu các hop tính độ dài thông điệp không giống nhau, một hop có thể chờ thêm bytes trong khi hop khác tin request đã kết thúc. Hệ quả gồm timeout, HTTP 400/502, connection reuse hỏng và lỗ hổng request smuggling.
+If two hops disagree on message length, one hop waits for more bytes while the other thinks the request ended. Consequences include timeouts, HTTP 400/502, broken connection reuse, and request-smuggling vulnerabilities.
 
-Khuyến nghị phòng thủ: **từ chối framing mâu thuẫn tại boundary tin cậy, dùng HTTP parser cập nhật và nhất quán**, không tự viết parser header thứ hai cho SOAP endpoint.
+Defensive recommendation: **reject conflicting framing at trusted boundaries and keep HTTP parsers consistent and patched**; never hand-roll a second header parser in a SOAP endpoint.
 
-## 6. HTTP/2 không dùng Transfer-Encoding chunked như HTTP/1.1
+## 6. HTTP/2 Does Not Use HTTP/1.1 Chunked `Transfer-Encoding`
 
-Đừng copy header HTTP/1.1 vào HTTP/2 một cách máy móc.
+Never mechanically copy HTTP/1.1 headers into HTTP/2.
 
-Trong HTTP/2:
+In HTTP/2:
 
-- Framing được thực hiện bằng **DATA frames** của giao thức, không cần `Transfer-Encoding: chunked`.
-- `Transfer-Encoding` kiểu HTTP/1.1 không được dùng; `TE` trong HTTP/2 bị giới hạn theo quy tắc riêng (thường chỉ `trailers`).
-- `Content-Length` có thể xuất hiện nếu tuân thủ ngữ nghĩa và phải nhất quán với tổng data bytes khi áp dụng.
-- Khi gateway chuyển HTTP/2 → HTTP/1.1, gateway phải **tạo framing hợp lệ cho HTTP/1.1**, không sao chép `Transfer-Encoding` cũ từ HTTP/2.
+- Framing uses protocol **DATA frames**, requiring no `Transfer-Encoding: chunked`.
+- HTTP/1.1 `Transfer-Encoding` is forbidden; `TE` in HTTP/2 is strictly restricted (typically only `trailers`).
+- `Content-Length` may appear if semantically valid and must match total data bytes where present.
+- When a gateway translates HTTP/2 → HTTP/1.1, the gateway must **generate valid HTTP/1.1 framing**, never copying forbidden HTTP/2 headers.
 
-Bài này tập trung vào Spring-WS/Apache HTTP client **classic** và HTTP/1.1 framing. Khi sử dụng client khác hỗ trợ HTTP/2, cần xem protocol negotiation, ALPN/TLS và HTTP/2 processing riêng.
+This lesson focuses on **classic** Spring-WS/Apache HTTP clients and HTTP/1.1 framing. When using HTTP/2-capable clients, evaluate protocol negotiation, ALPN/TLS, and HTTP/2 handling independently.
 
-## 7. Xung đột thực tế: SOAP message factory và Apache HttpClient cùng đặt header
+## 7. The Real-World Conflict: SOAP Message Factory and Apache HttpClient Both Set Headers
 
-Một số implementation SOAP dựa trên SAAJ hoặc message factory khác có thể tạo/copy `Content-Length` hoặc `Transfer-Encoding` trước khi HTTP sender chuẩn bị entity.
+Some SAAJ-based or other SOAP message factory implementations populate or copy `Content-Length` or `Transfer-Encoding` before the HTTP sender prepares the entity.
 
-Sau đó Apache HttpClient có bước request processing dùng `RequestContent` để tạo HTTP entity framing. Interceptor này có thể phát hiện header đã có và từ chối thay vì ghi đè.
+Next, Apache HttpClient's request processing runs `RequestContent` to build HTTP entity framing. That interceptor detects the pre-existing header and rejects the request instead of overwriting it.
 
-Luồng lỗi:
+Failure flow:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant WS as WebServiceTemplate / SAAJ
     participant Sender as Spring-WS MessageSender
     participant HC as Apache HttpClient
     participant Server as SOAP server
 
-    App->>WS: Gọi SOAP operation
+    App->>WS: Call SOAP operation
     WS->>WS: JAXB/SAAJ serialize SOAP
     WS->>Sender: SOAP message + metadata
-    Sender->>HC: Tạo HTTP POST/entity
-    Note over HC: Header CL hoặc TE đã có sẵn
-    HC->>HC: RequestContent kiểm tra framing
+    Sender->>HC: Build HTTP POST/entity
+    Note over HC: CL or TE header already present
+    HC->>HC: RequestContent validates framing
     HC-->>App: ProtocolException
-    Note over Server: Có thể chưa nhận request nào
+    Note over Server: Server likely received nothing
 ```
 
-### 7.1. Apache HttpClient từ chối để bảo vệ tính nhất quán
+### 7.1. Apache HttpClient Rejects to Protect Consistency
 
-Với một HTTP client chuẩn, việc phát hiện `Content-Length`/`Transfer-Encoding` đặt từ trước có thể kích hoạt lỗi:
+In a standards-compliant HTTP client, encountering pre-set `Content-Length`/`Transfer-Encoding` triggers:
 
 ```text
 Content-Length header already present
 Transfer-encoding header already present
 ```
 
-Điều đó có thể do **hai thư viện cùng quản lý HTTP framing**, không có nghĩa JAXB object hay SOAP security token không hợp lệ.
+This indicates **two libraries colliding over HTTP framing**, not an invalid JAXB object or SOAP security token.
 
-### 7.2. Tại sao lỗi chỉ xuất hiện sau khi đổi sender?
+### 7.2. Why Does the Error Appear Only After Swapping Senders?
 
-`HttpUrlConnectionMessageSender` và Apache HttpClient không nhất thiết đi qua cùng request processor. Một chương trình có thể chạy khi dùng JDK connection nhưng vỡ khi tiêm một `HttpClient` tùy chỉnh thiếu các interceptor tương thích Spring-WS.
+`HttpUrlConnectionMessageSender` and Apache HttpClient do not run identical request processors. An application can work fine on JDK connections and then break when injected with a custom `HttpClient` lacking Spring-WS's compatibility interceptor.
 
-Ngược lại, cùng Apache HttpClient vẫn có thể hoạt động khi dùng **sender do Spring-WS tự dựng**, nhưng lỗi khi đưa vào một Apache client đã tự build vì đã mất interceptor loại bỏ SOAP-origin framing headers.
+Equally, Apache HttpClient works cleanly with **Spring-WS's managed sender**, yet fails when replaced by a hand-built Apache client missing the interceptor that strips SOAP-origin framing headers.
 
-### 7.3. Vì sao gọi là “RemoveSoapHeadersInterceptor”?
+### 7.3. Why Is It Named `RemoveSoapHeadersInterceptor`?
 
-Tên class dễ gây hiểu nhầm. Trong Spring-WS, interceptor này **không xóa SOAP Header XML**, không xóa `wsse:Security` và không sửa SOAPAction nghiệp vụ. Nó xóa **HTTP `Content-Length` và `Transfer-Encoding` headers đã được đặt trước** để HTTP client tái tạo framing dựa trên entity thực.
+The class name is easily misread. In Spring-WS, this interceptor **does not strip XML SOAP Headers**, does not touch `wsse:Security`, and does not alter `SOAPAction`. It strips **pre-populated HTTP `Content-Length` and `Transfer-Encoding` headers** so the HTTP client can compute framing from the real entity.
 
-Đây là **Apache HTTP request interceptor**, không phải Spring-WS server `EndpointInterceptor` hoặc SOAP client `ClientInterceptor`.
+It is an **Apache HTTP request interceptor**, not a Spring-WS server `EndpointInterceptor` or SOAP client `ClientInterceptor`.
 
-## 8. Ba lựa chọn HTTP message sender của Spring-WS
+## 8. Spring-WS HTTP Message Sender Options
 
-| Lựa chọn | Bên dưới | Khi dùng | Điểm cần kiểm tra |
+| Option | Underlying stack | When to use | Things to verify |
 | --- | --- | --- | --- |
-| `HttpUrlConnectionMessageSender` | JDK `HttpURLConnection` | Tích hợp đơn giản, ít tùy chỉnh. | Framing và buffering do JDK connection quản lý, giới hạn tùy chỉnh. |
-| `HttpComponentsMessageSender` | **Apache HttpClient 4** (`org.apache.http.*`) | Dự án legacy hoặc bản tương thích còn dùng HC4. | Class interceptor HC4 và cách build custom client. |
-| `HttpComponents5MessageSender` | **Apache HttpClient 5** (`org.apache.hc.*`) | Spring-WS 4.1.4, cần pool/timeouts/HTTP client linh hoạt. | API `Duration`, cấu hình mặc định và interceptor loại headers. |
-| `SimpleHttpComponents5MessageSender` | Apache HttpClient 5 do ứng dụng/factory cung cấp | Muốn quản lý HttpClient build, TLS, proxy, pool riêng. | Với custom client phải bảo đảm interceptor framing tương thích. |
+| `HttpUrlConnectionMessageSender` | JDK `HttpURLConnection` | Simple integrations with minimal customization. | Framing and buffering managed by JDK connection; limited tuning. |
+| `HttpComponentsMessageSender` | **Apache HttpClient 4** (`org.apache.http.*`) | Legacy projects or matching branches still on HC4. | HC4 interceptor classes and custom client wiring. |
+| `HttpComponents5MessageSender` | **Apache HttpClient 5** (`org.apache.hc.*`) | Spring-WS 4.1.4 needing pooling/timeouts/flexible HTTP client. | `Duration` API, defaults, and header-removal interceptor. |
+| `SimpleHttpComponents5MessageSender` | App/factory-supplied Apache HttpClient 5 | Managing custom HttpClient build, TLS, proxies, and pools directly. | With custom clients, ensure framing interceptor compatibility. |
 
-**Tên gần giống không có nghĩa hai major HttpClient tương thích nhị phân.** Không truyền `org.apache.http.client.HttpClient` (HC4) vào constructor yêu cầu `org.apache.hc.client5.http.classic.HttpClient` (HC5). Không copy mã interceptor giữa hai major chỉ vì tên gần giống.
+**Similar names do not imply binary compatibility between major HttpClient releases.** Never pass `org.apache.http.client.HttpClient` (HC4) into a constructor expecting `org.apache.hc.client5.http.classic.HttpClient` (HC5). Never copy interceptor code across majors just because names look alike.
 
-### 8.1. Lưu ý phiên bản
+### 8.1. Version Notes
 
-Các API ví dụ được đối chiếu với **Spring-WS 4.1.4**. Ở Spring-WS 4.1.x, `HttpComponents5MessageSender(HttpClient)`/`setHttpClient(...)` đã được đánh dấu deprecated từ 4.1.0 nhằm ưu tiên `SimpleHttpComponents5MessageSender` khi muốn cung cấp custom client.
+Example APIs are verified against **Spring-WS 4.1.4**. In Spring-WS 4.1.x, `HttpComponents5MessageSender(HttpClient)` and `setHttpClient(...)` are deprecated as of 4.1.0 in favor of `SimpleHttpComponents5MessageSender` when supplying a custom client.
 
-Trước khi dùng Spring-WS 5.x hoặc dự án legacy Spring-WS 3.x, phải xem lại API và stack Java/Jakarta/SAAJ, không áp dụng máy móc import hoặc constructor của bài này.
+Before applying to Spring-WS 5.x or legacy Spring-WS 3.x, check exact APIs and the Java/Jakarta/SAAJ stack rather than copying imports or constructors mechanically.
 
-## 9. Cách cấu hình an toàn nhất với HttpComponents5MessageSender mặc định
+## 9. Safest Configuration: Default `HttpComponents5MessageSender`
 
-Nếu chưa có yêu cầu đặc thù buộc phải tự xây toàn bộ Apache client, bắt đầu bằng **message sender do Spring-WS quản lý**.
+If you have no specialized need to build the entire Apache client manually, start with the **Spring-WS-managed message sender**.
 
 **`SoapClientConfig.java`**:
 
@@ -394,44 +394,44 @@ public class SoapClientConfig {
         template.setMessageSender(ordersMessageSender);
         template.setDefaultUri("https://partner.example.com/ws/orders");
 
-        // Khi dùng marshalSendAndReceive:
-        // còn phải cấu hình JAXB marshaller/unmarshaller.
+        // When using marshalSendAndReceive:
+        // configure JAXB marshaller/unmarshaller as well.
         return template;
     }
 }
 ```
 
-**Giới hạn của code:** Bean trên chưa có TLS/mTLS/WS-Security/JAXB configuration và chưa cấu hình proxy. Đoạn mẫu cho thấy **sender/timeout/pooling**, không phải SOAP client production hoàn chỉnh.
+**Code scope:** these beans omit TLS/mTLS, WS-Security, JAXB, and proxy configuration. The snippet illustrates **sender/timeout/pooling**, not a complete production SOAP client.
 
-Ở Spring-WS 4.1.4, constructor mặc định của `HttpComponents5MessageSender` tự cấu hình client theo cách thư viện quản lý. Khi gặp lỗi duplicate headers, hãy kiểm tra có ai **thay client mặc định** bằng custom Apache client hoặc custom interceptor khiến bước loại bỏ header bị mất hay không.
+In Spring-WS 4.1.4, the default `HttpComponents5MessageSender` constructor configures the client under library control. If duplicate-header errors appear, check whether someone **replaced the default client** with a custom Apache client or custom interceptors that dropped the header-removal step.
 
-### 9.1. Vì sao không viết `request.setHeader("Content-Length", "0")`?
+### 9.1. Why Not Write `request.setHeader("Content-Length", "0")`?
 
-Bởi SOAP POST có body và length cần được quyết định theo entity thực. `0` sẽ báo cho receiver rằng request không có body theo cơ chế CL, có thể khiến SOAP parser nhận dữ liệu rỗng hoặc làm hỏng connection reuse.
+A SOAP POST carries a body whose length must reflect the actual entity. Setting `0` tells the receiver the request has an empty body per CL framing, causing the SOAP parser to read empty input or corrupting connection reuse.
 
-### 9.2. Vì sao không viết `Transfer-Encoding: chunked` trong SOAP callback?
+### 9.2. Why Not Set `Transfer-Encoding: chunked` Inside a SOAP Callback?
 
-SOAP `WebServiceMessageCallback` được thiết kế để sửa SOAP message, không phải nơi chọn HTTP request entity framing. Thêm HTTP transfer header sớm không làm entity trở thành chunked và có thể xung đột với HTTP client.
+`WebServiceMessageCallback` is designed to modify SOAP messages, not select HTTP request entity framing. Injecting an HTTP transfer header early does not make the entity chunked and will collide with the HTTP client.
 
-### 9.3. Khi nào cần custom client?
+### 9.3. When Is a Custom Client Needed?
 
-Ví dụ thực tế:
+Real-world reasons include:
 
-- Kết nối pool dùng chung với chính sách limit cụ thể.
-- HTTPS/mTLS truststore/keystore, rotation.
-- Enterprise proxy, DNS strategy, connection eviction.
-- Custom HTTP authentication, telemetry hoặc response handling.
-- Yêu cầu đặc thù về timeout, connection reuse hoặc transport tracing.
+- Shared connection pool with specific sizing caps.
+- HTTPS/mTLS truststores/keystores and rotation.
+- Enterprise proxies, DNS strategies, and connection eviction.
+- Custom HTTP authentication, telemetry, or response handling.
+- Specific timeouts, connection reuse, or transport tracing.
 
-Trong các trường hợp đó, hãy dùng factory/adapter đúng của Spring-WS để tránh mất **framing hygiene** mặc định.
+In those cases, use Spring-WS's proper factory/adapter so you never lose default **framing hygiene**.
 
-## 10. Cách khuyến nghị với custom HttpClient 5: `HttpComponents5ClientFactory.withDefaults()`
+## 10. Recommended Approach for Custom HttpClient 5: `HttpComponents5ClientFactory.withDefaults()`
 
-Spring-WS 4.1.4 cung cấp `HttpComponents5ClientFactory` để tạo client HTTP 5 với một số cấu hình thuận tiện. Đặc biệt, API chính thức nêu:
+Spring-WS 4.1.4 provides `HttpComponents5ClientFactory` to build an HttpClient 5 with helpful defaults. Notably, the official API states:
 
-**`HttpComponents5ClientFactory.withDefaults()` đăng ký `RemoveSoapHeadersInterceptor` làm interceptor đầu tiên.**
+**`HttpComponents5ClientFactory.withDefaults()` registers `RemoveSoapHeadersInterceptor` as the first interceptor.**
 
-### 10.1. Cấu hình bean đầy đủ về phía sender
+### 10.1. Full Sender-Side Bean Configuration
 
 **`OrdersSoapHttpConfig.java`**:
 
@@ -473,36 +473,36 @@ public class OrdersSoapHttpConfig {
 }
 ```
 
-**Điểm cần đọc kỹ:** `withDefaults()` không phải một method vô nghĩa. Nó chọn những default cần thiết của Spring-WS, trong đó có interceptor **loại `Content-Length` và `Transfer-Encoding` do tầng SOAP đặt trước**, để HTTP client tự xử lý entity framing sau đó.
+**Read carefully:** `withDefaults()` is not a no-op helper. It applies vital Spring-WS defaults, including the interceptor that **strips `Content-Length` and `Transfer-Encoding` pre-set by the SOAP layer**, letting the HTTP client handle entity framing afterward.
 
-Các API `setConnectionTimeout(Duration)`, `setReadTimeout(Duration)` và `setMaxTotalConnections(int)` được cấu hình trên factory. Ví dụ không hard-code HTTP Content-Length, không đổi SOAP Envelope và không bỏ protocol validation.
+`setConnectionTimeout(Duration)`, `setReadTimeout(Duration)`, and `setMaxTotalConnections(int)` are set on the factory. The example avoids hardcoding `Content-Length`, altering the SOAP Envelope, or disabling protocol validation.
 
-### 10.2. Khi cần tùy chỉnh HTTP client builder
+### 10.2. Customizing the HTTP Client Builder
 
-Factory có `addClientBuilderCustomizer(...)` và `addConnectionManagerBuilderCustomizer(...)`. Hãy bổ sung các customizer khi có nhu cầu thật, ví dụ thiết lập proxy hoặc TLS theo API Apache đang dùng.
+The factory offers `addClientBuilderCustomizer(...)` and `addConnectionManagerBuilderCustomizer(...)`. Add customizers when genuinely needed—e.g., configuring proxies or TLS via Apache's APIs.
 
-**Không** dùng customizer để cố tình thêm lại `Content-Length` hoặc `Transfer-Encoding` trong mọi request. Nếu customizer thêm một request interceptor đặt framing headers thủ công *sau* bước loại bỏ, lỗi vẫn có thể quay lại.
+**Never** use a customizer to re-inject `Content-Length` or `Transfer-Encoding` on every request. Adding an interceptor that sets framing headers manually *after* removal brings the conflict right back.
 
-### 10.3. Cảnh báo khi chuyển sang client tự build
+### 10.3. Warning When Passing a Hand-Built Client
 
-Dùng:
+Calling:
 
 ```java
 CloseableHttpClient customClient = HttpClients.custom()
-        // ... cấu hình riêng ...
+        // ... custom settings ...
         .build();
 
 SimpleHttpComponents5MessageSender sender =
         new SimpleHttpComponents5MessageSender(customClient);
 ```
 
-là hợp lệ về ý tưởng/API, nhưng **factory defaults không còn được tự động áp dụng lên client này**. Hãy bảo đảm client tùy chỉnh có bước loại bỏ header sớm và đáp ứng timeout/TLS/pooling/cleanup. Không giả định constructor của sender sẽ sửa một client được đưa vào **as-is**.
+is valid API usage, yet **factory defaults are no longer applied automatically to this client**. Ensure your custom client runs early header removal alongside timeouts, TLS, pooling, and cleanup. Never assume the sender constructor patches an already-built client **as-is**.
 
-## 11. Khi tự dựng Apache HttpClient 5: interceptor phải chạy trước request framing
+## 11. When Building Apache HttpClient 5 Manually: The Interceptor Must Run Before Request Framing
 
-Nếu thật sự không thể dùng `HttpComponents5ClientFactory.withDefaults()`, có thể gắn interceptor phù hợp của Spring-WS ở đầu request interceptor chain Apache HttpClient 5.
+If you truly cannot use `HttpComponents5ClientFactory.withDefaults()`, register Spring-WS's interceptor at the front of Apache HttpClient 5's request interceptor chain.
 
-### 11.1. Ví dụ client builder
+### 11.1. Client Builder Example
 
 ```java
 package com.example.orders.soapclient;
@@ -523,59 +523,59 @@ public class CustomApacheClientConfig {
         return HttpClients.custom()
                 .addRequestInterceptorFirst(
                     new HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor())
-                // TLS, proxy, timeouts, pool: cấu hình theo policy.
+                // TLS, proxy, timeouts, pool: configure per policy.
                 .build();
     }
 }
 ```
 
-Trong thực tế, cách tốt hơn là **dùng factory `withDefaults()`** để tránh code tự quản lý thứ tự request interceptors.
+In practice, **`HttpComponents5ClientFactory.withDefaults()` is preferable** so you do not manage request interceptor ordering by hand.
 
-Bean này quản lý vòng đời `CloseableHttpClient` nếu Spring context tạo bean theo lifecycle bình thường. Khi đưa nó vào `SimpleHttpComponents5MessageSender`, cần quy ước ownership/đóng tài nguyên rõ, tránh đóng hai lần hoặc quên đóng connection manager; với tùy chỉnh phức tạp, ưu tiên factory quản lý thống nhất.
+This bean manages the `CloseableHttpClient` lifecycle when instantiated by the Spring context. When passing it into `SimpleHttpComponents5MessageSender`, establish clear close/ownership rules so it is neither closed twice nor leaked; for complex customizations, prefer the unified factory.
 
-### 11.2. Vì sao phải là interceptor “first”?
+### 11.2. Why Must It Be Added "First"?
 
-`HttpRequestInterceptor` trong Apache client chạy ở giai đoạn xử lý request. Interceptor của Spring-WS cần **xóa headers có sẵn trước khi bước RequestContent của HttpCore kiểm tra và thêm headers mới**.
+`HttpRequestInterceptor` runs during Apache client request processing. Spring-WS's interceptor must **remove pre-existing headers before HttpCore's `RequestContent` validates and adds fresh framing headers**.
 
-Nếu chạy quá muộn:
+If registered too late:
 
 ```text
-SAAJ/SOAP copy Content-Length
+SAAJ/SOAP copies Content-Length
     ↓
-Apache RequestContent kiểm tra → ProtocolException
+Apache RequestContent validates → ProtocolException
     ↓
-RemoveSoapHeadersInterceptor chạy sau? KHÔNG BAO GIỜ TỚI.
+RemoveSoapHeadersInterceptor runs later? NEVER REACHED.
 ```
 
-Không chỉ quan tâm tên interceptor; **thứ tự thực sự trong builder/HTTP execution chain** quyết định nó có hiệu quả không.
+The interceptor's **exact position in the builder/HTTP execution chain**—not merely its presence—determines whether it works.
 
-### 11.3. Không dùng client-side SOAP `ClientInterceptor` thay thế
+### 11.3. Never Substitute a SOAP `ClientInterceptor`
 
-Một `ClientInterceptor` của `WebServiceTemplate` chạy với `MessageContext`/SOAP message, khác với Apache `HttpRequestInterceptor`. Nó không phải lớp thích hợp để can thiệp vào cách HttpCore đánh dấu bytes của entity.
+A `WebServiceTemplate` `ClientInterceptor` operates on `MessageContext`/SOAP messages, distinct from Apache's `HttpRequestInterceptor`. It is the wrong layer for controlling how HttpCore frames entity bytes.
 
-Đừng đặt một SOAP client interceptor tên “RemoveContentLength” rồi giả định Apache HttpClient sẽ thấy header đã bị xóa. Dùng đúng interceptor ở **HTTP request chain**, hoặc factory Spring-WS đã cấu hình sẵn.
+Do not write a SOAP client interceptor called `RemoveContentLength` expecting Apache HttpClient to see the header gone. Use the interceptor in the **HTTP request chain**, or use Spring-WS's preconfigured factory.
 
-### 11.4. Đừng coi việc xóa hai header là mất tính toàn vẹn
+### 11.4. Removing Those Two Headers Does Not Break Integrity
 
-`RemoveSoapHeadersInterceptor` xóa **metadata HTTP framing được copy sớm**, không xóa SOAP Body hoặc WS-Security signature. Sau đó HTTP client sẽ đặt framing đúng theo entity mà nó gửi.
+`RemoveSoapHeadersInterceptor` strips **early-copied HTTP framing metadata**, not the SOAP Body or WS-Security signatures. The HTTP client then computes accurate framing for the entity it sends.
 
-Điều này không thay thế **message security**: nếu HTTP client hoặc proxy sửa XML đã được ký, chữ ký vẫn có thể sai; cần test riêng WS-Security và signed parts.
+This does not replace **message security**: if an HTTP client or proxy alters signed XML bytes, signature verification still fails; test WS-Security and signed parts independently.
 
-## 12. Với Apache HttpClient 4 (legacy): dùng đúng class HC4
+## 12. Apache HttpClient 4 (Legacy): Use the Right HC4 Class
 
-Trong dự án Spring-WS đang dùng Apache HttpClient 4, API legacy là:
+In Spring-WS projects still on Apache HttpClient 4, the legacy API is:
 
 ```java
 org.springframework.ws.transport.http.HttpComponentsMessageSender
 ```
 
-và nested interceptor:
+with nested interceptor:
 
 ```java
 HttpComponentsMessageSender.RemoveSoapHeadersInterceptor
 ```
 
-### 12.1. Cấu hình custom HttpClient 4 minh họa
+### 12.1. Illustrative Custom HttpClient 4 Configuration
 
 ```java
 import org.apache.http.impl.client.CloseableHttpClient;
@@ -592,67 +592,67 @@ HttpComponentsMessageSender sender =
         new HttpComponentsMessageSender(httpClient);
 ```
 
-Đây là đoạn Java minh họa trong code phù hợp HC4; **đừng dán nó vào dự án chỉ có HC5**. API `addInterceptorFirst` trong HC4 khác `addRequestInterceptorFirst` của HC5.
+This Java snippet fits HC4; **never paste it into an HC5-only project**. HC4's `addInterceptorFirst` differs from HC5's `addRequestInterceptorFirst`.
 
-### 12.2. Bảng phân biệt
+### 12.2. Comparison Table
 
-| Khía cạnh | Apache HC4 | Apache HC5 |
+| Aspect | Apache HC4 | Apache HC5 |
 | --- | --- | --- |
-| Package HTTP client | `org.apache.http.*` | `org.apache.hc.client5.*` / `org.apache.hc.core5.*` |
-| Sender Spring-WS | `HttpComponentsMessageSender` | `HttpComponents5MessageSender` hoặc `SimpleHttpComponents5MessageSender` |
+| HTTP client packages | `org.apache.http.*` | `org.apache.hc.client5.*` / `org.apache.hc.core5.*` |
+| Spring-WS sender | `HttpComponentsMessageSender` | `HttpComponents5MessageSender` or `SimpleHttpComponents5MessageSender` |
 | Nested interceptor | `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` | `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor` |
-| Interface interceptor | `org.apache.http.HttpRequestInterceptor` | `org.apache.hc.core5.http.HttpRequestInterceptor` |
-| Builder đăng ký đầu chuỗi | `addInterceptorFirst(...)` | `addRequestInterceptorFirst(...)` |
-| Timeout setter trong sender theo API đã nêu | `int` milliseconds ở HC4 | `Duration` ở HC5 |
-| Factory `withDefaults()` ở Spring-WS 4.1.4 | Không dùng class HC5 factory | Có, tự gắn interceptor first |
+| Interceptor interface | `org.apache.http.HttpRequestInterceptor` | `org.apache.hc.core5.http.HttpRequestInterceptor` |
+| Register at head of chain | `addInterceptorFirst(...)` | `addRequestInterceptorFirst(...)` |
+| Sender timeout setters noted above | `int` milliseconds in HC4 | `Duration` in HC5 |
+| `withDefaults()` factory in Spring-WS 4.1.4 | No HC5 factory class | Yes, registers interceptor first automatically |
 
-**Không thay package bằng tìm/replace mù.** Kiểm tra BOM, version, dependency graph và kiểu thật của client/sender trong Spring context.
+**Never swap packages with blind search-and-replace.** Inspect BOM, version, dependency graph, and actual bean types in the Spring context.
 
-## 13. Vì sao không nên “sửa” bằng `RequestContent(true)` hoặc tắt protocol checks?
+## 13. Why Not "Fix" with `RequestContent(true)` or Disabling Protocol Checks?
 
-Apache HttpCore có `RequestContent`, chịu trách nhiệm xác lập hoặc kiểm tra một số headers gắn với HTTP entity. Một số version có chế độ overwrite các header framing đã tồn tại.
+Apache HttpCore's `RequestContent` sets and validates HTTP entity headers. Some versions offer an overwrite mode that replaces pre-existing framing headers.
 
-Cách giải quyết có vẻ nhanh:
+The tempting shortcut:
 
 ```text
-"ProtocolException vì Content-Length đã tồn tại"
-    → tắt kiểm tra / cho overwrite mọi header / bỏ qua HTTP compliance?
+"ProtocolException because Content-Length already exists"
+    → disable checks / overwrite all headers / skip HTTP compliance?
 ```
 
-**Không nên coi đây là fix mặc định.** Lý do:
+**Never treat this as a default fix.** Reasons:
 
-1. Xung đột **ownership** giữa SOAP layer và HTTP transport vẫn tồn tại.
-2. Một interceptor khác có thể tiếp tục ghi `Transfer-Encoding` sau bước overwrite.
-3. Việc tắt validation không giúp backend/proxy xử lý framing bất nhất.
-4. Thay đổi request processing có thể làm lỗi khó tái hiện khi retry, chunked streaming hoặc pooling.
-5. Đây là vùng ảnh hưởng trực tiếp tới **HTTP request smuggling** nếu các hop diễn giải ranh giới khác nhau.
+1. The **ownership conflict** between the SOAP layer and HTTP transport remains unresolved.
+2. Another interceptor may still inject `Transfer-Encoding` after the overwrite step.
+3. Disabling client validation does not help backends/proxies handle inconsistent framing.
+4. Altering request processing causes subtle bugs under retries, chunked streaming, or pooling.
+5. This directly touches **HTTP request smuggling** risks if hops interpret boundaries differently.
 
-Cách sửa bền vững: **để HTTP client định framing, loại sớm headers được SOAP layer chép vào**, dùng cấu hình do Spring-WS cung cấp, rồi kiểm tra on-wire.
+The durable fix: **let the HTTP client own framing and strip SOAP-copied headers early**, using Spring-WS's built-in config and verifying on the wire.
 
-## 14. Khi dùng HttpURLConnection: đừng mang giả định Apache sang
+## 14. When Using `HttpURLConnection`: Do Not Carry Over Apache Assumptions
 
-`HttpUrlConnectionMessageSender` sử dụng JDK `HttpURLConnection`. Nó không dùng request interceptor chain của Apache HttpClient.
+`HttpUrlConnectionMessageSender` uses JDK `HttpURLConnection`. It has no Apache HttpClient request interceptor chain.
 
-Trong Java `HttpURLConnection` có các streaming modes `setFixedLengthStreamingMode(...)` và `setChunkedStreamingMode(...)`, nhưng đó là API của **JDK HTTP connection**; không nên tự gọi chúng từ SOAP endpoint/`WebServiceTemplate` khi sender đang quản lý connection.
+Java's `HttpURLConnection` offers `setFixedLengthStreamingMode(...)` and `setChunkedStreamingMode(...)`, yet those belong to the **JDK HTTP connection** API; do not call them directly from SOAP endpoints/`WebServiceTemplate` while the sender manages connections.
 
-Nếu dự án gặp HTTP 411 do bên nhận không chấp nhận chunked:
+If a project hits HTTP 411 because the receiver rejects chunked requests:
 
-- Xác định sender thực sự đang dùng JDK hay Apache.
-- Xác nhận request thật gửi `Transfer-Encoding: chunked`.
-- Tìm tùy chọn **buffering/repeatable entity** phù hợp sender, không tự set một length đoán.
-- Nếu cần biết trước total length, đánh giá memory/disk buffering và giới hạn kích thước.
-- Làm rõ ràng buộc từ đối tác/gateway; chuẩn HTTP/1.1 có hỗ trợ chunked nhưng một số hệ thống cũ vẫn yêu cầu CL.
-- Test lại với MTOM và request lớn, không chỉ một payload vài trăm byte.
+- Confirm whether the active sender is JDK or Apache.
+- Verify the real request actually emits `Transfer-Encoding: chunked`.
+- Find a **buffering/repeatable entity** option suited to the sender rather than guessing a length.
+- If total length must be known upfront, evaluate memory/disk buffering and size caps.
+- Clarify the constraint with the partner/gateway; HTTP/1.1 mandates chunked support, though legacy gateways sometimes demand CL.
+- Re-test with MTOM and large payloads, not just tiny test messages.
 
-**Không có một cờ `WebServiceTemplate.setContentLength(...)` tiêu chuẩn để khắc phục mọi sender.** Đây là nhiệm vụ ở HTTP transport/entity layer.
+**There is no universal `WebServiceTemplate.setContentLength(...)` flag across senders.** Framing lives at the HTTP transport/entity layer.
 
-## 15. SOAP 1.1, SOAP 1.2, Content-Type và framing
+## 15. SOAP 1.1, SOAP 1.2, `Content-Type`, and Framing
 
-Framing độc lập với ngữ nghĩa SOAP, nhưng nhiều lỗi có thể xảy ra cùng lúc.
+Framing is independent of SOAP semantics, though multiple errors can strike together.
 
 ### 15.1. SOAP 1.1
 
-Thường dùng:
+Commonly uses:
 
 ```http
 Content-Type: text/xml; charset=utf-8
@@ -660,36 +660,36 @@ SOAPAction: "urn:example:orders:v1/GetOrder"
 Content-Length: 1234
 ```
 
-hoặc thay CL bằng `Transfer-Encoding: chunked`. SOAP Envelope namespace là `http://schemas.xmlsoap.org/soap/envelope/`.
+or replaces CL with `Transfer-Encoding: chunked`. SOAP Envelope namespace is `http://schemas.xmlsoap.org/soap/envelope/`.
 
 ### 15.2. SOAP 1.2
 
-HTTP binding thường dùng:
+HTTP binding commonly uses:
 
 ```http
 Content-Type: application/soap+xml; charset=utf-8; action="urn:example:orders:v1/GetOrder"
 Transfer-Encoding: chunked
 ```
 
-với SOAP Envelope namespace `http://www.w3.org/2003/05/soap-envelope`. Action có thể được thể hiện qua media-type parameter theo binding. **Không** dùng `SOAPAction` của SOAP 1.1 như quy tắc chung cho mọi SOAP 1.2 client.
+with SOAP Envelope namespace `http://www.w3.org/2003/05/soap-envelope`. Action may appear in the media-type parameter per binding. **Never** apply SOAP 1.1's `SOAPAction` header as a blanket rule for SOAP 1.2 clients.
 
-### 15.3. Những lỗi khác lớp nhưng trông giống nhau
+### 15.3. Errors from Different Layers That Look Similar
 
-| Lỗi | Tầng thực sự | Ví dụ |
+| Error | Actual layer | Example |
 | --- | --- | --- |
-| `Content-Length header already present` | Apache HTTP request processing | Xung đột framing headers. |
-| HTTP 415 | HTTP representation/binding | SOAP 1.2 client gửi `text/xml`. |
-| HTTP 411 | HTTP framing/proxy | Endpoint yêu cầu fixed CL nhưng client dùng chunked. |
-| SOAP Fault `VersionMismatch` | SOAP protocol | Envelope namespace không đúng. |
-| SOAP Fault `MustUnderstand` | SOAP Header processing | Header bắt buộc không được hiểu. |
-| SOAP Fault `OrderNotFound` | Domain/resolver | Request hợp lệ, dữ liệu không tồn tại. |
-| JAXB marshal error | XML binding | Root element/namespace/class không đúng. |
+| `Content-Length header already present` | Apache HTTP request processing | Conflicting framing headers. |
+| HTTP 415 | HTTP representation/binding | SOAP 1.2 client sends `text/xml`. |
+| HTTP 411 | HTTP framing/proxy | Endpoint demands fixed CL while client chunks. |
+| SOAP Fault `VersionMismatch` | SOAP protocol | Wrong Envelope namespace. |
+| SOAP Fault `MustUnderstand` | SOAP Header processing | Mandatory header not understood. |
+| SOAP Fault `OrderNotFound` | Domain/resolver | Valid request, missing data. |
+| JAXB marshal error | XML binding | Wrong root element/namespace/class. |
 
-Đừng bắt lỗi HTTP framing trong `EndpointExceptionResolver` phía server rồi hi vọng nó chạy — có thể lỗi phát sinh **trước khi SOAP Envelope được parse**.
+Do not catch HTTP framing errors in a server `EndpointExceptionResolver` expecting it to run—the failure may happen **before the SOAP Envelope is ever parsed**.
 
-## 16. MTOM, multipart và attachments khiến việc tự tính length càng nguy hiểm
+## 16. MTOM, Multipart, and Attachments Make Manual Length Calculations Even Riskier
 
-Một dịch vụ SOAP tải tài liệu có thể dùng MTOM/XOP:
+A SOAP document-upload service may use MTOM/XOP:
 
 ```http
 Content-Type: multipart/related;
@@ -699,121 +699,121 @@ Content-Type: multipart/related;
 Transfer-Encoding: chunked
 ```
 
-Đây là mẫu **header minh họa** được xuống dòng cho dễ đọc, không phải block HTTP có folding hợp lệ để copy nguyên vào client.
+This **illustrative header** is line-wrapped for readability, not a literal folded HTTP block to copy verbatim into a client.
 
-Message HTTP thực có thể gồm:
+The actual HTTP message contains:
 
-- MIME preamble/boundary.
-- SOAP root part chứa XOP reference.
-- Binary attachments và MIME headers riêng.
-- Boundary kết thúc.
-- Chữ ký/mã hóa hoặc các biến đổi bổ sung theo profile.
+- MIME preamble and boundaries.
+- SOAP root part with XOP references.
+- Binary attachments and their own MIME headers.
+- Closing boundary.
+- Additional signatures, encryption, or profile transforms.
 
-Nếu chỉ tính byte của SOAP root part rồi đặt `Content-Length`, request sẽ bị thiếu length. Nếu streaming, tổng bytes có thể không biết trước lúc mở connection; `chunked` là một lựa chọn framing hợp lệ ở HTTP/1.1 nếu server hỗ trợ.
+Computing bytes from the SOAP root part alone and setting `Content-Length` cuts off the message. When streaming, total bytes may be unknown when opening the connection; `chunked` is valid HTTP/1.1 framing when supported by the server.
 
-### 16.1. Quyết định buffering có giá
+### 16.1. Buffering Trade-Offs
 
-- Buffered entity: có thể biết CL, nhưng tiêu tốn bộ nhớ hoặc I/O disk.
-- Streaming entity: giảm memory peak, nhưng có thể yêu cầu chunked hoặc không repeatable.
-- Retry/redirect: một entity đã stream và không repeatable không thể gửi lại tùy ý.
-- WS-Security/MTOM: ký/mã hóa và canonicalization có thể thay đổi size và tính repeatable.
+- Buffered entity: allows known CL, at the cost of memory or disk I/O.
+- Streaming entity: lowers peak memory, yet may require chunking and be non-repeatable.
+- Retries/redirects: a streamed, non-repeatable entity cannot be replayed arbitrarily.
+- WS-Security/MTOM: signing, encryption, and canonicalization alter size and repeatability.
 
-Thiết kế theo **giới hạn payload, chính sách bảo mật, khả năng streaming của đối tác**. Không chuyển mọi MTOM file 500 MB sang buffer RAM chỉ vì một proxy legacy trả 411.
+Design around **payload limits, security policies, and partner streaming support**. Never buffer 500 MB MTOM files in RAM just because a legacy proxy returned 411.
 
-## 17. Tầng server: Servlet, filter, reverse proxy và response
+## 17. Server Layer: Servlets, Filters, Reverse Proxies, and Responses
 
-Không chỉ client gây lỗi. Server Spring-WS chạy sau `MessageDispatcherServlet` hoặc một HTTP gateway có thể gặp framing không nhất quán ở **request vào** hoặc **response ra**.
+Clients are not the only source of errors. A Spring-WS server behind `MessageDispatcherServlet` or an HTTP gateway can hit inconsistent framing on **inbound requests** or **outbound responses**.
 
-### 17.1. Đường response
+### 17.1. Response Path
 
 ```text
 @Endpoint
-  → JAXB/SAAJ tạo SOAP response hoặc SOAP Fault
+  → JAXB/SAAJ builds SOAP response or SOAP Fault
   → Servlet container / HTTP response handling
-  → compression filter hoặc gateway
-  → HTTP/1.1 Content-Length hoặc Transfer-Encoding
+  → compression filter or gateway
+  → HTTP/1.1 Content-Length or Transfer-Encoding
   → SOAP client
 ```
 
-Nếu một filter nén gzip **sau khi** header CL được tính theo bytes chưa nén mà không điều chỉnh, client có thể đọc sai độ dài. Đó là lỗi ở tầng HTTP response, không phải JAXB/XSD.
+If a gzip filter compresses **after** CL was computed from uncompressed bytes without updating it, the client reads the wrong length. That is an HTTP response-layer bug, not JAXB/XSD.
 
-### 17.2. Những anti-pattern phía server
+### 17.2. Server-Side Anti-Patterns
 
-**Không nên:**
+**Avoid:**
 
 ```java
-// Anti-pattern minh họa, không phải Servlet filter đầy đủ:
+// Illustrative anti-pattern, not a complete Servlet filter:
 response.setHeader("Content-Length", "9999");
 chain.doFilter(request, response);
 ```
 
-Từ filter, ứng dụng chưa biết chính xác bytes cuối cùng do Spring-WS và gzip filter gửi. Việc đặt CL trước có thể sai.
+Inside a filter, the app does not yet know the exact final byte count produced by Spring-WS and compression filters. Setting CL upfront breaks framing.
 
-Tương tự, đừng tự:
+Likewise, never manually call:
 
 ```java
 response.setHeader("Transfer-Encoding", "chunked");
 ```
 
-để “yêu cầu container chunk request”. Servlet container chịu trách nhiệm response framing; các response status không có body cũng có quy tắc riêng.
+trying to "tell the container to chunk." The servlet container owns response framing; bodyless status codes also follow strict framing rules.
 
-### 17.3. Header response không đồng nghĩa SOAP Fault
+### 17.3. Response Headers Do Not Automatically Imply a SOAP Fault
 
-Một HTTP 500 có thể mang SOAP 1.1 Fault hợp lệ; một HTTP 502 từ proxy có thể mang HTML hoặc không có SOAP Envelope. Khi `WebServiceTemplate` nhận phản hồi, nó phân biệt lỗi transport và SOAP Fault dựa trên HTTP/message behavior.
+An HTTP 500 may carry a valid SOAP 1.1 Fault; an HTTP 502 from a proxy may carry HTML or no SOAP Envelope. When `WebServiceTemplate` receives a reply, it separates transport errors from SOAP Faults based on HTTP/message inspection.
 
-Không ép mọi lỗi HTTP 4xx/5xx thành `SoapFaultClientException` nếu không có SOAP message. Cần phân loại đúng.
+Never force every HTTP 4xx/5xx into `SoapFaultClientException` when no SOAP message exists. Classify accurately.
 
-## 18. An toàn bảo mật: tránh bất đồng framing giữa các hop
+## 18. Security: Preventing Framing Discrepancies Across Hops
 
-RFC 9112 mô tả rủi ro khi các thành phần HTTP không nhất quán về CL và TE, bao gồm **request smuggling** và **response splitting**. Với hệ thống doanh nghiệp có gateway, load balancer, WAF và backend SOAP:
+RFC 9112 details risks when HTTP components disagree on CL and TE, including **request smuggling** and **response splitting**. In enterprise topologies with gateways, load balancers, WAFs, and SOAP backends:
 
-- Phải **từ chối hoặc chuẩn hóa an toàn** message có framing không hợp lệ theo RFC.
-- Không cho phép sender sản sinh CL+TE đồng thời.
-- Không chuyển nguyên headers hop-by-hop qua gateway như header nghiệp vụ.
-- Tránh parser HTTP tự viết và nâng cấp HTTP libraries khi có bản vá.
-- Nếu chuyển HTTP/2 ↔ HTTP/1.1, validate lại semantics và xây framing mới đúng protocol.
-- Test các lỗi framing trong **môi trường được cho phép**, không dùng payload nguy hiểm trên production hoặc hệ thống đối tác không được phép thử.
-- Không bỏ qua protocol exception chỉ để lấy SOAP Fault đẹp.
+- **Reject or strictly normalize** RFC-invalid framing.
+- Never allow senders to emit CL+TE together.
+- Never forward hop-by-hop headers through gateways as business headers.
+- Avoid hand-written HTTP parsers and keep HTTP libraries patched.
+- When translating HTTP/2 ↔ HTTP/1.1, revalidate semantics and build fresh protocol-compliant framing.
+- Test framing failures only in **authorized test environments**, never sending malformed framing against production or partner systems.
+- Never bypass protocol exceptions just to obtain a prettier SOAP Fault.
 
-### 18.1. SOAP XML security là lớp bảo vệ riêng
+### 18.1. SOAP XML Security Is a Separate Protection Layer
 
-HTTP framing hợp lệ không chứng minh:
+Valid HTTP framing does not prove:
 
-- WS-Security token hợp lệ.
-- Chữ ký XML bao phủ đúng SOAP Body/Header thực được endpoint dùng.
-- Chứng chỉ mTLS đáng tin.
-- Caller có quyền `order:cancel` hoặc được đọc dữ liệu tenant.
-- Nội dung XML không bị XXE/entity expansion hoặc vượt giới hạn tài nguyên.
+- A valid WS-Security token.
+- An XML Signature covering the exact SOAP Body/Headers consumed by the endpoint.
+- Trusted mTLS certificates.
+- Caller authorization for `order:cancel` or tenant data access.
+- Protection against XXE, entity expansion, or resource exhaustion.
 
-Hãy giữ hai lớp kiểm soát **bổ sung**: HTTP layer bảo đảm framing/transport đúng, còn SOAP/security/application layer bảo đảm XML/identity/authorization đúng hợp đồng.
+Keep both layers **complementary**: the HTTP layer guarantees clean framing/transport, while SOAP/security/application layers enforce XML, identity, and authorization contracts.
 
-### 18.2. Không ghi wire log đầy đủ ở production
+### 18.2. Never Log Full Wire Dumps in Production
 
-Trong quá trình debug, HTTP wire logs có thể chứa:
+HTTP wire logs during debugging can capture:
 
-- `Authorization`, cookie/session token.
-- SOAP `wsse:Security`, certificate data hoặc signature.
-- XML business payload, dữ liệu khách hàng và tệp đính kèm.
-- Host nội bộ và thông tin hạ tầng.
+- `Authorization`, cookies, and session tokens.
+- SOAP `wsse:Security`, certificate data, or signatures.
+- XML business payloads, customer data, and attachments.
+- Internal hostnames and infrastructure topology.
 
-Ưu tiên log **content-length/transfer-encoding presence, method, URI alias, status, duration, request ID** mà không log payload hoặc secret. Chỉ bật capture tạm thời trong môi trường test kiểm soát được.
+Prefer logging **`Content-Length`/`Transfer-Encoding` presence, method, URI alias, status, duration, and request ID** without raw payloads or secrets. Enable temporary captures only in controlled test environments.
 
-## 19. Quy trình chẩn đoán có hệ thống
+## 19. Systematic Diagnostic Workflow
 
-Khi client gặp lỗi CL/TE, làm theo quy trình này trước khi chỉnh code:
+When a client hits a CL/TE error, follow these steps before editing code:
 
-### Bước 1 — Phân loại thời điểm lỗi
+### Step 1 — Classify When the Error Occurs
 
-- **Trước gửi request:** Java exception từ Apache HttpClient như `Content-Length header already present`.
-- **Sau khi gửi HTTP:** server/proxy trả HTTP 400/411/502.
-- **Sau khi SOAP parser chạy:** nhận SOAP Fault có Code/Reason.
-- **Sau khi server đã ghi trạng thái:** client timeout/EOF, không chắc side effect đã xảy ra hay chưa.
+- **Before sending the request:** Java exception from Apache HttpClient such as `Content-Length header already present`.
+- **After sending HTTP:** server/proxy returns HTTP 400/411/502.
+- **After the SOAP parser runs:** received SOAP Fault with Code/Reason.
+- **After the server committed state:** client timeout/EOF where side-effect state is unknown.
 
-Điểm lỗi quyết định lớp cần sửa.
+The failure point dictates which layer to fix.
 
-### Bước 2 — Xác định version thật
+### Step 2 — Identify Exact Runtime Versions
 
-Ghi lại:
+Record:
 
 ```text
 Spring-WS version:
@@ -827,47 +827,47 @@ SOAP version/binding: 1.1 / 1.2
 MTOM / WS-Security / compression:
 ```
 
-Đừng tự suy ra Apache major chỉ từ tên dependency “httpclient”. Kiểm tra class name/runtime và dependency management thực tế.
+Never guess the Apache major version from a dependency name like "httpclient." Check actual class names, runtime JARs, and dependency management.
 
-### Bước 3 — Xem ai thiết lập CL/TE
+### Step 3 — Find Who Is Setting CL/TE
 
-Đối chiếu cấu hình sender:
+Audit sender configuration:
 
-- `new HttpComponents5MessageSender()` mặc định hay một custom `CloseableHttpClient`?
-- Có dùng `HttpComponents5ClientFactory.withDefaults()` hay factory tạo thủ công?
-- Có `RemoveSoapHeadersInterceptor` ở **đầu** chain không?
-- SOAP message factory/SAAJ có copy HTTP headers vào request không?
-- Custom HTTP request interceptor/filter nào tự set CL/TE?
-- Có compression/MTOM/streaming hoặc retry interceptor thay đổi entity không?
+- Default `new HttpComponents5MessageSender()` or a custom `CloseableHttpClient`?
+- Using `HttpComponents5ClientFactory.withDefaults()` or manual factory?
+- Is `RemoveSoapHeadersInterceptor` at the **start** of the chain?
+- Does the SOAP message factory/SAAJ copy HTTP headers onto the request?
+- Is any custom HTTP request interceptor/filter setting CL/TE?
+- Is compression, MTOM, streaming, or a retry interceptor modifying the entity?
 
-### Bước 4 — Tái hiện qua stub HTTP trên loopback
+### Step 4 — Reproduce Against a Loopback HTTP Stub
 
-Dùng server test cục bộ mà chính bạn quản lý. Ghi lại:
+Use a local test server you control. Capture:
 
-- Method/URI/HTTP version.
-- `Content-Type` và `SOAPAction` nếu dùng SOAP 1.1.
-- **Có một trong CL hoặc TE**, không đồng thời cả hai ở HTTP/1.1.
-- Byte count thực của SOAP Envelope sau khi HTTP parser nhận.
-- Response body có phải SOAP Envelope hợp lệ.
-- Không log token/chữ ký/dữ liệu nhạy cảm ra công khai.
+- Method, URI, HTTP version.
+- `Content-Type` and `SOAPAction` if using SOAP 1.1.
+- **Exactly one of CL or TE**, never both in HTTP/1.1.
+- Actual byte count of the SOAP Envelope read by the HTTP parser.
+- Whether the response body is a valid SOAP Envelope.
+- Keep tokens, signatures, and sensitive data out of public logs.
 
-### Bước 5 — Sửa cấu hình thay vì giả lập độ dài
+### Step 5 — Fix Configuration Rather Than Faking Length
 
-Ưu tiên:
+Prioritize:
 
-1. Sử dụng sender/factory Spring-WS có default framing hygiene.
-2. Nếu phải custom HttpClient, gắn đúng `RemoveSoapHeadersInterceptor` **đúng major và trước** RequestContent.
-3. Không tự set CL/TE trong SOAP callback, Apache interceptor khác hoặc Servlet filter.
-4. Nếu đối tác từ chối chunked, thiết kế buffering/repeatable entity có kiểm soát và đo chi phí.
-5. Test lại cùng MTOM/WS-Security/compression và qua gateway.
+1. Use the Spring-WS sender/factory with built-in framing hygiene.
+2. If a custom `HttpClient` is required, register the exact major's `RemoveSoapHeadersInterceptor` **before** `RequestContent`.
+3. Never set CL/TE in SOAP callbacks, other Apache interceptors, or Servlet filters.
+4. If a partner rejects chunked, design bounded buffering/repeatable entities and measure cost.
+5. Re-test with MTOM, WS-Security, compression, and through gateways.
 
-### Bước 6 — Hồi quy và đánh giá rủi ro
+### Step 6 — Regression and Risk Review
 
-Kiểm tra GetOrder, SubmitOrder và upload attachment; cả response thành công, SOAP Fault, timeout, reconnect, retry và concurrent calls. Với thao tác ghi, không tự động retry chỉ vì HTTP framing/EOF không có response: server **có thể đã xử lý**.
+Test `GetOrder`, `SubmitOrder`, and attachment uploads across success responses, SOAP Faults, timeouts, reconnects, retries, and concurrent calls. For writes, never auto-retry merely because an HTTP framing/EOF error dropped the response: the server **may already have processed it**.
 
-## 20. Unit test: tự tính độ dài từ bytes chứ không từ Java String
+## 20. Unit Test: Proving Length Comes from Bytes, Not Java `String`
 
-Một bài test ngắn giúp hiểu sai lầm cơ bản.
+A short test illustrates the fundamental mistake.
 
 **`Utf8ByteLengthTest.java`**:
 
@@ -902,21 +902,21 @@ class Utf8ByteLengthTest {
 }
 ```
 
-Test này chứng minh **lý do không dùng `String.length()` làm CL**. Nó không kiểm chứng SOAP serialization hay Apache sender; với production, **vẫn để HTTP client tự thiết lập framing**.
+This test proves **why `String.length()` cannot be used as CL**. It does not test SOAP serialization or Apache senders; in production, **let the HTTP client determine framing**.
 
-### 20.1. Byte length và Content-Encoding
+### 20.1. Byte Length and `Content-Encoding`
 
-Nếu gzip được áp dụng sau khi XML chuyển thành UTF-8 bytes, length thực của HTTP content có thể là kích thước **bytes đã nén**, không phải length XML gốc. Vì vậy “lấy XML UTF-8 bytes length rồi set CL” vẫn có thể sai.
+If gzip compresses the XML after UTF-8 encoding, the real HTTP content length is the **compressed byte length**, not the raw XML byte length. Therefore "take UTF-8 XML byte length and set CL" is still wrong.
 
-### 20.2. Byte length và MTOM
+### 20.2. Byte Length and MTOM
 
-Với MTOM, cần tính cả multipart boundaries, MIME headers và attachments nếu dùng fixed CL. Tính size SOAP root part riêng sẽ không đủ. HTTP sender có thể chọn chunked để không buffer toàn bộ message.
+With MTOM, fixed CL must include multipart boundaries, MIME headers, and attachments. Measuring the SOAP root part alone is wrong. The HTTP sender may choose chunked to avoid buffering the entire message.
 
-## 21. Integration test HTTP thực: xác minh framing không xung đột
+## 21. Real HTTP Integration Test: Verifying Conflict-Free Framing
 
-`MockWebServiceServer` kiểm thử SOAP client ở mức message; nó **không thay thế** một server HTTP thực có thể quan sát request headers.
+`MockWebServiceServer` tests the SOAP client at the message layer; it **does not replace** a real HTTP server observing request headers.
 
-Ví dụ sau dùng **JDK HttpServer trên loopback**, phù hợp test local cho message sender Apache HttpClient 5. Nó không yêu cầu JAXB classes vì dùng `StringSource` làm payload.
+The example below uses **JDK `HttpServer` on loopback**, suitable for local tests of the Apache HttpClient 5 sender. It needs no JAXB classes because it sends `StringSource`.
 
 **`SoapHttpFramingIntegrationTest.java`**:
 
@@ -1032,7 +1032,7 @@ class SoapHttpFramingIntegrationTest {
             boolean hasTransferEncoding =
                     received.transferEncoding() != null;
 
-            // HTTP/1.1 request có body: CL hoặc TE, không phải cả hai.
+            // HTTP/1.1 request with body: CL or TE, never both.
             assertTrue(hasContentLength ^ hasTransferEncoding);
 
             if (hasContentLength) {
@@ -1047,27 +1047,27 @@ class SoapHttpFramingIntegrationTest {
 }
 ```
 
-### 21.1. Đọc kết quả test
+### 21.1. Interpreting Test Results
 
-- Test **không gọi hệ thống đối tác**, chỉ dùng loopback `127.0.0.1`.
-- `HttpServer` đã parse HTTP framing, vì vậy `readAllBytes()` thu về **message content đã bóc chunking**, không phải chuỗi raw chunk sizes.
-- Với request HTTP/1.1 có SOAP body, test kỳ vọng có đúng một trong CL hoặc TE; không ép Apache luôn chọn fixed CL.
-- Nếu CL xuất hiện, kiểm tra integer length bằng byte count đã nhận.
-- `Content-Type` được capture để có thể bổ sung assert SOAP 1.1 hoặc 1.2 theo profile.
-- Test không kiểm tra TLS, mTLS, WS-Security hay reverse proxy; cần test riêng theo môi trường thật.
-- Bài test là ví dụ học tập; trước khi đưa vào repository, cần bảo đảm dependencies và môi trường test cung cấp module JDK `jdk.httpserver`, Spring-WS, Apache HC5, JUnit 5. **Chưa chạy test trong workspace này**.
+- The test **does not call any partner system**, targeting loopback `127.0.0.1` only.
+- `HttpServer` has already parsed HTTP framing, so `readAllBytes()` returns **de-chunked message content**, not raw chunk size markers.
+- For an HTTP/1.1 request with a SOAP body, the test asserts **exclusively one** of CL or TE without forcing Apache to always pick fixed CL.
+- When CL is present, it verifies the integer value matches received byte count.
+- `Content-Type` is captured so SOAP 1.1 or 1.2 assertions can be added per profile.
+- The test does not exercise TLS, mTLS, WS-Security, or reverse proxies; test those separately per real environment.
+- This is a learning example; before adding it to a repository, ensure dependencies provide JDK module `jdk.httpserver`, Spring-WS, Apache HC5, and JUnit 5. **Not executed in this workspace.**
 
-**Lưu ý tài nguyên:** ví dụ ngắn tập trung vào framing. Trong code production/test suite lớn, cần quản lý vòng đời `SimpleHttpComponents5MessageSender`/Apache client, executor và response resources theo quy tắc của project. Không lấy một test loopback làm bằng chứng sender hoạt động tốt dưới tải lớn hay qua proxy.
+**Resource note:** this short example focuses on framing. In production or large test suites, manage the lifecycle of `SimpleHttpComponents5MessageSender`/Apache clients, executors, and response resources per project conventions. Never treat a loopback test as proof that the sender behaves well under heavy load or proxies.
 
-### 21.2. Nếu dự án dùng HC4
+### 21.2. If Your Project Uses HC4
 
-Thay sender/factory HC5 bằng cấu hình `HttpComponentsMessageSender` tương ứng HC4; **giữ nguyên mục tiêu test qua HTTP thật**: không có CL+TE đồng thời, body nhận đủ bytes, SOAP response parse đúng.
+Swap the HC5 sender/factory for the matching HC4 `HttpComponentsMessageSender` configuration, **keeping the exact same real-HTTP test goal**: never CL+TE simultaneously, full body bytes received, valid SOAP response parsed.
 
-Không cố dùng cả HC4 và HC5 trong cùng một bean, trừ khi có lý do tương thích được review và kiểm tra dependency graph.
+Never mix HC4 and HC5 in the same bean unless explicitly reviewed and verified in the dependency graph.
 
-## 22. `MockWebServiceServer` vẫn có giá trị — nhưng đúng phạm vi
+## 22. `MockWebServiceServer` Remains Valuable—Within Its Scope
 
-Spring-WS cung cấp `MockWebServiceServer` cho SOAP client:
+Spring-WS provides `MockWebServiceServer` for SOAP clients:
 
 ```java
 MockWebServiceServer server =
@@ -1082,234 +1082,233 @@ webServiceTemplate.marshalSendAndReceive(request);
 server.verify();
 ```
 
-Đây là **khung ví dụ**: cần imports `RequestMatchers.payload`, `ResponseCreators.withPayload`, JAXB request, marshaller, response XML phù hợp.
+This is an **example skeleton** requiring imports for `RequestMatchers.payload`, `ResponseCreators.withPayload`, JAXB request, marshaller, and matching response XML.
 
-Test này rất tốt để phát hiện:
+This test excels at catching:
 
-- Payload QName sai namespace.
-- JAXB marshal/unmarshal không đúng hợp đồng.
-- SOAPAction không đúng khi thêm matcher `soapAction(...)`.
-- Client mapping SOAP Fault theo response giả.
-- Callback/ClientInterceptor thay đổi SOAP Header hoặc payload.
+- Wrong payload QName namespace.
+- JAXB marshal/unmarshal contract mismatches.
+- Wrong `SOAPAction` when adding a `soapAction(...)` matcher.
+- Client SOAP Fault mapping against mocked responses.
+- Callbacks/`ClientInterceptor`s altering SOAP Headers or payloads.
 
-**Nhưng** `MockWebServiceServer` không mở HTTP socket thật qua Apache HttpClient, nên không chứng minh `Content-Length`, `Transfer-Encoding`, chunked framing, proxy, TLS hoặc HTTP/2 translation đang đúng.
+**However**, `MockWebServiceServer` opens no real HTTP sockets via Apache HttpClient, so it cannot prove `Content-Length`, `Transfer-Encoding`, chunked framing, proxies, TLS, or HTTP/2 translation work properly.
 
-Phải có **cả hai lớp test**: mock SOAP contract và integration HTTP transport.
+Keep **both test tiers**: SOAP contract mocks and HTTP transport integration tests.
 
-## 23. Ma trận kiểm thử hồi quy nên có
+## 23. Recommended Regression Test Matrix
 
-| Case | Sender/payload | Điều cần xác minh |
+| Case | Sender / payload | What to verify |
 | --- | --- | --- |
-| A | HC5 default, SOAP nhỏ | Không CL+TE đồng thời; response parse được. |
-| B | HC5 custom với `withDefaults()` | Không ProtocolException; removal interceptor còn được áp dụng. |
-| C | HC5 custom thủ công | `RemoveSoapHeadersInterceptor` ở đầu chain; test framing on-wire. |
-| D | HC4 legacy | Dùng đúng HC4 interceptor/API và wire test. |
-| E | JDK `HttpURLConnection` sender | Không copy nhầm config Apache, kiểm tra framing trên wire. |
-| F | UTF-8 có dấu tiếng Việt | CL khớp **bytes**, không theo `String.length()`. |
-| G | SOAP 1.2 | `application/soap+xml` và framing đúng. |
-| H | SOAPAction khác/payload QName sai | Kiểm tra routing/contract, không nhầm với CL/TE error. |
-| I | MTOM attachment 1 MB / lớn hơn | Không truncate, gateway limit và streaming behavior phù hợp. |
-| J | `Content-Encoding: gzip` nếu bật | Header length/content bytes được tính lại sau biến đổi. |
-| K | Proxy HTTP/2 → HTTP/1.1 | Gateway sinh HTTP/1.1 framing hợp lệ. |
-| L | SOAP Fault 1.1/1.2 | Fault được đọc đủ bytes và giải mã đúng. |
-| M | Server trả chunked response | Client đọc hết message, connection reuse không lẫn response. |
-| N | Server trả HTTP 411 | Client phân biệt yêu cầu CL của gateway với lỗi SOAP business. |
-| O | Timeout/retry với thao tác ghi | Không tạo side effect lặp do retry mù. |
-| P | Nhiều request đồng thời | Sender/client pool không có mutable CL/TE request state. |
-| Q | WS-Security signed SOAP | Chữ ký xác minh đúng sau serialization/framing. |
-| R | mTLS/gateway | Kết nối bảo mật hoạt động; không log certificates/secret. |
-| S | Response qua compression proxy | CL/TE đúng sau compression, client không EOF. |
-| T | Request framing không hợp lệ tại môi trường test kiểm soát | Gateway/server từ chối an toàn theo policy; không mở bypass. |
+| A | HC5 default, small SOAP | Never CL+TE together; response parses cleanly. |
+| B | HC5 custom with `withDefaults()` | No `ProtocolException`; removal interceptor applied. |
+| C | HC5 manual custom | `RemoveSoapHeadersInterceptor` at head of chain; wire framing tested. |
+| D | HC4 legacy | Right HC4 interceptor/API and wire test. |
+| E | JDK `HttpURLConnection` sender | No Apache config copied by mistake; wire framing checked. |
+| F | UTF-8 with Vietnamese diacritics | CL matches **bytes**, not `String.length()`. |
+| G | SOAP 1.2 | `application/soap+xml` and framing valid. |
+| H | Different `SOAPAction` / wrong payload QName | Routing/contract checked without confusing with CL/TE errors. |
+| I | MTOM attachment 1 MB+ | No truncation; gateway limits and streaming work cleanly. |
+| J | `Content-Encoding: gzip` when enabled | Length/content bytes recomputed after compression. |
+| K | HTTP/2 → HTTP/1.1 proxy | Gateway emits valid HTTP/1.1 framing. |
+| L | SOAP 1.1/1.2 Faults | Full Fault bytes read and decoded properly. |
+| M | Server sends chunked response | Client reads full message; connection reuse never mixes replies. |
+| N | Server returns HTTP 411 | Client separates gateway CL demand from business SOAP errors. |
+| O | Timeout/retry on write operations | No duplicate side effects from blind retries. |
+| P | High concurrency | Sender/client pool holds no mutable CL/TE request state. |
+| Q | WS-Security signed SOAP | Signatures verify cleanly after serialization/framing. |
+| R | mTLS/gateway | Secure connection works; certs/secrets never logged. |
+| S | Response via compression proxy | Valid CL/TE post-compression; client suffers no EOF. |
+| T | Invalid request framing in authorized test env | Gateway/server safely rejects per policy; no bypasses. |
 
-**Quy tắc:** Bài test positive chứng minh request bình thường được gửi/nhận hợp lệ; bài test negative chứng minh hệ thống không **chấp nhận bừa** message framing mâu thuẫn, không tạo quyền truy cập mới.
+**Rule:** positive tests prove valid requests transmit cleanly; negative tests prove the system **never accepts** conflicting framing and opens no bypasses.
 
-## 24. Những cách sửa sai cần tránh
+## 24. Mistakes to Avoid
 
-### 24.1. Sửa `Content-Length` bằng cách cộng byte thủ công
+### 24.1. Fixing `Content-Length` by Summing Bytes Manually
 
-Số byte của request sau JAXB/SAAJ/MTOM/compression khác một chuỗi payload. Trừ khi đang viết **HTTP entity implementation cấp thấp** và có test wire đầy đủ, hãy để HTTP client tự tính.
+Byte count after JAXB/SAAJ/MTOM/compression differs from a payload string. Unless writing a **low-level HTTP entity implementation** with full wire tests, let the HTTP client compute it.
 
-### 24.2. Thêm cả CL và TE “cho chắc chắn”
+### 24.2. Adding Both CL and TE "Just to Be Safe"
 
-Vi phạm nghĩa vụ của sender theo RFC 9112, có thể dẫn đến từ chối request và rủi ro smuggling.
+Violates RFC 9112 sender rules, risking rejections and smuggling vulnerabilities.
 
-### 24.3. Tắt kiểm tra Apache RequestContent
+### 24.3. Disabling Apache `RequestContent` Checks
 
-Che dấu lỗi ownership thay vì sửa nguyên nhân, khiến proxy/backend dễ diễn giải khác nhau.
+Masks the ownership bug rather than fixing the root cause, leaving proxies and backends vulnerable to diverging interpretations.
 
-### 24.4. Dùng interceptor sai major HttpClient
+### 24.4. Using an Interceptor from the Wrong HttpClient Major
 
-HC4 `org.apache.http.HttpRequestInterceptor` không thay HC5 `org.apache.hc.core5.http.HttpRequestInterceptor`. Đổi import không đủ.
+HC4's `org.apache.http.HttpRequestInterceptor` cannot replace HC5's `org.apache.hc.core5.http.HttpRequestInterceptor`. Fixing imports alone fails.
 
-### 24.5. Xóa `SOAPAction` hoặc `wsse:Security` vì tên “RemoveSoapHeaders”
+### 24.5. Removing `SOAPAction` or `wsse:Security` Because of the Name "RemoveSoapHeaders"
 
-Interceptor chính thức chỉ nhắm `Content-Length` và `Transfer-Encoding` ở **HTTP request**. Xóa SOAPAction hoặc WS-Security sẽ tạo lỗi routing/authentication mới.
+The official interceptor targets only **HTTP request** `Content-Length` and `Transfer-Encoding`. Stripping `SOAPAction` or WS-Security breaks routing and authentication.
 
-### 24.6. Coi HTTP 411 như SOAP Fault nghiệp vụ
+### 24.6. Treating HTTP 411 as a Business SOAP Fault
 
-411 là vấn đề framing/HTTP policy. Không map sang `ORDER_NOT_FOUND` hoặc `InvalidOrderStateException`.
+411 is an HTTP framing/policy failure. Never map it to `ORDER_NOT_FOUND` or `InvalidOrderStateException`.
 
-### 24.7. Thay mọi chunked request bằng buffer vô hạn
+### 24.7. Replacing Every Chunked Request with an Unbounded Buffer
 
-Giải quyết được một proxy legacy nhưng có thể gây OOM với MTOM lớn. Cần giới hạn payload, streaming policy hoặc lựa chọn transport khác đã được đối tác chấp nhận.
+May appease a legacy proxy yet causes OOM on large MTOM uploads. Enforce payload caps, streaming policies, or partner-approved alternative transports.
 
-### 24.8. Chỉ dựa vào MockWebServiceServer
+### 24.8. Relying Exclusively on `MockWebServiceServer`
 
-Mock SOAP không nhất thiết chạy Apache request processors. Cần kiểm tra HTTP headers và bytes trên server test thực.
+SOAP mocks skip Apache request processors. Always verify HTTP headers and bytes against a real test server.
 
-### 24.9. Retry thao tác ghi sau EOF không giới hạn
+### 24.9. Unbounded Retries on Writes After EOF
 
-Có thể server đã xử lý request rồi response mới bị cắt. Cần idempotency/transaction policy và reconciliation.
+The server may have committed before dropping the response. Enforce idempotency, transaction policies, and reconciliation.
 
-### 24.10. Ghi toàn bộ wire dump có chứa secrets
+### 24.10. Logging Full Wire Dumps Containing Secrets
 
-Bảo mật logs và dữ liệu đối tác là yêu cầu riêng; chỉ thu metadata tối thiểu cần chẩn đoán trong môi trường được phép.
+Protecting logs and partner data is mandatory; collect only minimal diagnostic metadata in authorized environments.
 
-## 25. Bài tập thực hành có đáp án
+## 25. Practice Exercises with Answers
 
-### Bài 1 — Đếm byte hay ký tự?
+### Exercise 1 — Counting Bytes or Characters?
 
-SOAP request có ký tự tiếng Việt. Developer đặt `Content-Length = xml.length()`. Đúng hay sai?
+A SOAP request contains Vietnamese characters. A developer sets `Content-Length = xml.length()`. Right or wrong?
 
-**Đáp án:** Sai. HTTP Content-Length là **số octet** của message content thực. `String.length()` đếm UTF-16 code units; XML có thể có UTF-8 đa byte, SOAP Envelope, security header và MTOM. Giải pháp thông thường là để HTTP sender tự tính.
+**Answer:** Wrong. HTTP `Content-Length` is the **octet count** of the real message content. `String.length()` counts UTF-16 code units; XML may include multi-byte UTF-8, SOAP Envelope, security headers, and MTOM. Let the HTTP sender compute it.
 
-### Bài 2 — Hai header cùng tồn tại
+### Exercise 2 — Two Headers Together
 
-Một request HTTP/1.1 vừa có `Content-Length` vừa có `Transfer-Encoding: chunked`. Có nên gửi cả hai vì “Transfer-Encoding được ưu tiên” không?
+An HTTP/1.1 request carries both `Content-Length` and `Transfer-Encoding: chunked`. May a client send both because "`Transfer-Encoding` takes precedence"?
 
-**Đáp án:** Không. RFC 9112 yêu cầu sender không gửi Content-Length nếu có Transfer-Encoding. Receiver có các quy tắc phòng vệ nhưng không làm message do sender tạo trở nên hợp lệ.
+**Answer:** No. RFC 9112 forbids senders from sending `Content-Length` alongside `Transfer-Encoding`. Receiver defensive precedence never makes a non-compliant sender message valid.
 
-### Bài 3 — Tại sao lỗi sau khi thay Apache client?
+### Exercise 3 — Why Did Swapping the Apache Client Break?
 
-Ứng dụng chạy với `new HttpComponents5MessageSender()`, sau đó chuyển sang `new SimpleHttpComponents5MessageSender(customHttpClient)` và xuất hiện `Content-Length header already present`. Nguyên nhân khả dĩ?
+An app runs with `new HttpComponents5MessageSender()`, then switches to `new SimpleHttpComponents5MessageSender(customHttpClient)` and throws `Content-Length header already present`. What is the likely cause?
 
-**Đáp án:** Custom Apache client có thể thiếu `RemoveSoapHeadersInterceptor` sớm mà cấu hình mặc định/factory Spring-WS có. Hãy dùng `HttpComponents5ClientFactory.withDefaults()` hoặc cấu hình interceptor HC5 ở đầu chain rồi test HTTP thực.
+**Answer:** The custom Apache client likely lacks the early `RemoveSoapHeadersInterceptor` included in Spring-WS defaults/factories. Switch to `HttpComponents5ClientFactory.withDefaults()` or add the HC5 interceptor at the head of the chain and test over real HTTP.
 
-### Bài 4 — HC4 và HC5
+### Exercise 4 — HC4 vs. HC5
 
-Đoạn code có `org.apache.http.impl.client.HttpClients`. Có thể dùng `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor` trực tiếp không?
+Code uses `org.apache.http.impl.client.HttpClients`. Can you plug in `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor` directly?
 
-**Đáp án:** Không. Đây là HC4; dùng `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` của HC4 và `addInterceptorFirst`, hoặc chuyển toàn bộ sang HC5 đúng API/dependencies.
+**Answer:** No. That is HC4; use HC4's `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` with `addInterceptorFirst`, or migrate the whole stack cleanly to HC5 APIs and dependencies.
 
-### Bài 5 — Interceptor thuộc tầng nào?
+### Exercise 5 — Which Layer Does the Interceptor Belong To?
 
-`RemoveSoapHeadersInterceptor` có phải `EndpointInterceptor` chạy quanh Spring-WS server `@Endpoint` không?
+Is `RemoveSoapHeadersInterceptor` an `EndpointInterceptor` wrapping a Spring-WS server `@Endpoint`?
 
-**Đáp án:** Không. Nó là **Apache HttpRequestInterceptor**, loại bỏ hai HTTP framing headers trước khi Apache tự tính. Server `EndpointInterceptor` dùng cho SOAP endpoint validation/tracing/security và chạy sau endpoint mapping.
+**Answer:** No. It is an **Apache `HttpRequestInterceptor`** stripping the two HTTP framing headers before Apache computes them. Server `EndpointInterceptor`s handle SOAP validation, tracing, and security after endpoint mapping.
 
-### Bài 6 — Transfer-Encoding: chunked là lỗi?
+### Exercise 6 — Is `Transfer-Encoding: chunked` an Error?
 
-Một client gửi chunked SOAP/HTTP 1.1 và server trả response bình thường. Bản thân chunked có bất hợp lệ không?
+A client sends a chunked SOAP/HTTP 1.1 request and the server replies normally. Is chunking itself invalid?
 
-**Đáp án:** Không. Chunked là cơ chế hợp lệ của HTTP/1.1. Lỗi xuất hiện khi framing sai, đồng thời CL+TE, hoặc đối tác/gateway legacy không chấp nhận chunked theo policy (ví dụ 411).
+**Answer:** No. Chunking is a standard HTTP/1.1 mechanism. Errors arise from malformed framing, simultaneous CL+TE, or legacy partners/gateways disallowing chunked per policy (returning 411).
 
-### Bài 7 — SOAP 1.2
+### Exercise 7 — SOAP 1.2
 
-Developer chuyển Content-Type sang `application/soap+xml` nhưng vẫn dùng SOAP 1.1 Envelope. CL/TE có giúp sửa không?
+A developer changes `Content-Type` to `application/soap+xml` while leaving the Envelope as SOAP 1.1. Will CL/TE adjustments fix this?
 
-**Đáp án:** Không. Framing và SOAP version là hai lớp khác nhau. Cần message factory/Envelope namespace/SOAP 1.2 binding đúng, rồi mới test HTTP framing.
+**Answer:** No. Framing and SOAP version are separate layers. Fix the message factory, Envelope namespace, and SOAP 1.2 binding first, then verify HTTP framing.
 
-### Bài 8 — MTOM
+### Exercise 8 — MTOM
 
-SOAP request có SOAP root part 800 byte và attachment 10 MB. Có thể đặt `Content-Length: 800` không?
+A SOAP request has an 800-byte SOAP root part and a 10 MB attachment. Can you set `Content-Length: 800`?
 
-**Đáp án:** Không. HTTP body gồm **toàn bộ multipart** với MIME headers/boundaries/attachment, có thể có compression/security transforms. Nếu không biết trước length, dùng streaming/framing hợp lệ và kiểm tra gateway hỗ trợ.
+**Answer:** No. The HTTP body comprises the **entire multipart** payload—MIME headers, boundaries, attachments, plus any compression/security transforms. When length is unknown upfront, use streaming with valid framing and verify gateway support.
 
-### Bài 9 — Mock test
+### Exercise 9 — Mock Tests
 
-`MockWebServiceServer` xác nhận XML payload và SOAPAction, nhưng production vẫn lỗi `Transfer-encoding header already present`. Vì sao test không phát hiện?
+`MockWebServiceServer` passes XML payload and `SOAPAction` checks, yet production throws `Transfer-encoding header already present`. Why didn't the test catch it?
 
-**Đáp án:** Mock server kiểm tra SOAP messages, không nhất thiết đi qua Apache HTTP request processors và socket thật. Bổ sung integration test HTTP loopback hoặc stub server kiểm tra CL/TE trên wire.
+**Answer:** The mock server verifies SOAP messages without running Apache HTTP request processors or real sockets. Add an HTTP loopback/stub integration test verifying CL/TE on the wire.
 
-### Bài 10 — Gzip proxy
+### Exercise 10 — Gzip Proxy
 
-Server đã đặt CL theo bytes chưa gzip; sau đó proxy nén response nhưng vẫn giữ CL cũ. Client có thể gặp gì?
+A server computed CL from uncompressed bytes; a proxy later gzip-compresses the response while leaving the old CL unchanged. What can the client experience?
 
-**Đáp án:** Sai framing, bị đọc thiếu/thừa bytes, EOF/timeout hoặc connection reuse lỗi. Tầng thực hiện compression phải bảo đảm headers framing cuối cùng phản ánh HTTP content đã biến đổi hoặc dùng framing hợp lệ khác.
+**Answer:** Broken framing, under-reads/over-reads, EOF/timeouts, or corrupted connection reuse. Whichever layer applies compression must update framing headers to reflect the transformed content or switch to valid chunked framing.
 
-### Bài 11 — HTTP/2
+### Exercise 11 — HTTP/2
 
-Trong HTTP/2, có nên thêm `Transfer-Encoding: chunked` như HTTP/1.1 không?
+In HTTP/2, should you add `Transfer-Encoding: chunked` like HTTP/1.1?
 
-**Đáp án:** Không. HTTP/2 dùng DATA frame framing, không dùng HTTP/1.1 chunked Transfer-Encoding; proxy khi chuyển sang HTTP/1.1 chịu trách nhiệm xây framing HTTP/1.1 hợp lệ.
+**Answer:** No. HTTP/2 frames data with DATA frames and forbids HTTP/1.1 chunked `Transfer-Encoding`; a proxy translating to HTTP/1.1 is responsible for constructing valid HTTP/1.1 framing.
 
-### Bài 12 — SOAP security
+### Exercise 12 — SOAP Security
 
-Sau khi sửa Apache sender, request không còn ProtocolException nhưng server trả lỗi WS-Security signature. Có nên bỏ signature để test pass?
+After fixing the Apache sender, `ProtocolException` vanishes, yet the server rejects the WS-Security signature. Should you drop signatures to make tests pass?
 
-**Đáp án:** Không. Framing được sửa nhưng security còn lỗi riêng. Kiểm tra message factory, signed parts, certificate/trust, timestamp và serialization; không vô hiệu hóa bảo mật hoặc phân quyền.
+**Answer:** No. Framing is fixed, leaving a separate security issue. Check the message factory, signed parts, certificates/trust, timestamps, and serialization—never disable security or authorization.
 
-### Bài 13 — HTTP 411 từ đối tác
+### Exercise 13 — HTTP 411 from a Partner
 
-Server legacy trả 411 với chunked SOAP request. Giải pháp nào phù hợp hơn việc set CL đoán?
+A legacy server returns 411 to chunked SOAP requests. What is better than guessing a CL?
 
-**Đáp án:** Phân tích hợp đồng vận hành; chọn sender/buffering mode có thể biết trước entity length, giới hạn kích thước và xác minh bytes trên wire. Nếu MTOM lớn, cân nhắc thương lượng endpoint hỗ trợ streaming hoặc cơ chế chuyển tệp khác.
+**Answer:** Review the operational contract; pick a sender/buffering mode that yields known entity length, enforce size caps, and verify wire bytes. For huge MTOM payloads, negotiate streaming support or an approved file-transfer mechanism.
 
-### Bài 14 — Retry và side effect
+### Exercise 14 — Retries and Side Effects
 
-`SubmitOrder` nhận EOF sau khi request được gửi. Client tự retry tạo hai đơn. Lỗi gốc chỉ là CL/TE?
+`SubmitOrder` hits EOF after transmitting the request. The client auto-retries and creates two orders. Is the root issue purely CL/TE?
 
-**Đáp án:** Có thể CL/TE gây mất phản hồi, nhưng việc tạo hai đơn là lỗi **idempotency/retry strategy**. Phải thiết kế idempotency key, reconciliation và transaction boundary, không chỉ sửa framing.
+**Answer:** CL/TE may have caused the dropped response, yet creating two orders is an **idempotency and retry-strategy** flaw. Implement idempotency keys, reconciliation, and transaction boundaries—do not only fix framing.
 
-### Bài 15 — Quy trình debug ngắn nhất
+### Exercise 15 — Shortest Debug Checklist
 
-Khi gặp `Content-Length header already present`, bạn kiểm tra ba điều gì đầu tiên?
+When hitting `Content-Length header already present`, what three things do you check first?
 
-**Đáp án:** (1) Sender và Apache major thực sự dùng; (2) Có custom `HttpClient` đã thay defaults và có interceptor loại CL/TE trước RequestContent không; (3) HTTP request trên wire (nếu được gửi) có CL/TE ra sao. Sau đó mới kiểm tra MTOM, compression, proxy, retry.
+**Answer:** (1) Which sender and Apache major version are actually running; (2) Whether a custom `HttpClient` bypassed defaults and lacks CL/TE removal before `RequestContent`; (3) What CL/TE headers appear on the wire if any request leaves. Only then examine MTOM, compression, proxies, and retries.
 
-## 26. Checklist triển khai và code review
+## 26. Implementation and Code Review Checklist
 
-- [ ] Đã phân biệt SOAP XML và HTTP/1.1 framing; không tính CL từ JAXB/Java String.
-- [ ] Không có request HTTP/1.1 nào tự gửi đồng thời `Content-Length` và `Transfer-Encoding`.
-- [ ] Header CL (nếu dùng) khớp bytes HTTP content thực, không chỉ SOAP Body.
-- [ ] Dùng `chunked` khi phù hợp HTTP/1.1 và đối tác/gateway hỗ trợ; không coi chunked luôn là lỗi.
-- [ ] SOAP message factory, sender và HTTP client đã được xác định theo **runtime version**.
-- [ ] Với Spring-WS 4.1.4 HC5, ưu tiên `HttpComponents5MessageSender` hoặc `HttpComponents5ClientFactory.withDefaults()`.
-- [ ] Khi tự build Apache HC5, có `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor` chạy sớm.
-- [ ] Với HC4 legacy, dùng đúng `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` và HC4 API.
-- [ ] Không dùng SOAP `ClientInterceptor` để thay Apache `HttpRequestInterceptor`.
-- [ ] Không dùng `RequestContent(true)`/tắt protocol checks như workaround mặc định.
-- [ ] Không tự set `Content-Length` hay `Transfer-Encoding` từ `WebServiceTemplate` callback.
-- [ ] Có giới hạn MTOM attachments, timeout, connection pooling và buffering/streaming policy.
-- [ ] Có test UTF-8, MTOM, gzip/compression, SOAP 1.1 và SOAP 1.2.
-- [ ] Có `MockWebServiceServer` test contract và **HTTP loopback/stub** test framing.
-- [ ] Có kiểm tra gateway HTTP/2 ↔ HTTP/1.1 và các HTTP proxy headers khi triển khai thật.
-- [ ] Không thay đổi SOAPAction hoặc WS-Addressing chỉ để chữa lỗi CL/TE.
-- [ ] TLS/mTLS, WS-Security signatures, certificate trust và authorization được test độc lập.
-- [ ] SOAP Fault được phân biệt với HTTP 400/411/502, TLS error và EOF.
-- [ ] Không retry thao tác ghi vô hạn; có idempotency hoặc reconcile trạng thái.
-- [ ] Logging chỉ chứa metadata cần thiết, không chứa token, khóa, SOAP Body nhạy cảm.
-- [ ] Khi nâng Spring-WS hoặc Apache client major, chạy lại framing wire tests và regression suite.
-- [ ] Mọi negative test/an ninh được thực hiện trong môi trường đã được phép.
-- [ ] Không coi test pass ở HTTP loopback là bảo đảm tương thích qua proxy/mTLS production.
-- [ ] Có cơ chế quan sát HTTP status, bytes sent/received và connection closure cho chẩn đoán.
+- [ ] SOAP XML separated from HTTP/1.1 framing; CL never computed from JAXB or Java `String`.
+- [ ] No HTTP/1.1 request ever sends both `Content-Length` and `Transfer-Encoding`.
+- [ ] CL header (when used) matches actual HTTP content bytes, not just the SOAP Body.
+- [ ] `chunked` used where appropriate for HTTP/1.1 and supported by partner/gateway; chunked not treated as an error.
+- [ ] SOAP message factory, sender, and HTTP client verified against **exact runtime versions**.
+- [ ] With Spring-WS 4.1.4 HC5, `HttpComponents5MessageSender` or `HttpComponents5ClientFactory.withDefaults()` preferred.
+- [ ] When hand-building Apache HC5, `HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor` runs first.
+- [ ] On legacy HC4, `HttpComponentsMessageSender.RemoveSoapHeadersInterceptor` and HC4 APIs used cleanly.
+- [ ] SOAP `ClientInterceptor` never used in place of Apache `HttpRequestInterceptor`.
+- [ ] `RequestContent(true)` / disabling protocol checks never used as a default workaround.
+- [ ] `Content-Length` and `Transfer-Encoding` never manually set inside `WebServiceTemplate` callbacks.
+- [ ] MTOM attachment limits, timeouts, connection pooling, and buffering/streaming policies defined.
+- [ ] Tests cover UTF-8, MTOM, gzip/compression, SOAP 1.1, and SOAP 1.2.
+- [ ] `MockWebServiceServer` covers contracts and **HTTP loopback/stub** covers wire framing.
+- [ ] Gateway HTTP/2 ↔ HTTP/1.1 translation and proxy headers tested in realistic deployment paths.
+- [ ] `SOAPAction` or WS-Addressing never altered to mask CL/TE bugs.
+- [ ] TLS/mTLS, WS-Security signatures, certificate trust, and authorization tested independently.
+- [ ] SOAP Faults distinguished from HTTP 400/411/502, TLS errors, and EOF.
+- [ ] Write operations never retried unboundedly; idempotency or status reconciliation enforced.
+- [ ] Logs capture minimal metadata only—never tokens, keys, or sensitive SOAP Bodies.
+- [ ] Wire framing tests and regression suites re-run whenever upgrading Spring-WS or Apache HttpClient majors.
+- [ ] All negative/security tests executed strictly in authorized environments.
+- [ ] Passing loopback HTTP tests never treated as sufficient proof of production proxy/mTLS compatibility.
+- [ ] HTTP statuses, bytes sent/received, and connection closures observable for diagnostics.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official References
 
-Các API chính được đối chiếu theo **Spring Web Services 4.1.4** và tiêu chuẩn HTTP. Khi sử dụng phiên bản mới hơn hoặc legacy, luôn soát lại tài liệu của đúng dependency/BOM.
+Primary APIs are verified against **Spring Web Services 4.1.4** and HTTP specifications. When running newer or legacy releases, always check the docs matching your exact dependency/BOM.
 
-1. [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html) — `6` về message body, `6.1` Transfer-Encoding, `6.2` Content-Length, `6.3` xác định độ dài và `11` nguy cơ framing inconsistency.
-2. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) — `Content-Type`, `Content-Encoding`, representation và ý nghĩa HTTP status.
-3. [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) — DATA frames, các header hợp lệ và giới hạn `TE`.
-4. [Spring-WS 4.1.4 — HttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5MessageSender.html) — sender HC5 với timeout `Duration`, pooling, default/custom client.
-5. [Spring-WS 4.1.4 — HttpComponents5ClientFactory](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.html) — `withDefaults()` và cấu hình loại HTTP framing headers.
-6. [Spring-WS 4.1.4 — HC5 RemoveSoapHeadersInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor.html) — xóa `Content-Length`/`Transfer-Encoding` trước Apache request processing.
-7. [Spring-WS 4.1.4 — SimpleHttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/SimpleHttpComponents5MessageSender.html) — đưa Apache client/factory tự cấu hình vào Spring-WS.
-8. [Spring-WS 4.1.4 — HttpComponentsMessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponentsMessageSender.html) — sender Apache HC4 legacy.
-9. [Spring-WS 4.1.4 — HC4 RemoveSoapHeadersInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponentsMessageSender.RemoveSoapHeadersInterceptor.html) — interceptor đúng kiểu HC4.
-10. [Spring-WS 4.1.4 — HttpUrlConnectionMessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpUrlConnectionMessageSender.html) — sender dựa trên JDK `HttpURLConnection`.
-11. [Apache HttpCore 5 — RequestContent](https://hc.apache.org/httpcomponents-core-5.4.x/5.4.2/httpcore5/apidocs/org/apache/hc/core5/http/protocol/RequestContent.html) — request framing processing, kiểm tra header đã tồn tại.
-12. [Spring-WS 4.1.4 — WebServiceTemplate](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/client/core/WebServiceTemplate.html) — client request lifecycle, send/receive, SOAP Fault so với transport error.
-13. [Spring-WS 4.1.4 — MockWebServiceServer](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/MockWebServiceServer.html) — client SOAP mock tests, phạm vi không có HTTP socket thật.
-14. [W3C SOAP 1.2 Part 2](https://www.w3.org/TR/soap12-part2/) — SOAP HTTP binding và `application/soap+xml`.
-15. [W3C WSDL 1.1](https://www.w3.org/TR/wsdl11/) — thông điệp SOAP contract-first, operation/binding/service.
+1. [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html) — Section 6 on message bodies, 6.1 Transfer-Encoding, 6.2 Content-Length, 6.3 message body length, and 11 framing inconsistency risks.
+2. [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html) — `Content-Type`, `Content-Encoding`, representations, and HTTP status semantics.
+3. [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) — DATA frames, valid headers, and `TE` restrictions.
+4. [Spring-WS 4.1.4 — HttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5MessageSender.html) — HC5 sender with `Duration` timeouts, pooling, and default/custom client notes.
+5. [Spring-WS 4.1.4 — HttpComponents5ClientFactory](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.html) — `withDefaults()` and HTTP framing header removal configuration.
+6. [Spring-WS 4.1.4 — HC5 RemoveSoapHeadersInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponents5ClientFactory.RemoveSoapHeadersInterceptor.html) — strips `Content-Length`/`Transfer-Encoding` prior to Apache request processing.
+7. [Spring-WS 4.1.4 — SimpleHttpComponents5MessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/SimpleHttpComponents5MessageSender.html) — integrates preconfigured Apache client/factory into Spring-WS.
+8. [Spring-WS 4.1.4 — HttpComponentsMessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponentsMessageSender.html) — legacy Apache HC4 sender.
+9. [Spring-WS 4.1.4 — HC4 RemoveSoapHeadersInterceptor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpComponentsMessageSender.RemoveSoapHeadersInterceptor.html) — matching HC4 interceptor.
+10. [Spring-WS 4.1.4 — HttpUrlConnectionMessageSender](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/transport/http/HttpUrlConnectionMessageSender.html) — JDK `HttpURLConnection`-backed sender.
+11. [Apache HttpCore 5 — RequestContent](https://hc.apache.org/httpcomponents-core-5.4.x/5.4.2/httpcore5/apidocs/org/apache/hc/core5/http/protocol/RequestContent.html) — request framing processor checking pre-existing headers.
+12. [Spring-WS 4.1.4 — WebServiceTemplate](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/client/core/WebServiceTemplate.html) — client request lifecycle, send/receive, SOAP Fault vs. transport error.
+13. [Spring-WS 4.1.4 — MockWebServiceServer](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/client/MockWebServiceServer.html) — client SOAP mock tests without real HTTP sockets.
+14. [W3C SOAP 1.2 Part 2](https://www.w3.org/TR/soap12-part2/) — SOAP HTTP binding and `application/soap+xml`.
+15. [W3C WSDL 1.1](https://www.w3.org/TR/wsdl11/) — contract-first SOAP messages, operations/bindings/services.
 16. [Jakarta XML SOAP with Attachments (SAAJ)](https://jakarta.ee/specifications/soap-attachments/) — SOAP message/attachments serialization.
 
-**Ghi chú phiên bản:** Trong Spring-WS 4.1.4, `HttpComponents5ClientFactory.withDefaults()` được tài liệu API xác nhận gắn `RemoveSoapHeadersInterceptor` đầu chuỗi. Không mặc định điều này áp dụng cho mọi Apache client tùy chỉnh được tạo bên ngoài. Mọi code mẫu ở đây là tài liệu học; bài này không chạy Maven/Gradle hoặc tạo project độc lập.
+**Version note:** In Spring-WS 4.1.4, `HttpComponents5ClientFactory.withDefaults()` is documented in API docs to register `RemoveSoapHeadersInterceptor` first. Do not assume this holds for externally built custom Apache clients. All sample code here is educational; this lesson does not run Maven/Gradle or generate standalone projects.
 
-## Tổng kết
+## Summary
 
-**`Content-Length` và `Transfer-Encoding` thuộc trách nhiệm HTTP framing, không thuộc XSD, JAXB hay SOAPAction.** Khi phối hợp Spring-WS/SAAJ với Apache HttpClient, lỗi “header already present” thường do hai tầng cùng cố sở hữu framing headers. Sửa bằng cách để **HTTP client quyết định framing cuối cùng**, sử dụng sender/factory Spring-WS phù hợp — đặc biệt `HttpComponents5ClientFactory.withDefaults()` ở Spring-WS 4.1.4 — hoặc gắn đúng `RemoveSoapHeadersInterceptor` của HC4/HC5 **trước** HTTP request content processing.
+**`Content-Length` and `Transfer-Encoding` belong to HTTP framing—not XSD, JAXB, or `SOAPAction`.** When combining Spring-WS/SAAJ with Apache HttpClient, "header already present" errors stem from two layers trying to own framing headers at once. Fix it by **letting the HTTP client determine final framing**, using the proper Spring-WS sender/factory—notably `HttpComponents5ClientFactory.withDefaults()` in Spring-WS 4.1.4—or registering the matching HC4/HC5 `RemoveSoapHeadersInterceptor` **before** HTTP request content processing.
 
-Không “chữa” bằng cách đặt CL đoán, gửi cả CL+TE, tắt protocol validation hoặc đổ lỗi cho JAXB. Hãy kiểm tra **HTTP bytes/headers trên wire**, phân biệt lỗi HTTP với SOAP Fault, xử lý streaming/MTOM/compression có giới hạn và giữ nguyên TLS/WS-Security cùng quyền nghiệp vụ. Đó là nền tảng để SOAP client contract-first vận hành đúng giao thức, có thể chẩn đoán và tương thích ổn định khi đi qua thư viện HTTP, proxy và đối tác doanh nghiệp.
-
+Never "fix" by guessing CL, sending both CL+TE, disabling protocol validation, or blaming JAXB. Inspect **wire HTTP bytes and headers**, separate HTTP errors from SOAP Faults, bound streaming/MTOM/compression cleanly, and preserve TLS/WS-Security alongside business authorization. That is how a contract-first SOAP client runs reliably, remains diagnosable, and stays compatible across HTTP libraries, proxies, and enterprise partners.

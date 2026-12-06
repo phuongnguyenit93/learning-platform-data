@@ -1,74 +1,74 @@
-# Rà soát rủi ro theo OWASP API Security Top 10
+# Risk Review Using the OWASP API Security Top 10
 
-## 1. Mục tiêu của một cuộc rà soát bảo mật REST API
+## 1. Purpose of a REST API Security Review
 
-Một API đơn hàng có `GET /api/orders/{id}`, `PATCH /api/orders/{id}` và `POST /api/orders/{id}/approve`. Các request đều đi qua HTTPS, kiểm tra chữ ký JWT và trả JSON đúng OpenAPI. **Vậy API đã an toàn chưa?** Chưa chắc. Một người dùng có token hợp lệ vẫn có thể thay `{id}` để đọc đơn của tenant khác; ghi đè thuộc tính `ownerId` trong JSON; hoặc gọi chức năng duyệt vốn dành cho quản lý. Những lỗi này liên quan tới **quyết định phân quyền của nghiệp vụ**, không phải chỉ tới TLS hay cú pháp bearer token.
+An orders API exposes `GET /api/orders/{id}`, `PATCH /api/orders/{id}`, and `POST /api/orders/{id}/approve`. All requests use HTTPS, verify JWT signatures, and return OpenAPI-compliant JSON. **Is the API secure?** Not necessarily. A user with a valid token might still change `{id}` to read another tenant's order, overwrite `ownerId` in JSON, or call an approval function meant for managers. These flaws involve **business authorization decisions**, not merely TLS or bearer token syntax.
 
-OWASP API Security Top 10 là **khung nhận diện các nhóm rủi ro API phổ biến**, giúp tổ chức rà soát có hệ thống thay vì chỉ quét lỗ hổng phụ thuộc phần mềm. Danh sách dưới đây dựa trên **OWASP API Security Top 10 – 2023**; nếu tổ chức dùng bản khác, phải ghi rõ năm vì tên và nhóm rủi ro có thể thay đổi. Đây không phải tiêu chuẩn chứng nhận an toàn: một API xử lý hết mười nhóm vẫn có thể có lỗi riêng của hệ thống.
+The OWASP API Security Top 10 is a **framework for identifying common API risk categories**, helping organizations review systematically instead of running dependency vulnerability scanners alone. The list below follows **OWASP API Security Top 10 – 2023**; if an organization uses another edition, state the year explicitly because risk names and groupings change. It is not a security certification standard: an API addressing all ten categories can still have system-specific flaws.
 
-Bài thuộc chương **Phân quyền và an toàn** của module **INTEGRATION_API_REST**: học thiết kế REST theo resource, URI, method và status HTTP; hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Authorization and Security** chapter of the **INTEGRATION_API_REST** module: designing REST around resources, URIs, HTTP methods and status codes, data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, errors, and testing with Java/Spring or equivalent stacks.
 
-**Sau bài học, bạn có thể:** lập danh mục tài sản/endpoint và trust boundary; phân biệt từng nhóm OWASP; xây ma trận actor–resource–action–property; đưa biện pháp giảm thiểu vào Spring Security và service; thiết kế HTTP/MockMvc/integration tests, ghi bằng chứng và ưu tiên sửa theo tác động.
+**After this lesson, you can:** inventory assets/endpoints and trust boundaries; distinguish every OWASP category; build an actor–resource–action–property matrix; implement mitigations in Spring Security and services; design HTTP/MockMvc/integration tests, capture evidence, and prioritize fixes by impact.
 
-### 1.1. OWASP API Security Top 10 (2023) – bản đồ rà soát
+### 1.1. OWASP API Security Top 10 (2023) — Review Map
 
-| Nhóm | Tên chính thức | Câu hỏi cần kiểm tra |
+| Category | Official name | Question to verify |
 | --- | --- | --- |
-| **API1:2023** | Broken Object Level Authorization (BOLA) | User A có đổi `orderId` để xem/sửa đối tượng của B không? |
-| **API2:2023** | Broken Authentication | Token/session/credential có được xác minh và quản lý an toàn? |
-| **API3:2023** | Broken Object Property Level Authorization | Caller có đọc hoặc ghi trường JSON vượt quyền không? |
-| **API4:2023** | Unrestricted Resource Consumption | API có giới hạn size, số bản ghi, CPU, timeout, kết nối và chi phí? |
-| **API5:2023** | Broken Function Level Authorization (BFLA) | Người dùng thường có gọi được chức năng admin/duyệt/xuất dữ liệu? |
-| **API6:2023** | Unrestricted Access to Sensitive Business Flows | Workflow đặt vé, thanh toán, giữ chỗ có bị tự động hóa/lạm dụng? |
-| **API7:2023** | Server Side Request Forgery (SSRF) | API có gọi URL do attacker ảnh hưởng tới mạng nội bộ/metadata? |
-| **API8:2023** | Security Misconfiguration | CORS, debug, headers, TLS, lỗi và các cấu hình mặc định có an toàn? |
-| **API9:2023** | Improper Inventory Management | Có endpoint/version/test host cũ không được quản lý? |
-| **API10:2023** | Unsafe Consumption of APIs | Có tin response/webhook/API bên thứ ba mà không xác minh? |
+| **API1:2023** | Broken Object Level Authorization (BOLA) | Can user A swap `orderId` to view/modify B's object? |
+| **API2:2023** | Broken Authentication | Are tokens/sessions/credentials verified and managed securely? |
+| **API3:2023** | Broken Object Property Level Authorization | Can callers read or write unauthorized JSON fields? |
+| **API4:2023** | Unrestricted Resource Consumption | Does the API cap sizes, record counts, CPU, timeouts, connections, and costs? |
+| **API5:2023** | Broken Function Level Authorization (BFLA) | Can ordinary users invoke admin/approval/export functions? |
+| **API6:2023** | Unrestricted Access to Sensitive Business Flows | Can booking, checkout, or hold workflows be automated/abused? |
+| **API7:2023** | Server Side Request Forgery (SSRF) | Can the API fetch attacker-influenced URLs hitting internal networks/metadata? |
+| **API8:2023** | Security Misconfiguration | Are CORS, debug modes, headers, TLS, errors, and defaults hardened? |
+| **API9:2023** | Improper Inventory Management | Are legacy endpoints/versions/test hosts left unmanaged? |
+| **API10:2023** | Unsafe Consumption of APIs | Are third-party responses/webhooks/APIs trusted without verification? |
 
-Điều quan trọng là **một endpoint có thể nằm trong nhiều nhóm**: `POST /api/orders` vừa phải xác thực (API2), kiểm tra field (API3), giới hạn request (API4), chặn bot lạm dụng đặt hàng (API6), và kiểm chứng callback thanh toán từ ngoài (API10). Bảng trên là **các góc nhìn để đặt câu hỏi**, không phải ten rules tự động chạy bằng một công cụ.
+Crucially, **a single endpoint can span multiple categories**: `POST /api/orders` requires authentication (API2), field checks (API3), request limits (API4), anti-bot order abuse controls (API6), and external payment callback verification (API10). The table provides **lenses for asking questions**, not ten rules checked automatically by one tool.
 
-## 2. Từ danh mục endpoint đến threat model có thể kiểm thử
+## 2. From Endpoint Inventory to a Testable Threat Model
 
-### 2.1. Xác định tài sản, actor, trust boundary
+### 2.1. Identifying Assets, Actors, and Trust Boundaries
 
-Ví dụ Order API có ba loại actor: khách hàng, nhân viên hỗ trợ và bộ xử lý thanh toán. Dữ liệu cần bảo vệ là địa chỉ giao hàng, tổng tiền, định danh tenant, trạng thái duyệt và idempotency records. Điểm vượt ranh giới tin cậy gồm Internet → Gateway → Service → Database và Service → API thanh toán bên ngoài.
+For example, the Order API has three actor types: customers, support staff, and payment processors. Data to protect includes shipping addresses, totals, tenant identifiers, approval status, and idempotency records. Trust boundaries include Internet → Gateway → Service → Database and Service → External Payment API.
 
 ```mermaid
 flowchart LR
     U[Customer / Partner / Staff] --> G[API Gateway]
     G --> O[Order REST API]
-    O --> D[(Orders DB - nhiều tenant)]
+    O --> D[(Orders DB - multi-tenant)]
     O --> P[Payment provider / webhook]
     O --> Q[Queue / background jobs]
     G -. identity, TLS, rate policy .-> O
     O -. object, property, function policy .-> D
 ```
 
-Khi rà soát, ghi rõ **điểm nào xác thực danh tính, điểm nào phân quyền, điểm nào kiểm tra dữ liệu nhập và điểm nào bảo đảm side effect**. Gateway xác minh JWT không đồng nghĩa service được bỏ kiểm tra tenant; API khác trả `200` không đồng nghĩa dữ liệu đó được phép dùng/trả lại cho caller.
+During review, explicitly note **where identity is authenticated, where permissions are enforced, where inputs are validated, and where side effects are guarded**. Gateway JWT validation does not excuse services from checking tenants; another API returning `200` does not mean its data is safe to use or return to callers.
 
-Trong inventory, mô tả riêng các route `GET /orders/{id}`, `PATCH /orders/{id}`, `POST /orders/{id}/approve`, danh sách phân trang và payment webhook: **ai gọi, trường nào nhạy cảm, chức năng nào và security policy nào**. Đặc biệt, webhook là ranh giới dữ liệu từ provider ngoài, không phải một user đăng nhập thông thường.
+In the inventory, document `GET /orders/{id}`, `PATCH /orders/{id}`, `POST /orders/{id}/approve`, paginated lists, and payment webhooks individually: **who calls them, which fields are sensitive, which actions run, and which security policies apply**. In particular, webhooks cross an external-provider data boundary, not a normal logged-in user flow.
 
-### 2.2. Ma trận actor × resource × action × property
+### 2.2. Actor × Resource × Action × Property Matrix
 
-Đừng chỉ viết “role USER có quyền `GET /orders/{id}`”. Quyền phải xét **đối tượng cụ thể**:
+Never just write "role USER has permission `GET /orders/{id}`." Permissions must account for **the specific object**:
 
-| Actor | Đơn của chính mình | Đơn cùng tenant nhưng của người khác | Đơn tenant khác |
+| Actor | Own order | Same-tenant order owned by another user | Other-tenant order |
 | --- | --- | --- | --- |
-| Customer A | Đọc trường được phép; sửa ghi chú theo trạng thái | Không mặc nhiên đọc/sửa | Từ chối |
-| Staff được phân công | Xem phạm vi hỗ trợ theo policy | Chỉ khi được phân công và có lý do | Từ chối |
-| Approver | Duyệt theo chức năng/trạng thái | Phải được phân công/phạm vi rõ | Từ chối |
+| Customer A | Read allowed fields; edit note per state | Not readable/editable by default | Deny |
+| Assigned Staff | View support scope per policy | Only when assigned with valid reason | Deny |
+| Approver | Approve per function/state | Must have explicit assignment/scope | Deny |
 
-Với mỗi operation, ghi **actor, resource, property, action, business state và tenant**. JWT scope chỉ là quyền khái quát, **không** cấp quyền đọc mọi order.
+For each operation, document **actor, resource, property, action, business state, and tenant**. JWT scopes are only coarse permissions and **do not** grant reading every order.
 
-### 2.3. Cách xác định rủi ro có ưu tiên
+### 2.3. Prioritizing Risks
 
-Ghi `asset`, `exposure`, `precondition`, `impact`, `likelihood`, `control`, `evidence`, `owner` và `remediation`. Chấm điểm theo thang nội bộ nhưng ưu tiên thực tế các lỗi lộ nhiều tenant, chuyển tiền, không cần đăng nhập. Bằng chứng là test/trace/cấu hình đã che dữ liệu nhạy cảm; rủi ro chưa sửa cần owner, hạn và release gate rõ.
+Record `asset`, `exposure`, `precondition`, `impact`, `likelihood`, `control`, `evidence`, `owner`, and `remediation`. Score using internal scales, prioritizing cross-tenant leaks, money movement, and unauthenticated flaws. Evidence consists of tests/traces/configs with sensitive data redacted; unresolved risks require clear owners, deadlines, and release gates.
 
-## 3. API1, API3, API5: ba lớp phân quyền thường bị đánh đồng
+## 3. API1, API3, API5: Three Authorization Layers Often Conflated
 
-### 3.1. API1 – Broken Object Level Authorization (BOLA)
+### 3.1. API1 — Broken Object Level Authorization (BOLA)
 
-Khách hàng đã đăng nhập có thể gọi:
+An authenticated customer calls:
 
 ```http
 GET /api/orders/ord-101 HTTP/1.1
@@ -76,32 +76,32 @@ Authorization: Bearer <token-customer-A>
 Accept: application/json
 ```
 
-Server trả `200` vì `ord-101` thuộc A. Nếu thay path thành `/api/orders/ord-202` (thuộc B) mà vẫn nhận `200`, đó là **BOLA**. Không quan trọng ID là UUID ngẫu nhiên hay số tăng dần: **khó đoán ID chỉ làm giảm cơ hội đoán, không phải kiểm tra quyền**.
+The server returns `200` because `ord-101` belongs to A. Changing the path to `/api/orders/ord-202` (belonging to B) and still receiving `200` is **BOLA**. Whether IDs are random UUIDs or sequential numbers does not change the flaw: **hard-to-guess IDs only reduce guessing odds, they are not authorization**.
 
-Những đường dễ bỏ sót: `GET`, `PATCH`, `DELETE`, nested path `/users/{userId}/orders/{orderId}`, filter `?tenantId=...`, batch `POST /orders/bulk-read`, export và xử lý background. Từng ID trong **mảng ID** cũng cần kiểm tra quyền; một lần check tenant ở request không đủ cho các resource không cùng tenant.
+Easily missed paths: `GET`, `PATCH`, `DELETE`, nested paths `/users/{userId}/orders/{orderId}`, `?tenantId=...` filters, batch `POST /orders/bulk-read`, exports, and background jobs. Every ID inside an **ID array** needs a permission check; checking tenant once on the request does not validate resources across tenants.
 
-**Biện pháp:** dùng truy vấn bị giới hạn theo identity/tenant đã xác thực, kết hợp ownership/ACL tại service, không tin `userId` hay `tenantId` từ query/body. `404` có thể dùng để che sự tồn tại tài nguyên nếu policy thống nhất, nhưng không thay việc chặn truy vấn trái quyền.
+**Mitigation:** use queries scoped by verified identity/tenant combined with service-level ownership/ACL checks, never trusting `userId` or `tenantId` from query/body. `404` can mask resource existence under a consistent policy, but never replaces blocking unauthorized queries.
 
-### 3.2. API3 – Broken Object Property Level Authorization
+### 3.2. API3 — Broken Object Property Level Authorization
 
-Khách hàng chỉ được đổi `shippingNote` nhưng gửi:
+A customer is only allowed to update `shippingNote`, yet sends:
 
 ```http
 PATCH /api/orders/ord-101 HTTP/1.1
 Authorization: Bearer <token-customer-A>
 Content-Type: application/json
 
-{"shippingNote":"Giao trước 17h","totalMinor":1,"approved":true,
+{"shippingNote":"Deliver before 5 PM","totalMinor":1,"approved":true,
  "ownerId":"customer-B"}
 ```
 
-Nếu backend tự động bind JSON vào entity và gọi `save`, caller có thể **ghi các trường không được phép** (*mass assignment*). API3 cũng bao gồm **đọc thuộc tính vượt quyền**: server serialize entity trả `internalRiskScore`, `paymentToken` hoặc trường của nhóm support dù caller chỉ cần `status`.
+If the backend binds JSON directly onto an entity and calls `save`, the caller can **write unauthorized fields** (*mass assignment*). API3 also covers **unauthorized property reads**: serializing an entity that leaks `internalRiskScore`, `paymentToken`, or support-only fields when the caller only needs `status`.
 
-Biện pháp gồm **DTO request allowlist**, DTO response theo vai trò, validation, mapping explicit và authorization tại domain/service. Không dựa vào `@JsonIgnore` duy nhất khi nhiều serializer, admin endpoint và mapper khác có thể vô tình mở trường nhạy cảm. Với JSON Patch, phải allowlist từng path/op, không chuyển trực tiếp patch tùy ý vào persistence entity.
+Mitigations include **request DTO allowlists**, role-specific response DTOs, validation, explicit mapping, and domain/service authorization. Do not rely solely on `@JsonIgnore` when multiple serializers, admin endpoints, or mappers can accidentally expose sensitive fields. For JSON Patch, allowlist exact paths/operations instead of applying arbitrary patches to persistence entities.
 
-### 3.3. API5 – Broken Function Level Authorization (BFLA)
+### 3.3. API5 — Broken Function Level Authorization (BFLA)
 
-Khách hàng có thể đọc đơn của mình nhưng **không** được gọi:
+A customer may read their own order, **not** invoke:
 
 ```http
 POST /api/orders/ord-101/approve HTTP/1.1
@@ -111,21 +111,21 @@ Content-Type: application/json
 {"decision":"APPROVED"}
 ```
 
-Nếu server chỉ xác minh bearer token mà không xét quyền `approve`, lỗi là BFLA. Một approver hợp lệ cũng **không mặc nhiên** được duyệt mọi đơn ngoài tenant hoặc duyệt đơn mình tạo (tùy chính sách separation of duties). Vì thế một request có thể cần kiểm tra **cả chức năng lẫn đối tượng lẫn trạng thái nghiệp vụ**.
+If the server validates only the bearer token without checking `approve` privilege, that is BFLA. A valid approver is also **not automatically allowed** to approve orders outside their tenant or self-created orders (per separation-of-duties policy). Thus one request may need **function, object, and business-state checks together**.
 
-| Lớp | Câu hỏi | Ví dụ biện pháp |
+| Layer | Question | Example control |
 | --- | --- | --- |
-| API1 – Object | Có quyền với *đơn này*? | Query theo tenant/ownership, ACL |
-| API3 – Property | Được *xem/sửa trường này*? | DTO allowlist, output projection |
-| API5 – Function | Được *thực hiện thao tác này*? | Scope/role/method security + domain policy |
+| API1 – Object | Authorized for *this order*? | Tenant/ownership-scoped query, ACL |
+| API3 – Property | Authorized to *read/write this field*? | DTO allowlist, output projection |
+| API5 – Function | Authorized to *perform this operation*? | Scope/role/method security + domain policy |
 
-**Không thay thế ba lớp này bằng một `hasRole('USER')` chung.** Cần các ca âm tính đối với user cùng tenant, khác tenant, staff không được phân công, và role có function nhưng resource ngoài phạm vi.
+**Never replace these three layers with a blanket `hasRole('USER')`.** Add negative test cases for same-tenant users, cross-tenant users, unassigned staff, and roles with function permission targeting out-of-scope resources.
 
-## 4. Java/Spring: thực thi object, property và function authorization
+## 4. Java/Spring: Enforcing Object, Property, and Function Authorization
 
-Ví dụ dưới đây sử dụng **Java 17+, Spring Boot 3 / Spring Security 6**. Mục tiêu là một đường đọc đơn **tách rõ token, policy, truy vấn tenant và response DTO**. Đây là mẫu rút gọn: project thực tế phải có cấu hình database, JWT decoder, exception mapping và repository implementation.
+Examples below use **Java 17+, Spring Boot 3 / Spring Security 6**. The goal is an order-read path **cleanly separating tokens, policies, tenant queries, and response DTOs**. This is a condensed sample: real projects need DB configuration, JWT decoders, exception mapping, and repository implementations.
 
-### 4.1. Chỉ nhận tenant từ danh tính đã xác minh
+### 4.1. Accept Tenant Only from Verified Identity
 
 ```java
 package example.orders.api;
@@ -141,7 +141,7 @@ record OrderRow(
     String id, String tenantId, String ownerSubject,
     String status, long totalMinor, String internalRiskFlag) {}
 
-// Không đưa internalRiskFlag vào DTO public.
+// Omit internalRiskFlag from the public DTO.
 record OrderView(String id, String status, long totalMinor) {}
 
 interface OrderRepository {
@@ -167,9 +167,9 @@ class OrderReadService {
                 new org.springframework.web.server.ResponseStatusException(
                     org.springframework.http.HttpStatus.NOT_FOUND));
 
-        // Chính sách ví dụ: customer chỉ xem đơn của chính mình.
+        // Example policy: customers view only their own orders.
         if (!subject.equals(order.ownerSubject())) {
-            // Che sự tồn tại của đơn theo policy đã công bố.
+            // Hide order existence per published policy.
             throw new org.springframework.web.server.ResponseStatusException(
                 org.springframework.http.HttpStatus.NOT_FOUND);
         }
@@ -194,13 +194,13 @@ class OrderController {
 }
 ```
 
-**Vì sao cần hai lớp kiểm tra?** `findByIdAndTenantId` bảo vệ **ranh giới tenant ngay tại truy vấn**; `ownerSubject` bảo vệ **ownership của từng order** trong cùng tenant. DTO cố tình **không** chứa `internalRiskFlag` để giảm nguy cơ excessive data exposure. Với staff/approver, phải xây nhánh policy riêng có bằng chứng assignment và audit; không đơn giản bỏ kiểm tra owner khi role lớn hơn.
+**Why two checks?** `findByIdAndTenantId` enforces **the tenant boundary in the query**; `ownerSubject` enforces **per-order ownership** within the same tenant. The DTO deliberately **excludes** `internalRiskFlag` to mitigate excessive data exposure. For staff/approvers, build a separate policy branch with verified assignments and auditing rather than skipping ownership checks for higher roles.
 
-`tenant_id`/`sub` chỉ có giá trị sau khi JWT đã được xác minh chữ ký, issuer, expiry và audience thích hợp. Nếu tenant được cấp bởi một hệ thống bên ngoài, phải quy định nguồn sự thật và tránh cho caller tự thay đổi tenant bằng body hoặc `X-Tenant-Id`. Không suy rằng một `JWT` bất kỳ là hợp lệ chỉ vì decode được Base64.
+`tenant_id`/`sub` are trustworthy only after the JWT's signature, issuer, expiry, and audience are validated. If tenants come from an external system, define the source of truth and prevent callers from switching tenants via body or `X-Tenant-Id`. Never treat any Base64-decodable `JWT` as valid.
 
-### 4.2. Function policy trước, domain policy sau
+### 4.2. Function Policy First, Domain Policy Second
 
-Mẫu method trong Spring-managed `OrderApprovalService` (được gọi từ controller qua bean/proxy):
+Sample method inside a Spring-managed `OrderApprovalService` (called from controller via bean/proxy):
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_orders:approve')")
@@ -210,14 +210,14 @@ public void approve(String orderId, Jwt jwt) {
     if (tenant == null || actor == null) {
         throw new AccessDeniedException("Identity incomplete");
     }
-    // Repository enforce tenant + assignment + state trong transaction.
+    // Repository enforces tenant + assignment + state within transaction.
     repository.approveIfAllowed(orderId, tenant, actor);
 }
 ```
 
-Imports: `org.springframework.security.access.prepost.PreAuthorize`, `Jwt`, `AccessDeniedException`; `repository` là bean đã inject. `@EnableMethodSecurity` bật kiểm tra method qua proxy; `this.approve(...)` tự gọi nội bộ có thể bỏ qua proxy. `approveIfAllowed` vẫn phải bảo vệ object, assignment, state và optimistic concurrency; không chấp nhận `tenant/actor` từ body hoặc header tự gửi.
+Imports: `org.springframework.security.access.prepost.PreAuthorize`, `Jwt`, `AccessDeniedException`; `repository` is an injected bean. `@EnableMethodSecurity` enables proxy method checks; internal `this.approve(...)` calls can bypass proxies. `approveIfAllowed` must still enforce object, assignment, state, and optimistic concurrency; never accept `tenant/actor` from body or client headers.
 
-### 4.3. DTO allowlist cho trường đầu vào
+### 4.3. Allowlist DTO for Input Fields
 
 ```java
 import jakarta.validation.Valid;
@@ -233,16 +233,16 @@ ResponseEntity<Void> changeNote(
         @PathVariable String id,
         @Valid @RequestBody ChangeShippingNote request,
         @AuthenticationPrincipal Jwt jwt) {
-    // Service phải xác thực tenant, owner, trạng thái và If-Match
-    // nếu contract yêu cầu conditional update.
+    // Service must verify tenant, owner, state, and If-Match
+    // if the contract requires conditional updates.
     noteService.changeAllowed(id, jwt, request.shippingNote());
     return ResponseEntity.noContent().build();
 }
 ```
 
-Đây là method minh họa trong controller có `noteService` đã inject. DTO chỉ nhận `shippingNote`, **không** nhận `approved/totalMinor/ownerId`; Jackson có thể bỏ qua unknown properties thay vì trả `400`. Định nghĩa rõ chính sách reject/ignore và test rằng **trường cấm không đổi**.
+Illustrative controller method with injected `noteService`. The DTO accepts only `shippingNote`, **omitting** `approved/totalMinor/ownerId`; Jackson may ignore unknown properties rather than returning `400`. Explicitly define reject vs. ignore policy and test that **forbidden fields remain unchanged**.
 
-### 4.4. Security filter chain và giới hạn của URL matcher
+### 4.4. Security Filter Chain and URL Matcher Limits
 
 ```java
 @Bean
@@ -264,20 +264,20 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là cấu hình minh họa cho **API stateless dùng bearer** (imports Spring Security, `HttpMethod`, `Bean`); không tắt CSRF cho browser cookie/session. Thêm PATCH/DELETE matcher nếu cần; `denyAll` giữ mặc định an toàn. Matcher xét route/scope; domain service vẫn xét object/property.
+Illustrative config for a **stateless bearer API** (Spring Security, `HttpMethod`, `Bean` imports); do not disable CSRF for browser cookie/session flows. Add PATCH/DELETE matchers as needed; `denyAll` preserves safe defaults. Matchers check route/scope; domain services still enforce object/property rules.
 
-Spring Resource Server cần `JwtDecoder`/validators kiểm tra **signature, issuer, thời hạn, audience và thuật toán cho phép**, không dựa riêng vào `issuer-uri`. CORS/rate limiter ở gateway không thay service authorization.
+Spring Resource Server needs `JwtDecoder`/validators checking **signature, issuer, expiry, audience, and allowed algorithms**, not merely relying on `issuer-uri`. Gateway CORS/rate limiters do not replace service authorization.
 
-## 5. API2 – Broken Authentication: chứng minh caller thực sự là ai
+## 5. API2 — Broken Authentication: Proving Who the Caller Really Is
 
-Khi rà soát API2, đừng chỉ hỏi “có header `Authorization` không?” mà phải kiểm tra **đường cấp token, bảo quản và xác minh token**:
+When reviewing API2, do not merely ask "is there an `Authorization` header?"—inspect **token issuance, storage, and verification**:
 
-- **JWT access token**: chữ ký bằng thuật toán/key đã cho phép, `iss`, `aud`, `exp`, `nbf`, scopes/roles và key rotation; không chấp nhận `alg=none`, không sử dụng ID token thay access token cho API.
-- **Opaque token**: introspection với Authorization Server đáng tin, cache kết quả theo TTL/revocation policy; không coi chuỗi bất kỳ là authenticated.
-- **Session/cookie**: `Secure`, `HttpOnly`, `SameSite` theo threat model; CSRF khi credential được browser tự gửi.
-- **Credential/password/MFA** nếu API tự cấp token: bảo vệ endpoint đăng nhập, chống brute force, credential stuffing, enumeration và takeover; hash password bằng thuật toán phù hợp.
-- **Machine identity**: mTLS/service account có thể bổ sung xác thực workload; vẫn cần audience, scope và chính sách trên resource.
-- **Đăng xuất/rotation/revocation**: xác định TTL, cách xử lý token bị lộ, refresh token reuse và secret rotation theo loại client.
+- **JWT access tokens**: valid signature with allowed algorithms/keys, `iss`, `aud`, `exp`, `nbf`, scopes/roles, and key rotation; reject `alg=none`, never substitute ID tokens for API access tokens.
+- **Opaque tokens**: introspect against a trusted Authorization Server, caching per TTL/revocation policy; never treat arbitrary strings as authenticated.
+- **Sessions/cookies**: `Secure`, `HttpOnly`, `SameSite` per threat model; CSRF protection when browsers attach credentials automatically.
+- **Credentials/passwords/MFA** if the API issues tokens itself: protect login endpoints against brute force, credential stuffing, enumeration, and takeover; hash passwords appropriately.
+- **Machine identities**: mTLS/service accounts authenticate workloads; still require audience, scopes, and resource policies.
+- **Logout/rotation/revocation**: define TTLs, compromised-token handling, refresh-token reuse detection, and secret rotation by client type.
 
 ```http
 GET /api/orders/ord-101 HTTP/1.1
@@ -293,35 +293,35 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-**`401`** nghĩa là request chưa có authentication hợp lệ cho tài nguyên; **`403`** dùng khi đã xác thực nhưng không đủ quyền. `WWW-Authenticate` phải tuân theo authentication scheme (ví dụ Bearer của RFC 6750); không công khai token, claims nội bộ hoặc thông tin lỗi xác thực chi tiết cho attacker.
+**`401`** means the request lacks valid authentication for the resource; **`403`** means authenticated but insufficiently authorized. `WWW-Authenticate` must follow the auth scheme (e.g. RFC 6750 Bearer); never disclose tokens, internal claims, or detailed auth-failure internals to attackers.
 
-Checklist âm tính: token không có chữ ký hợp lệ, token ký bằng key khác, sai audience/issuer, hết hạn, bị thu hồi theo policy, thiếu `Bearer`, thiếu scope, và caller đã xác thực nhưng không thuộc tenant. Test JWT signature/audience phải chạy qua **resource server thực**, không chỉ dùng `MockMvc.with(jwt())` vì helper đó tạo authentication test mà **không chứng minh decoder đã xác minh token thật**.
+Negative checklist: unsigned tokens, tokens signed by another key, wrong audience/issuer, expired tokens, revoked tokens per policy, missing `Bearer`, missing scopes, and authenticated callers not belonging to the tenant. Tests for JWT signature/audience must go through a **real resource server**, not solely `MockMvc.with(jwt())` because that helper injects a test authentication without proving the decoder validates real tokens.
 
-## 6. API4 – Unrestricted Resource Consumption: từ HTTP tới ngân sách hệ thống
+## 6. API4 — Unrestricted Resource Consumption: From HTTP to System Budgets
 
-Một endpoint hợp lệ vẫn có thể làm cạn thread, DB, heap hoặc ngân sách cloud nếu request được phép yêu cầu tài nguyên không giới hạn:
+A valid endpoint can still exhaust threads, DBs, heap, or cloud budgets if requests can demand unbounded resources:
 
 ```http
 GET /api/orders?limit=1000000&include=items,payments,history HTTP/1.1
 Authorization: Bearer <valid-token>
 ```
 
-Nguy cơ còn xuất hiện ở JSON quá sâu, file upload lớn, ảnh/zip giải nén, export bảng dữ liệu, GraphQL/query fan-out, pagination cursor bị lặp, lời gọi downstream đắt tiền và số kết nối long-poll/SSE không giới hạn.
+Risks also arise in overly deep JSON, huge file uploads, image/zip decompression, full-table exports, GraphQL/query fan-out, looping pagination cursors, expensive downstream calls, and unbounded long-poll/SSE connections.
 
-| Ranh giới | Control được rà soát | Bằng chứng |
+| Boundary | Control reviewed | Evidence |
 | --- | --- | --- |
-| Request HTTP | Max headers/body bytes, timeout, media type, depth | `413 Payload Too Large`, validation tests |
-| Phân trang/truy vấn | `limit` mặc định/trần, filter/sort allowlist, DB timeout | Test `limit=0`, `limit=1000000`, query plan |
-| Rate/concurrency | Per-identity/tenant quotas, bounded queue, bulkhead | `429` + `Retry-After` theo policy, load test |
-| Upload/export | Quota bytes, scan, storage budget, cleanup | Hủy upload/export không rò tài nguyên |
-| External API | Connect/read/total deadline, retry budget, circuit breaker | Fault injection, timeout/retry metrics |
-| Kết nối streaming | Giới hạn subscriber, idle/max lifetime, cancel cleanup | Test client ngắt kết nối, pool không tăng vô hạn |
+| HTTP request | Max header/body bytes, timeouts, media types, depth | `413 Payload Too Large`, validation tests |
+| Pagination/query | Default/max `limit`, filter/sort allowlists, DB timeouts | Tests for `limit=0`, `limit=1000000`, query plans |
+| Rate/concurrency | Per-identity/tenant quotas, bounded queues, bulkheads | `429` + `Retry-After` per policy, load tests |
+| Upload/export | Byte quotas, scanning, storage budgets, cleanup | Cancelled upload/export leaks zero resources |
+| External APIs | Connect/read/total deadlines, retry budgets, circuit breakers | Fault injection, timeout/retry metrics |
+| Streaming connections | Subscriber caps, idle/max lifetimes, cancel cleanup | Client disconnect tests, pools do not grow unbounded |
 
-Đặt trần **ở nhiều tầng**: gateway giới hạn mức chung, controller validation, service quota theo tenant và database/query limits. Nếu sử dụng `429`, tài liệu hóa cơ chế rate limit, retry/burst và bảo đảm retry của client không tạo **retry storm**. Một `503` do quá tải khác `409` do xung đột nghiệp vụ. Không retry POST có side effect khi chưa có idempotency guarantee.
+Enforce ceilings **at multiple layers**: gateway global caps, controller validation, per-tenant service quotas, and database/query limits. When returning `429`, document rate limits, retries/bursts, and ensure client retries do not cause **retry storms**. A `503` overload differs from a `409` business conflict. Never retry side-effecting POSTs without idempotency guarantees.
 
-## 7. API6 – Unrestricted Access to Sensitive Business Flows
+## 7. API6 — Unrestricted Access to Sensitive Business Flows
 
-Không phải mọi hành vi lạm dụng đều vượt qua authentication hay làm cạn CPU. Một bot có **tài khoản và token hợp lệ** vẫn có thể tự động giữ toàn bộ chỗ trống, lấy hết mã khuyến mại, tạo hàng loạt tài khoản nhận thưởng, thực hiện thử mã OTP hoặc chiếm hàng tồn kho để người thật không mua được.
+Not every abuse bypasses authentication or exhausts CPU. A bot with **valid accounts and tokens** can reserve all available slots, claim all promo codes, create bulk reward accounts, brute-force OTPs, or hoard inventory so real shoppers cannot buy.
 
 ```http
 POST /api/reservations HTTP/1.1
@@ -332,17 +332,17 @@ Content-Type: application/json
 {"sku":"sku-7","quantity":1}
 ```
 
-Request đơn lẻ có thể hợp lệ; rủi ro nằm ở **chuỗi hành động, tốc độ, trạng thái và tác động kinh doanh**. Rà soát từng flow từ tạo giỏ → giữ hàng → thanh toán → hoàn tiền, xác định bước nào tiêu thụ tài nguyên khan hiếm và cách một actor điều khiển nhiều phiên/tài khoản.
+Each single request looks valid; the risk lies in **action sequences, velocity, state, and business impact**. Review every flow from cart creation → reservation → payment → refund, identifying where scarce resources are consumed and how one actor could control multiple sessions/accounts.
 
-Biện pháp cần theo nghiệp vụ: giới hạn giữ hàng đồng thời theo danh tính/đơn vị tin cậy, TTL của reservation, tính nhất quán stock update, giới hạn số lần đổi trạng thái, cơ chế phát hiện tự động hóa bất thường, vận tốc theo nhiều tín hiệu và giải phóng hàng khi hết hạn. CAPTCHA có thể bổ sung khi phù hợp nhưng **không thay** kiểm soát giao dịch ở backend; cân nhắc accessibility và false positive.
+Mitigations must fit business logic: concurrent hold caps per trusted identity/unit, reservation TTLs, consistent stock updates, state-change caps, anomaly detection, multi-signal velocity rules, and releasing expired holds. CAPTCHAs can supplement when fitting, **never replacing** backend transaction controls; weigh accessibility and false positives.
 
-**Phân biệt API4 và API6:** API4 quan tâm **tiêu thụ tài nguyên kỹ thuật không giới hạn** (CPU, RAM, bandwidth, chi phí); API6 quan tâm **lạm dụng một chuỗi nghiệp vụ nhạy cảm** dù mỗi request rất nhẹ. Hai nhóm có thể cùng tồn tại, nhưng biện pháp không chỉ là rate limiter tổng.
+**Distinguishing API4 and API6:** API4 addresses **unbounded technical resource consumption** (CPU, RAM, bandwidth, cost); API6 addresses **abuse of sensitive business workflows** even when individual requests are lightweight. Both can coexist, and defenses require more than generic rate limiters.
 
-**Kiểm thử:** gửi một chuỗi reservation hợp lệ vượt quota kinh doanh, thử song song nhiều request cùng stock, thử phát lại idempotency key và thử đổi account mà không giải phóng reservation. Kết quả mong muốn: quota được áp dụng nguyên tử, không oversell và có audit; response `409`, `429` hoặc status khác phải phản ánh chính sách cụ thể, không tự tùy tiện đổi `200` thành lỗi tổng quát.
+**Testing:** send a valid sequence of reservations exceeding business quotas, run concurrent requests on the same stock, replay idempotency keys, and test switching accounts without releasing holds. Expected outcomes: quotas enforce atomically, zero overselling, audited events; `409`, `429`, or other statuses reflect explicit policy rather than arbitrarily turning `200` into generic errors.
 
-## 8. API7 – Server Side Request Forgery (SSRF)
+## 8. API7 — Server Side Request Forgery (SSRF)
 
-Một endpoint nhận URL để tải ảnh sản phẩm, tạo PDF từ website hoặc kiểm tra webhook có thể khiến server gửi request thay người dùng:
+An endpoint accepting a URL to fetch product images, generate PDFs from webpages, or test webhooks can make the server issue requests on the user's behalf:
 
 ```http
 POST /api/preview-imports HTTP/1.1
@@ -351,16 +351,16 @@ Content-Type: application/json
 {"sourceUrl":"https://partner.example.test/catalog/p-7"}
 ```
 
-Nếu backend gọi **URL tùy ý** mà không kiểm soát destination, attacker có thể thử truy cập hệ thống nội bộ, loopback, link-local, cloud metadata hoặc một service mà Internet không gọi trực tiếp được. Kiểm tra `sourceUrl.startsWith("https://")` **không đủ**: hostname có thể redirect, resolve về private IP, đổi DNS giữa kiểm tra và kết nối, hoặc encode dưới nhiều dạng.
+If the backend calls **arbitrary URLs** without destination controls, attackers can probe internal systems, loopback, link-local, cloud metadata, or services unreachable from the Internet. Checking `sourceUrl.startsWith("https://")` **is not enough**: hostnames can redirect, resolve to private IPs, shift DNS between check and connect, or use tricky encodings.
 
-Rà soát data flow **input → parser URI → DNS/redirect → HTTP client → response**:
+Review the data flow **input → URI parser → DNS/redirects → HTTP client → response**:
 
-- **Tốt nhất không nhận URL tùy ý** khi bài toán chỉ cần ID resource: ứng dụng giữ `baseUrl` cố định, caller cung cấp `productId` và các query parameters được validate.
-- Nếu buộc nhận URL, giới hạn scheme (`https`), hostname/port được phép, resolver/route mạng, IP ranges bị cấm (loopback, private/link-local/metadata theo threat model), redirects và DNS rebinding. Một allowlist ở HTTP code cần được bổ sung egress policy tại hạ tầng.
-- Không chuyển bearer token, cookie hoặc mTLS client identity sang host do caller điều khiển. Không auto-follow redirect sang domain khác.
-- Giới hạn response bytes, streaming time, connect/read timeout và không expose raw response chứa internal secrets cho client cuối.
+- **Best: do not accept arbitrary URLs** when only a resource ID is needed: the app fixes `baseUrl`, and callers pass validated `productId` and query params.
+- If URLs are mandatory, restrict scheme (`https`), allowed hostnames/ports, resolvers/network routes, forbidden IP ranges (loopback, private/link-local/metadata per threat model), redirects, and DNS rebinding. Code-level allowlists must pair with infrastructure egress policies.
+- Never forward bearer tokens, cookies, or mTLS client identities to caller-controlled hosts. Disable auto-following redirects across domains.
+- Cap response bytes, streaming duration, and connect/read timeouts; never expose raw responses containing internal secrets to end clients.
 
-Ví dụ client hướng **fixed upstream**:
+Example **fixed-upstream** client:
 
 ```java
 public final class PartnerCatalogClient {
@@ -374,7 +374,7 @@ public final class PartnerCatalogClient {
     }
 
     public reactor.core.publisher.Mono<String> product(String productId) {
-        // Input là ID resource, không phải URL tùy ý từ người dùng.
+        // Input is a resource ID, not an arbitrary user URL.
         if (!productId.matches("[A-Za-z0-9_-]{1,64}")) {
             return reactor.core.publisher.Mono.error(
                 new IllegalArgumentException("Invalid product id"));
@@ -386,24 +386,24 @@ public final class PartnerCatalogClient {
 }
 ```
 
-Đây là minh họa giới hạn destination: **trong production vẫn cần egress allowlist, cấu hình proxy/redirect/DNS, response-size limit, TLS validation và JSON parsing**, không nên dùng `String` cho payload không giới hạn. Một thay đổi của DNS/route mạng cũng có thể dẫn tới địa chỉ không mong muốn; không dựa riêng vào regex ID.
+This illustrates destination restriction: **production still requires egress allowlists, proxy/redirect/DNS settings, response-size caps, TLS validation, and safe JSON parsing**, avoiding `String` for unbounded payloads. DNS/routing changes can still redirect traffic unexpectedly; never rely solely on an ID regex.
 
-## 9. API8 và API9 – Cấu hình an toàn và kiểm kê toàn bộ API
+## 9. API8 and API9 — Secure Configuration and Full API Inventory
 
-### 9.1. API8 – Security Misconfiguration
+### 9.1. API8 — Security Misconfiguration
 
-Nhóm này bao gồm debug endpoints, credentials mặc định, sai CORS policy, thiếu HTTP security headers, TLS yếu, verbose errors, cấu hình cache trái chính sách và các resource quản trị bị phơi bày. Dưới đây là một số câu hỏi cần có **bằng chứng cấu hình và request thực tế**:
+This category covers debug endpoints, default credentials, misconfigured CORS, missing HTTP security headers, weak TLS, verbose errors, misconfigured caches, and exposed admin resources. Require **configuration evidence and real-request verification**:
 
-| Thành phần | Điều rà soát | Thử nghiệm |
+| Component | What to review | Verification test |
 | --- | --- | --- |
-| TLS/proxy | HTTPS bắt buộc ở ranh giới tin cậy, cert/hostname đúng | Không thể bypass sang HTTP admin port |
-| CORS | Chỉ những origin được duyệt; credentials không đi với wildcard origin | Preflight từ origin lạ bị từ chối |
-| Actuator/debug | Không public heap dump, env, mappings, trace, stack trace | Request anonymous đến endpoint nhạy cảm không đọc được |
-| Lỗi HTTP | Không lộ SQL, stack trace, JWT, nội bộ host | Trigger validation/DB error có kiểm soát |
-| Cache | Không để response cá nhân lưu vào shared cache | User B không nhận body của A qua CDN/proxy |
-| Dependencies/config | Framework được cập nhật, secrets không hardcode | Scan dependencies/config và review secrets |
+| TLS/proxy | Mandatory HTTPS at trust boundary, valid cert/hostname | Cannot bypass to plain HTTP admin port |
+| CORS | Approved origins only; credentials never paired with wildcard origin | Preflight from unfamiliar origin rejected |
+| Actuator/debug | No public heap dumps, env, mappings, traces, stack traces | Anonymous requests to sensitive endpoints denied |
+| HTTP errors | No SQL, stack traces, JWTs, or internal hosts leaked | Trigger controlled validation/DB errors |
+| Cache | Private responses never stored in shared caches | User B never receives A's body via CDN/proxy |
+| Dependencies/config | Frameworks patched, no hardcoded secrets | Scan dependencies/configs and review secrets |
 
-Ví dụ cấu hình Spring Boot hạn chế thông tin lỗi và Actuator:
+Example Spring Boot config restricting error details and Actuator exposure:
 
 ```yaml
 server:
@@ -420,21 +420,21 @@ management:
       show-details: never
 ```
 
-Các property chỉ là **một phần** của hardening; còn phải áp dụng network isolation, authentication cho management endpoints, TLS và cấu hình theo môi trường. Không tắt CSRF chỉ vì “API là REST”: nếu browser gửi cookie/session tự động, phải đánh giá CSRF. CORS **không phải phân quyền server-side**: curl và ứng dụng không phải browser không bị ràng buộc bởi CORS browser.
+Properties are only **part** of hardening; also enforce network isolation, authentication on management endpoints, TLS, and per-environment configs. Never disable CSRF just because "the API is REST": if browsers send cookies/sessions automatically, evaluate CSRF. CORS **is not server-side authorization**: cURL and non-browser clients ignore browser CORS.
 
-### 9.2. API9 – Improper Inventory Management
+### 9.2. API9 — Improper Inventory Management
 
-Một bản `/v1` đã ngừng dùng nhưng vẫn chạy trên domain phụ, OpenAPI debug ở staging public, phiên bản partner cũ không rate limit, hoặc endpoint `/internal` mở qua ingress mới đều là rủi ro quản lý inventory.
+A deprecated `/v1` still running on a secondary domain, public OpenAPI debug docs in staging, an older un-rate-limited partner version, or an `/internal` endpoint exposed through a new ingress are all inventory management risks.
 
-**Danh mục API nên có**: host/environment/region, base path và version, owner, data classification, auth method, consumer được hỗ trợ, exposure, upstream/downstream, deprecation/sunset policy và phiên bản spec đã phát hành. Nguồn kiểm chứng phải kết hợp repository/router/gateway/OpenAPI với quan sát **traffic thật**; một spec không liệt kê endpoint bí mật chưa đủ để kết luận nó không tồn tại.
+**API inventories should track:** host/environment/region, base path and version, owner, data classification, auth method, supported consumers, exposure, upstreams/downstreams, deprecation/sunset policy, and published spec version. Verification must combine repositories/routers/gateways/OpenAPI with **live traffic observation**; a spec omitting a secret endpoint does not prove it does not exist.
 
-Khi loại bỏ version cũ: thông báo và đo consumer usage, migration window, test route thực sự bị đóng, thu hồi credential/ACL dư, cập nhật tài liệu và kiểm tra còn đường bypass qua một subdomain hoặc gateway khác. Đừng xóa tài liệu rồi để service cũ tiếp tục chạy.
+When retiring an old version: notify consumers and measure traffic, run a migration window, verify routes are actually shut down, revoke leftover credentials/ACLs, update docs, and check for bypasses via subdomains or alternate gateways. Never delete documentation while leaving the old service running.
 
-## 10. API10 – Unsafe Consumption of APIs: đừng tin upstream vì đó là “đối tác”
+## 10. API10 — Unsafe Consumption of APIs: Do Not Trust Upstream Because It Is a "Partner"
 
-Một REST API thường gọi payment provider, shipping API, webhook hoặc message broker. Dữ liệu đầu vào từ những nguồn đó vẫn là **untrusted input** cho tới khi xác minh nguồn, quyền, schema và trạng thái nghiệp vụ.
+A REST API often calls payment providers, shipping APIs, webhooks, or message brokers. Inputs from those sources remain **untrusted input** until origin, permissions, schema, and business state are verified.
 
-Ví dụ webhook:
+Webhook example:
 
 ```http
 POST /api/payment-webhooks HTTP/1.1
@@ -445,21 +445,21 @@ X-Provider-Timestamp: 2026-11-18T10:00:00Z
 {"eventId":"evt-42","orderId":"ord-101","status":"PAID"}
 ```
 
-Nếu server chấp nhận `status=PAID` chỉ dựa trên JSON body, caller có thể giả mạo trạng thái thanh toán. **Biện pháp phụ thuộc hợp đồng provider:** verify chữ ký/MAC trên **raw request bytes** đúng cách canonicalization, kiểm tra key/key rotation, timestamp/replay window, event ID dedup và đối chiếu thanh toán với operation/amount/currency đã lưu. Tránh tự tạo một thuật toán chữ ký tùy ý thay vì dùng scheme/SDK của nhà cung cấp đã được kiểm chứng.
+If the server accepts `status=PAID` solely from the JSON body, callers can forge payment states. **Controls depend on the provider contract:** verify signature/MAC over **raw request bytes** with proper canonicalization, key/rotation checks, timestamp/replay windows, event ID deduplication, and payment reconciliation against stored operation/amount/currency. Avoid inventing custom signature schemes when a verified provider scheme/SDK exists.
 
-Với **outbound HTTP**, phải xác minh certificate/hostname, giới hạn host/redirect, timeout và kích thước body, parse schema bằng DTO, xử lý `4xx/5xx` và giá trị thiếu, không đưa dữ liệu upstream vào SQL/HTML/log mà không xử lý đúng ngữ cảnh. Chưa xác minh dữ liệu thì không đưa nó vào workflow có side effect. Một response `200 OK` từ bên thứ ba **không tự chứng minh** giao dịch cuối cùng đã được thanh toán.
+For **outbound HTTP**, verify certificates/hostnames, restrict hosts/redirects, cap timeouts and body sizes, parse schemas into DTOs, handle `4xx/5xx` and missing fields, and never pass upstream data into SQL/HTML/logs without context-appropriate handling. Never enter side-effecting workflows with unverified data. A third-party `200 OK` **does not prove** the final transaction actually settled.
 
-**Kiểm thử:** chữ ký sai, event cũ/replay, event trùng ID, event đến sai thứ tự, amount/currency không khớp, provider trả field lạ/null/quá lớn, `302` sang host khác, socket timeout sau khi đã nhận lệnh. Bảo đảm hệ thống **không** commit trạng thái sai, không gửi tiếp token và không tạo hai side effects khi retry.
+**Testing:** invalid signatures, stale/replayed events, duplicate event IDs, out-of-order events, mismatched amounts/currencies, unexpected/null/oversized provider fields, `302` redirects to other hosts, socket timeouts after request submission. Verify the system **never** commits invalid states, leaks tokens, or executes duplicate side effects on retries.
 
-## 11. Chuyển rà soát thành test tự động và bằng chứng review
+## 11. Turning Reviews into Automated Tests and Review Evidence
 
-### 11.1. Một bộ ca âm tính theo danh tính và dữ liệu
+### 11.1. A Negative Test Suite by Identity and Data
 
-Không chỉ chạy happy path bằng token admin. Tạo **hai tenant, hai customer cùng tenant, một approver, caller không có quyền** và fixture tổng hợp. Kiểm tra các ca chính: token thiếu/sai (`401`), đọc chính mình (`200`, DTO public), đọc người khác/cross-tenant (`403`/`404` theo policy), thiếu quyền approve (`403`), PATCH trường cấm (**không đổi dữ liệu**), quota, URL nội bộ, webhook giả, endpoint version cũ. Với request bị từ chối, phải kiểm tra **DB/queue không có side effect**.
+Do not run only happy paths with admin tokens. Create **two tenants, two customers in the same tenant, one approver, and unauthorized callers** in combined fixtures. Cover key cases: missing/invalid token (`401`), reading own order (`200`, public DTO), reading others/cross-tenant (`403`/`404` per policy), missing approve permission (`403`), PATCHing forbidden fields (**data unchanged**), quotas, internal URLs, spoofed webhooks, and legacy version endpoints. For rejected requests, verify **zero DB/queue side effects**.
 
-### 11.2. MockMvc để khóa lại hành vi authorization
+### 11.2. MockMvc to Lock Down Authorization Behavior
 
-Ví dụ JUnit 5, `spring-security-test`, `@SpringBootTest` và `@AutoConfigureMockMvc`. Dữ liệu fixture được **seed vào test DB**: `ord-alice` thuộc Alice/tenant-A, `ord-bob` thuộc Bob/tenant-A, `ord-other-tenant` thuộc tenant-B. Chạy **service/repository thật**, không mock `OrderReadService`, vì mock có thể bỏ qua phép kiểm tra owner.
+Example using JUnit 5, `spring-security-test`, `@SpringBootTest`, and `@AutoConfigureMockMvc`. Fixtures are **seeded in the test DB**: `ord-alice` owned by Alice/tenant-A, `ord-bob` owned by Bob/tenant-A, `ord-other-tenant` in tenant-B. Run **real services/repositories**, never mocking `OrderReadService`, which could skip ownership checks.
 
 ```java
 package example.orders.api;
@@ -523,73 +523,72 @@ class OrderAuthorizationIT {
 }
 ```
 
-Điều kiện quan trọng: cấu hình security/test DB phải thật sự chứa các fixture và `@EnableMethodSecurity` nếu dùng method-level rules. Phần `jwt()` từ `spring-security-test` **tiêm authentication test**, không thực hiện chữ ký/issuer/audience verification. Vì vậy thêm integration tests gửi **JWT thật** (test issuer/keys) qua resource server và assert token sai `aud`/`exp`/signature bị `401`. Cần test response status và side effect ở DB/queue sau khi request bị từ chối, tránh trường hợp controller trả `403` sau khi business đã commit.
+Crucial requirements: security/test DB configs must actually load fixtures and `@EnableMethodSecurity` if using method-level rules. `jwt()` from `spring-security-test` **injects a test authentication** without performing signature/issuer/audience checks. Add integration tests sending **real JWTs** (test issuer/keys) through the resource server and asserting `401` on invalid `aud`/`exp`/signatures. Assert both response statuses and DB/queue side effects on rejections to catch controllers returning `403` after business state already committed.
 
-### 11.3. Test theo lớp, không đặt tất cả kỳ vọng vào unit test
+### 11.3. Layered Testing, Not Relying Only on Unit Tests
 
-**Unit tests** kiểm tra owner/role/state/field; **MockMvc + DB fixture** xác minh service và HTTP; **full HTTP integration** kiểm chứng JWT thật, upload/CORS/lỗi; **staging/gateway** kiểm chứng ingress, mTLS, route/egress/cache; **load/fault injection** tìm resource leak; **DAST/SAST/dependency scans** tìm mẫu lỗi cấu hình/phụ thuộc. Không lớp nào thay thế lớp khác. Một scanner xanh **không chứng minh** BOLA/BFLA an toàn; kiểm thử xâm nhập phải trong phạm vi được cho phép, không dùng dữ liệu thật trái chính sách.
+**Unit tests** check owner/role/state/fields; **MockMvc + DB fixtures** verify services and HTTP; **full HTTP integration** checks real JWTs, uploads/CORS/errors; **staging/gateway** verifies ingress, mTLS, routing/egress/caching; **load/fault injection** uncovers resource leaks; **DAST/SAST/dependency scans** catch misconfigurations/vulnerable dependencies. No single layer replaces another. A green scanner **does not prove** BOLA/BFLA safety; penetration testing must stay within authorized scope without using live customer data improperly.
 
-## 12. Quy trình rà soát trước release và mẫu ghi rủi ro
+## 12. Pre-Release Review Workflow and Risk Register Template
 
-Thực hiện theo vòng lặp có bằng chứng:
+Follow an evidence-driven cycle:
 
-1. **Lấy baseline:** API inventory thực tế (gateway/routes/OpenAPI), các phiên bản còn hỗ trợ, data classification và owner.
-2. **Vẽ luồng và policy:** actor, tenant, resource, property, function, side effect, upstream/downstream và trust boundary.
-3. **Gắn 10 nhóm OWASP:** ghi rõ endpoint bị ảnh hưởng, điều kiện lạm dụng và kiểm soát dự kiến; ưu tiên rủi ro có tác động lớn.
-4. **Thiết kế test trước/sau sửa:** HTTP request, dữ liệu fixture, expected status/body và expected DB/queue state; không chỉ assert số HTTP.
-5. **Sửa ở tầng phù hợp:** JWT/ingress ở security layer; object/field/function ở service/domain; quota, egress, config và provider verification ở các tầng tương ứng.
-6. **Chạy CI/gate:** test security âm tính, schema/contract tests, secret/dependency scan, config review, load tests cho endpoints đắt tiền.
-7. **Review + rollout:** owner ký nhận residual risk, điều kiện canary/rollback, metrics 401/403/429/5xx, audit sự kiện nhạy cảm và kế hoạch cập nhật inventory.
+1. **Establish baseline:** live API inventory (gateway/routes/OpenAPI), supported versions, data classifications, and owners.
+2. **Map flows and policies:** actors, tenants, resources, properties, functions, side effects, upstreams/downstreams, and trust boundaries.
+3. **Map to the 10 OWASP categories:** note affected endpoints, abuse conditions, and planned controls; prioritize high-impact risks.
+4. **Design before/after tests:** HTTP requests, fixture data, expected status/body, and expected DB/queue state; never assert HTTP codes alone.
+5. **Fix at the right layer:** JWT/ingress at security layer; object/property/function in service/domain; quotas, egress, config, and partner checks in their respective layers.
+6. **Run CI/gates:** negative security tests, schema/contract tests, secret/dependency scans, config reviews, and load tests on costly endpoints.
+7. **Review + rollout:** owner sign-off on residual risk, canary/rollback criteria, 401/403/429/5xx metrics, sensitive-event audits, and inventory update plans.
 
-Mẫu ghi risk cho một bug phân quyền:
+Sample risk register entry for an authorization bug:
 
 ```yaml
 id: SEC-ORDER-017
 category: API1:2023 - Broken Object Level Authorization
 asset: GET /api/orders/{id}
-threat: Customer của tenant-A có thể đọc đơn tenant-B
-impact: High - lộ thông tin đơn hàng/địa chỉ
-precondition: Caller có access token khách hàng hợp lệ
+threat: Customer in tenant-A can read tenant-B orders
+impact: High - exposes order details/addresses
+precondition: Caller holds a valid customer access token
 evidence: Integration test crossTenantCannotRead (synthetic fixture)
 control: Tenant-scoped repository query + ownership policy
 owner: Order API team
 verification: MockMvc + DB integration test, auth negative matrix
-release_gate: Block cho đến khi test pass và reviewer xác nhận
+release_gate: Block until tests pass and reviewer approves
 ```
 
-Không coi đây là mẫu YAML bắt buộc của ứng dụng: nó chỉ minh họa **risk register** phục vụ review. Không đưa raw bearer token, URL có signed secret, dữ liệu người dùng thật hoặc payload khai thác nhạy cảm vào ticket/CI log. Nếu cần ngoại lệ release, phải ghi rõ owner, hạn khắc phục, giới hạn exposure và lý do chấp nhận rủi ro; không “tạm bỏ test bảo mật để pipeline xanh”.
+Do not treat this as a mandatory application YAML schema: it illustrates a **risk register** for reviews. Never place raw bearer tokens, signed-secret URLs, real user data, or sensitive exploit payloads into tickets or CI logs. Any release exception needs a named owner, remediation deadline, exposure bounds, and written risk acceptance—never "temporarily skip security tests so the pipeline goes green."
 
-## 13. Bài tập: review Order API theo OWASP API Security Top 10
+## 13. Exercise: Reviewing an Order API Against OWASP API Security Top 10
 
-**Tình huống:** Một nhóm sắp triển khai release mới với các thay đổi:
+**Scenario:** A team is about to ship a release with these changes:
 
-1. `GET /api/orders/{id}` chỉ yêu cầu scope `orders:read`, repo gọi `findById(id)` và trả nguyên JPA entity.
-2. `PATCH /api/orders/{id}` bind thẳng JSON vào entity, cho phép trường `approved`, `ownerId`.
-3. `POST /api/orders/{id}/approve` được mở cho mọi caller đã đăng nhập.
-4. `GET /api/orders?limit=...` chấp nhận số lượng tùy ý, mở rộng cả payment history.
-5. `POST /api/reservations` cho mỗi tài khoản giữ hàng không giới hạn trong 20 phút.
-6. API import cho phép fetch `sourceUrl` tùy ý từ request.
-7. Cổng `/internal/actuator/env` tồn tại trên host staging có thể truy cập Internet.
-8. Version `/v1` cũ vẫn active nhưng không xuất hiện trong API registry.
-9. Payment webhook chỉ kiểm tra JSON `status=PAID`, không verify signature/eventId.
-10. Token issuer được kiểm tra nhưng audience không được kiểm tra.
+1. `GET /api/orders/{id}` requires only `orders:read` scope, repository calls `findById(id)`, and returns the raw JPA entity.
+2. `PATCH /api/orders/{id}` binds JSON directly onto the entity, allowing `approved` and `ownerId`.
+3. `POST /api/orders/{id}/approve` is open to any logged-in caller.
+4. `GET /api/orders?limit=...` accepts arbitrary counts and expands full payment history.
+5. `POST /api/reservations` lets each account hold unlimited inventory for 20 minutes.
+6. An import API fetches arbitrary `sourceUrl` values from requests.
+7. `/internal/actuator/env` is exposed on a staging host reachable from the Internet.
+8. Legacy version `/v1` stays active yet is missing from the API registry.
+9. The payment webhook checks only JSON `status=PAID` without verifying signatures/eventIds.
+10. Token issuer is verified, but audience is not.
 
-**Yêu cầu:** gắn nhóm OWASP thích hợp cho từng vấn đề, chọn ba rủi ro cần chặn release ngay, đề xuất chỗ sửa và viết ít nhất năm negative HTTP tests. Phân biệt rõ “test có scope” với “test có quyền trên resource”.
+**Requirements:** assign the matching OWASP category to each issue, pick three release-blocking risks, propose fixes, and write at least five negative HTTP tests. Clearly distinguish "testing scope" from "testing resource permissions."
 
-**Gợi ý đáp án:** (1) API1 và API3; (2) API3; (3) API5 (và API1 nếu duyệt ngoài tenant); (4) API4; (5) API6; (6) API7; (7) API8; (8) API9; (9) API10; (10) API2. Ưu tiên chính xác tùy dữ liệu và exposure, nhưng các trường hợp **đọc chéo tenant, sửa quyền duyệt/owner, giả webhook thanh toán** đều có khả năng tạo tác động nghiêm trọng.
+**Solution hints:** (1) API1 and API3; (2) API3; (3) API5 (and API1 if cross-tenant); (4) API4; (5) API6; (6) API7; (7) API8; (8) API9; (9) API10; (10) API2. Exact priority depends on data and exposure, though **cross-tenant reads, forging approval/owner, and forged payment webhooks** carry severe impact.
 
-Ví dụ negative tests: Alice không đọc được đơn Bob cùng tenant; Alice không đọc được đơn tenant B; customer không gọi được approve; PATCH không đổi `approved/ownerId`; JWT sai audience bị `401`; `limit=1000000` không chạy query vô hạn; import URL nội bộ bị từ chối; webhook chữ ký sai không làm order chuyển `PAID`. Các test về quyền phải xác minh **DB state/side effect** chứ không chỉ status.
+Example negative tests: Alice cannot read Bob's order in the same tenant; Alice cannot read a tenant-B order; a customer cannot call approve; PATCH leaves `approved/ownerId` unchanged; wrong-audience JWT returns `401`; `limit=1000000` does not run an unbounded query; internal import URL is rejected; invalid-signature webhook leaves order state unchanged from `PAID`. Authorization tests must assert **DB state/side effects**, not status codes alone.
 
-## 14. Kết luận và checklist quyết định
+## 14. Conclusion and Decision Checklist
 
-Rà soát theo **OWASP API Security Top 10 (2023)** là quá trình đặt câu hỏi đúng và thu thập **bằng chứng kiểm thử** cho từng trust boundary, không phải chỉ bật Spring Security hay chạy một lượt scanner. Ba phép kiểm tra quyền **object – property – function** là nền móng; authentication, giới hạn tài nguyên, workflow anti-abuse, SSRF, cấu hình, inventory và dữ liệu đối tác bổ sung các lớp bảo vệ khác.
+Reviewing against **OWASP API Security Top 10 (2023)** means asking the right questions and gathering **test evidence** at every trust boundary—not merely turning on Spring Security or running one scanner. The three authorization checks—**object – property – function**—form the foundation; authentication, resource limits, workflow anti-abuse, SSRF, configuration, inventory, and partner data validation supply the remaining layers.
 
-Trước mỗi release, cần trả lời được: **API nào đang mở, ai gọi, dữ liệu/operation nào được phép, điều gì bị từ chối, test nào chứng minh, và ai chịu trách nhiệm cho rủi ro còn lại?**
+Before every release, answer: **Which APIs are open, who calls them, which data/operations are allowed, what gets rejected, which tests prove it, and who owns residual risk?**
 
-### Tài liệu chuẩn tham khảo
+### Reference Standards
 
-- [OWASP API Security Top 10 – 2023](https://owasp.org/API-Security/editions/2023/en/0x11-t10/) – danh mục và mô tả từng nhóm rủi ro.
-- [OWASP API Security Project](https://owasp.org/www-project-api-security/) – hướng dẫn và phiên bản cập nhật.
-- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) và [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457) – mã HTTP và cấu trúc lỗi.
-- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750) – header và authentication challenge.
-
+- [OWASP API Security Top 10 – 2023](https://owasp.org/API-Security/editions/2023/en/0x11-t10/) – categories and descriptions of each risk group.
+- [OWASP API Security Project](https://owasp.org/www-project-api-security/) – guidance and updated editions.
+- [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) and [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457) – HTTP status codes and error structures.
+- [RFC 6750 – OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750) – headers and authentication challenges.

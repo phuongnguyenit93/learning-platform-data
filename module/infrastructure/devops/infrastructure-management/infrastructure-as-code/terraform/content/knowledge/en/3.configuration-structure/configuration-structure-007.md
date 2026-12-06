@@ -1,57 +1,57 @@
-# Quản lý .terraform, .terraform.lock.hcl, state và plan trong Git
+# Managing .terraform, .terraform.lock.hcl, state, and plan in Git
 
-Terraform dùng nhiều loại tệp và dữ liệu để biến cấu hình HCL thành thay đổi hạ tầng có thể kiểm soát. Một số thành phần phục vụ riêng cho máy đang chạy Terraform, một số ghi nhận phiên bản provider, một số lưu trạng thái tài nguyên, và một số mô tả thay đổi dự kiến. Khi đưa dự án vào Git, cần xác định rõ thành phần nào thuộc mã nguồn cần chia sẻ, thành phần nào là dữ liệu vận hành hoặc có thể chứa thông tin nhạy cảm.
+Terraform uses several types of files and data to turn HCL configurations into controlled infrastructure changes. Some components serve only the machine running Terraform, some record provider versions, some store resource state, and some describe proposed changes. When placing a project under Git, you must clearly identify which components belong to shared source code and which are operational data or may contain sensitive information.
 
-Trong quy trình quản lý hạ tầng bằng Terraform, Git lưu lịch sử thay đổi của cấu hình và các quyết định phụ thuộc cần tái lập. State và plan phục vụ quá trình vận hành nên cần được quản lý theo cơ chế bảo mật, phân quyền và lưu trữ phù hợp. Đưa nhầm các tệp này vào repository có thể làm lộ dữ liệu, gây xung đột giữa thành viên hoặc khiến pipeline sử dụng sai trạng thái.
+In a Terraform infrastructure management workflow, Git stores configuration change history and reproducible dependency decisions. State and plans serve operational processes and must be managed with proper security, access control, and storage mechanisms. Accidentally committing these files to the repository can expose data, cause conflicts between team members, or lead pipelines to operate against the wrong state.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt thư mục `.terraform/`, tệp `.terraform.lock.hcl`, state và saved plan.
-- Xác định tệp nào nên commit và tệp nào cần loại khỏi Git.
-- Viết `.gitignore` phù hợp cho repository Terraform.
-- Giải thích vì sao lock file provider cần được review và commit.
-- Chọn cách lưu state và plan phù hợp với quy trình làm việc nhóm, CI/CD.
-- Xây dựng luồng Git từ thay đổi cấu hình đến review plan và apply có kiểm soát.
+- Distinguish the `.terraform/` directory, `.terraform.lock.hcl` file, state, and saved plans.
+- Determine which files should be committed and which should be excluded from Git.
+- Write an appropriate `.gitignore` for a Terraform repository.
+- Explain why the provider lock file should be reviewed and committed.
+- Choose state and plan storage approaches suited to team collaboration and CI/CD.
+- Build a Git workflow from configuration changes to plan review and controlled apply.
 
-## 1. Bốn thành phần có vai trò khác nhau
+## 1. Four components with distinct roles
 
-Một thư mục dự án Terraform có thể chứa cấu hình `.tf`, biến đầu vào, lock file provider, thư mục làm việc cục bộ, state và plan. Các thành phần này không có cùng mục đích và không nên được quản lý giống nhau.
+A Terraform project directory may contain `.tf` configurations, input variables, a provider lock file, a local working directory, state, and plans. These components do not share the same purpose and should not be managed identically.
 
-| Thành phần | Nội dung và mục đích | Cách quản lý thông thường trong Git |
+| Component | Contents and purpose | Typical Git management |
 | --- | --- | --- |
-| `.terraform/` | Dữ liệu làm việc cục bộ do Terraform tạo khi khởi tạo, gồm metadata backend, provider đã cài và module đã tải. | Không commit; thêm vào `.gitignore`. |
-| `.terraform.lock.hcl` | Ghi nhận các lựa chọn phiên bản provider và checksum để những lần khởi tạo sau dùng cùng dependency đã được chọn. | Commit và review cùng thay đổi cấu hình. |
-| State, thường là `terraform.tfstate` khi dùng local backend | Ánh xạ cấu hình với đối tượng thực tế, lưu định danh và thuộc tính tài nguyên mà Terraform quản lý. | Không commit; lưu bằng backend và cơ chế bảo vệ phù hợp. |
-| Saved plan, ví dụ `change.tfplan` | Kết quả kế hoạch đã lưu để có thể review hoặc áp dụng chính kế hoạch đó. | Không commit; nếu cần chia sẻ qua CI/CD, dùng kho artifact có kiểm soát truy cập và thời hạn lưu. |
+| `.terraform/` | Local working data created by Terraform during initialization, including backend metadata, installed providers, and downloaded modules. | Do not commit; add to `.gitignore`. |
+| `.terraform.lock.hcl` | Records provider version selections and checksums so subsequent initializations use the same chosen dependencies. | Commit and review alongside configuration changes. |
+| State, typically `terraform.tfstate` when using the local backend | Maps configuration to real-world objects, storing identifiers and attributes of resources managed by Terraform. | Do not commit; store using an appropriate backend and protection mechanisms. |
+| Saved plan, e.g., `change.tfplan` | Saved plan output so that exact reviewed plan can be inspected or applied. | Do not commit; if sharing across CI/CD steps, use artifact storage with access controls and retention limits. |
 
-Điểm cần nhớ là lock file không phải state lock. `.terraform.lock.hcl` giúp cố định lựa chọn phiên bản provider; khóa state ngăn nhiều tiến trình cùng ghi state trong lúc thao tác và phụ thuộc vào backend hỗ trợ locking.
+A key point to remember is that the lock file is not a state lock. `.terraform.lock.hcl` pins provider version choices; state locking prevents multiple processes from writing state concurrently during operations and depends on backends that support locking.
 
-## 2. Thư mục `.terraform/`: dữ liệu làm việc cục bộ
+## 2. The `.terraform/` directory: local working data
 
-Khi chạy `terraform init`, Terraform chuẩn bị thư mục làm việc cho cấu hình hiện tại. Thư mục `.terraform/` thường chứa các dữ liệu như:
+When you run `terraform init`, Terraform prepares the working directory for the current configuration. The `.terraform/` directory typically contains:
 
-- Metadata cho backend đã khởi tạo và thông tin cấu hình làm việc.
-- Provider plugin đã tải về cho dự án.
-- Các module được tải về từ nguồn đã khai báo.
-- Những dữ liệu nội bộ khác mà Terraform cần để vận hành thư mục cấu hình.
+- Metadata for the initialized backend and working configuration details.
+- Provider plugins downloaded for the project.
+- Modules downloaded from declared sources.
+- Other internal data Terraform needs to operate on the configuration directory.
 
-Đây là dữ liệu có thể tái tạo bằng cách khởi tạo lại dự án. Nội dung của thư mục phụ thuộc cấu hình, nền tảng và môi trường đang chạy. Vì vậy, commit `.terraform/` sẽ làm repository phình to, đưa dữ liệu máy cá nhân vào lịch sử Git và có thể gây khác biệt không cần thiết giữa các môi trường.
+This data is reproducible by re-initializing the project. Its contents depend on the configuration, platform, and host environment. Therefore, committing `.terraform/` bloats the repository, introduces machine-specific artifacts into Git history, and can cause unnecessary differences across environments.
 
-Thông thường, sau khi clone repository, thành viên chạy:
+Typically, after cloning the repository, a team member runs:
 
 ```bash
 terraform init
 ```
 
-Terraform đọc cấu hình, lock file và backend để chuẩn bị lại thư mục `.terraform/` trên máy đó. Nếu lock file được commit và không yêu cầu nâng cấp dependency, Terraform có thể chọn lại các phiên bản provider đã được nhóm ghi nhận.
+Terraform reads the configuration, lock file, and backend to prepare `.terraform/` again on that machine. If the lock file is committed and no dependency upgrade is requested, Terraform can select the same provider versions already recorded by the team.
 
-Không xóa hoặc sửa thủ công metadata bên trong `.terraform/` khi Terraform đang chạy. Nếu thư mục bị hỏng hoặc cần khởi tạo lại, hãy dừng tiến trình đang thao tác trên thư mục cấu hình, xem xét nguyên nhân rồi thực hiện lại `terraform init`. Không xóa state chỉ vì muốn làm mới `.terraform/`: state là dữ liệu riêng và có vòng đời khác.
+Do not manually delete or edit metadata inside `.terraform/` while Terraform is running. If the directory becomes corrupted or needs re-initialization, stop any process operating on the configuration directory, investigate the cause, and re-run `terraform init`. Never delete state just because you want to refresh `.terraform/`: state is separate data with a different lifecycle.
 
-## 3. `.terraform.lock.hcl`: khóa lựa chọn phiên bản provider
+## 3. `.terraform.lock.hcl`: locking provider version selections
 
-Terraform cần provider để giao tiếp với nền tảng hạ tầng. Cấu hình có thể đặt ràng buộc phiên bản provider trong khối `required_providers`, nhưng một ràng buộc như `~> 5.0` vẫn có thể cho phép nhiều phiên bản cụ thể. Lock file ghi lại phiên bản đã được chọn và các checksum mà Terraform dùng để xác minh gói provider.
+Terraform requires providers to communicate with infrastructure platforms. Configurations can set provider version constraints in the `required_providers` block, yet a constraint like `~> 5.0` still permits multiple concrete versions. The lock file records the selected version and the checksums Terraform uses to verify provider packages.
 
-Ví dụ cấu hình khai báo provider:
+Example configuration declaring a provider:
 
 ```hcl
 terraform {
@@ -64,7 +64,7 @@ terraform {
 }
 ```
 
-Sau khi chạy `terraform init`, Terraform có thể tạo hoặc cập nhật `.terraform.lock.hcl`. Nội dung có dạng HCL và có thể bao gồm phiên bản cụ thể cùng các giá trị `h1:` hoặc `zh:` dùng để xác minh package:
+After running `terraform init`, Terraform may create or update `.terraform.lock.hcl`. Its contents are in HCL format and may include the exact version along with `h1:` or `zh:` hashes used for package verification:
 
 ```hcl
 provider "registry.terraform.io/example-org/example" {
@@ -77,74 +77,74 @@ provider "registry.terraform.io/example-org/example" {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa cấu trúc; checksum thực tế do Terraform tạo và phải được giữ nguyên. Không tự điền checksum giả hoặc chỉnh phiên bản trong lock file bằng tay.
+This is an abbreviated example to illustrate structure; actual checksums are generated by Terraform and must be preserved intact. Never enter fake checksums or edit versions in the lock file by hand.
 
-### Vì sao cần commit lock file?
+### Why commit the lock file?
 
-Nếu không chia sẻ lock file, mỗi máy hoặc pipeline có thể chọn một phiên bản provider khác nhau trong phạm vi ràng buộc cho phép. Điều này làm giảm khả năng tái lập và có thể tạo ra khác biệt khi provider thay đổi hành vi giữa các bản phát hành.
+Without sharing the lock file, each machine or pipeline could pick a different provider version within the allowed constraint range. This reduces reproducibility and can introduce discrepancies when provider behavior changes between releases.
 
-Với một dự án ứng dụng Terraform, `.terraform.lock.hcl` thường là một phần của mã nguồn cần đưa vào Git. Khi người phát triển thêm provider hoặc chủ động nâng cấp provider, thay đổi lock file cần xuất hiện trong pull request để reviewer biết dependency nào sẽ được dùng.
+For a Terraform application project, `.terraform.lock.hcl` is normally part of the source code tracked in Git. When a developer adds a provider or intentionally upgrades one, lock file changes should appear in the pull request so reviewers see which dependencies will be used.
 
-### Cách làm việc với lock file
+### Working with the lock file
 
-Khởi tạo hoặc đồng bộ dependency theo lock file hiện có:
+Initialize or synchronize dependencies according to the existing lock file:
 
 ```bash
 terraform init
 ```
 
-Trong pipeline cần bảo đảm không tự ý thay đổi lựa chọn provider, có thể dùng chế độ chỉ đọc lock file:
+In pipelines that must ensure provider selections are not modified unexpectedly, use read-only lock file mode:
 
 ```bash
 terraform init -lockfile=readonly
 ```
 
-Khi chủ động cập nhật provider trong phạm vi ràng buộc đã khai báo, dùng:
+When intentionally updating providers within declared constraints, run:
 
 ```bash
 terraform init -upgrade
 ```
 
-Lệnh `-upgrade` cho phép Terraform tìm các phiên bản mới thỏa ràng buộc và cập nhật lock file. Vì vậy, chỉ nên dùng khi có chủ đích nâng cấp dependency. Sau đó cần review diff, kiểm thử cấu hình và commit thay đổi lock file cùng với thay đổi liên quan.
+The `-upgrade` flag allows Terraform to search for newer versions satisfying constraints and update the lock file. Therefore, use it only when intentionally upgrading dependencies. Afterward, review the diff, test the configuration, and commit lock file updates together with related changes.
 
-Nếu nhóm phát triển trên nhiều hệ điều hành hoặc kiến trúc, lock file có thể cần checksum cho nhiều nền tảng. Có thể dùng `terraform providers lock` với các tùy chọn nền tảng thích hợp để chuẩn bị checksum cho các môi trường cần hỗ trợ. Hãy tạo lock file bằng Terraform và review kết quả, thay vì tự sửa danh sách checksum.
+If the team develops across multiple operating systems or architectures, the lock file may need checksums for multiple platforms. You can use `terraform providers lock` with appropriate platform flags to populate checksums for all target environments. Always generate the lock file with Terraform and review the result instead of editing checksum lists manually.
 
-### Lock file không khóa mọi dependency
+### The lock file does not lock every dependency
 
-`.terraform.lock.hcl` tập trung vào provider. Nó không thay thế việc quản lý nguồn và phiên bản module. Với module lấy từ registry, nên khai báo `version` phù hợp trong khối `module`; với module lấy từ Git, nên dùng ref ổn định như tag hoặc commit đã xác định thay vì phụ thuộc vào nhánh thay đổi liên tục.
+`.terraform.lock.hcl` focuses on providers. It does not replace managing module sources and versions. For modules fetched from a registry, declare an appropriate `version` in the `module` block; for modules fetched from Git, use stable refs such as tags or specific commit hashes rather than tracking a constantly moving branch.
 
-Lock file cũng không ghi nhận phiên bản Terraform CLI đang chạy. Phiên bản CLI được ràng buộc riêng bằng `required_version` trong khối `terraform` và cần được thống nhất trong tài liệu môi trường hoặc cấu hình CI/CD.
+The lock file also does not record the running Terraform CLI version. The CLI version is constrained separately using `required_version` in the `terraform` block and should be aligned in environment documentation or CI/CD configuration.
 
-## 4. State: dữ liệu vận hành cần được bảo vệ
+## 4. State: operational data that must be protected
 
-Terraform state ánh xạ các địa chỉ resource trong cấu hình với định danh của đối tượng thực tế. State giúp Terraform biết resource nào đã được tạo, thuộc tính nào đã được ghi nhận và cần so sánh điều gì khi lập kế hoạch thay đổi.
+Terraform state maps resource addresses in the configuration to identifiers of real-world objects. State lets Terraform know which resources have already been created, which attributes were recorded, and what to compare against when planning changes.
 
-Với local backend mặc định, state thường nằm trong tệp `terraform.tfstate` tại thư mục cấu hình. Terraform cũng có thể tạo bản sao lưu cục bộ, chẳng hạn `terraform.tfstate.backup`. Khi dùng remote backend, state được lưu ở hệ thống backend thay vì được quản lý như một tệp thông thường trong repository.
+With the default local backend, state typically resides in `terraform.tfstate` in the configuration directory. Terraform may also create local backups, such as `terraform.tfstate.backup`. When using a remote backend, state is stored in the backend system rather than managed as a regular file inside the repository.
 
-### Vì sao không commit state?
+### Why not commit state?
 
-State có thể chứa:
+State can contain:
 
-- Tên, định danh, địa chỉ mạng và thuộc tính của tài nguyên hạ tầng.
-- Thông tin kết nối hoặc giá trị nhạy cảm mà provider trả về.
-- Giá trị bí mật được đưa vào cấu hình hoặc được ghi nhận trong quá trình tạo tài nguyên.
-- Cấu trúc nội bộ giúp suy ra cách tổ chức hệ thống.
+- Names, identifiers, network addresses, and attributes of infrastructure resources.
+- Connection details or sensitive values returned by providers.
+- Secret values passed into configuration or recorded during resource creation.
+- Internal topology details that reveal how the system is structured.
 
-Đánh dấu một biến là `sensitive` chủ yếu kiểm soát cách Terraform hiển thị giá trị trong một số đầu ra; điều đó không có nghĩa giá trị bị loại khỏi state hoặc mọi plan. Do đó, state cần được xem là dữ liệu nhạy cảm ngay cả khi cấu hình đã dùng `sensitive = true`.
+Marking a variable as `sensitive` primarily controls how Terraform displays values in certain outputs; it does not mean the value is excluded from state or all plans. Consequently, state must be treated as sensitive data even when the configuration uses `sensitive = true`.
 
-Đưa state vào Git còn tạo ra các bản sao trong lịch sử commit, nhánh, bản clone và bản sao lưu. Xóa tệp khỏi commit mới không tự loại bỏ dữ liệu khỏi lịch sử đã được chia sẻ. Vì thế, repository không phải nơi lưu state dùng chung.
+Putting state into Git also creates copies across commit history, branches, clones, and backups. Deleting the file in a new commit does not automatically purge data from already-shared history. Therefore, a repository is not a place to store shared state.
 
-### Dùng backend phù hợp cho nhóm
+### Using an appropriate backend for teams
 
-Khi nhiều người hoặc pipeline cùng quản lý một môi trường, nên dùng remote backend phù hợp để lưu state tập trung. Backend cần đáp ứng các yêu cầu vận hành của tổ chức, gồm:
+When multiple people or pipelines manage an environment, use an appropriate remote backend to store state centrally. The backend should meet the organization's operational requirements, including:
 
-- Lưu trữ bền vững và có cơ chế mã hóa phù hợp.
-- Phân quyền truy cập theo người, nhóm hoặc workload identity.
-- Hỗ trợ state locking nếu backend cung cấp khả năng này.
-- Có lịch sử phiên bản hoặc cơ chế phục hồi theo yêu cầu vận hành.
-- Có quy trình sao lưu, giám sát và xử lý sự cố.
+- Durable storage with suitable encryption mechanisms.
+- Access control by user, group, or workload identity.
+- Support for state locking when offered by the backend.
+- Version history or recovery mechanisms per operational requirements.
+- Backup, monitoring, and incident response procedures.
 
-Ví dụ minh họa một backend từ xa:
+Illustrative example of a remote backend:
 
 ```hcl
 terraform {
@@ -158,51 +158,51 @@ terraform {
 }
 ```
 
-Đây là cấu hình minh họa cho backend remote tương ứng; tên organization, workspace và cách xác thực phải được thay bằng giá trị của môi trường thực tế. Mỗi loại backend có cú pháp và khả năng khác nhau. Cần đọc tài liệu của backend được chọn để cấu hình lưu trữ, xác thực và locking.
+This is an illustrative configuration for the corresponding remote backend; organization names, workspaces, and authentication must be replaced with actual environment values. Each backend type has different syntax and capabilities. Read the documentation for your chosen backend to configure storage, authentication, and locking.
 
-Backend và provider là hai thành phần khác nhau. Provider quản lý tài nguyên của nền tảng; backend lưu state và có thể cung cấp cơ chế phối hợp truy cập state. Cấu hình backend thường được chuẩn bị trong `terraform init`.
+Backend and provider are two distinct concepts. Providers manage platform resources; backends store state and may provide mechanisms to coordinate state access. Backend configuration is typically prepared during `terraform init`.
 
-### State locking và thao tác đồng thời
+### State locking and concurrent operations
 
-Khi backend hỗ trợ locking, Terraform khóa state trong một số thao tác có khả năng ghi để ngăn các tiến trình cùng cập nhật một state đồng thời. Nếu một tiến trình khác đang giữ khóa, tiến trình mới có thể phải chờ hoặc kết thúc với thông báo state lock.
+When a backend supports locking, Terraform locks state during certain write-capable operations to prevent processes from updating the same state simultaneously. If another process holds the lock, a new process may wait or exit with a state lock error.
 
-Không nên tìm cách vượt khóa chỉ để làm lệnh chạy tiếp. Trước hết, xác định tiến trình nào đang giữ khóa và nó còn hoạt động hay không. Chỉ sử dụng thao tác force-unlock theo quy trình xử lý sự cố của nhóm, sau khi đã xác minh khóa bị bỏ sót và không còn tiến trình hợp lệ đang thao tác. Mở khóa sai thời điểm có thể khiến hai tiến trình cùng ghi state.
+Never attempt to bypass a lock merely to force a command to proceed. First, identify which process holds the lock and whether it is still active. Only use force-unlock according to your team's incident procedure after verifying the lock is orphaned and no valid process is still operating. Unlocking at the wrong time can cause two processes to write state simultaneously.
 
-Lock file `.terraform.lock.hcl` không cung cấp cơ chế này. Việc commit lock file không ngăn hai người chạy `terraform apply` cùng lúc; điều đó phụ thuộc vào backend và quy trình vận hành.
+The `.terraform.lock.hcl` file does not provide this mechanism. Committing the lock file does not prevent two people from running `terraform apply` at the same time; that protection depends on the backend and operational workflow.
 
-## 5. Saved plan: kế hoạch thay đổi đã lưu
+## 5. Saved plan: stored change plan
 
-Lệnh `terraform plan` đọc cấu hình, state và thông tin provider để tính toán các thay đổi dự kiến. Nếu chạy không có `-out`, Terraform hiển thị kế hoạch trên terminal. Nếu cần lưu lại kế hoạch để áp dụng đúng nội dung đã review, có thể dùng:
+The `terraform plan` command reads configuration, state, and provider data to compute proposed changes. When run without `-out`, Terraform displays the plan in the terminal. If you need to save the plan to apply the exact reviewed contents, you can use:
 
 ```bash
 terraform plan -out=change.tfplan
 ```
 
-Tệp `change.tfplan` là saved plan ở định dạng nhị phân. Có thể đọc nội dung dễ hiểu bằng:
+The `change.tfplan` file is a saved plan in binary format. You can inspect its contents in human-readable form using:
 
 ```bash
 terraform show change.tfplan
 ```
 
-Và áp dụng chính kế hoạch đã lưu bằng:
+And apply that exact saved plan using:
 
 ```bash
 terraform apply change.tfplan
 ```
 
-Khi truyền tệp plan đã lưu vào `terraform apply`, Terraform thực hiện các hành động trong kế hoạch đó và không yêu cầu tạo lại một kế hoạch tương tác mới. Nếu state hoặc điều kiện liên quan đã thay đổi khiến plan không còn áp dụng được, Terraform có thể từ chối và yêu cầu lập plan mới.
+When passing a saved plan file to `terraform apply`, Terraform executes the actions in that plan without prompting to generate a new interactive plan. If state or related conditions have changed such that the plan can no longer be applied, Terraform may reject it and require generating a new plan.
 
-### Vì sao không commit saved plan?
+### Why not commit saved plans?
 
-Saved plan có thể chứa dữ liệu nhạy cảm và thông tin về tài nguyên, kể cả các giá trị được đánh dấu `sensitive`. Định dạng nhị phân cũng không phù hợp để review bằng diff Git. Kế hoạch còn gắn với trạng thái và thời điểm tạo ra nó; lưu lâu hoặc dùng lại sau khi môi trường đã thay đổi có thể khiến nó lỗi thời.
+Saved plans can contain sensitive data and resource details, including values marked `sensitive`. The binary format is also unsuitable for review via Git diffs. Furthermore, a plan is tied to the state and moment it was created; keeping it around or reusing it after the environment has changed can render it stale.
 
-Vì vậy, không đưa `*.tfplan` hoặc tệp saved plan tương tự vào repository. Nếu quy trình CI/CD cần chuyển plan từ bước review sang bước apply, hãy dùng artifact storage riêng có phân quyền, mã hóa, thời hạn lưu ngắn và liên kết rõ với commit, workspace hoặc môi trường đã tạo plan. Chỉ người hoặc workload được phê duyệt mới có quyền đọc và sử dụng artifact đó.
+Therefore, do not put `*.tfplan` or similar saved plan files in the repository. If a CI/CD workflow needs to pass a plan from a review step to an apply step, use dedicated artifact storage with access control, encryption, short retention periods, and clear linkage to the commit, workspace, or environment that produced the plan. Only authorized people or workloads should have permission to read and use that artifact.
 
-Đầu ra dạng văn bản từ `terraform plan` cũng cần được xem xét trước khi đăng lên pull request hoặc hệ thống log công khai. Nó có thể hiển thị thông tin nội bộ và một số giá trị không nên chia sẻ rộng rãi. Đầu ra JSON từ `terraform show -json` đặc biệt cần được bảo vệ vì có thể chứa nhiều dữ liệu cấu trúc và giá trị nhạy cảm.
+Text output from `terraform plan` should also be reviewed before posting to pull requests or public log systems. It can expose internal details and values that should not be widely shared. JSON output from `terraform show -json` especially requires protection because it can contain rich structured data and sensitive values.
 
-## 6. Cấu hình `.gitignore` cho repository Terraform
+## 6. Configuring `.gitignore` for a Terraform repository
 
-Repository cần bỏ qua dữ liệu có thể tái tạo, state cục bộ, plan đã lưu và các tệp sự cố. Ví dụ:
+The repository should ignore reproducible working data, local state, saved plans, and crash logs. Example:
 
 ```gitignore
 # Terraform working directory
@@ -229,9 +229,9 @@ override.tf.json
 *_override.tf.json
 ```
 
-Không thêm `.terraform.lock.hcl` vào danh sách ignore. Đây là tệp dependency cần được commit để các môi trường dùng lựa chọn provider nhất quán.
+Do not add `.terraform.lock.hcl` to the ignore list. This is a dependency file that should be committed so environments use consistent provider selections.
 
-Không nhất thiết phải ignore tất cả `*.tfvars` một cách máy móc. Một số dự án commit các tệp biến mẫu hoặc giá trị mặc định không nhạy cảm. Với tệp chứa mật khẩu, token, private key hoặc dữ liệu nhạy cảm, hãy loại khỏi Git và dùng secret manager hoặc cơ chế cấp bí mật của CI/CD. Có thể thêm các đường dẫn cụ thể vào `.gitignore`, ví dụ:
+You do not necessarily have to ignore all `*.tfvars` mechanically. Some projects commit sample variable files or non-sensitive default values. For files containing passwords, tokens, private keys, or sensitive data, exclude them from Git and use a secret manager or CI/CD secret injection. You can add specific paths to `.gitignore`, for example:
 
 ```gitignore
 # Examples: ignore only local files that contain secrets
@@ -240,58 +240,58 @@ secrets.auto.tfvars
 local.private.tfvars
 ```
 
-Tệp mẫu có thể được commit nếu đã loại bỏ bí mật và dùng giá trị giả, ví dụ `terraform.tfvars.example`. Cần thống nhất quy ước đặt tên trong nhóm để tránh nhầm tệp mẫu với tệp chứa thông tin thật.
+Template files can be committed once secrets are removed and dummy values are used, such as `terraform.tfvars.example`. Align naming conventions across the team to avoid confusing template files with files containing real data.
 
-Sau khi cập nhật `.gitignore`, kiểm tra những gì Git đang theo dõi:
+After updating `.gitignore`, verify what Git is tracking:
 
 ```bash
 git status --short
 git check-ignore -v .terraform/ terraform.tfstate change.tfplan
 ```
 
-`git check-ignore -v` giúp xác định quy tắc nào đang bỏ qua một đường dẫn. Nếu một tệp đã được Git theo dõi từ trước, thêm quy tắc ignore không tự bỏ tệp đó khỏi index. Cần gỡ khỏi index một cách có chủ đích, ví dụ:
+`git check-ignore -v` identifies which rule ignores a given path. If a file was already tracked by Git beforehand, adding an ignore rule will not automatically remove it from the index. You must untrack it intentionally, for example:
 
 ```bash
 git rm --cached terraform.tfstate
 ```
 
-Lệnh trên chỉ bỏ tệp khỏi index của Git, không xóa tệp trong working tree. Nếu state đã từng được commit hoặc đẩy lên remote, việc này không xóa các bản sao trong lịch sử; hãy coi đó là một sự cố dữ liệu và thực hiện quy trình xử lý, thu hồi hoặc xoay vòng bí mật phù hợp.
+This command only removes the file from Git's index without deleting it from the working tree. If state was ever committed or pushed to a remote, this does not purge copies from history; treat it as a data incident and execute appropriate remediation, credential revocation, or rotation procedures.
 
-## 7. Nên commit gì trong dự án Terraform?
+## 7. What should be committed in a Terraform project?
 
-Một repository thường cần giữ các tệp mô tả hạ tầng và dependency đã được nhóm review:
+A repository typically retains infrastructure configurations and dependencies reviewed by the team:
 
-| Nên commit | Chỉ commit khi đã kiểm tra | Không commit |
+| Should commit | Commit only after inspection | Do not commit |
 | --- | --- | --- |
-| Tệp cấu hình `.tf`, cấu trúc module, tài liệu và ví dụ không chứa bí mật. | Tệp `.tfvars` chứa tham số môi trường nhưng đã xác nhận không có secret và phù hợp chính sách dự án. | Thư mục `.terraform/`. |
-| `.terraform.lock.hcl`. | Tệp output hoặc báo cáo plan đã được làm sạch, được phép công khai và có mục đích review rõ ràng. | `terraform.tfstate`, state backup và mọi state export. |
-| Tệp biến mẫu như `terraform.tfvars.example`. | Tệp cấu hình backend mẫu đã bỏ thông tin định danh hoặc bí mật của môi trường. | Saved plan như `change.tfplan`, `*.tfplan` hoặc artifact plan nhạy cảm. |
-| `.gitignore`, tài liệu quy trình và cấu hình kiểm tra CI/CD. | Tệp cấu hình môi trường không nhạy cảm theo chính sách lưu trữ của tổ chức. | Credential, private key, token, tệp secret và log có thể chứa dữ liệu nhạy cảm. |
+| `.tf` configuration files, module structure, docs, and secret-free examples. | `.tfvars` files containing environment parameters verified to have no secrets and comply with project policy. | `.terraform/` directory. |
+| `.terraform.lock.hcl`. | Sanitized output files or plan reports cleared for disclosure with a clear review purpose. | `terraform.tfstate`, state backups, and any state exports. |
+| Sample variable files such as `terraform.tfvars.example`. | Sample backend configuration files stripped of environment identifiers or secrets. | Saved plans such as `change.tfplan`, `*.tfplan`, or sensitive plan artifacts. |
+| `.gitignore`, workflow docs, and CI/CD check configurations. | Non-sensitive environment configs per organizational storage policy. | Credentials, private keys, tokens, secret files, and logs that may contain sensitive data. |
 
-Quyết định commit cần xét cả nội dung và chính sách của tổ chức. Tên tệp không bảo đảm tệp đó an toàn: một tệp `.tf` hoặc log vẫn có thể chứa bí mật nếu người viết đưa giá trị trực tiếp vào cấu hình.
+Commit decisions must consider both content and organizational policy. Filenames do not guarantee a file is safe: a `.tf` file or log can still contain secrets if an author puts values directly into the configuration.
 
-## 8. Quy trình Git cho thay đổi Terraform
+## 8. Git workflow for Terraform changes
 
-Một luồng làm việc có kiểm soát có thể tổ chức như sau:
+A controlled workflow can be structured as follows:
 
 ```mermaid
 flowchart TD
     A[Clone repository] --> B[terraform init]
-    B --> C[Chỉnh sửa cấu hình HCL]
-    C --> D[terraform fmt và validate]
-    D --> E[Review diff cấu hình và lock file]
-    E --> F[Commit và mở pull request]
-    F --> G[CI tạo terraform plan]
-    G --> H[Review plan theo môi trường]
-    H --> I{Được phê duyệt?}
-    I -- Chưa --> J[Điều chỉnh hoặc đóng yêu cầu]
-    I -- Rồi --> K[Apply theo quy trình được duyệt]
-    K --> L[Kiểm tra kết quả và lưu dấu vết triển khai]
+    B --> C[Edit HCL configuration]
+    C --> D[terraform fmt and validate]
+    D --> E[Review configuration and lock file diff]
+    E --> F[Commit and open pull request]
+    F --> G[CI generates terraform plan]
+    G --> H[Review plan per environment]
+    H --> I{Approved?}
+    I -- No --> J[Revise or close request]
+    I -- Yes --> K[Apply per approved workflow]
+    K --> L[Verify results and record deployment audit trail]
 ```
 
-Trong luồng này, Git lưu cấu hình, lock file và lịch sử review. Backend lưu state. Saved plan được tạo trong bước CI hoặc trong môi trường triển khai và chỉ lưu ở nơi phù hợp nếu cần chuyển tiếp sang bước apply.
+In this flow, Git stores configurations, the lock file, and review history. The backend stores state. Saved plans are produced in CI or the deployment environment and stored appropriately only if carried forward to the apply step.
 
-### Bước 1: Đồng bộ repository và khởi tạo
+### Step 1: Sync repository and initialize
 
 ```bash
 git switch main
@@ -299,9 +299,9 @@ git pull --ff-only
 terraform init
 ```
 
-Nếu pipeline hoặc môi trường cần tuân thủ lock file nghiêm ngặt, dùng `terraform init -lockfile=readonly`. Với remote backend, xác nhận đang làm việc đúng workspace hoặc phạm vi state của môi trường dự kiến.
+If a pipeline or environment must strictly adhere to the lock file, use `terraform init -lockfile=readonly`. With a remote backend, verify you are operating in the intended workspace or state scope for the target environment.
 
-### Bước 2: Kiểm tra thay đổi trước khi commit
+### Step 2: Verify changes before committing
 
 ```bash
 terraform fmt -check -recursive
@@ -310,11 +310,11 @@ git status --short
 git diff -- . ':!*.tfstate'
 ```
 
-Review cả cấu hình HCL và `.terraform.lock.hcl`. Nếu lock file thay đổi ngoài dự kiến, tìm nguyên nhân trước khi commit. Không đưa state, plan hoặc tệp bí mật vào staging.
+Review both HCL configuration and `.terraform.lock.hcl`. If the lock file changed unexpectedly, investigate the cause before committing. Do not stage state, plans, or secret files.
 
-### Bước 3: Tạo pull request và plan
+### Step 3: Create pull request and plan
 
-Sau khi thay đổi được commit, pipeline nên khởi tạo đúng phiên bản CLI và provider, rồi tạo plan cho đúng môi trường. Ví dụ:
+After changes are committed, the pipeline should initialize the right CLI and provider versions, then generate a plan for the target environment. For example:
 
 ```bash
 terraform init -lockfile=readonly
@@ -322,40 +322,40 @@ terraform plan -out=review.tfplan
 terraform show review.tfplan
 ```
 
-Nếu cần lưu plan để bước apply sử dụng chính xác kết quả đã review, chuyển tệp qua artifact storage được bảo vệ. Không đẩy tệp đó vào Git. Pull request cần cho reviewer biết phạm vi môi trường, commit được kiểm tra, thay đổi dự kiến và yêu cầu phê duyệt tương ứng.
+If the plan must be preserved so the apply step executes the exact reviewed result, pass the file via protected artifact storage. Do not push that file to Git. Pull requests should give reviewers visibility into the environment scope, tested commit, proposed changes, and required approvals.
 
-### Bước 4: Apply và xác minh
+### Step 4: Apply and verify
 
-Sau khi đáp ứng phê duyệt, pipeline hoặc người có quyền thực hiện apply theo quy trình của môi trường. Nếu dùng saved plan đã review, áp dụng đúng artifact được tạo từ commit tương ứng. Sau triển khai, kiểm tra kết quả thực tế, theo dõi lỗi và bảo đảm state được backend cập nhật thành công.
+Once approvals are met, the pipeline or authorized operator executes apply following the environment's workflow. If using a reviewed saved plan, apply the exact artifact generated from the corresponding commit. After deployment, verify actual results, check for errors, and ensure state was updated successfully in the backend.
 
-Không dùng lại plan cũ sau khi có thay đổi cấu hình, state hoặc điều kiện môi trường làm mất hiệu lực của kế hoạch. Khi Terraform từ chối plan vì không còn hợp lệ, cần tạo và review plan mới.
+Never reuse an old plan after configuration, state, or environmental changes invalidate it. When Terraform rejects a plan as stale, generate and review a fresh plan.
 
-## 9. Các tình huống thường gặp
+## 9. Common scenarios
 
-| Tình huống | Nguyên nhân hoặc rủi ro | Cách xử lý |
+| Scenario | Cause or risk | Resolution |
 | --- | --- | --- |
-| `.terraform/` xuất hiện trong `git status` | Repository chưa ignore thư mục làm việc hoặc thư mục đã được track. | Thêm `/.terraform/` vào `.gitignore`; nếu đã track, gỡ khỏi index sau khi xác nhận đúng đường dẫn. |
-| `.terraform.lock.hcl` thay đổi sau `terraform init` | Provider mới được thêm, lock file chưa có lựa chọn cho nền tảng hiện tại hoặc lệnh nâng cấp đã được chạy. | Review diff, kiểm tra phiên bản và checksum; chỉ commit khi thay đổi có chủ đích. |
-| CI báo lock file cần cập nhật | Cấu hình provider và lock file không đồng bộ, hoặc pipeline dùng chế độ readonly. | Cập nhật lock file trong môi trường phát triển, review và commit; không tắt readonly để che giấu sai lệch trong pipeline. |
-| State bị conflict hoặc đang bị khóa | Nhiều tiến trình cùng thao tác hoặc lần chạy trước kết thúc bất thường. | Xác định tiến trình giữ khóa và backend; chờ hoặc xử lý theo quy trình sự cố. Chỉ force-unlock sau khi xác minh an toàn. |
-| State bị commit lên Git | `.gitignore` thiếu quy tắc hoặc tệp đã được track trước đó. | Ngăn chia sẻ tiếp, báo người phụ trách, xử lý lịch sử và bản sao theo quy trình; đánh giá, thu hồi hoặc xoay vòng bí mật có thể đã lộ. |
-| Apply báo saved plan không còn hợp lệ | State hoặc điều kiện liên quan đã thay đổi kể từ lúc plan được tạo. | Tạo plan mới, review lại và xin phê duyệt theo quy trình. |
-| Thành viên khác nhau chọn provider khác phiên bản | Lock file không được commit hoặc mỗi người tự nâng cấp dependency. | Commit lock file, dùng `terraform init` theo lock file và chỉ nâng cấp qua thay đổi được review. |
+| `.terraform/` appears in `git status` | Repository is missing an ignore rule for the working directory or the directory is already tracked. | Add `/.terraform/` to `.gitignore`; if already tracked, remove from the index after verifying the path. |
+| `.terraform.lock.hcl` changes after `terraform init` | A new provider was added, the lock file lacks selections for the current platform, or an upgrade command ran. | Review the diff, verify versions and checksums; commit only when changes are intentional. |
+| CI reports lock file needs updating | Provider configuration and lock file are out of sync, or the pipeline uses readonly mode. | Update the lock file in a dev environment, review, and commit; do not disable readonly to hide discrepancies in CI. |
+| State conflicts or is locked | Multiple processes operating concurrently or a previous run terminated abnormally. | Identify the process holding the lock and check the backend; wait or follow incident procedures. Only force-unlock after verifying it is safe. |
+| State committed to Git | `.gitignore` lacked rules or the file was previously tracked. | Stop further sharing, notify owners, remediate history and copies per procedure; assess, revoke, or rotate potentially exposed secrets. |
+| Apply reports saved plan is no longer valid | State or relevant conditions changed since the plan was created. | Generate a new plan, review it again, and obtain approvals per workflow. |
+| Different team members select different provider versions | Lock file was not committed or members upgraded dependencies individually. | Commit the lock file, run `terraform init` honoring the lock file, and upgrade only via reviewed changes. |
 
-## 10. Checklist trước khi đưa thay đổi lên Git
+## 10. Checklist before pushing Terraform changes to Git
 
-Trước khi mở pull request hoặc chạy pipeline triển khai, hãy kiểm tra:
+Before opening a pull request or running a deployment pipeline, check:
 
-1. Các tệp `.tf` và module chỉ chứa cấu hình, không nhúng credential hoặc bí mật.
-2. `.terraform/` được bỏ qua bởi Git.
-3. `.terraform.lock.hcl` được theo dõi và thay đổi của nó đã được review.
-4. `terraform.tfstate`, state backup và các bản export state không nằm trong staging hoặc commit.
-5. Saved plan không được commit; nếu cần chuyển sang bước apply, artifact được lưu trong nơi có phân quyền và thời hạn phù hợp.
-6. Các tệp biến chứa bí mật được quản lý qua secret manager hoặc cơ chế cấp secret của môi trường.
-7. Pipeline sử dụng phiên bản Terraform CLI và provider phù hợp với repository.
-8. Plan được tạo cho đúng môi trường và được review trước khi apply.
-9. Backend có cấu hình truy cập, bảo vệ state và locking phù hợp với số lượng người hoặc pipeline cùng thao tác.
+1. `.tf` files and modules contain only configuration, with no embedded credentials or secrets.
+2. `.terraform/` is ignored by Git.
+3. `.terraform.lock.hcl` is tracked and its changes have been reviewed.
+4. `terraform.tfstate`, state backups, and state exports are not staged or committed.
+5. Saved plans are not committed; if carried into an apply step, artifacts are stored with appropriate permissions and retention.
+6. Variable files containing secrets are managed via a secret manager or environment secret injection.
+7. Pipelines use Terraform CLI and provider versions matching the repository.
+8. Plans are generated for the correct environment and reviewed before applying.
+9. The backend has access controls, state protection, and locking suited to the number of users or pipelines operating concurrently.
 
-## Kết luận
+## Conclusion
 
-Quản lý Terraform trong Git cần tách bạch mã nguồn, dependency và dữ liệu vận hành. Thư mục `.terraform/` có thể tái tạo nên được bỏ qua; `.terraform.lock.hcl` cần commit để giữ lựa chọn provider nhất quán; state phải được lưu ở backend an toàn; saved plan cần được bảo vệ như artifact vận hành và không đưa vào repository. Khi kết hợp `.gitignore`, review lock file, backend có kiểm soát truy cập và quy trình pull request, plan, apply rõ ràng, nhóm có thể tái lập thay đổi hạ tầng và giảm rủi ro rò rỉ dữ liệu hoặc ghi state đồng thời.
+Managing Terraform in Git requires separating source code, dependencies, and operational data. The `.terraform/` directory is reproducible and should be ignored; `.terraform.lock.hcl` should be committed to keep provider selections consistent; state must be stored in a secure backend; saved plans must be protected as operational artifacts and kept out of the repository. Combining `.gitignore`, lock file reviews, access-controlled backends, and clear pull request, plan, and apply workflows allows teams to reproduce infrastructure changes and reduce the risk of data leaks or concurrent state writes.

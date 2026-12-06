@@ -1,25 +1,25 @@
-# Metadata, trạng thái xử lý và vòng đời của tệp
+# File Metadata, Processing State, and Lifecycle
 
-Người dùng tải một tệp PDF 400 MB lên hệ thống quản lý hồ sơ. Object storage trả thành công, nhưng hệ thống còn phải kiểm tra kích thước, định dạng, mã độc, quyền truy cập và tạo bản xem trước. Nếu API lập tức trả “tệp sẵn sàng” thì người khác có thể tải nội dung chưa được kiểm duyệt. Nếu client mất mạng rồi tải lại, hai bản tệp và hai lượt xử lý có thể được tạo. Nếu người dùng xóa tệp đúng lúc worker đang tạo thumbnail, một bản sao có thể xuất hiện trở lại.
+A user uploads a 400 MB PDF to a records management system. Object storage returns success, yet the system still needs to verify size, format, malware, access permissions, and generate previews. If the API immediately reports "file ready," others could download unvetted content. If the client loses connectivity and re-uploads, duplicate files and duplicate processing runs could be created. If the user deletes the file right as a worker generates a thumbnail, a copy could reappear.
 
-Đây là bài toán **metadata, trạng thái xử lý và vòng đời của tệp**, thuộc chương **Tệp và dữ liệu lớn** của module **INTEGRATION_API_REST**. REST API cần mô hình hóa **tài nguyên tệp** độc lập với byte nội dung, khai báo rõ chuyển trạng thái, HTTP status, quyền, idempotency, cache và tính nhất quán giữa database với object storage. Ví dụ sử dụng HTTP, Java/Spring Boot và PostgreSQL; nguyên lý áp dụng tương tự cho công nghệ khác.
+This is the problem of **file metadata, processing state, and lifecycle**, part of the **Files and Large Payloads** chapter in module **INTEGRATION_API_REST**. A REST API must model the **file resource** independently from its content bytes, explicitly declaring state transitions, HTTP statuses, permissions, idempotency, caching, and consistency between the database and object storage. Examples use HTTP, Java/Spring Boot, and PostgreSQL; the principles apply similarly to other stacks.
 
-**Sau bài học**, người học có thể thiết kế upload trực tiếp hoặc qua API, phản hồi bất đồng bộ 201/202/200, chỉ cho tải khi `READY`, bảo vệ thao tác hoàn tất/xóa trước race, và kiểm thử vòng đời với ít nhất hai tenant.
+**After this lesson**, you will be able to design direct or API-proxied uploads, respond asynchronously with 201/202/200, permit downloads only when `READY`, protect completion and deletion against races, and test the lifecycle across at least two tenants.
 
-## 1. Metadata và content là hai tài nguyên liên quan
+## 1. Metadata and content are two related resources
 
-**Metadata** lưu danh tính, quyền, trạng thái và thông tin kiểm chứng; **content** là byte trong object storage. Metadata có thể tồn tại khi byte chưa upload hoặc chưa đạt kiểm duyệt.
+**Metadata** stores identity, permissions, state, and verification details; **content** is the bytes inside object storage. Metadata may exist before bytes are uploaded or before they pass inspection.
 
-| Metadata | Nguồn | Nguyên tắc |
+| Metadata | Source | Principle |
 |---|---|---|
-| `id`, `tenantId`, owner, ACL | Backend | ID ổn định; tenant/quyền được xác minh, không tin client |
-| `name`, `declaredMediaType`, `expectedSizeBytes` | Client | Chỉ là khai báo; không dùng tên làm storage key |
-| `sizeBytes`, `mediaType`, `sha256` | Object storage/processor | Chỉ công bố là *verified* khi đã xác minh byte |
-| `status`, `version`, timestamps | Database workflow | Chuyển trạng thái nguyên tử, có thể dùng ETag |
-| Storage key/version, scan findings | Nội bộ | Không tiết lộ bucket/key và chi tiết engine quét |
+| `id`, `tenantId`, owner, ACL | Backend | Stable ID; verified tenant/permissions, never trust client |
+| `name`, `declaredMediaType`, `expectedSizeBytes` | Client | Declared hints only; never use name as storage key |
+| `sizeBytes`, `mediaType`, `sha256` | Object storage/processor | Only expose as *verified* after byte inspection |
+| `status`, `version`, timestamps | Database workflow | Atomic state transitions; usable for ETag |
+| Storage key/version, scan findings | Internal | Never expose bucket/key or scanner engine internals |
 
-Ví dụ response metadata khi đã xử lý:
- 
+Example metadata response after processing:
+
 ```http
 HTTP/1.1 200 OK
 Content-Type: application/json
@@ -37,66 +37,66 @@ ETag: "file-v4"
 }
 ```
 
-`GET /api/v1/files/{id}` lấy metadata; `GET /api/v1/files/{id}/content` lấy byte **sau xác thực/quyền và khi READY**. Không nhét file lớn vào JSON dưới dạng Base64. Checksum SHA-256, nếu trả cho client, phải là giá trị tính trên **byte đã xác minh**, không đơn giản copy khai báo từ upload request.
+`GET /api/v1/files/{id}` retrieves metadata; `GET /api/v1/files/{id}/content` retrieves bytes **after auth/permissions and when READY**. Do not embed large files in JSON as Base64. Any SHA-256 checksum returned to clients must be computed over **verified bytes**, not simply copied from the upload request declaration.
 
-## 2. Trạng thái là một hợp đồng nghiệp vụ
+## 2. State is a business contract
 
-Một mô hình đơn giản nhưng đủ xử lý lỗi:
+A simple model that still handles failures well:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_UPLOAD: Tạo file record/upload session
-    PENDING_UPLOAD --> VERIFYING: Client báo tải xong
-    PENDING_UPLOAD --> EXPIRED: Quá hạn chưa hoàn tất
-    VERIFYING --> SCANNING: Đã xác minh object
-    VERIFYING --> REJECTED: Sai kích thước/checksum/policy
-    SCANNING --> READY: Kiểm tra bắt buộc đạt
-    SCANNING --> REJECTED: Phát hiện nội dung bị cấm
-    SCANNING --> FAILED: Hạ tầng scan gặp lỗi
-    FAILED --> SCANNING: Retry có kiểm soát
-    READY --> DELETING: Xóa được chấp nhận
-    REJECTED --> DELETING: Cleanup/quyết định xóa
-    EXPIRED --> DELETING: Dọn session và object mồ côi
-    DELETING --> DELETED: Dọn dữ liệu theo phạm vi hoàn tất
+    [*] --> PENDING_UPLOAD: Create file record/upload session
+    PENDING_UPLOAD --> VERIFYING: Client signals upload done
+    PENDING_UPLOAD --> EXPIRED: Deadline passed without completion
+    VERIFYING --> SCANNING: Object verified
+    VERIFYING --> REJECTED: Size/checksum/policy mismatch
+    SCANNING --> READY: Mandatory checks passed
+    SCANNING --> REJECTED: Prohibited content detected
+    SCANNING --> FAILED: Scan infrastructure error
+    FAILED --> SCANNING: Controlled retry
+    READY --> DELETING: Delete accepted
+    REJECTED --> DELETING: Cleanup/delete decision
+    EXPIRED --> DELETING: Clean up session and orphan object
+    DELETING --> DELETED: Scoped data cleanup completed
     DELETED --> [*]
 ```
 
-| Trạng thái | Có cho tải content? | Ý nghĩa đối với client |
+| State | Content downloadable? | Meaning to client |
 |---|---|---|
-| `PENDING_UPLOAD` | Không | Metadata đã tạo, còn chờ byte nội dung |
-| `VERIFYING` | Không | Đang đối chiếu object thực tế với hợp đồng upload |
-| `SCANNING` | Không | Đang quét mã độc, loại nội dung, chính sách hoặc xử lý bắt buộc |
-| `READY` | **Có**, nếu đủ quyền | Tệp đạt tiêu chí công bố đã định nghĩa |
-| `REJECTED` | Không | Bị từ chối theo chính sách; chỉ công bố mã lý do an toàn |
-| `FAILED` | Không | Lỗi hạ tầng xử lý; có thể thử lại ở backend |
-| `EXPIRED` | Không | Session upload đã hết hiệu lực mà chưa hoàn thành |
-| `DELETING`/`DELETED` | Không | Quyền đọc nội dung đã bị thu hồi; dữ liệu đang được dọn hoặc đã dọn |
+| `PENDING_UPLOAD` | No | Metadata created; awaiting content bytes |
+| `VERIFYING` | No | Checking actual object against upload contract |
+| `SCANNING` | No | Scanning for malware, content type, policy, or mandatory processing |
+| `READY` | **Yes**, if authorized | File meets defined publication criteria |
+| `REJECTED` | No | Denied by policy; expose only safe reason codes |
+| `FAILED` | No | Processing infrastructure failure; backend may retry |
+| `EXPIRED` | No | Upload session expired before completion |
+| `DELETING`/`DELETED` | No | Read access revoked; data is being or has been cleaned up |
 
-**Bất biến quan trọng:** chỉ `READY` mới được truy cập nội dung; `READY` đòi hỏi đã có object đúng phiên bản, vượt qua mọi bước kiểm tra **bắt buộc**. Nếu chỉ thumbnail là tác vụ tùy chọn, có thể để file `READY` trong khi thumbnail có trạng thái riêng; nếu thumbnail là yêu cầu bảo mật hay nghiệp vụ bắt buộc, phải chờ nó trước khi READY. Quy tắc cần được ghi rõ, không dựa vào tên trạng thái mơ hồ.
+**Critical invariant:** only `READY` grants content access; `READY` requires an exact-versioned object that has passed all **mandatory** checks. If thumbnails are optional, the file can become `READY` while the thumbnail carries its own status; if a thumbnail is a security or mandatory business requirement, wait for it before setting READY. Rules must be stated explicitly rather than relying on ambiguous state names.
 
-Không hồi sinh `DELETING` thành `READY` chỉ vì sự kiện scan đến trễ. Mọi worker phải cập nhật có điều kiện theo trạng thái và version.
+Never resurrect `DELETING` back to `READY` because a scan event arrived late. Every worker must perform conditional updates keyed on state and version.
 
-## 3. Hợp đồng REST và HTTP status
+## 3. REST contract and HTTP status codes
 
-| Hành động | URI/method tham khảo | Thành công |
+| Action | Reference URI/method | Success |
 |---|---|---|
-| Tạo file metadata và upload session | `POST /api/v1/files/uploads` | **201 Created** + `Location`, PENDING_UPLOAD |
-| Chuyển byte | Signed PUT storage hoặc upload endpoint API | 200/201/204 **của storage**, chưa READY |
-| Xác nhận đủ byte và yêu cầu scan | `POST /api/v1/files/{id}/completions` | **202 Accepted** sau commit trạng thái/outbox |
-| Đọc metadata/trạng thái | `GET /api/v1/files/{id}` | **200 OK** kể cả SCANNING, FAILED |
-| Đọc content | `GET /api/v1/files/{id}/content` | **200 stream** hoặc **302** signed redirect khi READY |
-| Thay metadata | `PATCH /api/v1/files/{id}` | 200/204; 412 nếu If-Match sai |
-| Xóa | `DELETE /api/v1/files/{id}` | **202** nếu cleanup nền, hoặc 204 theo hợp đồng |
+| Create file metadata and upload session | `POST /api/v1/files/uploads` | **201 Created** + `Location`, PENDING_UPLOAD |
+| Transfer bytes | Signed storage PUT or API upload endpoint | Storage 200/201/204, not yet READY |
+| Confirm bytes uploaded and request scan | `POST /api/v1/files/{id}/completions` | **202 Accepted** after committing state/outbox |
+| Read metadata/status | `GET /api/v1/files/{id}` | **200 OK** even during SCANNING, FAILED |
+| Read content | `GET /api/v1/files/{id}/content` | **200 stream** or **302** signed redirect when READY |
+| Update metadata | `PATCH /api/v1/files/{id}` | 200/204; 412 if If-Match fails |
+| Delete | `DELETE /api/v1/files/{id}` | **202** if background cleanup, or 204 per contract |
 
-Không dùng GET để kích hoạt completion hoặc scan vì GET phải an toàn về ngữ nghĩa. Các URI là quy ước thiết kế, không phải đường dẫn chuẩn bắt buộc.
+Never use GET to trigger completion or scanning because GET must be semantically safe. These URIs are design conventions, not mandatory standard paths.
 
-**Phân biệt lỗi:** 400 dữ liệu/cú pháp sai; 401 + `WWW-Authenticate` khi chưa xác thực; 403/404 khi ngoài quyền; **409** khi content chưa READY hoặc sai trạng thái; **412/428** cho `If-Match` sai/thiếu nếu bắt buộc; **413** khi request quá lớn; **415** với media type request không được hỗ trợ; **422** với nội dung hợp lệ về cú pháp nhưng không đạt ràng buộc nếu contract chọn; 429/503 cho quá tải/lỗi tạm. Scanner timeout phải thành FAILED/retry, **không** gán nhãn malware REJECTED.
+**Distinguishing errors:** 400 malformed data/syntax; 401 + `WWW-Authenticate` when unauthenticated; 403/404 when unauthorized; **409** when content is not READY or state conflicts; **412/428** for invalid/missing required `If-Match`; **413** when request is too large; **415** for unsupported request media type; **422** for syntactically valid content failing constraints if chosen by contract; 429/503 for rate limits/transient failures. Scanner timeouts must transition to FAILED/retry, **never** label them as malware REJECTED.
 
-## 4. Luồng HTTP: tạo session, upload byte, xác nhận
+## 4. HTTP flow: create session, upload bytes, confirm
 
-Với file lớn, **client tải byte trực tiếp vào private/quarantine storage**; API chịu trách nhiệm quyền, metadata và trạng thái.
+For large files, **the client uploads bytes directly to private/quarantine storage**; the API owns permissions, metadata, and state.
 
-**1. Khởi tạo.** Client dùng một `Idempotency-Key` cho một ý định tải tệp, giữ nguyên khi retry:
+**1. Initiate.** The client uses one `Idempotency-Key` per upload intent and keeps it identical across retries:
 
 ```http
 POST /api/v1/files/uploads HTTP/1.1
@@ -130,9 +130,9 @@ Cache-Control: no-store
 }
 ```
 
-**2. Upload.** Client PUT byte tới URL cùng các header đã cấp; storage có thể trả 200/201/204 theo provider. **Đây chưa phải READY**. Signed URL là quyền truy cập tạm thời dạng bearer: không log/copy, giới hạn method, key, TTL và kích thước/checksum theo **khả năng thực của provider**. Với multipart phải hoàn tất các part theo protocol storage; ETag object không mặc nhiên là MD5/SHA-256.
+**2. Upload.** The client PUTs bytes to the URL with the issued headers; storage may return 200/201/204 depending on provider. **This is not READY yet.** A signed URL is a temporary bearer capability: never log/copy it, and restrict method, key, TTL, and size/checksum according to **actual provider capabilities**. With multipart uploads, complete parts per storage protocol; an object ETag is not inherently MD5/SHA-256.
 
-**3. Xác nhận.** Sau khi upload xong, client yêu cầu API kiểm tra object:
+**3. Confirm.** After uploading, the client asks the API to verify the object:
 
 ```http
 POST /api/v1/files/4cae32d0-4f75-47c4-8aca-c482fb930873/completions HTTP/1.1
@@ -150,29 +150,29 @@ Cache-Control: no-store
 {"id":"4cae32d0-4f75-47c4-8aca-c482fb930873","status":"SCANNING"}
 ```
 
-API chỉ trả 202 sau khi **tự xác minh đúng object/session/size/version/checksum** và commit SCANNING + outbox. Client gửi completion lặp phải được nhận diện: khi SCANNING có thể trả 202, khi READY trả 200, không tạo job mới. Nếu object chưa đầy đủ, bị thay, sai kích thước hoặc hết hạn, không tự công bố READY; áp mã lỗi/trạng thái và retry policy đã tài liệu hóa.
+The API returns 202 only after **independently verifying the exact object/session/size/version/checksum** and committing SCANNING + outbox. Duplicate completion requests must be recognized: return 202 when SCANNING, 200 when READY, without creating new jobs. If the object is incomplete, altered, wrong-sized, or expired, never mark READY; apply documented error codes/states and retry policies.
 
-## 5. Chọn upload qua API hay storage trực tiếp
+## 5. Choosing API upload vs. direct storage upload
 
-| Cách | Phù hợp | Kiểm soát |
+| Approach | Best suited for | Controls |
 |---|---|---|
-| Spring `multipart/form-data` | Tệp nhỏ/vừa; API xử lý upload | Giới hạn ở gateway/Servlet, stream thay vì `MultipartFile.getBytes()` với file lớn; dọn temp |
-| Signed PUT/POST tới storage | Tệp lớn, giảm tải API | Quarantine/private bucket, key/TTL/method giới hạn, verify object sau tải |
-| Multipart/resumable upload | File rất lớn, mạng di động không ổn định | Part/checksum/offset, resume theo upload ID, abort session quá hạn |
+| Spring `multipart/form-data` | Small/medium files; API handles upload | Limits at gateway/Servlet, stream instead of `MultipartFile.getBytes()` for larger files; clean temp |
+| Signed PUT/POST to storage | Large files, offloading API | Quarantine/private bucket, scoped key/TTL/method, verify object post-upload |
+| Multipart/resumable upload | Very large files, unstable mobile networks | Part/checksum/offset, resume by upload ID, abort expired sessions |
 
-Với Spring MVC, `MultipartFile` có thể dùng bộ nhớ hoặc tệp tạm tùy cấu hình. Đặt max request/part size và quota ở **nhiều lớp**, không tin `Content-Length` do client gửi. Direct upload giảm tải application server nhưng **không loại bỏ** xác thực, kiểm duyệt và chống trùng completion. ETag của object multipart hoặc object có mã hóa **không mặc nhiên là MD5/SHA-256**.
+In Spring MVC, `MultipartFile` may use memory or temp files depending on config. Enforce max request/part sizes and quotas at **multiple layers**, never trusting client-sent `Content-Length`. Direct upload reduces application server load but **does not remove** authentication, vetting, or duplicate-completion protection. An ETag for multipart or encrypted objects **is not inherently MD5/SHA-256**.
 
-## 6. Kiểm chứng metadata thay vì tin client
+## 6. Verifying metadata rather than trusting the client
 
-Trước khi công bố, phân biệt **dự kiến** (`expectedSizeBytes`, `declaredMediaType`) với **đã xác minh** (`sizeBytes`, `mediaType`, SHA-256, object version). Backend HEAD hoặc đọc object và xác minh theo khả năng storage/processor; `sha256` phải phản ánh đúng byte đã lưu. Một file có extension `.pdf` và header `application/pdf` vẫn có thể chứa nội dung khác hoặc mã độc.
+Before publishing, separate **expected** (`expectedSizeBytes`, `declaredMediaType`) from **verified** (`sizeBytes`, `mediaType`, SHA-256, object version). The backend HEADs or reads the object and verifies per storage/processor capabilities; `sha256` must reflect the exact stored bytes. A file with a `.pdf` extension and `application/pdf` header can still hold other content or malware.
 
-Tên do client gửi chỉ dùng **hiển thị**; không dùng làm path/key, phải giới hạn chiều dài, ký tự điều khiển và dấu phân cách. Khi trả `Content-Disposition` với tên có dấu tiếng Việt, encode theo RFC 6266/8187; không nối raw filename vào header. `rejectionCode` là mã an toàn, không tiết lộ signature/chi tiết engine quét. Storage key, object version và log scanner thuộc metadata **nội bộ**.
+Client-sent names are for **display only**; never use them as paths/keys, and bound length, control characters, and separators. When returning `Content-Disposition` with Unicode/accented characters, encode per RFC 6266/8187; never concatenate raw filenames into headers. `rejectionCode` must be a safe code that hides scanner signatures or engine details. Storage keys, object versions, and scanner logs are **internal** metadata.
 
-Nếu kết quả biến đổi có thumbnail/OCR, gắn chúng với **file ID + content version**; đừng dùng lại derivative của phiên bản cũ hoặc của tenant khác.
+If transformations produce thumbnails/OCR, bind them to **file ID + content version**; never reuse derivatives from an older version or another tenant.
 
-## 7. CAS, outbox và race giữa scan với xóa
+## 7. CAS, outbox, and races between scan and delete
 
-PostgreSQL không thể dùng một transaction ACID chung với object storage. Vì vậy API ghi **metadata và ý định xử lý** nhất quán trong DB, còn byte/object được xác minh rồi xử lý bất đồng bộ.
+PostgreSQL cannot share a single ACID transaction with object storage. Therefore, the API records **metadata and processing intent** consistently in the DB, while bytes/objects are verified and processed asynchronously.
 
 ```sql
 CREATE TABLE files (
@@ -196,7 +196,7 @@ CREATE TABLE file_outbox (
 );
 ```
 
-Schema mẫu dành cho **một upload attempt/file**; sản phẩm hỗ trợ phiên bản mới phải thêm attempt ID và ràng buộc riêng. Sau khi xác minh object, transaction xử lý completion:
+This sample schema covers **one upload attempt/file**; products supporting new versions must add an attempt ID and separate constraints. After verifying the object, the completion transaction runs:
 
 ```sql
 UPDATE files
@@ -211,42 +211,42 @@ WHERE id = :file_id
   AND upload_expires_at > now()
 RETURNING id;
 
--- Chỉ nếu UPDATE trả 1 dòng, INSERT outbox trong CÙNG transaction.
+-- Only if UPDATE returns 1 row, INSERT outbox in the SAME transaction.
 INSERT INTO file_outbox(id, file_id, event_type)
 VALUES (:event_id, :file_id, 'FILE_SCAN_REQUESTED');
 ```
 
-Nếu UPDATE trả 0 dòng, **không insert outbox**: có thể do request lặp, hết hạn, sai tenant hoặc đã xóa. Đọc lại trong phạm vi được phép để trả trạng thái/lỗi phù hợp. Publisher có thể giao event lặp sau crash; scanner dedupe theo file ID + object version/attempt.
+If UPDATE returns 0 rows, **do not insert into outbox**: it may be a duplicate request, expired session, wrong tenant, or already deleted. Re-read within authorized scope to return the appropriate state/error. Publishers may redeliver events after a crash; the scanner deduplicates by file ID + object version/attempt.
 
-**Tránh race:** storage HEAD trước commit chưa đủ nếu client có thể ghi đè object sau đó. Dùng **private key bất biến theo attempt**, lưu object version/checksum, giới hạn quyền ghi, và scanner đọc **đúng version đã xác minh**. Sau khi người dùng DELETE chuyển sang DELETING, worker chỉ được chuyển SCANNING → READY bằng **compare-and-swap trên status/version**. Nếu CAS trả 0 dòng, không công bố thumbnail hay tệp; dọn derivative tạm. Worker timeout không được tự chuyển READY.
+**Avoiding races:** a storage HEAD before commit is insufficient if the client can overwrite the object afterward. Use **per-attempt immutable private keys**, store object version/checksum, restrict write permissions, and have the scanner read the **exact verified version**. Once a user DELETE transitions to DELETING, workers may transition SCANNING → READY only via **compare-and-swap on status/version**. If CAS affects 0 rows, do not publish thumbnails or files; clean up temporary derivatives. Worker timeouts must never transition to READY.
 
-Một bản scan thành công **không chứng minh byte đã upload không còn bị thay đổi** nếu object key/version không được cố định. Đây là bất biến xuyên storage–database bắt buộc kiểm thử bằng hai worker và lỗi mạng giả lập.
+A clean scan result **does not prove uploaded bytes remain unchanged** unless the object key/version is pinned. This cross-storage–database invariant must be tested using two workers and simulated network failures.
 
-## 8. Security: upload phải đi qua quarantine
+## 8. Security: uploads must pass through quarantine
 
-| Rủi ro | Kiểm soát |
+| Risk | Control |
 |---|---|
-| IDOR, vượt tenant | Kiểm tra actor/owner/tenant trên metadata, completion, delete và cấp signed URL |
-| Signed URL bị lộ | TTL ngắn, TLS, scope method/object/version; tránh log/copy URL vào analytics |
-| File quá lớn hoặc nén phình | Quota và kiểm tra **byte thật**, giới hạn số part, độ sâu archive và kích thước giải nén |
-| MIME giả, polyglot, macro/malware | Sniff nội dung, allowlist loại, scanner/sandbox; không dựa vào extension |
-| XSS/header injection | Storage key ngẫu nhiên, tên file được sanitize, `Content-Disposition` và `nosniff` |
-| Download trước scan | Quarantine/private bucket; không public ACL; chỉ tạo URL content khi READY |
-| Worker/preview quá quyền | Least privilege, isolation, không chạy nội dung người dùng như code tin cậy |
-| Search/cache rò file | Chỉ index/preview nội dung đã được cho phép; cùng tenant/permission guard |
+| IDOR, cross-tenant bypass | Check actor/owner/tenant on metadata, completion, delete, and issuing signed URLs |
+| Leaked signed URL | Short TTL, TLS, scoped method/object/version; avoid logging/copying URLs into analytics |
+| Oversized files or zip bombs | Quotas and **actual byte** checks, part counts, archive depth, and decompressed size limits |
+| Spoofed MIME, polyglots, macros/malware | Content sniffing, type allowlist, scanner/sandbox; never rely on extension |
+| XSS/header injection | Random storage key, sanitized filename, `Content-Disposition` and `nosniff` |
+| Download before scan | Quarantine/private bucket; no public ACL; issue content URL only when READY |
+| Overprivileged worker/preview | Least privilege, isolation, never execute user content as trusted code |
+| Search/cache file leakage | Index/preview only authorized content; enforce same tenant/permission guards |
 
-**Không có scanner nào bảo đảm tuyệt đối không malware**. Nếu quét lỗi/hết thời gian, chuyển FAILED hoặc retry có kiểm soát, không “fail-open”. Lỗi công khai chỉ nêu mã như `FILE_REJECTED`, không đưa signature, đường dẫn nội bộ, raw bytes hay token vào response/log. Với dữ liệu riêng tư, dùng `Cache-Control: no-store` cho metadata và phản hồi chứa signed URL.
+**No scanner guarantees 100% malware detection.** If scanning fails or times out, transition to FAILED or retry safely—never "fail-open." Public errors expose only codes like `FILE_REJECTED`, omitting signatures, internal paths, raw bytes, or tokens from responses/logs. For private data, set `Cache-Control: no-store` on metadata and responses containing signed URLs.
 
-## 9. Download: READY và quyền mới cho phép lấy byte
+## 9. Download: READY and authorization are required for bytes
 
-Client lấy metadata trước:
+Clients fetch metadata first:
 
 ```http
 GET /api/v1/files/4cae32d0-4f75-47c4-8aca-c482fb930873 HTTP/1.1
 Authorization: Bearer <access_token>
 ```
 
-Khi đang SCANNING, API trả **200 cho metadata** với `"status":"SCANNING"`; nếu gọi content sớm, có thể trả **409 FILE_NOT_READY** (quy ước API mẫu):
+While SCANNING, the API returns **200 for metadata** with `"status":"SCANNING"`; early content requests can return **409 FILE_NOT_READY** (sample API convention):
 
 ```http
 HTTP/1.1 409 Conflict
@@ -261,7 +261,7 @@ Cache-Control: no-store
 }
 ```
 
-Khi READY và actor có quyền, API có thể **stream byte** với 200 hoặc cấp redirect ngắn hạn:
+When READY and the actor is authorized, the API can **stream bytes** with 200 or issue a short-lived redirect:
 
 ```http
 GET /api/v1/files/4cae32d0-4f75-47c4-8aca-c482fb930873/content HTTP/1.1
@@ -275,27 +275,27 @@ Cache-Control: no-store
 Referrer-Policy: no-referrer
 ```
 
-Redirect tới signed URL tạo ra **một capability có thể sử dụng đến khi hết hạn**, dù quyền trên API vừa bị thu hồi. Với dữ liệu cần quyền bị thu hồi ngay, cân nhắc streaming qua lớp luôn tái kiểm tra quyền, URL rất ngắn hạn, hoặc mô hình phân phối khác có revocation; không hứa một redirect đã cấp có thể bị vô hiệu ngay trong mọi storage.
+Redirecting to a signed URL creates **a capability usable until it expires**, even if API permissions are revoked immediately afterward. For data requiring immediate revocation, consider streaming through a layer that rechecks permissions, very short-lived URLs, or another distribution model supporting revocation; never promise that an issued redirect can be immediately invalidated in every storage system.
 
-Nếu API tự stream, cần xét `Content-Type` sau kiểm tra, `Content-Disposition: attachment` cho nội dung không tin cậy và `X-Content-Type-Options: nosniff`; giới hạn memory/backpressure. Với download lớn, HTTP Range/`206 Partial Content` và `416 Range Not Satisfiable` có thể hữu ích khi thực sự hỗ trợ và phân quyền; không mặc nhiên quảng bá khả năng resume nếu chưa triển khai.
+If the API streams directly, enforce verified `Content-Type`, `Content-Disposition: attachment` for untrusted content, and `X-Content-Type-Options: nosniff`; bound memory/backpressure. For large downloads, HTTP Range/`206 Partial Content` and `416 Range Not Satisfiable` are helpful when genuinely supported and authorized; never advertise resume capability if unimplemented.
 
-## 10. Xóa, retention và tài nguyên mồ côi
+## 10. Deletion, retention, and orphaned resources
 
-Khi user yêu cầu xóa:
+When a user requests deletion:
 
-1. Xác thực/quyền và kiểm tra `If-Match` nếu API yêu cầu bảo vệ cập nhật đồng thời.
-2. Chuyển sang `DELETING` **trong database trước**, ngay lập tức không cho nội dung mới được tải qua API.
-3. Ghi outbox event cleanup cùng transaction; trả 202 nếu xử lý storage bất đồng bộ.
-4. Worker xóa object gốc và derivative/index/cache theo **đúng version/key**, retry idempotent, sau đó ghi `DELETED` khi tiêu chí hoàn tất đã đạt.
-5. Dọn session `EXPIRED` và object orphan; giám sát số lượng, dung lượng và thời gian tồn đọng.
+1. Authenticate/authorize and verify `If-Match` if the API requires concurrency protection.
+2. Transition to `DELETING` **in the database first**, immediately blocking new content downloads through the API.
+3. Write a cleanup outbox event in the same transaction; return 202 if storage cleanup is asynchronous.
+4. Worker deletes the source object and derivatives/indexes/caches matching the **exact version/key** with idempotent retries, then records `DELETED` once completion criteria are met.
+5. Clean up `EXPIRED` sessions and orphan objects; monitor count, size, and backlog age.
 
-`DELETE` theo HTTP mô tả loại bỏ liên kết URI–tài nguyên theo hợp đồng, **không bắt buộc vật lý xóa ngay mọi bản sao**. Backup, log, retention và legal hold cần chính sách riêng, không cam kết “đã xóa vĩnh viễn” khi mới chuyển DELETING. Một tệp bị xóa cần được loại khỏi danh sách/read/search/preview theo quyền ngay cả khi worker cleanup chưa xong.
+HTTP `DELETE` removes the URI–resource association per contract and **does not mandate immediate physical erasure of every copy**. Backups, logs, retention, and legal holds need separate policies; do not promise "permanently deleted" upon merely entering DELETING. A deleted file must be excluded from authorized listings/reads/searches/previews even before the cleanup worker finishes.
 
-**Phản mẫu:** job cũ sau DELETE vẫn có quyền `PUT thumbnail` vào đường dẫn được cache công khai. Giải pháp: derivative key gắn version/attempt, worker CAS trạng thái trước publish, cleanup idempotent và access policy không phục vụ file đã DELETING.
+**Anti-pattern:** an old job running after DELETE still has permission to `PUT thumbnail` into a publicly cached path. Solution: bind derivative keys to version/attempt, have workers CAS state before publishing, make cleanup idempotent, and enforce access policies that refuse DELETING files.
 
-## 11. Java/Spring Boot: controller và chuyển trạng thái
+## 11. Java/Spring Boot: controller and state transitions
 
-Ví dụ Spring Boot 3 dùng `FileWorkflow` (service do ứng dụng xây dựng) để kiểm tra quyền, thao tác storage và ghi trạng thái. Tệp lớn **không được nạp thành `byte[]` ở controller**.
+Spring Boot 3 example using `FileWorkflow` (an application-built service) to enforce permissions, operate storage, and persist state. Large files **must never be loaded into `byte[]` in the controller**.
 
 ```java
 import jakarta.validation.Valid;
@@ -363,13 +363,13 @@ class FileController {
 }
 ```
 
-Các record và `FileWorkflow` là cấu trúc minh họa, cần repository, security filter, exception mapping và thêm `no-store` cho response metadata thực tế. `start` phải kiểm tra tenant/quota/loại file và so fingerprint của `Idempotency-Key`. Retry cùng ý định trả **cùng file ID** (mẫu 200 thay vì 201), không cấp object key mới tùy tiện. `complete` chỉ trả 202 **sau khi** xác minh object và ghi SCANNING + outbox bền vững; request lặp không tạo event khác. Mọi content download phải xác minh quyền hiện hành và READY trước khi phát signed URL.
+These records and `FileWorkflow` are illustrative structures requiring repositories, security filters, exception mapping, and `no-store` headers on real metadata responses. `start` must verify tenant/quota/file type and compare the `Idempotency-Key` fingerprint. Retries of the same intent return the **same file ID** (e.g., 200 instead of 201), never arbitrarily issuing a new object key. `complete` returns 202 **only after** verifying the object and durably recording SCANNING + outbox; duplicate requests create no extra events. Every content download must verify current permissions and READY before issuing a signed URL.
 
-Ở service, nên **kiểm tra storage ngoài transaction DB**, sau đó CAS theo tenant/session/status/version và ghi outbox **trong cùng transaction**; không giữ transaction database mở suốt lần gọi object storage. Nếu HEAD đã xác minh object version nhưng sau đó client có thể overwrite, phải từ chối hoặc khóa quyền ghi bằng object key/version bất biến (mục 7).
+In the service, **verify storage outside DB transactions**, then CAS by tenant/session/status/version and write the outbox **within the same transaction**; never hold a database transaction open across object storage network calls. If HEAD verified an object version but the client could overwrite it afterward, reject or lock writes via immutable object keys/versions (Section 7).
 
-## 12. OpenAPI 3.1: hợp đồng chính
+## 12. OpenAPI 3.1: primary contract
 
-Đặc tả rút gọn cho metadata/upload; các schema dùng shape `upload` như HTTP và Java ở trên.
+Abbreviated specification for metadata/upload; schemas use the same `upload` shape as the HTTP and Java examples above.
 
 ```yaml
 openapi: 3.1.0
@@ -474,24 +474,24 @@ components:
         version: { type: integer }
 ```
 
-Khi triển khai cần bổ sung `DELETE` (202), status enum, `Cache-Control: no-store`, 401/403/404/429/503, `WWW-Authenticate`, Problem Details (RFC 9457) và headers/provider-specific upload conditions. OpenAPI là **mô tả**; phải test auth, TTL và response thật qua gateway/CDN.
+When implementing, add `DELETE` (202), status enums, `Cache-Control: no-store`, 401/403/404/429/503, `WWW-Authenticate`, Problem Details (RFC 9457), and provider-specific upload headers/conditions. OpenAPI is a **description**; test auth, TTLs, and real responses through your gateway/CDN.
 
-## 13. Kiểm thử vòng đời và race
+## 13. Testing lifecycle and races
 
-| Test | Kịch bản | Kết quả |
+| Test | Scenario | Outcome |
 |---|---|---|
-| UP-01 | POST khởi tạo lặp cùng key/body; hoặc cùng key khác body | Cùng ID khi đúng ý định; 409 khi ý định khác |
-| UP-02 | Multipart thiếu part, size/checksum sai, MIME giả | Không READY; cleanup/quarantine an toàn |
-| UP-03 | Hai completion chạy đồng thời | Một SCANNING transition, một scan intent |
-| SCAN-01 | Event giao lặp; scan thành công/thất bại/timeout | READY một lần hoặc REJECTED/FAILED, không fail-open |
-| RACE-01 | DELETE tới trước kết quả scanner | Không hồi sinh READY hay tạo public derivative |
-| RACE-02 | Object bị thay giữa HEAD và scan | Chỉ scan object version đã xác minh |
-| AUTH-01 | Tenant B đoán file ID/URL của A | 403/404, không rò byte, metadata hay signed URL |
-| DL-01 | Gọi content trước READY; filename chứa CRLF | 409 không cấp URL; header download không injection |
-| CLEAN-01 | Upload hết hạn, xóa gặp lỗi một bước | Cleanup retry/alert, không xóa nhầm tenant |
-| AUTH-02 | Quyền bị thu hồi, URL tải đã cấp | Không cấp URL mới; URL cũ tuân TTL đã công bố |
+| UP-01 | Duplicate initiate POST with same key/body; or same key with different body | Same ID for identical intent; 409 for conflicting intent |
+| UP-02 | Incomplete multipart, wrong size/checksum, spoofed MIME | Not READY; safe cleanup/quarantine |
+| UP-03 | Two concurrent completions | One SCANNING transition, one scan intent |
+| SCAN-01 | Duplicate event delivery; scan pass/fail/timeout | Single READY or REJECTED/FAILED, never fail-open |
+| RACE-01 | DELETE arrives before scanner result | Never resurrect READY or publish derivatives |
+| RACE-02 | Object overwritten between HEAD and scan | Scan only the verified object version |
+| AUTH-01 | Tenant B guesses Tenant A file ID/URL | 403/404, no leaked bytes, metadata, or signed URL |
+| DL-01 | Request content before READY; filename with CRLF | 409 without URL; download headers free of injection |
+| CLEAN-01 | Expired upload, delete fails mid-step | Cleanup retries/alerts, never deletes wrong tenant |
+| AUTH-02 | Permissions revoked while download URL active | No new URLs issued; existing URL obeys published TTL |
 
-### 13.1. MockMvc: metadata đọc được nhưng content bị chặn
+### 13.1. MockMvc: metadata readable while content is blocked
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -523,27 +523,27 @@ class FileLifecycleContractTest {
 }
 ```
 
-Test giả định fixture SCANNING và actor thuộc tenant có quyền; `jwt()` chỉ giả lập JWT, không xác minh chữ ký. Test tích hợp cần storage stub có state + DB thật: **storage nhận byte nhưng completion mất ACK**, worker crash sau scan, broker giao lặp và DELETE cạnh tranh READY. Assert DB version, outbox, object version và việc **không cấp signed URL** sai, không chỉ HTTP status.
+The test assumes a SCANNING fixture and an actor in an authorized tenant; `jwt()` only mocks a JWT without verifying signatures. Integration tests need a stateful storage stub + real DB: **storage receives bytes but completion loses ACK**, worker crashes post-scan, broker redelivers events, and DELETE races with READY. Assert DB version, outbox, object version, and **no bogus signed URLs**, not only HTTP statuses.
 
-## 14. Bài tập: tệp hồ sơ nhân sự 800 MB
+## 14. Exercise: 800 MB HR personnel files
 
-Một SaaS nhiều tenant cho upload PDF, ảnh, ZIP tới hồ sơ nhân sự. Mobile có thể mất mạng; tất cả tệp phải qua kiểm tra loại, malware và các biến đổi bắt buộc. Upload chưa hoàn tất sau 7 ngày sẽ dọn; khi DELETE phải ngừng cấp download ngay, trong khi cleanup storage có thể chạy nền.
+A multi-tenant SaaS allows uploading PDFs, images, and ZIPs to HR records. Mobile clients may lose connectivity; every file must undergo type checking, malware scanning, and mandatory transformations. Incomplete uploads are cleaned up after 7 days; DELETE must block downloads immediately while storage cleanup runs in the background.
 
-Hãy thiết kế: **(1)** state machine với điều kiện READY; **(2)** POST khởi tạo, signed/multipart upload, POST completion, GET metadata/content và DELETE; **(3)** HTTP status cho đang quét, sai checksum, file bị từ chối, thiếu quyền, quá quota; **(4)** CAS + outbox và cơ chế chống upload/scan lặp; **(5)** chống ZIP bomb, IDOR, signed URL leak, orphan object; **(6)** ít nhất 10 testcase có tenant A/B và scan-vs-delete race.
+Design: **(1)** state machine with READY conditions; **(2)** initiate POST, signed/multipart upload, completion POST, metadata/content GET, and DELETE; **(3)** HTTP statuses for scanning, checksum mismatch, rejected file, unauthorized, over quota; **(4)** CAS + outbox and duplicate upload/scan prevention; **(5)** protections against ZIP bombs, IDOR, signed URL leakage, and orphan objects; **(6)** at least 10 test cases including tenant A/B and scan-vs-delete races.
 
-**Gợi ý:** 201 tạo metadata PENDING_UPLOAD, completion verify object rồi commit SCANNING + outbox trước 202; scanner chỉ chuyển READY nếu đúng version và các bước bắt buộc đã đạt. GET metadata 200 với status; GET content trước READY trả 409 theo hợp đồng; DELETE chuyển DELETING chặn tải ngay. Không cho phép session upload hoặc scanner đến trễ hồi sinh file.
+**Hint:** 201 creates PENDING_UPLOAD metadata, completion verifies the object then commits SCANNING + outbox before 202; scanner transitions to READY only if version matches and mandatory steps pass. GET metadata returns 200 with status; GET content before READY returns 409 per contract; DELETE moves to DELETING blocking downloads immediately. Never let an upload session or late scanner resurrect a file.
 
-## 15. Checklist và tài liệu tham khảo
+## 15. Checklist and references
 
-- [ ] Metadata tách khỏi byte; có ID/tenant/owner/status/version, giá trị client khai báo tách giá trị đã xác minh.
-- [ ] Quy tắc PENDING_UPLOAD → SCANNING → READY/REJECTED/FAILED và EXPIRED/DELETING được kiểm tra bằng state machine.
-- [ ] Bucket quarantine/private; signed upload giới hạn method/key/TTL theo hỗ trợ provider; content chỉ cấp khi READY và đủ quyền.
-- [ ] HEAD/checksum/size/object version được xác minh; CAS + outbox trong cùng DB transaction; event/worker lặp không tạo hiệu ứng trùng.
-- [ ] Có guardrails quota, MIME sniffing, malware, archive bomb, filename, download headers và signed URL leakage.
-- [ ] DELETE chặn đọc trước cleanup; có retry, dọn orphan/session hết hạn, retention/backup/legal hold và theo dõi lỗi.
-- [ ] OpenAPI/HTTP mô tả 201/202/200, 401/403/404/409, 413/415/422, 412/428 nếu có; metadata và redirect nhạy cảm `no-store`.
-- [ ] Test hai tenant, retry completion, scan-vs-delete, object overwrite, malformed input và scanner timeout.
+- [ ] Metadata separated from bytes; includes ID/tenant/owner/status/version, client-declared values separated from verified values.
+- [ ] Transitions PENDING_UPLOAD → SCANNING → READY/REJECTED/FAILED and EXPIRED/DELETING verified via state machine.
+- [ ] Private/quarantine bucket; signed uploads scoped by method/key/TTL per provider; content served only when READY and authorized.
+- [ ] HEAD/checksum/size/object version verified; CAS + outbox in same DB transaction; duplicate events/workers produce no duplicate effects.
+- [ ] Guardrails for quotas, MIME sniffing, malware, archive bombs, filenames, download headers, and signed URL leakage.
+- [ ] DELETE blocks reads before cleanup; includes retries, orphan/expired session cleanup, retention/backup/legal hold, and failure monitoring.
+- [ ] OpenAPI/HTTP specifies 201/202/200, 401/403/404/409, 413/415/422, 412/428 if applicable; sensitive metadata and redirects marked `no-store`.
+- [ ] Tests cover two tenants, completion retries, scan-vs-delete, object overwrites, malformed input, and scanner timeouts.
 
-**Tiêu chuẩn đối chiếu:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html), [RFC 6266 — Content-Disposition](https://www.rfc-editor.org/rfc/rfc6266.html), [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0). Đặc tính signed URL, multipart, checksum và version **phải đối chiếu nhà cung cấp storage cụ thể**.
+**Reference standards:** [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html), [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html), [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html), [RFC 6266 — Content-Disposition](https://www.rfc-editor.org/rfc/rfc6266.html), [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0). Specific behavior of signed URLs, multipart, checksums, and versioning **must be verified against your storage provider**.
 
-**Điểm cần nhớ:** upload thành công byte **không đồng nghĩa file READY**. Metadata và state machine quyết định khả năng đọc; storage được xác minh, scan bất đồng bộ, phân quyền trước download, CAS chống race và cleanup bảo đảm file không lộ sớm hoặc hồi sinh sau xóa.
+**Key takeaway:** successful byte upload **does not mean the file is READY**. Metadata and the state machine govern readability; verified storage, async scanning, pre-download authorization, CAS race protection, and cleanup ensure files are neither leaked prematurely nor resurrected after deletion.

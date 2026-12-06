@@ -1,73 +1,73 @@
-# Giá trị mặc định ở ứng dụng và ở kho lưu trữ
+# Default Values in the Application and in Storage
 
-## 1. Giá trị mặc định giải quyết vấn đề gì?
+## 1. What Problem Do Default Values Solve?
 
-Trong ứng dụng Java quản lý yêu cầu hỗ trợ, mỗi yêu cầu mới có **tiêu đề**, **trạng thái**, **độ ưu tiên**, **thời điểm tạo** và **số lần xử lý lại**. Người dùng chỉ cần nhập tiêu đề; những thông tin còn lại có thể được hệ thống khởi tạo tự động.
+In a Java support-ticket application, each new ticket has a **subject**, **status**, **priority**, **creation time**, and **retry attempt count**. The user only needs to enter the subject; the remaining fields can be initialized automatically by the system.
 
-Ví dụ khi tạo yêu cầu “Không đăng nhập được”, hệ thống có thể áp dụng:
+For example, when creating the ticket "Cannot log in", the system might apply:
 
-| Thuộc tính | Giá trị khởi tạo mong muốn | Lý do |
+| Attribute | Desired Initial Value | Reason |
 | --- | --- | --- |
-| subject | Người dùng phải cung cấp | Không thể suy ra nội dung yêu cầu |
-| status | OPEN | Yêu cầu mới chưa được xử lý |
-| priority | NORMAL | Mức ưu tiên thông thường nếu chưa chọn |
-| created_at | Thời điểm hệ thống ghi nhận | Phục vụ lịch sử và kiểm toán |
-| attempt_count | 0 | Chưa có lần xử lý lại nào |
-| assignee_id | NULL | Chưa được phân công |
+| subject | User must provide | Cannot infer the ticket content |
+| status | OPEN | New ticket not yet processed |
+| priority | NORMAL | Standard priority if none selected |
+| created_at | Timestamp recorded by system | Needed for history and auditing |
+| attempt_count | 0 | No retry attempts yet |
+| assignee_id | NULL | Not yet assigned |
 
-Nhưng ai sẽ đặt giá trị đó? Giao diện, API Java, service nghiệp vụ hay cơ sở dữ liệu? Khi nhiều chương trình cùng ghi vào một kho lưu trữ, câu trả lời có ảnh hưởng trực tiếp đến **tính nhất quán của dữ liệu bền vững**.
+But who sets those values? The UI, the Java API, the business service, or the database? When multiple programs write to the same data store, the answer directly impacts **persistent data consistency**.
 
-**Giá trị mặc định (default value)** là giá trị hệ thống dùng khi một giá trị **không được cung cấp trong ngữ cảnh mà quy tắc mặc định áp dụng**. Cần phân biệt rõ:
+A **default value** is the value the system uses when a value **is not provided in a context where a default rule applies**. Distinguish carefully:
 
-- **Mặc định ở ứng dụng:** Java hoặc tầng giao diện chủ động chọn và truyền giá trị.
-- **Mặc định ở kho lưu trữ:** cơ sở dữ liệu tự điền giá trị theo định nghĩa cột hoặc cơ chế sinh dữ liệu khi lệnh ghi không cung cấp giá trị cho cột theo cú pháp của hệ quản trị.
-- **Giá trị được chỉ định tường minh:** người gọi yêu cầu một giá trị cụ thể, kể cả NULL nếu hợp đồng cho phép.
-- **Giá trị suy ra bằng quy tắc nghiệp vụ:** phụ thuộc ngữ cảnh, quyền, trạng thái hay dữ liệu khác; không phải lúc nào cũng nên xử lý như một DEFAULT đơn giản.
+- **Application default:** Java or the UI layer actively selects and passes the value.
+- **Storage default:** the database fills in the value per column definition or generation mechanism when a write statement supplies no value for that column under the DBMS's syntax.
+- **Explicitly specified value:** the caller requests a concrete value, including NULL if the contract allows it.
+- **Business-rule-derived value:** depends on context, permissions, state, or other data; should not always be treated as a simple DEFAULT.
 
-Bài học thuộc chương **Lược đồ và ràng buộc** của học phần **DATA_PERSISTENCE_FUNDAMENTALS**. Đây là một phần quan trọng trong thiết kế ranh giới persistence của Java: lược đồ và ứng dụng cần có hợp đồng rõ về cách tạo dữ liệu, kiểm tra ràng buộc, chuyển đổi schema và xử lý các nguồn ghi khác nhau.
+This lesson belongs to the **Schemas and Constraints** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. It is an important part of designing the Java persistence boundary: schema and application need an explicit contract for data creation, constraint enforcement, schema migrations, and handling diverse write sources.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích khi nào mặc định ở Java và khi nào mặc định trong cơ sở dữ liệu được áp dụng.
-2. Phân biệt **bỏ qua cột**, **ghi NULL**, **ghi giá trị cụ thể** và dùng từ khóa SQL **DEFAULT**.
-3. Viết DDL và INSERT trong PostgreSQL để sử dụng mặc định đúng cách.
-4. Xây dựng đường ghi JDBC và nhận lại giá trị do database thực sự sinh ra.
-5. Nhận diện cách ORM, migration, thời gian hệ thống và nhiều nguồn ghi gây sai lệch mặc định.
-6. Chọn vị trí đặt quy tắc mặc định phù hợp với tính toàn vẹn, bảo mật và khả năng tiến hóa lược đồ.
+1. Explain when Java defaults apply versus when database defaults apply.
+2. Distinguish **omitting a column**, **writing NULL**, **writing an explicit value**, and using the SQL **`DEFAULT`** keyword.
+3. Write DDL and INSERT statements in PostgreSQL to use defaults correctly.
+4. Build a JDBC write path and retrieve the actual values generated by the database.
+5. Recognize how ORMs, migrations, system clocks, and multiple write sources cause default drift.
+6. Choose where to place default rules to align with integrity, security, and schema evolution.
 
-## 2. Một giá trị có thể đi qua nhiều lớp mặc định
+## 2. A Value Can Pass Through Multiple Default Layers
 
-Giả sử người dùng tạo yêu cầu mà không chọn độ ưu tiên. Dữ liệu có thể đi qua:
+Suppose a user creates a ticket without selecting a priority. The data may pass through:
 
 ~~~mermaid
 flowchart TD
-    UI["Giao diện / Client"] --> API["API Java: parse và validate"]
-    API --> SERVICE["Service: áp dụng quy tắc nghiệp vụ"]
-    SERVICE --> REPO["Repository: tạo câu lệnh ghi"]
-    REPO --> DB["Database: DEFAULT và CONSTRAINT"]
-    DB --> RESULT["Bản ghi đã lưu / phản hồi API"]
+    UI["UI / Client"] --> API["Java API: parse and validate"]
+    API --> SERVICE["Service: apply business rules"]
+    SERVICE --> REPO["Repository: build write statement"]
+    REPO --> DB["Database: DEFAULT and CONSTRAINT"]
+    DB --> RESULT["Stored record / API response"]
 ~~~
 
-Mỗi lớp có mục đích khác nhau:
+Each layer serves a different purpose:
 
-| Lớp | Ví dụ mặc định | Ai chịu trách nhiệm? |
+| Layer | Default Example | Who Is Responsible? |
 | --- | --- | --- |
-| Giao diện | Hiển thị sẵn mức ưu tiên NORMAL | Hỗ trợ thao tác người dùng; không bảo đảm dữ liệu đã lưu |
-| API / DTO | Nếu trường không có, chọn một ý nghĩa rõ ràng theo hợp đồng | Chuẩn hóa yêu cầu từ client |
-| Service nghiệp vụ | Loại yêu cầu A mặc định HIGH, loại B mặc định NORMAL | Quy tắc phụ thuộc ngữ cảnh |
-| Repository / ORM | Quyết định cột nào được đưa vào INSERT | Xác định cơ sở dữ liệu có cơ hội áp dụng DEFAULT hay không |
-| Database | DEFAULT 'OPEN', DEFAULT CURRENT_TIMESTAMP | Bảo vệ giá trị khởi tạo ngay cả từ nguồn ghi ngoài Java |
-| Ràng buộc dữ liệu | NOT NULL, CHECK, FOREIGN KEY | Từ chối trạng thái không hợp lệ; không tự thay bằng giá trị đúng |
+| UI | Pre-selects NORMAL priority | Assists user input; does not guarantee stored data |
+| API / DTO | If field is absent, assigns an explicit contract meaning | Normalizes client requests |
+| Business service | Ticket type A defaults to HIGH, type B to NORMAL | Context-dependent rules |
+| Repository / ORM | Decides which columns appear in INSERT | Determines whether the database gets a chance to apply DEFAULT |
+| Database | DEFAULT 'OPEN', DEFAULT CURRENT_TIMESTAMP | Protects initial values even from non-Java write sources |
+| Data constraints | NOT NULL, CHECK, FOREIGN KEY | Rejects invalid states; does not silently fix them |
 
-Ví dụ, một form hiển thị NORMAL chưa bảo đảm rằng client bên thứ ba cũng sẽ gửi NORMAL. Ngược lại, database có **DEFAULT 'NORMAL'** nhưng Java luôn INSERT giá trị **'HIGH'** thì database sẽ lưu HIGH theo giá trị được gửi, không “thắng” Java.
+For example, a form displaying NORMAL does not guarantee a third-party client will send NORMAL. Conversely, if the database has **DEFAULT 'NORMAL'** while Java always INSERTs **'HIGH'**, the database stores HIGH as sent—it does not "override" Java.
 
-**Nguyên tắc quan trọng:** mặc định không có thứ tự ưu tiên toàn cục kiểu “Java trước, database sau”. Kết quả phụ thuộc vào **đường đi thực tế của dữ liệu** và **câu lệnh INSERT/UPDATE được phát ra**.
+**Key principle:** defaults have no global priority order like "Java first, database second." The outcome depends on the **actual data path** and the **emitted INSERT/UPDATE statement**.
 
-## 3. Lược đồ minh họa trong PostgreSQL
+## 3. Illustrative Schema in PostgreSQL
 
-Bài sử dụng bảng **support_ticket**. Các ví dụ SQL bên dưới dành cho **PostgreSQL**; cú pháp và hành vi chi tiết ở các hệ quản trị khác có thể khác.
+This lesson uses the **support_ticket** table. SQL examples below target **PostgreSQL**; exact syntax and behaviors in other DBMSs may differ.
 
 ~~~sql
 CREATE TABLE support_ticket (
@@ -90,132 +90,132 @@ CREATE TABLE support_ticket (
 );
 ~~~
 
-Quan sát từng cột:
+Observe each column:
 
-- **ticket_id:** cơ sở dữ liệu sinh định danh qua cơ chế **IDENTITY**. Đây là cơ chế sinh giá trị ở kho lưu trữ; nó không đồng nghĩa với một DEFAULT chuỗi hay số cố định.
-- **subject:** không có DEFAULT và có NOT NULL; ứng dụng phải cung cấp nội dung.
-- **status:** mặc định OPEN, chỉ chấp nhận một trong ba trạng thái cho phép.
-- **priority:** mặc định NORMAL, chỉ chấp nhận LOW/NORMAL/HIGH.
-- **created_at:** giá trị thời gian được database xác định tại lúc xử lý giao dịch theo ngữ nghĩa của CURRENT_TIMESTAMP.
-- **attempt_count:** bắt đầu từ 0; giá trị âm bị CHECK từ chối.
-- **assignee_id:** có thể NULL và không khai báo DEFAULT. Nếu bỏ qua cột khi INSERT, giá trị của cột sẽ là NULL.
+- **ticket_id:** the database generates an identifier via **IDENTITY**. This is a storage-level ID generation mechanism; it is not synonymous with a constant string or numeric DEFAULT.
+- **subject:** has no DEFAULT and is NOT NULL; the application must supply content.
+- **status:** defaults to OPEN, accepting only one of the three allowed statuses.
+- **priority:** defaults to NORMAL, accepting only LOW/NORMAL/HIGH.
+- **created_at:** timestamp determined by the database during transaction processing per `CURRENT_TIMESTAMP` semantics.
+- **attempt_count:** starts at 0; negative values are rejected by CHECK.
+- **assignee_id:** nullable and declares no DEFAULT. Omitting it on INSERT stores NULL.
 
-Đoạn DDL cho thấy **DEFAULT** và **constraint** có vai trò khác nhau: DEFAULT chọn giá trị khi cần; **NOT NULL** và **CHECK** từ chối giá trị không hợp lệ. DEFAULT 'OPEN' không ngăn ứng dụng cố tình INSERT một trạng thái lạ; CHECK mới làm việc đó.
+This DDL shows that **DEFAULT** and **constraints** play distinct roles: DEFAULT supplies a value when needed; **NOT NULL** and **CHECK** reject invalid values. `DEFAULT 'OPEN'` does not stop an application from intentionally inserting a bogus status; CHECK does that.
 
-### 3.1. Một dạng mặc định có thể là biểu thức
+### 3.1. Defaults Can Be Expressions
 
-Trong PostgreSQL, biểu thức DEFAULT có thể sử dụng hằng, phép toán hoặc hàm được cho phép. Chẳng hạn:
+In PostgreSQL, a DEFAULT expression can use constants, operators, or permitted functions. For instance:
 
 ~~~sql
 created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 ~~~
 
-Cơ sở dữ liệu tính biểu thức tại thời điểm có yêu cầu áp dụng mặc định, theo ngữ nghĩa của hàm. Không phải mọi biểu thức đều phù hợp: mặc định sinh từ dữ liệu bên ngoài hoặc phụ thuộc ngữ cảnh xác thực thường cần được thực hiện ở service hoặc qua cơ chế database chuyên biệt.
+The database evaluates the expression when the default is requested, following the function's semantics. Not every expression fits: defaults derived from external data or authentication context typically belong in the service or specialized database mechanisms.
 
-Không nên nhầm **DEFAULT** với **generated column** (cột tính từ biểu thức theo quy tắc của hệ quản trị), **trigger** (logic có thể chạy theo sự kiện ghi), hoặc **IDENTITY** (sinh ID). Chúng có mục tiêu và ràng buộc khác nhau.
+Do not confuse **DEFAULT** with **generated columns** (columns computed from row expressions per DBMS rules), **triggers** (logic executing on write events), or **IDENTITY** (ID generation). Each has different goals and constraints.
 
-## 4. Bốn tình huống INSERT phải phân biệt
+## 4. Four INSERT Cases You Must Distinguish
 
-Đây là phần dễ gây lỗi nhất khi thiết kế mặc định.
+This is the most error-prone area when designing defaults.
 
-### 4.1. Không nêu cột trong INSERT: DEFAULT được áp dụng
+### 4.1. Omitting the Column in INSERT: DEFAULT Applies
 
 ~~~sql
 INSERT INTO support_ticket (subject)
-VALUES ('Không đăng nhập được')
+VALUES ('Cannot log in')
 RETURNING ticket_id, subject, status, priority,
           created_at, attempt_count, assignee_id;
 ~~~
 
-Với lược đồ trên, bản ghi mới nhận:
+With the schema above, the new record receives:
 
-| Cột | Kết quả |
+| Column | Result |
 | --- | --- |
-| subject | Không đăng nhập được |
+| subject | Cannot log in |
 | status | OPEN |
 | priority | NORMAL |
-| created_at | Thời điểm do PostgreSQL cung cấp |
+| created_at | Timestamp supplied by PostgreSQL |
 | attempt_count | 0 |
 | assignee_id | NULL |
-| ticket_id | ID được sinh tự động |
+| ticket_id | Auto-generated ID |
 
-Đây là đường đi đúng nếu muốn database chịu trách nhiệm khởi tạo status, priority, created_at và attempt_count. **RETURNING** giúp ứng dụng biết giá trị thực tế đã lưu ngay sau INSERT.
+This is the right path when the database is responsible for initializing status, priority, created_at, and attempt_count. **RETURNING** lets the application know the actual stored values right after INSERT.
 
-### 4.2. Nêu cột và truyền giá trị cụ thể: giá trị đó được sử dụng
+### 4.2. Naming the Column and Passing a Concrete Value: That Value Is Used
 
 ~~~sql
 INSERT INTO support_ticket (subject, priority)
-VALUES ('Lỗi thanh toán', 'HIGH')
+VALUES ('Payment error', 'HIGH')
 RETURNING ticket_id, priority;
 ~~~
 
-**priority = HIGH** là lựa chọn tường minh của ứng dụng và không bị DEFAULT 'NORMAL' thay thế. **status**, **created_at** và **attempt_count** vẫn được mặc định vì không có trong danh sách cột.
+**priority = HIGH** is the application's explicit choice and is not replaced by `DEFAULT 'NORMAL'`. **status**, **created_at**, and **attempt_count** still receive defaults because they are omitted from the column list.
 
-Nếu giá trị được gửi vi phạm CHECK, ví dụ **priority = 'URGENT'** trong lược đồ hiện tại, PostgreSQL sẽ từ chối INSERT. Mặc định không phải cơ chế tự sửa dữ liệu không hợp lệ.
+If the supplied value violates CHECK—such as **priority = 'URGENT'** in the current schema—PostgreSQL rejects the INSERT. Defaults are not an auto-correction mechanism for invalid inputs.
 
-### 4.3. Nêu cột và truyền NULL: không kích hoạt DEFAULT
+### 4.3. Naming the Column and Passing NULL: Does Not Trigger DEFAULT
 
 ~~~sql
--- Thất bại do priority NOT NULL
+-- Fails because priority is NOT NULL
 INSERT INTO support_ticket (subject, priority)
-VALUES ('Không mở được trang', NULL);
+VALUES ('Page fails to load', NULL);
 ~~~
 
-Dù cột có **DEFAULT 'NORMAL'**, truyền **NULL** là một giá trị tường minh trong SQL. PostgreSQL không tự biến NULL thành NORMAL; thay vào đó, ràng buộc **NOT NULL** được kiểm tra và thao tác thất bại.
+Even though the column has **DEFAULT 'NORMAL'**, passing **NULL** is an explicit value in SQL. PostgreSQL does not convert NULL to NORMAL; instead, the **NOT NULL** constraint is checked and the statement fails.
 
-Nếu cột cho phép NULL, câu lệnh tương tự sẽ ghi **NULL**, không ghi mặc định. Việc này ảnh hưởng quan trọng tới cách Java dùng **setNull**, đối tượng ORM có trường null và cách API diễn giải dữ liệu thiếu.
+If a column allows NULL, the same statement writes **NULL**, not the default. This matters greatly for how Java uses **setNull**, ORM entities with null fields, and how APIs interpret missing data.
 
-### 4.4. Dùng từ khóa DEFAULT tường minh
+### 4.4. Using the Explicit DEFAULT Keyword
 
 ~~~sql
 INSERT INTO support_ticket (subject, priority)
-VALUES ('Yêu cầu đổi mật khẩu', DEFAULT);
+VALUES ('Password reset request', DEFAULT);
 
--- Với một hàng đã tồn tại, chủ động đặt lại status theo mặc định hiện hành:
+-- On an existing row, explicitly reset status to its current default:
 UPDATE support_ticket
 SET status = DEFAULT
 WHERE ticket_id = 42;
 ~~~
 
-Từ khóa SQL **DEFAULT** yêu cầu database áp dụng biểu thức mặc định. Trong UPDATE, **SET status = DEFAULT** chủ động gán lại status, còn **UPDATE chỉ sửa subject** không tự chạy lại DEFAULT cho status.
+The SQL **DEFAULT** keyword instructs the database to apply the default expression. In UPDATE, **SET status = DEFAULT** explicitly resets status, whereas an **UPDATE modifying only subject** does not re-evaluate DEFAULT for status.
 
-Một điểm khác: lệnh **INSERT INTO support_ticket DEFAULT VALUES** trong PostgreSQL sẽ thất bại với lược đồ hiện tại vì **subject** không có giá trị mặc định và không được phép NULL. DEFAULT không làm tất cả cột trở thành tùy chọn.
+Another detail: **INSERT INTO support_ticket DEFAULT VALUES** in PostgreSQL fails on the current schema because **subject** has no default and cannot be NULL. DEFAULT does not make every column optional.
 
-### 4.5. Bảng quyết định hành vi
+### 4.5. Behavior Decision Table
 
-| Câu lệnh hoặc thao tác | Giá trị priority sẽ lưu |
+| Statement or Operation | Stored `priority` Value |
 | --- | --- |
-| INSERT chỉ có subject | NORMAL |
-| INSERT priority = 'HIGH' | HIGH |
-| INSERT priority = DEFAULT | NORMAL |
-| INSERT priority = NULL | Bị từ chối vì NOT NULL |
-| UPDATE subject, bỏ qua priority | Giữ nguyên priority cũ |
-| UPDATE priority = DEFAULT | Đặt về DEFAULT hiện hành |
+| INSERT specifying only subject | NORMAL |
+| INSERT with priority = 'HIGH' | HIGH |
+| INSERT with priority = DEFAULT | NORMAL |
+| INSERT with priority = NULL | Rejected by NOT NULL |
+| UPDATE subject, omitting priority | Keeps existing priority |
+| UPDATE priority = DEFAULT | Sets to current DEFAULT |
 
-Những quy tắc này là lý do chính phải quan sát **SQL thực tế** được repository/ORM phát ra, thay vì suy đoán chỉ từ DDL hoặc giá trị trong đối tượng Java.
+These rules are the primary reason to inspect the **actual SQL** emitted by repositories/ORMs rather than guessing from DDL or Java object fields alone.
 
-## 5. Mặc định ở Java khác mặc định ở database như thế nào?
+## 5. How Java Defaults Differ from Database Defaults
 
-### 5.1. Java có mặc định của ngôn ngữ, nhưng không có nghĩa đó là mặc định nghiệp vụ
+### 5.1. Java Has Language Defaults, Which Are Not Business Defaults
 
-Java tự khởi tạo các trường (instance fields) theo giá trị mặc định ngôn ngữ:
+Java automatically initializes instance fields to language defaults:
 
-| Kiểu trường | Giá trị khi chưa được gán |
+| Field Type | Unassigned Value |
 | --- | --- |
-| int, long và các số nguyên primitive | 0 |
+| int, long, and primitive integers | 0 |
 | boolean | false |
 | double, float | 0.0 |
-| Kiểu tham chiếu như String, BigDecimal, Instant | null |
+| Reference types like String, BigDecimal, Instant | null |
 
-**Biến cục bộ** trong phương thức Java không được tự động sử dụng trước khi được khởi tạo; compiler yêu cầu chúng được gán khi cần thiết.
+**Local variables** inside Java methods cannot be read before initialization; the compiler requires assignment when used.
 
-Số **0** mặc định của trường kiểu int chỉ là hành vi của JVM. Nó **không chứng minh** rằng số lần xử lý lại thực sự bằng 0 theo nghiệp vụ, và càng không có nghĩa database sẽ dùng DEFAULT khi ứng dụng INSERT 0.
+A primitive `int`'s default **0** is purely JVM behavior. It **does not prove** the retry count is genuinely 0 in business terms, nor does it mean the database will use its DEFAULT when the application INSERTs 0.
 
-Ví dụ lỗi thường gặp: một entity có **int attemptCount** bằng 0 ngay từ khi khởi tạo; ORM đưa cột **attempt_count = 0** vào INSERT. Database nhận giá trị tường minh 0 và không có dịp áp dụng biểu thức DEFAULT của cột đó.
+Common bug: an entity declares **int attemptCount**, which starts at 0 on instantiation; the ORM includes **attempt_count = 0** in the INSERT. The database receives an explicit 0 and never gets a chance to evaluate the column's DEFAULT expression.
 
-### 5.2. Khởi tạo ở constructor hoặc factory
+### 5.2. Initializing in Constructors or Factories
 
-Ứng dụng có thể xác định giá trị mặc định khi tạo đối tượng. Ví dụ:
+The application can set defaults upon object creation. Example:
 
 ~~~java
 import java.util.Objects;
@@ -238,57 +238,57 @@ record NewTicket(String subject, Priority priority) {
 }
 ~~~
 
-Khi khởi tạo **new NewTicket("Lỗi kết nối", null)**, DTO nhận **Priority.NORMAL**. Cách này phù hợp nếu hợp đồng ứng dụng quy định rằng *không chọn độ ưu tiên* đồng nghĩa *NORMAL* và ứng dụng cần sử dụng giá trị đó trước khi ghi.
+When instantiating **new NewTicket("Connection error", null)**, the DTO receives **Priority.NORMAL**. This works well when the application contract states that *omitting priority* means *NORMAL* and the application needs that value before writing.
 
-Nhược điểm là mọi đường ghi khác nhau phải áp dụng quy tắc một cách đồng nhất. Nếu một ứng dụng import dữ liệu, một script SQL và một service khác không dùng constructor Java, chúng có thể tạo dữ liệu khác nếu database không bảo vệ quy tắc chung.
+The drawback is that all other write paths must apply the rule consistently. If an importer, SQL script, or another service skips the Java constructor, they can write different data unless the database also enforces the shared rule.
 
-### 5.3. Chọn một nơi quyết định ngữ nghĩa, rồi đồng bộ các lớp
+### 5.3. Pick One Policy Owner, Then Keep Layers Synchronized
 
-Có thể đặt **mặc định giao tiếp** ở ứng dụng và **fallback cuối cùng** ở database cùng giá trị, nhưng không được xem hai định nghĩa độc lập là hai “nguồn sự thật” ngang nhau. Cần chọn ai có quyền quyết định chính sách và có kiểm thử chống sai lệch.
+You can place a **contractual default** in the application and a **final fallback** in the database with the same value, but do not treat two independent definitions as co-equal "sources of truth." Pick who owns the policy and write drift-detection tests.
 
-Ví dụ: cả Java lẫn database đang dùng NORMAL. Sau một đợt thay đổi sản phẩm, Java đổi thành HIGH cho yêu cầu loại A nhưng database vẫn mặc định NORMAL. Điều này có thể đúng nếu yêu cầu loại A là ngoại lệ có chủ đích; cũng có thể là lỗi nếu hệ thống mong mọi yêu cầu mới đều HIGH. Phải có tài liệu phân biệt **mặc định chung** và **ngoại lệ theo ngữ cảnh**.
+For instance, both Java and database currently use NORMAL. After a product change, Java switches to HIGH for type-A tickets while the database still defaults to NORMAL. That may be intentional if type A is a deliberate exception—or a bug if all new tickets were meant to default to HIGH. Document the distinction between **global defaults** and **context-specific overrides**.
 
-## 6. “Không cung cấp”, “NULL” và “xóa giá trị” ở tầng API
+## 6. "Not Provided", "NULL", and "Clear Value" at the API Layer
 
-Một HTTP JSON payload có thể có ba trạng thái nghiệp vụ:
-
-~~~json
-{"subject": "Lỗi màn hình"}                
-
-{"subject": "Lỗi màn hình", "priority": null}
-
-{"subject": "Lỗi màn hình", "priority": "HIGH"}
-~~~
-
-Về ý định, các trạng thái có thể là:
-
-1. Trường **vắng mặt**: người gọi không quyết định giá trị; có thể áp dụng mặc định.
-2. Trường **có mặt với null**: người gọi yêu cầu giá trị trống, hoặc vi phạm hợp đồng nếu cột không cho phép NULL.
-3. Trường **có mặt với giá trị**: yêu cầu dùng giá trị cụ thể.
-
-Tuy nhiên, nếu bind hai payload đầu vào cùng một trường Java **String priority** thì cả hai có thể trở thành **null**. Framework deserialize không tự bảo đảm giữ được phân biệt giữa **absent** và **explicit null**.
-
-Nếu API cần phân biệt, phải dùng một mô hình có khả năng theo dõi **presence**: ví dụ DTO có cờ **fieldPresent**, loại dữ liệu bao hàm trạng thái chưa cung cấp, hoặc API layer đọc cấu trúc JSON và kiểm tra sự tồn tại của key trước khi mapping. Tránh dựa vào một sentinel như chuỗi rỗng nếu chưa có hợp đồng rõ.
-
-### 6.1. POST và PATCH không có mặc định giống nhau
-
-Ở POST tạo mới, trường không được cung cấp có thể lấy giá trị mặc định.
-
-Ở PATCH cập nhật từng phần, trường **không xuất hiện** thường có ý nghĩa **giữ nguyên giá trị hiện tại**. Trường **xuất hiện với null** có thể được hiểu là yêu cầu xóa giá trị nếu cột cho phép. Không nên áp dụng lại default của POST mỗi lần PATCH, nếu không một thao tác sửa tiêu đề có thể vô tình đổi độ ưu tiên hoặc trạng thái.
-
-Ví dụ:
+An HTTP JSON payload can represent three business states:
 
 ~~~json
-{"subject": "Cập nhật mô tả lỗi"}
+{"subject": "Screen error"}                
+
+{"subject": "Screen error", "priority": null}
+
+{"subject": "Screen error", "priority": "HIGH"}
 ~~~
 
-Một PATCH như vậy không nên âm thầm đặt status lại OPEN hay priority lại NORMAL. Trên SQL, việc **không SET** cột status/priority trong UPDATE sẽ giúp giữ nguyên giá trị cũ.
+In intent, these mean:
 
-## 7. Để PostgreSQL sinh mặc định qua JDBC
+1. **Absent field:** caller did not specify a value; a default may apply.
+2. **Present with null:** caller asks for an empty/cleared value, or violates the contract if the column forbids NULL.
+3. **Present with a value:** caller requests a concrete value.
 
-Nếu database là nơi chịu trách nhiệm khởi tạo **priority** khi không được chỉ định, repository Java phải **bỏ cột priority ra khỏi INSERT**. Việc truyền Java null qua PreparedStatement không tương đương bỏ cột.
+However, binding both of the first two payloads to a single Java **String priority** turns both into **null**. Deserialization frameworks do not automatically preserve the distinction between **absent** and **explicit null**.
 
-Ví dụ dưới đây dùng PostgreSQL **RETURNING** và pgJDBC để lấy các giá trị được lưu:
+If the API must distinguish them, use a model that tracks **presence**: e.g., a DTO with a **fieldPresent** flag, a wrapper type representing an unprovided state, or inspecting the JSON tree for key existence before mapping. Avoid relying on sentinel values like empty strings without an explicit contract.
+
+### 6.1. POST and PATCH Do Not Share the Same Defaults
+
+In a creation POST, an omitted field may take a default value.
+
+In a partial-update PATCH, an **omitted field** usually means **keep the current value**. A field **present with null** may mean clearing the value if the column permits it. Never re-apply POST defaults on every PATCH, or editing a subject could accidentally reset priority or status.
+
+Example:
+
+~~~json
+{"subject": "Update bug description"}
+~~~
+
+Such a PATCH must not silently reset status to OPEN or priority to NORMAL. In SQL, **omitting** status/priority from `SET` in the UPDATE preserves existing values.
+
+## 7. Letting PostgreSQL Generate Defaults via JDBC
+
+If the database is responsible for initializing **priority** when unspecified, the Java repository must **omit the priority column from INSERT**. Passing Java null via PreparedStatement is not equivalent to omitting the column.
+
+The example below uses PostgreSQL **RETURNING** and pgJDBC to fetch stored values:
 
 ~~~java
 import java.sql.Connection;
@@ -351,39 +351,39 @@ public final class TicketRepository {
 }
 ~~~
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- **requestedPriority == null** được quy ước là **không cung cấp**. Đường ghi này không biểu diễn một yêu cầu “ghi NULL tường minh”; nếu cần, hợp đồng method phải được thiết kế phong phú hơn.
-- Ứng dụng phải validate **subject** và priority theo chính sách trước khi gọi; database vẫn áp dụng NOT NULL/CHECK như lớp bảo vệ cuối.
-- JDBC **PreparedStatement** giúp bind giá trị, không cần nối trực tiếp nội dung người dùng vào SQL.
-- **RETURNING** là cú pháp PostgreSQL; cơ sở dữ liệu khác có cơ chế trả khóa/giá trị sinh tương ứng.
-- Đoạn code nhận **Connection** từ bên ngoài; vòng đời kết nối và giao dịch do tầng gọi quản lý.
-- pgJDBC cho phép đọc **TIMESTAMPTZ** dưới dạng **OffsetDateTime**; chuyển sang **Instant** giúp xử lý thời điểm tuyệt đối trong Java.
+- **requestedPriority == null** is treated as **not provided**. This write path does not represent an "explicit write NULL" request; if needed, design a richer method contract.
+- The application must validate **subject** and priority per policy before calling; the database still enforces NOT NULL/CHECK as the final safeguard.
+- JDBC **PreparedStatement** binds values safely without concatenating user input into SQL.
+- **RETURNING** is PostgreSQL syntax; other databases have corresponding mechanisms to return generated keys/values.
+- The code accepts an external **Connection**; connection lifecycle and transactions are managed by the caller.
+- pgJDBC reads **TIMESTAMPTZ** as **OffsetDateTime**; converting to **Instant** handles absolute points in time cleanly in Java.
 
-Nếu muốn database tự chọn **status** và **priority**, cần đọc lại **giá trị database thực sự trả về**. Không nên tự suy diễn các giá trị đã lưu theo constructor nếu có trigger, thay đổi default hoặc đường ghi khác.
+If you let the database pick **status** and **priority**, read back the **actual values returned by the database**. Do not guess stored values from constructor defaults if triggers, changed defaults, or other write paths can exist.
 
-### 7.1. Vì sao không dùng setNull để kích hoạt DEFAULT?
+### 7.1. Why Not Use setNull to Trigger DEFAULT?
 
-Đoạn sau không dùng mặc định trong lược đồ hiện tại:
+This snippet does not use the default in the current schema:
 
 ~~~java
 PreparedStatement ps = connection.prepareStatement(
         "INSERT INTO support_ticket (subject, priority) VALUES (?, ?)"
 );
-ps.setString(1, "Lỗi đăng nhập");
+ps.setString(1, "Login error");
 ps.setNull(2, java.sql.Types.VARCHAR);
 ps.executeUpdate();  // NOT NULL violation
 ~~~
 
-Vì INSERT đã nêu cột priority và truyền NULL, database từ chối. Nếu muốn áp dụng mặc định, có thể dùng câu SQL bỏ cột **priority** như ví dụ ở trên, hoặc đặt **DEFAULT** đúng cú pháp SQL. Không thể bind chuỗi **"DEFAULT"** như một tham số và mong nó trở thành từ khóa SQL; giá trị đó là một chuỗi dữ liệu.
+Because the INSERT lists `priority` and passes NULL, the database rejects it. To apply the default, omit **priority** as shown earlier, or write the SQL **DEFAULT** keyword directly. You cannot bind the string **"DEFAULT"** as a parameter expecting it to act as an SQL keyword; that sends a literal string value.
 
-## 8. ORM: mặc định có thể bị che khuất bởi INSERT sinh tự động
+## 8. ORMs: Defaults Can Be Shadowed by Auto-Generated INSERTs
 
-Khi dùng JPA/Hibernate, câu lệnh INSERT được tạo từ các entity và mapping. Điều này có thể khác với điều người viết DDL kỳ vọng.
+When using JPA/Hibernate, INSERT statements are generated from entities and mappings. This may differ from what the DDL author expected.
 
-### 8.1. Khởi tạo trường Java
+### 8.1. Java Field Initializers
 
-Ví dụ:
+Example:
 
 ~~~java
 import jakarta.persistence.*;
@@ -407,56 +407,56 @@ public class SupportTicketEntity {
 }
 ~~~
 
-Nếu ORM INSERT cả status và priority với các giá trị này thì **database DEFAULT** không được sử dụng cho hai cột đó. Đó có thể là thiết kế đúng nếu ứng dụng chủ động sở hữu mặc định; nhưng phải hiểu rõ nó.
+If the ORM INSERTs both status and priority with those values, the **database DEFAULT** is never used for those two columns. That can be a valid design if the application intentionally owns defaults—just make sure you understand it.
 
-Nếu bỏ initializer mà ORM vẫn đưa **status = NULL** vào INSERT, DEFAULT ở database cũng **không** có cơ hội chạy và NOT NULL có thể làm thao tác thất bại.
+If you remove the field initializers and the ORM still puts **status = NULL** into the INSERT, the database DEFAULT still **gets no chance to run**, and NOT NULL fails the write.
 
-### 8.2. Những cơ chế phụ thuộc Hibernate
+### 8.2. Hibernate-Specific Mechanisms
 
-Hibernate có các tính năng như **@DynamicInsert** để sinh câu INSERT chỉ gồm một số cột có giá trị, và **@ColumnDefault** để diễn đạt default ở DDL theo cách Hibernate hỗ trợ. Chi tiết việc sinh schema, SQL và đồng bộ giá trị vào entity phụ thuộc phiên bản, mapping và cấu hình.
+Hibernate offers features like **@DynamicInsert** to generate INSERTs containing only non-null columns, and **@ColumnDefault** to emit column defaults in Hibernate-generated DDL. Exact schema generation, SQL emitted, and syncing values back into the entity depend on Hibernate version, mappings, and configuration.
 
-Một số điểm cần kiểm chứng khi áp dụng:
+Points to verify when using them:
 
-- **@ColumnDefault** không tự bảo đảm đối tượng Java có trường được khởi tạo và không đồng nghĩa một câu lệnh INSERT sẽ bỏ qua cột.
-- **@DynamicInsert** là tính năng Hibernate, không phải annotation JPA chuẩn; việc cột null bị bỏ qua có thể làm DEFAULT ở database được áp dụng, nhưng phải xem lại hợp đồng NULL tường minh.
-- **insertable = false** có thể khiến ORM bỏ cột khỏi INSERT, nhưng cũng có nghĩa ứng dụng không thể ghi giá trị tường minh qua mapping cột đó theo cách thông thường.
-- Giá trị do database sinh sau INSERT không nhất thiết tự hiện ngay trong entity đang quản lý; tùy mapping và cơ chế ORM, có thể cần hỗ trợ generated value hoặc **refresh** để đồng bộ.
-- Các annotation **@PrePersist**, constructor, field initializer hay builder có thể áp dụng default ở phía ứng dụng trước khi câu INSERT được tạo.
+- **@ColumnDefault** does not initialize the Java field nor guarantee an INSERT omits the column.
+- **@DynamicInsert** is a Hibernate feature, not a standard JPA annotation; skipping null columns lets database DEFAULTs fire, but requires reviewing explicit NULL contracts.
+- **insertable = false** can omit a column from INSERT, yet also prevents the application from writing an explicit value through that mapping normally.
+- Database-generated values after INSERT do not automatically appear in managed entities; depending on ORM mappings, generated-value support or **refresh** may be required.
+- **@PrePersist**, constructors, field initializers, or builders can apply defaults on the application side before the INSERT is built.
 
-Chỉ dùng một annotation nhìn có vẻ hợp lý là chưa đủ. Khi thay đổi default, hãy **ghi log SQL trong môi trường phát triển và thử INSERT thực tế**, xác minh cột có bị đưa vào câu lệnh hay không và entity nhận lại giá trị nào.
+Simply picking a plausible-looking annotation is not enough. When changing defaults, **log SQL in development and run real INSERT tests** to verify which columns are sent and which values the entity receives back.
 
-### 8.3. Vấn đề đặc biệt với primitive
+### 8.3. Special Pitfall with Primitives
 
-Nếu entity có **private int attemptCount;**, giá trị mặc định Java là **0**. Nhiều cách mapping sẽ INSERT **0** và không dùng DEFAULT 0 của database. Hai giá trị tình cờ giống nhau trong phiên bản đầu tiên có thể che giấu sự không nhất quán về chủ sở hữu mặc định.
+If an entity has **private int attemptCount;**, Java's default is **0**. Many mappings INSERT **0** and bypass the database's `DEFAULT 0`. Having both happen to equal 0 in v1 masks ambiguity over who owns the default.
 
-Đổi DEFAULT của database từ 0 thành 1 sau này sẽ không làm những đường Java vẫn ghi 0 tự động đổi theo. Nếu 0 có ý nghĩa nghiệp vụ riêng, cần thiết kế rõ ai quyết định và cách versioning hoạt động.
+Later changing the database DEFAULT from 0 to 1 will not update Java paths still sending 0. If 0 carries distinct business meaning, define clearly who decides it and how versioning works.
 
-## 9. Chọn nơi đặt mặc định theo bản chất dữ liệu
+## 9. Choosing Where Defaults Live Based on Data Nature
 
-Không có câu trả lời “mọi giá trị mặc định đều nên ở Java” hay “đều nên ở database”. Bảng dưới là điểm xuất phát để đánh giá:
+There is no single rule like "all defaults belong in Java" or "all belong in the DB." The table below is a starting point:
 
-| Loại giá trị | Cách đặt thường phù hợp | Điều cần xác định |
+| Value Type | Usually Appropriate Placement | What to Clarify |
 | --- | --- | --- |
-| ID được database sinh | IDENTITY hoặc cơ chế sinh ID ở database | Không kỳ vọng ID liên tục, không có khoảng trống |
-| Thời điểm tạo do kho lưu trữ ghi nhận | Database DEFAULT CURRENT_TIMESTAMP | Đồng bộ cách đọc múi giờ, transaction time |
-| Thời điểm sự kiện do người dùng/thiết bị quan sát | Ứng dụng truyền giá trị sự kiện, database validate | Không thay thời điểm nghiệp vụ bằng thời điểm INSERT |
-| Trạng thái mới chung cho mọi nguồn ghi | DEFAULT tại database, API có thể hiển thị trước | Chính sách duy nhất, tránh sai lệch với ORM |
-| Mức ưu tiên theo gói dịch vụ hoặc loại sự cố | Service nghiệp vụ | Phụ thuộc dữ liệu ngữ cảnh, cần kiểm tra quyền |
-| Số lần xử lý lại ban đầu | DEFAULT 0 hoặc ứng dụng set 0 nhất quán | Không được tự thay đổi khi UPDATE không liên quan |
-| Tenant ID, user ID, owner ID | Context đã xác thực, cơ chế bắt buộc phù hợp | Không lấy giá trị mặc định tùy tiện gây lộ dữ liệu |
-| Quyền truy cập, vai trò | Chính sách cấp quyền minh bạch, ưu tiên an toàn | Tránh đặc quyền mặc định rộng hơn dự kiến |
-| Tham số giao diện như số hàng/trang | Ứng dụng / API | Thường không cần ghi một default cố định vào mỗi hàng |
-| Tiền tệ của đơn hàng | Theo hợp đồng và nghiệp vụ, có thể lưu giá trị rõ ràng | Không mặc định VND cho giao dịch đa tiền tệ nếu thiếu ngữ cảnh |
+| DB-generated ID | IDENTITY or DB ID generator | Do not expect contiguous, gap-free IDs |
+| Creation time recorded by storage | Database `DEFAULT CURRENT_TIMESTAMP` | Align time zone reading and transaction-time semantics |
+| Event time observed by user/device | Application passes event time, DB validates | Do not replace business event time with INSERT time |
+| New status shared by all writers | Database DEFAULT; API may preview it | Single policy, avoid ORM mismatch |
+| Priority by service tier or incident type | Business service | Depends on context data and permissions |
+| Initial retry count | DEFAULT 0 or consistent app 0 | Must not reset on unrelated UPDATEs |
+| Tenant ID, user ID, owner ID | Authenticated context, strict enforcement | Never use an arbitrary default that leaks data |
+| Permissions, roles | Explicit authorization policy, fail-safe | Avoid overly broad default privileges |
+| UI parameters like page size | Application / API | Usually need not be stored as fixed column defaults |
+| Order currency | Explicit per contract and business rules | Do not default to VND in multi-currency flows without context |
 
-Chẳng hạn, mặc định **priority = NORMAL** ở database là hợp lý khi áp dụng chung và có nhiều nguồn ghi. Nhưng nếu ticket được phân loại theo mức cam kết dịch vụ, một service có thể cần tính priority theo tenant và loại sự cố, rồi INSERT giá trị tường minh để dữ liệu phản ánh đúng nghiệp vụ.
+For example, database **priority = NORMAL** is reasonable when global and multiple writers exist. If tickets are prioritized by SLA tier, a service may compute priority from tenant and incident type and INSERT an explicit value so data reflects business rules accurately.
 
-**Quy tắc phối hợp:** xác định **bên sở hữu chính sách**, nơi thực thi, nguồn ghi được phép và cách kiểm thử. Nếu có nhiều bản sao của mặc định, chúng phải được duy trì đồng bộ có chủ đích.
+**Coordination rule:** identify the **policy owner**, enforcement point, permitted write sources, and tests. If multiple copies of a default exist, maintain them deliberately in sync.
 
-## 10. Mặc định thời gian, ID và thứ tự sự kiện
+## 10. Time Defaults, IDs, and Event Ordering
 
-### 10.1. Đồng hồ ứng dụng và đồng hồ cơ sở dữ liệu
+### 10.1. Application Clocks vs. Database Clocks
 
-Hai ứng dụng Java chạy trên hai máy có thể có lệch đồng hồ. Nếu ứng dụng tự ghi:
+Two Java instances on separate machines can experience clock skew. If the application writes:
 
 ~~~java
 import java.time.Clock;
@@ -465,95 +465,95 @@ import java.time.Instant;
 Instant timeFromApp = Clock.systemUTC().instant();
 ~~~
 
-thời điểm được quyết định bởi máy chạy Java. Dùng **Clock** được inject vào service giúp kiểm thử thời gian và tránh phụ thuộc trực tiếp vào đồng hồ hệ thống.
+the timestamp comes from the JVM host. Injecting a **Clock** into services improves testability and avoids hardcoding system clock calls.
 
-Nếu database định nghĩa **created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP**, thời điểm được quyết định theo đồng hồ và ngữ nghĩa giao dịch ở database. Đây thường là lựa chọn thuận tiện để mọi nguồn ghi dùng cùng một điểm quy chiếu, nhưng **không có nghĩa** thời điểm đó chính xác tuyệt đối với thời gian thực hoặc giống hệt thời điểm client tạo sự kiện.
+If the database defines **created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP**, the timestamp comes from the database clock and transaction semantics. This gives all write paths a unified reference point, though it **does not mean** the timestamp matches wall-clock real time or the exact moment the client triggered the event.
 
-Trong PostgreSQL, **CURRENT_TIMESTAMP** tương ứng thời điểm bắt đầu **giao dịch hiện tại**. Các INSERT trong cùng một giao dịch dài có thể nhận cùng timestamp, kể cả xảy ra ở những thời điểm thực thi khác nhau. Nếu cần thời điểm thực tế tại mỗi lời gọi, PostgreSQL có những hàm thời gian khác như **clock_timestamp()**, với tính chất và chi phí riêng.
+In PostgreSQL, **CURRENT_TIMESTAMP** corresponds to the start of the **current transaction**. Multiple INSERTs inside a long transaction receive the same timestamp even if executed moments apart. If per-call real time is needed, PostgreSQL provides other functions such as **clock_timestamp()** with their own behavior and costs.
 
-### 10.2. Múi giờ và kiểu dữ liệu
+### 10.2. Time Zones and Data Types
 
-**TIMESTAMPTZ** trong PostgreSQL biểu diễn thời điểm tuyệt đối; giá trị hiển thị có thể phụ thuộc múi giờ phiên truy vấn. Trong Java, **Instant** phù hợp để trao đổi thời điểm tuyệt đối; **OffsetDateTime** cũng thường được driver hỗ trợ. Không nên dựa vào chuỗi hiển thị theo múi giờ cục bộ làm khóa so sánh lịch sử.
+**TIMESTAMPTZ** in PostgreSQL represents an absolute instant; displayed output can depend on the session time zone. In Java, **Instant** suits absolute instants; **OffsetDateTime** is also commonly supported by drivers. Never use a local-timezone formatted string as a historical comparison key.
 
-Một default kiểu **CURRENT_DATE** có thể phụ thuộc múi giờ của phiên khi diễn giải “ngày hiện tại”. Khi nghiệp vụ dùng ngày làm việc theo một khu vực, phải định nghĩa rõ zone nghiệp vụ thay vì chỉ dùng ngày của máy chủ.
+A default like **CURRENT_DATE** can depend on session time zone when interpreting "today." When business logic relies on a region's business day, define the business zone explicitly instead of relying on server date.
 
-### 10.3. ID không phải đồng hồ
+### 10.3. IDs Are Not Clocks
 
-**GENERATED ALWAYS AS IDENTITY** giúp tạo ID duy nhất theo cơ chế của PostgreSQL. ID **không nhất thiết liên tục hoặc tăng theo đúng thứ tự commit**: rollback, cache sequence và ghi đồng thời có thể làm xuất hiện khoảng trống hoặc thứ tự quan sát khác kỳ vọng.
+**GENERATED ALWAYS AS IDENTITY** generates unique IDs per PostgreSQL's sequence mechanism. IDs are **not guaranteed to be contiguous or strictly ordered by commit**: rollbacks, sequence caching, and concurrent writes introduce gaps or out-of-order visibility.
 
-Không dùng ID như bằng chứng chắc chắn về thời điểm tạo hay để suy ra tính liên tiếp của sự kiện. Khi cần thứ tự truy vấn, chỉ định **ORDER BY created_at, ticket_id** hoặc quy tắc nghiệp vụ phù hợp, đồng thời hiểu giới hạn của timestamp khi có đồng thời.
+Do not use IDs as proof of creation order or sequence continuity. When query ordering is needed, specify **ORDER BY created_at, ticket_id** or appropriate business criteria while understanding timestamp ties under concurrency.
 
-### 10.4. DEFAULT cho created_at không tự cập nhật updated_at
+### 10.4. DEFAULT on created_at Does Not Auto-Update updated_at
 
-Nếu thêm cột:
+Adding:
 
 ~~~sql
 updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 ~~~
 
-mặc định này chỉ khởi tạo giá trị khi INSERT áp dụng default. Nó **không tự cập nhật** khi chạy UPDATE sau đó.
+only initializes the value when an INSERT applies the default. It **does not auto-update** on subsequent UPDATEs.
 
-Để phản ánh thời điểm sửa cuối, ứng dụng cần gửi **updated_at** khi cập nhật, hoặc database cần cơ chế như trigger phù hợp. Phải làm rõ trường là **thời gian tạo**, **thời gian sửa**, **thời gian sự kiện** hay **thời gian đồng bộ**, vì mỗi loại có ngữ nghĩa khác nhau.
+To track last-modified time, the application must pass **updated_at** during updates, or the database needs a deliberate mechanism like a trigger. Clarify whether a field means **creation time**, **modification time**, **business event time**, or **sync time**, as each has distinct semantics.
 
-## 11. Giá trị mặc định không thay thế ràng buộc dữ liệu
+## 11. Default Values Do Not Replace Data Constraints
 
-Một default hợp lệ không ngăn người ghi chủ động gửi giá trị sai.
+A valid default does not prevent writers from explicitly sending bad values.
 
 ~~~sql
--- Có DEFAULT 'OPEN', nhưng vẫn cần CHECK để chặn trạng thái không hợp lệ.
+-- Has DEFAULT 'OPEN', yet still needs CHECK to block invalid statuses.
 status VARCHAR(20) NOT NULL DEFAULT 'OPEN'
     CHECK (status IN ('OPEN', 'IN_PROGRESS', 'RESOLVED'))
 ~~~
 
-Các loại ràng buộc chính:
+Primary constraint types:
 
-- **NOT NULL:** không cho ghi thiếu/NULL ở cột bắt buộc.
-- **CHECK:** xác minh điều kiện trên giá trị, chẳng hạn attempt_count >= 0.
-- **UNIQUE:** chặn trùng giá trị theo quy tắc hệ quản trị.
-- **FOREIGN KEY:** bảo vệ liên kết đến bản ghi hợp lệ.
-- **PRIMARY KEY:** định danh hàng duy nhất và không NULL.
+- **NOT NULL:** forbids missing/NULL in required columns.
+- **CHECK:** validates row value conditions, such as `attempt_count >= 0`.
+- **UNIQUE:** prevents duplicate values per DBMS rules.
+- **FOREIGN KEY:** protects links to valid records.
+- **PRIMARY KEY:** uniquely and non-nullably identifies rows.
 
-**DEFAULT 0** không đảm bảo attempt_count luôn không âm; **CHECK (attempt_count >= 0)** mới ngăn ghi số âm. **DEFAULT 'OPEN'** không thể kiểm soát liệu trạng thái được phép chuyển thẳng từ OPEN sang RESOLVED hay không; điều đó là **quy tắc chuyển trạng thái** cần kiểm soát riêng.
+**DEFAULT 0** does not ensure `attempt_count` stays non-negative; **CHECK (attempt_count >= 0)** blocks negative writes. **DEFAULT 'OPEN'** does not control whether `OPEN` may jump straight to `RESOLVED`; that is a **state transition rule** needing separate enforcement.
 
-### 11.1. Cẩn trọng với mặc định bảo mật
+### 11.1. Be Careful with Security Defaults
 
-Không đặt mặc định “admin”, “public” hay tenant chung để làm cho INSERT dễ thành công. Nếu hệ thống không xác định được quyền sở hữu hay phạm vi truy cập từ thông tin đã xác thực, việc ghi nên bị từ chối hoặc được xử lý theo chính sách rõ ràng.
+Never default to "admin", "public", or a shared tenant just to make INSERTs succeed easily. If ownership or access scope cannot be determined from authenticated context, reject the write or follow an explicit policy.
 
-Ngay cả DEFAULT 'PRIVATE' ở database cũng chỉ là một lớp bảo vệ. Kiểm soát quyền trên **đường truy cập dữ liệu**, truy vấn và thao tác ghi vẫn cần được thực thi ở các tầng phù hợp.
+Even database `DEFAULT 'PRIVATE'` is only one layer of protection. Authorization across **data access paths**, queries, and writes must still be enforced at appropriate layers.
 
-### 11.2. Mặc định có thể che giấu dữ liệu bị thiếu
+### 11.2. Defaults Can Hide Missing Data
 
-Ví dụ, nếu hợp đồng yêu cầu người tạo ticket phải chọn **channel** là WEB hoặc PHONE, việc đặt **DEFAULT 'WEB'** có thể khiến client gửi thiếu channel vẫn tạo ra bản ghi trông hợp lệ nhưng sai sự thật. Trong trường hợp này, dùng **NOT NULL** mà không có DEFAULT và validate ở API có thể đúng hơn.
+For example, if the contract requires ticket creators to pick **channel** as WEB or PHONE, setting **DEFAULT 'WEB'** can cause clients omitting channel to silently produce seemingly valid yet inaccurate records. Here, **NOT NULL** with no DEFAULT plus API validation is often better.
 
-Không nên đặt DEFAULT chỉ để giảm lỗi NOT NULL. Hãy hỏi: **“Nếu nguồn ghi thực sự không biết giá trị này, mặc định có còn trung thực với nghiệp vụ không?”**
+Do not add DEFAULTs just to silence NOT NULL errors. Ask: **"If the write source truly didn't know this value, is the default still truthful to the business?"**
 
-## 12. Thay đổi mặc định khi tiến hóa schema
+## 12. Changing Defaults During Schema Evolution
 
-Giá trị mặc định thường được định nghĩa trong DDL nên thay đổi nó là một phần của **schema migration**. Ví dụ sản phẩm quyết định ticket mới phải có ưu tiên HIGH thay vì NORMAL.
+Defaults usually live in DDL, so changing them is part of **schema migration**. Suppose product decides new tickets should start as HIGH instead of NORMAL.
 
-Trong PostgreSQL:
+In PostgreSQL:
 
 ~~~sql
 ALTER TABLE support_ticket
 ALTER COLUMN priority SET DEFAULT 'HIGH';
 ~~~
 
-Sau khi migration có hiệu lực:
+Once the migration takes effect:
 
-- Những **INSERT mới bỏ qua priority** sẽ nhận HIGH.
-- Những INSERT mới có **priority = DEFAULT** cũng dùng HIGH.
-- Những INSERT ghi tường minh **priority = 'NORMAL'** vẫn ghi NORMAL vì đó là giá trị hợp lệ trong CHECK.
-- Những hàng **đã lưu** không tự đổi từ NORMAL sang HIGH chỉ vì chạy **SET DEFAULT**.
-- Các đường ghi Java/ORM tự đặt **NORMAL** vẫn tiếp tục ghi NORMAL đến khi sửa chúng.
+- New **INSERTs omitting priority** receive HIGH.
+- New INSERTs passing **priority = DEFAULT** also use HIGH.
+- INSERTs explicitly passing **priority = 'NORMAL'** still write NORMAL since it remains valid under CHECK.
+- **Existing rows** do not automatically change from NORMAL to HIGH merely from **SET DEFAULT**.
+- Java/ORM write paths hardcoding **NORMAL** continue writing NORMAL until updated.
 
-Nếu muốn đổi giá trị của **dữ liệu lịch sử**, đó là thao tác **backfill/update riêng** và phải dựa trên tiêu chí nghiệp vụ. Không thể giả định mọi hàng NORMAL trước đây đều là giá trị mặc định để đổi hết thành HIGH; có người dùng đã chủ động chọn NORMAL.
+Changing **historical data** is a separate **backfill/update operation** governed by business criteria. Do not assume every prior NORMAL row came from a default and overwrite all of them to HIGH; some users explicitly chose NORMAL.
 
-### 12.1. Thêm cột mới có mặc định
+### 12.1. Adding a New Column with a Default
 
-Khi thêm một cột nguồn tiếp nhận, muốn hàng cũ được đánh dấu **LEGACY**, còn hàng tạo mới dùng **WEB**:
+When adding an intake-source column where legacy rows should be marked **LEGACY** while new rows use **WEB**:
 
 ~~~sql
--- Minh họa quy trình PostgreSQL; cần lập kế hoạch migration theo tải thực tế.
+-- Illustrative PostgreSQL workflow; plan migrations per real load.
 ALTER TABLE support_ticket
 ADD COLUMN source_channel VARCHAR(16);
 
@@ -568,104 +568,104 @@ ALTER TABLE support_ticket
 ALTER COLUMN source_channel SET NOT NULL;
 ~~~
 
-Đây là **ví dụ khái niệm**. Với dữ liệu lớn và hệ thống đang ghi đồng thời, phải lên kế hoạch khóa, thời gian chạy, phân đợt backfill, xử lý client gửi NULL tường minh và điểm chuyển trạng thái áp dụng NOT NULL. Một chương trình ghi NULL trong khoảng giữa migration có thể làm sai nhãn LEGACY hoặc khiến bước SET NOT NULL thất bại.
+This is a **conceptual example**. With large tables and concurrent writes, plan lock windows, runtime, batched backfills, clients explicitly sending NULL, and the cutover point for enforcing NOT NULL. A writer inserting NULL mid-migration can mislabel rows as LEGACY or cause `SET NOT NULL` to fail.
 
-Nếu dùng **ADD COLUMN ... DEFAULT ...** trong PostgreSQL, những hàng hiện có có thể được thể hiện với giá trị default của cột mới theo ngữ nghĩa lệnh ALTER; không nên tự đồng nhất điều đó với **ALTER COLUMN SET DEFAULT** trên cột đã tồn tại. Chi tiết tối ưu lưu trữ và rewrite bảng phụ thuộc phiên bản PostgreSQL cũng như tính chất của biểu thức default.
+When using **ADD COLUMN ... DEFAULT ...** in PostgreSQL, existing rows can materialize the new column's default under ALTER semantics; do not conflate that with **ALTER COLUMN SET DEFAULT** on an existing column. Storage optimizations and table rewrites depend on PostgreSQL version and the nature of the default expression.
 
-### 12.2. Triển khai nhiều phiên bản ứng dụng
+### 12.2. Deploying Multiple Application Versions
 
-Trong một đợt phát hành tuần tự, có thể đồng thời tồn tại:
+During a rolling release, multiple actors can coexist:
 
-- Phiên bản Java cũ luôn gửi NORMAL.
-- Phiên bản Java mới bỏ cột priority hoặc gửi HIGH theo chính sách mới.
-- Script import chỉ cung cấp subject.
-- Database đã đổi DEFAULT sang HIGH.
+- Old Java version still explicitly sending NORMAL.
+- New Java version omitting priority or sending HIGH per new policy.
+- Import script providing only subject.
+- Database already switched DEFAULT to HIGH.
 
-Kết quả là mỗi nguồn ghi có thể tạo giá trị khác nhau. Cần kiểm kê **mọi writer**, sắp xếp thứ tự migration và triển khai tương thích, rồi đo dữ liệu sau phát hành. Thay đổi default trong database đơn lẻ không đảm bảo đổi hành vi toàn hệ thống.
+As a result, each write source can produce different values. Inventory **all writers**, sequence migrations and compatible deployments, and verify stored data afterward. Changing a database default alone does not guarantee system-wide behavior changes.
 
-## 13. Hiệu năng, tính quan sát và lưu trữ
+## 13. Performance, Observability, and Storage
 
-Một default phổ biến như **status = OPEN** khiến nhiều hàng có cùng giá trị; điều này có thể ảnh hưởng phân bố dữ liệu và tính chọn lọc của chỉ mục. Tuy vậy, không thể kết luận “DEFAULT làm chỉ mục chậm” hay “bắt buộc phải index cột DEFAULT”. Giá trị được lưu như các giá trị khác; hiệu năng phụ thuộc truy vấn và phân bố thực tế.
+A common default like **status = OPEN** gives many rows the same value, affecting data distribution and index selectivity. Even so, you cannot jump to conclusions like "DEFAULT slows down indexes" or "DEFAULT columns must be indexed." Stored values behave like any other; performance depends on actual queries and distribution.
 
-Một số điểm cần cân nhắc:
+Considerations:
 
-- Chỉ tạo chỉ mục cho status/priority khi truy vấn, thống kê và kế hoạch thực thi chứng minh lợi ích.
-- Default expression phức tạp hoặc trigger có thể thêm chi phí mỗi lần ghi; cần đo khi tải ghi lớn.
-- Việc nhiều writer áp dụng mặc định khác nhau có thể được phát hiện qua thống kê phân bố trạng thái/độ ưu tiên và các log thay đổi.
-- Nếu hệ thống cần biết **giá trị do người dùng chọn** hay **do mặc định sinh ra**, chỉ lưu cùng một giá trị NORMAL không đủ để phân biệt. Có thể cần trường nguồn, audit event hoặc metadata riêng như **priority_source = 'DEFAULT' / 'USER'**, theo nghiệp vụ.
-- Đừng suy ra nguồn gốc giá trị từ việc nó trùng với DEFAULT hiện hành; default có thể đã thay đổi và người dùng có thể chọn đúng giá trị đó.
+- Index status/priority only when queries, statistics, and execution plans demonstrate a benefit.
+- Complex default expressions or triggers add per-write cost; measure under heavy write loads.
+- Multiple writers applying inconsistent defaults can be spotted via status/priority distribution metrics and change logs.
+- If the system must know whether a **user chose the value** or **a default generated it**, storing the same value NORMAL is insufficient to tell them apart. You may need a source column, audit event, or metadata like **priority_source = 'DEFAULT' / 'USER'** as required by the business.
+- Never infer a value's origin simply because it matches the current DEFAULT; defaults change over time, and users can explicitly pick that same value.
 
-Đối với hệ thống cần truy vết quyết định nghiệp vụ, thiết kế audit trước khi ghi dữ liệu thường đáng tin cậy hơn việc cố suy luận nguồn gốc sau này.
+For systems requiring auditability of business decisions, capturing audit metadata at write time is far more reliable than trying to reverse-engineer origin later.
 
-## 14. Ma trận kiểm thử cho các đường ghi
+## 14. Test Matrix for Write Paths
 
-Kiểm thử nên đi qua **database thật** hoặc môi trường tương thích để xác nhận hành vi DDL/driver/ORM, thay vì chỉ kiểm thử đối tượng Java được khởi tạo.
+Tests should run against a **real database** or compatible environment to verify DDL/driver/ORM behavior, rather than checking only initialized Java objects.
 
-| Tình huống | Dữ liệu / thao tác | Kết quả kỳ vọng |
+| Scenario | Input / Operation | Expected Result |
 | --- | --- | --- |
-| Tạo tối thiểu | INSERT chỉ có subject | status=OPEN, priority=NORMAL, attempt_count=0 |
-| Ghi tường minh | INSERT priority='HIGH' | priority=HIGH |
-| Ghi NULL | INSERT priority=NULL | Bị NOT NULL từ chối |
-| Giá trị sai | INSERT status='BROKEN' | Bị CHECK từ chối |
-| Đặt mặc định tường minh | INSERT priority=DEFAULT | priority=NORMAL theo lược đồ ban đầu |
-| Sửa tiêu đề | UPDATE chỉ SET subject | status và priority giữ nguyên |
-| Reset có chủ đích | UPDATE SET priority=DEFAULT | priority bằng default hiện hành |
-| Đổi default bằng migration | ALTER COLUMN priority SET DEFAULT 'HIGH' | Hàng cũ giữ nguyên, INSERT bỏ cột nhận HIGH |
-| Writer ngoài Java | Chạy trực tiếp SQL chỉ cung cấp subject | Nhận các default ở DB |
-| ORM INSERT | Tạo entity rồi persist | Xác minh cột được gửi và giá trị DB trả về |
-| Đồng bộ sau INSERT | Đọc RETURNING/refresh | Entity/DTO thấy ID và created_at thực sự lưu |
-| Đồng hồ | Tạo nhiều hàng trong cùng giao dịch | Hiểu ngữ nghĩa CURRENT_TIMESTAMP của PostgreSQL |
+| Minimal creation | INSERT only subject | status=OPEN, priority=NORMAL, attempt_count=0 |
+| Explicit write | INSERT priority='HIGH' | priority=HIGH |
+| Explicit NULL | INSERT priority=NULL | Rejected by NOT NULL |
+| Invalid value | INSERT status='BROKEN' | Rejected by CHECK |
+| Explicit default | INSERT priority=DEFAULT | priority=NORMAL per initial schema |
+| Update subject | UPDATE SET subject only | status and priority preserved |
+| Intentional reset | UPDATE SET priority=DEFAULT | priority equals current default |
+| Migration default change | ALTER COLUMN priority SET DEFAULT 'HIGH' | Old rows unchanged; INSERT omitting column gets HIGH |
+| Non-Java writer | Run raw SQL supplying only subject | Receives DB defaults |
+| ORM INSERT | Create entity then persist | Verify emitted columns and DB-returned values |
+| Post-INSERT sync | Read RETURNING / refresh | Entity/DTO sees actual stored ID and created_at |
+| Clocks | Insert multiple rows in one transaction | Understand PostgreSQL `CURRENT_TIMESTAMP` semantics |
 
-Khi kiểm thử tích hợp, nên xác minh cả **kết quả persisted** lẫn **câu lệnh ghi có chủ đích**. Một bài test chỉ thấy NORMAL trong Java không chứng minh database đã áp dụng DEFAULT NORMAL.
+In integration tests, verify both the **persisted result** and the **intended SQL write**. A test seeing NORMAL in Java alone does not prove the database applied DEFAULT NORMAL.
 
-## 15. Tình huống thực hành
+## 15. Practice Scenarios
 
-### Tình huống A — Tìm nguyên nhân NULL vi phạm NOT NULL
+### Scenario A — Finding Why NULL Violated NOT NULL
 
-Bảng **support_ticket** có **priority NOT NULL DEFAULT 'NORMAL'**, nhưng ứng dụng nhận lỗi “null value in column priority violates not-null constraint”.
+The **support_ticket** table has **priority NOT NULL DEFAULT 'NORMAL'**, yet the application receives "null value in column priority violates not-null constraint."
 
-**Gợi ý phân tích:**
+**Analysis hints:**
 
-1. Kiểm tra SQL thực sự được gửi: có cột priority trong danh sách INSERT không?
-2. Nếu INSERT truyền NULL, DEFAULT sẽ không chạy.
-3. Xác định API đang diễn giải trường vắng mặt và JSON null thế nào.
-4. Chọn cách xử lý phù hợp: bỏ cột khi muốn DB default, áp dụng default trước khi ghi ở Java, hoặc từ chối null tường minh theo hợp đồng.
-5. Kiểm thử lại bằng cả JDBC/ORM và lệnh SQL trực tiếp.
+1. Inspect the actual SQL sent: is `priority` included in the INSERT column list?
+2. If INSERT passes NULL, DEFAULT will not run.
+3. Check how the API distinguishes an omitted field from JSON null.
+4. Choose the right fix: omit the column to let DB default apply, apply the default in Java before writing, or reject explicit null per contract.
+5. Re-test with both JDBC/ORM and direct SQL.
 
-### Tình huống B — Hai ứng dụng lưu trạng thái mới khác nhau
+### Scenario B — Two Applications Save Different Initial Statuses
 
-Service A khởi tạo **status='OPEN'** trong constructor. Service B luôn bỏ cột status khỏi INSERT. Database có DEFAULT 'OPEN'. Sau migration đổi DB default thành 'IN_PROGRESS', hai service sẽ ghi gì?
+Service A initializes **status='OPEN'** in its constructor. Service B always omits status from INSERT. The database has `DEFAULT 'OPEN'`. After a migration changes the DB default to `'IN_PROGRESS'`, what do the two services write?
 
-**Đáp án:** A vẫn ghi **OPEN** nếu không được sửa, vì giá trị đi vào INSERT tường minh. B ghi **IN_PROGRESS** vì không cung cấp cột. Đây là dạng sai lệch cần phát hiện khi triển khai nhiều writer.
+**Answer:** A still writes **OPEN** unless modified, because it sends the value explicitly in INSERT. B writes **IN_PROGRESS** because it omits the column. This is the kind of drift to catch when operating multiple writers.
 
-### Tình huống C — PATCH vô tình reset priority
+### Scenario C — PATCH Accidentally Resets Priority
 
-API nhận:
+The API receives:
 
 ~~~json
-{"subject": "Bổ sung bước tái hiện lỗi"}
+{"subject": "Add reproduction steps"}
 ~~~
 
-Sau PATCH, priority của ticket bất ngờ chuyển từ HIGH về NORMAL.
+After PATCH, the ticket's priority unexpectedly reverts from HIGH to NORMAL.
 
-**Nguyên nhân có thể:** tầng service dựng lại đối tượng với constructor mặc định NORMAL hoặc thực hiện UPDATE chứa priority=NORMAL dù client không gửi trường này.
+**Likely cause:** the service layer reconstructs the object using a constructor defaulting to NORMAL or executes an UPDATE setting `priority=NORMAL` even though the client omitted that field.
 
-**Hướng sửa:** xử lý PATCH theo **trường có mặt**, chỉ cập nhật subject, giữ priority hiện tại; phân biệt yêu cầu thay đổi tường minh với việc trường bị bỏ qua. Không áp dụng lại default của thao tác tạo mới khi cập nhật từng phần.
+**Fix direction:** process PATCH by **present fields**, updating only subject and preserving existing priority; distinguish explicit change requests from omitted fields. Do not apply creation defaults on partial updates.
 
-### Tình huống D — Chọn nơi ghi created_at
+### Scenario D — Choosing Where to Record created_at
 
-Ứng dụng chạy trên nhiều máy, phải ghi nhận thời điểm một ticket **được database tiếp nhận**, không phải thời điểm người dùng bắt đầu nhập form. Nên đặt mặc định ở đâu?
+An application runs across multiple hosts and must record when a ticket was **accepted by the database**, not when the user opened the form. Where should the default live?
 
-**Đáp án gợi ý:** **DEFAULT CURRENT_TIMESTAMP** tại database là lựa chọn phù hợp cho ngữ nghĩa này, với hiểu biết về thời điểm giao dịch của PostgreSQL. Nếu muốn ghi **thời điểm sự cố thực sự xảy ra**, cần thêm trường nghiệp vụ do người dùng hoặc hệ thống nguồn cung cấp, thay vì dùng created_at.
+**Suggested answer:** **DEFAULT CURRENT_TIMESTAMP** in the database fits these semantics, keeping PostgreSQL's transaction-time behavior in mind. If you also need **when the incident actually occurred**, add a separate business field provided by the user or source system instead of overloading `created_at`.
 
-### Tình huống E — Giá trị mặc định có thể nguy hiểm
+### Scenario E — Dangerous Default Values
 
-API tạo tài khoản không cung cấp quyền truy cập. Lập trình viên đề xuất DEFAULT 'ADMIN' để tránh lỗi NOT NULL.
+An account-creation API omits user roles. A developer proposes `DEFAULT 'ADMIN'` to avoid NOT NULL errors.
 
-**Đáp án:** Đề xuất này nguy hiểm vì thiếu thông tin lại được diễn giải thành đặc quyền cao. Chính sách nên được thiết kế theo nguyên tắc quyền tối thiểu; một giá trị mặc định an toàn hoặc yêu cầu người quản trị chỉ định vai trò theo quy trình phù hợp là lựa chọn cần xem xét.
+**Answer:** This proposal is dangerous because missing information gets interpreted as high privilege. Policies should follow the principle of least privilege; a safe unprivileged default or requiring an administrator to assign roles through a proper workflow should be used instead.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Mặc định ở ứng dụng** được áp dụng khi Java, API hoặc logic nghiệp vụ quyết định giá trị và gửi đi. **Mặc định ở kho lưu trữ** được áp dụng theo ngữ nghĩa câu lệnh ghi và DDL của database, thường khi INSERT không nêu cột hoặc sử dụng từ khóa SQL DEFAULT. **Truyền NULL tường minh không đồng nghĩa với bỏ qua cột**; NOT NULL có thể làm lệnh ghi thất bại dù cột có DEFAULT.
+**Application defaults** apply when Java, the API, or business logic picks a value and sends it. **Storage defaults** apply per write statement semantics and database DDL, typically when INSERT omits a column or uses SQL `DEFAULT`. **Passing explicit NULL is not the same as omitting a column**; NOT NULL can fail writes even when a column has a DEFAULT.
 
-Thiết kế tốt phải xác định bên sở hữu chính sách khởi tạo, cách xử lý trường vắng mặt/NULL trong API, SQL do JDBC/ORM tạo ra, ngữ nghĩa thời gian và chiến lược migration. **DEFAULT** giúp khởi tạo dữ liệu nhất quán nhưng không thay cho **CHECK, NOT NULL, UNIQUE, FOREIGN KEY**, giao dịch và kiểm tra quyền. Khi nhiều ứng dụng hoặc script cùng ghi vào một kho lưu trữ, cách tốt nhất để bảo đảm hệ thống vận hành đúng là xác minh các đường ghi thực tế và đọc lại chính những giá trị đã lưu.
+Good design identifies who owns initialization policy, how omitted fields/NULLs work in APIs, what SQL JDBC/ORM emits, time semantics, and migration strategy. **DEFAULT** keeps data initialization consistent, yet does not replace **CHECK, NOT NULL, UNIQUE, FOREIGN KEY**, transactions, or authorization checks. When multiple applications or scripts write to one data store, the surest way to guarantee correctness is to verify actual write paths and read back the stored values themselves.

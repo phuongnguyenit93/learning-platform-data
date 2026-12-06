@@ -1,19 +1,19 @@
-# MirrorMaker 2 và nền tảng Kafka Connect
+# MirrorMaker 2 and the Kafka Connect Platform
 
-MirrorMaker 2 (MM2) là công cụ sao chép dữ liệu giữa các Kafka cluster, được xây dựng trên nền Kafka Connect. MM2 thường dùng cho disaster recovery, di chuyển workload giữa cluster, phân phối dữ liệu đa vùng và xây dựng mô hình active-passive hoặc active-active. Để vận hành đúng, cần hiểu cả kiến trúc Kafka Connect lẫn các connector chuyên biệt của MM2: **MirrorSourceConnector**, **MirrorCheckpointConnector** và **MirrorHeartbeatConnector**.
+MirrorMaker 2 (MM2) is a tool for replicating data across Kafka clusters, built on top of Kafka Connect. MM2 is commonly used for disaster recovery, migrating workloads between clusters, multi-region data distribution, and building active-passive or active-active architectures. Operating it properly requires understanding both the Kafka Connect architecture and MM2's specialized connectors: **MirrorSourceConnector**, **MirrorCheckpointConnector**, and **MirrorHeartbeatConnector**.
 
-MM2 không đơn giản là một lệnh copy topic. Nó đồng bộ record, duy trì metadata phục vụ theo dõi replication, tạo checkpoint để hỗ trợ dịch chuyển consumer group và cung cấp heartbeat để kiểm tra kết nối giữa các cluster. Tuy nhiên, replication topic không tự động đồng nghĩa với sao chép nguyên trạng mọi trạng thái consumer, transaction hoặc ứng dụng. Failover/failback vẫn cần kế hoạch về offset translation, duplicate, ordering, RPO/RTO và quyền ghi.
+MM2 is not simply a topic copy command. It synchronizes records, maintains metadata for monitoring replication, creates checkpoints to help migrate consumer groups, and provides heartbeats to verify connectivity between clusters. However, topic replication does not automatically copy all consumer, transaction, or application state as-is. Failover/failback still requires planning for offset translation, duplicates, ordering, RPO/RTO, and write permissions.
 
-## 1. Kafka Connect là nền tảng của MirrorMaker 2
+## 1. Kafka Connect Is the Foundation of MirrorMaker 2
 
-Kafka Connect là runtime tích hợp để di chuyển dữ liệu vào/ra Kafka bằng connector. Một Connect cluster thường gồm:
+Kafka Connect is an integration runtime for moving data into and out of Kafka using connectors. A Connect cluster typically includes:
 
-- **Worker:** tiến trình chạy Kafka Connect, nhận cấu hình và thực thi connector/task.
-- **Connector:** quản lý một integration job, chia công việc thành task và cung cấp cấu hình.
-- **Task:** đơn vị thực thi đọc từ source hoặc ghi tới sink.
-- **Converters:** chuyển đổi key/value giữa Kafka Connect data model và wire format, ví dụ JSON hoặc Avro.
-- **Transforms (SMT):** biến đổi record nhẹ trong pipeline.
-- **Config/offset/status topics:** các internal topic lưu cấu hình connector, source offsets và trạng thái runtime.
+- **Worker:** the process running Kafka Connect, receiving configuration and executing connectors/tasks.
+- **Connector:** manages an integration job, splits work into tasks, and supplies configuration.
+- **Task:** the execution unit that reads from a source or writes to a sink.
+- **Converters:** convert keys/values between the Kafka Connect data model and wire formats such as JSON or Avro.
+- **Transforms (SMT):** lightweight per-record transformations in the pipeline.
+- **Config/offset/status topics:** internal topics storing connector configs, source offsets, and runtime status.
 
 ~~~mermaid
 flowchart TB
@@ -28,21 +28,21 @@ flowchart TB
     W --> I3[("connect-status")]
 ~~~
 
-Connect có thể chạy ở standalone mode hoặc distributed mode. Distributed mode phù hợp production vì nhiều worker cùng tham gia một Connect cluster, phân phối task và phục hồi task khi worker gặp sự cố.
+Connect can run in standalone mode or distributed mode. Distributed mode is suited for production because multiple workers join a Connect cluster, distribute tasks, and recover tasks when a worker fails.
 
-### Connect internal topics
+### Connect Internal Topics
 
-Trong distributed mode, worker cần các topic nội bộ:
+In distributed mode, workers require internal topics:
 
-| Topic | Mục đích |
+| Topic | Purpose |
 |---|---|
-| Config topic | Lưu cấu hình connector và task |
-| Offset topic | Lưu source offsets để source connector tiếp tục đọc đúng vị trí |
-| Status topic | Lưu trạng thái connector/task và worker |
+| Config topic | Stores connector and task configurations |
+| Offset topic | Stores source offsets so source connectors resume at the right position |
+| Status topic | Stores connector/task and worker statuses |
 
-Tên trong sơ đồ là ví dụ được chọn qua các property worker `config.storage.topic`, `offset.storage.topic` và `status.storage.topic`; chúng không phải tên cố định bắt buộc. Config/offset/status topics thường dùng cleanup policy phù hợp cho dữ liệu compacted và cần replication factor/ACL phù hợp. Các topic này thuộc Kafka Connect runtime. Chúng khác với các topic MM2 tạo ra để quản lý replication như checkpoint, heartbeat và offset-sync. Khi triển khai MM2, phải cấu hình riêng cả hai nhóm internal topics và bảo vệ chúng bằng replication factor/ACL phù hợp.
+The names in the diagram are examples configured via worker properties `config.storage.topic`, `offset.storage.topic`, and `status.storage.topic`; they are not mandatory fixed names. Config/offset/status topics typically use a compaction cleanup policy and require appropriate replication factors and ACLs. These topics belong to the Kafka Connect runtime. They are distinct from the topics MM2 creates to manage replication, such as checkpoint, heartbeat, and offset-sync topics. When deploying MM2, both sets of internal topics must be configured separately and protected with appropriate replication factors/ACLs.
 
-Ví dụ cấu hình worker distributed:
+Example distributed worker configuration:
 
 ~~~properties
 bootstrap.servers=kafka-connect-1:9092,kafka-connect-2:9092
@@ -55,24 +55,24 @@ offset.storage.replication.factor=3
 status.storage.replication.factor=3
 ~~~
 
-## 2. MirrorMaker 2 gồm những thành phần nào?
+## 2. What Components Does MirrorMaker 2 Include?
 
-MM2 cung cấp ba connector chính:
+MM2 provides three main connectors:
 
-| Connector | Vai trò |
+| Connector | Role |
 |---|---|
-| MirrorSourceConnector | Đọc record từ source cluster và ghi sang target cluster |
-| MirrorCheckpointConnector | Tạo checkpoint/offset mapping để hỗ trợ consumer group chuyển từ source sang target |
-| MirrorHeartbeatConnector | Phát heartbeat giữa các cluster để kiểm tra đường replication và hỗ trợ quan sát topology |
+| MirrorSourceConnector | Reads records from the source cluster and writes them to the target cluster |
+| MirrorCheckpointConnector | Creates checkpoints/offset mappings to help consumer groups migrate from source to target |
+| MirrorHeartbeatConnector | Emits heartbeats between clusters to check the replication path and observe topology |
 
-MM2 cũng sử dụng các thành phần quản lý offset sync và replication policy. Tên topic mặc định thường gặp:
+MM2 also uses components to manage offset sync and replication policies. Common default topic names:
 
 - `heartbeats`
 - `sourceCluster.checkpoints.internal`
-- Topic offset-sync mặc định thường có dạng `mm2-offset-syncs.targetCluster.internal` và được đặt trên source cluster khi `offset-syncs.topic.location=source`
-- Topic được mirror với prefix mặc định `sourceCluster.topicName` nếu dùng DefaultReplicationPolicy.
+- The default offset-sync topic typically looks like `mm2-offset-syncs.targetCluster.internal` and is placed on the source cluster when `offset-syncs.topic.location=source`
+- Mirrored topics prefixed by default as `sourceCluster.topicName` when using `DefaultReplicationPolicy`.
 
-Tên và vị trí chính xác của internal topic có thể thay đổi theo cấu hình MM2 và Kafka release; `offset-syncs.topic.location` có thể thay đổi cluster lưu offset-sync topic. Trước khi vận hành, kiểm tra topic thực tế được tạo trong cả source và target cluster.
+The exact names and locations of internal topics may vary by MM2 configuration and Kafka release; `offset-syncs.topic.location` can change which cluster stores the offset-sync topic. Before operating in production, check the actual topics created in both source and target clusters.
 
 ~~~mermaid
 flowchart LR
@@ -101,38 +101,38 @@ flowchart LR
     MH <--> DST
 ~~~
 
-MirrorSource chịu trách nhiệm data replication. Checkpoint connector theo dõi group offsets và ghi checkpoint. Heartbeat connector tạo tín hiệu để xác nhận đường kết nối giữa các cluster đang hoạt động.
+MirrorSource is responsible for data replication. The checkpoint connector tracks group offsets and writes checkpoints. The heartbeat connector produces signals confirming that connectivity between clusters is active.
 
-## 3. Luồng replication giữa source và target
+## 3. Replication Flow Between Source and Target
 
-Một replication flow cơ bản:
+A basic replication flow:
 
-1. MirrorSourceConnector kết nối source cluster và subscribe các topic được chọn.
-2. Task đọc record từ source theo partition.
-3. Record được chuyển qua converter/SMT nếu có.
-4. Producer của connector ghi record sang target topic tương ứng.
-5. MM2 tạo offset-sync metadata để liên kết offset source và target.
-6. MirrorCheckpointConnector đọc consumer group offsets, tạo checkpoint trên target.
-7. MirrorHeartbeatConnector phát heartbeat để thể hiện source/target còn liên lạc.
+1. `MirrorSourceConnector` connects to the source cluster and subscribes to selected topics.
+2. Tasks read records from the source per partition.
+3. Records pass through converters/SMTs if configured.
+4. The connector's producer writes records to the corresponding target topic.
+5. MM2 creates offset-sync metadata linking source and target offsets.
+6. `MirrorCheckpointConnector` reads consumer group offsets and creates checkpoints on the target.
+7. `MirrorHeartbeatConnector` emits heartbeats indicating source/target remain connected.
 
-MM2 thường chạy theo mô hình asynchronous replication. Source producer có thể tiếp tục ghi trong khi target đang theo kịp. Vì vậy target có thể trễ so với source và một số record mới nhất chưa được mirror khi xảy ra sự cố.
+MM2 usually runs in asynchronous replication mode. Source producers can continue writing while the target catches up. Therefore, the target can lag behind the source and some recent records may not yet be mirrored if an outage occurs.
 
-### Topic naming và ReplicationPolicy
+### Topic Naming and ReplicationPolicy
 
-DefaultReplicationPolicy thường thêm alias source vào đầu tên topic:
+`DefaultReplicationPolicy` usually prepends the source alias to the topic name:
 
 ~~~text
 Source cluster: orders
 Target cluster: dc1.orders
 ~~~
 
-Prefix giúp phân biệt dữ liệu được mirror từ cluster nào và hỗ trợ tránh vòng lặp replication. Một số môi trường dùng IdentityReplicationPolicy để giữ nguyên tên topic, nhưng cách này cần thiết kế cẩn thận để tránh loop và xung đột topic giữa các cluster.
+The prefix helps distinguish which cluster mirrored data originated from and helps prevent replication loops. Some environments use `IdentityReplicationPolicy` to keep topic names identical, though this requires careful design to avoid loops and topic collisions across clusters.
 
-Không tự ý đổi replication policy sau khi đã chạy replication mà chưa có migration plan. Topic names, ACL, consumer subscriptions và routing logic có thể phụ thuộc policy hiện tại.
+Do not arbitrarily change the replication policy once replication is running without a migration plan. Topic names, ACLs, consumer subscriptions, and routing logic may depend on the current policy.
 
-## 4. Cấu hình MM2 bằng connect-mirror-maker.properties
+## 4. Configuring MM2 with connect-mirror-maker.properties
 
-MM2 có thể được cấu hình bằng file properties rồi chạy qua script connect-mirror-maker.sh. Ví dụ một chiều từ cluster primary sang dr:
+MM2 can be configured with a properties file and launched via `connect-mirror-maker.sh`. One-way example from `primary` to `dr`:
 
 ~~~properties
 clusters=primary,dr
@@ -156,20 +156,20 @@ refresh.topics.interval.seconds=60
 refresh.groups.interval.seconds=60
 ~~~
 
-Đây là cấu hình minh họa cho một số option phổ biến. Property được hỗ trợ và default có thể khác theo Kafka version. Hãy đối chiếu file cấu hình mẫu của đúng distribution và kiểm tra connector config sau khi deploy. Không đưa credential thật vào file properties được commit.
+This is an illustrative configuration showing common options. Supported properties and defaults may differ across Kafka versions. Check the sample configuration file of your exact distribution and verify connector configs after deployment. Do not place real credentials into committed properties files.
 
-Chạy MM2:
+Running MM2:
 
 ~~~bash
 bin/connect-mirror-maker.sh \
   config/connect-mirror-maker.properties
 ~~~
 
-MM2 khởi chạy Connect runtime cùng các connector được cấu hình. Với production, nên chạy dưới process manager/container/orchestrator có health check, restart policy, resource limit và log collection.
+MM2 starts the Connect runtime along with the configured connectors. For production, run it under a process manager/container/orchestrator with health checks, restart policies, resource limits, and log collection.
 
-## 5. Cấu hình bảo mật kết nối hai cluster
+## 5. Securing Connections to Both Clusters
 
-Source và target có thể dùng security protocol khác nhau. Mỗi alias cluster có thể khai báo cấu hình Kafka client riêng:
+Source and target can use different security protocols. Each cluster alias can declare its own Kafka client configuration:
 
 ~~~properties
 primary.security.protocol=SASL_SSL
@@ -185,211 +185,211 @@ dr.ssl.truststore.location=/etc/mm2/dr-truststore.p12
 dr.ssl.truststore.type=PKCS12
 ~~~
 
-Các property minh họa cách phân biệt client config theo alias. Cần cấu hình password/store secret bằng secret manager hoặc Connect ConfigProvider phù hợp. Tránh để secret trong source control, command history hoặc REST response.
+These properties demonstrate separating client configs by alias. Configure passwords/store secrets using a secret manager or an appropriate Connect `ConfigProvider`. Avoid keeping secrets in source control, command history, or REST responses.
 
-### Quyền cần cấp
+### Required Permissions
 
-MM2 cần quyền khác nhau trên source và target:
+MM2 requires different permissions on source and target:
 
-- Source: describe cluster/topic, read topic, read consumer group offsets và metadata cần thiết.
-- Target: create/describe/write topic, tạo và ghi internal topics/checkpoint/heartbeat/offset-sync theo connector đang dùng.
-- Connect internal topics: quyền đọc/ghi config, offset và status topics của worker.
+- Source: describe cluster/topics, read topics, read consumer group offsets and required metadata.
+- Target: create/describe/write topics, create and write internal/checkpoint/heartbeat/offset-sync topics depending on active connectors.
+- Connect internal topics: read/write permissions for worker config, offset, and status topics.
 
-Quyền chính xác phụ thuộc Kafka version, replication policy và connector config. Cấp least privilege theo danh sách topic/group được mirror; không dùng superuser lâu dài chỉ để tránh lỗi ACL.
+Exact permissions depend on Kafka version, replication policy, and connector configuration. Grant least privilege scoped to the list of mirrored topics/groups; avoid long-term superuser privileges just to bypass ACL errors.
 
-## 6. Checkpoint, offset-sync và consumer group offset translation
+## 6. Checkpoints, Offset-Syncs, and Consumer Group Offset Translation
 
-Một trong những phần dễ hiểu nhầm nhất của MM2 là consumer offset. Source và target có log riêng, partition assignment riêng và offset có thể khác nhau. Vì vậy, committed offset của group trên source không thể đơn giản copy nguyên số sang target.
+One of the most easily misunderstood aspects of MM2 is consumer offsets. Source and target have separate logs and partition assignments, so offsets can differ. Consequently, committed group offsets on the source cannot simply be copied verbatim to the target.
 
-MM2 dùng hai lớp metadata:
+MM2 uses two metadata layers:
 
-- **Offset-sync:** liên kết offset source với offset tương ứng đã được ghi sang target.
-- **Checkpoint:** ghi lại tiến độ consumer group tại source và offset đã dịch sang target để hỗ trợ failover.
+- **Offset-sync:** links a source offset to the corresponding offset written on the target.
+- **Checkpoint:** records consumer group progress at the source and the translated offset on the target to support failover.
 
-Checkpoint thường được ghi vào topic có tên theo dạng `sourceCluster.checkpoints.internal` trên target. Offset-sync topic mặc định thường nằm trên source và có tên theo dạng `mm2-offset-syncs.targetCluster.internal`; cấu hình `offset-syncs.topic.location` có thể thay đổi vị trí. Checkpoint không có nghĩa target consumer group đã tự động commit offset mới ngay lập tức.
+Checkpoints are typically written to a topic named `sourceCluster.checkpoints.internal` on the target. The offset-sync topic resides on the source by default and is named `mm2-offset-syncs.targetCluster.internal`; `offset-syncs.topic.location` can change its location. Having a checkpoint does not mean the target consumer group has automatically committed new offsets immediately.
 
-`sync.group.offsets.enabled` có thể yêu cầu MM2 đồng bộ translated offsets vào consumer group trên target khi điều kiện phù hợp. Việc đồng bộ thường cần target group không có member active; nếu ứng dụng đã chạy consumer trên target, connector có thể không ghi đè offset của group đó. Hành vi cụ thể phụ thuộc connector, group state, target group existence, policy và version. Cần kiểm thử trước failover.
+`sync.group.offsets.enabled` can instruct MM2 to sync translated offsets to the consumer group on the target when conditions permit. Syncing usually requires the target group to have no active members; if applications already have running consumers on the target, the connector may refrain from overwriting that group's offsets. Exact behavior depends on the connector, group state, target group existence, policy, and version. Always test before failover.
 
-### Offset translation là phép ánh xạ, không phải sao chép số offset
+### Offset Translation Is a Mapping, Not Number Copying
 
-Ví dụ:
+Example:
 
-| Source partition | Source committed offset | Offset tương ứng ở target |
+| Source partition | Source committed offset | Corresponding target offset |
 |---|---:|---:|
 | orders-0 | 10.500 | 10.430 |
 | orders-1 | 8.200 | 8.190 |
 
-Các số chỉ minh họa. Target offset có thể khác vì replication bắt đầu từ thời điểm khác, record bị lọc/transform, control records và cách log được ghi. Khi failover, MM2 sử dụng checkpoint/offset-sync để ước lượng hoặc dịch vị trí consumer phù hợp; không giả định mapping luôn chính xác đến cùng một business event trong mọi tình huống.
+These numbers are illustrative. Target offsets can differ because replication started at a different time, records were filtered/transformed, control records exist, and logs are written differently. During failover, MM2 uses checkpoints/offset-syncs to estimate or translate an appropriate consumer position; do not assume the mapping always points to the exact same business event in all circumstances.
 
-Nếu group đang active trên source, MM2 có thể không cập nhật offset target theo cách mong muốn trong lúc group còn hoạt động. Quy trình DR nên dừng/đóng consumer source, chờ checkpoint mới nhất, xác nhận target offsets rồi mới khởi động consumer target theo runbook.
+If a group is active on the source, MM2 may not update target offsets as expected while the group remains active. DR procedures should stop/close source consumers, wait for the latest checkpoint, verify target offsets, and then start target consumers per the runbook.
 
-## 7. Active-passive và active-active
+## 7. Active-Passive and Active-Active
 
-### Active-passive
+### Active-Passive
 
-Một cluster xử lý production; cluster còn lại nhận dữ liệu mirror và sẵn sàng tiếp quản khi source gặp sự cố.
+One cluster handles production; the other cluster receives mirrored data and stands ready to take over if the source fails.
 
 ~~~mermaid
 flowchart LR
     P["Primary cluster"] --> M["MM2 replication"]
     M --> D["DR cluster"]
     C["Applications"] --> P
-    D -. "Failover sau xác nhận" .-> A["Applications chuyển sang DR"]
+    D -. "Failover after confirmation" .-> A["Applications switch to DR"]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Dễ xác định cluster nào là nguồn ghi chính.
-- Giảm xung đột khi failover.
-- Quy trình đối soát và failback đơn giản hơn active-active.
+- Easy to tell which cluster is the primary write source.
+- Reduces conflicts during failover.
+- Reconciliation and failback procedures are simpler than active-active.
 
-Hạn chế:
+Limitations:
 
-- Target có thể có replication lag.
-- RPO phụ thuộc tốc độ mirror và thời điểm sự cố.
-- Ứng dụng cần endpoint/config chuyển sang target.
-- Phải kiểm thử quyền ghi và consumer offset tại DR.
+- The target can have replication lag.
+- RPO depends on mirroring speed and the timing of failure.
+- Applications need endpoints/configs switched to the target.
+- Write permissions and consumer offsets at DR must be tested.
 
-### Active-active
+### Active-Active
 
-Hai hoặc nhiều cluster cùng nhận traffic ghi. Mỗi cluster có thể mirror dữ liệu sang cluster kia.
+Two or more clusters accept write traffic concurrently. Each cluster can mirror data to the others.
 
-Ưu điểm là phục vụ gần người dùng ở nhiều vùng và tăng khả năng hoạt động độc lập theo region. Tuy nhiên, cần xử lý:
+Advantages include serving users close to multiple regions and increasing regional independence. However, you must address:
 
-- Topic naming và loop prevention.
-- Xung đột khi cùng business key được ghi ở nhiều cluster.
-- Duplicate event và idempotency.
-- Ordering giữa các region.
-- Consumer group và offset ownership.
-- Quy tắc chọn nguồn authoritative khi failback.
+- Topic naming and loop prevention.
+- Conflicts when the same business key is written in multiple clusters.
+- Duplicate events and idempotency.
+- Ordering across regions.
+- Consumer groups and offset ownership.
+- Rules for selecting the authoritative source during failback.
 
-MM2 không phải conflict-free replicated database. Nó không hợp nhất hai event khác nhau ghi đồng thời cho cùng entity thành một trạng thái nghiệp vụ nhất quán. Ứng dụng phải có conflict resolution, versioning hoặc phân vùng quyền ghi theo entity/region.
+MM2 is not a conflict-free replicated database. It does not merge two distinct events written concurrently for the same entity into one consistent business state. Applications must implement conflict resolution, versioning, or write-ownership partitioning per entity/region.
 
-## 8. Loop prevention và replication policy
+## 8. Loop Prevention and Replication Policy
 
-Trong topology nhiều cluster, một record có thể bị mirror đi rồi quay lại cluster ban đầu nếu connector không phân biệt nguồn. DefaultReplicationPolicy dùng alias prefix để giúp MM2 nhận biết topic đã được mirror và tránh lặp trong các topology được hỗ trợ.
+In multi-cluster topologies, a record can be mirrored away and loop back to its original cluster if connectors fail to distinguish origin. `DefaultReplicationPolicy` uses alias prefixes to help MM2 identify already-mirrored topics and avoid loops in supported topologies.
 
-IdentityReplicationPolicy giữ nguyên tên topic nên cần cấu hình source/target flow rất cẩn thận. Khi dùng nhiều chiều, phải thiết kế rõ:
+`IdentityReplicationPolicy` preserves original topic names, so source/target flows must be configured very carefully. In multi-directional setups, explicitly design:
 
-- Cluster nào là nguồn authoritative cho mỗi topic.
-- Connector nào được phép mirror topic nào.
-- Prefix/policy nào được dùng.
-- ACL nào cho phép source read và target write.
-- Cách tránh một topic mirror quay lại cluster xuất phát.
+- Which cluster is the authoritative source for each topic.
+- Which connectors are allowed to mirror which topics.
+- Which prefix/policy is used.
+- Which ACLs permit source reads and target writes.
+- How to prevent a mirrored topic from returning to its cluster of origin.
 
-Không bật hai chiều cho mọi topic chỉ bằng cách đảo alias nếu chưa kiểm tra loop prevention, topic naming và consumer subscriptions.
+Do not enable bidirectional replication for all topics simply by reversing aliases without checking loop prevention, topic naming, and consumer subscriptions.
 
-## 9. RPO, RTO và replication lag
+## 9. RPO, RTO, and Replication Lag
 
-Disaster recovery cần hai mục tiêu:
+Disaster recovery requires two targets:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa có thể mất theo thời gian hoặc business transaction.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss in time or business transactions.
+- **RTO (Recovery Time Objective):** maximum acceptable time to restore service.
 
-RPO không bằng replication factor. RF bảo vệ replica trong một cluster; MM2 replication lag quyết định target đã nhận được bao nhiêu dữ liệu từ source trước thời điểm sự cố.
+RPO does not equal replication factor. RF protects replicas within one cluster; MM2 replication lag determines how much data the target has received from the source prior to an incident.
 
-Một mô hình ước lượng:
+An estimation model:
 
 \[
 RPO_{time} \approx ReplicationLag_{time} + DetectionDelay
 \]
 
-Đây chỉ là ước lượng. Cần đối chiếu offset lag, record timestamp, checkpoint freshness và business event reconciliation. Nếu source dừng đột ngột trước khi connector replicate batch cuối, các record chưa đến target có thể mất trong failover.
+This is only an estimate. You must cross-check offset lag, record timestamps, checkpoint freshness, and business event reconciliation. If the source stops abruptly before the connector replicates the final batch, records that have not reached the target can be lost in failover.
 
-RTO gồm:
+RTO includes:
 
-- Phát hiện và xác nhận sự cố.
-- Quyết định failover và fencing source nếu còn khả năng ghi.
-- Chuyển ứng dụng sang target.
-- Xác minh topic/ACL/config và consumer offsets.
-- Khởi động producer/consumer và xác nhận business flow.
+- Detecting and confirming the incident.
+- Deciding to fail over and fencing the source if it can still accept writes.
+- Switching applications to the target.
+- Verifying topics/ACLs/configs and consumer offsets.
+- Starting producers/consumers and confirming business flows.
 
-Đặt SLO replication lag theo criticality của topic, ví dụ payment có ngưỡng age/lag thấp hơn analytics. Không chỉ dùng số offset vì partition có throughput và record size khác nhau.
+Set replication lag SLOs according to topic criticality—for example, payments require tighter age/lag thresholds than analytics. Do not rely solely on offset counts because partitions vary in throughput and record size.
 
-## 10. Failover từ primary sang DR
+## 10. Failover from Primary to DR
 
-Failover phải tránh split-brain ở tầng ứng dụng: hai cluster cùng nhận write cho một nghiệp vụ mà không có quy tắc phân quyền có thể tạo duplicate hoặc conflict.
+Failover must avoid split-brain at the application layer: two clusters accepting writes for the same business domain without ownership rules can create duplicates or conflicts.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác nhận primary thực sự unavailable hoặc đã được fencing để không tiếp tục nhận write.
-2. Kiểm tra replication lag và checkpoint freshness trên DR.
-3. Xác nhận các topic bắt buộc đã được mirror và ISR/leader trên DR ổn định.
-4. Kiểm tra ACL, schema, topic config, retention và downstream dependency tại DR.
-5. Dừng consumer group tương ứng trên primary nếu còn hoạt động.
-6. Xác nhận checkpoint/translated offsets và quyết định vị trí bắt đầu ở target.
-7. Chuyển bootstrap server/secret/config của ứng dụng sang DR.
-8. Khởi động consumer/producer theo thứ tự dependency.
-9. Chạy smoke test, đối soát event ID/business transaction và xác nhận end-to-end flow.
-10. Theo dõi duplicate, missing event, lag và business SLO.
+1. Confirm the primary is truly unavailable or fenced so it can no longer accept writes.
+2. Check replication lag and checkpoint freshness on DR.
+3. Confirm required topics are mirrored and ISR/leaders on DR are stable.
+4. Check ACLs, schemas, topic configs, retention, and downstream dependencies at DR.
+5. Stop corresponding consumer groups on the primary if still running.
+6. Verify checkpoints/translated offsets and decide the starting position on the target.
+7. Switch application bootstrap servers/secrets/configs to DR.
+8. Start consumers/producers in dependency order.
+9. Run smoke tests, reconcile event IDs/business transactions, and confirm end-to-end flows.
+10. Monitor duplicates, missing events, lag, and business SLOs.
 
-Không chỉ đổi DNS/bootstrap server rồi coi failover hoàn tất. Consumer offset, ACL, topic config, schema registry và các dependency ngoài Kafka đều cần được chuẩn bị.
+Do not merely swap DNS/bootstrap servers and consider failover complete. Consumer offsets, ACLs, topic configs, schema registry, and dependencies outside Kafka all need preparation.
 
-### Offset cutover
+### Offset Cutover
 
-Offset translation dựa trên checkpoint gần nhất. Nếu checkpoint cũ, consumer target có thể đọc lại một số record đã xử lý trên source (duplicate) hoặc bắt đầu sau một phần record chưa được xử lý nếu mapping/commit timing không được kiểm soát. Thiết kế consumer idempotent và đối soát theo event ID.
+Offset translation relies on the latest checkpoint. If checkpoints are stale, target consumers may re-read some records already processed on the source (duplicates) or start past unprocessed records if mapping/commit timing is uncontrolled. Design idempotent consumers and reconcile by event ID.
 
-Với workload quan trọng, có thể chọn bắt đầu từ offset an toàn hơn để tránh bỏ sót, chấp nhận duplicate rồi deduplicate ở ứng dụng. Quyết định phụ thuộc semantics nghiệp vụ và RPO/RTO.
+For critical workloads, you can choose to start from a safer earlier offset to avoid skipping records, accepting duplicates and deduplicating in the application. The decision depends on business semantics and RPO/RTO.
 
-## 11. Failback từ DR về primary
+## 11. Failback from DR to Primary
 
-Failback là một lần chuyển quyền ghi khác, không chỉ đảo chiều connector:
+Failback is another write-ownership transition, not just reversing connectors:
 
-1. Primary được phục hồi, kiểm tra cluster health và topic configuration.
-2. Chọn cluster authoritative trong giai đoạn DR.
-3. Cấu hình replication từ DR về primary cho dữ liệu phát sinh trong thời gian DR active.
-4. Xác nhận topic naming/policy không tạo loop và mapping được kiểm tra.
-5. Chờ replication lag về ngưỡng chấp nhận.
-6. Đóng băng hoặc fencing producer tại DR theo cutover plan.
-7. Dừng consumer DR và tạo checkpoint/đối soát cuối.
-8. Dịch offset group sang primary nếu mô hình và connector hỗ trợ.
-9. Chuyển ứng dụng về primary, xác minh end-to-end.
-10. Chuyển lại replication direction theo trạng thái vận hành mới.
+1. Primary is recovered; check cluster health and topic configurations.
+2. Confirm the authoritative cluster during the DR period.
+3. Configure replication from DR back to primary for data generated while DR was active.
+4. Confirm topic naming/policy does not create loops and mappings are verified.
+5. Wait for replication lag to drop within an acceptable threshold.
+6. Freeze or fence producers at DR according to the cutover plan.
+7. Stop DR consumers and create a final checkpoint/reconciliation.
+8. Translate group offsets back to primary if supported by the model and connector.
+9. Switch applications back to primary and verify end-to-end.
+10. Restore replication direction according to the new operational state.
 
-Không cho primary và DR cùng ghi vào một logical business stream trong thời gian cutover nếu không có conflict resolution. Lưu lại source of truth cho từng khoảng thời gian để đối soát.
+Do not allow primary and DR to write concurrently to the same logical business stream during cutover without conflict resolution. Record the source of truth for each time window for reconciliation.
 
-## 12. Exactly-once và giới hạn delivery semantics
+## 12. Exactly-Once and Delivery Semantics Limits
 
-MM2 replication thường được xem là asynchronous và không nên mặc định tạo ra exactly-once end-to-end giữa hai cluster. Trong tình huống retry, worker crash hoặc failover, record có thể được mirror lại hoặc consumer có thể đọc lại tùy checkpoint/offset state.
+MM2 replication should generally be treated as asynchronous and should not by default be assumed to provide cross-cluster end-to-end exactly-once. During retries, worker crashes, or failover, records may be mirrored again or consumers may re-read depending on checkpoint/offset state.
 
-Các lớp cần phân biệt:
+Layers to distinguish:
 
 - Producer-to-source Kafka durability.
 - MM2 source-to-target replication.
-- Consumer processing và side effect ở target.
+- Consumer processing and side effects at the target.
 - Business deduplication/reconciliation.
 
-Kafka idempotent producer và transaction có phạm vi đảm bảo riêng trong một cluster/session theo cấu hình. Chúng không tự biến toàn bộ multi-cluster replication và external side effect thành một transaction nguyên tử xuyên hai cluster.
+Kafka idempotent producers and transactions have their own guarantees scoped within one cluster/session according to configuration. They do not automatically turn multi-cluster replication and external side effects into one atomic transaction across two clusters.
 
-Đối với payment/order/ledger:
+For payments/orders/ledgers:
 
-- Dùng event ID duy nhất.
-- Consumer xử lý idempotent với unique constraint hoặc inbox table.
-- Kiểm tra aggregate version/sequence.
-- Đối soát source/target theo business ID.
-- Lưu audit về thời điểm failover và cluster authoritative.
+- Use unique event IDs.
+- Consumers process idempotently using unique constraints or an inbox table.
+- Check aggregate version/sequence.
+- Reconcile source/target by business ID.
+- Audit failover timestamps and authoritative cluster history.
 
-## 13. Triển khai và quản lý Connect REST API
+## 13. Deploying and Managing via Connect REST API
 
-Trong distributed Connect mode, REST API cho phép quản lý connector:
+In distributed Connect mode, the REST API lets you manage connectors:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors
 ~~~
 
-Xem trạng thái:
+Check status:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors/orders-mirror-source/status
 ~~~
 
-Xem cấu hình:
+View configuration:
 
 ~~~bash
 curl -s http://connect-1:8083/connectors/orders-mirror-source/config
 ~~~
 
-Tạo connector theo cấu hình REST:
+Create a connector via REST configuration:
 
 ~~~bash
 curl -X POST \
@@ -398,27 +398,27 @@ curl -X POST \
   http://connect-1:8083/connectors
 ~~~
 
-Tên connector và endpoint REST phụ thuộc deployment. Bảo vệ Connect REST API bằng network policy, authentication/authorization phù hợp; không mở công khai endpoint quản trị.
+Connector names and REST endpoints depend on deployment. Protect the Connect REST API with network policies and proper authentication/authorization; do not expose administrative endpoints publicly.
 
-MM2 có thể tự quản lý các connector khi chạy bằng connect-mirror-maker. Nếu triển khai từng connector thủ công trên Connect cluster, phải quản lý config/offset/status topics và lifecycle của từng connector nhất quán.
+MM2 can manage connectors automatically when run with `connect-mirror-maker`. If deploying individual connectors manually on a Connect cluster, you must consistently manage config/offset/status topics and the lifecycle of each connector.
 
 ## 14. Monitoring MirrorMaker 2
 
-Theo dõi cả Connect runtime và replication semantics:
+Monitor both the Connect runtime and replication semantics:
 
-| Nhóm | Chỉ số cần quan sát | Ý nghĩa |
+| Group | Signals to Observe | Meaning |
 |---|---|---|
-| Connect worker | Worker availability, rebalance, task state | Runtime có hoạt động không |
-| MirrorSource | Record read/write rate, replication latency, errors | Dữ liệu có được mirror không |
-| MirrorCheckpoint | Checkpoint age, group discovery, checkpoint write errors | Offset mapping có đủ mới không |
-| MirrorHeartbeat | Heartbeat age và source-target connectivity | Đường replication có còn thông |
-| Target topics | Partition count, ISR, log end offset, record age | Target có nhận và lưu dữ liệu ổn định không |
-| Consumer groups | Source/target committed offsets, translated offset, lag | Cutover có thể bắt đầu an toàn không |
-| Business | Missing/duplicate event, end-to-end freshness, reconciliation | Dữ liệu nghiệp vụ có đầy đủ không |
+| Connect worker | Worker availability, rebalances, task states | Whether the runtime is operating |
+| MirrorSource | Record read/write rate, replication latency, errors | Whether data is being mirrored |
+| MirrorCheckpoint | Checkpoint age, group discovery, checkpoint write errors | Whether offset mappings are fresh enough |
+| MirrorHeartbeat | Heartbeat age and source-target connectivity | Whether the replication path is still open |
+| Target topics | Partition count, ISR, log end offset, record age | Whether the target receives and stores data stably |
+| Consumer groups | Source/target committed offsets, translated offset, lag | Whether cutover can start safely |
+| Business | Missing/duplicate events, end-to-end freshness, reconciliation | Whether business data is complete |
 
-MM2 cung cấp metrics qua Kafka Connect/JMX; tên metric và MBean phụ thuộc Kafka version. Kiểm tra metric catalog của bản triển khai thay vì giả định tên giống nhau ở mọi release.
+MM2 exposes metrics via Kafka Connect/JMX; metric names and MBeans depend on Kafka version. Check your deployment's metric catalog instead of assuming names are identical across releases.
 
-Ví dụ metric do monitoring layer tự định nghĩa:
+Example metrics defined by a monitoring layer:
 
 ~~~text
 mm2_replication_records_total{source,target,topic}
@@ -430,69 +430,69 @@ mm2_connector_task_state{connector,task}
 mm2_target_oldest_record_age_seconds{source,target,topic}
 ~~~
 
-Không dùng event ID hoặc group ID tùy ý có cardinality rất lớn làm metric label. Group/topic có thể được giới hạn theo allowlist hoặc tier; chi tiết từng event nên nằm trong trace/log có kiểm soát.
+Do not use arbitrary high-cardinality event IDs or group IDs as metric labels. Groups/topics can be bounded via an allowlist or tier; per-event details belong in controlled traces/logs.
 
-### Alert gợi ý
+### Suggested Alerts
 
-- MirrorSource task FAILED hoặc connector không RUNNING.
-- Replication latency/oldest target record age vượt RPO objective.
-- Heartbeat quá hạn hoặc không có heartbeat mới.
-- Checkpoint age vượt ngưỡng cho phép trước failover.
+- `MirrorSource` task `FAILED` or connector not `RUNNING`.
+- Replication latency/oldest target record age exceeds RPO objective.
+- Heartbeat overdue or no new heartbeats arriving.
+- Checkpoint age exceeds allowed threshold prior to failover.
 - Target under-replicated/offline partitions.
-- Connect worker rebalance liên tục hoặc task restart lặp.
-- Source/target event reconciliation phát hiện missing/duplicate.
+- Continuous Connect worker rebalances or repeated task restarts.
+- Source/target event reconciliation detects missing/duplicate events.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không thấy target topic | Topic filter sai, connector chưa RUNNING hoặc ACL thiếu | Kiểm tra MirrorSource config/status, logs và source topic selection |
-| Target topic có prefix lạ | DefaultReplicationPolicy thêm source alias | Xác minh replication policy và consumer subscription |
-| Replication lag tăng | Source throughput cao, target broker chậm hoặc task thiếu capacity | Kiểm tra record/byte rate, task count, network và target ISR |
-| Heartbeat không cập nhật | Connector lỗi, network hoặc ACL | Kiểm tra heartbeat task, source/target connectivity và internal topic ACL |
-| Checkpoint không mới | Group discovery/filter sai, group chưa commit hoặc connector lỗi | Kiểm tra group filter, source offsets và checkpoint task |
-| Consumer target đọc lại nhiều record | Offset translation/checkpoint cũ hoặc failover timing | Đối soát event ID, kiểm tra offset-sync/checkpoint và idempotency |
-| Connect task FAILED | Converter, SMT, serialization, ACL hoặc network lỗi | Đọc task trace/log và kiểm tra plugin/config |
-| Loop replication | Hai chiều không kiểm soát hoặc identity policy không phù hợp | Dừng flow lỗi, rà source alias/policy và topic filter |
-| Target có topic nhưng thiếu config/schema | MM2 chỉ mirror Kafka records/topic data theo scope; metadata bên ngoài chưa được đồng bộ | Đồng bộ topic config, ACL, schema registry và dependency riêng |
+| Target topic not found | Wrong topic filter, connector not RUNNING, or missing ACL | Check MirrorSource config/status, logs, and source topic selection |
+| Target topic has unexpected prefix | DefaultReplicationPolicy adds source alias | Verify replication policy and consumer subscription |
+| Replication lag increases | High source throughput, slow target brokers, or insufficient task capacity | Check record/byte rate, task count, network, and target ISR |
+| Heartbeat not updating | Connector error, network, or ACL | Check heartbeat task, source/target connectivity, and internal topic ACLs |
+| Checkpoint not advancing | Wrong group discovery/filter, group has not committed, or connector error | Check group filters, source offsets, and checkpoint task |
+| Target consumer re-reads many records | Stale offset translation/checkpoint or failover timing | Reconcile event IDs, inspect offset-syncs/checkpoints, and check idempotency |
+| Connect task FAILED | Converter, SMT, serialization, ACL, or network error | Read task traces/logs and check plugins/configs |
+| Loop replication | Uncontrolled bidirectional flow or unsuitable identity policy | Stop faulty flow, review source aliases/policy, and topic filters |
+| Target has topic but lacks config/schema | MM2 mirrors Kafka records/topic data within scope; external metadata not synced | Sync topic configs, ACLs, schema registry, and dependencies separately |
 
-Khi sửa connector, thay đổi một nhóm cấu hình mỗi lần, quan sát task restart và xác minh target trước khi mở rộng filter. Tránh xóa checkpoint/offset-sync topics để “reset” replication khi chưa có kế hoạch phục hồi offset.
+When fixing connectors, change one configuration group at a time, observe task restarts, and verify the target before expanding filters. Avoid deleting checkpoint/offset-sync topics to "reset" replication without an offset recovery plan.
 
-## 16. Kế hoạch kiểm thử DR
+## 16. DR Testing Plan
 
-Một DR test cần kiểm tra cả data plane, control plane và business application:
+A DR test must exercise the data plane, control plane, and business applications:
 
-1. Tạo event có event ID tăng dần trên source.
-2. Xác nhận target nhận event và đo replication lag.
-3. Tạo consumer group, commit offset và chờ checkpoint được ghi.
-4. Dừng source consumer theo runbook.
-5. Fencing source producer hoặc mô phỏng source outage.
-6. Dịch consumer offset sang target và khởi động consumer target.
-7. Xác nhận duplicate/missing event theo event ID.
-8. Đo thời gian từ lúc incident tới khi business flow hoạt động lại (RTO).
-9. Đo record cuối cùng có ở target trước sự cố (RPO).
-10. Kiểm thử failback theo hướng ngược lại và đối soát dữ liệu phát sinh tại DR.
+1. Generate events with incrementing event IDs on the source.
+2. Confirm the target receives the events and measure replication lag.
+3. Create a consumer group, commit offsets, and wait for checkpoints to be written.
+4. Stop source consumers per the runbook.
+5. Fence source producers or simulate a source outage.
+6. Translate consumer offsets to the target and start target consumers.
+7. Verify duplicate/missing events by event ID.
+8. Measure time from incident start until business flows resume (RTO).
+9. Identify the last record present on the target before the outage (RPO).
+10. Test failback in the reverse direction and reconcile data generated in DR.
 
-Lặp lại thử nghiệm với network partition, Connect worker failure, target broker failure và checkpoint stale. Ghi lại kết quả thực tế, không chỉ kết quả kỳ vọng.
+Repeat tests with network partitions, Connect worker failures, target broker failures, and stale checkpoints. Record actual observed results rather than expected results.
 
-## 17. Production checklist
+## 17. Production Checklist
 
-- [ ] Xác định active-passive hay active-active và cluster authoritative cho từng topic.
-- [ ] Chọn Kafka Connect distributed mode và đủ worker capacity.
-- [ ] Cấu hình Connect config/offset/status topics với replication và ACL phù hợp.
-- [ ] Phân biệt Connect internal topics với MM2 checkpoint/heartbeat/offset-sync topics.
-- [ ] Cấu hình MirrorSource, MirrorCheckpoint và MirrorHeartbeat đúng scope.
-- [ ] Xác nhận topic/group filters, replication policy và loop prevention.
-- [ ] Cấu hình source/target security riêng và quản lý secret an toàn.
-- [ ] Cấp least-privilege ACL cho source, target và Connect internal topics.
-- [ ] Theo dõi replication lag, heartbeat age và checkpoint age.
-- [ ] Kiểm thử offset translation; không copy committed offset số học 1:1.
-- [ ] Consumer có idempotency, deduplication và business reconciliation.
-- [ ] Đồng bộ riêng topic config, ACL, schema registry và dependency ngoài Kafka.
-- [ ] Có RPO/RTO đo được và runbook failover/failback.
-- [ ] Có cơ chế fencing để tránh hai cluster cùng ghi ngoài ý muốn.
-- [ ] Kiểm thử Connect worker/task failure, network partition và target outage.
-- [ ] Bảo vệ Connect REST API và giám sát task state.
-- [ ] Diễn tập DR định kỳ, ghi kết quả và cập nhật quy trình.
+- [ ] Determined active-passive or active-active and the authoritative cluster per topic.
+- [ ] Selected Kafka Connect distributed mode with adequate worker capacity.
+- [ ] Configured Connect config/offset/status topics with appropriate replication and ACLs.
+- [ ] Distinguished Connect internal topics from MM2 checkpoint/heartbeat/offset-sync topics.
+- [ ] Configured MirrorSource, MirrorCheckpoint, and MirrorHeartbeat with accurate scopes.
+- [ ] Verified topic/group filters, replication policy, and loop prevention.
+- [ ] Configured separate source/target security and managed secrets safely.
+- [ ] Granted least-privilege ACLs for source, target, and Connect internal topics.
+- [ ] Monitored replication lag, heartbeat age, and checkpoint age.
+- [ ] Tested offset translation; never copy committed offsets 1:1 numerically.
+- [ ] Consumers implement idempotency, deduplication, and business reconciliation.
+- [ ] Synced topic configs, ACLs, schema registry, and external Kafka dependencies separately.
+- [ ] Established measurable RPO/RTO and failover/failback runbooks.
+- [ ] Implemented fencing mechanisms to prevent unintended dual writes across clusters.
+- [ ] Tested Connect worker/task failures, network partitions, and target outages.
+- [ ] Protected the Connect REST API and monitored task states.
+- [ ] Conducted periodic DR drills, recorded outcomes, and updated procedures.
 
-MirrorMaker 2 dùng Kafka Connect để sao chép topic giữa cluster và cung cấp heartbeat/checkpoint/offset-sync phục vụ quan sát, dịch chuyển consumer group. Connect worker có bộ config/offset/status topics riêng; chúng không thay thế internal topics của MM2. Muốn DR hoạt động tin cậy, cần quản lý topic replication, offset translation, security, RPO/RTO, fencing và idempotency như một quy trình end-to-end, rồi kiểm chứng bằng diễn tập failover/failback thực tế.
+MirrorMaker 2 uses Kafka Connect to replicate topics between clusters and provides heartbeats/checkpoints/offset-syncs for observability and consumer group migration. Connect workers have their own set of config/offset/status topics; they do not replace MM2's internal topics. For reliable DR, manage topic replication, offset translation, security, RPO/RTO, fencing, and idempotency as an end-to-end process, and verify it through real failover/failback drills.

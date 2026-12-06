@@ -1,51 +1,51 @@
-# Kiểm chứng hiệu năng đồng thời với thứ tự và ngữ nghĩa xử lý
+# Verifying Performance Concurrently with Ordering and Processing Semantics
 
-Một benchmark Kafka có thể đạt hàng trăm nghìn record mỗi giây nhưng vẫn không đạt yêu cầu production nếu record bị mất, bị xử lý trùng, event cùng key hoàn tất sai thứ tự hoặc offset được commit trước khi công việc thực sự hoàn tất. Vì vậy, kiểm chứng hiệu năng phải đo đồng thời **throughput, latency, độ ổn định và tính đúng đắn của luồng xử lý**.
+A Kafka benchmark can reach hundreds of thousands of records per second and still fail production requirements if records are lost, duplicated, events with the same key complete out of order, or offsets are committed before work actually completes. Performance verification must therefore measure **throughput, latency, stability, and processing correctness** simultaneously.
 
-Mục tiêu không phải tìm cấu hình có số record/giây cao nhất bằng mọi giá. Mục tiêu là tìm cấu hình đạt tải cần thiết trong khi vẫn giữ các bất biến nghiệp vụ: event không bị mất ngoài chính sách cho phép, side effect không bị nhân đôi ngoài kiểm soát, thứ tự theo key được bảo toàn khi nghiệp vụ yêu cầu và trạng thái đã commit phản ánh đúng công việc đã hoàn tất.
+The goal is not maximizing records/second at all costs. The goal is finding a configuration meeting target load while preserving business invariants: zero data loss beyond policy, controlled side-effect duplication, preserved per-key ordering where required, and committed state accurately reflecting completed work.
 
-## 1. Hiệu năng và ngữ nghĩa phải được đo cùng nhau
+## 1. Performance and Semantics Must Be Measured Together
 
-Một pipeline Kafka thường có nhiều mốc xử lý:
+A Kafka pipeline spans multiple milestones:
 
-1. Ứng dụng tạo event.
-2. Producer gửi request và nhận acknowledgement từ broker.
-3. Record được consumer fetch.
-4. Ứng dụng xử lý record.
-5. Side effect được ghi vào database hoặc dịch vụ đích.
-6. Consumer commit offset hoặc transaction được commit.
+1. Application generates an event.
+2. Producer sends request and receives broker acknowledgement.
+3. Record is fetched by consumer.
+4. Application processes the record.
+5. Side effect is written to a database or target service.
+6. Consumer commits offset or transaction commits.
 
-Không nên dùng một chỉ số duy nhất để đại diện cho toàn bộ pipeline:
+Never rely on one metric to represent the whole pipeline:
 
-| Chỉ số | Đo tại đâu | Điều nó chứng minh |
+| Metric | Where Measured | What It Proves |
 |---|---|---|
-| Producer send rate | Producer client | Ứng dụng đang gọi gửi bao nhiêu record |
-| Producer acknowledged rate | Callback/ack của producer | Bao nhiêu record đã nhận acknowledgement theo cấu hình producer |
-| Broker ingress rate | Broker | Broker nhận bao nhiêu byte/record/request |
-| Consumer fetch rate | Consumer client | Bao nhiêu record đã được fetch |
-| Processing completion rate | Ứng dụng consumer | Bao nhiêu record đã xử lý xong logic |
-| Durable side-effect rate | Database/dịch vụ đích | Bao nhiêu kết quả đã được ghi bền vững |
-| Committed offset progress | Consumer group | Offset nào đã được xác nhận hoàn tất |
+| Producer send rate | Producer client | How many records the application is submitting |
+| Producer acknowledged rate | Producer callback/ack | How many records received acknowledgement per producer config |
+| Broker ingress rate | Broker | Bytes/records/requests accepted by broker |
+| Consumer fetch rate | Consumer client | How many records were fetched |
+| Processing completion rate | Consumer application | How many records finished business logic |
+| Durable side-effect rate | Target database/service | How many results were durably persisted |
+| Committed offset progress | Consumer group | Which offsets were confirmed complete |
 
-Producer send rate cao không có nghĩa consumer đã xử lý xong. Consumer fetch rate cao cũng không có nghĩa side effect đã commit. Benchmark phải ghi nhận riêng từng mốc và chỉ so sánh các mốc có cùng định nghĩa.
+High producer send rate does not mean consumers finished processing. High consumer fetch rate does not mean side effects committed. Benchmarks must track each milestone separately and compare only metrics sharing the same definition.
 
-## 2. Xác định bất biến nghiệp vụ trước khi chạy benchmark
+## 2. Define Business Invariants Before Benchmarking
 
-Trước khi tăng tải, cần viết rõ điều gì phải luôn đúng. Các bất biến thường gặp:
+Before ramping load, document what must always remain true. Common invariants:
 
-- **No loss:** mọi event thuộc phạm vi test cuối cùng phải được xử lý hoặc nằm trong trạng thái lỗi/DLQ đã được xác định.
-- **Duplicate policy:** có thể có redelivery theo at-least-once, nhưng side effect phải idempotent hoặc deduplicate theo event ID.
-- **Per-key ordering:** event của cùng entity phải được áp dụng theo sequence tăng dần.
-- **Commit correctness:** offset chỉ được commit đến vị trí mà tất cả record trước đó trong partition đã hoàn tất theo semantics của ứng dụng.
-- **Transaction visibility:** consumer `read_committed` không nhìn thấy record thuộc transaction bị abort.
-- **Bounded lag:** consumer và downstream phải bắt kịp trong thời gian mục tiêu sau khi tải dừng.
-- **Failure recovery:** khi producer, consumer hoặc broker lỗi, hệ thống phải phục hồi theo đúng semantics đã chọn.
+- **No loss:** every in-scope test event must eventually be processed or routed to a defined error/DLQ state.
+- **Duplicate policy:** at-least-once redelivery may happen, yet side effects must be idempotent or deduplicated by event ID.
+- **Per-key ordering:** events for the same entity must apply in monotonically increasing sequence order.
+- **Commit correctness:** offsets commit only up to the point where all prior records in the partition completed per application semantics.
+- **Transaction visibility:** `read_committed` consumers never observe records from aborted transactions.
+- **Bounded lag:** consumers and downstream systems catch up within target time once load stops.
+- **Failure recovery:** on producer, consumer, or broker failures, the system recovers according to chosen semantics.
 
-Không phải workload nào cũng cần tất cả bất biến. Ví dụ, event telemetry độc lập có thể không cần ordering theo key; workflow thay đổi số dư tài khoản thường cần thứ tự nghiêm ngặt theo account ID. Hãy chọn bất biến theo nghiệp vụ thay vì áp cùng một tiêu chuẩn cho mọi topic.
+Not every workload needs every invariant. Independent telemetry events may not need per-key ordering; account-balance workflows usually need strict ordering per account ID. Select invariants per business needs rather than applying one uniform standard to all topics.
 
-## 3. Thiết kế dữ liệu test để phát hiện mất, trùng và sai thứ tự
+## 3. Designing Test Data to Catch Loss, Duplicates, and Reordering
 
-Mỗi record benchmark nên mang đủ metadata để đối chiếu đầu vào và đầu ra. Một schema test đơn giản:
+Each benchmark record should carry enough metadata to reconcile inputs and outputs. A simple test schema:
 
 ```json
 {
@@ -59,84 +59,84 @@ Mỗi record benchmark nên mang đủ metadata để đối chiếu đầu vào
 }
 ```
 
-Ý nghĩa:
+Field meanings:
 
-- `runId` cô lập dữ liệu của một lần chạy, tránh trộn kết quả giữa các benchmark.
-- `eventId` duy nhất để phát hiện duplicate và đối chiếu record.
-- `key` là entity được partition, ví dụ account/order/customer ID.
-- `sequence` tăng theo từng key để kiểm tra thứ tự nghiệp vụ.
-- `createdAtEpochMs` phục vụ đo end-to-end latency khi đồng hồ các máy đã đồng bộ.
-- `payloadHash` giúp phát hiện payload bị thay đổi hoặc sai dữ liệu.
+- `runId` isolates data from one run, preventing cross-benchmark contamination.
+- `eventId` is globally unique to detect duplicates and reconcile records.
+- `key` is the partitioned entity, e.g., account/order/customer ID.
+- `sequence` increments per key to verify business order.
+- `createdAtEpochMs` supports end-to-end latency measurement when machine clocks are synchronized.
+- `payloadHash` detects corrupted or altered payloads.
 
-Sequence phải được tạo theo đúng thứ tự nghiệp vụ. Nếu nhiều producer thread cùng phát event cho một key, cần có bộ cấp sequence hoặc cơ chế serialize riêng; nếu không, test có thể tạo sequence sai ngay từ phía generator và kết luận nhầm Kafka làm đảo thứ tự.
+Sequences must be generated in true business order. If multiple producer threads emit events for the same key, serialize sequence generation or enforce synchronization; otherwise, the generator itself can emit out-of-order sequences and falsely blame Kafka for reordering.
 
-Nếu topic có filter, SMT, retry hoặc DLT, bộ kiểm chứng phải biết event nào được phép biến đổi, bỏ qua hoặc chuyển sang luồng lỗi. Không thể coi mọi chênh lệch giữa input và output là mất dữ liệu nếu hợp đồng pipeline cho phép filtering.
+If the pipeline includes filters, SMTs, retries, or DLTs, the verifier must account for events permitted to be transformed, skipped, or routed to error streams. Not every input/output count mismatch implies data loss if pipeline contracts permit filtering.
 
-## 4. Các công thức kiểm chứng
+## 4. Verification Formulas
 
-Giả sử test run có tập event đầu vào (I), tập kết quả đã hoàn tất (O), và mỗi event có `eventId` duy nhất.
+Suppose a test run has input event set $I$, completed output set $O$, and each event carries a unique `eventId`.
 
-**Duplicate count** là số lần một event ID xuất hiện vượt quá lần đầu:
+**Duplicate count** is the number of occurrences of an event ID beyond its first appearance:
 
 \[
 Duplicates = \sum_{id} \max(0, count_O(id)-1)
 \]
 
-**Missing count** là số event đầu vào chưa có kết quả sau khi pipeline đã drain và hết thời gian chờ:
+**Missing count** is the number of input events absent from results after the pipeline drains and the wait period expires:
 
 \[
 Missing = |I - unique(O)|
 \]
 
-**Unexpected count** là số event đầu ra không thuộc input của run hiện tại. Chỉ số này giúp phát hiện record cũ hoặc dữ liệu từ lần test khác lọt vào kết quả.
+**Unexpected count** is the number of output events not belonging to the current run's inputs. This catches stale records or data leaking from another run.
 
-**Order violation** xảy ra khi sequence của cùng key được áp dụng nhỏ hơn sequence đã áp dụng trước đó:
+**Order violation** occurs when an applied sequence for a key is less than or equal to a previously applied sequence for that key:
 
 \[
-Violation(k,i) = 1 \quad \text{nếu } seq_{k,i} \le seq_{k,i-1}
+Violation(k,i) = 1 \quad \text{if } seq_{k,i} \le seq_{k,i-1}
 \]
 
-Nếu yêu cầu không bỏ sequence, cần kiểm tra thêm gap: `seq_current > seq_previous + 1`. Duplicate, gap và out-of-order là ba loại lỗi khác nhau; không gộp thành một bộ đếm chung.
+If sequence gaps are forbidden, also check `seq_current > seq_previous + 1`. Duplicates, gaps, and out-of-order events are three distinct error classes; do not collapse them into one counter.
 
-Chỉ kết luận missing sau khi consumer đã bắt kịp, mọi task đã hoàn tất, transaction visibility đã được áp dụng đúng và thời gian drain đã hết. Trong lúc benchmark đang chạy, event chưa xuất hiện ở output có thể chỉ đang nằm trong backlog.
+Declare missing events only after consumers catch up, all tasks finish, transaction visibility settles, and drain waits expire. While the benchmark runs, absent output events may simply still be sitting in the backlog.
 
-## 5. Thứ tự trong Kafka được bảo đảm ở phạm vi nào?
+## 5. Scope of Ordering Guarantees in Kafka
 
-Kafka giữ thứ tự record trong một partition theo offset. Kafka không tạo thứ tự toàn cục giữa các partition của cùng topic.
+Kafka maintains record order within a partition by offset. Kafka provides no global ordering across partitions of the same topic.
 
-Để các event của cùng entity đi vào cùng partition, producer thường dùng entity ID làm key:
+To route events of the same entity into the same partition, producers typically use the entity ID as the key:
 
 ```java
 new ProducerRecord<>("account-events", accountId, event);
 ```
 
-Khi key và partitioner ổn định, các event cùng key được định tuyến vào cùng partition. Tuy nhiên, cần lưu ý:
+When keys and partitioners are stable, records with identical keys land in the same partition. However, note:
 
-- Key null không tạo được bảo đảm ordering theo entity.
-- Nhiều producer gửi cùng key đồng thời: thứ tự trong log là thứ tự broker append, không tự động là thứ tự nghiệp vụ mà các thread gọi `send()` mong muốn.
-- Async processing ở consumer có thể làm side effect hoàn tất sai thứ tự dù record được fetch đúng offset.
-- Retry topic hoặc DLT có thể làm event sau được xử lý trước event cũ đang retry.
-- Thay đổi số partition có thể làm hash key ánh xạ sang partition khác; event cũ và mới của cùng key có thể nằm ở hai partition trong giai đoạn chuyển đổi.
+- Null keys provide no per-entity ordering guarantee.
+- Multiple producers sending the same key concurrently: log order reflects broker append order, not necessarily the business order intended by threads invoking `send()`.
+- Async processing at consumers can complete side effects out of order even when records were fetched in offset order.
+- Retry topics or DLTs can process newer events ahead of older retrying events.
+- Changing partition count remaps key hashes to different partitions; old and new events for one key can span two partitions during transition.
 
-Nếu ordering là yêu cầu cốt lõi, cần định nghĩa rõ phạm vi: toàn topic, theo partition hay theo entity key. Trong đa số hệ thống event, bảo đảm theo key là lựa chọn thực tế hơn vì thứ tự toàn cục sẽ hạn chế song song.
+If ordering is a core requirement, define its exact scope: topic-wide, per-partition, or per-entity key. In most event systems, per-key ordering is the practical choice because global ordering restricts parallelism.
 
-## 6. Kiểm tra thứ tự ở producer
+## 6. Checking Producer Ordering
 
-Producer có thể gửi bất đồng bộ để đạt throughput cao. Kafka producer giữ thứ tự append trong partition theo các request và cơ chế retry của nó, nhưng ứng dụng phải cấu hình đúng và không tạo race ở tầng business.
+Producers can send asynchronously for high throughput. The Kafka producer preserves partition append order across requests and retries, provided the application configures it properly and avoids business-layer race conditions.
 
-Các cấu hình cần kiểm tra:
+Configs to verify:
 
-| Cấu hình | Vai trò | Lưu ý khi benchmark |
+| Config | Role | Benchmark Notes |
 |---|---|---|
-| `enable.idempotence` | Ngăn duplicate do retry producer trong cùng producer session | Bật khi cần semantics chống duplicate do retry |
-| `acks` | Mức acknowledgement | `all` chờ acknowledgement từ các replica hiện thuộc ISR; `1` chỉ chờ leader; `0` không chờ broker response |
-| `retries` | Số lần retry lỗi có thể retry | Cần đọc cùng `delivery.timeout.ms` và idempotence |
-| `max.in.flight.requests.per.connection` | Số request chưa hoàn tất trên một connection | Với idempotence bật, Kafka hỗ trợ tối đa 5; cấu hình đúng giới hạn để giữ ordering khi retry |
-| `linger.ms` | Thời gian chờ gom batch | Tăng batching có thể tăng throughput nhưng thêm latency |
-| `batch.size` | Kích thước batch cho mỗi partition | Cần đủ traffic trên từng partition để batch đầy |
-| `compression.type` | Codec nén record batch | Đo cả CPU, byte mạng và latency |
+| `enable.idempotence` | Prevents duplicates from producer retries within the same session | Enable whenever retry-duplicate protection is needed |
+| `acks` | Acknowledgement level | `all` waits for current ISR replicas; `1` waits only for leader; `0` waits for no broker response |
+| `retries` | Retry attempts for retriable errors | Read together with `delivery.timeout.ms` and idempotence |
+| `max.in.flight.requests.per.connection` | Unresolved requests per connection | With idempotence enabled, Kafka supports up to 5; stay within limits to preserve retry order |
+| `linger.ms` | Wait time for batch accumulation | Boosts batching/throughput while adding latency |
+| `batch.size` | Batch size per partition | Requires sufficient per-partition traffic to fill batches |
+| `compression.type` | Record batch compression codec | Measure CPU, network bytes, and latency together |
 
-Ví dụ cấu hình producer cho bài test ưu tiên durability và idempotence:
+Example producer config prioritizing durability and idempotence:
 
 ```java
 Properties props = new Properties();
@@ -153,15 +153,15 @@ props.put(ProducerConfig.BATCH_SIZE_CONFIG, 64 * 1024);
 props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "lz4");
 ```
 
-Các giá trị `linger.ms`, `batch.size` và codec chỉ là điểm bắt đầu để thử nghiệm, không phải cấu hình tối ưu cho mọi workload. Cần chạy ma trận nhiều mức và đo lại latency p95/p99.
+These `linger.ms`, `batch.size`, and codec values are experimental starting points, not universally optimal settings. Run multi-level matrices and measure p95/p99 latency.
 
-Với `acks=all`, `min.insync.replicas` đặt ngưỡng ISR tối thiểu để broker chấp nhận write. Ví dụ replication factor 3 và `min.insync.replicas=2`: nếu chỉ còn một replica trong ISR, write yêu cầu `acks=all` sẽ bị từ chối thay vì xác nhận với durability thấp hơn. `acks=1` có thể có throughput/latency tốt hơn nhưng leader có thể xác nhận trước khi follower replicate; nếu leader lỗi ở thời điểm đó, record đã được acknowledge vẫn có thể mất. `acks=0` không phù hợp để đo acknowledged throughput hoặc kiểm chứng durability vì client không nhận xác nhận broker.
+With `acks=all`, `min.insync.replicas` enforces minimum ISR required for broker writes. For example, replication factor 3 and `min.insync.replicas=2`: if only one replica remains in ISR, `acks=all` writes are rejected instead of succeeding at lower durability. `acks=1` can offer higher throughput/latency yet the leader may acknowledge before followers replicate; if the leader fails then, acknowledged records can still be lost. `acks=0` is unsuitable for measuring acknowledged throughput or verifying durability since clients receive no broker confirmation.
 
-Khi idempotence bật, `max.in.flight.requests.per.connection` không được vượt quá 5. Nếu tắt idempotence, kết hợp retry với nhiều request in-flight có thể khiến batch sau thành công trước batch trước bị retry; hãy kiểm tra ordering thực tế thay vì giả định mọi cấu hình producer đều giữ thứ tự.
+With idempotence enabled, `max.in.flight.requests.per.connection` must not exceed 5. With idempotence disabled, combining retries with multiple in-flight requests can let a later batch succeed before an earlier retrying batch, breaking order; test real ordering instead of assuming every producer config preserves order.
 
-### Đo acknowledgement thay vì chỉ đếm lời gọi send
+### Measure Acknowledgements Instead of Counting `send()` Calls
 
-`send()` thường trả về trước khi broker xác nhận. Bộ đo throughput nên tăng bộ đếm acknowledged trong callback:
+`send()` typically returns before broker confirmation. Throughput counters should increment acknowledged counts inside callbacks:
 
 ```java
 long startedAt = System.nanoTime();
@@ -176,37 +176,37 @@ producer.send(record, (metadata, exception) -> {
 });
 ```
 
-Đo `System.nanoTime()` trong cùng process để tính thời gian từ lúc gửi đến callback; không dùng timestamp monotonic của máy producer để so trực tiếp với máy consumer. Nếu cần end-to-end latency qua nhiều host, dùng wall-clock timestamp và đồng bộ NTP/PTP, đồng thời ghi nhận clock skew.
+Measure `System.nanoTime()` within the same process to time from send to callback; never compare a producer host's monotonic clock directly against a consumer host. For multi-host end-to-end latency, use NTP/PTP-synchronized wall-clock timestamps and record clock skew.
 
-Idempotent producer chống duplicate do retry ở protocol của producer. Nó không tự loại bỏ duplicate do ứng dụng gửi lại cùng một event như một `send()` mới sau timeout hoặc restart; `eventId` và deduplication ở consumer vẫn cần thiết nếu nghiệp vụ yêu cầu.
+An idempotent producer prevents protocol-level retry duplicates. It does not remove duplicates if the application re-submits the same event as a brand-new `send()` after a timeout or restart; `eventId` and consumer-side deduplication remain necessary if business rules demand them.
 
-## 7. Kiểm tra thứ tự và commit ở consumer
+## 7. Checking Consumer Ordering and Commits
 
-Trong consumer group truyền thống, một partition được giao cho tối đa một consumer member tại một thời điểm. Nếu xử lý tuần tự trên consumer thread và commit sau khi xử lý xong, ứng dụng có thể giữ thứ tự trong partition.
+In traditional consumer groups, a partition is assigned to at most one consumer member at a time. Processing sequentially on the consumer thread and committing after processing completes preserves partition order.
 
-Rủi ro xuất hiện khi consumer dispatch record sang executor:
+Risk arises when consumers dispatch records to an executor:
 
 ```text
-Partition 0: offset 100 -> worker A (xử lý 800 ms)
-             offset 101 -> worker B (xử lý 100 ms)
-             offset 102 -> worker C (xử lý 200 ms)
+Partition 0: offset 100 -> worker A (takes 800 ms)
+             offset 101 -> worker B (takes 100 ms)
+             offset 102 -> worker C (takes 200 ms)
 
-Thứ tự hoàn tất: 101 -> 102 -> 100
+Completion order: 101 -> 102 -> 100
 ```
 
-Log vẫn đúng thứ tự offset, nhưng side effect đã hoàn tất out-of-order. Nếu record 100 là `AccountCreated` và record 101 là `AccountClosed`, trạng thái đích có thể sai.
+Log offset order remains intact, yet side effects finished out of order. If offset 100 is `AccountCreated` and offset 101 is `AccountClosed`, target state can corrupt.
 
-Một lỗi nghiêm trọng hơn là commit vị trí tiếp theo `103` sau khi đã poll đến offset `102`, trong khi offset `100` chưa hoàn tất. Offset commit là vị trí tiếp theo mà consumer sẽ đọc sau khi khôi phục; commit vượt qua record chưa xử lý có thể khiến offset `100` bị bỏ qua sau restart.
+An even worse bug is committing next offset `103` after polling up to offset `102` while offset `100` is still unfinished. A committed offset marks the next position to read upon recovery; committing past incomplete records can skip offset `100` after a restart.
 
-Các cách bảo vệ:
+Safeguards:
 
-- Xử lý tuần tự từng partition nếu ordering quan trọng.
-- Nếu xử lý song song theo key, chỉ cho phép một event của cùng key chạy tại một thời điểm và giữ sequencer theo key.
-- Duy trì completion map theo partition; chỉ commit offset cao nhất tạo thành một dải liên tục các record đã hoàn tất.
-- Khi partition bị revoke, dừng nhận việc mới, chờ hoặc hủy in-flight work theo chính sách, rồi commit watermark an toàn.
-- Không gọi API `KafkaConsumer` từ worker thread vì consumer không thread-safe; thread sở hữu consumer thực hiện poll, pause/resume và commit.
+- Process sequentially per partition when ordering is critical.
+- If parallelizing by key, allow at most one in-flight event per key and enforce a per-key sequencer.
+- Track a per-partition completion map; commit only the highest offset forming a contiguous range of completed records.
+- On partition revocation, stop accepting new work, wait for or cancel in-flight tasks per policy, and commit the safe watermark.
+- Never call `KafkaConsumer` APIs from worker threads since consumers are not thread-safe; the owning consumer thread executes `poll`, `pause`/`resume`, and `commit`.
 
-Ví dụ xử lý tuần tự và commit sau khi xử lý:
+Example sequential processing and post-completion commit:
 
 ```java
 Properties props = new Properties();
@@ -235,94 +235,94 @@ try (KafkaConsumer<String, AccountEvent> consumer = new KafkaConsumer<>(props)) 
 }
 ```
 
-`applyIdempotently()` phải hoàn tất side effect bền vững trước khi vòng lặp commit. Ví dụ này minh họa at-least-once khi side effect ở database không nằm trong Kafka transaction: crash sau database commit nhưng trước Kafka offset commit có thể khiến record được đọc lại. Database cần unique event ID, inbox table hoặc upsert/version check để tránh áp dụng trùng.
+`applyIdempotently()` must durably complete side effects before the loop commits. This illustrates at-least-once when database side effects sit outside a Kafka transaction: crashing after database commit but before Kafka offset commit causes redelivery. Databases require unique event IDs, inbox tables, or upsert/version checks to prevent duplicate application.
 
-## 8. Phân biệt at-most-once, at-least-once và exactly-once
+## 8. Distinguishing At-Most-Once, At-Least-Once, and Exactly-Once
 
-| Semantics | Thứ tự commit | Rủi ro chính | Kiểm chứng |
+| Semantics | Commit Order | Main Risk | Verification |
 |---|---|---|---|
-| At-most-once | Commit trước khi xử lý | Có thể mất record nếu crash sau commit | So sánh input với kết quả, xác nhận loss được phép hay không |
-| At-least-once | Xử lý xong rồi commit | Có thể redeliver nếu crash trước commit | Đếm duplicate event ID và kiểm tra idempotent side effect |
-| Exactly-once trong Kafka pipeline | Consume-process-produce và offset nằm trong cùng Kafka transaction | Transaction abort/retry, chi phí transaction và LSO visibility | Dùng consumer `read_committed`, đối chiếu committed output và input |
+| At-most-once | Commit before processing | Records may be lost on crash after commit | Reconcile inputs against results; confirm whether loss is acceptable |
+| At-least-once | Process first, then commit | Redelivery possible on crash before commit | Count duplicate event IDs and verify idempotent side effects |
+| Exactly-once in Kafka pipelines | Consume-process-produce and offsets share one Kafka transaction | Transaction aborts/retries, transaction cost, and LSO visibility | Use `read_committed` consumer; reconcile committed outputs against inputs |
 
-Kafka transactions có thể atomically commit output records cùng consumer offsets trong một Kafka-to-Kafka pipeline. `processing.guarantee=exactly_once_v2` của Kafka Streams cung cấp semantics exactly-once cho xử lý và ghi dữ liệu Kafka trong phạm vi hỗ trợ của framework.
+Kafka transactions atomically commit output records alongside consumer offsets in a Kafka-to-Kafka pipeline. Kafka Streams `processing.guarantee=exactly_once_v2` provides exactly-once processing and Kafka writes within framework-supported boundaries.
 
-Kafka transaction không tự tạo transaction phân tán với database, HTTP API hoặc hệ thống bên ngoài. Nếu consumer ghi database rồi commit Kafka offset, crash giữa hai bước vẫn tạo cửa sổ duplicate. Cần inbox/outbox, unique constraint, idempotent API hoặc một giao thức phối hợp phù hợp.
+Kafka transactions do not create distributed transactions across external databases, HTTP APIs, or third-party systems. Writing to a database then committing Kafka offsets still leaves a duplicate window on crashes between steps. Inbox/outbox tables, unique constraints, idempotent APIs, or coordination protocols remain necessary.
 
-Khi dùng transaction, consumer `isolation.level=read_committed` chỉ đọc các record thuộc transaction đã commit. Record thuộc transaction abort không được trả cho consumer này; consumer có thể bị giới hạn bởi Last Stable Offset (LSO) khi transaction còn mở. Vì vậy, benchmark transaction phải so sánh committed-visible throughput, không chỉ số byte đã append vào log.
+With transactions enabled, `isolation.level=read_committed` consumers read only committed transaction records. Aborted transaction records are filtered out; consumers can be bounded by the Last Stable Offset (LSO) while transactions remain open. Transaction benchmarks must therefore compare committed-visible throughput rather than raw appended log bytes.
 
-## 9. Retry, DLT và thứ tự theo key
+## 9. Retries, DLTs, and Per-Key Ordering
 
-Retry là nơi nhiều hệ thống vô tình phá thứ tự:
+Retries are where many architectures inadvertently break order:
 
-1. Event sequence 10 lỗi tạm thời và được chuyển sang retry topic.
-2. Consumer tiếp tục xử lý sequence 11 từ topic chính.
-3. Sequence 11 hoàn tất trước sequence 10.
-4. Retry worker xử lý sequence 10 sau đó.
+1. Sequence 10 hits a transient error and moves to a retry topic.
+2. Consumer moves on and processes sequence 11 from the main topic.
+3. Sequence 11 finishes before sequence 10.
+4. A retry worker later processes sequence 10.
 
-Hệ thống đạt throughput cao hơn vì không chặn toàn partition, nhưng side effect theo key đã out-of-order.
+Throughput stays high by not blocking the partition, yet per-key side effects applied out of order.
 
-Nếu cần giữ thứ tự:
+When ordering must be preserved:
 
-- Dùng blocking retry có giới hạn cho partition/key khi lỗi phải chặn event sau.
-- Hoặc retry theo key với một sequencer, chỉ cho phép sequence tiếp theo chạy khi sequence trước hoàn tất.
-- Lưu trạng thái retry và deadline để tránh giữ partition vô hạn.
-- Chuyển lỗi không thể phục hồi sang DLT với event ID, key, sequence, error class và original topic/partition/offset.
-- Khi replay DLT, xác định rõ replay có thể làm event cũ xuất hiện sau event mới hay không.
+- Use bounded blocking retries per partition/key when errors must block later events.
+- Or retry per key using a sequencer, allowing the next sequence to run only after the prior one completes.
+- Persist retry state and deadlines so partitions are not stalled indefinitely.
+- Route unrecoverable errors to a DLT recording event ID, key, sequence, error class, and original topic/partition/offset.
+- When replaying DLTs, determine whether replaying old events can overwrite newer entity states.
 
-Không có một chiến lược retry duy nhất vừa tối đa hóa throughput, vừa đảm bảo strict ordering, vừa tránh head-of-line blocking. Đây là trade-off phải đo và quyết định theo nghiệp vụ.
+No single retry strategy simultaneously maximizes throughput, enforces strict ordering, and avoids head-of-line blocking. This trade-off must be measured and decided by business needs.
 
-## 10. Consumer concurrency và số partition
+## 10. Consumer Concurrency and Partition Count
 
-Trong consumer group truyền thống, số consumer active có thể xử lý song song bị giới hạn bởi số partition được subscribe. Tăng consumer vượt số partition không làm tăng throughput của topic đó; consumer dư sẽ idle.
+In traditional consumer groups, active consumers processing in parallel are bounded by subscribed partition count. Scaling consumers past partition count yields no extra topic throughput; excess consumers sit idle.
 
-Tuy nhiên, tăng partition cũng có chi phí:
+However, adding partitions has costs:
 
-- Nhiều partition hơn có thể tăng mức song song giữa các key.
-- Nhiều partition hơn làm tăng metadata, file segment, replication và overhead quản trị.
-- Với cùng tổng traffic, mỗi partition có thể nhận ít record hơn, làm batch nhỏ và compression kém hiệu quả.
-- Tăng partition count có thể làm thay đổi mapping key-to-partition, ảnh hưởng ordering trong giai đoạn chuyển đổi.
+- More partitions increase cross-key parallelism.
+- More partitions increase metadata, log segments, replication, and operational overhead.
+- At fixed total traffic, each partition gets fewer records, shrinking batches and hurting compression.
+- Increasing partition count changes key-to-partition mappings, affecting ordering during transition.
 
-Kafka Share Groups cho phép nhiều share consumer cùng nhận các record khác nhau trong một partition, nên có thể tăng mức song song vượt số partition. Đổi lại, record cùng partition có thể được xử lý bởi các consumer khác nhau và hoàn tất out-of-order. Nếu cần strict per-key ordering, phải có serialization/sequence control ở ứng dụng hoặc chọn consumer group truyền thống với xử lý tuần tự phù hợp.
+Kafka Share Groups allow multiple share consumers to receive different records within the same partition, scaling parallelism past partition count. In exchange, records in the same partition can go to different consumers and finish out of order. When strict per-key ordering is required, enforce application-level serialization/sequencing or use traditional consumer groups with ordered processing.
 
-## 11. Ma trận benchmark cần chạy
+## 11. Benchmark Matrix to Execute
 
-Không nên thay đổi nhiều cấu hình cùng lúc. Bắt đầu từ baseline rồi thay từng yếu tố hoặc dùng thiết kế thí nghiệm có kiểm soát.
+Do not change multiple configs at once. Start from a baseline and change one dimension or run controlled experiments.
 
-| Nhóm | Biến cần thử | Điều phải giữ cố định/đo thêm |
+| Group | Variables to Test | What to Hold Constant / Measure Extra |
 |---|---|---|
-| Partitioning | Số partition, key distribution, hot-key ratio | Per-partition throughput, key order violations, batch size |
-| Producer concurrency | Số producer, số thread, in-flight requests | Producer CPU, buffer wait, ack latency, retry |
-| Producer batching | `linger.ms`, `batch.size` | p95/p99 latency, batch-size-avg, request rate |
+| Partitioning | Partition count, key distribution, hot-key ratio | Per-partition throughput, key order violations, batch size |
+| Producer concurrency | Producer count, threads, in-flight requests | Producer CPU, buffer wait, ack latency, retries |
+| Producer batching | `linger.ms`, `batch.size` | p95/p99 latency, `batch-size-avg`, request rate |
 | Compression | none, gzip, snappy, lz4, zstd | CPU, bytes in/out, compression ratio, latency |
-| Durability | `acks=1` và `acks=all`, RF, `min.insync.replicas` | ISR, error rate, leader failover, data loss |
-| Consumer concurrency | Consumer count, `max.poll.records`, xử lý tuần tự/song song | Active consumers, lag, completion order, commit watermark |
-| Processing cost | CPU-only, database write, HTTP call, state store | Downstream saturation, retries, side-effect duplicates |
+| Durability | `acks=1` vs. `acks=all`, RF, `min.insync.replicas` | ISR, error rate, leader failover, data loss |
+| Consumer concurrency | Consumer count, `max.poll.records`, serial vs. parallel | Active consumers, lag, completion order, commit watermark |
+| Processing cost | CPU-only, database writes, HTTP calls, state stores | Downstream saturation, retries, side-effect duplicates |
 | Delivery semantics | at-most-once, at-least-once, Kafka EOS | Missing, duplicates, transaction aborts, visible output |
-| Failure | Consumer kill, producer restart, broker failover, network delay | Recovery time, redelivery, ordering, backlog drain |
+| Failures | Consumer kill, producer restart, broker failover, network delay | Recovery time, redelivery, ordering, backlog drain |
 
-Payload cần có nhiều kích thước và phân bố gần thực tế. Test chỉ với record rất nhỏ có thể tối ưu request overhead nhưng không đại diện cho workload chứa JSON lớn, schema headers hoặc payload nén.
+Payloads need varied sizes and realistic distributions. Testing only tiny records optimizes request overhead yet fails to represent workloads with large JSON, schema headers, or compressed payloads.
 
-## 12. Quy trình chạy benchmark có thể lặp lại
+## 12. Repeatable Benchmark Workflow
 
-Một lần chạy nên có các pha:
+Each run should follow these phases:
 
-1. **Chuẩn bị:** tạo topic riêng cho run, xác nhận partition/replication/ISR, cấu hình consumer group mới và ghi lại toàn bộ client/broker config.
-2. **Warm-up:** phát tải thấp để khởi tạo connection, metadata, JIT, page cache và state store.
-3. **Ramp-up:** tăng dần producer rate hoặc concurrency theo các nấc đã định.
-4. **Steady state:** giữ tải cố định đủ lâu để queue/lag và latency ổn định; ghi metric theo chu kỳ.
-5. **Overload test:** tăng vượt công suất mục tiêu để quan sát backpressure, error, retry và queue growth.
-6. **Drain:** dừng producer, chờ consumer xử lý hết backlog và transaction hoàn tất.
-7. **Correctness audit:** đối chiếu input/output theo run ID, event ID, sequence và payload hash.
-8. **Repeat:** chạy lại nhiều lần và so sánh median/p95 giữa các lần, không chọn kết quả tốt nhất đơn lẻ.
+1. **Preparation:** create a dedicated run topic, verify partitions/replication/ISR, configure a fresh consumer group, and snapshot all client/broker configs.
+2. **Warm-up:** send low traffic to initialize connections, metadata, JIT, page cache, and state stores.
+3. **Ramp-up:** step producer rate or concurrency up through planned increments.
+4. **Steady state:** hold load flat long enough for queues/lag and latency to stabilize; record metrics periodically.
+5. **Overload test:** push past target capacity to observe backpressure, errors, retries, and queue growth.
+6. **Drain:** stop producers, wait for consumers to clear the backlog and transactions to finish.
+7. **Correctness audit:** reconcile inputs/outputs by run ID, event ID, sequence, and payload hash.
+8. **Repeat:** run multiple repetitions and compare median/p95 across runs rather than picking one best run.
 
-Với test dài, thêm soak test để phát hiện memory leak, disk growth, RocksDB compaction, connection leak và throughput suy giảm theo thời gian.
+For long runs, add soak tests to detect memory leaks, disk growth, RocksDB compaction, connection leaks, and throughput degradation over time.
 
-Load generator cũng có thể là bottleneck. Theo dõi CPU, network, GC, queue và producer buffer của máy phát tải. Nếu generator đạt 100% CPU hoặc network saturation, số đo chỉ phản ánh giới hạn generator. Với throughput lớn, phân tán generator trên nhiều host và tổng hợp theo `runId`.
+Load generators themselves can bottleneck. Monitor CPU, network, GC, queues, and producer buffers on generator hosts. If a generator hits 100% CPU or network saturation, results measure only generator limits. For high throughput, distribute generators across hosts and aggregate by `runId`.
 
-## 13. Công cụ benchmark và giới hạn của chúng
+## 13. Benchmark Tools and Their Limits
 
-Kafka có các script benchmark như:
+Kafka provides CLI benchmark scripts such as:
 
 ```bash
 bin/kafka-producer-perf-test.sh \
@@ -341,139 +341,139 @@ bin/kafka-consumer-perf-test.sh \
   --group perf-consumer
 ```
 
-Các script này hữu ích để đo throughput cơ bản của broker/client và so sánh cấu hình. Chúng không thay thế ứng dụng benchmark có event ID, sequence, business side effect, retry, transaction và audit output. Consumer perf test đọc record không chứng minh ứng dụng production xử lý đúng thứ tự hoặc commit đúng watermark.
+These scripts are helpful for baseline broker/client throughput and config comparisons. They do not replace application harnesses with event IDs, sequences, business side effects, retries, transactions, and output auditing. Consumer perf test reading records does not prove production code preserves ordering or commits safe watermarks.
 
-Với kiểm chứng nghiệp vụ, nên có một harness riêng gồm producer tạo sequence theo key, consumer thực hiện đúng logic xử lý/commit dự kiến và auditor đọc kết quả cuối cùng. Có thể dùng perf test CLI để tìm baseline broker trước, sau đó chạy harness để xác minh semantics ở tải mục tiêu.
+For business validation, build a dedicated harness with a producer generating per-key sequences, a consumer running real processing/commit logic, and an auditor inspecting final outputs. Use CLI perf tools first for broker baselines, then run the harness to validate semantics at target load.
 
-## 14. Đo throughput, latency và backlog
+## 14. Measuring Throughput, Latency, and Backlog
 
-Throughput ổn định nên tính từ số record đã hoàn tất trong cửa sổ thời gian, không chỉ số record đã submit:
+Steady-state throughput should be calculated from completed records over the time window, not merely submitted records:
 
 \[
 Throughput = \frac{CompletedRecords}{SteadyStateSeconds}
 \]
 
-Đo latency bằng histogram và báo cáo p50/p95/p99. Không chỉ dùng mean vì tail latency thường là nguyên nhân gây timeout, retry và rebalance.
+Measure latency via histograms and report p50/p95/p99. Do not rely only on mean because tail latency drives timeouts, retries, and rebalances.
 
-Backlog cần được đo theo partition và theo tuổi record:
+Backlogs should be tracked per partition and by record age:
 
-- Consumer lag theo offset cho biết consumer position cách log end offset bao xa.
-- Lag theo offset không luôn bằng số record chính xác khi topic compacted, có transaction hoặc retention đã xóa record.
-- Event age từ `createdAt` giúp phát hiện record cũ dù offset lag nhỏ.
-- Per-partition lag giúp phát hiện hot partition hoặc key skew bị che khuất bởi cluster average.
+- Offset-based consumer lag shows how far behind log end offset the consumer position sits.
+- Offset lag does not always match exact record counts on compacted topics, transactional topics, or topics with expired retention.
+- Event age from `createdAt` catches stale records even when offset lag looks small.
+- Per-partition lag exposes hot partitions or key skew hidden by cluster averages.
 
-Khi dừng tải, đo thời gian drain:
+Once load stops, measure drain time:
 
 \[
 DrainTime \approx \frac{BacklogRecords}{SustainableCompletionRate}
 \]
 
-Đây là ước lượng khi completion rate ổn định và không có traffic mới. Thời gian thực tế còn phụ thuộc downstream, retry, rebalance và phân bố backlog theo partition.
+This estimates drain when completion rates are steady and no new traffic arrives. Actual time also depends on downstream systems, retries, rebalances, and per-partition backlog skew.
 
-## 15. Metrics cần thu thập đồng thời
+## 15. Metrics to Collect Concurrently
 
 ### Producer
 
 - `record-send-rate`, `record-error-rate`, `record-retry-rate`.
 - `request-latency-avg`, `request-latency-max`.
 - `batch-size-avg`, `compression-rate-avg`.
-- `bufferpool-wait-time`, record queue time và request rate.
-- Số callback success/failure và acknowledged latency histogram của harness.
+- `bufferpool-wait-time`, record queue time, and request rate.
+- Success/failure callback counts and harness acknowledged-latency histograms.
 
 ### Broker
 
 - Bytes in/out, messages in, Produce/Fetch requests per second.
-- Request queue/local/remote/response latency theo request type.
-- Request handler và network processor idle.
-- ISR, under-replicated partitions, replication bytes và leader changes.
-- CPU, disk latency/IOPS, page cache, network throughput và socket errors.
+- Request queue/local/remote/response latencies by request type.
+- Request handler and network processor idle.
+- ISR, under-replicated partitions, replication bytes, and leader changes.
+- CPU, disk latency/IOPS, page cache, network throughput, and socket errors.
 
-### Consumer và ứng dụng
+### Consumer and Application
 
-- `records-consumed-rate`, `records-lag-max`, fetch latency và commit latency.
-- Processing completion rate và processing latency histogram.
-- In-flight work count, executor queue depth, per-partition watermark.
-- Duplicate event ID, missing sequence, order violation và payload hash mismatch.
-- Database/API latency, error, retry, transaction commit/rollback và connection pool.
+- `records-consumed-rate`, `records-lag-max`, fetch latency, and commit latency.
+- Processing completion rate and processing latency histogram.
+- In-flight work count, executor queue depth, per-partition watermarks.
+- Duplicate event IDs, missing sequences, order violations, and payload hash mismatches.
+- Database/API latencies, errors, retries, transaction commits/rollbacks, and connection pools.
 
 ### Kafka Streams
 
-- Process rate/latency, commit latency, task assignment và rebalance.
-- `processing.guarantee`, transaction abort/error và output visibility.
-- State store operation latency, restore rate, changelog lag và RocksDB/disk metrics.
+- Process rate/latency, commit latency, task assignments, and rebalances.
+- `processing.guarantee`, transaction aborts/errors, and output visibility.
+- State store operation latency, restore rate, changelog lag, and RocksDB/disk metrics.
 
-## 16. Kiểm thử khi có lỗi
+## 16. Testing Under Faults
 
-Benchmark chỉ ở trạng thái bình thường chưa đủ để xác nhận semantics. Cần tiêm lỗi có kiểm soát:
+Happy-path benchmarks alone cannot verify semantics. Inject controlled faults:
 
-| Fault injection | Kết quả mong đợi cần xác minh |
+| Fault Injection | Expected Outcome to Verify |
 |---|---|
-| Producer timeout sau khi broker có thể đã append | Retry không làm nhân đôi event do producer protocol; application resubmit vẫn phải được dedupe bằng event ID |
-| Producer process restart | Kiểm tra event đã gửi nhưng chưa nhận callback; xác định duplicate policy của ứng dụng |
-| Consumer crash sau side effect nhưng trước offset commit | At-least-once có thể redeliver; idempotent sink phải giữ một side effect |
-| Consumer crash sau commit nhưng trước side effect | Nếu commit trước xử lý, có thể mất event; xác nhận at-most-once trade-off |
-| Consumer rebalance khi còn in-flight records | Không commit vượt watermark liên tục; record chưa hoàn tất phải được retry hoặc xử lý lại |
-| Broker leader failover | Kiểm tra producer retries, ISR, error rate, ordering và acknowledged data |
-| Network delay/packet loss | Đo retry, timeout, backpressure và recovery sau khi mạng ổn định |
-| Transaction abort | `read_committed` không nhận output bị abort; input offset trong transaction không được commit một phần |
-| Downstream chậm hoặc unavailable | Lag tăng có kiểm soát, queue không tăng vô hạn, retry/DLT tuân thủ ordering contract |
-| Retry/DLT replay | Event cũ không làm trạng thái entity lùi version hoặc ghi side effect trùng |
+| Producer timeout after broker may have appended | Retries do not duplicate events at producer protocol; app resubmits are deduped via event ID |
+| Producer process restart | Check events sent without callbacks; confirm application duplicate policy |
+| Consumer crash after side effect before offset commit | At-least-once may redeliver; idempotent sink maintains a single side effect |
+| Consumer crash after commit before side effect | Committing before processing risks loss; confirm at-most-once trade-off |
+| Consumer rebalance with in-flight records | Never commit past contiguous watermark; incomplete records retry or reprocess |
+| Broker leader failover | Verify producer retries, ISR, error rates, ordering, and acknowledged data |
+| Network delay/packet loss | Measure retries, timeouts, backpressure, and recovery after network stabilizes |
+| Transaction abort | `read_committed` receives no aborted output; input offsets in the transaction do not partially commit |
+| Slow or unavailable downstream | Lag grows under control, queues remain bounded, retries/DLT honor ordering contract |
+| Retry/DLT replay | Old events do not regress entity versions or apply duplicate side effects |
 
-Sau mỗi fault, không chỉ kiểm tra service đã `RUNNING`. Phải chờ drain và audit event ID/sequence để xác nhận dữ liệu cuối cùng đúng.
+After every fault, do not stop at checking services are `RUNNING`. Wait for drain and audit event IDs/sequences to confirm final data integrity.
 
-## 17. Tiêu chí chấp nhận benchmark
+## 17. Benchmark Acceptance Criteria
 
-Một kết quả benchmark chỉ được chấp nhận khi đáp ứng đồng thời các điều kiện đã thống nhất:
+A benchmark passes only when all agreed conditions hold simultaneously:
 
-| Nhóm | Ví dụ tiêu chí |
+| Category | Example Criteria |
 |---|---|
-| Throughput | Completion rate đạt mục tiêu trong steady state |
-| Latency | p95/p99 nằm trong SLO |
-| Backlog | Lag ổn định khi tải bằng hoặc thấp hơn capacity; drain trong thời gian mục tiêu |
-| Loss | Missing count bằng 0 sau drain, trừ trường hợp được policy cho phép và ghi nhận rõ |
-| Duplicate | Không có duplicate side effect; duplicate delivery nằm trong chính sách và được dedupe |
-| Ordering | Không có order violation trong phạm vi key/partition đã cam kết |
-| Commit | Offset không vượt qua record chưa hoàn tất |
-| Transactions | Aborted output không xuất hiện với consumer `read_committed` |
-| Recovery | Sau fault, service phục hồi và audit cuối cùng vẫn đạt các bất biến |
-| Resource | CPU, disk, network, heap và downstream còn headroom theo mục tiêu vận hành |
+| Throughput | Completion rate meets target during steady state |
+| Latency | p95/p99 stays within SLO |
+| Backlog | Lag stays flat when load is at or below capacity; drains within target time |
+| Loss | Zero missing records after drain, unless explicitly permitted and documented by policy |
+| Duplicates | Zero duplicate side effects; duplicate deliveries stay within policy and are deduped |
+| Ordering | Zero order violations within committed key/partition scope |
+| Commit | Offsets never advance past incomplete records |
+| Transactions | Aborted outputs never appear to `read_committed` consumers |
+| Recovery | After faults, services recover and final audit preserves all invariants |
+| Resources | CPU, disk, network, heap, and downstream retain operational headroom |
 
-Đặt rõ thời điểm bắt đầu/kết thúc tính SLO. Ví dụ, throughput có thể đo trong steady state, còn missing/duplicate/order phải audit sau drain. Không so sánh một cấu hình đã drain hoàn toàn với cấu hình khác vẫn còn backlog.
+Define exact start/end boundaries for SLO evaluation. For example, measure throughput during steady state, while auditing missing/duplicate/order after full drain. Never compare a fully drained run against one still holding backlog.
 
-## 18. Những lỗi benchmark thường gặp
+## 18. Common Benchmarking Mistakes
 
-- **Chỉ đo producer send rate:** record có thể chưa được broker acknowledge hoặc consumer xử lý.
-- **Chỉ đo consumer fetch rate:** ứng dụng có thể chưa ghi side effect hoặc commit offset.
-- **Dùng key ngẫu nhiên nhưng yêu cầu ordering theo key:** test không kiểm tra được hot-key và sequence.
-- **Một producer thread cho mọi workload:** không đại diện concurrency và có thể không đạt công suất cần thiết.
-- **Quá nhiều consumer trên topic ít partition:** consumer dư idle, số lượng process không đồng nghĩa song song hữu ích.
-- **Async processing nhưng commit offset theo record lớn nhất:** có thể skip record chưa hoàn tất.
-- **Tăng partition giữa run:** mapping key có thể đổi, khiến kết quả ordering không còn so sánh trực tiếp.
-- **Bật retry nhưng không audit event ID:** duplicate và out-of-order bị che khuất.
-- **Dùng `read_uncommitted` để đo output transaction:** có thể đếm record đã abort.
-- **Không đồng bộ clock:** end-to-end latency bị sai do clock skew.
-- **Không warm-up hoặc chỉ chạy một lần:** JIT, cache, compaction và startup làm kết quả nhiễu.
-- **Generator bão hòa:** benchmark đo giới hạn máy phát tải thay vì Kafka.
-- **Không drain backlog:** kết luận missing quá sớm hoặc bỏ qua thời gian phục hồi.
+- **Measuring only producer send rate:** records may not yet be broker-acknowledged or consumer-processed.
+- **Measuring only consumer fetch rate:** the application may not yet have persisted side effects or committed offsets.
+- **Using random keys while requiring per-key ordering:** fails to test hot keys and sequence preservation.
+- **One producer thread for all workloads:** misrepresents concurrency and may starve capacity.
+- **Too many consumers on a low-partition topic:** excess consumers sit idle; process count does not equal useful parallelism.
+- **Async processing committing the highest offset:** risks skipping incomplete lower-offset records.
+- **Adding partitions between runs:** key mappings shift, invalidating direct ordering comparisons.
+- **Enabling retries without auditing event IDs:** masks duplicates and out-of-order completions.
+- **Using `read_uncommitted` to measure transactional output:** may count aborted records.
+- **Unsynchronized clocks:** clock skew corrupts end-to-end latency.
+- **Skipping warm-up or running once:** JIT, caches, compaction, and startup skew results.
+- **Saturated load generators:** benchmark measures generator ceiling instead of Kafka.
+- **Skipping backlog drain:** prematurely declares missing events or hides recovery times.
 
-## 19. Checklist kiểm chứng trước khi chốt cấu hình
+## 19. Pre-Sign-Off Verification Checklist
 
-- Xác định bất biến no-loss, duplicate policy, ordering scope và delivery semantics.
-- Tạo `runId`, `eventId`, key, sequence và payload hash cho từng record.
-- Cố định topic, partition, replication, key distribution, payload size và client config.
-- Đo riêng send, ack, fetch, processing, durable side effect và committed offset.
-- Ghi histogram p50/p95/p99, throughput, lag và resource metrics.
-- Kiểm tra producer idempotence, `acks`, retry, in-flight requests và batching.
-- Kiểm tra consumer serial/parallel processing, contiguous commit watermark và rebalance handling.
-- Kiểm tra retry/DLT có phá per-key ordering hay không.
-- Kiểm tra transaction bằng `read_committed` và phân biệt Kafka EOS với database side effect.
-- Chạy warm-up, ramp-up, steady state, overload, drain, audit và repeated runs.
-- Tiêm producer/consumer/broker/network/downstream failures có kiểm soát.
-- Chỉ chấp nhận cấu hình khi throughput/latency đạt SLO và correctness audit không vi phạm bất biến.
+- Define invariants for no-loss, duplicate policy, ordering scope, and delivery semantics.
+- Attach `runId`, `eventId`, key, sequence, and payload hash to every record.
+- Fix topic, partitions, replication, key distribution, payload sizes, and client configs.
+- Measure send, ack, fetch, processing, durable side effects, and committed offsets separately.
+- Capture p50/p95/p99 histograms, throughput, lag, and resource metrics.
+- Verify producer idempotence, `acks`, retries, in-flight requests, and batching.
+- Verify consumer serial/parallel processing, contiguous commit watermarks, and rebalance handling.
+- Check whether retry/DLT paths violate per-key ordering.
+- Verify transactions with `read_committed` and distinguish Kafka EOS from database side effects.
+- Execute warm-up, ramp-up, steady state, overload, drain, audit, and repeated runs.
+- Inject controlled producer/consumer/broker/network/downstream failures.
+- Approve the configuration only when throughput/latency meet SLOs and correctness audits pass all invariants.
 
-Kiểm chứng hiệu năng Kafka phải trả lời được cả hai câu hỏi: hệ thống xử lý được bao nhiêu event trong giới hạn latency, và các event đó có được xử lý đúng semantics hay không. Khi đo acknowledged/completed throughput cùng duplicate, missing, sequence, offset watermark và transaction visibility, đội kỹ thuật có thể chọn cấu hình có năng lực thực tế mà không đánh đổi âm thầm tính đúng đắn của luồng sự kiện.
+Kafka performance verification must answer both questions: how many events can the system handle within latency limits, and are those events processed with correct semantics. By measuring acknowledged/completed throughput alongside duplicates, missing records, sequences, offset watermarks, and transaction visibility, engineering teams can select configurations with real capacity without silently trading away event stream correctness.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka Producer Configs](https://kafka.apache.org/44/documentation/#producerconfigs)
 - [Apache Kafka Consumer Configs](https://kafka.apache.org/44/documentation/#consumerconfigs)

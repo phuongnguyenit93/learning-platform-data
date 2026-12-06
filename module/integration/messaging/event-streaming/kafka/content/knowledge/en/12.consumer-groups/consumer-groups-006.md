@@ -1,113 +1,113 @@
-# max.poll.interval.ms và trường hợp xử lý quá lâu
+# `max.poll.interval.ms` and Long-Running Processing
 
-Kafka consumer phải tiếp tục gọi `poll()` để nhận dữ liệu, duy trì tiến độ của consumer group và tham gia xử lý rebalance. Khi ứng dụng xử lý một lô record quá lâu rồi không gọi `poll()` trong thời gian cấu hình, Kafka có thể xem consumer là không còn tiến triển và phân công partition cho consumer khác.
+A Kafka consumer must continue calling `poll()` to receive data, maintain consumer group progress, and participate in rebalances. When an application spends too long processing a batch of records and fails to call `poll()` within the configured duration, Kafka can consider the consumer no longer making progress and reassign its partitions to another consumer.
 
-Thuộc tính `max.poll.interval.ms` đặt giới hạn thời gian tối đa giữa hai lần gọi `poll()` liên tiếp. Đây là cấu hình quan trọng khi mỗi record cần gọi dịch vụ bên ngoài, xử lý nghiệp vụ nặng, ghi database hoặc khi một poll trả về nhiều record. Hiểu đúng giới hạn này giúp tránh rebalance lặp lại, xử lý trùng và commit offset sai.
+The `max.poll.interval.ms` property sets the maximum time allowed between two consecutive `poll()` calls. This setting is crucial when each record invokes an external service, performs heavy business logic, writes to a database, or when a poll returns many records. Understanding this limit properly helps avoid repeated rebalances, duplicate processing, and incorrect offset commits.
 
-## 1. Poll loop và nhịp tiến triển của consumer
+## 1. The Poll Loop and Consumer Progress Cadence
 
-Một consumer group chia các partition cho các thành viên. Mỗi consumer phải thường xuyên gọi `poll()` để lấy record và tham gia giao thức quản lý group.
+A consumer group distributes partitions across its members. Each consumer must call `poll()` regularly to fetch records and participate in the group management protocol.
 
-Một vòng lặp xử lý đồng bộ thường có dạng:
+A typical synchronous processing loop looks like this:
 
 ~~~mermaid
 flowchart TD
-    A["Gọi poll()"] --> B["Nhận một batch record"]
-    B --> C["Xử lý từng record"]
-    C --> D["Commit offset sau khi xử lý thành công"]
-    D --> E{"Còn chạy?"}
-    E -->|Có| A
-    E -->|Không| F["Đóng consumer"]
+    A["Call poll()"] --> B["Receive a batch of records"]
+    B --> C["Process each record"]
+    C --> D["Commit offsets after processing succeeds"]
+    D --> E{"Still running?"}
+    E -->|Yes| A
+    E -->|No| F["Close consumer"]
 ~~~
 
-Với cách xử lý tuần tự, consumer chỉ gọi `poll()` lần tiếp theo sau khi đã xử lý batch hiện tại. Thời gian từ lúc `poll()` trả về đến lần gọi `poll()` tiếp theo gồm:
+With sequential processing, the consumer only makes the next `poll()` call after finishing the current batch. The elapsed time from when `poll()` returns until the next `poll()` call includes:
 
-- Thời gian xử lý tất cả record trong batch.
-- Thời gian gọi database, HTTP API hoặc dịch vụ khác.
-- Thời gian retry nội bộ của ứng dụng.
-- Thời gian commit offset.
-- Thời gian callback, ghi log, serialize và các công việc phụ.
-- Thời gian pause hoặc chờ tài nguyên nếu ứng dụng không tiếp tục poll.
+- Processing time for all records in the batch.
+- Time calling databases, HTTP APIs, or other services.
+- Application internal retry time.
+- Offset commit time.
+- Callback execution, logging, serialization, and auxiliary work.
+- Any pause or resource wait if the application does not keep polling.
 
-Nếu tổng thời gian này vượt quá `max.poll.interval.ms`, consumer đã vượt giới hạn tiến triển dù tiến trình Java vẫn sống và kết nối mạng vẫn hoạt động.
+If this total duration exceeds `max.poll.interval.ms`, the consumer has exceeded the progress limit even though the Java process is alive and network connectivity remains intact.
 
-## 2. max.poll.interval.ms là gì?
+## 2. What Is `max.poll.interval.ms`?
 
-`max.poll.interval.ms` là cấu hình phía consumer xác định khoảng thời gian tối đa được phép giữa các lần gọi `KafkaConsumer.poll()`.
+`max.poll.interval.ms` is a consumer-side configuration specifying the maximum allowed delay between calls to `KafkaConsumer.poll()`.
 
-Giá trị mặc định thường dùng của Kafka Java consumer là **300.000 ms (5 phút)**.
+The commonly used default for the Kafka Java consumer is **300,000 ms (5 minutes)**.
 
 ~~~properties
 max.poll.interval.ms=300000
 ~~~
 
-Nếu ứng dụng không gọi `poll()` trước khi khoảng thời gian này hết hạn, consumer bị xem là không còn tiến triển. Consumer group sẽ thực hiện rebalance để partition có thể được giao cho thành viên khác.
+If the application does not call `poll()` before this interval expires, the consumer is considered stalled. The consumer group triggers a rebalance so partitions can be reassigned to another member.
 
-Kafka đo **khoảng cách giữa các lần gọi `poll()`**, không đo riêng thời gian xử lý của một hàm nghiệp vụ. Tuy nhiên, khi ứng dụng xử lý đồng bộ ngay sau `poll()`, thời gian xử lý record chính là phần lớn khoảng cách đó.
+Kafka measures **the interval between `poll()` calls**, not the isolated execution time of a business method. However, when an application processes synchronously right after `poll()`, record processing time makes up most of that interval.
 
-Ví dụ:
+Example:
 
-- Consumer gọi `poll()` lúc 10:00:00.
-- `poll()` trả về 100 record.
-- Ứng dụng xử lý tuần tự batch trong 4 phút 30 giây.
-- Ứng dụng commit offset và gọi `poll()` tiếp theo lúc 10:04:40.
+- The consumer calls `poll()` at 10:00:00.
+- `poll()` returns 100 records.
+- The application sequentially processes the batch in 4 minutes 30 seconds.
+- The application commits offsets and makes the next `poll()` call at 10:04:40.
 
-Khoảng cách gần 280 giây vẫn thấp hơn 300 giây. Nếu xử lý kéo dài đến hơn 5 phút, consumer vượt giới hạn và có thể bị loại khỏi group.
+The gap of nearly 280 seconds stays under 300 seconds. If processing stretches past 5 minutes, the consumer exceeds the limit and may be removed from the group.
 
-`max.poll.interval.ms` không phải thời gian timeout của một record ở broker, không phải thời gian chờ tối đa của `poll(Duration)`, cũng không phải thời gian chờ HTTP hoặc database. Đây là giới hạn nhịp gọi poll của consumer.
+`max.poll.interval.ms` is not a broker-side record timeout, not the wait timeout passed to `poll(Duration)`, and not an HTTP or database timeout. It is a limit on the consumer's polling cadence.
 
-## 3. Điều gì xảy ra khi xử lý quá lâu?
+## 3. What Happens When Processing Takes Too Long?
 
-Giả sử group `billing-workers` có hai consumer và topic `invoices` có bốn partition:
+Suppose group `billing-workers` has two consumers and topic `invoices` has four partitions:
 
-- Consumer A đang sở hữu partition 0 và 1.
-- Consumer B đang sở hữu partition 2 và 3.
-- Consumer A nhận một batch có một số record cần gọi dịch vụ thanh toán chậm.
-- Ứng dụng A không gọi `poll()` trong hơn `max.poll.interval.ms`.
+- Consumer A owns partitions 0 and 1.
+- Consumer B owns partitions 2 and 3.
+- Consumer A receives a batch containing records that call a slow payment service.
+- Application A does not call `poll()` for longer than `max.poll.interval.ms`.
 
-Quá trình có thể diễn ra như sau:
+The sequence can unfold as follows:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Consumer A
     participant K as Kafka Group Coordinator
     participant B as Consumer B
-    A->>K: Poll / duy trì membership
-    K-->>A: Batch record của partition 0, 1
-    Note over A: Xử lý nghiệp vụ kéo dài
-    Note over A,K: Không có poll mới trong max.poll.interval.ms
-    A->>K: Consumer bị xem là không còn tiến triển
-    K->>B: Bắt đầu rebalance và phân công partition
-    K-->>B: Giao thêm partition 0 hoặc 1
-    Note over A,B: A có thể đã xử lý một phần batch
-    B->>K: Poll với assignment mới
+    A->>K: Poll / maintain membership
+    K-->>A: Batch of records from partitions 0, 1
+    Note over A: Prolonged business processing
+    Note over A,K: No new poll within max.poll.interval.ms
+    A->>K: Consumer considered stalled
+    K->>B: Trigger rebalance and reassign partitions
+    K-->>B: Assign partition 0 or 1 as well
+    Note over A,B: A may have processed part of the batch
+    B->>K: Poll with new assignment
 ~~~
 
-Các hệ quả thường gặp:
+Common consequences include:
 
-1. **Rebalance ngoài dự kiến:** coordinator cần phân công lại partition.
-2. **Consumer khác nhận partition:** thành viên khác có thể bắt đầu xử lý những record mà consumer cũ chưa hoàn thành.
-3. **Xử lý trùng:** nếu consumer cũ đã tạo side effect nhưng chưa commit offset, consumer mới có thể đọc lại record đó.
-4. **Commit thất bại:** consumer cũ không còn là thành viên hợp lệ hoặc đã mất quyền sở hữu partition nên commit offset có thể thất bại.
-5. **Độ trễ tăng:** trong lúc rebalance và khôi phục assignment, record có thể chờ lâu hơn.
-6. **Rebalance lặp lại:** nếu consumer mới cũng xử lý quá lâu, group tiếp tục thay đổi assignment.
+1. **Unexpected rebalance:** the coordinator must redistribute partitions.
+2. **Another consumer receives the partitions:** another member may begin processing records that the previous consumer had not finished.
+3. **Duplicate processing:** if the old consumer already produced side effects without committing offsets, the new consumer may re-read those records.
+4. **Commit failure:** the old consumer is no longer a valid member or has lost partition ownership, so its offset commit can fail.
+5. **Increased latency:** while rebalancing and recovering assignments, records wait longer.
+6. **Repeated rebalances:** if the new consumer also processes too slowly, the group keeps churning assignments.
 
-Vì vậy, một consumer xử lý chậm có thể ảnh hưởng đến các partition và thành viên khác trong cùng group. Đây không chỉ là vấn đề tốc độ của một hàm xử lý.
+Thus, one slow consumer can affect other partitions and members in the same group. This is not merely an isolated speed issue inside a single handler function.
 
-## 4. Phân biệt max poll interval với heartbeat và session timeout
+## 4. Distinguishing Max Poll Interval from Heartbeat and Session Timeout
 
-Kafka có nhiều cơ chế phát hiện consumer không còn hoạt động. Chúng giải quyết các loại vấn đề khác nhau.
+Kafka has multiple mechanisms for detecting inactive consumers. They address different types of problems.
 
-| Cấu hình | Mục đích | Tình huống được phát hiện |
+| Configuration | Purpose | Condition detected |
 |---|---|---|
-| `max.poll.interval.ms` | Giới hạn khoảng cách giữa hai lần gọi poll | Consumer không tiếp tục tiến triển ở tầng ứng dụng |
-| `session.timeout.ms` | Giới hạn thời gian coordinator chờ heartbeat | Consumer hoặc đường mạng không còn gửi heartbeat |
-| `heartbeat.interval.ms` | Khoảng cách gửi heartbeat theo classic group protocol | Duy trì membership giữa các lần poll |
-| `max.poll.records` | Giới hạn số record trả về trong một lần poll | Giới hạn kích thước batch ứng dụng nhận mỗi vòng |
+| `max.poll.interval.ms` | Limits the gap between two poll calls | Consumer is not making progress at the application layer |
+| `session.timeout.ms` | Limits how long the coordinator waits for a heartbeat | Consumer or network stopped sending heartbeats |
+| `heartbeat.interval.ms` | Interval for sending heartbeats in the classic group protocol | Maintains membership between polls |
+| `max.poll.records` | Limits the number of records returned in a single poll | Bounds the batch size the application receives each iteration |
 
-Trong Java consumer hiện đại, heartbeat có thể được gửi bởi luồng nền trong khi luồng ứng dụng đang xử lý record. Vì vậy, consumer có thể vẫn gửi heartbeat nhưng không gọi `poll()` đủ nhanh. `max.poll.interval.ms` phát hiện tình huống ứng dụng không tiến triển này.
+In modern Java consumers, heartbeats can be sent by a background thread while the application thread is busy processing records. Therefore, a consumer can keep heartbeating while failing to call `poll()` quickly enough. `max.poll.interval.ms` catches this lack of application progress.
 
-Với **classic group protocol**, cấu hình thường gặp là:
+With the **classic group protocol**, a common configuration is:
 
 ~~~properties
 session.timeout.ms=45000
@@ -115,80 +115,80 @@ heartbeat.interval.ms=3000
 max.poll.interval.ms=300000
 ~~~
 
-`heartbeat.interval.ms` thường được đặt nhỏ hơn `session.timeout.ms` để coordinator nhận được nhiều cơ hội phát hiện heartbeat bị mất.
+`heartbeat.interval.ms` is normally set much smaller than `session.timeout.ms` so the coordinator gets multiple opportunities to detect missed heartbeats.
 
-Kafka có consumer group protocol mới (`group.protocol=consumer`) ở các phiên bản hỗ trợ. Với protocol này, một số thiết lập heartbeat và session timeout được điều khiển phía broker thay vì dùng các thuộc tính client classic tương ứng. Cần kiểm tra tài liệu đúng phiên bản và protocol đang sử dụng trước khi thay đổi cấu hình.
+Kafka also has a new consumer group protocol (`group.protocol=consumer`) in supported versions. Under this protocol, certain heartbeat and session timeout settings are controlled on the broker side instead of using the corresponding classic client properties. Check the documentation for your exact version and active protocol before changing settings.
 
-Đừng nhầm rằng tăng `session.timeout.ms` sẽ giải quyết được việc xử lý batch quá lâu. Nếu ứng dụng không gọi `poll()` đúng hạn, giới hạn `max.poll.interval.ms` vẫn có thể bị vượt.
+Do not mistakenly assume that increasing `session.timeout.ms` will solve long batch processing. If the application fails to call `poll()` on time, `max.poll.interval.ms` can still be breached.
 
-### 4.1 Dynamic membership và static membership
+### 4.1 Dynamic Membership and Static Membership
 
-Với dynamic membership mặc định, consumer bị xem là không còn tiến triển có thể rời group và kích hoạt rebalance để partition được phân công lại.
+With default dynamic membership, a consumer considered stalled can leave the group and trigger a rebalance so partitions are reassigned.
 
-Với static membership, ứng dụng cấu hình `group.instance.id` ổn định cho từng consumer instance. Cơ chế này giúp giảm rebalance không cần thiết khi một instance tạm thời khởi động lại. Tuy nhiên, static membership không loại bỏ giới hạn poll.
+With static membership, the application configures a stable `group.instance.id` for each consumer instance. This mechanism reduces unnecessary rebalances when an instance temporarily restarts. However, static membership does not remove the poll limit.
 
-Khi static member vượt `max.poll.interval.ms`, consumer ngừng gửi heartbeat; partition chỉ được phân công lại sau khi `session.timeout.ms` hết hạn. Vì vậy, thời gian khôi phục có thể dài hơn dynamic member. `group.instance.id` phải duy nhất trong group; không dùng cùng một ID cho nhiều tiến trình chạy đồng thời.
+When a static member exceeds `max.poll.interval.ms`, the consumer stops sending heartbeats; partitions are only reassigned after `session.timeout.ms` expires. Consequently, recovery time can be longer than with a dynamic member. `group.instance.id` must be unique within the group; never reuse the same ID across concurrent processes.
 
-## 5. Quan hệ giữa max poll interval và max poll records
+## 5. Relationship Between Max Poll Interval and Max Poll Records
 
-`max.poll.records` giới hạn số record tối đa mà một lần `poll()` trả về cho ứng dụng. Giá trị mặc định thường là 500.
+`max.poll.records` caps the maximum number of records a single `poll()` call returns to the application. The common default is 500.
 
 ~~~properties
 max.poll.records=500
 max.poll.interval.ms=300000
 ~~~
 
-Khi ứng dụng xử lý đồng bộ, số record trong một batch càng lớn thì thời gian xử lý trước lần poll kế tiếp càng dài.
+When processing synchronously, the more records in a batch, the longer processing takes before the next poll.
 
-Ví dụ, nếu mỗi record mất trung bình 700 ms để xử lý tuần tự:
+For example, if each record takes an average of 700 ms to process sequentially:
 
-- 20 record cần khoảng 14 giây.
-- 100 record cần khoảng 70 giây.
-- 500 record cần khoảng 350 giây.
+- 20 records take about 14 seconds.
+- 100 records take about 70 seconds.
+- 500 records take about 350 seconds.
 
-Với batch 500 record, thời gian xử lý ví dụ đã vượt 5 phút, chưa tính commit, retry, garbage collection và các tác vụ khác.
+With a batch of 500 records, the example processing time already exceeds 5 minutes, even before accounting for commits, retries, garbage collection, and other tasks.
 
-Cần nhớ `max.poll.records` giới hạn số record trả về trong mỗi lần poll; nó không thay đổi giới hạn fetch dữ liệu ở broker. Consumer vẫn có thể fetch và lưu record trong bộ đệm nội bộ, sau đó trả về theo giới hạn mỗi lần poll.
+Remember that `max.poll.records` bounds the records returned per poll; it does not change broker-side fetch limits. The consumer can still fetch and buffer records internally, then hand them out according to the per-poll limit.
 
-### 5.1 Ước lượng thời gian cho một batch
+### 5.1 Estimating Duration for One Batch
 
-Với xử lý tuần tự, có thể ước lượng:
+For sequential processing, you can estimate:
 
 \[
 T_{batch} \approx N \times T_{record} + T_{overhead}
 \]
 
-Trong đó:
+Where:
 
-- `N`: số record tối đa có thể được xử lý trong một batch.
-- `T_record`: thời gian xử lý một record.
-- `T_overhead`: thời gian commit, callback, retry và các tác vụ phụ.
+- `N`: maximum number of records processed in a batch.
+- `T_record`: processing time per record.
+- `T_overhead`: commit, callback, retry, and auxiliary work time.
 
-Ví dụ, ứng dụng xử lý tối đa 40 record, thời gian xử lý p99 của mỗi record là 1,5 giây và overhead 10 giây:
+For example, the application processes at most 40 records, p99 processing time per record is 1.5 seconds, and overhead is 10 seconds:
 
 \[
-T_{batch} \approx 40 \times 1.5 + 10 = 70\text{ giây}
+T_{batch} \approx 40 \times 1.5 + 10 = 70\text{ seconds}
 \]
 
-Con số này còn cách khá xa giới hạn 300 giây. Tuy nhiên, hãy kiểm tra thời gian ở tải cao và các trường hợp bất thường, không chỉ dùng thời gian trung bình.
+This number stays comfortably below the 300-second limit. Still, check durations under high load and edge cases, not just average durations.
 
-Một nguyên tắc thực tế là giữ thời gian xử lý batch thấp hơn đáng kể so với `max.poll.interval.ms` để có dư địa cho spike, retry, GC pause và độ trễ hạ tầng.
+A practical rule is to keep batch processing time well below `max.poll.interval.ms` to leave headroom for spikes, retries, GC pauses, and infrastructure latency.
 
-### 5.2 Chọn batch size phù hợp
+### 5.2 Choosing an Appropriate Batch Size
 
-| Đặc điểm xử lý | Hướng điều chỉnh |
+| Processing characteristic | Tuning direction |
 |---|---|
-| Record nhẹ, xử lý nhanh | Có thể tăng `max.poll.records` để tăng throughput |
-| Record gọi nhiều dịch vụ bên ngoài | Giảm `max.poll.records`, đặt timeout cho từng lời gọi |
-| Record có thời gian xử lý biến động lớn | Dùng p95/p99 hoặc thời gian xấu có thể xảy ra để tính batch |
-| Một record có thể mất vài phút | Cân nhắc xử lý bất đồng bộ hoặc tăng interval có kiểm soát |
-| Database thường xuyên quá tải | Giảm batch và giới hạn concurrency để tránh dồn tải |
+| Lightweight records, fast processing | Can increase `max.poll.records` to improve throughput |
+| Records call multiple external services | Reduce `max.poll.records`, set timeouts on each call |
+| Highly variable per-record processing time | Use p95/p99 or realistic worst-case time to size batches |
+| Single record can take several minutes | Consider asynchronous processing or controlled interval increase |
+| Database frequently overloaded | Reduce batch size and limit concurrency to avoid load spikes |
 
-Giảm `max.poll.records` không làm một record xử lý chậm trở nên nhanh hơn. Nó chỉ giảm số lượng record có thể dồn vào cùng một khoảng giữa hai lần poll.
+Reducing `max.poll.records` does not make a slow record faster. It only limits how many records can accumulate within a single gap between polls.
 
-## 6. Ví dụ Java: xử lý đồng bộ và commit sau khi thành công
+## 6. Java Example: Synchronous Processing and Committing After Success
 
-Với xử lý tuần tự, một cách an toàn cơ bản là tắt auto commit, giới hạn batch và commit sau khi toàn bộ batch đã xử lý thành công.
+For sequential processing, a basic safe pattern is to disable auto commit, cap the batch size, and commit after the entire batch has been processed successfully.
 
 ~~~java
 import java.time.Duration;
@@ -227,7 +227,7 @@ public class InvoiceConsumer {
                     processInvoice(record);
                 }
 
-                // Chỉ commit khi toàn bộ batch đã xử lý thành công.
+                // Only commit when the entire batch has succeeded.
                 if (!records.isEmpty()) {
                     consumer.commitSync();
                 }
@@ -237,30 +237,30 @@ public class InvoiceConsumer {
 
     private static void processInvoice(
             ConsumerRecord<String, String> record) {
-        // Gọi service nghiệp vụ và chỉ trả về khi xử lý thành công.
+        // Call business service and return only after processing succeeds.
         System.out.println("Processing invoice: " + record.key());
     }
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `enable.auto.commit=false` giúp ứng dụng chủ động quyết định thời điểm commit.
-- `max.poll.records=40` giới hạn batch ứng dụng nhận trong một lần poll.
-- `max.poll.interval.ms=300000` cho phép tối đa 5 phút giữa hai lần poll.
-- `commitSync()` chỉ được gọi sau khi toàn bộ batch hoàn tất.
+- `enable.auto.commit=false` gives the application explicit control over when offsets are committed.
+- `max.poll.records=40` caps the batch the application receives in one poll.
+- `max.poll.interval.ms=300000` allows up to 5 minutes between two polls.
+- `commitSync()` is called only after the entire batch finishes.
 
-Đây là mẫu xử lý tuần tự đơn giản. Trong ứng dụng thật, cần có chính sách retry, dead-letter topic (DLT), logging, timeout và idempotency phù hợp. Nếu `processInvoice()` đã ghi database thành công nhưng consumer chết trước khi commit, record có thể được đọc lại. Vì vậy, side effect nghiệp vụ nên có khả năng xử lý lặp an toàn.
+This is a simple sequential processing pattern. Real-world applications need appropriate retry policies, dead-letter topics (DLTs), logging, timeouts, and idempotency. If `processInvoice()` writes to the database successfully but the consumer crashes before committing, the record may be re-read. Business side effects should therefore be safe to repeat.
 
-Không commit offset trước khi xử lý xong chỉ để tránh rebalance. Làm vậy có thể khiến record chưa xử lý bị bỏ qua khi consumer khác tiếp tục từ offset đã commit.
+Never commit offsets before processing completes just to avoid rebalances. Doing so can cause unprocessed records to be skipped when another consumer resumes from the committed offset.
 
-## 7. Cách xử lý khi một record thực sự mất nhiều thời gian
+## 7. How to Handle Records That Truly Take a Long Time
 
-Có ba hướng chính. Hãy chọn theo đặc điểm nghiệp vụ và yêu cầu ordering.
+There are three main approaches. Choose based on business characteristics and ordering requirements.
 
-### 7.1 Giảm số record trong mỗi poll
+### 7.1 Reduce the Number of Records per Poll
 
-Đây là cách đơn giản nhất khi từng record chỉ hơi chậm hoặc thời gian xử lý tương đối ổn định.
+This is the simplest approach when individual records are only moderately slow or processing time is fairly predictable.
 
 ~~~properties
 max.poll.records=10
@@ -268,33 +268,33 @@ max.poll.interval.ms=300000
 enable.auto.commit=false
 ~~~
 
-Nếu mỗi record mất 10 giây và xử lý tuần tự, batch 10 record cần khoảng 100 giây cộng overhead. Consumer có thể gọi poll tiếp theo trước giới hạn 5 phút.
+If each record takes 10 seconds sequentially, a 10-record batch takes about 100 seconds plus overhead. The consumer can call poll again well before the 5-minute limit.
 
-Nhược điểm là số lần poll tăng và throughput có thể giảm. Nếu một record riêng lẻ có thể mất hơn 5 phút thì giảm batch xuống 1 vẫn không giải quyết được.
+The downside is more poll calls and potentially lower throughput. If a single record can take more than 5 minutes, reducing the batch to 1 still will not solve it.
 
-### 7.2 Tăng max.poll.interval.ms có kiểm soát
+### 7.2 Increase `max.poll.interval.ms` in a Controlled Manner
 
-Nếu một batch hợp lệ cần nhiều thời gian hơn, có thể tăng giới hạn:
+If a valid batch genuinely needs more time, you can raise the limit:
 
 ~~~properties
 max.poll.interval.ms=600000
 max.poll.records=20
 ~~~
 
-Giá trị 600.000 ms tương đương 10 phút. Chỉ tăng khi đã đo được thời gian xử lý thực tế và xác định consumer cần khoảng thời gian đó.
+600,000 ms equals 10 minutes. Only increase this after measuring real processing times and verifying the consumer needs that window.
 
-Cần đánh đổi:
+Trade-offs to weigh:
 
-- Consumer có thêm thời gian hoàn thành batch.
-- Nếu ứng dụng thật sự bị treo, group có thể phải chờ lâu hơn trước khi phát hiện và phân công lại partition.
-- Rebalance và phục hồi sau lỗi có thể chậm hơn.
-- Một batch quá lớn vẫn có thể vượt giới hạn mới.
+- The consumer gets more time to finish its batch.
+- If the application truly hangs, the group waits longer before detecting it and reassigning partitions.
+- Rebalances and failure recovery may be slower.
+- An oversized batch can still exceed the new limit.
 
-Không tăng interval vô hạn để che giấu xử lý chậm. Hãy đặt giới hạn timeout cho HTTP/database và tìm nguyên nhân gây kéo dài.
+Do not raise the interval arbitrarily to hide slow processing. Set timeouts on HTTP/database calls and investigate why processing takes so long.
 
-### 7.3 Dùng worker pool nhưng vẫn duy trì poll
+### 7.3 Use a Worker Pool While Maintaining Polling
 
-Khi nghiệp vụ có thể chạy bất đồng bộ, có thể tách luồng lấy record và luồng xử lý:
+When business logic can run asynchronously, you can decouple the record-fetching thread from processing threads:
 
 ~~~mermaid
 flowchart TD
@@ -306,69 +306,69 @@ flowchart TD
     W2 --> R
     W3 --> R
     R --> P
-    P --> C["Commit offset an toàn"]
-    P --> S["Pause / resume partition"]
+    P --> C["Safely commit offsets"]
+    P --> S["Pause / resume partitions"]
 ~~~
 
-Luồng poll tiếp tục gọi `poll()` để duy trì membership. Worker xử lý record độc lập. Cách này giúp consumer tiếp tục tiến triển ngay cả khi một tác vụ nghiệp vụ kéo dài.
+The poll thread continues calling `poll()` to maintain group membership. Workers process records independently. This allows the consumer to keep making protocol progress even when a business task runs long.
 
-Tuy nhiên, cần quản lý offset và partition cẩn thận:
+However, offsets and partitions must be managed carefully:
 
-1. Chỉ một luồng sở hữu và gọi các API của `KafkaConsumer`; consumer không thread-safe.
-2. Dùng queue có giới hạn để không nhận vô hạn record khi worker chậm.
-3. Khi queue gần đầy, gọi `pause()` trên partition phù hợp; vẫn tiếp tục `poll()` để duy trì group.
-4. Khi worker xử lý xong và queue có chỗ, gọi `resume()` trên poll thread.
-5. Theo dõi offset hoàn thành riêng theo từng partition.
-6. Chỉ commit offset sau phần record đã xử lý thành công liên tục từ đầu; không commit vượt qua một record còn đang xử lý.
-7. Khi partition bị revoke, dừng dispatch, chờ phần công việc có thể hoàn tất trong giới hạn hợp lý và commit phần offset an toàn khi vẫn còn quyền.
-8. Khi partition đã bị lost, không tiếp tục commit như thể consumer còn sở hữu nó.
+1. Only one thread owns and invokes `KafkaConsumer` APIs; the consumer is not thread-safe.
+2. Use a bounded queue so the consumer does not pull unbounded records when workers slow down.
+3. When the queue nears capacity, call `pause()` on the relevant partitions while continuing to call `poll()` to keep group membership alive.
+4. When workers finish and queue capacity frees up, call `resume()` on the poll thread.
+5. Track completed offsets separately per partition.
+6. Only commit offsets after contiguously completed records from the start; never commit past a record that is still processing.
+7. When partitions are revoked, stop dispatching, wait for in-flight work that can complete within a reasonable window, and commit safe offsets while still holding ownership.
+8. When partitions are lost, stop committing as if the consumer still owned them.
 
-`pause()` ngăn consumer trả thêm dữ liệu từ partition đã pause trong các lần poll tiếp theo; nó không thay thế `poll()` và không phải cơ chế giữ membership độc lập.
+`pause()` stops the consumer from returning more data from paused partitions on subsequent polls; it does not replace `poll()` and is not a standalone membership keepalive mechanism.
 
-### 7.4 Giữ ordering khi xử lý bất đồng bộ
+### 7.4 Preserving Ordering with Asynchronous Processing
 
-Nếu các record cùng partition được đưa vào nhiều worker và xử lý song song, record đến sau có thể hoàn thành trước record đến trước.
+If records from the same partition are handed to multiple workers in parallel, later records may finish before earlier ones.
 
-Ví dụ:
+Example:
 
-| Offset | Thời gian xử lý | Thứ tự hoàn thành |
+| Offset | Processing duration | Completion order |
 |---:|---:|---:|
-| 100 | 8 giây | 3 |
-| 101 | 2 giây | 1 |
-| 102 | 4 giây | 2 |
+| 100 | 8 seconds | 3 |
+| 101 | 2 seconds | 1 |
+| 102 | 4 seconds | 2 |
 
-Nếu commit offset 103 ngay khi record 102 hoàn thành trong khi record 100 chưa xử lý xong, consumer có thể bỏ qua record 100 sau lần restart/rebalance. Để tránh điều này:
+If offset 103 is committed as soon as record 102 finishes while record 100 is still in flight, the consumer may skip record 100 after a restart or rebalance. To prevent this:
 
-- Xử lý tuần tự theo từng partition nếu nghiệp vụ yêu cầu ordering.
-- Hoặc dùng worker theo khóa/partition để bảo đảm thứ tự cần thiết.
-- Duy trì completion tracker và chỉ commit qua offset liên tục đã hoàn tất.
-- Làm side effect idempotent để xử lý an toàn khi record được giao lại.
+- Process sequentially per partition if business logic requires ordering.
+- Or shard work to workers by key/partition to preserve required ordering.
+- Maintain a completion tracker and only commit up to the highest contiguous completed offset.
+- Make side effects idempotent to handle redelivery safely.
 
-Song song hóa có thể tăng throughput, nhưng làm tăng độ phức tạp của offset commit, rebalance và ordering. Không nên chỉ chuyển `process()` sang executor rồi tiếp tục gọi `commitSync()` cho toàn bộ batch như ví dụ đồng bộ.
+Parallelizing can increase throughput, but it increases complexity around offset commits, rebalances, and ordering. Do not simply offload `process()` to an executor and keep calling `commitSync()` for the whole batch as in the synchronous example.
 
-## 8. Xử lý rebalance và quyền sở hữu partition
+## 8. Handling Rebalances and Partition Ownership
 
-Khi consumer vượt `max.poll.interval.ms`, group có thể rebalance. Ứng dụng nên chuẩn bị cho việc partition bị thu hồi ngay cả khi code nghiệp vụ chưa hoàn tất.
+When a consumer exceeds `max.poll.interval.ms`, the group may rebalance. The application must be ready for partitions to be revoked even when business code has not finished.
 
-Với `ConsumerRebalanceListener`, các callback quan trọng gồm:
+With `ConsumerRebalanceListener`, key callbacks include:
 
-- `onPartitionsRevoked`: partition sắp được thu hồi trong quy trình rebalance. Ứng dụng có thể dừng dispatch, chờ công việc có thể hoàn tất trong giới hạn hợp lý và commit phần offset an toàn khi vẫn còn quyền.
-- `onPartitionsAssigned`: partition mới được giao. Ứng dụng khởi tạo trạng thái xử lý cho assignment mới.
-- `onPartitionsLost`: partition đã mất quyền sở hữu. Không nên commit offset cho partition đã lost.
+- `onPartitionsRevoked`: partitions are about to be revoked during a rebalance. The application can stop dispatching, wait for work that can finish within a reasonable budget, and commit safe offsets while still holding ownership.
+- `onPartitionsAssigned`: new partitions are assigned. The application initializes processing state for the new assignment.
+- `onPartitionsLost`: partition ownership is already lost. Do not commit offsets for lost partitions.
 
-Trong callback revoke, không chờ vô hạn tất cả worker. Nếu công việc không thể hoàn thành trong thời gian rebalance cho phép, cần hủy hoặc để công việc kết thúc theo chính sách đã thiết kế. Consumer mới có thể đọc lại record chưa commit.
+In the revoke callback, do not wait indefinitely for all workers. If work cannot complete within the allowed rebalance time, cancel or let tasks finish under a defined policy. The new consumer can re-read uncommitted records.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Rebalance:** thay đổi thành viên hoặc assignment của group.
-- **Commit offset:** lưu tiến độ đã xử lý của group.
-- **Xử lý nghiệp vụ:** side effect mà ứng dụng thực hiện với record.
+- **Rebalance:** changes group membership or partition assignments.
+- **Offset commit:** persists the group's processed progress.
+- **Business processing:** side effects the application performs for a record.
 
-Ba việc này không tự động diễn ra nguyên tử với nhau. Nếu xử lý database xong nhưng commit offset thất bại, record có thể được xử lý lại. Nếu commit trước khi xử lý, record có thể bị mất khỏi luồng xử lý của ứng dụng.
+These three steps are not automatically atomic with one another. If database processing succeeds but offset commit fails, records may be reprocessed. If offsets are committed before processing, records may be missed from application processing.
 
-## 9. Cấu hình với Spring Kafka
+## 9. Configuring with Spring Kafka
 
-Với Spring Boot, có thể cấu hình giới hạn batch và poll interval trong `application.yml`:
+With Spring Boot, batch limits and poll intervals can be configured in `application.yml`:
 
 ~~~yaml
 spring:
@@ -382,21 +382,21 @@ spring:
         max.poll.interval.ms: 300000
 ~~~
 
-Spring Kafka quản lý poll loop bên trong listener container. Khi listener xử lý đồng bộ, thời gian xử lý các record thuộc poll hiện tại vẫn nằm trong khoảng thời gian giữa hai lần poll của container.
+Spring Kafka manages the poll loop inside the listener container. When a listener processes synchronously, processing time for records from the current poll still counts toward the interval between two container polls.
 
-Với record listener:
+With a record listener:
 
-- Container gọi listener cho từng record.
-- Nếu một record chậm hoặc nhiều record liên tiếp xử lý lâu, container có thể không gọi poll tiếp theo kịp thời.
-- Có thể giảm `max.poll.records`, tăng poll interval có kiểm soát hoặc cải thiện thời gian xử lý listener.
+- The container invokes the listener once per record.
+- If one record is slow or several consecutive records take a long time, the container may fail to call the next poll on time.
+- You can reduce `max.poll.records`, raise the poll interval carefully, or improve listener processing time.
 
-Với batch listener:
+With a batch listener:
 
-- Listener nhận một batch record từ một lần poll.
-- Tổng thời gian xử lý batch phải nằm trong ngân sách poll interval.
-- Cần chọn batch size theo thời gian xử lý thực tế của cả batch.
+- The listener receives a batch of records from a single poll.
+- Total batch processing time must stay within the poll interval budget.
+- Size batches according to actual whole-batch processing duration.
 
-Ví dụ batch listener:
+Batch listener example:
 
 ~~~java
 @KafkaListener(
@@ -411,85 +411,85 @@ public void consumeBatch(List<InvoiceEvent> events) {
 }
 ~~~
 
-Nếu `invoiceService.process()` có thể chậm, hãy đo thời gian xử lý batch và chọn `max.poll.records` phù hợp. Khi dùng manual acknowledgment, chỉ acknowledge sau khi phần công việc tương ứng đã thành công. Cấu hình ack mode và cách xử lý lỗi cần thống nhất với chiến lược commit offset của listener container.
+If `invoiceService.process()` can be slow, measure batch processing duration and pick a suitable `max.poll.records`. When using manual acknowledgment, only acknowledge after the corresponding work has succeeded. Ack mode and error handling settings must align with the listener container's offset commit strategy.
 
-Không tạo thread riêng trong listener rồi trả về ngay nếu chưa thiết kế đầy đủ việc theo dõi completion, ack, partition revoke và ordering. Khi listener trả về, container có thể tiếp tục poll và commit theo ack mode hiện tại, trong khi công việc nền vẫn chưa hoàn tất.
+Never spawn a background thread inside a listener and return immediately unless you have properly built completion tracking, acknowledgments, partition revocation handling, and ordering. Once the listener returns, the container may continue polling and committing according to its current ack mode while background work is still unfinished.
 
-## 10. Theo dõi và chẩn đoán poll interval
+## 10. Monitoring and Diagnosing Poll Intervals
 
-Khi group rebalance bất thường, cần đối chiếu thời gian poll với thời gian xử lý thực tế.
+When a group rebalances abnormally, compare poll intervals against actual processing durations.
 
-Các tín hiệu nên theo dõi:
+Signals to monitor:
 
-| Chỉ số | Điều cần quan sát |
+| Metric / Signal | What to observe |
 |---|---|
-| Processing duration | Thời gian xử lý một record và toàn bộ batch |
-| Poll interval | Khoảng cách thực tế giữa hai lần gọi poll |
-| Consumer lag | Khoảng cách giữa vị trí đọc và log end offset |
-| Rebalance rate | Số lần group rebalance trong một khoảng thời gian |
-| Commit latency/failure | Thời gian commit và lỗi commit |
-| Worker queue depth | Số record đang chờ xử lý bất đồng bộ |
-| Partition assignment | Partition thường xuyên bị revoke/assign |
-| Error/retry rate | Số lần gọi dịch vụ ngoài thất bại hoặc retry |
+| Processing duration | Time to process a single record and an entire batch |
+| Poll interval | Actual gap between two poll calls |
+| Consumer lag | Distance between read position and log end offset |
+| Rebalance rate | Number of group rebalances over a period |
+| Commit latency/failure | Commit duration and commit failures |
+| Worker queue depth | Number of records queued for asynchronous processing |
+| Partition assignment | Partitions frequently revoked/reassigned |
+| Error/retry rate | External call failures or retries |
 
-Kafka client có các consumer metric về thời gian giữa các lần poll, thời gian poll gần nhất, commit latency và lag. Tên metric cụ thể phụ thuộc phiên bản client và hệ thống exporter.
+Kafka clients expose consumer metrics for time between polls, time since last poll, commit latency, and lag. Exact metric names depend on the client version and exporter setup.
 
-### 10.1 Quy trình điều tra khi consumer bị rebalance do xử lý lâu
+### 10.1 Investigation Workflow When a Consumer Rebalances Due to Slow Processing
 
-1. Xác định group và partition bị ảnh hưởng.
-2. Đọc log consumer để tìm thông báo poll timeout, rebalance, commit failure và partition revoke.
-3. Đo thời gian giữa hai lần `poll()` trên từng consumer instance.
-4. Đo thời gian xử lý p95/p99 của record và batch, bao gồm retry và lời gọi dịch vụ ngoài.
-5. Kiểm tra `max.poll.records`, `max.poll.interval.ms` và protocol group đang sử dụng.
-6. Kiểm tra consumer có bị chờ database connection, HTTP response, thread pool hoặc queue hay không.
-7. Đối chiếu thời điểm commit offset với thời điểm hoàn tất side effect.
-8. Sau khi điều chỉnh, quan sát rebalance rate, consumer lag và thời gian poll để xác nhận group ổn định.
+1. Identify the affected group and partitions.
+2. Read consumer logs for poll timeout, rebalance, commit failure, and partition revoke messages.
+3. Measure the time between two `poll()` calls on each consumer instance.
+4. Measure p95/p99 record and batch processing times, including retries and external calls.
+5. Check `max.poll.records`, `max.poll.interval.ms`, and the active group protocol.
+6. Check whether consumers are blocked waiting on database connections, HTTP responses, thread pools, or queues.
+7. Compare offset commit timing against side-effect completion timing.
+8. After tuning, monitor rebalance rate, consumer lag, and poll durations to confirm group stability.
 
-Nếu mọi consumer cùng bị chậm, hãy kiểm tra dịch vụ phụ thuộc hoặc hạ tầng dùng chung. Nếu chỉ một consumer gặp vấn đề, kiểm tra partition có dữ liệu gây xử lý lệch tải, một record bất thường hoặc worker pool riêng của instance đó.
+If all consumers slow down together, inspect shared dependencies or infrastructure. If only one consumer has trouble, inspect its partitions for skewed data, a poison/anomalous record, or that instance's local worker pool.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-**“Consumer vẫn gửi heartbeat thì không thể bị rebalance do xử lý lâu.”**  
-Không đúng. Heartbeat có thể tiếp tục chạy trong luồng nền, nhưng ứng dụng vẫn phải gọi `poll()` trước khi `max.poll.interval.ms` hết hạn.
+**"If the consumer keeps sending heartbeats, it cannot be rebalanced for slow processing."**  
+False. Heartbeats can keep running on a background thread, yet the application must still call `poll()` before `max.poll.interval.ms` expires.
 
-**“Tăng `session.timeout.ms` sẽ giải quyết lỗi max poll interval.”**  
-Không đúng. Hai cấu hình phát hiện hai tình huống khác nhau. `max.poll.interval.ms` theo dõi tiến triển của ứng dụng; session timeout theo dõi heartbeat.
+**"Increasing `session.timeout.ms` will fix max poll interval errors."**  
+False. These two configurations detect different conditions. `max.poll.interval.ms` tracks application progress; session timeout tracks heartbeats.
 
-**“Giảm `max.poll.records` luôn tăng throughput.”**  
-Không đúng. Batch nhỏ có thể giảm thời gian xử lý trước lần poll kế tiếp, nhưng làm tăng số vòng poll và overhead.
+**"Lowering `max.poll.records` always increases throughput."**  
+False. Smaller batches reduce processing time before the next poll, but increase poll frequency and overhead.
 
-**“Một record chậm hơn max poll interval chắc chắn sẽ được xử lý xong nếu tăng số consumer.”**  
-Không đúng. Một record vẫn có thể chậm trên một consumer. Tăng concurrency chỉ giúp khi partition và thiết kế xử lý cho phép chia tải.
+**"A record slower than max poll interval will definitely finish if we add more consumers."**  
+False. A single record can still be slow on one consumer. Increasing concurrency only helps when partitions and processing design allow load sharing.
 
-**“Có thể commit offset ngay sau poll rồi xử lý sau.”**  
-Cách này có thể làm mất record về mặt xử lý ứng dụng nếu consumer chết trước khi side effect hoàn tất.
+**"We can commit offsets right after poll and process later."**  
+Doing so can drop records from application processing if the consumer crashes before side effects complete.
 
-**“Chỉ cần tăng max poll interval lên rất lớn.”**  
-Điều này có thể làm chậm phát hiện consumer bị treo và trì hoãn phân công lại partition. Cần giới hạn thời gian xử lý và thiết kế retry/async phù hợp.
+**"Just set max poll interval to a huge value."**  
+This delays detecting a hung consumer and postpones partition reassignment. Bound processing durations and design retries/async handling properly.
 
-## 12. Checklist thiết kế consumer xử lý lâu
+## 12. Checklist for Designing Slow-Processing Consumers
 
-- [ ] Đo thời gian xử lý record và batch ở tải cao, bao gồm p95/p99 và các tình huống retry.
-- [ ] Chọn `max.poll.records` theo ngân sách thời gian giữa hai lần poll.
-- [ ] Đặt `max.poll.interval.ms` đủ lớn cho workload hợp lệ và có khoảng dự phòng.
-- [ ] Phân biệt poll interval với heartbeat/session timeout theo group protocol.
-- [ ] Tắt auto commit khi ứng dụng cần kiểm soát offset theo kết quả nghiệp vụ.
-- [ ] Chỉ commit offset của phần record đã xử lý thành công.
-- [ ] Có timeout và retry/backoff giới hạn cho database, HTTP và dịch vụ phụ thuộc.
-- [ ] Nếu dùng worker pool, giữ `KafkaConsumer` trên một poll thread và dùng queue có giới hạn.
-- [ ] Dùng pause/resume để kiểm soát backpressure nhưng vẫn tiếp tục poll.
-- [ ] Theo dõi offset hoàn thành liên tục theo partition khi xử lý bất đồng bộ.
-- [ ] Xử lý partition revoke/lost và không commit sau khi đã mất quyền sở hữu.
-- [ ] Bảo đảm side effect idempotent để chịu được việc record được giao lại.
-- [ ] Giám sát rebalance rate, poll interval, consumer lag và commit failure.
+- [ ] Measure record and batch processing durations under high load, including p95/p99 and retry cases.
+- [ ] Choose `max.poll.records` based on the time budget between two polls.
+- [ ] Set `max.poll.interval.ms` large enough for legitimate workloads with a safety margin.
+- [ ] Distinguish poll interval from heartbeat/session timeout according to the group protocol.
+- [ ] Disable auto commit when the application needs offset commits tied to business outcomes.
+- [ ] Commit offsets only for successfully processed records.
+- [ ] Configure bounded timeouts and retry/backoff for databases, HTTP calls, and dependencies.
+- [ ] If using a worker pool, keep `KafkaConsumer` on a single poll thread and use a bounded queue.
+- [ ] Use pause/resume to enforce backpressure while continuing to poll.
+- [ ] Track contiguous completed offsets per partition during asynchronous processing.
+- [ ] Handle partition revocation/loss and do not commit after losing ownership.
+- [ ] Ensure side effects are idempotent to tolerate record redelivery.
+- [ ] Monitor rebalance rate, poll interval, consumer lag, and commit failures.
 
-`max.poll.interval.ms` bảo vệ consumer group khỏi một thành viên không tiếp tục tiến triển ở tầng ứng dụng. Để xử lý record lâu ổn định, cần phối hợp giới hạn batch, thời gian xử lý, heartbeat, commit offset, backpressure và rebalance. Khi các giới hạn này được thiết kế cùng nhau, consumer có thể xử lý workload nặng mà vẫn duy trì membership và không làm sai tiến độ của luồng sự kiện.
+`max.poll.interval.ms` protects a consumer group from a member that stops making progress at the application layer. To process long-running records reliably, coordinate batch limits, processing time, heartbeats, offset commits, backpressure, and rebalances. When these limits are designed together, consumers can handle heavy workloads while keeping membership stable and preserving event stream progress.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Kafka Consumer Configs](https://kafka.apache.org/documentation/#consumerconfigs) — mô tả `max.poll.interval.ms`, `max.poll.records`, heartbeat và session timeout.
-- [KafkaConsumer Java API](https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html) — poll loop, pause/resume, commit và thread safety của consumer.
-- [Kafka Consumer Design](https://kafka.apache.org/documentation/#design_consumer) — consumer group, assignment và cơ chế đọc dữ liệu.
-- [Spring for Apache Kafka Reference](https://docs.spring.io/spring-kafka/reference/) — listener container, acknowledgment, batch listener và xử lý rebalance.
+- [Apache Kafka Consumer Configs](https://kafka.apache.org/documentation/#consumerconfigs) — descriptions of `max.poll.interval.ms`, `max.poll.records`, heartbeats, and session timeouts.
+- [KafkaConsumer Java API](https://kafka.apache.org/40/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html) — poll loop, pause/resume, commits, and consumer thread safety.
+- [Kafka Consumer Design](https://kafka.apache.org/documentation/#design_consumer) — consumer groups, assignment, and data consumption mechanics.
+- [Spring for Apache Kafka Reference](https://docs.spring.io/spring-kafka/reference/) — listener containers, acknowledgments, batch listeners, and rebalance handling.
 
-Tên cấu hình và hành vi group protocol có thể khác theo phiên bản Kafka. Hãy kiểm tra tài liệu đúng phiên bản client và broker đang triển khai trước khi thay đổi timeout trong production.
+Configuration names and group protocol behavior may vary across Kafka versions. Check the documentation for the exact client and broker versions deployed before changing timeouts in production.

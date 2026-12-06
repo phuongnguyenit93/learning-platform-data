@@ -1,44 +1,44 @@
-# Sử dụng read và write cho engine chưa có API chuyên biệt trong Spring Vault
+# Using read and write for Engines Without Dedicated APIs in Spring Vault
 
-## 1. Bài toán: Vault có nhiều engine hơn những API tiện ích sẵn có
+## 1. The Problem: Vault Has More Engines Than Built-in Convenience APIs
 
-Ứng dụng Java dùng **SPRING_VAULT** thường truy cập HashiCorp Vault qua `VaultTemplate` để lấy KV secrets, gọi Transit, làm việc với PKI hoặc quản lý xác thực theo workload. Spring Vault có các API chuyên biệt như `opsForKeyValue(...)`, `opsForTransit(...)` và `opsForPki(...)` để giảm lượng mã phải tự viết. Tuy nhiên, không phải secrets engine, plugin hoặc endpoint mới nào của Vault cũng có một lớp Java tương ứng trong phiên bản Spring Vault đang sử dụng.
+Java applications using **SPRING_VAULT** typically access HashiCorp Vault via `VaultTemplate` to retrieve KV secrets, call Transit, work with PKI, or manage workload authentication. Spring Vault provides dedicated APIs such as `opsForKeyValue(...)`, `opsForTransit(...)`, and `opsForPki(...)` to reduce boilerplate code. However, not every Vault secrets engine, plugin, or new endpoint has a corresponding Java class in the Spring Vault version you are using.
 
-Khi đó, ứng dụng vẫn có thể tương tác với API Vault bằng hai thao tác tổng quát:
+In those cases, the application can still interact with the Vault API using two generic operations:
 
-- **`VaultTemplate.read(path)`**: gọi HTTP **GET** đến đường dẫn Vault và nhận `VaultResponse`; phù hợp với endpoint đọc không cần request body.
-- **`VaultTemplate.write(path, body)`**: gọi HTTP **POST** đến đường dẫn Vault với body (thường là JSON) và nhận `VaultResponse` nếu có; phù hợp với endpoint được thiết kế để nhận POST.
+- **`VaultTemplate.read(path)`**: issues an HTTP **GET** request to the Vault path and returns a `VaultResponse`; suitable for read endpoints that do not require a request body.
+- **`VaultTemplate.write(path, body)`**: issues an HTTP **POST** request to the Vault path with a body (typically JSON) and returns a `VaultResponse` if present; suitable for endpoints designed to accept POST.
 
-Điểm quan trọng là **phải hiểu hợp đồng API của engine đích**: tên mount, endpoint, HTTP method, tham số, cấu trúc response, quyền truy cập và tác dụng phụ. `read`/`write` là cách gọi HTTP có xác thực, không tự biến một endpoint thành kho KV và không tự xử lý mọi loại secret hay lease.
+The key point is that **you must understand the target engine's API contract**: mount name, endpoint, HTTP method, parameters, response structure, access permissions, and side effects. `read`/`write` are authenticated HTTP calls; they do not automatically turn an endpoint into a KV store and do not automatically handle every type of secret or lease.
 
-Sau bài này, bạn có thể đọc tài liệu của một engine, ánh xạ endpoint của nó sang `VaultTemplate.read/write`, kiểm tra kết quả an toàn và biết khi nào cần dùng API chuyên biệt hoặc callback HTTP cấp thấp hơn.
+After this lesson, you will be able to read an engine's documentation, map its endpoints to `VaultTemplate.read/write`, safely inspect the results, and know when to use a dedicated API or a lower-level HTTP callback.
 
-## 2. Chọn đúng mức trừu tượng
+## 2. Choosing the Right Level of Abstraction
 
-| Nhu cầu | API nên ưu tiên | Lý do |
+| Need | Preferred API | Reason |
 | --- | --- | --- |
-| KV v1/KV v2 thông thường | `opsForKeyValue(mount, backend)` | Hiểu quy ước đường dẫn và cấu trúc phiên bản KV |
-| Transit/PKI đã được Spring Vault hỗ trợ | `opsForTransit(...)` / `opsForPki(...)` | Có đối tượng và thao tác phản ánh nghiệp vụ |
-| Engine hoặc plugin có endpoint GET/POST nhưng chưa có API chuyên biệt | `read(path)` / `write(path, body)` | Gọi trực tiếp hợp đồng HTTP, nhận dữ liệu tổng quát |
-| Endpoint cần LIST, DELETE | `list(path)` / `delete(path)` nếu phù hợp | GET không tương đương LIST; POST không tương đương DELETE |
-| Endpoint đòi PUT, PATCH, headers riêng hoặc xử lý response đặc biệt | Callback được xác thực như `doWithSession(...)` hoặc HTTP client Vault thích hợp | `write` luôn mang ý nghĩa POST; không tùy chỉnh HTTP method |
+| Standard KV v1/KV v2 | `opsForKeyValue(mount, backend)` | Understands KV path conventions and versioning structure |
+| Transit/PKI supported by Spring Vault | `opsForTransit(...)` / `opsForPki(...)` | Provides objects and operations reflecting the domain semantics |
+| Engine or plugin with GET/POST endpoints but no dedicated API | `read(path)` / `write(path, body)` | Calls the HTTP contract directly and receives generic data |
+| Endpoints requiring LIST, DELETE | `list(path)` / `delete(path)` when appropriate | GET is not equivalent to LIST; POST is not equivalent to DELETE |
+| Endpoints requiring PUT, PATCH, custom headers, or special response handling | Authenticated callbacks such as `doWithSession(...)` or an appropriate Vault HTTP client | `write` always implies POST; the HTTP method cannot be customized |
 
-Trong code ứng dụng, có thể phụ thuộc vào giao diện `VaultOperations` để dễ kiểm thử. Lớp triển khai trung tâm là `VaultTemplate`, dùng thông tin kết nối và quản lý token phiên đăng nhập đã được cấu hình. Các path thông thường được cung cấp **tương đối** với endpoint Vault.
+In application code, you can depend on the `VaultOperations` interface for easier testing. The central implementation class is `VaultTemplate`, which uses the configured connection details and session token management. Typical paths are provided **relative** to the Vault endpoint.
 
-Không nên dựng một REST client không có xác thực riêng chỉ vì API chưa có wrapper: `VaultTemplate` giúp tái sử dụng cấu hình Vault endpoint, TLS, token và cơ chế xác thực/renewal phù hợp với workload.
+Do not build a separate unauthenticated REST client just because an API lacks a wrapper: `VaultTemplate` lets you reuse the Vault endpoint configuration, TLS, tokens, and authentication/renewal mechanisms suited for your workload.
 
-## 3. Từ API Vault tới path Spring Vault
+## 3. From Vault API to Spring Vault Path
 
-Ví dụ giả định tổ chức cài **một secrets engine/plugin riêng** tên `team-engine` tại mount `team-engine/`. Tài liệu plugin quy định:
+Suppose an organization installs **a custom secrets engine/plugin** named `team-engine` at mount `team-engine/`. The plugin documentation specifies:
 
-| Hợp đồng plugin giả định | HTTP method | Request | Response |
+| Hypothetical Plugin Contract | HTTP method | Request | Response |
 | --- | --- | --- | --- |
-| `/v1/team-engine/entries/{id}` | GET | Không có body | JSON chứa `data.owner`, `data.enabled` |
-| `/v1/team-engine/entries/{id}` | POST | JSON `{"owner":"...","enabled":true}` | Có thể trả JSON hoặc 204 No Content |
+| `/v1/team-engine/entries/{id}` | GET | No body | JSON containing `data.owner`, `data.enabled` |
+| `/v1/team-engine/entries/{id}` | POST | JSON `{"owner":"...","enabled":true}` | May return JSON or 204 No Content |
 
-**Đây là API minh họa cho một plugin giả định, không phải endpoint Vault có sẵn.** Muốn chạy nguyên ví dụ, môi trường phải có một plugin thực sự cung cấp đúng hai endpoint và contract ấy. Khi chuyển sang engine thật, thay mount/path/body theo tài liệu của engine đó.
+**This is an illustrative API for a hypothetical plugin, not a built-in Vault endpoint.** To run the example as-is, the environment must have an actual plugin providing those exact two endpoints and contract. When switching to a real engine, replace the mount/path/body according to that engine's documentation.
 
-Trong `VaultTemplate`, sử dụng:
+In `VaultTemplate`, use:
 
 ```java
 vaultTemplate.read("team-engine/entries/service-a");
@@ -49,34 +49,34 @@ vaultTemplate.write(
 );
 ```
 
-Không thêm `/v1/` vào đầu path; Spring Vault tự sử dụng API endpoint đã cấu hình. Không nối URL máy chủ vào path theo thói quen. Spring Vault cũng có thể xử lý URI tuyệt đối trong một số trường hợp; **không cho client quyết định một URI tuyệt đối** vì thông tin xác thực có thể bị gửi tới đích không mong muốn.
+Do not prepend `/v1/` to the path; Spring Vault automatically uses the configured API endpoint. Do not habitually concatenate the server URL into the path. Spring Vault can also handle absolute URIs in certain cases; **do not allow clients to dictate an absolute URI**, because credentials could be sent to an unintended destination.
 
-### 3.1. Mount, path và namespace là ba ý niệm riêng
+### 3.1. Mount, Path, and Namespace Are Three Separate Concepts
 
-- **Mount path**: nơi engine được gắn vào Vault, chẳng hạn `team-engine/` hoặc `company/data-tools/`. Tên mount do người quản trị chọn, có thể không giống tên loại engine.
-- **Endpoint path**: phần đường dẫn do engine định nghĩa, ví dụ `entries/service-a`. Không giả định mỗi engine có thao tác `/data/`, `/metadata/` hay `/config/` như engine khác.
-- **Vault Enterprise namespace** (nếu sử dụng): ngữ cảnh tenant/nhóm quản lý Vault. Namespace thường được cấu hình ở client hoặc header; không thể tùy tiện coi nó là phần của secret path.
+- **Mount path**: where the engine is mounted in Vault, such as `team-engine/` or `company/data-tools/`. The mount name is chosen by the administrator and may differ from the engine type name.
+- **Endpoint path**: the path segment defined by the engine, for example `entries/service-a`. Do not assume every engine has `/data/`, `/metadata/`, or `/config/` operations like other engines.
+- **Vault Enterprise namespace** (if used): the tenant/administrative group context in Vault. Namespaces are usually configured on the client or via headers; they cannot arbitrarily be treated as part of the secret path.
 
-Trong mọi trường hợp, hãy xác minh nơi mount và cấu trúc API. Nếu engine mount ở `team/secure-data/` thì request hợp lệ có thể bắt đầu từ `team/secure-data/...`; mã Java dùng sai mount sẽ nhận 404 hoặc lỗi quyền.
+In all cases, verify where the engine is mounted and its API structure. If an engine is mounted at `team/secure-data/`, valid requests may start with `team/secure-data/...`; Java code using the wrong mount will receive a 404 or permission error.
 
-## 4. Đọc bằng VaultTemplate.read()
+## 4. Reading with VaultTemplate.read()
 
-Phương thức tổng quát:
+Generic method:
 
 ```java
 VaultResponse response =
         vaultTemplate.read("team-engine/entries/service-a");
 ```
 
-Đặc tính cần nhớ:
+Key characteristics to remember:
 
-1. `read(path)` thực hiện GET, phù hợp với endpoint không cần body.
-2. Giá trị trả về là `VaultResponse`; `response.getData()` là `Map<String, Object>` của trường **`data`** trong phản hồi Vault.
-3. Nếu path không tồn tại, `read` có thể trả về `null` (như tài liệu API Spring Vault mô tả). Cần kiểm tra `null` trước khi gọi `getData()`.
-4. JSON trong `data` có thể có object lồng nhau, list, số, boolean, string; không được ép kiểu mù.
-5. Metadata Vault như `lease_id`, `lease_duration` và `renewable` nằm ở **ngoài** `data` trong response tiêu chuẩn và có thể được truy xuất từ `VaultResponse`.
+1. `read(path)` performs a GET request, suitable for endpoints that do not require a body.
+2. The return value is a `VaultResponse`; `response.getData()` is the `Map<String, Object>` of the **`data`** field in the Vault response.
+3. If the path does not exist, `read` may return `null` (as described in the Spring Vault API documentation). Always check for `null` before calling `getData()`.
+4. JSON inside `data` may contain nested objects, lists, numbers, booleans, and strings; do not cast blindly.
+5. Vault metadata such as `lease_id`, `lease_duration`, and `renewable` sit **outside** `data` in standard responses and can be retrieved from `VaultResponse`.
 
-Ví dụ response minh họa:
+Illustrative response example:
 
 ```json
 {
@@ -91,11 +91,11 @@ Ví dụ response minh họa:
 }
 ```
 
-Nếu endpoint không tồn tại, quyền bị thiếu hoặc plugin trả lỗi, các trường hợp không nhất thiết cho cùng kết quả. **Không gộp lỗi quyền 403 thành “không có secret”** và cũng không mặc định mọi 404 đều có nghĩa ID bị xóa: mount hoặc route có thể sai.
+If an endpoint does not exist, permissions are missing, or a plugin returns an error, these cases do not necessarily yield the same result. **Do not conflate a 403 permission error into "secret not found"**, and do not assume every 404 means the ID was deleted: the mount or route itself may be wrong.
 
-### 4.1. Ví dụ đọc engine thực tế: dynamic database credential
+### 4.1. Real-World Engine Read Example: Dynamic Database Credentials
 
-Nếu quản trị viên đã cấu hình database secrets engine với role `reporting`, endpoint thực tế `database/creds/reporting` thường cho phép lấy thông tin đăng nhập động:
+If an administrator has configured the database secrets engine with a `reporting` role, the real endpoint `database/creds/reporting` typically allows fetching dynamic credentials:
 
 ```java
 VaultResponse response = vaultTemplate.read("database/creds/reporting");
@@ -111,15 +111,15 @@ String leaseId = response.getLeaseId();
 long leaseDurationSeconds = response.getLeaseDuration();
 boolean renewable = response.isRenewable();
 
-// Chuyển username/password cho thành phần quản lý kết nối an toàn;
-// không log ra giá trị credential.
+// Pass username/password to a secure connection management component;
+// do not log credential values.
 ```
 
-**Lưu ý:** Đây là một **GET có tác dụng tạo credential mới** theo contract của database engine, dù phương thức Java mang tên `read`. Gọi lại nhiều lần có thể sinh các lease/account khác nhau. Không dùng retry vô hạn hoặc polling tần suất cao với endpoint này. Kiểm tra `username/password` null, loại dữ liệu, lease và chính sách của role trong mã production.
+**Note:** This is a **GET that has the effect of generating new credentials** according to the database engine contract, even though the Java method is named `read`. Calling it repeatedly can generate different leases/accounts. Do not use infinite retries or high-frequency polling against this endpoint. Validate `username/password` for null, data types, lease details, and role policies in production code.
 
-## 5. Ghi bằng VaultTemplate.write()
+## 5. Writing with VaultTemplate.write()
 
-Phương thức tổng quát:
+Generic method:
 
 ```java
 VaultResponse response = vaultTemplate.write(
@@ -131,28 +131,28 @@ VaultResponse response = vaultTemplate.write(
 );
 ```
 
-`write(path, body)` gửi **HTTP POST** và chuyển đối tượng Java sang request body phù hợp cấu hình serializer. `Map` và POJO có thể được dùng để ánh xạ JSON. Spring Vault không tự biết plugin yêu cầu trường `owner` hay `enabled`; developer phải theo đúng API contract.
+`write(path, body)` sends an **HTTP POST** and converts the Java object into a request body matching the configured serializer. `Map` and POJOs can be used to map JSON. Spring Vault does not automatically know whether the plugin expects `owner` or `enabled`; the developer must follow the exact API contract.
 
-**Không yêu cầu response luôn khác `null`**: endpoint ghi có thể trả trạng thái thành công nhưng không có body. Nếu contract yêu cầu nhận ID, version hoặc metadata do server sinh, phải kiểm tra response và các field bắt buộc; nếu endpoint đơn giản trả 204 thì thành công được thể hiện bằng việc request hoàn tất không lỗi.
+**Do not require the response to always be non-`null`**: a write endpoint may return a success status with no body. If the contract expects a server-generated ID, version, or metadata, check the response and required fields; if the endpoint simply returns 204, success is indicated by the request completing without error.
 
-Hãy xem xét tác dụng phụ: với một số engine, POST có thể **tạo credential, ký chứng thư, rotate khóa hoặc xóa tài nguyên** chứ không phải thao tác “lưu một record” thông thường. Tên `write` biểu thị phương thức HTTP; nghiệp vụ cụ thể hoàn toàn phụ thuộc endpoint.
+Consider side effects: for some engines, a POST can **create credentials, sign certificates, rotate keys, or delete resources**, rather than performing an ordinary "save a record" operation. The name `write` denotes the HTTP method; the actual domain operation depends entirely on the endpoint.
 
-### 5.1. Khi nào write không phù hợp?
+### 5.1. When Is write Not Appropriate?
 
-Nếu tài liệu engine ghi rõ endpoint chỉ chấp nhận PUT hoặc PATCH, `VaultTemplate.write` không thay được HTTP method. Nếu cần body với GET, query parameter đặc biệt, custom header hoặc response không theo khung Vault thông thường, phải sử dụng client/callback phù hợp và xác minh hợp đồng API của phiên bản Spring Vault đang chạy.
+If the engine documentation states that an endpoint only accepts PUT or PATCH, `VaultTemplate.write` cannot change the HTTP method. If you need a body with GET, special query parameters, custom headers, or a response outside the standard Vault envelope, you must use an appropriate client/callback and verify the API contract of the Spring Vault version in use.
 
-Đừng thay thế việc kiểm tra API bằng cách “thử POST trước, lỗi thì thử GET”: cách thử này có thể vô tình thực hiện thao tác có tác dụng phụ.
+Do not replace checking the API with "try POST first, and if it fails try GET": that approach can accidentally trigger an operation with side effects.
 
-## 6. Ví dụ hoàn chỉnh: gateway cho một plugin giả định
+## 6. Complete Example: Gateway for a Hypothetical Plugin
 
-Giả sử môi trường đã có plugin `team-engine` với hợp đồng GET/POST ở mục 3, và đã cấu hình sẵn bean `VaultTemplate` thông qua Spring Vault cùng workload authentication (Kubernetes auth, AppRole hoặc phương thức được tổ chức hỗ trợ).
+Suppose the environment has the `team-engine` plugin with the GET/POST contract from section 3, and a `VaultTemplate` bean is already configured through Spring Vault with workload authentication (Kubernetes auth, AppRole, or an organization-supported method).
 
-Một gateway nhỏ dưới đây:
+A small gateway below:
 
-- Giấu cấu trúc endpoint khỏi các lớp nghiệp vụ.
-- Giới hạn ID để không phát sinh path ngoài dự kiến.
-- Kiểm tra response và kiểu dữ liệu thay vì ép kiểu thiếu kiểm soát.
-- Phân biệt trường hợp GET không có dữ liệu với trường hợp write không có body.
+- Hides the endpoint structure from business layers.
+- Restricts IDs so unexpected paths cannot be constructed.
+- Validates the response and data types instead of casting unchecked.
+- Distinguishes between GET returning no data and write returning no body.
 
 ```java
 import java.util.Map;
@@ -206,8 +206,8 @@ public class TeamEngineGateway {
                 "owner", entry.owner(),
                 "enabled", entry.enabled()
         );
-        // POST do hợp đồng plugin định nghĩa.
-        // Một response rỗng có thể là thành công hợp lệ.
+        // POST as defined by the plugin contract.
+        // An empty response can be a valid success.
         vaultTemplate.write(path, body);
     }
 
@@ -220,7 +220,7 @@ public class TeamEngineGateway {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 gateway.writeEntry(
@@ -228,12 +228,12 @@ gateway.writeEntry(
 );
 
 TeamEngineGateway.Entry entry = gateway.readEntry("service-a");
-System.out.println(entry.enabled()); // true, nếu plugin hỗ trợ contract nêu trên
+System.out.println(entry.enabled()); // true, if the plugin supports the contract above
 ```
 
-**Giới hạn của ví dụ:** Plugin và schema JSON được giả lập nhằm minh họa cách ánh xạ read/write. Không thể thực thi với Vault mặc định nếu không có plugin tương ứng. Trong ứng dụng thật, phân biệt rõ exception “record không tồn tại”, HTTP 403, schema response thay đổi và lỗi mạng; bổ sung timeout/retry có kiểm soát và ranh giới nghiệp vụ phù hợp.
+**Limitations of the example:** The plugin and JSON schema are simulated to illustrate how read/write map to Vault calls. It cannot be executed against a default Vault instance without the corresponding plugin. In a real application, clearly distinguish "record not found" exceptions, HTTP 403, response schema changes, and network errors; add controlled timeouts/retries and appropriate business boundaries.
 
-### 6.1. Sơ đồ xử lý
+### 6.1. Processing Diagram
 
 ```mermaid
 sequenceDiagram
@@ -247,18 +247,18 @@ sequenceDiagram
     Gate->>VT: write(path, body)
     VT->>Vault: POST /v1/team-engine/entries/id
     Vault-->>VT: Response / 204
-    VT-->>Gate: VaultResponse hoặc null
+    VT-->>Gate: VaultResponse or null
     Biz->>Gate: readEntry(id)
     Gate->>VT: read(path)
     VT->>Vault: GET /v1/team-engine/entries/id
     Vault-->>VT: JSON data
     VT-->>Gate: VaultResponse
-    Gate-->>Biz: Entry đã kiểm tra schema
+    Gate-->>Biz: Schema-validated Entry
 ```
 
-## 7. Đọc đúng cấu trúc VaultResponse
+## 7. Reading the VaultResponse Structure Correctly
 
-`VaultResponse` bao bọc các thông tin phản hồi ở hai cấp:
+`VaultResponse` wraps response information at two levels:
 
 ```json
 {
@@ -275,7 +275,7 @@ sequenceDiagram
 }
 ```
 
-Ở trường hợp này, `response.getData().get("owner")` là `null` bởi `owner` nằm trong `data.result`. Nếu cần đọc object lồng, hãy kiểm tra kiểu:
+In this case, `response.getData().get("owner")` is `null` because `owner` is inside `data.result`. To read nested objects, perform type checks:
 
 ```java
 VaultResponse response = vaultTemplate.read("some-engine/some-route");
@@ -293,23 +293,23 @@ if (!(owner instanceof String ownerName)) {
 }
 ```
 
-Lưu ý riêng với **KV v2**, API cấp thấp có đường dẫn như `kv/data/<key>` và thường trả dữ liệu lồng trong `data.data` kèm metadata phiên bản. Do đó, `read("kv/my-key")` sẽ không tương đương `opsForKeyValue("kv", KeyValueBackend.KV_2).get("my-key")`. Nếu làm việc với KV v2, ưu tiên API chuyên biệt để xử lý versioning, CAS và cấu trúc response.
+A specific note on **KV v2**: the low-level API uses paths like `kv/data/<key>` and typically returns data nested under `data.data` along with version metadata. Therefore, `read("kv/my-key")` is not equivalent to `opsForKeyValue("kv", KeyValueBackend.KV_2).get("my-key")`. When working with KV v2, prefer the dedicated API to handle versioning, CAS, and response structure.
 
-Đối với dynamic secret, trường `lease_id` và `lease_duration` ở cấp ngoài cần được giữ khi đưa vào cơ chế quản lý vòng đời; đừng chỉ lấy `data` rồi làm mất metadata phục vụ renew/revoke. Không phải endpoint nào cũng tạo lease, nên `lease_duration = 0` hoặc `lease_id` trống có thể là trường hợp bình thường.
+For dynamic secrets, the outer `lease_id` and `lease_duration` fields must be preserved when passed into lifecycle management; do not extract only `data` and lose the metadata needed for renewal/revocation. Not every endpoint creates a lease, so `lease_duration = 0` or an empty `lease_id` can be normal.
 
-## 8. Phân quyền và xác thực theo workload
+## 8. Permissions and Workload Authentication
 
-Tuy dùng API tổng quát, Vault vẫn kiểm tra capability theo path của request. Với engine giả định, một policy HCL minh họa có thể là:
+Even when using generic APIs, Vault still checks capabilities against the request path. For the hypothetical engine, an illustrative HCL policy might look like:
 
 ```hcl
-# Workload được đọc và ghi đúng nhánh entries của engine giả định.
-# Có cần create/update đồng thời hay không phụ thuộc hợp đồng engine.
+# Workload can read and write only the entries branch of the hypothetical engine.
+# Whether both create and update are required depends on the engine contract.
 path "team-engine/entries/*" {
   capabilities = ["create", "read", "update"]
 }
 ```
 
-Với workload chỉ lấy dynamic database credential từ role đã được cấu hình, policy riêng có thể thu hẹp:
+For a workload that only fetches dynamic database credentials from a configured role, a dedicated policy can be narrowed down:
 
 ```hcl
 path "database/creds/reporting" {
@@ -317,36 +317,36 @@ path "database/creds/reporting" {
 }
 ```
 
-Những policy này áp dụng cho request vào đúng path. Không cấp quyền rộng kiểu `path "*"` hoặc `sudo` để “sửa lỗi 403”. Cũng không để ứng dụng tự chọn tên mount hoặc endpoint bất kỳ từ input HTTP của người dùng: nếu client có thể truyền path tùy ý, nó có thể vượt khỏi phạm vi tài nguyên nghiệp vụ dù token Vault chỉ có các quyền được cấp.
+These policies apply to requests hitting the exact path. Never grant broad permissions like `path "*"` or `sudo` just to "fix a 403 error". Also never let the application accept an arbitrary mount name or endpoint from user HTTP input: if a client can pass an arbitrary path, it may reach outside its intended business resource scope even though the Vault token only holds granted permissions.
 
-**Khuyến nghị:** lưu mount/path dạng constant hoặc trong cấu hình triển khai đáng tin cậy, validate các đoạn path thay đổi theo tham số nghiệp vụ và thực thi kiểm tra quyền tenant ở application. Vault ACL path không thay thế authorization trên các record ứng dụng.
+**Recommendation:** store mounts/paths as constants or in trusted deployment configuration, validate path segments that vary by business parameters, and enforce tenant authorization checks in the application. Vault ACL paths do not replace authorization on application records.
 
-Với Spring Vault, xác thực nên gắn với workload thông qua Kubernetes auth, AppRole hoặc phương thức phù hợp. Quản lý token, TTL/renewal và lỗi Vault qua cấu hình Spring Vault/Spring Cloud Vault của ứng dụng. Không hard-code Vault token trong class, file test được commit hoặc log chẩn đoán.
+With Spring Vault, authentication should be tied to the workload via Kubernetes auth, AppRole, or an appropriate method. Manage tokens, TTL/renewal, and Vault errors via your application's Spring Vault/Spring Cloud Vault configuration. Never hard-code Vault tokens in classes, committed test files, or diagnostic logs.
 
-## 9. Lỗi, retry và an toàn dữ liệu
+## 9. Errors, Retries, and Data Safety
 
-| Tình huống | Nguyên nhân khả dĩ | Cách xử lý |
+| Situation | Possible Cause | How to Handle |
 | --- | --- | --- |
-| GET trả `null` | Path không tồn tại, 404 được Spring Vault ánh xạ thành kết quả rỗng | Kiểm tra mount, endpoint và ID; xử lý “not found” rõ ràng |
-| HTTP 403 | Token/role thiếu capability hoặc token không hợp lệ | Rà soát workload auth, policy và path thực tế |
-| HTTP 400/405 | Schema sai, method không được engine hỗ trợ | Đối chiếu API contract, không đổi GET/POST tùy tiện |
-| HTTP 429/5xx | Throttling, Vault hoặc plugin có lỗi | Giới hạn retry, exponential backoff, metrics và cảnh báo |
-| POST thành công nhưng `VaultResponse` null | Endpoint trả 204 hoặc body rỗng | Kiểm tra contract; không tự xem null là thất bại |
-| `getData()` không có field mong đợi | Endpoint trả schema khác, map lồng, thay đổi phiên bản | Validate dữ liệu, phân biệt schema lỗi với “secret không có” |
-| GET tạo credential mới nhiều lần | Endpoint cấp dynamic secret dù dùng HTTP GET | Giới hạn lần gọi, quản lý lease và vòng đời credential |
-| POST được retry và tạo nhiều tài nguyên | Endpoint không bảo đảm idempotency | Dùng request ID/idempotency do API hỗ trợ hoặc đối soát kết quả |
+| GET returns `null` | Path does not exist; 404 mapped to an empty result by Spring Vault | Verify mount, endpoint, and ID; handle "not found" explicitly |
+| HTTP 403 | Token/role lacks capability or token is invalid | Review workload auth, policy, and actual path |
+| HTTP 400/405 | Invalid schema or HTTP method not supported by the engine | Cross-check the API contract; do not arbitrarily switch GET/POST |
+| HTTP 429/5xx | Throttling, or an error in Vault or the plugin | Limit retries, use exponential backoff, metrics, and alerts |
+| POST succeeds but `VaultResponse` is null | Endpoint returns 204 or an empty body | Check the contract; do not assume null means failure |
+| `getData()` lacks expected fields | Endpoint returns a different schema, nested map, or changed version | Validate data; distinguish schema errors from "secret missing" |
+| GET generates new credentials repeatedly | Endpoint issues dynamic secrets despite using HTTP GET | Limit call frequency; manage leases and credential lifecycle |
+| Retried POST creates multiple resources | Endpoint does not guarantee idempotency | Use API-supported request IDs/idempotency or reconcile results |
 
-Khi xử lý exception, có thể để Spring Vault truyền các lỗi từ client hoặc Vault rồi chuyển chúng thành lỗi ứng dụng phù hợp ở boundary: 403 thành từ chối truy cập Vault, không biến thành 404 của nghiệp vụ nếu cần giám sát; lỗi mạng/timeout thành “tạm thời không thể xử lý”. Không log response body nếu nó có secret, token, private key hoặc thông tin nhạy cảm.
+When handling exceptions, let Spring Vault propagate client or Vault errors and translate them into appropriate application errors at the boundary: 403 becomes Vault access denied rather than a business 404 if monitoring is needed; network/timeout errors become "temporarily unavailable". Never log response bodies if they contain secrets, tokens, private keys, or sensitive data.
 
-**Bẫy retry:** không phải GET nào cũng thuần đọc, không phải POST nào cũng idempotent. Một endpoint GET cấp credential hoặc POST tạo token không nên được retry mù khi mất kết nối sau thời điểm server có thể đã thực hiện thành công. Cần hiểu tính chất endpoint, trạng thái giao dịch và chính sách cleanup/revoke.
+**Retry trap:** not every GET is purely read-only, and not every POST is idempotent. A GET endpoint that issues credentials or a POST that creates a token must not be blindly retried if the connection drops after the server may have already executed it. Understand the endpoint's semantics, transaction state, and cleanup/revocation policy.
 
-Để giám sát, theo dõi latency p50/p95/p99 theo nhóm endpoint, HTTP status, retry count, lỗi parse/schema, số lease hết hạn và tỷ lệ fail của workload auth. Tránh đưa raw path chứa ID nhạy cảm hay payload secret vào label metrics.
+For observability, track p50/p95/p99 latency by endpoint group, HTTP status codes, retry counts, parse/schema errors, expired leases, and workload auth failure rates. Avoid putting raw paths containing sensitive IDs or secret payloads into metric labels.
 
-## 10. Khi cần HTTP method khác hoặc API nâng cao
+## 10. When Another HTTP Method or Advanced API Is Needed
 
-Nếu engine hỗ trợ PATCH hoặc một endpoint cần request header/query riêng, chỉ `read/write` có thể chưa đủ. Spring Vault có các callback như `doWithSession(...)` để truy cập HTTP client trong ngữ cảnh đã xác thực; API chi tiết phụ thuộc phiên bản Spring Vault.
+If an engine supports PATCH or an endpoint requires custom request headers/query parameters, `read/write` alone may not suffice. Spring Vault provides callbacks such as `doWithSession(...)` to access the HTTP client in an authenticated context; exact API signatures depend on the Spring Vault version.
 
-Ví dụ **minh họa** cho endpoint PATCH của một plugin (chỉ thực hiện nếu engine thực sự hỗ trợ PATCH tại path ấy):
+**Illustrative** example for a plugin's PATCH endpoint (only use if the engine actually supports PATCH at that path):
 
 ```java
 import org.springframework.http.HttpEntity;
@@ -363,48 +363,48 @@ VaultResponse response = vaultTemplate.doWithSession(rest ->
 );
 ```
 
-Phần callback thuộc API của Spring Vault; kiểm tra chữ ký hàm và cách tạo request trong đúng phiên bản dự án. Ưu tiên callback **có session** cho endpoint secrets cần token. Callback `doWithVault(...)` không tự động gắn session và chỉ phù hợp với một số hoạt động không cần đăng nhập; không nên dùng nó thay `doWithSession(...)` để truy cập secret.
+The callback belongs to Spring Vault's API; check the method signature and request construction in your project's exact version. Prefer **session-aware** callbacks for secret endpoints that require a token. The `doWithVault(...)` callback does not automatically attach a session and is only suitable for certain unauthenticated operations; do not use it in place of `doWithSession(...)` to access secrets.
 
-Tương tự, với endpoint LIST hãy dùng `vaultTemplate.list(path)` khi contract hỗ trợ; LIST theo Vault có ngữ nghĩa riêng, không suy luận từ GET. Với endpoint DELETE, dùng `vaultTemplate.delete(path)` khi phù hợp và thẩm định tác động xóa. Các API đặc thù như token renewal, lease renewal, KV v2 CAS hay rotation nên ưu tiên abstraction tương ứng nếu thư viện cung cấp.
+Similarly, for LIST endpoints use `vaultTemplate.list(path)` when supported by the contract; Vault's LIST has specific semantics and should not be inferred from GET. For DELETE endpoints, use `vaultTemplate.delete(path)` when appropriate and assess deletion impact. Specialized APIs such as token renewal, lease renewal, KV v2 CAS, or rotation should prefer their corresponding abstractions when provided by the library.
 
-## 11. Kiểm thử tích hợp cho engine mở rộng
+## 11. Integration Testing for Extended Engines
 
-Không nên dừng ở unit test mock `VaultTemplate`, vì vấn đề chính là **hợp đồng HTTP thực tế** với engine. Trong môi trường test cô lập, cài engine/plugin phù hợp hoặc dùng một backend thử nghiệm mô phỏng chính xác Vault API và các status code:
+Do not stop at unit tests mocking `VaultTemplate`, because the main risk lies in the **actual HTTP contract** with the engine. In an isolated test environment, install the appropriate engine/plugin or use a test backend that accurately simulates the Vault API and status codes:
 
-1. **Đúng mount và path:** GET/POST tới path được phép; path sai cho kết quả lỗi mong đợi.
-2. **Schema request:** POST gửi JSON đúng key/type, không vô tình lồng body sai cấp.
-3. **Schema response:** đọc `data` ở vị trí đúng, xử lý missing field, boolean/string/số và response lồng nhau.
-4. **Empty body:** POST trả 204 vẫn được coi là thành công theo contract; GET 404 được xử lý riêng.
-5. **Least privilege:** token chỉ có `read` không gọi được POST; token có quyền ghi đúng một nhánh không truy cập nhánh khác.
-6. **Auth lifecycle:** token hết TTL/đăng nhập lại qua workload auth, timeout Vault và lỗi 403 đều được báo/giám sát đúng.
-7. **Side effects và lease:** với engine cấp dynamic credential, xác nhận mỗi GET có thể phát hành lease và có quy trình renewal/revoke/cleanup thích hợp.
-8. **Retry:** mô phỏng timeout sau khi POST được server xử lý; xác nhận ứng dụng không tạo đối tượng trùng hoặc làm sai trạng thái.
+1. **Correct mount and path:** GET/POST to allowed paths succeed; invalid paths yield the expected error.
+2. **Request schema:** POST sends JSON with the right keys/types without accidentally nesting the body at the wrong level.
+3. **Response schema:** read `data` at the expected location, handling missing fields, booleans/strings/numbers, and nested responses.
+4. **Empty body:** POST returning 204 is still treated as success per the contract; GET 404 is handled distinctly.
+5. **Least privilege:** a token with only `read` cannot call POST; a token granted write on one branch cannot access another branch.
+6. **Auth lifecycle:** token TTL expiration/re-login via workload auth, Vault timeouts, and 403 errors are properly reported/monitored.
+7. **Side effects and leases:** for engines issuing dynamic credentials, verify that each GET can issue a lease and that proper renewal/revocation/cleanup flows exist.
+8. **Retries:** simulate a timeout after the server processes a POST; verify that the application does not create duplicate objects or corrupt state.
 
-Khi dùng HashiCorp Vault thật cho integration test, nên tạo engine/role/policy riêng trong môi trường test có thể dọn sạch. Không chạy ví dụ mutation trên mount production chỉ để kiểm tra kiến thức.
+When using a real HashiCorp Vault instance for integration tests, create dedicated engines/roles/policies in a cleanable test environment. Never run mutation examples against a production mount just to test behavior.
 
-## 12. Checklist trước khi tích hợp một engine mới
+## 12. Checklist Before Integrating a New Engine
 
-Trước khi viết wrapper Java, hãy tự trả lời:
+Before writing a Java wrapper, answer the following questions:
 
-1. Engine đang mount ở đâu, version API nào và có namespace không?
-2. Endpoint thực sự nhận GET, POST hay một method khác? Có request body/query/header gì?
-3. Đây là thao tác đọc thuần túy hay có thể tạo credential, thay đổi khóa, cấp cert hoặc phát sinh lease?
-4. Response có trường `data` kiểu gì; có lease metadata; có thể null/204/404 không?
-5. Workload cần những capability nào trên **đúng** path và có giới hạn tenant nào ở ứng dụng?
-6. Endpoint có idempotent không; retry/timeout/circuit breaker được phép ở mức nào?
-7. Có API chuyên biệt trong Spring Vault cho engine này không, và phiên bản framework hiện tại hỗ trợ tới đâu?
+1. Where is the engine mounted, what API version does it use, and is there a namespace?
+2. Does the endpoint actually accept GET, POST, or another method? What request body/query/headers are required?
+3. Is this a pure read operation, or can it generate credentials, modify keys, issue certs, or create leases?
+4. What is the shape of the `data` field in the response; is there lease metadata; can it be null/204/404?
+5. What capabilities does the workload need on the **exact** path, and what tenant restrictions are enforced in the application?
+6. Is the endpoint idempotent; what level of retries/timeouts/circuit breakers is safe?
+7. Is there already a dedicated API in Spring Vault for this engine, and how far does the current framework version support it?
 
-Nếu những câu hỏi này đã có câu trả lời rõ ràng, một wrapper nhỏ trên `VaultTemplate.read/write` thường đủ để tích hợp thêm engine mà vẫn giữ cách xác thực, phân quyền và giám sát thống nhất.
+Once these questions have clear answers, a thin wrapper over `VaultTemplate.read/write` is usually enough to integrate an additional engine while maintaining consistent authentication, authorization, and observability.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **`read(path) = HTTP GET`**; **`write(path, body) = HTTP POST`**. Phương thức Java không quyết định ý nghĩa nghiệp vụ của endpoint.
-- Với engine chưa có API tiện ích, phải làm theo **hợp đồng chính thức của mount/endpoint**: path, method, body, response và quyền.
-- `VaultResponse.getData()` là dữ liệu tổng quát, có thể lồng nhiều cấp; `lease_id/lease_duration/renewable` có thể nằm ở cấp ngoài.
-- Xử lý `null`/404, response ghi không body, exception, token expiry và retry theo từng endpoint; tránh log credentials hoặc secret.
-- Dùng workload auth, ACL tối thiểu, đường dẫn allowlist và kiểm thử tích hợp. Với KV/PKI/Transit đã có hỗ trợ, vẫn nên ưu tiên API chuyên biệt.
+- **`read(path) = HTTP GET`**; **`write(path, body) = HTTP POST`**. The Java method name does not dictate the endpoint's domain semantics.
+- For engines without a convenience API, you must follow the **official mount/endpoint contract**: path, method, body, response, and permissions.
+- `VaultResponse.getData()` holds generic data that may be multi-level nested; `lease_id/lease_duration/renewable` may reside at the outer level.
+- Handle `null`/404, empty write responses, exceptions, token expiration, and retries per endpoint; avoid logging credentials or secrets.
+- Use workload auth, least-privilege ACLs, allowlisted paths, and integration tests. For supported KV/PKI/Transit operations, continue to prefer dedicated APIs.
 
-### Tài liệu đối chiếu
+### References
 
 - [Spring Vault – Introduction to VaultTemplate](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html)
 - [Spring Vault – VaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultOperations.html)

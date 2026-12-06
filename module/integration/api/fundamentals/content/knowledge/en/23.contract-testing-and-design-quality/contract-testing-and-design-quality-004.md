@@ -1,75 +1,75 @@
-# Kiểm thử đường đi thành công, dữ liệu biên và yêu cầu không hợp lệ
+# Testing Happy Paths, Boundary Values, and Invalid Requests
 
-Một đối tác tích hợp API đặt hàng và thử gọi `POST /v1/orders` với một đơn hàng hợp lệ. API trả `201 Created`, giao diện hiển thị “Đặt hàng thành công”, nên nhóm triển khai kết luận API đã sẵn sàng. Nhưng sau khi đưa vào sử dụng, đơn hàng có số lượng bằng 0 vẫn được nhận, một request có thiếu trường `items` bị xử lý thành đơn rỗng, client retry sau timeout tạo hai đơn hàng, và khi token không có quyền, server vô tình tiết lộ đơn hàng của tenant khác. **Một happy-path test không đủ chứng minh hợp đồng giao tiếp được giữ đúng.**
+An integration partner integrates an ordering API and tries calling `POST /v1/orders` with a valid order. The API returns `201 Created` and the UI displays “Order placed successfully,” so the team concludes the API is ready. Yet after launch, orders with quantity 0 are still accepted, a request missing the `items` field is treated as an empty order, a client retry after a timeout creates two orders, and when a token lacks permissions, the server accidentally exposes another tenant's order. **A single happy-path test is not enough to prove the communication contract is upheld.**
 
-Kiểm thử hợp đồng API phải trả lời ba nhóm câu hỏi trước khi triển khai:
+API contract testing must answer three groups of questions before deployment:
 
-1. **Đường đi thành công (*happy path*)**: request hợp lệ có được chấp nhận, trả đúng HTTP status, headers, representation và hiệu ứng nghiệp vụ không?
-2. **Dữ liệu biên (*boundary values*)**: những giá trị ở sát ranh giới độ dài, khoảng số, số phần tử, nullability, kích thước payload và trạng thái có được xử lý theo đúng cam kết không?
-3. **Yêu cầu không hợp lệ (*invalid requests / negative paths*)**: API có từ chối request sai theo cách nhất quán, bảo mật, có mã lỗi ổn định và **không tạo side effect ngoài ý muốn** không?
+1. **Happy path**: are valid requests accepted, returning the right HTTP status, headers, representation, and business effect?
+2. **Boundary values**: are values sitting right on the edges of lengths, numeric ranges, element counts, nullability, payload sizes, and states handled as promised?
+3. **Invalid requests / negative paths**: does the API reject bad requests consistently and securely, with stable error codes and **without creating unintended side effects**?
 
-Bài thuộc chương **Kiểm thử hợp đồng và đánh giá chất lượng thiết kế** của module **INTEGRATION_API_FUNDAMENTALS**. Module xây nền tảng thiết kế API như hợp đồng giao tiếp giữa các hệ thống: từ request–response, định dạng dữ liệu và HTTP đến lỗi, phiên bản, tương thích, bảo mật, độ tin cậy và hiệu năng. Vì thế ở đây, chúng ta không chỉ viết test chạy được, mà học cách **biến hợp đồng thành các khẳng định kiểm chứng được** trước khi producer và consumer triển khai độc lập.
+This lesson belongs to the chapter **Contract Testing and Design Quality Evaluation** of the **INTEGRATION_API_FUNDAMENTALS** module. The module builds a foundation for designing APIs as communication contracts between systems: from request–response, data formats, and HTTP to errors, versioning, compatibility, security, reliability, and performance. Thus, rather than merely writing tests that run, we learn how to **turn a contract into verifiable assertions** before producer and consumer deploy independently.
 
-Endpoint, token, giá, giới hạn, thời gian và status ứng dụng trong bài là **dữ liệu ví dụ**, không phải chuẩn áp dụng cho mọi API. Một số mã HTTP có nhiều cách dùng hợp lệ; khi đã chọn quy tắc cho một API, phải ghi rõ trong contract và kiểm thử nhất quán.
+Endpoints, tokens, prices, limits, times, and application statuses in this lesson are **illustrative data**, not standards applicable to every API. Several HTTP codes have multiple valid uses; once a convention is chosen for an API, document it clearly in the contract and test consistently.
 
-## 1. Kiểm thử hợp đồng khác gì với kiểm thử một hàm?
+## 1. How Does Contract Testing Differ from Testing a Function?
 
-Unit test có thể xác nhận hàm `calculateTotal()` trả đúng 697000 cho hai sản phẩm. Nhưng một consumer thật giao tiếp qua **HTTP** còn cần biết:
+A unit test can confirm that `calculateTotal()` returns 697000 for two products. Yet a real consumer communicating over **HTTP** also needs to know:
 
-- `POST` hay `PUT`, URI và query parameters nào được hỗ trợ?
-- Header `Authorization`, `Content-Type`, `Accept`, `Idempotency-Key` có bắt buộc và được hiểu như thế nào?
-- Request body có các field required, optional, nullable, enum và giới hạn gì?
-- Response có status `201` hay `200`, có `Location` hay không?
-- Schema body được gửi là `application/json` hay `application/problem+json`?
-- Lỗi có HTTP status, `type`, `code` ổn định và quy tắc retry không?
-- Sau một request lỗi, hệ thống **có thực sự không tạo đơn hàng**?
+- `POST` or `PUT`, and which URI and query parameters are supported?
+- Are `Authorization`, `Content-Type`, `Accept`, and `Idempotency-Key` headers required, and how are they interpreted?
+- What required, optional, nullable, enum, and bounded fields exist in the request body?
+- Does the response return `201` or `200`, and is `Location` included?
+- Is the body schema `application/json` or `application/problem+json`?
+- Do errors have stable HTTP status, `type`, `code`, and retry rules?
+- After a failed request, did the system **truly create no order**?
 
-Kiểm thử hợp đồng kiểm **đường biên giao tiếp** giữa hai hệ thống, nơi phần lớn các giả định tích hợp xuất hiện.
+Contract testing checks the **communication boundary** between two systems, where most integration assumptions surface.
 
-| Loại kiểm thử | Đối tượng chính | Ví dụ |
+| Test Type | Primary Target | Example |
 | --- | --- | --- |
-| Unit test | Hàm, service, validator riêng lẻ | `quantity=0` bị validator từ chối |
-| Schema test | Request/response có hợp OpenAPI/JSON Schema không | `items` là array; `total.amount` là string |
-| **Provider contract test** | API server thực thi đúng contract đã công bố | `POST` hợp lệ trả `201`, `Location` và body đúng |
-| **Consumer contract test** | Cam kết provider mà client cụ thể phụ thuộc | SDK kế toán cần `total.amount` và `status` đúng nghĩa |
-| Integration test | Nhiều thành phần chạy cùng nhau | Gateway → auth → orders service → database |
-| End-to-end test | Luồng nghiệp vụ từ client tới kết quả | Đặt hàng → đọc đơn → trạng thái và tổng tiền đúng |
-| Nonfunctional test | Hiệu năng, tải, resilience, bảo mật | `429` khi vượt quota, không làm lộ token |
+| Unit test | Individual function, service, validator | `quantity=0` rejected by validator |
+| Schema test | Whether request/response fits OpenAPI/JSON Schema | `items` is array; `total.amount` is string |
+| **Provider contract test** | Real API server executing the published contract | Valid `POST` returns `201`, `Location`, and valid body |
+| **Consumer contract test** | Provider promises depended on by a specific client | Accounting SDK needs accurate `total.amount` and `status` |
+| Integration test | Multiple components running together | Gateway → auth → orders service → database |
+| End-to-end test | Business flow from client to outcome | Place order → read order → status and total match |
+| Nonfunctional test | Performance, load, resilience, security | `429` on quota exceeded, no token leaks |
 
-Các lớp bổ sung cho nhau. **Schema hợp lệ không chứng minh business outcome đúng**, còn một E2E test xanh không chứng minh các trường hợp biên và lỗi đều được xử lý.
+These layers complement one another. **Valid schema does not prove the right business outcome**, and a green E2E test does not prove boundary and error cases are handled.
 
-### 1.1. “Đúng hợp đồng” có nhiều lớp khẳng định
+### 1.1. “Contract Compliance” Has Multiple Assertion Layers
 
 ```mermaid
 flowchart TD
-    REQ["Request của consumer"]
+    REQ["Consumer request"]
     P["HTTP protocol<br/>method, URI, headers, media type"]
     S["Schema<br/>type, required, bounds, null"]
     B["Business behavior<br/>identity, permissions, side effects"]
     R["Response contract<br/>status, headers, body, errors"]
-    C["Consumer hiểu và dùng được"]
+    C["Consumer understands and uses response"]
     REQ --> P --> S --> B --> R --> C
 ```
 
-Một test mạnh thường có ít nhất hai góc nhìn:
+A strong test typically covers at least two perspectives:
 
-1. **Wire contract**: những byte/field/header/mã status được trao đổi có đúng không?
-2. **Observable behavior**: tài nguyên và side effect sau khi gọi có đúng không?
+1. **Wire contract**: are exchanged bytes/fields/headers/status codes accurate?
+2. **Observable behavior**: are resources and side effects after the call right?
 
-Ví dụ `POST` invalid trả `422` nhưng database vẫn tạo order là **thất bại nghiêm trọng**, dù body lỗi đúng schema.
+For example, an invalid `POST` returning `422` while still creating an order in the database is a **critical failure**, even if the error body is schema-valid.
 
-## 2. Chọn một hợp đồng mẫu nhất quán để thiết kế kiểm thử
+## 2. Choosing a Consistent Sample Contract for Test Design
 
-Xét Orders API:
+Consider the Orders API:
 
-- `POST /v1/orders` tạo một đơn hàng.
-- `GET /v1/orders/{orderId}` đọc đơn hàng theo quyền caller.
-- Mọi request qua HTTPS, có bearer access token phù hợp.
-- Tạo đơn cần `Idempotency-Key` để retry không tạo trùng trong thời gian lưu key.
-- Giá tiền được lấy từ **catalog phía server**, không tin giá do caller tự gửi.
-- Số tiền trả về là **decimal string** theo VND, ví dụ `"697000.00"`, để tránh nhầm JSON floating-point.
+- `POST /v1/orders` creates an order.
+- `GET /v1/orders/{orderId}` reads an order per caller permissions.
+- All requests use HTTPS with an appropriate bearer access token.
+- Order creation requires `Idempotency-Key` so retries create no duplicates during the key retention window.
+- Pricing comes from the **server-side catalog**, never trusting caller-sent prices.
+- Returned money amounts are **decimal strings** in VND, e.g., `"697000.00"`, avoiding JSON floating-point pitfalls.
 
-### 2.1. Một request hợp lệ chuẩn
+### 2.1. A Standard Valid Request
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -86,17 +86,17 @@ Idempotency-Key: 22c28b8e-26d4-4a31-89de-d9f65d82cb7f
     {"sku": "SKU-ABC123", "quantity": 2},
     {"sku": "SKU-DEF456", "quantity": 1}
   ],
-  "note": "Giao sau 18 giờ"
+  "note": "Deliver after 18:00"
 }
 ```
 
-Giả sử **catalog test fixture** quy định `SKU-ABC123` có đơn giá 299000 đồng, `SKU-DEF456` có đơn giá 99000 đồng, không áp thuế/chiết khấu/phí vận chuyển:
+Suppose the **catalog test fixture** specifies `SKU-ABC123` has unit price 299000 VND and `SKU-DEF456` has unit price 99000 VND, with no taxes, discounts, or shipping fees:
 
 \[
 2 \times 299000 + 1 \times 99000 = 697000\ \text{VND}.
 \]
 
-### 2.2. Response thành công chuẩn
+### 2.2. Standard Success Response
 
 ```http
 HTTP/1.1 201 Created
@@ -117,66 +117,66 @@ Cache-Control: no-store
 }
 ```
 
-**`id`, `createdAt` và số tiền do server quyết định.** Test không nên hardcode `ord_1042` cho mọi run nếu ID được sinh động; thay vào đó assert pattern/shape, lưu ID từ response và dùng nó để đọc lại.
+**`id`, `createdAt`, and totals are determined by the server.** Tests should not hardcode `ord_1042` across runs when IDs are dynamically generated; instead, assert pattern/shape, capture the ID from the response, and use it to read back.
 
-### 2.3. Quy tắc dữ liệu của ví dụ
+### 2.3. Data Rules of the Example
 
-| Vị trí | Quy tắc công bố |
+| Location | Published Rule |
 | --- | --- |
-| `externalOrderId` | Bắt buộc; string gồm 1–64 ký tự ASCII `A-Z a-z 0-9 _ -` |
-| `customerId` | Bắt buộc; string không rỗng, caller phải được phép tạo đơn cho customer |
-| `items` | Bắt buộc; array có **1–20** item |
-| `items[].sku` | Bắt buộc; dạng `SKU-` theo sau **3–12** ký tự `A-Z 0-9` |
-| `items[].quantity` | Bắt buộc; **integer từ 1 đến 100**, bao gồm cả hai đầu |
-| SKU trong `items` | Không cho phép SKU trùng nhau trong một request |
-| `note` | Optional; nếu có, là string hoặc `null`; string **0–200 Unicode code points** |
-| Unknown fields | Bị từ chối theo chính sách schema đóng (`additionalProperties: false`) |
-| Request body | JSON hợp lệ, tối đa **16 KiB decoded body** trong ví dụ |
-| `Idempotency-Key` | Bắt buộc với `POST`; string từ **16–128 ký tự ASCII** theo policy minh họa |
-| `total.amount` ở response | Decimal string, VND theo đơn vị đồng, đúng catalog fixture |
-| `createdAt` | RFC 3339 instant có offset; ví dụ dùng `Z` |
+| `externalOrderId` | Required; string of 1–64 ASCII characters `A-Z a-z 0-9 _ -` |
+| `customerId` | Required; non-empty string, caller must be authorized to create orders for the customer |
+| `items` | Required; array of **1–20** items |
+| `items[].sku` | Required; `SKU-` followed by **3–12** `A-Z 0-9` characters |
+| `items[].quantity` | Required; **integer from 1 to 100**, inclusive |
+| SKUs in `items` | Duplicate SKUs are disallowed within one request |
+| `note` | Optional; if present, string or `null`; string **0–200 Unicode code points** |
+| Unknown fields | Rejected per closed schema policy (`additionalProperties: false`) |
+| Request body | Valid JSON, max **16 KiB decoded body** in this example |
+| `Idempotency-Key` | Required on `POST`; string of **16–128 ASCII characters** per illustrative policy |
+| `total.amount` in response | Decimal string, VND in dong units, matching catalog fixture |
+| `createdAt` | RFC 3339 instant with offset; example uses `Z` |
 
-**Không phải mọi ràng buộc đều nằm trong JSON Schema.** SKU không trùng nhau, quyền theo tenant, tồn kho, business uniqueness và idempotency có thể cần validation/application logic riêng.
+**Not all constraints live in JSON Schema.** Unique SKUs, tenant permissions, stock availability, business uniqueness, and idempotency may require dedicated validation/application logic.
 
-### 2.4. Quy tắc lỗi cho ví dụ
+### 2.4. Error Rules for the Example
 
-| Tình huống | HTTP status của API ví dụ | Mã lỗi ứng dụng |
+| Situation | Example API HTTP Status | Application Error Code |
 | --- | --- | --- |
-| JSON body sai cú pháp | `400 Bad Request` | `MALFORMED_JSON` |
-| Thiếu `Idempotency-Key` hoặc header bắt buộc sai định dạng | `400 Bad Request` | `INVALID_REQUEST` |
-| Request JSON đúng cú pháp nhưng vi phạm schema/giới hạn field | `422 Unprocessable Content` | `VALIDATION_FAILED` |
-| Body lớn hơn giới hạn | `413 Content Too Large` | `REQUEST_TOO_LARGE` |
-| `Content-Type` không được hỗ trợ | `415 Unsupported Media Type` | `UNSUPPORTED_MEDIA_TYPE` |
-| Thiếu/sai/expired bearer token | `401 Unauthorized` | `UNAUTHORIZED` |
-| Caller đã xác thực nhưng không có quyền | `403 Forbidden` | `FORBIDDEN` |
-| ID không tồn tại hoặc bị che theo policy | `404 Not Found` | `ORDER_NOT_FOUND` |
-| `externalOrderId` trùng trái với uniqueness policy | `409 Conflict` | `ORDER_CONFLICT` |
-| Cùng idempotency key nhưng fingerprint/payload khác | `409 Conflict` | `IDEMPOTENCY_KEY_CONFLICT` |
-| Request bị rate limit | `429 Too Many Requests` | `RATE_LIMITED` |
+| Syntactically invalid JSON body | `400 Bad Request` | `MALFORMED_JSON` |
+| Missing `Idempotency-Key` or malformed required header | `400 Bad Request` | `INVALID_REQUEST` |
+| Syntactically valid JSON violating schema/field limits | `422 Unprocessable Content` | `VALIDATION_FAILED` |
+| Body larger than limit | `413 Content Too Large` | `REQUEST_TOO_LARGE` |
+| Unsupported `Content-Type` | `415 Unsupported Media Type` | `UNSUPPORTED_MEDIA_TYPE` |
+| Missing/invalid/expired bearer token | `401 Unauthorized` | `UNAUTHORIZED` |
+| Authenticated caller lacking permission | `403 Forbidden` | `FORBIDDEN` |
+| Nonexistent ID or hidden per policy | `404 Not Found` | `ORDER_NOT_FOUND` |
+| Duplicate `externalOrderId` violating uniqueness policy | `409 Conflict` | `ORDER_CONFLICT` |
+| Same idempotency key with different fingerprint/payload | `409 Conflict` | `IDEMPOTENCY_KEY_CONFLICT` |
+| Rate-limited request | `429 Too Many Requests` | `RATE_LIMITED` |
 
-Những lựa chọn status ở trên **là hợp đồng ví dụ**. `400` và `422` đều có thể được dùng cho một số lỗi validation tùy API; quan trọng là **không sử dụng lẫn lộn ngẫu nhiên** giữa endpoint, version hoặc environment.
+These status choices **are an example contract**. Either `400` or `422` can be used for certain validation errors depending on the API; what matters is **never mixing them inconsistently** across endpoints, versions, or environments.
 
-## 3. Tư duy test coverage: nhiều hơn một ví dụ đúng
+## 3. Thinking About Test Coverage: More Than One Valid Example
 
-Một cách hữu ích là chia không gian input thành các **lớp tương đương (*equivalence classes*)**: những giá trị dự kiến được xử lý giống nhau theo một quy tắc.
+A helpful technique is partitioning the input space into **equivalence classes**: values expected to be handled identically by a rule.
 
-Ví dụ với `quantity`:
+Example with `quantity`:
 
-| Lớp | Giá trị minh họa | Kỳ vọng |
+| Class | Illustrative Values | Expectation |
 | --- | --- | --- |
-| Nhỏ hơn min | `0`, `-1` | Invalid |
-| Tại min | `1` | Valid |
-| Bên trong khoảng | `2`, `50` | Valid |
-| Tại max | `100` | Valid |
-| Lớn hơn max | `101`, `100000` | Invalid |
-| Sai kiểu | `"2"`, `true`, `null`, `2.5` | Invalid |
-| Missing | Không có `quantity` | Invalid |
+| Below min | `0`, `-1` | Invalid |
+| At min | `1` | Valid |
+| Inside range | `2`, `50` | Valid |
+| At max | `100` | Valid |
+| Above max | `101`, `100000` | Invalid |
+| Wrong type | `"2"`, `true`, `null`, `2.5` | Invalid |
+| Missing | Absent `quantity` | Invalid |
 
-Thay vì sinh ngẫu nhiên một triệu số, chọn vài đại diện ở các lớp cần kiểm, sau đó tập trung vào **ranh giới chuyển hành vi**.
+Instead of randomly generating a million numbers, choose representatives from each class to check, then focus on **behavioral transition boundaries**.
 
-### 3.1. Giá trị biên: dưới, tại, trên ngưỡng
+### 3.1. Boundary Values: Below, At, and Above Thresholds
 
-Với một khoảng số nguyên `[min, max]`, tập test phổ biến:
+For an integer range `[min, max]`, a standard test set is:
 
 ```text
 min-1  -> invalid
@@ -187,34 +187,34 @@ max    -> valid
 max+1  -> invalid
 ```
 
-Với `quantity` từ 1 tới 100:
+With `quantity` from 1 to 100:
 
 ```text
 0  invalid; 1 valid; 2 valid
 99 valid; 100 valid; 101 invalid
 ```
 
-Không phải cứ đúng mỗi ngưỡng là đủ. Cần thêm **sai kiểu, null, missing, decimal, overflow** và các quan hệ liên trường.
+Testing thresholds alone is not enough. Add **wrong types, null, missing, decimals, overflow**, and cross-field relationships.
 
-### 3.2. Dữ liệu string: length không chỉ là số byte
+### 3.2. String Data: Length Is Not Just Byte Count
 
-`externalOrderId` chỉ cho ASCII nên length ký tự và UTF-8 bytes trùng nhau trong trường hợp hợp lệ. Nhưng `note` cho Unicode: một emoji có thể chiếm nhiều UTF-8 bytes, và `String.length` trong JavaScript đếm UTF-16 code units. JSON Schema `maxLength` được định nghĩa theo **Unicode code points**; ứng dụng phải dùng phép đếm phù hợp hoặc công bố một giới hạn khác có cơ sở.
+`externalOrderId` allows only ASCII, so character length and UTF-8 bytes match for valid cases. However, `note` allows Unicode: an emoji can take multiple UTF-8 bytes, and JavaScript `String.length` counts UTF-16 code units. JSON Schema `maxLength` is defined in **Unicode code points**; applications must count properly or publish a justified alternative limit.
 
-Ngoài độ dài cần kiểm:
+Beyond length, test:
 
-- Chuỗi rỗng `""`, một ký tự, đúng max, max+1.
-- Khoảng trắng đầu/cuối và chỉ khoảng trắng; có trim hay không?
-- Tiếng Việt có dấu, emoji, combining marks và Unicode normalization.
-- Dấu nháy, backslash, newline, ký tự control sau JSON escaping.
-- Mẫu pattern: allowed charset, chữ thường/chữ hoa, `-`/`_`.
-- Chuỗi trông giống số có leading zeros.
-- Payload byte limit **tách biệt** với character count.
+- Empty string `""`, one character, exact max, max+1.
+- Leading/trailing whitespace and whitespace-only; is trimming performed?
+- Accented Vietnamese, emojis, combining marks, and Unicode normalization.
+- Quotes, backslashes, newlines, control characters after JSON escaping.
+- Pattern matching: allowed charset, lowercase/uppercase, `-`/`_`.
+- Numeric-looking strings with leading zeros.
+- Payload byte limit **separate** from character count.
 
-Ví dụ `"a"` lặp 200 lần là **boundary hợp lệ** của `note` theo code-point count; 201 là invalid. Nhưng 200 emoji cũng có thể **hợp lệ theo maxLength** dù chiếm nhiều bytes hơn. Đừng vô tình dùng byte-limit như một maxLength bổ sung không công bố.
+For instance, `"a"` repeated 200 times is a **valid boundary** for `note` by code-point count; 201 is invalid. Yet 200 emojis can also be **valid under maxLength** despite taking far more bytes. Do not accidentally let a byte limit act as an undocumented maxLength.
 
-### 3.3. Missing, null và empty có phải cùng một trường hợp?
+### 3.3. Are Missing, Null, and Empty the Same Case?
 
-Không. Với `note` optional và nullable:
+No. For optional and nullable `note`:
 
 ```json
 {"externalOrderId":"shop-1042","customerId":"cus_203","items":[{"sku":"SKU-ABC123","quantity":1}]}
@@ -228,31 +228,31 @@ Không. Với `note` optional và nullable:
 {"externalOrderId":"shop-1042","customerId":"cus_203","items":[{"sku":"SKU-ABC123","quantity":1}],"note":""}
 ```
 
-Trong hợp đồng ví dụ, **cả ba dạng đều hợp lệ ở tầng schema**. Tuy nhiên phải định nghĩa business semantics nếu muốn phân biệt “không thay đổi ghi chú”, “xóa ghi chú”, “ghi chú rỗng” trong `PATCH`; đối với `POST` hiện tại, có thể chuẩn hóa missing và null về “không có ghi chú” nhưng không bắt buộc đổi chuỗi rỗng thành null.
+In this example contract, **all three forms are schema-valid**. However, business semantics must define whether `PATCH` distinguishes “leave note unchanged,” “clear note,” and “empty note”; for `POST` here, missing and null may normalize to “no note,” without forcing empty string to become null.
 
-Đối với `items` là required và non-null, ba dạng **missing**, `null`, `[]` đều không hợp lệ nhưng vì **lý do khác nhau**. Test phải chỉ ra phân loại và đường dẫn field trong lỗi để tránh “pass vì trả bất kỳ 4xx”.
+For `items`, which is required and non-null, **missing**, `null`, and `[]` are all invalid, yet for **different reasons**. Tests must verify error classification and field paths to avoid “passing just because any 4xx was returned.”
 
-## 4. Happy path: từ request thành công tới tài nguyên đọc lại được
+## 4. Happy Path: From Valid Request to Readable Resource
 
-Một happy-path test vững cần đi xa hơn `status === 201`.
+A solid happy-path test goes well beyond `status === 201`.
 
-### 4.1. Các khẳng định của `POST /v1/orders`
+### 4.1. Assertions for `POST /v1/orders`
 
-| Tầng | Assertion |
+| Layer | Assertion |
 | --- | --- |
 | HTTP | Status `201 Created`, `Content-Type: application/json` |
-| Header | `Location` là URI reference chỉ đến order mới, trong phạm vi đã được phép |
-| Body | Hợp schema `OrderResponse`; `id` được server cấp; `status=created` |
-| Dữ liệu | `externalOrderId`/`items` khớp semantics đầu vào |
-| Tính toán | `total.amount = "697000.00"` theo catalog fixture |
-| Quyền | Response chỉ chứa field caller được phép xem |
-| Tác dụng | Có đúng **một** order mới được tạo |
-| Follow-up | `GET` theo `Location` trả `200` và cùng order |
-| Idempotency | Retry cùng key và payload trả kết quả theo policy mà **không tạo order thứ hai** |
+| Header | `Location` is a URI reference pointing to the new order within allowed scope |
+| Body | Matches `OrderResponse` schema; server-issued `id`; `status=created` |
+| Data | `externalOrderId`/`items` match input semantics |
+| Calculation | `total.amount = "697000.00"` per catalog fixture |
+| Permissions | Response contains only fields caller is authorized to see |
+| Effect | Exactly **one** new order created |
+| Follow-up | `GET` on `Location` returns `200` and the same order |
+| Idempotency | Retry with same key and payload returns outcome per policy **without creating a second order** |
 
-Việc đo đếm side effect bằng database test fixture hoặc API tra cứu phải có cơ chế cô lập. Không nên viết test trên production với order thật, hoặc dùng chung `externalOrderId` giữa các run khiến test flaky.
+Counting side effects via a test database fixture or lookup API requires isolation. Never run tests against production with real orders or share `externalOrderId` values across runs, which makes tests flaky.
 
-### 4.2. Happy path khi đọc đơn
+### 4.2. Happy Path When Reading an Order
 
 ```http
 GET /v1/orders/ord_1042 HTTP/1.1
@@ -278,42 +278,42 @@ Content-Type: application/json
 }
 ```
 
-Không nên chỉ assert GET trả `200`. Cần kiểm **ID, types, field required, value, quyền xem order và consistency** theo chính sách được công bố. Nếu hệ thống đọc theo eventual consistency, contract phải nói rõ và test được độ trễ/staleness cho phép thay vì mặc định GET ngay lập tức luôn trả order.
+Do not assert only that GET returns `200`. Check **ID, types, required fields, values, read permission, and consistency** per published policy. If reads use eventual consistency, the contract must state it and tests must verify allowed staleness/delay rather than assuming immediate GETs always return the order.
 
-### 4.3. Các happy path hợp lệ khác nhau
+### 4.3. Distinct Valid Happy Paths
 
-Ngay cả request thành công cũng có các biến thể:
+Even valid requests have variants:
 
-- Một item, quantity nhỏ nhất.
-- Nhiều item tới giới hạn 20, tổng tiền cao nhưng còn hợp lệ.
-- `note` không có, `null`, chuỗi rỗng hoặc Unicode.
-- Hai đơn khác nhau của cùng tenant với idempotency key khác nhau.
-- Cùng order đọc bằng role có quyền khác nhau, field visibility theo contract.
-- Client sử dụng `Accept` và `Content-Type` được công bố; không giả định mọi client có behavior giống nhau.
-- Sau retry hợp lệ, provider trả **kết quả lưu** của request ban đầu, không tạo duplicate.
+- One item, minimum quantity.
+- Multiple items up to the limit of 20, high yet valid total.
+- `note` omitted, `null`, empty string, or Unicode.
+- Two different orders in the same tenant with different idempotency keys.
+- Same order read by roles with different permissions, verifying field visibility per contract.
+- Clients using published `Accept` and `Content-Type`; never assume all clients behave identically.
+- After a valid retry, the provider returns the **stored outcome** of the original request without creating duplicates.
 
-Đừng chỉ có một test cho “happy path tiêu chuẩn”; các trường hợp thành công ở **biên hợp lệ** thường phát hiện nhiều bug nhất.
+Do not write only one “standard happy path” test; valid cases at **valid boundaries** often uncover the most bugs.
 
-## 5. Boundary testing theo từng lớp schema
+## 5. Boundary Testing by Schema Layer
 
-### 5.1. Boundary của array `items`
+### 5.1. Boundary of the `items` Array
 
-`items` yêu cầu tối thiểu 1 và tối đa 20 item:
+`items` requires a minimum of 1 and maximum of 20 items:
 
-| Số item | Kỳ vọng | Vì sao |
+| Item Count | Expectation | Why |
 | ---: | --- | --- |
 | Missing | Invalid | Required |
-| `null` | Invalid | Không phải array |
-| 0 | Invalid | Nhỏ hơn `minItems=1` |
-| 1 | Valid | Tại min |
-| 2 | Valid | Ngay trên min |
-| 19 | Valid | Ngay dưới max |
-| 20 | Valid | Tại max |
-| 21 | Invalid | Lớn hơn max |
+| `null` | Invalid | Not an array |
+| 0 | Invalid | Below `minItems=1` |
+| 1 | Valid | At min |
+| 2 | Valid | Just above min |
+| 19 | Valid | Just below max |
+| 20 | Valid | At max |
+| 21 | Invalid | Above max |
 
-Để test 20 item hợp lệ, phải dùng **20 SKU khác nhau, hợp pattern và tồn tại trong catalog test**. Nếu sinh 20 item cùng SKU, request bị lỗi duplicate trước khi chạm boundary của `maxItems`, khiến test không thật sự kiểm giới hạn số phần tử.
+To test 20 valid items, use **20 distinct SKUs matching the pattern and seeded in the test catalog**. Generating 20 items with the same SKU triggers a duplicate error before hitting `maxItems`, failing to test the array-size limit.
 
-### 5.2. Boundary của số lượng `quantity`
+### 5.2. Boundary of `quantity`
 
 ```json
 {"sku":"SKU-ABC123","quantity":1}
@@ -323,64 +323,64 @@ Ngay cả request thành công cũng có các biến thể:
 {"sku":"SKU-ABC123","quantity":100}
 ```
 
-đều hợp lệ. Ngược lại `0`, `-1`, `101`, `1.5`, `"1"`, `true` hoặc `null` bị từ chối.
+are both valid. Conversely, `0`, `-1`, `101`, `1.5`, `"1"`, `true`, or `null` are rejected.
 
-Lưu ý JSON Schema `type: integer` kiểm giá trị số nguyên theo ngữ nghĩa số học; `1.0` là số có giá trị nguyên trong nhiều validator JSON Schema, dù representation lexical có dấu thập phân. **Đừng mặc định mọi validator coi `1.0` là sai**, trừ khi API còn công bố quy tắc lexical/serialization riêng. Test phải phản ánh behavior đã cam kết, không gắn chặt vào một thư viện parser.
+Note that JSON Schema `type: integer` checks integer value numerically; `1.0` represents an integer in many JSON Schema validators even with a lexical decimal point. **Do not assume every validator rejects `1.0`** unless the API also publishes a strict lexical/serialization rule. Tests must reflect committed behavior rather than tying to one parser library.
 
-### 5.3. Boundary của pattern `sku`
+### 5.3. Boundary of the `sku` Pattern
 
-Theo quy tắc minh họa `^SKU-[A-Z0-9]{3,12}$`:
+Per the illustrative rule `^SKU-[A-Z0-9]{3,12}$`:
 
-| SKU | Kỳ vọng tại lớp pattern | Ghi chú |
+| SKU | Expectation at Pattern Layer | Notes |
 | --- | --- | --- |
-| `SKU-ABC` | Valid | Ba ký tự hậu tố, tại min |
-| `SKU-ABCDEFGHIJKL` | Valid | Mười hai ký tự hậu tố, tại max |
-| `SKU-AB` | Invalid | Hai ký tự hậu tố |
-| `SKU-ABCDEFGHIJKLM` | Invalid | Mười ba ký tự hậu tố |
-| `SKU-abc` | Invalid | Chữ thường không được phép |
-| `SKU-ABC_DEF` | Invalid | Dấu gạch dưới không thuộc hậu tố |
-| `ABC-123` | Invalid | Sai prefix |
-| `SKU-ABC` có format đúng nhưng không tồn tại | Có thể `422` theo catalog validation | Schema-valid không đồng nghĩa business-valid |
+| `SKU-ABC` | Valid | Three suffix chars, at min |
+| `SKU-ABCDEFGHIJKL` | Valid | Twelve suffix chars, at max |
+| `SKU-AB` | Invalid | Two suffix chars |
+| `SKU-ABCDEFGHIJKLM` | Invalid | Thirteen suffix chars |
+| `SKU-abc` | Invalid | Lowercase disallowed |
+| `SKU-ABC_DEF` | Invalid | Underscore not allowed in suffix |
+| `ABC-123` | Invalid | Wrong prefix |
+| `SKU-ABC` validly formatted yet absent | May return `422` per catalog validation | Schema-valid does not mean business-valid |
 
-**Tách test pattern và test existence**: dùng SKU được seed hợp lệ cho nhóm pattern, và dùng SKU không tồn tại có pattern hợp lệ cho nhóm business error.
+**Separate pattern tests from existence tests:** use seeded valid SKUs for pattern testing, and a pattern-valid nonexistent SKU for business-error testing.
 
-### 5.4. Boundary của mã đơn bên ngoài
+### 5.4. Boundary of External Order ID
 
-`externalOrderId` cho phép 1–64 ASCII ký tự. Cần test:
+`externalOrderId` allows 1–64 ASCII characters. Test:
 
-- Dài 0 → invalid; dài 1 và 64 → valid; dài 65 → invalid.
+- Length 0 → invalid; lengths 1 and 64 → valid; length 65 → invalid.
 - Allowed characters `a-z A-Z 0-9 _ -`.
-- Khoảng trắng, emoji hoặc dấu tiếng Việt → invalid theo **pattern ví dụ**, dù UTF-8 JSON hoàn toàn hợp lệ.
-- Trùng ID trong cùng tenant theo uniqueness policy → `409`, không phải lỗi schema `422`.
-- Cùng ID ở tenant khác, có cho phép hay không phải theo scope uniqueness đã công bố.
+- Spaces, emojis, or Vietnamese diacritics → invalid under the **example pattern**, even though valid UTF-8 JSON.
+- Duplicate ID in the same tenant per uniqueness policy → `409`, not schema `422`.
+- Same ID in another tenant: whether allowed depends on published uniqueness scope.
 
-### 5.5. Boundary của body bytes
+### 5.5. Boundary of Body Bytes
 
-Body có thể chứa các chuỗi Unicode ngắn về ký tự nhưng nhiều byte UTF-8. API ví dụ có **decoded body limit 16 KiB**, cần test:
+A body can have short character-count Unicode strings with many UTF-8 bytes. The example API has a **16 KiB decoded body limit**; test:
 
-1. JSON request với UTF-8 bytes ngay dưới giới hạn.
-2. Đúng 16 KiB nếu implementation định nghĩa giới hạn là **≤16 KiB**.
-3. Trên giới hạn một byte.
-4. Body không có `Content-Length`, truyền streaming/chunked.
-5. Nội dung nén nhỏ nhưng giải nén vượt giới hạn, nếu endpoint cho phép request content coding.
-6. JSON vẫn hợp schema nhưng quá body limit; lỗi phải phản ánh **giới hạn được áp**.
+1. JSON request with UTF-8 bytes just under the limit.
+2. Exactly 16 KiB if implementation defines the limit as **≤16 KiB**.
+3. One byte over the limit.
+4. Body without `Content-Length`, sent via chunked/streaming transfer.
+5. Small compressed payload expanding past the limit if request content coding is supported.
+6. Schema-valid JSON exceeding the body limit; the error must reflect the **enforced size limit**.
 
-Không thể bảo đảm một request **vừa hợp mọi field max length** vừa có decoded body đạt 16 KiB nếu tổng schema vốn chỉ cho ít bytes hơn. Hãy tính khả năng đạt ngưỡng trước: nếu giới hạn không thể chạm bằng bất kỳ request schema-valid nào, test 413 có thể dùng body bị quá giới hạn ngay từ ingress, còn không nên tuyên bố đang test “valid payload trên byte limit”.
+A request cannot **both obey every field max length** and hit 16 KiB of decoded body if the full schema caps out below that size. Calculate reachability first: if no schema-valid request can reach the limit, 413 tests can use an ingress-oversized body, without falsely claiming to test a “valid payload above the byte limit.”
 
-## 6. Negative path: lỗi phải được thiết kế chứ không chỉ xuất hiện
+## 6. Negative Paths: Errors Must Be Designed, Not Accidental
 
-Đối với API, yêu cầu không hợp lệ có thể bắt nguồn từ:
+For APIs, invalid requests can originate from:
 
-- **Giao thức**: method, URI, query/header, media type.
-- **Cú pháp**: JSON bị cắt, dấu phẩy dư, byte encoding sai.
-- **Schema**: missing, sai type, out of range, unknown property.
-- **Nghiệp vụ**: SKU không tồn tại, duplicate SKU, hết hàng, external ID trùng.
-- **Xác thực/ủy quyền**: token thiếu/sai, thiếu scope, sai tenant.
-- **Trạng thái hệ thống**: xung đột idempotency, concurrency, rate limit, dependency lỗi.
+- **Protocol**: method, URI, query/headers, media type.
+- **Syntax**: truncated JSON, trailing commas, invalid byte encoding.
+- **Schema**: missing, wrong type, out of range, unknown properties.
+- **Business rules**: nonexistent SKU, duplicate SKU, out of stock, duplicate external ID.
+- **Authentication/authorization**: missing/invalid token, missing scope, wrong tenant.
+- **System state**: idempotency conflict, concurrency, rate limit, dependency failure.
 
-Một test âm tính tốt phải nêu rõ **lỗi kỳ vọng và dữ liệu không được ghi**, thay vì chỉ `assert(status >= 400)`.
+A good negative test specifies **the expected error and that no data is written**, instead of merely `assert(status >= 400)`.
 
-### 6.1. Một lỗi Problem Details theo RFC 9457
+### 6.1. An RFC 9457 Problem Details Error
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -390,136 +390,136 @@ X-Request-Id: req_e3c4
 
 {
   "type": "https://api.orders.example/problems/validation-failed",
-  "title": "Dữ liệu đơn hàng không hợp lệ",
+  "title": "Invalid order data",
   "status": 422,
   "code": "VALIDATION_FAILED",
   "errors": [
     {
       "path": "/items/0/quantity",
       "code": "OUT_OF_RANGE",
-      "message": "quantity phải từ 1 đến 100"
+      "message": "quantity must be between 1 and 100"
     }
   ]
 }
 ```
 
-Trong ví dụ, `code` và `errors` là **extension của API**, không phải field bắt buộc của Problem Details. `title` và `message` có thể dịch hoặc chỉnh câu chữ; client nên phân loại theo `type`/`code` đã ổn định và path của field, không so nguyên văn tiếng Việt.
+In this example, `code` and `errors` are **API extensions**, not mandatory fields of Problem Details. `title` and `message` may be translated or reworded; clients should branch on stable `type`/`code` and field path rather than exact localized prose comparisons.
 
-Đối với lỗi malformed JSON không parse được field, API có thể trả `MALFORMED_JSON` mà không có `errors.path`. Không cố tạo đường dẫn JSON Pointer khi chưa parse được nội dung.
+For malformed JSON where fields cannot be parsed, the API can return `MALFORMED_JSON` without `errors.path`. Do not try to construct a JSON Pointer path when the payload has not parsed.
 
-### 6.2. Không test lỗi bằng một status duy nhất
+### 6.2. Do Not Test Errors with a Single Status Code
 
-| Request | Vì sao lỗi | Kỳ vọng ví dụ |
+| Request | Why Invalid | Example Expectation |
 | --- | --- | --- |
-| Body `{"items":[}` | JSON không hợp lệ | `400 MALFORMED_JSON` |
-| `items=[]` | Vi phạm `minItems` | `422 VALIDATION_FAILED` |
-| `quantity=0` | Vi phạm range | `422 VALIDATION_FAILED` |
-| `quantity="2"` | Sai type | `422 VALIDATION_FAILED` |
-| `items` có hai cùng SKU | Business invariant | `422 DUPLICATE_SKU` |
-| SKU đúng pattern nhưng không tồn tại | Referential business validation | `422 UNKNOWN_SKU` |
-| Header `Content-Type: text/plain` cho JSON body | Không hỗ trợ media type | `415 UNSUPPORTED_MEDIA_TYPE` |
-| Thiếu bearer token | Không xác thực | `401 UNAUTHORIZED` |
-| Token hợp lệ nhưng không có quyền với customer | Không đủ quyền | `403 FORBIDDEN` |
-| Cùng external ID đã tồn tại | Xung đột business uniqueness | `409 ORDER_CONFLICT` |
-| Idempotency key cũ, payload khác | Xung đột retry key | `409 IDEMPOTENCY_KEY_CONFLICT` |
-| Body vượt 16 KiB | Quá giới hạn request size | `413 REQUEST_TOO_LARGE` |
+| Body `{"items":[}` | Invalid JSON | `400 MALFORMED_JSON` |
+| `items=[]` | Violates `minItems` | `422 VALIDATION_FAILED` |
+| `quantity=0` | Out of range | `422 VALIDATION_FAILED` |
+| `quantity="2"` | Wrong type | `422 VALIDATION_FAILED` |
+| `items` has two identical SKUs | Business invariant | `422 DUPLICATE_SKU` |
+| Pattern-valid SKU missing from catalog | Referential business validation | `422 UNKNOWN_SKU` |
+| `Content-Type: text/plain` with JSON body | Unsupported media type | `415 UNSUPPORTED_MEDIA_TYPE` |
+| Missing bearer token | Unauthenticated | `401 UNAUTHORIZED` |
+| Valid token lacking customer access | Insufficient permission | `403 FORBIDDEN` |
+| Same external ID already exists | Business uniqueness conflict | `409 ORDER_CONFLICT` |
+| Reused idempotency key, different payload | Retry key conflict | `409 IDEMPOTENCY_KEY_CONFLICT` |
+| Body exceeds 16 KiB | Exceeds request size limit | `413 REQUEST_TOO_LARGE` |
 
-Không phải mọi hệ thống dùng `422` cho các lỗi trên; **bảng này là contract ví dụ**. Điều cần kiểm là phân loại được công bố và nhất quán từ gateway đến application.
+Not every system uses `422` for those errors; **this table is an example contract**. What must be tested is the published classification and consistency from gateway to application.
 
-### 6.3. Phải xác minh không có side effect khi lỗi
+### 6.3. Verify Zero Side Effects on Errors
 
-Một request `quantity=0` bị từ chối phải bảo đảm không có order mới, không trừ tồn kho, không ghi payment charge và không phát business event tạo đơn thành công.
+A rejected `quantity=0` request must create no order, deduct no stock, record no payment charge, and emit no order-created business event.
 
-**Không thể chỉ dựa vào việc tìm không thấy một record sau một mili giây.** Với hệ thống bất đồng bộ, cần dùng test fixture/outbox/event observer, thời hạn chờ hợp lý và semantics rollback/compensation được công bố. Không khẳng định “không có event” nếu quan sát không đủ khả năng chứng minh.
+**You cannot rely solely on not seeing a record one millisecond later.** In asynchronous systems, use test fixtures/outbox/event observers, reasonable wait bounds, and published rollback/compensation semantics. Never claim “no event emitted” if your observation mechanism cannot prove it.
 
-## 7. Kiểm thử giao thức HTTP và content negotiation
+## 7. Testing HTTP Protocol and Content Negotiation
 
-Hợp đồng không chỉ là JSON body. Một request hợp lệ về dữ liệu có thể vẫn **không hợp lệ ở tầng HTTP**.
+A contract is not just a JSON body. A data-valid request can still be **invalid at the HTTP layer**.
 
-### 7.1. Method, path và media type
+### 7.1. Method, Path, and Media Type
 
-| Trường hợp | Assertion cần có |
+| Case | Required Assertions |
 | --- | --- |
-| `POST /v1/orders` hợp lệ | Status `201`, có `Location` và body theo schema |
-| `GET /v1/orders/{id}` hợp lệ | Status `200`; không tạo side effect |
-| `PUT` vào path chỉ hỗ trợ `GET` | Nếu server chọn `405 Method Not Allowed`, có header `Allow` phù hợp |
-| URI path thiếu `orderId` | Route matching hoặc error policy xử lý rõ, không map nhầm resource |
-| `Content-Type: application/json` | Request JSON được parse và validate |
-| `Content-Type: text/plain` gửi body JSON | `415` nếu endpoint không hỗ trợ media type này |
-| `Accept: application/json` | Server trả representation JSON được công bố |
-| `Accept: application/xml` trong API chỉ trả JSON | Có thể `406 Not Acceptable` nếu không có representation phù hợp theo policy |
-| `Accept-Encoding: gzip` | Nếu response được gzip thì `Content-Encoding: gzip` và body giải nén hợp lệ |
+| Valid `POST /v1/orders` | Status `201`, `Location` present, schema-valid body |
+| Valid `GET /v1/orders/{id}` | Status `200`; zero side effects |
+| `PUT` on a `GET`-only path | If server chooses `405 Method Not Allowed`, valid `Allow` header present |
+| URI path missing `orderId` | Route matching or error policy handles cleanly, never misrouting resources |
+| `Content-Type: application/json` | JSON request parsed and validated |
+| `Content-Type: text/plain` sending JSON body | `415` if endpoint disallows that media type |
+| `Accept: application/json` | Server returns published JSON representation |
+| `Accept: application/xml` on JSON-only API | May return `406 Not Acceptable` if no matching representation per policy |
+| `Accept-Encoding: gzip` | If response is gzipped, `Content-Encoding: gzip` and valid decompressed body |
 
-Không được coi việc server trả bất cứ `4xx` nào là đúng. `405` khác `404`; `415` khác `422`; `406` liên quan response representation, còn `415` liên quan request content. Những khác biệt này ảnh hưởng logic sửa request/retry của consumer.
+Never treat any `4xx` as equivalent. `405` differs from `404`; `415` differs from `422`; `406` concerns response representation whereas `415` concerns request content. These distinctions drive client fix/retry logic.
 
-### 7.2. Kiểm HTTP header theo semantics
+### 7.2. Check HTTP Headers by Semantics
 
-`Location` của `201` cần trỏ tới resource đã tạo theo contract; không đơn giản assert header khác rỗng rồi bỏ qua URL. Kiểm URI có đường dẫn hợp lệ, không trỏ nhầm host/tenant, và gọi GET theo đó nếu được phép.
+`Location` on `201` must point to the newly created resource per contract; do not merely assert it is non-empty and ignore the URL. Verify the URI path is valid, does not point to the wrong host/tenant, and can be fetched via GET if allowed.
 
-`Content-Type` cần khớp media type, không chỉ chuỗi chứa `json`; `application/problem+json` là loại cho Problem Details. Với response gzip, HTTP stack có thể tự giải nén, test cần biết nó đang kiểm bytes nén hay body sau giải nén.
+`Content-Type` must match the media type, not just any string containing `json`; `application/problem+json` is used for Problem Details. For gzip responses, HTTP stacks may auto-decompress, so tests must know whether they are inspecting compressed wire bytes or decompressed bodies.
 
-`Content-Length` có thể vắng mặt khi server truyền streaming. Nếu có, nó cần phù hợp số byte **message content đã content-encode**, không phải `JSON.stringify(obj).length` trong JavaScript. Không viết test yêu cầu `Content-Length` luôn tồn tại nếu hợp đồng không cam kết như vậy.
+`Content-Length` may be absent on streamed responses. When present, it must match the byte length of the **content-encoded message content**, not JavaScript `JSON.stringify(obj).length`. Do not write tests requiring `Content-Length` always to exist unless the contract promises it.
 
-### 7.3. Header trùng và field không được nhận diện
+### 7.3. Duplicate Headers and Unrecognized Fields
 
-Đối với header quan trọng như `Authorization`, `Idempotency-Key`, một request có nhiều giá trị hoặc header trùng cần được xử lý theo quy tắc an toàn của HTTP stack/gateway. Một số server hoặc proxy có thể gộp giá trị, và cách gộp không luôn thích hợp cho credential/key. Test phải kiểm **gateway và application nhìn cùng một giá trị đã chuẩn hóa**, không để hai lớp diễn giải khác nhau.
+For critical headers like `Authorization` and `Idempotency-Key`, requests with multiple values or duplicate headers must follow safe gateway/HTTP-stack rules. Some servers or proxies fold values, which is not always safe for credentials/keys. Tests must ensure **gateway and application see the exact same normalized value**, rather than interpreting them differently.
 
-Với JSON có **duplicate property names** như hai khóa `quantity` trong cùng object, nhiều parser dùng “last value wins”, nhưng contract không nên dựa vào hành vi ấy. Có thể chọn chính sách từ chối request có duplicate keys nếu parser hỗ trợ phát hiện. Dù chọn policy nào, phải kiểm end-to-end và không để validator kiểm một giá trị trong khi business layer dùng giá trị khác.
+For JSON with **duplicate property names** such as two `quantity` keys in one object, many parsers apply “last value wins,” yet contracts should not rely on that behavior. You can choose a policy rejecting duplicate keys if the parser supports detection. Whichever policy is chosen, test end-to-end so the validator never checks one value while the business layer reads another.
 
-## 8. Kiểm thử xác thực và phân quyền như các đường đi hợp đồng
+## 8. Testing Authentication and Authorization as Contract Paths
 
-Một payload đúng schema nhưng thiếu credential **không trở thành request được phép**. Kiểm thử auth không chỉ thuộc security team; nó là phần thiết yếu của contract giữa consumer và provider.
+A schema-valid payload without valid credentials **does not become an authorized request**. Auth testing is not solely the security team's job; it is a vital part of the consumer–provider contract.
 
-### 8.1. Bảng phân lớp identity
+### 8.1. Identity Partition Table
 
-| Danh tính/cảnh huống | Kỳ vọng hợp đồng ví dụ |
+| Identity/Scenario | Example Contract Expectation |
 | --- | --- |
-| Không có `Authorization` khi operation yêu cầu bearer | `401`, challenge phù hợp |
-| Token sai chữ ký, hết hạn, sai issuer/audience | `401`; không có dữ liệu/side effect |
-| Token hợp lệ nhưng thiếu scope tạo đơn | `403`; không tạo order |
-| Token hợp lệ và có scope nhưng không được phép tạo cho `customerId` | `403` hoặc `404` theo chính sách che existence được công bố |
-| Token của tenant A đọc order tenant B | Không lộ order; status theo policy, không phân biệt response timing/fields gây lộ không cần thiết |
-| Token có quyền với customer/tenant | Request hợp lệ có thể đi tiếp sang validation/business logic |
+| Missing `Authorization` on bearer-protected operation | `401`, appropriate challenge |
+| Bad signature, expired, wrong issuer/audience token | `401`; no data/side effect |
+| Valid token lacking order-creation scope | `403`; no order created |
+| Valid token with scope yet unauthorized for `customerId` | `403` or `404` per published existence-hiding policy |
+| Tenant A token reading tenant B order | No order leaked; status per policy, no timing/field differences leaking existence |
+| Token authorized for customer/tenant | Valid request proceeds to validation/business logic |
 
-Không “kiểm thử” bằng cách dùng token thật trong code hoặc lưu token vào báo cáo test. Test environment cần **synthetic identities**, token ngắn hạn, scope rõ và secrets được cấp qua môi trường an toàn.
+Never “test” using real production tokens in code or storing tokens in test reports. Test environments need **synthetic identities**, short-lived scoped tokens, and secrets provisioned securely.
 
-### 8.2. Thứ tự xử lý và thông tin lỗi
+### 8.2. Evaluation Order and Error Details
 
-Nếu request vừa **không xác thực** vừa **sai schema**, không nên mặc định phải trả `422`: server có thể trả `401` trước để tránh tiết lộ thông tin validation cho caller chưa có quyền. Tùy kiến trúc, một số lỗi HTTP/message framing có thể được phát hiện trước authentication.
+If a request is both **unauthenticated** and **schema-invalid**, do not assume it must return `422`: the server may return `401` first to avoid leaking validation details to unauthenticated callers. Depending on architecture, some HTTP/framing errors may trigger before authentication.
 
-Vì vậy, các test trong cùng một ma trận cần **cố định một điều kiện và thay một biến**:
+Therefore, tests in the same matrix should **hold conditions constant and vary one variable at a time**:
 
-- Test `quantity=0` dùng token đã xác thực và có quyền.
-- Test thiếu token dùng payload hợp lệ.
-- Test sai tenant dùng payload hợp lệ và token hợp lệ nhưng khác quyền.
+- Testing `quantity=0` uses an authenticated, authorized token.
+- Testing missing token uses a valid payload.
+- Testing wrong tenant uses a valid payload and valid token of a different tenant.
 
-Các test tổ hợp nhiều lỗi dùng để kiểm policy ưu tiên và chống rò rỉ, **không thay** những test đơn biến giúp chẩn đoán nguyên nhân.
+Multi-fault tests verify priority policies and leak prevention, **never replacing** single-variable tests that isolate root causes.
 
-### 8.3. Object-level authorization phải được thử sau khi tạo tài nguyên
+### 8.3. Object-Level Authorization Must Be Tested After Resource Creation
 
-Một luồng:
+A flow:
 
-1. Dùng tenant A tạo `ord_A`.
-2. Dùng token A GET `ord_A` → `200` đúng schema.
-3. Dùng token B GET `ord_A` → `403` hoặc `404` theo hợp đồng; **không lộ nội dung**.
-4. Dùng token B POST tạo đơn cho customer A → bị từ chối, **không có order**.
+1. Use tenant A to create `ord_A`.
+2. Use token A to GET `ord_A` → `200` schema-valid.
+3. Use token B to GET `ord_A` → `403` or `404` per contract; **no content leaked**.
+4. Use token B to POST order for customer A → rejected, **no order created**.
 
-Không kiểm lỗ hổng theo cách chỉ thay `orderId` rồi assert “mã trả là 4xx” nếu response body vẫn chứa tên khách hàng hoặc header nhạy cảm. Kiểm **nội dung và observable effects**.
+Never test authorization merely by swapping `orderId` and asserting “status is 4xx” if the response body still exposes customer names or sensitive headers. Verify **content and observable effects**.
 
-## 9. Test idempotency và retry trên một đường đi thành công
+## 9. Testing Idempotency and Retries on the Happy Path
 
-Trong hệ thống tích hợp, network timeout có thể xảy ra **sau khi server đã commit**, nhưng **trước khi client nhận response**. Người gọi cần retry mà không tạo trùng tài nguyên.
+In integrated systems, network timeouts can happen **after the server commits** yet **before the client receives the response**. Callers must be able to retry without duplicating resources.
 
-Hợp đồng ví dụ cho `POST /v1/orders`:
+Example contract for `POST /v1/orders`:
 
-- `Idempotency-Key` bắt buộc cho request tạo.
-- Key thuộc namespace gồm caller/tenant và operation theo policy.
-- Server gắn key với **fingerprint của logical request**, không chỉ raw text tùy encoding.
-- Cùng key + cùng logical payload trong thời gian retention → trả **kết quả đầu tiên đã lưu**; ví dụ `201`, `Location` và JSON body tương đương.
-- Cùng key + payload khác → `409 IDEMPOTENCY_KEY_CONFLICT` và không tạo thêm order.
-- Cùng key khi request đầu còn đang chạy → xử lý bằng lock/claim hoặc trả lỗi “in progress” theo hợp đồng riêng, không cho chạy trùng.
+- `Idempotency-Key` is mandatory on create requests.
+- Keys belong to a namespace of caller/tenant and operation per policy.
+- The server binds the key to a **fingerprint of the logical request**, not raw encoding-dependent text.
+- Same key + same logical payload within retention → returns the **stored initial outcome**, e.g., `201`, `Location`, and equivalent JSON body.
+- Same key + different payload → `409 IDEMPOTENCY_KEY_CONFLICT` with no extra order created.
+- Same key while initial request is still in flight → handled via lock/claim or an “in progress” error per dedicated contract, never running twice.
 
-### 9.1. Kịch bản retry sau timeout
+### 9.1. Retry After Timeout Scenario
 
 ```mermaid
 sequenceDiagram
@@ -530,41 +530,41 @@ sequenceDiagram
     C->>A: POST /v1/orders, key K, payload P
     A->>D: Claim K, validate, create order
     D-->>A: Commit order O + outcome for K
-    Note over A,C: Response bị mất do network timeout
+    Note over A,C: Response lost due to network timeout
     C->>A: Retry key K, payload P
     A->>D: Lookup result for K
     D-->>A: Original outcome O
-    A-->>C: Replay 201 + Location + body của O
+    A-->>C: Replay 201 + Location + body of O
 ```
 
-**Test cần xác nhận số đơn được tạo = 1**, không chỉ hai response có cùng `id`. Với side effect qua outbox/event, cần xác định không có hai sự kiện “order.created” **được xử lý như hai giao dịch độc lập**.
+**Tests must confirm created order count = 1**, not just that both responses share `id`. For outbox/event side effects, confirm no two “order.created” events **are processed as two independent transactions**.
 
-### 9.2. Không nhầm với business uniqueness
+### 9.2. Do Not Confuse with Business Uniqueness
 
-Giả sử client dùng một **key khác** nhưng cùng `externalOrderId`:
+Suppose a client sends a **different key** with the same `externalOrderId`:
 
-- Idempotency key mới không còn xác định cùng retry theo key cũ.
-- Business rule có thể từ chối `409 ORDER_CONFLICT` để không tạo đơn với external ID trùng trong tenant.
-- Đây là **hai chính sách độc lập**: key bảo vệ retry, external ID bảo vệ uniqueness nghiệp vụ.
+- The new idempotency key no longer identifies a retry of the old key.
+- Business rules may return `409 ORDER_CONFLICT` to prevent duplicate external IDs within a tenant.
+- These are **two independent policies**: keys protect retries; external IDs protect business uniqueness.
 
-Test cả hai để tránh lỗi “idempotency pass vì database unique constraint đã chặn”, trong khi key replay thực tế không trả lại kết quả đúng.
+Test both to avoid “idempotency passes because a DB unique constraint blocked it,” while key replay actually fails to return the stored outcome.
 
-### 9.3. Concurrent requests và race
+### 9.3. Concurrent Requests and Races
 
-Hai request đồng thời với cùng key có thể tới hai instance khác nhau. Test nên gửi chúng ở thời điểm chồng lấn và kiểm:
+Two concurrent requests with the same key can hit two different instances. Tests should fire them overlappingly and verify:
 
-- Có tối đa một transaction tạo đơn thành công.
-- Một caller nhận kết quả gốc, caller còn lại nhận replay hoặc “in progress” theo policy đã công bố.
-- Không lưu trạng thái key chỉ ở bộ nhớ một instance nếu hệ thống cần bảo đảm xuyên node.
-- Sau khi request đầu hoàn tất, retry trong retention nhận lại kết quả.
+- At most one transaction creates an order.
+- One caller receives the original outcome; the other receives replay or “in progress” per published policy.
+- Key state is not stored only in single-instance memory when multi-node guarantees are required.
+- Once the first finishes, retries within retention retrieve the outcome.
 
-Test race bằng cách chỉ chạy tuần tự không đủ; có thể dùng barrier hoặc injectable delay trong **test environment**, không làm chậm production cố ý.
+Testing races sequentially is insufficient; use barriers or injectable delays in **test environments**, never artificially slowing production.
 
-## 10. Thiết kế dữ liệu kiểm thử: sạch, độc lập và tái lập
+## 10. Designing Test Data: Clean, Independent, and Reproducible
 
-### 10.1. Một “golden fixture” có ích nhưng không phải tất cả
+### 10.1. A “Golden Fixture” Helps, Though It Is Not Enough
 
-Định nghĩa một factory tạo request hợp lệ:
+Define a factory for valid requests:
 
 ```json
 {
@@ -574,11 +574,11 @@ Test race bằng cách chỉ chạy tuần tự không đủ; có thể dùng ba
     {"sku": "SKU-ABC123", "quantity": 2},
     {"sku": "SKU-DEF456", "quantity": 1}
   ],
-  "note": "Giao sau 18 giờ"
+  "note": "Deliver after 18:00"
 }
 ```
 
-Khi cần test một ràng buộc, nên **clone fixture rồi chỉ thay một giá trị**:
+When testing a constraint, **clone the fixture and alter only one value**:
 
 ```text
 validOrder()
@@ -588,68 +588,68 @@ validOrder()
   -> expect no order persisted
 ```
 
-Nếu cùng lúc đổi quantity, token và SKU thì test không xác định được mình đang kiểm điều kiện nào.
+Changing quantity, token, and SKU at the same time prevents knowing which condition is actually being tested.
 
-### 10.2. Phân vùng dữ liệu test theo scope
+### 10.2. Partition Test Data by Scope
 
-Một môi trường test nên có:
+A test environment should provide:
 
-- Tenant A và B, mỗi tenant có customer riêng.
-- Catalog item `SKU-ABC123` và `SKU-DEF456` với giá cố định; các SKU khác có thể seed cho maxItems.
-- Một SKU có pattern đúng nhưng **không tồn tại**.
-- Một order đã tạo, một order ở trạng thái không cho thao tác cụ thể (nếu test state transition).
-- Token có scope đầy đủ, thiếu scope, hết hạn và sai audience.
-- Một idempotency key chưa dùng, một key đã commit, một key đang xử lý.
+- Tenants A and B, each with dedicated customers.
+- Catalog items `SKU-ABC123` and `SKU-DEF456` with fixed prices; additional SKUs seeded for maxItems.
+- A pattern-valid yet **nonexistent** SKU.
+- One created order, plus an order in a state disallowing certain actions (if testing state transitions).
+- Tokens with full scopes, missing scopes, expired, and wrong audience.
+- An unused idempotency key, a committed key, and an in-progress key.
 
-Không tái sử dụng một ID chung bất biến cho mọi test trong môi trường song song. Sinh namespace test/run và **dọn tài nguyên sau kiểm thử**, hoặc sử dụng database isolated transaction/schema cho từng case.
+Never reuse one immutable shared ID across tests running in parallel. Generate per-test/run namespaces and **clean up resources after tests**, or use isolated database transactions/schemas per case.
 
-### 10.3. Giữ thời gian và random có thể kiểm soát
+### 10.3. Keep Time and Randomness Controllable
 
-`createdAt` được tạo bởi server, nên assert:
+`createdAt` is server-generated, so assert:
 
-- Là RFC 3339 date-time hợp lệ và biểu diễn instant mong muốn.
-- Nằm trong khoảng quan sát hợp lý theo test clock, thay vì so đúng một chuỗi hardcoded.
-- Nếu dùng fake clock trong test, có thể so giá trị cụ thể.
+- Valid RFC 3339 date-time representing the expected instant.
+- Falls within a reasonable observation window per test clock, instead of comparing to a hardcoded string.
+- If using a fake clock in tests, exact values can be asserted.
 
-Không assert ID là `ord_1042` khi allocator thực tế sinh ID bất định. Có thể kiểm regex/prefix nếu **ID format được contract cam kết**; nếu ID là opaque, tốt hơn chỉ assert non-empty và reuse từ response.
+Do not assert ID equals `ord_1042` when the real allocator produces nondeterministic IDs. Check regex/prefix if **ID format is contracted**; if opaque, assert non-empty and reuse from response.
 
-### 10.4. Negative fixtures không được làm hỏng những test sau
+### 10.4. Negative Fixtures Must Not Corrupt Subsequent Tests
 
-Test xung đột/duplicate/timeout phải có cleanup và uniqueness scope. Nếu một invalid request vô tình tạo order, test không nên chỉ báo fail rồi để order đó khiến case tiếp theo bị `409`. Thiết kế isolation và teardown để **lỗi ở một test không che lỗi ở test khác**.
+Conflict/duplicate/timeout tests need cleanup and uniqueness scoping. If an invalid request accidentally creates an order, the test should not fail and leave that order behind to trigger `409` in the next case. Design isolation and teardown so **one test's failure never masks or breaks another**.
 
-## 11. Một field có nhiều chiều: chọn tổ hợp test hợp lý
+## 11. Multi-Dimensional Fields: Choosing Practical Test Combinations
 
-Mỗi field có các chiều: hiện diện/thiếu, null, type, độ dài/khoảng, quyền, quan hệ với field khác, trạng thái resource, concurrency. Nếu chạy **mọi tổ hợp của mọi field** sẽ bùng nổ số test.
+Every field has dimensions: present/missing, null, type, length/range, permissions, cross-field relations, resource state, concurrency. Running **every combination of every field** causes combinatorial explosion.
 
-### 11.1. Chiến lược thực dụng
+### 11.1. Pragmatic Strategy
 
-1. **Base valid request** cho mỗi operation.
-2. **Một biến sai tại một thời điểm** để khoanh vùng validation.
-3. **Boundary** ngay dưới/tại/trên mọi giới hạn quan trọng.
-4. **Pairwise/interaction tests** cho các cặp có rủi ro: auth × tenant, idempotency key × payload, SKU × quantity, media type × encoding.
-5. **State/concurrency tests** cho trạng thái và tranh chấp cùng tài nguyên.
-6. **Mutation/negative controls** để đảm bảo test thực sự bắt được bug.
-7. **Consumer-specific tests** cho field và mã lỗi mà từng đối tác phụ thuộc.
+1. **Base valid request** per operation.
+2. **One invalid variable at a time** to pinpoint validation.
+3. **Boundaries** just below/at/above every key limit.
+4. **Pairwise/interaction tests** for risky pairs: auth × tenant, idempotency key × payload, SKU × quantity, media type × encoding.
+5. **State/concurrency tests** for states and resource contention.
+6. **Mutation/negative controls** ensuring tests actually catch bugs.
+7. **Consumer-specific tests** for fields and error codes each partner depends on.
 
-Không dùng pairwise như một chứng minh mọi combination đã được kiểm; các lỗi 3–4 chiều hoặc security invariants vẫn cần test được chọn theo rủi ro.
+Do not treat pairwise as proof every combination was checked; 3–4-way bugs or security invariants still need risk-selected tests.
 
-### 11.2. Ví dụ một ma trận tương tác nhỏ
+### 11.2. Small Interaction Matrix Example
 
-| Identity | Request shape | Idempotency | Mục tiêu |
+| Identity | Request Shape | Idempotency | Goal |
 | --- | --- | --- | --- |
-| Có quyền tenant A | Valid | Key mới | Happy path |
-| Có quyền tenant A | Valid | Replay cùng key | Không tạo trùng |
-| Có quyền tenant A | Payload khác | Reuse key | `409`, không tạo thêm |
-| Có quyền tenant A | Quantity 0 | Key mới | `422`, không side effect |
-| Không có token | Valid | Key mới | `401`, không lộ schema/data |
-| Token tenant B | Valid nhưng customer A | Key mới | Không tạo cross-tenant order |
-| Token thiếu scope | Valid | Key mới | `403` theo policy |
+| Authorized tenant A | Valid | New key | Happy path |
+| Authorized tenant A | Valid | Replay same key | No duplicates |
+| Authorized tenant A | Different payload | Reuse key | `409`, no extra order |
+| Authorized tenant A | Quantity 0 | New key | `422`, no side effect |
+| Missing token | Valid | New key | `401`, no schema/data leak |
+| Tenant B token | Valid yet customer A | New key | No cross-tenant order created |
+| Token missing scope | Valid | New key | `403` per policy |
 
-Một test matrix nên được **gắn với requirement ID**, để khi đổi schema/authorization có thể biết case nào cần cập nhật.
+A test matrix should **link to requirement IDs**, so when schemas or authorization change, affected cases are easy to locate.
 
-## 12. Assertion tốt: đừng chỉ so HTTP status
+## 12. Good Assertions: Do Not Compare Only HTTP Status
 
-### 12.1. Tầng giao thức
+### 12.1. Protocol Layer
 
 ```text
 assert status === 201
@@ -658,7 +658,7 @@ assert Location is a valid resource reference
 assert error responses have the declared media type
 ```
 
-### 12.2. Tầng schema
+### 12.2. Schema Layer
 
 ```text
 assert body.id is a non-empty string
@@ -670,7 +670,7 @@ assert body.createdAt is a valid RFC 3339 instant
 assert no forbidden/internal fields are exposed
 ```
 
-### 12.3. Tầng nghiệp vụ
+### 12.3. Business Layer
 
 ```text
 assert expected total == 697000 VND using catalog fixture
@@ -680,7 +680,7 @@ assert invalid request did not create order, charge or event
 assert retry same key did not duplicate the operation
 ```
 
-### 12.4. Tầng lỗi
+### 12.4. Error Layer
 
 ```text
 assert status === 422 for schema-invalid JSON under this contract
@@ -691,19 +691,19 @@ assert body.errors includes path "/items/0/quantity"
 assert no PII, token, stack trace or internals leaked
 ```
 
-Nếu API hỗ trợ nhiều ngôn ngữ, không assert `title`/`detail` bằng nguyên văn trừ khi localization contract yêu cầu text cố định. Nếu schema cho phép field tùy chọn, không biến test thành yêu cầu mới bằng cách assert field **luôn hiện diện** chỉ vì một fixture có nó.
+If an API supports multiple languages, do not assert `title`/`detail` verbatim unless the localization contract mandates fixed strings. If the schema permits optional fields, do not turn tests into a new requirement asserting a field is **always present** merely because one fixture has it.
 
-### 12.5. Cẩn thận kiểm toán học floating-point
+### 12.5. Watch Floating-Point Arithmetic
 
-Không cộng tiền bằng floating-point rồi so chuỗi format nếu schema dùng decimal string. Với VND và đơn giá integer trong ví dụ, có thể dùng integer arithmetic hoặc decimal library chính xác, rồi format thành `"697000.00"` theo quy tắc API.
+Never sum money with floating-point math before formatting strings when the schema uses decimal strings. With VND and integer unit prices in the example, use integer arithmetic or an exact decimal library, then format as `"697000.00"` per API rules.
 
-Nếu API hỗ trợ nhiều currency/scale hoặc thuế làm tròn, test cần fixture/business rules của từng trường hợp. Đừng suy “mọi amount có đúng hai chữ số thập phân” nếu contract thực không hứa như vậy.
+If the API supports multiple currencies/scales or tax rounding, tests need per-case fixtures and business rules. Do not infer “every amount has two decimal places” if the real contract makes no such promise.
 
-## 13. Một bộ test mẫu ở mức HTTP client
+## 13. Sample HTTP Client Test Suite
 
-Ví dụ TypeScript dưới đây dùng Node.js `node:test` và `node:assert/strict`, cùng `fetch` có sẵn trong runtime Node.js phù hợp. Nó là **mẫu thiết kế test**, cần môi trường thử nghiệm, token và fixture riêng; không có kết quả test đã chạy trong bài.
+The TypeScript example below uses Node.js `node:test` and `node:assert/strict`, plus `fetch` available in compatible Node.js runtimes. It is a **test design template** requiring its own test environment, tokens, and fixtures; no executed test results are claimed here.
 
-### 13.1. Helpers: gửi request và đọc body
+### 13.1. Helpers: Sending Requests and Reading Bodies
 
 ```typescript
 import { test } from "node:test";
@@ -714,7 +714,7 @@ const baseUrl = process.env.TEST_API_BASE_URL;
 const accessToken = process.env.TEST_ACCESS_TOKEN;
 
 if (!baseUrl || !accessToken) {
-  throw new Error("Cần TEST_API_BASE_URL và TEST_ACCESS_TOKEN dành riêng cho test");
+  throw new Error("Requires dedicated TEST_API_BASE_URL and TEST_ACCESS_TOKEN for testing");
 }
 
 type OrderCreate = {
@@ -727,12 +727,12 @@ type OrderCreate = {
 function validOrder(): OrderCreate {
   return {
     externalOrderId: "test-" + randomUUID(),
-    customerId: "cus_203", // customer do test fixture quản lý
+    customerId: "cus_203", // customer managed by test fixture
     items: [
       { sku: "SKU-ABC123", quantity: 2 },
       { sku: "SKU-DEF456", quantity: 1 }
     ],
-    note: "Giao sau 18 giờ"
+    note: "Deliver after 18:00"
   };
 }
 
@@ -754,12 +754,12 @@ async function createOrder(
 }
 ```
 
-**Ghi chú về isolation:** ví dụ dùng một `cus_203` test fixture được cấp quyền; test environment phải có catalog cố định. Không chạy những request tạo đơn này trên production. Mẫu mới minh họa **cách tổ chức test**, không có teardown hoàn chỉnh.
+**Isolation note:** the example uses an authorized `cus_203` test fixture; the test environment must have a fixed catalog. Never run these order-creation requests on production. The sample illustrates **test organization**, lacking full teardown.
 
-### 13.2. Happy path: kiểm status, schema sơ bộ và GET theo Location
+### 13.2. Happy Path: Checking Status, Basic Schema, and GET via Location
 
 ```typescript
-test("POST hợp lệ tạo đúng order và GET được", async () => {
+test("Valid POST creates right order and can be fetched via GET", async () => {
   const input = validOrder();
   const response = await createOrder(input);
 
@@ -770,7 +770,7 @@ test("POST hợp lệ tạo đúng order và GET được", async () => {
   );
 
   const location = response.headers.get("location");
-  assert.ok(location, "201 phải có Location theo contract ví dụ");
+  assert.ok(location, "201 must include Location per example contract");
 
   const order = await response.json();
   assert.equal(typeof order.id, "string");
@@ -793,12 +793,12 @@ test("POST hợp lệ tạo đúng order và GET được", async () => {
 });
 ```
 
-Code này **không thay việc validate toàn bộ response bằng JSON Schema**; nó chỉ nêu vài assertions có giá trị nghiệp vụ. Ngoài ra, `location` có thể là relative reference hoặc absolute URI theo contract. Mẫu kiểm `origin` để tránh test client vô tình theo URL tới host ngoài test environment.
+This code **does not replace validating the entire response against JSON Schema**; it highlights a few business-valuable assertions. Also, `location` may be a relative reference or absolute URI per contract. Checking `origin` prevents the test client from accidentally following a URL to a host outside the test environment.
 
-### 13.3. Boundary test: quantity 0 phải bị từ chối
+### 13.3. Boundary Test: quantity 0 Must Be Rejected
 
 ```typescript
-test("quantity=0 trả lỗi validation có cấu trúc", async () => {
+test("quantity=0 returns structured validation error", async () => {
   const input = validOrder();
   input.items[0].quantity = 0;
   const response = await createOrder(input);
@@ -817,14 +817,14 @@ test("quantity=0 trả lỗi validation có cấu trúc", async () => {
       (error: { path?: string }) => error.path === "/items/0/quantity"
     )
   );
-  // Trong test tích hợp đầy đủ: kiểm database/outbox KHÔNG có side effect.
+  // In a full integration test: verify database/outbox have NO side effects.
 });
 ```
 
-### 13.4. Idempotency: retry cùng key không tạo order mới
+### 13.4. Idempotency: Retrying with Same Key Creates No New Order
 
 ```typescript
-test("retry POST cùng key/payload trả cùng outcome", async () => {
+test("retry POST with same key/payload returns same outcome", async () => {
   const input = validOrder();
   const key = randomUUID();
 
@@ -832,7 +832,7 @@ test("retry POST cùng key/payload trả cùng outcome", async () => {
   const second = await createOrder(input, key);
 
   assert.equal(first.status, 201);
-  assert.equal(second.status, 201); // policy replay của ví dụ
+  assert.equal(second.status, 201); // replay policy of the example
   const [a, b] = await Promise.all([first.json(), second.json()]);
 
   assert.equal(a.id, b.id);
@@ -841,43 +841,43 @@ test("retry POST cùng key/payload trả cùng outcome", async () => {
     first.headers.get("location"),
     second.headers.get("location")
   );
-  // Cần kiểm số order/business events thực tế = 1 bằng test fixture.
+  // Verify actual order/business event count == 1 using a test fixture.
 });
 ```
 
-### 13.5. Hạn chế của bộ ví dụ
+### 13.5. Limitations of the Example Suite
 
-- Token/URL/seed data phải thuộc **test environment** và có quyền phù hợp.
-- Đường dẫn `Location` cần được kiểm theo policy redirect/host; không tin URL không mong đợi.
-- Hàm `createOrder()` luôn tạo một idempotency key mới nếu không truyền key; test retry **phải chủ động truyền cùng key**.
-- Mẫu happy path chưa tự chứng minh **tổng số order được tạo**, yêu cầu assertion ở database/outbox hoặc API quản trị test.
-- Mẫu chưa kiểm đủ schema, cleanup, timeout, concurrency, negative authorization hoặc mọi trường hợp biên. Các phần tiếp theo đưa ra ma trận tổng quát.
+- Tokens/URLs/seed data must belong to the **test environment** with proper permissions.
+- `Location` paths must be checked per redirect/host policy; never trust unexpected URLs.
+- `createOrder()` generates a fresh idempotency key unless passed one; retry tests **must explicitly pass the same key**.
+- The happy-path sample does not prove **total created orders**, requiring database/outbox or test-admin API assertions.
+- The samples do not yet cover full schema checks, cleanup, timeouts, concurrency, negative authorization, or every boundary case. Later sections provide the comprehensive matrix.
 
-Không lấy đoạn code ít assertions này làm “bộ test production hoàn chỉnh”.
+Never mistake these minimally asserted snippets for a “complete production test suite.”
 
-## 14. OpenAPI 3.1: biến các quy tắc thành dữ liệu kiểm thử
+## 14. OpenAPI 3.1: Turning Rules into Test Data
 
-Một OpenAPI document giúp team nhìn thấy **method/path, header, request body schema, response schema, HTTP status và security requirements**. Đây là nguồn để sinh một phần test, nhưng không bao trùm mọi invariant nghiệp vụ.
+An OpenAPI document shows teams **method/path, headers, request body schemas, response schemas, HTTP statuses, and security requirements**. It serves as a source to generate part of the test suite, though it cannot cover all business invariants.
 
-Đặc tả rút gọn nhưng có cấu trúc đầy đủ cho ví dụ:
+Condensed yet fully structured specification for the example:
 
 ```yaml
 openapi: 3.1.0
 info:
   title: Orders Contract Testing Example
   version: "1.0.0"
-  description: Hợp đồng mẫu dành cho kiểm thử đường thành công và lỗi.
+  description: Sample contract for testing happy paths and error paths.
 servers:
   - url: https://api.orders.example
 paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo một đơn hàng
+      summary: Create an order
       description: >
-        Cần Idempotency-Key cho mỗi logical create operation.
-        Giá sản phẩm do server tra cứu; cùng key và payload có
-        thể nhận lại kết quả cũ trong thời gian lưu key.
+        Requires Idempotency-Key for each logical create operation.
+        Product prices are looked up by the server; same key and payload
+        may replay the prior outcome within the key retention window.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -897,11 +897,11 @@ paths:
         - ordersOAuth: [orders:write]
       responses:
         "201":
-          description: Đơn hàng đã được tạo
+          description: Order created
           headers:
             Location:
               required: true
-              description: URI reference của đơn hàng mới
+              description: URI reference of the new order
               schema: {type: string, format: uri-reference}
           content:
             application/json:
@@ -926,7 +926,7 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Đọc một đơn hàng theo quyền
+      summary: Read an order per permissions
       parameters:
         - name: orderId
           in: path
@@ -936,7 +936,7 @@ paths:
         - ordersOAuth: [orders:read]
       responses:
         "200":
-          description: Trả đơn hàng trong phạm vi được phép
+          description: Returns order within permitted scope
           content:
             application/json:
               schema:
@@ -957,8 +957,8 @@ components:
         clientCredentials:
           tokenUrl: https://auth.orders.example/oauth2/token
           scopes:
-            orders:read: Đọc đơn được phép theo tenant
-            orders:write: Tạo đơn được phép theo tenant
+            orders:read: Read authorized orders in tenant
+            orders:write: Create authorized orders in tenant
   schemas:
     OrderItem:
       type: object
@@ -1037,12 +1037,12 @@ components:
       additionalProperties: true
   responses:
     BadRequest:
-      description: Request sai cú pháp hoặc tham số đầu vào
+      description: Malformed request syntax or input parameters
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     Unauthorized:
-      description: Thiếu hoặc không có thông tin xác thực hợp lệ
+      description: Missing or invalid authentication credentials
       headers:
         WWW-Authenticate:
           description: HTTP authentication challenge
@@ -1051,269 +1051,269 @@ components:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     Forbidden:
-      description: Không có quyền thực thi hoặc đọc tài nguyên
+      description: Not authorized to execute or read resource
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     NotFound:
-      description: Không tìm thấy tài nguyên trong phạm vi cho phép
+      description: Resource not found within permitted scope
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     Conflict:
-      description: Xung đột uniqueness hoặc idempotency key
+      description: Uniqueness or idempotency key conflict
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     TooLarge:
-      description: Request content vượt giới hạn
+      description: Request content exceeds limit
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     UnsupportedMediaType:
-      description: Content-Type request không được hỗ trợ
+      description: Request Content-Type not supported
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     ValidationError:
-      description: Dữ liệu đúng cú pháp nhưng không hợp schema/business rule
+      description: Syntactically valid data failing schema/business rules
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
     RateLimited:
-      description: Vượt giới hạn tốc độ hoặc quota
+      description: Rate limit or quota exceeded
       headers:
         Retry-After:
-          description: Hướng dẫn chờ khi policy có thể cung cấp
+          description: Wait guidance when policy can provide it
           schema: {type: string}
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
 ```
 
-### 14.1. OpenAPI cho biết điều gì, và điều gì không?
+### 14.1. What Does OpenAPI Tell Us, and What Does It Not?
 
-Từ đặc tả có thể sinh hoặc kiểm:
+From the spec you can generate or check:
 
 - `required`, `type`, `minItems/maxItems`, `minimum/maximum`, `pattern`, `maxLength`.
-- Status và media type mà từng operation khai báo.
-- `Location` của `201` theo ví dụ; token OAuth với scope ở từng operation.
-- Các response lỗi có Problem Details schema chung.
-- `additionalProperties: false` từ chối unknown fields.
+- Statuses and media types declared per operation.
+- `Location` on `201` per example; OAuth token with per-operation scopes.
+- Error responses sharing the Problem Details schema.
+- `additionalProperties: false` rejecting unknown fields.
 
-Nhưng OpenAPI trên **chưa tự biểu đạt/không tự enforce**:
+Yet this OpenAPI spec **does not express or enforce on its own**:
 
-- SKU phải có trong catalog hay không.
-- SKU không được lặp theo **mã SKU** (khác với `uniqueItems` so sánh toàn object).
-- Tổng tiền được tính từ danh mục giá ở thời điểm nào.
-- Tài nguyên thuộc tenant nào và caller có quyền hay không.
-- Cách retry, lưu idempotency key, fingerprint, retention và concurrency.
-- Giới hạn decoded request body 16 KiB và cách middleware trả `413`.
-- Mã `code` cụ thể cho từng lỗi và sự nhất quán giữa gateway/backend.
+- Whether an SKU must exist in the catalog.
+- That SKUs cannot repeat by **SKU code** (unlike `uniqueItems` comparing whole objects).
+- At which point in time totals are priced from the catalog.
+- Which tenant owns a resource and whether the caller is authorized.
+- How retries, idempotency key storage, fingerprinting, retention, and concurrency work.
+- The 16 KiB decoded request body limit and how middleware returns `413`.
+- Specific error `code` values and consistency between gateway and backend.
 
-Những yêu cầu này cần **mô tả bổ sung trong contract và test hành vi**, không “tin rằng validator sẽ tự làm” chỉ vì OpenAPI tồn tại.
+These requirements need **supplementary contract descriptions and behavioral tests**, never assuming “the validator handles it automatically” merely because OpenAPI exists.
 
-### 14.2. Ví dụ không được dùng để suy độ phủ
+### 14.2. Examples Must Not Be Used to Infer Coverage
 
-Một response example có `note` hoặc có hai `items` không chứng minh server chấp nhận `note=null` hay max 20 items. Test designer phải lấy **toàn bộ ràng buộc**, gồm các điều kiện ở boundary và các quy tắc ngoài schema, rồi tạo lớp test tương ứng.
+A response example containing `note` or two `items` does not prove the server accepts `note=null` or up to 20 items. Test designers must take **all constraints**, including boundary conditions and out-of-schema rules, and build corresponding test classes.
 
-### 14.3. Khi schema và runtime khác nhau
+### 14.3. When Schema and Runtime Diverge
 
-Nếu OpenAPI quy định `quantity.minimum=1` nhưng runtime nhận `quantity=0` và tạo order, **runtime sai hợp đồng**. Nếu server đã sửa để chặn nhưng docs vẫn ghi min=0, **đặc tả sai so với API thực**. Cả hai đều cần xử lý: test phải kiểm phần được công bố và đề xuất chỉnh sửa contract hoặc implementation có quản lý phiên bản.
+If OpenAPI specifies `quantity.minimum=1` yet runtime accepts `quantity=0` and creates an order, **runtime violates the contract**. If the server was fixed to block it while docs still say min=0, **the spec disagrees with the real API**. Both require remediation: tests must verify published commitments and propose versioned contract or implementation fixes.
 
-## 15. Ma trận kiểm thử toàn diện theo rủi ro
+## 15. Comprehensive Risk-Based Test Matrix
 
-Các case dưới đây phân thành **đường thành công, biên hợp lệ, đầu vào sai, giao thức, quyền và độ tin cậy**. Dùng dữ liệu test đã được seed, không tái sử dụng key/ID không kiểm soát giữa các run.
+The cases below span **happy paths, valid boundaries, invalid inputs, protocol, permissions, and reliability**. Use seeded test data and never reuse keys/IDs carelessly across runs.
 
-### 15.1. Nhóm happy path và hợp đồng response
+### 15.1. Happy Paths and Response Contract Group
 
-| ID | Input/hoàn cảnh | Expected result |
+| ID | Input/Circumstance | Expected Result |
 | --- | --- | --- |
-| CT-01 | POST hợp lệ với 2 SKU, key mới, token có quyền | `201`, `Location`, response đúng schema và tổng 697000 VND |
-| CT-02 | GET order vừa tạo bằng token được phép | `200`, cùng `id`/`externalOrderId`, field required đầy đủ |
-| CT-03 | POST với 1 item quantity=1 | `201` và một order, tổng tiền theo fixture |
-| CT-04 | POST có `note` omitted | `201`, xử lý đúng optional semantics |
-| CT-05 | POST có `note=null` | `201`, không nhầm null thành lỗi required |
-| CT-06 | POST có `note=""` | `201` nếu rule cho chuỗi rỗng như ví dụ |
-| CT-07 | POST có `note` tiếng Việt/emoji hợp maxLength | `201`, không lỗi UTF-8 hoặc mất ký tự |
-| CT-08 | POST 20 SKU khác nhau hợp lệ | `201` hoặc outcome business thành công khi fixture đủ catalog |
-| CT-09 | GET order thuộc tenant của caller | `200`, không thêm field nội bộ/PII ngoài quyền |
-| CT-10 | Tạo hai order khác nhau, key khác nhau | Có hai order riêng theo business input |
-| CT-11 | POST cùng key và payload sau commit | Trả outcome gốc theo replay policy, không thêm order |
-| CT-12 | GET response sau deserialize/serialize của SDK | Giá, trạng thái, timestamp vẫn đúng nghĩa |
+| CT-01 | Valid POST with 2 SKUs, fresh key, authorized token | `201`, `Location`, schema-valid response, total 697000 VND |
+| CT-02 | GET newly created order with authorized token | `200`, matching `id`/`externalOrderId`, all required fields |
+| CT-03 | POST with 1 item quantity=1 | `201` and one order, total matching fixture |
+| CT-04 | POST with `note` omitted | `201`, proper optional semantics |
+| CT-05 | POST with `note=null` | `201`, null not mistaken for missing required |
+| CT-06 | POST with `note=""` | `201` if rules allow empty string as in example |
+| CT-07 | POST with Vietnamese/emoji `note` within maxLength | `201`, no UTF-8 errors or character loss |
+| CT-08 | POST 20 distinct valid SKUs | `201` or business success when fixture seeds catalog |
+| CT-09 | GET order belonging to caller's tenant | `200`, no internal/unauthorized PII fields exposed |
+| CT-10 | Create two distinct orders, distinct keys | Two separate orders per business inputs |
+| CT-11 | POST same key and payload after commit | Returns original outcome per replay policy, no extra order |
+| CT-12 | GET response after SDK deserialize/serialize | Prices, statuses, timestamps retain exact meaning |
 
-### 15.2. Nhóm ranh giới và equivalence classes
+### 15.2. Boundary and Equivalence Class Group
 
-| ID | Dữ liệu | Expected result |
+| ID | Data | Expected Result |
 | --- | --- | --- |
-| CT-13 | `items=[]` | `422 VALIDATION_FAILED`, không tạo order |
-| CT-14 | `items` có 1 phần tử | Thành công nếu các field khác hợp lệ |
-| CT-15 | `items` có 19 phần tử | Thành công nếu catalog/permissions hợp lệ |
-| CT-16 | `items` có 20 phần tử | Thành công tại max |
-| CT-17 | `items` có 21 phần tử | `422`, báo lỗi maxItems |
-| CT-18 | `quantity=0` | `422`, chỉ đúng field path |
-| CT-19 | `quantity=1` | Thành công tại min |
-| CT-20 | `quantity=2` | Thành công ngay trên min |
-| CT-21 | `quantity=99` | Thành công ngay dưới max |
-| CT-22 | `quantity=100` | Thành công tại max |
-| CT-23 | `quantity=101` | `422`, không lưu order |
-| CT-24 | `quantity=-1` | `422`, không âm thầm clamp thành 1 |
-| CT-25 | `quantity=1.5` | `422` cho type integer |
-| CT-26 | `quantity="1"` | `422`, không ép chuỗi thành số nếu contract không cho phép |
-| CT-27 | `externalOrderId=""` | `422` theo minLength |
-| CT-28 | `externalOrderId` dài 1 ký tự hợp charset | Thành công nếu không trùng |
-| CT-29 | `externalOrderId` dài 64 ký tự hợp charset | Thành công tại max |
-| CT-30 | `externalOrderId` dài 65 ký tự | `422` |
-| CT-31 | `externalOrderId` có emoji/khoảng trắng | `422` theo pattern |
-| CT-32 | SKU với hậu tố 3 ký tự uppercase | Thành công nếu SKU đã seed |
-| CT-33 | SKU với hậu tố 12 ký tự uppercase | Thành công nếu SKU đã seed |
-| CT-34 | SKU với hậu tố 2 ký tự | `422` theo pattern |
-| CT-35 | SKU với hậu tố 13 ký tự | `422` theo pattern |
-| CT-36 | SKU lowercase hoặc sai prefix | `422` theo pattern |
-| CT-37 | `note` có đúng 200 Unicode code points | Hợp lệ theo maxLength; byte limit được xét riêng |
-| CT-38 | `note` có 201 Unicode code points | `422` theo maxLength |
-| CT-39 | Decoded body đúng ngưỡng 16 KiB nếu có thể đạt hợp schema | Chấp nhận ở tầng byte limit, các validation khác vẫn áp |
-| CT-40 | Decoded body vượt 16 KiB | `413` theo policy, không tiêu hao bộ nhớ không giới hạn |
+| CT-13 | `items=[]` | `422 VALIDATION_FAILED`, no order created |
+| CT-14 | `items` has 1 element | Succeeds if other fields valid |
+| CT-15 | `items` has 19 elements | Succeeds if catalog/permissions valid |
+| CT-16 | `items` has 20 elements | Succeeds at max |
+| CT-17 | `items` has 21 elements | `422`, reports maxItems error |
+| CT-18 | `quantity=0` | `422`, points to exact field path |
+| CT-19 | `quantity=1` | Succeeds at min |
+| CT-20 | `quantity=2` | Succeeds just above min |
+| CT-21 | `quantity=99` | Succeeds just below max |
+| CT-22 | `quantity=100` | Succeeds at max |
+| CT-23 | `quantity=101` | `422`, no order persisted |
+| CT-24 | `quantity=-1` | `422`, never silently clamped to 1 |
+| CT-25 | `quantity=1.5` | `422` for integer type |
+| CT-26 | `quantity="1"` | `422`, no string-to-number coercion unless contracted |
+| CT-27 | `externalOrderId=""` | `422` per minLength |
+| CT-28 | `externalOrderId` 1 valid charset character | Succeeds if unique |
+| CT-29 | `externalOrderId` 64 valid charset characters | Succeeds at max |
+| CT-30 | `externalOrderId` 65 characters | `422` |
+| CT-31 | `externalOrderId` with emoji/space | `422` per pattern |
+| CT-32 | SKU with 3 uppercase suffix chars | Succeeds if SKU seeded |
+| CT-33 | SKU with 12 uppercase suffix chars | Succeeds if SKU seeded |
+| CT-34 | SKU with 2 suffix chars | `422` per pattern |
+| CT-35 | SKU with 13 suffix chars | `422` per pattern |
+| CT-36 | Lowercase SKU or wrong prefix | `422` per pattern |
+| CT-37 | `note` with exactly 200 Unicode code points | Valid under maxLength; byte limit tested separately |
+| CT-38 | `note` with 201 Unicode code points | `422` per maxLength |
+| CT-39 | Decoded body right at 16 KiB threshold if schema-reachable | Accepted by byte limit, remaining validation applies |
+| CT-40 | Decoded body exceeds 16 KiB | `413` per policy, no unbounded memory usage |
 
-### 15.3. Nhóm request sai, giao thức và business validation
+### 15.3. Invalid Requests, Protocol, and Business Validation Group
 
-| ID | Dữ liệu/hoàn cảnh | Expected result |
+| ID | Data/Circumstance | Expected Result |
 | --- | --- | --- |
-| CT-41 | Body JSON bị cắt hoặc sai cú pháp | `400 MALFORMED_JSON` |
-| CT-42 | `items` missing | `422 VALIDATION_FAILED`, field path tương ứng |
-| CT-43 | `items=null` | `422` theo type |
-| CT-44 | `items` là object thay vì array | `422` theo type |
-| CT-45 | `quantity` missing | `422` theo required |
-| CT-46 | `quantity=null`/boolean | `422` theo type |
-| CT-47 | `customerId` missing | `422` theo required |
-| CT-48 | `customerId=""` | `422` theo minLength |
-| CT-49 | Unknown field `"internalPrice"` trên request | `422` do closed schema; không dùng để tính tiền |
-| CT-50 | Hai item có cùng SKU nhưng quantity khác | `422 DUPLICATE_SKU`, không tự gộp nếu contract không cho phép |
-| CT-51 | SKU hợp pattern nhưng không có trong catalog | `422 UNKNOWN_SKU` |
-| CT-52 | Duplicate `externalOrderId` trong tenant với key mới | `409 ORDER_CONFLICT` |
-| CT-53 | Reuse cùng idempotency key với payload khác | `409 IDEMPOTENCY_KEY_CONFLICT` |
-| CT-54 | Thiếu `Idempotency-Key` | `400 INVALID_REQUEST`, không âm thầm tạo đơn |
-| CT-55 | Key có độ dài 15/129 ký tự | `400 INVALID_REQUEST` theo header-validation policy của ví dụ |
-| CT-56 | `Content-Type: text/plain` khi API chỉ chấp nhận JSON | `415 UNSUPPORTED_MEDIA_TYPE` |
-| CT-57 | `Accept: application/xml` khi không hỗ trợ | `406` nếu server chọn content negotiation nghiêm ngặt |
-| CT-58 | Dùng method không hỗ trợ cho URI hợp lệ | `405` kèm `Allow` nếu route policy dùng `405` |
-| CT-59 | Duplicate JSON key/header nhạy cảm | Bị xử lý theo policy rõ; không validator/business mismatch |
-| CT-60 | Body nén nhỏ nhưng decoded vượt hạn mức nếu content coding được hỗ trợ | Bị giới hạn trong decompression pipeline |
+| CT-41 | Truncated or malformed JSON body | `400 MALFORMED_JSON` |
+| CT-42 | `items` missing | `422 VALIDATION_FAILED`, matching field path |
+| CT-43 | `items=null` | `422` per type |
+| CT-44 | `items` is object instead of array | `422` per type |
+| CT-45 | `quantity` missing | `422` per required |
+| CT-46 | `quantity=null`/boolean | `422` per type |
+| CT-47 | `customerId` missing | `422` per required |
+| CT-48 | `customerId=""` | `422` per minLength |
+| CT-49 | Unknown field `"internalPrice"` in request | `422` due to closed schema; never used in pricing |
+| CT-50 | Two items with same SKU and different quantities | `422 DUPLICATE_SKU`, not auto-merged unless contracted |
+| CT-51 | Pattern-valid SKU missing from catalog | `422 UNKNOWN_SKU` |
+| CT-52 | Duplicate `externalOrderId` in tenant with new key | `409 ORDER_CONFLICT` |
+| CT-53 | Reuse same idempotency key with different payload | `409 IDEMPOTENCY_KEY_CONFLICT` |
+| CT-54 | Missing `Idempotency-Key` | `400 INVALID_REQUEST`, never silently creates order |
+| CT-55 | Key length 15/129 characters | `400 INVALID_REQUEST` per example header-validation policy |
+| CT-56 | `Content-Type: text/plain` when API accepts only JSON | `415 UNSUPPORTED_MEDIA_TYPE` |
+| CT-57 | `Accept: application/xml` when unsupported | `406` if server enforces strict content negotiation |
+| CT-58 | Unsupported method on valid URI | `405` with `Allow` if route policy uses `405` |
+| CT-59 | Duplicate JSON key/sensitive header | Handled per clear policy; no validator/business mismatch |
+| CT-60 | Small compressed body expanding past limit if content coding supported | Bounded in decompression pipeline |
 
-### 15.4. Nhóm bảo mật, retry và vận hành
+### 15.4. Security, Retry, and Operational Group
 
-| ID | Hoàn cảnh | Expected result |
+| ID | Circumstance | Expected Result |
 | --- | --- | --- |
-| CT-61 | Request hợp lệ nhưng không có bearer token | `401`, challenge phù hợp, không tạo order |
-| CT-62 | Token expired hoặc sai audience | `401`, không lộ chi tiết token |
-| CT-63 | Token hợp lệ nhưng thiếu `orders:write` | `403`, không tạo order |
-| CT-64 | Token tenant B tạo đơn cho customer tenant A | Từ chối theo policy, không cross-tenant side effect |
-| CT-65 | Token tenant B đọc order tenant A | Không lộ order, status/body theo policy |
-| CT-66 | Retry cùng key sau timeout khi first attempt đã commit | Trả outcome gốc, một order và một logical side effect |
-| CT-67 | Hai POST đồng thời cùng key và payload | Không tạo hai order, kết quả/retry đúng concurrency policy |
-| CT-68 | Hai POST cùng `externalOrderId` nhưng key khác nhau | Business uniqueness quyết định conflict, không tạo trùng |
-| CT-69 | `429` rate limit | Lỗi/code phù hợp; `Retry-After` khi policy có cung cấp |
-| CT-70 | Gateway trả `401` khác schema backend | Contract test qua gateway phát hiện drift |
-| CT-71 | API trả `422` nhưng database vẫn có order | Test side effect báo fail |
-| CT-72 | API trả `201` nhưng thiếu `Location` | Test header báo fail |
-| CT-73 | API trả `201` nhưng `total.amount` là number | Response schema test báo fail |
-| CT-74 | Server trả `200` thay `201` cho POST | Test status báo fail dù body hợp lệ |
-| CT-75 | Response chứa `internalCost` hoặc access token | Contract/security test báo fail |
-| CT-76 | Thay đổi ràng buộc từ max 20 thành max 10 trên cùng v1 | Compatibility test phát hiện input cũ từng hợp lệ bị từ chối |
-| CT-77 | Consumer cũ parse response mới có enum chưa biết | Phát hiện break hoặc fallback an toàn theo contract |
-| CT-78 | GET sau POST có eventual consistency được công bố | Test tuân freshness/visibility bound, không giả định read-after-write mạnh |
+| CT-61 | Valid request without bearer token | `401`, appropriate challenge, no order created |
+| CT-62 | Expired token or wrong audience | `401`, no token details leaked |
+| CT-63 | Valid token lacking `orders:write` | `403`, no order created |
+| CT-64 | Tenant B token creates order for tenant A customer | Rejected per policy, no cross-tenant side effect |
+| CT-65 | Tenant B token reads tenant A order | Order not disclosed, status/body per policy |
+| CT-66 | Retry same key after timeout when first attempt committed | Returns original outcome, one order and one logical side effect |
+| CT-67 | Two concurrent POSTs with same key and payload | Does not create two orders; outcome/retry matches concurrency policy |
+| CT-68 | Two POSTs same `externalOrderId` yet different keys | Business uniqueness enforces conflict, no duplicates |
+| CT-69 | `429` rate limit | Appropriate error/code; `Retry-After` if policy provides it |
+| CT-70 | Gateway returns `401` differing from backend schema | Contract test through gateway catches drift |
+| CT-71 | API returns `422` yet database contains order | Side-effect test fails |
+| CT-72 | API returns `201` yet lacks `Location` | Header test fails |
+| CT-73 | API returns `201` yet `total.amount` is number | Response schema test fails |
+| CT-74 | Server returns `200` instead of `201` for POST | Status test fails despite valid body |
+| CT-75 | Response contains `internalCost` or access token | Contract/security test fails |
+| CT-76 | Tightening constraint from max 20 to max 10 within v1 | Compatibility test detects previously valid inputs rejected |
+| CT-77 | Old consumer parses new response with unknown enum | Detects breakage or safe fallback per contract |
+| CT-78 | GET after POST under published eventual consistency | Test respects freshness/visibility bounds, not assuming strong read-after-write |
 
-**Từng dòng là ý tưởng test cần cụ thể hóa**, không phải assertion thực thi sẵn. Các case có điều kiện như `406`, `405`, đồng thời, encoding và consistency phải được cấu hình theo **hợp đồng thực tế** thay vì bắt mọi API làm giống ví dụ.
+**Each row is a test idea to concretize**, not a ready-to-run assertion. Conditional cases like `406`, `405`, concurrency, encoding, and consistency must be configured per the **real contract** rather than forcing every API to copy the example.
 
-### 15.5. Đừng đánh đồng số lượng test với độ phủ
+### 15.5. Do Not Equate Test Count with Coverage
 
-Có 78 dòng không chứng minh chất lượng nếu:
+Having 78 rows proves nothing if:
 
-- 40 test đều dùng cùng fixture trong khi một field cần Unicode/boundary.
-- Các test chỉ assert `status >= 400`.
-- Không có test quyền cross-tenant và side effect.
-- Mock server luôn trả response từ tài liệu nên không bao giờ kiểm backend thật.
-- Các test bị bỏ qua do flaky, không chạy trong CI.
+- 40 tests use the exact same fixture when a field needs Unicode/boundary values.
+- Tests assert only `status >= 400`.
+- Cross-tenant permission and side-effect tests are missing.
+- Mock servers always return doc responses and never hit the real backend.
+- Tests are skipped due to flakiness and never run in CI.
 
-Độ phủ tốt là **yêu cầu trọng yếu có test đúng, lỗi được phát hiện và tín hiệu thất bại đáng tin**.
+Good coverage means **key requirements have the right tests, bugs are caught, and failure signals are trustworthy**.
 
-## 16. Contract tests phía provider và consumer
+## 16. Provider and Consumer Contract Tests
 
-### 16.1. Provider kiểm gì?
+### 16.1. What Does the Provider Check?
 
-Provider chịu trách nhiệm các cam kết đã công bố:
+The provider is responsible for published commitments:
 
-- Mọi request hợp lệ trong supported contract có thể được xử lý theo semantics.
-- Những request sai bị từ chối với lỗi được công bố.
-- Response thực tế khớp schema, status và headers.
-- Error responses không lộ PII/secret và có code ổn định.
-- Retry/concurrency không phá uniqueness, idempotency, consistency.
-- Bảo mật thực thi đúng ở gateway và backend.
+- Every valid request in the supported contract is processed per semantics.
+- Invalid requests are rejected with published errors.
+- Real responses match schemas, statuses, and headers.
+- Error responses leak no PII/secrets and use stable codes.
+- Retries/concurrency do not break uniqueness, idempotency, or consistency.
+- Security is enforced properly at both gateway and backend.
 
-Provider contract suite cần chạy chống lại **bản server xây dựng/triển khai thực**, không chỉ validate một JSON file độc lập.
+The provider contract suite must run against **a real built/deployed server**, not just validate a standalone JSON file.
 
-### 16.2. Consumer cần gì?
+### 16.2. What Does the Consumer Need?
 
-Một đối tác kế toán có thể phụ thuộc vào:
+An accounting partner may depend on:
 
-- `201` và `Location` để lấy order ID.
-- `total.amount` là decimal string, `currency=VND`.
-- `409 IDEMPOTENCY_KEY_CONFLICT` để dừng retry và mở đối soát.
-- `429` với `Retry-After` để backoff có giới hạn.
+- `201` and `Location` to obtain the order ID.
+- `total.amount` as a decimal string, `currency=VND`.
+- `409 IDEMPOTENCY_KEY_CONFLICT` to halt retries and open reconciliation.
+- `429` with `Retry-After` for bounded backoff.
 
-Consumer-driven contract mô tả **những tương tác và kỳ vọng consumer thực sự cần**, giúp provider biết thay đổi nào sẽ phá tích hợp. Nhưng các contract riêng lẻ thường không bao phủ mọi rule provider muốn công bố; provider vẫn cần schema tests, security tests và negative tests toàn diện.
+Consumer-driven contracts describe **interactions and expectations consumers truly rely on**, showing the provider which changes would break integrations. Yet individual contracts rarely cover every rule a provider publishes; providers still need comprehensive schema, security, and negative tests.
 
-### 16.3. Tương thích giữa các phiên bản
+### 16.3. Compatibility Across Versions
 
-Một thay đổi có thể làm test mới xanh nhưng client cũ hỏng. Ví dụ đổi `total.amount` từ string sang number hoặc siết `items.maxItems` từ 20 xuống 10 trong v1.
+A change can make new tests green while breaking old clients—for example, changing `total.amount` from string to number or tightening `items.maxItems` from 20 to 10 in v1.
 
-CI nên so **OpenAPI cũ/mới**, phân loại breaking candidates, chạy **consumer contracts của version còn hỗ trợ** và test dữ liệu lịch sử. Không nên “sửa test cho xanh” bằng cách xóa case phản ánh hợp đồng đã cam kết mà chưa có kế hoạch migration.
+CI should diff **old vs. new OpenAPI**, classify breaking candidates, run **consumer contracts for still-supported versions**, and test historical payloads. Never “fix tests to go green” by deleting cases representing committed contracts without a migration plan.
 
-## 17. Property-based và fuzz testing: mở rộng dữ liệu biên có kiểm soát
+## 17. Property-Based and Fuzz Testing: Controlled Boundary Expansion
 
-Các ví dụ thủ công `quantity=0`, `quantity=1`, `quantity=100`, `quantity=101` là cần thiết, nhưng vẫn có thể bỏ sót chuỗi Unicode lạ, số rất lớn, nested data hoặc tương tác nhiều field. **Property-based testing** tạo nhiều input theo rule, còn fuzz testing khám phá dạng dữ liệu bất thường. Chúng bổ sung cho test được thiết kế từ contract, không thay thế việc đọc và hiểu đặc tả.
+Manual examples `quantity=0`, `quantity=1`, `quantity=100`, `quantity=101` are essential, yet can still miss odd Unicode strings, huge numbers, nested structures, or multi-field interactions. **Property-based testing** generates many rule-compliant inputs, while fuzz testing probes malformed data. They complement contract-designed tests rather than replacing reading and understanding the specification.
 
-### 17.1. Sinh dữ liệu hợp lệ rồi kiểm invariant
+### 17.1. Generating Valid Data and Checking Invariants
 
-Ví dụ:
+Example:
 
 ```text
 Generator validCreateOrder:
   externalOrderId = ASCII allowed charset, length 1..64, unique per run
-  customerId      = seeded customer thuộc caller
+  customerId      = seeded customer belonging to caller
   items           = 1..20 distinct catalog SKUs
   quantity        = integer 1..100
   note            = missing / null / Unicode string 0..200 code points
   idempotencyKey  = fresh key, length 16..128
 
 Property:
-  mọi input được sinh hợp lệ theo schema + business fixtures
-  -> POST trả kết quả theo contract (ví dụ 201)
-  -> response khớp schema
-  -> total theo catalog và số lượng
-  -> đúng một order được tạo
+  every input validly generated per schema + business fixtures
+  -> POST returns outcome per contract (e.g., 201)
+  -> response matches schema
+  -> total matches catalog and quantities
+  -> exactly one order created
 ```
 
-Để property “mọi input hợp lệ được chấp nhận” đúng, generator phải tôn trọng **business constraints**: không sinh SKU chưa có hàng, customer không có quyền hoặc external ID đã tồn tại. Nếu môi trường có stock/quota thay đổi, generator phải kiểm soát chúng.
+For the property “every valid input is accepted” to hold, the generator must respect **business constraints**: never generating out-of-stock SKUs, unauthorized customers, or existing external IDs. If the environment has shifting stock/quotas, the generator must control them.
 
-### 17.2. Sinh dữ liệu không hợp lệ theo một rule
+### 17.2. Generating Invalid Data Along One Rule
 
 ```text
 Generator invalidQuantity:
-  tạo validCreateOrder()
-  thay quantity bằng một giá trị thuộc lớp:
+  build validCreateOrder()
+  replace quantity with a value from classes:
     n < 1, n > 100, null, string, boolean, fractional number
 
 Property:
-  POST từ chối theo validation contract
-  và không có side effect tạo order
+  POST rejects per validation contract
+  and causes zero order-creation side effects
 ```
 
-Điểm mấu chốt là **giữ các field khác hợp lệ**. Nếu generator tạo đồng thời một customer sai quyền, server có thể trả `403` thay vì `422` và property test không còn kiểm điều kiện quantity.
+The crux is **keeping all other fields valid**. If the generator simultaneously produces an unauthorized customer, the server might return `403` instead of `422` and the property test stops testing quantity.
 
-### 17.3. Shrinking giúp biến lỗi ngẫu nhiên thành case cố định
+### 17.3. Shrinking Turns Random Failures into Fixed Cases
 
-Khi generator tìm một lỗi, ví dụ 20 item với một emoji kết hợp, hai SKU lặp và quantity gần giới hạn, nó nên cố **thu nhỏ input** để ra case tái lập:
+When a generator finds a failure—say 20 items with a combining emoji, two duplicate SKUs, and a near-boundary quantity—it should **shrink the input** to a minimal reproducible case:
 
 ```json
 {
@@ -1323,37 +1323,37 @@ Khi generator tìm một lỗi, ví dụ 20 item với một emoji kết hợp, 
 }
 ```
 
-Sau đó lưu **seed, phiên bản generator, input tối thiểu, server build và expected behavior** để có regression test cố định. Không chỉ lưu “fuzzing đã fail một lần” rồi không thể tái hiện.
+Then save the **seed, generator version, minimal input, server build, and expected behavior** as a permanent regression test, rather than merely recording “fuzzing failed once” with no way to reproduce.
 
-### 17.4. Fuzz HTTP/parser ở môi trường cô lập
+### 17.4. Fuzzing HTTP/Parsers in Isolation
 
-Các case hữu ích gồm:
+Useful cases include:
 
-- JSON bị cắt, nesting sâu, duplicate keys, kiểu không mong đợi.
-- UTF-8/Unicode không hợp lệ theo boundary, escaping lạ.
-- Header không hợp format, quá dài, bị lặp; content encoding sai.
-- Body nén giải nén thành dữ liệu lớn, cần giới hạn bytes và CPU.
-- URI/query được percent-encode bất thường.
-- Số item hoặc số trường vượt budget.
+- Truncated JSON, deep nesting, duplicate keys, unexpected types.
+- Boundary-invalid UTF-8/Unicode, unusual escaping.
+- Malformed, oversized, or duplicate headers; wrong content encodings.
+- Compressed bodies expanding into huge payloads, requiring byte and CPU caps.
+- Unusually percent-encoded URIs/queries.
+- Item or field counts exceeding budgets.
 
-Chạy trong **môi trường được phép và có resource limits**, không dùng fuzz test gây tải không kiểm soát lên production hoặc dịch vụ bên thứ ba. Mục tiêu là xác nhận hệ thống **từ chối an toàn**, không tạo side effect, không crash/treo và không làm lộ dữ liệu.
+Run in **authorized environments with resource limits**; never run uncontrolled load fuzzing against production or third-party services. The goal is verifying the system **rejects safely**, creates no side effects, does not crash/hang, and leaks no data.
 
-### 17.5. Mutation testing kiểm chất lượng assertion
+### 17.5. Mutation Testing Checks Assertion Quality
 
-Một cách đánh giá test suite là cố ý tạo các biến đổi trong môi trường test:
+One way to evaluate a test suite is deliberately introducing mutations in a test environment:
 
-- Bỏ kiểm `minItems`.
-- Đổi `quantity.minimum` từ 1 thành 0.
-- Thay `201` bằng `200`.
-- Bỏ `Location`.
-- Đổi `total.amount` từ string thành number.
-- Bỏ kiểm tenant khi đọc order.
+- Remove `minItems` check.
+- Change `quantity.minimum` from 1 to 0.
+- Change `201` to `200`.
+- Omit `Location`.
+- Change `total.amount` from string to number.
+- Drop tenant check when reading an order.
 
-Nếu suite vẫn xanh, có thể **thiếu test hoặc assertion quá yếu**. Mutation testing giúp kiểm **khả năng phát hiện lỗi** của test; cần kiểm soát mutation ở môi trường thử, không đưa mutant vào release.
+If the suite stays green, **tests are missing or assertions are too weak**. Mutation testing measures a suite's **fault-detection power**; keep mutations confined to test environments and never release mutants.
 
-## 18. Chạy test ở đâu trong pipeline?
+## 18. Where Should Tests Run in the Pipeline?
 
-Không phải mọi test đều cần database thật hay gateway thật. Phân tầng hợp lý giúp phản hồi nhanh mà vẫn có bằng chứng tích hợp end-to-end.
+Not every test needs a real database or real gateway. Sensible layering provides fast feedback while still gathering end-to-end integration evidence.
 
 ```mermaid
 flowchart LR
@@ -1368,391 +1368,391 @@ flowchart LR
     C --> L --> U --> P --> G --> D --> E --> R
 ```
 
-Sơ đồ biểu diễn **luồng kiểm soát** gợi ý; trên CI thực tế, nhiều bước có thể chạy song song, và không nhất thiết yêu cầu tất cả consumer E2E ở mỗi commit.
+The diagram shows a suggested **control flow**; in real CI, many steps run in parallel, and not every commit requires all consumer E2Es.
 
-### 18.1. Mức 1 — Kiểm đặc tả tĩnh
+### 18.1. Level 1 — Static Specification Checks
 
-- Parse OpenAPI, kiểm `$ref` và cấu trúc Schema Object.
-- Xác nhận các response status/media type và security requirements đã được định nghĩa.
+- Parse OpenAPI, verify `$ref` and Schema Object structure.
+- Confirm response statuses/media types and security requirements are defined.
 - Validate request/response examples.
-- So schema version cũ/mới để nhận diện breaking candidates.
-- Kiểm quy ước error codes, naming, idempotency và docs của limits.
+- Diff old/new schema versions to spot breaking candidates.
+- Check error code conventions, naming, idempotency, and limit docs.
 
-**Lợi ích:** nhanh, bắt lỗi tài liệu. **Giới hạn:** không bảo đảm server runtime đúng.
+**Benefit:** fast, catches documentation flaws. **Limitation:** does not guarantee server runtime compliance.
 
-### 18.2. Mức 2 — Unit/validation tests
+### 18.2. Level 2 — Unit/Validation Tests
 
-- Điều kiện `minLength`, `maxItems`, `minimum`, `pattern`.
-- Normalization Unicode/decimal/timestamp.
-- Business validator duplicate SKU, tổng tiền, trạng thái.
-- Mapping lỗi validation thành code ổn định.
+- `minLength`, `maxItems`, `minimum`, `pattern` constraints.
+- Unicode/decimal/timestamp normalization.
+- Business validators for duplicate SKUs, totals, states.
+- Mapping validation failures to stable error codes.
 
-**Lợi ích:** nhanh, cô lập. **Giới hạn:** không kiểm HTTP gateway, headers hay transaction.
+**Benefit:** fast, isolated. **Limitation:** does not test HTTP gateway, headers, or transactions.
 
-### 18.3. Mức 3 — Provider contract/integration tests
+### 18.3. Level 3 — Provider Contract/Integration Tests
 
-- Gửi HTTP thật tới server test.
-- Kiểm status, headers, media type và body theo OpenAPI.
-- Seed database/catalog cố định, kiểm side effect/order/outbox.
-- Retry idempotency và negative requests.
+- Send real HTTP to a test server.
+- Verify status, headers, media type, and body against OpenAPI.
+- Seed fixed database/catalog data, verify order/outbox side effects.
+- Idempotency retries and negative requests.
 
-**Lợi ích:** phát hiện drift implementation. **Giới hạn:** có thể chưa thấy gateway/CDN policy thật.
+**Benefit:** detects implementation drift. **Limitation:** may miss real gateway/CDN policies.
 
-### 18.4. Mức 4 — Gateway, bảo mật và hành vi phân tán
+### 18.4. Level 4 — Gateway, Security, and Distributed Behavior
 
-- Thử request qua đúng ingress/gateway như consumer.
-- Test thiếu/sai token, thiếu scope, cross-tenant.
-- Test body/header limits, content negotiation, `401`/`429` từ gateway.
-- Thử concurrent same-key requests trên nhiều instance khi architecture yêu cầu.
-- Thử timeout/connection reset trong test environment có fault injection kiểm soát.
+- Send requests through the same ingress/gateway consumers use.
+- Test missing/invalid tokens, missing scopes, cross-tenant.
+- Test body/header limits, content negotiation, gateway `401`/`429`.
+- Test concurrent same-key requests across multiple instances if required by architecture.
+- Test timeouts/connection resets in a controlled fault-injection test environment.
 
-**Lợi ích:** bắt lỗi ở ranh giới hệ thống. **Giới hạn:** tốn setup và có thể chậm/flaky nếu môi trường không ổn định.
+**Benefit:** catches bugs at system boundaries. **Limitation:** heavier setup and prone to slowness/flakiness if environment is unstable.
 
-### 18.5. Mức 5 — Consumer contracts và release compatibility
+### 18.5. Level 5 — Consumer Contracts and Release Compatibility
 
-- Chạy consumer tests tương thích với provider build mới.
-- Bảo đảm các SDK đang hỗ trợ không parse sai field/enum/status.
-- Kiểm migration/v1→v2 với dữ liệu cũ theo kế hoạch.
-- Tách lỗi do dữ liệu fixture, lỗi hạ tầng và lỗi contract để phản hồi đúng.
+- Run consumer compatibility tests against the new provider build.
+- Ensure supported SDKs do not misparse fields/enums/statuses.
+- Verify v1→v2 migration against historical data as planned.
+- Distinguish fixture, infrastructure, and contract failures for proper response.
 
-Một hệ thống có thể chọn pipeline khác tùy quy mô. Điều phải giữ là **mọi yêu cầu hợp đồng trọng yếu đều có một lớp kiểm thử đủ thẩm quyền để xác nhận**, và **đường kiểm thử thực tế được chạy trước release**.
+A system may choose a different pipeline depending on scale. What must hold is that **every critical contract requirement has an authoritative test layer verifying it**, and **realistic test paths run before release**.
 
-## 19. Những điểm làm test xanh giả hoặc thất bại giả
+## 19. Pitfalls Causing False Passes or False Failures
 
-### 19.1. Test chỉ kiểm status, không kiểm body
+### 19.1. Testing Only Status Without Body
 
-Sai:
+Wrong:
 
 ```typescript
 assert.ok(response.status < 500);
 ```
 
-Một `400`, `403` hay `422` đều qua test này, dù happy path cần `201`. Ngay cả `assert.equal(status, 201)` cũng chưa kiểm `Location`/schema/side effect.
+A `400`, `403`, or `422` passes this check even when the happy path needs `201`. Even `assert.equal(status, 201)` fails to check `Location`, schema, or side effects.
 
-Nên: assert **status chính xác**, media type, headers quan trọng, schema, business value và state.
+Instead: assert **exact status**, media type, key headers, schema, business values, and state.
 
-### 19.2. Hardcode dynamic ID và thời gian
+### 19.2. Hardcoding Dynamic IDs and Timestamps
 
-Assert `id === "ord_1042"` làm test fail khi ID mới được sinh đúng. Assert `createdAt === "2026-11-27T10:00:00Z"` sẽ fail trong môi trường có clock thật.
+Asserting `id === "ord_1042"` breaks when fresh IDs are generated properly. Asserting `createdAt === "2026-11-27T10:00:00Z"` fails under a real clock.
 
-Nên: assert định dạng/quan hệ, hoặc dùng **fake clock và deterministic ID generator** khi thực sự cần so giá trị cố định.
+Instead: assert formats/relationships, or use a **fake clock and deterministic ID generator** when exact values are genuinely needed.
 
-### 19.3. Sai mục tiêu do request mang nhiều lỗi
+### 19.3. Missing the Target Due to Multi-Fault Requests
 
-Test `quantity=0` nhưng token đã expired → server trả `401`. Nếu assertion là “bất kỳ 4xx” sẽ pass, nhưng quantity validator chưa được chạm tới.
+Testing `quantity=0` with an expired token → server returns `401`. An assertion for “any 4xx” passes, yet the quantity validator was never reached.
 
-Nên: dùng identity có quyền và valid fixture, thay một field.
+Instead: use a validly authorized identity and valid fixture, changing one field.
 
-### 19.4. Test chỉ mock server phản hồi theo schema
+### 19.4. Testing Only a Schema-Compliant Mock Server
 
-Mock provider sinh `201` và body hợp schema, nhưng server thật có thể trả `200` hoặc không thực thi idempotency. Mock hữu ích cho consumer development, nhưng phải có **provider verification** và test với runtime thực.
+A mock provider returns `201` and a schema-valid body, while the real server returns `200` or fails idempotency. Mocks help consumer development, yet require **provider verification** and real runtime testing.
 
-### 19.5. Dữ liệu test thay đổi theo thời gian
+### 19.5. Test Data Drifting Over Time
 
-SKU có thể hết hàng, customer bị xóa, token hết hạn, feature flag khác nhau. Test fail không phải do contract change, dẫn tới team bỏ qua test.
+SKUs go out of stock, customers get deleted, tokens expire, feature flags flip. Tests fail for non-contract reasons, leading teams to ignore tests.
 
-Nên: seed data cô lập, token test có vòng đời được quản lý, kiểm clock, trạng thái/fixtures trong log **không chứa secret**.
+Instead: seed isolated data, manage test token lifecycles, control clocks, and log states/fixtures **without secrets**.
 
-### 19.6. Test không bảo vệ transaction
+### 19.6. Tests Not Protecting Transaction Boundaries
 
-Server tạo order rồi mới validate `quantity`, phát `422` nhưng vẫn commit order hoặc event. Test status+schema pass nhưng hệ thống đã có side effect.
+The server creates an order before validating `quantity`, emitting `422` after committing the order or event. Status+schema tests pass while unwanted side effects happened.
 
-Nên: thứ tự validate trước commit, transaction/outbox phù hợp, assertion số record/event và trạng thái sau lỗi.
+Instead: validate before commit, use proper transaction/outbox design, and assert record/event counts and post-error state.
 
-### 19.7. Dùng `assert.deepEqual` toàn body dù contract không yêu cầu
+### 19.7. Full-Body `assert.deepEqual` Beyond Contract Requirements
 
-Một field optional được bổ sung hợp lệ có thể khiến deep equality fail và tạo áp lực “không được tiến hóa API”. Ngược lại, assert chỉ một vài field có thể bỏ sót phá vỡ schema.
+A validly added optional field breaks deep equality and creates pressure “never to evolve the API.” Conversely, asserting only a couple of fields can miss schema breakages.
 
-Nên: **schema validation cho toàn response** cộng assertion chính xác trên field/semantics consumer phụ thuộc; kiểm unknown fields theo chính sách mở/đóng của contract.
+Instead: run **schema validation for the entire response** plus exact assertions on fields/semantics consumers depend on; verify unknown fields per the contract's open/closed policy.
 
-### 19.8. Thông điệp lỗi được so nguyên văn
+### 19.8. Comparing Error Messages Verbatim
 
-`detail` được dịch từ tiếng Việt sang tiếng Anh làm test fail dù `type`, `code` và status không đổi. Nếu contract không hứa text cố định, test theo mã ổn định và payload shape.
+Translating `detail` from Vietnamese to English breaks tests even though `type`, `code`, and status are unchanged. Unless the contract promises fixed wording, test stable codes and payload shapes.
 
-### 19.9. Kiểm performance bằng ngưỡng không có profile
+### 19.9. Checking Performance with Unprofiled Thresholds
 
-Test `response < 100 ms` chạy trên CI shared runner có thể flaky. Nếu latency là yêu cầu, cần xác định dataset, concurrency, percentile/window và môi trường; **performance tests** là một nhóm khác và không nên khiến contract suite chức năng phụ thuộc vào nhiễu scheduler vô hạn.
+Asserting `response < 100 ms` on shared CI runners flakes constantly. If latency is required, specify dataset, concurrency, percentile/window, and environment; **performance tests** are separate and should not make functional contract suites depend on unbounded scheduler noise.
 
-### 19.10. Không có negative control
+### 19.10. Lacking Negative Controls
 
-Một suite luôn xanh dù provider bỏ `Location` hoặc ngừng chặn cross-tenant **không có giá trị bảo vệ**. Mutation tests, chạy thử fixture cố ý sai và review assertions giúp xác định suite có phát hiện được lỗi thật không.
+A suite that stays green even if the provider drops `Location` or stops blocking cross-tenant reads **offers no protection**. Mutation tests, intentionally broken fixtures, and assertion reviews verify whether the suite catches real defects.
 
-## 20. Tiêu chí chấp nhận dạng Given–When–Then
+## 20. Given–When–Then Acceptance Criteria
 
-Những tiêu chí sau áp vào contract mẫu ở phần 2; khi dùng cho dự án khác, thay URI/status/rules bằng hợp đồng được phê duyệt.
+These criteria apply to the sample contract in Section 2; for other projects, replace URIs/statuses/rules with the approved contract.
 
 ```text
-AC-CT-01 — Đường thành công tạo đơn
-Given catalog cố định: SKU-ABC123=299000 VND và SKU-DEF456=99000 VND
-And   caller đã xác thực, có quyền với customer và có orders:write
-When  caller POST đơn 2 x SKU-ABC123 và 1 x SKU-DEF456 với key mới
-Then  status là 201 Created
-And   Content-Type là application/json
-And   Location trỏ tới order mới
-And   response có total.amount="697000.00" và currency="VND"
-And   đúng một order được commit, không có field nội bộ bị lộ
+AC-CT-01 — Order creation happy path
+Given fixed catalog: SKU-ABC123=299000 VND and SKU-DEF456=99000 VND
+And   caller is authenticated, authorized for customer, and has orders:write
+When  caller POSTs order for 2 x SKU-ABC123 and 1 x SKU-DEF456 with new key
+Then  status is 201 Created
+And   Content-Type is application/json
+And   Location points to the new order
+And   response has total.amount="697000.00" and currency="VND"
+And   exactly one order commits, with no internal fields leaked
 
-AC-CT-02 — Dữ liệu tại min và max hợp lệ
-Given request khác đều hợp lệ và catalog có SKU tương ứng
-When  quantity lần lượt là 1 và 100
-Then  mỗi request được xử lý theo luồng thành công
-And   tổng tiền và số lượng lưu đúng
-And   không tự clamp hoặc đổi kiểu số
+AC-CT-02 — Valid min and max boundary data
+Given remaining request is valid and catalog contains corresponding SKUs
+When  quantity is 1 and 100 respectively
+Then  each request follows the success flow
+And   total amount and quantity are persisted accurately
+And   no automatic clamping or numeric type conversion occurs
 
-AC-CT-03 — Dữ liệu ngay ngoài biên bị chặn
-Given caller được xác thực và có quyền
-When  quantity bằng 0 hoặc 101 trong hai request độc lập
-Then  mỗi response có status 422 và code VALIDATION_FAILED
-And   lỗi chỉ rõ field /items/0/quantity
-And   không có order hoặc business event tạo đơn thành công
+AC-CT-03 — Data just outside boundaries is blocked
+Given caller is authenticated and authorized
+When  quantity is 0 or 101 in two independent requests
+Then  each response has status 422 and code VALIDATION_FAILED
+And   error identifies field /items/0/quantity
+And   no order or order-created business event is produced
 
-AC-CT-04 — Phân biệt missing/null/empty theo schema
-Given note là optional, nullable và chuỗi có thể dài 0..200 code points
-When  caller gửi note missing, note=null và note="" trong ba request
-Then  cả ba trường hợp qua schema validation
-And   response và lưu trữ tuân business semantics đã công bố
-And   các field required khác vẫn bắt buộc hiện diện
+AC-CT-04 — Distinguish missing/null/empty per schema
+Given note is optional, nullable, and strings may be 0..200 code points
+When  caller sends note missing, note=null, and note="" in three requests
+Then  all three pass schema validation
+And   responses and storage follow published business semantics
+And   other required fields remain mandatory
 
-AC-CT-05 — Yêu cầu JSON không hợp lệ
-Given caller có quyền nhưng gửi body JSON sai cú pháp
-When  POST được thực thi
-Then  server trả 400 và code MALFORMED_JSON
-And   body Problem Details không lộ stack trace/token
-And   không có side effect tạo order
+AC-CT-05 — Invalid JSON request
+Given authorized caller sends syntactically invalid JSON body
+When  POST executes
+Then  server returns 400 and code MALFORMED_JSON
+And   Problem Details body leaks no stack trace/token
+And   no order-creation side effects occur
 
-AC-CT-06 — Đúng media type và giới hạn body
-Given API chỉ chấp nhận application/json và max decoded body 16 KiB
-When  client gửi text/plain hoặc decoded body vượt limit
-Then  phản hồi tương ứng với 415 hoặc 413 theo nguyên nhân
-And   server không đọc/giải nén đến mức không kiểm soát
-And   không tạo đơn từ request không hợp lệ
+AC-CT-06 — Right media type and body limit
+Given API accepts only application/json and max decoded body 16 KiB
+When  client sends text/plain or decoded body exceeding limit
+Then  response is 415 or 413 respectively per root cause
+And   server does not read/decompress uncontrollably
+And   no order is created from invalid requests
 
-AC-CT-07 — Retry sau timeout
-Given attempt đầu với key K và payload P đã commit order O
-And   client không nhận được response vì network timeout
-When  client retry đúng key K và payload P trong retention window
-Then  API trả outcome của O theo replay policy
-And   không commit order mới
-And   không có duplicate logical side effect
+AC-CT-07 — Retry after timeout
+Given initial attempt with key K and payload P committed order O
+And   client received no response due to network timeout
+When  client retries exact key K and payload P within retention window
+Then  API returns O's outcome per replay policy
+And   no new order is committed
+And   no duplicate logical side effect occurs
 
-AC-CT-08 — Idempotency key bị dùng sai
-Given key K đã gắn với payload P thành công
-When  caller gửi cùng key K với payload Q có fingerprint khác
-Then  API trả 409 IDEMPOTENCY_KEY_CONFLICT
-And   không tạo hoặc thay đổi order do request Q
-And   kết quả gốc của K vẫn được giữ theo policy
+AC-CT-08 — Misused idempotency key
+Given key K is already bound to successful payload P
+When  caller sends same key K with payload Q having a different fingerprint
+Then  API returns 409 IDEMPOTENCY_KEY_CONFLICT
+And   no order is created or altered by request Q
+And   original outcome for K is preserved per policy
 
-AC-CT-09 — Phân quyền theo tenant
-Given tenant A có order O và tenant B có credential hợp lệ
-When  tenant B đọc O hoặc tạo order cho customer tenant A
-Then  API từ chối hoặc che resource theo policy đã công bố
-And   không lộ dữ liệu của tenant A
-And   không có cross-tenant write
+AC-CT-09 — Tenant-level authorization
+Given tenant A has order O and tenant B has valid credentials
+When  tenant B reads O or creates an order for tenant A's customer
+Then  API denies or hides the resource per published policy
+And   leaks no tenant A data
+And   causes no cross-tenant writes
 
-AC-CT-10 — Response schema phải ổn định
-Given hợp đồng OrderResponse có total.amount kiểu string
-When  provider trả 201 hoặc 200 cho order
-Then  body pass JSON Schema đã công bố
-And   amount không đổi sang JSON number
-And   trường required, status enum và createdAt format đúng
+AC-CT-10 — Stable response schema
+Given OrderResponse contract specifies total.amount as string
+When  provider returns 201 or 200 for an order
+Then  body passes the published JSON Schema
+And   amount does not change to a JSON number
+And   required fields, status enum, and createdAt format match
 
-AC-CT-11 — Data size và Unicode boundaries
-Given note cho phép tối đa 200 Unicode code points
-When  note có đúng 200 code points và tổng body không vượt 16 KiB
-Then  request hợp lệ ở lớp note.maxLength
-When  note có 201 code points
-Then  request bị từ chối bởi validation rule theo contract
+AC-CT-11 — Data size and Unicode boundaries
+Given note allows up to 200 Unicode code points
+When  note has exactly 200 code points and total body stays within 16 KiB
+Then  request is valid at the note.maxLength layer
+When  note has 201 code points
+Then  request is rejected by validation rules per contract
 
-AC-CT-12 — Phát hành không làm hỏng consumer cũ
-Given v1 còn được hỗ trợ và consumer dựa vào response schema v1
-When  provider thay đổi schema/validation trong release mới
-Then  contract diff đánh dấu các thay đổi có rủi ro
-And   provider và consumer contract tests của v1 vẫn đạt
-And   nếu có breaking change thì cần version/migration được phê duyệt
+AC-CT-12 — Releases must not break legacy consumers
+Given v1 remains supported and consumers rely on v1 response schemas
+When  provider modifies schemas/validation in a new release
+Then  contract diff flags risky changes
+And   v1 provider and consumer contract tests still pass
+And   any breaking change has an approved version/migration
 ```
 
-## 21. Bài tập tình huống và hướng giải
+## 21. Scenario Exercises and Solutions
 
-### Tình huống A — “POST trả 201 là đủ”
+### Scenario A — “POST returning 201 is enough”
 
-Người viết test chỉ assert `response.status === 201` rồi kết luận create order đã thành công.
+The test author asserts only `response.status === 201` and concludes order creation succeeded.
 
-**Hướng giải:** Kiểm `Location`, schema body, ID/status, tổng tiền theo catalog, GET theo Location và đúng một side effect. `201` mà order không tồn tại hoặc total sai vẫn là sai hợp đồng.
+**Solution:** Verify `Location`, body schema, ID/status, catalog-calculated total, GET via Location, and exactly one side effect. A `201` where the order does not exist or total is wrong still violates the contract.
 
-### Tình huống B — “Quantity 0 bị reject, mọi biên đã ổn”
+### Scenario B — “Quantity 0 rejected, all boundaries are fine”
 
-Team có một test `quantity=0` → `422`; chưa từng thử `1`, `100`, `101`.
+The team has one test `quantity=0` → `422`, never testing `1`, `100`, or `101`.
 
-**Hướng giải:** Dùng boundary value analysis: 0 invalid, 1 valid, 2 valid, 99 valid, 100 valid, 101 invalid; bổ sung wrong type/null/missing. Một test out-of-range chưa chứng minh ngưỡng trên/min đúng.
+**Solution:** Apply boundary value analysis: 0 invalid, 1 valid, 2 valid, 99 valid, 100 valid, 101 invalid; add wrong type/null/missing. One out-of-range test does not prove upper or min thresholds work.
 
-### Tình huống C — “Mọi 4xx đều là invalid request pass”
+### Scenario C — “Any 4xx means invalid request passed”
 
-Test gửi `quantity=0` nhưng token test đã hết hạn, server trả `401`; suite báo pass vì code nằm trong 400–499.
+The test sends `quantity=0` with an expired test token, the server returns `401`, and the suite passes because the code is in 400–499.
 
-**Hướng giải:** Test quantity cần token hợp lệ với quyền đủ; assert đúng `422 VALIDATION_FAILED` và field path. Test expired token riêng với payload hợp lệ và kỳ vọng `401`.
+**Solution:** Quantity tests require a valid, authorized token; assert exact `422 VALIDATION_FAILED` and field path. Test expired tokens separately with a valid payload expecting `401`.
 
-### Tình huống D — “Dữ liệu bị ghi dù response 422”
+### Scenario D — “Data written despite 422 response”
 
-API tạo record và phát event, rồi mới kiểm quantity nên trả `422` sau khi commit.
+The API creates the record and emits an event before checking quantity, returning `422` after commit.
 
-**Hướng giải:** Bổ sung assertion không có order/outbox event và kiểm transaction boundary. Sửa thứ tự validation/commit hoặc compensation theo kiến trúc; test HTTP status không đủ.
+**Solution:** Add assertions verifying zero orders/outbox events and inspect transaction boundaries. Fix validation-before-commit ordering or architecture compensation; HTTP status tests alone miss this.
 
-### Tình huống E — “20 item test lại lỗi duplicate SKU”
+### Scenario E — “20-item test fails with duplicate SKU”
 
-Muốn test `maxItems=20`, generator tạo 20 bản ghi `SKU-ABC123` giống nhau; server reject `DUPLICATE_SKU`.
+To test `maxItems=20`, the generator creates 20 identical `SKU-ABC123` items; the server rejects `DUPLICATE_SKU`.
 
-**Hướng giải:** Test maxItems phải dùng 20 SKU **khác nhau**, có trong catalog fixture. Kiểm duplicate SKU thành case khác; không nhầm lỗi domain thành lỗi maxItems.
+**Solution:** maxItems tests must use 20 **distinct** SKUs present in the catalog fixture. Test duplicate SKUs as a separate case; do not confuse a domain error with a maxItems check.
 
-### Tình huống F — “Unicode maxLength đo bằng UTF-16”
+### Scenario F — “Unicode maxLength measured in UTF-16”
 
-Client JavaScript dùng `note.length`, một số emoji tính 2 code units và bị reject sớm so với JSON Schema maxLength.
+A JavaScript client uses `note.length`; some emojis count as 2 code units and get rejected earlier than JSON Schema maxLength.
 
-**Hướng giải:** Xác định contract đếm Unicode code points, kiểm bằng phương pháp phù hợp như `Array.from(note).length` cho số code points và test emoji/combining marks. Giới hạn byte của body được áp riêng.
+**Solution:** Specify that the contract counts Unicode code points, verify via appropriate methods such as `Array.from(note).length`, and test emojis/combining marks. Body byte limits are enforced separately.
 
-### Tình huống G — “Một key, hai payload vẫn tạo hai đơn”
+### Scenario G — “One key, two payloads still create two orders”
 
-Client retry nhưng đổi số lượng từ 1 sang 2 trong khi dùng lại idempotency key cũ; API vẫn tạo order mới.
+Client retries while changing quantity from 1 to 2 under the old idempotency key; the API still creates a second order.
 
-**Hướng giải:** Key phải ràng buộc với fingerprint request và scope. Theo ví dụ, trả `409 IDEMPOTENCY_KEY_CONFLICT`; không có side effect mới. Test cả retry cùng payload và retry khác payload.
+**Solution:** Keys must bind to request fingerprints and scope. Per the example, return `409 IDEMPOTENCY_KEY_CONFLICT` with no new side effects. Test both same-payload retries and different-payload retries.
 
-### Tình huống H — “Hai instance xử lý cùng key”
+### Scenario H — “Two instances handle the same key”
 
-Hai `POST` với cùng key được gửi đồng thời tới hai instance; test tuần tự trước đó luôn xanh.
+Two `POST` requests with the same key hit two instances concurrently; earlier sequential tests always passed.
 
-**Hướng giải:** Dùng concurrency test với barrier trong môi trường thử, kiểm atomic claim/transaction/idempotency store dùng chung và số order cuối cùng bằng 1. Server có thể trả in-progress hoặc replay theo contract.
+**Solution:** Use concurrency tests with a barrier in a test environment, verifying shared atomic claims/transactions/idempotency stores and final order count equals 1. The server may return in-progress or replay per contract.
 
-### Tình huống I — “Schema đúng nhưng vẫn đọc được tenant khác”
+### Scenario I — “Schema valid yet able to read other tenant”
 
-`GET /orders/{id}` trả `200` và đúng `OrderResponse` cho cả token tenant A và tenant B.
+`GET /orders/{id}` returns `200` and a valid `OrderResponse` for both tenant A and tenant B tokens.
 
-**Hướng giải:** Đó là lỗi phân quyền cấp object. Test GET chéo tenant, kiểm status/response không lộ order và kiểm authz tại backend/gateway; schema validation không thể thay security test.
+**Solution:** That is an object-level authorization bug. Add cross-tenant GET tests checking status/response leak nothing and checking backend/gateway authz; schema validation cannot replace security tests.
 
-### Tình huống J — “Thêm field thì deepEqual fail”
+### Scenario J — “Adding a field breaks deepEqual”
 
-Server thêm optional field mới theo hợp đồng mở; test deep-equal nguyên JSON với fixture cũ fail.
+Server adds a new optional field under an open contract; deep-equal against the old JSON fixture fails.
 
-**Hướng giải:** Validate schema theo policy unknown fields, assert các field consumer phụ thuộc. Nếu v1 closed schema thì field mới cũng có thể breaking; không tự bỏ test mà phải kiểm contract cũ.
+**Solution:** Validate schema per unknown-fields policy and assert fields consumers depend on. If v1 has a closed schema, a new field may be breaking; never blindly delete tests—verify against the old contract.
 
-### Tình huống K — “Body lớn nhưng test vẫn qua vì không đo bytes”
+### Scenario K — “Large body passes because bytes weren’t measured”
 
-Test chỉ đếm `note` có 200 ký tự, không thử UTF-8 bytes sau serialize và decoded request limit.
+Tests only count `note` at 200 characters without checking serialized UTF-8 bytes and decoded request limits.
 
-**Hướng giải:** Phân biệt code points và body bytes, test `maxLength` và 16 KiB limit riêng. Nếu body threshold không thể chạm bằng request schema-valid, ghi rõ giới hạn và thiết kế phép thử ingress phù hợp.
+**Solution:** Separate code points from body bytes, testing `maxLength` and the 16 KiB limit independently. If the byte threshold cannot be reached by any schema-valid request, note the constraint and design an appropriate ingress check.
 
-### Tình huống L — “SDK mới xanh, SDK cũ crash”
+### Scenario L — “New SDK green, old SDK crashes”
 
-Provider đổi `total.amount` từ `string` sang `number`, cập nhật OpenAPI và test mới; consumer SDK cũ vẫn parse theo string.
+Provider changes `total.amount` from `string` to `number`, updating OpenAPI and new tests; legacy consumer SDK still parses as string.
 
-**Hướng giải:** Đây là ứng viên breaking change. So schema version, chạy consumer contract của version đang hỗ trợ và thực hiện migration/versioning thay vì sửa hết test để hợp code mới.
+**Solution:** That is a breaking-change candidate. Diff schema versions, run consumer contracts for supported versions, and apply migration/versioning instead of rewriting all tests to fit new code.
 
-### Tình huống M — “Gateway trả HTML khi unauthorized”
+### Scenario M — “Gateway returns HTML on unauthorized”
 
-Ứng dụng luôn trả Problem Details, nhưng gateway trả trang HTML cho `401`; unit tests trong service đều xanh.
+The application always returns Problem Details, yet the gateway returns an HTML page for `401`; service unit tests are all green.
 
-**Hướng giải:** Chạy provider contract test qua đúng ingress/gateway, kiểm media type/header/challenge. Chuẩn hóa lỗi gateway hoặc cập nhật contract có chủ đích; test service alone không bao phủ thực tế client nhận.
+**Solution:** Run provider contract tests through the real ingress/gateway, checking media types/headers/challenges. Standardize gateway errors or deliberately update the contract; testing the service alone misses what clients actually receive.
 
-### Tình huống N — “Số đo CI khiến test lúc xanh lúc đỏ”
+### Scenario N — “CI timing makes tests flip green and red”
 
-Suite fail ngẫu nhiên vì assert mọi response dưới 100 ms trên shared runner.
+The suite flakes randomly because it asserts every response under 100 ms on a shared runner.
 
-**Hướng giải:** Chuyển yêu cầu hiệu năng sang load/performance test có dataset, concurrency, percentile và môi trường ổn định; contract suite chức năng vẫn assert hành vi xác định, còn timeout/retry được kiểm bằng fault injection có kiểm soát.
+**Solution:** Move performance requirements to dedicated load/performance tests with stable datasets, concurrency, percentiles, and environments; keep functional contract suites asserting deterministic behavior, while testing timeouts/retries via controlled fault injection.
 
-## 22. Đánh giá chất lượng test suite bằng bằng chứng
+## 22. Evaluating Test Suite Quality with Evidence
 
-Một bộ kiểm thử tốt cần chứng minh rằng nó **đủ đại diện cho hợp đồng**, **bắt được lỗi có ý nghĩa** và **cho kết quả có thể tin**. Không nên đánh giá chỉ bằng con số số lượng test, số dòng code hoặc code coverage.
+A good test suite must prove it **adequately represents the contract**, **catches meaningful bugs**, and **produces trustworthy results**. Do not judge solely by test counts, lines of code, or code coverage.
 
-### 22.1. Lập bảng truy vết requirement → test → bằng chứng
+### 22.1. Build a Requirement → Test → Evidence Traceability Table
 
-| Requirement ID | Cam kết | Test IDs | Bằng chứng chạy cần giữ |
+| Requirement ID | Commitment | Test IDs | Execution Evidence to Retain |
 | --- | --- | --- | --- |
-| ORD-CREATE-01 | POST hợp lệ tạo order và trả `201/Location` | CT-01, CT-02, CT-72 | HTTP trace đã redacted, ID order test và state |
-| ORD-ITEMS-01 | `items` có 1–20 SKU duy nhất | CT-13–17, CT-50 | Kết quả validation và không side effect |
-| ORD-QTY-01 | `quantity` integer 1–100 | CT-18–26 | Status/code/path, state sau request |
-| ORD-SKU-01 | SKU theo pattern và tồn tại trong catalog | CT-32–36, CT-51 | Fixtures, errors đúng loại |
-| ORD-NOTE-01 | `note` optional/null/string ≤200 code points | CT-04–07, CT-37–38 | Unicode inputs, schema results |
-| ORD-AUTH-01 | Chỉ caller được phép mới tạo/đọc đơn | CT-61–65 | Principal/scope/tenant (không lộ token) |
-| ORD-IDEMP-01 | Retry cùng key không tạo duplicate | CT-11, CT-53, CT-66–68 | Outcome cũ, transaction/event counts |
-| ORD-ERROR-01 | Lỗi đúng status, Problem Details và code | CT-41–60, CT-70–71 | Header/body đã redacted và side effect |
-| ORD-COMPAT-01 | V1 còn tương thích với consumer được hỗ trợ | CT-76–78 | Schema diff, consumer contracts, migration decision |
+| ORD-CREATE-01 | Valid POST creates order and returns `201/Location` | CT-01, CT-02, CT-72 | Redacted HTTP trace, test order ID, and state |
+| ORD-ITEMS-01 | `items` has 1–20 unique SKUs | CT-13–17, CT-50 | Validation results and zero side effects |
+| ORD-QTY-01 | `quantity` integer 1–100 | CT-18–26 | Status/code/path, post-request state |
+| ORD-SKU-01 | SKU matches pattern and exists in catalog | CT-32–36, CT-51 | Fixtures, properly categorized errors |
+| ORD-NOTE-01 | `note` optional/null/string ≤200 code points | CT-04–07, CT-37–38 | Unicode inputs, schema outcomes |
+| ORD-AUTH-01 | Only authorized callers create/read orders | CT-61–65 | Principal/scope/tenant (no token leaked) |
+| ORD-IDEMP-01 | Retry same key creates no duplicates | CT-11, CT-53, CT-66–68 | Prior outcome, transaction/event counts |
+| ORD-ERROR-01 | Errors have exact status, Problem Details, and code | CT-41–60, CT-70–71 | Redacted headers/body and side effects |
+| ORD-COMPAT-01 | V1 remains compatible with supported consumers | CT-76–78 | Schema diff, consumer contracts, migration decision |
 
-Đây là **ma trận truy vết minh họa**, không phải kết quả đã thực thi. Việc map test IDs vào requirement cần được **bảo trì** mỗi khi contract thay đổi; không để “requirement có ID” nhưng không còn test chạy hoặc test đã bị skip.
+This is an **illustrative traceability matrix**, not executed test results. Mappings between test IDs and requirements must be **maintained** whenever the contract changes; avoid having “requirements with IDs” where no tests actually run or tests have been skipped.
 
-### 22.2. Chất lượng assertion
+### 22.2. Assertion Quality
 
-Mỗi test cần trả lời:
+Each test should answer:
 
-1. **Điều kiện ban đầu có đúng không?** Token, tenant, fixture, catalog, stock, key state.
-2. **Request có đúng một biến thay đổi như chủ đích không?**
-3. **Expected result có cụ thể không?** Exact status, media type, error code, path.
-4. **Response có được validate theo schema và semantics không?**
-5. **Có quan sát side effect đúng mức không?**
-6. **Nếu test fail, log/trace có đủ để chẩn đoán mà không lộ secret không?**
+1. **Are initial conditions right?** Token, tenant, fixture, catalog, stock, key state.
+2. **Does the request vary strictly one intended variable?**
+3. **Is the expected result specific?** Exact status, media type, error code, path.
+4. **Is the response validated against both schema and semantics?**
+5. **Are side effects observed at the right level?**
+6. **If the test fails, are logs/traces sufficient to diagnose without leaking secrets?**
 
-Một test âm tính trả đúng `422` nhưng không assert `code` và `errors.path` có thể bỏ sót trường hợp **bị reject vì nguyên nhân khác**. Một test dương tính có status `201` nhưng không đọc lại tài nguyên có thể bỏ sót lỗi commit.
+A negative test returning `422` without asserting `code` and `errors.path` can miss **rejection for the wrong reason**. A positive test returning `201` without reading back the resource can miss commit failures.
 
-### 22.3. Tỷ lệ flaky và khả năng chẩn đoán
+### 22.3. Flakiness Rate and Diagnosability
 
-Một contract suite nếu lúc xanh lúc đỏ vì network test không ổn định sẽ bị đội phát triển mất niềm tin. Cần ghi:
+If a contract suite flips green and red due to unstable test networks, developers lose trust in it. Record:
 
 - Test ID, operation, build version, contract version, fixture/seed, environment.
-- Request ID/trace ID để đối chiếu backend, **không ghi Authorization token hoặc payload PII**.
-- Kết quả expected/actual có redaction phù hợp.
-- Lỗi do setup/fixture, lỗi hạ tầng, lỗi product behavior được phân loại.
-- Mọi test bị skip/quarantine có owner, nguyên nhân và kế hoạch khắc phục.
+- Request ID/trace ID for backend correlation, **never logging Authorization tokens or PII payloads**.
+- Properly redacted expected/actual results.
+- Categorization of setup/fixture, infrastructure, or product-behavior errors.
+- Any skipped/quarantined test has an owner, reason, and remediation plan.
 
-Không “fix flaky” bằng cách thêm `sleep` cố định dài hơn mọi nơi. Ưu tiên **deterministic setup, fake clock, polling có deadline rõ khi eventually consistent, barrier cho concurrency và resource isolation**.
+Never “fix flakiness” by adding longer fixed `sleep` calls everywhere. Prefer **deterministic setup, fake clocks, bounded deadline polling for eventual consistency, barriers for concurrency, and resource isolation**.
 
-### 22.4. Release gate và ngoại lệ
+### 22.4. Release Gates and Exceptions
 
-Một chính sách phát hành có thể gồm:
+A release policy may include:
 
-| Điều kiện | Hành động |
+| Condition | Action |
 | --- | --- |
-| OpenAPI invalid hoặc `$ref` không resolve | Chặn phát hành |
-| Breaking contract change với phiên bản còn hỗ trợ | Chặn hoặc yêu cầu migration/approval |
-| Happy path `201` trả sai body/header | Chặn |
-| Security cross-tenant fail | Chặn, xử lý như lỗi bảo mật |
-| Negative request tạo side effect | Chặn, điều tra transaction/idempotency |
-| Contract test flaky do hạ tầng | Điều tra, sửa hạ tầng; không coi kết quả xanh là bằng chứng chắc chắn |
-| Performance regression theo SLO đã chốt | Theo performance gate riêng với profile/tải phù hợp |
+| Invalid OpenAPI or unresolved `$ref` | Block release |
+| Breaking contract change for supported versions | Block or require approved migration/exception |
+| Happy path `201` returns wrong body/header | Block |
+| Cross-tenant security failure | Block, triage as security vulnerability |
+| Negative request creates side effects | Block, investigate transactions/idempotency |
+| Contract test flaky due to infra | Investigate and fix infra; never treat green reruns as solid proof |
+| Performance regression against agreed SLO | Follow dedicated performance gate with proper profile/load |
 
-Những ngưỡng và cơ chế ngoại lệ phải do dự án quản trị; bài không áp một chuẩn release policy cho mọi tổ chức. Nhưng **không được coi hợp đồng đã kiểm chứng nếu những test cốt lõi chỉ bị skip**.
+Thresholds and exception workflows must be governed by the project; this lesson does not impose one universal release policy on all organizations. However, **never consider a contract verified if core tests were simply skipped**.
 
-## 23. Checklist trước khi công bố API
+## 23. Pre-Publication API Checklist
 
-1. **Nguồn hợp đồng:** OpenAPI/spec và hành vi nghiệp vụ có version, chủ sở hữu, review?
-2. **Operation:** method, URI, query, headers, media type và status đã rõ?
-3. **Happy path:** có ít nhất một kịch bản thành công đúng đại diện cho mỗi operation?
-4. **Response:** status chính xác, `Location`/headers, body schema và business values đều được kiểm?
-5. **Side effect:** sau thành công có đúng tài nguyên/giao dịch được tạo hoặc thay đổi?
-6. **Phân lớp input:** mỗi field quan trọng đã có equivalence classes hợp lệ/không hợp lệ?
-7. **Biên số:** min−1/min/min+1, max−1/max/max+1 cho integer hoặc các khoảng phù hợp?
-8. **Biên mảng:** missing/null/empty, min, max và max+1 được thử?
-9. **Biên string:** rỗng, Unicode, pattern, escaping, min/max và limit bytes được tách rõ?
-10. **Nullability:** phân biệt missing, `null`, `""`, `[]` và default runtime?
-11. **Sai kiểu:** string/number/boolean/object/array/null không bị tự ép ngoài contract?
-12. **Business rules:** duplicate SKU, SKU không tồn tại, uniqueness, tồn kho và trạng thái được kiểm?
-13. **HTTP negatives:** malformed JSON, `Content-Type` sai, `Accept` không hỗ trợ, method sai?
-14. **Error contract:** chính xác status, media type, `type/code` và field path, không dựa vào message text?
-15. **Không side effect khi lỗi:** database, outbox, event và payment đều có assertion theo policy?
-16. **Authentication:** missing/invalid/expired/audience token có test qua gateway thực?
-17. **Authorization:** thiếu scope, sai customer/tenant, field-level và object-level đều được kiểm?
-18. **Idempotency:** retry cùng key/payload, key khác payload, concurrency và retention được kiểm?
-19. **Consistency:** GET sau POST tuân đúng strong/eventual consistency được công bố?
-20. **Giới hạn:** body bytes, decompression, số item, tốc độ/`429` và quota được enforce đúng?
-21. **Security hygiene:** test credentials dùng môi trường riêng; không lộ token, PII hay stack trace?
-22. **Fixtures:** dữ liệu seed, token, clock, catalog và uniqueness namespace độc lập, tái lập?
-23. **Schema tests:** request và response validate theo OpenAPI/JSON Schema đúng version?
-24. **Consumer tests:** SDK/đối tác còn hỗ trợ được kiểm trước breaking changes?
-25. **CI:** lint/spec diff, provider/consumer verification và security tests được chạy trong release pipeline?
-26. **Tính phát hiện lỗi:** suite có bắt được mutation làm sai min/max, type, status hoặc quyền?
-27. **Flakiness:** test bị skip hoặc không ổn định có owner và kế hoạch xử lý?
-28. **Traceability:** requirement quan trọng có test ID, kết quả và bằng chứng không nhạy cảm?
-29. **Observability:** failure report đủ để chẩn đoán nhưng không log secret/PII?
-30. **Quyết định phát hành:** các thay đổi contract có owner, compatibility review và điều kiện rollout/rollback rõ?
+1. **Contract source:** Do OpenAPI/spec and business behaviors have versioning, owners, and reviews?
+2. **Operations:** Are methods, URIs, queries, headers, media types, and statuses explicit?
+3. **Happy path:** Does every operation have at least one valid representative success scenario?
+4. **Responses:** Are exact status, `Location`/headers, body schema, and business values checked?
+5. **Side effects:** After success, is the exact expected resource/transaction created or updated?
+6. **Input partitioning:** Does each key field have valid/invalid equivalence classes?
+7. **Numeric boundaries:** min−1/min/min+1, max−1/max/max+1 tested for integer or applicable ranges?
+8. **Array boundaries:** missing/null/empty, min, max, and max+1 exercised?
+9. **String boundaries:** empty, Unicode, patterns, escaping, min/max, and byte limits separated cleanly?
+10. **Nullability:** Missing, `null`, `""`, `[]`, and runtime defaults distinguished?
+11. **Wrong types:** string/number/boolean/object/array/null not auto-coerced outside contract?
+12. **Business rules:** duplicate SKUs, missing SKUs, uniqueness, stock, and states tested?
+13. **HTTP negatives:** malformed JSON, wrong `Content-Type`, unsupported `Accept`, wrong method tested?
+14. **Error contract:** exact status, media type, `type/code`, and field path checked, avoiding message prose checks?
+15. **No side effects on error:** database, outbox, events, and payments asserted per policy?
+16. **Authentication:** missing/invalid/expired/audience tokens tested through real gateway?
+17. **Authorization:** missing scopes, wrong customer/tenant, field-level, and object-level verified?
+18. **Idempotency:** same-key/same-payload retries, different-payload conflicts, concurrency, and retention tested?
+19. **Consistency:** GET after POST honors published strong/eventual consistency?
+20. **Limits:** body bytes, decompression, item counts, rate/`429`, and quotas enforced properly?
+21. **Security hygiene:** test credentials isolated; no token, PII, or stack trace leaks?
+22. **Fixtures:** seeded data, tokens, clocks, catalog, and uniqueness namespaces isolated and reproducible?
+23. **Schema tests:** requests and responses validated against the right OpenAPI/JSON Schema version?
+24. **Consumer tests:** supported SDKs/partners tested before breaking changes?
+25. **CI:** lint/spec diff, provider/consumer verification, and security tests run in release pipelines?
+26. **Fault detection:** does the suite catch mutations breaking min/max, types, status, or permissions?
+27. **Flakiness:** skipped or unstable tests have owners and remediation plans?
+28. **Traceability:** key requirements map to test IDs, outcomes, and nonsensitive evidence?
+29. **Observability:** failure reports diagnose cleanly without logging secrets/PII?
+30. **Release decision:** contract changes have owners, compatibility reviews, and clear rollout/rollback criteria?
 
-## Ghi nhớ
+## Takeaways
 
-**Kiểm thử hợp đồng API không dừng ở “gọi request hợp lệ thấy 200/201”.** Đường đi thành công cần kiểm từ HTTP status, headers, response schema đến **kết quả nghiệp vụ và side effect**; dữ liệu biên cần dùng **equivalence classes và boundary values**; yêu cầu không hợp lệ cần bị từ chối bằng **mã lỗi ổn định, thông tin an toàn và không có side effect ngoài ý muốn**.
+**API contract testing does not stop at “send a valid request and see 200/201.”** Happy paths must verify HTTP status, headers, and response schemas all the way through **business outcomes and side effects**; boundary values need **equivalence classes and boundary value analysis**; invalid requests must be rejected with **stable error codes, safe information, and zero unintended side effects**.
 
-Hãy bắt đầu từ một **hợp đồng có quy tắc rõ**, thiết kế fixture hợp lệ làm nền rồi thay từng biến để kiểm min/max, missing/null, type, Unicode, media type, quyền tenant và idempotency. Dùng OpenAPI/schema tests để giữ đúng hình dạng dữ liệu; dùng provider/consumer contracts và kiểm thử qua gateway để xác nhận **hệ thống thật** thực thi đúng cam kết. Sau cùng, liên kết requirement với test ID và release gate để bảo đảm khi API thay đổi, những tích hợp còn được hỗ trợ **không âm thầm hỏng, không mất dữ liệu và không tạo giao dịch trùng**.
+Start from a **contract with explicit rules**, design a valid baseline fixture, and mutate one variable at a time to test min/max, missing/null, types, Unicode, media types, tenant permissions, and idempotency. Use OpenAPI/schema tests to guard data shape; use provider/consumer contracts and gateway testing to prove the **real system** honors commitments. Finally, tie requirements to test IDs and release gates so that as the API evolves, supported integrations **do not silently break, lose data, or create duplicate transactions**.

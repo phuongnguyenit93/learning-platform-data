@@ -1,57 +1,57 @@
-# Kiểm tra phụ thuộc và tài nguyên khi nâng cấp MyBatis hoặc driver
+# Checking Dependencies and Resources When Upgrading MyBatis or Drivers
 
-Nâng một dòng version chưa bảo đảm ứng dụng sẽ chạy với đúng thư viện dự kiến. Version có thể bị BOM hoặc dependency management chi phối, một dependency bắc cầu có thể kéo thêm thư viện khác, và artifact cuối cùng có thể thiếu Mapper XML hoặc metadata mà cơ chế nạp lớp cần dùng.
+Bumping a version line does not guarantee the application will run with the intended libraries. Versions can be overridden by a BOM or dependency management, a transitive dependency can pull in another library, and the final artifact might lack Mapper XML files or metadata required by classloading.
 
-Với MyBatis, việc nâng cấp còn đi qua nhiều lớp: MyBatis lõi, MyBatis Spring, Spring Boot Starter nếu có, JDBC driver, connection pool, JDK và database server. Một tổ hợp biên dịch thành công vẫn có thể lỗi khi khởi động, bind tham số, đọc kết quả, chạy batch hoặc hoàn tất giao dịch.
+With MyBatis, an upgrade spans multiple layers: MyBatis core, MyBatis Spring, Spring Boot Starter if present, the JDBC driver, connection pool, JDK, and database server. A combination that compiles cleanly can still fail at startup, parameter binding, result reading, batch execution, or transaction completion.
 
-Bài này hướng dẫn kiểm tra chuỗi phụ thuộc và tài nguyên từ khai báo build đến runtime, sau đó xác minh các hợp đồng JDBC/MyBatis quan trọng trước khi triển khai.
+This article guides how to inspect the dependency and resource chain from build declarations to runtime, then verify key JDBC/MyBatis contracts before deploying.
 
-## 1. Xác định phạm vi thay đổi và đường tương thích
+## 1. Define Change Scope and Compatibility Paths
 
-Lập danh sách các thành phần liên quan:
+List all involved components:
 
-| Thành phần | Cần ghi nhận |
+| Component | What to Record |
 | --- | --- |
-| MyBatis core | Version khai báo, version resolve và version runtime |
-| MyBatis Spring | Tương thích với MyBatis và thế hệ Spring đang dùng |
-| Spring Boot Starter | Các dependency và cơ chế tự cấu hình đi kèm |
-| JDBC driver | Version thực tế, database server/JDK hỗ trợ, thuộc tính kết nối |
-| Connection pool | Version, integration và cách truyền thuộc tính xuống driver |
-| JDK | Version build và version chạy, mức bytecode, reflection/module |
-| Database | Sản phẩm, version server và cấu hình session liên quan |
-| Plugin/extension | Thư viện phụ thuộc API hoặc hành vi MyBatis |
+| MyBatis core | Declared version, resolved version, and runtime version |
+| MyBatis Spring | Compatibility with MyBatis and the Spring generation in use |
+| Spring Boot Starter | Accompanying dependencies and auto-configuration mechanisms |
+| JDBC driver | Actual version, supported database server/JDK, connection properties |
+| Connection pool | Version, integration, and how properties pass down to the driver |
+| JDK | Build and runtime versions, bytecode level, reflection/modules |
+| Database | Product, server version, and relevant session settings |
+| Plugins/extensions | Libraries relying on MyBatis APIs or internal behavior |
 
-Các bảng tương thích và ghi chú phát hành cần được kiểm tra cho đúng phiên bản mục tiêu. Không suy ra rằng hai thư viện có cùng major version thì tương thích, hoặc một patch version sẽ không ảnh hưởng hành vi đang sử dụng.
+Compatibility tables and release notes must be checked for the exact target versions. Do not assume two libraries sharing a major version are compatible, or that a patch version will not affect behavior you rely on.
 
-Nếu ứng dụng dùng Starter và BOM, ưu tiên hiểu tổ hợp phiên bản do chúng quản lý trước khi ép riêng MyBatis core lên một version khác. Ghi đè có thể hợp lệ, nhưng phải có bằng chứng tương thích và kiểm thử cho tổ hợp cuối cùng.
+If the application uses a Starter and BOM, understand the version set they manage before forcing MyBatis core to a different version on its own. Overrides can be valid, but require compatibility evidence and testing for the final combination.
 
-Giữ phạm vi nâng cấp rõ ràng. Nếu đồng thời đổi JDK, driver, framework và cách đóng gói, cần có các bước kiểm chứng đủ để phân biệt nguồn lỗi; một lần thay tất cả làm việc tìm nguyên nhân và rollback khó hơn.
+Keep upgrade scope clear. Changing JDK, driver, framework, and packaging simultaneously requires verification steps granular enough to isolate fault sources; changing everything at once makes root-cause analysis and rollback harder.
 
-## 2. Kiểm tra version được resolve, không chỉ version trong file build
+## 2. Check Resolved Versions, Not Only Build Files
 
 ### 2.1. Maven
 
-Ví dụ PowerShell dùng wrapper của dự án:
+PowerShell example using the project wrapper:
 
 ```powershell
 .\mvnw.cmd dependency:tree "-Dincludes=org.mybatis:*,org.mybatis.spring.boot:*,org.postgresql:postgresql,com.mysql:mysql-connector-j"
 ```
 
-Bộ lọc chỉ minh họa một số tọa độ phổ biến. Điều chỉnh theo driver, pool và extension thật; một dự án dùng driver khác hoặc tọa độ cũ cần bộ lọc phù hợp.
+The filter illustrates only a few common coordinates. Adjust for your actual driver, pool, and extensions; projects using other drivers or legacy coordinates need appropriate filters.
 
-Cần đọc:
+Read for:
 
-- Dependency nào đưa MyBatis/driver vào dự án.
-- Version cuối cùng được chọn.
-- Version nào bị bỏ qua do xung đột hoặc quản lý phụ thuộc.
-- Scope nào thực sự đưa thư viện vào runtime.
-- Dependency test có đang che một thiếu sót của dependency sản xuất không.
+- Which dependency brings MyBatis/driver into the project.
+- Final selected version.
+- Versions omitted due to conflicts or dependency management.
+- Which scope actually places the library onto runtime.
+- Whether test dependencies are masking a missing production dependency.
 
-Khi version bị quản lý bởi parent/BOM, xem effective configuration của module tạo artifact. Một thuộc tính version được khai báo nhưng không được dependency tham chiếu sẽ không tạo ra thay đổi mong muốn.
+When versions are managed by a parent/BOM, inspect the effective configuration of the artifact-producing module. A version property declared without being referenced by a dependency will not produce the intended change.
 
 ### 2.2. Gradle
 
-Ví dụ:
+Example:
 
 ```powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
@@ -59,45 +59,45 @@ Ví dụ:
 .\gradlew.bat dependencyInsight --dependency postgresql --configuration runtimeClasspath
 ```
 
-Với nhiều module, chạy trên module ứng dụng tương ứng, chẳng hạn tác vụ của `:app`. `runtimeClasspath` là ví dụ cho source set Java thông thường; dùng configuration thực tế nếu dự án có cấu trúc khác.
+In multi-module builds, run against the application module, such as `:app` tasks. `runtimeClasspath` is an example for a standard Java source set; use the actual configuration if the project structure differs.
 
-`dependencyInsight` giúp biết lý do version được chọn, gồm constraint, platform hoặc quy tắc resolution. Không giả định Maven và Gradle luôn giải quyết xung đột theo cùng một cách.
+`dependencyInsight` explains why a version was chosen, including constraints, platforms, or resolution rules. Do not assume Maven and Gradle always resolve conflicts identically.
 
-### 2.3. Giữ build có thể tái lập
+### 2.3. Keep Builds Reproducible
 
-Dùng version xác định và cơ chế lock/constraint đang được dự án áp dụng. Các version động hoặc dependency snapshot làm kết quả build có thể đổi dù mã ứng dụng không đổi.
+Use deterministic versions and whatever locking/constraint mechanism the project enforces. Dynamic versions or snapshot dependencies allow build outputs to shift even when application code stays unchanged.
 
-Lưu bằng chứng dependency trước và sau trong hồ sơ nâng cấp của dự án. Đặc biệt kiểm tra thay đổi ngoài dự kiến: một lần nâng Starter có thể cập nhật nhiều dependency hơn MyBatis core.
+Archive before-and-after dependency evidence in the project's upgrade record. Especially watch for unexpected changes: bumping a Starter can update more dependencies than MyBatis core alone.
 
-## 3. Kiểm tra artifact thực sự sẽ triển khai
+## 3. Inspect the Actual Deployable Artifact
 
-Dependency tree là bằng chứng ở bước build, chưa phải toàn bộ nội dung runtime. Artifact có thể được biến đổi bởi repackage, shading, assembly hoặc quy trình container.
+The dependency tree is build-time evidence, not the complete runtime payload. Artifacts can be transformed by repackaging, shading, assembly, or container builds.
 
-Với JAR, có thể liệt kê các entry liên quan:
+For a JAR, list relevant entries:
 
 ```powershell
 jar tf '.\target\app.jar' |
     Select-String 'mybatis|postgresql|mysql-connector|mappers/|mybatis-config.xml'
 ```
 
-Thay bằng artifact thực tế, kể cả JAR trong `build/libs` nếu dùng Gradle. Với Spring Boot executable JAR, thư viện thường ở `BOOT-INF/lib`, tài nguyên ứng dụng thường ở `BOOT-INF/classes`.
+Substitute the actual artifact, including JARs in `build/libs` for Gradle. In a Spring Boot executable JAR, libraries typically reside under `BOOT-INF/lib`, and application resources under `BOOT-INF/classes`.
 
-Cần xác nhận:
+Confirm:
 
-1. Có đúng các dependency mong đợi, không còn một bản cũ ngoài ý muốn.
-2. Mapper XML và file cấu hình cần thiết có trong artifact/runtime classpath.
-3. Artifact được đưa vào image/gói triển khai đúng là artifact vừa kiểm tra.
-4. Lệnh khởi động dùng đúng cơ chế của kiểu artifact.
+1. Expected dependencies are present, with no unintended older version remaining.
+2. Required Mapper XML and configuration files exist in the artifact/runtime classpath.
+3. The artifact placed into the deployment image/package is the exact one inspected.
+4. The startup command uses the right launcher mechanism for the artifact type.
 
-Nếu Mapper XML hoặc metadata nằm trong dependency, danh sách entry của JAR ngoài không liệt kê đệ quy nội dung mọi JAR lồng bên trong. Kiểm tra JAR dependency tương ứng khi cần.
+If Mapper XML or metadata lives inside a dependency, listing entries of the outer JAR does not recursively list contents of nested JARs. Inspect the relevant dependency JAR when needed.
 
-Tên file JAR giúp định hướng nhưng không thay thế mọi kiểm chứng version. Một artifact được đổi tên, shading hoặc chứa metadata không đầy đủ có thể làm việc suy luận từ tên file sai.
+JAR filenames provide orientation but do not replace version verification. A renamed, shaded, or metadata-incomplete artifact can make filename-based inference wrong.
 
-## 4. Xác minh thư viện đang chạy bằng metadata runtime
+## 4. Verify Running Libraries via Runtime Metadata
 
-### 4.1. Nguồn nạp lớp
+### 4.1. Class Loading Source
 
-Có thể lấy nguồn của lớp MyBatis như một dữ liệu chẩn đoán:
+You can retrieve the source location of a MyBatis class as diagnostic data:
 
 ```java
 import java.security.CodeSource;
@@ -118,13 +118,13 @@ String myBatisVersion =
     SqlSession.class.getPackage().getImplementationVersion();
 ```
 
-`Implementation-Version` có thể là `null` nếu manifest hoặc cách đóng gói không cung cấp. Đường dẫn nguồn cũng phụ thuộc classloader và kiểu artifact; giữ nó như một bằng chứng chẩn đoán, không viết logic nghiệp vụ phân tích chuỗi URL đó.
+`Implementation-Version` can be `null` if the manifest or packaging omits it. The source path also depends on the classloader and artifact type; keep it as diagnostic evidence rather than writing business logic that parses that URL string.
 
-Khi có nhiều classloader hoặc dependency cũ được thêm qua môi trường chạy, nguồn nạp lớp giúp phân biệt artifact dự kiến với thư viện thực sự đã được chọn.
+When multiple classloaders exist or old dependencies are injected by the runtime environment, class source locations distinguish the intended artifact from the library actually loaded.
 
-### 4.2. Driver và database của connection đang dùng
+### 4.2. Driver and Database of the Active Connection
 
-Lấy metadata từ một connection thực sự của datasource cần kiểm tra:
+Read metadata from an actual connection obtained from the datasource under check:
 
 ```java
 DatabaseMetaData metadata = connection.getMetaData();
@@ -135,72 +135,72 @@ String databaseName = metadata.getDatabaseProductName();
 String databaseVersion = metadata.getDatabaseProductVersion();
 ```
 
-Các kiểu thuộc `java.sql`; connection được cấp và giải phóng theo mô hình quản lý tài nguyên của ứng dụng.
+These types come from `java.sql`; acquire and release the connection according to the application's resource management model.
 
-Đây là metadata của kết nối đang sử dụng. Việc chỉ liệt kê các driver đã được nạp vào `DriverManager` chưa chứng minh driver nào đang phục vụ một datasource cụ thể. `connection.getClass()` cũng thường cho thấy lớp proxy của pool thay vì lớp driver gốc.
+This is metadata of the active connection. Listing drivers loaded in `DriverManager` alone does not prove which driver serves a specific datasource. `connection.getClass()` also usually reveals the pool's proxy class rather than the underlying driver class.
 
-Với nhiều datasource, kiểm tra từng datasource. Ghi tên/version cần thiết, tránh đưa credential hoặc URL chứa bí mật vào log.
+With multiple datasources, inspect each datasource. Record necessary names/versions while avoiding putting credentials or URLs with secrets into logs.
 
-## 5. Kiểm kê tài nguyên MyBatis và tài nguyên driver
+## 5. Inventory MyBatis Resources and Driver Resources
 
 ### 5.1. Mapper XML
 
-Đường dẫn dự kiến cần ổn định giữa các bản build, ví dụ:
+Expected paths should stay stable across builds, for example:
 
 ```text
 mappers/orders/OrderMapper.xml
 ```
 
-Ở cây nguồn, file có thể nằm tại:
+In the source tree, the file might sit at:
 
 ```text
 src/main/resources/mappers/orders/OrderMapper.xml
 ```
 
-Trong Spring Boot executable JAR, entry có thể là:
+Inside a Spring Boot executable JAR, the entry might be:
 
 ```text
 BOOT-INF/classes/mappers/orders/OrderMapper.xml
 ```
 
-Cấu hình tra cứu classpath vẫn dùng đường dẫn tài nguyên, không thêm tiền tố vật lý `BOOT-INF/classes`.
+Classpath lookup configurations still use the resource path without prepending the physical `BOOT-INF/classes` prefix.
 
-Nâng plugin build hoặc đổi cấu trúc module có thể làm lộ một cấu hình resource trước đó phụ thuộc IDE. Đặc biệt chú ý XML nằm cạnh `.java` nhưng chưa được khai báo là tài nguyên, hoặc XML chỉ nằm trong `src/test/resources`.
+Upgrading build plugins or restructuring modules can expose a resource setup that previously relied on the IDE. Watch especially for XML sitting next to `.java` files without being declared as resources, or XML placed only in `src/test/resources`.
 
-### 5.2. File cấu hình và profile
+### 5.2. Configuration Files and Profiles
 
-Kiểm tra các nguồn cấu hình thực sự được dùng:
+Inspect the configuration sources actually used:
 
-- `mybatis-config.xml` nếu có.
-- `application.yml` và profile đang hoạt động.
-- Cấu hình bên ngoài hoặc biến môi trường ghi đè.
-- Cấu hình Java tự tạo `SqlSessionFactory`.
+- `mybatis-config.xml` if present.
+- `application.yml` and active profiles.
+- External configuration or overriding environment variables.
+- Java configuration manually constructing `SqlSessionFactory`.
 
-Đối chiếu tên thuộc tính và cách binding của phiên bản Starter mục tiêu. Một thuộc tính không còn được đọc có thể không gây lỗi biên dịch nhưng làm mất cấu hình handler, mapper location hoặc timeout mong đợi.
+Verify property names and binding behavior for the target Starter version. A property no longer read may cause no compilation error while silently dropping expected handlers, mapper locations, or timeouts.
 
-Tránh duy trì hai nguồn cùng cấu hình một nội dung mà không biết nguồn nào hiệu lực. Với factory tạo thủ công, xác nhận nó nhận các tài nguyên và setting cần thiết thay vì mặc định mọi thuộc tính tự cấu hình sẽ tự áp dụng.
+Avoid maintaining two sources configuring the same setting without knowing which takes precedence. For manually constructed factories, confirm they receive required resources and settings rather than assuming auto-configuration properties apply automatically.
 
-### 5.3. TypeHandler, alias và plugin
+### 5.3. TypeHandlers, Aliases, and Plugins
 
-Các package scan và tên lớp trong XML phải còn đúng sau refactor hoặc đổi dependency. Kiểm tra các lớp tùy chỉnh có trong runtime artifact và có thể được tạo theo cơ chế đang dùng.
+Package scans and class names in XML must remain valid after refactors or dependency changes. Verify custom classes exist in the runtime artifact and can be instantiated by the active mechanism.
 
-Một handler có trong source chưa chứng minh nó đã đăng ký trong đúng `Configuration`. Một plugin biên dịch được chưa chứng minh chữ ký method chặn, thứ tự plugin và SQL rewrite vẫn đúng trên phiên bản mới.
+A handler present in source does not prove it is registered in the right `Configuration`. A compiling plugin does not prove intercepted method signatures, plugin ordering, and SQL rewrites still hold on the new version.
 
-### 5.4. Service descriptor và đóng gói đặc biệt
+### 5.4. Service Descriptors and Special Packaging
 
-JDBC driver có thể được khám phá qua service provider metadata như:
+JDBC drivers may be discovered via service provider metadata such as:
 
 ```text
 META-INF/services/java.sql.Driver
 ```
 
-Nếu ứng dụng dựa vào cơ chế này, shading/assembly phải giữ hoặc hợp nhất descriptor phù hợp. Một cấu hình driver class tường minh có đường nạp khác; vì vậy không kết luận mọi lỗi driver đều do descriptor thiếu.
+If the application relies on this mechanism, shading/assembly must preserve or merge descriptors appropriately. Explicit driver-class configuration follows a different loading path; do not blame every driver error on a missing descriptor.
 
-Với native image hoặc đóng gói có xử lý reflection/resources riêng, kiểm tra metadata và quy trình được dùng cho chính kiểu artifact đó. Một JAR chạy được trên JVM không tự chứng minh native image có đủ Mapper XML và constructor metadata.
+For native images or packaging with custom reflection/resource processing, verify metadata and build steps specific to that artifact type. A JAR running on the JVM does not prove a native image contains all Mapper XML and constructor metadata.
 
-## 6. Phát hiện tài nguyên trùng và lớp bị trộn phiên bản
+## 6. Detecting Duplicate Resources and Mixed Library Versions
 
-Một logical resource path có thể xuất hiện ở nhiều dependency. Có thể kiểm tra một đường dẫn cụ thể:
+One logical resource path can appear across multiple dependencies. You can inspect a specific path:
 
 ```java
 ClassLoader loader = OrderMapper.class.getClassLoader();
@@ -212,79 +212,79 @@ while (resources.hasMoreElements()) {
 }
 ```
 
-Các kiểu `Enumeration` và `URL` thuộc `java.util` và `java.net`. Đoạn mã chỉ minh họa chẩn đoán; dùng logger có phạm vi trong ứng dụng thật.
+`Enumeration` and `URL` belong to `java.util` and `java.net`. The snippet illustrates diagnostics only; use a scoped logger in real applications.
 
-Nhiều kết quả là tín hiệu cần kiểm tra quyền sở hữu tài nguyên. Nếu hai XML cùng namespace và statement id đều được nạp, có thể gặp lỗi khai báo trùng. Nếu chỉ một bản được chọn theo classpath, một bản cũ có thể làm hành vi khác với mã đang xem.
+Multiple matches signal that resource ownership needs inspection. If two XML files with identical namespaces and statement IDs are both loaded, duplicate declaration errors may occur. If only one is picked by classpath order, an older copy may cause behavior to diverge from the code you are reading.
 
-Tương tự, một thư viện có thể tồn tại ngoài artifact do classpath khởi động hoặc cơ chế container. Xác minh nguồn nạp lớp và danh sách dependency thực tế thay vì thêm tiếp exclusion theo phỏng đoán.
+Similarly, a library may exist outside the artifact via startup classpaths or container mechanisms. Verify classloading sources and actual dependency lists instead of adding exclusions by guesswork.
 
-| Lỗi runtime | Hướng kiểm tra |
+| Runtime Error | Inspection Direction |
 | --- | --- |
-| `NoSuchMethodError` | Tổ hợp thư viện không tương thích nhị phân hoặc lớp cũ được nạp |
-| `ClassNotFoundException` | Thiếu dependency runtime, sai tên lớp hoặc đổi package |
-| `UnsupportedClassVersionError` | JDK chạy không hỗ trợ mức bytecode của thư viện |
-| Lỗi truy cập reflection/module | JDK, cấu trúc lớp và khả năng hỗ trợ của phiên bản đang dùng |
-| Không tìm thấy mapped statement | XML/annotation chưa nạp, namespace/id hoặc factory sai |
-| Statement trùng | Tài nguyên/đăng ký trùng hoặc hai nguồn cùng khai báo |
+| `NoSuchMethodError` | Binary-incompatible library mix or stale class loaded |
+| `ClassNotFoundException` | Missing runtime dependency, wrong class name, or package change |
+| `UnsupportedClassVersionError` | Runtime JDK does not support the library's bytecode level |
+| Reflection/module access errors | JDK, class structure, and supported version capabilities |
+| Mapped statement not found | Unloaded XML/annotations, wrong namespace/ID, or wrong factory |
+| Duplicate statement | Duplicate resources/registrations or two sources declaring the same statement |
 
-## 7. Kiểm thử các hợp đồng JDBC thường thay đổi biểu hiện
+## 7. Testing JDBC Contracts Whose Behavior Often Shifts
 
-### 7.1. Bind tham số và SQL động
+### 7.1. Parameter Binding and Dynamic SQL
 
-Kiểm tra tham số null, danh sách rỗng, danh sách lớn, `<foreach>`, `<bind>` và các nhánh động quan trọng. Ghi SQL cuối cùng cùng thứ tự và kiểu bind khi có khác biệt.
+Test null parameters, empty lists, large lists, `<foreach>`, `<bind>`, and critical dynamic branches. Capture final SQL along with bind order and types when differences arise.
 
-Driver có thể phản ứng khác với cách đặt null hoặc biểu diễn một kiểu đặc thù. Nếu một mapping cần JDBC type rõ ràng, khai báo theo kiểu dữ liệu đúng. Không đổi một setting null toàn cục chỉ để làm một statement hết lỗi mà chưa kiểm tra tác động còn lại.
+Drivers can react differently to null handling or specific type representations. If a mapping requires an explicit JDBC type, declare the accurate data type. Do not flip a global null setting just to silence one statement without checking remaining impact.
 
-### 7.2. Kết quả, constructor và TypeHandler
+### 7.2. Results, Constructors, and TypeHandlers
 
-Xác minh alias/nhãn cột, JavaBean hoặc constructor mapping, enum và các kiểu domain tùy chỉnh. Với JSON, UUID, ARRAY hoặc kiểu đặc thù database, kiểm thử bằng driver và server mục tiêu.
+Verify column aliases/labels, JavaBean or constructor mapping, enums, and custom domain types. For JSON, UUID, ARRAY, or database-specific types, test with the target driver and server.
 
-Các giá trị nên có cả null, chuỗi Unicode, số ở giới hạn miền dữ liệu và dữ liệu không hợp lệ theo quy tắc domain. “Không ném exception” chưa đủ nếu giá trị được chuyển đổi sai.
+Test values should include nulls, Unicode strings, numeric boundary values, and domain-invalid inputs. "Throws no exception" is insufficient if values convert incorrectly.
 
-### 7.3. Decimal và thời gian
+### 7.3. Decimals and Temporal Types
 
-Kiểm tra precision/scale, làm tròn và phạm vi số. Với thời gian, phân biệt `LocalDateTime`, `Instant`, `OffsetDateTime` và kiểu SQL có hoặc không có timezone.
+Verify precision/scale, rounding, and numeric ranges. For temporal types, distinguish `LocalDateTime`, `Instant`, `OffsetDateTime`, and SQL types with or without timezones.
 
-Ghi rõ timezone/session setting dùng khi thử. Cùng một chuỗi hiển thị chưa chắc biểu thị cùng thời điểm, và thay driver có thể làm một giả định ngầm trước đây lộ ra.
+Record the timezone/session settings used during testing. Identical display strings may not represent the same instant, and changing drivers can expose previously hidden assumptions.
 
-### 7.4. Generated keys và batch
+### 7.4. Generated Keys and Batches
 
-Kiểm tra id sinh ra được gán đúng object và đúng hàng, gồm trường hợp ghi nhiều hàng/batch nếu ứng dụng dùng.
+Verify generated IDs populate the right object and row, including multi-row/batch inserts if used.
 
-Kết quả JDBC batch không phải luôn cung cấp số dòng chính xác cho từng statement. Có thể có giá trị biểu thị thành công nhưng không biết số dòng, hoặc lỗi theo cơ chế driver. Kiểm thử cả thành công và thất bại từng phần theo giao dịch đã thiết kế.
+JDBC batch results do not always provide exact row counts per statement. You may see markers indicating success with unknown row count, or driver-specific failure behavior. Test both full success and partial failure under the designed transaction model.
 
-Không tự retry một batch chỉ vì chưa nhận được kết quả như cũ mà chưa biết phần nào đã được thực thi và commit. Idempotency và ranh giới giao dịch quyết định đường phục hồi.
+Do not automatically retry a batch merely because results differ from before without knowing what executed and committed. Idempotency and transaction boundaries dictate recovery paths.
 
-### 7.5. Giao dịch và lỗi
+### 7.5. Transactions and Errors
 
-Xác minh commit, rollback, timeout/cancel và khả năng tái sử dụng connection sau lỗi. Với Spring, transaction manager phải quản lý đúng datasource và factory phải tiếp tục dùng cơ chế giao dịch phù hợp.
+Verify commit, rollback, timeout/cancel, and connection reuse after errors. With Spring, the transaction manager must manage the right datasource and the factory must continue using the proper transaction mechanism.
 
-Kiểm tra cách exception được phân loại/translate ở các luồng quan trọng. Việc so khớp nguyên chuỗi thông báo lỗi từ driver thường mong manh; dùng loại lỗi và mã phù hợp với chiến lược của ứng dụng.
+Inspect how exceptions are classified/translated in critical flows. Matching verbatim driver error strings is fragile; use exception types and codes aligned with application strategy.
 
-Khi mất kết nối ở thời điểm commit, kết quả có thể chưa được ứng dụng xác nhận chắc chắn. Quy trình xử lý cần biết cách đối chiếu hoặc sử dụng tính idempotent, không mặc định mọi lỗi connection đều có nghĩa database chưa ghi gì.
+When connections drop at commit time, the outcome may remain unconfirmed by the application. Handling procedures need reconciliation or idempotency, rather than assuming every connection error means the database wrote nothing.
 
-## 8. Kiểm thử phần vận hành có thể không lộ ở unit test
+## 8. Testing Operational Behaviors Unexposed by Unit Tests
 
-| Hành vi | Cần kiểm tra |
+| Behavior | What to Verify |
 | --- | --- |
-| Fetch và Cursor | Driver có thực sự lấy theo đợt, vòng đời session/cursor còn hợp lệ |
-| Bộ nhớ | Peak khi đọc/mapping/serialize và khả năng giữ graph trong cache |
-| Prepared statement | Kiểu bind, cách prepare và hiệu năng với dữ liệu lệch |
-| Connection pool | Acquire, usage, validation và lỗi tạo connection |
-| Timeout | Đơn vị, phạm vi và trạng thái connection/giao dịch sau timeout |
-| TLS/xác thực | Tổ hợp cấu hình được driver/server hỗ trợ và yêu cầu bảo mật của môi trường |
-| Cache/plugin | Key, invalidation, SQL rewrite và thứ tự plugin |
-| Nhiều datasource | Mỗi driver/factory/manager có cấu hình đúng và không bị trộn |
+| Fetch and Cursor | Does the driver actually fetch in chunks; do session/cursor lifecycles stay valid? |
+| Memory | Peaks during reading/mapping/serialization and object retention in caches |
+| Prepared statements | Bind types, preparation strategy, and performance with skewed data |
+| Connection pool | Acquire, usage, validation, and connection creation errors |
+| Timeouts | Units, scope, and connection/transaction state after timeout |
+| TLS/authentication | Combinations supported by driver/server and environment security requirements |
+| Cache/plugins | Keys, invalidation, SQL rewrites, and plugin ordering |
+| Multiple datasources | Each driver/factory/manager configured properly and isolated |
 
-Tham số URL hoặc thuộc tính connection có thể có tên, đơn vị và ý nghĩa riêng theo driver. Đối chiếu cấu hình với phiên bản mục tiêu, gồm giá trị mặc định mà ứng dụng trước đây dựa vào.
+URL parameters or connection properties can have driver-specific names, units, and semantics. Cross-check configuration against target versions, including defaults the application previously relied upon.
 
-Nếu kết nối thất bại sau nâng cấp do xác thực/TLS, điều tra cấu hình được hỗ trợ và trust material tương ứng. Làm cho một kết nối “chạy được” bằng việc vô hiệu hóa kiểm tra không chứng minh cấu hình vận hành đã đúng.
+If connections fail after upgrading due to authentication/TLS, investigate supported settings and corresponding trust material. Making a connection "work" by disabling verification does not prove an operationally sound configuration.
 
-Hiệu năng nên được đo trên cả đường thường và các tình huống biên: nhiều hàng, batch lớn, thời gian chờ lock, cache miss và concurrency đại diện. Một unit test dùng mock JDBC không thể xác nhận các hành vi đó.
+Performance should be measured on both normal paths and edge cases: high row counts, large batches, lock waits, cache misses, and representative concurrency. Unit tests using mock JDBC cannot verify these behaviors.
 
-## 9. Một số kiểm tra khởi động có mục tiêu
+## 9. Targeted Startup Checks
 
-Có thể xác minh các statement quan trọng trong factory:
+You can verify critical statements in the factory:
 
 ```java
 String statementId =
@@ -300,58 +300,58 @@ if (!registered) {
 }
 ```
 
-Kiểm tra này không thực thi SQL và không xác nhận toàn bộ hợp đồng database. Nó hữu ích để phát hiện tài nguyên/đăng ký bị mất trước khi một request thật đi tới method đó.
+This check neither executes SQL nor validates the full database contract. It helps detect missing resources/registrations before a live request hits that method.
 
-Với TypeHandler dựa vào đăng ký toàn cục, kiểm tra đúng Java/JDBC type trong registry của factory đang dùng. Nếu mapping chỉ định handler trực tiếp, đọc mapping đó thay vì chỉ dựa vào một phép tra registry.
+For TypeHandlers relying on global registration, check the exact Java/JDBC type in the active factory's registry. If a mapping specifies a handler directly, inspect that mapping rather than relying solely on a registry lookup.
 
-Các kiểm tra khởi động nên tập trung vào các ranh giới quan trọng. Không chạy hàng loạt truy vấn ghi trên môi trường thật chỉ để chứng minh dependency đã nâng thành công.
+Startup checks should focus on key boundaries. Do not run bulk write queries in live environments merely to prove dependencies upgraded successfully.
 
-## 10. Chạy kiểm thử bằng bản đóng gói
+## 10. Running Tests Against the Packaged Build
 
-Một lần chạy từ IDE hoặc test classpath có thể thấy tài nguyên và dependency mà artifact sản xuất không có. Sau khi kiểm thử mã nguồn:
+Running from an IDE or test classpath can expose resources and dependencies absent from the production artifact. After source-level tests:
 
-1. Build theo quy trình phát hành của dự án.
-2. Kiểm tra dependency và tài nguyên trong artifact cuối cùng.
-3. Khởi động artifact với JDK, profile và cấu hình tương đương môi trường đích.
-4. Lấy metadata runtime xác nhận MyBatis/driver dự kiến.
-5. Thực hiện các luồng đọc/ghi trên database kiểm thử.
-6. Quan sát log khởi tạo, pool, transaction, exception và kết quả nghiệp vụ.
+1. Build following the project's release pipeline.
+2. Inspect dependencies and resources inside the final artifact.
+3. Launch the artifact with JDK, profiles, and configuration matching the target environment.
+4. Query runtime metadata to confirm expected MyBatis/driver versions.
+5. Exercise read/write flows against a test database.
+6. Observe startup logs, pool, transactions, exceptions, and business outcomes.
 
-Với Spring Boot executable JAR, dùng cơ chế launcher phù hợp, thường là `java -jar`. Với container, xác nhận image chứa đúng JAR và phiên bản image đang chạy đúng bản ứng viên.
+For Spring Boot executable JARs, use the appropriate launcher, typically `java -jar`. For containers, verify the image holds the right JAR and the running image matches the candidate build.
 
-Nếu native image hoặc một gói triển khai khác là sản phẩm phát hành thực tế, kiểm thử chính sản phẩm đó. Không thay bằng một JAR thông thường rồi coi kiểm chứng đã đầy đủ.
+If a native image or another packaging format is the actual release artifact, test that exact artifact. Do not substitute a regular JAR and consider verification complete.
 
-## 11. Triển khai có đối chiếu và đường quay lại
+## 11. Deployment with Baseline Comparison and Rollback Path
 
-Một kế hoạch nâng cấp có thể gồm:
+An upgrade plan can follow:
 
 ```text
-Bản hiện tại
-   -> ghi nhận dependency/runtime/resource baseline
-   -> build ứng viên
-   -> kiểm thử tương thích và đóng gói
-   -> thử tải đại diện
-   -> triển khai phạm vi có kiểm soát
-   -> đối chiếu metrics và hành vi
-   -> mở rộng theo quy trình phát hành
+Current build
+   -> record dependency/runtime/resource baseline
+   -> build candidate
+   -> compatibility and packaged artifact tests
+   -> representative load test
+   -> controlled-scope rollout
+   -> compare metrics and behavior
+   -> expand per release process
 ```
 
-So sánh trước/sau theo cùng phạm vi: tỷ lệ lỗi, loại exception, query count, độ trễ, pool wait/usage, thời gian giao dịch và bộ nhớ. Ít lỗi khởi động không đủ để xác nhận driver không làm thay đổi đường batch hoặc thời gian cancel dưới tải.
+Compare before/after over equivalent scope: error rates, exception types, query counts, latency, pool wait/usage, transaction durations, and memory. Clean startup logs alone do not prove the driver did not alter batch paths or cancellation timings under load.
 
-Giữ artifact trước đó và cấu hình cần thiết để quay lại theo quy trình dự án. Nếu có thay đổi schema hoặc biểu diễn dữ liệu, xác định bản cũ có còn đọc/ghi đúng sau khi ứng viên đã chạy hay không.
+Retain the previous artifact and needed configuration to roll back per project procedures. If schema or data representation changed, verify whether the older version still reads/writes properly after the candidate has run.
 
-Tách các thay đổi schema phá vỡ tương thích khỏi một lần nâng thư viện thuần túy khi có thể. Khả năng khôi phục phụ thuộc dữ liệu và cấu hình, không chỉ việc đổi lại một dòng version.
+Decouple breaking schema changes from a pure library upgrade whenever possible. Recoverability depends on data and configuration, not merely reverting one version line.
 
-## 12. Hồ sơ bằng chứng tối thiểu
+## 12. Minimum Evidence Record
 
-| Nhóm | Bằng chứng |
+| Category | Evidence |
 | --- | --- |
-| Phạm vi | Thành phần/version trước và sau, lý do nâng |
-| Resolution | Dependency tree/insight và các thay đổi bắc cầu |
-| Artifact | Định danh bản build và tài nguyên/driver được đóng gói |
-| Runtime | Nguồn nạp lớp khi cần, metadata driver/server/JDK |
-| Tính đúng | Kết quả các luồng bind, mapping, batch, giao dịch quan trọng |
-| Vận hành | So sánh tải, độ trễ, lỗi, pool, bộ nhớ và timeout |
-| Khôi phục | Artifact/cấu hình trước và điều kiện tương thích dữ liệu |
+| Scope | Components/versions before and after, reason for upgrade |
+| Resolution | Dependency tree/insight and transitive changes |
+| Artifact | Build identifier and packaged resources/drivers |
+| Runtime | Classloading source when needed, driver/server/JDK metadata |
+| Correctness | Results of key bind, mapping, batch, and transaction flows |
+| Operations | Load, latency, error, pool, memory, and timeout comparisons |
+| Recovery | Prior artifact/config and data compatibility conditions |
 
-Việc nâng cấp hoàn tất khi có thể nối liền ba bằng chứng: build đã chọn đúng dependency, artifact/runtime đã nạp đúng thư viện và tài nguyên, còn các hợp đồng dữ liệu/giao dịch/vận hành vẫn được kiểm chứng trên tổ hợp mục tiêu.
+An upgrade is complete when three pieces of evidence connect: the build resolved the right dependencies, the artifact/runtime loaded the right libraries and resources, and data/transaction/operational contracts remain verified on the target combination.

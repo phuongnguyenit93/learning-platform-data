@@ -1,89 +1,89 @@
-# Phân tách tác vụ gọi API khỏi tác vụ thực thi trên máy đích
+# Separating API Calls from Target-Host Execution Tasks
 
-## 1. Vì sao cần phân tách?
+## 1. Why Separate Them?
 
-Một playbook Ansible có thể quản lý hàng trăm máy ứng dụng, nhưng không phải mọi bước đều cần thực hiện trên từng máy. Những việc như **đọc manifest bản phát hành**, **lấy cấu hình môi trường**, **tra cứu metadata cloud**, **kiểm tra một namespace Kubernetes** hoặc **đọc danh sách phiên bản được phê duyệt** thường thuộc nhóm thao tác với API điều khiển chung. Ngược lại, tạo thư mục, cài package, đặt file cấu hình, khởi động dịch vụ và xác minh trạng thái file là thao tác trên **managed node**.
+An Ansible playbook can manage hundreds of application servers, yet not every step needs to run on every server. Operations such as **reading a release manifest**, **fetching environment configuration**, **querying cloud metadata**, **checking a Kubernetes namespace**, or **retrieving an approved version list** belong to shared control-plane API interactions. By contrast, creating directories, installing packages, placing config files, starting services, and verifying file state belong on **managed nodes**.
 
-Nếu đặt lệnh gọi API chung trong play có `hosts: appservers`, Ansible có thể thực hiện cùng một HTTP request cho từng host. Với 100 host, một task GET chung có thể tạo tới 100 lời gọi không cần thiết, tăng độ trễ, tiêu thụ quota, làm chậm pipeline và có nguy cơ nhận dữ liệu không nhất quán nếu API thay đổi trong lúc rollout.
+If you put a global API call inside a play targeting `hosts: appservers`, Ansible may execute the exact same HTTP request once per host. Across 100 hosts, one shared GET task can trigger 100 redundant requests—adding latency, burning quota, slowing the pipeline, and risking inconsistent data if the API response changes mid-rollout.
 
-Nguyên tắc thực hành:
+Practical principle:
 
-> **Gọi API đúng số lần cần thiết, tại nơi có mạng và quyền phù hợp; sau đó phân phối kết quả đã kiểm tra cho những task thật sự chạy trên máy đích.**
+> **Call APIs only as many times as needed, from where network access and credentials belong; then distribute the validated result to tasks that truly run on target machines.**
 
-Bài học thuộc chương **Hiệu năng** của lộ trình quản lý cấu hình hạ tầng với Ansible. Nó kết hợp inventory, playbook, module `ansible.builtin.uri`, biến Jinja2, task delegation, roles, Ansible Vault và cách kiểm tra thay đổi trước khi vận hành nhiều máy nhất quán.
+This lesson belongs to the **Performance** chapter of the Ansible infrastructure configuration management track. It brings together inventory, playbooks, `ansible.builtin.uri`, Jinja2 variables, task delegation, roles, Ansible Vault, and pre-change checks for consistent multi-host operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân loại thao tác API chung, API theo từng host và thao tác cấu hình host.
-2. Chọn `hosts: localhost`, `delegate_to`, `run_once` và `serial` mà không tạo lời gọi dư thừa.
-3. Lưu dữ liệu API bằng `set_fact` trên host điều phối và đọc an toàn qua `hostvars`.
-4. Thiết kế playbook gồm bước **đọc API một lần** và bước **áp dụng lên các máy theo batch**.
-5. Giới hạn đồng thời, tránh vượt rate limit, xử lý retry và giữ tính idempotent.
-6. Đo hiệu năng thực tế, xác định bottleneck và tránh đánh đổi tốc độ lấy rủi ro bảo mật.
+1. Classify global API calls, per-host API calls, and managed-node configuration tasks.
+2. Choose between `hosts: localhost`, `delegate_to`, `run_once`, and `serial` without generating redundant calls.
+3. Store API data via `set_fact` on the orchestrating host and consume it safely via `hostvars`.
+4. Structure a playbook into a **single API-read stage** followed by a **batched host-apply stage**.
+5. Limit concurrency, avoid rate limits, handle retries safely, and preserve idempotency.
+6. Measure real performance, pinpoint bottlenecks, and avoid trading speed for security risk.
 
-## 2. Nhận diện ba loại tác vụ
+## 2. Identifying Three Task Categories
 
-| Loại tác vụ | Đơn vị công việc thực sự | Ví dụ | Thiết kế ưu tiên |
+| Task Category | True Unit of Work | Examples | Preferred Design |
 |---|---|---|---|
-| **API toàn đợt triển khai** | Một lần cho một phiên bản hoặc môi trường | Lấy metadata release production, kiểm tra policy môi trường | Play riêng `hosts: localhost` hoặc play trên gateway |
-| **API theo từng host/tài nguyên** | Một lần cho mỗi định danh thực sự khác nhau | Gửi trạng thái của từng server, lấy cấu hình riêng theo host | Task theo host có giới hạn đồng thời, hoặc API batch nếu hỗ trợ |
-| **Tác vụ trên managed node** | Một lần trên mỗi host cần thay đổi | Cài package, template file, kiểm tra service, restart | Play `hosts: appservers` cùng module phù hợp |
+| **Rollout-wide API call** | Once per release or environment | Fetching production release metadata, checking environment policy | Dedicated `hosts: localhost` play or gateway play |
+| **Per-host / per-resource API call** | Once per genuinely distinct resource ID | Reporting individual server status, fetching per-host config | Per-host task with concurrency limits, or bulk API if supported |
+| **Managed-node task** | Once per host requiring changes | Installing packages, templating configs, checking/restarting services | `hosts: appservers` play with appropriate modules |
 
-Không nên tối ưu bằng cách ép **mọi** API chỉ chạy một lần: nếu endpoint trả cấu hình khác nhau theo host, một response chung có thể không đủ. Ngược lại, không nên nhân bản API call toàn cục chỉ vì inventory có nhiều host. Đúng số lần gọi là số lần tương ứng với **ý nghĩa nghiệp vụ của tài nguyên**.
+Do not over-optimize by forcing **every** API call to run once: if an endpoint returns host-specific configuration, one shared response is insufficient. Conversely, never multiply global API calls just because an inventory lists many hosts. The right call count matches the **business granularity of the resource**.
 
-### 2.1. Bốn đại lượng giúp đánh giá
+### 2.1. Four Dimensions to Evaluate
 
-- **Số request API** và số request trùng cho cùng một khóa dữ liệu.
-- **Thời gian API**: DNS, kết nối TLS, chờ phản hồi, phân tích JSON và retry.
-- **Thời gian cấu hình host**: SSH/WinRM round trips, module execution, tải/copy file, reboot, health check.
-- **Tác động vận hành**: rate limit/HTTP 429, timeout, resource quota, concurrency và tính nhất quán của version.
+- **API request count** and duplicate requests for the same data key.
+- **API time**: DNS, TLS handshake, response wait, JSON parsing, and retries.
+- **Host configuration time**: SSH/WinRM round-trips, module execution, file transfers, reboots, and health checks.
+- **Operational impact**: rate limits/HTTP 429s, timeouts, resource quotas, concurrency, and version consistency.
 
-Với (N) host, một request metadata được gọi tại mỗi host tạo khoảng (N) request. Nếu API cung cấp **một manifest bất biến dùng chung**, chuyển nó thành play điều phối duy nhất làm số request metadata giảm về **một**. Đây là giảm số request, **không có nghĩa tổng thời gian pipeline chắc chắn giảm theo đúng tỷ lệ (N)**: Ansible có thể chạy song song, còn host tasks, network, lock hoặc API caching vẫn ảnh hưởng thời gian tổng.
+With \(N\) hosts, calling a metadata endpoint per host generates roughly \(N\) requests. When an API provides **a shared immutable manifest**, moving it into a single orchestration play cuts metadata requests down to **one**. That cuts request volume, **not necessarily total pipeline time by a factor of \(N\)**: Ansible already runs hosts in parallel, and host tasks, network, locks, or API caching still shape wall-clock time.
 
-### 2.2. Tránh tối ưu sai mục tiêu
+### 2.2. Avoid Optimizing the Wrong Target
 
-Một API trả lời nhanh nhưng được gọi 500 lần có thể tạo tải lớn lên control plane. Một task copy file lớn tới 500 máy mới là bottleneck khác. Cần đo trước khi chỉnh `forks`, `strategy` hoặc thêm caching; nếu phần chậm nhất là reboot, việc giảm một request API không thể giải quyết hoàn toàn.
+A fast API called 500 times can still overload a control plane. Meanwhile, copying a huge file to 500 machines may be a completely separate bottleneck. Measure before adjusting `forks`, `strategy`, or caching; if reboots dominate runtime, eliminating redundant API requests alone will not fix total latency.
 
-## 3. Hiểu nơi thực thi trong Ansible
+## 3. Understanding Execution Placement in Ansible
 
 ```mermaid
 flowchart TD
-    C[Control node / Execution Environment] --> P[Playbook điều phối]
-    P -->|Play 1: hosts localhost| A[Đọc API chung, xác minh metadata]
-    A --> F[set_fact tại localhost]
+    C[Control node / Execution Environment] --> P[Orchestrating playbook]
+    P -->|Play 1: hosts localhost| A[Read shared API, validate metadata]
+    A --> F[set_fact on localhost]
     F -->|hostvars localhost| H[Play 2: managed hosts]
-    H --> H1[app01: cấu hình / kiểm tra]
-    H --> H2[app02: cấu hình / kiểm tra]
-    H --> H3[app03: cấu hình / kiểm tra]
+    H --> H1[app01: configure / verify]
+    H --> H2[app02: configure / verify]
+    H --> H3[app03: configure / verify]
     G[Secret store / Vault] --> A
 ```
 
-**Control node** là nơi chạy `ansible-playbook`. Trong Controller/AWX, `localhost` của job thường là **execution environment** của chính job, không phải laptop người khởi chạy. **Managed host** là máy được nhắm tới trong `hosts`. **Delegated host** là nơi một task thực thi khi bạn đặt `delegate_to` (ví dụ `localhost` hoặc gateway có mạng tới API).
+The **control node** is where `ansible-playbook` executes. In Controller/AWX, the job's `localhost` is usually the job's **execution environment**, not the operator's laptop. A **managed host** is a target listed in `hosts`. A **delegated host** is where a task executes when `delegate_to` is specified (such as `localhost` or a network gateway with API reachability).
 
-Ba mẫu dễ nhầm:
+Three easily confused patterns:
 
 ```yaml
-# A: Thuc thi tren moi appserver vi nam trong play hosts: appservers.
+# A: Runs on every appserver because it is inside hosts: appservers.
 - name: Read API on each managed host
   ansible.builtin.uri:
     url: https://release.example.test/api/v1/current
     method: GET
-  # Neu play co 50 host, co the goi 50 lan tu 50 host.
+  # With 50 hosts, this can call the API 50 times from 50 hosts.
 ```
 
 ```yaml
-# B: Thuc thi tren controller nhung VAN moi host mot lan.
+# B: Runs on the controller, yet STILL once per host.
 - name: Read API from control node for each selected host
   ansible.builtin.uri:
     url: https://release.example.test/api/v1/current
     method: GET
   delegate_to: localhost
   become: false
-  # Neu play co 50 host, van co the goi 50 lan tai localhost.
+  # With 50 hosts, this can still run 50 times on localhost.
 ```
 
 ```yaml
-# C: Khi API cung cap thong tin chung, tach ra mot play rieng.
+# C: When the API returns shared info, isolate it in a dedicated play.
 - name: Read release metadata once
   hosts: localhost
   connection: local
@@ -96,27 +96,27 @@ Ba mẫu dễ nhầm:
       changed_when: false
 ```
 
-Mẫu C làm ý định “đọc metadata toàn cục một lần” rõ ràng nhất. Mẫu B vẫn hợp lệ cho API cần đọc **theo từng host** nhưng host đích không được phép gọi API. `delegate_to` đổi **vị trí thực thi**, không đổi **số vòng lặp host**.
+Pattern C expresses the intent "read global metadata once" most clearly. Pattern B remains valid when an API must be queried **per host** but managed hosts lack direct API access. `delegate_to` changes **where execution happens**, not **how many hosts the task loops over**.
 
-### 3.1. Khi nào chọn gateway thay vì `localhost`?
+### 3.1. When to Use a Gateway Instead of `localhost`
 
-Nếu control node không có route tới API cloud/registry nhưng máy `api_runner` trong mạng quản trị có, hãy dùng **một play riêng `hosts: api_runner`** cho tác vụ chung. Khi chỉ một task trong play lớn cần chạy qua gateway, có thể dùng `delegate_to: api_runner`, nhưng phải đánh giá số lần gọi và ngữ cảnh biến.
+If the control node lacks network routing to a cloud API or registry while an `api_runner` host on the management network has access, run a **separate play `hosts: api_runner`** for global lookups. When only one task inside a larger play needs the gateway, `delegate_to: api_runner` works, provided you verify call count and variable context.
 
-Lưu ý: module `ansible.builtin.uri` chạy từ môi trường POSIX nơi module được thực thi. Nếu thực hiện HTTP request **trên Windows managed host**, dùng module Windows phù hợp như `ansible.windows.win_uri`. Kết nối WinRM tới Windows không làm module POSIX tự trở thành module Windows.
+Note: `ansible.builtin.uri` runs in the POSIX environment executing the module. When making HTTP requests **from a Windows managed host**, use the appropriate Windows module such as `ansible.windows.win_uri`. Connecting via WinRM does not automatically translate POSIX modules into Windows modules.
 
-## 4. Thiết kế ranh giới giữa API và tác vụ máy đích
+## 4. Designing the Boundary Between API and Target-Host Tasks
 
-Để hai giai đoạn độc lập nhưng vẫn liên kết:
+To keep the two stages decoupled yet cleanly linked:
 
-1. **Đọc metadata:** một play trên localhost/gateway dùng credential API có quyền tối thiểu.
-2. **Kiểm tra schema và giá trị:** xác thực HTTP status, định dạng version, kiểu dữ liệu và giới hạn port, không chấp nhận JSON tùy ý.
-3. **Lưu bản chụp dữ liệu đã duyệt:** tạo fact ở host điều phối để các host sau dùng **cùng một snapshot**.
-4. **Áp dụng lên managed nodes:** task `file`, `template`, `copy`, `package`, `service`... dùng snapshot để đạt trạng thái mong muốn.
-5. **Xác minh kết quả cuối:** đọc file hoặc health check trên máy đích, ghi trạng thái theo host mà không lộ secrets.
+1. **Read metadata:** a play on `localhost`/gateway using least-privilege API credentials.
+2. **Validate schema and values:** verify HTTP status, version format, data types, and port bounds; never accept arbitrary JSON blindly.
+3. **Store the approved snapshot:** save a fact on the orchestrating host so downstream hosts consume the **exact same snapshot**.
+4. **Apply on managed nodes:** `file`, `template`, `copy`, `package`, `service`, etc. apply the snapshot to reach desired state.
+5. **Verify final outcome:** read deployed files or health checks on target hosts, recording per-host status without leaking secrets.
 
-Với dữ liệu metadata **không bí mật**, có thể lưu bằng `ansible.builtin.set_fact` tại localhost và tra `hostvars['localhost']` trong play tiếp theo **của cùng một lần chạy**. Fact này không phải kho lưu dữ liệu bền vững giữa các job. Không dùng `cacheable: true` chỉ để tăng tốc nếu chưa có chính sách TTL, phân quyền và xử lý dữ liệu cũ.
+For **non-secret** metadata, store it via `ansible.builtin.set_fact` on `localhost` and read `hostvars['localhost']` in subsequent plays **within the same run**. This fact is not durable storage across separate jobs. Do not add `cacheable: true` purely for speed without clear TTL, access control, and staleness policies.
 
-### 4.1. Cấu trúc dự án minh họa
+### 4.1. Illustrative Project Layout
 
 ```text
 ansible-api-performance/
@@ -124,10 +124,10 @@ ansible-api-performance/
 │   └── staging.yml
 ├── playbooks/
 │   └── deploy-with-api.yml
-└── README-internal-project.md  # Chi la ten minh hoa, khong tao trong bai.
+└── README-internal-project.md  # Illustrative filename only; not created here.
 ```
 
-Inventory nhóm `appservers`:
+Inventory for `appservers`:
 
 ```yaml
 # inventory/staging.yml
@@ -146,11 +146,11 @@ all:
         ansible_user: ansible_deploy
 ```
 
-Các IP thuộc dải dành cho tài liệu, không phải máy chạy được ngay. Trên lab thực tế cần SSH/WinRM hợp lệ, host key được tin cậy và quyền `become` được cấp cho việc ghi `/etc`.
+These IPs are documentation placeholders, not live hosts. Real lab execution requires valid SSH/WinRM connectivity, trusted host keys, and `become` privileges for writing under `/etc`.
 
-### 4.2. Hợp đồng API release
+### 4.2. Release API Contract
 
-Giả định một endpoint nội bộ được **phê duyệt** trả response JSON:
+Assume an **approved** internal endpoint returns JSON:
 
 ```json
 {
@@ -160,13 +160,13 @@ Giả định một endpoint nội bộ được **phê duyệt** trả response
 }
 ```
 
-Đây là response **giả định**, không phải dữ liệu được truy xuất thật. API chỉ cung cấp metadata chung cho cùng một môi trường. Thực tế, cần quyết định chính sách “bản release nào được duyệt” tại CI/release manager và bảo vệ endpoint, thay vì để mỗi managed host tự hỏi `latest`.
+This is a **hypothetical response**, not live retrieved data. The API supplies shared metadata for one environment. In real operations, release-approval policy belongs in CI/release management and a protected endpoint rather than letting every managed host independently query `latest`.
 
-## 5. Playbook hoàn chỉnh: một lần đọc API, nhiều lần áp dụng cấu hình
+## 5. Complete Playbook: One API Read, Multi-Host Config Rollout
 
-Ví dụ sử dụng **hai play** trong cùng một tệp. Play thứ nhất đọc API trên control node, kiểm tra dữ liệu và lưu `approved_release`. Play thứ hai lấy chính bản metadata đó để tạo cấu hình đồng nhất trên các máy ứng dụng.
+This example puts **two plays** in one file. Play 1 queries the API on the control node, validates the payload, and saves `approved_release`. Play 2 distributes that exact metadata uniformly to the application servers.
 
-Để tránh hardcode credential, token được cấp vào biến môi trường `RELEASE_API_TOKEN` **bởi secret store của CI hoặc cơ chế bảo vệ tương đương**. URL, tài khoản và các máy trong ví dụ đều là placeholder: không có API thực tại `release.example.test` để chạy nguyên văn.
+To avoid hardcoding credentials, the token is injected via `RELEASE_API_TOKEN` **by your CI secret store or equivalent secure mechanism**. URLs, accounts, and hosts here are placeholders: no live API exists at `release.example.test`.
 
 ```yaml
 # playbooks/deploy-with-api.yml
@@ -269,68 +269,68 @@ Ví dụ sử dụng **hai play** trong cùng một tệp. Play thứ nhất đ�
         fail_msg: Managed host configuration differs from approved release
 ```
 
-**Luồng dữ liệu thực tế:**
+**Actual data flow:**
 
-1. `hosts: localhost` chỉ có một host điều phối, nên task `uri` gọi endpoint metadata **một lần cho mỗi lần chạy playbook**.
-2. `register: release_response` lưu response trong context của localhost. `assert` xác minh schema trước khi cung cấp giá trị cho host đích.
-3. `set_fact` tạo một dictionary **không chứa token** ở localhost. Nó có thể được tra qua `hostvars['localhost']['approved_release']` từ các play sau trong cùng phiên chạy.
-4. `hosts: appservers` áp dụng cấu hình lên mỗi host. `serial: 5` chia host theo batch tối đa năm máy, **không làm play API đầu tiên chạy lại**.
-5. `copy` ghi một file cấu hình nhỏ; `slurp` và `assert` đọc và kiểm tra kết quả ngay trên từng máy. Với cấu hình lớn hoặc phức tạp nên dùng `ansible.builtin.template` với file Jinja2 trong role.
+1. `hosts: localhost` targets only one orchestrating host, so `uri` calls the metadata endpoint **once per playbook run**.
+2. `register: release_response` captures the response in `localhost`'s context. `assert` validates the schema before exposing values downstream.
+3. `set_fact` builds a **token-free** dictionary on `localhost`, accessible via `hostvars['localhost']['approved_release']` in subsequent plays during the same run.
+4. `hosts: appservers` applies the configuration to each host. `serial: 5` batches hosts in groups of five without **re-running the initial API play**.
+5. `copy` writes a small config file; `slurp` and `assert` verify the deployed file on each host. For larger or more complex configs, use `ansible.builtin.template` with a role Jinja2 file.
 
-Ví dụ này cố ý **không** restart dịch vụ, thay đổi database hoặc triển khai binary thật. Để kích hoạt version mới, cần thêm task health check, service handler, canary và rollback phù hợp ứng dụng. File `0644` chỉ được phép vì metadata minh họa không có secret; nếu chứa token, phải đặt owner/mode hạn chế, `no_log` và quản lý bản sao rõ trên managed node.
+This example intentionally **does not** restart services, run database migrations, or deploy real binaries. Activating a new version requires health checks, service handlers, canary rollout, and rollback appropriate to your application. Mode `0644` is acceptable here only because the sample metadata contains no secrets; if secrets are present, restrict owner/mode, set `no_log`, and carefully manage copies on managed nodes.
 
-### 5.1. Tại sao không đặt `register` trực tiếp trong play `appservers`?
+### 5.1. Why Not Put `register` Directly Inside the `appservers` Play?
 
-Nếu một task API có `delegate_to: localhost` và `register: release_response` bên trong play nhiều host, kết quả `register` thường được gắn vào **host gốc** của lượt task, không tự trở thành một fact toàn cục tại `hostvars['localhost']`. Nếu mỗi host đều gọi cùng endpoint, kết quả còn có thể khác nhau theo thời điểm.
+If an API task uses `delegate_to: localhost` and `register: release_response` inside a multi-host play, the registered result attaches to the **originating managed host** for that iteration—not automatically as a global fact under `hostvars['localhost']`. And if every host hits the endpoint separately, responses can diverge mid-rollout.
 
-Với **play localhost riêng**, `set_fact` có phạm vi rõ ràng, số request không phụ thuộc số host và toàn bộ batch cùng dùng một snapshot đã được kiểm tra. Đây là lựa chọn dễ bảo trì khi metadata áp dụng cho cả đợt triển khai.
+With a **dedicated `localhost` play**, `set_fact` has unambiguous scope, request count is independent of host count, and every batch uses one validated snapshot. This is much cleaner to maintain when metadata applies across the whole rollout.
 
-### 5.2. Những giả định và giới hạn cần biết
+### 5.2. Important Assumptions and Limitations
 
-- `ansible.builtin.uri` giải mã JSON vào trường `json` khi response có content type JSON hợp lệ. Nếu API trả HTML, text hoặc schema khác, bước `assert` phải từ chối.
-- `check_mode: false` ở task **GET chỉ đọc** cho phép thực hiện API call ngay trong `--check` để có dữ liệu cho các task sau. Không dùng tùy tiện cho API ghi vì có thể làm thay đổi trạng thái trong lượt xem trước.
-- `--check` trên play quản lý host có hạn chế: file chưa được tạo thật có thể khiến `slurp`/assert thất bại. Đừng coi dry-run là phép thử thay thế lượt kiểm tra trên lab hoặc staging.
-- Dùng `--limit appservers` **có thể loại play localhost** khỏi lần chạy và làm `hostvars['localhost']['approved_release']` không tồn tại. Nếu chỉ giới hạn host cần áp dụng, bảo đảm host điều phối vẫn thuộc phạm vi chạy, ví dụ `--limit 'localhost:app01.example.test'`, hoặc thiết kế pipeline tách bước tạo manifest được truyền vào play sau theo cơ chế đã kiểm soát.
-- `lookup('ansible.builtin.env', ...)` lấy biến môi trường trên **control node** khi render biểu thức, không đọc biến môi trường của managed node hoặc delegated gateway.
-- Nếu chạy qua Controller/AWX, localhost là runtime của job; Python packages, trust store và network đến API phải có trong Execution Environment đó.
+- `ansible.builtin.uri` parses JSON into `.json` when the response carries a JSON content type. If the API returns HTML, plain text, or an unexpected schema, `assert` must reject it.
+- `check_mode: false` on a **read-only GET** allows the API call to run during `--check` so downstream tasks have data. Never set `check_mode: false` casually on mutating API calls or dry-runs will alter live state.
+- `--check` on the host play has limitations: uncreated files will cause `slurp`/assertions to fail. Never treat dry-runs as a substitute for lab or staging tests.
+- Passing `--limit appservers` **can exclude the `localhost` play**, leaving `hostvars['localhost']['approved_release']` undefined. When limiting target hosts, keep the orchestrating host in scope—e.g., `--limit 'localhost:app01.example.test'`—or split manifest resolution into an upstream pipeline step passed securely downstream.
+- `lookup('ansible.builtin.env', ...)` reads environment variables on the **control node** during expression evaluation, not on managed nodes or delegated gateways.
+- In Controller/AWX, `localhost` is the job's runtime; required Python packages, trust stores, and API network egress must exist inside that Execution Environment.
 
-## 6. Chạy và quan sát hai giai đoạn
+## 6. Running and Observing Both Stages
 
-Lệnh minh họa trên control node đã có Ansible, inventory thật và secret môi trường do hệ thống cấp:
+Illustrative commands on a control node with Ansible, real inventory, and system-injected credentials:
 
 ```bash
-# Kiem tra playbook co phan tich duoc va hosts co dung khong.
+# Verify playbook syntax and target host resolution.
 ansible-playbook -i inventory/staging.yml \
   playbooks/deploy-with-api.yml --syntax-check
 
 ansible-playbook -i inventory/staging.yml \
   playbooks/deploy-with-api.yml --list-hosts
 
-# Thu tren lab/staging duoc cap phep.
+# Run in an authorized lab/staging environment.
 ansible-playbook -i inventory/staging.yml \
   playbooks/deploy-with-api.yml
 
-# Chay lai va theo doi changed de danh gia idempotency.
+# Re-run and observe changed counts to verify idempotency.
 ansible-playbook -i inventory/staging.yml \
   playbooks/deploy-with-api.yml
 ```
 
-Để ý kết quả hai play: ở play localhost, task GET phải xuất hiện **một lần**; ở play `appservers`, mỗi host cần nhận phiên bản giống nhau. Đừng bật `-vvv` và xuất toàn bộ response khi API có token hoặc metadata nhạy cảm. Thay vào đó, có thể đưa `release version` không nhạy cảm vào một task `debug` riêng sau bước kiểm chứng và tránh in token.
+Observe both plays: in the `localhost` play, the GET task must run **once**; in `appservers`, every host must receive the identical version. Never enable `-vvv` to dump full responses when APIs involve tokens or sensitive metadata. Instead, log a non-sensitive `release version` in a separate `debug` task after validation and keep tokens masked.
 
-Nếu lỗi xảy ra:
+If errors occur:
 
-- **Play API thất bại:** dừng trước khi chạm đến managed hosts; điều tra DNS/TLS/auth/schema ở control node.
-- **Play host thất bại:** API đã được xác minh nhưng file, SSH, `become` hoặc service trên một số máy có vấn đề; tập trung vào host/task cụ thể.
-- **Một batch bị lỗi:** dùng `serial` để giới hạn tác động, kiểm tra trạng thái trước khi tiếp tục; việc tách hai play làm nguồn version nhất quán khi rollback/phục hồi.
+- **API play fails:** execution stops before touching any managed host; investigate DNS/TLS/auth/schema on the control node.
+- **Host play fails:** the API payload is already verified, while files, SSH, `become`, or services on specific hosts had issues; focus on those hosts/tasks.
+- **One batch fails:** `serial` limits blast radius so you can inspect status before continuing; splitting into two plays keeps the release version consistent for rollback/recovery.
 
-**Lưu ý tính nhất quán:** Một snapshot trong `set_fact` chỉ tồn tại trong lần chạy hiện tại. Job khác chạy sau có thể lấy release mới. Đối với yêu cầu tái triển khai chính xác, lưu **manifest release bất biến đã duyệt** cùng Git commit/build ID, thay vì liên tục truy vấn endpoint `latest`.
+**Consistency note:** a `set_fact` snapshot only lives for the current execution. A later job may fetch a newer release. For strictly reproducible redeployments, persist an **approved immutable release manifest** tied to a Git commit/build ID rather than repeatedly querying `latest`.
 
-## 7. Cẩn trọng với `run_once`, `serial` và số lần gọi thực tế
+## 7. Watch Out for `run_once`, `serial`, and Actual Call Counts
 
-Ansible có thể chạy một task ở nhiều host đồng thời theo `forks`. Có vẻ chỉ cần thêm `run_once: true` vào task API là đủ, nhưng cách này có những giới hạn:
+Because Ansible runs tasks across hosts concurrently via `forks`, it is tempting to simply slap `run_once: true` onto an API task—yet that approach has caveats:
 
 ```yaml
-# Minh hoa trong play hosts: appservers
+# Snippet inside a play targeting hosts: appservers
 serial: 5
 tasks:
   - name: Read global API on the controller
@@ -342,38 +342,38 @@ tasks:
     run_once: true
 ```
 
-Đây là **đoạn cú pháp minh họa bên trong một play**, không phải một playbook hoàn chỉnh. Khi play có `serial: 5`, `run_once: true` thường được đánh giá **một lần trên mỗi batch**. Ví dụ có 20 máy và bốn batch, task API chung vẫn có thể thực thi bốn lần. Cách này phù hợp nếu mỗi batch cần kiểm tra trạng thái/API riêng; nó không phù hợp khi muốn dùng **một phiên bản được duyệt cố định** cho toàn deployment.
+This is an **illustrative snippet inside a play**, not a complete playbook. When a play sets `serial: 5`, `run_once: true` typically evaluates **once per batch**. Across 20 machines (four batches), the global API task may still run four times. That fits cases where each batch needs a fresh API check; it does not fit enforcing **one fixed approved version** across the entire rollout.
 
-| Cách tổ chức | Số lần gọi API chung trong một lần chạy, về nguyên tắc | Nhận xét |
+| Organization Pattern | Typical Global API Calls per Run | Remarks |
 |---|---|---|
-| Task GET thông thường dưới `hosts: appservers` | Theo số host được xử lý | Có thể gây lặp và quá tải |
-| Task có `delegate_to: localhost`, không có `run_once` | Vẫn theo số host | Đổi nơi chạy, không đổi số lần |
-| `delegate_to: localhost` + `run_once: true` | Thường một lần trên mỗi batch của play | Cần xem `serial`, strategy và ngữ cảnh |
-| Một play riêng `hosts: localhost` trước play managed hosts | Một lần trên play localhost | Rõ ràng nhất khi metadata dùng chung |
-| Một play riêng `hosts: api_runner` chỉ có một gateway | Một lần trên gateway | Khi API chỉ truy cập được từ mạng quản trị |
+| Normal GET task under `hosts: appservers` | Scales with processed hosts | Causes duplicate calls and overload |
+| `delegate_to: localhost` without `run_once` | Still scales with processed hosts | Moves execution location, not call count |
+| `delegate_to: localhost` + `run_once: true` | Usually once per play batch | Depends on `serial`, strategy, and context |
+| Dedicated `hosts: localhost` play before managed hosts | Once in the `localhost` play | Clearst choice for shared rollout metadata |
+| Dedicated `hosts: api_runner` play targeting one gateway | Once on the gateway | Best when API is reachable only from management network |
 
-**Với strategy `free`**, Ansible không bảo đảm `run_once` theo cùng semantics như strategy `linear`; hãy tránh phụ thuộc vào `run_once` để bảo vệ thao tác toàn cục trong play dùng `free`. Một play riêng nhắm đúng một host điều phối có ý định rõ hơn.
+**With `strategy: free`**, Ansible does not guarantee identical `run_once` semantics as `linear`; avoid relying on `run_once` to guard global actions under `free`. A separate play targeting one orchestrating host makes intent far clearer.
 
-Ngoài ra, `run_once` **không phải distributed lock** giữa hai pipeline đang chạy đồng thời. Hai job độc lập có thể vẫn gửi hai POST tạo tài nguyên nếu không có idempotency key, khóa hoặc chính sách concurrency ở CI/API.
+Furthermore, `run_once` **is not a distributed lock** across concurrent pipelines. Two independent jobs can still send duplicate POST requests unless protected by idempotency keys, locks, or CI/API concurrency limits.
 
-### 7.1. Khi API phải chạy sau một batch
+### 7.1. When an API Must Run After Each Batch
 
-Không phải mọi API đều nên gọi trước rollout. Nếu API có nhiệm vụ **đăng ký kết quả của mỗi batch** hoặc cập nhật load balancer sau khi một nhóm máy đã vượt health check, gọi một lần trên mỗi batch là hợp lý. Khi đó:
+Not every API belongs before the rollout. If an API **records per-batch completion** or updates a load balancer after a wave passes health checks, running once per batch makes sense. When doing so:
 
-- Đánh dấu rõ API thuộc batch nào; không dùng cùng idempotency key cho nhiều batch khác nhau.
-- Kiểm tra những host trong batch đã đạt health check.
-- Chỉ gửi thông tin batch đã xác nhận thành công.
-- Không gửi trạng thái thành công khi task trước thất bại hoặc một host bị bỏ qua do `--limit`.
+- Clearly tag which batch the API call represents; never reuse the same idempotency key across distinct batches.
+- Confirm all hosts in the batch passed health checks first.
+- Report success only for verified batches.
+- Never report batch success if prior tasks failed or hosts were skipped via `--limit`.
 
-Với yêu cầu thao tác một lần **sau toàn bộ rollout**, dùng play điều phối riêng ở cuối workflow hoặc cơ chế điều phối của CI/Controller, thay vì dựa vào `run_once` bên trong các batch.
+For actions required once **after the entire rollout**, use a dedicated orchestration play at the end of the workflow or CI/Controller orchestration rather than relying on `run_once` inside batched plays.
 
-## 8. Khi API cần dữ liệu riêng cho từng host
+## 8. When an API Returns Per-Host Data
 
-Ví dụ API cấu hình trả `http_port` khác nhau theo hostname. Khi ấy **không thể lấy một cấu hình chung rồi áp cho tất cả**. Có hai hướng:
+Suppose a configuration API returns a different `http_port` per hostname. You **cannot fetch one global config and apply it everywhere**. Two approaches apply:
 
-### 8.1. Ưu tiên API bulk/batch nếu hợp đồng hỗ trợ
+### 8.1. Prefer a Bulk/Batch API When Supported
 
-Một API có thể trả mapping cho nhiều host:
+An API may return a mapping across multiple hosts:
 
 ```json
 {
@@ -384,19 +384,19 @@ Một API có thể trả mapping cho nhiều host:
 }
 ```
 
-Play localhost gọi endpoint bulk **một lần hoặc theo số trang**, kiểm tra mapping có đủ các host được chọn, rồi lưu:
+The `localhost` play calls the bulk endpoint **once or per page**, verifies the mapping covers all selected hosts, and saves it:
 
 ```yaml
-# Doan task minh hoa trong play hosts: localhost.
+# Illustrative task snippet inside hosts: localhost play.
 - name: Save approved per-host mapping from validated API response
   ansible.builtin.set_fact:
     approved_host_config: "{{ bulk_response.json.hosts }}"
 ```
 
-Trong play trên các host, mỗi máy lấy **phần dữ liệu của chính mình**:
+In the host play, each machine extracts **only its own slice**:
 
 ```yaml
-# Doan task minh hoa trong play hosts: appservers.
+# Illustrative task snippet inside hosts: appservers play.
 - name: Confirm host has a configuration entry
   ansible.builtin.assert:
     that:
@@ -408,16 +408,16 @@ Trong play trên các host, mỗi máy lấy **phần dữ liệu của chính m
       {{ hostvars['localhost']['approved_host_config'][inventory_hostname]['http_port'] }}
 ```
 
-Đoạn trên giả định `bulk_response` là dữ liệu đã được lấy và kiểm tra trên localhost, bao gồm cấu trúc `hosts`. Trước khi `set_fact`, phải kiểm tra rằng response là mapping, tên host không bị trùng, giá trị port đúng kiểu/range và không có dữ liệu nhạy cảm nằm trong fact. **Một bulk endpoint không tự an toàn**; nếu response rất lớn, cần thiết kế pagination, giới hạn kích thước hoặc chia nhóm request đúng theo hợp đồng API.
+This assumes `bulk_response` was already fetched and validated on `localhost`, including its `hosts` key. Before `set_fact`, verify the response is a mapping, has no duplicate hosts, ports have valid types/ranges, and no secrets are embedded in the fact. **A bulk endpoint is not automatically safe**: for very large inventories, add pagination, size bounds, or chunked requests per API contract.
 
-Nếu `groups['appservers']` gồm 5.000 máy nhưng job chỉ được phép chạy 10 máy, không mặc định gửi danh sách tất cả 5.000 tới API. Cần xác định rõ phạm vi đã được duyệt, xét `--limit` và chọn tập host mục tiêu phù hợp với workflow.
+If `groups['appservers']` contains 5,000 hosts while the job is scoped to 10, do not blindly query all 5,000 from the API. Scope requests cleanly according to approved targets and `--limit`.
 
-### 8.2. API theo host không có bulk endpoint
+### 8.2. Per-Host APIs Without a Bulk Endpoint
 
-Khi mỗi host thực sự cần một request riêng, có thể gọi API từ controller nhưng giới hạn mức đồng thời:
+When every host genuinely needs its own request, you can call the API from the controller while capping concurrency:
 
 ```yaml
-# Trong play hosts: appservers, moi host co mot request GET khac nhau.
+# Inside hosts: appservers, each host needs a distinct GET request.
 - name: Read the policy for the current host through the controller
   ansible.builtin.uri:
     url: "https://policy.example.test/api/v1/hosts/{{ inventory_hostname | urlencode }}"
@@ -432,62 +432,62 @@ Khi mỗi host thực sự cần một request riêng, có thể gọi API từ 
   changed_when: false
 ```
 
-`throttle: 2` giới hạn **số lượt thực thi đồng thời của task trong một job**, không nhất thiết giới hạn chính xác số request mỗi giây. Nếu API chỉ cho phép 10 request/giây, cần cơ chế rate limiter thực sự hoặc điều phối batch có nhịp phù hợp. Các job chạy đồng thời từ pipeline khác **không cùng chia sẻ** `throttle` này.
+`throttle: 2` caps **concurrent task executions within a single job**, not exact requests per second. If the API enforces a 10 req/s ceiling, implement proper rate limiting or paced batching. Concurrent jobs from other pipelines **do not share** this `throttle`.
 
-Kết quả `per_host_policy` được `register` trong **context của managed host gốc** đang được xử lý, dù request thực sự xuất phát tại localhost. Điều này phù hợp khi response của từng host là khác nhau; không đọc nhầm kết quả qua `hostvars['localhost']['per_host_policy']`.
+`per_host_policy` is registered in the **originating managed host's context**, even though the HTTP call ran on `localhost`. That fits host-specific responses; do not mistakenly look for it under `hostvars['localhost']['per_host_policy']`.
 
-### 8.3. So sánh ba chiến lược khi API theo host
+### 8.3. Comparing Three Strategies for Per-Host APIs
 
-| Chiến lược | Ưu điểm | Đổi lại |
+| Strategy | Pros | Trade-Offs |
 |---|---|---|
-| Mỗi host tự gọi API | Không phải chuyển dữ liệu qua controller | Mỗi host cần mạng, CA, credential; khó kiểm soát quota chung |
-| Mỗi host delegate đến localhost/gateway | Credential và network tập trung, không cấp API token cho mọi host | Vẫn nhiều request; phải kiểm soát `forks`, `throttle`, retries |
-| Bulk API tại localhost | Giảm request, tạo snapshot đồng bộ và dễ audit | Response lớn; cần schema, pagination, phân phối mapping và hạn chế dữ liệu dư |
+| Each host calls the API directly | No payload routing through controller | Every host needs network, CAs, credentials; hard to control shared quota |
+| Each host delegates to `localhost`/gateway | Centralized credentials and egress; no API tokens on hosts | Still many requests; must manage `forks`, `throttle`, retries |
+| Bulk API on `localhost` | Fewer requests, consistent snapshot, easy auditing | Large payloads; needs schema checks, pagination, mapping, trimming |
 
-Sự lựa chọn phụ thuộc API có hỗ trợ batch, mức rate limit, kích thước payload và yêu cầu nhất quán. Không cố gộp API calls nếu điều đó khiến dữ liệu của host này vô tình được áp lên host khác.
+Choose based on batch-endpoint support, rate limits, payload size, and consistency needs. Never consolidate API calls if doing so risks applying one host's data to another host.
 
-## 9. Tối ưu concurrency mà không tạo nghẽn cổ chai mới
+## 9. Optimizing Concurrency Without Creating New Bottlenecks
 
-### 9.1. `forks`, `serial` và `throttle` làm việc khác nhau
+### 9.1. `forks`, `serial`, and `throttle` Operate Differently
 
-| Cơ chế | Phạm vi tác động chính | Dùng khi nào? |
+| Control | Primary Scope | When to Use |
 |---|---|---|
-| `forks` hoặc `-f` | Số tiến trình worker Ansible có thể xử lý đồng thời | Điều chỉnh khả năng thực thi task trên nhiều host |
-| `serial` | Số hoặc tỷ lệ host được đưa vào mỗi batch của play | Giảm blast radius, thực hiện rolling deployment |
-| `throttle` | Giới hạn số task instance cùng lúc | Task API, restart hoặc thao tác vào tài nguyên dùng chung |
-| `run_once` | Chỉ chọn một host trong batch tương ứng | Bước batch-level, không thay thế play điều phối toàn cục |
-| CI concurrency / lock | Số deployment/job dùng chung tài nguyên | Chống hai job cùng sửa staging/cloud resources |
+| `forks` or `-f` | Max parallel Ansible worker processes | Adjust task concurrency across hosts |
+| `serial` | Host count or percentage per play batch | Limit blast radius, perform rolling deployments |
+| `throttle` | Max concurrent task instances | Rate-limited APIs, restarts, or shared-resource operations |
+| `run_once` | Selects one host in the active batch | Batch-level steps; does not replace a global orchestration play |
+| CI concurrency / locks | Concurrent deployments/jobs sharing resources | Prevent overlapping jobs from mutating staging/cloud resources |
 
-Ví dụ tăng `forks` để đẩy cấu hình nhanh hơn:
+Example raising `forks` to roll out configurations faster:
 
 ```bash
 ansible-playbook -i inventory/staging.yml \
   playbooks/deploy-with-api.yml -f 10
 ```
 
-Đây chỉ là tùy chọn điều phối task, **không bảo đảm tốc độ tăng tương ứng**. Nếu đường truyền hoặc CPU control node bão hòa, tăng forks có thể làm chậm. Khi kết nối tới API hoặc database có quota thấp, tăng forks càng có thể khiến nhiều request cùng thất bại.
+This is purely a task-scheduling knob and **does not guarantee proportional speedup**. If network bandwidth or control-node CPU saturates, higher `forks` can slow runs down. Against low-quota APIs or databases, higher `forks` can cause widespread failures.
 
-Một quy tắc thực hành: tách **API global** ra play localhost để không chịu ảnh hưởng bởi số host/forks; sau đó điều chỉnh `serial` cho rollout và `throttle` cho những task cần giới hạn đồng thời. Chọn giá trị bằng số liệu thử nghiệm thực tế, không lấy một con số “chuẩn” cho mọi hệ thống.
+A practical pattern: move **global API calls** into a `localhost` play unaffected by host count/`forks`; tune `serial` for safe rollouts and `throttle` for concurrency-sensitive tasks. Pick numbers from real measurements rather than universal rules of thumb.
 
-### 9.2. Tập trung quyền không đồng nghĩa tập trung toàn bộ tải
+### 9.2. Centralizing Access Does Not Mean Concentrating All Load Blindly
 
-Đưa toàn bộ HTTP requests về localhost giúp giảm nhu cầu cấp token cho managed hosts, nhưng có thể tạo nghẽn tại:
+Routing all HTTP requests through `localhost` avoids distributing API tokens to managed hosts, yet can create bottlenecks at:
 
-- CPU và network của control node hoặc execution environment.
-- HTTP connection pool, proxy, firewall hoặc DNS resolver của controller.
-- API gateway nhận lượng request cao từ một địa chỉ nguồn.
-- Một gateway `api_runner` có khả năng thực thi Python/SDK hoặc băng thông hạn chế.
+- Control node or execution environment CPU and network.
+- Controller HTTP connection pools, proxies, firewalls, or DNS resolvers.
+- API gateways seeing bursts from a single source IP.
+- An `api_runner` gateway with constrained Python/SDK capacity or bandwidth.
 
-Đối với API thực sự theo host và lưu lượng lớn, cần **API bulk**, chia batch có giới hạn, cache theo key hoặc gateway có năng lực thích hợp. Tránh biến control node thành một điểm tải tập trung không được đo đạc.
+For heavy per-host API traffic, use **bulk APIs**, bounded batches, keyed caching, or properly sized gateways. Avoid turning the control node into an unmeasured choke point.
 
-## 10. Retry, timeout và API rate limiting
+## 10. Retries, Timeouts, and API Rate Limiting
 
-Thất bại nhất thời của API có thể đến từ DNS, TLS, gateway, quota hoặc một đợt bảo trì. Retry hợp lý giúp job bền bỉ hơn, nhưng tăng request và thời gian đợi. Phải phân biệt **truy vấn GET chỉ đọc** và **request thay đổi trạng thái**.
+Transient API errors can stem from DNS, TLS, gateways, quotas, or maintenance windows. Sensible retries improve resilience while adding requests and wait time. Always distinguish **read-only GET queries** from **state-changing requests**.
 
-### 10.1. Retry có giới hạn cho GET
+### 10.1. Bounded Retries for GET
 
 ```yaml
-# Vi du task trong play hosts: localhost.
+# Example task inside a hosts: localhost play.
 - name: Read API health with a limited retry policy
   ansible.builtin.uri:
     url: https://release.example.test/health
@@ -503,59 +503,59 @@ Thất bại nhất thời của API có thể đến từ DNS, TLS, gateway, qu
   check_mode: false
 ```
 
-Ở đây `until` yêu cầu status 200, còn 429 và 503 được xem là trạng thái có thể retry. Nếu hết lần thử mà vẫn không trả 200, task thất bại. `delay: 5` là khoảng dừng cố định, **không tự tuân theo HTTP `Retry-After`**, cũng không thực hiện exponential backoff có jitter; khi API yêu cầu chiến lược khác, thiết kế theo hợp đồng và rate-limit policy của API.
+Here `until` requires status 200 while treating 429 and 503 as retryable. If retries exhaust without 200, the task fails. `delay: 5` is a fixed pause—it **does not honor HTTP `Retry-After` headers** or implement exponential backoff with jitter; follow the API's documented rate-limit policy when stricter behavior is required.
 
-**Một task API ở play localhost có thể gửi nhiều HTTP requests nếu có retries.** Khi thống kê, phân biệt **số lượt thực thi task** với **số request HTTP thực tế** và số lần thử lại. Cách tính chi phí hiệu năng phải xem cả hai.
+**Even one API task in a `localhost` play can send multiple HTTP requests if retries occur.** When measuring, distinguish **task execution count** from **actual HTTP request count** and retries.
 
-### 10.2. Với `POST`, `PUT`, `PATCH` và `DELETE`
+### 10.2. For `POST`, `PUT`, `PATCH`, and `DELETE`
 
-Nếu một request tạo resource thành công ở server nhưng client timeout trước khi nhận response, retry `POST` có thể tạo resource thứ hai. Vì vậy:
+If a resource-creation request succeeds server-side while the client times out waiting for the reply, retrying a `POST` can create a duplicate resource. Therefore:
 
-1. Ưu tiên module Ansible chuyên biệt có semantics **desired state** và idempotency rõ ràng khi có.
-2. Nếu dùng `uri`, chọn resource ID ổn định; dùng `PUT`/upsert khi API thực sự bảo đảm semantics thích hợp.
-3. Nếu server hỗ trợ **idempotency key**, tạo key ổn định cho cùng thay đổi và gửi đúng header theo tài liệu API.
-4. Sau timeout, tra cứu trạng thái resource trước khi quyết định retry thao tác ghi.
-5. Đặt CI concurrency/lock khi nhiều job có thể cùng thay đổi một tài nguyên.
+1. Prefer dedicated Ansible modules with clear **desired-state** and idempotency semantics when available.
+2. When using `uri`, use stable resource IDs and `PUT`/upsert only when the API truly guarantees idempotency.
+3. If the server supports an **idempotency key**, generate a deterministic key per intended change and send the documented header.
+4. After a timeout, query existing resource state before retrying a write.
+5. Enforce CI concurrency/locks when multiple jobs could touch the same resource.
 
-Không giả định rằng `run_once` hoặc `throttle: 1` sẽ giải quyết nguy cơ hai job độc lập tạo cùng một cloud resource; hai cơ chế đó chỉ điều phối task trong những phạm vi nhất định của Ansible.
+Never assume `run_once` or `throttle: 1` prevents two separate jobs from racing to create the same cloud resource; those controls only govern scope within a single Ansible run.
 
-### 10.3. Timeout và giới hạn thời gian toàn job
+### 10.3. Timeouts and Job-Wide Runtime Limits
 
-`timeout` của `ansible.builtin.uri` giới hạn chờ theo hoạt động HTTP của module, nhưng thời gian pipeline còn có DNS, retries, play khác và chờ reboot. Hãy đặt các giới hạn ở **nhiều lớp**: request timeout, số retries, timeout job CI và cửa sổ bảo trì. Không đặt retry vô hạn; khi API gặp sự cố dài hạn, nên dừng và báo lỗi hơn là làm rollout bị treo không có giới hạn.
+`timeout` in `ansible.builtin.uri` bounds each HTTP operation, whereas total pipeline runtime also includes DNS, retries, downstream plays, and reboots. Place limits across **multiple layers**: request timeout, retry count, CI job timeout, and maintenance windows. Never configure infinite retries; on prolonged API outages, failing cleanly beats hanging a rollout indefinitely.
 
-## 11. Cache và bản chụp metadata: nhanh nhưng phải đúng
+## 11. Caching and Metadata Snapshots: Fast Yet Correct
 
-Phân tách API thành một play đã loại bỏ nhiều request trùng trong **một job**. Caching còn có thể giảm request **giữa nhiều job**, nhưng làm xuất hiện rủi ro **dùng dữ liệu cũ**.
+Isolating global API calls into one play eliminates duplicate requests **within a job**. Caching can also cut requests **across multiple jobs**, at the cost of **stale-data risk**.
 
-| Cách giữ dữ liệu | Phạm vi | Ưu điểm | Rủi ro |
+| Storage Option | Scope | Pros | Risks |
 |---|---|---|---|
-| `set_fact` mặc định trong play localhost | Một lần chạy Ansible | Đơn giản, dễ kiểm tra, không cần kho ngoài | Job khác phải gọi lại API |
-| Fact cache với `cacheable: true` và backend được cấu hình | Có thể vượt qua nhiều lần chạy | Giảm request lặp nếu TTL và invalidation đúng | Dữ liệu cũ, phân quyền, secrets lộ trong cache |
-| Release manifest bất biến được phê duyệt | Theo phiên bản/bản phát hành | Tái triển khai đúng version, audit và rollback | Cần quy trình tạo, ký, phát hành và bảo vệ |
-| HTTP cache / ETag trên gateway | Theo tài nguyên/điều kiện API | Giảm băng thông nếu API hỗ trợ | 304 không chứa body, phải có bản cached đáng tin cậy |
+| Default `set_fact` in `localhost` play | Single Ansible run | Simple, auditable, no external store | Next job must call API again |
+| Fact cache with `cacheable: true` and configured backend | Can span multiple runs | Cuts repeated requests if TTL/invalidation are sound | Stale data, access control, secret exposure in cache |
+| Approved immutable release manifest | Per release/version | Exact reproducibility, auditability, rollback | Requires generation, signing, publishing, and protection |
+| HTTP cache / ETag on gateway | Per resource/API headers | Saves bandwidth when API supports it | 304 returns no body; requires reliable cached copy |
 
-### 11.1. Tại sao không bật `cacheable` ở mọi nơi?
+### 11.1. Why Not Set `cacheable` Everywhere?
 
-Với một API có biến động, `set_fact: cacheable: true` không tạo ra cơ chế invalidation tự động theo business release. Nếu job mới dùng cache sau khi release đã thay đổi, các host có thể được cấu hình sai phiên bản. Ngoài ra, fact cache có thể lưu thông tin nhạy cảm qua nhiều lần chạy.
+For mutable APIs, `set_fact: cacheable: true` does not automatically invalidate on business release changes. If a later job reuses cached metadata after a new release or rollback, hosts can receive the wrong version. Fact caches can also persist sensitive info across runs.
 
-Chỉ bật cache khi đã xác định:
+Enable caching only once you define:
 
-- Key bao gồm môi trường, ứng dụng, tài nguyên và khi cần cả phiên bản.
-- TTL hoặc cách vô hiệu hóa cache rõ ràng.
-- Nguồn API có ETag, version, timestamp hoặc digest để phát hiện stale data.
-- Ai được đọc/ghi cache, cách bảo vệ dữ liệu và cách xử lý khi cache lỗi.
-- Quy tắc rollback khi cache chứa version không còn được phép triển khai.
+- Cache keys scoped by environment, app, resource, and version where needed.
+- Clear TTL or explicit invalidation triggers.
+- ETag, version, timestamp, or digest checks from the API to catch stale data.
+- Read/write ACLs, data protection, and behavior on cache failure.
+- Rollback rules if a cache holds a revoked version.
 
-**Dữ liệu mật khẩu/token không nên được đưa vào fact cache** chỉ vì muốn tiết kiệm một request. Token được cấp tạm cho runner hoặc workload identity sẽ an toàn hơn khi được yêu cầu đúng thời điểm và không lưu trong output.
+**Passwords and tokens must never be stored in fact caches** just to save a request. Short-lived runner tokens or workload identities requested on demand and kept out of outputs are far safer.
 
-### 11.2. Dùng manifest đã duyệt cho quy trình tái triển khai
+### 11.2. Using Approved Manifests for Reproducible Redeployments
 
-Khi một pipeline CI giải quyết release metadata rồi dùng ở **một job khác**, `set_fact` của job đầu không tự chuyển sang job sau. Hãy dùng **artifact manifest không nhạy cảm, có kiểm tra nội dung**, hoặc cơ chế lưu kết quả do orchestration platform cung cấp.
+When a CI pipeline resolves release metadata in one job and deploys in **another job**, `set_fact` from the first job does not carry over automatically. Use a **validated, non-secret manifest artifact** or platform-provided output passing.
 
-Ví dụ manifest:
+Example manifest:
 
 ```yaml
-# release-lock.yml - du lieu minh hoa duoc tao tu quy trinh phat hanh.
+# release-lock.yml - illustrative data produced by a release workflow.
 ---
 application: demo-app
 environment: staging
@@ -564,34 +564,34 @@ http_port: 8080
 feature_enabled: true
 ```
 
-Job triển khai sau phải xác minh file manifest tương ứng đúng commit/build, đúng môi trường và đã được phê duyệt. Nếu manifest tham chiếu artifact nhị phân, ghi và kiểm tra **checksum SHA-256 của artifact**; chữ ký/provenance cần được dùng khi yêu cầu xác thực nguồn phát hành. Không coi một YAML file thay đổi tùy ý là đủ để chứng minh nội dung đã được duyệt.
+The downstream deployment job must verify that the manifest matches the intended commit/build, environment, and approval state. When referencing binary artifacts, record and verify **SHA-256 artifact checksums**; add signatures/provenance where source authenticity is required. Never treat an arbitrary editable YAML file as sufficient proof of approval.
 
-### 11.3. Một snapshot cho cả rollout
+### 11.3. One Snapshot for the Entire Rollout
 
-Với deploy nhiều batch, việc đọc lại `latest` giữa các batch có thể khiến một nửa máy chạy cấu hình A và một nửa chạy B. Phân tách play API trước khi rollout hoặc dùng release-lock đã duyệt tạo **mốc nhất quán**: toàn bộ host trong cùng lần chạy dùng dữ liệu chung.
+In multi-batch deployments, re-querying `latest` between batches can leave half the fleet on config A and half on config B. Isolating the API play before rollout—or using an approved release lock—establishes a **consistent baseline**: every host in that run gets the exact same data.
 
-Nếu business yêu cầu thay đổi cấu hình thời gian thực theo từng batch, hãy nói rõ đó là chính sách khác; không giả vờ rằng hệ thống đang triển khai một phiên bản bất biến. Cần có version/ràng buộc và log để xác minh từng batch đã nhận gì.
+If a business case explicitly requires live per-batch config updates, document that as a different policy rather than pretending the rollout is atomic across a single version. Version tags and audit logs must verify what each batch received.
 
-## 12. Đo hiệu năng trước và sau thay đổi
+## 12. Measuring Performance Before and After Changes
 
-### 12.1. Thiết lập đường cơ sở
+### 12.1. Establishing a Baseline
 
-Ghi lại một lượt chạy trong điều kiện được kiểm soát:
+Record a controlled run capturing:
 
-- Số host, số batch, số forks, strategy, phiên bản `ansible-core` và execution environment.
-- Tổng thời gian playbook; thời gian riêng của API task và những task host nặng nhất.
-- Số API requests và retries, số lỗi HTTP 429/5xx, độ trễ trung vị và các lượt chậm.
-- Dung lượng dữ liệu API, số host áp dụng cấu hình thành công, số task `changed`.
-- Băng thông và tải CPU của control node/gateway nếu có dấu hiệu nghẽn.
+- Host count, batch count, `forks`, strategy, `ansible-core` version, and execution environment.
+- Total playbook duration; dedicated API task duration and heaviest host tasks.
+- API request and retry counts, HTTP 429/5xx errors, median latency, and tail latencies.
+- API payload size, hosts successfully configured, and `changed` task counts.
+- Control-node/gateway bandwidth and CPU load if bottlenecks are suspected.
 
-Lấy timing tổng trong shell phù hợp (trên Linux/macOS):
+Measure overall runtime in a suitable shell (Linux/macOS):
 
 ```bash
 time ansible-playbook -i inventory/staging.yml \
   playbooks/deploy-with-api.yml
 ```
 
-Để phân tích thời gian theo task, có thể dùng callback **`ansible.posix.profile_tasks`** nếu collection `ansible.posix` đã được cài và tương thích với runtime:
+To inspect per-task timing, use **`ansible.posix.profile_tasks`** if `ansible.posix` is installed and compatible with your runtime:
 
 ```bash
 ansible-doc -t callback ansible.posix.profile_tasks
@@ -601,209 +601,209 @@ ANSIBLE_CALLBACKS_ENABLED=ansible.posix.profile_tasks \
   playbooks/deploy-with-api.yml
 ```
 
-Khi dùng Controller/AWX, cũng có thể dựa trên job events, thời gian từng task và request metrics của API gateway. **Không tự bật verbose logging toàn bộ response** chỉ để lấy timing, vì header/token/response có thể chứa dữ liệu nhạy cảm.
+In Controller/AWX, inspect job events, per-task durations, and API gateway metrics. **Never turn on verbose full-response logging** just to capture timings, as headers/tokens/bodies may contain secrets.
 
-### 12.2. So sánh thiết kế, không đoán tốc độ
+### 12.2. Comparing Designs Without Guessing Speedups
 
-| Chỉ số | Thiết kế gọi API trên từng host | Thiết kế tách một play API toàn cục |
+| Metric | Per-Host API Design | Separated Global API Play Design |
 |---|---|---|
-| Số GET cho một manifest chung, không tính retries | Khoảng N request khi có N host | Một request cho play điều phối |
-| Vị trí credential API | Có thể nằm ở mỗi host hoặc controller nếu delegate | Tập trung trong runtime điều phối |
-| Tính nhất quán giữa batches | Có thể nhận bản metadata khác nhau | Cùng snapshot trong một lần chạy |
-| Áp lực lên quota API | Tăng theo số host | Phần lớn độc lập với số host |
-| Thời gian tạo file trên mỗi host | Vẫn cần | Vẫn cần |
-| Rủi ro khi localhost gặp lỗi | Phụ thuộc thiết kế, có thể lỗi từng host | Lỗi play đầu có thể chặn toàn bộ deploy trước khi tác động |
+| GET calls for a shared manifest (excluding retries) | Roughly \(N\) calls for \(N\) hosts | One call in the orchestration play |
+| API credential placement | Every host, or controller when delegated | Centralized in orchestration runtime |
+| Cross-batch consistency | May receive differing metadata versions | Identical snapshot across the whole run |
+| API quota pressure | Scales with host count | Largely independent of host count |
+| File-creation time on each host | Still required | Still required |
+| Impact of `localhost` failure | Varies by design; may fail per host | First-play failure blocks deploy cleanly before touching hosts |
 
-Đây là **so sánh theo mô hình**, không phải kết quả benchmark đã đo. Nếu API có cache và hỗ trợ nhiều kết nối, wall-clock của thiết kế gọi API trên từng host có thể không lớn như tổng thời gian của N request; nhưng lượng request/quota vẫn tăng. Lấy số liệu trong môi trường thử nghiệm trước khi tuyên bố đã cải thiện một tỷ lệ phần trăm cụ thể.
+This is a **conceptual comparison**, not measured benchmark output. If the API uses caching and handles concurrent connections easily, wall-clock time of per-host calls might not equal \(N\) sequential requests, yet request count and quota usage still grow. Measure in a test environment before claiming specific percentage speedups.
 
-### 12.3. Đặt ngưỡng đánh giá
+### 12.3. Defining Evaluation Thresholds
 
-Ví dụ một pipeline cần thỏa các mục tiêu do đội vận hành xác định: không vượt quota API, không có metadata drift giữa host, tỷ lệ lỗi HTTP trong ngưỡng, deployment kết thúc trong maintenance window và playbook chạy lại ít thay đổi ngoài dự kiến. Nếu tăng tốc bằng cách **bỏ kiểm tra checksum, tắt TLS hoặc cấp quyền admin rộng hơn**, đó không phải tối ưu hiệu năng phù hợp.
+A pipeline should meet operational targets: staying within API quotas, avoiding metadata drift across hosts, keeping HTTP error rates within bounds, finishing within maintenance windows, and showing minimal unexpected changes on re-runs. Achieving speed by **dropping checksum verification, disabling TLS checks, or granting broad admin rights** is never a valid optimization.
 
-## 13. Bảo mật khi tách các nhiệm vụ
+## 13. Security When Separating Tasks
 
-Hiệu năng và bảo mật cần được giải quyết cùng nhau. Chuyển API call lên control node/gateway giúp **không phải cấp API token cho mọi managed host**, nhưng lại làm credential tập trung ở một nơi có giá trị cao. Cần kiểm soát nơi lưu và nơi sử dụng nó.
+Performance and security must be engineered together. Moving API calls to the control node/gateway **avoids distributing API tokens to every managed host**, yet concentrates high-value credentials in one place. Control both where they live and how they are used.
 
-### 13.1. Bảo vệ nguồn credential
+### 13.1. Protecting Credential Sources
 
-Trong local development, token có thể được nạp từ Ansible Vault qua credential được bảo vệ. Trong CI, ưu tiên secret store/workload identity hoặc token ngắn hạn cấp cho job tin cậy. Trong Automation Controller, dùng credential phù hợp với job template và RBAC, tránh đưa secret vào `extra_vars` có thể lộ hoặc image EE.
+In local development, load tokens from Ansible Vault via protected credentials. In CI, prefer secret stores/workload identities or short-lived job-scoped tokens. In Automation Controller, assign scoped credentials to Job Templates with RBAC, keeping secrets out of exposed `extra_vars` or EE images.
 
-Quy tắc chung:
+General rules:
 
-1. Không commit token, private key hay Vault password ở dạng rõ.
-2. Không đặt secret trong đường dẫn URL, CLI argument hoặc shell script có `set -x`.
-3. Sử dụng `no_log: true` cho task có Authorization header và response nhạy cảm; chỉ log status/request ID đã lọc.
-4. Giữ `validate_certs: true`; cấu hình CA tin cậy thay vì tắt xác minh HTTPS.
-5. Chỉ cấp scope `read release metadata` cho GET; job này không cần quyền xóa artifact, tạo VM hoặc sửa cloud policy.
-6. Nếu dùng gateway, kiểm tra quyền SSH đến gateway, Python/SDK, network egress và secret delivery **ở gateway**.
+1. Never commit plaintext tokens, private keys, or Vault passwords.
+2. Never place secrets in URLs, CLI arguments, or shell scripts running `set -x`.
+3. Set `no_log: true` on tasks handling `Authorization` headers or sensitive responses; log only sanitized status/request IDs.
+4. Keep `validate_certs: true`; configure trusted CAs instead of disabling HTTPS verification.
+5. Grant only `read release metadata` scope for GET jobs; such jobs need no rights to delete artifacts, create VMs, or edit cloud policies.
+6. When using a gateway, audit SSH access to the gateway, Python/SDK versions, network egress, and secret delivery **on the gateway**.
 
-### 13.2. API call trên delegated host không tự đọc secret của delegated host
+### 13.2. API Calls on a Delegated Host Do Not Automatically Read Gateway Secrets
 
-Một biểu thức như `lookup('ansible.builtin.env', 'TOKEN')` thường được giải quyết trên **control node** khi Ansible render task, ngay cả khi task dùng `delegate_to: api_runner`. Nếu cần identity của gateway, nên dựa trên cơ chế credential/workload identity được thiết kế cho gateway, hoặc truyền bí mật theo kênh được phép mà không lưu nó trong playbook. Không suy luận rằng `delegate_to` tự chuyển mọi biến môi trường hoặc kho secret từ control node sang gateway.
+An expression like `lookup('ansible.builtin.env', 'TOKEN')` normally resolves on the **control node** when Ansible templates the task, even if `delegate_to: api_runner` is set. To use the gateway's identity, rely on gateway-specific credential/workload identity mechanisms or pass secrets via an authorized channel without embedding them in playbooks. Never assume `delegate_to` transparently shifts controller environment variables or secret stores onto the gateway.
 
-### 13.3. Không đánh đổi correctness để giảm request
+### 13.3. Never Trade Correctness to Reduce Requests
 
-Chỉ chia sẻ những field được phép chia sẻ. Dữ liệu trả về có thể khác theo tenant, namespace, ứng dụng, region hoặc host. Cần kiểm tra scope của token và response; nếu một host bị áp nhầm cấu hình của host khác, số request ít hơn không giúp hệ thống đúng hơn.
+Share only fields legitimately meant to be shared. API responses may vary by tenant, namespace, application, region, or host. Verify token scopes and response payloads; if one host receives another host's config, fewer requests will not make the system right.
 
-Khi toàn bộ rollout dùng một snapshot, hãy bảo đảm snapshot được phê duyệt, xác thực và có version/digest. Với dữ liệu dùng cho quyết định nhạy cảm, kiểm tra provenance/chữ ký hoặc nguồn có quyền xuất bản được kiểm soát.
+When an entire rollout shares one snapshot, ensure it is approved, verified, and tagged with a version/digest. For sensitive decisions, verify provenance/signatures or controlled publishing sources.
 
-## 14. Tích hợp mô hình hai giai đoạn vào CI/CD và Controller
+## 14. Integrating the Two-Stage Pattern into CI/CD and Controller
 
-### 14.1. Một job có hai play
+### 14.1. Single Job with Two Plays
 
-Đây là cách đơn giản nhất khi pipeline chỉ có một tiến trình Ansible:
+The simplest pattern when a pipeline runs a single Ansible invocation:
 
 ```mermaid
 flowchart LR
-    R[Commit và approval] --> J[Job Ansible được cấp credential]
-    J --> A[Play localhost: API read + validate]
-    A --> S[Snapshot trong hostvars]
-    S --> H[Play appservers: apply theo serial]
+    R[Commit and approval] --> J[Ansible job with credentials]
+    J --> A[localhost play: API read + validate]
+    A --> S[Snapshot in hostvars]
+    S --> H[appservers play: apply via serial]
     H --> V[Health check / verify]
-    V --> O[Job result và audit]
+    V --> O[Job result and audit]
 ```
 
-Một Job Template của Controller/AWX có thể chạy trực tiếp `playbooks/deploy-with-api.yml`, dùng đúng Execution Environment và inventory. Credential API được cấp từ kho được phép cho job runtime; Machine Credential được dùng kết nối managed hosts. Nếu API token được cấp qua cơ chế riêng của Controller, cần bảo đảm biểu thức trong playbook đọc từ **đúng tên biến hoặc lookup** đã cấu hình, không giả định biến môi trường tự tồn tại.
+A Controller/AWX Job Template can launch `playbooks/deploy-with-api.yml` directly using the right Execution Environment and inventory. API credentials are injected into the job runtime, while Machine Credentials connect to managed hosts. When Controller injects tokens via custom credential types, ensure playbook expressions read the **exact configured variable or lookup**, rather than assuming an environment variable exists automatically.
 
-Ưu điểm: `set_fact`/ `hostvars` giữ snapshot trong cùng process/job, không cần tạo artifact trung gian. Nhược điểm: khi job bị hủy sau khi API đã đọc metadata, job chạy lại có thể lấy metadata mới; vì vậy cần release manifest đã duyệt hoặc version khóa rõ cho những deployment phải tái tạo.
+Pros: `set_fact`/`hostvars` retains the snapshot inside the same process/job with no extra intermediate artifact. Cons: if a job aborts after reading metadata and gets re-launched later, a fresh run might fetch newer metadata; use an approved release manifest or pinned version whenever strict reproducibility is required.
 
-### 14.2. Hai job độc lập: resolve rồi deploy
+### 14.2. Two Separate Jobs: Resolve Then Deploy
 
-Với pipeline lớn, việc tách job **Resolve release** và **Deploy** có thể phù hợp vì:
+In larger pipelines, splitting **Resolve release** and **Deploy** into two jobs fits well because:
 
-- Job Resolve chỉ có quyền **đọc API**, không có SSH credential để sửa managed hosts.
-- Job Deploy chỉ nhận **manifest không nhạy cảm đã được kiểm tra**, không nhất thiết phải có token API release.
-- Có thể chèn bước phê duyệt và lưu bằng chứng version/checksum được chọn trước khi tác động production.
+- The Resolve job only holds **API read** permissions and has no SSH credentials to touch managed hosts.
+- The Deploy job receives only a **validated non-secret manifest** and may not even need the release API token.
+- Approval gates and version/checksum audit evidence sit cleanly between the two stages.
 
-Tuy nhiên, `set_fact` trong job Resolve **không tự tồn tại** ở job Deploy. Cần xuất manifest có nguồn đáng tin, chữ ký/digest hoặc reference được kiểm tra, rồi cấp cho job Deploy. Đừng lưu cả raw HTTP response có token dưới dạng artifact, và không cho job Deploy lấy lại `latest` rồi bỏ qua giá trị người phê duyệt.
+Remember that `set_fact` inside Resolve **does not carry over** to Deploy. Export a trusted, signed/checksummed manifest or use pipeline output passing, and never let Deploy bypass the approved version by querying `latest` again.
 
-### 14.3. Gate trước rollout
+### 14.3. Pre-Rollout Gates
 
-Các cổng kiểm tra phù hợp:
+Effective validation gates:
 
-1. Lint và syntax check playbook/role.
-2. Test contract response của API bằng mock/fixture, thử 200 hợp lệ, schema thiếu field, 401, 429 và 5xx.
-3. Kiểm thử trong môi trường lab/staging với API thật được phép, xác minh số request và nội dung release.
-4. Chạy `--check` để dự báo những module có hỗ trợ; không coi nó là đảm bảo API hoặc file đã thực sự được kiểm chứng.
-5. Chạy canary/ `serial` trên managed hosts, xác minh trạng thái cuối và có kế hoạch rollback.
+1. Lint and syntax-check playbooks and roles.
+2. Contract-test API response handling with fixtures covering valid 200s, missing-field schemas, 401, 429, and 5xx.
+3. Test in an authorized lab/staging environment against a real API, verifying request count and payload handling.
+4. Run `--check` for supported modules without mistaking it for full API/file verification.
+5. Roll out with canary/`serial` across managed hosts, verify final state, and keep a rollback plan ready.
 
-Đối với pipeline nhiều project chạy song song, kiểm soát concurrency khi chúng chia sẻ một API quota hay cùng ứng dụng/namespace; `serial` chỉ chia host của **một play**, không ngăn các job độc lập cùng thay đổi tài nguyên.
+When multiple pipelines run concurrently sharing an API quota or application/namespace, enforce pipeline concurrency limits; `serial` only batches hosts within **one play**, not across independent jobs.
 
-## 15. Chẩn đoán lỗi theo tầng thực thi
+## 15. Troubleshooting by Execution Layer
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra phù hợp |
+| Symptom | Possible Cause | Appropriate Check |
 |---|---|---|
-| API được gọi một lần trên **mỗi** host dù đã delegate | `delegate_to` chỉ đổi nơi chạy, không đổi host loop | Đếm request; chuyển API global thành play localhost riêng |
-| `run_once` vẫn gọi API nhiều lần | Play dùng `serial` hoặc strategy không phù hợp | Kiểm tra số batch; dùng play một host điều phối |
-| `hostvars['localhost']` không có `approved_release` | Play API bị skip/lỗi, hoặc `--limit` loại localhost | Kiểm tra danh sách host của play, task `set_fact` và phạm vi job |
-| `register` chỉ xuất hiện trên appserver, không ở gateway | Task `delegate_to` giữ kết quả register theo host gốc | Dùng `hostvars[inventory_hostname]`, hoặc play riêng/set_fact có chủ đích |
-| Một số máy nhận version khác nhau | Từng host gọi endpoint thay đổi như `latest` | Chụp metadata trước rollout hoặc khóa release manifest |
-| HTTP 429 khi tăng forks | Quota API bị vượt, nhiều request đồng thời | Giảm request trùng, dùng bulk, giới hạn throttle/rate và retry an toàn |
-| Retry khiến nhiều resource được tạo | POST không idempotent; timeout sau khi server đã xử lý | Kiểm tra resource trước retry, dùng idempotency key/module chuyên dụng |
-| API chậm dù Ansible không có nhiều host | DNS, TLS, gateway, proxy, token refresh hoặc endpoint chậm | Đo latency tại nơi module chạy; xem API gateway metrics |
-| API trên localhost chạy được, gateway lỗi | Mạng/CA/SDK/credential khác nhau | Kiểm tra đúng delegated host và Python interpreter của nó |
-| API trên gateway chạy được, controller lỗi | Execution Environment thiếu mạng/CA/SDK/token | Xác minh runtime job và cấu hình credential/egress |
-| `--check` thất bại ở `slurp` | File chưa được tạo vì check mode không ghi thật | Chỉ kiểm tra trạng thái có sẵn, hoặc skip assertion phụ thuộc file trong dry-run |
-| `uri` không có trường `json` | API trả text/HTML hoặc lỗi HTTP không đúng contract | Kiểm tra status và Content-Type, validate schema trước khi truy cập |
-| Giảm request nhưng thời gian deploy không giảm | Thời gian SSH/module/reboot là bottleneck | Xem per-task timing và host health; không chỉ xem API count |
-| Job sau không thấy `set_fact` của job trước | Facts không được chia sẻ tự động giữa jobs | Dùng manifest không nhạy cảm, kiểm tra provenance/digest |
-| Cache mang dữ liệu của lần deploy trước | TTL/invalidation/key không đúng | Xóa cache lỗi, khóa release version và thêm policy cache |
-| API response lộ token trong job log | `debug`/callback/verbosity hoặc artifact chứa dữ liệu nhạy cảm | Hạn chế log, dùng `no_log`, xử lý rò rỉ và thu hồi credential |
+| API still called once **per host** despite `delegate_to` | `delegate_to` moves execution host, not host loop | Count requests; move global API into a `localhost` play |
+| `run_once` still calls the API multiple times | Play uses `serial` or an incompatible strategy | Check batch count; use a single-host orchestration play |
+| `hostvars['localhost']` lacks `approved_release` | API play was skipped/failed, or `--limit` excluded `localhost` | Check play host targets, `set_fact`, and job scope |
+| `register` shows on appserver instead of gateway | `delegate_to` attaches `register` to the originating host | Use `hostvars[inventory_hostname]`, or a dedicated play/`set_fact` |
+| Hosts receive different versions | Each host queried a mutable endpoint like `latest` | Snapshot metadata pre-rollout or pin release manifest |
+| HTTP 429s after raising `forks` | API quota exceeded by concurrent calls | Cut duplicates, use bulk APIs, apply `throttle`/rate limits and safe retries |
+| Retries create duplicate resources | Non-idempotent POST retried after server-side completion + timeout | Check resource state before retrying; use idempotency keys/dedicated modules |
+| API is slow despite few Ansible hosts | DNS, TLS, gateway, proxy, token refresh, or slow endpoint | Measure latency where the module runs; check API gateway metrics |
+| Works on `localhost`, fails on gateway | Different network/CA/SDK/credentials | Inspect the delegated host and its Python interpreter |
+| Works on gateway, fails on controller | Execution Environment missing network/CA/SDK/token | Inspect job runtime, credentials, and egress |
+| `--check` fails on `slurp` | File was never written in check mode | Assert only pre-existing state, or guard post-deploy assertions in check mode |
+| `uri` lacks `.json` field | API returned text/HTML or error payload violating contract | Check status and `Content-Type`, validate schema before indexing |
+| Fewer requests did not speed up deploy | SSH/module/reboot dominates runtime | Inspect per-task timings and host health, not just API counts |
+| Next job cannot see previous job's `set_fact` | Facts do not persist automatically across separate jobs | Pass a non-secret manifest with provenance/digest |
+| Cache serves data from an earlier deployment | Wrong TTL/invalidation/cache key | Purge bad cache, pin release version, fix cache policy |
+| API token leaked in job logs | `debug`/callback/verbosity or raw artifact exposure | Restrict logs, use `no_log`, remediate leak, and rotate/revoke token |
 
-### Quy trình phân tích một trường hợp “Ansible chạy chậm”
+### Diagnostic Workflow for "Ansible Is Slow"
 
-1. **Xác định loại tác vụ:** API đọc metadata chung, request từng host hay thao tác trên host?
-2. **Xác định nơi chạy:** control node, delegated gateway hay mỗi managed host?
-3. **Đếm số lần:** một lần/job, một lần/batch hay một lần/host; tính cả retries.
-4. **Đo thời gian:** tách HTTP latency và SSH/module execution time.
-5. **Kiểm tra quyền và lỗi:** TLS, HTTP 429/5xx, IAM/RBAC, timeout, thiếu SDK.
-6. **Chọn một tối ưu có thể kiểm chứng:** play localhost, bulk API, throttle, cache hợp lệ hoặc tăng năng lực runner.
-7. **Đo lại và kiểm tra correctness:** mọi host dùng đúng config, idempotent, không lộ secret và không bỏ qua health check.
+1. **Classify the task:** global metadata API, per-host request, or host-local operation?
+2. **Locate execution:** control node, delegated gateway, or every managed host?
+3. **Count calls:** once per job, once per batch, or once per host, including retries?
+4. **Measure timings:** separate HTTP latency from SSH/module execution time.
+5. **Check errors and permissions:** TLS, HTTP 429/5xx, IAM/RBAC, timeouts, missing SDKs.
+6. **Pick one verifiable optimization:** `localhost` play, bulk API, `throttle`, valid caching, or scaling runner capacity.
+7. **Re-measure and verify correctness:** all hosts receive consistent configs, remain idempotent, leak zero secrets, and pass health checks.
 
-## 16. Bài tập thực hành có hướng dẫn
+## 16. Guided Hands-On Exercises
 
-### Bài tập A — Chặn 120 request trùng nhau
+### Exercise A — Eliminate 120 Duplicate Requests
 
-**Đề:** Một play `hosts: appservers` gồm 120 máy, mỗi máy chạy `ansible.builtin.uri` với cùng URL trả version release hiện tại. Yêu cầu chỉ chọn **một** version cho toàn rollout. Bạn thay đổi thiết kế thế nào?
+**Prompt:** A play with `hosts: appservers` covers 120 machines, each calling `ansible.builtin.uri` against the same URL returning the current release version. Policy requires **one** consistent version across the rollout. How do you redesign it?
 
-**Gợi ý:** Tạo play `hosts: localhost` trước để GET một lần, validate response và lưu `set_fact`. Play `appservers` dùng `hostvars['localhost']` và triển khai theo batch; không lặp GET trên mỗi host.
+**Hint:** Add an earlier `hosts: localhost` play to GET once, validate the response, and save via `set_fact`. Have `appservers` read `hostvars['localhost']` and deploy in batches rather than repeating GET per host.
 
-### Bài tập B — Đã `delegate_to` nhưng vẫn có nhiều request
+### Exercise B — `delegate_to` Still Sends Many Requests
 
-**Đề:** Người vận hành thêm `delegate_to: localhost` cho task API và kỳ vọng từ 120 request giảm còn một, nhưng log API vẫn cho thấy gần 120 request. Vì sao?
+**Prompt:** An operator added `delegate_to: localhost` to an API task expecting 120 calls to drop to one, yet API logs still show ~120 requests. Why?
 
-**Gợi ý:** `delegate_to` chỉ đổi **địa điểm thực thi**. Task vẫn chạy cho từng inventory host trong play. Dùng play localhost riêng hoặc thiết kế `run_once` có hiểu biết về `serial`/strategy.
+**Hint:** `delegate_to` only changes **where** the task runs. It still runs once per inventory host in the play. Use a dedicated `localhost` play or `run_once` with full awareness of `serial`/strategy.
 
-### Bài tập C — Một API call mỗi batch
+### Exercise C — One API Call Per Batch
 
-**Đề:** Play có `serial: 10`, tổng 50 host, task API có `delegate_to: localhost` và `run_once: true`. Có chắc API chỉ được gọi một lần không?
+**Prompt:** A play sets `serial: 10` across 50 hosts, with an API task using `delegate_to: localhost` and `run_once: true`. Is the API guaranteed to be called only once?
 
-**Gợi ý:** Không. Với `serial`, `run_once` có thể chạy **một lần mỗi batch**. Nếu muốn chỉ một request toàn deployment, tách play localhost. Nếu business muốn xác nhận từng batch, số lần gọi theo batch có thể đúng.
+**Hint:** No. Under `serial`, `run_once` can run **once per batch**. If you need one request per deployment, move it to a `localhost` play. If per-batch confirmation is actually intended by business logic, per-batch calls can be appropriate.
 
-### Bài tập D — API trả policy khác cho từng host
+### Exercise D — API Returns Per-Host Policy
 
-**Đề:** API trả giá trị port khác nhau cho mỗi host. Có nên lấy port của host đầu tiên rồi chia sẻ cho toàn bộ máy chỉ để giảm HTTP requests?
+**Prompt:** An API returns a distinct port per host. Should you fetch only the first host's port and apply it everywhere just to reduce HTTP calls?
 
-**Gợi ý:** Không. Cần mapping `host → port` đã kiểm tra. Ưu tiên bulk API, hoặc request theo host có giới hạn đồng thời. Mỗi host chỉ nhận dữ liệu gắn với `inventory_hostname` của chính nó.
+**Hint:** No. You need a validated `host -> port` mapping. Prefer a bulk API, or throttled per-host requests. Each host must receive only the data mapped to its own `inventory_hostname`.
 
-### Bài tập E — HTTP 429 sau khi tăng forks
+### Exercise E — HTTP 429s After Raising `forks`
 
-**Đề:** Pipeline đổi `forks` từ mức thấp lên cao để tăng tốc. API theo host bắt đầu trả 429 và job kéo dài vì retry. Bạn điều chỉnh ở lớp nào?
+**Prompt:** A pipeline raises `forks` from low to high for speed. Per-host API calls start returning 429s and jobs drag out due to retries. Which layer do you tune?
 
-**Gợi ý:** Đo rate limit và số request; phân biệt quota chung và đồng thời. Dùng bulk nếu hỗ trợ, `throttle` để giới hạn task concurrency hoặc rate limiter ở API/CI, thêm retry có giới hạn theo policy. Không chỉ tăng timeout.
+**Hint:** Measure rate limits and call counts; distinguish global vs. concurrent quotas. Use bulk APIs if available, `throttle` to limit task concurrency or external CI/API rate limiting, and bounded retries per policy. Never just raise timeouts.
 
-### Bài tập F — CI tách Resolve và Deploy thành hai job
+### Exercise F — CI Splits Resolve and Deploy into Two Jobs
 
-**Đề:** Job Resolve đã gọi API và `set_fact` thành công. Job Deploy chạy sau nhưng không thấy biến qua `hostvars['localhost']`. Tại sao?
+**Prompt:** The Resolve job calls the API and runs `set_fact` successfully. The downstream Deploy job cannot find the variable in `hostvars['localhost']`. Why?
 
-**Gợi ý:** Hai job là hai lần chạy Ansible riêng. Facts thông thường không chia sẻ tự động. Dùng manifest release không nhạy cảm đã được ký/xác minh hoặc cơ chế truyền output của hệ điều phối, không truy vấn lại `latest` nếu version đã được phê duyệt.
+**Hint:** Two jobs are two separate Ansible processes. Standard facts do not carry over automatically. Pass a signed/verified non-secret release manifest or use platform outputs instead of re-querying `latest` after approval.
 
-### Bài tập G — Check mode và tệp chưa tồn tại
+### Exercise G — Check Mode and Uncreated Files
 
-**Đề:** `--check` hoàn thành bước GET API nhưng lỗi tại `slurp` vì `release.conf` chưa được tạo thật. Có phải metadata API sai không?
+**Prompt:** `--check` succeeds on the GET API step but fails at `slurp` because `release.conf` was never created. Is the API metadata broken?
 
-**Gợi ý:** Chưa chắc. `--check` mô phỏng thay đổi và không tạo file mới. Tách assertion chỉ có nghĩa sau khi triển khai thực, hoặc thiết kế nhánh check mode không đọc file chưa tồn tại. API GET có thể được bật trong check mode khi thật sự chỉ đọc.
+**Hint:** Not necessarily. `--check` simulates changes without writing files. Separate assertions that only apply after live writes, or skip missing-file checks in check mode. Read-only GET APIs can remain enabled in check mode when genuinely non-mutating.
 
-### Bài tập H — Nhanh hơn nhưng không nhất quán
+### Exercise H — Faster Yet Inconsistent
 
-**Đề:** Đội dự án tối ưu bằng cache metadata API trong một ngày. Trong ngày, bản release bị thu hồi nhưng các job mới vẫn dùng metadata cũ. Lỗi thuộc lớp nào?
+**Prompt:** A team caches API metadata for 24 hours for speed. Mid-day, a release is revoked, yet new jobs keep deploying the old metadata. Which layer failed?
 
-**Gợi ý:** Cache/invalidation và release approval. Cần TTL hoặc invalidation theo manifest version, nguồn sự thật được kiểm soát và policy thu hồi. Tốc độ không được ưu tiên hơn correctness/rollback.
+**Hint:** Cache invalidation and release-approval governance. Enforce TTLs or manifest-version invalidation, a controlled source of truth, and revocation policies. Speed never overrides correctness or rollback safety.
 
-### Bài tập I — Chỉ API chạy một lần, job vẫn chậm
+### Exercise I — API Runs Once Yet Job Is Still Slow
 
-**Đề:** Sau thay đổi, số request chung giảm từ nhiều xuống một nhưng tổng thời gian playbook hầu như không đổi. Nên làm gì tiếp?
+**Prompt:** After refactoring, shared API requests dropped from dozens to one, yet total playbook runtime barely changed. What next?
 
-**Gợi ý:** Đo theo task. Bottleneck có thể nằm ở tải artifact, tạo package, chờ service, SSH handshake hoặc reboot. Phân tách API vẫn có lợi cho quota/consistency, nhưng cần tối ưu đúng phần chiếm thời gian thực tế.
+**Hint:** Profile per task. The real bottleneck may be artifact downloads, package installs, service readiness waits, SSH handshakes, or reboots. Separating the API still helps quotas and consistency, while you now target the real time sink.
 
-## 17. Checklist trước khi đưa vào vận hành
+## 17. Pre-Production Operations Checklist
 
-- [ ] Đã phân loại API global, API từng host và tác vụ quản lý managed node.
-- [ ] API global được chạy ở play điều phối riêng với số lần gọi dự kiến rõ ràng.
-- [ ] Đã kiểm tra ảnh hưởng của `delegate_to`, `run_once`, `serial` và strategy hiện tại.
-- [ ] Đã xác định nơi module chạy, nơi có mạng tới API, Python SDK và credential đúng phạm vi.
-- [ ] API GET có TLS hợp lệ, HTTP status/schema được kiểm tra và token không xuất hiện trong log.
-- [ ] Kết quả chia sẻ cho các host không chứa secrets không cần thiết; dữ liệu được gắn đúng môi trường/host.
-- [ ] Các managed hosts trong cùng rollout dùng version/manifest nhất quán.
-- [ ] Có cách xử lý `--limit` để play localhost không bị bỏ qua ngoài ý muốn.
-- [ ] Đã cân nhắc API bulk, pagination, `throttle`, retry/backoff và rate limit thực tế.
-- [ ] Thao tác API ghi có cơ chế idempotency, không retry mù quáng khi timeout.
-- [ ] Fact cache/manifest giữa jobs có quy tắc TTL, invalidation, quyền truy cập và provenance.
-- [ ] Đã đo số API requests và per-task execution time trước–sau, không chỉ quan sát tổng thời gian.
-- [ ] Đã kiểm thử các tình huống API 401, 429, 5xx, response sai schema và network timeout.
-- [ ] Lượt `--check` không bị hiểu nhầm là đã áp dụng và xác minh mọi thay đổi thực.
-- [ ] Có canary/rolling deployment, health check, audit và kế hoạch rollback.
+- [ ] Classified global APIs, per-host APIs, and managed-node tasks.
+- [ ] Placed global API calls in a dedicated orchestration play with clear expected call counts.
+- [ ] Evaluated interactions with `delegate_to`, `run_once`, `serial`, and active strategy.
+- [ ] Verified module execution host, API network reachability, Python SDKs, and scoped credentials.
+- [ ] Enforced valid TLS on GET APIs, validated HTTP status/schema, and kept tokens out of logs.
+- [ ] Ensured shared host data omits unnecessary secrets and maps cleanly to target environment/hosts.
+- [ ] Guaranteed consistent release versions/manifests across all hosts in a rollout.
+- [ ] Handled `--limit` so the `localhost` play is not accidentally excluded.
+- [ ] Accounted for bulk APIs, pagination, `throttle`, retry/backoff, and real rate limits.
+- [ ] Protected mutating API calls with idempotency rather than blind retries on timeout.
+- [ ] Defined TTL, invalidation, ACLs, and provenance for any cross-job cache or manifest.
+- [ ] Measured API request counts and per-task execution times before and after, not just total runtime.
+- [ ] Tested API 401, 429, 5xx, bad schemas, and network timeouts.
+- [ ] Prevented `--check` runs from being mistaken for full live apply and verification.
+- [ ] Put canary/rolling rollout, health checks, auditing, and rollback procedures in place.
 
-## 18. Tài liệu chính thức để tra cứu
+## 18. Official Reference Documentation
 
-- [Ansible — Controlling where tasks run: delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): `delegate_to`, `delegate_facts`, `local_action` và `run_once`.
-- [Ansible — Controlling playbook execution: strategies and more](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `linear`, `free`, `serial`, `throttle`, `run_once` và `forks`.
-- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): HTTP methods, status, TLS, response và giới hạn check mode.
-- [Ansible — `ansible.builtin.set_fact`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/set_fact_module.html): biến runtime, `cacheable` và precedence.
-- [Ansible — Fact caching](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html): facts, caching và data lifetime.
-- [Ansible — `ansible.posix.profile_tasks`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/profile_tasks_callback.html): timing từng task khi collection tương ứng có mặt.
-- [Ansible — Using Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): bảo vệ dữ liệu nhạy cảm trong playbook/inventory.
+- [Ansible — Controlling where tasks run: delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): `delegate_to`, `delegate_facts`, `local_action`, and `run_once`.
+- [Ansible — Controlling playbook execution: strategies and more](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_strategies.html): `linear`, `free`, `serial`, `throttle`, `run_once`, and `forks`.
+- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): HTTP methods, status codes, TLS, responses, and check-mode limits.
+- [Ansible — `ansible.builtin.set_fact`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/set_fact_module.html): runtime variables, `cacheable`, and precedence.
+- [Ansible — Fact caching](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html): facts, caching, and data lifetime.
+- [Ansible — `ansible.posix.profile_tasks`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/profile_tasks_callback.html): per-task timing when the collection is available.
+- [Ansible — Using Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): protecting sensitive data in playbooks and inventories.
 
-Khi sử dụng các kỹ thuật trên, hãy tra cứu tài liệu **đúng phiên bản `ansible-core` và collections mà Execution Environment của dự án đang chạy**. Đừng suy đoán rằng một plugin hoặc callback hiện diện trong bản `ansible-core` tối giản.
+When applying these techniques, always consult documentation for the **exact `ansible-core` and collection versions running in your project's Execution Environment**. Never assume a plugin or callback is present in a minimal `ansible-core` installation.
 
-**Kết luận:** Cải thiện hiệu năng Ansible không chỉ là tăng `forks`. Khi metadata dùng chung được **gọi một lần trên control node hoặc gateway**, kiểm tra rồi chia sẻ dưới dạng snapshot, playbook giảm request dư thừa, hạn chế quota/rate limit và giữ một bản cấu hình nhất quán cho toàn rollout. Những công việc thực sự khác nhau theo host vẫn cần được thực hiện đúng host, có giới hạn đồng thời, quyền tối thiểu và kiểm chứng trạng thái cuối. Đây là cách tối ưu giúp tự động hóa nhiều máy **nhanh hơn khi có thể, đúng và an toàn trong mọi trường hợp**.
+**Conclusion:** Improving Ansible performance is more than cranking up `forks`. When shared metadata is **fetched once on the control node or gateway**, validated, and distributed as a snapshot, playbooks eliminate redundant requests, respect rate limits, and keep configuration consistent across the rollout. Truly host-specific work still belongs on target hosts with proper concurrency limits, least-privilege credentials, and post-change verification. This approach makes multi-host automation **faster where safe, and accurate and reliable in every case**.

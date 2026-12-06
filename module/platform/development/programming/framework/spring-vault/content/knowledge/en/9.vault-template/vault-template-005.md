@@ -1,22 +1,22 @@
-# Đọc dữ liệu thành kiểu Java cụ thể với Spring Vault
+# Reading Data into Specific Java Types with Spring Vault
 
-`VaultTemplate.read(path)` có thể trả về `VaultResponse` chứa `Map<String, Object>`. Cách này linh hoạt, nhưng khi ứng dụng Java cần sử dụng secret như một cấu hình có cấu trúc ổn định, việc tự lấy từng khóa, ép kiểu và xử lý `null` dễ gây lỗi. **Đọc dữ liệu thành một kiểu Java cụ thể** giúp chuyển phần dữ liệu secret thành DTO/POJO/record có ý nghĩa nghiệp vụ, thuận tiện kiểm tra và sử dụng.
+`VaultTemplate.read(path)` can return a `VaultResponse` containing a `Map<String, Object>`. That approach is flexible, but when a Java application needs to use a secret as configuration with a stable structure, manually extracting keys, casting types, and handling `null` becomes error-prone. **Reading data into a specific Java type** turns the secret data into a DTO/POJO/record with clear business meaning, making validation and usage much easier.
 
-Bài nằm trong chương **VaultTemplate** của module **SPRING_VAULT**. Module hướng tới việc dùng Java truy cập HashiCorp Vault qua `VaultTemplate`, kết hợp xác thực theo workload, policy phân quyền, KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Trong bài này, trọng tâm là **đọc secret và ánh xạ sang kiểu Java**, đặc biệt là sự khác biệt giữa **KV v1 và KV v2**. Chúng ta giả định ứng dụng đã kết nối Vault qua TLS và có danh tính workload được cấp quyền thích hợp.
+This lesson belongs to the **VaultTemplate** chapter of the **SPRING_VAULT** module. The module covers accessing HashiCorp Vault from Java via `VaultTemplate`, combining workload authentication, authorization policies, KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. In this lesson, the focus is on **reading secrets and mapping them to Java types**, especially the differences between **KV v1 and KV v2**. We assume the application already connects to Vault over TLS and uses a workload identity with appropriate permissions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `VaultResponse` với `VaultResponseSupport<T>` và giải thích `getData()` trả giá trị gì.
-2. Sử dụng `VaultTemplate.read(path, MyType.class)` để đọc dữ liệu có kiểu trên endpoint phù hợp, ví dụ KV v1.
-3. Đọc KV v2 thành DTO thông qua `VaultKeyValueOperations.get(key, MyType.class)`, tránh nhầm lớp `data` của API.
-4. Thiết kế DTO/record khớp JSON secret và kiểm tra các trường bắt buộc, kiểu dữ liệu và trạng thái thiếu secret.
-5. Viết code xử lý lỗi, phân quyền và kiểm thử tích hợp mà không làm lộ thông tin nhạy cảm.
+1. Distinguish `VaultResponse` from `VaultResponseSupport<T>` and explain what `getData()` returns.
+2. Use `VaultTemplate.read(path, MyType.class)` to read typed data on suitable endpoints such as KV v1.
+3. Read KV v2 into a DTO via `VaultKeyValueOperations.get(key, MyType.class)`, avoiding confusion with the API's nested `data` layer.
+4. Design DTOs/records matching secret JSON and validate required fields, data types, and missing-secret states.
+5. Write code for error handling, authorization, and integration testing without leaking sensitive data.
 
-## 1. Tại sao cần ánh xạ sang kiểu Java?
+## 1. Why Map to Java Types?
 
-Giả sử secret trong Vault lưu thông tin kết nối tới một cơ sở dữ liệu (giá trị chỉ để minh họa):
+Suppose a secret in Vault stores connection details for a database (illustrative values only):
 
 ```json
 {
@@ -27,7 +27,7 @@ Giả sử secret trong Vault lưu thông tin kết nối tới một cơ sở d
 }
 ```
 
-Nếu đọc bằng API không định kiểu, ứng dụng phải tự truy cập một `Map`:
+If read with the untyped API, the application has to inspect a `Map` manually:
 
 ```java
 VaultResponse response = vaultTemplate.read("legacy/app/database");
@@ -38,9 +38,9 @@ String password = (String) data.get("password");
 int port = (Integer) data.get("port");
 ```
 
-Đây là ví dụ **không đủ an toàn**: `response` hoặc `data` có thể là `null`, field có thể thiếu hoặc sai kiểu, và kiểu số trả về có thể phụ thuộc cách giải mã JSON. Một phép ép kiểu trực tiếp có thể gây `NullPointerException` hoặc `ClassCastException`.
+This example is **not safe enough**: `response` or `data` can be `null`, fields can be missing or have the wrong type, and the numeric type returned can depend on JSON deserialization settings. A direct cast can throw `NullPointerException` or `ClassCastException`.
 
-Ta muốn dữ liệu được biểu diễn qua một kiểu Java:
+We want the data represented by a Java type:
 
 ```java
 public record DatabaseSecret(
@@ -56,50 +56,50 @@ public record DatabaseSecret(
 }
 ```
 
-Khi ánh xạ đúng, tầng nghiệp vụ có thể dùng `secret.host()` hoặc `secret.port()` mà không cần tự ép kiểu từ `Map`. Tuy nhiên **ánh xạ thành công không đồng nghĩa dữ liệu hợp lệ**: vẫn phải kiểm tra field bắt buộc, giá trị rỗng và các ràng buộc như `1 <= port <= 65535`. Việc override `toString()` giúp hạn chế vô tình in mật khẩu vào log; không phải biện pháp bảo mật toàn diện.
+When mapped properly, the business layer can use `secret.host()` or `secret.port()` without manually casting from a `Map`. However, **successful mapping does not mean the data is valid**: you must still check required fields, blank values, and constraints such as `1 <= port <= 65535`. Overriding `toString()` helps reduce accidental password logging; it is not a complete security measure.
 
-## 2. `VaultResponse` và `VaultResponseSupport<T>`
+## 2. `VaultResponse` vs. `VaultResponseSupport<T>`
 
-Hai kiểu kết quả cần phân biệt là:
+Two result types to distinguish are:
 
-| API | Kiểu kết quả | Nội dung thường lấy |
+| API | Return Type | Typical Extracted Content |
 |---|---|---|
-| `vaultTemplate.read(path)` | `VaultResponse`, có thể `null` | `Map<String, Object>` qua `getData()` |
-| `vaultTemplate.read(path, MyType.class)` | `VaultResponseSupport<MyType>`, có thể `null` | Đối tượng `MyType` qua `getData()` |
-| `kvOperations.get(key, MyType.class)` | `VaultResponseSupport<MyType>`, có thể `null` | Đối tượng `MyType`, với thao tác KV biết rõ phiên bản backend |
+| `vaultTemplate.read(path)` | `VaultResponse`, nullable | `Map<String, Object>` via `getData()` |
+| `vaultTemplate.read(path, MyType.class)` | `VaultResponseSupport<MyType>`, nullable | `MyType` instance via `getData()` |
+| `kvOperations.get(key, MyType.class)` | `VaultResponseSupport<MyType>`, nullable | `MyType` instance, with KV operations aware of backend version |
 
-### `VaultResponse`: truy cập dữ liệu dạng map
+### `VaultResponse`: Accessing Data as a Map
 
 ```java
 VaultResponse response = vaultTemplate.read("legacy/app/database");
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Không tìm thấy dữ liệu secret");
+    throw new IllegalStateException("Secret data not found");
 }
 Map<String, Object> values = response.getData();
 ```
 
-`VaultResponse` phù hợp khi cần quan sát cấu trúc phản hồi của một endpoint, hoặc secret có schema động. Người viết code chịu trách nhiệm kiểm tra các cấp dữ liệu và ánh xạ các giá trị.
+`VaultResponse` is appropriate when you need to inspect an endpoint's response structure, or when a secret has a dynamic schema. The developer is responsible for checking nesting levels and mapping values.
 
-### `VaultResponseSupport<T>`: dữ liệu có kiểu
+### `VaultResponseSupport<T>`: Typed Data
 
 ```java
 VaultResponseSupport<DatabaseSecret> response =
         vaultTemplate.read("legacy/app/database", DatabaseSecret.class);
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Không tìm thấy dữ liệu secret");
+    throw new IllegalStateException("Secret data not found");
 }
 
 DatabaseSecret secret = response.getData();
 ```
 
-`VaultResponseSupport<T>` biểu diễn phản hồi có phần `data` được ánh xạ thành kiểu `T`. Nó còn có thể mang thông tin phản hồi chung từ Vault tùy endpoint; điều cần quan tâm trong ví dụ là `getData()` đã là `DatabaseSecret`. Với các secrets engine khác, cấu trúc JSON `data` vẫn có thể khác; cung cấp `MyType.class` **không tự sửa một đường dẫn sai hoặc bóc mọi cấp JSON lồng nhau**.
+`VaultResponseSupport<T>` represents a response whose `data` portion has been mapped to type `T`. It can also carry general Vault response metadata depending on the endpoint; the key point here is that `getData()` is already a `DatabaseSecret`. For other secrets engines, the `data` JSON structure can still differ; passing `MyType.class` **does not automatically fix a wrong path or unwrap arbitrary nested JSON layers**.
 
-> **Quan trọng:** Các phương thức đọc trên có thể trả `null` khi không tìm thấy tài nguyên, tùy endpoint và cấu hình xử lý HTTP. Lỗi quyền, xác thực, kết nối hoặc chuyển đổi dữ liệu có thể tạo exception. Không bắt mọi lỗi rồi quy về “secret không tồn tại”.
+> **Important:** The read methods above can return `null` when a resource is not found, depending on the endpoint and HTTP error-handling configuration. Permission, authentication, connection, or deserialization errors may throw exceptions. Never catch all errors and label them "secret does not exist".
 
-## 3. KV v1: ánh xạ trực tiếp trường `data`
+## 3. KV v1: Direct Mapping of the `data` Field
 
-Giả sử mount `legacy` được cấu hình KV v1, lưu key logic `app/database`. Phản hồi HTTP rút gọn từ API `GET /v1/legacy/app/database` có dạng:
+Suppose mount `legacy` is configured as KV v1, storing logical key `app/database`. The simplified HTTP response from `GET /v1/legacy/app/database` looks like:
 
 ```json
 {
@@ -112,34 +112,34 @@ Giả sử mount `legacy` được cấu hình KV v1, lưu key logic `app/databa
 }
 ```
 
-Phần `data` ở cấp ngoài chính là các field nghiệp vụ cần ánh xạ. Khi đó, dùng overload nhận `Class<T>`:
+The outer-level `data` block directly contains the business fields to map. In this case, use the overload taking `Class<T>`:
 
 ```java
 VaultResponseSupport<DatabaseSecret> response =
         vaultTemplate.read("legacy/app/database", DatabaseSecret.class);
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("KV v1: không tìm thấy database secret");
+    throw new IllegalStateException("KV v1: database secret not found");
 }
 
 DatabaseSecret credentials = response.getData();
 ```
 
-Để minh họa dữ liệu được tạo trong Vault thử nghiệm:
+To illustrate creating the data in a test Vault:
 
 ```bash
-# Chỉ chạy khi mount legacy chưa tồn tại.
+# Run only if mount legacy does not already exist.
 vault secrets enable -path=legacy -version=1 kv
 
 vault kv put -mount=legacy app/database \
   username=demo_user password=demo-only host=db.internal port=5432
 ```
 
-**Lưu ý:** Trong Vault CLI, cách nhập `port=5432` có thể được lưu dưới dạng chuỗi tùy cách tạo dữ liệu. Nếu DTO khai báo `Integer port`, kết quả ánh xạ có thể phụ thuộc cấu hình chuyển đổi kiểu của JSON mapper; tốt nhất xác nhận kiểu dữ liệu thực tế bằng kiểm thử, hoặc lưu JSON có kiểu số đúng khi tạo secret. Tránh mặc nhiên cho rằng CLI luôn tạo kiểu số nguyên từ văn bản đầu vào.
+**Note:** In the Vault CLI, entering `port=5432` may store it as a string depending on how the data is created. If the DTO declares `Integer port`, mapping results can depend on the JSON mapper's type coercion configuration; it is best to verify the actual data type via tests, or store JSON with proper numeric types when creating the secret. Avoid assuming the CLI always produces an integer from text input.
 
-## 4. KV v2: cần tôn trọng lớp `data` bên trong
+## 4. KV v2: Respecting the Inner `data` Layer
 
-Ở KV v2, đường dẫn API cho key logic `app/database` trong mount `secret` là `secret/data/app/database`. Phản hồi rút gọn:
+In KV v2, the API path for logical key `app/database` in mount `secret` is `secret/data/app/database`. Simplified response:
 
 ```json
 {
@@ -159,16 +159,16 @@ vault kv put -mount=legacy app/database \
 }
 ```
 
-Có **hai lớp `data`**: lớp bên ngoài thuộc cấu trúc phản hồi Vault, lớp bên trong là nội dung secret KV v2. Nếu gọi trực tiếp:
+There are **two `data` layers**: the outer layer belongs to Vault's general response envelope, while the inner layer is the KV v2 secret content. If you call directly:
 
 ```java
-// Không nên mặc định cách này ánh xạ đúng database secret KV v2.
+// Do not assume this maps the KV v2 database secret properly.
 vaultTemplate.read("secret/data/app/database", DatabaseSecret.class);
 ```
 
-thì kiểu Java đích có thể được áp dụng vào lớp dữ liệu bọc của KV v2 thay vì object chứa `username`, `password`, `host` và `port`. Kết quả phụ thuộc mapper và phiên bản thư viện; có thể mất field hoặc phát sinh lỗi ánh xạ. **Cách ưu tiên là dùng API KV v2 chuyên biệt** để thư viện xử lý lớp bọc.
+then the target Java type may be applied to the KV v2 wrapper object instead of the object containing `username`, `password`, `host`, and `port`. The outcome depends on the mapper and library version; fields may be lost or mapping errors may occur. **The preferred approach is to use the dedicated KV v2 API** so the library handles the wrapper layer.
 
-### Cách nên dùng: `VaultKeyValueOperations`
+### Recommended Approach: `VaultKeyValueOperations`
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -183,24 +183,24 @@ VaultResponseSupport<DatabaseSecret> response =
         kv2.get("app/database", DatabaseSecret.class);
 
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("KV v2: không tìm thấy database secret");
+    throw new IllegalStateException("KV v2: database secret not found");
 }
 
 DatabaseSecret secret = response.getData();
 ```
 
-Trong API này:
+In this API:
 
-- `"secret"` là **tên mount KV v2**.
-- `"app/database"` là **key logic**, không chứa tiền tố `secret/data/`.
-- `KV_2` cho thư viện biết backend sử dụng API version 2.
-- `get(..., DatabaseSecret.class)` trả phần secret đã ánh xạ, không yêu cầu code nghiệp vụ tự bóc `response.data.data`.
-- Cấu trúc và thời hạn của dữ liệu KV là vấn đề riêng với **token/session** dùng để xác thực yêu cầu.
+- `"secret"` is the **KV v2 mount name**.
+- `"app/database"` is the **logical key**, without the `secret/data/` prefix.
+- `KV_2` tells the library the backend uses API version 2.
+- `get(..., DatabaseSecret.class)` returns the mapped secret directly, without requiring business code to unwrap `response.data.data`.
+- The structure and lifetime of KV data are separate from the **token/session** used to authenticate the request.
 
-Ví dụ tạo secret trong môi trường test:
+Example creating the secret in a test environment:
 
 ```bash
-# Chỉ chạy khi mount secret chưa tồn tại.
+# Run only if mount secret does not already exist.
 vault secrets enable -path=secret -version=2 kv
 
 vault kv put -mount=secret app/database \
@@ -209,11 +209,11 @@ vault kv put -mount=secret app/database \
 vault kv get -mount=secret app/database
 ```
 
-Câu lệnh `vault kv` trong CLI nhận mount và key logic; không nhập `secret/data/app/database` làm key logic. Đừng để dữ liệu secret thật xuất hiện trong shell history, build logs hoặc test fixtures công khai.
+The `vault kv` CLI command takes the mount and logical key; do not pass `secret/data/app/database` as the logical key. Never let real secret data appear in shell history, build logs, or public test fixtures.
 
-### Cách mức thấp: bóc `data` rồi chuyển sang DTO
+### Low-Level Approach: Unwrapping `data` and Converting to a DTO
 
-Nếu ứng dụng buộc phải dùng `VaultTemplate.read(path)` thô cho KV v2, cần bóc lớp `data` thứ hai trước khi chuyển đổi bằng mapper tương ứng:
+If the application must use raw `VaultTemplate.read(path)` for KV v2, unwrap the second `data` layer before converting with an appropriate mapper:
 
 ```java
 import java.util.Map;
@@ -228,12 +228,12 @@ public DatabaseSecret readKv2Manually(
             vaultTemplate.read("secret/data/app/database");
 
     if (response == null || response.getData() == null) {
-        throw new IllegalStateException("Không tìm thấy KV v2 secret");
+        throw new IllegalStateException("KV v2 secret not found");
     }
 
     Object nested = response.getData().get("data");
     if (!(nested instanceof Map<?, ?>)) {
-        throw new IllegalStateException("KV v2: lớp data không hợp lệ");
+        throw new IllegalStateException("KV v2: invalid data layer");
     }
 
     DatabaseSecret secret = mapper.convertValue(
@@ -243,11 +243,11 @@ public DatabaseSecret readKv2Manually(
 }
 ```
 
-Hàm `validate(secret)` trong ví dụ là hàm xác thực DTO do ứng dụng định nghĩa; ví dụ triển khai đầy đủ ở mục sau. Kiểu `ObjectMapper` phải có cấu hình phù hợp với DTO của dự án. Cách bóc thủ công hữu ích để hiểu JSON nhưng dễ lặp logic, nên ưu tiên `VaultKeyValueOperations` cho thao tác KV thường ngày.
+The `validate(secret)` helper in the example is an application-defined DTO validation function; a full implementation is shown in the next section. The `ObjectMapper` must be configured compatibly with the project's DTOs. Manual unwrapping is helpful for understanding the JSON, but it easily duplicates logic, so prefer `VaultKeyValueOperations` for routine KV operations.
 
-## 5. Ví dụ Java đầy đủ: typed reader có kiểm tra dữ liệu
+## 5. Complete Java Example: Typed Reader with Validation
 
-Ví dụ sau dùng Java 17+, Spring Vault và Jackson hỗ trợ Java record. Các mount `legacy` (KV v1) và `secret` (KV v2) chỉ là tên minh họa. Bean `VaultTemplate` đã được cấu hình endpoint TLS và workload authentication theo môi trường ứng dụng.
+The following example uses Java 17+, Spring Vault, and Jackson with Java record support. The mounts `legacy` (KV v1) and `secret` (KV v2) are illustrative names. The `VaultTemplate` bean is already configured with TLS endpoints and workload authentication matching the application environment.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -286,7 +286,7 @@ public class DatabaseSecretReader {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy database secret");
+                    "Database secret not found");
         }
 
         DatabaseSecret secret = response.getData();
@@ -302,7 +302,7 @@ public class DatabaseSecretReader {
                 || secret.port() < 1 || secret.port() > 65535) {
 
             throw new IllegalStateException(
-                    "Database secret thiếu trường hoặc sai giá trị");
+                    "Database secret is missing fields or has invalid values");
         }
     }
 
@@ -320,33 +320,33 @@ public class DatabaseSecretReader {
 }
 ```
 
-Luồng của service:
+Service flow:
 
 ```mermaid
 flowchart TD
-    A["Chọn mount và key"] --> B{"KV backend?"}
+    A["Choose mount and key"] --> B{"KV backend?"}
     B -->|"KV v1"| C["VaultTemplate.read(path, DTO.class)"]
     B -->|"KV v2"| D["opsForKeyValue(mount, KV_2).get(key, DTO.class)"]
-    C --> E{"response và data tồn tại?"}
+    C --> E{"response and data exist?"}
     D --> E
-    E -->|"Không"| F["Báo thiếu dữ liệu"]
-    E -->|"Có"| G["DTO đã ánh xạ"]
-    G --> H{"Schema hợp lệ?"}
-    H -->|"Không"| I["Báo secret không hợp lệ"]
-    H -->|"Có"| J["Trả DTO cho nghiệp vụ"]
+    E -->|"No"| F["Report missing data"]
+    E -->|"Yes"| G["Mapped DTO"]
+    G --> H{"Valid schema?"}
+    H -->|"No"| I["Report invalid secret"]
+    H -->|"Yes"| J["Return DTO to business logic"]
 ```
 
-**Tại sao validation nằm sau mapping?** Mapper có thể tạo DTO khi một số field là `null` hoặc dữ liệu thiếu, tùy cấu hình. Vì đây là secret dùng để kết nối hệ thống, việc kiểm tra tất cả giá trị bắt buộc trước khi sử dụng là cần thiết.
+**Why does validation happen after mapping?** Depending on configuration, a mapper may instantiate a DTO even when some fields are `null` or data is missing. Because this secret is used to connect to a system, validating all required values before use is essential.
 
-**Tại sao không in DTO ra log?** Các kiểu như Java record tự sinh `toString()` chứa toàn bộ field. Ví dụ override để che giá trị, nhưng log formatter, debug HTTP và serialization ở nơi khác vẫn có thể làm lộ secret. Hạn chế quan sát ở mức tên thao tác, thời gian thực hiện, trạng thái và mã lỗi đã được khử thông tin nhạy cảm.
+**Why not log the DTO?** Types like Java records auto-generate a `toString()` containing every field. The example overrides it to mask values, but log formatters, HTTP debug logging, and serialization elsewhere can still expose secrets. Restrict observability to operation names, latency, status, and sanitized error codes.
 
-## 6. Thiết kế kiểu Java khớp với secret thực tế
+## 6. Designing Java Types to Match Real Secrets
 
-### Record, POJO và tên trường JSON
+### Records, POJOs, and JSON Field Names
 
-Java record hữu ích cho cấu hình nhỏ, ít thay đổi; POJO với constructor/getter/setter phù hợp khi dự án dùng phiên bản Java/Jackson cũ hoặc có quy tắc ánh xạ riêng. Các thuộc tính Java nên khớp tên JSON hoặc dùng annotation để đổi tên.
+Java records work well for small, relatively stable configurations; POJOs with constructors/getters/setters suit projects on older Java/Jackson versions or with custom mapping rules. Java properties should match JSON field names or use annotations to rename them.
 
-Ví dụ JSON dùng `db_host`, `max_connections`:
+Example JSON using `db_host`, `max_connections`:
 
 ```json
 {
@@ -355,7 +355,7 @@ Ví dụ JSON dùng `db_host`, `max_connections`:
 }
 ```
 
-Một record rõ ràng:
+An explicit record:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -366,24 +366,24 @@ public record PoolConfig(
 }
 ```
 
-Nếu bỏ annotation trong khi serializer không có quy tắc đổi `snake_case` sang `camelCase`, dữ liệu có thể ánh xạ sai hoặc bị từ chối.
+If you omit the annotation when the serializer has no `snake_case`-to-`camelCase` naming strategy, data may map incorrectly or be rejected.
 
-### Kiểu số, ngày giờ và dữ liệu lồng nhau
+### Numbers, Dates/Times, and Nested Data
 
-| Dữ liệu Vault JSON | Kiểu Java thường dùng | Điểm cần kiểm tra |
+| Vault JSON Data | Common Java Type | What to Validate |
 |---|---|---|
-| `"username": "demo_user"` | `String` | Không null/rỗng; giới hạn độ dài |
-| `"port": 5432` | `Integer` | Kiểu số thực tế; giới hạn 1–65535 |
-| `"enabled": true` | `Boolean` | Không nhầm với chuỗi `"true"` |
-| `"timeout_ms": 1500` | `Long` hoặc `Integer` | Khoảng giá trị và tràn số |
-| `"roles": ["read", "write"]` | `List<String>` | Phần tử hợp lệ; null/empty |
-| `"tls": {"required": true}` | Nested record/POJO | Đúng cấu trúc object con |
+| `"username": "demo_user"` | `String` | Non-null/non-blank; length limits |
+| `"port": 5432` | `Integer` | Actual numeric type; range 1–65535 |
+| `"enabled": true` | `Boolean` | Do not confuse with string `"true"` |
+| `"timeout_ms": 1500` | `Long` or `Integer` | Value range and overflow |
+| `"roles": ["read", "write"]` | `List<String>` | Valid elements; null/empty |
+| `"tls": {"required": true}` | Nested record/POJO | Valid child object structure |
 
-Nếu secret có trường tùy chọn, phân biệt **thiếu trường** với **giá trị mặc định** theo nghiệp vụ. Chẳng hạn, không nên âm thầm mặc định `tls.required=false` nếu yêu cầu bảo mật bắt buộc TLS. Có thể dùng Jakarta Bean Validation hoặc logic rõ ràng sau mapping; không phụ thuộc hoàn toàn vào default của Jackson.
+If a secret has optional fields, distinguish **missing fields** from **business defaults**. For example, never silently default `tls.required=false` if security policy mandates TLS. You can use Jakarta Bean Validation or explicit post-mapping logic rather than relying entirely on Jackson defaults.
 
-### Khác biệt giữa `Class<T>` và kiểu generic
+### Difference Between `Class<T>` and Generic Types
 
-`read(path, MyType.class)` sử dụng `Class<T>`, phù hợp với DTO cụ thể. Nhưng `List<MyType>.class` không tồn tại trong Java do type erasure. Khi secret chứa danh sách hoặc map có phần tử phức tạp, có thể dùng **DTO bao ngoài**:
+`read(path, MyType.class)` uses `Class<T>`, which works for concrete DTOs. However, `List<MyType>.class` does not exist in Java due to type erasure. When a secret contains a list or map of complex elements, you can use a **wrapper DTO**:
 
 ```json
 {
@@ -404,111 +404,111 @@ VaultResponseSupport<BackendSettings> response =
                 "legacy/app/backends", BackendSettings.class);
 ```
 
-Cách này giúp mapper thấy cấu trúc generic thông qua field trong DTO. Với schema phức tạp hoặc bất định, cân nhắc xử lý từng trường qua `Map`, nhưng phải kiểm tra dữ liệu đầu vào trước khi sử dụng.
+This lets the mapper see the generic structure through the field inside the DTO. For complex or dynamic schemas, consider reading fields via `Map`, while still validating input data before use.
 
-## 7. Quyền đọc, lỗi và vòng đời secret
+## 7. Read Permissions, Errors, and Secret Lifecycle
 
-Đọc có kiểu **không làm thay đổi** chính sách truy cập: Vault vẫn kiểm tra capability `read` trên endpoint. Ví dụ policy HCL cho đúng key `app/database`:
+Typed reading **does not change** access policies: Vault still checks the `read` capability on the endpoint. Example HCL policies for only the `app/database` key:
 
 ```hcl
-# KV v1: mount legacy
+# KV v1: legacy mount
 path "legacy/app/database" {
   capabilities = ["read"]
 }
 
-# KV v2: mount secret
+# KV v2: secret mount
 path "secret/data/app/database" {
   capabilities = ["read"]
 }
 ```
 
-Không cần cấp quyền `list` chỉ để đọc một key đã biết path. Hãy gắn policy tối thiểu vào đúng workload identity. Không cấu hình token cố định trong mã nguồn, và không tự mở rộng quyền khi xảy ra HTTP 403.
+You do not need `list` permission just to read a key whose path is already known. Bind minimal policies to the proper workload identity. Never configure static tokens in source code, and never broaden permissions simply to silence an HTTP 403.
 
-### Phân biệt các lỗi
+### Distinguishing Errors
 
-| Tình huống | Biểu hiện thường gặp | Hướng xử lý |
+| Situation | Common Symptom | Recommended Handling |
 |---|---|---|
-| Key/path không tồn tại hoặc version không khả dụng | Kết quả `null`, thiếu `data` hoặc lỗi 404 tùy endpoint/client | Phân loại thiếu secret; kiểm tra mount/path và metadata KV v2 |
-| JSON không khớp DTO | Lỗi chuyển đổi, sai kiểu, field null hoặc validation thất bại | Xác minh schema và cấu hình mapper; không đưa secret vào thông điệp lỗi |
-| Quyền `read` thiếu trên API path | Thường HTTP 403 | Kiểm tra identity/policy, không coi là secret trống |
-| Token/session không hợp lệ | Lỗi xác thực hoặc permission | Xử lý vòng đời token và cấu hình xác thực theo workload |
-| TLS, timeout hoặc Vault 5xx | Exception kết nối/lỗi dịch vụ | Timeout hợp lý; retry có giới hạn cho lỗi tạm thời |
-| Đọc thành công nhưng secret đã đổi sau đó | DTO là dữ liệu tại thời điểm đọc | Thiết kế cơ chế đọc lại/refresh phù hợp với nhu cầu |
+| Key/path missing or version unavailable | `null` result, missing `data`, or 404 depending on endpoint/client | Classify as missing secret; check mount/path and KV v2 metadata |
+| JSON does not match DTO | Conversion error, type mismatch, null field, or validation failure | Verify schema and mapper config; never include secret values in error messages |
+| Missing `read` permission on API path | Typically HTTP 403 | Check identity/policy; do not treat as an empty secret |
+| Invalid token/session | Authentication or permission error | Manage token lifecycle and workload authentication configuration |
+| TLS, timeout, or Vault 5xx | Connection/service exception | Set reasonable timeouts; bounded retries for transient errors |
+| Read succeeds, but secret rotates afterward | DTO reflects data at read time | Design a re-read/refresh mechanism matching business needs |
 
-KV v2 có versioning và trạng thái xóa mềm: một **record Java có kiểu** không thay thế việc kiểm tra phiên bản hoặc lịch sử khi nghiệp vụ cần điều đó. Secret KV thông thường cũng không tự tạo dynamic lease giống các secrets engines cấp credential tạm thời; vòng đời **token**, **lease** và **phiên bản KV** cần được quản lý đúng cơ chế.
+KV v2 has versioning and soft-delete states: a **typed Java record** does not replace checking version or history when business logic requires it. Standard KV secrets also do not automatically generate dynamic leases like secrets engines that issue temporary credentials; **token**, **lease**, and **KV version** lifecycles must each be managed with the right mechanism.
 
-### Đọc lại khi secret bị rotate
+### Re-Reading When Secrets Rotate
 
-`readKv2()` mỗi lần gọi sẽ truy vấn dữ liệu mới tại thời điểm đó; nếu ứng dụng chỉ gọi một lần khi khởi động rồi giữ DTO trong bộ nhớ, giá trị đã rotate trên Vault không tự xuất hiện trong đối tượng Java hiện có. Khi thiết kế cache:
+Each call to `readKv2()` queries fresh data at that moment; if the application calls it once at startup and keeps the DTO in memory, rotated values in Vault will not automatically appear in the existing Java object. When designing caching:
 
-1. Xác định thời gian chấp nhận dữ liệu cũ dựa trên nghiệp vụ và quy trình rotation.
-2. Có chiến lược refresh, giới hạn retry, xử lý lỗi tạm thời mà không làm gián đoạn dịch vụ ngoài mong đợi.
-3. Hạn chế chia sẻ DTO chứa secret rộng rãi; không đưa nó vào log, exception hoặc response HTTP cho client.
-4. Xử lý dữ liệu cũ theo yêu cầu bảo mật và tính khả thi của runtime Java, không giả định `String` có thể được xóa sạch khỏi heap theo ý muốn.
+1. Define an acceptable staleness window based on business requirements and rotation cadence.
+2. Implement a refresh strategy, bounded retries, and transient-error handling without unexpected service disruption.
+3. Limit sharing of DTOs containing secrets; never expose them in logs, exceptions, or HTTP responses to clients.
+4. Handle old secret data according to security requirements and Java runtime realities—do not assume `String` values can be deterministically wiped from the heap at will.
 
-## 8. Kiểm thử tích hợp đọc DTO từ Vault
+## 8. Integration Testing Typed Reads from Vault
 
-Nên sử dụng Vault thử nghiệm riêng hoặc container Vault cô lập, tạo hai mount KV v1/v2 và policy thực tế. Với dữ liệu test, tuyệt đối không dùng credential production. Gợi ý chuỗi thử nghiệm:
+Use a dedicated test Vault or isolated Vault container, creating both KV v1/v2 mounts and realistic policies. Never use production credentials for test data. Suggested test setup sequence:
 
 ```bash
-# Tạo hai mount nếu chưa tồn tại; tránh tạo trùng mount có sẵn.
+# Create both mounts if they do not exist; avoid duplicating existing mounts.
 vault secrets enable -path=legacy -version=1 kv
 vault secrets enable -path=secret -version=2 kv
 
-# Lưu dữ liệu giả bằng KV CLI.
+# Store dummy data via KV CLI.
 vault kv put -mount=legacy app/database \
   username=demo_user password=demo-only host=db.internal port=5432
 
 vault kv put -mount=secret app/database \
   username=demo_user password=demo-only host=db.internal port=5432
 
-# Xác minh dữ liệu đã được lưu theo key logic.
+# Verify stored data by logical key.
 vault kv get -mount=legacy app/database
 vault kv get -mount=secret app/database
 ```
 
-Với môi trường sử dụng CLI trên Windows PowerShell, thay lệnh nhiều dòng bằng **một dòng** hoặc dùng ký tự xuống dòng hợp lệ của PowerShell; `\` trong snippet Bash là cú pháp tiếp dòng của shell Unix.
+When using the CLI on Windows PowerShell, write multi-line commands on **a single line** or use PowerShell's valid line continuation character; `\` in Bash snippets is Unix shell line-continuation syntax.
 
-Sau khi ứng dụng gọi `readKv1()` và `readKv2()`, kiểm tra kết quả ánh xạ và validation. Nếu muốn buộc `port` là JSON number thay vì chuỗi, hãy tạo secret bằng API/JSON phù hợp hoặc chủ động chuẩn hóa schema; không phụ thuộc ngầm vào cách `vault kv put` suy luận kiểu.
+After the application calls `readKv1()` and `readKv2()`, verify mapping and validation results. If you want to force `port` to be a JSON number rather than a string, create the secret via an appropriate JSON/API call or explicitly normalize the schema; do not implicitly rely on `vault kv put` type inference.
 
-| Kịch bản kiểm thử | Kết quả cần xác minh |
+| Test Scenario | Result to Verify |
 |---|---|
-| KV v1 có dữ liệu đúng schema | `VaultTemplate.read(path, DTO.class)` trả DTO với field chính xác |
-| KV v2 có dữ liệu đúng schema | `opsForKeyValue(..., KV_2).get(key, DTO.class)` bóc lớp `data` đúng |
-| KV v2 đọc sai API path `secret/data/...` bằng API key logic | Test phát hiện key/path sai; không trả DTO sai một cách im lặng |
-| Key không tồn tại hoặc version KV v2 bị xóa mềm | Ứng dụng xử lý không có dữ liệu; không `NullPointerException` |
-| Thiếu `password` hoặc `host` | Validation trả lỗi rõ nghĩa, không lộ giá trị secret |
-| `port` không hợp lệ hoặc nằm ngoài khoảng | Converter/validation từ chối hoặc xử lý theo schema đã quy định |
-| Token chỉ có quyền đọc đúng path | Đọc được key cho phép; truy cập path khác bị Vault từ chối |
-| Token không có quyền `read` | Lỗi phân quyền được phân loại, không giả dạng “không có secret” |
-| Rotate secret và gọi đọc lần nữa | DTO nhận giá trị mới ở lần gọi sau |
-| Bật monitoring/log theo quy định | Không xuất hiện token, giá trị mật khẩu hoặc raw response |
+| KV v1 has valid schema data | `VaultTemplate.read(path, DTO.class)` returns DTO with exact fields |
+| KV v2 has valid schema data | `opsForKeyValue(..., KV_2).get(key, DTO.class)` unwraps `data` properly |
+| KV v2 receives API path `secret/data/...` in logical-key API | Test detects wrong key/path rather than silently returning an invalid DTO |
+| Key missing or KV v2 version soft-deleted | Application handles missing data without `NullPointerException` |
+| Missing `password` or `host` | Validation returns a clear error without exposing secret values |
+| Invalid or out-of-range `port` | Converter/validation rejects or handles per defined schema |
+| Token only has read permission on exact path | Reads allowed key; accessing another path is denied by Vault |
+| Token lacks `read` permission | Authorization error is classified rather than disguised as "missing secret" |
+| Rotate secret and read again | DTO receives updated values on subsequent call |
+| Monitoring/logging enabled per rules | No tokens, password values, or raw responses appear |
 
-**Unit test** có thể mock `VaultTemplate` và `VaultKeyValueOperations` để thử `null`, DTO thiếu trường và logic validation; **integration test** cần Vault thật/container để xác minh serializer, JSON contract, policy và cách xử lý HTTP/404. Không kết luận cấu hình Vault thật hoạt động chỉ vì mock trả về DTO đúng.
+**Unit tests** can mock `VaultTemplate` and `VaultKeyValueOperations` to test `null`, missing DTO fields, and validation logic; **integration tests** need a real Vault/container to verify the serializer, JSON contract, policies, and HTTP/404 handling. Do not assume a real Vault setup works just because a mock returns the right DTO.
 
-## 9. Sai lầm thường gặp và cách khắc phục
+## 9. Common Mistakes and Fixes
 
-**Gọi typed `read(path, DTO.class)` cho KV v2 mà không kiểm tra JSON.** API KV v2 có lớp `data` lồng nhau; dùng `VaultKeyValueOperations` với `KV_2` để tách logic KV khỏi DTO nghiệp vụ.
+**Calling typed `read(path, DTO.class)` for KV v2 without checking JSON.** The KV v2 API has nested `data` layers; use `VaultKeyValueOperations` with `KV_2` to decouple KV mechanics from business DTOs.
 
-**Truyền API path vào `get(key, DTO.class)`.** Với `opsForKeyValue("secret", KV_2)`, đối số `key` là `"app/database"`. Truyền `"secret/data/app/database"` sẽ khiến đường dẫn được ghép sai.
+**Passing an API path into `get(key, DTO.class)`.** With `opsForKeyValue("secret", KV_2)`, the `key` argument is `"app/database"`. Passing `"secret/data/app/database"` builds a malformed path.
 
-**Cho rằng một DTO luôn có dữ liệu hợp lệ.** Mapper có thể dựng object có field `null`/mặc định; validate trước khi tạo kết nối, gọi API hoặc dựng đối tượng chứa cấu hình nhạy cảm.
+**Assuming a mapped DTO always holds valid data.** The mapper may construct an object with `null`/default fields; validate before opening connections, calling APIs, or building sensitive config objects.
 
-**Ép kiểu số từ `Map` một cách tùy tiện.** JSON number, chuỗi và cách serializer chuyển đổi có thể khác nhau; dùng kiểu DTO hợp lý và kiểm tra dữ liệu thực tế.
+**Arbitrarily casting numbers from a `Map`.** JSON numbers, strings, and serializer conversions can differ; use appropriate DTO types and test with real data.
 
-**Dùng `toString()` của record chứa password trong log.** Record mặc định in các field; override và bảo vệ cả đường đi khác của secret trong log/metrics.
+**Using a password-bearing record's `toString()` in logs.** Records print all fields by default; override `toString()` and guard every other path where secrets might enter logs or metrics.
 
-**Bắt hết exception rồi trả DTO mặc định.** Làm vậy che giấu lỗi phân quyền, sai schema và sự cố Vault; cần lỗi có phân loại, chính sách fallback rõ ràng và giám sát phù hợp.
+**Catching all exceptions and returning a default DTO.** This hides authorization errors, schema mismatches, and Vault outages; classify errors, define explicit fallback policies, and monitor appropriately.
 
-**Xem dữ liệu KV có kiểu như cache tự cập nhật.** DTO đã đọc không tự đổi khi secret xoay vòng. Cần cơ chế refresh và kiểm soát vòng đời token/session.
+**Treating typed KV data like an auto-updating cache.** A DTO already read does not change when a secret rotates. Build refresh strategies and manage token/session lifecycles separately.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Khi nào nên dùng `VaultResponseSupport<DatabaseSecret>` thay vì `VaultResponse` và `Map<String,Object>`?
-2. Vì sao typed `VaultTemplate.read("legacy/app/database", DatabaseSecret.class)` phù hợp với KV v1, nhưng KV v2 nên dùng `VaultKeyValueOperations`?
-3. `"secret/data/app/database"` và `"app/database"` được dùng ở những API nào?
-4. Vì sao vẫn cần validate `password`, `host` và `port` sau khi mapper đã trả về `DatabaseSecret`?
-5. Nếu đọc secret thất bại do policy 403, vì sao trả về DTO với giá trị mặc định là cách xử lý nguy hiểm?
-6. Khi version KV v2 mới được ghi, một DTO đã lưu trong cache có tự đổi theo không?
+1. When should you use `VaultResponseSupport<DatabaseSecret>` instead of `VaultResponse` and `Map<String,Object>`?
+2. Why does typed `VaultTemplate.read("legacy/app/database", DatabaseSecret.class)` fit KV v1, while KV v2 should use `VaultKeyValueOperations`?
+3. In which APIs are `"secret/data/app/database"` and `"app/database"` used?
+4. Why is it still necessary to validate `password`, `host`, and `port` after the mapper returns a `DatabaseSecret`?
+5. If reading a secret fails due to a 403 policy error, why is returning a DTO with default values dangerous?
+6. When a new KV v2 version is written, does a cached DTO update automatically?
 
-**Gợi ý đối chiếu:** API typed ánh xạ `data` sang một `T`; KV v1 có dữ liệu trực tiếp dưới `data`, KV v2 cần bóc lớp `data` của engine; `opsForKeyValue(..., KV_2).get(key, DTO.class)` nhận **key logic**, quản lý wrapper KV v2; validation, ACL và xử lý lỗi vẫn là trách nhiệm của ứng dụng. Những nguyên tắc này giúp Java service dùng secret có kiểu rõ ràng và an toàn hơn khi tích hợp Spring Vault.
+**Reference Hints:** Typed APIs map `data` to a `T`; KV v1 has data directly under `data`, whereas KV v2 requires unwrapping the engine's inner `data` layer; `opsForKeyValue(..., KV_2).get(key, DTO.class)` accepts a **logical key** and manages the KV v2 wrapper; validation, ACLs, and error handling remain the application's responsibility. These principles help Java services consume typed secrets safely and cleanly with Spring Vault.

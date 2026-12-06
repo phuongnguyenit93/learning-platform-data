@@ -1,41 +1,41 @@
-# Tạo và bảo vệ snapshot etcd theo mô hình cụm tự quản
+# Creating and Protecting etcd Snapshots in a Self-Managed Cluster
 
-Trong một cụm Kubernetes **tự quản**, đội vận hành phải chịu trách nhiệm sao lưu và phục hồi dữ liệu của **etcd**, kho lưu trữ trạng thái có tính nhất quán cao mà Kubernetes API server sử dụng. Một sự cố mất dữ liệu etcd có thể làm control plane không còn biết Deployment, Service, ConfigMap, Secret, RBAC, PVC và nhiều tài nguyên API khác đang tồn tại ở trạng thái nào. Những Pod còn chạy trên worker node có thể tiếp tục xử lý một phần lưu lượng trong thời gian ngắn, nhưng không thể coi cụm vẫn vận hành bình thường khi API server không truy cập được etcd.
+In a **self-managed** Kubernetes cluster, the operations team is responsible for backing up and recovering data in **etcd**, the highly consistent state store used by the Kubernetes API server. An incident causing etcd data loss can leave the control plane unaware of the state of Deployments, Services, ConfigMaps, Secrets, RBAC, PVCs, and many other API resources. Pods still running on worker nodes may continue serving some traffic briefly, but the cluster cannot be considered healthy when the API server cannot reach etcd.
 
-Bài thuộc chương **Sao lưu và phục hồi** của học phần **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Bài tập trung vào snapshot nhất quán của etcd, bảo vệ bản sao lưu và kiểm chứng khả năng khôi phục control plane theo nguyên tắc **trạng thái mong muốn**. Nội dung liên hệ tới các workload Pod/Deployment/Service, mạng, lưu trữ, scheduling, RBAC và autoscaling: muốn những controller đó tiếp tục reconcile sau thảm họa, cần phục hồi đúng dữ liệu API và những thành phần hệ thống phụ thuộc. Các bước ghi/khôi phục thực tế cần được thử ở môi trường cách ly trước khi đưa vào runbook production.
+This lesson belongs to the **Backup and Recovery** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It focuses on consistent etcd snapshots, protecting backups, and verifying control plane recovery based on the **desired state** principle. The content connects to Pods/Deployments/Services, networking, storage, scheduling, RBAC, and autoscaling: for those controllers to keep reconciling after a disaster, API data and dependent system components must be restored accurately. Actual write/recovery steps should be tested in an isolated environment before entering production runbooks.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt cụm etcd dạng **stacked** và **external**, xác định member/endpoint, kiểm tra sức khỏe và quorum.
-- Tạo snapshot nhất quán qua `etcdctl snapshot save`, đọc metadata snapshot bằng `etcdutl` và tạo checksum để phát hiện hỏng dữ liệu trong vận chuyển/lưu trữ.
-- Xây dựng chính sách lưu trữ dựa trên RPO/RTO, mã hóa, phân quyền, lưu bản sao ngoài cụm và kiểm tra phục hồi định kỳ.
-- Hiểu cách `etcdutl snapshot restore` tạo cụm logic mới, ý nghĩa của member name/peer URL, revision bump và watch compaction trong Kubernetes.
-- Phân biệt phục hồi toàn bộ etcd sau thảm họa với xử lý một member hỏng khi cluster vẫn còn quorum.
-- Xác nhận API server, controller, workload và các phụ thuộc lưu trữ hoạt động sau phục hồi; chỉ ra phần dữ liệu không nằm trong snapshot etcd.
+- Distinguish **stacked** and **external** etcd clusters, identify members/endpoints, and check health and quorum.
+- Create consistent snapshots via `etcdctl snapshot save`, read snapshot metadata using `etcdutl`, and generate checksums to detect corruption in transit/storage.
+- Build storage policies based on RPO/RTO, encryption, access control, off-cluster copy storage, and periodic restore testing.
+- Understand how `etcdutl snapshot restore` creates a new logical cluster, the meaning of member names/peer URLs, revision bumps, and watch compaction in Kubernetes.
+- Distinguish full etcd recovery after a disaster from handling a single failed member while the cluster still holds quorum.
+- Verify the API server, controllers, workloads, and storage dependencies work after recovery; identify what data is not inside an etcd snapshot.
 
-## 1. etcd giữ dữ liệu gì và không giữ dữ liệu gì?
+## 1. What Data Does etcd Hold and Not Hold?
 
-etcd lưu phần lớn trạng thái của Kubernetes API dưới dạng key/value: khai báo workload, thông tin Service/EndpointSlice, Secret, ConfigMap, RBAC, namespace, PV/PVC và trạng thái các controller cập nhật vào API. Khi API server được cấu hình mã hóa Secret ở tầng lưu trữ, dữ liệu tương ứng được mã hóa **trước khi ghi vào etcd**, và khóa/cấu hình giải mã liên quan có thể nằm **ngoài etcd** trên host control plane.
+etcd stores most Kubernetes API state as key/value pairs: workload declarations, Service/EndpointSlice details, Secrets, ConfigMaps, RBAC, namespaces, PVs/PVCs, and status updates written by controllers to the API. When the API server is configured to encrypt Secrets at rest, corresponding data is encrypted **before being written to etcd**, and the related decryption keys/configurations may reside **outside etcd** on control plane hosts.
 
-| Thành phần | Snapshot etcd có chứa? | Hệ quả cần tính vào kế hoạch khôi phục |
+| Component | Included in etcd Snapshot? | Implication for Recovery Plan |
 | --- | --- | --- |
-| Deployment, StatefulSet, DaemonSet, Job, Service, Ingress/Gateway, HPA, RBAC | Có trạng thái API được lưu trong etcd | Controller có thể khôi phục reconciliation khi các thành phần liên quan hoạt động trở lại |
-| Secret/ConfigMap | Có giá trị lưu trong API; cách mã hóa phụ thuộc cấu hình cluster | Bản snapshot rất nhạy cảm; cần bảo vệ cùng mức với dữ liệu bí mật production |
-| PV/PVC object | Có metadata khai báo và trạng thái API | **Không** đồng nghĩa có dữ liệu thực bên trong volume |
-| Nội dung PersistentVolume, ổ đĩa của database, object storage | Không | Cần snapshot/backup dữ liệu ứng dụng riêng, đồng bộ về thời điểm và cách phục hồi |
-| Chứng chỉ PKI, private key của control plane trên host, kubeconfig, manifest static Pod | Thường không | Cần sao lưu bộ cấu hình/khóa bên ngoài etcd theo chính sách riêng |
-| EncryptionConfiguration và khóa mã hóa Secret tại API server | Không nếu lưu ở file ngoài etcd | Thiếu khóa phù hợp có thể khiến API server không đọc được Secret sau phục hồi |
-| Dữ liệu local `emptyDir`/container filesystem, log chỉ nằm trên node | Không | Không thể lấy lại chỉ từ etcd snapshot |
-| Hạ tầng LB, DNS ngoài cluster, network/cloud policy | Không đầy đủ, hoặc hoàn toàn không | Phục hồi control plane cần kiểm tra đường vào và phụ thuộc bên ngoài |
+| Deployment, StatefulSet, DaemonSet, Job, Service, Ingress/Gateway, HPA, RBAC | Yes, API state stored in etcd | Controllers can resume reconciliation once related components recover |
+| Secret/ConfigMap | Yes, values stored in API; encryption depends on cluster config | Snapshots are highly sensitive; protect at the same level as production secrets |
+| PV/PVC objects | Yes, declarative metadata and API state | Does **not** mean actual data inside the volume is included |
+| PersistentVolume contents, database disks, object storage | No | Requires separate application data snapshots/backups aligned on timestamp and recovery method |
+| PKI certificates, control plane private keys on hosts, kubeconfigs, static Pod manifests | Usually no | Requires separate backup of configs/keys outside etcd per policy |
+| EncryptionConfiguration and Secret encryption keys on API server | No if stored in files outside etcd | Missing matching keys may prevent the API server from reading Secrets after recovery |
+| Local `emptyDir`/container filesystem data, node-only logs | No | Cannot be recovered from etcd snapshots alone |
+| External LB infrastructure, DNS outside cluster, network/cloud policies | Incomplete, or not at all | Control plane recovery requires verifying ingress paths and external dependencies |
 
-**Snapshot etcd không thay thế backup ứng dụng.** Ví dụ restore trạng thái PVC về ngày hôm qua nhưng volume database vẫn là dữ liệu hôm nay có thể tạo sai lệch metadata, finalizer, binding hoặc dữ liệu. Cần xác định điểm khôi phục và thứ tự phục hồi giữa etcd, CSI/PV, database và hệ thống bên ngoài. Với dữ liệu nghiệp vụ, giải pháp tốt thường gồm backup ứng dụng nhất quán, log phục hồi điểm thời gian (PITR) nếu được hỗ trợ, cùng kiểm thử restore riêng.
+**etcd snapshots do not replace application backups.** For instance, restoring PVC state to yesterday while the database volume still holds today's data can cause mismatches in metadata, finalizers, bindings, or data. Recovery points and recovery order must be determined across etcd, CSI/PV, databases, and external systems. For business data, a good solution usually combines application-consistent backups, point-in-time recovery (PITR) logs if supported, and separate restore testing.
 
-## 2. Kiến trúc etcd trong cụm tự quản
+## 2. etcd Architecture in Self-Managed Clusters
 
-### 2.1. Stacked và external topology
+### 2.1. Stacked and External Topologies
 
 ```text
-Stacked (etcd chạy trên các control-plane node)
+Stacked (etcd runs on control-plane nodes)
 
  control-plane-1          control-plane-2          control-plane-3
  +----------------+      +----------------+      +----------------+
@@ -43,81 +43,81 @@ Stacked (etcd chạy trên các control-plane node)
  | etcd member 1  |<---->| etcd member 2  |<---->| etcd member 3  |
  +----------------+      +----------------+      +----------------+
 
-External (etcd chạy trên host/pool riêng)
+External (etcd runs on dedicated hosts/pool)
 
  control-plane nodes: kube-apiserver ---> etcd member 1
                                   \-----> etcd member 2
                                   \-----> etcd member 3
 ```
 
-- **Stacked etcd:** thường gặp với `kubeadm`; mỗi control-plane node có static Pod `etcd` và dữ liệu ở hostPath như `/var/lib/etcd`. Tệp manifest hay nằm tại `/etc/kubernetes/manifests/etcd.yaml`; đường dẫn thực phải được xác minh trên cluster.
-- **External etcd:** API server kết nối cụm etcd được quản lý riêng. Quản trị viên phải nhận diện service unit/Pod, endpoint, TLS, data directory, vị trí chứng chỉ và cách khởi động ở các host etcd; không giả định manifest kubeadm stacked áp dụng cho external topology.
-- **Dịch vụ Kubernetes được quản lý bởi cloud:** nhiều nhà cung cấp chịu trách nhiệm etcd; quy trình `etcdctl snapshot save` tại host control plane thường không có quyền hoặc không áp dụng. Bài này dành cho **cụm tự quản có quyền kiểm soát etcd**.
+- **Stacked etcd:** common with `kubeadm`; each control-plane node runs a static Pod `etcd` with data at a hostPath such as `/var/lib/etcd`. The manifest file is often at `/etc/kubernetes/manifests/etcd.yaml`; actual paths must be verified on the cluster.
+- **External etcd:** the API server connects to a separately managed etcd cluster. Administrators must identify service units/Pods, endpoints, TLS, data directories, certificate locations, and startup methods on etcd hosts; do not assume kubeadm stacked manifests apply to external topologies.
+- **Cloud-managed Kubernetes services:** many providers manage etcd; `etcdctl snapshot save` workflows on control plane hosts are usually unauthorized or inapplicable. This lesson is for **self-managed clusters with control over etcd**.
 
-### 2.2. Quorum và phạm vi của một snapshot
+### 2.2. Quorum and the Scope of a Snapshot
 
-etcd sử dụng cơ chế đồng thuận Raft. Khi cần ghi dữ liệu, cụm phải có **đa số voting members** có thể giao tiếp. Với 3 voting members cần 2 để giữ quorum; với 5 members cần 3. Nếu mất quorum, API server thường không thể cập nhật trạng thái như bình thường.
+etcd uses the Raft consensus protocol. To write data, the cluster must have a **majority of voting members** able to communicate. With 3 voting members, 2 are needed for quorum; with 5 members, 3 are needed. If quorum is lost, the API server typically cannot update state normally.
 
-| Voting members | Quorum | Số member có thể mất mà vẫn giữ quorum |
+| Voting Members | Quorum | Members That Can Fail While Keeping Quorum |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Snapshot logic tạo qua `etcdctl snapshot save` từ **một member khỏe** chứa bản sao của dữ liệu nhất quán được member đó biết tới. Không cần nối các snapshot lấy ở cả ba member để tạo đủ bộ dữ liệu; các member đồng thuận trên cùng logical keyspace. Dù vậy, lịch sao lưu nên theo dõi leader, replication health và tiến độ snapshot để tránh backup từ một thành viên lỗi hoặc quá chậm.
+A logical snapshot created via `etcdctl snapshot save` from **one healthy member** contains a copy of the consistent data known to that member. You do not need to stitch snapshots from all three members together to get the full dataset; members agree on the same logical keyspace. Even so, backup schedules should monitor leader status, replication health, and snapshot progress to avoid backing up from a failing or lagging member.
 
-Phân biệt hai dạng sự cố:
+Distinguish two failure modes:
 
-1. **Một member mất nhưng cụm còn quorum:** thường nên sửa host hoặc thay member bằng quy trình `member remove`/`member add` và đồng bộ lại từ member khỏe, theo hướng dẫn etcd và kế hoạch của nền tảng. Không lấy snapshot cũ để restore riêng một member vào cụm đang chạy.
-2. **Mất toàn bộ dữ liệu hoặc không còn khả năng phục hồi quorum đáng tin cậy:** có thể cần **disaster recovery** bằng snapshot để dựng **một cụm etcd logic mới**, đồng bộ việc chuyển tất cả member, kết nối API server và dữ liệu liên quan. Đây là quy trình nhiều bước, có thể mất những thay đổi từ sau thời điểm snapshot.
+1. **One member is lost, but the cluster retains quorum:** usually repair the host or replace the member using `member remove`/`member add` and resync from healthy members, following etcd guides and platform plans. Do not restore an old snapshot onto a single member inside a running cluster.
+2. **Complete data loss or inability to restore quorum reliably:** may require **disaster recovery** using a snapshot to bootstrap **a new logical etcd cluster**, coordinating the transition across all members, API server connections, and related data. This is a multi-step procedure that can lose changes made after the snapshot timestamp.
 
-Không dùng restore snapshot như một biện pháp sửa mọi lỗi etcd. Các sự cố disk full, mạng giữa member, certificate hết hạn, quota backend, latency I/O hoặc mất một host có thể có cách khắc phục ít rủi ro và ít mất dữ liệu hơn.
+Do not treat snapshot restore as a fix-all for every etcd error. Disk full, inter-member networking issues, expired certificates, backend quota exhaustion, I/O latency, or losing a single host may have lower-risk fixes with less data loss.
 
-## 3. Xác định RPO, RTO và thiết kế chính sách snapshot
+## 3. Defining RPO, RTO, and Designing a Snapshot Policy
 
-**RPO (Recovery Point Objective)** là lượng dữ liệu/tình trạng API tối đa có thể chấp nhận mất do khôi phục từ điểm cũ; **RTO (Recovery Time Objective)** là thời gian mục tiêu để dịch vụ được phục hồi ở mức chấp nhận được. RPO ảnh hưởng đến chu kỳ snapshot; RTO phụ thuộc phát hiện sự cố, lấy snapshot/khóa, khởi tạo etcd, API server, controller, network và xác minh ứng dụng.
+**RPO (Recovery Point Objective)** is the maximum acceptable loss of API state/data from rolling back to an older point; **RTO (Recovery Time Objective)** is the target time to restore service to an acceptable level. RPO drives snapshot frequency; RTO depends on incident detection, retrieving snapshots/keys, initializing etcd, API server, controllers, networking, and application verification.
 
-Ví dụ: nếu yêu cầu RPO khoảng 1 giờ, chỉ chụp snapshot mỗi đêm là không đáp ứng. Có thể đặt lịch mỗi 30 phút hoặc mỗi giờ tùy thời gian thực thi, rủi ro mất lịch và chính sách, kết hợp kiểm tra bản sao đã **thực sự tải thành công ra kho lưu trữ ngoài cluster**. Lịch backup chỉ là một phần của RPO: snapshot cuối chưa được upload hoặc không giải mã được vẫn không thể dùng.
+Example: if required RPO is about 1 hour, taking nightly snapshots is insufficient. You might schedule every 30 minutes or every hour depending on runtime, missed-run risks, and policy, paired with verifying the copy **actually uploaded successfully to off-cluster storage**. Backup schedules are only part of RPO: a final snapshot that failed to upload or cannot be decrypted is still unusable.
 
-| Câu hỏi thiết kế | Quyết định thực tế cần ghi vào runbook |
+| Design Question | Practical Decision to Record in Runbook |
 | --- | --- |
-| Cần khôi phục về thời điểm gần nhất bao lâu? | RPO, lịch snapshot, ngưỡng cảnh báo tuổi snapshot cuối |
-| Cần phục hồi ứng dụng trong bao lâu? | RTO, diễn tập với dữ liệu và topology tương đương production |
-| Nếu mất toàn bộ vùng/cluster? | Lưu bản sao ngoài failure domain và kiểm soát quyền truy cập độc lập |
-| Nếu snapshot bị lỗi hoặc bị mã độc sửa/xóa? | Nhiều thế hệ lưu trữ, immutable/versioning nếu nền tảng hỗ trợ, checksum và restore drill |
-| Ai có thể đọc hoặc khôi phục? | Least privilege cho backup/restore, phân tách vai trò, audit truy cập |
-| Snapshot chứa dữ liệu bí mật gì? | Mã hóa lúc lưu/truyền, khóa KMS/vault, chính sách vòng đời và hạn chế log |
-| Có đủ để phục hồi cả ứng dụng? | Backup PKI/EncryptionConfiguration và dữ liệu PV/database riêng, mapping phiên bản |
+| How recent must recovery points be? | RPO, snapshot schedule, alerting threshold on latest snapshot age |
+| How quickly must applications recover? | RTO, drills with production-equivalent data and topology |
+| What if the entire region/cluster is lost? | Store copies outside failure domain with independent access controls |
+| What if snapshots are corrupted or altered/deleted by malware? | Multiple generations stored, immutable/versioning if supported, checksums, and restore drills |
+| Who can read or restore? | Least privilege for backup/restore, separation of duties, access auditing |
+| What sensitive data does the snapshot hold? | Encryption at rest/in transit, KMS/vault keys, lifecycle policy, and log restrictions |
+| Is it enough to restore the whole app? | Separate backups of PKI/EncryptionConfiguration and PV/database data, version mapping |
 
-Ví dụ một chính sách minh họa: snapshot **mỗi 1 giờ**, lưu các bản theo giờ trong **48 giờ**, bản theo ngày trong **14 ngày** và bản theo tuần trong **8 tuần**, sao chép đến vùng hoặc tài khoản lưu trữ được tách quyền, kiểm tra checksum mỗi lần tải và diễn tập restore theo quý. Đây **không phải chuẩn mặc định**; phải điều chỉnh theo RPO/RTO, yêu cầu lưu trữ, chi phí và thời gian kiểm thử thực tế. Không để toàn bộ bản backup chỉ trên chính node/cụm sắp mất.
+An illustrative policy: snapshots **every 1 hour**, keep hourly copies for **48 hours**, daily copies for **14 days**, and weekly copies for **8 weeks**, replicated to a permission-isolated storage region or account, checksum-verified on every upload, and restore-drilled quarterly. This is **not a default standard**; adjust per RPO/RTO, storage demands, cost, and real testing duration. Do not keep all backups solely on the node/cluster at risk.
 
-## 4. Preflight trước khi snapshot: đúng cluster, endpoint và phiên bản
+## 4. Preflight Before Snapshotting: Right Cluster, Endpoint, and Version
 
-### 4.1. Tìm endpoint và TLS của etcd
+### 4.1. Finding etcd Endpoints and TLS
 
-Với cluster kubeadm stacked phổ biến, etcd member nhận kết nối client qua HTTPS cổng 2379, peer replication qua cổng 2380. Cổng, địa chỉ và đường dẫn chứng chỉ có thể khác trên cluster khác. Trên **control-plane host đã được cấp quyền** (không phải máy bất kỳ có `kubectl`), xác minh manifest/static Pod hoặc cấu hình service thực tế:
+In common kubeadm stacked clusters, etcd members accept client connections over HTTPS port 2379 and peer replication on port 2380. Ports, addresses, and certificate paths may differ on other clusters. On an **authorized control-plane host** (not any machine with `kubectl`), verify the actual manifest/static Pod or service config:
 
 ```bash
-# Ví dụ trên host control-plane của kubeadm stacked etcd:
+# Example on a kubeadm stacked etcd control-plane host:
 sudo grep -E -- '--(listen-client-urls|advertise-client-urls|data-dir|cert-file|trusted-ca-file)' \
   /etc/kubernetes/manifests/etcd.yaml
 
 kubectl -n kube-system get pods -o wide
 ```
 
-Lệnh `grep` chỉ nhằm đọc **tham số đường dẫn/cổng**, không in nội dung private key. Nếu dùng external etcd, hãy xem cấu hình của dịch vụ etcd trên host/pool tương ứng và các endpoint `--etcd-servers` của API server. Không mở cổng client etcd ra Internet để chạy backup; ưu tiên thực hiện trên host đáng tin cậy hoặc qua kênh quản trị được kiểm soát.
+The `grep` command only reads **path/port flags**, without printing private key contents. If using external etcd, inspect the etcd service config on the corresponding hosts/pool and the API server's `--etcd-servers` endpoints. Do not expose etcd client ports to the Internet to run backups; prefer running on trusted hosts or over controlled management channels.
 
-Trong kubeadm, một bộ chứng chỉ thường có tại:
+In kubeadm, a certificate set typically exists at:
 
 - CA: `/etc/kubernetes/pki/etcd/ca.crt`;
-- chứng chỉ client health check: `/etc/kubernetes/pki/etcd/healthcheck-client.crt`;
-- khóa client tương ứng: `/etc/kubernetes/pki/etcd/healthcheck-client.key`.
+- healthcheck client certificate: `/etc/kubernetes/pki/etcd/healthcheck-client.crt`;
+- matching client key: `/etc/kubernetes/pki/etcd/healthcheck-client.key`.
 
-Đây là **đường dẫn ví dụ theo kubeadm**, phải đối chiếu file thực tế và quyền/Extended Key Usage phù hợp. Không copy khóa vào repository, biến môi trường chứa giá trị PEM, output CI hoặc ticket. File đường dẫn trong lệnh không làm lộ giá trị khóa nếu thực thi đúng; log `set -x` hoặc công cụ giám sát process có thể làm lộ tham số khác nên vẫn cần chính sách bí mật.
+These are **example paths for kubeadm**; verify actual files and appropriate permissions/Extended Key Usage. Do not copy keys into repositories, environment variables holding PEM contents, CI outputs, or tickets. File paths in commands do not expose key contents when executed properly; `set -x` logs or process monitoring tools can expose other arguments, so secrecy policies remain necessary.
 
-### 4.2. Kiểm tra tình trạng member trước khi sao lưu
+### 4.2. Checking Member Health Before Backing Up
 
-Ví dụ trên một control-plane host có sẵn `etcdctl` tương thích:
+Example on a control-plane host with compatible `etcdctl` installed:
 
 ```bash
 export ETCDCTL_API=3
@@ -139,16 +139,16 @@ etcdctl --endpoints="$ETCD_ENDPOINT" \
   member list --write-out=table
 ```
 
-Các biến trên chỉ chứa **đường dẫn file** và endpoint, không chứa private-key PEM. Nếu gọi từ container/host khác, phải điều chỉnh mount/đường dẫn chứng chỉ; `127.0.0.1` chỉ đúng nếu CLI chạy trên máy hoặc không gian network đang lắng nghe cổng đó. `member list` yêu cầu quyền vận hành thích hợp. Kiểm tra `etcdctl version` và `etcdutl version`; bộ công cụ nên tương thích với phiên bản etcd trong cụm.
+These variables contain only **file paths** and an endpoint, not private-key PEM data. If invoking from another container/host, adjust mounts/certificate paths; `127.0.0.1` only works if the CLI runs on the machine or network namespace listening on that port. `member list` requires appropriate operational permissions. Check `etcdctl version` and `etcdutl version`; the toolset should match the cluster's etcd version.
 
-`endpoint health` và `endpoint status` thành công là tín hiệu tốt, **không bảo đảm** snapshot sắp được tạo sẽ upload/restore được. Nếu cluster đang mất quorum, trả lỗi TLS hoặc có member lệch/không ổn định, phải đánh giá tình trạng và đường phục hồi trước khi tiếp tục; đừng thao tác member membership ngẫu hứng chỉ để làm cho snapshot thành công.
+Passing `endpoint health` and `endpoint status` is a good sign, **not a guarantee** that the snapshot about to be created can be uploaded/restored. If the cluster lacks quorum, returns TLS errors, or has skewed/unstable members, assess health and recovery paths before proceeding; do not arbitrarily alter membership just to make a snapshot succeed.
 
-## 5. Tạo snapshot nhất quán bằng `etcdctl snapshot save`
+## 5. Creating a Consistent Snapshot with `etcdctl snapshot save`
 
-`etcdctl snapshot save` dùng endpoint client của etcd để tạo **snapshot nhất quán** mà không yêu cầu tắt cluster. Lấy snapshot từ một member khỏe; tên file nên chứa thời điểm UTC, cluster identifier và metadata cần truy vết, nhưng không chứa dữ liệu bí mật.
+`etcdctl snapshot save` uses an etcd client endpoint to take a **consistent snapshot** without shutting down the cluster. Take snapshots from a healthy member; filenames should contain the UTC timestamp, cluster identifier, and traceability metadata, without sensitive data.
 
 ```bash
-# Chạy trong cùng shell đặc quyền đã được phê duyệt, có quyền đọc cert và ghi backup.
+# Run in the same authorized privileged shell with permissions to read certs and write backups.
 umask 077
 install -d -m 0700 /var/backups/etcd
 
@@ -159,11 +159,11 @@ etcdctl --endpoints="$ETCD_ENDPOINT" \
   snapshot save "$SNAPSHOT_FILE"
 ```
 
-Các biến `ETCD_ENDPOINT`, `ETCD_CACERT`, `ETCD_CERT`, `ETCD_KEY` được đặt như mục 4 **trong cùng phiên shell đặc quyền**. Nếu chạy bằng tài khoản backup riêng, phải cấp đúng quyền đọc cert/ghi thư mục theo chính sách và điều chỉnh đường dẫn; không chạy lẫn hai user khiến biến môi trường bị mất hoặc file snapshot không ghi được. Không dùng `chmod 777` để vượt lỗi quyền.
+`ETCD_ENDPOINT`, `ETCD_CACERT`, `ETCD_CERT`, and `ETCD_KEY` are set as in section 4 **in the same privileged shell session**. If running under a dedicated backup account, grant proper cert-read/directory-write permissions per policy and adjust paths; do not mix two users causing env vars to vanish or snapshot writes to fail. Never use `chmod 777` to bypass permission errors.
 
-`snapshot save` tạo file trên **máy chạy lệnh**, không tự sao chép sang vùng dự phòng. Không thay bằng việc copy trực tiếp `/var/lib/etcd/member/snap/db` khi etcd đang hoạt động: raw copy có thể thiếu dữ liệu WAL mới nhất, và tính toàn vẹn/metadata khôi phục khác với snapshot qua API. Sao chép nguyên thư mục dữ liệu đang chạy cũng dễ tạo một bản sao không nhất quán nếu thiếu cơ chế filesystem snapshot đúng cách.
+`snapshot save` creates the file on **the host running the command**; it does not automatically copy it to off-cluster storage. Do not substitute direct copying of `/var/lib/etcd/member/snap/db` while etcd is running: a raw copy can miss the latest WAL data, and integrity/restore metadata differs from API snapshots. Copying the live data directory directly can easily yield an inconsistent copy without proper filesystem snapshot mechanisms.
 
-### 5.1. Xác minh snapshot vừa tạo
+### 5.1. Verifying the Newly Created Snapshot
 
 ```bash
 etcdutl snapshot status "$SNAPSHOT_FILE" --write-out=table
@@ -172,77 +172,77 @@ sha256sum --check "$SNAPSHOT_FILE.sha256"
 ls -lh "$SNAPSHOT_FILE" "$SNAPSHOT_FILE.sha256"
 ```
 
-`etcdutl snapshot status` hiển thị metadata như hash/revision, số key và tổng kích thước khi công cụ hỗ trợ; không nên dùng `revision` làm thời gian chính xác của snapshot. `sha256sum` tạo checksum **để phát hiện file bị thay đổi** khi truyền/lưu. Checksum không tự chứng minh snapshot chứa dữ liệu đúng ý nghĩa nghiệp vụ, và một checksum nằm cùng nơi với file có thể bị kẻ tấn công thay đồng thời; cần bảo vệ metadata/checksum trong hệ thống tin cậy và **thử restore**.
+`etcdutl snapshot status` displays metadata such as hash/revision, key count, and total size when supported; do not use `revision` as the exact snapshot time. `sha256sum` creates a checksum **to detect file modification** during transit/storage. Checksums alone do not prove the snapshot contains business-valid data, and a checksum stored alongside the file can be modified simultaneously by an attacker; protect metadata/checksums in a trusted system and **test restores**.
 
-Tùy phiên bản, `etcdutl snapshot status` được ưu tiên thay cho lệnh `etcdctl snapshot status` cũ. Sau khi lệnh thành công, ghi metadata không nhạy cảm (thời điểm UTC, cluster, etcd version, kích thước, checksum, đường dẫn bản sao, kết quả kiểm tra). Không in `etcdctl get / --prefix` để “xem nội dung backup”: etcd có thể chứa Secret, token và các dữ liệu nhạy cảm.
+Depending on the version, `etcdutl snapshot status` is preferred over the older `etcdctl snapshot status`. Upon success, record non-sensitive metadata (UTC timestamp, cluster, etcd version, size, checksum, copy path, check results). Do not print `etcdctl get / --prefix` to "inspect backup contents": etcd may contain Secrets, tokens, and sensitive data.
 
-### 5.2. Chuyển snapshot ra kho dự phòng
+### 5.2. Transferring Snapshots to Standby Storage
 
-Sau khi snapshot và checksum đạt yêu cầu, tải **cả file backup và metadata/checksum** đến kho backup tách khỏi failure domain của cluster. Dùng TLS khi truyền và mã hóa lúc lưu bằng cơ chế được tổ chức quản lý (KMS/envelope encryption hoặc kho lưu trữ mã hóa). Quy định ai có quyền tải lên, đọc, xóa và phục hồi. Tách quyền xóa khỏi quyền tạo bản sao nếu nền tảng hỗ trợ; có thể dùng immutability/object lock và versioning phù hợp retention.
+After snapshot and checksum pass, upload **both the backup file and metadata/checksum** to a backup repository isolated from the cluster's failure domain. Use TLS in transit and encryption at rest managed by the organization (KMS/envelope encryption or encrypted storage). Define who can upload, read, delete, and restore. Separate delete permissions from writer permissions if supported; use immutability/object lock and versioning aligned with retention.
 
-Luồng xử lý gợi ý cho job có lịch:
+Suggested workflow for a scheduled job:
 
 ```text
-Trigger theo lịch UTC
+UTC schedule trigger
     |
     v
-Kiểm tra TLS/endpoint/quorum -> snapshot save
+Check TLS/endpoint/quorum -> snapshot save
     |
     v
-Kiểm tra lệnh, kích thước, status, checksum
+Check command, size, status, checksum
     |
     v
-Upload mã hóa + metadata sang kho ngoài cụm
+Encrypted upload + metadata to off-cluster repository
     |
     v
-Xác minh bản tải lên (checksum/readback)
+Verify uploaded copy (checksum/readback)
     |
     v
-Đánh dấu backup thành công + gửi metric/cảnh báo
+Mark backup successful + emit metrics/alerts
     |
     v
-Áp dụng retention bằng cơ chế được phê duyệt
+Apply retention via approved mechanism
 ```
 
-Không đánh dấu thành công chỉ vì `snapshot save` trả exit code 0 nếu upload thất bại. Theo dõi **tuổi bản backup cuối có thể phục hồi**, thời gian tạo/upload, lỗi quyền, dung lượng kho đích và số lần restore drill đạt. Nếu snapshot không xuất hiện quá ngưỡng RPO, cần cảnh báo vận hành.
+Do not mark a backup successful just because `snapshot save` exited 0 if the upload failed. Monitor **age of the last recoverable backup**, creation/upload duration, permission errors, destination storage capacity, and passing restore drills. If no snapshot appears within the RPO threshold, alert operations.
 
-## 6. Bảo vệ snapshot như một tài sản nhạy cảm
+## 6. Protecting Snapshots as Sensitive Assets
 
-Một snapshot etcd có thể cho phép truy xuất Secret, credentials hoặc thông tin hạ tầng từ thời điểm chụp, kể cả khi sau đó các giá trị đã được thay trên cluster. Quản lý theo nguyên tắc:
+An etcd snapshot can expose Secrets, credentials, or infrastructure details from the capture time, even if those values were later rotated on the cluster. Manage per these principles:
 
-1. **Least privilege:** tài khoản sao lưu chỉ có quyền cần thiết tới etcd endpoint, thư mục làm việc và kho backup. Chỉ nhóm được ủy quyền phục hồi mới có quyền tải/giải mã snapshot nhạy cảm. Tránh phát tán client cert admin.
-2. **Mã hóa:** bảo vệ cả khi truyền và lưu; kho và khóa giải mã nên có ranh giới quyền rõ ràng. Mã hóa Secret ở API server không thay thế mã hóa **toàn bộ snapshot**, vì snapshot chứa nhiều loại đối tượng và metadata.
-3. **Phân tách failure domain:** giữ ít nhất một bản ngoài host, ngoài cluster và ngoài vùng chịu sự cố chung theo yêu cầu khôi phục; tránh chỉ dựa vào PVC trong chính cluster cần cứu.
-4. **Toàn vẹn:** lưu checksum và xác minh sau tải; chống ghi đè/đổi trái phép; test restore trên môi trường đã cô lập.
-5. **Vòng đời:** áp dụng retention, quyền xóa và quy trình hủy dữ liệu phù hợp. Không tự động xóa bản tốt cuối cùng trước khi bản mới được xác minh.
-6. **Audit:** ghi lại thời điểm, actor, mục đích và kết quả đọc/restore; không lưu nội dung snapshot hoặc private key trong log. Cân nhắc rotate credentials nếu nghi ngờ bị truy cập trái phép.
-7. **Phụ thuộc khóa:** backup riêng cert/kubeconfig cần thiết, thông tin `EncryptionConfiguration` và các khóa còn dùng để giải mã dữ liệu API; quy trình lưu khóa phải độc lập với kho dữ liệu được bảo vệ.
+1. **Least privilege:** the backup account only has required access to the etcd endpoint, working directory, and backup store. Only authorized recovery teams may download/decrypt sensitive snapshots. Avoid spreading admin client certs.
+2. **Encryption:** protect both in transit and at rest; storage and decryption keys should have clear permission boundaries. Encrypting Secrets at the API server does not replace encrypting **the entire snapshot**, as snapshots hold many object types and metadata.
+3. **Failure domain separation:** keep at least one copy off-host, off-cluster, and outside shared-failure regions per recovery requirements; avoid relying solely on PVCs inside the cluster being rescued.
+4. **Integrity:** store checksums and verify after upload; prevent unauthorized overwrite/modification; test restores in isolated environments.
+5. **Lifecycle:** enforce retention, delete permissions, and proper data destruction procedures. Never auto-delete the last good backup before a new one is verified.
+6. **Audit:** log timestamps, actors, purposes, and read/restore outcomes; never log snapshot contents or private keys. Consider rotating credentials if unauthorized access is suspected.
+7. **Key dependencies:** separately back up required certs/kubeconfigs, `EncryptionConfiguration` details, and keys still used to decrypt API data; key storage procedures must be independent of the protected data repository.
 
-Với môi trường demo, có thể thử lệnh trên dữ liệu giả. **Không đưa snapshot production vào laptop cá nhân hoặc cluster lab không được phê duyệt**, vì hành động đó có thể làm lộ dữ liệu thật dù chưa có ý định truy cập Secret.
+In demo environments, commands can be tested on dummy data. **Never take production snapshots onto personal laptops or unapproved lab clusters**, as doing so can expose real data even without intending to read Secrets.
 
-## 7. Khôi phục: chọn đúng tình huống trước khi thực hiện
+## 7. Restoring: Choose the Right Scenario Before Acting
 
-Snapshot restore là **thao tác thay đổi trạng thái toàn cụm**. Trước khi bắt đầu, dừng các thay đổi cấu hình không cần thiết, thông báo phạm vi sự cố, xác nhận dữ liệu nào sẽ mất do quay về thời điểm snapshot, lấy bản gốc an toàn và lập kế hoạch các hệ thống không nằm trong etcd. Nếu mất một member nhưng quorum còn hoạt động, xem lại hướng sửa member/rejoin ở mục 2, không restore toàn cluster theo phản xạ.
+Snapshot restore is a **cluster-wide state-changing operation**. Before starting, halt unnecessary config changes, communicate incident scope, confirm which data will be lost by rolling back to the snapshot timestamp, safely preserve existing copies, and plan for systems outside etcd. If one member is lost while quorum remains active, review member repair/rejoin in section 2; do not reflexively restore the entire cluster.
 
-### 7.1. Vì sao restore tạo một cụm logic mới?
+### 7.1. Why Does Restore Create a New Logical Cluster?
 
-`etcdutl snapshot restore` tạo lại data directory và metadata membership để khởi tạo **cụm etcd logic mới** từ snapshot. Với cụm nhiều member, phải restore **cùng một snapshot** cho từng member đích với tên và peer URL riêng, đồng thời dùng **cùng bản khai báo initial cluster và token** để các member nhận diện nhau. Không được để các member cũ còn hoạt động tham gia lẫn với cụm mới; membership/cluster ID sẽ không tương thích và nguy cơ ghi nhầm dữ liệu rất lớn.
+`etcdutl snapshot restore` recreates the data directory and membership metadata to initialize a **new logical etcd cluster** from the snapshot. For multi-member clusters, restore the **same snapshot** on each target member with its own name and peer URL, while using the **same initial cluster declaration and token** so members recognize each other. Never let surviving old members mix with the new cluster; membership/cluster IDs will be incompatible and the risk of corrupting writes is very high.
 
-Nếu snapshot cũ hơn trạng thái trước sự cố, revision của Kubernetes API được quay lùi. Các informer/controller có thể đang giữ cache và resourceVersion cao hơn snapshot. Cơ chế restore được etcd hỗ trợ như `--bump-revision` kết hợp `--mark-compacted` được khuyến nghị trong bối cảnh Kubernetes để đẩy revision lên và buộc watcher làm mới cache thay vì tiếp tục tin vào trạng thái cũ. **Giá trị bump cần dựa trên tốc độ cập nhật và thời gian mất dữ liệu tối đa**, đồng thời kiểm chứng flags với đúng phiên bản `etcdutl` đang sử dụng. Đây không phải cách khôi phục những object đã thay đổi sau snapshot; các thay đổi đó có thể bị mất.
+If the snapshot is older than pre-incident state, Kubernetes API revisions roll back. Informers/controllers may hold caches and higher `resourceVersion`s than the snapshot. Etcd-supported restore options like `--bump-revision` combined with `--mark-compacted` are recommended in Kubernetes contexts to advance revisions and force watchers to refresh caches rather than trusting stale state. **The bump value must account for update rates and maximum downtime**, and flags must be verified against the exact `etcdutl` version in use. This does not recover objects changed after the snapshot; those changes can still be lost.
 
-### 7.2. Mẫu phục hồi ba member trong môi trường diễn tập cách ly
+### 7.2. Three-Member Recovery Example in an Isolated Drill Environment
 
-Giả sử snapshot được kiểm tra ở `/secure/restore/etcd-good.db` và một cụm diễn tập có ba member:
+Suppose a verified snapshot sits at `/secure/restore/etcd-good.db` and a drill cluster has three members:
 
-| Member | Peer URL ví dụ | Data directory sau restore trên host |
+| Member | Example Peer URL | Post-Restore Data Directory on Host |
 | --- | --- | --- |
-| `cp-1` | `https://10.0.0.11:2380` | `/var/lib/etcd-restored` trên host 1 |
-| `cp-2` | `https://10.0.0.12:2380` | `/var/lib/etcd-restored` trên host 2 |
-| `cp-3` | `https://10.0.0.13:2380` | `/var/lib/etcd-restored` trên host 3 |
+| `cp-1` | `https://10.0.0.11:2380` | `/var/lib/etcd-restored` on host 1 |
+| `cp-2` | `https://10.0.0.12:2380` | `/var/lib/etcd-restored` on host 2 |
+| `cp-3` | `https://10.0.0.13:2380` | `/var/lib/etcd-restored` on host 3 |
 
-Các địa chỉ IP và tên trong ví dụ **chỉ minh họa**, không được dùng nguyên trên production. Trên từng host, cần cài `etcdutl` tương thích, đặt bản snapshot được xác minh vào nơi an toàn và bảo đảm **không có etcd process đang sử dụng data directory đích**.
+IP addresses and names in the example are **illustrative only** and must not be used verbatim in production. On each host, install a compatible `etcdutl`, place the verified snapshot securely, and ensure **no etcd process is currently using the target data directory**.
 
-Ví dụ khôi phục **trên host `cp-1`** sau khi đã cô lập cụm cũ và dừng etcd của môi trường diễn tập:
+Example restore **on host `cp-1`** after isolating the old cluster and stopping etcd in the drill environment:
 
 ```bash
 etcdutl snapshot restore /secure/restore/etcd-good.db \
@@ -255,23 +255,23 @@ etcdutl snapshot restore /secure/restore/etcd-good.db \
   --mark-compacted
 ```
 
-Trên host `cp-2` và `cp-3`, lặp lại với **cùng snapshot, cùng `--initial-cluster`, cùng `--initial-cluster-token` và giá trị bump**; thay `--name` và `--initial-advertise-peer-urls` cho đúng member. `--data-dir` là đường dẫn của **host đang chạy lệnh**, vì vậy chuỗi giống nhau trên các host không đồng nghĩa ghi vào chung ổ đĩa. Không ghép dữ liệu được restore từ các snapshot khác thời điểm.
+On hosts `cp-2` and `cp-3`, repeat with the **same snapshot, same `--initial-cluster`, same `--initial-cluster-token`, and bump value**; change `--name` and `--initial-advertise-peer-urls` for each member. `--data-dir` is a path on **the host running the command**, so identical strings across hosts do not mean writing to a shared disk. Never mix data restored from snapshots taken at different times.
 
-**Lưu ý về giá trị `--bump-revision`:** `1000000000` là ví dụ thường dùng để diễn đạt cách tránh watch revision quay lùi, **không phải hằng số chuẩn**. Cần xác định phiên bản etcdutl hỗ trợ và chọn ngưỡng phù hợp tần suất ghi API, tuổi snapshot và thời gian gián đoạn. `--mark-compacted` buộc các watcher cần relist; điều này giúp giảm rủi ro controller giữ cache không còn đúng. Khi restore một cluster không phải Kubernetes, việc bump/compaction có thể cần quyết định khác.
+**Note on `--bump-revision`:** `1000000000` is a common illustrative value demonstrating how to prevent watch revision rollback, **not a universal constant**. Verify supported etcdutl versions and pick a threshold matching API write rates, snapshot age, and outage duration. `--mark-compacted` forces watchers to relist; this reduces the risk of controllers holding stale caches. When restoring a non-Kubernetes cluster, bumping/compaction decisions may differ.
 
-### 7.3. Điều chỉnh cách khởi động etcd và API server
+### 7.3. Adjusting etcd and API Server Startup
 
-Restore tạo các data directory, **không tự chạy lại static Pod hay service**. Với kubeadm stacked, kubelet giám sát `/etc/kubernetes/manifests/etcd.yaml`; muốn dừng etcd an toàn trong lúc restore phải **tạm đưa manifest ra khỏi thư mục được kubelet theo dõi**, theo runbook của nền tảng, và xác nhận tiến trình cũ đã dừng. Chỉ đổi tên file **ngay trong thư mục manifests** có thể vẫn bị kubelet nhận như một static Pod, vì kubelet quét file theo nội dung chứ không chỉ theo phần mở rộng. Cần giữ bản manifest/host data dir cũ để phân tích hoặc rollback theo quy trình, không xóa trực tiếp khi chưa chắc bản snapshot dùng được.
+Restore creates data directories; it **does not automatically restart static Pods or services**. In kubeadm stacked setups, kubelet watches `/etc/kubernetes/manifests/etcd.yaml`; to stop etcd safely during restore, **temporarily move the manifest out of the kubelet-watched directory** per the platform runbook and confirm the old process stopped. Merely renaming the file **inside the manifests directory** can still cause kubelet to pick it up as a static Pod, as kubelet scans files by content rather than file extension alone. Keep the old manifest/host data dir for analysis or rollback per procedure; do not delete them directly before confirming the snapshot works.
 
-Trong static Pod kubeadm, lệnh chạy etcd thường có `--data-dir=/var/lib/etcd` **bên trong container** và hostPath mount từ đường dẫn trên host. Nếu phục hồi ra `/var/lib/etcd-restored` của host, phải điều chỉnh **hostPath của volume etcd-data** trỏ tới thư mục đã restore, trong khi đường dẫn dữ liệu bên trong container có thể tiếp tục là `/var/lib/etcd`. Cùng lúc phải so khớp `--name`, peer URLs, `--initial-cluster`, `--initial-cluster-token`, certificate SAN và mọi cấu hình listener/advertise liên quan với cluster được dựng lại. Không chỉnh chỉ một flag rồi giả định cấu hình đã đồng bộ.
+In a kubeadm static Pod, the etcd command typically sets `--data-dir=/var/lib/etcd` **inside the container** and mounts a hostPath from the host. If restoring to `/var/lib/etcd-restored` on the host, update the **hostPath of the etcd-data volume** to point to the restored directory, while the path inside the container can remain `/var/lib/etcd`. Simultaneously match `--name`, peer URLs, `--initial-cluster`, `--initial-cluster-token`, certificate SANs, and all listener/advertise settings with the rebuilt cluster. Do not update just one flag and assume configs are synchronized.
 
-Với external etcd, cập nhật cấu hình process/systemd/static pod trên từng host và xác nhận API server đang kết nối đúng endpoint mới qua `--etcd-servers`, TLS CA và client certificates. Trình tự khởi động cần bảo đảm **cả cụm etcd mới đạt quorum trước khi kỳ vọng API server hoạt động ổn định**. Với control plane high availability, phải phối hợp LB, thông tin chứng chỉ và địa chỉ endpoint thực tế.
+With external etcd, update process/systemd/static pod configurations on each host and verify the API server connects to the right new endpoints via `--etcd-servers`, TLS CA, and client certificates. The startup sequence must ensure **the new etcd cluster reaches quorum before expecting the API server to operate stably**. For HA control planes, coordinate load balancers, certificate details, and actual endpoint addresses.
 
-Hướng dẫn trên là **mẫu diễn tập để hiểu cơ chế**; runbook production phải nêu chính xác cách dừng/kích hoạt từng process, đường dẫn dữ liệu, nguồn snapshot, ánh xạ peer URLs, quyền trên file và tiêu chí dừng cho kiến trúc cụ thể. Thao tác sai với etcd đang chạy hoặc data directory có dữ liệu thật có thể làm mất trạng thái cluster.
+The guidance above is a **drill pattern for understanding mechanics**; production runbooks must specify exact stop/start steps for each process, data paths, snapshot sources, peer URL mappings, file permissions, and stop criteria for the specific architecture. Mishandling a running etcd or a data directory holding real data can destroy cluster state.
 
-## 8. Kiểm tra sau restore: không chỉ xem etcd có leader
+## 8. Post-Restore Checks: Beyond Checking Whether etcd Has a Leader
 
-Sau khi khởi động cụm restore, dùng chứng chỉ client tương ứng để kiểm tra **tất cả member**, trạng thái leader và dữ liệu API. Ví dụ khi bộ công cụ cho phép nối tới nhiều endpoint:
+After starting the restored cluster, use appropriate client certificates to inspect **all members**, leader status, and API data. Example when tooling allows connecting to multiple endpoints:
 
 ```bash
 etcdctl \
@@ -290,7 +290,7 @@ etcdctl \
   member list --write-out=table
 ```
 
-Các IP, biến TLS và CA ở đây phải tương ứng **cụm diễn tập đã phục hồi**, không tự dùng lại credentials trong môi trường không được phép. `endpoint health` không chứng minh trạng thái Kubernetes đã nhất quán với hệ thống ngoài; cần xác nhận thêm:
+IPs, TLS variables, and CAs here must match **the recovered drill cluster**; do not reuse credentials in unauthorized environments. `endpoint health` does not prove Kubernetes state is consistent with external systems; also verify:
 
 ```bash
 kubectl get --raw='/readyz?verbose'
@@ -302,69 +302,69 @@ kubectl get pvc -A
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Nếu API server chưa sẵn sàng, kiểm tra log TLS/etcd connection, cấu hình encryption provider, certificates và trạng thái static Pod trước khi đoán lỗi workload. Khi API đã sẵn sàng, kiểm tra controller-manager, scheduler, DNS, CNI/CSI, ingress, Service/EndpointSlice, HPA, RBAC và tất cả workload quan trọng. Xem tình trạng Deployment `availableReplicas` và kiểm thử request từ phía ứng dụng, không chỉ số Pod `Running`.
+If the API server is not ready yet, inspect TLS/etcd connection logs, encryption provider config, certificates, and static Pod status before blaming workloads. Once the API is ready, check controller-manager, scheduler, DNS, CNI/CSI, ingress, Services/EndpointSlices, HPA, RBAC, and all critical workloads. Check Deployment `availableReplicas` and test application requests, not just `Running` Pod counts.
 
-Các vấn đề đặc biệt sau khi quay về snapshot cũ:
+Special issues after rolling back to an older snapshot:
 
-- **Tài nguyên API có thể quay lại hoặc biến mất:** một Secret bị xóa/rotate, một RoleBinding bị thu hồi hoặc một Deployment được tạo sau snapshot có thể có trạng thái khác hiện tại. Đánh giá hệ quả bảo mật và đồng bộ từ GitOps/source of truth có kiểm soát.
-- **Storage bên ngoài không quay về cùng thời điểm:** PV/PVC, volume thực, cloud disk và database có thể khác metadata đã restore. Cần kiểm kê chênh lệch, kiểm tra owner/finalizer và phục hồi dữ liệu bằng công cụ dành riêng cho storage/ứng dụng.
-- **Client cache/watch:** informer cần relist; theo dõi lỗi `resourceVersion`, watch compaction, controller reconcile và operator trước khi mở lại mọi luồng thay đổi.
-- **Credentials và certificate:** phải xác minh EncryptionConfiguration còn giải mã được các Secret trong snapshot; cân nhắc rotate credentials/ServiceAccount tokens theo chính sách nếu snapshot cũ làm sống lại giá trị đã bị vô hiệu hóa.
-- **Quorum mới và topology:** `member list` phải cho thấy đúng membership; không để member của cluster cũ tự tham gia lại khi node hồi phục hoặc process được khởi động ngoài kế hoạch.
+- **API resources may reappear or vanish:** a deleted/rotated Secret, a revoked RoleBinding, or a Deployment created after the snapshot may differ from current reality. Evaluate security impact and sync in a controlled manner from GitOps/source of truth.
+- **External storage does not roll back to the same timestamp:** PVs/PVCs, real volumes, cloud disks, and databases may differ from restored metadata. Inventory gaps, inspect owners/finalizers, and restore data using storage/application-specific tools.
+- **Client cache/watch:** informers need to relist; watch for `resourceVersion` errors, watch compaction, controller reconciliation, and operators before reopening all change flows.
+- **Credentials and certificates:** verify EncryptionConfiguration can still decrypt Secrets in the snapshot; consider rotating credentials/ServiceAccount tokens per policy if the old snapshot resurrects invalidated values.
+- **New quorum and topology:** `member list` must show accurate membership; prevent old-cluster members from rejoining when nodes recover or processes start unexpectedly.
 
-Sau khi hệ thống ổn định và đã được xác nhận, tạo **snapshot mới từ cụm đã phục hồi**, kiểm tra việc ghi ra kho dự phòng và cập nhật tài liệu sự cố. Không vội xóa các bản snapshot cũ hoặc trạng thái để điều tra khi chưa kết thúc postmortem.
+Once the system stabilizes and is verified, take a **new snapshot from the recovered cluster**, confirm uploads to backup storage, and update incident documentation. Do not rush to delete old snapshots or investigative state before completing the postmortem.
 
-## 9. Runbook tối thiểu có thể diễn tập
+## 9. Minimal Drillable Runbook
 
-| Giai đoạn | Việc thực hiện | Điều kiện được chuyển bước |
+| Phase | Actions | Gate to Advance |
 | --- | --- | --- |
-| Chuẩn bị | Lập sơ đồ stacked/external, member IDs, peer URLs, host data paths, CA/client cert, encryption keys, RPO/RTO | Có chủ sở hữu và bộ cấu hình/khóa dự phòng ở nơi tin cậy |
-| Kiểm tra cluster | `endpoint health`, `endpoint status`, `member list`; xác nhận quorum và disk | Snapshot từ member khỏe và có khả năng ghi file |
-| Chụp snapshot | `etcdctl snapshot save` trên một endpoint được chọn | Exit code thành công, file khác rỗng |
-| Xác minh & bảo vệ | `etcdutl snapshot status`, checksum, upload mã hóa, readback | Có bản ngoài cụm đã xác minh, đủ metadata truy vết |
-| Diễn tập restore | Cách ly môi trường; dừng etcd cũ, restore theo membership mới, khởi động và đạt quorum | Tất cả member mới khỏe, không va chạm cụm production |
-| Kiểm tra Kubernetes | API server readiness, controller, resource, Secret, storage mapping, networking, workload SLO | Ứng dụng thực sự phục vụ và mục tiêu RTO được đo |
-| Hoàn tất | Ghi kết quả, sửa runbook, thử cảnh báo backup, snapshot lại cluster mới nếu DR thật | Có báo cáo RPO/RTO thực tế và danh sách vấn đề còn tồn tại |
+| Preparation | Map stacked/external topology, member IDs, peer URLs, host data paths, CA/client certs, encryption keys, RPO/RTO | Owner assigned and backup configs/keys held in a trusted location |
+| Cluster check | `endpoint health`, `endpoint status`, `member list`; verify quorum and disk | Snapshot taken from a healthy member with file write capability |
+| Capture snapshot | `etcdctl snapshot save` against a chosen endpoint | Exit code 0, non-empty file |
+| Verify & protect | `etcdutl snapshot status`, checksum, encrypted upload, readback | Verified off-cluster copy with full traceability metadata |
+| Restore drill | Isolate environment; stop old etcd, restore with new membership, start and achieve quorum | All new members healthy, zero collision with production cluster |
+| Kubernetes check | API server readiness, controllers, resources, Secrets, storage mapping, networking, workload SLOs | Application actually serves and RTO target measured |
+| Closure | Document results, update runbook, test backup alerts, re-snapshot new cluster if real DR | Actual RPO/RTO report and list of remaining gaps |
 
-Runbook sản xuất cần có tiêu chí **dừng** rõ ràng: phát hiện đang nhìn nhầm cluster/context; snapshot thiếu checksum hoặc không giải mã được; quorum thực tế còn lành và chưa đánh giá hướng sửa một member; vị trí data directory có process đang dùng; peer URL/PKI không khớp; storage nghiệp vụ chưa có phương án; hoặc không thể xác định thời điểm dữ liệu sẽ mất. Khi gặp điều kiện đó, dừng bước phá hủy, giữ bằng chứng và đánh giá lại kế hoạch thay vì ép restore.
+Production runbooks need explicit **stop criteria**: discovering wrong cluster/context; missing checksum or un-decryptable snapshot; actual quorum healthy and single-member repair not yet evaluated; active process using target data directory; mismatched peer URLs/PKI; no recovery plan for business storage; or inability to identify the data loss window. When hitting those conditions, halt destructive steps, preserve evidence, and re-evaluate rather than forcing a restore.
 
-## 10. Tình huống thực tế và cách suy luận
+## 10. Practical Scenarios and Reasoning
 
-### 10.1. Snapshot có file nhưng kho ngoài cụm rỗng
+### 10.1. Snapshot File Exists, but Off-Cluster Repository Is Empty
 
-Job chạy `snapshot save` thành công trên control-plane node, nhưng upload object storage thất bại do credential hết hạn. Nếu node bị mất cùng với local disk thì không có bản phục hồi. **Kết luận:** đo backup thành công ở bước **xác minh readback từ kho dự phòng**; cảnh báo độ tuổi bản cuối cùng dùng được, không chỉ exit code của `etcdctl`.
+A job ran `snapshot save` successfully on a control-plane node, but object storage upload failed due to expired credentials. If the node and its local disk are lost, there is no recovery copy. **Conclusion:** measure backup success at **readback verification from standby storage**; alert on the age of the last usable copy, not just `etcdctl`'s exit code.
 
-### 10.2. Mất một member trong cụm ba member
+### 10.2. Losing One Member in a Three-Member Cluster
 
-Ba member từng khỏe, một host hỏng nhưng hai member còn lại vẫn phục vụ. Quorum vẫn đủ (2/3). Nên chẩn đoán host/network/storage, kiểm tra `member list` và dùng quy trình remove/re-add member theo tài liệu của phiên bản etcd và công cụ bootstrap; tránh restore snapshot cũ khiến cả cluster quay về quá khứ. Restore toàn cụm chỉ cân nhắc khi không thể khôi phục trạng thái mong muốn đáng tin cậy bằng cách giữ quorum.
+Three members were healthy, one host dies, yet the remaining two still serve. Quorum remains intact (2/3). Diagnose host/network/storage, check `member list`, and follow the member remove/re-add procedure documented for your etcd version and bootstrap tool; avoid restoring an old snapshot that rolls the entire cluster back into the past. Consider full-cluster restore only when desired state cannot be reliably recovered while keeping quorum.
 
-### 10.3. etcd phục hồi thành công nhưng một số Secret không đọc được
+### 10.3. etcd Recovers Successfully, but Some Secrets Are Unreadable
 
-Snapshot được chụp khi API server dùng encryption key `K1`; môi trường khôi phục chỉ có cấu hình/key `K2` mới. etcd vẫn khỏe vì không cần giải mã Secret ở tầng ứng dụng, nhưng API server có thể lỗi khi giải mã các đối tượng được mã hóa bằng K1. **Kết luận:** sao lưu và thử phục hồi **cả cấu hình/key mã hóa** ngoài etcd, quản lý vòng đời các key cho tới khi dữ liệu dùng key cũ được chuyển an toàn.
+The snapshot was taken when the API server used encryption key `K1`; the recovery environment only has the new `K2` config/key. etcd is healthy because it does not decrypt app-level Secrets, yet the API server fails decrypting objects encrypted with K1. **Conclusion:** back up and test recovery of **encryption configs/keys outside etcd**, managing key lifecycles until data using old keys is safely migrated.
 
-### 10.4. Restore xong controller bất thường hoặc workload thay đổi ngược
+### 10.4. Post-Restore Controllers Behave Abnormally or Workloads Revert
 
-Snapshot có revision thấp hơn trước sự cố, trong khi client/operator từng cache trạng thái mới; các object được tạo hoặc xóa sau snapshot cũng có thể khác. Kiểm tra đã restore bằng công cụ/flags phù hợp để bump revision và mark compacted chưa, controller có relist lại không, rồi đối chiếu GitOps/source of truth và hiệu ứng dữ liệu ngoài cluster. Không tự động `apply` mọi manifest cũ hoặc bỏ qua resource conflicts khi chưa đánh giá chênh lệch.
+The snapshot has a lower revision than before the incident, while clients/operators cached newer state; objects created or deleted after the snapshot may also differ. Check whether restore used appropriate flags to bump revision and mark compacted, whether controllers relisted, and then reconcile against GitOps/source of truth and external data side effects. Do not blindly `apply` all old manifests or ignore resource conflicts before assessing diffs.
 
-### 10.5. Snapshot restore tốt nhưng database không khôi phục
+### 10.5. Snapshot Restores Cleanly, but the Database Does Not Recover
 
-Etcd chứa StatefulSet và PVC metadata, nhưng nội dung database nằm trên PV riêng. Pod có thể `Pending` vì volume không attach được hoặc chạy với dữ liệu lệch thời điểm. Cần backup/PITR của database và restore dữ liệu ứng dụng phù hợp; snapshot etcd chỉ giúp phục hồi **trạng thái quản lý Kubernetes**.
+etcd holds StatefulSet and PVC metadata, while database contents reside on a separate PV. Pods may stay `Pending` because the volume fails to attach or run with time-skewed data. Database backups/PITR and proper application data recovery are required; etcd snapshots only restore **Kubernetes management state**.
 
-## 11. Câu hỏi thực hành và tiêu chí hoàn thành
+## 11. Practice Questions and Completion Criteria
 
-1. Cluster ba etcd member bị mất một host, nhưng `endpoint health` của hai member còn lại thành công. Bạn chọn phục hồi snapshot toàn cluster hay sửa membership? Giải thích tác động đến quorum và RPO.
-2. Một tổ chức yêu cầu RPO tối đa 30 phút nhưng chụp snapshot mỗi giờ và upload sang site khác sau 20 phút. Cần thay lịch/cơ chế theo dõi thế nào để đáp ứng RPO trong tình huống xấu?
-3. Vì sao checksum `sha256sum` đạt không đủ kết luận snapshot sẽ phục hồi được Kubernetes? Hãy nêu ít nhất bốn điều cần kiểm chứng trong một restore drill.
-4. Với etcd kubeadm stacked, phân biệt hostPath `/var/lib/etcd-restored` và `--data-dir=/var/lib/etcd` bên trong container. Điều gì xảy ra nếu chỉ restore vào thư mục mới nhưng static Pod vẫn mount thư mục cũ?
-5. Sau restore etcd, PV/PVC object tồn tại nhưng Pod StatefulSet không mount được volume. Những tầng nào ngoài etcd cần khôi phục hoặc đối chiếu?
-6. Vì sao việc giữ EncryptionConfiguration và khóa cũ có thể cần thiết ngay cả khi restore snapshot đã thành công và etcd đã có leader?
-7. Nếu một client/controller đã quan sát resourceVersion lớn hơn snapshot, `--bump-revision` và `--mark-compacted` giúp xử lý vấn đề gì? Chúng có tái tạo được dữ liệu sau snapshot không?
+1. A three-member etcd cluster loses one host, yet `endpoint health` on the remaining two members succeeds. Would you choose full-cluster snapshot restore or membership repair? Explain the impact on quorum and RPO.
+2. An organization requires at most a 30-minute RPO, but snapshots run hourly and upload to another site 20 minutes later. How should scheduling and monitoring change to meet RPO in the worst case?
+3. Why does a passing `sha256sum` not suffice to conclude a snapshot will recover Kubernetes? Name at least four things to verify in a restore drill.
+4. For kubeadm stacked etcd, distinguish hostPath `/var/lib/etcd-restored` from `--data-dir=/var/lib/etcd` inside the container. What happens if you restore into the new directory while the static Pod still mounts the old one?
+5. After restoring etcd, PV/PVC objects exist, yet the StatefulSet Pod cannot mount the volume. Which layers outside etcd need restoration or reconciliation?
+6. Why might retaining `EncryptionConfiguration` and old keys be necessary even when snapshot restore succeeded and etcd has a leader?
+7. If a client/controller already observed a `resourceVersion` higher than the snapshot, what problem do `--bump-revision` and `--mark-compacted` address? Do they recreate data written after the snapshot?
 
-### Tài liệu tham chiếu
+### References
 
-- [Kubernetes: Operating etcd clusters](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/) — bối cảnh quản trị etcd cùng Kubernetes.
-- [etcd: Disaster recovery](https://etcd.io/docs/v3.5/op-guide/recovery/) — snapshot restore, cấu hình member và revision bump.
-- [etcd: Maintenance](https://etcd.io/docs/v3.5/op-guide/maintenance/) — kiểm tra, bảo trì và lưu ý về dữ liệu etcd.
-- [Kubernetes: Encrypting Secret Data at Rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) — vai trò cấu hình/khóa mã hóa ngoài etcd.
+- [Kubernetes: Operating etcd clusters](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/) — context on administering etcd with Kubernetes.
+- [etcd: Disaster recovery](https://etcd.io/docs/v3.5/op-guide/recovery/) — snapshot restore, member config, and revision bumping.
+- [etcd: Maintenance](https://etcd.io/docs/v3.5/op-guide/maintenance/) — checks, maintenance, and notes on etcd data.
+- [Kubernetes: Encrypting Secret Data at Rest](https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/) — role of encryption configs/keys outside etcd.
 
-**Tiêu chí hoàn thành:** đội vận hành có bản snapshot etcd được tạo nhất quán, có checksum và lưu mã hóa ngoài cluster, biết RPO/RTO thực tế qua diễn tập, sở hữu khóa/cấu hình thiết yếu để phục hồi, và kiểm chứng control plane lẫn ứng dụng sau restore. Một bản `.db` xuất hiện trên ổ đĩa chỉ là **đầu ra của lệnh backup**; năng lực khôi phục được chứng minh bằng **bản sao an toàn và restore drill thành công**.
+**Completion criteria:** the operations team holds consistently created etcd snapshots with checksums stored encrypted off-cluster, knows real RPO/RTO from drills, possesses essential recovery keys/configs, and verifies both control plane and applications post-restore. A `.db` file sitting on disk is merely **backup command output**; recovery capability is proven by **secure off-cluster copies and successful restore drills**.

@@ -1,94 +1,94 @@
-# Pod affinity và anti-affinity theo quan hệ giữa workload
+# Pod Affinity and Anti-Affinity Based on Inter-Workload Relationships
 
-> **Chương:** Lập lịch Pod  
-> **Phạm vi:** Kubernetes không chỉ chọn node theo CPU, memory hay nhãn của chính node. Trong nhiều hệ thống, **vị trí của một Pod còn phụ thuộc vào những Pod khác đang chạy**: một worker muốn gần cache để giảm độ trễ; các replica API cần tránh cùng một node để giảm nguy cơ gián đoạn đồng thời; một nhóm thành viên có thể được trải giữa các zone. **Pod affinity** và **pod anti-affinity** cho phép diễn đạt các quan hệ đó trong Pod spec và để scheduler tính toán nơi chạy phù hợp. Bài này giải thích cú pháp, điều kiện bắt buộc/ưu tiên, topology, phạm vi namespace, giới hạn và cách kiểm chứng bằng thực hành.
+> **Chapter:** Pod Scheduling  
+> **Scope:** Kubernetes does not select nodes based solely on CPU, memory, or labels on the node itself. In many systems, **a Pod's placement also depends on other running Pods**: a worker wants to be near a cache to reduce latency; API replicas must avoid sharing the same node to reduce correlated outages; a group of members may need to spread across zones. **Pod affinity** and **pod anti-affinity** express these relationships in the Pod spec so the scheduler can compute suitable placements. This lesson covers syntax, required vs. preferred rules, topology, namespace scoping, limitations, and hands-on verification.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **pod affinity**, **pod anti-affinity**, **node affinity** và **topology spread constraints** theo đúng câu hỏi mà mỗi công cụ giải quyết.
-2. Hiểu Pod affinity/anti-affinity dùng **Pod labels** để nhận diện workload liên quan, sau đó dùng **node topology labels** để xác định miền đặt Pod.
-3. Viết `requiredDuringSchedulingIgnoredDuringExecution` và `preferredDuringSchedulingIgnoredDuringExecution` với `labelSelector`, `topologyKey`, `weight`.
-4. Giải thích **hard constraint** ở bước lọc node và **soft preference** ở bước chấm điểm, không nhầm “ưu tiên” với “bảo đảm”.
-5. Dùng `kubernetes.io/hostname` để co-locate hoặc tách replica theo node; biết khi nào `topology.kubernetes.io/zone` phù hợp hơn.
-6. Xác định mặc định namespace, sử dụng `namespaces` hoặc `namespaceSelector` có chủ đích, tránh match quá rộng giữa các ứng dụng.
-7. Tạo lab hai Deployment `placement-backend` và `placement-frontend`, quan sát frontend bị buộc chạy cùng node với backend.
-8. Thử Deployment có hard anti-affinity tách các replica, biết lý do Pod `Pending` khi chỉ có một node đủ điều kiện.
-9. Chẩn đoán quan hệ affinity bất khả thi khi kết hợp với nodeSelector, taints, resource requests, zone và rollout surge.
-10. Thiết kế yêu cầu availability thực tế thay vì suy ra “đặt cách nhau” đồng nghĩa workload luôn highly available.
+1. Distinguish **pod affinity**, **pod anti-affinity**, **node affinity**, and **topology spread constraints** by the exact question each tool solves.
+2. Understand that Pod affinity/anti-affinity uses **Pod labels** to identify related workloads, then uses **node topology labels** to define the placement domain.
+3. Write `requiredDuringSchedulingIgnoredDuringExecution` and `preferredDuringSchedulingIgnoredDuringExecution` with `labelSelector`, `topologyKey`, and `weight`.
+4. Explain **hard constraints** in node filtering and **soft preferences** in scoring, without confusing "preferred" with "guaranteed."
+5. Use `kubernetes.io/hostname` to co-locate or separate replicas by node; know when `topology.kubernetes.io/zone` is more appropriate.
+6. Identify the default namespace scope, intentionally use `namespaces` or `namespaceSelector`, and avoid overly broad cross-app matches.
+7. Build a lab with two Deployments `placement-backend` and `placement-frontend`, observing `frontend` forced onto the same node as `backend`.
+8. Test a Deployment with hard anti-affinity separating replicas and understand why Pods stay `Pending` when only one eligible node exists.
+9. Diagnose infeasible affinity relationships when combined with `nodeSelector`, taints, resource requests, zones, and rollout surges.
+10. Design realistic availability requirements instead of assuming "spreading Pods apart" automatically makes a workload highly available.
 
 ---
 
-## 1. Tại sao vị trí Pod khác nhau lại quan trọng?
+## 1. Why Does Relative Pod Placement Matter?
 
-Giả sử hệ thống có các thành phần:
+Suppose a system has these components:
 
 ```text
 frontend API → backend API → cache
            ↘ database
 ```
 
-Về mặt service discovery, frontend có thể gọi backend qua Service, không nhất thiết biết Pod nào chạy trên node nào. Nhưng placement vẫn tác động đến:
+For service discovery, frontend calls backend via a Service without necessarily knowing which Pod runs on which node. Yet placement still affects:
 
-- **Độ trễ:** Hai workload trao đổi dữ liệu lớn hoặc gọi nhau nhiều có thể được hưởng lợi khi cùng node/zone, tùy kiến trúc mạng.
-- **Khả năng chịu lỗi:** Nếu ba replica đều đặt trên một node, mất node đó có thể làm cả ba Pod cùng mất.
-- **Tài nguyên:** Co-location hai ứng dụng CPU/memory nặng có thể khiến node quá tải dù đường mạng ngắn hơn.
-- **Failure domain:** Nhiều node trong cùng availability zone vẫn có thể chịu sự cố chung.
-- **Ràng buộc đặc thù:** Pod xử lý dữ liệu có thể cần gần một data service hoặc ở nơi thỏa yêu cầu network/storage.
+- **Latency:** Two workloads exchanging heavy traffic or making frequent calls may benefit from sharing a node or zone, depending on network architecture.
+- **Fault tolerance:** If all three replicas sit on one node, losing that node takes down all three Pods together.
+- **Resources:** Co-locating two CPU/memory-heavy applications can overload a node despite shorter network hops.
+- **Failure domains:** Multiple nodes inside the same availability zone can still suffer a shared outage.
+- **Specialized constraints:** A data-processing Pod may need proximity to a data service or to meet network/storage conditions.
 
-Kubernetes hỗ trợ mô tả **quan hệ giữa Pod với Pod** qua `.spec.affinity.podAffinity` và `.spec.affinity.podAntiAffinity`.
+Kubernetes supports describing **Pod-to-Pod relationships** via `.spec.affinity.podAffinity` and `.spec.affinity.podAntiAffinity`.
 
 ```mermaid
 flowchart TB
-    NEW["Pod mới: placement-frontend"] --> SCHED["kube-scheduler"]
-    SCHED --> SELECT["Tìm Pod đã tồn tại khớp labelSelector + namespace"]
-    SELECT --> TOPO["Lấy topologyKey trên node của các Pod khớp"]
-    TOPO --> FILTER["required: lọc node đủ điều kiện"]
-    FILTER --> SCORE["preferred: chấm điểm node còn lại"]
-    SCORE --> BIND["Gán Pod lên node được chọn"]
-    BIND --> RUN["Kubelet khởi tạo container"]
+    NEW["New Pod: placement-frontend"] --> SCHED["kube-scheduler"]
+    SCHED --> SELECT["Find existing Pods matching labelSelector + namespace"]
+    SELECT --> TOPO["Read topologyKey on nodes of matching Pods"]
+    TOPO --> FILTER["required: filter eligible nodes"]
+    FILTER --> SCORE["preferred: score remaining nodes"]
+    SCORE --> BIND["Bind Pod to selected node"]
+    BIND --> RUN["Kubelet starts containers"]
 ```
 
-Sơ đồ là mô hình khái niệm, không phải toàn bộ chuỗi scheduler plugins. Các điều kiện khác như resource requests, taints, node affinity, volumes và quota cũng ảnh hưởng kết quả.
+This diagram is a conceptual model, not the entire chain of scheduler plugins. Other conditions such as resource requests, taints, node affinity, volumes, and quotas also influence the outcome.
 
-### 1.1. Bốn công cụ placement cần phân biệt
+### 1.1. Four Placement Tools to Distinguish
 
-| Cơ chế | Đối tượng được đối chiếu | Câu hỏi điển hình |
+| Mechanism | Target Compared | Typical Question |
 | --- | --- | --- |
-| `nodeSelector` | Nhãn **node** | Chỉ chạy trên node có `disktype=ssd` |
-| `nodeAffinity` | Nhãn **node** với quy tắc phong phú hơn | Bắt buộc/ưu tiên node thuộc pool hoặc vùng phù hợp |
-| `podAffinity` | Nhãn **Pod khác**, sau đó topology của node chứa Pod đó | Muốn đặt gần Pod backend/cache |
-| `podAntiAffinity` | Nhãn **Pod khác**, sau đó topology | Muốn tránh đặt cùng node/zone với replica tương tự |
-| `topologySpreadConstraints` | Phân bố số Pod khớp selector qua các domain | Muốn cân bằng replica giữa node hoặc zone |
+| `nodeSelector` | **Node** labels | Run only on nodes with `disktype=ssd` |
+| `nodeAffinity` | **Node** labels with richer expressions | Require/prefer nodes in a matching pool or zone |
+| `podAffinity` | **Other Pods'** labels, then the topology of nodes running them | Co-locate near backend/cache Pods |
+| `podAntiAffinity` | **Other Pods'** labels, then topology | Avoid sharing a node/zone with similar replicas |
+| `topologySpreadConstraints` | Distribution of selector-matching Pod counts across domains | Balance replicas across nodes or zones |
 
-`podAntiAffinity` không phải từ đồng nghĩa với `nodeAffinity` có operator `NotIn`. Một cơ chế nói về **Pod khác**, một cơ chế nói về **node label**.
+`podAntiAffinity` is not a synonym for `nodeAffinity` with `NotIn`. One mechanism reasons about **other Pods**; the other reasons about **node labels**.
 
-### 1.2. Scheduling là một quyết định tại thời điểm đặt Pod
+### 1.2. Scheduling Is a Point-in-Time Placement Decision
 
-Tên đầy đủ thường thấy:
+Full field name commonly seen:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
 ```
 
-Ý nghĩa:
+Meaning:
 
-- **RequiredDuringScheduling:** Điều kiện phải đạt khi scheduler quyết định node.
-- **IgnoredDuringExecution:** Sau khi Pod đã được đặt, việc những Pod khác bị xóa/chuyển node hoặc nhãn thay đổi **không tự động khiến Pod đang chạy bị evict** chỉ vì quan hệ này không còn đúng.
+- **RequiredDuringScheduling:** Condition must hold when the scheduler picks a node.
+- **IgnoredDuringExecution:** Once a Pod is placed, deleting/moving other Pods or changing labels **does not automatically evict the running Pod** solely because the relationship no longer holds.
 
-Affinity/anti-affinity không phải một controller liên tục “kéo Pod sang node tốt hơn”. Muốn thay vị trí Pod đang chạy thường cần replacement/rescheduling theo cơ chế workload, cùng quy trình an toàn ứng dụng.
+Affinity/anti-affinity is not a continuous controller "pulling Pods onto better nodes." Relocating running Pods normally requires replacement/rescheduling via workload controllers along with application-safe procedures.
 
 ---
 
-## 2. Pod labels, node labels và `topologyKey`
+## 2. Pod Labels, Node Labels, and `topologyKey`
 
-Cơ chế inter-pod affinity dùng **hai hệ nhãn** khác nhau:
+Inter-pod affinity uses **two separate label systems**:
 
-1. `labelSelector` tìm **Pod** liên quan, ví dụ các Pod có `app=placement-backend`.
-2. `topologyKey` chỉ một **nhãn trên node**, ví dụ `kubernetes.io/hostname`, nhằm xác định nhóm node cùng domain.
+1. `labelSelector` locates relevant **Pods**, e.g., Pods carrying `app=placement-backend`.
+2. `topologyKey` specifies a **label on nodes**, e.g., `kubernetes.io/hostname`, defining which nodes belong to the same domain.
 
-Ví dụ:
+Example:
 
 ```yaml
 podAffinity:
@@ -99,11 +99,11 @@ podAffinity:
       topologyKey: kubernetes.io/hostname
 ```
 
-Scheduler tìm những Pod `app=placement-backend` trong phạm vi namespace phù hợp, xem node của những Pod đó, rồi chỉ chấp nhận node nằm trong cùng domain `kubernetes.io/hostname` với ít nhất một Pod khớp, nếu không có ràng buộc khác cản trở.
+The scheduler searches for `app=placement-backend` Pods within the configured namespace scope, inspects which nodes those Pods run on, and accepts only nodes in the same `kubernetes.io/hostname` domain as at least one matching Pod (assuming no other constraint blocks it).
 
-### 2.1. Pod label không phải Deployment name
+### 2.1. Pod Labels Are Not Deployment Names
 
-Trong manifest:
+In a manifest:
 
 ```yaml
 apiVersion: apps/v1
@@ -120,22 +120,22 @@ spec:
         app: placement-backend
 ```
 
-Pod affinity tìm nhãn ở **Pod template được áp dụng lên Pod**, chứ không tìm tên `backend-release` và không suy luận rằng Service nào đó có tên `backend-release`.
+Pod affinity matches labels on the **Pod template applied to Pods**, not the Deployment name `backend-release`, nor does it infer matches from a Service named `backend-release`.
 
-Nếu Pod không có `app=placement-backend`, rule trên sẽ không match, dù Pod có liên quan về mặt nghiệp vụ.
+If Pods lack `app=placement-backend`, the rule above will not match, even if the Pods are logically related.
 
-### 2.2. Node topology labels
+### 2.2. Node Topology Labels
 
-Hai key phổ biến:
+Two common keys:
 
-| `topologyKey` | Domain được phân biệt | Cách diễn giải |
+| `topologyKey` | Domain Represented | Interpretation |
 | --- | --- | --- |
-| `kubernetes.io/hostname` | Thường đại diện từng node | “Cùng node” hoặc “khác node” |
-| `topology.kubernetes.io/zone` | Availability zone | “Cùng zone” hoặc “khác zone” |
-| `topology.kubernetes.io/region` | Region | Quy tắc quan hệ ở vùng địa lý lớn hơn |
-| Label node do tổ chức quản lý | Rack, pool, failure-domain tùy thiết kế | Chỉ đáng tin nếu label được gán nhất quán |
+| `kubernetes.io/hostname` | Usually represents each individual node | "Same node" or "different node" |
+| `topology.kubernetes.io/zone` | Availability zone | "Same zone" or "different zone" |
+| `topology.kubernetes.io/region` | Region | Co-location/separation across geographic regions |
+| Organization-managed node label | Rack, pool, failure domain by design | Trustworthy only if labeled consistently |
 
-Ví dụ hai node:
+Example with three nodes:
 
 ```text
 worker-a: hostname=worker-a, zone=zone-1
@@ -143,13 +143,13 @@ worker-b: hostname=worker-b, zone=zone-1
 worker-c: hostname=worker-c, zone=zone-2
 ```
 
-- Anti-affinity theo **hostname**: hai Pod không nằm cùng node nếu có đủ node hợp lệ.
-- Anti-affinity theo **zone**: hai Pod không nằm cùng availability zone nếu đủ zone hợp lệ.
-- Affinity theo **zone**: Pod mới có thể nằm trên một node **khác** nhưng cùng zone với Pod tham chiếu.
+- Anti-affinity by **hostname**: two Pods will not share a node if enough eligible nodes exist.
+- Anti-affinity by **zone**: two Pods will not share an availability zone if enough zones exist.
+- Affinity by **zone**: a new Pod can land on a **different** node that is still in the same zone as the reference Pod.
 
-**Cùng zone không đồng nghĩa cùng node.** Nếu mục tiêu là giảm mất toàn bộ replicas khi một zone ngừng hoạt động, chỉ tách theo hostname chưa đủ.
+**Same zone does not mean same node.** If your goal is avoiding total replica loss during a zone outage, separating by hostname alone is not enough.
 
-### 2.3. Kiểm tra nhãn node thật trước khi thiết kế
+### 2.3. Inspect Real Node Labels Before Designing
 
 ```bash
 kubectl get nodes -o wide
@@ -157,16 +157,16 @@ kubectl get nodes -o wide
 kubectl get nodes \
   -L kubernetes.io/hostname,topology.kubernetes.io/zone,topology.kubernetes.io/region
 
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ```
 
-Không đoán cluster có đủ hai hoặc ba zone. Cluster một node, kind/minikube, on-premise hay bare metal có thể thiếu `topology.kubernetes.io/zone`.
+Do not assume a cluster has two or three zones. Single-node clusters, kind/minikube, on-premises, or bare-metal setups often lack `topology.kubernetes.io/zone`.
 
-Trong lab chỉ **đọc** node labels, không cần gán nhãn mới lên node thuộc người khác. Việc gán sai label zone có thể làm scheduler đưa ra quyết định dựa trên một topology **không phản ánh failure domain thật**.
+In this lab, only **read** node labels; do not add labels to nodes owned by others. Adding fake zone labels makes the scheduler act on a topology that **does not reflect real failure domains**.
 
-### 2.4. `labelSelector` dùng cú pháp Kubernetes LabelSelector
+### 2.4. `labelSelector` Uses Kubernetes LabelSelector Syntax
 
-Có thể dùng `matchLabels`:
+You can use `matchLabels`:
 
 ```yaml
 labelSelector:
@@ -175,9 +175,9 @@ labelSelector:
     environment: staging
 ```
 
-Hai điều kiện cùng phải đúng (*AND*).
+Both conditions must hold (*AND*).
 
-Hoặc `matchExpressions`:
+Or `matchExpressions`:
 
 ```yaml
 labelSelector:
@@ -193,26 +193,26 @@ labelSelector:
         - production
 ```
 
-Các operator LabelSelector thông dụng gồm `In`, `NotIn`, `Exists`, `DoesNotExist`. Cần chú ý semantics của key vắng mặt khi sử dụng phủ định, và kiểm thử selector với nhãn Pod live; không suy luận “NotIn” là cách thay thế hoàn toàn của điều kiện bắt buộc tồn tại key.
+Common LabelSelector operators are `In`, `NotIn`, `Exists`, and `DoesNotExist`. Pay attention to absent-key semantics when using negation and test selectors against live Pod labels; do not assume `NotIn` enforces key existence.
 
 ---
 
-## 3. `podAffinity`: muốn Pod ở gần workload khác
+## 3. `podAffinity`: Placing a Pod Near Other Workloads
 
-**Pod affinity** diễn đạt điều kiện: “Node của Pod mới nên/được yêu cầu nằm trong cùng topology domain với Pod thỏa selector”.
+**Pod affinity** expresses: "The new Pod's node should/must be in the same topology domain as Pods matching the selector."
 
-Các tình huống:
+Common scenarios:
 
-- Worker xử lý lượng dữ liệu lớn muốn cùng node với local cache.
-- Adapter cần chạy trong cùng zone với một dịch vụ dữ liệu.
-- Một Pod hỗ trợ batch cần gần nhóm coordinator do sản phẩm quy định.
-- Một thành phần phụ thuộc vào latency liên vùng và đã đo lợi ích từ co-location.
+- A data-heavy worker wants to sit on the same node as a local cache.
+- An adapter needs to run in the same zone as a data service.
+- A batch helper Pod must sit near a coordinator group per product requirements.
+- A component sensitive to cross-zone latency where measurements prove co-location helps.
 
-Tuy vậy, **cùng node không bắt buộc là tốt hơn**: hai workload có thể tranh CPU/memory, NIC và disk, làm giảm performance. Cần đo cả network latency lẫn resource contention.
+However, **sharing a node is not always better**: two workloads can compete for CPU/memory, NIC, and disk I/O, degrading performance. Measure both network latency and resource contention.
 
-### 3.1. Hard pod affinity
+### 3.1. Hard Pod Affinity
 
-Ví dụ mảnh Pod spec:
+Example Pod spec snippet:
 
 ```yaml
 affinity:
@@ -224,48 +224,48 @@ affinity:
         topologyKey: kubernetes.io/hostname
 ```
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Nếu có Pod backend khớp selector đang được đặt trên `worker-a`, node thuộc domain hostname tương ứng có thể là candidate.
-- Nếu node đó đủ capacity và đáp ứng những điều kiện scheduling khác, Pod frontend có thể được đặt trên đó.
-- Nếu backend chưa được schedule ở đâu, không node nào có quan hệ cần thiết, Pod frontend có thể `Pending` tới khi backend xuất hiện.
-- Nếu backend chỉ trên node bị taint mà frontend không tolerates, hard affinity không “bỏ qua” taint; Pod vẫn có thể `Pending`.
+- If a matching backend Pod is already placed on `worker-a`, nodes in that hostname domain become candidates.
+- If that node has enough capacity and meets other scheduling constraints, the frontend Pod can be placed there.
+- If the backend is not scheduled anywhere yet, no node satisfies the relationship, so frontend stays `Pending` until backend appears.
+- If the backend sits on a tainted node that frontend does not tolerate, hard affinity does not "bypass" the taint; frontend can still stay `Pending`.
 
-**Hard affinity là một ràng buộc để tạo Pod mới, không phải một quyền được bỏ qua tất cả quy tắc khác.**
+**Hard affinity is a constraint on placing new Pods, not a privilege overriding all other rules.**
 
-### 3.2. Một Pod tham chiếu là đủ trong trường hợp selector match nhiều Pod
+### 3.2. One Reference Pod Is Enough When Selector Matches Multiple Pods
 
-Giả sử backend có Pod ở `worker-a` và `worker-b`:
+Suppose backend has Pods on `worker-a` and `worker-b`:
 
 ```text
 backend-1 → worker-a
 backend-2 → worker-b
 ```
 
-Frontend với `required` theo hostname có thể được đặt cùng **một trong những domain của các Pod backend khớp**, nếu đáp ứng điều kiện còn lại. Nó không có yêu cầu bất khả thi kiểu “phải cùng node với tất cả backend” khi các backend nằm trên node khác nhau.
+A frontend with `required` affinity by hostname can be placed in **one of the matching backend Pods' domains**, assuming other constraints pass. It does not impose an impossible rule like "share a node with all backend Pods simultaneously" when backends live on different nodes.
 
-Nếu cần quan hệ tới một **member cụ thể**, phải thiết kế nhãn/selector định danh rõ ràng; không nhầm một selector rộng với một điểm đích cố định.
+If you need affinity to a **specific member**, design explicit identifying labels/selectors; do not confuse a broad selector with a fixed target.
 
-### 3.3. Hard affinity có thể tạo phụ thuộc khởi tạo
+### 3.3. Hard Affinity Can Create Startup Dependencies
 
-Nếu một Pod ứng dụng chỉ được chạy khi Pod cache đã tồn tại trên node phù hợp:
+If an app Pod can run only when a cache Pod already exists on a suitable node:
 
 ```text
-Cache chưa có Pod → ứng dụng chờ schedule
-Cache có Pod trên node A → ứng dụng có thể chạy trên node A
+No cache Pod yet → app waits to schedule
+Cache Pod on node A → app can schedule on node A
 ```
 
-Đây là một **phụ thuộc scheduling**. Nó không bảo đảm cache đã `Ready`, nhận TCP hoặc phục vụ dữ liệu đúng. Nếu app cần cache thực sự khỏe, vẫn phải có cơ chế startup/retry, Service discovery, health probes và timeout.
+This is a **scheduling dependency**. It does not guarantee the cache is `Ready`, accepting TCP connections, or serving valid data. If the app needs a healthy cache, you still need startup retries, Service discovery, health probes, and timeouts.
 
-### 3.4. Không lấy hard affinity thay cơ chế quản lý dữ liệu
+### 3.4. Do Not Use Hard Affinity as a Data-Sharing Mechanism
 
-Co-location không đồng nghĩa chia sẻ filesystem, session hoặc data durability. Hai Pod cùng node **không tự chia sẻ `emptyDir`**, vì `emptyDir` thuộc vòng đời từng Pod. Nếu cần chia sẻ dữ liệu, dùng network protocol hoặc volume phù hợp và kiểm soát consistency/permission.
+Co-location does not mean sharing a filesystem, sessions, or data durability. Two Pods on the same node **do not automatically share `emptyDir`**, since `emptyDir` is scoped to each Pod's lifecycle. To share data, use network protocols or appropriate volumes with proper consistency and permission controls.
 
 ---
 
-## 4. Soft pod affinity: ưu tiên gần nhau nhưng cho phép linh hoạt
+## 4. Soft Pod Affinity: Prefer Proximity While Allowing Flexibility
 
-Nếu “gần backend” chỉ là tối ưu hiệu năng, không phải điều kiện để app chạy, sử dụng:
+If "being near backend" is only a performance optimization rather than a hard requirement, use:
 
 ```yaml
 affinity:
@@ -279,42 +279,42 @@ affinity:
           topologyKey: topology.kubernetes.io/zone
 ```
 
-Ở đây:
+Here:
 
-- `preferredDuringSchedulingIgnoredDuringExecution` là **ưu tiên**.
-- `weight` là trọng số cho một preference, thường trong khoảng **1–100**.
-- `podAffinityTerm` chứa `labelSelector` và `topologyKey`.
-- Scheduler ưu tiên node ở zone chứa backend, nhưng có thể chọn node khác nếu tổng điểm và ràng buộc khác dẫn tới lựa chọn đó.
+- `preferredDuringSchedulingIgnoredDuringExecution` is a **preference**.
+- `weight` is the weight for one preference, typically in the range **1–100**.
+- `podAffinityTerm` holds `labelSelector` and `topologyKey`.
+- The scheduler favors nodes in the zone running backend, yet can choose another node if overall scoring and other constraints dictate.
 
-### 4.1. Vì sao `preferred` không phải bảo đảm?
+### 4.1. Why Is `preferred` Not a Guarantee?
 
-Scheduler thường áp dụng hai ý tưởng:
+The scheduler broadly applies two phases:
 
-1. **Lọc:** Node phải đạt các điều kiện bắt buộc như resource requests, taints/tolerations, node affinity hard và pod affinity/anti-affinity hard.
-2. **Chấm điểm:** Các node còn lại được đánh giá bằng nhiều plugin/chính sách; preferences là một phần.
+1. **Filtering:** Nodes must pass all mandatory conditions like resource requests, taints/tolerations, hard node affinity, and hard pod affinity/anti-affinity.
+2. **Scoring:** Remaining nodes are ranked by multiple plugins/policies; preferences are one contributor.
 
-Trọng số 100 trong một term **không biến term thành hard constraint**. Một node không đúng preference vẫn có thể được chọn.
+A `weight: 100` in a term **does not turn the term into a hard constraint**. A node that does not match the preference can still be selected.
 
-### 4.2. Khi nào ưu tiên tốt hơn bắt buộc?
+### 4.2. When Is Preferred Better Than Required?
 
-| Tình huống | Hard affinity | Preferred affinity |
+| Situation | Hard Affinity | Preferred Affinity |
 | --- | --- | --- |
-| Chạy không được nếu thiếu một Pod điều phối tại cùng topology domain | Có thể hợp lý khi đã hiểu rủi ro | Có thể quá lỏng |
-| Muốn giảm độ trễ nhưng vẫn chạy được từ node khác | Dễ tạo `Pending` không cần thiết | Thường phù hợp |
-| Backend có thể bị scale về 0 | Có thể chặn startup frontend | Cho phép fallback |
-| Chỉ có một node mà app cần HA nhiều replica | Hard không cải thiện HA | Cần kết hợp spread/anti-affinity tùy mục tiêu |
-| Cluster nhỏ, capacity thường thay đổi | Dễ làm scheduler thiếu lựa chọn | Linh hoạt hơn |
-| Mọi tương tác đã qua Service và có latency tốt | Cần chứng cứ trước khi buộc co-location | Có thể không cần affinity |
+| App cannot function without a co-located helper in the same domain | Can be valid when risks are understood | May be too weak |
+| Want lower latency, yet app still works across nodes | Easily causes unnecessary `Pending` | Usually appropriate |
+| Backend can scale to 0 | Can block frontend startup | Allows fallback |
+| Single-node cluster where app wants multi-replica HA | Hard does not improve HA | Pair with spread/anti-affinity as needed |
+| Small cluster with shifting capacity | Easily starves scheduler choices | More resilient |
+| Traffic flows via Service with already good latency | Require benchmarks before forcing co-location | Affinity may not be needed at all |
 
-Lựa chọn constraint phải phản ánh **yêu cầu hệ thống thật**, không phải “càng hard càng an toàn”.
+Constraint choices must reflect **real system requirements**, not "harder is always safer."
 
 ---
 
-## 5. `podAntiAffinity`: muốn tránh một Pod hoặc nhóm Pod khác
+## 5. `podAntiAffinity`: Avoiding Another Pod or Group of Pods
 
-Pod anti-affinity diễn đạt: “Pod mới không nên/không được nằm trong cùng topology domain với những Pod có label phù hợp”.
+Pod anti-affinity expresses: "A new Pod should/must not be placed in the same topology domain as Pods matching the selector."
 
-Một trường hợp rất phổ biến là **tách các replica của cùng ứng dụng ra các node khác nhau**:
+A very common use case is **separating replicas of the same application across distinct nodes**:
 
 ```text
 web-0 → worker-a
@@ -322,9 +322,9 @@ web-1 → worker-b
 web-2 → worker-c
 ```
 
-Với điều kiện cluster có ít nhất ba node đủ điều kiện.
+Assuming the cluster has at least three eligible nodes.
 
-### 5.1. Hard anti-affinity theo hostname
+### 5.1. Hard Anti-Affinity by Hostname
 
 ```yaml
 affinity:
@@ -336,9 +336,9 @@ affinity:
         topologyKey: kubernetes.io/hostname
 ```
 
-Mỗi Pod `app=web` mới sẽ không được đặt trên node thuộc hostname domain đã có Pod phù hợp. Trong mô hình nhãn hostname phản ánh node riêng, thông thường có **tối đa một Pod `app=web` mỗi node** theo hard rule này.
+Each new `app=web` Pod will not be placed on a node whose hostname domain already runs a matching Pod. When hostname labels identify individual nodes, this hard rule yields **at most one `app=web` Pod per node**.
 
-Nếu Deployment yêu cầu ba Pod nhưng chỉ có hai node đủ điều kiện:
+If the Deployment requests three Pods while only two eligible nodes exist:
 
 ```text
 worker-a → web-A
@@ -346,9 +346,9 @@ worker-b → web-B
 Pod web-C → Pending
 ```
 
-Không có “fallback chạy chung node” trong hard rule. Với availability, điều này là **đánh đổi**: giảm nguy cơ đặt hai replicas cùng một node nhưng có thể không đạt số replicas mong muốn khi capacity ít.
+There is no "fall back to sharing a node" in a hard rule. For availability, this is an explicit **trade-off**: lower risk of losing two replicas with one node, at the risk of falling short of desired replicas when capacity is tight.
 
-### 5.2. Soft anti-affinity theo hostname
+### 5.2. Soft Anti-Affinity by Hostname
 
 ```yaml
 affinity:
@@ -362,13 +362,13 @@ affinity:
           topologyKey: kubernetes.io/hostname
 ```
 
-Scheduler sẽ **cố** chọn node chưa có Pod `app=web`, nhưng nếu node khác không phù hợp hoặc scoring tổng thể ưu tiên lựa chọn khác, các Pod có thể được đặt cùng node.
+The scheduler **tries** to pick nodes without an `app=web` Pod, yet if other nodes are ineligible or overall scoring favors another choice, Pods can still share a node.
 
-**Preferred anti-affinity không bảo đảm hai replica ở hai node.** Muốn kiểm chứng, phải xem `NODE` của từng Pod sau khi scheduler hoàn thành.
+**Preferred anti-affinity does not guarantee two replicas land on two nodes.** To verify, check each Pod's `NODE` after scheduling completes.
 
-### 5.3. Anti-affinity đối với workload khác
+### 5.3. Anti-Affinity Against Different Workloads
 
-Không chỉ replica cùng app. Ví dụ muốn ứng dụng `api` tránh colocate với một workload xử lý dữ liệu nặng:
+It does not have to target only replicas of the same app. Suppose an `api` app should avoid sharing nodes with a heavy batch processor:
 
 ```yaml
 affinity:
@@ -382,21 +382,21 @@ affinity:
           topologyKey: kubernetes.io/hostname
 ```
 
-Đây là ưu tiên dựa trên Pod labels. Nếu muốn một mức tài nguyên tách biệt chắc chắn hơn giữa workload classes, nên cân nhắc **node pools, taints/tolerations, node affinity, ResourceQuota và giới hạn tài nguyên**, thay vì dùng pod anti-affinity như lớp bảo đảm cách ly tuyệt đối.
+This is a Pod-label preference. If you need stronger resource isolation between workload classes, consider **node pools, taints/tolerations, node affinity, ResourceQuotas, and resource limits**, rather than treating pod anti-affinity as strict isolation.
 
-### 5.4. Anti-affinity không phải một chính sách bảo mật
+### 5.4. Anti-Affinity Is Not a Security Policy
 
-Ngay cả khi hai Pod không nằm cùng node, chúng vẫn có thể gọi nhau qua mạng, dùng chung namespace, storage backend hoặc quyền ServiceAccount nếu được cấp.
+Even when two Pods run on separate nodes, they can still reach each other over the network, share a namespace, access the same storage backend, or use granted ServiceAccount permissions.
 
-Dùng RBAC, NetworkPolicy, Pod Security, node isolation và chính sách bảo mật hạ tầng khi cần kiểm soát truy cập; affinity chỉ là một **ràng buộc placement**.
+Use RBAC, NetworkPolicy, Pod Security, node isolation, and infrastructure security controls for access control; affinity is strictly a **placement constraint**.
 
 ---
 
-## 6. `required` và `preferred`: hiểu đúng logic kết hợp
+## 6. `required` and `preferred`: Understanding Combination Logic
 
-### 6.1. Cấu trúc YAML khác nhau
+### 6.1. Different YAML Structures
 
-Hard term được viết trực tiếp trong danh sách:
+Hard terms sit directly in the list:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -406,7 +406,7 @@ requiredDuringSchedulingIgnoredDuringExecution:
     topologyKey: kubernetes.io/hostname
 ```
 
-Soft term được bọc bởi trọng số:
+Soft terms are wrapped with a weight:
 
 ```yaml
 preferredDuringSchedulingIgnoredDuringExecution:
@@ -418,13 +418,13 @@ preferredDuringSchedulingIgnoredDuringExecution:
       topologyKey: kubernetes.io/hostname
 ```
 
-Nếu dùng `weight` trong required term hoặc quên `podAffinityTerm` trong preferred term, YAML có thể không hợp schema.
+Adding `weight` inside a required term or omitting `podAffinityTerm` inside a preferred term fails schema validation.
 
-### 6.2. Nhiều PodAffinityTerm trong danh sách
+### 6.2. Multiple PodAffinityTerms in a List
 
-Với **`podAffinity.requiredDuringSchedulingIgnoredDuringExecution`**, nhiều terms là các lựa chọn **OR**: candidate node thỏa **ít nhất một term** thì đạt phần yêu cầu pod affinity. Ngược lại, với **`podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution`**, các yêu cầu tránh colocate phải được **thỏa đồng thời**: candidate node không được nằm trong topology domain có Pod khớp **bất kỳ** term cấm nào. Trong **một** `labelSelector.matchLabels`, mọi cặp nhãn được kết hợp theo AND.
+With **`podAffinity.requiredDuringSchedulingIgnoredDuringExecution`**, multiple terms represent **OR** alternatives: a candidate node passes the pod affinity check if it satisfies **at least one term**. Conversely, with **`podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution`**, all anti-colocation requirements must be **satisfied simultaneously**: a candidate node must not sit in a topology domain containing Pods matching **any** forbidden term. Inside **one** `labelSelector.matchLabels`, all label pairs combine with AND.
 
-Ví dụ:
+Example:
 
 ```yaml
 podAffinity:
@@ -439,39 +439,39 @@ podAffinity:
       topologyKey: kubernetes.io/hostname
 ```
 
-Bằng cách diễn giải các term, Pod mới có thể colocate với cache **hoặc** coordinator theo một domain phù hợp. **Không** dùng cấu trúc này nếu business yêu cầu đồng thời cả cache **và** coordinator trên cùng node; cần thiết kế ràng buộc với hiểu biết chính xác về cách kết hợp các điều kiện.
+Under term semantics, the new Pod can co-locate with `cache` **or** `coordinator` in an eligible domain. **Do not** use this structure if business logic requires co-locating with both `cache` **and** `coordinator` on the same node; design constraints with exact awareness of how conditions combine.
 
-### 6.3. Hai loại hard constraint có thể xung đột
+### 6.3. Two Hard Constraints Can Conflict
 
-Ví dụ frontend có:
+Suppose frontend specifies:
 
 ```text
 Hard podAffinity:
-  Cần cùng hostname với backend
+  Must share hostname with backend
 
 Hard podAntiAffinity:
-  Không được cùng hostname với frontend khác
+  Cannot share hostname with another frontend
 ```
 
-Nếu backend chỉ có một Pod trên `worker-a`, **mọi** frontend đều bị giới hạn vào `worker-a`, nhưng hard anti-affinity chỉ cho một frontend cùng node. Với `replicas: 2`, một Pod có thể `Pending` mặc dù `worker-b` và `worker-c` còn CPU.
+If backend has only one Pod on `worker-a`, **every** frontend is constrained to `worker-a`, yet hard anti-affinity allows at most one frontend there. With `replicas: 2`, one Pod stays `Pending` even while `worker-b` and `worker-c` have free CPU.
 
-Đây không phải lỗi scheduler: cấu hình đã tạo **tập node hợp lệ rỗng** cho replica thứ hai.
+This is not a scheduler bug: the configuration created an **empty eligible node set** for the second replica.
 
-### 6.4. Existing Pods cũng có thể mang hard anti-affinity
+### 6.4. Existing Pods Can Also Enforce Hard Anti-Affinity
 
-Khi đánh giá một Pod mới, scheduler còn phải xét ràng buộc anti-affinity hard của các Pod đã tồn tại để tránh đặt Pod mới làm vi phạm các quan hệ bắt buộc áp dụng tới nhóm Pod cũ.
+When evaluating a new Pod, the scheduler also enforces hard anti-affinity constraints carried by already-existing Pods so placing the new Pod will not violate mandatory rules on those existing Pods.
 
-Vì vậy, đôi khi Pod mới **không có** podAntiAffinity nhưng vẫn không đặt được trên một node đang có Pod khác với hard anti-affinity phù hợp. Khi phân tích placement cần nhìn **cả Pod mới lẫn các Pod đã tồn tại** trên những node liên quan.
+Consequently, a new Pod **without** any `podAntiAffinity` of its own can still be blocked from a node holding an existing Pod whose hard anti-affinity matches the new Pod. Always inspect **both the new Pod and existing Pods** on relevant nodes.
 
 ---
 
-## 7. Phạm vi namespace: một bẫy rất thường gặp
+## 7. Namespace Scope: A Very Common Trap
 
-Mỗi Pod affinity term gồm `labelSelector` cùng phạm vi namespace. Nếu không chú ý, có thể tưởng scheduler đang tìm toàn cluster trong khi nó chỉ tìm Pod ở một namespace.
+Every Pod affinity term combines `labelSelector` with a namespace scope. Without care, you may assume the scheduler searches cluster-wide when it only checks one namespace.
 
-### 7.1. Mặc định là namespace của Pod đang được schedule
+### 7.1. Default Is the Namespace of the Pod Being Scheduled
 
-Ví dụ Pod frontend ở `shop`:
+Suppose a frontend Pod lives in `shop`:
 
 ```yaml
 podAffinity:
@@ -482,13 +482,13 @@ podAffinity:
       topologyKey: kubernetes.io/hostname
 ```
 
-Khi không chỉ định `namespaces` hoặc `namespaceSelector`, phạm vi thường là **namespace `shop`** của Pod frontend.
+When neither `namespaces` nor `namespaceSelector` is specified, the scope defaults to the frontend Pod's **`shop` namespace**.
 
-Nếu `app=cache` chỉ tồn tại ở namespace `shared-cache`, Pod frontend có thể `Pending` vì selector không tìm thấy cache trong phạm vi mặc định.
+If `app=cache` only runs in namespace `shared-cache`, the frontend Pod stays `Pending` because the selector finds no cache within the default scope.
 
-### 7.2. Chọn một hoặc nhiều namespace theo tên
+### 7.2. Selecting One or More Namespaces by Name
 
-Ví dụ:
+Example:
 
 ```yaml
 podAffinity:
@@ -501,13 +501,13 @@ podAffinity:
       topologyKey: topology.kubernetes.io/zone
 ```
 
-Điều này tạo quan hệ với các Pod có nhãn `app=shared-cache` thuộc namespace `platform-data`, theo zone topology của node chứa chúng.
+This creates a relationship with `app=shared-cache` Pods in namespace `platform-data`, evaluated by the zone topology of their nodes.
 
-**Không cần Pod nằm cùng namespace để có cùng topology domain**, nếu scope của term đã mở rộng có chủ đích. Nhưng việc chọn placement **không tự cấp phép** network, Secret, Service discovery, RBAC hoặc volume cross-namespace.
+**Pods do not need to reside in the same namespace to share a topology domain** once the term's scope is intentionally expanded. However, placement selection **does not automatically grant** network access, Secret access, Service discovery, RBAC, or cross-namespace volume sharing.
 
-### 7.3. `namespaceSelector` chọn namespace qua nhãn Namespace
+### 7.3. `namespaceSelector` Matches Namespaces by Namespace Labels
 
-Ví dụ:
+Example:
 
 ```yaml
 podAffinity:
@@ -523,43 +523,43 @@ podAffinity:
         topologyKey: topology.kubernetes.io/zone
 ```
 
-Quan hệ tìm:
+This looks up:
 
-1. Namespace có label `placement.example.invalid/group=shared-services`.
-2. Pod `app=shared-cache` trong những namespace được chọn.
-3. Zone/hostname domain của node chạy các Pod đó.
+1. Namespaces labeled `placement.example.invalid/group=shared-services`.
+2. `app=shared-cache` Pods inside those selected namespaces.
+3. Zone/hostname domains of nodes hosting those Pods.
 
-Nhãn trong `namespaceSelector` nằm trên **Namespace object**, không nằm trên Pod.
+Labels in `namespaceSelector` live on the **Namespace object**, not on Pods.
 
-### 7.4. `namespaceSelector: {}` không có nghĩa “không namespace nào”
+### 7.4. `namespaceSelector: {}` Does Not Mean "No Namespaces"
 
-Trong Kubernetes LabelSelector, selector rỗng có thể **chọn tất cả** namespace khi được đặt ở trường namespaceSelector:
+In Kubernetes LabelSelector syntax, an empty selector **matches all** namespaces when placed in `namespaceSelector`:
 
 ```yaml
 namespaceSelector: {}
 ```
 
-Hãy cân nhắc rất kỹ trước khi sử dụng với selector Pod phổ biến như `app: api`, nhất là ở cluster nhiều team. Một Pod không liên quan trong namespace khác có thể vô tình ảnh hưởng placement.
+Think carefully before pairing this with common Pod labels like `app: api`, especially on multi-team clusters. An unrelated Pod in another team's namespace could inadvertently steer placement.
 
-Khi cần ràng buộc chính xác, đặt `namespaces` rõ hoặc namespace labels có ownership và quy ước ổn định.
+When strict scoping is needed, list explicit `namespaces` or use Namespace labels with clear ownership and naming conventions.
 
-### 7.5. Nếu dùng cả `namespaces` và `namespaceSelector`
+### 7.5. Using Both `namespaces` and `namespaceSelector`
 
-Kubernetes có quy tắc kết hợp các phạm vi được khai báo; đừng tự đoán đó là phép AND/OR giống `matchLabels`. Khi dùng cấu hình phức tạp, tra schema và kiểm tra trên đúng phiên bản cluster. Về thực hành, **ưu tiên một cơ chế chọn namespace đơn giản, tường minh** nếu đã đủ đáp ứng yêu cầu.
+Kubernetes defines specific combination rules when both scope fields appear; do not guess whether they act like AND or OR as in `matchLabels`. When writing complex configurations, check the API schema and verify on your exact cluster version. Practically, **prefer a single explicit namespace selection mechanism** whenever sufficient.
 
-### 7.6. Scope rộng làm dependency ngầm
+### 7.6. Broad Scopes Create Implicit Dependencies
 
-Một Pod có hard affinity phụ thuộc nhãn Pod ở namespace khác có thể `Pending` khi team kia scale workload về 0 hoặc đổi labels. Đây là coupling giữa các team mà manifest review/monitoring phải nhận diện.
+A Pod with hard affinity targeting Pods in another namespace can go `Pending` if the other team scales their workload to 0 or changes labels. That creates cross-team coupling that manifest reviews and monitoring should surface.
 
-Hãy ghi owner và hợp đồng labels; hạn chế hard cross-namespace placement nếu workload vẫn hoạt động bình thường qua Service và không có yêu cầu locality nghiêm ngặt.
+Document ownership and label contracts; avoid hard cross-namespace placement when workloads work fine over Services without strict locality needs.
 
 ---
 
-## 8. Topology failure domain: node, zone và region
+## 8. Topology Failure Domains: Node, Zone, and Region
 
-### 8.1. Tách node có lợi gì?
+### 8.1. What Does Node Separation Buy You?
 
-Ba Pod của một Deployment được đặt:
+Three replicas of a Deployment placed on:
 
 ```text
 api-0 → worker-a
@@ -567,123 +567,123 @@ api-1 → worker-b
 api-2 → worker-c
 ```
 
-Nếu **một node** lỗi và các node còn lại cùng dependencies khỏe, ít nhất các Pod ở node khác có cơ hội tiếp tục phục vụ.
+If **one node** fails while the remaining nodes and dependencies stay healthy, Pods on the other nodes can continue serving.
 
-Tuy nhiên, nếu `worker-a`, `worker-b`, `worker-c` cùng zone, một sự cố toàn zone vẫn có thể làm mất cả ba.
+However, if `worker-a`, `worker-b`, and `worker-c` sit in the same zone, a zone-wide outage can still knock out all three.
 
-### 8.2. Tách zone có lợi gì?
+### 8.2. What Does Zone Separation Buy You?
 
-Ví dụ hai availability zones:
+Suppose there are two availability zones:
 
 ```text
 Zone A: worker-a, worker-b
 Zone B: worker-c, worker-d
 ```
 
-Hard podAntiAffinity theo `topology.kubernetes.io/zone` cho các Pod `app=api` sẽ yêu cầu mỗi Pod mới ở zone khác một Pod matching đã có, nếu các labels và điều kiện khác thỏa.
+Hard `podAntiAffinity` on `topology.kubernetes.io/zone` for `app=api` Pods requires each new Pod to land in a zone without an existing matching Pod (assuming labels and other conditions match).
 
-Với ba replicas nhưng chỉ có hai zones, replica thứ ba có thể **Pending** vì không còn zone thứ ba hợp lệ, dù có bốn node.
+With three replicas across only two zones, the third replica stays **Pending** because no third eligible zone exists, even though four nodes exist.
 
-**Không đặt hard zone anti-affinity cho ba replicas trên cluster hai zone mà kỳ vọng cả ba sẽ chạy.**
+**Do not configure hard zone anti-affinity for three replicas on a two-zone cluster and expect all three to run.**
 
-### 8.3. Một topologyKey chỉ có ý nghĩa khi labels đúng
+### 8.3. A `topologyKey` Is Only Meaningful When Labels Are Accurate
 
-Nếu node không có `topology.kubernetes.io/zone` hoặc giá trị zone bị gắn sai, scheduler không có topology map đáng tin như người vận hành kỳ vọng.
+If nodes lack `topology.kubernetes.io/zone` or carry wrong zone values, the scheduler lacks the accurate topology map operators expect.
 
-Kiểm tra:
+Verify:
 
 ```bash
 kubectl get nodes -L topology.kubernetes.io/zone
 kubectl get pods -A -o wide
 ```
 
-Đừng chỉ quan sát `Ready` để suy ra node thuộc zone nào. Các label phản ánh hạ tầng cần được platform team quản lý đồng nhất.
+Never infer a node's zone simply from `Ready` status. Infrastructure topology labels must be managed consistently by the platform team.
 
-### 8.4. Hard anti-affinity khác với “cân bằng tải giữa zone”
+### 8.4. Hard Anti-Affinity Differs From "Load Balancing Across Zones"
 
-Hard anti-affinity có thể cấm colocate, nhưng nó không tự đảm bảo **tỉ lệ 50/50** hay mức skew cân bằng giữa các zone khi có nhiều Pod và policy hỗn hợp.
+Hard anti-affinity forbids co-location, yet it does not enforce a **50/50 split** or bounded skew across zones when many Pods and mixed policies exist.
 
-Nếu mục tiêu chính là **phân bố số lượng replica tương đối đều**, `topologySpreadConstraints` thường thể hiện ý định tốt hơn. Nếu mục tiêu là tránh từng Pod cụ thể có nhãn nào đó, podAntiAffinity là công cụ trực tiếp.
+When the primary goal is **distributing replica counts relatively evenly**, `topologySpreadConstraints` usually states the intent better. When the goal is strictly avoiding Pods matching a specific label, `podAntiAffinity` is the direct tool.
 
-### 8.5. Ràng buộc chính sách đối với hard anti-affinity
+### 8.5. Policy Restrictions on Hard Anti-Affinity
 
-Một số cluster bật admission plugin **`LimitPodHardAntiAffinityTopology`**, có thể hạn chế `topologyKey` của hard podAntiAffinity ở `kubernetes.io/hostname`. Nếu hard anti-affinity theo zone bị từ chối, đọc error admission và policy của cluster; **không tắt admission** chỉ để qua validation.
+Some clusters enable the **`LimitPodHardAntiAffinityTopology`** admission plugin, restricting `topologyKey` in hard `podAntiAffinity` to `kubernetes.io/hostname`. If hard zone anti-affinity is rejected, inspect the admission error and cluster policy; **never disable admission** just to bypass validation.
 
-Soft anti-affinity hoặc topology spread constraints có thể là lựa chọn khác tùy yêu cầu và khả năng cluster.
+Soft anti-affinity or topology spread constraints may be alternatives depending on requirements and cluster support.
 
 ---
 
-## 9. Scheduling quan hệ Pod không thay thế các ràng buộc khác
+## 9. Pod Relationship Scheduling Does Not Bypass Other Constraints
 
-Một Pod chỉ được schedule khi **tất cả ràng buộc hard cần thiết** có thể cùng thỏa.
+A Pod schedules only when **all mandatory hard constraints** can be satisfied simultaneously.
 
-### 9.1. Resource requests và node allocatable
+### 9.1. Resource Requests and Node Allocatable
 
-Một Pod có hard affinity yêu cầu cùng node với backend, nhưng node backend chỉ còn 100m CPU allocatable chưa phân bổ; Pod frontend cần 500m.
+A Pod has hard affinity requiring the backend's node, yet the backend's node has only 100m unallocated allocatable CPU left while frontend requests 500m.
 
-Kết quả: Node backend là node đúng quan hệ, nhưng **không đủ requests**, frontend `Pending`.
+Result: the backend's node satisfies the Pod relationship, yet **lacks request capacity**, leaving frontend `Pending`.
 
 ```text
-Hard affinity      → chỉ worker-a hợp lệ
-Resource requests  → worker-a không đủ CPU
-Giao của hai tập   → rỗng
+Hard affinity      → only worker-a eligible
+Resource requests  → worker-a lacks CPU
+Intersection       → empty
 ```
 
-Giảm requests sai thực tế chỉ để “qua scheduler” có thể chuyển lỗi `Pending` thành CPU contention/memory pressure. Cần capacity hoặc thay mô hình locality.
+Lowering requests unrealistically just to "get past the scheduler" trades `Pending` for CPU contention or memory pressure. You need capacity or a revised locality model.
 
-### 9.2. Taints và tolerations
+### 9.2. Taints and Tolerations
 
-Nếu backend chạy trên node tainted dành riêng cho data team, frontend không có toleration phù hợp, hard affinity **không tự cho phép** frontend vào node đó.
+If backend runs on a tainted node dedicated to the data team and frontend lacks the matching toleration, hard affinity **does not grant** frontend entry onto that node.
 
-Ví dụ tình huống:
+Scenario:
 
 ```text
 Node A: taint dedicated=data:NoSchedule
-Backend: có toleration dedicated=data
-Frontend: không có toleration
-Frontend hard affinity với Backend theo hostname
-→ Frontend có thể Pending
+Backend: tolerates dedicated=data
+Frontend: no toleration
+Frontend hard affinity to Backend by hostname
+→ Frontend stays Pending
 ```
 
-Toleration cho phép scheduler **xem xét** node bị taint, không bảo đảm Pod sẽ được chọn node đó. Cần kết hợp ownership và node affinity chính sách nếu muốn dedicated placement.
+A toleration allows the scheduler to **consider** a tainted node; it does not guarantee selection. Combine ownership and policy node affinity for dedicated placement.
 
-### 9.3. Node affinity có thể xung đột với Pod affinity
+### 9.3. Node Affinity Can Conflict With Pod Affinity
 
-Ví dụ frontend:
+Suppose frontend has:
 
 ```text
-nodeAffinity: chỉ node-pool=frontend
-podAffinity: phải cùng node với app=backend
+nodeAffinity: only node-pool=frontend
+podAffinity: must share node with app=backend
 ```
 
-Nếu backend chỉ chạy ở node-pool=data, không node nào cùng lúc thuộc cả hai tập theo hostname. Không chỉnh selector ngẫu nhiên: cần quyết định thiết kế app có thật sự phải colocate hay không, hoặc thay node pool có chủ đích.
+If backend runs only in `node-pool=data`, no node belongs to both pools by hostname. Do not tweak selectors blindly: decide whether co-location is truly required or adjust node pool placement deliberately.
 
-### 9.4. Volumes, zone và topology
+### 9.4. Volumes, Zones, and Topology
 
-PVC có PV ràng buộc zone hoặc node có thể khiến Pod phải chạy trên một tập node. Hard podAffinity/antiAffinity khác zone sẽ làm scheduling bất khả thi, dù requests còn dư.
+A PVC backed by a PV constrained to a zone or node can force a Pod onto a subset of nodes. Hard `podAffinity`/`podAntiAffinity` targeting another zone makes scheduling impossible even with spare requests.
 
-Điều tra cùng lúc:
+Inspect simultaneously:
 
-- Node labels và volume topology.
-- `WaitForFirstConsumer`/PV binding nếu sử dụng.
-- Pod Events `FailedScheduling`, `FailedMount`, `FailedAttachVolume`.
-- PVC/PV access modes và CSI driver.
+- Node labels and volume topology.
+- `WaitForFirstConsumer`/PV binding if used.
+- Pod Events: `FailedScheduling`, `FailedMount`, `FailedAttachVolume`.
+- PVC/PV access modes and CSI driver constraints.
 
-Không coi một Event `Insufficient cpu` là nguyên nhân duy nhất nếu scheduler báo nhiều lý do khác nhau.
+Do not treat a single `Insufficient cpu` Event as the sole cause if the scheduler reports multiple blocking reasons.
 
-### 9.5. Priority và preemption không bảo đảm giải quyết anti-affinity
+### 9.5. Priority and Preemption Do Not Guarantee Resolving Anti-Affinity
 
-Một Pod có PriorityClass cao có thể kích hoạt preemption trong những tình huống scheduler hỗ trợ. Nhưng preemption không tạo node/zone mới, không sửa sai labels và không biến một cấu hình topology bất khả thi thành khả thi.
+A Pod with a high `PriorityClass` can trigger preemption in supported scheduler scenarios. However, preemption does not create new nodes or zones, fix wrong labels, or turn an impossible topology configuration into a feasible one.
 
-Cẩn trọng với hard anti-affinity trên workloads critical: đưa replica thứ ba lên bằng cách đẩy một workload khác ra không tự đảm bảo SLO của toàn cluster.
+Be careful pairing hard anti-affinity with critical workloads: forcing a third replica onto a node by evicting another workload does not automatically protect cluster-wide SLOs.
 
 ---
 
-## 10. Chuẩn bị lab: quan sát node trước, không chỉnh node chung
+## 10. Lab Preparation: Inspect Nodes First, Never Edit Shared Nodes
 
-> Phần thực hành dùng namespace `pod-placement-lab` và ba Deployment minh họa. Không thay node labels/taints, không tạo LoadBalancer công khai và không dùng PVC. Thao tác chỉ nên thực hiện trên cluster học tập hoặc namespace có quyền rõ ràng. Quy trình cố tình minh họa Pod `Pending` với hard constraints trong một số cấu hình; đó là kết quả chẩn đoán, không phải lý do ép node.
+> The lab uses namespace `pod-placement-lab` and three illustrative Deployments. Never edit node labels or taints, never create public LoadBalancers, and never use PVCs. Perform steps only on a learning cluster or a namespace with explicit permissions. The steps intentionally demonstrate `Pending` Pods under hard constraints in certain configurations; that is a diagnostic observation, not a reason to force nodes.
 
-### 10.1. Kiểm tra kubeconfig
+### 10.1. Verify kubeconfig
 
 ```bash
 kubectl config current-context
@@ -692,9 +692,9 @@ kubectl cluster-info
 kubectl version --client
 ```
 
-Không suy ra một lệnh đúng namespace có thể bù cho context sai cluster. Nếu context hiện hành trỏ production, **không** chạy lab trên đó.
+Never assume the right namespace flag compensates for pointing at the wrong cluster context. If the active context points to production, **do not** run the lab there.
 
-### 10.2. Kiểm tra quyền
+### 10.2. Verify Permissions
 
 ```bash
 kubectl auth can-i create namespaces
@@ -704,18 +704,18 @@ kubectl auth can-i get events -n pod-placement-lab
 kubectl auth can-i list nodes
 ```
 
-Một số môi trường không cấp quyền list nodes cho người học. Khi đó nhờ platform team cung cấp topology/capacity hoặc dùng một cluster cá nhân cho lab; không cố vượt RBAC.
+Some environments withhold `list nodes` from learners. In that case, ask the platform team for topology/capacity details or use a personal cluster for the lab; never attempt to bypass RBAC.
 
-### 10.3. Tạo namespace riêng
+### 10.3. Create a Dedicated Namespace
 
 ```bash
 kubectl create namespace pod-placement-lab
 kubectl get namespace pod-placement-lab
 ```
 
-Nếu namespace đã tồn tại và không rõ ai đang dùng, **không ghi đè và không xóa**. Chọn namespace học tập khác được cấp quyền rồi thay tên nhất quán trong tất cả manifest/lệnh.
+If the namespace already exists and ownership is unclear, **do not overwrite or delete it**. Choose another authorized learning namespace and update the name consistently across all manifests and commands.
 
-### 10.4. Xem node và topology
+### 10.4. Inspect Nodes and Topology
 
 ```bash
 kubectl get nodes -o wide
@@ -726,30 +726,30 @@ kubectl get nodes \
 kubectl get nodes --show-labels
 ```
 
-Xác nhận:
+Verify:
 
-- Có ít nhất **một node** Ready và có thể schedule các Pod lab.
-- Node có `kubernetes.io/hostname`, thường được Kubernetes cung cấp.
-- Nếu dự định thử hard anti-affinity hai replicas: có **ít nhất hai node đủ điều kiện**, không chỉ hai node object.
-- Đủ CPU/memory requests và quota cho các Pod rất nhỏ trong ví dụ.
-- Image BusyBox được cluster cho phép; nếu image pull bị chặn, thay bằng image được tổ chức phê duyệt.
+- At least **one Ready node** can schedule lab Pods.
+- Nodes carry `kubernetes.io/hostname`, usually provided by Kubernetes.
+- If you plan to test two-replica hard anti-affinity: at least **two eligible nodes** exist, not merely two Node objects.
+- Enough CPU/memory requests and quota exist for the tiny lab Pods.
+- BusyBox image pulls are permitted; if blocked, substitute an organization-approved image.
 
-**Không phụ thuộc vào zone labels** để hoàn thành bài lab chính. Thực hành đầu tiên sử dụng hostname nên có thể chạy trên cả cluster một node.
+**You do not depend on zone labels** to complete the main lab. The first exercise uses hostname, so it can run even on a single-node cluster.
 
 ---
 
-## 11. Bài lab A: backend một Pod, frontend bắt buộc chạy cùng node
+## 11. Lab A: One Backend Pod, Frontend Required on the Same Node
 
-Mục tiêu:
+Goal:
 
 ```text
-Backend 1 replica → được scheduler đặt trên một node bất kỳ phù hợp
-Frontend 2 replicas → yêu cầu cùng hostname với Backend
+Backend 1 replica → placed by scheduler on any eligible node
+Frontend 2 replicas → required to share hostname with Backend
 ```
 
-Nếu cluster đủ capacity, cả hai frontend sẽ **cùng node với backend**. Một soft anti-affinity giữa các frontend sẽ được khai báo đồng thời để chứng minh **hard co-location thắng một preference không thể thực hiện**.
+If the cluster has capacity, both frontends will **share the node with backend**. A soft anti-affinity between frontend Pods is declared simultaneously to prove **hard co-location overrides an unsatisfiable preference**.
 
-### 11.1. Manifest đầy đủ `pod-relations.yaml`
+### 11.1. Complete Manifest `pod-relations.yaml`
 
 ```yaml
 apiVersion: apps/v1
@@ -844,16 +844,16 @@ spec:
               memory: "64Mi"
 ```
 
-Tại sao dùng `lab: pod-relations` ngoài `app`?
+Why use `lab: pod-relations` alongside `app`?
 
-- Giảm khả năng vô tình match Pod của bài khác trong cùng namespace.
-- Giúp `kubectl -l lab=pod-relations` xem đúng tài nguyên.
-- Selector của Deployment và Pod template khớp nhau.
-- `podAffinity` và `podAntiAffinity` mô tả quan hệ theo hai label phù hợp, không dựa vào tên Pod sinh động.
+- Reduces accidental matches against Pods from other labs in the same namespace.
+- Makes `kubectl -l lab=pod-relations` target just these resources.
+- Deployment selectors and Pod template labels align cleanly.
+- `podAffinity` and `podAntiAffinity` express relationships via stable labels rather than generated Pod names.
 
-### 11.2. Phân tích chính xác hai constraints
+### 11.2. Analyze Both Constraints Precisely
 
-Hard PodAffinity của frontend:
+Frontend's hard PodAffinity:
 
 ```yaml
 podAffinity:
@@ -865,9 +865,9 @@ podAffinity:
       topologyKey: kubernetes.io/hostname
 ```
 
-Nghĩa là backend phải đã có Pod phù hợp trên hostname domain của node được chọn, trừ các tình huống đặc biệt liên quan inter-pod affinity; trong lab backend là một Pod độc lập được tạo trước hoặc cùng lúc.
+This means backend must already have a matching Pod in the selected node's hostname domain (aside from special inter-pod affinity cases; in this lab backend is a single Pod created alongside or before frontend).
 
-Soft PodAntiAffinity của frontend:
+Frontend's soft PodAntiAffinity:
 
 ```yaml
 podAntiAffinity:
@@ -881,9 +881,9 @@ podAntiAffinity:
         topologyKey: kubernetes.io/hostname
 ```
 
-Nghĩa là frontend **ưu tiên** node không có frontend khác. Nhưng tất cả frontend phải cùng node với **một backend duy nhất** theo hard term. Do đó soft preference không thể làm frontend thứ hai chuyển sang node khác không có backend.
+This means frontend **prefers** a node without another frontend. Yet all frontends must share the node with the **single backend** under the hard term. Thus the soft preference cannot push the second frontend onto a node lacking backend.
 
-### 11.3. Dry-run và apply
+### 11.3. Dry-Run and Apply
 
 ```bash
 kubectl apply --dry-run=client -f pod-relations.yaml
@@ -891,25 +891,25 @@ kubectl apply --dry-run=server -f pod-relations.yaml
 kubectl apply -f pod-relations.yaml
 ```
 
-Server-side dry-run kiểm tra schema, RBAC, admission tương ứng khi khả dụng; nó **không thực sự chạy scheduler** nên không chứng minh topology/capacity có thể đáp ứng.
+Server-side dry-run validates schema, RBAC, and admission where available; it **does not actually run the scheduler**, so it does not prove topology or capacity can be satisfied.
 
-Chờ backend:
+Wait for backend:
 
 ```bash
 kubectl -n pod-placement-lab rollout status \
   deployment/placement-backend --timeout=180s
 ```
 
-Chờ frontend:
+Wait for frontend:
 
 ```bash
 kubectl -n pod-placement-lab rollout status \
   deployment/placement-frontend --timeout=180s
 ```
 
-Nếu frontend timeout, trước hết xem Pod Events và node resources. Cluster một node **vẫn có thể** chạy cả ba Pod trong lab này, vì anti-affinity chỉ là preferred; không yêu cầu hai node.
+If frontend times out, check Pod Events and node resources first. Even a single-node cluster **can run** all three Pods in this lab, because the anti-affinity is only preferred; two nodes are not required.
 
-### 11.4. Kiểm chứng node placement
+### 11.4. Verify Node Placement
 
 ```bash
 kubectl -n pod-placement-lab get deployments
@@ -922,7 +922,7 @@ kubectl -n pod-placement-lab get pods \
   -o custom-columns='NAME:.metadata.name,APP:.metadata.labels.app,NODE:.spec.nodeName,PHASE:.status.phase'
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```text
 NAME                              APP                  NODE       PHASE
@@ -931,9 +931,9 @@ placement-frontend-def456-y01     placement-frontend   worker-a   Running
 placement-frontend-def456-y02     placement-frontend   worker-a   Running
 ```
 
-Tên hash/suffix và node chỉ là ví dụ, không phải tên cố định. **Cả ba Pod cùng node là đúng kỳ vọng** khi backend chỉ có một replica và frontend dùng hard affinity theo hostname.
+Hash suffixes and node names are examples, not fixed values. **All three Pods landing on the same node is expected** when backend has one replica and frontend uses hard affinity by hostname.
 
-### 11.5. Kiểm tra nhãn và affinity của Pod mới
+### 11.5. Inspect Labels and Affinity of Live Pods
 
 ```bash
 kubectl -n pod-placement-lab get pods \
@@ -945,32 +945,32 @@ kubectl -n pod-placement-lab get deployment placement-frontend \
 kubectl -n pod-placement-lab describe deployment placement-frontend
 ```
 
-Nếu cluster có webhook tự thêm sidecar hoặc scheduler khác, Pod live có thể có các field bổ sung; kiểm tra object thực tế sau admission, không chỉ file trên đĩa.
+If your cluster runs webhooks injecting sidecars or a custom scheduler, live Pods may contain extra fields; always inspect live objects post-admission, not only files on disk.
 
-### 11.6. Từ kết quả rút ra điều gì?
+### 11.6. What Can We Conclude From the Results?
 
-**Chứng minh được:**
+**Proven:**
 
-- Scheduler đã đặt frontend trên node thỏa hard podAffinity.
-- Preferred anti-affinity không được bảo đảm nếu xung đột với một hard constraint.
-- Labels/hostname topology quyết định quan hệ, không phải tên Deployment hoặc Pod IP.
+- The scheduler placed frontend on the node satisfying hard `podAffinity`.
+- Preferred anti-affinity is not guaranteed when it conflicts with a hard constraint.
+- Labels and hostname topology determine the relationship, not Deployment names or Pod IPs.
 
-**Chưa chứng minh được:**
+**Not yet proven:**
 
-- Frontend thực sự gọi backend thành công qua network.
-- Cùng node mang lại latency tốt hơn.
-- Các replicas chịu được node failure; thực tế cả hai frontend cùng node nên chịu rủi ro chung.
-- Hard affinity tự di chuyển frontend khi backend bị xóa hoặc được tạo lại trên node khác.
+- Frontend actually calls backend successfully over the network.
+- Sharing a node improved latency.
+- Replicas tolerate a node failure; in fact, both frontends share one node and share that failure risk.
+- Hard affinity moves frontend automatically if backend is deleted and recreated on another node.
 
-Đây là lab **scheduling**, không phải bài load balancing/Service.
+This is a **scheduling** lab, not a load-balancing or Service connectivity exercise.
 
 ---
 
-## 12. Bài lab B: hard anti-affinity cho hai replicas
+## 12. Lab B: Hard Anti-Affinity for Two Replicas
 
-Lab thứ hai minh họa yêu cầu **tách các replicas của cùng workload ra hai node**.
+The second lab demonstrates **separating replicas of the same workload across two nodes**.
 
-> Chỉ chạy phần này nếu bạn đã xác nhận cluster lab có ít nhất **hai node schedulable** phù hợp và đủ capacity. Nếu chỉ có một node, Pod thứ hai `Pending` là kết quả **dự đoán trước**; có thể đọc để học nhưng không nên ép cluster hay chỉnh labels trên node dùng chung.
+> Run this section only after confirming your lab cluster has at least **two eligible schedulable nodes** with sufficient capacity. On a single-node cluster, the second Pod staying `Pending` is the **expected outcome**; you can study the concept without forcing the cluster or editing labels on shared nodes.
 
 ### 12.1. Manifest `hard-spread.yaml`
 
@@ -1020,9 +1020,9 @@ spec:
               memory: "64Mi"
 ```
 
-Rule này chỉ match Pod `app=placement-spread-hard` trong namespace của Pod mới (mặc định). Nó **không** cấm các Pod `placement-backend` hoặc `placement-frontend` cùng node.
+This rule matches only `app=placement-spread-hard` Pods in the new Pod's namespace (by default). It does **not** forbid `placement-backend` or `placement-frontend` Pods on the same node.
 
-### 12.2. Triển khai và quan sát
+### 12.2. Deploy and Observe
 
 ```bash
 kubectl apply --dry-run=server -f hard-spread.yaml
@@ -1033,43 +1033,43 @@ kubectl -n pod-placement-lab get pods \
   -l app=placement-spread-hard -o wide
 ```
 
-Đợi khi cluster có thể đáp ứng:
+Wait when the cluster can satisfy it:
 
 ```bash
 kubectl -n pod-placement-lab rollout status \
   deployment/placement-spread-hard --timeout=180s
 ```
 
-Khi hai node đủ điều kiện, mong đợi:
+When two eligible nodes exist, expect:
 
 ```text
 placement-spread-hard-<hash>-a   worker-a
 placement-spread-hard-<hash>-b   worker-b
 ```
 
-Nếu cả hai Pods đang chạy trên cùng node, **không vội tuyên bố rule sai**: kiểm tra Pod spec thật, nhãn `kubernetes.io/hostname`, scope selector, admission, thời điểm Pod được schedule và việc Pod có còn giữ rule hard không. Trong lab thuần mới tạo với rule hard đúng, chúng thường được phân ra hai hostname domains khác nhau.
+If both Pods somehow run on the same node, **do not immediately declare the rule broken**: check the live Pod spec, `kubernetes.io/hostname` labels, selector scope, admission mutations, scheduling timestamps, and whether the hard rule is still present. On a clean lab with proper hard rules, they normally land in distinct hostname domains.
 
-### 12.3. Nếu cluster chỉ một node thì sao?
+### 12.3. What If the Cluster Has Only One Node?
 
-Một Pod có thể chạy trước, Pod thứ hai thường `Pending`:
+One Pod schedules first, and the second Pod stays `Pending`:
 
 ```bash
 kubectl -n pod-placement-lab get pods \
   -l app=placement-spread-hard -o wide
 
-kubectl -n pod-placement-lab describe pod TEN_POD_PENDING
+kubectl -n pod-placement-lab describe pod PENDING_POD_NAME
 
 kubectl -n pod-placement-lab get events \
   --sort-by=.lastTimestamp
 ```
 
-Trong Events có thể thấy thông tin rằng Pod không thỏa pod anti-affinity, song thông báo chính xác phụ thuộc phiên bản và scheduler plugin.
+Events will indicate the Pod did not satisfy pod anti-affinity, though exact wording varies by version and scheduler plugin.
 
-**Đừng bỏ hard anti-affinity chỉ để làm `READY 2/2`** nếu failure-domain isolation thực sự là yêu cầu. Hãy cân nhắc thêm node, điều chỉnh số replicas hoặc thiết kế lại độ sẵn sàng.
+**Do not drop hard anti-affinity just to see `READY 2/2`** if failure-domain isolation is genuinely required. Instead, add nodes, adjust replica counts, or revisit availability design.
 
-### 12.4. So sánh với preferred anti-affinity
+### 12.4. Comparing With Preferred Anti-Affinity
 
-Nếu chuyển:
+If you change:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -1080,7 +1080,7 @@ requiredDuringSchedulingIgnoredDuringExecution:
     topologyKey: kubernetes.io/hostname
 ```
 
-thành:
+to:
 
 ```yaml
 preferredDuringSchedulingIgnoredDuringExecution:
@@ -1093,13 +1093,13 @@ preferredDuringSchedulingIgnoredDuringExecution:
       topologyKey: kubernetes.io/hostname
 ```
 
-Deployment có thể cho cả hai Pod chạy trên một node khi không có node khác phù hợp. **Đây là thay đổi thiết kế availability**, không chỉ thay lỗi cú pháp. Khi làm thật, cần review bằng PR và chạy lại kết quả scheduling/availability.
+The Deployment can place both Pods on a single node when no second eligible node exists. **This is an availability design change**, not just a syntax tweak. In real projects, review it via PR and re-verify scheduling and availability behavior.
 
 ---
 
-## 13. Một bài toán bất khả thi: buộc vừa cùng backend vừa tách mọi frontend
+## 13. An Impossible Problem: Requiring Co-Location With Backend While Separating All Frontends
 
-Giả sử:
+Suppose:
 
 ```text
 Backend:
@@ -1107,84 +1107,84 @@ Backend:
 
 Frontend:
   replicas=2
-  hard podAffinity với backend-0 theo hostname
-  hard podAntiAffinity với frontend khác theo hostname
+  hard podAffinity with backend-0 by hostname
+  hard podAntiAffinity with other frontends by hostname
 ```
 
-Điều kiện:
+Conditions:
 
-- Frontend phải nằm trên `worker-a` vì backend chỉ ở đó.
-- Hai frontend không được cùng `worker-a`.
-- Node khác không có backend nên vi phạm podAffinity.
+- Frontend must run on `worker-a` because backend lives only there.
+- Two frontends cannot share `worker-a`.
+- Other nodes lack backend, failing `podAffinity`.
 
-Kết quả mong đợi:
+Expected result:
 
 ```text
 frontend-0 → worker-a
 frontend-1 → Pending
 ```
 
-**Không thêm điều kiện cứng mà không kiểm tra tính khả thi của giao các điều kiện.**
+**Never add hard rules without verifying that the intersection of constraints remains feasible.**
 
-### 13.1. Sơ đồ miền hợp lệ
+### 13.1. Eligible Domain Flow
 
 ```mermaid
 flowchart LR
-    ALL["Nodes: A, B, C"] --> AFF["Hard affinity với backend: chỉ A"]
-    AFF --> ANTI["Hard anti-affinity với frontend-0 trên A"]
-    ANTI --> EMPTY["Tập candidate rỗng → frontend-1 Pending"]
-    FIX["Giải pháp"] --> X["Tăng backend replicas phân bố nhiều node"]
-    FIX --> Y["Đổi anti-affinity thành preferred"]
-    FIX --> Z["Đổi hard affinity thành preferred nếu locality chỉ tối ưu"]
+    ALL["Nodes: A, B, C"] --> AFF["Hard affinity to backend: only A"]
+    AFF --> ANTI["Hard anti-affinity with frontend-0 on A"]
+    ANTI --> EMPTY["Empty candidate set → frontend-1 Pending"]
+    FIX["Solutions"] --> X["Scale backend replicas across multiple nodes"]
+    FIX --> Y["Change anti-affinity to preferred"]
+    FIX --> Z["Change hard affinity to preferred if locality is just optimization"]
 ```
 
-Một điểm tinh tế: tăng backend từ một lên hai Pod **không đủ nếu cả hai backend vẫn cùng node**. Muốn mở thêm candidate domain, cần kiểm soát cách backend phân bố hoặc dùng quy tắc cấu trúc khác.
+A subtle catch: scaling backend from one to two Pods **is not enough if both backends land on the same node**. To unlock more candidate domains, you must also control how backend replicas spread or adjust structural rules.
 
-### 13.2. Cách khắc phục dựa trên yêu cầu
+### 13.2. Choosing Fixes Based on Real Requirements
 
-| Mục tiêu thật | Thiết kế có thể phù hợp |
+| Real Goal | Potentially Suitable Design |
 | --- | --- |
-| Frontend chỉ **ưu tiên** gần backend | Preferred podAffinity + anti-affinity tùy mức |
-| Frontend **bắt buộc** cùng node với backend, chấp nhận nhiều frontend/node | Hard podAffinity, soft anti-affinity |
-| Frontend **bắt buộc** tách node, backend có thể trên nhiều node | Phân bố backend + hard podAffinity/antiAffinity có kiểm thử |
-| Muốn cân đều replicas, không phụ thuộc backend Pod | Topology spread constraints |
-| Cần cô lập app theo lớp tài nguyên | Dedicated node pool, taints/tolerations, node affinity |
-| Cần tránh mất cả hệ thống khi một zone lỗi | Multi-zone capacity + topology constraints + ứng dụng chịu lỗi |
+| Frontend merely **prefers** proximity to backend | Preferred `podAffinity` + anti-affinity as appropriate |
+| Frontend **must** share a node with backend, multiple frontends/node acceptable | Hard `podAffinity`, soft anti-affinity |
+| Frontend **must** separate across nodes while backend spans multiple nodes | Spread backends + tested hard `podAffinity`/`podAntiAffinity` |
+| Balance replicas evenly without tying to backend Pods | Topology spread constraints |
+| Isolate apps by resource tier | Dedicated node pools, taints/tolerations, node affinity |
+| Survive an entire zone outage | Multi-zone capacity + topology constraints + fault-tolerant app |
 
-Đừng ưu tiên tăng độ cứng YAML hơn tính sẵn sàng thực tế. Một dịch vụ `2/2 Ready` cùng node có thể kém chịu lỗi, nhưng một dịch vụ `1/2 Ready` vì hard anti-affinity cũng có thể kém năng lực phục vụ. Cần quyết định theo SLO và failure model.
+Do not prize strict YAML over real availability. A `2/2 Ready` service on one node is exposed to single-node failure, yet a `1/2 Ready` service due to hard anti-affinity may lack serving capacity. Decide based on SLOs and failure models.
 
 ---
 
-## 14. Rolling update, `maxSurge` và anti-affinity
+## 14. Rolling Updates, `maxSurge`, and Anti-Affinity
 
-Anti-affinity liên quan trực tiếp tới việc cập nhật Deployment.
+Anti-affinity directly affects Deployment updates.
 
-### 14.1. Tình huống hard anti-affinity khiến rollout khó tiến triển
+### 14.1. How Hard Anti-Affinity Stalls Rollouts
 
-Một Deployment có:
+Suppose a Deployment has:
 
 ```text
 replicas: 3
-hard podAntiAffinity: mỗi hostname tối đa một Pod cùng app
+hard podAntiAffinity: at most one matching Pod per hostname
 ```
 
-Cluster có đúng ba node đủ điều kiện và mỗi node đã chạy một Pod cũ. Khi thay Pod template, Deployment rolling update có thể cố **tạo Pod mới trước** khi giảm Pod cũ do `maxSurge`/`maxUnavailable`.
+The cluster has exactly three eligible nodes, each running one old Pod. When the Pod template changes, a RollingUpdate may try to **create a new Pod first** before removing an old Pod due to `maxSurge`/`maxUnavailable`.
 
-Pod mới mang cùng label `app` như Pod cũ, nên trên cả ba nodes đều có Pod khớp hard anti-affinity:
+The new Pod carries the same `app` label as the old Pods, so all three nodes already host Pods matching hard anti-affinity:
 
 ```text
 Node A: app-v1
 Node B: app-v1
 Node C: app-v1
 
-app-v2 Pod mới → không node nào còn domain hợp lệ
+New app-v2 Pod → no node has an eligible domain left
 ```
 
-Không có vấn đề CPU nếu nodes còn tài nguyên: **vấn đề là hard anti-affinity**.
+There is no CPU shortage even if nodes have plenty of free headroom: **the blocker is hard anti-affinity**.
 
-### 14.2. Thay đổi rollout strategy cần đánh đổi
+### 14.2. Rollout Strategy Changes Involve Trade-Offs
 
-Giả sử:
+Suppose:
 
 ```yaml
 strategy:
@@ -1194,39 +1194,39 @@ strategy:
     maxUnavailable: 0
 ```
 
-Controller muốn giữ đủ ba replica available trong khi tạo thêm Pod mới. Nhưng hard anti-affinity chỉ cho tối đa ba Pod trên ba node; nếu không có node thứ tư, Pod mới có thể Pending và rollout không tiến triển.
+The controller tries to keep all three replicas available while surging a new Pod. Yet hard anti-affinity permits at most three Pods across three nodes; without a fourth node, the new Pod stays Pending and the rollout stalls.
 
-Các hướng xử lý:
+Options:
 
-1. **Bổ sung node/domain** trong giai đoạn rollout.
-2. Chấp nhận `maxUnavailable` phù hợp để Pod cũ rời node trước khi Pod mới schedule, sau khi đánh giá SLO.
-3. Dùng soft anti-affinity hoặc topology spread tùy độ cứng thực tế.
-4. Dùng chiến lược blue/green/canary có capacity và labels/revision scope rõ ràng.
-5. Kiểm tra `maxSurge`/`maxUnavailable`, `terminationGracePeriodSeconds` và Pod termination trước khi kết luận scheduler lỗi.
+1. **Add nodes/domains** during rollout windows.
+2. Allow an appropriate `maxUnavailable` so an old Pod leaves a node before a new Pod schedules, after assessing SLO impact.
+3. Use soft anti-affinity or topology spread if strict separation is not mandatory.
+4. Use blue/green or canary strategies with dedicated capacity and distinct revision/label scoping.
+5. Check `maxSurge`/`maxUnavailable`, `terminationGracePeriodSeconds`, and Pod termination speed before blaming the scheduler.
 
-Không tự đổi `maxUnavailable: 0` thành 1 trên production nếu ứng dụng không chịu được giảm capacity tạm thời.
+Never flip `maxUnavailable: 0` to `1` in production if the application cannot tolerate a temporary capacity dip.
 
-### 14.3. Label revision và anti-affinity
+### 14.3. Revision Labels and Anti-Affinity
 
-Khi Pod cũ và mới cùng có `app=web`, một anti-affinity selector quá rộng chọn **cả hai revision**, dễ ngăn Pod mới co-locate với Pod cũ trong rollout.
+When old and new Pods share `app=web`, a broad anti-affinity selector matching **both revisions** prevents new Pods from co-locating with old Pods during a rollout.
 
-Một số phiên bản Kubernetes hỗ trợ các trường như `matchLabelKeys`/`mismatchLabelKeys` để dùng nhãn của Pod được schedule khi xây quan hệ chọn Pod theo revision/tenant. Tính năng và semantics cần xác nhận với **API/version và feature gates của cluster**; đừng sao chép cấu hình nâng cao vào manifest production nếu chưa hiểu lifecycle của labels.
+Some Kubernetes versions support fields such as `matchLabelKeys`/`mismatchLabelKeys` to incorporate labels of the Pod being scheduled when scoping revision/tenant matches. Confirm feature support and semantics against your **cluster API/version and feature gates**; never copy advanced fields into production manifests without understanding label lifecycles.
 
-Giải pháp đơn giản hơn có thể là quy trình rollout/capacity riêng, hoặc quyết định rõ có cho phép hai revision cùng node hay không.
+Simpler options include provisioning rollout surge capacity or deciding explicitly whether two revisions may share a node.
 
-### 14.4. `IgnoredDuringExecution` trong rolling update
+### 14.4. `IgnoredDuringExecution` During Rolling Updates
 
-Sau khi Pod mới được đặt, những Pod cũ bị thay/xóa không làm scheduler tự tái bố trí Pod mới chỉ để tối ưu lại affinity. Controller workload có thể thay Pod khi rollout, còn scheduler chỉ đặt **Pod mới cần scheduling**.
+Once a new Pod is placed, removing old Pods does not trigger the scheduler to relocate the new Pod just to re-optimize affinity. Workload controllers replace Pods during rollouts, while the scheduler only places **new Pods awaiting scheduling**.
 
-Không có cơ chế “tự re-balance liên tục” chỉ vì bật preferred podAntiAffinity.
+There is no "continuous automatic rebalancing" simply from enabling preferred `podAntiAffinity`.
 
 ---
 
-## 15. `topologySpreadConstraints`: khi mục tiêu là phân bố tương đối đều
+## 15. `topologySpreadConstraints`: When the Goal Is Even Distribution
 
-PodAntiAffinity phù hợp diễn đạt **tránh Pod có nhãn nhất định**. Khi mục tiêu là phân bố replicas tương đối đều giữa các miền, `topologySpreadConstraints` thường là công cụ chính xác hơn.
+`PodAntiAffinity` excels at expressing **avoiding Pods with certain labels**. When the goal is spreading replicas relatively evenly across domains, `topologySpreadConstraints` is usually the cleaner tool.
 
-### 15.1. Ví dụ spread theo zone
+### 15.1. Zone Spread Example
 
 ```yaml
 spec:
@@ -1239,141 +1239,141 @@ spec:
           app: web
 ```
 
-Đây là **mảnh Pod spec**, cần đặt trong `spec.template.spec` của Deployment. Các trường:
+This is a **Pod spec snippet** placed inside a Deployment's `spec.template.spec`. Fields:
 
-- `maxSkew: 1`: ngưỡng chênh lệch cho phép theo quy tắc tính skew.
-- `topologyKey`: miền phân bố, ở đây là zone.
-- `whenUnsatisfiable: DoNotSchedule`: scheduler không đặt Pod nếu việc đặt làm vi phạm ràng buộc.
-- `labelSelector`: tập Pod dùng để đếm khi phân bố.
+- `maxSkew: 1`: maximum allowed difference across domains under skew rules.
+- `topologyKey`: distribution domain, here the zone.
+- `whenUnsatisfiable: DoNotSchedule`: scheduler refuses placement if it would violate the skew limit.
+- `labelSelector`: set of Pods counted when computing distribution.
 
-Không tự tin rằng manifest sẽ hoạt động nếu node thiếu zone labels hoặc không đủ eligible domains. Cần xem `minDomains`/node inclusion policy tùy yêu cầu và khả năng version khi topology phức tạp.
+Do not assume this manifest works unless nodes actually carry zone labels and enough eligible domains exist. Review `minDomains` and node inclusion policies as needed for your cluster version when topologies are complex.
 
-### 15.2. Soft spread
+### 15.2. Soft Spread
 
-Có thể đặt:
+You can set:
 
 ```yaml
 whenUnsatisfiable: ScheduleAnyway
 ```
 
-Khi đó scheduler có thể ưu tiên các lựa chọn giảm skew nhưng vẫn cho phép placement khi không thể giữ phân bố. Tương tự soft anti-affinity, đây không phải bảo đảm phân bố.
+Then the scheduler favors placements reducing skew while still permitting scheduling when even spread cannot be maintained. Like soft anti-affinity, this is not a hard distribution guarantee.
 
-### 15.3. So sánh nhanh
+### 15.3. Quick Comparison
 
-| Yêu cầu | PodAntiAffinity | Topology spread |
+| Requirement | PodAntiAffinity | Topology Spread |
 | --- | --- | --- |
-| Tránh Pod `app=database` cùng node | Diễn đạt trực tiếp bằng selector | Không phải use case chính |
-| Mỗi replica web ở node khác nếu đủ node | Hard anti-affinity có thể đáp ứng | Có thể dùng constraint skew/eligible domains phù hợp |
-| Cân bằng 10 Pods giữa 3 zones | Hard anti-affinity theo zone quá cứng | Thường phù hợp hơn |
-| Prefer không cùng node nhưng vẫn phục vụ khi cluster nhỏ | Preferred anti-affinity | `ScheduleAnyway` spread |
-| Chọn quan hệ với workload *khác* | Pod affinity/anti-affinity | Cơ chế spread chủ yếu đếm group Pod của selector |
-| Điều tiết mức chênh lệch domain | Không có `maxSkew` | Có `maxSkew` |
+| Avoid sharing a node with `app=database` Pods | Expressed directly via selector | Not its primary use case |
+| Put each web replica on a different node if enough nodes exist | Hard anti-affinity works | Possible with appropriate skew/eligible-domain rules |
+| Balance 10 Pods across 3 zones | Hard zone anti-affinity is too strict | Usually better suited |
+| Prefer separate nodes yet keep running on small clusters | Preferred anti-affinity | `ScheduleAnyway` spread |
+| Express relationships to a *different* workload | Pod affinity/anti-affinity | Spread mainly counts the selector's own Pod group |
+| Bound numerical imbalance across domains | No `maxSkew` | Has `maxSkew` |
 
-Các cơ chế có thể kết hợp, nhưng càng nhiều hard constraints càng dễ tạo Pending hoặc khó rollout. **Thử tính khả thi trước khi triển khai**.
-
----
-
-## 16. Dùng affinity cho StatefulSet, Job và workload khác
-
-### 16.1. StatefulSet và các thành viên có identity riêng
-
-StatefulSet có các Pod `db-0`, `db-1`, `db-2`, mỗi Pod có PVC riêng và có thể thực hiện replication/quorum.
-
-Có thể dùng podAntiAffinity theo hostname để giảm xác suất nhiều replica nằm chung một node. Tuy nhiên:
-
-- Ordinal ổn định không làm chúng luôn nằm node cố định.
-- PVC/PV topology có thể khiến một thành viên không thể schedule tới node/zone khác.
-- Quorum và leader không được Kubernetes suy ra từ labels.
-- Hard anti-affinity trên cluster ít node có thể khiến StatefulSet không đạt đủ replicas.
-- Khi Pod được thay, storage attach/detach và replication có thể làm startup lâu.
-
-**Anti-affinity giúp hạn chế tương quan lỗi hạ tầng; không thay thế thiết kế sao chép dữ liệu và failover của database.**
-
-### 16.2. Job/CronJob và workers
-
-Với một Job có `parallelism: 10`, người vận hành có thể muốn nhiều Pods trên nhiều nodes để tránh contention. Soft anti-affinity trên label của Job hoặc topology spread có thể hữu ích.
-
-Nhưng:
-
-- Lượng node thực tế phải đủ.
-- Hard one-pod-per-node có thể khiến Job không đạt mức song song mong muốn.
-- Job không có đủ slots vẫn có thể hoàn thành theo thời gian nếu mức parallelism thấp hơn, tùy workload.
-- Không nhầm `parallelism` với số nodes.
-- Nếu task cần local data hoặc GPU, node affinity và volume topology có thể chi phối mạnh hơn.
-
-### 16.3. DaemonSet khác mục tiêu anti-affinity
-
-DaemonSet có controller riêng để chạy Pod trên các node phù hợp theo chính sách. Đừng tạo Deployment với hard anti-affinity rồi kỳ vọng nó trở thành DaemonSet hoặc tự có một Pod trên **mọi** node.
-
-Nếu cần một node agent chạy trên từng node, sử dụng **DaemonSet** và ràng buộc node/tolerations thích hợp.
-
-### 16.4. CNI/Service không tự thực thi placement
-
-NetworkPolicy và Service giải quyết giao tiếp, không phải các quy tắc đặt Pod cùng node/zone. Một Service có Endpoints từ nhiều zones không chứng minh pods đã được spread đúng; cần xem `NODE` và node labels.
-
-Nếu mục tiêu giảm chi phí cross-zone traffic, phải đo **traffic path, Service routing policy, actual latency, locality settings** và tình trạng backend; podAffinity chỉ là một phần.
+Mechanisms can be combined, though stacking hard constraints increases Pending risks and rollout friction. **Test feasibility before deploying.**
 
 ---
 
-## 17. Những góc cạnh trong scheduling cần biết
+## 16. Using Affinity With StatefulSets, Jobs, and Other Workloads
 
-### 17.1. Pod tham chiếu bị xóa sau khi Pod mới đã schedule
+### 16.1. StatefulSets and Stateful Members
 
-Nếu frontend có `required` affinity với backend trên Node A, rồi backend bị xóa hoặc được tạo lại trên Node B:
+A StatefulSet creates `db-0`, `db-1`, `db-2`, each with its own PVC and potentially participating in replication/quorum.
 
-- Frontend đang chạy trên Node A **không tự bị di chuyển/evict** bởi `IgnoredDuringExecution`.
-- Backend mới có thể trên Node B.
-- Quan hệ “cùng node” lúc đó không còn đúng.
-- Scheduler sẽ áp dụng rule đối với **Pod frontend mới được tạo**, không tự tái phân phối frontend cũ.
+`podAntiAffinity` by hostname helps reduce the chance of multiple replicas sharing one node. However:
 
-Nếu business luôn cần co-location, cần một controller/operational workflow có thể tái tạo Pods hoặc đưa ra cơ chế khác; affinity đơn thuần không duy trì bất biến sau mọi thay đổi.
+- Stable ordinals do not pin Pods to fixed nodes forever.
+- PVC/PV topology can prevent a member from scheduling onto another node or zone.
+- Quorum and leadership are not inferred by Kubernetes from labels.
+- Hard anti-affinity on a cluster with too few nodes prevents the StatefulSet from reaching desired replicas.
+- When Pods replace, storage detach/attach and data catch-up can lengthen startup.
 
-### 17.2. Pod labels thay đổi khi đang chạy
+**Anti-affinity reduces correlated infrastructure failures; it does not replace database replication and failover design.**
 
-Nếu Pod backend mất label `app=placement-backend`, những frontend cũ vẫn có thể tiếp tục chạy. Frontend mới có thể không tìm thấy backend phù hợp và `Pending`.
+### 16.2. Jobs/CronJobs and Workers
 
-Vì vậy, Pod labels dùng cho scheduling là **hợp đồng cấu hình**. Không thay nhãn của running Pod tùy tiện bằng lệnh thủ công khi nhiều workload phụ thuộc vào selector đó.
+For a Job with `parallelism: 10`, operators may want Pods spread across nodes to reduce resource contention. Soft anti-affinity on Job labels or topology spread can help.
 
-### 17.3. Self-affinity và tình huống “Pod đầu tiên”
+However:
 
-Một nhóm Pod có **hard pod affinity với chính nhóm của mình** có vẻ tạo vòng phụ thuộc: Pod đầu tiên chưa có Pod cùng nhóm để match. Kubernetes scheduler có cơ chế xử lý đặc biệt đối với **self-affinity của Pod đầu tiên** trong điều kiện phù hợp, giúp tránh deadlock tự nhiên của nhóm tự-affine.
+- Actual node counts must be sufficient.
+- Hard one-Pod-per-node can prevent the Job from reaching full concurrency.
+- A Job without enough slots may still finish over time at lower effective parallelism, depending on the workload.
+- Do not confuse `parallelism` with node count.
+- If tasks need local data or GPUs, node affinity and volume topology dominate.
 
-Tuy nhiên, không được suy ra mọi vòng phụ thuộc đều tự được giải quyết. Ví dụ workload A hard-affine tới B và B hard-affine tới A, nhưng cả hai chỉ tìm một workload **khác** chưa tồn tại, vẫn có thể không có Pod nào được schedule. Cần thiết kế seed/bootstrap hoặc chuyển một điều kiện thành preferred.
+### 16.3. DaemonSets Have a Different Goal Than Anti-Affinity
 
-### 17.4. Pod `Pending` không nhất thiết vì affinity
+DaemonSet runs its own controller to place one Pod on each eligible node per policy. Do not create a Deployment with hard anti-affinity expecting it to act like a DaemonSet or automatically place one Pod on **every** node.
 
-Một Pod ở trạng thái Pending có thể do:
+If you need a node-level agent on every node, use a **DaemonSet** with appropriate node constraints and tolerations.
 
-- Scheduler chưa tìm được node theo CPU/memory requests.
-- Node affinity/nodeSelector không khớp.
-- Taint `NoSchedule` không được toleration.
-- Pod affinity/anti-affinity không thỏa.
-- PVC/PV topology không phù hợp.
-- Scheduler chưa kịp xử lý hoặc Pod chưa được bind.
-- Admission/Quota chặn controller tạo Pod mới (khi đó Pod có thể **không tồn tại**).
+### 16.4. CNI/Service Do Not Enforce Placement
 
-Đọc Events và `PodScheduled` condition để xác định tầng lỗi, không chỉ dựa vào tên bài học.
+NetworkPolicy and Services govern traffic, not Pod co-location or zone placement. A Service having Endpoints across multiple zones does not prove Pods are properly spread; inspect `NODE` and node labels.
+
+If the goal is cutting cross-zone traffic costs, measure **traffic paths, Service routing policies, actual latency, and locality settings** alongside backend health; `podAffinity` is only one piece.
 
 ---
 
-## 18. Performance, quy mô lớn và chính sách labels
+## 17. Important Scheduling Edge Cases
 
-### 18.1. Inter-pod affinity có chi phí tính toán
+### 17.1. Reference Pod Deleted After New Pod Was Scheduled
 
-Khác với kiểm tra một node label đơn giản, inter-pod affinity có thể cần quan sát nhiều Pod và topology domains để tính quan hệ.
+If frontend has `required` affinity to backend on Node A, and backend is later deleted and recreated on Node B:
 
-Ở cluster rất lớn hoặc nhiều rule phức tạp:
+- Frontend running on Node A is **not automatically evicted or moved** due to `IgnoredDuringExecution`.
+- The new backend runs on Node B.
+- The "same-node" relationship is no longer satisfied.
+- The scheduler enforces the rule for **newly created frontend Pods**, without rebalancing older ones.
 
-- Nhiều PodSelectors và namespaces rộng có thể khiến scheduling tốn công hơn.
-- Hard anti-affinity giữa nhiều group có thể giảm mạnh tập node hợp lệ.
-- Cross-namespace selectors tạo coupling khó debug.
-- Rule không còn phù hợp workload có thể tiếp tục làm tăng scheduling latency.
+If business logic strictly requires continuous co-location, you need a controller or operational workflow to recreate Pods or handle coordination; affinity alone does not preserve the invariant across subsequent changes.
 
-Tài liệu Kubernetes khuyến nghị cân nhắc hiệu năng của inter-pod affinity/anti-affinity ở cluster có quy mô hàng trăm node trở lên. Không mặc định mọi rule nhỏ đều gây vấn đề, nhưng cần đo scheduling latency và thảo luận với platform team.
+### 17.2. Pod Labels Mutated While Running
 
-### 18.2. Thiết kế labels dành cho placement
+If the backend Pod loses its `app=placement-backend` label, older frontends keep running. New frontends will fail to find a matching backend and go `Pending`.
 
-Nên chọn nhãn:
+Therefore, Pod labels referenced by scheduling are **configuration contracts**. Never edit labels on running Pods casually when other workloads depend on them.
+
+### 17.3. Self-Affinity and the "First Pod" Case
+
+A Pod group having **hard pod affinity with itself** looks circular: the first Pod has no existing peer to match. Kubernetes scheduler handles **first-Pod self-affinity** specially under appropriate conditions so a self-affine group does not deadlock naturally.
+
+Still, do not assume every dependency cycle resolves itself. If workload A hard-affines to B and B hard-affines to A while both target a **different** nonexistent workload, neither can schedule. Design a bootstrap seed or make one side preferred.
+
+### 17.4. A `Pending` Pod Is Not Always Caused by Affinity
+
+A Pod in `Pending` state may be waiting because:
+
+- The scheduler found no node meeting CPU/memory requests.
+- Node affinity or `nodeSelector` does not match.
+- An untolerated `NoSchedule` taint blocks placement.
+- Pod affinity/anti-affinity is unsatisfied.
+- PVC/PV topology is incompatible.
+- The scheduler hasn't processed it yet or binding failed.
+- Admission/Quota blocked Pod creation in the controller (in which case the Pod object **might not exist**).
+
+Read Events and the `PodScheduled` condition to isolate the failing layer rather than guessing from the lesson title.
+
+---
+
+## 18. Performance, Large Scale, and Label Governance
+
+### 18.1. Inter-Pod Affinity Has Computational Cost
+
+Unlike checking a simple node label, inter-pod affinity can require scanning many Pods and topology domains to evaluate relationships.
+
+In very large clusters or with complex rules:
+
+- Many PodSelectors and broad namespace scopes increase scheduling overhead.
+- Hard anti-affinity across many groups sharply shrinks candidate node sets.
+- Cross-namespace selectors create hard-to-debug coupling.
+- Stale rules left on workloads keep adding scheduling latency.
+
+Kubernetes documentation recommends watching the performance impact of inter-pod affinity/anti-affinity in clusters with hundreds of nodes or more. Small rules aren't automatically problematic, yet you should monitor scheduling latency and consult your platform team.
+
+### 18.2. Designing Labels for Placement
+
+Prefer structured labels such as:
 
 ```yaml
 metadata:
@@ -1384,62 +1384,62 @@ metadata:
     placement.example.invalid/group: checkout-api
 ```
 
-Tùy hệ thống, nhóm có thể chọn key khác. Quan trọng là:
+Keys may vary by organization. What matters is:
 
-- Có ownership và quy tắc thay đổi.
-- Không dùng selector quá rộng `app=web` nếu nhiều team chia sẻ namespace.
-- Không gắn vào Pod các nhãn mang ý nghĩa topology không thực tế.
-- Phân biệt labels dùng cho Service selector, controller selector và scheduling.
-- Kiểm tra thay đổi release/version có làm selector tìm nhầm/mất Pod không.
+- Clear ownership and change control.
+- Avoiding overly generic selectors like `app=web` when multiple teams share a namespace.
+- Never putting misleading topology claims into Pod labels.
+- Separating labels used for Service selectors, controller selectors, and scheduling.
+- Verifying release/version changes won't break or mis-match selectors.
 
-### 18.3. Label mutation và security
+### 18.3. Label Mutation and Security
 
-Quyền sửa Pod/Namespace labels có thể làm thay đổi kết quả placement của workload khác. Nhãn do người dùng kiểm soát **không phù hợp làm ranh giới bảo mật** nếu một workload có thể tự thêm nhãn để được chọn hoặc kéo workload khác đến gần.
+Permission to edit Pod or Namespace labels can alter placement outcomes for other workloads. User-controlled labels are **unsuitable as a security boundary** if a workload can apply a label to get selected or pull another workload next to it.
 
-Ở cluster multi-tenant, cần RBAC, admission policy, namespace ownership và label validation. Nếu cần isolation mạnh, triển khai node pools/chính sách phần cứng/namespace và network rules phù hợp.
+In multi-tenant clusters, enforce RBAC, admission policies, namespace ownership, and label validation. For strong isolation, use dedicated node pools, hardware/namespace boundaries, and network policies.
 
-### 18.4. Scheduler profile và provider differences
+### 18.4. Scheduler Profiles and Provider Differences
 
-Các plugin scoring/filtering, custom scheduler profiles, admission controls và policy cluster có thể ảnh hưởng chính xác node nào được chọn, đặc biệt với **preferred** affinity.
+Scoring/filtering plugins, custom scheduler profiles, admission controls, and cluster policies affect which exact node wins, especially with **preferred** affinity.
 
-Không khẳng định “weight 100 chắc chắn thắng một ưu tiên khác” khi chưa biết scheduler profile. Để giải thích kết quả:
+Never assert "`weight: 100` will definitely beat another preference" without inspecting the scheduler profile. To explain an outcome:
 
-1. Xác minh đúng Pod spec live.
-2. Xác minh node labels và constraints.
-3. Xem Pod Events và schedulerName.
-4. So với behavior controller/cluster policy thực tế.
-5. Sử dụng test lab trên topology tương đương production trước khi rollout.
+1. Check the live post-admission Pod spec.
+2. Check node labels and constraints.
+3. Inspect Pod Events and `schedulerName`.
+4. Compare against actual cluster controller/policy behavior.
+5. Test on a lab with production-equivalent topology before rollout.
 
 ---
 
-## 19. Troubleshooting: đọc nguyên nhân thay vì đoán
+## 19. Troubleshooting: Read Root Causes Instead of Guessing
 
-### 19.1. Bộ lệnh điều tra chuẩn
+### 19.1. Standard Investigation Commands
 
 ```bash
-# Chọn đúng cluster và namespace
+# Confirm the right cluster and namespace
 kubectl config current-context
 
-# Xem Pod và nơi chúng đã được bind
+# View Pods and where they bound
 kubectl -n pod-placement-lab get pods -o wide
 kubectl -n pod-placement-lab get deployments
 
-# Xem Pod cụ thể
-kubectl -n pod-placement-lab describe pod TEN_POD
-kubectl -n pod-placement-lab get pod TEN_POD -o yaml
+# Inspect a specific Pod
+kubectl -n pod-placement-lab describe pod POD_NAME
+kubectl -n pod-placement-lab get pod POD_NAME -o yaml
 
-# Xem node topology
+# View node topology
 kubectl get nodes \
   -L kubernetes.io/hostname,topology.kubernetes.io/zone
 
-# Xem events trong namespace lab
+# View events in the lab namespace
 kubectl -n pod-placement-lab get events \
   --sort-by=.lastTimestamp
 ```
 
-Thay `TEN_POD` bằng tên thật, đặc biệt khi một Deployment tạo Pod tên có hash/suffix. Không dựa vào tên giả từ ví dụ minh họa.
+Replace `POD_NAME` with the real Pod name, especially when a Deployment appends a hash/suffix. Do not rely on fake names from illustrative snippets.
 
-### 19.2. Các trường Pod cần đọc
+### 19.2. Pod Fields to Inspect
 
 ```yaml
 spec:
@@ -1454,74 +1454,74 @@ status:
       status: "True"
 ```
 
-Đây là **trích đoạn minh họa**, không phải manifest độc lập. Khi Pod chưa schedule, `.spec.nodeName` có thể rỗng và `PodScheduled` có thể False cùng reason/message phù hợp.
+This is an **illustrative snippet**, not a standalone manifest. When unscheduled, `.spec.nodeName` is empty and `PodScheduled` is `False` with an explanatory reason/message.
 
-Đọc:
+Inspect:
 
-- `spec.affinity`: Rule thực tế sau admission.
-- `metadata.labels`: Nhãn của chính Pod.
-- `spec.nodeName`: Node đã được bind, nếu có.
-- `status.conditions`: Điều kiện scheduling.
-- Events: Thông báo scheduler cho từng lần thử.
-- Node labels/taints và allocated resource requests.
-- Pods khác đã được đặt trên các node liên quan.
+- `spec.affinity`: actual post-admission rules.
+- `metadata.labels`: labels on the Pod itself.
+- `spec.nodeName`: bound node, if present.
+- `status.conditions`: scheduling condition status.
+- Events: scheduler messages for each attempt.
+- Node labels/taints and allocated resource requests.
+- Other Pods already running on candidate nodes.
 
-### 19.3. Bảng triệu chứng → hướng điều tra
+### 19.3. Symptom → Investigation Table
 
-| Dấu hiệu | Khả năng đáng kiểm tra | Công cụ/gợi ý |
+| Symptom | Likely Checks | Tools / Hints |
 | --- | --- | --- |
-| Frontend hard-affinity Pending | Backend Pod chưa schedule hoặc selector không khớp | `get pods --show-labels`, `describe frontend` |
-| Backend có nhưng frontend vẫn Pending | Backend ở namespace khác, selector scope sai | `namespaces`, `namespaceSelector`, Pod labels |
-| Có node đủ CPU nhưng không đặt được | Hard affinity chọn node khác | So topology của backend và candidate nodes |
-| Preferred affinity không được thỏa | Scheduler còn xét scoring khác | `get pod -o yaml`, node constraints; đây có thể là expected |
-| Hai frontend cùng node dù preferred anti-affinity | Preferred không bắt buộc hoặc bị hard co-location lấn át | So hard affinity và node placement |
-| Hard anti-affinity chỉ có 1/2 Ready | Một node hợp lệ hoặc thiếu capacity | Đếm eligible hostnames và Events |
-| Ba replicas trên hai zones, anti-affinity hard theo zone | Không đủ zone domains | Zone labels, đổi chiến lược/scale |
-| Rollout Pod v2 Pending dù Pod v1 đủ Ready | `maxSurge` + hard anti-affinity/không đủ domain | `describe deployment`, RS và Pod Events |
-| Pod cũ vẫn chạy sau backend đổi node | `IgnoredDuringExecution` | Xem NODE hiện tại của cả hai workload |
-| Match sang workload team khác | Selector quá rộng hoặc namespace scope mở | Labels, `namespaceSelector` |
-| Rule bị API từ chối | Sai YAML schema hoặc admission topology restriction | `apply --dry-run=server`, error message |
-| Pod Pending vì taint | Node có taint không được toleration | `describe node`, Pod tolerations |
-| Pod Pending do PV/CSI | Volume topology hoặc node affinity PV | Pod Events, PVC/PV |
-| HPA tăng replicas nhưng replicas mới Pending | Hard anti-affinity không đủ domains | Node count, HPA desired, PodScheduled |
-| Node labels bị thay, Pod không di chuyển | Scheduler chỉ xét rule lúc đặt Pod | `IgnoredDuringExecution` |
-| Pod thiếu `kubernetes.io/hostname` trên node | Node topology label thiếu/không đúng | `kubectl get nodes -L ...` |
-| Một Pod có hard anti-affinity chặn Pod khác | Existing Pod anti-affinity rules | Xem affinity của cả hai nhóm Pod |
-| `kubectl get pods` không thấy Pod được yêu cầu | Controller tạo Pod thất bại vì quota/admission | `describe deployment/replicaset`, Events |
+| Frontend hard-affinity Pending | Backend Pod unscheduled or selector mismatch | `get pods --show-labels`, `describe frontend` |
+| Backend exists yet frontend stays Pending | Backend in different namespace, wrong selector scope | `namespaces`, `namespaceSelector`, Pod labels |
+| Node has CPU yet Pod cannot place | Hard affinity selects a different node | Compare backend topology and candidate nodes |
+| Preferred affinity not satisfied | Scheduler weighs other scoring plugins | `get pod -o yaml`, node constraints; may be expected |
+| Two frontends share a node despite preferred anti-affinity | Preferred is non-binding or overridden by hard co-location | Compare hard affinity and node placement |
+| Hard anti-affinity shows only `1/2 Ready` | Only one eligible node or capacity shortage | Count eligible hostnames and Events |
+| Three replicas on two zones, hard zone anti-affinity | Insufficient zone domains | Zone labels, revise strategy/scale |
+| Rollout v2 Pod Pending while v1 Pods stay Ready | `maxSurge` + hard anti-affinity / domain shortage | `describe deployment`, RS and Pod Events |
+| Old Pod stays running after backend moved nodes | `IgnoredDuringExecution` | Check current `NODE` of both workloads |
+| Matches another team's workload | Overly broad selector or open namespace scope | Labels, `namespaceSelector` |
+| Rule rejected by API | Invalid YAML schema or admission topology restriction | `apply --dry-run=server`, error message |
+| Pod Pending due to taint | Node carries untolerated taint | `describe node`, Pod tolerations |
+| Pod Pending due to PV/CSI | Volume topology or PV node affinity | Pod Events, PVC/PV |
+| HPA scales up yet new replicas go Pending | Hard anti-affinity lacks domains | Node count, HPA desired, `PodScheduled` |
+| Node labels changed, Pod did not relocate | Scheduler evaluates rules at placement time | `IgnoredDuringExecution` |
+| Missing `kubernetes.io/hostname` on nodes | Missing or invalid node topology label | `kubectl get nodes -L ...` |
+| Existing Pod's hard anti-affinity blocks a new Pod | Existing Pod anti-affinity rules | Inspect affinity on both Pod groups |
+| `kubectl get pods` doesn't show expected Pod | Controller failed Pod creation due to quota/admission | `describe deployment/replicaset`, Events |
 
-### 19.4. Một quy trình chẩn đoán tuần tự
+### 19.4. Sequential Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["Pod Pending?"] --> B{"Pod object đã tồn tại?"}
-    B -->|Không| C["Controller Events / admission / ResourceQuota"]
-    B -->|Có| D{"PodScheduled condition?"}
-    D -->|True| E["Xem image, CNI, volume, kubelet và startup"]
-    D -->|False| F["Đọc FailedScheduling reason"]
+    A["Pod Pending?"] --> B{"Does Pod object exist?"}
+    B -->|No| C["Controller Events / admission / ResourceQuota"]
+    B -->|Yes| D{"PodScheduled condition?"}
+    D -->|True| E["Check image, CNI, volume, kubelet, and startup"]
+    D -->|False| F["Read FailedScheduling reason"]
     F --> G{"Affinity/anti-affinity?"}
-    G -->|Có| H["Kiểm Pod labels, namespace scope, topologyKey và nodes"]
-    G -->|Không| I["Requests, node affinity, taints, PV, priority"]
-    H --> J["Tính giao tập nodes thỏa mọi hard constraints"]
-    J --> K{"Có eligible node?"}
-    K -->|Không| L["Sửa thiết kế/capacity có review"]
-    K -->|Có| M["Kiểm capacity, scheduler profile và trạng thái đồng bộ"]
+    G -->|Yes| H["Check Pod labels, namespace scope, topologyKey, and nodes"]
+    G -->|No| I["Requests, node affinity, taints, PV, priority"]
+    H --> J["Compute intersection of nodes passing all hard constraints"]
+    J --> K{"Any eligible node?"}
+    K -->|No| L["Revise design/capacity via review"]
+    K -->|Yes| M["Check capacity, scheduler profile, and sync state"]
 ```
 
-### 19.5. Đừng chỉ chạy `kubectl describe deployment`
+### 19.5. Do Not Stop at `kubectl describe deployment`
 
-Deployment status cho biết desired/ready replicas, nhưng chi tiết **vì sao một Pod không được schedule** thường nằm ở Pod Events và scheduler messages. Cần xem ReplicaSet và Pod cụ thể:
+Deployment status shows desired/ready replicas, while details on **why a Pod failed to schedule** live on Pod Events and scheduler messages. Inspect the ReplicaSet and specific Pod:
 
 ```bash
 kubectl -n pod-placement-lab describe deployment placement-frontend
 kubectl -n pod-placement-lab get replicaset
-kubectl -n pod-placement-lab describe pod TEN_POD_PENDING
+kubectl -n pod-placement-lab describe pod PENDING_POD_NAME
 ```
 
-Nếu admission không tạo Pod, ReplicaSet Events có thể hữu ích hơn Pod Events vì **Pod chưa tồn tại**.
+If admission blocked Pod creation, ReplicaSet Events are more informative because **no Pod exists yet**.
 
-### 19.6. Dùng snapshot Pod placement khi so sánh
+### 19.6. Snapshot Pod Placement When Comparing
 
-Khi kiểm tra sự kiện scale/rollout:
+During scaling or rollout checks:
 
 ```bash
 kubectl -n pod-placement-lab get pods \
@@ -1531,61 +1531,61 @@ kubectl get nodes \
   -L kubernetes.io/hostname,topology.kubernetes.io/zone
 ```
 
-Lưu lại thời điểm và Pod UID/name nếu cần điều tra sâu. Pod được thay có thể có cùng app label nhưng UID và NODE khác; không suy diễn từ một snapshot tại thời điểm t1 rằng lịch sử placement t0 giống hệt.
+Record timestamps and Pod UIDs/names for deeper investigations. Replacement Pods share the same app label while having different UIDs and `NODE` assignments; never assume a snapshot at `t1` reflects placement history at `t0`.
 
 ---
 
-## 20. Thiết kế vận hành: áp dụng constraint nào cho workload nào?
+## 20. Operational Design: Matching Constraints to Workloads
 
-### 20.1. Trước khi thêm affinity, xác định failure model
+### 20.1. Define Your Failure Model Before Adding Affinity
 
-Những câu hỏi nên trả lời:
+Questions to answer first:
 
-1. Điều gì là failure domain thật: container, Pod, node, rack hay zone?
-2. Ứng dụng có tối thiểu bao nhiêu replicas để chịu sự cố của một domain?
-3. Cluster hiện có bao nhiêu **eligible** domains, chưa tính các node thiếu CPU/PVC/topology?
-4. Pod có đòi colocate vì **chức năng bắt buộc** hay chỉ tối ưu latency?
-5. Có nguồn dữ liệu/leader/quorum khiến việc tách zone vẫn không đủ HA?
-6. Khi giảm node capacity, ưu tiên **đủ Pod chạy** hay **giữ phân bố nghiêm ngặt**?
-7. Rolling update có đủ surge capacity theo hard anti-affinity?
-8. Các workloads và Pod labels có được thay đổi bởi controller/operator khác?
-9. Có kiểm thử outage node/zone và capacity thật không?
-10. Ai sở hữu rule và chịu trách nhiệm khi nó làm Pod Pending?
+1. What is the real failure domain: container, Pod, node, rack, or zone?
+2. What is the minimum number of replicas needed to survive losing one domain?
+3. How many **eligible** domains currently exist, excluding nodes lacking CPU/PVC/topology?
+4. Is co-location **functionally mandatory** or merely a latency optimization?
+5. Are there data sources, leaders, or quorums where zone separation alone still isn't HA?
+6. Under capacity loss, do you prioritize **running all Pods** or **enforcing strict distribution**?
+7. Do rolling updates have enough surge capacity under hard anti-affinity?
+8. Can other controllers/operators modify workloads or Pod labels?
+9. Have node/zone outages and real capacity been tested?
+10. Who owns the rule and responds when it causes Pending Pods?
 
-Không nên thêm `required` chỉ vì YAML có vẻ đúng tinh thần “best practice”. Hard constraint có tác động khả dụng và vận hành dài hạn.
+Never add `required` simply because YAML looks like a "best practice." Hard constraints carry long-term availability and operational trade-offs.
 
-### 20.2. Bảng lựa chọn
+### 20.2. Selection Matrix
 
-| Mục tiêu | Gợi ý ban đầu | Bằng chứng cần có |
+| Goal | Starting Recommendation | Required Evidence |
 | --- | --- | --- |
-| API replicas ưu tiên tách node nhưng phải chạy trên cluster nhỏ | Preferred podAntiAffinity theo hostname | Test khi cluster chỉ có một node |
-| Mỗi replica bắt buộc trên node khác để giảm correlated failure | Hard podAntiAffinity theo hostname | Đủ eligible nodes cả lúc rollout |
-| Phân bố nhiều replicas tương đối đều giữa zones | Topology spread constraints | Skew, eligible zones, SLO |
-| Worker phải cùng node với Pod upstream thật sự | Hard podAffinity theo hostname | Upstream placement ổn định, đủ capacity |
-| Worker thích gần cache nhưng vẫn chạy từ nơi khác | Preferred podAffinity | Latency measurement |
-| Muốn Pod chỉ trên SSD/GPU node | Node affinity/selector và resource request | Node labels, device plugin, allocatable |
-| Muốn tách workload teams vì bảo mật | Dedicated nodes, taints/RBAC/network policy | Threat model và policy enforcement |
-| Có PVC zonal | Storage topology/volume-aware scheduling | PV/PVC, CSI constraints |
-| Một node agent trên mọi node | DaemonSet | Agent health, node eligibility |
+| API replicas prefer separate nodes yet must run on small clusters | Preferred `podAntiAffinity` by hostname | Test on single-node cluster |
+| Every replica strictly on a separate node to cut correlated failures | Hard `podAntiAffinity` by hostname | Enough eligible nodes including rollout surge |
+| Spread many replicas relatively evenly across zones | Topology spread constraints | Skew, eligible zones, SLOs |
+| Worker strictly on same node as upstream Pod | Hard `podAffinity` by hostname | Stable upstream placement and capacity |
+| Worker prefers proximity to cache while able to run elsewhere | Preferred `podAffinity` | Latency benchmarks |
+| Restrict Pod to SSD/GPU nodes | Node affinity/selector plus device resource requests | Node labels, device plugin, allocatable |
+| Isolate team workloads for security | Dedicated nodes, taints/RBAC/network policy | Threat model and policy enforcement |
+| Zonal PVC attached | Storage topology / volume-aware scheduling | PV/PVC, CSI constraints |
+| One agent on every node | DaemonSet | Agent health, node eligibility |
 
-### 20.3. Review manifest trước production
+### 20.3. Pre-Production Manifest Review
 
-- `labelSelector` có chọn đúng nhóm Pod không, có vô tình match workload khác?
-- Namespace scope có đúng không?
-- `topologyKey` node label có tồn tại trên toàn bộ candidate nodes?
-- `required` thực sự bắt buộc về chức năng hay chỉ đang tối ưu?
-- `preferred.weight` có được hiểu là điểm ưu tiên thay vì hard guarantee?
-- Requests, taints, node affinity và PVC topology có tạo giao rỗng?
-- Có đủ node/zone cho max replicas, HPA peak và rolling update?
-- Pod labels có được ổn định giữa các revision?
-- App có xử lý cross-node/cross-zone networking và reconnect?
-- Có cảnh báo Pending/FailedScheduling và kiểm tra rollout?
-- Có phương án rollback constraint nếu gây mất capacity không?
-- Có người phụ trách policy và runbook xử lý outage?
+- Does `labelSelector` target the exact Pod group without matching unrelated workloads?
+- Is the namespace scope accurate?
+- Does the `topologyKey` node label exist across all candidate nodes?
+- Is `required` truly functionally mandatory rather than an optimization?
+- Is `preferred.weight` understood as scoring preference rather than a hard guarantee?
+- Do requests, taints, node affinity, and PVC topology leave a non-empty intersection?
+- Are there enough nodes/zones for max replicas, HPA peaks, and rolling updates?
+- Do Pod labels stay stable across revisions?
+- Does the app handle cross-node/cross-zone networking and reconnects?
+- Are alerts set up for Pending/`FailedScheduling` and rollout progress?
+- Is there a constraint rollback plan if capacity tightens?
+- Is there an owner and outage runbook for the policy?
 
-### 20.4. Kiểm chứng sau rollout
+### 20.4. Post-Rollout Verification
 
-Đừng chỉ nhìn `kubectl rollout status`:
+Look beyond `kubectl rollout status`:
 
 ```bash
 kubectl -n pod-placement-lab get deployments
@@ -1593,235 +1593,235 @@ kubectl -n pod-placement-lab get pods -o wide
 kubectl get nodes -L kubernetes.io/hostname,topology.kubernetes.io/zone
 ```
 
-Đối với production, bổ sung metrics về số Pods/zone, availability của Service endpoints, error rate, latency, resource pressure, scheduler latency và các sự cố node/zone. **Đặt Pod đúng topology không tự chứng minh ứng dụng đang phục vụ đúng SLO.**
+In production, also track Pod counts per zone, Service endpoint availability, error rates, latency, resource pressure, scheduler latency, and node/zone incidents. **Placing Pods in the right topology does not by itself prove the application meets its SLOs.**
 
 ---
 
-## 21. Bài tập tình huống để tự luyện
+## 21. Practice Scenarios
 
-### Bài 1 — Cùng node với cache
+### Exercise 1 — Same Node as Cache
 
-Backend cache có một Pod ở `worker-b`; frontend có hard podAffinity theo `kubernetes.io/hostname` với selector cache.
+A backend cache has a Pod on `worker-b`; frontend has hard `podAffinity` by `kubernetes.io/hostname` matching the cache selector.
 
-**Hỏi:** Frontend được đặt trên node nào nếu chỉ xét quan hệ affinity?
+**Question:** Which node is frontend placed on considering affinity alone?
 
-**Định hướng:** Node thuộc cùng hostname domain với cache, thông thường là `worker-b`, nhưng vẫn phải qua resource requests, taints, node affinity và các ràng buộc khác.
+**Answer Hint:** The node sharing the cache's hostname domain—normally `worker-b`—though it must still pass resource requests, taints, node affinity, and other constraints.
 
-### Bài 2 — Hai replicas trên một node
+### Exercise 2 — Two Replicas on One Node
 
-Deployment có hai replicas và hard podAntiAffinity cùng `app=web` theo hostname, cluster chỉ có một node schedulable.
+A Deployment has two replicas and hard `podAntiAffinity` for `app=web` by hostname on a cluster with only one schedulable node.
 
-**Hỏi:** Có bao nhiêu Pod có thể chạy?
+**Question:** How many Pods can run?
 
-**Định hướng:** Thường một Pod schedule được, Pod còn lại Pending. Đừng giảm hard rule nếu yêu cầu failure isolation là bắt buộc.
+**Answer Hint:** Normally one Pod schedules while the second stays Pending. Do not weaken the hard rule if failure isolation is mandatory.
 
-### Bài 3 — Hai zones, ba replicas
+### Exercise 3 — Two Zones, Three Replicas
 
-Node trải trên zone A/B, Deployment ba replicas có hard podAntiAffinity theo zone.
+Nodes span zones A and B; a three-replica Deployment uses hard `podAntiAffinity` by zone.
 
-**Hỏi:** Có chắc ba Pod đều Ready không?
+**Question:** Are all three Pods guaranteed to become Ready?
 
-**Định hướng:** Không. Với chỉ hai eligible zones, một replica có thể không có zone thứ ba thỏa hard rule.
+**Answer Hint:** No. With only two eligible zones, one replica lacks a third zone satisfying the hard rule.
 
-### Bài 4 — Preferred weight 100
+### Exercise 4 — Preferred Weight 100
 
-Pod ưu tiên colocate với cache, `weight: 100`, nhưng được đặt ở zone không chứa cache.
+A Pod prefers co-location with cache using `weight: 100`, yet gets placed in a zone without the cache.
 
-**Hỏi:** Scheduler có nhất thiết lỗi?
+**Question:** Is the scheduler necessarily buggy?
 
-**Định hướng:** Không. Preferred là scoring, node khác có thể thắng sau khi xét các plugin/constraints khác.
+**Answer Hint:** No. Preferred is scoring; another node can win after other plugins and constraints are evaluated.
 
-### Bài 5 — Namespace khác nhau
+### Exercise 5 — Different Namespaces
 
-Frontend ở `shop`, backend ở `data`, cùng có nhãn phù hợp nhưng PodAffinityTerm không khai báo namespace.
+Frontend is in `shop` and backend is in `data`, carrying matching labels, yet `PodAffinityTerm` leaves namespace fields unset.
 
-**Hỏi:** Vì sao frontend Pending?
+**Question:** Why is frontend Pending?
 
-**Định hướng:** Mặc định tìm Pod trong namespace của frontend. Cần scope có chủ đích.
+**Answer Hint:** By default it searches only within frontend's namespace. Expand scope deliberately if needed.
 
-### Bài 6 — `namespaceSelector: {}`
+### Exercise 6 — `namespaceSelector: {}`
 
-Một Pod có hard affinity với `app=cache` và namespaceSelector rỗng.
+A Pod has hard affinity to `app=cache` with an empty `namespaceSelector`.
 
-**Hỏi:** Nó có thể bị ảnh hưởng bởi namespace team khác không?
+**Question:** Can another team's namespace affect its placement?
 
-**Định hướng:** Có, vì selector namespace rỗng có thể match mọi namespace; dùng namespace labels/explicit names hẹp hơn.
+**Answer Hint:** Yes, because an empty `namespaceSelector` matches all namespaces; prefer explicit namespace labels or `namespaces` lists.
 
-### Bài 7 — Backend đổi node nhưng frontend không đổi
+### Exercise 7 — Backend Moves Nodes, Frontend Stays Put
 
-Backend Pod ở Node A được thay và chạy ở Node C; frontend đã được đặt trên Node A theo hard affinity.
+A backend Pod on Node A is replaced and lands on Node C; frontend was previously placed on Node A via hard affinity.
 
-**Hỏi:** Vì sao frontend vẫn chạy ở Node A?
+**Question:** Why is frontend still running on Node A?
 
-**Định hướng:** `IgnoredDuringExecution` không ép Pod hiện tại bị evict khi quan hệ thay đổi.
+**Answer Hint:** `IgnoredDuringExecution` does not evict existing Pods when relationships change.
 
-### Bài 8 — HPA tăng replicas nhưng không đạt Ready
+### Exercise 8 — HPA Scales Replicas Without Reaching Ready
 
-HPA tăng từ 3 lên 5; hard anti-affinity mỗi node chỉ một replica, cluster chỉ có bốn eligible nodes.
+HPA scales from 3 to 5; hard anti-affinity permits one replica per node, and only four eligible nodes exist.
 
-**Hỏi:** HPA có tạo thêm capacity vật lý không?
+**Question:** Does HPA create physical node capacity?
 
-**Định hướng:** Không. HPA tăng desired replicas; scheduler vẫn phải tìm node. Có thể cần thêm node hoặc chỉnh chính sách.
+**Answer Hint:** No. HPA raises desired replicas; the scheduler still needs nodes. Add nodes or revise policy.
 
-### Bài 9 — Rolling update bị chặn
+### Exercise 9 — Rolling Update Blocked
 
-Ba Pod v1 chiếm hết ba hostname domains theo hard anti-affinity; Deployment `maxSurge: 1`, `maxUnavailable: 0`.
+Three `v1` Pods occupy all three hostname domains under hard anti-affinity; Deployment uses `maxSurge: 1`, `maxUnavailable: 0`.
 
-**Hỏi:** Tại sao Pod v2 Pending dù CPU/memory còn nhiều?
+**Question:** Why is the `v2` Pod Pending despite ample CPU/memory?
 
-**Định hướng:** Các node đã có Pod match; Pod mới không được colocate, trong khi controller chưa muốn giảm Pod cũ.
+**Answer Hint:** All nodes already host matching Pods; the new Pod cannot co-locate, while the controller avoids removing an old Pod first.
 
-### Bài 10 — Node affinity và podAffinity mâu thuẫn
+### Exercise 10 — Conflicting Node Affinity and PodAffinity
 
-Node A chứa cache và có `pool=data`; frontend bị ràng buộc vào `pool=web`, nhưng hard podAffinity với cache theo hostname.
+Node A hosts cache and has `pool=data`; frontend is constrained to `pool=web` while requiring hard `podAffinity` to cache by hostname.
 
-**Hỏi:** Scheduler có node hợp lệ không?
+**Question:** Does the scheduler have any eligible node?
 
-**Định hướng:** Không, nếu không node nào vừa mang pool web vừa cùng hostname với cache. Cần review lại yêu cầu locality hoặc node pool.
+**Answer Hint:** No, if no node has both `pool=web` and the cache's hostname. Revisit locality or node pool design.
 
-### Bài 11 — Không nên dùng hard anti-affinity ở workload nào?
+### Exercise 11 — Workload Unsuited for Hard Anti-Affinity
 
-Một Job `parallelism=100` chạy ngắn, cluster chỉ có 20 nodes.
+A short-lived Job has `parallelism=100` on a 20-node cluster.
 
-**Hỏi:** Hard one-Pod-per-node có phù hợp không?
+**Question:** Is hard one-Pod-per-node appropriate?
 
-**Định hướng:** Nó giới hạn khả năng chạy đồng thời; cân nhắc soft anti-affinity, topology spread hoặc Job parallelism theo capacity thực.
+**Answer Hint:** It caps concurrency; consider soft anti-affinity, topology spread, or aligning Job parallelism with real capacity.
 
-### Bài 12 — Có nhiều backend ở nhiều nodes
+### Exercise 12 — Multiple Backends Across Multiple Nodes
 
-Backend có ba Pod nằm trên ba nodes khác nhau; frontend hard podAffinity tới `app=backend` theo hostname.
+Backend has three Pods across three distinct nodes; frontend uses hard `podAffinity` to `app=backend` by hostname.
 
-**Hỏi:** Frontend phải nằm cùng node với **cả ba** backend không?
+**Question:** Must frontend share a node with **all three** backends?
 
-**Định hướng:** Không; chỉ cần một quan hệ match phù hợp theo semantics term. Nếu muốn member cụ thể, selector phải đủ rõ.
+**Answer Hint:** No; matching one term against a single qualifying domain suffices. If a specific member is required, tighten the selector.
 
-### Bài 13 — Zone labels chưa được gán
+### Exercise 13 — Missing Zone Labels
 
-Cluster bare-metal không có `topology.kubernetes.io/zone`. Bạn áp dụng anti-affinity theo zone rồi các Pod không schedule như kỳ vọng.
+A bare-metal cluster lacks `topology.kubernetes.io/zone`. You apply zone anti-affinity and Pods fail to schedule as expected.
 
-**Hỏi:** Nên sửa gì?
+**Question:** What should you fix?
 
-**Định hướng:** Kiểm tra topology thật; nhờ platform team quản lý node labels chuẩn. Không tự gắn các zone giả chỉ để Pod chạy.
+**Answer Hint:** Inspect actual topology and ask the platform team to manage accurate node labels. Never invent fake zone labels just to make Pods run.
 
-### Bài 14 — Hard affinity nhưng app vẫn lỗi 503
+### Exercise 14 — Hard Affinity Satisfied Yet App Returns 503
 
-Frontend được đặt cùng node với backend Pod, nhưng gọi Service backend nhận 503.
+Frontend lands on the same node as the backend Pod, yet calling the backend Service returns 503.
 
-**Hỏi:** Có phải affinity bị lỗi?
+**Question:** Is affinity broken?
 
-**Định hướng:** Chưa đủ bằng chứng. Affinity kiểm tra placement, không bảo đảm readiness, Service endpoints, network route hoặc nghiệp vụ backend.
+**Answer Hint:** Insufficient evidence. Affinity governs placement, not readiness, Service endpoints, network routes, or backend health.
 
-### Bài 15 — Có nên dùng PodAntiAffinity như lớp cô lập Secret?
+### Exercise 15 — Using PodAntiAffinity for Secret Isolation?
 
-**Định hướng:** Không. Nó không kiểm soát RBAC, NetworkPolicy, ServiceAccount, host access hay tenant isolation.
+**Answer Hint:** No. It does not control RBAC, NetworkPolicy, ServiceAccounts, host access, or tenant isolation.
 
 ---
 
-## 22. Câu hỏi tự đánh giá và đáp án
+## 22. Self-Assessment Questions and Answers
 
-**1. Pod affinity xét nhãn của ai?**  
-Chọn **Pod khác** qua `labelSelector`, sau đó xét topology label của node chứa Pod matching.
+**1. Whose labels does Pod affinity evaluate?**  
+It selects **other Pods** via `labelSelector`, then inspects topology labels on the nodes hosting matching Pods.
 
-**2. Node affinity và Pod affinity có giống nhau không?**  
-Không. Node affinity đối chiếu nhãn node trực tiếp; Pod affinity tìm Pod matching và topology domain của chúng.
+**2. Are Node affinity and Pod affinity the same?**  
+No. Node affinity evaluates node labels directly; Pod affinity finds matching Pods and checks their nodes' topology domains.
 
-**3. `topologyKey: kubernetes.io/hostname` tương ứng quan hệ gì?**  
-Thông thường là **cùng node/khác node**, nếu mỗi node có hostname label đúng và riêng biệt.
+**3. What relationship does `topologyKey: kubernetes.io/hostname` represent?**  
+Normally **same node / different node**, assuming every node has a distinct, accurate hostname label.
 
-**4. `topologyKey: topology.kubernetes.io/zone` có buộc cùng node không?**  
-Không. Nó xét cùng/khác **zone**; nhiều node có thể cùng zone.
+**4. Does `topologyKey: topology.kubernetes.io/zone` force sharing the exact same node?**  
+No. It checks same/different **zone**; multiple nodes can share a zone.
 
-**5. `requiredDuringSchedulingIgnoredDuringExecution` có tự evict Pod khi topology đổi không?**  
-Không. Nó bắt buộc lúc schedule; sau đó không tự yêu cầu evict vì affinity không còn thỏa.
+**5. Does `requiredDuringSchedulingIgnoredDuringExecution` evict Pods when topology changes?**  
+No. It is enforced at scheduling time; afterward it does not trigger eviction simply because affinity stops matching.
 
-**6. `preferred...weight: 100` có bảo đảm scheduler chọn node đúng preference không?**  
-Không. Đây là preference được scoring cùng các yếu tố khác.
+**6. Does `preferred...weight: 100` guarantee the scheduler picks the preferred node?**  
+No. It is a scoring preference evaluated alongside other plugins and factors.
 
-**7. Vì sao hai frontend trong lab A đều ở cùng node dù có preferred anti-affinity?**  
-Vì hard podAffinity giới hạn chúng vào hostname chứa backend duy nhất; soft anti-affinity không thể vượt qua hard constraint.
+**7. Why did both frontends in Lab A land on the same node despite preferred anti-affinity?**  
+Because hard `podAffinity` restricted them to the single hostname running backend; soft anti-affinity cannot override a hard constraint.
 
-**8. Khi hard anti-affinity tách replicas theo hostname, cần bao nhiêu node cho ba replicas?**  
-Thông thường cần ít nhất **ba eligible hostname domains** với đủ capacity; số node object không đồng nghĩa số node thực sự đủ điều kiện.
+**8. With hard anti-affinity separating replicas by hostname, how many nodes are needed for three replicas?**  
+Normally at least **three eligible hostname domains** with enough capacity; Node object count alone does not equal eligible node count.
 
-**9. Khi không khai báo namespace trong PodAffinityTerm, scope mặc định là đâu?**  
-Namespace của Pod đang được schedule.
+**9. When no namespace is listed in PodAffinityTerm, what is the default scope?**  
+The namespace of the Pod being scheduled.
 
-**10. `namespaceSelector` match Pod labels hay Namespace labels?**  
-Match **Namespace labels**; `labelSelector` match **Pod labels**.
+**10. Does `namespaceSelector` match Pod labels or Namespace labels?**  
+It matches **Namespace labels**; `labelSelector` matches **Pod labels**.
 
-**11. `namespaceSelector: {}` thường mang ý nghĩa gì?**  
-Chọn mọi namespace theo LabelSelector rỗng, nếu trường được cấu hình như vậy.
+**11. What does `namespaceSelector: {}` normally mean?**  
+It selects all namespaces as an empty LabelSelector when configured that way.
 
-**12. Nếu backend chưa schedule, frontend hard podAffinity có chắc được đặt không?**  
-Không. Có thể chưa có Pod matching với topology domain, nên frontend phải chờ.
+**12. If backend is not scheduled yet, can frontend with hard `podAffinity` still be placed?**  
+No. There is no matching Pod with a topology domain yet, so frontend must wait.
 
-**13. Pod frontend Running có bảo đảm backend ứng dụng Ready không?**  
-Không. Affinity không thay readiness/liveness, Service và kiểm thử kết nối.
+**13. Does a Running frontend Pod guarantee the backend application is Ready?**  
+No. Affinity does not replace readiness/liveness probes, Services, or connectivity checks.
 
-**14. Có thể kết hợp nodeAffinity và podAffinity không?**  
-Có, nhưng các hard constraints cần có **giao node hợp lệ**; mâu thuẫn sẽ gây Pending.
+**14. Can `nodeAffinity` and `podAffinity` be combined?**  
+Yes, though hard constraints must have a **non-empty intersection of eligible nodes**; conflicts cause Pending.
 
-**15. Vì sao hard podAntiAffinity có thể chặn rolling update với `maxSurge: 1`?**  
-Pod cũ chiếm tất cả topology domains; Pod mới cùng selector không có domain hợp lệ cho tới khi có node mới hoặc Pod cũ được gỡ.
+**15. Why can hard `podAntiAffinity` block a rolling update with `maxSurge: 1`?**  
+Old Pods occupy all topology domains; the new Pod sharing the selector has no eligible domain left until a new node arrives or an old Pod terminates.
 
-**16. `podManagementPolicy: Parallel` của StatefulSet có thay ý nghĩa podAffinity không?**  
-Không. Nó là chính sách quản lý thứ tự tạo/xóa Pod của StatefulSet, không thay semantics `required`/`preferred` của scheduler.
+**16. Does StatefulSet `podManagementPolicy: Parallel` alter `podAffinity` semantics?**  
+No. It governs Pod creation/deletion ordering in StatefulSets, not scheduler `required`/`preferred` semantics.
 
-**17. Khi mục tiêu là phân bố mười Pod tương đối đều qua ba zones, nên cân nhắc cơ chế nào?**  
-`topologySpreadConstraints` với skew và domain policy phù hợp, thay vì chỉ hard anti-affinity one-Pod-per-zone.
+**17. When the goal is distributing ten Pods relatively evenly across three zones, which mechanism should be considered?**  
+`topologySpreadConstraints` with appropriate skew and domain policies, rather than one-Pod-per-zone hard anti-affinity.
 
-**18. Nếu Pod bị `FailedScheduling`, nên đọc gì đầu tiên?**  
-`kubectl describe pod`, `PodScheduled` condition, Events, live Pod spec và node labels/resources.
+**18. If a Pod hits `FailedScheduling`, what should you read first?**  
+`kubectl describe pod`, `PodScheduled` condition, Events, live Pod spec, and node labels/resources.
 
-**19. Anti-affinity có bảo đảm workload an toàn trước node/zone outage không?**  
-Không tuyệt đối. Nó chỉ tác động placement; availability còn phụ thuộc số replicas, health, storage, quorum, network và capacity phục hồi.
+**19. Does anti-affinity guarantee complete safety against node or zone outages?**  
+Not completely. It affects placement only; availability still depends on replica count, health, storage, quorum, networking, and recovery capacity.
 
-**20. Khi nào soft podAffinity hợp lý hơn hard?**  
-Khi co-location chỉ là tối ưu latency/cost và ứng dụng vẫn có thể hoạt động từ node/zone khác.
+**20. When is soft `podAffinity` better than hard?**  
+When co-location only optimizes latency/cost and the application still works from another node or zone.
 
-**21. Có phải tăng node từ hai lên ba luôn giúp Pod Pending do affinity được schedule?**  
-Không. Node mới còn cần đúng topology labels, capacity, taints, node affinity, volume topology và mọi ràng buộc hard khác.
+**21. Does adding a third node always unblock a Pending Pod affected by affinity?**  
+No. The new node must also carry right topology labels, capacity, tolerated taints, node affinity match, volume topology, and all other hard constraints.
 
-**22. Vì sao không nên dùng selector `app=api` quá rộng trong multi-tenant cluster?**  
-Có thể vô tình match Pod không liên quan, tạo dependency placement và tác động tới scheduling ở team khác.
+**22. Why avoid a broad selector like `app=api` in multi-tenant clusters?**  
+It can inadvertently match unrelated Pods, creating placement coupling and affecting scheduling across teams.
 
 ---
 
-## 23. Tổng kết, quy trình kiểm tra và dọn lab
+## 23. Summary, Verification Workflow, and Lab Cleanup
 
-### 23.1. Bảng ghi nhớ cốt lõi
+### 23.1. Core Quick Reference
 
-| Bạn muốn... | Dùng... | Bằng chứng |
+| You Want To... | Use... | Evidence |
 | --- | --- | --- |
-| Đặt Pod gần workload backend | `podAffinity` | Pod labels, node topology, `NODE` |
-| Tránh colocate với workload khác | `podAntiAffinity` | Pod labels và `NODE`/zone |
-| Ràng buộc bắt buộc lúc schedule | `requiredDuringSchedulingIgnoredDuringExecution` | Pod `Pending` nếu không có node hợp lệ |
-| Chỉ gợi ý vị trí | `preferredDuringSchedulingIgnoredDuringExecution` + `weight` | Node scoring, có thể không được thỏa |
-| Cùng node | `topologyKey: kubernetes.io/hostname` | Hostname label của node |
-| Cùng/khác zone | `topologyKey: topology.kubernetes.io/zone` | Zone label của node |
-| Quan hệ chỉ trong namespace | Bỏ trống trường namespace scope | Pod matching cùng namespace |
-| Quan hệ tới namespace cụ thể | `namespaces` hoặc `namespaceSelector` | Namespace metadata/labels |
-| Cân bằng số replica giữa zones | `topologySpreadConstraints` | Skew và eligible domains |
-| Khắc phục Pod Pending | Đọc `FailedScheduling` và tính giao hard constraints | Events, spec live, node capacity |
+| Place a Pod near a backend workload | `podAffinity` | Pod labels, node topology, `NODE` |
+| Avoid co-locating with another workload | `podAntiAffinity` | Pod labels and `NODE`/zone |
+| Enforce a hard constraint at schedule time | `requiredDuringSchedulingIgnoredDuringExecution` | Pod `Pending` if no eligible node exists |
+| Suggest a placement preference | `preferredDuringSchedulingIgnoredDuringExecution` + `weight` | Node scoring; may not always be honored |
+| Same node | `topologyKey: kubernetes.io/hostname` | Node hostname label |
+| Same/different zone | `topologyKey: topology.kubernetes.io/zone` | Node zone label |
+| Scope within same namespace | Leave namespace scope unset | Matching Pods in same namespace |
+| Scope to specific namespaces | `namespaces` or `namespaceSelector` | Namespace metadata/labels |
+| Balance replica counts across zones | `topologySpreadConstraints` | Skew and eligible domains |
+| Diagnose Pending Pods | Read `FailedScheduling` and compute hard constraint intersection | Events, live spec, node capacity |
 
-### 23.2. Quy trình kiểm tra nhanh
+### 23.2. Quick Verification Workflow
 
 ```text
-1. Xác định mục tiêu thật: latency, failure domain, HA, cost?
-2. Chọn Pod labels và namespace scope không match nhầm
-3. Chọn topologyKey đúng: hostname hoặc zone có nhãn thật
-4. Quyết định hard vs preferred theo SLO và fallback
-5. Tính eligible nodes khi kết hợp requests, taints, PVC và node affinity
-6. Kiểm tra scale peak, HPA và rolling update maxSurge
-7. Dry-run schema/admission, apply trên lab, xem PodScheduled/Events
-8. Đối chiếu node của từng Pod với topology/node labels
-9. Test ứng dụng, Service, readiness và fault tolerance độc lập với placement
-10. Ghi nguồn manifest, monitoring, runbook và phương án rollback
+1. Identify the real goal: latency, failure domain, HA, cost?
+2. Choose Pod labels and namespace scope to avoid accidental matches
+3. Pick accurate topologyKey: hostname or zone with real labels
+4. Decide hard vs. preferred based on SLO and fallback needs
+5. Calculate eligible nodes combining requests, taints, PVC, and node affinity
+6. Check peak scale, HPA, and rolling update maxSurge
+7. Dry-run schema/admission, apply in lab, inspect PodScheduled/Events
+8. Cross-check each Pod's node against topology/node labels
+9. Test app, Service, readiness, and fault tolerance independently of placement
+10. Document manifest source, monitoring, runbooks, and rollback plan
 ```
 
-### 23.3. Dọn dẹp tài nguyên lab
+### 23.3. Clean Up Lab Resources
 
-Xác nhận đúng cluster, namespace, các resource trước khi xóa:
+Verify cluster, namespace, and resources before deleting:
 
 ```bash
 kubectl config current-context
@@ -1830,7 +1830,7 @@ kubectl -n pod-placement-lab get deployments,pods,services
 kubectl -n pod-placement-lab get persistentvolumeclaims
 ```
 
-Xóa riêng Deployment của bài:
+Delete only this lesson's Deployments:
 
 ```bash
 kubectl -n pod-placement-lab delete deployment placement-backend
@@ -1839,30 +1839,30 @@ kubectl -n pod-placement-lab delete deployment placement-spread-hard \
   --ignore-not-found
 ```
 
-Nếu namespace **hoàn toàn do bạn tạo và không chứa tài nguyên dùng chung/dữ liệu cần giữ**, có thể xóa toàn bộ:
+Only if the namespace **was created solely by you and holds no shared resources or data to keep**, delete the namespace:
 
 ```bash
 kubectl delete namespace pod-placement-lab
 ```
 
-**Cảnh báo:** Xóa namespace sẽ xóa các tài nguyên namespaced bên trong, kể cả các loại không được `kubectl get all` liệt kê. Không dùng trên namespace shared/production và không xóa PVC/PV của workload dữ liệu ngoài kế hoạch.
+**Warning:** Deleting a namespace deletes all namespaced resources inside it, including resource types omitted by `kubectl get all`. Never run this on shared/production namespaces or delete data workload PVCs/PVs outside a plan.
 
-### 23.4. Kết luận
+### 23.4. Conclusion
 
-**Pod affinity** diễn đạt quan hệ “đặt gần Pod có đặc điểm X”; **pod anti-affinity** diễn đạt “tránh cùng topology domain với Pod có đặc điểm X”. Hai cơ chế sử dụng **Pod labels, namespace scope và node topology labels**, không dựa trên tên Deployment hay Service. `required` là điều kiện scheduling bắt buộc; `preferred` là scoring có thể không đạt; `IgnoredDuringExecution` không tự re-balance Pod sau khi chúng đã chạy.
+**Pod affinity** expresses "place near Pods with trait X"; **pod anti-affinity** expresses "avoid sharing a topology domain with Pods with trait X." Both mechanisms rely on **Pod labels, namespace scope, and node topology labels**, not Deployment or Service names. `required` is a mandatory scheduling constraint; `preferred` is scoring that may not be satisfied; `IgnoredDuringExecution` does not rebalance already-running Pods.
 
-Với workload cần HA, hãy coi placement là **một lớp của thiết kế chịu lỗi**, bên cạnh replica count, capacity, storage/quorum, Service endpoints, readiness, observability và rollout strategy. Những ràng buộc hard không khả thi có thể làm Pod Pending, nhất là khi HPA tăng replicas hoặc rolling update cần surge. Chọn đúng công cụ theo mục tiêu: **podAffinity để gần workload khác, podAntiAffinity để tránh workload khác, nodeAffinity để chọn node, topologySpreadConstraints để phân bố**.
+For workloads needing HA, treat placement as **one layer of resilient design**, alongside replica counts, capacity, storage/quorum, Service endpoints, readiness, observability, and rollout strategies. Unsatisfiable hard constraints leave Pods Pending—especially during HPA scale-ups or rolling update surges. Pick the right tool for the job: **`podAffinity` to co-locate with other workloads, `podAntiAffinity` to stay apart from other workloads, `nodeAffinity` to filter nodes, and `topologySpreadConstraints` to spread evenly**.
 
-### Tài liệu tham khảo
+### References
 
-- [Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — Pod affinity, anti-affinity, node affinity và điều kiện scheduling.
-- [Inter-Pod Affinity and Anti-Affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity) — Hard/preferred terms, namespaceSelector, topologyKey.
+- [Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — Pod affinity, anti-affinity, node affinity, and scheduling constraints.
+- [Inter-Pod Affinity and Anti-Affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#inter-pod-affinity-and-anti-affinity) — Hard/preferred terms, `namespaceSelector`, `topologyKey`.
 - [Pod Topology Spread Constraints](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/) — Skew, eligible domains, zone/node spreading.
-- [Kubernetes Scheduler](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/) — Filter và score.
+- [Kubernetes Scheduler](https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/) — Filter and score.
 - [Well-Known Labels, Annotations and Taints](https://kubernetes.io/docs/reference/labels-annotations-taints/) — Topology/hostname labels.
-- [Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) — Tương tác với eligible nodes.
-- [Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Requests và node capacity.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rolling update, surge và Pod templates.
-- [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — Pod identity và scheduling trong stateful workloads.
-- [Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) — PDB và voluntary disruptions.
-- [kubectl describe](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_describe/) — Xem Pod Events, scheduler messages.
+- [Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) — Interaction with eligible nodes.
+- [Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — Requests and node capacity.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rolling updates, surge, and Pod templates.
+- [StatefulSets](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/) — Pod identity and scheduling in stateful workloads.
+- [Pod Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) — PDBs and voluntary disruptions.
+- [kubectl describe](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_describe/) — Viewing Pod Events and scheduler messages.

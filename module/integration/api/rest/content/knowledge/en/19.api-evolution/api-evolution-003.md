@@ -1,41 +1,41 @@
-# Đổi tên, đổi kiểu, siết validation và bỏ trường
+# Renaming Fields, Changing Types, Tightening Validation, and Removing Fields
 
-> **Chương:** Tiến hóa API  
-> **Module:** `INTEGRATION_API_REST` — thiết kế REST API dựa trên resource, URI, phương thức và mã trạng thái HTTP; thực hành hợp đồng dữ liệu, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+> **Chapter:** API Evolution  
+> **Module:** `INTEGRATION_API_REST` — REST API design grounded in resources, URIs, HTTP methods, and status codes; practicing data contracts, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent technologies.
 
-Một API dùng trong sản phẩm thật sẽ thay đổi: `customerName` được đổi thành `buyerName`, số tiền cần độ chính xác lớn hơn, giới hạn `quantity` phải siết từ 100 xuống 20 và một trường chứa thông tin cá nhân cần ngừng cung cấp. Những thay đổi tưởng như chỉ sửa vài dòng DTO lại có thể khiến mobile client cũ mất dữ liệu, SDK không parse được JSON hoặc request đang hợp lệ bỗng nhận `422`.
+A production API will change: `customerName` is renamed to `buyerName`, monetary values require higher precision, `quantity` limits must tighten from 100 down to 20, and a field carrying personal data must be retired. Changes that look like a few lines in a DTO can cause old mobile clients to lose data, SDKs to fail JSON parsing, or previously valid requests to suddenly receive `422`.
 
-**Tiến hóa API** là thay đổi hợp đồng giữa các bên có thể phát hành ở thời điểm khác nhau. Mục tiêu không phải “không bao giờ breaking change”, mà là **phân loại đúng tác động, chuyển đổi có kiểm soát và có bằng chứng mọi client quan trọng đã sẵn sàng**. Bài này đi sâu vào bốn thao tác: đổi tên, đổi kiểu, siết validation và bỏ trường; tập trung HTTP/JSON, OpenAPI 3.1, Java/Spring, bảo mật và kiểm thử.
+**API evolution** is changing a contract between parties that release at different times. The goal is not "never make a breaking change," but rather **accurately classifying impact, transitioning in a controlled manner, and having evidence that every critical client is ready**. This lesson examines four operations in depth: renaming, changing types, tightening validation, and removing fields; focusing on HTTP/JSON, OpenAPI 3.1, Java/Spring, security, and testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích tương thích theo **chiều request và response**, biết vì sao “thêm field là an toàn” không đúng trong mọi trường hợp.
-2. Lập kế hoạch **expand → migrate → contract** khi đổi tên field mà nhiều client đang sử dụng.
-3. Nhận diện các rủi ro khi đổi JSON type, phạm vi số, đơn vị tiền tệ và nullability; chọn giải pháp versioning khi cần.
-4. Đánh giá tác động khi siết `required`, `min/max`, `enum`, pattern hoặc chính sách field lạ.
-5. Gỡ bỏ trường qua deprecation, telemetry, thay thế, thông báo và kiểm thử tương thích; xử lý ngoại lệ khẩn cấp do bảo mật.
-6. Minh họa DTO/validation với Spring Boot và cách mô tả giai đoạn chuyển tiếp bằng OpenAPI 3.1.
-7. Viết contract tests, consumer tests, migration checklist và rollback plan cho từng loại thay đổi.
+1. Analyze compatibility across **request and response directions**, understanding why "adding a field is safe" does not always hold.
+2. Plan **expand → migrate → contract** when renaming a field actively used by multiple clients.
+3. Identify risks when changing JSON types, numeric ranges, currency units, and nullability; choose versioning when required.
+4. Assess the impact of tightening `required`, `min/max`, `enum`, patterns, or unknown-field policies.
+5. Remove fields via deprecation, telemetry, replacement, communication, and compatibility testing; handle urgent security exceptions.
+6. Implement DTOs/validation with Spring Boot and model transition phases in OpenAPI 3.1.
+7. Write contract tests, consumer tests, migration checklists, and rollback plans for each change type.
 
-## 1. Hai chiều hợp đồng: request và response
+## 1. Two Contract Directions: Request and Response
 
-Ở **chiều request**, server đọc payload do client gửi. Ở **chiều response**, client đọc representation server trả về. Tương thích cần kiểm tra **cả hai**:
+In the **request direction**, the server reads payloads sent by clients. In the **response direction**, clients read representations returned by the server. Compatibility must be checked in **both**:
 
-| Thay đổi | Request cũ tới server mới | Client cũ đọc response mới |
+| Change | Old request to new server | Old client reading new response |
 | --- | --- | --- |
-| Thêm input field tùy chọn | Thường ổn nếu server vẫn chấp nhận payload cũ. | Không ảnh hưởng trực tiếp. |
-| Thêm output field | Không ảnh hưởng trực tiếp. | Có thể vỡ nếu client từ chối unknown properties. |
-| Đổi tên `customerName` → `buyerName` | Vỡ nếu ngừng nhận tên cũ. | Vỡ nếu ngừng phát tên cũ. |
-| Đổi JSON number → string | Vỡ nếu chỉ nhận kiểu mới. | Vỡ khi DTO cũ đòi number. |
-| Giảm maximum từ 100 xuống 20 | Request 21–100 bị từ chối dù từng hợp lệ. | Không nhất thiết vỡ cấu trúc, nhưng đổi hành vi. |
-| Bỏ output field | Không ảnh hưởng input. | Có thể làm null/crash hoặc sai business logic. |
-| Bỏ input field | Client cũ gửi field có thể bị từ chối. | Không ảnh hưởng trực tiếp. |
+| Add optional input field | Usually fine if server still accepts old payload. | No direct impact. |
+| Add output field | No direct impact. | Can break if client rejects unknown properties. |
+| Rename `customerName` → `buyerName` | Breaks if old name stops being accepted. | Breaks if old name stops being emitted. |
+| Change JSON number → string | Breaks if only new type is accepted. | Breaks when old DTO expects number. |
+| Lower maximum from 100 to 20 | Requests 21–100 rejected despite previously being valid. | Does not necessarily break structure, but changes behavior. |
+| Remove output field | No impact on input. | Can cause nulls/crashes or wrong business logic. |
+| Remove input field | Old client sending the field may be rejected. | No direct impact. |
 
-Đánh giá theo ba lớp: **wire compatibility** (URI, HTTP status, media type, JSON shape), **semantic compatibility** (ý nghĩa, đơn vị, validation) và **operational compatibility** (deploy khác thời điểm, SDK cũ, mobile offline, cache/proxy). JSON Schema diff phát hiện nhiều thay đổi nhưng **không biết consumer đang phụ thuộc trường nào**.
+Evaluate across three layers: **wire compatibility** (URI, HTTP status, media type, JSON shape), **semantic compatibility** (meaning, units, validation), and **operational compatibility** (asynchronous deployments, old SDKs, offline mobile apps, caches/proxies). JSON Schema diffs detect many changes, yet **do not know which fields consumers actually rely on**.
 
-## 2. Tình huống thực hành: API đơn hàng
+## 2. Practical Scenario: Orders API
 
 ```http
 HTTP/1.1 200 OK
@@ -44,39 +44,39 @@ Content-Type: application/json
 {"id":42,"customerName":"Lan","totalMinor":259000,"quantity":5,"status":"PAID"}
 ```
 
-Nhóm muốn đổi `customerName` → `buyerName`; thêm biểu diễn tiền an toàn cho số lớn; siết `quantity` từ 1–100 xuống 1–20; rồi bỏ field cũ. Ngoài ra, tên người mua chỉ được trả cho caller đủ quyền.
+The team wants to rename `customerName` → `buyerName`; add a money representation safe for large numbers; tighten `quantity` from 1–100 to 1–20; and eventually remove the old field. Furthermore, the buyer's name must only be returned to callers with sufficient permissions.
 
-**Không phát hành tất cả thay đổi trong một bước.** Mỗi thay đổi cần biết client bị ảnh hưởng, cách chuyển đổi, dấu hiệu adoption, error contract và rollback. Giữ riêng trường hợp bảo mật khẩn cấp: không vì “backward compatibility” mà tiếp tục trả PII cho người không có quyền.
+**Do not ship all changes in a single step.** For each change, know which clients are impacted, the transition path, adoption signals, error contract, and rollback. Keep emergency security cases separate: never continue leaking PII to unauthorized callers in the name of "backward compatibility."
 
-## 3. Đổi tên field: đừng thay thế ngay lập tức
+## 3. Renaming a Field: Do Not Replace Immediately
 
-Một cách làm gây breaking change:
+An approach that causes a breaking change:
 
 ```json
 {"buyerName":"Lan"}
 ```
 
-Nếu client cũ chỉ đọc `customerName`, nó có thể nhận null, crash hoặc hiển thị trống. Nếu server mới không nhận `customerName` trong request, các phiên bản mobile không cập nhật sẽ bị từ chối.
+If an old client only reads `customerName`, it may receive null, crash, or display blank text. If the new server stops accepting `customerName` in requests, un-updated mobile versions will be rejected.
 
-### 3.1 Expand → migrate → contract
+### 3.1 Expand → Migrate → Contract
 
 ```mermaid
 flowchart LR
-    A["Giai đoạn 1<br/>Old-only"] --> B["Expand<br/>Nhận old/new;<br/>trả old/new khi an toàn"]
-    B --> C["Migrate<br/>Client ưu tiên new;<br/>đo việc dùng old"]
-    C --> D{"Đã đủ điều kiện<br/>ngừng old?"}
-    D -- "Chưa" --> C
-    D -- "Có" --> E["Contract<br/>Bỏ old sau thông báo,<br/>kiểm thử và version policy"]
+    A["Phase 1<br/>Old-only"] --> B["Expand<br/>Accept old/new;<br/>return old/new when safe"]
+    B --> C["Migrate<br/>Clients prefer new;<br/>measure old usage"]
+    C --> D{"Ready to<br/>retire old?"}
+    D -- "No" --> C
+    D -- "Yes" --> E["Contract<br/>Remove old after notice,<br/>testing, and version policy"]
 ```
 
-| Giai đoạn | Server nhận request | Server trả response | Client |
+| Phase | Server accepts request | Server returns response | Client |
 | --- | --- | --- | --- |
-| Trước thay đổi | `customerName` | `customerName` | Chỉ biết tên cũ. |
-| **Expand** | `customerName` **hoặc** `buyerName`. | Hai field cùng giá trị **nếu dual-write response được cho phép**. | Client cũ vẫn hoạt động; client mới bắt đầu đọc `buyerName`. |
-| **Migrate** | Tiếp tục nhận hai tên; ghi telemetry tên cũ. | Vẫn giữ khả năng của client cũ, hoặc chọn representation theo version đã công bố. | Cập nhật SDK/app, phát hành, kiểm tra adoption. |
-| **Contract** | Chỉ còn `buyerName` theo version mới. | Bỏ `customerName` đúng lịch/chính sách. | Client đã đổi và test thành công. |
+| Before change | `customerName` | `customerName` | Knows only old name. |
+| **Expand** | `customerName` **or** `buyerName`. | Both fields with identical value **if dual-write response is permitted**. | Old clients keep working; new clients start reading `buyerName`. |
+| **Migrate** | Continues accepting both names; logs telemetry on old name. | Preserves old client compatibility, or selects representation by published version. | Updates SDK/app, releases, verifies adoption. |
+| **Contract** | Only `buyerName` under new version. | Drops `customerName` per schedule/policy. | Clients migrated and tested successfully. |
 
-Ví dụ response chuyển tiếp:
+Transition response example:
 
 ```json
 {
@@ -87,62 +87,62 @@ Ví dụ response chuyển tiếp:
 }
 ```
 
-**Hai field phải được lấy từ một nguồn dữ liệu có thẩm quyền**, không để một field được cập nhật mà field kia bị cũ. Với hệ thống có strict client từ chối unknown field, việc **thêm** `buyerName` cũng có thể phá tương thích. Khi đó chọn **versioned representation** hoặc thương lượng media type thay vì giả định dual-write an toàn.
+**Both fields must be sourced from one authoritative data source**, never allowing one field to be updated while the other goes stale. In systems with strict clients rejecting unknown fields, even **adding** `buyerName` can break compatibility. In that case, choose a **versioned representation** or media type negotiation instead of assuming dual-write is safe.
 
-### 3.2 Nếu client gửi cả hai tên?
+### 3.2 What If a Client Sends Both Names?
 
-Request chuyển tiếp:
+Transition request:
 
 ```json
 {"customerName":"Lan","buyerName":"Mai"}
 ```
 
-Không được âm thầm chọn field xuất hiện sau cùng, vì thứ tự property JSON không nên quyết định nghiệp vụ. Quy định một chính sách rõ:
+Never silently pick whichever field appears last, because JSON property order must not dictate business outcomes. Define one explicit policy:
 
-- Chỉ cho gửi **một trong hai tên**; gửi cả hai thì `400 Bad Request` với `AMBIGUOUS_FIELD_ALIAS`.
-- Hoặc cho cả hai **nếu giá trị bằng nhau sau chuẩn hóa**; khác nhau thì từ chối. Cần nêu chuẩn hóa nào được chấp nhận (trim/case/Unicode) để tránh hiểu sai tên người.
+- Allow sending **only one of the two names**; sending both returns `400 Bad Request` with `AMBIGUOUS_FIELD_ALIAS`.
+- Or allow both **only if values match after normalization**; reject mismatches. Specify which normalization applies (trim/case/Unicode) to avoid misinterpreting personal names.
 
-Đối với API minh họa, ta chọn chính sách đầu: **exactly one**. Nó dễ mô tả bằng JSON Schema `oneOf`, dễ test và tránh ambiguity. Nếu cả hai đều không có, request thiếu input và phải trả lỗi validation theo hợp đồng.
+For the illustrative API, we choose the first policy: **exactly one**. It is simple to describe with JSON Schema `oneOf`, easy to test, and avoids ambiguity. If both are absent, the request lacks input and must return a validation error per contract.
 
-### 3.3 Mã lỗi và telemetry
+### 3.3 Error Codes and Telemetry
 
-Khi payload sai, dùng `400` cho dạng cấu trúc nhập nhằng hoặc `422` cho validation nội dung theo quy ước nhất quán; không dùng `409` chỉ vì hai tên trường xung đột trong JSON — `409` thường dành cho xung đột với **trạng thái tài nguyên**.
+When payloads are malformed, use `400` for structural ambiguity or `422` for content validation consistently; do not use `409` merely because two JSON field names conflict—`409` is typically reserved for conflicts with **resource state**.
 
-Theo dõi `old_name_requests_total` trên route/client version (không ghi tên người dùng vào metric label). Để biết client nào vẫn **đọc** field cũ từ response, telemetry phía server chưa đủ: cần consumer contract tests, danh sách SDK/app phiên bản và phối hợp với chủ các client.
+Track `old_name_requests_total` by route/client version (never put personal names into metric labels). To know which clients still **read** the old field from responses, server telemetry alone is insufficient: combine consumer contract tests, SDK/app version inventories, and coordination with client owners.
 
-## 4. Đổi kiểu field: nguy cơ lớn hơn đổi tên
+## 4. Changing Field Type: Riskier Than Renaming
 
-JSON phân biệt **number** và **string**. Chuyển:
+JSON distinguishes **number** and **string**. Changing:
 
 ```json
 {"totalMinor":259000}
 ```
 
-thành:
+to:
 
 ```json
 {"totalMinor":"259000"}
 ```
 
-là thay đổi kiểu trên wire dù ý nghĩa con số giữ nguyên. Java SDK sinh từ OpenAPI có thể đang dùng `Integer`/`Long`, TypeScript client có thể kỳ vọng `number` và database mapping có thể không chấp nhận `string`.
+is a wire-type change even though the numerical meaning stays identical. A Java SDK generated from OpenAPI may use `Integer`/`Long`, a TypeScript client may expect `number`, and database mappings might reject `string`.
 
-### 4.1 Các kiểu đổi cần đánh giá riêng
+### 4.1 Type Changes Requiring Individual Evaluation
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| `integer → string` | Phá JSON type; client không parse hoặc tính toán sai. |
-| `integer → number` có thập phân | Client cũ mất phần lẻ khi ép về integer hoặc validation chặn. |
-| `int32 → int64` trong OpenAPI | JSON vẫn là number nhưng giá trị mới có thể vượt kiểu số phía client; **không tự coi là an toàn**. |
-| `number` sang giá trị tiền decimal dạng string | Có thể tăng độ chính xác nhưng đổi contract và cách tính toán. |
-| `string → enum` hoặc thu hẹp enum | Các giá trị cũ có thể không còn hợp lệ; SDK sinh enum có thể vỡ. |
-| `string → object` | Thay đổi cấu trúc lớn, client cũ cần migration. |
-| `string` cho phép `null` → không cho `null` | Client cũ từng gửi/nhận null có thể không tương thích. |
+| `integer → string` | Breaks JSON type; clients fail to parse or compute wrongly. |
+| `integer → number` with decimals | Old clients truncate fractional parts when casting to integer, or validation blocks it. |
+| `int32 → int64` in OpenAPI | Still a JSON number, yet new values can overflow client numeric types; **do not assume safe**. |
+| `number` to decimal string money | Increases precision, but changes contract and arithmetic logic. |
+| `string → enum` or narrowing enum | Old values may become invalid; generated enum SDKs can break. |
+| `string → object` | Major structural change; old clients need migration. |
+| Nullable `string` → non-nullable | Old clients sending/receiving null may become incompatible. |
 
-**Số nguyên lớn:** JSON number không tự mang giới hạn `int32/int64`. Nhiều môi trường JavaScript biểu diễn number bằng IEEE-754 binary64; các integer lớn hơn **2^53 − 1** không còn được bảo đảm chính xác. Nếu cần giá trị lớn, hãy chọn format và đơn vị rõ, test cross-language, không đơn giản đổi Java `int` sang `long` rồi tuyên bố tương thích.
+**Large integers:** JSON numbers do not inherently carry `int32/int64` bounds. Many JavaScript runtimes represent numbers as IEEE-754 binary64; integers exceeding **2^53 − 1** lose guaranteed precision. If large values are required, choose clear formats and units, test cross-language behavior, and do not simply swap Java `int` for `long` and declare compatibility.
 
-### 4.2 Thêm field mới có ngữ nghĩa rõ hơn
+### 4.2 Add a New Field with Clearer Semantics
 
-Một lộ trình an toàn hơn cho ví dụ tiền:
+A safer path for the money example:
 
 ```json
 {
@@ -152,14 +152,14 @@ Một lộ trình an toàn hơn cho ví dụ tiền:
 }
 ```
 
-- `totalMinor` giữ contract cũ **chỉ trong phạm vi biểu diễn an toàn của client cũ**.
-- `totalMinorText` được mô tả là chuỗi số nguyên đơn vị nhỏ nhất; client mới parse bằng kiểu số lớn thích hợp.
-- `currency` nói rõ loại tiền và đơn vị, tránh đổi ngầm ý nghĩa.
-- Khi dữ liệu mới **không thể** diễn đạt chính xác qua field cũ, không được ghi giá trị bị cắt, làm tròn hay overflow. Lúc đó có thể cần **versioned endpoint/representation**, thay vì cố duy trì dual-field cho mọi trường hợp.
+- `totalMinor` preserves the old contract **only within the safe representation range of old clients**.
+- `totalMinorText` is documented as an integer string in minor units; new clients parse it using an appropriate big-integer type.
+- `currency` explicitly names currency and unit, avoiding implicit meaning shifts.
+- When new data **cannot** be accurately expressed via the old field, never emit truncated, rounded, or overflowed values. A **versioned endpoint/representation** may be needed rather than forcing dual-fields for every case.
 
-Ví dụ tiền tệ còn phải xử lý **đơn vị nhỏ nhất và làm tròn**, không xem `259000` luôn có cùng ý nghĩa ở mọi currency. Nếu chọn chuỗi decimal như `"2590.00"`, phải định nghĩa scale, dấu âm, quy tắc rounding và locale độc lập với dấu phẩy hiển thị.
+Monetary examples must also account for **minor units and rounding**, never assuming `259000` means the same thing across all currencies. If choosing decimal strings like `"2590.00"`, define scale, negative signs, rounding rules, and locale independence from display commas.
 
-### 4.3 Có nên dùng oneOf số hoặc chuỗi trên cùng field?
+### 4.3 Should `oneOf` Number or String Be Used on the Same Field?
 
 ```yaml
 totalMinor:
@@ -169,11 +169,11 @@ totalMinor:
       pattern: '^[0-9]+$'
 ```
 
-Một hợp đồng nhận **cả số và chuỗi** có thể hữu ích ở chiều request chuyển tiếp, nhưng làm SDK phức tạp, cần quy tắc chuẩn hóa và có thể che lỗi client. Với **response**, server phải chọn một kiểu cho mỗi representation hoặc version; nếu thay đổi ngẫu nhiên giữa number/string sẽ khó cho client cũ. Ưu tiên **field mới**, explicit version hoặc schema contract được thương lượng rõ ràng.
+A contract accepting **both numbers and strings** can be helpful for transitional requests, but complicates SDKs, requires normalization rules, and can mask client bugs. For **responses**, the server must choose one consistent type per representation or version; alternating unpredictably between number and string breaks old clients. Prefer a **new field**, explicit versioning, or clearly negotiated schema contracts.
 
-## 5. Siết validation: một thay đổi hành vi có thể breaking
+## 5. Tightening Validation: A Behavioral Change That Can Break
 
-Giả sử trước đây:
+Suppose previously:
 
 ```yaml
 quantity:
@@ -182,7 +182,7 @@ quantity:
   maximum: 100
 ```
 
-Sau thay đổi:
+After the change:
 
 ```yaml
 quantity:
@@ -191,38 +191,38 @@ quantity:
   maximum: 20
 ```
 
-Request `{"quantity":50}` trước đây hợp lệ, nay bị từ chối. Việc siết giới hạn có thể cần vì an toàn kinh doanh nhưng vẫn là **breaking change đối với client đang gửi 21–100**.
+The request `{"quantity":50}`, previously valid, is now rejected. Tightening bounds may be necessary for business safety, yet it remains a **breaking change for clients sending 21–100**.
 
-### Những loại siết thường gặp
+### Common Forms of Tightening
 
-| Thay đổi | Phía bị ảnh hưởng | Cách kiểm tra |
+| Change | Affected party | How to verify |
 | --- | --- | --- |
-| Optional → required trong request. | Client cũ bỏ field. | Tìm payload thật thiếu field; thử SDK cũ. |
-| Min tăng / max giảm. | Client gửi giá trị từng hợp lệ. | Thống kê phân bố đầu vào, đặc biệt p99/cực trị. |
-| Pattern chặt hơn. | Tên, số điện thoại, mã hàng có format cũ. | So bộ dữ liệu hợp lệ theo phiên bản trước. |
-| Enum bỏ giá trị. | Request hoặc response ở trạng thái cũ. | Consumer test và dữ liệu lưu từ trước. |
-| `null` bị cấm. | Client cũ gửi null để xóa/không biết. | Test absent khác null; đặc biệt JSON Merge Patch. |
-| `additionalProperties: true → false`. | Client gửi extension/field chưa biết. | Xem payload thực, xác định whitelist và ngoại lệ. |
-| Trường hợp lỗi bắt đầu trả `422` thay vì `400`. | Client dựa vào status/code. | Kiểm thử error contract, không chỉ happy path. |
+| Optional → required in request. | Old clients omitting the field. | Search real payloads missing the field; test old SDKs. |
+| Min raised / max lowered. | Clients sending previously valid values. | Analyze input distributions, especially p99/extremes. |
+| Stricter pattern. | Names, phone numbers, SKUs with legacy formats. | Compare against valid datasets from prior versions. |
+| Enum drops a value. | Requests or responses in legacy states. | Consumer tests and historical persisted records. |
+| `null` disallowed. | Old clients sending null to clear/indicate unknown. | Test absent vs. null; especially JSON Merge Patch. |
+| `additionalProperties: true → false`. | Clients sending extensions or unknown fields. | Inspect live payloads; define allowlists and exceptions. |
+| Error case switches from `400` to `422`. | Clients branching on status/code. | Test the error contract, not only the happy path. |
 
-Đừng chỉ đổi OpenAPI `maximum: 20` rồi quên Bean Validation `@Max(100)`. Và đừng chỉ thay `@Max(20)` rồi chưa cập nhật SDK/spec: **runtime và hợp đồng phải đồng bộ**.
+Do not update OpenAPI `maximum: 20` and forget Bean Validation `@Max(100)`. Conversely, do not change `@Max(20)` without updating the SDK/spec: **runtime and contract must stay synchronized**.
 
-### Lộ trình siết validation
+### Validation Tightening Roadmap
 
-1. **Đo trước:** thu thập số request dùng giá trị sắp bị cấm; tránh log raw payload có PII.
-2. **Thông báo sớm:** cập nhật tài liệu và client validation, cảnh báo UX nếu phù hợp.
-3. **Chuyển client:** cập nhật giao diện/SDK, kiểm thử trên dữ liệu thực.
-4. **Kích hoạt server policy:** triển khai theo version hay giai đoạn có giám sát; trường hợp nghiêm trọng về bảo mật cần siết ngay và thông báo.
-5. **Quan sát lỗi:** theo dõi `VALIDATION_FAILED` phân theo constraint, tần suất `4xx` và mục tiêu nghiệp vụ.
-6. **Rollback hoặc khắc phục:** có khả năng khôi phục policy trước (nếu an toàn), sửa dữ liệu tồn đọng và bảo đảm không mất tính đúng đắn.
+1. **Measure first:** count requests using values soon to be forbidden; avoid logging raw payloads containing PII.
+2. **Announce early:** update docs and client-side validation, add UX warnings where suitable.
+3. **Migrate clients:** update UIs/SDKs and test against real data.
+4. **Activate server policy:** roll out by version or monitored phases; critical security issues require immediate tightening with notice.
+5. **Monitor errors:** track `VALIDATION_FAILED` by constraint, `4xx` rates, and business goals.
+6. **Rollback or remediate:** keep ability to restore the previous policy (if safe), fix backlogged data, and preserve correctness.
 
-**Nới lỏng validation** ở request thường dễ tương thích hơn so với siết, nhưng có thể đưa giá trị mới vào response khiến client cũ không hiểu. Ví dụ server chấp nhận trạng thái mới `PENDING_REVIEW` và bắt đầu trả trạng thái đó cho mobile SDK có enum đóng — đây vẫn là nguy cơ breaking.
+**Relaxing validation** on requests is generally easier to keep compatible than tightening, but can introduce new values into responses that old clients fail to understand. For instance, if the server accepts a new status `PENDING_REVIEW` and starts returning it to mobile SDKs with closed enums, that remains a breaking risk.
 
-## 6. Bỏ trường: deprecation không phải xóa ngay
+## 6. Removing Fields: Deprecation Is Not Immediate Deletion
 
-Khi đã có `buyerName`, nhóm muốn dừng phát `customerName`. Đánh dấu `deprecated: true` trong OpenAPI **chỉ là tín hiệu tài liệu**; nó không tự khiến client đổi code hoặc khiến server từ chối trường cũ.
+Once `buyerName` exists, the team wants to stop emitting `customerName`. Marking `deprecated: true` in OpenAPI **is only a documentation signal**; it does not automatically update client code or make the server reject the old field.
 
-Ví dụ:
+Example:
 
 ```yaml
 CustomerOrder:
@@ -236,37 +236,37 @@ CustomerOrder:
       type: string
 ```
 
-### Điều kiện nên đạt trước khi bỏ
+### Conditions to Meet Before Removal
 
-- Có **field thay thế** hoặc giải thích rõ vì sao dữ liệu không còn được cung cấp.
-- Đã công bố **mốc hỗ trợ, mốc ngừng dùng** hoặc version mới, kèm kênh liên hệ và hướng dẫn chuyển đổi.
-- Biết danh sách client quan trọng: web, mobile cũ, đối tác, batch, ứng dụng offline và SDK đã phát hành.
-- Có contract tests của consumer hoặc bằng chứng tương đương rằng client không còn phụ thuộc field.
-- Đã kiểm tra code generator, mapping database/analytics, cache, webhook payload và event schemas liên quan.
-- Có rollback/hotfix hợp lý nếu sau khi bỏ mới phát hiện phụ thuộc chưa biết.
-- Đã xác định retention/logging: việc bỏ field trong JSON không đồng nghĩa xóa khỏi database, logs hay bản lưu khác.
+- A **replacement field** exists, or a clear explanation of why the data is no longer provided.
+- Published **support window, end-of-support date**, or new version, complete with contact channels and migration guides.
+- Inventory of key consumers: web, legacy mobile, partners, batch jobs, offline apps, and released SDKs.
+- Consumer contract tests or equivalent evidence showing clients no longer depend on the field.
+- Checked code generators, database/analytics mappings, caches, webhook payloads, and related event schemas.
+- Practical rollback/hotfix plan in case an unknown dependency surfaces after removal.
+- Defined retention/logging rules: dropping a field from JSON does not mean deleting it from databases, logs, or archives.
 
-### Bảo mật có thể buộc bỏ nhanh
+### Security May Force Rapid Removal
 
-Nếu `customerName` hoặc trường mới chứa dữ liệu cá nhân mà client không có quyền nhận, **không nên kéo dài rò rỉ chỉ để giữ tương thích**. Khi có yêu cầu pháp lý/bảo mật, ưu tiên loại bỏ dữ liệu khỏi response trái quyền, cập nhật threat model và thông báo breaking change theo quy trình xử lý sự cố.
+If `customerName` or a new field contains personal data that a client is not authorized to receive, **do not prolong exposure merely for compatibility**. When security or legal mandates apply, prioritize removing unauthorized data from responses, update the threat model, and notify consumers of the breaking change through incident procedures.
 
-Trường **nhạy cảm** khác field **deprecated**: dù còn được hỗ trợ ở version cũ, quyền truy cập vẫn phải được kiểm tra trên mỗi request. Không áp dụng dual-write rộng rãi cho toàn bộ khách hàng khi trường chỉ nên trả cho một số vai trò.
+A **sensitive** field differs from a **deprecated** field: even while still supported on an old version, access permissions must be enforced on every request. Do not apply broad dual-write responses across all clients when a field is meant only for specific roles.
 
-## 7. Khi nào cần version API mới?
+## 7. When Is a New API Version Needed?
 
-Expand/dual-field thích hợp **chỉ khi** client đã được xác minh chấp nhận representation mới. Nên tách version khi kiểu/ngữ nghĩa cùng field thay đổi, strict parser không nhận field mới, cần chuyển đơn vị, hoặc các giới hạn nghiệp vụ cũ và mới phải song song tồn tại.
+Expand/dual-field works **only when** clients are verified to accept the new representation. Split into a new version when a field's type or semantics change, strict parsers reject new fields, unit conversions are needed, or old and new business rules must coexist concurrently.
 
-| Cách | Ví dụ | Đánh đổi |
+| Approach | Example | Trade-offs |
 | --- | --- | --- |
-| URL version | `/api/v1/orders` và `/api/v2/orders` | Dễ phân biệt, tăng số route và chi phí hỗ trợ. |
-| Content negotiation | `Accept: application/vnd.example.order.v2+json` | Giữ URI; phải cấu hình `Vary: Accept`, ETag và cache đúng. |
-| Cùng endpoint giai đoạn chuyển tiếp | Nhận old/new, dual response có điều kiện. | Giảm URL, tăng complexity và rủi ro strict clients. |
+| URL version | `/api/v1/orders` and `/api/v2/orders` | Clear separation, increases routes and maintenance cost. |
+| Content negotiation | `Accept: application/vnd.example.order.v2+json` | Preserves URI; requires `Vary: Accept`, ETag, and proper caching. |
+| Same endpoint during transition | Accepts old/new, conditional dual response. | Fewer URLs, higher complexity and risk to strict clients. |
 
-Không có quy định HTTP bắt buộc một cách versioning duy nhất. Hãy xác định **v1 được hỗ trợ tới ngày nào**, client chọn version ra sao, cùng request có được trả representation nhất quán không và API có kiểm tra quyền trên mọi version không. Với dữ liệu riêng tư, cache không được trả response của người dùng/version khác.
+No single HTTP rule mandates one versioning style. Define **until what date v1 is supported**, how clients select versions, whether identical requests yield consistent representations, and verify authorization across all versions. For private data, caches must never serve another user's or version's response.
 
-## 8. OpenAPI 3.1: mô tả giai đoạn đổi tên
+## 8. OpenAPI 3.1: Describing a Rename Transition
 
-Ví dụ endpoint `PUT /api/orders/{orderId}/buyer` thay thế thông tin tên người mua. Trong giai đoạn expand, server nhận **chính xác một** trong hai property. Response chuyển tiếp trả cả hai tên khi caller có quyền xem.
+Example endpoint `PUT /api/orders/{orderId}/buyer` replaces the buyer's name. During expand, the server accepts **exactly one** of the two properties. The transition response returns both names when the caller is authorized to view them.
 
 ```yaml
 openapi: 3.1.0
@@ -337,13 +337,13 @@ components:
         buyerName: { type: string }
 ```
 
-`oneOf` với hai nhánh `required` ở đây khiến request gửi **cả hai** hoặc **không có trường nào** đều không hợp lệ. Nếu client/tool generator xử lý `oneOf` kém, hãy thử tương thích của toolchain hoặc chọn versioned contracts rõ ràng; không bỏ kiểm tra server chỉ vì schema đã mô tả.
+Here, `oneOf` with two `required` branches makes requests sending **both** or **neither** invalid. If client/tool generators handle `oneOf` poorly, test toolchain compatibility or choose explicit versioned contracts; never skip server-side checks just because the schema describes the rule.
 
-**Điểm bảo mật:** response chỉ nên trả hai tên cho người có quyền đọc chúng. `BuyerNameView` là projection được kiểm soát, **không phải entity database được serialize thẳng**.
+**Security note:** the response should return both names only to callers authorized to read them. `BuyerNameView` is a controlled projection, **not a directly serialized database entity**.
 
-## 9. Java/Spring: alias và kiểm tra tính nhập nhằng
+## 9. Java/Spring: Aliases and Ambiguity Checks
 
-Jackson hỗ trợ đọc tên cũ bằng `@JsonAlias`:
+Jackson supports reading an old field name via `@JsonAlias`:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -354,9 +354,9 @@ record BuyerRenameRequest(
 ) {}
 ```
 
-`@JsonAlias` dùng cho **deserialization**, không làm response tự chứa cả hai tên. Nếu JSON gửi cả `customerName` và `buyerName`, thứ tự property có thể ảnh hưởng giá trị cuối. Với hợp đồng `oneOf` (chính xác một tên), cần kiểm tra **sự hiện diện của key**, kể cả khi một key chứa JSON `null`.
+`@JsonAlias` applies to **deserialization**; it does not automatically emit both names in responses. If JSON sends both `customerName` and `buyerName`, property order can affect the final value. For a `oneOf` contract (exactly one name), check **key presence**, even when one key holds JSON `null`.
 
-Controller minh họa sau chủ động đọc `JsonNode` để bảo vệ quy tắc đó:
+The following illustrative controller explicitly reads `JsonNode` to enforce that rule:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -368,7 +368,7 @@ import org.springframework.web.server.ResponseStatusException;
 record BuyerNameView(String buyerName, String customerName) {}
 
 interface BuyerService {
-    // Kiểm tra quyền và state của order, ghi bằng transaction.
+    // Check order permissions and state, writing within a transaction.
     String replaceAuthorized(long orderId, String username, String newName);
 }
 
@@ -406,43 +406,43 @@ class BuyerController {
 }
 ```
 
-Đây là skeleton Spring Boot 3: yêu cầu cấu hình Spring Security, authentication không null, error handler và service implementation. Check `body.size()!=1` đồng thời từ chối **unknown fields** theo schema; nếu muốn phát hiện **JSON duplicate keys cùng tên**, còn phải bật strict duplicate detection ở parser. Service phải kiểm tra owner/tenant và không bind input trực tiếp vào JPA entity.
+This is a Spring Boot 3 skeleton: it requires Spring Security configuration, non-null authentication, an error handler, and a service implementation. Checking `body.size()!=1` also rejects **unknown fields** per schema; to catch **duplicate JSON keys with the same name**, enable strict duplicate detection on the parser. The service must verify owner/tenant and never bind input directly onto a JPA entity.
 
-Dual-response được dùng **chỉ khi** consumer cũ đọc được field mới. API production có thể thay `JsonNode` bằng DTO + custom validator/deserializer, kết hợp `@Valid`, `@NotBlank`, `@Size`; tất cả đường old/new phải chịu cùng rules. Đổi kiểu số nên có DTO/version riêng và mapper sang `BigInteger/BigDecimal` nội bộ, kiểm tra overflow, đơn vị và rounding.
+Dual-response is used **only when** old consumers can read the new field. Production APIs can replace `JsonNode` with a DTO + custom validator/deserializer combined with `@Valid`, `@NotBlank`, and `@Size`; both old and new paths must enforce identical rules. Numeric type changes should use separate DTOs/versions mapping into internal `BigInteger`/`BigDecimal`, verifying overflow, units, and rounding.
 
-## 10. Bảo mật và tính đúng đắn khi tiến hóa
+## 10. Security and Correctness During Evolution
 
-Một giai đoạn tương thích ngược kéo dài có thể vô tình tăng bề mặt tấn công:
+An extended backward-compatibility period can inadvertently widen the attack surface:
 
-- **Mass assignment:** nếu client được phép gửi field mới như `role`, `price` hoặc `ownerId`, đừng copy JSON thẳng lên entity. Dùng DTO allowlist và authz theo từng hành động.
-- **Alias bypass validation:** trường cũ và mới phải chịu **cùng validation, quyền và audit**, không có “đường cũ” dễ dãi hơn.
-- **Dual response và PII:** phát hai tên không có nghĩa được trả cho mọi role; chỉ publish các field trong đúng phạm vi quyền.
-- **Unknown fields:** `additionalProperties: false` giúp hợp đồng chặt chẽ nhưng có thể phá client cũ; kiểm tra và đưa ra thời điểm siết rõ. Đừng bỏ qua unknown fields chứa thông tin bảo mật nhạy cảm mà client tưởng đã được xử lý.
-- **Status và thông báo:** khi siết validation, giữ định dạng `application/problem+json`, `code` ổn định; không phản chiếu dữ liệu người mua, token hay raw request trong `detail`/logs.
-- **Caching:** thay đổi response fields có thể yêu cầu ETag/cache invalidation; representation khác nhau theo media type/role phải có cache scope và `Vary` phù hợp.
-- **Dữ liệu lưu trữ:** client cũ có thể gửi record mang kiểu cũ từ offline queue. Migration phải xem cách parse và backfill dữ liệu cũ, không chỉ current web requests.
+- **Mass assignment:** if clients are permitted to send new fields like `role`, `price`, or `ownerId`, do not copy JSON directly onto entities. Use DTO allowlists and per-action authorization.
+- **Alias validation bypass:** old and new fields must undergo **identical validation, permissions, and auditing**—no lenient "legacy path."
+- **Dual responses and PII:** emitting two names does not mean returning them to every role; expose fields strictly within authorized scopes.
+- **Unknown fields:** `additionalProperties: false` tightens contracts but can break old clients; test and publish a clear enforcement date. Never silently ignore unknown fields carrying sensitive security meaning that clients assume were processed.
+- **Statuses and error messages:** when tightening validation, keep `application/problem+json` formatting and stable `code`s; never echo buyer data, tokens, or raw requests in `detail`/logs.
+- **Caching:** changing response fields may require ETag/cache invalidation; representations varying by media type or role require proper cache scoping and `Vary` headers.
+- **Stored data:** old clients may submit legacy-typed records from offline queues. Migrations must account for parsing and backfilling old data, not just live web requests.
 
-Đổi tên trường **không phải** quyền để đổi ngầm giá trị hoặc đơn vị. Một tài liệu “vẫn JSON hợp lệ” nhưng làm sai tổng tiền là lỗi hợp đồng nghiêm trọng hơn lỗi parser rõ ràng.
+Renaming a field is **not** license to silently change values or units. A payload that is "still valid JSON" while miscalculating monetary totals is a worse contract bug than a clear parser error.
 
-## 11. Kiểm thử tương thích với client thật
+## 11. Compatibility Testing Against Real Clients
 
-Test cả **schema diff**, **HTTP runtime** và **consumer contract**:
+Test **schema diffs**, **HTTP runtime**, and **consumer contracts**:
 
-| Test | Trường hợp | Kỳ vọng |
+| Test | Case | Expectation |
 | --- | --- | --- |
-| T01/T02 | PUT chỉ `customerName` / chỉ `buyerName`. | Cùng kết quả hợp lệ, cùng quyền và validation. |
-| T03 | Gửi cả hai key, kể cả một giá trị `null`. | `400`, không ghi; không phụ thuộc thứ tự JSON. |
-| T04 | Không key, blank/null hoặc field lạ. | 4xx theo hợp đồng; không có side effect. |
-| T05 | SDK cũ đọc dual response. | Không crash vì unknown `buyerName`; nếu không, cần version. |
-| T06 | JSON number/string, ranh giới 32/64-bit, `2^53−1`. | Không overflow, mất precision hoặc đổi đơn vị. |
-| T07 | `quantity=20`, `quantity=21`. | Ranh giới validation rõ; 4xx + `code` ổn định. |
-| T08 | Client cũ thiếu newly-required field / nhận enum mới. | Hoạt động trong cửa sổ hỗ trợ hoặc tách version. |
-| T09 | Client vẫn phụ thuộc field sắp bỏ. | Consumer contract test chặn removal sớm. |
-| T10 | Người khác cập nhật bằng alias cũ; gửi `role:"ADMIN"`. | Không vượt quyền/mass assignment, không tiết lộ PII. |
-| T11 | Client v1/v2 và cache. | Representation/ETag đúng version và quyền. |
-| T12 | Mobile offline gửi payload cũ. | Chính sách hỗ trợ được thực thi nhất quán. |
+| T01/T02 | PUT only `customerName` / only `buyerName`. | Same valid outcome, permissions, and validation. |
+| T03 | Send both keys, including one `null` value. | `400`, no write; independent of JSON property order. |
+| T04 | No key, blank/null, or unknown field. | 4xx per contract; zero side effects. |
+| T05 | Old SDK reads dual response. | Does not crash on unknown `buyerName`; otherwise version is needed. |
+| T06 | JSON number/string, 32/64-bit bounds, `2^53−1`. | No overflow, precision loss, or unit shift. |
+| T07 | `quantity=20`, `quantity=21`. | Clear validation boundary; 4xx + stable `code`. |
+| T08 | Old client misses newly-required field / receives new enum. | Works within support window or splits version. |
+| T09 | Client still depends on field slated for removal. | Consumer contract test blocks premature removal. |
+| T10 | Another user updates via old alias; sends `role:"ADMIN"`. | No privilege escalation/mass assignment, no PII leak. |
+| T11 | v1/v2 clients and cache. | Representation/ETag matches version and permissions. |
+| T12 | Offline mobile sends legacy payload. | Support policy enforced consistently. |
 
-MockMvc cho nhánh nhập nhằng:
+MockMvc test for the ambiguity branch:
 
 ```java
 @Test
@@ -458,24 +458,24 @@ void rejectsOldAndNewNamesTogether() throws Exception {
 }
 ```
 
-Test skeleton cần Spring Security Test, Mockito và controller fixture; nó không chứng minh database không đổi. Bổ sung **integration tests** với DB, principal khác nhau và SDK phiên bản cũ. Quy trình CI: **validate OpenAPI 3.1 → semantic diff field/type/required/min/max → consumer tests cũ/mới → HTTP tests → security & concurrency → canary telemetry**. Static diff không thể chứng minh một consumer đã ngừng dùng field.
+This test skeleton needs Spring Security Test, Mockito, and controller fixtures; it does not prove the database remains unchanged. Add **integration tests** with a DB, multiple principals, and old SDK versions. CI pipeline: **validate OpenAPI 3.1 → semantic diff on field/type/required/min/max → old/new consumer tests → HTTP tests → security & concurrency → canary telemetry**. Static diffs cannot prove a consumer stopped reading a field.
 
-## 12. Rollout, điều kiện loại bỏ và rollback
+## 12. Rollout, Removal Gates, and Rollback
 
-| Giai đoạn | Việc làm | Điều kiện chuyển bước |
+| Stage | Activities | Gate criteria to advance |
 | --- | --- | --- |
-| **Inventory** | Liệt kê client web, mobile/offline, partner, SDK, batch và dữ liệu đang dùng field cũ. | Có owner và mức rủi ro từng consumer. |
-| **Expand** | Nhận old/new; dual response nếu an toàn hoặc versioned contract; cùng authz/validation. | Old/new contract tests đều PASS. |
-| **Announce** | Cập nhật OpenAPI, deprecation, migration guide và lịch ngừng hỗ trợ. | Consumer có đủ thời gian chuẩn bị. |
-| **Migrate** | Triển khai client, đo request dùng field cũ và chạy SDK tests. | Client quan trọng đã chuyển; không suy đoán từ server metrics về field được client đọc. |
-| **Gate + contract** | Đạt ngưỡng adoption trong cửa sổ đại diện, được API owner duyệt rồi loại bỏ. | Canaries, 4xx/business success và support không phát hiện phá vỡ ngoài kế hoạch. |
-| **Clean up** | Dọn alias/DTO cũ, bản đồ dữ liệu, docs và runbook. | Không còn đường ghi cũ trái phép. |
+| **Inventory** | List web, mobile/offline, partner, SDK, batch clients, and stored data using the old field. | Owner and risk level assigned per consumer. |
+| **Expand** | Accept old/new; dual response if safe or versioned contract; identical authz/validation. | Both old and new contract tests PASS. |
+| **Announce** | Update OpenAPI, deprecation notices, migration guide, and retirement schedule. | Consumers have sufficient lead time. |
+| **Migrate** | Release updated clients, measure requests using old field, run SDK tests. | Key clients migrated; never infer client-side response field reads from server metrics alone. |
+| **Gate + contract** | Hit adoption target over a representative window, API owner signs off, then remove. | Canaries, 4xx/business success, and support show no unexpected breakage. |
+| **Clean up** | Remove old aliases/DTOs, data mappings, docs, and runbooks. | No unauthorized legacy write paths remain. |
 
-Rollback phải thiết kế **trước khi xóa schema/data**. Nếu database đã drop field hoặc dữ liệu mới vượt miền kiểu cũ, rollback app không thể khôi phục bằng một feature flag. Dùng database migration theo trình tự **expand rồi contract**, giữ compatibility window đủ dài; ưu tiên an toàn/pháp lý khi xử lý trường nhạy cảm.
+Rollback must be designed **before dropping schemas/data**. Once a database drops a column or new data exceeds old type bounds, an app rollback cannot restore compatibility via a feature flag. Run database migrations in **expand then contract** order, maintain a sufficiently long compatibility window, and prioritize security/compliance when handling sensitive fields.
 
-## 13. Bài thực hành: tiến hóa API hồ sơ vận chuyển
+## 13. Exercise: Evolving a Shipping Profile API
 
-API `POST /api/shipments` và `GET /api/shipments/{id}` hiện dùng:
+`POST /api/shipments` and `GET /api/shipments/{id}` currently use:
 
 ```json
 {
@@ -486,44 +486,44 @@ API `POST /api/shipments` và `GET /api/shipments/{id}` hiện dùng:
 }
 ```
 
-Nhóm đề xuất:
+The team proposes:
 
 - `recipientPhone` → `contactPhone`.
-- `weight` số gram kiểu integer → `weightGramsText` là chuỗi số nguyên để hỗ trợ giá trị lớn và nhất quán cross-language.
-- Giới hạn trọng lượng tối đa từ **30.000 gram** xuống **20.000 gram** với lệnh tạo mới.
-- Không cho phép `service=LEGACY` đối với shipment tạo mới, nhưng các shipment lịch sử vẫn có thể mang trạng thái/giá trị đó.
-- Bỏ `recipientPhone` khỏi response sau một giai đoạn migration; dữ liệu điện thoại chỉ được trả cho người đủ quyền.
+- `weight` integer grams → `weightGramsText` as an integer string to support large values and cross-language consistency.
+- Maximum weight tightened from **30,000 grams** down to **20,000 grams** for new creations.
+- Disallow `service=LEGACY` on new shipments, while historical shipments may still carry that value.
+- Remove `recipientPhone` from responses after a migration period; phone data must only be returned to authorized callers.
 
-### Yêu cầu thực hiện
+### Tasks
 
-1. Lập bảng request/response compatibility cho cả năm thay đổi.
-2. Thiết kế ít nhất hai giai đoạn rollout; chỉ ra trường nào dual-read/dual-write và trường nào cần versioned representation.
-3. Viết OpenAPI 3.1 cho tên cũ/mới ở request với `oneOf` và đánh dấu deprecated; mô tả `weightGramsText`.
-4. Viết một DTO hoặc deserializer Spring xử lý cả tên cũ/mới, chặn việc gửi cả hai và kiểm tra quyền cập nhật.
-5. Định nghĩa status `400/422` cho validation, `401/403/404` cho quyền và `409` cho xung đột nghiệp vụ nếu có.
-6. Viết ít nhất sáu tests bao gồm: old name, new name, both fields, trọng lượng 20.000/20.001, số lớn vượt JS safe integer, strict client đọc response có field mới và cross-user access.
-7. Lập kế hoạch theo dõi adoption, trường hợp mobile offline và rollback nếu schema đã đổi.
+1. Build a request/response compatibility table for all five changes.
+2. Design at least two rollout phases; specify which fields use dual-read/dual-write and which require a versioned representation.
+3. Write OpenAPI 3.1 for old/new request names using `oneOf` and deprecation flags; specify `weightGramsText`.
+4. Write a Spring DTO or deserializer handling old/new names, blocking both together, and enforcing update permissions.
+5. Define `400/422` statuses for validation, `401/403/404` for authorization, and `409` for business conflicts if applicable.
+6. Write at least six tests covering: old name, new name, both fields, weights 20,000/20,001, a large number beyond JS safe integer, a strict client reading a response with new fields, and cross-user access.
+7. Plan adoption tracking, offline mobile handling, and rollback if schemas already changed.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- Tên mới có thể được hỗ trợ bằng dual-read/dual-response **nếu** client cũ chấp nhận unknown fields; nếu không, tách version.
-- Đổi gram number thành text là đổi JSON type; dùng field mới để tránh thay cùng field, nhưng không phát số cũ mất chính xác cho giá trị lớn.
-- Siết max của request cũ là breaking đối với các lô hàng nặng 20.001–30.000 gram, dù JSON vẫn hợp lệ.
-- Một giá trị enum không còn được **nhận cho request tạo mới** không có nghĩa được xóa khỏi **response dữ liệu lịch sử**; cần migration hoặc consumer handling.
-- Điện thoại là dữ liệu nhạy cảm: quyền truy cập quan trọng hơn dual-write.
-- Tests phải chứng minh không có side effect sai khi request bị từ chối và client cũ không crash.
+- New names can use dual-read/dual-response **if** old clients tolerate unknown fields; otherwise, version separately.
+- Changing integer grams to text changes the JSON type; use a new field instead of mutating the same field, and never emit precision-lost numbers in the old field for large values.
+- Tightening the old request maximum is breaking for shipments weighing 20,001–30,000 grams, even with valid JSON.
+- Disallowing an enum value on **new creation requests** does not justify deleting it from **historical data responses**; plan migration or consumer handling.
+- Phone numbers are sensitive data: access control outweighs dual-write.
+- Tests must prove zero unintended side effects on rejected requests and that old clients do not crash.
 
-## 14. Checklist trước khi đổi hợp đồng
+## 14. Pre-Contract-Change Checklist
 
-- [ ] Đã phân tích riêng **request consumer** và **response consumer**.
-- [ ] Đã phân biệt tương thích kiểu JSON, ý nghĩa/đơn vị và hành vi nghiệp vụ.
-- [ ] Đổi tên có dual-read/dual-write hoặc versioned contract, có quy tắc khi cả old/new xuất hiện.
-- [ ] Đổi kiểu không gây overflow, mất precision hay coercion ngầm; có test đa ngôn ngữ.
-- [ ] Validation mới có đo impact, thông báo, runtime enforcement và error contract.
-- [ ] Field bỏ đi đã deprecated, có lộ trình consumer migration và phương án cho client offline.
-- [ ] Security và kiểm soát PII áp cho cả field cũ và mới; không mass assignment.
-- [ ] OpenAPI, Jackson/Bean Validation, response DTO và SDK khớp nhau.
-- [ ] Có old/new consumer tests, contract diff, kiểm thử HTTP thực và migration database.
-- [ ] Có gate loại bỏ, quan sát rollout và rollback đủ khả thi.
+- [ ] Analyzed **request consumers** and **response consumers** separately.
+- [ ] Distinguished JSON type compatibility, unit/semantic compatibility, and business behavior.
+- [ ] Renames use dual-read/dual-write or versioned contracts, with rules when both old and new appear.
+- [ ] Type changes avoid overflow, precision loss, or implicit coercion; cross-language tested.
+- [ ] New validation includes impact measurement, advance notice, runtime enforcement, and an error contract.
+- [ ] Deprecated fields have a consumer migration path and offline-client plan before removal.
+- [ ] Security and PII controls apply to both old and new fields; no mass assignment.
+- [ ] OpenAPI, Jackson/Bean Validation, response DTOs, and SDKs match.
+- [ ] Old/new consumer tests, contract diffs, real HTTP checks, and DB migrations exist.
+- [ ] Removal gates, rollout observability, and feasible rollback exist.
 
-**Kết luận:** đổi tên, đổi kiểu, siết validation và bỏ trường đều có thể phá API theo những cách khác nhau. Đừng đánh giá tương thích chỉ bằng việc JSON còn parse được. Hãy bảo vệ cả **wire format, ngữ nghĩa dữ liệu, quyền truy cập và khả năng deploy độc lập của client**; chuyển đổi theo giai đoạn, dùng version khi cần và chỉ bỏ đường cũ khi có bằng chứng kiểm thử lẫn vận hành.
+**Conclusion:** Renaming, changing types, tightening validation, and removing fields can each break an API in distinct ways. Do not judge compatibility solely by whether JSON still parses. Protect **wire format, data semantics, access control, and independent client deployment**; transition in phases, version when necessary, and remove old paths only with both testing and operational evidence.

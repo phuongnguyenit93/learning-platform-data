@@ -1,76 +1,76 @@
-# Thống nhất thứ tự truy cập để giảm nguy cơ deadlock
+# Standardizing Access Order to Reduce Deadlock Risk
 
-Khi nhiều giao dịch cùng sửa dữ liệu, cơ sở dữ liệu thường dùng khóa để ngăn các thao tác xung đột làm hỏng tính nhất quán. Đôi khi hai giao dịch đều còn khả năng chạy nhưng mỗi bên lại đang chờ một tài nguyên do bên kia nắm giữ. Tình huống này gọi là **deadlock** (*bế tắc*): các giao dịch tạo thành một vòng chờ và không bên nào tự tiến lên được nếu hệ quản trị không can thiệp.
+When multiple transactions modify data concurrently, the database typically uses locks to prevent conflicting operations from corrupting consistency. Sometimes two transactions can both still run, yet each waits on a resource held by the other. This situation is called a **deadlock**: transactions form a wait cycle, and neither can make progress without intervention from the DBMS.
 
-Một cách phòng ngừa quan trọng là quy định **thứ tự lấy khóa thống nhất** giữa mọi đường ghi dữ liệu. Ví dụ, khi chuyển tiền giữa hai tài khoản, luôn khóa tài khoản có mã nhỏ trước rồi đến tài khoản có mã lớn, bất kể hướng chuyển. Nếu mọi giao dịch tuân thủ thứ tự đó, chúng không thể tạo một vòng chờ *chỉ từ hai khóa tài khoản ấy*. Kỹ thuật không loại bỏ mọi dạng deadlock, vì còn khóa ngầm, ràng buộc, nhiều loại tài nguyên và các đường truy cập khác.
+A key preventive measure is establishing a **consistent lock acquisition order** across all write paths. For example, when transferring funds between two accounts, always lock the smaller account ID first and the larger account ID second, regardless of transfer direction. If every transaction follows that order, they cannot form a wait cycle *from those two account locks alone*. This technique does not eliminate every form of deadlock, because implicit locks, constraints, multiple resource types, and other access paths still exist.
 
-Bài học thuộc chương **Kiểm soát đồng thời** của **DATA_PERSISTENCE_FUNDAMENTALS** tập trung vào lý do thứ tự khóa quan trọng, cách thiết kế quy tắc chung, cách áp dụng ở tầng persistence Java, và cách kiểm chứng hiệu quả trong cơ sở dữ liệu thật. Mục tiêu là **giảm xác suất deadlock, giữ đúng nghiệp vụ và xử lý an toàn khi deadlock vẫn xảy ra**.
+This lesson belongs to the **Concurrency Control** chapter of **DATA_PERSISTENCE_FUNDAMENTALS** and focuses on why lock ordering matters, how to design shared rules, how to apply them in Java's persistence layer, and how to verify effectiveness on a real database. The goal is to **reduce deadlock probability, preserve business correctness, and handle deadlocks safely when they still occur**.
 
-## 1. Vì sao deadlock xuất hiện?
+## 1. Why Do Deadlocks Appear?
 
-Giả sử có hai tài khoản `10` và `20`. Mỗi giao dịch cần khóa cả hai tài khoản để cập nhật số dư:
+Suppose there are two accounts `10` and `20`. Each transaction needs to lock both accounts to update balances:
 
 ```text
-Giao dịch T1                          Giao dịch T2
+Transaction T1                       Transaction T2
 ---------------                      ---------------
-Khóa tài khoản 10                    Khóa tài khoản 20
-Yêu cầu khóa tài khoản 20            Yêu cầu khóa tài khoản 10
+Lock account 10                      Lock account 20
+Request lock on account 20           Request lock on account 10
      |                                      |
-     +---- chờ T2 nhả khóa 20              |
+     +---- wait for T2 to release 20        |
                  |                          |
-                 +------ T2 chờ T1 nhả 10 --+
+                 +------ T2 waits for T1 to release 10 --+
 
-T1 giữ 10, chờ 20.
-T2 giữ 20, chờ 10.
-=> Có một chu trình chờ: T1 -> T2 -> T1.
+T1 holds 10, waits for 20.
+T2 holds 20, waits for 10.
+=> A wait cycle exists: T1 -> T2 -> T1.
 ```
 
-Đây là **vòng chờ**, không chỉ là truy vấn chậm. Nếu T2 chỉ chờ T1 giải phóng một khóa còn T1 không chờ T2, đó là *blocking* thông thường; T1 có thể hoàn tất và T2 tiếp tục. Deadlock đòi hỏi một chu trình trong đồ thị chờ tài nguyên.
+This is a **wait cycle**, not merely a slow query. If T2 simply waits for T1 to release a lock while T1 does not wait on T2, that is normal *blocking*; T1 can finish and T2 proceeds. A deadlock requires a cycle in the resource wait-for graph.
 
-Nhiều hệ quản trị như PostgreSQL, MySQL/InnoDB và SQL Server có cơ chế phát hiện bế tắc và chọn một giao dịch làm nạn nhân. Giao dịch bị hủy hoặc được yêu cầu rollback để những giao dịch khác tiếp tục. Vì vậy deadlock thường biểu hiện bằng **một lỗi giao dịch** thay vì hai yêu cầu đứng im vĩnh viễn.
+Many DBMSs such as PostgreSQL, MySQL/InnoDB, and SQL Server include a deadlock detector that picks one transaction as a victim. The aborted transaction is canceled or forced to roll back so others can continue. Consequently, deadlocks typically manifest as **a transaction error** rather than two requests hanging forever.
 
-Một số điều kiện thường góp phần tạo deadlock:
+Several conditions commonly contribute to deadlocks:
 
-- Các giao dịch cùng cần **nhiều khóa** hoặc nhiều tài nguyên.
-- Mỗi giao dịch **giữ ít nhất một khóa trong khi xin khóa khác**.
-- Thứ tự xin khóa khác nhau giữa các luồng xử lý.
-- Các khóa không được giải phóng ngay và có khả năng tạo thành chu trình chờ.
+- Transactions simultaneously require **multiple locks** or multiple resources.
+- Each transaction **holds at least one lock while requesting another**.
+- Lock acquisition order differs across execution flows.
+- Locks are not released immediately and can form a wait cycle.
 
-Deadlock có thể xảy ra ngay cả ở mức cô lập `READ COMMITTED`. Hạ mức cô lập không thay thế việc thiết kế thứ tự truy cập và không bảo đảm loại bỏ deadlock.
+Deadlocks can occur even at the `READ COMMITTED` isolation level. Lowering the isolation level does not replace access-order design and does not guarantee deadlocks will disappear.
 
-## 2. Quy tắc thứ tự toàn cục phá vòng chờ như thế nào?
+## 2. How Does a Global Ordering Rule Break Wait Cycles?
 
-Đặt ra một **thứ tự tổng thể** cho mọi tài nguyên mà một nhóm giao dịch có thể cần. Với giao dịch chỉ khóa các hàng trong bảng `accounts`, quy tắc đơn giản là:
+Define a **total order** over all resources a group of transactions might require. For transactions locking only rows in the `accounts` table, a simple rule is:
 
-> Luôn lấy khóa tài khoản theo `account_id` tăng dần, bất kể tài khoản nào là nguồn hay đích.
+> Always acquire account locks in ascending `account_id` order, regardless of which account is the source or target.
 
-Ví dụ:
+For example:
 
-| Yêu cầu nghiệp vụ | Thứ tự khóa dễ gây xung đột | Thứ tự khóa thống nhất |
+| Business Request | Contention-Prone Lock Order | Standardized Lock Order |
 | --- | --- | --- |
-| Chuyển từ tài khoản 10 sang 20 | Khóa nguồn 10 → đích 20 | Khóa 10 → 20 |
-| Chuyển từ tài khoản 20 sang 10 | Khóa nguồn 20 → đích 10 | **Khóa 10 → 20** |
-| Cập nhật ba tài khoản 20, 5, 10 | Khóa theo thứ tự dữ liệu đầu vào | Khóa **5 → 10 → 20** |
-| Cập nhật cùng một tài khoản | Có thể cố xin hai khóa hoặc xử lý lặp | Chỉ xét **một hàng**; kiểm tra nghiệp vụ tương ứng |
+| Transfer from account 10 to 20 | Lock source 10 → target 20 | Lock 10 → 20 |
+| Transfer from account 20 to 10 | Lock source 20 → target 10 | **Lock 10 → 20** |
+| Update three accounts 20, 5, 10 | Lock in input data order | Lock **5 → 10 → 20** |
+| Update the same account | Could try acquiring twice or repeat work | Operate on **one row**; validate business rules accordingly |
 
-Vì sao quy tắc này hữu ích? Với tập khóa mà **mọi giao dịch chỉ xin theo chiều tăng**, một giao dịch đang giữ khóa `10` rồi chờ `20` sẽ không có giao dịch khác đang giữ `20` mà quay lại xin `10`. Vòng chờ chỉ do các khóa ấy gây ra không thể hình thành. Hình thức lập luận này áp dụng khi quy tắc được tuân thủ cho **toàn bộ** những khóa liên quan.
+Why does this rule help? For a lock set where **all transactions request locks only in ascending order**, a transaction holding lock `10` and waiting on `20` cannot face another transaction holding `20` and reaching back for `10`. A wait cycle caused solely by those locks cannot form. This argument holds when the rule is obeyed for **all** relevant locks.
 
-Khi có nhiều loại tài nguyên, có thể xây dựng thứ tự từ hai phần:
+When multiple resource types exist, an order can be built in two parts:
 
-1. **Thứ tự loại tài nguyên:** chẳng hạn `Account` trước `Inventory` trước `Order` nếu đúng với toàn bộ workflow.
-2. **Thứ tự trong cùng loại:** khóa hàng theo khóa định danh tăng dần, có quy tắc ổn định cho các trường hợp cùng khóa.
+1. **Resource-type order:** for instance, `Account` before `Inventory` before `Order` if consistent across the entire workflow.
+2. **Order within the same type:** lock rows in ascending key order, with a deterministic tie-breaking rule when needed.
 
-Quy tắc phải được thống nhất giữa các repository, background job, API, batch và các thao tác khác đụng cùng dữ liệu. Nếu một đường ghi còn lấy khóa theo thứ tự ngược thì bảo đảm phòng vòng chờ không còn đúng.
+The rule must be uniform across repositories, background jobs, APIs, batches, and any other operations touching the same data. If even one write path acquires locks in reverse order, the cycle-prevention guarantee no longer holds.
 
-### Vì sao không chỉ gọi ORDER BY trong câu UPDATE?
+### Why Not Just Put `ORDER BY` in an `UPDATE`?
 
-Một câu `UPDATE` với điều kiện `WHERE account_id IN (10, 20)` không tự cam kết rằng hệ quản trị sẽ xin khóa theo thứ tự tăng dần. Kế hoạch thực thi, thứ tự index, cách quét hàng và cấu trúc câu lệnh có thể quyết định thứ tự thực tế. Nhiều hệ quản trị thậm chí không cho dùng `ORDER BY` trực tiếp với `UPDATE` theo cùng một cú pháp.
+An `UPDATE` with `WHERE account_id IN (10, 20)` does not promise the DBMS will acquire locks in ascending order. Execution plans, index order, row-scan order, and statement structure can dictate the actual order. Many DBMSs do not even allow `ORDER BY` directly in `UPDATE` with uniform syntax.
 
-Ngay cả khi viết `SELECT ... ORDER BY account_id FOR UPDATE`, cần hiểu đặc tả và kế hoạch của hệ quản trị trước khi coi đó là hợp đồng về thứ tự lấy khóa; cách phối hợp sort và row locking có thể phụ thuộc vào DB và câu truy vấn. Với tập khóa nhỏ, phương án dễ kiểm chứng nhất là **sắp xếp danh sách ID trong ứng dụng, rồi lấy khóa từng hàng theo đúng thứ tự bằng các câu lệnh riêng**.
+Even when writing `SELECT ... ORDER BY account_id FOR UPDATE`, inspect your DBMS's specification and plan before treating it as a lock-ordering contract; how sorting interacts with row locking depends on the DB and query. For small lock sets, the easiest approach to verify is **sorting the ID list in the application, then acquiring each row lock in exact order via separate statements**.
 
-## 3. Thí nghiệm PostgreSQL: tạo deadlock với hai phiên
+## 3. PostgreSQL Experiment: Creating a Two-Session Deadlock
 
-Ví dụ sử dụng PostgreSQL và một bảng riêng trên cơ sở dữ liệu thử nghiệm:
+Example using PostgreSQL and a dedicated table in a test database:
 
 ```sql
 CREATE TABLE accounts (
@@ -82,51 +82,51 @@ INSERT INTO accounts (account_id, balance)
 VALUES (10, 1000.00), (20, 1000.00);
 ```
 
-Mở **hai phiên kết nối khác nhau** (A và B), tắt chế độ tự động commit của từng bước bằng cách mở transaction rõ ràng, rồi thực hiện theo lịch sau:
+Open **two separate connection sessions** (A and B), disable step-by-step auto-commit by opening explicit transactions, and follow this schedule:
 
-| Bước | Phiên A | Phiên B |
+| Step | Session A | Session B |
 | --- | --- | --- |
 | 1 | `BEGIN;` | |
-| 2 | `SELECT account_id FROM accounts WHERE account_id = 10 FOR UPDATE;` → giữ khóa hàng 10 | |
+| 2 | `SELECT account_id FROM accounts WHERE account_id = 10 FOR UPDATE;` → holds lock on row 10 | |
 | 3 | | `BEGIN;` |
-| 4 | | `SELECT account_id FROM accounts WHERE account_id = 20 FOR UPDATE;` → giữ khóa hàng 20 |
-| 5 | `SELECT account_id FROM accounts WHERE account_id = 20 FOR UPDATE;` → **chờ** | |
-| 6 | | `SELECT account_id FROM accounts WHERE account_id = 10 FOR UPDATE;` → phát sinh **vòng chờ** |
+| 4 | | `SELECT account_id FROM accounts WHERE account_id = 20 FOR UPDATE;` → holds lock on row 20 |
+| 5 | `SELECT account_id FROM accounts WHERE account_id = 20 FOR UPDATE;` → **waits** | |
+| 6 | | `SELECT account_id FROM accounts WHERE account_id = 10 FOR UPDATE;` → creates **wait cycle** |
 
-Khi phát hiện vòng chờ, PostgreSQL sẽ hủy một trong hai giao dịch với lỗi `deadlock detected`, SQLSTATE `40P01`. Không thể bảo đảm phiên A hay B luôn là bên nhận lỗi: phụ thuộc vào thời điểm phát hiện và lịch chạy. Giao dịch lỗi cần `ROLLBACK`; giao dịch còn lại có thể được tiếp tục rồi `COMMIT` hoặc `ROLLBACK` theo mục tiêu thử nghiệm.
+Upon detecting the wait cycle, PostgreSQL aborts one of the two transactions with `deadlock detected`, SQLSTATE `40P01`. You cannot guarantee whether Session A or B always receives the error: it depends on detection timing and execution schedule. The failed transaction requires `ROLLBACK`; the surviving transaction can proceed and then `COMMIT` or `ROLLBACK` per your test goal.
 
-Vì bước 5 phải chờ, **không gửi liên tiếp cả hai tập lệnh trong một phiên duy nhất** rồi kỳ vọng tái hiện deadlock. Phải có hai kết nối hoạt động đồng thời và sắp lịch xen kẽ. Sau thử nghiệm, xác nhận không còn transaction mở hoặc khóa bị giữ ngoài ý muốn.
+Because step 5 blocks, **do not send both command sequences back-to-back on a single session** expecting to reproduce a deadlock. You must run two active connections concurrently with interleaved steps. After the test, verify no open transactions or unintended locks remain.
 
-Đây là ví dụ về **row-level lock** do `FOR UPDATE` yêu cầu. Trong thực tế, deadlock cũng có thể liên quan đến khóa trên index, khóa kiểm tra khóa ngoại, cập nhật khóa unique, khóa phạm vi, khóa bảng hoặc những cơ chế nội bộ khác của DB.
+This demonstrates **row-level locks** requested by `FOR UPDATE`. In practice, deadlocks can also involve index locks, foreign-key validation locks, unique index updates, range locks, table locks, or internal DB mechanisms.
 
-## 4. Thay đổi thứ tự: giao dịch phải chờ, nhưng không tạo vòng từ hai hàng này
+## 4. Reversing the Order: Transactions Wait Without Forming a Cycle on These Two Rows
 
-Giữ nguyên bảng `accounts` và đổi cả hai luồng theo cùng quy tắc:
+Keep the `accounts` table and align both flows to the same rule:
 
 ```sql
 BEGIN;
 
--- Bất kể hướng chuyển tiền, luôn khóa ID nhỏ trước.
+-- Regardless of transfer direction, always lock the smaller ID first.
 SELECT account_id FROM accounts WHERE account_id = 10 FOR UPDATE;
 SELECT account_id FROM accounts WHERE account_id = 20 FOR UPDATE;
 
--- Sau khi đã giữ đủ hai khóa, thực hiện nghiệp vụ.
--- COMMIT hoặc ROLLBACK khi xử lý xong.
+-- After holding both locks, execute business logic.
+-- COMMIT or ROLLBACK when finished.
 COMMIT;
 ```
 
-Nếu A đang giữ khóa hàng 10, B phải chờ ngay ở lần xin khóa đầu tiên. B chưa giữ khóa hàng 20, do đó A vẫn có thể khóa 20, hoàn tất công việc rồi commit. Sau đó B lấy khóa theo thứ tự 10 → 20 và tiếp tục.
+If A holds the lock on row 10, B must wait immediately on its first lock request. B has not yet acquired row 20, so A can still lock 20, finish its work, and commit. Then B acquires locks in order 10 → 20 and proceeds.
 
-Điều này chứng minh lợi ích của một thứ tự nhất quán **đối với hai hàng cụ thể**. Không có nghĩa mọi cuộc tranh chấp khóa đều biến mất: việc chờ vẫn tồn tại, và một hệ thống có nhiều tài nguyên hoặc khóa ngầm vẫn có thể gặp deadlock ở nơi khác.
+This demonstrates the benefit of consistent ordering **for these specific two rows**. It does not mean all lock contention vanishes: waiting still happens, and a system with many resources or implicit locks can still encounter deadlocks elsewhere.
 
-## 5. Áp dụng trong Java/JDBC: chuyển tiền đúng thứ tự khóa
+## 5. Applying in Java/JDBC: Transferring Funds with Proper Lock Ordering
 
-Trong hệ thống Java, có thể để service sở hữu transaction và quy định thứ tự truy cập ngay tại ranh giới persistence. Ví dụ dưới đây:
+In a Java system, the service can own the transaction and enforce access order right at the persistence boundary. The example below:
 
-- Chuyển một số tiền dương từ tài khoản nguồn sang tài khoản đích khác.
-- Khóa **cả hai tài khoản theo ID tăng dần** trước khi kiểm tra/cập nhật số dư.
-- Trừ tiền có điều kiện để không âm số dư và cộng tiền trong **cùng một giao dịch**.
-- Nếu PostgreSQL phát hiện deadlock (`40P01`), rollback rồi thử lại **toàn bộ giao dịch** trong giới hạn số lần.
+- Transfers a positive amount from a source account to a different target account.
+- Locks **both accounts in ascending ID order** before checking/updating balances.
+- Conditionally debits to prevent negative balances and credits in **the same transaction**.
+- If PostgreSQL detects a deadlock (`40P01`), rolls back and retries **the entire transaction** up to a bounded attempt limit.
 
 ```java
 import javax.sql.DataSource;
@@ -147,10 +147,10 @@ public final class AccountTransferService {
     public void transfer(long sourceId, long targetId, BigDecimal amount)
             throws SQLException {
         if (sourceId == targetId) {
-            throw new IllegalArgumentException("Hai tài khoản phải khác nhau");
+            throw new IllegalArgumentException("Both accounts must differ");
         }
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải dương");
+            throw new IllegalArgumentException("Amount must be positive");
         }
 
         long firstId = Math.min(sourceId, targetId);
@@ -160,7 +160,7 @@ public final class AccountTransferService {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
                 try {
-                    // Thứ tự khóa độc lập với chiều chuyển tiền.
+                    // Lock order is independent of transfer direction.
                     lockAccount(connection, firstId);
                     lockAccount(connection, secondId);
 
@@ -178,8 +178,8 @@ public final class AccountTransferService {
                         failure.addSuppressed(rollbackError);
                     }
 
-                    // PostgreSQL SQLSTATE 40P01: deadlock; chỉ retry
-                    // sau khi rollback đã thành công.
+                    // PostgreSQL SQLSTATE 40P01: deadlock; only retry
+                    // after rollback has succeeded.
                     if (rollbackSucceeded
                             && failure instanceof SQLException sqlError
                             && "40P01".equals(sqlError.getSQLState())
@@ -190,7 +190,7 @@ public final class AccountTransferService {
                 }
             }
         }
-        throw new IllegalStateException("Đã vượt quá số lần thử giao dịch");
+        throw new IllegalStateException("Exceeded maximum transaction attempts");
     }
 
     private static void lockAccount(Connection connection, long id)
@@ -202,7 +202,7 @@ public final class AccountTransferService {
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new IllegalArgumentException(
-                        "Không tồn tại tài khoản " + id);
+                        "Account does not exist: " + id);
                 }
             }
         }
@@ -220,7 +220,7 @@ public final class AccountTransferService {
             ps.setLong(2, sourceId);
             ps.setBigDecimal(3, amount);
             if (ps.executeUpdate() != 1) {
-                throw new IllegalStateException("Số dư không đủ");
+                throw new IllegalStateException("Insufficient balance");
             }
         }
     }
@@ -236,87 +236,87 @@ public final class AccountTransferService {
             ps.setBigDecimal(1, amount);
             ps.setLong(2, targetId);
             if (ps.executeUpdate() != 1) {
-                throw new IllegalStateException("Không tìm thấy tài khoản đích");
+                throw new IllegalStateException("Target account not found");
             }
         }
     }
 }
 ```
 
-Mẫu code này hướng đến Java 17+ (text block và pattern matching cho `instanceof`), PostgreSQL và schema ví dụ ở trên. Các điểm cần chú ý:
+This sample targets Java 17+ (text blocks and pattern matching for `instanceof`), PostgreSQL, and the schema above. Key points to observe:
 
-1. **Khóa theo khóa chính:** mỗi lần gọi `lockAccount` xin khóa đúng một hàng. Việc gọi hai lần theo thứ tự ID giúp quan sát rõ ranh giới khóa; cột `account_id` có primary key để tìm nhanh.
-2. **Kiểm tra nghiệp vụ sau khi khóa:** nguồn có thể đủ tiền ở lần đọc ban đầu nhưng thiếu tiền khi đến lượt xử lý. Lệnh `UPDATE ... WHERE balance >= ?` vẫn bảo vệ số dư không âm trong cùng transaction. Giá trị số dư và số hàng cập nhật cần được xử lý đúng.
-3. **Atomicity:** nếu trừ tiền thành công nhưng cộng tiền thất bại, transaction bị rollback và cả hai thay đổi đều bị hủy. `commit()` chỉ xuất hiện khi mọi bước đã thành công.
-4. **Retry toàn transaction:** deadlock có thể xảy ra ở lúc lấy khóa hoặc lúc cập nhật. Mỗi lần retry phải mở transaction mới và chạy lại các thao tác kiểm tra, cập nhật; không lặp riêng câu SQL đang lỗi trên transaction cũ.
-5. **Giới hạn lỗi có thể retry:** ví dụ chỉ nhận diện mã `40P01` của PostgreSQL và chỉ retry khi rollback thành công. Lỗi nghiệp vụ (thiếu tiền, không tồn tại tài khoản), lỗi ràng buộc khác hoặc mất kết nối cần chính sách riêng.
-6. **Phạm vi sở hữu:** service chủ động mở connection và quyết định commit/rollback. Nếu transaction được Spring hoặc tầng gọi quản lý, repository phải tham gia transaction đó và không tự thay `autoCommit` hoặc tự `commit`.
+1. **Lock by primary key:** each `lockAccount` call requests a lock on exactly one row. Making two calls in ID order keeps lock boundaries explicit; `account_id` has a primary key for fast lookup.
+2. **Validate business rules after locking:** the source may have had enough balance on an earlier read yet lack funds when its turn arrives. `UPDATE ... WHERE balance >= ?` still guards non-negative balance within the same transaction. Balances and updated row counts must be checked properly.
+3. **Atomicity:** if debiting succeeds and crediting fails, the transaction rolls back and both changes are reverted. `commit()` runs only when every step succeeds.
+4. **Retry the entire transaction:** a deadlock can occur while locking or while updating. Every retry must open a fresh transaction and rerun checks and updates; never repeat only the failing SQL statement on the broken transaction.
+5. **Bound retryable errors:** the example checks only PostgreSQL code `40P01` and retries only after rollback succeeds. Business errors (insufficient funds, missing account), other constraint errors, or lost connections need separate policies.
+6. **Ownership scope:** the service explicitly opens the connection and decides commit/rollback. If transactions are managed by Spring or a caller layer, repositories must join that transaction without changing `autoCommit` or calling `commit` themselves.
 
-Để minh họa ngắn gọn, code chưa thêm xác thực người dùng, kiểm tra hạn mức, loại tiền, làm tròn theo quy định tiền tệ, bản ghi sổ cái, khóa yêu cầu idempotency hoặc chính sách retry có backoff. Hệ thống tài chính thực tế phải bảo đảm các bất biến ấy. Đặc biệt, nếu kết nối mất ngay sau khi gửi `COMMIT`, ứng dụng có thể **không biết chắc** giao dịch đã thành công hay chưa; không được tự động chuyển lại tiền chỉ dựa trên một lỗi kết nối.
+To keep the illustration concise, the code omits user authentication, transfer limits, currency handling, monetary rounding rules, ledger entries, idempotency request keys, and retry backoff. Real financial systems must enforce all those invariants. In particular, if the connection drops right after sending `COMMIT`, the app may **not know for sure** whether the transaction succeeded; never automatically transfer funds again solely on a connection error.
 
-## 6. Khi có nhiều bảng hoặc khóa không hiển thị trực tiếp
+## 6. Multiple Tables or Implicit Locks Not Directly Visible
 
-Quy tắc khóa theo ID chỉ giải quyết được các khóa mà ta đã xét. Trên thực tế, một lệnh SQL có thể lấy thêm khóa do:
+ID-based lock ordering solves only the locks we explicitly account for. In practice, a SQL statement may acquire extra locks from:
 
-- **Khóa ngoại:** ghi bảng con có thể cần xác minh và/hoặc khóa liên quan ở bảng cha. Hai luồng cập nhật cha/con theo thứ tự khác nhau có thể tạo vòng chờ.
-- **Unique index:** hai giao dịch ghi các giá trị có ràng buộc duy nhất có thể phải chờ giao dịch đang sở hữu mục index liên quan.
-- **Trigger, cascade, stored procedure:** một lệnh tưởng như chỉ sửa một bảng có thể cập nhật nhiều bảng khác phía sau.
-- **Truy vấn theo phạm vi:** các cơ chế gap/next-key lock của InnoDB hoặc range lock của những DB khác có thể mở rộng vùng khóa so với danh sách ID được thấy trong ứng dụng.
-- **Nhiều nhóm đối tượng:** API thanh toán khóa `Account → Order` nhưng job đối soát lại khóa `Order → Account` thì vẫn có thể deadlock dù từng nhóm tự sắp ID tăng dần.
+- **Foreign keys:** writing a child table may verify and/or lock related rows in a parent table. Two flows updating parent/child in opposite orders can form a wait cycle.
+- **Unique indexes:** two transactions writing unique-constrained values may wait on the transaction holding the related index entry.
+- **Triggers, cascades, stored procedures:** a statement appearing to touch one table may update several others behind the scenes.
+- **Range queries:** InnoDB gap/next-key locks or other DBs' range locks can widen the locked region beyond the ID list visible in application code.
+- **Multiple entity groups:** a payment API locking `Account → Order` while a reconciliation job locks `Order → Account` can still deadlock even if each group sorts its own IDs ascending.
 
-Vì thế, thiết kế thứ tự thường cần áp dụng cho **toàn bộ chuỗi tương tác ghi**, kể cả những bước bị ẩn sau ORM, cascade và trigger. Có thể lập bảng quyết định chung:
+Therefore, ordering design often must span **the entire write interaction sequence**, including steps hidden behind ORMs, cascades, and triggers. A shared decision table helps:
 
-| Luồng nghiệp vụ | Các tài nguyên cần sửa | Thứ tự được thống nhất |
+| Business Flow | Resources to Modify | Standardized Order |
 | --- | --- | --- |
-| Chuyển tiền | Nhiều hàng `Account` | `Account` tăng dần theo `account_id` |
-| Xác nhận đơn hàng, trừ tiền | `Account` và `Order` | `Account` trước, sau đó `Order` theo ID |
-| Hoàn tiền đơn hàng | `Order` và `Account` | **Cũng `Account` trước**, sau đó `Order` |
-| Job cập nhật hàng loạt | Nhiều `Account` | Loại trùng ID, sort tăng dần, khóa từng hàng theo thứ tự |
+| Fund transfer | Multiple `Account` rows | `Account` ascending by `account_id` |
+| Confirm order, debit funds | `Account` and `Order` | `Account` first, then `Order` by ID |
+| Refund order | `Order` and `Account` | **Also `Account` first**, then `Order` |
+| Batch update job | Multiple `Account` rows | Deduplicate IDs, sort ascending, lock sequentially |
 
-Thứ tự trong bảng chỉ là **ví dụ một quy ước**; cần kiểm tra ràng buộc và thao tác thật của ứng dụng trước khi chuẩn hóa. Không nên thay đổi thứ tự chỉ ở một endpoint rồi kết luận đã hết deadlock.
+The order in this table is **one example convention**; inspect actual constraints and operations in your app before standardizing. Never change ordering in just one endpoint and assume deadlocks are gone.
 
-### Có nên khóa trước toàn bộ dữ liệu?
+### Should You Pre-Lock All Data?
 
-Khóa trước tập hàng xác định và nhỏ thường làm quy tắc rõ ràng hơn, nhưng **giữ nhiều khóa lâu hơn** cũng có thể tăng chờ đợi, giảm throughput hoặc gây starvation. Không nên mở transaction rồi gọi mạng, gửi email, chờ người dùng hoặc xử lý CPU kéo dài trong khi giữ khóa.
+Pre-locking a small, known set of rows clarifies rules, yet **holding more locks for longer** can increase waits, cut throughput, or cause starvation. Never open a transaction and then make network calls, send emails, wait for users, or run heavy CPU tasks while holding locks.
 
-Khi bài toán chỉ cập nhật **một hàng**, một lệnh nguyên tử có điều kiện như `UPDATE accounts SET balance = balance - ? WHERE account_id = ? AND balance >= ?` có thể đơn giản hơn việc lấy khóa trước. Với nhiều hàng, cần cân nhắc tính đúng đắn, contention và thứ tự khóa; tránh thêm các bước khóa thừa mà không có lý do.
+When a problem updates only **one row**, a conditional atomic statement like `UPDATE accounts SET balance = balance - ? WHERE account_id = ? AND balance >= ?` can be simpler than pre-locking. With multiple rows, balance correctness, contention, and lock order; avoid adding extra locking steps without good reason.
 
-## 7. Thứ tự cố định không thay thế các biện pháp xử lý deadlock khác
+## 7. Fixed Order Does Not Replace Other Deadlock Measures
 
-| Biện pháp | Khi hữu ích | Giới hạn |
+| Measure | When Useful | Limitations |
 | --- | --- | --- |
-| Thống nhất thứ tự khóa | Nhiều giao dịch cần cùng một tập loại tài nguyên | Cần mọi đường ghi tuân thủ; khóa ngầm vẫn có thể tạo vòng khác |
-| Giao dịch ngắn, ít tài nguyên | Giảm khoảng thời gian giữ khóa | Không tự ngăn vòng chờ nếu hai luồng lấy khóa đảo ngược |
-| Index phù hợp với `WHERE` | Tránh quét và khóa nhiều bản ghi không cần thiết ở một số engine | Kế hoạch/khóa phụ thuộc DB; index cũng có chi phí cập nhật |
-| Retry có giới hạn | Xử lý các deadlock hiếm còn xảy ra | Không thay thế sửa nguyên nhân; có thể lặp tác động bên ngoài nếu thiếu idempotency |
-| Lock timeout | Giới hạn thời gian chờ của request | Timeout không chứng minh có deadlock; không sửa thứ tự khóa |
-| `NOWAIT` hoặc `SKIP LOCKED` | Tác vụ xếp hàng chấp nhận bỏ qua/để lại công việc đang bị khóa | Có thể làm thay đổi kết quả nghiệp vụ; không phù hợp với mọi thao tác chuyển tiền |
+| Standardized lock order | Multiple transactions need the same set of resource types | Every write path must comply; implicit locks can still form other cycles |
+| Short transactions, minimal resources | Reduces lock hold duration | Does not stop wait cycles if two flows acquire locks in reverse order |
+| Indexes matching `WHERE` | Avoids scanning and locking extra records in some engines | Plans/locks depend on the DB; indexes also add write overhead |
+| Bounded retries | Handles rare residual deadlocks | Does not fix root causes; can repeat external side effects without idempotency |
+| Lock timeout | Limits request wait duration | Timeout does not prove a deadlock; does not fix lock ordering |
+| `NOWAIT` or `SKIP LOCKED` | Queued tasks willing to fail fast or skip locked work | Can alter business semantics; unsuitable for arbitrary money transfers |
 
-**Deadlock khác serialization failure.** Tùy hệ quản trị, deadlock và xung đột mức cô lập có mã lỗi khác nhau; chúng có thể đều cần retry toàn giao dịch, nhưng không nên gộp chúng vào một xử lý không phân loại. Ví dụ:
+**Deadlocks differ from serialization failures.** Depending on the DBMS, deadlocks and isolation conflicts carry distinct error codes; both may call for retrying the entire transaction, yet should not be lumped into an unclassified catch-all. For example:
 
-| Hệ quản trị | Dấu hiệu deadlock thường gặp |
+| DBMS | Common Deadlock Signal |
 | --- | --- |
 | PostgreSQL | SQLSTATE `40P01` (`deadlock_detected`) |
-| MySQL/InnoDB | Error `1213`, SQLSTATE thường là `40001` |
+| MySQL/InnoDB | Error `1213`, SQLSTATE often `40001` |
 | SQL Server | Error `1205` (*deadlock victim*) |
 | Oracle Database | `ORA-00060` (*deadlock detected*) |
 
-Hãy dựa vào **mã lỗi của DB/driver đang chạy**, đồng thời xem transaction còn hợp lệ không và cần rollback ở phạm vi nào. Một lỗi chờ khóa hết thời gian, deadlock và kết nối bị ngắt có thể đòi hỏi ba cách phục hồi khác nhau.
+Rely on **your actual DB/driver error codes**, while checking whether the transaction remains valid and at what scope rollback is required. A lock wait timeout, deadlock, and dropped connection can require three distinct recovery paths.
 
-## 8. Chẩn đoán deadlock thay vì chỉ tăng retry
+## 8. Diagnosing Deadlocks Instead of Simply Increasing Retries
 
-Khi có nhiều lỗi `deadlock detected`, cần tìm **những giao dịch nào giữ và xin khóa**, cùng câu SQL dẫn đến vòng chờ.
+When `deadlock detected` errors spike, identify **which transactions held and requested which locks**, along with the SQL statements forming the cycle.
 
-Một quy trình điều tra hữu ích:
+A practical investigation workflow:
 
-1. **Thu thập lỗi:** mã lỗi, transaction/request ID, loại thao tác, thời điểm và số lần thử lại; không ghi lộ số dư hoặc dữ liệu nhạy cảm vào log.
-2. **Đọc mô tả vòng chờ từ DB:** ở PostgreSQL có thể xem thông tin deadlock trong log máy chủ khi được cấu hình phù hợp; SQL Server có deadlock graph; InnoDB cung cấp dữ liệu chẩn đoán deadlock.
-3. **Xác định thứ tự khóa thực tế:** truy ngược các SQL statements trong từng transaction, kể cả thao tác từ ORM/trigger/foreign key.
-4. **So sánh với quy ước:** có luồng nào khóa `Order` trước `Account`, hoặc lấy hai ID theo thứ tự đầu vào?
-5. **Sửa đường truy cập:** thống nhất thứ tự, rút ngắn transaction hoặc tối ưu truy vấn/index sau khi biết nút thắt.
-6. **Kiểm thử hai phiên và theo dõi:** tái hiện lịch xen kẽ gây lỗi, áp dụng sửa đổi, rồi kiểm tra cả kết quả nghiệp vụ, thời gian chờ và tần suất lỗi.
+1. **Collect errors:** error code, transaction/request ID, operation type, timestamp, and retry count; avoid exposing balances or sensitive payloads in logs.
+2. **Read DB cycle diagnostics:** in PostgreSQL inspect deadlock logs when configured appropriately; SQL Server provides deadlock graphs; InnoDB exposes deadlock diagnostics.
+3. **Trace actual lock order:** reconstruct SQL statements within each transaction, including ORM/trigger/foreign-key operations.
+4. **Compare against convention:** did any flow lock `Order` before `Account`, or lock two IDs in raw input order?
+5. **Fix the access path:** standardize ordering, shorten transactions, or tune queries/indexes once the bottleneck is known.
+6. **Test with two sessions and monitor:** reproduce the faulty interleaved schedule, apply the fix, and verify business outcomes, wait durations, and error rates.
 
-Trong PostgreSQL, để **quan sát phiên đang chờ khóa**, có thể dùng truy vấn:
+In PostgreSQL, to **inspect sessions currently waiting on locks**, you can run:
 
 ```sql
 SELECT pid,
@@ -328,58 +328,58 @@ FROM pg_stat_activity
 WHERE wait_event_type = 'Lock';
 ```
 
-Kết quả cho biết PID đang chờ và PID đang chặn tại thời điểm quan sát; nó không thay thế bản ghi deadlock đã được phát hiện và giải quyết. Với một deadlock ngắn, khi truy vấn giám sát chạy thì nạn nhân có thể đã bị hủy. Thời gian phát hiện, lỗi và thông tin log giúp giải thích diễn biến. Các quyền truy cập và cài đặt log cũng ảnh hưởng mức độ chi tiết có thể xem.
+This output reports waiting PIDs and blocking PIDs at the instant observed; it does not replace logged records of resolved deadlocks. For brief deadlocks, by the time a monitoring query runs, the victim may already have been aborted. Detection latency, error metrics, and server logs help explain what happened. Permissions and log configuration also govern how much detail is visible.
 
-Về đo lường, nên theo dõi **deadlock/1000 giao dịch**, tỷ lệ retry thành công, p95/p99 latency, thời gian chờ khóa, thời lượng transaction và số hàng bị tác động. Nếu giảm deadlock nhưng tăng mạnh thời gian chờ hoặc thông lượng giảm, cần đánh giá lại phạm vi khóa.
+For observability, track **deadlocks per 1,000 transactions**, retry success rate, p95/p99 latency, lock wait times, transaction duration, and affected row counts. If deadlocks drop while wait times spike or throughput falls, re-evaluate lock granularity.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-### Bài tập 1: nhận diện vòng chờ
+### Exercise 1: Identifying a Wait Cycle
 
-Ba transaction chạy đồng thời:
+Three transactions run concurrently:
 
 ```text
-T1: giữ khóa A, chờ khóa B
-T2: giữ khóa B, chờ khóa C
-T3: giữ khóa C, chờ khóa A
+T1: holds lock A, waits for lock B
+T2: holds lock B, waits for lock C
+T3: holds lock C, waits for lock A
 ```
 
-**Câu hỏi:** có deadlock không? Nếu đặt quy tắc chung `A → B → C`, T3 có được lấy C trước A không?
+**Question:** Is there a deadlock? If a global rule `A → B → C` is established, may T3 acquire C before A?
 
-**Đáp án:** có chu trình `T1 → T2 → T3 → T1`. Theo quy tắc chung, giao dịch cần cả A và C phải xin A trước C; T3 không được lấy C trước A. Cần áp dụng cùng quy tắc cho mọi transaction có liên quan.
+**Answer:** Yes, there is a cycle `T1 → T2 → T3 → T1`. Under the global rule, a transaction needing both A and C must request A before C; T3 must not acquire C before A. All related transactions must apply the same rule.
 
-### Bài tập 2: tìm lỗi trong chuyển tiền
+### Exercise 2: Finding the Bug in a Transfer
 
 ```java
-// Hai lần gọi đồng thời: transfer(10, 20) và transfer(20, 10)
+// Two concurrent calls: transfer(10, 20) and transfer(20, 10)
 lockAccount(connection, sourceId);
 lockAccount(connection, targetId);
 ```
 
-**Câu hỏi:** đâu là vấn đề và sửa thế nào?  
-**Đáp án:** hai lời gọi có thứ tự khóa đảo nhau. Tính `firstId = Math.min(sourceId, targetId)`, `secondId = Math.max(sourceId, targetId)`, rồi khóa `firstId` trước `secondId` trong cùng transaction.
+**Question:** What is the bug and how do you fix it?  
+**Answer:** Both calls acquire locks in opposite orders. Compute `firstId = Math.min(sourceId, targetId)` and `secondId = Math.max(sourceId, targetId)`, then lock `firstId` before `secondId` within the same transaction.
 
-### Bài tập 3: mở rộng sang hai bảng
+### Exercise 3: Extending to Two Tables
 
-API A xác nhận đơn hàng: khóa `Account 10` rồi `Order 50`. API B hoàn tiền: khóa `Order 50` rồi `Account 10`.
+API A confirms an order: locks `Account 10` then `Order 50`. API B refunds an order: locks `Order 50` then `Account 10`.
 
-**Câu hỏi:** chỉ sort ID trong mỗi bảng đã đủ chưa?  
-**Đáp án:** chưa. Hai API vẫn đảo **thứ tự loại tài nguyên**. Cần quy định cùng một thứ tự xuyên bảng, chẳng hạn `Account` trước `Order`, rồi kiểm tra các thao tác ORM, foreign key và trigger.
+**Question:** Is sorting IDs within each table sufficient?  
+**Answer:** No. Both APIs still invert **resource-type order**. You must enforce one cross-table order, such as `Account` before `Order`, and verify ORM, foreign-key, and trigger behavior.
 
-### Bài tập 4: chiến lược retry
+### Exercise 4: Retry Strategy
 
-Giao dịch nhận lỗi PostgreSQL `40P01` sau khi đã gửi email cho khách hàng nhưng trước khi commit.
+A transaction hits PostgreSQL error `40P01` after sending an email to the customer but before committing.
 
-**Câu hỏi:** có thể retry toàn bộ method một cách trực tiếp không?  
-**Đáp án:** không an toàn vì email đã gửi không bị rollback và sẽ có nguy cơ gửi lặp. Nên thiết kế outbox/idempotency hoặc phát thông báo sau khi có kết quả commit được xác nhận.
+**Question:** Can you directly retry the entire method?  
+**Answer:** Unsafe, because the already-sent email is not rolled back and risks duplicate delivery. Use an outbox/idempotency design or send notifications only after commit is confirmed.
 
-### Checklist áp dụng
+### Implementation Checklist
 
-- Đã liệt kê những bảng, hàng và **khóa ngầm** mà luồng nghiệp vụ có thể truy cập chưa?
-- Mọi đường ghi có tuân thủ cùng quy tắc **loại tài nguyên trước, ID trong loại sau** không?
-- Thứ tự lấy khóa có được bảo đảm bằng cách gọi thực tế, hay chỉ dựa trên một giả định về `UPDATE`/query planner?
-- Transaction có đủ ngắn và giữ tập khóa tối thiểu không? Có thao tác I/O ngoài DB trong lúc đang giữ khóa không?
-- Khi gặp deadlock, ứng dụng có rollback, phân loại lỗi, retry giới hạn trên transaction mới và tránh lặp side effect không?
-- Đã dùng lịch chạy hai phiên để xác minh không mất dữ liệu, không mất bất biến và đo tác động đến độ trễ chưa?
+- Have you listed all tables, rows, and **implicit locks** the business flow may touch?
+- Do all write paths obey the same **resource type first, ID within type second** rule?
+- Is lock acquisition order enforced by actual execution calls, rather than assumptions about `UPDATE` or the query planner?
+- Are transactions short enough and holding minimal locks? Is any non-DB I/O occurring while holding locks?
+- On deadlock, does the app roll back, classify the error, retry boundedly in a fresh transaction, and avoid repeating side effects?
+- Have you used a two-session schedule to verify zero lost data, preserved invariants, and measured latency impact?
 
-**Kết luận:** Thống nhất thứ tự truy cập tạo ra một quy tắc đơn giản có thể kiểm tra bằng code review và thí nghiệm đồng thời. Nó đặc biệt hiệu quả khi nhiều transaction phải khóa cùng một tập hàng, nhưng hiệu quả phụ thuộc vào việc mọi đường ghi tuân thủ quy tắc và việc hiểu những khóa thực tế do DB lấy. Thiết kế tốt kết hợp **thứ tự khóa nhất quán, giao dịch ngắn, thao tác nguyên tử và retry có kiểm soát**.
+**Conclusion:** Standardizing access order establishes a simple rule verifiable through code review and concurrency tests. It is especially effective when multiple transactions lock overlapping row sets, though its guarantee relies on every write path obeying the rule and understanding what locks the DB actually acquires. Good design combines **consistent lock ordering, short transactions, atomic operations, and controlled retries**.

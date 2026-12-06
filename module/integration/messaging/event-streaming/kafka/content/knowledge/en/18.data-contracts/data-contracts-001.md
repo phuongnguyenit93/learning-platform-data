@@ -1,23 +1,23 @@
-# Chọn String, JSON, Avro, Protobuf hoặc dữ liệu nhị phân
+# Choosing String, JSON, Avro, Protobuf, or Binary Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka lưu key và value dưới dạng byte array. Producer chịu trách nhiệm chuyển dữ liệu ứng dụng thành bytes; consumer chịu trách nhiệm giải mã bytes thành kiểu dữ liệu mà ứng dụng hiểu. Vì vậy, lựa chọn format ảnh hưởng đến khả năng tương tác giữa service, kích thước payload, hiệu năng, kiểm tra schema và cách thay đổi hợp đồng dữ liệu theo thời gian.
+Kafka stores keys and values as byte arrays. The producer is responsible for converting application data into bytes; the consumer is responsible for decoding bytes into data types that the application understands. Therefore, the format choice affects interoperability between services, payload size, performance, schema validation, and how data contracts evolve over time.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Kafka chỉ lưu bytes và serializer/deserializer định nghĩa cách diễn giải bytes.
-- Phân biệt String, JSON, Avro, Protobuf và binary format tùy chỉnh.
-- Chọn format theo yêu cầu tương thích, schema evolution, hiệu năng và hệ sinh thái.
-- Hiểu vai trò của schema, Schema Registry, subject và compatibility policy.
-- Viết ví dụ Java producer/consumer với String, JSON, Avro và Protobuf.
-- Nhận biết những thay đổi schema có thể làm consumer cũ hoặc producer cũ lỗi.
-- Phối hợp format với Kafka Connect, Kafka Streams và Spring Kafka.
-- Xây dựng data contract có version, quy tắc key/value và quy trình triển khai an toàn.
+- Explain that Kafka only stores bytes and that serializers/deserializers define how those bytes are interpreted.
+- Distinguish between String, JSON, Avro, Protobuf, and custom binary formats.
+- Choose a format based on compatibility requirements, schema evolution, performance, and ecosystem.
+- Understand the role of schemas, Schema Registry, subjects, and compatibility policies.
+- Write Java producer/consumer examples using String, JSON, Avro, and Protobuf.
+- Identify schema changes that can break old consumers or old producers.
+- Coordinate formats with Kafka Connect, Kafka Streams, and Spring Kafka.
+- Build versioned data contracts, key/value rules, and safe rollout workflows.
 
-## 1. Kafka lưu gì trong topic?
+## 1. What Does Kafka Store in a Topic?
 
-Kafka không lưu một đối tượng Java, JSON object hay một class Avro theo cấu trúc ngôn ngữ. Về cơ bản, record Kafka chứa key và value dạng bytes, cùng metadata như topic, partition, offset, timestamp và headers.
+Kafka does not store a Java object, a JSON object, or an Avro class in a language-specific structure. Fundamentally, a Kafka record contains a key and value as bytes, along with metadata such as topic, partition, offset, timestamp, and headers.
 
 ```text
 Java application
@@ -39,58 +39,58 @@ Deserializer / Converter
 Consumer application
 ```
 
-Producer và consumer phải thống nhất cách mã hóa và giải mã. Nếu producer gửi JSON UTF-8 nhưng consumer dùng Avro deserializer, consumer không thể tự hiểu payload chỉ vì cả hai cùng đọc một topic.
+Producers and consumers must agree on how to encode and decode data. If a producer sends UTF-8 JSON but a consumer uses an Avro deserializer, the consumer cannot automatically understand the payload just because both read from the same topic.
 
-Kafka broker thường không cần hiểu cấu trúc business payload để lưu và chuyển tiếp record. Một số hệ thống bổ sung broker-side schema validation hoặc plugin, nhưng đó là tính năng riêng, không phải mặc định của việc ghi record. Vì vậy, data contract cần được quản lý giữa các producer, consumer và công cụ tích hợp.
+A Kafka broker generally does not need to understand the structure of a business payload to store and forward records. Some systems add broker-side schema validation or plugins, but those are separate features, not the default behavior of writing records. Therefore, data contracts must be managed across producers, consumers, and integration tools.
 
-### 1.1. Serializer và deserializer
+### 1.1. Serializers and Deserializers
 
-- **Serializer:** chuyển key/value của ứng dụng thành bytes trước khi gửi.
-- **Deserializer:** chuyển bytes nhận được thành kiểu dữ liệu ứng dụng.
-- **Converter:** trong Kafka Connect, chuyển đổi giữa Connect data model và định dạng bytes trên Kafka.
-- **Serde:** trong Kafka Streams, cặp serializer/deserializer được dùng khi đọc và ghi dữ liệu.
+- **Serializer:** converts the application's key/value into bytes before sending.
+- **Deserializer:** converts received bytes into the application's data types.
+- **Converter:** in Kafka Connect, converts between the Connect data model and byte formats in Kafka.
+- **Serde:** in Kafka Streams, a serializer/deserializer pair used when reading and writing data.
 
-Key và value có thể dùng format khác nhau. Ví dụ key là String chứa `orderId`, còn value là Avro hoặc Protobuf. Hãy khai báo contract riêng cho key và value, không mặc định chúng phải cùng một format.
+The key and value can use different formats. For example, the key can be a String containing `orderId`, while the value is Avro or Protobuf. Declare contracts separately for keys and values rather than assuming they must share the same format.
 
-### 1.2. Format không thay thế ý nghĩa nghiệp vụ
+### 1.2. Format Does Not Replace Business Semantics
 
-Avro, Protobuf hay JSON chỉ mô tả cách biểu diễn dữ liệu. Chúng không tự quyết định:
+Avro, Protobuf, or JSON only describe how data is represented. They do not determine:
 
-- `orderId` có duy nhất hay không.
-- `amount` dùng VND hay USD.
-- Timestamp là UTC hay giờ địa phương.
-- Event là sự kiện đã xảy ra hay lệnh yêu cầu thực hiện.
-- Trường nào bắt buộc theo quy tắc nghiệp vụ.
-- Consumer được phép xử lý lại event như thế nào.
+- Whether `orderId` is unique.
+- Whether `amount` is in VND or USD.
+- Whether a timestamp is UTC or local time.
+- Whether an event represents something that already happened or a command requesting an action.
+- Which fields are required by business rules.
+- How a consumer is allowed to reprocess an event.
 
-Những quy tắc này cần được ghi rõ trong data contract cùng schema kỹ thuật.
+These rules must be documented clearly in the data contract alongside the technical schema.
 
-## 2. So sánh nhanh các lựa chọn
+## 2. Quick Comparison of Options
 
-| Format | Dạng biểu diễn | Điểm mạnh | Đánh đổi chính |
+| Format | Representation | Strengths | Key Trade-offs |
 |---|---|---|---|
-| String | Văn bản, thường UTF-8 | Đơn giản, dễ debug, tương thích rộng | Không có cấu trúc hoặc schema tự mô tả |
-| JSON | Văn bản có cấu trúc | Dễ đọc, hỗ trợ rộng, thuận tiện tích hợp HTTP/web | Payload thường lớn hơn binary; schema và compatibility cần quản lý riêng |
-| Avro | Binary có schema | Compact, schema evolution tốt, phổ biến trong data platform | Cần schema và tooling; payload không đọc trực tiếp bằng mắt |
-| Protobuf | Binary có message schema | Compact, code generation mạnh, hiệu quả giữa nhiều ngôn ngữ | Cần quản lý field number và quy tắc tương thích |
-| Binary tùy chỉnh | Bytes theo giao thức do nhóm định nghĩa | Có thể tối ưu đặc thù và kiểm soát layout | Tự xây dựng versioning, validation, tooling và khả năng tương tác |
+| String | Text, usually UTF-8 | Simple, easy to debug, broad compatibility | No self-describing structure or schema |
+| JSON | Structured text | Human-readable, widely supported, convenient for HTTP/web integration | Payloads are usually larger than binary; schemas and compatibility must be managed separately |
+| Avro | Schema-based binary | Compact, strong schema evolution, popular in data platforms | Requires schemas and tooling; payload is not directly human-readable |
+| Protobuf | Binary with message schemas | Compact, strong code generation, efficient across multiple languages | Requires managing field numbers and compatibility rules |
+| Custom binary | Bytes following a team-defined protocol | Can optimize for specific needs and control layout | Must build your own versioning, validation, tooling, and interoperability |
 
-Không có format tốt nhất cho mọi topic. Chọn dựa trên số lượng producer/consumer, vòng đời schema, ngôn ngữ triển khai, yêu cầu debug, throughput và khả năng vận hành lâu dài.
+There is no single best format for every topic. Choose based on the number of producers/consumers, schema lifecycle, implementation languages, debugging requirements, throughput, and long-term operational capabilities.
 
-## 3. String: lựa chọn đơn giản cho dữ liệu văn bản
+## 3. String: A Simple Choice for Text Data
 
-### 3.1. Khi nào dùng String?
+### 3.1. When to Use String?
 
-String phù hợp khi payload thực sự là văn bản đơn giản, ví dụ:
+String is suitable when the payload is genuinely simple text, for example:
 
-- Mã định danh hoặc trạng thái ngắn.
-- Log line hoặc thông điệp text.
-- Command đơn giản có grammar ổn định.
-- Nội dung đã có format văn bản được quản lý ở tầng khác.
+- Short identifiers or statuses.
+- Log lines or text messages.
+- Simple commands with a stable grammar.
+- Content that already has a text format managed at another layer.
 
-Java Kafka client cung cấp `StringSerializer` và `StringDeserializer`. Chúng chuyển String thành bytes và ngược lại theo encoding UTF-8.
+The Java Kafka client provides `StringSerializer` and `StringDeserializer`. They convert Strings to bytes and back using UTF-8 encoding.
 
-### 3.2. Ví dụ Java producer
+### 3.2. Java Producer Example
 
 ```java
 Properties props = new Properties();
@@ -117,21 +117,21 @@ try (KafkaProducer<String, String> producer = new KafkaProducer<>(props)) {
 }
 ```
 
-Consumer dùng `StringDeserializer` cho cả key và value.
+The consumer uses `StringDeserializer` for both key and value.
 
-### 3.3. String không phải một data contract đầy đủ
+### 3.3. String Is Not a Complete Data Contract
 
-Nếu value là `PAID`, consumer cần biết đó là trạng thái đơn hàng, trạng thái thanh toán hay một loại mã khác. Nếu sau này producer gửi `PAID|2026-11-20`, consumer cũ có thể không hiểu.
+If the value is `PAID`, the consumer needs to know whether it represents an order status, a payment status, or some other code. If the producer later sends `PAID|2026-11-20`, old consumers may fail to understand it.
 
-String vẫn có thể mang JSON hoặc một format khác dưới dạng text. Khi đó serializer ở Kafka có thể vẫn là `StringSerializer`; định dạng business payload là JSON. Cần phân biệt kiểu Java `String` với cấu trúc dữ liệu được biểu diễn bên trong chuỗi.
+A String can still carry JSON or another format as text. In that case, the Kafka-level serializer may still be `StringSerializer`, while the business payload format is JSON. You must distinguish the Java `String` type from the data structure represented inside the string.
 
-## 4. JSON: dễ đọc và tích hợp rộng
+## 4. JSON: Human-Readable and Broadly Integrated
 
-### 4.1. Đặc điểm
+### 4.1. Characteristics
 
-JSON biểu diễn object bằng text, gồm object, array, string, number, boolean và null. Nó được hỗ trợ rộng trong Java, JavaScript, Python, Go, REST API và nhiều công cụ giám sát.
+JSON represents objects as text, including objects, arrays, strings, numbers, booleans, and null. It is widely supported in Java, JavaScript, Python, Go, REST APIs, and many monitoring tools.
 
-Ví dụ payload:
+Example payload:
 
 ```json
 {
@@ -145,11 +145,11 @@ Ví dụ payload:
 }
 ```
 
-JSON thuận tiện cho debug vì có thể đọc trực tiếp trong console hoặc log. Tuy nhiên, JSON thuần không tự cung cấp một schema contract bắt buộc. Hai bên có thể bất đồng về tên field, kiểu dữ liệu, nullability hoặc ý nghĩa đơn vị mà vẫn tạo ra JSON hợp lệ về cú pháp.
+JSON is convenient for debugging because it can be read directly in consoles or logs. However, plain JSON does not inherently enforce a schema contract. Two parties can disagree on field names, data types, nullability, or unit semantics while still producing syntactically valid JSON.
 
-### 4.2. Ví dụ Java với Jackson
+### 4.2. Java Example with Jackson
 
-Có thể serialize object thành JSON String rồi gửi bằng `StringSerializer`:
+You can serialize an object into a JSON String and send it using `StringSerializer`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -172,18 +172,18 @@ ProducerRecord<String, String> record = new ProducerRecord<>(
 producer.send(record);
 ```
 
-Consumer nhận String rồi parse:
+The consumer receives the String and parses it:
 
 ```java
 String json = record.value();
 OrderCreated event = mapper.readValue(json, OrderCreated.class);
 ```
 
-Trong ví dụ, Kafka chỉ thấy bytes của chuỗi JSON. Broker không tự kiểm tra JSON có đúng class `OrderCreated` hay không.
+In this example, Kafka only sees the bytes of the JSON string. The broker does not automatically check whether the JSON matches the `OrderCreated` class.
 
 ### 4.3. JSON Schema
 
-Nếu cần kiểm tra cấu trúc, có thể quản lý JSON Schema cùng payload. Ví dụ schema khái quát:
+If structural validation is needed, JSON Schema can be managed alongside the payload. Conceptual schema example:
 
 ```json
 {
@@ -201,31 +201,31 @@ Nếu cần kiểm tra cấu trúc, có thể quản lý JSON Schema cùng paylo
 }
 ```
 
-JSON Schema có thể xác định field bắt buộc, kiểu dữ liệu, range và cấu trúc lồng nhau. Producer/consumer hoặc Schema Registry cần được cấu hình để validate và quản lý schema; chỉ đặt một file schema cạnh source code không tự động buộc mọi message trong Kafka tuân thủ schema đó.
+JSON Schema can specify required fields, data types, ranges, and nested structures. Producers/consumers or Schema Registry must be configured to validate and manage the schema; merely placing a schema file next to source code does not automatically force every message in Kafka to comply with that schema.
 
-### 4.4. Ưu và nhược điểm
+### 4.4. Pros and Cons
 
-Ưu điểm:
+Pros:
 
-- Dễ đọc, debug và kiểm tra thủ công.
-- Tương thích với nhiều ngôn ngữ và hệ thống HTTP.
-- Có thể thêm field tùy chọn khá thuận tiện nếu consumer cũ bỏ qua field lạ.
-- Dễ tích hợp log, data lake và công cụ phổ biến.
+- Easy to read, debug, and inspect manually.
+- Compatible with many languages and HTTP systems.
+- Adding optional fields is fairly convenient if old consumers ignore unknown fields.
+- Easy to integrate with logs, data lakes, and common tools.
 
-Đánh đổi:
+Trade-offs:
 
-- Field name và dấu câu làm payload lớn hơn binary format trong nhiều trường hợp.
-- JSON number không tự phân biệt integer width, decimal precision hoặc đơn vị nghiệp vụ.
-- Không có validation/compatibility nếu không dùng schema tooling.
-- Consumer có thể lỗi khi field đổi kiểu, đổi tên hoặc chuyển từ nullable sang required.
+- Field names and punctuation make payloads larger than binary formats in many cases.
+- JSON numbers do not inherently distinguish integer width, decimal precision, or business units.
+- No validation/compatibility enforcement without schema tooling.
+- Consumers can break when a field changes type, is renamed, or changes from nullable to required.
 
-## 5. Avro: binary format có schema
+## 5. Avro: Schema-Based Binary Format
 
-### 5.1. Đặc điểm
+### 5.1. Characteristics
 
-Avro là data serialization system dùng schema để mô tả record. Dữ liệu thường được mã hóa thành binary, trong khi schema mô tả tên field, kiểu dữ liệu, record, enum, array, map và union.
+Avro is a data serialization system that uses schemas to describe records. Data is typically encoded in binary, while the schema describes field names, data types, records, enums, arrays, maps, and unions.
 
-Ví dụ Avro schema:
+Example Avro schema:
 
 ```json
 {
@@ -242,13 +242,13 @@ Ví dụ Avro schema:
 }
 ```
 
-Consumer cần schema writer để diễn giải bytes đã được ghi và có thể dùng reader schema của phiên bản ứng dụng hiện tại để đọc dữ liệu cũ theo quy tắc schema resolution của Avro.
+The consumer needs the writer schema to interpret the written bytes and can use the current application's reader schema to read old data according to Avro's schema resolution rules.
 
 ### 5.2. Schema Registry
 
-Trong hệ sinh thái Kafka, Avro thường được dùng cùng Schema Registry. Producer đăng ký hoặc lấy schema, serializer mã hóa payload theo schema và ghi metadata định danh schema vào wire format. Consumer đọc schema ID, lấy schema tương ứng từ registry/cache rồi giải mã.
+In the Kafka ecosystem, Avro is commonly used with Schema Registry. The producer registers or retrieves a schema, the serializer encodes the payload according to the schema, and writes schema-identifying metadata into the wire format. The consumer reads the schema ID, retrieves the corresponding schema from the registry/cache, and decodes the payload.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```text
 Producer object
@@ -267,11 +267,11 @@ Avro deserializer ---> Schema Registry/cache
 Consumer object
 ```
 
-Schema Registry là dịch vụ quản lý schema/version và compatibility; nó không nằm trong Kafka broker và broker không cần truy cập registry để lưu bytes thông thường. Producer/consumer serializer mới là thành phần tích hợp với registry.
+Schema Registry is a service for managing schemas/versions and compatibility; it does not live inside the Kafka broker, and the broker does not need to access the registry to store normal bytes. Producer/consumer serializers are the components that integrate with the registry.
 
-### 5.3. Ví dụ Java producer với Avro GenericRecord
+### 5.3. Java Producer Example with Avro GenericRecord
 
-Ví dụ sử dụng Confluent serializer và Schema Registry. Dependency và cấu hình chính xác cần khớp phiên bản client/registry của dự án.
+Example using Confluent serializer and Schema Registry. Exact dependencies and configurations must match the project's client/registry versions.
 
 ```java
 String schemaJson = """
@@ -306,29 +306,29 @@ try (KafkaProducer<String, GenericRecord> producer = new KafkaProducer<>(props))
 }
 ```
 
-Trong ứng dụng lớn, nên đặt schema trong source/version control và dùng generated SpecificRecord nếu muốn kiểm tra kiểu mạnh lúc compile. GenericRecord hữu ích cho ví dụ hoặc pipeline cần xử lý schema động.
+In large applications, place schemas under source/version control and use generated `SpecificRecord` classes if you want strong compile-time type checking. `GenericRecord` is useful for examples or pipelines that need to handle schemas dynamically.
 
-### 5.4. Avro object container file khác Kafka wire format
+### 5.4. Avro Object Container File vs. Kafka Wire Format
 
-Avro có object container file format để lưu nhiều record cùng schema trong một file, thường có header và block. Khi gửi Avro qua Kafka với serializer tích hợp Schema Registry, payload dùng wire format dành cho message Kafka; không nên nhầm nó với việc gửi nguyên một Avro object container file vào value.
+Avro has an object container file format for storing multiple records along with their schema in a single file, typically with a header and blocks. When sending Avro over Kafka using a Schema Registry-integrated serializer, the payload uses a wire format designed for Kafka messages; do not confuse it with sending an entire Avro object container file inside the record value.
 
-### 5.5. Khi nào dùng Avro?
+### 5.5. When to Use Avro?
 
-Avro phù hợp khi:
+Avro is suitable when:
 
-- Có nhiều producer/consumer cần schema evolution rõ ràng.
-- Hệ sinh thái data platform dùng Kafka Connect, Kafka Streams, data lake hoặc công cụ hỗ trợ Avro.
-- Cần payload binary tương đối compact.
-- Tổ chức có Schema Registry và quy trình quản trị schema.
-- Consumer viết bằng nhiều ngôn ngữ cần contract độc lập với class Java.
+- Multiple producers/consumers need clear schema evolution.
+- The data platform ecosystem uses Kafka Connect, Kafka Streams, data lakes, or Avro-supporting tools.
+- Relatively compact binary payloads are needed.
+- The organization has a Schema Registry and schema governance workflow.
+- Consumers written in multiple languages need a contract independent of Java classes.
 
-## 6. Protobuf: message schema và code generation
+## 6. Protobuf: Message Schemas and Code Generation
 
-### 6.1. Đặc điểm
+### 6.1. Characteristics
 
-Protocol Buffers (Protobuf) mô tả message bằng file `.proto`. Compiler tạo class cho ngôn ngữ mục tiêu. Mỗi field có số định danh (field number), được mã hóa theo wire type; field name không phải phần định danh chính trong binary encoding.
+Protocol Buffers (Protobuf) describes messages using `.proto` files. A compiler generates classes for target languages. Each field has an identifying number (field number) encoded by wire type; field names are not the primary identifier in binary encoding.
 
-Ví dụ:
+Example:
 
 ```protobuf
 syntax = "proto3";
@@ -343,9 +343,9 @@ message OrderCreated {
 }
 ```
 
-### 6.2. Field number là một phần của contract
+### 6.2. Field Numbers Are Part of the Contract
 
-Field number phải ổn định qua các phiên bản. Khi xóa field, không được tái sử dụng số của field đó cho một ý nghĩa khác. Nên đánh dấu số/tên đã xóa bằng `reserved`:
+Field numbers must remain stable across versions. When removing a field, never reuse its number for a different meaning. Mark removed numbers/names with `reserved`:
 
 ```protobuf
 message OrderCreated {
@@ -358,11 +358,11 @@ message OrderCreated {
 }
 ```
 
-Đổi field number hoặc tái sử dụng số cũ có thể làm reader diễn giải bytes sai. Việc đổi tên field thường không ảnh hưởng binary wire encoding nếu giữ nguyên số, nhưng có thể ảnh hưởng generated API và JSON mapping.
+Changing a field number or reusing an old number can cause readers to misinterpret bytes. Renaming a field usually does not affect binary wire encoding if the number stays the same, though it can affect generated APIs and JSON mapping.
 
-### 6.3. Ví dụ Java producer
+### 6.3. Java Producer Example
 
-Giả sử Protobuf compiler đã tạo class `OrderCreated`:
+Assuming the Protobuf compiler has generated the `OrderCreated` class:
 
 ```java
 OrderCreated value = OrderCreated.newBuilder()
@@ -385,49 +385,49 @@ try (KafkaProducer<String, OrderCreated> producer = new KafkaProducer<>(props)) 
 }
 ```
 
-Protobuf có thể được gửi bằng serializer trực tiếp theo giao thức do ứng dụng định nghĩa, nhưng khi dùng Confluent Protobuf serializer, schema metadata và compatibility được quản lý qua Schema Registry. Producer và consumer phải dùng serializer/deserializer tương ứng.
+Protobuf can be sent with a direct serializer following an application-defined protocol, but when using the Confluent Protobuf serializer, schema metadata and compatibility are managed through Schema Registry. Producers and consumers must use matching serializers/deserializers.
 
-### 6.4. Khi nào dùng Protobuf?
+### 6.4. When to Use Protobuf?
 
-Protobuf phù hợp khi:
+Protobuf is suitable when:
 
-- Cần code generation và kiểu dữ liệu rõ ràng ở nhiều ngôn ngữ.
-- Hệ thống service-to-service đã dùng Protobuf/gRPC.
-- Payload binary nhỏ và throughput là yếu tố quan trọng.
-- Nhóm có kỷ luật quản lý field number, reserved field và schema evolution.
+- Code generation and clear data types across multiple languages are needed.
+- Service-to-service systems already use Protobuf/gRPC.
+- Small binary payloads and throughput are important factors.
+- The team has discipline in managing field numbers, reserved fields, and schema evolution.
 
-Đánh đổi là payload không đọc trực tiếp bằng mắt, cần compiler/tooling và quy trình quản lý `.proto`. Một schema hợp lệ về cú pháp vẫn có thể thay đổi không tương thích nếu field number hoặc semantics bị thay đổi sai cách.
+The trade-off is that payloads are not directly human-readable and require a compiler/tooling and `.proto` management processes. A syntactically valid schema can still introduce incompatible changes if field numbers or semantics are changed improperly.
 
-## 7. Dữ liệu nhị phân tùy chỉnh
+## 7. Custom Binary Data
 
-### 7.1. Khi nào cần binary format riêng?
+### 7.1. When Is a Custom Binary Format Needed?
 
-Binary format tùy chỉnh có thể phù hợp khi:
+A custom binary format may be appropriate when:
 
-- Có giao thức legacy cần giữ nguyên.
-- Thiết bị hoặc hệ thống nhúng gửi payload theo layout cố định.
-- Dữ liệu có yêu cầu rất đặc thù về kích thước, tốc độ hoặc encoding.
-- Nhóm có khả năng duy trì parser/encoder cho nhiều phiên bản và nhiều ngôn ngữ.
+- A legacy protocol must be preserved as-is.
+- Devices or embedded systems send payloads in a fixed layout.
+- Data has highly specialized requirements for size, speed, or encoding.
+- The team is capable of maintaining parsers/encoders across multiple versions and languages.
 
-Ví dụ payload có thể gồm version byte, flags, timestamp và các trường dữ liệu theo thứ tự đã định nghĩa.
+For example, a payload might contain a version byte, flags, timestamp, and data fields in a defined order.
 
-### 7.2. Rủi ro khi tự định nghĩa format
+### 7.2. Risks of Defining Your Own Format
 
-Nếu không có schema registry hoặc contract rõ ràng, mỗi producer/consumer phải tự biết:
+Without a schema registry or clear contract, every producer/consumer must independently know:
 
-- Byte nào biểu diễn field nào.
-- Byte order là big-endian hay little-endian.
-- Độ dài field cố định hay variable-length.
-- Cách biểu diễn null, giá trị mặc định và enum.
-- Cách phân biệt version và cách đọc payload cũ.
-- Cách phát hiện payload hỏng hoặc bị cắt ngắn.
-- Cách thay đổi format mà không làm hỏng consumer đang chạy.
+- Which bytes represent which fields.
+- Whether byte order is big-endian or little-endian.
+- Whether field lengths are fixed or variable-length.
+- How nulls, default values, and enums are represented.
+- How to distinguish versions and read older payloads.
+- How to detect corrupted or truncated payloads.
+- How to change the format without breaking running consumers.
 
-Không nên chọn binary riêng chỉ vì payload nhỏ hơn JSON trong một benchmark ngắn. Chi phí debug, tương thích, bảo trì parser và nâng cấp consumer cũng là một phần của tổng chi phí.
+Do not choose a custom binary format merely because the payload is smaller than JSON in a short benchmark. The costs of debugging, compatibility, parser maintenance, and consumer upgrades are also part of the total cost.
 
-### 7.3. Đặt version và kiểm tra payload
+### 7.3. Versioning and Payload Validation
 
-Nếu buộc phải dùng format riêng, hãy đặt version marker rõ ràng và định nghĩa contract ở dạng có thể review:
+If you must use a custom format, include an explicit version marker and define the contract in a reviewable form:
 
 ```text
 Byte 0      : format version
@@ -437,127 +437,127 @@ Byte 10..11 : order ID length (uint16)
 Byte 12..N  : order ID UTF-8 bytes
 ```
 
-Đây chỉ là layout minh họa. Cần giới hạn kích thước, kiểm tra length trước khi đọc, từ chối version không hỗ trợ và có test vector dùng chung cho producer/consumer ở các ngôn ngữ.
+This is only an illustrative layout. You need size limits, length checks before reading, rejection of unsupported versions, and shared test vectors for producers/consumers across languages.
 
-## 8. Schema evolution và compatibility
+## 8. Schema Evolution and Compatibility
 
-Data contract tồn tại lâu hơn một lần deploy. Producer mới có thể chạy đồng thời với consumer cũ; dữ liệu cũ vẫn còn trong Kafka khi consumer mới được triển khai. Vì vậy, schema phải được thiết kế để các phiên bản có thể cùng tồn tại.
+Data contracts outlive a single deployment. New producers may run concurrently with old consumers; old data remains in Kafka when new consumers are deployed. Therefore, schemas must be designed so multiple versions can coexist.
 
-### 8.1. Backward compatibility
+### 8.1. Backward Compatibility
 
-Schema mới có thể đọc dữ liệu được ghi theo schema cũ. Ví dụ thêm field mới có default hợp lệ có thể cho phép reader mới đọc record cũ mà không có field đó.
+A new schema can read data written using an old schema. For example, adding a new field with a valid default allows a new reader to read old records that lack that field.
 
-### 8.2. Forward compatibility
+### 8.2. Forward Compatibility
 
-Schema cũ có thể đọc dữ liệu được ghi theo schema mới. Điều này thường yêu cầu consumer cũ bỏ qua field mới hoặc parser xử lý unknown field an toàn.
+An old schema can read data written using a new schema. This usually requires old consumers to ignore new fields or parsers to handle unknown fields safely.
 
-### 8.3. Full compatibility
+### 8.3. Full Compatibility
 
-Full compatibility yêu cầu cả backward và forward compatibility giữa các schema theo chính sách registry. Nó hữu ích khi producer và consumer được triển khai lệch phiên bản và dữ liệu của cả hai phiên bản cùng tồn tại.
+Full compatibility requires both backward and forward compatibility across schemas according to registry policy. It is useful when producers and consumers are deployed out of sync and data from both versions coexists.
 
-### 8.4. Transitive compatibility
+### 8.4. Transitive Compatibility
 
-Compatibility thường được kiểm tra giữa schema mới với phiên bản trước đó; chế độ transitive kiểm tra với nhiều hoặc tất cả phiên bản lịch sử trong subject theo chính sách registry. Transitive check quan trọng khi có nhiều phiên bản producer/consumer đang chạy hoặc topic lưu dữ liệu dài ngày.
+Compatibility is typically checked between the new schema and the previous version; transitive mode checks against multiple or all historical versions in the subject according to registry policy. Transitive checks are important when multiple producer/consumer versions are running or topics retain data long-term.
 
-Tên mode và chi tiết kiểm tra phụ thuộc Schema Registry. Hãy xác minh mode được cấu hình ở registry/subject thực tế.
+Exact mode names and check details depend on the Schema Registry implementation. Verify the actual mode configured on the registry/subject.
 
-### 8.5. Các thay đổi thường an toàn và không an toàn
+### 8.5. Typically Safe vs. Unsafe Changes
 
-| Thay đổi | JSON có schema | Avro | Protobuf |
+| Change | JSON with Schema | Avro | Protobuf |
 |---|---|---|---|
-| Thêm field tùy chọn/default | Thường tương thích nếu consumer xử lý unknown field | Thường tương thích khi reader có default phù hợp | Thường tương thích khi dùng field number mới |
-| Xóa field | Consumer mới cần chịu được payload cũ; consumer cũ có thể không hiểu payload mới | Cần cân nhắc reader/writer schema và default | Nên reserve field number và name, không tái sử dụng |
-| Đổi tên field | Có thể phá consumer phụ thuộc tên cũ | Thường là thay đổi schema cần kiểm tra resolution/alias | Giữ field number giúp wire tương thích, nhưng generated API/JSON name thay đổi |
-| Đổi kiểu dữ liệu | Có thể phá validation và consumer | Chỉ an toàn với một số chuyển đổi được hỗ trợ | Có thể thay đổi wire type và làm sai cách đọc |
-| Đổi ý nghĩa nghiệp vụ nhưng giữ tên/kiểu | Cú pháp vẫn hợp lệ nhưng semantics sai | Tương tự | Tương tự |
+| Add optional/default field | Usually compatible if consumers handle unknown fields | Usually compatible when reader has an appropriate default | Usually compatible when using a new field number |
+| Remove field | New consumers must tolerate old payloads; old consumers may not understand new payloads | Must consider reader/writer schemas and defaults | Should reserve field number and name; do not reuse |
+| Rename field | May break consumers depending on old name | Usually a schema change requiring resolution/alias checks | Keeping field number preserves wire compatibility, but generated API/JSON names change |
+| Change data type | May break validation and consumers | Safe only for certain supported promotions | May change wire type and corrupt reading |
+| Change business meaning while keeping name/type | Syntax remains valid but semantics are wrong | Same | Same |
 
-Compatibility tool không thể phát hiện mọi thay đổi ngữ nghĩa. Ví dụ `amount` đổi từ VND sang USD nhưng vẫn là integer có thể qua kiểm tra schema mà làm sai nghiệp vụ. Hợp đồng cần mô tả đơn vị, timezone, range, enum lifecycle và ý nghĩa field.
+Compatibility tools cannot detect every semantic change. For example, changing `amount` from VND to USD while keeping it an integer can pass schema checks while breaking business logic. The contract must document units, timezones, ranges, enum lifecycles, and field meanings.
 
-## 9. Schema Registry, subject và version
+## 9. Schema Registry, Subjects, and Versions
 
-### 9.1. Schema Registry quản lý điều gì?
+### 9.1. What Does Schema Registry Manage?
 
-Schema Registry lưu schema, version, subject và compatibility policy. Serializer có thể đăng ký schema mới hoặc lấy schema đã tồn tại; deserializer lấy schema tương ứng để giải mã payload.
+Schema Registry stores schemas, versions, subjects, and compatibility policies. Serializers can register new schemas or fetch existing ones; deserializers fetch the corresponding schema to decode payloads.
 
-Registry giúp các producer/consumer không cần đóng cứng toàn bộ schema trong từng ứng dụng, đồng thời hỗ trợ kiểm tra compatibility trước khi publish schema mới.
+The registry frees producers/consumers from hardcoding all schemas inside every application, while supporting compatibility checks before publishing new schemas.
 
-### 9.2. Subject naming strategy
+### 9.2. Subject Naming Strategies
 
-Với Confluent Schema Registry, serializer cần xác định subject mà schema thuộc về. Các naming strategy thường gặp:
+With Confluent Schema Registry, the serializer needs to determine which subject a schema belongs to. Common naming strategies:
 
-- **TopicNameStrategy:** subject dựa trên tên topic và loại key/value, thường là `<topic>-key` hoặc `<topic>-value`.
-- **RecordNameStrategy:** subject dựa trên fully qualified record/message name.
-- **TopicRecordNameStrategy:** kết hợp topic và record name.
+- **TopicNameStrategy:** subject is based on topic name and key/value type, usually `<topic>-key` or `<topic>-value`.
+- **RecordNameStrategy:** subject is based on the fully qualified record/message name.
+- **TopicRecordNameStrategy:** combines topic name and record name.
 
-Lựa chọn strategy ảnh hưởng phạm vi schema sharing và compatibility. TopicNameStrategy tạo contract riêng theo topic; RecordNameStrategy có thể dùng chung schema record qua nhiều topic nhưng cần quản lý tương thích cẩn thận. Hãy thống nhất strategy trong toàn hệ thống và tránh để producer/consumer tự cấu hình khác nhau.
+The strategy choice affects the scope of schema sharing and compatibility. `TopicNameStrategy` creates per-topic contracts; `RecordNameStrategy` allows sharing record schemas across multiple topics, though compatibility must be managed carefully. Standardize the strategy across the entire system and avoid letting producers/consumers configure different strategies independently.
 
-### 9.3. Registry là dependency vận hành
+### 9.3. Registry as an Operational Dependency
 
-Khi dùng serializer tích hợp registry, producer có thể cần registry để đăng ký/lấy schema; consumer cần schema hoặc cache để giải mã. Cần:
+When using registry-integrated serializers, producers may need the registry to register/fetch schemas; consumers need schemas or a cache to decode. You need to:
 
-- Cấu hình URL, authentication và TLS phù hợp.
-- Cấp quyền đọc/ghi schema theo vai trò producer/consumer.
-- Theo dõi availability và latency của registry.
-- Cache schema ID để tránh request lặp không cần thiết.
-- Có quy trình backup, migration và quản lý compatibility policy.
-- Không xóa schema/version đang được dữ liệu trên Kafka tham chiếu.
+- Configure appropriate URLs, authentication, and TLS.
+- Grant schema read/write permissions based on producer/consumer roles.
+- Monitor registry availability and latency.
+- Cache schema IDs to avoid unnecessary repeated requests.
+- Maintain backup, migration, and compatibility policy management procedures.
+- Never delete schemas/versions still referenced by data in Kafka.
 
-Kafka có thể tiếp tục lưu bytes đã ghi dù Registry tạm thời không truy cập được, nhưng producer/consumer dùng registry có thể không serialize/deserialize được message mới hoặc message cần schema chưa có trong cache.
+Kafka can continue storing written bytes even if the Registry is temporarily unreachable, but producers/consumers relying on the registry may be unable to serialize/deserialize new messages or messages requiring uncached schemas.
 
-## 10. Chọn format theo tình huống
+## 10. Choosing a Format by Scenario
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Usually Suitable Choice | Reason |
 |---|---|---|
-| Log line hoặc trạng thái ngắn | String | Đơn giản, dễ quan sát |
-| Event giữa nhiều service web, cần debug trực tiếp | JSON + JSON Schema | Dễ đọc, hỗ trợ rộng, có thể quản lý contract |
-| Event domain lớn, nhiều consumer và schema evolution thường xuyên | Avro + Schema Registry | Schema resolution và hệ sinh thái Kafka data platform |
-| Service đa ngôn ngữ, đã dùng gRPC/Protobuf | Protobuf + Registry hoặc contract `.proto` được quản lý | Code generation và wire format compact |
-| Tích hợp hệ thống legacy hoặc thiết bị | Binary format theo contract đã công bố | Giữ tương thích với giao thức hiện có |
-| Kafka Connect đưa dữ liệu vào warehouse/lake | Theo converter và format mà connector đích hỗ trợ | Giảm chuyển đổi và giữ schema metadata nhất quán |
-| Kafka Streams xử lý typed event | Serde tương ứng với format của topic | Đảm bảo source/sink dùng đúng encoding |
+| Log lines or short statuses | String | Simple, easy to inspect |
+| Events across web services needing direct debugging | JSON + JSON Schema | Human-readable, broadly supported, contract-manageable |
+| Large domain events, multiple consumers, frequent schema evolution | Avro + Schema Registry | Schema resolution and Kafka data platform ecosystem |
+| Polyglot services already using gRPC/Protobuf | Protobuf + Registry or managed `.proto` contracts | Code generation and compact wire format |
+| Integrating legacy systems or devices | Binary format per published contract | Preserves compatibility with existing protocols |
+| Kafka Connect loading data into warehouse/lake | Format and converter supported by the target connector | Reduces conversions and keeps schema metadata consistent |
+| Kafka Streams processing typed events | Serde matching the topic's format | Ensures sources/sinks use the right encoding |
 
-### 10.1. Cân nhắc theo các tiêu chí
+### 10.1. Evaluation Criteria
 
-Trước khi quyết định, đánh giá:
+Before deciding, evaluate:
 
-1. **Interoperability:** producer/consumer viết bằng bao nhiêu ngôn ngữ và framework?
-2. **Schema evolution:** producer và consumer có deploy cùng lúc không, hay cần tương thích nhiều phiên bản?
-3. **Payload size:** dữ liệu có throughput lớn, network/disk là bottleneck không?
-4. **Latency/CPU:** serialization, compression và parsing tiêu tốn bao nhiêu CPU?
-5. **Debuggability:** operator có cần đọc trực tiếp payload khi điều tra không?
-6. **Tooling:** Kafka Connect, Streams, data lake và BI hỗ trợ format nào?
-7. **Governance:** ai sở hữu schema, ai duyệt thay đổi và ai quản lý compatibility?
-8. **Retention/replay:** consumer cũ có thể đọc dữ liệu được ghi bởi producer mới trong nhiều ngày/tháng không?
-9. **Security:** payload có dữ liệu cá nhân, bí mật hoặc cần mã hóa field không?
-10. **Total cost:** chi phí vận hành schema, registry, code generation và migration là bao nhiêu?
+1. **Interoperability:** how many languages and frameworks are producers/consumers written in?
+2. **Schema evolution:** are producers and consumers deployed together, or is multi-version compatibility needed?
+3. **Payload size:** is throughput high enough that network/disk becomes a bottleneck?
+4. **Latency/CPU:** how much CPU do serialization, compression, and parsing consume?
+5. **Debuggability:** do operators need to read payloads directly during investigations?
+6. **Tooling:** which formats do Kafka Connect, Streams, data lakes, and BI tools support?
+7. **Governance:** who owns the schema, approves changes, and manages compatibility?
+8. **Retention/replay:** can old consumers read data written by new producers over days/months?
+9. **Security:** does the payload contain personal data, secrets, or require field-level encryption?
+10. **Total cost:** what is the operational cost of schemas, registries, code generation, and migrations?
 
-Không chọn binary chỉ dựa vào kích thước. Hãy benchmark bằng payload thực, kích thước record thực, compression thực và số partition dự kiến.
+Do not pick binary based on size alone. Benchmark with real payloads, real record sizes, real compression, and expected partition counts.
 
-## 11. Key, value và headers cũng là một phần của contract
+## 11. Keys, Values, and Headers Are Also Part of the Contract
 
-### 11.1. Key cần ổn định
+### 11.1. Keys Must Be Stable
 
-Key thường quyết định partition khi producer dùng partitioner mặc định. Nếu event `OrderCreated`, `OrderPaid` và `OrderCancelled` cùng dùng `orderId` làm key, chúng thường được định tuyến đến cùng partition và giữ thứ tự theo partition.
+Keys usually determine the partition when the producer uses the default partitioner. If `OrderCreated`, `OrderPaid`, and `OrderCancelled` events all use `orderId` as the key, they are typically routed to the same partition and preserve per-partition ordering.
 
-Ví dụ:
+Example:
 
 ```java
 new ProducerRecord<>("orders", event.orderId(), eventValue);
 ```
 
-Đổi key format hoặc cách normalize key có thể làm event cùng entity rơi vào partition khác, ảnh hưởng ordering và stateful processing. Key vì vậy cũng cần contract rõ ràng, không chỉ value.
+Changing the key format or normalization can send events for the same entity to different partitions, affecting ordering and stateful processing. Keys therefore also need an explicit contract, not just values.
 
-### 11.2. Headers mang metadata phụ trợ
+### 11.2. Headers Carry Auxiliary Metadata
 
-Kafka record headers có thể chứa metadata như:
+Kafka record headers can carry metadata such as:
 
-- `content-type`: ví dụ `application/json` hoặc MIME type nội bộ.
-- `event-type`: loại event.
-- `schema-version`: version logic nếu hệ thống quy định.
+- `content-type`: for example `application/json` or an internal MIME type.
+- `event-type`: event type.
+- `schema-version`: logical version if defined by the system.
 - `traceparent`: trace context.
-- `correlation-id`: định danh tương quan request.
+- `correlation-id`: request correlation identifier.
 
-Ví dụ:
+Example:
 
 ```java
 ProducerRecord<String, String> record = new ProducerRecord<>(
@@ -568,11 +568,11 @@ record.headers().add("event-type", "OrderCreated".getBytes(UTF_8));
 producer.send(record);
 ```
 
-Header chỉ là metadata do producer và consumer thống nhất. Kafka không tự động dùng `content-type` để chọn deserializer cho mọi consumer. Ứng dụng vẫn cần cấu hình hoặc routing phù hợp.
+Headers are simply metadata agreed upon by producer and consumer. Kafka does not automatically use `content-type` to pick a deserializer for every consumer. Applications still need appropriate configuration or routing.
 
-### 11.3. Envelope cho event
+### 11.3. Event Envelopes
 
-Một envelope nhất quán có thể chứa metadata chung và payload nghiệp vụ:
+A consistent envelope can hold common metadata and business payload:
 
 ```json
 {
@@ -590,15 +590,15 @@ Một envelope nhất quán có thể chứa metadata chung và payload nghiệp
 }
 ```
 
-Envelope giúp consumer xử lý metadata chung nhất quán. Không lặp lại cùng metadata ở cả header và value nếu chưa xác định nguồn nào là authoritative.
+Envelopes help consumers process common metadata consistently. Avoid duplicating the same metadata in both headers and value unless the authoritative source is explicitly defined.
 
-## 12. Spring Kafka, Kafka Connect và Kafka Streams
+## 12. Spring Kafka, Kafka Connect, and Kafka Streams
 
 ### 12.1. Spring Kafka
 
-Spring Kafka cho phép cấu hình serializer/deserializer qua producer/consumer factory hoặc `KafkaTemplate`/listener container. Với JSON, có thể dùng `JsonSerializer` và `JsonDeserializer`; với String, dùng serializer/deserializer của Kafka client.
+Spring Kafka lets you configure serializers/deserializers via producer/consumer factories or `KafkaTemplate`/listener containers. For JSON, you can use `JsonSerializer` and `JsonDeserializer`; for String, use the Kafka client's serializer/deserializer.
 
-Ví dụ cấu hình ý tưởng:
+Conceptual configuration example:
 
 ```yaml
 spring:
@@ -611,11 +611,11 @@ spring:
       value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
 ```
 
-Tên class và tùy chọn trusted packages/type mapping phụ thuộc phiên bản Spring Kafka. Trong production, nên quản lý type mapping tường minh và không tin cậy package bất kỳ chỉ để giải quyết lỗi deserialization.
+Class names and trusted packages/type mapping options depend on the Spring Kafka version. In production, manage type mappings explicitly and do not trust arbitrary packages just to work around deserialization errors.
 
-### 12.2. Kafka Connect converters
+### 12.2. Kafka Connect Converters
 
-Kafka Connect dùng converter để chuyển đổi giữa Connect data model và bytes trên Kafka. Ví dụ:
+Kafka Connect uses converters to translate between the Connect data model and bytes in Kafka. Example:
 
 ```properties
 key.converter=org.apache.kafka.connect.storage.StringConverter
@@ -623,90 +623,90 @@ value.converter=io.confluent.connect.avro.AvroConverter
 value.converter.schema.registry.url=http://schema-registry:8081
 ```
 
-`StringConverter`, `JsonConverter`, `AvroConverter` hoặc Protobuf converter có thể được chọn tùy connector/plugin và yêu cầu schema. Converter của Connect là cấu hình riêng của connector/worker; nó cần tương thích với format mà producer và consumer khác dùng trên topic.
+`StringConverter`, `JsonConverter`, `AvroConverter`, or Protobuf converters can be chosen depending on the connector/plugin and schema requirements. Connect converters are configured per connector/worker and must be compatible with the format used by other producers and consumers on the topic.
 
 ### 12.3. Kafka Streams Serdes
 
-Kafka Streams cần Serde để đọc key/value từ source topic và ghi key/value ra sink topic. Ví dụ String:
+Kafka Streams needs Serdes to read keys/values from source topics and write keys/values to sink topics. String example:
 
 ```java
 Consumed.with(Serdes.String(), Serdes.String());
 Produced.with(Serdes.String(), Serdes.String());
 ```
 
-Nếu source topic chứa Avro hoặc Protobuf, hãy dùng Serde tương ứng và cấu hình Schema Registry đúng cách. Một topology có thể dùng format khác nhau giữa source, state store và sink, nhưng mỗi ranh giới cần serializer/deserializer tương ứng.
+If source topics contain Avro or Protobuf, use the corresponding Serde and configure Schema Registry properly. A topology can use different formats across sources, state stores, and sinks, but each boundary requires the matching serializer/deserializer.
 
-## 13. Quản lý version và triển khai schema an toàn
+## 13. Versioning and Safe Schema Rollouts
 
-Một quy trình thay đổi contract có thể gồm:
+A contract change workflow can include:
 
-1. Xác định owner của topic và producer/consumer đang sử dụng.
-2. Cập nhật schema trong source control cùng mô tả field, đơn vị, nullability và semantics.
-3. Chạy compatibility check với policy của subject/registry.
-4. Sinh code hoặc cập nhật model cho producer/consumer.
-5. Kiểm thử producer mới với consumer cũ và consumer mới với dữ liệu cũ.
-6. Deploy consumer có khả năng đọc cả dữ liệu cũ và mới trước khi producer phát schema mới, nếu rollout yêu cầu.
-7. Deploy producer phát field/format mới.
-8. Theo dõi deserialization error, schema lookup failure, DLQ và consumer lag.
-9. Chỉ xóa field cũ sau khi mọi consumer không còn phụ thuộc và retention/replay window đã được xem xét.
+1. Identify the topic owner and active producers/consumers.
+2. Update the schema in source control with field descriptions, units, nullability, and semantics.
+3. Run compatibility checks against the subject/registry policy.
+4. Generate code or update models for producers/consumers.
+5. Test new producers against old consumers and new consumers against old data.
+6. Deploy consumers capable of reading both old and new data before producers emit the new schema, if required by the rollout.
+7. Deploy producers emitting the new field/format.
+8. Monitor deserialization errors, schema lookup failures, DLQ, and consumer lag.
+9. Remove old fields only after all consumers no longer depend on them and retention/replay windows have been considered.
 
-Đây thường là chiến lược expand-and-contract: mở rộng schema theo hướng tương thích, chuyển dần consumer/producer, rồi mới loại bỏ phần cũ trong một release sau.
+This is typically the expand-and-contract strategy: expand the schema compatibly, gradually transition consumers/producers, and only remove old parts in a later release.
 
-## 14. Các lỗi và anti-pattern thường gặp
+## 14. Common Mistakes and Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Proper Approach |
 |---|---|---|
-| Nghĩ Kafka tự hiểu JSON/Avro | Broker chỉ lưu bytes, consumer có thể giải mã sai | Cấu hình serializer/deserializer tương thích |
-| Producer gửi JSON nhưng consumer dùng Avro deserializer | Deserialization failure | Thống nhất wire format hoặc migrate topic có kế hoạch |
-| Dùng String cho JSON mà không công bố schema | Consumer tự suy đoán field và type | Quản lý JSON Schema hoặc contract versioned |
-| Đổi field type nhưng giữ tên | Consumer cũ có thể lỗi hoặc diễn giải sai | Compatibility check và rollout có version |
-| Tái sử dụng Protobuf field number đã xóa | Reader có thể hiểu bytes sai | Reserve field number và field name |
-| Xóa Avro field mà không kiểm tra default/reader schema | Consumer đọc record cũ có thể lỗi | Kiểm tra schema resolution và compatibility mode |
-| Đăng ký schema mới nhưng không kiểm tra compatibility | Producer mới có thể làm consumer cũ lỗi | Bật policy phù hợp và kiểm tra trước deploy |
-| Xóa schema Registry version đang được message tham chiếu | Consumer không thể lấy schema để giải mã | Giữ schema ID/version trong toàn bộ vòng đời dữ liệu |
-| Cho rằng Kafka headers tự chọn deserializer | Consumer vẫn có thể dùng deserializer cố định | Viết routing/config rõ ràng hoặc dùng topic/serde riêng |
-| Đổi key encoding hoặc key semantics tùy tiện | Partition mapping và ordering thay đổi | Xem key là một phần contract và version có kế hoạch |
-| Dùng binary tùy chỉnh không có version marker | Khó đọc dữ liệu cũ sau nâng cấp | Định nghĩa wire version, test vector và parser tương thích |
-| Chỉ benchmark serialization mà bỏ qua vận hành | Format nhanh nhưng khó debug/migrate | Đo cả CPU, bytes, tooling và chi phí schema governance |
+| Assuming Kafka understands JSON/Avro automatically | Broker only stores bytes; consumers can decode incorrectly | Configure compatible serializers/deserializers |
+| Producer sends JSON while consumer uses Avro deserializer | Deserialization failure | Standardize wire format or plan a topic migration |
+| Using String for JSON without publishing a schema | Consumers guess fields and types | Manage JSON Schema or versioned contracts |
+| Changing field type while keeping name | Old consumers may fail or misinterpret data | Compatibility checks and versioned rollouts |
+| Reusing a removed Protobuf field number | Readers may misinterpret bytes | Reserve field number and field name |
+| Removing an Avro field without checking defaults/reader schema | Consumers reading old records may fail | Check schema resolution and compatibility mode |
+| Registering a new schema without compatibility checks | New producers can break old consumers | Enable appropriate policy and check before deploy |
+| Deleting a Schema Registry version referenced by messages | Consumers cannot fetch schema to decode | Retain schema IDs/versions for the entire data lifecycle |
+| Assuming Kafka headers auto-select the deserializer | Consumers may still use a fixed deserializer | Write explicit routing/config or use separate topics/serdes |
+| Changing key encoding or key semantics arbitrarily | Partition mapping and ordering change | Treat keys as part of the contract and version deliberately |
+| Using custom binary without a version marker | Hard to read old data after upgrades | Define wire version, test vectors, and compatible parsers |
+| Benchmarking serialization alone while ignoring operations | Fast format that is hard to debug/migrate | Measure CPU, bytes, tooling, and schema governance cost |
 
-## 15. Checklist lựa chọn và công bố data contract
+## 15. Checklist for Choosing and Publishing a Data Contract
 
-Trước khi tạo topic hoặc triển khai producer, hãy xác nhận:
+Before creating a topic or deploying a producer, verify:
 
-- Key và value có format được công bố rõ ràng.
-- Charset/encoding của text được thống nhất, thường là UTF-8.
-- Producer và consumer dùng serializer/deserializer tương thích.
-- Schema hoặc payload contract có version và owner.
-- Field có tên, kiểu, đơn vị, nullability, range và ý nghĩa nghiệp vụ rõ ràng.
-- Quy tắc backward/forward/full compatibility phù hợp vòng đời deploy.
-- Avro/Protobuf/JSON Schema được quản lý bằng registry hoặc quy trình version control rõ ràng.
-- Subject naming strategy được thống nhất nếu dùng Schema Registry.
-- Key ổn định và phù hợp yêu cầu partition ordering.
-- Headers chỉ mang metadata phụ trợ và không thay thế schema.
-- Kafka Connect converter và Kafka Streams Serde khớp format trên topic.
-- Có test producer mới với consumer cũ và dữ liệu cũ với consumer mới.
-- Có cách quan sát và xử lý deserialization error/poison message.
-- Không xóa schema/version khi record còn có thể được replay.
-- Đã đánh giá payload size, CPU, compression, latency và chi phí vận hành.
+- Key and value have clearly published formats.
+- Text charset/encoding is agreed upon, usually UTF-8.
+- Producers and consumers use compatible serializers/deserializers.
+- The schema or payload contract has a version and owner.
+- Fields have clear names, types, units, nullability, ranges, and business meanings.
+- Backward/forward/full compatibility rules match the deployment lifecycle.
+- Avro/Protobuf/JSON Schemas are managed via a registry or clear version-control workflow.
+- Subject naming strategy is standardized if using Schema Registry.
+- Keys are stable and match partition ordering requirements.
+- Headers carry only auxiliary metadata and do not replace schemas.
+- Kafka Connect converters and Kafka Streams Serdes match the topic format.
+- Tests exist for new producers with old consumers and old data with new consumers.
+- Observability and handling exist for deserialization errors/poison messages.
+- Schemas/versions are never deleted while records can still be replayed.
+- Payload size, CPU, compression, latency, and operational costs have been evaluated.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao nói Kafka lưu bytes thay vì lưu object Java hoặc JSON object?
-2. Serializer và deserializer có trách nhiệm gì?
-3. String chứa JSON khác JSON Schema ở điểm nào?
-4. JSON thuần có bảo đảm producer và consumer thống nhất kiểu field không?
-5. Avro dùng schema writer và reader schema như thế nào khi đọc dữ liệu cũ?
-6. Schema Registry tham gia vào luồng serialize/deserialize ra sao?
-7. Avro object container file khác wire format Avro gửi qua Kafka như thế nào?
-8. Vì sao Protobuf field number không được tái sử dụng sau khi xóa field?
-9. Backward, forward và full compatibility khác nhau ra sao?
-10. Vì sao compatibility check không phát hiện được mọi thay đổi semantics nghiệp vụ?
-11. Subject naming strategy ảnh hưởng phạm vi quản lý schema như thế nào?
-12. Kafka Connect converter và Kafka Streams Serde có vai trò gì?
-13. Vì sao key cũng là một phần của data contract?
-14. Khi nào nên chọn String/JSON thay vì Avro/Protobuf?
-15. Nếu bắt buộc dùng binary tùy chỉnh, cần công bố những thông tin nào để bảo đảm tương thích?
+1. Why is it said that Kafka stores bytes rather than Java objects or JSON objects?
+2. What are the responsibilities of serializers and deserializers?
+3. How does a String containing JSON differ from JSON Schema?
+4. Does plain JSON guarantee that producers and consumers agree on field types?
+5. How does Avro use writer and reader schemas when reading old data?
+6. How does Schema Registry participate in the serialize/deserialize flow?
+7. How does an Avro object container file differ from the Avro wire format sent over Kafka?
+8. Why must Protobuf field numbers not be reused after removing a field?
+9. How do backward, forward, and full compatibility differ?
+10. Why can't compatibility checks detect every business semantic change?
+11. How does the subject naming strategy affect schema management scope?
+12. What roles do Kafka Connect converters and Kafka Streams Serdes play?
+13. Why is the key also part of the data contract?
+14. When should you choose String/JSON instead of Avro/Protobuf?
+15. If a custom binary format is unavoidable, what information must be published to ensure compatibility?
 
-## Kết luận
+## Conclusion
 
-Kafka lưu key/value dưới dạng bytes; String, JSON, Avro, Protobuf và binary tùy chỉnh là các cách mã hóa và diễn giải bytes khác nhau. String/JSON dễ quan sát và tích hợp, Avro/Protobuf phù hợp với schema rõ ràng và nhiều phiên bản producer/consumer, còn binary riêng chỉ nên dùng khi có lý do kỹ thuật và năng lực duy trì contract. Quyết định format cần đi cùng serializer/serde, schema evolution, key, headers, registry, Connect/Streams và quy trình rollout. Một data contract tốt mô tả cả cấu trúc lẫn ý nghĩa nghiệp vụ, giúp các service Java/Spring Kafka trao đổi event ổn định qua nhiều lần nâng cấp.
+Kafka stores keys and values as bytes; String, JSON, Avro, Protobuf, and custom binary are different ways of encoding and interpreting those bytes. String/JSON are easy to inspect and integrate, Avro/Protobuf suit explicit schemas with multiple producer/consumer versions, and custom binary should only be used when there is a technical reason and capacity to maintain the contract. Format decisions must go hand in hand with serializers/serdes, schema evolution, keys, headers, registry, Connect/Streams, and rollout workflows. A good data contract documents both structure and business semantics, enabling Java/Spring Kafka services to exchange events reliably across many upgrades.

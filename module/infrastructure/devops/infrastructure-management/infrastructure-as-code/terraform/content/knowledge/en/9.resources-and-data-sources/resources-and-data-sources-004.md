@@ -1,40 +1,40 @@
-# Sử dụng data source để tra cứu dữ liệu có sẵn
+# Using Data Sources to Look Up Existing Data
 
-**Chương: Tài nguyên và nguồn dữ liệu**
+**Chapter: Resources and Data Sources**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi triển khai một thành phần mới, cấu hình thường cần biết thông tin của những đối tượng đã tồn tại: VPC dùng chung, subnet, image máy ảo, vùng khả dụng, tài khoản đang kết nối hoặc thông tin từ một module khác. Terraform cung cấp **data source** để đọc những dữ liệu này và dùng chúng làm đầu vào cho cấu hình.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL, from providers, resources, and modules to the plan/apply workflow and the dependency graph. When deploying a new component, configurations often need information about objects that already exist: a shared VPC, subnets, virtual machine images, availability zones, the currently connected account, or information from another module. Terraform provides **data sources** to read this data and use it as input to configuration.
 
-Data source giúp cấu hình tham chiếu hạ tầng hiện có mà không cần khai báo Terraform sở hữu vòng đời của đối tượng đó. Bài học này trình bày cú pháp data block, cách chọn và lọc dữ liệu, cách tham chiếu kết quả, thời điểm Terraform thực hiện truy vấn, quan hệ phụ thuộc, provider alias và những lưu ý khi dùng kết quả trong plan/apply.
+Data sources allow a configuration to reference existing infrastructure without declaring that Terraform owns the lifecycle of those objects. This lesson covers data block syntax, selecting and filtering data, referencing results, when Terraform executes queries, dependency relationships, provider aliases, and considerations when using results in plan/apply.
 
-## 1. Data source là gì?
+## 1. What is a data source?
 
-Data source là một cơ chế đọc thông tin từ hệ thống bên ngoài thông qua provider. Nó cho phép Terraform truy vấn một đối tượng đã tồn tại hoặc một tập dữ liệu do API của nền tảng cung cấp.
+A data source is a mechanism for reading information from external systems through a provider. It allows Terraform to query an existing object or dataset provided by a platform API.
 
-Ví dụ, một cấu hình có thể cần:
+For example, a configuration might need to:
 
-- Đọc VPC đã được nhóm mạng tạo trước đó để triển khai subnet hoặc security group.
-- Tra cứu các subnet private thuộc một VPC.
-- Tìm AMI phù hợp để tạo máy ảo.
-- Lấy danh sách availability zone đang hoạt động trong một region.
-- Đọc account ID hoặc region của phiên kết nối hiện tại.
-- Lấy output được công bố bởi một Terraform state khác khi có nhu cầu chia sẻ dữ liệu giữa các stack.
+- Read a VPC created earlier by the networking team to deploy subnets or security groups.
+- Look up private subnets belonging to a VPC.
+- Find a suitable AMI to launch a virtual machine.
+- Retrieve a list of active availability zones in a region.
+- Read the account ID or region of the current connection session.
+- Retrieve outputs published by another Terraform state when data needs to be shared across stacks.
 
-Data source thực hiện thao tác đọc theo schema của provider. Nó không tạo, cập nhật hoặc xóa đối tượng được tra cứu. Các thuộc tính trả về có thể được tham chiếu trong resource, module, local hoặc output khác.
+A data source performs a read operation according to the provider's schema. It does not create, update, or delete the queried object. Returned attributes can be referenced in other resources, modules, locals, or outputs.
 
-## 2. Phân biệt resource và data source
+## 2. Distinguishing resources and data sources
 
-Resource và data source đều được khai báo trong cấu hình Terraform, nhưng có vai trò khác nhau:
+Both resources and data sources are declared in Terraform configurations, but they serve different roles:
 
-| Tiêu chí | Resource | Data source |
+| Criterion | Resource | Data source |
 |---|---|---|
-| Cú pháp | Khối **resource** | Khối **data** |
-| Mục đích | Tạo và quản lý vòng đời đối tượng | Đọc thông tin đối tượng hoặc dữ liệu có sẵn |
-| Thao tác chính | Create, read, update, delete theo khả năng provider | Read/query |
-| Quan hệ với đối tượng | Terraform theo dõi đối tượng được resource quản lý trong state | Terraform ghi nhận kết quả truy vấn để dùng trong cấu hình và state |
-| Thay đổi cấu hình | Có thể dẫn đến tạo, cập nhật, thay thế hoặc xóa đối tượng | Thường dẫn đến truy vấn lại và thay đổi các giá trị phụ thuộc |
-| Ví dụ | Tạo VPC mới | Tra cứu VPC đã tồn tại |
+| Syntax | **resource** block | **data** block |
+| Purpose | Create and manage an object's lifecycle | Read information about existing objects or data |
+| Primary operations | Create, read, update, delete per provider capabilities | Read/query |
+| Relationship to object | Terraform tracks the resource-managed object in state | Terraform records query results for use in configuration and state |
+| Configuration changes | Can result in creating, updating, replacing, or deleting the object | Typically triggers re-querying and changes to dependent values |
+| Example | Creating a new VPC | Looking up an existing VPC |
 
-Ví dụ cùng một loại VPC có thể xuất hiện dưới hai cách:
+Example showing the same VPC type used in both ways:
 
 ~~~hcl
 resource "aws_vpc" "application" {
@@ -46,33 +46,33 @@ data "aws_vpc" "shared" {
 }
 ~~~
 
-Resource khai báo VPC mà cấu hình này cần tạo và quản lý. Data source tra cứu VPC đã có theo ID được cung cấp. Không dùng data source với kỳ vọng Terraform sẽ tạo đối tượng nếu không tìm thấy; truy vấn không có kết quả thường khiến plan hoặc apply thất bại theo hành vi của provider.
+The resource declares a VPC that this configuration needs to create and manage. The data source looks up an existing VPC by the provided ID. Do not use a data source expecting Terraform to create the object if it is not found; a query with no results normally causes plan or apply to fail depending on provider behavior.
 
-Một đối tượng có thể do một stack Terraform khác quản lý nhưng được stack hiện tại đọc bằng data source. Khi đó, mỗi stack có ranh giới sở hữu riêng: stack tạo tài nguyên chịu trách nhiệm vòng đời, còn stack đọc chỉ sử dụng dữ liệu mà API cho phép truy cập.
+An object may be managed by another Terraform stack while being read by the current stack using a data source. In that setup, each stack has clear ownership boundaries: the stack creating the resource owns its lifecycle, while the reading stack only consumes data permitted by the API.
 
-## 3. Cấu trúc của data block
+## 3. Structure of a data block
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~hcl
 data "<DATA_SOURCE_TYPE>" "<LOCAL_NAME>" {
-  # Các đối số truy vấn do provider định nghĩa
+  # Query arguments defined by the provider
 }
 ~~~
 
-Trong đó:
+Where:
 
-- **DATA_SOURCE_TYPE** là tên data source do provider cung cấp, ví dụ aws_vpc, aws_ami hoặc aws_availability_zones.
-- **LOCAL_NAME** là tên cục bộ do người viết cấu hình đặt để tham chiếu kết quả trong module.
-- Các đối số trong block xác định đối tượng hoặc tập dữ liệu cần truy vấn. Tên và kiểu đối số phụ thuộc schema của data source cụ thể.
+- **DATA_SOURCE_TYPE** is the data source name provided by the provider, such as `aws_vpc`, `aws_ami`, or `aws_availability_zones`.
+- **LOCAL_NAME** is the local name chosen by the configuration author to reference results within the module.
+- Arguments inside the block specify the object or dataset to query. Argument names and types depend on the specific data source schema.
 
-Kết quả được tham chiếu theo dạng:
+Results are referenced in the form:
 
 ~~~hcl
 data.<DATA_SOURCE_TYPE>.<LOCAL_NAME>.<ATTRIBUTE>
 ~~~
 
-Ví dụ, nếu khai báo:
+For example, if you declare:
 
 ~~~hcl
 data "aws_vpc" "shared" {
@@ -80,17 +80,17 @@ data "aws_vpc" "shared" {
 }
 ~~~
 
-thì có thể tham chiếu:
+you can reference:
 
-- **data.aws_vpc.shared.id** để lấy VPC ID.
-- **data.aws_vpc.shared.cidr_block** để lấy CIDR block.
-- **data.aws_vpc.shared.tags** để lấy các tag được provider trả về.
+- **data.aws_vpc.shared.id** to retrieve the VPC ID.
+- **data.aws_vpc.shared.cidr_block** to retrieve the CIDR block.
+- **data.aws_vpc.shared.tags** to retrieve tags returned by the provider.
 
-Chỉ những thuộc tính được schema của data source công bố mới có thể được tham chiếu. Hãy kiểm tra tài liệu provider theo đúng phiên bản đã khóa trong cấu hình; không tự suy ra tên thuộc tính từ API hoặc từ resource cùng loại.
+Only attributes published by the data source's schema can be referenced. Check the provider documentation for the exact version locked in the configuration; do not guess attribute names from the API or from a resource of the same type.
 
-## 4. Tra cứu một tài nguyên đã tồn tại bằng ID
+## 4. Looking up an existing resource by ID
 
-Khi đã biết định danh của đối tượng, truy vấn theo ID thường rõ ràng và ít mơ hồ. Ví dụ sau đọc một VPC hiện có:
+When an object's identifier is known, querying by ID is straightforward and unambiguous. The following example reads an existing VPC:
 
 ~~~hcl
 variable "shared_vpc_id" {
@@ -107,9 +107,9 @@ output "shared_vpc_cidr" {
 }
 ~~~
 
-Data source sử dụng AWS provider configuration đang có trong module. Khi Terraform đọc được VPC, thuộc tính CIDR có thể được dùng trong output hoặc làm đầu vào cho resource khác.
+The data source uses the AWS provider configuration active in the module. Once Terraform reads the VPC, its CIDR attribute can be used in an output or as input for another resource.
 
-Ví dụ, tạo một security group trong VPC đã tra cứu:
+Example creating a security group inside the looked-up VPC:
 
 ~~~hcl
 resource "aws_security_group" "application" {
@@ -119,13 +119,13 @@ resource "aws_security_group" "application" {
 }
 ~~~
 
-Tham chiếu **data.aws_vpc.shared.id** tạo quan hệ phụ thuộc ngầm: Terraform cần có kết quả data source trước khi xác định giá trị VPC ID cho security group. Việc tra cứu không chuyển quyền sở hữu VPC sang module hiện tại.
+Referencing **data.aws_vpc.shared.id** creates an implicit dependency: Terraform needs the data source result before determining the VPC ID value for the security group. Looking it up does not transfer VPC ownership to the current module.
 
-## 5. Tra cứu theo filter
+## 5. Looking up by filter
 
-Không phải lúc nào cấu hình cũng biết trước ID của đối tượng. Một số data source cho phép tìm theo thuộc tính hoặc filter, ví dụ tag, tên, trạng thái, loại tài nguyên hay quan hệ với đối tượng khác.
+A configuration does not always know an object's ID ahead of time. Some data sources allow searching by attributes or filters, such as tags, names, status, resource types, or relationships with other objects.
 
-Ví dụ tìm các subnet private trong một VPC:
+Example finding private subnets in a VPC:
 
 ~~~hcl
 variable "shared_vpc_id" {
@@ -149,21 +149,21 @@ output "private_subnet_ids" {
 }
 ~~~
 
-Các filter trên yêu cầu provider tìm subnet thuộc VPC được chỉ định và có tag Tier mang giá trị private. Tên filter và cú pháp chính xác phụ thuộc API và data source; hãy đối chiếu tài liệu của provider đang sử dụng.
+These filters instruct the provider to find subnets belonging to the specified VPC that have the `Tier` tag set to `private`. Exact filter names and syntax depend on the API and data source; verify against the documentation of the provider in use.
 
-Khi dùng filter, cần cân nhắc:
+When using filters, consider:
 
-- **Độ cụ thể:** lọc đủ thuộc tính để giới hạn đúng tập đối tượng.
-- **Tính duy nhất:** nếu data source mong đợi một đối tượng, điều kiện cần xác định được đúng một kết quả.
-- **Kết quả rỗng:** kiểm tra điều kiện trước khi dùng thuộc tính hoặc phần tử đầu tiên của danh sách.
-- **Quyền đọc:** danh tính của provider phải có quyền gọi API tra cứu.
-- **Tính ổn định:** tránh dựa vào tên hoặc tag có thể thay đổi nếu có định danh ổn định hơn.
+- **Specificity:** filter on enough attributes to narrow down to the exact set of objects.
+- **Uniqueness:** if the data source expects a single object, conditions must identify exactly one result.
+- **Empty results:** validate conditions before accessing attributes or the first element of a list.
+- **Read permissions:** the provider identity must have permission to call the lookup API.
+- **Stability:** avoid relying on names or tags that might change if a more stable identifier is available.
 
-Không nên dùng một filter rộng rồi mặc định kết quả đầu tiên là đối tượng mong muốn. Nếu API trả về nhiều kết quả, hãy dùng data source dạng danh sách hoặc bổ sung điều kiện lọc rõ ràng.
+Do not use a broad filter and assume the first result is the intended object. If an API returns multiple results, use a list-returning data source or add clearer filter criteria.
 
-## 6. Tra cứu AMI để tạo máy ảo
+## 6. Looking up an AMI to launch a virtual machine
 
-Một tình huống phổ biến là tìm image phù hợp trước khi tạo EC2 instance. Data source aws_ami có thể lọc image theo owner, tên và các thuộc tính khác.
+A common scenario is finding a suitable image before launching an EC2 instance. The `aws_ami` data source can filter images by owner, name, and other attributes.
 
 ~~~hcl
 data "aws_ami" "ubuntu" {
@@ -192,15 +192,15 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Data source lọc các AMI thuộc owner đã chỉ định, khớp mẫu tên Ubuntu 22.04 và các thuộc tính image mong muốn. Với **most_recent = true**, provider chọn image mới nhất trong tập kết quả.
+The data source filters AMIs owned by the specified owner that match the Ubuntu 22.04 naming pattern and desired image attributes. With **most_recent = true**, the provider selects the newest image from the matching set.
 
-Cách chọn image mới nhất có ưu điểm là cập nhật bản image theo thời gian, nhưng kết quả có thể thay đổi giữa các lần plan khi nhà phát hành công bố image mới. Điều này ảnh hưởng tính tái lập của triển khai. Nếu cần kiểm soát chặt phiên bản, hãy xác định image ID đã được kiểm thử và truyền qua input variable hoặc một cơ chế phê duyệt riêng. Không chỉ dựa vào tên chung nếu nhiều image có thể cùng khớp mẫu.
+Selecting the newest image has the advantage of keeping images updated over time, but results can change between plan runs when the publisher releases a new image. This affects deployment reproducibility. If strict version control is needed, identify an approved image ID and pass it via an input variable or a separate approval mechanism. Do not rely solely on a generic name if multiple images could match the pattern.
 
-Trước khi apply, review AMI ID thực tế trong plan và xác nhận owner, kiến trúc CPU, hệ điều hành, ngày phát hành và chính sách vá lỗi phù hợp.
+Before applying, review the actual AMI ID in the plan and confirm the owner, CPU architecture, operating system, release date, and patching policy are appropriate.
 
-## 7. Tra cứu thông tin về môi trường provider
+## 7. Looking up provider environment information
 
-Một số data source không cần ID cụ thể mà trả về thông tin của ngữ cảnh đang kết nối. Ví dụ:
+Some data sources do not require a specific ID and instead return details about the current connection context. Example:
 
 ~~~hcl
 data "aws_caller_identity" "current" {}
@@ -220,13 +220,13 @@ output "deployment_context" {
 }
 ~~~
 
-Các data source này giúp cấu hình đọc account ID, region và danh sách availability zone khả dụng từ provider context. Chúng có thể được dùng để tạo tag, kiểm tra môi trường triển khai hoặc xây dựng resource theo vùng.
+These data sources let a configuration read the account ID, region, and list of available availability zones from the provider context. They can be used for tagging, validating the deployment environment, or building regional resources.
 
-Ví dụ, lấy một số zone để tạo subnet cần được thiết kế cẩn thận: danh sách zone có thể khác nhau giữa tài khoản, vùng và thời điểm. Nếu cấu hình yêu cầu các subnet nằm ở những zone cụ thể, nên truyền danh sách zone đã được phê duyệt thay vì mặc định lấy hai phần tử đầu tiên.
+For instance, picking a subset of zones to create subnets must be designed carefully: zone lists can vary by account, region, and over time. If the configuration requires subnets in specific zones, pass an approved list of zones rather than blindly taking the first two elements.
 
-## 8. Dùng kết quả data source trong resource, locals và module
+## 8. Using data source results in resources, locals, and modules
 
-Kết quả data source có thể được tham chiếu ở nhiều vị trí trong cùng module:
+Data source results can be referenced in multiple places within the same module:
 
 ~~~hcl
 locals {
@@ -252,9 +252,9 @@ module "application_security" {
 }
 ~~~
 
-Trong ví dụ, data source được dùng để lấy tag, CIDR và ID của VPC. Các giá trị được tập trung trong locals hoặc truyền sang module con qua input variable. Cách này giúp tránh lặp lại truy vấn và giữ module con nhận dữ liệu qua giao diện đầu vào rõ ràng.
+In this example, the data source is used to read the VPC's tag, CIDR, and ID. Values are centralized in locals or passed to child modules through input variables. This avoids repeating queries and keeps child modules receiving data through a clear input interface.
 
-Nếu thuộc tính được đọc có thể không tồn tại, ví dụ một tag tùy chọn, cần xử lý trường hợp thiếu thay vì truy cập trực tiếp và giả định luôn có giá trị. Có thể dùng hàm **lookup** với giá trị mặc định:
+If an attribute being read might not exist, such as an optional tag, handle the missing case rather than accessing it directly and assuming a value is always present. You can use the **lookup** function with a default value:
 
 ~~~hcl
 locals {
@@ -262,21 +262,21 @@ locals {
 }
 ~~~
 
-Giá trị mặc định nên phản ánh cách hệ thống xử lý khi metadata thiếu. Nếu tên mạng là yêu cầu bắt buộc, tốt hơn nên kiểm tra và báo lỗi rõ ràng thay vì âm thầm dùng tên dự phòng.
+The default value should reflect how the system behaves when metadata is missing. If the network name is a mandatory requirement, it is better to validate and fail with a clear error rather than silently falling back to a placeholder name.
 
-## 9. Data source được đọc khi nào?
+## 9. When is a data source read?
 
-Terraform thường đọc data source trong giai đoạn plan nếu các đối số truy vấn đã biết và không có phụ thuộc cần chờ thay đổi ở apply. Điều này cho phép kết quả data source tham gia vào kế hoạch thay đổi tài nguyên.
+Terraform normally reads a data source during the plan phase if its query arguments are known and there are no dependencies waiting for changes during apply. This allows data source results to participate in planning resource changes.
 
-Có những trường hợp Terraform chưa thể đọc data source trong plan và sẽ trì hoãn truy vấn đến apply, ví dụ:
+There are cases where Terraform cannot read a data source during plan and defers the query to apply, such as:
 
-- Một hoặc nhiều đối số truy vấn phụ thuộc vào thuộc tính resource chưa được tạo hoặc cập nhật.
-- Data source có quan hệ phụ thuộc explicit tới resource đang thay đổi.
-- Một giá trị cần thiết cho truy vấn chưa xác định tại thời điểm plan.
+- One or more query arguments depend on attributes of a resource not yet created or updated.
+- The data source has an explicit dependency on a resource undergoing changes.
+- A value required for the query is undetermined at plan time.
 
-Khi truy vấn bị trì hoãn, các thuộc tính data source có thể hiển thị là unknown trong plan. Resource hoặc biểu thức phụ thuộc vào chúng cũng có thể chưa có giá trị cuối cùng cho đến khi apply.
+When a query is deferred, data source attributes can appear as unknown in the plan. Resources or expressions depending on them may also lack final values until apply.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 resource "aws_vpc" "application" {
@@ -291,15 +291,15 @@ data "aws_subnets" "application" {
 }
 ~~~
 
-ID của VPC mới có thể chưa được biết trước khi provider tạo VPC. Vì vậy, Terraform có thể trì hoãn việc đọc subnet cho đến khi apply. Trong ví dụ này, subnet chưa được tạo bởi resource nào, nên kết quả truy vấn phụ thuộc vào việc API có trả về subnet tương ứng sau khi VPC được tạo hay không.
+The ID of the new VPC cannot be known before the provider creates the VPC. Therefore, Terraform may defer reading subnets until apply. In this example, no subnets have been created by any resource yet, so the query result depends on whether the API returns matching subnets after the VPC is created.
 
-Không nên nhầm unknown với null. Unknown nghĩa là Terraform chưa thể xác định giá trị tại thời điểm hiện tại; null biểu thị sự vắng mặt của giá trị. Khi đọc plan, cần phân biệt hai trường hợp để hiểu vì sao Terraform chưa thể tính toán các thuộc tính tiếp theo.
+Do not confuse unknown with null. Unknown means Terraform cannot determine the value yet; null represents the absence of a value. When reading a plan, distinguish these two cases to understand why Terraform cannot evaluate downstream attributes yet.
 
-## 10. Quan hệ phụ thuộc và depends_on
+## 10. Dependencies and depends_on
 
-Terraform tự suy ra dependency khi biểu thức tham chiếu thuộc tính của resource hoặc data source khác. Đây là cách ưu tiên vì quan hệ phụ thuộc được thể hiện ngay trong cấu hình.
+Terraform automatically infers dependencies when an expression references an attribute of another resource or data source. This is the preferred method because dependencies are expressed directly in the configuration.
 
-Trong một số tình huống, data source cần chờ một thay đổi khác dù không tham chiếu trực tiếp thuộc tính của resource đó. Có thể khai báo **depends_on** để thể hiện phụ thuộc hành vi:
+In some situations, a data source needs to wait for another change even without directly referencing an attribute of that resource. You can declare **depends_on** to express a behavioral dependency:
 
 ~~~hcl
 resource "aws_ssm_parameter" "application_config" {
@@ -315,13 +315,13 @@ data "aws_ssm_parameter" "application_config" {
 }
 ~~~
 
-Trong ví dụ, data source đọc parameter sau khi resource đã tạo hoặc cập nhật parameter đó. Vì đối số name là một chuỗi cố định, Terraform không suy ra được quan hệ phụ thuộc từ tham chiếu thuộc tính; depends_on thể hiện yêu cầu đọc sau khi ghi. Đây là ví dụ minh họa, không phải khuyến nghị tạo rồi đọc lại cùng một parameter trong mọi cấu hình. Việc thêm depends_on quá rộng có thể khiến Terraform trì hoãn data source đến apply, làm plan có nhiều giá trị unknown và giảm khả năng review trước khi thay đổi.
+In this example, the data source reads the parameter after the resource creates or updates that parameter. Because the `name` argument is a fixed string, Terraform cannot infer the dependency from an attribute reference; `depends_on` expresses the requirement to read after writing. This is an illustrative example, not a recommendation to create and re-read the same parameter in every configuration. Adding `depends_on` too broadly can force Terraform to defer data sources to apply, producing plans with many unknown values and reducing visibility before changes happen.
 
-Hãy ưu tiên tham chiếu trực tiếp nếu quan hệ phụ thuộc là dữ liệu. Dùng depends_on khi có phụ thuộc hành vi mà Terraform không thể suy ra từ biểu thức.
+Prefer direct references when the dependency is a data relationship. Use `depends_on` when there is a behavioral dependency that Terraform cannot infer from expressions.
 
-## 11. Dùng data source với provider alias
+## 11. Using data sources with provider aliases
 
-Data source cũng có thể chỉ định provider configuration cụ thể thông qua meta-argument **provider**. Điều này hữu ích khi cần đọc dữ liệu ở tài khoản hoặc region khác với cấu hình mặc định.
+A data source can also specify a particular provider configuration using the **provider** meta-argument. This is useful when reading data from a different account or region than the default configuration.
 
 Root module:
 
@@ -342,53 +342,53 @@ data "aws_caller_identity" "audit" {
 }
 ~~~
 
-Data source **primary** sử dụng provider mặc định; data source **audit** sử dụng cấu hình alias. Hai kết quả có thể được so sánh hoặc dùng để kiểm tra đúng tài khoản và vùng trước khi triển khai.
+The **primary** data source uses the default provider; the **audit** data source uses the aliased configuration. Both results can be compared or used to verify the right account and region before deploying.
 
-Nếu data source nằm trong child module, module con cần khai báo provider requirement và alias cần thiết bằng **configuration_aliases**, sau đó root module truyền cấu hình tương ứng qua đối số **providers** của module. Cách truyền này giống quy tắc áp dụng cho resource; data source không tự tìm provider alias chỉ dựa vào tên region trong biến.
+If a data source is inside a child module, the child module must declare the required provider and alias using **configuration_aliases**, and the root module passes the corresponding configuration via the module's **providers** argument. This follows the same rules as resources; a data source does not automatically locate a provider alias merely from a region name in a variable.
 
-## 12. Data source và Terraform state
+## 12. Data sources and Terraform state
 
-Data source là thao tác đọc, nhưng các giá trị truy vấn được Terraform ghi nhận trong state để phục vụ so sánh, tham chiếu và lập kế hoạch. Vì vậy, không nên giả định data source hoàn toàn không liên quan đến state.
+A data source is a read operation, yet queried values are recorded by Terraform in state for comparison, referencing, and planning. Therefore, do not assume data sources have nothing to do with state.
 
-Một số điểm cần lưu ý:
+Points to keep in mind:
 
-- State có thể chứa ID, tên, tag, địa chỉ mạng hoặc các thuộc tính mà data source trả về.
-- Nếu provider trả về thuộc tính nhạy cảm và đánh dấu sensitive, Terraform có thể che nó trong đầu ra hiển thị; state vẫn cần được bảo vệ.
-- Thay đổi đối tượng bên ngoài có thể làm kết quả truy vấn thay đổi ở lần plan tiếp theo.
-- Data source không chuyển quyền sở hữu tài nguyên cho module đang đọc.
-- Nếu đọc dữ liệu từ Terraform remote state, quyền truy cập state nguồn có thể rộng hơn những output mà module thực sự cần.
+- State can contain IDs, names, tags, network addresses, or attributes returned by the data source.
+- If the provider returns a sensitive attribute and marks it `sensitive`, Terraform may mask it in display output; state still needs to be protected.
+- External changes to the object can alter query results in the next plan run.
+- A data source does not transfer resource ownership to the reading module.
+- When reading data from Terraform remote state, read permissions on the source state may be broader than the outputs the module actually needs.
 
-Với data source **terraform_remote_state**, chỉ nên dùng khi cần chia sẻ output giữa các stack và đã đánh giá quyền truy cập backend. Người có quyền đọc remote state có thể có khả năng truy cập toàn bộ state snapshot tùy backend và cơ chế phân quyền, không chỉ các output được công bố. Tránh dùng remote state như một kho bí mật hoặc kênh trao đổi dữ liệu nhạy cảm.
+With the **terraform_remote_state** data source, use it only when sharing outputs across stacks is necessary and backend access permissions have been evaluated. Anyone with permission to read remote state may gain access to the entire state snapshot depending on the backend and authorization model, not just the published outputs. Avoid using remote state as a secrets store or channel for exchanging sensitive data.
 
-## 13. Lỗi thường gặp khi dùng data source
+## 13. Common mistakes when using data sources
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Không tìm thấy đối tượng | ID sai, filter không khớp hoặc provider đang trỏ sai tài khoản/region | Kiểm tra input, provider configuration và quyền đọc |
-| Filter trả về nhiều kết quả | Điều kiện tìm kiếm quá rộng | Bổ sung tiêu chí hoặc dùng data source trả về danh sách |
-| Truy cập phần tử đầu tiên khi danh sách rỗng | Không kiểm tra số lượng kết quả | Kiểm tra length và xử lý trường hợp không có dữ liệu |
-| Dùng nhầm data source thay cho resource | Mong Terraform tạo đối tượng chưa tồn tại | Khai báo resource nếu module chịu trách nhiệm tạo và quản lý đối tượng |
-| Plan có nhiều giá trị unknown | Truy vấn phụ thuộc resource chưa có kết quả hoặc depends_on quá rộng | Xem lại dependency và tách giai đoạn khi cần |
-| Đọc dữ liệu ở sai tài khoản hoặc region | Data source dùng provider mặc định ngoài dự kiến | Chỉ định provider alias và kiểm tra account/region |
-| Kết quả thay đổi giữa các lần plan | Dùng filter động hoặc most_recent | Pin ID đã phê duyệt hoặc review kết quả mới trước apply |
-| Thiếu quyền API | Credential không có quyền đọc đối tượng | Cấp quyền đọc tối thiểu cho API cần thiết |
-| Cho rằng data source không ghi gì vào state | Nhầm read-only với không lưu kết quả truy vấn | Bảo vệ state và kiểm tra thuộc tính mà provider trả về |
-| Dùng remote state để chia sẻ bí mật | Đánh giá thấp phạm vi quyền đọc state nguồn | Dùng secret manager và chia sẻ dữ liệu tối thiểu cần thiết |
+| Object not found | Wrong ID, unmatched filter, or provider pointing to wrong account/region | Check inputs, provider configuration, and read permissions |
+| Filter returns multiple results | Search criteria too broad | Add criteria or use a list-returning data source |
+| Accessing first element of an empty list | Not checking result count | Check length and handle missing data cases |
+| Using a data source instead of a resource | Expecting Terraform to create a nonexistent object | Declare a resource if the module is responsible for creating and managing the object |
+| Plan shows many unknown values | Query depends on an unresolved resource or overly broad `depends_on` | Review dependencies and split stages when needed |
+| Reading data from wrong account or region | Data source unintentionally uses default provider | Specify a provider alias and verify account/region |
+| Results change between plan runs | Using dynamic filters or `most_recent` | Pin an approved ID or review new results before apply |
+| Missing API permissions | Credentials lack read permission for the object | Grant least-privilege read access for the required APIs |
+| Assuming data sources write nothing to state | Confusing read-only with not persisting query results | Protect state and inspect attributes returned by the provider |
+| Using remote state to share secrets | Underestimating read scope of the source state | Use a secrets manager and share only minimum necessary data |
 
-## 14. Quy trình kiểm tra data source trước khi apply
+## 14. Workflow for checking data sources before apply
 
-Trước khi dùng kết quả truy vấn để tạo hoặc thay đổi tài nguyên, hãy thực hiện các bước sau:
+Before using queried results to create or modify resources, follow these steps:
 
-1. Xác định đối tượng hoặc tập dữ liệu cần đọc và nguồn dữ liệu có thẩm quyền.
-2. Kiểm tra provider source, version và provider configuration được dùng.
-3. Đọc schema của data source để xác nhận đối số lọc và thuộc tính kết quả.
-4. Thu hẹp filter, xác định hành vi khi không có kết quả hoặc có nhiều kết quả.
-5. Kiểm tra quyền API đọc cần thiết và xác nhận đúng account, project, subscription hoặc region.
-6. Chạy **terraform init**, **terraform validate** và **terraform plan** với đúng bộ input của môi trường.
-7. Review các giá trị truy vấn và những resource phụ thuộc vào chúng; đặc biệt chú ý giá trị unknown hoặc thay đổi ngoài dự kiến.
-8. Chỉ apply sau khi đã xác nhận kết quả tra cứu phù hợp với mục tiêu triển khai.
+1. Identify the object or dataset to read and its authoritative data source.
+2. Check the provider source, version, and provider configuration in use.
+3. Read the data source schema to verify filter arguments and result attributes.
+4. Narrow filters and define behavior for zero or multiple results.
+5. Verify required API read permissions and confirm the right account, project, subscription, or region.
+6. Run **terraform init**, **terraform validate**, and **terraform plan** with the right environment inputs.
+7. Review queried values and dependent resources; pay close attention to unknown values or unexpected changes.
+8. Only apply after confirming lookup results match the deployment goal.
 
-Ví dụ lệnh kiểm tra:
+Example check commands:
 
 ~~~bash
 terraform init
@@ -397,10 +397,10 @@ terraform validate
 terraform plan
 ~~~
 
-Plan không chỉ cho biết Terraform sẽ tạo hoặc cập nhật resource nào; nó còn giúp phát hiện khi dữ liệu tra cứu làm thay đổi thuộc tính đầu vào của resource. Nếu data source chọn một AMI mới, VPC khác hoặc subnet khác với dự kiến, cần dừng để kiểm tra điều kiện truy vấn trước khi apply.
+A plan does more than show which resources Terraform will create or update; it also reveals when queried data alters resource input attributes. If a data source selects a new AMI, a different VPC, or different subnets than expected, stop and verify the query conditions before applying.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Data source cho phép Terraform đọc dữ liệu hạ tầng đã tồn tại và sử dụng kết quả trong cấu hình mà không nhận quyền quản lý vòng đời đối tượng đó. Cú pháp data block, filter và provider configuration xác định dữ liệu nào được truy vấn; các tham chiếu thuộc tính tạo quan hệ phụ thuộc với resource, module và output.
+Data sources allow Terraform to read existing infrastructure data and use the results in configurations without taking over lifecycle ownership of those objects. Data block syntax, filters, and provider configurations determine what data is queried; attribute references build dependencies with resources, modules, and outputs.
 
-Hãy chọn data source đúng với API của provider, dùng ID hoặc filter đủ cụ thể, kiểm tra trường hợp không có hoặc có nhiều kết quả, và hiểu thời điểm truy vấn có thể diễn ra trong plan hay apply. Kết hợp provider alias, dependency rõ ràng và review plan giúp tận dụng hạ tầng dùng chung mà vẫn giữ thay đổi có thể kiểm soát và tái lập.
+Choose the right data source for the provider API, use IDs or sufficiently specific filters, handle empty or multi-result cases, and understand whether queries run during plan or apply. Combining provider aliases, clear dependencies, and plan reviews lets you leverage shared infrastructure while keeping changes controlled and reproducible.

@@ -1,158 +1,158 @@
-# Cấu trúc frame: độ dài, Stream ID, loại và cờ điều khiển
+# Frame Structure: Length, Stream ID, Type, and Control Flags
 
-RSocket trao đổi dữ liệu bằng các **frame**. Mỗi frame có phần đầu chung để bên nhận xác định độ dài, luồng liên quan, loại thông điệp và các cờ điều khiển. Phần thân thay đổi theo loại frame, mang payload hoặc thông tin điều khiển của giao thức.
+RSocket exchanges data using **frames**. Each frame has a common header so the receiver can determine the length, associated stream, message type, and control flags. The body varies by frame type, carrying payload or protocol control information.
 
-Hiểu cấu trúc frame giúp bạn đọc được dữ liệu trên TCP hoặc WebSocket, phân tích log và packet capture, phát hiện lỗi giao thức, cũng như hiểu cách request-response, fire-and-forget, stream và channel được ghép thành các luồng độc lập. Đây cũng là nền tảng để làm việc với metadata, fragmentation, flow control, keepalive và phục hồi kết nối trong RSocket.
+Understanding frame structure helps you read data on TCP or WebSocket, analyze logs and packet captures, detect protocol errors, and understand how request-response, fire-and-forget, stream, and channel are multiplexed into independent streams. It is also the foundation for working with metadata, fragmentation, flow control, keepalive, and connection resumption in RSocket.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cấu trúc header và vai trò của từng trường.
-- Phân biệt tiền tố độ dài trên TCP với ranh giới message của WebSocket.
-- Giải thích cách cấp phát Stream ID và nhận biết frame ở cấp kết nối hay cấp stream.
-- Đọc Frame Type và các control flag phổ biến.
-- Theo dõi một ví dụ frame trên wire và nhận diện một số lỗi định dạng thường gặp.
+- Describe the header structure and the role of each field.
+- Distinguish the length prefix on TCP from WebSocket message boundaries.
+- Explain how Stream IDs are allocated and identify connection-level versus stream-level frames.
+- Read the Frame Type and common control flags.
+- Trace an example frame on the wire and recognize some common formatting errors.
 
-## 1. Frame là đơn vị thông điệp của RSocket
+## 1. A Frame Is RSocket's Unit of Messaging
 
-RSocket là giao thức nhị phân. Thay vì gửi các câu lệnh văn bản có dấu phân cách, hai đầu kết nối trao đổi frame với cấu trúc byte được quy định. Một frame có hai phần:
+RSocket is a binary protocol. Instead of sending delimited text commands, the two connection endpoints exchange frames with a defined byte structure. A frame has two parts:
 
-1. **Header**: thông tin chung để xác định frame và cách diễn giải phần thân.
-2. **Body**: trường dữ liệu riêng của loại frame, có thể chứa payload ứng dụng, metadata hoặc thông tin điều khiển.
+1. **Header**: common information to identify the frame and how to interpret its body.
+2. **Body**: data fields specific to the frame type, which may contain application payload, metadata, or control information.
 
-Header cho phép bên nhận biết frame thuộc stream nào và frame đang thực hiện hành động gì trước khi giải mã body. Ví dụ, REQUEST_STREAM khởi tạo một stream; REQUEST_N yêu cầu thêm phần tử; PAYLOAD mang dữ liệu hoặc tín hiệu kết thúc; CANCEL yêu cầu hủy stream.
+The header allows the receiver to know which stream the frame belongs to and what action the frame is performing before decoding the body. For example, REQUEST_STREAM initiates a stream; REQUEST_N requests additional elements; PAYLOAD carries data or a completion signal; CANCEL requests stream cancellation.
 
-Một kết nối RSocket có thể đồng thời mang nhiều stream. Các frame của nhiều stream có thể xen kẽ trên cùng một kết nối vật lý. Stream ID trong header giúp bên nhận ghép mỗi frame vào đúng cuộc tương tác.
+An RSocket connection can carry multiple streams simultaneously. Frames from multiple streams can be interleaved over the same physical connection. The Stream ID in the header helps the receiver route each frame to the right interaction.
 
 ~~~mermaid
 flowchart TD
-    A[Kết nối TCP hoặc WebSocket] --> B[Nhận frame]
-    B --> C[Đọc header]
-    C --> D[Độ dài]
+    A[TCP or WebSocket connection] --> B[Receive frame]
+    B --> C[Read header]
+    C --> D[Length]
     C --> E[Stream ID]
-    C --> F[Frame Type và Flags]
-    D --> G[Kiểm tra ranh giới frame]
-    E --> H[Chọn stream hoặc cấp kết nối]
-    F --> I[Chọn cách giải mã body]
-    G --> J[Giải mã body theo loại frame]
+    C --> F[Frame Type and Flags]
+    D --> G[Verify frame boundaries]
+    E --> H[Select stream or connection level]
+    F --> I[Select body decoding method]
+    G --> J[Decode body by frame type]
     H --> J
     I --> J
-    J --> K[Cập nhật trạng thái giao thức]
+    J --> K[Update protocol state]
 ~~~
 
-Không nên xem một frame luôn tương ứng với một đối tượng nghiệp vụ hoàn chỉnh. Một request có thể tạo ra nhiều frame trong suốt vòng đời stream; một payload lớn có thể được chia thành nhiều frame; và một số frame chỉ điều khiển luồng mà không mang dữ liệu nghiệp vụ.
+You should not assume a single frame always corresponds to one complete business object. A single request may produce multiple frames over a stream's lifecycle; a large payload may be split into multiple frames; and some frames only control flow without carrying business data.
 
-## 2. Header chung và thứ tự các trường
+## 2. Common Header and Field Ordering
 
-Phần header cốt lõi của RSocket có 6 byte:
+RSocket's core header is 6 bytes:
 
-| Trường | Kích thước | Vai trò |
+| Field | Size | Role |
 |---|---:|---|
-| Stream ID | 32 bit (4 byte) | Xác định stream mà frame thuộc về |
-| Frame Type và Flags | 16 bit (2 byte) | Xác định loại frame và các cờ điều khiển |
+| Stream ID | 32 bits (4 bytes) | Identifies the stream the frame belongs to |
+| Frame Type and Flags | 16 bits (2 bytes) | Identifies the frame type and control flags |
 
-Với TCP, trước header 6 byte này có thêm **tiền tố độ dài 24 bit (3 byte)**. Vì vậy, phần đầu được truyền trên TCP có tổng cộng 9 byte trước body. Tiền tố độ dài không được tính vào giá trị độ dài mà nó mô tả.
+With TCP, this 6-byte header is preceded by a **24-bit (3-byte) length prefix**. Thus, the leading portion transmitted over TCP totals 9 bytes before the body. The length prefix is not included in the length value it describes.
 
 ~~~text
 TCP transport
 +----------------------+----------------------+----------------------+-------------------+
 | Frame Length         | Stream ID            | Frame Type + Flags   | Frame Body        |
-| 24 bit / 3 byte      | 32 bit / 4 byte      | 16 bit / 2 byte      | thay đổi          |
+| 24 bits / 3 bytes    | 32 bits / 4 bytes    | 16 bits / 2 bytes    | variable          |
 +----------------------+----------------------+----------------------+-------------------+
-       3 byte                 4 byte                 2 byte
+       3 bytes                4 bytes                2 bytes
        <----------------------- Frame Length ---------------------->
-                                Không tính 3 byte tiền tố
+                                Excludes the 3-byte prefix
 ~~~
 
-Với WebSocket, mỗi WebSocket binary message mang một RSocket frame. Ranh giới message của WebSocket đã xác định điểm bắt đầu và kết thúc frame, vì vậy không cần tiền tố độ dài 24 bit của TCP:
+With WebSocket, each WebSocket binary message carries one RSocket frame. WebSocket's message boundaries already define the start and end of a frame, so TCP's 24-bit length prefix is unnecessary:
 
 ~~~text
-Một WebSocket binary message
+One WebSocket binary message
 +----------------------+----------------------+-------------------+
 | Stream ID            | Frame Type + Flags   | Frame Body        |
-| 32 bit / 4 byte      | 16 bit / 2 byte      | thay đổi          |
-+----------------------+----------------------+-------------------+
-       4 byte                 2 byte
+| 32 bits / 4 bytes    | 16 bits / 2 bytes    | variable          |
++----------------------+----------------------+----------------------+-------------------+
+       4 bytes                2 bytes
 ~~~
 
-Các trường số được mã hóa theo thứ tự byte mạng (big-endian): byte có trọng số cao được truyền trước. Khi đọc packet capture, cần xác định transport trước để biết ba byte đầu có phải tiền tố độ dài RSocket hay không. Không được tự động diễn giải ba byte đầu của một WebSocket message như frame length.
+Numeric fields are encoded in network byte order (big-endian): the most significant byte is transmitted first. When reading a packet capture, identify the transport first to know whether the first three bytes are an RSocket length prefix. Never automatically interpret the first three bytes of a WebSocket message as frame length.
 
-### TCP và WebSocket cung cấp ranh giới frame theo cách khác nhau
+### TCP and WebSocket Provide Frame Boundaries Differently
 
-TCP là luồng byte, không bảo toàn ranh giới lần ghi của ứng dụng. Một lần đọc từ socket có thể nhận một phần frame, đúng một frame hoặc nhiều frame liên tiếp. Receiver phải dùng tiền tố độ dài để đợi đủ byte và tách từng frame.
+TCP is a byte stream that does not preserve application write boundaries. A single socket read might receive part of a frame, exactly one frame, or multiple consecutive frames. The receiver must use the length prefix to wait for enough bytes and split each frame.
 
-WebSocket cung cấp ranh giới message ở tầng transport. Với RSocket over WebSocket, một message nhị phân chứa một frame RSocket; không thêm tiền tố độ dài TCP vào đầu message. WebSocket có thể phân mảnh message ở tầng riêng của nó, nhưng điều đó khác với fragmentation do giao thức RSocket điều khiển bằng cờ F.
+WebSocket provides message boundaries at the transport layer. With RSocket over WebSocket, a binary message contains one RSocket frame; no TCP length prefix is added to the start of the message. WebSocket can fragment messages at its own layer, but that differs from fragmentation controlled by the RSocket protocol using the F flag.
 
-Hai kiểu fragmentation này thuộc hai tầng khác nhau:
+These two types of fragmentation belong to different layers:
 
-- **WebSocket fragmentation** chia một WebSocket message thành các WebSocket frame theo quy tắc của WebSocket.
-- **RSocket fragmentation** chia payload giao thức thành nhiều RSocket frame; cờ F và quy tắc ghép fragment của RSocket điều khiển việc tái tạo payload.
+- **WebSocket fragmentation** splits one WebSocket message into WebSocket frames according to WebSocket rules.
+- **RSocket fragmentation** splits a protocol payload into multiple RSocket frames; the F flag and RSocket's fragment reassembly rules govern payload reconstruction.
 
-## 3. Frame Length: độ dài của frame trên TCP
+## 3. Frame Length: Frame Size on TCP
 
-Tiền tố độ dài TCP là một số nguyên không dấu 24 bit, được mã hóa big-endian. Nó cho biết số byte theo sau tiền tố, bao gồm header RSocket 6 byte và body, nhưng không bao gồm chính 3 byte tiền tố.
+The TCP length prefix is a 24-bit unsigned integer encoded in big-endian order. It specifies the number of bytes following the prefix, including the 6-byte RSocket header and the body, but excluding the 3-byte prefix itself.
 
-Vì trường có 24 bit nên giá trị lớn nhất có thể biểu diễn là:
+Because the field is 24 bits, the maximum representable value is:
 
 \[
-2^{24} - 1 = 16\,777\,215 \text{ byte}
+2^{24} - 1 = 16\,777\,215 \text{ bytes}
 \]
 
-Đây là giới hạn biểu diễn của trường độ dài. Ứng dụng vẫn nên áp dụng giới hạn frame tối đa phù hợp với cấu hình và tài nguyên của hệ thống.
+This is the representation limit of the length field. Applications should still enforce a maximum frame limit suited to system configuration and resources.
 
-Ví dụ, nếu tiền tố chứa giá trị 8:
+For example, if the prefix contains the value 8:
 
 ~~~text
 00 00 08
 ~~~
 
-thì receiver cần đọc thêm đúng 8 byte để có một frame hoàn chỉnh. Tám byte này gồm 6 byte header cốt lõi và 2 byte body. Tổng số byte trên TCP là 3 + 8 = 11 byte.
+then the receiver must read exactly 8 more bytes to get a complete frame. These eight bytes consist of 6 bytes of core header and 2 bytes of body. The total number of bytes on TCP is 3 + 8 = 11 bytes.
 
-Các tình huống cần xử lý khi đọc TCP:
+Cases to handle when reading TCP:
 
-- Chưa nhận đủ 3 byte tiền tố: tiếp tục chờ dữ liệu.
-- Đã đọc tiền tố nhưng chưa nhận đủ số byte được khai báo: giữ dữ liệu đã nhận và chờ phần còn lại.
-- Đã nhận đủ frame: chuyển frame cho bộ giải mã rồi tiếp tục đọc frame tiếp theo nếu buffer còn dữ liệu.
-- Độ dài nhỏ hơn header cốt lõi 6 byte: frame không hợp lệ.
-- Độ dài vượt giới hạn cho phép của ứng dụng: từ chối frame theo chính sách giao thức và tài nguyên.
+- Fewer than 3 prefix bytes received: continue waiting for data.
+- Prefix read, but fewer than the declared number of bytes received: retain received bytes and wait for the remainder.
+- Complete frame received: pass the frame to the decoder, then continue reading the next frame if data remains in the buffer.
+- Length less than the 6-byte core header: invalid frame.
+- Length exceeds the application's allowed limit: reject the frame according to protocol and resource policies.
 
-Không nên giả định một lần đọc TCP sẽ trả về đúng một frame. Một buffer có thể chứa phần cuối của frame trước và toàn bộ hoặc một phần của frame sau. Bộ giải mã phải duy trì trạng thái buffer qua nhiều lần đọc.
+Never assume a single TCP read returns exactly one frame. One buffer may contain the end of the previous frame and all or part of the next frame. The decoder must maintain buffer state across multiple reads.
 
-### Vì sao độ dài không nằm trong WebSocket message?
+### Why Is Length Not Inside a WebSocket Message?
 
-WebSocket đã đóng gói message và cung cấp chiều dài của message ở tầng transport. Nếu thêm tiền tố độ dài TCP vào một message WebSocket, receiver sẽ diễn giải sai vị trí Stream ID và các trường tiếp theo. Do đó, quy tắc giải mã cần gắn với transport:
+WebSocket already frames messages and provides the message length at the transport layer. If a TCP length prefix were added to a WebSocket message, the receiver would misinterpret the offset of the Stream ID and subsequent fields. Therefore, decoding rules must be tied to the transport:
 
-| Transport | Cách xác định ranh giới RSocket frame |
+| Transport | How RSocket frame boundaries are determined |
 |---|---|
-| TCP | Đọc tiền tố 24 bit, sau đó đọc đủ số byte được khai báo |
-| WebSocket | Dùng ranh giới của binary message; bắt đầu RSocket header ngay tại byte đầu message |
+| TCP | Read the 24-bit prefix, then read the declared number of bytes |
+| WebSocket | Use binary message boundaries; start the RSocket header right at byte 0 of the message |
 
-## 4. Stream ID: định tuyến frame vào đúng cuộc tương tác
+## 4. Stream ID: Routing Frames to the Right Interaction
 
-Stream ID chiếm 32 bit trong header, nhưng chỉ 31 bit thấp được dùng làm giá trị ID. Bit cao nhất được dành riêng và phải bằng 0. Vì vậy, Stream ID là một số nguyên không âm trong phạm vi 31 bit.
+Stream ID occupies 32 bits in the header, but only the lower 31 bits are used as the ID value. The highest bit is reserved and must be 0. Thus, Stream ID is a non-negative integer in the 31-bit range.
 
-Stream ID có hai vai trò chính:
+Stream ID has two main roles:
 
-- Giá trị **0** dành cho frame ở cấp kết nối, không thuộc một stream ứng dụng cụ thể.
-- Giá trị **khác 0** xác định một stream cụ thể.
+- Value **0** is reserved for connection-level frames that do not belong to a specific application stream.
+- **Non-zero** values identify a specific stream.
 
-Hai bên sử dụng quy tắc chẵn/lẻ để tránh cấp trùng ID cho các stream do mỗi bên khởi tạo:
+Both sides use an odd/even rule to avoid allocating duplicate IDs for streams initiated by each side:
 
-| Bên khởi tạo | Quy tắc Stream ID | Ví dụ |
+| Initiating side | Stream ID rule | Examples |
 |---|---|---|
-| Client | Số lẻ dương | 1, 3, 5, 7, ... |
-| Server | Số chẵn dương | 2, 4, 6, 8, ... |
-| Cấp kết nối | 0 | 0 |
+| Client | Positive odd integers | 1, 3, 5, 7, ... |
+| Server | Positive even integers | 2, 4, 6, 8, ... |
+| Connection level | 0 | 0 |
 
-Mỗi bên tăng ID của mình theo bước 2 khi tạo stream mới. ID đã sử dụng không được tái sử dụng trong cùng kết nối. Quy tắc này giúp hai bên xác định bên khởi tạo stream và tránh nhầm lẫn khi nhiều request đang chạy đồng thời.
+Each side increments its ID by 2 when creating a new stream. Previously used IDs must not be reused within the same connection. This rule helps both sides identify who initiated the stream and avoids confusion when multiple requests run concurrently.
 
-### Ví dụ nhiều stream trên cùng một kết nối
+### Example of Multiple Streams on One Connection
 
-Giả sử client mở hai tương tác:
+Suppose the client opens two interactions:
 
-- Stream 1 dùng cho request-response lấy thông tin sản phẩm.
-- Stream 3 dùng cho request-stream theo dõi giá.
+- Stream 1 for a request-response to fetch product information.
+- Stream 3 for a request-stream to watch prices.
 
-Server có thể gửi response cho hai stream xen kẽ. Frame mang Stream ID 1 được chuyển tới state của stream 1; frame mang Stream ID 3 được chuyển tới state của stream 3. Cả hai cùng đi qua một kết nối TCP hoặc WebSocket.
+The server can send responses for both streams interleaved. Frames with Stream ID 1 are routed to stream 1's state; frames with Stream ID 3 are routed to stream 3's state. Both travel over the same TCP or WebSocket connection.
 
 ~~~text
 Client                                  Server
@@ -166,138 +166,138 @@ Client                                  Server
   |                                       |
 ~~~
 
-Các frame thuộc cùng một stream được ghép theo Stream ID, không phải theo thứ tự chúng xuất hiện cạnh nhau trong packet capture. Các stream độc lập có thể tiến triển đồng thời.
+Frames belonging to the same stream are grouped by Stream ID, not by appearing adjacent to one another in a packet capture. Independent streams can progress concurrently.
 
-### Stream ID 0 không phải một stream rỗng
+### Stream ID 0 Is Not an Empty Stream
 
-Stream ID 0 biểu thị phạm vi kết nối. Các frame như SETUP, KEEPALIVE, LEASE, METADATA_PUSH và các frame RESUME sử dụng phạm vi kết nối theo quy tắc của từng loại. Ngược lại, REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL, REQUEST_FNF, REQUEST_N, CANCEL và các PAYLOAD thông thường gắn với stream cụ thể.
+Stream ID 0 represents connection scope. Frames such as SETUP, KEEPALIVE, LEASE, METADATA_PUSH, and RESUME frames use connection scope according to each frame type's rules. Conversely, REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL, REQUEST_FNF, REQUEST_N, CANCEL, and ordinary PAYLOAD frames are tied to a specific stream.
 
-ERROR có thể biểu thị lỗi ở cấp stream hoặc cấp kết nối tùy Stream ID và ngữ cảnh. Khi đọc log, hãy xem Stream ID cùng Frame Type; chỉ nhìn tên ERROR sẽ chưa đủ để xác định phạm vi lỗi.
+ERROR can indicate a stream-level or connection-level error depending on the Stream ID and context. When reading logs, examine Stream ID alongside Frame Type; looking at the name ERROR alone is not enough to determine the error's scope.
 
-Không được tự ý đổi Stream ID khi một tương tác đang diễn ra. Các frame phản hồi, payload tiếp theo, tín hiệu hoàn tất và hủy phải tham chiếu đúng stream đã được khởi tạo.
+Do not arbitrarily change the Stream ID while an interaction is in progress. Response frames, subsequent payloads, completion signals, and cancellation must reference the exact stream that was initiated.
 
-## 5. Frame Type: loại thông điệp cần diễn giải
+## 5. Frame Type: Message Type to Interpret
 
-Frame Type chiếm 6 bit cao của trường 16 bit kết hợp với Flags. Nó cho biết body phải được giải mã theo cấu trúc nào và frame thực hiện hành động gì.
+Frame Type occupies the upper 6 bits of the 16-bit field shared with Flags. It tells the receiver which structure to use when decoding the body and what action the frame performs.
 
-Một số loại frame thường gặp:
+Some common frame types:
 
-| Mã hex | Frame Type | Phạm vi thường dùng | Vai trò |
+| Hex code | Frame Type | Typical scope | Role |
 |---:|---|---|---|
-| 0x01 | SETUP | Kết nối | Khởi tạo phiên RSocket và thương lượng tham số |
-| 0x02 | LEASE | Kết nối | Cấp quyền hoặc quota khởi tạo request theo cơ chế lease |
-| 0x03 | KEEPALIVE | Kết nối | Duy trì kết nối và hỗ trợ phát hiện mất kết nối |
-| 0x04 | REQUEST_RESPONSE | Stream | Khởi tạo request có tối đa một response |
-| 0x05 | REQUEST_FNF | Stream | Khởi tạo fire-and-forget |
-| 0x06 | REQUEST_STREAM | Stream | Khởi tạo request có chuỗi response |
-| 0x07 | REQUEST_CHANNEL | Stream | Khởi tạo tương tác có luồng dữ liệu hai chiều |
-| 0x08 | REQUEST_N | Stream | Yêu cầu thêm số lượng phần tử từ publisher |
-| 0x09 | CANCEL | Stream | Hủy một stream đang hoạt động |
-| 0x0A | PAYLOAD | Stream | Mang payload hoặc tín hiệu điều khiển kết thúc |
-| 0x0B | ERROR | Stream hoặc kết nối | Báo lỗi ở phạm vi tương ứng |
-| 0x0C | METADATA_PUSH | Kết nối | Gửi metadata ở cấp kết nối |
-| 0x0D | RESUME | Kết nối | Yêu cầu tiếp tục phiên đã được lưu |
-| 0x0E | RESUME_OK | Kết nối | Xác nhận yêu cầu tiếp tục phiên |
-| 0x3F | EXT | Theo extension | Mang dữ liệu mở rộng theo thỏa thuận giữa hai bên |
+| 0x01 | SETUP | Connection | Initiates an RSocket session and negotiates parameters |
+| 0x02 | LEASE | Connection | Grants permission or quota to initiate requests under the lease mechanism |
+| 0x03 | KEEPALIVE | Connection | Maintains the connection and helps detect connection loss |
+| 0x04 | REQUEST_RESPONSE | Stream | Initiates a request with at most one response |
+| 0x05 | REQUEST_FNF | Stream | Initiates fire-and-forget |
+| 0x06 | REQUEST_STREAM | Stream | Initiates a request with a stream of responses |
+| 0x07 | REQUEST_CHANNEL | Stream | Initiates an interaction with bidirectional data streams |
+| 0x08 | REQUEST_N | Stream | Requests additional items from the publisher |
+| 0x09 | CANCEL | Stream | Cancels an active stream |
+| 0x0A | PAYLOAD | Stream | Carries payload or termination control signals |
+| 0x0B | ERROR | Stream or connection | Reports an error at the corresponding scope |
+| 0x0C | METADATA_PUSH | Connection | Sends metadata at the connection level |
+| 0x0D | RESUME | Connection | Requests resuming a saved session |
+| 0x0E | RESUME_OK | Connection | Confirms a session resumption request |
+| 0x3F | EXT | Per extension | Carries extension data agreed upon by both sides |
 
-Mã trong bảng là giá trị 6 bit của Frame Type, không phải toàn bộ 16 bit Frame Type và Flags. Khi giải mã, cần tách riêng hai trường.
+The codes in the table are the 6-bit Frame Type values, not the entire 16-bit Frame Type and Flags field. When decoding, separate the two fields.
 
-### Frame khởi tạo và frame tiếp diễn
+### Initiating Frames and Continuation Frames
 
-Các frame REQUEST_RESPONSE, REQUEST_FNF, REQUEST_STREAM và REQUEST_CHANNEL thường là frame khởi tạo stream từ một bên. Sau đó, các frame như PAYLOAD, REQUEST_N, CANCEL hoặc ERROR điều khiển hoặc kết thúc stream theo mô hình tương tác.
+REQUEST_RESPONSE, REQUEST_FNF, REQUEST_STREAM, and REQUEST_CHANNEL are typically stream-initiating frames from one side. Afterward, frames such as PAYLOAD, REQUEST_N, CANCEL, or ERROR control or terminate the stream according to the interaction model.
 
-| Mô hình | Frame khởi tạo | Frame tiếp diễn thường gặp |
+| Model | Initiating frame | Common continuation frames |
 |---|---|---|
-| Request-response | REQUEST_RESPONSE | PAYLOAD hoặc ERROR |
-| Fire-and-forget | REQUEST_FNF | Không có response payload; bên gửi không chờ xác nhận nghiệp vụ từ server |
+| Request-response | REQUEST_RESPONSE | PAYLOAD or ERROR |
+| Fire-and-forget | REQUEST_FNF | No response payload; the sender does not wait for business acknowledgment from the server |
 | Request-stream | REQUEST_STREAM | PAYLOAD, REQUEST_N, CANCEL, ERROR |
 | Request-channel | REQUEST_CHANNEL | PAYLOAD, REQUEST_N, CANCEL, ERROR |
 
-Bảng mô tả các loại frame tiêu biểu. Trình tự thực tế còn phụ thuộc trạng thái stream, hướng truyền, yêu cầu dữ liệu và tín hiệu kết thúc. Ví dụ, request-stream cần được cấp quyền phát thêm phần tử bằng cơ chế demand; REQUEST_N mang số lượng phần tử bên nhận sẵn sàng tiêu thụ.
+The table describes typical frame types. Actual sequences also depend on stream state, direction, data demand, and termination signals. For example, request-stream requires permission to emit more elements via the demand mechanism; REQUEST_N carries the number of items the receiver is ready to consume.
 
-### Body phụ thuộc vào Frame Type
+### Body Depends on Frame Type
 
-Header chung không đủ để giải mã toàn bộ frame. Mỗi loại frame quy định body riêng. Một vài ví dụ:
+The common header is not enough to decode the entire frame. Each frame type defines its own body. A few examples:
 
-- SETUP chứa phiên bản giao thức, các tham số keepalive, MIME type cho metadata và data, cùng payload khởi tạo nếu có.
-- REQUEST_STREAM và REQUEST_CHANNEL chứa thông tin số lượng phần tử ban đầu được yêu cầu, cùng payload ban đầu.
-- REQUEST_N chứa số lượng phần tử bổ sung mà bên nhận yêu cầu.
-- ERROR chứa mã lỗi và thông tin mô tả lỗi.
-- KEEPALIVE chứa thông tin phục vụ keepalive và dữ liệu tùy chọn.
-- PAYLOAD chứa metadata nếu được đánh dấu, sau đó là data.
+- SETUP contains the protocol version, keepalive parameters, MIME types for metadata and data, and an initial payload if present.
+- REQUEST_STREAM and REQUEST_CHANNEL contain the initial number of elements requested, along with the initial payload.
+- REQUEST_N contains the number of additional elements requested by the receiver.
+- ERROR contains an error code and error description data.
+- KEEPALIVE contains keepalive tracking information and optional data.
+- PAYLOAD contains metadata if flagged, followed by data.
 
-Do đó, không được coi mọi byte sau 6 byte header đều là data nghiệp vụ. Bộ giải mã phải dựa trên Frame Type, Flags và các trường độ dài bên trong body nếu loại frame quy định.
+Therefore, never treat all bytes after the 6-byte header as business data. The decoder must rely on Frame Type, Flags, and length fields inside the body if defined by the frame type.
 
-## 6. Flags: các cờ điều khiển trong header
+## 6. Flags: Control Flags in the Header
 
-Flags chiếm 10 bit thấp của trường 16 bit kết hợp với Frame Type. Cờ bổ sung ý nghĩa cho frame mà không cần tạo một Frame Type mới cho mọi biến thể.
+Flags occupy the lower 10 bits of the 16-bit field shared with Frame Type. Flags add meaning to a frame without needing a new Frame Type for every variant.
 
-Một số cờ phổ biến:
+Some common flags:
 
-| Cờ | Tên thường dùng | Ý nghĩa trong ngữ cảnh áp dụng |
+| Flag | Common name | Meaning in applicable context |
 |---|---|---|
-| M | Metadata | Frame có phần metadata trong payload hoặc cấu trúc tương ứng |
-| F | Follows | Còn fragment tiếp theo của payload |
-| C | Complete | Stream được đánh dấu hoàn tất |
-| N | Next | Frame mang một payload tiếp theo |
-| R | Respond hoặc Resume | Ý nghĩa phụ thuộc loại frame; ví dụ KEEPALIVE yêu cầu phản hồi |
-| I | Ignore | Cho phép bỏ qua extension frame nếu bên nhận không hiểu |
-| L | Lease | Trong SETUP, cho biết khả năng sử dụng cơ chế lease |
+| M | Metadata | Frame contains a metadata section in the payload or corresponding structure |
+| F | Follows | Additional payload fragments follow |
+| C | Complete | Stream is marked complete |
+| N | Next | Frame carries a next payload |
+| R | Respond or Resume | Meaning depends on frame type; e.g., KEEPALIVE requests a response |
+| I | Ignore | Allows ignoring an extension frame if the receiver does not understand it |
+| L | Lease | In SETUP, indicates support for the lease mechanism |
 
-Không phải cờ nào cũng có ý nghĩa với mọi Frame Type. Một bit có thể được diễn giải khác nhau theo loại frame; vì vậy, không được đọc Flags tách rời khỏi Frame Type. Các bit không được định nghĩa cho loại frame tương ứng phải tuân theo quy tắc của giao thức và không được tự gán ý nghĩa.
+Not every flag has meaning for every Frame Type. A bit can be interpreted differently depending on the frame type; therefore, Flags must never be read in isolation from Frame Type. Bits not defined for the corresponding frame type must follow protocol rules and must not be assigned arbitrary meaning.
 
 ### Metadata (M)
 
-Khi M được bật, frame có phần metadata theo cấu trúc của loại frame đó. Với payload thông thường, metadata được đặt trước data và có trường độ dài metadata 24 bit để bên nhận xác định ranh giới.
+When M is set, the frame has a metadata section according to that frame type's structure. For typical payloads, metadata precedes data and has a 24-bit metadata length field so the receiver can locate the boundary.
 
 ~~~text
-PAYLOAD body khi có M
+PAYLOAD body when M is set
 +----------------------+----------------------+-------------------+
 | Metadata Length      | Metadata             | Data              |
-| 24 bit / 3 byte      | số byte được khai báo| phần còn lại      |
+| 24 bits / 3 bytes    | declared byte count  | remaining bytes   |
 +----------------------+----------------------+-------------------+
 ~~~
 
-Metadata có thể chứa routing, MIME type hoặc thông tin phục vụ xử lý ứng dụng tùy quy ước hai bên. M cho biết phần metadata hiện diện; nó không nói nội dung metadata là gì. Bên nhận cần biết metadata encoding hoặc MIME type đã thỏa thuận để giải mã chính xác.
+Metadata can contain routing, MIME type, or application processing information per mutual convention. M indicates that metadata is present; it does not state what the metadata contains. The receiver needs to know the agreed metadata encoding or MIME type to decode it accurately.
 
-### Follows (F) và fragmentation
+### Follows (F) and Fragmentation
 
-F cho biết payload đang được phân mảnh và còn fragment tiếp theo. Bên nhận phải ghép các phần theo quy tắc fragmentation của RSocket trước khi xử lý payload hoàn chỉnh.
+F indicates that the payload is fragmented and more fragments follow. The receiver must reassemble the parts according to RSocket's fragmentation rules before processing the complete payload.
 
 ~~~text
-Frame fragment 1: F = 1  ---> còn fragment
-Frame fragment 2: F = 1  ---> còn fragment
-Frame fragment cuối: F = 0 ---> đã hết fragment
+Fragment frame 1: F = 1    ---> more fragments follow
+Fragment frame 2: F = 1    ---> more fragments follow
+Final fragment frame: F = 0 ---> no more fragments
 ~~~
 
-Fragmentation giúp truyền payload lớn trong giới hạn frame. Bên nhận cần giữ trạng thái ghép fragment đúng stream, kiểm tra kích thước tổng và xử lý trường hợp chuỗi fragment bị gián đoạn hoặc kết nối mất giữa chừng.
+Fragmentation enables transmitting large payloads within frame size limits. The receiver must maintain fragment reassembly state per stream, validate total size, and handle cases where a fragment sequence is interrupted or the connection drops mid-way.
 
-F là cờ ở tầng RSocket. Không nhầm nó với việc TCP chia byte thành nhiều segment hoặc WebSocket chia message thành nhiều WebSocket frame.
+F is an RSocket-layer flag. Do not confuse it with TCP splitting bytes into segments or WebSocket splitting a message into multiple WebSocket frames.
 
-### Next (N) và Complete (C)
+### Next (N) and Complete (C)
 
-Trong PAYLOAD, N và C biểu diễn hai tín hiệu khác nhau:
+In PAYLOAD, N and C represent two distinct signals:
 
-- N cho biết frame mang một payload tiếp theo.
-- C cho biết stream hoàn tất.
+- N indicates that the frame carries a next payload.
+- C indicates that the stream is complete.
 
-Hai cờ có thể kết hợp. Khi một PAYLOAD mang cả N và C, bên nhận xử lý payload cuối cùng rồi ghi nhận stream đã hoàn tất. Khi C được bật mà N không bật, frame biểu diễn tín hiệu hoàn tất mà không có payload tiếp theo.
+The two flags can be combined. When a PAYLOAD carries both N and C, the receiver processes the final payload and then records that the stream has completed. When C is set without N, the frame represents a completion signal with no further payload.
 
-Điều này tương ứng với cách Reactor biểu diễn chuỗi tín hiệu: một publisher có thể phát phần tử rồi hoàn tất, hoặc hoàn tất mà không phát phần tử. Cờ giao thức cho phép RSocket truyền đạt các trạng thái này trên wire.
+This corresponds to how Reactor represents signal sequences: a publisher can emit an item and then complete, or complete without emitting an item. Protocol flags allow RSocket to convey these states over the wire.
 
-### Respond (R), Ignore (I) và Lease (L)
+### Respond (R), Ignore (I), and Lease (L)
 
-Một số cờ chỉ dùng trong một số loại frame:
+Some flags are used only in specific frame types:
 
-- Trong KEEPALIVE, cờ Respond yêu cầu peer gửi phản hồi keepalive.
-- Trong SETUP, các cờ có thể thông báo khả năng resume hoặc lease được bật cho phiên.
-- Trong EXT, cờ Ignore cho biết extension frame có thể được bỏ qua nếu peer không hỗ trợ extension đó.
+- In KEEPALIVE, the Respond flag requests that the peer send a keepalive response.
+- In SETUP, flags can advertise whether resume or lease capabilities are enabled for the session.
+- In EXT, the Ignore flag indicates that an extension frame may be ignored if the peer does not support that extension.
 
-Tên gọi và ý nghĩa cụ thể cần được đọc theo Frame Type. Ví dụ, ký hiệu R trong KEEPALIVE mang nghĩa yêu cầu phản hồi; R trong ngữ cảnh SETUP liên quan đến khả năng resume. Cùng một vị trí bit không đồng nghĩa với cùng một hành vi ở mọi frame.
+Specific names and meanings must be read according to Frame Type. For instance, symbol R in KEEPALIVE means respond; R in the context of SETUP relates to resume capability. The same bit position does not imply the same behavior across all frames.
 
-## 7. Đọc một header cụ thể
+## 7. Reading a Concrete Header
 
-Xét frame TCP minh họa sau:
+Consider the following illustrative TCP frame:
 
 ~~~text
 00 00 08 | 00 00 00 01 | 10 00 | 68 69
@@ -306,28 +306,28 @@ Length     Stream ID     Type    Body
                        + Flags
 ~~~
 
-Giải mã lần lượt:
+Decode step by step:
 
-1. Ba byte đầu là 00 00 08, tức frame có 8 byte theo sau tiền tố.
-2. Bốn byte tiếp theo là 00 00 00 01, tức Stream ID bằng 1.
-3. Hai byte tiếp theo là 10 00, tức trường Frame Type và Flags có giá trị 0x1000.
-4. Sáu bit cao của 0x1000 cho Frame Type 0x04, tức REQUEST_RESPONSE.
-5. Mười bit thấp bằng 0, nghĩa là không có cờ nào được bật.
-6. Hai byte body 68 69 là dữ liệu UTF-8 minh họa cho chuỗi “hi”.
+1. The first three bytes are 00 00 08, meaning the frame has 8 bytes following the prefix.
+2. The next four bytes are 00 00 00 01, meaning Stream ID equals 1.
+3. The next two bytes are 10 00, meaning the Frame Type and Flags field has value 0x1000.
+4. The upper six bits of 0x1000 give Frame Type 0x04, which is REQUEST_RESPONSE.
+5. The lower ten bits are 0, meaning no flags are set.
+6. The two body bytes 68 69 are illustrative UTF-8 data for the string "hi".
 
-Frame có 6 byte header cốt lõi và 2 byte body, tổng cộng 8 byte sau tiền tố. Trên TCP, tổng số byte truyền là 11.
+The frame has 6 core header bytes and 2 body bytes, totaling 8 bytes after the prefix. On TCP, total bytes transmitted is 11.
 
-Đây là ví dụ giải mã header và body tối giản để minh họa cách tính offset. Payload thực tế có thể cần metadata, trường body riêng hoặc cấu trúc dữ liệu theo hợp đồng ứng dụng.
+This is a minimal header and body decoding example to illustrate offset calculation. Real payloads may require metadata, frame-specific body fields, or data structures according to the application contract.
 
-### Công thức tách Frame Type và Flags
+### Formula to Split Frame Type and Flags
 
-Gọi hai byte chứa Frame Type và Flags là một số nguyên không dấu 16 bit:
+Let the two bytes containing Frame Type and Flags be a 16-bit unsigned integer:
 
 \[
 word = (byte_1 \ll 8) \;|\; byte_2
 \]
 
-Khi đó:
+Then:
 
 \[
 frameType = (word \gg 10) \;\&\; 0x3F
@@ -337,11 +337,11 @@ frameType = (word \gg 10) \;\&\; 0x3F
 flags = word \;\&\; 0x03FF
 \]
 
-Sáu bit cao là Frame Type; mười bit thấp là Flags. Phép AND với 0x3F và 0x03FF giúp loại bỏ các bit không thuộc trường đang lấy.
+The upper six bits are Frame Type; the lower ten bits are Flags. Bitwise AND with 0x3F and 0x03FF masks out bits not belonging to the extracted field.
 
-## 8. Ví dụ đọc header bằng Java
+## 8. Example Reading a Header in Java
 
-Đoạn mã sau minh họa cách đọc header từ một buffer TCP đã có đủ ít nhất 9 byte. Mã chỉ tách trường header; việc kiểm tra body theo Frame Type cần được thực hiện ở bước tiếp theo.
+The following snippet illustrates reading a header from a TCP buffer that already contains at least 9 bytes. The code only extracts header fields; validating the body by Frame Type must be performed in the next step.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -359,7 +359,7 @@ public final class RSocketHeaderReader {
 
         if (buffer.remaining() < TCP_LENGTH_PREFIX) {
             throw new IllegalArgumentException(
-                "Chưa đủ byte để đọc frame length"
+                "Not enough bytes to read frame length"
             );
         }
 
@@ -370,19 +370,19 @@ public final class RSocketHeaderReader {
 
         if (frameLength < CORE_HEADER_LENGTH) {
             throw new IllegalArgumentException(
-                "Frame length nhỏ hơn header tối thiểu"
+                "Frame length is smaller than minimum header"
             );
         }
 
         if (frameLength > MAX_FRAME_LENGTH) {
             throw new IllegalArgumentException(
-                "Frame vượt giới hạn cấu hình"
+                "Frame exceeds configured limit"
             );
         }
 
         if (buffer.remaining() < frameLength) {
             throw new IllegalArgumentException(
-                "Buffer chưa chứa đủ toàn bộ frame"
+                "Buffer does not yet contain the full frame"
             );
         }
 
@@ -390,7 +390,7 @@ public final class RSocketHeaderReader {
 
         if (streamId < 0) {
             throw new IllegalArgumentException(
-                "Bit cao dành riêng của Stream ID phải bằng 0"
+                "Reserved high bit of Stream ID must be 0"
             );
         }
 
@@ -415,96 +415,95 @@ public final class RSocketHeaderReader {
 }
 ~~~
 
-Trong parser dùng thực tế, cần phân biệt lỗi “buffer chưa đủ dữ liệu” với lỗi frame không hợp lệ. Với TCP, trường hợp chưa đủ dữ liệu là bình thường: decoder nên giữ lại byte đã nhận và chờ lần đọc tiếp theo thay vì đóng kết nối ngay. Ví dụ trên ném exception để làm rõ các bước kiểm tra, không phải một decoder streaming hoàn chỉnh.
+In a production parser, you must distinguish "buffer does not have enough data yet" from an invalid frame error. With TCP, insufficient data is normal: the decoder should retain received bytes and wait for the next read rather than closing the connection immediately. The example above throws an exception to clarify the validation steps; it is not a complete streaming decoder.
 
-Ngoài ra, MAX_FRAME_LENGTH trong ví dụ là giới hạn ứng dụng tự chọn, thấp hơn giới hạn biểu diễn 24 bit. Không nên sao chép con số này mà không cân nhắc kích thước payload, bộ nhớ và chính sách vận hành của hệ thống.
+Additionally, MAX_FRAME_LENGTH in the example is a self-selected application limit lower than the 24-bit representation limit. Do not copy this number without considering payload sizes, memory, and system operational policies.
 
-## 9. Kiểm tra tính hợp lệ và xử lý frame an toàn
+## 9. Validation and Safe Frame Handling
 
-Một decoder cần xác minh cả header lẫn body. Các kiểm tra cơ bản gồm:
+A decoder must verify both header and body. Basic checks include:
 
-| Kiểm tra | Điều cần xác minh |
+| Check | What to verify |
 |---|---|
-| Ranh giới frame | Đã nhận đủ prefix và đủ số byte của frame chưa? |
-| Frame Length | Có ít nhất 6 byte header cốt lõi và không vượt giới hạn cấu hình không? |
-| Stream ID | Bit cao dành riêng có bằng 0 không? Giá trị 0 có phù hợp với Frame Type không? |
-| Frame Type | Loại frame có được hỗ trợ và có đúng phạm vi stream/kết nối không? |
-| Flags | Các cờ có hợp lệ đối với Frame Type này không? |
-| Body | Các trường có đủ byte và đúng thứ tự theo định nghĩa frame không? |
-| Metadata | Metadata length có nằm trong body và không vượt ranh giới frame không? |
-| Fragmentation | Chuỗi fragment có đúng thứ tự và nằm trong giới hạn kích thước không? |
+| Frame boundary | Have the prefix and all declared frame bytes been received? |
+| Frame Length | Is it at least the 6-byte core header and within the configured limit? |
+| Stream ID | Is the reserved high bit 0? Is value 0 appropriate for the Frame Type? |
+| Frame Type | Is the frame type supported and in the correct stream/connection scope? |
+| Flags | Are the flags valid for this Frame Type? |
+| Body | Do fields have sufficient bytes and follow the order defined by the frame? |
+| Metadata | Is metadata length within the body and not exceeding the frame boundary? |
+| Fragmentation | Is the fragment sequence in order and within size limits? |
 
-Một vài lỗi phổ biến khi tự phân tích frame:
+Some common mistakes when parsing frames manually:
 
-- Đọc tiền tố độ dài TCP khi transport thực tế là WebSocket.
-- Tính Frame Length bao gồm cả 3 byte tiền tố, dẫn đến lệch ranh giới frame tiếp theo.
-- Đọc Stream ID như số có dấu rồi không kiểm tra bit cao dành riêng.
-- Dùng toàn bộ 16 bit làm Frame Type thay vì tách 6 bit type và 10 bit flags.
-- Diễn giải một cờ mà không xét Frame Type.
-- Giả định mọi body đều bắt đầu bằng data, trong khi metadata hoặc trường điều khiển có thể đứng trước.
-- Coi mỗi lần đọc socket là một frame hoàn chỉnh.
-- Ghép fragment thuộc các stream khác nhau hoặc không giới hạn tổng kích thước dữ liệu ghép.
+- Reading a TCP length prefix when the transport is actually WebSocket.
+- Including the 3-byte prefix in Frame Length, shifting the boundary of the next frame.
+- Reading Stream ID as a signed integer and failing to check the reserved high bit.
+- Using all 16 bits as Frame Type instead of splitting 6 bits for type and 10 bits for flags.
+- Interpreting a flag without considering Frame Type.
+- Assuming every body starts with data, when metadata or control fields may come first.
+- Treating each socket read as one complete frame.
+- Reassembling fragments belonging to different streams or failing to limit total reassembled size.
 
-Frame Length và metadata length đến từ dữ liệu trên wire. Khi xử lý kết nối không đáng tin cậy, phải xác minh giá trị trước khi cấp phát bộ nhớ hoặc sao chép dữ liệu. Giới hạn kích thước frame, kích thước metadata, kích thước payload sau ghép và số lượng fragment giúp tránh tiêu thụ tài nguyên quá mức.
+Frame Length and metadata length come from wire data. When handling untrusted connections, verify values before allocating memory or copying data. Limiting frame size, metadata size, reassembled payload size, and fragment count helps prevent excessive resource consumption.
 
-Nếu nhận một Frame Type mở rộng mà peer không hiểu, khả năng bỏ qua phụ thuộc quy tắc extension và cờ Ignore. Không được bỏ qua tùy ý một frame điều khiển cốt lõi mà hệ thống cần để duy trì trạng thái stream hoặc kết nối.
+If an unknown extension Frame Type is received, whether it can be ignored depends on extension rules and the Ignore flag. You must not arbitrarily ignore a core control frame that the system needs to maintain stream or connection state.
 
-## 10. Liên hệ header với vòng đời tương tác RSocket
+## 10. Relating Headers to the RSocket Interaction Lifecycle
 
-Khi một client gọi request-response, request ban đầu tạo một stream với ID mới. Server gửi PAYLOAD hoặc ERROR trên cùng Stream ID. Header giúp cả hai bên biết frame phản hồi thuộc request nào.
+When a client calls request-response, the initial request creates a stream with a new ID. The server sends PAYLOAD or ERROR on that same Stream ID. The header tells both sides which request a response frame belongs to.
 
-Với request-stream, client gửi REQUEST_STREAM kèm số lượng phần tử ban đầu muốn nhận. Khi cần thêm dữ liệu, client gửi REQUEST_N. Server gửi PAYLOAD cho từng phần tử và dùng tín hiệu Complete khi stream kết thúc. Nếu client không còn cần dữ liệu, client có thể gửi CANCEL.
+With request-stream, the client sends REQUEST_STREAM along with the initial number of elements it wants to receive. When more data is needed, the client sends REQUEST_N. The server sends PAYLOAD for each item and uses the Complete signal when the stream finishes. If the client no longer needs data, it can send CANCEL.
 
-Với request-channel, hai hướng dữ liệu cùng gắn với một stream ID. Các frame PAYLOAD có thể đi từ client sang server và từ server về client; demand và completion được quản lý theo quy tắc channel.
+With request-channel, both data directions are tied to a single stream ID. PAYLOAD frames can flow from client to server and from server to client; demand and completion are managed according to channel rules.
 
-Fire-and-forget dùng REQUEST_FNF để gửi một thông điệp không yêu cầu response payload. Header vẫn mang Stream ID để giao thức nhận diện tương tác. Vì bên gửi không chờ response nghiệp vụ, nếu ứng dụng cần xác nhận rằng server đã xử lý thành công thì nên dùng một mô hình tương tác có response hoặc thiết kế cơ chế xác nhận riêng.
+Fire-and-forget uses REQUEST_FNF to send a message that does not require a response payload. The header still carries a Stream ID so the protocol can identify the interaction. Because the sender does not wait for a business response, if the application needs confirmation that the server processed it successfully, it should use a response-bearing interaction model or design a dedicated acknowledgment mechanism.
 
-Các frame cấp kết nối như KEEPALIVE không đại diện cho một request nghiệp vụ riêng. Chúng dùng Stream ID 0 và giúp hai bên theo dõi trạng thái kết nối. SETUP cũng thuộc giai đoạn thiết lập kết nối, mang các tham số cần thiết trước khi trao đổi request thông thường.
+Connection-level frames like KEEPALIVE do not represent an individual business request. They use Stream ID 0 and help both sides monitor connection state. SETUP also belongs to the connection establishment phase, carrying required parameters before normal requests are exchanged.
 
-Có thể hình dung mối liên hệ như sau:
+The relationship can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[SETUP - Stream ID 0] --> B[Kết nối sẵn sàng]
+    A[SETUP - Stream ID 0] --> B[Connection ready]
     B --> C[REQUEST_RESPONSE - Stream 1]
     B --> D[REQUEST_STREAM - Stream 3]
-    C --> E[PAYLOAD hoặc ERROR - Stream 1]
+    C --> E[PAYLOAD or ERROR - Stream 1]
     D --> F[PAYLOAD - Stream 3]
     F --> G[REQUEST_N - Stream 3]
-    G --> H[PAYLOAD tiếp theo]
-    H --> I[COMPLETE hoặc CANCEL]
+    G --> H[Subsequent PAYLOAD]
+    H --> I[COMPLETE or CANCEL]
     B --> J[KEEPALIVE - Stream ID 0]
 ~~~
 
-Header là lớp định tuyến và điều khiển cơ bản. Để hiểu toàn bộ hành vi, cần kết hợp Stream ID và Frame Type với trạng thái stream, demand, metadata và các quy tắc body tương ứng.
+The header is the basic routing and control layer. To understand the full behavior, combine Stream ID and Frame Type with stream state, demand, metadata, and the corresponding body rules.
 
-## 11. Quy trình đọc frame trong packet capture
+## 11. Procedure for Reading Frames in Packet Captures
 
-Khi điều tra một phiên RSocket, hãy thực hiện theo trình tự sau:
+When investigating an RSocket session, follow this sequence:
 
-1. Xác định transport là TCP hay WebSocket.
-2. Nếu là TCP, đọc 3 byte Frame Length và tách frame theo đúng số byte khai báo.
-3. Đọc 4 byte Stream ID; xác minh giá trị và bên khởi tạo stream theo quy tắc chẵn/lẻ.
-4. Đọc 2 byte Frame Type và Flags; tách 6 bit type và 10 bit flags.
-5. Tra cấu trúc body theo Frame Type, rồi kiểm tra các cờ có ảnh hưởng đến cách đọc body.
-6. Ghép các frame có cùng Stream ID để dựng lại trình tự tương tác.
-7. Theo dõi các tín hiệu terminal, demand, cancellation, lỗi và keepalive để hiểu trạng thái cuối cùng.
+1. Determine whether the transport is TCP or WebSocket.
+2. If TCP, read the 3-byte Frame Length and extract frames according to the declared byte count.
+3. Read the 4-byte Stream ID; verify the value and stream initiator using the odd/even rule.
+4. Read the 2-byte Frame Type and Flags; separate the 6-bit type and 10-bit flags.
+5. Look up the body layout by Frame Type, then check flags that affect how the body is read.
+6. Group frames with the same Stream ID to reconstruct the interaction sequence.
+7. Track terminal signals, demand, cancellation, errors, and keepalive to understand the final state.
 
-Ví dụ, nếu thấy REQUEST_STREAM với Stream ID 5, sau đó là nhiều PAYLOAD cùng ID, xen giữa là REQUEST_N cũng cùng ID, đó là một tương tác stream đang được điều tiết theo nhu cầu. Nếu một PAYLOAD trên cùng ID mang cờ Complete, stream đã kết thúc bình thường. Nếu xuất hiện ERROR, cần đọc phạm vi và mã lỗi trong body để xác định nguyên nhân.
+For example, if you see REQUEST_STREAM with Stream ID 5, followed by multiple PAYLOADs with the same ID interspersed with REQUEST_N also on that ID, that is a demand-regulated stream interaction. If a PAYLOAD on the same ID carries the Complete flag, the stream ended normally. If ERROR appears, inspect the scope and error code in the body to identify the cause.
 
-Nếu thấy KEEPALIVE với Stream ID 0, hãy phân tích nó ở cấp kết nối. Không ghép nó vào stream gần nhất chỉ vì nó xuất hiện ngay sau frame của stream đó trong packet capture.
+If you see KEEPALIVE with Stream ID 0, analyze it at the connection level. Do not associate it with the nearest stream merely because it appeared right after a frame of that stream in the packet capture.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Header cốt lõi của RSocket gồm Stream ID 32 bit và Frame Type + Flags 16 bit.
-- TCP có tiền tố độ dài 24 bit ở trước header; giá trị độ dài không tính ba byte tiền tố.
-- WebSocket dùng ranh giới binary message và không thêm tiền tố độ dài TCP.
-- Stream ID dùng 31 bit; 0 dành cho phạm vi kết nối, client khởi tạo stream bằng ID lẻ và server bằng ID chẵn.
-- Frame Type chiếm 6 bit cao; Flags chiếm 10 bit thấp của trường 16 bit.
-- Body thay đổi theo Frame Type; cần giải mã theo cấu trúc cụ thể của từng loại.
-- Ý nghĩa Flags phụ thuộc Frame Type; không được diễn giải một bit độc lập với loại frame.
-- Khi đọc TCP, phải xử lý partial read và nhiều frame trong cùng buffer.
-- Luôn xác minh độ dài, Stream ID, Flags và trường độ dài trong body trước khi xử lý hoặc cấp phát bộ nhớ.
+- RSocket's core header consists of a 32-bit Stream ID and a 16-bit Frame Type + Flags field.
+- TCP has a 24-bit length prefix before the header; the length value excludes the three prefix bytes.
+- WebSocket uses binary message boundaries and does not add a TCP length prefix.
+- Stream ID uses 31 bits; 0 is for connection scope, clients initiate streams with odd IDs, and servers initiate streams with even IDs.
+- Frame Type occupies the upper 6 bits; Flags occupy the lower 10 bits of the 16-bit field.
+- The body varies by Frame Type; decode it according to each type's specific structure.
+- Flag meanings depend on Frame Type; never interpret a bit independently of the frame type.
+- When reading TCP, handle partial reads and multiple frames in the same buffer.
+- Always validate lengths, Stream ID, Flags, and length fields inside the body before processing or allocating memory.
 
-Khi nắm được cấu trúc frame, bạn có thể theo dõi cách RSocket thiết lập kết nối, khởi tạo stream, truyền payload, điều tiết dữ liệu, kết thúc tương tác và duy trì phiên. Đây là cơ sở để học sâu hơn về payload, metadata, session setup, flow control, fragmentation và resume.
-
+Once you understand frame structure, you can trace how RSocket establishes connections, initiates streams, transfers payloads, throttles data, terminates interactions, and maintains sessions. This is the basis for deeper study of payloads, metadata, session setup, flow control, fragmentation, and resumption.

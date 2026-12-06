@@ -1,54 +1,54 @@
-# Chia sẻ requester, quản lý kết nối và thời điểm dispose
+# Sharing a Requester, Managing Connections, and When to Dispose
 
-`RSocketRequester` là facade Spring dùng để gửi nhiều request qua một RSocket connection. Với một server đích và cùng cấu hình kết nối, ứng dụng thường tạo một requester dùng chung rồi inject vào nhiều service. Requester hỗ trợ các lời gọi đồng thời; các request được multiplex trên connection chung. Tạo requester mới cho từng thao tác sẽ làm tăng số connection, chi phí SETUP và tài nguyên mạng.
+`RSocketRequester` is the Spring facade for sending multiple requests over an RSocket connection. For a single target server with the same connection configuration, an application typically creates one shared requester and injects it into multiple services. The requester supports concurrent calls; requests are multiplexed over the shared connection. Creating a new requester per operation increases connection count, SETUP overhead, and network resources.
 
-Vòng đời requester cần có một chủ sở hữu rõ ràng. Bean dùng chung không nên bị một service tùy ý dispose khi service đó hoàn tất công việc. Ứng dụng nên giữ requester trong Spring container, dừng các luồng phát request khi shutdown và gọi `dispose()` khi toàn bộ ứng dụng hoặc thành phần sở hữu connection kết thúc.
+The requester lifecycle must have a clear owner. A shared bean should not be arbitrarily disposed by a service when that service finishes its work. The application should keep the requester in the Spring container, stop request-emitting streams during shutdown, and call `dispose()` when the entire application or the component owning the connection shuts down.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích vì sao có thể chia sẻ một `RSocketRequester` cho nhiều service.
-- Tạo requester dạng Spring bean và inject qua constructor.
-- Phân biệt builder, requester, request spec và connection bên dưới.
-- Hiểu connection được tạo khi nào và cách các request dùng chung connection.
-- Quản lý nhiều requester theo endpoint, cấu hình hoặc danh tính kết nối.
-- Phân biệt reconnect với session resumption.
-- Chọn đúng thời điểm gọi `dispose()` và kiểm tra trạng thái requester.
-- Thiết kế shutdown, kiểm thử và quan sát vòng đời kết nối.
+- Explain why a single `RSocketRequester` can be shared across multiple services.
+- Create a requester as a Spring bean and inject it via constructor.
+- Distinguish builder, requester, request spec, and the underlying connection.
+- Understand when connections are established and how requests share a connection.
+- Manage multiple requesters by endpoint, configuration, or connection identity.
+- Distinguish reconnect from session resumption.
+- Choose the right time to call `dispose()` and check requester state.
+- Design shutdown, testing, and connection lifecycle observability.
 
-## 1. Vì sao nên chia sẻ requester?
+## 1. Why Share a Requester?
 
-RSocket là giao thức multiplex hai chiều. Một connection có thể mang nhiều stream request đồng thời. Mỗi request có stream ID riêng; các stream độc lập cùng đi qua một transport connection. Vì vậy, một requester có thể phục vụ nhiều lời gọi từ các component trong ứng dụng.
+RSocket is a bidirectional multiplexed protocol. A single connection can carry many concurrent request streams. Each request has its own stream ID; independent streams travel together over one transport connection. Consequently, one requester can serve calls from multiple components in the application.
 
-Ví dụ một ứng dụng realtime có `DeviceQueryService`, `DeviceEventPublisher` và `DeviceStreamService`. Cả ba cùng gọi một RSocket server. Nếu mỗi service tự tạo requester, ứng dụng có thể mở ba connection tới cùng endpoint dù chúng dùng cùng MIME type, setup metadata và danh tính kết nối. Một requester singleton giúp các service dùng chung connection và cấu hình.
+For example, a realtime application has `DeviceQueryService`, `DeviceEventPublisher`, and `DeviceStreamService`. All three call the same RSocket server. If each service creates its own requester, the application may open three connections to the same endpoint even though they share the same MIME types, setup metadata, and connection identity. A singleton requester lets those services share the connection and configuration.
 
-| Cách tổ chức | Hành vi | Hệ quả |
+| Organization | Behavior | Consequence |
 |---|---|---|
-| Một requester dùng chung cho cùng endpoint/cấu hình | Nhiều request đồng thời qua connection chung | Ít connection, dùng multiplexing của RSocket |
-| Mỗi service tạo requester riêng | Mỗi requester quản lý connection riêng | Tăng handshake, socket và keepalive |
-| Mỗi request tạo requester mới | Connection được tạo lặp lại theo từng thao tác | Tốn tài nguyên, dễ tạo nhiều kết nối ngắn hạn |
-| Một requester cho mỗi endpoint hoặc identity khác nhau | Tách connection theo ranh giới cấu hình | Dễ kiểm soát bảo mật và vòng đời |
+| One shared requester for the same endpoint/configuration | Multiple concurrent requests over shared connection | Fewer connections, leverages RSocket multiplexing |
+| Each service creates its own requester | Each requester manages its own connection | Increases handshakes, sockets, and keepalives |
+| Each request creates a new requester | Connections are repeatedly created per operation | Wastes resources, easily creates short-lived connections |
+| One requester per distinct endpoint or identity | Separates connections along configuration boundaries | Easier security and lifecycle control |
 
-Spring mô tả requester tạo bởi `tcp(...)` hoặc `webSocket(...)` là có thể dùng đồng thời; các request dùng một connection chung và connection có thể được thiết lập lại khi có request tiếp theo sau khi bị mất. Việc chia sẻ requester là cách dùng tự nhiên của API này.
+Spring documents that a requester created by `tcp(...)` or `webSocket(...)` can be used concurrently; requests share a single connection, and the connection can be re-established on subsequent requests after being lost. Sharing a requester is the natural usage of this API.
 
-## 2. Phân biệt Builder, RSocketRequester và request spec
+## 2. Distinguishing Builder, RSocketRequester, and Request Spec
 
-Ba đối tượng có vai trò khác nhau:
+The three objects have distinct roles:
 
-| Đối tượng | Vai trò | Nên dùng ở đâu |
+| Object | Role | Where to Use |
 |---|---|---|
-| `RSocketRequester.Builder` | Tập hợp cấu hình để tạo requester | Lúc khởi tạo bean |
-| `RSocketRequester` | Facade sống cùng connection/client | Inject và chia sẻ giữa các service |
-| `RequestSpec` / `RetrieveSpec` | Mô tả một request cụ thể: route, data, metadata, kiểu response | Tạo mới trong từng lần gọi |
+| `RSocketRequester.Builder` | Configuration collector to create a requester | During bean initialization |
+| `RSocketRequester` | Facade living alongside the client/connection | Inject and share across services |
+| `RequestSpec` / `RetrieveSpec` | Describes a specific request: route, data, metadata, response type | Created fresh on every call |
 
-Không giữ một `RequestSpec` làm đối tượng dùng chung cho nhiều request. Mỗi lần gọi nên bắt đầu bằng `requester.route(...)`, thêm data/metadata cần thiết rồi kết thúc bằng `retrieveMono`, `retrieveFlux` hoặc `send`.
+Do not hold a `RequestSpec` as a shared object across multiple requests. Every call should start with `requester.route(...)`, add required data/metadata, and end with `retrieveMono`, `retrieveFlux`, or `send`.
 
-`RSocketRequester.Builder` là đối tượng cấu hình. Hãy hoàn tất cấu hình rồi tạo requester; không dùng builder như một client để gửi request. Nếu cần requester cho endpoint hoặc cấu hình khác, tạo bean/requester riêng từ cấu hình tương ứng.
+`RSocketRequester.Builder` is a configuration object. Complete configuration and create the requester; do not use the builder itself as a client to send requests. If a requester is needed for another endpoint or configuration, create a separate bean/requester from the corresponding configuration.
 
-## 3. Tạo một requester singleton trong Spring
+## 3. Creating a Singleton Requester in Spring
 
-Mặc định bean do `@Bean` khai báo có scope singleton. Có thể tạo một requester cho một dịch vụ từ builder Spring Boot cung cấp:
+By default, a bean declared with `@Bean` has singleton scope. You can create a requester for a service from the builder provided by Spring Boot:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -67,14 +67,14 @@ public class RSocketClientConfiguration {
 }
 ~~~
 
-Bean này có hai ý nghĩa:
+This bean has two effects:
 
-- Mọi component inject `RSocketRequester` cùng qualifier sẽ nhận cùng một instance.
-- Spring gọi `dispose()` khi bean bị hủy trong quá trình đóng application context.
+- Every component injecting `RSocketRequester` with the same qualifier receives the exact same instance.
+- Spring calls `dispose()` when the bean is destroyed while closing the application context.
 
-Lời gọi `builder.tcp(...)` tạo requester/client dùng connection chung. Nó không nhất thiết mở socket ngay tại dòng cấu hình. Theo tài liệu Spring, kết nối được thiết lập trong suốt khi có request đầu tiên và được tái sử dụng cho các request sau.
+Calling `builder.tcp(...)` creates a requester/client using a shared connection. It does not necessarily open a socket right at that configuration line. According to Spring documentation, the connection is established transparently on the first request and reused for subsequent requests.
 
-Nếu dùng WebSocket, cách tạo tương tự:
+With WebSocket, creation is similar:
 
 ~~~java
 @Bean(destroyMethod = "dispose")
@@ -86,11 +86,11 @@ RSocketRequester notificationRequester(
 }
 ~~~
 
-Dùng `wss://` khi WebSocket được bảo vệ bằng TLS. Endpoint, credential và TLS nên lấy từ cấu hình môi trường thay vì hard-code vào source code.
+Use `wss://` when WebSocket is protected by TLS. Endpoints, credentials, and TLS settings should come from environment configuration rather than being hardcoded in source code.
 
-## 4. Inject cùng requester vào nhiều service
+## 4. Injecting the Same Requester into Multiple Services
 
-Dùng constructor injection để các service nhận requester đã được cấu hình:
+Use constructor injection so services receive the configured requester:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -118,7 +118,7 @@ public class DeviceQueryService {
 }
 ~~~
 
-Một service khác có thể dùng chính requester đó:
+Another service can use that exact same requester:
 
 ~~~java
 @Service
@@ -141,11 +141,11 @@ public class DeviceEventPublisher {
 }
 ~~~
 
-Cả hai service không cần biết service còn lại đang dùng connection. Chúng chỉ tạo request spec độc lập từ requester đã inject. Không lưu route/data của request trước vào biến mutable dùng chung.
+Neither service needs to know the other is using the connection. They simply build independent request specs from the injected requester. Do not store the previous request's route/data in a shared mutable variable.
 
-### Không tạo requester trong mỗi method
+### Do Not Create a Requester Inside Every Method
 
-Mẫu sau tạo một requester mới mỗi lần gọi và thường là thiết kế không phù hợp:
+The following pattern creates a new requester on every call and is generally a poor design:
 
 ~~~java
 public Mono<DeviceStatus> findStatus(String deviceId) {
@@ -158,11 +158,11 @@ public Mono<DeviceStatus> findStatus(String deviceId) {
 }
 ~~~
 
-Requester vừa tạo không có chủ sở hữu vòng đời rõ ràng. Nếu method được gọi thường xuyên, ứng dụng sẽ tạo nhiều client/connection và khó đóng chúng đúng thời điểm. Hãy tạo requester trong cấu hình Spring rồi inject vào service.
+The newly created requester has no clear lifecycle owner. If the method is called frequently, the application will spawn many clients/connections and struggle to close them at the right time. Create the requester in Spring configuration and inject it into services.
 
-## 5. Nhiều request đồng thời trên một connection
+## 5. Multiple Concurrent Requests on One Connection
 
-Requester dùng chung có thể phục vụ các lời gọi đồng thời. Mỗi request có route và payload riêng; RSocket multiplex chúng trên connection.
+A shared requester can serve concurrent calls. Each request has its own route and payload; RSocket multiplexes them on the connection.
 
 ~~~java
 public Mono<Tuple2<DeviceStatus, DeviceStatus>> compareDevices(
@@ -180,45 +180,45 @@ public Mono<Tuple2<DeviceStatus, DeviceStatus>> compareDevices(
 }
 ~~~
 
-`Mono.zip` subscribe hai publisher và chờ cả hai kết quả. Hai request có thể chạy đồng thời trên cùng requester. Không cần mở hai TCP connection chỉ để thực hiện hai truy vấn độc lập.
+`Mono.zip` subscribes to both publishers and waits for both results. Both requests can run concurrently on the same requester. There is no need to open two TCP connections just to perform two independent queries.
 
-Với stream, mỗi lần gọi `retrieveFlux(...)` tạo một interaction riêng. Demand và cancellation của stream được xử lý theo semantics của interaction đó. Chia sẻ requester không có nghĩa các subscriber dùng chung một `Flux` hoặc chia sẻ dữ liệu với nhau; hãy tạo publisher theo từng request.
+For streams, each call to `retrieveFlux(...)` creates a separate interaction. Stream demand and cancellation are handled per that interaction's semantics. Sharing a requester does not mean subscribers share one `Flux` or share data with one another; create a publisher per request.
 
-### Chia sẻ requester không có nghĩa chia sẻ trạng thái request
+### Sharing a Requester Does Not Mean Sharing Request State
 
-Mỗi lời gọi nên tự khai báo:
+Each call should declare its own:
 
-- Route và route variables.
+- Route and route variables.
 - Data payload.
-- Metadata theo request như correlation ID hoặc thông tin xác thực theo thiết kế.
-- Kiểu response mong muốn.
-- Timeout, retry và chính sách xử lý lỗi của nghiệp vụ đó.
+- Per-request metadata such as correlation ID or authentication info per design.
+- Expected response type.
+- Timeout, retry, and error-handling policies for that business operation.
 
-Không giữ một đối tượng request spec rồi thay đổi route hoặc data trước mỗi lần subscribe. Việc này có thể khiến các lời gọi cạnh tranh nhau và làm rò rỉ dữ liệu giữa request.
+Do not keep a request spec object and mutate its route or data before each subscription. That can cause calls to race with one another and leak data across requests.
 
-## 6. Khi nào cần nhiều requester?
+## 6. When Are Multiple Requesters Needed?
 
-Chia sẻ một requester phù hợp khi các lời gọi có cùng endpoint và cùng cấu hình connection. Tạo requester riêng khi có một ranh giới thực sự khác biệt:
+Sharing a requester works when calls target the same endpoint and connection configuration. Create separate requesters when a genuine boundary differs:
 
-| Khác biệt | Cách tổ chức phù hợp |
+| Difference | Appropriate Organization |
 |---|---|
-| Server đích khác nhau | Một requester cho mỗi endpoint hoặc nhóm endpoint |
-| TCP và WebSocket tới các dịch vụ khác nhau | Requester riêng theo transport |
-| MIME type hoặc codec khác nhau | Requester riêng với `RSocketStrategies` tương ứng |
-| TLS/client certificate khác nhau | Requester riêng theo cấu hình bảo mật |
-| Danh tính được xác thực ở SETUP | Requester/connection riêng theo identity |
-| Tenant có connection-level context riêng | Tách connection theo tenant, có giới hạn số lượng |
-| Chỉ khác route hoặc payload | Dùng chung requester, tạo request spec mới |
+| Different target servers | One requester per endpoint or endpoint group |
+| TCP and WebSocket to different services | Separate requesters per transport |
+| Different MIME types or codecs | Separate requesters with corresponding `RSocketStrategies` |
+| Different TLS/client certificates | Separate requesters per security configuration |
+| Identity authenticated in SETUP | Separate requester/connection per identity |
+| Tenants with distinct connection-level context | Separate connections by tenant, with bounded count |
+| Only route or payload differs | Share requester, create new request spec |
 
-Không tạo một requester cho từng người dùng nếu thông tin người dùng chỉ cần truyền ở phạm vi request. Có thể dùng metadata theo request khi giao thức bảo mật và server cho phép. Nhưng nếu danh tính được xác lập trong `SETUP`, bằng client certificate hoặc setup metadata, connection mang danh tính đó; không chia sẻ connection giữa các principal khác nhau.
+Do not create a requester per user if user information only needs to be passed at request scope. Per-request metadata can be used when the security protocol and server allow it. However, if identity is established in `SETUP`—via client certificate or setup metadata—the connection carries that identity; do not share a connection across different principals.
 
-Một pool requester theo tenant có thể hữu ích trong một số hệ thống, nhưng phải giới hạn số connection, có chính sách idle eviction và đóng requester khi tenant không còn hoạt động. Tránh giữ một map requester không giới hạn theo tenant hoặc user.
+A per-tenant requester pool can be useful in some systems, but it must cap connection counts, enforce an idle eviction policy, and close requesters when a tenant becomes inactive. Avoid maintaining an unbounded map of requesters by tenant or user.
 
-## 7. SETUP metadata và request metadata có phạm vi khác nhau
+## 7. SETUP Metadata and Request Metadata Have Different Scopes
 
-Thông tin trong frame `SETUP` được dùng khi khởi tạo connection. Data MIME type và metadata MIME type được chọn ở cấp connection; setup data/metadata cũng thuộc phạm vi này. Chúng không phải chỗ phù hợp để thay đổi user token hoặc correlation ID cho từng lời gọi.
+Information in the `SETUP` frame is used when initializing the connection. Data MIME type and metadata MIME type are chosen at connection level; setup data/metadata also belong to this scope. They are not the right place for changing user tokens or correlation IDs per call.
 
-Metadata theo request được khai báo khi tạo request spec:
+Per-request metadata is declared when building the request spec:
 
 ~~~java
 public Mono<DeviceStatus> findStatus(
@@ -231,41 +231,41 @@ public Mono<DeviceStatus> findStatus(
 }
 ~~~
 
-`CORRELATION_ID_MIME_TYPE` là MIME type metadata do ứng dụng định nghĩa và phải được hai phía thống nhất. Ví dụ này chỉ minh họa metadata theo request; không dùng correlation ID như credential.
+`CORRELATION_ID_MIME_TYPE` is an application-defined metadata MIME type that both sides must agree on. This example only illustrates per-request metadata; do not use a correlation ID as a credential.
 
-Khi dùng composite metadata, mỗi entry có MIME type riêng. Dữ liệu định danh, tenant hoặc authorization phải được xác thực và kiểm tra ở server. Không tin metadata chỉ vì nó được gửi qua RSocket connection.
+With composite metadata, each entry has its own MIME type. Identity, tenant, or authorization data must be authenticated and verified on the server. Do not trust metadata merely because it arrived over an RSocket connection.
 
-## 8. Connection được tạo và tái sử dụng khi nào?
+## 8. When Is a Connection Created and Reused?
 
-Với cách tạo requester từ `RSocketRequester.Builder.tcp(...)` hoặc `webSocket(...)`, Spring quản lý một RSocket client dùng connection chung. Việc tạo requester không nhất thiết đồng nghĩa TCP/WebSocket đã mở ngay lúc đó. Khi request đầu tiên được thực hiện, connection được thiết lập và dùng cho các request tiếp theo.
+When creating a requester via `RSocketRequester.Builder.tcp(...)` or `webSocket(...)`, Spring manages an RSocket client using a shared connection. Creating the requester does not necessarily mean TCP/WebSocket is already open at that moment. When the first request is executed, the connection is established and reused for subsequent requests.
 
-Một vòng đời đơn giản:
+A simplified lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Configured: builder.tcp / webSocket
-    Configured --> Connected: request đầu tiên cần gửi
-    Connected --> Connected: nhiều request multiplex
-    Connected --> Disconnected: transport bị mất
-    Disconnected --> Connected: connection được thiết lập lại
+    Configured --> Connected: first request needs sending
+    Connected --> Connected: multiple multiplexed requests
+    Connected --> Disconnected: transport lost
+    Disconnected --> Connected: connection re-established
     Connected --> Disposed: dispose()
-    Configured --> Disposed: dispose() trước request
+    Configured --> Disposed: dispose() before request
     Disposed --> [*]
 ~~~
 
-Khi connection bị mất, những request đang chạy có thể kết thúc bằng lỗi tùy thời điểm và cấu hình. Connection được thiết lập lại cho những request tiếp theo theo cơ chế của client. Không suy ra rằng mọi request đang dở sẽ tự động được phát lại.
+When the connection is lost, in-flight requests may terminate with errors depending on timing and configuration. The connection is re-established for subsequent requests per the client's mechanism. Do not infer that all in-flight requests will automatically be replayed.
 
-## 9. Phân biệt reconnect và session resumption
+## 9. Distinguishing Reconnect and Session Resumption
 
-Reconnect và resumption giải quyết hai vấn đề liên quan nhưng khác nhau:
+Reconnect and resumption solve two related but distinct problems:
 
-| Cơ chế | Kết quả | Tác động tới stream đang chạy |
+| Mechanism | Outcome | Impact on Active Streams |
 |---|---|---|
-| Reconnect | Tạo lại transport/connection để request tiếp theo có thể chạy | Request đang dở có thể lỗi; ứng dụng có thể phải mở lại interaction |
-| Session resumption | Nối lại session protocol cũ nếu cả hai peer giữ đủ state và resume buffer | Có thể tiếp tục các stream còn hiệu lực theo trạng thái protocol |
-| Tạo requester mới | Tạo một client/connection lifecycle mới | Không tự khôi phục request hoặc subscription của requester cũ |
+| Reconnect | Recreates transport/connection so subsequent requests can run | In-flight requests may fail; application may have to reopen interactions |
+| Session resumption | Reattaches to old protocol session if both peers retain sufficient state and resume buffers | Can continue valid streams per protocol state |
+| Creating a new requester | Creates a new client/connection lifecycle | Does not restore requests or subscriptions of the old requester |
 
-Có thể cấu hình RSocket connector bên dưới thông qua callback của builder nếu cần keepalive, resume hoặc interceptor:
+The underlying RSocket connector can be configured through the builder callback if keepalive, resume, or interceptors are needed:
 
 ~~~java
 RSocketRequester requester = builder
@@ -275,15 +275,15 @@ RSocketRequester requester = builder
         .tcp("rsocket.internal", 7000);
 ~~~
 
-Đây là ví dụ cấu hình ở mức rsocket-java; constructor và các tùy chọn của `Resume` có thể khác theo phiên bản dependency. Cần kiểm tra API của phiên bản đang dùng và cấu hình tương ứng ở server.
+This is an rsocket-java-level configuration example; `Resume` constructors and options may vary by dependency version. Check the API of the version in use and configure the server side accordingly.
 
-Nếu ứng dụng chỉ cần connection mới cho các request sau, reconnect có thể đủ. Nếu cần tiếp tục stream đang chạy sau mất mạng, phải thiết kế và kiểm thử resumption. Cả hai cơ chế đều không thay thế idempotency của nghiệp vụ: timeout hoặc mất kết nối có thể xảy ra sau khi server đã thực hiện side effect.
+If the application only needs a new connection for future requests, reconnect may suffice. If active streams must survive network drops, resumption must be designed and tested. Neither mechanism replaces business idempotency: timeouts or disconnects can occur after the server has already performed a side effect.
 
-## 10. dispose() làm gì?
+## 10. What Does dispose() Do?
 
-`RSocketRequester` triển khai `reactor.core.Disposable`. Phương thức `dispose()` là shortcut để dispose `RSocketClient` bên dưới, đóng connection transport và thông báo cho các subscriber. `isDisposed()` cho biết requester đã bị dispose hay chưa.
+`RSocketRequester` implements `reactor.core.Disposable`. The `dispose()` method is a shortcut to dispose the underlying `RSocketClient`, closing the transport connection and notifying subscribers. `isDisposed()` reports whether the requester has been disposed.
 
-Hai phương thức `dispose()` và `isDisposed()` có từ Spring Framework 5.3.7. Nếu dự án dùng baseline cũ hơn, hãy kiểm tra API của phiên bản đó và quản lý vòng đời qua client/connector mà ứng dụng đang sở hữu.
+The `dispose()` and `isDisposed()` methods have been available since Spring Framework 5.3.7. If the project uses an older baseline, check that version's API and manage the lifecycle through the client/connector owned by the application.
 
 ~~~java
 requester.dispose();
@@ -293,11 +293,11 @@ if (requester.isDisposed()) {
 }
 ~~~
 
-`dispose()` kết thúc vòng đời client dùng chung. Các service đang giữ cùng instance requester sẽ cùng bị ảnh hưởng. Sau khi dispose, không tiếp tục dùng requester đó để gửi request mới; hãy tạo một requester mới trong một lifecycle mới nếu cần kết nối lại.
+`dispose()` ends the lifecycle of the shared client. All services holding the same requester instance are affected together. After disposing, do not keep using that requester to send new requests; create a new requester in a new lifecycle if reconnection is needed.
 
-### Không dispose sau mỗi request
+### Do Not Dispose After Every Request
 
-Không làm như sau với requester singleton:
+Do not do the following with a singleton requester:
 
 ~~~java
 public Mono<DeviceStatus> findStatus(String deviceId) {
@@ -308,15 +308,15 @@ public Mono<DeviceStatus> findStatus(String deviceId) {
 }
 ~~~
 
-Mỗi request hoàn tất sẽ đóng connection dùng chung. Các service khác có thể đang có request hoặc stream hoạt động trên cùng connection. `dispose()` thuộc quyền sở hữu vòng đời của bean/connection, không thuộc vòng đời của một request riêng lẻ.
+Every completed request would close the shared connection. Other services may have active requests or streams running on that same connection. `dispose()` belongs to the ownership lifecycle of the bean/connection, not the lifecycle of an individual request.
 
-### dispose không phải business acknowledgement
+### dispose Is Not a Business Acknowledgement
 
-Đóng requester chỉ là thao tác vòng đời transport/client. Nó không xác nhận các nghiệp vụ trước đó đã commit hoặc các event đã được xử lý xong. Nếu cần shutdown an toàn, ứng dụng phải dừng producer, chờ các công việc quan trọng hoàn tất theo chính sách của mình, sau đó mới dispose requester.
+Disposing a requester is only a transport/client lifecycle operation. It does not confirm that prior business operations committed or events finished processing. For safe shutdown, the application must stop producers, wait for critical tasks to finish per its policy, and only then dispose the requester.
 
-## 11. Đóng requester cùng Spring ApplicationContext
+## 11. Closing the Requester with Spring ApplicationContext
 
-Cách đơn giản là khai báo `destroyMethod = "dispose"` trên bean:
+The simplest approach is declaring `destroyMethod = "dispose"` on the bean:
 
 ~~~java
 @Bean(destroyMethod = "dispose")
@@ -326,9 +326,9 @@ RSocketRequester telemetryRequester(
 }
 ~~~
 
-Spring gọi destroy method khi application context đóng và bean bị hủy. Đây là lựa chọn rõ ràng cho requester do Spring container sở hữu.
+Spring invokes the destroy method when the application context closes and the bean is destroyed. This is a clean choice for requesters owned by the Spring container.
 
-Nếu requester được tạo thủ công ngoài Spring, component tạo nó phải giữ quyền sở hữu và gọi `dispose()` khi kết thúc:
+If a requester is created manually outside Spring, the component that created it must retain ownership and call `dispose()` on shutdown:
 
 ~~~java
 public final class RSocketClientOwner implements AutoCloseable {
@@ -346,24 +346,24 @@ public final class RSocketClientOwner implements AutoCloseable {
 }
 ~~~
 
-Không để nhiều component cùng nghĩ rằng mình sở hữu requester. Chọn một nơi duy nhất chịu trách nhiệm đóng connection; các service khác chỉ sử dụng instance được inject.
+Do not let multiple components assume they own the requester. Designate a single place responsible for closing the connection; other services merely use the injected instance.
 
-### Thứ tự shutdown
+### Shutdown Order
 
-Một trình tự shutdown thực tế:
+A practical shutdown sequence:
 
-1. Ngừng nhận công việc mới từ scheduler, message listener hoặc API tạo request.
-2. Ngừng producer phát thêm request/stream mới.
-3. Chờ các tác vụ cần hoàn tất trong khoảng drain time do ứng dụng quy định.
-4. Hủy các stream còn lại theo chính sách shutdown.
-5. Dispose requester và giải phóng tài nguyên liên quan.
-6. Để Spring đóng application context và các bean còn lại.
+1. Stop accepting new work from schedulers, message listeners, or request-creating APIs.
+2. Stop producers from emitting new requests/streams.
+3. Wait for required tasks to complete within the application's configured drain window.
+4. Cancel remaining streams according to the shutdown policy.
+5. Dispose the requester and release related resources.
+6. Let Spring close the application context and remaining beans.
 
-`dispose()` không tự thực hiện toàn bộ quy trình drain nghiệp vụ. Nếu hệ thống cần hoàn tất một số giao dịch trước khi đóng, hãy điều phối chúng ở tầng ứng dụng trước khi gọi dispose.
+`dispose()` does not automatically perform the entire business drain process. If the system needs certain transactions to complete before closing, coordinate them at the application layer before calling dispose.
 
-## 12. Quản lý requester nhận từ server connection
+## 12. Managing Requesters Received from Server Connections
 
-Spring cũng cho phép handler server nhận `RSocketRequester` đại diện cho một client connection, ví dụ trong `@ConnectMapping` hoặc `@MessageMapping`. Requester này thuộc về connection cụ thể đó, khác với requester singleton mà ứng dụng tạo để gọi một server từ phía client.
+Spring also allows server handlers to receive an `RSocketRequester` representing a client connection, such as in `@ConnectMapping` or `@MessageMapping`. This requester belongs to that specific connection, unlike the singleton requester an application creates on the client side to call a server.
 
 ~~~java
 @Controller
@@ -377,88 +377,88 @@ public class ClientConnectionController {
 }
 ~~~
 
-Ví dụ chỉ đăng ký requester theo connection; `connectionRegistry` là thành phần do ứng dụng quản lý. `@ConnectMapping` xử lý SETUP nên không nên chờ một request ngược tới client hoàn tất ngay trong pipeline xử lý SETUP. Nếu cần gửi thông báo sau khi kết nối sẵn sàng, hãy kích hoạt nó ở một luồng công việc tách biệt sau khi connection được thiết lập.
+The example only registers the requester per connection; `connectionRegistry` is an application-managed component. `@ConnectMapping` handles SETUP, so it should not wait for a reverse request to the client to finish inside the SETUP handling pipeline. If notifications must be sent once the connection is ready, trigger them in a separate execution flow after the connection is established.
 
-Không đưa requester của một client connection vào biến singleton dùng chung cho tất cả client. Nếu cần gửi thông báo ngược tới client đã kết nối, hãy lưu requester theo định danh connection trong một registry có vòng đời rõ ràng, loại bỏ entry khi connection đóng và xử lý trường hợp requester đã disposed.
+Do not store a client connection's requester in a global singleton variable shared across all clients. If reverse notifications need to be sent to connected clients, store requesters by connection identifier in a registry with an explicit lifecycle, remove entries when connections close, and handle disposed requesters.
 
-Requester theo connection không phải tài nguyên toàn cục. Khi client disconnect, các thao tác gửi ngược có thể lỗi và registry cần được dọn dẹp.
+A per-connection requester is not a global resource. When a client disconnects, reverse sends may fail and the registry must be cleaned up.
 
-## 13. Quan sát và chẩn đoán kết nối
+## 13. Observing and Diagnosing Connections
 
-Để quản lý requester dùng chung, nên theo dõi:
+To manage shared requesters, monitor:
 
-- Số requester được tạo theo endpoint và cấu hình.
-- Số connection thực tế đang hoạt động.
-- Thời điểm kết nối đầu tiên và các lần kết nối lại.
-- Số request theo interaction model, latency và error rate.
-- Số stream đang chạy, số stream bị cancel và thời gian sống.
-- Số lần dispose và lý do đóng connection.
-- Số lần timeout hoặc lỗi trong giai đoạn reconnect/resume.
+- Number of requesters created by endpoint and configuration.
+- Actual active connections.
+- Initial connection timestamp and reconnection events.
+- Request counts by interaction model, latency, and error rate.
+- Active streams, cancelled streams, and stream lifetimes.
+- Dispose counts and connection close reasons.
+- Timeouts or errors during reconnect/resume phases.
 
-Không gắn token, payload nhạy cảm hoặc dữ liệu cá nhân vào log. Có thể dùng connection ID, endpoint name và correlation ID đã được kiểm soát để liên kết log giữa các service.
+Do not include tokens, sensitive payloads, or personal data in logs. Controlled connection IDs, endpoint names, and correlation IDs can be used to correlate logs across services.
 
-`RSocketRequester.isDisposed()` hữu ích để kiểm tra trạng thái dispose cục bộ. Nó không phải health check đầy đủ cho server; một requester chưa disposed vẫn có thể đang chờ kết nối hoặc gặp lỗi transport. Muốn kiểm tra sức khỏe remote service, hãy dùng health request hoặc metric connection riêng.
+`RSocketRequester.isDisposed()` is useful for checking local disposal status. It is not a full server health check; an undisposed requester may still be awaiting connection or experiencing transport errors. To check remote service health, use a health request or dedicated connection metrics.
 
-## 14. Kiểm thử chia sẻ và dispose
+## 14. Testing Sharing and Disposal
 
-Một bộ kiểm thử nên xác minh cả việc dùng chung lẫn quyền sở hữu vòng đời:
+A test suite should verify both sharing and lifecycle ownership:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Hai service inject cùng qualifier | Cả hai nhận cùng bean requester |
-| Nhiều request đồng thời | Các request được gửi qua requester dùng chung và nhận kết quả đúng |
-| Request đầu tiên | Connection được thiết lập khi có request theo cơ chế lazy của builder |
-| Nhiều lần gọi liên tiếp | Requester tái sử dụng connection thay vì tạo client mới mỗi lần |
-| Transport bị ngắt | Request đang chạy được xử lý theo lỗi; request tiếp theo có hành vi reconnect đã cấu hình |
-| Resume được bật | Chỉ kết luận stream tiếp tục khi kiểm thử thực tế RESUME/RESUME_OK thành công |
-| ApplicationContext đóng | Destroy method gọi dispose đúng một lần theo ownership |
-| Một request hoàn tất | Requester singleton vẫn hoạt động cho request tiếp theo |
-| Requester đã disposed | Không còn được dùng để gửi request mới |
-| Nhiều endpoint/identity | Requester không bị dùng nhầm giữa các cấu hình hoặc principal |
+| Two services inject the same qualifier | Both receive the exact same requester bean |
+| Multiple concurrent requests | Requests execute over the shared requester and receive accurate results |
+| First request | Connection is established on request per builder's lazy mechanism |
+| Multiple sequential calls | Requester reuses the connection rather than creating a new client each time |
+| Transport interrupted | In-flight requests handle errors; subsequent requests follow configured reconnect behavior |
+| Resume enabled | Only conclude streams continue after testing actual RESUME/RESUME_OK success |
+| ApplicationContext closes | Destroy method calls dispose once per ownership |
+| One request completes | Singleton requester remains operational for subsequent requests |
+| Disposed requester | No longer used to send new requests |
+| Multiple endpoints/identities | Requesters are not mixed up across configurations or principals |
 
-Ví dụ kiểm tra bean scope:
+Example of testing bean scope:
 
 ~~~java
 assertThat(context.getBean("telemetryRequester"))
         .isSameAs(context.getBean("telemetryRequester"));
 ~~~
 
-Để kiểm thử multiplexing, khởi tạo nhiều lời gọi đồng thời bằng `Mono.zip` hoặc `Flux.flatMap` rồi xác minh mọi response. Đừng chỉ đếm số lần gọi builder; cần quan sát connection thực tế hoặc metric transport nếu muốn chứng minh chỉ có một connection.
+To test multiplexing, launch multiple concurrent calls using `Mono.zip` or `Flux.flatMap` and verify every response. Do not just count builder calls; observe actual connections or transport metrics to prove only one connection exists.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo requester trong mỗi method | Tạo nhiều client và connection | Đưa requester vào Spring bean dùng chung |
-| Mỗi service tự dispose requester singleton | Các service khác mất connection | Chỉ bean owner đóng requester |
-| Dispose sau mỗi request | Request đồng thời và stream khác bị gián đoạn | Dispose khi kết thúc lifecycle |
-| Dùng chung requester giữa identity được xác thực ở SETUP khác nhau | Có thể trộn ngữ cảnh bảo mật | Tách requester theo connection identity |
-| Đưa token người dùng thay đổi vào setup metadata của singleton | Token không đổi theo từng request | Dùng request metadata hoặc connection riêng |
-| Cache RequestSpec để dùng nhiều lần | Trạng thái route/data có thể bị dùng nhầm | Tạo spec mới cho mỗi lời gọi |
-| Cho rằng reconnect tự phát lại mọi request đang chạy | Mất kết quả hoặc side effect trùng khi retry | Phân loại lỗi, idempotency và mở lại stream có chủ đích |
-| Không dọn requester theo client connection | Registry giữ reference tới client đã ngắt | Theo dõi close và xóa entry |
-| Không dispose khi shutdown | Tài nguyên transport/event loop có thể còn sống | Khai báo destroy method hoặc lifecycle owner |
+| Creating a requester in every method | Spawns many clients and connections | Put requester into a shared Spring bean |
+| Every service disposes the singleton requester | Other services lose their connection | Only the owning bean closes the requester |
+| Disposing after every request | Concurrent requests and other streams break | Dispose at end of lifecycle |
+| Sharing requester across different SETUP-authenticated identities | Security contexts can mix | Separate requesters by connection identity |
+| Putting changing user tokens into a singleton's setup metadata | Token does not change per request | Use per-request metadata or separate connections |
+| Caching RequestSpec for reuse | Route/data state can be misapplied | Create a fresh spec for every call |
+| Assuming reconnect automatically replays all active requests | Lost results or duplicate side effects on retry | Classify errors, enforce idempotency, and deliberately reopen streams |
+| Not cleaning up per-client-connection requesters | Registry retains references to disconnected clients | Track close events and remove entries |
+| Not disposing on shutdown | Transport/event-loop resources may remain alive | Declare destroy method or lifecycle owner |
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Một requester singleton cho mỗi endpoint và cấu hình connection phù hợp.
-- [ ] Builder chỉ được dùng trong giai đoạn cấu hình và tạo requester.
-- [ ] Các service inject requester qua constructor.
-- [ ] Mỗi request tạo route/data/metadata spec riêng.
-- [ ] Không tạo requester mới cho từng message.
-- [ ] Không dispose requester từ service tiêu thụ dùng chung.
-- [ ] Bean owner có destroy method dispose.
-- [ ] Producer được dừng trước khi requester bị dispose.
-- [ ] Phân biệt reconnect với session resumption.
-- [ ] Identity ở SETUP được tách theo connection; metadata theo request được dùng đúng phạm vi.
-- [ ] Có metric connection, request, reconnect, lỗi và dispose.
-- [ ] Kiểm thử shutdown, mất mạng, request đồng thời và nhiều endpoint.
+- [ ] One singleton requester per endpoint and matching connection configuration.
+- [ ] Builder is only used during configuration and requester creation.
+- [ ] Services inject the requester via constructor.
+- [ ] Every request creates its own route/data/metadata spec.
+- [ ] No new requester is created per message.
+- [ ] Shared consuming services never dispose the requester.
+- [ ] Owning bean has a dispose destroy method.
+- [ ] Producers are stopped before the requester is disposed.
+- [ ] Reconnect is distinguished from session resumption.
+- [ ] Identity in SETUP is separated per connection; per-request metadata is used within its scope.
+- [ ] Metrics exist for connections, requests, reconnects, errors, and disposals.
+- [ ] Tests cover shutdown, network drops, concurrent requests, and multiple endpoints.
 
-## Kết luận
+## Conclusion
 
-`RSocketRequester` được thiết kế để chia sẻ giữa nhiều component và gửi request đồng thời trên connection chung. Hãy tạo requester một lần trong Spring bean, inject qua constructor và tạo request spec mới cho từng thao tác. Tách requester khi endpoint, cấu hình transport hoặc identity ở cấp connection khác nhau. `dispose()` đóng client/transport dùng chung và thông báo cho subscriber, vì vậy chỉ chủ sở hữu bean nên gọi khi lifecycle kết thúc. Dừng công việc mới và điều phối drain trước khi dispose để shutdown có trật tự.
+`RSocketRequester` is designed to be shared across multiple components and send concurrent requests over a shared connection. Create the requester once in a Spring bean, inject it via constructor, and build a new request spec for each operation. Separate requesters when endpoints, transport settings, or connection-level identities differ. `dispose()` closes the shared client/transport and notifies subscribers, so only the bean owner should call it when the lifecycle ends. Stop new work and coordinate draining before calling dispose for an orderly shutdown.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference – RSocketRequester](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [RSocketRequester Javadoc – Spring Framework 6.2](https://docs.spring.io/spring-framework/docs/6.2.16/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.html)

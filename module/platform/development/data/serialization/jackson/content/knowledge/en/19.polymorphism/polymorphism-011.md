@@ -1,48 +1,48 @@
-# Phân biệt tên kiểu ổn định trong hợp đồng và tên lớp triển khai
+# Distinguishing Stable Contract Type Names from Implementation Class Names
 
-## 1. Vì sao tên kiểu đa hình là một phần của hợp đồng JSON?
+## 1. Why Are Polymorphic Type Names Part of the JSON Contract?
 
-Một API có thể trả về nhiều biến thể của cùng một khái niệm. Ví dụ, một giao dịch thanh toán có thể dùng thẻ ngân hàng hoặc ví điện tử. Trong Java, các biến thể thường được mô hình hóa bằng một lớp cha hoặc interface và nhiều lớp triển khai:
+An API may return multiple variants of the same concept. For example, a payment transaction might use a bank card or a digital wallet. In Java, variants are typically modeled with a parent class or interface and multiple implementation classes:
 
     PaymentMethod
        ├── CardPayment
        └── WalletPayment
 
-Khi Jackson serialize một đối tượng thông qua kiểu cha, consumer cần biết JSON đó đại diện cho biến thể nào để tạo đúng kiểu Java khi deserialize. Thông tin này được gọi là **type id** hoặc **type discriminator**.
+When Jackson serializes an object through the parent type, the consumer must know which variant the JSON represents in order to instantiate the right Java type during deserialization. This information is called a **type id** or **type discriminator**.
 
-Ví dụ JSON có thể mang một trường phân biệt:
+For example, JSON can carry a discriminator field:
 
     {
       "kind": "card",
       "lastFourDigits": "4242"
     }
 
-Giá trị card là tên kiểu trong hợp đồng dữ liệu. Nó mô tả biến thể nghiệp vụ mà producer muốn gửi. Consumer có thể ánh xạ tên đó sang một lớp Java cụ thể, nhưng tên lớp không nhất thiết phải xuất hiện trong JSON.
+The value `card` is a type name in the data contract. It describes the business variant the producer intends to send. The consumer can map that name to a concrete Java class, yet the class name does not need to appear in the JSON.
 
-Điểm quan trọng là phân biệt:
+The key distinction is between:
 
-- **Tên kiểu ổn định (logical type name):** định danh do hợp đồng JSON quy định, ví dụ card hoặc wallet.
-- **Tên lớp triển khai (implementation class name):** tên Java như com.example.payment.CardPayment.
+- **Stable logical type name:** an identifier defined by the JSON contract, such as `card` or `wallet`.
+- **Implementation class name:** a Java name such as `com.example.payment.CardPayment`.
 
-Tên lớp là chi tiết triển khai của một phiên bản phần mềm. Tên kiểu logic là một phần của giao thức giữa producer và consumer. Nếu đưa tên lớp trực tiếp vào payload, việc đổi package hoặc đổi tên lớp có thể làm hỏng khả năng đọc dữ liệu đã lưu và tương thích giữa các phiên bản.
+Class names are implementation details of a particular software version. Logical type names are part of the protocol between producer and consumer. Placing class names directly into payloads means package changes or class renames can break reading stored data and cross-version compatibility.
 
-## 2. Jackson hỗ trợ nhiều chiến lược type id
+## 2. Jackson Supports Multiple Type Id Strategies
 
-Jackson dùng annotation JsonTypeInfo để xác định cách đưa thông tin kiểu vào JSON và cách dùng thông tin đó khi đọc JSON. Thuộc tính use chọn chiến lược type id.
+Jackson uses the `JsonTypeInfo` annotation to specify how type information is written into JSON and used when reading JSON. The `use` attribute picks the type id strategy.
 
-| Chiến lược | Nội dung type id | Đặc điểm |
+| Strategy | Type Id Content | Characteristics |
 |---|---|---|
-| Id.NAME | Tên logic được ánh xạ tới subtype | Tách hợp đồng JSON khỏi tên lớp Java |
-| Id.CLASS | Tên lớp Java đầy đủ, gồm package | Gắn chặt payload với tên lớp và package |
-| Id.MINIMAL_CLASS | Tên lớp rút gọn tương đối với package cơ sở | Vẫn phụ thuộc cấu trúc package |
-| Id.CUSTOM | Giá trị do TypeIdResolver tùy biến | Có thể thực hiện quy ước riêng, nhưng cần tự quản lý mapping |
-| Id.DEDUCTION | Suy luận subtype từ tập thuộc tính JSON | Không gửi type id tường minh; phụ thuộc cấu trúc field phân biệt được subtype |
+| `Id.NAME` | Logical name mapped to a subtype | Decouples the JSON contract from Java class names |
+| `Id.CLASS` | Fully qualified Java class name, including package | Tightly couples payloads to class and package names |
+| `Id.MINIMAL_CLASS` | Shortened class name relative to base package | Still depends on package structure |
+| `Id.CUSTOM` | Value produced by a custom `TypeIdResolver` | Enables custom conventions, but mapping must be managed manually |
+| `Id.DEDUCTION` | Infers subtype from JSON property set | Sends no explicit type id; relies on field structures distinguishing subtypes |
 
-Nếu mục tiêu là một hợp đồng JSON có thể tồn tại qua nhiều lần refactor Java, Id.NAME thường là lựa chọn phù hợp. Producer gửi một định danh có ý nghĩa nghiệp vụ; mỗi phiên bản ứng dụng ánh xạ định danh đó sang lớp triển khai hiện tại của mình.
+If the goal is a JSON contract that survives across Java refactorings, `Id.NAME` is generally the appropriate choice. Producers emit a business-meaningful identifier; each application version maps that identifier to its current implementation class.
 
-## 3. Dùng Id.NAME với tên subtype tường minh
+## 3. Using Id.NAME with Explicit Subtype Names
 
-Ví dụ dưới đây khai báo một kiểu cơ sở PaymentMethod và hai subtype. JsonTypeInfo đặt trên kiểu cơ sở để Jackson biết cần dùng type id khi xử lý đối tượng thông qua PaymentMethod.
+The example below declares a `PaymentMethod` base type and two subtypes. `JsonTypeInfo` is placed on the base type so Jackson knows to apply type ids when handling objects via `PaymentMethod`.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonSubTypes;
@@ -67,7 +67,7 @@ public abstract class PaymentMethod {
 }
 ~~~
 
-Các lớp triển khai:
+Implementation classes:
 
 ~~~java
 public class CardPayment extends PaymentMethod {
@@ -111,7 +111,7 @@ public class WalletPayment extends PaymentMethod {
 }
 ~~~
 
-Khi serialize một biến có kiểu tham chiếu PaymentMethod, Jackson ghi type id theo tên logic đã khai báo:
+When serializing a variable with reference type `PaymentMethod`, Jackson writes the type id using the declared logical name:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -123,7 +123,7 @@ String json = mapper.writerFor(PaymentMethod.class)
 System.out.println(json);
 ~~~
 
-JSON có dạng:
+The JSON looks like:
 
 ~~~json
 {
@@ -132,7 +132,7 @@ JSON có dạng:
 }
 ~~~
 
-Khi đọc lại thông qua kiểu cơ sở:
+When reading back through the base type:
 
 ~~~java
 PaymentMethod restored = mapper.readValue(json, PaymentMethod.class);
@@ -142,35 +142,35 @@ if (restored instanceof CardPayment card) {
 }
 ~~~
 
-Jackson đọc kind, tìm subtype đã đăng ký với tên card rồi tạo CardPayment. Payload không cần biết package hoặc tên lớp Java.
+Jackson reads `kind`, looks up the subtype registered under name `card`, and instantiates `CardPayment`. The payload does not need to know Java packages or class names.
 
-Trong ví dụ, writerFor(PaymentMethod.class) làm rõ rằng serialization đang diễn ra theo kiểu cơ sở có khai báo thông tin đa hình. Nếu serialize trực tiếp một biến với kiểu tĩnh là lớp triển khai, việc áp dụng type metadata còn phụ thuộc cấu hình và annotation ở hệ phân cấp; khi hợp đồng yêu cầu discriminator, nên kiểm thử bằng đúng kiểu khai báo mà API thực sự sử dụng.
+In the example, `writerFor(PaymentMethod.class)` clarifies that serialization occurs via the base type carrying polymorphic metadata. If serializing a variable whose static type is the implementation class directly, whether type metadata is applied depends on configuration and hierarchy annotations; when the contract requires a discriminator, test using the exact declared type the API actually uses.
 
-## 4. Tên logic phải được chọn tường minh
+## 4. Logical Names Must Be Chosen Explicitly
 
-Không nên để tên logic vô tình phụ thuộc vào tên lớp hoặc cách đặt tên Java. Hãy chọn các giá trị có ý nghĩa trong miền nghiệp vụ:
+Do not let logical names accidentally depend on class names or Java naming conventions. Pick values that are meaningful in the business domain:
 
-| Tên logic trong JSON | Lớp triển khai hiện tại |
+| Logical Name in JSON | Current Implementation Class |
 |---|---|
-| card | CardPayment |
-| wallet | WalletPayment |
-| bank-transfer | BankTransferPayment |
+| `card` | `CardPayment` |
+| `wallet` | `WalletPayment` |
+| `bank-transfer` | `BankTransferPayment` |
 
-Các tên card, wallet và bank-transfer là định danh giao thức. Chúng có thể giữ nguyên khi lớp Java được đổi tên hoặc chuyển package.
+The names `card`, `wallet`, and `bank-transfer` are protocol identifiers. They can stay unchanged when Java classes are renamed or moved between packages.
 
-Một số nguyên tắc đặt tên:
+Naming principles:
 
-- Chọn tên ngắn, rõ nghĩa và không phụ thuộc ngôn ngữ lập trình.
-- Dùng một quy ước nhất quán, chẳng hạn lowercase với dấu gạch ngang.
-- Tránh dùng tên package, tên module hoặc tên lớp làm giá trị type id.
-- Không tái sử dụng một type id cũ cho một ý nghĩa nghiệp vụ khác.
-- Xem type id như giá trị schema cần được quản lý, kiểm thử và duy trì tương thích.
+- Pick short, clear names independent of programming languages.
+- Follow a consistent convention, such as lowercase with hyphens.
+- Avoid using package names, module names, or class names as type id values.
+- Never reuse an old type id for a different business meaning.
+- Treat type ids as schema values that must be governed, tested, and kept compatible.
 
-Type id không nên là tên tùy ý do client tự chọn để yêu cầu máy chủ khởi tạo một lớp bất kỳ. Nó phải thuộc tập biến thể mà hợp đồng cho phép.
+A type id should never be an arbitrary name chosen by clients to ask the server to instantiate any class. It must belong to the set of variants allowed by the contract.
 
-## 5. Đổi tên lớp mà không đổi hợp đồng JSON
+## 5. Renaming Classes Without Changing the JSON Contract
 
-Giả sử phiên bản đầu dùng lớp CardPayment:
+Suppose version one uses the `CardPayment` class:
 
     package com.example.payment;
 
@@ -178,14 +178,14 @@ Giả sử phiên bản đầu dùng lớp CardPayment:
         // ...
     }
 
-Payload được lưu:
+Stored payload:
 
     {
       "kind": "card",
       "lastFourDigits": "4242"
     }
 
-Trong phiên bản sau, nhóm phát triển có thể đổi tên lớp thành BankCardMethod hoặc chuyển nó sang package khác:
+In a later version, the development team may rename the class to `BankCardMethod` or move it to another package:
 
     package com.example.billing.method;
 
@@ -193,7 +193,7 @@ Trong phiên bản sau, nhóm phát triển có thể đổi tên lớp thành B
         // ...
     }
 
-Nếu subtype mapping vẫn khai báo tên logic card cho lớp mới, JSON đã lưu tiếp tục được đọc:
+If the subtype mapping still declares logical name `card` for the new class, stored JSON continues to deserialize cleanly:
 
 ~~~java
 @JsonSubTypes({
@@ -208,13 +208,13 @@ Nếu subtype mapping vẫn khai báo tên logic card cho lớp mới, JSON đã
 })
 ~~~
 
-Định danh card trong hợp đồng không đổi. Producer mới và consumer cũ có thể tiếp tục trao đổi payload theo cùng một schema nếu các field nghiệp vụ còn tương thích.
+The `card` identifier in the contract remains unchanged. New producers and old consumers can keep exchanging payloads under the same schema as long as business fields stay compatible.
 
-Đây là lợi ích chính của việc tách type id khỏi class name: refactor nội bộ không nhất thiết kéo theo thay đổi giao thức hoặc dữ liệu lưu trữ.
+This is the main benefit of decoupling type ids from class names: internal refactorings do not force protocol or stored-data changes.
 
-## 6. Điều gì xảy ra khi dùng Id.CLASS?
+## 6. What Happens When Using Id.CLASS?
 
-Nếu dùng Id.CLASS, Jackson đưa tên lớp đầy đủ vào JSON. Ví dụ:
+If using `Id.CLASS`, Jackson puts the full class name into JSON. For example:
 
 ~~~java
 @JsonTypeInfo(
@@ -226,7 +226,7 @@ public abstract class PaymentMethod {
 }
 ~~~
 
-Payload có thể chứa:
+The payload can contain:
 
 ~~~json
 {
@@ -235,20 +235,20 @@ Payload có thể chứa:
 }
 ~~~
 
-Consumer cần tìm lớp theo tên được gửi. Điều này tạo ra sự phụ thuộc trực tiếp giữa JSON và cấu trúc mã nguồn Java:
+The consumer must look up the class by the submitted name. This creates a direct dependency between JSON and the Java source structure:
 
-- Đổi package làm tên lớp trong payload cũ không còn trỏ đến lớp hiện tại.
-- Đổi tên lớp có thể làm dữ liệu đã lưu không đọc được nếu không có cơ chế tương thích.
-- Consumer cần có lớp với đúng tên và classpath tương ứng.
-- Payload bộc lộ cấu trúc nội bộ của ứng dụng.
+- Moving packages breaks class names in old payloads so they no longer point to the current class.
+- Renaming classes can make stored data unreadable without compatibility workarounds.
+- The consumer needs the exact class name on its matching classpath.
+- Payloads expose internal application structure.
 
-Id.MINIMAL_CLASS giảm độ dài tên bằng cách dùng tên tương đối với package cơ sở của kiểu khai báo. Nó vẫn gắn type id với cấu trúc package và tên lớp, vì vậy không giải quyết được vấn đề hợp đồng độc lập với implementation.
+`Id.MINIMAL_CLASS` shortens the name by making it relative to the declared type's base package. It still ties the type id to package structure and class names, so it does not solve implementation-independent contracts.
 
-Id.CLASS có thể hữu ích trong một số hệ thống Java nội bộ, có kiểm soát chặt cả producer lẫn consumer và có lý do cụ thể để dùng tên lớp. Tuy nhiên, với JSON được lưu lâu dài, gửi qua API công khai hoặc trao đổi giữa các dịch vụ có vòng đời phát hành độc lập, type name logic thường bền vững hơn.
+`Id.CLASS` can be useful in certain internal Java systems where both producer and consumer are tightly controlled and there is a specific reason to rely on class names. However, for long-lived stored JSON, public APIs, or services with independent release lifecycles, logical type names are more resilient.
 
-## 7. Đăng ký subtype bằng mã thay vì annotation
+## 7. Registering Subtypes Programmatically Instead of Annotations
 
-Ngoài JsonSubTypes, có thể đăng ký tên logic với ObjectMapper thông qua NamedType:
+Besides `JsonSubTypes`, logical names can be registered on `ObjectMapper` via `NamedType`:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -261,7 +261,7 @@ mapper.registerSubtypes(
 );
 ~~~
 
-Kiểu cơ sở vẫn cần khai báo JsonTypeInfo với Id.NAME để Jackson biết cần dùng cơ chế type id theo tên:
+The base type still needs `JsonTypeInfo` with `Id.NAME` so Jackson knows to use the name-based type id mechanism:
 
 ~~~java
 @JsonTypeInfo(
@@ -273,18 +273,18 @@ public abstract class PaymentMethod {
 }
 ~~~
 
-Đăng ký bằng mã hữu ích khi:
+Programmatic registration is useful when:
 
-- Muốn tập trung cấu hình polymorphism tại một module cấu hình.
-- Không thể sửa lớp domain hoặc lớp thư viện bên ngoài.
-- Cần dùng Jackson Mix-in hoặc cấu hình theo ứng dụng.
-- Muốn kiểm soát tập subtype được phép ở từng ObjectMapper.
+- You want to centralize polymorphism configuration in a configuration module.
+- You cannot modify domain classes or external library classes.
+- You need Jackson Mix-ins or per-application configuration.
+- You want to control the allowed subtype set on each `ObjectMapper`.
 
-Hãy bảo đảm mapper dùng để serialize và mapper dùng để deserialize có cùng quy ước type id. Nếu producer phát kind = card nhưng consumer không đăng ký subtype đó, consumer không thể tạo đúng biến thể.
+Ensure the mapper used to serialize and the mapper used to deserialize share the same type id conventions. If the producer emits `kind = card` but the consumer did not register that subtype, the consumer cannot instantiate the right variant.
 
-## 8. Dùng JsonTypeName khi muốn đặt tên ngay trên subtype
+## 8. Using JsonTypeName When Naming Directly on Subtypes
 
-JsonTypeName cho phép gắn tên logic với lớp subtype:
+`JsonTypeName` lets you attach a logical name to a subtype class:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonTypeName;
@@ -295,121 +295,121 @@ public class CardPayment extends PaymentMethod {
 }
 ~~~
 
-Tên này là metadata của Jackson, không phải tên lớp Java. Khi subtype được nhận diện bởi cơ chế resolver và được đăng ký phù hợp, Jackson có thể dùng tên đã khai báo thay vì tên lớp.
+This name is Jackson metadata, not the Java class name. When the subtype is recognized by the resolver mechanism and appropriately registered, Jackson can use the declared name instead of the class name.
 
-Có thể chọn một trong các cách quản lý:
+You can pick one management approach:
 
-- Khai báo mapping tập trung trên kiểu cơ sở bằng JsonSubTypes.
-- Đặt JsonTypeName trên từng subtype và đăng ký subtype với mapper.
-- Đăng ký NamedType trong cấu hình mapper.
+- Declare mappings centrally on the base type via `JsonSubTypes`.
+- Place `JsonTypeName` on each subtype and register subtypes with the mapper.
+- Register `NamedType` entries in mapper configuration.
 
-Tránh duy trì nhiều nguồn mapping mâu thuẫn. Nếu cùng một subtype được gắn nhiều tên, cần xác định tên nào là canonical cho chiều serialization và cách nhận tên cũ trong chiều deserialization.
+Avoid maintaining multiple conflicting mapping sources. If the same subtype has multiple names attached, define which name is canonical for serialization and how legacy names are accepted during deserialization.
 
-## 9. Hình thức đưa type id vào JSON
+## 9. Formats for Including Type Ids in JSON
 
-JsonTypeInfo còn có thuộc tính include để chọn vị trí type id. Một số hình thức thường gặp:
+`JsonTypeInfo` also has an `include` attribute to choose the type id placement. Common formats:
 
-| Include mode | Cách thể hiện | Ví dụ khái niệm |
+| Include mode | Representation | Conceptual Example |
 |---|---|---|
-| As.PROPERTY | Một property trong object | {"kind":"card","lastFourDigits":"4242"} |
-| As.EXISTING_PROPERTY | Dùng property discriminator đã có trong mô hình | Object có field kind được serialize như property thông thường |
-| As.WRAPPER_OBJECT | Type id làm tên key bọc payload | {"card":{"lastFourDigits":"4242"}} |
-| As.WRAPPER_ARRAY | Type id là phần tử đầu trong array wrapper | ["card",{"lastFourDigits":"4242"}] |
-| As.EXTERNAL_PROPERTY | Type id nằm cạnh property chứa giá trị đa hình | {"paymentKind":"card","payment":{...}} |
+| `As.PROPERTY` | A property inside the object | `{"kind":"card","lastFourDigits":"4242"}` |
+| `As.EXISTING_PROPERTY` | Uses a discriminator property already present in the model | Object has a `kind` field serialized as a regular property |
+| `As.WRAPPER_OBJECT` | Type id acts as the key wrapping the payload | `{"card":{"lastFourDigits":"4242"}}` |
+| `As.WRAPPER_ARRAY` | Type id is the first element in a wrapper array | `["card",{"lastFourDigits":"4242"}]` |
+| `As.EXTERNAL_PROPERTY` | Type id sits beside the property holding the polymorphic value | `{"paymentKind":"card","payment":{...}}` |
 
-As.PROPERTY thường dễ đọc và phổ biến với API JSON. As.WRAPPER_OBJECT hoặc As.WRAPPER_ARRAY có thể phù hợp khi schema muốn thể hiện biến thể bằng cấu trúc wrapper. As.EXTERNAL_PROPERTY hữu ích trong một số mô hình chứa nhiều field liên quan.
+`As.PROPERTY` is readable and common for JSON APIs. `As.WRAPPER_OBJECT` or `As.WRAPPER_ARRAY` can fit when a schema expresses variants using wrapper structures. `As.EXTERNAL_PROPERTY` is useful in models holding multiple related fields.
 
-Hãy chọn hình thức theo hợp đồng API và kiểm thử payload thực tế. Đổi include mode có thể thay đổi cấu trúc JSON, nên đây là thay đổi schema chứ không chỉ là refactor cấu hình.
+Choose a format based on the API contract and test actual payloads. Changing the include mode alters the JSON structure, making it a schema change rather than a simple configuration refactor.
 
-### Thuộc tính visible
+### The visible Attribute
 
-Với As.PROPERTY, type id mặc định được Jackson sử dụng để chọn subtype và không nhất thiết được gán vào một field Java cùng tên. Thuộc tính visible của JsonTypeInfo điều khiển việc type id có tiếp tục được chuyển cho quá trình deserialization như một property thông thường hay không.
+With `As.PROPERTY`, Jackson uses the type id to pick the subtype by default and does not necessarily assign it to a same-named Java field. The `visible` attribute of `JsonTypeInfo` controls whether the type id continues to be forwarded into deserialization as a normal property.
 
-Nếu đặt visible = true, lớp triển khai có thể nhận giá trị discriminator vào một thuộc tính phù hợp. Chỉ bật khi mô hình thực sự cần lưu type id như dữ liệu thường; nếu không, mặc định thường đơn giản hơn.
+If `visible = true` is set, the implementation class can receive the discriminator value into a matching property. Only enable it when the model genuinely needs to retain the type id as regular data; otherwise, the default is simpler.
 
-## 10. Xử lý type id không được biết
+## 10. Handling Unknown Type Ids
 
-Với Id.NAME, consumer cần biết type id được gửi. Nếu payload chứa:
+With `Id.NAME`, the consumer must recognize the submitted type id. If the payload contains:
 
     {
       "kind": "crypto-wallet",
       "address": "..."
     }
 
-nhưng mapper không có subtype được đăng ký với tên crypto-wallet, Jackson thường ném InvalidTypeIdException trong quá trình deserialization.
+yet the mapper has no subtype registered under `crypto-wallet`, Jackson normally throws `InvalidTypeIdException` during deserialization.
 
-Đây là tình huống khác với unknown property:
+This differs from an unknown property:
 
-| Tình huống | Ví dụ | Lỗi/cơ chế |
+| Situation | Example | Error/Mechanism |
 |---|---|---|
-| Unknown property | Có field loyaltyLevel mà lớp không khai báo | FAIL_ON_UNKNOWN_PROPERTIES |
-| Unknown type id | kind = crypto-wallet nhưng chưa đăng ký subtype | InvalidTypeIdException / type id resolution |
-| Known type, unknown property | kind = card nhưng payload có field mới | Chính sách unknown property của subtype |
-| Known type, invalid value | kind = card nhưng lastFourDigits có kiểu object không hợp lệ | Lỗi mapping/coercion theo property |
+| Unknown property | Has field `loyaltyLevel` not declared by the class | `FAIL_ON_UNKNOWN_PROPERTIES` |
+| Unknown type id | `kind = crypto-wallet` yet subtype is unregistered | `InvalidTypeIdException` / type id resolution |
+| Known type, unknown property | `kind = card` yet payload has a new field | Subtype's unknown-property policy |
+| Known type, invalid value | `kind = card` yet `lastFourDigits` has an invalid object type | Property mapping/coercion error |
 
-Không nên tự động biến mọi type id lạ thành một subtype mặc định nếu ý nghĩa nghiệp vụ không tương đương. Chẳng hạn, không thể an toàn coi một phương thức thanh toán chưa biết là CardPayment chỉ để quá trình đọc không lỗi.
+Do not automatically turn any unknown type id into a default subtype if their business semantics are not equivalent. For instance, you cannot safely treat an unknown payment method as `CardPayment` just to avoid read errors.
 
-Nếu cần hỗ trợ type id cũ, hãy thêm mapping tương thích có chủ đích và giữ một tên canonical cho chiều ghi. Nếu cần giữ nguyên biến thể chưa biết để chuyển tiếp, có thể đọc envelope hoặc payload thành JsonNode và xử lý discriminator như dữ liệu mở, thay vì ép nó vào một subtype không phù hợp.
+If legacy type ids must be supported, add intentional compatibility mappings while keeping one canonical name for writing. If unknown variants must be preserved intact for forwarding, read the envelope or payload into a `JsonNode` and treat the discriminator as open data instead of forcing it into an unsuitable subtype.
 
-## 11. Tên logic hỗ trợ phiên bản producer và consumer độc lập
+## 11. Logical Names Support Independent Producer and Consumer Versioning
 
-Giả sử hệ thống có các phiên bản:
+Suppose a system has these versions:
 
-| Phiên bản | Type id được phát | Lớp Java |
+| Version | Emitted Type Id | Java Class |
 |---|---|---|
-| Producer v1 | card | CardPayment |
-| Producer v2 | card | BankCardMethod |
-| Consumer v1 | card | CardPayment |
-| Consumer v2 | card | BankCardMethod |
+| Producer v1 | `card` | `CardPayment` |
+| Producer v2 | `card` | `BankCardMethod` |
+| Consumer v1 | `card` | `CardPayment` |
+| Consumer v2 | `card` | `BankCardMethod` |
 
-Các phiên bản có thể dùng những lớp Java khác nhau nhưng cùng hiểu tên card. Điều kiện là cấu trúc field và semantics của subtype vẫn tương thích.
+Different versions can use different Java classes while agreeing on the name `card`, provided field structures and subtype semantics remain compatible.
 
-Nếu phiên bản mới cần thêm một biến thể, ví dụ bank-transfer, có thể bổ sung type id mới mà không thay đổi card hoặc wallet. Consumer cũ cần có chính sách rõ ràng cho type id chưa biết: từ chối, chuyển tiếp dưới dạng cây JSON, hoặc xử lý bằng một fallback được định nghĩa đúng nghiệp vụ.
+If a new version introduces a variant such as `bank-transfer`, a new type id can be added without altering `card` or `wallet`. Old consumers need an explicit policy for unknown type ids: reject, forward as a JSON tree, or handle with a business-valid fallback.
 
-Không nên thay type id card thành bank-card chỉ vì lớp Java được đổi tên. Nếu muốn đổi tên định danh giao thức, cần một kế hoạch migration:
+Do not change the `card` type id to `bank-card` just because the Java class was renamed. If a protocol identifier must be renamed, follow a migration plan:
 
-1. Xác định tên mới và thời điểm bắt đầu phát.
-2. Cập nhật consumer để nhận cả tên cũ và tên mới trong giai đoạn chuyển tiếp.
-3. Chỉ chuyển producer sang phát tên mới khi consumer cần thiết đã được triển khai.
-4. Theo dõi lượng payload còn dùng tên cũ.
-5. Loại bỏ tên cũ sau khi hết thời hạn tương thích và dữ liệu cũ đã được xử lý.
+1. Define the new name and rollout schedule.
+2. Update consumers to accept both old and new names during a transition period.
+3. Switch producers to emit the new name only after required consumers are deployed.
+4. Monitor payload volume still using the old name.
+5. Remove the old name after the compatibility window expires and old data has been processed.
 
-Nếu cần nhận nhiều alias cho cùng một subtype, có thể dùng TypeIdResolver tùy biến hoặc lớp chuyển đổi ở ranh giới dữ liệu. Cần bảo đảm serializer luôn phát một tên canonical để payload mới không dao động giữa nhiều tên.
+If multiple aliases must be accepted for the same subtype, use a custom `TypeIdResolver` or an adapter at the data boundary. Ensure the serializer always emits a single canonical name so new payloads do not oscillate between multiple names.
 
-## 12. Bảo mật khi xử lý type metadata
+## 12. Security When Handling Type Metadata
 
-Type id từ JSON có thể ảnh hưởng đến lớp mà Jackson tạo ra. Vì vậy, không nên để dữ liệu không đáng tin cậy tùy ý quyết định implementation class được khởi tạo.
+Type ids from JSON can influence which classes Jackson instantiates. Therefore, untrusted data must never arbitrarily dictate which implementation classes get instantiated.
 
-Một số nguyên tắc:
+Key principles:
 
-- Ưu tiên Id.NAME với tập subtype được đăng ký rõ ràng cho các hợp đồng JSON bên ngoài.
-- Chỉ đăng ký những subtype ứng dụng thực sự cho phép.
-- Kiểm tra quyền và dữ liệu sau khi deserialize; biết type id hợp lệ không có nghĩa request hợp lệ về nghiệp vụ.
-- Tránh bật default typing rộng trên payload không đáng tin cậy.
-- Nếu hệ thống cần default typing, dùng PolymorphicTypeValidator với allowlist hẹp và đánh giá cấu hình theo đúng phiên bản Jackson.
-- Không dùng tên lớp gửi từ client như một cơ chế chọn class tùy ý.
+- Prefer `Id.NAME` with an explicitly registered subtype set for external JSON contracts.
+- Register only subtypes the application genuinely permits.
+- Validate permissions and data after deserialization; knowing a type id is valid does not mean the request is business-valid.
+- Avoid enabling broad default typing on untrusted payloads.
+- If a system requires default typing, use `PolymorphicTypeValidator` with a narrow allowlist and evaluate configuration against the exact Jackson version.
+- Never use client-sent class names as an arbitrary class selection mechanism.
 
-Id.CLASS và default typing có thể tạo rủi ro khi dữ liệu đầu vào có thể chỉ định các kiểu nằm trên classpath. Jackson đã bổ sung các cơ chế kiểm soát polymorphic typing qua validator, nhưng ứng dụng vẫn phải cấu hình allowlist đúng cách. Dùng Id.NAME với mapping tường minh giúp giới hạn tập biến thể có thể được tạo.
+`Id.CLASS` and default typing introduce risk when input data can specify classes on the classpath. Jackson provides polymorphic typing safeguards via validators, yet the application must still configure allowlists properly. Using `Id.NAME` with explicit mappings restricts which variants can be instantiated.
 
-Ngay cả khi dùng Id.NAME, vẫn cần kiểm soát type id. Một logical name không phải bí mật hay cơ chế phân quyền; nó chỉ chọn subtype trong tập đã được cấu hình. Mọi field và hành động của subtype vẫn cần validation và authorization thông thường.
+Even with `Id.NAME`, validate type ids. A logical name is not a secret or authorization control; it merely chooses a subtype from the configured set. All subtype fields and actions still require standard validation and authorization.
 
-## 13. Kiểm thử hợp đồng type id
+## 13. Testing the Type Id Contract
 
-Không chỉ kiểm tra rằng một đối tượng có thể serialize và deserialize trong cùng một phiên bản. Hãy kiểm thử JSON như một hợp đồng độc lập với implementation.
+Do not only test that an object serializes and deserializes within the same version. Test JSON as an implementation-independent contract.
 
-Các ca kiểm thử nên có:
+Recommended test cases:
 
-| Ca | Mục tiêu | Kết quả cần xác nhận |
+| Case | Objective | Assertion Needed |
 |---|---|---|
-| T01 | Serialize CardPayment qua PaymentMethod | JSON chứa kind = card |
-| T02 | Deserialize JSON kind = card | Tạo đúng subtype hiện tại |
-| T03 | Refactor/đổi tên lớp nhưng giữ mapping | Payload cũ vẫn đọc được |
-| T04 | JSON có type id chưa đăng ký | Bị từ chối hoặc đi qua fallback đã định nghĩa |
-| T05 | JSON có field mới trên subtype đã biết | Theo chính sách unknown-property của subtype |
-| T06 | Đọc rồi ghi lại payload cũ | Type id canonical vẫn ổn định |
-| T07 | Consumer cũ nhận type id mới | Chính sách tương thích được thực hiện rõ ràng |
+| T01 | Serialize `CardPayment` via `PaymentMethod` | JSON contains `kind = card` |
+| T02 | Deserialize JSON `kind = card` | Instantiates the current matching subtype |
+| T03 | Refactor/rename class while keeping mapping | Old payloads still deserialize |
+| T04 | JSON has an unregistered type id | Rejected or routed to defined fallback |
+| T05 | JSON has a new field on a known subtype | Follows subtype's unknown-property policy |
+| T06 | Read then rewrite an old payload | Canonical type id remains stable |
+| T07 | Old consumer receives a new type id | Compatibility policy behaves explicitly |
 
-Ví dụ test JUnit cho tên logic:
+Example JUnit test for logical names:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -451,23 +451,23 @@ class PaymentTypeIdTest {
 }
 ~~~
 
-Test đầu xác nhận payload chứa tên logic và không rò rỉ tên lớp. Test thứ hai xác nhận cùng type id được ánh xạ về subtype mà phiên bản hiện tại đăng ký.
+The first test confirms the payload carries the logical name and does not leak the class name. The second test confirms that the same type id maps to the subtype registered in the current version.
 
-Trong hệ thống nhiều service, nên lưu một số JSON fixture đại diện cho từng phiên bản hợp đồng. Mỗi phiên bản consumer chạy test đọc fixture cũ và fixture mới theo chính sách đã công bố. Điều này phát hiện lỗi do đổi tên lớp, package hoặc type id trước khi phát hành.
+In multi-service systems, keep representative JSON fixtures for each contract version. Each consumer version runs tests reading old and new fixtures per published policy. This catches regressions from renaming classes, packages, or type ids before release.
 
-## 14. Chọn Id.NAME, Id.CLASS hay chiến lược khác?
+## 14. Choosing Id.NAME, Id.CLASS, or Another Strategy?
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Usually Appropriate Choice | Reason |
 |---|---|---|
-| API công khai hoặc message lưu lâu dài | Id.NAME | Type id là tên hợp đồng ổn định |
-| Các service Java phát hành độc lập | Id.NAME | Không buộc mọi service có cùng package/class name |
-| Refactor package hoặc đổi tên lớp thường xuyên | Id.NAME | Mapping nội bộ có thể thay đổi mà payload không đổi |
-| Dữ liệu Java nội bộ, classpath và phiên bản được kiểm soát chặt | Có thể cân nhắc Id.CLASS | Chỉ khi phụ thuộc tên lớp là chủ ý của thiết kế |
-| Quy tắc type id đặc biệt hoặc alias phức tạp | Id.CUSTOM | Cho phép tự quản lý cách phân giải tên |
-| Subtype phân biệt rõ bằng tập field, không cần discriminator | Có thể cân nhắc Id.DEDUCTION | Không có type id tường minh, nhưng phụ thuộc schema không mơ hồ |
+| Public APIs or long-lived stored messages | `Id.NAME` | Type id is a stable contract name |
+| Independently released Java services | `Id.NAME` | Does not force all services to share package/class names |
+| Frequent package refactoring or class renames | `Id.NAME` | Internal mapping can change without altering payloads |
+| Internal Java data, tightly controlled classpath and versions | Consider `Id.CLASS` | Only when class-name coupling is an intentional design choice |
+| Special type id rules or complex aliases | `Id.CUSTOM` | Allows custom name resolution |
+| Subtypes clearly distinguished by field sets, no discriminator | Consider `Id.DEDUCTION` | No explicit type id, though depends on unambiguous schemas |
 
-Nếu đang thiết kế một hợp đồng mới và không có lý do mạnh để phụ thuộc tên lớp, hãy bắt đầu với Id.NAME và các tên subtype được khai báo tường minh.
+When designing a new contract with no strong reason to depend on class names, start with `Id.NAME` and explicitly declared subtype names.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Trong ánh xạ đa hình của Jackson, type id cho biết một JSON object thuộc biến thể nào của kiểu cơ sở. Id.NAME dùng tên logic do hợp đồng định nghĩa, chẳng hạn card hoặc wallet, rồi ánh xạ tên đó sang lớp Java hiện tại. Id.CLASS và Id.MINIMAL_CLASS đưa tên lớp hoặc tên lớp rút gọn vào payload, khiến dữ liệu phụ thuộc package và cách đặt tên implementation. Khi cần JSON bền vững qua refactor và các phiên bản producer/consumer độc lập, hãy dùng tên logic, đăng ký subtype tường minh, kiểm thử cả serialize lẫn deserialize và quản lý migration của type id như một thay đổi schema. Đồng thời giới hạn tập subtype được phép để tránh biến metadata từ JSON thành cơ chế khởi tạo lớp tùy ý.
+In Jackson polymorphic mapping, a type id indicates which variant of a base type a JSON object represents. `Id.NAME` uses contract-defined logical names, such as `card` or `wallet`, and maps them to current Java classes. `Id.CLASS` and `Id.MINIMAL_CLASS` place full or shortened class names into payloads, coupling data to packages and implementation naming. When JSON must endure across refactorings and independent producer/consumer versions, use logical names, register subtypes explicitly, test both serialization and deserialization, and manage type id migrations as schema changes. At the same time, restrict the allowed subtype set to prevent JSON metadata from becoming an arbitrary class instantiation mechanism.

@@ -1,58 +1,58 @@
-# Cập nhật image digest hoặc phiên bản bằng pull request
+# Updating Image Digests or Versions via Pull Request
 
-Một image mới được đẩy lên registry chưa tự trở thành phiên bản được phép chạy trong một môi trường. Trong luồng GitOps, CI công bố artifact, một pull request đề xuất thay đổi cấu hình triển khai, rồi Argo CD đối soát trạng thái đã được chấp nhận trong Git. Pull request nối bằng chứng build với quyết định triển khai.
+A new image pushed to a registry does not automatically become the version permitted to run in an environment. In a GitOps workflow, CI publishes an artifact, a pull request proposes a deployment configuration change, and Argo CD reconciles the state accepted in Git. The pull request connects build evidence with the deployment decision.
 
-Bài này hướng dẫn lấy đúng định danh image, tạo một PR có phạm vi hẹp, kiểm tra manifest sau render, rồi xác minh từ merge commit tới Deployment và Pod thực tế. Lab dùng staging riêng và sync thủ công để quan sát từng bước.
+This lesson guides you through retrieving the exact image identity, creating a narrowly scoped PR, inspecting the rendered manifest, and verifying everything from the merge commit down to the live Deployment and Pods. The lab uses a dedicated staging namespace and manual sync so each step can be observed.
 
-## 1. Phân biệt bốn định danh
+## 1. Distinguish four identities
 
-| Định danh | Nhận diện điều gì? | Ví dụ dạng biểu diễn |
+| Identity | What it identifies | Representation Example |
 | --- | --- | --- |
-| Source commit | Mã nguồn dùng cho build | SHA của repository ứng dụng |
-| Image tag | Tên tham chiếu do registry quản lý | `demo-web:build-1042` |
-| Image digest | Nội dung image manifest/index cụ thể | `demo-web@sha256:...` |
-| Config commit | Cấu hình GitOps chọn image và tham số triển khai | SHA của repository cấu hình sau merge |
+| Source commit | Source code used for the build | SHA of the application repository |
+| Image tag | Reference name managed by the registry | `demo-web:build-1042` |
+| Image digest | Content of a specific image manifest/index | `demo-web@sha256:...` |
+| Config commit | GitOps configuration selecting the image and deployment parameters | Post-merge SHA of the configuration repository |
 
-Source commit và image digest không thay thế cho nhau. Build lại cùng source có thể cho artifact khác nếu đầu vào build không được cố định. Config commit cũng không phải image digest: một commit có thể sửa timeout mà vẫn dùng cùng image.
+Source commit and image digest are not interchangeable. Rebuilding the same source can produce a different artifact if build inputs are not pinned. A config commit is not an image digest either: a commit may adjust a timeout while keeping the same image.
 
-Kubernetes chấp nhận image bằng tag hoặc digest. Tag có thể bị gán lại; digest cố định nội dung được tham chiếu. Nếu image reference có cả tag và digest, digest được dùng để pull. Xem [Container images](https://kubernetes.io/docs/concepts/containers/images/#image-names).
+Kubernetes accepts images by tag or digest. Tags can be reassigned; digests pin the referenced content. If an image reference includes both a tag and a digest, the digest is used to pull. See [Container images](https://kubernetes.io/docs/concepts/containers/images/#image-names).
 
-Nên dùng tag dễ đọc để tra cứu build và digest để chỉ định artifact triển khai khi cần định danh nội dung chính xác. Nếu chỉ dùng version tag, phải có chính sách registry bảo vệ tính bất biến của tag và bằng chứng nó trỏ tới artifact nào tại thời điểm review.
+You should use readable tags to look up builds and digests to specify deployment artifacts when exact content identification is needed. If using only version tags, you must have registry policies protecting tag immutability and evidence of which artifact the tag pointed to at review time.
 
-Một digest đúng cú pháp không chứng minh artifact đáng tin hoặc đã được kiểm thử. PR vẫn cần liên kết source/build, kiểm tra chất lượng và phê duyệt phù hợp với môi trường.
+A syntactically valid digest does not prove the artifact is trustworthy or tested. The PR still needs source/build links, quality checks, and environment-appropriate approval.
 
-## 2. Luồng thay đổi qua pull request
+## 2. Change flow through a pull request
 
 ```mermaid
 flowchart LR
-    C[Source commit đã kiểm thử] --> B[CI build và push]
-    B --> R[Registry có image digest]
-    R --> P[PR cập nhật cấu hình môi trường]
+    C[Verified source commit] --> B[CI build and push]
+    B --> R[Registry holds image digest]
+    R --> P[PR updates environment config]
     B --> P
-    P --> V[Render kiểm tra và review]
-    V --> M[Merge vào nguồn Argo CD theo dõi]
-    M --> A[Argo CD diff và sync]
+    P --> V[Render check and review]
+    V --> M[Merge into Argo CD tracked source]
+    M --> A[Argo CD diff and sync]
     A --> K[Deployment rollout]
-    K --> E[Kiểm tra runtime]
+    K --> E[Runtime verification]
 ```
 
-CI không cần quyền quản trị cluster chỉ để đề xuất một image mới. Với auto-sync, sau khi cấu hình được merge và Argo CD phát hiện thay đổi, quá trình sync có thể diễn ra mà CI không gọi API deploy. Với manual sync, còn một bước triển khai riêng. Xem [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
+CI does not need cluster admin permissions just to propose a new image. With auto-sync, once configuration is merged and Argo CD detects the change, syncing can occur without CI calling a deployment API. With manual sync, there is a separate deployment step. See [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/).
 
-Tách rõ các trạng thái:
+Clearly separate states:
 
-| Trạng thái | Điều đã biết | Điều chưa thể kết luận |
+| State | What is known | What cannot yet be concluded |
 | --- | --- | --- |
-| Image pushed | Artifact có thể tồn tại trên registry | Cluster có quyền pull, đúng platform, đã được phép phát hành |
-| PR opened | Có đề xuất thay desired state | Đã review/merge/deploy |
-| PR merged | Nguồn đích chứa thay đổi | Application đang theo đúng nguồn/commit hoặc đã sync |
-| Argo CD Synced | Tài nguyên khớp desired state được so sánh | Toàn bộ rollout và nghiệp vụ đã đạt yêu cầu |
-| Rollout hoàn tất | Deployment đạt điều kiện rollout tương ứng | Mọi luồng nghiệp vụ, dữ liệu và consumer đều đúng |
+| Image pushed | Artifact likely exists in the registry | Whether the cluster has pull access, matching platform, or release approval |
+| PR opened | Desired state change has been proposed | Whether it has been reviewed, merged, or deployed |
+| PR merged | Target source contains the change | Whether the Application tracks the right source/commit or has synced |
+| Argo CD Synced | Resources match compared desired state | Whether rollout completed and business behavior is healthy |
+| Rollout complete | Deployment met corresponding rollout conditions | Whether all business flows, data, and consumers work properly |
 
-## 3. Lấy digest từ artifact đã công bố
+## 3. Retrieve the digest from a published artifact
 
-### 3.1. Dùng kết quả build có cấu trúc
+### 3.1. Use structured build output
 
-Nếu pipeline dùng Docker Buildx và đã có Dockerfile, registry login cùng cấu hình build phù hợp, có thể ghi metadata của lần build/push:
+If the pipeline uses Docker Buildx and already has a Dockerfile, registry login, and suitable build configuration, you can capture build/push metadata:
 
 ```powershell
 $imageTag = 'registry.example.com/team/demo-web:build-1042'
@@ -60,18 +60,18 @@ docker buildx build --push --tag $imageTag --metadata-file build-metadata.json .
 $buildMetadata = Get-Content -LiteralPath build-metadata.json -Raw | ConvertFrom-Json
 $imageDigest = $buildMetadata.'containerimage.digest'
 if ($imageDigest -notmatch '^sha256:[0-9a-f]{64}$') {
-  throw 'Không có image digest hợp lệ từ lần build/push'
+  throw 'No valid image digest from build/push'
 }
 $imageDigest
 ```
 
-Đây là ví dụ chạy trong workspace build đã chuẩn bị, không phải yêu cầu build lại artifact khi promotion. Metadata cần thuộc đúng job/source/image đang đề xuất. Buildx mô tả trường `containerimage.digest` trong [Write build result metadata](https://docs.docker.com/reference/cli/docker/buildx/build/#write-build-result-metadata-to-a-file---metadata-file).
+This is an example executed in a prepared build workspace, not a requirement to rebuild artifacts during promotion. The metadata must belong to the exact job, source, and image being proposed. Buildx documents `containerimage.digest` in [Write build result metadata](https://docs.docker.com/reference/cli/docker/buildx/build/#write-build-result-metadata-to-a-file---metadata-file).
 
-Không dùng nhầm `containerimage.config.digest`, digest của một layer hoặc local image ID làm registry image digest. Chọn giá trị của artifact đã xuất bản, rồi kiểm chứng qua registry.
+Do not mistakenly use `containerimage.config.digest`, a layer digest, or a local image ID as the registry image digest. Select the value of the published artifact, then verify it via the registry.
 
-### 3.2. Đối chiếu registry và platform
+### 3.2. Cross-check registry and platforms
 
-Sau khi có reference, kiểm tra nguồn registry:
+After obtaining the reference, inspect the registry source:
 
 ```powershell
 $imageRepository = 'registry.example.com/team/demo-web'
@@ -80,52 +80,52 @@ $newImage = $imageRepository + '@' + $newDigest
 docker buildx imagetools inspect $newImage
 ```
 
-Thay digest thật trước khi chạy. Đầu ra phải nhận diện được artifact, media type và các platform phù hợp với node đích. Công cụ này đọc manifest trên registry; xem [docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/).
+Substitute the real digest before running. The output should identify the artifact, media type, and platforms compatible with the target nodes. This tool reads manifests on the registry; see [docker buildx imagetools inspect](https://docs.docker.com/reference/cli/docker/buildx/imagetools/inspect/).
 
-Với image đa kiến trúc, digest có thể nhận diện một image index gồm nhiều manifest theo platform. Node chọn manifest phù hợp từ index. Vì vậy khi kiểm tra runtime, cần phân biệt digest index được pin trong Pod spec với digest image/platform mà runtime báo cáo.
+For multi-architecture images, a digest may identify an image index containing multiple per-platform manifests. Nodes pull the appropriate manifest from the index. Thus, during runtime verification, distinguish the index digest pinned in the Pod spec from the platform image digest reported by the container runtime.
 
-Kiểm tra registry từ máy CI không chứng minh node cluster có credential, CA hoặc kết nối tương ứng. Những điều kiện pull của cluster cần được chuẩn bị và quan sát riêng.
+Checking the registry from a CI runner does not prove cluster nodes have the credentials, CA certificates, or network connectivity required. Cluster pull conditions must be prepared and observed separately.
 
-## 4. Chọn một nơi sở hữu image reference
+## 4. Choose a single owner for the image reference
 
-| Dạng cấu hình | Chỗ đề xuất cập nhật | Cần kiểm tra thêm |
+| Configuration Style | Recommended Update Location | Additional Checks |
 | --- | --- | --- |
-| Plain Deployment | `spec.template.spec.containers[].image` của đúng container | Init container/sidecar có image khác không? |
-| Kustomize | Image transformer ở overlay môi trường hoặc nguồn đã quy định | Application có image override khác không? |
-| Helm | Values mà chart thực sự dùng để tạo image | Chart có hỗ trợ digest và thứ tự override thế nào? |
-| Helm chart version | `source.targetRevision` của nguồn chart | Chart version không đồng nghĩa image version |
+| Plain Deployment | `spec.template.spec.containers[].image` for the target container | Do init containers or sidecars use different images? |
+| Kustomize | Image transformer in the environment overlay or designated source | Does the Application have another image override? |
+| Helm | Values actually used by the chart to set the image | Does the chart support digests, and what is the override precedence? |
+| Helm chart version | `source.targetRevision` of the chart source | Chart version is not synonymous with image version |
 
-Không đồng thời giữ image version ở ba chỗ rồi trông chờ reviewer đoán giá trị thắng. Nếu có nhiều lớp do kiến trúc yêu cầu, render manifest cuối tại cấu hình Application thực tế và nêu rõ nguồn giá trị hiệu lực.
+Do not maintain the image version in three places simultaneously and expect reviewers to guess which value wins. If architecture requires multiple layers, render the final manifest using the actual Application configuration and state the effective value source explicitly.
 
-Một PR promotion nên thay đúng môi trường đích. Nếu image nằm ở base dùng chung mà tất cả môi trường theo cùng branch, PR sửa base có thể đổi desired state ở nhiều nơi. Chọn overlay/values hoặc revision riêng theo thiết kế phát hành.
+A promotion PR should modify only the target environment. If the image sits in a shared base and all environments track the same branch, a PR modifying the base may alter desired state in multiple places. Choose separate overlays, values, or revisions per your release design.
 
-## 5. Lab: cập nhật image của staging bằng PR
+## 5. Lab: update staging's image via PR
 
-### 5.1. Điều kiện đầu vào
+### 5.1. Prerequisites
 
-Lab dùng một Deployment và Service trong namespace thử nghiệm. Bạn cần **hai image đã công bố và đã kiểm thử** của ứng dụng HTTP nhỏ:
+The lab uses a Deployment and Service in a test namespace. You need **two published and tested images** of a small HTTP application:
 
-- Cùng repository image, có hai digest khác nhau gọi là `D1` và `D2`.
-- Cả hai chạy trên platform node lab, lắng nghe HTTP ở cổng `8080` và trả thành công cho `GET /`.
-- Ứng dụng phù hợp tài nguyên lab; điều chỉnh yêu cầu tài nguyên từ đầu nếu cần.
-- Node có quyền/network/CA để pull; với registry private, cấu hình image pull credential theo cơ chế nền tảng trước khi tạo đường cơ sở.
-- Có bằng chứng source commit/build/test cho `D2`.
+- Same image repository, two distinct digests referred to as `D1` and `D2`.
+- Both run on the lab node platform, listen on HTTP port `8080`, and respond successfully to `GET /`.
+- The app fits lab resource limits; adjust resource requests upfront if necessary.
+- Nodes have permissions/network/CA to pull; for private registries, configure image pull credentials via platform mechanisms before establishing the baseline.
+- Have source commit, build, and test evidence for `D2`.
 
-Bài tập trung vào PR và triển khai artifact có sẵn, không định nghĩa một ứng dụng web hoặc pipeline build hoàn chỉnh. Nếu chưa có image đáp ứng điều kiện, chuẩn bị chúng bằng quy trình build của bạn trước khi chạy phần rollout.
+This lesson focuses on PRs and deploying existing artifacts; it does not define a complete web application or build pipeline. If you do not yet have images meeting these prerequisites, prepare them through your build workflow before running the rollout steps.
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
 | Config repository | `https://git.example.com/team/demo-web-config.git` |
 | Image repository | `registry.example.com/team/demo-web` |
 | Kubernetes context | `gitops-lab` |
-| Namespace Argo CD | `argocd` |
+| Argo CD namespace | `argocd` |
 | Argo CD CLI context | `lab-control` |
-| Namespace workload | `image-pr-staging` |
+| Workload namespace | `image-pr-staging` |
 | Application/project | `image-pr-staging` |
 
-Thay URL/context/digest bằng giá trị thật và dùng cluster lab, không dùng production. Các tên phải chưa thuộc tài nguyên khác. Không nhập một chuỗi ngẫu nhiên đủ 64 ký tự rồi coi đó là digest có thể pull.
+Replace URLs, contexts, and digests with real values and use a lab cluster, not production. Names must not belong to existing resources. Do not type a random 64-character hex string and assume it is a pullable digest.
 
-Cấu trúc repository:
+Repository structure:
 
 ```text
 demo-web-config/
@@ -137,7 +137,7 @@ demo-web-config/
     └── application.yaml
 ```
 
-### 5.2. Tạo manifest đường cơ sở dùng D1
+### 5.2. Create baseline manifests using D1
 
 `apps/demo-web/staging/deployment.yaml`:
 
@@ -187,9 +187,9 @@ spec:
               memory: 128Mi
 ```
 
-Thay toàn bộ image reference bằng repository thật và digest `D1`. Nếu private registry yêu cầu `imagePullSecrets`, thêm tham chiếu tới credential đã được cấp cho namespace theo quy trình lab trước lần triển khai ban đầu. Không gộp việc tạo credential hoặc đổi ServiceAccount vào PR chỉ nâng image sau này.
+Replace the entire image reference with the real repository and digest `D1`. If a private registry requires `imagePullSecrets`, add a reference to credentials already provisioned in the namespace per lab procedures prior to initial deployment. Do not bundle credential creation or ServiceAccount changes into a later image-only upgrade PR.
 
-`IfNotPresent` với digest không làm nội dung của digest biến đổi; nó cho phép dùng bản đã có nếu phù hợp. `Always` cũng không biến tag thành định danh bất biến. Đổi tag trên registry mà không đổi Pod template không phải một cách đảm bảo mọi Pod được thay image.
+`IfNotPresent` with a digest does not make the digest's contents mutable; it allows using an already-cached copy when valid. Likewise, `Always` does not turn a tag into an immutable identity. Updating a tag in the registry without changing the Pod template does not guarantee every Pod is updated.
 
 `apps/demo-web/staging/service.yaml`:
 
@@ -207,9 +207,9 @@ spec:
       targetPort: http
 ```
 
-Service mặc định là ClusterIP; lab không tạo ingress/public endpoint. Với mỗi digest, ứng dụng phải đáp ứng giao kèo HTTP nêu trên.
+The Service defaults to ClusterIP; the lab does not create an ingress or public endpoint. For both digests, the application must satisfy the HTTP contract described above.
 
-### 5.3. Project và Application theo dõi branch cấu hình
+### 5.3. Project and Application tracking the config branch
 
 `control/project.yaml`:
 
@@ -258,20 +258,20 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay Git URL bằng nguồn thật. Project chỉ cho Deployment/Service trong namespace lab; nó không cấp quyền quản lý Namespace hoặc credential. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+Replace the Git URL with the real source. The project only permits Deployments and Services in the lab namespace; it does not grant permission to manage Namespaces or credentials. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-`main` ở đây là branch cấu hình mà PR sẽ merge vào. Application không theo PR branch. Bài chưa bật automated sync, để sau merge có thể xem diff trước sync. Nếu hệ thống thật bật auto-sync, một merge được phát hiện có thể bắt đầu triển khai theo chính sách của app; xem [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`main` here is the configuration branch that PRs will merge into. The Application does not track PR branches. This lesson does not enable automated sync yet so you can inspect the diff after merge before syncing. In real systems with auto-sync enabled, a detected merge can trigger deployment per app policy; see [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-### 5.4. Triển khai D1 để có trạng thái so sánh
+### 5.4. Deploy D1 for a baseline comparison state
 
-Review/merge/push các file ban đầu, xác nhận context/tên chưa thuộc hệ thống khác, rồi tạo namespace lab:
+Review, merge, and push the initial files, confirm the context and names do not belong to another system, then create the lab namespace:
 
 ```powershell
 kubectl --context gitops-lab get namespaces
 kubectl --context gitops-lab create namespace image-pr-staging
 ```
 
-Nếu namespace đã tồn tại, kiểm tra ownership và credential/nguồn đang quản lý trước khi dùng. Với luồng seed độc lập, từ repository config:
+If the namespace already exists, verify ownership and existing credentials/sources before using it. For a standalone seeded flow, from the config repository:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f control/project.yaml
@@ -281,9 +281,9 @@ argocd app manifests image-pr-staging --argocd-context lab-control
 argocd app diff image-pr-staging --argocd-context lab-control
 ```
 
-Nếu Application đã do App of Apps/ApplicationSet quản lý, dùng đúng nguồn của nó thay cho apply cạnh tranh. Output phải đúng Deployment/Service ở namespace lab với image `D1` và không có placeholder.
+If the Application is already managed by App of Apps or ApplicationSet, use its controlling source instead of competing applies. Output must show only the lab Deployment and Service in the lab namespace with image `D1` and no placeholders.
 
-Lấy config commit đã merge từ `origin/main`, giữ branch ổn định trong lúc xác minh, rồi sync revision đó:
+Fetch the merged config commit from `origin/main`, keep the branch stable during verification, then sync that revision:
 
 ```powershell
 git fetch origin
@@ -293,13 +293,13 @@ argocd app wait image-pr-staging --sync --health --timeout 240 --argocd-context 
 kubectl --context gitops-lab -n image-pr-staging rollout status deployment/pr-image-demo --timeout=240s
 ```
 
-Dừng nếu có lỗi pull, probe, resource hoặc revision đã thay đổi ngoài kế hoạch. Chỉ bắt đầu PR nâng D2 sau khi Deployment D1 đã có đường cơ sở hoạt động.
+Stop if pull, probe, or resource errors occur, or if the revision changed unexpectedly. Only begin the PR to upgrade to D2 after the D1 Deployment has a working baseline.
 
-## 6. Tạo PR chỉ đổi image của staging
+## 6. Create a PR changing only staging's image
 
-### 6.1. Branch từ trạng thái mới và sạch
+### 6.1. Branch from a fresh, clean state
 
-Trong checkout config repository không có thay đổi chưa lưu, cập nhật branch rồi tạo branch promotion:
+In a config repository checkout with no unsaved changes, update the branch and create a promotion branch:
 
 ```powershell
 git status --short
@@ -308,19 +308,19 @@ git pull --ff-only
 git switch -c promote/staging-build-1042
 ```
 
-Tên branch là ví dụ; dùng tên riêng cho đề xuất thực tế. Nếu checkout có thay đổi của người khác, không reset/xóa chúng để tiếp tục bài.
+The branch name is an example; use an appropriate name for real proposals. If the checkout contains someone else's changes, do not reset or delete them just to proceed.
 
-Sửa duy nhất trường image của container `web` trong `apps/demo-web/staging/deployment.yaml`:
+Edit only the image field of container `web` in `apps/demo-web/staging/deployment.yaml`:
 
 ```yaml
 image: registry.example.com/team/demo-web@sha256:REPLACE_WITH_NEW_DIGEST_HEX
 ```
 
-Thay bằng reference thật của `D2`, giữ nguyên Deployment/Service identity, selectors, replicas, ports, probe, resource và destination. Không dùng thay chuỗi toàn repository vì có thể đổi cả sidecar, môi trường khác hoặc nội dung tài liệu.
+Replace with the real reference for `D2`, keeping the Deployment/Service identity, selectors, replicas, ports, probes, resources, and destination untouched. Do not run a repository-wide string replace, as that could alter sidecars, other environments, or documentation.
 
-Một bot nên dùng trình xử lý YAML có hiểu cấu trúc, chọn đúng kind/name/container và kiểm tra diff cuối. Nếu không tìm thấy đúng một mục tiêu được phép, bot cần dừng thay vì đoán.
+A bot should use a structure-aware YAML processor, target the exact kind/name/container, and inspect the final diff. If it cannot find exactly one authorized target, the bot should stop instead of guessing.
 
-### 6.2. Xem diff và kiểm tra phạm vi
+### 6.2. Inspect diff and verify scope
 
 ```powershell
 git diff --stat
@@ -328,11 +328,11 @@ git diff -- apps/demo-web/staging/deployment.yaml
 git diff --name-only
 ```
 
-Với lab, chỉ mong đợi một file và một trường image thay đổi từ D1 sang D2. Nếu formatter tạo nhiều thay đổi, xác định rõ phần nào là định dạng và phần nào là semantics; không làm PR promotion khó review bằng việc sửa cấu trúc không liên quan.
+For the lab, expect only one file and one image field changing from D1 to D2. If a formatter introduces extra changes, clarify what is formatting versus semantics; do not make promotion PRs harder to review with unrelated structural edits.
 
-Có thể kiểm tra cú pháp cục bộ bằng công cụ nền tảng. Cú pháp hợp lệ vẫn chưa xác nhận registry truy cập được, image đúng platform, container chạy được hoặc destination đúng.
+You can validate syntax locally using platform tools. Valid syntax still does not verify registry reachability, matching image platforms, container startup, or target destination correctness.
 
-Commit và push branch:
+Commit and push the branch:
 
 ```powershell
 git add -- apps/demo-web/staging/deployment.yaml
@@ -340,69 +340,69 @@ git commit -m "Promote staging web image to build 1042"
 git push -u origin promote/staging-build-1042
 ```
 
-Mở pull request từ branch này vào `main` qua giao diện hoặc công cụ của nhà cung cấp Git. Bài không yêu cầu bot có quyền merge trực tiếp; quyền tạo đề xuất và quyền chấp nhận thay đổi được thiết kế riêng theo môi trường.
+Open a pull request from this branch into `main` through your Git provider's UI or CLI. This lesson does not require the bot to have direct merge permissions; proposal creation and approval/merge permissions should be designed independently per environment.
 
-## 7. PR cần giúp reviewer kiểm tra điều gì?
+## 7. What should the PR help reviewers check?
 
-### 7.1. Mô tả cụ thể artifact và môi trường
+### 7.1. Specify the exact artifact and environment
 
-Ví dụ nội dung PR, thay các ký hiệu bằng giá trị thật:
+Example PR description, substituting real values for placeholders:
 
 ```text
-Mục tiêu: nâng container web của staging từ D1 sang D2.
+Goal: upgrade staging web container from D1 to D2.
 
-Ứng dụng: image-pr-staging
-Destination: cluster lab / namespace image-pr-staging
-File thay đổi: apps/demo-web/staging/deployment.yaml
+Application: image-pr-staging
+Destination: lab cluster / namespace image-pr-staging
+Changed file: apps/demo-web/staging/deployment.yaml
 Container: web
-Image cũ: repository@digest D1 đầy đủ
-Image mới: repository@digest D2 đầy đủ
+Old image: full repository@digest D1
+New image: full repository@digest D2
 
-Nguồn artifact:
-- Source repository và commit đã build
-- Liên kết job build/push tương ứng
-- Kết quả kiểm thử và bằng chứng kiểm tra artifact theo chính sách
-- Platform được hỗ trợ
+Artifact provenance:
+- Source repository and built commit
+- Link to corresponding build/push job
+- Test results and artifact check evidence per policy
+- Supported platforms
 
-Phạm vi:
-- Chỉ đổi image của container web
-- Không đổi selector, Service, replicas, credential hoặc destination
+Scope:
+- Changes only the image of container web
+- Does not change selectors, Service, replicas, credentials, or destination
 
-Triển khai:
-- Application theo main, manual sync trong lab
-- Sau merge kiểm tra manifest/diff và rollout
+Deployment:
+- Application tracks main, manual sync in lab
+- Verify manifest/diff and rollout post-merge
 
-Phục hồi:
-- PR mới trả image về D1 sau khi đánh giá tương thích dữ liệu
-- D1 cần tiếp tục tồn tại và cluster pull được
+Recovery:
+- New PR reverting image to D1 after evaluating data compatibility
+- D1 must remain available and pullable by the cluster
 ```
 
-Với production, bổ sung bằng chứng cùng digest đã được chấp nhận tại môi trường trước đó và điều kiện quan sát sau deploy. Promotion không cần build lại D2 chỉ vì môi trường đích khác.
+For production, add evidence that the exact same digest was accepted in the preceding environment along with post-deploy observation criteria. Promotion does not require rebuilding D2 just because the destination environment differs.
 
-### 7.2. Kiểm tra cấu hình hiệu lực
+### 7.2. Verify the effective configuration
 
-Reviewer cần đối chiếu image thật sau render và Application live. Nếu dùng Argo CD CLI phù hợp, có thể xem diff ở PR commit mà không đổi app source:
+Reviewers should cross-check the actual rendered image and live Application. Using a suitable Argo CD CLI, you can preview the diff at the PR commit without modifying the app source:
 
 ```powershell
 $prHead = git rev-parse HEAD
 argocd app diff image-pr-staging --revision $prHead --argocd-context lab-control
 ```
 
-Chạy từ branch PR sau commit và bảo đảm Argo CD fetch được commit đã push. Lệnh so desired manifest tại PR revision với live state; nó không tự sync và không thay thế diff Git giữa base/head của PR. Nếu live đang drift, diff có thể chứa cả drift đó. Xem [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+Run from the PR branch after committing and make sure Argo CD can fetch the pushed commit. The command compares the desired manifest at the PR revision against live state; it does not sync and does not replace the Git diff between PR base and head. If live state has drifted, the diff may include that drift. See [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Với lab đang ở D1, thay đổi workload mong đợi chỉ là image D2. Nếu có thay đổi khác, xác định nguyên nhân trước khi merge. Không bỏ qua việc Application có parameter/image override khiến file được sửa không phải giá trị hiệu lực.
+In the lab currently on D1, the expected workload change is only image D2. If other changes appear, investigate the cause before merging. Do not overlook Application parameter/image overrides that cause the edited file not to be the effective value.
 
-### 7.3. Review phải gắn với nội dung sẽ merge
+### 7.3. Reviews must bind to the exact content being merged
 
-Nếu tác giả/bot đẩy commit mới sau review, cần chạy lại kiểm tra và đáp ứng chính sách review cho nội dung mới. Việc một digest đã được chấp nhận trong một bình luận không tự phê duyệt mọi thay đổi sau đó trên PR.
+If an author or bot pushes a new commit after review, checks must be re-run and review policies satisfied for the new content. Approving a digest in a comment does not automatically approve all subsequent changes on the PR.
 
-Nhà cung cấp Git có thể thực thi required checks/reviews, kiểm soát push và bypass. Ví dụ GitHub có branch protection cho các yêu cầu trước merge; xem [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches). Với Git server khác, dùng cơ chế tương đương đã kiểm tra.
+Git providers can enforce required checks/reviews, push restrictions, and bypass controls. For example, GitHub provides branch protection for pre-merge requirements; see [About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches). With other Git servers, use equivalent verified controls.
 
-Không cho job chạy mã PR không tin cậy sử dụng credential ghi/merge production hoặc credential registry có quyền công bố artifact chính thức. Bot tạo PR chỉ cần đúng phạm vi quyền phục vụ đề xuất.
+Do not let jobs running untrusted PR code use production write/merge credentials or registry credentials capable of publishing official artifacts. A PR-creating bot only needs permissions scoped to creating proposals.
 
-## 8. Sau merge: xác định đúng config commit
+## 8. Post-merge: identify the exact config commit
 
-SHA đầu PR, merge commit và squash commit có thể khác nhau. Sau khi PR đã được chấp nhận và merge, lấy commit thực tế của branch mà Application đang theo dõi:
+The PR head SHA, merge commit, and squash commit can differ. After the PR is accepted and merged, retrieve the actual commit on the branch tracked by the Application:
 
 ```powershell
 git fetch origin
@@ -411,9 +411,9 @@ git show --stat $mergedConfigCommit
 git show "${mergedConfigCommit}:apps/demo-web/staging/deployment.yaml"
 ```
 
-Kiểm tra commit được chọn chứa D2 được phê duyệt và không có thay đổi khác ngoài kế hoạch triển khai. Trong repository có nhiều thay đổi đồng thời, không mặc định đầu `origin/main` chính là commit merge của PR bạn đang xử lý; đối chiếu với thông tin merge và lịch sử Git.
+Confirm the selected commit contains the approved D2 and no unintended changes outside the deployment plan. In a repository with concurrent changes, do not assume `origin/main` head is always the merge commit of your PR; verify against merge metadata and Git history.
 
-Làm mới Application rồi đọc revision/đích:
+Refresh the Application and inspect its revision and destination:
 
 ```powershell
 $app = argocd app get image-pr-staging --refresh --argocd-context lab-control -o json | ConvertFrom-Json
@@ -427,22 +427,22 @@ $app = argocd app get image-pr-staging --refresh --argocd-context lab-control -o
 }
 ```
 
-App vẫn theo `main` và path staging. Revision được so sánh phải là revision bạn đã đối chiếu. Một Application ghim SHA cũ sẽ không tự chuyển sang commit mới chỉ vì PR được merge; khi đó cần cập nhật pin qua nguồn đang sở hữu Application. Xem [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+The app still tracks `main` and the staging path. The compared revision should match the commit you verified. An Application pinned to an old SHA will not automatically advance to a new commit just because a PR merged; in that case, update the pin through the source owning the Application. See [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Không cần thay Application sang PR branch để triển khai bản đã merge. Điều cần cập nhật là nội dung nguồn chính thức hoặc pin được quản trị của môi trường.
+You do not need to switch the Application to the PR branch to deploy the merged version. What needs updating is the official tracked source content or the environment's managed pin.
 
-## 9. Xem diff rồi sync đúng nội dung đã chấp nhận
+## 9. Inspect diff, then sync the exact approved content
 
 ```powershell
 argocd app manifests image-pr-staging --argocd-context lab-control
 argocd app diff image-pr-staging --argocd-context lab-control
 ```
 
-Mong đợi Deployment đổi image từ D1 sang D2; Service và identity workload giữ nguyên. Nếu desired manifest vẫn D1, kiểm tra override, revision và đường dẫn trước khi bấm sync.
+Expect the Deployment to change its image from D1 to D2 while Service and workload identity remain unchanged. If the desired manifest still shows D1, inspect overrides, revisions, and paths before syncing.
 
-Nếu branch đã tiến thêm sau lần kiểm tra, cần đánh giá revision mới hoặc chọn/pin rõ snapshot theo quy trình. Đừng mặc định một lệnh sync không chỉ định revision sẽ luôn triển khai đúng commit bạn vừa review trước đó.
+If the branch advanced after your check, evaluate the new revision or explicitly select/pin a snapshot per your workflow. Never assume a sync command without an explicit revision will always deploy the exact commit you reviewed earlier.
 
-Trong cửa sổ lab đã giữ nguồn ổn định và đối chiếu desired revision, sync tường minh config commit đã kiểm tra:
+Within a lab window where the source is held steady and the desired revision verified, explicitly sync the verified config commit:
 
 ```powershell
 argocd app sync image-pr-staging --revision $mergedConfigCommit --argocd-context lab-control
@@ -450,13 +450,13 @@ argocd app wait image-pr-staging --sync --health --timeout 240 --argocd-context 
 kubectl --context gitops-lab -n image-pr-staging rollout status deployment/pr-image-demo --timeout=240s
 ```
 
-`--revision` xác định snapshot của operation, nhưng không tự đổi việc Application đang theo `main`. Nếu `main` tiếp tục tiến lên commit khác, sync một snapshot cũ không bảo đảm app sẽ Synced với đầu branch mới. Đọc lại trạng thái và xử lý theo chính sách thay vì báo thành công dựa vào operation cũ.
+`--revision` selects the snapshot for the operation, without changing the Application's `main` branch tracking. If `main` advances to another commit, syncing an older snapshot does not mean the app is Synced against the new branch head. Re-read status and handle per policy rather than declaring success based on an older operation.
 
-Với hệ thống auto-sync, merge có thể đã dẫn tới operation trước khi người vận hành chạy các lệnh quan sát. Khi đó kiểm tra operation/revision đang chạy hoặc đã hoàn tất; không gửi thêm operation chỉ để lặp lại thao tác pipeline.
+In auto-sync systems, merging may already have triggered an operation before the operator runs inspection commands. In that case, inspect the running or completed operation and revision; do not trigger extra operations just to repeat pipeline steps.
 
-## 10. Xác minh từ Deployment tới Pod và hành vi
+## 10. Verify from Deployment to Pods and runtime behavior
 
-### 10.1. Desired image của Deployment
+### 10.1. Deployment desired image
 
 ```powershell
 $deployment = kubectl --context gitops-lab -n image-pr-staging get deployment pr-image-demo -o json | ConvertFrom-Json
@@ -470,13 +470,13 @@ $deployment = kubectl --context gitops-lab -n image-pr-staging get deployment pr
 }
 ```
 
-Image phải là reference D2. Đối chiếu observed generation và trạng thái rollout hiện tại, không đọc một condition cũ rồi coi đó là kết quả cho Pod template mới.
+The image must be the D2 reference. Compare observed generation and current rollout status rather than reading a stale condition as the result for the new Pod template.
 
-Thay trường image trong Pod template làm Deployment tạo rollout khi template đổi. Chỉ đổi tag trên registry mà chuỗi image trong template không thay không tự tạo rollout. Xem [Updating a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+Updating the image field in the Pod template causes the Deployment to initiate a rollout because the template changed. Changing only a tag in the registry without changing the image string in the template does not automatically trigger a rollout. See [Updating a Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-### 10.2. Image của các Pod đang phục vụ
+### 10.2. Images of serving Pods
 
-Sau khi rollout hoàn tất, kiểm tra Pod:
+Once rollout completes, inspect Pods:
 
 ```powershell
 $pods = kubectl --context gitops-lab -n image-pr-staging get pods -l app=pr-image-demo -o json | ConvertFrom-Json
@@ -495,35 +495,35 @@ foreach ($pod in $pods.items) {
 }
 ```
 
-Các Pod active thuộc rollout mới phải có spec image D2 và container ready theo tiêu chí lab. Trong lúc rollout, cùng selector có thể còn Pod cũ/đang terminate, nên cần đọc owner ReplicaSet và trạng thái thay thế khi kết quả chưa ổn định.
+Active Pods from the new rollout must have spec image D2 and ready containers per lab criteria. During rollout, old or terminating Pods may still match the same selector, so check the owner ReplicaSet and replacement status if results appear unsettled.
 
-`imageID` phụ thuộc runtime và có thể thể hiện digest của manifest theo platform, không trùng nguyên chuỗi digest index đa kiến trúc được pin trong spec. Đối chiếu với manifest/index registry và architecture của node; không kết luận sai artifact chỉ vì hai loại digest khác nhau.
+`imageID` is runtime-dependent and may show the platform-specific manifest digest rather than matching the multi-architecture index digest pinned in the spec verbatim. Cross-check with the registry manifest/index and node architecture; do not misdiagnose an artifact mismatch solely because the two digest types differ.
 
-Không lấy dòng `Running` thay cho readiness. Pod có thể chạy nhưng chưa qua probe hoặc container đang restart. Một rollout thành công còn cần được nối với kiểm tra chức năng.
+Do not take `Running` as a substitute for readiness. A Pod may be running while failing probes or restarting containers. A successful rollout must also be linked to functional checks.
 
-### 10.3. Kiểm tra HTTP trong lab
+### 10.3. Lab HTTP check
 
-Mở port-forward ở một terminal riêng:
+Open port-forward in a separate terminal:
 
 ```powershell
 kubectl --context gitops-lab -n image-pr-staging port-forward service/pr-image-demo 18080:80
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-WebRequest -Uri 'http://127.0.0.1:18080/'
 ```
 
-Endpoint phải trả thành công theo giao kèo của hai image. Nếu ứng dụng có version/build endpoint đã xác thực, dùng thêm nó để kiểm tra phiên bản. Không giả định mọi image đều trả version tại `/`.
+The endpoint should return success per the contract of both images. If the application exposes a verified version/build endpoint, also use it to confirm the version. Do not assume every image returns its version at `/`.
 
-Port-forward tới Service không phải kiểm tra toàn bộ ingress/load balancer hay mọi replica. Với dịch vụ thật, bổ sung kiểm tra những đường truy cập và hành vi quan trọng của môi trường, theo bằng chứng phát hành đã quy định. Dừng port-forward sau khi quan sát xong.
+Port-forwarding to a Service does not test full ingress/load balancers or every replica. For real services, add checks covering critical access paths and behaviors per defined release evidence. Stop port-forward after finishing observation.
 
-## 11. Khi dùng Kustomize, Helm hoặc version tag
+## 11. Using Kustomize, Helm, or version tags
 
-### 11.1. Kustomize: đổi image ở overlay môi trường
+### 11.1. Kustomize: change the image in the environment overlay
 
-Nếu base chứa image có tên `registry.example.com/team/demo-web`, overlay staging có thể quy định:
+If the base defines an image named `registry.example.com/team/demo-web`, the staging overlay can specify:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -535,15 +535,15 @@ images:
     digest: sha256:REPLACE_WITH_NEW_DIGEST_HEX
 ```
 
-Thay digest thật. PR đổi trường `digest` ở overlay staging, rồi render để kiểm tra container cuối cùng. Tránh để đồng thời một `newTag` hoặc override ở nơi khác làm ý nghĩa khó đọc. Kiểu dữ liệu image của Kustomize có trường digest; xem [Kustomize image type](https://github.com/kubernetes-sigs/kustomize/blob/master/api/types/image.go).
+Substitute the real digest. The PR changes the `digest` field in the staging overlay, then renders to inspect the final container. Avoid simultaneously keeping a `newTag` or another override elsewhere that obscures meaning. Kustomize's image type includes a digest field; see [Kustomize image type](https://github.com/kubernetes-sigs/kustomize/blob/master/api/types/image.go).
 
-Argo CD còn hỗ trợ image override trong `source.kustomize.images`; nếu ứng dụng đang dùng nó, cần kiểm tra giá trị hiệu lực thay vì chỉ sửa file overlay. Xem [Kustomize trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Argo CD also supports image overrides in `source.kustomize.images`; if an Application uses it, check the effective value instead of editing only the overlay file. See [Kustomize in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Lệnh local như `kustomize edit set image` chỉ nên chạy tại đúng overlay và cần đọc diff vì công cụ có thể định dạng hoặc sửa thêm trường. Không chạy ở base dùng chung nếu mục tiêu chỉ nâng staging.
+Local commands like `kustomize edit set image` should only run inside the target overlay, and you must inspect the diff since the tool may reformat or modify additional fields. Do not run it on a shared base if the goal is only to upgrade staging.
 
-### 11.2. Helm: chart phải thực sự hỗ trợ digest
+### 11.2. Helm: the chart must actually support digests
 
-Một values file có thể trông như sau **nếu chart định nghĩa và sử dụng các khóa tương ứng**:
+A values file may look like this **if the chart defines and uses those corresponding keys**:
 
 ```yaml
 image:
@@ -551,91 +551,91 @@ image:
   digest: sha256:REPLACE_WITH_NEW_DIGEST_HEX
 ```
 
-Đây không phải giao diện chung bắt buộc của mọi chart. Có chart dùng tên khóa khác hoặc chỉ dùng `image.tag`; thêm một khóa `digest` không được template đọc sẽ không đổi image.
+This is not a universal contract for all charts. Some charts use different key names or only `image.tag`; adding a `digest` key that templates do not read will not change the image.
 
-Render bằng đúng chart/version/values của Application. Argo CD áp dụng thứ tự override `parameters > valuesObject > values > valueFiles > values.yaml` của chart, nên một parameter cũ có thể ghi đè values mới. Xem [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
+Render using the exact chart, version, and values of the Application. Argo CD applies override precedence `parameters > valuesObject > values > valueFiles > values.yaml`, so an old parameter can override new values. See [Helm Value Precedence](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-value-precedence).
 
-Nếu PR nâng `source.targetRevision` của nguồn Helm chart, bạn đang đổi chart version. Chart mới có thể đổi nhiều resource ngoài image. Review đầy đủ manifest diff và changelog theo phạm vi cần thiết, thay vì gọi đó là PR chỉ đổi image.
+If a PR bumps `source.targetRevision` of a Helm chart source, you are changing the chart version. A new chart may alter many resources beyond the image. Review the full manifest diff and changelog as broadly as necessary rather than calling it an image-only PR.
 
-### 11.3. Dùng version tag khi chính sách cho phép
+### 11.3. Using version tags when policy permits
 
-PR có thể đổi `demo-web:1.4.2` sang `demo-web:1.4.3`, với registry bảo vệ tag và bằng chứng digest tương ứng. Cần ghi nhận artifact thật mà version này đại diện.
+A PR may change `demo-web:1.4.2` to `demo-web:1.4.3`, given registry tag protection and corresponding digest evidence. You should still record the actual artifact that the version represents.
 
-Nếu reference có cả tag và digest:
+If a reference has both a tag and a digest:
 
 ```text
 repository:1.4.3@sha256:D1
 ```
 
-Việc chỉ đổi tag mà giữ digest D1 vẫn chọn nội dung D1 để pull. Trong YAML thật phải dùng digest đầy đủ hợp lệ; dòng trên chỉ diễn giải quan hệ. Reviewer cần kiểm tra cả hai thành phần và tránh giữ thông tin version dễ đọc nhưng gây hiểu nhầm.
+Changing only the tag while keeping digest D1 still pulls content D1. Real YAML must use a valid full digest; the line above illustrates the relationship only. Reviewers must check both parts and avoid leaving readable but misleading version labels.
 
-## 12. Bot tạo PR cần xử lý race và tính lặp lại
+## 12. PR-creating bots must handle races and idempotency
 
-Một bot promotion đáng tin cậy nên có giao kèo rõ:
+A reliable promotion bot should have a clear contract:
 
-- Đọc artifact từ job/build đã được phép, không từ một chuỗi tùy ý của PR không tin cậy.
-- Xác nhận registry/repository, định dạng digest, platform và bằng chứng kiểm thử theo chính sách.
-- Chọn đúng file/kind/name/container/môi trường, giới hạn diff ở mục tiêu được cấp quyền.
-- Nếu digest mới bằng digest hiện tại, kết thúc mà không tạo commit/PR rỗng.
-- Nếu đã có PR cho cùng ứng dụng/môi trường/digest, tái sử dụng hoặc cập nhật theo quy ước, tránh spam đề xuất.
-- Nếu branch đích đổi, cập nhật theo cách bảo toàn thay đổi khác rồi kiểm tra lại, không force-push đè branch chính.
-- Nếu build cũ hoàn tất sau build mới, dùng chính sách chọn phiên bản để tránh đề xuất hạ phiên bản ngoài ý muốn.
-- Sau khi PR đổi head, chạy lại kiểm tra và tuân thủ yêu cầu review của nội dung mới.
+- Read artifacts only from authorized builds/jobs, never from an arbitrary string in an untrusted PR.
+- Verify registry/repository, digest format, platforms, and test evidence per policy.
+- Target the exact file/kind/name/container/environment, restricting the diff to authorized targets.
+- If the new digest equals the current digest, exit without creating an empty commit or PR.
+- If a PR already exists for the same app/environment/digest, reuse or update it by convention to avoid spamming proposals.
+- If the target branch advances, update while preserving other changes and re-validate; never force-push over the main branch.
+- If an older build finishes after a newer build, enforce version-selection policy to avoid unintended downgrades.
+- When a PR's head changes, re-run checks and satisfy review requirements for the new content.
 
-Pseudocode cho ý định, không phải workflow của một nhà cung cấp CI cụ thể:
+Pseudocode illustrating intent, not tied to a specific CI provider:
 
 ```text
-artifact = lấy kết quả build đã chấp nhận
-kiểm chứng artifact và phạm vi môi trường
-checkout config branch mới nhất
-current = đọc image của đúng container
-nếu current == artifact.reference: kết thúc không thay đổi
-cập nhật đúng trường cấu hình
-render và kiểm tra diff/identity/destination
-commit vào branch đề xuất
-mở hoặc cập nhật PR với bằng chứng source/build/artifact
-chờ cơ chế review/merge của môi trường
+artifact = retrieve approved build result
+verify artifact and environment scope
+checkout latest config branch
+current = read image of target container
+if current == artifact.reference: exit with no changes
+update exact configuration field
+render and inspect diff/identity/destination
+commit to proposal branch
+open or update PR with source/build/artifact evidence
+wait for environment's review/merge mechanism
 ```
 
-Tách trigger build source khỏi trigger kiểm tra config để việc bot ghi image không tạo vòng build–commit vô hạn. Nếu dùng nguồn cấu hình riêng, quyền đọc của Argo CD và quyền ghi PR của bot có thể được cấp độc lập.
+Decouple source build triggers from config check triggers so a bot writing an image does not create an infinite build–commit loop. When using a separate config source, Argo CD's read access and the bot's PR write access can be granted independently.
 
-## 13. Rollback bằng một PR mới
+## 13. Roll back with a new PR
 
-Nếu D2 có lỗi, đánh giá khả năng quay về D1, nhất là khi đã có migration hoặc thay đổi dữ liệu không tương thích. Nếu được phép, tạo PR mới trả đúng image của môi trường về D1, giữ nguyên các cấu hình khác đang cần giữ.
+If D2 exhibits issues, evaluate whether reverting to D1 is safe, especially if incompatible migrations or data changes occurred. If permitted, create a new PR returning only that environment's image to D1 while keeping other needed configurations intact.
 
-Sau review/merge, thực hiện lại chuỗi: xác định config commit, đọc manifest/diff, sync theo chính sách, kiểm tra rollout và hành vi. Giữ artifact D1 còn tồn tại trong registry và cluster tiếp tục có quyền pull nó.
+After review and merge, repeat the chain: identify the config commit, inspect manifests/diff, sync per policy, and verify rollout and behavior. Keep artifact D1 present in the registry and ensure the cluster retains permissions to pull it.
 
-Không chỉ chạy `kubectl rollout undo` rồi xem đó là desired state mới. Nếu Git vẫn chọn D2, vòng đối soát sau có thể đưa workload về D2. Tương tự, thao tác rollback trong UI Argo CD không tự tạo PR sửa nguồn Git của bạn.
+Do not merely run `kubectl rollout undo` and treat it as the new desired state. If Git still selects D2, the next reconciliation cycle can push the workload back to D2. Likewise, a rollback action in the Argo CD UI does not automatically create a PR updating your Git source.
 
-Không rebuild “phiên bản D1” chỉ để rollback rồi gắn tag cũ. Nếu cần đưa đúng nội dung đã biết hoạt động trở lại, dùng artifact có digest đã ghi nhận. Rollback image không tự khôi phục database, dữ liệu volume hay hiệu ứng ngoài hệ thống.
+Do not rebuild a "D1 version" just to roll back and re-attach an old tag. To restore exact known-good content, use the artifact with the recorded digest. Rolling back an image does not automatically restore databases, volume data, or external side effects.
 
-## 14. Chẩn đoán các lỗi thường gặp
+## 14. Diagnosing common failures
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Check | Resolution |
 | --- | --- | --- |
-| PR merged nhưng Argo CD không có diff | Repository/path/branch/pin của Application | Đối chiếu đúng nguồn được theo dõi, cập nhật pin qua nguồn sở hữu nếu cần |
-| Diff vẫn dùng D1 | Kustomize/Helm override, container được sửa, revision render | Sửa nơi sở hữu giá trị hiệu lực, không ép live image để che lỗi nguồn |
-| D2 digest sai hoặc không tồn tại | Build metadata, repository registry và manifest inspect | Chọn đúng artifact đã publish, không dùng local/config/layer digest |
-| `ImagePullBackOff` | Pod events, registry quyền/CA/network, digest/platform | Sửa điều kiện pull hoặc artifact; việc CI đọc registry được chưa đủ |
-| `CrashLoopBackOff` sau khi pull | Log container và giao kèo entrypoint/config/probe | Điều tra ứng dụng, dừng chuyển môi trường tiếp theo khi chưa đạt điều kiện |
-| Rollout chờ mãi | Readiness, resource/scheduling, quota và progress condition | Xử lý nguyên nhân cụ thể, không thay probe tùy tiện chỉ để xanh |
-| Pod spec là D2 nhưng imageID có digest khác | Index đa kiến trúc và manifest cho node platform | Đối chiếu đúng loại digest/runtime trước khi kết luận |
-| Merge một PR nhưng sync thêm thay đổi khác | Branch đã tiến sau review hoặc operation không pin revision | Đánh giá snapshot thực tế và phạm vi được phép triển khai |
-| Đổi tag trên registry nhưng không có rollout | Pod template không đổi | Cập nhật image reference qua PR theo quy trình |
-| PR chỉ đổi tag nhưng vẫn chạy nội dung cũ | Reference còn digest D1 hoặc tag cache/policy | Kiểm tra chuỗi image hoàn chỉnh và artifact đã được chọn |
-| Bot liên tục đề xuất cùng digest | Thiếu no-op/idempotency hoặc trigger lặp | So sánh trạng thái hiện tại và tái sử dụng đề xuất phù hợp |
+| PR merged but Argo CD shows no diff | Application repository, path, branch, or pin | Check tracked source; update pin via owning source if needed |
+| Diff still shows D1 | Kustomize/Helm overrides, edited container, rendered revision | Fix the owner of the effective value; do not force live images to mask source errors |
+| D2 digest invalid or not found | Build metadata, registry repository, and manifest inspect | Pick the real published artifact, not a local/config/layer digest |
+| `ImagePullBackOff` | Pod events, registry auth/CA/network, digest/platform | Fix pull conditions or artifact; CI registry access alone is not enough |
+| `CrashLoopBackOff` after pull | Container logs and entrypoint/config/probe contract | Investigate the app; halt promotion to subsequent environments until criteria pass |
+| Rollout hangs | Readiness, resources/scheduling, quotas, progress conditions | Fix the underlying cause; do not relax probes arbitrarily just to turn green |
+| Pod spec shows D2 but `imageID` has a different digest | Multi-arch index and node-platform manifest | Compare appropriate digest/runtime types before concluding mismatch |
+| Merging one PR syncs extra changes | Branch advanced post-review or operation lacked revision pin | Evaluate actual snapshot and authorized deployment scope |
+| Registry tag updated but no rollout | Pod template unchanged | Update image reference via PR per workflow |
+| PR changed tag yet old content still runs | Reference still contains digest D1 or tag cache/policy | Inspect full image string and selected artifact |
+| Bot repeatedly proposes same digest | Missing no-op/idempotency or duplicate triggers | Compare current state and reuse existing proposals appropriately |
 
-Khi thu thập bằng chứng, không dump image pull Secret/token. Pod events, selected image reference, config commit và condition thường đủ để xác định bước bị lỗi mà không lộ credential.
+When collecting evidence, never dump image pull Secrets or tokens. Pod events, selected image references, config commits, and conditions are usually sufficient to pinpoint the failing step without leaking credentials.
 
-## 15. Tiêu chí hoàn thành và dọn lab
+## 15. Completion criteria and lab cleanup
 
-Bạn hoàn thành bài khi có chuỗi bằng chứng nhất quán:
+You complete this lesson when you have a consistent chain of evidence:
 
-1. D2 thuộc đúng repository, tồn tại trên registry và có bằng chứng build/test/platform.
-2. PR chỉ thay image của đúng container/môi trường và đã qua cơ chế review yêu cầu.
-3. Merge/config commit thực tế chứa artifact được duyệt; Application đọc đúng nguồn đó.
-4. Manifest Argo CD render ra image D2, diff có phạm vi đúng và operation xử lý đúng revision.
-5. Deployment/Pod rollout tới D2, container ready và kiểm tra HTTP lab đạt yêu cầu.
-6. Có thể tạo PR rollback về D1 mà không thay cấu hình không liên quan.
+1. D2 belongs to the right repository, exists in the registry, and has build/test/platform evidence.
+2. The PR modified only the target container/environment's image and passed required reviews.
+3. The actual merge/config commit contains the approved artifact, and the Application reads that source.
+4. Argo CD renders manifests with image D2, a properly scoped diff, and the operation processes the right revision.
+5. Deployment/Pods roll out to D2, containers become ready, and lab HTTP checks pass.
+6. You can create a rollback PR to D1 without altering unrelated configuration.
 
-Khi dọn, dừng port-forward, xác định nguồn nào đang sở hữu Application và ngăn việc tạo lại qua nguồn đó. Chọn rõ giữ hay xóa Deployment/Service, đọc finalizer live và kiểm tra hành vi cascade của thao tác xóa. Chỉ dọn namespace lab khi không có tài nguyên cần giữ; credential registry/Git dùng chung và artifact cần cho rollback tiếp tục theo chính sách nền tảng.
+When cleaning up, stop port-forwarding, identify which source owns the Application, and prevent recreation through that source. Explicitly decide whether to preserve or delete the Deployment/Service, inspect live finalizers, and check deletion cascade behavior. Clean up the lab namespace only when no resources need to be retained; shared registry/Git credentials and artifacts needed for rollback continue under platform policy.

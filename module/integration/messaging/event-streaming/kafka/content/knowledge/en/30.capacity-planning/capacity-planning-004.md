@@ -1,309 +1,309 @@
-# Chọn số broker, controller và miền sự cố
+# Choosing Broker Count, Controller Count, and Failure Domains
 
-Hoạch định số node Kafka cần bắt đầu từ workload và failure scenario, sau đó mới chọn topology triển khai. **Broker** lưu partition replica và phục vụ produce/fetch traffic; **KRaft controller voter** quản lý metadata quorum và điều phối trạng thái cluster. Hai nhóm node có tải, tài nguyên và yêu cầu sẵn sàng khác nhau, vì vậy số broker không quyết định trực tiếp số controller.
+Planning Kafka node counts must start from workload and failure scenarios before selecting a deployment topology. **Brokers** store partition replicas and serve produce/fetch traffic; **KRaft controller voters** manage the metadata quorum and coordinate cluster state. These two node groups have different loads, resource profiles, and availability requirements, so the number of brokers does not directly dictate the number of controllers.
 
-Một cluster đủ dung lượng ở trạng thái bình thường vẫn có thể thiếu năng lực khi mất một broker hoặc cả Availability Zone (AZ). Capacity plan cần tính cả retention, replication factor, throughput, partition count, headroom phục hồi replica và phân bố failure domain. Bài này trình bày cách ước lượng số broker, chọn ba hay năm controller voter, bố trí broker/controller qua rack/AZ và kiểm chứng thiết kế trước khi đưa vào production.
+A cluster with adequate capacity under normal conditions can still become under-provisioned when losing a broker or an entire Availability Zone (AZ). A capacity plan must cover retention, replication factor, throughput, partition count, replica recovery headroom, and failure-domain distribution. This lesson explains how to estimate broker count, choose three or five controller voters, place brokers and controllers across racks/AZs, and validate the design before production rollout.
 
-## 1. Phân biệt broker, controller và failure domain
+## 1. Distinguishing Brokers, Controllers, and Failure Domains
 
-Kafka có hai vai trò chính trong kiến trúc KRaft:
+Kafka has two primary roles in the KRaft architecture:
 
-| Vai trò | Trách nhiệm | Tài nguyên chính |
+| Role | Responsibilities | Primary resources |
 |---|---|---|
-| Broker | Lưu topic-partition replica, nhận produce/fetch, phục vụ client và replica fetcher | Disk, network, CPU, memory, page cache |
-| Controller | Quản lý metadata log/quorum, broker registration, topic/partition metadata, ACL và thay đổi cluster | CPU, memory, disk metadata, network ổn định và latency thấp |
+| Broker | Stores topic-partition replicas, handles produce/fetch, serves clients and replica fetchers | Disk, network, CPU, memory, page cache |
+| Controller | Manages metadata log/quorum, broker registration, topic/partition metadata, ACLs, and cluster changes | CPU, memory, metadata disk, stable low-latency network |
 
-Broker chịu tải dữ liệu theo byte, record, request và partition. Controller chịu tải metadata theo số topic/partition, broker, ACL, cấu hình và tốc độ thay đổi metadata. Controller không lưu toàn bộ dữ liệu topic và không thay thế broker.
+Brokers carry data load proportional to bytes, records, requests, and partitions. Controllers carry metadata load proportional to topic/partition counts, brokers, ACLs, configurations, and metadata change rates. Controllers do not store full topic data and do not replace brokers.
 
-**Failure domain** là phạm vi hạ tầng có thể gặp sự cố chung:
+A **failure domain** is an infrastructure boundary that can fail simultaneously:
 
-- Process/node: một tiến trình hoặc máy chủ bị lỗi.
-- Rack: nguồn điện, switch hoặc top-of-rack network switch của một rack gặp sự cố.
-- Availability Zone (AZ): một vùng hạ tầng độc lập trong cloud hoặc data center.
-- Region/site: một vùng địa lý hoặc trung tâm dữ liệu lớn hơn.
+- Process/node: a single process or host fails.
+- Rack: power, switch, or top-of-rack network switch for a rack fails.
+- Availability Zone (AZ): an independent infrastructure zone in a cloud or data center.
+- Region/site: a larger geographic region or data center.
 
-Nếu các replica của cùng partition hoặc các controller voter cùng nằm trong một failure domain, một sự cố chung có thể làm mất nhiều bản sao hoặc mất quorum cùng lúc. Thiết kế phải phân bố replica và voter theo failure domain mà hệ thống cam kết chịu được.
+If replicas of the same partition or controller voters reside in the same failure domain, a single shared failure can take out multiple copies or break quorum simultaneously. The design must distribute replicas and voters across the failure domains the system commits to survive.
 
-## 2. Những câu hỏi cần trả lời trước khi đếm node
+## 2. Questions to Answer Before Counting Nodes
 
-Đừng bắt đầu bằng câu hỏi “cần bao nhiêu broker cho Kafka?”. Trước hết cần xác định:
+Do not start with "how many brokers does Kafka need?" First determine:
 
-1. Ingress throughput trung bình, đỉnh và burst là bao nhiêu byte/giây hoặc record/giây?
-2. Payload trung bình, p95/p99 size và tỷ lệ nén thực tế ra sao?
-3. Retention theo thời gian/dung lượng là bao lâu? Topic dùng delete retention hay compaction?
-4. Replication factor và `min.insync.replicas` cần bao nhiêu?
-5. Consumer đọc bao nhiêu lần, có nhiều consumer group cùng đọc một dữ liệu không?
-6. Số partition hiện tại và số partition dự kiến trong vòng đời cluster?
-7. Mục tiêu chịu lỗi là một broker, một rack hay một AZ?
-8. Sau khi mất failure domain, hệ thống có cần tiếp tục ghi và khôi phục đủ replication factor không?
-9. SLO về produce/fetch latency, throughput và thời gian phục hồi là gì?
-10. Có Kafka Connect, Kafka Streams, tiered storage, cross-region replication hoặc workload quản trị bổ sung không?
+1. What are the average, peak, and burst ingress throughputs in bytes/s or records/s?
+2. What are the average and p95/p99 payload sizes, and what is the actual compression ratio?
+3. What is the time/size retention? Do topics use delete retention or compaction?
+4. What replication factor and `min.insync.replicas` are required?
+5. How many times are data read, and do multiple consumer groups read the same data?
+6. What are current partition counts and projected partition counts over the cluster lifecycle?
+7. Is the fault-tolerance target one broker, one rack, or one AZ?
+8. After losing a failure domain, must the system continue accepting writes and restore full replication factor?
+9. What are the SLOs for produce/fetch latency, throughput, and recovery time?
+10. Are there Kafka Connect, Kafka Streams, tiered storage, cross-region replication, or additional administrative workloads?
 
-Các con số phải được đo trên payload và cấu hình production gần nhất có thể. Một bài benchmark chỉ dùng record nhỏ, không bật TLS, replication hoặc compression sẽ không phản ánh đúng năng lực cluster thực.
+Numbers must be measured using payloads and configurations as close to production as possible. A benchmark with small records and without TLS, replication, or compression will not reflect actual cluster capacity.
 
-## 3. Chọn số broker theo nhiều giới hạn
+## 3. Sizing Broker Count Across Multiple Constraints
 
-Số broker cần thỏa đồng thời nhiều dimension:
+Broker count must satisfy multiple dimensions simultaneously:
 
-| Dimension | Câu hỏi | Dấu hiệu giới hạn |
+| Dimension | Question | Limiting signs |
 |---|---|---|
-| Storage | Có đủ disk cho dữ liệu giữ lại, replica và recovery không? | Disk utilization cao, log directory sắp đầy |
-| Write throughput | Broker có nhận produce và replica write đủ nhanh không? | Produce latency, request queue, disk/network saturation |
-| Read throughput | Broker có phục vụ consumer fetch và follower fetch đủ nhanh không? | Fetch latency, network egress, page cache miss |
-| CPU | Có đủ CPU cho request, compression, TLS, checksum và background task không? | CPU saturation, request handler idle thấp, GC pressure |
-| Memory/page cache | Có đủ cache cho hot segment/index không? | Disk read tăng, page cache hit giảm, GC/heap pressure |
-| Partition capacity | Có thể quản lý số partition và leader phân bố hợp lý không? | Metadata/replica overhead, file descriptors, startup/recovery chậm |
-| Failure headroom | Sau khi mất broker/rack/AZ, phần còn lại có gánh được tải và phục hồi replica không? | N-1 hoặc AZ-loss scenario vượt capacity |
+| Storage | Is there enough disk for retained data, replicas, and recovery? | High disk utilization, log directories filling up |
+| Write throughput | Can brokers handle produce and replica writes fast enough? | Produce latency, request queues, disk/network saturation |
+| Read throughput | Can brokers serve consumer fetches and follower fetches fast enough? | Fetch latency, network egress, page cache misses |
+| CPU | Is there enough CPU for requests, compression, TLS, checksums, and background tasks? | CPU saturation, low request handler idle, GC pressure |
+| Memory/page cache | Is there enough cache for hot segments/indexes? | Increased disk reads, lower page cache hits, GC/heap pressure |
+| Partition capacity | Can partitions and leaders be managed and balanced cleanly? | Metadata/replica overhead, file descriptors, slow startup/recovery |
+| Failure headroom | After losing a broker/rack/AZ, can survivors absorb the load and rebuild replicas? | N-1 or AZ-loss scenarios exceed capacity |
 
-Số broker cuối cùng phải là giá trị lớn nhất trong các ước lượng theo storage, throughput, CPU, partition và failure scenario, sau đó kiểm chứng bằng benchmark. Chỉ tính storage thường cho kết quả thiếu vì Kafka có thể đầy CPU hoặc network trước khi disk đầy.
+Final broker count should be the maximum across estimates for storage, throughput, CPU, partitions, and failure scenarios, then validated via benchmarking. Sizing by storage alone often under-provisions because Kafka can exhaust CPU or network before disks fill up.
 
-Có một mức sàn về placement: nếu replication factor là `RF`, cần ít nhất `RF` broker khác nhau để đặt các replica của một partition trên broker riêng biệt. Nếu yêu cầu mỗi replica nằm ở một AZ độc lập, cần ít nhất `RF` AZ độc lập. Đây chỉ là điều kiện topology tối thiểu, không phải số broker đủ capacity.
+There is also a placement floor: with replication factor `RF`, you need at least `RF` distinct brokers to place a partition's replicas on separate brokers. If each replica must reside in an independent AZ, you need at least `RF` independent AZs. That is only a minimum topology constraint, not sufficient capacity.
 
-## 4. Ước lượng số broker theo storage
+## 4. Estimating Broker Count by Storage
 
-Với topic dùng retention theo thời gian, có thể ước lượng dung lượng log logic trước replication:
+For time-based retention topics, estimate logical log size before replication:
 
 \[
 L = W \times T
 \]
 
-Trong đó:
+Where:
 
-- `W`: tốc độ dữ liệu thực sự ghi vào log sau compression, tính bằng byte/giây.
-- `T`: thời gian retention, tính bằng giây.
-- `L`: dung lượng log logic của một bản sao trong khoảng retention.
+- `W`: actual compressed data rate written to the log, in bytes/second.
+- `T`: retention duration, in seconds.
+- `L`: logical log capacity of one copy over the retention window.
 
-Tổng dung lượng replica vật lý gần đúng:
+Approximate total physical replica storage:
 
 \[
 P = L \times RF \times G
 \]
 
-Trong đó:
+Where:
 
 - `RF`: replication factor.
-- `G`: hệ số tăng trưởng/dự phòng cho tăng traffic, retention drift, segment/index overhead và sai số ước lượng.
-- `P`: dung lượng dữ liệu replica cần chứa trên toàn cluster.
+- `G`: growth/reserve factor for traffic growth, retention drift, segment/index overhead, and estimation margin.
+- `P`: total replica data capacity required across the cluster.
 
-Nếu throughput đầu vào đo từ payload chưa nén, cần nhân với compression ratio thực tế trước khi tính storage. Ví dụ compression ratio 0,4 nghĩa là log bytes sau nén xấp xỉ 40% payload bytes trước nén; tỷ lệ này phụ thuộc codec, batch size và dữ liệu.
+If input throughput is measured from uncompressed payloads, multiply by the actual compression ratio before calculating storage. For instance, a compression ratio of 0.4 means compressed log bytes are roughly 40% of uncompressed payload bytes; this ratio depends on codec, batch size, and data.
 
-### Dung lượng usable trên mỗi broker
+### Usable Capacity Per Broker
 
-Không nên dùng 100% dung lượng disk danh nghĩa làm capacity cho log. Cần chừa khoảng trống cho:
+Do not treat 100% of nominal disk space as usable log capacity. Reserve space for:
 
-- Reassignment và phục hồi replica sau sự cố.
-- Segment mới, index, checkpoint và file tạm.
-- Compaction và log cleanup.
-- Tăng trưởng ngoài dự báo.
-- Mất cân bằng partition/replica giữa broker.
-- Thời gian vận hành để xử lý disk gần đầy mà không phải di chuyển dữ liệu khẩn cấp.
+- Reassignment and post-failure replica recovery.
+- New segments, indexes, checkpoints, and temporary files.
+- Compaction and log cleanup.
+- Unexpected traffic growth.
+- Partition/replica imbalance across brokers.
+- Operational response time to address filling disks without emergency data movement.
 
-Gọi:
+Let:
 
-- `C`: dung lượng log directory khả dụng trên một broker sau khi trừ OS/system reserve.
-- `U`: mức sử dụng disk mục tiêu tối đa trong trạng thái phục hồi đã tính đến, ví dụ 0,65.
-- `F`: số broker dự kiến có thể mất trong failure scenario.
+- `C`: usable log directory capacity on one broker after OS/system reserves.
+- `U`: maximum target disk utilization in the planned recovery state, e.g., 0.65.
+- `F`: number of brokers expected to be lost in the failure scenario.
 
-Số broker tối thiểu theo storage gần đúng:
+Approximate minimum brokers by storage:
 
 \[
 N_{storage} = \left\lceil\frac{P}{C \times U}\right\rceil + F
 \]
 
-Công thức cộng `F` để phần broker còn lại vẫn có thể chứa tổng replica sau khi mất `F` broker và tái tạo các bản sao bị mất. Đây là mô hình cân bằng đơn giản; với AZ/rack failure cần thay `F` bằng số broker mất trong failure domain lớn nhất hoặc kiểm tra trực tiếp số broker còn lại.
+Adding `F` ensures the surviving brokers can still hold all replicas after losing `F` brokers and rebuild lost copies. This is a simplified balanced model; for AZ/rack failures, replace `F` with the brokers lost in the largest failure domain or verify surviving broker capacity directly.
 
-Nếu chỉ cần capacity steady-state và chấp nhận chưa khôi phục đủ replication factor ngay sau sự cố, có thể tính thêm một con số không có `+F`, nhưng production plan nên nêu rõ thời gian chấp nhận chạy dưới replication factor mục tiêu.
+If only steady-state capacity is required and operating below the target replication factor immediately after an incident is acceptable, you can compute a figure without `+F`, though a production plan should explicitly state how long degraded replication is tolerated.
 
-### Ví dụ tính storage cho broker
+### Broker Storage Calculation Example
 
-Giả sử:
+Suppose:
 
-| Thông số | Giá trị giả định |
+| Parameter | Assumed value |
 |---|---:|
-| Ingress sau compression | 100 MB/s |
-| Retention | 7 ngày |
+| Post-compression ingress | 100 MB/s |
+| Retention | 7 days |
 | Replication factor | 3 |
-| Growth/reserve factor | 1,2 |
-| Log disk khả dụng mỗi broker | 12 TB |
+| Growth/reserve factor | 1.2 |
+| Usable log disk per broker | 12 TB |
 | Target utilization | 65% |
-| Failure scenario | Mất 1 broker |
+| Failure scenario | Loss of 1 broker |
 
-Các đơn vị MB/TB trong ví dụ dùng hệ thập phân (1 TB = 1.000 GB); nếu dùng MiB/TiB, hãy đổi nhất quán trong toàn bộ phép tính.
+MB/TB units in this example are decimal (1 TB = 1,000 GB); if using MiB/TiB, convert consistently throughout.
 
-Dung lượng logic giữ lại:
+Retained logical capacity:
 
 \[
-L = 100\ MB/s \times 604{,}800\ s = 60.48\ TB
+L = 100\ MB/s \times 604,800\ s = 60.48\ TB
 \]
 
-Dung lượng replica toàn cluster có tính growth factor:
+Cluster-wide replica capacity including growth factor:
 
 \[
 P = 60.48 \times 3 \times 1.2 = 217.728\ TB
 \]
 
-Usable target mỗi broker:
+Usable target per broker:
 
 \[
 C \times U = 12 \times 0.65 = 7.8\ TB
 \]
 
-Số broker cần để chịu mất một broker:
+Brokers needed to survive losing one broker:
 
 \[
 N_{storage} = \left\lceil\frac{217.728}{7.8}\right\rceil + 1
             = 28 + 1 = 29\ brokers
 \]
 
-Với 29 broker, nếu mất một broker và phân phối lại replica đều trên 28 broker còn lại, tổng dung lượng target là `28 × 7,8 = 218,4 TB`, vừa đủ cho 217,728 TB theo giả định. Thực tế cần thêm headroom nếu partition size lệch nhiều, compaction tạo write amplification hoặc thời gian retention dao động.
+With 29 brokers, if one broker is lost and replicas redistribute evenly across the 28 survivors, total target capacity is `28 × 7.8 = 218.4 TB`, just enough for 217.728 TB under these assumptions. In practice, add more headroom if partition sizes vary widely, compaction causes write amplification, or retention fluctuates.
 
-Đây mới là kết quả theo storage và failure của một broker. Nếu cần chịu mất cả AZ chứa nhiều broker, phải tính lại theo số broker còn lại sau khi mất AZ; không thể dùng kết quả 29 broker này làm cam kết chịu lỗi AZ.
+This result only covers storage and a single-broker failure. If the cluster must survive losing an entire AZ containing multiple brokers, recalculate based on surviving brokers after an AZ loss; you cannot use this 29-broker figure as an AZ-failure guarantee.
 
-## 5. Tính storage cho topic compacted
+## 5. Calculating Storage for Compacted Topics
 
-Với topic có `cleanup.policy=compact`, phép tính `ingress × retention time` có thể phóng đại dung lượng live state vì Kafka giữ phiên bản mới nhất theo key và dọn các phiên bản cũ theo tiến trình compaction.
+For topics with `cleanup.policy=compact`, `ingress × retention time` can overstate live state size because Kafka retains the latest version per key and removes older versions via compaction.
 
-Ước lượng cần dựa trên:
+Estimation should be based on:
 
-- Số key duy nhất và kích thước value/header trung bình.
-- Tỷ lệ key update mỗi ngày.
-- Tốc độ tombstone và `delete.retention.ms`.
-- Compaction lag, segment size và thời gian cleanup.
-- Các segment chưa được compact và dung lượng tạm thời trong lúc compaction.
-- Replication factor và recovery headroom.
+- Number of unique keys and average value/header size.
+- Daily key update rate.
+- Tombstone rate and `delete.retention.ms`.
+- Compaction lag, segment size, and cleanup cadence.
+- Uncompacted segments and temporary space during compaction.
+- Replication factor and recovery headroom.
 
-Với compacted topic, cần đo kích thước log thực sau các chu kỳ compaction trong môi trường đại diện. Không giả định compaction giữ đúng một record nhỏ cho mỗi key ngay lập tức; dữ liệu cũ có thể vẫn còn trong segment chưa compact.
+For compacted topics, measure actual log size across compaction cycles in a representative environment. Do not assume compaction immediately shrinks every key to a single small record; old data remains in uncompacted segments.
 
-Topic dùng `compact,delete` cần tính cả retention time/size và compaction behavior. Topic tiered storage cũng cần tách local disk cache khỏi remote object storage capacity/cost; dữ liệu remote không biến mất khỏi bài toán retention và recovery.
+Topics using `compact,delete` need both retention time/size and compaction behavior accounted for. Tiered-storage topics must also separate local disk cache from remote object storage capacity/cost; remote data does not disappear from retention and recovery planning.
 
-## 6. Ước lượng broker theo write throughput
+## 6. Estimating Brokers by Write Throughput
 
-Gọi `W` là ingress bytes/giây đã được đo ở định dạng broker log, `RF` là replication factor. Một ước lượng aggregate đơn giản:
+Let `W` be ingress bytes/second measured in broker log format and `RF` be the replication factor. A simple aggregate estimate:
 
-- Leader append khoảng `W` byte/giây.
-- Follower replica append thêm khoảng `W × (RF - 1)` byte/giây trên toàn cluster.
-- Tổng disk write do replication xấp xỉ `W × RF`, chưa tính compaction, index, checkpoint và write amplification.
+- Leaders append about `W` bytes/second.
+- Follower replicas append an additional `W × (RF - 1)` bytes/second cluster-wide.
+- Total disk writes from replication are roughly `W × RF`, excluding compaction, indexes, checkpoints, and write amplification.
 
-Với ví dụ `W = 100 MB/s`, `RF = 3`, aggregate disk write xấp xỉ 300 MB/s. Nếu phân phối đều trên 29 broker thì trung bình lý thuyết khoảng 10,3 MB/s/broker. Con số trung bình này không phản ánh hotspot, partition leader skew, replication placement hoặc peak traffic.
+With `W = 100 MB/s` and `RF = 3`, aggregate disk writes are roughly 300 MB/s. Spread evenly across 29 brokers, the theoretical average is about 10.3 MB/s/broker. This average does not reflect hotspots, partition leader skew, replica placement, or peak traffic.
 
-### Capacity theo throughput và N-1
+### Capacity by Throughput and N-1
 
-Gọi `D_w` là tổng disk-write demand toàn cluster trong failure scenario. Ở trạng thái bình thường, nó xấp xỉ `W × RF`; nếu cần phục hồi replica trong thời hạn `RTO`, cộng thêm throughput tái tạo replica `D_recovery` (dung lượng replica bị mất chia cho thời gian phục hồi mục tiêu), cùng các write amplification khác. Gọi `S_w` là disk-write throughput an toàn đã benchmark của một broker trong cấu hình thực tế (đã bật TLS, replication, compression, acks và workload tương tự production). Nếu cần chịu mất `F` broker, số broker cần thỏa:
+Let `D_w` be total cluster disk-write demand in the failure scenario. In normal state, it is roughly `W × RF`; if replicas must be rebuilt within `RTO`, add replica rebuild throughput `D_recovery` (lost replica size divided by target recovery time) plus other write amplification. Let `S_w` be the safe benchmarked disk-write throughput of one broker in a realistic configuration (with TLS, replication, compression, acks, and production-like workload enabled). To tolerate losing `F` brokers, broker count must satisfy:
 
 \[
 N_{write} \geq \left\lceil\frac{D_w}{S_w}\right\rceil + F
 \]
 
-Đây là ước lượng tổng hợp, không phải bảo đảm tuyến tính. Leader distribution và follower fetch có thể khiến một broker chịu tải cao hơn trung bình; nên kiểm tra max broker utilization trong benchmark và mô phỏng broker failure.
+This is an aggregate estimate, not a linear guarantee. Leader distribution and follower fetches can load one broker higher than average; check maximum broker utilization in benchmarks and broker-failure simulations.
 
-### Network không chỉ có ingress
+### Network Is Not Just Ingress
 
-Mỗi broker có thể đồng thời:
+Each broker may simultaneously:
 
-- Nhận produce traffic từ producer tới partition leader.
-- Gửi replica data tới follower broker.
-- Nhận replica data từ leader nếu đang là follower.
-- Gửi fetch data tới consumer group.
-- Nhận request metadata, admin và coordinator traffic.
-- Phục vụ cross-cluster replication hoặc tiered storage nếu có.
+- Receive produce traffic from producers to partition leaders.
+- Send replica data to follower brokers.
+- Receive replica data from leaders when acting as a follower.
+- Send fetch data to consumer groups.
+- Handle metadata, admin, and coordinator traffic.
+- Serve cross-cluster replication or tiered storage if configured.
 
-Aggregate inter-broker replication bytes ở mức cluster có thể ước lượng khoảng `W × (RF - 1)` cho luồng append mới, nhưng network interface của từng broker vừa gửi vừa nhận. Cần cộng consumer egress và các luồng khác, đồng thời benchmark full-duplex bandwidth, packet rate, TLS CPU và network latency.
+Aggregate inter-broker replication bytes at the cluster level can be estimated at roughly `W × (RF - 1)` for new appends, while each broker's NIC simultaneously sends and receives. Add consumer egress and other flows, and benchmark full-duplex bandwidth, packet rate, TLS CPU, and network latency.
 
-Không lấy ingress trung bình chia số broker làm network capacity. Broker đang giữ nhiều leader hoặc follower của partition lớn có thể có network load cao hơn nhiều.
+Do not take average ingress divided by broker count as network capacity. Brokers hosting many leaders or followers of large partitions can experience much higher network load.
 
-## 7. Tính read throughput và số consumer
+## 7. Calculating Read Throughput and Consumer Count
 
-Consumer đọc từ leader hoặc follower tùy cấu hình/version và cơ chế fetch. Một topic được nhiều consumer group đọc sẽ tạo nhiều lượt egress; retention không nhân lên theo số group nhưng network/disk read có thể tăng đáng kể.
+Consumers read from leaders or followers depending on configuration/version and fetch settings. A topic read by multiple consumer groups generates multiple egress streams; retention does not multiply by group count, but network/disk reads can increase substantially.
 
-Ước lượng read demand:
+Estimated read demand:
 
 \[
 R_{total} \approx W \times G_c \times A
 \]
 
-Trong đó:
+Where:
 
-- `G_c`: số consumer group độc lập đọc toàn bộ luồng.
-- `A`: hệ số đọc lại/replay hoặc amplification do consumer đọc lại nhiều lần.
+- `G_c`: number of independent consumer groups reading the full stream.
+- `A`: replay/re-read amplification factor when consumers re-read data.
 
-Đây là ước lượng đơn giản cho workload mà mỗi group đọc gần như toàn bộ dữ liệu. Nếu consumer filter hoặc chỉ đọc một phần partition, dùng số byte fetch thực tế thay thế.
+This is a simple estimate for workloads where each group reads nearly all data. If consumers filter or read only a subset of partitions, substitute actual fetched bytes.
 
-Nếu `S_r` là read egress throughput an toàn đã benchmark trên một broker, có thể ước lượng thêm:
+If `S_r` is safe benchmarked read egress throughput per broker, you can additionally estimate:
 
 \[
 N_{read} \geq \left\lceil\frac{R_{total}}{S_r}\right\rceil + F
 \]
 
-`S_r` phải được đo với số consumer group, TLS, compression, page-cache behavior và fetch pattern gần production. Nếu consumer đọc follower hoặc có rack-aware/follower fetching, phân bố read load sẽ khác so với chỉ đọc leader.
+`S_r` must be measured with production-like consumer group counts, TLS, compression, page-cache behavior, and fetch patterns. If consumers fetch from followers via rack-aware/follower fetching, read load distributes differently than leader-only reads.
 
-Tính capacity broker theo network egress và disk/page-cache read, không chỉ theo write. Consumer chậm có thể tạo lag lớn nhưng không nhất thiết làm broker CPU cao; nhiều group đọc cùng topic có thể làm network egress tăng mạnh.
+Size brokers for network egress and disk/page-cache reads, not writes alone. Slow consumers can build large lag without necessarily spiking broker CPU; many groups reading the same topic can drive heavy network egress.
 
-## 8. Số partition ảnh hưởng số broker thế nào?
+## 8. How Does Partition Count Affect Broker Count?
 
-Partition quyết định đơn vị song song của Kafka. Số partition ảnh hưởng:
+Partitions define Kafka's unit of parallelism. Partition count affects:
 
-- Số task/consumer có thể xử lý song song.
-- Số leader và replica phân phối lên broker.
-- Số log segment, index, file descriptor và metadata.
-- Thời gian leader election, reassignment, recovery và startup.
-- Memory và CPU overhead trên broker/controller.
+- Number of tasks/consumers that can process concurrently.
+- Distribution of leaders and replicas across brokers.
+- Number of log segments, indexes, file descriptors, and metadata entries.
+- Leader election, reassignment, recovery, and startup times.
+- Memory and CPU overhead on brokers and controllers.
 
-Không có một con số partition-per-broker cố định đúng cho mọi phiên bản và workload. Một broker mạnh có thể xử lý nhiều partition nhỏ; một broker có partition lớn, nhiều connection hoặc compaction nặng có thể chạm giới hạn sớm hơn.
+There is no fixed safe partition-per-broker limit that applies to all versions and workloads. A powerful broker can handle many small partitions; a broker with large partitions, many connections, or heavy compaction can hit limits much earlier.
 
-### Tính partition theo consumer parallelism
+### Sizing Partitions by Consumer Parallelism
 
-Với consumer group truyền thống, một partition chỉ được assign cho tối đa một consumer member tại một thời điểm. Nếu cần tối đa `C` consumer active để xử lý một topic, số partition của topic thường cần ít nhất `C`, nếu workload phân phối đều và consumer có đủ capacity.
+In a traditional consumer group, a partition is assigned to at most one consumer member at a time. If up to `C` active consumers are needed to process a topic, the topic typically needs at least `C` partitions, assuming even workload distribution and sufficient consumer capacity.
 
-Ví dụ cần 12 consumer worker active cho `orders.events`, topic có thể cần ít nhất 12 partition. Nhưng nếu mỗi partition throughput quá lớn hoặc key skew nặng, 12 partition chưa chắc đủ throughput. Nếu chỉ có 4 partition, tăng consumer member lên 12 không tạo thêm parallelism cho topic đó.
+For example, if `orders.events` needs 12 active consumer workers, the topic likely needs at least 12 partitions. However, if per-partition throughput is too high or key skew is severe, 12 partitions may still lack throughput capacity. Conversely, with only 4 partitions, scaling consumer members to 12 creates no extra parallelism for that topic.
 
-Với Kafka Share Groups, nhiều consumer có thể xử lý record trong cùng partition theo record lock, nhưng vẫn phải sizing partition, broker và lock/in-flight capacity theo semantics riêng. Không áp dụng máy móc quy tắc consumer group truyền thống cho share group.
+With Kafka Share Groups, multiple consumers can process records within the same partition via record locking, but partitions, brokers, and lock/in-flight capacity must still be sized according to their specific semantics. Do not mechanically apply traditional consumer group rules to share groups.
 
-### Partition không phải nút tăng tốc miễn phí
+### Partitions Are Not a Free Speedup Button
 
-Tăng partition có thể tăng parallelism nhưng cũng tăng:
+Increasing partitions improves potential parallelism but also increases:
 
-- Metadata và controller workload.
-- Số replica log, segment, index và file handle.
-- Reassignment/recovery work.
-- Số batch/connection/leader distribution cần producer quản lý.
-- Overhead consumer assignment và state store/task nếu dùng Kafka Streams.
+- Metadata and controller workload.
+- Replica logs, segments, indexes, and file handles.
+- Reassignment and recovery work.
+- Number of batches/connections/leader distributions producers must manage.
+- Consumer assignment overhead and state stores/tasks when using Kafka Streams.
 
-Chọn partition count theo throughput cần thiết, consumer parallelism, ordering/key cardinality và operational budget. Không tạo hàng chục nghìn partition chỉ để “dự phòng” nếu chưa có benchmark và kế hoạch vận hành.
+Choose partition counts based on required throughput, consumer parallelism, ordering/key cardinality, and operational budget. Do not create tens of thousands of partitions merely "just in case" without benchmarks and an operational plan.
 
-## 9. Tính số broker theo failure headroom
+## 9. Sizing Broker Count by Failure Headroom
 
-Capacity phải được kiểm tra ở cả hai trạng thái:
+Capacity must be verified in both states:
 
-1. Cluster bình thường, mọi broker hoạt động.
-2. Cluster mất một broker hoặc một failure domain nhưng workload vẫn cần đáp ứng SLO đã cam kết.
+1. Healthy cluster with all brokers operating.
+2. Cluster missing one broker or one failure domain while the workload must still meet committed SLOs.
 
-Nếu mỗi broker có safe capacity `S`, tổng demand là `D`, cần chịu mất `F` broker và phân phối đều, điều kiện đơn giản:
+If each broker has safe capacity `S`, total demand is `D`, the cluster must survive losing `F` brokers, and load is evenly distributed, the simple condition is:
 
 \[
 N \geq \left\lceil\frac{D}{S}\right\rceil + F
 \]
 
-Ví dụ demand cần 8 broker ở mức safe utilization; nếu phải chịu mất một broker mà vẫn giữ capacity, cần tối thiểu 9 broker theo mô hình tuyến tính. Nếu chịu mất ba broker cùng một AZ, cần cộng số broker bị mất trong AZ đó, không chỉ cộng 1.
+For example, if demand requires 8 brokers at safe utilization and the cluster must survive losing one broker while keeping full capacity, a minimum of 9 brokers is required under a linear model. If three brokers in one AZ can be lost together, add the number of brokers lost in that AZ, not just 1.
 
-Đây là điều kiện về capacity, không tự bảo đảm partition có leader/replica khả dụng. Replica assignment, rack awareness, ISR, `min.insync.replicas` và controller quorum phải được thiết kế riêng.
+This is a capacity condition and does not by itself guarantee partition leader/replica availability. Replica assignment, rack awareness, ISR, `min.insync.replicas`, and controller quorum must be designed separately.
 
-### Normal utilization phải thấp hơn giới hạn sau sự cố
+### Normal Utilization Must Sit Below the Post-Failure Limit
 
-Nếu cluster có (N) broker và mất một broker, demand vốn phân bố trên (N) node sẽ dồn lên (N-1) node. Mức sử dụng trung bình tăng theo hệ số:
+If a cluster has \(N\) brokers and loses one, demand previously spread across \(N\) nodes shifts onto \(N-1\) nodes. Average utilization increases by:
 
 \[
 \text{Failover multiplier} = \frac{N}{N-1}
 \]
 
-Ví dụ 6 broker, khi mất một broker, tải trung bình trên mỗi broker còn lại tăng khoảng 20% so với trạng thái bình thường (`6/5 = 1,2`). Vì vậy, nếu safe utilization tối đa là 70% trong trạng thái failover, normal utilization nên không vượt khoảng `70% × 5/6 = 58,3%` theo giả định phân bố đều.
+For example, with 6 brokers, losing one increases average load on each remaining broker by about 20% compared to normal (`6/5 = 1.2`). Therefore, if maximum safe utilization during failover is 70%, normal utilization should not exceed roughly `70% × 5/6 = 58.3%` assuming uniform distribution.
 
-Thực tế có partition leader và key skew không đồng đều. Cần kiểm tra broker chịu tải cao nhất, không chỉ average utilization.
+In reality, partition leaders and key skew are uneven. Always check the highest-loaded broker, not just average utilization.
 
-## 10. Chọn ba hay năm controller voter?
+## 10. Choosing Three or Five Controller Voters?
 
-KRaft dùng Raft quorum để replicate metadata log. Số voter cần là số lẻ để tối ưu số node có thể mất mà vẫn giữ majority.
+KRaft uses a Raft quorum to replicate the metadata log. Voter counts should be odd numbers to maximize tolerated node failures while maintaining a majority.
 
-Với `V` voter:
+With `V` voters:
 
 \[
 \text{Majority} = \left\lfloor\frac{V}{2}\right\rfloor + 1
@@ -313,98 +313,98 @@ Với `V` voter:
 \text{Tolerated voter failures} = \left\lfloor\frac{V-1}{2}\right\rfloor
 \]
 
-| Controller voter | Majority cần | Số voter có thể mất mà vẫn còn quorum |
+| Controller voters | Majority required | Voters that can be lost while keeping quorum |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 | 7 | 4 | 3 |
 
-### Ba controller voter
+### Three Controller Voters
 
-Ba voter là lựa chọn production phổ biến:
+Three voters is the standard production choice:
 
-- Chịu được một voter/node lỗi mà vẫn còn majority.
-- Có thể bố trí một voter trên mỗi AZ trong triển khai ba AZ.
-- Chi phí hạ tầng và metadata replication thấp hơn năm voter.
-- Phù hợp với phần lớn cluster có metadata workload thông thường.
+- Tolerates one voter/node failure while keeping majority.
+- Places one voter in each AZ in a three-AZ deployment.
+- Lower infrastructure and metadata replication cost than five voters.
+- Suitable for most clusters with typical metadata workloads.
 
-Nếu một voter bị mất trong cluster ba voter, hai voter còn lại vẫn tạo được majority. Nếu mất hai voter, quorum không thể commit metadata mới.
+If one voter is lost in a three-voter cluster, the two remaining voters still form a majority. If two voters are lost, the quorum cannot commit new metadata.
 
-Một voter chỉ phù hợp cho development/test hoặc môi trường không yêu cầu HA; mất node duy nhất đồng nghĩa mất quorum metadata.
+One voter is only suitable for development/testing or non-HA environments; losing the single node means losing metadata quorum.
 
-### Năm controller voter
+### Five Controller Voters
 
-Năm voter tăng khả năng chịu lỗi node lên hai voter và có thể phù hợp khi yêu cầu availability cao hơn hoặc failure domain phức tạp. Đổi lại:
+Five voters increase node failure tolerance to two voters and may fit higher-availability requirements or complex failure domains. Trade-offs include:
 
-- Thêm node, network và chi phí vận hành.
-- Metadata replication phải duy trì thêm follower.
-- Quorum cần ba voter để commit.
-- Không tự tăng throughput produce/fetch vì controller không phục vụ partition data.
+- Additional nodes, network, and operational cost.
+- Metadata replication must maintain additional followers.
+- Quorum requires three voters to commit.
+- Does not increase produce/fetch throughput because controllers do not serve partition data.
 
-Không tăng lên năm voter chỉ vì cluster có nhiều broker. Quyết định dựa trên failure requirement, metadata workload, latency và topology failure domain.
+Do not scale to five voters simply because the cluster has many brokers. Base the decision on failure requirements, metadata workload, latency, and failure-domain topology.
 
-### Vì sao không chọn thật nhiều controller?
+### Why Not Choose Very Many Controllers?
 
-Thêm voter không làm quorum “khỏe hơn” vô hạn. Majority tăng, số follower cần replicate tăng và metadata commit chịu thêm phụ thuộc vào mạng/độ trễ quorum. Thực tế thường dùng ba hoặc năm voter; hơn năm cần lý do rõ ràng và benchmark theo release/kiến trúc cụ thể.
+Adding voters does not make quorum infinitely "stronger." Majority size grows, more followers require replication, and metadata commits become more sensitive to network/quorum latency. In practice, three or five voters are normally used; going beyond five requires explicit justification and benchmarking on the target release and architecture.
 
-## 11. Controller count không phụ thuộc trực tiếp vào broker count
+## 11. Controller Count Does Not Scale Directly with Broker Count
 
-Một cluster có 6 broker hoặc 60 broker vẫn có thể dùng 3 controller voter nếu metadata workload và failure requirement phù hợp. Số controller không phải phép chia số broker cho một tỷ lệ cố định.
+A cluster with 6 brokers or 60 brokers can still use 3 controller voters if metadata workload and failure requirements match. Controller count is not broker count divided by a fixed ratio.
 
-Controller sizing cần xét:
+Controller sizing should evaluate:
 
-- Số topic và partition.
-- Số broker và tốc độ broker registration/fencing.
-- Số ACL, quota và dynamic configuration.
-- Tần suất tạo/xóa topic, tăng partition, thay assignment và config.
-- Kích thước metadata log/snapshot.
-- Thời gian startup/recovery và tốc độ replay metadata.
-- CPU, heap/GC và network latency giữa voter.
+- Number of topics and partitions.
+- Number of brokers and broker registration/fencing rate.
+- Number of ACLs, quotas, and dynamic configurations.
+- Frequency of topic creation/deletion, partition expansion, reassignments, and config changes.
+- Metadata log and snapshot sizes.
+- Startup/recovery time and metadata replay speed.
+- CPU, heap/GC, and network latency among voters.
 
-Nếu metadata workload tăng mạnh, cần xem controller CPU/memory, commit/election latency, metadata log và startup time. Thêm broker không phải cách trực tiếp giải quyết controller bottleneck; thêm controller voter cũng không nhất thiết cải thiện metadata latency nếu nguyên nhân là disk/network hoặc controller process quá tải.
+If metadata load rises sharply, examine controller CPU/memory, commit/election latency, metadata logs, and startup times. Adding brokers does not directly resolve a controller bottleneck; adding controller voters also will not improve metadata latency if the root cause is slow disk/network or an overloaded controller process.
 
-## 12. Dedicated controller hay combined broker/controller?
+## 12. Dedicated Controllers vs. Combined Broker/Controller Nodes?
 
-KRaft hỗ trợ các node chạy role riêng hoặc kết hợp:
+KRaft supports running dedicated or combined roles:
 
-| Mô hình | Cấu hình role | Ưu điểm | Hạn chế |
+| Model | Role config | Pros | Cons |
 |---|---|---|---|
-| Dedicated broker | `process.roles=broker` | Tách data-plane khỏi control-plane | Cần node riêng cho controller |
-| Dedicated controller | `process.roles=controller` | Controller không tranh disk/network data với broker | Thêm hạ tầng và vận hành |
-| Combined node | `process.roles=broker,controller` | Ít node, đơn giản cho dev/test hoặc cluster nhỏ | Broker load có thể ảnh hưởng quorum; khó scale role độc lập |
+| Dedicated broker | `process.roles=broker` | Separates data plane from control plane | Requires separate nodes for controllers |
+| Dedicated controller | `process.roles=controller` | Controllers do not contend with broker data disk/network | Adds infrastructure and operational footprint |
+| Combined node | `process.roles=broker,controller` | Fewer nodes, simpler for dev/test or small clusters | Broker load can impact quorum; roles cannot scale independently |
 
-### Production nên tách role khi có yêu cầu sẵn sàng cao
+### Production Should Separate Roles for High Availability
 
-Dedicated controller có các lợi ích:
+Dedicated controllers provide these benefits:
 
-- Broker CPU/disk/network spike ít ảnh hưởng controller quorum.
-- Có thể scale broker theo data throughput mà không tăng voter count.
-- Có thể bảo trì broker mà không tác động trực tiếp controller process.
-- Dễ đặt controller voter vào các AZ/failure domain riêng.
+- Broker CPU/disk/network spikes are less likely to affect controller quorum.
+- Brokers can scale with data throughput without changing voter count.
+- Broker maintenance can proceed without directly impacting controller processes.
+- Controller voters can be placed cleanly across separate AZs/failure domains.
 
-Combined mode vẫn được hỗ trợ và có thể phù hợp lab, development hoặc deployment nhỏ có giới hạn. Với production lớn/quan trọng, dedicated controller thường giúp tách failure và resource contention tốt hơn.
+Combined mode remains supported and can fit labs, development, or small constrained deployments. For large or critical production clusters, dedicated controllers generally provide better failure and resource isolation.
 
-Việc chuyển từ combined sang dedicated không nên coi là chỉ đổi `process.roles` rồi restart. Đây là thay đổi topology cluster cần quy trình migration/upgrade phù hợp với Kafka version, quorum type và storage metadata hiện tại.
+Moving from combined to dedicated should not be treated as merely changing `process.roles` and restarting. It is a cluster topology change requiring a migration/upgrade procedure matched to your Kafka version, quorum type, and existing metadata storage.
 
-## 13. Kích thước phần cứng controller
+## 13. Controller Hardware Sizing
 
-Controller không lưu partition data nên disk thường nhỏ hơn broker nhiều, nhưng không có nghĩa có thể chạy trên máy yếu hoặc storage tạm thời.
+Controllers do not store partition data, so their disks are much smaller than broker disks, but that does not mean they can run on weak machines or ephemeral storage.
 
-Ưu tiên:
+Prioritize:
 
-- CPU đủ cho metadata request, Raft, snapshot và recovery.
-- Memory/heap đủ để giữ metadata image và tránh GC pause kéo dài.
-- SSD bền vững, latency thấp cho metadata log và snapshot.
-- Network ổn định, latency thấp giữa controller voter và broker.
-- Đồng hồ đồng bộ và process được giám sát.
-- Disk/metadata directory không nằm trên ephemeral storage nếu mất node đồng nghĩa mất trạng thái cần phục hồi.
+- Sufficient CPU for metadata requests, Raft, snapshots, and recovery.
+- Sufficient memory/heap to hold the metadata image and avoid long GC pauses.
+- Durable, low-latency SSDs for metadata logs and snapshots.
+- Stable, low-latency networking among controller voters and brokers.
+- Synchronized clocks and process monitoring.
+- Ensuring metadata directories are not on ephemeral storage where losing a node destroys recoverable state.
 
-Không dùng controller để chạy workload ứng dụng nặng, batch job hoặc monitoring stack có thể làm CPU/disk/network giật cục. Sizing vCPU/RAM cụ thể phụ thuộc số partition/broker và metadata churn; benchmark/soak test theo scale mục tiêu thay vì dùng một cấu hình cố định cho mọi cluster.
+Do not co-locate heavy application workloads, batch jobs, or monitoring stacks on controller hosts where CPU/disk/network jitter can occur. Specific vCPU/RAM sizing depends on partition/broker counts and metadata churn; benchmark and soak-test at target scale instead of using one fixed spec for every cluster.
 
-## 14. Bố trí controller voter qua ba Availability Zone
+## 14. Placing Controller Voters Across Three Availability Zones
 
-Với ba voter và ba AZ, cách bố trí đơn giản là một voter mỗi AZ:
+With three voters and three AZs, the straightforward layout is one voter per AZ:
 
 ```text
 AZ-a                 AZ-b                 AZ-c
@@ -412,13 +412,13 @@ Controller 100       Controller 101       Controller 102
      voter                voter                voter
 ```
 
-Khi một AZ mất, còn hai voter trong hai AZ khác, vẫn có majority 2/3. Khi mất hai AZ, chỉ còn một voter và quorum không thể commit metadata.
+If one AZ fails, two voters remain in the other two AZs, maintaining a 2/3 majority. If two AZs fail, only one voter remains and quorum cannot commit metadata.
 
-Không đặt hai trong ba voter cùng một AZ nếu mục tiêu là chịu được bất kỳ một AZ outage. Nếu hai voter nằm cùng AZ, mất AZ đó sẽ làm mất majority ngay cả khi AZ còn lại vẫn hoạt động.
+Never place two of three voters in the same AZ if the goal is surviving any single-AZ outage. If two voters share an AZ, losing that AZ breaks majority even though the remaining AZ is healthy.
 
-### Năm voter trên ba AZ
+### Five Voters Across Three AZs
 
-Một phân bố có thể là 2-2-1:
+A possible layout is 2-2-1:
 
 ```text
 AZ-a: 2 voters
@@ -426,13 +426,13 @@ AZ-b: 2 voters
 AZ-c: 1 voter
 ```
 
-Mất bất kỳ một AZ trong bố trí này vẫn còn ít nhất ba voter và giữ majority 3/5. Tuy nhiên, mất hai AZ có thể để lại chỉ một hoặc hai voter, không đủ majority. Năm voter tăng khả năng chịu lỗi node nhưng không tự động đồng nghĩa chịu được hai AZ outage; điều đó phụ thuộc cách phân bố voter và số AZ độc lập.
+Losing any single AZ in this layout leaves at least three voters and preserves a 3/5 majority. However, losing two AZs can leave only one or two voters, which is short of majority. Five voters increase node-level fault tolerance, which does not automatically mean surviving two AZ outages; that depends on voter distribution and the number of independent AZs.
 
-## 15. Bố trí broker replica qua rack/AZ
+## 15. Placing Broker Replicas Across Racks/AZs
 
-Broker nên được phân bố qua các failure domain và cấu hình rack identity bằng `broker.rack` khi dùng rack-aware replica assignment.
+Brokers should be distributed across failure domains and configured with rack identity via `broker.rack` when using rack-aware replica assignment.
 
-Ví dụ ba AZ, replication factor 3:
+Example with three AZs and replication factor 3:
 
 ```text
 Topic: orders.events, partition 0, RF=3
@@ -442,11 +442,11 @@ AZ-b / rack-b: broker 5 -> replica 1
 AZ-c / rack-c: broker 9 -> replica 2
 ```
 
-Một AZ outage làm một replica unavailable, nhưng hai replica ở hai AZ còn lại vẫn có thể duy trì partition nếu ISR và controller/broker health đáp ứng.
+An AZ outage makes one replica unavailable, while the two replicas in the other two AZs can keep the partition available if ISR and controller/broker health allow.
 
-### `broker.rack` và replica placement
+### `broker.rack` and Replica Placement
 
-Ví dụ broker config:
+Example broker configuration:
 
 ```properties
 # broker 1
@@ -459,16 +459,16 @@ broker.rack=az-b
 broker.rack=az-c
 ```
 
-Trong production, chọn `broker.rack` theo failure domain cần bảo vệ. Nếu mục tiêu chính là chịu AZ outage, dùng một giá trị chung cho tất cả broker trong cùng AZ để Kafka coi AZ là rack failure domain. Nếu cần bảo vệ đồng thời cả AZ và rack vật lý bên trong AZ, một giá trị rack đơn không biểu diễn đầy đủ hai tầng failure domain; cần thiết kế assignment có chủ đích và xác minh từng partition sau create/reassignment.
+In production, choose `broker.rack` to match the failure domain you want to protect. If the primary goal is surviving an AZ outage, give all brokers in the same AZ the same value so Kafka treats each AZ as a rack failure domain. If you must protect against both AZ failures and physical rack failures inside an AZ, a single rack string cannot express two levels of failure domain; plan assignments intentionally and verify partitions after creation/reassignment.
 
-Nếu số replica lớn hơn số rack, một số rack sẽ chứa nhiều replica của cùng partition. Khi đó cần đánh giá failure model và không tuyên bố chịu được outage của rack mà thực tế có thể làm mất quá nhiều ISR.
+If the replication factor exceeds the number of racks, some racks will hold multiple replicas of the same partition. Evaluate the failure model carefully and avoid claiming tolerance for a rack outage that would actually lose too many ISRs.
 
-## 16. Kết hợp replication factor và `min.insync.replicas`
+## 16. Combining Replication Factor and `min.insync.replicas`
 
-Ví dụ thường gặp cho workload cần durability cao:
+Common setup for workloads requiring high durability:
 
 ```bash
-# Tạo topic với replication factor 3
+# Create topic with replication factor 3
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --create --topic orders.events --partitions 24 --replication-factor 3
 
@@ -485,90 +485,90 @@ acks=all
 enable.idempotence=true
 ```
 
-Với RF=3 và min ISR=2:
+With RF=3 and min ISR=2:
 
-- Bình thường có ba replica trong ISR.
-- Mất một broker/AZ làm một replica unavailable, hai replica còn lại vẫn có thể đáp ứng min ISR.
-- Nếu thêm một replica nữa rời ISR và ISR giảm còn một, producer `acks=all` không thể tiếp tục ghi theo min ISR policy.
-- Khi replica quay lại ISR, khả năng ghi được phục hồi.
+- Normally all three replicas are in ISR.
+- Losing one broker/AZ makes one replica unavailable; the remaining two replicas still satisfy min ISR.
+- If another replica fails or falls out of ISR leaving only one, `acks=all` producers cannot continue writing under the min ISR policy.
+- When a replica catches up and rejoins ISR, write capability resumes.
 
-Đây là đánh đổi availability/durability. Không đặt `min.insync.replicas=1` chỉ để tránh produce error khi mất replica nếu yêu cầu durability cần ít nhất hai bản sao xác nhận.
+This is an availability/durability trade-off. Do not set `min.insync.replicas=1` merely to avoid produce errors during replica loss if durability requires at least two acknowledged copies.
 
-`acks=all` xác nhận theo tập ISR hiện tại; nó không có nghĩa chờ mọi replica trong replication factor nếu replica đã bị loại khỏi ISR. `min.insync.replicas` đặt số replica tối thiểu để chấp nhận ghi.
+`acks=all` waits for all replicas currently in ISR; it does not wait for replicas that have already been removed from ISR. `min.insync.replicas` sets the minimum ISR size required to accept writes.
 
-## 17. Tính số broker khi cần chịu một AZ outage
+## 17. Sizing Broker Count to Survive an AZ Outage
 
-Failure scenario theo AZ mạnh hơn mất một broker vì một AZ có thể chứa nhiều broker. Giả sử:
+An AZ-level failure scenario is more severe than losing a single broker because an AZ contains multiple brokers. Suppose:
 
-- Có `A` AZ.
-- Broker phân bố tương đối đều.
-- Mất AZ lớn nhất làm mất `F_AZ` broker.
-- Mỗi broker có usable target capacity `C × U`.
+- There are `A` AZs.
+- Brokers are distributed relatively evenly.
+- Losing the largest AZ removes `F_AZ` brokers.
+- Each broker has usable target capacity `C × U`.
 
-Điều kiện storage sau khi mất AZ:
+Storage condition after an AZ loss:
 
 \[
 P \leq (N - F_{AZ}) \times C \times U
 \]
 
-Với ba AZ phân bố đều, `F_AZ` xấp xỉ `ceil(N/3)`. Cần tìm số nguyên `N` nhỏ nhất thỏa:
+With three evenly balanced AZs, `F_AZ` is roughly `ceil(N/3)`. Find the smallest integer `N` satisfying:
 
 \[
 N - \left\lceil\frac{N}{3}\right\rceil
 \geq \left\lceil\frac{P}{C \times U}\right\rceil
 \]
 
-### Tiếp tục ví dụ storage
+### Continuing the Storage Example
 
-Ở ví dụ trước, cần ít nhất 28 broker còn sống để chứa dữ liệu và phục hồi RF ở target utilization 65%. Nếu muốn chịu mất bất kỳ một trong ba AZ, phân bố đều và giữ đủ capacity sau khi mất AZ:
+In the earlier example, at least 28 surviving brokers were needed to hold the data and restore RF at 65% target utilization. To tolerate losing any one of three balanced AZs and retain full capacity afterward:
 
-- 42 broker chia thành 14 broker/AZ.
-- Mất một AZ còn 28 broker.
-- 28 broker × 7,8 TB usable target = 218,4 TB.
-- Dung lượng cần chứa là 217,728 TB.
+- 42 brokers split into 14 brokers/AZ.
+- Losing one AZ leaves 28 brokers.
+- 28 brokers × 7.8 TB usable target = 218.4 TB.
+- Required capacity is 217.728 TB.
 
-Theo mô hình đơn giản, cần khoảng 42 broker để vừa đủ capacity sau một AZ outage và tái tạo replica. Cần bổ sung headroom nếu partition size lệch, một AZ có nhiều leader nóng hoặc cần phục hồi trong thời gian ngắn.
+Under this simplified model, about 42 brokers are needed to keep sufficient capacity after an AZ outage and rebuild replicas. Add more headroom if partition sizes are skewed, one AZ holds hot leaders, or recovery must finish quickly.
 
-Điều này cho thấy “đủ disk khi cluster khỏe” và “đủ disk sau AZ outage” là hai tiêu chí rất khác nhau. Nếu không cần tự động phục hồi đầy đủ RF trong lúc AZ mất, có thể chọn policy khác, nhưng phải ghi rõ thời gian chấp nhận degraded replication và kế hoạch khôi phục.
+This demonstrates that "enough disk when the cluster is healthy" and "enough disk after an AZ outage" are very different criteria. If full automatic RF restoration during an AZ outage is not required, you can choose a different policy, but document the tolerated degraded-replication window and recovery plan.
 
-## 18. Ví dụ topology production ba AZ
+## 18. Three-AZ Production Topology Example
 
-Một mô hình minh họa cho cluster quan trọng:
+An illustrative topology for a critical cluster:
 
-| Thành phần | AZ-a | AZ-b | AZ-c | Tổng |
+| Component | AZ-a | AZ-b | AZ-c | Total |
 |---|---:|---:|---:|---:|
-| Broker | 14 | 14 | 14 | 42 |
-| Controller voter | 1 | 1 | 1 | 3 |
-| Replica mỗi partition (RF=3) | 1 | 1 | 1 | 3 |
+| Brokers | 14 | 14 | 14 | 42 |
+| Controller voters | 1 | 1 | 1 | 3 |
+| Replicas per partition (RF=3) | 1 | 1 | 1 | 3 |
 
-Trong mô hình này:
+In this topology:
 
-- Ba controller voter có thể chịu mất một AZ và vẫn còn majority.
-- Mỗi partition RF=3 được bố trí một replica mỗi AZ.
-- Capacity broker đã được tính để còn 28 broker sau khi mất một AZ.
-- `min.insync.replicas=2` cho phép ghi với hai replica còn trong ISR nếu các điều kiện khác bình thường.
-- Reassignment/re-replication sau sự cố cần được throttle và theo dõi để không làm quá tải hai AZ còn lại.
+- Three controller voters can tolerate losing one AZ and still retain majority.
+- Each RF=3 partition places one replica in each AZ.
+- Broker capacity is sized so 28 brokers remain after losing one AZ.
+- `min.insync.replicas=2` allows writes with two replicas remaining in ISR if other conditions are normal.
+- Post-incident reassignment/re-replication should be throttled and monitored so it does not overload the two surviving AZs.
 
-Đây là ví dụ số học, không phải sizing khuyến nghị chung. Với workload nhỏ hơn, có thể cần ít broker hơn; với throughput lớn hoặc AZ capacity không đồng đều, có thể cần nhiều hơn. Phải benchmark và kiểm tra placement thật.
+This is an arithmetic example, not a universal sizing recommendation. Smaller workloads may need fewer brokers; high throughput or uneven AZ capacity may require more. Benchmark and inspect actual placement.
 
-## 19. Ví dụ cluster nhỏ hơn: 9 broker và 3 controller
+## 19. Smaller Cluster Example: 9 Brokers and 3 Controllers
 
-Một cluster nhỏ hơn có thể bố trí:
+A smaller cluster can be arranged as:
 
-| Thành phần | AZ-a | AZ-b | AZ-c | Tổng |
+| Component | AZ-a | AZ-b | AZ-c | Total |
 |---|---:|---:|---:|---:|
-| Broker | 3 | 3 | 3 | 9 |
-| Dedicated controller voter | 1 | 1 | 1 | 3 |
+| Brokers | 3 | 3 | 3 | 9 |
+| Dedicated controller voters | 1 | 1 | 1 | 3 |
 
-Với RF=3, mỗi partition có thể có một replica ở mỗi AZ. Cluster chịu được một broker hoặc một AZ outage về mặt quorum/replica availability nếu assignment đúng. Tuy nhiên, 9 broker chỉ đủ capacity khi throughput, storage và consumer egress nằm trong safe capacity của 8 broker còn lại sau một broker failure hoặc 6 broker sau một AZ failure.
+With RF=3, each partition can have one replica per AZ. The cluster tolerates one broker or one AZ outage for quorum and replica availability if placement is configured properly. However, 9 brokers only have sufficient capacity if throughput, storage, and consumer egress fit within the safe capacity of 8 surviving brokers after a broker failure or 6 brokers after an AZ failure.
 
-Không kết luận 9 broker là đủ chỉ vì RF=3 và có ba AZ. Nếu storage/throughput formula yêu cầu 15 broker hoặc 24 broker, phải tăng broker count hoặc thay đổi workload/retention/throughput requirement.
+Do not conclude 9 brokers are sufficient just because RF=3 and there are three AZs. If storage/throughput formulas call for 15 or 24 brokers, increase broker count or adjust workload/retention/throughput requirements.
 
-## 20. Static và dynamic KRaft quorum theo Kafka version
+## 20. Static and Dynamic KRaft Quorum Across Kafka Versions
 
-KRaft đã có thay đổi về cách bootstrap và quản lý controller quorum qua các phiên bản Kafka. Các cluster dùng static quorum có thể khai báo `controller.quorum.voters`; các phiên bản hỗ trợ dynamic quorum dùng bootstrap server list và cơ chế quản lý membership khác. Không trộn cấu hình của hai mô hình.
+KRaft has evolved in how controller quorums are bootstrapped and managed across Kafka versions. Clusters using static quorum configure `controller.quorum.voters`; versions supporting dynamic quorum use bootstrap server lists and different membership management mechanisms. Do not mix settings from the two models.
 
-Ví dụ minh họa node role trong mô hình dedicated:
+Illustrative node roles in dedicated mode:
 
 ```properties
 # Broker node
@@ -584,140 +584,140 @@ node.id=100
 controller.listener.names=CONTROLLER
 ```
 
-Danh sách endpoint/bootstrap và cấu hình quorum phải theo đúng Kafka version và kiểu quorum đã chọn. Trước khi triển khai, dùng tài liệu KRaft của đúng release để xác định property bắt buộc, controller listener, security protocol map, metadata directory và quy trình bootstrap/membership. Không sao chép một `controller.quorum.voters` config từ cluster cũ sang cluster dynamic quorum mà chưa kiểm tra.
+Endpoint/bootstrap lists and quorum settings must match your exact Kafka version and chosen quorum mode. Before deployment, consult the KRaft documentation for your exact release to verify required properties, controller listeners, security protocol maps, metadata directories, and bootstrap/membership procedures. Do not copy a `controller.quorum.voters` config from an older cluster to a dynamic quorum cluster without verification.
 
-## 21. Controller và broker cần failure policy khác nhau
+## 21. Controllers and Brokers Need Different Failure Policies
 
-Khi mất broker:
+When a broker is lost:
 
-- Partition leader có thể được bầu từ ISR nếu còn replica phù hợp.
-- Consumer/producer có thể gặp leader change và retry.
-- Replica bị mất cần được tái tạo để khôi phục RF.
-- Broker còn lại phải có capacity cho traffic và re-replication.
+- Partition leaders can be elected from ISR if eligible replicas remain.
+- Consumers/producers may experience leader changes and retries.
+- Lost replicas must be rebuilt to restore RF.
+- Surviving brokers must have capacity for traffic and re-replication.
 
-Khi mất controller voter:
+When a controller voter is lost:
 
-- Nếu vẫn còn majority, quorum có thể tiếp tục commit metadata.
-- Nếu mất majority, metadata changes không thể được commit; thao tác quản trị và một số trạng thái cluster bị ảnh hưởng.
-- Data-plane hiện hữu có thể tiếp tục một số hoạt động trong khi controller quorum không có majority, nhưng không được xem là cluster khỏe; broker failure/metadata change tiếp theo có thể khó xử lý.
+- If majority remains, quorum can continue committing metadata.
+- If majority is lost, metadata changes cannot be committed; administrative operations and certain cluster states are affected.
+- Existing data-plane operations may continue to some extent without controller quorum majority, but the cluster is not healthy; subsequent broker failures or metadata changes become difficult to handle.
 
-Không dùng broker count để suy ra controller quorum chịu lỗi. Hai nhóm cần health check và runbook riêng.
+Do not infer controller quorum fault tolerance from broker count. Both groups require separate health checks and runbooks.
 
-## 22. Các chỉ số xác minh capacity và failure domain
+## 22. Metrics for Validating Capacity and Failure Domains
 
-### Broker metrics
+### Broker Metrics
 
-- Disk utilization/free space theo từng log directory.
-- Bytes in/out và network throughput theo broker.
-- Produce/fetch request rate và p95/p99 latency.
-- Request handler/network processor idle.
-- CPU, heap/GC, page cache và file descriptor.
+- Disk utilization/free space per log directory.
+- Bytes in/out and network throughput per broker.
+- Produce/fetch request rates and p95/p99 latency.
+- Request handler and network processor idle percentages.
+- CPU, heap/GC, page cache, and file descriptors.
 - Under-replicated/offline partitions, ISR shrink/expand.
-- Replica fetcher lag và reassignment throughput.
-- Leader/partition count theo broker.
+- Replica fetcher lag and reassignment throughput.
+- Leader/partition counts per broker.
 
-### Controller metrics
+### Controller Metrics
 
-- Current leader/epoch và số voter/observer.
-- Metadata quorum high watermark và follower lag.
-- Commit/election latency và leader change rate.
-- Controller CPU, heap/GC, disk latency và network.
-- Metadata log/snapshot size, startup/recovery time.
-- Broker registration, heartbeat timeout và fencing.
+- Current leader/epoch and voter/observer counts.
+- Metadata quorum high watermark and follower lag.
+- Commit/election latency and leader change rate.
+- Controller CPU, heap/GC, disk latency, and network.
+- Metadata log/snapshot size and startup/recovery times.
+- Broker registration, heartbeat timeouts, and fencing.
 
-### Failure-domain metrics
+### Failure-Domain Metrics
 
-- Broker/voter count theo rack/AZ.
-- Số replica của mỗi partition theo failure domain.
-- Số controller voter còn lại sau khi loại một rack/AZ khỏi mô hình.
-- Disk/network capacity còn lại sau failure scenario.
-- Số partition còn leader và số ISR sau khi mô phỏng outage.
+- Broker/voter counts by rack/AZ.
+- Replicas per partition by failure domain.
+- Surviving controller voters after removing one rack/AZ from the model.
+- Remaining disk/network capacity after failure scenarios.
+- Partitions with leaders and ISR counts after simulated outages.
 
-Dashboard cần drill-down theo broker, topic-partition và AZ. Cluster average có thể che giấu một AZ đang có nhiều broker nóng hoặc một partition có replica tập trung sai failure domain.
+Dashboards should allow drill-down by broker, topic-partition, and AZ. Cluster averages can hide an AZ with hot brokers or a partition whose replicas are concentrated in the wrong failure domain.
 
-## 23. Quy trình capacity planning từ yêu cầu tới node count
+## 23. Capacity Planning Workflow from Requirements to Node Count
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Thu thập ingress/egress, peak factor, payload distribution, retention và compression ratio.
-2. Phân loại topic: delete retention, compacted, compact+delete, transactional hoặc tiered.
-3. Chọn RF, `min.insync.replicas` và durability semantics.
-4. Tính storage replica và growth factor.
-5. Tính broker count cho steady-state và failure scenario (broker/rack/AZ).
-6. Benchmark write/read throughput mỗi broker với cấu hình giống production.
-7. Tính broker count theo CPU/network/disk throughput và consumer egress.
-8. Xác định partition count theo throughput, ordering và consumer parallelism.
-9. Chọn controller voter count (thường 3 hoặc 5) theo failure requirement.
-10. Bố trí controller voter và broker replica qua rack/AZ.
-11. Kiểm tra leader distribution, disk distribution và rack-aware assignment.
-12. Mô phỏng mất broker, mất rack/AZ và đo thời gian recovery.
-13. Thêm headroom cho growth, maintenance, reassignment và peak traffic.
-14. Ghi lại assumptions, công thức, benchmark result và trigger mở rộng cluster.
+1. Collect average, peak factor, burst ingress/egress, payload distribution, retention, and compression ratio.
+2. Classify topics: delete retention, compacted, compact+delete, transactional, or tiered.
+3. Choose RF, `min.insync.replicas`, and durability semantics.
+4. Calculate replica storage and growth factor.
+5. Calculate broker count for steady state and failure scenarios (broker/rack/AZ).
+6. Benchmark per-broker write/read throughput with production-like configuration.
+7. Calculate broker count by CPU/network/disk throughput and consumer egress.
+8. Determine partition count by throughput, ordering, and consumer parallelism.
+9. Choose controller voter count (usually 3 or 5) based on failure requirements.
+10. Place controller voters and broker replicas across racks/AZs.
+11. Verify leader distribution, disk distribution, and rack-aware assignment.
+12. Simulate broker and rack/AZ losses and measure recovery times.
+13. Add headroom for growth, maintenance, reassignment, and peak traffic.
+14. Document assumptions, formulas, benchmark results, and cluster scale-out triggers.
 
-Capacity plan cần được cập nhật khi traffic, retention, replication factor, số consumer group hoặc partition count thay đổi đáng kể.
+Update the capacity plan whenever traffic, retention, replication factor, consumer group counts, or partition counts change significantly.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Chọn broker count chỉ theo dung lượng disk | CPU/network hoặc partition overhead chạm giới hạn trước disk | Tính storage, write/read throughput, CPU và partition song song |
-| Dùng disk 100% trong capacity model | Không còn chỗ phục hồi/reassignment và segment growth | Chọn target utilization và reserve rõ ràng |
-| Chỉ tính mất một broker trong cluster ba AZ | AZ outage có thể làm mất nhiều broker cùng lúc | Tính số broker còn lại sau khi mất AZ lớn nhất |
-| Cho ba controller voter cùng một AZ | Mất AZ có thể mất quorum | Đặt voter ở ba failure domain độc lập |
-| Tăng controller count để tăng produce throughput | Không giải quyết broker data-plane bottleneck | Scale broker và partition placement theo throughput |
-| Coi observer là voter | Tính sai majority/failure tolerance | Chỉ tính voter trong quorum majority |
-| Chạy combined role cho cluster lớn mà không đánh giá | Broker load có thể ảnh hưởng controller | Dùng dedicated controller khi cần isolation/sẵn sàng cao |
-| Tăng partition không giới hạn | Metadata, file, recovery và rebalance overhead tăng | Chọn partition theo parallelism/throughput và kiểm tra giới hạn |
-| RF=3 nhưng replica cùng rack | Một rack outage có thể làm mất nhiều replica | Dùng rack awareness và xác minh assignment |
-| `min.insync.replicas=1` chỉ để tránh lỗi ghi | Giảm durability khi replica khác đã rời ISR | Chọn min ISR theo yêu cầu dữ liệu và failure model |
-| Dùng benchmark không bật TLS/replication | Ước lượng throughput quá lạc quan | Benchmark với security, acks, RF, compression và payload production |
-| Chỉ kiểm tra average utilization | Broker/AZ nóng bị che giấu | Theo dõi max broker và partition skew |
+| Sizing broker count by disk space only | CPU/network or partition overhead hits limits before disk | Calculate storage, write/read throughput, CPU, and partitions together |
+| Assuming 100% disk usage in capacity models | No room for recovery/reassignment and segment growth | Set target utilization and explicit reserves |
+| Planning only for single-broker loss in a 3-AZ cluster | An AZ outage removes multiple brokers at once | Size for surviving brokers after losing the largest AZ |
+| Putting three controller voters in one AZ | Losing that AZ loses quorum | Place voters in three independent failure domains |
+| Adding controllers to increase produce throughput | Does not address broker data-plane bottlenecks | Scale brokers and partition placement for throughput |
+| Counting observers as voters | Miscalculates majority/failure tolerance | Count only voters in quorum majority |
+| Running combined roles on large clusters without evaluation | Broker load can destabilize the controller | Use dedicated controllers when isolation/high availability is required |
+| Increasing partitions indefinitely | Metadata, file, recovery, and rebalance overhead rise | Size partitions by parallelism/throughput and verify limits |
+| RF=3 with replicas on the same rack | One rack outage can lose multiple replicas | Use rack awareness and verify assignments |
+| Setting `min.insync.replicas=1` just to avoid write errors | Reduces durability when other replicas leave ISR | Choose min ISR by data requirements and failure model |
+| Benchmarking without TLS/replication | Overly optimistic throughput estimates | Benchmark with production security, acks, RF, compression, and payloads |
+| Checking only average utilization | Hot brokers/AZs stay hidden | Monitor maximum broker load and partition skew |
 
-## 25. Checklist thiết kế production
+## 25. Production Design Checklist
 
 **Broker capacity:**
 
-- [ ] Có số liệu ingress/egress trung bình, peak và burst.
-- [ ] Retention, compression ratio, RF và growth factor được tính rõ.
-- [ ] Disk capacity có headroom cho failure/re-replication.
-- [ ] Throughput benchmark gồm TLS, compression, replication và `acks` production.
-- [ ] CPU, network, disk, page cache và partition count đều được xem xét.
-- [ ] Capacity được kiểm tra sau khi mất broker và failure domain mục tiêu.
+- [ ] Average, peak, and burst ingress/egress figures collected.
+- [ ] Retention, compression ratio, RF, and growth factor clearly calculated.
+- [ ] Disk capacity includes headroom for failures and re-replication.
+- [ ] Throughput benchmarks include TLS, compression, replication, and production `acks`.
+- [ ] CPU, network, disk, page cache, and partition count are all evaluated.
+- [ ] Capacity verified after losing a broker and target failure domain.
 
 **Controller quorum:**
 
-- [ ] Chọn 3 hoặc 5 voter theo failure requirement.
-- [ ] Majority được tính từ voter, không tính observer.
-- [ ] Voter được phân bố qua rack/AZ độc lập.
-- [ ] Dedicated controller được cân nhắc cho production quan trọng.
-- [ ] Metadata storage bền vững, disk/network/CPU đủ và có monitoring.
-- [ ] Static/dynamic quorum config đúng với Kafka release.
+- [ ] 3 or 5 voters chosen based on failure requirements.
+- [ ] Majority computed from voters, excluding observers.
+- [ ] Voters distributed across independent racks/AZs.
+- [ ] Dedicated controllers considered for critical production clusters.
+- [ ] Metadata storage is durable, with adequate disk/network/CPU and monitoring.
+- [ ] Static/dynamic quorum config matches the Kafka release.
 
-**Failure domain và replication:**
+**Failure domain and replication:**
 
-- [ ] `broker.rack` phản ánh failure domain thực.
-- [ ] Replica của cùng partition được phân bố theo RF/rack policy.
-- [ ] RF và `min.insync.replicas` khớp durability requirement.
-- [ ] Producer `acks`/idempotence phù hợp policy.
-- [ ] Có mô phỏng mất broker, rack và AZ.
-- [ ] Có runbook reassignment/re-replication và throttle.
+- [ ] `broker.rack` reflects actual failure domains.
+- [ ] Replicas of each partition distributed per RF/rack policy.
+- [ ] RF and `min.insync.replicas` align with durability requirements.
+- [ ] Producer `acks`/idempotence match policy.
+- [ ] Broker, rack, and AZ loss scenarios simulated.
+- [ ] Reassignment/re-replication and throttling runbooks prepared.
 
-**Vận hành:**
+**Operations:**
 
-- [ ] Có baseline utilization và ngưỡng scale-out.
-- [ ] Có cảnh báo disk, network, CPU, ISR, offline partition và controller quorum.
-- [ ] Có kế hoạch mở rộng broker/controller không gây thay đổi quorum tùy tiện.
-- [ ] Lưu assumptions và benchmark để tái tính capacity khi workload thay đổi.
+- [ ] Utilization baselines and scale-out triggers defined.
+- [ ] Alerts configured for disk, network, CPU, ISR, offline partitions, and controller quorum.
+- [ ] Broker/controller expansion plan avoids arbitrary quorum changes.
+- [ ] Assumptions and benchmarks saved to recalculate capacity as workloads change.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-Broker count được quyết định bởi storage, write/read throughput, CPU, network, partition overhead và failure headroom. Tính dung lượng replica theo retention × ingress sau compression × replication factor, cộng growth/reserve; sau đó kiểm tra số broker còn lại sau khi mất broker/rack/AZ có đủ capacity để tiếp tục phục vụ và tái tạo replica hay không. Benchmark phải giống workload production, không dùng một con số partition-per-broker hoặc MB/s/broker cố định cho mọi cluster.
+Broker count is determined by storage, write/read throughput, CPU, network, partition overhead, and failure headroom. Calculate replica storage from `retention × compressed ingress × replication factor`, add growth/reserves, and then verify whether surviving brokers after a broker/rack/AZ loss have enough capacity to continue serving and rebuild replicas. Benchmarks must mirror production workloads rather than applying a fixed partitions-per-broker or MB/s-per-broker rule of thumb across all clusters.
 
-Controller count là quyết định riêng. KRaft thường dùng ba voter để chịu một voter failure hoặc năm voter để chịu hai voter failure; majority chỉ tính voter, không tính observer. Đặt voter ở các failure domain độc lập: ba voter trên ba AZ giúp chịu một AZ outage. Năm voter trên ba AZ có thể chịu một AZ outage nếu phân bố hợp lý, nhưng không tự động chịu hai AZ outage.
+Controller count is a separate decision. KRaft typically uses three voters to tolerate one voter failure or five voters to tolerate two voter failures; majority counts only voters, not observers. Place voters in independent failure domains: three voters across three AZs survive one AZ outage. Five voters across three AZs can survive one AZ outage if distributed appropriately, but do not automatically survive two AZ outages.
 
-Với production quan trọng, dedicated broker và dedicated controller giúp cô lập data-plane khỏi control-plane. Dùng `broker.rack`, replica assignment và `min.insync.replicas` để biến mục tiêu failure-domain thành placement thực tế. Capacity plan chỉ hoàn chỉnh khi đã mô phỏng mất broker/AZ, đo recovery, xác minh ISR/quorum và ghi rõ những failure scenario hệ thống thực sự chịu được.
+For critical production deployments, dedicated brokers and dedicated controllers isolate the data plane from the control plane. Use `broker.rack`, replica assignment, and `min.insync.replicas` to turn failure-domain goals into concrete placement. A capacity plan is only complete once broker/AZ losses are simulated, recovery is measured, ISR/quorum behavior is verified, and the failure scenarios the system truly tolerates are explicitly documented.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka – KRaft](https://kafka.apache.org/documentation/#kraft)
 - [Apache Kafka – Broker Configs](https://kafka.apache.org/documentation/#brokerconfigs)

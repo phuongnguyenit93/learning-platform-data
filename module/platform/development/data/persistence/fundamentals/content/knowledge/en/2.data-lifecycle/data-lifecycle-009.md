@@ -1,68 +1,68 @@
-# Xóa vật lý, xóa logic và dữ liệu đã được lưu trữ lạnh
+# Hard Delete, Soft Delete, and Cold-Archived Data
 
-## 1. Ba khái niệm khác nhau trong vòng đời dữ liệu
+## 1. Three Distinct Concepts in the Data Lifecycle
 
-Khi một bản ghi không còn cần thiết cho công việc hằng ngày, hệ thống phải quyết định **còn giữ bản ghi ở đâu**, **ai còn được nhìn thấy** và **khi nào được loại bỏ hoàn toàn**. Ba thao tác thường được đặt cạnh nhau là xóa vật lý (*hard delete*), xóa logic (*soft delete*) và lưu trữ lạnh (*cold archive*). Chúng giải quyết các nhu cầu khác nhau.
+When a record is no longer needed for daily operations, the system must decide **where the record is still kept**, **who can still see it**, and **when it is completely removed**. Three operations often grouped together are hard delete (*physical deletion*), soft delete (*logical deletion*), and cold archive (*cold storage archival*). They address different needs.
 
-- **Xóa vật lý:** loại hàng hoặc tài nguyên khỏi kho dữ liệu nguồn bằng thao tác xóa thực sự, chẳng hạn `DELETE FROM ...`. Sau đó truy vấn thông thường không còn thấy bản ghi ở bảng đó. Việc xóa hàng không mặc nhiên xóa ngay mọi bản sao trong cache, log, bản sao lưu hoặc hệ thống khác.
-- **Xóa logic:** giữ bản ghi trong kho dữ liệu nhưng đánh dấu rằng nó đã bị xóa khỏi góc nhìn nghiệp vụ, thường bằng `deleted_at` hoặc một trạng thái. Các truy vấn hoạt động phải loại bản ghi này ra; việc khôi phục có thể khả thi.
-- **Lưu trữ lạnh:** chuyển dữ liệu ít được truy cập sang tầng lưu trữ được tối ưu cho lưu giữ lâu dài và chi phí, chấp nhận việc truy xuất có thể chậm hoặc tốn phí hơn. Dữ liệu vẫn tồn tại và phải có cách tìm lại, xác minh và khôi phục khi cần.
+- **Hard delete:** removes the row or resource from the source data store via an actual delete operation, such as `DELETE FROM ...`. Afterward, normal queries no longer see the record in that table. Deleting the row does not automatically erase every copy in caches, logs, backups, or other systems right away.
+- **Soft delete:** keeps the record in the data store while marking it as deleted from the business perspective, typically via `deleted_at` or a status flag. Active queries must exclude this record; restoration may be feasible.
+- **Cold archive:** moves infrequently accessed data to a storage tier optimized for long-term retention and cost, accepting that retrieval may be slower or incur retrieval fees. The data still exists and must remain findable, verifiable, and restorable when needed.
 
-Bài này thuộc chương **Vòng đời dữ liệu** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Mục tiêu là biết chọn mô hình dữ liệu, lược đồ, truy vấn, chỉ mục và ranh giới persistence trong Java phù hợp với từng chính sách; đồng thời bảo vệ tính nhất quán khi giao dịch, lỗi kết nối hoặc nhiều yêu cầu đồng thời xảy ra. Vấn đề bảo mật, tiến hóa schema, sao lưu và hiệu năng cũng thay đổi theo cách ta xóa hay lưu trữ dữ liệu.
+This lesson belongs to the **Data Lifecycle** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. The goal is choosing data models, schemas, queries, indexes, and Java persistence boundaries suited to each policy, while protecting consistency under transactions, connection failures, or concurrent requests. Security, schema evolution, backups, and performance also change depending on how data is deleted or archived.
 
-### Bảng đối chiếu nhanh
+### Quick Comparison Table
 
-| Tiêu chí | Xóa vật lý | Xóa logic | Lưu trữ lạnh |
+| Criterion | Hard Delete | Soft Delete | Cold Archive |
 | --- | --- | --- | --- |
-| Dữ liệu còn trong bảng nóng? | Không, sau khi xóa thành công | Có, nhưng bị đánh dấu/ẩn | Có thể còn tạm trong lúc chuyển; thường được dọn sau khi xác minh bản lưu |
-| Mục đích chính | Loại bỏ dữ liệu không còn được giữ | Ẩn khỏi nghiệp vụ và có thể hoàn tác | Giữ dữ liệu ít dùng, giảm gánh nặng tầng nóng |
-| Truy vấn hoạt động | Không thấy hàng đã xóa | Phải lọc hàng bị xóa | Thường không tra trực tiếp trong bảng hoạt động |
-| Khôi phục | Cần bản sao hoặc cơ chế phục hồi | Có thể bỏ dấu xóa nếu chính sách cho phép | Đọc/tải từ kho lạnh và tái dựng dữ liệu |
-| Thời gian truy cập | Không áp dụng với hàng đã xóa | Tương tự dữ liệu nóng nếu vẫn cùng DB | Có thể chậm hơn từ giây đến nhiều giờ, tùy tầng |
-| Chi phí lưu giữ | Giảm dữ liệu logic trong nguồn; dung lượng vật lý thu hồi tùy DB | Vẫn trả chi phí lưu trữ và chỉ mục | Thường giảm chi phí lưu giữ, có thể có phí truy xuất/chuyển đổi |
-| Rủi ro nổi bật | Mất dữ liệu cần thiết, lỗi quan hệ và sao lưu không đồng bộ | Truy vấn quên bộ lọc, dữ liệu nhạy cảm tồn tại lâu | Bản lưu thiếu/hỏng, truy xuất không được, xóa bản gốc quá sớm |
-| Có đồng nghĩa xóa khỏi mọi nơi? | Không | Không | Không |
+| Still in hot table? | No, after successful deletion | Yes, but marked/hidden | May remain temporarily during transfer; typically pruned after verifying archive |
+| Primary purpose | Remove data no longer retained | Hide from business flows while keeping undo capability | Retain rarely used data, reducing load on hot tier |
+| Active queries | Deleted rows not visible | Must filter out deleted rows | Typically not queried directly from active tables |
+| Recovery | Requires backups or recovery mechanism | Can clear deletion marker if policy allows | Read/load from cold store and reconstruct data |
+| Access time | Not applicable to deleted rows | Similar to hot data if still in the same DB | Can be slower from seconds to hours, depending on tier |
+| Storage cost | Reduces logical data in source; physical space reclaimed per DB | Still pays storage and index costs | Typically lowers storage cost; may incur retrieval/conversion fees |
+| Key risks | Losing needed data, broken relations, out-of-sync backups | Queries missing filter, sensitive data lingering long-term | Incomplete/corrupt archive, unreadable later, pruning source too early |
+| Means deleted everywhere? | No | No | No |
 
-**Hai trục cần phân biệt:** bản ghi **có được coi là đang hoạt động hay không** là một quyết định nghiệp vụ; bản ghi **nằm ở tầng lưu trữ nào** là một quyết định lưu trữ. Một bản ghi đã xóa logic vẫn có thể được đưa vào kho lạnh nếu chính sách yêu cầu giữ lịch sử. Một bản ghi đã lưu trữ lạnh vẫn có thể phải xóa vĩnh viễn khi hết thời hạn lưu.
+**Two axes to separate:** whether a record **is considered active** is a business decision; **which storage tier** a record resides in is a storage decision. A soft-deleted record may still be moved to cold storage if policy requires preserving history. A cold-archived record may still have to be permanently purged when its retention period expires.
 
-## 2. Tình huống xuyên suốt: phiếu hỗ trợ khách hàng
+## 2. Running Scenario: Customer Support Tickets
 
-Xét hệ thống Java quản lý phiếu hỗ trợ (*support ticket*). Phiếu được tạo, nhân viên xử lý, đóng lại và có thể bị người dùng xóa khỏi danh sách cá nhân. Một số phiếu đóng lâu ngày được giữ để tra cứu, nhưng hiếm khi mở lại.
+Consider a Java system managing support tickets. A ticket is created, handled by staff, closed, and may be deleted by the user from their personal list. Some long-closed tickets are retained for lookup, though rarely reopened.
 
-Quy tắc ví dụ:
+Example rules:
 
-1. Phiếu đang `OPEN` hoặc `IN_PROGRESS` xuất hiện ở danh sách làm việc.
-2. Người dùng có thể **xóa logic** phiếu theo quyền hạn; phiếu không còn xuất hiện ở danh sách hoạt động.
-3. Phiếu đã `CLOSED` và đủ điều kiện lưu giữ có thể được **chuyển sang kho lạnh** cùng nội dung, tệp đính kèm và thông tin kiểm chứng.
-4. Chỉ khi bản lưu lạnh được xác minh đọc lại được, hệ thống mới **xóa vật lý dữ liệu nguồn** theo chính sách.
-5. Khi hết thời hạn giữ, quy trình có quyền mới thực hiện việc **xóa ở các kho còn lưu**, bao gồm các bản lạnh tương ứng theo quy định.
+1. Tickets that are `OPEN` or `IN_PROGRESS` appear in working queues.
+2. Users may **soft-delete** tickets per permissions; the ticket no longer appears in active lists.
+3. Tickets that are `CLOSED` and meet retention eligibility can be **moved to cold storage** along with contents, attachments, and verification metadata.
+4. Only after the cold archive copy is verified readable does the system **hard-delete the source data** per policy.
+5. Once retention expires, an authorized process executes **deletion across remaining stores**, including corresponding cold copies per policy.
 
-Những điều kiện như “đóng bao nhiêu ngày thì chuyển” hoặc “giữ bao nhiêu năm” là tham số của chính sách sản phẩm, bảo mật và quy định áp dụng. Không tự chọn một mốc chung cho mọi tổ chức.
+Thresholds such as "how many days after closing to archive" or "how many years to retain" are parameters of product, security, and compliance policies. Never pick a universal default for every organization.
 
-Trạng thái nghiệp vụ `CLOSED`, dấu xóa `deleted_at` và trạng thái chuyển tầng phải độc lập về ý nghĩa:
+Business state `CLOSED`, deletion marker `deleted_at`, and tiering state must remain semantically independent:
 
 ```text
-Trạng thái xử lý:  OPEN ──> IN_PROGRESS ──> CLOSED
+Processing state:    OPEN ──> IN_PROGRESS ──> CLOSED
 
-Hiển thị nghiệp vụ: ACTIVE ──xóa logic──> HIDDEN
-                             <──khôi phục──
+Business visibility: ACTIVE ──soft delete──> HIDDEN
+                            <──restore──
 
-Vị trí lưu trữ:    HOT ──đóng băng──> ARCHIVING
-                                   │
-                          ghi + kiểm tra bản lưu
-                                   ▼
-                        COLD_VERIFIED ──dọn nguồn──> COLD_ONLY
+Storage location:    HOT ──freeze──> ARCHIVING
+                                  │
+                         write + verify archive
+                                  ▼
+                       COLD_VERIFIED ──prune source──> COLD_ONLY
                                                             │
-                                              hết hạn / duyệt xóa
+                                              expired / approved purge
                                                             ▼
                                                          PURGED
 ```
 
-Không phải sản phẩm nào cũng cần đủ các trạng thái trên. Sơ đồ giúp phân biệt hành động và không buộc mọi bản ghi phải đi qua tất cả các bước.
+Not every product needs every state above. The diagram separates actions rather than forcing every record through all steps.
 
-## 3. Thiết kế lược đồ cho dữ liệu nóng
+## 3. Schema Design for Hot Data
 
-Ví dụ PostgreSQL sau thể hiện thông tin nghiệp vụ và dấu xóa. `storage_state` phục vụ quá trình chuyển tầng; bản ghi được dọn khỏi bảng khi đã xác minh bản lưu lạnh.
+The PostgreSQL example below captures business fields and the deletion marker. `storage_state` coordinates tier migration; records are pruned from the table once the cold archive is verified.
 
 ```sql
 CREATE TABLE tickets (
@@ -90,17 +90,17 @@ CREATE INDEX idx_tickets_owner_active
     WHERE deleted_at IS NULL AND storage_state = 'HOT';
 ```
 
-Trong ví dụ này, chỉ có hai trạng thái ở bảng nóng: `HOT` và `ARCHIVING`. Một khi bản gốc được dọn, hàng không còn trong `tickets`; trạng thái `COLD_ONLY` được đại diện bằng danh mục lưu trữ (*archive manifest*), không phải một hàng trống giả trong bảng nguồn.
+In this example, the hot table only has two storage states: `HOT` and `ARCHIVING`. Once the source row is pruned, it no longer sits in `tickets`; `COLD_ONLY` is represented by an *archive manifest*, rather than leaving an empty stub row in the source table.
 
-Chỉ mục có điều kiện trên phù hợp với truy vấn danh sách phiếu hoạt động của từng người. Nó là lựa chọn cho PostgreSQL; các DB khác có cú pháp hoặc cách tối ưu khác. Chỉ tạo chỉ mục khi đo truy vấn thực tế cho thấy lợi ích vượt chi phí ghi và duy trì chỉ mục.
+The partial index above fits queries listing active tickets per owner. It is a PostgreSQL option; other DBs have different syntax or optimization strategies. Create indexes only when real query measurements show benefits outweighing write and index maintenance costs.
 
-**Bất biến quan trọng:** việc xóa logic không làm thay đổi `status`. Một phiếu `CLOSED` có thể chưa bị xóa logic; một phiếu `OPEN` bị xóa logic vẫn có trạng thái nghiệp vụ `OPEN` ở dữ liệu lưu trữ. Nếu muốn cấm trường hợp nào đó, service phải thực thi luật chuyển trạng thái tương ứng.
+**Important invariant:** soft deletion does not change `status`. A `CLOSED` ticket may not be soft-deleted; an `OPEN` ticket that is soft-deleted still retains business status `OPEN` in stored data. If you want to forbid certain combinations, the service must enforce corresponding transition rules.
 
-## 4. Xóa logic: ẩn, khôi phục và giới hạn truy cập
+## 4. Soft Delete: Hiding, Restoring, and Access Boundaries
 
-### 4.1. Đánh dấu xóa có điều kiện
+### 4.1. Conditional Deletion Marking
 
-Thay vì xóa hàng, ứng dụng ghi thời điểm xóa và tăng phiên bản:
+Instead of deleting the row, the application sets the deletion timestamp and increments the version:
 
 ```sql
 UPDATE tickets
@@ -115,11 +115,11 @@ WHERE id = :id
 RETURNING id, version, deleted_at;
 ```
 
-Các tên `:id` và `:expected_version` ở trên là ký hiệu tham số minh họa; với JDBC thuần hãy dùng dấu `?` trong `PreparedStatement` hoặc dùng thư viện hỗ trợ tham số đặt tên.
+Names `:id` and `:expected_version` above are illustrative parameter placeholders; in plain JDBC, use `?` in `PreparedStatement` or a library supporting named parameters.
 
-Điều kiện `owner_id` bảo vệ phạm vi truy cập ngay tại lệnh ghi trong ví dụ đơn giản. Hệ thống thật còn cần kiểm tra quyền và phạm vi tenant/đối tượng thích hợp. `version` tránh một yêu cầu dùng trạng thái cũ xóa nhầm bản ghi vừa được sửa. `storage_state = 'HOT'` tránh xóa khi hàng đang đóng băng để lưu trữ.
+The `owner_id` condition guards access scope directly in the write statement in this simple example. Production systems also check permissions and appropriate tenant/object scopes. `version` prevents a stale request from deleting a freshly edited record. `storage_state = 'HOT'` prevents deletion while the row is frozen for archival.
 
-### 4.2. Mọi đường đọc phải thống nhất
+### 4.2. Every Read Path Must Be Consistent
 
 ```sql
 SELECT id, owner_id, subject, status, version, updated_at
@@ -131,17 +131,17 @@ ORDER BY updated_at DESC, id DESC
 LIMIT 25;
 ```
 
-Những nơi dễ bỏ sót bộ lọc xóa logic:
+Places where soft-delete filters are easily forgotten:
 
-- Chi tiết bản ghi theo ID, danh sách, tìm kiếm và API autocomplete.
-- Báo cáo thống kê: số phiếu “còn hoạt động” và “đã từng được tạo” là hai định nghĩa khác nhau.
-- Truy vấn `JOIN`: hàng con vẫn tồn tại và có thể làm lộ thông tin của phiếu đã ẩn nếu join hoặc phân quyền không đúng.
-- Export, cache, chỉ mục tìm kiếm và sự kiện truyền sang dịch vụ khác.
-- Lệnh `UPDATE` nghiệp vụ: cần chặn sửa hàng đã xóa logic nếu không có quyền khôi phục/chỉnh sửa chuyên biệt.
+- Record detail by ID, lists, search, and autocomplete APIs.
+- Statistical reports: "still active" tickets and "ever created" tickets have different definitions.
+- `JOIN` queries: child rows still exist and can leak details of hidden tickets if joins or authorization are sloppy.
+- Exports, caches, search indexes, and events forwarded to other services.
+- Business `UPDATE` statements: block modifying soft-deleted rows unless using dedicated restore/edit permissions.
 
-Lớp repository nên cung cấp các phương thức rõ nghĩa như `findVisibleById`, `findDeletedByIdForAdmin` thay vì một hàm chung tùy ý bỏ qua điều kiện. Với cơ chế mặc định của ORM, phải xem kỹ các truy vấn native, report, batch và các đường truy cập bypass bộ lọc.
+The repository layer should expose explicit methods such as `findVisibleById` and `findDeletedByIdForAdmin` instead of one generic method that arbitrarily bypasses filters. With ORM default filters, carefully inspect native queries, reports, batch jobs, and code paths that bypass filters.
 
-### 4.3. Khôi phục xóa logic
+### 4.3. Restoring a Soft Delete
 
 ```sql
 UPDATE tickets
@@ -155,23 +155,23 @@ WHERE id = :id
   AND storage_state = 'HOT';
 ```
 
-Cần xác định ai có quyền khôi phục và thời hạn cho phép khôi phục. Nếu trong thời gian bị xóa logic đã có bản ghi khác dùng cùng khóa nghiệp vụ, việc khôi phục có thể vi phạm ràng buộc duy nhất. Không được coi khôi phục là thao tác luôn thành công.
+Specify who has permission to restore and the time window allowed for restoration. If another record claimed the same business key while the record was soft-deleted, restoring can violate unique constraints. Never assume restoration always succeeds.
 
-### 4.4. Khi nào nên dùng xóa logic?
+### 4.4. When Should Soft Delete Be Used?
 
-Xóa logic phù hợp với “thùng rác”, khả năng hoàn tác trong một khoảng thời gian, nhật ký nghiệp vụ hoặc quy trình duyệt trước khi xóa thật. Nhược điểm là dung lượng không giảm, nhiều truy vấn phải kiểm tra dấu xóa, dữ liệu cá nhân vẫn hiện diện và việc đảm bảo ẩn trong mọi dịch vụ tốn công.
+Soft deletion fits "trash bin" features, time-limited undo, business auditability, or approval workflows before real deletion. Downsides are that storage does not shrink, many queries must check the deletion marker, personal data remains present, and enforcing invisibility across all services takes discipline.
 
-**Xóa logic không thỏa một yêu cầu xóa dữ liệu vĩnh viễn** nếu yêu cầu đó buộc hệ thống ngừng lưu dữ liệu sau một thời điểm. Cần kết hợp quy trình giữ/xóa theo chính sách, kể cả ở các bản sao liên quan.
+**Soft deletion does not satisfy a permanent data-erasure requirement** when the requirement obliges the system to stop storing the data after a deadline. Pair it with policy-driven retention/deletion workflows, including across related copies.
 
-## 5. Xóa vật lý: xóa khỏi bảng nguồn và điều gì còn lại
+## 5. Hard Delete: Removing from Source Table and What Remains
 
-SQL đơn giản nhất:
+The simplest SQL:
 
 ```sql
 DELETE FROM tickets WHERE id = :id;
 ```
 
-Nhưng lệnh này thường quá rộng trong hệ thống thật: nó có thể xóa phiếu đang xử lý, bỏ qua quyền và xung đột phiên bản. Đối với chính sách chỉ cho xóa sau khi đã được đánh dấu, nên làm rõ điều kiện:
+Yet this command is usually too broad in real systems: it can delete in-progress tickets, bypass permissions, and ignore version conflicts. For a policy permitting deletion only after marking, make conditions explicit:
 
 ```sql
 DELETE FROM tickets
@@ -181,11 +181,11 @@ WHERE id = :id
 RETURNING id;
 ```
 
-Kết quả `0 hàng` có thể nghĩa là không tồn tại, chưa đủ điều kiện hoặc bị thay đổi đồng thời; service phải phân loại theo hợp đồng API và quyền truy cập. Với quy trình dọn bản gốc sau archive, điều kiện lại khác: chỉ dọn khi bản lưu đã **được xác minh**, và việc đổi trạng thái manifest với việc xóa hàng phải cùng một giao dịch DB.
+A `0 rows` result can mean nonexistent, ineligible, or concurrently modified; the service must classify this per API contract and access rights. For post-archive source pruning, conditions differ: prune only once the archive is **verified**, and updating the manifest state alongside deleting the row must share one DB transaction.
 
-### 5.1. Khóa ngoại, dữ liệu con và tác động dây chuyền
+### 5.1. Foreign Keys, Child Data, and Cascading Effects
 
-Ví dụ một phiếu có nhiều bình luận hoặc tham chiếu tệp:
+Suppose a ticket has multiple comments or file references:
 
 ```sql
 CREATE TABLE ticket_comments (
@@ -196,58 +196,58 @@ CREATE TABLE ticket_comments (
 );
 ```
 
-Với khóa ngoại mặc định ở ví dụ, DB sẽ ngăn xóa một phiếu vẫn được tham chiếu. Các lựa chọn:
+With the default foreign key above, the DB blocks deleting a ticket that is still referenced. Options:
 
-- Xóa có kiểm soát các bản ghi con trước rồi mới xóa cha, trong cùng giao dịch DB.
-- Chọn `ON DELETE CASCADE` khi quan hệ sở hữu thực sự đòi hỏi dữ liệu con biến mất cùng cha.
-- Ngăn xóa nếu còn dữ liệu liên quan cần giữ.
-- Lưu trữ cả phiếu và dữ liệu con trước khi dọn các hàng nguồn; manifest phải xác nhận gói lưu có đủ các thành phần.
+- Delete child records in a controlled order first, then delete the parent, within the same DB transaction.
+- Choose `ON DELETE CASCADE` when ownership semantics genuinely require child data to vanish with the parent.
+- Block deletion if related data must still be retained.
+- Archive both the ticket and child data before pruning source rows; the manifest must verify the archive package contains all components.
 
-`ON DELETE CASCADE` không tự bảo đảm xóa mọi đối tượng nằm ngoài DB như tệp trên object storage hay dữ liệu trong hệ thống tìm kiếm. Nó cũng có thể xóa nhiều hàng hơn dự kiến, vì vậy cần đánh giá đường quan hệ và số lượng hàng bị ảnh hưởng.
+`ON DELETE CASCADE` does not automatically delete objects outside the DB, such as files in object storage or records in search engines. It can also delete far more rows than expected, so evaluate relationship graphs and affected row counts carefully.
 
-### 5.2. Xóa hàng chưa chắc thu hồi ngay byte trên ổ đĩa
+### 5.2. Deleting a Row Does Not Immediately Reclaim Disk Bytes
 
-Với PostgreSQL, cập nhật/xóa hàng hoạt động theo MVCC. Hàng đã xóa có thể còn dưới dạng tuple cũ cho đến khi quá trình dọn dẹp như `VACUUM` có thể tái sử dụng dung lượng; phần lớn trường hợp dung lượng được tái sử dụng trong bảng trước khi hệ điều hành thấy file nhỏ đi. `VACUUM FULL` có đặc điểm khóa/chi phí khác và không nên chạy tùy tiện trên hệ thống đang phục vụ. Các hệ quản trị khác có cơ chế thu hồi dung lượng riêng.
+In PostgreSQL, row updates/deletes operate under MVCC. Deleted rows may linger as dead tuples until cleanup such as `VACUUM` makes space reusable; in most cases space is reused inside the table before the OS sees the file shrink. `VACUUM FULL` has distinct locking/cost characteristics and should not be run casually on live systems. Other DBMSs have their own space-reclamation mechanisms.
 
-Hơn nữa, WAL/redo log, replication, snapshot, backup, log ứng dụng, cache và hệ thống downstream có thể lưu dấu vết dữ liệu theo thời hạn độc lập. **Xóa bản ghi gốc khác với xóa dữ liệu trên toàn hệ sinh thái**. Nếu mục tiêu là xóa dữ liệu theo yêu cầu bảo mật hoặc quyền riêng tư, phải có danh mục nơi dữ liệu tồn tại và quy trình xử lý ở từng nơi.
+Furthermore, WAL/redo logs, replicas, snapshots, backups, application logs, caches, and downstream systems can keep traces of data on independent schedules. **Deleting the source row differs from deleting data across the whole ecosystem**. If the goal is erasing data for security or privacy requirements, maintain an inventory of where data lives and a handling procedure for each location.
 
-### 5.3. Khi nào nên xóa vật lý?
+### 5.3. When Should Hard Delete Be Used?
 
-- Khi hết hạn lưu giữ và không có lý do hợp lệ để tiếp tục lưu.
-- Khi dữ liệu được tạo nhầm hoặc trùng, với điều kiện hậu quả ở các bảng liên quan đã được xử lý.
-- Khi đã chuyển thành công sang kho lạnh và chính sách cho phép dọn bản nóng.
-- Khi thực hiện quy trình loại bỏ dữ liệu, bao gồm các hệ thống bản sao theo chính sách.
+- When retention expires and there is no valid reason to keep storing the data.
+- When data was created in error or duplicated, provided consequences in related tables are handled.
+- When data has been successfully moved to cold storage and policy permits pruning the hot copy.
+- When executing a data-removal workflow, including replica systems per policy.
 
-Xóa vật lý là thao tác khó hoàn tác; cần quyền riêng, giới hạn lô, kiểm tra số hàng tác động và cơ chế phục hồi khi áp dụng diện rộng.
+Hard deletion is difficult to undo; require dedicated privileges, batch limits, affected-row checks, and recovery mechanisms when applied broadly.
 
-## 6. Lưu trữ lạnh: chuyển vị trí, không đổi ý nghĩa của dữ liệu
+## 6. Cold Archive: Moving Location Without Changing Data Meaning
 
-**Dữ liệu lạnh** là dữ liệu cần giữ nhưng truy cập hiếm, ví dụ phiếu đã đóng nhiều tháng, chứng từ lịch sử hoặc sự kiện phục vụ đối soát. Kho lạnh có thể là:
+**Cold data** is data that must be kept yet is accessed rarely, such as tickets closed months ago, historical vouchers, or events kept for reconciliation. A cold store may be:
 
-- Một cơ sở dữ liệu hoặc cụm riêng dành cho dữ liệu lịch sử.
-- Bảng hoặc phân vùng lịch sử tách khỏi tải giao dịch hằng ngày.
-- Object storage chứa gói dữ liệu nén, JSON, Parquet hay định dạng có quy ước; tùy dịch vụ, phải chờ quá trình phục hồi đối tượng trước khi tải được.
-- Kho lưu trữ đặc biệt có chính sách bất biến, giữ dữ liệu theo thời hạn hoặc quy trình kiểm toán.
+- A dedicated database or cluster for historical data.
+- Historical tables or partitions separated from daily transactional workloads.
+- Object storage holding compressed bundles, JSON, Parquet, or agreed formats; depending on storage tier, objects may require a restore step before downloading.
+- Specialized archive storage with immutability, time-based retention, or audit workflows.
 
-“Lạnh” mô tả đặc tính truy cập và kinh tế lưu trữ, **không bắt buộc là một công nghệ hoặc định dạng tệp**. Một bảng lịch sử vẫn ở cùng DB có thể chưa đạt mục tiêu giảm tải hệ thống nguồn. Ngược lại, tệp JSON trên object storage có thể rẻ nhưng khó tìm hoặc khôi phục nếu thiếu metadata và công cụ đọc.
+"Cold" describes access characteristics and storage economics, **not necessarily a specific technology or file format**. A historical table in the same DB might not reduce load on the source system. Conversely, JSON files in object storage can be cheap yet hard to search or restore without metadata and reader tooling.
 
-### 6.1. Bản lưu lạnh đủ dùng cần những gì?
+### 6.1. What Does a Sufficient Cold Archive Entry Need?
 
-Một gói archive nên chứa hoặc tham chiếu rõ:
+An archive package should explicitly include or reference:
 
-1. **Định danh ổn định:** `ticket_id`, hệ nguồn, tenant/owner, phiên bản tại thời điểm chụp.
-2. **Nội dung hoàn chỉnh:** trường nghiệp vụ cần giữ, quan hệ/bình luận/tệp đính kèm theo phạm vi đã định.
-3. **Schema/format version:** phiên bản cấu trúc, charset, thời gian/múi giờ và cách giải mã.
-4. **Integrity:** checksum của đúng byte được lưu, kích thước, số lượng bản ghi và bằng chứng đọc lại.
-5. **Metadata truy xuất:** archive key/URI có quản lý, thời gian lưu, thời hạn giữ, trạng thái, chỉ mục tra cứu.
-6. **Bảo mật:** mã hóa, quản lý khóa, quyền đọc hạn chế, nhật ký truy cập, tách quyền khôi phục và xóa.
-7. **Quy trình phục hồi:** cách tải gói, xác thực checksum, giải mã, chuyển schema và quyết định khôi phục vào DB hoặc chỉ xuất cho người xem.
+1. **Stable identifier:** `ticket_id`, source system, tenant/owner, version at snapshot time.
+2. **Complete content:** required business fields, relations/comments/attachments within the defined scope.
+3. **Schema/format version:** structure version, charset, timestamps/time zones, and decoding instructions.
+4. **Integrity:** checksum of the exact stored bytes, size, record counts, and read-back verification proof.
+5. **Retrieval metadata:** managed archive key/URI, storage timestamp, retention deadline, state, lookup index.
+6. **Security:** encryption in transit/at rest, key management, restricted read permissions, access logs, separation of restore and delete rights.
+7. **Recovery procedure:** how to download, verify checksums, decrypt, convert schemas, and decide whether to restore into the DB or merely export for viewing.
 
-Không chỉ lưu đường dẫn tệp trong cơ sở dữ liệu rồi xem là đã archive thành công. Đường dẫn có thể sai, tệp thiếu một phần hoặc không có khóa giải mã. Trạng thái hoàn tất nên yêu cầu **đọc lại và kiểm tra**.
+Never just save a file path in the database and consider the archive done. Paths can be wrong, files truncated, or decryption keys unavailable. Completion status should require **reading back and verifying**.
 
-### 6.2. Danh mục lưu trữ (*manifest*)
+### 6.2. Archive Catalog (*Manifest*)
 
-Danh mục phải tiếp tục tồn tại sau khi hàng nguồn đã xóa, nên ví dụ không dùng khóa ngoại từ `ticket_archive_manifest.ticket_id` đến `tickets.id`.
+The manifest must survive after the source row is deleted, so this example omits a foreign key from `ticket_archive_manifest.ticket_id` to `tickets.id`.
 
 ```sql
 CREATE TABLE ticket_archive_manifest (
@@ -270,35 +270,35 @@ CREATE TABLE ticket_archive_manifest (
 );
 ```
 
-Các trạng thái của manifest có nghĩa:
+Manifest state meanings:
 
-- `REQUESTED`: công việc archive đã được ghi nhận; bản nguồn phải được đóng băng trước khi tạo snapshot nhất quán.
-- `VERIFIED`: đối tượng ở kho lạnh đã được ghi và đọc kiểm tra; manifest lưu checksum/định dạng/bằng chứng cần thiết. Bản nguồn vẫn có thể còn để bảo vệ bước dọn.
-- `PRUNED`: bản nguồn đã được xóa trong giao dịch DB phù hợp; manifest tiếp tục dẫn đến bản lưu lạnh còn hiệu lực.
+- `REQUESTED`: archive job recorded; source record must be frozen before taking a consistent snapshot.
+- `VERIFIED`: cold object written and read-verified; manifest records checksum/format/required proof. Source record may remain to guard pruning.
+- `PRUNED`: source record deleted in a matching DB transaction; manifest continues pointing to the valid cold archive.
 
-Bản ghi `PRUNED` **không có nghĩa đã xóa vĩnh viễn**; nó chỉ có nghĩa dữ liệu nóng đã được dọn. Khi hết hạn archive và được phép xóa, nên có quy trình riêng theo dõi việc xóa đối tượng lạnh, metadata, cache và các bản sao liên quan.
+A `PRUNED` record **does not mean permanently deleted**; it only means the hot copy was pruned. When archive retention expires and deletion is allowed, run a separate workflow tracking deletion of the cold object, metadata, caches, and related copies.
 
-## 7. Luồng chuyển từ nóng sang lạnh an toàn
+## 7. Safe Hot-to-Cold Migration Flow
 
-Một hệ quản trị cơ sở dữ liệu không thể tự tạo một giao dịch ACID bao trùm việc ghi vào object storage bên ngoài. Vì vậy, thiết kế **workflow nhiều bước có thể thử lại và đối chiếu**, với các bước xóa được chặn cho đến khi đủ bằng chứng.
+A DBMS cannot natively wrap an external object-storage write inside an ACID transaction. Therefore, design a **retryable, reconcilable multi-step workflow** where deletion steps are blocked until sufficient proof exists.
 
 ```mermaid
 flowchart TD
-    A[Phiếu CLOSED đủ điều kiện] --> B[Đóng băng nguồn + tạo manifest REQUESTED]
-    B --> C[Đọc snapshot nhất quán]
-    C --> D[Ghi gói archive với khóa ổn định]
-    D --> E[Đọc lại và xác minh checksum, schema, thành phần]
-    E --> F{Đủ và đúng phiên bản?}
-    F -- Không --> R[Ghi lỗi; giữ nguồn; thử lại hoặc điều tra]
+    A[Eligible CLOSED ticket] --> B[Freeze source + create REQUESTED manifest]
+    B --> C[Read consistent snapshot]
+    C --> D[Write archive package with deterministic key]
+    D --> E[Read back and verify checksum, schema, components]
+    E --> F{Complete and matching version?}
+    F -- No --> R[Record error; keep source; retry or investigate]
     R --> C
-    F -- Có --> G[Cập nhật manifest VERIFIED]
-    G --> H[DB transaction: khóa + xóa nguồn + manifest PRUNED]
-    H --> I[Tra cứu qua manifest và kho lạnh]
+    F -- Yes --> G[Update manifest to VERIFIED]
+    G --> H[DB transaction: lock + delete source + manifest PRUNED]
+    H --> I[Look up via manifest and cold store]
 ```
 
-### Bước 1 — Chọn dữ liệu và đóng băng
+### Step 1 — Select Data and Freeze
 
-Chỉ chọn phiếu đáp ứng chính sách đã phê duyệt (ví dụ đã đóng, không có yêu cầu xử lý dở, không bị giữ vì điều tra). Để tránh snapshot bị thay đổi trong lúc xuất, chuyển `storage_state` sang `ARCHIVING` bằng cập nhật có điều kiện phiên bản. Mọi đường cập nhật nghiệp vụ phải từ chối sửa phiếu đang `ARCHIVING`, hoặc dùng một cơ chế snapshot nhất quán tương đương.
+Select only tickets meeting approved policy (e.g., closed, no pending workflows, not under investigation hold). To prevent snapshot mutations during export, transition `storage_state` to `ARCHIVING` with a version-conditional update. All business write paths must reject edits to `ARCHIVING` tickets, or use an equivalent consistent snapshot mechanism.
 
 ```sql
 BEGIN;
@@ -314,8 +314,8 @@ WHERE id = :ticket_id
   AND version = :expected_version
 RETURNING id, version;
 
--- Nếu không cập nhật được đúng một hàng: ROLLBACK và phân loại lý do.
--- Dùng version mới từ RETURNING làm source_version trong manifest.
+-- If not exactly one row updated: ROLLBACK and classify reason.
+-- Use the new version from RETURNING as source_version in manifest.
 
 INSERT INTO ticket_archive_manifest (
     ticket_id, archive_key, source_version, retention_until
@@ -327,81 +327,81 @@ INSERT INTO ticket_archive_manifest (
 COMMIT;
 ```
 
-Ở đây hai thao tác DB phải là **một giao dịch trên cùng kết nối**. Lựa chọn `archive_key` ổn định theo ticket và lần archive giúp worker có thể kiểm tra kết quả sau timeout. Nếu công việc chạy lại, đừng mù quáng chèn manifest mới; hãy đọc manifest hiện có, kiểm tra nguồn và tiếp tục từ trạng thái hợp lệ.
+Here both DB statements must run in **one transaction on the same connection**. Choosing a deterministic `archive_key` per ticket and archive attempt lets a worker check results after timeouts. If a job retries, do not blindly insert a new manifest; read the existing manifest, inspect the source, and resume from a valid state.
 
-**Điều kiện triển khai:** tất cả đường ghi vào phiếu và dữ liệu con trong gói archive phải tuân theo quy tắc đóng băng hoặc được chụp bằng snapshot nhất quán. Chỉ đóng băng hàng `tickets` mà vẫn cho thêm bình luận ở bảng con sẽ tạo gói archive thiếu nhất quán. Với nghiệp vụ yêu cầu tiếp tục ghi, cần thiết kế cơ chế snapshot và đồng bộ phần thay đổi phát sinh.
+**Implementation precondition:** all write paths to tickets and child data included in the archive package must honor the freeze rule or be captured via a consistent snapshot. Freezing only the `tickets` row while allowing new comments in child tables yields an inconsistent archive package. If business rules demand continued writes, design a snapshot plus incremental change-sync mechanism.
 
-### Bước 2 — Xuất bản đầy đủ và xác minh
+### Step 2 — Full Export and Verification
 
-Sau khi có snapshot nhất quán, worker:
+After obtaining a consistent snapshot, the worker:
 
-1. Đọc dữ liệu và các bản ghi con trong phạm vi lưu giữ.
-2. Tuần tự hóa theo một định dạng có phiên bản; lưu thông tin trường, thời gian, quan hệ và tệp đính kèm cần thiết.
-3. Ghi vào kho lạnh bằng khóa ổn định; đảm bảo ghi trùng không làm tạo các bản khác nhau mà không thể kiểm soát.
-4. Đọc lại gói đã lưu, tính lại checksum SHA-256, kiểm tra số lượng, định dạng và khả năng mở/giải mã.
-5. Ghi checksum, kích thước và `state = 'VERIFIED'` vào manifest sau khi xác minh thành công.
+1. Reads the record and child rows within retention scope.
+2. Serializes in a versioned format; includes fields, timestamps, relations, and required attachments.
+3. Writes to cold storage using the deterministic key; ensures duplicate writes cannot create uncontrolled duplicate copies.
+4. Reads back the stored package, recomputes the SHA-256 checksum, and checks counts, format, and decryptability/openability.
+5. Writes checksum, size, and `state = 'VERIFIED'` to the manifest after verification succeeds.
 
-Nếu bước xuất thất bại, **giữ dữ liệu nguồn**. Nếu kho lạnh đã ghi thành công nhưng phản hồi bị mất, worker kiểm tra đối tượng theo khóa ổn định và checksum trước khi ghi lại. Không suy đoán “đã lưu” chỉ vì lời gọi upload không ném lỗi.
+If export fails, **keep the source data**. If cold storage succeeded yet the response was lost, the worker checks the object by deterministic key and checksum before re-uploading. Never assume "saved" merely because the upload call threw no exception.
 
-### Bước 3 — Dọn bản nguồn trong giao dịch DB
+### Step 3 — Prune Source in a DB Transaction
 
-Bước dọn phải kiểm tra manifest đã `VERIFIED`, nguồn vẫn ở trạng thái đóng băng và phiên bản vẫn khớp. Ví dụ minh họa logic trong một transaction:
+Pruning must confirm the manifest is `VERIFIED`, the source remains frozen, and versions match. Illustrative logic inside one transaction:
 
 ```sql
 BEGIN;
 
--- Khóa manifest để các worker không cùng chuyển trạng thái.
+-- Lock manifest so workers do not race on state transitions.
 SELECT state, source_version
 FROM ticket_archive_manifest
 WHERE ticket_id = :ticket_id
 FOR UPDATE;
 
--- Ứng dụng phải xác nhận state = 'VERIFIED'
--- và nguồn đã đóng băng, còn đúng source_version.
+-- Application must confirm state = 'VERIFIED'
+-- and source is frozen at the exact source_version.
 DELETE FROM tickets
 WHERE id = :ticket_id
   AND storage_state = 'ARCHIVING'
   AND version = :source_version;
 
--- Chỉ đi tiếp nếu DELETE tác động đúng một hàng.
+-- Proceed only if DELETE affected exactly one row.
 UPDATE ticket_archive_manifest
 SET state = 'PRUNED'
 WHERE ticket_id = :ticket_id
   AND state = 'VERIFIED';
 
--- Chỉ COMMIT nếu UPDATE tác động đúng một hàng;
--- nếu bất kỳ kiểm tra nào thất bại thì ROLLBACK.
+-- COMMIT only if UPDATE affected exactly one row;
+-- if any check fails, ROLLBACK.
 COMMIT;
 ```
 
-Ví dụ không bao gồm bảng con. Nếu tồn tại bình luận/tệp tham chiếu phiếu, phải quy định và xử lý chúng trong cùng workflow trước khi xóa, có thể bằng xóa có thứ tự trong transaction hoặc quan hệ cascade đã được cân nhắc. **Không xóa trước khi xác minh rằng archive có đủ các đối tượng con cần giữ.**
+This example omits child tables. If comments or attachments reference the ticket, handle them in the same workflow before deleting—either via ordered deletion inside the transaction or carefully evaluated cascades. **Never delete before verifying the archive holds all required child objects.**
 
-Thứ tự hai câu lệnh trong transaction có thể điều chỉnh theo khóa ngoại và triển khai, nhưng **cần commit nguyên tử** để manifest không tuyên bố đã dọn nguồn trong khi hàng vẫn còn, hoặc ngược lại.
+Statement order inside the transaction can be adjusted for foreign keys and implementation details, but **it must commit atomically** so the manifest never claims the source was pruned while the row still exists, or vice versa.
 
-### Bước 4 — Tra cứu và phục hồi
+### Step 4 — Lookup and Restoration
 
-Luồng tìm phiếu có thể tra bảng nóng trước. Nếu không tìm được và người dùng có quyền tra lịch sử, hệ thống tra manifest theo ID, phân biệt `REQUESTED`/`VERIFIED`/`PRUNED` rồi mới quyết định truy xuất từ kho lạnh.
+Ticket lookup can check the hot table first. If absent and the user has history-read permission, look up the manifest by ID, distinguish `REQUESTED`/`VERIFIED`/`PRUNED`, and then retrieve from cold storage.
 
-Đừng luôn hứa phản hồi đồng bộ. Một tầng lưu trữ lạnh có thể cần tạo tác vụ khôi phục, trả mã yêu cầu và thông báo khi dữ liệu sẵn sàng. Với API, có thể thiết kế `POST /archive-restores` tạo tác vụ rồi `GET /archive-restores/{id}` kiểm tra trạng thái. Khi nhập dữ liệu trở lại DB, xử lý xung đột ID/khóa nghiệp vụ, chuyển đổi schema và quyền truy cập; có thể chỉ xuất bản đọc thay vì khôi phục thành một phiếu đang hoạt động.
+Do not always promise synchronous responses. Cold tiers may require creating a restore job, returning a request ID, and notifying when data is ready. For APIs, you can design `POST /archive-restores` to initiate the job and `GET /archive-restores/{id}` to poll status. When importing data back into the DB, handle ID/business-key conflicts, schema conversion, and access controls; consider read-only publication instead of restoring as an active ticket.
 
-## 8. Java: ranh giới persistence và orchestration
+## 8. Java: Persistence Boundaries and Orchestration
 
-Mã Java nên tách hành vi nghiệp vụ khỏi chi tiết SQL và kho lạnh:
+Java code should separate business behavior from SQL and cold-storage details:
 
 ```text
-HTTP/API hoặc tác vụ định kỳ
+HTTP/API or scheduled job
           |
 TicketService / ArchiveCoordinator
           |
-          +--> TicketRepository       --> DB nóng
-          +--> ArchiveManifestStore   --> DB metadata
-          +--> ArchiveObjectStore     --> kho lạnh
-          +--> Audit / metrics        --> nhật ký và quan sát
+          +--> TicketRepository       --> Hot DB
+          +--> ArchiveManifestStore   --> Metadata DB
+          +--> ArchiveObjectStore     --> Cold store
+          +--> Audit / metrics        --> Logs and observability
 ```
 
-Lớp dịch vụ quyết định **đủ điều kiện xóa hoặc archive chưa**, **cần quyền gì**, **trạng thái tiếp theo là gì**. Repository chịu trách nhiệm truy cập DB, dùng tham số hóa và ánh xạ kết quả. Archive store chịu trách nhiệm ghi/đọc/xóa gói lạnh, checksum và xử lý lỗi hạ tầng. Transaction manager điều phối những thay đổi cùng DB; không thể coi lời gọi object store là một phần của giao dịch JDBC thông thường.
+The service layer decides **whether a record is eligible for deletion or archival**, **which permissions apply**, and **what the next state is**. The repository handles DB access, parameterized queries, and result mapping. The archive store handles writing/reading/deleting cold packages, checksums, and infrastructure errors. A transaction manager coordinates changes within the same DB; object-store calls cannot be treated as part of a standard JDBC transaction.
 
-### Ví dụ: phương thức xóa logic bằng JDBC
+### Example: Soft Delete Method in JDBC
 
 ```java
 import java.sql.Connection;
@@ -441,14 +441,14 @@ public final class TicketRepository {
 }
 ```
 
-Java text block trong ví dụ cần phiên bản Java hỗ trợ tính năng này (Java 15+). `false` nghĩa là không có đúng một hàng được cập nhật; service cần phân loại “không tìm thấy”, “không có quyền”, “đã xóa”, “đang archive” hay “phiên bản đã thay đổi” tùy chính sách, thay vì mặc định coi đó là lỗi DB.
+Java text blocks in the example require a Java version supporting them (Java 15+). `false` means zero (not one) rows updated; the service must classify "not found," "unauthorized," "already deleted," "archiving," or "version changed" per policy, rather than treating it as a DB error.
 
-### Ví dụ giả mã: điều phối archive qua nhiều hệ thống
+### Pseudocode Example: Orchestrating Archive Across Multiple Systems
 
 ```text
 archive(ticketId):
     job = db.freezeSourceAndCreateManifest(ticketId)   // 1 DB transaction
-    snapshot = db.readConsistentFrozenSnapshot(job)    // gồm dữ liệu con
+    snapshot = db.readConsistentFrozenSnapshot(job)    // includes child data
     archiveObject = coldStore.putOrVerify(job.archiveKey, snapshot)
     coldStore.readBackAndVerify(archiveObject)
     db.markVerified(job, archiveObject.checksum)
@@ -460,137 +460,137 @@ onFailure(job):
     retryWithSameJobAndArchiveKeyIfSafe()
 ```
 
-Hàm `freezeSourceAndCreateManifest` cần xử lý trường hợp job đã tồn tại thay vì luôn tạo thêm; hàm `pruneSourceAndMarkPruned` phải bảo vệ phiên bản, trạng thái và số hàng tác động. Các bước không được gọi tự động trong một transaction DB kéo dài qua toàn bộ quá trình tải tệp, bởi giao dịch kéo dài sẽ giữ kết nối/khóa lâu và tăng nguy cơ nghẽn.
+`freezeSourceAndCreateManifest` must handle an already-existing job rather than always inserting a duplicate; `pruneSourceAndMarkPruned` must guard version, state, and affected row count. Never wrap the entire file-upload step inside a long-lived DB transaction, because long transactions hold connections/locks and heighten contention risk.
 
-## 9. Giao dịch, đồng thời và idempotency
+## 9. Transactions, Concurrency, and Idempotency
 
-### 9.1. Hai yêu cầu cùng xóa một hàng
+### 9.1. Two Requests Deleting the Same Row Concurrently
 
-Giả sử A và B đều đọc phiên bản `7`. A xóa logic thành công, tăng phiên bản thành `8`. B chạy lệnh cập nhật có điều kiện `version = 7` và tác động `0 hàng`. Nhờ kiểm tra phiên bản ngay trong SQL, B không vô tình ghi đè thao tác của A.
+Suppose A and B both read version `7`. A soft-deletes successfully, bumping version to `8`. B runs the conditional update `version = 7` and affects `0 rows`. Checking the version directly in SQL prevents B from overwriting A's operation.
 
-Với HTTP `DELETE`, một số API chọn trả `204` cả khi yêu cầu xóa lặp lại; số khác phân biệt không tồn tại hay xung đột. **Tính idempotent nói về tác động lên trạng thái hệ thống**, không bắt buộc mọi lần gọi trả cùng một mã HTTP. Cần mô tả hợp đồng rõ để client biết khi nào có thể thử lại.
+For HTTP `DELETE`, some APIs return `204` even on repeated delete calls, while others distinguish nonexistent or conflict. **Idempotency is about effect on system state**, not requiring every call to return the exact same HTTP code. Document the contract clearly so clients know when to retry.
 
-### 9.2. Xóa logic và archive xảy ra đồng thời
+### 9.2. Concurrent Soft Delete and Archival
 
-Nếu worker đang cố đóng băng bản ghi cho archive và người dùng đang cố xóa logic, cả hai cập nhật đều dùng `version` và `storage_state`. Khi một thao tác thành công trước, thao tác còn lại phải thấy điều kiện không còn phù hợp và xử lý lại theo trạng thái mới. Nếu archive đã đóng băng, API xóa không nên tiếp tục sửa hàng nóng không điều kiện.
+If a worker tries to freeze a record for archival while a user tries to soft-delete it, both updates check `version` and `storage_state`. Whichever succeeds first leaves the other seeing unmet conditions so it can re-evaluate against the new state. Once frozen for archive, delete APIs must not unconditionally modify the hot row.
 
-Nếu một yêu cầu cần **xóa dữ liệu vĩnh viễn** trong lúc có tác vụ archive, luồng chính sách phải ưu tiên chặn phục hồi hoặc dừng việc archive theo đúng thẩm quyền. Không được tự cho rằng cứ archive xong sẽ an toàn về quyền riêng tư.
+If a **permanent erasure** request arrives during an archive job, the policy flow must prioritize blocking restoration or halting archival under proper authority. Never assume archiving automatically satisfies privacy erasure.
 
-### 9.3. Thử lại sau lỗi mạng
+### 9.3. Retrying After Network Failures
 
-| Thời điểm lỗi | Điều chưa biết | Cách phục hồi |
+| Failure Point | Unknown State | Recovery Approach |
 | --- | --- | --- |
-| Trước khi tạo manifest | DB có thể chưa có job | Tra trạng thái theo `ticket_id` và khóa job |
-| Sau upload, trước khi ghi `VERIFIED` | Object có thể đã tồn tại | Kiểm tra object theo khóa ổn định, checksum; hoàn tất xác minh |
-| Sau khi `VERIFIED`, trước prune | Bản nóng vẫn có thể còn | Kiểm tra manifest và nguồn; lặp bước prune có điều kiện |
-| Lỗi mạng đúng lúc commit prune | Commit có thể đã thành công | Đọc lại manifest `PRUNED` và tình trạng hàng nguồn |
-| Đang xóa bản lạnh hết hạn | Object và manifest có thể lệch trạng thái | Ghi tác vụ xóa có trạng thái, kiểm tra kết quả rồi chốt metadata |
+| Before creating manifest | DB may not have job yet | Look up state by `ticket_id` and job key |
+| After upload, before writing `VERIFIED` | Object may already exist | Check object by deterministic key and checksum; finish verification |
+| After `VERIFIED`, before prune | Hot row may still exist | Check manifest and source; retry conditional prune |
+| Network error right at prune commit | Commit may have succeeded | Re-read `PRUNED` manifest and source row presence |
+| Deleting expired cold copy | Object and manifest may diverge | Record stateful delete job, verify outcome, then finalize metadata |
 
-Với deadlock hoặc serialization failure, rollback rồi thử lại **toàn bộ giao dịch DB** nếu nghiệp vụ cho phép, có giới hạn thời gian và số lần. Không retry tùy tiện thao tác xóa hay xuất bản dữ liệu mà không có định danh công việc/idempotency.
+On deadlocks or serialization failures, roll back and retry the **entire DB transaction** if business rules allow, bounded by time and attempt limits. Never blindly retry deletions or exports without a job ID/idempotency key.
 
-## 10. Bảo mật, quyền riêng tư, thời hạn giữ và sao lưu
+## 10. Security, Privacy, Retention, and Backups
 
-### 10.1. Quyền và phạm vi dữ liệu
+### 10.1. Permissions and Data Scope
 
-- **Xóa logic:** người dùng chỉ xóa các bản ghi thuộc phạm vi họ được phép; quyền xem thùng rác và quyền khôi phục có thể khác quyền xóa.
-- **Xóa vật lý:** nên giới hạn ở tác vụ/danh tính có quyền phù hợp, có xét đến phê duyệt nghiệp vụ nếu cần; ghi audit không chứa dữ liệu nhạy cảm không cần thiết.
-- **Kho lạnh:** mã hóa dữ liệu khi truyền và khi lưu, hạn chế quyền đọc, quản lý khóa mã hóa dài hạn, ghi nhận truy cập và kiểm tra khả năng giải mã qua thời gian.
-- **Đa tenant:** mọi truy vấn nóng, manifest và quy trình khôi phục phải gắn ngữ cảnh tenant/owner một cách an toàn. Tra một `ticket_id` toàn cục mà bỏ kiểm tra quyền là lỗi phân quyền.
-- **Dữ liệu nhạy cảm:** không đưa thông tin xác thực hoặc bí mật vào đường dẫn lưu trữ, log lỗi và tên object; tránh lưu bản sao không được quản lý trong thư mục tạm.
+- **Soft delete:** users may only delete records within their permitted scope; viewing trash and restoring may have different permissions than deleting.
+- **Hard delete:** restrict to authorized tasks/identities, considering business approval if needed; emit audit entries without unnecessary sensitive payload data.
+- **Cold store:** encrypt data in transit and at rest, restrict read access, manage long-term encryption keys, log accesses, and test decryptability over time.
+- **Multi-tenancy:** every hot query, manifest, and restore flow must bind tenant/owner context safely. Looking up a global `ticket_id` without permission checks is an authorization bug.
+- **Sensitive data:** never place credentials or secrets in storage paths, error logs, or object names; avoid leaving unmanaged copies in temporary directories.
 
-### 10.2. Retention và yêu cầu xóa thực sự
+### 10.2. Retention and True Erasure Requests
 
-Nên mô hình hóa chính sách lưu giữ rõ ràng: dữ liệu nào giữ, vì sao, ai duyệt, hạn đến và điều kiện giữ lại ngoại lệ (nếu được phép). Khi hạn đến:
+Model retention policies explicitly: what is kept, why, who approves, expiration deadline, and exception holds (when allowed). When the deadline arrives:
 
-1. Xác minh không còn yêu cầu giữ dữ liệu theo chính sách.
-2. Ghi tác vụ xóa có định danh để không xóa nhầm và có thể đối chiếu sau lỗi.
-3. Xóa đối tượng lạnh và các bản sao/phiên bản thuộc phạm vi cần xóa, theo khả năng và chính sách của nhà cung cấp.
-4. Cập nhật trạng thái danh mục sau khi xác minh hành động, ghi bằng chứng cần thiết mà không tái lưu dữ liệu nhạy cảm.
-5. Xem xét cache, chỉ mục tìm kiếm, bản sao dữ liệu và chính sách lưu giữ sao lưu. Một số bản sao lưu có lịch hết hạn riêng và khả năng xóa chọn lọc hạn chế.
+1. Verify no policy hold still retains the data.
+2. Record an identified deletion task to avoid wrong deletions and enable post-failure reconciliation.
+3. Delete cold objects and scoped copies/versions according to provider capabilities and policy.
+4. Update catalog state after verifying the action, recording minimal required proof without re-storing sensitive data.
+5. Account for caches, search indexes, replicas, and backup retention policies. Some backups have independent expiration schedules and limited selective-deletion support.
 
-**Retention ≠ archive ≠ backup.** Retention quy định thời gian và điều kiện giữ; archive tối ưu nơi giữ dữ liệu ít dùng; backup phục vụ phục hồi sau sự cố. Xóa bản nóng sau archive không thay thế backup. Có backup cũng không bảo đảm dữ liệu trong archive luôn đọc được.
+**Retention ≠ archive ≠ backup.** Retention defines how long and under what rules data is kept; archiving optimizes storage for rarely accessed data; backups serve disaster recovery. Pruning hot rows after archival does not replace backups. Having backups also does not guarantee archived packages remain readable.
 
-### 10.3. RPO, RTO và khả năng phục hồi
+### 10.3. RPO, RTO, and Recoverability
 
-Khi phiếu đã được dọn khỏi DB nóng, backup của DB nóng có thể chỉ còn manifest. Muốn phục hồi lịch sử, phải có **cả manifest lẫn đối tượng archive**, khóa mã hóa, metadata định dạng và quy trình khôi phục đồng bộ. Xác định:
+Once tickets are pruned from the hot DB, backups of the hot DB may retain only the manifest. To restore history, you need **both the manifest and the archive objects**, encryption keys, format metadata, and a synchronized restore procedure. Define:
 
-- **RPO:** khối lượng dữ liệu tối đa có thể mất khi phục hồi.
-- **RTO:** thời gian phục hồi tối đa được chấp nhận.
-- **Khả năng thử phục hồi:** lấy một mẫu archive, đọc và xác minh checksum, áp dụng chuyển đổi schema rồi trả đúng dữ liệu cho người có quyền.
-- **Độc lập sự cố:** lưu bản sao và khóa mã hóa với thiết kế chịu được sự cố ở tầng thích hợp.
+- **RPO:** maximum acceptable data loss upon recovery.
+- **RTO:** maximum acceptable recovery duration.
+- **Restore testability:** fetch a sample archive, read and verify checksums, apply schema conversions, and deliver accurate data to authorized users.
+- **Failure independence:** store copies and encryption keys with fault tolerance at appropriate layers.
 
-Nếu một hệ thống có thể truy xuất archive nhưng mất manifest, người dùng có thể không còn biết object nào cần đọc; nếu có manifest nhưng mất khóa giải mã, bản lưu cũng có thể không còn sử dụng được.
+If a system can reach archive objects yet lost the manifest, users may no longer know which object to read; if it has the manifest yet lost decryption keys, the archive may likewise become unusable.
 
-## 11. Hiệu năng, dung lượng và chi phí chuyển tầng
+## 11. Performance, Capacity, and Tier-Migration Cost
 
-Xóa logic có thể làm bảng nóng phình to và khiến chỉ mục trở nên lớn hơn. Truy vấn thường xuyên lọc `deleted_at IS NULL`, nên chỉ mục có điều kiện hoặc phân vùng có thể giúp nếu được DB hỗ trợ và đã đo nhu cầu. Dọn dữ liệu bằng một lệnh `DELETE` cực lớn có thể giữ khóa lâu, sinh log/replication lag và làm thay đổi kế hoạch truy vấn. Trên bảng lớn, có thể dọn theo lô nhỏ, có checkpoint, giới hạn tốc độ và theo dõi tiến độ; nếu dữ liệu phân vùng theo thời gian, thao tác quản lý phân vùng đôi khi hiệu quả hơn việc xóa từng hàng, nhưng cần đánh giá khóa, ràng buộc và khả năng phục hồi.
+Soft deletion can bloat hot tables and grow indexes. Queries frequently filter `deleted_at IS NULL`, so partial indexes or partitioning can help if supported by the DB and justified by measurements. Pruning data with one massive `DELETE` can hold locks long, spike log/replication lag, and shift query plans. On large tables, prune in small batches with checkpoints, rate limits, and progress tracking; for time-partitioned data, partition management operations are sometimes more efficient than row-by-row deletion, though locks, constraints, and recoverability still require assessment.
 
-Chuyển lạnh cũng có chi phí không chỉ là tiền lưu:
+Cold migration also has costs beyond storage fees:
 
-| Hạng mục | Điều nên đo |
+| Category | What to Measure |
 | --- | --- |
-| Dung lượng nóng | Kích thước bảng/chỉ mục, số hàng còn hoạt động và số hàng đã xóa logic |
-| Archive throughput | Số bản ghi và byte xuất mỗi giờ, kích thước gói, tỷ lệ nén |
-| Truy xuất lạnh | Thời gian yêu cầu phục hồi, chi phí đọc, số lần đọc, độ trễ phần trăm cao |
-| Sai lệch dữ liệu | Số manifest `REQUESTED` lâu bất thường, `VERIFIED` chưa prune, object thiếu |
-| Tác động DB | Thời gian transaction, lock wait, pool saturation, WAL/redo và replication lag |
-| Độ tin cậy | Số lần verify thất bại, retry, dead-letter job, khả năng khôi phục mẫu |
-| Bảo mật | Số quyền truy xuất, truy cập bất thường, tuổi khóa mã hóa và bằng chứng hết hạn dữ liệu |
+| Hot capacity | Table/index size, active row count vs. soft-deleted row count |
+| Archive throughput | Records and bytes exported per hour, bundle size, compression ratio |
+| Cold retrieval | Restore request duration, read fees, access frequency, high-percentile latency |
+| Data drift | Manifests stuck in `REQUESTED`, `VERIFIED` unpruned, missing objects |
+| DB impact | Transaction duration, lock waits, pool saturation, WAL/redo, replication lag |
+| Reliability | Verification failures, retries, dead-letter jobs, sample restore success |
+| Security | Access grants, unusual access, encryption key age, data-expiration evidence |
 
-Không tối ưu bằng cảm giác “đã giảm số hàng”. So sánh truy vấn và tải ghi trước/sau quá trình dọn; kiểm tra chi phí object storage, phí truy xuất, băng thông, lưu metadata, vận hành và diễn tập khôi phục.
+Never optimize by gut feeling of "fewer rows." Compare query and write loads before and after pruning; evaluate object-storage costs, retrieval fees, bandwidth, metadata storage, operations, and recovery drills.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Xóa logic nhưng quên lọc ở báo cáo hoặc API | Lộ dữ liệu đã ẩn, số liệu sai | Chuẩn hóa repository, kiểm tra mọi đường đọc và quyền |
-| Chỉ dùng một cột `status = 'DELETED'` để gộp trạng thái nghiệp vụ với trạng thái lưu trữ | Chuyển trạng thái mơ hồ, khó phục hồi | Tách `status`, `deleted_at`, `storage_state` theo nghĩa |
-| Dùng `DELETE` trực tiếp cho dữ liệu có quan hệ | Vi phạm FK hoặc xóa dây chuyền không mong muốn | Lập danh sách bảng con, transaction, ràng buộc rõ |
-| Coi xóa vật lý là xóa hết dữ liệu | Bản sao vẫn tồn tại | Theo dõi cache, replicas, backup, object và hạn lưu |
-| Xóa nóng ngay khi upload báo thành công | Archive thiếu hoặc không giải mã được | Đọc lại, kiểm tra checksum và dữ liệu con trước prune |
-| Không có manifest hoặc định dạng có phiên bản | Không tra cứu và chuyển đổi dữ liệu cũ được | Lưu catalog, schema version và kiểm thử phục hồi |
-| Archive chạy cùng lúc với cập nhật nghiệp vụ | Snapshot không nhất quán | Đóng băng có phiên bản hoặc thiết kế snapshot nhất quán |
-| Mất kết nối rồi retry tạo/xóa mù quáng | Trùng bản lưu hoặc xóa sai | Job ID/khóa ổn định, đối chiếu trạng thái, thử lại có giới hạn |
-| Bỏ qua kiểm soát quyền ở kho lạnh | Rò rỉ dữ liệu lịch sử | RBAC/tenant isolation, mã hóa và audit truy cập |
-| Thay đổi schema mà không kiểm tra dữ liệu archive cũ | Không đọc được gói lịch sử | Schema version, migration reader, kiểm tra tương thích ngược |
+| Soft-deleting yet missing filters in reports or APIs | Exposes hidden data, skews metrics | Standardize repositories; audit all read paths and permissions |
+| Merging business status and storage state in one `status = 'DELETED'` column | Ambiguous transitions, hard to restore | Separate `status`, `deleted_at`, and `storage_state` by meaning |
+| Running raw `DELETE` on related data | FK violations or unintended cascading deletes | Map child tables, use transactions, define explicit constraints |
+| Assuming hard delete removes data everywhere | Copies persist elsewhere | Track caches, replicas, backups, objects, and retention limits |
+| Pruning hot data immediately when upload returns OK | Incomplete or undecryptable archive | Read back, verify checksum and child data before pruning |
+| Missing manifest or versioned format | Cannot look up or parse older archives | Store catalog, schema version, and test restores |
+| Archiving concurrently with business updates | Inconsistent snapshot | Versioned freeze or consistent snapshot design |
+| Connection drop followed by blind create/delete retry | Duplicate archives or wrong deletions | Stable job ID/key, state reconciliation, bounded retries |
+| Ignoring access controls on cold storage | Historical data leaks | RBAC/tenant isolation, encryption, and access auditing |
+| Changing schemas without checking old archives | Cannot read historical packages | Schema versions, reader migrations, backward-compatibility tests |
 
-## 13. Bài thực hành: từ phiếu đang hoạt động đến kho lạnh
+## 13. Lab: From Active Ticket to Cold Storage
 
-Thực hiện trên DB thử nghiệm và một kho object hoặc thư mục lưu trữ mô phỏng (được quản lý như kho riêng). Với môi trường mô phỏng, vẫn cần checksum và bước đọc lại để hiểu ý nghĩa của xác minh. Không dùng dữ liệu khách hàng thật.
+Run this on a test DB and a simulated object store or directory (managed as a separate store). Even with a simulated store, implement checksums and read-back verification to grasp the purpose of verification. Never use real customer data.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo bảng `tickets` và dữ liệu mẫu: phiếu đang mở, phiếu đóng, phiếu đóng đã xóa logic.
-2. Viết truy vấn danh sách chỉ hiển thị hàng `deleted_at IS NULL` và `storage_state = 'HOT'`, có giới hạn và thứ tự ổn định.
-3. Viết phương thức `softDelete` qua JDBC dùng `PreparedStatement`, kiểm tra quyền và `expectedVersion`; thử hai yêu cầu xóa đồng thời cùng phiên bản.
-4. Viết đường khôi phục xóa logic, đo rõ hành vi khi bản ghi đã chuyển sang `ARCHIVING`.
-5. Tạo manifest và job archive cho một phiếu đủ điều kiện; đóng băng nguồn, chụp dữ liệu, ghi tệp kèm schema version, tính SHA-256.
-6. Giả lập lỗi sau upload nhưng trước `VERIFIED`; chạy lại job và chứng minh không sinh bản lưu không kiểm soát.
-7. Đọc lại file, xác minh checksum, cập nhật `VERIFIED` rồi thực hiện transaction dọn bản nguồn và đặt `PRUNED`.
-8. Tra archive qua manifest, thực hiện một lần khôi phục để đọc lịch sử; không giả định khôi phục thành phiếu hoạt động là luôn hợp lệ.
-9. Tạo trường hợp thiếu bình luận hoặc checksum sai; xác nhận job từ chối prune và dữ liệu nguồn vẫn còn.
-10. Đo kích thước DB, thời gian tra cứu và thời gian khôi phục trước/sau; mô tả chính sách hết hạn và cách thu hồi dữ liệu trên các bản sao.
+1. Create the `tickets` table and sample rows: open tickets, closed tickets, and soft-deleted closed tickets.
+2. Write a list query showing only `deleted_at IS NULL` and `storage_state = 'HOT'` rows with a limit and stable ordering.
+3. Implement `softDelete` in JDBC with `PreparedStatement`, checking ownership and `expectedVersion`; test two concurrent deletes with the same version.
+4. Implement soft-delete restoration, verifying behavior when the record has moved to `ARCHIVING`.
+5. Create the manifest and archive job for an eligible ticket; freeze source, snapshot data, write file with schema version, and compute SHA-256.
+6. Simulate failure after upload but before `VERIFIED`; rerun the job and prove no uncontrolled duplicate archive is created.
+7. Read back the file, verify checksum, set `VERIFIED`, then run the transaction pruning the source and setting `PRUNED`.
+8. Look up the archive via the manifest and perform a restore to read history; do not assume restoring as an active ticket is always valid.
+9. Simulate a missing comment or checksum mismatch; verify the job refuses to prune and source data remains intact.
+10. Measure DB size, lookup latency, and restore time before/after; document expiration policy and how data is purged across copies.
 
-### Tiêu chí đạt
+### Acceptance Criteria
 
-- Không có phiếu bị ẩn nào xuất hiện trong truy vấn hoạt động hoặc được sửa qua đường cập nhật thông thường.
-- Các yêu cầu đồng thời không làm mất một thay đổi đã được commit; điều kiện phiên bản ngăn hành vi dùng bản cũ.
-- Không xóa nóng nếu manifest chưa xác minh archive hoặc gói lưu còn thiếu thành phần.
-- Nếu job bị lỗi ở bất kỳ bước nào, có thể đọc trạng thái và tiếp tục hoặc phục hồi an toàn, không dựa vào giả định một lời gọi từ xa chắc chắn thất bại.
-- Phiếu đã `PRUNED` vẫn tra cứu và mở được từ kho lạnh, đúng nội dung và quyền truy cập.
-- Có quy trình kiểm chứng việc hết hạn/xóa phù hợp với chính sách, có phương án sao lưu và diễn tập khôi phục cả metadata lẫn đối tượng.
+- No hidden ticket appears in active queries or gets modified via normal update paths.
+- Concurrent requests never lose a committed change; version conditions block stale writers.
+- Hot data is never pruned unless the manifest verified the archive and all components are present.
+- If the job fails at any step, state can be inspected and safely resumed or recovered without assuming remote calls failed.
+- `PRUNED` tickets remain discoverable and readable from cold storage with accurate content and access checks.
+- Policy-compliant expiration/deletion verification exists, along with backup plans and restore drills for both metadata and objects.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `deleted_at IS NOT NULL` không đồng nghĩa dữ liệu đã bị xóa khỏi ổ đĩa?
-2. Một phiếu có `status = 'CLOSED'` và `deleted_at = NULL` có phải đã bị xóa logic không?
-3. Nếu chỉ xóa phiếu khỏi bảng nóng nhưng còn bản trong kho lạnh, hệ thống đã thực hiện xóa dữ liệu vĩnh viễn chưa?
-4. Nếu upload xong nhưng timeout trước khi nhận phản hồi, làm cách nào tiếp tục mà không tạo bản lưu trùng?
-5. Vì sao archive cần schema version, checksum, manifest và thử đọc lại?
-6. Vì sao không thể mở một transaction JDBC rồi giả định việc ghi object storage cũng được rollback?
-7. Hai worker cùng archive một phiếu nên dùng điều kiện gì để tránh cùng đóng băng hoặc prune?
-8. Một thao tác xóa kéo theo quan hệ `ON DELETE CASCADE` có thể ảnh hưởng những dữ liệu nào?
-9. Khi bản lưu đã được chuyển lạnh, backup của bảng nóng có đủ để khôi phục toàn bộ lịch sử không?
-10. Sự khác nhau giữa **xóa khỏi danh sách**, **xóa khỏi DB nóng**, **xóa khỏi kho lạnh** và **xóa khỏi các bản sao** là gì?
+1. Why does `deleted_at IS NOT NULL` not mean data has been erased from disk?
+2. Is a ticket with `status = 'CLOSED'` and `deleted_at = NULL` soft-deleted?
+3. If a ticket is deleted from the hot table while a copy remains in cold storage, has the system performed permanent data deletion?
+4. If an upload finishes yet times out before returning a response, how do you resume without creating duplicate archives?
+5. Why do archives require schema versions, checksums, manifests, and read-back verification?
+6. Why can you not open a JDBC transaction and assume an object-storage write will roll back with it?
+7. When two workers attempt to archive the same ticket, what conditions prevent both from freezing or pruning it concurrently?
+8. What data can a deletion triggering `ON DELETE CASCADE` affect?
+9. Once records move to cold storage, is backing up the hot table enough to restore full history?
+10. What is the difference between **removing from a list**, **deleting from the hot DB**, **deleting from cold storage**, and **deleting from replicas/copies**?
 
-Khả năng thiết kế vòng đời dữ liệu thể hiện ở việc lựa chọn đúng **thao tác**, bảo vệ **bất biến**, xác minh **nơi dữ liệu thực sự tồn tại**, và phục hồi đúng sau lỗi. Xóa logic tạo cơ hội hoàn tác; xóa vật lý loại bỏ hàng khỏi nguồn; lưu trữ lạnh giữ dữ liệu hiếm truy cập ở tầng khác. Kết hợp chúng an toàn đòi hỏi quy tắc quyền, thời hạn lưu, truy vấn đúng, giao dịch DB rõ ràng và workflow đối chiếu được với hệ thống ngoài DB.
+Mastery of data lifecycle design shows in choosing the right **operation**, protecting **invariants**, verifying **where data actually lives**, and recovering cleanly from errors. Soft deletion enables undo; hard deletion removes rows from the source; cold archival holds rarely accessed data on another tier. Combining them safely requires authorization rules, retention deadlines, accurate queries, clear DB transactions, and reconcilable workflows across non-DB systems.

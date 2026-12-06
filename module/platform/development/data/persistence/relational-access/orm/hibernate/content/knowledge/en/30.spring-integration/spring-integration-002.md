@@ -1,8 +1,8 @@
-# EntityManager được liên kết với giao dịch và cách truy cập Session bằng unwrap
+# How EntityManager Is Bound to a Transaction and Accessing Session via unwrap
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Khi làm việc với Hibernate ORM trong một ứng dụng Spring, code thường có dạng:
+When working with Hibernate ORM in a Spring application, code typically looks like this:
 
 ~~~java
 @Service
@@ -18,52 +18,52 @@ public class ProductService {
 }
 ~~~
 
-Không thấy lời gọi `entityManager.getTransaction().begin()`, `commit()` hoặc `close()`. Nhưng Hibernate vẫn có thể ghi dữ liệu khi transaction kết thúc.
+There are no calls to `entityManager.getTransaction().begin()`, `commit()`, or `close()`. Yet Hibernate can still write the data when the transaction finishes.
 
-Điều đó không phải vì Spring “bỏ qua” giao dịch. Ngược lại, Spring **liên kết một EntityManager/persistence context với phạm vi giao dịch** và phối hợp Hibernate qua `PlatformTransactionManager`. Đối tượng được inject bằng `@PersistenceContext` trong mô hình điển hình là một **proxy** đại diện cho EntityManager phù hợp với ngữ cảnh hiện tại, thay vì một EntityManager duy nhất dùng chung cho mọi request.
+This is not because Spring "skips" transactions. Rather, Spring **binds an EntityManager/persistence context to the transaction scope** and coordinates Hibernate through `PlatformTransactionManager`. In the typical model, the object injected via `@PersistenceContext` is a **proxy** representing the `EntityManager` appropriate for the current context, rather than a single `EntityManager` instance shared across all requests.
 
-Khi một ứng dụng cần API đặc thù Hibernate (chẳng hạn `SelectionQuery`, `MutationQuery`, `Session.setJdbcBatchSize()`, filter hoặc JDBC work), có thể lấy Hibernate `Session` đang đứng sau EntityManager:
+When an application needs Hibernate-specific APIs (such as `SelectionQuery`, `MutationQuery`, `Session.setJdbcBatchSize()`, filters, or JDBC work), you can obtain the underlying Hibernate `Session` from the `EntityManager`:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-Điểm quan trọng nhất: **`unwrap(Session.class)` không phải lệnh mở transaction mới, không phải lệnh mở một Session độc lập và không làm Session an toàn để giữ qua nhiều request/thread.** Nó cung cấp quyền truy cập API native của Hibernate từ EntityManager đang được quản lý trong ngữ cảnh thích hợp.
+The most important point: **`unwrap(Session.class)` does not open a new transaction, does not open an independent Session, and does not make the Session safe to retain across requests/threads.** It provides access to Hibernate's native API from the managed `EntityManager` within the appropriate context.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-1. Hiểu `EntityManager`, `Session`, persistence context, transaction và JDBC Connection khác nhau thế nào.
-2. Biết Spring quản lý EntityManager qua `@PersistenceContext` và `@Transactional`.
-3. Hiểu một proxy EntityManager được dùng qua nhiều lời gọi nhưng target thay đổi theo transaction/thread.
-4. Sử dụng `entityManager.unwrap(Session.class)` đúng thời điểm và đúng phạm vi.
-5. Dùng các Hibernate APIs đặc thù mà không tự đóng/commit tài nguyên của Spring.
-6. Xử lý propagation, read-only, flush, lazy loading, OSIV và các trường hợp không có transaction.
-7. Tránh lỗi session dùng sai thread, self-invocation và transaction chưa được kích hoạt.
-8. Viết integration tests chứng minh entity/Session thực sự tham gia transaction.
+1. Understand how `EntityManager`, `Session`, persistence context, transaction, and JDBC Connection differ.
+2. Know how Spring manages `EntityManager` through `@PersistenceContext` and `@Transactional`.
+3. Understand how a single `EntityManager` proxy is used across calls while its target changes per transaction/thread.
+4. Use `entityManager.unwrap(Session.class)` at the right time and within the right scope.
+5. Use Hibernate-specific APIs without manually closing or committing Spring-managed resources.
+6. Handle propagation, read-only, flush, lazy loading, OSIV, and non-transactional cases.
+7. Avoid errors involving cross-thread session misuse, self-invocation, and unactivated transactions.
+8. Write integration tests proving entities/Sessions actually participate in a transaction.
 
-**Ngữ cảnh phiên bản:** ví dụ dùng Spring Framework/Spring Data JPA hiện đại, Hibernate ORM 6.x và Jakarta Persistence (`jakarta.persistence.*`). Với các ứng dụng Spring Boot 2/Hibernate 5 cũ, có thể gặp namespace `javax.persistence.*` và các API Hibernate khác; dùng Javadoc và migration guide đúng phiên bản project.
+**Version context:** examples use modern Spring Framework/Spring Data JPA, Hibernate ORM 6.x, and Jakarta Persistence (`jakarta.persistence.*`). In older Spring Boot 2/Hibernate 5 applications, you may encounter the `javax.persistence.*` namespace and different Hibernate APIs; consult the Javadoc and migration guide for your project's exact version.
 
-## 2. Năm khái niệm dễ bị nhầm lẫn
+## 2. Five Easily Confused Concepts
 
-### 2.1. EntityManager: API JPA chuẩn
+### 2.1. EntityManager: Standard JPA API
 
-`jakarta.persistence.EntityManager` cung cấp các thao tác như:
+`jakarta.persistence.EntityManager` provides operations such as:
 
-- `persist(entity)`: đưa entity mới vào persistence context.
-- `find(Entity.class, id)`: tìm entity theo identity.
-- `merge(detachedEntity)`: sao chép trạng thái detached entity vào một managed instance.
-- `remove(managedEntity)`: đánh dấu xóa một managed entity.
-- `createQuery(...)`, `createNativeQuery(...)`: thực thi truy vấn.
-- `flush()`, `clear()`, `refresh()`, `detach()`: quản lý state.
-- `unwrap(Class<T>)`: truy cập interface đặc thù provider nếu được hỗ trợ.
+- `persist(entity)`: places a new entity into the persistence context.
+- `find(Entity.class, id)`: looks up an entity by identity.
+- `merge(detachedEntity)`: copies the state of a detached entity into a managed instance.
+- `remove(managedEntity)`: marks a managed entity for deletion.
+- `createQuery(...)`, `createNativeQuery(...)`: executes queries.
+- `flush()`, `clear()`, `refresh()`, `detach()`: manages state.
+- `unwrap(Class<T>)`: accesses a provider-specific interface if supported.
 
-EntityManager thuộc đặc tả Jakarta Persistence nên code dựa trên nó có thể portable hơn giữa các JPA provider.
+`EntityManager` belongs to the Jakarta Persistence specification, making code built on it more portable across JPA providers.
 
-### 2.2. Hibernate Session: API native
+### 2.2. Hibernate Session: Native API
 
-`org.hibernate.Session` là API của Hibernate. Trong Hibernate ORM, một EntityManager thực tế thường được Hibernate Session triển khai hoặc được một wrapper/proxy đại diện.
+`org.hibernate.Session` is Hibernate's API. In Hibernate ORM, an `EntityManager` is typically implemented by a Hibernate `Session` or represented by a wrapper/proxy.
 
-Session có nhiều chức năng tương đương JPA:
+`Session` has many equivalents to JPA operations:
 
 ~~~java
 Product product = session.find(Product.class, id);
@@ -71,7 +71,7 @@ session.persist(product);
 session.remove(product);
 ~~~
 
-và một số khả năng Hibernate-specific:
+as well as Hibernate-specific capabilities:
 
 ~~~java
 SelectionQuery<Product> query =
@@ -83,11 +83,11 @@ SelectionQuery<Product> query =
 List<Product> products = query.getResultList();
 ~~~
 
-Vì `Session` thuộc Hibernate, code phụ thuộc trực tiếp vào nó không còn độc lập với JPA provider.
+Because `Session` belongs to Hibernate, code that depends directly on it is no longer JPA provider-independent.
 
-### 2.3. Persistence context: vùng quản lý entity
+### 2.3. Persistence Context: Entity Management Region
 
-Persistence context giữ identity map, managed entities và trạng thái dùng cho dirty checking. Trong một context, các lần `find` cùng identity thường trả cùng object:
+The persistence context holds the identity map, managed entities, and state used for dirty checking. Within a single context, repeated `find` calls with the same identity typically return the same object:
 
 ~~~java
 Product a = entityManager.find(Product.class, 42L);
@@ -96,41 +96,41 @@ Product b = entityManager.find(Product.class, 42L);
 assert a == b;
 ~~~
 
-Nếu entity có thay đổi trong context và transaction phù hợp, Hibernate có thể phát sinh UPDATE khi flush. Context có thể có dữ liệu chưa được flush xuống database; nó không phải transaction log và cũng không phải second-level cache dùng chung giữa Session.
+If an entity changes within the context and the transaction permits, Hibernate can emit an `UPDATE` during flush. The context can contain data not yet flushed to the database; it is neither a transaction log nor a second-level cache shared across Sessions.
 
-### 2.4. Transaction: ranh giới nhất quán của nghiệp vụ
+### 2.4. Transaction: Business Consistency Boundary
 
-Spring `@Transactional` xác định giao dịch logic của một method/use case. Tùy cấu hình, `JpaTransactionManager` hoặc `JtaTransactionManager` phối hợp begin/commit/rollback và tài nguyên liên quan.
+Spring `@Transactional` defines the logical transaction of a method/use case. Depending on configuration, `JpaTransactionManager` or `JtaTransactionManager` coordinates begin/commit/rollback and related resources.
 
-Một transaction có thể thực hiện nhiều SQL statements; một `flush()` chưa đồng nghĩa commit. Transaction boundary là nơi ứng dụng quyết định atomicity và cách xử lý lỗi.
+One transaction can execute multiple SQL statements; a `flush()` does not equal a commit. The transaction boundary is where the application determines atomicity and error handling.
 
-### 2.5. JDBC Connection: kết nối với database
+### 2.5. JDBC Connection: Database Connection
 
-Hibernate Session tương tác với database qua JDBC connections. **Không nên đồng nhất một EntityManager với một physical connection cố định trong mọi thời điểm**: cách acquire/release connection phụ thuộc connection handling mode, transaction, Hibernate version và pool.
+Hibernate `Session` interacts with the database via JDBC connections. **Do not equate an EntityManager with a fixed physical connection at all times**: how connections are acquired/released depends on the connection handling mode, transaction, Hibernate version, and pool.
 
-Trong một transaction phù hợp, Spring/Hibernate thường phối hợp JDBC operations trên resource tương ứng; tuy vậy, nếu sử dụng nhiều DataSources hoặc transaction managers, phải xác nhận chúng thực sự chia sẻ cùng transaction.
+Within an appropriate transaction, Spring/Hibernate typically coordinate JDBC operations on the corresponding resource; however, if multiple DataSources or transaction managers are used, you must verify they actually share the same transaction.
 
-### 2.6. Bảng tóm lược
+### 2.6. Summary Table
 
-| Thành phần | Vai trò | Ai quản lý trong mô hình Spring JPA thường gặp? |
+| Component | Role | Who Manages It in Common Spring JPA Setups? |
 |---|---|---|
-| `EntityManagerFactory` | Tạo EntityManagers, provider bootstrap | Spring bean do auto-configuration/config quản lý |
-| `EntityManager` | API JPA và persistence context | Spring transaction + shared proxy, target theo scope |
-| `Session` | Hibernate-native API tới persistence context | Hibernate; vòng đời gắn với EntityManager/transaction |
+| `EntityManagerFactory` | Creates EntityManagers, provider bootstrap | Spring bean managed by auto-configuration/config |
+| `EntityManager` | JPA API and persistence context | Spring transaction + shared proxy, target scoped accordingly |
+| `Session` | Hibernate-native API to the persistence context | Hibernate; lifecycle tied to EntityManager/transaction |
 | Persistence context (L1) | Managed entities, identity, dirty checking | EntityManager/Session |
 | `PlatformTransactionManager` | Begin/commit/rollback, bind/unbind resources | Spring |
-| `DataSource` / JDBC Connection | Kết nối và truy vấn DB | Pool/transaction manager/Hibernate |
-| Second-level cache | Optional shared entity/collection cache | SessionFactory/cache provider, không phải L1 |
+| `DataSource` / JDBC Connection | Database connectivity and queries | Pool/transaction manager/Hibernate |
+| Second-level cache | Optional shared entity/collection cache | SessionFactory/cache provider, not L1 |
 
-## 3. Spring liên kết EntityManager với giao dịch như thế nào?
+## 3. How Does Spring Bind EntityManager to a Transaction?
 
-### 3.1. Luồng xử lý điển hình
+### 3.1. Typical Execution Flow
 
 ~~~text
 HTTP Request / Scheduler / Message Consumer
                         |
                         v
-         Gọi ProductService.changePrice(...)
+         Call ProductService.changePrice(...)
                         |
                         v
             Spring transaction proxy
@@ -139,18 +139,18 @@ HTTP Request / Scheduler / Message Consumer
                         |
                         v
              JpaTransactionManager
-          begin/join transaction phù hợp
+          begin/join appropriate transaction
                         |
                         v
         Bind EntityManager-related resource
-        vào ngữ cảnh transaction/thread
+        to transaction/thread context
                         |
                         v
            Shared EntityManager proxy
            (@PersistenceContext field)
                         |
                         v
-          EntityManager đích hiện hành
+          Current target EntityManager
                         |
                         v
             Hibernate Session
@@ -162,34 +162,34 @@ HTTP Request / Scheduler / Message Consumer
                  JDBC / Database
                         |
                         v
-      flush (khi phù hợp) + commit/rollback
+      flush (when appropriate) + commit/rollback
                         |
                         v
          Cleanup/unbind transaction resources
 ~~~
 
-Đây là luồng khái niệm cho **Spring imperative transactions**. Không dùng sơ đồ này để suy ra thread-bound EntityManager hoạt động y nguyên trong stack Reactive/R2DBC hoặc khi code tự mở `new Thread(...)`.
+This is the conceptual flow for **Spring imperative transactions**. Do not use this diagram to infer that a thread-bound `EntityManager` works identically in a Reactive/R2DBC stack or when code spawns `new Thread(...)` manually.
 
-### 3.2. Vì sao @PersistenceContext thường là một proxy?
+### 3.2. Why Is @PersistenceContext Typically a Proxy?
 
-Với Spring, trường:
+With Spring, the field:
 
 ~~~java
 @PersistenceContext
 private EntityManager entityManager;
 ~~~
 
-thường được Spring xử lý bởi `PersistenceAnnotationBeanPostProcessor`; đối tượng inject trong **transaction-scoped persistence context** điển hình là một *shared EntityManager proxy*.
+is normally processed by Spring's `PersistenceAnnotationBeanPostProcessor`; the object injected in a typical **transaction-scoped persistence context** is a *shared EntityManager proxy*.
 
-Proxy này:
-- Định tuyến lời gọi sang EntityManager đang liên kết với transaction hiện tại nếu có.
-- Nếu không có transactional EntityManager phù hợp, một số hoạt động có thể dùng EntityManager tạm cho một lời gọi, tùy semantics Spring/operation.
-- Ngăn một số thao tác lifecycle/transaction control không hợp lệ trên proxy.
-- Cho phép singleton service bean dùng field EntityManager mà không phải chia sẻ một EntityManager target duy nhất giữa mọi request.
+This proxy:
+- Routes calls to the `EntityManager` bound to the current transaction if one exists.
+- If no suitable transactional `EntityManager` exists, some operations may use a temporary `EntityManager` for a single call, depending on Spring/operation semantics.
+- Disallows certain invalid lifecycle/transaction control operations on the proxy.
+- Allows a singleton service bean to hold an `EntityManager` field without sharing a single target `EntityManager` across all requests.
 
-**Phân biệt field proxy và EntityManager thực:** bean service singleton có thể giữ proxy lâu dài; actual EntityManager/Session target thường không được giữ lâu dài và không thread-safe.
+**Distinguish the proxy field from the actual EntityManager:** a singleton service bean can hold the proxy long-term; the actual target `EntityManager`/`Session` should generally not be held long-term and is not thread-safe.
 
-### 3.3. Cùng một proxy, target theo giao dịch
+### 3.3. Same Proxy, Target Per Transaction
 
 ~~~text
 ProductService singleton
@@ -202,21 +202,21 @@ ProductService singleton
      Transaction C -------+----> EntityManager C --> Session C
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~java
 private final EntityManager entityManager;
 ~~~
 
-trong một service được Spring quản lý không tự có nghĩa ba transactions dùng chung một persistence context. Tuy nhiên, **nếu bạn tự tạo EntityManager bằng `entityManagerFactory.createEntityManager()` rồi lưu vào singleton field**, bạn đã thay đổi mô hình; nó không tự trở thành shared transaction-scoped proxy.
+inside a Spring-managed service does not automatically mean three transactions share the same persistence context. However, **if you manually create an EntityManager with `entityManagerFactory.createEntityManager()` and store it in a singleton field**, you have changed the model; it does not automatically become a shared transaction-scoped proxy.
 
-### 3.4. Vai trò của JpaTransactionManager
+### 3.4. Role of JpaTransactionManager
 
-Trong ứng dụng dùng JPA resource-local transactions, `org.springframework.orm.jpa.JpaTransactionManager` thường là transaction manager phù hợp. Nó tích hợp Spring transaction management với EntityManagerFactory và có khả năng expose JDBC Connection cho DataSource tương ứng theo cấu hình.
+In applications using JPA resource-local transactions, `org.springframework.orm.jpa.JpaTransactionManager` is typically the appropriate transaction manager. It integrates Spring transaction management with `EntityManagerFactory` and can expose a JDBC Connection for the corresponding `DataSource` based on configuration.
 
-Trong môi trường Jakarta EE/JTA, có thể dùng `JtaTransactionManager` để phối hợp distributed/container transactions. **Không mặc định cả hai transaction managers hoặc hai DataSources có cùng atomicity.**
+In Jakarta EE/JTA environments, `JtaTransactionManager` can be used to coordinate distributed/container transactions. **Do not assume two transaction managers or two DataSources share the same atomicity.**
 
-### 3.5. @Transactional thực hiện điều gì?
+### 3.5. What Does @Transactional Do?
 
 ~~~java
 @Service
@@ -233,34 +233,34 @@ public class ProductService {
 }
 ~~~
 
-Khi `rename(...)` được gọi qua Spring proxy và transaction manager phù hợp:
+When `rename(...)` is called via the Spring proxy and an appropriate transaction manager:
 
-1. Transaction được bắt đầu hoặc method tham gia transaction hiện tại theo propagation.
-2. EntityManager target được liên kết với giao dịch.
-3. `find` trả managed Product hoặc null nếu không có row.
-4. Method thay đổi object qua domain method.
-5. Tại flush/commit, Hibernate có thể phát UPDATE qua dirty checking.
-6. Transaction commit hoặc rollback theo policy.
-7. Spring cleanup và unbind resources khi kết thúc phạm vi.
+1. A transaction is started or the method joins an existing transaction based on propagation.
+2. A target `EntityManager` is bound to the transaction.
+3. `find` returns a managed `Product` or `null` if no row exists.
+4. The method mutates the object through a domain method.
+5. At flush/commit, Hibernate can issue an `UPDATE` via dirty checking.
+6. The transaction commits or rolls back according to policy.
+7. Spring cleans up and unbinds resources when leaving the scope.
 
-Code không cần gọi `em.getTransaction().begin()` hay `em.close()`.
+The code does not need to call `em.getTransaction().begin()` or `em.close()`.
 
-### 3.6. Không có @Transactional có thể đọc được nhưng không có cùng bảo đảm
+### 3.6. Reads Without @Transactional May Work, But Lack the Same Guarantees
 
-Một read-only `find` chạy ngoài `@Transactional` có thể vẫn được Spring proxy thực thi qua EntityManager tạm thời. Nhưng:
-- Không có transaction boundary nghiệp vụ rõ ràng.
-- Context có thể đóng sau một lời gọi; lazy associations có thể không còn truy cập được.
-- Nhiều repository calls có thể không chia sẻ cùng một persistence context/snapshot.
-- `persist`/`flush`/`remove` cần transaction phù hợp và có thể ném `TransactionRequiredException`.
-- Nếu OSIV hoặc transaction khác đã mở context, behavior có thể khác.
+A read-only `find` running outside `@Transactional` may still be executed by the Spring proxy via a temporary `EntityManager`. However:
+- There is no clear business transaction boundary.
+- The context may close after a single call; lazy associations may no longer be accessible.
+- Multiple repository calls may not share the same persistence context/snapshot.
+- `persist`/`flush`/`remove` require a suitable transaction and may throw `TransactionRequiredException`.
+- If OSIV or another transaction has already opened a context, behavior may differ.
 
-Vì vậy, **đừng suy luận “find chạy được ngoài @Transactional thì update cũng chắc chắn chạy đúng”.** Đặt transaction boundary theo use case.
+Therefore, **do not conclude "since find works outside @Transactional, update will surely work properly too."** Place transaction boundaries by use case.
 
-## 4. Cấu hình Spring Boot + Spring Data JPA + Hibernate
+## 4. Configuring Spring Boot + Spring Data JPA + Hibernate
 
-### 4.1. Dependencies cơ bản
+### 4.1. Basic Dependencies
 
-Một ứng dụng Spring Boot hỗ trợ JPA có thể dùng starter:
+A Spring Boot application supporting JPA can use the starter:
 
 ~~~groovy
 dependencies {
@@ -269,9 +269,9 @@ dependencies {
 }
 ~~~
 
-Đây là ví dụ Gradle build snippet; version của dependencies thường được Spring Boot dependency management/BOM điều phối. Không nên tự ghép một Hibernate version không tương thích với Spring Boot/Jakarta Persistence version của dự án.
+This is an example Gradle build snippet; dependency versions are normally coordinated by Spring Boot's dependency management/BOM. Do not mix in a Hibernate version incompatible with the project's Spring Boot/Jakarta Persistence version.
 
-### 4.2. application.properties minh họa
+### 4.2. Illustrative application.properties
 
 ~~~properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/catalog
@@ -283,11 +283,11 @@ spring.jpa.properties.hibernate.format_sql=true
 spring.jpa.open-in-view=false
 ~~~
 
-Đây là cấu hình mẫu, không phải thông tin kết nối thật. Việc bật `ddl-auto=validate` yêu cầu schema đã được migration tạo đúng. Trong production, thường sử dụng Flyway/Liquibase hoặc migration process riêng thay vì để Hibernate thay đổi DDL tùy ý.
+This is sample configuration, not real connection credentials. Enabling `ddl-auto=validate` requires the schema to already be properly created by migrations. In production, Flyway/Liquibase or a separate migration process is usually used instead of letting Hibernate alter DDL arbitrarily.
 
-Spring Boot auto-configuration sẽ tạo các infrastructure beans khi dependencies, DataSource và conditions phù hợp; trong dự án có nhiều EntityManagerFactories, cần cấu hình beans và qualifiers chính xác.
+Spring Boot auto-configuration creates infrastructure beans when dependencies, `DataSource`, and conditions match; in projects with multiple `EntityManagerFactory` beans, configure beans and qualifiers accurately.
 
-### 4.3. Định nghĩa Entity đơn giản
+### 4.3. Simple Entity Definition
 
 ~~~java
 package com.example.catalog;
@@ -343,9 +343,9 @@ public class Product {
 }
 ~~~
 
-Ví dụ dùng PostgreSQL/sequence-compatible database; với MySQL và IDENTITY generator có thể cần mapping khác. Phần entity cố ý đơn giản để tập trung transaction/Session.
+The example uses a PostgreSQL/sequence-compatible database; MySQL and `IDENTITY` generators may require different mapping. The entity is intentionally kept simple to focus on transactions and `Session`.
 
-### 4.4. Service dùng JPA thuần
+### 4.4. Service Using Plain JPA
 
 ~~~java
 package com.example.catalog;
@@ -373,16 +373,16 @@ public class ProductService {
         }
 
         product.changePrice(nextPrice);
-        // Không cần gọi update/merge khi product đang managed.
+        // No need to call update/merge while product is managed.
     }
 }
 ~~~
 
-**Điểm then chốt:** object đã managed được Hibernate theo dõi. Spring transaction boundary khiến flush/commit diễn ra theo policy. Một setter/domain method **không** tức thì đồng nghĩa SQL UPDATE đã chạy.
+**Key point:** a managed object is tracked by Hibernate. The Spring transaction boundary ensures flush/commit occur per policy. Calling a setter/domain method **does not** immediately mean the SQL `UPDATE` has run.
 
-### 4.5. Transaction boundary ở service thay vì controller
+### 4.5. Transaction Boundary at the Service Instead of the Controller
 
-Một cách tổ chức điển hình:
+A typical organization:
 
 ~~~text
 Controller / API Handler
@@ -397,10 +397,11 @@ Repository / EntityManager
  Hibernate Session / JDBC
 ~~~
 
-Service diễn đạt một use case: nhiều repository calls có thể tham gia cùng transaction. Controller nên nhận/trả DTO và không phụ thuộc entity vẫn còn managed để JSON serialization kích hoạt lazy loading.
-+## 5. Lấy Hibernate Session qua EntityManager.unwrap(Session.class)
+The service expresses a use case: multiple repository calls can participate in the same transaction. The controller should accept/return DTOs and not rely on entities remaining managed so JSON serialization triggers lazy loading.
 
-### 5.1. Cú pháp chuẩn
+## 5. Obtaining Hibernate Session via EntityManager.unwrap(Session.class)
+
+### 5.1. Standard Syntax
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -409,54 +410,54 @@ import org.hibernate.Session;
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-`unwrap(Class<T>)` là method chuẩn JPA để lấy interface implementation-specific từ EntityManager. `Session.class` là kiểu của Hibernate. Khi JPA provider là Hibernate và implementation hỗ trợ unwrap, method cho phép truy cập native API.
+`unwrap(Class<T>)` is the standard JPA method to obtain an implementation-specific interface from `EntityManager`. `Session.class` is Hibernate's type. When the JPA provider is Hibernate and the implementation supports unwrapping, this method grants access to the native API.
 
-Nếu JPA provider khác Hibernate, `unwrap(Session.class)` không có contract portable; provider có thể ném `PersistenceException` (hoặc exception theo đường proxy/provider). Vì vậy chỉ dùng ở tầng code chủ ý phụ thuộc Hibernate.
+If the JPA provider is not Hibernate, `unwrap(Session.class)` has no portable contract; the provider may throw `PersistenceException` (or an exception from the proxy/provider path). Therefore, use it only in code layers intentionally coupled to Hibernate.
 
-### 5.2. Tại sao không ép kiểu trực tiếp?
+### 5.2. Why Not Cast Directly?
 
-Không nên làm:
+Do not do this:
 
 ~~~java
 Session session = (Session) entityManager;
 ~~~
 
-Trong ứng dụng Spring, `entityManager` được inject thường là **shared EntityManager proxy**, không phải object trực tiếp implement Hibernate Session. Cast có thể ném `ClassCastException` dù provider bên dưới là Hibernate.
+In a Spring application, the injected `entityManager` is usually a **shared EntityManager proxy**, not an object directly implementing Hibernate `Session`. Casting can throw `ClassCastException` even when the underlying provider is Hibernate.
 
-Đúng:
+Correct:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-`unwrap` đi qua giao diện JPA và cho phép proxy/provider xử lý cách lấy implementation tương ứng.
+`unwrap` goes through the JPA interface and lets the proxy/provider resolve the corresponding implementation.
 
-### 5.3. Unwrap không tạo một transaction mới
+### 5.3. Unwrap Does Not Create a New Transaction
 
 ~~~java
 @Transactional
 public void process() {
     Session session = entityManager.unwrap(Session.class);
 
-    // Cùng ngữ cảnh transaction/persistence context
-    // mà EntityManager hiện hành đang đại diện.
+    // Same transaction/persistence context
+    // that the current EntityManager represents.
     Product product = session.find(Product.class, 42L);
     product.deactivate();
 }
 ~~~
 
-Khi method được Spring transaction proxy gọi đúng cách, Session được unwrap là Hibernate Session gắn với EntityManager target của giao dịch/ngữ cảnh hiện tại.
+When the method is properly invoked through the Spring transaction proxy, the unwrapped `Session` is the Hibernate `Session` attached to the target `EntityManager` of the current transaction/context.
 
-Một số đặc điểm:
-- Không cần gọi `session.beginTransaction()`.
-- Không cần gọi `session.getTransaction().commit()`.
-- Không được gọi `session.close()` chỉ để đóng tài nguyên vừa unwrap.
-- Không lưu Session vào field singleton hoặc chuyển sang thread khác.
-- Mọi thay đổi entity cần tuân thủ transaction boundary do Spring quản lý.
+Key characteristics:
+- Do not call `session.beginTransaction()`.
+- Do not call `session.getTransaction().commit()`.
+- Do not call `session.close()` just to close the unwrapped resource.
+- Do not store the `Session` in a singleton field or pass it to another thread.
+- All entity modifications must respect the Spring-managed transaction boundary.
 
-Nếu một service truyền Session reference ra ngoài và sử dụng sau khi transaction kết thúc, Session có thể đã đóng hoặc không còn ở persistence context như method ban đầu kỳ vọng.
+If a service passes a `Session` reference outward and uses it after the transaction ends, the `Session` may already be closed or no longer in the persistence context the initial method expected.
 
-### 5.4. Ví dụ repository chỉ dùng Session khi cần
+### 5.4. Example Repository Using Session Only When Needed
 
 ~~~java
 package com.example.catalog;
@@ -493,7 +494,7 @@ public class HibernateProductReader {
 }
 ~~~
 
-Repository trên **không tự tạo transaction**. Nó nên được gọi từ application service có `@Transactional(readOnly = true)`, ví dụ:
+The repository above **does not create a transaction itself**. It should be called from an application service marked `@Transactional(readOnly = true)`, for example:
 
 ~~~java
 @Service
@@ -512,11 +513,11 @@ public class CatalogQueryService {
 }
 ~~~
 
-Trong API thật, thường nên chuyển entity sang DTO trong transaction, tránh trả entity graph chưa được khởi tạo tới tầng web.
+In a real API, entities should usually be converted to DTOs inside the transaction, avoiding returning an uninitialized entity graph to the web layer.
 
-### 5.5. Unwrap bên trong transaction, không phải trong constructor
+### 5.5. Unwrap Inside the Transaction, Not in the Constructor
 
-Không nên làm:
+Do not do this:
 
 ~~~java
 @Service
@@ -528,13 +529,13 @@ public class BadProductService {
         this.session = entityManager.unwrap(Session.class);
     }
 
-    // Session được giữ suốt vòng đời singleton bean: sai hướng.
+    // Session is held for the entire singleton bean lifecycle: wrong approach.
 }
 ~~~
 
-Constructor bean thường chạy khi Spring bootstrap context, **không** nằm trong transaction xử lý request. Nếu proxy có thể tạo EntityManager tạm để phục vụ unwrap, Session lấy được cũng không an toàn để giữ làm field lâu dài.
+A bean constructor typically runs when Spring bootstraps the context, **not** inside a request-processing transaction. Even if the proxy might create a temporary `EntityManager` to satisfy `unwrap`, the resulting `Session` is not safe to hold as a long-lived field.
 
-Nên giữ:
+Prefer:
 
 ~~~java
 @Service
@@ -552,13 +553,13 @@ public class GoodProductService {
 }
 ~~~
 
-**Quy tắc:** inject proxy `EntityManager` vào bean; unwrap `Session` **tại nơi cần dùng**, trong phạm vi transaction/use case.
+**Rule:** inject the `EntityManager` proxy into the bean; unwrap `Session` **where needed**, within the transaction/use case scope.
 
-## 6. EntityManager và Session được unwrap có cùng managed state không?
+## 6. Do EntityManager and the Unwrapped Session Share Managed State?
 
-### 6.1. Một persistence context chung
+### 6.1. One Shared Persistence Context
 
-Trong transaction đang dùng một EntityManager target, các API JPA và Hibernate native của cùng target truy cập một persistence context:
+Within a transaction using a target `EntityManager`, both JPA and Hibernate-native APIs on that same target access a single persistence context:
 
 ~~~java
 @Transactional
@@ -574,9 +575,9 @@ public void inspectIdentity(Long id) {
 }
 ~~~
 
-Với cùng entity type/identifier và context, hai biến sẽ tham chiếu cùng managed Java instance. Đây là biểu hiện của identity map, không phải vì `Session` và `EntityManager` là hai “bản sao” được đồng bộ bằng một service riêng.
+For the same entity type/identifier and context, both variables reference the same managed Java instance. This is a manifestation of the identity map, not because `Session` and `EntityManager` are two "copies" synchronized by a separate service.
 
-### 6.2. Mutation ở Session được Hibernate dirty-check như JPA
+### 6.2. Mutations on Session Are Dirty-Checked by Hibernate Like JPA
 
 ~~~java
 @Transactional
@@ -588,14 +589,14 @@ public void update(Long id) {
     Product same = session.find(Product.class, id);
     same.changePrice(new BigDecimal("49.90"));
 
-    // JPA find và Hibernate find cùng nhìn state managed hiện tại.
-    // Hibernate flush trước/ở commit theo flush mode và transaction.
+    // JPA find and Hibernate find see the same current managed state.
+    // Hibernate flushes before/at commit depending on flush mode and transaction.
 }
 ~~~
 
-Không cần `entityManager.merge(same)` nếu `same` đã managed trong cùng persistence context.
+There is no need for `entityManager.merge(same)` if `same` is already managed in the same persistence context.
 
-### 6.3. Flush qua Session và EntityManager
+### 6.3. Flush via Session and EntityManager
 
 ~~~java
 @Transactional
@@ -608,11 +609,11 @@ public void apply(Long id) {
 }
 ~~~
 
-`session.flush()` và `entityManager.flush()` đều điều khiển flush của context tương ứng; nó đưa pending SQL xuống transaction, **không commit transaction**.
+Both `session.flush()` and `entityManager.flush()` control flushing of the corresponding context; they push pending SQL down to the transaction, **without committing the transaction**.
 
-Không gọi flush sau mỗi setter khi không có lý do; điều đó có thể phá cơ hội JDBC batching và tạo nhiều database round trips. Dùng explicit flush khi nghiệp vụ cần phát hiện constraint sớm hoặc một native SQL sau đó phải đọc pending state.
+Do not call flush after every setter without reason; doing so can break JDBC batching opportunities and generate many database round trips. Use explicit flush when business logic needs early constraint detection or when subsequent native SQL must read pending state.
 
-### 6.4. Clear/refresh cũng có phạm vi context chung
+### 6.4. Clear/Refresh Also Share Context Scope
 
 ~~~java
 @Transactional
@@ -622,19 +623,19 @@ public void reload(Long id) {
 
     session.refresh(product);
 
-    // Refresh object managed trong cùng context.
+    // Refreshes the managed object in the same context.
 }
 ~~~
 
-`session.clear()` hoặc `entityManager.clear()` sẽ detach managed entities trong persistence context tương ứng, **không chỉ những object được load bằng API Session**.
+`session.clear()` or `entityManager.clear()` detaches managed entities across the entire corresponding persistence context, **not only objects loaded via the Session API**.
 
-Vì vậy một repository Hibernate-native gọi `session.clear()` có thể ảnh hưởng các managed entities đã được nạp trước đó qua Spring Data JPA repository trong cùng transaction.
+Therefore, a Hibernate-native repository calling `session.clear()` can affect managed entities previously loaded through a Spring Data JPA repository within the same transaction.
 
-## 7. Ví dụ Hibernate SelectionQuery: truy vấn có kiểu
+## 7. Hibernate SelectionQuery Example: Typed Queries
 
-### 7.1. JPQL qua EntityManager
+### 7.1. JPQL via EntityManager
 
-Với câu truy vấn thuộc chuẩn JPQL:
+For standard JPQL queries:
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -648,11 +649,11 @@ List<Product> products = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Cách này không cần unwrap. Nếu chỉ cần JPQL standard, nên ưu tiên `EntityManager` hoặc Spring Data repository.
+This approach requires no unwrap. If standard JPQL suffices, prefer `EntityManager` or a Spring Data repository.
 
-### 7.2. HQL qua Session.createSelectionQuery
+### 7.2. HQL via Session.createSelectionQuery
 
-Khi muốn dùng API rõ mục đích của Hibernate:
+When you want Hibernate's explicit-intent API:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -668,9 +669,9 @@ List<Product> products = query
     .getResultList();
 ~~~
 
-`SelectionQuery<T>` là Hibernate-specific, phổ biến trong Hibernate 6. Nó biểu đạt query đọc, không phải bulk mutation. Kết quả `Product` là managed entities nếu được load trong persistence context.
+`SelectionQuery<T>` is Hibernate-specific, standard in Hibernate 6. It expresses a read query, not a bulk mutation. Resulting `Product` objects are managed entities if loaded into the persistence context.
 
-### 7.3. Trả DTO thay vì entity graph
+### 7.3. Returning DTOs Instead of an Entity Graph
 
 ~~~java
 package com.example.catalog;
@@ -703,9 +704,9 @@ public List<ProductCard> cards() {
 }
 ~~~
 
-DTO constructor projection trả object không phải entity managed. Khi application chỉ cần dữ liệu cho API response, đây có thể là lựa chọn ít memory/dirty-checking hơn so với load entities và truy cập lazy graph.
+DTO constructor projection returns objects that are not managed entities. When an application only needs data for an API response, this can use less memory/dirty-checking overhead than loading entities and traversing lazy graphs.
 
-### 7.4. Bind parameter, không nối input người dùng vào HQL
+### 7.4. Bind Parameters; Do Not Concatenate User Input into HQL
 
 ~~~java
 SelectionQuery<Product> query = session.createSelectionQuery(
@@ -718,7 +719,7 @@ List<Product> products = query
     .getResultList();
 ~~~
 
-Không ghép trực tiếp giá trị người dùng vào query string. Tên field/ORDER BY động nên được xây từ allowlist do ứng dụng kiểm soát.
+Never concatenate user values directly into a query string. Dynamic field names or `ORDER BY` clauses should be built from an application-controlled allowlist.
 
 ### 7.5. Pagination
 
@@ -732,9 +733,9 @@ List<Product> page = session.createSelectionQuery(
 .getResultList();
 ~~~
 
-Với tập dữ liệu lớn, OFFSET cao có thể chậm; cân nhắc keyset pagination với predicate phù hợp. Không dùng pagination tùy tiện kết hợp collection fetch join vì Hibernate/DB có thể phải xử lý nhiều rows và giới hạn ở memory.
+On large datasets, high `OFFSET` can be slow; consider keyset pagination with appropriate predicates. Do not casually combine pagination with a collection fetch join because Hibernate/the DB may have to process many rows and limit in memory.
 
-### 7.6. Read-only query và flush mode
+### 7.6. Read-Only Queries and Flush Mode
 
 ~~~java
 SelectionQuery<Product> query = session.createSelectionQuery(
@@ -747,13 +748,13 @@ query.setReadOnly(true);
 List<Product> products = query.getResultList();
 ~~~
 
-`setReadOnly(true)` là Hibernate hint cho entity results theo contract version. Nó có thể giảm dirty checking cho entities được load qua query nhưng không biến kết quả thành DTO, không đổi transaction thành DB read-only tuyệt đối và không đảm bảo những entities đã managed trước đó sẽ tự chuyển trạng thái.
+`setReadOnly(true)` is a Hibernate hint for entity results per the version's contract. It can reduce dirty checking for entities loaded via the query, but it does not turn results into DTOs, does not make the transaction strictly DB read-only, and does not guarantee previously managed entities automatically change state.
 
-## 8. Ví dụ Hibernate MutationQuery: cập nhật hàng loạt
+## 8. Hibernate MutationQuery Example: Bulk Updates
 
-### 8.1. JPQL bulk UPDATE
+### 8.1. JPQL Bulk UPDATE
 
-Với EntityManager chuẩn:
+With standard `EntityManager`:
 
 ~~~java
 @Transactional
@@ -770,7 +771,7 @@ public int deactivateExpensive(BigDecimal threshold) {
 }
 ~~~
 
-Không cần `unwrap` nếu chỉ cần một câu bulk JPQL bình thường.
+No `unwrap` is needed for an ordinary bulk JPQL statement.
 
 ### 8.2. Hibernate MutationQuery
 
@@ -795,9 +796,9 @@ public int deactivateExpensiveHibernate(BigDecimal threshold) {
 }
 ~~~
 
-`MutationQuery` biểu đạt bulk mutation; `executeUpdate()` trả số entity/row bị ảnh hưởng theo provider semantics.
+`MutationQuery` expresses bulk mutations; `executeUpdate()` returns the number of affected entities/rows per provider semantics.
 
-### 8.3. Bulk DML không đồng bộ tất cả managed objects
+### 8.3. Bulk DML Does Not Synchronize All Managed Objects
 
 ~~~java
 @Transactional
@@ -811,20 +812,20 @@ public void demonstrateStaleState(Long id) {
     .setParameter("id", id)
     .executeUpdate();
 
-    // Product đang managed có thể vẫn giữ active=true.
+    // Managed Product may still hold active=true.
     entityManager.refresh(product);
 }
 ~~~
 
-Điều này đúng về mặt nguy cơ cho cả `EntityManager.createQuery(...).executeUpdate()` và `Session.createMutationQuery(...)`. Bulk DML không có cùng semantics với load entity → gọi domain method → flush.
+This risk applies to both `EntityManager.createQuery(...).executeUpdate()` and `Session.createMutationQuery(...)`. Bulk DML does not share the same semantics as loading an entity → calling a domain method → flushing.
 
-Khi nhiều managed entities bị ảnh hưởng và không cần giữ object graph hiện tại, có thể flush những local pending changes cần giữ, thực thi bulk DML rồi `clear()`. Nhưng `clear()` detach **toàn bộ** context, không chỉ những Product vừa UPDATE.
+When many managed entities are affected and the current object graph does not need to be retained, you can flush any local pending changes to preserve, execute bulk DML, and then call `clear()`. However, `clear()` detaches **the entire** context, not just the updated `Product` entities.
 
-### 8.4. Đừng gọi mutation ngoài transaction
+### 8.4. Do Not Call Mutations Outside a Transaction
 
-Bulk HQL/JPQL UPDATE/DELETE cần transaction phù hợp. Không có transaction, có thể gặp `TransactionRequiredException` hoặc lỗi tương đương.
+Bulk HQL/JPQL `UPDATE`/`DELETE` requires an active transaction. Without one, `TransactionRequiredException` or an equivalent error may occur.
 
-`unwrap(Session.class)` không khắc phục thiếu `@Transactional`:
+`unwrap(Session.class)` does not fix a missing `@Transactional`:
 
 ~~~java
 public void badUpdate() {
@@ -832,17 +833,17 @@ public void badUpdate() {
 
     session.createMutationQuery(
         "update Product p set p.active = false"
-    ).executeUpdate();  // Không có transaction boundary bảo đảm.
+    ).executeUpdate();  // No guaranteed transaction boundary.
 }
 ~~~
 
-Sửa bằng cách tạo transaction boundary hợp lệ ở service được Spring proxy gọi; không tự `session.beginTransaction()` trên Session do Spring quản lý.
+Fix this by establishing a valid transaction boundary on a service method called via a Spring proxy; do not manually call `session.beginTransaction()` on a Spring-managed `Session`.
 
-## 9. Ví dụ dùng Hibernate Session-specific APIs
+## 9. Examples of Using Hibernate Session-Specific APIs
 
-`unwrap` hữu ích khi chức năng không có counterpart chuẩn JPA hoặc muốn dùng API Hibernate có contract rõ hơn.
+`unwrap` is useful when functionality has no standard JPA counterpart or when you want a Hibernate API with a clearer contract.
 
-### 9.1. Tinh chỉnh JDBC batch size ở cấp Session
+### 9.1. Tuning JDBC Batch Size at the Session Level
 
 ~~~java
 @Transactional
@@ -864,11 +865,11 @@ public void importProducts(List<ProductInput> rows) {
 }
 ~~~
 
-Đây là ví dụ định hướng, giả định `Product.from(input)` đã được triển khai với identifier generator cho phép batching. Cần xét memory/flush-clear interval, transaction size và mapping. `setJdbcBatchSize` chỉ điều chỉnh kích thước batch của Session; nó không biến Hibernate IDENTITY inserts thành batch hiệu quả nếu generator không hỗ trợ.
+This is an illustrative example assuming `Product.from(input)` is implemented with an identifier generator that permits batching. Consider memory/flush-clear intervals, transaction size, and mappings. `setJdbcBatchSize` only adjusts the `Session`'s batch size; it does not turn Hibernate `IDENTITY` inserts into effective batches if the generator does not support it.
 
-Trong Hibernate versions có `getJdbcBatchSize()/setJdbcBatchSize(Integer)`, `null` thường mang ý nghĩa dùng cấu hình SessionFactory; cần xác nhận exact signature/semantics theo version.
+In Hibernate versions having `getJdbcBatchSize()/setJdbcBatchSize(Integer)`, `null` typically means using the `SessionFactory` configuration; verify the exact signature/semantics for your version.
 
-### 9.2. Hibernate Filter theo Session
+### 9.2. Session-Scoped Hibernate Filter
 
 ~~~java
 @Transactional(readOnly = true)
@@ -889,11 +890,11 @@ public List<Product> loadTenantProducts(Long tenantId) {
 }
 ~~~
 
-Ví dụ giả định entity đã khai báo filter definition/mapping phù hợp, ví dụ `@FilterDef` và `@Filter`. `enableFilter` tác động tới Session hiện hành, không phải một cài đặt toàn ứng dụng.
+This example assumes the entity already declares appropriate filter definitions/mappings, such as `@FilterDef` and `@Filter`. `enableFilter` affects the current `Session`, not an application-wide setting.
 
-Tuy nhiên, Hibernate filters không phải security isolation hoàn hảo cho mọi cách truy cập: direct ID fetch, native SQL, bulk DML và special associations có behavior/giới hạn riêng theo Hibernate version. Với multi-tenancy có yêu cầu bảo mật nghiêm ngặt, kết hợp tenant predicate, schema/DB isolation và kiểm thử đường truy cập; không chỉ dựa vào một filter.
+However, Hibernate filters are not airtight security isolation across all access paths: direct ID fetches, native SQL, bulk DML, and special associations have version-specific behaviors and limitations. For multi-tenancy with strict security requirements, combine tenant predicates, schema/DB isolation, and access-path testing; do not rely solely on a filter.
 
-### 9.3. Hibernate NativeQuery và query spaces
+### 9.3. Hibernate NativeQuery and Query Spaces
 
 ~~~java
 @Transactional(readOnly = true)
@@ -910,16 +911,16 @@ public long countProductsNative() {
 }
 ~~~
 
-`addSynchronizedEntityClass(Product.class)` khai báo entity/query spaces liên quan, giúp Hibernate quyết định auto-flush/cache synchronization theo version/API. Nó **không** tự refresh các Product objects đã managed sau native DML.
+`addSynchronizedEntityClass(Product.class)` declares related entity/query spaces, helping Hibernate decide auto-flush/cache synchronization per version/API. It **does not** automatically refresh already managed `Product` objects after native DML.
 
-### 9.4. Session.doWork cho JDBC trực tiếp
+### 9.4. Session.doWork for Direct JDBC
 
 ~~~java
 @Transactional
 public void callDatabaseStatement(Long id) {
     Session session = entityManager.unwrap(Session.class);
 
-    entityManager.flush(); // Nếu JDBC SQL cần thấy pending changes.
+    entityManager.flush(); // If JDBC SQL needs to see pending changes.
 
     session.doWork(connection -> {
         try (PreparedStatement ps = connection.prepareStatement(
@@ -934,22 +935,22 @@ public void callDatabaseStatement(Long id) {
         }
     });
 
-    // Nếu Product tương ứng đã managed, state có thể stale;
-    // refresh/clear tùy phạm vi và điều kiện nghiệp vụ.
+    // If the corresponding Product is already managed, state may be stale;
+    // refresh/clear depending on scope and business conditions.
 }
 ~~~
 
-Hibernate cung cấp connection theo transaction/session handling. **Không đóng, commit hoặc rollback connection này trong callback**; chỉ đóng `PreparedStatement`/`ResultSet` do code tạo. Để Spring transaction manager xử lý transaction.
+Hibernate provides the connection per its transaction/session handling. **Do not close, commit, or roll back this connection inside the callback**; close only the `PreparedStatement`/`ResultSet` created by your code. Let the Spring transaction manager handle the transaction.
 
-### 9.5. Không lạm dụng Hibernate-specific APIs
+### 9.5. Do Not Overuse Hibernate-Specific APIs
 
-Nếu use case chỉ cần:
+If a use case only needs:
 
 ~~~java
 Product product = entityManager.find(Product.class, id);
 ~~~
 
-thì `Session session = entityManager.unwrap(Session.class)` không tạo lợi ích rõ rệt. Một codebase có thể giữ phần lớn repositories theo JPA/Spring Data và cô lập những câu truy vấn/filter/batching đặc biệt trong adapter Hibernate-specific.
+then `Session session = entityManager.unwrap(Session.class)` brings no clear benefit. A codebase can keep most repositories on portable JPA/Spring Data and isolate specialized queries/filters/batching inside a Hibernate-specific adapter.
 
 ~~~text
 Application Service
@@ -962,10 +963,11 @@ Application Service
                   Hibernate Session
 ~~~
 
-Cách này giảm phụ thuộc vendor và làm nơi cần kiểm tra khi upgrade Hibernate dễ xác định hơn.
-+## 10. Propagation quyết định transaction nào đang được sử dụng
+This reduces vendor lock-in and makes it easier to identify places to inspect during a Hibernate upgrade.
 
-### 10.1. Propagation.REQUIRED: mặc định
+## 10. Propagation Determines Which Transaction Is Used
+
+### 10.1. Propagation.REQUIRED: Default
 
 ~~~java
 @Transactional
@@ -975,11 +977,11 @@ public void processOrder(Long productId) {
 }
 ~~~
 
-Nếu các repository/service bên trong không yêu cầu propagation khác, chúng thường tham gia transaction hiện tại do `Propagation.REQUIRED`.
+If inner repositories/services do not request a different propagation, they normally join the current transaction via `Propagation.REQUIRED`.
 
-Điều này có nghĩa trong một request, chúng có thể cùng dùng transaction-bound EntityManager/persistence context và cùng nhìn những managed entities đã nạp. Unwrap từ các thành phần đang gọi trong cùng transaction sẽ truy cập Hibernate Session của context liên quan, không tự mở Session riêng cho từng method.
+This means within one request they can share the transaction-bound `EntityManager`/persistence context and see the same loaded managed entities. Unwrapping from components called within the same transaction accesses the `Session` of the associated context rather than opening a separate `Session` per method.
 
-### 10.2. Propagation.REQUIRES_NEW: transaction độc lập
+### 10.2. Propagation.REQUIRES_NEW: Independent Transaction
 
 ~~~java
 @Service
@@ -995,19 +997,19 @@ public class AuditService {
 }
 ~~~
 
-Khi gọi qua **một Spring proxy khác** từ method đã có transaction:
-- Spring thường suspend transaction/resource của caller.
-- Tạo một physical transaction mới với EntityManager/session resource phù hợp.
-- Commit/rollback audit transaction độc lập.
-- Resume transaction của caller.
+When called through **another Spring proxy** from a method already in a transaction:
+- Spring normally suspends the caller's transaction/resources.
+- Starts a new physical transaction with an appropriate `EntityManager`/session resource.
+- Commits/rolls back the audit transaction independently.
+- Resumes the caller's transaction.
 
-Session được unwrap trong `AuditService.recordAudit` **không nhất thiết là cùng Hibernate Session** với caller, dù cả hai class đều inject EntityManager từ cùng EntityManagerFactory.
+The `Session` unwrapped inside `AuditService.recordAudit` **is not necessarily the same Hibernate Session** as the caller's, even though both classes inject `EntityManager` from the same `EntityManagerFactory`.
 
 ~~~text
 Transaction A (Product Service)
   EntityManager A --> Session A
         |
-        | gọi AuditService qua Spring proxy
+        | call AuditService via Spring proxy
         v
    SUSPEND Transaction A
         |
@@ -1021,19 +1023,19 @@ Transaction B (REQUIRES_NEW)
    RESUME Transaction A
 ~~~
 
-### 10.3. Cảnh báo về connection pool khi dùng REQUIRES_NEW
+### 10.3. Connection Pool Warning When Using REQUIRES_NEW
 
-Transaction B có thể cần connection mới trong khi transaction A còn giữ connection. Nếu nhiều threads đồng thời chờ REQUIRES_NEW và pool chỉ vừa đủ số threads, có nguy cơ thiếu connection hoặc deadlock do tranh tài nguyên.
+Transaction B may require a new connection while Transaction A still holds its connection. If many threads simultaneously wait for `REQUIRES_NEW` and the pool is only sized to match the thread count, there is a risk of connection exhaustion or resource deadlock.
 
-Không chọn REQUIRES_NEW cho mọi helper method chỉ để “cho chắc có transaction”. Dùng khi nghiệp vụ thực sự yêu cầu commit/rollback độc lập, và cấu hình pool/phạm vi gọi phù hợp.
+Do not pick `REQUIRES_NEW` for every helper method just "to be sure there is a transaction." Use it only when business semantics truly require independent commit/rollback, and size the pool and call scope appropriately.
 
 ### 10.4. Propagation.SUPPORTS
 
-Với `SUPPORTS`, method tham gia transaction đang có; nếu không có transaction, nó có thể chạy **không có transaction nghiệp vụ**. Khi ấy không được mặc định Hibernate Session unwrap có vòng đời và lazy loading giống lúc được gọi từ REQUIRED transaction.
+With `SUPPORTS`, the method joins an existing transaction; if none exists, it may run **without a business transaction**. In that case, do not assume the unwrapped Hibernate `Session` has the same lifecycle and lazy loading behavior as when called from a `REQUIRED` transaction.
 
 ### 10.5. Propagation.MANDATORY
 
-`MANDATORY` yêu cầu caller đã có transaction. Nếu không, Spring có thể từ chối lời gọi ngay trước khi vào method. Đây là lựa chọn có thể dùng cho các repository adapter mà contract yêu cầu được gọi trong use case transaction:
+`MANDATORY` requires the caller to already have an active transaction. Otherwise, Spring may reject the call right before entering the method. This is an option for repository adapters whose contract requires being called within a use-case transaction:
 
 ~~~java
 @Transactional(propagation = Propagation.MANDATORY)
@@ -1046,32 +1048,32 @@ public List<Product> loadWithSession() {
 }
 ~~~
 
-Mô hình này giúp phát hiện gọi sai boundary nhưng ràng buộc adapter với Spring transaction model.
+This pattern helps catch invalid boundary calls, though it couples the adapter to Spring's transaction model.
 
-### 10.6. Propagation.NESTED không đồng nghĩa Session mới
+### 10.6. Propagation.NESTED Does Not Mean a New Session
 
-`NESTED` dùng nested transaction/savepoint khi transaction manager và database hỗ trợ. Với JPA, khả năng nested semantics có giới hạn; `JpaTransactionManager` không mặc định hỗ trợ nested transactions cho persistence context và nested rollback không tự rewind Java managed entity state.
+`NESTED` uses nested transactions/savepoints when supported by the transaction manager and database. With JPA, nested semantics have limitations; `JpaTransactionManager` does not support nested transactions for persistence contexts by default, and nested rollback does not automatically rewind Java managed entity state.
 
-Đừng coi NESTED là một cách an toàn để có Session độc lập trong cùng outer transaction. Nếu cần rollback từng phase, phải hiểu transaction manager/JDBC savepoints và cách resynchronize persistence context.
+Do not treat `NESTED` as a safe way to get an independent `Session` within the same outer transaction. If phase-by-phase rollback is needed, understand transaction manager/JDBC savepoints and how to resynchronize the persistence context.
 
 ### 10.7. NOT_SUPPORTED / NEVER
 
-`NOT_SUPPORTED` yêu cầu chạy ngoài transaction; nó có thể suspend transaction hiện tại. `NEVER` từ chối nếu caller đang có transaction. Trong những phạm vi này, unwrap và entity operations có thể không có transaction-bound target như bạn kỳ vọng.
+`NOT_SUPPORTED` requests running outside a transaction; it may suspend the current transaction. `NEVER` rejects the call if the caller is in a transaction. Within these scopes, `unwrap` and entity operations may not have a transaction-bound target as you expect.
 
-**Kết luận:** phương thức Java có cùng annotation `@PersistenceContext` không chắc luôn nhận cùng persistence context; propagation và transaction boundary mới quyết định tài nguyên được tham chiếu.
+**Conclusion:** Java methods with the same `@PersistenceContext` annotation are not guaranteed to receive the same persistence context; propagation and transaction boundaries determine which resource is referenced.
 
-## 11. @Transactional không tự hoạt động trong mọi lời gọi
+## 11. @Transactional Does Not Activate Automatically on Every Call
 
-### 11.1. Self-invocation: gọi method nội bộ trong cùng bean
+### 11.1. Self-Invocation: Calling an Internal Method in the Same Bean
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
 public class ProductService {
 
     public void run() {
-        updatePrice(42L); // this.updatePrice(...): lời gọi nội bộ.
+        updatePrice(42L); // this.updatePrice(...): internal call.
     }
 
     @Transactional
@@ -1081,36 +1083,36 @@ public class ProductService {
 }
 ~~~
 
-Với Spring proxy-based transaction management thông thường, `run()` gọi `updatePrice()` bằng `this` không đi qua transaction proxy. Vì vậy `@Transactional` trên `updatePrice()` **có thể không được kích hoạt** khi chỉ được gọi bằng đường nội bộ này.
+With standard proxy-based Spring transaction management, `run()` calling `updatePrice()` via `this` does not go through the transaction proxy. Thus, `@Transactional` on `updatePrice()` **may not be activated** when invoked solely through this internal path.
 
-Hậu quả:
-- Không có transaction như code tưởng.
-- `EntityManager.flush()` hoặc bulk DML có thể ném `TransactionRequiredException`.
-- `unwrap(Session.class)` không làm transaction xuất hiện.
-- EntityManager có thể hoạt động với target tạm có vòng đời không phù hợp.
+Consequences:
+- No transaction exists as the code expects.
+- `EntityManager.flush()` or bulk DML may throw `TransactionRequiredException`.
+- `unwrap(Session.class)` does not make a transaction appear.
+- `EntityManager` may operate with a temporary target whose lifecycle is unsuitable.
 
-**Giải pháp cấu trúc**: đặt method transactional trong service khác được inject, hoặc đặt transaction boundary ở public entrypoint được Spring proxy gọi. AspectJ transaction weaving có semantics khác proxy-based mode, nhưng không mặc định được bật.
+**Structural fix:** move the transactional method into another injected service, or place the transaction boundary on a public entry point invoked through the Spring proxy. AspectJ transaction weaving has different semantics from proxy-based mode, but is not enabled by default.
 
-### 11.2. Tự khởi tạo service bằng new
+### 11.2. Instantiating a Service with new
 
-Không đúng:
+Incorrect:
 
 ~~~java
 ProductService service = new ProductService();
 service.updatePrice(42L);
 ~~~
 
-Object này không được Spring quản lý; `@PersistenceContext` và `@Transactional` không được xử lý như bean Spring. Nếu service cần dependency injection và AOP, lấy bean thông qua DI/IoC thay vì tự `new`.
+This object is not managed by Spring; `@PersistenceContext` and `@Transactional` are not processed as for a Spring bean. If a service needs dependency injection and AOP, obtain the bean via DI/IoC instead of calling `new`.
 
-### 11.3. @Transactional trên private method
+### 11.3. @Transactional on a Private Method
 
-Một private method không thể được external caller gọi qua Spring proxy theo cách thông thường. Đặt `@Transactional` chỉ trên private helper rồi mong tự tạo transaction là không phù hợp với proxy-based transaction management.
+A private method cannot normally be invoked by an external caller through a Spring proxy. Placing `@Transactional` only on a private helper and expecting it to start a transaction is incompatible with proxy-based transaction management.
 
-Trong Spring các version mới có nuances với package-private/protected methods và class-based proxies, nhưng quy tắc đáng tin cậy là **đặt transaction boundary trên method service được proxy intercept**, không dựa vào self-invocation hoặc private method.
+Recent Spring versions have nuances with package-private/protected methods and class-based proxies, but the reliable rule is to **place the transaction boundary on a service method intercepted by the proxy**, rather than relying on self-invocation or private methods.
 
-### 11.4. Checked exception và rollback policy
+### 11.4. Checked Exceptions and Rollback Policy
 
-Theo default của Spring transaction management, unchecked `RuntimeException` và `Error` thường làm transaction rollback; checked exceptions không tự rollback trừ khi cấu hình phù hợp.
+By Spring transaction management defaults, unchecked `RuntimeException` and `Error` normally roll back the transaction; checked exceptions do not automatically roll back unless configured accordingly.
 
 ~~~java
 @Transactional(rollbackFor = IOException.class)
@@ -1119,32 +1121,32 @@ public void importCsv(...) throws IOException {
 }
 ~~~
 
-Nếu code catch exception và không rethrow, transaction interceptor có thể xem method kết thúc bình thường và commit. Khi cần rollback có thể rethrow hoặc đánh dấu rollback theo cơ chế Spring phù hợp.
+If code catches an exception and does not rethrow it, the transaction interceptor may treat the method as returning normally and commit. When rollback is required, rethrow or mark rollback-only via the appropriate Spring mechanism.
 
-### 11.5. Rollback-only khi inner operation thất bại
+### 11.5. Rollback-Only When an Inner Operation Fails
 
-Một transaction có thể bị đánh dấu rollback-only do lỗi từ repository/service bên trong. Dù outer method catch exception rồi trả bình thường, lúc commit Spring có thể ném `UnexpectedRollbackException` vì transaction đã bị đánh dấu không thể commit.
+A transaction may be marked rollback-only due to a failure in an inner repository/service. Even if the outer method catches the exception and returns normally, Spring may throw `UnexpectedRollbackException` at commit time because the transaction has already been marked unable to commit.
 
-Không thử “cứu” một Hibernate Session đã rơi vào trạng thái lỗi SQL bằng cách tiếp tục query/flush không kiểm soát. Cần rollback use case hoặc tạo retry trong transaction/session mới khi thích hợp.
+Do not attempt to "rescue" a Hibernate `Session` that has entered a SQL error state by continuing uncontrolled queries/flushes. Roll back the use case or retry in a new transaction/session when appropriate.
 
-### 11.6. Transaction được xác định bởi đường gọi thực
+### 11.6. Transaction State Is Determined by the Actual Call Path
 
-Một test đơn giản có thể quan sát:
+A simple diagnostic check:
 
 ~~~java
 boolean active =
     TransactionSynchronizationManager.isActualTransactionActive();
 ~~~
 
-Method này thuộc `org.springframework.transaction.support.TransactionSynchronizationManager` và phản ánh trạng thái Spring transaction tại thread hiện tại. Nó giúp chẩn đoán, nhưng `true` không tự chứng minh EntityManager và một DataSource cụ thể đang cùng một transaction, nhất là ứng dụng có nhiều transaction managers.
+This method belongs to `org.springframework.transaction.support.TransactionSynchronizationManager` and reflects the Spring transaction status on the current thread. It helps diagnose issues, though `true` alone does not prove the `EntityManager` and a specific `DataSource` are in the exact same transaction, especially in multi-transaction-manager applications.
 
-## 12. Không truyền EntityManager/Session qua thread hoặc async boundary
+## 12. Do Not Pass EntityManager/Session Across Thread or Async Boundaries
 
-### 12.1. Session không thread-safe
+### 12.1. Session Is Not Thread-Safe
 
-Hibernate `Session` và JPA `EntityManager` **không an toàn để chia sẻ đồng thời giữa nhiều threads**. Nó quản lý mutable persistence context, entity snapshots, flush state và JDBC interaction.
+Hibernate `Session` and JPA `EntityManager` **are not safe for concurrent sharing across multiple threads**. They manage a mutable persistence context, entity snapshots, flush state, and JDBC interactions.
 
-Không làm:
+Do not do this:
 
 ~~~java
 @Transactional
@@ -1153,14 +1155,14 @@ public void wrongParallelAccess(List<Long> ids) {
 
     ids.parallelStream().forEach(id -> {
         Product p = session.find(Product.class, id);
-        // Sai: nhiều worker threads cùng truy cập Session.
+        // Wrong: multiple worker threads access the same Session concurrently.
     });
 }
 ~~~
 
-Cũng không đưa Session vào field static, cache, HTTP session, CompletableFuture hoặc một singleton worker để dùng sau.
+Likewise, do not store a `Session` in a static field, cache, HTTP session, `CompletableFuture`, or a singleton worker for later use.
 
-### 12.2. @Async thay đổi thread
+### 12.2. @Async Changes Threads
 
 ~~~java
 @Service
@@ -1168,20 +1170,20 @@ public class BackgroundWorker {
 
     @Async
     public CompletableFuture<Void> process(Long productId) {
-        // Ở thread khác, transaction/context của caller
-        // không mặc định được kế thừa.
+        // On another thread, the caller's transaction/context
+        // is not inherited by default.
         return CompletableFuture.completedFuture(null);
     }
 }
 ~~~
 
-Spring imperative transaction context thường gắn với thread thực thi. `@Async` chạy trên thread khác, nên không mặc định kế thừa transaction-bound EntityManager từ caller.
+Spring imperative transaction context is normally bound to the executing thread. `@Async` runs on a different thread, so it does not inherit the caller's transaction-bound `EntityManager` by default.
 
-Nếu async job cần DB transaction, đặt `@Transactional` trên method chạy qua Spring proxy **trong thread async đó** hoặc dùng TransactionTemplate/transaction manager đúng nơi. Không truyền `Session` hoặc managed entity rồi mong lazy loading/dirty checking vẫn hoạt động.
+If an async job needs a DB transaction, put `@Transactional` on a method invoked via a Spring proxy **on that async thread** or use `TransactionTemplate`/the appropriate transaction manager in the right place. Do not pass a `Session` or managed entity expecting lazy loading/dirty checking to keep working.
 
-### 12.3. Truyền IDs/DTO, không truyền Session
+### 12.3. Pass IDs/DTOs, Not Session
 
-Một cách phù hợp:
+An appropriate approach:
 
 ~~~text
 Request Transaction A
@@ -1202,19 +1204,19 @@ Request Transaction A
              Commit
 ~~~
 
-Worker tự tạo/nhận transaction và persistence context phù hợp trong thread của nó. Các yêu cầu xử lý sau commit, idempotency, message retry và eventual consistency phải được quyết định theo hệ thống, không chỉ bằng một annotation.
+The worker acquires/receives its own transaction and persistence context on its thread. Post-commit handling, idempotency, message retries, and eventual consistency must be designed system-wide, not by a single annotation.
 
-### 12.4. Reactive stack là mô hình khác
+### 12.4. Reactive Stack Is a Different Model
 
-Spring WebFlux/R2DBC và Reactive Transactions có cơ chế context propagation khác với imperative thread-bound transaction model. `EntityManager` và Hibernate ORM Session thông thường là blocking APIs. Không giả định chúng tham gia reactive transaction bằng cách gọi `unwrap` bên trong một Reactor `Mono/Flux`.
+Spring WebFlux/R2DBC and Reactive Transactions have a different context propagation mechanism from the imperative thread-bound transaction model. Standard `EntityManager` and Hibernate ORM `Session` are blocking APIs. Do not assume they participate in a reactive transaction by calling `unwrap` inside a Reactor `Mono`/`Flux`.
 
-Nếu phải dùng JPA trong ứng dụng web reactive, cần quản lý blocking execution và transaction ở boundary riêng phù hợp. Hibernate Reactive dùng `Mutiny.Session`/reactive APIs khác, không phải `org.hibernate.Session` thông thường được unwrap từ JPA EntityManager.
+If JPA must be used in a reactive web application, manage blocking execution and transactions at a dedicated boundary. Hibernate Reactive uses `Mutiny.Session`/other reactive APIs, not the standard `org.hibernate.Session` unwrapped from a JPA `EntityManager`.
 
-## 13. Lazy loading, transaction boundary và Open EntityManager in View
+## 13. Lazy Loading, Transaction Boundaries, and Open EntityManager in View
 
-### 13.1. LazyInitializationException sau khi context đóng
+### 13.1. LazyInitializationException After the Context Closes
 
-Entity có lazy association:
+Entity with a lazy association:
 
 ~~~java
 @Entity
@@ -1236,13 +1238,13 @@ public Category loadCategory(Long id) {
 }
 ~~~
 
-Nếu controller nhận Category rồi gọi `category.getProducts().size()` **sau khi transaction và EntityManager đã đóng**, Hibernate có thể ném `LazyInitializationException`.
+If the controller receives `Category` and calls `category.getProducts().size()` **after the transaction and EntityManager have closed**, Hibernate may throw `LazyInitializationException`.
 
-`unwrap(Session.class)` trong service không biến lazy association thành eager và không giữ Session tồn tại sau khi service trả về.
+Calling `unwrap(Session.class)` in the service does not make a lazy association eager and does not keep the `Session` alive after the service returns.
 
-### 13.2. Tải đủ dữ liệu trong transaction
+### 13.2. Fetch Required Data Inside the Transaction
 
-Có thể dùng fetch join:
+You can use a fetch join:
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1271,38 +1273,38 @@ public CategoryDetails getCategoryDetails(Long id) {
 }
 ~~~
 
-Giả định `CategoryDetails` là DTO được định nghĩa tương ứng; khi database không có Category, `getSingleResult()` có thể ném exception cần xử lý. Collection fetch join có thể tạo nhiều SQL rows và không nên dùng bừa với pagination.
+Assuming `CategoryDetails` is an appropriately defined DTO; when the database has no matching `Category`, `getSingleResult()` may throw an exception that must be handled. Collection fetch joins can multiply SQL rows and should not be used carelessly with pagination.
 
-Một cách khác là DTO projection, entity graph hoặc hai queries theo parent page.
+Alternatives include DTO projections, entity graphs, or two queries by parent page.
 
 ### 13.3. Open EntityManager in View (OSIV)
 
-Trong Spring web applications, **Open EntityManager in View** có thể giữ EntityManager mở xuyên suốt vòng đời request, bao gồm giai đoạn controller/view serialization sau khi service transaction đã kết thúc.
+In Spring web applications, **Open EntityManager in View** can keep the `EntityManager` open across the entire request lifecycle, including the controller/view serialization phase after the service transaction has ended.
 
-Điều này đôi khi làm lazy access ngoài service transaction vẫn chạy, nhưng có các rủi ro:
-- SQL được kích hoạt ở view/serialization layer không rõ ràng.
-- N+1 queries do truy cập association từng object.
-- Database reads nằm ngoài transaction service, có thể có isolation/snapshot khác.
-- EntityManager còn mở không có nghĩa còn một transaction nghiệp vụ thống nhất.
-- Khó kiểm soát query count và hiệu năng.
+This sometimes allows lazy access outside the service transaction to keep working, but introduces risks:
+- SQL triggered silently in the view/serialization layer.
+- N+1 queries from accessing associations object by object.
+- Database reads occurring outside the service transaction, potentially under a different isolation/snapshot.
+- An open `EntityManager` does not mean a unified business transaction is still active.
+- Harder to control query counts and performance.
 
-Cấu hình mẫu để tắt OSIV trong Spring Boot:
+Sample configuration to disable OSIV in Spring Boot:
 
 ~~~properties
 spring.jpa.open-in-view=false
 ~~~
 
-Không dựa vào “request vẫn chạy được với lazy loading” để khẳng định transaction boundary đúng. Tốt hơn là fetch dữ liệu cần thiết bên trong service transaction rồi trả DTO.
+Do not rely on "the request still works with lazy loading" to conclude the transaction boundary is sound. It is better to fetch needed data inside the service transaction and return DTOs.
 
-### 13.4. Session còn open ≠ transaction đang active
+### 13.4. Open Session ≠ Active Transaction
 
-Ngay cả nếu OSIV giữ EntityManager/Session mở, `@Transactional` của service có thể đã kết thúc. Hibernate Session còn truy cập được không đồng nghĩa bulk write được bảo vệ trong cùng transaction hoặc mọi lazy load đều thấy cùng snapshot.
+Even if OSIV keeps the `EntityManager`/`Session` open, the service's `@Transactional` may already have finished. The Hibernate `Session` still being accessible does not mean bulk writes are protected in the same transaction or that every lazy load sees the same snapshot.
 
-Đây là phân biệt quan trọng khi debug: **session lifecycle** và **transaction lifecycle** có thể không trùng tuyệt đối trong mọi cấu hình.
+This is an important distinction when debugging: **session lifecycle** and **transaction lifecycle** may not strictly coincide in every setup.
 
-## 14. @Transactional(readOnly = true) và Hibernate flush modes
+## 14. @Transactional(readOnly = true) and Hibernate Flush Modes
 
-### 14.1. Read-only là ý định, không phải hàng rào tuyệt đối
+### 14.1. Read-Only Is Intent, Not an Absolute Barrier
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1311,11 +1313,11 @@ public List<ProductCard> listCards() {
 }
 ~~~
 
-Spring có thể dùng read-only flag làm hint cho transaction manager/JDBC connection và với Hibernate có thể điều chỉnh `FlushMode`/default read-only settings. Tùy Spring/Hibernate version, các tối ưu này làm giảm flush/dirty checking.
+Spring can use the read-only flag as a hint to the transaction manager/JDBC connection and with Hibernate can adjust `FlushMode`/default read-only settings. Depending on the Spring/Hibernate version, these optimizations reduce flush/dirty-checking overhead.
 
-**Không coi `readOnly=true` là bảo đảm mọi database sẽ cấm ghi**. Để áp dụng bảo vệ mạnh, dùng DB permissions/read-only transactions được DB hỗ trợ và thiết kế API riêng cho read/write.
+**Do not treat `readOnly=true` as a guarantee that every database will forbid writes.** To enforce strict protection, use DB permissions/DB-supported read-only transactions and separate read/write APIs.
 
-### 14.2. Không sửa entity trong readOnly transaction rồi mặc định UPDATE sẽ được commit
+### 14.2. Do Not Modify Entities in a readOnly Transaction Expecting an UPDATE Commit
 
 ~~~java
 @Transactional(readOnly = true)
@@ -1325,23 +1327,23 @@ public void wrongWrite(Long id) {
 }
 ~~~
 
-Nếu Spring/Hibernate đặt flush mode không tự flush trong transaction read-only, thay đổi có thể không được ghi. Nhưng behavior phụ thuộc provider/config; nếu có explicit SQL write thì DB có thể vẫn nhận, trừ khi transaction/read-only DB enforcement từ chối.
+If Spring/Hibernate sets a non-auto-flushing mode in a read-only transaction, changes may not be written. However, behavior depends on provider/config; if an explicit SQL write is issued, the DB might still accept it unless DB read-only transaction enforcement rejects it.
 
-**Lựa chọn đúng:** operations ghi phải có transaction ghi rõ ràng; không dùng `readOnly=true` cho use case sửa state.
+**Correct choice:** write operations must use an explicit write transaction; do not use `readOnly=true` for state-mutating use cases.
 
-### 14.3. FlushModeType.AUTO và COMMIT
+### 14.3. FlushModeType.AUTO and COMMIT
 
-JPA có `FlushModeType.AUTO` và `FlushModeType.COMMIT`:
+JPA provides `FlushModeType.AUTO` and `FlushModeType.COMMIT`:
 
 ~~~java
 entityManager.setFlushMode(FlushModeType.AUTO);
 ~~~
 
-Trong mode AUTO, provider bảo đảm query results phản ánh phù hợp pending updates ảnh hưởng đến query theo contract; trong COMMIT, query visibility với pending changes trước commit có thể khác và cần xem specification.
+In `AUTO` mode, the provider ensures query results appropriately reflect pending updates affecting the query per contract; in `COMMIT`, query visibility of pending changes prior to commit can differ and requires checking the specification.
 
-Hibernate cũng có flush modes riêng như `AUTO`, `COMMIT`, `MANUAL`, `ALWAYS` theo version/API; đừng cho rằng enum JPA và Hibernate luôn có từng giá trị tương đương.
+Hibernate also has its own flush modes such as `AUTO`, `COMMIT`, `MANUAL`, and `ALWAYS` depending on version/API; do not assume JPA and Hibernate enums always map one-to-one.
 
-Khi unwrap Session rồi thay đổi flush mode:
+When unwrapping `Session` and changing the flush mode:
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
@@ -1349,17 +1351,17 @@ FlushMode previous = session.getHibernateFlushMode();
 
 try {
     session.setHibernateFlushMode(FlushMode.MANUAL);
-    // Đọc/ghi có chủ đích...
+    // Intentional reads/writes...
 } finally {
     session.setHibernateFlushMode(previous);
 }
 ~~~
 
-hãy hiểu rằng đây là cấu hình **trên Session đang tham gia transaction hiện tại**, không phải một setting cô lập cho một query. Nếu quên restore, caller/repository khác dùng cùng Session có thể có flush behavior khác mong đợi, dẫn tới mất update hoặc query không thấy pending state.
+understand that this configures **the Session participating in the current transaction**, not a setting isolated to a single query. If you forget to restore it, other callers/repositories sharing that `Session` may experience unexpected flush behavior, leading to lost updates or queries missing pending state.
 
-**Không set MANUAL tùy tiện để tối ưu hiệu năng**; trước hết dùng `@Transactional(readOnly = true)`, DTO projections và query options với contract rõ ràng.
+**Do not set MANUAL casually for performance optimization**; first use `@Transactional(readOnly = true)`, DTO projections, and query options with explicit contracts.
 
-### 14.4. Explicit flush không phải commit
+### 14.4. Explicit Flush Is Not Commit
 
 ~~~java
 @Transactional
@@ -1367,66 +1369,66 @@ public void updateAndInspect(Long id) {
     Product p = entityManager.find(Product.class, id);
     p.deactivate();
 
-    entityManager.flush(); // SQL đã gửi DB nhưng chưa commit.
+    entityManager.flush(); // SQL sent to DB, but not yet committed.
 
-    // Các SQL tiếp theo trong cùng transaction có thể
-    // dựa trên kết quả vừa được flush.
+    // Subsequent SQL in the same transaction can
+    // observe the just-flushed result.
 }
 ~~~
 
-Nếu sau đó transaction rollback, những SQL đã flush cũng rollback theo DB transaction semantics. Không dùng flush để “commit một phần” của transaction.
+If the transaction subsequently rolls back, flushed SQL is also rolled back per DB transaction semantics. Do not use flush to "partially commit" a transaction.
 
-## 15. Không tự quản lý vòng đời Hibernate Session đã unwrap
+## 15. Do Not Manually Manage the Lifecycle of an Unwrapped Hibernate Session
 
-### 15.1. Những lời gọi nên tránh trên Session của Spring
+### 15.1. Calls to Avoid on a Spring-Managed Session
 
 ~~~java
 @Transactional
 public void badLifecycle() {
     Session session = entityManager.unwrap(Session.class);
 
-    // Sai hướng cho managed Session:
+    // Wrong approach for a managed Session:
     session.beginTransaction();
     session.getTransaction().commit();
     session.close();
 }
 ~~~
 
-Lý do:
-- Spring đã sở hữu transaction boundary.
-- Commit thủ công có thể phá transaction state đang được proxy/manager theo dõi.
-- Close thủ công làm caller/repositories sau đó không dùng được context.
-- Trong JTA, transaction semantics còn khác resource-local.
+Reasons:
+- Spring already owns the transaction boundary.
+- Manual commits can corrupt the transaction state tracked by the proxy/manager.
+- Manual closing prevents subsequent callers/repositories from using the context.
+- Under JTA, transaction semantics also differ from resource-local.
 
-Không tự mở/đóng tài nguyên do framework sở hữu. Nếu cần transaction thủ công trong một standalone Java SE program, cách đó thuộc mô hình khác.
+Do not manually open/close resources owned by the framework. If manual transaction handling is needed in a standalone Java SE program, that follows a different model.
 
-### 15.2. Không nhầm unwrap với SessionFactory.openSession
+### 15.2. Do Not Confuse unwrap with SessionFactory.openSession
 
 ~~~java
 Session session = entityManager.unwrap(Session.class);
 ~~~
 
-khác với:
+differs from:
 
 ~~~java
 Session session = sessionFactory.openSession();
 ~~~
 
-`openSession()` tạo một Hibernate Session mới, có persistence context riêng và vòng đời riêng. Nó **không tự** tham gia transaction hiện tại chỉ vì được gọi bên trong một Spring `@Transactional` method.
+`openSession()` creates a brand-new Hibernate `Session` with its own persistence context and lifecycle. It **does not automatically** join the current transaction just because it was called inside a Spring `@Transactional` method.
 
-Nếu code tự mở Session, nó phải quản lý transaction/connection/cleanup đúng theo mô hình tích hợp tương ứng. Với Spring JPA, thông thường nên dùng EntityManager proxy đã được inject và unwrap khi cần, thay vì mở Session mới gây hai contexts và state divergence.
+If code manually opens a `Session`, it must manage transactions/connections/cleanup according to the respective integration model. With Spring JPA, normally use the injected `EntityManager` proxy and unwrap when needed rather than opening a new `Session` that creates two contexts and state divergence.
 
-### 15.3. SessionFactory.getCurrentSession cũng không tự tương đương trong mọi cấu hình
+### 15.3. SessionFactory.getCurrentSession Is Also Not Automatically Equivalent in All Setups
 
-Hibernate có `SessionFactory.getCurrentSession()` khi một `CurrentSessionContext` phù hợp được cấu hình. Trong một số cấu hình native Hibernate/Spring, nó có thể trả current Session theo transaction.
+Hibernate provides `SessionFactory.getCurrentSession()` when a suitable `CurrentSessionContext` is configured. In some native Hibernate/Spring setups, it can return the current `Session` bound to the transaction.
 
-Tuy nhiên, khi ứng dụng dùng Spring Data JPA và `JpaTransactionManager`, **không được mặc định** gọi `sessionFactory.getCurrentSession()` sẽ trả đúng Session mà `@PersistenceContext EntityManager` đang sử dụng. Điều đó phụ thuộc integration/config/version.
+However, when an application uses Spring Data JPA and `JpaTransactionManager`, **do not assume** calling `sessionFactory.getCurrentSession()` returns the exact `Session` used by `@PersistenceContext EntityManager`. That depends on integration/configuration/version.
 
-Trong một JPA application đã có transaction-bound EntityManager, `em.unwrap(Session.class)` thường là đường ít mơ hồ hơn để lấy Session tương ứng.
+In a JPA application that already has a transaction-bound `EntityManager`, `em.unwrap(Session.class)` is usually the less ambiguous path to obtain the corresponding `Session`.
 
-### 15.4. Không gọi em.getTransaction() trên container-managed proxy
+### 15.4. Do Not Call em.getTransaction() on a Container-Managed Proxy
 
-Trong Java SE thuần, application có thể dùng:
+In plain Java SE, an application might use:
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1444,22 +1446,23 @@ try {
 }
 ~~~
 
-Nhưng đoạn trên là **application-managed EntityManager**; nó khác @PersistenceContext trong Spring-managed JPA.
+However, the above is an **application-managed EntityManager**; it differs from `@PersistenceContext` in Spring-managed JPA.
 
-Trong mô hình Spring declarative transaction, dùng `@Transactional` hoặc `TransactionTemplate`. Gọi `em.getTransaction()` trên shared EntityManager proxy có thể bị Spring từ chối vì giao dịch thuộc transaction manager.
+In Spring's declarative transaction model, use `@Transactional` or `TransactionTemplate`. Calling `em.getTransaction()` on a shared `EntityManager` proxy may be rejected by Spring because the transaction belongs to the transaction manager.
 
-### 15.5. Không dùng một EntityManager cho nhiều requests
+### 15.5. Do Not Reuse One EntityManager Across Requests
 
-`EntityManagerFactory` là đối tượng hạ tầng có thể dùng chung, còn `EntityManager` target không thread-safe. Nếu tự `emf.createEntityManager()`, phải quản lý scope, thread confinement và close; đừng lưu object này vào singleton để dùng qua các HTTP requests.
-+## 16. Nhiều EntityManagerFactories và nhiều database
+`EntityManagerFactory` is an infrastructure object that can be shared, whereas a target `EntityManager` is not thread-safe. If you manually call `emf.createEntityManager()`, you must manage its scope, thread confinement, and closing; do not store it in a singleton for use across HTTP requests.
 
-### 16.1. Transaction manager phải khớp persistence unit
+## 16. Multiple EntityManagerFactories and Multiple Databases
 
-Một ứng dụng có thể có:
+### 16.1. Transaction Manager Must Match Persistence Unit
+
+An application may have:
 - `catalogEntityManagerFactory` / `catalogTransactionManager`.
 - `billingEntityManagerFactory` / `billingTransactionManager`.
 
-Trong trường hợp này, không thể giả định một `@Transactional` không chỉ định manager sẽ quản lý đúng mọi EntityManager.
+In this situation, you cannot assume an unqualified `@Transactional` will manage every `EntityManager` properly.
 
 ~~~text
 Catalog service
@@ -1488,7 +1491,7 @@ billing JpaTransactionManager
 Billing Database
 ~~~
 
-Ví dụ giả định những persistence units/beans đã được cấu hình:
+Example assuming the persistence units/beans are configured:
 
 ~~~java
 @Service
@@ -1511,68 +1514,68 @@ public class CatalogService {
 }
 ~~~
 
-`unitName` xác định persistence unit mà EntityManager proxy đại diện. Tên transaction manager xác định resource mà giao dịch Spring quản lý. **Unwrap không thể sửa một EntityManagerFactory/transaction manager đã được chọn sai.**
+`unitName` identifies the persistence unit represented by the `EntityManager` proxy. The transaction manager name identifies the resource managed by the Spring transaction. **Unwrap cannot fix an EntityManagerFactory/transaction manager that was chosen incorrectly.**
 
-### 16.2. Một local transaction không bao trùm hai databases độc lập
+### 16.2. One Local Transaction Does Not Span Two Independent Databases
 
 ~~~java
 @Transactional("catalogTransactionManager")
 public void updateCatalogAndBilling() {
     // Catalog write...
-    // Billing write bằng manager khác...
+    // Billing write using a different manager...
 }
 ~~~
 
-`JpaTransactionManager` cho Catalog không tự biến Billing DB thành một phần của transaction atomic. Nếu nghiệp vụ cần atomicity xuyên nhiều resource, phải thiết kế JTA/XA khi thích hợp, hoặc saga/outbox/compensation với eventual consistency.
+`JpaTransactionManager` for Catalog does not automatically make the Billing DB part of an atomic transaction. If business logic requires cross-resource atomicity, design JTA/XA where appropriate, or saga/outbox/compensation with eventual consistency.
 
-Đừng tin rằng hai repository dùng Hibernate và đều gọi `unwrap(Session.class)` có nghĩa chúng cùng JDBC transaction.
+Do not believe that two repositories using Hibernate and both calling `unwrap(Session.class)` share the same JDBC transaction.
 
-### 16.3. Chọn đúng tenant và data source
+### 16.3. Select the Right Tenant and Data Source
 
-Nếu application dùng multi-tenancy, Session tương ứng với tenant/connection/schema được thiết lập bởi provider lúc tạo context. Không truyền Session của tenant A sang một request của tenant B hoặc đổi tenant context giữa cùng Session mà không có thiết kế riêng.
+If the application uses multi-tenancy, the `Session` corresponds to the tenant/connection/schema established by the provider when creating the context. Do not pass a `Session` from tenant A to a request for tenant B or switch tenant context mid-`Session` without dedicated design.
 
-Một Hibernate `@Filter` cho tenant không phải rào bảo mật tự động cho mọi native SQL/direct lookup/bulk operation. Cần kiểm tra tất cả đường truy cập cùng DB isolation policy.
+A Hibernate `@Filter` for tenants is not an automatic security barrier for all native SQL/direct lookups/bulk operations. Verify all access paths together with DB isolation policies.
 
-## 17. Transaction-scoped và extended persistence context
+## 17. Transaction-Scoped and Extended Persistence Contexts
 
-### 17.1. Transaction-scoped là lựa chọn phổ biến
+### 17.1. Transaction-Scoped Is the Common Choice
 
 ~~~java
 @PersistenceContext
 private EntityManager em;
 ~~~
 
-Trong mô hình stateless Spring service thông thường, đây là transaction-scoped EntityManager proxy. Target persistence context được phối hợp với transaction; sau khi scope kết thúc và context đóng, entity references có thể detached.
+In typical stateless Spring services, this is a transaction-scoped `EntityManager` proxy. The target persistence context is coordinated with the transaction; after the scope ends and the context closes, entity references become detached.
 
-Field proxy an toàn để inject vào singleton Spring bean; target EntityManager/Session không phải một object dùng chung đồng thời giữa requests.
+The proxy field is safe to inject into a singleton Spring bean; the target `EntityManager`/`Session` is not an object shared concurrently across requests.
 
-### 17.2. Extended persistence context
+### 17.2. Extended Persistence Context
 
-JPA hỗ trợ:
+JPA supports:
 
 ~~~java
 @PersistenceContext(type = PersistenceContextType.EXTENDED)
 private EntityManager extendedEntityManager;
 ~~~
 
-Extended context có thể sống qua nhiều transactions, phù hợp một số stateful/conversation-scoped components được thiết kế riêng.
+An extended context can live across multiple transactions, fitting certain stateful/conversation-scoped components designed specifically for it.
 
-Nhưng:
-- EntityManager không thread-safe.
-- Không inject extended target vô điều kiện vào singleton được gọi đồng thời.
-- Managed entities có thể nằm trong memory lâu và stale.
-- Việc tham gia transaction/flush có semantics riêng.
-- Cần xem Spring/JPA provider guide về hỗ trợ scoped beans.
+However:
+- `EntityManager` is not thread-safe.
+- Do not unconditionally inject an extended target into a concurrently accessed singleton.
+- Managed entities can stay in memory for a long time and become stale.
+- Transaction participation and flushing have distinct semantics.
+- Consult Spring/JPA provider guides on scoped bean support.
 
-Với REST/stateless service, transaction-scoped context thường dễ hiểu và dễ bảo trì hơn.
+For REST/stateless services, a transaction-scoped context is generally easier to understand and maintain.
 
-### 17.3. Unsynchronized persistence context
+### 17.3. Unsynchronized Persistence Context
 
-Jakarta Persistence có `SynchronizationType.UNSYNCHRONIZED` cho persistence context không tự join transaction cho tới khi được yêu cầu theo quy tắc JPA. Đó là tính năng nâng cao, không phải mặc định của service `@PersistenceContext` điển hình.
+Jakarta Persistence provides `SynchronizationType.UNSYNCHRONIZED` for a persistence context that does not automatically join a transaction until requested per JPA rules. This is an advanced feature, not the default for typical `@PersistenceContext` services.
 
-Nếu dự án dùng unsynchronized context, phải hiểu `joinTransaction()` và flush rules trước khi áp dụng các ví dụ transaction-scoped mặc định.
+If a project uses an unsynchronized context, understand `joinTransaction()` and flush rules before applying default transaction-scoped examples.
 
-### 17.4. Kiểm tra trạng thái joined
+### 17.4. Checking Joined Status
 
 ~~~java
 @Transactional
@@ -1587,11 +1590,11 @@ public void inspect() {
 }
 ~~~
 
-`isJoinedToTransaction()` hữu ích để điều tra, nhưng không thay thế việc xác minh đúng transaction manager/EntityManagerFactory hoặc transaction visibility trên DB.
+`isJoinedToTransaction()` is helpful for diagnostics, though it does not replace verifying the right transaction manager/`EntityManagerFactory` or transaction visibility on the DB.
 
-## 18. Spring Data JpaRepository và EntityManager trong một transaction
+## 18. Spring Data JpaRepository and EntityManager in One Transaction
 
-Giả sử repository:
+Suppose the repository is:
 
 ~~~java
 public interface ProductRepository
@@ -1631,34 +1634,34 @@ public class ProductWorkflow {
         Product fromSession = session.find(Product.class, id);
 
         fromSession.deactivate();
-        // Không cần save/merge một entity còn managed
-        // chỉ để Hibernate dirty-check ở flush.
+        // No need to save/merge a still-managed entity
+        // for Hibernate to dirty-check on flush.
     }
 }
 ~~~
 
-Khi repository và EntityManager sử dụng **cùng EntityManagerFactory và persistence context** trong transaction, những lần load cùng entity identity thường trả cùng object.
+When the repository and `EntityManager` use **the same EntityManagerFactory and persistence context** inside a transaction, loads of the same entity identity usually return the same object.
 
-Nếu propagation tạo transaction mới, repository dùng EMF khác hoặc một đoạn code gọi `clear()/detach()`, identity scope có thể khác. Không suy luận từ việc hai biến Java không giống nhau rằng “Hibernate tạo hai hàng DB”.
+If propagation creates a new transaction, the repository uses a different EMF, or code calls `clear()/detach()`, the identity scope may differ. Do not infer from two Java variables not being `==` that "Hibernate created two DB rows."
 
-### 18.1. Spring Data save không nhất thiết là flush ngay
+### 18.1. Spring Data save Does Not Necessarily Flush Immediately
 
-`JpaRepository.save` thường dùng `persist` hoặc `merge` tùy entity state/newness. Nó không bắt buộc gửi SQL ngay tại thời điểm gọi:
+`JpaRepository.save` typically calls `persist` or `merge` depending on entity state/newness. It does not force SQL to be sent immediately at the time of the call:
 
 ~~~java
 @Transactional
 public void createAndReadBySql(Product product) {
     repository.save(product);
-    em.flush(); // Nếu SQL sau cần đọc pending changes.
+    em.flush(); // If subsequent SQL needs to read pending changes.
 
     Session session = em.unwrap(Session.class);
     // Native SQL/query...
 }
 ~~~
 
-Với IDENTITY generator, INSERT có thể được thực thi sớm để lấy identifier; với SEQUENCE và generator khác timing có thể khác. Không đồng nhất `save` với `saveAndFlush`.
+With an `IDENTITY` generator, `INSERT` may execute early to obtain the identifier; with `SEQUENCE` and other generators, timing may differ. Do not equate `save` with `saveAndFlush`.
 
-### 18.2. Một service gọi cả Spring Data và Hibernate-specific adapter
+### 18.2. A Service Calling Both Spring Data and a Hibernate-Specific Adapter
 
 ~~~text
 CatalogUseCase @Transactional
@@ -1670,15 +1673,16 @@ CatalogUseCase @Transactional
                      unwrap(Session.class)
             |
             v
-     Transaction-bound context (nếu cùng EMF)
+     Transaction-bound context (if same EMF)
 ~~~
 
-Đây là cách tổ chức hợp lệ: hầu hết code dùng API portable, phần nhỏ cần Hibernate-specific đặt trong infrastructure adapter.
-+## 19. TransactionTemplate: tạo transaction rõ ràng trong code
+This is a valid organization: most code uses portable APIs, while a small portion requiring Hibernate-specific features resides in an infrastructure adapter.
 
-`@Transactional` phù hợp hầu hết service methods. Khi cần điều khiển transaction bằng code (ví dụ job worker hoặc method không thể gọi qua transaction proxy), Spring có `TransactionTemplate`.
+## 19. TransactionTemplate: Creating Explicit Transactions in Code
 
-### 19.1. Ví dụ programmatic transaction
+`@Transactional` fits most service methods. When programmatic transaction control is needed (e.g., job workers or methods that cannot be invoked through a transaction proxy), Spring provides `TransactionTemplate`.
+
+### 19.1. Programmatic Transaction Example
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -1707,7 +1711,7 @@ public class ProgrammaticProductReader {
                 return null;
             }
 
-            // Có thể unwrap tại đây nếu cần Hibernate Session.
+            // Can unwrap here if Hibernate Session is needed.
             Session session = em.unwrap(Session.class);
 
             return new ProductCard(
@@ -1718,32 +1722,32 @@ public class ProgrammaticProductReader {
 }
 ~~~
 
-Biến `session` minh họa thời điểm unwrap; nếu method chỉ dùng JPA `find`, không cần unwrap. Code giả định Spring inject đúng `PlatformTransactionManager` của EntityManagerFactory này.
+The `session` variable illustrates when to unwrap; if the method only uses JPA `find`, unwrapping is unnecessary. The code assumes Spring injects the `PlatformTransactionManager` matching this `EntityManagerFactory`.
 
-### 19.2. Không return Session ra ngoài transaction callback
+### 19.2. Do Not Return Session Out of a Transaction Callback
 
-Sai hướng:
+Wrong direction:
 
 ~~~java
 Session leaked = txTemplate.execute(
     status -> em.unwrap(Session.class)
 );
 
-// Transaction callback kết thúc, Session có thể đã cleanup.
-// Không sử dụng leaked ở đây.
+// Transaction callback has ended; Session may already be cleaned up.
+// Do not use leaked here.
 ~~~
 
-Nên trả DTO, scalar hoặc một kết quả đã được xử lý/materialize trong callback.
+Instead, return a DTO, scalar, or a result processed/materialized inside the callback.
 
-### 19.3. TransactionTemplate không biến nhiều databases thành một transaction
+### 19.3. TransactionTemplate Does Not Turn Multiple Databases into One Transaction
 
-Một `TransactionTemplate` dùng transaction manager cụ thể. Nó không phối hợp hai local resources thành XA transaction chỉ bằng việc cùng xuất hiện trong một lambda. Cần cấu hình/resource management đúng nếu workflow chạm nhiều DBs.
+A `TransactionTemplate` uses a specific transaction manager. It does not coordinate two local resources into an XA transaction merely by having them appear inside the same lambda. Proper configuration/resource management is required if a workflow touches multiple DBs.
 
-## 20. Use case hoàn chỉnh: cập nhật qua JPA và đọc bằng Hibernate
+## 20. Complete Use Case: Updating via JPA and Reading with Hibernate
 
-Giả sử API nhận yêu cầu cập nhật giá rồi trả thông tin sản phẩm.
+Suppose an API receives a request to update a price and return product details.
 
-### 20.1. DTO response
+### 20.1. Response DTO
 
 ~~~java
 package com.example.catalog;
@@ -1757,7 +1761,7 @@ public record ProductCard(
 ) {}
 ~~~
 
-### 20.2. Application service
+### 20.2. Application Service
 
 ~~~java
 package com.example.catalog;
@@ -1787,8 +1791,8 @@ public class CatalogApplicationService {
 
         product.changePrice(nextPrice);
 
-        // Flush có chủ đích để SQL của DTO query đọc DB state mới.
-        // Không bắt buộc cho mọi service operation.
+        // Intentional flush so the DTO query's SQL reads the new DB state.
+        // Not required for every service operation.
         em.flush();
 
         Session session = em.unwrap(Session.class);
@@ -1809,24 +1813,24 @@ public class CatalogApplicationService {
 }
 ~~~
 
-Cơ chế:
-1. Spring intercept method và bắt đầu/join transaction.
-2. `em.find` load Product managed trong context.
-3. `product.changePrice` thay đổi Java state.
-4. `em.flush()` phát SQL pending trong transaction, **không commit**.
-5. `em.unwrap(Session.class)` truy cập Session của cùng context.
-6. HQL constructor query trả DTO, không cần trả entity managed cho controller.
-7. Spring transaction manager quyết định commit/rollback khi method kết thúc.
+Mechanism:
+1. Spring intercepts the method and begins/joins a transaction.
+2. `em.find` loads a managed `Product` into the context.
+3. `product.changePrice` mutates Java state.
+4. `em.flush()` emits pending SQL inside the transaction, **without committing**.
+5. `em.unwrap(Session.class)` accesses the `Session` of the same context.
+6. The HQL constructor query returns a DTO, avoiding returning a managed entity to the controller.
+7. Spring's transaction manager decides commit/rollback when the method ends.
 
-Flush trong ví dụ có vai trò minh họa rõ thời điểm query phải nhìn pending DB state; trong use case chỉ cần response từ managed Product, có thể dựng DTO trực tiếp từ getter và để flush xảy ra khi commit. Tránh flush sớm vô ích nếu làm giảm batching.
+The `flush` in the example illustrates clearly when a query must see pending DB state; in a use case that only needs a response from the managed `Product`, you could construct the DTO directly from getters and let flush happen at commit. Avoid needless early flushes if they reduce batching.
 
-### 20.3. Optimistic locking không biến mất khi unwrap
+### 20.3. Optimistic Locking Does Not Disappear on Unwrap
 
-Nếu Product có `@Version`, Hibernate-managed entity update qua JPA hoặc Session vẫn tham gia version checking theo entity mapping. Nhưng `Session.createMutationQuery(...)` thực hiện bulk mutation và native SQL có semantics khác; không mặc định chúng kiểm tra version từng entity giống entity-level dirty checking.
+If `Product` has `@Version`, Hibernate-managed entity updates through JPA or `Session` still participate in version checking per entity mapping. However, `Session.createMutationQuery(...)` performs bulk mutations and native SQL has different semantics; do not assume they check per-entity versions the same way entity-level dirty checking does.
 
-### 20.4. Adapter Hibernate-specific thay vì lạm dụng unwrap
+### 20.4. Hibernate-Specific Adapter Instead of Overusing Unwrap
 
-Một kiến trúc dễ nâng cấp:
+An upgrade-friendly architecture:
 
 ~~~text
 Controller
@@ -1834,7 +1838,7 @@ Controller
     v
 CatalogUseCase / Domain Service
     |
-    +-- ProductRepository (JPA portable)
+    +-- ProductRepository (portable JPA)
     |
     +-- ProductReadPort (application interface)
               |
@@ -1844,50 +1848,50 @@ CatalogUseCase / Domain Service
        EntityManager.unwrap(Session.class)
 ~~~
 
-Đặt những HQL extension/Session-specific APIs trong adapter giúp giảm phụ thuộc provider ở core domain/application layer.
+Isolating HQL extensions and Session-specific APIs in an adapter reduces provider coupling in core domain/application layers.
 
-## 21. Debug transaction và Session: checklist theo triệu chứng
+## 21. Debugging Transactions and Session: Symptom Checklist
 
-Khi code báo lỗi hoặc dữ liệu không đúng, hãy xác định:
-- Method có thực sự được gọi qua Spring transaction proxy không?
-- Transaction manager có đúng EntityManagerFactory/DataSource không?
-- Transaction hiện tại có active/joined không?
-- Đã có Session/EntityManager target phù hợp chưa?
-- Entity là managed, detached hay new?
-- SQL đã flush hay chỉ thay Java state?
-- Context/transaction đã đóng chưa?
-- Có async/thread switch hoặc propagation mới không?
-- Có OSIV/read-only flush policy ảnh hưởng không?
+When code throws errors or data looks wrong, determine:
+- Was the method actually called through a Spring transaction proxy?
+- Does the transaction manager match the `EntityManagerFactory`/`DataSource`?
+- Is the current transaction active/joined?
+- Is there an appropriate target `Session`/`EntityManager`?
+- Is the entity managed, detached, or new?
+- Was SQL flushed or was only Java state mutated?
+- Has the context/transaction already closed?
+- Is there an async/thread switch or new propagation?
+- Is an OSIV or read-only flush policy affecting behavior?
 
-### 21.1. Bảng lỗi thường gặp
+### 21.1. Common Errors Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `TransactionRequiredException` khi flush | Không có transaction active/joined | Đặt `@Transactional` trên entrypoint được proxy gọi; kiểm tra manager |
-| `@Transactional` không hoạt động | Self-invocation, tự new bean, proxy không intercept | Gọi qua Spring bean/proxy, thiết kế lại boundary |
-| `ClassCastException` khi cast EntityManager sang Session | Injected EM là shared proxy | Dùng `em.unwrap(Session.class)` |
-| `PersistenceException` khi unwrap Session | JPA provider không phải Hibernate hoặc không hỗ trợ | Kiểm tra provider và dependency |
-| `Session is closed` sau service method | Giữ Session ra ngoài scope hoặc tự close | Unwrap và dùng ngay trong transaction |
-| `LazyInitializationException` khi trả entity | Truy cập lazy association khi context đã đóng | Fetch trong transaction, trả DTO |
-| Lazy SQL chạy khi serialize JSON | OSIV còn bật hoặc session còn mở | Tắt/đánh giá OSIV, thiết kế DTO/fetch plan |
-| Session mới nhưng entity thay đổi chưa thấy | Transaction chưa flush/commit, isolation/cache | Xác nhận commit và context/cache |
-| `readOnly=true` mà không thấy UPDATE | Hibernate/Spring flush/read-only semantics | Dùng transaction ghi đúng contract |
-| `getTransaction()` bị từ chối | Shared JPA EntityManager do Spring quản lý | Dùng `@Transactional`/`TransactionTemplate` |
-| Repository A và EntityManager B không cùng entity object | Khác EMF/context/propagation hoặc đã clear | Kiểm tra persistence unit và transaction |
-| `getCurrentSession()` không tìm thấy Session | CurrentSessionContext không được cấu hình phù hợp | Trong Spring JPA ưu tiên `em.unwrap(Session.class)` |
-| REQUIRES_NEW gây thiếu connection | Outer transaction giữ connection, inner cần connection khác | Đánh giá pool và propagation |
-| Commit outer lỗi `UnexpectedRollbackException` | Inner operation đánh dấu rollback-only | Xem exception gốc và rollback handling |
-| `@Async` đọc Session lỗi | Thread không kế thừa transaction/context | Transaction ở worker, truyền IDs/DTO |
-| Hibernate Query đổi L1 state không như mong muốn | Bulk DML không sync managed entities | Refresh/clear/context mới có chủ đích |
-| Gọi `session.clear()` làm detached objects | Clear ảnh hưởng toàn context, kể cả JPA entities | Cân nhắc refresh/detach hoặc boundary khác |
-| Custom flush mode ảnh hưởng repository khác | Đã thay mode trên cùng Session, không restore | Khôi phục trong finally; tránh lạm dụng |
-| JDBC SQL không thấy pending changes | Chưa flush hoặc dùng resource/connection khác | Flush có chủ đích, kiểm tra transaction sharing |
-| Database B commit dù A rollback | Nhiều transaction managers/resources độc lập | JTA/XA hoặc thiết kế saga/outbox |
-| `NoResultException` trên getSingleResult | Không có entity thỏa predicate | Xử lý absence hoặc dùng optional/list method |
-| Hibernate API không compile sau upgrade | API/namespace Hibernate 5/6/7 khác | Xem migration guide và imports |
-| L1 giữ trạng thái cũ sau native SQL | Native mutation không tự refresh entities | Refresh/clear/context mới |
+| `TransactionRequiredException` on flush | No active/joined transaction | Place `@Transactional` on proxy-invoked entry point; check manager |
+| `@Transactional` does nothing | Self-invocation, manual `new` of bean, proxy not intercepting | Call via Spring bean/proxy, redesign boundary |
+| `ClassCastException` casting EntityManager to Session | Injected EM is a shared proxy | Use `em.unwrap(Session.class)` |
+| `PersistenceException` unwrapping Session | JPA provider is not Hibernate or unsupported | Check provider and dependencies |
+| `Session is closed` after service method | Session leaked outside scope or manually closed | Unwrap and use immediately within transaction |
+| `LazyInitializationException` when returning entity | Accessing lazy association after context closed | Fetch inside transaction, return DTO |
+| Lazy SQL runs during JSON serialization | OSIV enabled or session still open | Disable/evaluate OSIV, design DTO/fetch plan |
+| New Session does not see entity changes | Transaction not flushed/committed, isolation/cache | Verify commit and context/cache |
+| `readOnly=true` and no UPDATE seen | Hibernate/Spring flush/read-only semantics | Use a proper write transaction per contract |
+| `getTransaction()` rejected | Shared JPA EntityManager managed by Spring | Use `@Transactional`/`TransactionTemplate` |
+| Repository A and EntityManager B don't return same entity instance | Different EMF/context/propagation or cleared | Check persistence unit and transaction |
+| `getCurrentSession()` finds no Session | `CurrentSessionContext` not configured appropriately | In Spring JPA, prefer `em.unwrap(Session.class)` |
+| `REQUIRES_NEW` causes connection exhaustion | Outer transaction holds connection, inner needs another | Evaluate pool and propagation |
+| Outer commit fails with `UnexpectedRollbackException` | Inner operation marked rollback-only | Inspect root exception and rollback handling |
+| `@Async` fails reading Session | Thread does not inherit transaction/context | Transaction in worker, pass IDs/DTO |
+| Hibernate Query changes L1 state unexpectedly | Bulk DML does not sync managed entities | Refresh/clear/new context intentionally |
+| Calling `session.clear()` detaches objects | Clear affects entire context, including JPA entities | Consider refresh/detach or different boundary |
+| Custom flush mode affects other repository | Changed mode on shared Session without restoring | Restore in `finally`; avoid overuse |
+| JDBC SQL does not see pending changes | Not flushed or using different resource/connection | Flush intentionally, verify transaction sharing |
+| Database B commits even though A rolled back | Independent transaction managers/resources | JTA/XA or saga/outbox design |
+| `NoResultException` on `getSingleResult` | No entity matches predicate | Handle absence or use optional/list method |
+| Hibernate API fails to compile after upgrade | Hibernate 5/6/7 API/namespace differences | Check migration guide and imports |
+| L1 retains stale state after native SQL | Native mutation does not auto-refresh entities | Refresh/clear/new context |
 
-### 21.2. Kiểm tra transaction hoạt động trong Spring
+### 21.2. Checking Active Transaction in Spring
 
 ~~~java
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -1907,11 +1911,11 @@ public void diagnostic() {
 }
 ~~~
 
-Đây là phép chẩn đoán, không nên log session internals hoặc dữ liệu nhạy cảm không cần thiết trong production. `session.isOpen()` không chứng minh transaction đang active; OSIV hoặc những Session scopes khác có thể giữ Session mở ngoài transaction.
+This is a diagnostic check; do not log session internals or sensitive data unnecessarily in production. `session.isOpen()` does not prove a transaction is active; OSIV or other Session scopes can keep a Session open outside a transaction.
 
-### 21.3. Transaction logger và SQL logger
+### 21.3. Transaction Logger and SQL Logger
 
-Khi debug, có thể bật các log categories của Spring transaction và Hibernate SQL phù hợp phiên bản:
+When debugging, you can enable Spring transaction and Hibernate SQL log categories appropriate for your version:
 
 ~~~properties
 logging.level.org.springframework.transaction=TRACE
@@ -1919,13 +1923,13 @@ logging.level.org.springframework.orm.jpa=DEBUG
 logging.level.org.hibernate.SQL=DEBUG
 ~~~
 
-SQL log có thể hiển thị lệnh thực thi/flush timing, còn Spring transaction log giúp thấy begin/join/commit/rollback. Tránh bật log bind parameters (nhất là PII, giá trị nhạy cảm) trong production khi chưa có quy trình bảo vệ.
+SQL logs show statement execution/flush timing, while Spring transaction logs reveal begin/join/commit/rollback. Avoid enabling bind parameter logging (especially PII or sensitive values) in production without proper safeguards.
 
-## 22. Integration tests: chứng minh cùng context và đúng transaction
+## 22. Integration Tests: Proving Shared Context and Correct Transactions
 
-### 22.1. Test cùng entity identity qua JPA và Session
+### 22.1. Testing Shared Entity Identity Across JPA and Session
 
-Một test với database thật và Spring context:
+A test with a real database and Spring context:
 
 ~~~java
 @SpringBootTest
@@ -1937,7 +1941,7 @@ class EntityManagerSessionIntegrationTest {
     @Test
     @Transactional
     void jpaAndHibernateSeeSameManagedInstance() {
-        Long id = /* ID của Product đã có trong fixture */ 42L;
+        Long id = /* ID of Product already in fixture */ 42L;
 
         Product viaJpa = em.find(Product.class, id);
         assertNotNull(viaJpa);
@@ -1951,24 +1955,24 @@ class EntityManagerSessionIntegrationTest {
 }
 ~~~
 
-Ví dụ dùng JUnit 5 assertions và fixture Product#42; import ``@SpringBootTest`, `@Test`, `@Transactional`, `assertSame`, `assertTrue` theo dependencies tương ứng. Test-managed transaction thông thường có thể rollback sau test, nên tránh suy luận rằng test đã xác nhận commit vào database.
+This example uses JUnit 5 assertions and a `Product#42` fixture; import `@SpringBootTest`, `@Test`, `@Transactional`, `assertSame`, and `assertTrue` per your dependencies. Standard test-managed transactions usually roll back after the test, so avoid inferring that the test verified an actual commit to the database.
 
-### 22.2. Test service được proxy intercept
+### 22.2. Testing Proxy Interception on Services
 
-Một test `@Transactional` bao trùm test method có thể **che giấu lỗi** thiếu `@Transactional` trong service, vì service tự động tham gia transaction test hiện có.
+A `@Transactional` annotation wrapping a test method can **mask a bug** where the service is missing `@Transactional`, because the service automatically joins the existing test transaction.
 
-Để kiểm tra service transaction boundary thực sự hoạt động:
-1. Gọi bean service qua Spring context.
-2. Tránh test-level `@Transactional` bao quanh lời gọi đang cần chứng minh.
-3. Cho service thực hiện write.
-4. Đọc từ một transaction/EntityManager mới sau khi service trả về.
-5. Xác nhận commit/rollback theo contract.
+To verify a service transaction boundary truly works:
+1. Call the service bean via the Spring context.
+2. Avoid test-level `@Transactional` wrapping the call under test.
+3. Have the service perform a write.
+4. Read from a new transaction/`EntityManager` after the service returns.
+5. Verify commit/rollback per contract.
 
-Nếu test cần cô lập database, dùng cleanup fixtures hoặc `TransactionTemplate`/TestTransaction phù hợp; không giả định test rollback tự động bao gồm transaction REQUIRES_NEW do service đã commit.
+If tests require database isolation, use fixture cleanup or `TransactionTemplate`/`TestTransaction` as appropriate; do not assume test rollback automatically includes `REQUIRES_NEW` transactions committed by the service.
 
-### 22.3. Test exception rollback
+### 22.3. Testing Exception Rollback
 
-Một use case:
+A use case:
 
 ~~~java
 @Transactional
@@ -1978,68 +1982,69 @@ public void createAndFail(Product product) {
 }
 ~~~
 
-Integration test gọi service qua Spring proxy, bắt exception rồi query trong transaction mới để kiểm tra row không được commit. Nếu SQL đã flush trước exception, transaction rollback vẫn phải hoàn tác theo DB semantics.
+An integration test calls the service through the Spring proxy, catches the exception, and queries in a new transaction to confirm the row was not committed. Even if SQL was flushed before the exception, transaction rollback must undo it per DB semantics.
 
-### 22.4. Test REQUIRES_NEW
+### 22.4. Testing REQUIRES_NEW
 
-Thiết lập một bean A có REQUIRED transaction, một bean B có `REQUIRES_NEW`. Trong test, kiểm tra:
-- Khi B commit, thay đổi của B có thể tồn tại dù A rollback (theo thiết kế).
-- EntityManager/persistence context của A không tự có cùng managed identities với B.
-- Không cần đo object identity `Session` bằng `==` để chứng minh transaction correctness; quan sát SQL/result/rollback cùng context behavior phù hợp hơn.
+Set up bean A with a `REQUIRED` transaction and bean B with `REQUIRES_NEW`. In the test, verify:
+- When B commits, B's changes can persist even if A rolls back (by design).
+- A's `EntityManager`/persistence context does not automatically share managed identities with B.
+- Do not rely on comparing `Session` object identity with `==` to prove transaction correctness; observing SQL/results/rollback alongside context behavior is more appropriate.
 
-### 22.5. Test read-only và flush
+### 22.5. Testing Read-Only and Flush
 
-Một test có thể xác nhận rằng service readOnly không dựa vào entity dirty checking để thực hiện write. Nhưng đừng mặc định mọi driver/DB chặn DML khi readOnly; test phải dựa vào contract dự án, đúng Spring/Hibernate/DB versions.
+A test can verify that a `readOnly` service does not rely on entity dirty checking to perform writes. However, do not assume every driver/DB blocks DML under `readOnly`; tests must match the project contract and exact Spring/Hibernate/DB versions.
 
-### 22.6. Test @Async
+### 22.6. Testing @Async
 
-Cho async worker nhận Product ID, tự load/update trong worker transaction. Không truyền Session/managed entity từ caller. Xác nhận callback/future hoàn tất, transaction commit và không có `LazyInitializationException` do cross-thread access.
+Have the async worker receive a `Product` ID and load/update it inside the worker transaction. Do not pass a `Session`/managed entity from the caller. Verify that the callback/future completes, the transaction commits, and no `LazyInitializationException` occurs from cross-thread access.
 
-### 22.7. Vì sao mock EntityManager không đủ?
+### 22.7. Why Mocking EntityManager Is Insufficient
 
-Mock có thể trả một `Session` giả cho `unwrap`, nhưng không kiểm chứng:
-- Shared EntityManager proxy có target transaction-bound thật không.
-- Dirty checking và flush có xảy ra.
-- Hibernate Session và JPA EntityManager có chung identity map không.
-- Transaction propagation suspend/resume đúng không.
-- Lazy loading/OSIV và SQL driver.
-- Commit/rollback trên database.
+A mock can return a fake `Session` from `unwrap`, but it cannot verify:
+- Whether the shared `EntityManager` proxy has a real transaction-bound target.
+- Whether dirty checking and flushing occur.
+- Whether Hibernate `Session` and JPA `EntityManager` share an identity map.
+- Whether transaction propagation suspends/resumes correctly.
+- Lazy loading/OSIV and SQL driver behavior.
+- Commit/rollback on the database.
 
-Các behavior này cần integration test với Spring transaction infrastructure, Hibernate provider và database phù hợp.
-+## 23. Bài tập thực hành và câu hỏi tự kiểm tra
+These behaviors require integration tests with Spring transaction infrastructure, the Hibernate provider, and an appropriate database.
 
-### Bài 1 — Phân biệt proxy và target EntityManager
+## 23. Practice Exercises and Self-Check Questions
 
-Một singleton Spring service có:
+### Exercise 1 — Distinguishing Proxy and Target EntityManager
+
+A singleton Spring service has:
 
 ~~~java
 @PersistenceContext
 private EntityManager em;
 ~~~
 
-**Câu hỏi:** Có phải mọi request sử dụng cùng một EntityManager target không?
+**Question:** Do all requests use the same target `EntityManager`?
 
-**Đáp án:** Không. Trong mô hình transaction-scoped của Spring, field thường là shared EntityManager proxy, định tuyến tới target gắn với transaction/context hiện tại. Chia sẻ proxy không đồng nghĩa chia sẻ một persistence context giữa các requests.
+**Answer:** No. In Spring's transaction-scoped model, the field is normally a shared `EntityManager` proxy routing to the target bound to the current transaction/context. Sharing the proxy does not mean sharing a single persistence context across requests.
 
-### Bài 2 — Lấy Session
+### Exercise 2 — Obtaining Session
 
 ~~~java
 Session session = (Session) em;
 ~~~
 
-**Câu hỏi:** Có nên cast trực tiếp không?
+**Question:** Should you cast directly?
 
-**Đáp án:** Không. Spring có thể inject proxy không implement Session. Dùng `em.unwrap(Session.class)` khi provider là Hibernate.
+**Answer:** No. Spring may inject a proxy that does not implement `Session`. Use `em.unwrap(Session.class)` when Hibernate is the provider.
 
-### Bài 3 — Transaction được mở bởi ai?
+### Exercise 3 — Who Opens the Transaction?
 
-Service method có `@Transactional`, code gọi `em.unwrap(Session.class)`.
+A service method is annotated with `@Transactional`, and code calls `em.unwrap(Session.class)`.
 
-**Câu hỏi:** Có cần gọi `session.beginTransaction()` và `session.getTransaction().commit()` không?
+**Question:** Do you need to call `session.beginTransaction()` and `session.getTransaction().commit()`?
 
-**Đáp án:** Không trong mô hình Spring-managed transaction. Spring transaction manager sở hữu begin/commit/rollback.
+**Answer:** No, not in the Spring-managed transaction model. The Spring transaction manager owns begin/commit/rollback.
 
-### Bài 4 — @Transactional self-invocation
+### Exercise 4 — @Transactional Self-Invocation
 
 ~~~java
 public void run() {
@@ -2052,19 +2057,19 @@ public void update(Long id) {
 }
 ~~~
 
-**Câu hỏi:** Proxy transaction có chắc intercept lời gọi `update` từ `run` không?
+**Question:** Is the transaction proxy guaranteed to intercept the call to `update` from `run`?
 
-**Đáp án:** Không với proxy-based Spring AOP thông thường. Tổ chức entrypoint transactional qua một bean/proxy hoặc thiết kế boundary khác.
+**Answer:** No, not in typical proxy-based Spring AOP. Route the transactional entry point through a bean/proxy or redesign the boundary.
 
-### Bài 5 — Cùng context giữa JpaRepository và Session
+### Exercise 5 — Shared Context Between JpaRepository and Session
 
-Repository và EntityManager dùng cùng EMF/transaction; cả hai load Product#42.
+A repository and `EntityManager` use the same EMF/transaction; both load `Product#42`.
 
-**Câu hỏi:** Có thể mong đợi cùng Java instance không?
+**Question:** Can you expect the same Java instance?
 
-**Đáp án:** Có, nếu entity type/identifier và persistence context là một, theo identity map. Nếu propagation hoặc EMF khác, không áp dụng.
+**Answer:** Yes, if the entity type/identifier and persistence context are the same, per the identity map. If propagation or EMF differs, this does not apply.
 
-### Bài 6 — Unwrap ngoài transaction
+### Exercise 6 — Unwrapping Outside a Transaction
 
 ~~~java
 public List<Product> findAll() {
@@ -2075,19 +2080,19 @@ public List<Product> findAll() {
 }
 ~~~
 
-**Câu hỏi:** Có bảo đảm Session được giữ xuyên nhiều lời gọi repository bên ngoài transaction không?
+**Question:** Is the `Session` guaranteed to be retained across multiple repository calls outside a transaction?
 
-**Đáp án:** Không. Shared EntityManager proxy có thể dùng target tạm hoặc ngữ cảnh khác; cách an toàn là đặt read transaction ở application service và dùng Session trong scope đó.
+**Answer:** No. The shared `EntityManager` proxy may use a temporary target or a different context; the safe approach is placing a read transaction on the application service and using the `Session` within that scope.
 
-### Bài 7 — Đóng Session thủ công
+### Exercise 7 — Manually Closing Session
 
-Trong method `@Transactional`, developer gọi `session.close()` sau khi query.
+Inside a `@Transactional` method, a developer calls `session.close()` after a query.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Đáp án:** Session do Spring quản lý có thể bị đóng khi transaction/caller vẫn cần; cleanup phải thuộc framework.
+**Answer:** The Spring-managed `Session` may be closed while the transaction/caller still needs it; cleanup must remain with the framework.
 
-### Bài 8 — Mất UPDATE trong readOnly transaction
+### Exercise 8 — Lost UPDATE in a readOnly Transaction
 
 ~~~java
 @Transactional(readOnly = true)
@@ -2096,166 +2101,166 @@ public void changePrice(Long id, BigDecimal value) {
 }
 ~~~
 
-**Câu hỏi:** Có nên dựa vào commit để ghi price không?
+**Question:** Should you rely on commit to write the price?
 
-**Đáp án:** Không. Spring/Hibernate có thể tối ưu read-only bằng thay đổi flush/dirty checking. Đặt transaction ghi đúng mục đích.
+**Answer:** No. Spring/Hibernate may optimize read-only by altering flushing/dirty checking. Declare a proper write transaction for the intended purpose.
 
-### Bài 9 — Flush khác commit
+### Exercise 9 — Flush Differs from Commit
 
 ~~~java
 em.flush();
 ~~~
 
-**Câu hỏi:** Transaction khác có chắc thấy dữ liệu vừa flush chưa?
+**Question:** Are other transactions guaranteed to see the just-flushed data?
 
-**Đáp án:** Không. Flush gửi pending SQL trong transaction hiện tại; visibility còn phụ thuộc commit/isolation.
+**Answer:** No. Flush sends pending SQL within the current transaction; visibility still depends on commit and isolation.
 
-### Bài 10 — Bulk HQL và stale managed entity
+### Exercise 10 — Bulk HQL and Stale Managed Entities
 
-Service đã load Product#42; `MutationQuery` update `active=false`.
+A service has loaded `Product#42`; a `MutationQuery` updates `active=false`.
 
-**Câu hỏi:** `product.isActive()` chắc chắn tự trả false không?
+**Question:** Is `product.isActive()` guaranteed to return `false` automatically?
 
-**Đáp án:** Không. Bulk DML không cập nhật từng Java managed object; refresh/clear theo phạm vi cần thiết.
+**Answer:** No. Bulk DML does not update individual Java managed objects; refresh/clear within the necessary scope.
 
-### Bài 11 — @Async
+### Exercise 11 — @Async
 
-Method outer đang trong transaction gọi `@Async` worker và truyền một Hibernate Session.
+An outer method in a transaction calls an `@Async` worker and passes a Hibernate `Session`.
 
-**Câu hỏi:** Có phù hợp không?
+**Question:** Is this appropriate?
 
-**Đáp án:** Không. Session không thread-safe; transaction context không tự truyền giữa threads. Truyền ID/DTO, mở transaction/EntityManager ở worker.
+**Answer:** No. `Session` is not thread-safe; transaction context does not automatically propagate across threads. Pass an ID/DTO and open a transaction/`EntityManager` in the worker.
 
-### Bài 12 — Lazy loading ngoài service
+### Exercise 12 — Lazy Loading Outside the Service
 
-Service trả Product có `@ManyToOne(fetch = LAZY)`, controller truy cập association sau khi EntityManager đã đóng.
+A service returns a `Product` with `@ManyToOne(fetch = LAZY)`, and the controller accesses the association after the `EntityManager` has closed.
 
-**Câu hỏi:** Lỗi có thể gặp?
+**Question:** What error might occur?
 
-**Đáp án:** `LazyInitializationException`. Query đủ dữ liệu và chuyển sang DTO trong transaction hoặc thiết kế fetch plan.
+**Answer:** `LazyInitializationException`. Query the required data and map to a DTO inside the transaction, or design an appropriate fetch plan.
 
-### Bài 13 — OSIV
+### Exercise 13 — OSIV
 
-Ứng dụng bật Open EntityManager in View; controller/serializer vẫn lazy-load được dù service transaction đã kết thúc.
+An application has Open EntityManager in View enabled; the controller/serializer can still lazy-load even after the service transaction has finished.
 
-**Câu hỏi:** Như vậy tất cả SQL đều trong một transaction nghiệp vụ không?
+**Question:** Does that mean all SQL runs inside a single business transaction?
 
-**Đáp án:** Không. Session/context lifetime có thể dài hơn transaction lifetime, gây lazy SQL ngoài service boundary.
+**Answer:** No. The `Session`/context lifetime can outlive the transaction lifetime, triggering lazy SQL outside the service boundary.
 
-### Bài 14 — REQUIRES_NEW
+### Exercise 14 — REQUIRES_NEW
 
-Transaction A gọi AuditService `REQUIRES_NEW` qua Spring proxy.
+Transaction A calls `AuditService` (`REQUIRES_NEW`) through a Spring proxy.
 
-**Câu hỏi:** Session unwrap trong B có chắc là Session của A không?
+**Question:** Is the `Session` unwrapped inside B guaranteed to be A's `Session`?
 
-**Đáp án:** Không. B thường có transaction/resource/context riêng; A được suspend và resume.
+**Answer:** No. B typically receives its own transaction/resource/context; A is suspended and resumed.
 
-### Bài 15 — Nhiều databases
+### Exercise 15 — Multiple Databases
 
-`@Transactional("catalogTransactionManager")` nhưng code unwrap từ `@PersistenceContext(unitName="billingPU")`.
+`@Transactional("catalogTransactionManager")` is used, yet code unwraps from `@PersistenceContext(unitName="billingPU")`.
 
-**Câu hỏi:** Điều gì cần kiểm tra?
+**Question:** What needs to be checked?
 
-**Đáp án:** Transaction manager có quản lý billing EntityManager/DB không? Unwrap không tự kết nối transaction khác. Chỉ định đúng unit/manager hoặc thiết kế transaction xuyên resources.
+**Answer:** Does the transaction manager manage the billing `EntityManager`/DB? `unwrap` does not bridge into a different transaction. Specify the matching unit/manager or design cross-resource transactions explicitly.
 
-### Bài 16 — flush mode bị thay đổi
+### Exercise 16 — Modified Flush Mode
 
-Một repository gọi `session.setHibernateFlushMode(FlushMode.MANUAL)` và không restore.
+A repository calls `session.setHibernateFlushMode(FlushMode.MANUAL)` and does not restore it.
 
-**Câu hỏi:** Rủi ro cho repository khác trong cùng transaction?
+**Question:** What is the risk to other repositories in the same transaction?
 
-**Đáp án:** Cùng Session có thể dùng flush mode bất ngờ, làm pending changes không được flush như caller kỳ vọng. Chỉ thay mode khi hiểu contract và restore có chủ đích.
+**Answer:** The shared `Session` may run with an unexpected flush mode, causing pending changes not to flush as callers expect. Only change the mode when you understand the contract, and restore it intentionally.
 
-### Bài 17 — SessionFactory.openSession
+### Exercise 17 — SessionFactory.openSession
 
-Developer dùng `sessionFactory.openSession()` trong service `@Transactional` đã inject EntityManager.
+A developer calls `sessionFactory.openSession()` inside a `@Transactional` service that already has an injected `EntityManager`.
 
-**Câu hỏi:** Session mới có tự chia sẻ context với EntityManager không?
+**Question:** Does the new `Session` automatically share its context with the `EntityManager`?
 
-**Đáp án:** Không. Nó tạo Session/persistence context riêng, không tự join transaction hiện tại chỉ vì lời gọi nằm bên trong annotated method.
+**Answer:** No. It creates a separate `Session`/persistence context and does not automatically join the current transaction merely by being called inside an annotated method.
 
-### Bài 18 — Test bị transaction của test che giấu
+### Exercise 18 — Test Masked by Test Transaction
 
-Một `@SpringBootTest @Transactional` test gọi service thiếu `@Transactional`; mọi thứ vẫn chạy.
+A `@SpringBootTest @Transactional` test calls a service missing `@Transactional`; everything still passes.
 
-**Câu hỏi:** Điều gì đã bị bỏ qua?
+**Question:** What was missed?
 
-**Đáp án:** Test đã tạo transaction từ trước, nên service có thể tham gia transaction test dù production entrypoint không có. Kiểm tra bằng integration test gọi service **ngoài test-managed transaction** và quan sát commit/rollback.
+**Answer:** The test already started a transaction beforehand, so the service could join the test transaction even though the production entry point has none. Verify with an integration test calling the service **outside a test-managed transaction** and inspecting commit/rollback.
 
-### Bài 19 — JPA portable hay Hibernate-specific?
+### Exercise 19 — Portable JPA or Hibernate-Specific?
 
-Nhu cầu chỉ là `find` và JPQL `select`.
+The requirement is only `find` and a JPQL `select`.
 
-**Câu hỏi:** Có cần unwrap Session không?
+**Question:** Is unwrapping `Session` necessary?
 
-**Đáp án:** Không. EntityManager/TypedQuery/Spring Data repository là lựa chọn phù hợp hơn nếu không cần API Hibernate-specific.
+**Answer:** No. `EntityManager`/`TypedQuery`/Spring Data repositories are more appropriate if no Hibernate-specific API is needed.
 
-### Bài 20 — Resource leak
+### Exercise 20 — Resource Leak
 
-Một service lưu `Session` đã unwrap vào field và dùng lại ở request tiếp theo.
+A service saves an unwrapped `Session` into a field and reuses it on the next request.
 
-**Câu hỏi:** Vi phạm nguyên tắc nào?
+**Question:** Which principle is violated?
 
-**Đáp án:** Session target là stateful, không thread-safe, vòng đời gắn với transaction/context; chỉ nên giữ shared EntityManager proxy được Spring inject, không giữ Session target qua requests.
+**Answer:** A target `Session` is stateful, not thread-safe, and tied to a transaction/context lifecycle; only hold the Spring-injected shared `EntityManager` proxy, never a target `Session` across requests.
 
-### Bài 21 — @Version sau bulk SQL
+### Exercise 21 — @Version After Bulk SQL
 
-Entity Product có `@Version`; một native SQL thay price nhưng không cập nhật version.
+Entity `Product` has `@Version`; a native SQL updates `price` without updating `version`.
 
-**Câu hỏi:** Có bảo đảm Hibernate phát hiện mọi lost update không?
+**Question:** Is Hibernate guaranteed to detect all lost updates?
 
-**Đáp án:** Không. Native SQL cần tham gia cùng version/locking strategy; đồng thời xử lý stale persistence context.
+**Answer:** No. Native SQL must participate in the same version/locking strategy; also handle stale persistence contexts.
 
-### Bài 22 — TransactionTemplate
+### Exercise 22 — TransactionTemplate
 
-`TransactionTemplate.execute(...)` trả một Session object để dùng về sau.
+`TransactionTemplate.execute(...)` returns a `Session` object for later use.
 
-**Câu hỏi:** Có nên làm vậy không?
+**Question:** Should you do this?
 
-**Đáp án:** Không. Scope transaction đã kết thúc; nên xử lý query ngay trong callback và trả kết quả scalar/DTO.
+**Answer:** No. The transaction scope has already ended; execute queries inside the callback and return scalar/DTO results.
 
-### Bài 23 — @PersistenceContext EXTENDED
+### Exercise 23 — @PersistenceContext EXTENDED
 
-Một singleton service dùng `PersistenceContextType.EXTENDED` và bị nhiều requests truy cập đồng thời.
+A singleton service uses `PersistenceContextType.EXTENDED` and is accessed concurrently by multiple requests.
 
-**Câu hỏi:** Rủi ro?
+**Question:** What is the risk?
 
-**Đáp án:** Extended EntityManager target không thread-safe; có thể giữ managed state lâu và gây race/stale data. Dùng scope/stateful component thích hợp hoặc transaction-scoped default.
+**Answer:** An extended target `EntityManager` is not thread-safe; it can retain managed state for long periods and cause races/stale data. Use an appropriate scope/stateful component or the transaction-scoped default.
 
-### Bài 24 — Chọn nơi đặt transaction
+### Exercise 24 — Choosing Where to Place the Transaction
 
-Workflow vừa đọc Product, vừa đổi giá, vừa lưu audit và trả DTO.
+A workflow reads a `Product`, updates its price, saves an audit record, and returns a DTO.
 
-**Câu hỏi:** Nên đặt `@Transactional` trên getter của repository hay application use case?
+**Question:** Should `@Transactional` be placed on a repository getter or on the application use case?
 
-**Định hướng:** Application service/use-case boundary thường rõ hơn vì diễn đạt một đơn vị nghiệp vụ có atomicity; repository tham gia transaction đó. Nếu audit cần commit độc lập, xác định riêng propagation và failure semantics.
+**Answer:** The application service/use-case boundary is usually clearer because it expresses an atomic unit of business work; repositories participate in that transaction. If the audit needs an independent commit, define its propagation and failure semantics separately.
 
-## 24. Tổng kết
+## 24. Summary
 
-### 24.1. Ba điều phải luôn phân biệt
+### 24.1. Three Things Always to Distinguish
 
-**(1) Injected EntityManager proxy không phải lúc nào cũng là một EntityManager target duy nhất.** Trong transaction-scoped Spring JPA, proxy đại diện target được liên kết với transaction/context hiện tại.
+**(1) An injected EntityManager proxy is not always a single target EntityManager.** In transaction-scoped Spring JPA, the proxy delegates to the target bound to the current transaction/context.
 
-**(2) Session unwrap là một góc nhìn Hibernate-native vào EntityManager target.** Nó không tạo transaction mới, không tự mở persistence context riêng và không trao ownership lifecycle cho caller.
+**(2) Session unwrap is a Hibernate-native view into the target EntityManager.** It does not create a new transaction, does not open a separate persistence context, and does not transfer lifecycle ownership to the caller.
 
-**(3) Transaction boundary không đồng nghĩa Session lifecycle trong mọi cấu hình.** Các trường hợp OSIV, extended persistence context, propagation, async và multi-EMF có những ranh giới riêng.
+**(3) Transaction boundaries do not equal Session lifecycles in all configurations.** OSIV, extended persistence contexts, propagation, async execution, and multi-EMF setups each have distinct boundaries.
 
-### 24.2. Lựa chọn API nhanh
+### 24.2. Quick API Selection
 
-| Nhu cầu | Công cụ nên cân nhắc |
+| Need | Tool to Consider |
 |---|---|
-| CRUD, JPQL portable | `EntityManager` hoặc Spring Data JPA |
-| Unit of work có nhiều repository operations | `@Transactional` ở application service |
-| Programmatic transaction rõ ràng | `TransactionTemplate` |
-| HQL SelectionQuery/MutationQuery | `em.unwrap(Session.class)` |
-| Hibernate filter, JDBC batch override, native query spaces | Hibernate `Session` qua unwrap |
-| JDBC cần connection cùng Session | `Session.doWork(...)` với transaction ownership đúng |
-| Mở Session độc lập trong Java SE program | `SessionFactory.openSession()` và quản lý toàn vòng đời |
-| Read response tránh lazy loading sau transaction | DTO projection/fetch trong transaction |
-| Async/background job | Tạo transaction trong worker, truyền IDs/DTO |
-| Multi-EMF / multi-DB | Match persistence unit và transaction manager; thiết kế atomicity riêng |
+| CRUD, portable JPQL | `EntityManager` or Spring Data JPA |
+| Unit of work with multiple repository operations | `@Transactional` at application service |
+| Explicit programmatic transactions | `TransactionTemplate` |
+| HQL `SelectionQuery`/`MutationQuery` | `em.unwrap(Session.class)` |
+| Hibernate filters, JDBC batch overrides, native query spaces | Hibernate `Session` via unwrap |
+| JDBC needing the Session's connection | `Session.doWork(...)` with proper transaction ownership |
+| Opening an independent Session in a Java SE program | `SessionFactory.openSession()` with full lifecycle management |
+| Read responses avoiding lazy loading after transaction | DTO projection/fetch inside transaction |
+| Async/background jobs | Open transaction in worker, pass IDs/DTOs |
+| Multi-EMF / multi-DB | Match persistence unit and transaction manager; design cross-DB atomicity separately |
 
-### 24.3. Mẫu code nên nhớ
+### 24.3. Code Pattern to Remember
 
 ~~~java
 @Service
@@ -2283,47 +2288,42 @@ public class ExampleService {
 }
 ~~~
 
-Với mô hình này:
-- EntityManager proxy do Spring cung cấp.
-- Transaction do Spring kiểm soát.
-- Session được unwrap tại nơi sử dụng.
-- Không gọi `beginTransaction()`/`commit()`/`close()` trên Session.
-- Trả DTO để tránh dựa vào lazy loading sau khi transaction kết thúc.
+With this pattern:
+- Spring provides the `EntityManager` proxy.
+- Spring controls the transaction.
+- `Session` is unwrapped where used.
+- Do not call `beginTransaction()`/`commit()`/`close()` on the `Session`.
+- Return DTOs to avoid relying on lazy loading after the transaction ends.
 
-### 24.4. Danh mục tránh lỗi
+### 24.4. Anti-Checklist
 
-- Không cast trực tiếp shared `EntityManager` thành `Session`.
-- Không unwrap Session trong constructor rồi giữ ở singleton field.
-- Không tự đóng/commit một Session mà Spring đang quản lý.
-- Không dựa vào self-invocation để `@Transactional` được proxy intercept.
-- Không dùng cùng Session đồng thời ở `@Async`/parallel streams.
-- Không cho rằng `readOnly=true` tương đương một DB write lock.
-- Không giả định OSIV giữ cùng transaction tới lúc serializer hoàn thành.
-- Không kết luận `flush()` tương đương commit.
-- Không nhầm Hibernate bulk mutation với dirty checking managed entities.
-- Không dùng `openSession()` khi mục tiêu chỉ là tiếp tục transaction-bound context hiện có.
-- Không để ứng dụng nhiều EMFs chọn nhầm transaction manager.
-- Không trả Session/EntityManager target ra ngoài phạm vi use case.
+- Do not cast a shared `EntityManager` directly to `Session`.
+- Do not unwrap `Session` in a constructor and hold it in a singleton field.
+- Do not manually close/commit a Spring-managed `Session`.
+- Do not rely on self-invocation for `@Transactional` to be proxy-intercepted.
+- Do not use the same `Session` concurrently in `@Async`/parallel streams.
+- Do not assume `readOnly=true` equals a DB write lock.
+- Do not assume OSIV keeps the same transaction open until the serializer finishes.
+- Do not conclude `flush()` equals commit.
+- Do not confuse Hibernate bulk mutations with managed-entity dirty checking.
+- Do not call `openSession()` when the goal is simply continuing the current transaction-bound context.
+- Do not let a multi-EMF application pick the wrong transaction manager.
+- Do not return a target `Session`/`EntityManager` outside the use-case scope.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Spring Framework — ORM / JPA](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html) — EntityManagerFactory, `@PersistenceContext`, shared EntityManager và transaction integration.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html) — `@Transactional` và proxy interception.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html) — REQUIRED, REQUIRES_NEW, NESTED.
+- [Spring Framework — ORM / JPA](https://docs.spring.io/spring-framework/reference/data-access/orm/jpa.html) — `EntityManagerFactory`, `@PersistenceContext`, shared `EntityManager`, and transaction integration.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html) — `@Transactional` and proxy interception.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html) — `REQUIRED`, `REQUIRES_NEW`, `NESTED`.
 - [Spring Framework — TransactionTemplate](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html) — programmatic transaction management.
 - [Spring Framework — JpaTransactionManager Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/JpaTransactionManager.html) — JPA transaction resource coordination.
-- [Spring Framework — SharedEntityManagerCreator Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/SharedEntityManagerCreator.html) — shared transaction-aware EntityManager proxy.
-- [Spring Boot — Data JPA](https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.jpa-and-spring-data) — JPA auto-configuration/OSIV và Spring Data integration.
-- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — chọn User Guide/Javadocs theo đúng version.
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — Session/persistence context, flushing, HQL, lazy loading và native APIs.
-- [Hibernate ORM 6.6 Session Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Session.html) — native Session API và lifecycle.
+- [Spring Framework — SharedEntityManagerCreator Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/orm/jpa/SharedEntityManagerCreator.html) — shared transaction-aware `EntityManager` proxy.
+- [Spring Boot — Data JPA](https://docs.spring.io/spring-boot/reference/data/sql.html#data.sql.jpa-and-spring-data) — JPA auto-configuration/OSIV and Spring Data integration.
+- [Hibernate ORM Documentation](https://docs.hibernate.org/orm/) — choose the User Guide/Javadocs for your exact version.
+- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html) — Session/persistence context, flushing, HQL, lazy loading, and native APIs.
+- [Hibernate ORM 6.6 Session Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Session.html) — native `Session` API and lifecycle.
 - [Hibernate ORM 6.6 SelectionQuery Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/SelectionQuery.html) — Hibernate selection queries.
 - [Hibernate ORM 6.6 MutationQuery Javadocs](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/MutationQuery.html) — HQL bulk mutations.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — EntityManager, persistence context, `unwrap`, transaction contracts.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `EntityManager`, persistence context, `unwrap`, transaction contracts.
 
-> Cơ chế chính áp dụng cho Spring **imperative** transaction management và Hibernate ORM/Jakarta Persistence trên ứng dụng thông thường. Các chi tiết proxy, read-only optimization, OSIV, transaction propagation, native APIs và namespace khác nhau theo Spring/Hibernate version, transaction manager và cấu hình. Trong dự án thật, xác nhận trên đúng dependency versions, database và Spring transaction setup bằng integration tests.
-
-
-
-
-
+> The primary mechanisms apply to Spring **imperative** transaction management and Hibernate ORM/Jakarta Persistence in typical applications. Details of proxies, read-only optimizations, OSIV, transaction propagation, native APIs, and namespaces vary by Spring/Hibernate version, transaction manager, and configuration. In a real project, verify against your exact dependency versions, database, and Spring transaction setup with integration tests.

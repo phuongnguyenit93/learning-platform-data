@@ -1,18 +1,18 @@
-# Kiểm tra callback, interceptor và thông tin tương quan
+# Testing Callbacks, Interceptors, and Correlation Metadata
 
-Một SOAP client không chỉ tạo XML rồi gửi đi. Trước khi gửi, client có thể thêm SOAP Header, WS-Addressing metadata, timestamp, chữ ký WS-Security hoặc correlation ID. Sau khi nhận response, client phải kiểm tra kết quả, xử lý SOAP Fault, cập nhật trạng thái request và có thể nhận callback bất đồng bộ qua một kết nối khác. Nếu interceptor gắn sai Header, callback bị xử lý hai lần hoặc response được ghép nhầm request, client có thể gửi đúng payload nhưng vẫn xử lý sai giao dịch.
+A SOAP client does not simply build XML and send it out. Before sending, it may attach SOAP Headers, WS-Addressing metadata, timestamps, WS-Security signatures, or correlation IDs. Upon receiving a response, the client must validate the result, handle SOAP Faults, update request state, and potentially accept asynchronous callbacks over a separate connection. If an interceptor attaches the wrong Header, a callback is processed twice, or a response is matched to the wrong request, the client can send a valid payload yet process the wrong transaction.
 
-**Kiểm thử callback, interceptor và thông tin tương quan** cần chứng minh ba điều:
+**Testing callbacks, interceptors, and correlation metadata** must prove three things:
 
-1. Client gửi đúng SOAP message và metadata bắt buộc.
-2. Interceptor thực hiện đúng trách nhiệm, đúng thời điểm và không làm rò credential.
-3. Response/callback được ghép với đúng request, partner và giao dịch; duplicate, retry, timeout và Fault không làm hoàn tất nhầm công việc.
+1. The client sends the right SOAP message and required metadata.
+2. Interceptors perform the right responsibilities in the right order without leaking credentials.
+3. Responses/callbacks correlate to the exact request, partner, and transaction; duplicates, retries, timeouts, and Faults never mistakenly complete the wrong work.
 
-Bài thuộc chương **Kiểm thử máy khách** của module **SPRING_WEB_SERVICES**. Module học phát triển SOAP contract-first với Spring Web Services, thiết kế XSD/WSDL, JAXB, endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, certificates và kiểm thử tương thích doanh nghiệp. Trọng tâm ở đây là client dùng `WebServiceTemplate`, client interceptors, `MockWebServiceServer`, WS-Addressing và callback receiver.
+This lesson belongs to the **Client Testing** chapter of the **SPRING_WEB_SERVICES** module. The module covers contract-first SOAP development with Spring Web Services, XSD/WSDL design, JAXB, endpoints and SOAP clients, handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing. Here the focus is on clients using `WebServiceTemplate`, client interceptors, `MockWebServiceServer`, WS-Addressing, and callback receivers.
 
-Ví dụ sử dụng Java 17+, JUnit 5, Mockito và Spring-WS Test. API cụ thể có thể khác theo phiên bản Spring-WS; các class domain/XML namespace là minh họa và cần khớp WSDL/XSD thực tế.
+Examples use Java 17+, JUnit 5, Mockito, and Spring-WS Test. Specific APIs may differ across Spring-WS versions; domain classes and XML namespaces are illustrative and must match your actual WSDL/XSD.
 
-## 1. Những thành phần client cần kiểm thử
+## 1. Client Components Requiring Testing
 
 ```mermaid
 flowchart TD
@@ -29,33 +29,33 @@ flowchart TD
     K --> L["Correlation + idempotency + handler"]
 ```
 
-| Thành phần | Trách nhiệm | Câu hỏi kiểm thử |
+| Component | Responsibility | Test Question |
 | --- | --- | --- |
-| SOAP client adapter | Chuyển input thành SOAP request | Đúng operation, payload, endpoint? |
-| Marshaller | JAXB object thành XML | Namespace, field, nil/optional đúng? |
-| Client interceptor | Thêm/kiểm Header và security metadata | Chạy đúng thứ tự, đúng một lần? |
-| Message sender | Gửi qua HTTP/JMS | URL, timeout, TLS và HTTP status đúng? |
-| Response interceptor | Xử lý response trước khi trả caller | Kiểm metadata/signature, không nuốt Fault? |
-| Fault handling | Chuyển SOAP Fault thành lỗi ứng dụng | Fault code/reason được xử lý đúng? |
-| Correlation store | Liên kết request và callback | Ghép đúng partner/job/MessageID? |
-| Callback receiver | Nhận response bất đồng bộ | Xác thực sender, chống duplicate/replay? |
+| SOAP client adapter | Converts input to SOAP request | Right operation, payload, endpoint? |
+| Marshaller | Converts JAXB object to XML | Right namespace, fields, nil/optional? |
+| Client interceptor | Adds/checks Headers and security metadata | Runs in right order, exactly once? |
+| Message sender | Sends over HTTP/JMS | Right URL, timeout, TLS, and HTTP status? |
+| Response interceptor | Processes response before returning to caller | Verifies metadata/signature, doesn't swallow Faults? |
+| Fault handling | Maps SOAP Fault to application error | Fault code/reason handled properly? |
+| Correlation store | Links requests and callbacks | Matches right partner/job/MessageID? |
+| Callback receiver | Receives async responses | Authenticates sender, prevents duplicates/replays? |
 
-Mock client không tự chứng minh TLS handshake hoặc callback receiver HTTP endpoint thật. Chọn công cụ theo đúng ranh giới.
+Client mocks do not prove TLS handshakes or real callback receiver HTTP endpoints. Pick tools matched to the boundary.
 
-## 2. Phân biệt SOAP Action, WS-Addressing Action và correlation
+## 2. Distinguishing SOAPAction, WS-Addressing Action, and Correlation
 
-| Trường | Ý nghĩa | Mục đích |
+| Field | Meaning | Purpose |
 | --- | --- | --- |
-| HTTP `SOAPAction` | Header HTTP theo SOAP 1.1 binding | Chọn operation theo binding |
-| `wsa:Action` | Action URI trong SOAP Header | Ý nghĩa message |
-| `wsa:MessageID` | ID duy nhất của message | Nhận diện request/message |
-| `wsa:RelatesTo` | Tham chiếu message liên quan | Ghép response với request |
-| Business correlation ID | ID giao dịch/job | Theo dõi luồng nghiệp vụ |
-| Idempotency key | Khóa chống xử lý trùng | Ngăn side effect lặp khi retry |
+| HTTP `SOAPAction` | HTTP header per SOAP 1.1 binding | Selects operation per binding |
+| `wsa:Action` | Action URI in SOAP Header | Message semantics |
+| `wsa:MessageID` | Unique message ID | Identifies request/message |
+| `wsa:RelatesTo` | Reference to related message | Correlates response to request |
+| Business correlation ID | Transaction/job ID | Tracks business flow |
+| Idempotency key | Deduplication key | Prevents repeated side effects on retry |
 
-SOAPAction hoặc wsa:Action không thay MessageID; RelatesTo không tự là authorization; business correlation ID không tự bảo đảm idempotency. Mỗi trường phục vụ một mục đích.
+`SOAPAction` or `wsa:Action` does not replace `MessageID`; `RelatesTo` is not authorization; a business correlation ID does not automatically guarantee idempotency. Each field serves a distinct purpose.
 
-### 2.1. Request và response có correlation
+### 2.1. Correlated Request and Response
 
 ```xml
 <s:Envelope
@@ -98,15 +98,15 @@ Response:
 </s:Envelope>
 ```
 
-Test phải xác minh response liên hệ đúng request, nhất là khi nhiều request chạy song song. Chỉ kiểm Body không đủ nếu client quản lý nhiều request qua WS-Addressing.
+Tests must verify that the response links to the right request, especially when multiple requests run concurrently. Checking only the Body is insufficient if the client manages multiple requests via WS-Addressing.
 
-## 3. MockWebServiceServer kiểm thử phía SOAP client
+## 3. MockWebServiceServer for Testing the SOAP Client Side
 
-Spring-WS Test cung cấp `MockWebServiceServer` để đặt kỳ vọng lên request do `WebServiceTemplate` gửi và trả response giả. Nó phù hợp kiểm payload XML/QName, SOAP Action, SOAP Header, interceptor đã thêm metadata, response, SOAP Fault và số lần gọi.
+Spring-WS Test provides `MockWebServiceServer` to set expectations on requests sent by `WebServiceTemplate` and return mock responses. It works well for verifying XML payloads/QNames, `SOAPAction`, SOAP Headers, interceptor-added metadata, responses, SOAP Faults, and call counts.
 
-Nó **không** kiểm server thật, TLS handshake, certificate trust production hoặc callback HTTP receiver. Những ranh giới đó cần integration tests khác.
+It does **not** test real servers, TLS handshakes, production certificate trust, or HTTP callback receivers. Those boundaries require separate integration tests.
 
-### 3.1. Cấu hình template cho test
+### 3.1. Configuring the Template for Tests
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -134,9 +134,9 @@ class SoapClientTestConfiguration {
 }
 ```
 
-Context path là package JAXB generated theo XSD. Nếu production dùng schema validation, SOAP version hoặc interceptors, test context cần phản ánh cấu hình đó. Đừng chỉ tạo template test khác hẳn rồi kết luận interceptor production hoạt động.
+`contextPath` is the XSD-generated JAXB package. If production uses schema validation, a specific SOAP version, or interceptors, the test context must reflect that configuration. Never create a completely different test template and conclude that production interceptors work.
 
-### 3.2. Đặt kỳ vọng request và response
+### 3.2. Setting Request and Response Expectations
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -192,11 +192,11 @@ class OrderSoapClientTest {
 }
 ```
 
-Đây là skeleton: generated JAXB classes và `buildGetOrderRequest` thuộc ứng dụng. Test thật nên assert kiểu và field của result thay cho assertNotNull. `MockWebServiceServer` phải gắn với đúng template mà client thực sự dùng; nếu client tạo một template khác hoặc sender khác, mock server có thể không intercept request.
+This is a skeleton: generated JAXB classes and `buildGetOrderRequest` belong to the application. Real tests should assert the type and fields of the result instead of `assertNotNull`. `MockWebServiceServer` must bind to the exact template the client actually uses; if the client creates a different template or sender, the mock server will not intercept requests.
 
-## 4. Kiểm SOAP Action và WS-Addressing Header
+## 4. Verifying SOAPAction and WS-Addressing Headers
 
-Test payload đơn thuần chưa xác nhận action. Có thể đặt matcher SOAP Action:
+Testing only the payload does not confirm the action. You can add a SOAP Action matcher:
 
 ```java
 import static org.springframework.ws.test.client.RequestMatchers.soapAction;
@@ -206,9 +206,9 @@ server.expect(soapAction("urn:example:orders:GetOrder"))
         .andRespond(withPayload(new StringSource(response)));
 ```
 
-Matcher/overload phụ thuộc phiên bản. Nếu contract dùng SOAP 1.2, kiểm đúng media type/action parameter theo binding; không luôn giả định SOAP 1.1 HTTP SOAPAction.
+Matchers and overloads depend on your version. If the contract uses SOAP 1.2, check the media type/`action` parameter per the binding; never assume SOAP 1.1 HTTP `SOAPAction`.
 
-WS-Addressing Header cần kiểm QName/namespace, không so prefix:
+WS-Addressing Headers must be checked by QName/namespace, not by comparing prefixes:
 
 ```java
 import javax.xml.namespace.QName;
@@ -251,9 +251,9 @@ final class WsAddressingActionMatcher implements RequestMatcher {
 }
 ```
 
-`SoapHeaderText.read` là helper test chuyển Source thành text theo MessageFactory/provider đang dùng. Matcher minh họa việc kiểm đúng QName và duplicate; cần bổ sung helper DOM/Transformer trong test project.
+`SoapHeaderText.read` is a test helper converting a `Source` to text for the `MessageFactory`/provider in use. The matcher illustrates checking exact QNames and preventing duplicates; add the DOM/Transformer helper in your test project.
 
-### 4.1. MessageID duy nhất trong production, cố định trong test
+### 4.1. Unique MessageID in Production, Fixed in Tests
 
 ```java
 public interface MessageIdGenerator {
@@ -268,24 +268,24 @@ public final class FixedMessageIdGenerator implements MessageIdGenerator {
 }
 ```
 
-Inject generator để test deterministic. Production phải tạo ID duy nhất theo contract, ví dụ UUID URN. Không dùng fixed ID cho mọi request vì response có thể ghép nhầm hoặc replay detection sai.
+Inject a generator for deterministic tests. Production must generate unique IDs per contract, such as UUID URNs. Never use a fixed ID for all requests, as responses can correlate to the wrong request or trigger false replay rejections.
 
-## 5. Client interceptor: thứ tự, số lần chạy và state
+## 5. Client Interceptors: Order, Invocation Count, and State
 
-Spring-WS `ClientInterceptor` có hooks trước khi gửi request, sau response, khi Fault và khi completion. Interceptor có thể thêm trace/correlation Header, audit, ký message, xác minh response hoặc xử lý lỗi.
+Spring-WS `ClientInterceptor` provides hooks before sending a request, after a response, on a Fault, and upon completion. Interceptors can add trace/correlation Headers, audit, sign messages, verify responses, or handle errors.
 
-Các tình huống cần kiểm:
+Scenarios to test:
 
-- Đăng ký vào đúng `WebServiceTemplate`.
-- Header được thêm đúng một lần, không ghi đè Header do security/contract quản lý.
-- Response hook chạy khi thành công.
-- Fault hook chạy khi server trả SOAP Fault.
-- Fault không bị biến thành success hoặc bị nuốt.
-- Exception từ interceptor được xử lý theo client policy.
-- Không lưu request-specific mutable state trong singleton interceptor.
-- Credentials/signing keys không xuất hiện trong log.
+- Registered on the right `WebServiceTemplate`.
+- Header added exactly once without overwriting security/contract-managed Headers.
+- Response hook runs on success.
+- Fault hook runs when the server returns a SOAP Fault.
+- Fault is not turned into success or swallowed.
+- Exceptions from interceptors are handled per client policy.
+- No request-specific mutable state stored in singleton interceptors.
+- Credentials/signing keys never appear in logs.
 
-### 5.1. Interceptor thêm correlation Header
+### 5.1. Interceptor Adding a Correlation Header
 
 ```java
 import javax.xml.namespace.QName;
@@ -329,16 +329,16 @@ public final class CorrelationHeaderInterceptor
     @Override
     public void afterCompletion(
             MessageContext context, Exception ex) {
-        // Không giữ message/principal trong field sau khi request xong.
+        // Do not retain message or principal in fields after request completes.
     }
 }
 ```
 
-`CorrelationIdProvider` là dependency của ứng dụng. Nó phải trả correlation ID theo invocation, không dùng singleton mutable field currentId. Nhiều request đồng thời có thể ghi đè ID của nhau nếu giữ state không đúng scope.
+`CorrelationIdProvider` is an application dependency. It must return a per-invocation correlation ID rather than using a singleton mutable `currentId` field. Concurrent requests can overwrite each other's IDs if state is scoped improperly.
 
-### 5.2. Test hook độc lập và test wiring
+### 5.2. Testing Hooks in Isolation vs. Testing Wiring
 
-Có thể unit test interceptor qua MessageContext:
+You can unit test an interceptor with `MessageContext`:
 
 ```java
 @Test
@@ -357,11 +357,11 @@ void addsCorrelationHeader() {
 }
 ```
 
-`soapMessageContext` và `countHeader` là test helpers tạo message qua Spring-WS MessageFactory. Test này chỉ kiểm hook logic; nó không chứng minh interceptor đã gắn vào template. Cần thêm MockWebServiceServer expectation trên request thực do template gửi.
+`soapMessageContext` and `countHeader` are test helpers creating messages via Spring-WS `MessageFactory`. This test only checks hook logic; it does not prove the interceptor is wired into the template. Add `MockWebServiceServer` expectations on actual requests sent by the template.
 
-### 5.3. Kiểm thứ tự chain
+### 5.3. Verifying Chain Order
 
-Một chain có thể được thiết kế:
+A chain might be designed as:
 
 ```text
 Request:
@@ -374,7 +374,7 @@ Fault:
   [Transport] → [Security/Fault handling] → [Audit]
 ```
 
-Thứ tự thực tế phụ thuộc cấu hình/framework version; không giả định response hooks tự động chạy theo thứ tự ngược request nếu contract không quy định. Dùng event recorder trong test:
+Actual order depends on configuration and framework version; do not assume response hooks automatically run in reverse request order unless the contract guarantees it. Use an event recorder in tests:
 
 ```java
 final class RecordingInterceptor implements ClientInterceptor {
@@ -407,21 +407,21 @@ final class RecordingInterceptor implements ClientInterceptor {
 }
 ```
 
-Dùng hai instance với tên khác nhau, đăng ký như production và kiểm events sau request thành công và Fault. Test phải phản ánh thứ tự mà ứng dụng chủ đích yêu cầu.
+Use two instances with distinct names, register them just like production, and verify events after both a successful request and a Fault. Tests must reflect the exact ordering intentionally required by the application.
 
-### 5.4. Những lỗi interceptor dễ bỏ sót
+### 5.4. Easy-to-Miss Interceptor Bugs
 
-- Ký message trước khi correlation Header được thêm: Header mới không nằm trong chữ ký.
-- Log toàn Envelope sau khi token/certificate đã được thêm.
-- Một interceptor trả false làm dừng chain nhưng test chỉ kiểm response.
-- handleFault nuốt exception khiến caller tưởng request thành công.
-- Retry tạo duplicate Header hoặc tạo MessageID sai semantics.
-- Response Header được đọc trước security validation.
-- Mutable field trong singleton làm trộn request state giữa threads.
+- Signing the message before the correlation Header is added: the new Header is left unsigned.
+- Logging the full Envelope after tokens or certificates are attached.
+- An interceptor returning `false` halts the chain, yet tests only verify responses.
+- `handleFault` swallows exceptions, making callers think the request succeeded.
+- Retries create duplicate Headers or semantically wrong `MessageID`s.
+- Reading response Headers before security validation completes.
+- Mutable fields in singletons mixing request state across threads.
 
-## 6. Kiểm callback và RelatesTo
+## 6. Testing Callbacks and RelatesTo
 
-Khi client gửi request có MessageID, response bất đồng bộ cần tham chiếu message qua RelatesTo hoặc correlation contract riêng. Callback handler không nên chỉ tìm job bằng một ID không scope.
+When a client sends a request with a `MessageID`, an asynchronous response must reference that message via `RelatesTo` or a dedicated correlation contract. Callback handlers must never look up jobs using an unscoped ID alone.
 
 ```java
 public record PendingSoapRequest(
@@ -434,9 +434,9 @@ public record PendingSoapRequest(
         Instant expiresAt) { }
 ```
 
-Các trường được tạo/lưu theo security design. Không chấp nhận partner/tenant do callback tự khai mà không xác thực sender; correlation lookup phải scope theo partner và tenant.
+Fields are generated and stored per security design. Never trust self-asserted partner/tenant values in a callback without authenticating the sender; correlation lookups must be scoped by partner and tenant.
 
-### 6.1. Response có thể đến không theo thứ tự gửi
+### 6.1. Responses Can Arrive Out of Order
 
 ```mermaid
 sequenceDiagram
@@ -449,26 +449,26 @@ sequenceDiagram
     Note over C: Match by correlation, not arrival order
 ```
 
-Test phải chứng minh response B hoàn tất job B, response A hoàn tất A. Một biến lastRequestId hoặc FIFO không gắn correlation sẽ ghép sai khi response out-of-order.
+Tests must prove response B completes job B and response A completes A. A `lastRequestId` variable or uncorrelated FIFO queue will mismatch out-of-order responses.
 
-### 6.2. Các ca correlation cần test
+### 6.2. Correlation Cases to Test
 
-| Tình huống | Hành vi mong muốn |
+| Scenario | Expected Behavior |
 | --- | --- |
-| RelatesTo khớp request đang chờ | Ghép đúng request |
-| RelatesTo không tồn tại | Reject/quarantine, không gán đại |
-| RelatesTo thuộc partner khác | Reject |
-| RelatesTo thuộc tenant khác | Reject |
-| Callback đến sau expiry | Reject hoặc áp late-response policy |
-| Callback đến hai lần | Idempotent acknowledgement, không lặp side effect |
-| Hai request cùng business correlation, MessageID khác | Phân biệt theo contract |
-| Response Action không khớp | Reject |
-| Callback signature sai | Reject trước khi cập nhật pending state |
-| Signature đúng nhưng tenant sai | Authorization từ chối |
+| `RelatesTo` matches pending request | Matches exact request |
+| `RelatesTo` does not exist | Reject/quarantine, never guess |
+| `RelatesTo` belongs to another partner | Reject |
+| `RelatesTo` belongs to another tenant | Reject |
+| Callback arrives after expiry | Reject or apply late-response policy |
+| Callback arrives twice | Idempotent acknowledgement, no repeated side effect |
+| Two requests share business correlation, different `MessageID` | Disambiguate per contract |
+| Response `Action` mismatches | Reject |
+| Invalid callback signature | Reject before updating pending state |
+| Valid signature but wrong tenant | Authorization rejects |
 
-## 7. Callback receiver và duplicate delivery
+## 7. Callback Receivers and Duplicate Delivery
 
-Callback receiver là một endpoint mới. Test cần xác minh sender identity qua mTLS/WS-Security/JWT theo contract; RelatesTo hợp lệ; response Action và payload QName đúng; tenant/partner ownership khớp; timestamp/replay policy; duplicate callback không chạy business side effect hai lần; callback muộn/không có pending request được xử lý có chủ ý.
+A callback receiver is a new endpoint. Tests must verify: sender identity via mTLS/WS-Security/JWT per contract; valid `RelatesTo`; right response `Action` and payload QName; matching tenant/partner ownership; timestamp/replay policies; duplicate callbacks never execute business side effects twice; and late callbacks or missing pending requests are handled deliberately.
 
 Pseudocode:
 
@@ -491,24 +491,24 @@ CallbackResult accept(
 }
 ```
 
-Đây là pseudocode. `completeOnce` phải atomic/transactional, ví dụ unique constraint, compare-and-set hoặc inbox table có khóa duy nhất. Một câu if trong memory không chống hai node xử lý duplicate đồng thời.
+This is pseudocode. `completeOnce` must be atomic/transactional, using unique constraints, compare-and-set, or an inbox table with a unique key. An in-memory `if` check will not stop two nodes from processing duplicates concurrently.
 
-## 8. SOAP Fault, transport error và retry
+## 8. SOAP Faults, Transport Errors, and Retries
 
-| Lỗi | Biểu hiện phía client | Kiểm thử |
+| Failure | Client Symptom | Test Coverage |
 | --- | --- | --- |
-| SOAP Sender/Client Fault | SoapFaultClientException/fault exception theo API | Code/reason/detail contract |
-| SOAP Receiver/Server Fault | Fault từ server | Retry classification |
-| HTTP 401/403 | HTTP/transport error; có thể không có SOAP Envelope | Authentication handling |
+| SOAP Sender/Client Fault | `SoapFaultClientException`/fault exception per API | Code/reason/detail contract |
+| SOAP Receiver/Server Fault | Fault from server | Retry classification |
+| HTTP 401/403 | HTTP/transport error; possibly no SOAP Envelope | Authentication handling |
 | HTTP 404/415 | Transport/protocol error | Endpoint/media type |
 | DNS/connect timeout | Transport exception | Timeout/retry |
 | TLS handshake | SSL exception | Trust/hostname/mTLS |
-| Interceptor exception | Client invocation failure | Không nuốt, không ghi sai state |
-| Correlation mismatch | Application security rejection | Không cập nhật pending job |
+| Interceptor exception | Client invocation failure | Not swallowed, no corrupted state |
+| Correlation mismatch | Application security rejection | Pending job not updated |
 
-Không giả định mọi lỗi thành SOAP Fault. HTTP security filter có thể chặn trước dispatcher; TLS fail trước message; HTTP body lỗi có thể không phải SOAP.
+Never assume every error becomes a SOAP Fault. HTTP security filters can reject before the dispatcher; TLS fails before any message; HTTP error bodies may not be SOAP.
 
-### 8.1. Mock SOAP Fault
+### 8.1. Mocking SOAP Faults
 
 ```java
 import static org.springframework.ws.test.client.ResponseCreators.withServerOrReceiverFault;
@@ -522,61 +522,61 @@ assertThrows(SoapFaultClientException.class,
         () -> template.marshalSendAndReceive(endpoint, request));
 ```
 
-Creator/import và exception type phụ thuộc Spring-WS version và SOAP version. Dùng đúng message factory/binding; khi contract yêu cầu, kiểm Fault code/reason chứ không chỉ assert có exception.
+Creators, imports, and exception types depend on your Spring-WS and SOAP versions. Use the right message factory/binding; when required by contract, verify Fault code/reason rather than merely asserting an exception occurred.
 
-### 8.2. Không retry mọi Fault
+### 8.2. Do Not Retry Every Fault
 
-| Lỗi | Retry mặc định? | Lưu ý |
+| Error | Default Retry? | Notes |
 | --- | --- | --- |
-| SOAP Sender/Client Fault do request sai | Không | Sửa request/contract |
-| SOAP Receiver/Server Fault tạm thời | Có thể | Bounded retry + idempotency |
-| HTTP 429/503 | Có thể | Theo quota/Retry-After |
-| HTTP 401/403 | Không tự retry credential | Kiểm token/permission |
-| Timeout sau khi server có thể đã xử lý | Chỉ với idempotency | Có thể UNKNOWN |
-| TLS certificate/hostname fail | Không | Sửa trust/identity |
-| Correlation mismatch | Không | Security/integrity rejection |
+| SOAP Sender/Client Fault from bad request | No | Fix request/contract |
+| Transient SOAP Receiver/Server Fault | Possibly | Bounded retry + idempotency |
+| HTTP 429/503 | Possibly | Respect quota/`Retry-After` |
+| HTTP 401/403 | Do not auto-retry credentials | Inspect token/permissions |
+| Timeout after server may have processed | Only with idempotency | Outcome may be `UNKNOWN` |
+| TLS certificate/hostname failure | No | Fix trust/identity |
+| Correlation mismatch | No | Security/integrity rejection |
 
-Test phải xác minh retry không tạo duplicate side effect. Định nghĩa rõ MessageID/idempotency semantics: mỗi attempt có thể có MessageID mới nhưng giữ business idempotency key, hoặc giữ MessageID theo contract; không trộn hai vai trò.
+Tests must verify retries do not trigger duplicate side effects. Clearly define `MessageID`/idempotency semantics: each attempt may use a new `MessageID` while keeping the business idempotency key, or reuse `MessageID` per contract; never conflate the two roles.
 
-## 9. Timeout, retry và interceptor không bị lặp
+## 9. Timeouts, Retries, and Non-Repeating Interceptors
 
-Khi client retry, kiểm:
+When the client retries, verify:
 
-- Số request thực tế đúng retry budget.
-- Interceptor không thêm duplicate Header qua các lần thử.
-- Credentials/signature mỗi attempt phù hợp timestamp/nonce policy.
-- Correlation/business ID vẫn liên hệ cùng operation.
-- MessageID/idempotency key tuân contract.
-- Response trễ của attempt cũ không hoàn tất nhầm attempt mới.
-- Cancellation/timeout dọn pending state hoặc đánh dấu UNKNOWN.
+- Actual request count matches retry budget.
+- Interceptors do not add duplicate Headers across attempts.
+- Credentials/signatures per attempt satisfy timestamp/nonce policy.
+- Correlation/business IDs remain linked to the same operation.
+- `MessageID`/idempotency keys follow the contract.
+- Late responses from earlier attempts never mistakenly complete newer attempts.
+- Cancellation/timeout cleans up pending state or marks it `UNKNOWN`.
 
-Không retry ẩn trong interceptor nếu application retry policy cũng chạy; có thể nhân số attempt. Tách retry orchestration khỏi message mutation và ghi nhận retry qua event/metrics.
+Never hide retries inside an interceptor if an application retry policy also runs; that can multiply attempt counts. Separate retry orchestration from message mutation and record retries via events/metrics.
 
-## 10. Kiểm response Header an toàn
+## 10. Reading Response Headers Safely
 
-Response interceptor/client adapter có thể đọc RelatesTo, Action, trace ID hoặc security metadata. Chỉ đọc Header sau khi message security validation hoàn tất nếu contract yêu cầu chữ ký.
+Response interceptors or client adapters may read `RelatesTo`, `Action`, trace IDs, or security metadata. Only read Headers after message security validation completes if the contract requires signatures.
 
-Kiểm QName/namespace, Header đúng một lần, RelatesTo đúng pending message, Action phù hợp response, role/actor và mustUnderstand theo binding. Không tin From, tenant hoặc partner từ Header chưa xác thực. Nếu Header ảnh hưởng integrity-sensitive decision, nó phải nằm trong actual signed parts và là đúng node ứng dụng tiêu thụ.
+Verify QName/namespace, single Header occurrence, `RelatesTo` matching a pending message, `Action` appropriate for a response, and role/actor/`mustUnderstand` per binding. Never trust `From`, tenant, or partner from unauthenticated Headers. If a Header drives an integrity-sensitive decision, it must be included in the actual signed parts and be the exact node consumed by the application.
 
-Không dùng XPath rộng tìm mọi element cùng local-name nếu có nguy cơ XML Signature Wrapping khiến client đọc nhầm node chưa ký.
+Do not use broad XPath expressions matching all elements with the same local name if XML Signature Wrapping risks causing the client to read an unsigned node.
 
-## 11. Security boundary: mock không chứng minh certificate production
+## 11. Security Boundary: Mocks Do Not Prove Production Certificates
 
-| Test | Chứng minh | Không chứng minh |
+| Test | Proves | Does Not Prove |
 | --- | --- | --- |
-| Mockito verify interceptor | Hook interaction/wiring mock | XML Signature cryptographic validity |
-| MockWebServiceServer inspect Header | Header/payload client message | TLS handshake thật |
-| WSS4J test với test key/cert | Signature/token validation theo test config | Production CA/truststore/rotation |
-| HTTPS integration | TLS/hostname/mTLS theo test setup | Gateway production nếu không có proxy |
-| Partner interoperability | Tương thích fixture/staging | Mọi cấu hình ngoài môi trường test |
+| Mockito verify interceptor | Hook interaction/mock wiring | Cryptographic validity of XML Signature |
+| `MockWebServiceServer` inspects Header | Client message Headers/payload | Real TLS handshake |
+| WSS4J test with test keys/certs | Signature/token validation under test config | Production CA/truststore/rotation |
+| HTTPS integration | TLS/hostname/mTLS under test setup | Production gateway without proxy |
+| Partner interoperability | Fixture/staging compatibility | Arbitrary configs outside test env |
 
-Không dùng production private key/token trong fixtures. Không disable hostname verification, signature validation hoặc trust checks để test pass.
+Never put production private keys or tokens in fixtures. Never disable hostname verification, signature validation, or trust checks to make tests pass.
 
-## 12. Kiểm thử bất đồng bộ và thread safety
+## 12. Testing Asynchronous Flows and Thread Safety
 
-Một SOAP client có thể gửi nhiều request cùng lúc và nhận callback không theo thứ tự. Test nên gửi ít nhất hai request với MessageID khác nhau, trả response ngược thứ tự, xác minh từng Future/job nhận đúng kết quả, gửi duplicate callback song song, thử callback muộn/sai partner/tenant, kiểm cleanup/expiry của pending registry và bảo đảm interceptor không lưu correlation/principal trong mutable field.
+A SOAP client can issue multiple requests concurrently and receive out-of-order callbacks. Tests should dispatch at least two requests with distinct `MessageID`s, return responses in reverse order, verify each `Future`/job receives its exact result, send concurrent duplicate callbacks, test late or wrong-partner/tenant callbacks, check pending registry cleanup/expiry, and ensure interceptors store neither correlation nor principals in mutable fields.
 
-Ví dụ sketch:
+Illustrative sketch:
 
 ```java
 @Test
@@ -593,26 +593,26 @@ void matchesOutOfOrderResponsesByMessageId() {
 }
 ```
 
-Đây là unit-test sketch; store/coordinator/fixtures là domain test doubles. Nó kiểm correlation logic, không kiểm HTTP callback listener hoặc WSS4J.
+This is a unit-test sketch; store, coordinator, and fixtures are domain test doubles. It tests correlation logic, not the HTTP callback listener or WSS4J.
 
-## 13. Ma trận kiểm thử client
+## 13. Client Testing Matrix
 
-| Nhóm | Ca thành công | Ca lỗi/negative |
+| Area | Success Cases | Failure/Negative Cases |
 | --- | --- | --- |
-| Request mapping | QName/body đúng | Namespace/field sai |
-| SOAP Action | Action đúng binding | Action mismatch |
-| WS-Addressing | MessageID/Action/ReplyTo hợp lệ | Missing/duplicate/invalid |
-| Request interceptor | Header thêm đúng một lần | Duplicate/header overwrite |
-| Response interceptor | Action/RelatesTo đúng | Response không liên hệ request |
-| Fault callback | Fault map đúng | Fault bị nuốt/lộ detail |
-| Correlation | Out-of-order ghép đúng | Unknown/foreign tenant/partner |
-| Idempotency | Duplicate ack an toàn | Side effect lặp |
-| Retry | Bounded retry đúng policy | Retry storm/double execution |
-| Security | Signature/cert fixture hợp lệ | Signature sai/cert không trust |
-| Transport | Response status/media type đúng | Timeout/TLS/401/415 |
-| Concurrency | Nhiều request độc lập | Interceptor state bị trộn |
+| Request mapping | Accurate QName/body | Wrong namespace/fields |
+| SOAP Action | Action matches binding | Action mismatch |
+| WS-Addressing | Valid `MessageID`/`Action`/`ReplyTo` | Missing/duplicate/invalid |
+| Request interceptor | Header added once | Duplicate/header overwrite |
+| Response interceptor | Accurate `Action`/`RelatesTo` | Uncorrelated response |
+| Fault callback | Accurate Fault mapping | Fault swallowed/details leaked |
+| Correlation | Out-of-order matched accurately | Unknown/foreign tenant/partner |
+| Idempotency | Safe duplicate ack | Repeated side effects |
+| Retry | Bounded retry per policy | Retry storm/double execution |
+| Security | Valid signature/cert fixture | Bad signature/untrusted cert |
+| Transport | Expected status/media type | Timeout/TLS/401/415 |
+| Concurrency | Independent concurrent requests | Cross-request interceptor state leakage |
 
-## 14. Fixtures và tổ chức test
+## 14. Fixtures and Test Organization
 
 ```text
 src/test/java/
@@ -635,93 +635,93 @@ src/test/resources/
     test-truststore.p12
 ```
 
-Không commit production keys/tokens; certificate fixtures chỉ có test key. XML fixtures phải đồng bộ WSDL/XSD version. Dùng Clock/ID generator fake để test expiry và correlation deterministic.
+Never commit production keys/tokens; certificate fixtures must contain test keys only. XML fixtures must match the WSDL/XSD version. Use a fake `Clock`/ID generator for deterministic expiry and correlation tests.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Test pass nhưng Header không lên wire | Interceptor không gắn vào template thực | MockWebServiceServer trên đúng template |
-| Header xuất hiện hai lần | Interceptor đăng ký trùng/retry mutation | Kiểm QName count và invocation |
-| Response ghép nhầm | Dùng arrival order/last ID | Map theo RelatesTo/MessageID |
-| Duplicate callback double update | Không atomic idempotency | Unique key/inbox/transaction |
-| Fault bị coi success | handleFault/exception mapping nuốt lỗi | Assert Fault path |
-| Retry tạo nhiều giao dịch | MessageID/idempotency không tách | Định nghĩa attempt ID/business key |
-| Chữ ký không cover Header | Signing chạy trước Header mutation | Signing sau mọi Header cần ký |
-| Token lộ trong log | Dump toàn Envelope | Redact/sanitize |
-| Test concurrency chập chờn | Mutable interceptor field | Invocation-local state |
-| Mock được dùng để tuyên bố TLS đúng | Không có handshake | HTTPS integration test |
-| Late callback hoàn tất job hết hạn | Không kiểm expiry/state | Late-response policy rõ |
+| Tests pass but Header missing on wire | Interceptor not wired to real template | `MockWebServiceServer` on exact template |
+| Header appears twice | Duplicate registration / retry mutation | Check QName count and invocations |
+| Response matched to wrong job | Matched by arrival order / last ID | Match by `RelatesTo`/`MessageID` |
+| Duplicate callback double-updates | Non-atomic idempotency | Unique key/inbox/transaction |
+| Fault treated as success | `handleFault`/exception mapping swallows error | Assert Fault path |
+| Retry creates multiple transactions | `MessageID`/idempotency conflated | Separate attempt ID and business key |
+| Signature omits Header | Signing runs before Header mutation | Sign after all protected Headers |
+| Token leaked in logs | Full Envelope dumped | Redact/sanitize |
+| Flaky concurrency test | Mutable interceptor field | Invocation-local state |
+| Mocks used to claim TLS works | No handshake performed | HTTPS integration test |
+| Late callback completes expired job | Missing expiry/state check | Explicit late-response policy |
 
-## 16. Quy trình thêm test mới
+## 16. Workflow for Adding a New Test
 
-1. Xác định test thuộc request mapping, interceptor, response, Fault, callback hay correlation.
-2. Chọn ranh giới: unit interceptor, MockWebServiceServer, callback coordinator unit test hoặc HTTP integration.
-3. Dùng fixture tối thiểu có MessageID/correlation rõ ràng.
-4. Assert payload và Header khi Header thuộc contract.
-5. Kiểm số lần gọi và side effect.
-6. Thêm negative case: missing, duplicate, mismatch, unknown, late và replay.
-7. Nếu phụ thuộc security, dùng test crypto fixture và kiểm actual signed parts.
-8. Nếu phụ thuộc transport, chạy HTTP/TLS integration test.
-9. Phân loại failure: message construction, interceptor, transport, Fault mapping, correlation hoặc receiver.
+1. Identify whether the test targets request mapping, interceptors, responses, Faults, callbacks, or correlation.
+2. Choose the boundary: interceptor unit test, `MockWebServiceServer`, callback coordinator unit test, or HTTP integration.
+3. Use a minimal fixture with clear `MessageID`/correlation values.
+4. Assert payloads and Headers whenever Headers belong to the contract.
+5. Verify invocation counts and side effects.
+6. Add negative cases: missing, duplicate, mismatch, unknown, late, and replay.
+7. If security-dependent, use test crypto fixtures and check actual signed parts.
+8. If transport-dependent, run HTTP/TLS integration tests.
+9. Classify failures cleanly: message construction, interceptor, transport, Fault mapping, correlation, or receiver.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Câu 1.** MockWebServiceServer có kiểm TLS hostname verification không?
+**Q1.** Does `MockWebServiceServer` verify TLS hostname verification?
 
-**Đáp án:** Không. Cần HTTPS integration test có handshake.
+**Answer:** No. That requires an HTTPS integration test with a real handshake.
 
-**Câu 2.** SOAPAction và wsa:Action có phải cùng một Header không?
+**Q2.** Are `SOAPAction` and `wsa:Action` the same Header?
 
-**Đáp án:** Không. SOAPAction là HTTP header theo SOAP 1.1 binding; wsa:Action là WS-Addressing SOAP Header.
+**Answer:** No. `SOAPAction` is an HTTP header in SOAP 1.1 binding; `wsa:Action` is a WS-Addressing SOAP Header.
 
-**Câu 3.** RelatesTo dùng để làm gì?
+**Q3.** What is `RelatesTo` used for?
 
-**Đáp án:** Liên hệ response với message trước; không tự cấp quyền hoặc bảo đảm idempotency.
+**Answer:** Linking a response to a prior message; it does not grant authorization or guarantee idempotency by itself.
 
-**Câu 4.** Vì sao response out-of-order phải có test?
+**Q4.** Why must out-of-order responses be tested?
 
-**Đáp án:** Request song song có thể trả khác thứ tự; ghép theo arrival order sẽ hoàn tất nhầm job.
+**Answer:** Concurrent requests can return out of order; matching by arrival order will complete the wrong job.
 
-**Câu 5.** Interceptor thêm correlation Header sau XML Signature có vấn đề gì?
+**Q5.** What is wrong with an interceptor adding a correlation Header after XML Signature?
 
-**Đáp án:** Header có thể không nằm trong chữ ký. Mutation/signing order phải bảo vệ mọi part bắt buộc.
+**Answer:** The Header will not be covered by the signature. Mutation/signing order must protect all required parts.
 
-**Câu 6.** Vì sao không lưu correlation ID vào field singleton interceptor?
+**Q6.** Why shouldn't a correlation ID be stored in a singleton interceptor field?
 
-**Đáp án:** Request song song ghi đè state và dùng nhầm ID; dùng invocation-local/scoped context.
+**Answer:** Concurrent requests overwrite state and pick up the wrong ID; use invocation-local or scoped context.
 
-**Câu 7.** Hai callback cùng RelatesTo đến đồng thời; boolean trong memory có đủ chống duplicate?
+**Q7.** Two callbacks with the same `RelatesTo` arrive concurrently; is an in-memory boolean enough to prevent duplicates?
 
-**Đáp án:** Không trong hệ nhiều thread/node; cần transaction, unique constraint hoặc compare-and-set.
+**Answer:** No, not in multi-threaded or multi-node systems; use transactions, unique constraints, or compare-and-set.
 
-**Câu 8.** Callback signature hợp lệ nhưng partner không có quyền tenant có được chấp nhận?
+**Q8.** A callback has a valid signature, but the partner lacks tenant authorization—should it be accepted?
 
-**Đáp án:** Không. Signer authentication và business authorization là hai bước riêng.
+**Answer:** No. Signer authentication and business authorization are two separate steps.
 
-**Câu 9.** Có retry mọi SOAP Fault không?
+**Q9.** Should every SOAP Fault be retried?
 
-**Đáp án:** Không. Sender Fault thường cần sửa request; Receiver Fault có thể tạm thời; tuân retry policy/idempotency.
+**Answer:** No. Sender Faults usually require fixing the request; Receiver Faults may be transient; follow retry policy and idempotency rules.
 
-**Câu 10.** Vì sao cần kiểm Fault hook riêng?
+**Q10.** Why test the Fault hook separately?
 
-**Đáp án:** Interceptor có thể nuốt exception hoặc không audit Fault nếu chỉ test response thành công.
+**Answer:** Interceptors can swallow exceptions or skip auditing Faults if only happy-path responses are tested.
 
-**Câu 11.** MessageID fixed trong unit test có nên dùng production?
+**Q11.** Should a fixed `MessageID` from unit tests be used in production?
 
-**Đáp án:** Không. Fixed ID chỉ là fixture; production cần ID duy nhất và replay/correlation policy.
+**Answer:** No. Fixed IDs are test fixtures only; production needs unique IDs and replay/correlation policies.
 
-**Câu 12.** Mock client test pass có chứng minh callback receiver HTTP endpoint hoạt động?
+**Q12.** Does a passing mock client test prove the HTTP callback receiver endpoint works?
 
-**Đáp án:** Không. Cần test receiver và HTTP integration test cho endpoint thật.
+**Answer:** No. You need receiver tests and HTTP integration tests against the real endpoint.
 
-## Ghi nhớ
+## Remember
 
-- **MockWebServiceServer** kiểm request/response do đúng WebServiceTemplate gửi; không tự kiểm TLS handshake hoặc callback HTTP server.
-- Phân biệt **SOAPAction, WS-Addressing Action, MessageID, RelatesTo, business correlation ID và idempotency key**.
-- Client interceptor cần test **wiring, thứ tự, số lần chạy, response/Fault hooks và thread safety**.
-- Header cần ký phải được thêm trước bước signing; test phải xác minh actual signed parts.
-- Response/callback ghép theo correlation đã xác minh, scope theo partner/tenant và hỗ trợ out-of-order.
-- Duplicate/late callback cần atomic state transition và idempotency; không dùng biến memory đơn giản trong hệ phân tán.
-- Không retry mọi SOAP Fault/transport error; phân biệt lỗi vĩnh viễn, tạm thời và timeout không xác định.
-- TLS, mTLS, certificate trust và callback HTTP thật cần integration tests tại đúng transport boundary.
+- **`MockWebServiceServer`** verifies requests/responses sent by the exact `WebServiceTemplate`; it does not verify TLS handshakes or callback HTTP servers.
+- Distinguish **`SOAPAction`, WS-Addressing `Action`, `MessageID`, `RelatesTo`, business correlation ID, and idempotency key**.
+- Client interceptors require testing **wiring, order, invocation count, response/Fault hooks, and thread safety**.
+- Headers requiring signatures must be added before signing; tests must verify actual signed parts.
+- Match responses/callbacks via verified correlation scoped by partner/tenant, supporting out-of-order arrival.
+- Duplicate and late callbacks require atomic state transitions and idempotency; never rely on plain in-memory variables in distributed systems.
+- Do not retry every SOAP Fault/transport error; separate permanent, transient, and uncertain-timeout failures.
+- Real TLS, mTLS, certificate trust, and HTTP callbacks require integration tests at their actual transport boundaries.

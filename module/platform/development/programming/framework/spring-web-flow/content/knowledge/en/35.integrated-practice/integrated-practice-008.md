@@ -1,77 +1,77 @@
-# Flow có commit cuối cùng và tình huống xung đột cập nhật
+# Flow with Final Commit and Update Conflict Scenarios
 
-Một hành trình chỉnh sửa nhiều bước thường có yêu cầu: người dùng được nhập, xem lại và quay lại sửa, nhưng dữ liệu chính thức chỉ thay đổi khi họ xác nhận cuối cùng. Nếu trong lúc đó một người hoặc một tab khác đã cập nhật cùng bản ghi, hệ thống phải phát hiện xung đột thay vì âm thầm ghi đè.
+A multi-step editing journey often requires that users can edit, review, and go back to revise, yet official data changes only upon final confirmation. If another user or another tab updates the same record in the meantime, the system must detect the conflict rather than silently overwriting it.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **SPRING_WEB_FLOW**. Bài kết hợp state, event, transition, form binding, validation, scope, transaction và kiểm thử trong một flow cập nhật địa chỉ giao hàng.
+This exercise belongs to the **Integrated Practice** chapter of the **SPRING_WEB_FLOW** module. It combines states, events, transitions, form binding, validation, scopes, transactions, and testing in a shipping address update flow.
 
-Các ví dụ lấy **Spring Web Flow 3.0.1, Spring Framework 6 và Jakarta Persistence** làm mốc API. Mã là phần lõi của bài thực hành để ghép vào một ứng dụng đã cấu hình MVC/Web Flow, JPA và validation; nó không tự cung cấp toàn bộ datasource, entity manager factory, template và cơ chế đăng nhập.
+The examples target **Spring Web Flow 3.0.1, Spring Framework 6, and Jakarta Persistence** as API baselines. The code represents the core of the exercise to plug into an application already configured with MVC/Web Flow, JPA, and validation; it does not supply the full datasource, entity manager factory, templates, and login mechanism on its own.
 
-## 1. Đề bài và các điều kiện phải giữ
+## 1. Problem Statement and Invariants to Preserve
 
-Người dùng chỉnh sửa một địa chỉ thuộc tài khoản của mình qua ba bước:
+A user edits a delivery address belonging to their account across three steps:
 
-1. Đọc địa chỉ hiện tại và tạo bản nháp.
-2. Chỉnh sửa, validation rồi xem lại.
-3. Xác nhận để lưu trong một transaction ngắn.
+1. Read the current address and create a draft.
+2. Edit, validate, and review.
+3. Confirm to save inside a short transaction.
 
-Trong lúc người dùng đang xem lại, một execution khác có thể cập nhật cùng địa chỉ.
+While the user is reviewing, another execution may update the same address.
 
-| Điều kiện | Kết quả cần đạt |
+| Condition | Expected Result |
 | --- | --- |
-| Nhập hoặc quay lại xem trước | Chỉ thay đổi DTO trong flow; chưa cập nhật bảng địa chỉ |
-| Hủy trước xác nhận | Không ghi các thay đổi của bản nháp |
-| Xác nhận dữ liệu còn hợp lệ và đúng version | Lưu atomically và kết thúc bằng outcome thành công |
-| Xác nhận bản nháp đã cũ | Báo xung đột, giữ nội dung người dùng vừa nhập |
-| Người dùng chọn tải lại | Đọc bản mới và thay bản nháp sau khi người dùng đồng ý bỏ nội dung chưa lưu |
-| Bản ghi bị xóa hoặc không còn được phép sửa | Không ghi; hiển thị kết quả không khả dụng phù hợp |
+| Editing or going back to preview | Modifies only the DTO in the flow; the address table is unchanged |
+| Cancelling before confirmation | None of the draft edits are persisted |
+| Confirming while data is valid and version matches | Saves atomically and ends with a success outcome |
+| Confirming a stale draft | Reports conflict while preserving the user's entered values |
+| User chooses to reload | Reads the latest record and replaces the draft after the user agrees to discard unsaved input |
+| Record was deleted or editing is no longer permitted | Does not write; displays an appropriate unavailable outcome |
 
-“Chỉ commit cuối cùng” ở đây nói về dữ liệu địa chỉ chính thức. Nếu ứng dụng còn ghi audit, draft bền vững hoặc thống kê ở bước khác, phải nêu riêng hợp đồng cho những dữ liệu đó.
+"Final commit only" here refers to the official address data. If the application also writes audit logs, durable drafts, or analytics at other steps, define separate contracts for those records.
 
-Không giữ database transaction hay khóa hàng trong suốt thời gian người dùng đọc và nhập form. Khoảng chờ vài phút của một hành trình web không phải thời lượng thích hợp cho một transaction ghi liên tục.
+Never hold a database transaction or row lock open while the user reads and fills out forms. Waiting several minutes during a web journey is not an appropriate duration for an active write transaction.
 
-## 2. Chọn mô hình persistence nhất quán
+## 2. Choosing a Consistent Persistence Model
 
-Web Flow hỗ trợ flow-managed persistence, đồng thời cho phép để service layer quản lý persistence. Trong bài này, chọn **DTO trong flow scope và service transaction ngắn** để vị trí commit và nhánh phục hồi dễ quan sát. [Spring Web Flow: Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
+Web Flow supports flow-managed persistence while also allowing the service layer to manage persistence. In this exercise, we choose **a DTO in flow scope plus short service transactions** so the commit boundary and recovery branches stay easy to reason about. [Spring Web Flow: Flow Managed Persistence](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
 
 ```mermaid
 flowchart TD
-    L[Đọc entity trong transaction đọc] --> D[Tạo DTO bản nháp và expectedVersion]
-    D --> E[edit: binding và validation]
+    L[Read entity in read transaction] --> D[Create draft DTO and expectedVersion]
+    D --> E[edit: binding and validation]
     E -->|next| R[review]
     R -->|back| E
-    R -->|confirm| C[commit: gọi service qua transaction proxy]
-    C -->|Thành công| F[completed]
-    C -->|Dữ liệu không hợp lệ| E
-    C -->|Version không khớp| X[conflict: giữ bản nháp]
+    R -->|confirm| C[commit: call service via transaction proxy]
+    C -->|Success| F[completed]
+    C -->|Invalid data| E
+    C -->|Version mismatch| X[conflict: preserve draft]
     X -->|reload| L
     X -->|cancel| Z[cancelled]
     E -->|cancel| Z
     R -->|cancel| Z
 ```
 
-Phân chia trách nhiệm:
+Division of responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Flow | Điều hướng, giữ bản nháp, chọn nhánh thành công/xung đột |
-| DTO | Các trường có thể sửa và version nền được giữ phía server |
-| Action bean | Chuyển kết quả service thành event và message của flow |
-| Transactional service | Kiểm tra quyền, validate lại, đối chiếu version và cập nhật |
-| JPA/database | Phát hiện cuộc đua cập nhật thực sự khi flush/commit |
+| Flow | Navigation, retaining the draft, routing success vs. conflict branches |
+| DTO | Editable fields and baseline version kept server-side |
+| Action bean | Translates service outcomes into flow events and messages |
+| Transactional service | Checks permissions, re-validates, verifies version, and updates |
+| JPA/database | Detects true concurrent write races at flush/commit |
 
-Giả định môi trường cho ví dụ:
+Environment assumptions for the example:
 
-- Có transaction management hoạt động với JPA và các service là bean được proxy.
-- Không bao toàn bộ request hoặc toàn bộ flow bằng một transaction ngoài.
-- Không dùng flow-managed persistence trong flow này; persistence context của ví dụ gắn với transaction service.
-- Tắt Open EntityManager in View cho cấu hình thực hành này để việc đọc lại sau lỗi dùng context mới theo transaction mới.
-- Có Jakarta Bean Validation provider và bean `jakarta.validation.Validator`; MVC/Web Flow cũng được nối validator phù hợp.
+- Transaction management is active for JPA and services are proxied beans.
+- Neither the entire HTTP request nor the entire flow is wrapped in an outer transaction.
+- Flow-managed persistence is not used in this flow; the example's persistence context is bound to service transactions.
+- Open EntityManager in View is disabled for this practice setup so reloading after an error uses a fresh persistence context in a fresh transaction.
+- A Jakarta Bean Validation provider and `jakarta.validation.Validator` bean are present; MVC/Web Flow is also wired with a matching validator.
 
-Các giả định này làm rõ vì sao lời gọi service trả về bình thường cho action có thể được coi là transaction đã hoàn tất. Nếu service chỉ tham gia một transaction ngoài còn chưa commit, kết luận đó không còn đúng.
+These assumptions clarify why a normal return from the service call to the action implies the transaction has committed. If the service merely participated in an uncommitted outer transaction, that conclusion would no longer hold.
 
-## 3. Entity có version và DTO giữ version nền
+## 3. Versioned Entity and Baseline-Version DTO
 
-### 3.1. Entity dùng optimistic locking
+### 3.1. Entity Using Optimistic Locking
 
 ```java
 package example.address;
@@ -121,11 +121,11 @@ public class DeliveryAddress {
 }
 ```
 
-`@Version` chỉ ra thuộc tính được persistence provider dùng để kiểm soát cập nhật lạc quan. Không tự viết setter để lấy version từ request rồi gán vào entity. [Jakarta Persistence: Version](https://jakarta.ee/specifications/webprofile/10/apidocs/jakarta/persistence/Version.html)
+`@Version` designates the attribute used by the persistence provider for optimistic concurrency control. Never add a setter to take a version from the request and assign it onto the entity. [Jakarta Persistence: Version](https://jakarta.ee/specifications/webprofile/10/apidocs/jakarta/persistence/Version.html)
 
-Mã entity tập trung vào cập nhật; bản ghi ban đầu có thể được tạo bằng fixture hoặc chức năng tạo địa chỉ riêng của ứng dụng.
+The entity code focuses on updates; initial rows can be seeded by test fixtures or a separate address-creation feature.
 
-### 3.2. DTO không phải managed entity
+### 3.2. Detached DTO, Not a Managed Entity
 
 ```java
 package example.address;
@@ -140,16 +140,16 @@ public class AddressDraft implements Serializable {
     private final Long addressId;
     private final Long expectedVersion;
 
-    @NotBlank(message = "Vui lòng nhập người nhận")
-    @Size(max = 100, message = "Người nhận tối đa 100 ký tự")
+    @NotBlank(message = "Please enter a recipient")
+    @Size(max = 100, message = "Recipient must be at most 100 characters")
     private String recipient;
 
-    @NotBlank(message = "Vui lòng nhập đường và số nhà")
-    @Size(max = 200, message = "Đường và số nhà tối đa 200 ký tự")
+    @NotBlank(message = "Please enter street and house number")
+    @Size(max = 200, message = "Street must be at most 200 characters")
     private String street;
 
-    @NotBlank(message = "Vui lòng nhập thành phố")
-    @Size(max = 100, message = "Thành phố tối đa 100 ký tự")
+    @NotBlank(message = "Please enter a city")
+    @Size(max = 100, message = "City must be at most 100 characters")
     private String city;
 
     public AddressDraft(Long addressId, Long expectedVersion,
@@ -172,29 +172,29 @@ public class AddressDraft implements Serializable {
 }
 ```
 
-`addressId` và `expectedVersion` được tạo từ dữ liệu server, không có setter cho binder. Chỉ ba trường nội dung được chỉnh sửa. DTO được service tạo trực tiếp nên không cần constructor không tham số như trường hợp flow khai báo `<var>` để tự khởi tạo.
+`addressId` and `expectedVersion` are initialized from server data with no setters for the binder. Only the three content fields are editable. Because the service constructs the DTO directly, it does not need a no-arg constructor like models auto-instantiated via `<var>`.
 
-Đặt DTO trong `flowScope.draft` giúp giữ dữ liệu qua các bước của cùng flow. Không giữ entity managed hoặc `EntityManager` trong một field của action singleton. Nếu mở rộng có subflow, nên thống nhất việc subflow trả dữ liệu cho bản nháp và chưa tự commit bản ghi chính thức.
+Placing the DTO in `flowScope.draft` keeps data intact across steps of the same flow. Never store a managed entity or `EntityManager` in a field of a singleton action bean. If you extend the flow with subflows, agree that subflows return data to the draft without committing the official record themselves.
 
-## 4. Tại sao cần cả expectedVersion lẫn @Version?
+## 4. Why Are Both expectedVersion and @Version Needed?
 
-Giả sử hai execution đều đọc địa chỉ ở version 7:
+Suppose two executions both read the address at version 7:
 
-| Thời điểm | Execution A | Execution B | Database |
+| Time | Execution A | Execution B | Database |
 | --- | --- | --- | --- |
-| T0 | Đọc version 7 | Đọc version 7 | version 7 |
-| T1 | Sửa thành phố | Sửa đường | Chưa đổi |
-| T2 | Xác nhận thành công | Đang xem lại | version 8, nội dung của A |
-| T3 | Đã hoàn tất | Xác nhận với expectedVersion 7 | Phải giữ nội dung A và báo xung đột cho B |
+| T0 | Reads version 7 | Reads version 7 | version 7 |
+| T1 | Edits city | Edits street | Unchanged |
+| T2 | Confirms successfully | Still reviewing | version 8, A's content |
+| T3 | Finished | Confirms with `expectedVersion` 7 | Must keep A's content and report conflict to B |
 
-Nếu service của B tải entity mới nhất ở version 8 rồi copy toàn bộ DTO cũ vào nó, `@Version` của entity mới tải không tự biết người dùng B đã bắt đầu từ version 7. B có thể ghi đè dữ liệu A nếu không so sánh version nền của bản nháp.
+If B's service loads the latest entity at version 8 and copies the entire old DTO onto it, the newly loaded entity's `@Version` does not automatically know that user B started editing from version 7. B would overwrite A's changes unless the draft's baseline version is checked.
 
-Vì vậy cần hai lớp kiểm tra:
+Therefore, two layers of checks are needed:
 
-1. **So sánh expectedVersion:** phát hiện bản nháp đã cũ trước lúc service bắt đầu cập nhật.
-2. **Kiểm tra của JPA khi ghi:** phát hiện execution khác cập nhật sau khi service đã đọc nhưng trước lúc flush/commit.
+1. **Comparing `expectedVersion`:** detects a stale draft before the service begins mutating the entity.
+2. **JPA's write-time check:** detects another execution committing after the service read the entity but before flush/commit.
 
-SQL dưới đây chỉ minh họa ý nghĩa, không phải câu lệnh tự viết cho entity:
+The SQL below illustrates the semantics, not a query you write manually for the entity:
 
 ```sql
 UPDATE delivery_address
@@ -202,23 +202,23 @@ SET recipient = ?, street = ?, city = ?, version = 8
 WHERE id = ? AND version = 7;
 ```
 
-Nếu không còn hàng khớp version cũ, provider phát hiện optimistic locking failure. Không chỉ kiểm tra `expectedVersion` bằng một câu `if` rồi bỏ `@Version`, vì khoảng thời gian giữa đọc và ghi vẫn có thể có cuộc đua.
+If no row matches the old version, the provider detects an optimistic locking failure. Do not merely check `expectedVersion` with an `if` statement and omit `@Version`, because a race window still exists between reading and writing.
 
-## 5. Service: commit ngắn, kiểm tra quyền và flush
+## 5. Service: Short Commit, Authorization Check, and Flush
 
-Trước hết định nghĩa lỗi khi địa chỉ không còn khả dụng với người gọi:
+First, define the exception when the address is unavailable to the caller:
 
 ```java
 package example.address;
 
 public class AddressUnavailableException extends RuntimeException {
     public AddressUnavailableException() {
-        super("Không thể truy cập địa chỉ để cập nhật");
+        super("Unable to access address for update");
     }
 }
 ```
 
-Service nạp DTO ở đầu flow và ghi chỉ tại bước commit:
+The service loads the DTO at flow start and writes only at the commit step:
 
 ```java
 package example.address;
@@ -261,7 +261,7 @@ public class AddressService {
 
         if (!Objects.equals(address.getVersion(), draft.getExpectedVersion())) {
             throw new OptimisticLockingFailureException(
-                    "Bản nháp được tạo từ phiên bản không còn hiện hành");
+                    "Draft was created from a version that is no longer current");
         }
 
         address.changeTo(draft.getRecipient(), draft.getStreet(), draft.getCity());
@@ -279,29 +279,29 @@ public class AddressService {
 }
 ```
 
-Những điểm cần hiểu:
+Points to understand:
 
-- Quyền truy cập được kiểm tra lại ngay lúc commit, không chỉ ở đầu flow.
-- DTO được validate lại trong service; không tin rằng mọi lời gọi đều đã đi qua form validator.
-- Entity được tải trong transaction hiện tại và chỉ copy các trường được phép sửa.
-- Version nền được so sánh trước khi copy; `@Version` vẫn bảo vệ khoảng đua sau phép so sánh.
-- `flush()` đẩy thay đổi xuống persistence provider/database để lỗi xuất hiện sớm hơn, nhưng **flush không phải commit**.
+- Access permissions are re-checked at commit time, not only at flow start.
+- The DTO is re-validated inside the service; never assume every call went through the form validator.
+- The entity is loaded in the active transaction and only permitted fields are copied over.
+- The baseline version is checked before copying; `@Version` still guards the race window after that comparison.
+- `flush()` pushes changes to the persistence provider/database so failures surface earlier, yet **flush is not commit**.
 
-Không cần gọi `persist()` cho entity đã được tải và đang managed trong transaction. Không gọi `merge()` một DTO hoặc một entity do request tạo ra rồi cho rằng điều đó thay thế kiểm tra quyền và whitelist trường.
+There is no need to call `persist()` on an entity already loaded and managed in the transaction. Never call `merge()` on a request-constructed DTO or entity assuming that replaces authorization and field whitelisting.
 
-`OptimisticLockingFailureException` là exception của Spring biểu diễn lỗi optimistic locking; ví dụ cũng dùng nó cho trường hợp version nền không khớp đã được kiểm tra tường minh. [Spring API](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/dao/OptimisticLockingFailureException.html)
+`OptimisticLockingFailureException` is Spring's exception representing optimistic locking failures; the example reuses it for the explicit baseline-version mismatch check as well. [Spring API](https://docs.spring.io/spring-framework/docs/6.0.23/javadoc-api/org/springframework/dao/OptimisticLockingFailureException.html)
 
-### Bắt lỗi bên ngoài transaction proxy
+### Catching Errors Outside the Transaction Proxy
 
-Một optimistic locking exception có thể xuất hiện khi thao tác persistence, flush hoặc commit và làm transaction phải rollback. [Jakarta Persistence: OptimisticLockException](https://jakarta.ee/specifications/webprofile/10/apidocs/jakarta/persistence/OptimisticLockException.html)
+An optimistic locking exception can occur during persistence operations, flush, or commit and force the transaction to roll back. [Jakarta Persistence: OptimisticLockException](https://jakarta.ee/specifications/webprofile/10/apidocs/jakarta/persistence/OptimisticLockException.html)
 
-Do đó, action gọi `AddressService` qua Spring proxy và bắt lỗi ở phía ngoài. Khi proxy trả về bình thường, với giả định không có transaction ngoài ở mục 2, transaction ghi đã hoàn tất. Sau đó action mới trả event thành công.
+Accordingly, the action calls `AddressService` through the Spring proxy and catches exceptions outside it. When the proxy returns normally—under Section 2's assumption of no outer transaction—the write transaction has committed. Only then does the action return the success event.
 
-Không đặt `try/catch` bên trong cùng transaction rồi chuyển sang ghi tiếp như chưa có lỗi. Một transaction đã bị đánh dấu rollback-only có thể kết thúc bằng `UnexpectedRollbackException`; trả một chuỗi `success` trong thân method không làm transaction trở lại hợp lệ. [Spring: Transaction propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
+Never put a `try/catch` inside the same transaction and try to keep writing as if nothing failed. A transaction already marked rollback-only may fail at commit with `UnexpectedRollbackException`; returning a `"success"` string from the method body does not make the transaction valid again. [Spring: Transaction propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)
 
-Service và action phải là hai bean riêng. Gọi nội bộ một method `@Transactional` qua `this` trong cùng bean không mặc nhiên đi qua transaction proxy. [Spring: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
+The service and action must be separate beans. Self-invoking a `@Transactional` method via `this` inside the same bean does not pass through the transaction proxy by default. [Spring: Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)
 
-## 6. Action chuyển kết quả transaction thành event của flow
+## 6. Action Translating Transaction Outcomes into Flow Events
 
 ```java
 package example.address;
@@ -336,7 +336,7 @@ public class AddressFlowActions {
             return "success";
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             context.getMessageContext().addMessage(new MessageBuilder().error()
-                    .defaultText("Địa chỉ đã thay đổi. Bản nháp của bạn chưa được lưu.")
+                    .defaultText("The address has changed. Your draft was not saved.")
                     .build());
             return "conflict";
         } catch (ConstraintViolationException ex) {
@@ -358,15 +358,15 @@ public class AddressFlowActions {
 }
 ```
 
-Action không được gắn `@Transactional` trong mô hình này. Người dùng phải đăng nhập qua security của ứng dụng; tên chủ sở hữu lấy từ principal phía server, không lấy từ một field `username` trên form.
+The action must not be annotated with `@Transactional` in this design. Users must authenticate via application security; the owner's username comes from the server-side principal, never from a `username` form field.
 
-Nhánh bắt lỗi xử lý hai dạng optimistic locking phổ biến: exception đã được Spring dịch và exception JPA trực tiếp. Cần kiểm tra lớp exception thực tế với transaction manager/provider của dự án, đặc biệt khi có wrapper hoặc transaction phân tán. Không biến mọi `RuntimeException` thành xung đột dữ liệu.
+The catch blocks handle both common optimistic locking forms: Spring-translated exceptions and raw JPA exceptions. Verify the exact exception hierarchy produced by your project's transaction manager and JPA provider, especially with wrappers or distributed transactions. Never treat every `RuntimeException` as a data conflict.
 
-Lỗi mất kết nối, timeout hoặc lỗi commit không rõ kết quả cần quy trình xử lý riêng. Chúng không chứng minh rằng database chắc chắn chưa ghi, nên không được tự động chạy lại việc xác nhận.
+Connection drops, timeouts, or commits with unknown outcomes require separate recovery handling. They do not prove the database did not commit, so confirmation must not be retried automatically.
 
-`committedVersion` chỉ được đặt sau khi service proxy trả về. Bản nháp cũ vẫn giữ `expectedVersion` ban đầu; không sửa nó thành version mới trong nhánh lỗi để lách kiểm tra.
+`committedVersion` is stored only after the service proxy returns. The stale draft keeps its original `expectedVersion`; never mutate it to the newer version inside the error branch to bypass checks.
 
-## 7. Định nghĩa flow đầy đủ cho nhánh thành công và xung đột
+## 7. Complete Flow Definition for Success and Conflict Branches
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -433,131 +433,131 @@ Lỗi mất kết nối, timeout hoặc lỗi commit không rõ kết quả cầ
 </flow>
 ```
 
-Các tên view được giải theo cấu hình `ViewFactoryCreator`/resolver của ứng dụng. Với chiến lược JSP tương đối, có thể đặt `edit.jsp`, `review.jsp`, `conflict.jsp`, `done.jsp`, `cancelled.jsp` và `unavailable.jsp` cạnh file flow.
+View names resolve according to the application's `ViewFactoryCreator`/resolver setup. With relative JSP resolution, you can place `edit.jsp`, `review.jsp`, `conflict.jsp`, `done.jsp`, `cancelled.jsp`, and `unavailable.jsp` alongside the flow file.
 
-Chuỗi `success`, `conflict`, `invalid` trả từ action được ánh xạ thành event để chọn transition. `loadDraft` trả một object DTO và kết quả được gán vào `flowScope.draft`; với cơ chế action result mặc định, đường hoàn tất thông thường dùng event `success`. [Web Flow: Action outcome event mappings](https://docs.spring.io/spring-webflow/docs/current/reference/)
+The strings `success`, `conflict`, and `invalid` returned by the action map to events selecting transitions. `loadDraft` returns a DTO object assigned to `flowScope.draft`; under Web Flow's default action outcome mapping, normal completion fires `success`. [Web Flow: Action outcome event mappings](https://docs.spring.io/spring-webflow/docs/current/reference/)
 
-Những chi tiết chủ chốt:
+Key details:
 
-- Không có lời gọi ghi ở `edit`, `review`, `on-render` hoặc `on-exit` của trang.
-- `confirm` không nhận lại các field nội dung từ trang review; service sử dụng DTO đã được giữ trong flow và validate lại.
-- Binder chỉ mở ba trường chỉnh sửa, không mở id, owner hoặc version nền.
-- Bấm Back hoặc Cancel không bị một form chưa hoàn chỉnh chặn do binding của chính transition đó.
-- Xung đột đưa tới một view-state riêng và execution vẫn hoạt động, không đi tới end-state thành công.
-- Reload đọc từ service trong transaction mới sau transaction thất bại; không tiếp tục dùng persistence context ghi đã lỗi.
+- No write calls occur in `edit`, `review`, `on-render`, or page `on-exit`.
+- `confirm` does not re-accept content fields from the review page; the service uses the DTO already held in flow scope and re-validates it.
+- The binder exposes only the three editable fields—never ID, owner, or baseline version.
+- Clicking Back or Cancel is never blocked by an incomplete form due to binding on those transitions.
+- A conflict routes to a dedicated `view-state` while the execution stays active instead of ending on a success state.
+- Reloading reads from the service in a fresh transaction after the failed transaction; never keep using a failed write persistence context.
 
-### Không nhầm với commit end-state của flow-managed persistence
+### Do Not Confuse with Flow-Managed Persistence End-State Commits
 
-Nếu chọn mô hình flow-managed persistence khác, Web Flow có thể tạo persistence context theo flow, phối hợp với `JpaFlowExecutionListener` và commit khi đến end-state được đánh dấu:
+If you choose the alternative flow-managed persistence model, Web Flow can create a flow-scoped persistence context, coordinate with `JpaFlowExecutionListener`, and commit when reaching a marked end-state:
 
 ```xml
-<!-- Biến thể kiến trúc khác, không chèn vào flow DTO ở trên. -->
+<!-- Alternative architectural variant; do not mix into the DTO flow above. -->
 <persistence-context/>
 
-<!-- Các state chỉnh sửa managed entity được định nghĩa ở giữa. -->
+<!-- Intermediate states editing managed entities are defined in between. -->
 <end-state id="saved" commit="true"/>
 <end-state id="cancelled"/>
 ```
 
-Để biến thể đó hoạt động, phải đăng ký listener cùng entity manager factory và transaction manager; chỉ thêm `commit="true"` vào một end-state không tự biến service bất kỳ thành transaction cuối flow. Schema nêu rõ cờ này có tác dụng với flow là persistence context. [Schema Web Flow 3.0.1](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/resources/org/springframework/webflow/engine/model/builder/xml/spring-webflow.xsd)
+For that variant to work, you must register the listener with an entity manager factory and transaction manager; adding `commit="true"` to an end-state alone does not turn an arbitrary service into an end-of-flow transaction. The schema notes this flag applies to flows acting as a persistence context. [Web Flow 3.0.1 Schema](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/resources/org/springframework/webflow/engine/model/builder/xml/spring-webflow.xsd)
 
-`JpaFlowExecutionListener` quản lý việc gắn/tháo context và quyết định commit cuối phiên flow phù hợp. Tránh gọi read-write service làm flush sớm ở các bước giữa nếu mục tiêu là chưa công bố thay đổi. Khi subflow dùng lại context của cha, quyết định commit cuối cùng còn phụ thuộc vòng đời cha. [Mã nguồn JpaFlowExecutionListener](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/persistence/JpaFlowExecutionListener.java)
+`JpaFlowExecutionListener` manages attaching/detaching the context and deciding when to commit at flow end. Avoid invoking read-write services that flush prematurely in intermediate steps when changes should remain unpublished. When a subflow reuses the parent's persistence context, final commit semantics also depend on the parent lifecycle. [JpaFlowExecutionListener Source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.1/spring-webflow/src/main/java/org/springframework/webflow/persistence/JpaFlowExecutionListener.java)
 
-Biến thể flow-managed cũng cần optimistic locking và chiến lược phục hồi sau rollback. Không giả định rằng một context đã lỗi có thể tiếp tục được dùng để ghi chỉ bằng cách quay lại view-state. Bài thực hành chính dùng DTO để tránh trộn hai cơ chế sở hữu persistence context.
+The flow-managed variant still needs optimistic locking and a rollback recovery strategy. Never assume a failed persistence context can keep performing writes simply by returning to a view-state. The primary exercise uses DTOs to avoid mixing two persistence-context ownership models.
 
-## 8. Giao diện xác nhận và phục hồi xung đột
+## 8. Confirmation and Conflict Recovery UI
 
-### Trang review chỉ phát quyết định
+### Review Page Only Emits a Decision
 
-Phần chính của một `review.jsp` có thể dùng Spring form tags, hiển thị giá trị đã escape rồi phát event:
+The body of `review.jsp` can use Spring form tags, display escaped values, and submit events:
 
 ```jsp
 <%@ page contentType="text/html; charset=UTF-8" %>
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
 <%@ taglib prefix="spring" uri="http://www.springframework.org/tags" %>
 
-<h1>Xem lại địa chỉ</h1>
-<p>Người nhận:
+<h1>Review Address</h1>
+<p>Recipient:
     <spring:message text="${draft.recipient}" htmlEscape="true"/>
 </p>
-<p>Đường và số nhà:
+<p>Street:
     <spring:message text="${draft.street}" htmlEscape="true"/>
 </p>
-<p>Thành phố:
+<p>City:
     <spring:message text="${draft.city}" htmlEscape="true"/>
 </p>
 
 <form:form modelAttribute="draft" method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId" value="back">Quay lại</button>
-    <button type="submit" name="_eventId" value="confirm">Xác nhận lưu</button>
-    <button type="submit" name="_eventId" value="cancel">Hủy</button>
+    <button type="submit" name="_eventId" value="back">Back</button>
+    <button type="submit" name="_eventId" value="confirm">Confirm Save</button>
+    <button type="submit" name="_eventId" value="cancel">Cancel</button>
 </form:form>
 ```
 
-Trang không gửi hidden input cho `expectedVersion` hoặc `ownerUsername`. Các giá trị tin cậy đã nằm trong dữ liệu phía server. Tắt binding ở transition confirm cũng giúp tránh một request xác nhận sửa ngược những trường trên DTO qua form.
+The page submits no hidden inputs for `expectedVersion` or `ownerUsername`. Trusted metadata remains server-side. Disabling binding on the confirm transition also prevents a crafted confirm request from mutating DTO fields via the form.
 
-Trang edit sử dụng `modelAttribute="draft"` với các `path="recipient"`, `path="street"`, `path="city"`, hiển thị lỗi trường tương ứng. Với security/CSRF đang bật, giữ tích hợp token của form theo cấu hình ứng dụng; không vô hiệu hóa bảo vệ chỉ để test dễ chạy.
+The edit page uses `modelAttribute="draft"` with `path="recipient"`, `path="street"`, and `path="city"`, rendering field errors accordingly. With security/CSRF enabled, keep form token integration per application configuration; never disable protections just to make tests pass easily.
 
-### Trang conflict phải nói rõ điều gì chưa được lưu
+### Conflict Page Must Clearly State What Was Not Saved
 
-Giao diện nên có heading và thông điệp như:
+The UI should display a heading and message such as:
 
-> Địa chỉ đã được cập nhật ở nơi khác. Nội dung bạn vừa nhập chưa được lưu. Bạn có thể giữ trang này để đối chiếu, hoặc tải bản hiện tại và nhập lại thay đổi.
+> This address was updated elsewhere. The changes you entered have not been saved. You may keep this page open for reference, or reload the latest address and re-enter your edits.
 
-Hiển thị lại các giá trị trong `draft` dưới dạng đã escape để người dùng không mất dấu nội dung họ muốn sửa. Hai lựa chọn tối thiểu:
+Re-render the `draft` values with HTML escaping so users do not lose sight of what they tried to change. Two minimal actions:
 
 ```jsp
 <form:form modelAttribute="draft" method="post" action="${flowExecutionUrl}">
-    <p>Tải lại sẽ bỏ bản nháp chưa lưu và mở địa chỉ hiện tại.</p>
+    <p>Reloading will discard your unsaved draft and open the current address.</p>
     <button type="submit" name="_eventId" value="reload">
-        Bỏ bản nháp và tải lại
+        Discard Draft and Reload
     </button>
-    <button type="submit" name="_eventId" value="cancel">Hủy cập nhật</button>
+    <button type="submit" name="_eventId" value="cancel">Cancel Update</button>
 </form:form>
 ```
 
-Đây là fragment dùng cùng các khai báo taglib như trang review. Phần template đầy đủ cần render nội dung draft và các message do ứng dụng cung cấp.
+This fragment uses the same taglib declarations as the review page. The complete template must render the draft contents and application-supplied messages.
 
-Không tự động tải lại ngay khi đi vào state conflict rồi thay mất draft. Trong flow ở mục 7, chỉ event `reload` mới đọc và thay bản nháp, sau quyết định tường minh của người dùng.
+Never reload automatically upon entering the conflict state and overwrite the draft. In the Section 7 flow, only an explicit `reload` event after the user's decision reads and replaces the draft.
 
-### Nếu muốn cho đối chiếu và hợp nhất
+### If You Want Side-by-Side Comparison and Merging
 
-Có thể giữ ba phiên bản dữ liệu:
+You can retain three data snapshots:
 
-| Dữ liệu | Ý nghĩa |
+| Data | Meaning |
 | --- | --- |
-| Base | Bản đã đọc trước khi chỉnh sửa |
-| Mine | Bản nháp người dùng vừa sửa |
-| Current | Bản hiện tại được đọc sau khi phát hiện xung đột |
+| Base | Snapshot read before editing began |
+| Mine | Draft edited by the user |
+| Current | Latest record loaded after detecting a conflict |
 
-Hợp nhất ba chiều giúp phân biệt một trường chỉ người dùng sửa với trường đã bị cả hai bên sửa. Ví dụ, nếu A đổi thành phố và B đổi đường, có thể đề xuất ghép hai thay đổi sau khi kiểm tra quy tắc nghiệp vụ.
+Three-way merging helps distinguish a field changed only by the user from a field modified by both sides. For instance, if A changed the city and B changed the street, you might propose merging both changes after validating business rules.
 
-Nhưng không tự copy toàn bộ Mine lên Current rồi coi là giải quyết xung đột. Các trường có thể phụ thuộc nhau; một địa chỉ gồm đường và thành phố không nhất thiết hợp lệ khi ghép tự động.
+Never blindly copy all of Mine onto Current and call the conflict resolved. Fields can depend on each other; a street and city taken from two different edits do not necessarily form a valid address when combined automatically.
 
-Nếu xây dựng một DTO hợp nhất, version nền của nó phải tương ứng Current đã được người dùng xem xét. Sau khi người dùng xác nhận lại, service vẫn kiểm tra version và validation như lần trước vì Current có thể tiếp tục thay đổi.
+If you build a merged DTO, its baseline version must match the Current version reviewed by the user. When the user re-confirms, the service still re-checks the version and validation rules because Current could have changed again.
 
-## 9. Kiểm thử từ dữ liệu chưa commit đến xung đột thật
+## 9. Testing from Uncommitted Data to Real Conflicts
 
-Cần kiểm tra ba tầng độc lập:
+Verify three independent layers:
 
-1. **Flow:** event đúng dẫn tới state đúng, giữ draft và không báo thành công sai.
-2. **Service/database:** transaction và optimistic locking bảo vệ dữ liệu thật.
-3. **Trình duyệt:** form phát event, dữ liệu còn hiển thị và người dùng phục hồi được.
+1. **Flow:** valid events lead to the right states, retain the draft, and never falsely report success.
+2. **Service/database:** transactions and optimistic locking protect real data.
+3. **Browser:** forms emit events, values remain visible, and users can recover cleanly.
 
-Không dùng một action mock trả chuỗi `conflict` để kết luận JPA đã phát hiện cập nhật đồng thời. Nó chỉ kiểm tra nhánh điều hướng.
+Never rely on a mocked action returning `"conflict"` as proof that JPA detects concurrent updates. That only verifies navigation branching.
 
-### 9.1. Fixture dữ liệu và test bản nháp cũ
+### 9.1. Data Fixture and Stale Draft Test
 
-Trong database dành riêng cho test, có thể seed một bản ghi:
+In a dedicated test database, seed a row:
 
 ```sql
 INSERT INTO delivery_address
     (id, version, owner_username, recipient, street, city)
 VALUES
-    (501, 7, 'learner', 'Người nhận ban đầu', '1 Đường Cũ', 'Hà Nội');
+    (501, 7, 'learner', 'Initial Recipient', '1 Old Street', 'Hanoi');
 ```
 
-Ví dụ test method dưới đây dành cho lớp kiểm thử tích hợp đã nạp cấu hình JPA/Spring và inject bean `AddressService addressService`. Dùng static assertions của JUnit Jupiter. Không bao test bằng một transaction ngoài làm cả hai lần gọi service tham gia chung transaction; nếu bộ test mặc định transactional, vô hiệu hóa outer transaction cho kịch bản này.
+The example test method below belongs in an integration test class configured with JPA/Spring and an injected `AddressService addressService` bean. Uses static JUnit Jupiter assertions. Do not wrap the test in an outer transaction that forces both service calls into one shared transaction; if your test suite defaults to transactional tests, disable the outer transaction for this scenario.
 
 ```java
 @Test
@@ -566,113 +566,113 @@ void staleDraftMustNotOverwriteCommittedAddress() {
     AddressDraft draftB = addressService.loadDraft("learner", 501L);
     assertEquals(draftA.getExpectedVersion(), draftB.getExpectedVersion());
 
-    draftA.setCity("Đà Nẵng");
+    draftA.setCity("Da Nang");
     Long versionAfterA = addressService.commitDraft("learner", draftA);
 
-    draftB.setStreet("99 Đường Mới");
+    draftB.setStreet("99 New Street");
     assertThrows(OptimisticLockingFailureException.class,
             () -> addressService.commitDraft("learner", draftB));
 
     AddressDraft current = addressService.loadDraft("learner", 501L);
-    assertEquals("Đà Nẵng", current.getCity());
-    assertEquals("1 Đường Cũ", current.getStreet());
+    assertEquals("Da Nang", current.getCity());
+    assertEquals("1 Old Street", current.getStreet());
     assertEquals(versionAfterA, current.getExpectedVersion());
     assertNotEquals(draftB.getExpectedVersion(), current.getExpectedVersion());
 }
 ```
 
-Test này có hai bản nháp độc lập cùng version và các transaction service riêng. Nó kiểm tra điều kiện “bản nháp đã cũ trước khi bắt đầu ghi”, không cần hai thread chạy cùng lúc.
+This test uses two independent drafts at the same version and separate service transactions. It verifies the "draft already stale before write begins" condition without needing two concurrent threads.
 
-### 9.2. Kiểm tra khoảng đua giữa đọc và flush
+### 9.2. Testing the Race Window Between Read and Flush
 
-Test trước chưa chứng minh `@Version` bảo vệ được khoảng đua sau phép `if`. Cần thêm kiểm tra với hai transaction và hai persistence context độc lập:
+The previous test does not prove `@Version` protects the race window after the `if` check. Add a test with two transactions and two separate persistence contexts:
 
-1. Cả hai cùng đọc một version của bản ghi.
-2. Dùng barrier/latch trong hạ tầng test để biết cả hai đã đọc xong.
-3. Cho một transaction cập nhật và commit.
-4. Cho transaction còn lại thử ghi entity đã đọc từ version trước.
-5. Xác nhận dữ liệu đã commit không bị ghi đè và lỗi cập nhật lạc quan được nhận diện theo provider/transaction manager đang sử dụng.
+1. Both read the same version of the record.
+2. Use a barrier/latch in test infrastructure to confirm both have finished reading.
+3. Allow one transaction to update and commit.
+4. Have the second transaction attempt to write the entity read at the prior version.
+5. Assert the committed data is not overwritten and the optimistic locking failure is raised per the active provider/transaction manager.
 
-Dùng giới hạn thời gian cho barrier và kiểm tra trên database/isolation tương ứng môi trường triển khai. Không thêm một `sleep` ngẫu nhiên rồi hy vọng hai request va nhau. Với kịch bản race ở service đầy đủ, có thể dùng công cụ điều phối của test tại điểm truy cập persistence; không biến điểm đồng bộ kiểm thử thành endpoint dành cho production.
+Put timeouts on barriers and test against a database/isolation level matching deployment. Never insert a random `sleep` hoping two requests collide. For full-service race tests, use test-only coordination hooks at the persistence boundary; never expose test synchronization points as production endpoints.
 
-Nếu có bulk update, native SQL hoặc ứng dụng khác cùng ghi bảng địa chỉ, cần bảo đảm các đường đó tham gia giao thức version tương ứng. `@Version` trên entity không tự buộc mọi câu SQL bên ngoài ORM tuân thủ hợp đồng này.
+If bulk updates, native SQL, or another application also write to the address table, ensure those paths participate in the same version protocol. `@Version` on an entity does not automatically force external SQL statements to obey this contract.
 
-### 9.3. Kiểm tra flow bằng action/service giả lập
+### 9.3. Testing the Flow with Mocked Actions/Services
 
-Các expectation quan trọng:
+Key assertions:
 
-| Kịch bản | State/outcome | Assertion dữ liệu |
+| Scenario | State/Outcome | Data Assertion |
 | --- | --- | --- |
-| load thành công | edit | Draft chứa id và expectedVersion đã đọc |
-| Nhập sai rồi next | edit | Có lỗi; chưa gọi commit service |
-| next rồi back | edit | Draft còn giá trị đã nhập; chưa ghi database |
-| confirm thành công | completed | Có output version từ lời gọi service đã hoàn tất |
-| confirm gặp optimistic conflict | conflict | Draft còn nguyên giá trị người dùng; execution chưa kết thúc |
-| confirm gặp lỗi validation service | edit | Có lỗi trường; không báo thành công |
-| conflict rồi cancel | cancelled | Không thử ghi lại draft |
-| conflict rồi reload | edit | Draft mới mang version mới; chỉ thay sau event reload |
-| Bản ghi bị xóa hoặc mất quyền | unavailable | Không lưu và không lộ nội dung không được phép xem |
+| `load` succeeds | `edit` | Draft contains loaded `id` and `expectedVersion` |
+| Invalid input then `next` | `edit` | Errors recorded; commit service not called |
+| `next` then `back` | `edit` | Draft retains entered values; database unchanged |
+| `confirm` succeeds | `completed` | Outputs version returned by completed service call |
+| `confirm` hits optimistic conflict | `conflict` | Draft preserves user edits; execution remains active |
+| `confirm` fails service validation | `edit` | Field errors present; no success reported |
+| `conflict` then `cancel` | `cancelled` | Does not retry saving draft |
+| `conflict` then `reload` | `edit` | New draft holds new version; replaced only after `reload` event |
+| Record deleted or unauthorized | `unavailable` | No save occurs and unauthorized data is not exposed |
 
-Đặc biệt, kiểm tra rằng view-state conflict không tự gọi lại `commit`. Nếu dùng mock view factory, không coi test đó là bằng chứng của MVC binding/validation; cần kiểm thử đúng tầng cho phần form.
+Specifically verify that the `conflict` view-state never auto-retries `commit`. When using a mock view factory, do not treat that test as proof of MVC binding/validation; test the form layer properly.
 
-### 9.4. Kịch bản trình duyệt với hai tab
+### 9.4. Two-Tab Browser Scenario
 
-Dùng hai tab mở **hai execution mới** để chỉnh cùng `addressId`:
+Use two tabs to open **two separate executions** editing the same `addressId`:
 
-1. Tab A và B đều mở địa chỉ 501, sau đó sửa thành hai nội dung khác nhau.
-2. Đưa cả hai tới review.
-3. A xác nhận và đọc lại bản ghi đã lưu.
-4. B xác nhận, phải thấy conflict cùng bản nháp của B.
-5. Đọc lại địa chỉ bằng chức năng truy vấn độc lập để chắc chắn B chưa ghi đè A.
-6. B chọn tải lại, sửa từ bản mới, xem lại và xác nhận lần nữa.
+1. Tabs A and B both open address 501, then edit different fields.
+2. Advance both to `review`.
+3. A confirms and reads back the saved record.
+4. B confirms and must see the conflict screen along with B's draft.
+5. Query the address independently to verify B did not overwrite A.
+6. B chooses reload, edits from the latest record, reviews, and confirms again.
 
-Hai tab sao chép cùng execution URL có thể dùng chung một hành trình, không phải hai bản nháp độc lập. Khóa execution của Web Flow có thể tuần tự hóa request trên cùng execution nhưng không thay thế optimistic locking giữa hai execution khác nhau hoặc hai người dùng.
+Two tabs sharing a copied execution URL share one journey rather than two independent drafts. Web Flow's execution lock may serialize requests on the same execution, but it never replaces optimistic locking across two distinct executions or two users.
 
-## 10. Những lỗi thiết kế thường làm mất tính “commit cuối”
+## 10. Design Mistakes That Break "Final Commit" Semantics
 
-| Cách làm | Vì sao có vấn đề |
+| Practice | Why It Is Problematic |
 | --- | --- |
-| Gọi service ghi trong mỗi bước next | Hủy sau đó không còn có nghĩa bỏ toàn bộ thay đổi địa chỉ |
-| Lưu trực tiếp entity managed trong model mà không rõ context | Dirty checking/flush có thể xảy ra ngoài điểm người dùng nghĩ là lưu |
-| Chỉ dùng @Version sau khi đã nạp bản mới nhất rồi copy DTO cũ | Không đối chiếu version người dùng đã bắt đầu sửa |
-| Chỉ so sánh version bằng if, không có bảo vệ khi ghi | Có khoảng đua giữa đọc và update |
-| Lấy expectedVersion từ hidden field rồi tin tuyệt đối | Client có thể thay đổi metadata điều khiển cập nhật |
-| Catch optimistic exception rồi ghi tiếp trong transaction lỗi | Transaction/context có thể không còn dùng được cho việc ghi |
-| Tự tăng expectedVersion sau conflict và retry | Biến phát hiện xung đột thành ghi đè không được xem xét |
-| Catch mọi exception và trả success | UI báo đã lưu dù transaction thất bại hoặc chưa rõ kết quả |
-| Retry confirm sau timeout mà không đối soát | Có thể thực hiện lặp tác dụng phụ |
-| Hủy subflow sau khi subflow đã tự commit | Cha không thể giả định cancel sẽ hoàn tác phần đã ghi |
+| Calling write service on every `next` step | Subsequent cancellation can no longer discard all address edits |
+| Storing a managed entity directly in the model without clear context boundaries | Dirty checking/flush can persist changes outside the intended save point |
+| Relying only on `@Version` after loading latest record and copying an old DTO | Fails to compare the version the user originally started editing |
+| Comparing version with `if` without write-time protection | Leaves a race window between read and update |
+| Reading `expectedVersion` from a hidden field and trusting it | Client can tamper with update-control metadata |
+| Catching optimistic exception and continuing to write in the broken transaction | Transaction/context may no longer be usable for writes |
+| Auto-incrementing `expectedVersion` after conflict and retrying | Turns conflict detection into an unreviewed overwrite |
+| Catching all exceptions and returning `success` | UI reports saved even when the transaction failed or outcome is unknown |
+| Retrying `confirm` after timeout without reconciliation | Can trigger duplicate side effects |
+| Cancelling a subflow after the subflow already committed | Parent cannot assume cancel undoes already-committed writes |
 
-Bài thực hành chọn cập nhật một hàng có version nên giới hạn bảo vệ khá rõ. Nếu thay đổi nhiều entity hoặc có bất biến như tổng số chỗ còn lại, phải bổ sung ràng buộc và chiến lược transaction/locking cho toàn bộ bất biến đó. Version của một entity không tự ngăn mọi dạng write skew giữa các hàng độc lập.
+This exercise updates a single versioned row, so the protection boundary is clear. If you update multiple entities or enforce cross-row invariants (like remaining total seats), add constraints and transaction/locking strategies covering the whole invariant. `@Version` on one entity alone does not prevent every form of write skew across independent rows.
 
-## 11. Phân biệt optimistic conflict với gửi xác nhận lặp
+## 11. Distinguishing Optimistic Conflicts from Duplicate Confirmations
 
-Optimistic locking trả lời “tôi đang sửa dựa trên bản nào?”. Idempotency trả lời “yêu cầu nghiệp vụ này đã được thực hiện chưa?”. Hai vấn đề liên quan nhưng không thay thế nhau.
+Optimistic locking answers "which version am I editing from?". Idempotency answers "has this business request already been executed?". The two problems are related, yet neither replaces the other.
 
-Trong ví dụ, gửi lại draft có expectedVersion cũ sau một lần lưu thành công thường dẫn tới conflict. Kết quả đó không nhất thiết cho người dùng biết lần xác nhận trước đã thành công hay chưa.
+In this example, resubmitting a draft with an old `expectedVersion` after a successful save typically yields a conflict. That outcome does not necessarily tell the user whether their previous confirmation succeeded.
 
-Nếu cần hỗ trợ submit lặp một cách rõ ràng, thiết kế thêm mã yêu cầu nghiệp vụ và kết quả được lưu bền vững:
+If you need explicit support for duplicate submissions, design a business request ID paired with a durably stored result:
 
-- Mã yêu cầu phải gắn với chủ thể có quyền và nội dung thao tác phù hợp.
-- Database cần ràng buộc/cơ chế xử lý đồng thời để một mã không tạo nhiều kết quả.
-- Việc ghi thay đổi cùng receipt/kết quả phải có tính nguyên tử phù hợp.
-- Một request lặp hợp lệ đọc lại kết quả đã có; không coi mọi payload cùng mã là cùng một yêu cầu.
+- The request ID must be bound to an authorized principal and the exact operation payload.
+- The database needs constraints/concurrency handling so one ID never produces multiple outcomes.
+- Writing the domain change and its receipt/result must share appropriate atomicity.
+- Valid retries read back the stored outcome; never treat arbitrary payloads reusing an ID as the same request.
 
-Đó là phần mở rộng chưa được triển khai bởi mã lõi của bài này. Không dùng một `boolean submitted` trong flow scope hoặc vô hiệu hóa nút trên browser như cơ chế duy nhất để bảo đảm không ghi lặp.
+That extension is beyond the core code shown here. Never use a `boolean submitted` in flow scope or disabling a browser button as the sole mechanism against duplicate writes.
 
-Tương tự, gọi email, thanh toán hoặc dịch vụ bên ngoài không tự nằm trong transaction database địa phương. Nếu cần phát thông báo sau khi lưu, có thể thiết kế outbox và cơ chế xử lý lặp ở biên; hủy flow không tự hoàn tác một email đã gửi hay một giao dịch ở hệ thống khác.
+Likewise, sending emails, charging payments, or calling external services do not automatically join a local database transaction. If notifications must be emitted after saving, design an outbox and edge deduplication; cancelling a flow cannot unsend an email or undo a transaction in an external system.
 
-## 12. Tiêu chí hoàn thành bài thực hành
+## 12. Practice Completion Criteria
 
-Bài thực hành đạt yêu cầu khi có thể trình diễn và chứng minh được:
+The exercise is complete when you can demonstrate and prove:
 
-1. Đi từ edit sang review rồi back nhiều lần nhưng dữ liệu địa chỉ chính thức chưa đổi.
-2. Hủy từ edit hoặc review không ghi nội dung đang chỉnh.
-3. Một lần confirm hợp lệ tạo kết quả đọc lại được và chỉ báo thành công sau transaction service hoàn tất.
-4. Hai draft cùng version không thể âm thầm ghi đè kết quả của nhau.
-5. Nhánh conflict giữ nội dung người dùng, không tự đổi version hoặc tự retry.
-6. Người dùng có thể bỏ draft và tải lại, hoặc hủy một cách rõ ràng.
-7. Quyền và validation vẫn được kiểm tra tại commit, dù trước đó flow đã cho xem review.
-8. Bộ test phân biệt điều hướng, persistence thật và tương tác browser.
+1. Moving from `edit` to `review` and `back` multiple times leaves official address data unchanged.
+2. Cancelling from `edit` or `review` saves none of the edited content.
+3. One valid `confirm` produces a readable result and reports success only after the service transaction commits.
+4. Two drafts starting at the same version cannot silently overwrite each other.
+5. The `conflict` branch preserves the user's input and neither alters the version nor auto-retries.
+6. The user can explicitly discard the draft and reload, or cancel cleanly.
+7. Permissions and validation are still enforced at commit time even though the flow already rendered review.
+8. Tests cleanly separate navigation logic, real persistence, and browser interactions.
 
-Có thể mở rộng bài bằng subflow sửa một phần địa chỉ hoặc màn hình đối chiếu Base/Mine/Current. Dù mở rộng theo hướng nào, giữ rõ một điểm quyết định ghi dữ liệu, một giao thức version nhất quán và một nhánh phục hồi có ý nghĩa khi dữ liệu nền đã thay đổi.
+You can extend this exercise with a subflow to edit part of the address or a Base/Mine/Current diff screen. Regardless of extension, maintain one clear write-decision point, one consistent version protocol, and a meaningful recovery branch when underlying data changes.

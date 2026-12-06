@@ -1,85 +1,85 @@
-# Đối chiếu kiểu boolean, số, văn bản và thời gian giữa các hệ quản trị qua JDBC
+# Comparing Boolean, Numeric, Text, and Temporal Types Across DBMSs in JDBC
 
-Một ứng dụng Java có thể dùng cùng những interface **`DataSource`, `Connection`, `PreparedStatement` và `ResultSet`** để truy cập PostgreSQL, MySQL, SQL Server hoặc Oracle. Nhưng **cùng một giá trị nghiệp vụ không nhất thiết được lưu bằng cùng một kiểu SQL** trên các hệ quản trị. Cờ bật/tắt có thể nằm trong `BOOLEAN`, `BIT` hoặc `NUMBER(1)`; tiền có thể là `NUMERIC`, `DECIMAL` hay `NUMBER`; văn bản Unicode chịu tác động của charset và collation; còn một “thời điểm” có thể được lưu thành timestamp có hoặc không có thông tin múi giờ.
+A Java application can use the same **`DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`** interfaces to access PostgreSQL, MySQL, SQL Server, or Oracle. However, **the same business value is not necessarily stored with the same SQL type** across database engines. An on/off flag may live in `BOOLEAN`, `BIT`, or `NUMBER(1)`; money may be `NUMERIC`, `DECIMAL`, or `NUMBER`; Unicode text is affected by character sets and collations; and a "point in time" may be stored as a timestamp with or without time zone information.
 
-Bài học thuộc chương **Đa hệ quản trị** của module **JDBC**. Mục tiêu là **đối chiếu kiểu boolean, số, văn bản và thời gian** ở cả ba tầng: cột SQL, API JDBC để bind/đọc và kiểu Java biểu diễn ý nghĩa nghiệp vụ. Ta sẽ xem các khác biệt quan trọng, viết DAO có quy tắc mapping rõ ràng, tránh mất dữ liệu khi chuyển kiểu, và xây kiểm thử tích hợp trên từng DBMS.
+This lesson belongs to the **Multi-Database Support** chapter of the **JDBC** module. Its goal is to **compare boolean, numeric, text, and temporal types** across all three layers: the SQL column, the JDBC API used to bind/read values, and the Java type representing the business meaning. We will examine key differences, build DAOs with explicit mapping rules, prevent data loss during type conversion, and design integration tests per DBMS.
 
-> **Thông điệp chính:** JDBC chuẩn hóa cách ứng dụng giao tiếp qua driver, **không biến các kiểu dữ liệu của mọi DBMS thành hoàn toàn giống nhau**. Hãy đặt hợp đồng dữ liệu theo ý nghĩa nghiệp vụ, chọn kiểu SQL thích hợp cho từng hệ, bind bằng `PreparedStatement` và kiểm tra round-trip trên chính driver/DBMS dùng khi triển khai.
+> **Key takeaway:** JDBC standardizes how applications talk through a driver; **it does not make every DBMS's data types identical**. Define your data contract around business meaning, choose appropriate SQL types per engine, bind via `PreparedStatement`, and run round-trip tests on the exact driver and DBMS used in production.
 
-## 1. Bốn tầng cần đối chiếu khi chọn kiểu dữ liệu
+## 1. Four layers to align when choosing data types
 
-Giả sử hệ thống lưu một bản ghi giao dịch:
+Suppose the system stores a transaction record:
 
-- `active`: trạng thái bật/tắt.
-- `quantity`: số lượng nguyên.
-- `amount`: số tiền chính xác đến hai chữ số thập phân.
-- `externalCode`: mã giao dịch có thể gồm chữ và các số 0 ở đầu.
-- `eventDate`: ngày theo lịch nghiệp vụ.
-- `createdAt`: thời điểm tuyệt đối khi bản ghi được tạo.
+- `active`: on/off flag.
+- `quantity`: integer count.
+- `amount`: monetary amount accurate to two decimal places.
+- `externalCode`: transaction code that may contain letters and leading zeros.
+- `eventDate`: calendar date in business terms.
+- `createdAt`: absolute point in time when the record was created.
 
-Mỗi trường phải được xem xét qua bốn tầng:
+Each field must be evaluated across four layers:
 
-| Tầng | Câu hỏi cần trả lời |
+| Layer | Questions to Answer |
 |---|---|
-| **Ý nghĩa nghiệp vụ** | Đây là trạng thái hai giá trị, số nguyên, số thập phân chính xác, văn bản hay một thời điểm tuyệt đối? Có chấp nhận `NULL` không? |
-| **Kiểu SQL của DBMS** | Dùng `BOOLEAN`, `BIT`, `DECIMAL`, `VARCHAR2`, `DATETIME2` hoặc kiểu nào? Độ rộng, precision/scale và timezone ra sao? |
-| **Cách driver JDBC ánh xạ** | Dùng `setBoolean`, `setInt`, `setBigDecimal`, `setString`, `setObject` và getter nào? Driver có hỗ trợ JDBC 4.2 không? |
-| **Kiểu Java và validation** | Dùng `boolean`/`Boolean`, `long`, `BigDecimal`, `String`, `LocalDate`, `LocalDateTime`, `OffsetDateTime` hay `Instant`? |
+| **Business meaning** | Is this a two-state flag, integer, exact decimal, text, or absolute instant? Is `NULL` permitted? |
+| **DBMS SQL type** | Use `BOOLEAN`, `BIT`, `DECIMAL`, `VARCHAR2`, `DATETIME2`, or another type? What are the width, precision/scale, and time zone rules? |
+| **JDBC driver mapping** | Which `setBoolean`, `setInt`, `setBigDecimal`, `setString`, `setObject`, and getter methods apply? Does the driver support JDBC 4.2? |
+| **Java type and validation** | Use `boolean`/`Boolean`, `long`, `BigDecimal`, `String`, `LocalDate`, `LocalDateTime`, `OffsetDateTime`, or `Instant`? |
 
 ```mermaid
 flowchart LR
-    A["Giá trị nghiệp vụ"] --> B["Kiểu Java và validation"]
+    A["Business value"] --> B["Java type and validation"]
     B --> C["PreparedStatement.setXxx / setObject"]
     C --> D["JDBC driver"]
-    D --> E["Cột SQL của DBMS"]
+    D --> E["DBMS SQL column"]
     E --> F["ResultSet.getXxx / getObject"]
-    F --> G["Đối tượng Java đã đọc lại"]
-    G --> H["So sánh theo ý nghĩa dữ liệu"]
+    F --> G["Java object read back"]
+    G --> H["Compare by data semantics"]
 ```
 
-**Kiểm chứng quan trọng nhất là round-trip:** ghi một giá trị có chủ đích, đọc lại qua một kết nối mới và xác nhận **ý nghĩa không thay đổi** theo hợp đồng đã chọn. Không chỉ nhìn SQL chạy không lỗi hay `ResultSetMetaData` báo tên kiểu có vẻ hợp lý.
+**The most important verification is a round-trip test:** write a deliberate value, read it back on a new connection, and confirm **its meaning did not change** under the chosen contract. Do not rely solely on SQL executing without error or `ResultSetMetaData` showing plausible type names.
 
-## 2. Bảng đối chiếu nhanh giữa bốn DBMS
+## 2. Quick comparison table across four DBMSs
 
-Bảng dưới đây mô tả các **lựa chọn thông dụng**, không có nghĩa mọi phiên bản của cùng DBMS đều hỗ trợ hết các kiểu hay cách ánh xạ như nhau.
+The table below shows **common choices**; it does not imply every version of a DBMS supports all types or maps them identically.
 
-| Nhu cầu dữ liệu | PostgreSQL | MySQL | SQL Server | Oracle Database |
+| Data Need | PostgreSQL | MySQL | SQL Server | Oracle Database |
 |---|---|---|---|---|
-| Cờ đúng/sai | `BOOLEAN` | `BOOLEAN`/`BOOL` là alias của `TINYINT(1)` | `BIT` | Bản cũ thường `NUMBER(1)` hoặc `CHAR(1)`; bản mới có hỗ trợ SQL `BOOLEAN` |
-| Số nguyên thông thường | `SMALLINT`, `INTEGER`, `BIGINT` | `SMALLINT`, `INT`, `BIGINT` và biến thể unsigned | `SMALLINT`, `INT`, `BIGINT`; `TINYINT` không âm | `NUMBER(p,0)` hoặc `INTEGER` được ánh xạ theo ngữ nghĩa `NUMBER` |
-| Số thập phân chính xác | `NUMERIC(p,s)` / `DECIMAL(p,s)` | `DECIMAL(p,s)` / `NUMERIC(p,s)` | `DECIMAL(p,s)` / `NUMERIC(p,s)` | `NUMBER(p,s)` |
-| Số dấu phẩy động | `REAL`, `DOUBLE PRECISION` | `FLOAT`, `DOUBLE` | `REAL`, `FLOAT` (precision theo SQL Server) | `BINARY_FLOAT`, `BINARY_DOUBLE` |
-| Văn bản ngắn | `VARCHAR(n)`, `TEXT` | `VARCHAR(n)` với charset phù hợp | `NVARCHAR(n)`; `VARCHAR(n)` tùy collation/encoding | `VARCHAR2(n CHAR)`, `NVARCHAR2(n)` |
-| Văn bản dài | `TEXT` | `TEXT`/`LONGTEXT` | `NVARCHAR(MAX)` / `VARCHAR(MAX)` | `CLOB` / `NCLOB` |
-| Ngày lịch | `DATE` | `DATE` | `DATE` | `DATE`, **còn chứa giờ/phút/giây** |
-| Chỉ giờ theo đồng hồ | `TIME` | `TIME` (cũng có semantics duration đặc thù) | `TIME` | Không có kiểu SQL `TIME` độc lập tương đương; cân nhắc mô hình khác |
-| Ngày giờ không kèm múi giờ | `TIMESTAMP` | `DATETIME(fsp)` | `DATETIME2(scale)` | `TIMESTAMP(scale)` |
-| Thời điểm có xử lý múi giờ | `TIMESTAMPTZ` | `TIMESTAMP` có chuyển đổi theo session time zone | `DATETIMEOFFSET(scale)` | `TIMESTAMP WITH TIME ZONE` hoặc `WITH LOCAL TIME ZONE` |
+| True/false flag | `BOOLEAN` | `BOOLEAN`/`BOOL` is an alias for `TINYINT(1)` | `BIT` | Older versions commonly use `NUMBER(1)` or `CHAR(1)`; newer versions support SQL `BOOLEAN` |
+| Standard integers | `SMALLINT`, `INTEGER`, `BIGINT` | `SMALLINT`, `INT`, `BIGINT` and unsigned variants | `SMALLINT`, `INT`, `BIGINT`; unsigned `TINYINT` | `NUMBER(p,0)` or `INTEGER` mapped with `NUMBER` semantics |
+| Exact decimals | `NUMERIC(p,s)` / `DECIMAL(p,s)` | `DECIMAL(p,s)` / `NUMERIC(p,s)` | `DECIMAL(p,s)` / `NUMERIC(p,s)` | `NUMBER(p,s)` |
+| Floating-point numbers | `REAL`, `DOUBLE PRECISION` | `FLOAT`, `DOUBLE` | `REAL`, `FLOAT` (SQL Server precision rules) | `BINARY_FLOAT`, `BINARY_DOUBLE` |
+| Short text | `VARCHAR(n)`, `TEXT` | `VARCHAR(n)` with appropriate charset | `NVARCHAR(n)`; `VARCHAR(n)` depending on collation/encoding | `VARCHAR2(n CHAR)`, `NVARCHAR2(n)` |
+| Long text | `TEXT` | `TEXT`/`LONGTEXT` | `NVARCHAR(MAX)` / `VARCHAR(MAX)` | `CLOB` / `NCLOB` |
+| Calendar date | `DATE` | `DATE` | `DATE` | `DATE`, **also stores hours/minutes/seconds** |
+| Wall-clock time only | `TIME` | `TIME` (also has duration semantics) | `TIME` | No equivalent standalone SQL `TIME` type; consider another model |
+| Date & time without time zone | `TIMESTAMP` | `DATETIME(fsp)` | `DATETIME2(scale)` | `TIMESTAMP(scale)` |
+| Point in time with time zone handling | `TIMESTAMPTZ` | `TIMESTAMP` converts via session time zone | `DATETIMEOFFSET(scale)` | `TIMESTAMP WITH TIME ZONE` or `WITH LOCAL TIME ZONE` |
 
-**Hai bẫy thường gặp:** `TIMESTAMP` của **SQL Server** là tên cũ của **`ROWVERSION`**, **không** phải kiểu ngày giờ; còn `DATE` của **Oracle** có thành phần giờ/phút/giây, không hoàn toàn tương đương `DATE` chỉ mang ngày của các DBMS khác.
+**Two common traps:** **SQL Server** `TIMESTAMP` is a legacy alias for **`ROWVERSION`**, **not** a date/time type; and **Oracle** `DATE` includes hours, minutes, and seconds, making it not strictly equivalent to date-only `DATE` in other DBMSs.
 
-**Lưu ý phiên bản:** Oracle SQL `BOOLEAN` có ở các phiên bản hiện đại, trong khi nhiều ứng dụng Oracle cũ vẫn dùng `NUMBER(1)`. Với MySQL, `BOOLEAN` chỉ là một alias kiểu số; chính schema và các constraint mới quyết định trường có bị giới hạn đúng 0/1 hay không. Không kết luận theo tên kiểu được viết trong DDL.
+**Version note:** Oracle SQL `BOOLEAN` exists in modern releases, while many older Oracle applications still use `NUMBER(1)`. In MySQL, `BOOLEAN` is only a numeric alias; the schema and constraints determine whether values are actually restricted to 0/1. Never draw conclusions solely from the type name written in DDL.
 
-## 3. Boolean: một ý nghĩa, nhiều dạng lưu trữ
+## 3. Boolean: one meaning, multiple storage forms
 
-Kiểu Java:
+Java types:
 
 ```java
-boolean enabled = true;      // Không có trạng thái null.
-Boolean optionalFlag = null; // Có thể biểu diễn chưa biết/chưa đặt.
+boolean enabled = true;      // No null state.
+Boolean optionalFlag = null; // Can represent unknown/unset.
 ```
 
-Về nghiệp vụ, `true` và `false` là hai trạng thái; nếu cột SQL cho phép `NULL`, lúc đó dữ liệu có thể có **ba trạng thái**. Nhưng cách lưu trên từng DBMS khác nhau:
+In business terms, `true` and `false` are two states; if the SQL column allows `NULL`, the data becomes **three-state**. Storage differs per DBMS:
 
-| DBMS / kiểu SQL | Cách hiểu thông dụng | Getter/binder JDBC nên thử |
+| DBMS / SQL Type | Common Interpretation | JDBC Binder/Getter to Test |
 |---|---|---|
-| PostgreSQL `BOOLEAN` | Giá trị SQL `TRUE/FALSE/NULL`. | `setBoolean`, `getBoolean`; `wasNull` nếu nullable. |
-| MySQL `BOOLEAN` / `TINYINT(1)` | Thường lưu dạng số nguyên nhỏ; 0=false, 1=true theo quy ước ứng dụng. | Có thể `setBoolean/getBoolean` hoặc `setInt/getInt`; đọc tài liệu Connector/J và cấu hình metadata. |
-| SQL Server `BIT` | 0, 1 hoặc `NULL`. | `setBoolean/getBoolean` hoặc APIs phù hợp với driver. |
-| Oracle truyền thống `NUMBER(1)` | Quy ước 0/1 do schema/ứng dụng đặt ra. | Thường dùng `setInt/getInt`; không mặc định driver sẽ bind `BOOLEAN` như một cột `NUMBER`. |
-| Oracle SQL `BOOLEAN` trên bản hỗ trợ | Kiểu boolean SQL thực sự. | Dùng API boolean khi **driver tương thích**; xác minh phiên bản. |
+| PostgreSQL `BOOLEAN` | SQL values `TRUE/FALSE/NULL`. | `setBoolean`, `getBoolean`; `wasNull` if nullable. |
+| MySQL `BOOLEAN` / `TINYINT(1)` | Usually stored as a small integer; 0=false, 1=true by convention. | `setBoolean/getBoolean` or `setInt/getInt`; check Connector/J docs and metadata configuration. |
+| SQL Server `BIT` | 0, 1, or `NULL`. | `setBoolean/getBoolean` or driver-compatible APIs. |
+| Traditional Oracle `NUMBER(1)` | 0/1 convention defined by schema/application. | Usually `setInt/getInt`; do not assume the driver binds `BOOLEAN` to a `NUMBER` column. |
+| Oracle SQL `BOOLEAN` on supported versions | True SQL boolean type. | Use boolean APIs when **driver is compatible**; verify version. |
 
-### 3.1. Với kiểu boolean tự nhiên
+### 3.1. With native boolean types
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -91,9 +91,9 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là ví dụ cho cột mà driver hỗ trợ bind boolean, như PostgreSQL `BOOLEAN` hoặc SQL Server `BIT`. Không dùng nguyên đoạn này như một cam kết phổ quát cho cột Oracle cũ kiểu `NUMBER(1)`.
+This example targets columns where the driver supports boolean binding, such as PostgreSQL `BOOLEAN` or SQL Server `BIT`. Do not treat it as a universal guarantee for legacy Oracle `NUMBER(1)` columns.
 
-### 3.2. Với cột số theo quy ước 0/1
+### 3.2. With numeric 0/1 convention columns
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -105,80 +105,80 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Khi cần bảo đảm cột số chỉ nhận 0 hoặc 1, thiết kế **ràng buộc ở DBMS** nếu phiên bản/engine hỗ trợ:
+To guarantee a numeric column accepts only 0 or 1, define a **DBMS constraint** if supported by the version/engine:
 
 ```sql
--- Ví dụ cho cột enabled kiểu số:
+-- Example for a numeric enabled column:
 CHECK (enabled IN (0, 1))
 ```
 
-Đây là **mảnh constraint**, cần đặt trong DDL đúng dialect. Một số phiên bản MySQL cũ từng parse nhưng không thực thi `CHECK`, vì vậy phải kiểm tra hành vi với **phiên bản MySQL thực tế**. Hệ thống cũng cần quy ước cách xử lý giá trị bất thường như 2 hoặc -1 thay vì âm thầm chuyển chúng thành `true`.
+This is a **constraint fragment** that belongs inside dialect-appropriate DDL. Older MySQL versions parsed `CHECK` without enforcing it, so verify behavior on the **actual MySQL version**. The system also needs a convention for unexpected values like 2 or -1 instead of silently treating them as `true`.
 
-### 3.3. Đọc boolean và SQL NULL
+### 3.3. Reading booleans and SQL NULL
 
-`ResultSet.getBoolean(...)` trả `false` khi giá trị SQL là `NULL`. Phải gọi `wasNull()` **ngay sau getter** nếu muốn phân biệt:
+`ResultSet.getBoolean(...)` returns `false` when the SQL value is `NULL`. Call `wasNull()` **immediately after the getter** if you need to distinguish them:
 
 ```java
 boolean raw = rs.getBoolean("enabled");
 Boolean enabled = rs.wasNull() ? null : raw;
 ```
 
-Với schema dùng cột số 0/1, đọc và kiểm tra nghiêm ngặt:
+For schemas using 0/1 numeric columns, read and validate strictly:
 
 ```java
 int raw = rs.getInt("enabled");
 if (rs.wasNull()) {
-    throw new SQLException("enabled không được NULL");
+    throw new SQLException("enabled must not be NULL");
 }
 if (raw != 0 && raw != 1) {
-    throw new SQLException("Giá trị enabled ngoài quy ước 0/1: " + raw);
+    throw new SQLException("enabled value outside 0/1 convention: " + raw);
 }
 boolean enabled = raw == 1;
 ```
 
-Điều này đặc biệt có ích khi kết nối nhiều DBMS, import dữ liệu cũ hoặc cho phép hệ khác ghi trực tiếp. **Không lấy `rs.getBoolean("enabled")` và giả định mọi giá trị số khác 0 đều là dữ liệu hợp lệ theo nghiệp vụ.**
+This is especially valuable when connecting to multiple DBMSs, importing legacy data, or allowing external writers. **Never call `rs.getBoolean("enabled")` and assume every non-zero number is valid business data.**
 
-### 3.4. Cấu hình driver và metadata
+### 3.4. Driver configuration and metadata
 
-Với MySQL Connector/J, việc ánh xạ `TINYINT(1)` thành JDBC `BOOLEAN`/`BIT` trong metadata có thể chịu ảnh hưởng thuộc tính driver như `tinyInt1isBit`. Ứng dụng không nên dùng `ResultSetMetaData.getColumnType(...)` rồi mặc định mọi cột được nhận diện là boolean đều là kiểu SQL boolean gốc.
+In MySQL Connector/J, mapping `TINYINT(1)` to JDBC `BOOLEAN`/`BIT` in metadata can be affected by driver properties such as `tinyInt1isBit`. Applications should not inspect `ResultSetMetaData.getColumnType(...)` and assume every column reported as boolean is a native SQL boolean type.
 
-Nếu cần hỗ trợ nhiều hệ, hãy lưu một **hợp đồng mapping** (native boolean hoặc numeric 0/1) từ cấu hình schema/dialect. Không suy diễn đơn thuần từ cách driver hiển thị tên kiểu.
+When supporting multiple engines, store an explicit **mapping contract** (native boolean vs. numeric 0/1) from schema/dialect configuration instead of inferring it purely from driver-reported type names.
 
-## 4. Số nguyên: độ rộng, dấu và phạm vi giá trị
+## 4. Integers: width, signedness, and value ranges
 
-Các số nguyên Java phổ biến là `byte`, `short`, `int` và `long`; SQL có các kiểu tương tự nhưng **không hoàn toàn trùng phạm vi**.
+Common Java integer types are `byte`, `short`, `int`, and `long`; SQL has similar types whose **ranges do not fully align**.
 
-| Kiểu Java | Phạm vi (có dấu) | Kiểu SQL thường dùng |
+| Java Type | Range (Signed) | Commonly Used SQL Type |
 |---|---|---|
-| `byte` | -128 đến 127 | Tùy DBMS, không mặc định bằng mọi `TINYINT`. |
-| `short` | -32.768 đến 32.767 | `SMALLINT` trên nhiều DBMS. |
-| `int` | -2.147.483.648 đến 2.147.483.647 | `INTEGER/INT` hoặc `NUMBER(10,0)` theo schema. |
-| `long` | -9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807 | `BIGINT` hoặc `NUMBER(19,0)` kèm kiểm tra phạm vi. |
+| `byte` | -128 to 127 | Depends on DBMS; do not assume it matches every `TINYINT`. |
+| `short` | -32,768 to 32,767 | `SMALLINT` on many DBMSs. |
+| `int` | -2,147,483,648 to 2,147,483,647 | `INTEGER/INT` or `NUMBER(10,0)` depending on schema. |
+| `long` | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 | `BIGINT` or `NUMBER(19,0)` with range checks. |
 
-### 4.1. Không phải mọi TINYINT đều có dấu
+### 4.1. Not every TINYINT is signed
 
-- **SQL Server `TINYINT`** nhận giá trị từ **0 đến 255**, không phải -128 đến 127.
-- **MySQL `TINYINT`** có biến thể signed/unsigned; tương tự, `BIGINT UNSIGNED` có thể chứa giá trị vượt phạm vi `long` Java.
-- **PostgreSQL** không có kiểu `TINYINT` SQL chuẩn cùng semantics đó; `SMALLINT` thường là lựa chọn cho số nhỏ.
-- **Oracle `NUMBER(p,0)`** cho phép xác định độ chính xác thập phân, nhưng một `NUMBER(19,0)` có thể chứa giá trị lớn hơn `Long.MAX_VALUE`. Chọn precision 19 **không tự bảo đảm** mọi số trong cột đọc được bằng `long`.
+- **SQL Server `TINYINT`** accepts **0 to 255**, not -128 to 127.
+- **MySQL `TINYINT`** has signed and unsigned variants; likewise, `BIGINT UNSIGNED` can hold values exceeding Java `long`.
+- **PostgreSQL** does not have a standard SQL `TINYINT` with those semantics; `SMALLINT` is normally used for small integers.
+- **Oracle `NUMBER(p,0)`** defines decimal precision, meaning a `NUMBER(19,0)` can store values larger than `Long.MAX_VALUE`. Choosing precision 19 **does not guarantee** every number in the column fits in `long`.
 
-Nếu dữ liệu có thể vượt phạm vi `long`, cần xác định lại hợp đồng: dùng kiểu SQL và Java thích hợp như `BigDecimal`/`BigInteger` (tùy driver), hoặc giới hạn bằng constraint và validation. Đừng cố gọi `getLong()` rồi để dữ liệu bị cắt/ép kiểu ngoài dự kiến.
+If values can exceed `long`, redefine the contract: use appropriate SQL and Java types such as `BigDecimal`/`BigInteger` (depending on driver support), or enforce bounds via constraints and validation. Do not call `getLong()` and let values truncate or cast unexpectedly.
 
-### 4.2. Bind và đọc số nguyên có thể NULL
+### 4.2. Binding and reading nullable integers
 
 ```java
 ps.setInt(1, quantity);
 ps.setLong(2, productId);
 ```
 
-Nếu cột `INTEGER` có thể `NULL`:
+If an `INTEGER` column can be `NULL`:
 
 ```java
 int raw = rs.getInt("reorder_level");
 Integer reorderLevel = rs.wasNull() ? null : raw;
 ```
 
-Với tham số nullable:
+For nullable parameters:
 
 ```java
 import java.sql.Types;
@@ -190,29 +190,29 @@ if (reorderLevel == null) {
 }
 ```
 
-Trong ví dụ này, index `1` là placeholder của một câu SQL minh họa có cột `INTEGER`. Thực tế phải chọn `Types` phù hợp với **kiểu SQL của cột đích**; `Types.INTEGER` không nên dùng bừa cho cột `DECIMAL` hoặc `VARCHAR`.
+Here, parameter index `1` belongs to an illustrative SQL query targeting an `INTEGER` column. In practice, choose the `Types` constant matching the **target column's SQL type**; do not pass `Types.INTEGER` arbitrarily for `DECIMAL` or `VARCHAR` columns.
 
-### 4.3. Không lưu mã định danh bằng kiểu số nếu cần giữ định dạng
+### 4.3. Do not store formatted identifiers as numeric types
 
-Mã như `"00001234"`, số điện thoại hoặc mã bưu chính không nên mặc định thành `INTEGER` chỉ vì toàn chữ số. Khi ép sang số, các số 0 đầu mất đi và có thể gặp tràn phạm vi. Nên lưu theo **`VARCHAR`/`NVARCHAR` hoặc kiểu văn bản phù hợp**, rồi kiểm tra pattern/độ dài ở ứng dụng và DB theo yêu cầu.
+Identifiers like `"00001234"`, phone numbers, or postal codes should not default to `INTEGER` just because they contain digits. Converting to a number strips leading zeros and risks overflow. Store them as **`VARCHAR`/`NVARCHAR` or an appropriate text type**, then validate pattern and length in the application and DB as required.
 
-## 5. Số thập phân chính xác: DECIMAL, NUMERIC và NUMBER
+## 5. Exact decimals: DECIMAL, NUMERIC, and NUMBER
 
-Các đại lượng như **tiền, số dư, đơn giá, tỷ lệ yêu cầu tính chính xác** thường nên lưu bằng kiểu số thập phân chính xác:
+Quantities such as **money, balances, unit prices, and rates requiring exact arithmetic** should generally use exact decimal types:
 
-- PostgreSQL: `NUMERIC(p,s)` hoặc `DECIMAL(p,s)`.
+- PostgreSQL: `NUMERIC(p,s)` or `DECIMAL(p,s)`.
 - MySQL: `DECIMAL(p,s)`.
-- SQL Server: `DECIMAL(p,s)` hoặc `NUMERIC(p,s)`.
+- SQL Server: `DECIMAL(p,s)` or `NUMERIC(p,s)`.
 - Oracle: `NUMBER(p,s)`.
 
-Trong đó:
+Where:
 
-- **Precision `p`**: số chữ số thập phân tối đa theo định nghĩa kiểu.
-- **Scale `s`**: số chữ số ở bên phải dấu thập phân, đối với định nghĩa thông dụng `DECIMAL(p,s)` với scale không âm.
+- **Precision `p`**: maximum total number of decimal digits defined by the type.
+- **Scale `s`**: number of digits to the right of the decimal point, for standard `DECIMAL(p,s)` definitions with non-negative scale.
 
-Ví dụ `DECIMAL(18,2)` dành tối đa 18 chữ số chính xác, trong đó có 2 chữ số sau dấu thập phân; giá trị lớn nhất dương thường có 16 chữ số phần nguyên và 2 chữ số thập phân. Phạm vi chính xác và quy tắc làm tròn/overflow vẫn cần kiểm tra trên từng hệ.
+For instance, `DECIMAL(18,2)` allows up to 18 significant digits with 2 fractional digits; the largest positive value typically has 16 integer digits and 2 fractional digits. Exact ranges and rounding/overflow rules still need checking per system.
 
-### 5.1. Java dùng BigDecimal, không mặc định dùng double
+### 5.1. Java uses BigDecimal, never double by default
 
 ```java
 import java.math.BigDecimal;
@@ -228,27 +228,27 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Khi đọc:
+When reading:
 
 ```java
 BigDecimal stored = rs.getBigDecimal("amount");
 if (stored == null) {
-    throw new SQLException("amount không được NULL");
+    throw new SQLException("amount must not be NULL");
 }
 ```
 
-Lý do dùng `new BigDecimal("129.90")` thay vì `new BigDecimal(129.90)` là literal `double` có thể mang xấp xỉ nhị phân. Với phép so sánh **giá trị số**:
+Use `new BigDecimal("129.90")` rather than `new BigDecimal(129.90)` because `double` literals carry binary approximations. To compare **numeric value**:
 
 ```java
 boolean sameValue =
         new BigDecimal("129.9").compareTo(new BigDecimal("129.90")) == 0;
 ```
 
-`BigDecimal.equals(...)` còn so sánh scale, nên có thể báo `false` cho hai giá trị bằng nhau về số học. Khi test DB có thể chuẩn hóa scale, nên chọn phép so sánh phản ánh **hợp đồng nghiệp vụ**.
+`BigDecimal.equals(...)` also compares scale, so it can return `false` for numerically equal values. Since DBs may normalize scale, choose comparisons reflecting the **business contract**.
 
-### 5.2. Chốt quy tắc scale ở biên dữ liệu
+### 5.2. Enforce scale rules at the data boundary
 
-Ví dụ yêu cầu không nhận quá hai chữ số thập phân:
+For example, rejecting more than two decimal places:
 
 ```java
 import java.math.RoundingMode;
@@ -257,36 +257,36 @@ BigDecimal normalized = inputAmount.setScale(
         2, RoundingMode.UNNECESSARY);
 ```
 
-Lệnh trên chấp nhận dữ liệu có thể biểu diễn chính xác ở scale 2 và **ném `ArithmeticException`** nếu cần làm tròn để giảm số chữ số có nghĩa sau dấu thập phân. Nếu nghiệp vụ cho phép làm tròn, phải chọn chính sách `RoundingMode` có chủ đích và test cụ thể, không giao toàn bộ quyết định cho hành vi mặc định của DBMS.
+This accepts values representable accurately at scale 2 and **throws `ArithmeticException`** if rounding would be needed to drop significant fractional digits. If the business allows rounding, choose an explicit `RoundingMode` and test it rather than leaving the decision to DBMS defaults.
 
-### 5.3. Đừng nhầm số xấp xỉ và số chính xác
+### 5.3. Do not confuse approximate and exact numbers
 
-`REAL`, `FLOAT`, `DOUBLE` và các kiểu floating point có thể khác về precision giữa DBMS; chúng thường biểu diễn số nhị phân **xấp xỉ**, phù hợp với một số bài toán đo lường, khoa học hoặc thống kê, nhưng **không mặc định phù hợp với tiền**.
+`REAL`, `FLOAT`, `DOUBLE`, and floating-point types can vary in precision across DBMSs; they represent **approximate** binary numbers suitable for scientific, measurement, or statistical workloads, **not money by default**.
 
-Chẳng hạn, SQL Server `FLOAT` có tham số precision theo quy tắc riêng, trong khi Oracle có `BINARY_FLOAT`/`BINARY_DOUBLE`. Không nên tạo một câu DDL `FLOAT(10,2)` rồi mặc định cùng semantics trên mọi DBMS.
+For example, SQL Server `FLOAT` takes a precision parameter under its own rules, whereas Oracle provides `BINARY_FLOAT`/`BINARY_DOUBLE`. Avoid writing `FLOAT(10,2)` in DDL and expecting identical semantics everywhere.
 
-### 5.4. Khác biệt số tiền đặc thù
+### 5.4. Vendor-specific currency types
 
-Một số DBMS cung cấp kiểu tiền riêng như `MONEY`. Tuy nhiên, quy tắc scale, phạm vi và chuyển đổi có thể phụ thuộc hệ quản trị. Với thiết kế đa DBMS cần portable, **`DECIMAL(p,s)` + `BigDecimal`** thường cho hợp đồng dễ kiểm tra hơn. Vẫn phải thử ràng buộc precision/scale và xử lý overflow ở DBMS mục tiêu.
+Some DBMSs offer dedicated money types such as `MONEY`. However, scale rules, ranges, and conversions can be vendor-dependent. For portable multi-DBMS designs, **`DECIMAL(p,s)` + `BigDecimal`** usually provides a more testable contract. Still verify precision/scale constraints and overflow behavior on each target DBMS.
 
-## 6. Văn bản: ký tự, byte, Unicode và collation
+## 6. Text: characters, bytes, Unicode, and collation
 
-`String` trong Java là chuỗi UTF-16 ở mức representation của JVM. Khi lưu vào DB, driver chuyển ký tự sang **bộ mã của kết nối/cột** theo cấu hình. Việc `setString(...)` chạy không lỗi **không bảo đảm** mọi ký tự Unicode, emoji hoặc mã tiếng Việt đã được lưu/đọc lại đúng nếu charset/schema không phù hợp.
+A Java `String` uses UTF-16 representation inside the JVM. When writing to a DB, the driver translates characters into the **connection/column encoding** as configured. Calling `setString(...)` without error **does not guarantee** Unicode characters, emojis, or Vietnamese diacritics were stored and read back intact if the charset or schema is wrong.
 
-### 6.1. So sánh kiểu văn bản
+### 6.1. Comparing text types
 
-| DBMS | Văn bản ngắn | Văn bản dài | Điều cần chú ý |
+| DBMS | Short Text | Long Text | Points to Watch |
 |---|---|---|---|
-| PostgreSQL | `VARCHAR(n)`, `TEXT` | `TEXT` | Encoding của database, collation và quy tắc so sánh. |
-| MySQL | `VARCHAR(n)` | `TEXT`/`LONGTEXT` | Chọn charset như `utf8mb4` cho Unicode đầy đủ; collation ảnh hưởng so sánh/unique. |
-| SQL Server | `NVARCHAR(n)`, `VARCHAR(n)` | `NVARCHAR(MAX)`/`VARCHAR(MAX)` | `NVARCHAR` thường là lựa chọn rõ ràng cho Unicode; `VARCHAR` và UTF-8 collation có ngữ nghĩa riêng. |
-| Oracle | `VARCHAR2(n CHAR)` / `VARCHAR2(n BYTE)`, `NVARCHAR2` | `CLOB` / `NCLOB` | Chiều dài có thể tính theo byte hoặc ký tự; charset database/national charset quan trọng. |
+| PostgreSQL | `VARCHAR(n)`, `TEXT` | `TEXT` | Database encoding, collation, and comparison rules. |
+| MySQL | `VARCHAR(n)` | `TEXT`/`LONGTEXT` | Choose a charset like `utf8mb4` for full Unicode; collation affects comparison/uniqueness. |
+| SQL Server | `NVARCHAR(n)`, `VARCHAR(n)` | `NVARCHAR(MAX)`/`VARCHAR(MAX)` | `NVARCHAR` is usually clearest for Unicode; `VARCHAR` with UTF-8 collations has its own semantics. |
+| Oracle | `VARCHAR2(n CHAR)` / `VARCHAR2(n BYTE)`, `NVARCHAR2` | `CLOB` / `NCLOB` | Length can be measured in bytes or characters; database and national character sets matter. |
 
-**Không chọn `CHAR(n)` cho mọi mã chỉ vì độ dài cố định.** `CHAR` có thể được đệm khoảng trắng và ảnh hưởng so sánh/trả dữ liệu tùy DBMS. Nếu mã không thực sự có định dạng cố định, `VARCHAR` thường đơn giản hơn.
+**Do not choose `CHAR(n)` for every code simply because its length is fixed.** `CHAR` can be space-padded and affect comparisons or returned strings depending on the DBMS. Unless a code genuinely requires fixed-width storage semantics, `VARCHAR` is generally simpler.
 
-### 6.2. Tiếng Việt, emoji và độ dài
+### 6.2. Vietnamese text, emojis, and length
 
-Thử với dữ liệu:
+Test with data such as:
 
 ```java
 String label = "Cà phê ☕";
@@ -294,11 +294,11 @@ String emoji = "Đặt hàng 📦";
 String code = "00001234";
 ```
 
-Với MySQL, cấu hình `utf8mb4` (không phải bộ mã `utf8` 3-byte cũ) phù hợp cho nhiều ký tự Unicode ngoài BMP như emoji. Với SQL Server, `NVARCHAR` thường giúp biểu diễn Unicode rõ ràng; với Oracle, cần xem `VARCHAR2` theo database character set và `NVARCHAR2` theo national character set.
+In MySQL, configuring `utf8mb4` (rather than the legacy 3-byte `utf8`) supports Unicode characters outside the BMP such as emojis. In SQL Server, `NVARCHAR` generally provides clear Unicode handling; in Oracle, evaluate `VARCHAR2` against the database character set and `NVARCHAR2` against the national character set.
 
-**Giới hạn `VARCHAR(80)` không nhất thiết bằng 80 byte.** Cách đếm ký tự, code point, UTF-16 code unit, byte và *grapheme cluster* có thể khác nhau. Ví dụ một emoji hoặc một chữ có dấu được tạo từ nhiều code point có thể chiếm nhiều đơn vị lưu trữ dù người dùng nhìn thấy một ký tự. Hãy test độ dài và truncation ở đúng schema/driver, thay vì dựa vào `String.length()` làm thước đo duy nhất.
+**A `VARCHAR(80)` limit does not necessarily mean 80 bytes.** Characters, code points, UTF-16 code units, bytes, and *grapheme clusters* are counted differently. An emoji or accented character built from multiple code points can occupy multiple storage units even though a user sees one character. Test length limits and truncation against the real schema and driver instead of relying solely on `String.length()`.
 
-### 6.3. Bind và đọc chuỗi
+### 6.3. Binding and reading strings
 
 ```java
 String sql = "UPDATE customer SET display_name = ? WHERE customer_id = ?";
@@ -310,33 +310,33 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-`setString` là API phổ biến cho các cột văn bản hỗ trợ ánh xạ tương ứng. JDBC còn có `setNString/getNString` dành cho kiểu SQL quốc gia như `NVARCHAR/NCHAR`, nhưng **khả năng hỗ trợ và việc sử dụng thích hợp cần kiểm tra theo driver**; không tự động thay `setString` bằng `setNString` cho mọi cột `VARCHAR`.
+`setString` is the standard API for text columns with matching mappings. JDBC also offers `setNString/getNString` for national SQL types like `NVARCHAR/NCHAR`, though **support and appropriate usage must be verified per driver**; do not blindly replace `setString` with `setNString` for every `VARCHAR` column.
 
-### 6.4. Oracle: chuỗi rỗng và NULL
+### 6.4. Oracle: empty strings and NULL
 
-Một khác biệt rất dễ gây lỗi khi chuyển từ PostgreSQL/MySQL/SQL Server sang **Oracle**: đối với các kiểu chuỗi ký tự SQL thông dụng, **chuỗi rỗng `''` được xử lý như `NULL`**. Do đó, việc ghi Java `""` vào cột `VARCHAR2 NOT NULL` có thể thất bại, hoặc việc đọc lại không giữ được phân biệt “rỗng” và “không có giá trị”.
+A common pitfall when porting from PostgreSQL/MySQL/SQL Server to **Oracle**: for standard SQL character string types, **an empty string `''` is treated as `NULL`**. Writing Java `""` into a `VARCHAR2 NOT NULL` column can fail, or reading it back loses the distinction between "empty" and "no value."
 
 ```java
 String empty = "";
 ps.setString(1, empty);
 ```
 
-Đừng mặc định đoạn này có cùng kết quả trên mọi DBMS. Nếu nghiệp vụ buộc phải phân biệt hai trạng thái, hãy thiết kế **quy ước dữ liệu khác** (ví dụ một cột trạng thái riêng hoặc format có cấu trúc), không chỉ cố gắng ép `VARCHAR2` giữ nguyên chuỗi rỗng.
+Do not assume this behaves identically across DBMSs. If the domain must distinguish these two states, design a **different data convention** (such as a separate status column or structured format) rather than trying to force `VARCHAR2` to preserve empty strings.
 
-### 6.5. Collation tác động so sánh và UNIQUE
+### 6.5. Collation affects comparisons and UNIQUE constraints
 
-Trong nhiều DBMS, collation quyết định:
+In many DBMSs, collation controls:
 
-- `"ABC"` có được xem bằng `"abc"` không?
-- Có phân biệt dấu và các biến thể Unicode không?
-- Thứ tự sắp xếp chữ cái có theo locale không?
-- Ràng buộc `UNIQUE` có coi hai chuỗi khác nhau ở Java là trùng nhau không?
+- Does `"ABC"` equal `"abc"`?
+- Are accents and Unicode variants distinguished?
+- Is alphabetical sorting locale-dependent?
+- Does a `UNIQUE` constraint treat two distinct Java strings as duplicates?
 
-Ví dụ cùng `sku="Book-A"` và `"book-a"` có thể được coi trùng hoặc không tùy collation và cấu trúc index. JDBC không quyết định collation; **DBMS và schema** quyết định. Với mã định danh phải so sánh chính xác, hãy chọn collation/cách chuẩn hóa và ràng buộc nhất quán, rồi kiểm thử dữ liệu mixed-case, dấu tiếng Việt và Unicode normalization.
+For instance, `sku="Book-A"` and `"book-a"` may be considered duplicates or distinct depending on collation and index setup. JDBC does not control collation; **the DBMS and schema** do. For identifiers requiring exact matching, configure consistent collation/normalization and constraints, then test with mixed-case text, Vietnamese accents, and Unicode normalization forms.
 
-### 6.6. Khi nào cần CLOB/stream?
+### 6.6. When do you need CLOB/streaming?
 
-Một tài liệu văn bản hàng chục MB không nên mặc định lấy bằng `rs.getString(...)` nếu mục tiêu là xử lý theo luồng và hạn chế heap. JDBC cung cấp `getCharacterStream(...)` và các API `CLOB`/`NCLOB` khi driver hỗ trợ:
+A text document tens of megabytes in size should not default to `rs.getString(...)` if the goal is streaming and bounding heap usage. JDBC provides `getCharacterStream(...)` and `CLOB`/`NCLOB` APIs where supported by the driver:
 
 ```java
 try (java.io.Reader reader =
@@ -345,87 +345,87 @@ try (java.io.Reader reader =
         char[] buffer = new char[8192];
         int n;
         while ((n = reader.read(buffer)) != -1) {
-            // Tiêu thụ buffer[0..n) ngay, không gom toàn bộ vào String.
+            // Consume buffer[0..n) immediately without buffering all into a String.
         }
     }
 }
 ```
 
-Mảnh mã này nằm trong phương thức có xử lý `SQLException`/`IOException`, khi `ResultSet` và `Connection` còn mở. Lưu ý stream ký tự có thể được driver đệm, và API `getCharacterStream` không bảo đảm mọi DBMS chuyển dữ liệu theo cùng giao thức.
+This snippet belongs inside a method handling `SQLException`/`IOException` while `ResultSet` and `Connection` remain open. Note that character streams may still be buffered by the driver, and `getCharacterStream` does not guarantee identical wire streaming across all DBMSs.
 
-## 7. Thời gian: đừng đồng nhất DATE, TIMESTAMP và “Instant”
+## 7. Temporal types: do not equate DATE, TIMESTAMP, and "Instant"
 
-Đây là nhóm kiểu dễ tạo lỗi khó thấy nhất. Trước khi chọn kiểu SQL, phải xác định **ý nghĩa của giá trị**:
+This group produces the most subtle bugs. Before choosing an SQL type, define **what the value means**:
 
-| Dữ liệu nghiệp vụ | Kiểu Java phù hợp | Ý nghĩa |
+| Business Data | Appropriate Java Type | Meaning |
 |---|---|---|
-| Sinh nhật, ngày hóa đơn theo lịch | `LocalDate` | Chỉ có ngày, **không có giờ hoặc múi giờ**. |
-| Giờ mở cửa hằng ngày | `LocalTime` | Chỉ giờ-phút-giây trong ngày, không có ngày hoặc múi giờ. |
-| Lịch hẹn địa phương “09:00 ngày 20/12” | `LocalDateTime` và **ZoneId** ở ngữ cảnh | Giờ theo đồng hồ; không tự xác định một instant duy nhất khi chưa biết múi giờ/quy tắc DST. |
-| Thời điểm sự kiện thực sự xảy ra | `Instant` | Một điểm trên trục thời gian UTC, không tự chứa cách hiển thị địa phương. |
-| Ngày giờ kèm offset | `OffsetDateTime` | Có offset cụ thể với UTC; không tương đương timezone region có quy tắc DST. |
-| Lịch hẹn gắn vùng thời gian | `ZonedDateTime` | Có `ZoneId` và quy tắc timezone (như `Asia/Ho_Chi_Minh` hoặc vùng DST). |
+| Birthday, invoice calendar date | `LocalDate` | Date only, **no time of day or time zone**. |
+| Daily opening hours | `LocalTime` | Wall-clock time of day only, no date or time zone. |
+| Local appointment "09:00 on Dec 20" | `LocalDateTime` plus contextual **ZoneId** | Wall-clock date/time; does not identify a unique instant without a time zone and DST rules. |
+| When an event actually happened | `Instant` | A point on the UTC timeline, without local display formatting. |
+| Date/time with offset | `OffsetDateTime` | Has a concrete offset from UTC; not equivalent to a time zone region with DST rules. |
+| Appointment tied to a geographic zone | `ZonedDateTime` | Carries a `ZoneId` and time zone rules (such as `Asia/Ho_Chi_Minh` or a DST region). |
 
-**JDBC 4.2** bổ sung ánh xạ với nhiều kiểu `java.time` như `LocalDate`, `LocalTime`, `LocalDateTime` và `OffsetDateTime`; việc gọi `getObject(column, Class)` với từng kiểu vẫn phụ thuộc driver và kiểu SQL thực tế. `Instant` hoặc `ZonedDateTime` **không được hỗ trợ đồng nhất** trong mọi triển khai JDBC, vì thế không nên mặc định có thể `setObject(index, Instant)` trên mọi DBMS.
+**JDBC 4.2** adds mappings for `java.time` types such as `LocalDate`, `LocalTime`, `LocalDateTime`, and `OffsetDateTime`; calling `getObject(column, Class)` for each type still depends on the driver and underlying SQL column type. `Instant` and `ZonedDateTime` are **not uniformly supported** across JDBC implementations, so never assume `setObject(index, Instant)` works on every DBMS.
 
-### 7.1. DATE không giống nhau hoàn toàn
+### 7.1. DATE is not identical everywhere
 
-- PostgreSQL, MySQL, SQL Server: `DATE` được dùng chủ yếu cho ngày lịch.
-- Oracle: `DATE` **còn lưu giờ, phút, giây**, dù tên kiểu là DATE.
+- PostgreSQL, MySQL, SQL Server: `DATE` is used primarily for calendar dates.
+- Oracle: `DATE` **also stores hours, minutes, and seconds**, despite its name.
 
-Vì vậy, nếu một DAO Oracle dùng `getDate(...)` để lấy `LocalDate`, thành phần giờ trong cột có thể bị bỏ qua khi chuyển đổi. Nếu cột Oracle có ý nghĩa **chỉ ngày**, cần bảo đảm phần giờ được chuẩn hóa theo hợp đồng (chẳng hạn về đầu ngày), hoặc chọn mô hình lưu dữ liệu khác có quy tắc rõ.
+Thus, if an Oracle DAO uses `getDate(...)` to obtain a `LocalDate`, the time portion stored in the column may be discarded during conversion. If an Oracle column represents **date-only**, enforce normalization (e.g., midnight) by contract or choose a storage model with explicit rules.
 
-### 7.2. TIMESTAMP không có múi giờ
+### 7.2. TIMESTAMP without a time zone
 
-Các kiểu thường dùng cho ngày giờ **không kèm timezone**:
+Types commonly used for date/time **without a time zone**:
 
-- PostgreSQL `TIMESTAMP WITHOUT TIME ZONE` (có thể viết `TIMESTAMP`).
+- PostgreSQL `TIMESTAMP WITHOUT TIME ZONE` (also written `TIMESTAMP`).
 - MySQL `DATETIME(fsp)`.
 - SQL Server `DATETIME2(scale)`.
 - Oracle `TIMESTAMP(scale)`.
 
-Chúng phù hợp với `LocalDateTime` khi ý nghĩa nghiệp vụ là **giờ theo đồng hồ**, hoặc có thể dùng làm **quy ước lưu UTC** nếu toàn bộ hệ thống tuân thủ chặt chẽ. Bản thân cột không lưu `ZoneId` hoặc original offset.
+These match `LocalDateTime` when the business meaning is **wall-clock time**, or can follow a **strict UTC storage convention** if the entire system obeys it. The column itself stores neither a `ZoneId` nor an original offset.
 
-### 7.3. Các kiểu xử lý timezone/offset
+### 7.3. Types that handle time zones or offsets
 
-| DBMS | Kiểu thường dùng | Điều cần hiểu |
+| DBMS | Common Type | What to Understand |
 |---|---|---|
-| PostgreSQL | `TIMESTAMP WITH TIME ZONE` / `TIMESTAMPTZ` | Biểu diễn instant; **không lưu lại nguyên timezone/offset đầu vào** như một thuộc tính riêng của giá trị. |
-| MySQL | `TIMESTAMP(fsp)` | Chuyển đổi theo session time zone khi ghi/đọc; phụ thuộc cấu hình driver/session, có giới hạn phạm vi ngày khác `DATETIME`. |
-| SQL Server | `DATETIMEOFFSET(scale)` | Lưu ngày giờ kèm offset; API Java mapping phụ thuộc phiên bản Microsoft JDBC Driver. |
-| Oracle | `TIMESTAMP WITH TIME ZONE` | Có thể lưu thông tin offset/region theo kiểu và input; cần xác minh quy tắc driver. |
-| Oracle | `TIMESTAMP WITH LOCAL TIME ZONE` | Chuẩn hóa khi lưu và hiển thị theo session timezone; không giữ nguyên timezone đầu vào như một field tách biệt. |
+| PostgreSQL | `TIMESTAMP WITH TIME ZONE` / `TIMESTAMPTZ` | Represents an instant; **does not retain the input time zone/offset** as a separate stored attribute. |
+| MySQL | `TIMESTAMP(fsp)` | Converts via session time zone on write/read; depends on driver/session config and has a narrower date range than `DATETIME`. |
+| SQL Server | `DATETIMEOFFSET(scale)` | Stores date/time with an offset; Java API mapping depends on Microsoft JDBC Driver version. |
+| Oracle | `TIMESTAMP WITH TIME ZONE` | Can store offset or region info depending on type/input; verify driver rules. |
+| Oracle | `TIMESTAMP WITH LOCAL TIME ZONE` | Normalizes on storage and displays in session time zone; does not retain the input zone as a separate field. |
 
-**Đừng chuyển một cột SQL Server `ROWVERSION/TIMESTAMP` bằng `getTimestamp(...)`.** Nó là dấu phiên bản nhị phân để theo dõi thay đổi hàng, không phải đồng hồ thời gian.
+**Never read a SQL Server `ROWVERSION/TIMESTAMP` column with `getTimestamp(...)`.** It is a binary row-version stamp for change tracking, not a clock timestamp.
 
-### 7.4. Có nên dùng một kiểu SQL cho mọi instant không?
+### 7.4. Should you use one SQL type for every instant?
 
-Không có một kiểu timestamp timezone-aware với **semantics giống hệt** trên cả bốn DBMS. Có hai chiến lược thường dùng:
+There is no single time-zone-aware timestamp type with **identical semantics** across all four DBMSs. Two common strategies exist:
 
-1. **Dùng kiểu riêng của DBMS** (`TIMESTAMPTZ`, `DATETIMEOFFSET`, `TIMESTAMP WITH TIME ZONE`...) và viết adapter JDBC theo driver. Phù hợp khi muốn tận dụng tính năng DBMS, nhưng cần test mapping và timezone.
-2. **Lưu ngày giờ UTC quy ước** trong cột *không timezone* (`TIMESTAMP/DATETIME2/DATETIME`) và chuyển đổi `Instant` ↔ `LocalDateTime` UTC trong ứng dụng. Dễ thiết kế cùng hợp đồng hơn, nhưng **DBMS không tự biết cột này là UTC**, nên mọi đường ghi/đọc phải tuân thủ quy ước.
+1. **Use the DBMS's native type** (`TIMESTAMPTZ`, `DATETIMEOFFSET`, `TIMESTAMP WITH TIME ZONE`, etc.) and write per-driver JDBC adapters. Suitable when leveraging DBMS features, provided mapping and time zones are tested.
+2. **Store UTC date-time by convention** in a *time-zone-less* column (`TIMESTAMP/DATETIME2/DATETIME`) and convert `Instant` ↔ UTC `LocalDateTime` in the application. Easier to keep a uniform contract, though **the DBMS has no idea the column is UTC**, so every writer and reader must obey the rule.
 
-Khi nghiệp vụ cần truy vết **múi giờ vùng ban đầu** (ví dụ lịch họp tại một địa điểm có DST), lưu thêm `ZoneId` dạng văn bản và quy tắc nghiệp vụ. Một `OffsetDateTime` không tự chứa mọi thay đổi DST lịch sử/tương lai của một vùng.
+When the domain needs to track the **original time zone region** (e.g., a meeting at a location observing DST), store the `ZoneId` string separately along with business rules. An `OffsetDateTime` does not encode historical or future DST transitions of a region.
 
-## 8. JDBC và java.time: bind/getter đúng ngữ nghĩa
+## 8. JDBC and java.time: semantically accurate binding and reading
 
-### 8.1. Ngày lịch dùng LocalDate
+### 8.1. Calendar dates with LocalDate
 
 ```java
 import java.time.LocalDate;
 
-// JDBC 4.2 khi driver hỗ trợ.
+// JDBC 4.2 when supported by the driver.
 LocalDate businessDate = LocalDate.of(2026, 12, 20);
 ps.setObject(1, businessDate);
 ```
 
-Khi đọc:
+When reading:
 
 ```java
 LocalDate date = rs.getObject("business_date", LocalDate.class);
 ```
 
-Nếu driver chưa hỗ trợ kiểu `java.time` tương ứng, một phương án truyền thống:
+If a driver does not yet support the `java.time` type directly, a traditional fallback is:
 
 ```java
 ps.setDate(1, java.sql.Date.valueOf(businessDate));
@@ -434,9 +434,9 @@ java.sql.Date sqlDate = rs.getDate("business_date");
 LocalDate date = sqlDate == null ? null : sqlDate.toLocalDate();
 ```
 
-Phương án fallback cần được kiểm tra nếu cột là Oracle `DATE` có giờ hoặc môi trường có chính sách session timezone không như mong đợi. Không nhầm `java.util.Date` với `java.sql.Date`.
+This fallback must be tested if the column is an Oracle `DATE` with a time component or if the environment has unexpected session time zone policies. Do not confuse `java.util.Date` with `java.sql.Date`.
 
-### 8.2. Ngày giờ địa phương dùng LocalDateTime
+### 8.2. Local date/time with LocalDateTime
 
 ```java
 import java.time.LocalDateTime;
@@ -444,52 +444,52 @@ import java.time.LocalDateTime;
 LocalDateTime scheduledLocal =
         LocalDateTime.of(2026, 12, 20, 9, 30);
 
-ps.setObject(2, scheduledLocal); // Cột TIMESTAMP/DATETIME không timezone.
+ps.setObject(2, scheduledLocal); // Time-zone-less TIMESTAMP/DATETIME column.
 
 LocalDateTime readBack =
         rs.getObject("scheduled_local", LocalDateTime.class);
 ```
 
-Đoạn code trên là các mảnh API độc lập; `ps`/`rs` cần tương ứng câu SQL và schema thật. Nếu phải chuyển lịch hẹn thành thời điểm tuyệt đối, còn cần một **`ZoneId` có ý nghĩa nghiệp vụ**. Không gọi `scheduledLocal.toInstant(ZoneOffset.UTC)` trừ khi dữ liệu thật sự được định nghĩa là UTC.
+These lines are standalone API fragments; `ps` and `rs` must correspond to a real SQL query and schema. If an appointment must be converted into an absolute instant, you also need a business **`ZoneId`**. Never call `scheduledLocal.toInstant(ZoneOffset.UTC)` unless the value is genuinely defined as UTC.
 
-### 8.3. OffsetDateTime không phải luôn portable
+### 8.3. OffsetDateTime is not always portable
 
 ```java
 import java.time.OffsetDateTime;
 
-// Chỉ dùng khi kiểu SQL và driver hỗ trợ ánh xạ tương ứng.
+// Use only when the SQL type and driver support the corresponding mapping.
 OffsetDateTime eventTime = rs.getObject(
         "occurred_at", OffsetDateTime.class);
 ```
 
-Với PostgreSQL `TIMESTAMPTZ`, nhiều phiên bản driver hỗ trợ kiểu `OffsetDateTime` theo JDBC 4.2. Với SQL Server `DATETIMEOFFSET` và Oracle `TIMESTAMP WITH TIME ZONE`, cần xác minh hỗ trợ và cách bảo toàn offset ở driver thực tế. Với MySQL `TIMESTAMP`, không giả định getter `OffsetDateTime` trả lại offset gốc đã ghi: MySQL dùng session timezone và không lưu original offset như một field.
+With PostgreSQL `TIMESTAMPTZ`, many driver versions support `OffsetDateTime` under JDBC 4.2. For SQL Server `DATETIMEOFFSET` and Oracle `TIMESTAMP WITH TIME ZONE`, verify driver support and offset preservation in the real driver. With MySQL `TIMESTAMP`, never assume `OffsetDateTime` returns the original written offset: MySQL uses the session time zone and does not store the original offset as a field.
 
-### 8.4. Precision thời gian
+### 8.4. Temporal precision
 
-Các hệ có mức chính xác và khả năng làm tròn khác nhau:
+Engines differ in fractional precision and rounding behavior:
 
-- MySQL `DATETIME(6)` / `TIMESTAMP(6)` lưu tối đa phần giây tới microsecond theo cấu hình.
-- PostgreSQL `TIMESTAMP(6)` cho độ chính xác thường ở microsecond.
-- SQL Server `DATETIME2(6)` có scale 6; nếu cần nhiều hơn, SQL Server hỗ trợ precision khác theo kiểu.
-- Oracle `TIMESTAMP(6)` là lựa chọn phổ biến; precision có thể cấu hình.
+- MySQL `DATETIME(6)` / `TIMESTAMP(6)` stores up to microsecond precision as configured.
+- PostgreSQL `TIMESTAMP(6)` typically provides microsecond precision.
+- SQL Server `DATETIME2(6)` has scale 6; SQL Server also supports other precisions per type.
+- Oracle `TIMESTAMP(6)` is a common choice; precision is configurable.
 
-Java `Instant` và `LocalDateTime` hỗ trợ nanosecond. Nếu ghi `2026-01-01T00:00:00.123456789Z` vào cột precision 6, không nên assert đọc lại **đúng đủ 9 chữ số nanosecond**. Hãy xác định quy tắc cắt/làm tròn theo driver/DBMS và chuẩn hóa trước khi test.
+Java `Instant` and `LocalDateTime` support nanoseconds. If you write `2026-01-01T00:00:00.123456789Z` into a scale-6 column, do not assert that reading it back preserves **all 9 nanosecond digits**. Establish truncation/rounding rules per driver/DBMS and normalize values before asserting in tests.
 
-## 9. Một hợp đồng dữ liệu và bốn biến thể schema minh họa
+## 9. One data contract and four illustrative schema variants
 
-Để có ví dụ xuyên suốt, ta thống nhất một bản ghi:
+To carry one example end to end, let us standardize a record:
 
-| Trường | Hợp đồng chung |
+| Field | Shared Contract |
 |---|---|
-| `record_id` | ID nguyên dương vừa phạm vi Java `long`. |
-| `enabled` | Cờ hai giá trị, `NOT NULL`. |
-| `quantity` | Số nguyên không âm, trong phạm vi Java `int`. |
-| `amount` | Số thập phân không âm, tối đa 18 chữ số với scale 2. |
-| `label` | Văn bản Unicode ngắn, không `NULL` và **không rỗng** theo validation của ứng dụng. |
-| `event_date` | `LocalDate`, không có giờ theo nghiệp vụ. |
-| `created_at_utc` | `Instant` được lưu dưới dạng **LocalDateTime UTC theo quy ước** ở cột không timezone, precision 6. |
+| `record_id` | Positive integer ID fitting within Java `long`. |
+| `enabled` | Two-state flag, `NOT NULL`. |
+| `quantity` | Non-negative integer within Java `int` range. |
+| `amount` | Non-negative decimal, up to 18 digits with scale 2. |
+| `label` | Short Unicode text, non-`NULL` and **non-empty** per application validation. |
+| `event_date` | `LocalDate`, no time component by business rule. |
+| `created_at_utc` | `Instant` stored as a **conventional UTC LocalDateTime** in a time-zone-less column with precision 6. |
 
-Mục tiêu là giữ **cùng ý nghĩa**, không ép mọi hệ có một DDL y hệt.
+The goal is preserving **the same meaning**, not forcing every engine into identical DDL.
 
 ### 9.1. PostgreSQL
 
@@ -520,7 +520,7 @@ CREATE TABLE portable_record (
 );
 ```
 
-**Giả định:** phiên bản/engine MySQL thực thi `CHECK` (ví dụ các bản MySQL 8.0 hiện đại; xác minh phiên bản cụ thể). Với phiên bản cũ, phải có cơ chế khác bảo đảm chỉ nhận 0/1. `DATETIME(6)` được chọn thay vì `TIMESTAMP(6)` để biểu diễn trường thời gian UTC theo quy ước **không tự chuyển theo session time zone**.
+**Assumption:** the MySQL version/engine enforces `CHECK` (e.g., modern MySQL 8.0 releases; verify your exact version). On older versions, use another mechanism to guarantee 0/1 only. `DATETIME(6)` is chosen instead of `TIMESTAMP(6)` so the conventional UTC timestamp **does not shift with the session time zone**.
 
 ### 9.3. SQL Server
 
@@ -536,9 +536,9 @@ CREATE TABLE portable_record (
 );
 ```
 
-`BIT` biểu diễn cờ, `NVARCHAR` phù hợp với văn bản Unicode, còn `DATETIME2(6)` là ngày giờ không mang offset. **Không dùng `TIMESTAMP` của SQL Server** cho `created_at_utc`.
+`BIT` represents the flag, `NVARCHAR` handles Unicode text, and `DATETIME2(6)` is a date-time without offset. **Do not use SQL Server `TIMESTAMP`** for `created_at_utc`.
 
-### 9.4. Oracle Database với quy ước boolean số 0/1
+### 9.4. Oracle Database with the numeric 0/1 boolean convention
 
 ```sql
 CREATE TABLE portable_record (
@@ -555,24 +555,24 @@ CREATE TABLE portable_record (
 );
 ```
 
-**Lưu ý riêng của Oracle:**
+**Oracle-specific notes:**
 
-- Schema này dùng `NUMBER(1)` vì phù hợp với những phiên bản và hệ thống cũ không có SQL `BOOLEAN`; có thể dùng kiểu boolean SQL ở phiên bản mới với driver tương ứng.
-- `NUMBER(19,0)` có phạm vi một phần lớn hơn `long`. Hợp đồng `long` phải được giữ bằng validation, constraint bổ sung hoặc định nghĩa kiểu/precision hẹp hơn nếu yêu cầu.
-- `DATE` lưu cả thành phần giờ; ứng dụng phải chỉ ghi giá trị đã chuẩn hóa thành ngày và có thể thêm ràng buộc nếu cần bảo đảm.
-- `VARCHAR2(80 CHAR)` đặt ngữ nghĩa chiều dài theo ký tự; **chuỗi rỗng vẫn có thể được xử lý như SQL NULL**.
+- This schema uses `NUMBER(1)` to align with older releases and legacy systems lacking SQL `BOOLEAN`; modern releases with compatible drivers can use the SQL boolean type.
+- `NUMBER(19,0)` has a range slightly larger than `long`. The `long` contract must be upheld via validation, extra constraints, or narrower type/precision definitions if required.
+- `DATE` stores a time component; the application must write normalized date-only values and may add constraints if enforcement is needed.
+- `VARCHAR2(80 CHAR)` specifies character-length semantics; **empty strings may still be treated as SQL NULL**.
 
-**Các DDL trên là bốn biến thể để so sánh**, không phải một migration duy nhất chạy trên mọi DBMS. Cần quản lý migration/dialect theo hệ thống thực, kiểm tra tài khoản, default schema, encoding, collation, phiên bản DBMS và quyền DDL.
+**These four DDLs are variants for comparison**, not a single migration script runnable across all DBMSs. Manage migrations/dialects per target system and verify accounts, default schemas, encodings, collations, DBMS versions, and DDL privileges.
 
-## 10. DAO minh họa: cùng ý nghĩa dữ liệu, khác cách bind boolean
+## 10. Illustrative DAO: identical data semantics, different boolean binding
 
-Ví dụ Java 17+ sau dùng một DTO `record` và DAO JDBC thuần. Chúng ta cố tình chọn **thời điểm UTC lưu bằng cột không timezone** để tập trung vào cách tổ chức mapping đa DBMS:
+This Java 17+ example uses a DTO `record` and a plain JDBC DAO. We deliberately choose **UTC instants stored in a time-zone-less column** to focus on organizing multi-DBMS mappings:
 
-- PostgreSQL và SQL Server: boolean bản địa/`BIT` với `setBoolean/getBoolean`.
-- MySQL và Oracle theo DDL ở trên: numeric 0/1 với `setInt/getInt`, kiểm tra giá trị hợp lệ.
-- `quantity` dùng `int`; `amount` dùng `BigDecimal`; `label` dùng `String`.
-- `event_date` dùng `LocalDate`.
-- `created_at_utc` dùng `LocalDateTime` theo UTC, đổi lại thành `Instant`.
+- PostgreSQL and SQL Server: native boolean/`BIT` via `setBoolean/getBoolean`.
+- MySQL and Oracle under the DDL above: numeric 0/1 via `setInt/getInt` with value validation.
+- `quantity` uses `int`; `amount` uses `BigDecimal`; `label` uses `String`.
+- `event_date` uses `LocalDate`.
+- `created_at_utc` uses UTC `LocalDateTime`, converted back to `Instant`.
 
 ```java
 import java.math.BigDecimal;
@@ -606,14 +606,14 @@ public final class PortableRecordDao {
     ) {
         public Entry {
             if (id <= 0 || quantity < 0) {
-                throw new IllegalArgumentException("ID/quantity không hợp lệ");
+                throw new IllegalArgumentException("Invalid ID/quantity");
             }
             Objects.requireNonNull(amount, "amount");
             Objects.requireNonNull(label, "label");
             Objects.requireNonNull(eventDate, "eventDate");
             Objects.requireNonNull(createdAt, "createdAt");
             if (label.isEmpty() || amount.signum() < 0) {
-                throw new IllegalArgumentException("Label/amount không hợp lệ");
+                throw new IllegalArgumentException("Invalid label/amount");
             }
         }
     }
@@ -643,7 +643,7 @@ public final class PortableRecordDao {
     public void insert(Entry entry) throws SQLException {
         Objects.requireNonNull(entry, "entry");
 
-        // Tránh gửi precision nanosecond mà schema chỉ lưu microsecond.
+        // Avoid sending nanosecond precision when the schema stores microseconds.
         Instant storedInstant =
                 entry.createdAt().truncatedTo(ChronoUnit.MICROS);
         LocalDateTime utc =
@@ -652,7 +652,7 @@ public final class PortableRecordDao {
         BigDecimal amount =
                 entry.amount().setScale(2, RoundingMode.UNNECESSARY);
         if (amount.precision() > 18) {
-            throw new IllegalArgumentException("amount vượt DECIMAL(18,2)");
+            throw new IllegalArgumentException("amount exceeds DECIMAL(18,2)");
         }
 
         try (Connection connection = dataSource.getConnection();
@@ -664,13 +664,13 @@ public final class PortableRecordDao {
             ps.setBigDecimal(4, amount);
             ps.setString(5, entry.label());
 
-            // JDBC 4.2: LocalDate và LocalDateTime, nếu driver hỗ trợ.
+            // JDBC 4.2: LocalDate and LocalDateTime, if supported by driver.
             ps.setObject(6, entry.eventDate());
             ps.setObject(7, utc);
 
             int changed = ps.executeUpdate();
             if (changed != 1) {
-                throw new SQLException("INSERT không tạo đúng một hàng");
+                throw new SQLException("INSERT did not affect exactly one row");
             }
         }
     }
@@ -693,7 +693,7 @@ public final class PortableRecordDao {
                         rs.getObject("created_at_utc", LocalDateTime.class);
 
                 if (eventDate == null || utc == null) {
-                    throw new SQLException("Thiếu trường thời gian bắt buộc");
+                    throw new SQLException("Missing required temporal field");
                 }
 
                 Entry result = new Entry(
@@ -727,82 +727,82 @@ public final class PortableRecordDao {
         if (booleanStorage == BooleanStorage.NUMERIC_ZERO_ONE) {
             int value = rs.getInt(column);
             if (rs.wasNull()) {
-                throw new SQLException(column + " không được NULL");
+                throw new SQLException(column + " must not be NULL");
             }
             if (value != 0 && value != 1) {
-                throw new SQLException(column + " không hợp lệ: " + value);
+                throw new SQLException(column + " is invalid: " + value);
             }
             return value == 1;
         }
 
         boolean value = rs.getBoolean(column);
         if (rs.wasNull()) {
-            throw new SQLException(column + " không được NULL");
+            throw new SQLException(column + " must not be NULL");
         }
         return value;
     }
 }
 ```
 
-Cấu hình DAO theo schema đã chọn:
+Configuring the DAO to match the chosen schema:
 
 ```java
-// PostgreSQL BOOLEAN hoặc SQL Server BIT:
+// PostgreSQL BOOLEAN or SQL Server BIT:
 PortableRecordDao pgOrSqlServer = new PortableRecordDao(
         dataSource, PortableRecordDao.BooleanStorage.NATIVE_BOOLEAN);
 
-// MySQL TINYINT(1) hoặc Oracle NUMBER(1) với quy ước 0/1:
+// MySQL TINYINT(1) or Oracle NUMBER(1) with 0/1 convention:
 PortableRecordDao mysqlOrOracle = new PortableRecordDao(
         dataSource, PortableRecordDao.BooleanStorage.NUMERIC_ZERO_ONE);
 ```
 
-**Đây là các ví dụ cấu hình thay thế**, không tạo cả hai DAO trên cùng một DataSource rồi sử dụng đan xen nếu schema chỉ có một dạng boolean.
+**These are alternative configuration examples**—do not create both DAOs against the same `DataSource` and mix them when the schema has only one boolean representation.
 
-### Điều kiện để mã trên chạy đúng
+### Preconditions for this code to run properly
 
-1. Dùng Java 17+ (ví dụ dùng `record`).
-2. Driver JDBC hỗ trợ `setObject(LocalDate/LocalDateTime)` và `getObject(..., Class)` theo JDBC 4.2. Nếu không, cần **adapter thời gian riêng** dùng `java.sql.Date`/`Timestamp` theo hợp đồng driver.
-3. Bốn schema được dựng đúng và cột `created_at_utc` **không bị trigger/default tự chuyển đổi timezone**.
-4. Mọi code khác ghi cột `created_at_utc` cũng tuân thủ **quy ước UTC không timezone**; nếu code khác ghi giờ địa phương, cách đọc `toInstant(UTC)` sẽ tạo thời điểm sai.
-5. `label` không rỗng; ứng dụng cần thêm validation độ dài/collation phù hợp DBMS.
-6. `insert` minh họa **một DML**, không gọi `commit()`; nó giả định connection được cấp theo hợp đồng auto-commit phù hợp. Nếu có transaction manager hoặc auto-commit tắt, tầng sở hữu transaction phải kết thúc giao dịch.
+1. Java 17+ (the example uses `record`).
+2. A JDBC driver supporting `setObject(LocalDate/LocalDateTime)` and `getObject(..., Class)` per JDBC 4.2. Otherwise, add a **dedicated temporal adapter** using `java.sql.Date`/`Timestamp` according to the driver contract.
+3. All four schemas are built properly and `created_at_utc` **has no trigger/default that shifts time zones**.
+4. All other writers to `created_at_utc` follow the **time-zone-less UTC convention**; if another writer inserts local time, reading with `toInstant(UTC)` yields the wrong instant.
+5. `label` is non-empty; the application should add length/collation validation suited to the DBMS.
+6. `insert` shows a **single DML statement** and does not call `commit()`; it assumes the connection follows the appropriate auto-commit contract. If a transaction manager is active or auto-commit is off, the transaction-owning layer must finish the transaction.
 
-**Không dùng lại đối tượng DAO của một dialect cho schema khác nếu không đánh giá mapping.** Tên bảng giống nhau không chứng minh cột boolean hoặc timestamp có cùng semantics.
+**Do not reuse a DAO configured for one dialect against a different schema without evaluating the mapping.** Matching table names do not guarantee identical boolean or timestamp semantics.
 
-## 11. Quy ước UTC với timestamp không timezone: ưu và nhược
+## 11. UTC convention with time-zone-less timestamps: pros and cons
 
-Tại sao ví dụ chọn cột `created_at_utc` không timezone?
+Why did the example choose a time-zone-less `created_at_utc` column?
 
-- `LocalDateTime.ofInstant(instant, ZoneOffset.UTC)` tạo **các trường lịch UTC** từ `Instant`.
-- JDBC lưu các trường đó vào `TIMESTAMP`/`DATETIME` không timezone.
-- Khi đọc, `localDateTime.toInstant(ZoneOffset.UTC)` khôi phục cùng thời điểm trong giới hạn precision.
+- `LocalDateTime.ofInstant(instant, ZoneOffset.UTC)` derives **UTC calendar fields** from an `Instant`.
+- JDBC stores those fields in a time-zone-less `TIMESTAMP`/`DATETIME` column.
+- On read, `localDateTime.toInstant(ZoneOffset.UTC)` reconstructs the same instant within column precision limits.
 
 ```mermaid
 flowchart LR
-    A["Instant: 2026-12-20T02:00:00Z"] --> B["LocalDateTime UTC: 2026-12-20 02:00"]
-    B --> C["TIMESTAMP/DATETIME không timezone"]
-    C --> D["Đọc LocalDateTime UTC"]
+    A["Instant: 2026-12-20T02:00:00Z"] --> B["UTC LocalDateTime: 2026-12-20 02:00"]
+    B --> C["Time-zone-less TIMESTAMP/DATETIME"]
+    C --> D["Read UTC LocalDateTime"]
     D --> E["toInstant(ZoneOffset.UTC)"]
 ```
 
-**Ưu điểm:** có thể chọn các kiểu cột gần nhau cho bốn DBMS, tránh phụ thuộc cách từng DBMS biểu diễn original offset.
+**Pros:** you can pick closely aligned column types across all four DBMSs and avoid depending on how each DBMS handles original offsets.
 
-**Nhược điểm:** database **không biết** giờ này là UTC; một câu `INSERT` thủ công với giờ địa phương vẫn được nhận. Ngoài ra, phép ánh xạ cần driver thật sự truyền/nhận `LocalDateTime` mà không tự đổi timezone. Với dữ liệu cần auditing nghiêm ngặt, nên kiểm tra từng driver, cấu hình connection/session, và cân nhắc kiểu timezone-aware riêng của DBMS.
+**Cons:** the database **does not know** the column holds UTC; a manual `INSERT` using local time will be accepted. Furthermore, the mapping requires a driver that truly passes `LocalDateTime` without altering time zones. For strictly audited data, verify every driver, connection/session setting, and consider DBMS-native time-zone-aware types.
 
-### Không để SQL hiện tại âm thầm sai quy ước
+### Do not let SQL current-time functions silently break the convention
 
-Các hàm SQL như `CURRENT_TIMESTAMP`, `NOW()`, `SYSDATE` và `SYSTIMESTAMP` có cách xác định giờ hệ thống/session khác nhau. Nếu cột được quy ước UTC nhưng SQL dùng “thời gian hiện tại” của DBMS mà không chỉ rõ timezone, dữ liệu có thể lệch.
+SQL functions such as `CURRENT_TIMESTAMP`, `NOW()`, `SYSDATE`, and `SYSTIMESTAMP` determine system/session time differently. If a column follows a UTC convention while SQL inserts the DBMS's "current time" without specifying a time zone, data can drift.
 
-Với hệ thống đa DBMS, chọn một nguồn thời gian nhất quán:
+In multi-DBMS systems, pick one consistent time source:
 
-- Truyền `Instant.now(clock)` từ ứng dụng qua adapter UTC đã kiểm thử; hoặc
-- Dùng hàm lấy thời gian UTC **đặc thù DBMS**, có quy ước rõ và integration test.
+- Pass `Instant.now(clock)` from the application through a tested UTC adapter; or
+- Use a **DBMS-specific UTC function** with explicit conventions and integration tests.
 
-Không ghi cứng `ZoneId.systemDefault()` rồi cho rằng mọi máy JVM, DB và CI đều chạy UTC.
+Never hardcode `ZoneId.systemDefault()` and assume every JVM, DB server, and CI runner uses UTC.
 
-## 12. So sánh dữ liệu thời gian: mốc UTC và lịch địa phương
+## 12. Comparing temporal data: UTC instants vs. local calendar dates
 
-Một bản ghi lúc **09:00 tại Việt Nam** khác với **09:00 UTC** nếu nó đại diện cho một sự kiện thực. Khi hiển thị mốc giờ theo múi giờ địa phương:
+A record at **09:00 in Vietnam** differs from **09:00 UTC** when representing a real-world instant. When displaying a timestamp in a local time zone:
 
 ```java
 import java.time.Instant;
@@ -813,20 +813,20 @@ Instant event = Instant.parse("2026-12-20T02:00:00Z");
 ZonedDateTime local = event.atZone(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 
-// Giờ hiển thị: 09:00 theo UTC+07:00 ở ngày minh họa.
+// Display time: 09:00 at UTC+07:00 on the illustrative date.
 ```
 
-**Phải phân biệt:**
+**Distinguish clearly:**
 
-- `LocalDate`: “ngày nào” theo lịch nghiệp vụ, không tự chuyển qua timezone.
-- `LocalDateTime`: “mấy giờ trên đồng hồ” tại một vùng chưa được chỉ định.
-- `Instant`: “khi nào trên trục thời gian”.
-- `ZoneId`: quy tắc vùng để diễn giải giờ địa phương.
-- `OffsetDateTime`: giờ cộng offset, nhưng chưa chắc lưu quy tắc thay đổi DST của vùng.
+- `LocalDate`: "which calendar date" in business terms; never shifts across time zones.
+- `LocalDateTime`: "what time on the wall clock" in an unspecified region.
+- `Instant`: "when on the timeline."
+- `ZoneId`: regional rules for interpreting local time.
+- `OffsetDateTime`: date-time plus offset, not guaranteed to store regional DST transition rules.
 
-### Khoảng thời gian nên dùng dạng nửa mở
+### Time ranges should use half-open intervals
 
-Truy vấn “tất cả bản ghi trong ngày UTC 2026-12-20” nên có thể biểu diễn bằng:
+A query for "all records on UTC date 2026-12-20" can be written as:
 
 ```sql
 SELECT record_id, created_at_utc
@@ -836,7 +836,7 @@ WHERE created_at_utc >= ?
 ORDER BY created_at_utc, record_id;
 ```
 
-Bind hai mốc UTC:
+Bind both UTC bounds:
 
 ```java
 import java.time.LocalDate;
@@ -850,17 +850,17 @@ ps.setObject(1, startUtc);
 ps.setObject(2, nextUtc);
 ```
 
-Khoảng **`[start, nextDay)`** tránh phải đoán “cuối ngày” là `23:59:59.999`, `23:59:59.999999` hay một độ chính xác khác. Khi lọc **ngày tại một timezone địa phương**, trước tiên phải dùng `ZoneId` để xác định hai mốc thực theo quy tắc vùng rồi đổi về UTC; **một ngày DST có thể không dài đúng 24 giờ**. Không cộng cứng 86.400 giây cho mọi ngày ở mọi vùng.
+A **`[start, nextDay)`** interval avoids guessing whether "end of day" is `23:59:59.999`, `23:59:59.999999`, or another precision. When filtering by a **date in a local time zone**, first use `ZoneId` to compute the two real instants under regional rules and convert them to UTC; **a DST day may not be 24 hours long**. Never blindly add 86,400 seconds for every day in every zone.
 
-## 13. JDBC metadata: xác minh driver đang báo kiểu gì
+## 13. JDBC metadata: verify what types the driver reports
 
-Không nên suy tất cả kiểu SQL từ tên cột. JDBC cung cấp:
+Never infer all SQL types from column names alone. JDBC provides:
 
-- `ResultSetMetaData` để xem **kiểu cột kết quả của một SELECT**.
-- `DatabaseMetaData.getColumns(...)` để xem **cột vật lý của bảng**.
-- `DatabaseMetaData.getTypeInfo()` để xem các kiểu SQL mà driver công bố.
+- `ResultSetMetaData` to inspect **column types of a `SELECT` result**.
+- `DatabaseMetaData.getColumns(...)` to inspect **physical table columns**.
+- `DatabaseMetaData.getTypeInfo()` to inspect **SQL types advertised by the driver**.
 
-Ví dụ kiểm tra kiểu cột kết quả:
+Example inspecting result column types:
 
 ```java
 import java.sql.Connection;
@@ -899,33 +899,33 @@ public static void printColumnTypes(DataSource dataSource)
 }
 ```
 
-Kết quả có thể khác nhau:
+Results can vary:
 
-- Một cột MySQL `TINYINT(1)` có thể được driver mô tả là `BIT`/`BOOLEAN` hoặc số tùy cấu hình.
-- Oracle `NUMBER(p,s)` có thể hiển thị mã `NUMERIC`/`DECIMAL` hoặc kiểu khác theo driver và ngữ cảnh.
-- Cột Oracle `DATE` vẫn có thông tin ngày giờ theo DBMS dù mã JDBC có thể khiến ứng dụng suy ra “chỉ ngày”.
-- Một `SELECT CAST(...)` hoặc biểu thức tính toán có thể làm metadata **khác kiểu cột vật lý**; cần dùng `DatabaseMetaData.getColumns` nếu phải kiểm tra schema.
+- A MySQL `TINYINT(1)` column may be described by the driver as `BIT`/`BOOLEAN` or numeric depending on configuration.
+- Oracle `NUMBER(p,s)` may show JDBC type `NUMERIC`/`DECIMAL` or another type depending on driver and context.
+- An Oracle `DATE` column still holds time-of-day data in the DBMS even if its JDBC code suggests "date only."
+- A `SELECT CAST(...)` or computed expression can cause metadata to **differ from the physical column type**; use `DatabaseMetaData.getColumns` when inspecting table schemas.
 
-**Metadata là công cụ chẩn đoán, không thay thế kiểm thử giá trị thật.** Với bài toán multi-DB, hãy lưu kết quả `getDatabaseProductName()`, `getDatabaseProductVersion()`, `getDriverName()` và `getDriverVersion()` trong log kiểm thử (không log password/secret) để biết chính xác môi trường.
+**Metadata is a diagnostic tool, not a substitute for testing real values.** For multi-DB work, record `getDatabaseProductName()`, `getDatabaseProductVersion()`, `getDriverName()`, and `getDriverVersion()` in test logs (never logging passwords/secrets) so the exact environment is documented.
 
-## 14. Kiểm thử round-trip theo ma trận DBMS
+## 14. Round-trip testing across a DBMS matrix
 
-Một test dữ liệu đa hệ quản trị nên tạo schema đúng dialect và chạy **cùng hợp đồng dữ liệu** trên từng DBMS có cấu hình driver thực.
+A multi-DBMS data test should create the schema using each dialect and run **the same data contract** against every DBMS with real driver configurations.
 
-| Nhóm | Dữ liệu cần thử | Điều cần xác nhận |
+| Group | Data to Test | What to Confirm |
 |---|---|---|
-| Boolean | `true`, `false`, `NULL` nếu nullable, số bất thường 2/-1 khi schema dùng số | Không mất phân biệt 0/1; constraint từ chối dữ liệu không hợp lệ. |
-| Số nguyên | 0, -1 nếu cột cho phép, giới hạn `int`/`long`, giá trị vượt phạm vi | Không tràn, không bị cắt hoặc âm thầm ép kiểu. |
-| Decimal | `0.00`, `129.90`, giá trị sát precision/scale, dữ liệu dư chữ số thập phân | Quy tắc làm tròn/overflow theo hợp đồng; `BigDecimal` đọc lại có giá trị phù hợp. |
-| Văn bản | `"00001234"`, tiếng Việt, emoji, chuỗi có dấu nháy, mixed-case, chuỗi rỗng | Không mất ký tự, không mất số 0, ràng buộc/collation đúng. |
-| DATE | Ngày thường, ngày cuối tháng, 29/02 năm nhuận | Đúng ngày lịch; Oracle không tạo giờ ngoài dự kiến. |
-| Local timestamp | Thời điểm có phần giây, chuyển ngày, mốc gần DST | Không tự thay đổi giá trị giờ đồng hồ. |
-| UTC Instant | `Instant` với phần giây đến microsecond, đổi JVM/session timezone | Đọc lại đúng thời điểm theo precision đã quy định. |
-| SQL NULL | Với cột nullable, test riêng `NULL` và giá trị rỗng/0 | Getter và `wasNull` không đánh đồng các trạng thái. |
+| Boolean | `true`, `false`, `NULL` if nullable, invalid numbers 2/-1 for numeric schemas | 0/1 distinction preserved; constraints reject invalid data. |
+| Integers | 0, -1 if allowed, `int`/`long` boundaries, out-of-range values | No overflow, truncation, or silent casting. |
+| Decimal | `0.00`, `129.90`, precision/scale boundaries, excess decimal digits | Rounding/overflow matches contract; read-back `BigDecimal` matches value. |
+| Text | `"00001234"`, Vietnamese, emojis, strings with quotes, mixed case, empty strings | No lost characters or leading zeros; constraints/collation behave as expected. |
+| DATE | Regular dates, month ends, leap day Feb 29 | Correct calendar date; Oracle introduces no unexpected time component. |
+| Local timestamp | Timestamps with fractional seconds, day rollovers, values near DST | Wall-clock time does not shift unexpectedly. |
+| UTC Instant | `Instant` with fractional seconds up to microseconds, varying JVM/session time zones | Reads back the exact instant within declared precision. |
+| SQL NULL | On nullable columns, test `NULL` separately from empty string/0 | Getters and `wasNull` never conflate states. |
 
-### Ví dụ JUnit 5 cho hợp đồng chung
+### JUnit 5 example for a shared contract
 
-Giả sử framework test đã tạo `dataSource` trỏ tới **đúng database test**, chạy migration thích hợp và xây `PortableRecordDao` theo kiểu boolean của DBMS:
+Assume the test framework configures `dataSource` against the **target test database**, runs the proper migration, and constructs `PortableRecordDao` with the DBMS's boolean storage mode:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -937,7 +937,7 @@ import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 
 class PortableRecordContractTest {
-    private PortableRecordDao dao; // Được tạo trong test setup.
+    private PortableRecordDao dao; // Initialized in test setup.
 
     @Test
     void roundTripPreservesBusinessValues() throws Exception {
@@ -967,161 +967,161 @@ class PortableRecordContractTest {
 }
 ```
 
-Đây là **mẫu test**; `dao` chưa được khởi tạo trong đoạn trích. Để chạy thật, cần test setup riêng với schema/migration, tài khoản test, DataSource, cleanup và `BooleanStorage` tương ứng. Test trên DBMS thật phải xử lý trường hợp Oracle `VARCHAR2`, MySQL charset, SQL Server `NVARCHAR` và thời gian/precision đúng như đã thống nhất.
+This is a **test template**; `dao` is not initialized in the snippet. To execute it, provide test setup with schemas/migrations, test credentials, `DataSource`, cleanup, and the matching `BooleanStorage`. Real DBMS tests must handle Oracle `VARCHAR2`, MySQL charsets, SQL Server `NVARCHAR`, and temporal precision as agreed.
 
-**Không nên** chỉ chạy test trên H2 rồi kết luận bốn DBMS đã tương thích. H2 có kiểu, conversion và SQL dialect riêng; sử dụng container hoặc instance DB test đúng sản phẩm/phiên bản để kiểm chứng hành vi driver.
+**Never** run tests on H2 alone and conclude all four DBMSs are compatible. H2 has its own types, conversions, and SQL dialect; use containers or test instances of the exact DB products and versions to verify driver behavior.
 
-### Tại sao cần thử thay đổi session timezone?
+### Why test changing the session time zone?
 
-Nếu hệ thống lưu instant theo kiểu `TIMESTAMP` có timezone/driver conversion, hãy chạy cùng bộ test với vài cấu hình session/JVM timezone khác nhau trong môi trường kiểm thử có kiểm soát. Nếu kết quả thay đổi, cần sửa contract hoặc cấu hình chuyển đổi. Với chiến lược UTC-naive ở phần 10, phép đọc/ghi `LocalDateTime` phải giữ nguyên các trường UTC, không phụ thuộc múi giờ hệ thống.
+If the system stores instants in `TIMESTAMP` types with time zone or driver conversion, run the same test suite under several controlled session/JVM time zone configurations. If results shift, fix the contract or conversion setup. Under the UTC-naive strategy in Section 10, reading/writing `LocalDateTime` must keep the UTC fields invariant regardless of system time zone.
 
-**Không đổi timezone của toàn JVM bừa bãi khi chạy test song song**, vì đó là trạng thái toàn cục có thể ảnh hưởng test khác. Tách tiến trình/runner hoặc dùng cấu hình test có phạm vi rõ ràng.
+**Never mutate the global JVM time zone casually during parallel tests**, as global state affects other tests. Isolate test processes/runners or use scoped test configuration.
 
-## 15. Lựa chọn kiến trúc khi cần nhiều DBMS
+## 15. Architectural choices when supporting multiple DBMSs
 
-Có ba mức linh hoạt:
+There are three levels of flexibility:
 
-| Cách làm | Ưu điểm | Chi phí/rủi ro |
+| Approach | Pros | Cost / Risk |
 |---|---|---|
-| Chỉ dùng tập kiểu/cú pháp gần nhau | Code và schema dễ hiểu; ít adapter. | Bỏ lỡ tính năng DBMS; vẫn có khác biệt Unicode/timezone/boolean. |
-| Định nghĩa interface mapper/dialect riêng | Rõ ranh giới cho boolean, timestamp, DDL và một số SQL đặc thù. | Phải duy trì và kiểm thử từng dialect. |
-| Sử dụng framework/ORM có khả năng hỗ trợ dialect | Có thể giảm SQL/DDL khác biệt ở một số đường đi. | Không xóa hết khác biệt precision, collation, transaction và driver. |
+| Stick to a closely aligned subset of types/syntax | Simple code and schemas; few adapters. | Misses DBMS features; Unicode/time zone/boolean differences still remain. |
+| Define dedicated mapper/dialect interfaces | Clear boundaries for booleans, timestamps, DDL, and specific SQL. | Must maintain and test each dialect. |
+| Use a framework/ORM with dialect support | Can reduce SQL/DDL boilerplate on some paths. | Does not eliminate precision, collation, transaction, and driver differences. |
 
-Một ứng dụng JDBC có thể chỉ cần một **`BooleanStorage` enum**, một adapter cho temporal types và các migration theo DBMS; không nhất thiết tạo một “framework dialect” đồ sộ từ đầu. Nhưng nếu triển khai query có nhiều cú pháp đặc thù (UPSERT, pagination, generated keys), nên cô lập chúng thay vì rải rác các nhánh `if (dbVendor)` trong từng DAO.
+A JDBC application may need only a **`BooleanStorage` enum**, a temporal adapter, and per-DBMS migrations; you do not need a massive "dialect framework" from day one. However, if queries involve many vendor-specific constructs (UPSERT, pagination, generated keys), isolate them rather than scattering `if (dbVendor)` branches across DAOs.
 
-### Không tự suy DBMS để chọn mapping một cách mù quáng
+### Do not blindly infer mappings solely from DBMS name
 
-`DatabaseMetaData.getDatabaseProductName()` giúp nhận diện hệ quản trị, nhưng **một cột có thể khác kiểu trong cùng DBMS giữa các phiên bản schema**. Ví dụ Oracle mới có thể dùng SQL `BOOLEAN` hoặc vẫn dùng `NUMBER(1)` vì migration cũ. Do đó, lựa chọn adapter nên dựa vào **schema thực và phiên bản migration đã xác minh**, không chỉ tên DBMS.
+`DatabaseMetaData.getDatabaseProductName()` identifies the engine, yet **a column can have different types within the same DBMS across schema versions**. For example, newer Oracle schemas might use SQL `BOOLEAN` while older migrations still use `NUMBER(1)`. Therefore, choose adapters based on the **actual verified schema and migration version**, not just the DBMS name.
 
-## 16. Lỗi thường gặp và cách phòng tránh
+## 16. Common pitfalls and how to avoid them
 
-| Nhầm lẫn | Hậu quả | Cách làm đúng |
+| Misconception | Consequence | Correct Practice |
 |---|---|---|
-| Xem `BOOLEAN` là kiểu native giống nhau ở mọi DBMS | MySQL dùng alias số; Oracle cũ dùng `NUMBER(1)`. | Định nghĩa boolean storage và test driver/constraint. |
-| Dùng `getBoolean` mà không `wasNull` | SQL `NULL` có thể bị coi thành `false`. | Phân biệt nullable và NOT NULL, kiểm tra ngay sau getter. |
-| Coi `TINYINT` là signed byte ở mọi DBMS | SQL Server có 0–255; MySQL có unsigned. | Chọn kiểu Java theo phạm vi thực. |
-| Coi `NUMBER(19)` luôn nằm trong Java `long` | Giá trị có thể vượt `Long.MAX_VALUE`. | Giới hạn dữ liệu hoặc dùng loại số lớn hơn. |
-| Dùng `double` lưu tiền | Lỗi số học xấp xỉ và rounding. | `DECIMAL/NUMBER` + `BigDecimal` với quy tắc scale. |
-| Dùng `BigDecimal.equals` để so giá trị đọc lại | Scale khác nhau dù giá trị bằng nhau. | `compareTo` nếu nghiệp vụ chỉ xét trị số. |
-| Lưu mã `00001234` thành số nguyên | Mất các số 0 đầu. | Dùng văn bản với validation/collation phù hợp. |
-| Chọn MySQL `utf8` cũ rồi nghĩ đã đủ cho mọi Unicode | Emoji/Unicode ngoài BMP có thể không lưu được. | Chọn `utf8mb4` khi cần Unicode đầy đủ. |
-| Dùng SQL Server `VARCHAR` và giả định luôn tương đương `NVARCHAR` | Phụ thuộc collation/encoding, có thể sai ký tự. | Chọn kiểu Unicode theo phiên bản và schema. |
-| Dùng `String.length()` như số byte trong `VARCHAR(n)` | Có thể lỗi truncation hoặc giới hạn ký tự không như mong đợi. | Xác minh byte/char semantics và test Unicode. |
-| Nghĩ Oracle phân biệt `''` và `NULL` trong `VARCHAR2` | Mất sự phân biệt hoặc vi phạm `NOT NULL`. | Thiết kế contract riêng cho chuỗi rỗng. |
-| Nghĩ SQL Server `TIMESTAMP` là ngày giờ | Thực tế là `ROWVERSION`. | Dùng `DATETIME2`/`DATETIMEOFFSET`. |
-| Nghĩ Oracle `DATE` chỉ có ngày | Thành phần giờ có thể làm dữ liệu khác kỳ vọng. | Chuẩn hóa/ngăn thời gian nếu chỉ cần ngày. |
-| Nghĩ PostgreSQL `TIMESTAMPTZ` lưu original ZoneId | Múi giờ/offset gốc không phải field được giữ lại. | Lưu `ZoneId` riêng nếu nghiệp vụ cần. |
-| Dùng MySQL `TIMESTAMP` như `DATETIME` không conversion | Session timezone có thể đổi giá trị hiển thị. | Chọn semantics và cấu hình session/driver rõ. |
-| Gửi `Instant` trực tiếp bằng `setObject` trên mọi driver | Ánh xạ có thể không được hỗ trợ hoặc khác nghĩa. | Chuyển đổi có chủ đích, test JDBC 4.2 driver. |
-| Assert nanosecond đầy đủ trên cột `TIMESTAMP(6)` | Mất/đổi phần precision; test sai giả định. | Chuẩn hóa precision và kiểm tra rounding. |
-| Chỉ test bằng H2 | SQL thực có thể khác về boolean, collation và date/time. | Chạy contract test trên từng DBMS mục tiêu. |
-| Suy từ tên kiểu trong metadata rằng dữ liệu không bị đổi | Metadata không phản ánh toàn bộ semantics. | Kiểm tra round-trip và constraint thực. |
+| Treating `BOOLEAN` as an identical native type everywhere | MySQL uses a numeric alias; older Oracle uses `NUMBER(1)`. | Define boolean storage and test driver/constraints. |
+| Calling `getBoolean` without `wasNull` | SQL `NULL` can silently become `false`. | Distinguish nullable vs. `NOT NULL`; check `wasNull` immediately. |
+| Assuming `TINYINT` is a signed byte everywhere | SQL Server is 0–255; MySQL has unsigned. | Match Java types to actual ranges. |
+| Assuming `NUMBER(19)` always fits in Java `long` | Values can exceed `Long.MAX_VALUE`. | Constrain values or use larger numeric types. |
+| Using `double` for money | Binary approximation and rounding errors. | `DECIMAL/NUMBER` + `BigDecimal` with explicit scale rules. |
+| Using `BigDecimal.equals` to compare read-back values | Scales may differ despite equal numeric values. | Use `compareTo` when business logic compares numeric value. |
+| Storing code `"00001234"` as an integer | Loses leading zeros. | Store as text with proper validation/collation. |
+| Picking legacy MySQL `utf8` and assuming full Unicode support | Emojis/non-BMP Unicode characters fail to store. | Choose `utf8mb4` when full Unicode is needed. |
+| Using SQL Server `VARCHAR` and assuming it matches `NVARCHAR` | Depends on collation/encoding; characters may corrupt. | Select Unicode types per version and schema. |
+| Treating `String.length()` as byte length for `VARCHAR(n)` | Unexpected truncation or character limits. | Verify byte vs. char semantics and test Unicode. |
+| Assuming Oracle distinguishes `''` from `NULL` in `VARCHAR2` | Loses distinction or violates `NOT NULL`. | Design a separate contract for empty strings. |
+| Thinking SQL Server `TIMESTAMP` is a date/time | It is actually `ROWVERSION`. | Use `DATETIME2`/`DATETIMEOFFSET`. |
+| Thinking Oracle `DATE` has no time component | Stored time parts cause unexpected behavior. | Normalize or prevent time parts if date-only is needed. |
+| Thinking PostgreSQL `TIMESTAMPTZ` stores the original `ZoneId` | Original zone/offset is not retained as a field. | Store `ZoneId` separately if needed. |
+| Treating MySQL `TIMESTAMP` like `DATETIME` without conversion | Session time zone shifts displayed values. | Choose explicit semantics and configure session/driver. |
+| Passing `Instant` directly to `setObject` on every driver | Mapping may be unsupported or vary in semantics. | Convert deliberately and test JDBC 4.2 driver support. |
+| Asserting full nanoseconds on a `TIMESTAMP(6)` column | Precision truncation breaks tests with wrong assumptions. | Normalize precision and test rounding. |
+| Testing only on H2 | Real SQL differs in booleans, collation, and date/time. | Run contract tests against each target DBMS. |
+| Inferring from metadata type names that data is untouched | Metadata does not reveal full semantics. | Run round-trip tests and verify real constraints. |
 
-## 17. Thực hành từng bước
+## 17. Step-by-step exercises
 
-### Bài 1 — Khác biệt boolean
+### Exercise 1 — Boolean differences
 
-1. Tạo bảng cờ nhỏ trên ít nhất hai DBMS test, một bên native `BOOLEAN`/`BIT` và một bên numeric 0/1.
-2. Ghi `true`, `false` và thử `NULL` nếu schema cho phép.
-3. Đọc bằng `getBoolean`/`wasNull` và `getInt`/`wasNull` tùy schema.
-4. Thử ghi giá trị 2 vào cột số dưới môi trường kiểm thử; xác nhận constraint có ngăn được không.
+1. Create a small flag table on at least two test DBMSs—one with native `BOOLEAN`/`BIT` and one with numeric 0/1.
+2. Write `true`, `false`, and test `NULL` if permitted by the schema.
+3. Read using `getBoolean`/`wasNull` and `getInt`/`wasNull` according to schema.
+4. Attempt to insert `2` into the numeric column in a test environment; verify whether the constraint blocks it.
 
-### Bài 2 — Phạm vi số nguyên và decimal
+### Exercise 2 — Integer ranges and decimals
 
-1. Ghi `0`, `Integer.MAX_VALUE` và vài số âm vào cột số phù hợp.
-2. Thử `BIGINT UNSIGNED` hoặc `NUMBER(19,0)` với giá trị ngoài Java `long` trong test riêng, xác nhận hành vi driver và chọn chính sách xử lý.
-3. Ghi `BigDecimal("129.90")`, `BigDecimal("0.01")` và giá trị vượt scale 2.
-4. Kiểm tra `DECIMAL(18,2)` có làm tròn, từ chối hay chuyển đổi thế nào theo DBMS; không cho phép kết quả ngoài hợp đồng nghiệp vụ.
+1. Write `0`, `Integer.MAX_VALUE`, and several negative integers into matching numeric columns.
+2. Test `BIGINT UNSIGNED` or `NUMBER(19,0)` with values outside Java `long` in a separate test, observe driver behavior, and choose a handling policy.
+3. Write `BigDecimal("129.90")`, `BigDecimal("0.01")`, and a value exceeding scale 2.
+4. Verify whether `DECIMAL(18,2)` rounds, rejects, or converts the value per DBMS; never allow results violating the business contract.
 
-### Bài 3 — Tiếng Việt, emoji và collation
+### Exercise 3 — Vietnamese text, emojis, and collation
 
-1. Chèn `"Cà phê ☕"`, `"Đặt hàng 📦"` và `"00001234"` bằng `PreparedStatement.setString`.
-2. Đọc lại bằng `getString` và so sánh chính xác các chuỗi.
-3. Thử hai SKU khác chữ hoa/thường trên collation đã cấu hình.
-4. Với Oracle, kiểm tra trường hợp chuỗi rỗng và SQL `NULL`.
-5. Với văn bản rất dài, thử `getCharacterStream` và đo bộ nhớ khi xử lý.
+1. Insert `"Cà phê ☕"`, `"Đặt hàng 📦"`, and `"00001234"` using `PreparedStatement.setString`.
+2. Read them back with `getString` and assert exact string equality.
+3. Test two SKUs differing only in case under the configured collation.
+4. On Oracle, test empty strings vs. SQL `NULL`.
+5. For very long text, try `getCharacterStream` and observe memory usage while processing.
 
-### Bài 4 — Đối chiếu DATE và TIMESTAMP
+### Exercise 4 — Comparing DATE and TIMESTAMP
 
-1. Chọn ngày lịch `2026-12-20` và một `Instant` có microsecond.
-2. Ghi/đọc `LocalDate` và timestamp UTC-naive theo quy ước phần 10.
-3. Trên Oracle, quan sát `DATE` thực sự có thành phần giờ khi dùng các thao tác SQL thích hợp.
-4. Trên SQL Server, phân biệt `DATETIME2` với `ROWVERSION`.
-5. Thay đổi timezone session/test có kiểm soát, xác nhận dữ liệu không bị dịch chuyển ngoài quy ước.
+1. Pick calendar date `2026-12-20` and an `Instant` with microseconds.
+2. Write and read `LocalDate` and UTC-naive timestamps per Section 10.
+3. On Oracle, observe via appropriate SQL queries that `DATE` actually holds a time component.
+4. On SQL Server, distinguish `DATETIME2` from `ROWVERSION`.
+5. Change session/test time zones in a controlled manner and confirm stored data does not drift unexpectedly.
 
-### Bài 5 — Kiểm chứng metadata
+### Exercise 5 — Verifying metadata
 
-1. Chạy `printColumnTypes(...)` với bốn biến thể bảng.
-2. Ghi các giá trị `getColumnType`, `getColumnTypeName`, precision, scale và nullable.
-3. So sánh kiểu của `enabled` và `created_at_utc` theo driver.
-4. Giải thích vì sao metadata không thể tự chứng minh emoji/precision/timezone vẫn bảo toàn.
+1. Run `printColumnTypes(...)` against all four table variants.
+2. Record `getColumnType`, `getColumnTypeName`, precision, scale, and nullable values.
+3. Compare reported types for `enabled` and `created_at_utc` across drivers.
+4. Explain why metadata alone cannot prove emojis, precision, or time zones are preserved.
 
-### Bài 6 — Kiểm thử contract ở nhiều DBMS
+### Exercise 6 — Multi-DBMS contract testing
 
-1. Dựng schema tương ứng bằng migration của từng DBMS test.
-2. Chạy cùng `PortableRecordContractTest` với cấu hình boolean adapter đúng.
-3. Thêm test âm: label rỗng, boolean numeric ngoài 0/1, amount vượt precision/scale.
-4. Không đánh đồng lỗi không tương thích schema với lỗi nghiệp vụ.
-5. Ghi DBMS version, JDBC driver version và session timezone/charset quan trọng vào báo cáo test.
+1. Provision each schema via migrations on each test DBMS.
+2. Run the same `PortableRecordContractTest` with the appropriate boolean adapter configuration.
+3. Add negative tests: empty label, numeric boolean outside 0/1, amount exceeding precision/scale.
+4. Do not conflate schema incompatibility errors with business validation errors.
+5. Include DBMS version, JDBC driver version, and critical session time zone/charset settings in test reports.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Vì sao JDBC dùng cùng `PreparedStatement` nhưng không có một DDL kiểu boolean chạy giống nhau trên mọi hệ?**
+**1. Why does JDBC use the same `PreparedStatement` yet lack a single boolean column DDL that works identically everywhere?**
 
-Vì JDBC chuẩn hóa API truy cập và chuyển giá trị, còn kiểu cột SQL và semantics do DBMS quyết định. PostgreSQL có `BOOLEAN`, SQL Server dùng `BIT`, MySQL dùng alias số, còn Oracle cũ thường dùng `NUMBER(1)`.
+Because JDBC standardizes access APIs and value transfer, while SQL column types and semantics are determined by the DBMS. PostgreSQL has `BOOLEAN`, SQL Server uses `BIT`, MySQL uses a numeric alias, and older Oracle commonly uses `NUMBER(1)`.
 
-**2. Với SQL `NULL`, `rs.getBoolean(...)` trả gì và làm sao phát hiện?**
+**2. For SQL `NULL`, what does `rs.getBoolean(...)` return and how do you detect it?**
 
-Getter primitive có thể trả `false`; gọi `rs.wasNull()` ngay sau getter để biết giá trị SQL thật có `NULL` hay không.
+Primitive getters return `false`; call `rs.wasNull()` immediately after the getter to determine whether the actual SQL value was `NULL`.
 
-**3. Vì sao không nên dùng `double` cho số tiền `DECIMAL(18,2)`?**
+**3. Why shouldn't you use `double` for a `DECIMAL(18,2)` monetary amount?**
 
-Vì floating point nhị phân có thể xấp xỉ nhiều số thập phân. `BigDecimal` cho phép biểu diễn chính xác và quy định scale/rounding rõ ràng.
+Because binary floating-point numbers approximate many decimal fractions. `BigDecimal` provides exact representation and explicit scale/rounding control.
 
-**4. Nếu cột là `NUMBER(19,0)`, có chắc `getLong()` an toàn cho mọi giá trị không?**
+**4. If a column is `NUMBER(19,0)`, is `getLong()` guaranteed safe for every value?**
 
-Không. Miền giá trị của số thập phân 19 chữ số có thể lớn hơn phạm vi `long` có dấu. Cần giới hạn dữ liệu hoặc chọn loại Java/driver mapping khác.
+No. The range of a 19-digit decimal number can exceed signed `long`. Either constrain the data or choose another Java/driver mapping.
 
-**5. Vì sao mã `"00001234"` nên lưu dưới dạng chuỗi?**
+**5. Why should a code like `"00001234"` be stored as a string?**
 
-Vì đây là **định danh có định dạng**, không phải đại lượng dùng để tính toán. Chuyển sang số sẽ mất các số 0 đầu.
+Because it is a **formatted identifier**, not an arithmetic quantity. Converting to a number strips leading zeros.
 
-**6. SQL Server `TIMESTAMP` và PostgreSQL `TIMESTAMP` có cùng ý nghĩa không?**
+**6. Do SQL Server `TIMESTAMP` and PostgreSQL `TIMESTAMP` mean the same thing?**
 
-Không. `TIMESTAMP` SQL Server là `ROWVERSION`, còn PostgreSQL `TIMESTAMP` là kiểu ngày giờ.
+No. SQL Server `TIMESTAMP` is `ROWVERSION`, whereas PostgreSQL `TIMESTAMP` is a date-time type.
 
-**7. Vì sao Oracle `DATE` có thể gây bất ngờ khi ánh xạ sang `LocalDate`?**
+**7. Why can Oracle `DATE` cause surprises when mapped to `LocalDate`?**
 
-Vì Oracle `DATE` còn lưu giờ/phút/giây; đọc thành `LocalDate` có thể bỏ thành phần thời gian mà dữ liệu đang chứa.
+Because Oracle `DATE` also stores hours, minutes, and seconds; reading it as `LocalDate` may discard time components present in the data.
 
-**8. `TIMESTAMPTZ` có lưu nguyên `ZoneId` như `Asia/Ho_Chi_Minh` không?**
+**8. Does `TIMESTAMPTZ` store the original `ZoneId` such as `Asia/Ho_Chi_Minh`?**
 
-Không. PostgreSQL biểu diễn instant và không bảo toàn tên timezone gốc như một field riêng. Nếu cần thông tin vùng ban đầu, lưu thêm `ZoneId`.
+No. PostgreSQL stores an instant and does not preserve the original time zone name as a separate field. Store `ZoneId` separately if the original zone is required.
 
-**9. Tại sao timestamp UTC-naive là một quy ước, không phải tính năng bảo đảm của cột?**
+**9. Why is a UTC-naive timestamp a convention rather than a column-enforced guarantee?**
 
-Vì `TIMESTAMP`/`DATETIME` không timezone chỉ lưu ngày-giờ. Nếu một đường ghi chèn giờ địa phương, DBMS không thể tự nhận ra nó vi phạm quy ước UTC.
+Because time-zone-less `TIMESTAMP`/`DATETIME` columns simply store date-time fields. If a writer inserts local time, the DBMS cannot automatically detect that the UTC convention was violated.
 
-**10. Vì sao test trên H2 chưa đủ cho ứng dụng triển khai đa DBMS?**
+**10. Why are tests on H2 insufficient for a multi-DBMS application?**
 
-Vì driver, kiểu boolean, encoding/collation, ràng buộc, precision và temporal conversion có thể khác PostgreSQL/MySQL/SQL Server/Oracle.
+Because drivers, boolean types, encodings/collations, constraints, precision, and temporal conversions can differ from PostgreSQL, MySQL, SQL Server, and Oracle.
 
-## 19. Checklist áp dụng khi thiết kế đa hệ quản trị
+## 19. Multi-DBMS design checklist
 
-- Đã mô tả **ý nghĩa nghiệp vụ** của từng field trước khi chọn SQL type?
-- Boolean dùng native `BOOLEAN/BIT` hay numeric 0/1, có xử lý `NULL` và constraint đúng không?
-- Số nguyên có nằm trong phạm vi kiểu Java; đã xem xét signed/unsigned và Oracle `NUMBER(p,0)`?
-- Số tiền dùng `DECIMAL/NUMERIC/NUMBER` + `BigDecimal` với precision/scale và rounding rõ ràng?
-- Mã định danh có số 0 đầu được lưu dưới dạng văn bản, không ép thành số?
-- Charset, Unicode, `VARCHAR/NVARCHAR/VARCHAR2`, ngữ nghĩa byte/char và collation đã được xác minh?
-- Có phân biệt chuỗi rỗng và `NULL` theo hành vi Oracle nếu hỗ trợ Oracle?
-- `LocalDate`, `LocalDateTime`, `Instant` và `OffsetDateTime` được dùng theo **đúng ý nghĩa** chứ không chỉ vì driver trả được?
-- Có tránh `TIMESTAMP` của SQL Server cho thời gian và hiểu `DATE` của Oracle chứa giờ?
-- Với instant, có chọn rõ kiểu timezone-aware theo DBMS **hoặc** quy ước UTC-naive được mọi đường ghi tuân thủ?
-- Precision microsecond/nanosecond, khoảng `[start, end)` và ngày có DST đã được xử lý/test?
-- `setObject/getObject` Java Time có được driver hỗ trợ, đã có fallback khi cần?
-- SQL được bind bằng `PreparedStatement`, không ghép dữ liệu người dùng vào câu lệnh?
-- Metadata được dùng để kiểm tra schema nhưng **không thay thế** round-trip test?
-- Đã chạy migration và kiểm thử hợp đồng với đúng **DBMS, driver, phiên bản và cấu hình encoding/timezone** sẽ triển khai?
+- Did you document each field's **business meaning** before picking its SQL type?
+- Does boolean storage use native `BOOLEAN/BIT` or numeric 0/1 with proper `NULL` handling and constraints?
+- Do integers fit Java type ranges, accounting for signedness and Oracle `NUMBER(p,0)`?
+- Are monetary amounts stored with `DECIMAL/NUMERIC/NUMBER` + `BigDecimal` and explicit precision/scale/rounding rules?
+- Are identifiers with leading zeros stored as text rather than coerced into numbers?
+- Have charset, Unicode, `VARCHAR/NVARCHAR/VARCHAR2`, byte/char length semantics, and collation been verified?
+- Are empty strings and `NULL` handled according to Oracle behavior if Oracle is supported?
+- Are `LocalDate`, `LocalDateTime`, `Instant`, and `OffsetDateTime` used according to their **exact semantics**, not merely because a driver accepts them?
+- Have you avoided SQL Server `TIMESTAMP` for time values and accounted for the time component in Oracle `DATE`?
+- For instants, have you explicitly chosen either DBMS time-zone-aware types **or** a UTC-naive convention followed by every writer?
+- Have microsecond/nanosecond precision, `[start, end)` intervals, and DST dates been handled and tested?
+- Does the driver support `java.time` `setObject/getObject`, with fallbacks if needed?
+- Is SQL bound via `PreparedStatement` without concatenating user data into statements?
+- Is metadata used for schema inspection **without replacing** round-trip tests?
+- Have migrations and contract tests run against the exact **DBMS, driver, version, and encoding/time-zone configuration** used in production?
 
-**Ghi nhớ:** Khi hỗ trợ nhiều hệ quản trị qua **JDBC**, điều cần giữ bất biến là **ý nghĩa dữ liệu**, không phải tên kiểu SQL. Boolean có thể là `BOOLEAN`, `BIT` hoặc quy ước 0/1; số tiền cần `BigDecimal` và số thập phân chính xác; văn bản cần charset/collation và xử lý Unicode phù hợp; thời gian cần phân biệt ngày lịch, giờ địa phương và instant. Dùng `PreparedStatement` để bind, `ResultSet` để đọc, adapter nhỏ cho khác biệt driver/schema và **kiểm thử round-trip trên từng DBMS thực tế** để tránh lỗi chuyển kiểu âm thầm.
+**Remember:** When supporting multiple DBMSs through **JDBC**, what must remain invariant is **data meaning**, not SQL type names. Booleans can be `BOOLEAN`, `BIT`, or 0/1; money requires `BigDecimal` and exact decimals; text requires proper charsets, collations, and Unicode handling; and temporal values require distinguishing calendar dates, local wall-clock times, and instants. Bind with `PreparedStatement`, read with `ResultSet`, isolate driver/schema differences behind small adapters, and **run round-trip tests on each real DBMS** to prevent silent type-conversion bugs.

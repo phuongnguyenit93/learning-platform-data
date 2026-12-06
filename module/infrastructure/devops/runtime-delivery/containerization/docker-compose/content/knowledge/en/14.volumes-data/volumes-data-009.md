@@ -1,38 +1,38 @@
-# Hiểu vòng đời external volume và trách nhiệm dọn dẹp của người quản trị
+# Understanding External Volume Lifecycles and Administrator Cleanup Responsibilities
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Docker Compose, khai báo `volumes` giúp container lưu dữ liệu ra ngoài lớp filesystem có thể mất khi container bị thay thế. Nhưng **không phải mọi volume trong `compose.yaml` đều do Compose tạo và xóa**.
+In Docker Compose, declaring `volumes` helps containers persist data outside the filesystem layer that is lost when containers are replaced. However, **not every volume in `compose.yaml` is created and deleted by Compose**.
 
-Khi cấu hình một volume là `external: true`, bạn tuyên bố rằng volume đã được một hệ thống hoặc người quản trị tạo và quản lý **bên ngoài vòng đời project Compose hiện tại**. Compose chỉ tìm và gắn volume đó vào container. Đây là lựa chọn hữu ích cho database cần giữ dữ liệu qua nhiều lần triển khai, bộ dữ liệu dùng chung có kiểm soát hoặc nguồn lưu trữ do nền tảng cấp phát trước. Đồng thời, nó tạo ra một ranh giới trách nhiệm rất quan trọng: **dừng hoặc xóa stack không có nghĩa người quản trị đã sao lưu, hủy hay dọn dẹp volume**.
+When configuring a volume with `external: true`, you declare that the volume was created and is managed by a system or administrator **outside the current Compose project's lifecycle**. Compose only locates and mounts that volume into containers. This is a valuable option for databases whose data must survive across deployments, controlled shared datasets, or platform-provisioned storage. At the same time, it draws a critical boundary of responsibility: **stopping or removing a stack does not mean an administrator has backed up, destroyed, or cleaned up the volume**.
 
-Bài thuộc chương **Volume và dữ liệu** trong module Docker Compose. Sau bài này, bạn có thể:
+This lesson belongs to the **Volumes and Data** chapter in the Docker Compose module. After this lesson, you will be able to:
 
-- Phân biệt **named volume do Compose quản lý**, **external named volume**, **anonymous volume** và **bind mount** theo quyền tạo/xóa và vòng đời dữ liệu.
-- Khai báo `external: true` cùng `name`, hiểu vì sao phải tạo volume trước khi chạy `docker compose up`.
-- Dự đoán tác động của `up`, `stop`, `down` và `down -v` lên volume external.
-- Chứng minh dữ liệu vẫn tồn tại sau khi xóa container và network bằng một lab tự chứa.
-- Kiểm tra volume thật với `docker volume ls`, `docker volume inspect` và container còn tham chiếu đến volume.
-- Đề xuất quy trình bàn giao quyền sở hữu, sao lưu, kiểm chứng khôi phục, phân quyền, giám sát và xóa volume an toàn.
-- Nhận diện rủi ro của `docker volume rm`, `docker volume prune`, `docker system prune`, tên volume dùng chung và cấu hình Docker context sai.
+- Distinguish **Compose-managed named volumes**, **external named volumes**, **anonymous volumes**, and **bind mounts** by creation/deletion authority and data lifecycle.
+- Declare `external: true` with `name` and explain why the volume must be created before running `docker compose up`.
+- Predict the impact of `up`, `stop`, `down`, and `down -v` on external volumes.
+- Demonstrate via a self-contained lab that data persists after containers and networks are removed.
+- Inspect live volumes with `docker volume ls`, `docker volume inspect`, and containers still referencing the volume.
+- Propose workflows for ownership handoff, backups, restore verification, access control, monitoring, and safe volume deletion.
+- Identify risks from `docker volume rm`, `docker volume prune`, `docker system prune`, shared volume names, and wrong Docker contexts.
 
-> Bối cảnh áp dụng: stack phát triển hoặc kiểm thử tích hợp có nhiều container, service, network, environment, healthcheck, secret và dữ liệu bền vững. Ví dụ hướng đến Docker Compose v2 trên Docker Engine hỗ trợ named volumes; chi tiết driver, plugin lưu trữ hoặc môi trường CI có thể khác, cần kiểm tra ở hạ tầng thực tế.
+> Application context: multi-container development or integration testing stacks with services, networks, environment variables, healthchecks, secrets, and persistent data. Examples target Docker Compose v2 on a Docker Engine supporting named volumes; driver details, storage plugins, or CI environments may vary and should be verified on target infrastructure.
 
-## 1. Volume và vấn đề sở hữu dữ liệu
+## 1. Volumes and the Question of Data Ownership
 
-Một container có filesystem có thể ghi, nhưng lớp ghi gắn với vòng đời của **container instance**. Khi container bị xóa, dữ liệu chỉ nằm trong lớp ghi đó có thể mất. Với database, điều này là không chấp nhận được: việc tạo lại image, thay đổi environment hay chạy `docker compose up -d` không được làm mất bản ghi.
+A container has a writable filesystem, yet that writable layer is tied to the lifecycle of a **container instance**. When the container is removed, data sitting solely in that writable layer can be lost. For databases, this is unacceptable: rebuilding images, updating environment variables, or running `docker compose up -d` must never wipe records.
 
-Named volume giải quyết nhu cầu lưu dữ liệu độc lập với container:
+Named volumes solve container-independent persistence:
 
 ~~~mermaid
 flowchart LR
     A["Compose project<br/>service db"] -->|"mount"| B["Container db<br/>/var/lib/mysql"]
-    B -->|"lưu dữ liệu"| V["Docker volume<br/>dữ liệu bền vững"]
-    C["Container db mới<br/>sau recreate"] -->|"mount lại"| V
-    D["docker compose down<br/>xóa container/network"] -.->|"không tự xóa data"| V
+    B -->|"writes data"| V["Docker volume<br/>persistent data"]
+    C["New container db<br/>after recreate"] -->|"remounts"| V
+    D["docker compose down<br/>removes container/network"] -.->|"does not delete data"| V
 ~~~
 
-Tuy nhiên, **dữ liệu tồn tại lâu hơn container** chưa nói ai chịu trách nhiệm xóa. Có hai kiểu named volume thường gặp:
+However, **data outliving containers** does not specify who is responsible for deleting it. Two common types of named volumes exist:
 
 ~~~yaml
 # Compose-managed named volume
@@ -48,22 +48,22 @@ volumes:
     name: organization_dev_db_data
 ~~~
 
-Cùng là named volume, nhưng cách Compose quản lý khác nhau. Ở trường hợp đầu, Compose có thể tạo volume nếu chưa có; ở trường hợp sau, Compose **đòi volume đã tồn tại** và không tự tạo volume mới khi `up`.
+Both are named volumes, yet Compose manages them differently. In the first case, Compose can create the volume if missing; in the second, Compose **requires the volume to already exist** and will not create a new one on `up`.
 
-### Bốn loại lưu trữ cần phân biệt
+### Four Storage Types to Distinguish
 
-| Kiểu lưu trữ | Khai báo điển hình | Ai tạo/cấp phát? | Tác động quan trọng |
+| Storage type | Typical declaration | Who creates/provisions it? | Key impact |
 |---|---|---|---|
-| Named volume do Compose quản lý | Top-level `volumes: {db_data:}` và service mount `db_data:/data` | Compose/Docker khi dựng project, nếu chưa tồn tại | `down` thường giữ; `down -v` có thể xóa volume khai báo này. |
-| **External named volume** | `db_data: {external: true, name: organization_dev_db_data}` | Quản trị viên, script hạ tầng hoặc hệ thống khác tạo trước | Compose chỉ gắn volume; `down -v` không xóa volume external đó. |
-| Anonymous volume | Service mount đường dẫn đích mà không đặt tên nguồn, hoặc image định nghĩa `VOLUME` | Docker cấp phát cho container | Dễ phát sinh volume không có tên dễ nhớ; `down -v` có thể xóa anonymous volumes gắn vào các container được xử lý. |
-| Bind mount | `./data:/data` hoặc một đường dẫn host | Phụ thuộc filesystem host/path đã có, quyền và cách tạo path | Compose không sở hữu vòng đời thư mục host như Docker volume; dọn file phải do người quản trị quyết định. |
+| Compose-managed named volume | Top-level `volumes: {db_data:}` and service mount `db_data:/data` | Compose/Docker on stack bring-up, if missing | `down` normally keeps it; `down -v` can delete this declared volume. |
+| **External named volume** | `db_data: {external: true, name: organization_dev_db_data}` | Pre-created by an admin, infra script, or external system | Compose only mounts it; `down -v` does not delete that external volume. |
+| Anonymous volume | Service mounts a target path without a source name, or image defines `VOLUME` | Allocated by Docker for the container | Easily generates unmemorable volume names; `down -v` can delete anonymous volumes attached to handled containers. |
+| Bind mount | `./data:/data` or another host path | Depends on existing host filesystem/path, permissions, and path creation | Compose does not own host directory lifecycles like Docker volumes; file cleanup is an admin decision. |
 
-**Lưu ý:** `external: true` không phải là một kiểu driver lưu trữ mới và cũng không tự kích hoạt snapshot, mã hóa, backup hay chính sách chống xóa. Đó là **tuyên bố vòng đời ở mức Compose**.
+**Note:** `external: true` is not a new storage driver type and does not enable snapshots, encryption, backups, or deletion protection by itself. It is a **Compose-level lifecycle declaration**.
 
-## 2. Điều gì thay đổi khi khai báo `external: true`?
+## 2. What Changes When Declaring `external: true`?
 
-Xem mẫu:
+Examine this example:
 
 ~~~yaml
 services:
@@ -78,16 +78,16 @@ volumes:
     name: organization_dev_db_data
 ~~~
 
-Có hai tên khác nhau:
+There are two distinct names:
 
-- `db_data` là **khóa logic** để service trong file Compose tham chiếu đến volume.
-- `organization_dev_db_data` là **tên thật của Docker volume** mà Compose phải tìm trong Docker Engine đang kết nối.
+- `db_data` is the **logical key** used by services in the Compose file to reference the volume.
+- `organization_dev_db_data` is the **actual Docker volume name** Compose must look up on the connected Docker Engine.
 
-Khi chạy `docker compose up -d`, Compose sẽ tìm volume có tên thật `organization_dev_db_data`. Nếu volume chưa tồn tại, quá trình tạo service thất bại ở bước tìm/mount volume, thay vì tự tạo một volume có nội dung rỗng dưới tên khác.
+When running `docker compose up -d`, Compose searches for a volume physically named `organization_dev_db_data`. If the volume does not exist yet, service creation fails at the volume lookup/mount step rather than silently creating an empty volume under another name.
 
-### Vì sao `name` quan trọng?
+### Why Does `name` Matter?
 
-Compose thường thêm tiền tố project vào tên tài nguyên mà nó tự quản lý, ví dụ volume `myproject_db_data`. Nhưng với:
+Compose normally prepends the project name to resources it manages itself, such as `myproject_db_data`. Yet with:
 
 ~~~yaml
 volumes:
@@ -96,9 +96,9 @@ volumes:
     name: organization_dev_db_data
 ~~~
 
-Compose dùng tên thật `organization_dev_db_data` **nguyên vẹn**, không tự thêm tiền tố project. Điều này cho phép một project khác tham chiếu cùng volume nếu người quản trị chủ động cấu hình như vậy.
+Compose uses `organization_dev_db_data` **verbatim**, without prepending any project prefix. This lets another project reference the exact same volume when administrators intentionally configure it that way.
 
-Có thể nội suy tên từ nguồn biến Compose:
+You can also interpolate the name from Compose variables:
 
 ~~~yaml
 volumes:
@@ -107,32 +107,32 @@ volumes:
     name: "${EXTERNAL_DB_VOLUME:?Set EXTERNAL_DB_VOLUME}"
 ~~~
 
-Cú pháp `:?` yêu cầu biến phải được đặt và không rỗng. Cách này hữu ích khi CI/dev/prod sử dụng các volume khác nhau, nhưng phải quản lý nguồn biến thật cẩn thận: **chọn sai tên có thể khiến ứng dụng mount nhầm dữ liệu của môi trường khác**.
+The `:?` syntax requires the variable to be set and non-empty. This is useful when CI/dev/prod target different volumes, though variable sources must be carefully controlled: **selecting the wrong name can mount another environment's data by mistake**.
 
-### `name` đơn thuần không biến volume thành external
+### `name` Alone Does Not Make a Volume External
 
-Hai khai báo không tương đương:
+These two declarations are not equivalent:
 
 ~~~yaml
-# Có tên volume cố định nhưng Compose vẫn quản lý vòng đời
+# Fixed volume name, yet Compose still manages its lifecycle
 volumes:
   db_data:
     name: organization_dev_db_data
 ~~~
 
 ~~~yaml
-# Volume có tên cố định VÀ nằm ngoài vòng đời quản lý của Compose
+# Fixed volume name AND outside Compose lifecycle management
 volumes:
   db_data:
     name: organization_dev_db_data
     external: true
 ~~~
 
-Ở bản thứ nhất, Compose có thể tạo volume nếu cần và có thể xem nó là volume thuộc mô hình quản lý để xóa khi dùng `down -v`. **Không dựa vào `name` để bảo vệ dữ liệu**. Chính `external: true` mới chỉ ra rằng Compose không được tạo/xóa volume đó theo vòng đời project.
+In the first form, Compose can create the volume if needed and treats it as a model-managed volume eligible for deletion on `down -v`. **Never rely on `name` alone to protect data.** Only `external: true` declares that Compose must not create or delete that volume as part of the project lifecycle.
 
-### Không trộn driver/options quản lý với `external: true`
+### Do Not Mix Driver/Management Options with `external: true`
 
-Nếu volume đã do một hệ thống khác cấp phát, phần top-level external nên tập trung vào **tham chiếu**:
+When a volume is provisioned by another system, the top-level external block should focus strictly on **referencing** it:
 
 ~~~yaml
 volumes:
@@ -141,52 +141,52 @@ volumes:
     name: organization_shared_data
 ~~~
 
-Khi `external: true`, Compose Specification chỉ chấp nhận các thông tin phù hợp với tham chiếu volume external (điển hình là `name`); các trường quản lý tạo volume như `driver`, `driver_opts` hoặc `labels` không phải nơi cấu hình volume ấy. Hãy cấp phát bằng Docker CLI, plugin/driver lưu trữ hoặc công cụ hạ tầng được tổ chức cho phép **trước** khi Compose sử dụng.
+When `external: true` is set, the Compose Specification accepts only properties valid for referencing an external volume (typically `name`); creation-time fields such as `driver`, `driver_opts`, or `labels` do not belong there. Provision it via Docker CLI, storage plugin/driver, or approved infrastructure tooling **before** Compose uses it.
 
-## 3. Bảng vòng đời: `up`, `down`, `down -v` và lệnh Docker
+## 3. Lifecycle Matrix: `up`, `down`, `down -v`, and Docker CLI
 
-Đây là bảng cần nhớ khi vận hành dữ liệu:
+Keep this table handy when operating stateful stacks:
 
-| Hành động | Named volume do Compose quản lý | External volume |
+| Action | Compose-managed named volume | External volume |
 |---|---|---|
-| `docker compose config -q` | Kiểm tra cấu hình, không tạo volume | Kiểm tra cấu hình, không tạo volume; không thay cho kiểm tra tồn tại thực tế. |
-| `docker compose up -d` | Có thể tự tạo volume chưa tồn tại và mount vào container | Cần volume đã tồn tại; Compose tìm rồi mount. |
-| `docker compose stop` | Dừng container, không xóa volume | Dừng container, không xóa volume. |
-| `docker compose start` | Khởi động container có sẵn, dùng lại mount | Dùng lại volume external đã gắn, nếu còn hợp lệ. |
-| `docker compose down` | Xóa container/network của project; **thường giữ named volume** | Xóa container/network của project; **giữ external volume**. |
-| `docker compose down -v` | Xóa các named volume được khai báo trong mô hình do Compose quản lý và anonymous volumes liên quan | **Không xóa external volume** được đánh dấu đúng trong mô hình. |
-| `docker volume rm NAME` | Docker CLI xóa volume nếu đủ điều kiện và không đang được sử dụng | **Vẫn có thể xóa** nếu đủ điều kiện: Compose external không phải khóa chống xóa. |
-| `docker volume prune` hoặc lệnh prune tương tự | Có thể ảnh hưởng volume không sử dụng tùy lệnh/cờ/Engine | Cũng có thể ảnh hưởng **external volume đang không được container nào tham chiếu**; phải kiểm tra đúng lệnh/cờ. |
+| `docker compose config -q` | Validates config, creates no volume | Validates config, creates no volume; does not verify runtime existence. |
+| `docker compose up -d` | Can auto-create missing volume and mount into container | Requires volume to exist; Compose looks up and mounts it. |
+| `docker compose stop` | Stops container, does not delete volume | Stops container, does not delete volume. |
+| `docker compose start` | Starts existing container, reuses mount | Reuses attached external volume if still valid. |
+| `docker compose down` | Removes project containers/networks; **usually keeps named volume** | Removes project containers/networks; **keeps external volume**. |
+| `docker compose down -v` | Deletes Compose-managed named volumes declared in model and related anonymous volumes | **Does not delete external volume** properly flagged in the model. |
+| `docker volume rm NAME` | Docker CLI deletes volume if eligible and unused | **Can still delete it** if eligible: Compose `external` is not a deletion lock. |
+| `docker volume prune` or similar prune commands | Can affect unused volumes depending on command/flags/Engine | Can also affect **external volumes currently referenced by no containers**; check exact command/flags. |
 
-**Kết luận cần phân biệt hai tầng:** `external: true` bảo vệ volume khỏi **quy tắc dọn dẹp của chính lệnh Compose `down -v`**. Nó không cấm quản trị viên hoặc công cụ Docker khác thực hiện `docker volume rm`, prune, xóa plugin backend hay xóa dữ liệu tại hệ thống lưu trữ.
+**Distinguish two layers:** `external: true` protects the volume from **Compose's own `down -v` cleanup rule**. It does not stop administrators or other Docker tools from running `docker volume rm`, pruning, deleting backend storage, or erasing data directly in the storage system.
 
-> Với phiên bản Docker mới, `docker volume prune` có thể mặc định chỉ xử lý anonymous volumes; tùy chọn `--all` có thể mở rộng tới unused named volumes. Không giả định một lệnh prune có hành vi giống nhau trên mọi phiên bản. Trước khi chạy bất cứ lệnh prune nào ở môi trường có dữ liệu quan trọng, đọc `docker volume prune --help`, xác định các đối tượng bị nhắm tới và tuân thủ chính sách giữ dữ liệu.
+> In newer Docker versions, `docker volume prune` may target anonymous volumes by default, while `--all` can expand to unused named volumes. Never assume a prune command behaves identically across all versions. Before running any prune command in an environment with important data, read `docker volume prune --help`, check which objects are targeted, and follow data retention policies.
 
-## 4. Lab an toàn: tự tạo volume, dùng bằng Compose, xóa stack nhưng giữ dữ liệu
+## 4. Safe Lab: Pre-Create a Volume, Use It in Compose, Remove Stack While Keeping Data
 
-Bài thực hành dùng **volume demo** do bạn chủ động tạo trước. Không dùng tên volume đang chứa database thật hoặc tài nguyên được người khác sử dụng.
+This lab uses a **demo volume** you explicitly create first. Never use a volume name holding a real database or used by someone else.
 
-### 4.1. Mục tiêu lab
+### 4.1. Lab Objectives
 
-1. Tạo một named volume bằng Docker CLI.
-2. Cho Compose sử dụng volume đó ở service HTTP.
-3. Ghi dữ liệu vào volume, đọc được bằng HTTP và một container kiểm tra chỉ đọc.
-4. Chạy `docker compose down -v` rồi xác nhận volume **vẫn tồn tại**.
-5. Chạy lại project và xác nhận file cũ vẫn có nội dung.
-6. Chỉ sau khi kiểm tra đúng tài nguyên demo, thực hiện dọn dẹp thủ công có kiểm soát.
+1. Create a named volume using the Docker CLI.
+2. Have Compose use that volume in an HTTP service.
+3. Write data into the volume and read it via HTTP and a read-only audit container.
+4. Run `docker compose down -v` and verify the volume **still exists**.
+5. Bring the project back up and confirm the old file retains its content.
+6. Only after confirming the exact demo resource, perform controlled manual cleanup.
 
-Cấu trúc:
+Directory structure:
 
 ~~~text
 external-volume-lab/
 └── compose.yaml
 ~~~
 
-Không cần file database hay secret thật; bài tập tập trung vào trách nhiệm quản lý vòng đời volume. Để minh họa service, mạng và healthcheck, ta dùng Python HTTP server cùng một service `auditor` chạy một lần.
+No database or real secrets are needed; this exercise focuses on volume lifecycle ownership. To illustrate services, networking, and healthchecks, we use Python's HTTP server alongside a one-off `auditor` service.
 
-### 4.2. Tạo volume **bên ngoài Compose**
+### 4.2. Create the Volume **Outside Compose**
 
-Từ shell kết nối đúng Docker Engine:
+From a shell connected to the right Docker Engine:
 
 ~~~bash
 docker volume create \
@@ -195,20 +195,20 @@ docker volume create \
   demo_compose_external_state
 ~~~
 
-Đây là thao tác **cấp phát**. Các label giúp mô tả mục đích và chủ sở hữu để quản trị dễ hơn, nhưng không tự ngăn xóa hoặc bảo đảm dữ liệu an toàn.
+This is **provisioning**. Labels document purpose and ownership to ease administration, though they do not prevent deletion or guarantee data safety.
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker volume inspect demo_compose_external_state
 docker volume ls
 ~~~
 
-Kết quả `inspect` thường có `Name`, `Driver`, `Mountpoint`, `Labels`, `Options` và thông tin khác tùy Engine/driver. `Mountpoint` là vị trí ở **máy đang chạy Docker daemon** hoặc backend lưu trữ; trên Docker Desktop, remote daemon hay volume plugin, không nhất thiết là một thư mục host bạn có thể mở trực tiếp.
+`inspect` output typically shows `Name`, `Driver`, `Mountpoint`, `Labels`, `Options`, and other Engine/driver details. `Mountpoint` is a path on the **Docker daemon host** or storage backend; on Docker Desktop, remote daemons, or volume plugins, it is not necessarily a host directory you can open directly.
 
-**Không xóa hoặc sửa trực tiếp nội dung ở đường dẫn `Mountpoint` bằng thao tác filesystem ngoài quy trình hỗ trợ của driver.** Làm vậy có thể làm hỏng dữ liệu, bypass phân quyền hoặc gây bất nhất với container.
+**Never delete or edit contents at `Mountpoint` via out-of-band filesystem operations.** Doing so can corrupt data, bypass permissions, or desynchronize container views.
 
-### 4.3. Khai báo `compose.yaml`
+### 4.3. Declare `compose.yaml`
 
 ~~~yaml
 name: external-volume-lab
@@ -256,17 +256,17 @@ volumes:
     name: "${EXTERNAL_VOLUME_NAME:-demo_compose_external_state}"
 ~~~
 
-Cần đọc đúng cấu hình:
+Read the configuration carefully:
 
-- `shared_state` là **tên logic** trong Compose. Cả `web` và `auditor` tham chiếu chung một volume thật.
-- `external: true` yêu cầu Compose **không tự tạo/xóa** volume này.
-- `name` chọn volume thật `demo_compose_external_state` khi không có `EXTERNAL_VOLUME_NAME` được cung cấp.
-- `web` mount volume vào `/srv`, nơi Python HTTP server đọc nội dung.
-- `auditor` mount cùng volume vào `/data` với `read_only: true` để kiểm tra mà không chủ động ghi dữ liệu. Mount read-only hạn chế ghi từ container này, nhưng **không phải biện pháp mã hóa hay quyền truy cập dữ liệu**.
-- `profiles: ["tools"]` làm `auditor` không cần chạy thường trực. Gọi `docker compose run --rm -T auditor` sẽ chạy riêng service được chỉ định dù thuộc profile chưa bật.
-- `labnet` tạo network cho service khi cần, còn `healthcheck` kiểm tra HTTP server có trả phản hồi từ loopback trong container. Network và healthcheck không quyết định vòng đời của external volume.
+- `shared_state` is Compose's **logical name**. Both `web` and `auditor` reference the same physical volume.
+- `external: true` instructs Compose **not to create or delete** this volume.
+- `name` selects physical volume `demo_compose_external_state` when `EXTERNAL_VOLUME_NAME` is unset.
+- `web` mounts the volume at `/srv`, where the Python HTTP server serves files.
+- `auditor` mounts the same volume at `/data` with `read_only: true` to inspect without writing. A read-only mount restricts writes from this container, yet **is not encryption or sensitive-data access control**.
+- `profiles: ["tools"]` keeps `auditor` from running continuously. Calling `docker compose run --rm -T auditor` executes the named service even when its profile is inactive.
+- `labnet` provides service networking when needed, while `healthcheck` probes whether the HTTP server responds on loopback inside the container. Networks and healthchecks do not govern external volume lifecycles.
 
-### 4.4. Kiểm tra và khởi động
+### 4.4. Validate and Start
 
 ~~~bash
 docker compose config -q
@@ -276,11 +276,11 @@ docker compose up -d web
 docker compose ps -a
 ~~~
 
-`config --volumes` cho biết các tên volume logic trong mô hình, **không chứng minh volume external tồn tại trong Docker Engine**. `docker volume inspect demo_compose_external_state` mới là kiểm tra tài nguyên runtime theo tên thật.
+`config --volumes` prints logical volume names in the model; it **does not prove the external volume exists in Docker Engine**. `docker volume inspect demo_compose_external_state` checks the live runtime resource by its real name.
 
-`docker compose up -d web` cần tìm và mount volume external đã cấp phát. Nếu bỏ qua bước `docker volume create` và volume chưa tồn tại, Compose báo lỗi về external volume không tìm thấy. Đây là hành vi **mong muốn để tránh tự tạo kho dữ liệu rỗng** dưới một tên được cho là do hạ tầng quản lý.
+`docker compose up -d web` locates and mounts the pre-provisioned external volume. If you skipped `docker volume create` and the volume does not exist, Compose fails reporting a missing external volume. This is **desired behavior to avoid silently creating an empty datastore** under a name supposedly managed by infrastructure.
 
-Quan sát network/healthcheck:
+Observe network and healthcheck:
 
 ~~~bash
 docker compose ps
@@ -288,51 +288,51 @@ docker compose logs --tail=50 web
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Với volume còn trống, Python HTTP server thường trả trang liệt kê thư mục và HTTP `200 OK`. Đây chỉ là phép thử server sẵn sàng, chưa kiểm tra tính bền vững của file.
+With an empty volume, the Python HTTP server returns a directory listing and HTTP `200 OK`. This tests server readiness only, not file persistence.
 
-### 4.5. Ghi một file và xác minh từ hai service
+### 4.5. Write a File and Verify from Both Services
 
-Tạo dữ liệu demo **trong volume**, không phải ở filesystem tạm của container:
+Create demo data **inside the volume**, not in the container's temporary filesystem:
 
 ~~~bash
 docker compose exec -T web sh -c \
   'printf "%s\n" "record-kept-outside-compose" > /srv/record.txt'
 ~~~
 
-Đọc từ host qua HTTP:
+Read from host via HTTP:
 
 ~~~bash
 curl -i http://127.0.0.1:8080/record.txt
 ~~~
 
-Kỳ vọng HTTP `200` và body:
+Expected HTTP `200` with body:
 
 ~~~text
 record-kept-outside-compose
 ~~~
 
-Đọc cùng file từ một container một lần:
+Read the same file from a one-off container:
 
 ~~~bash
 docker compose run --rm -T auditor
 ~~~
 
-`auditor` nhận nội dung giống nhau vì đọc cùng volume thật. `run --rm` xóa **container auditor** sau khi lệnh kết thúc, không xóa external volume mà container đã mount.
+`auditor` reads the exact same content because it mounts the same real volume. `run --rm` deletes the **`auditor` container** once the command exits, not the external volume it mounted.
 
-Nếu đã đặt `WEB_PORT` khác 8080, dùng cổng thực tế từ `docker compose port web 8000`. Nếu tên external volume được ghi đè qua `EXTERNAL_VOLUME_NAME`, phải xác nhận tên đó đúng **volume demo dự định**, tuyệt đối không thử ghi/xóa trên volume lạ.
+If `WEB_PORT` was set to something other than 8080, use the actual port from `docker compose port web 8000`. If `EXTERNAL_VOLUME_NAME` overrides the volume name, confirm it points to your **intended demo volume**—never write to or delete an unfamiliar volume.
 
-### 4.6. `down -v` vẫn không xóa volume external
+### 4.6. `down -v` Still Does Not Delete the External Volume
 
-Đây là phép thử chính:
+This is the key experiment:
 
 ~~~bash
 docker compose down -v
 docker volume inspect demo_compose_external_state
 ~~~
 
-Theo ngữ nghĩa Compose, `down -v` xóa container/network và các loại volume mà Compose được phép dọn theo cờ `-v`; **external volume không bị xóa**. Lệnh `docker volume inspect` vẫn cần thành công với tên volume đã tạo ở đầu lab.
+By Compose semantics, `down -v` deletes containers, networks, and Compose-permitted volumes under `-v`; **external volumes are not deleted**. `docker volume inspect` must still succeed for the volume created at the start of the lab.
 
-Đọc lại bằng cách khởi động lại service:
+Read back by bringing the service up again:
 
 ~~~bash
 docker compose up -d web
@@ -340,17 +340,17 @@ docker compose exec -T web cat /srv/record.txt
 curl -i http://127.0.0.1:8080/record.txt
 ~~~
 
-Kỳ vọng nội dung vẫn là:
+Expected content remains:
 
 ~~~text
 record-kept-outside-compose
 ~~~
 
-Nếu file biến mất, hãy kiểm tra có sử dụng **cùng tên volume thật, cùng Docker context/daemon và cùng source mount** qua các lần chạy không. Đừng kết luận volume đã bị Compose xóa chỉ từ lỗi HTTP; server có thể chưa sẵn sàng hoặc mount bị trỏ tới tài nguyên khác.
+If the file disappeared, verify that **the exact same physical volume name, Docker context/daemon, and mount source** were used across runs. Never conclude Compose deleted the volume solely from an HTTP error; the server might not be ready yet or the mount might point elsewhere.
 
-### 4.7. Dọn lab có kiểm soát
+### 4.7. Controlled Lab Cleanup
 
-Trước tiên dừng/xóa container lab để không còn gắn volume:
+First stop and remove lab containers so nothing attaches the volume:
 
 ~~~bash
 docker compose down
@@ -358,61 +358,61 @@ docker ps -a --filter volume=demo_compose_external_state
 docker volume inspect demo_compose_external_state
 ~~~
 
-Kiểm tra output `docker ps -a --filter volume=...`: nếu còn container khác đang dùng volume thì **không tiếp tục xóa**. Kết quả không có container trong daemon này vẫn chưa đủ xác nhận một volume plugin/remote không có ứng dụng khác hoặc snapshot/backups cần giữ; cần kiểm kê theo hệ thống đang dùng.
+Inspect `docker ps -a --filter volume=...`: if any other container still uses the volume, **do not proceed with deletion**. Zero local containers on this daemon still does not prove a remote/plugin volume has no other consumers, snapshots, or backups worth keeping; check your system inventory.
 
-**Chỉ khi đây chắc chắn là volume demo không còn cần dữ liệu và đã được duyệt xóa**, quản trị viên mới chạy:
+**Only when certain this is the demo volume with no needed data and deletion is approved**, an administrator runs:
 
 ~~~bash
 docker volume rm demo_compose_external_state
 ~~~
 
-Lệnh trên **xóa volume và dữ liệu của volume demo**. Không đưa nó vào script mặc định của `docker compose down`, không dùng trên volume production và không chuyển thành `docker volume prune` toàn cục để tiết kiệm vài bước.
+This **deletes the demo volume and its data**. Never put it into default `docker compose down` scripts, never run it on production volumes, and never replace it with a global `docker volume prune` just to save keystrokes.
 
-### 4.8. Phép thử thiếu volume
+### 4.8. Missing-Volume Test
 
-Khi bạn đã dọn **đúng volume demo** bằng Docker CLI, giữ file Compose rồi thử:
+Once you have cleaned up **the exact demo volume** via Docker CLI, keep the Compose file and try:
 
 ~~~bash
 docker compose config -q
 docker compose up -d web
 ~~~
 
-`config -q` có thể vẫn PASS vì mô hình YAML hợp lệ, nhưng `up` thất bại do external volume không còn tồn tại. Hãy hiểu khác biệt **đọc mô hình** và **xác minh tài nguyên hạ tầng thực tế**. Tạo lại bằng `docker volume create demo_compose_external_state` nếu muốn làm lại lab; việc tạo volume cùng tên sau khi đã xóa **không khôi phục dữ liệu cũ**.
+`config -q` still PASSES because the YAML model is valid, yet `up` FAILS because the external volume no longer exists. Understand the difference between **validating a model** and **verifying live infrastructure resources**. Recreate with `docker volume create demo_compose_external_state` to repeat the lab; creating a volume with the same name after deletion **does not restore old data**.
 
-## 5. Sơ đồ vòng đời và ranh giới trách nhiệm
+## 5. Lifecycle Diagram and Responsibility Boundaries
 
 ~~~mermaid
 flowchart TD
-    Provision["Người quản trị hoặc IaC<br/>cấp phát external volume"] --> Existing["Volume thật tồn tại<br/>trong Docker Engine/storage"]
+    Provision["Admin or IaC<br/>provisions external volume"] --> Existing["Real volume exists<br/>in Docker Engine/storage"]
     Compose["compose.yaml<br/>external: true"] --> Up["docker compose up"]
     Existing --> Up
-    Up --> Running["Container mount volume<br/>đọc/ghi dữ liệu"]
+    Up --> Running["Container mounts volume<br/>reads/writes data"]
     Running --> Down["docker compose down -v"]
-    Down --> Retained["Volume external vẫn tồn tại<br/>không tự bị Compose xóa"]
-    Retained --> Next["Project mới hoặc lần up tiếp<br/>mount lại đúng volume"]
-    Retained --> Decision{"Đã được phép hủy dữ liệu?"}
-    Decision -->|Chưa| Protect["Tiếp tục giữ/backup/giám sát"]
-    Decision -->|Có| Verify["Xác minh backup, chủ sở hữu,<br/>consumer và retention"]
-    Verify --> Delete["Admin dùng cơ chế xóa phù hợp<br/>với Docker/driver"]
+    Down --> Retained["External volume remains<br/>not auto-deleted by Compose"]
+    Retained --> Next["New project or next up<br/>remounts same volume"]
+    Retained --> Decision{"Approved to destroy data?"}
+    Decision -->|No| Protect["Keep retaining/backing up/monitoring"]
+    Decision -->|Yes| Verify["Verify backups, owner,<br/>consumers, and retention"]
+    Verify --> Delete["Admin deletes via appropriate<br/>Docker/driver mechanism"]
 ~~~
 
-Cách diễn đạt trách nhiệm hữu ích khi bàn giao:
+A clear responsibility table for handoffs:
 
-| Hạng mục | Compose chịu trách nhiệm | Người quản trị/nền tảng chịu trách nhiệm |
+| Responsibility | Compose handles | Admin/platform handles |
 |---|---|---|
-| Khai báo mount của service | Chỉ định volume nào gắn vào container nào, ở đường dẫn nào. | Phê duyệt mục đích, quyền truy cập và giới hạn chia sẻ. |
-| Cấp phát external volume | **Không tự tạo** khi `external: true`. | Tạo volume bằng CLI/IaC/driver, lựa chọn backend, dung lượng, mã hóa, policy. |
-| Dữ liệu khi recreate container | Gắn lại volume theo mô hình hiệu lực. | Bảo đảm volume đúng tên, có sẵn, được bảo vệ và tương thích với ứng dụng. |
-| Dọn container/network | Thực hiện theo `down` hoặc `down -v`. | Xác minh không còn ứng dụng phụ thuộc ngoài project. |
-| Xóa external volume | `down -v` **không xóa**. | Quyết định thời điểm xóa, kiểm tra quyền phê duyệt, backup/retention, sau đó thực hiện xóa thủ công. |
-| Backup/restore | Không tự tạo bản sao lưu hay xác minh restore. | Thiết kế backup, lưu ở vị trí độc lập, kiểm thử khôi phục và giám sát lỗi. |
-| Audit và ownership | File Compose mô tả tên volume được sử dụng. | Quản lý nhãn, tài liệu, chủ sở hữu, ngày tạo, môi trường, dữ liệu và lịch xóa. |
+| Service mount declaration | Specifies which volume attaches to which container at which path. | Approves purpose, access permissions, and sharing limits. |
+| External volume provisioning | **Does not create** when `external: true`. | Creates volume via CLI/IaC/driver; chooses backend, size, encryption, policy. |
+| Data across container recreates | Reattaches volume per effective model. | Ensures right volume name exists, is protected, and stays app-compatible. |
+| Container/network cleanup | Executes per `down` or `down -v`. | Confirms no external consumers still depend on it. |
+| External volume deletion | `down -v` **does not delete**. | Decides timing, checks approvals, backups/retention, then deletes manually. |
+| Backup/restore | Does not create backups or verify restores. | Designs backups, stores independently, tests restores, monitors failures. |
+| Audit and ownership | Compose file documents volume names used. | Manages labels, docs, owners, creation dates, environments, data, and retirement schedules. |
 
-**Đối tượng quản trị không phải lúc nào cũng là một cá nhân.** Trong doanh nghiệp, quyền cấp phát/xóa có thể thuộc nhóm platform, SRE, DBA hoặc hệ thống IaC. Điều quan trọng là phải có **chủ sở hữu rõ ràng**, không phải mặc định lập trình viên chạy `down` sẽ dọn mọi tài nguyên đã được mount.
+**The "administrator" is not always a single person.** In organizations, provisioning/deletion authority may belong to platform engineering, SRE, DBA, or IaC pipelines. What matters is **clear ownership**, rather than assuming a developer running `down` cleans up every mounted resource.
 
-## 6. Kiểm kê volume trước khi thay đổi hoặc xóa
+## 6. Volume Inventory Before Modifying or Deleting
 
-Trong một Docker Engine, quản trị viên có thể kiểm tra:
+On a Docker Engine, an administrator can inspect:
 
 ~~~bash
 docker context show
@@ -421,22 +421,22 @@ docker volume inspect demo_compose_external_state
 docker ps -a --filter volume=demo_compose_external_state
 ~~~
 
-### 6.1. `docker context show`: xác định đúng Engine
+### 6.1. `docker context show`: Confirm the Active Engine
 
-Tên volume không phải ID toàn cầu trên mọi máy. Hai Docker daemon độc lập có thể cùng có volume tên `organization_dev_db_data` nhưng chứa dữ liệu khác nhau. Docker context hiện hành quyết định daemon nào nhận `docker volume inspect`, `docker compose up` và `docker volume rm`.
+Volume names are not globally unique across machines. Two separate Docker daemons can both hold a volume named `organization_dev_db_data` containing completely different data. The active Docker context decides which daemon receives `docker volume inspect`, `docker compose up`, and `docker volume rm`.
 
-Trước thao tác xóa, hãy xác nhận:
+Before deleting, verify:
 
-- Bạn đang ở đúng Docker context/daemon.
-- Tên volume thật đúng với cấu hình Compose hiệu lực.
-- Volume thuộc đúng môi trường dev/test/prod và chủ sở hữu đã xác nhận.
-- Không có project khác, host khác hoặc dịch vụ bên ngoài đang sử dụng backend lưu trữ đó.
+- You are on the right Docker context/daemon.
+- The physical volume name matches the effective Compose configuration.
+- The volume belongs to the right dev/test/prod environment and the owner approved deletion.
+- No other project, host, or external service uses that storage backend.
 
-Nếu dùng volume driver plugin/remote, `docker volume ls` trong một Engine không nhất thiết cho thấy mọi nơi dùng cùng dữ liệu ngoài Engine ấy. Đừng dùng kết quả kiểm kê cục bộ để suy ra an toàn tuyệt đối khi xóa tài nguyên dùng chung ở backend.
+With remote/plugin volume drivers, `docker volume ls` on one Engine does not necessarily show all consumers outside that Engine. Never treat a local inventory check as proof that deleting shared backend storage is safe.
 
-### 6.2. `docker volume inspect` cho biết gì?
+### 6.2. What Does `docker volume inspect` Show?
 
-Tùy driver, kết quả có thể chứa:
+Depending on the driver, output may contain:
 
 ~~~json
 {
@@ -451,50 +451,50 @@ Tùy driver, kết quả có thể chứa:
 }
 ~~~
 
-Đây là **trích đoạn minh họa**, không phải output cố định. Đừng sửa thủ công `Mountpoint`. Nếu cần xử lý filesystem, dùng quy trình do Docker/volume driver và tổ chức hỗ trợ; với database đang chạy, việc can thiệp trực tiếp có thể gây hỏng dữ liệu.
+This is an **illustrative snippet**, not fixed output. Never edit `Mountpoint` manually. For filesystem operations, use procedures supported by Docker/the volume driver and your organization; with a live database, direct intervention risks corruption.
 
-### 6.3. Kiểm tra container còn giữ volume
+### 6.3. Check Containers Holding References to the Volume
 
 ~~~bash
 docker ps -a --filter volume=demo_compose_external_state
 ~~~
 
-Tùy phiên bản Docker Engine, bộ lọc `volume` giúp tìm container đang gắn volume đó. Container **đã dừng nhưng chưa bị xóa** vẫn có thể giữ tham chiếu khiến `docker volume rm` báo “volume is in use”.
+Depending on the Docker Engine version, the `volume` filter finds containers mounting that volume. Even **stopped, unremoved** containers can hold references causing `docker volume rm` to report "volume is in use".
 
-Ngay cả khi lệnh trả bảng rỗng, cần kiểm tra danh sách consumer đã đăng ký trong hệ thống vận hành; một volume chưa được mount ở thời điểm kiểm tra vẫn có thể là dữ liệu backup/khôi phục hoặc tài nguyên được dự kiến sử dụng vào ngày hôm sau.
+Even if the command returns an empty table, check registered consumers in operational records; a volume temporarily unmounted at inspection time may still hold backup/recovery data or be scheduled for use the next day.
 
-**Không nên tự động chạy `docker rm -f ...` đối với mọi container tìm được** chỉ để xóa volume: mỗi container có thể thuộc một team hoặc workload khác. Hãy xác định chủ sở hữu và lịch bảo trì.
+**Never blindly run `docker rm -f ...` on every container returned** just to delete a volume: each container may belong to a different team or workload. Identify owners and maintenance windows first.
 
-## 7. `down -v` không phải chính sách retention
+## 7. `down -v` Is Not a Retention Policy
 
-Một hiểu lầm nguy hiểm là “đã external thì không bao giờ bị xóa”. Sự thật:
+A dangerous misconception is "once external, it can never be deleted". In reality:
 
-1. **Compose** tôn trọng `external: true` và không xóa external volume trong `down -v`.
-2. **Docker CLI** vẫn có lệnh xóa volume độc lập: `docker volume rm`.
-3. **Prune** có thể xóa những volume không còn được container tham chiếu, tùy phạm vi và cờ của lệnh; `external` không được Docker Engine dùng như một lệnh cấm xóa toàn cục.
-4. **Storage backend** có thể có lifecycle policy, quota, snapshot, retention hoặc thao tác xóa riêng.
-5. **IaC/script quản trị** có thể phá hủy volume nếu cấu hình hoặc quyền cho phép.
+1. **Compose** respects `external: true` and does not delete external volumes during `down -v`.
+2. **Docker CLI** still offers standalone volume deletion: `docker volume rm`.
+3. **Prune** can delete volumes no longer referenced by containers, depending on scope and flags; `external` is not treated by Docker Engine as a global deletion lock.
+4. **Storage backends** may have independent lifecycle policies, quotas, snapshots, retention, or deletion actions.
+5. **IaC/admin scripts** can destroy volumes if configuration or permissions allow.
 
-Bởi vậy, external volume muốn giữ lâu cần được quản trị bằng **quy trình retention**, không chỉ bằng YAML.
+Therefore, external volumes needing long-term retention must be governed by a **retention policy**, not just YAML flags.
 
-### Cẩn thận với các lệnh prune
+### Be Careful with Prune Commands
 
-Các lệnh như:
+Commands like:
 
 ~~~bash
 docker volume prune --help
 docker system prune --help
 ~~~
 
-nên được **đọc kỹ trước khi chạy**. Cờ `--all` của `docker volume prune` trong những phiên bản hỗ trợ có thể bao gồm **unused named volumes**, không chỉ anonymous volumes. Những named volumes này vẫn có thể chứa dữ liệu quan trọng dù hiện không container nào gắn.
+should be **read carefully before running**. In supported Docker versions, `docker volume prune --all` can include **unused named volumes**, not just anonymous volumes. Those named volumes may hold critical data even though no container currently mounts them.
 
-Một volume external **không được gắn bởi container nào vào lúc chạy prune** có nguy cơ bị xem là unused theo tiêu chí của Docker. Docker không mặc nhiên biết quy trình backup, lịch sử nghiệp vụ hoặc kế hoạch reuse trong Compose.
+An external volume **not mounted by any container when prune runs** risks being classified as unused by Docker. Docker has no inherent knowledge of backup workflows, business history, or planned Compose reuse.
 
-**Quy tắc vận hành:** Không đưa lệnh prune toàn cục vào bước teardown của CI/dev/test nếu chưa thiết kế đúng phạm vi và đánh giá tác động. Dọn **project test cụ thể** bằng Compose trước; tài nguyên external cần lịch dọn và quyền phê duyệt riêng.
+**Operational rule:** Never put global prune commands into CI/dev/test teardown scripts without carefully scoping and assessing impact. Clean up **specific test projects** with Compose first; external resources need separate cleanup schedules and approvals.
 
-## 8. Chia sẻ external volume giữa nhiều project: thuận tiện và rủi ro
+## 8. Sharing External Volumes Across Projects: Convenience and Risks
 
-Ví dụ project A và project B cùng có:
+Suppose Project A and Project B both declare:
 
 ~~~yaml
 volumes:
@@ -503,47 +503,47 @@ volumes:
     name: organization_shared_data
 ~~~
 
-Nếu cả hai service mount volume thật `organization_shared_data` thì hai project có thể nhìn thấy **cùng dữ liệu** theo quyền mount và driver. Điều này đôi khi hữu ích cho bộ dữ liệu đọc chung hoặc sản phẩm có quy trình chia sẻ rõ ràng.
+If both services mount `organization_shared_data`, both projects can access **the same data** subject to mount permissions and driver behavior. This can be useful for shared read-only datasets or workflows with explicit sharing protocols.
 
-Nhưng không phải mọi workload đều an toàn khi mount chung:
+However, not all workloads are safe when sharing mounts:
 
-- Hai database process độc lập cùng ghi vào một thư mục dữ liệu có thể gây **hỏng dữ liệu** hoặc lock conflict; không nên coi volume share như một database replication protocol.
-- Một service ghi file có thể thay đổi dữ liệu mà service khác đang đọc; cần hiểu tính nhất quán, khóa và transaction của ứng dụng.
-- Một bên chạy `docker compose down` không xóa volume external, nhưng bên kia vẫn cần biết lúc nào writer dừng để xử lý kết nối hoặc consistency.
-- Tên volume thật bị dùng nhầm giữa test và production có thể khiến test ghi đè dữ liệu thật, dù service và network thuộc hai project khác nhau.
-- Mount read-only hạn chế quyền ghi từ consumer phù hợp, nhưng không thay cho kiểm soát truy cập dữ liệu nhạy cảm.
+- Two independent database processes writing to the same data directory can cause **data corruption** or lock conflicts; never treat volume sharing as a database replication protocol.
+- One service writing files can modify data while another service reads it; understand application consistency, locking, and transactions.
+- Running `docker compose down` on one side does not delete the external volume, yet the other side still needs coordination when a writer stops to handle connections or consistency.
+- Accidentally using the same physical volume name between test and production can let tests overwrite live data, even though services and networks belong to separate projects.
+- Read-only mounts restrict writes from appropriate consumers, yet do not replace access controls for sensitive data.
 
-Với database hoặc stateful service, nên xác định **một owner ghi chính**; các bên khác truy cập qua API/giao thức của dịch vụ (SQL, HTTP, queue), thay vì chia sẻ thẳng thư mục dữ liệu nội bộ của engine database.
+For databases or stateful services, designate **one primary write owner**; other services access data via the service's API/protocol (SQL, HTTP, queue) rather than sharing the database engine's internal data directory.
 
-### External volume không phụ thuộc network
+### External Volumes Are Independent of Networks
 
-Volume và network phục vụ hai mục tiêu khác nhau:
+Volumes and networks serve two distinct purposes:
 
 ~~~text
-Network -> service giao tiếp với service khác bằng DNS/TCP/HTTP
-Volume  -> container đọc/ghi dữ liệu trong filesystem được mount
+Network -> services communicate with each other via DNS/TCP/HTTP
+Volume  -> containers read/write data in mounted filesystems
 ~~~
 
-Hai service không chung network vẫn có thể được cấu hình mount cùng external volume nếu cùng Docker Engine/backend và quyền cho phép. Ngược lại, hai service chung network không tự động nhìn thấy filesystem của nhau.
+Two services on separate networks can still mount the same external volume if on the same Docker Engine/backend with matching permissions. Conversely, two services sharing a network cannot automatically see each other's filesystems.
 
-Điều này rất quan trọng khi thiết kế stack: dùng `networks` để phân chia luồng giao tiếp, `volumes` để quản lý dữ liệu, `secrets` cho credential, `healthcheck` để quan sát readiness. Không dùng một cơ chế để thay trách nhiệm của cơ chế khác.
+This distinction is vital when designing stacks: use `networks` to segment traffic, `volumes` to manage data, `secrets` for credentials, and `healthcheck` to observe readiness. Never use one mechanism as a substitute for another's responsibilities.
 
-## 9. Backup, restore và trách nhiệm với dữ liệu bền vững
+## 9. Backups, Restores, and Responsibility for Persistent Data
 
-**External volume không tự tạo backup.** Ngay cả named volume nội bộ cũng không tự được backup bởi `docker compose down` hoặc `up`.
+**External volumes do not create backups automatically.** Nor do internal named volumes get backed up by `docker compose down` or `up`.
 
-Trước khi xóa hoặc di chuyển dữ liệu, người quản trị cần xác định:
+Before deleting or moving data, administrators must establish:
 
-1. **Mục tiêu phục hồi:** RPO (mức dữ liệu có thể mất) và RTO (thời gian khôi phục) được chấp nhận là bao nhiêu?
-2. **Tính nhất quán:** Dữ liệu là file tĩnh, SQLite, MariaDB/PostgreSQL hay một engine có transaction và journal?
-3. **Cơ chế backup:** Dùng công cụ native của ứng dụng/database, snapshot storage có quy trình quiesce hoặc bản sao file được kiểm soát?
-4. **Nơi lưu backup:** Có độc lập với volume/daemon hiện tại, được mã hóa và giới hạn quyền không?
-5. **Kiểm thử restore:** Bản backup có thực sự khôi phục được ứng dụng và dữ liệu không?
-6. **Quy trình retention/xóa:** Có thời hạn giữ và phê duyệt từ chủ dữ liệu không?
+1. **Recovery targets:** What RPO (acceptable data loss) and RTO (recovery time) are acceptable?
+2. **Consistency:** Is the data static files, SQLite, MariaDB/PostgreSQL, or a transactional/journaled engine?
+3. **Backup mechanism:** Native application/database tools, quiesced storage snapshots, or controlled file copies?
+4. **Backup storage:** Is it independent of the live volume/daemon, encrypted, and access-restricted?
+5. **Restore testing:** Can the backup genuinely restore the application and its data?
+6. **Retention/deletion workflow:** Is there a defined retention period and data-owner approval?
 
-### Minh họa sao lưu file thông thường bằng container tạm
+### Illustrating Plain-File Backup Using a Temporary Container
 
-Với **volume lab chỉ chứa file đơn giản, không có writer đang ghi**, ví dụ trên Bash/Linux/macOS:
+For a **lab volume containing plain files only, with no active writers**, on Bash/Linux/macOS:
 
 ~~~bash
 mkdir -p backups
@@ -554,24 +554,24 @@ docker run --rm \
   tar -czf /backup/external-lab-files.tar.gz -C /data .
 ~~~
 
-Lệnh chạy một container tạm để đọc volume qua đường dẫn `/data` và ghi file archive vào thư mục `backups` trên host. `readonly` bảo vệ volume khỏi thao tác ghi của container backup. Đây là **mẫu minh họa cho dữ liệu file đơn giản**, không phải quy trình backup database production.
+This runs a temporary container reading the volume at `/data` and writing an archive into `backups` on the host. `readonly` protects the volume against accidental writes by the backup container. This is an **illustrative example for plain files**, not a production database backup procedure.
 
-**Các điều kiện quan trọng:**
+**Key caveats:**
 
-- Với dữ liệu MariaDB/PostgreSQL đang hoạt động, copy raw files bằng `tar` khi database tiếp tục ghi **không bảo đảm snapshot nhất quán**. Ưu tiên công cụ backup logic/physical chính thức của database hoặc snapshot có phối hợp đúng cách.
-- Thư mục `backups` cần được cấp quyền và lưu giữ phù hợp. Không để file backup chứa dữ liệu nhạy cảm trong Git hoặc thư mục công khai.
-- Cú pháp `$(pwd)` là ví dụ Bash; trên PowerShell/Windows và Docker Desktop, cách viết đường dẫn bind mount cần điều chỉnh phù hợp.
-- Một bản archive tồn tại chưa chứng minh restore thành công; hãy thực hành khôi phục trên volume thử nghiệm **khác** và kiểm tra dữ liệu.
+- For active MariaDB/PostgreSQL databases, copying raw files with `tar` while the database continues writing **does not guarantee a consistent snapshot**. Prefer official logical/physical database backup tools or properly coordinated snapshots.
+- The `backups` directory requires proper permissions and retention. Never commit backups containing sensitive data to Git or public folders.
+- `$(pwd)` is Bash syntax; on PowerShell/Windows and Docker Desktop, bind-mount paths must be formatted appropriately.
+- An archive file existing does not prove a restore succeeds; practice restoring into a **separate** test volume and verify the data.
 
-Không xóa dữ liệu gốc chỉ dựa trên thông báo `tar` trả exit code 0. Cần đối chiếu nội dung và quy trình backup/restore của tổ chức.
+Never delete original data solely because `tar` exited 0. Verify contents and follow organizational backup/restore procedures.
 
-### Backup không nên nằm cùng điểm lỗi với volume gốc
+### Backups Must Not Share the Same Failure Domain as the Live Volume
 
-Lưu bản backup trong cùng Docker host, cùng ổ đĩa hoặc cùng backend không giúp chống mọi rủi ro phần cứng và xóa nhầm. Với dữ liệu quan trọng, cần bản sao ở vùng lỗi độc lập theo chính sách tổ chức, có kiểm soát truy cập và thời hạn lưu giữ.
+Storing backups on the same Docker host, disk, or backend fails to protect against hardware failures or accidental host-level deletion. For important data, keep copies in an independent failure domain per organizational policy, with strict access control and retention.
 
-## 10. Dùng external volume cho MariaDB trong stack thực tế
+## 10. Using External Volumes for MariaDB in a Realistic Stack
 
-Một ví dụ phân biệt **volume external** với **runtime secrets**:
+An example distinguishing **external volumes** from **runtime secrets**:
 
 ~~~yaml
 name: stateful-app-lab
@@ -624,42 +624,42 @@ secrets:
     file: ./secrets/db_root_password.txt
 ~~~
 
-Đây là **mẫu kiến trúc để phân tích**, không phải project có thể chạy nguyên văn: image `example/private-api:1.0` là placeholder và không được bảo đảm tồn tại; trước khi chạy cần tạo volume thật, cấp file secret phù hợp và dùng image API do bạn xây dựng.
+This is an **architectural pattern for analysis**, not a verbatim runnable project: `example/private-api:1.0` is a placeholder image not guaranteed to exist; before running, you must create the real volume, supply proper secret files, and use your own API image.
 
-Phân công trách nhiệm:
+Division of responsibilities:
 
-- Quản trị viên tạo `organization_app_db_data` trước khi Compose chạy.
-- Compose gắn volume thật vào `/var/lib/mysql` của service `db`.
-- MariaDB dùng secret file để đọc mật khẩu lúc khởi tạo; không lưu giá trị password trong `compose.yaml`.
-- API gọi DB qua tên service `db` và network `backend`, không cần publish cổng 3306 ra host.
-- Healthcheck của DB hỗ trợ thứ tự `depends_on`; nó không đảm bảo mọi truy vấn API đều đúng và không thay thế retry.
-- Khi chạy `docker compose down -v`, Compose không xóa `organization_app_db_data` vì được khai báo external.
+- The administrator creates `organization_app_db_data` before Compose runs.
+- Compose mounts the actual volume into `/var/lib/mysql` on service `db`.
+- MariaDB reads passwords from secret files at initialization time, keeping passwords out of `compose.yaml`.
+- The API reaches the DB via service name `db` over network `backend` without publishing port 3306 to the host.
+- The DB healthcheck supports `depends_on` ordering; it does not guarantee every API query succeeds or replace application retries.
+- When `docker compose down -v` runs, Compose does not delete `organization_app_db_data` because it is declared external.
 
-**Cảnh báo:** Nếu volume đã có dữ liệu MariaDB, biến môi trường khởi tạo database/user/password không tự áp dụng lại theo cách giống một volume rỗng. Đổi password file rồi mong MariaDB tự đổi password trong database cũ có thể làm kết nối thất bại. Quản trị dữ liệu và nâng cấp schema phải có quy trình riêng, không phụ thuộc vào việc tạo lại container.
+**Warning:** If the volume already contains MariaDB data, database/user/password init environment variables do not re-apply as they would on an empty volume. Updating the password file and expecting MariaDB to reset an existing database password can break connections. Data administration and schema upgrades require dedicated workflows independent of container recreation.
 
-Nếu cần thay đổi cấu trúc dữ liệu hoặc nâng cấp phiên bản database, hãy sao lưu, kiểm tra tương thích và thực hiện migration có giám sát. External volume giữ dữ liệu, nhưng **không bảo đảm dữ liệu phù hợp với image mới**.
+When schema changes or database version upgrades are required, back up, check compatibility, and perform supervised migrations. External volumes preserve bytes, yet **do not guarantee compatibility with newer images**.
 
-## 11. Xóa volume có kiểm soát: checklist cho người quản trị
+## 11. Controlled Volume Deletion: Administrator Checklist
 
-Trước khi thực hiện thao tác mang tính hủy dữ liệu, nên có một quy trình phê duyệt có thể kiểm toán:
+Before running any data-destructive operation, establish an auditable approval checklist:
 
-| Bước | Câu hỏi phải trả lời | Bằng chứng/kiểm tra |
+| Step | Question to answer | Evidence/check |
 |---|---|---|
-| 1. Xác minh môi trường | Có đúng Docker context, host và namespace lưu trữ không? | `docker context show`, thông tin Engine/backend. |
-| 2. Xác minh tài nguyên | Volume tên gì, label nào, driver gì? | `docker volume inspect VOLUME_NAME`. |
-| 3. Xác minh owner | Ai sở hữu dữ liệu và ai có quyền cho phép xóa? | Tài liệu ownership, ticket/phê duyệt. |
-| 4. Xác minh consumer | Project, container, host hoặc ứng dụng nào còn dùng? | `docker ps -a --filter volume=...` và inventory backend/đội phụ trách. |
-| 5. Kiểm tra retention | Đã hết thời hạn giữ dữ liệu, audit hoặc yêu cầu pháp lý chưa? | Chính sách retention và xác nhận của chủ dữ liệu. |
-| 6. Sao lưu | Bản backup mới nhất có đủ và đặt ở nơi an toàn không? | Kết quả backup, kiểm tra integrity. |
-| 7. Kiểm tra restore | Có thể phục hồi một mẫu dữ liệu trên môi trường khác không? | Biên bản kiểm thử restore. |
-| 8. Thực hiện xóa | Đã xác nhận đúng một volume, đúng thời gian bảo trì? | Lệnh `docker volume rm NAME` hoặc cơ chế storage đã duyệt. |
-| 9. Hậu kiểm | Volume đã biến mất? Consumer không còn trỏ tới tên cũ? | `docker volume inspect` dự kiến không còn đối tượng, quan sát hệ thống. |
+| 1. Verify environment | Right Docker context, host, and storage namespace? | `docker context show`, Engine/backend info. |
+| 2. Verify resource | Volume name, labels, and driver? | `docker volume inspect VOLUME_NAME`. |
+| 3. Verify owner | Who owns the data and who is authorized to approve deletion? | Ownership docs, ticket/approval. |
+| 4. Verify consumers | Which projects, containers, hosts, or apps still use it? | `docker ps -a --filter volume=...` and backend/team inventory. |
+| 5. Verify retention | Have retention periods, audits, or legal holds expired? | Retention policy and data owner confirmation. |
+| 6. Back up | Is the latest backup complete and stored safely? | Backup logs, integrity verification. |
+| 7. Verify restore | Can a sample dataset be restored in another environment? | Restore test record. |
+| 8. Execute deletion | Confirmed exact single volume and maintenance window? | `docker volume rm NAME` or approved storage tool. |
+| 9. Post-check | Is the volume gone? Do consumers no longer point to the old name? | `docker volume inspect` confirms absence; system monitoring. |
 
-Không nhất thiết mọi môi trường lab cá nhân phải có đầy đủ quy trình phê duyệt doanh nghiệp; nhưng **nguyên tắc xác minh tên, phạm vi sử dụng và hậu quả mất dữ liệu** luôn cần thiết.
+Personal lab environments need not adopt full enterprise approval chains, yet **the principles of verifying names, usage scope, and data-loss consequences** always apply.
 
-### Lỗi đặc biệt nguy hiểm: xóa nhầm do biến môi trường
+### Especially Dangerous Mistake: Accidental Deletion via Environment Variables
 
-Với:
+Given:
 
 ~~~yaml
 volumes:
@@ -668,81 +668,81 @@ volumes:
     name: "${EXTERNAL_DB_VOLUME:?Set volume name}"
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose config
 ~~~
 
-trước `up` để biết tên volume mà Compose sẽ dùng. Tuy nhiên, không chỉ nhìn nội suy trong `config` rồi chạy `docker volume rm` theo biến chưa được kiểm tra. Lệnh xóa phải dựa vào kiểm kê volume thật và owner, không phải tự động tạo một chuỗi tên từ biến môi trường của job.
+before `up` to inspect which volume name Compose resolves. Never glance at interpolated `config` output and blindly pass an unverified variable into `docker volume rm`. Deletion commands must rely on real volume inventories and owner verification, not dynamically constructed job variables.
 
-Trong CI chạy song song, tránh dùng chung volume external có khả năng ghi giữa các job nếu không có thiết kế cô lập. Project name riêng bằng `-p` **không làm external volume thành tài nguyên riêng**, vì tên external được dùng nguyên vẹn và có thể trùng nhau.
+In concurrent CI jobs, avoid sharing a writable external volume across jobs without strict isolation. Passing unique project names via `-p` **does not isolate an external volume**, because its explicit name is used verbatim and will collide.
 
-## 12. Các lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/khắc phục |
+| Symptom | Possible cause | Check/remedy |
 |---|---|---|
-| `docker compose up` báo external volume không tồn tại | Volume chưa được tạo ở Docker Engine/context hiện tại, hoặc `name` sai. | `docker context show`, `docker volume inspect NAME`, cấp phát đúng nơi rồi chạy lại. |
-| `docker compose config -q` PASS nhưng `up` FAIL | YAML hợp lệ nhưng tài nguyên external chưa có hoặc driver không mount được. | Kiểm tra volume tồn tại, driver/plugin, quyền và log Engine. |
-| `down -v` xong mà volume external vẫn còn | **Đúng theo thiết kế**, không phải bug. | Kiểm tra `external: true`, trách nhiệm xóa thuộc quy trình quản trị ngoài Compose. |
-| Volume bị xóa sau một đợt dọn máy dù `external: true` | Có thao tác `docker volume rm`, prune, policy backend hoặc xóa từ hệ thống khác. | Kiểm tra lịch sử automation, quyền và chính sách retention; khôi phục từ backup nếu có. |
-| Container recreate nhưng dữ liệu “biến mất” | Mount nhầm tên/đích, đổi Docker context, dùng volume mới rỗng hoặc app ghi ngoài vùng mount. | So sánh `config`, `volume inspect`, `docker inspect` của container, đường dẫn ghi thực tế. |
-| `docker volume rm NAME` báo đang được sử dụng | Còn container tham chiếu volume, kể cả container dừng chưa xóa. | `docker ps -a --filter volume=NAME`; xác nhận owner rồi dọn đúng container nếu được phép. |
-| Chia sẻ volume làm database lỗi | Hai database engine cùng mở file dữ liệu hoặc version/schema không tương thích. | Dừng truy cập gây xung đột; phục hồi theo quy trình DB, dùng giao thức DB thay vì chia thư mục dữ liệu. |
-| Không mở được `Mountpoint` ở host | Docker Desktop, remote daemon hoặc volume plugin quản lý đường dẫn ở nơi khác. | Dùng Docker API/CLI hoặc công cụ của storage driver, không tự sửa đường dẫn host. |
-| Volume có dữ liệu nhưng container báo `permission denied` | UID/GID, mode, SELinux/AppArmor hoặc cấu hình driver không phù hợp. | Kiểm tra user tiến trình, quyền mount, chính sách host và tài liệu driver; tránh chmod toàn cục bừa bãi. |
-| Chạy lại `up` với mật khẩu DB mới nhưng không đăng nhập được | Dữ liệu database cũ vẫn giữ tài khoản/mật khẩu đã khởi tạo; env mới không tự migration. | Thực hiện thay đổi credential theo công cụ/SQL của DB và chính sách secret. |
-| CI test khác nhau dùng chung volume rồi ra kết quả bất định | External name cố định dùng chung, project name không tách volume. | Cấp volume riêng cho từng run hoặc thiết kế dữ liệu chia sẻ có kiểm soát. |
-| Backup file archive có nhưng không restore được | Backup khi writer đang ghi, thiếu file hoặc chưa từng thử phục hồi. | Dùng quy trình backup nhất quán với loại dữ liệu, kiểm thử restore định kỳ. |
+| `docker compose up` says external volume does not exist | Volume not yet created on current Docker Engine/context, or wrong `name`. | `docker context show`, `docker volume inspect NAME`, provision in right location and retry. |
+| `docker compose config -q` PASSES yet `up` FAILS | Valid YAML, yet external resource missing or driver cannot mount. | Verify volume exists, driver/plugin, permissions, and Engine logs. |
+| External volume still exists after `down -v` | **Working as designed**, not a bug. | Check `external: true`; deletion belongs to admin workflows outside Compose. |
+| Volume disappeared after host cleanup despite `external: true` | `docker volume rm`, prune, backend policy, or external system deleted it. | Audit automation history, permissions, and retention policies; restore from backup if available. |
+| Container recreated yet data "disappeared" | Wrong mount name/target, switched Docker context, new empty volume, or app writes outside mount. | Compare `config`, `volume inspect`, container `docker inspect`, and actual write path. |
+| `docker volume rm NAME` reports volume in use | A container still references it, including stopped unremoved containers. | `docker ps -a --filter volume=NAME`; verify owner and clean up authorized containers. |
+| Sharing volume broke database | Two DB engines opened the same data files, or incompatible version/schema. | Stop conflicting access; recover via DB workflow, use DB protocols instead of sharing data dirs. |
+| Cannot open `Mountpoint` on host | Docker Desktop, remote daemon, or volume plugin manages path elsewhere. | Use Docker API/CLI or storage driver tools; do not edit host path directly. |
+| Volume has data yet container reports `permission denied` | Mismatched UID/GID, mode, SELinux/AppArmor, or driver options. | Check process user, mount permissions, host policies, and driver docs; avoid blind global chmods. |
+| Ran `up` with new DB password yet login fails | Old DB data keeps initialized accounts/passwords; new env vars do not migrate them. | Rotate credentials using DB SQL/tools and secret policies. |
+| Different CI tests share volume and give flaky results | Fixed shared external name; project names do not split external volumes. | Provision a dedicated volume per run or design controlled data sharing. |
+| Backup archive exists yet fails to restore | Backed up while writer active, missing files, or never restore-tested. | Use data-type-consistent backup workflows and test restores regularly. |
 
-### Trình tự chẩn đoán khi container không mount đúng dữ liệu
+### Diagnostic Sequence When a Container Mounts Wrong Data
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu không đúng hoặc mount lỗi"] --> B["docker compose config:<br/>logical source, external, name, target"]
-    B --> C["docker context show và<br/>docker volume inspect NAME"]
-    C --> D{"Volume thật có tồn tại?"}
-    D -->|Không| E["Đánh giá tên/context<br/>và cấp phát từ quy trình admin"]
-    D -->|Có| F["docker compose ps -a<br/>và inspect mounts của container"]
-    F --> G{"Đúng volume và đường dẫn?"}
-    G -->|Không| H["Sửa khai báo mount<br/>tránh dùng volume khác"]
-    G -->|Có| I["Kiểm tra user/quyền,<br/>logs ứng dụng và nội dung"]
-    I --> J["Nếu dữ liệu hỏng:<br/>phục hồi từ backup đã kiểm thử"]
+    A["Wrong data or mount error"] --> B["docker compose config:<br/>logical source, external, name, target"]
+    B --> C["docker context show and<br/>docker volume inspect NAME"]
+    C --> D{"Does physical volume exist?"}
+    D -->|No| E["Check name/context<br/>and provision via admin workflow"]
+    D -->|Yes| F["docker compose ps -a<br/>and inspect container mounts"]
+    F --> G{"Right volume and path?"}
+    G -->|No| H["Fix mount declaration<br/>avoid using wrong volume"]
+    G -->|Yes| I["Check user/permissions,<br/>app logs, and contents"]
+    I --> J["If data corrupted:<br/>restore from tested backup"]
 ~~~
 
-Khi điều tra, tránh chạy `docker volume rm` để “reset lỗi” trên volume có dữ liệu chưa xác định chủ sở hữu. Việc xóa không phải một bước debug vô hại.
+During investigation, avoid running `docker volume rm` to "reset the error" on a volume whose ownership is unverified. Deletion is not a harmless debugging step.
 
-## 13. Kiểm thử tính bền vững đúng cách
+## 13. Testing Persistence Properly
 
-Dữ liệu bền vững nghĩa là **dữ liệu còn đúng sau những thay đổi vòng đời đã định nghĩa**, không chỉ rằng lệnh `docker compose up -d` trả về exit code 0.
+Persistent data means **data remains valid across defined lifecycle transitions**, not merely that `docker compose up -d` exited 0.
 
-### Một chuỗi kiểm thử có ý nghĩa
+### A Meaningful Test Sequence
 
-1. `docker compose config -q` chấp nhận mô hình.
-2. Volume external tồn tại trước khi `up`.
-3. Container thực sự mount đúng volume và ghi một bản ghi test.
-4. Đọc lại bản ghi qua ứng dụng hoặc một container kiểm tra.
-5. `docker compose down -v` xóa các tài nguyên project phù hợp mà vẫn giữ volume external.
-6. `docker volume inspect` xác minh volume vẫn tồn tại.
-7. `docker compose up -d` tạo lại service và đọc lại bản ghi.
-8. Nếu ứng dụng là database thật, kiểm tra truy vấn SQL và tính nhất quán, không chỉ kiểm tra file có tồn tại.
+1. `docker compose config -q` accepts the model.
+2. External volume exists prior to `up`.
+3. Container actually mounts the right volume and writes a test record.
+4. Read the record back through the app or an audit container.
+5. `docker compose down -v` cleans up eligible project resources while preserving the external volume.
+6. `docker volume inspect` confirms the volume still exists.
+7. `docker compose up -d` recreates the service and reads back the record.
+8. If the app is a real database, test SQL queries and consistency rather than merely checking file existence.
 
-### Những điều bài test không chứng minh
+### What This Test Does Not Prove
 
-- Volume external luôn an toàn trước lệnh `docker volume rm` hoặc prune.
-- Hệ thống đã có backup khả dụng.
-- Dữ liệu có thể phục hồi sau hỏng ổ đĩa/cluster/backend.
-- Database an toàn trước việc hai process cùng ghi.
-- Quyền người dùng và secret được bảo vệ tốt.
-- Driver storage cung cấp hiệu năng, snapshot hoặc tính nhất quán theo yêu cầu nghiệp vụ.
+- That external volumes are safe from `docker volume rm` or pruning.
+- That usable backups exist.
+- That data can be recovered after disk/cluster/backend failure.
+- That the database is safe against two concurrent writer processes.
+- That user permissions and secrets are properly protected.
+- That the storage driver delivers business-required performance, snapshots, or consistency.
 
-Tất cả các điểm này cần được xử lý ở quy trình vận hành và đánh giá rủi ro riêng.
+All of these must be addressed via dedicated operational procedures and risk assessments.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài A — Dự đoán hành vi của `down -v`
+### Exercise A — Predicting `down -v` Behavior
 
-Với hai khai báo:
+Given two declarations:
 
 ~~~yaml
 # A: Compose-managed
@@ -758,18 +758,18 @@ volumes:
     name: organization_data_b
 ~~~
 
-Hãy giải thích:
+Explain:
 
-1. Nếu chưa có volume, `up` có thể tự tạo kiểu nào?
-2. Sau `down` thông thường, dữ liệu trong hai volume sẽ ra sao?
-3. Sau `down -v`, volume nào Compose có thể xóa, volume nào không?
-4. Nếu quản trị viên chạy `docker volume rm organization_data_b` sau khi mọi container được gỡ, `external: true` có cấm xóa không?
+1. If no volume exists yet, which type can `up` auto-create?
+2. After regular `down`, what happens to data in both volumes?
+3. After `down -v`, which volume can Compose delete and which cannot it delete?
+4. If an administrator runs `docker volume rm organization_data_b` after all containers are removed, does `external: true` block deletion?
 
-**Tiêu chí đạt:** Phân biệt được quyền quản lý của Compose và quyền xóa của Docker CLI.
+**Passing criteria:** Distinguish Compose management authority from Docker CLI deletion capabilities.
 
-### Bài B — Chứng minh dữ liệu còn sau `down -v`
+### Exercise B — Proving Data Survives `down -v`
 
-Thực hiện lab ở phần 4:
+Run the lab in Section 4:
 
 ~~~bash
 docker volume create demo_compose_external_state
@@ -781,49 +781,49 @@ docker compose up -d web
 docker compose exec -T web cat /srv/record.txt
 ~~~
 
-Đây là **phiên bản rút gọn** không có label; chỉ chạy sau khi xác nhận tên volume lab chưa được dùng bởi ứng dụng khác. **Tiêu chí đạt:** Đọc được `saved` sau khi container bị xóa/tạo lại; giải thích vì sao Compose không có quyền tự xóa external volume.
+This is a **condensed version** without labels; run only after confirming the lab volume name is unused by other apps. **Passing criteria:** Read `saved` back after container removal/recreation; explain why Compose has no authority to delete external volumes.
 
-### Bài C — Điều tra lệnh `up` khi thiếu external volume
+### Exercise C — Investigating `up` When an External Volume Is Missing
 
-Dùng tên volume demo **chưa tồn tại** trong Compose rồi chạy:
+Use a **non-existent** demo volume name in Compose and run:
 
 ~~~bash
 docker compose config -q
 docker compose up -d web
 ~~~
 
-**Tiêu chí đạt:** `config -q` có thể PASS nhưng `up` FAIL ở bước kiểm tra tài nguyên external. Nêu rõ tại sao đây là cơ chế an toàn tránh tạo nhầm volume dữ liệu rỗng. Không sử dụng tên volume production để tạo lỗi.
+**Passing criteria:** `config -q` can PASS while `up` FAILS at external resource verification. Explain why this is a safety mechanism preventing accidental creation of an empty data volume. Never use a production volume name to trigger errors.
 
-### Bài D — So sánh `name` và `external`
+### Exercise D — Comparing `name` and `external`
 
-Phân tích hai cấu hình:
+Analyze both configurations:
 
 ~~~yaml
-# Cấu hình 1
+# Configuration 1
 volumes:
   db_data:
     name: shared-db-data
 ~~~
 
 ~~~yaml
-# Cấu hình 2
+# Configuration 2
 volumes:
   db_data:
     name: shared-db-data
     external: true
 ~~~
 
-**Tiêu chí đạt:** Giải thích vì sao cả hai đều dùng tên thật giống nhau nhưng có quyền quản lý/xóa khác nhau trong Compose; không khẳng định `name` cố định tương đương `external`.
+**Passing criteria:** Explain why both use the same physical name yet have different management/deletion rules in Compose; never claim a fixed `name` equals `external`.
 
-### Bài E — Lập kế hoạch xóa volume an toàn
+### Exercise E — Planning Safe Volume Deletion
 
-Giả sử đội hạ tầng có volume `organization_ci_old_reports` không còn container gắn trong Docker Engine hiện tại. Hãy đề xuất checklist: đúng context, inspect tên/label/driver, chủ sở hữu, các project từng dùng, backup và test restore, retention, phê duyệt, thời điểm xóa và hậu kiểm.
+Suppose the infrastructure team has a volume `organization_ci_old_reports` with no containers attached on the current Docker Engine. Propose a checklist covering: context verification, inspecting name/labels/driver, owner, past consumer projects, backup and restore test, retention, approval, deletion timing, and post-check.
 
-**Tiêu chí đạt:** Không kết luận “không container nào đang mount” đồng nghĩa “có thể xóa ngay”. Chỉ nêu kế hoạch, không thực thi lệnh xóa đối với tài nguyên không phải lab.
+**Passing criteria:** Never treat "no containers currently mounting it" as "safe to delete immediately". Provide only the plan—do not run deletion commands on non-lab resources.
 
-### Bài F — Tách dữ liệu CI song song
+### Exercise F — Isolating Parallel CI Data
 
-Hai job CI có project name riêng nhưng cùng sử dụng:
+Two CI jobs have unique project names yet both use:
 
 ~~~yaml
 volumes:
@@ -832,28 +832,27 @@ volumes:
     name: shared_test_data
 ~~~
 
-Hãy mô tả nguy cơ dữ liệu chồng nhau. Thiết kế lại để từng job dùng một external volume được cấp phát trước theo ID duy nhất hoặc dùng named volume Compose-managed riêng theo project nếu không có yêu cầu chia sẻ. Nêu rõ bước dọn dẹp được ủy quyền tương ứng trong mỗi thiết kế.
+Describe the risk of data collisions. Redesign so each job uses a pre-provisioned external volume keyed by a unique ID, or a Compose-managed project-scoped named volume if sharing is unneeded. Specify authorized cleanup steps for each design.
 
-### Bài G — Database và backup nhất quán
+### Exercise G — Databases and Consistent Backups
 
-Một stack MariaDB có external volume ở `/var/lib/mysql`. Hãy trả lời: tại sao chạy `tar` ngay khi database ghi không bảo đảm backup nhất quán? Phương án nào phù hợp hơn? Nếu thay image MariaDB bằng phiên bản khác và giữ volume external, vì sao cần kiểm tra tương thích/migration?
+A MariaDB stack uses an external volume at `/var/lib/mysql`. Answer: why does running `tar` while the database is actively writing not guarantee a consistent backup? What approach is better? If upgrading the MariaDB image version while keeping the external volume, why must compatibility/migration be checked?
 
-**Tiêu chí đạt:** Nhận biết external volume giữ **byte dữ liệu**, nhưng không giải quyết logic database, phiên bản schema, backup và restore.
+**Passing criteria:** Recognize that external volumes preserve **raw bytes**, yet do not manage database logic, schema versions, backups, or restores.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. `external: true` trong top-level `volumes` tuyên bố trách nhiệm nào của Compose?
-2. Vì sao một external volume cần được tạo trước khi `docker compose up`?
-3. `docker compose down` và `docker compose down -v` khác nhau ra sao với named volume do Compose quản lý? Với external volume?
-4. Volume có `name: organization_data` nhưng không có `external: true` có được coi là external không?
-5. Tại sao `docker volume prune --all` có thể nguy hiểm đối với external volume đang không được container nào gắn?
-6. Vì sao phải kiểm tra `docker context show` trước khi xem hoặc xóa một volume cùng tên?
-7. `docker volume inspect` giúp xác nhận những thông tin gì và vì sao không nên sửa trực tiếp `Mountpoint`?
-8. Dùng chung external volume có an toàn cho hai MariaDB container cùng ghi thư mục dữ liệu không? Vì sao?
-9. Vì sao sao lưu volume khác với kiểm thử **khôi phục**?
-10. Sau `down -v` rồi `up -d`, nếu file mất, bạn phải kiểm tra những giả thuyết nào trước khi kết luận Compose đã xóa external volume?
-11. Vai trò của `networks`, `secrets` và `healthcheck` khác gì với external volume trong một stack stateful?
-12. Trong môi trường CI, tại sao đặt project name riêng vẫn chưa đủ khi nhiều job dùng chung một external volume có tên cố định?
+1. Which Compose responsibility does `external: true` in top-level `volumes` declare?
+2. Why must an external volume be created before `docker compose up`?
+3. How do `docker compose down` and `docker compose down -v` differ for Compose-managed named volumes versus external volumes?
+4. Is a volume with `name: organization_data` but without `external: true` considered external?
+5. Why can `docker volume prune --all` be dangerous for an external volume not currently mounted by any container?
+6. Why must you check `docker context show` before inspecting or deleting a volume of a given name?
+7. What information does `docker volume inspect` confirm, and why should `Mountpoint` never be edited directly?
+8. Is sharing an external volume safe for two MariaDB containers writing concurrently to the same data directory? Why or why not?
+9. Why is backing up a volume different from testing **restores**?
+10. After `down -v` followed by `up -d`, if files are missing, which hypotheses must you check before concluding Compose deleted the external volume?
+11. How do the roles of `networks`, `secrets`, and `healthcheck` differ from external volumes in a stateful stack?
+12. In CI environments, why is setting unique project names insufficient when multiple jobs share a fixed-name external volume?
 
-**Ghi nhớ:** `external: true` nói rằng volume đã được quản lý **bên ngoài Compose**. Compose yêu cầu volume tồn tại, gắn nó cho service và giữ nó ngay cả khi chạy `down -v`. Nhưng **người quản trị vẫn phải chịu trách nhiệm** về chủ sở hữu, vị trí lưu trữ, quyền truy cập, backup/restore, retention, chia sẻ giữa project và quyết định xóa cuối cùng. Không được nhầm “Compose không xóa” với “dữ liệu không bao giờ bị xóa”.
-
+**Key Takeaway:** `external: true` states that a volume is managed **outside Compose**. Compose requires the volume to exist, mounts it for the service, and preserves it even across `down -v`. Yet **administrators remain responsible** for ownership, storage location, permissions, backups/restores, retention, cross-project sharing, and final deletion decisions. Never confuse "Compose won't delete it" with "data can never be deleted".

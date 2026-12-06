@@ -1,69 +1,69 @@
-# Sử dụng @MapsId trong mô hình cha và phần mở rộng của quan hệ một-một
+# Using `@MapsId` in Parent-and-Extension One-to-One Models
 
-Trong JPA, một mô hình rất thường gặp là **một entity chính** chứa danh tính và vòng đời nghiệp vụ, còn **một entity mở rộng** lưu các thuộc tính bổ sung và chỉ có ý nghĩa khi entity chính tồn tại. Ví dụ: `Account` là tài khoản; `AccountProfile` lưu tiểu sử, ảnh đại diện và thông tin hiển thị của chính tài khoản ấy.
+In JPA, a very common pattern is **a principal entity** containing business identity and lifecycle, paired with **an extension entity** storing supplementary attributes that only make sense when the principal entity exists. For example: `Account` is the account; `AccountProfile` stores the biography, avatar, and display information of that exact account.
 
-Ở mức cơ sở dữ liệu, nếu mỗi tài khoản có **tối đa một hồ sơ**, một lựa chọn là cho bảng `account_profile` dùng **chính khóa của `account` làm khóa chính của mình**. Cột `account_profile.account_id` lúc đó mang hai vai trò: vừa là **PRIMARY KEY (PK)** của bảng hồ sơ, vừa là **FOREIGN KEY (FK)** trỏ tới `account.id`.
+At the database level, if each account has **at most one profile**, one option is to have the `account_profile` table use **the `account`'s key as its own primary key**. The `account_profile.account_id` column then plays two roles: both **PRIMARY KEY (PK)** of the profile table and **FOREIGN KEY (FK)** pointing to `account.id`.
 
-JPA cung cấp annotation **`@MapsId`** để diễn đạt ánh xạ khóa chính dẫn xuất (*derived identity*): định danh của entity phụ thuộc được lấy từ định danh của entity cha thông qua liên kết. Đối với mô hình một-một dùng chung khóa chính (*shared-primary-key one-to-one*), `@MapsId` cho phép tránh việc ứng dụng phải tự sao chép ID của cha sang con.
+JPA provides the **`@MapsId`** annotation to express derived primary key mapping (*derived identity*): the dependent entity's identifier is obtained from the parent entity's identifier through the association. For a shared-primary-key one-to-one model, `@MapsId` avoids requiring the application to manually copy the parent's ID to the child.
 
-Bài này trình bày cách phân tích yêu cầu, thiết kế bảng, ánh xạ `@OneToOne` kết hợp `@MapsId`, xử lý vòng đời, đọc/ghi, xóa, mở rộng, và những tình huống dễ nhầm lẫn.
+This article presents requirement analysis, table design, mapping `@OneToOne` combined with `@MapsId`, lifecycle handling, reading/writing, deletion, extensions, and easily confused scenarios.
 
-## 1. Hiểu đúng bài toán “cha và phần mở rộng”
+## 1. Understanding the "Parent and Extension" Problem Properly
 
-Giả sử có yêu cầu:
+Suppose the requirements are:
 
-1. Mỗi tài khoản có một ID duy nhất, email đăng nhập và trạng thái kích hoạt.
-2. Tài khoản **có thể chưa có hồ sơ mở rộng** khi vừa được tạo.
-3. Khi có hồ sơ, hồ sơ đó **phải** thuộc đúng một tài khoản.
-4. Mỗi tài khoản có **tối đa một hồ sơ**.
-5. Không được tồn tại hồ sơ trỏ đến tài khoản không có trong cơ sở dữ liệu.
-6. Hồ sơ không được “chuyển chủ” sang tài khoản khác bằng cách đổi khóa ngoại tùy tiện.
-7. Xóa tài khoản có thể kéo theo xóa hồ sơ theo chính sách vòng đời của ứng dụng.
+1. Each account has a unique ID, login email, and active status.
+2. An account **may not have an extended profile yet** when first created.
+3. When a profile exists, it **must** belong to exactly one account.
+4. Each account has **at most one profile**.
+5. No profile may exist pointing to an account absent from the database.
+6. A profile must not "change owners" to another account by arbitrarily changing its foreign key.
+7. Deleting an account may entail deleting its profile according to the application's lifecycle policy.
 
-Mô hình có thể được biểu diễn:
+The model can be represented as:
 
 ~~~text
 Account                         AccountProfile
 -----------------------         ----------------------------------
-id (PK)       1 ---------- 0..1 account_id (PK đồng thời là FK)
+id (PK)       1 ---------- 0..1 account_id (PK and also FK)
 email                             display_name
 enabled                           bio
                                   avatar_url
 ~~~
 
-**Phía cha:** `Account` có định danh độc lập.  
-**Phía phụ thuộc:** `AccountProfile` dùng cùng giá trị định danh của tài khoản và không có bộ phát ID riêng.
+**Parent side:** `Account` has an independent identifier.  
+**Dependent side:** `AccountProfile` uses the same identifier value as the account and has no separate ID generator.
 
-Nếu ID của Account là `42` thì hồ sơ tương ứng, nếu tồn tại, cũng có `id = 42`. Không có chuyện một hồ sơ ID 500 tự do tham chiếu account ID 42 trong thiết kế shared primary key này.
+If Account's ID is `42`, the corresponding profile, if it exists, also has `id = 42`. There is no case where a profile with ID 500 freely references account ID 42 in this shared primary key design.
 
-### 1.1. Lực lượng của quan hệ
+### 1.1. Cardinality of the Relationship
 
-Điều kiện “tài khoản có thể chưa có hồ sơ” và “hồ sơ bắt buộc có tài khoản” tạo ra hai chiều khác nhau:
+The conditions "an account may not have a profile yet" and "a profile must have an account" produce two different directions:
 
-| Chiều đọc | Lực lượng | Ý nghĩa |
+| Reading Direction | Cardinality | Meaning |
 |---|---|---|
-| Account → AccountProfile | 0 hoặc 1 | Tài khoản có thể chưa thiết lập hồ sơ |
-| AccountProfile → Account | Đúng 1 | Không tồn tại hồ sơ độc lập |
-| Một Account → nhiều AccountProfile | Không cho phép | Khóa chính chung ngăn nhiều hồ sơ cùng một account |
-| Một AccountProfile → nhiều Account | Không cho phép | Hồ sơ thuộc duy nhất một account |
+| Account → AccountProfile | 0 or 1 | Account may not have set up a profile yet |
+| AccountProfile → Account | Exactly 1 | No standalone profile exists |
+| One Account → many AccountProfiles | Disallowed | Shared primary key prevents multiple profiles for one account |
+| One AccountProfile → many Accounts | Disallowed | Profile belongs to a single account |
 
-Một annotation `@OneToOne` diễn đạt liên kết 1:1 ở mô hình JPA, còn **PK/FK thực tế trong database** mới bảo vệ quan hệ khi dữ liệu được ghi qua JDBC, migration hoặc ứng dụng khác.
+A `@OneToOne` annotation expresses the 1:1 link in the JPA model, while the **actual PK/FK in the database** protects the relationship when data is written via JDBC, migrations, or other applications.
 
-### 1.2. Khi nào dùng “entity phần mở rộng”?
+### 1.2. When Should an "Extension Entity" Be Used?
 
-Mô hình này phù hợp khi:
+This model fits when:
 
-- Bảng chính tương đối gọn; nhóm dữ liệu phụ ít được sử dụng hoặc không phải tài khoản nào cũng có.
-- Phần mở rộng có quy tắc quản lý riêng, chẳng hạn nội dung hồ sơ hoặc cài đặt nâng cao.
-- Mỗi cha có tối đa một bản ghi phần mở rộng và bản ghi này phụ thuộc vào cha.
-- Muốn giữ định danh nhất quán giữa hai bảng, không thêm một ID kỹ thuật độc lập cho phần mở rộng.
-- Muốn chia dữ liệu thành các bảng với chính sách quyền truy cập hoặc tốc độ thay đổi khác nhau.
+- The main table is relatively lean; the auxiliary group of data is rarely used or not every account has it.
+- The extension has its own management rules, such as profile content or advanced settings.
+- Each parent has at most one extension record, and that record depends on the parent.
+- You want to keep identifiers consistent between both tables without adding a separate technical ID for the extension.
+- You want to split data into tables with different access permission policies or rates of change.
 
-Không nên chọn `@MapsId` chỉ vì hai entity “có liên quan”. Nếu một khách hàng có nhiều địa chỉ, một đơn hàng có nhiều dòng, hoặc một người có nhiều phương thức thanh toán, đó thường không phải quan hệ một-một dùng chung khóa chính.
+Do not choose `@MapsId` merely because two entities "are related." If a customer has multiple addresses, an order has multiple line items, or a person has multiple payment methods, that is generally not a shared-primary-key one-to-one relationship.
 
-## 2. Thiết kế schema trước khi viết annotation
+## 2. Designing the Schema Before Writing Annotations
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE account (
@@ -84,15 +84,15 @@ CREATE TABLE account_profile (
 );
 ~~~
 
-Điểm cần quan sát là `account_profile.account_id`:
+The key column to observe is `account_profile.account_id`:
 
-- **PRIMARY KEY** bảo đảm mỗi giá trị `account_id` chỉ xuất hiện tối đa một lần trong bảng profile.
-- **FOREIGN KEY** bảo đảm giá trị đó phải trỏ tới một account tồn tại.
-- **Không cần cột `profile_id` riêng** để xác định hồ sơ.
-- **Không cần `UNIQUE(account_id)` riêng** vì PK đã có tính duy nhất.
-- Không cho phép hồ sơ thiếu account: cột PK có tính không-null theo quy tắc PK.
+- **PRIMARY KEY** ensures each `account_id` value appears at most once in the profile table.
+- **FOREIGN KEY** ensures that value must point to an existing account.
+- **No separate `profile_id` column** is needed to identify the profile.
+- **No separate `UNIQUE(account_id)`** is needed because the PK is already unique.
+- Profiles without an account are disallowed: a PK column is non-null by PK rules.
 
-Dữ liệu mẫu:
+Sample data:
 
 ~~~text
 account
@@ -105,19 +105,19 @@ account
 +----+--------------------+---------+
 
 account_profile
-+------------+--------------+---------------+
-| account_id | display_name | bio           |
-+------------+--------------+---------------+
-| 10         | Lan          | Thích đọc sách |
-| 12         | Hà           | NULL          |
-+------------+--------------+---------------+
++------------+--------------+------------------+
+| account_id | display_name | bio              |
++------------+--------------+------------------+
+| 10         | Lan          | Loves reading    |
+| 12         | Hà           | NULL             |
++------------+--------------+------------------+
 ~~~
 
-Tài khoản `11` hợp lệ dù chưa có hồ sơ. Không thể chèn hai dòng profile đều có `account_id = 10`, và không thể chèn profile có `account_id = 99` nếu account 99 không tồn tại.
+Account `11` is valid even without a profile yet. You cannot insert two profile rows both having `account_id = 10`, and you cannot insert a profile with `account_id = 99` if account 99 does not exist.
 
-### 2.1. Schema dùng chung PK khác schema FK có UNIQUE
+### 2.1. Shared PK Schema Differs from Unique FK Schema
 
-Một thiết kế one-to-one khác là:
+Another one-to-one design is:
 
 ~~~sql
 CREATE TABLE account_profile (
@@ -127,25 +127,25 @@ CREATE TABLE account_profile (
 );
 ~~~
 
-Trong thiết kế này, `id` của profile **không bằng** `account_id`: profile có định danh riêng và một FK duy nhất tới account. Nó vẫn có thể diễn đạt one-to-one nhưng không phải shared primary key.
+In this design, the profile's `id` **does not equal** `account_id`: the profile has its own identifier and a unique FK to account. It still expresses one-to-one, but it is not a shared primary key.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Shared primary key dùng `@MapsId` | FK riêng có `UNIQUE` |
+| Criterion | Shared Primary Key Using `@MapsId` | Separate FK with `UNIQUE` |
 |---|---|---|
-| PK của profile | `account_id` | `id` |
-| FK tới Account | Cũng là `account_id` | `account_id` là cột khác PK |
-| Profile có bộ phát ID riêng? | Không | Có thể có |
-| Profile ID bằng Account ID? | Có | Không bắt buộc |
-| Ý nghĩa identity | Phụ thuộc identity của Account | Identity riêng của Profile |
-| Đổi profile sang Account khác | Tương đương đổi PK, thường nên cấm | Có thể đổi FK tùy quy tắc |
-| Annotation liên quan | `@MapsId` + `@OneToOne` | `@OneToOne` + `@JoinColumn(unique = true)` |
+| Profile PK | `account_id` | `id` |
+| FK to Account | Also `account_id` | `account_id` is a column distinct from PK |
+| Does profile have its own ID generator? | No | Can have one |
+| Does Profile ID equal Account ID? | Yes | Not required |
+| Identity semantics | Dependent on Account's identity | Profile's own identity |
+| Reassigning profile to another Account | Equivalent to changing PK, generally prohibited | Can change FK depending on rules |
+| Related annotations | `@MapsId` + `@OneToOne` | `@OneToOne` + `@JoinColumn(unique = true)` |
 
-Chọn giữa hai mô hình dựa trên **ý nghĩa vòng đời và danh tính**, không dựa trên việc cái nào có ít annotation hơn.
+Choose between the two models based on **lifecycle and identity semantics**, not based on which one has fewer annotations.
 
-## 3. Ý nghĩa chính xác của `@MapsId`
+## 3. Exact Meaning of `@MapsId`
 
-`@MapsId` là annotation trong `jakarta.persistence`, sử dụng trên thuộc tính quan hệ của entity có **định danh dẫn xuất** từ entity khác. Trong trường hợp khóa chính của entity phụ thuộc là một thuộc tính đơn cùng kiểu với khóa cha:
+`@MapsId` is an annotation in `jakarta.persistence`, used on the association property of an entity whose **identity is derived** from another entity. When the dependent entity's primary key is a single attribute of the same type as the parent's key:
 
 ~~~java
 @Id
@@ -157,15 +157,15 @@ private Long id;
 private Account account;
 ~~~
 
-Ý nghĩa từng dòng:
+Line-by-line meaning:
 
-1. `@Id private Long id` — entity profile có định danh kiểu `Long`.
-2. `@OneToOne` — profile tham chiếu đúng một account theo mô hình một-một.
-3. `@JoinColumn(name = "account_id")` — cột nối đến Account được lưu trong bảng profile.
-4. **`@MapsId`** — JPA dùng ID của `account` làm ID của profile thông qua liên kết.
-5. Không cần `@GeneratedValue` trên `AccountProfile.id` vì bộ phát ID nằm ở `Account`.
+1. `@Id private Long id` — the profile entity has an identifier of type `Long`.
+2. `@OneToOne` — profile references exactly one account in a one-to-one model.
+3. `@JoinColumn(name = "account_id")` — the join column to Account stored in the profile table.
+4. **`@MapsId`** — JPA uses `account`'s ID as the profile's ID through the link.
+5. No `@GeneratedValue` is needed on `AccountProfile.id` because the ID generator resides on `Account`.
 
-Ví dụ:
+Example:
 
 ~~~text
 account.id = 42
@@ -178,11 +178,11 @@ account_profile.account_id = 42
 AccountProfile.id = 42
 ~~~
 
-**`@MapsId` không tự tạo bản ghi cha.** Nó chỉ khai báo cách dẫn xuất định danh khi entity phụ thuộc được persist. Nếu tài khoản chưa tồn tại và ứng dụng không persist cha theo đúng vòng đời, thao tác lưu profile có thể thất bại do ràng buộc khóa ngoại hoặc trạng thái entity chưa được quản lý.
+**`@MapsId` does not automatically create the parent record.** It only declares how to derive the identifier when the dependent entity is persisted. If the account does not exist yet and the application does not persist the parent following the proper lifecycle, saving the profile can fail due to a foreign key constraint or unmanaged entity state.
 
-### 3.1. Khóa ngoại và khóa chính không phải hai giá trị khác nhau
+### 3.1. Foreign Key and Primary Key Are Not Two Different Values
 
-Với shared PK:
+With a shared PK:
 
 ~~~java
 @Id
@@ -194,16 +194,16 @@ private Long id;
 private Account account;
 ~~~
 
-Không có ý định tạo hai cột `id` và `account_id`. Mapping chỉ một cột PK/FK của profile để phản ánh cùng danh tính. Có thể đặt `@Column(name = "account_id")` trên trường ID trong một số cấu hình, nhưng không nên cấu hình hai tên cột mâu thuẫn. Cách khai báo thông dụng, rõ nghĩa là để `@JoinColumn(name = "account_id")` xác định cột kết hợp PK/FK theo mapping `@MapsId`.
+There is no intention of creating two columns `id` and `account_id`. The mapping specifies a single PK/FK column on profile reflecting the same identity. `@Column(name = "account_id")` can be placed on the ID field in some configurations, but conflicting column names must not be configured. The common, clear declaration is letting `@JoinColumn(name = "account_id")` define the combined PK/FK column under the `@MapsId` mapping.
 
-### 3.2. `@MapsId` khác `mappedBy`
+### 3.2. `@MapsId` Differs from `mappedBy`
 
-Hai tên này trông gần nhau nhưng hoàn toàn khác vai trò:
+These two names look similar but serve completely different roles:
 
-- **`@MapsId`:** nói **khóa chính của entity phụ thuộc lấy từ identity của quan hệ cha**.
-- **`mappedBy = "account"`:** nói **phía còn lại của liên kết hai chiều được quản lý bởi field `account`** trong entity đích.
+- **`@MapsId`:** states that **the dependent entity's primary key comes from the parent association's identity**.
+- **`mappedBy = "account"`:** states that **the other side of the bidirectional link is managed by the `account` field** in the target entity.
 
-Với một mô hình hai chiều, ta thường cần cả hai, nhưng **ở hai vị trí khác nhau**:
+In a bidirectional model, both are usually needed, but **in two different places**:
 
 ~~~text
 Account.profile
@@ -220,11 +220,11 @@ account_profile.account_id
    PK + FK
 ~~~
 
-`mappedBy` nhận **tên thuộc tính Java**, không nhận tên cột SQL. `@MapsId` là annotation, không có nội dung `mappedBy` và không phải một cách đặt tên join column.
+`mappedBy` takes a **Java property name**, not an SQL column name. `@MapsId` is an annotation without `mappedBy` semantics and is not a way to name a join column.
 
-## 4. Xây dựng entity cha: `Account`
+## 4. Building the Parent Entity: `Account`
 
-Ví dụ dùng Jakarta Persistence và Java 17 trở lên, chia code thành hai file entity cùng package `com.example.shop.domain`.
+The example uses Jakarta Persistence and Java 17 or newer, split into two entity files in the same package `com.example.shop.domain`.
 
 ~~~java
 package com.example.shop.domain;
@@ -260,7 +260,7 @@ public class Account {
     private AccountProfile profile;
 
     protected Account() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public Account(String email) {
@@ -296,18 +296,18 @@ public class Account {
 }
 ~~~
 
-Những quyết định trong entity cha:
+Decisions in the parent entity:
 
-- `Account.id` dùng `@GeneratedValue` vì account có định danh độc lập.
-- `Account.profile` là liên kết **ngược** (inverse side) vì `mappedBy = "account"` trỏ tới field bên entity con.
-- `CascadeType.ALL` thể hiện mong muốn các thao tác persistence với account được chuyển tiếp tới profile phụ thuộc. Đó là **quyết định vòng đời**, không phải yêu cầu bắt buộc của `@MapsId`.
-- `orphanRemoval = true` phù hợp khi hồ sơ không có ý nghĩa nếu bị gỡ khỏi account. Khi dùng thật, cần xác định chính sách xóa và cách thay thế profile.
-- `addProfile` tạo đối tượng con và gắn account vào con ngay trong constructor, giúp hai phía được đồng bộ.
-- Tài khoản có thể chưa có profile: trường `profile` được phép `null`.
+- `Account.id` uses `@GeneratedValue` because account has an independent identifier.
+- `Account.profile` is the **inverse side** because `mappedBy = "account"` points to the field in the child entity.
+- `CascadeType.ALL` expresses the intent to forward persistence operations on account to the dependent profile. That is a **lifecycle decision**, not a requirement of `@MapsId`.
+- `orphanRemoval = true` fits when the profile has no meaning once detached from account. In real usage, define deletion policies and how profile replacement works.
+- `addProfile` creates the child object and attaches account to the child right inside the constructor, keeping both sides synchronized.
+- An account may not have a profile yet: the `profile` field is allowed to be `null`.
 
-**Chú ý:** `removeProfile()` trong mô hình này nhằm xóa hẳn hồ sơ phụ thuộc thông qua orphan removal, không phải chuyển hồ sơ sang account khác. Nếu nghiệp vụ cần giữ hồ sơ độc lập, không nên dùng cấu hình xóa này.
+**Note:** `removeProfile()` in this model is intended to completely delete the dependent profile via orphan removal, not to transfer the profile to another account. If the business needs to keep profiles independently, do not use this deletion configuration.
 
-## 5. Xây dựng entity phần mở rộng: `AccountProfile`
+## 5. Building the Extension Entity: `AccountProfile`
 
 ~~~java
 package com.example.shop.domain;
@@ -345,7 +345,7 @@ public class AccountProfile {
     private String avatarUrl;
 
     protected AccountProfile() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     AccountProfile(Account account, String displayName, String bio) {
@@ -380,43 +380,43 @@ public class AccountProfile {
 }
 ~~~
 
-Trong file này:
+In this file:
 
-- **`@Id Long id` không có `@GeneratedValue`.** Giá trị ID được dẫn xuất từ `account.id`.
-- **`@MapsId` nằm tại phía `AccountProfile.account`**, nơi có khóa ngoại.
-- `@JoinColumn(name = "account_id")` chỉ định cột PK/FK ở bảng profile.
-- `optional = false` thể hiện profile không tồn tại độc lập với account.
-- `fetch = FetchType.LAZY` cho phép provider trì hoãn tải account ở những tình huống hỗ trợ. Với một số kiểu one-to-one, khả năng lazy loading còn tùy provider/enhancement.
-- Constructor không public setter cho `account`: phần mở rộng đã gắn với danh tính của account thì không nên tùy tiện “chuyển chủ”.
-- `AccountProfile.id` có thể chưa được điền tại đúng thời điểm constructor trả về; provider đồng bộ định danh dẫn xuất theo tiến trình persistence.
+- **`@Id Long id` has no `@GeneratedValue`.** The ID value is derived from `account.id`.
+- **`@MapsId` sits on `AccountProfile.account`**, where the foreign key is located.
+- `@JoinColumn(name = "account_id")` specifies the PK/FK column in the profile table.
+- `optional = false` indicates the profile cannot exist independently of the account.
+- `fetch = FetchType.LAZY` allows the provider to defer loading account in supported scenarios. For some one-to-one styles, lazy loading capability depends on the provider/enhancement.
+- Constructor without a public setter for `account`: an extension tied to an account's identity should not casually "change owners."
+- `AccountProfile.id` might not yet be populated at the exact moment the constructor returns; the provider synchronizes the derived identifier during persistence processing.
 
-### 5.1. Không tự gán ID cho profile
+### 5.1. Do Not Manually Assign the Profile ID
 
-Mẫu dễ nhầm:
+An easily confused pattern:
 
 ~~~java
 AccountProfile profile = new AccountProfile(...);
-profile.setId(account.getId()); // Không nên là cơ chế chính
+profile.setId(account.getId()); // Should not be the primary mechanism
 ~~~
 
-Nếu cấu hình `@MapsId` đúng, không cần tự copy ID. Việc tự gán ID có thể tạo trạng thái không khớp nếu người viết thay đổi account, dùng ID chưa có hoặc sai kiểu khóa.
+If `@MapsId` is configured properly, manually copying the ID is unnecessary. Manually assigning the ID can create mismatched states if the author changes the account, uses a missing ID, or uses the wrong key type.
 
-Mẫu mong muốn:
+Preferred pattern:
 
 ~~~java
 Account account = new Account("lan@example.com");
-account.addProfile("Lan", "Đam mê đọc sách");
+account.addProfile("Lan", "Passionate reader");
 
-// AccountProfile được tạo với tham chiếu Account.
-// JPA sẽ lấy ID cha để xác định ID của Profile.
+// AccountProfile is created with the Account reference.
+// JPA will take the parent ID to determine Profile's ID.
 ~~~
 
-### 5.2. Không khai báo `@GeneratedValue` ở cả hai entity
+### 5.2. Do Not Declare `@GeneratedValue` on Both Entities
 
-Sai về ý đồ của shared primary key:
+Contradicts the intent of a shared primary key:
 
 ~~~java
-// Trong AccountProfile:
+// Inside AccountProfile:
 @Id
 @GeneratedValue(strategy = GenerationType.IDENTITY)
 private Long id;
@@ -427,13 +427,13 @@ private Long id;
 private Account account;
 ~~~
 
-Ở đây hai cơ chế cố tranh quyền cấp identity cho profile. Với shared PK, **chỉ cha sở hữu cơ chế sinh ID độc lập**. Con dùng `@Id` và `@MapsId` để dẫn xuất ID. Nếu profile cần ID tự sinh độc lập, nên xem lại mô hình FK UNIQUE thay vì tiếp tục dùng shared PK.
+Here two mechanisms fight over assigning the profile's identity. With a shared PK, **only the parent owns an independent ID generation mechanism**. The child uses `@Id` and `@MapsId` to derive the ID. If the profile needs an independently generated ID, reconsider the UNIQUE FK model rather than continuing with a shared PK.
 
-## 6. Tạo cha và profile trong cùng transaction
+## 6. Creating Parent and Profile in the Same Transaction
 
-### 6.1. Resource-local JPA
+### 6.1. Resource-Local JPA
 
-Giả sử đã có `EntityManagerFactory emf` với persistence unit phù hợp, ta có thể tạo cả Account và AccountProfile trong cùng giao dịch:
+Assuming an `EntityManagerFactory emf` with an appropriate persistence unit, we can create both Account and AccountProfile in the same transaction:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -446,10 +446,10 @@ try {
     tx.begin();
 
     Account account = new Account("lan@example.com");
-    account.addProfile("Lan", "Đam mê đọc sách");
+    account.addProfile("Lan", "Passionate reader");
 
     em.persist(account);
-    // CascadeType.ALL bao gồm PERSIST từ Account tới Profile.
+    // CascadeType.ALL includes PERSIST from Account to Profile.
 
     em.flush();
 
@@ -458,7 +458,7 @@ try {
 
     System.out.println("Account ID: " + accountId);
     System.out.println("Profile ID: " + profileId);
-    // Với shared PK, hai giá trị bằng nhau khi ID đã được đồng bộ.
+    // With shared PK, both values are equal once IDs are synchronized.
 
     tx.commit();
 } catch (RuntimeException ex) {
@@ -471,41 +471,41 @@ try {
 }
 ~~~
 
-Đây là luồng minh họa cho `RESOURCE_LOCAL`. Trong ứng dụng dùng JTA/container hoặc Spring, transaction thường được quản lý bằng cơ chế khác.
+This illustrates a `RESOURCE_LOCAL` flow. In applications using JTA/containers or Spring, transactions are usually managed through other mechanisms.
 
-Điểm quan trọng:
+Key points:
 
-1. Tạo Account trước, vì profile cần tham chiếu Account.
-2. Tạo profile thông qua helper để hai phía Java có quan hệ nhất quán.
-3. Chỉ gọi `persist(account)` vì mapping cha có cascade `PERSIST` qua `CascadeType.ALL`.
-4. Provider sẽ bảo đảm thứ tự thao tác chèn phù hợp để FK `account_profile.account_id` tham chiếu Account đã có ID.
-5. `flush()` là đồng bộ SQL, **chưa phải commit**; nếu sau flush có rollback, hai bản ghi vẫn có thể không tồn tại ở trạng thái committed.
-6. Chỉ sau `tx.commit()` thành công mới được coi transaction lưu dữ liệu đã được xác nhận.
+1. Create Account first, because profile needs to reference Account.
+2. Create profile via the helper so both Java sides have a consistent relationship.
+3. Call only `persist(account)` because the parent mapping cascades `PERSIST` via `CascadeType.ALL`.
+4. The provider ensures proper insertion ordering so FK `account_profile.account_id` references an Account that already has an ID.
+5. `flush()` is SQL synchronization, **not yet commit**; if a rollback occurs after flush, neither record will exist in committed state.
+6. Only after `tx.commit()` succeeds should the data-saving transaction be considered confirmed.
 
-### 6.2. SQL được thực thi về mặt ý tưởng
+### 6.2. Conceptual SQL Executed
 
-Với PostgreSQL và khóa IDENTITY, luồng có thể tương tự:
+With PostgreSQL and IDENTITY keys, the flow may look like:
 
 ~~~sql
 BEGIN;
 
 INSERT INTO account(email, enabled)
 VALUES ('lan@example.com', true)
-RETURNING id; -- giả sử account.id = 42
+RETURNING id; -- suppose account.id = 42
 
 INSERT INTO account_profile(
     account_id, display_name, bio, avatar_url
 )
-VALUES (42, 'Lan', 'Đam mê đọc sách', NULL);
+VALUES (42, 'Lan', 'Passionate reader', NULL);
 
 COMMIT;
 ~~~
 
-Provider có thể phát SQL theo thứ tự hoặc cách bind khác nhau, nhưng ràng buộc về phụ thuộc ID cần được duy trì. Trong profile, **`account_id = 42` cũng chính là khóa chính**, không phải một khóa ngoại đi kèm ID profile riêng.
+The provider may emit SQL in a different order or bind style, but the ID dependency constraint must be preserved. In profile, **`account_id = 42` is also the primary key itself**, not a foreign key accompanying a separate profile ID.
 
-### 6.3. Tạo profile sau khi Account đã tồn tại
+### 6.3. Creating a Profile After the Account Already Exists
 
-Một tài khoản có thể được tạo từ trước và nhiều ngày sau mới bổ sung hồ sơ:
+An account might be created ahead of time and its profile added days later:
 
 ~~~java
 @Transactional
@@ -523,19 +523,19 @@ public void createProfileForAccount(
 
     account.addProfile(displayName, bio);
 
-    // Account đã managed; persist profile tường minh để rõ ràng
-    // thay vì chỉ trông đợi cascade vào một thời điểm khác.
+    // Account is already managed; persist profile explicitly for clarity
+    // rather than relying solely on cascade at another point.
     entityManager.persist(account.getProfile());
 }
 ~~~
 
-`@Transactional` ví dụ này đến từ Spring. Khi tài khoản đã managed, lời gọi `persist(profile)` giúp ý đồ tạo entity con mới rõ ràng. Provider dẫn xuất khóa từ `account.id` thông qua `@MapsId`.
+`@Transactional` in this example comes from Spring. When the account is already managed, calling `persist(profile)` makes the intent to create a new child entity clear. The provider derives the key from `account.id` via `@MapsId`.
 
-Ràng buộc PK tại database vẫn cần để bảo vệ tình huống **hai request đồng thời** cùng kiểm tra “chưa có profile” rồi đều cố tạo. Check ở Java giúp báo lỗi nghiệp vụ sớm, nhưng không đủ chống race condition nếu không có PK/UNIQUE.
+The database PK constraint is still needed to guard against **two concurrent requests** both checking "no profile yet" and both attempting to create one. Checking in Java helps report business errors early, but cannot stop race conditions without a PK/UNIQUE constraint.
 
-### 6.4. Dùng `getReference` khi chỉ cần liên kết đến Account đã có
+### 6.4. Using `getReference` When Only Linking to an Existing Account
 
-Nếu service đã biết một account ID hợp lệ và không cần đọc toàn bộ dữ liệu Account, trong một số tình huống có thể dùng:
+If the service already knows a valid account ID and does not need to read all Account data, in some situations it can use:
 
 ~~~java
 Account accountRef = entityManager.getReference(
@@ -543,18 +543,18 @@ Account accountRef = entityManager.getReference(
 );
 
 AccountProfile profile =
-    new AccountProfile(accountRef, "Minh", "Hồ sơ mở rộng");
+    new AccountProfile(accountRef, "Minh", "Extended profile");
 
 entityManager.persist(profile);
 ~~~
 
-Đây là minh họa liên kết từ phía con mà không cần nạp mọi field cha. Tuy nhiên, `getReference` không bảo đảm rằng row cha tồn tại tại thời điểm trả về; lỗi có thể xuất hiện khi truy cập reference hoặc flush/commit, và PK/FK DB vẫn quyết định tính hợp lệ.
+This illustrates linking from the child side without loading all parent fields. However, `getReference` does not guarantee that the parent row exists at the time it returns; an error may surface when accessing the reference or on flush/commit, and DB PK/FK constraints still decide validity.
 
-Nếu sử dụng chiều ngược `Account.profile` trong bộ nhớ cùng persistence context, cần đồng bộ object graph theo helper thích hợp. Đừng lạm dụng cách tạo trực tiếp con từ bên ngoài nếu domain đã xác định `Account` là aggregate root chịu trách nhiệm thêm/xóa profile.
+If using the reverse `Account.profile` direction in memory within the same persistence context, synchronize the object graph using an appropriate helper. Do not overuse creating the child directly from outside if the domain designates `Account` as the aggregate root responsible for adding/removing profiles.
 
-## 7. Đọc hồ sơ bằng khóa cha
+## 7. Reading a Profile by Parent Key
 
-Vì profile dùng chung PK, từ một account ID có thể tìm trực tiếp profile:
+Because profile shares the PK, from an account ID you can look up the profile directly:
 
 ~~~java
 Long accountId = 42L;
@@ -563,9 +563,9 @@ AccountProfile profile =
     entityManager.find(AccountProfile.class, accountId);
 ~~~
 
-Không cần truy vấn `WHERE profile.account.id = :id` nếu đã biết shared PK: ID của `AccountProfile` chính là ID của `Account`.
+There is no need to query `WHERE profile.account.id = :id` when the shared PK is already known: `AccountProfile`'s ID is `Account`'s ID.
 
-Tất nhiên, vẫn có thể truy cập quan hệ:
+Of course, you can still navigate the relationship:
 
 ~~~java
 Account account =
@@ -574,11 +574,11 @@ Account account =
 AccountProfile profile = account.getProfile();
 ~~~
 
-Nếu account tồn tại nhưng chưa có profile, kết quả có thể là `null`. Với một số provider và cấu hình, truy cập phía inverse one-to-one có thể cần SQL bổ sung để xác định có row profile hay không.
+If the account exists without a profile yet, the result can be `null`. With some providers and configurations, accessing an inverse one-to-one side may require extra SQL to check whether a profile row exists.
 
-### 7.1. JPQL hoạt động theo entity, không theo tên bảng
+### 7.1. JPQL Operates on Entities, Not Table Names
 
-Ví dụ:
+Example:
 
 ~~~java
 List<AccountProfile> profiles =
@@ -589,7 +589,7 @@ List<AccountProfile> profiles =
     ).getResultList();
 ~~~
 
-JPQL tham chiếu entity `AccountProfile` và association `p.account`. Provider chuyển thành SQL join theo FK/PK chung, chẳng hạn:
+JPQL references the `AccountProfile` entity and the `p.account` association. The provider translates it into an SQL join on the shared FK/PK, for example:
 
 ~~~sql
 SELECT p.account_id, p.display_name, p.bio, p.avatar_url
@@ -598,11 +598,11 @@ JOIN account a ON a.id = p.account_id
 WHERE a.enabled = true;
 ~~~
 
-Nếu chỉ cần ID của profile, JPQL có thể truy cập `p.id`, còn SQL dùng `p.account_id`. Hai tên khác nhau nhưng cùng giá trị định danh.
+If only the profile ID is needed, JPQL can access `p.id`, while SQL uses `p.account_id`. Two different names, same identifier value.
 
-### 7.2. Tạo DTO khi trả dữ liệu API
+### 7.2. Creating a DTO When Returning API Data
 
-Tránh trả thẳng entity hai chiều qua JSON một cách vô điều kiện:
+Avoid unconditionally returning bidirectional entities directly over JSON:
 
 ~~~text
 Account.profile
@@ -615,7 +615,7 @@ Account.profile
        | ...
 ~~~
 
-Serializer có thể lặp lại vô hạn hoặc kích hoạt lazy loading ngoài ý muốn. Một DTO rõ ràng hơn:
+Serializers can loop infinitely or trigger unintended lazy loading. A DTO is much cleaner:
 
 ~~~java
 public record AccountProfileDto(
@@ -625,69 +625,69 @@ public record AccountProfileDto(
 ) {}
 ~~~
 
-Có thể tạo DTO từ truy vấn projection trong transaction. `@MapsId` là cấu trúc persistence; API không bắt buộc phản ánh đầy đủ đồ thị quan hệ JPA.
+You can construct DTOs from a projection query inside the transaction. `@MapsId` is a persistence structure; APIs are not required to expose the full JPA relationship graph.
 
-## 8. Chọn phía sở hữu và tránh nhầm `mappedBy`
+## 8. Choosing the Owning Side and Avoiding `mappedBy` Mistakes
 
-Trong quan hệ này:
+In this relationship:
 
 ~~~java
-// Account: phía ngược
+// Account: inverse side
 @OneToOne(mappedBy = "account")
 private AccountProfile profile;
 
-// AccountProfile: phía sở hữu
+// AccountProfile: owning side
 @MapsId
 @OneToOne(optional = false)
 @JoinColumn(name = "account_id")
 private Account account;
 ~~~
 
-Phía **`AccountProfile.account`** là owning side vì nó gắn với `@JoinColumn` trên bảng chứa PK/FK. Phía **`Account.profile`** dùng `mappedBy` để tham chiếu field `account` trong `AccountProfile`.
+**`AccountProfile.account`** is the owning side because it is tied to `@JoinColumn` on the table containing the PK/FK. **`Account.profile`** uses `mappedBy` to reference the `account` field in `AccountProfile`.
 
-Một vài lỗi phổ biến:
+Some common mistakes:
 
 ~~~java
-@OneToOne(mappedBy = "account_id") // Sai: account_id là tên cột SQL
+@OneToOne(mappedBy = "account_id") // Wrong: account_id is the SQL column name
 private AccountProfile profile;
 ~~~
 
-Đúng:
+Correct:
 
 ~~~java
-@OneToOne(mappedBy = "account") // Tên field Java của entity Profile
+@OneToOne(mappedBy = "account") // Java field name in the Profile entity
 private AccountProfile profile;
 ~~~
 
-Một lỗi khác là chỉ cập nhật phía inverse:
+Another mistake is updating only the inverse side:
 
 ~~~java
 account.setProfile(profile);
-// Nhưng profile.account chưa hề được gán.
+// Yet profile.account was never assigned.
 ~~~
 
-Nếu phía con vẫn không tham chiếu Account, provider không có căn cứ hợp lệ để dẫn xuất ID qua `@MapsId`. Trong ví dụ chính, `Account.addProfile(...)` chủ động gọi constructor `AccountProfile(this, ...)` để giữ owning side chính xác.
+If the child side still does not reference Account, the provider has no valid basis to derive the ID via `@MapsId`. In the main example, `Account.addProfile(...)` deliberately invokes the `AccountProfile(this, ...)` constructor to keep the owning side accurate.
 
-## 9. Vòng đời và cascade trong quan hệ phụ thuộc
+## 9. Lifecycle and Cascade in Dependent Relationships
 
-Shared primary key làm danh tính profile phụ thuộc Account, nhưng **không tự quy định mọi cascade**. Cascade được đặt riêng theo ý nghĩa vòng đời.
+A shared primary key makes the profile's identity dependent on Account, but **does not automatically dictate every cascade**. Cascades are configured separately according to lifecycle semantics.
 
-### 9.1. Tạo mới
+### 9.1. Creation
 
-Nếu thiết kế `Account` là aggregate root quản lý `AccountProfile`, `cascade = CascadeType.PERSIST` (hoặc `ALL` nếu chủ đích) trên `Account.profile` giúp persist cha đồng thời persist profile.
+If `Account` is designed as the aggregate root managing `AccountProfile`, `cascade = CascadeType.PERSIST` (or `ALL` if intentional) on `Account.profile` allows persisting the parent to simultaneously persist the profile.
 
-Nếu không cấu hình cascade, ứng dụng phải persist profile tường minh sau khi quản lý/tạo account phù hợp:
+Without cascade configured, the application must explicitly persist the profile after managing/creating the account appropriately:
 
 ~~~java
 entityManager.persist(account);
 entityManager.persist(profile);
 ~~~
 
-Các entity và quan hệ phải nhất quán, và provider phải biết ID cha để lưu FK/PK của con.
+Entities and relationships must be consistent, and the provider must know the parent ID to store the child's FK/PK.
 
-### 9.2. Cập nhật thông tin hồ sơ
+### 9.2. Updating Profile Details
 
-Khi profile đang managed:
+When the profile is managed:
 
 ~~~java
 AccountProfile profile =
@@ -698,11 +698,11 @@ if (profile != null) {
 }
 ~~~
 
-Dirty checking có thể ghi `UPDATE account_profile` khi flush/commit. Đây là cập nhật **dữ liệu profile**, không làm thay đổi identity `account_id`.
+Dirty checking can issue `UPDATE account_profile` upon flush/commit. This updates **profile data**, without changing the `account_id` identity.
 
-### 9.3. Xóa hồ sơ nhưng giữ tài khoản
+### 9.3. Deleting the Profile While Keeping the Account
 
-Nếu cấu hình `orphanRemoval = true` như ví dụ và `Account` đang managed:
+If `orphanRemoval = true` is configured as in the example and `Account` is managed:
 
 ~~~java
 Account account = entityManager.find(Account.class, accountId);
@@ -712,9 +712,9 @@ if (account != null) {
 }
 ~~~
 
-Khi flush, JPA có thể xóa entity profile bị tách khỏi quan hệ một-một chứa nó. Account vẫn còn, và sau đó có thể được tạo profile khác với cùng `account_id`, theo chính sách domain và transaction thích hợp.
+Upon flush, JPA can delete the profile entity detached from its containing one-to-one relationship. The account remains, and later another profile can be created with the same `account_id`, subject to appropriate domain and transaction policies.
 
-Nếu không dùng orphanRemoval, cần xóa profile một cách tường minh:
+Without orphanRemoval, the profile must be deleted explicitly:
 
 ~~~java
 AccountProfile profile =
@@ -725,41 +725,41 @@ if (profile != null) {
 }
 ~~~
 
-Khi quan hệ hai chiều vẫn được tham chiếu trong memory, phải giữ object graph nhất quán theo helper hoặc làm mới context. Không chỉ gọi `remove(profile)` rồi mặc định `account.getProfile()` trong object đang managed sẽ ngay lập tức là `null`.
+When the bidirectional relationship is still referenced in memory, keep the object graph consistent via helpers or refreshing the context. Do not simply call `remove(profile)` and assume `account.getProfile()` on an already managed object will immediately become `null`.
 
-### 9.4. Xóa tài khoản
+### 9.4. Deleting the Account
 
-Nếu `Account.profile` có cascade REMOVE:
+If `Account.profile` has REMOVE cascade:
 
 ~~~java
 Account account = entityManager.find(Account.class, accountId);
 entityManager.remove(account);
 ~~~
 
-Provider có thể xóa profile phụ thuộc rồi xóa Account theo ràng buộc FK.
+The provider can delete the dependent profile and then delete the Account per FK constraints.
 
-Nhưng **JPA cascade REMOVE** khác **database `ON DELETE CASCADE`**:
+However, **JPA cascade REMOVE** differs from **database `ON DELETE CASCADE`**:
 
-- JPA cascade điều phối thao tác trên entity và liên quan callbacks/vòng đời JPA.
-- `ON DELETE CASCADE` là ràng buộc của DB; nó áp dụng khi dữ liệu bị xóa ngay cả ngoài JPA.
-- Hai cơ chế cần được thiết kế đồng bộ; không được mặc định chúng có cùng hành vi với persistence context đã tải.
+- JPA cascade coordinates operations on entities and involves JPA callbacks/lifecycle.
+- `ON DELETE CASCADE` is a DB constraint; it applies whenever data is deleted, even outside JPA.
+- Both mechanisms must be designed harmoniously; do not assume they behave identically regarding an already loaded persistence context.
 
-Nếu hệ thống yêu cầu giữ lịch sử, audit hoặc soft delete Account, việc xóa vật lý parent và profile phải tuân thủ chính sách đó; shared PK không tự quyết định được.
+If the system requires keeping history, auditing, or soft-deleting Accounts, physical deletion of parent and profile must follow that policy; a shared PK does not decide this on its own.
 
-### 9.5. Không chuyển profile sang cha khác
+### 9.5. Do Not Transfer a Profile to Another Parent
 
-Một profile gắn với `Account(id=10)` có `id=10`. Nếu đổi `profile.account` thành `Account(id=20)`, tức muốn đổi định danh của entity từ 10 sang 20. Thay đổi primary key của một entity đã persistent không phải thao tác cập nhật association bình thường mà JPA bảo đảm hỗ trợ.
+A profile attached to `Account(id=10)` has `id=10`. Changing `profile.account` to `Account(id=20)` means wanting to change the entity's identifier from 10 to 20. Changing the primary key of an already persistent entity is not a normal association update guaranteed to be supported by JPA.
 
-Với mô hình này, **coi quan hệ cha là bất biến sau khi persist**. Nếu nghiệp vụ thật sự cần chuyển quyền sở hữu hồ sơ, có thể phải xóa/tạo lại profile theo transaction và quy tắc chuyển dữ liệu rõ ràng, hoặc chọn thiết kế FK UNIQUE với identity riêng.
+With this model, **treat the parent relationship as immutable after persist**. If the business truly needs to transfer profile ownership, model it as deleting/recreating the profile under clear transaction and data transfer rules, or choose a UNIQUE FK design with a separate identity.
 
-## 10. Cha không có phần mở rộng: Mô hình optional ở phía nào?
+## 10. Parent Without an Extension: Which Side Is Optional?
 
-Một tình huống cần phân biệt:
+A distinction to make:
 
-- `Account.profile` có thể `null`, vì không phải account nào cũng tạo hồ sơ.
-- `AccountProfile.account` **không được null**, vì mỗi hồ sơ bắt buộc có một cha.
+- `Account.profile` can be `null`, because not every account creates a profile.
+- `AccountProfile.account` **must not be null**, because every profile must have a parent.
 
-Mapping tương ứng:
+Corresponding mapping:
 
 ~~~java
 // Account
@@ -773,46 +773,46 @@ private AccountProfile profile;
 private Account account;
 ~~~
 
-`optional = false` ở phía profile chỉ yêu cầu có Account cho profile, **không có nghĩa mọi Account đều phải có profile**.
+`optional = false` on the profile side only requires an Account for a profile; **it does not mean every Account must have a profile**.
 
-Database FK từ `account_profile` tới `account` bảo vệ chiều con → cha. Nhưng database không mặc định có constraint “mọi account phải có profile” chỉ nhờ FK như vậy.
+The database FK from `account_profile` to `account` protects the child → parent direction. However, the database does not automatically enforce a "every account must have a profile" constraint via such an FK alone.
 
-Nếu nghiệp vụ yêu cầu tạo tài khoản thì phải có profile ngay, service/domain cần bảo đảm tạo cả hai và commit đồng thời. Trong một số hệ thống, trigger hoặc cơ chế constraint phức tạp có thể được cân nhắc, nhưng đó không phải hành vi sẵn có của `@MapsId`.
+If the business requires creating an account to include a profile immediately, the service/domain must ensure both are created and committed together. In some systems, triggers or complex constraint mechanisms might be considered, but that is not built-in behavior of `@MapsId`.
 
-## 11. Về lazy loading của quan hệ một-một dùng chung PK
+## 11. Lazy Loading in Shared-PK One-to-One Relationships
 
-`@OneToOne` trong JPA mặc định có `FetchType.EAGER`. Có thể khai báo:
+`@OneToOne` in JPA defaults to `FetchType.EAGER`. You can declare:
 
 ~~~java
 @OneToOne(fetch = FetchType.LAZY, optional = false)
 private Account account;
 ~~~
 
-hoặc phía cha:
+or on the parent side:
 
 ~~~java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountProfile profile;
 ~~~
 
-Nhưng hai phía không luôn có khả năng lazy giống nhau.
+However, the two sides do not always have identical lazy capabilities.
 
-### 11.1. Phía con thường thuận lợi hơn
+### 11.1. The Child Side Is Usually More Favorable
 
-AccountProfile giữ khóa ngoại `account_id`, cũng là ID của chính nó. Khi đọc profile, provider đã biết ID của Account tương ứng. Trong các provider hỗ trợ proxy/lazy to-one thích hợp, nó có thể trì hoãn tải đầy đủ Account cho tới khi cần thuộc tính của Account.
+AccountProfile holds the foreign key `account_id`, which is also its own ID. When reading a profile, the provider already knows the corresponding Account's ID. In providers supporting appropriate to-one proxies/lazy loading, it can defer loading the full Account until an Account property is needed.
 
-### 11.2. Phía cha có thể phải kiểm tra tồn tại profile
+### 11.2. The Parent Side May Need to Check Profile Existence
 
-Khi đọc Account, database không chứa sẵn một cột FK profile cho biết hồ sơ có tồn tại hay không. Nếu association phía cha là optional, provider có thể cần một truy vấn bổ sung để xác định `profile == null` hay có thể tạo proxy. Khả năng lazy phía inverse có thể phụ thuộc bytecode enhancement, phiên bản Hibernate/EclipseLink và cấu hình.
+When reading an Account, the database does not have a profile FK column indicating whether the profile exists. If the parent-side association is optional, the provider may need an extra query to determine whether `profile == null` or whether a proxy can be created. Inverse-side laziness can depend on bytecode enhancement, Hibernate/EclipseLink version, and configuration.
 
-Vì vậy:
+Therefore:
 
-- `fetch = LAZY` không bảo đảm tuyệt đối rằng **không có SQL bổ sung**.
-- Theo dõi SQL thực tế ở use case đọc danh sách Account.
-- Dùng DTO projection, explicit query hoặc EntityGraph/fetch join khi cần dữ liệu profile.
-- Tránh truy cập toàn bộ object graph trong serializer sau khi transaction đóng.
+- `fetch = LAZY` does not strictly guarantee **zero extra SQL**.
+- Monitor actual SQL in use cases reading lists of Accounts.
+- Use DTO projections, explicit queries, or EntityGraph/fetch joins when profile data is needed.
+- Avoid traversing the entire object graph inside a serializer after the transaction closes.
 
-Ví dụ chỉ cần danh sách tài khoản:
+Example when only a list of accounts is needed:
 
 ~~~java
 List<Account> accounts = entityManager.createQuery(
@@ -821,7 +821,7 @@ List<Account> accounts = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Nếu hiển thị cả tên trong profile, có thể dùng truy vấn rõ ràng:
+If displaying the profile's name as well, an explicit query can be used:
 
 ~~~java
 List<Object[]> rows = entityManager.createQuery(
@@ -831,11 +831,11 @@ List<Object[]> rows = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-`LEFT JOIN` giữ cả những Account chưa có profile. Trong ứng dụng thật, một DTO constructor projection có thể an toàn hơn `Object[]` vì rõ kiểu và cấu trúc đầu ra.
+`LEFT JOIN` preserves Accounts that have no profile yet. In real applications, a DTO constructor projection is safer than `Object[]` because of strong typing and clear output structure.
 
-## 12. Phân biệt `@MapsId` và `@PrimaryKeyJoinColumn`
+## 12. Distinguishing `@MapsId` and `@PrimaryKeyJoinColumn`
 
-Đôi khi code gặp:
+Sometimes code contains:
 
 ~~~java
 @OneToOne
@@ -843,9 +843,9 @@ List<Object[]> rows = entityManager.createQuery(
 private Account account;
 ~~~
 
-`@PrimaryKeyJoinColumn` diễn đạt cột PK được dùng để join với khóa chính entity khác, nhưng **không đồng nghĩa rằng provider sẽ tự dẫn xuất và đồng bộ ID như `@MapsId`** ở mọi cách dùng.
+`@PrimaryKeyJoinColumn` expresses that the PK column is used to join to another entity's primary key, but **it does not mean the provider will automatically derive and synchronize IDs like `@MapsId`** in all usages.
 
-Trong mô hình shared PK một-một, `@MapsId` là cách biểu đạt trực tiếp ý đồ **identity của Profile phụ thuộc Account**:
+In a shared-PK one-to-one model, `@MapsId` is the direct way to express the intent that **Profile's identity depends on Account**:
 
 ~~~java
 @Id
@@ -857,23 +857,23 @@ private Long id;
 private Account account;
 ~~~
 
-Nếu chỉ sử dụng join theo PK mà không có cơ chế derived identity tương ứng, code có thể phải tự quản lý ID hoặc gặp lỗi mapping tùy cấu hình.
+If using only a primary key join without the corresponding derived identity mechanism, code may have to manage IDs manually or hit mapping errors depending on configuration.
 
-Một dạng khác là chia một entity thành nhiều bảng với `@SecondaryTable` và `@PrimaryKeyJoinColumn` cho bảng phụ. Nhưng đó là **một entity, nhiều bảng**, không phải **hai entity liên kết qua `@MapsId`**.
+Another pattern is splitting one entity across multiple tables using `@SecondaryTable` and `@PrimaryKeyJoinColumn` for the secondary table. However, that is **one entity, multiple tables**, not **two entities linked via `@MapsId`**.
 
-| Cấu trúc | Đơn vị entity | Ý nghĩa |
+| Construct | Entity Unit | Meaning |
 |---|---:|---|
-| `@MapsId` + `@OneToOne` | Hai entity | Profile có identity dẫn xuất từ Account |
-| `@OneToOne` + FK UNIQUE riêng | Hai entity | Profile có identity riêng và chỉ liên kết 1:1 |
-| `@SecondaryTable` | Một entity | Thuộc tính của cùng entity được rải trên nhiều bảng |
-| `@Embedded` | Một entity + value object | Giá trị không có identity riêng, thường lưu các cột trên bảng entity |
-| `@Inheritance(strategy = JOINED)` | Các entity trong hệ kế thừa | Quan hệ loại cha/con theo kế thừa Java và mapping ORM |
+| `@MapsId` + `@OneToOne` | Two entities | Profile has identity derived from Account |
+| `@OneToOne` + separate UNIQUE FK | Two entities | Profile has its own identity and links 1:1 |
+| `@SecondaryTable` | One entity | Properties of the same entity spread across multiple tables |
+| `@Embedded` | One entity + value object | Value with no separate identity, usually stored as columns in the entity's table |
+| `@Inheritance(strategy = JOINED)` | Entities in an inheritance hierarchy | Parent/child class relationship via Java inheritance and ORM mapping |
 
-Tùy nhu cầu đọc/ghi, không phải lúc nào tạo AccountProfile thành entity riêng cũng là tốt nhất.
+Depending on read/write needs, making AccountProfile a separate entity is not always best.
 
-## 13. Khi nào nên dùng `@SecondaryTable` thay vì entity phần mở rộng?
+## 13. When Should `@SecondaryTable` Be Used Instead of an Extension Entity?
 
-Giả sử hồ sơ chỉ chứa vài field phụ và **không có nghiệp vụ hoặc vòng đời riêng**, có thể cân nhắc:
+Suppose the profile holds only a few extra fields and **has no separate business logic or lifecycle**; consider:
 
 ~~~java
 @Entity
@@ -899,22 +899,22 @@ public class Account {
 }
 ~~~
 
-Với thiết kế này, ứng dụng nhìn thấy **một entity Account** nhưng các cột có thể nằm ở hai bảng. Không có `AccountProfile` độc lập để `find` hay `remove`. Phương án có thể phù hợp nếu bảng phụ chỉ là cách tổ chức lưu trữ nội bộ.
+With this design, the application sees **a single Account entity** while columns can span two tables. There is no standalone `AccountProfile` to `find` or `remove`. This approach can fit when the secondary table is purely an internal storage layout choice.
 
-Ngược lại, dùng `AccountProfile` như entity riêng với `@MapsId` khi:
+Conversely, use `AccountProfile` as a separate entity with `@MapsId` when:
 
-- Cần truy vấn hoặc phân quyền theo hồ sơ như một thành phần riêng.
-- Phần mở rộng có vòng đời riêng nhưng phụ thuộc Account.
-- Có quy tắc kiểm tra/cập nhật riêng đối với nội dung profile.
-- Muốn thao tác và tải phần mở rộng một cách tách biệt.
+- Profiles need to be queried or authorized as a distinct component.
+- The extension has its own lifecycle while remaining dependent on Account.
+- Profile content has dedicated validation/update rules.
+- You want to manipulate and load the extension independently.
 
-Cả hai phương án có thể dùng PK chung ở schema, nhưng **mô hình object và lifecycle khác nhau**.
+Both options can share a PK in the schema, yet their **object models and lifecycles differ**.
 
-## 14. `@MapsId` với khóa phức hợp
+## 14. `@MapsId` with Composite Keys
 
-Ví dụ đơn giản đã dùng `@Id Long id` và `@MapsId` **không tham số**. Khi entity phụ thuộc có khóa tổng hợp bằng `@EmbeddedId`, `@MapsId("tênThuộcTính")` cho phép chỉ rõ thành phần trong embedded ID được lấy từ entity liên kết.
+The simple example used `@Id Long id` and argument-less `@MapsId`. When the dependent entity has a composite key via `@EmbeddedId`, `@MapsId("propertyName")` lets you specify which component in the embedded ID is taken from the linked entity.
 
-Một minh họa tách biệt với bài toán AccountProfile đơn giản là khóa gồm mã tổ chức và mã chi nhánh:
+An illustration separate from the simple AccountProfile problem is a key composed of organization ID and branch code:
 
 ~~~java
 @Embeddable
@@ -930,12 +930,12 @@ public class BranchId implements java.io.Serializable {
         this.branchCode = branchCode;
     }
 
-    // equals() và hashCode() theo cả hai trường là bắt buộc
-    // cho kiểu khóa tổng hợp dùng trong ứng dụng thực tế.
+    // equals() and hashCode() on both fields are mandatory
+    // for composite key types used in real applications.
 }
 ~~~
 
-Entity Branch:
+Branch entity:
 
 ~~~java
 @Entity
@@ -949,18 +949,18 @@ public class Branch {
     @JoinColumn(name = "organization_id")
     private Organization organization;
 
-    // Các thuộc tính khác.
+    // Other properties.
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `BranchId` có hai thành phần: `organizationId` và `branchCode`.
-- `@MapsId("organizationId")` ánh xạ ID của Organization vào **một phần** của embedded ID.
-- Đây là quan hệ nhiều-một và là ví dụ về **cơ chế derived identity tổng quát**, không phải shared-primary-key one-to-one.
-- `@EmbeddedId` cần tuân thủ quy tắc khóa tổng hợp: class serializable, constructor phù hợp, `equals()/hashCode()` nhất quán và mapping cột phù hợp schema.
+- `BranchId` has two components: `organizationId` and `branchCode`.
+- `@MapsId("organizationId")` maps Organization's ID into **part** of the embedded ID.
+- This is a many-to-one relationship and an example of the **general derived identity mechanism**, not a shared-primary-key one-to-one.
+- `@EmbeddedId` must follow composite key rules: serializable class, appropriate constructor, consistent `equals()/hashCode()`, and column mappings matching the schema.
 
-Với AccountProfile chỉ có một ID phụ thuộc Account, dạng đơn giản:
+For AccountProfile having only a single ID dependent on Account, the simple form:
 
 ~~~java
 @Id
@@ -972,21 +972,21 @@ private Long id;
 private Account account;
 ~~~
 
-là dễ hiểu hơn. Không nên tạo `@EmbeddedId` nếu chỉ có một khóa Long và không cần cấu trúc khóa tổng hợp.
+is easier to understand. Do not create `@EmbeddedId` if there is only one Long key and no composite key structure is needed.
 
-### 14.1. `@MapsId("...")` tham chiếu cái gì?
+### 14.1. What Does `@MapsId("...")` Reference?
 
-Tham số chuỗi của `@MapsId("organizationId")` trong ví dụ trên là **tên thuộc tính Java bên trong embedded ID**, không phải tên bảng/cột DB. Khác với:
+The string argument of `@MapsId("organizationId")` in the example above is the **Java property name inside the embedded ID**, not a DB table/column name. Contrast with:
 
-- `@JoinColumn(name = "organization_id")` — tên cột SQL.
-- `mappedBy = "organization"` — tên field owning side trong quan hệ hai chiều.
-- `@MapsId("organizationId")` — tên thành phần ID nhận identity từ association.
+- `@JoinColumn(name = "organization_id")` — SQL column name.
+- `mappedBy = "organization"` — owning-side field name in a bidirectional relationship.
+- `@MapsId("organizationId")` — name of the ID component receiving identity from the association.
 
-Nhầm ba loại tên này dễ gây lỗi metadata khi bootstrap.
+Confusing these three kinds of names easily causes metadata errors at bootstrap.
 
-## 15. Migration từ FK UNIQUE sang shared primary key
+## 15. Migrating from a UNIQUE FK to a Shared Primary Key
 
-Trong một dự án đã hoạt động, có thể đang có bảng:
+In an already running project, there may be a table:
 
 ~~~sql
 CREATE TABLE account_profile (
@@ -997,7 +997,7 @@ CREATE TABLE account_profile (
 );
 ~~~
 
-Muốn chuyển sang:
+And you want to migrate to:
 
 ~~~sql
 CREATE TABLE account_profile (
@@ -1007,37 +1007,37 @@ CREATE TABLE account_profile (
 );
 ~~~
 
-Đây không phải thay đổi chỉ bằng cách thêm `@MapsId` vào Java. Cần một **migration dữ liệu và schema**.
+This is not a change made merely by adding `@MapsId` to Java. A **data and schema migration** is required.
 
-Các bước thiết kế migration có thể bao gồm:
+Migration design steps can include:
 
-1. Kiểm kê hiện trạng: mọi `account_id` có hợp lệ không, có bản ghi null/trùng không, có bảng khác đang tham chiếu `account_profile.id` không?
-2. Xác định khóa chính mới: giá trị `account_profile.account_id` sẽ thành PK mới.
-3. Cập nhật các FK từ bảng khác trỏ tới profile nếu cần, vì chúng có thể đang dùng `profile.id` cũ.
-4. Thiết kế triển khai theo thứ tự để tránh gián đoạn hoặc mất tính toàn vẹn; có thể cần schema chuyển tiếp, backfill, dual-read hoặc cửa sổ bảo trì.
-5. Đổi mapping Java sang `@MapsId` phù hợp sau khi schema tương thích.
-6. Kiểm tra rollback của migration, backup và xử lý các kết nối chạy phiên bản ứng dụng cũ.
+1. Inventory current state: are all `account_id` values valid, are there any null/duplicate records, do other tables reference `account_profile.id`?
+2. Determine the new primary key: `account_profile.account_id` values will become the new PK.
+3. Update FKs from other tables pointing to profile if needed, as they may be using the old `profile.id`.
+4. Design a phased rollout to avoid downtime or integrity loss; transitional schemas, backfills, dual-reads, or maintenance windows may be required.
+5. Change Java mappings to `@MapsId` appropriately once the schema is compatible.
+6. Test migration rollback, backups, and handling of connections running older application versions.
 
-Vì những hệ DB khác nhau có cú pháp DDL, locking và giới hạn constraint khác nhau, không nên dùng một câu `ALTER TABLE` tùy tiện làm kế hoạch migration chung.
+Because different DB engines have different DDL syntax, locking behavior, and constraint limitations, do not treat an arbitrary `ALTER TABLE` statement as a universal migration plan.
 
-**Quan trọng:** nếu các row profile đang có `id` độc lập, đổi mapping sang shared PK làm thay đổi **identity của entity**. Đây là thay đổi dữ liệu có thể tác động tới nhiều bảng và API, không chỉ tên annotation.
+**Important:** if profile rows currently have independent `id`s, switching the mapping to a shared PK changes the **entity's identity**. This is a data change that can impact multiple tables and APIs, not just an annotation name.
 
-## 16. Rủi ro khi thay thế một profile đã tồn tại
+## 16. Risks When Replacing an Existing Profile
 
-Với mô hình shared PK, chỉ có tối đa một profile mang cùng ID tài khoản. Nếu service cố tạo profile mới khi cũ còn tồn tại:
+In a shared PK model, there is at most one profile bearing a given account ID. If a service tries to create a new profile while an old one still exists:
 
 ~~~java
 Account account = entityManager.find(Account.class, id);
 
 AccountProfile another =
-    new AccountProfile(account, "Tên mới", "Bio mới");
+    new AccountProfile(account, "New Name", "New Bio");
 
 entityManager.persist(another);
 ~~~
 
-Trong khi `AccountProfile(id = id)` đã tồn tại, provider có thể báo lỗi identity trong persistence context hoặc database từ chối duplicate PK khi INSERT.
+While `AccountProfile(id = id)` already exists, the provider may report an identity error in the persistence context or the database will reject a duplicate PK on INSERT.
 
-Nếu mục tiêu chỉ là đổi tên/tiểu sử, **cập nhật entity hiện có**:
+If the goal is merely changing the name/biography, **update the existing entity**:
 
 ~~~java
 AccountProfile profile =
@@ -1047,40 +1047,40 @@ if (profile == null) {
     throw new IllegalStateException("Profile does not exist");
 }
 
-profile.changeDisplayName("Tên mới");
+profile.changeDisplayName("New Name");
 ~~~
 
-Nếu nghiệp vụ muốn xóa hồ sơ cũ rồi tạo hồ sơ khác với cùng ID, hãy thiết kế transaction và thứ tự flush rõ ràng. Xóa và insert cùng một PK trong cùng transaction có thể phát sinh xung đột identity trong persistence context, SQL ordering hoặc constraint. Không mặc định rằng gọi `account.removeProfile()` rồi `account.addProfile(...)` trong cùng method sẽ luôn hoạt động.
+If the business wants to delete the old profile and create another profile with the same ID, design transactions and flush ordering explicitly. Deleting and inserting the same PK within the same transaction can cause identity conflicts in the persistence context, SQL ordering issues, or constraint errors. Do not assume calling `account.removeProfile()` followed by `account.addProfile(...)` in the same method will always work.
 
-Một chiến lược đơn giản là **chỉnh sửa nội dung của profile hiện có**, chỉ xóa vật lý khi thật sự cần. Nếu muốn tạo lại, xét việc hoàn tất xóa trong một đơn vị giao dịch phù hợp trước khi tạo lại, với điều kiện nhất quán và concurrency được xử lý.
+A simpler strategy is **editing the contents of the existing profile**, deleting physically only when truly necessary. If recreation is required, consider completing deletion in an appropriate unit of transaction before recreating, provided consistency and concurrency are handled.
 
-## 17. Dữ liệu đồng thời và ràng buộc duy nhất
+## 17. Concurrent Data and Uniqueness Constraints
 
-Giả sử hai request cùng lúc kiểm tra Account 42 chưa có profile:
+Suppose two requests concurrently check that Account 42 has no profile:
 
 ~~~text
 Request A                         Request B
 --------------------------------  --------------------------------
-Tìm profile(42) -> chưa có        Tìm profile(42) -> chưa có
-Tạo AccountProfile(account=42)    Tạo AccountProfile(account=42)
+Find profile(42) -> none          Find profile(42) -> none
+Create AccountProfile(account=42) Create AccountProfile(account=42)
 INSERT account_profile(42)        INSERT account_profile(42)
-COMMIT                             COMMIT / lỗi khóa trùng
+COMMIT                             COMMIT / duplicate key error
 ~~~
 
-Check `profile == null` trong Java không thể loại bỏ race condition. **PK(account_id)** tại DB bảo đảm sau cùng không có hai dòng profile đã commit mang cùng ID.
+Checking `profile == null` in Java cannot eliminate race conditions. **PK(account_id)** in the DB ultimately guarantees no two committed profile rows share the same ID.
 
-Ứng dụng cần xác định:
+The application must decide:
 
-- Nếu hai thao tác cùng tạo hồ sơ, yêu cầu thứ hai nhận thông báo “đã tồn tại” hay thực hiện cập nhật?
-- Có dùng optimistic locking hoặc pessimistic locking cho Account khi nhiều thao tác thay đổi cùng cấu hình hồ sơ?
-- Lỗi duplicate PK được chuyển thành mã lỗi nghiệp vụ nào?
-- Có cần idempotency key khi API tạo hồ sơ được retry không?
+- If two operations create a profile simultaneously, does the second request receive an "already exists" message or perform an update?
+- Should optimistic locking or pessimistic locking be used on Account when multiple operations modify profile configuration simultaneously?
+- What business error code is a duplicate PK error translated into?
+- Is an idempotency key needed when the profile creation API is retried?
 
-`@MapsId` cung cấp mapping identity, còn **transaction và constraint DB** bảo vệ kết quả trong môi trường nhiều request.
+`@MapsId` supplies identity mapping, while **transactions and DB constraints** protect outcomes in multi-request environments.
 
-### 17.1. Optimistic locking riêng cho phần mở rộng
+### 17.1. Dedicated Optimistic Locking for the Extension
 
-Nếu nhiều người cùng sửa hồ sơ, có thể khai báo một `@Version` trên `AccountProfile`:
+If multiple users edit the profile simultaneously, a `@Version` field can be declared on `AccountProfile`:
 
 ~~~java
 @Version
@@ -1088,21 +1088,21 @@ Nếu nhiều người cùng sửa hồ sơ, có thể khai báo một `@Version
 private long version;
 ~~~
 
-Cột version phải tồn tại trong schema, và ứng dụng cần xử lý `OptimisticLockException`/lỗi tương đương khi cập nhật xung đột. `@Version` kiểm soát cập nhật đồng thời của profile; không thay thế PK/FK và không làm `@MapsId` hoạt động.
+The version column must exist in the schema, and the application must handle `OptimisticLockException`/equivalent errors on conflicting updates. `@Version` controls concurrent profile updates; it does not replace PK/FK constraints and does not drive `@MapsId`.
 
-Có nên đặt version ở Account, Profile hay cả hai phụ thuộc ranh giới aggregate và thao tác nghiệp vụ muốn bảo vệ. Không có một câu trả lời chỉ dựa trên cardinality 1:1.
+Whether to place version on Account, Profile, or both depends on aggregate boundaries and which business operations need protection. There is no single answer based solely on 1:1 cardinality.
 
-## 18. Kiểm thử quan hệ chung khóa chính
+## 18. Testing Shared-Primary-Key Relationships
 
-### 18.1. Test tạo cha và profile
+### 18.1. Testing Parent and Profile Creation
 
-Một integration test với transaction/DB thích hợp có thể kiểm tra:
+An integration test with an appropriate transaction/DB can check:
 
 ~~~java
 @Test
 void profileSharesAccountId() {
     Account account = new Account("lan@example.com");
-    account.addProfile("Lan", "Đọc sách");
+    account.addProfile("Lan", "Reading");
 
     entityManager.persist(account);
     entityManager.flush();
@@ -1115,28 +1115,28 @@ void profileSharesAccountId() {
 }
 ~~~
 
-Đây là kiểm tra identity **trong persistence context và transaction**. Nếu test framework tự rollback khi kết thúc, assertion không có nghĩa row vẫn còn trong DB sau test. Khi muốn kiểm chứng dữ liệu đã commit, cần tổ chức test có commit thực tế rồi đọc lại ở một context/transaction mới.
+This checks identity **within the persistence context and transaction**. If the test framework automatically rolls back at the end, assertions do not prove rows remain in the DB after the test. To verify committed data, organize tests with an actual commit and re-read in a fresh context/transaction.
 
-### 18.2. Test đọc lại độc lập sau commit
+### 18.2. Testing Independent Re-Read After Commit
 
-Ví dụ luồng kiểm chứng:
+Verification flow example:
 
 ~~~text
 Transaction 1:
-    Tạo Account + AccountProfile
+    Create Account + AccountProfile
     flush
-    COMMIT thành công
-    lưu accountId
+    COMMIT succeeds
+    save accountId
 
-EntityManager mới / Transaction 2:
+New EntityManager / Transaction 2:
     find(Account.class, accountId) != null
     find(AccountProfile.class, accountId) != null
     profile.account.id == accountId
 ~~~
 
-Việc dùng persistence context mới giúp tránh nhầm đối tượng managed/cache cấp một với dữ liệu thực đã được commit.
+Using a new persistence context avoids confusing managed objects/first-level cache with data actually committed.
 
-### 18.3. Test Account chưa có Profile
+### 18.3. Testing an Account Without a Profile
 
 ~~~java
 Account account = new Account("new@example.com");
@@ -1147,61 +1147,61 @@ assertNotNull(account.getId());
 assertNull(account.getProfile());
 ~~~
 
-Nếu phía Account cho phép chưa có profile, đây là trạng thái hợp lệ trong mô hình. Không nên đặt `optional = false` trên association inverse chỉ vì phía con bắt buộc có cha.
+If the Account side allows lacking a profile, this is a valid state in the model. Do not set `optional = false` on the inverse association merely because the child side requires a parent.
 
-### 18.4. Test ràng buộc database
+### 18.4. Testing Database Constraints
 
-Các trường hợp cần chú ý ở integration test:
+Cases to cover in integration tests:
 
-- Tạo AccountProfile với account không tồn tại: FK DB phải từ chối.
-- Tạo hai profile cho cùng account ID: PK DB phải từ chối.
-- Xóa Account có profile: kiểm tra cascade/orphanRemoval hoặc chính sách restrict theo thiết kế.
-- Truy cập profile từ Account: quan sát SQL nếu tối ưu lazy loading quan trọng.
-- Đổi Account của profile đã persistent: logic domain phải không cho phép, thay vì trông đợi JPA tự “chuyển ID”.
-- Tạo profile khi account managed nhưng profile mới: bảo đảm entity mới được persist đúng cách.
+- Creating AccountProfile with a non-existent account: DB FK must reject it.
+- Creating two profiles for the same account ID: DB PK must reject it.
+- Deleting an Account that has a profile: verify cascade/orphanRemoval or restrict policy per design.
+- Accessing profile from Account: inspect SQL if lazy loading optimization matters.
+- Changing the Account of a persistent profile: domain logic must forbid it, rather than expecting JPA to automatically "change the ID."
+- Creating a profile when account is managed and profile is new: ensure the new entity is persisted properly.
 
-Dữ liệu kiểm thử phải được cô lập; nếu test dựa vào dữ liệu có sẵn hoặc chạy song song, kết quả PK/constraint có thể trở nên khó dự đoán.
+Test data must be isolated; if tests rely on shared pre-existing data or run in parallel, PK/constraint results can become unpredictable.
 
-## 19. Các lỗi thường gặp và hướng xử lý
+## 19. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Step |
 |---|---|---|
-| Profile có ID khác Account | Thiết kế đang dùng ID riêng, hoặc mapping không phải shared PK | Xem DDL và `@Id`/`@MapsId`; chọn đúng mô hình |
-| Profile ID null trước khi persist | ID cha chưa được cấp hoặc provider chưa đồng bộ | Không dùng constructor làm tín hiệu ID đã sẵn có; xem transaction/flush |
-| `IdentifierGenerationException` hoặc lỗi không tạo được khóa dẫn xuất | Profile chưa có tham chiếu Account hợp lệ | Gán owning side `profile.account` trước khi persist |
-| `TransientPropertyValueException` hoặc lỗi FK | Account chưa được lưu/quản lý, không có cascade phù hợp | Persist cha đúng transaction, đảm bảo FK tồn tại |
-| Duplicate primary key khi tạo profile | Account đã có profile hoặc hai request tạo đồng thời | Kiểm tra trước và xử lý PK conflict từ DB |
-| Thêm `@GeneratedValue` cho profile nhưng ID sai | Con dùng chiến lược riêng thay vì lấy ID cha | Bỏ `@GeneratedValue` ở con trong shared PK mapping |
-| `mappedBy = "account_id"` không hoạt động | Nhầm tên cột với tên field Java | Dùng `mappedBy = "account"` |
-| Chỉ gán `account.profile` nhưng không gán `profile.account` | Owning side chưa được cập nhật | Dùng helper giữ hai phía đồng bộ |
-| `@OneToOne(fetch = LAZY)` vẫn phát SQL phụ | Inverse optional one-to-one cần kiểm tra có profile hay không; provider/enhancement | Đo SQL, kiểm tra tính năng lazy của phiên bản hiện tại |
-| Xóa Account báo FK violation | Chưa có cascade/remove phù hợp, DB không cho xóa parent trước | Thiết kế chính sách xóa ở JPA và DB |
-| Xóa rồi tạo lại profile cùng transaction bị lỗi | PK/identity cũ còn trong context hoặc thứ tự SQL không phù hợp | Cập nhật entity hiện có hoặc tổ chức lại quá trình xóa/tạo |
-| Migration thay đổi PK làm lỗi FK ở bảng khác | Các bảng khác còn tham chiếu profile ID cũ | Lập kế hoạch migration toàn bộ quan hệ dữ liệu |
-| Quan hệ chỉ tồn tại trong Java nhưng DB chưa có bản ghi | Chưa persist/flush/commit hoặc transaction rollback | Phân biệt lifecycle, SQL và commit |
-| Trả entity qua REST bị vòng lặp JSON | Hai chiều Account ↔ Profile | Trả DTO, kiểm soát dữ liệu cần serialize |
+| Profile has a different ID from Account | Design uses separate ID, or mapping is not shared PK | Check DDL and `@Id`/`@MapsId`; choose the right model |
+| Profile ID is null before persist | Parent ID not yet assigned or provider hasn't synced | Do not use constructor as signal ID is ready; check transaction/flush |
+| `IdentifierGenerationException` or failure generating derived key | Profile lacks a valid Account reference | Set owning side `profile.account` before persist |
+| `TransientPropertyValueException` or FK error | Account not yet saved/managed, missing appropriate cascade | Persist parent in proper transaction, ensure FK exists |
+| Duplicate primary key when creating profile | Account already has a profile or two concurrent requests created one | Check beforehand and handle PK conflict from DB |
+| Added `@GeneratedValue` to profile yet ID is wrong | Child uses separate strategy instead of taking parent ID | Remove `@GeneratedValue` from child in shared PK mapping |
+| `mappedBy = "account_id"` does not work | Confused column name with Java field name | Use `mappedBy = "account"` |
+| Set `account.profile` but not `profile.account` | Owning side not updated | Use helper keeping both sides synchronized |
+| `@OneToOne(fetch = LAZY)` still emits extra SQL | Inverse optional one-to-one needs to check whether profile exists; provider/enhancement | Measure SQL, inspect lazy support in current version |
+| Deleting Account throws FK violation | Lacks appropriate cascade/remove, DB blocks deleting parent first | Design deletion policy in JPA and DB |
+| Deleting then recreating profile in same transaction fails | Old PK/identity remains in context or SQL ordering conflict | Update existing entity or reorganize delete/create process |
+| Migration changing PK breaks FKs in other tables | Other tables still reference old profile ID | Plan migration across all related data |
+| Relationship exists in Java but DB has no record | Missing persist/flush/commit or transaction rolled back | Distinguish lifecycle, SQL, and commit |
+| Returning entity over REST causes JSON loop | Bidirectional Account ↔ Profile | Return DTOs, control serialized data |
 
-Các exception cụ thể có thể là tên của Hibernate, EclipseLink hoặc lớp bọc của framework; cần xem **nguyên nhân gốc và SQL/constraint** thay vì suy luận chỉ từ tên exception.
+Specific exceptions may bear Hibernate, EclipseLink, or framework wrapper names; examine the **root cause and SQL/constraints** rather than inferring solely from exception class names.
 
-## 20. Quy trình thiết kế một phần mở rộng mới với `@MapsId`
+## 20. Workflow for Designing a New Extension with `@MapsId`
 
-Khi một user story nói “mỗi X có một Y mở rộng”, dùng quy trình sau:
+When a user story states "each X has an extended Y," follow this process:
 
-### Bước 1: Xác nhận identity của Y
+### Step 1: Confirm Y's Identity
 
-Hỏi: Y có tồn tại độc lập với X không? Y có được chuyển sang X khác không? Y có nhiều bản ghi theo thời gian không?
+Ask: Can Y exist independently of X? Can Y be transferred to another X? Does Y have multiple records over time?
 
-Nếu Y có identity độc lập hoặc cần chuyển chủ, có thể không phù hợp shared PK. Nếu Y chỉ là phần mở rộng có một bản ghi duy nhất, `@MapsId` là ứng viên tốt.
+If Y has an independent identity or needs owner transfers, a shared PK may not fit. If Y is purely an extension with a single record, `@MapsId` is a strong candidate.
 
-### Bước 2: Xác định optionality
+### Step 2: Determine Optionality
 
-Ví dụ X có thể chưa có Y, nhưng Y bắt buộc có X. Điều này thường dẫn đến parent optional inverse association và child mandatory owning association.
+For example, X may not have Y yet, while Y must have X. This typically leads to an optional inverse association on the parent and a mandatory owning association on the child.
 
-### Bước 3: Thiết kế PK/FK trong database
+### Step 3: Design PK/FK in the Database
 
-Tạo bảng Y với cột `x_id` vừa PRIMARY KEY vừa FOREIGN KEY tới bảng X. Nếu schema đã tồn tại, thiết kế migration trước khi sửa code.
+Create table Y with column `x_id` serving as both PRIMARY KEY and FOREIGN KEY to table X. If the schema already exists, design a migration before editing code.
 
-### Bước 4: Khai báo JPA tại phía con
+### Step 4: Declare JPA Mapping on the Child Side
 
 ~~~java
 @Id
@@ -1213,29 +1213,29 @@ private Long id;
 private X x;
 ~~~
 
-Không thêm generator riêng ở child.
+Do not add a separate generator on the child.
 
-### Bước 5: Quyết định có cần chiều ngược không
+### Step 5: Decide Whether Reverse Navigation Is Needed
 
-Nếu cần `x.getExtension()`, thêm `@OneToOne(mappedBy = "x")` ở X. Nếu không, chỉ ánh xạ phía con cũng có thể đủ; truy vấn Y bằng chính ID của X.
+If `x.getExtension()` is needed, add `@OneToOne(mappedBy = "x")` on X. If not, mapping only the child side may suffice; look up Y using X's ID directly.
 
-### Bước 6: Thiết kế cascade/orphanRemoval theo vòng đời
+### Step 6: Design Cascade/orphanRemoval by Lifecycle
 
-Nếu X sở hữu hoàn toàn Y và việc xóa Y khi tách là đúng nghiệp vụ, cân nhắc cascade và orphanRemoval. Nếu Y có quy tắc tồn tại riêng hoặc cần audit, không bật xóa liên đới một cách máy móc.
+If X completely owns Y and deleting Y when detached matches business rules, consider cascade and orphanRemoval. If Y has separate existence rules or requires auditing, do not enable cascading deletes mechanically.
 
-### Bước 7: Viết helper đồng bộ liên kết
+### Step 7: Write Association Sync Helpers
 
-Khi tạo Y, luôn gắn `y.x = x`. Không cho phép chuyển FK/PK của Y sang một X khác bằng setter thông thường.
+When creating Y, always attach `y.x = x`. Do not allow transferring Y's FK/PK to another X via a normal setter.
 
-### Bước 8: Xác nhận fetch và transaction
+### Step 8: Verify Fetch and Transactions
 
-Quan sát SQL, đặc biệt với optional inverse one-to-one và danh sách lớn. Chỉ coi tác vụ lưu thành công khi transaction commit theo cơ chế quản lý transaction thực tế.
+Inspect SQL, especially for optional inverse one-to-one relationships and large lists. Consider a save successful only after transaction commit under the actual transaction management mechanism.
 
-## 21. Bài tập áp dụng
+## 21. Applied Exercises
 
-### Bài 1: Xác định PK và FK
+### Exercise 1: Identify PK and FK
 
-Có bảng:
+Given tables:
 
 ~~~sql
 CREATE TABLE customer (
@@ -1250,11 +1250,11 @@ CREATE TABLE customer_preferences (
 );
 ~~~
 
-**Câu hỏi:** `customer_preferences` có bao nhiêu khóa chính? Cột nào là FK? Có thể có hai hàng preferences cùng `customer_id=17` không?
+**Question:** How many primary keys does `customer_preferences` have? Which column is the FK? Can two preference rows share `customer_id=17`?
 
-**Đáp án:** Bảng có một PK là `customer_id`. Cột đó đồng thời là FK tới `customer.id`. Không thể có hai hàng cùng `customer_id=17` vì vi phạm PRIMARY KEY.
+**Answer:** The table has one PK, `customer_id`. That same column is also the FK to `customer.id`. Two rows cannot share `customer_id=17` because that would violate PRIMARY KEY.
 
-### Bài 2: Điền annotation còn thiếu
+### Exercise 2: Fill in the Missing Annotations
 
 ~~~java
 @Entity
@@ -1263,12 +1263,12 @@ class CustomerPreferences {
     @Id
     private Long id;
 
-    // Điền annotation để id lấy từ customer.id.
+    // Fill in annotations so id is derived from customer.id.
     private Customer customer;
 }
 ~~~
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 @MapsId
@@ -1277,9 +1277,9 @@ class CustomerPreferences {
 private Customer customer;
 ~~~
 
-Đặt trên thuộc tính quan hệ ở entity phụ thuộc; không cần `@GeneratedValue` trên `CustomerPreferences.id`.
+Placed on the association property of the dependent entity; no `@GeneratedValue` is needed on `CustomerPreferences.id`.
 
-### Bài 3: Phân biệt `@MapsId` với `mappedBy`
+### Exercise 3: Distinguish `@MapsId` from `mappedBy`
 
 ~~~java
 // Customer
@@ -1287,56 +1287,56 @@ private Customer customer;
 private CustomerPreferences preferences;
 ~~~
 
-**Câu hỏi:** Chuỗi `"customer"` đại diện cho tên bảng, tên cột hay tên field?
+**Question:** Does the string `"customer"` represent a table name, column name, or field name?
 
-**Đáp án:** Là **tên thuộc tính Java** `customer` ở entity `CustomerPreferences`. Nó không phải tên cột `customer_id`. Trong CustomerPreferences, `@MapsId` dùng để dẫn xuất ID từ customer.
+**Answer:** It is the **Java property name** `customer` on the `CustomerPreferences` entity. It is not the `customer_id` column name. In CustomerPreferences, `@MapsId` is used to derive the ID from customer.
 
-### Bài 4: Khả năng thiếu phần mở rộng
+### Exercise 4: Missing Extension Possibility
 
-Customer 90 không có dòng CustomerPreferences.
+Customer 90 has no CustomerPreferences row.
 
-**Câu hỏi:** Có vi phạm shared-primary-key one-to-one không?
+**Question:** Does this violate a shared-primary-key one-to-one?
 
-**Đáp án:** Không nếu nghiệp vụ cho phép Customer chưa có Preferences. FK trong bảng preferences chỉ bắt buộc mỗi preferences trỏ tới một Customer; không ép mọi Customer phải có preferences.
+**Answer:** No, if the business allows a Customer not to have Preferences yet. The FK in the preferences table only enforces that each preference row points to a Customer; it does not force every Customer to have preferences.
 
-### Bài 5: Chuyển hồ sơ sang account mới
+### Exercise 5: Moving a Profile to a New Account
 
-AccountProfile hiện có ID 10 và trỏ tới Account 10. Muốn “chuyển” profile sang Account 20 bằng cách gọi `profile.setAccount(account20)`.
+AccountProfile currently has ID 10 and points to Account 10. You want to "move" the profile to Account 20 by calling `profile.setAccount(account20)`.
 
-**Câu hỏi:** Tại sao đây không phải cập nhật FK bình thường?
+**Question:** Why is this not a normal FK update?
 
-**Đáp án:** Vì FK cũng là PK. Đổi Account làm thay đổi danh tính của Profile từ 10 sang 20, vượt quá thao tác cập nhật quan hệ thông thường của managed entity. Cần thiết kế nghiệp vụ chuyển dữ liệu/tái tạo hoặc chọn mô hình ID độc lập nếu yêu cầu chuyển chủ là phổ biến.
+**Answer:** Because the FK is also the PK. Changing Account alters Profile's identity from 10 to 20, exceeding normal relationship updates on a managed entity. You must design a business data transfer/recreation flow or choose an independent ID model if owner transfers are common.
 
-### Bài 6: Lựa chọn mô hình thay thế
+### Exercise 6: Choosing an Alternative Model
 
-Ứng dụng có `Order` và `ShippingDetails` gồm địa chỉ, hướng dẫn giao và số điện thoại. Không bao giờ truy vấn ShippingDetails riêng và mọi thông tin được tạo/xóa cùng Order.
+An application has `Order` and `ShippingDetails` containing address, delivery instructions, and phone number. ShippingDetails is never queried separately and all fields are created/deleted with Order.
 
-**Câu hỏi:** Có cần `@MapsId` và một entity ShippingDetails không?
+**Question:** Are `@MapsId` and a separate `ShippingDetails` entity required?
 
-**Gợi ý:** Không bắt buộc. `@Embeddable`/`@Embedded` có thể phù hợp nếu dữ liệu chỉ là value object; `@SecondaryTable` có thể phù hợp nếu muốn tách cột sang bảng phụ nhưng vẫn giữ một entity. Dùng `@MapsId` khi thật sự cần **hai entity** liên kết một-một bằng shared PK.
+**Hint:** Not mandatory. `@Embeddable`/`@Embedded` may fit if the data is merely a value object; `@SecondaryTable` may fit if splitting columns into a secondary table while keeping a single entity is desired. Use `@MapsId` when you genuinely need **two entities** linked one-to-one via a shared PK.
 
-### Bài 7: Hai request đồng thời
+### Exercise 7: Two Concurrent Requests
 
-Hai request cùng tạo profile cho Account 100 và đều thấy chưa có profile.
+Two requests simultaneously create a profile for Account 100 and both see no existing profile.
 
-**Câu hỏi:** Chỉ dùng `if (account.getProfile() == null)` có đủ bảo đảm một profile không?
+**Question:** Is `if (account.getProfile() == null)` alone enough to guarantee a single profile?
 
-**Đáp án:** Không. Đây là race condition. PK(account_id) trong DB bảo đảm chỉ tối đa một hàng committed; ứng dụng cần xử lý conflict, transaction/retry và thông báo nghiệp vụ phù hợp.
+**Answer:** No. This is a race condition. PK(account_id) in the DB guarantees at most one committed row; the application must handle conflicts, transactions/retries, and appropriate business messages.
 
-## 22. Tổng kết
+## 22. Summary
 
 ~~~text
-                ENTITY CHA
-                 Account
-              id (PK, sinh ID)
+               PARENT ENTITY
+                  Account
+              id (PK, generated ID)
                       |
                 @OneToOne
           mappedBy = "account"
                       |
                       v
-            ENTITY PHẦN MỞ RỘNG
+             EXTENSION ENTITY
                AccountProfile
-              id (PK, không sinh)
+              id (PK, not generated)
                       |
                    @MapsId
                       |
@@ -1350,19 +1350,19 @@ Hai request cùng tạo profile cho Account 100 và đều thấy chưa có prof
                  +------> account.id
 ~~~
 
-Ghi nhớ các nguyên tắc:
+Remember these principles:
 
-1. **Shared primary key one-to-one** nghĩa là entity phụ thuộc dùng **chính ID của entity cha**; cột con vừa là PK vừa là FK.
-2. **`@MapsId` diễn đạt định danh dẫn xuất**, không tự tạo cha, không tự commit giao dịch và không thay thế constraint DB.
-3. **`@MapsId` đặt ở phía con chứa liên kết sở hữu**, thường đi cùng `@OneToOne` và `@JoinColumn`.
-4. **Phía cha có thể dùng `@OneToOne(mappedBy = "account")`** để điều hướng chiều ngược; `mappedBy` tham chiếu tên field Java, không phải cột SQL.
-5. **Entity cha có thể sinh ID; entity con không cần `@GeneratedValue`** khi dùng chung PK.
-6. **Phải gắn association bên con trước khi persist**; dùng helper ở cha để giữ hai phía nhất quán.
-7. **Cascade, orphanRemoval, lazy fetching và chính sách xóa** là những quyết định vòng đời/tải dữ liệu riêng; chọn theo nghiệp vụ, không suy diễn tự động từ `@MapsId`.
-8. **Không chuyển chủ profile đã persisted như đổi FK thông thường**, vì điều đó đồng nghĩa thay đổi primary key.
-9. **Một profile có identity dẫn xuất không có nghĩa mọi account phải có profile**; optionality ở hai phía khác nhau.
-10. **Nếu phần mở rộng chỉ là dữ liệu của một entity**, cân nhắc `@Embedded` hoặc `@SecondaryTable` trước khi tạo entity thứ hai.
-11. **Khi thay đổi schema sang shared PK**, cần migration toàn diện cho dữ liệu và những bảng tham chiếu, không chỉ sửa annotation.
-12. **Chỉ kết luận lưu thành công sau commit**, không chỉ dựa trên ID cha/con đã có hoặc flush thành công.
+1. **Shared primary key one-to-one** means the dependent entity uses **the parent entity's ID itself**; the child column is both PK and FK.
+2. **`@MapsId` expresses derived identity**; it does not create the parent automatically, does not commit transactions, and does not replace DB constraints.
+3. **`@MapsId` is placed on the child side containing the owning association**, typically alongside `@OneToOne` and `@JoinColumn`.
+4. **The parent side can use `@OneToOne(mappedBy = "account")`** for reverse navigation; `mappedBy` references the Java field name, not the SQL column.
+5. **The parent entity can generate IDs; the child entity needs no `@GeneratedValue`** when sharing a PK.
+6. **You must set the association on the child side before persisting**; use a helper on the parent to keep both sides consistent.
+7. **Cascade, orphanRemoval, lazy fetching, and deletion policies** are separate lifecycle/fetching decisions; choose them per business rules, do not deduce them automatically from `@MapsId`.
+8. **Do not transfer the owner of an already persisted profile like a normal FK change**, as doing so amounts to changing the primary key.
+9. **A profile having a derived identity does not mean every account must have a profile**; optionality differs on the two sides.
+10. **If an extension is merely data of one entity**, consider `@Embedded` or `@SecondaryTable` before creating a second entity.
+11. **When changing a schema to a shared PK**, perform a comprehensive migration for data and referencing tables, not just annotation edits.
+12. **Conclude a save succeeded only after commit**, not merely from parent/child IDs being populated or a successful flush.
 
-Sử dụng `@MapsId` đúng chỗ giúp mô hình hóa rõ mối quan hệ “cha và phần mở rộng” trong JPA: một entity có danh tính độc lập, một entity phụ thuộc dùng chung khóa chính, và cơ sở dữ liệu bảo vệ được tính duy nhất cùng sự tồn tại hợp lệ của phần mở rộng.
+Using `@MapsId` in the right place cleanly models the "parent and extension" relationship in JPA: one entity with an independent identity, one dependent entity sharing the primary key, and the database protecting uniqueness and valid existence of the extension.

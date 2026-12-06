@@ -1,54 +1,54 @@
-# Basic authentication và yêu cầu bảo vệ thông tin trên đường truyền
+# Basic Authentication and Transport Protection Requirements
 
-Trong một API tích hợp, hệ thống gọi cần chứng minh mình là ai trước khi được truy cập dữ liệu hoặc thực hiện thao tác. **HTTP Basic authentication** là một cơ chế xác thực đơn giản: client gửi một cặp *user-id* và mật khẩu trong header `Authorization` của HTTP request. Server kiểm tra cặp thông tin này rồi quyết định có chấp nhận danh tính hay không.
+In an integration API, the calling system must prove who it is before accessing data or performing operations. **HTTP Basic authentication** is a simple authentication mechanism: the client sends a *user-id* and password pair in the `Authorization` header of an HTTP request. The server verifies this pair and decides whether to accept the identity.
 
-Điểm dễ hiểu sai nhất là phần thông tin gửi trong header được **mã hóa Base64, không được mã hóa bảo mật**. Bất kỳ ai đọc được giá trị Base64 đều có thể khôi phục chuỗi user-id và mật khẩu. Vì vậy, nếu dùng Basic qua kết nối HTTP không được bảo vệ, thông tin đăng nhập có nguy cơ bị quan sát và tái sử dụng ngay lập tức.
+The most common misconception is that the information sent in the header is **Base64-encoded, not encrypted**. Anyone who reads the Base64 value can immediately recover the user-id and password string. Therefore, using Basic over an unprotected HTTP connection exposes login credentials to interception and immediate reuse.
 
-Bài thuộc chương **Danh tính, xác thực và thông tin bí mật** của module **INTEGRATION_API_FUNDAMENTALS**, đặt trong mục tiêu thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**. Nội dung giải thích cú pháp Basic theo HTTP, cơ chế challenge, các yêu cầu bảo vệ dữ liệu trên đường truyền và trong hệ thống, cách quản lý vòng đời credentials, cùng các cân nhắc bảo mật, độ tin cậy và khả năng tương thích.
+This lesson belongs to the **Identity, Authentication, and Secrets** chapter of the **INTEGRATION_API_FUNDAMENTALS** module, framed around designing APIs as **communication contracts between systems**. It explains HTTP Basic syntax, the challenge mechanism, transport and system-wide data protection requirements, credential lifecycle management, as well as security, reliability, and compatibility considerations.
 
-Sau bài này, người học có thể đọc một phiên trao đổi Basic, phân biệt Base64 với mã hóa an toàn, giải thích vì sao phải dùng HTTPS, thiết kế phản hồi `401` và `403` đúng nghĩa, nhận diện các điểm rò rỉ thông tin trên toàn đường đi của request và chọn cơ chế xác thực phù hợp với nhu cầu tích hợp.
+After completing this lesson, learners can read a Basic exchange, distinguish Base64 from secure encryption, explain why HTTPS is mandatory, design semantically accurate `401` and `403` responses, identify leak points along the entire request path, and choose an authentication mechanism suited to integration needs.
 
-## 1. Basic authentication xác thực điều gì?
+## 1. What does Basic authentication authenticate?
 
-Một endpoint riêng tư có thể yêu cầu client cung cấp user-id và mật khẩu để xác thực. Basic chỉ định **cách chuyển thông tin xác thực qua HTTP**, không tự định nghĩa:
+A private endpoint may require clients to supply a user-id and password to authenticate. Basic specifies only **how credentials are transported over HTTP**; it does not define:
 
-- Người dùng hoặc ứng dụng được tạo tài khoản theo quy trình nào.
-- Mật khẩu được lưu và xác minh ra sao trong hệ thống.
-- Danh tính đã xác thực có quyền truy cập tài nguyên nào.
-- Credentials hết hạn, bị thu hồi hoặc xoay vòng theo chính sách nào.
-- Có dùng thêm các biện pháp như rate limit, kiểm soát IP, mTLS hay không.
+- How users or applications are provisioned accounts.
+- How passwords are stored and verified inside the system.
+- Which resources the authenticated identity may access.
+- What policies govern credential expiration, revocation, or rotation.
+- Whether additional measures such as rate limits, IP controls, or mTLS apply.
 
-Vì thế cần phân biệt:
+Therefore, we must distinguish:
 
-| Khái niệm | Câu hỏi | Ví dụ với API đối tác |
+| Concept | Question | Partner API example |
 |---|---|---|
-| **Authentication** — xác thực | Credentials có hợp lệ và tương ứng với danh tính nào? | Basic `partner_a` có mật khẩu đúng |
-| **Authorization** — phân quyền | Danh tính đó được thực hiện hành động gì với tài nguyên nào? | `partner_a` chỉ được đọc đơn hàng của tenant A |
-| **Transport security** — bảo vệ đường truyền | Thông tin có được giữ bí mật và toàn vẹn giữa các đầu cuối kết nối không? | HTTPS/TLS được cấu hình và kiểm chứng đúng |
-| **Secret management** — quản lý bí mật | Ai giữ mật khẩu, lưu ở đâu, thay thế và thu hồi thế nào? | Secret manager, rotate định kỳ hoặc khi nghi lộ |
+| **Authentication** | Are the credentials valid, and which identity do they correspond to? | Basic `partner_a` has the right password |
+| **Authorization** | What actions can that identity perform on which resources? | `partner_a` may only read orders for tenant A |
+| **Transport security** | Is data kept confidential and intact between connection endpoints? | HTTPS/TLS is properly configured and verified |
+| **Secret management** | Who holds the password, where is it stored, and how is it rotated and revoked? | Secret manager, rotated periodically or on suspected leak |
 
-Một request **xác thực thành công** vẫn có thể bị từ chối vì **thiếu quyền**. Ngược lại, một đường truyền được TLS bảo vệ không tự chứng minh tài khoản có quyền hợp lệ.
+A request that **authenticates successfully** can still be rejected for **lack of permission**. Conversely, a TLS-protected transport channel does not prove an account holds valid permissions.
 
-## 2. Định dạng Authorization theo HTTP Basic
+## 2. Authorization header format in HTTP Basic
 
-HTTP Basic được mô tả trong **RFC 7617**. Client ghép user-id và mật khẩu bằng dấu hai chấm đầu tiên:
+HTTP Basic is specified in **RFC 7617**. The client joins the user-id and password with the first colon:
 
 ```text
 user-pass = user-id ":" password
-credentials = Base64(encode(user-pass thành các octet))
+credentials = Base64(encode(user-pass into octets))
 Authorization: Basic <credentials>
 ```
 
-Với dữ liệu ví dụ hoàn toàn giả định:
+Using completely hypothetical example data:
 
 ```text
 user-id  = demo
 password = secret
-Chuỗi    = demo:secret
+String   = demo:secret
 Base64   = ZGVtbzpzZWNyZXQ=
 ```
 
-Request có thể trông như sau:
+The request may look like this:
 
 ```http
 GET /v1/me HTTP/1.1
@@ -57,51 +57,51 @@ Authorization: Basic ZGVtbzpzZWNyZXQ=
 Accept: application/json
 ```
 
-Giá trị `ZGVtbzpzZWNyZXQ=` giải mã trực tiếp thành `demo:secret`. Dữ liệu `demo/secret` chỉ dùng để minh họa, **không phải credentials nên sử dụng trong hệ thống thật**.
+The value `ZGVtbzpzZWNyZXQ=` decodes directly to `demo:secret`. The `demo/secret` credentials are purely illustrative, **not credentials to use in real systems**.
 
-### 2.1. Base64 là encoding, không phải encryption
+### 2.1. Base64 is encoding, not encryption
 
-Base64 biến dãy byte thành các ký tự ASCII để truyền thuận tiện trong HTTP header. Nó **không sử dụng khóa bí mật** và không ngăn người khác giải mã.
+Base64 turns byte sequences into ASCII characters for convenient transport in HTTP headers. It **uses no secret key** and does not prevent anyone from decoding it.
 
 ```mermaid
 flowchart LR
-  A["user-id + ':' + password"] --> B["Biểu diễn thành bytes"]
+  A["user-id + ':' + password"] --> B["Encode to bytes"]
   B --> C["Base64 encoding"]
   C --> D["Authorization: Basic ..."]
   D --> E["Server: Base64 decode"]
-  E --> F["Kiểm tra credentials"]
+  E --> F["Verify credentials"]
 ```
 
-Trong sơ đồ, Base64 chỉ làm thay đổi hình thức của dữ liệu. **HTTPS/TLS mới là lớp bảo vệ thông tin trên đường truyền**. Nếu kẻ tấn công lấy được header Basic ở dạng rõ tại bất kỳ điểm nào sau khi TLS được giải mã, họ vẫn có thể khôi phục credentials.
+In the diagram, Base64 only changes the representation of the data. **HTTPS/TLS is the layer that protects information in transit.** If an attacker obtains the Basic header in clear form at any point after TLS decryption, they can still recover the credentials.
 
-### 2.2. Dấu hai chấm và ký tự đặc biệt
+### 2.2. Colons and special characters
 
-Dấu `:` **đầu tiên** trong chuỗi đã giải mã là dấu phân cách:
+The **first** `:` in the decoded string acts as the separator:
 
 - `alice:password` → user-id `alice`, password `password`.
 - `alice:pass:with:colons` → user-id `alice`, password `pass:with:colons`.
-- User-id **không thể chứa dấu `:`** theo cách phân tách của Basic.
-- User-id hoặc password không được chứa ký tự điều khiển bị cấm theo RFC 7617.
+- A user-id **cannot contain `:`** due to Basic's splitting rule.
+- Neither user-id nor password may contain prohibited control characters per RFC 7617.
 
-Server không được tùy tiện tách chuỗi theo **mọi** dấu hai chấm và làm mất phần còn lại của mật khẩu. Đồng thời nên áp giới hạn độ dài header và credentials trước khi decode để tránh đầu vào rất lớn gây tốn tài nguyên.
+The server must not arbitrarily split on **every** colon and discard the rest of the password. It should also enforce length limits on the header and credentials before decoding to prevent oversized inputs from exhausting resources.
 
-### 2.3. Unicode và tham số charset
+### 2.3. Unicode and the charset parameter
 
-Khi user-id hoặc password có ký tự không thuộc ASCII, cách biểu diễn thành byte cần thống nhất. RFC 7617 cho phép challenge thông báo:
+When a user-id or password contains non-ASCII characters, the byte encoding must be agreed upon. RFC 7617 allows the challenge to advertise:
 
 ```http
 WWW-Authenticate: Basic realm="integration-api", charset="UTF-8"
 ```
 
-`charset="UTF-8"` là tham số trong **challenge `WWW-Authenticate`**, không phải một tham số mới được chèn vào header `Authorization: Basic ...`. Theo RFC 7617, tham số này biểu thị yêu cầu dùng UTF-8 với chuẩn hóa Unicode phù hợp; server và client cần thống nhất việc triển khai, đặc biệt với tài khoản có dấu tiếng Việt.
+`charset="UTF-8"` is a parameter in the **`WWW-Authenticate` challenge**, not a new parameter inserted into the `Authorization: Basic ...` header. Per RFC 7617, this parameter indicates a requirement to use UTF-8 with appropriate Unicode normalization; server and client must align implementations, especially for accounts with accented characters such as Vietnamese diacritics.
 
-Nếu challenge không có `charset`, lịch sử tương thích của Basic khiến mã hóa ký tự ngoài ASCII **không được xác định duy nhất**; các client có thể diễn giải khác nhau. Với API tích hợp có thể kiểm soát hai đầu, cách đơn giản là dùng định danh tài khoản ASCII và mật khẩu sinh ngẫu nhiên có tập ký tự được hỗ trợ rõ ràng, hoặc công bố UTF-8 và kiểm thử các client thật.
+If the challenge omits `charset`, historical Basic compatibility leaves non-ASCII character encoding **ambiguously defined**; clients may interpret it differently. For integration APIs where both ends are controlled, a simple approach is using ASCII account identifiers and randomly generated passwords from a clearly supported character set, or publishing UTF-8 and testing with real clients.
 
-## 3. Cơ chế challenge và phản hồi 401
+## 3. Challenge mechanism and 401 responses
 
-Trong HTTP, server có thể yêu cầu client xác thực bằng mã **`401 Unauthorized`** kèm header **`WWW-Authenticate`** chứa ít nhất một challenge phù hợp với tài nguyên được bảo vệ.
+In HTTP, the server can prompt the client to authenticate using **`401 Unauthorized`** alongside a **`WWW-Authenticate`** header containing at least one challenge suitable for the protected resource.
 
-Ví dụ request không có header xác thực:
+Example request missing an authentication header:
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -109,7 +109,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server trả:
+Server responds:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -119,15 +119,15 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/authentication-required",
-  "title": "Cần xác thực",
+  "title": "Authentication required",
   "status": 401,
-  "detail": "Cần thông tin xác thực hợp lệ để truy cập API."
+  "detail": "Valid authentication credentials are required to access this API."
 }
 ```
 
-`realm` đặt tên cho một **phạm vi bảo vệ** (*protection space*) để client hiểu credentials nào có thể được tái sử dụng; nó không phải cơ chế cấp quyền tenant. Tên realm cần ổn định theo hợp đồng, không nên chứa dữ liệu riêng tư hoặc các thông tin làm lộ cấu trúc nội bộ.
+`realm` names a **protection space** so clients understand where credentials may be reused; it is not a tenant-authorization mechanism. Realm names should remain contractually stable and should not include private data or expose internal structure.
 
-Client có thể nhận challenge, lấy credentials được phép sử dụng rồi gửi lại yêu cầu qua HTTPS:
+The client can receive the challenge, retrieve authorized credentials, and resend the request over HTTPS:
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -136,7 +136,7 @@ Authorization: Basic ZGVtbzpzZWNyZXQ=
 Accept: application/json
 ```
 
-Với credentials hợp lệ **và có quyền**, server có thể trả:
+With valid credentials **and permissions**, the server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -150,147 +150,147 @@ Cache-Control: private, no-store
 }
 ```
 
-Trong thực tế một số client gửi `Authorization` ngay từ request đầu nếu đã biết yêu cầu Basic của endpoint. Chúng không bắt buộc phải đợi thử một request không xác thực; nhưng vẫn phải xác minh đúng origin và bảo vệ credentials.
+In practice, some clients send `Authorization` on the very first request if they already know the endpoint requires Basic. They do not have to wait for an unauthenticated probe request; however, they must still verify the origin and protect credentials.
 
-### 3.1. Phân biệt 401, 403 và 404
+### 3.1. Distinguishing 401, 403, and 404
 
-| Tình huống | HTTP status thường phù hợp | Client nên làm gì? |
+| Scenario | Typically appropriate HTTP status | What should the client do? |
 |---|---|---|
-| Thiếu `Authorization` ở endpoint yêu cầu Basic | `401` + `WWW-Authenticate` | Yêu cầu/lấy credentials hợp lệ |
-| Header Basic sai định dạng hoặc credentials không hợp lệ | `401` + challenge | Dừng hoặc sửa credentials, tránh thử lại vô hạn |
-| Credentials hợp lệ nhưng không có quyền xuất dữ liệu | `403 Forbidden` | Thông báo quyền bị hạn chế, liên hệ quản trị |
-| Tài nguyên không tồn tại hoặc phải ẩn sự tồn tại vì chính sách bảo mật | `404 Not Found` | Xử lý như không tìm thấy/không khả dụng |
-| Quá nhiều lần thử theo rate-limit policy | Có thể `429 Too Many Requests` | Tuân thủ hướng dẫn thử lại, tránh brute force |
+| Missing `Authorization` on an endpoint requiring Basic | `401` + `WWW-Authenticate` | Prompt for / retrieve valid credentials |
+| Malformed Basic header or invalid credentials | `401` + challenge | Stop or fix credentials; avoid infinite retries |
+| Valid credentials, lacking permission to export data | `403 Forbidden` | Report restricted access, contact administrator |
+| Resource does not exist or must be hidden per security policy | `404 Not Found` | Handle as not found / unavailable |
+| Too many attempts per rate-limit policy | Possibly `429 Too Many Requests` | Follow retry guidance, avoid brute force |
 
-`401` là **thất bại hoặc thiếu xác thực**, dù tên chuẩn HTTP là *Unauthorized*. `403` thường biểu thị **yêu cầu đã được hiểu nhưng bị từ chối thực hiện**; trong hệ thống có đăng nhập, đó thường là vấn đề quyền truy cập.
+`401` represents **missing or failed authentication**, even though the HTTP standard name is *Unauthorized*. `403` typically indicates **the request was understood but refused**; in authenticated systems, that is usually an access-permission issue.
 
-Không nên dùng `401` cho mọi trường hợp thiếu quyền, vì client có thể yêu cầu người dùng nhập lại mật khẩu không cần thiết. Ngược lại, không trả `403` cùng mô tả chi tiết cho tài nguyên mà chính sách muốn che giấu sự tồn tại.
+Never return `401` for every permission error, as clients may needlessly re-prompt users for passwords. Conversely, avoid returning `403` with detailed descriptions for resources whose existence policy requires hiding.
 
-### 3.2. Không tiết lộ nguyên nhân kiểm tra mật khẩu
+### 3.2. Do not leak password-check details
 
-Với credentials sai, API không cần nói “tài khoản có thật nhưng mật khẩu sai”. Thông báo chung như “Thông tin xác thực không hợp lệ” giúp giảm rủi ro liệt kê tài khoản. Backend có thể ghi mã nguyên nhân trong log nội bộ theo cách an toàn và có kiểm soát truy cập.
+For invalid credentials, the API does not need to state "account exists, password wrong." A generic message such as "Invalid authentication credentials" reduces account enumeration risk. The backend can log specific reason codes internally in a secure, access-controlled manner.
 
-Khi xác minh bí mật, tránh so sánh không an toàn gây rò rỉ theo thời gian và dùng cơ chế lưu trữ/kiểm tra mật khẩu phù hợp. Với thông tin đăng nhập của con người, sử dụng thuật toán băm mật khẩu chuyên dụng (chẳng hạn Argon2id hoặc một phương án mạnh tương đương có chính sách phù hợp), cùng salt và giới hạn thử; không lưu mật khẩu dạng rõ chỉ vì API dùng Basic.
+When verifying secrets, avoid insecure comparisons susceptible to timing leaks and use appropriate password storage/verification mechanisms. For human credentials, use a dedicated password-hashing algorithm (such as Argon2id or an equivalently strong algorithm with proper policy), with per-password salts and attempt throttling; never store plaintext passwords merely because the API uses Basic.
 
-## 4. Vì sao Basic bắt buộc phải được bảo vệ bằng HTTPS/TLS?
+## 4. Why must Basic be protected with HTTPS/TLS?
 
-Basic lặp lại credentials trong header của các request cần xác thực. Trên HTTP không dùng TLS, những ai quan sát được đường truyền có thể thấy toàn bộ header và **giải mã** cặp user-id/mật khẩu. Sau đó họ có thể gọi API bằng cùng credentials cho tới khi tài khoản bị khóa hoặc bí mật được thay đổi.
+Basic repeats credentials in the header of every authenticated request. Over unencrypted HTTP, anyone observing the network path can see the entire header and **decode** the user-id/password pair. They can then call the API with the same credentials until the account is locked or the secret is rotated.
 
 ```text
-Không có TLS:
+Without TLS:
 Client -- HTTP (Authorization: Basic ...) --> Server
                ^
                |
-       Người quan sát mạng có thể đọc và decode Base64
+       Network observer can read and Base64-decode
 
-Có TLS được xác minh đúng:
-Client == HTTPS/TLS: mã hóa + kiểm tra toàn vẹn ==> Server
+With properly verified TLS:
+Client == HTTPS/TLS: encryption + integrity check ==> Server
                 |
-       Người quan sát đường truyền không thấy header rõ
+       Path observer cannot see plaintext headers
 ```
 
-HTTPS/TLS mang lại bảo mật cho **đoạn kết nối TLS được thiết lập và xác minh đúng**:
+HTTPS/TLS provides protection for the **properly established and verified TLS connection segment**:
 
-- **Bí mật (confidentiality):** bên nghe lén đường truyền không đọc được header và body trong kết nối TLS.
-- **Toàn vẹn (integrity):** bảo vệ dữ liệu khỏi sửa đổi trái phép trong quá trình truyền, trong phạm vi mô hình an ninh của TLS.
-- **Xác thực máy chủ:** client phải xác minh chứng chỉ và danh tính máy chủ để tránh gửi credentials cho bên giả mạo.
+- **Confidentiality:** network eavesdroppers cannot read headers or bodies inside the TLS connection.
+- **Integrity:** protects data from unauthorized tampering in transit within TLS's security model.
+- **Server authentication:** the client must verify the server's certificate and identity to avoid sending credentials to an imposter.
 
-TLS **không** tự bảo vệ credentials đã xuất hiện dưới dạng rõ trong bộ nhớ tiến trình, log, công cụ debug hay hệ thống đã giải mã TLS. Do đó, yêu cầu bảo mật phải đi cùng từ client, proxy, gateway đến backend.
+TLS **does not** automatically protect credentials once they appear in plaintext inside process memory, logs, debug tools, or systems after TLS decryption. Therefore, security requirements must span client, proxy, gateway, and backend.
 
-### 4.1. Những yêu cầu tối thiểu khi dùng HTTPS
+### 4.1. Minimum requirements when using HTTPS
 
-1. Chỉ gửi Basic đến URL **`https://`** có máy chủ đích đáng tin cậy.
-2. Bật xác minh certificate chain và hostname; không dùng chế độ bỏ kiểm tra chứng chỉ để “chữa lỗi” trong sản xuất.
-3. Dùng các phiên bản và bộ mã TLS được chấp nhận theo chính sách an ninh hiện hành của tổ chức; tránh phiên bản đã lỗi thời.
-4. Không cho endpoint nhận Basic qua HTTP plaintext, kể cả trong môi trường nội bộ mặc định được xem là “đáng tin”.
-5. Kiểm soát chuyển hướng: client không được tự động chuyển credentials sang origin khác hoặc sang HTTP.
-6. Với browser, HSTS có thể giảm nguy cơ truy cập qua HTTP, nhưng không thay thế việc client gọi HTTPS ngay từ đầu.
+1. Send Basic credentials only to **`https://`** URLs whose target server is trusted.
+2. Enable certificate-chain and hostname verification; never disable certificate checks "as a quick fix" in production.
+3. Use TLS versions and cipher suites accepted by current organizational security policies; avoid deprecated versions.
+4. Never allow endpoints to accept Basic over plaintext HTTP, even in internal networks assumed to be "trusted."
+5. Control redirects: clients must not automatically forward credentials to another origin or downgrade to HTTP.
+6. For browsers, HSTS can reduce HTTP exposure, though it does not replace calling HTTPS from the start.
 
-**Đừng dựa vào một lần redirect từ HTTP sang HTTPS để bảo vệ request đã gửi bằng HTTP.** Nếu client gửi `Authorization: Basic ...` ngay trong request đầu qua `http://`, credentials có thể đã lộ trước khi server kịp trả `301` hoặc `308`.
+**Never rely on an HTTP-to-HTTPS redirect to protect a request initially sent over HTTP.** If a client sends `Authorization: Basic ...` on the initial `http://` request, the credentials may already be exposed before the server can reply with `301` or `308`.
 
-### 4.2. TLS termination và các chặng nội bộ
+### 4.2. TLS termination and internal hops
 
-Trong kiến trúc phổ biến:
+In a common architecture:
 
 ```mermaid
 flowchart LR
-  C["Client tích hợp"] -- "HTTPS/TLS" --> G["API Gateway / TLS termination"]
-  G -- "Kết nối được bảo vệ theo chính sách" --> S["Backend API"]
+  C["Integration Client"] -- "HTTPS/TLS" --> G["API Gateway / TLS termination"]
+  G -- "Connection protected per policy" --> S["Backend API"]
   S --> V["Credential store"]
-  S --> D["Dữ liệu nghiệp vụ"]
+  S --> D["Business data"]
 ```
 
-Tại gateway, TLS có thể kết thúc và request trở thành dữ liệu rõ trong tiến trình gateway. Nếu gateway chuyển tiếp `Authorization` sang backend, chặng tiếp theo cũng phải được bảo vệ bằng kết nối và chính sách phù hợp, chẳng hạn HTTPS/mTLS trong mạng dịch vụ. Không nên coi mạng nội bộ là đủ bảo mật nếu còn truy cập chéo, thu thập lưu lượng hoặc nguy cơ cấu hình sai.
+At the gateway, TLS may terminate, leaving the request as plaintext inside the gateway process. If the gateway forwards `Authorization` to the backend, the next hop must also be protected via an appropriate connection and policy, such as HTTPS/mTLS inside the service network. Do not assume an internal network is secure enough if lateral access, traffic capture, or misconfiguration risks remain.
 
-Một số triển khai để gateway **xác thực Basic** rồi gửi thông tin danh tính đã xác minh tới backend qua kênh tin cậy. Khi đó backend không nên nhận hay tin một header danh tính do client tự cung cấp; gateway phải xóa/ghi đè các header nhận từ ngoài, xác thực kết nối tới backend và giới hạn ai được gọi backend trực tiếp.
+Some deployments let the gateway **verify Basic** and pass verified identity info to the backend over a trusted channel. In that setup, the backend must not accept or trust client-supplied identity headers; the gateway must strip/overwrite external headers, authenticate its connection to the backend, and restrict direct backend access.
 
-Cách xác định request là HTTPS ở backend sau reverse proxy cần dựa trên **cấu hình trusted proxy**. Không tin tùy tiện `X-Forwarded-Proto: https` do bất kỳ client nào gửi đến để bỏ qua yêu cầu TLS.
+Determining whether a request used HTTPS at a backend behind a reverse proxy must rely on **trusted-proxy configuration**. Never blindly trust `X-Forwarded-Proto: https` from arbitrary clients to bypass TLS enforcement.
 
-### 4.3. HTTPS vẫn không giải quyết việc lấy cắp bí mật ở endpoint
+### 4.3. HTTPS still does not prevent secret theft at endpoints
 
-Ví dụ:
+Examples:
 
-- Client ghi toàn bộ request header vào log và vô tình lưu `Authorization`.
-- Gateway bật access log chi tiết chứa thông tin xác thực.
-- Công cụ APM/tracing tự động thu thập header hoặc body nhạy cảm.
-- Ứng dụng giữ mật khẩu trong file cấu hình đặt quyền đọc quá rộng.
-- Nhân viên sao chép giá trị Basic vào ticket, ảnh chụp màn hình hoặc chat.
-- Máy client nhiễm mã độc hoặc server bị chiếm quyền.
+- The client logs all request headers and accidentally stores `Authorization`.
+- The gateway enables verbose access logs containing authentication headers.
+- APM/tracing tools automatically capture sensitive headers or bodies.
+- The application stores passwords in a config file with overly broad read permissions.
+- Staff paste Basic header values into tickets, screenshots, or chat.
+- The client machine is infected with malware or the server is compromised.
 
-Trong các trường hợp này, TLS không thể bảo vệ một bí mật **đã bị lộ tại nơi sử dụng**. Phải coi `Authorization` là dữ liệu nhạy cảm cần che ở mọi hệ thống quan sát.
+In these cases, TLS cannot protect a secret **already exposed where it is used**. Treat `Authorization` as sensitive data that must be masked across all observability systems.
 
-## 5. Basic gây ra những rủi ro bảo mật gì?
+## 5. What security risks does Basic introduce?
 
-| Rủi ro | Điều gì có thể xảy ra? | Biện pháp chính |
+| Risk | What can happen? | Primary mitigation |
 |---|---|---|
-| Nghe lén HTTP plaintext | Thu được Base64 và khôi phục mật khẩu | Bắt buộc HTTPS/TLS, không gửi Basic qua HTTP |
-| Giả mạo server | Client gửi credentials cho đầu cuối sai | Xác minh chứng chỉ, hostname, origin |
-| Lộ log/tracing | Header Basic được lưu và bị xem/copy | Redact `Authorization`, hạn chế log nhạy cảm |
-| Credential reuse/replay | Credentials bị lộ dùng lại cho nhiều request | Phân quyền tối thiểu, rotate/revoke, giám sát |
-| Brute force/credential stuffing | Thử nhiều cặp tài khoản/mật khẩu | Rate limit, chống dò đoán, bí mật mạnh |
-| Chia sẻ tài khoản giữa hệ thống | Không xác định được bên nào gọi, khó thu hồi chọn lọc | Mỗi ứng dụng/đối tác có credentials riêng |
-| Credentials tồn tại quá lâu | Một bí mật bị lộ có thể hữu dụng nhiều tháng/năm | Vòng đời, hết hạn, thay thế và thu hồi |
-| Chuyển hướng không kiểm soát | Client gửi hoặc tái gửi header sang host không mong muốn | Kiểm soát redirect, gắn credentials với origin |
-| Thiếu phân quyền đối tượng | Tài khoản hợp lệ đọc được dữ liệu tenant khác | Authorization theo tài nguyên/tenant |
-| Browser tự gửi credentials đã nhớ | Thao tác có tác dụng phụ có nguy cơ bị yêu cầu từ ngữ cảnh trình duyệt khác | Kiểm soát Origin/CSRF khi phù hợp, chính sách browser |
+| Plaintext HTTP sniffing | Attacker captures Base64 and recovers password | Enforce HTTPS/TLS, never send Basic over HTTP |
+| Server spoofing | Client sends credentials to the wrong endpoint | Verify certificates, hostname, and origin |
+| Log/tracing leaks | Basic header gets stored and viewed/copied | Redact `Authorization`, restrict sensitive logging |
+| Credential reuse/replay | Leaked credentials reused across many requests | Least privilege, rotate/revoke, monitor |
+| Brute force / credential stuffing | Trying many account/password pairs | Rate limiting, brute-force defenses, strong secrets |
+| Shared accounts across systems | Cannot identify caller, cannot selectively revoke | Dedicated credentials per application/partner |
+| Overly long-lived credentials | One leaked secret stays usable for months/years | Lifecycle, expiration, rotation, and revocation |
+| Uncontrolled redirects | Client sends or resends headers to unintended hosts | Control redirects, bind credentials to origin |
+| Missing object authorization | Valid account reads another tenant's data | Per-resource / per-tenant authorization |
+| Browser caching credentials | Side-effecting actions triggered from another browser context | Context-appropriate Origin/CSRF controls, browser policies |
 
-**Basic không có chống replay gắn sẵn**: một header đã bị lộ về bản chất là thông tin xác thực có thể tái sử dụng, không phải chữ ký một lần gắn với từng request. TLS bảo vệ bí mật trên đường truyền, còn cơ chế ngăn sử dụng lại bí mật bị đánh cắp cần đến quản lý credentials và các biện pháp xác thực khác.
+**Basic has no built-in replay protection**: an exposed header is inherently a reusable credential, not a one-time per-request signature. TLS protects the secret in transit, while preventing reuse of stolen secrets requires credential management and stronger authentication mechanisms.
 
-## 6. Thiết kế vòng đời credentials cho tích hợp máy–máy
+## 6. Designing credential lifecycles for machine-to-machine integrations
 
-Basic thường xuất hiện trong tích hợp cũ hoặc môi trường hai hệ thống cùng quản lý; nếu vẫn chọn Basic, nên vận hành credentials như bí mật có rủi ro cao.
+Basic often appears in legacy integrations or environments where both systems are jointly managed; if Basic is still chosen, treat credentials as high-risk secrets.
 
-### 6.1. Cấp phát và lưu trữ
+### 6.1. Provisioning and storage
 
-- Tạo **một danh tính riêng cho từng ứng dụng/tích hợp** thay vì dùng tài khoản quản trị chung.
-- Với tài khoản dịch vụ, dùng mật khẩu ngẫu nhiên có độ mạnh cao và cấu hình công cụ hỗ trợ ký tự đã chọn.
-- Chỉ cấp **quyền cần thiết** theo tenant, endpoint, hành động; Basic không thay thế phân quyền.
-- Client lưu credentials trong **secret manager** hoặc cơ chế bí mật được bảo vệ; không commit vào Git, file mẫu, container image, pipeline log hay mã nguồn.
-- Hạn chế quyền đọc và sao chép credentials; có audit cho các thao tác quản trị bí mật.
+- Create **a separate identity per application/integration** instead of sharing a single admin account.
+- For service accounts, use high-entropy random passwords and configure tools to support the chosen character set.
+- Grant only **necessary permissions** by tenant, endpoint, and action; Basic does not replace authorization.
+- Clients store credentials in a **secret manager** or protected secret mechanism; never commit to Git, sample files, container images, pipeline logs, or source code.
+- Restrict read and copy permissions for credentials; audit secret administration operations.
 
-Một tài khoản có username tĩnh và password mạnh vẫn là cặp credentials mà client phải bảo vệ. Không nên dùng mật khẩu đăng nhập cá nhân của nhân viên cho một job chạy tự động vì việc nghỉ việc, khóa tài khoản hoặc đổi mật khẩu có thể làm hỏng tích hợp.
+An account with a static username and strong password is still a credential pair the client must guard. Never use an employee's personal login password for an automated job, because offboarding, account lockouts, or password resets will break the integration.
 
-### 6.2. Xoay vòng và thu hồi
+### 6.2. Rotation and revocation
 
-Một chính sách cơ bản có thể gồm:
+A baseline policy can include:
 
-1. Cấp credentials mới qua kênh an toàn và lưu vào secret manager.
-2. Kiểm tra tích hợp bằng credentials mới trong phạm vi quyền phù hợp.
-3. Chuyển client sang bộ credentials mới theo quy trình triển khai an toàn.
-4. Thu hồi bộ cũ sau khi hoàn tất chuyển đổi, hoặc thu hồi ngay nếu đã xác nhận lộ.
-5. Theo dõi `401`, sử dụng bất thường và lỗi tích hợp trong quá trình thay đổi.
+1. Issue new credentials over a secure channel and store them in the secret manager.
+2. Verify the integration using the new credentials within the intended permission scope.
+3. Switch clients to the new credentials via a safe rollout procedure.
+4. Revoke the old credentials once migration completes, or revoke immediately if exposure is confirmed.
+5. Monitor `401`s, anomalous usage, and integration errors during transition.
 
-Khi thiết kế rotation, có thể cần giai đoạn **hai bộ credentials cùng hợp lệ** để tránh gián đoạn, nhưng chỉ áp dụng trong khoảng được kiểm soát và ghi rõ cách thu hồi. Nếu tài khoản hoặc nền tảng không hỗ trợ rotation không gián đoạn, hợp đồng vận hành cần chỉ rõ thời gian và bước chuyển đổi.
+When designing rotation, you may need a temporary window where **two credential sets are simultaneously valid** to prevent downtime, applied only for a controlled duration with explicit revocation steps. If the account or platform does not support zero-downtime rotation, the operational contract must specify the maintenance window and switchover steps.
 
-### 6.3. Chẩn đoán sau khi rò rỉ
+### 6.3. Incident response after a leak
 
-Nếu lộ giá trị `Authorization: Basic ...` trong log hoặc ticket, hãy **coi cặp user-id/mật khẩu bên trong đã bị lộ** dù chỉ thấy Base64. Biện pháp khắc phục ưu tiên là vô hiệu hóa hoặc thay credentials, xác định phạm vi quyền, rà soát log/audit liên quan và xử lý nơi đã lưu bản sao; **xóa dòng log đơn thuần không làm một mật khẩu đã bị sao chép trở nên an toàn trở lại**.
+If an `Authorization: Basic ...` value appears in logs or tickets, **treat the underlying user-id/password pair as compromised**, even if only Base64 was visible. Priority remediation is disabling or rotating the credentials, scoping affected permissions, reviewing related logs/audits, and purging copies; **simply deleting the log line does not make a copied password safe again**.
 
-## 7. Client tích hợp gửi Basic an toàn như thế nào?
+## 7. How can integration clients send Basic safely?
 
-Ở môi trường thử nghiệm, dùng công cụ có hỗ trợ Basic thay vì tự ghép chuỗi và header thủ công.
+In test environments, use tools with native Basic support rather than manually concatenating strings and headers.
 
-Ví dụ với cURL:
+Example with cURL:
 
 ```bash
 curl --basic --user demo \
@@ -298,40 +298,40 @@ curl --basic --user demo \
   "https://api.example.test/v1/me"
 ```
 
-Với cú pháp trên, cURL có thể yêu cầu nhập mật khẩu cho user `demo` qua cơ chế tương tác. Đây là ví dụ dành cho terminal; không dùng mật khẩu thật trong tài liệu hoặc lịch sử lệnh. Trong tác vụ tự động, hãy cung cấp credentials bằng cơ chế bí mật được quản lý và chọn cách truyền phù hợp với runtime, tránh xuất hiện trong tham số tiến trình hoặc log.
+With this syntax, cURL prompts interactively for `demo`'s password. This example is for terminal use; never put real passwords in documentation or command history. In automated tasks, supply credentials via a managed secret mechanism and pass them appropriately for the runtime, avoiding process arguments or logs.
 
-**Tránh kiểu lệnh chứa mật khẩu rõ:**
+**Avoid commands containing plaintext passwords:**
 
 ```bash
-# Ví dụ KHÔNG NÊN dùng với mật khẩu thật:
+# Example you SHOULD NOT use with real passwords:
 curl --user "demo:secret" "https://api.example.test/v1/me"
 ```
 
-Mật khẩu có thể lưu trong shell history, hiện trong danh sách tiến trình tùy môi trường, xuất hiện khi sao chép đoạn lệnh hoặc được công cụ thu thập output. Đừng bật debug/verbose log chứa request header trong môi trường có credentials thật nếu chưa bảo đảm dữ liệu nhạy cảm được che.
+Passwords can remain in shell history, appear in process listings depending on the environment, leak when copying snippets, or get captured by output collectors. Never enable debug/verbose logging containing request headers in environments with real credentials unless sensitive data masking is verified.
 
-### 7.1. Thuật toán client cần tuân thủ
+### 7.1. Client algorithm to follow
 
-1. Xác định origin HTTPS đáng tin và tài khoản dành riêng cho tích hợp.
-2. Lấy credentials từ nơi lưu bí mật theo chính sách; tránh đưa vào URL.
-3. Chọn Basic đúng với endpoint; nếu cần Unicode, tuân thủ cách mã hóa đã công bố.
-4. Gửi `Authorization` trên kết nối TLS được xác minh; không chuyển header sang host khác.
-5. Khi nhận `401`, kiểm tra cấu hình/credential lifecycle; không thử lại vô hạn cùng mật khẩu.
-6. Khi nhận `403`, xử lý lỗi quyền; không tự động đổi mật khẩu.
-7. Với timeout hoặc lỗi mạng trong thao tác ghi, chỉ retry theo cơ chế idempotency được endpoint hỗ trợ; Basic **không** tạo tính idempotent.
+1. Verify the trusted HTTPS origin and dedicated integration account.
+2. Retrieve credentials from the secret store per policy; never put them in URLs.
+3. Use Basic strictly for the matching endpoint; if Unicode is required, follow the published encoding.
+4. Send `Authorization` over a verified TLS connection; never forward the header to other hosts.
+5. On `401`, check configuration/credential lifecycle; never retry endlessly with the same password.
+6. On `403`, handle the permission error; do not automatically swap passwords.
+7. On timeouts or network errors during writes, retry only under the endpoint's idempotency contract; Basic **does not** provide idempotency.
 
-### 7.2. Tính đặc thù của HTTP Basic khi dùng trình duyệt
+### 7.2. Peculiarities of HTTP Basic in browsers
 
-Một số trình duyệt có thể hiển thị hộp thoại xác thực khi nhận `401` với `WWW-Authenticate: Basic ...`, ghi nhớ credentials cho phạm vi bảo vệ, và tự gửi chúng trong các request tiếp theo. Cơ chế “đăng xuất” không có một chuẩn HTTP Basic đơn giản tương đương vô hiệu hóa session token trên server; xóa bộ nhớ credentials phụ thuộc hành vi browser và môi trường.
+Some browsers show an authentication prompt upon receiving `401` with `WWW-Authenticate: Basic ...`, cache credentials for that protection space, and automatically send them on subsequent requests. There is no simple standard HTTP Basic "logout" equivalent to invalidating a server session token; clearing cached credentials depends on browser and environment behavior.
 
-Vì vậy, với ứng dụng web có đăng nhập tương tác, khả năng quản lý phiên, MFA, logout và trải nghiệm người dùng thường là lý do để chọn giải pháp khác phù hợp hơn. Nếu browser có thể tự động đính kèm Basic credentials cho yêu cầu có tác dụng phụ, cần đánh giá CSRF và chính sách Origin theo mô hình thực tế; **CORS không phải biện pháp xác thực hoặc chống CSRF đầy đủ**.
+Consequently, for interactive web applications, session management, MFA, logout, and UX usually motivate choosing a better-suited solution. If a browser can automatically attach Basic credentials to side-effecting requests, evaluate CSRF and Origin policies for the real model; **CORS is neither authentication nor a complete CSRF defense**.
 
-## 8. Gợi ý triển khai backend: kiểm tra header và xác thực đúng ranh giới
+## 8. Backend implementation guidance: validating headers and enforcing boundaries
 
-Mã giả dưới đây minh họa **các bước kiểm soát**, không phải thư viện Basic authentication hoàn chỉnh cho production:
+The pseudocode below illustrates **control steps**, not a production-complete Basic authentication library:
 
 ```javascript
 async function authenticateBasic(request) {
-  // HTTPS phải được thực thi tại edge / trusted reverse proxy.
+  // HTTPS must be enforced at the edge / trusted reverse proxy.
   assertTrustedSecureTransport(request);
 
   const header = getSingleAuthorizationHeader(request);
@@ -343,7 +343,7 @@ async function authenticateBasic(request) {
     });
   }
 
-  // Chặn credentials quá lớn và Base64 sai trước khi xử lý sâu.
+  // Reject oversized credentials and invalid Base64 before deep processing.
   const userPassBytes = strictDecodeBasicWithLengthLimit(header);
   const credentials = parseUserIdAndPassword(userPassBytes, {
     charset: "UTF-8",
@@ -351,7 +351,7 @@ async function authenticateBasic(request) {
   });
 
   if (!credentials) {
-    throw invalidCredentials(); // 401, không công bố chi tiết.
+    throw invalidCredentials(); // 401, do not expose details.
   }
 
   const principal = await credentialService.verify({
@@ -370,43 +370,43 @@ async function listOrders(request) {
   const principal = await authenticateBasic(request);
   requirePermission(principal, "orders.read");
 
-  // Truy vấn phải giới hạn theo tenant/quyền từ principal tin cậy.
+  // Queries must be scoped by tenant/permissions from the trusted principal.
   return orderService.listVisibleTo(principal);
 }
 ```
 
-Hàm `assertTrustedSecureTransport` phải dựa vào kết nối TLS thực tế hoặc thông tin từ một reverse proxy **được cấu hình tin cậy**; không dựa vào một header do client tùy ý gắn. Trong triển khai thật còn cần kiểm soát số lần thử, lưu mật khẩu an toàn, chống lộ qua thời gian xử lý, giới hạn kích thước request/header và chính sách audit.
+`assertTrustedSecureTransport` must rely on the actual TLS connection or information from a **trusted configured reverse proxy**, never on an arbitrary client-attached header. Production implementations also need rate/attempt limiting, secure password storage, constant-time/timing-safe checks, request/header size limits, and audit policies.
 
-Lưu ý:
+Notes:
 
-- Parse credentials bằng một **thư viện đã kiểm thử** hoặc triển khai theo RFC, kiểm soát đầu vào sai cú pháp.
-- Không ghi `header`, `userPassBytes` hoặc `password` vào log/trace.
-- Không trả lại các giá trị đó trong response hay exception.
-- Thực thi xác thực tập trung và phân quyền riêng; một identity đúng không đủ quyền cho mọi bản ghi.
-- Bảo vệ các endpoint khác nhau nhất quán, kể cả GraphQL, upload, websocket handshake hoặc health endpoint nếu có yêu cầu bảo vệ riêng.
-- Không phản hồi khác nhau theo cách làm lộ danh tính tài khoản hoặc lý do mật khẩu sai.
+- Parse credentials using a **tested library** or RFC-compliant implementation, rejecting malformed input.
+- Never log `header`, `userPassBytes`, or `password` in logs or traces.
+- Never return those values in responses or exceptions.
+- Centralize authentication enforcement and separate authorization; a valid identity alone does not grant access to every record.
+- Protect all endpoints consistently, including GraphQL, uploads, WebSocket handshakes, or health endpoints if they require dedicated protection.
+- Do not vary error responses in ways that leak account existence or why a password failed.
 
-## 9. So sánh Basic với một số cơ chế xác thực khác
+## 9. Comparing Basic with other authentication mechanisms
 
-Basic có ưu điểm **rất dễ triển khai và được nhiều client HTTP hỗ trợ**. Tuy nhiên, cấu trúc gửi lại mật khẩu trong mọi request và thiếu cơ chế token hết hạn/phạm vi quyền ở tầng Basic khiến nó không phải lựa chọn tối ưu cho nhiều hệ thống hiện đại.
+Basic's strength is **ease of implementation and broad HTTP client support**. However, re-sending a password on every request and lacking built-in token expiration or permission scopes at the Basic layer make it suboptimal for many modern systems.
 
-| Cơ chế | Thông tin client gửi | Điểm mạnh | Giới hạn cần cân nhắc |
+| Mechanism | What the client sends | Strengths | Limitations to consider |
 |---|---|---|---|
-| **HTTP Basic** | User-id và password trong Base64 | Đơn giản, hỗ trợ rộng | Bí mật dài hạn được gửi ở mỗi request; cần TLS, rotation, giới hạn quyền |
-| **Bearer access token** | Token trong `Authorization: Bearer ...` | Có thể ngắn hạn, tích hợp OAuth scopes và quản lý vòng đời | Token bị lộ cũng có thể bị tái sử dụng; vẫn cần TLS và kiểm soát lưu trữ |
-| **OAuth 2.0 Client Credentials** | Client xác thực với authorization server để lấy access token | Phù hợp nhiều tích hợp máy–máy có quyền và token lifetime rõ | Cần quản lý client credentials, authorization server và token validation |
-| **mTLS** | Chứng chỉ client trong quá trình TLS handshake | Xác thực hai đầu kết nối, hữu ích trong môi trường dịch vụ | Quản lý PKI, cấp phát/rotate chứng chỉ, liên kết danh tính với quyền |
-| **Request signing** | Chữ ký gắn với request, timestamp/nonce theo giao thức | Có thể giảm rủi ro tái sử dụng một thông điệp và kiểm chứng nội dung | Thiết kế chuẩn hóa, quản lý khóa, chống replay và đồng hồ phức tạp |
+| **HTTP Basic** | User-id and password in Base64 | Simple, widely supported | Long-lived secret sent on every request; needs TLS, rotation, permission limits |
+| **Bearer access token** | Token in `Authorization: Bearer ...` | Can be short-lived, integrates OAuth scopes and lifecycle management | Stolen tokens can still be replayed; still needs TLS and storage controls |
+| **OAuth 2.0 Client Credentials** | Client authenticates to authorization server to obtain access token | Fits many machine-to-machine integrations with explicit permissions and token lifetimes | Requires managing client credentials, authorization server, and token validation |
+| **mTLS** | Client certificate during TLS handshake | Mutual connection authentication, useful in service environments | PKI management, certificate issuance/rotation, binding identity to permissions |
+| **Request signing** | Request-bound signature, timestamp/nonce per protocol | Can reduce message replay risk and verify content integrity | Canonicalization design, key management, anti-replay, and clock complexity |
 
-Các cơ chế có thể **kết hợp**. Ví dụ hệ thống dùng OAuth access token ở tầng API và mTLS giữa các dịch vụ. Không nên đổi Basic sang một API key tĩnh rồi cho rằng nguy cơ tiết lộ bí mật đã biến mất; API key tĩnh cũng cần bảo mật đường truyền và vòng đời.
+Mechanisms can be **combined**. For example, a system might use OAuth access tokens at the API layer and mTLS between services. Do not swap Basic for a static API key and assume secret-exposure risks disappeared; static API keys also require transport protection and lifecycle management.
 
-### Khi nào có thể cân nhắc Basic?
+### When can Basic still be considered?
 
-Basic có thể chấp nhận được cho **tích hợp đóng, số lượng client ít, môi trường kiểm soát tốt, yêu cầu đơn giản**, với điều kiện có HTTPS từ đầu đến cuối phạm vi tin cậy, credentials chuyên biệt, phân quyền tối thiểu, lưu trữ an toàn, rotation và kiểm soát truy cập/log. Nếu hệ thống cần đăng nhập người dùng cuối, đăng xuất chủ động, MFA, ủy quyền theo phạm vi hoặc token sống ngắn, giải pháp khác như OAuth 2.0/OpenID Connect thường phù hợp hơn.
+Basic can be acceptable for **closed integrations with few clients, well-controlled environments, and simple requirements**, provided end-to-end HTTPS exists across the trust boundary, credentials are dedicated, least privilege is enforced, storage is secure, and rotation plus log/access controls are in place. If the system needs end-user login, explicit logout, MFA, scoped delegation, or short-lived tokens, alternatives like OAuth 2.0/OpenID Connect are usually a better fit.
 
-## 10. Định nghĩa Basic trong OpenAPI
+## 10. Defining Basic in OpenAPI
 
-OpenAPI mô tả HTTP Basic bằng **security scheme** có `type: http` và `scheme: basic`. Ví dụ một tài liệu tối giản:
+OpenAPI describes HTTP Basic using a **security scheme** with `type: http` and `scheme: basic`. Minimal example:
 
 ```yaml
 openapi: 3.1.0
@@ -421,8 +421,8 @@ components:
       type: http
       scheme: basic
       description: >
-        Cần HTTPS. Tài khoản tích hợp riêng, quyền tối thiểu,
-        không ghi Authorization vào log.
+        Requires HTTPS. Dedicated integration account, least privilege,
+        never log Authorization headers.
 paths:
   /v1/me:
     get:
@@ -430,35 +430,35 @@ paths:
         - basicAuth: []
       responses:
         "200":
-          description: Danh tính đã xác thực
+          description: Authenticated identity
         "401":
-          description: Thiếu hoặc không hợp lệ thông tin xác thực
+          description: Missing or invalid authentication credentials
           headers:
             WWW-Authenticate:
               description: Basic authentication challenge
               schema:
                 type: string
         "403":
-          description: Danh tính đã xác thực nhưng không có quyền
+          description: Authenticated identity lacks permission
 ```
 
-YAML này chỉ minh họa cơ chế và phản hồi; trong tài liệu đầy đủ cần mô tả response schema, cách quản lý tài khoản tích hợp, realm, rate limit, lỗi và chính sách quyền theo từng operation. Một khai báo OpenAPI **không tự cấu hình TLS, không tự mã hóa bí mật và không thay thế middleware xác thực**.
+This YAML only illustrates the scheme and responses; complete documentation needs response schemas, integration account management, realm, rate limits, errors, and per-operation permission policies. An OpenAPI declaration **does not configure TLS, encrypt secrets, or replace authentication middleware**.
 
-Tài liệu vận hành nên nêu rõ:
+Operational documentation should clearly specify:
 
-- Môi trường thử nghiệm và production đều sử dụng HTTPS.
-- Client phải kiểm tra chứng chỉ và hostname.
-- Endpoint nào yêu cầu Basic, realm nào được công bố, có dùng UTF-8 không.
-- Cách lấy, lưu, rotate và thu hồi credentials; ai có quyền quản trị.
-- Phạm vi quyền, tenant isolation và điều kiện lỗi.
-- Chính sách retry, rate limit và hướng xử lý khi credentials hết hạn.
-- Những điểm hệ thống không được log hoặc phản hồi bí mật.
+- Both test and production environments require HTTPS.
+- Clients must verify certificates and hostnames.
+- Which endpoints require Basic, which realm is published, and whether UTF-8 is used.
+- How credentials are obtained, stored, rotated, and revoked; who holds admin rights.
+- Permission scopes, tenant isolation, and error conditions.
+- Retry policies, rate limits, and handling credential expiration.
+- Where the system prohibits logging or echoing secrets.
 
-## 11. Bảo vệ bí mật trong logging, tracing và vận hành
+## 11. Protecting secrets in logging, tracing, and operations
 
-Một request đi qua nhiều lớp quan sát: web server, CDN/API gateway, reverse proxy, application middleware, service mesh, APM và hệ thống thu thập log. **Chỉ cần một lớp ghi lại Authorization header là toàn bộ quyền bảo vệ đường truyền có thể bị vô hiệu hóa đối với bản copy đó.**
+A request traverses many observability layers: web server, CDN/API gateway, reverse proxy, application middleware, service mesh, APM, and log collectors. **A single layer logging the Authorization header can undo transport protection for that captured copy.**
 
-Cách ghi log an toàn hơn:
+Safer logging approach:
 
 ```json
 {
@@ -472,9 +472,9 @@ Cách ghi log an toàn hơn:
 }
 ```
 
-Ví dụ trên ghi tên scheme và ID danh tính đã xác minh, không chứa giá trị `Authorization` hay mật khẩu. Khi log định danh, cần tuân thủ chính sách riêng tư và quyền truy cập log của tổ chức.
+This example logs the scheme name and verified principal ID without storing `Authorization` values or passwords. When logging identifiers, comply with organizational privacy and log-access policies.
 
-Tránh:
+Avoid:
 
 ```json
 {
@@ -483,116 +483,116 @@ Tránh:
 }
 ```
 
-Đó là một ví dụ **không an toàn**, dù credentials chỉ mang tính minh họa. Việc che bí mật nên diễn ra **trước khi log/tracing ghi ra hệ thống**, bao gồm đường lỗi exception, debug request dump và export dữ liệu hỗ trợ. Chặn hiển thị trong giao diện xem log sau khi đã lưu là chưa đủ.
+That is an **unsafe** example, even with purely illustrative credentials. Redaction must happen **before logs/traces leave to external collectors**, including exception paths, debug request dumps, and support exports. Hiding values only in the log viewer UI after storage is insufficient.
 
-Các response chứa dữ liệu cá nhân hoặc bí mật khác cũng phải có chính sách cache phù hợp, ví dụ `Cache-Control: no-store` khi cần. Hãy phân biệt việc **không lưu response nhạy cảm** với việc **không lưu request header nhạy cảm**: hai rủi ro ở các lớp khác nhau và đều cần xử lý.
+Responses containing personal data or secrets must also carry appropriate cache controls, such as `Cache-Control: no-store` when warranted. Distinguish **not caching sensitive responses** from **not logging sensitive request headers**: they are risks at different layers and both must be addressed.
 
-### 11.1. Quan sát mà không tiết lộ mật khẩu
+### 11.1. Observing without exposing passwords
 
-Có thể theo dõi:
+You can monitor:
 
-- Số lần xác thực Basic thành công/thất bại theo endpoint và danh tính đã được xác minh khi phù hợp.
-- Thay đổi tỷ lệ `401` sau khi rotate credentials.
-- Lỗi `403` do quyền hoặc tenant policy.
-- Số lần `429`, số địa chỉ nguồn hoặc mẫu thử bất thường trong phạm vi pháp lý/chính sách.
-- Độ trễ kiểm tra credentials và sức khỏe credential store.
-- Việc sử dụng credentials sắp hết hạn hoặc đã thu hồi.
+- Successful/failed Basic authentication counts by endpoint and verified principal where appropriate.
+- Changes in `401` rates after credential rotation.
+- `403` errors due to permission or tenant policies.
+- `429` counts, source addresses, or unusual attempt patterns within legal/policy bounds.
+- Credential verification latency and credential-store health.
+- Usage of expiring or revoked credentials.
 
-Không biến metric, trace tag hoặc alert thành nơi chứa mật khẩu. Khi điều tra một sự cố cần tra cứu bằng request ID và sự kiện audit, không yêu cầu người dùng gửi password hay header Basic qua ticket.
+Never turn metrics, trace tags, or alerts into password storage. When investigating incidents, trace via request IDs and audit events; never ask users to send passwords or Basic headers in support tickets.
 
-## 12. Kiểm thử tích hợp và các trường hợp biên
+## 12. Integration testing and edge cases
 
-Bộ kiểm thử cần bao phủ cả **ngữ nghĩa HTTP Basic** lẫn **bảo vệ thông tin trên toàn tuyến**:
+Your test suite should cover both **HTTP Basic semantics** and **end-to-end secret protection**:
 
-| Trường hợp | Thiết lập | Kết quả cần kiểm chứng |
+| Case | Setup | Expected verification |
 |---|---|---|
-| Thiếu credentials | Gọi endpoint được bảo vệ không có `Authorization` | `401`, có `WWW-Authenticate: Basic ...` |
-| User-id hoặc password sai | Gửi Basic giả định nhưng không hợp lệ | `401`, không tiết lộ tài khoản nào tồn tại |
-| Header sai cú pháp | Base64 không hợp lệ hoặc thiếu dấu phân cách | Không crash; từ chối theo hợp đồng, thường `401` |
-| Ký tự có dấu | User-id/password có Unicode theo chính sách | Client/server thống nhất UTF-8/charset, không sai lệch |
-| Dấu `:` trong password | Chuỗi dạng `demo:pass:extra` | Tách ở dấu hai chấm đầu tiên |
-| Dùng HTTP plaintext | Gọi `http://` với Basic | Không chấp nhận truyền credentials qua HTTP |
-| Chứng chỉ không đáng tin | Server dùng cert sai hostname/chưa tin cậy | Client từ chối, không tắt xác minh TLS |
-| Redirect khác origin | Server trả chuyển hướng sang host khác | Không chuyển Basic credentials sang host đó |
-| Gateway nhận auth | TLS terminate ở gateway, backend phía sau | Mỗi hop nhạy cảm được bảo vệ, header/identity có ranh giới tin cậy |
-| Credentials hợp lệ, thiếu quyền | Danh tính không được đọc tenant B | `403` hoặc `404` theo visibility policy |
-| Nhiều lần thử sai | Gửi nhiều yêu cầu xác thực thất bại | Giới hạn tốc độ/giám sát hoạt động theo chính sách |
-| Rotation | Đổi mật khẩu của tài khoản tích hợp | Client mới hoạt động, bản cũ bị thu hồi theo kế hoạch |
-| Thu hồi sau rò rỉ | Vô hiệu hóa credentials cũ | Không thể tiếp tục dùng thông tin đã thu hồi |
-| Log và trace | Gửi request thành công và thất bại | Không lưu `Authorization`/password trong bất kỳ đường ghi nào |
-| Cache response | Gọi endpoint dữ liệu riêng tư | Không rò rỉ dữ liệu giữa người dùng/tenant |
-| Browser tự đính kèm Basic | Thử thao tác có tác dụng phụ từ ngữ cảnh browser | Có kiểm soát chống CSRF/Origin phù hợp mô hình |
-| Retry thao tác ghi | Timeout sau request có tác dụng phụ | Không tự nhân đôi thao tác; dùng idempotency khi được hỗ trợ |
+| Missing credentials | Call protected endpoint without `Authorization` | `401`, with `WWW-Authenticate: Basic ...` |
+| Wrong user-id or password | Send hypothetical invalid Basic credentials | `401`, without revealing which accounts exist |
+| Malformed header | Invalid Base64 or missing colon separator | No crash; rejected per contract, typically `401` |
+| Accented characters | Unicode user-id/password per policy | Client/server agree on UTF-8/charset without mismatch |
+| Colon `:` in password | String like `demo:pass:extra` | Split on the first colon only |
+| Plaintext HTTP | Call `http://` with Basic | Credentials not accepted over HTTP |
+| Untrusted certificate | Server presents wrong hostname / untrusted cert | Client rejects without disabling TLS verification |
+| Cross-origin redirect | Server redirects to a different host | Basic credentials not forwarded to that host |
+| Gateway handles auth | TLS terminates at gateway, backend behind it | Every sensitive hop protected; identity headers cross a trust boundary |
+| Valid credentials, lacking permission | Identity unauthorized for tenant B | `403` or `404` per visibility policy |
+| Repeated wrong attempts | Send burst of failed auth requests | Rate limiting / monitoring triggers per policy |
+| Rotation | Change integration account password | New client works, old credentials revoked on schedule |
+| Post-leak revocation | Disable old credentials | Revoked credentials can no longer be used |
+| Logs and traces | Send both successful and failing requests | No `Authorization`/password stored in any log path |
+| Response caching | Call private data endpoint | No data leaked across users/tenants |
+| Browser auto-attaching Basic | Attempt side-effecting request from browser context | CSRF/Origin controls enforced per model |
+| Retrying write operations | Timeout after side-effecting request | No duplicate actions; idempotency applied where supported |
 
-Ngoài kiểm thử chức năng, cần chạy **kiểm tra cấu hình triển khai** để xác nhận HTTP plaintext không được sử dụng và chứng chỉ TLS được kiểm chứng trên môi trường thật. Đối với môi trường đa lớp proxy, thử chính sách chặn header và masking qua cả đường lỗi 4xx, 5xx và request timeout.
+Beyond functional tests, run **deployment configuration checks** confirming plaintext HTTP is disabled and TLS certificates are verified in live environments. In multi-proxy setups, test header stripping and masking across 4xx, 5xx, and timeout paths.
 
-## 13. Tình huống thực hành: đối tác đồng bộ đơn hàng
+## 13. Practical scenario: partner syncing orders
 
-Một đối tác gọi `GET /v1/orders` mỗi 5 phút để đồng bộ đơn. Ban đầu đối tác đề xuất:
+A partner calls `GET /v1/orders` every 5 minutes to sync orders. Initially, the partner proposes:
 
 ```text
 URL: http://api.example.test/v1/orders
 Authorization: Basic <base64(partner:password)>
-Tài khoản: admin chia sẻ giữa nhiều đối tác
-Lưu cấu hình: file trong repository
-Log: toàn bộ request header để dễ debug
+Account: shared admin across multiple partners
+Config storage: file committed in repository
+Logging: full request headers for easy debugging
 ```
 
-Thiết kế này có nhiều vấn đề:
+This design has multiple flaws:
 
-1. HTTP không bảo vệ mật khẩu trên đường truyền.
-2. Tài khoản chung quá quyền khiến không thể thu hồi riêng từng đối tác và khó audit.
-3. Password trong repository có thể lan sang máy phát triển, CI, bản sao và lịch sử Git.
-4. Log request header làm lộ credentials ngay cả khi sau này chuyển sang HTTPS.
+1. Plaintext HTTP fails to protect passwords in transit.
+2. An overly privileged shared account makes per-partner revocation impossible and weakens auditing.
+3. Passwords in repositories spread to developer laptops, CI, clones, and Git history.
+4. Logging request headers leaks credentials even after later upgrading to HTTPS.
 
-Một hợp đồng vận hành phù hợp hơn:
+A more suitable operational contract:
 
 ```text
 Base URL: https://api.example.test
 Authentication: HTTP Basic, realm="partner-orders"
-Credential: một danh tính riêng cho từng đối tác
-Transport: TLS được xác minh, không redirect credentials sang origin khác
-Authorization: chỉ quyền orders.read của tenant được giao
-Secrets: secret manager; rotation/revocation có quy trình
-Logging: redact Authorization, correlation bằng requestId
-Error handling: 401/403/429 phân biệt rõ
+Credentials: dedicated identity per partner
+Transport: verified TLS, never redirect credentials to another origin
+Authorization: orders.read permission scoped to assigned tenant only
+Secrets: secret manager; documented rotation/revocation process
+Logging: redact Authorization, correlate via requestId
+Error handling: clearly separate 401/403/429
 ```
 
-Với tích hợp phát triển mới, nhóm có thể đánh giá OAuth 2.0 Client Credentials và access token sống ngắn để giảm việc gửi mật khẩu dài hạn trong mọi request. Dù chọn cơ chế nào, vẫn phải bảo vệ đường truyền, giới hạn quyền và quản lý thông tin bí mật tại nơi lưu trữ.
+For new integrations, the team can evaluate OAuth 2.0 Client Credentials and short-lived access tokens to avoid sending long-lived passwords on every request. Whichever mechanism is chosen, transport protection, permission scoping, and secret storage management remain mandatory.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `Basic ZGVtbzpzZWNyZXQ=` không được coi là dữ liệu đã mã hóa bảo mật?
-2. Một client gọi HTTP rồi nhận redirect sang HTTPS: tại sao vẫn có thể đã lộ mật khẩu?
-3. Credentials đúng nhưng truy cập tài nguyên tenant khác: nên xem đây là lỗi xác thực hay phân quyền?
-4. Vì sao đánh dấu header `Authorization` là “ẩn trong UI log” vẫn chưa đủ?
-5. Khi một tài khoản Basic bị lộ và dùng chung cho 10 đối tác, khó khăn lớn nhất của việc thu hồi là gì?
+1. Why is `Basic ZGVtbzpzZWNyZXQ=` not considered securely encrypted data?
+2. A client calls HTTP and receives a redirect to HTTPS: why might the password already be leaked?
+3. Valid credentials accessing another tenant's resource: is this an authentication or authorization error?
+4. Why is marking the `Authorization` header as "hidden in the log UI" insufficient?
+5. When a Basic account shared by 10 partners leaks, what is the biggest difficulty with revocation?
 
-**Đáp án gợi ý:** (1) Base64 giải mã được mà không cần khóa; (2) header đã đi qua kết nối HTTP ban đầu; (3) phân quyền và visibility policy, thường `403` hoặc `404`; (4) dữ liệu có thể đã được lưu, truyền hoặc sao chép trước khi che ở UI; (5) không thể biết/thu hồi riêng nguồn bị lộ, mọi đối tác có thể phải thay credentials và quyền bị chia sẻ quá rộng.
+**Suggested answers:** (1) Base64 can be decoded without any key; (2) the header already traveled over the initial HTTP connection; (3) authorization and visibility policy, typically `403` or `404`; (4) data may already have been persisted, transmitted, or copied before UI masking; (5) inability to isolate or selectively revoke the leaked source—all partners may have to rotate credentials, and permissions were overly shared.
 
-## 14. Checklist khi bắt buộc sử dụng HTTP Basic
+## 14. Checklist when HTTP Basic must be used
 
-- [ ] Chỉ gọi API qua HTTPS/TLS với certificate và hostname được xác minh.
-- [ ] Không gửi `Authorization` qua HTTP plaintext, qua redirect sang origin khác hoặc sang giao thức kém an toàn.
-- [ ] Gateway/proxy/backend có ranh giới tin cậy và kênh bảo vệ phù hợp.
-- [ ] Cú pháp `Authorization: Basic ...`, realm và chính sách Unicode/charset được tài liệu hóa.
-- [ ] Trả `401` kèm challenge `WWW-Authenticate` đúng chuẩn khi xác thực thiếu/sai.
-- [ ] Tách xác thực khỏi phân quyền; giới hạn quyền theo tenant, tài nguyên và thao tác.
-- [ ] Credentials của mỗi ứng dụng/tích hợp riêng, mật khẩu mạnh, không dùng tài khoản quản trị chung.
-- [ ] Lưu bí mật trong cơ chế quản lý an toàn; không ghi vào mã nguồn, URL, shell history hoặc process args.
-- [ ] Có quy trình rotation, revoke, ứng phó lộ bí mật và audit.
-- [ ] Log/trace/error response không chứa header Basic, password hay dữ liệu bí mật có thể khôi phục.
-- [ ] Có rate limit, chống thử mật khẩu hàng loạt, giám sát bất thường và xử lý lỗi nhất quán.
-- [ ] Có kiểm thử Unicode, dấu hai chấm, header sai, TLS, proxy, redirect và CSRF khi browser có liên quan.
-- [ ] Client retry có kiểm soát, không lặp thử sai mật khẩu vô hạn; thao tác ghi có chính sách idempotency.
-- [ ] Đã đánh giá liệu Basic có còn phù hợp với yêu cầu phiên đăng nhập, MFA, quyền hạn và vòng đời credentials hay không.
+- [ ] Call the API only over HTTPS/TLS with verified certificates and hostnames.
+- [ ] Never send `Authorization` over plaintext HTTP, cross-origin redirects, or less secure protocols.
+- [ ] Gateway, proxy, and backend enforce explicit trust boundaries and protected channels.
+- [ ] `Authorization: Basic ...` syntax, realm, and Unicode/charset policies are documented.
+- [ ] Return `401` with a standard `WWW-Authenticate` challenge when auth is missing or invalid.
+- [ ] Separate authentication from authorization; scope permissions by tenant, resource, and action.
+- [ ] Dedicated credentials per application/integration with strong passwords; no shared admin accounts.
+- [ ] Store secrets in a secure secret manager; never put them in source code, URLs, shell history, or process args.
+- [ ] Have processes for rotation, revocation, leak response, and auditing.
+- [ ] Logs, traces, and error responses never contain Basic headers, passwords, or recoverable secrets.
+- [ ] Enforce rate limits, brute-force defenses, anomaly monitoring, and consistent error handling.
+- [ ] Test Unicode, colons, malformed headers, TLS, proxies, redirects, and CSRF when browsers are involved.
+- [ ] Client retries are bounded without infinite wrong-password loops; write operations define idempotency policies.
+- [ ] Evaluate whether Basic still fits requirements for user sessions, MFA, permission granularity, and credential lifecycles.
 
-**HTTP Basic là cơ chế truyền cặp user-id/mật khẩu trong header, không phải cơ chế tự bảo vệ mật khẩu.** Base64 giúp biểu diễn dữ liệu; **TLS được xác minh đúng** bảo vệ dữ liệu khi đi trên đường truyền; còn quản lý bí mật, phân quyền, logging an toàn và vòng đời credentials bảo vệ toàn bộ hệ thống tích hợp. Khi không thể đáp ứng các điều kiện đó, cần cân nhắc một phương án xác thực phù hợp hơn thay vì chỉ thay đổi cách encode header.
+**HTTP Basic is a mechanism for transmitting a user-id/password pair in a header, not a mechanism for protecting passwords by itself.** Base64 formats the data; **properly verified TLS** protects it in transit; and secret management, authorization, safe logging, and credential lifecycles protect the integration end to end. When these conditions cannot be met, adopt a more suitable authentication method rather than merely changing header encoding.
 
-### Tài liệu chuẩn để đối chiếu
+### Standard references
 
 - **RFC 7617 — The 'Basic' HTTP Authentication Scheme**: https://www.rfc-editor.org/rfc/rfc7617
-- **RFC 9110 — HTTP Semantics**, phần HTTP Authentication, `401 Unauthorized` và `403 Forbidden`: https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9110 — HTTP Semantics**, sections on HTTP Authentication, `401 Unauthorized`, and `403 Forbidden`: https://www.rfc-editor.org/rfc/rfc9110
 - **RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3**: https://www.rfc-editor.org/rfc/rfc8446
 - **RFC 9457 — Problem Details for HTTP APIs**: https://www.rfc-editor.org/rfc/rfc9457
 - **OpenAPI Specification 3.1**, HTTP Basic security scheme: https://spec.openapis.org/oas/v3.1.1.html

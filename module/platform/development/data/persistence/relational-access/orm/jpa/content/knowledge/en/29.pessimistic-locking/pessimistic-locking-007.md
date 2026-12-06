@@ -1,81 +1,81 @@
-# Phân biệt `LockTimeoutException` và `PessimisticLockException` trong JPA
+# Distinguishing `LockTimeoutException` and `PessimisticLockException` in JPA
 
-## 1. Vấn đề: yêu cầu khóa bi quan có thể thất bại theo hai cách
+## 1. Problem: a pessimistic lock request can fail in two ways
 
-Trong ứng dụng dùng cơ sở dữ liệu quan hệ, hai giao dịch có thể cùng cần sửa một bản ghi. Nếu giao dịch thứ nhất đang nắm giữ khóa, giao dịch thứ hai có thể phải chờ. Với JPA (Jakarta Persistence), ứng dụng yêu cầu khóa bi quan bằng `LockModeType.PESSIMISTIC_READ`, `PESSIMISTIC_WRITE` hoặc `PESSIMISTIC_FORCE_INCREMENT`, thường trong một transaction đang hoạt động.
+In an application using a relational database, two transactions may need to modify the same record at the same time. If the first transaction is holding a lock, the second transaction may have to wait. With JPA (Jakarta Persistence), the application requests a pessimistic lock using `LockModeType.PESSIMISTIC_READ`, `PESSIMISTIC_WRITE`, or `PESSIMISTIC_FORCE_INCREMENT`, typically within an active transaction.
 
-Ví dụ: hai yêu cầu rút tiền đều muốn cập nhật cùng tài khoản. Yêu cầu A khóa tài khoản và chưa kết thúc transaction; yêu cầu B gọi `EntityManager.find(...)` với `PESSIMISTIC_WRITE` trên tài khoản đó. B có thể chờ, lấy được khóa khi A hoàn tất, hoặc thất bại vì giới hạn chờ/điều kiện khóa của database.
+For example: two withdrawal requests both want to update the same account. Request A locks the account and has not finished its transaction yet; Request B calls `EntityManager.find(...)` with `PESSIMISTIC_WRITE` on that account. B may wait, acquire the lock when A finishes, or fail due to the database's wait limit or locking conditions.
 
-Khi thao tác lấy khóa bi quan thất bại, JPA phân biệt hai tình huống:
+When a pessimistic lock acquisition fails, JPA distinguishes two situations:
 
-- **`LockTimeoutException`:** thao tác ở mức câu lệnh thất bại, nhưng theo hợp đồng JPA, provider **không đánh dấu toàn bộ transaction là rollback-only** chỉ vì lỗi khóa này.
-- **`PessimisticLockException`:** lỗi khóa khiến **toàn bộ transaction phải rollback**; provider phải đánh dấu transaction để rollback.
+- **`LockTimeoutException`:** the statement-level operation failed, but under the JPA contract, the provider **does not mark the entire transaction as rollback-only** solely because of this lock failure.
+- **`PessimisticLockException`:** a lock failure that causes **the entire transaction to roll back**; the provider must mark the transaction for rollback.
 
-Đây là điểm phân biệt chính. Tên `LockTimeoutException` gợi ý “hết thời gian chờ”, nhưng **không thể phân loại hai exception chỉ theo số giây đã chờ**. Phạm vi ảnh hưởng của lỗi lên transaction mới là căn cứ theo đặc tả JPA.
+This is the primary distinction. The name `LockTimeoutException` suggests "timed out waiting", but **you cannot classify the two exceptions solely by the number of seconds waited**. The scope of the error's impact on the transaction is the criterion defined by the JPA specification.
 
-## 2. So sánh trực tiếp
+## 2. Direct comparison
 
-| Tiêu chí | `LockTimeoutException` | `PessimisticLockException` |
+| Criterion | `LockTimeoutException` | `PessimisticLockException` |
 |---|---|---|
-| Ý nghĩa theo JPA | Không lấy được khóa bi quan; thất bại được xử lý ở **mức câu lệnh** | Không lấy được khóa bi quan; thất bại làm **transaction bị rollback** |
-| Trạng thái transaction theo đặc tả | Provider không đánh dấu rollback-only chỉ vì exception này | Provider đánh dấu transaction rollback-only |
-| Có thể tiếp tục cùng transaction? | **Có thể về mặt hợp đồng JPA**, nếu môi trường thực tế còn cho phép và logic nghiệp vụ an toàn | **Không** nên tiếp tục công việc rồi cố commit transaction đó |
-| Cách xử lý thông thường | Thông báo tài nguyên bận, thử lại sau hoặc chủ động rollback để thử lại toàn bộ nghiệp vụ | Hủy transaction hiện tại; nếu có retry thì chạy lại trong **transaction mới** |
-| Có luôn xảy ra đúng lúc hết thời gian chờ? | Không nên suy luận từ tên; phụ thuộc cách provider/database báo lỗi và phạm vi rollback | Không; deadlock hoặc lỗi tranh chấp khóa khác cũng có thể dẫn đến trường hợp này |
-| Package Jakarta Persistence | `jakarta.persistence.LockTimeoutException` | `jakarta.persistence.PessimisticLockException` |
-| Kiểu exception | Runtime exception, kế thừa `PersistenceException` | Runtime exception, kế thừa `PersistenceException` |
+| Meaning according to JPA | Failed to acquire pessimistic lock; the failure is handled at the **statement level** | Failed to acquire pessimistic lock; the failure causes the **transaction to roll back** |
+| Transaction state per specification | The provider does not mark rollback-only solely due to this exception | The provider marks the transaction rollback-only |
+| Can the same transaction continue? | **Possible under the JPA contract**, if the actual environment still allows it and the business logic is safe | **No** — should not continue work and try to commit that transaction |
+| Typical handling | Report resource busy, retry later, or proactively roll back to retry the entire business operation | Abort the current transaction; if retrying, re-run in a **new transaction** |
+| Does it always occur strictly when wait time expires? | Do not infer from the name; depends on how the provider/database reports errors and rollback scope | No; deadlocks or other lock contention errors can also lead to this case |
+| Jakarta Persistence package | `jakarta.persistence.LockTimeoutException` | `jakarta.persistence.PessimisticLockException` |
+| Exception type | Runtime exception, extends `PersistenceException` | Runtime exception, extends `PersistenceException` |
 
-Cả hai đều là exception của tầng JPA. SQL error cụ thể, điều kiện deadlock, timeout cấu hình hay cách dịch exception có thể khác nhau giữa PostgreSQL, MySQL, Oracle, SQL Server và giữa các JPA provider. Vì vậy, **không có quy tắc phổ quát** rằng “lock wait timeout của database X luôn tạo exception A” hay “deadlock luôn tạo exception B”.
+Both are JPA-layer exceptions. Specific SQL errors, deadlock conditions, configured timeouts, or exception translation can vary across PostgreSQL, MySQL, Oracle, SQL Server, and across JPA providers. Therefore, **there is no universal rule** that "a lock wait timeout in database X always produces exception A" or "a deadlock always produces exception B".
 
-## 3. Hiểu đúng statement-level và transaction-level rollback
+## 3. Properly understanding statement-level and transaction-level rollback
 
-Giả sử cùng lúc có hai giao dịch:
+Suppose two transactions run concurrently:
 
 ~~~text
 Transaction A                       Transaction B
 BEGIN                               BEGIN
-Đọc + giữ khóa bản ghi #42          Yêu cầu PESSIMISTIC_WRITE #42
-Tiếp tục xử lý                       Chờ khóa...
-(chưa COMMIT/ROLLBACK)               Không lấy được khóa
+Read + hold lock on record #42      Request PESSIMISTIC_WRITE #42
+Continue processing                 Wait for lock...
+(not yet COMMIT/ROLLBACK)           Failed to acquire lock
 ~~~
 
-Từ điểm B không lấy được khóa, có hai khả năng theo ngữ nghĩa exception của JPA.
+From the point where B fails to acquire the lock, there are two possibilities according to JPA exception semantics.
 
-### 3.1. Lỗi chỉ ảnh hưởng câu lệnh: `LockTimeoutException`
+### 3.1. Statement-only failure: `LockTimeoutException`
 
 ~~~text
 B: BEGIN
-B: UPDATE/SELECT ... yêu cầu khóa
-B:   ↳ yêu cầu khóa thất bại
-B:   ↳ provider ném LockTimeoutException
-B:   ↳ provider không tự đánh dấu transaction rollback-only
-B: ứng dụng quyết định tiếp tục việc hợp lệ hoặc tự rollback
+B: UPDATE/SELECT ... requesting lock
+B:   ↳ lock request fails
+B:   ↳ provider throws LockTimeoutException
+B:   ↳ provider does not automatically mark transaction rollback-only
+B: application decides to continue valid work or roll back itself
 ~~~
 
-Nghĩa là **lỗi lấy khóa không mặc nhiên hủy tất cả thao tác trước đó trong transaction theo hợp đồng JPA**. Ví dụ, ứng dụng có thể quyết định bỏ qua một tác vụ tùy chọn khi không lấy được khóa, nếu transaction và trạng thái persistence context thực sự còn dùng được.
+This means **a lock acquisition failure does not automatically cancel all prior operations in the transaction under the JPA contract**. For example, the application might decide to skip an optional task when the lock cannot be acquired, if the transaction and persistence context state are actually still usable.
 
-Tuy nhiên, đây **không phải bảo đảm mọi database đều cho phép chạy tiếp SQL** sau một lỗi câu lệnh. Một số database có thể đặt transaction ở trạng thái lỗi cho đến khi rollback. Ngoài ra, framework quản lý transaction có thể chủ động quyết định rollback khi exception thoát ra ngoài phương thức. Cần xét trạng thái thực tế thay vì mặc định cứ catch là tiếp tục được.
+However, this is **not a guarantee that every database allows executing further SQL** after a statement error. Some databases put the transaction into an aborted/error state until rollback. Additionally, a transaction management framework may actively decide to roll back when an exception escapes a method. You must check the actual state rather than assuming catching the exception always lets you proceed.
 
-### 3.2. Lỗi làm hỏng toàn transaction: `PessimisticLockException`
+### 3.2. Failure that aborts the entire transaction: `PessimisticLockException`
 
 ~~~text
 B: BEGIN
-B: thực hiện vài thao tác hợp lệ
-B: cố lấy khóa #42
-B:   ↳ database/provider xác định thất bại ở mức transaction
-B:   ↳ provider ném PessimisticLockException
-B:   ↳ transaction bị đánh dấu rollback-only
-B: mọi thay đổi trong transaction hiện tại phải được rollback
-B: muốn thử lại → bắt đầu transaction khác
+B: perform several valid operations
+B: attempt to acquire lock #42
+B:   ↳ database/provider determines a transaction-level failure
+B:   ↳ provider throws PessimisticLockException
+B:   ↳ transaction is marked rollback-only
+B: all changes in the current transaction must be rolled back
+B: to retry → start another transaction
 ~~~
 
-Giả sử B đã ghi trạng thái đơn hàng rồi mới lấy khóa tài khoản. Nếu ngoại lệ là `PessimisticLockException`, không được coi phần cập nhật đơn hàng là một kết quả có thể commit độc lập trong cùng transaction. Cần rollback và thiết kế lại lượt thực hiện nghiệp vụ trong một transaction mới nếu muốn thử lại.
+Suppose B has already written an order status before locking the account. If the exception is `PessimisticLockException`, the order update must not be treated as a result that can be committed independently in the same transaction. You must roll back and re-execute the business operation in a new transaction if you want to retry.
 
-**Điểm cần nhớ:** “Câu lệnh bị hủy” và “transaction bị hủy” là hai phạm vi khác nhau. Chúng không nhất thiết tương ứng một-một với “timeout” và “deadlock” trong lời mô tả ở tầng SQL.
+**Key takeaway:** "The statement was aborted" and "the transaction was aborted" are two different scopes. They do not necessarily map one-to-one to "timeout" and "deadlock" in SQL-layer descriptions.
 
-## 4. Cách yêu cầu khóa bi quan trong JPA
+## 4. How to request a pessimistic lock in JPA
 
-Ví dụ dưới đây dùng Jakarta Persistence (các tên `jakarta.persistence.*`). Với dự án JPA 2.x còn dùng `javax.persistence.*`, tên package và khóa hint tương ứng có thể khác.
+The example below uses Jakarta Persistence (`jakarta.persistence.*` names). For legacy JPA 2.x projects still using `javax.persistence.*`, the corresponding package names and hint keys differ.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -90,27 +90,27 @@ Account account = entityManager.find(
 );
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `PESSIMISTIC_WRITE` yêu cầu khóa phù hợp cho thao tác cập nhật; SQL thực tế có thể giống `SELECT ... FOR UPDATE`, nhưng tùy database và provider.
-- Hint `jakarta.persistence.lock.timeout` có giá trị **1.500 mili giây**: ứng dụng đề nghị giới hạn thời gian chờ khóa.
-- Hint là yêu cầu gửi đến provider/database. Không được mặc định mọi tổ hợp JPA provider và database đều hỗ trợ, áp dụng chính xác tới mili giây hoặc sinh cùng một loại exception.
-- Lệnh cần được chạy trong transaction phù hợp; khóa bi quan trên entity thường yêu cầu transaction đang hoạt động.
+- `PESSIMISTIC_WRITE` requests a lock suitable for an update operation; the actual SQL may resemble `SELECT ... FOR UPDATE`, depending on the database and provider.
+- The `jakarta.persistence.lock.timeout` hint has a value of **1,500 milliseconds**: the application requests limiting the lock wait time.
+- A hint is a request sent to the provider/database. Do not assume every combination of JPA provider and database supports it, enforces it down to the exact millisecond, or throws the exact same exception type.
+- The call must run within an appropriate transaction; pessimistic locking on an entity typically requires an active transaction.
 
-Có thể yêu cầu khóa khi entity đã được quản lý bằng `entityManager.lock(account, LockModeType.PESSIMISTIC_WRITE, hints)`; hoặc khóa kết quả truy vấn qua `query.setLockMode(LockModeType.PESSIMISTIC_WRITE)`.
+You can request a lock on an already-managed entity via `entityManager.lock(account, LockModeType.PESSIMISTIC_WRITE, hints)`; or lock query results via `query.setLockMode(LockModeType.PESSIMISTIC_WRITE)`.
 
-### Phân biệt hint timeout của khóa và của truy vấn
+### Distinguishing lock timeout hints and query timeout hints
 
-| Hint | Phạm vi mục đích |
+| Hint | Target scope |
 |---|---|
-| `jakarta.persistence.lock.timeout` | Đề nghị thời gian tối đa để chờ **lấy khóa** |
-| `jakarta.persistence.query.timeout` | Đề nghị thời gian tối đa để thực thi **truy vấn** |
+| `jakarta.persistence.lock.timeout` | Suggests the maximum time to wait to **acquire a lock** |
+| `jakarta.persistence.query.timeout` | Suggests the maximum time to execute a **query** |
 
-Timeout ở tầng truy vấn có thể gắn với `QueryTimeoutException`, nên không nên gom tất cả các lỗi “timeout” thành `LockTimeoutException`. Kiểm tra đúng thao tác phát sinh lỗi và exception chain.
+A query-level timeout may be associated with `QueryTimeoutException`, so you should not lump all "timeout" errors together as `LockTimeoutException`. Inspect the exact failing operation and the exception chain.
 
-## 5. Ví dụ transaction và cách xử lý hai exception
+## 5. Transaction example and handling the two exceptions
 
-Giả sử `Account` là entity có `getBalance()` / `setBalance(...)`, và ứng dụng dùng JPA với transaction kiểu `RESOURCE_LOCAL`. Đoạn sau minh họa xử lý một lần rút tiền; phần kiểm tra số dư chỉ nhằm tạo ngữ cảnh cho khóa.
+Suppose `Account` is an entity with `getBalance()` / `setBalance(...)`, and the application uses JPA with `RESOURCE_LOCAL` transactions. The following illustrates handling a withdrawal; the balance check is only there to provide context for the lock.
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -148,13 +148,13 @@ public void withdraw(EntityManagerFactory emf, Long accountId, BigDecimal amount
         tx.commit();
 
     } catch (LockTimeoutException ex) {
-        // JPA: lỗi khóa ở mức câu lệnh, provider không tự mark rollback-only.
-        // Chính sách của nghiệp vụ rút tiền: chủ động hủy lượt này.
+        // JPA: statement-level lock error, provider does not automatically mark rollback-only.
+        // Withdrawal business policy: proactively abort this attempt.
         rollbackIfActive(tx);
         throw ex;
 
     } catch (PessimisticLockException ex) {
-        // JPA: transaction hiện tại phải rollback.
+        // JPA: current transaction must roll back.
         rollbackIfActive(tx);
         throw ex;
 
@@ -174,102 +174,102 @@ private void rollbackIfActive(EntityTransaction tx) {
 }
 ~~~
 
-**Vì sao cả hai nhánh đều gọi rollback trong ví dụ?** Vì đây là **quyết định nghiệp vụ**: một lần rút tiền chỉ thành công khi toàn bộ kiểm tra và cập nhật hoàn thành. Việc chủ động rollback khi gặp `LockTimeoutException` **không làm mất đi khác biệt** trong đặc tả: bản thân exception này không bắt buộc provider đánh dấu transaction rollback-only, trong khi `PessimisticLockException` có yêu cầu đó.
+**Why do both catch branches call rollback in the example?** Because this is a **business decision**: a withdrawal only succeeds when all checks and updates complete. Proactively rolling back on `LockTimeoutException` **does not erase the specification difference**: the exception itself does not require the provider to mark the transaction rollback-only, whereas `PessimisticLockException` does.
 
-Nếu đang dùng JTA hay Spring quản lý transaction, không lấy `EntityTransaction` như ví dụ `RESOURCE_LOCAL`. Hãy để transaction manager xử lý rollback và đặt retry bên ngoài ranh giới transaction. Không nên sao chép cơ chế quản lý transaction thủ công vào một phương thức đã dùng `@Transactional`.
+If you are using JTA or Spring-managed transactions, do not obtain `EntityTransaction` as in the `RESOURCE_LOCAL` example. Let the transaction manager handle rollback and place retry logic outside the transaction boundary. Do not copy manual transaction management into a method already using `@Transactional`.
 
-### Trường hợp muốn thử lại
+### When you want to retry
 
-Một lần thử lại chỉ nên được tính là một **lượt transaction độc lập**. Luồng tham khảo:
+A retry should be executed as an **independent transaction attempt**. Reference flow:
 
 ~~~text
-Nhận yêu cầu nghiệp vụ
-  └─ Bắt đầu transaction mới
-       ├─ Lấy khóa bi quan
-       ├─ Kiểm tra điều kiện nghiệp vụ
-       ├─ Cập nhật dữ liệu
+Receive business request
+  └─ Start new transaction
+       ├─ Acquire pessimistic lock
+       ├─ Check business conditions
+       ├─ Update data
        └─ Commit
-  └─ Nếu gặp lỗi tranh chấp khóa:
-       ├─ Rollback lượt hiện tại
-       ├─ Nếu thao tác an toàn để retry và còn trong giới hạn:
-       │    chờ ngắn rồi chạy lại toàn bộ nghiệp vụ ở transaction mới
-       └─ Nếu không:
-            trả lỗi rõ ràng cho caller
+  └─ If a lock contention error occurs:
+       ├─ Roll back current attempt
+       ├─ If operation is safe to retry and within retry limits:
+       │    wait briefly and re-run the entire business logic in a new transaction
+       └─ Otherwise:
+            return a clear error to the caller
 ~~~
 
-Thực tế nên giới hạn số lần retry, thêm khoảng chờ tăng dần kèm jitter khi tải cao, và thiết kế nghiệp vụ **idempotent** nếu cùng yêu cầu có thể được gửi lại. Riêng `PessimisticLockException`, không tiếp tục dùng transaction đã rollback-only. Với `LockTimeoutException`, rollback cả lượt là lựa chọn thận trọng khi kết quả nghiệp vụ cần tính nguyên tử.
+In practice, cap the number of retries, add exponential backoff with jitter under high load, and design the operation to be **idempotent** if the same request can be resent. Specifically for `PessimisticLockException`, never continue using a transaction that is already rollback-only. For `LockTimeoutException`, rolling back the whole attempt is the cautious choice when the business outcome requires atomicity.
 
-## 6. Lưu ý khi dùng Spring
+## 6. Notes when using Spring
 
-Trong ứng dụng Spring sử dụng `@Transactional`, có **hai lớp quyết định rollback** cần phân biệt:
+In a Spring application using `@Transactional`, there are **two layers of rollback decisions** to distinguish:
 
-1. **JPA provider** quyết định transaction bị đánh dấu rollback-only theo ngữ nghĩa của exception JPA.
-2. **Spring transaction interceptor** có quy tắc rollback riêng. Mặc định, một `RuntimeException` thoát ra ngoài phương thức `@Transactional` khiến Spring thực hiện rollback, **bao gồm cả `LockTimeoutException`** nếu không có cấu hình xử lý khác.
+1. **The JPA provider** decides whether the transaction is marked rollback-only based on the JPA exception semantics.
+2. **The Spring transaction interceptor** has its own rollback rules. By default, a `RuntimeException` escaping a `@Transactional` method causes Spring to roll back, **including `LockTimeoutException`** unless configured otherwise.
 
-Vì vậy, phát biểu “`LockTimeoutException` không đánh dấu rollback-only” **không có nghĩa** “Spring chắc chắn sẽ commit transaction sau khi phương thức ném exception này”. Ngược lại, nếu provider đã đánh dấu rollback-only do `PessimisticLockException`, việc catch exception trong phương thức cũng không biến transaction đó trở lại trạng thái có thể commit.
+Therefore, saying "`LockTimeoutException` does not mark rollback-only" **does not mean** "Spring will definitely commit the transaction after the method throws this exception." Conversely, if the provider has already marked rollback-only due to `PessimisticLockException`, catching the exception inside the method will not make that transaction committable again.
 
-Nếu ứng dụng bật chuyển đổi ngoại lệ của Spring Data/JPA, exception mà lớp service nhận được có thể là các lớp trong hệ thống `DataAccessException`, chẳng hạn một biến thể của `PessimisticLockingFailureException` hoặc `CannotAcquireLockException` tùy tình huống. **Không giả định mọi provider đều luôn chuyển thành một lớp Spring cố định.** Khi chẩn đoán, kiểm tra cả exception gốc và chuỗi `cause`.
+If the application enables Spring Data/JPA exception translation, the exception received by the service layer may be a class in the `DataAccessException` hierarchy, such as a variant of `PessimisticLockingFailureException` or `CannotAcquireLockException` depending on the case. **Do not assume every provider always translates to one fixed Spring class.** When diagnosing, inspect both the original exception and the `cause` chain.
 
-Đặt cơ chế retry ở một lớp gọi **ngoài** phương thức `@Transactional`, để mỗi lần gọi tạo transaction mới; tự gọi lại cùng phương thức trong cùng bean có thể không đi qua transaction proxy như mong muốn.
+Place retry mechanisms in a caller **outside** the `@Transactional` method so each invocation creates a new transaction; calling another method on the same bean via `this` may not go through the transaction proxy as intended.
 
-## 7. Hai tình huống cần biết để tránh nhầm
+## 7. Two scenarios to know to avoid confusion
 
-### Tình huống A: Chờ khóa quá lâu
+### Scenario A: Waiting too long for a lock
 
-Transaction A đang cập nhật dòng `account_id = 42`. Transaction B gọi `find(..., PESSIMISTIC_WRITE, timeoutHint)` và không lấy được khóa trong giới hạn chờ.
+Transaction A is updating row `account_id = 42`. Transaction B calls `find(..., PESSIMISTIC_WRITE, timeoutHint)` and fails to acquire the lock within the wait limit.
 
-- Nếu provider xác định chỉ câu lệnh yêu cầu khóa thất bại, kết quả phù hợp là **`LockTimeoutException`**.
-- Nếu lỗi từ database khiến toàn transaction B phải rollback, kết quả phù hợp là **`PessimisticLockException`**.
+- If the provider determines only the lock-requesting statement failed, the appropriate result is **`LockTimeoutException`**.
+- If the database error forces all of transaction B to roll back, the appropriate result is **`PessimisticLockException`**.
 
-Không thể nhìn riêng câu “đã chờ 1.500 ms” để kết luận exception nào chắc chắn xảy ra.
+You cannot look solely at "waited 1,500 ms" to conclude which exception is guaranteed to occur.
 
-### Tình huống B: Deadlock giữa hai giao dịch
+### Scenario B: Deadlock between two transactions
 
-Transaction A giữ khóa dòng X rồi muốn khóa Y; transaction B giữ khóa Y rồi muốn khóa X. Database phát hiện vòng chờ và thường hủy một giao dịch để phá deadlock.
+Transaction A holds a lock on row X and wants to lock Y; transaction B holds a lock on Y and wants to lock X. The database detects the wait cycle and typically aborts one transaction to break the deadlock.
 
-Nếu giao dịch bị hủy ở mức transaction, đó là tình huống tương ứng với **`PessimisticLockException`** trong ngữ cảnh khóa bi quan. Tuy nhiên, class cụ thể mà ứng dụng thấy có thể phụ thuộc SQL dialect, JPA provider và lớp chuyển đổi ngoại lệ. Không viết logic dựa trên giả định “cứ deadlock thì chắc chắn ném class này”.
+If the transaction is aborted at the transaction level, that corresponds to **`PessimisticLockException`** in the context of pessimistic locking. However, the exact class the application sees can depend on the SQL dialect, JPA provider, and exception translation layer. Do not write logic assuming "every deadlock definitely throws this exact class."
 
-Giải pháp phòng ngừa hữu ích là giữ **thứ tự lấy khóa nhất quán** (ví dụ, luôn khóa tài khoản có ID nhỏ hơn trước), rút ngắn transaction, tránh chờ I/O ngoài database khi giữ khóa, và sử dụng truy vấn có index phù hợp để giảm phạm vi khóa.
+Useful preventive measures include maintaining a **consistent lock acquisition order** (for example, always locking the account with the smaller ID first), keeping transactions short, avoiding non-database I/O waits while holding locks, and using appropriately indexed queries to reduce lock scope.
 
-## 8. Cách chẩn đoán khi chạy thực tế
+## 8. How to diagnose in production
 
-Khi production báo lỗi khóa bi quan, nên trả lời lần lượt những câu hỏi sau:
+When production reports pessimistic lock errors, answer these questions in order:
 
-1. **Thao tác nào đang lấy khóa?** `find`, `lock`, `refresh`, hay truy vấn có `setLockMode`? Mode khóa và hint cụ thể là gì?
-2. **Exception chính xác nằm ở lớp nào?** Kiểm tra lớp JPA, exception sau khi Spring dịch, và các `cause` bên trong. Thu thập thông tin SQLState/vendor error code nếu driver cung cấp.
-3. **Transaction còn hợp lệ không?** Đã bị đánh dấu rollback-only, database đã hủy transaction, hay chỉ câu lệnh thất bại? Không suy từ tên exception khi môi trường có nhiều tầng dịch lỗi.
-4. **Ai đang giữ khóa và trong bao lâu?** Kiểm tra transaction lâu, truy vấn gây khóa, trình tự truy cập nhiều bảng/bản ghi, deadlock log và chỉ số chờ khóa của database.
-5. **Chính sách nghiệp vụ là gì?** Trả về “tài nguyên đang bận”, thử lại có giới hạn trong transaction mới, hay chuyển sang xử lý bất đồng bộ? Với thanh toán/chuyển tiền, phải kiểm soát idempotency trước khi retry.
+1. **Which operation is acquiring the lock?** `find`, `lock`, `refresh`, or a query with `setLockMode`? What are the exact lock mode and hints?
+2. **Which layer is the exact exception at?** Check the JPA class, the Spring-translated exception, and the inner `cause` chain. Collect SQLState/vendor error codes if provided by the driver.
+3. **Is the transaction still valid?** Was it marked rollback-only, did the database abort the transaction, or did only the statement fail? Do not infer solely from the exception name when multiple error-translation layers exist.
+4. **Who is holding the lock and for how long?** Inspect long-running transactions, lock-acquiring queries, multi-table/multi-record access order, deadlock logs, and database lock-wait metrics.
+5. **What is the business policy?** Return "resource is busy", retry with bounds in a new transaction, or switch to asynchronous processing? For payments/transfers, enforce idempotency before retrying.
 
-Trong log, nên lưu mã nghiệp vụ/correlation ID, thao tác và thời điểm bắt đầu transaction, loại exception và nguyên nhân gốc. Tránh ghi dữ liệu nhạy cảm của tài khoản hoặc tham số SQL nhạy cảm vào log chỉ để điều tra lock.
+In logs, record the business/correlation ID, operation and transaction start time, exception type, and root cause. Avoid logging sensitive account data or sensitive SQL parameters just to investigate locks.
 
-## 9. Những phát biểu đúng và sai thường gặp
+## 9. Common true and false statements
 
-| Phát biểu | Đánh giá | Giải thích |
+| Statement | Assessment | Explanation |
 |---|---|---|
-| “`LockTimeoutException` luôn có nghĩa cả transaction bị rollback.” | **Sai** | JPA định nghĩa trường hợp này là lỗi mức statement, không tự mark transaction rollback-only. |
-| “`PessimisticLockException` cho phép catch rồi tiếp tục commit như thường.” | **Sai** | Transaction đã hoặc phải bị đánh dấu rollback-only. |
-| “Hai exception chỉ khác nhau ở thời gian chờ.” | **Sai** | Điểm khác biệt thuộc **phạm vi rollback**. |
-| “Cùng một tranh chấp khóa có thể cho kết quả khác nhau giữa các database/provider.” | **Đúng** | Tính chất rollback, tính năng khóa và cách chuyển lỗi khác nhau. |
-| “Dùng `@Transactional` thì ném `LockTimeoutException` ra ngoài vẫn chắc chắn commit.” | **Sai** | Spring mặc định rollback khi RuntimeException thoát khỏi phương thức. |
-| “Retry nên bắt đầu transaction mới và chạy lại toàn bộ thao tác cần tính nguyên tử.” | **Đúng** | Tránh tận dụng transaction không còn hợp lệ hoặc để lại kết quả nửa chừng. |
+| "`LockTimeoutException` always means the whole transaction is rolled back." | **False** | JPA defines this case as a statement-level error that does not automatically mark the transaction rollback-only. |
+| "`PessimisticLockException` allows catching and then continuing to commit as usual." | **False** | The transaction has been or must be marked rollback-only. |
+| "The two exceptions differ only in wait duration." | **False** | The distinction lies in **rollback scope**. |
+| "The same lock contention can yield different results across databases/providers." | **True** | Rollback behavior, locking features, and error translation differ. |
+| "With `@Transactional`, throwing `LockTimeoutException` out of the method is still guaranteed to commit." | **False** | Spring rolls back by default when a `RuntimeException` escapes the method. |
+| "Retries should start a new transaction and re-run the entire atomic operation." | **True** | Avoids reusing an invalid transaction or leaving partial results. |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-**Câu 1.** Một giao dịch chưa bị provider đánh dấu rollback-only sau khi yêu cầu khóa thất bại. Trong hai exception, tên nào thể hiện ngữ nghĩa này?
+**Question 1.** A transaction has not been marked rollback-only by the provider after a lock request fails. Between the two exceptions, which name represents this semantics?
 
-**Trả lời:** `LockTimeoutException`. Nhưng ứng dụng vẫn phải xem transaction manager và database có thực sự cho phép tiếp tục không.
+**Answer:** `LockTimeoutException`. However, the application must still verify whether the transaction manager and database actually allow continuing.
 
-**Câu 2.** Một transaction bị hủy vì không lấy được khóa bi quan. Có thể catch `PessimisticLockException` rồi thử `commit()` ngay trên transaction đó không?
+**Question 2.** A transaction was aborted because it failed to acquire a pessimistic lock. Can you catch `PessimisticLockException` and immediately try `commit()` on that same transaction?
 
-**Trả lời:** Không. Rollback transaction cũ; nếu chính sách cho phép retry thì bắt đầu transaction mới.
+**Answer:** No. Roll back the old transaction; if policy permits retrying, start a new transaction.
 
-**Câu 3.** Vì sao hai nhánh catch ở ví dụ rút tiền đều rollback, mặc dù định nghĩa của hai exception khác nhau?
+**Question 3.** Why do both catch branches in the withdrawal example call rollback, even though the definitions of the two exceptions differ?
 
-**Trả lời:** Vì việc rút tiền phải là một thao tác nguyên tử. `LockTimeoutException` để ngỏ khả năng tiếp tục ở mức JPA, nhưng nghiệp vụ chọn hủy lượt thất bại để đảm bảo tính nhất quán.
+**Answer:** Because a withdrawal must be an atomic operation. `LockTimeoutException` leaves open the possibility of continuing at the JPA level, but the business logic chooses to abort a failed attempt to guarantee consistency.
 
-**Câu 4.** Cấu hình `jakarta.persistence.lock.timeout = 1500` có đảm bảo mọi database đợi đúng 1.500 ms và luôn ném `LockTimeoutException` không?
+**Question 4.** Does configuring `jakarta.persistence.lock.timeout = 1500` guarantee every database waits exactly 1,500 ms and always throws `LockTimeoutException`?
 
-**Trả lời:** Không. Hỗ trợ hint, độ chính xác timeout và cách báo lỗi còn phụ thuộc provider/database; kết quả cần được kiểm chứng trên stack đang dùng.
+**Answer:** No. Hint support, timeout precision, and error reporting depend on the provider/database; results must be verified on the stack in use.
 
-**Quy tắc cốt lõi:** Khi phân biệt hai ngoại lệ khóa bi quan của JPA, trước hết hãy hỏi **“thất bại này chỉ hủy câu lệnh hay đã buộc cả transaction rollback?”**. Câu trả lời quyết định cách xử lý an toàn ở tầng nghiệp vụ.
+**Core rule:** When distinguishing JPA's two pessimistic locking exceptions, first ask **"did this failure only abort the statement, or did it force the entire transaction to roll back?"** The answer determines safe handling at the business layer.

@@ -1,25 +1,25 @@
-# Đọc bí mật từ tệp trong container thay cho nhúng trực tiếp vào YAML
+# Reading Secrets from Files Inside Containers Instead of Embedding Them in YAML
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao mật khẩu, API token và khóa truy cập không nên được ghi trực tiếp trong `compose.yaml`, Dockerfile hoặc các file mẫu được commit.
-- Khai báo một **Compose secret** có nguồn là file, cấp quyền truy cập cho đúng service, và chỉ ra đường dẫn mặc định `/run/secrets/<secret_name>` trong Linux container.
-- Cấu hình ứng dụng **đọc nội dung bí mật từ tệp** thay vì nhận giá trị bí mật qua `environment`, sử dụng biến `*_FILE` khi image hỗ trợ hoặc tự lập trình chức năng đọc file.
-- Phân biệt rõ **runtime secrets**, **Compose configs**, **biến môi trường**, **BuildKit build secrets** và **registry credentials**.
-- Tạo một bài thực hành hai service: một service được cấp secret, một service không có quyền mount secret, sau đó kiểm tra kết quả **mà không in giá trị bí mật**.
-- Nhận diện những giới hạn về bảo mật, quyền truy cập, cập nhật secret, lưu trữ trên host và tính tương thích giữa Docker Compose local với các nền tảng triển khai khác.
-- Áp dụng quy trình quản lý secrets trong phát triển, CI và kiểm thử tích hợp có thể tái tạo, tránh để lộ credential trong Git, log và image.
+- Explain why passwords, API tokens, and access keys should not be written directly in `compose.yaml`, Dockerfiles, or committed template files.
+- Declare a file-sourced **Compose secret**, grant access to the right service, and identify the default `/run/secrets/<secret_name>` path inside Linux containers.
+- Configure applications to **read secret contents from a file** instead of receiving secret values through `environment`, using `*_FILE` variables when supported by the image or writing file-reading logic yourself.
+- Clearly distinguish **runtime secrets**, **Compose configs**, **environment variables**, **BuildKit build secrets**, and **registry credentials**.
+- Create a two-service lab: one service granted a secret, one service without secret mount access, then verify results **without printing the secret value**.
+- Recognize limits around security, permissions, secret updates, host storage, and compatibility between local Docker Compose and other deployment platforms.
+- Apply secrets management workflows in reproducible development, CI, and integration testing while preventing credential leaks in Git, logs, and images.
 
-Bài thuộc chương **Configs và secrets** của module **DEVOPS_DOCKER_COMPOSE**. Module tập trung sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container qua service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; xử lý phụ thuộc, secrets, dữ liệu bền vững và các sự cố lúc chạy. Trong bối cảnh đó, secret là **đầu vào nhạy cảm của ứng dụng**, phải được cung cấp đúng service, đúng thời điểm và với mức lộ thông tin thấp nhất có thể.
+This lesson belongs to the **Configs and secrets** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module focuses on using Docker Compose to declare and run multi-container applications across services, networks, volumes, environment variables, and healthchecks; practicing reproducible development or integration testing stacks; and handling dependencies, secrets, persistent data, and runtime failures. In that context, a secret is a **sensitive application input** that must be delivered to the right service, at the right time, with minimal exposure.
 
-## 1. Vấn đề: nhúng mật khẩu trực tiếp vào YAML
+## 1. The Problem: Embedding Passwords Directly in YAML
 
-Xét ví dụ **không nên dùng**:
+Consider an example **you should not use**:
 
 ```yaml
-# KHÔNG DÙNG — chỉ minh họa kiểu cấu hình thiếu an toàn
+# DO NOT USE — only illustrates an insecure configuration pattern
 services:
   db:
     image: postgres:16-alpine
@@ -29,33 +29,33 @@ services:
       POSTGRES_DB: appdb
 ```
 
-Ở ví dụ này, giá trị sau `POSTGRES_PASSWORD` chỉ là chuỗi giả, không phải credential thật. Nhưng việc hardcode password trong Compose YAML có các vấn đề rõ ràng:
+In this example, the value after `POSTGRES_PASSWORD` is only a dummy string, not a real credential. Yet hardcoding passwords in Compose YAML causes clear problems:
 
-1. File YAML dễ được commit vào Git, sao chép sang máy khác hoặc đính kèm ticket.
-2. Công cụ kiểm tra cấu hình như `docker compose config` có thể hiển thị các giá trị môi trường đã được nội suy.
-3. Biến môi trường của container có thể bị đọc qua những công cụ kiểm tra phù hợp quyền, log ứng dụng hoặc cơ chế debug.
-4. Khi nhiều service cùng dùng một file YAML, rất dễ cấp nhầm credential cho service không cần đến.
-5. Muốn xoay vòng password phải sửa cấu hình hoặc nguồn biến và triển khai lại, dễ để lộ giá trị trong lịch sử thao tác.
+1. The YAML file is easily committed to Git, copied to other machines, or attached to tickets.
+2. Configuration inspection tools such as `docker compose config` can display interpolated environment values.
+3. Container environment variables can be read via sufficiently privileged inspection tools, application logs, or debugging mechanisms.
+4. When multiple services share one YAML file, it is very easy to grant credentials accidentally to services that do not need them.
+5. Rotating a password requires editing the configuration or variable source and redeploying, risking exposure in operational history.
 
-Một cách khác có vẻ tốt hơn là dùng nội suy:
+Another approach that looks better uses interpolation:
 
 ```yaml
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_PASSWORD: "${DB_PASSWORD:?Cần DB_PASSWORD}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD is required}"
 ```
 
-Nó tránh viết mật khẩu **nguyên văn** trong YAML, nhưng giá trị vẫn được biến thành **biến môi trường của container**. Đồng thời, khi xuất cấu hình đã nội suy, giá trị đó vẫn có nguy cơ xuất hiện trong output.
+This avoids writing the password **verbatim** in YAML, yet the value still becomes a **container environment variable**. Furthermore, when rendering the interpolated configuration, that value still risks appearing in the output.
 
-**Mục tiêu của bài:** đưa **đường dẫn file** vào cấu hình khi cần, còn **nội dung bí mật** nằm ngoài YAML và được ứng dụng đọc trong lúc chạy.
+**Goal of this lesson:** put the **file path** into configuration when needed, while keeping the **secret content** outside YAML so the application reads it at runtime.
 
-## 2. Mô hình Compose secret: khai báo và cấp quyền là hai bước riêng
+## 2. The Compose Secret Model: Declaration and Granting Are Two Separate Steps
 
-Docker Compose hỗ trợ top-level `secrets` để khai báo nguồn bí mật và `services.<service>.secrets` để cấp secret đó cho một service cụ thể.
+Docker Compose supports top-level `secrets` to declare secret sources and `services.<service>.secrets` to grant that secret to a specific service.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```yaml
 services:
@@ -69,21 +69,21 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-Lưu ý `example/api:1.0` là image minh họa; muốn chạy thật cần image và ứng dụng có khả năng đọc file secret.
+Note that `example/api:1.0` is an illustrative image; actually running it requires an image and application capable of reading the secret file.
 
-### 2.1. Đọc mô hình theo từng thành phần
+### 2.1. Reading the Model Component by Component
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `secrets.api_token.file` | Chỉ file **nguồn** trên host chứa nội dung bí mật. |
-| `services.api.secrets` | Cho phép **service `api`** nhận secret `api_token`. |
-| `/run/secrets/api_token` | Đường dẫn file **bên trong Linux container** thường được mount khi dùng tên mặc định. |
-| Nội dung `./secrets/api-token.txt` | Giá trị secret được cung cấp cho ứng dụng, **không xuất hiện nguyên văn trong YAML**. |
+| `secrets.api_token.file` | Points to the **source** file on the host containing the secret content. |
+| `services.api.secrets` | Allows **service `api`** to receive the `api_token` secret. |
+| `/run/secrets/api_token` | File path **inside the Linux container** normally mounted when using the default name. |
+| Contents of `./secrets/api-token.txt` | Secret value delivered to the application, **never appearing verbatim in YAML**. |
 
-Đường đi tổng quát:
+Overall flow:
 
 ```text
-Môi trường cấp bí mật (vault / CI / người vận hành)
+Secret provisioning environment (vault / CI / operator)
              |
              v
 Host file: ./secrets/api-token.txt
@@ -92,38 +92,38 @@ Host file: ./secrets/api-token.txt
              v
 Docker Compose + runtime
              |
-             | services.api.secrets cho phép sử dụng
+             | services.api.secrets grants access
              v
 Container api: /run/secrets/api_token
              |
-             | ứng dụng mở file và đọc nội dung
+             | application opens file and reads contents
              v
-Xác thực tới database / API ngoài / dịch vụ được bảo vệ
+Authenticates to database / external API / protected service
 ```
 
-**Quy tắc then chốt:** chỉ khai báo ở top-level `secrets` **chưa tự động mount secret vào mọi service**. Service phải được cấp quyền bằng trường `secrets` của chính service đó.
+**Key rule:** declaring a secret under top-level `secrets` **does not automatically mount it into every service**. Each service must be granted permission through its own `secrets` field.
 
-### 2.2. Secret là tệp, không tự biến thành môi trường
+### 2.2. A Secret Is a File, Not Automatically an Environment Variable
 
-Docker Compose cấp secret cho Linux container dưới dạng **file**, không tự đặt một biến như `API_TOKEN` chứa giá trị secret.
+Docker Compose provides secrets to Linux containers as **files**, without automatically setting a variable like `API_TOKEN` holding the secret value.
 
-Nếu ứng dụng chỉ đọc `process.env.API_TOKEN`, việc thêm `secrets: [api_token]` vào YAML **chưa đủ**: ứng dụng phải được cấu hình hoặc sửa code để đọc `/run/secrets/api_token`.
+If an application only reads `process.env.API_TOKEN`, adding `secrets: [api_token]` to YAML is **not enough**: the application must be configured or updated in code to read `/run/secrets/api_token`.
 
-Đây là điểm quan trọng nhất của bài: **đưa secret vào container** và **lập trình ứng dụng sử dụng secret đó** là hai bước riêng.
+This is the most important takeaway of the lesson: **getting a secret into a container** and **coding the application to use that secret** are two separate steps.
 
-### 2.3. Phạm vi service và giới hạn bảo mật
+### 2.3. Service Scope and Security Boundaries
 
-Một secret chỉ được mount cho service được cấp quyền, ví dụ `api` có quyền còn `worker` không có nếu không được khai báo. Tuy nhiên đây **không phải** lớp cách ly tuyệt đối trước người có đặc quyền quản trị Docker Engine/host hoặc tiến trình đã xâm nhập vào chính service được cấp secret.
+A secret is mounted only into granted services—for instance, `api` has access while `worker` does not if undeclared. However, this is **not** absolute isolation against someone with Docker Engine/host administrative privileges or a compromised process inside the granted service itself.
 
-Docker Compose local thường cung cấp file-backed secrets thông qua **bind mount một file** ở runtime. Nó không tự bảo đảm rằng secret nguồn trên ổ đĩa host được mã hóa, được luân chuyển hoặc được quản lý như hệ thống vault. Muốn có những đảm bảo đó cần thêm cơ chế bảo vệ tại tầng host, hạ tầng và quản lý credential.
+Local Docker Compose typically delivers file-backed secrets via a **single-file bind mount** at runtime. It does not guarantee that the source file on the host disk is encrypted, rotated, or managed like a vault system. Achieving those guarantees requires additional protections at the host, infrastructure, and credential management layers.
 
-Theo tài liệu Docker hiện hành, cơ chế secret dạng này của Compose áp dụng cho **Linux containers**; Windows containers có giới hạn về kiểu bind mount và không nên sao chép nguyên các ví dụ `/run/secrets` sang Windows containers.
+Per current Docker documentation, this Compose secret mechanism applies to **Linux containers**; Windows containers have limitations on this bind-mount behavior, so do not copy `/run/secrets` examples verbatim onto Windows containers.
 
-Nguồn: [Manage secrets securely in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/).
+Source: [Manage secrets securely in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/).
 
-## 3. Cú pháp ngắn và cú pháp dài của service secrets
+## 3. Short Syntax and Long Syntax for Service Secrets
 
-### 3.1. Cú pháp ngắn
+### 3.1. Short Syntax
 
 ```yaml
 services:
@@ -137,15 +137,15 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-Tên file bên trong Linux container theo mặc định là:
+The default filename inside a Linux container is:
 
 ```text
 /run/secrets/api_token
 ```
 
-Tên này là **tên secret trong Compose**, không nhất thiết giống basename của source file `api-token.txt`.
+This name is the **Compose secret name**, not necessarily the basename of the source file `api-token.txt`.
 
-### 3.2. Cú pháp dài: đổi tên file mount
+### 3.2. Long Syntax: Renaming the Mounted File
 
 ```yaml
 services:
@@ -162,18 +162,18 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-Khi đó:
+Here:
 
-- `source: api_token` tham chiếu secret đã định nghĩa tại top-level.
-- `target: service_api_key` là **tên file bên trong `/run/secrets/`**.
-- `API_TOKEN_FILE` chỉ chứa **đường dẫn**, không chứa token.
-- Ứng dụng phải thật sự đọc biến `API_TOKEN_FILE` và mở file tương ứng.
+- `source: api_token` references the secret defined at the top level.
+- `target: service_api_key` is the **filename inside `/run/secrets/`**.
+- `API_TOKEN_FILE` contains only the **path**, not the token.
+- The application must actually read `API_TOKEN_FILE` and open the corresponding file.
 
-Trong Compose Specification, `target` cũng có thể là một đường dẫn tuyệt đối hợp lệ nếu cần vị trí khác; tuy nhiên thống nhất theo `/run/secrets/` thường giúp ứng dụng dễ kiểm tra và tách biệt dữ liệu bí mật khỏi source code.
+In the Compose Specification, `target` can also be a valid absolute path if a different location is needed; however, standardizing on `/run/secrets/` generally keeps applications easy to inspect and separates secret data from source code.
 
-### 3.3. `uid`, `gid` và `mode`: cần phân biệt đặc tả với thực thi local
+### 3.3. `uid`, `gid`, and `mode`: Distinguishing Spec from Local Execution
 
-Cú pháp dài có các thuộc tính liên quan tới quyền sở hữu và quyền đọc, ví dụ:
+Long syntax includes attributes related to ownership and read permissions, for example:
 
 ```yaml
 services:
@@ -191,30 +191,30 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-**Không mặc định rằng những giá trị này có tác dụng với mọi runtime.** Trong Docker Compose local khi nguồn secret là **file**, tài liệu Docker lưu ý các thuộc tính `uid`, `gid` và `mode` **không được áp dụng** theo cơ chế đó vì Compose sử dụng bind mount file ở phía dưới. Do vậy không nên dùng các trường này như biện pháp duy nhất để bảo đảm container user `1000` có quyền đọc.
+**Do not assume these values take effect across every runtime.** In local Docker Compose when the secret source is a **file**, Docker documentation notes that `uid`, `gid`, and `mode` **are not applied** that way because Compose uses a bind mount underneath. Therefore, do not rely on these fields as the sole measure to ensure container user `1000` has read permission.
 
-Muốn triển khai an toàn:
+To deploy safely:
 
-1. Kiểm tra UID/GID và quyền file nguồn ở host.
-2. Kiểm tra đúng người dùng mà tiến trình ứng dụng chạy trong container.
-3. Kiểm tra quyền đọc thực tế bằng `test -r` hoặc phương pháp kiểm thử tương đương; không in giá trị secret.
-4. Giới hạn quyền với file host, không cấp `chmod 777` chỉ để chạy cho được.
-5. Đánh giá cơ chế secret của môi trường đích nếu yêu cầu quyền file nghiêm ngặt.
+1. Check the UID/GID and permissions of the source file on the host.
+2. Check the exact user running the application process inside the container.
+3. Verify real read permissions with `test -r` or an equivalent test; do not print the secret value.
+4. Restrict permissions on the host file; never grant `chmod 777` just to get it working.
+5. Evaluate the target environment's secret mechanism if strict file permissions are required.
 
-Nguồn: [Docker Compose Container Specification — service secrets](https://docs.docker.com/reference/compose-file/container-spec/).
+Source: [Docker Compose Container Specification — service secrets](https://docs.docker.com/reference/compose-file/container-spec/).
 
-## 4. Ứng dụng đọc nội dung bí mật từ file như thế nào?
+## 4. How Do Applications Read Secret Contents from Files?
 
-Có hai trường hợp cần phân biệt:
+Two cases must be distinguished:
 
-1. Image đã hỗ trợ **quy ước biến `*_FILE`**.
-2. Ứng dụng do bạn tự viết, cần **mã đọc file** và xử lý lỗi thiếu/không đọc được secret.
+1. An image already supports the **`*_FILE` variable convention**.
+2. Your own custom application needs **file-reading code** and error handling for missing/unreadable secrets.
 
-### 4.1. Image hỗ trợ `*_FILE`: ví dụ PostgreSQL
+### 4.1. Images Supporting `*_FILE`: PostgreSQL Example
 
-Một số Docker Official Images như PostgreSQL và MySQL hỗ trợ dạng biến `POSTGRES_PASSWORD_FILE` hoặc `MYSQL_PASSWORD_FILE`, tương ứng với việc **đọc giá trị password từ file**.
+Several Docker Official Images such as PostgreSQL and MySQL support variables like `POSTGRES_PASSWORD_FILE` or `MYSQL_PASSWORD_FILE`, corresponding to **reading the password value from a file**.
 
-Ví dụ dành cho `postgres:16-alpine`:
+Example for `postgres:16-alpine`:
 
 ```yaml
 name: pg-secret-example
@@ -244,21 +244,21 @@ secrets:
     file: ./secrets/postgres-password.txt
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `POSTGRES_PASSWORD_FILE` chứa **đường dẫn file**, không phải password.
-- Service `db` được cấp quyền đọc secret `db_password`.
-- File bên trong container là `/run/secrets/db_password`, nội dung được lấy từ `./secrets/postgres-password.txt` ở host.
-- `db_data` là **named volume** để giữ dữ liệu PostgreSQL, một chức năng hoàn toàn khác secret.
-- Healthcheck kiểm tra khả năng PostgreSQL nhận kết nối, không chứng minh credential đã được cấp với quyền tối thiểu.
+- `POSTGRES_PASSWORD_FILE` holds the **file path**, not the password.
+- Service `db` is granted read access to secret `db_password`.
+- The file inside the container is `/run/secrets/db_password`, with contents sourced from `./secrets/postgres-password.txt` on the host.
+- `db_data` is a **named volume** retaining PostgreSQL data, a function completely separate from secrets.
+- The healthcheck tests whether PostgreSQL accepts connections, not whether credentials were granted with least privilege.
 
-**Đừng đồng thời đặt `POSTGRES_PASSWORD` và `POSTGRES_PASSWORD_FILE`** nếu không có lý do rõ ràng và không hiểu logic của image. Với official PostgreSQL image, các biến khởi tạo thường chỉ có tác dụng khi thư mục dữ liệu **chưa khởi tạo database**. Nếu `db_data` đã chứa database, thay file password **không tự đổi password SQL** của user hiện có.
+**Do not set both `POSTGRES_PASSWORD` and `POSTGRES_PASSWORD_FILE` simultaneously** without a clear reason and understanding of the image's entrypoint logic. For the official PostgreSQL image, initialization variables normally only take effect when the data directory **has not yet initialized a database**. If `db_data` already contains a database, changing the password file **does not automatically change the SQL password** of the existing user.
 
-Cần đối chiếu đúng tag của official image; **không phải image nào cũng hỗ trợ `*_FILE`**. Đặt `CUSTOM_API_TOKEN_FILE` vào `environment` chỉ giúp truyền đường dẫn, không tự khiến ứng dụng biết đọc nó.
+Always check the exact official image tag; **not every image supports `*_FILE`**. Putting `CUSTOM_API_TOKEN_FILE` in `environment` only passes a path string—it does not make an arbitrary application know how to read it.
 
-### 4.2. Ứng dụng tự viết: ví dụ Python
+### 4.2. Custom Applications: Python Example
 
-Giả sử ứng dụng Python của bạn cần token để gọi một external API. Thay vì lấy `API_TOKEN` từ môi trường, ứng dụng nhận **đường dẫn**:
+Suppose your Python application needs a token to call an external API. Instead of reading `API_TOKEN` from the environment, it receives a **path**:
 
 ```yaml
 services:
@@ -274,7 +274,7 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-Mã Python minh họa cách đọc:
+Illustrative Python reading code:
 
 ```python
 import os
@@ -285,10 +285,10 @@ def load_api_token() -> str:
         "API_TOKEN_FILE", "/run/secrets/api_token"
     ))
 
-    # Lỗi rõ ràng nếu file không tồn tại hoặc không có quyền đọc.
+    # Fail clearly if the file does not exist or lacks read permission.
     token = path.read_text(encoding="utf-8")
 
-    # Chỉ dùng cách xử lý newline phù hợp với định dạng token.
+    # Strip newlines only when appropriate for the token format.
     token = token.rstrip("\r\n")
     if not token:
         raise RuntimeError("API token file is empty")
@@ -297,27 +297,27 @@ def load_api_token() -> str:
 
 def main():
     token = load_api_token()
-    # Sử dụng token trong HTTP client theo API provider.
-    # TUYỆT ĐỐI không print(), log() hoặc trả token ra response.
+    # Use token in the HTTP client per the API provider.
+    # NEVER print(), log(), or return the token in a response.
     print("API token was loaded from the configured file")
 
 if __name__ == "__main__":
     main()
 ```
 
-Ví dụ chỉ minh họa **cách đọc file**; `example/python-api:1.0` là image giả định và không chạy được nếu chưa build ứng dụng tương ứng.
+This example only illustrates **how to read the file**; `example/python-api:1.0` is a hypothetical image and cannot run until you build the corresponding application.
 
-Các nguyên tắc lập trình cần giữ:
+Coding principles to maintain:
 
-- Trả lỗi rõ ràng khi secret file **không tồn tại, rỗng hoặc không đọc được**.
-- Không in đường dẫn tuyệt đối chứa tên nhạy cảm nếu tổ chức yêu cầu giấu metadata; nhất là không in nội dung.
-- Chỉ loại bỏ ký tự newline khi định dạng do nhà cung cấp secret quy định. Với khóa nhị phân, chứng chỉ, PEM hoặc token có khoảng trắng có ý nghĩa, **đọc bytes hoặc giữ nguyên nội dung** thay vì gọi `strip()` một cách máy móc.
-- Đọc secret vào bộ nhớ ứng dụng là điều có thể cần thiết, nhưng đừng đưa nó lại vào environment, URL query string, error message hoặc báo cáo debug.
-- Nếu ứng dụng cần **đọc lại secret sau khi rotate**, phải thiết kế hành vi reload rõ ràng thay vì giả định file luôn cập nhật đồng bộ.
+- Return a clear error when the secret file **is missing, empty, or unreadable**.
+- Do not print full paths containing sensitive names if organizational policy hides metadata; above all, never print contents.
+- Only strip newline characters when dictated by the secret provider's format. For binary keys, certificates, PEMs, or tokens with significant whitespace, **read bytes or preserve exact contents** rather than calling `strip()` blindly.
+- Loading the secret into application memory may be necessary, but never push it back into environment variables, URL query strings, error messages, or debug reports.
+- If the application needs to **re-read the secret after rotation**, design explicit reload behavior rather than assuming the file updates seamlessly on its own.
 
-### 4.3. Shell và tiến trình khởi động
+### 4.3. Shell and Startup Processes
 
-Một entrypoint script có thể đọc file secret nếu ứng dụng chỉ chấp nhận secret ở dạng biến, nhưng cần đánh giá rủi ro kỹ. Ví dụ:
+An entrypoint script can read a secret file if an application only accepts the secret via a flag or variable, though risks must be evaluated carefully. Example:
 
 ```sh
 #!/bin/sh
@@ -329,17 +329,17 @@ test -r "$SECRET_FILE" || {
   exit 1
 }
 
-# Ưu tiên truyền file path cho ứng dụng nếu ứng dụng hỗ trợ.
+# Prefer passing the file path if the application supports it.
 exec /usr/local/bin/my-api --token-file "$SECRET_FILE"
 ```
 
-Đây là **mẫu thiết kế**, chỉ chạy khi executable hỗ trợ `--token-file`. Không đề xuất `export TOKEN="$(cat /run/secrets/...)"` một cách mặc định vì cách đó lại đặt giá trị bí mật vào environment của tiến trình.
+This is a **design pattern** that only works if the executable supports `--token-file`. Avoid `export TOKEN="$(cat /run/secrets/...)"` as a default habit because it puts the secret value back into the process environment.
 
-Nếu API chỉ nhận password trực tiếp, xem tài liệu chính thức để lựa chọn cơ chế truyền credential ít rủi ro nhất. Không đưa mật khẩu vào command-line arguments vì có thể bị lộ qua process inspection.
+If an API only accepts a direct password, review official documentation to pick the lowest-risk credential handoff mechanism. Never pass passwords in command-line arguments where process inspection can expose them.
 
-## 5. Bí mật nên nằm ở đâu trong repository và trong CI?
+## 5. Where Should Secrets Live in a Repository and in CI?
 
-Một layout minh bạch:
+A transparent layout:
 
 ```text
 application/
@@ -347,9 +347,9 @@ application/
 ├── .gitignore
 ├── .dockerignore
 ├── secrets/
-│   └── ...                  # Tệp thật do máy/dev/CI tạo, không commit
+│   └── ...                  # Real files created by machine/dev/CI, uncommitted
 ├── secrets.example/
-│   └── README.md            # Hướng dẫn tên secret, không chứa giá trị thật
+│   └── README.md            # Documents required secret names, no real values
 └── app/
     └── ...
 ```
@@ -357,86 +357,86 @@ application/
 `.gitignore`:
 
 ```gitignore
-# Không đưa credential thực vào Git.
+# Do not put real credentials into Git.
 secrets/
 *.pem
 *.key
 ```
 
-`.dockerignore` ở **gốc build context**:
+`.dockerignore` at the **root of the build context**:
 
 ```dockerignore
-# Không đưa secret host vào build context.
+# Do not include host secrets in the build context.
 secrets/
 **/.env
 **/.env.*
 ```
 
-Giải thích:
+Explanation:
 
-- `.gitignore` giúp tránh thêm các file local chưa được track vào Git, nhưng **không xóa secret đã từng commit trong lịch sử**.
-- `.dockerignore` giúp tránh gửi file secret vào build context hoặc làm chúng lọt vào image qua `COPY . .`; nó **không thay thế `.gitignore`**.
-- Secret file vẫn có thể được Compose tham chiếu bằng `secrets.<name>.file` lúc chạy, dù thư mục được loại khỏi Docker build context — đây là hai cơ chế khác nhau.
-- Các mẫu `*.pem`/`*.key` chỉ là ví dụ chính sách; không nên chặn mọi file cấu hình public certificate mà không hiểu ý nghĩa. Dùng quy tắc được review phù hợp repo.
+- `.gitignore` keeps untracked local files out of Git, yet **does not erase secrets previously committed in history**.
+- `.dockerignore` prevents sending secret files into the build context or leaking them into images via `COPY . .`; it **does not replace `.gitignore`**.
+- Compose can still reference a secret file via `secrets.<name>.file` at runtime even when the folder is excluded from the Docker build context—these are two separate mechanisms.
+- Patterns like `*.pem`/`*.key` are policy examples; do not block public certificate config files blindly without understanding their purpose. Use rules reviewed for your repo.
 
-### 5.1. Cấp secret trong môi trường phát triển
+### 5.1. Provisioning Secrets in Development
 
-Trình tự hợp lý:
+Sensible sequence:
 
-1. Nhóm cung cấp **tên secret cần thiết, định dạng và nơi được phép lấy**; không đưa password vào tài liệu.
-2. Developer lấy giá trị từ secret manager hoặc tạo credential thử nghiệm với quyền thấp.
-3. Lưu vào file cục bộ đã được bỏ qua trong Git, giới hạn quyền truy cập filesystem.
-4. Kiểm tra `docker compose config --quiet` rồi chạy stack trên daemon thử nghiệm.
-5. Không gửi file secret lên chat, issue tracker, artifact hoặc commit; thu hồi giá trị nếu đã lộ.
+1. The team documents **required secret names, formats, and approved sources**; never put passwords in docs.
+2. Developers fetch values from a secret manager or generate low-privilege test credentials.
+3. Save to a local file ignored by Git with restricted filesystem permissions.
+4. Validate with `docker compose config --quiet` and run the stack on a test daemon.
+5. Never send secret files over chat, issue trackers, artifacts, or commits; revoke values if exposed.
 
-Ví dụ Linux/macOS/WSL:
+Linux/macOS/WSL example:
 
 ```bash
 mkdir -p secrets
 umask 077
 
-# Lệnh tạo bằng ví dụ GIẢ, không phải credential thật:
+# Command creating a DUMMY example, not a real credential:
 printf '%s' 'lab-not-a-real-secret' > secrets/lab-token.txt
 ```
 
-Trong ứng dụng thật, giá trị secret phải đến từ nguồn được phê duyệt, không được gõ token thật vào dòng lệnh có thể lưu lịch sử. Ví dụ này chỉ tạo dữ liệu **vô hại cho bài lab**.
+In real applications, secret values must come from approved sources, never typed as real tokens into commands saved in shell history. This example only creates **harmless lab data**.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force secrets | Out-Null
 Set-Content -Path secrets/lab-token.txt -Value 'lab-not-a-real-secret' -NoNewline
 ```
 
-Đường dẫn file cần được Docker Desktop chia sẻ cho Linux containers nếu dùng backend Desktop. Windows permission/ACL khác POSIX, nên không giả định `umask` hoặc `chmod` có ý nghĩa giống nhau.
+The file path must be shared by Docker Desktop into Linux containers if using the Desktop backend. Windows permissions/ACLs differ from POSIX, so do not assume `umask` or `chmod` behave identically.
 
-### 5.2. Cấp secret trong CI
+### 5.2. Provisioning Secrets in CI
 
-Với CI, không lấy file `secrets/db_password.txt` từ Git. Pipeline nên:
+In CI, do not pull `secrets/db_password.txt` from Git. Pipelines should:
 
-- Lấy credential từ **CI secret store**, vault hoặc identity có thời hạn ngắn.
-- Cấp vào một file tạm chỉ thuộc job, có quyền đọc hạn chế, tại đường dẫn trùng với `secrets.<name>.file`.
-- Chạy `docker compose config --quiet` và `docker compose up -d` với đúng bộ `-f`, `-p`, Docker context và working directory.
-- Bảo đảm chỉ service cần thiết được cấp secret, không xuất secret vào log, process arguments, test reports hay CI artifacts.
-- Dọn file tạm theo cơ chế job và **thu hồi/rotate** credential nếu bị lộ.
+- Fetch credentials from a **CI secret store**, vault, or short-lived workload identity.
+- Write them to a job-scoped temporary file with restricted read permissions at the path matching `secrets.<name>.file`.
+- Run `docker compose config --quiet` and `docker compose up -d` with consistent `-f`, `-p`, Docker context, and working directory.
+- Ensure only required services receive the secret, without emitting secrets into logs, process arguments, test reports, or CI artifacts.
+- Clean up temporary files with the job lifecycle and **revoke/rotate** credentials if exposed.
 
-Nếu hệ CI hỗ trợ truyền secret qua một cơ chế native an toàn hơn file tạm, có thể sử dụng tùy tính năng và nền tảng. Docker Compose cũng có top-level secret với nguồn `environment`, nhưng nó **không có nghĩa** mọi giá trị environment trở nên an toàn tuyệt đối: bí mật vẫn phải được cấp và quản lý phù hợp. Trong bài này, trọng tâm là **ứng dụng nhận secret qua tệp**, không phải hardcode trong YAML.
+If your CI system supports passing secrets via a safer native mechanism than temporary files, use it depending on platform capabilities. Docker Compose also supports top-level secrets with an `environment` source, though that **does not mean** every environment variable becomes completely secure: secrets still require proper provisioning and management. In this lesson, the focus is on **applications reading secrets from files**, not hardcoding them in YAML.
 
-## 6. Phân biệt secrets, configs, môi trường và các loại bí mật khác
+## 6. Distinguishing Secrets, Configs, Environment, and Other Secret Types
 
-| Cơ chế | Dành cho gì? | Ví dụ | Có thích hợp để chứa password không? |
+| Mechanism | What Is It For? | Example | Suitable for Passwords? |
 | --- | --- | --- | --- |
-| **Compose secrets** ở service runtime | Cấp dữ liệu nhạy cảm thành file cho **service được chỉ định**. | `/run/secrets/db_password` | **Có**, với nguồn/provisioning/host permission an toàn. |
-| **Compose configs** | Cấp file cấu hình **không nhạy cảm** cho service. | `/etc/nginx/conf.d/default.conf` | **Không nên** dùng làm kho password. |
-| **`environment`** / `env_file` | Cấp biến môi trường cho tiến trình container. | `LOG_LEVEL=info` | Có rủi ro lộ; ưu tiên file secret khi ứng dụng hỗ trợ. |
-| **`--env-file`** / `.env` | Cấp giá trị để Compose **nội suy YAML**. | `IMAGE_TAG=1.2.3` | Không phải kho secrets an toàn theo mặc định. |
-| **BuildKit build secrets** | Cấp credential tạm cho các bước **build image**. | `RUN --mount=type=secret,...` | Có, cho **thời điểm build**, không thay cho runtime secrets. |
-| **Docker registry credentials** | Cho Docker CLI/builder quyền pull hoặc push image private. | `docker login --password-stdin` | Không đưa vào Compose runtime secret chỉ để pull image. |
-| **Named volume** | Lưu trữ dữ liệu cần giữ qua recreate container. | `db_data:/var/lib/postgresql/data` | Không phải giải pháp cấp và bảo vệ secret chuyên dụng. |
+| **Compose secrets** at service runtime | Delivers sensitive data as files to **specified services**. | `/run/secrets/db_password` | **Yes**, with secure source, provisioning, and host permissions. |
+| **Compose configs** | Delivers **non-sensitive** configuration files to services. | `/etc/nginx/conf.d/default.conf` | **Should not** be used to store passwords. |
+| **`environment`** / `env_file` | Supplies environment variables to container processes. | `LOG_LEVEL=info` | Carries exposure risks; prefer secret files when supported. |
+| **`--env-file`** / `.env` | Supplies values for Compose **YAML interpolation**. | `IMAGE_TAG=1.2.3` | Not a secure secrets store by default. |
+| **BuildKit build secrets** | Supplies temporary credentials during **image build** steps. | `RUN --mount=type=secret,...` | Yes, for **build time**; does not replace runtime secrets. |
+| **Docker registry credentials** | Grants Docker CLI/builder permission to pull or push private images. | `docker login --password-stdin` | Do not put in Compose runtime secrets just to pull images. |
+| **Named volume** | Stores persistent data across container recreations. | `db_data:/var/lib/postgresql/data` | Not a dedicated secret delivery and protection solution. |
 
-### 6.1. `configs` và `secrets` khác nhau ở mục đích
+### 6.1. `configs` and `secrets` Differ in Purpose
 
-Ví dụ một service Nginx chỉ cần file cấu hình công khai:
+Example of an Nginx service needing only a public configuration file:
 
 ```yaml
 services:
@@ -451,13 +451,13 @@ configs:
     file: ./config/default.conf
 ```
 
-`configs` phù hợp với dữ liệu cấu hình không nhạy cảm như quy tắc route, cờ tính năng hoặc format logging. `secrets` phù hợp với thông tin cần kiểm soát như API key và password.
+`configs` fits non-sensitive config data such as routing rules, feature flags, or logging formats. `secrets` fits controlled information such as API keys and passwords.
 
-**Không dựa vào tên file để quyết định**: một file `config.yaml` cũng có thể chứa token. Phân loại theo **nội dung và mức độ nhạy cảm**, không theo phần mở rộng file.
+**Do not decide based on filename:** a `config.yaml` file can still contain tokens. Classify by **content and sensitivity**, not file extension.
 
-### 6.2. Secrets runtime khác build secrets
+### 6.2. Runtime Secrets Differ from Build Secrets
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -476,13 +476,13 @@ secrets:
     file: ./secrets/runtime-token.txt
 ```
 
-Ở đây:
+Here:
 
-- `services.api.build.secrets` cấp `npm_token` **trong các bước build** được Dockerfile yêu cầu.
-- `services.api.secrets` cấp `runtime_token` **khi container chạy**.
-- Chỉ khai báo một secret top-level không khiến nó tự được cấp cả ở build và runtime.
+- `services.api.build.secrets` grants `npm_token` **during build steps** requested by the Dockerfile.
+- `services.api.secrets` grants `runtime_token` **when the container runs**.
+- Declaring a secret at the top level does not automatically grant it to both build and runtime.
 
-Dockerfile dùng BuildKit secret mount:
+Dockerfile using a BuildKit secret mount:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -491,35 +491,35 @@ RUN --mount=type=secret,id=npm_token,required=true \
     test -s /run/secrets/npm_token
 ```
 
-Ví dụ Dockerfile chỉ kiểm tra sự tồn tại của secret trong bước build; không phải một ứng dụng npm đầy đủ. Với hệ thống thực, lệnh `RUN` phải dùng credential an toàn để tải dependency mà **không ghi secret vào layer image hoặc log**.
+This Dockerfile example only checks for secret presence during the build step; it is not a full npm application. In real systems, `RUN` commands must use credentials safely to fetch dependencies **without writing secrets into image layers or logs**.
 
-BuildKit secret mount có vòng đời **một bước build được cấp**, không tự xuất hiện trong container chạy từ image cuối. Ngược lại, runtime secret không tự giúp Dockerfile kéo dependency riêng nếu `build.secrets` chưa được khai báo.
+A BuildKit secret mount lives only for **the granted build step** and does not appear in containers started from the final image. Conversely, runtime secrets do not help a Dockerfile pull private dependencies unless `build.secrets` is declared.
 
-### 6.3. Registry authentication không được xử lý bằng `services.secrets`
+### 6.3. Registry Authentication Is Not Handled by `services.secrets`
 
-Muốn Docker pull image private, Docker CLI/builder cần credential **trước khi container tồn tại**. Vì vậy:
+To pull a private image, Docker CLI/builder needs credentials **before the container exists**. Thus:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" |
   docker login registry.example.com -u "$REGISTRY_USER" --password-stdin
 ```
 
-là một mẫu cấp credential registry từ nguồn an toàn đã có, khác hẳn `secrets` của service. Không thêm `REGISTRY_PASSWORD` vào `services.api.environment` rồi mong Compose pull được image private.
+is a pattern for supplying registry credentials from a secure source, completely separate from service `secrets`. Do not add `REGISTRY_PASSWORD` to `services.api.environment` expecting Compose to pull private images.
 
-## 7. Bài thực hành: một service đọc file secret, một service không được cấp
+## 7. Hands-On Lab: One Service Reads a Secret File, Another Is Ungranted
 
-Bài lab sử dụng image `alpine:3.20`. Secret chỉ chứa một chuỗi thử nghiệm **vô hại**, không phải password thật. Mục tiêu là kiểm tra **đường dẫn, quyền mount và phạm vi cấp cho service**, không in giá trị file.
+This lab uses the `alpine:3.20` image. The secret holds only a **harmless** test string, not a real password. The goal is to verify **paths, mount permissions, and per-service grants**, without printing file contents.
 
-### 7.1. Chuẩn bị
+### 7.1. Preparation
 
-Điều kiện:
+Prerequisites:
 
-- Docker Engine đang hoạt động, Linux containers và Compose plugin có sẵn.
-- Có thể tải `alpine:3.20` từ registry nếu máy chưa có image.
-- Thực hiện ở Docker context/dev daemon thử nghiệm, không dùng project production.
-- Thư mục lab chỉ có dữ liệu demo, không chứa credential thật.
+- Running Docker Engine, Linux containers, and Compose plugin available.
+- Able to pull `alpine:3.20` from the registry if not already cached locally.
+- Run in a test Docker context/dev daemon, never on a production project.
+- Lab directory contains only demo data, no real credentials.
 
-Tạo thư mục:
+Create the directory:
 
 ```text
 compose-secret-file-lab/
@@ -530,13 +530,13 @@ compose-secret-file-lab/
     └── lab-token.txt
 ```
 
-Nội dung `secrets/lab-token.txt` chỉ là:
+The contents of `secrets/lab-token.txt` are only:
 
 ```text
 lab-not-a-real-secret
 ```
 
-Dòng trên là **dữ liệu giả công khai**, đủ để kiểm tra mount. Với secret thật, không đưa nội dung vào tài liệu, YAML hoặc shell history.
+This line is **public dummy data**, sufficient to verify mounts. With real secrets, never put contents in docs, YAML, or shell history.
 
 **`.gitignore`:**
 
@@ -550,9 +550,9 @@ secrets/
 secrets/
 ```
 
-Không cần tạo Dockerfile trong lab vì dùng image Alpine chính thức. File `.dockerignore` nhằm nhắc người học về quy tắc nếu project về sau có build context chứa thư mục `secrets/`.
+No Dockerfile is needed in this lab since we use the official Alpine image. `.dockerignore` serves as a reminder of the rule if the project later gets a build context containing `secrets/`.
 
-### 7.2. Viết `compose.yaml`
+### 7.2. Write `compose.yaml`
 
 ```yaml
 name: compose-secret-file-lab
@@ -588,18 +588,18 @@ secrets:
     file: ./secrets/lab-token.txt
 ```
 
-Phân tích:
+Breakdown:
 
-- Top-level `lab_token.file` đọc giá trị từ `./secrets/lab-token.txt` ở host.
-- `reader.secrets` dùng cú pháp dài và đổi tên file mount thành `reader_token`.
-- `reader` kiểm tra file `/run/secrets/reader_token` **có thể đọc được** bằng `test -r`, sau đó chỉ in một thông báo không chứa bí mật.
-- `outsider` cố kiểm tra đúng đường dẫn đó nhưng **không được cấp `secrets`**, nên dự kiến file không xuất hiện trong container này.
-- Hai service có command ngắn và kết thúc; dùng `docker compose run --rm` phù hợp hơn `up -d` cho bài lab này.
-- Không có `environment` chứa giá trị secret hoặc cú pháp `cat` in nội dung file.
+- Top-level `lab_token.file` reads the value from `./secrets/lab-token.txt` on the host.
+- `reader.secrets` uses long syntax and renames the mounted file to `reader_token`.
+- `reader` verifies `/run/secrets/reader_token` **is readable** via `test -r`, then prints only a message containing no secret.
+- `outsider` tests the exact same path but **has no `secrets` grant**, so the file is expected to be absent inside that container.
+- Both services run short commands and exit; `docker compose run --rm` fits this lab better than `up -d`.
+- No `environment` carries secret values and no `cat` command prints file contents.
 
-### 7.3. Tạo file nguồn test và kiểm tra YAML
+### 7.3. Create the Test Source File and Validate YAML
 
-Từ thư mục lab, trên Linux/macOS/WSL Bash:
+From the lab directory, in Linux/macOS/WSL Bash:
 
 ```bash
 mkdir -p secrets
@@ -612,7 +612,7 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-Trên PowerShell, tạo file thử bằng:
+In PowerShell, create the test file with:
 
 ```powershell
 New-Item -ItemType Directory -Force secrets | Out-Null
@@ -620,49 +620,49 @@ Set-Content -Path secrets/lab-token.txt -Value 'lab-not-a-real-secret' -NoNewlin
 docker compose config --quiet
 ```
 
-Kỳ vọng `config --quiet` trả exit code `0` và `--services` chứa hai service `reader`, `outsider`. Validation tĩnh không tự chứng minh file secret mount đúng quyền cho ứng dụng; cần chạy các bước tiếp theo.
+Expect `config --quiet` to return exit code `0` and `--services` to list `reader` and `outsider`. Static validation does not prove secret files mount with the right permissions for the application; proceed to the next steps.
 
-### 7.4. Kiểm tra service được cấp secret
+### 7.4. Check the Granted Service
 
 ```bash
 docker compose run --rm reader
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 secret-file-readable
 ```
 
-Đây là bằng chứng `reader` đọc được file mount tại `/run/secrets/reader_token`. **Nội dung bí mật không xuất hiện** trong output. Nếu kết quả là `secret-file-missing`, xem đường dẫn, quyền và việc cấp secret trong YAML.
+This proves `reader` can read the mount at `/run/secrets/reader_token`. **No secret content appears** in output. If the result is `secret-file-missing`, check the path, permissions, and YAML secret grant.
 
-Bạn cũng có thể kiểm tra **file type** mà không đọc nội dung:
+You can also verify the **file type** without reading contents:
 
 ```bash
 docker compose run --rm reader /bin/sh -c 'test -f /run/secrets/reader_token && echo regular-file'
 ```
 
-Kỳ vọng `regular-file`.
+Expected: `regular-file`.
 
-### 7.5. Kiểm tra service không được cấp secret
+### 7.5. Check the Ungranted Service
 
 ```bash
 docker compose run --rm outsider
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 no-secret-granted
 ```
 
-Điều này minh họa **phạm vi cấp quyền theo service**: `outsider` không được mount `lab_token`.
+This demonstrates **per-service granting**: `outsider` does not receive the `lab_token` mount.
 
-Cần hiểu đúng ý nghĩa kiểm tra: nó chứng minh **cơ chế cấp mount trong lab**, không chứng minh khả năng chống lại người có đặc quyền root trên host, quyền quản lý Docker Engine hoặc một lỗ hổng trong container được phép đọc secret.
+Understand the exact scope of this test: it proves **the grant-based mount mechanism in the lab**, not immunity against someone with host root privileges, Docker Engine management access, or a vulnerability inside the container permitted to read the secret.
 
-### 7.6. Thử lỗi thiếu source secret — chỉ trong lab
+### 7.6. Test a Missing Secret Source Error — Lab Only
 
-Trong một project lab tách biệt hoặc sau khi đã sao lưu file test, tạm đổi đường dẫn:
+In a separate lab project or after backing up the test file, temporarily change the path:
 
 ```yaml
 secrets:
@@ -670,104 +670,104 @@ secrets:
     file: ./secrets/does-not-exist.txt
 ```
 
-Khi chạy lại `reader`, Compose/Engine có thể báo lỗi chuẩn bị secret hoặc mount vì file không tồn tại. **Cách sửa:** cấp file nguồn đúng đường dẫn và quyền trước khi chạy; không thay bằng `environment: API_TOKEN=...` để “chữa nhanh”.
+When re-running `reader`, Compose/Engine may report an error preparing or mounting the secret because the file does not exist. **Fix:** provide the source file at the right path and permissions before running; never replace it with `environment: API_TOKEN=...` as a "quick fix."
 
-Khôi phục `file: ./secrets/lab-token.txt` sau phép thử.
+Restore `file: ./secrets/lab-token.txt` after the test.
 
-### 7.7. Dọn tài nguyên
+### 7.7. Clean Up Resources
 
 ```bash
 docker compose down
 ```
 
-Vì `run --rm` xóa container chạy một lần sau khi kết thúc, `down` chủ yếu làm sạch network/tài nguyên project còn lại. **Lệnh `down` không xóa file secret nằm trên host** tại `./secrets/lab-token.txt`.
+Because `run --rm` deletes one-off containers upon exit, `down` primarily cleans up remaining project networks/resources. **`down` does not delete the host secret file** at `./secrets/lab-token.txt`.
 
-Khi muốn xóa file lab, chỉ xóa **đúng file giả đã tự tạo** sau khi xác nhận thư mục đang đứng. Đừng dùng lệnh dọn hàng loạt vào thư mục chứa secrets thật hoặc các volume database của project khác.
+When you want to delete the lab file, remove **only the exact dummy file you created** after confirming your current directory. Do not run bulk delete commands inside directories containing real secrets or other projects' database volumes.
 
-## 8. Kiểm chứng trên service thực tế mà không lộ secret
+## 8. Verifying on Real Services Without Exposing Secrets
 
-Trong ứng dụng có secret, việc kiểm tra phải tách ba tầng.
+In applications using secrets, verification should be split across three layers.
 
-### 8.1. Kiểm tra mô hình cấu hình
+### 8.1. Validate the Configuration Model
 
 ```bash
 docker compose config --quiet
 docker compose config --services
 ```
 
-Xem các thành phần cần thiết:
+Check the essential items:
 
-- Top-level secret có được khai báo bằng đúng tên không?
-- Service cần dùng secret có `secrets:` hay không?
-- `target` của secret là filename/đường dẫn mà ứng dụng dự định đọc?
-- `environment.<NAME>_FILE` có chứa **đường dẫn** đúng không?
+- Is the top-level secret declared with the exact name?
+- Does the service needing the secret have `secrets:`?
+- Does the secret's `target` match the filename/path the app intends to read?
+- Does `environment.<NAME>_FILE` hold the exact **path**?
 
-Trên project thật, tránh in toàn bộ `docker compose config` hoặc `config --environment` lên CI log vì các trường `environment` **khác** có thể chứa thông tin nhạy cảm đã nội suy, dù secret dạng file không hiện nội dung.
+On real projects, avoid printing full `docker compose config` or `config --environment` into CI logs because **other** `environment` fields may contain interpolated sensitive info, even though file-based secrets do not print their contents.
 
-### 8.2. Kiểm tra file mount trong container
+### 8.2. Check the File Mount Inside the Container
 
-Với service đang chạy và có shell thích hợp:
+For a running service with a suitable shell:
 
 ```bash
 docker compose exec api sh -c 'test -r /run/secrets/api_token && echo readable'
 ```
 
-Đây là mẫu: phải thay `api` và đường dẫn bằng service/target thật. Lệnh chỉ in thông báo; không chạy `cat`, `xxd` hay `env` để dump credential.
+This is a template: replace `api` and the path with your actual service and target. The command prints only a status message; never run `cat`, `xxd`, or `env` to dump credentials.
 
-Có thể dùng `docker inspect <container-id>` xem metadata mount; tuy nhiên không nên dựa riêng vào output metadata để khẳng định ứng dụng **đã đọc** secret hoặc credential **được provider chấp nhận**.
+You can use `docker inspect <container-id>` to inspect mount metadata; however, do not rely on metadata output alone to assert that the application **has read** the secret or that the credential **is accepted by the provider**.
 
-### 8.3. Kiểm tra ứng dụng
+### 8.3. Verify the Application
 
-Sau khi ứng dụng đã đọc secret:
+Once the application reads the secret:
 
-1. Kiểm tra log khởi động **không chứa** giá trị bí mật.
-2. Dùng một phép thử chức năng: ứng dụng thực hiện thao tác được cấp quyền, hoặc kết nối database/API thành công.
-3. Kiểm tra lỗi có ý nghĩa nếu thiếu/không đọc được secret.
-4. Đảm bảo healthcheck không in nội dung token hoặc đưa password vào command-line arguments.
-5. Với database, kiểm tra quyền truy cập ở tầng SQL/schema và dữ liệu bền vững, không chỉ file mount tồn tại.
+1. Check startup logs **do not contain** secret values.
+2. Run a functional test: the application performs an authorized operation or connects to the database/API successfully.
+3. Verify meaningful errors if the secret file is missing or unreadable.
+4. Ensure healthchecks do not print token contents or pass passwords on command lines.
+5. For databases, verify SQL/schema privileges and persistent data, not just mount existence.
 
-**Không dùng `printenv` hoặc `docker inspect` để in toàn bộ cấu hình rồi upload log** trong môi trường có secret thực.
+**Do not run `printenv` or `docker inspect` to print full configuration and upload logs** in environments with real secrets.
 
-## 9. Khi đổi secret: reload, recreate và rotation
+## 9. When Changing Secrets: Reload, Recreate, and Rotation
 
-Secret thường cần thay đổi do hết hạn, xoay vòng định kỳ hoặc sự cố lộ thông tin. **Thay file secret trên host không đồng nghĩa ứng dụng đã sử dụng giá trị mới**.
+Secrets regularly need changing due to expiration, scheduled rotation, or exposure incidents. **Changing a secret file on the host does not mean the application is already using the new value.**
 
-Có nhiều lớp trạng thái:
+Multiple state layers exist:
 
-1. Secret source file trên host vừa được thay bằng nội dung mới.
-2. File được mount vào container có thực sự phản ánh nội dung mới hay không — phụ thuộc cơ chế mount, cách ghi file và runtime.
-3. Ứng dụng có đọc lại file hay chỉ đọc một lần khi khởi động?
-4. Service bên ngoài (DB, API provider) có chấp nhận credential mới không?
+1. The host secret source file has just been updated with new content.
+2. Whether the mounted file inside the container reflects the new content depends on the mount mechanism, how the file was written, and the runtime.
+3. Does the application re-read the file or read it only once at startup?
+4. Does the external service (DB, API provider) accept the new credential?
 
-### 9.1. Vì sao chỉ sửa file có thể chưa đủ?
+### 9.1. Why Editing a File Alone May Not Suffice
 
-Với Docker Compose local, file-backed secret thường là file bind mount. Nếu secret manager hoặc editor cập nhật file bằng **atomic replacement** (ghi file mới rồi rename), mount hiện tại có thể vẫn tham chiếu đối tượng file cũ ở một số môi trường. Ngay cả khi container nhìn thấy bytes mới, ứng dụng có thể đã cache credential trong bộ nhớ.
+In local Docker Compose, file-backed secrets are typically bind-mounted files. If a secret manager or editor updates the file via **atomic replacement** (writing a new file then renaming), the active mount may continue pointing to the old file object in some environments. Even if the container sees the new bytes, the application may have cached the credential in memory.
 
-Vì vậy không nên coi thay file là thao tác rotation hoàn chỉnh. Quy trình có kiểm soát có thể cần **recreate container** để thiết lập mount và khởi động ứng dụng đọc lại file:
+Therefore, never treat editing a file as a complete rotation operation. A controlled workflow may require **recreating the container** to re-establish the mount and restart the application to re-read the file:
 
 ```bash
 docker compose up -d --force-recreate api
 ```
 
-Lệnh này chỉ là ví dụ cho service `api` có thể thay mà không gây mất dữ liệu. Đối với database hoặc hệ thống có yêu cầu uptime cao, cần kế hoạch cập nhật, healthcheck và rollback riêng.
+This command is only an example for an `api` service that can be replaced without losing data. For databases or high-uptime systems, prepare a dedicated update, healthcheck, and rollback plan.
 
-### 9.2. Password PostgreSQL sau khi khởi tạo
+### 9.2. PostgreSQL Passwords After Initialization
 
-Image PostgreSQL dùng `POSTGRES_PASSWORD_FILE` trong quá trình **khởi tạo database**. Nếu đã có named volume với dữ liệu, đổi file secret rồi recreate container **không tự chạy lệnh SQL đổi password** cho user hiện tại.
+The PostgreSQL image uses `POSTGRES_PASSWORD_FILE` during **database initialization**. Once a named volume contains initialized data, editing the secret file and recreating the container **does not automatically run SQL to change the password** of existing users.
 
-Quy trình rotation phải phối hợp:
+A rotation workflow must coordinate:
 
-- Tạo/giao credential mới qua secret manager.
-- Thay password trong database bằng phương pháp SQL/quản trị được phê duyệt.
-- Cập nhật ứng dụng client dùng password mới.
-- Thử xác thực, healthcheck, rollback nếu cần.
-- Thu hồi credential cũ theo chính sách.
+- Generating/delivering the new credential via a secret manager.
+- Changing the password inside the database using an approved SQL/administrative method.
+- Updating client applications to use the new password.
+- Testing authentication and healthchecks, rolling back if necessary.
+- Revoking old credentials according to policy.
 
-Không giải quyết bằng `docker compose down -v` vì cờ này có thể xóa volume dữ liệu database.
+Never resolve this with `docker compose down -v` because that flag can wipe the database data volume.
 
-### 9.3. Một hệ thống nhiều service cần quyền tối thiểu
+### 9.3. A Multi-Service System Needs Least Privilege
 
-Ví dụ API và worker có hai token khác nhau:
+For example, API and worker have two distinct tokens:
 
 ```yaml
 services:
@@ -788,58 +788,58 @@ secrets:
     file: ./secrets/worker-token.txt
 ```
 
-Không gán cả hai token cho cả hai service chỉ để “cho chắc”. Nếu service không cần credential, **không cấp secret**. Khi một token bị lộ, phạm vi quyền đã được giới hạn giúp giảm tác động sự cố.
+Do not grant both tokens to both services "just to be safe." If a service does not need a credential, **do not grant that secret**. When one token leaks, scoped permissions contain the blast radius.
 
-## 10. Ranh giới bảo mật cần nhớ
+## 10. Security Boundaries to Remember
 
-### 10.1. Compose secrets không đồng nghĩa dữ liệu được mã hóa ở host
+### 10.1. Compose Secrets Do Not Mean Data Is Encrypted on the Host
 
-File `./secrets/db-password.txt` vẫn là một file thật ở máy host hoặc runner; người có quyền host thích hợp có thể đọc nó. Với local Docker Compose, secret file được bind mount; **không nên khẳng định** nó được Docker mã hóa at-rest như một dịch vụ vault chuyên dụng.
+The file `./secrets/db-password.txt` remains a real file on the host or runner; users with suitable host privileges can read it. With local Docker Compose, secret files are bind-mounted; **do not claim** Docker encrypts them at rest like a dedicated vault service.
 
-Điều này khác với đặc điểm của **Docker Swarm secrets**, nơi có các cơ chế phân phối/lưu trữ riêng. Không chuyển nguyên các tuyên bố bảo mật của Swarm sang Docker Compose local.
+This differs from **Docker Swarm secrets**, which have distinct distribution and storage mechanisms. Do not carry Swarm security claims verbatim onto local Docker Compose.
 
-### 10.2. Quyền root/daemon và giới hạn của phân tách service
+### 10.2. Root/Daemon Privileges and Limits of Service Isolation
 
-- Docker daemon và tài khoản có đặc quyền quản trị host là một phần của **trust boundary**.
-- Service được cấp secret có thể đọc nó; nếu chính ứng dụng bị khai thác, secret nằm trong phạm vi có nguy cơ lộ.
-- Chỉ mount secret cần thiết; không chạy `privileged: true` nếu không có lý do hạ tầng được kiểm soát.
-- Không để script debug tùy tiện in file secret, đưa nó vào core dump hoặc gửi qua HTTP request/log không cần thiết.
-- Nếu cần quyền chặt chẽ cho non-root container, phải kiểm thử cụ thể thay vì chỉ tin vào `uid`/`gid` khi nguồn là file trong local Compose.
+- The Docker daemon and privileged host administrative accounts are part of the **trust boundary**.
+- A service granted a secret can read it; if the application itself is exploited, the secret is at risk of exposure.
+- Mount only necessary secrets; never run `privileged: true` without a controlled infrastructure reason.
+- Do not let debug scripts casually print secret files, include them in core dumps, or send them in unnecessary HTTP requests/logs.
+- If strict permissions are required for non-root containers, test them explicitly rather than relying on `uid`/`gid` for file sources in local Compose.
 
-### 10.3. Secret chưa dùng không nên hiện diện trong build context
+### 10.3. Unused Secrets Must Not Enter the Build Context
 
-Ngay cả khi chỉ dùng runtime secret, Docker build có thể vô tình lấy file host qua `COPY . .` nếu không có `.dockerignore` thích hợp. Kiểm tra **build context** và Dockerfile, không chỉ phần `secrets`.
+Even when using only runtime secrets, Docker builds can accidentally pull host files via `COPY . .` without an appropriate `.dockerignore`. Inspect the **build context** and Dockerfile, not only `secrets`.
 
-Nếu token đã từng bị commit hoặc đưa vào image/layer, việc xóa file và thêm `.gitignore` **không xử lý được bản sao trong lịch sử**. Cần thu hồi/rotate token và xử lý artifact/cache/history theo quy trình của tổ chức.
+If a token was ever committed or baked into an image/layer, deleting the file and adding `.gitignore` **does not remove copies in history**. Revoke/rotate the token and clean up artifacts/caches/history per organizational policy.
 
-### 10.4. Không nhầm secret với dữ liệu bền vững
+### 10.4. Do Not Confuse Secrets with Persistent Data
 
-Secret file thường là đầu vào điều khiển truy cập; **named volume** là nơi database lưu các file dữ liệu. Đổi secret không tự thực hiện migration dữ liệu, và giữ volume không tự bảo đảm token còn hợp lệ. Với stack PostgreSQL/Redis, cả hai phải được quản lý độc lập.
+Secret files are access-control inputs; **named volumes** are where databases store data files. Changing a secret does not migrate data, and keeping a volume does not guarantee a token remains valid. In PostgreSQL/Redis stacks, both must be managed independently.
 
-## 11. Bảng chẩn đoán sự cố
+## 11. Troubleshooting Table
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `/run/secrets/api_token` không tồn tại | Service không được cấp `secrets`, tên secret/target sai. | Kiểm tra top-level `secrets` và `services.<name>.secrets` cùng `target`. |
-| Có top-level `secrets` nhưng app không đọc được | Khai báo nguồn chưa đồng nghĩa service có quyền; hoặc UID/permission không phù hợp. | Cấp secret cho service đúng, dùng `test -r` và kiểm tra quyền trên host/runtime. |
-| `config --quiet` thành công nhưng `up` lỗi secret | Source file không tồn tại hoặc daemon không mount được; validation chưa thử đầy đủ filesystem. | Kiểm tra file thật, đường dẫn, Docker context và quyền đọc. |
-| File tồn tại nhưng service báo không đọc được | Non-root user, permission nguồn, Docker Desktop file sharing hoặc security policy. | Kiểm tra UID/GID, ACL/SELinux và giới hạn của `uid`/`gid`/`mode` với file-backed secrets. |
-| Ứng dụng vẫn báo thiếu `API_TOKEN` | Ứng dụng chỉ đọc biến môi trường, chưa đọc file secret. | Dùng biến `API_TOKEN_FILE` nếu app hỗ trợ hoặc sửa code để đọc file. |
-| `POSTGRES_PASSWORD_FILE` đúng nhưng database không chấp nhận password mới | Database đã khởi tạo trong named volume; biến chỉ ảnh hưởng giai đoạn init. | Thực hiện quy trình đổi password SQL, không reset volume thật. |
-| Đã sửa secret host nhưng container vẫn đọc bản cũ | Single-file bind/atomic replace, ứng dụng cache hoặc container chưa được recreate. | Kiểm tra file mount **không in nội dung**, thiết kế rotation/recreate có kiểm soát. |
-| `docker compose config` làm lộ password | Password vẫn nằm trong `environment` hoặc biến nội suy thông thường. | Chuyển sang file-backed secret khi phù hợp, tránh log full config; rotate password nếu đã lộ. |
-| Service không được cấp secret vẫn đọc được file | Có bind mount khác, quyền truy cập host rộng, container đặc quyền hoặc config khác dự tính. | Kiểm tra mounts đầy đủ, quyền daemon và bộ file `-f`/project. |
-| CI không tìm thấy `./secrets/db-password.txt` | Job không provision file, sai working directory, Docker context/runner filesystem khác. | Cấp file tạm từ CI secret store và xác minh đường dẫn trước `up`. |
-| Image Windows container không nhận file secret như lab Linux | Compose file-backed secrets có giới hạn trên Windows containers. | Xem cơ chế secret hỗ trợ của nền tảng Windows đích, không sao chép `/run/secrets`. |
-| Token registry đã nằm trong `services.secrets` nhưng pull vẫn unauthorized | Runtime secret không dùng cho xác thực pull trước khi tạo container. | Dùng Docker CLI credential/helper phù hợp. |
-| App in nguyên nội dung secret vào logs | Code/logging không an toàn, không phải do YAML tự che giá trị. | Gỡ log, bảo vệ artifact và thu hồi credential bị lộ. |
-| Dockerfile cần token npm nhưng chỉ có `services.api.secrets` | Runtime secret không tự cấp vào bước Docker build. | Thêm `build.secrets` và BuildKit secret mount nếu build cần token. |
+| `/run/secrets/api_token` does not exist | Service not granted `secrets`, wrong secret/target name. | Check top-level `secrets`, `services.<name>.secrets`, and `target`. |
+| Top-level `secrets` exists yet app cannot read it | Source declaration does not grant service access; or UID/permission mismatch. | Grant secret to the right service, use `test -r`, and verify host/runtime permissions. |
+| `config --quiet` succeeds yet `up` fails on secret | Source file missing or daemon cannot mount it; validation did not test filesystem fully. | Check actual file, path, Docker context, and read permissions. |
+| File exists yet service reports unreadable | Non-root user, source permissions, Docker Desktop file sharing, or security policy. | Check UID/GID, ACL/SELinux, and `uid`/`gid`/`mode` limits for file-backed secrets. |
+| App still reports missing `API_TOKEN` | App only reads env variables, not secret files. | Use `API_TOKEN_FILE` if supported or update code to read the file. |
+| `POSTGRES_PASSWORD_FILE` is right yet DB rejects new password | Database already initialized in named volume; variable only affects init stage. | Follow SQL password-change workflow; do not wipe real volumes. |
+| Edited host secret yet container reads old version | Single-file bind/atomic replace, app cache, or container not recreated. | Inspect mount existence **without printing contents**, plan controlled rotation/recreation. |
+| `docker compose config` exposes password | Password still sits in `environment` or normal interpolated variable. | Switch to file-backed secrets where appropriate, avoid logging full config; rotate if exposed. |
+| Ungranted service can still read the file | Another bind mount, broad host access, privileged container, or different config file than assumed. | Audit all mounts, daemon permissions, and `-f`/project files. |
+| CI cannot find `./secrets/db-password.txt` | Job did not provision file, wrong working directory, different Docker context/runner filesystem. | Provision temp file from CI secret store and verify path before `up`. |
+| Windows container image does not receive secret file like Linux lab | Compose file-backed secrets have limits on Windows containers. | Consult secret mechanisms supported on target Windows platform; do not copy `/run/secrets`. |
+| Registry token put in `services.secrets` yet pull is unauthorized | Runtime secrets are not used for image pull auth prior to container creation. | Use appropriate Docker CLI credentials/helpers. |
+| App prints raw secret into logs | Unsafe code/logging, not masked automatically by YAML. | Remove logging, secure artifacts, and revoke exposed credential. |
+| Dockerfile needs npm token yet only `services.api.secrets` exists | Runtime secrets are not granted to the Docker build step. | Add `build.secrets` and BuildKit secret mount if build needs a token. |
 
-Trong mọi tình huống, **không dùng `cat /run/secrets/...` để gửi output lên chat/ticket**. Có thể kiểm tra sự tồn tại và khả năng đọc file, hoặc dùng phép thử xác thực end-to-end mà không tiết lộ giá trị.
+In all cases, **never run `cat /run/secrets/...` to paste output into chats/tickets**. Check existence and readability, or run an end-to-end authentication test without disclosing the value.
 
-## 12. Bài tập tự đánh giá
+## 12. Self-Assessment Exercises
 
-### Câu 1 — File secret có tự được đọc không?
+### Question 1 — Is a Secret File Read Automatically?
 
 Compose:
 
@@ -855,72 +855,72 @@ secrets:
     file: ./secrets/api-token.txt
 ```
 
-Ứng dụng `api` chỉ tìm giá trị trong biến môi trường `API_TOKEN`.
+The `api` application looks for its value only in the `API_TOKEN` environment variable.
 
-**Hỏi:** Secret có tự xuất hiện trong `API_TOKEN` không?
+**Question:** Does the secret automatically appear in `API_TOKEN`?
 
-**Đáp án:** Không. Compose mount file `/run/secrets/api_token` cho service được cấp quyền. Ứng dụng phải đọc file hoặc được cấu hình bằng một biến **đường dẫn** như `API_TOKEN_FILE` nếu hỗ trợ.
+**Answer:** No. Compose mounts `/run/secrets/api_token` for the granted service. The application must read the file or be configured via a **path** variable such as `API_TOKEN_FILE` if supported.
 
-### Câu 2 — Top-level secret và phạm vi service
+### Question 2 — Top-Level Secret and Service Scope
 
-Có hai service `api` và `worker`. Chỉ `api` khai báo `secrets: [db_password]`; top-level `secrets.db_password.file` đã tồn tại.
+There are two services, `api` and `worker`. Only `api` declares `secrets: [db_password]`; top-level `secrets.db_password.file` exists.
 
-**Hỏi:** `worker` có tự nhận `/run/secrets/db_password` không?
+**Question:** Does `worker` automatically receive `/run/secrets/db_password`?
 
-**Đáp án:** Không. Compose secrets cấp theo từng service, không có nghĩa mọi service được mount chỉ vì secret xuất hiện ở top-level. Kiểm tra các mount khác nếu môi trường đang chạy có cấu hình thêm.
+**Answer:** No. Compose secrets are granted per service; appearing at the top level does not mount them into every service. Check other mounts if the running environment has additional configuration.
 
-### Câu 3 — Chọn cách cấp PostgreSQL password
+### Question 3 — Choosing How to Deliver a PostgreSQL Password
 
-Chọn phương án thích hợp hơn cho PostgreSQL official image hỗ trợ `POSTGRES_PASSWORD_FILE`:
+Choose the better approach for the official PostgreSQL image supporting `POSTGRES_PASSWORD_FILE`:
 
-A. Ghi `POSTGRES_PASSWORD: "actual-password"` trong Compose và commit.
+A. Write `POSTGRES_PASSWORD: "actual-password"` in Compose and commit it.
 
-B. Đặt `POSTGRES_PASSWORD_FILE: /run/secrets/db_password`, cấp `secrets.db_password` từ file nguồn ngoài Git và mount vào đúng service.
+B. Set `POSTGRES_PASSWORD_FILE: /run/secrets/db_password`, provision `secrets.db_password` from a source file outside Git, and mount it into the right service.
 
-**Đáp án:** B, vì Compose YAML chỉ chứa đường dẫn, không chứa giá trị bí mật. Tuy nhiên file nguồn và máy host vẫn cần bảo vệ, và đổi file sau khi DB đã init không tự đổi password trong database.
+**Answer:** B, because Compose YAML contains only a path, not the secret value. Still, the source file and host machine must be protected, and changing the file after DB initialization does not change the password inside the database.
 
-### Câu 4 — Build secret hay runtime secret?
+### Question 4 — Build Secret or Runtime Secret?
 
-Pipeline cần token để tải package private **khi build**, còn API cần khóa truy cập dịch vụ ngoài **khi chạy**.
+A pipeline needs a token to download private packages **at build time**, while the API needs an access key for an external service **at runtime**.
 
-**Đáp án:** Token dependency dùng `build.secrets` và Dockerfile BuildKit `RUN --mount=type=secret`; token runtime dùng `services.api.secrets`. Không dùng `ARG`/`ENV` để truyền secret thật vào image.
+**Answer:** Dependency token uses `build.secrets` and Dockerfile BuildKit `RUN --mount=type=secret`; runtime token uses `services.api.secrets`. Do not use `ARG`/`ENV` to pass real secrets into images.
 
-### Câu 5 — Quyền và UID
+### Question 5 — Permissions and UID
 
-Service Linux chạy với UID 1000 không đọc được file secret nguồn được bảo vệ trên host. Nhóm thêm `uid: "1000"` và `mode: 0400` vào `services.api.secrets` nhưng lỗi vẫn còn.
+A Linux service running as UID 1000 cannot read a protected secret source file on the host. The team adds `uid: "1000"` and `mode: 0400` to `services.api.secrets`, yet the error remains.
 
-**Đáp án:** Với Docker Compose local sử dụng **file-backed secret**, các trường này không nhất thiết được áp dụng; tài liệu Docker hiện hành nêu chúng bị bỏ qua trong cơ chế file source đó. Cần kiểm tra quyền nguồn/daemon, khả năng đọc thực tế và chọn cơ chế cấp secret phù hợp với runtime, không mở quyền toàn hệ thống một cách tùy tiện.
+**Answer:** With local Docker Compose using **file-backed secrets**, those fields are not necessarily enforced; current Docker documentation notes they are ignored in that file-source mechanism. Check source/daemon permissions and actual readability, and choose a secret delivery mechanism suited to the runtime rather than opening permissions system-wide.
 
-### Câu 6 — Quản lý rotation
+### Question 6 — Managing Rotation
 
-Một PostgreSQL service đã chạy lâu với named volume. Bạn thay nội dung `./secrets/db-password.txt` và `docker compose up -d --force-recreate db`; client vẫn không login được bằng password mới.
+A PostgreSQL service has been running long-term with a named volume. You update `./secrets/db-password.txt` and run `docker compose up -d --force-recreate db`; clients still fail to log in with the new password.
 
-**Đáp án:** Việc mount secret mới không tự đổi password SQL đã lưu trong database khi volume đã khởi tạo. Cần quy trình rotation ở cả database và các client, có kiểm thử và rollback phù hợp.
+**Answer:** Mounting a new secret does not change the SQL password already stored in an initialized database volume. You need a coordinated rotation workflow across both the database and clients, with proper testing and rollback.
 
-### Câu 7 — Thiết kế lab kiểm tra bí mật không bị lộ
+### Question 7 — Designing a Non-Disclosing Secret Verification Lab
 
-Bạn cần chứng minh service `reader` có secret, `outsider` không có. Có nên in toàn bộ file và chụp output?
+You need to prove `reader` has the secret and `outsider` does not. Should you print the entire file and screenshot the output?
 
-**Đáp án:** Không. Dùng `test -r` hoặc `test -f` trong `reader`, `test -e` kỳ vọng false trong `outsider`, in **thông báo trạng thái** mà không in giá trị. Với ứng dụng thật, bổ sung kiểm tra chức năng có kiểm soát và không ghi credential ra logs.
+**Answer:** No. Use `test -r` or `test -f` in `reader`, expect `test -e` to be false in `outsider`, and print **status messages** without printing values. In real applications, add controlled functional checks without writing credentials to logs.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi biết khai báo **top-level `secrets`** và cấp **`services.<service>.secrets`** riêng cho service cần quyền.
-- Tôi hiểu file bên trong Linux container thường ở `/run/secrets/<name>`, còn nội dung được lấy từ nguồn file an toàn ngoài YAML.
-- Tôi không nhầm `*_FILE` với một biến môi trường chứa password; ứng dụng phải hỗ trợ hoặc tự đọc file.
-- Tôi biết sự khác nhau giữa **secrets**, **configs**, `environment`, **build secrets**, **registry credentials** và **named volumes**.
-- Tôi biết local Compose file-backed secrets không tự bảo đảm mã hóa at-rest hoặc quyền file đúng trên mọi runtime.
-- Tôi có thể kiểm tra secret mount, phạm vi cấp quyền và chức năng mà **không in giá trị bí mật**.
-- Tôi biết secret rotation có thể yêu cầu recreate, reload ứng dụng và thay credential ở dịch vụ đích; không xóa volume dữ liệu để đổi password.
-- Tôi không commit secret nguồn, không đưa file vào build context, không để token trong logs và biết cách thu hồi nếu bị lộ.
+- I know how to declare **top-level `secrets`** and grant **`services.<service>.secrets`** individually to services needing access.
+- I understand the file inside Linux containers normally sits at `/run/secrets/<name>`, while content comes from a secure file source outside YAML.
+- I do not confuse `*_FILE` with an environment variable holding a password; the application must support or read the file itself.
+- I know the differences between **secrets**, **configs**, `environment`, **build secrets**, **registry credentials**, and **named volumes**.
+- I know local Compose file-backed secrets do not guarantee encryption at rest or exact file permissions on every runtime.
+- I can verify secret mounts, grant scopes, and functionality **without printing secret values**.
+- I know secret rotation may require recreation, application reload, and changing credentials on the target service; never delete data volumes to change a password.
+- I do not commit source secrets, include secret files in build contexts, leave tokens in logs, and I know how to revoke them if exposed.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Manage secrets securely in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/) — cách cấp runtime secret theo service, mount file và quy ước `*_FILE`.
-- [Docker Docs — Compose Secrets](https://docs.docker.com/reference/compose-file/secrets/) — top-level `secrets`, `file`, `environment` và `external`.
-- [Docker Docs — Container specification / secrets](https://docs.docker.com/reference/compose-file/container-spec/) — service secret grant, `target`, `uid`, `gid`, `mode` và giới hạn file source trong Docker Compose local.
-- [Docker Docs — Compose Configs](https://docs.docker.com/reference/compose-file/configs/) — file cấu hình không nhạy cảm và cơ chế cấp cho service.
+- [Docker Docs — Manage secrets securely in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/) — per-service runtime secret grants, file mounts, and the `*_FILE` convention.
+- [Docker Docs — Compose Secrets](https://docs.docker.com/reference/compose-file/secrets/) — top-level `secrets`, `file`, `environment`, and `external`.
+- [Docker Docs — Container specification / secrets](https://docs.docker.com/reference/compose-file/container-spec/) — service secret grants, `target`, `uid`, `gid`, `mode`, and file-source limits in local Docker Compose.
+- [Docker Docs — Compose Configs](https://docs.docker.com/reference/compose-file/configs/) — non-sensitive configuration files and per-service delivery.
 - [Docker Docs — Compose Build Specification](https://docs.docker.com/reference/compose-file/build/#secrets) — `build.secrets`.
-- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/) — BuildKit secret mount cho bước build, không lưu credential trong image.
-- [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/) — credential để Docker pull/push image private, khác với runtime secret.
-- [Docker Docs — PostgreSQL official image](https://hub.docker.com/_/postgres) — biến khởi tạo, `POSTGRES_PASSWORD_FILE` và lưu ý thư mục dữ liệu theo image/tag.
+- [Docker Docs — Build secrets](https://docs.docker.com/build/building/secrets/) — BuildKit secret mounts for build steps without storing credentials in images.
+- [Docker Docs — docker login](https://docs.docker.com/reference/cli/docker/login/) — credentials for Docker to pull/push private images, distinct from runtime secrets.
+- [Docker Docs — PostgreSQL official image](https://hub.docker.com/_/postgres) — initialization variables, `POSTGRES_PASSWORD_FILE`, and data directory notes by image/tag.

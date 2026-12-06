@@ -1,14 +1,14 @@
-# Sử dụng ApplyOutOfSyncOnly và phân biệt với selective sync
+# Using `ApplyOutOfSyncOnly` and Distinguishing It from Selective Sync
 
-`ApplyOutOfSyncOnly` giúp giảm những lần apply không cần thiết bằng cách dựa vào kết quả đối chiếu để bỏ qua resource thông thường đã khớp desired. Selective sync theo danh sách resource lại giới hạn phạm vi một operation theo lựa chọn của người vận hành.
+`ApplyOutOfSyncOnly` helps reduce unnecessary apply calls by relying on diff results to skip regular resources that already match desired state. Selective sync by resource list, by contrast, limits the scope of an operation according to the operator's selection.
 
-Hai cách có thể cùng khiến ít resource được xử lý hơn, nhưng ý nghĩa về hook, deployment history và mức hoàn tất của Application khác nhau. Hiểu đúng sự khác biệt giúp tối ưu đồng bộ mà vẫn đọc được kết quả triển khai.
+Both approaches can result in fewer resources being processed, yet their meanings for hooks, deployment history, and Application completeness differ. Understanding this difference helps optimize syncs while still reading deployment outcomes accurately.
 
-Bài học thuộc chương **Tùy chọn đồng bộ** của module **DEVOPS_ARGO_CD**, tập trung vào cấu hình, phạm vi và kiểm chứng hành vi trong luồng GitOps.
+This lesson belongs to the **Sync Options** chapter of the **DEVOPS_ARGO_CD** module, focusing on configuration, scope, and verifying behavior in a GitOps workflow.
 
-## 1. Phân biệt bộ lọc theo diff với lựa chọn phạm vi
+## 1. Distinguishing Diff-Based Filtering from Scope Selection
 
-Giả sử Application có ba resource:
+Suppose an Application has three resources:
 
 ```text
 ConfigMap A: Synced
@@ -16,32 +16,32 @@ ConfigMap B: OutOfSync
 ConfigMap C: OutOfSync
 ```
 
-Hai yêu cầu sau trả lời hai câu hỏi khác nhau:
+The following two requests answer two different questions:
 
-| Cách làm | Câu hỏi được trả lời | Ý định |
+| Approach | Question Answered | Intent |
 |---|---|---|
-| ApplyOutOfSyncOnly trong một operation toàn Application | Resource nào cần apply theo diff? | Đồng bộ Application, bỏ bớt apply resource đã khớp |
-| Chọn riêng B để sync | Tôi muốn operation này tác động resource nào? | Chỉ thực hiện phạm vi được chọn |
+| `ApplyOutOfSyncOnly` in an Application-wide operation | Which resources need applying based on diff? | Sync the Application, skipping applies for already-matching resources |
+| Selecting only B to sync | Which resources do I want this operation to touch? | Execute only on the selected scope |
 
-Với cách đầu, B và C đều nằm trong phạm vi xem xét. Với cách sau, C có thể tiếp tục lệch dù thao tác cho B kết thúc thành công.
+With the first approach, both B and C are within consideration scope. With the second, C can remain out of sync even though the operation for B finishes successfully.
 
-### Tên gọi chưa đủ để nhận diện semantics
+### Names Alone Are Not Enough to Identify Semantics
 
-Một số mô tả có thể dùng từ “selective” theo nghĩa rộng là chọn lọc resource. Khi vận hành, hãy nói rõ:
+Some descriptions may use the word "selective" loosely to mean filtering resources. In operations, be explicit:
 
 ```text
-Operation toàn Application với ApplyOutOfSyncOnly=true
+Application-wide operation with ApplyOutOfSyncOnly=true
 
-hoặc
+or
 
-Operation chọn một tập resource bằng UI/CLI
+Operation selecting a subset of resources via UI/CLI
 ```
 
-Cách ghi này tránh suy diễn cùng một hành vi chỉ vì hai chức năng đều có yếu tố chọn lọc.
+Writing it this way avoids assuming identical behavior just because both features involve selection.
 
-## 2. Cấu hình ApplyOutOfSyncOnly ở Application
+## 2. Configuring `ApplyOutOfSyncOnly` on an Application
 
-Ví dụ phần liên quan:
+Relevant configuration snippet:
 
 ```yaml
 spec:
@@ -50,197 +50,197 @@ spec:
       - ApplyOutOfSyncOnly=true
 ```
 
-Tùy chọn hữu ích khi Application có nhiều object nhưng mỗi lần thay đổi chỉ ảnh hưởng một phần nhỏ. Tài liệu hiện hành phân biệt rõ nó với selective sync theo resource: hooks vẫn được xét chạy và operation vẫn thuộc cơ chế ghi history thông thường. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only).
+This option is useful when an Application contains many objects but each change affects only a small subset. Current documentation clearly distinguishes it from selective sync by resource: hooks are still evaluated to run and the operation still follows normal history recording. [Apply Resources OutOfSync Only](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#apply-resources-outofsync-only).
 
-Có thể cấu hình bằng CLI:
+It can be configured via CLI:
 
 ```bash
 argocd app set catalog-staging --sync-option ApplyOutOfSyncOnly=true
 ```
 
-Nếu Application do Git, ApplicationSet hoặc lớp cha quản lý, sửa nguồn sở hữu để lựa chọn tồn tại bền vững. Một thay đổi live có thể bị nguồn cấp trên đưa về cấu hình cũ.
+If the Application is managed by Git, an `ApplicationSet`, or a parent layer, edit the authoritative source so the setting persists. A live change may be reverted by the upstream source.
 
-### Tùy chọn trên một lần yêu cầu sync
+### Option on a Single Sync Request
 
-CLI cũng có cờ cho yêu cầu sync:
+The CLI also has a flag for a sync request:
 
 ```bash
 argocd app sync catalog-staging --apply-out-of-sync-only
 ```
 
-Đây là yêu cầu dùng cách apply theo resource đang lệch; nó không tự chọn một tên resource duy nhất. Đọc các options được hỗ trợ bởi phiên bản CLI/server đang dùng. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+This is a request to apply only out-of-sync resources; it does not select a single resource name on its own. Check the options supported by the CLI/server version in use. [`argocd app sync`](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-### Không nhầm với bật automated sync
+### Do Not Confuse with Enabling Automated Sync
 
-`syncOptions` thay đổi cách một operation xử lý resource. `automated` điều khiển việc controller chủ động khởi phát operation. Một Application dùng manual sync vẫn có thể dùng ApplyOutOfSyncOnly.
+`syncOptions` changes how an operation processes resources. `automated` controls whether the controller proactively triggers operations. An Application using manual sync can still use `ApplyOutOfSyncOnly`.
 
-## 3. Selective sync theo danh sách resource được yêu cầu thế nào?
+## 3. How Is Selective Sync by Resource List Requested?
 
-Ví dụ CLI chọn một Deployment:
+Example CLI selecting a single Deployment:
 
 ```bash
 argocd app sync catalog-staging --resource apps:Deployment:catalog
 ```
 
-Khi cần phân biệt resource cùng tên ở những namespace khác nhau, dùng định danh namespace phù hợp với cú pháp lệnh:
+When distinguishing same-named resources across different namespaces, use the namespace identifier matching the command syntax:
 
 ```bash
 argocd app sync catalog-staging --resource apps:Deployment:catalog-staging/catalog
 ```
 
-Trong UI, người vận hành có thể chọn một phần resource khi chuẩn bị sync. Điều cần ghi nhận là danh sách thực sự được yêu cầu, không chỉ tên Application.
+In the UI, an operator can check a subset of resources when preparing a sync. What must be recorded is the exact list requested, not just the Application name.
 
-Selective sync theo phạm vi resource có giới hạn được tài liệu nêu rõ: không chạy hooks và không ghi thao tác đó vào deployment history để rollback từ entry tương ứng. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
+Selective sync by resource scope has documented limitations: it does not run hooks and does not record that action into deployment history for rolling back from a corresponding entry. [Selective Sync](https://argo-cd.readthedocs.io/en/stable/user-guide/selective_sync/).
 
-### Chọn một resource là một quyết định triển khai
+### Selecting One Resource Is a Deployment Decision
 
-Nếu chỉ chọn Deployment mà bỏ ConfigMap hoặc Service cần thay cùng phiên bản, thao tác có thể tạo trạng thái chuyển tiếp không đúng mục tiêu phát hành.
+If you select only a Deployment while leaving out a ConfigMap or Service that must change with the same release, the operation can create a transitional state that violates release goals.
 
-Trước khi chọn subset, cần biết resource được chọn có thể cập nhật độc lập hay không. Đây là trách nhiệm về phạm vi của operation, không phải lợi ích tự động có được từ việc ít API call hơn.
+Before choosing a subset, you must know whether the selected resource can be updated independently. That is a scope responsibility of the operation, not an automatic benefit gained from making fewer API calls.
 
-## 4. So sánh hook, history và trạng thái sau thao tác
+## 4. Comparing Hooks, History, and Post-Operation State
 
-Bảng dưới giả định operation toàn Application dùng strategy thông thường, không có lựa chọn khác chủ động bỏ hook:
+The table below assumes an Application-wide operation using standard strategy, without other options actively suppressing hooks:
 
-| Tiêu chí | Toàn Application với ApplyOutOfSyncOnly | Selective sync theo resource |
+| Criterion | Whole Application with `ApplyOutOfSyncOnly` | Selective Sync by Resource |
 |---|---|---|
-| Nguồn chọn resource apply | Kết quả diff cùng logic sync | Phạm vi người dùng chọn, kết hợp điều kiện khác |
-| Resource đã khớp | Có thể được bỏ qua ở bước apply | Chỉ xét trong phạm vi đã chọn |
-| Sync hooks | Vẫn được xét theo cơ chế hook | Không chạy theo semantics selective sync |
-| Deployment history | Được xử lý theo cơ chế history của sync đầy đủ | Thao tác subset không được ghi như bản triển khai đầy đủ |
-| Resource khác đang lệch | Vẫn thuộc phạm vi Application | Có thể còn lệch sau thao tác |
-| Kết luận thành công | Phải đọc operation và trạng thái sau đó | Chỉ chứng minh phạm vi được thực hiện |
+| Source deciding resources to apply | Diff results plus sync logic | User-selected scope, combined with other conditions |
+| Already-matching resources | Can be skipped at the apply step | Only considered if inside selected scope |
+| Sync hooks | Still evaluated per hook mechanism | Do not run per selective sync semantics |
+| Deployment history | Handled via full sync history mechanism | Subset action is not recorded as a full deployment |
+| Other out-of-sync resources | Still within Application scope | Can remain out of sync after the action |
+| Concluding success | Must read operation and subsequent state | Only proves the selected scope was executed |
 
-Trong controller hiện hành, cấu hình lọc theo diff và danh sách resource operation được xử lý qua những nhánh riêng. Điều kiện ghi history cũng xét phạm vi operation, kết quả và dry-run. [Sync operation implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
+In the current controller, diff-based filtering and the operation's resource list are handled through separate branches. History recording conditions also examine operation scope, outcome, and dry-run. [Sync operation implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/controller/sync.go).
 
-Không hứa mỗi lần gọi lệnh sẽ tạo một history entry mới có thể dùng mãi. Kết quả thao tác, giới hạn lưu history và cấu hình thực tế vẫn có ý nghĩa.
+Do not promise every command invocation creates a new history entry preserved forever. Operation outcome, history retention limits, and actual configuration still matter.
 
-### Những lựa chọn khác vẫn có thể đổi hành vi
+### Other Options Can Still Change Behavior
 
-Nếu thay strategy, chọn resource, dùng dry-run hoặc thay đổi cách chạy hook, phải đọc toàn bộ operation. Không lấy riêng một dòng ApplyOutOfSyncOnly để kết luận chắc chắn hook nào đã chạy.
+If you change strategy, select resources, use dry-run, or alter how hooks run, read the entire operation. Do not take a single `ApplyOutOfSyncOnly` line as certainty about which hooks ran.
 
-## 5. Bộ lọc dựa vào diff, không chỉ vào màu trên UI
+## 5. Filtering Relies on Diff, Not Just UI Colors
 
-Có thể dùng mô hình khái niệm:
+You can use this conceptual model:
 
 ```text
-Phạm vi Application / phạm vi resource được chọn
+Application scope / selected resource scope
         ↓
-Kết quả render và đối chiếu resource
+Render output and resource comparison
         ↓
-Bộ lọc apply theo trạng thái thay đổi khi option bật
+Apply filter by change status when option is enabled
         ↓
-Những bước sync còn lại theo hook, phase, wave và options
+Remaining sync steps per hooks, phases, waves, and options
 ```
 
-Trong sync engine hiện hành, resource thông thường có cả desired và live, được xác định không có thay đổi, có thể được bỏ khỏi những task cần apply. Hook, resource thiếu live hoặc task có đặc điểm khác không được hiểu như một resource bình thường đã khớp. [Bộ lọc resource theo diff](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+In the current sync engine, regular resources that have both desired and live states and are determined to have no changes can be omitted from tasks needing apply. Hooks, resources missing live state, or tasks with special traits are not treated identically to a normal matching resource. [Diff-based resource filter](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-Đây là lý do không nên mô tả tùy chọn thành “chỉ lấy đúng các dòng màu vàng trên màn hình rồi bỏ mọi thứ còn lại”. Operation có thêm cơ chế điều phối và tài nguyên đặc biệt.
+This is why the option should not be described as "take only the yellow lines on screen and skip everything else." Operations involve additional coordination and special resources.
 
-### Không biến Synced thành Healthy
+### Do Not Turn `Synced` into `Healthy`
 
-Synced mô tả kết quả so sánh. Một Deployment có cấu hình khớp vẫn có thể gặp lỗi runtime hoặc không sẵn sàng phục vụ.
+`Synced` describes a comparison result. A Deployment whose configuration matches can still hit runtime errors or fail to serve traffic.
 
-ApplyOutOfSyncOnly nhắm vào nhu cầu apply theo khác biệt cấu hình. Nó không phải chính sách khởi động lại mọi workload không khỏe và không sửa dependency ngoài cluster bằng cách tự động reapply những resource đã khớp.
+`ApplyOutOfSyncOnly` targets apply demand based on configuration differences. It is not a policy for restarting every unhealthy workload, nor does it fix out-of-cluster dependencies by automatically reapplying matching resources.
 
-## 6. Hook vẫn cần được thiết kế và quan sát
+## 6. Hooks Still Need Design and Observation
 
-Ví dụ Application có PostSync Job kiểm tra một tiêu chí triển khai. Khi dùng operation toàn Application với ApplyOutOfSyncOnly, việc resource thường không cần apply không tự khiến hook bị vô hiệu hóa.
+Suppose an Application has a `PostSync` Job verifying a deployment criterion. When running an Application-wide operation with `ApplyOutOfSyncOnly`, regular resources needing no apply do not automatically disable the hook.
 
-Những điều cần xác định:
+Things to determine:
 
-| Câu hỏi | Vì sao cần biết? |
+| Question | Why Know It? |
 |---|---|
-| Hook thuộc phase nào? | Xác định mốc nó được thực thi |
-| Hook có thể chạy nhiều lần không? | Một sync mới có thể lại xử lý hook |
-| Delete policy giữ log được bao lâu? | Job có thể được dọn sau thành công |
-| Hook đang kiểm tra tiêu chí gì? | Job thành công cần có ý nghĩa cụ thể |
-| Operation có chọn subset không? | Subset có semantics khác về hook |
+| Which phase does the hook belong to? | Identifies the milestone when it executes |
+| Can the hook run multiple times? | A new sync may process the hook again |
+| How long does the delete policy retain logs? | The Job may be cleaned up upon success |
+| What criterion is the hook checking? | A succeeded Job needs concrete meaning |
+| Does the operation select a subset? | Subsets have different hook semantics |
 
-Phases và waves điều phối những bước triển khai theo cấu hình. Đọc chúng cùng operation thay vì chỉ đếm số resource được apply. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Phases and waves coordinate deployment steps per configuration. Read them alongside the operation instead of merely counting applied resources. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-### Một số ít thay đổi vẫn có thể có công việc hook đáng kể
+### A Small Set of Changes Can Still Involve Significant Hook Work
 
-Nếu PreSync làm migration hoặc PostSync chạy kiểm thử dài, giảm apply resource thường chưa chắc làm tổng thời gian giảm nhiều. Cần đo phần công việc đang chiếm thời gian thật.
+If `PreSync` runs migrations or `PostSync` runs long test suites, reducing regular resource applies may not reduce total duration by much. Measure which work actually takes time.
 
-Hook phải có deadline, tiêu chí kết thúc và cách thu bằng chứng phù hợp. Tối ưu API writes không thay việc quản lý những công việc này.
+Hooks must have deadlines, completion criteria, and proper evidence collection. Optimizing API writes does not replace managing those tasks.
 
-## 7. ApplyOutOfSyncOnly không tự tắt pruning
+## 7. `ApplyOutOfSyncOnly` Does Not Automatically Disable Pruning
 
-Xóa resource không còn desired là một quyết định khác với bỏ qua apply resource đã khớp. Khi operation cho phép pruning, vẫn phải đánh giá tập tài nguyên có thể bị xóa.
+Deleting resources no longer in desired state is a separate decision from skipping applies for matching resources. When an operation allows pruning, you must still evaluate the set of resources eligible for deletion.
 
-Ví dụ:
+Example:
 
 ```text
-ConfigMap A: desired/live khớp → có thể bỏ apply
-ConfigMap B: desired/live khác → cần xử lý cập nhật
-ConfigMap C: live còn, desired không còn → đánh giá prune
+ConfigMap A: desired/live match → apply can be skipped
+ConfigMap B: desired/live differ → update processing needed
+ConfigMap C: live exists, desired gone → evaluate prune
 ```
 
-Không diễn giải tên ApplyOutOfSyncOnly thành “chỉ cập nhật, không xóa”. Kiểm tra `prune`, options bảo vệ từng resource, xác nhận, propagation và phạm vi operation riêng.
+Do not interpret the name `ApplyOutOfSyncOnly` as "update only, never delete." Check `prune`, per-resource protection options, confirmation, propagation, and operation scope separately.
 
-Một lượt preview sau review revision có thể dùng:
+A preview run after revision review might use:
 
 ```bash
 argocd app sync catalog-staging --apply-out-of-sync-only --prune --dry-run
 ```
 
-Đây là lệnh minh họa xem trước một operation có cho phép prune. Trước khi thực thi thật, cần hiểu cả phần cập nhật và phần xóa của đúng Application/môi trường.
+This is an illustrative command to preview an operation permitting prune. Before executing for real, understand both updates and deletions for that exact Application/environment.
 
-### Khi kết hợp với chọn resource
+### When Combined with Resource Selection
 
-Nếu đồng thời chọn subset và bật lọc theo diff, đừng kỳ vọng option mở rộng phạm vi trở lại toàn Application. Ý định chọn resource và điều kiện apply cần được đọc cùng nhau.
+If you both select a subset and enable diff-based filtering, do not expect the option to expand scope back to the whole Application. Resource selection intent and apply conditions must be read together.
 
-Phần còn lại ngoài phạm vi có thể vẫn OutOfSync. Sau thao tác, luôn đọc lại trạng thái Application tổng thể.
+Everything outside the selected scope can remain `OutOfSync`. After the action, always re-read the overall Application status.
 
-## 8. Tùy chọn làm tăng tầm quan trọng của cấu hình diff đúng
+## 8. The Option Increases the Importance of Accurate Diff Configuration
 
-Nếu hệ thống dùng kết quả diff để quyết định apply, những quy tắc bỏ qua khác biệt có ảnh hưởng tới tập resource được xem là cần cập nhật.
+When the system relies on diff results to decide applies, rules that ignore differences influence which resources are deemed needing updates.
 
-Ví dụ một field quan trọng bị ignore quá rộng có thể khiến resource trông như đã khớp theo quy tắc so sánh, dù người vận hành kỳ vọng nó được sửa.
+For example, an overly broad ignore rule on an important field can make a resource appear matching under comparison rules, even when operators expect it to be corrected.
 
-Khi điều tra “resource không được apply”, xem:
+When investigating "resource was not applied," inspect:
 
-- Desired manifest cuối cùng, gồm values và overrides.
-- Những đường dẫn ignoreDifferences của Application.
-- Cấu hình chuẩn hóa hoặc loại trừ ở cấp hệ thống.
-- Giá trị live và kết quả diff tại thời điểm operation.
-- Những lựa chọn như RespectIgnoreDifferences khi cần phân tích nội dung được gửi.
+- Final desired manifest, including values and overrides.
+- Application `ignoreDifferences` paths.
+- System-level normalization or exclusion configurations.
+- Live values and diff results at operation time.
+- Options such as `RespectIgnoreDifferences` when analyzing submitted contents.
 
-Argo CD hỗ trợ tùy biến diff theo field và manager; quy tắc nên có phạm vi cụ thể và lý do rõ. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
+Argo CD supports diff customization by field and manager; rules should have specific scope and clear justification. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/).
 
-### Một resource OutOfSync có thể chứa cả field bị ignore
+### An `OutOfSync` Resource May Still Contain Ignored Fields
 
-Nếu resource cần apply vì một field khác, phải tiếp tục đánh giá những field nào thực sự được gửi trong sync. Chỉ bật ApplyOutOfSyncOnly không tự diễn đạt toàn bộ ranh giới quản lý field.
+If a resource needs applying due to another field, you must still evaluate which fields are actually sent during sync. Enabling `ApplyOutOfSyncOnly` alone does not express the entire field management boundary.
 
-Bộ lọc ở cấp resource và chính sách ở cấp field là hai lớp cần phối hợp, đặc biệt khi HPA hoặc operator cùng ghi vào object.
+Resource-level filtering and field-level policy are two layers that must work together, especially when HPA or operators also write to the object.
 
-## 9. Lợi ích hiệu năng cần được đo ở đúng lớp
+## 9. Performance Gains Must Be Measured at the Right Layer
 
-Tùy chọn thường có ích khi nhiều object đã khớp nhưng operation thông thường vẫn apply chúng. Tuy vậy, hệ thống vẫn cần có dữ liệu nguồn và đối chiếu để nhận ra object nào khớp.
+This option helps most when many objects already match yet normal operations still apply them. However, the system still needs source data and comparison to recognize which objects match.
 
-Không mặc định nó loại bỏ toàn bộ chi phí render Helm/Kustomize, đọc repository, theo dõi cluster hoặc health assessment.
+Do not assume it eliminates all costs of Helm/Kustomize rendering, repository reading, cluster watching, or health assessment.
 
-| Phần việc | Câu hỏi đo lường |
+| Work Item | Measurement Question |
 |---|---|
-| Render và lấy nguồn | Có phải phần đang chậm nhất không? |
-| Diff/so sánh | Quy tắc và số lượng resource ảnh hưởng thế nào? |
-| Apply API writes | Số lần ghi có giảm khi ít resource thay đổi không? |
-| Hook | Có chiếm phần lớn thời gian operation không? |
-| Rollout/health | Resource thực sự cần đổi mất bao lâu để sẵn sàng? |
-| Lưu kết quả operation | Tập kết quả và dữ liệu trạng thái thay đổi thế nào? |
+| Rendering and source fetching | Is this currently the slowest part? |
+| Diff/comparison | How do rules and resource counts affect it? |
+| Apply API writes | Do write calls drop when few resources change? |
+| Hooks | Do they account for most of the operation time? |
+| Rollout/health | How long do resources that genuinely changed take to become ready? |
+| Operation state persistence | How do result sets and status data change? |
 
-So sánh những operation có workload và điều kiện tương đương. Ghi cả số resource, số resource thực sự đổi, revision, options và trạng thái cluster.
+Compare operations with equivalent workloads and conditions. Record total resource count, resources actually changed, revision, options, and cluster state.
 
-### Không dùng resourceVersion làm bằng chứng duy nhất
+### Do Not Use `resourceVersion` as Sole Proof
 
-Một resourceVersion không đổi chưa tự chứng minh không có request apply; request không làm đổi nội dung có thể có hành vi khác nhau tùy API và thao tác. ManagedFields timestamp hay thời gian file local cũng không phải bộ đếm đáng tin cậy cho mọi API writes.
+An unchanged `resourceVersion` does not automatically prove no apply request occurred; requests making no content changes can behave differently depending on the API and operation. `managedFields` timestamps or local file times are also not reliable counters for all API writes.
 
-Nếu cần chứng minh giảm request ghi, dùng dữ liệu audit/metrics/log phù hợp với quyền và hệ thống quan sát đã có, rồi đối chiếu định danh resource cùng khoảng thời gian operation.
+If you need to prove reduced write requests, use audit/metrics/log data matching existing permissions and observability tools, and correlate resource identities with operation time windows.
 
-## 10. Đọc operation để biết thao tác nào đã được yêu cầu
+## 10. Reading the Operation to Know What Action Was Requested
 
-Lệnh quan sát:
+Inspection commands:
 
 ```bash
 argocd app get catalog-staging --show-operation
@@ -248,39 +248,39 @@ argocd app get catalog-staging -o json
 argocd app history catalog-staging
 ```
 
-Các vùng dữ liệu hữu ích:
+Useful data fields:
 
-| Vị trí | Cần đọc |
+| Location | What to Read |
 |---|---|
-| `spec.syncPolicy.syncOptions` | Lựa chọn khai báo hiện tại |
-| `status.operationState.operation.sync.syncOptions` | Options của operation được ghi nhận |
-| `status.operationState.operation.sync.resources` | Phạm vi resource nếu được yêu cầu |
-| `status.operationState.syncResult.resources` | Kết quả resource/hook được ghi lại |
-| `status.operationState.phase/message` | Tiến trình hoặc kết quả chung |
-| `status.sync` và `status.health` | Trạng thái hiện tại sau thao tác |
-| `status.history` | Lịch sử triển khai còn được giữ |
+| `spec.syncPolicy.syncOptions` | Currently declared options |
+| `status.operationState.operation.sync.syncOptions` | Options recorded for the operation |
+| `status.operationState.operation.sync.resources` | Resource scope if requested |
+| `status.operationState.syncResult.resources` | Recorded resource/hook results |
+| `status.operationState.phase/message` | Overall progress or result |
+| `status.sync` and `status.health` | Current status after the action |
+| `status.history` | Retained deployment history |
 
-Ví dụ PowerShell:
+PowerShell example:
 
 ```powershell
 $appState = argocd app get catalog-staging -o json | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0) { throw 'Không đọc được Application' }
+if ($LASTEXITCODE -ne 0) { throw 'Could not read Application' }
 $appState.status.operationState.operation.sync
 $appState.status.operationState.syncResult.resources |
     Select-Object group, kind, namespace, name, syncPhase, status, hookType, hookPhase, message
 ```
 
-Đối chiếu schema và field có mặt trên phiên bản thực tế. Một dòng không có trong kết quả có thể do không thuộc scope, bị bỏ qua hoặc chưa đến bước xử lý; đọc operation trước khi kết luận lỗi.
+Cross-check schemas and fields present on your actual version. A missing entry in results may be out of scope, skipped, or not yet reached; read the operation before concluding an error.
 
-Giới hạn history là một lựa chọn lưu trữ của Application, không phải kho audit vô hạn. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+History limit is a retention setting on the Application, not an infinite audit log. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-## 11. Lab: ba ConfigMap và một PostSync hook
+## 11. Lab: Three ConfigMaps and One `PostSync` Hook
 
-Lab dùng Application riêng, namespace `gitops-filter-lab` đã tồn tại và repository bạn quản lý. Không bật automated sync để có thể so sánh từng lượt thao tác.
+The lab uses a dedicated Application, pre-existing namespace `gitops-filter-lab`, and a repository you control. Keep automated sync disabled so each run can be compared cleanly.
 
-### 11.1. Tạo nguồn ban đầu
+### 11.1. Create Initial Source
 
-Trong path `labs/apply-filter`, khai báo ba ConfigMap:
+In path `labs/apply-filter`, declare three ConfigMaps:
 
 ```yaml
 apiVersion: v1
@@ -308,7 +308,7 @@ data:
   release: lab-v1
 ```
 
-Thêm hook riêng:
+Add a dedicated hook:
 
 ```yaml
 apiVersion: batch/v1
@@ -335,9 +335,9 @@ spec:
             - echo observing-apply-filter; sleep 10; exit 0
 ```
 
-Hook chỉ giả lập thời gian quan sát, không chứng minh một tiêu chí nghiệp vụ. Thay image bằng artifact được phép của lab và ghim phù hợp nếu môi trường yêu cầu.
+The hook only simulates observation time and does not verify a business criterion. Replace the image with a lab-permitted artifact and pin appropriately if required by your environment.
 
-### 11.2. Application đầy đủ
+### 11.2. Complete Application
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -359,7 +359,7 @@ spec:
       - ApplyOutOfSyncOnly=true
 ```
 
-Thay repository, kiểm tra project/quyền và tạo Application theo mô hình lab. Commit nguồn ban đầu, review rồi sync:
+Replace the repository, check project/permissions, and create the Application following lab procedures. Commit the initial source, review, and sync:
 
 ```bash
 argocd app diff apply-filter-lab
@@ -368,11 +368,11 @@ argocd app get apply-filter-lab --show-operation
 argocd app history apply-filter-lab
 ```
 
-Xác nhận cả ba ConfigMap có `lab-v1`, hook được xử lý và operation thành công trước lượt tiếp theo.
+Confirm all three ConfigMaps have `lab-v1`, the hook was processed, and the operation succeeded before the next run.
 
-### 11.3. Chỉ đổi B rồi sync toàn Application
+### 11.3. Change Only B, Then Sync the Whole Application
 
-Trong Git, đổi `filter-b.data.release` thành `lab-v2`, giữ A và C. Commit và ghi SHA mới.
+In Git, change `filter-b.data.release` to `lab-v2`, keeping A and C unchanged. Commit and record the new SHA.
 
 ```bash
 argocd app get apply-filter-lab --refresh --show-operation
@@ -382,19 +382,19 @@ argocd app get apply-filter-lab --show-operation
 argocd app history apply-filter-lab
 ```
 
-Thu bằng chứng:
+Collect evidence:
 
-- Revision có thay đổi B đã được đọc.
-- B được cập nhật còn A/C vẫn ở nội dung ban đầu.
-- Operation không yêu cầu một resource subset.
-- PostSync hook vẫn được xử lý theo cấu hình.
-- History phản ánh cơ chế của sync đầy đủ thành công trong cấu hình lab.
+- The revision with the change to B was picked up.
+- B was updated while A/C retained their initial contents.
+- The operation did not request a resource subset.
+- The `PostSync` hook was still processed per configuration.
+- History reflects the mechanism of a successful full sync in the lab configuration.
 
-Nếu Job đã được dọn, đọc kết quả hook trong operation hoặc log đã thu khi nó chạy. Không dùng việc Job không còn để kết luận hook bị bỏ qua.
+If the Job has already been cleaned up, read the hook result in the operation or logs captured while it ran. Do not use the Job's absence to conclude the hook was skipped.
 
-### 11.4. Đổi A và C, nhưng chỉ chọn A
+### 11.4. Change A and C, Yet Select Only A
 
-Tạo commit mới đổi A và C thành `lab-v2`. Xác nhận cả hai resource đang lệch, ghi history trước thao tác rồi chạy:
+Create a new commit changing A and C to `lab-v2`. Confirm both resources are out of sync, record history before the action, and run:
 
 ```bash
 argocd app history apply-filter-lab
@@ -404,19 +404,19 @@ argocd app history apply-filter-lab
 kubectl get configmap filter-a filter-c -n gitops-filter-lab -o yaml
 ```
 
-Cần phân tích:
+Analyze:
 
-1. A đã cập nhật theo phạm vi được chọn chưa?
-2. C còn `lab-v1` dù desired đã là `lab-v2` không?
-3. Application còn OutOfSync ở resource nào?
-4. Hook có bị bỏ qua theo selective sync không?
-5. Có entry deployment history cho riêng thao tác subset này không?
+1. Was A updated per the selected scope?
+2. Does C still hold `lab-v1` even though desired is `lab-v2`?
+3. On which resource does the Application remain `OutOfSync`?
+4. Was the hook skipped per selective sync?
+5. Was a deployment history entry created specifically for this subset action?
 
-Option ApplyOutOfSyncOnly vẫn nằm trong Application, nhưng việc chọn A làm operation có scope riêng. Không dùng lựa chọn lọc theo diff để suy rằng C cũng được xử lý trong lượt đó.
+The `ApplyOutOfSyncOnly` option remains on the Application, yet selecting A gives the operation its own scope. Do not use the diff-filtering option to assume C was also processed in that run.
 
-### 11.5. Hoàn tất Application bằng một operation phù hợp
+### 11.5. Complete the Application with an Appropriate Operation
 
-Review lại toàn bộ diff rồi sync Application không chọn subset:
+Review the full diff again and sync the Application without selecting a subset:
 
 ```bash
 argocd app sync apply-filter-lab
@@ -424,40 +424,40 @@ argocd app get apply-filter-lab --show-operation
 kubectl get configmap filter-a filter-b filter-c -n gitops-filter-lab -o yaml
 ```
 
-Đối chiếu resource còn lệch, hook và trạng thái sau cùng. Ghi kết quả từng lượt riêng để nhìn rõ thao tác subset có thể thành công trong khi Application chưa hoàn tất desired.
+Compare remaining drifted resources, hooks, and final state. Record results for each run separately so it is clear a subset action can succeed while the Application has not yet completed desired state.
 
-## 12. Khi nào nên dùng từng cách?
+## 12. When Should Each Approach Be Used?
 
-| Mục tiêu | Hướng lựa chọn |
+| Goal | Direction to Choose |
 |---|---|
-| Đồng bộ Application lớn, phần lớn object không đổi | Đánh giá ApplyOutOfSyncOnly cùng dữ liệu đo |
-| Giữ quy trình hook của một lượt triển khai toàn app | Operation toàn app với options đã kiểm chứng |
-| Xử lý có chủ đích một resource độc lập | Selective sync sau đánh giá dependency |
-| Muốn bỏ qua một lỗi mà các resource khác phụ thuộc | Điều tra phụ thuộc trước khi chọn subset |
-| Muốn giảm render time nhưng apply vốn nhỏ | Tìm chi phí render/nguồn thay vì giả định option sẽ giải quyết |
-| Cần reapply resource đang khớp cho một mục tiêu cụ thể | Đánh giá tạm thay bộ lọc và thực hiện operation có phạm vi rõ |
-| Cần bảo đảm không xóa resource | Review prune/options và phạm vi riêng |
+| Sync a large Application where most objects are unchanged | Evaluate `ApplyOutOfSyncOnly` alongside measured data |
+| Keep hook workflow for an app-wide deployment run | Whole-app operation with verified options |
+| Intentionally handle an independent resource | Selective sync after dependency assessment |
+| Want to bypass an error that other resources depend on | Investigate dependencies before choosing a subset |
+| Want to reduce render time when apply is already small | Investigate render/source costs instead of assuming option fixes it |
+| Need to reapply matching resources for a specific goal | Evaluate temporarily toggling filter and run a clearly scoped operation |
+| Need to guarantee no resource deletion | Review prune/options and scope separately |
 
-Nếu tạm đổi lựa chọn persistent, cập nhật nguồn sở hữu và đọc cấu hình hiệu lực trước thao tác. Sau đó đưa policy về trạng thái mong muốn, có bản ghi lý do và kết quả.
+If temporarily changing persistent options, update the authoritative source and inspect effective config before acting. Afterward, return policy to the desired state with a record of reason and outcome.
 
-## 13. Những cách diễn giải dễ gây lỗi vận hành
+## 13. Interpretations That Easily Cause Operational Errors
 
-| Diễn giải vội | Cách kiểm tra đúng |
+| Hasty Interpretation | Proper Way to Check |
 |---|---|
-| ApplyOutOfSyncOnly chính là chọn một resource | Đọc scope operation và nguồn bộ lọc |
-| Bật option thì hooks sẽ không chạy | Xem strategy/scope và kết quả hook |
-| Resource subset có history như deploy đầy đủ | Kiểm tra giới hạn selective sync |
-| Operation chọn A thành công nên app đã xong | Đọc resource khác còn lệch |
-| Ít dòng kết quả nghĩa controller bị lỗi | Kiểm tra resource bị lọc hoặc ngoài scope |
-| Option tự bảo vệ khỏi prune | Đọc pruning riêng |
-| Resource Synced chắc chắn đang phục vụ tốt | Đọc health và phép thử phù hợp |
-| Bỏ qua diff ở một field luôn ngăn field đó bị ghi | Xem nội dung sync của resource khi field khác thay đổi |
-| API writes giảm nghĩa render cũng giảm tương đương | Đo riêng từng phần công việc |
+| `ApplyOutOfSyncOnly` is the same as selecting one resource | Read operation scope and filter source |
+| Enabling the option stops hooks from running | Inspect strategy/scope and hook results |
+| Resource subset creates history like full deploy | Check selective sync limitations |
+| Operation selecting A succeeded so app is finished | Check other resources still out of sync |
+| Fewer result lines mean the controller failed | Check resources filtered out or out of scope |
+| Option automatically protects against prune | Check pruning separately |
+| `Synced` resource is definitely serving well | Check health and appropriate probes |
+| Ignoring diff on a field always prevents writing it | Inspect sync payload when another field changes |
+| Fewer API writes mean render dropped proportionally | Measure each stage of work separately |
 
-Khi một kiểm tra nghiệp vụ chỉ nằm trong hook, thao tác subset sẽ cần quyết định rõ về cách xác nhận kết quả. Đừng mô tả việc bỏ hook là đã thực hiện cùng quy trình triển khai nhưng nhanh hơn.
+When a business check lives only in a hook, a subset action requires an explicit decision on how to verify the outcome. Do not describe skipping hooks as having performed the same deployment workflow faster.
 
-## 14. Kết quả cần đạt khi dùng bộ lọc apply
+## 14. Outcomes to Achieve When Using Apply Filtering
 
-Bạn nên giải thích được resource nào thuộc phạm vi operation, resource nào được bỏ apply vì đã khớp, hook nào được xử lý và phần desired nào còn chưa hoàn tất sau thao tác.
+You should be able to explain which resources were in operation scope, which resources skipped apply because they already matched, which hooks were processed, and which portions of desired state remain incomplete after the action.
 
-ApplyOutOfSyncOnly giúp giảm công việc apply trong một quy trình đồng bộ đã xác định. Selective sync thể hiện quyết định thu hẹp phạm vi triển khai. Khi ghi rõ hai ý định và kiểm chứng bằng operation, history cùng trạng thái live, việc tối ưu vẫn giữ được khả năng truy vết của GitOps.
+`ApplyOutOfSyncOnly` reduces apply work within a defined sync workflow. Selective sync expresses a decision to narrow deployment scope. When both intents are explicitly documented and verified via operation, history, and live state, optimization still preserves GitOps traceability.

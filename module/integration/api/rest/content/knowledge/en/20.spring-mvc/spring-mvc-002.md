@@ -1,93 +1,93 @@
-# Chọn Java, Spring Boot và thư viện tương thích
+# Choosing Compatible Java, Spring Boot, and Libraries
 
-## 1. Chọn nền tảng trước khi viết REST controller
+## 1. Choose the Platform Before Writing a REST Controller
 
-Một REST API có thể chạy tốt trên máy phát triển nhưng lỗi khi lên production chỉ vì các thành phần không tương thích: Java compiler dùng phiên bản mới hơn JVM triển khai, Spring Boot và Spring Framework bị ép về hai dòng khác nhau, thư viện dùng namespace javax.servlet cũ trong ứng dụng Jakarta, hoặc OpenAPI UI không hỗ trợ phiên bản Spring mới.
+A REST API may run fine on a developer machine yet fail in production simply due to incompatible components: the Java compiler targets a newer version than the deployment JVM, Spring Boot and Spring Framework are forced onto two mismatched lines, a library uses the old `javax.servlet` namespace inside a Jakarta app, or the OpenAPI UI does not support the new Spring version.
 
-Trong module **INTEGRATION_API_REST**, mục tiêu là xây dựng API theo resource, URI, phương thức và status HTTP; sau đó triển khai phân trang, cache, idempotency, OpenAPI, authentication/authorization, lỗi và kiểm thử bằng Java/Spring. **Chọn phiên bản đúng** giúp các tính năng này vận hành nhất quán, nhận được bản vá bảo mật và có lộ trình nâng cấp.
+In the **INTEGRATION_API_REST** module, the goal is to build APIs around resources, URIs, HTTP methods and statuses; then implement pagination, caching, idempotency, OpenAPI, authentication/authorization, error handling, and testing with Java/Spring. **Choosing the right versions** ensures these capabilities work consistently, receive security patches, and have a clear upgrade path.
 
-Bài học tập trung vào **cách lựa chọn và kiểm chứng tương thích**, không quảng cáo một phiên bản là mới nhất cho mọi thời điểm. Các bản phát hành, yêu cầu JDK và thời hạn hỗ trợ thay đổi; trước khi tạo dự án thực tế cần đối chiếu tài liệu chính thức và ma trận hỗ trợ của **đúng bản patch** đã chọn.
+This lesson focuses on **how to select and verify compatibility**, rather than promoting a single version as the latest for all times. Releases, JDK requirements, and support windows change; before creating a real project, check the official documentation and support matrix for the **exact patch version** selected.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **Java language level, JDK build, JVM runtime, Spring Boot, Spring Framework, Jakarta APIs, Servlet container và thư viện bổ sung**.
-2. Lập ma trận chọn Java LTS, Spring Boot và starter phù hợp với nhu cầu REST API.
-3. Dùng **dependency management/BOM** để tránh trộn các phiên bản transitive tùy tiện.
-4. Nhận biết rủi ro khi nâng cấp Boot major, đặc biệt chuyển từ javax sang jakarta và thay đổi API bảo mật.
-5. Dùng Java/Spring, HTTP, OpenAPI, kiểm thử và bảo mật để chứng minh lựa chọn thực sự chạy đúng.
-6. Thiết lập checklist nâng cấp, phát hiện CVE, kiểm tra runtime và chuẩn bị rollback.
+1. Distinguish **Java language level, JDK build, JVM runtime, Spring Boot, Spring Framework, Jakarta APIs, Servlet container, and additional libraries**.
+2. Build a decision matrix for choosing Java LTS, Spring Boot, and starters suited to REST API needs.
+3. Use **dependency management/BOM** to avoid arbitrarily mixing transitive versions.
+4. Recognize risks when upgrading Boot major versions, especially migrating from `javax` to `jakarta` and security API changes.
+5. Use Java/Spring, HTTP, OpenAPI, tests, and security checks to prove the chosen stack actually works properly.
+6. Establish an upgrade checklist covering CVE detection, runtime verification, and rollback readiness.
 
-> **Nguyên tắc cốt lõi:** Đừng “chọn từng JAR mới nhất” rồi hy vọng chúng hoạt động cùng nhau. Hãy chọn **một platform được hỗ trợ**, để BOM của platform quản lý các thư viện liên quan, chỉ override khi có lý do và bằng chứng kiểm thử.
+> **Core principle:** Do not "pick the latest of every JAR" and hope they work together. Choose **one supported platform**, let the platform's BOM manage related libraries, and override only with justification and test evidence.
 
-## 2. Bản đồ tương thích: những lớp khác nhau trong một ứng dụng Spring
+## 2. Compatibility Map: The Different Layers in a Spring Application
 
 ~~~mermaid
 flowchart TD
-    A[REST contract: URI, HTTP, JSON, security] --> B[Ứng dụng Java và Spring MVC]
+    A[REST contract: URI, HTTP, JSON, security] --> B[Java application and Spring MVC]
     B --> C[Spring Boot: starters, auto-configuration, BOM]
-    C --> D[Spring Framework và Spring Security]
+    C --> D[Spring Framework and Spring Security]
     D --> E[Jakarta Servlet / Validation / Persistence APIs]
     E --> F[Servlet container, JSON mapper, ORM, database driver]
-    F --> G[JDK để build và JVM chạy ứng dụng]
+    F --> G[JDK to build and JVM to run the application]
     G --> H[OS/container image, CPU architecture, TLS]
 ~~~
 
-Sơ đồ trên biểu diễn các lớp phụ thuộc **logic**; thực tế mỗi thư viện có dependency graph riêng và không phải tất cả nằm trên một đường thẳng. Khi một lớp đổi major, những lớp liên quan có thể cần đổi theo.
+The diagram illustrates **logical** dependency layers; in practice, each library has its own dependency graph and not everything sits on a single straight line. When one layer changes major versions, adjacent layers may need to change alongside it.
 
-| Lớp | Quyết định cụ thể | Ví dụ rủi ro |
+| Layer | Concrete Decision | Example Risk |
 |---|---|---|
-| **JDK / language level** | Java 17, 21, 25 LTS hoặc bản được tổ chức hỗ trợ | Dùng cú pháp Java 21 nhưng compiler cấu hình release 17 |
-| **Runtime JVM** | JDK/JRE image và vendor, cùng nền tảng CPU/OS | Build class Java 21, deploy JVM 17 → UnsupportedClassVersionError |
-| **Spring Boot** | Dòng major/minor/patch và thời hạn hỗ trợ | Auto-configuration/starter thay đổi giữa major |
-| **Spring Framework** | Dòng được Boot quản lý | Override thủ công gây NoSuchMethodError |
-| **Servlet stack** | Spring MVC + embedded Tomcat/Jetty được hỗ trợ | Thư viện filter dùng javax.servlet trong stack Jakarta |
-| **Validation/JPA** | jakarta.validation, jakarta.persistence và provider | Annotation cũ không được nhận hoặc provider lệch API |
-| **Security** | Spring Security + OAuth2 Resource Server nếu cần | DSL/filter chain khác, token được parse nhưng không kiểm quyền |
-| **OpenAPI** | Bộ sinh tài liệu/UI hỗ trợ Boot/Framework thực tế | App khởi động nhưng /v3/api-docs lỗi runtime |
-| **Driver/migration** | JDBC driver, Flyway/Liquibase theo DB thực | Driver không hỗ trợ DB hoặc schema migration mới |
-| **Build/deploy** | Gradle/Maven, plugin, container image và TLS | Build plugin không chạy với JDK/Gradle đã chọn |
+| **JDK / language level** | Java 17, 21, 25 LTS or organization-supported release | Using Java 21 syntax when compiler is configured with release 17 |
+| **Runtime JVM** | JDK/JRE image and vendor, plus CPU/OS platform | Building Java 21 classes, deploying to JVM 17 → `UnsupportedClassVersionError` |
+| **Spring Boot** | Major/minor/patch line and support lifecycle | Auto-configuration/starters change between major versions |
+| **Spring Framework** | Line managed by Boot | Manual override causes `NoSuchMethodError` |
+| **Servlet stack** | Spring MVC + supported embedded Tomcat/Jetty | Filter library uses `javax.servlet` on a Jakarta stack |
+| **Validation/JPA** | `jakarta.validation`, `jakarta.persistence` and provider | Old annotations ignored or provider API mismatch |
+| **Security** | Spring Security + OAuth2 Resource Server if needed | DSL/filter chain differences; token parsed but permissions not checked |
+| **OpenAPI** | Docs/UI generator supporting actual Boot/Framework | App starts but `/v3/api-docs` fails at runtime |
+| **Driver/migration** | JDBC driver, Flyway/Liquibase matching actual DB | Driver lacks support for new DB or schema migration version |
+| **Build/deploy** | Gradle/Maven, plugins, container image, and TLS | Build plugin fails with chosen JDK/Gradle |
 
-**API hoạt động ở tầng HTTP** không chỉ phụ thuộc phiên bản Spring MVC. Hợp đồng HTTP còn phụ thuộc message converters, JSON mapping, security filters, proxy và persistence.
+**APIs operating at the HTTP layer** depend on more than just the Spring MVC version. The HTTP contract also depends on message converters, JSON mapping, security filters, proxies, and persistence.
 
-### 2.1. Java source, bytecode và JVM runtime
+### 2.1. Java Source, Bytecode, and JVM Runtime
 
-**JDK build** biên dịch và chạy test; **--release 21** giới hạn Java API và bytecode ở mức Java 21; **JVM production** phải đọc được bytecode ấy (JVM 17 không chạy được class Java 21). Dù JVM load được class, vẫn phải kiểm chứng thư viện, driver, agent và Spring Boot hỗ trợ Java đích.
+**Build JDK** compiles and runs tests; **`--release 21`** constrains Java APIs and bytecode to Java 21; **production JVM** must be able to load that bytecode (JVM 17 cannot run Java 21 classes). Even when the JVM loads the classes, you must still verify that libraries, drivers, agents, and Spring Boot support the target Java version.
 
-### 2.2. Chọn Java LTS như thế nào?
+### 2.2. How to Choose a Java LTS?
 
-Java 17, 21 và 25 là các mốc LTS cần cân nhắc theo **support policy tại ngày chọn**. Xem minimum Java của Boot, chọn LTS được vendor/tổ chức hỗ trợ, kiểm thư viện/driver/agent/build tool và pin image runtime; CI phải test trên **Java major của production**. Java mới hơn chưa chắc là lựa chọn tốt khi một thành phần quan trọng chưa tương thích.
+Java 17, 21, and 25 are LTS milestones to evaluate against the **support policy at the date of selection**. Check Boot's minimum Java requirement, pick an LTS supported by your vendor/organization, verify libraries/drivers/agents/build tools, and pin the runtime image; CI must test on the **production Java major version**. A newer Java version is not necessarily better if a critical component is not yet compatible.
 
-## 3. Spring Boot, Spring Framework và Jakarta: chọn theo một dòng hỗ trợ
+## 3. Spring Boot, Spring Framework, and Jakarta: Pick One Supported Line
 
-### 3.1. Boot không chỉ là một thư viện web
+### 3.1. Boot Is More Than a Web Library
 
-Spring Boot cung cấp **starter dependencies**, auto-configuration, dependency management, cơ chế externalized configuration, server tích hợp, Actuator và tích hợp kiểm thử. Spring MVC là phần của Spring Framework cho request mapping, binding, validation, exception handling, message conversion và HTTP response.
+Spring Boot provides **starter dependencies**, auto-configuration, dependency management, externalized configuration, embedded servers, Actuator, and test integration. Spring MVC is the part of Spring Framework handling request mapping, binding, validation, exception handling, message conversion, and HTTP responses.
 
-Chẳng hạn:
+For example:
 
 ~~~text
 Spring Boot starter web
     -> Spring MVC
     -> Spring Framework core/context/web
     -> JSON serializer
-    -> Servlet container tích hợp
+    -> Embedded Servlet container
 ~~~
 
-**Không tự chọn riêng Spring Framework 6.x/7.x theo trực giác** khi đang dùng một Spring Boot đã quản lý nó. Phiên bản Framework, Security, Jackson, servlet engine và các starter có quan hệ tương thích cần được Boot BOM khóa lại.
+**Do not pick Spring Framework 6.x/7.x independently by intuition** when using a Spring Boot release that manages it. Framework, Security, Jackson, servlet engine, and starter versions have compatibility relationships that should remain locked by the Boot BOM.
 
-### 3.2. Các ranh giới major cần hiểu
+### 3.2. Major Boundaries to Understand
 
-| Hệ sinh thái | Nhận diện | Hậu quả khi chọn hoặc nâng cấp |
+| Ecosystem | Identification | Impact When Choosing or Upgrading |
 |---|---|---|
-| **Spring Boot 2.x / Spring Framework 5.x** | Thường gắn với các API Java EE cũ dùng javax.servlet / javax.validation | Không copy nguyên dependency cũ sang dự án Jakarta mới |
-| **Spring Boot 3.x / Spring Framework 6.x** | Java 17 trở lên làm nền; dùng namespace Jakarta EE ở các phần chuyển đổi | Cần jakarta.servlet.*, jakarta.validation.*, jakarta.persistence.* |
-| **Spring Boot 4.x / Spring Framework 7.x** | Thế hệ major tiếp theo, có thay đổi về module/starter/auto-configuration | Đọc migration guide và ma trận tương thích **của đúng bản** trước khi áp dụng |
+| **Spring Boot 2.x / Spring Framework 5.x** | Typically tied to older Java EE APIs using `javax.servlet` / `javax.validation` | Do not copy legacy dependencies verbatim into a new Jakarta project |
+| **Spring Boot 3.x / Spring Framework 6.x** | Java 17+ baseline; uses Jakarta EE namespaces for migrated APIs | Requires `jakarta.servlet.*`, `jakarta.validation.*`, `jakarta.persistence.*` |
+| **Spring Boot 4.x / Spring Framework 7.x** | Next major generation with module/starter/auto-configuration changes | Read the migration guide and compatibility matrix **of the exact version** before adopting |
 
-Bảng là **bản đồ xu hướng major**, không phải danh sách patch hiện hành hoặc cam kết rằng mọi thư viện hỗ trợ mọi JVM mới. Khi chọn bản cụ thể, kiểm chứng tại **System Requirements, Dependency Versions, release notes, migration guide và security support policy** của bản ấy.
+This table is a **major-trend map**, not a list of current patches or a promise that every library supports every new JVM. When choosing a specific release, verify against its **System Requirements, Dependency Versions, release notes, migration guide, and security support policy**.
 
-### 3.3. Bẫy javax → jakarta
+### 3.3. The `javax` → `jakarta` Pitfall
 
-Trong ứng dụng Spring Boot 3.x/Jakarta:
+In a Spring Boot 3.x/Jakarta application:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -96,7 +96,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.persistence.Entity;
 ~~~
 
-Các import cũ tương ứng:
+The corresponding legacy imports:
 
 ~~~java
 import javax.servlet.http.HttpServletRequest;
@@ -104,50 +104,50 @@ import javax.validation.Valid;
 import javax.persistence.Entity;
 ~~~
 
-không tương thích trực tiếp với API Jakarta mà Spring Framework hiện đại sử dụng. **Không đổi toàn bộ chuỗi javax thành jakarta một cách máy móc**: javax.crypto, javax.net, javax.sql và nhiều package Java SE vẫn giữ tên javax. Phải phân biệt API đã chuyển namespace theo Jakarta EE với API thuộc Java SE.
+are not directly compatible with the Jakarta APIs used by modern Spring Framework. **Do not mechanically replace every `javax` string with `jakarta`**: `javax.crypto`, `javax.net`, `javax.sql`, and many Java SE packages keep the `javax` name. Distinguish APIs whose namespace moved under Jakarta EE from Java SE packages.
 
-Rủi ro còn ở **thư viện transitively kéo API cũ**, annotation từ plugin code generation, Servlet filter, JPA entity listener và converter của đối tác. Khi nâng Boot major, kiểm tra imports trong **mã nguồn lẫn dependencies**.
+Risk also hides in **libraries transitively pulling old APIs**, annotations from code-generation plugins, Servlet filters, JPA entity listeners, and third-party converters. When upgrading Boot majors, inspect imports across **both source code and dependencies**.
 
-### 3.4. Quyết định một baseline thay vì “phiên bản mới nhất”
+### 3.4. Lock a Baseline Instead of "Latest Version"
 
-Chốt baseline theo **một bảng quyết định có bằng chứng**: Java LTS được Boot hỗ trợ; Boot minor/patch còn vòng đời; MVC/Servlet stack; Security/Jakarta/ORM từ BOM; driver đúng DB; công cụ OpenAPI theo compatibility matrix; wrapper và container image được pin. Ghi **ngày đánh giá, owner, phiên bản được duyệt và ngày rà soát lại**; bản đang hỗ trợ hôm nay có thể hết vòng đời trước khi hệ thống kết thúc vận hành.
+Establish a baseline using **an evidence-backed decision table**: a Boot-supported Java LTS; a Boot minor/patch within its support lifecycle; MVC/Servlet stack; Security/Jakarta/ORM from the BOM; a DB-matched driver; OpenAPI tooling per its compatibility matrix; and pinned wrapper and container images. Record the **evaluation date, owner, approved versions, and review date**; a version supported today may reach end-of-life before the system stops operating.
 
-## 4. Chọn Spring starters theo những năng lực API cần thật sự
+## 4. Choosing Spring Starters Based on Actual API Needs
 
-| Nhu cầu | Starter hoặc thành phần nên cân nhắc | Ghi chú |
+| Need | Starter or Component to Consider | Notes |
 |---|---|---|
-| REST API đồng bộ dùng Servlet | spring-boot-starter-web hoặc starter MVC tương ứng theo dòng Boot | Request mapping, JSON, embedded servlet engine |
-| Bean Validation | spring-boot-starter-validation | Jakarta Validation cho DTO, cần thêm invariant nghiệp vụ |
-| Authentication/authorization | spring-boot-starter-security | Khởi tạo security chain; phải cấu hình policy thực |
-| JWT Bearer Resource Server | spring-boot-starter-oauth2-resource-server | Kiểm token, issuer/audience/scope và phân quyền resource |
-| Monitoring/health | spring-boot-starter-actuator | Giới hạn actuator endpoints và quyền |
-| JPA/ORM | spring-boot-starter-data-jpa | Phù hợp entity/transaction, cảnh giác N+1 |
-| JDBC | spring-boot-starter-jdbc | SQL trực tiếp, phù hợp các query/transaction tùy biến |
-| Schema migration | Flyway hoặc Liquibase tương thích | Không chạy thay đổi schema tùy tiện lúc bootstrap |
-| Cache | spring-boot-starter-cache + provider được hỗ trợ | Cache HTTP khác application cache |
-| Testing | spring-boot-starter-test, spring-security-test | JUnit, MockMvc, security tests |
-| PostgreSQL | org.postgresql:postgresql | Driver phải phù hợp Java và DB đang dùng |
-| OpenAPI docs | springdoc-openapi hoặc công cụ khác đúng major | Kiểm compatibility với Boot/Spring Framework |
+| Synchronous REST API using Servlet | `spring-boot-starter-web` or matching MVC starter for the Boot line | Request mapping, JSON, embedded servlet engine |
+| Bean Validation | `spring-boot-starter-validation` | Jakarta Validation for DTOs; still add business invariants |
+| Authentication/authorization | `spring-boot-starter-security` | Initializes security chain; must configure actual policy |
+| JWT Bearer Resource Server | `spring-boot-starter-oauth2-resource-server` | Verifies token, issuer/audience/scope, and resource permissions |
+| Monitoring/health | `spring-boot-starter-actuator` | Restrict actuator endpoints and access |
+| JPA/ORM | `spring-boot-starter-data-jpa` | Good for entities/transactions; watch for N+1 |
+| JDBC | `spring-boot-starter-jdbc` | Direct SQL, suited for custom queries/transactions |
+| Schema migration | Compatible Flyway or Liquibase | Never run ad-hoc schema changes at bootstrap |
+| Cache | `spring-boot-starter-cache` + supported provider | Application cache differs from HTTP caching |
+| Testing | `spring-boot-starter-test`, `spring-security-test` | JUnit, MockMvc, security tests |
+| PostgreSQL | `org.postgresql:postgresql` | Driver must match Java and target DB version |
+| OpenAPI docs | `springdoc-openapi` or compatible tool for the major line | Check compatibility with Boot/Spring Framework |
 
-**Tên starter và cách tách module có thể thay đổi khi lên major Boot mới**: coi bảng là bản đồ chức năng và tra danh sách starter của dòng đã chọn, không copy nguyên dependencies từ một tutorial dùng bản khác.
+**Starter names and module splits can change across major Boot upgrades**: treat this table as a capability map and consult the starter list for your selected release line rather than copying dependencies verbatim from a tutorial targeting another version.
 
-### 4.1. Spring MVC hay WebFlux?
+### 4.1. Spring MVC or WebFlux?
 
-**Spring MVC** hợp với REST API dùng JDBC/JPA và blocking I/O; **WebFlux** dành cho đường xử lý được thiết kế non-blocking. Đừng đổi sang reactive chỉ vì nhiều kết nối nhưng vẫn gọi JDBC trên event loop. Quyết định theo workload, driver, đội ngũ và load tests; MVC vẫn có thể dùng HTTP client để gọi dịch vụ khác.
+**Spring MVC** fits REST APIs using JDBC/JPA and blocking I/O; **WebFlux** is meant for execution paths designed as non-blocking. Do not switch to reactive merely for high connection counts if you still call JDBC on the event loop. Decide based on workload, drivers, team familiarity, and load tests; MVC can still use HTTP clients to call external services.
 
-### 4.2. Tránh kéo cả hai web stack khi không cần
+### 4.2. Avoid Pulling Both Web Stacks Unintentionally
 
-Các starter MVC/WebFlux có thể cùng xuất hiện do dependency transitively. **Xem dependency graph** và chọn kiến trúc server có chủ đích, không để classpath quyết định vô tình.
+MVC and WebFlux starters can both appear via transitive dependencies. **Inspect the dependency graph** and choose the server architecture deliberately rather than letting the classpath decide by accident.
 
-### 4.3. Security là yêu cầu của nghiệp vụ, không phải một starter “xong việc”
+### 4.3. Security Is a Business Requirement, Not a "Drop-in" Starter
 
-Thêm spring-boot-starter-security **không tự cấu hình JWT/tenant authorization**. GET /api/orders/ord-741 phải xác minh bearer token và quyền đọc chính đơn ấy. Filter chain xử lý authentication/scope, còn service/repository thực thi resource-level ACL; không tin tenantId client gửi hoặc ID khó đoán.
+Adding `spring-boot-starter-security` **does not automatically configure JWT/tenant authorization**. `GET /api/orders/ord-741` must verify the bearer token and permission to read that specific order. The filter chain handles authentication/scopes, while the service/repository enforces resource-level ACLs; never trust a client-supplied `tenantId` or rely on hard-to-guess IDs.
 
-## 5. Dependency management và BOM: khóa một tập thư viện đã được kiểm thử
+## 5. Dependency Management and BOM: Locking a Tested Library Set
 
-### 5.1. Vì sao BOM quan trọng?
+### 5.1. Why Does the BOM Matter?
 
-Giả sử một thành viên thêm:
+Suppose a team member adds:
 
 ~~~text
 spring-boot-starter-web      -> Spring MVC, Jackson, Tomcat...
@@ -156,16 +156,16 @@ spring-boot-starter-data-jpa -> Spring Data, Hibernate, JDBC...
 springdoc-openapi            -> Spring MVC introspection...
 ~~~
 
-Các thư viện kéo theo nhiều dependency khác nhau. Nếu tự gắn phiên bản mới nhất cho Spring Framework, Security hoặc Jackson mà không kiểm tra, bạn có thể tạo ra graph **biên dịch được nhưng lỗi runtime**, ví dụ NoSuchMethodError, ClassNotFoundException, LinkageError hoặc thay đổi serialization.
+Libraries pull in many transitive dependencies. If you manually pin the newest Spring Framework, Security, or Jackson without verification, you can create a graph that **compiles but fails at runtime** with `NoSuchMethodError`, `ClassNotFoundException`, `LinkageError`, or altered serialization behavior.
 
-**BOM (Bill of Materials)** định nghĩa phiên bản tương thích cho một nhóm dependencies. Spring Boot cung cấp **spring-boot-dependencies**; khi dùng đúng cơ chế dependency management, phần lớn dependencies Spring và thư viện thông dụng **không cần tự khai version**. Một dependency ngoài BOM vẫn cần version rõ và kiểm tra ma trận tương thích riêng.
+A **BOM (Bill of Materials)** defines compatible versions for a group of dependencies. Spring Boot provides **`spring-boot-dependencies`**; when dependency management is used properly, most Spring dependencies and common libraries **need no explicit version**. Dependencies outside the BOM still require explicit versions and their own compatibility checks.
 
-### 5.2. Ví dụ Gradle Kotlin DSL cho một baseline minh họa
+### 5.2. Illustrative Gradle Kotlin DSL Example for a Baseline
 
-Đoạn sau sử dụng **Java 21 và Spring Boot 3.5.0 như một ví dụ lịch sử cụ thể**, **không khẳng định đó là lựa chọn mới nhất hoặc còn được hỗ trợ tại ngày triển khai**. Trước khi dùng cho dự án thực, thay bằng **bản patch còn được hỗ trợ** đã kiểm tra với JDK, plugin và toàn bộ dependencies.
+The snippet below uses **Java 21 and Spring Boot 3.5.0 as a concrete historical example**, **without claiming it is the latest or still supported at deployment time**. Before using in a real project, replace with a **currently supported patch version** verified against your JDK, plugins, and full dependency set.
 
 ~~~kotlin
-// build.gradle.kts — ví dụ baseline đã cố định version để học
+// build.gradle.kts — illustrative version-pinned baseline for study
 plugins {
     java
     id("org.springframework.boot") version "3.5.0"
@@ -178,7 +178,7 @@ java {
 }
 
 dependencies {
-    // Native Gradle BOM; không cần tự ép version cho starter của Boot.
+    // Native Gradle BOM; no need to force versions on Boot starters.
     implementation(platform(
         org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES
     ))
@@ -203,21 +203,21 @@ tasks.withType<Test> {
 }
 ~~~
 
-**Chú thích:**
+**Notes:**
 
-- Plugin được pin; Java Toolchains chọn JDK build/test nhưng **production JVM** cũng phải phù hợp.
-- BOM quản lý Spring/Jackson/Hibernate/Security; với Maven dùng **spring-boot-starter-parent** hoặc BOM qua dependencyManagement.
-- Thêm OpenAPI generator, Flyway và Testcontainers theo **compatibility matrix** của bản Boot/DB đã chọn; đừng tự áp version của tutorial khác.
+- Plugins are pinned; Java Toolchains pick the build/test JDK, but the **production JVM** must also match.
+- The BOM manages Spring/Jackson/Hibernate/Security; in Maven, use **`spring-boot-starter-parent`** or import the BOM via `dependencyManagement`.
+- Add OpenAPI generators, Flyway, and Testcontainers according to the **compatibility matrix** of your chosen Boot/DB versions; do not copy versions blindly from another tutorial.
 
-Để build tái lập, pin **Gradle Wrapper, dependency/plugin versions, JDK/container image** và dùng repositories đáng tin; không dùng version ranges động trong production.
+For reproducible builds, pin the **Gradle Wrapper, dependency/plugin versions, and JDK/container image**, and use trusted repositories; never use dynamic version ranges in production.
 
-### 5.3. Version override là quyết định ngoại lệ
+### 5.3. Version Overrides Are an Exceptional Decision
 
-Khi gặp CVE, **ưu tiên bản Boot/BOM patch đã vá lỗi**. Nếu buộc override, xác minh advisory áp dụng, ghi version/owner/thời hạn, xem dependency graph và chạy regression tests; quay về BOM khi có bản vá chuẩn. Đặc biệt, không tự nâng riêng Spring Framework core và một module con mà bỏ qua tương thích với Boot/Security.
+When facing a CVE, **prefer a patched Boot/BOM release**. If an override is unavoidable, verify that the advisory actually applies, record the version/owner/expiry, inspect the dependency graph, and run regression tests; revert to the BOM once an official patch lands. In particular, never upgrade Spring Framework core or a single submodule independently while ignoring Boot/Security compatibility.
 
-### 5.4. Điều tra dependency graph
+### 5.4. Inspecting the Dependency Graph
 
-Ví dụ với dự án Gradle (lệnh chỉ để người học tham khảo, không thực thi trong bài):
+Example for a Gradle project (commands are for reference, not executed in this lesson):
 
 ~~~bash
 ./gradlew --version
@@ -230,58 +230,58 @@ Ví dụ với dự án Gradle (lệnh chỉ để người học tham khảo, k
   --configuration runtimeClasspath
 ~~~
 
-Đối với Maven, các lệnh tương tự có thể dùng **mvn dependency:tree** và **mvn help:effective-pom**. Cần xác định **version thực sự được resolve**, không chỉ version ghi ở dependency trực tiếp. Theo dõi cả dependency scope, duplicate libraries và dependency được đóng gói bên trong một vendor JAR.
+For Maven, equivalent commands include **`mvn dependency:tree`** and **`mvn help:effective-pom`**. Identify the **actually resolved version**, not just the version declared in a direct dependency. Watch for dependency scopes, duplicate libraries, and shaded dependencies bundled inside a vendor JAR.
 
-## 6. Kiểm tra tính tương thích trước khi chốt một platform
+## 6. Compatibility Checks Before Locking a Platform
 
-Một bảng quyết định ngắn, có bằng chứng:
+A concise, evidence-backed decision table:
 
-| Hạng mục | Câu hỏi cần chứng minh | Nguồn hoặc bài test |
+| Item | Question to Prove | Source or Test |
 |---|---|---|
-| Java | JDK này có nằm trong phạm vi hỗ trợ của bản Boot chọn? | System Requirements, toolchain build và prod smoke |
-| Build | Gradle/Maven wrapper chạy được với JDK và Boot plugin? | CI build sạch trên image chuẩn |
-| Servlet | Web MVC và container embedded cùng dòng Jakarta API? | Dependency tree, startup + HTTP tests |
-| Security | Spring Security và OAuth2/JWT đồng bộ với Boot? | Token validation, tenant authz tests |
-| Persistence | Hibernate/JPA/JDBC driver hỗ trợ Java/DB server? | DB migration + transactional tests |
-| OpenAPI | springdoc hoặc generator hỗ trợ đúng Boot major/Framework? | /v3/api-docs + UI + schema contract tests |
-| JSON | Cấu hình object mapper hỗ trợ date/time/enum/number và error DTO? | Golden JSON/contract tests |
-| Ops | Image base OS/arch, TLS, agents, metrics, tracing vận hành? | Staging smoke, profiling, security scans |
-| Support | Bao lâu còn nhận bản vá? Ai chịu trách nhiệm cập nhật? | Support policy, ADR và kế hoạch patching |
+| Java | Is this JDK within the supported range of the chosen Boot version? | System Requirements, toolchain build, and prod smoke |
+| Build | Do Gradle/Maven wrappers run with the chosen JDK and Boot plugin? | Clean CI build on standard image |
+| Servlet | Are Web MVC and embedded container on the same Jakarta API line? | Dependency tree, startup + HTTP tests |
+| Security | Are Spring Security and OAuth2/JWT aligned with Boot? | Token validation, tenant authz tests |
+| Persistence | Do Hibernate/JPA/JDBC driver support the Java and DB server versions? | DB migration + transactional tests |
+| OpenAPI | Does `springdoc` or generator support the exact Boot major/Framework? | `/v3/api-docs` + UI + schema contract tests |
+| JSON | Does ObjectMapper config handle dates/times/enums/numbers and error DTOs? | Golden JSON/contract tests |
+| Ops | Do base OS/arch image, TLS, agents, metrics, and tracing operate? | Staging smoke, profiling, security scans |
+| Support | How long will it receive patches? Who owns updates? | Support policy, ADR, and patching plan |
 
-**Compatibility matrix có thể thay đổi theo patch.** Tài liệu chính thức của Spring Boot, Spring Framework, Spring Security, các thư viện OpenAPI/driver và nhà phân phối JDK là nơi phải xác nhận khi ra quyết định; không suy từ ví dụ trên mạng.
+**Compatibility matrices can shift across patch releases.** Official documentation from Spring Boot, Spring Framework, Spring Security, OpenAPI/driver libraries, and JDK vendors is where decisions must be confirmed; do not infer from random blog examples.
 
-### 6.1. Bẫy springdoc và OpenAPI
+### 6.1. The `springdoc` and OpenAPI Pitfall
 
-Một thư viện sinh OpenAPI thường tích hợp sâu với cấu trúc Spring MVC và cách phát hiện controller. Dòng springdoc phù hợp với một major Spring Boot **không nhất thiết** tương thích với major kế tiếp. Triệu chứng: app khởi động nhưng endpoint **/v3/api-docs** lỗi 500 hoặc Swagger UI không mở, dù GET /api/orders vẫn trả 200.
+OpenAPI generation libraries integrate deeply with Spring MVC internals and controller discovery. A `springdoc` line suited for one Spring Boot major **is not necessarily** compatible with the next major. Symptom: the app boots, yet **`/v3/api-docs`** fails with 500 or Swagger UI refuses to open, even though `GET /api/orders` still returns 200.
 
-Quy trình chọn:
+Selection steps:
 
-- Xác định version Boot/Spring Framework thực tế từ dependency graph.
-- Đọc **compatibility matrix của phiên bản springdoc định dùng** hoặc chọn công cụ tài liệu khác tương thích.
-- Pin đúng artifact starter cho **Spring MVC**, tránh vô tình dùng starter WebFlux.
-- Bảo vệ endpoint tài liệu theo môi trường/quyền; **Swagger UI không phải API security**.
-- Test generation và validate OpenAPI trong CI; không coi UI mở được là bằng chứng hợp đồng đúng.
+- Determine the actual Boot/Spring Framework version from the dependency graph.
+- Read the **compatibility matrix of the intended `springdoc` version** or pick a compatible docs tool.
+- Pin the exact starter artifact for **Spring MVC**, avoiding accidentally pulling the WebFlux starter.
+- Protect documentation endpoints by environment/role; **Swagger UI is not API security**.
+- Test OpenAPI generation and validation in CI; an opening UI is not proof of a valid contract.
 
-Nếu nâng Boot 3 sang Boot 4, **không chỉ đổi con số version** mà bỏ qua thay đổi Spring Framework, servlet stack, security, JSON và công cụ OpenAPI. Phải lập danh sách các thành phần cần nâng đồng bộ và đọc migration guide.
+When upgrading from Boot 3 to Boot 4, **do not just bump the version number** while ignoring Spring Framework, servlet stack, security, JSON, and OpenAPI changes. List all components needing synchronized upgrades and read the migration guide.
 
-### 6.2. Khi nào cần thư viện ngoài starter?
+### 6.2. When Are Libraries Beyond Starters Needed?
 
-**Chỉ thêm khi có use case:**
+**Add only when there is a real use case:**
 
-- **Resilience/retry:** nếu gọi service ngoài, cần timeout, retry budget, circuit breaker theo hợp đồng. Thư viện resilience phù hợp phải tương thích Spring/Java; không retry POST gây side effect tùy tiện.
-- **Rate limiting:** có thể ở gateway/application; tránh mỗi layer tự tạo trạng thái hạn mức trái ngược.
-- **Pagination/serialization:** ưu tiên khả năng có sẵn của Spring Data/Spring MVC; không thêm framework toàn diện chỉ để serialize một page.
-- **API validation:** dùng Jakarta Bean Validation, bổ sung cross-field/business validation ở service.
-- **Security/token:** ưu tiên thư viện chính thức trong Spring Security; hạn chế tự viết JWT parser.
-- **Tracing/observability:** chọn instrumentation đồng bộ với Boot/Actuator/OpenTelemetry stack.
+- **Resilience/retry:** when calling external services, enforce timeouts, retry budgets, and circuit breakers per contract. Any resilience library must fit Spring/Java; never blindly retry side-effecting POSTs.
+- **Rate limiting:** may live at gateway/application; avoid conflicting limiters tracking state independently at every layer.
+- **Pagination/serialization:** prefer built-in Spring Data/Spring MVC capabilities; do not pull an entire framework just to serialize a page.
+- **API validation:** use Jakarta Bean Validation, complemented by cross-field/business validation in services.
+- **Security/tokens:** prefer official Spring Security libraries; avoid writing custom JWT parsers.
+- **Tracing/observability:** choose instrumentation aligned with the Boot/Actuator/OpenTelemetry stack.
 
-Đánh giá mỗi dependency theo **giá trị, độ phức tạp, tần suất vá bảo mật, chủ bảo trì, license, compatibility và khả năng thay thế**, không theo số sao GitHub hoặc độ phổ biến trong tutorial.
+Evaluate each dependency on **value, complexity, security patching cadence, maintainers, license, compatibility, and replaceability**, not GitHub stars or tutorial popularity.
 
-## 7. Kiểm chứng lựa chọn bằng một REST endpoint và Spring Security
+## 7. Verifying Choices with a REST Endpoint and Spring Security
 
-### 7.1. Hợp đồng HTTP cần giữ ổn định dù nâng thư viện
+### 7.1. HTTP Contract Must Stay Stable Across Library Upgrades
 
-Một API orders có thể công bố:
+An orders API may publish:
 
 ~~~http
 GET /api/orders/ord-741 HTTP/1.1
@@ -295,11 +295,11 @@ Cache-Control: no-store
 {"id":"ord-741","status":"CONFIRMED","totalAmount":350000}
 ~~~
 
-Khi nâng Java/Spring, **hợp đồng này không nên vô tình đổi** sang response XML, thiếu totalAmount, chuyển amount thành chuỗi, trả status khác hoặc bỏ kiểm tra quyền. Quyết định thư viện chỉ có giá trị khi các hành vi HTTP quan trọng được giữ vững.
+When upgrading Java/Spring, **this contract must not silently drift** into an XML response, missing `totalAmount`, stringified amounts, a different status code, or bypassed permission checks. Library decisions only hold value when key HTTP behaviors remain intact.
 
-### 7.2. Ví dụ Spring MVC controller
+### 7.2. Example Spring MVC Controller
 
-Ví dụ dùng Java records, Spring MVC và Spring Security hiện đại:
+Example using Java records, modern Spring MVC, and Spring Security:
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -315,7 +315,7 @@ import org.springframework.web.bind.annotation.RestController;
 record OrderView(String id, String status, long totalAmount) {}
 
 interface AuthorizedOrders {
-    // Query bắt buộc giới hạn tenant/owner và scope nghiệp vụ.
+    // Query must constrain tenant/owner and business scope.
     OrderView findVisible(String id, String subject, String tenant);
 }
 
@@ -345,9 +345,9 @@ class OrderReadController {
 }
 ~~~
 
-Đây là **fragment minh họa**: cần triển khai AuthorizedOrders, xử lý tenant claim thiếu/null, security policy, lỗi không tìm thấy/không có quyền và tests. **Không lấy tenant từ query string** để tin tưởng. Service không được đọc mọi order theo ID rồi chỉ kiểm tra quyền trong UI; authorization cần thực thi ở tầng service/query.
+This is an **illustrative fragment**: you must implement `AuthorizedOrders`, handle missing/null tenant claims, security policy, not-found/unauthorized errors, and tests. **Do not take `tenant` from a query string** and trust it. Services must not fetch any order by ID and rely on UI checks for permissions; authorization must be enforced at the service/query layer.
 
-### 7.3. Cấu hình Resource Server minh họa
+### 7.3. Illustrative Resource Server Configuration
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -364,8 +364,8 @@ class ApiSecurityConfiguration {
             throws Exception {
 
         http
-            // Chỉ phù hợp khi API dùng bearer token stateless,
-            // không xác thực bằng cookie/session từ browser.
+            // Only suitable when the API uses stateless bearer tokens,
+            // not cookie/session authentication from a browser.
             .csrf(csrf -> csrf.disable())
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers("/actuator/health").permitAll()
@@ -381,9 +381,9 @@ class ApiSecurityConfiguration {
 }
 ~~~
 
-Lựa chọn vô hiệu CSRF trong ví dụ **chỉ có cơ sở khi xác thực API bằng Authorization bearer header và không dựa vào cookie gửi tự động**; không copy cấu hình này vào web app session/cookie. JWT decoder cần được cấu hình để xác minh chữ ký, issuer, thời hạn và **audience theo yêu cầu API**. Tên authorities SCOPE_... phụ thuộc claim/mapper đang dùng; tests phải kiểm đúng mapping chứ không suy đoán.
+Disabling CSRF in this example is **only justified when authenticating via `Authorization` Bearer header without automatic cookies**; do not copy this into a session/cookie web app. The JWT decoder must be configured to verify signature, issuer, expiration, and **audience per API requirements**. `SCOPE_...` authority names depend on the claim/mapper in use; tests must verify the exact mapping rather than guessing.
 
-Ví dụ cấu hình issuer:
+Example issuer configuration:
 
 ~~~yaml
 spring:
@@ -394,36 +394,36 @@ spring:
           issuer-uri: https://identity.example.test/realms/orders
 ~~~
 
-**Không đưa private signing key hoặc access token thật vào cấu hình mẫu.** Issuer URI là ví dụ; production phải có TLS, trust/availability policy, cấu hình JWT validator và chiến lược rotation keys. Starter bảo mật chỉ cung cấp cơ chế, còn resource-level ACL do nghiệp vụ quyết định.
+**Never embed real private signing keys or access tokens in sample configurations.** The issuer URI is an example; production needs TLS, trust/availability policies, JWT validator config, and a key rotation strategy. Security starters only provide the machinery; resource-level ACLs are defined by business logic.
 
-### 7.4. Khác biệt giữa API compatibility và library compatibility
+### 7.4. Difference Between API Compatibility and Library Compatibility
 
-Thư viện nâng thành công nhưng contract vẫn có thể hỏng: serializer đổi định dạng ngày/số/enum, validation trả status khác, Security đổi mapping scope hoặc ORM gây N+1. Vì vậy **kiểm thử nâng cấp phải bao gồm HTTP contract tests**, không chỉ biên dịch.
+Libraries may upgrade cleanly while the contract still breaks: serializers change date/number/enum formats, validation returns a different status, Security changes scope mapping, or ORM introduces N+1 queries. Therefore, **upgrade testing must include HTTP contract tests**, not just compilation.
 
-## 8. Kiểm thử stack được chọn
+## 8. Testing the Selected Stack
 
-### 8.1. Ma trận tối thiểu
+### 8.1. Minimum Matrix
 
-| Lớp cần test | Kiểm tra |
+| Layer to Test | Verification |
 |---|---|
-| **JDK / build** | Clean build trên toolchain và Gradle/Maven wrapper đã pin |
-| **Startup** | ApplicationContext khởi động, health có trạng thái đúng |
-| **HTTP** | Path, method, status, content type, JSON schema, header |
-| **Validation** | Thiếu field, số lượng âm, malformed JSON, unsupported media type |
-| **Authentication** | Token thiếu, sai chữ ký, hết hạn, issuer/audience sai |
-| **Authorization** | Scope thiếu, caller khác tenant, object-level ACL |
-| **Persistence** | Transaction/rollback, migration, query pagination, N+1 |
-| **Idempotency** | POST retry sau timeout không tạo resource/charge trùng |
-| **Caching** | ETag/304, private/no-store, invalidation nếu có |
-| **OpenAPI** | /v3/api-docs tạo đúng, schema/lint/diff và runtime khớp |
-| **Operational** | Logging không lộ PII, Actuator exposure, metrics và SLO |
+| **JDK / build** | Clean build on pinned toolchain and Gradle/Maven wrapper |
+| **Startup** | `ApplicationContext` boots, health reports expected status |
+| **HTTP** | Path, method, status, content type, JSON schema, headers |
+| **Validation** | Missing fields, negative quantities, malformed JSON, unsupported media type |
+| **Authentication** | Missing token, bad signature, expired, wrong issuer/audience |
+| **Authorization** | Missing scope, cross-tenant caller, object-level ACL |
+| **Persistence** | Transactions/rollbacks, migrations, pagination queries, N+1 |
+| **Idempotency** | POST retry after timeout creates no duplicate resource/charge |
+| **Caching** | ETag/304, `private`/`no-store`, invalidation if applicable |
+| **OpenAPI** | `/v3/api-docs` generates cleanly, schema/lint/diff match runtime |
+| **Operational** | Logging leaks no PII, Actuator exposure, metrics, and SLOs |
 
-### 8.2. MockMvc: kiểm tra HTTP và phân quyền
+### 8.2. MockMvc: Checking HTTP and Authorization
 
-Ví dụ test fragment với MockMvc, JUnit 5 và Spring Security Test:
+Example test fragment with MockMvc, JUnit 5, and Spring Security Test:
 
 ~~~java
-// Bên trong test đã inject mockMvc và stub AuthorizedOrders.
+// Inside a test with mockMvc injected and AuthorizedOrders stubbed.
 mockMvc.perform(get("/api/orders/ord-741")
         .with(jwt().authorities(
             new SimpleGrantedAuthority("SCOPE_orders.read"))))
@@ -439,52 +439,52 @@ mockMvc.perform(get("/api/orders/ord-741")
     .andExpect(status().isForbidden());
 ~~~
 
-Fragment cần static imports của MockMvcRequestBuilders, Spring Security MockMvc request postprocessors, result matchers, SimpleGrantedAuthority và MediaType. Quan trọng: **jwt() của test tạo Authentication giả lập**, nên test này chứng minh logic filter/authority, **không chứng minh JWT chữ ký/issuer/audience thật được xác minh**. Bổ sung integration tests dùng JwtDecoder thực/mocked hợp lý và token không hợp lệ; kiểm tra tenant A không thấy dữ liệu B bằng DB fixtures.
+The fragment requires static imports from `MockMvcRequestBuilders`, Spring Security `MockMvc` request post-processors, result matchers, `SimpleGrantedAuthority`, and `MediaType`. Crucially: **test `jwt()` constructs a mock `Authentication`**, so this test proves filter/authority logic, **not that real JWT signatures/issuer/audience are verified**. Add integration tests using an actual or properly wired `JwtDecoder` with invalid tokens; verify tenant A cannot see tenant B's data using DB fixtures.
 
-### 8.3. Test HTTP contract không chỉ test happy path
+### 8.3. HTTP Contract Tests Go Beyond Happy Paths
 
-Không chỉ test GET thành công: sau nâng cấp cần kiểm tra **POST 201 + Location**, retry cùng Idempotency-Key/payload không tạo đơn trùng trong DB, token thiếu quyền, content type sai, giới hạn body, pagination và error schema. Nếu dependency thay status hoặc bỏ kiểm tra quyền, đó là **API regression** dù build vẫn xanh.
+Do not only test successful GETs: after an upgrade, test **POST 201 + Location**, retries with the same `Idempotency-Key`/payload creating no duplicate orders in DB, tokens lacking permissions, wrong content types, body limits, pagination, and error schemas. If a dependency changes a status code or drops a permission check, that is an **API regression** even if the build stays green.
 
-## 9. Nâng cấp Java/Spring mà không phá production
+## 9. Upgrading Java/Spring Without Breaking Production
 
-Quy trình khuyến nghị:
+Recommended process:
 
-1. **Kiểm kê:** lưu version JDK, Boot, Gradle/Maven, dependency tree, DB driver, OpenAPI generator, runtime image và agents.
-2. **Chọn đích:** xác nhận support lifecycle, system requirements, migration guide, CVE và release notes của bản đích.
-3. **Tạo nhánh nâng cấp:** cập nhật Boot/BOM trước, chỉ override khi có lý do; xử lý namespace Jakarta, API bị loại bỏ, auto-configuration, Security DSL và starter names.
-4. **Build/test sạch:** chạy compile, lint/contract tests, integration DB/security, test tải và các tình huống lỗi HTTP.
-5. **Staging giống production:** cùng Java major, OS/architecture, proxy, TLS, DB, driver và policy; đo memory, p95/p99, N+1, connection pool.
-6. **Triển khai kiểm soát:** canary/rolling deployment, quan sát 4xx/5xx, latency, GC, DB waits, token failures, OpenAPI docs; có rollback plan.
+1. **Inventory:** record JDK, Boot, Gradle/Maven versions, dependency tree, DB driver, OpenAPI generator, runtime image, and agents.
+2. **Choose target:** confirm support lifecycle, system requirements, migration guide, CVEs, and release notes for the target version.
+3. **Create upgrade branch:** update Boot/BOM first, override only with justification; address Jakarta namespaces, removed APIs, auto-configuration, Security DSL, and starter names.
+4. **Clean build/test:** run compilation, lint/contract tests, DB/security integration tests, load tests, and HTTP error scenarios.
+5. **Production-like staging:** match Java major, OS/architecture, proxy, TLS, DB, driver, and policies; measure memory, p95/p99, N+1, and connection pools.
+6. **Controlled rollout:** canary/rolling deployment, watch 4xx/5xx, latency, GC, DB waits, token failures, OpenAPI docs; keep a rollback plan ready.
 
-**Rollback code không luôn đồng nghĩa rollback database.** Nếu migration schema phá khả năng chạy của version cũ, cần chiến lược expand–migrate–contract hoặc backward-compatible schema. Nếu nâng Java/container image, phải kiểm tra cả startup time, heap/GC, TLS negotiation và agent monitoring.
+**Code rollback does not always equal database rollback.** If a schema migration breaks the older version's ability to run, use an expand–migrate–contract or backward-compatible schema strategy. When upgrading Java/container images, also verify startup time, heap/GC behavior, TLS negotiation, and monitoring agents.
 
-### 9.1. Checklist cho major migration
+### 9.1. Checklist for Major Migrations
 
-Đặc biệt kiểm tra imports **javax → jakarta**, cấu hình Security/role/scope, JSON enum/date/null, Hibernate dialect/transaction, công cụ OpenAPI, Gradle Wrapper và lỗi runtime **UnsupportedClassVersionError/NoSuchMethodError**.
+Pay special attention to **`javax` → `jakarta`** imports, Security/role/scope configuration, JSON enum/date/null handling, Hibernate dialect/transactions, OpenAPI tooling, Gradle Wrapper, and **`UnsupportedClassVersionError`/`NoSuchMethodError`** runtime errors.
 
-Trong production, ưu tiên **nâng từng trục có thể kiểm soát** thay vì đồng thời đổi Java major, Spring Boot major, ORM, DB engine và toàn bộ HTTP client rồi khó xác định nguồn lỗi.
+In production, prefer **upgrading one controllable axis at a time** rather than changing Java major, Spring Boot major, ORM, DB engine, and all HTTP clients simultaneously and making failures hard to isolate.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Chọn baseline.** Dự án mới dùng PostgreSQL, REST MVC, JWT, OpenAPI; công ty hỗ trợ Java 21, một thư viện APM chưa xác nhận Java 25. Bạn chọn Java nào? **Gợi ý:** Java 21 nếu dòng Boot được chọn hỗ trợ và APM/DB driver tương thích; chưa chọn Java 25 chỉ vì mới hơn. Ghi bằng chứng và ngày xem xét lại.
+**Exercise 1 — Choosing a baseline.** A new project uses PostgreSQL, REST MVC, JWT, and OpenAPI; the company supports Java 21, while an APM library has not confirmed Java 25 support. Which Java version do you pick? **Hint:** Java 21 if supported by the chosen Boot line and compatible with the APM/DB driver; do not pick Java 25 merely because it is newer. Record the evidence and review date.
 
-**Bài 2 — Lỗi namespace.** Sau khi chuyển từ Spring Boot 2 sang Boot 3, controller import javax.validation.Valid và filter import javax.servlet.Filter. **Đáp án:** Kiểm tra và chuyển các API Jakarta EE tương ứng sang jakarta.validation/jakarta.servlet; nâng các thư viện phụ thuộc, không đổi javax.sql hoặc javax.crypto.
+**Exercise 2 — Namespace error.** After migrating from Spring Boot 2 to Boot 3, a controller imports `javax.validation.Valid` and a filter imports `javax.servlet.Filter`. **Answer:** Audit and migrate the corresponding Jakarta EE APIs to `jakarta.validation`/`jakarta.servlet`; upgrade dependent libraries, and do not rename `javax.sql` or `javax.crypto`.
 
-**Bài 3 — Dependency conflict.** Một developer ép spring-webmvc mới hơn bản do Boot BOM quản lý, sau đó app lỗi NoSuchMethodError. **Gợi ý:** Xem dependencyInsight/dependency tree, bỏ override hoặc chọn Boot patch tương thích, chạy integration tests. Không vá bằng cách ép thêm các JAR ngẫu nhiên.
+**Exercise 3 — Dependency conflict.** A developer forces a newer `spring-webmvc` than managed by the Boot BOM, after which the app throws `NoSuchMethodError`. **Hint:** Inspect `dependencyInsight`/`dependency:tree`, remove the override or pick a compatible Boot patch, and run integration tests. Do not patch by forcing random extra JARs.
 
-**Bài 4 — API drift.** Sau upgrade, endpoint tạo đơn chuyển từ 201 + Location sang 200, dù controller vẫn tạo thành công. **Đáp án:** Contract regression; kiểm tra controller/advice, phục hồi HTTP contract hoặc quản lý breaking change có chủ đích.
+**Exercise 4 — API drift.** After an upgrade, the order creation endpoint shifts from `201 + Location` to `200`, even though the controller still creates the order. **Answer:** Contract regression; inspect controller/advice, restore the HTTP contract, or manage deliberate breaking changes explicitly.
 
-**Bài 5 — Security test.** MockMvc với jwt() và đúng scope trả 200. Có thể kết luận token giả mạo sẽ bị chặn ở production không? **Đáp án:** Chưa; jwt() test bypasses token decoding. Cần kiểm thử JwtDecoder/issuer/audience/signature và resource-level tenant authorization.
+**Exercise 5 — Security test.** MockMvc with `jwt()` and the right scope returns 200. Can you conclude forged tokens will be blocked in production? **Answer:** Not yet; test `jwt()` bypasses token decoding. Test `JwtDecoder`/issuer/audience/signature validation and resource-level tenant authorization.
 
-## 11. Checklist lựa chọn và kết luận
+## 11. Selection Checklist and Conclusion
 
-- [ ] Java LTS được Boot và vendor hỗ trợ; build target khớp runtime JVM?
-- [ ] Spring Boot/Spring Framework/Jakarta cùng một dòng tương thích, có support lifecycle?
-- [ ] Chọn MVC/WebFlux theo workload và blocking dependencies, không trộn vô ý?
-- [ ] Dùng Boot BOM; biết version thực tế qua dependency graph; mọi override có lý do?
-- [ ] Driver, migrations, OpenAPI, Security, Test và observability đã xác minh compatibility?
-- [ ] JWT validation và quyền tenant/resource được kiểm thử, không chỉ khai báo starter?
-- [ ] API giữ status/header/JSON/error/authorization sau upgrade?
-- [ ] CI có build sạch, dependency/security scan, contract tests, DB tests và canary/rollback?
+- [ ] Java LTS is supported by Boot and vendor; build target matches runtime JVM?
+- [ ] Spring Boot/Spring Framework/Jakarta are on one compatible line within support lifecycle?
+- [ ] MVC/WebFlux chosen by workload and blocking dependencies, not mixed accidentally?
+- [ ] Boot BOM used; actual resolved versions verified via dependency graph; all overrides justified?
+- [ ] Drivers, migrations, OpenAPI, Security, Test, and observability compatibility verified?
+- [ ] JWT validation and tenant/resource permissions tested, not just starter declared?
+- [ ] API preserves status/headers/JSON/errors/authorization after upgrade?
+- [ ] CI enforces clean builds, dependency/security scans, contract tests, DB tests, and canary/rollback?
 
-**Kết luận:** Chọn **platform có hỗ trợ**, không ghép các JAR mới nhất. Dùng BOM, hiểu ranh giới Spring/Jakarta và kiểm chứng bằng build, HTTP contract/security tests cùng staging. Chỉ hoàn tất nâng cấp khi API vẫn đúng hợp đồng và vận hành ổn định.
+**Conclusion:** Pick a **supported platform**, do not assemble the latest individual JARs. Rely on the BOM, understand Spring/Jakarta boundaries, and prove compatibility with builds, HTTP contract/security tests, and staging. An upgrade is complete only when the API still honors its contract and runs reliably.

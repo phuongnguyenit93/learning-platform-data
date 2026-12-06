@@ -1,12 +1,12 @@
-# Luồng xử lý qua Servlet filter, DispatcherServlet và controller
+# Request Flow Through Servlet Filters, DispatcherServlet, and Controllers
 
-Một client gọi `POST /api/v1/orders` với Bearer token và JSON. Vì sao có request bị từ chối `401` mà code trong controller không hề chạy, request khác nhận `400` ngay ở bước chuyển JSON thành DTO, còn request hợp lệ trả `201 Created` kèm `Location`? Để thiết kế và xử lý lỗi REST API đúng, cần hiểu **toàn bộ đường đi của HTTP request**, không chỉ `@RestController`.
+A client calls `POST /api/v1/orders` with a Bearer token and JSON. Why is one request rejected with `401` without controller code ever running, another receives `400` right at the step converting JSON to a DTO, while a valid request returns `201 Created` with `Location`? To design and handle REST API errors properly, you need to understand the **entire path of an HTTP request**, not just `@RestController`.
 
-Trong Spring MVC chạy trên Servlet stack, HTTP request đi qua **Servlet container → servlet filters (trong đó có Spring Security) → `DispatcherServlet` → handler mapping/adapter → controller → service**. Kết quả quay lại qua các bước chuyển đổi response, xử lý exception, interceptor và filter. Mỗi lớp có trách nhiệm riêng: xác thực, phân quyền, routing, đọc/ghi JSON, validation, nghiệp vụ, HTTP status và quan sát hệ thống.
+In Spring MVC running on the Servlet stack, an HTTP request passes through **Servlet container → servlet filters (including Spring Security) → `DispatcherServlet` → handler mapping/adapter → controller → service**. The result returns through response conversion, exception handling, interceptors, and filters. Each layer has a distinct responsibility: authentication, authorization, routing, JSON reading/writing, validation, business logic, HTTP status, and observability.
 
-Bài thuộc chương **Spring MVC** của module **INTEGRATION_API_REST**. Mục tiêu là vận dụng kiến trúc resource/URI, HTTP methods/status, hợp đồng dữ liệu, OpenAPI, xác thực/phân quyền và kiểm thử với **Java 17, Spring Boot 3, Spring MVC/Spring Security 6** hoặc công nghệ tương đương. Các ví dụ dùng REST API đặt hàng đa tenant, ghi chú rõ phần nào là mã minh họa cần bổ sung cho ứng dụng thật.
+This lesson belongs to the **Spring MVC** chapter of the **INTEGRATION_API_REST** module. The goal is to apply resource/URI architecture, HTTP methods/statuses, data contracts, OpenAPI, authentication/authorization, and testing with **Java 17, Spring Boot 3, Spring MVC/Spring Security 6**, or equivalent technologies. The examples use a multi-tenant ordering REST API, clearly noting which parts are illustrative code that need to be completed for a real application.
 
-## 1. Sơ đồ tổng thể: từ socket đến REST response
+## 1. End-to-End Diagram: From Socket to REST Response
 
 ```mermaid
 sequenceDiagram
@@ -21,63 +21,63 @@ sequenceDiagram
     C->>S: POST /api/v1/orders + Bearer + JSON
     S->>F: HttpServletRequest / Response
     F->>SEC: Security filter chain
-    SEC->>SEC: Xác thực JWT + kiểm tra scope
-    alt Token thiếu/sai hoặc không đủ quyền
-        SEC-->>F: 401/403, controller không chạy
+    SEC->>SEC: Validate JWT + check scope
+    alt Missing/invalid token or insufficient permissions
+        SEC-->>F: 401/403, controller does not run
         F-->>S: HTTP response
-    else Qua được security
+    else Passed security
         SEC->>D: filterChain.doFilter(...)
-        D->>HM: Tra cứu handler theo path/method/media type
+        D->>HM: Look up handler by path/method/media type
         HM->>CTRL: Binding JSON, validation, invoke
-        CTRL->>B: Kiểm tra tenant + xử lý nghiệp vụ
-        B-->>CTRL: Order đã tạo
+        CTRL->>B: Check tenant + execute business logic
+        B-->>CTRL: Created Order
         CTRL-->>HM: ResponseEntity 201 + Location
-        HM-->>D: HttpMessageConverter ghi JSON
-        D-->>SEC: Hoàn tất MVC
-        SEC-->>F: Hoàn tất security
+        HM-->>D: HttpMessageConverter writes JSON
+        D-->>SEC: MVC completes
+        SEC-->>F: Security completes
         F-->>S: Response headers/body
     end
     S-->>C: HTTP response
 ```
 
-**Đường thành công** minh họa thứ tự tương đối, không phải danh sách đầy đủ mọi filter nội bộ. Spring Security thực tế được tích hợp vào Servlet filter chain thông qua `DelegatingFilterProxy` trỏ tới `FilterChainProxy`, trong đó một `SecurityFilterChain` được chọn theo request. Các filter do ứng dụng tự đăng ký có thể đứng trước/sau Spring Security tùy thứ tự cấu hình.
+**The happy path** illustrates the relative order, not an exhaustive list of every internal filter. Spring Security is actually integrated into the Servlet filter chain via `DelegatingFilterProxy` pointing to `FilterChainProxy`, in which a `SecurityFilterChain` is selected per request. Application-registered filters may run before or after Spring Security depending on configuration order.
 
-**`DispatcherServlet` là một Servlet**, không phải Filter. Nó đóng vai trò *front controller*: tìm handler, chuẩn bị tham số, gọi controller và xử lý response/exception trong phạm vi MVC. Request có thể bị filter hoặc proxy bên ngoài từ chối **trước khi DispatcherServlet được gọi**.
+**`DispatcherServlet` is a Servlet**, not a Filter. It acts as the *front controller*: finding the handler, preparing arguments, invoking the controller, and handling responses/exceptions within MVC scope. A request can be rejected by a filter or external proxy **before DispatcherServlet is called**.
 
-## 2. Các chốt xử lý bên trong MVC
+## 2. Checkpoints Inside MVC
 
-| Thành phần | Trách nhiệm và biểu hiện |
+| Component | Responsibility and Behavior |
 |---|---|
-| Servlet container | Parse HTTP, tạo request/response, quản lý thread/dispatch; có thể chặn request quá lớn trước MVC |
-| Servlet filters | Correlation ID, tracing, security filters, CORS; có thể trả response ngay |
-| `DispatcherServlet` | Front controller nhận request đã qua filter và điều phối MVC |
-| `HandlerMapping` | Chọn handler theo URL, HTTP method, `consumes`/`produces`; có thể phát 404/405/415/406 |
-| `HandlerInterceptor.preHandle` | Hook sau khi đã xác định handler, trước method controller |
-| `HandlerAdapter` | Gọi handler qua argument resolvers, message converters và validation |
-| Controller/service | HTTP contract; transaction, business rules và quyền theo tài nguyên/tenant |
+| Servlet container | Parses HTTP, creates request/response, manages threads/dispatch; may reject oversized requests before MVC |
+| Servlet filters | Correlation ID, tracing, security filters, CORS; may return a response immediately |
+| `DispatcherServlet` | Front controller receiving requests that passed filters and coordinating MVC |
+| `HandlerMapping` | Selects handler by URL, HTTP method, `consumes`/`produces`; may emit 404/405/415/406 |
+| `HandlerInterceptor.preHandle` | Hook after handler resolution, before the controller method |
+| `HandlerAdapter` | Invokes handler via argument resolvers, message converters, and validation |
+| Controller/service | HTTP contract; transactions, business rules, and resource/tenant-level permissions |
 | Return value handler/converter | `ResponseEntity` → status/headers; DTO → JSON |
-| `HandlerExceptionResolver` | Biến lỗi trong MVC thành response/Problem Details khi có mapping |
-| Interceptor/filter unwind | Hook hoàn tất, metrics và cleanup; response trở về container |
+| `HandlerExceptionResolver` | Converts MVC errors into response/Problem Details when mapped |
+| Interceptor/filter unwind | Completion hooks, metrics, and cleanup; response returns to container |
 
-**`HandlerMapping` tìm người xử lý; `HandlerAdapter` biết cách gọi.** `RequestMappingHandlerMapping`/`RequestMappingHandlerAdapter` thường xử lý các method `@GetMapping`/`@PostMapping`, nhưng Spring có thể có nhiều mapping/adapter khác. Không có đảm bảo request luôn tới controller: token sai bị chặn trước MVC, JSON sai bị chặn ở argument resolver, URL không khớp handler có thể trả 404.
+**`HandlerMapping` finds who handles it; `HandlerAdapter` knows how to invoke it.** `RequestMappingHandlerMapping`/`RequestMappingHandlerAdapter` typically handle `@GetMapping`/`@PostMapping` methods, though Spring can have multiple other mappings/adapters. There is no guarantee a request always reaches a controller: an invalid token is blocked before MVC, malformed JSON is blocked at the argument resolver, and a URL matching no handler can return 404.
 
-## 3. Chọn đúng Filter, Security, Interceptor và Advice
+## 3. Choosing Correctly Among Filter, Security, Interceptor, and Advice
 
-| Cơ chế | Vị trí | Dùng cho |
+| Mechanism | Position | Used For |
 |---|---|---|
-| Servlet `Filter` | Trước/sau servlet, không cần controller | Request ID, tracing, wrapping, chính sách chung |
-| Spring Security filter chain | Các Servlet filters có thứ tự riêng | JWT/credential, security context, coarse authorization, CSRF khi cần |
-| `HandlerInterceptor` | Trong MVC sau handler mapping | Metrics theo handler, pre/post hook |
-| `@RestControllerAdvice` | Exception handling của Spring MVC | Chuẩn hóa lỗi parse/validation/nghiệp vụ |
-| `@RestController` + service | Operation HTTP và domain | Binding, status, transaction, quyền theo từng resource |
+| Servlet `Filter` | Before/after servlet, no controller needed | Request ID, tracing, wrapping, global policies |
+| Spring Security filter chain | Ordered Servlet filters | JWT/credentials, security context, coarse authorization, CSRF when needed |
+| `HandlerInterceptor` | Inside MVC after handler mapping | Per-handler metrics, pre/post hooks |
+| `@RestControllerAdvice` | Spring MVC exception handling | Standardizing parse/validation/business errors |
+| `@RestController` + service | HTTP operation and domain | Binding, status, transactions, per-resource permissions |
 
-**Không dùng interceptor thay Spring Security.** Filter/security có thể từ chối request trước khi mapping; còn quyền đọc đơn `ord-901` phải được service kiểm tra theo actor/tenant, không chỉ dựa vào URL matcher.
+**Do not use an interceptor instead of Spring Security.** Filters/security can reject requests before mapping; meanwhile, permission to read order `ord-901` must be checked by the service per actor/tenant, not based solely on URL matchers.
 
-**Chú ý ranh giới exception:** lỗi từ controller, binding hay service thường đi qua `HandlerExceptionResolver` và `@RestControllerAdvice`; lỗi từ filter **ngoài DispatcherServlet** không tự đến Advice. Spring Security dùng `AuthenticationEntryPoint` và `AccessDeniedHandler` cho 401/403, còn lỗi proxy/container cần xử lý riêng. Một global `@ExceptionHandler(Exception.class)` không thay thế cơ chế của mọi lớp.
+**Mind the exception boundary:** errors from controllers, binding, or services typically pass through `HandlerExceptionResolver` and `@RestControllerAdvice`; errors from filters **outside DispatcherServlet** do not automatically reach Advice. Spring Security uses `AuthenticationEntryPoint` and `AccessDeniedHandler` for 401/403, while proxy/container errors require separate handling. A global `@ExceptionHandler(Exception.class)` does not replace every layer's mechanism.
 
-## 4. Ví dụ HTTP xuyên suốt: tạo đơn hàng
+## 4. End-to-End HTTP Example: Creating an Order
 
-Một client có quyền `orders:write` gửi JSON hợp lệ:
+A client with `orders:write` permission sends valid JSON:
 
 ```http
 POST /api/v1/orders HTTP/1.1
@@ -89,7 +89,7 @@ Accept: application/json
 {"sku":"sku-42","quantity":2}
 ```
 
-Khi tạo thành công:
+Upon successful creation:
 
 ```http
 HTTP/1.1 201 Created
@@ -101,27 +101,27 @@ X-Request-ID: e2fcd227-6a09-46b9-94c7-9e02924c48ad
 {"id":"ord-901","sku":"sku-42","quantity":2,"status":"PENDING"}
 ```
 
-Các chi tiết được tạo ở lớp khác nhau: `X-Request-ID` có thể đến từ một filter; xác thực token đến từ Spring Security; `sku`/`quantity` được bind từ JSON; đơn hàng được lưu ở service/repository; `201` và `Location` do controller quyết định; Jackson chuyển DTO thành JSON.
+Different details originate at different layers: `X-Request-ID` may come from a filter; token validation comes from Spring Security; `sku`/`quantity` are bound from JSON; the order is persisted in the service/repository; `201` and `Location` are decided by the controller; Jackson serializes the DTO to JSON.
 
-Các biến thể lỗi của cùng endpoint:
+Error variants for the same endpoint:
 
-| Input/trạng thái | Điểm có thể từ chối | HTTP status |
+| Input/State | Potential Rejection Point | HTTP Status |
 |---|---|---|
-| Không có token hoặc token sai | Spring Security, trước controller | **401 Unauthorized** + Bearer challenge |
-| Token hợp lệ nhưng thiếu scope tạo đơn | Spring Security | **403 Forbidden** |
-| `quantity: 0` vi phạm `@Positive` | Bean Validation trong MVC | **400 Bad Request** theo contract mẫu |
-| Body JSON bị hỏng hoặc field sai kiểu | Jackson/argument resolver | **400** |
-| `Content-Type: text/plain` nhưng controller chỉ `consumes=application/json` | Handler mapping/negotiation | **415 Unsupported Media Type** |
-| `Accept` chỉ chấp nhận media type API không thể sinh | Content negotiation | **406 Not Acceptable** |
-| Tài nguyên không tồn tại hoặc ngoài quyền tenant | Service/authorization | **404** hoặc **403** theo chính sách |
-| Đơn trùng với trạng thái hiện tại theo luật nghiệp vụ | Service | **409 Conflict** nếu hợp đồng áp dụng |
-| Lỗi hạ tầng ngoài dự kiến | Servlet/MVC/error handling | **5xx** phù hợp; không lộ stack trace |
+| Missing or invalid token | Spring Security, before controller | **401 Unauthorized** + Bearer challenge |
+| Valid token lacking order creation scope | Spring Security | **403 Forbidden** |
+| `quantity: 0` violating `@Positive` | Bean Validation in MVC | **400 Bad Request** per sample contract |
+| Malformed JSON body or wrong field type | Jackson/argument resolver | **400** |
+| `Content-Type: text/plain` when controller only `consumes=application/json` | Handler mapping/negotiation | **415 Unsupported Media Type** |
+| `Accept` only accepts media types the API cannot produce | Content negotiation | **406 Not Acceptable** |
+| Resource does not exist or outside tenant permissions | Service/authorization | **404** or **403** per policy |
+| Duplicate order with current state per business rules | Service | **409 Conflict** if contract applies |
+| Unexpected infrastructure error | Servlet/MVC/error handling | Appropriate **5xx**; no stack trace leaked |
 
-Thứ tự kiểm tra quan trọng: request JSON hỏng nhưng **chưa xác thực** vẫn có thể nhận 401 trước khi MVC parse body. Không nên viết test giả định mọi lỗi body luôn được ưu tiên hơn lỗi auth.
+Check order matters: a malformed JSON request that is **unauthenticated** can still receive 401 before MVC parses the body. Do not write tests assuming body errors always take precedence over auth errors.
 
-## 5. Servlet Filter: correlation ID với OncePerRequestFilter
+## 5. Servlet Filter: Correlation ID with OncePerRequestFilter
 
-`OncePerRequestFilter` của Spring giúp viết filter theo cơ chế mỗi dispatch phù hợp mà không phải tự quản lý mọi chi tiết của `Filter`. Ví dụ filter gắn request ID; **không đọc, log hay buffer toàn bộ request body**:
+Spring's `OncePerRequestFilter` helps write filters per matching dispatch without manually managing every `Filter` detail. Example filter attaching a request ID; **do not read, log, or buffer the entire request body**:
 
 ```java
 import java.io.IOException;
@@ -164,17 +164,17 @@ public class RequestIdFilter extends OncePerRequestFilter {
 }
 ```
 
-**Vì sao cần `finally`?** Servlet container tái sử dụng thread. Nếu để `MDC` hoặc `ThreadLocal` không được dọn, log của request sau có thể dính ID/tenant của request trước. Chuỗi request ID do client cung cấp phải giới hạn độ dài/ký tự để tránh log injection và tăng cardinality quá mức.
+**Why is `finally` needed?** Servlet containers reuse threads. If `MDC` or `ThreadLocal` is not cleaned up, logs of a subsequent request can inherit the ID/tenant of a previous request. Client-supplied request IDs must be constrained in length and character set to prevent log injection and excessive cardinality.
 
-**Thứ tự filter:** `@Order` và `FilterRegistrationBean` tác động thứ tự đăng ký với container; cần kiểm chứng vị trí so với Spring Security và proxy thực tế.
+**Filter ordering:** `@Order` and `FilterRegistrationBean` affect container registration order; verify the position relative to Spring Security and the actual proxy.
 
-**Async/error dispatch:** `OncePerRequestFilter` có chính sách với `REQUEST`/`ASYNC`/`ERROR`; “once” không đồng nghĩa một lần trên mọi dispatch. MDC không tự truyền sang thread khác: phải propagate và cleanup khi cần.
+**Async/error dispatch:** `OncePerRequestFilter` has policies for `REQUEST`/`ASYNC`/`ERROR`; "once" does not mean once across every dispatch type. MDC does not automatically propagate to other threads: it must be propagated and cleaned up when needed.
 
-## 6. Spring Security xử lý trước controller
+## 6. Spring Security Processes Before the Controller
 
-Spring Security thường có `DelegatingFilterProxy` đăng ký với container, chuyển tiếp sang bean `springSecurityFilterChain` (một `FilterChainProxy`). Proxy chọn `SecurityFilterChain` phù hợp URL; bên trong có các filter tạo/đọc security context, xử lý authentication và authorization. **Không tự gắn filter JWT thủ công song song với Resource Server** nếu không có lý do rõ, vì dễ dẫn đến hai nguồn xác thực và thứ tự sai.
+Spring Security typically registers a `DelegatingFilterProxy` with the container, forwarding to the `springSecurityFilterChain` bean (a `FilterChainProxy`). The proxy selects the `SecurityFilterChain` matching the URL; inside are filters that build/read the security context, handle authentication, and enforce authorization. **Do not manually attach a custom JWT filter alongside Resource Server** without a clear reason, as it easily leads to two authentication sources and wrong ordering.
 
-Ví dụ bảo vệ REST API Bearer JWT, với Spring Boot 3 / Spring Security 6:
+Example securing a Bearer JWT REST API with Spring Boot 3 / Spring Security 6:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -208,7 +208,7 @@ public class ApiSecurityConfiguration {
 }
 ```
 
-Ví dụ cấu hình Resource Server cần dependency phù hợp và JWT issuer đáng tin:
+The Resource Server example requires appropriate dependencies and a trusted JWT issuer:
 
 ```yaml
 spring:
@@ -219,13 +219,13 @@ spring:
           issuer-uri: https://issuer.example.invalid/realms/shop
 ```
 
-Client gửi `Authorization: Bearer <token>`. Khi token được xác thực, principal và authorities được thiết lập theo cấu hình chuyển claim/scopes của hệ thống; ví dụ dùng `SCOPE_orders:write`. Không suy ra mọi issuer đều đưa quyền vào cùng một claim; nếu token dùng claim riêng, cần cấu hình `JwtAuthenticationConverter` và kiểm thử mapping.
+The client sends `Authorization: Bearer <token>`. When the token is validated, the principal and authorities are populated according to the system's claim/scope conversion configuration; for example, `SCOPE_orders:write`. Do not assume every issuer puts permissions in the same claim; if tokens use custom claims, configure `JwtAuthenticationConverter` and test the mapping.
 
-**Giới hạn bảo mật:** việc vô hiệu CSRF trong đoạn trên **chỉ phù hợp với API stateless thuần Bearer token được gửi trong Authorization header, không dựa vào cookie tự động của browser**. Nếu dùng session cookie/BFF, phải xem xét CSRF protection, `SameSite`, CORS và chính sách session riêng. Với SPA gọi cross-origin, cấu hình `cors(Customizer.withDefaults())` cùng `CorsConfigurationSource` chỉ cho các origin/method/header được phép; bảo đảm preflight OPTIONS được xử lý **trước logic auth gây chặn**. CORS không thay thế authentication hay authorization.
+**Security boundary:** disabling CSRF in the snippet above **is only appropriate for stateless APIs using pure Bearer tokens sent in the Authorization header, not relying on automatic browser cookies**. If using session cookies/BFF, you must evaluate CSRF protection, `SameSite`, CORS, and separate session policies. For cross-origin SPAs, configure `cors(Customizer.withDefaults())` with a `CorsConfigurationSource` allowing only permitted origins/methods/headers; ensure `OPTIONS` preflight requests are handled **before blocking auth logic**. CORS does not replace authentication or authorization.
 
-### 6.1. 401 và 403 không phải cùng một lỗi
+### 6.1. 401 and 403 Are Not the Same Error
 
-Nếu client chưa xác thực hợp lệ, API Bearer thường trả:
+If a client is not validly authenticated, a Bearer API typically returns:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -233,19 +233,19 @@ WWW-Authenticate: Bearer
 Cache-Control: no-store
 ```
 
-Nếu principal hợp lệ nhưng thiếu quyền:
+If the principal is valid but lacks permission:
 
 ```http
 HTTP/1.1 403 Forbidden
 Cache-Control: no-store
 ```
 
-Spring Security dùng các thành phần như `AuthenticationEntryPoint` và `AccessDeniedHandler` cho những phản hồi này. Status, challenge và body thực tế phụ thuộc cấu hình, nên **không được khẳng định mọi response mặc định luôn có `Cache-Control: no-store` hoặc `application/problem+json`** mà chưa kiểm tra. Nếu tùy chỉnh Problem Details cho 401, đừng làm mất `WWW-Authenticate` bắt buộc trong trường hợp phù hợp.
+Spring Security uses components like `AuthenticationEntryPoint` and `AccessDeniedHandler` for these responses. Actual status, challenge, and body depend on configuration, so **do not assert that every default response always has `Cache-Control: no-store` or `application/problem+json`** without checking. If customizing Problem Details for 401, do not drop the required `WWW-Authenticate` header where appropriate.
 
-## 7. DispatcherServlet: chọn handler, bind và trả JSON
+## 7. DispatcherServlet: Handler Selection, Binding, and JSON Output
 
-Spring MVC dựa vào URI, method, `consumes`/`produces` để chọn controller. Ví dụ API đơn hàng với Java 17:
- 
+Spring MVC relies on URI, method, `consumes`/`produces` to select a controller. Order API example with Java 17:
+
 ```java
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -287,31 +287,31 @@ public class OrderController {
 }
 ```
 
-`OrderService` là abstraction **chưa triển khai**. Service phải phân giải tenant từ actor đã xác thực, kiểm tra quyền theo từng đơn và ràng buộc nghiệp vụ; tuyệt đối không tin tenantId do client tự đưa. Controller thường là **singleton**: không đặt actor/request tạm trong biến instance.
- 
-- `@RequestMapping`/`@PostMapping` xác định route, HTTP method và media types; `@PathVariable` lấy ID từ URI.
-- `@RequestBody` dùng `HttpMessageConverter` (thường Jackson) parse JSON thành DTO; `@Valid` chạy Bean Validation, cần validation dependency.
-- `@AuthenticationPrincipal Jwt` lấy principal đã được security filter xác minh; `Jwt` phù hợp khi Resource Server dùng JWT.
-- `ResponseEntity.created(...)` tạo 201 + Location; converter ghi JSON theo `Accept`/`produces`. Không trả body cho 204.
- 
-JSON sai kiểu/cú pháp hoặc vi phạm `@Positive` có thể bị từ chối **trước method controller** với 400. `@RequestParam`, `@RequestHeader` và `@ModelAttribute` có cơ chế binding khác; không tự parse body trong filter khiến input stream bị tiêu thụ trước MVC.
+`OrderService` is an **unimplemented** abstraction. The service must resolve the tenant from the authenticated actor, check per-order permissions, and enforce business constraints; never trust a `tenantId` supplied by the client. Controllers are typically **singletons**: do not store per-actor/request temporary state in instance fields.
 
-## 8. Phân biệt các lỗi định tuyến và nội dung
+- `@RequestMapping`/`@PostMapping` define the route, HTTP method, and media types; `@PathVariable` extracts the ID from the URI.
+- `@RequestBody` uses an `HttpMessageConverter` (typically Jackson) to parse JSON into a DTO; `@Valid` runs Bean Validation, requiring the validation dependency.
+- `@AuthenticationPrincipal Jwt` retrieves the principal verified by security filters; `Jwt` fits when the Resource Server uses JWT.
+- `ResponseEntity.created(...)` produces 201 + Location; the converter writes JSON according to `Accept`/`produces`. Do not return a body for 204.
 
-| Mã | Điểm thường phát sinh |
+Wrongly typed/malformed JSON or `@Positive` violations can be rejected **before the controller method** with 400. `@RequestParam`, `@RequestHeader`, and `@ModelAttribute` have different binding mechanisms; do not read the body in a filter in a way that consumes the input stream before MVC.
+
+## 8. Distinguishing Routing and Content Errors
+
+| Code | Common Origin |
 |---|---|
-| **404** | Không có mapping cho URI hoặc service cố ý che tài nguyên ngoài quyền |
-| **405** | URI có mapping nhưng HTTP method không được hỗ trợ; thường kèm `Allow` |
-| **406** | `Accept` không có representation mà API cung cấp |
-| **415** | `Content-Type` không hợp `consumes`/converter |
-| **400** | JSON malformed, sai kiểu hoặc DTO vi phạm `@Valid` |
-| **409** | Xung đột với trạng thái nghiệp vụ trong service |
+| **404** | No mapping for URI, or service intentionally hides unauthorized resources |
+| **405** | URI has a mapping but HTTP method is unsupported; usually includes `Allow` |
+| **406** | `Accept` has no representation the API provides |
+| **415** | Request `Content-Type` does not match `consumes`/converter |
+| **400** | Malformed JSON, wrong type, or DTO fails `@Valid` |
+| **409** | Conflict with business state in service |
 
-Kiểm tra lỗi mapping/body bằng **principal hợp lệ**: Security có thể trả 401/403 trước khi MVC kiểm tra URI hay parse JSON. Response sinh ở gateway/container cũng có thể khác format của `@RestControllerAdvice`.
+Test mapping/body errors with a **valid principal**: Security can return 401/403 before MVC checks the URI or parses JSON. Responses generated at the gateway/container can also differ from `@RestControllerAdvice` format.
 
-## 9. @RestControllerAdvice và Problem Details
+## 9. @RestControllerAdvice and Problem Details
 
-RFC 9457 đề xuất `application/problem+json` cho lỗi HTTP. Trong Spring MVC, `@RestControllerAdvice` chuẩn hóa **những exception mà MVC xử lý**, không mặc nhiên bắt lỗi filter/security.
+RFC 9457 proposes `application/problem+json` for HTTP errors. In Spring MVC, `@RestControllerAdvice` standardizes **exceptions handled by MVC**, not filter/security errors by default.
 
 ```java
 import java.net.URI;
@@ -345,24 +345,24 @@ public class ApiErrorHandler {
 }
 ```
 
-`OrderStateConflictException` là lỗi nghiệp vụ tự định nghĩa và phải thực sự được service ném. Không chuyển mọi SQL exception thành 409 hoặc trả `Exception.getMessage()` ra client. Nếu cần cùng định dạng Problem Details cho 401/403, cấu hình `AuthenticationEntryPoint`/`AccessDeniedHandler` ở Spring Security và giữ `WWW-Authenticate` khi cần. Lỗi xảy ra khi response đã stream/commit có thể không đổi status/body được nữa.
+`OrderStateConflictException` is a custom business exception and must actually be thrown by the service. Do not turn every SQL exception into 409 or expose `Exception.getMessage()` to clients. If the same Problem Details format is needed for 401/403, configure `AuthenticationEntryPoint`/`AccessDeniedHandler` in Spring Security and preserve `WWW-Authenticate` when required. Errors occurring after the response has started streaming/committed may no longer be able to change status/body.
 
 ```mermaid
 flowchart TD
-  A[HTTP request] --> S{Security cho phép?}
-  S -- Không --> E1[401/403 do Security]
-  S -- Có --> D[DispatcherServlet]
+  A[HTTP request] --> S{Allowed by Security?}
+  S -- No --> E1[401/403 by Security]
+  S -- Yes --> D[DispatcherServlet]
   D --> M{Mapping, binding, service}
-  M -- Exception trong MVC --> E2[HandlerExceptionResolver / Advice]
+  M -- Exception in MVC --> E2[HandlerExceptionResolver / Advice]
   M -- OK --> R[ResponseEntity + JSON converter]
   E1 --> F[Filter unwind / HTTP response]
   E2 --> F
   R --> F
 ```
 
-## 10. Interceptor và bất đồng bộ
+## 10. Interceptors and Asynchronous Processing
 
-`HandlerInterceptor` hoạt động **sau khi chọn handler**: `preHandle` trước controller, `postHandle` sau handler trong luồng phù hợp, `afterCompletion` sau dispatch. Với `@ResponseBody`, converter có thể đã ghi response trước `postHandle`; không dùng hook này để sửa JSON. Ví dụ đo latency của handler:
+`HandlerInterceptor` operates **after handler selection**: `preHandle` before the controller, `postHandle` after the handler on the synchronous path, `afterCompletion` after dispatch. With `@ResponseBody`, the converter may have already written the response before `postHandle`; do not use this hook to modify JSON. Example measuring handler latency:
 
 ```java
 import jakarta.servlet.http.*;
@@ -388,7 +388,7 @@ class HandlerTimingInterceptor implements HandlerInterceptor {
         Object value = req.getAttribute(START);
         if (value instanceof Long start) {
             long elapsed = System.nanoTime() - start;
-            // Gửi metric theo route template/status; không dùng raw user ID.
+            // Emit metric by route template/status; do not use raw user ID.
         }
     }
 }
@@ -406,35 +406,35 @@ class MvcConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Đây là minh họa: cần instrument metrics thực, còn `elapsed` chỉ là kết quả tính. Request bị chặn trong Security **không tới interceptor**; dùng filter/observability lớp ngoài để đo toàn bộ HTTP.
+This is illustrative: real metric instrumentation is needed, while `elapsed` is only the computed value. Requests blocked in Security **do not reach interceptors**; use outer filters/observability to measure full HTTP latency.
 
-Với `Callable`/`DeferredResult`, async Servlet có thể tiếp tục ở thread và dispatch khác; `AsyncHandlerInterceptor.afterConcurrentHandlingStarted` có lifecycle riêng. Không mặc định MDC, SecurityContext hoặc transaction được truyền sang thread pool; cần propagation và cleanup rõ ràng. **Spring MVC async vẫn là Servlet stack**, không phải WebFlux.
+With `Callable`/`DeferredResult`, Servlet async processing can resume on another thread and dispatch; `AsyncHandlerInterceptor.afterConcurrentHandlingStarted` has its own lifecycle. Do not assume MDC, `SecurityContext`, or transactions are automatically propagated across thread pools; explicit propagation and cleanup are required. **Spring MVC async is still the Servlet stack**, not WebFlux.
 
-## 11. Các bẫy trước controller
+## 11. Pitfalls Before the Controller
 
-- **CORS:** browser có thể gửi `OPTIONS` preflight trước POST có `Authorization`/JSON. Cấu hình origin/method/headers được phép và tích hợp CORS **trước khi security chặn preflight**. Không dùng wildcard origin với credentials; CORS không thay authorization, curl/server không bị CORS browser chi phối.
-- **Session/CSRF:** API Bearer header stateless khác BFF dùng cookie tự động. Với cookie, đánh giá CSRF protection và `SameSite`; không sao chép `csrf.disable()` chỉ để POST chạy.
-- **Multipart:** giới hạn ở gateway/container và Spring; tệp vượt hạn mức có thể bị từ chối **trước `@Valid`**. Không dùng `MultipartFile.getBytes()` cho file hàng GB; stream hoặc direct upload có quarantine.
-- **Body logging:** request body thường chỉ đọc một lần. Filter tiêu thụ input stream sẽ làm `@RequestBody` nhận rỗng nếu không có wrapper đúng; tránh buffer không giới hạn hoặc log token, cookie, PII.
-- **Response đã commit:** một filter/streaming response có thể đã gửi header hoặc body trước khi có exception; không bảo đảm Advice đổi sang JSON 500 được.
+- **CORS:** browsers may send an `OPTIONS` preflight before a POST with `Authorization`/JSON. Configure allowed origins/methods/headers and integrate CORS **before security blocks preflight**. Do not use wildcard origins with credentials; CORS does not replace authorization, and curl/server-to-server calls are not governed by browser CORS.
+- **Session/CSRF:** stateless Bearer header APIs differ from BFFs using automatic cookies. With cookies, evaluate CSRF protection and `SameSite`; do not copy `csrf.disable()` just to make POST work.
+- **Multipart:** limits exist at the gateway/container and Spring; oversized files can be rejected **before `@Valid`**. Do not call `MultipartFile.getBytes()` on multi-GB files; stream or use direct upload with quarantine.
+- **Body logging:** request bodies are typically read-once streams. A filter consuming the input stream causes `@RequestBody` to see an empty body without a proper wrapper; avoid unbounded buffering or logging tokens, cookies, and PII.
+- **Committed response:** a filter or streaming response may already have flushed headers or body before an exception occurs; do not rely on Advice always being able to switch to a 500 JSON response.
 
-## 12. Debug theo tầng
+## 12. Debugging by Layer
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 |---|---|
-| Gateway trả 413/502 trước log ứng dụng | Gateway, servlet limits, timeout |
-| 401/403 trước controller | Security chain, JWT decoder, scope mapping, CSRF, route matcher |
+| Gateway returns 413/502 before app logs | Gateway, servlet limits, timeouts |
+| 401/403 before controller | Security chain, JWT decoder, scope mapping, CSRF, route matcher |
 | 404/405/415/406 | HandlerMapping, context path, method, `consumes`/`produces`, Accept |
-| 400 khi đã có token | JSON binding, Jackson, DTO/`@Valid` |
-| 409 sau controller | Domain conflict trong service |
-| 500 khi trả JSON | Converter/serialization, repository, exception mapping |
-| Mất `X-Request-ID` hoặc trace lỗi khi async | Thứ tự/dispatch filter, MDC cleanup, proxy rewriting |
+| 400 when token is present | JSON binding, Jackson, DTO/`@Valid` |
+| 409 after controller | Domain conflict in service |
+| 500 returning JSON | Converter/serialization, repository, exception mapping |
+| Missing `X-Request-ID` or broken trace on async | Filter order/dispatch types, MDC cleanup, proxy rewriting |
 
-Dùng request ID và metrics theo **route template** thay vì user ID/order ID. Bật debug log Spring Security/mapping có kiểm soát; không để Authorization header hoặc payload nhạy cảm vào production log.
+Tag request IDs and metrics by **route template** instead of user ID/order ID. Enable Spring Security/mapping debug logs in a controlled manner; never emit `Authorization` headers or sensitive payloads into production logs.
 
-## 13. MockMvc: kiểm tra Security → MVC → controller
+## 13. MockMvc: Testing Security → MVC → Controller
 
-`MockMvc` với Spring Security filters đúng cấu hình kiểm thử routing, binding, validation, response; nó không thay thế test container/gateway thật. Ví dụ dùng `spring-security-test`, fixture SKU/tenant hợp lệ và service/repository tương ứng:
+`MockMvc` with properly configured Spring Security filters tests routing, binding, validation, and responses; it does not replace real container/gateway tests. Example using `spring-security-test`, valid SKU/tenant fixtures, and corresponding service/repository:
 
 ```java
 import static org.hamcrest.Matchers.startsWith;
@@ -489,36 +489,36 @@ class OrderFlowTest {
 }
 ```
 
-`jwt()` chỉ tạo principal trong test, **không kiểm tra chữ ký, issuer, audience hay JWKS production**. Cần test Resource Server với JWT/decoder thật và test DB cho tenant isolation.
+`jwt()` only constructs a test principal; it **does not verify production signatures, issuers, audiences, or JWKS**. Resource Server tests with a real JWT/decoder and DB tests for tenant isolation are required.
 
-| Case cần có thêm | Kỳ vọng |
+| Additional Cases Needed | Expectation |
 |---|---|
-| Token hợp lệ nhưng thiếu `orders:write` | 403, không tạo đơn |
-| JSON lỗi, Content-Type sai, Accept không hỗ trợ, method sai | 400 / 415 / 406 / 405 theo contract |
-| Service conflict; actor tenant A đọc đơn tenant B | 409 chuẩn hóa / 403 hoặc 404 không rò dữ liệu |
-| CORS preflight, CSRF cookie | Đúng origin, header và security policy |
-| Filter + error/async dispatch | `X-Request-ID` nhất quán, không dính MDC request khác |
-| Multipart quá hạn mức, proxy/container timeout | Lỗi đúng lớp, không rò thông tin hoặc tạo side effects |
+| Valid token lacking `orders:write` | 403, no order created |
+| Malformed JSON, wrong Content-Type, unsupported Accept, wrong method | 400 / 415 / 406 / 405 per contract |
+| Service conflict; tenant A actor reading tenant B order | Standardized 409 / 403 or 404 without data leakage |
+| CORS preflight, CSRF cookie | Correct origins, headers, and security policy |
+| Filter + error/async dispatch | Consistent `X-Request-ID`, no MDC bleed from other requests |
+| Oversized multipart, proxy/container timeout | Error at right layer, no info leak or side effects |
 
-Assert không chỉ status: kiểm tra DB, `Content-Type`, `Location`, `WWW-Authenticate`, Problem Details và headers. Thử với container thật cho filter registration, CORS, kích thước request và async/error dispatch.
+Assert more than status: check DB state, `Content-Type`, `Location`, `WWW-Authenticate`, Problem Details, and headers. Test with a real servlet container for filter registration, CORS, request size limits, and async/error dispatches.
 
-## 14. Bài tập: truy vết HTTP tới database
+## 14. Exercise: Tracing HTTP to the Database
 
-Một API có `POST /api/v1/orders` (JWT scope `orders:write`, JSON `sku` và `quantity > 0`, trả 201 + Location), `GET /api/v1/orders/{id}` (scope `orders:read`, kiểm tra tenant), request ID filter, Advice chuẩn hóa Problem Details và SPA gọi cross-origin.
+An API exposes `POST /api/v1/orders` (JWT scope `orders:write`, JSON `sku` and `quantity > 0`, returning 201 + Location), `GET /api/v1/orders/{id}` (scope `orders:read`, tenant check), a request ID filter, Advice standardizing Problem Details, and a cross-origin SPA client.
 
-**Thực hiện:** (1) vẽ request qua Filter/Security/DispatcherServlet/Mapping/Adapter/controller/service/converter; (2) chỉ lớp phát 401/403/400/405/406/415/409; (3) viết `SecurityFilterChain` và giải thích CSRF/CORS; (4) viết DTO `@Valid`/controller/Advice; (5) chỉ ra interceptor không quan sát request bị Security chặn; (6) viết ít nhất 10 test gồm tenant A/B, sai JWT, validation, media types, preflight, headers.
+**Tasks:** (1) trace a request through Filter/Security/DispatcherServlet/Mapping/Adapter/controller/service/converter; (2) identify the layer producing 401/403/400/405/406/415/409; (3) write `SecurityFilterChain` and explain CSRF/CORS; (4) write `@Valid` DTOs/controller/Advice; (5) demonstrate that interceptors do not observe requests blocked by Security; (6) write at least 10 tests covering tenant A/B, invalid JWT, validation, media types, preflight, and headers.
 
-**Đạt yêu cầu khi:** token/tenant luôn được xác minh, request lỗi không tạo đơn, lỗi filter không bị coi là do Advice xử lý, response không rò thông tin nội bộ, MDC được cleanup trong `finally` và test container bổ sung cho MockMvc.
+**Acceptance criteria:** token/tenant are always verified, invalid requests create no orders, filter errors are not assumed to be handled by Advice, responses leak no internal details, MDC is cleaned up in `finally`, and real container tests complement MockMvc.
 
-## 15. Checklist và tài liệu tham khảo
+## 15. Checklist and References
 
-- [ ] Filter/security chạy trước DispatcherServlet; Mapping chọn handler, Adapter bind/validate/invoke, converter ghi response.
-- [ ] Request ID/metrics có thứ tự và cleanup đúng; filter không nuốt body hoặc lưu dữ liệu nhạy cảm trong log.
-- [ ] JWT/scope ở Security; quyền resource/tenant ở service; CSRF/CORS cấu hình đúng cho Bearer hay cookie.
-- [ ] Controller khai báo method/URI/media types/DTO rõ, trả 201+Location/204/4xx đúng ngữ nghĩa.
-- [ ] Advice xử lý lỗi MVC; 401/403 do security handlers; lỗi container/gateway có chính sách riêng.
-- [ ] MockMvc kiểm tra security/validation/headers; integration test kiểm JWT/DB/container, CORS, multipart và async.
+- [ ] Filters/security run before DispatcherServlet; Mapping selects handler, Adapter binds/validates/invokes, converter writes response.
+- [ ] Request ID/metrics have proper order and cleanup; filters do not swallow the body or log sensitive data.
+- [ ] JWT/scopes live in Security; resource/tenant permissions live in service; CSRF/CORS are configured appropriately for Bearer vs. cookies.
+- [ ] Controllers declare method/URI/media types/DTOs clearly and return 201+Location/204/4xx semantically.
+- [ ] Advice handles MVC errors; 401/403 are handled by security handlers; container/gateway errors have dedicated policies.
+- [ ] MockMvc verifies security/validation/headers; integration tests verify JWT/DB/container, CORS, multipart, and async.
 
-**Tài liệu đối chiếu:** Spring Framework Reference (*Web MVC*, *DispatcherServlet*, *Annotated Controllers*, *Interceptors*); Spring Security Reference (*Servlet Architecture*, *JWT Resource Server*, *CSRF/CORS*); Jakarta Servlet; RFC 9110 (HTTP Semantics), RFC 9457 (Problem Details). Ví dụ nhắm Spring Boot 3/Spring Security 6; xác minh cấu hình và version thực tế khi áp dụng.
+**References:** Spring Framework Reference (*Web MVC*, *DispatcherServlet*, *Annotated Controllers*, *Interceptors*); Spring Security Reference (*Servlet Architecture*, *JWT Resource Server*, *CSRF/CORS*); Jakarta Servlet; RFC 9110 (HTTP Semantics), RFC 9457 (Problem Details). Examples target Spring Boot 3/Spring Security 6; verify actual configuration and versions when applying.
 
-**Điểm cần nhớ:** `@RestController` không đứng một mình. **Servlet filters/Spring Security** có thể dừng request trước MVC; **DispatcherServlet** điều phối mapping, argument binding, validation, converter và exception resolver; **service** giữ luật nghiệp vụ và quyền theo từng tài nguyên. Biết request dừng ở đâu giúp chọn status đúng, xử lý lỗi nhất quán và kiểm thử tin cậy.
+**Key takeaway:** `@RestController` does not stand alone. **Servlet filters/Spring Security** can stop a request before MVC; **DispatcherServlet** coordinates mapping, argument binding, validation, converters, and exception resolvers; **services** enforce business rules and per-resource permissions. Knowing where a request stops helps choose accurate statuses, handle errors consistently, and test reliably.

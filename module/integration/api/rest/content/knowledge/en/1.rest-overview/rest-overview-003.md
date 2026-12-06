@@ -1,20 +1,20 @@
-# Phân biệt phong cách REST với giao thức HTTP và định dạng JSON
+# Distinguishing the REST Architectural Style from the HTTP Protocol and JSON Format
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Tổng quan** của module **INTEGRATION_API_REST**, bài học này giúp bạn phân biệt ba khái niệm thường xuất hiện cùng nhau nhưng đảm nhiệm ba vai trò khác nhau:
+In the **Overview** chapter of the **INTEGRATION_API_REST** module, this lesson helps you distinguish three concepts that frequently appear together yet serve three different roles:
 
-- **REST** đặt ra các ràng buộc kiến trúc cho cách các thành phần của một hệ thống phân tán tương tác.
-- **HTTP** cung cấp ngữ nghĩa giao tiếp: phương thức, mã trạng thái, header và các quy tắc xử lý thông điệp.
-- **JSON** cung cấp cú pháp biểu diễn dữ liệu mà các bên có thể trao đổi.
+- **REST** establishes architectural constraints on how components of a distributed system interact.
+- **HTTP** provides communication semantics: methods, status codes, headers, and message-processing rules.
+- **JSON** provides a syntax for representing data that parties can exchange.
 
-Sau bài học, bạn cần giải thích được vì sao một API dùng HTTP và trả JSON chưa đủ để được xem là tuân thủ REST; đồng thời đọc được một trao đổi API và nhận ra quyết định nào thuộc kiến trúc, giao thức hay định dạng dữ liệu.
+After this lesson, you should be able to explain why an API using HTTP and returning JSON is not sufficient to be considered REST-compliant, as well as read an API exchange and identify which decisions belong to architecture, protocol, or data format.
 
-Sự phân biệt này là nền tảng cho các phần tiếp theo của module: thiết kế resource và URI, phương thức và mã trạng thái HTTP, hợp đồng dữ liệu, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API với Java/Spring hoặc công nghệ tương đương.
+This distinction forms the foundation for subsequent parts of the module: resource and URI design, HTTP methods and status codes, data contracts, pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing with Java/Spring or equivalent technologies.
 
-## 1. Ba câu hỏi, ba vai trò
+## 1. Three questions, three roles
 
-Giả sử ứng dụng bán hàng cần lấy thông tin một đơn hàng.
+Suppose a sales application needs to retrieve information about an order.
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -22,7 +22,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Máy chủ trả về:
+The server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -37,78 +37,78 @@ Cache-Control: private, max-age=30
 }
 ~~~
 
-Đây là cách trình bày thông điệp theo HTTP/1.1 để dễ đọc. Không cần hiểu rằng mọi phiên bản HTTP đều truyền thông điệp dưới đúng dạng văn bản này.
+This is the HTTP/1.1 message presentation for readability. You should not assume every HTTP version transmits messages in this exact text format.
 
-| Câu hỏi | Khái niệm liên quan | Thể hiện trong ví dụ |
+| Question | Related concept | Expression in the example |
 |---|---|---|
-| Hệ thống tổ chức tương tác quanh điều gì? | REST | Đơn hàng là resource; client truy cập một biểu diễn thông qua URI của resource |
-| Client yêu cầu thao tác nào và máy chủ thông báo kết quả thế nào? | HTTP | Phương thức `GET`, mã `200`, header và các quy tắc cache |
-| Dữ liệu trong body được mã hóa theo cú pháp nào? | JSON | Object chứa các trường `id`, `status`, `totalAmount`, `currency` |
+| What does the system organize interaction around? | REST | The order is a resource; the client accesses a representation through the resource's URI |
+| Which operation does the client request and how does the server report the outcome? | HTTP | The `GET` method, status code `200`, headers, and caching rules |
+| Which syntax encodes the data in the body? | JSON | An object containing the fields `id`, `status`, `totalAmount`, `currency` |
 
-Các khía cạnh này liên quan với nhau. REST có thể khai thác ngữ nghĩa HTTP để triển khai một giao diện thống nhất; HTTP có thể mang một biểu diễn JSON. Tuy nhiên, sự xuất hiện của từng thành phần không tự chứng minh rằng các thành phần còn lại đã được thiết kế đúng.
+These aspects are related. REST can leverage HTTP semantics to implement a uniform interface; HTTP can carry a JSON representation. However, the presence of any single component does not prove the remaining components are designed properly.
 
-Một cách diễn đạt chính xác hơn câu “API này là JSON REST” là:
+A more accurate phrasing than "This API is JSON REST" is:
 
-> API này được thiết kế theo hướng resource trên HTTP và sử dụng JSON làm một định dạng biểu diễn dữ liệu.
+> This API is designed around resources over HTTP and uses JSON as a data representation format.
 
-Nếu muốn khẳng định hệ thống tuân thủ REST đầy đủ, cần đánh giá thêm các ràng buộc kiến trúc, không chỉ kiểm tra ví dụ request và response.
+To claim a system is fully REST-compliant, you must evaluate additional architectural constraints, not just inspect sample requests and responses.
 
-## 2. REST là phong cách kiến trúc
+## 2. REST is an architectural style
 
-**REST** là viết tắt của **Representational State Transfer**. REST mô tả một tập ràng buộc kiến trúc cho các hệ thống phân tán. Nó không phải một giao thức truyền tin, một thư viện Java hay một định dạng file.
+**REST** stands for **Representational State Transfer**. REST describes a set of architectural constraints for distributed systems. It is not a transport protocol, a Java library, or a file format.
 
-### 2.1. Resource khác với representation
+### 2.1. Resource differs from representation
 
-**Resource** là khái niệm mà API nhận diện và cung cấp khả năng tương tác, chẳng hạn một đơn hàng, một khách hàng hoặc một danh sách sản phẩm.
+A **resource** is a concept that an API identifies and makes available for interaction, such as an order, a customer, or a product list.
 
-**Representation** là dữ liệu mô tả trạng thái của resource ở một thời điểm, được trao đổi giữa client và server.
+A **representation** is data describing the state of a resource at a point in time, exchanged between client and server.
 
-Với đơn hàng có URI `/orders/42`:
+For an order with URI `/orders/42`:
 
-- Resource là đơn hàng số 42.
-- JSON trong response là một representation của đơn hàng.
-- Một biểu diễn XML hoặc HTML cũng có thể mô tả cùng resource đó.
-- Bản ghi trong cơ sở dữ liệu là chi tiết lưu trữ; API không bắt buộc phải lộ nguyên cấu trúc bảng ra ngoài.
+- The resource is order number 42.
+- The JSON in the response is a representation of the order.
+- An XML or HTML representation can also describe that same resource.
+- The database record is a persistence detail; the API does not have to expose the raw table structure externally.
 
-Ví dụ, cơ sở dữ liệu có thể lưu `customer_id`, `internal_version` và nhiều thông tin xử lý nội bộ. Representation công khai chỉ cần chứa những trường phù hợp với hợp đồng và quyền truy cập của client.
+For example, the database might store `customer_id`, `internal_version`, and various internal processing details. The public representation only needs to contain fields matching the contract and the client's access permissions.
 
-Đây là lý do thiết kế REST không chỉ là chuyển từng bảng thành một endpoint CRUD.
+This is why REST design is not merely turning every table into a CRUD endpoint.
 
-### 2.2. Các ràng buộc chính của REST
+### 2.2. Core constraints of REST
 
-| Ràng buộc | Ý nghĩa thực hành |
+| Constraint | Practical meaning |
 |---|---|
-| Client–server | Tách trách nhiệm của giao diện sử dụng và phía cung cấp tài nguyên, để các bên có thể phát triển độc lập theo hợp đồng |
-| Stateless | Mỗi request chứa đủ ngữ cảnh cần thiết để xử lý; server không phải dựa vào trạng thái hội thoại ngầm được giữ riêng cho client từ request trước |
-| Cache | Khả năng và điều kiện tái sử dụng response phải được xác định phù hợp; một số response có thể cache, một số cần bị hạn chế hoặc cấm lưu |
-| Uniform interface | Các thành phần tương tác qua một giao diện thống nhất thay vì mỗi thao tác tự có quy ước hoàn toàn riêng |
-| Layered system | Tương tác cho phép các lớp trung gian như proxy hoặc gateway tham gia mà client không cần biết toàn bộ cấu trúc phía sau |
-| Code on demand, tùy chọn | Server có thể gửi mã để mở rộng khả năng client; ràng buộc này không bắt buộc và thường không xuất hiện trong API dữ liệu thông thường |
+| Client–server | Separates user-interface responsibilities from resource-providing responsibilities so both sides can evolve independently per contract |
+| Stateless | Each request contains all context needed for processing; the server does not rely on implicit conversational state kept for a client from a previous request |
+| Cache | Reusability and caching conditions for responses must be properly specified; some responses are cacheable while others must be restricted or forbidden |
+| Uniform interface | Components interact through a uniform interface rather than each operation having completely custom conventions |
+| Layered system | Interactions allow intermediary layers such as proxies or gateways to participate without the client needing to know the full backend topology |
+| Code on demand, optional | The server may send executable code to extend client capability; this constraint is optional and rarely appears in typical data APIs |
 
-**Uniform interface** bao gồm bốn khía cạnh đáng chú ý:
+**Uniform interface** encompasses four notable aspects:
 
-1. Nhận diện resource.
-2. Thao tác với resource thông qua representation.
-3. Thông điệp tự mô tả để bên nhận hiểu cách xử lý.
-4. Hypermedia định hướng các chuyển trạng thái của ứng dụng.
+1. Resource identification.
+2. Manipulation of resources through representations.
+3. Self-descriptive messages so recipients know how to process them.
+4. Hypermedia driving application state transitions.
 
-Vì vậy, chỉ đặt URI bằng danh từ rồi dùng `GET`, `POST`, `PUT`, `DELETE` chưa đủ để chứng minh toàn bộ kiến trúc tuân thủ REST.
+Therefore, simply naming URIs with nouns and using `GET`, `POST`, `PUT`, `DELETE` is not enough to prove the entire architecture conforms to REST.
 
-Trong thực tế, thuật ngữ “REST API” thường được dùng rộng cho các API HTTP hướng resource. Khi đánh giá một hệ thống, nên nêu rõ nó đáp ứng những đặc điểm nào. Đặc biệt, nhiều API kiểu này chưa triển khai hypermedia như một cơ chế điều hướng ứng dụng.
+In practice, the term "REST API" is often used broadly for resource-oriented HTTP APIs. When evaluating a system, specify which characteristics it satisfies. In particular, many such APIs do not implement hypermedia as an application navigation mechanism.
 
-### 2.3. Stateless không có nghĩa là server không lưu dữ liệu
+### 2.3. Stateless does not mean the server stores no data
 
-Một máy chủ vẫn có thể lưu đơn hàng, giỏ hàng, quyền truy cập hoặc bản nháp trong cơ sở dữ liệu. Đó là trạng thái của các resource hoặc dữ liệu nghiệp vụ.
+A server can still store orders, shopping carts, permissions, or drafts in a database. That is resource state or business data.
 
-Điểm cần tránh là buộc request mới phụ thuộc vào ngữ cảnh hội thoại ngầm, chẳng hạn:
+What to avoid is forcing a new request to depend on implicit conversational context, such as:
 
 ~~~text
-Request 1: chọn cửa hàng A và ghi vào phiên làm việc của client.
-Request 2: lấy danh sách sản phẩm, nhưng không chỉ ra cửa hàng nào.
-Server phải nhớ request 1 mới biết ý nghĩa request 2.
+Request 1: select store A and record it in the client's session.
+Request 2: fetch the product list, without indicating which store.
+The server must remember request 1 to understand request 2.
 ~~~
 
-Một thiết kế rõ ngữ cảnh hơn có thể là:
+A more context-explicit design could be:
 
 ~~~http
 GET /stores/A/products HTTP/1.1
@@ -116,68 +116,68 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Đường dẫn đã xác định phạm vi resource. Nếu cần xác thực, request còn phải mang thông tin xác thực thích hợp.
+The path specifies the resource scope. If authentication is required, the request must also carry appropriate credentials.
 
-Sự có mặt của cookie hay token tự nó không quyết định hệ thống có stateless hay không. Cần xem server có bắt buộc nhớ trạng thái hội thoại của client để diễn giải request hay không. Tương tự, sử dụng JWT không tự động làm toàn bộ API tuân thủ REST.
+The mere presence of cookies or tokens does not determine whether a system is stateless. You must examine whether the server is forced to remember client conversational state to interpret a request. Similarly, using JWT does not automatically make an entire API REST-compliant.
 
-## 3. HTTP là giao thức ứng dụng
+## 3. HTTP is an application protocol
 
-HTTP xác định cách client và server thể hiện yêu cầu, kết quả và các metadata liên quan. HTTP không chỉ là đường truyền cho một chuỗi JSON.
+HTTP defines how clients and servers express requests, outcomes, and related metadata. HTTP is not merely a pipe for a JSON string.
 
-Một request HTTP có những thành phần quan trọng như:
+An HTTP request has key components such as:
 
-- **Method**: loại yêu cầu, chẳng hạn `GET` hoặc `POST`.
-- **Request target/URI**: đích mà yêu cầu hướng đến.
-- **Headers**: metadata, điều kiện, thông tin xác thực, khả năng chấp nhận nội dung…
-- **Body nếu có**: dữ liệu gửi kèm yêu cầu.
+- **Method**: type of request, such as `GET` or `POST`.
+- **Request target/URI**: destination to which the request is directed.
+- **Headers**: metadata, conditions, authentication credentials, content acceptance, etc.
+- **Body if present**: payload sent with the request.
 
-Response có mã trạng thái, header và có thể có body. Body không bắt buộc luôn là JSON, thậm chí có thể không tồn tại.
+A response has a status code, headers, and optionally a body. The body is not required to always be JSON, and may not even exist.
 
-### 3.1. Phương thức có ngữ nghĩa, không chỉ là tên thao tác
+### 3.1. Methods have semantics, not just operation names
 
-| Phương thức | Ngữ nghĩa khái quát | Safe | Idempotent theo ngữ nghĩa HTTP |
+| Method | General semantics | Safe | Idempotent per HTTP semantics |
 |---|---|---|---|
-| `GET` | Lấy một representation của resource đích | Có | Có |
-| `POST` | Yêu cầu resource đích xử lý nội dung gửi lên theo ngữ nghĩa riêng của nó | Không | Không được bảo đảm |
-| `PUT` | Tạo hoặc thay thế trạng thái resource đích bằng nội dung được gửi | Không | Có |
-| `PATCH` | Áp dụng một tập thay đổi lên resource đích | Không | Không được bảo đảm |
-| `DELETE` | Gỡ liên kết giữa URI đích và chức năng/resource hiện tại của nó | Không | Có |
+| `GET` | Retrieve a representation of the target resource | Yes | Yes |
+| `POST` | Request the target resource to process the submitted payload according to its own semantics | No | Not guaranteed |
+| `PUT` | Create or replace the state of the target resource with the submitted payload | No | Yes |
+| `PATCH` | Apply a set of changes to the target resource | No | Not guaranteed |
+| `DELETE` | Remove the association between the target URI and its current functionality/resource | No | Yes |
 
-**Safe** nghĩa là ngữ nghĩa được yêu cầu chủ yếu là đọc, không yêu cầu thay đổi trạng thái nghiệp vụ. Máy chủ vẫn có thể ghi log hoặc thống kê khi xử lý một `GET`.
+**Safe** means the requested semantics are primarily read-only, requesting no change to business state. The server can still write logs or statistics when handling a `GET`.
 
-**Idempotent** nghĩa là hiệu ứng dự kiến lên server của nhiều request giống nhau tương đương với một request. Điều này không đòi hỏi mọi lần gọi phải trả cùng body hoặc mã trạng thái. Ví dụ, xóa lần đầu có thể trả `204`, còn gọi xóa lại có thể trả `404`, nhưng resource không bị “xóa thêm một lần” theo một hiệu ứng nghiệp vụ mới.
+**Idempotent** means the intended effect on the server of multiple identical requests is equivalent to a single request. This does not require every call to return the same body or status code. For example, the first delete might return `204`, while a repeated delete might return `404`, yet the resource is not "deleted an extra time" with a new business effect.
 
-Một thao tác `PATCH` cụ thể có thể được thiết kế idempotent. Ví dụ, “đặt trạng thái thành CONFIRMED” khác với “tăng số lượng thêm 1”. Bản thân tên phương thức không bảo đảm mọi cách triển khai `PATCH` đều idempotent.
+A specific `PATCH` operation can be designed to be idempotent. For instance, "set status to CONFIRMED" differs from "increment quantity by 1." The method name itself does not guarantee every `PATCH` implementation is idempotent.
 
-Trong bảng, `POST` không chỉ có nghĩa “tạo bản ghi”; tạo resource là một cách sử dụng rất phổ biến của nó. Khi cần chống tạo trùng do retry, API phải có thêm thiết kế phù hợp, chẳng hạn cơ chế khóa idempotency và chính sách xử lý lặp.
+In the table, `POST` does not solely mean "create record"; creating a resource is a very common use of it. When duplicate creation on retry must be prevented, the API needs additional design, such as an idempotency key mechanism and duplicate-handling policy.
 
-Ví dụ sau dùng HTTP hợp lệ về mặt hình thức nhưng đặt sai kỳ vọng của phương thức:
+The following example uses syntactically valid HTTP but violates method expectations:
 
 ~~~http
 GET /orders/42/delete HTTP/1.1
 Host: api.example.com
 ~~~
 
-Nếu request này thực sự xóa đơn hàng, nó vi phạm ngữ nghĩa safe của `GET`. Trình duyệt, crawler, bộ nạp trước hoặc thành phần trung gian có thể xử lý một liên kết `GET` với kỳ vọng rằng thao tác đó chỉ đọc. Trả JSON không sửa được vấn đề này.
+If this request actually deletes the order, it violates the safe semantics of `GET`. Browsers, crawlers, prefetchers, or intermediaries may process a `GET` link expecting the operation to be read-only. Returning JSON does not fix this problem.
 
-### 3.2. Mã trạng thái nói về kết quả ở lớp HTTP
+### 3.2. Status codes communicate outcomes at the HTTP layer
 
-Một số ví dụ thường gặp:
+Some common examples:
 
-| Mã | Ý nghĩa cần phân biệt |
+| Code | Meaning to distinguish |
 |---|---|
-| `200 OK` | Request thành công, thường có body biểu diễn kết quả |
-| `201 Created` | Request thành công và tạo một hoặc nhiều resource |
-| `204 No Content` | Request thành công và response không có nội dung body |
-| `400 Bad Request` | Server không thể hoặc không muốn xử lý do lỗi được quy cho request |
-| `401 Unauthorized` | Request thiếu thông tin xác thực hợp lệ cho resource đích |
-| `403 Forbidden` | Server hiểu request nhưng từ chối thực hiện |
-| `404 Not Found` | Không tìm thấy representation hiện tại của resource đích, hoặc server không muốn tiết lộ sự tồn tại của nó |
-| `500 Internal Server Error` | Server gặp tình huống ngoài dự kiến khiến không thể hoàn thành request |
+| `200 OK` | Request succeeded, usually with a body representing the result |
+| `201 Created` | Request succeeded and created one or more resources |
+| `204 No Content` | Request succeeded and the response has no body content |
+| `400 Bad Request` | Server cannot or will not process due to an error attributed to the request |
+| `401 Unauthorized` | Request lacks valid authentication credentials for the target resource |
+| `403 Forbidden` | Server understood the request but refuses to fulfill it |
+| `404 Not Found` | Current representation of the target resource was not found, or the server chooses not to disclose its existence |
+| `500 Internal Server Error` | Server encountered an unexpected condition preventing it from fulfilling the request |
 
-Không nên suy rằng mọi lỗi nghiệp vụ đều bắt buộc dùng cùng một mã. Cần chọn mã theo ngữ nghĩa cụ thể, sau đó mô tả lỗi trong body theo hợp đồng nhất quán.
+Do not assume every business error must use the same code. Choose codes according to specific semantics, then describe the error in the body following a consistent contract.
 
-Nếu client gọi lấy một đơn hàng không tồn tại, cách biểu đạt rõ ràng có thể là:
+If a client calls to retrieve a nonexistent order, a clear representation could be:
 
 ~~~http
 HTTP/1.1 404 Not Found
@@ -185,39 +185,39 @@ Content-Type: application/json
 
 {
   "code": "ORDER_NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng được yêu cầu."
+  "message": "The requested order was not found."
 }
 ~~~
 
-Mã `404` là thông tin HTTP; cấu trúc `code` và `message` là hợp đồng dữ liệu của API; các dấu ngoặc và chuỗi là cú pháp JSON.
+Status `404` is HTTP information; the `code` and `message` structure is the API's data contract; the braces and strings are JSON syntax.
 
-Ngược lại, nếu API luôn trả `200` rồi đặt mọi kết quả thật vào trường `success` trong body, các công cụ chỉ quan sát mã HTTP sẽ khó phân biệt thành công và lỗi. Đây có thể là quy ước riêng của một hệ thống, nhưng không nên coi là cách sử dụng ngữ nghĩa HTTP đầy đủ.
+Conversely, if an API always returns `200` and puts every real outcome into a `success` field in the body, tools observing only HTTP status codes will struggle to distinguish success from error. That may be a system's private convention, but it should not be regarded as full use of HTTP semantics.
 
-### 3.3. Header có ý nghĩa độc lập với JSON
+### 3.3. Headers have meaning independent of JSON
 
-Trong ví dụ đầu bài:
+In the opening example:
 
 ~~~http
 Content-Type: application/json
 Cache-Control: private, max-age=30
 ~~~
 
-- `Content-Type` mô tả media type của representation trong body.
-- `Cache-Control` điều khiển cách cache được phép xử lý response.
-- `private` giới hạn việc lưu response ở cache riêng; cache dùng chung không được lưu response đó.
-- `max-age=30` cho biết khoảng thời gian freshness theo giây trong chính sách cache này.
+- `Content-Type` describes the media type of the representation in the body.
+- `Cache-Control` governs how caches are allowed to handle the response.
+- `private` restricts storing the response to private caches; shared caches must not store that response.
+- `max-age=30` specifies the freshness lifetime in seconds under this caching policy.
 
-JSON chứa một trường `"cache": true` không thay thế được header cache của HTTP. Thành phần trung gian không có nghĩa vụ hiểu quy ước riêng đó.
+A JSON field `"cache": true` does not replace HTTP caching headers. Intermediaries are under no obligation to understand such a custom convention.
 
-Tương tự, trường `"status": 404` trong JSON không tự biến một response `200 OK` thành response HTTP `404 Not Found`.
+Similarly, a `"status": 404` field in JSON does not turn a `200 OK` response into an HTTP `404 Not Found` response.
 
-Với dữ liệu nhạy cảm hoặc yêu cầu cập nhật tức thời, chính sách cache cần được thiết kế riêng; không sao chép `max-age=30` cho mọi endpoint.
+For sensitive data or immediate-freshness requirements, caching policies must be tailored individually; do not copy `max-age=30` onto every endpoint.
 
-## 4. JSON là định dạng dữ liệu
+## 4. JSON is a data format
 
-JSON mô tả dữ liệu bằng object, array, string, number, boolean và `null`. Định dạng này không định nghĩa resource, phương thức HTTP, phân quyền hay quy tắc chuyển trạng thái nghiệp vụ.
+JSON describes data using objects, arrays, strings, numbers, booleans, and `null`. This format does not define resources, HTTP methods, authorization, or business state-transition rules.
 
-Ví dụ dưới đây là một tài liệu JSON:
+The following is a JSON document:
 
 ~~~json
 {
@@ -236,67 +236,67 @@ Ví dụ dưới đây là một tài liệu JSON:
 }
 ~~~
 
-Chỉ nhìn tài liệu này, bạn chưa thể biết:
+Just by looking at this document, you cannot tell:
 
-- Nó là request tạo đơn hay response đọc đơn.
-- Nó được trao đổi qua HTTP, một hàng đợi thông điệp hay được lưu trong file.
-- Client có được phép thay đổi `paid` hay không.
-- Trường `totalAmount` dùng đơn vị nào và có cho phép phần thập phân hay không.
-- `note: null` khác gì với việc không gửi trường `note`.
-- Khi nào một đơn được phép chuyển từ trạng thái này sang trạng thái khác.
+- Whether it is an order-creation request or an order-read response.
+- Whether it is exchanged over HTTP, a message queue, or stored in a file.
+- Whether the client is permitted to modify `paid`.
+- Which unit `totalAmount` uses and whether fractional values are allowed.
+- How `note: null` differs from omitting the `note` field.
+- When an order is allowed to transition from one status to another.
 
-Đây là những phần cần được xác định trong hợp đồng và thiết kế nghiệp vụ.
+These aspects must be defined in the contract and business design.
 
-### 4.1. JSON hợp lệ chưa chắc là dữ liệu hợp lệ
+### 4.1. Valid JSON is not necessarily valid data
 
 ~~~json
 {
   "quantity": -3,
   "currency": "UNKNOWN",
-  "createdAt": "ngày mai"
+  "createdAt": "tomorrow"
 }
 ~~~
 
-Đoạn trên hợp lệ về cú pháp JSON. Nó vẫn có thể không hợp lệ theo hợp đồng của API:
+The snippet above is syntactically valid JSON. It can still be invalid under the API contract:
 
-- `quantity` phải là số nguyên dương.
-- `currency` phải thuộc tập giá trị cho phép.
-- `createdAt` phải có định dạng ngày giờ đã thống nhất.
+- `quantity` must be a positive integer.
+- `currency` must belong to the allowed set of values.
+- `createdAt` must follow the agreed date-time format.
 
-JSON không có kiểu ngày giờ riêng; chuỗi ngày giờ cần một quy ước trong hợp đồng. JSON cũng không xác định cách tính tiền, cách làm tròn hay mức chính xác của thư viện đọc số.
+JSON has no dedicated date-time type; date-time strings require a contract convention. JSON also does not specify monetary calculation rules, rounding, or precision of number-parsing libraries.
 
-Do đó, cần phân biệt ít nhất ba mức:
+Therefore, distinguish at least three levels:
 
-1. **Cú pháp**: body có phân tích được thành JSON hay không.
-2. **Schema/hợp đồng**: trường, kiểu, giá trị bắt buộc và ràng buộc có đúng không.
-3. **Nghiệp vụ**: thao tác với dữ liệu này có hợp lệ trong tình huống hiện tại và với người gọi hiện tại không.
+1. **Syntax**: whether the body can be parsed as JSON.
+2. **Schema/contract**: whether fields, types, required values, and constraints are correct.
+3. **Business logic**: whether operating on this data is valid in the current situation and for the current caller.
 
-OpenAPI có thể mô tả nhiều khía cạnh của hợp đồng HTTP và schema dữ liệu. Việc có file OpenAPI không tự chứng minh toàn bộ kiến trúc tuân thủ REST hoặc mọi quy tắc nghiệp vụ đã được triển khai.
+OpenAPI can describe many aspects of an HTTP contract and data schemas. Having an OpenAPI file does not automatically prove the overall architecture complies with REST or that all business rules have been implemented.
 
-### 4.2. Một số lưu ý cú pháp
+### 4.2. Some syntax reminders
 
-Trong JSON chuẩn:
+In standard JSON:
 
-- Tên thuộc tính và giá trị string dùng dấu nháy kép.
-- Không viết comment.
-- Không đặt dấu phẩy thừa sau phần tử cuối.
-- Giá trị không giới hạn ở object; array và các giá trị JSON khác cũng có thể là một tài liệu JSON.
+- Property names and string values use double quotes.
+- Comments are not allowed.
+- Trailing commas after the last element are not allowed.
+- Values are not limited to objects; arrays and other JSON values can also be a JSON document.
 
-Ví dụ JavaScript dưới đây không phải JSON chuẩn:
+The JavaScript snippet below is not standard JSON:
 
 ~~~javascript
 {
-  id: 42, // mã đơn hàng
+  id: 42, // order ID
 }
 ~~~
 
-Việc giao diện kiểm thử hiển thị được một object không có nghĩa body thực tế đã đúng cú pháp JSON hoặc header `Content-Type` đã đúng.
+Just because a testing UI displays an object does not mean the actual body has valid JSON syntax or the right `Content-Type` header.
 
-## 5. Quan hệ giữa REST, HTTP và JSON
+## 5. Relationships between REST, HTTP, and JSON
 
-### 5.1. Dùng HTTP và JSON chưa đủ để là REST
+### 5.1. Using HTTP and JSON is not enough to be REST
 
-Xét một endpoint tập trung mọi lệnh:
+Consider an endpoint centralizing all commands:
 
 ~~~http
 POST /rpc HTTP/1.1
@@ -312,11 +312,11 @@ Accept: application/json
 }
 ~~~
 
-Thiết kế này dùng HTTP và JSON. Giao diện được tổ chức quanh việc gọi tên lệnh trong body, gần với RPC hơn một giao diện resource dùng ngữ nghĩa thống nhất của HTTP.
+This design uses HTTP and JSON. The interface is organized around invoking command names in the body, closer to RPC than a resource interface utilizing uniform HTTP semantics.
 
-RPC là một lựa chọn thiết kế có mục đích sử dụng riêng. Vấn đề ở đây là không thể kết luận “REST” chỉ từ việc có `POST` và JSON. Tương tự, riêng sự xuất hiện của `POST` cũng không đủ để kết luận một API không theo REST.
+RPC is a design choice with its own use cases. The point here is that one cannot conclude "REST" simply from the presence of `POST` and JSON. Likewise, the mere presence of `POST` is not enough to conclude an API is non-REST.
 
-Một thiết kế hướng resource cho việc đọc cùng đơn hàng có thể là:
+A resource-oriented design for reading the same order could be:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -324,11 +324,11 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Đổi URI và phương thức giúp thể hiện ý định đọc qua giao diện HTTP, nhưng đánh giá REST đầy đủ vẫn phải xét những ràng buộc đã nêu ở phần 2.
+Changing the URI and method expresses the read intent via the HTTP interface, but a full REST evaluation must still examine the constraints outlined in section 2.
 
-### 5.2. REST không bắt buộc JSON
+### 5.2. REST does not require JSON
 
-Một resource có thể có nhiều representation:
+A resource can have multiple representations:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -336,7 +336,7 @@ Host: api.example.com
 Accept: application/xml
 ~~~
 
-Nếu server hỗ trợ XML cho resource này, nó có thể trả:
+If the server supports XML for this resource, it can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -348,54 +348,54 @@ Content-Type: application/xml
 </order>
 ~~~
 
-Định dạng XML không làm hệ thống mất các đặc điểm REST. Ngược lại, đổi XML thành JSON không tự cải thiện kiến trúc.
+The XML format does not strip the system of its REST characteristics. Conversely, switching XML to JSON does not automatically improve the architecture.
 
-Hai header thường bị nhầm:
+Two headers frequently confused:
 
-| Header | Câu hỏi nó trả lời |
+| Header | Question it answers |
 |---|---|
-| `Content-Type` | Nội dung mà thông điệp này đang mang thuộc media type nào? |
-| `Accept` | Bên gửi request chấp nhận những media type nào cho response? |
+| `Content-Type` | Which media type does the content carried by this message belong to? |
+| `Accept` | Which media types does the request sender accept for the response? |
 
-Trong request có JSON body, client có thể gửi cả `Content-Type: application/json` và `Accept: application/json`: một header nói về dữ liệu gửi đi, header còn lại nói về dữ liệu muốn nhận.
+In a request with a JSON body, the client may send both `Content-Type: application/json` and `Accept: application/json`: one header describes the outbound data, and the other describes the desired inbound data.
 
-Server chỉ có thể chọn representation mà nó thực sự hỗ trợ. Nếu không thể cung cấp representation phù hợp và không chọn bỏ qua yêu cầu thương lượng đó, server có thể trả `406 Not Acceptable`. Gửi request body bằng media type mà endpoint không hỗ trợ thường dẫn đến `415 Unsupported Media Type`. Header không tự chuyển đổi dữ liệu.
+The server can only select a representation it actually supports. If it cannot provide a matching representation and chooses not to ignore the negotiation request, the server may return `406 Not Acceptable`. Sending a request body in a media type the endpoint does not support typically results in `415 Unsupported Media Type`. Headers do not automatically convert data.
 
-Khi response được chọn theo `Accept`, cấu hình cache thường cần `Vary: Accept` để cache phân biệt các representation theo header này.
+When a response is selected based on `Accept`, cache configuration typically needs `Vary: Accept` so caches distinguish representations by this header.
 
-### 5.3. HTTP không chỉ dùng cho REST
+### 5.3. HTTP is not used solely for REST
 
-HTTP còn có thể phục vụ:
+HTTP can also serve:
 
-- Trang HTML và tài nguyên tĩnh.
-- API RPC.
+- HTML pages and static assets.
+- RPC APIs.
 - GraphQL.
-- Tải lên hoặc tải xuống file.
-- Các giao diện khác có hợp đồng riêng.
+- File uploads or downloads.
+- Other interfaces with their own contracts.
 
-Do đó, “HTTP API” là mô tả về giao tiếp, còn “REST API” là một khẳng định thêm về cách thiết kế hệ thống.
+Thus, "HTTP API" describes communication transport, whereas "REST API" makes an additional claim about system design.
 
-REST được mô tả ở mức phong cách kiến trúc, không đồng nhất với một phiên bản HTTP. Trong phạm vi module này, các ví dụ triển khai REST trên HTTP; cần áp dụng ngữ nghĩa của HTTP một cách nhất quán.
+REST is described at the architectural style level, not tied to a specific HTTP version. Within this module, examples implement REST over HTTP; HTTP semantics must be applied consistently.
 
-### 5.4. JSON không chỉ dùng trong HTTP
+### 5.4. JSON is not used solely in HTTP
 
-Một thông điệp trong hàng đợi, một file cấu hình hoặc một bản ghi xuất dữ liệu đều có thể chứa JSON. Chúng không trở thành REST vì dùng cùng định dạng với một API web.
+A message in a queue, a configuration file, or a data export record can all contain JSON. They do not become REST just because they use the same format as a web API.
 
-Quan hệ cần nhớ là:
+The relationship to remember is:
 
 ~~~text
-REST: tổ chức tương tác bằng các ràng buộc kiến trúc.
-  ↓ Có thể triển khai bằng cách khai thác giao diện HTTP.
-HTTP: mang yêu cầu, kết quả, header và có thể có body.
-  ↓ Body có thể dùng một media type JSON.
-JSON: biểu diễn cấu trúc dữ liệu theo một cú pháp xác định.
+REST: organizes interactions via architectural constraints.
+  ↓ Can be implemented by leveraging the HTTP interface.
+HTTP: carries requests, outcomes, headers, and optionally a body.
+  ↓ The body can use a JSON media type.
+JSON: represents data structures according to a defined syntax.
 ~~~
 
-Các mũi tên mô tả một cách kết hợp thường gặp, không phải quan hệ tương đương hay điều kiện đủ.
+The arrows describe a common combination, not equivalence or sufficiency.
 
-## 6. Ví dụ đọc một luồng tạo và lấy đơn hàng
+## 6. Example walkthrough of creating and retrieving an order
 
-Client tạo đơn hàng:
+The client creates an order:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -414,7 +414,7 @@ Accept: application/json
 }
 ~~~
 
-Server phản hồi:
+The server responds:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -435,7 +435,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau đó client có thể đọc resource mới:
+Then the client can read the new resource:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -443,27 +443,27 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Phân tích từng lớp:
+Analyzing each layer:
 
-| Quyết định | Lớp cần hiểu |
+| Decision | Layer to understand |
 |---|---|
-| Xem tập đơn hàng và từng đơn hàng là các resource | Thiết kế hướng resource trong REST |
-| Dùng `POST` lên tập đơn hàng để yêu cầu tạo mới | Ánh xạ thao tác lên ngữ nghĩa HTTP |
-| Dùng `201` để báo đã tạo resource | HTTP |
-| Dùng `Location` để chỉ URI của resource vừa tạo | HTTP |
-| Biểu diễn đơn hàng bằng object và danh sách item bằng array | JSON |
-| Xác định `quantity` phải dương và server tính tổng tiền | Hợp đồng dữ liệu và nghiệp vụ |
-| Cung cấp liên kết có quan hệ `self` | Một yếu tố hypermedia trong representation |
+| Treat the orders collection and individual orders as resources | Resource-oriented design in REST |
+| Use `POST` on the orders collection to request creation | Mapping operations to HTTP semantics |
+| Use `201` to report that a resource was created | HTTP |
+| Use `Location` to indicate the URI of the newly created resource | HTTP |
+| Represent the order as an object and items list as an array | JSON |
+| Specify that `quantity` must be positive and the server calculates the total | Data contract and business logic |
+| Provide a link with relation `self` | A hypermedia element in the representation |
 
-Cấu trúc `links` trên là quy ước minh họa của API, không phải trường đặc biệt do JSON tự định nghĩa. Client muốn sử dụng phải hiểu hợp đồng về quan hệ liên kết.
+The `links` structure above is an illustrative API convention, not a special field defined by JSON itself. Clients wishing to use it must understand the contract for link relations.
 
-Một liên kết `self` chỉ giúp minh họa khả năng dẫn tới resource. Nó chưa đủ để chứng minh toàn bộ cơ chế hypermedia định hướng các chuyển trạng thái ứng dụng. Ví dụ, nếu API cung cấp các liên kết cho những hành động hiện được phép, client còn cần hiểu ý nghĩa quan hệ, cách gửi yêu cầu và dữ liệu cần thiết.
+A `self` link only illustrates the ability to point to a resource. It is not enough to prove the full hypermedia mechanism driving application state transitions. For instance, if an API provides links for currently permitted actions, the client still needs to understand relation semantics, how to submit requests, and required payloads.
 
-Body của request cũng không nhất thiết giống body của response. Client gửi ý định tạo đơn; server trả trạng thái đã được xác lập sau khi kiểm tra quyền, kiểm tra dữ liệu và xử lý nghiệp vụ.
+The request body also does not have to match the response body. The client submits an intent to create an order; the server returns the established state after authorization checks, validation, and business processing.
 
-## 7. Liên hệ với Java/Spring
+## 7. Relation to Java/Spring
 
-Ví dụ tối giản sau tập trung vào một endpoint đọc đơn hàng:
+The minimal example below focuses on an endpoint for reading an order:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -496,55 +496,55 @@ public class OrderController {
 }
 ~~~
 
-Đoạn mã dùng Java có hỗ trợ `record`, trong một ứng dụng Spring MVC đã cấu hình bộ chuyển đổi JSON phù hợp. Dữ liệu được tạo trực tiếp để làm rõ các khái niệm; một ứng dụng thực tế cần lấy dữ liệu qua tầng nghiệp vụ và xử lý trường hợp không tồn tại.
+The snippet uses Java with `record` support, inside a Spring MVC application configured with an appropriate JSON converter. Data is constructed directly to clarify concepts; a real application needs to retrieve data through a business layer and handle nonexistent cases.
 
-Các vai trò trong ví dụ:
+Roles in the example:
 
-- `@RequestMapping` và `@GetMapping` khai báo ánh xạ URI/phương thức HTTP.
-- `ResponseEntity.ok(...)` tạo response với mã `200`.
-- `produces` khai báo media type endpoint có thể tạo.
-- Bộ chuyển đổi thông điệp HTTP của Spring, thường kết hợp Jackson, chuyển object Java thành JSON.
-- `OrderView` mô tả dữ liệu trao đổi ở phía Java.
+- `@RequestMapping` and `@GetMapping` declare URI/HTTP method mappings.
+- `ResponseEntity.ok(...)` creates a response with status code `200`.
+- `produces` declares the media type the endpoint can produce.
+- Spring's HTTP message converter, commonly combined with Jackson, converts Java objects into JSON.
+- `OrderView` describes the exchanged data on the Java side.
 
-Tên annotation `@RestController` không kiểm chứng các ràng buộc REST. Một controller vẫn có thể thiết kế URI theo lệnh, lạm dụng `GET` để thay đổi dữ liệu hoặc trả mã trạng thái không phù hợp.
+The `@RestController` annotation name does not verify REST constraints. A controller can still design command-based URIs, misuse `GET` to mutate data, or return inappropriate status codes.
 
-Tương tự, thay `produces` thành XML không đủ để hỗ trợ XML nếu ứng dụng chưa có bộ chuyển đổi và mô hình dữ liệu phù hợp.
+Similarly, changing `produces` to XML is not enough to support XML if the application lacks an appropriate converter and data model.
 
-Khi kiểm thử, cần kiểm tra từng khía cạnh: phương thức và URI, mã HTTP, header, body và quy tắc nghiệp vụ. Chỉ kiểm tra JSON có trường `id` sẽ bỏ sót nhiều lỗi quan trọng.
+When testing, test each aspect individually: method and URI, HTTP status, headers, body, and business rules. Testing only that JSON contains an `id` field will miss many critical bugs.
 
-## 8. Những nhầm lẫn cần tránh
+## 8. Misconceptions to avoid
 
-| Nhận định | Cách hiểu chính xác hơn |
+| Claim | More accurate understanding |
 |---|---|
-| “Trả JSON là REST.” | JSON chỉ mô tả định dạng dữ liệu; cần đánh giá kiến trúc và cách tương tác |
-| “Dùng HTTP là REST.” | Nhiều loại giao diện khác cũng dùng HTTP |
-| “REST bắt buộc dùng JSON.” | Resource có thể được biểu diễn bằng nhiều media type |
-| “REST chỉ là CRUD.” | Resource và tương tác nghiệp vụ rộng hơn thao tác trực tiếp trên bảng dữ liệu |
-| “URI có danh từ là đủ.” | URI chỉ là một phần; còn ngữ nghĩa thông điệp, cache, stateless, hypermedia và các ràng buộc khác |
-| “HTTP chỉ có nhiệm vụ chuyển body.” | Method, status và header đều có ngữ nghĩa mà client và thành phần trung gian dựa vào |
-| “JSON hợp lệ thì request đúng.” | Còn phải đúng schema, quyền truy cập và nghiệp vụ |
-| “Stateless nghĩa là không có cơ sở dữ liệu.” | Server vẫn lưu resource; điểm cần xét là sự phụ thuộc vào trạng thái hội thoại ngầm |
-| “Có OpenAPI hoặc `@RestController` là đạt REST.” | Công cụ và annotation không thay cho thiết kế kiến trúc |
-| “JSON hoặc REST tự bảo đảm an toàn.” | HTTPS, xác thực và phân quyền cần được thiết kế và triển khai riêng |
+| "Returning JSON is REST." | JSON only describes the data format; architecture and interaction style must be evaluated |
+| "Using HTTP is REST." | Many other interface styles also use HTTP |
+| "REST requires JSON." | A resource can be represented in multiple media types |
+| "REST is just CRUD." | Resources and business interactions are broader than direct operations on database tables |
+| "Having nouns in URIs is enough." | URIs are only one part; there are also message semantics, caching, statelessness, hypermedia, and other constraints |
+| "HTTP's only job is transferring the body." | Methods, statuses, and headers all carry semantics that clients and intermediaries rely on |
+| "Valid JSON means a valid request." | It must also satisfy schema, access permissions, and business rules |
+| "Stateless means no database." | The server still persists resources; what matters is avoiding reliance on implicit conversational state |
+| "Having OpenAPI or `@RestController` achieves REST." | Tools and annotations do not substitute for architectural design |
+| "JSON or REST automatically guarantees security." | HTTPS, authentication, and authorization must be designed and implemented separately |
 
-## 9. Tự kiểm tra
+## 9. Self-check
 
-### Câu hỏi
+### Questions
 
-1. API dùng `POST /rpc` và JSON chứa `action: "findProduct"`. Từ thông tin đó có kết luận được API tuân thủ REST không?
-2. `GET /products/7` trả XML. XML có khiến thiết kế không thể theo REST không?
-3. Response có dòng `200 OK` và body `{"status": 404}`. Mã trạng thái HTTP thực tế là gì?
-4. Request JSON có `{"quantity": -1}`. Nếu phân tích JSON thành công, request đã hợp lệ hoàn toàn chưa?
-5. Hai lần `DELETE /orders/42` lần lượt trả `204` và `404`. Chênh lệch mã này có tự chứng minh thao tác không idempotent không?
-6. Một ứng dụng dùng `@RestController`, JWT và JSON. Cần kiểm tra gì thêm trước khi gọi nó là một triển khai REST đầy đủ?
+1. An API uses `POST /rpc` and JSON containing `action: "findProduct"`. From that information alone, can you conclude the API complies with REST?
+2. `GET /products/7` returns XML. Does XML prevent the design from following REST?
+3. A response has the status line `200 OK` and body `{"status": 404}`. What is the actual HTTP status code?
+4. A JSON request has `{"quantity": -1}`. If JSON parsing succeeds, is the request completely valid?
+5. Two `DELETE /orders/42` calls return `204` and `404`, respectively. Does this code difference prove the operation is not idempotent?
+6. An application uses `@RestController`, JWT, and JSON. What else needs to be checked before calling it a full REST implementation?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Chưa. Ví dụ mới cho thấy HTTP và JSON, với giao diện gọi lệnh gần RPC. Cần đánh giá các ràng buộc kiến trúc; không suy REST từ định dạng body.
-2. Không. XML là một lựa chọn representation; kiến trúc không được quyết định bởi việc chọn XML hay JSON.
-3. Mã HTTP là `200`. Trường trong body là dữ liệu theo hợp đồng riêng.
-4. Chưa. Giá trị còn phải đáp ứng schema và quy tắc nghiệp vụ; nếu số lượng phải dương thì request này không đạt.
-5. Không. Idempotency xét hiệu ứng dự kiến trên server, không yêu cầu hai response giống nhau.
-6. Cần xem cách nhận diện và tương tác với resource, ngữ nghĩa HTTP, thông điệp tự mô tả, stateless, chính sách cache, các lớp trung gian và hypermedia. Đồng thời, xác thực và phân quyền cần được kiểm tra độc lập.
+1. Not yet. The example only shows HTTP and JSON, with a command-invoking interface closer to RPC. Architectural constraints must be evaluated; do not infer REST from body format.
+2. No. XML is a representation choice; architecture is not determined by choosing XML over JSON.
+3. The HTTP status code is `200`. The field in the body is data under a custom contract.
+4. No. Values must also satisfy the schema and business rules; if quantity must be positive, this request fails validation.
+5. No. Idempotency considers the intended effect on the server, not requiring two identical responses.
+6. Examine how resources are identified and interacted with, HTTP semantics, self-descriptive messages, statelessness, caching policies, intermediary layers, and hypermedia. At the same time, authentication and authorization must be checked independently.
 
-Khi đọc hoặc thiết kế một API, hãy diễn đạt riêng ba điều: **hệ thống tổ chức tương tác ra sao, giao thức biểu đạt yêu cầu/kết quả thế nào, và dữ liệu được biểu diễn bằng định dạng gì**. Sự rõ ràng này giúp bạn chọn đúng công cụ để giải quyết đúng vấn đề trong các bài tiếp theo.
+When reading or designing an API, articulate three things separately: **how the system organizes interactions, how the protocol expresses requests and outcomes, and what format represents the data**. This clarity helps you choose the right tool to solve the right problem in upcoming lessons.

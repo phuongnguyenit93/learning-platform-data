@@ -1,21 +1,21 @@
-# Trung bình có trọng số và mẫu số hợp lệ
+# Weighted Average and Valid Denominators
 
-> **Nhóm và tổng hợp · DATA_PROCESSING** — Trong một pipeline chuẩn hóa, lọc, biến đổi, join và tổng hợp, **trung bình có trọng số** chỉ đúng khi **tử số và mẫu số được tạo từ cùng tập quan sát hợp lệ**. Nếu vẫn cộng trọng số của các bản ghi bị lỗi, bị lọc hoặc không khớp join vào mẫu số, kết quả sẽ sai dù công thức nhìn có vẻ đúng. Bài học này triển khai phép tính bằng Java Collections và Stream API, giải thích dữ liệu rỗng, trọng số bằng không, làm tròn, gom nhóm, kết hợp kết quả từng phần và mở rộng sang batch, streaming, xử lý phân tán.
+> **Grouping and Aggregation · DATA_PROCESSING** — In a pipeline of normalization, filtering, transformation, joining, and aggregation, a **weighted average** is correct only when **both numerator and denominator are derived from the same set of valid observations**. If weights of invalid, filtered, or unmatched-join records are still added to the denominator, the result will be wrong even if the formula looks right. This lesson implements the calculation using Java Collections and the Stream API, explains empty data, zero weights, rounding, grouping, partial result merging, and extends to batch, streaming, and distributed processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **trung bình cộng** với **trung bình có trọng số**, biết khi nào trọng số đại diện số lượng, thời lượng, mức phơi nhiễm hoặc mức độ tin cậy.
-2. Xác định một cách tường minh **tập bản ghi hợp lệ**, **tử số** và **mẫu số**; không trộn dữ liệu thuộc những tập hoặc đơn vị đo khác nhau.
-3. Quy định rõ hành vi với giá trị thiếu, trọng số âm/bằng không, dữ liệu sai, bản ghi trùng, kết quả join thiếu hoặc nhân bản và nhóm có mẫu số bằng không.
-4. Viết pipeline Java 17 với `BigDecimal`, `List`, `Map`, `Collectors.toMap` và phép kết hợp các accumulator có thể dùng cho gom nhóm.
-5. Chứng minh vì sao **không thể lấy trung bình các trung bình nhóm** nếu không biết trọng số của từng nhóm.
-6. Tính được kết quả theo batch, streaming và phân tán bằng state `(weightedSum, weightSum)`; xử lý cửa sổ thời gian, cập nhật, phát lại, backpressure và kiểm chứng.
+1. Distinguish an **arithmetic mean** from a **weighted average**, knowing when weights represent quantities, durations, exposure, or confidence levels.
+2. Explicitly define the **valid record set**, **numerator**, and **denominator**; never mix data from different sets or measurement units.
+3. Specify explicit behavior for missing values, negative/zero weights, invalid data, duplicate records, missing or multiplied join results, and groups with a zero denominator.
+4. Write a Java 17 pipeline using `BigDecimal`, `List`, `Map`, `Collectors.toMap`, and accumulator merging suitable for grouping.
+5. Prove why **you cannot average group averages** without knowing each group's weight.
+6. Compute results across batch, streaming, and distributed processing using `(weightedSum, weightSum)` state; handle time windows, updates, replays, backpressure, and verification.
 
-## 2. Công thức đúng và vai trò của mẫu số
+## 2. The Right Formula and the Role of the Denominator
 
-Với mỗi quan sát \(i\), gọi \(x_i\) là giá trị cần lấy trung bình và \(w_i\) là trọng số. Cho \(V\) là tập quan sát đã vượt qua các điều kiện hợp lệ của nghiệp vụ:
+For each observation \(i\), let \(x_i\) be the value to average and \(w_i\) be its weight. Let \(V\) be the set of observations passing all business validity rules:
 
 \[
 \overline{x}_{w}
@@ -24,99 +24,99 @@ Với mỗi quan sát \(i\), gọi \(x_i\) là giá trị cần lấy trung bìn
 \qquad S_w>0.
 \]
 
-Trong đó:
+Where:
 
-- **Tử số** \(S_{wx}\): tổng *giá trị nhân trọng số*, chỉ tính những quan sát thuộc `V`.
-- **Mẫu số** \(S_w\): tổng *trọng số tương ứng*, cũng chỉ tính những quan sát thuộc **chính tập `V`**.
-- **Điều kiện xác định**: \(S_w>0\) theo hợp đồng trọng số không âm của bài này. Khi mẫu số bằng 0, **không có trung bình hợp lệ**; đừng âm thầm trả số 0.
-- **Trọng số** không phải số dòng: tùy bài toán, trọng số có thể là số sản phẩm, số lượt yêu cầu, số học sinh, thời lượng sử dụng hoặc số mẫu đo.
+- **Numerator** \(S_{wx}\): sum of *value times weight*, computed only over observations in `V`.
+- **Denominator** \(S_w\): sum of *corresponding weights*, also computed only over observations in **that exact set `V`**.
+- **Validity condition**: \(S_w>0\) under this lesson's non-negative weight contract. When the denominator is 0, **no valid average exists**; never silently return 0.
+- **Weight** is not row count: depending on the problem, weight can be product quantity, request count, student count, usage duration, or measurement sample count.
 
-Nếu mọi quan sát đều có trọng số `1`, công thức trở thành trung bình cộng:
+If every observation has weight `1`, the formula reduces to the arithmetic mean:
 
 \[
 \overline{x}=\frac{\sum x_i}{n}.
 \]
 
-Nhưng nếu trọng số khác nhau, `count` số dòng và `sum(weight)` không phải một đại lượng.
+However, when weights differ, row `count` and `sum(weight)` are not the same quantity.
 
-### 2.1. Ví dụ: đơn giá trung bình theo số sản phẩm đã bán
+### 2.1. Example: Average Unit Price Weighted by Units Sold
 
-| Dòng sản phẩm | Đơn giá \(x_i\) (VND/đơn vị) | Số lượng \(w_i\) (đơn vị) | Thành tiền \(x_iw_i\) (VND) |
+| Line item | Unit price \(x_i\) (VND/unit) | Quantity \(w_i\) (units) | Line total \(x_iw_i\) (VND) |
 |---|---:|---:|---:|
 | L01 | 10000 | 2 | 20000 |
 | L02 | 20000 | 1 | 20000 |
-| **Tổng** | | **3** | **40000** |
+| **Total** | | **3** | **40000** |
 
-Trung bình cộng đơn giản của hai **đơn giá** là `(10000 + 20000) / 2 = 15000` VND/đơn vị. Nhưng khách hàng đã mua **3 sản phẩm**, nên đơn giá trung bình **trên mỗi sản phẩm thực bán** là:
+The simple arithmetic mean of the two **unit prices** is `(10000 + 20000) / 2 = 15000` VND/unit. However, the customer bought **3 units**, so the average unit price **per unit actually sold** is:
 
 \[
 \frac{10000\times 2+20000\times 1}{2+1}
 =\frac{40000}{3}
-\approx 13333.33 \text{ VND/đơn vị}.
+\approx 13333.33 \text{ VND/unit}.
 \]
 
-Không có một kết quả “đúng” cho mọi câu hỏi: `15000` đúng nếu hỏi **trung bình đơn giá của hai dòng**, còn `13333.33` đúng nếu hỏi **trung bình đơn giá của tất cả sản phẩm bán ra**. Phải xác định **đơn vị phân tích** trước khi chọn mẫu số.
+There is no single “correct” answer for every question: `15000` is right when asking for the **average unit price across two lines**, whereas `13333.33` is right when asking for the **average unit price across all units sold**. Define the **unit of analysis** before choosing the denominator.
 
-### 2.2. Vì sao “mẫu số hợp lệ” không chỉ là khác 0?
+### 2.2. Why Is a “Valid Denominator” More Than Just Non-Zero?
 
-Một phép chia có thể không bị lỗi nhưng vẫn sai nghiệp vụ. Chẳng hạn, nếu đơn giá một dòng bị lỗi nhưng số lượng của dòng đó vẫn được cộng vào `SUM(quantity)`, mẫu số sẽ lớn lên trong khi tử số không có khoản tiền tương ứng. Giá trung bình bị **kéo xuống giả tạo**.
+A division can succeed without error yet be business-wrong. For example, if a line item's unit price is malformed yet its quantity still gets added to `SUM(quantity)`, the denominator grows without a matching monetary amount in the numerator. The average price is **artificially pulled down**.
 
-Một mẫu số chỉ hợp lệ khi thỏa đồng thời:
+A denominator is valid only when it simultaneously satisfies:
 
-1. **Cùng phạm vi đầu vào** với tử số: cùng thời kỳ, cùng nhóm, cùng phiên bản, cùng trạng thái nghiệp vụ.
-2. **Cùng chính sách hợp lệ**: quan sát có `x` sai hoặc không thể xác minh không đóng góp `w` vào mẫu số.
-3. **Không nhân bản hoặc bỏ sót ngoài hợp đồng**: khử trùng và join đã có chính sách đối soát.
-4. **Trọng số đúng đơn vị**: ví dụ số lượng sản phẩm chứ không phải số dòng đơn hàng.
-5. **Tổng trọng số dương**: nếu bằng không, kết quả là không xác định; nếu trọng số âm có ý nghĩa đặc biệt, phải dùng mô hình và quy tắc riêng, không áp công thức của ví dụ một cách máy móc.
+1. **Same input scope** as the numerator: same period, same group, same version, same business status.
+2. **Same validity policy**: observations with invalid or unverifiable `x` must not contribute `w` to the denominator.
+3. **No uncontracted duplication or omission**: deduplication and joins have clear reconciliation policies.
+4. **Weight in the right unit**: e.g., product quantity rather than order line count.
+5. **Positive total weight**: if zero, the result is undefined; if negative weights carry special meaning, use a dedicated model and rules rather than mechanically applying this example's formula.
 
-## 3. Xác định chính sách dữ liệu hợp lệ trước khi chia
+## 3. Defining the Valid Data Policy Before Dividing
 
-Trong bài toán tính **đơn giá trung bình theo số lượng của dòng `PAID`**, mỗi bản ghi có:
+In the problem of computing **quantity-weighted average unit price for `PAID` lines**, each record has:
 
-| Thuộc tính | Ý nghĩa | Chính sách minh họa |
+| Attribute | Meaning | Illustrative policy |
 |---|---|---|
-| `lineId` | Định danh dòng bán hàng | Bắt buộc; kiểm tra trùng trên phạm vi nguồn |
-| `customerId` | Khóa tra cứu khu vực | Bắt buộc; chuẩn hóa bằng `strip()` và `Locale.ROOT` |
-| `status` | Trạng thái dòng | Chỉ dòng `PAID` tham gia trung bình |
-| `unitPriceText` | Đơn giá từ nguồn | Parse thành `BigDecimal`; số dương; tối đa hai chữ số thập phân |
-| `quantity` | Trọng số số lượng | Trong ví dụ là số nguyên **không âm** |
-| `region` | Giá trị nhận từ bảng khách hàng | Phải join được đúng **một** khu vực để vào báo cáo theo vùng |
+| `lineId` | Sales line identifier | Required; checked for duplicates within source scope |
+| `customerId` | Region lookup key | Required; normalized with `strip()` and `Locale.ROOT` |
+| `status` | Line status | Only `PAID` lines participate in the average |
+| `unitPriceText` | Source unit price | Parsed to `BigDecimal`; positive; up to two decimal places |
+| `quantity` | Quantity weight | In this example, a **non-negative** integer |
+| `region` | Value retrieved from customer table | Must join to **one** region to enter regional reporting |
 
-**Các quyết định nghiệp vụ của ví dụ:**
+**Business decisions for this example:**
 
-- **Giá thiếu/sai định dạng hoặc không dương:** bản ghi bị từ chối; **không tính cả `price×quantity` lẫn `quantity`**.
-- **Trọng số âm:** bị từ chối. Mô hình đơn giá bán ra này không dùng số lượng âm để biểu diễn hoàn tiền; giao dịch hoàn trả cần mô hình bút toán và quy tắc tổng hợp riêng.
-- **Trọng số bằng 0:** bản ghi hợp lệ để phản ánh dữ liệu nguồn nhưng **không đóng góp gì** vào tử số hoặc mẫu số. Nhóm có toàn trọng số bằng 0 sẽ nhận trạng thái **không có trung bình**, không nhận số 0.
-- **Trạng thái `CANCELLED`:** hợp lệ về dữ liệu nhưng không thuộc tập được hỏi; phải loại trước khi tính cả tử và mẫu.
-- **Thiếu tham chiếu khách hàng:** trong báo cáo theo khu vực này, dòng được cách ly hoặc đưa vào danh sách `unmatched` và không đóng góp tử hay mẫu của các nhóm vùng.
-- **Trùng cùng dòng nghiệp vụ:** phải xử lý trước khi tổng hợp; nếu cùng dòng được gửi lại hai lần mà không khử trùng, cả tử và mẫu đều bị nhân, thậm chí **trung bình có thể nhìn không đổi** nhưng tổng số lượng/doanh thu và các nhóm khác đã sai.
-- **Nhóm không có bản ghi nào:** có thể không có khóa trong kết quả gom nhóm. **Nhóm có bản ghi hợp lệ nhưng tổng trọng số bằng 0:** có thể hiện diện trong kết quả với mẫu số 0; hai tình huống không nhất thiết giống nhau.
+- **Missing, malformed, or non-positive price:** the record is rejected; **exclude both `price×quantity` and `quantity`**.
+- **Negative weight:** rejected. This sold-unit-price model does not use negative quantities to represent refunds; return transactions require a dedicated accounting entry model and aggregation rules.
+- **Zero weight:** valid record reflecting source data, **contributing 0** to both numerator and denominator. A group whose weights are all 0 receives **no valid average** status, not 0.
+- **`CANCELLED` status:** data-valid but outside the target population; must be excluded before computing both numerator and denominator.
+- **Missing customer reference:** in this regional report, the line is quarantined or placed in an `unmatched` list and contributes to neither numerator nor denominator of regional groups.
+- **Duplicate business lines:** must be resolved prior to aggregation; if the same line is redelivered twice without deduplication, both numerator and denominator are multiplied, and even if **the average happens to look unchanged**, total quantity/revenue and group proportions are wrong.
+- **Group with zero records:** may have no key in the grouping output. **Group with valid records whose total weight is 0:** may appear in the output with denominator 0; these two cases are not necessarily identical.
 
-**Không nên thay `null` của đơn giá bằng `0`** chỉ để chia được: điều đó làm đổi tử số và có thể giữ một trọng số không có giá hợp lệ trong mẫu số. Nếu cần hiển thị số 0 khi không có dữ liệu vì yêu cầu giao diện, phải phân biệt rõ **giá trị placeholder** với kết quả thống kê thực tế.
+**Do not replace a `null` unit price with `0`** just to make division work: doing so alters the numerator and can keep an unpriced weight in the denominator. If UI requirements demand displaying 0 when no data exists, clearly distinguish a **placeholder value** from an actual statistical result.
 
-## 4. Thiết kế luồng và tính bất biến
+## 4. Flow Design and Invariants
 
-Thứ tự xử lý tham khảo:
+Reference processing order:
 
 ```mermaid
 flowchart LR
-    A["Dòng bán hàng thô"] --> B["Chuẩn hóa và validate<br/>đơn giá, số lượng, ID"]
-    B -->|Sai| E["Cách ly + mã lỗi"]
-    B -->|Đúng| C["Khử trùng theo khóa nghiệp vụ"]
-    C --> D["Lọc trạng thái PAID"]
-    D --> J["Join khu vực<br/>kiểm tra n:1"]
-    J -->|Không khớp| U["Unmatched + đối soát"]
-    J -->|Khớp| G["groupBy(region)"]
-    G --> S["Tổng Σ(price×qty)<br/>và Σ(qty)"]
+    A["Raw sales line"] --> B["Normalize and validate<br/>unitPrice, quantity, ID"]
+    B -->|Invalid| E["Quarantine + error code"]
+    B -->|Valid| C["Deduplicate by business key"]
+    C --> D["Filter PAID status"]
+    D --> J["Join region<br/>verify n:1"]
+    J -->|Unmatched| U["Unmatched + reconciliation"]
+    J -->|Matched| G["groupBy(region)"]
+    G --> S["Sum Σ(price×qty)<br/>and Σ(qty)"]
     S --> Q{"Σ(qty) > 0?"}
-    Q -->|Có| R["Chia và làm tròn<br/>chỉ ở bước cuối"]
-    Q -->|Không| N["Không có trung bình hợp lệ"]
+    Q -->|Yes| R["Divide and round<br/>only at final step"]
+    Q -->|No| N["No valid average"]
 ```
 
-Điểm quan trọng: **tạo cặp `(numerator, denominator)` từ cùng một quan sát**, sau đó mới kết hợp các cặp. Đừng viết hai pipeline khác điều kiện lọc:
+Key point: **create the `(numerator, denominator)` pair from the same observation**, then combine pairs. Do not write two pipelines with different filter predicates:
 
 ```java
-// Phản ví dụ: tử số lọc PAID nhưng mẫu số tính tất cả dòng!
+// Anti-pattern: numerator filters PAID while denominator sums all rows!
 BigDecimal numerator = rows.stream()
     .filter(row -> row.status().equals("PAID"))
     .map(row -> row.price().multiply(BigDecimal.valueOf(row.qty())))
@@ -127,9 +127,9 @@ long denominator = rows.stream()
     .sum();
 ```
 
-Trong đoạn trên, bản ghi `CANCELLED`, bản có giá sai hoặc bản thiếu join (nếu hai nhánh xử lý khác nhau) có thể ảnh hưởng mẫu số không đồng đều. Chính sách đúng là **dùng chung một luồng bản ghi đủ điều kiện** và accumulator giữ cả tử lẫn mẫu.
+In the snippet above, `CANCELLED` records, malformed-price records, or unmatched joins (if the two branches diverge) can unevenly affect the denominator. The right policy is to **share a single eligible record stream** and an accumulator holding both numerator and denominator.
 
-Một số đẳng thức cần giữ:
+Equations to preserve:
 
 \[
 \text{inputCount}
@@ -139,7 +139,7 @@ Một số đẳng thức cần giữ:
 \[
 \text{paidCount}
 = \text{unmatchedCount}+\text{joinedCount}
-\quad \text{(khi join là n:1 và các nhánh loại trừ nhau)}
+\quad \text{(when join is n:1 and branches are mutually exclusive)}
 \]
 
 \[
@@ -148,31 +148,31 @@ Một số đẳng thức cần giữ:
 \sum_g S_{w,g} = S_{w,\mathrm{global}},
 \]
 
-trong đó tập nhóm \(g\) phân hoạch đúng tập bản ghi được tính. Nếu join một-nhiều hoặc một bản ghi được đưa vào nhiều nhóm, đẳng thức phải đổi theo hợp đồng.
+where groups \(g\) partition the exact set of included records. If a join is one-to-many or one record feeds multiple groups, these equations must change per contract.
 
-## 5. Ví dụ Java 17: trung bình đơn giá theo khu vực
+## 5. Java 17 Example: Weighted Average Unit Price by Region
 
-Ví dụ dùng dữ liệu nhỏ có chủ đích để thể hiện **giá sai, giá thiếu, số lượng âm, số lượng bằng 0, đơn bị hủy và dòng không join được**. Dữ liệu đã có `lineId` duy nhất trong tập mẫu; môi trường thật phải bổ sung kiểm tra trùng theo khóa phù hợp với đơn hàng và nguồn sự kiện.
+The example uses a deliberately small dataset demonstrating **invalid price, missing price, negative quantity, zero quantity, cancelled orders, and unmatched join lines**. `lineId` is already unique in this sample; production systems must add duplicate checks by a key suited to the order and event source.
 
-### 5.1. Dữ liệu nguồn
+### 5.1. Source Data
 
-| Dòng | Khách | Trạng thái | Giá nguồn (VND/đơn vị) | Quantity | Xử lý |
+| Line | Customer | Status | Source price (VND/unit) | Quantity | Handling |
 |---|---|---|---:|---:|---|
-| L01 | C01 (Bắc) | PAID | 10000 | 2 | Tính |
-| L02 | C01 (Bắc) | PAID | 20000 | 1 | Tính |
-| L03 | C02 (Nam) | PAID | 30000 | 3 | Tính |
-| L04 | C02 (Nam) | PAID | 12000 | 2 | Tính |
-| L05 | C01 (Bắc) | PAID | 50000 | 0 | Hợp lệ, đóng góp 0 |
-| L06 | C01 (Bắc) | PAID | abc | 4 | Giá sai, loại tử và mẫu |
-| L07 | C01 (Bắc) | CANCELLED | 9000 | 1 | Lọc nghiệp vụ |
-| L08 | C99 (không có vùng) | PAID | 10000 | 1 | Không khớp join |
-| L09 | C03 (Trung) | PAID | 7000 | 0 | Nhóm Trung có mẫu số 0 |
-| L10 | C02 (Nam) | PAID | null | 3 | Thiếu giá, loại tử và mẫu |
-| L11 | C02 (Nam) | PAID | 8000 | -2 | Trọng số âm, loại tử và mẫu |
+| L01 | C01 (North) | PAID | 10000 | 2 | Include |
+| L02 | C01 (North) | PAID | 20000 | 1 | Include |
+| L03 | C02 (South) | PAID | 30000 | 3 | Include |
+| L04 | C02 (South) | PAID | 12000 | 2 | Include |
+| L05 | C01 (North) | PAID | 50000 | 0 | Valid, contributes 0 |
+| L06 | C01 (North) | PAID | abc | 4 | Bad price, exclude numerator and denominator |
+| L07 | C01 (North) | CANCELLED | 9000 | 1 | Business filter |
+| L08 | C99 (no region) | PAID | 10000 | 1 | Unmatched join |
+| L09 | C03 (Central) | PAID | 7000 | 0 | Central group has denominator 0 |
+| L10 | C02 (South) | PAID | null | 3 | Missing price, exclude numerator and denominator |
+| L11 | C02 (South) | PAID | 8000 | -2 | Negative weight, exclude numerator and denominator |
 
-Snapshot tham chiếu: `C01 → Bắc`, `C02 → Nam`, `C03 → Trung`. Trong bài này, khách `C99` không được gán mặc định một khu vực. Dòng có `quantity=0` vẫn phải có **đơn giá và mã hợp lệ** theo hợp đồng; chính sách khác có thể chọn loại dòng 0 sớm hơn nhưng phải ghi rõ.
+Reference snapshot: `C01 → Bắc` (North), `C02 → Nam` (South), `C03 → Trung` (Central). In this lesson, customer `C99` is not assigned a default region. A line with `quantity=0` must still have a **valid unit price and ID** per contract; a different policy may choose to filter zero-quantity lines earlier, provided it is documented explicitly.
 
-### 5.2. Chương trình Java 17 độc lập
+### 5.2. Standalone Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -193,7 +193,7 @@ public class WeightedAverageDemo {
     record Accepted(CleanLine line) implements Validation {}
     record Rejected(String lineId, String reason) implements Validation {}
 
-    // Lưu cả tử và mẫu, không chỉ trung bình đã làm tròn.
+    // Store both numerator and denominator, not just the rounded average.
     record Stats(long rowCount, long contributingRows,
                  BigDecimal weightedSum, BigDecimal weightSum) {
         static Stats zero() {
@@ -313,8 +313,8 @@ public class WeightedAverageDemo {
                 .stream())
             .toList();
 
-        // Mỗi JoinedLine sinh một cặp (tử, mẫu) cùng phạm vi.
-        // Merge các cặp bằng phép cộng, CHƯA CHIA khi gom nhóm.
+        // Each JoinedLine produces a (numerator, denominator) pair from the same scope.
+        // Merge pairs by addition; DO NOT DIVIDE while grouping.
         Map<String, Stats> byRegion = joined.stream().collect(
             Collectors.toMap(
                 JoinedLine::region,
@@ -373,7 +373,7 @@ public class WeightedAverageDemo {
 }
 ```
 
-### 5.3. Kết quả dự kiến
+### 5.3. Expected Output
 
 ```text
 input=11 valid=8 invalid=3 paid=7 businessFiltered=1 joined=6 unmatched=1 zeroWeight=2 groups=3
@@ -387,18 +387,18 @@ REJECT L11 INVALID_WEIGHT
 UNMATCHED L08
 ```
 
-Giải thích:
+Explanation:
 
-- `L01 + L02` ở Bắc: \(S_{wx}=10000\times2+20000\times1=40000\), \(S_w=2+1=3\). Trung bình xấp xỉ **13333.33 VND/đơn vị**.
-- `L03 + L04` ở Nam: \(S_{wx}=30000\times3+12000\times2=114000\), \(S_w=3+2=5\). Trung bình **22800.00 VND/đơn vị**.
-- `L05` hợp lệ nhưng `quantity=0` nên không đổi tử, mẫu Bắc. `L09` làm nhóm Trung xuất hiện nhưng mẫu bằng 0: `average=N/A`.
-- `L06` sai giá, `L10` thiếu giá, `L11` có trọng số âm: không đóng góp **cả hai vế**.
-- `L07` có trạng thái `CANCELLED`: hợp lệ về schema nhưng không tính vào báo cáo `PAID`.
-- `L08` có giá và số lượng hợp lệ nhưng `C99` không được tra ra vùng: không cộng giá trị hay trọng số vào nhóm nào của báo cáo khu vực.
+- `L01 + L02` in North (`Bắc`): \(S_{wx}=10000\times2+20000\times1=40000\), \(S_w=2+1=3\). Average is approximately **13333.33 VND/unit**.
+- `L03 + L04` in South (`Nam`): \(S_{wx}=30000\times3+12000\times2=114000\), \(S_w=3+2=5\). Average **22800.00 VND/unit**.
+- `L05` is valid with `quantity=0`, so neither North's numerator nor denominator changes. `L09` causes Central (`Trung`) to appear, but its denominator is 0: `average=N/A`.
+- `L06` has a bad price, `L10` is missing price, `L11` has negative weight: **excluded from both sides**.
+- `L07` has status `CANCELLED`: schema-valid but excluded from the `PAID` report.
+- `L08` has valid price and quantity, but `C99` does not resolve to a region: adds neither value nor weight to any regional group.
 
-**Trung bình toàn cục** không phải trung bình cộng của các trung bình khu vực; nó được tính từ cặp tổng gộp: \(154000/8=19250.00\) VND/đơn vị. Nhóm Trung có mẫu số 0 và không ảnh hưởng kết quả toàn cục.
+**The global average** is not the arithmetic mean of the regional averages; it is computed from the merged totals pair: \(154000/8=19250.00\) VND/unit. The Central group has denominator 0 and does not affect the global result.
 
-### 5.4. Đối soát số bản ghi và mẫu số
+### 5.4. Record Count and Denominator Reconciliation
 
 ```text
 input_count = invalid_count + valid_count
@@ -420,35 +420,35 @@ SUM(group.weightedSum) = 40000 + 114000 + 0 = 154000
 global_weighted_average = 154000 / 8 = 19250.00
 ```
 
-Nếu dùng `SUM(quantity)` trên **mọi dòng nguồn** hoặc trên dòng chưa join, mẫu số không còn khớp `SUM(unitPrice*quantity)` của tập dòng hợp lệ. Khi đối soát giá trị, cần ghi rõ số lượng và tổng tiền của những nhánh bị loại, thay vì cố làm cho tỷ lệ ra một con số “đẹp”.
+If `SUM(quantity)` were taken over **all source rows** or over unmatched rows, the denominator would no longer match `SUM(unitPrice*quantity)` of the valid lines. When reconciling values, log row counts and amounts for excluded branches rather than forcing the ratio to look “clean”.
 
-### 5.5. Giới hạn của ví dụ
+### 5.5. Limitations of the Example
 
-- `lineId` được giả định duy nhất trong lô. Trong dữ liệu sản xuất, khóa dòng sản phẩm có thể là `(orderId,lineId)` hoặc `(source,eventId)`; không khử trùng theo `customerId` hoặc đơn giá.
-- Khu vực được join từ một `Map` bất biến và mỗi khóa khách hàng chỉ có một khu vực. Join n:1 có tính chất giữ số dòng cho những bản ghi khớp; join một-nhiều sẽ nhân cả tử và mẫu và có thể làm sai trung bình theo nhóm.
-- Ví dụ **chấp nhận dòng có số lượng 0**, nhưng không chấp nhận số lượng âm. Với báo cáo hoàn tiền hoặc tồn kho, trọng số âm cần mô hình hóa riêng và xác định điều kiện mẫu số.
-- `Stats` giữ kết quả thập phân chính xác trong phạm vi `BigDecimal`; phép `divide` chỉ thực hiện ở bước trình bày với `scale=2` và `HALF_UP`. Quy tắc làm tròn cuối cùng là một phần hợp đồng nghiệp vụ.
-- Các bản ghi `RawLine` đã được đưa vào bộ nhớ để minh họa; với dữ liệu lớn hoặc luồng sự kiện, cần đọc cuốn chiếu hoặc dùng state backend phù hợp.
+- `lineId` is assumed unique within the batch. In production data, the line item key may be `(orderId,lineId)` or `(source,eventId)`; do not deduplicate by `customerId` or unit price.
+- Region is joined from an immutable `Map` where each customer key has one region. An n:1 join preserves row count for matched records; a one-to-many join multiplies both numerator and denominator and can distort per-group averages.
+- The example **accepts zero-quantity rows**, but rejects negative quantities. For refund or inventory reports, negative weights must be modeled explicitly with clear denominator conditions.
+- `Stats` maintains exact decimal precision within `BigDecimal`; `divide` runs only at presentation with `scale=2` and `HALF_UP`. Final rounding rules are part of the business contract.
+- `RawLine` records are loaded into memory for illustration; for large datasets or event streams, read incrementally or use an appropriate state backend.
 
-## 6. Không được lấy trung bình cộng các trung bình nhóm
+## 6. Do Not Take the Simple Average of Group Averages
 
-Giả sử một hệ thống chia dữ liệu thành hai nhóm:
+Suppose a system splits data into two groups:
 
-| Nhóm | Trung bình có trọng số | Tổng trọng số |
+| Group | Weighted average | Total weight |
 |---|---:|---:|
-| Bắc | 13333.333… | 3 |
-| Nam | 22800.00 | 5 |
+| Bắc (North) | 13333.333… | 3 |
+| Nam (South) | 22800.00 | 5 |
 
-Nếu lấy trung bình đơn giản:
+Taking the simple mean:
 
 \[
 \frac{13333.333\ldots+22800}{2}
 \approx18066.67,
 \]
 
-kết quả **sai** so với giá trung bình của tất cả sản phẩm đã bán là `19250.00`.
+yields a **wrong** result compared to the average price of all units sold, `19250.00`.
 
-Cách gộp chính xác:
+The right merge:
 
 \[
 \overline{x}_{\mathrm{global}}
@@ -458,63 +458,63 @@ Cách gộp chính xác:
 =19250.
 \]
 
-**Tốt nhất là không gộp bằng các trung bình đã làm tròn.** Hãy truyền **cặp chưa chia** `(weightedSum, weightSum)` qua từng chặng, cộng thành phần tương ứng, rồi chia **một lần** cuối cùng. Nếu chỉ lưu `average`, nhất là giá trị đã làm tròn, bạn thường không thể tái tạo trung bình toàn cục chính xác.
+**Best practice is never to merge using already-rounded averages.** Pass the **undivided pair** `(weightedSum, weightSum)` across stages, sum each component, and divide **once** at the end. Storing only `average`—especially a rounded one—generally prevents reconstructing the exact global mean.
 
-### Tính kết hợp giúp xử lý phân tán
+### Associativity Enables Distributed Processing
 
-Mỗi bản ghi hợp lệ tạo một cặp:
+Each valid record produces a pair:
 
 \[
 a_i=(w_ix_i,\;w_i).
 \]
 
-Định nghĩa phép kết hợp:
+Define the combine operation:
 
 \[
 (a,b)\oplus(c,d)=(a+c,\;b+d).
 \]
 
-`(0,0)` là phần tử trung hòa; phép cộng có tính **kết hợp** ở mức số học chính xác. Nhờ vậy có thể tính từng chunk hoặc từng partition, rồi gộp các cặp lại. Đây là cơ sở để dùng `Stats::merge` trong Java và để thiết kế tổng hợp hai giai đoạn.
+`(0,0)` is the identity element; addition is **associative** in exact arithmetic. Thus you can compute per chunk or per partition and then merge the pairs. This underpins `Stats::merge` in Java and two-stage aggregation designs.
 
-Nếu dùng kiểu số thực dấu phẩy động, thứ tự cộng có thể làm chênh lệch phần chữ số cuối do sai số; với `BigDecimal` cộng chính xác nhưng vẫn cần giới hạn miền và kiểm tra chi phí bộ nhớ/CPU. Với bộ đếm `long`, dùng `Math.addExact` để phát hiện tràn thay vì âm thầm wrap.
+With floating-point types, addition order can cause differences in trailing digits due to rounding error; `BigDecimal` adds exactly, though you must still bound domains and watch memory/CPU overhead. For `long` counters, use `Math.addExact` to catch overflow rather than wrapping silently.
 
-**Không nên tính `round(average_partial)` rồi dùng kết quả đó như tử số của phần dữ liệu còn lại.** Phép chia và làm tròn ở mỗi partition có thể gây sai số hoặc làm phép gộp phụ thuộc thứ tự.
+**Do not compute `round(average_partial)` and feed it back as a numerator for remaining data.** Dividing and rounding per partition introduces error and makes merging order-dependent.
 
-## 7. Trung bình có trọng số của tỷ lệ và chỉ số
+## 7. Weighted Average of Rates and Ratios
 
-Một ứng dụng khác là tổng hợp **tỷ lệ thành công** của dịch vụ theo các nhóm có kích thước khác nhau.
+Another application is aggregating a service's **success rate** across groups of varying sizes.
 
-| Nhóm | Thành công | Tổng yêu cầu | Tỷ lệ thành công |
+| Group | Successes | Total requests | Success rate |
 |---|---:|---:|---:|
 | A | 9 | 10 | 90% |
 | B | 50 | 100 | 50% |
 
-Trung bình cộng hai tỷ lệ là `70%`, nhưng tỷ lệ thành công **của toàn bộ yêu cầu** là:
+The unweighted mean of the two rates is `70%`, whereas the success rate **across all requests** is:
 
 \[
 \frac{9+50}{10+100}=\frac{59}{110}\approx 53.64\%.
 \]
 
-Có thể xem đây là trung bình có trọng số của các tỷ lệ nhóm với trọng số bằng **số yêu cầu**:
+This can be viewed as a weighted average of group rates weighted by **request count**:
 
 \[
 \frac{0.9\times 10+0.5\times100}{10+100}
 =\frac{59}{110}.
 \]
 
-Điều kiện quan trọng:
+Key requirements:
 
-- Tử số `successCount` phải thực sự thuộc **cùng tập `requestCount`**, không trộn định nghĩa “thành công” giữa các nhóm.
-- Một nhóm có `requestCount=0` **không có tỷ lệ xác định**; nó cũng không đóng góp vào tỷ lệ toàn cục.
-- Nếu có yêu cầu bị từ chối vì dữ liệu sai, phải ghi rõ những yêu cầu đó **thuộc mẫu số hay không**, dựa trên định nghĩa SLA/chỉ số.
-- Một số chỉ số không thể gộp đơn giản bằng trọng số số lượng: **percentile/median**, tỷ lệ phức tạp, điểm đánh giá đã làm tròn hoặc số liệu lấy mẫu không đại diện có thể cần dữ liệu/thuật toán chuyên biệt.
-- Nếu các nhóm có phân phối khách hàng khác nhau, tỷ lệ toàn cục có thể phản ánh mức pha trộn nhóm; cần phân biệt **tỷ lệ tổng hợp** với **so sánh hiệu quả đã kiểm soát yếu tố nền**.
+- The numerator `successCount` must belong to **the exact same `requestCount` set**, without mixing definitions of “success” across groups.
+- A group with `requestCount=0` **has an undefined rate**; it also contributes nothing to the global rate.
+- If requests are rejected for bad data, document whether they **belong to the denominator** based on SLA/metric definitions.
+- Some metrics cannot be combined by simple count weighting: **percentiles/medians**, complex ratios, rounded ratings, or non-representative samples require specialized data or algorithms.
+- If groups have different customer distributions, the global rate can reflect mix-shift effects; distinguish an **overall aggregate rate** from a **controlled comparison across baseline factors**.
 
-**Quy tắc thực hành:** khi tỷ lệ là `numerator_i/denominator_i`, hãy cố gắng **gộp các tử số và mẫu số gốc** trước rồi chia. Chỉ gộp các tỷ lệ khi hiểu rõ ý nghĩa và trọng số của chúng.
+**Rule of thumb:** when a ratio is `numerator_i/denominator_i`, **merge the original numerators and denominators** first before dividing. Merge ratios directly only when you fully understand their meaning and weights.
 
-## 8. SQL: tính một cách nhất quán với Java
+## 8. SQL: Computing Consistently with Java
 
-Nếu đã có bảng `validated_sales` chứa dòng có kiểu chính xác và bảng `customer_regions` có **một dòng trên mỗi `customer_id`**, có thể biểu diễn logic tương ứng bằng SQL dạng khái niệm:
+Given a `validated_sales` table with properly typed rows and a `customer_regions` table with **one row per `customer_id`**, equivalent logic can be written conceptually in SQL:
 
 ```sql
 WITH eligible AS (
@@ -541,91 +541,91 @@ FROM eligible
 GROUP BY region;
 ```
 
-Trong biểu thức này:
+In this expression:
 
-- `NULLIF(SUM(quantity), 0)` trả `NULL` khi mẫu số bằng 0, ngăn phép chia cho 0; `NULL` trong SQL biểu thị không có giá trị trung bình hợp lệ. Không dùng `COALESCE(...,0)` để ngụy tạo rằng giá trị trung bình bằng 0 nếu hợp đồng yêu cầu phân biệt không có dữ liệu.
-- `validated_sales` **đã** phải được kiểm tra kiểu, chống trùng và chính sách lỗi; điều kiện `unit_price > 0` không thay thế đầy đủ các ràng buộc đầu vào.
-- Tùy SQL dialect, cần `CAST` tử/mẫu sang kiểu `DECIMAL` thích hợp để tránh **chia nguyên**, mất độ chính xác hoặc overflow. Chỉ làm tròn ở bước công bố theo quy tắc được chọn.
-- Một inner join có thể làm mất dòng thiếu tham chiếu; hãy dùng truy vấn đối soát/`LEFT JOIN` riêng để biết số dòng và trọng số bị mất.
-- Nếu bảng tham chiếu có khóa `customer_id` trùng, join có thể nhân bản dòng và làm tăng tử lẫn mẫu; cần kiểm tra cardinality thay vì tin rằng `AVG` sẽ tự sửa được.
+- `NULLIF(SUM(quantity), 0)` returns `NULL` when the denominator is 0, preventing division by zero; `NULL` in SQL denotes no valid average exists. Do not wrap with `COALESCE(...,0)` to fake a 0 average if the contract distinguishes no-data cases.
+- `validated_sales` must **already** have type checks, deduplication, and error policies applied; `unit_price > 0` does not replace full input validation.
+- Depending on the SQL dialect, `CAST` numerator/denominator to an appropriate `DECIMAL` type to prevent **integer division**, precision loss, or overflow. Round only at presentation per the chosen rule.
+- An inner join can silently drop unmatched reference rows; run a separate reconciliation query or `LEFT JOIN` to track lost rows and weights.
+- If the reference table has duplicate `customer_id` keys, the join multiplies rows and inflates both numerator and denominator; verify cardinality rather than assuming `AVG` fixes it.
 
-SQL `AVG(unit_price)` lấy trung bình **theo số dòng có giá không `NULL`**, không phải trung bình có trọng số theo `quantity`. SQL `AVG(unit_price*quantity)` cũng **không** phải công thức weighted average nếu mỗi dòng có trọng số khác nhau, vì nó chia cho số dòng.
+SQL `AVG(unit_price)` computes an average **by count of non-`NULL` price rows**, not weighted by `quantity`. SQL `AVG(unit_price*quantity)` is **also not** a weighted average when rows have varying weights, because it divides by row count.
 
-## 9. Batch: dữ liệu hữu hạn, công bố sau đối soát
+## 9. Batch: Bounded Data, Published After Reconciliation
 
-Trong **batch**, bài toán thường là báo cáo trung bình theo ngày, vùng hoặc kênh bán hàng từ một tập file/SQL hữu hạn. Thiết kế nên xác định:
+In **batch**, tasks typically report daily, regional, or channel averages from a finite set of files or SQL tables. The design should specify:
 
-1. **Snapshot nguồn** và thời kỳ báo cáo: dữ liệu có bổ sung muộn thì quy tắc chạy lại là gì?
-2. **Version hợp đồng**: cách parse giá, đơn vị tiền, xử lý trọng số âm/0 và dữ liệu thiếu có thay đổi không?
-3. **Khóa chống trùng**: `(orderId,lineId)` hay `(source,eventId)`; cùng dòng bị gửi lại có được cộng hai lần không?
-4. **Snapshot bảng tham chiếu**: một khách thuộc vùng nào tại thời điểm được xét; join có nhân bản không?
-5. **Kết quả trung gian**: lưu `weightedSum` và `weightSum` cho mỗi nhóm, không chỉ một tỷ lệ đã làm tròn.
-6. **Kiểm chứng**: đối soát input → valid → paid → joined → grouped và tổng tử/mẫu.
-7. **Ghi ra sink**: dùng khóa duy nhất, ví dụ `(snapshotId, businessDate, region)`, và `UPSERT`/ghi đè có kiểm soát để chạy lại an toàn.
+1. **Source snapshot** and reporting period: if late data arrives, what is the rerun policy?
+2. **Contract version**: have price parsing, currency units, negative/zero weight handling, or missing data rules changed?
+3. **Deduplication key**: `(orderId,lineId)` or `(source,eventId)`; can a redelivered line be counted twice?
+4. **Reference table snapshot**: which region does a customer belong to at the evaluation time; can the join multiply rows?
+5. **Intermediate output**: store `weightedSum` and `weightSum` per group, not only a rounded ratio.
+6. **Verification**: reconcile input → valid → paid → joined → grouped, plus numerator and denominator totals.
+7. **Sink writes**: use a unique key such as `(snapshotId, businessDate, region)` and controlled `UPSERT`/overwrite for safe reruns.
 
-Với dữ liệu vượt RAM, không bắt buộc đưa toàn bộ bản ghi vào `List` như ví dụ. Có thể đọc theo chunk, chuẩn hóa và cập nhật `Stats` cục bộ, sau đó kết hợp các accumulator. Bộ nhớ thường tăng theo **số nhóm còn hoạt động**, không nhất thiết theo số dòng, nhưng nếu khóa quá chi tiết thì số nhóm có thể rất lớn và cần external aggregation hoặc engine phù hợp.
+When data exceeds RAM, you do not need to load all records into a `List` as in the demo. Read in chunks, normalize, update local `Stats`, and merge accumulators. Memory generally scales with **active groups**, not row count, though overly granular keys can still blow up group count and require external aggregation or a suitable engine.
 
-### Vì sao số đếm dòng chưa đủ để đối soát?
+### Why Row Counts Alone Are Insufficient for Reconciliation?
 
-Hai tập có cùng `rowCount=3` nhưng trọng số `[1,1,1]` và `[100,1,1]` có mẫu số lần lượt là `3` và `102`. Vì vậy phải theo dõi **cả**:
+Two sets with the same `rowCount=3` but weights `[1,1,1]` and `[100,1,1]` have denominators `3` and `102`. Therefore, track **all four**:
 
-- `rowCount`: số dòng đã được đưa vào xử lý.
-- `contributingRows`: số dòng có trọng số dương.
-- `weightSum`: tổng trọng số hợp lệ.
-- `weightedSum`: tổng giá trị nhân trọng số hợp lệ.
+- `rowCount`: rows entering processing.
+- `contributingRows`: rows with positive weight.
+- `weightSum`: total valid weight.
+- `weightedSum`: total valid weighted value.
 
-Chỉ khi biết bốn số này và hợp đồng nguồn thì mới dễ giải thích thay đổi của trung bình.
+Only with all four numbers and the source contract can shifts in the average be clearly explained.
 
-## 10. Streaming: mẫu số hợp lệ trong từng cửa sổ thời gian
+## 10. Streaming: Valid Denominators Within Time Windows
 
-Trong hệ thống sự kiện, dữ liệu đến liên tục và kết quả có thể cập nhật nhiều lần. Khi tính trung bình có trọng số theo **cửa sổ năm phút**:
+In event systems, data arrives continuously and outputs may update repeatedly. When computing a weighted average over **5-minute windows**:
 
 ```text
 Key = (region, windowStart)
 State = (weightedSum, weightSum, rowCount, contributingRows)
 
-Khi một sự kiện hợp lệ đến:
+When a valid event arrives:
   weightedSum += unitPrice × quantity
   weightSum   += quantity
   rowCount    += 1
   contributingRows += (quantity > 0 ? 1 : 0)
 
-Khi xuất kết quả:
-  nếu weightSum > 0:
+When emitting output:
+  if weightSum > 0:
       average = weightedSum / weightSum
-  ngược lại:
+  else:
       average = N/A
 ```
 
-Bộ xử lý cần phân biệt:
+The processor must distinguish:
 
-- **Event time**: thời điểm bán hàng thực sự xảy ra; dùng để xác định cửa sổ nếu hợp đồng yêu cầu.
-- **Processing time**: thời điểm consumer thực hiện xử lý; không tự động thay thế event time.
-- **Watermark và late events**: cửa sổ có thể đã được công bố nhưng sau đó nhận bản ghi thuộc thời gian cũ; chính sách phải nêu có cập nhật lại tỷ lệ hay không.
-- **State**: phải lưu **cả tử và mẫu** theo khóa/cửa sổ. Nếu chỉ lưu average đã làm tròn, không thể gộp chính xác một sự kiện mới.
-- **Dữ liệu trùng và replay**: một giao dịch có thể phát lại sau crash; cần khóa idempotency hoặc trạng thái chống trùng để không tăng tử/mẫu lần nữa.
-- **Hoàn tiền/sửa số lượng**: khi thay đổi một sự kiện đã đóng góp, cần biết **giá và trọng số cũ** để trừ cặp đóng góp cũ rồi cộng cặp mới; hoặc dùng bản ghi bù theo ledger.
-- **Mẫu số bằng 0 sau hiệu chỉnh**: kết quả phải trở thành “không xác định”, không được giữ lại average cũ.
-- **TTL và retention**: nếu đã xóa state sớm, sự kiện đến muộn hoặc bị replay có thể không còn được xử lý đúng; cấu hình này phải bám theo SLA và thời gian lưu nguồn.
+- **Event time**: when the sale actually occurred; determines the window when required by contract.
+- **Processing time**: when the consumer processes it; never silently substitute for event time.
+- **Watermarks and late events**: a window may already be published before receiving a late record from an earlier time; policy must state whether the ratio is updated.
+- **State**: must store **both numerator and denominator** per key/window. Storing only a rounded average prevents accurately incorporating a new event.
+- **Duplicates and replays**: a transaction may replay after a crash; use an idempotency key or deduplication state so numerator/denominator are not incremented again.
+- **Refunds/quantity edits**: when modifying an already-contributed event, you need the **old price and weight** to subtract the prior contribution and add the new one, or emit ledger-style compensating entries.
+- **Zero denominator after correction**: result must become “undefined”, never retaining the stale old average.
+- **TTL and retention**: if state is evicted too early, late or replayed events may be mishandled; configure retention to match SLAs and source retention.
 
-Ví dụ, một vùng có `weightedSum=40000` và `weightSum=3`. Khi nhận thêm một dòng hợp lệ `price=30000, quantity=2` thuộc cùng cửa sổ, kết quả mới là:
+For example, a region has `weightedSum=40000` and `weightSum=3`. Upon receiving another valid line `price=30000, quantity=2` in the same window, the new result is:
 
 \[
 \frac{40000+30000\times2}{3+2}
 =\frac{100000}{5}=20000.
 \]
 
-Không tính bằng cách lấy `13333.33` (average cũ) và `30000` rồi chia 2; đó là trung bình của hai **báo cáo** chứ không phải trung bình của **5 đơn vị sản phẩm**.
+Do not average `13333.33` (old average) and `30000` by dividing by 2; that averages two **reports**, not **5 product units**.
 
-### Checkpoint và ghi đầu ra
+### Checkpointing and Output Writes
 
-Để có báo cáo nhất quán khi restart, state, tiến độ đọc và sink cần được phối hợp theo bảo đảm của engine. Một số môi trường có checkpoint/changelog và exactly-once trong phạm vi hỗ trợ; điều đó không bảo đảm mọi HTTP API bên ngoài chỉ nhận lệnh một lần. Nếu ghi bản cập nhật theo `(region, windowStart)`, có thể cần `UPSERT` và version của kết quả, tránh nhiều bản báo cáo không phân biệt lần cập nhật.
+For consistent reporting across restarts, coordinate state, read progress, and sinks according to engine guarantees. Some environments provide checkpoints/changelogs and internal exactly-once; this does not automatically ensure external HTTP APIs receive each call only once. When writing updates by `(region, windowStart)`, use `UPSERT` and result versioning so multiple reports are not conflated across update cycles.
 
-**Backpressure** xuất hiện khi tốc độ nhận sự kiện vượt khả năng validate, join, cập nhật state hoặc ghi sink. Theo dõi consumer lag, watermark lag, kích thước state, số nhóm/cửa sổ còn mở và tần suất checkpoint; không được bỏ dòng âm thầm để giữ tỷ lệ “đẹp”.
+**Backpressure** arises when event arrival rate exceeds validation, join, state update, or sink write capacity. Monitor consumer lag, watermark lag, state size, open groups/windows, and checkpoint frequency; never silently drop rows to keep ratios looking “clean”.
 
-## 11. Xử lý phân tán: gộp cặp tổng, không gộp các giá trị trung bình
+## 11. Distributed Processing: Merge Sum Pairs, Not Averages
 
-Khi dữ liệu được phân vùng trên nhiều node, mỗi node có thể tính:
+When data is partitioned across nodes, each node can compute:
 
 ```text
 Partition A → (weightedSumA, weightSumA)
@@ -640,62 +640,62 @@ Reducer → (
 average → totalWeightedSum / totalWeightSum
 ```
 
-Điều kiện để kết quả đúng:
+Conditions for correctness:
 
-1. **Phân vùng các bản ghi theo tập hợp không chồng lặp** hoặc có chống trùng phù hợp. Nếu một sự kiện được tính tại hai worker, sẽ bị cộng hai lần.
-2. **Cùng hợp đồng lọc/validate** trên mọi node: không có worker chấp nhận trọng số âm trong khi worker khác loại.
-3. **Cùng khóa nhóm và ngữ nghĩa thời gian**: `(region, windowStart)` phải được tính bằng cùng múi giờ, kích thước cửa sổ và nguồn event time.
-4. **Cùng đơn vị và độ chính xác**: không gộp VND với USD, hoặc giá sau thuế với giá trước thuế; làm tròn ở cuối.
-5. **Join có cardinality được kiểm soát**: một dòng phải không bị nhân bản ngoài yêu cầu khi shuffle hoặc join.
-6. **Tích hợp state, retry và sink**: gộp partial result nhiều lần do retry có thể nhân cả tử và mẫu nếu thiếu ID/chính sách commit.
-7. **Điều tiết tải và skew**: một khu vực cực lớn có thể tạo khóa nóng; có thể cần partial aggregation theo nhiều partition rồi hợp nhất theo cùng `Stats::merge`.
+1. **Partition records into disjoint sets** or apply proper deduplication. If an event is counted by two workers, it is added twice.
+2. **Identical validation/filter contracts** across all nodes: no worker accepts negative weights while another rejects them.
+3. **Identical group keys and time semantics**: `(region, windowStart)` must use the same timezone, window size, and event-time source.
+4. **Identical units and precision**: never combine VND with USD, or tax-inclusive with tax-exclusive prices; round only at the end.
+5. **Controlled join cardinality**: a row must not be unexpectedly multiplied during shuffles or joins.
+6. **Coordinated state, retries, and sinks**: merging partial results multiple times on retry inflates numerator and denominator without IDs/commit protocols.
+7. **Load regulation and skew**: a massive region can create a hot key; use partial aggregation across partitions and merge with `Stats::merge`.
 
-`parallelStream()` trong Java chỉ song song hóa trong một JVM; nó không tự tạo checkpoint, phân phối trạng thái bền vững hay bảo đảm chống lặp toàn cụm. Tuy nhiên, một bộ tích lũy có phép kết hợp chính xác như `Stats::merge` giúp cùng logic kinh doanh dễ mở rộng sang engine phân tán.
+Java's `parallelStream()` parallelizes within a single JVM; it does not provide checkpoints, durable distributed state, or cluster-wide deduplication. Still, an accumulator with a sound associative combine like `Stats::merge` makes the business logic straightforward to port to a distributed engine.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Sai lầm | Hậu quả | Quy tắc thay thế |
+| Pitfall | Consequence | Alternative rule |
 |---|---|---|
-| Dùng `AVG(price)` thay cho `SUM(price*qty)/SUM(qty)` | Coi mọi dòng có cùng trọng số | Xác định đơn vị trung bình và trọng số |
-| Tử số lọc dữ liệu sai nhưng mẫu số tính tất cả | Bình quân bị kéo lệch | Dùng cùng tập `V` cho cả hai |
-| Gán giá thiếu bằng 0 nhưng giữ quantity | Tử 0, mẫu tăng; trung bình thấp giả | Cách ly dữ liệu thiếu hoặc dùng quy tắc nghiệp vụ có căn cứ |
-| Chia cho số dòng thay vì tổng trọng số | Sai khi quantity khác 1 | Tổng hợp `SUM(quantity)` |
-| Chia khi mẫu bằng 0 | Lỗi hoặc giá trị không có nghĩa | Trả `Optional.empty`/`NULL`/N/A |
-| Gộp average của các nhóm bằng phép cộng rồi chia số nhóm | Sai khi nhóm có trọng số khác nhau | Gộp `weightedSum` và `weightSum` |
-| Làm tròn từng dòng/partition quá sớm | Sai số tích lũy | Giữ tử/mẫu chính xác, chia một lần cuối |
-| Trọng số âm được nhận ngầm | Mẫu có thể âm hoặc triệt tiêu; ý nghĩa sai | Quy định rõ mô hình refund/adjustment |
-| Không chống trùng sự kiện | Có thể nhân tử/mẫu và làm lệch tỷ trọng vùng | Dedup theo khóa và phạm vi đã công bố |
-| Join với bảng tham chiếu trùng khóa | Nhân dòng và nhân trọng số | Kiểm tra tính duy nhất, cardinality |
-| Chỉ giữ `average` trong streaming state | Khó cập nhật/chạy lại chính xác | Giữ `(weightedSum, weightSum)` và metadata |
-| Dùng `double` để cộng tiền | Sai số biểu diễn thập phân | `BigDecimal` cùng quy tắc scale/rounding |
-| Coi `quantity=0` tương đương với thiếu quantity | Không phân biệt hợp lệ và lỗi | Hợp đồng riêng cho 0, null, âm |
-| Công bố báo cáo thiếu dữ liệu mà không đánh dấu | Người dùng tưởng mẫu đại diện toàn bộ | Đối soát nguồn, số nhánh bị loại và chất lượng kết quả |
+| Using `AVG(price)` instead of `SUM(price*qty)/SUM(qty)` | Treats every line as equally weighted | Define unit of average and weight |
+| Numerator filters bad rows while denominator keeps all | Weighted average is skewed | Use the exact same set `V` for both |
+| Setting missing price to 0 while keeping quantity | Zero numerator, higher denominator; artificially low average | Quarantine missing data or use justified business rule |
+| Dividing by row count instead of total weight | Wrong whenever quantity differs from 1 | Aggregate `SUM(quantity)` |
+| Dividing when denominator is 0 | Error or meaningless number | Return `Optional.empty`/`NULL`/N/A |
+| Averaging group averages by summing and dividing by group count | Wrong when groups have different weights | Merge `weightedSum` and `weightSum` |
+| Rounding each line or partition too early | Accumulated rounding drift | Keep exact numerator/denominator, divide once at end |
+| Silently accepting negative weights | Denominator can go negative or cancel out; broken semantics | Explicitly define refund/adjustment model |
+| Failing to deduplicate events | Inflates numerator/denominator and distorts regional weights | Deduplicate by key and declared scope |
+| Joining with reference table containing duplicate keys | Multiplies rows and weights | Enforce uniqueness and check cardinality |
+| Storing only `average` in streaming state | Cannot update or replay accurately | Store `(weightedSum, weightSum)` and metadata |
+| Using `double` for monetary sums | Binary floating-point error | Use `BigDecimal` with explicit scale/rounding rules |
+| Treating `quantity=0` as missing quantity | Confuses valid records with errors | Separate contracts for 0, null, and negative |
+| Publishing incomplete reports without flagging | Consumers assume sample represents the full population | Reconcile source, excluded counts, and result quality |
 
-## 13. Checklist trước khi công bố một chỉ số weighted average
+## 13. Pre-Publication Checklist for a Weighted Average Metric
 
-- **Định nghĩa:** chỉ số đang trung bình **cái gì**, theo đơn vị nào, với trọng số đại diện điều gì?
-- **Tập hợp lệ:** dữ liệu sai/thiếu, bản ghi không thuộc nghiệp vụ, trùng, không join được đã có quy tắc?
-- **Trọng số:** 0 có hợp lệ không? Trọng số âm có bị từ chối hay phải thể hiện bản ghi điều chỉnh? Tổng trọng số có thể bằng 0 không?
-- **Tử và mẫu:** hai tổng có cùng filter/join/window/version không? Có thể đối soát về tập nguồn?
-- **Đơn vị tiền:** giá, quantity và tiền tệ có nhất quán giữa tất cả nhóm/nguồn?
-- **Precision:** phép nhân/cộng dùng kiểu đủ chính xác; chính sách chia và làm tròn được công bố?
-- **Gom nhóm:** khóa nhóm có đủ thông tin thời gian, vùng, sản phẩm, đơn vị đo? Các nhóm có phân hoạch tập đầu vào không?
-- **Join:** có kiểm tra bản ghi không khớp và n:1 của bảng tham chiếu không?
-- **Phân tán:** có gộp cặp tổng thay vì giá trị average đã làm tròn; có xử lý retry và khóa trùng?
-- **Streaming:** có state, watermark/late events, changelog/cập nhật, TTL, backpressure, checkpoint, idempotency?
-- **Kiểm chứng:** có công thức đối soát số dòng, tổng tử, tổng mẫu, mẫu số 0, tập nhỏ kiểm thử độc lập và phiên bản dữ liệu?
+- **Definition:** what is the metric averaging, in what unit, and what does the weight represent?
+- **Valid set:** are rules in place for bad/missing data, out-of-scope records, duplicates, and unmatched joins?
+- **Weight:** is 0 valid? Are negative weights rejected or represented as adjustment entries? Can total weight be 0?
+- **Numerator and denominator:** do both share identical filters, joins, windows, and versions? Can they reconcile back to source?
+- **Currency and units:** are price, quantity, and currency consistent across all groups and sources?
+- **Precision:** do multiplication and addition use sufficiently precise types; are division and rounding policies published?
+- **Grouping:** does the group key capture time, region, product, and measurement unit? Do groups partition the input set?
+- **Join:** are unmatched records and reference n:1 cardinality verified?
+- **Distributed:** are total pairs merged rather than rounded averages; are retries and duplicate keys handled?
+- **Streaming:** are state, watermarks/late events, changelogs/updates, TTL, backpressure, checkpoints, and idempotency handled?
+- **Verification:** are there reconciliation equations for row counts, numerator sum, denominator sum, zero denominator, independent small test sets, and data versions?
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-1. Một cửa hàng bán hai sản phẩm: giá `10000` số lượng `2`, giá `20000` số lượng `1`. Tính trung bình đơn giá **theo dòng** và **theo số sản phẩm**. Vì sao khác nhau?
-2. Thêm vào ví dụ một dòng `PAID` có `quantity=5` nhưng `unitPriceText="abc"`. Mẫu số vùng tương ứng có được tăng thêm 5 không? Vì sao?
-3. Cho ba nhóm có cặp `(weightedSum, weightSum)` lần lượt `(120,3)`, `(80,2)`, `(0,0)`. Tính trung bình toàn cục và cho biết nhóm thứ ba có giá trị average hợp lệ không.
-4. Viết hàm `Optional<BigDecimal> average(Stats stats)` theo chính sách scale 3, `HALF_EVEN`. Điều gì thay đổi khi mẫu số bằng 0?
-5. Trong một dataset có `quantity=-2` do hoàn hàng, bạn có thể dùng cùng công thức của chỉ số “giá bình quân hàng đã bán” mà không thay hợp đồng không? Đề xuất mô hình thay thế.
-6. Dùng hai partition: A có `weightedSum=40000`, `weightSum=3`; B có `weightedSum=114000`, `weightSum=5`. Chứng minh gộp hai cặp đúng hơn lấy trung bình hai average.
-7. Một join theo `customerId` tạo hai dòng cho cùng một dòng bán hàng. Chỉ số trung bình có trọng số có thể bị lệch hay không? Hãy đưa ví dụ với những khách khác có trọng số khác nhau.
-8. Viết SQL tương đương dùng `SUM(price*quantity)/NULLIF(SUM(quantity),0)` sau khi đã validate và join, nêu những trường hợp cần ép sang kiểu `DECIMAL`.
-9. Một sự kiện đến trễ thuộc cửa sổ đã công bố. Cần giữ state và thông tin nào để tính lại tử/mẫu khi cho phép cập nhật?
-10. Một bản ghi `PAID` được phát lại sau crash. Nếu average của nhóm vô tình không đổi, những số liệu nào vẫn có thể sai? Hãy thiết kế kiểm tra chống lặp và đối soát.
+1. A store sells two items: price `10000` quantity `2`, and price `20000` quantity `1`. Compute the average unit price **per line** and **per unit sold**. Why do they differ?
+2. Add a `PAID` line with `quantity=5` and `unitPriceText="abc"` to the example. Should the corresponding region's denominator increase by 5? Why or why not?
+3. Given three groups with `(weightedSum, weightSum)` pairs `(120,3)`, `(80,2)`, and `(0,0)`. Compute the global average and state whether the third group has a valid average.
+4. Write `Optional<BigDecimal> average(Stats stats)` using scale 3 and `HALF_EVEN`. What changes when the denominator is 0?
+5. In a dataset with `quantity=-2` due to returns, can you use the exact same “average price of goods sold” formula without changing the contract? Propose an alternative model.
+6. Given two partitions: A has `weightedSum=40000`, `weightSum=3`; B has `weightedSum=114000`, `weightSum=5`. Prove why merging the two pairs is more accurate than averaging the two averages.
+7. A join on `customerId` emits two rows for the same sales line. Can the weighted average become skewed? Give an example with different customers having different weights.
+8. Write the equivalent SQL using `SUM(price*quantity)/NULLIF(SUM(quantity),0)` after validation and joining, noting when casting to `DECIMAL` is required.
+9. A late event belongs to an already-published window. What state and metadata must be retained to recompute numerator/denominator if updates are allowed?
+10. A `PAID` record is replayed after a crash. Even if the group's average happens not to change, which metrics are still wrong? Design a deduplication and reconciliation check.
 
-**Ghi nhớ:** Trung bình có trọng số là **tổng của giá trị nhân trọng số chia tổng trọng số hợp lệ**, không phải trung bình cộng của các trung bình con. Hãy đảm bảo **tử số và mẫu số đến từ cùng tập bản ghi đạt hợp đồng**, xử lý rõ trọng số âm/0, dữ liệu thiếu, trùng, lỗi join và mẫu số bằng 0. Trong `DATA_PROCESSING`, giữ `(weightedSum, weightSum)` cho từng nhóm để kết hợp và kiểm chứng chính xác bằng Java Collections/Stream API, batch, streaming và hệ thống phân tán; chỉ chia/làm tròn khi công bố kết quả theo quy tắc rõ ràng.
+**Remember:** A weighted average is the **sum of weighted values divided by the sum of valid weights**, never the arithmetic mean of sub-averages. Ensure **numerator and denominator come from the exact same contract-compliant record set**, handle zero/negative weights, missing data, duplicates, join errors, and zero denominators explicitly. In `DATA_PROCESSING`, carry `(weightedSum, weightSum)` per group for accurate merging and verification across Java Collections/Stream API, batch, streaming, and distributed systems; divide and round only upon publication under clear rules.

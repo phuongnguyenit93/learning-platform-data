@@ -1,61 +1,61 @@
-# Mô hình request-response: một yêu cầu và tối đa một phản hồi
+# The Request-Response Model: One Request and At Most One Response
 
-Request-response là mô hình tương tác cơ bản của RSocket: requester gửi một payload để yêu cầu xử lý và responder trả về tối đa một payload kết quả. Mô hình này phù hợp với các thao tác có đầu vào xác định và một kết quả đơn lẻ, chẳng hạn lấy thông tin đơn hàng, kiểm tra tồn kho, xác nhận quyền truy cập hoặc tính phí giao dịch.
+Request-response is the fundamental interaction model of RSocket: the requester sends one payload to request processing, and the responder returns at most one result payload. This model fits operations with a defined input and a single result, such as retrieving order information, checking inventory, verifying access permissions, or calculating transaction fees.
 
-Trong Java, Reactor biểu diễn lời gọi request-response bằng Mono. Spring RSocket cung cấp RSocketRequester ở phía client và @MessageMapping ở phía server để ánh xạ route vào handler. Hiểu đúng vòng đời request, response, lỗi và timeout giúp thiết kế API realtime rõ ràng, đồng thời tránh việc retry gây lặp tác dụng phụ.
+In Java, Reactor represents a request-response call with `Mono`. Spring RSocket provides `RSocketRequester` on the client side and `@MessageMapping` on the server side to map routes to handlers. Properly understanding the lifecycle of requests, responses, errors, and timeouts helps design clear realtime APIs while avoiding retries that cause duplicate side effects.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mô tả luồng request-response và các frame chính của một interaction.
-- Phân biệt request-response với fire-and-forget, request-stream và request-channel.
-- Gửi request và nhận response bằng RSocketRequester.
-- Viết handler Spring trả về Mono và xác định rõ trường hợp không có dữ liệu.
-- Xử lý lỗi, timeout, hủy request và retry an toàn.
-- Kiểm thử hành vi bằng StepVerifier và kiểm thử tích hợp client/server.
+- Describe the request-response flow and the main frames of an interaction.
+- Distinguish request-response from fire-and-forget, request-stream, and request-channel.
+- Send requests and receive responses using `RSocketRequester`.
+- Write a Spring handler returning `Mono` and clearly define the empty-data case.
+- Handle errors, timeouts, request cancellation, and safe retries.
+- Test behavior using `StepVerifier` and client/server integration tests.
 
-## 1. Request-response giải quyết bài toán nào?
+## 1. What problem does request-response solve?
 
-Một thao tác nghiệp vụ thường có dạng: gửi một yêu cầu, chờ hệ thống xử lý và nhận một kết quả. Ví dụ:
+A business operation often takes the form: send a request, wait for the system to process it, and receive one result. For example:
 
-- Tra cứu đơn hàng theo mã.
-- Lấy hồ sơ người dùng.
-- Kiểm tra một sản phẩm còn hàng hay không.
-- Yêu cầu dịch vụ định giá tính tổng tiền.
-- Gửi lệnh xác nhận và nhận trạng thái xử lý.
+- Looking up an order by ID.
+- Retrieving a user profile.
+- Checking whether a product is in stock.
+- Asking a pricing service to calculate the total amount.
+- Sending a confirmation command and receiving the processing status.
 
-Với HTTP, ứng dụng thường dùng một request và một response theo chu kỳ của HTTP. RSocket cũng có mô hình một request và một response, nhưng interaction được quản lý bằng stream ID trên một kết nối hai chiều có thể tồn tại lâu dài. RSocket còn cung cấp các mô hình stream và channel khi một response đơn lẻ không đủ.
+With HTTP, applications typically use one request and one response per HTTP cycle. RSocket also has a one-request, one-response model, but the interaction is managed by a stream ID over a bidirectional connection that can remain open long-term. RSocket also provides stream and channel models when a single response is not enough.
 
-Request-response phù hợp khi bên gọi cần một kết quả cho một thao tác cụ thể. Nó không phù hợp nếu server cần liên tục đẩy nhiều cập nhật về sau; trường hợp đó nên cân nhắc request-stream.
+Request-response is suitable when the caller needs one result for a specific operation. It is not suitable if the server needs to continuously push multiple updates afterward; in that case, consider request-stream.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Requester
     participant S as Responder
     C->>S: REQUEST_RESPONSE (request payload)
-    Note over S: Xử lý request
-    alt Thành công
+    Note over S: Process request
+    alt Success
         S-->>C: PAYLOAD (response, NEXT + COMPLETE)
-    else Thất bại
+    else Failure
         S-->>C: ERROR
-    else Request bị hủy trước khi hoàn tất
+    else Request cancelled before completion
         C--xS: CANCEL
     end
 ~~~
 
-Mỗi interaction có một stream ID riêng. Nhiều request-response có thể đang chờ đồng thời trên cùng một kết nối, mỗi interaction được ghép cặp bằng stream ID của nó. Vì vậy, ứng dụng không cần mở một kết nối TCP mới cho mỗi lời gọi.
+Each interaction has its own stream ID. Multiple request-response calls can be pending concurrently on the same connection, with each interaction paired by its stream ID. Therefore, the application does not need to open a new TCP connection for each call.
 
-## 2. Cardinality: một request, tối đa một response
+## 2. Cardinality: one request, at most one response
 
-Trong Reactor, kiểu trả về điển hình của request-response là **Mono<T>**:
+In Reactor, the typical return type for request-response is **Mono<T>**:
 
-- Mono có thể phát một giá trị rồi hoàn tất.
-- Mono có thể hoàn tất rỗng, tức không phát giá trị.
-- Mono có thể kết thúc bằng lỗi.
-- Mono không phát nhiều giá trị.
+- `Mono` can emit one value and then complete.
+- `Mono` can complete empty, meaning it emits no value.
+- `Mono` can terminate with an error.
+- `Mono` does not emit multiple values.
 
-Ở mức hợp đồng nghiệp vụ, request-response thường được thiết kế để trả một response payload. Nếu nghiệp vụ có khả năng “không tìm thấy”, hãy quyết định rõ cách biểu diễn trường hợp đó. Có thể trả một response DTO chứa trạng thái NOT_FOUND, hoặc phát một lỗi miền nếu đó là điều kiện thất bại theo hợp đồng.
+At the business contract level, request-response is usually designed to return one response payload. If the business logic has a "not found" possibility, explicitly decide how to represent that case. You can return a response DTO containing a `NOT_FOUND` status, or emit a domain error if that is a failure condition according to the contract.
 
-Ví dụ DTO có trạng thái rõ ràng:
+Example of a DTO with explicit status:
 
 ~~~java
 public record GetOrderRequest(String orderId) {}
@@ -77,13 +77,13 @@ public record OrderResponse(
         return new OrderResponse(
             orderId,
             "NOT_FOUND",
-            "Không tìm thấy đơn hàng"
+            "Order not found"
         );
     }
 }
 ~~~
 
-Nếu service trả về Mono rỗng, có thể chuyển trạng thái đó thành response cụ thể:
+If the service returns an empty `Mono`, that state can be converted into a concrete response:
 
 ~~~java
 Mono<OrderResponse> getOrder(String orderId) {
@@ -93,60 +93,60 @@ Mono<OrderResponse> getOrder(String orderId) {
 }
 ~~~
 
-Cách này làm cho bên gọi luôn nhận được một đối tượng OrderResponse ở cả trường hợp tìm thấy và không tìm thấy. Nếu hợp đồng yêu cầu không tìm thấy là lỗi, có thể dùng switchIfEmpty(Mono.error(...)) thay cho defaultIfEmpty.
+This approach ensures the caller always receives an `OrderResponse` object in both found and not-found cases. If the contract requires not-found to be an error, you can use `switchIfEmpty(Mono.error(...))` instead of `defaultIfEmpty`.
 
-Không nên để client phải suy đoán ý nghĩa của một Mono rỗng. Hãy thống nhất rõ server sẽ trả DTO trạng thái, lỗi miền hay một kết quả không có giá trị theo cách ánh xạ cụ thể của framework đang dùng. Khi cần một response có thể xử lý nhất quán giữa các client, DTO trạng thái thường là lựa chọn dễ hiểu.
+You should not leave the client guessing the meaning of an empty `Mono`. Agree clearly on whether the server returns a status DTO, a domain error, or a valueless result according to the specific mapping behavior of the framework in use. When a response needs to be handled consistently across clients, a status DTO is often the clearest choice.
 
-## 3. Vòng đời request-response ở tầng giao thức
+## 3. Request-response lifecycle at the protocol layer
 
-Requester gửi một REQUEST_RESPONSE frame chứa payload yêu cầu. Frame mang stream ID để liên kết phản hồi với interaction đang mở. Responder xử lý request và kết thúc interaction theo một trong các cách:
+The requester sends a `REQUEST_RESPONSE` frame containing the request payload. The frame carries a stream ID to associate the response with the open interaction. The responder processes the request and terminates the interaction in one of the following ways:
 
-| Frame | Hướng truyền | Vai trò |
+| Frame | Direction | Role |
 |---|---|---|
-| REQUEST_RESPONSE | Requester → Responder | Gửi request payload và mở interaction |
-| PAYLOAD với NEXT và COMPLETE | Responder → Requester | Trả một response payload và kết thúc interaction |
-| ERROR | Responder → Requester | Kết thúc interaction bằng lỗi |
-| CANCEL | Requester → Responder | Hủy interaction đang chờ xử lý |
+| REQUEST_RESPONSE | Requester → Responder | Sends the request payload and opens the interaction |
+| PAYLOAD with NEXT and COMPLETE | Responder → Requester | Returns one response payload and ends the interaction |
+| ERROR | Responder → Requester | Terminates the interaction with an error |
+| CANCEL | Requester → Responder | Cancels a pending interaction |
 
-### Thành công
+### Success
 
-Responder trả một PAYLOAD frame với cờ NEXT và COMPLETE. NEXT cho biết frame mang một payload; COMPLETE cho biết interaction kết thúc sau payload này. Không có luồng response tiếp tục như request-stream.
+The responder returns a `PAYLOAD` frame with the `NEXT` and `COMPLETE` flags. `NEXT` indicates that the frame carries a payload; `COMPLETE` indicates that the interaction ends after this payload. There is no continuing response stream as in request-stream.
 
-### Lỗi
+### Error
 
-Nếu responder không thể xử lý request, nó có thể kết thúc interaction bằng ERROR frame. ERROR mang mã lỗi giao thức và thông tin lỗi. Framework có thể ánh xạ lỗi ứng dụng thành lỗi RSocket theo cơ chế của nó.
+If the responder cannot process the request, it can terminate the interaction with an `ERROR` frame. `ERROR` carries a protocol error code and error information. The framework can map application errors to RSocket errors according to its mechanism.
 
-Một response DTO có trường status="FAILED" vẫn là một response thành công ở tầng giao thức. Ngược lại, ERROR frame kết thúc interaction bằng lỗi. Hai cách biểu diễn có ý nghĩa khác nhau đối với client và cần được lựa chọn có chủ đích.
+A response DTO with a `status="FAILED"` field is still a successful response at the protocol layer. Conversely, an `ERROR` frame terminates the interaction with an error. These two representations have different meanings to the client and must be chosen deliberately.
 
-### Hủy request
+### Request cancellation
 
-Nếu requester không còn cần kết quả, nó có thể hủy subscription. Khi interaction vẫn đang hoạt động, việc hủy được truyền qua CANCEL frame. Responder nên tôn trọng việc hủy để dừng công việc có thể dừng, giải phóng tài nguyên và không tiếp tục xử lý tốn kém khi kết quả không còn được sử dụng.
+If the requester no longer needs the result, it can cancel the subscription. While the interaction is still active, cancellation is propagated via a `CANCEL` frame. The responder should honor cancellation to stop stoppable work, release resources, and avoid continuing expensive processing when the result is no longer used.
 
-Việc hủy không thể đảo ngược một tác dụng phụ đã hoàn tất. Nếu server đã ghi dữ liệu trước khi nhận CANCEL, dữ liệu đó vẫn có thể đã được ghi.
+Cancellation cannot undo a side effect that has already completed. If the server already wrote data before receiving `CANCEL`, that data may still have been written.
 
-## 4. Phân biệt request-response với các interaction khác
+## 4. Distinguishing request-response from other interactions
 
-| Interaction | Request phía gửi | Response phía nhận | Kiểu Reactor thường dùng |
+| Interaction | Sending side request | Receiving side response | Typical Reactor type |
 |---|---|---|---|
-| Request-response | Một payload | Tối đa một payload | Mono<T> |
-| Fire-and-forget | Một payload | Không có response payload | Mono<Void> cho API gửi |
-| Request-stream | Một payload | Không hoặc nhiều payload | Flux<T> |
-| Request-channel | Một luồng payload | Một luồng payload | Flux<T> đầu vào và Flux<R> đầu ra |
+| Request-response | One payload | At most one payload | `Mono<T>` |
+| Fire-and-forget | One payload | No response payload | `Mono<Void>` for the sending API |
+| Request-stream | One payload | Zero or more payloads | `Flux<T>` |
+| Request-channel | A stream of payloads | A stream of payloads | Input `Flux<T>` and output `Flux<R>` |
 
-Ví dụ lựa chọn:
+Selection examples:
 
-- Lấy một đơn hàng: request-response.
-- Gửi một sự kiện audit và không cần xác nhận xử lý: fire-and-forget.
-- Theo dõi giá sản phẩm liên tục: request-stream.
-- Gửi liên tục dữ liệu cảm biến và nhận kết quả xử lý tương ứng: request-channel.
+- Fetching a single order: request-response.
+- Sending an audit event without needing processing confirmation: fire-and-forget.
+- Continuously monitoring product prices: request-stream.
+- Continuously sending sensor data and receiving corresponding processed results: request-channel.
 
-Không chọn request-response chỉ vì một API hiện tại trả về một giá trị. Nếu yêu cầu thực tế là nhận các cập nhật tiếp tục trong tương lai, request-stream sẽ mô tả đúng hành vi hơn.
+Do not choose request-response simply because an API currently returns one value. If the actual requirement is to receive ongoing future updates, request-stream describes the behavior more accurately.
 
-## 5. Tạo responder bằng Spring Boot
+## 5. Creating a responder with Spring Boot
 
-Spring ánh xạ route của RSocket vào method được đánh dấu @MessageMapping. Method trả về Mono khi xử lý một request-response.
+Spring maps an RSocket route to a method annotated with `@MessageMapping`. The method returns a `Mono` when handling a request-response.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @Controller
@@ -169,9 +169,9 @@ public class OrderController {
 }
 ~~~
 
-Requester gửi route "orders.get". Spring dùng routing metadata để tìm method tương ứng. Nội dung data được giải mã thành GetOrderRequest, sau đó kết quả Mono<OrderResponse> được mã hóa thành response payload.
+The requester sends the route `"orders.get"`. Spring uses routing metadata to locate the corresponding method. The data content is decoded into `GetOrderRequest`, and then the `Mono<OrderResponse>` result is encoded into the response payload.
 
-Service nên giữ xử lý bất đồng bộ xuyên suốt:
+The service should keep processing asynchronous end-to-end:
 
 ~~~java
 @Service
@@ -189,11 +189,11 @@ public class OrderService {
 }
 ~~~
 
-Nếu repository là reactive repository, không cần block() để lấy kết quả. Việc gọi block() trong handler có thể chặn event-loop thread và làm giảm khả năng phục vụ đồng thời của server.
+If the repository is a reactive repository, there is no need to call `block()` to retrieve the result. Calling `block()` inside a handler can block the event-loop thread and reduce the server's concurrency capacity.
 
-### Xử lý dữ liệu đầu vào
+### Handling input data
 
-Kiểm tra request trước khi gọi tầng dữ liệu. Có thể trả lỗi miền nếu dữ liệu không hợp lệ:
+Validate the request before calling the data layer. A domain error can be returned if the data is invalid:
 
 ~~~java
 @MessageMapping("orders.get")
@@ -202,7 +202,7 @@ public Mono<OrderResponse> getOrder(GetOrderRequest request) {
             || request.orderId() == null
             || request.orderId().isBlank()) {
         return Mono.error(
-            new InvalidRequestException("orderId là bắt buộc")
+            new InvalidRequestException("orderId is required")
         );
     }
 
@@ -214,11 +214,11 @@ public Mono<OrderResponse> getOrder(GetOrderRequest request) {
 }
 ~~~
 
-Ở hệ thống thực tế, nên dùng validation nhất quán với DTO và chuẩn hóa lỗi đầu vào thành mã lỗi ứng dụng mà client hiểu được. Không trả stack trace hoặc thông tin nội bộ của database cho requester.
+In a real-world system, use consistent DTO validation and standardize input errors into application error codes that the client understands. Do not return stack traces or internal database details to the requester.
 
-## 6. Gửi request-response bằng RSocketRequester
+## 6. Sending request-response with RSocketRequester
 
-RSocketRequester là API fluent của Spring để gửi data và metadata. Ví dụ kết nối qua TCP:
+`RSocketRequester` is Spring's fluent API for sending data and metadata. Example connecting over TCP:
 
 ~~~java
 RSocketRequester requester = RSocketRequester.builder()
@@ -226,7 +226,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-Sau khi tạo requester, client gọi route và yêu cầu một response kiểu OrderResponse:
+After creating the requester, the client calls a route and requests a response of type `OrderResponse`:
 
 ~~~java
 Mono<OrderResponse> response = requester
@@ -235,7 +235,7 @@ Mono<OrderResponse> response = requester
     .retrieveMono(OrderResponse.class);
 ~~~
 
-Có thể xử lý kết quả bằng các toán tử Reactor:
+The result can be handled using Reactor operators:
 
 ~~~java
 response
@@ -250,9 +250,9 @@ response
     .subscribe();
 ~~~
 
-Trong code ứng dụng, thường nên trả Mono từ method của tầng service hoặc controller để caller quyết định subscribe ở ranh giới phù hợp. Tránh subscribe lồng nhau bên trong service vì nó tách vòng đời request khỏi bên gọi và làm lỗi khó được quản lý.
+In application code, it is usually better to return `Mono` from service-layer or controller methods so the caller decides where to subscribe at the appropriate boundary. Avoid nested `subscribe()` calls inside services because they detach the request lifecycle from the caller and make errors harder to manage.
 
-Ví dụ service phía client:
+Client-side service example:
 
 ~~~java
 @Service
@@ -273,11 +273,11 @@ public class OrderClient {
 }
 ~~~
 
-Requester có thể được tái sử dụng cho nhiều lời gọi trên kết nối. Không tạo kết nối mới cho mỗi request nếu ứng dụng có thể dùng lại một kết nối đang hoạt động.
+A requester can be reused for multiple calls over a connection. Do not create a new connection for every request if the application can reuse an active connection.
 
-### Gửi metadata kèm request
+### Sending metadata with a request
 
-Route được truyền qua routing metadata. Có thể gửi thêm metadata như correlation ID hoặc tenant context:
+The route is transmitted via routing metadata. Additional metadata such as a correlation ID or tenant context can also be sent:
 
 ~~~java
 Mono<OrderResponse> getOrder(
@@ -300,11 +300,11 @@ Mono<OrderResponse> getOrder(
 }
 ~~~
 
-Các MIME type tùy chỉnh phải được đăng ký encoder/decoder phù hợp ở hai phía và kết nối phải dùng Composite Metadata. Tenant ID do client gửi chỉ là ngữ cảnh yêu cầu; server vẫn phải xác minh tenant đó thuộc quyền của principal đã xác thực.
+Custom MIME types must have matching encoders/decoders registered on both sides, and the connection must use Composite Metadata. A tenant ID sent by the client is only request context; the server must still verify that the tenant belongs to the authenticated principal.
 
-## 7. Dùng RSocket Java API trực tiếp
+## 7. Using the RSocket Java API directly
 
-Ở tầng thấp, interface RSocket cung cấp phương thức requestResponse nhận một Payload và trả về Mono<Payload>:
+At the low level, the `RSocket` interface provides the `requestResponse` method, which accepts a `Payload` and returns a `Mono<Payload>`:
 
 ~~~java
 Mono<Payload> responsePayload =
@@ -316,9 +316,9 @@ Mono<Payload> responsePayload =
     );
 ~~~
 
-Requester và responder làm việc với Payload thay vì DTO. Ứng dụng cần mã hóa data/metadata trước khi gửi và giải mã response sau khi nhận. RSocket Java sử dụng reference counting cho payload và buffer; cần tuân thủ quy tắc ownership của API đang dùng, release payload đúng lúc và không giữ ByteBuf slice vượt quá vòng đời buffer gốc.
+The requester and responder work with `Payload` instead of DTOs. The application must encode data/metadata before sending and decode the response upon receipt. RSocket Java uses reference counting for payloads and buffers; you must follow the ownership rules of the API in use, release payloads at the right time, and avoid retaining a `ByteBuf` slice beyond the lifecycle of the underlying buffer.
 
-Ví dụ đọc response payload ở mức khái niệm:
+Conceptual example of reading a response payload:
 
 ~~~java
 Mono<OrderResponse> response =
@@ -332,21 +332,21 @@ Mono<OrderResponse> response =
         });
 ~~~
 
-Đoạn mã minh họa cần được điều chỉnh theo codec thực tế và ownership của requestPayload trong phiên bản RSocket Java được sử dụng. Nếu dùng Spring RSocketRequester, framework quản lý việc chuyển đổi Payload và DTO, nên ứng dụng thường không cần thao tác ByteBuf trực tiếp.
+The illustrative snippet must be adapted to the actual codec and the ownership semantics of `requestPayload` in the RSocket Java version being used. When using Spring's `RSocketRequester`, the framework manages converting between `Payload` and DTOs, so the application typically does not need to manipulate `ByteBuf` directly.
 
-## 8. Xử lý lỗi ở hai phía
+## 8. Error handling on both sides
 
-Lỗi request-response thường thuộc một trong các nhóm:
+Request-response errors typically fall into one of the following categories:
 
-- Request không hợp lệ.
-- Không có quyền truy cập tài nguyên.
-- Tài nguyên không tồn tại.
-- Dịch vụ downstream không sẵn sàng.
-- Lỗi serialize/deserialize data hoặc metadata.
-- Kết nối bị đóng trong lúc interaction đang chờ.
-- Request hết thời gian chờ.
+- Invalid request.
+- Unauthorized access to the resource.
+- Resource does not exist.
+- Downstream service unavailable.
+- Data or metadata serialization/deserialization error.
+- Connection closed while the interaction was pending.
+- Request timed out.
 
-Hãy phân biệt lỗi nghiệp vụ và lỗi hạ tầng. Ví dụ:
+Distinguish between business errors and infrastructure errors. For example:
 
 ~~~java
 Mono<OrderResponse> getOrder(String orderId) {
@@ -362,7 +362,7 @@ Mono<OrderResponse> getOrder(String orderId) {
 }
 ~~~
 
-Ở client, có thể chuyển lỗi kỹ thuật thành lỗi phù hợp với tầng gọi:
+On the client side, technical errors can be translated into errors appropriate for the calling layer:
 
 ~~~java
 Mono<OrderResponse> response = requester
@@ -375,20 +375,20 @@ Mono<OrderResponse> response = requester
     );
 ~~~
 
-Không nên gom mọi lỗi thành một response mặc định. Nếu server gặp lỗi database mà trả một DTO giống như "không tìm thấy", client có thể đưa ra quyết định nghiệp vụ sai. Hãy giữ phân biệt giữa NOT_FOUND, FORBIDDEN, INVALID_REQUEST và SERVICE_UNAVAILABLE theo hợp đồng đã công bố.
+Do not collapse all errors into a default response. If the server encounters a database error and returns a DTO that looks like "not found", the client may make an incorrect business decision. Maintain a clear distinction between `NOT_FOUND`, `FORBIDDEN`, `INVALID_REQUEST`, and `SERVICE_UNAVAILABLE` according to the published contract.
 
-### Lỗi response và lỗi giao thức
+### Response errors and protocol errors
 
-Có hai lựa chọn phổ biến:
+There are two common options:
 
-1. **Response DTO**: dùng khi đây là kết quả nghiệp vụ bình thường mà client cần đọc, ví dụ trạng thái NOT_FOUND hoặc REJECTED.
-2. **ERROR frame**: dùng khi interaction thất bại và không thể trả response theo hợp đồng, ví dụ request sai, không được phép hoặc dịch vụ không thể xử lý.
+1. **Response DTO**: used when it is a normal business outcome that the client needs to read, such as `NOT_FOUND` or `REJECTED`.
+2. **ERROR frame**: used when the interaction fails and cannot return a response under the contract, such as a malformed request, unauthorized access, or an unprocessable service failure.
 
-Đừng đưa thông tin nhạy cảm vào message của lỗi. Server nên ghi log chi tiết nội bộ cùng correlation ID, còn client chỉ nhận thông tin đủ để xử lý.
+Do not include sensitive information in error messages. The server should log internal details along with a correlation ID, while the client receives only enough information to handle the error.
 
-## 9. Timeout và hủy request
+## 9. Timeout and request cancellation
 
-Request-response thường phụ thuộc một dịch vụ khác, vì vậy client cần giới hạn thời gian chờ. Reactor có thể áp dụng timeout:
+Request-response often depends on another service, so the client needs to bound the wait time. Reactor can apply a timeout:
 
 ~~~java
 Mono<OrderResponse> getOrder(String orderId) {
@@ -400,11 +400,11 @@ Mono<OrderResponse> getOrder(String orderId) {
 }
 ~~~
 
-Nếu response không đến trong ba giây, Mono kết thúc bằng TimeoutException. Toán tử timeout hủy subscription upstream; nếu request còn đang hoạt động, RSocket có thể truyền CANCEL để responder biết requester không còn chờ kết quả.
+If the response does not arrive within three seconds, the `Mono` terminates with a `TimeoutException`. The `timeout` operator cancels the upstream subscription; if the request is still active, RSocket can propagate `CANCEL` so the responder knows the requester is no longer waiting for the result.
 
-Timeout cần được chọn theo SLA và thời gian xử lý thực tế của dịch vụ. Giá trị quá ngắn làm tăng số request bị hủy dù server có thể hoàn tất ngay sau đó; giá trị quá dài khiến tài nguyên và tác vụ chờ bị giữ lâu.
+The timeout should be chosen based on the SLA and the actual processing time of the service. A value that is too short increases cancelled requests even though the server might finish immediately afterward; a value that is too long keeps resources and pending tasks held unnecessarily.
 
-Có thể ánh xạ timeout thành lỗi ứng dụng:
+A timeout can be mapped to an application error:
 
 ~~~java
 return requester
@@ -418,20 +418,20 @@ return requester
     );
 ~~~
 
-Timeout ở client không chứng minh server chưa xử lý request. Server có thể đã ghi dữ liệu và chỉ response bị trễ hoặc thất lạc. Vì vậy, timeout không nên tự động được hiểu là giao dịch đã thất bại hoàn toàn.
+A timeout on the client does not prove the server has not processed the request. The server may have already written data, with only the response being delayed or lost. Therefore, a timeout should not automatically be interpreted as the transaction having failed completely.
 
-## 10. Retry và tính idempotent
+## 10. Retry and idempotency
 
-Retry có thể hữu ích khi lỗi là tạm thời, nhưng request-response không đảm bảo một thao tác nghiệp vụ chỉ được thực hiện một lần. Ví dụ client gửi yêu cầu tạo thanh toán; server đã tạo giao dịch, nhưng response không về kịp. Client retry có thể tạo giao dịch thứ hai.
+Retries can be useful when failures are transient, but request-response does not guarantee that a business operation is executed only once. For example, the client sends a payment creation request; the server creates the transaction, but the response does not arrive in time. A client retry could create a second transaction.
 
-Trước khi retry, cần trả lời:
+Before retrying, answer the following questions:
 
-- Lỗi có khả năng tạm thời hay là lỗi nghiệp vụ?
-- Server có thể đã nhận và xử lý request chưa?
-- Lặp lại request có tạo thêm tác dụng phụ không?
-- Có idempotency key để nhận diện cùng một thao tác không?
+- Is the error likely transient or is it a business error?
+- Could the server have already received and processed the request?
+- Does repeating the request create additional side effects?
+- Is there an idempotency key to identify the same operation?
 
-Ví dụ retry có giới hạn cho một truy vấn đọc:
+Example of a bounded retry for a read query:
 
 ~~~java
 Mono<OrderResponse> getOrder(String orderId) {
@@ -446,29 +446,29 @@ Mono<OrderResponse> getOrder(String orderId) {
 }
 ~~~
 
-Ví dụ này thực hiện tối đa hai lần retry sau lần gọi đầu tiên. Chỉ retry những lỗi được xác định là tạm thời. Không retry lỗi validation, lỗi quyền truy cập hoặc lỗi nghiệp vụ không thể tự phục hồi.
+This example performs at most two retries after the initial attempt. Only retry errors identified as transient. Do not retry validation errors, authorization errors, or unrecoverable business errors.
 
-Với lệnh ghi, hãy gửi một idempotency key ổn định trong request data hoặc metadata. Server lưu kết quả theo key và trả lại kết quả cũ khi nhận lại cùng một thao tác. Key phải được ràng buộc với người dùng/tenant và loại thao tác phù hợp để tránh dùng nhầm giữa các giao dịch.
+For write commands, send a stable idempotency key in the request data or metadata. The server stores the result by key and returns the previous result when receiving the same operation again. The key must be scoped to the user/tenant and the appropriate operation type to prevent misuse across transactions.
 
-## 11. Bảo mật và kiểm soát truy cập
+## 11. Security and access control
 
-Request-response thường truy cập dữ liệu cụ thể, vì vậy responder phải xác thực và phân quyền ở phía server:
+Request-response often accesses specific data, so the responder must authenticate and authorize on the server side:
 
-1. Xác thực credential bằng cơ chế bảo mật đã cấu hình.
-2. Xác định principal và tenant từ thông tin đã xác thực.
-3. Kiểm tra principal có quyền thực hiện route và truy cập tài nguyên được yêu cầu.
-4. Kiểm tra quyền trên từng tài nguyên, không chỉ dựa vào route.
-5. Chỉ trả các trường mà caller được phép xem.
+1. Authenticate credentials using the configured security mechanism.
+2. Determine the principal and tenant from the authenticated identity.
+3. Verify that the principal has permission to invoke the route and access the requested resource.
+4. Check permissions on each individual resource, not just at the route level.
+5. Return only the fields the caller is permitted to see.
 
-Không tin userId, tenantId hoặc role do client gửi trong data hay metadata nếu chưa đối chiếu với principal đã xác thực. Metadata chỉ vận chuyển ngữ cảnh; nó không tự tạo ra quyền.
+Do not trust a `userId`, `tenantId`, or `role` sent by the client in data or metadata without verifying it against the authenticated principal. Metadata only transports context; it does not grant permissions by itself.
 
-Khi chạy qua mạng không tin cậy, dùng TLS cho TCP hoặc WSS cho WebSocket. Không ghi token, mật khẩu hay dữ liệu nhạy cảm vào log. Với tracing, nên loại bỏ hoặc che các trường có thể chứa thông tin cá nhân.
+When running over untrusted networks, use TLS for TCP or WSS for WebSocket. Do not write tokens, passwords, or sensitive data into logs. For tracing, strip or mask fields that may contain personal information.
 
-## 12. Kiểm thử request-response
+## 12. Testing request-response
 
-StepVerifier cho phép kiểm tra giá trị response, lỗi và timeout ở cấp reactive publisher.
+`StepVerifier` allows testing response values, errors, and timeouts at the reactive publisher level.
 
-Kiểm tra response thành công:
+Testing a successful response:
 
 ~~~java
 @Test
@@ -477,7 +477,7 @@ void returnsOrderResponse() {
         Mono.just(new OrderResponse(
             "order-42",
             "FOUND",
-            "Đã tìm thấy"
+            "Found"
         ));
 
     StepVerifier.create(response)
@@ -489,7 +489,7 @@ void returnsOrderResponse() {
 }
 ~~~
 
-Kiểm tra không tìm thấy được ánh xạ thành DTO:
+Testing not-found mapped to a DTO:
 
 ~~~java
 @Test
@@ -509,7 +509,7 @@ void returnsNotFoundResponse() {
 }
 ~~~
 
-Kiểm tra lỗi:
+Testing an error:
 
 ~~~java
 @Test
@@ -527,7 +527,7 @@ void propagatesServiceFailure() {
 }
 ~~~
 
-Kiểm tra timeout:
+Testing timeout:
 
 ~~~java
 @Test
@@ -541,63 +541,62 @@ void timesOutWhenResponseIsTooSlow() {
 }
 ~~~
 
-Kiểm thử tích hợp nên chạy requester và responder thật qua transport được triển khai, rồi xác nhận:
+Integration tests should run a real requester and responder over the deployed transport, then verify:
 
-- Route được ánh xạ đến đúng @MessageMapping.
-- Request DTO được deserialize đúng.
-- Response DTO được serialize và deserialize đúng.
-- Metadata và quyền truy cập được xử lý đúng.
-- Lỗi server đến client theo hợp đồng.
-- Timeout hoặc cancel không để lại công việc không cần thiết.
-- Nhiều request đồng thời không bị ghép nhầm response.
+- The route maps to the correct `@MessageMapping`.
+- The request DTO deserializes properly.
+- The response DTO serializes and deserializes properly.
+- Metadata and access permissions are handled properly.
+- Server errors reach the client according to the contract.
+- Timeouts or cancellations do not leave unnecessary work running.
+- Multiple concurrent requests do not mismatch responses.
 
-## 13. Quan sát và vận hành
+## 13. Observability and operations
 
-Request-response thường là điểm nối giữa nhiều dịch vụ. Nên ghi nhận các chỉ số sau:
+Request-response is often the integration point between multiple services. You should record the following metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Request count | Số request theo route |
-| Response latency | Thời gian từ gửi request đến nhận response |
-| Error rate | Tỷ lệ interaction kết thúc bằng lỗi |
-| Timeout count | Số request vượt thời gian chờ |
-| Cancellation count | Số request bị hủy trước khi hoàn tất |
-| In-flight requests | Số interaction đang chờ response |
-| Payload size | Kích thước data và metadata |
+| Request count | Number of requests per route |
+| Response latency | Time from sending the request to receiving the response |
+| Error rate | Percentage of interactions ending in error |
+| Timeout count | Number of requests exceeding the wait timeout |
+| Cancellation count | Number of requests cancelled before completion |
+| In-flight requests | Number of interactions currently awaiting a response |
+| Payload size | Size of data and metadata |
 
-Gắn correlation ID hoặc trace context để liên kết log ở requester, responder và dịch vụ downstream. Không dùng orderId, email hoặc token làm nhãn metric có cardinality cao hoặc chứa thông tin nhạy cảm.
+Attach a correlation ID or trace context to link logs across the requester, responder, and downstream services. Do not use `orderId`, email, or tokens as metric labels that have high cardinality or contain sensitive information.
 
-Khi điều tra request chậm, hãy tách thời gian kết nối, thời gian chờ xử lý server, thời gian gọi downstream và thời gian serialize/deserialize. Đo riêng từng giai đoạn giúp xác định nơi gây trễ thay vì chỉ tăng timeout.
+When investigating slow requests, break down connection time, server processing wait time, downstream call time, and serialization/deserialization time. Measuring each stage separately helps pinpoint the source of latency instead of merely increasing the timeout.
 
-## 14. Quy trình thiết kế một API request-response
+## 14. Process for designing a request-response API
 
-Khi tạo một route mới, hãy xác định lần lượt:
+When creating a new route, determine the following in order:
 
-1. Request DTO gồm những trường nào và validation ra sao?
-2. Response DTO thể hiện thành công, không tìm thấy và trạng thái nghiệp vụ như thế nào?
-3. Lỗi nào được trả thành response status, lỗi nào kết thúc interaction bằng ERROR?
-4. Route, authentication, tenant và tracing metadata được truyền ra sao?
-5. Timeout phù hợp với SLA của thao tác là bao lâu?
-6. Có cần retry không, và thao tác có idempotent không?
-7. Cần metric, log và trace nào để theo dõi interaction?
-8. Kiểm thử đồng thời, lỗi, timeout, cancel và serialization đã đủ chưa?
+1. Which fields does the request DTO contain and how is it validated?
+2. How does the response DTO represent success, not-found, and business statuses?
+3. Which failures are returned as a response status, and which terminate the interaction with `ERROR`?
+4. How are route, authentication, tenant, and tracing metadata transmitted?
+5. What timeout fits the operation's SLA?
+6. Are retries needed, and is the operation idempotent?
+7. What metrics, logs, and traces are needed to monitor the interaction?
+8. Is test coverage sufficient for concurrency, errors, timeouts, cancellation, and serialization?
 
-Một request-response tốt có hợp đồng đầu vào/đầu ra rõ ràng, kết thúc đúng thời hạn và giữ được ngữ nghĩa lỗi. Với các thao tác cần nhiều response hoặc cần dữ liệu cập nhật liên tục, hãy chọn interaction khác phù hợp với cardinality thay vì kéo dài một request-response thành một luồng ngầm định.
+A good request-response API has a clear input/output contract, terminates on time, and preserves error semantics. For operations requiring multiple responses or continuously updated data, choose another interaction model suited to that cardinality instead of stretching a request-response into an implicit stream.
 
-## Ghi nhớ
+## Key takeaways
 
-- Request-response gửi một request payload và trả tối đa một response payload.
-- Trong Reactor, Mono biểu diễn kết quả 0..1; hãy xác định rõ chính sách khi không có giá trị.
-- RSocket liên kết interaction bằng stream ID; response thành công kết thúc bằng PAYLOAD có NEXT và COMPLETE, còn lỗi dùng ERROR.
-- Spring dùng RSocketRequester ở client và @MessageMapping ở responder.
-- Timeout có thể dẫn đến hủy request, nhưng không chứng minh server chưa thực hiện tác dụng phụ.
-- Retry phải dựa trên lỗi tạm thời và tính idempotent của thao tác.
-- Xác thực, phân quyền, tracing và kiểm thử cần được thiết kế cùng hợp đồng route.
+- Request-response sends one request payload and returns at most one response payload.
+- In Reactor, `Mono` represents a 0..1 result; define a clear policy for when no value is present.
+- RSocket correlates interactions by stream ID; a successful response ends with `PAYLOAD` carrying `NEXT` and `COMPLETE`, while an error uses `ERROR`.
+- Spring uses `RSocketRequester` on the client and `@MessageMapping` on the responder.
+- A timeout can trigger request cancellation, but it does not prove the server has not performed side effects.
+- Retries must be based on transient errors and the idempotency of the operation.
+- Authentication, authorization, tracing, and testing should be designed alongside the route contract.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [RSocket Protocol: Request-Response](https://github.com/rsocket/rsocket/blob/master/Protocol.md)
 - [Spring Framework: RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [RSocket Java](https://github.com/rsocket/rsocket-java)
-

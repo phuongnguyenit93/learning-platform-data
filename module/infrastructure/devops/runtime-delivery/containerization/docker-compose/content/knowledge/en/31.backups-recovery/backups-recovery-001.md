@@ -1,84 +1,84 @@
-# Kiểm kê dữ liệu cần giữ trong volume, bind mount và dịch vụ bên ngoài
+# Inventorying Data to Preserve Across Volumes, Bind Mounts, and External Services
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Sao lưu và phục hồi  
-> **Bài học:** Kiểm kê dữ liệu cần giữ trong volume, bind mount và dịch vụ bên ngoài
+> **Chapter:** Backups and Recovery  
+> **Lesson:** Inventorying Data to Preserve Across Volumes, Bind Mounts, and External Services
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập **bản đồ dữ liệu** của một ứng dụng Docker Compose nhiều container: dữ liệu nào được tạo, nằm ở đâu, ai ghi/đọc và điều gì xảy ra khi container, host hoặc project đổi.
-2. Phân biệt **named volume, anonymous volume, external volume, bind mount, tmpfs, writable container layer** với dịch vụ dữ liệu nằm ngoài Compose.
-3. Đối chiếu `docker compose config` với `docker container inspect .Mounts` và `docker volume inspect` để xác nhận tên resource, nguồn/đích mount và Docker Engine thực tế.
-4. Phân loại dữ liệu **không thể tái tạo** (record nghiệp vụ, file upload) với dữ liệu **có thể tái tạo** (cache, file tạm), không suy từ tên thư mục.
-5. Xây data inventory có owner, mức độ nhạy cảm, nguồn sự thật, RPO, RTO, mức nhất quán, retention, backup destination và bằng chứng restore test.
-6. Tìm những dataset không xuất hiện trong `volumes:`: managed database, object storage, message queue, SaaS, secret manager/KMS và registry.
-7. Giải thích vì sao persistence của named volume không phải backup; vì sao tar raw PostgreSQL volume khi DB đang ghi không tự tạo backup nhất quán.
-8. Thực hành stack PostgreSQL 17 + Python API với **named volume DB, bind uploads, bind config read-only, tmpfs**, file secret và healthcheck.
-9. Tạo dấu mốc SQL và file upload, thử recreate để xem thứ gì còn, thứ gì mất; xuất bản dump logic `pg_dump` mà không lẫn lộn artifact local với offsite backup.
-10. Lập runbook thay host/đổi project/restore thử nghiệm không xóa nhầm dữ liệu bằng `down -v`.
+1. Create a **data map** for a multi-container Docker Compose application: what data is generated, where it resides, who writes/reads it, and what happens when containers, hosts, or projects change.
+2. Distinguish **named volumes, anonymous volumes, external volumes, bind mounts, tmpfs, and writable container layers** from data services residing outside Compose.
+3. Cross-check `docker compose config` against `docker container inspect .Mounts` and `docker volume inspect` to confirm actual resource names, mount sources/targets, and the Docker Engine in use.
+4. Classify **non-reconstructible** data (business records, uploaded files) versus **reconstructible** data (caches, temporary files) without inferring from directory names.
+5. Build a data inventory with owner, sensitivity level, source of truth, RPO, RTO, consistency level, retention, backup destination, and restore test evidence.
+6. Identify datasets that do not appear in `volumes:`: managed databases, object storage, message queues, SaaS, secret managers/KMS, and registries.
+7. Explain why named volume persistence is not a backup, and why tarring a raw PostgreSQL volume while the DB is writing does not automatically produce a consistent backup.
+8. Practice a PostgreSQL 17 + Python API stack with a **named DB volume, bind-mounted uploads, read-only bind-mounted config, tmpfs**, file-backed secret, and healthchecks.
+9. Create an SQL marker and uploaded file, test recreate to observe what persists and what is lost, and export a logical `pg_dump` without confusing local artifacts with offsite backups.
+10. Write a runbook for host replacement, project renaming, and test restores without accidentally deleting data via `down -v`.
 
-## 1. Kiểm kê đi trước backup
+## 1. Inventory Comes Before Backup
 
-Câu hỏi “**phải sao lưu volume nào?**” thường quá hẹp. Một ứng dụng Compose có thể lưu PostgreSQL trong named volume, file upload qua bind mount, file object trong cloud bucket, message chưa xử lý tại managed queue và khóa mã hóa trong secret manager.
+The question “**which volume should we back up?**” is usually too narrow. A Compose application might store PostgreSQL in a named volume, uploaded files via a bind mount, object files in a cloud bucket, unprocessed messages in a managed queue, and encryption keys in a secret manager.
 
-Chỉ sao lưu một named volume có thể tạo ra kết quả khôi phục **không sử dụng được**:
+Backing up only a single named volume can produce an **unusable** recovery result:
 
-- DB có record `attachment_id=42` nhưng file hợp đồng gốc đã mất.
-- File upload còn nhưng DB/schema/role không có nên ứng dụng không tìm thấy.
-- Bản backup được mã hóa nhưng encryption key/KMS bị mất.
-- Các order đã ghi DB được khôi phục nhưng event backlog ngoài Compose không còn, tạo lệch trạng thái giữa các hệ thống.
-- Có dump local trên cùng ổ đĩa và cả dữ liệu lẫn dump mất khi host hỏng.
-- Không ai biết account nào có quyền lấy bản sao từ nhà cung cấp và restore vào môi trường tách biệt.
+- The DB has a record with `attachment_id=42`, but the original contract file is lost.
+- The uploaded files remain, but the DB/schema/roles are gone so the application cannot find them.
+- The backup is encrypted, but the encryption key/KMS is lost.
+- Orders written to the DB are restored, but the event backlog outside Compose is gone, creating state drift across systems.
+- A local dump sits on the same disk, and both the data and the dump are lost when the host fails.
+- Nobody knows which account has permissions to retrieve a copy from the provider and restore it into an isolated environment.
 
-**Kiểm kê dữ liệu** là quá trình xác định **nguồn sự thật, nơi lưu, owner và nhu cầu khôi phục** trước khi chọn kỹ thuật sao lưu. Đây là phần của module `DEVOPS_DOCKER_COMPOSE` kết hợp service, network, volume, biến môi trường, secrets, healthcheck và môi trường dev/test có thể tái tạo.
+**Data inventorying** is the process of identifying the **source of truth, storage location, owner, and recovery requirements** before choosing a backup technique. This is part of the `DEVOPS_DOCKER_COMPOSE` module, combining services, networks, volumes, environment variables, secrets, healthchecks, and reproducible dev/test environments.
 
 ~~~mermaid
 flowchart LR
-    A["Service và luồng ghi dữ liệu"] --> B["Data inventory"]
-    B --> C["Giữ hay tái tạo?"]
+    A["Services and data write paths"] --> B["Data inventory"]
+    B --> C["Preserve or reconstruct?"]
     C --> D["RPO / RTO / consistency"]
     D --> E["Backup strategy"]
-    E --> F["Bản sao tách failure domain"]
-    F --> G["Restore drill + đối chiếu nghiệp vụ"]
+    E --> F["Copy in separate failure domain"]
+    F --> G["Restore drill + business reconciliation"]
 ~~~
 
-**Tệp backup được tạo thành công chưa phải bằng chứng có thể phục hồi.** Cần kiểm tra restore, dữ liệu nghiệp vụ, quyền truy cập và thời gian đạt mục tiêu.
+**A successfully created backup file is not yet proof of recoverability.** You must verify the restore, business data, access permissions, and recovery time against targets.
 
-## 2. Phân loại dữ liệu theo giá trị, không theo tên thư mục
+## 2. Classifying Data by Value, Not by Directory Name
 
-| Dataset | Ví dụ | Phân loại ban đầu | Điều cần xác minh |
+| Dataset | Examples | Initial Classification | What to Verify |
 | --- | --- | --- | --- |
-| Business records | Order, invoice, user data | **Cần giữ** | DB nào là source of truth? |
-| User uploads | Ảnh, tài liệu, báo cáo | **Cần giữ** | Bind, volume hay object storage? |
-| Configuration | Policy, Nginx config, migrations | Giữ/tái tạo qua Git/IaC | Runtime có sửa ngoài Git không? |
-| Credentials / keys | DB password, signing key, KMS key | Phải **phục hồi khả năng truy cập** | Owner, rotation, escrow, không lưu raw value vào manifest |
-| Durable queue/DLQ | Message chưa ack, job lỗi | Có thể rất quan trọng | Durability, retention, replay/idempotency |
-| Cache | HTTP cache tái xây từ DB | Thường tái tạo | Chi phí/thời gian rebuild? |
-| File tạm | Scratch, file giải nén | Thường bỏ được | Có chứa công việc chưa commit? |
-| Logs/audit | Evidence, event history | Tùy mục tiêu và quy định | Retention, external sink, khả năng truy xuất |
-| Image/artifact | Build và package | Tái tạo nếu source/registry còn | Digest, provenance, registry lifecycle |
-| Metrics/traces | Observability data | Tùy sự cố/SLO | Có yêu cầu audit/incident retention? |
+| Business records | Orders, invoices, user data | **Must preserve** | Which DB is the source of truth? |
+| User uploads | Images, documents, reports | **Must preserve** | Bind mount, volume, or object storage? |
+| Configuration | Policies, Nginx config, migrations | Preserve/reconstruct via Git/IaC | Are runtime changes made outside Git? |
+| Credentials / keys | DB passwords, signing keys, KMS keys | Must **restore access** | Owner, rotation, escrow; do not store raw values in the manifest |
+| Durable queue/DLQ | Unacked messages, failed jobs | Can be critical | Durability, retention, replay/idempotency |
+| Cache | HTTP cache rebuilt from DB | Usually reconstructible | Rebuild cost/time? |
+| Temporary files | Scratch, extracted archives | Usually disposable | Does it contain uncommitted work? |
+| Logs/audit | Evidence, event history | Depends on goals and regulations | Retention, external sink, retrievability |
+| Images/artifacts | Builds and packages | Reconstructible if source/registry remains | Digest, provenance, registry lifecycle |
+| Metrics/traces | Observability data | Depends on incidents/SLO | Any audit/incident retention requirements? |
 
-Đừng tự kết luận một thư mục tên `cache` là vô giá trị. Nó có thể chứa phiên làm việc chưa đồng bộ hoặc job chưa xử lý. Cũng đừng sao lưu vô thời hạn toàn bộ `/tmp` nếu dữ liệu chỉ là file dẫn xuất có thể tạo lại.
+Do not assume a directory named `cache` is worthless. It may hold unsynchronized sessions or unprocessed jobs. Likewise, do not back up `/tmp` indefinitely if the data is purely derived files that can be regenerated.
 
-### Các câu hỏi dành cho business owner
+### Questions for the Business Owner
 
-1. Nếu dataset mất hoàn toàn, tổ chức có thể tái tạo từ nguồn khác không?
-2. Tái tạo mất bao lâu và cần credentials/quota/bandwidth nào?
-3. Có record nào đã được xác nhận với khách hàng hoặc bên thứ ba?
-4. Ứng dụng ghi ở một nơi rồi đồng bộ sang nơi khác hay hai nơi đều có thể ghi?
-5. Có dữ liệu nhạy cảm, yêu cầu retention/xóa hoặc phạm vi địa lý phải tuân thủ không?
-6. Tốc độ thay đổi và khả năng kiểm tra lại dữ liệu thế nào?
+1. If the dataset is completely lost, can the organization reconstruct it from another source?
+2. How long does reconstruction take, and what credentials, quota, or bandwidth does it require?
+3. Are there records already confirmed with customers or third parties?
+4. Does the application write to one place and sync to another, or can both accept writes?
+5. Is there sensitive data, retention/deletion requirements, or geographic residency rules that must be complied with?
+6. What is the rate of change, and how can data accuracy be re-verified?
 
-Phân loại là quyết định **nghiệp vụ + kỹ thuật**. Output từ Compose parser chỉ mô tả mount, không thể tự trả lời những câu hỏi trên.
+Classification is a **business + technical** decision. Output from a Compose parser only describes mounts; it cannot answer these questions on its own.
 
-## 3. Bản đồ nơi dữ liệu có thể nằm
+## 3. Map of Where Data Can Reside
 
 ~~~mermaid
 flowchart TD
-    S["Service ghi data"] --> W{"Write target"}
+    S["Service writes data"] --> W{"Write target"}
     W --> V["Docker volume"]
     W --> B["Host bind mount"]
     W --> T["tmpfs"]
@@ -86,21 +86,21 @@ flowchart TD
     W --> X["External API/service"]
     V --> Q["Named / anonymous / external?"]
     B --> H["Host path / filesystem / ACL"]
-    T --> E["Ephemeral, có state chưa commit không?"]
-    L --> R["Di chuyển state cần giữ sang store bền"]
+    T --> E["Ephemeral; any uncommitted state?"]
+    L --> R["Move state to preserve to durable store"]
     X --> O["Provider / tenant / account / region / export"]
 ~~~
 
-**Bốn điểm dễ bị bỏ sót:**
+**Four easily overlooked points:**
 
-- Docker image có thể khai báo `VOLUME` và tạo anonymous volume dù Compose YAML không liệt kê rõ.
-- Writable layer của container có thể chứa file bị mất khi recreate.
-- Bind mount có **source path trên host chạy Engine**, không nhất thiết trên laptop có Docker CLI.
-- Dữ liệu gửi tới cloud/SaaS qua SDK/HTTP/TCP **không xuất hiện** trong `volumes:` của Compose.
+- A Docker image can declare `VOLUME` and create an anonymous volume even if Compose YAML does not explicitly list it.
+- A container's writable layer can hold files that are lost on recreate.
+- A bind mount has its **source path on the host running the Engine**, not necessarily on the laptop running the Docker CLI.
+- Data sent to cloud/SaaS via SDK/HTTP/TCP **does not appear** under `volumes:` in Compose.
 
-## 4. Named volume: logical key khác tên volume Docker thực
+## 4. Named Volumes: Logical Key Differs from Actual Docker Volume Name
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -113,13 +113,13 @@ volumes:
   pg_data: {}
 ~~~
 
-- `pg_data` là tên logic trong Compose.
-- `/var/lib/postgresql/data` là đường mount dữ liệu phù hợp với **PostgreSQL 17** trong lab; kiểm tra lại layout khi đổi major image.
-- Docker Engine thường tạo resource với project prefix, ví dụ `inventory_data_lab_pg_data`.
-- Container recreate với cùng volume giữ data; container restart **không phải** phép kiểm thử backup.
-- `docker compose down` thường giữ named volume, nhưng `down -v` có thể xóa.
+- `pg_data` is the logical name in Compose.
+- `/var/lib/postgresql/data` is the data mount path appropriate for **PostgreSQL 17** in this lab; verify the layout when changing major images.
+- Docker Engine typically creates the resource with a project prefix, for example `inventory_data_lab_pg_data`.
+- Recreating the container with the same volume retains data; restarting a container is **not** a backup test.
+- `docker compose down` normally preserves named volumes, whereas `down -v` can remove them.
 
-### Kiểm tra cả Compose model và runtime
+### Inspecting Both the Compose Model and Runtime
 
 ~~~bash
 docker context show
@@ -128,18 +128,18 @@ docker volume ls --filter "label=com.docker.compose.project=inventory_data_lab"
 docker volume inspect inventory_data_lab_pg_data
 ~~~
 
-`docker volume inspect` cho biết tên, driver, mountpoint và labels khi được hỗ trợ. Chú ý:
+`docker volume inspect` reports the name, driver, mountpoint, and labels when supported. Note:
 
-- `Mountpoint` ở Docker Desktop có thể nằm **trong VM**, không phải host path trực tiếp của laptop.
-- Với remote Docker Engine, volume ở **remote host**.
-- Non-local volume drivers có thể lưu dữ liệu tại backend khác.
-- Không truy cập/xóa trực tiếp thư mục `/var/lib/docker/volumes` khi chưa hiểu driver/runtime.
+- `Mountpoint` on Docker Desktop may reside **inside a VM**, not directly on the laptop's host path.
+- With a remote Docker Engine, the volume is on the **remote host**.
+- Non-local volume drivers may store data on another backend.
+- Do not directly access or delete `/var/lib/docker/volumes` without understanding the driver/runtime.
 
-### Named volume không phải bản sao phục hồi
+### A Named Volume Is Not a Recovery Copy
 
-Nếu volume và file dump cùng ổ đĩa của Docker host, host disk failure có thể phá **cả hai**. Cần bản sao ở failure domain khác, có encryption, retention và restore procedure.
+If the volume and the dump file sit on the same Docker host disk, a host disk failure can destroy **both**. You need a copy in a different failure domain, with encryption, retention, and a restore procedure.
 
-### Volume có `name:` cố định
+### Volumes with a Fixed `name:`
 
 ~~~yaml
 volumes:
@@ -147,11 +147,11 @@ volumes:
     name: shared_postgres_data
 ~~~
 
-Khi đặt tên Docker volume cố định, khả năng cô lập theo project name thay đổi. Hai Compose projects có thể trỏ cùng một volume. **Không chạy hai PostgreSQL server writers trên cùng data directory**: đó không phải replication hay HA. Inventory phải ghi **tên Docker volume thực và owner**, không chỉ logical key.
+When setting a fixed Docker volume name, isolation by project name changes. Two Compose projects can point to the same volume. **Never run two PostgreSQL server writers on the same data directory**: that is neither replication nor HA. The inventory must record the **actual Docker volume name and owner**, not just the logical key.
 
-## 5. Anonymous volume và external volume
+## 5. Anonymous Volumes and External Volumes
 
-### 5.1. Anonymous volume
+### 5.1. Anonymous Volumes
 
 ~~~yaml
 services:
@@ -161,21 +161,21 @@ services:
       - /var/lib/worker-state
 ~~~
 
-Image là placeholder minh họa, không thuộc lab chạy được ở dưới. Docker có thể tạo anonymous volume với tên do Engine sinh. Khi container bị xóa/tạo lại trong một số workflow, volume cũ có thể không tự được reattach; `--renew-anon-volumes` còn chủ động thay anonymous volumes theo lệnh Compose hỗ trợ.
+The image is an illustrative placeholder and not part of the runnable lab below. Docker can create an anonymous volume with an Engine-generated name. When a container is removed/recreated in certain workflows, the old volume may not be automatically reattached; `--renew-anon-volumes` also actively replaces anonymous volumes as supported by the Compose command.
 
-Nếu `/var/lib/worker-state` là dữ liệu quan trọng, cần đặt **named volume có ownership rõ** và quy trình sao lưu. Đừng dựa vào may mắn reattach container.
+If `/var/lib/worker-state` holds important data, assign a **named volume with clear ownership** and a backup procedure. Do not rely on container reattach luck.
 
-### 5.2. Dockerfile `VOLUME` có thể tạo mount mà Compose không khai báo
+### 5.2. Dockerfile `VOLUME` Can Create Mounts Undeclared in Compose
 
-Một image có `VOLUME /path` có thể khiến Docker tạo anonymous volume nếu không có mount khác bao phủ đường đó. Vì vậy phải xem **runtime mounts**:
+An image with `VOLUME /path` can cause Docker to create an anonymous volume if no other mount covers that path. Therefore, you must inspect **runtime mounts**:
 
 ~~~bash
 docker container inspect CONTAINER_ID --format '{{json .Mounts}}'
 ~~~
 
-Không suy rằng mọi mount thật đều được nhìn thấy chỉ bằng file YAML.
+Do not assume every real mount is visible from the YAML file alone.
 
-### 5.3. External volume
+### 5.3. External Volumes
 
 ~~~yaml
 volumes:
@@ -184,11 +184,11 @@ volumes:
     name: approved_shared_assets
 ~~~
 
-External volume đã tồn tại và do một owner bên ngoài Compose project quản lý. Compose không mặc định tạo hoặc xóa nó trong lifecycle của project; `down -v` không được kỳ vọng xóa external volumes. Nhưng owner/automation khác **có thể** xóa nó.
+An external volume already exists and is managed by an owner outside the Compose project. Compose does not create or remove it by default during the project lifecycle; `down -v` is not expected to remove external volumes. However, another owner or automation **can** delete it.
 
-Inventory cần ghi external volume name, driver, vị trí thực, danh sách writers, backup owner, retention và quyền restore. Nếu nhiều service ghi chung, phải có chiến lược consistency.
+The inventory must record the external volume name, driver, physical location, list of writers, backup owner, retention, and restore permissions. If multiple services write to it concurrently, a consistency strategy is required.
 
-## 6. Bind mount: kiểm cả source path và target
+## 6. Bind Mounts: Check Both Source Path and Target
 
 ~~~yaml
 services:
@@ -202,17 +202,17 @@ services:
           create_host_path: false
 ~~~
 
-| Trường | Cần xác minh |
+| Field | What to Verify |
 | --- | --- |
-| `source` | Đường dẫn host **đã resolve** theo Compose, filesystem và owner |
-| `target` | Ứng dụng thực tế đọc/ghi ở đâu trong container |
-| `read_only` | Container được ghi hay chỉ đọc |
-| `bind.create_host_path` | Có tránh tạo nhầm thư mục source khi sai path không |
-| UID/GID/ACL | Process container và user host nào được phép sửa |
-| Concurrent writers | Ngoài API còn container/host process nào ghi không |
-| Backup workflow | Snapshot/copy cần quiesce hoặc kiểm consistency? |
+| `source` | The **resolved** host path per Compose, its filesystem, and its owner |
+| `target` | Where the application actually reads/writes inside the container |
+| `read_only` | Whether the container can write or only read |
+| `bind.create_host_path` | Whether it prevents accidentally creating an empty source directory on a wrong path |
+| UID/GID/ACL | Which container processes and host users are allowed to modify files |
+| Concurrent writers | Whether any container or host process other than the API writes here |
+| Backup workflow | Does snapshot/copy require quiescing or consistency checks? |
 
-### Bind file khác bind directory
+### File Binds Differ from Directory Binds
 
 ~~~yaml
 volumes:
@@ -220,23 +220,23 @@ volumes:
   - ./uploads:/srv/uploads:rw
 ~~~
 
-- `app.json` có thể được tái tạo từ Git/IaC nếu phiên bản thực được ghi nhận.
-- `uploads` chứa file do người dùng tạo và có thể là nguồn sự thật.
-- Cả hai là bind mount nhưng **không có cùng data retention và backup policy**.
+- `app.json` can be reconstructed from Git/IaC if the active version is recorded.
+- `uploads` contains user-generated files and may be the source of truth.
+- Both are bind mounts, yet they **do not share the same data retention and backup policy**.
 
-### Quyền và path trên hệ điều hành
+### OS Permissions and Paths
 
-Trên Linux, UID/GID, group và ACL quyết định quyền; với SELinux cần xét labels/policy. Docker Desktop/WSL có cơ chế chia sẻ file và mapping quyền khác. **Không sửa hàng loạt thành `chmod -R 777`** chỉ để một container ghi được.
+On Linux, UID/GID, groups, and ACLs govern permissions; with SELinux, labels/policies must be considered. Docker Desktop/WSL has different file-sharing mechanisms and permission mappings. **Do not blindly run `chmod -R 777`** just so a container can write.
 
-Với remote Docker context, source path thuộc filesystem khả dụng cho Docker daemon/runtime ở **remote Engine**, không phải thư mục local của laptop. Đó là lý do inventory có cột `engine_host`/`filesystem`.
+With a remote Docker context, the source path belongs to a filesystem accessible to the Docker daemon/runtime on the **remote Engine**, not a local folder on your laptop. That is why the inventory has an `engine_host`/`filesystem` column.
 
-### Merge nhiều Compose files
+### Merging Multiple Compose Files
 
-Khi có nhiều `-f`, đường dẫn tương đối/merge theo quy tắc Compose và project directory. Hãy đọc `docker compose ... config` sau interpolation, sau đó đối chiếu `docker inspect .Mounts.Source` để không backup nhầm folder trông “cùng tên”.
+When multiple `-f` flags are passed, relative paths and merges follow Compose and project directory rules. Read `docker compose ... config` after interpolation, then cross-check `docker inspect .Mounts.Source` so you do not back up the wrong folder that happens to look “similarly named.”
 
-## 7. tmpfs và writable container layer không phải persistence
+## 7. `tmpfs` and Writable Container Layers Are Not Persistence
 
-### 7.1. tmpfs
+### 7.1. `tmpfs`
 
 ~~~yaml
 services:
@@ -245,26 +245,26 @@ services:
       - /tmp
 ~~~
 
-Dữ liệu ở tmpfs được thiết kế cho thời gian sống ngắn và không giữ qua container recreate. Nếu người dùng đưa một file chưa commit vào `/tmp` rồi nghĩ “đã lưu”, đó là lỗi thiết kế ứng dụng.
+Data on `tmpfs` is designed to be short-lived and does not persist across container recreation. If a user submits an uncommitted file to `/tmp` and thinks it is “saved,” that is an application design flaw.
 
-### 7.2. Writable layer
+### 7.2. Writable Layer
 
-Nếu API ghi `/app/state.json` mà không có mount bao phủ, file có thể tồn tại qua restart của cùng container nhưng mất khi container bị remove/recreate. **Đừng coi restart pass là persistence test.**
+If the API writes `/app/state.json` without a covering mount, the file may survive a restart of the same container, but is lost when the container is removed or recreated. **Do not treat passing a restart as a persistence test.**
 
-### 7.3. Cache có thể trở thành state quan trọng
+### 7.3. A Cache Can Become Critical State
 
-| Trường hợp | Quyết định khuyến nghị |
+| Case | Recommended Decision |
 | --- | --- |
-| CDN cache có thể tái tạo từ DB/object store | Không cần backup riêng nếu rebuild chấp nhận được |
-| Temp image resize có bản gốc đầy đủ | Có thể bỏ nếu pipeline tái tạo được |
-| Queue in-memory chứa task chưa commit | Cần bảo vệ theo durability/ack semantics |
-| Session trong Redis chỉ có một nguồn | Cần policy persistence/restore hoặc thiết kế khác |
-| Build cache của CI | Thường bỏ được, tùy chi phí khởi tạo |
-| Audit log phục vụ pháp lý | Có retention/bảo vệ riêng, không gọi là “log tạm” |
+| CDN cache reconstructible from DB/object store | No separate backup needed if rebuild is acceptable |
+| Temp resized images with complete originals | Can be discarded if the pipeline can regenerate them |
+| In-memory queue holding uncommitted tasks | Must protect according to durability/ack semantics |
+| Sessions in Redis as the sole source | Needs persistence/restore policy or a different design |
+| CI build cache | Usually disposable, depending on warmup cost |
+| Audit logs for legal compliance | Separate retention/protection; do not call them “temporary logs” |
 
-Inventory phải có chủ sở hữu xác nhận dữ liệu nào **có thể tạo lại** và từ nguồn nào.
+The inventory must have an owner confirm which data **can be regenerated** and from which source.
 
-## 8. Secrets và configs: phục hồi quyền truy cập mà không ghi giá trị bí mật
+## 8. Secrets and Configs: Restoring Access Without Recording Secret Values
 
 ~~~yaml
 services:
@@ -279,96 +279,96 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Inventory nên lưu:
+The inventory should store:
 
 ~~~text
 secret_id: db_password
-consumer: db và backup client được cấp quyền
-source: secret provider/đường dẫn nguồn được quản lý
+consumer: db and authorized backup client
+source: secret provider / managed source path
 owner: database/platform
-recovery: cấp lại quyền, rotate, audit
+recovery: re-grant access, rotate, audit
 ~~~
 
-**Không ghi password/key raw** vào inventory, spreadsheet dùng chung hoặc CI logs. KMS/encryption key có thể quan trọng ngang backup data: không có key thì bản sao mã hóa có thể không đọc được.
+**Do not record raw passwords/keys** in the inventory, shared spreadsheets, or CI logs. KMS/encryption keys can be just as critical as backup data: without the key, an encrypted copy may be unreadable.
 
-`POSTGRES_PASSWORD_FILE` chỉ chứa **đường dẫn tới file**, không có nghĩa password đã được backup. Với PostgreSQL Official Image, password từ file được dùng trong **lần init cluster đầu**; thay file sau khi volume đã có cluster không tự đổi password DB role.
+`POSTGRES_PASSWORD_FILE` only holds **a path to a file**; it does not mean the password has been backed up. With the PostgreSQL Official Image, the password from the file is used during **initial cluster initialization**; changing the file after the volume already contains a cluster does not automatically change the DB role's password.
 
-File config read-only có thể tái tạo qua Git/IaC, nhưng vẫn cần version/commit/digest, môi trường, owner và dữ liệu cấu hình nào nằm ngoài repo. Không quên certificate private key, registry credentials, external IdP apps và secret manager policies.
+Read-only config files can be reconstructed via Git/IaC, but you still need the version/commit/digest, environment, owner, and any configuration data residing outside the repo. Do not overlook certificate private keys, registry credentials, external IdP apps, and secret manager policies.
 
-## 9. Dịch vụ bên ngoài Compose: phần dễ bỏ sót nhất
+## 9. Services Outside Compose: The Most Commonly Missed Part
 
-Một service có thể không có writable volume nhưng vẫn lưu dữ liệu ở:
+A service may have no writable volume yet still store data in:
 
-- Managed PostgreSQL/MySQL, cloud database.
-- Object storage bucket, cloud file shares, CDN origin.
-- Durable message broker, Kafka topic, dead-letter queue.
-- Identity provider, customer management SaaS, payment/reporting service.
-- Monitoring/logging SaaS có audit/history.
-- Secret manager/KMS, DNS provider, certificate manager, registry/artifact repository.
-- Search/analytics service hoặc workflow engine.
+- Managed PostgreSQL/MySQL, cloud databases.
+- Object storage buckets, cloud file shares, CDN origins.
+- Durable message brokers, Kafka topics, dead-letter queues.
+- Identity providers, customer management SaaS, payment/reporting services.
+- Monitoring/logging SaaS holding audit/history data.
+- Secret managers/KMS, DNS providers, certificate managers, registries/artifact repositories.
+- Search/analytics services or workflow engines.
 
-**Danh sách `docker volume ls` không cho bạn biết những dữ liệu này.** Cần xem kiến trúc, các endpoint/secret references được quản lý, SDK integration và phỏng vấn owner. Không giả định mỗi biến `S3_BUCKET` là một bucket thật khi chưa được xác minh.
+**The output of `docker volume ls` will not tell you about this data.** You must review the architecture, managed endpoint/secret references, SDK integrations, and interview owners. Do not assume every `S3_BUCKET` variable corresponds to a real bucket until verified.
 
-### Shared-responsibility questions
+### Shared-Responsibility Questions
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why It Matters |
 | --- | --- |
-| Provider/tenant/account/region nào? | Xác định data residency, ownership và DR |
-| Data nào là authoritative? | Không restore từ bản replica lỗi thời |
-| Provider có backup gì, retention ra sao? | Backup nội bộ của provider có thể không cho customer tự restore |
-| Ai có quyền export và restore? | Chuẩn bị trước incident |
-| Có point-in-time restore không? | Phục hồi xóa nhầm/ransomware |
-| Encryption/KMS key ở đâu? | Khả năng giải mã |
-| Versioning/replication có lan truyền delete không? | Replication không luôn là backup |
-| Snapshot có cross-account/region không? | Giảm shared failure domain |
-| API quota/export format/chi phí? | Tính RTO thực tế |
-| Có restore drill và checksum/assertions chưa? | Không tin đơn thuần vào nhãn “backup enabled” |
+| Which provider/tenant/account/region? | Establishes data residency, ownership, and DR |
+| Which data is authoritative? | Avoid restoring from a stale replica |
+| What backups does the provider keep, and what is the retention? | Provider internal backups might not support self-service customer restores |
+| Who has permission to export and restore? | Prepare before an incident occurs |
+| Is point-in-time restore available? | Recovery from accidental deletion or ransomware |
+| Where is the encryption/KMS key? | Ability to decrypt |
+| Does versioning/replication propagate deletes? | Replication is not always a backup |
+| Are snapshots cross-account/cross-region? | Reduces shared failure domain |
+| What are the API quotas, export formats, and costs? | Calculating realistic RTO |
+| Have restore drills and checksums/assertions been run? | Do not blindly trust a “backup enabled” label |
 
 ### Managed DB
 
-Ghi cluster ID, engine version, backup/PITR configuration, encryption key reference, account/region, roles, schema migrations và thời gian thực tế thử restore vào instance riêng.
+Record the cluster ID, engine version, backup/PITR configuration, encryption key reference, account/region, roles, schema migrations, and actual measured time to test restoring into a separate instance.
 
-### Object storage
+### Object Storage
 
-Ghi bucket/prefix, versioning, lifecycle, access owner, replication policy, checksum/object versions và khả năng xuất/khôi phục. **Versioning/replication hữu ích nhưng không tự bằng immutable independent backup**; xóa nhầm có thể lan theo chính sách.
+Record the bucket/prefix, versioning, lifecycle, access owner, replication policy, checksums/object versions, and export/restore capability. **Versioning/replication is helpful, but does not automatically equal an immutable independent backup**; accidental deletes can propagate depending on policy.
 
-### Queue và event stream
+### Queues and Event Streams
 
-Ghi durability, retention, ack/commit offset, DLQ, schema registry, khả năng replay và idempotency. Không “backup” queue bằng cách tar một Docker volume nếu broker ngoài hệ thống có API/protocol phục hồi riêng.
+Record durability, retention, ack/commit offsets, DLQs, schema registries, replay capability, and idempotency. Do not “back up” a queue by tarring a Docker volume if an external broker has its own recovery API/protocol.
 
-### SaaS/third-party data
+### SaaS / Third-Party Data
 
-Phân biệt dữ liệu tổ chức sở hữu, dữ liệu chỉ được truy cập theo hợp đồng, metadata integration và quyền export hợp lệ. Inventory không được trở thành nơi phát tán PII hoặc credentials.
+Distinguish organization-owned data, contractually accessed data, integration metadata, and valid export rights. The inventory must not become a vector for leaking PII or credentials.
 
-## 10. RPO, RTO và mức nhất quán cần được xác nhận
+## 10. RPO, RTO, and Consistency Levels Must Be Confirmed
 
 ### RPO (Recovery Point Objective)
 
-RPO là **mức mất dữ liệu theo thời gian tối đa được chấp nhận** cho một failure scenario. Ví dụ RPO 15 phút nghĩa là thiết kế phục hồi cần nhắm mức mất tối đa 15 phút; không thể chỉ nói “backup mỗi ngày” rồi coi như đạt.
+RPO is the **maximum acceptable data loss measured in time** for a failure scenario. For example, a 15-minute RPO means the recovery design must target at most 15 minutes of data loss; you cannot simply say “daily backup” and assume it meets the goal.
 
 ### RTO (Recovery Time Objective)
 
-RTO là **thời gian tối đa mục tiêu để khôi phục dịch vụ/chức năng** sau sự cố. Nó bao gồm tìm artifact, giải mã, dựng network/host, restore DB/files, cấp credentials, kiểm thử và mở traffic an toàn. Giải nén mất 10 phút không đồng nghĩa RTO 10 phút.
+RTO is the **maximum target time to restore a service or function** after an incident. It includes locating artifacts, decrypting, provisioning networks/hosts, restoring DBs/files, provisioning credentials, testing, and safely reopening traffic. Extracting an archive in 10 minutes does not mean RTO is 10 minutes.
 
 ### Consistency
 
-| Loại bản sao | Mức bảo đảm/cảnh báo |
+| Copy Type | Guarantees / Caveats |
 | --- | --- |
-| Copy file từng chiếc khi app đang ghi | Có thể copy file dở hoặc không cùng logical point |
-| Crash-consistent filesystem snapshot | Giống trạng thái sau mất điện; không tự application-consistent |
-| PostgreSQL `pg_dump` | Logical snapshot nhất quán trong phạm vi database theo công cụ |
-| PostgreSQL physical backup + WAL | Có thể phục hồi vật lý/PITR nếu theo đúng quy trình |
-| Cross-system checkpoint | Cần DB/file/object version mapping và reconciliation |
+| File-by-file copy while app is writing | Can copy partial files or files from inconsistent logical points |
+| Crash-consistent filesystem snapshot | Resembles power loss state; not automatically application-consistent |
+| PostgreSQL `pg_dump` | Logical snapshot consistent within the database scope per the tool |
+| PostgreSQL physical backup + WAL | Supports physical recovery / PITR when following proper procedure |
+| Cross-system checkpoint | Requires DB/file/object version mapping and reconciliation |
 
-Không gọi một bản `tar` raw PostgreSQL data directory đang live là **backup nhất quán** chỉ vì tar trả exit code 0. Cần dùng cơ chế PostgreSQL hỗ trợ hoặc snapshot được phối hợp đúng.
+Do not call a `tar` of a live PostgreSQL data directory a **consistent backup** merely because `tar` exited with code 0. You must use PostgreSQL-supported mechanisms or properly coordinated snapshots.
 
-### RPO/RTO là mục tiêu do owner duyệt
+### RPO/RTO Are Owner-Approved Targets
 
-Đừng tự gán các con số trong ví dụ thành SLO thực. Mỗi dataset/môi trường có thể có retention, point-in-time recovery và thời gian khôi phục khác nhau.
+Do not treat numbers in examples as real SLOs. Each dataset/environment may have different retention, point-in-time recovery, and recovery time requirements.
 
-## 11. Data inventory manifest: các trường nên có
+## 11. Data Inventory Manifest: Recommended Fields
 
-| Trường | Ví dụ minh họa |
+| Field | Illustrative Example |
 | --- | --- |
 | `dataset_id` | `orders-db` |
 | `business_owner` / `technical_owner` | `order-team` / `db-platform` |
@@ -384,31 +384,31 @@ Không gọi một bản `tar` raw PostgreSQL data directory đang live là **ba
 | `backup_owner` | Platform team |
 | `backup_destination` | Encrypted off-host copy |
 | `RPO/RTO` | Owner-approved targets |
-| `retention` | Theo policy và legal requirements |
-| `key_reference` | KMS/secret ID, **không có value** |
-| `restore_proof` | Drill timestamp, ID và status |
+| `retention` | Per policy and legal requirements |
+| `key_reference` | KMS/secret ID, **no value** |
+| `restore_proof` | Drill timestamp, ID, and status |
 | `dependency_order` | DB → API → ingress |
 
-### Ma trận minh họa cho bài lab
+### Illustrative Matrix for the Lab
 
-| Dataset | Physical store | Giữ hay tái tạo? | Ghi chú |
+| Dataset | Physical Store | Preserve or Reconstruct? | Notes |
 | --- | --- | --- | --- |
-| `postgres-primary` | Named volume `pg_data` | **Giữ** | SQL/physical backup theo database |
-| `user-uploads` | Bind `./uploads` | **Giữ** | Phối hợp DB references nếu có |
-| `app-config` | Read-only bind `./config/app.json` | Tái tạo từ source đã versioned | Ghi commit/version |
-| `api-scratch` | tmpfs `/tmp` | Tái tạo | Không được là state độc nhất |
-| `db-password` | File-backed secret | Giữ bằng secret provider + rotation | Không ghi raw password |
-| `external-object-store` | Bucket **nếu app thật có dùng** | Cần provider owner xác nhận | Không được tự coi lab đã backup cloud |
+| `postgres-primary` | Named volume `pg_data` | **Preserve** | Database SQL/physical backup |
+| `user-uploads` | Bind `./uploads` | **Preserve** | Coordinate with DB references if any |
+| `app-config` | Read-only bind `./config/app.json` | Reconstruct from versioned source | Record commit/version |
+| `api-scratch` | tmpfs `/tmp` | Reconstruct | Must not hold sole state |
+| `db-password` | File-backed secret | Preserve via secret provider + rotation | Do not record raw password |
+| `external-object-store` | Bucket **if app actually uses one** | Requires provider owner confirmation | Do not assume the lab backs up cloud storage |
 
-**Không lưu dữ liệu nhạy cảm trực tiếp trong manifest.** Dùng resource IDs/references với quyền truy cập phù hợp và để raw secret tại secret provider.
+**Do not store sensitive data directly in the manifest.** Use resource IDs/references with proper access controls, and keep raw secrets in the secret provider.
 
-## 12. Quy trình kiểm kê thực tế theo sáu bước
+## 12. Practical Six-Step Inventory Process
 
-### Bước 1 — Chốt ranh giới môi trường
+### Step 1 — Lock Down the Environment Boundary
 
-Ghi Docker context, Compose project name, danh sách file `-f`, profiles, image version/digest, tên service, nơi chạy Engine và owner. Đừng sửa production khi bạn đang tưởng là dev.
+Record the Docker context, Compose project name, list of `-f` files, profiles, image versions/digests, service names, where the Engine runs, and the owner. Do not modify production while thinking you are in dev.
 
-### Bước 2 — Xem model cuối
+### Step 2 — Inspect the Final Model
 
 ~~~bash
 docker context show
@@ -417,9 +417,9 @@ docker compose config --quiet
 docker compose config --format json
 ~~~
 
-`config` xử lý interpolation và merge; nó là bằng chứng cấu hình dự kiến, **không phải runtime data location**. Không đưa full JSON lên CI artifact công khai vì có thể chứa env/host paths nhạy cảm.
+`config` handles interpolation and merging; it is evidence of the intended configuration, **not the runtime data location**. Do not publish full JSON as a public CI artifact because it may expose sensitive env vars or host paths.
 
-### Bước 3 — Xem resources trong project
+### Step 3 — Inspect Resources in the Project
 
 ~~~bash
 docker compose ps -a
@@ -428,9 +428,9 @@ docker volume ls --filter "label=com.docker.compose.project=inventory_data_lab"
 docker network ls --filter "label=com.docker.compose.project=inventory_data_lab"
 ~~~
 
-External volume và bind host folder có thể không xuất hiện trong volume label filter. Không kết luận “không có data” từ bộ lọc rỗng.
+External volumes and bind host folders may not appear in a volume label filter. Do not conclude “no data” from an empty filter result.
 
-### Bước 4 — Inspect runtime mounts
+### Step 4 — Inspect Runtime Mounts
 
 Bash:
 
@@ -450,30 +450,30 @@ docker container inspect $dbCid --format '{{json .Mounts}}'
 docker container inspect $apiCid --format '{{json .Mounts}}'
 ~~~
 
-Đối chiếu `Type`, `Name`, `Source`, `Destination`, `RW` và driver. Với tmpfs, tùy Engine có thể cần xem thêm `.HostConfig.Tmpfs`. Các ID container có thể đổi sau recreate; lấy mới từ `ps -q`.
+Cross-check `Type`, `Name`, `Source`, `Destination`, `RW`, and driver. For `tmpfs`, depending on the Engine, you may also need `.HostConfig.Tmpfs`. Container IDs can change after recreation; fetch fresh IDs from `ps -q`.
 
-### Bước 5 — Đi tìm dữ liệu ngoài mounts
+### Step 5 — Search for Data Outside Mounts
 
-Hỏi app owner về writable layer, files trong `/tmp`, scheduled jobs, SaaS/API/managed databases, bucket, DLQ, search index, registry, config/IdP/secrets. Kiểm writers ngoài Compose và những hệ thống sync hai chiều.
+Ask the app owner about writable layers, files in `/tmp`, scheduled jobs, SaaS/API/managed databases, buckets, DLQs, search indexes, registries, and config/IdP/secrets. Check for writers outside Compose and bidirectional sync systems.
 
-### Bước 6 — Xác nhận owner và mục tiêu phục hồi
+### Step 6 — Confirm Owners and Recovery Targets
 
-Một danh sách mount tự động **chưa phải** bản inventory hoàn tất nếu thiếu business meaning, owner, RPO/RTO, backup/restore test và quyền truy cập. Nhận xác nhận người chịu trách nhiệm và cập nhật khi thay release.
+An automated list of mounts is **not** a complete inventory without business meaning, owners, RPO/RTO, backup/restore tests, and access permissions. Obtain sign-off from accountable owners and update on releases.
 
-## 13. Lab: PostgreSQL named volume, uploads bind, config read-only và tmpfs
+## 13. Lab: PostgreSQL Named Volume, Uploads Bind, Read-Only Config, and `tmpfs`
 
-Lab tạo các loại datastore có **vòng đời khác nhau** để đối chiếu với inventory. Không kết nối tới bucket/SaaS thật; external systems sẽ được lập register và giao owner xác minh, chứ không giả định “đã backup cloud” khi chỉ chạy Docker.
+The lab creates datastores with **different lifecycles** to cross-check against the inventory. It does not connect to real buckets or SaaS; external systems are entered into a register and assigned to owners for verification, rather than assuming “cloud is backed up” just from running Docker.
 
-| Service | Dataset | Nơi lưu | Bài học |
+| Service | Dataset | Storage Location | Lesson |
 | --- | --- | --- | --- |
-| `db` | PostgreSQL 17 | Named volume `pg_data` | Dữ liệu DB còn sau recreate |
-| `api` | File upload text | Bind `./uploads:/srv/uploads` | Host path cần backup riêng |
-| `api` | `app.json` | Bind read-only | Config có thể tái tạo từ source |
-| `api` | Scratch marker | tmpfs `/tmp` | Không tồn tại sau recreate |
-| `db-client` | SQL marker | Ghi qua network `db:5432` | Xác minh DB thật sự có record |
-| `pg-backup` | Logical dump | Bind `./backups:/backup` | Dump local **chưa phải backup offsite** |
+| `db` | PostgreSQL 17 | Named volume `pg_data` | DB data persists across recreate |
+| `api` | Uploaded text files | Bind `./uploads:/srv/uploads` | Host path needs separate backup |
+| `api` | `app.json` | Read-only bind | Config can be reconstructed from source |
+| `api` | Scratch marker | tmpfs `/tmp` | Does not survive recreate |
+| `db-client` | SQL marker | Written via network `db:5432` | Verifies the DB actually holds the record |
+| `pg-backup` | Logical dump | Bind `./backups:/backup` | Local dump **is not an offsite backup** |
 
-### 13.1. Cấu trúc thư mục
+### 13.1. Directory Structure
 
 ~~~text
 inventory-lab/
@@ -493,7 +493,7 @@ inventory-lab/
     └── db_password.txt
 ~~~
 
-### 13.2. Chuẩn bị trên Bash/Zsh
+### 13.2. Preparation on Bash/Zsh
 
 ~~~bash
 mkdir -p inventory-lab/api inventory-lab/config
@@ -504,18 +504,18 @@ cd inventory-lab
 umask 077
 printf '%s' 'lab-only-change-this-password' > secrets/db_password.txt
 
-# Chỉ trong lab file-backed secret: directory 0700, file 0644.
+# Lab-only file-backed secret: directory 0700, file 0644.
 chmod 0700 secrets
 chmod 0644 secrets/db_password.txt
 
-# Linux native: API có thể ghi thư mục uploads của host user.
+# Native Linux: API can write to the host user's uploads directory.
 export APP_UID="$(id -u)"
 export APP_GID="$(id -g)"
 ~~~
 
-Tại sao file secret lại là `0644` trong demo? Docker Compose local có thể mount secret từ file host; nếu process đọc secret là non-root với UID khác owner của file `0600`, có thể bị `Permission denied`. Folder host `0700` bảo vệ khả năng traverse nguồn theo DAC, nhưng file `0644` **không phải chính sách production tốt nhất** vì khi mount vào container, những UID khác có thể đọc được. Sản phẩm thật cần secret provider hoặc group/ACL/UID mapping có kiểm chứng.
+Why is the secret file `0644` in this demo? Local Docker Compose can mount a secret from a host file; if the process reading the secret runs as non-root with a different UID from the owner of a `0600` file, it may get `Permission denied`. The `0700` host folder protects source traversal under DAC, but `0644` on the file **is not a production best practice** because once mounted into the container, other UIDs could read it. Real production needs a secret provider or verified group/ACL/UID mapping.
 
-### 13.3. Chuẩn bị bằng Windows PowerShell
+### 13.3. Preparation with Windows PowerShell
 
 ~~~powershell
 New-Item -ItemType Directory -Force inventory-lab\api | Out-Null
@@ -536,9 +536,9 @@ $env:APP_UID = '1000'
 $env:APP_GID = '1000'
 ~~~
 
-Windows và Docker Desktop có NTFS ACL/file-sharing semantics khác Linux native. Nếu không ghi được uploads, kiểm tra quyền trong container và trên host, không nới `Everyone:FullControl` cho dữ liệu thật.
+Windows and Docker Desktop have different NTFS ACL and file-sharing semantics than native Linux. If uploads cannot be written, check permissions inside the container and on the host; do not grant `Everyone:FullControl` for real data.
 
-Tệp `.gitignore`:
+File `.gitignore`:
 
 ~~~gitignore
 secrets/
@@ -549,7 +549,7 @@ __pycache__/
 *.pyc
 ~~~
 
-Tệp `config/app.json`:
+File `config/app.json`:
 
 ~~~json
 {
@@ -559,9 +559,9 @@ Tệp `config/app.json`:
 }
 ~~~
 
-Config không có credential, có thể lưu trong Git như một phần build/release artifact. Không commit dữ liệu upload hoặc database dump thật.
+This config contains no credentials and can be stored in Git as part of the build/release artifact. Do not commit real uploaded data or database dumps.
 
-### 13.4. API Dockerfile và .dockerignore
+### 13.4. API Dockerfile and `.dockerignore`
 
 `api/Dockerfile`:
 
@@ -593,7 +593,7 @@ __pycache__/
 *.pyc
 ~~~
 
-Image chạy non-root theo mặc định, còn Compose cho phép override `user` runtime bằng `APP_UID`/`APP_GID` để phù hợp bind host folder ở Linux. Không đưa file dữ liệu hoặc secret vào image.
+The image runs as non-root by default, while Compose lets you override runtime `user` with `APP_UID`/`APP_GID` to match the host bind folder on Linux. Never bake data files or secrets into the image.
 
 ### 13.5. Python API `api/app.py`
 
@@ -700,9 +700,9 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Đây là API **chỉ dùng local demo**: chưa có auth, TLS, antivirus, quota thực tế, atomic uploads, symlink defense, multi-tenant isolation hay audit. Nó thử TCP PostgreSQL trong readiness nhưng **không dùng SQL driver**; SQL được kiểm bằng `db-client`. Vì vậy `/ready` không chứng minh credential/schema đã đúng.
+This API is **for local demo use only**: it lacks auth, TLS, antivirus, real quotas, atomic uploads, symlink defenses, multi-tenant isolation, and auditing. It probes PostgreSQL over TCP in readiness **without using an SQL driver**; SQL is tested by `db-client`. Therefore `/ready` does not prove credentials or schema are valid.
 
-### 13.6. File `compose.yaml` hoàn chỉnh
+### 13.6. Complete `compose.yaml` File
 
 ~~~yaml
 name: inventory_data_lab
@@ -836,20 +836,20 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### 13.7. Giải thích cấu hình
+### 13.7. Configuration Explanation
 
-- `db` dùng named volume ở target phù hợp với PostgreSQL 17. Không scale DB bằng cách cho nhiều PostgreSQL writers chung data directory.
-- `api` có **hai network**: `frontend` dùng cho host published port và `backend` để thử DB TCP. DB chỉ ở `backend`.
-- `./uploads` là bind directory **writable**, trong khi `./config/app.json` là bind file **read-only**.
-- `tmpfs: /tmp` không giữ file qua recreate.
-- `pg-backup` có thêm bind `./backups`, **không được mặc định chạy** trong `up -d` do profile `tools`.
-- Secret DB chỉ cấp cho DB/tool cần dùng; không in password ra terminal.
-- `backend.internal: true` không thay PostgreSQL auth hoặc firewall giữa các peer cùng network.
-- Docker healthcheck và `depends_on.condition: service_healthy` giúp lab đợi DB/API, nhưng test SQL vẫn cần thiết.
+- `db` uses a named volume at the target appropriate for PostgreSQL 17. Never scale a DB by sharing one data directory across multiple PostgreSQL writers.
+- `api` has **two networks**: `frontend` for the host-published port and `backend` to probe DB TCP. `db` is only on `backend`.
+- `./uploads` is a **writable** bind directory, whereas `./config/app.json` is a **read-only** bind file.
+- `tmpfs: /tmp` does not preserve files across recreate.
+- `pg-backup` adds the `./backups` bind and **does not run by default** during `up -d` due to the `tools` profile.
+- The DB secret is granted only to the DB/tools that need it; do not print the password to the terminal.
+- `backend.internal: true` does not replace PostgreSQL auth or firewalling between peers on the same network.
+- Docker healthchecks and `depends_on.condition: service_healthy` help the lab wait for DB/API, but SQL tests remain necessary.
 
-## 14. Tạo bản ghi và kiểm tra đúng nguồn lưu
+## 14. Creating Records and Verifying the Correct Storage Sources
 
-### 14.1. Build, chạy core
+### 14.1. Build and Start the Core Stack
 
 ~~~bash
 docker context show
@@ -860,16 +860,16 @@ docker compose up -d --wait --wait-timeout 90 db api
 docker compose ps -a
 ~~~
 
-Với Compose plugin cũ không hỗ trợ `--wait`, dùng `up -d` rồi polling `/ready` có deadline và xem DB health/logs. Nếu `uploadsWritable=false`, kiểm:
+With older Compose plugins that do not support `--wait`, run `up -d`, then poll `/ready` with a deadline and check DB health/logs. If `uploadsWritable=false`, inspect:
 
 ~~~bash
 docker compose exec api id
 docker compose exec api ls -ld /srv/uploads
 ~~~
 
-Khắc phục owner/ACL theo platform, không `chmod 777` cho dữ liệu thật.
+Fix ownership/ACLs according to the platform; do not `chmod 777` for real data.
 
-### 14.2. Ghi upload vào bind
+### 14.2. Write an Upload to the Bind Mount
 
 Bash:
 
@@ -892,49 +892,49 @@ Invoke-RestMethod http://127.0.0.1:8091/files/order-001.txt
 Get-ChildItem .\uploads
 ~~~
 
-JSON kỳ vọng:
+Expected JSON:
 
 ~~~json
 {"name":"order-001.txt","content":"business-file-proof"}
 ~~~
 
-Dữ liệu xuất hiện ở host folder `uploads/`: đó là **bind source**, không phải file chỉ nằm trong writable layer.
+The data appears in the host `uploads/` folder: that is the **bind source**, not a file sitting only in the writable layer.
 
-### 14.3. Tạo SQL marker qua PostgreSQL client có secret
+### 14.3. Create an SQL Marker via the Secret-Enabled PostgreSQL Client
 
 ~~~bash
 docker compose --profile tools run --rm --no-deps db-client
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS database marker retained
 ~~~
 
-`db-client` thực hiện SQL qua `db:5432` và kiểm kết quả, không chỉ probe TCP. `--no-deps` đúng vì DB đã được start/wait trước.
+`db-client` executes SQL over `db:5432` and verifies the result, rather than only probing TCP. `--no-deps` is appropriate because `db` was already started and waited on.
 
-### 14.4. Tạo dữ liệu tạm trong tmpfs
+### 14.4. Create Temporary Data in `tmpfs`
 
 ~~~bash
 curl -fsS -X POST http://127.0.0.1:8091/scratch
 curl -fsS http://127.0.0.1:8091/status
 ~~~
 
-Kỳ vọng `scratchExists=true`.
+Expected: `scratchExists=true`.
 
-## 15. Đối chiếu Compose model với mounts và volume thật
+## 15. Cross-Checking the Compose Model Against Actual Mounts and Volumes
 
-### 15.1. Tên volume thực
+### 15.1. Actual Volume Name
 
 ~~~bash
 docker volume ls --filter "label=com.docker.compose.project=inventory_data_lab"
 docker volume inspect inventory_data_lab_pg_data
 ~~~
 
-Tên `inventory_data_lab_pg_data` là ví dụ khi dùng project mặc định. Nếu dùng `-p` hoặc Compose volume `name`, phải lấy **tên thật** từ Docker.
+`inventory_data_lab_pg_data` is an example when using the default project. If you use `-p` or a Compose volume `name`, retrieve the **actual name** from Docker.
 
-### 15.2. Inspect mount của DB
+### 15.2. Inspect DB Mounts
 
 Bash:
 
@@ -950,9 +950,9 @@ $dbCid = docker compose ps -q db
 docker container inspect $dbCid --format '{{json .Mounts}}'
 ~~~
 
-Tìm `Type=volume`, `Name`, `Destination=/var/lib/postgresql/data`; secret mount tại `/run/secrets/db_password`. Không xem nội dung secret.
+Look for `Type=volume`, `Name`, `Destination=/var/lib/postgresql/data`; secret mount at `/run/secrets/db_password`. Do not read secret contents.
 
-### 15.3. Inspect mounts của API và tmpfs
+### 15.3. Inspect API Mounts and `tmpfs`
 
 Bash:
 
@@ -970,7 +970,7 @@ docker container inspect $apiCid --format '{{json .Mounts}}'
 docker container inspect $apiCid --format '{{json .HostConfig.Tmpfs}}'
 ~~~
 
-Kỳ vọng các mục chính:
+Expected key entries:
 
 ~~~text
 bind source = <absolute host path>/uploads
@@ -984,9 +984,9 @@ RW = false
 tmpfs target = /tmp
 ~~~
 
-Một số phiên bản Engine biểu diễn tmpfs trong `.Mounts` hoặc trường cấu hình khác; kiểm cả hai. Không hardcode source path của laptop nếu Engine là remote/VM.
+Some Engine versions represent `tmpfs` inside `.Mounts` or another config field; check both. Do not hardcode a laptop source path if the Engine is remote or inside a VM.
 
-### 15.4. Quyền và filesystem host
+### 15.4. Host Permissions and Filesystem
 
 Linux:
 
@@ -1007,9 +1007,9 @@ Get-Item .\uploads, .\config\app.json | Select-Object FullName, Attributes
 icacls .\uploads
 ~~~
 
-Inventory phải ghi owner, filesystem và quyền snapshot/restore ở **host thực sự chứa dữ liệu**.
+The inventory must record owner, filesystem, and snapshot/restore permissions on the **host that actually holds the data**.
 
-## 16. Bóc tách metadata bằng script, sau đó vẫn phải review thủ công
+## 16. Extracting Metadata by Script, Followed by Mandatory Manual Review
 
 ### 16.1. File `scripts/inventory_model.py`
 
@@ -1062,7 +1062,7 @@ for key, cfg in sorted((model.get("volumes") or {}).items()):
 print("MANUAL REVIEW REQUIRED: external stores and business ownership.")
 ~~~
 
-### 16.2. Chạy từ host
+### 16.2. Run from the Host
 
 Bash/Zsh:
 
@@ -1080,22 +1080,22 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Trong CI PowerShell 5.1, phải xác minh **cả producer và consumer exit codes** của native pipeline. Không gửi bản đầy đủ lên log công khai khi có paths/env nhạy cảm.
+In PowerShell 5.1 CI, verify **both producer and consumer exit codes** of a native pipeline. Do not send full output to public logs when sensitive paths or env vars are present.
 
-Script có thể nhận diện `pg_data`, source bind và tên secrets **trong model** nhưng không biết:
-- Dữ liệu có phải PII/business record không.
-- App đang gọi managed DB, object storage hoặc SaaS nào.
-- Dữ liệu trong writable layer/anonymous volume do image tạo.
-- Backup có nhất quán, được mã hóa hoặc restore được không.
-- Ai được phép truy cập provider/key.
+The script can identify `pg_data`, bind sources, and secret names **in the model**, but it does not know:
+- Whether the data is PII or a business record.
+- Which managed DB, object storage, or SaaS the app calls.
+- Data in writable layers or image-declared anonymous volumes.
+- Whether backups are consistent, encrypted, or restorable.
+- Who has access to providers and keys.
 
-Vì vậy luôn kết hợp **runtime inspect + owner interview + external dependency register**.
+Therefore, always combine **runtime inspect + owner interviews + external dependency register**.
 
-## 17. Recreate để chứng minh data gì còn, data gì mất
+## 17. Recreate to Prove What Persists and What Is Lost
 
-Chỉ làm trên project lab riêng; không chạy với database production đang có người dùng.
+Only perform this on a dedicated lab project; never run against a production database serving users.
 
-### 17.1. Ghi baseline
+### 17.1. Record the Baseline
 
 ~~~bash
 curl -fsS http://127.0.0.1:8091/status
@@ -1104,9 +1104,9 @@ docker compose exec -T db psql -U app -d appdb -At \
   -c "SELECT value FROM inventory_marker WHERE name='backup-lab';"
 ~~~
 
-Kỳ vọng: upload có text `business-file-proof`, DB marker `retained`, scratch `true`.
+Expected: upload contains text `business-file-proof`, DB marker is `retained`, scratch is `true`.
 
-### 17.2. Recreate API
+### 17.2. Recreate the API
 
 ~~~bash
 docker compose up -d --force-recreate api
@@ -1115,9 +1115,9 @@ curl -fsS http://127.0.0.1:8091/status
 curl -fsS http://127.0.0.1:8091/files/order-001.txt
 ~~~
 
-Kỳ vọng: file upload và config vẫn còn do bind host; `scratchExists=false` do tmpfs là ephemeral.
+Expected: uploaded file and config remain due to host binds; `scratchExists=false` because `tmpfs` is ephemeral.
 
-### 17.3. Recreate DB
+### 17.3. Recreate the DB
 
 ~~~bash
 docker compose up -d --force-recreate db
@@ -1126,43 +1126,43 @@ docker compose exec -T db psql -U app -d appdb -At \
   -c "SELECT value FROM inventory_marker WHERE name='backup-lab';"
 ~~~
 
-Kỳ vọng `retained` vì named volume `pg_data` tái gắn đúng. **Đây là persistence test, không phải disaster recovery test.**
+Expected `retained` because named volume `pg_data` reattaches properly. **This is a persistence test, not a disaster recovery test.**
 
-### 17.4. Bẫy đổi project name
+### 17.4. Project Name Change Pitfall
 
 ~~~bash
 docker compose -p inventory_other_project up -d
 ~~~
 
-Compose có thể tạo named volume khác theo project name. DB mới có thể trống dù volume cũ chưa bị xóa. Đối chiếu `docker volume ls`, `.Mounts.Name` và owner trước khi kết luận mất dữ liệu.
+Compose may create a different named volume based on the project name. The new DB may appear empty even though the old volume has not been deleted. Cross-check `docker volume ls`, `.Mounts.Name`, and ownership before concluding data was lost.
 
-### 17.5. `down` khác `down -v`
+### 17.5. `down` vs. `down -v`
 
 ~~~bash
 docker compose down
 ~~~
 
-Thường xóa containers và networks project, **giữ named volumes** và bind source trên host.
+Typically removes project containers and networks, **preserving named volumes** and host bind sources.
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Có thể xóa named volumes khai báo và anonymous volumes liên quan tới container trong phạm vi project; external volumes theo Compose semantics không bị xóa. Lệnh này **không xóa bind source files trên host** chỉ vì có mount, nhưng cũng không tạo backup cho chúng. Không dùng `down -v` như một cách sửa lỗi DNS, ports hoặc healthcheck.
+Can delete declared named volumes and anonymous volumes associated with containers in project scope; external volumes per Compose semantics are not removed. This command **does not delete host bind source files** simply because they are mounted, nor does it create a backup for them. Do not use `down -v` as a way to fix DNS, port, or healthcheck errors.
 
-## 18. Logical PostgreSQL backup, checksum và restore test
+## 18. Logical PostgreSQL Backup, Checksums, and Restore Tests
 
-### 18.1. Xuất một dump local
+### 18.1. Export a Local Dump
 
 ~~~bash
 docker compose --profile tools run --rm --no-deps pg-backup
 ~~~
 
-Kỳ vọng `PASS pg_dump artifact created`; artifact nằm tại `./backups/appdb-lab.dump`.
+Expected `PASS pg_dump artifact created`; the artifact is saved at `./backups/appdb-lab.dump`.
 
-`pg_dump -Fc` tạo **logical backup** dạng custom format của một database, với snapshot consistency theo cơ chế PostgreSQL. Nó không tự bao gồm cluster-wide roles, global configs, WAL archive hoặc uploads. Nếu cần cluster globals, bổ sung quy trình như `pg_dumpall --globals-only`. Nếu cần PITR, cần physical base backup + WAL archive/recovery được kiểm chứng.
+`pg_dump -Fc` creates a custom-format **logical backup** of a single database with PostgreSQL snapshot consistency. It does not automatically include cluster-wide roles, global configs, WAL archives, or uploads. If cluster globals are needed, add a procedure such as `pg_dumpall --globals-only`. If PITR is needed, you need a verified physical base backup + WAL archiving/recovery.
 
-### 18.2. Kiểm artifact
+### 18.2. Check the Artifact
 
 Bash:
 
@@ -1176,34 +1176,34 @@ PowerShell:
 Get-Item .\backups\appdb-lab.dump | Select-Object FullName, Length
 ~~~
 
-**PowerShell 5.1 binary redirection warning:** Đừng viết `pg_dump -Fc > dump` từ native stdout bằng PowerShell 5.1 nếu chưa kiểm chứng binary-safe. Lab dùng `pg_dump -f /backup/appdb-lab.dump` ghi trực tiếp qua bind mount.
+**PowerShell 5.1 binary redirection warning:** Do not write `pg_dump -Fc > dump` from native stdout in PowerShell 5.1 unless binary-safe behavior is verified. The lab uses `pg_dump -f /backup/appdb-lab.dump` writing directly via a bind mount.
 
-File trên `./backups` vẫn ở cùng host với named volume/uploads. Nếu host disk chết, **cả nguồn và dump có thể mất cùng lúc**; cần bản sao off-host, encryption, retention, permissions và kiểm checksum sau copy.
+The file in `./backups` still sits on the same host as the named volume and uploads. If the host disk dies, **both the source and the dump can be lost together**; you need an off-host copy, encryption, retention, permissions, and post-copy checksum verification.
 
-### 18.3. Vì sao raw tar live PGDATA không đủ?
+### 18.3. Why Raw Tar of Live PGDATA Is Insufficient
 
 ~~~bash
-# KHÔNG gọi đây là backup PostgreSQL nhất quán khi DB đang ghi:
+# DO NOT call this a consistent PostgreSQL backup while the DB is writing:
 tar -czf unsafe-data.tar.gz /var/lib/docker/volumes/.../_data
 ~~~
 
-Files của PostgreSQL có thể thay đổi trong lúc tar đọc, khiến WAL/control/data không cùng snapshot hợp lệ. Physical backup phải theo cơ chế PostgreSQL hỗ trợ (ví dụ `pg_basebackup` + WAL, hay snapshot được phối hợp đúng) và **được restore thử**.
+PostgreSQL files can change while `tar` is reading, leaving WAL, control files, and data files out of a valid snapshot. Physical backups must follow PostgreSQL-supported mechanisms (for example `pg_basebackup` + WAL, or a properly coordinated snapshot) and **be tested via restore**.
 
-### 18.4. Restore drill tốt hơn việc kiểm file size
+### 18.4. A Restore Drill Beats Checking File Size
 
-1. Dựng **PostgreSQL target riêng** trên project/volume test, không đè lên primary.
-2. Provision roles/extensions/keys/permissions phù hợp.
-3. `pg_restore` với logs và exit code, tránh bỏ qua lỗi.
-4. Chạy SQL assertions, schema version, kiểm sample rows.
-5. Đối chiếu file upload/object references nếu application cần.
-6. Đo thời gian thực tế để đánh giá RTO; ghi mốc backup cho RPO.
-7. Thu kết quả và cleanup đúng project khi test xong.
+1. Stand up a **separate PostgreSQL target** on a test project/volume; never overwrite primary.
+2. Provision matching roles, extensions, keys, and permissions.
+3. Run `pg_restore` with logs and exit code checks; do not ignore errors.
+4. Run SQL assertions, verify schema version, and check sample rows.
+5. Reconcile upload/object references if required by the application.
+6. Measure actual duration to evaluate RTO; record the backup timestamp for RPO.
+7. Collect results and clean up the exact test project when done.
 
-Checksum/size chỉ chứng minh artifact tồn tại và bytes có thể không đổi, **không chứng minh khôi phục nghiệp vụ thành công**.
+Checksums/sizes only prove the artifact exists and bytes may not have changed; they **do not prove business recovery succeeds**.
 
-## 19. File uploads và DB: vì sao phải xem tính nhất quán liên hệ?
+## 19. File Uploads and DB: Why Cross-System Consistency Matters
 
-Giả sử ứng dụng thật ghi hai nơi:
+Suppose a real application writes to two places:
 
 ~~~text
 Database row:
@@ -1214,11 +1214,11 @@ File/object:
   uploads/order-001.txt
 ~~~
 
-Một bản backup SQL ở thời điểm T1 và một bản copy files ở T2 **không tự là atomic checkpoint**. Sau restore có thể có row chỉ đến file chưa tồn tại, hoặc file không có row.
+An SQL backup at time T1 and a file copy at time T2 **do not automatically form an atomic checkpoint**. After restore, there may be a row pointing to a non-existent file, or a file with no corresponding row.
 
-### 19.1. Chụp bind folder phải hiểu writers
+### 19.1. Capturing Bind Folders Requires Understanding Writers
 
-Một ví dụ **chỉ áp dụng lab khi ngừng ghi**:
+An example **applicable only in the lab when writes are stopped**:
 
 ~~~bash
 tar -czf backups/uploads-lab.tar.gz uploads
@@ -1231,82 +1231,82 @@ Compress-Archive -Path .\uploads\* `
   -DestinationPath .\backups\uploads-lab.zip -Force
 ~~~
 
-`Compress-Archive` và tar thông thường không tạo snapshot ứng dụng, không tự giữ mọi ACL/metadata một cách đầy đủ và có thể đọc file đang bị thay đổi giữa chừng. Trên hệ thống thật cần quiesce writers, snapshot filesystem có phối hợp, backup agent hoặc object storage backup phù hợp.
+`Compress-Archive` and plain `tar` do not create an application snapshot, do not automatically preserve all ACLs/metadata completely, and can read files being modified mid-copy. In real systems, you need to quiesce writers, use coordinated filesystem snapshots, backup agents, or proper object storage backups.
 
-### 19.2. Cách giảm lệch dữ liệu DB ↔ objects
+### 19.2. Ways to Reduce DB ↔ Object Drift
 
-- Lưu object version ID/checksum trong DB nếu storage hỗ trợ.
-- Dùng trạng thái `upload_pending` → `uploaded` → `committed` thay vì coi file và DB transaction là một hành động nguyên tử.
-- Có outbox/event log hoặc reconciliation job tìm orphan/missing references.
-- Ghi thời điểm checkpoint nhất quán và phạm vi quyền ghi bị tạm dừng.
-- Khi restore, kiểm số lượng, ID, checksum và một mẫu nghiệp vụ, không chỉ DB service healthy.
-- Thiết kế deletion/retention cho cả DB rows, object versions và backups.
+- Store the object version ID/checksum in the DB if the storage supports it.
+- Use `upload_pending` → `uploaded` → `committed` states instead of treating file and DB transactions as one atomic action.
+- Have an outbox/event log or reconciliation job to detect orphaned or missing references.
+- Record the consistent checkpoint timestamp and the scope of paused write permissions.
+- When restoring, check counts, IDs, checksums, and a business sample—not just DB service health.
+- Design deletion/retention across DB rows, object versions, and backups.
 
-Docker Compose **không cung cấp một nút snapshot nguyên tử** cho PostgreSQL named volume, bind host files và external cloud object store. Cần phối hợp theo business semantics.
+Docker Compose **does not provide an atomic snapshot button** across a PostgreSQL named volume, host bind files, and external cloud object storage. Coordination must follow business semantics.
 
-### 19.3. Backup data không làm mất yêu cầu bảo mật
+### 19.3. Backing Up Data Does Not Waive Security Requirements
 
-File upload có thể chứa PII, tài liệu nhạy cảm và dữ liệu thuộc hợp đồng. Bản backup cần encryption, ACL, audit, retention, cách thu hồi quyền và xử lý chính sách xóa theo quy định áp dụng. Không dùng dữ liệu production thật trong CI restore drill khi chưa có quyền/policy phù hợp.
+Uploaded files can contain PII, sensitive documents, and contractually governed data. Backups require encryption, ACLs, auditing, retention, access revocation, and deletion policies per applicable regulations. Do not use real production data in CI restore drills without appropriate authorization and policies.
 
-## 20. Ma trận failure scenario: backup gì để không mất cả hệ thống?
+## 20. Failure Scenario Matrix: What to Back Up to Avoid Losing the System
 
-| Tình huống | Dữ liệu có nguy cơ | Kiểm kê/bản sao phải có | Kiểm chứng |
+| Scenario | Data at Risk | Required Inventory / Copies | Verification |
 | --- | --- | --- | --- |
-| API container bị recreate | Writable layer, tmpfs | Image, bind upload, source config | File còn, scratch mất đúng kỳ vọng |
-| DB container bị recreate | Mount sai tên/target | `pg_data` actual volume name | SQL marker còn |
-| Thay `-p` project | Named volume mới rỗng | Mapping logical/physical volume | Inspect `.Mounts.Name` |
-| Docker host disk mất | Volume, bind, local dump cùng mất | Off-host copies và recovery keys | Restore trên Engine mới |
-| Xóa nhầm bảng/rows | Dữ liệu SQL sai | Backup theo thời gian/PITR | Recover isolated target |
-| Xóa nhầm bucket | Objects outside Compose | Provider restore/versioning/independent copy | Object checksum/retrieval |
-| Managed DB region outage | Không truy cập DB | DR instance/snapshot/cross-region | Timed recovery drill |
-| Ransomware/account compromise | Nhiều bản copy trong cùng account bị hủy | Immutable/cross-account copy, separated permissions | Restore với source account không còn tin cậy |
-| Mất KMS/secret provider | Không giải mã/kết nối được | Key lifecycle và recovery procedure | Decryption/auth validation |
-| Queue mất backlog | Jobs chưa ack | Broker retention, DLQ, replay strategy | Consumer idempotency test |
-| CI xóa nhầm DB | `down -v` trên project sai | Project/Engine ownership + backup | Restore test data |
-| Provider SaaS ngừng hoặc xóa tenant | Dữ liệu nằm ngoài Docker | Export/contract/access/recovery plan | Provider export/import drill |
+| API container recreated | Writable layer, `tmpfs` | Image, upload bind, source config | Files persist, scratch lost as expected |
+| DB container recreated | Wrong mount name/target | `pg_data` actual volume name | SQL marker persists |
+| Changed `-p` project | Empty new named volume | Logical/physical volume mapping | Inspect `.Mounts.Name` |
+| Docker host disk lost | Volume, bind, local dump all lost | Off-host copies and recovery keys | Restore on new Engine |
+| Table/rows accidentally dropped | Incorrect SQL data | Point-in-time backup / PITR | Recover to isolated target |
+| Bucket accidentally deleted | Objects outside Compose | Provider restore/versioning/independent copy | Object checksum/retrieval |
+| Managed DB region outage | DB unreachable | DR instance/snapshot/cross-region | Timed recovery drill |
+| Ransomware/account compromise | Multiple copies in same account destroyed | Immutable/cross-account copy, separated permissions | Restore without trusting source account |
+| KMS/secret provider lost | Cannot decrypt or connect | Key lifecycle and recovery procedure | Decryption/auth validation |
+| Queue backlog lost | Unacked jobs | Broker retention, DLQ, replay strategy | Consumer idempotency test |
+| CI accidentally deletes DB | `down -v` on wrong project | Project/Engine ownership + backup | Restore test data |
+| SaaS provider outage or tenant deletion | Data outside Docker | Export/contract/access/recovery plan | Provider export/import drill |
 
-### 20.1. Replication không thay backup
+### 20.1. Replication Does Not Replace Backups
 
-Một database replica hay bucket replication có thể sao chép **cả thao tác xóa hoặc ghi hỏng**. Backup theo thời gian, immutable copies và quyền hạn tách biệt giải quyết failure modes khác replication. Cần biết bản nào là source-of-truth, đồng bộ theo chiều nào, khi restore có nguy cơ overwrite bản mới không.
+A database replica or bucket replication can replicate **accidental deletions or corrupted writes**. Time-stamped backups, immutable copies, and separated permissions address different failure modes than replication. You must know which copy is the source of truth, which direction sync flows, and whether restoring risks overwriting newer data.
 
-### 20.2. Không để backup cùng failure domain
+### 20.2. Do Not Keep Backups in the Same Failure Domain
 
-Một folder `./backups/` ngay cạnh `./uploads/` trên cùng host thuận tiện cho lab, nhưng không đủ nếu host mất ổ đĩa. Backup cần được lưu **ở nơi có thể tiếp cận khi nguồn chính không còn**, có khóa giải mã/owner khác hoặc tách quyền theo threat model. Công thức 3-2-1 có thể là hướng tham khảo, nhưng phải đánh giá cụ thể về consistency, RPO/RTO và restore accessibility.
+A `./backups/` folder next to `./uploads/` on the same host is convenient for a lab, but insufficient if the host loses a disk. Backups must be stored **somewhere reachable when the primary source is gone**, with separate decryption keys/owners or segregated permissions per your threat model. The 3-2-1 rule can serve as a reference, but you must evaluate consistency, RPO/RTO, and restore accessibility specifically.
 
-## 21. Runbook trước thay image, volume, host và khi khôi phục
+## 21. Runbook Before Changing Images, Volumes, Hosts, and During Recovery
 
-### 21.1. Trước thay đổi
+### 21.1. Before the Change
 
-1. Xác nhận **Docker context**, Compose project, các file `-f`/profile và image digests.
-2. Chạy `docker compose config --quiet`, xem resolved mount paths trong model.
-3. Lấy runtime mounts và actual volume names; so manifest.
-4. Xác định `PGDATA`/database engine major version và mọi thay đổi data directory khi nâng version.
-5. Hỏi có service/job ngoài Compose đang ghi cùng filesystem/database không.
-6. Xác minh backup gần nhất, retention, encryption keys và quyền restore.
-7. Kiểm consistency giữa database, uploads và external stores theo business semantics.
-8. Ghi thời điểm snapshot, mốc RPO, maintenance/quiesce nếu cần.
-9. Có kế hoạch rollback phù hợp (không chỉ roll back image khi schema/data đã đổi).
-10. Được owner phê duyệt theo mức rủi ro trước khi thực hiện.
+1. Confirm the **Docker context**, Compose project, `-f`/profile files, and image digests.
+2. Run `docker compose config --quiet` and inspect resolved mount paths in the model.
+3. Capture runtime mounts and actual volume names; compare against the manifest.
+4. Identify `PGDATA`/database engine major version and any data directory changes on upgrade.
+5. Ask whether any external service/job outside Compose writes to the same filesystem/database.
+6. Verify the latest backup, retention, encryption keys, and restore permissions.
+7. Check consistency across the database, uploads, and external stores per business semantics.
+8. Record the snapshot timestamp, RPO point, and maintenance/quiesce window if needed.
+9. Have an appropriate rollback plan (not merely rolling back an image when schema/data changed).
+10. Obtain owner approval commensurate with risk before proceeding.
 
-### 21.2. Trong thay đổi
+### 21.2. During the Change
 
-- Không dùng `down -v`, `docker volume rm`, prune hoặc chown rộng khi chưa có quyền/backup.
-- Không cho hai PostgreSQL processes cùng ghi một data directory.
-- Nếu phải move data, copy/snapshot có integrity check và mapping source → target rõ.
-- Tránh tiết lộ raw secrets qua command line/logs/`docker inspect` output.
-- Đánh dấu trạng thái traffic và ghi event timeline để debug rollback.
-- Dừng writers đúng cách khi cần application-consistent snapshot.
+- Do not run `down -v`, `docker volume rm`, `prune`, or broad `chown` without authorization and backups.
+- Never allow two PostgreSQL processes to write to the same data directory.
+- If data must be moved, use integrity-checked copy/snapshot with explicit source → target mapping.
+- Avoid exposing raw secrets via command lines, logs, or `docker inspect` output.
+- Mark traffic state and record an event timeline to assist rollback debugging.
+- Stop writers properly when an application-consistent snapshot is needed.
 
-### 21.3. Sau thay đổi
+### 21.3. After the Change
 
-- Kiểm mounts thực từ `docker inspect` (volume names, bind Source, RW/RO).
-- Chạy healthchecks, SQL authentication assertions và HTTP business tests.
-- Đối chiếu file uploads/objects, sample IDs, versions, số bản ghi khi hữu ích.
-- Xác nhận queue/worker replay và jobs không bị chạy trùng ngoài dự kiến.
-- Ghi backup IDs, operator, timestamp, restore proof và thay đổi owner/resource.
-- Cập nhật manifest và alert nếu có dataset mới.
+- Verify actual mounts via `docker inspect` (volume names, bind `Source`, RW/RO).
+- Run healthchecks, SQL authentication assertions, and HTTP business tests.
+- Reconcile uploaded files/objects, sample IDs, versions, and record counts where useful.
+- Confirm queue/worker replay and that jobs do not duplicate unexpectedly.
+- Record backup IDs, operator, timestamp, restore proof, and owner/resource changes.
+- Update the manifest and alerts if new datasets were added.
 
-### 21.4. Một thứ tự phục hồi minh họa
+### 21.4. An Illustrative Recovery Order
 
 ~~~text
 Engine / network / IAM / secret and key access
@@ -1324,199 +1324,199 @@ Reconciliation DB records ↔ objects/events
 API + workers + healthchecks
                        │
                        ▼
-Ingress / traffic gradual enablement
+Ingress / gradual traffic enablement
                        │
                        ▼
 Post-restore monitoring + audit evidence
 ~~~
 
-Đây là ví dụ; business application khác có dependency graph khác. Không chạy migration ngẫu nhiên lên DB phục hồi nếu schema version và rollback plan chưa được xác minh.
+This is an example; different business applications have different dependency graphs. Do not run ad-hoc migrations on a restored DB if schema versions and rollback plans have not been verified.
 
-## 22. CI và automation: kiểm kê luôn cả dữ liệu test
+## 22. CI and Automation: Inventory Test Data Too
 
-### 22.1. Project name không tách mọi tài nguyên
+### 22.1. Project Name Does Not Isolate Every Resource
 
 ~~~bash
 docker compose -p inventory_ci_42 config --quiet
 docker compose -p inventory_ci_42 up -d --build --wait --wait-timeout 90
 ~~~
 
-`-p` thường giúp đặt tên riêng cho named volumes và networks. Nhưng nếu các jobs dùng chung host published port 8091, chúng vẫn conflict. Hai project cũng có thể vô tình dùng chung `./uploads` nếu bind source cùng workspace, external volume hoặc secret path.
+`-p` usually namespaces named volumes and networks. However, if jobs share host published port `8091`, they still conflict. Two projects can also accidentally share `./uploads` if they bind-mount the same workspace source, an external volume, or a secret path.
 
-Trong CI parallel, cần **workspace riêng hoặc override CI** với file upload và volumes/test data riêng, có quyền cleanup theo ownership, và tránh gắn production volume.
+In parallel CI, you need **separate workspaces or CI overrides** with isolated upload folders and volumes/test data, ownership-scoped cleanup permissions, and protection against attaching production volumes.
 
-### 22.2. Điều kiện sử dụng `down -v`
+### 22.2. Conditions for Using `down -v`
 
-Chỉ xem xét:
+Only consider:
 
 ~~~bash
 docker compose -p inventory_ci_42 down -v
 ~~~
 
-nếu đó là **job ephemeral được cô lập**, project/Engine/context đã xác minh, volume chỉ chứa fixture/test data và không có state dùng chung. Đối với dev/prod DB quan trọng, không dùng lệnh này chỉ vì pipeline vốn có bước cleanup như vậy.
+if it is an **isolated ephemeral job**, the project/Engine/context is verified, the volumes contain only fixture/test data, and there is no shared state. For important dev/prod DBs, never run this command merely because the pipeline happens to have a cleanup step.
 
-### 22.3. Chặn thay đổi mounts chưa kiểm kê
+### 22.3. Blocking Uninventoried Mount Changes
 
-Một guard CI có thể:
+A CI guard can:
 
-- So sánh `docker compose config --format json` trước/sau PR.
-- Flag mount mới, thay `source`, thêm `external: true`, đổi DB data path.
-- Yêu cầu owner/retention khi xuất hiện writable volume.
-- Yêu cầu xác nhận khi thêm biến cấu hình trỏ managed DB/bucket.
-- Chặn raw DB password ở Compose YAML và build context.
-- Kiểm backup job freshness và lịch restore drill.
-- Không cho `down -v` chạy trên context/namespace không phải CI.
+- Diff `docker compose config --format json` before and after a PR.
+- Flag new mounts, changed `source` paths, added `external: true`, or changed DB data paths.
+- Require owner/retention metadata whenever a writable volume appears.
+- Require confirmation when adding config variables pointing to a managed DB or bucket.
+- Block raw DB passwords in Compose YAML and the build context.
+- Check backup job freshness and restore drill schedules.
+- Prevent `down -v` from running on non-CI contexts/namespaces.
 
-Guard tự động **không thể** tự hiểu business meaning của dữ liệu hay external SaaS ngầm trong code; yêu cầu owner review vẫn cần thiết.
+Automated guards **cannot** understand the business meaning of data or hidden external SaaS calls in code; owner review remains required.
 
-### 22.4. Artifacts và logs của CI
+### 22.4. CI Artifacts and Logs
 
-Backup dump có thể chứa PII/secret-like data. Không upload backup artifact vào nơi công khai hoặc retention vô hạn. Dùng dữ liệu giả cho restore tests, encryption/ACL/retention phù hợp và lọc logs. Khi export inventory, in dataset references/metadata, không log raw secrets hoặc toàn bộ environment.
+Backup dumps may contain PII or secret-like data. Do not upload backup artifacts to public locations or with infinite retention. Use synthetic data for restore tests, apply appropriate encryption/ACL/retention, and filter logs. When exporting the inventory, print dataset references/metadata—never log raw secrets or the full environment.
 
-## 23. Troubleshooting: những lỗi phát sinh từ kiểm kê thiếu
+## 23. Troubleshooting: Errors Caused by Incomplete Inventorying
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng nên đọc |
+| Symptom | Possible Cause | Evidence to Inspect |
 | --- | --- | --- |
-| DB “trống” sau đổi project name | Compose dùng named volume mới | `docker volume ls`, `.Mounts.Name` |
-| Upload biến mất sau recreate | App đã ghi vào layer, không phải bind target | `.Mounts.Source`, host directory |
-| DB vẫn còn nhưng file references hỏng | Backup DB/files không cùng logical point | Reconciliation, object versions |
-| Không thấy volume khi filter label | External volume, project khác, label không tồn tại | Volume list/inspect không phụ thuộc một filter |
-| Bind source path khác dự kiến | Relative path/Compose merge/context khác | `docker compose config`, `.Mounts.Source` |
-| Docker Desktop không mở được Mountpoint | Volume thuộc Engine VM | `docker volume inspect`, Docker context |
-| Anonymous volume không còn được reattach | Không có stable name | Runtime `.Mounts`, chuyển sang named volume |
-| DB healthy nhưng SQL auth fail | `pg_isready` chưa kiểm credentials/schema | Authenticated `psql`, DB logs |
-| Raw tar DB không restore được | Backup không application-consistent | Backup method, PostgreSQL WAL/control logs |
-| Custom dump file có nhưng restore fail | Global roles/extensions/permissions/version hoặc dump lỗi | `pg_restore` logs, isolated drill |
-| Backup local mất cùng host | Shared disk failure domain | Off-host encrypted copy |
-| External object store không có backup | Chỉ backup Compose volumes | Provider owner/retention/export |
-| SaaS dữ liệu thiếu trong manifest | Không phỏng vấn app/provider owner | External dependency register |
-| Secret file đổi nhưng DB login fail | PostgreSQL role password không tự đổi theo file | DB-specific role rotation |
-| CI jobs làm bẩn data nhau | Chung bind path, global volume hoặc context | Project/path mapping |
-| `down -v` gây mất DB | Xóa named volume project | Audit lệnh, restore artifact |
-| RPO/RTO không đạt | Backup interval/quyền/restore time chưa đúng | Job history, timed restore drill |
-| Có data dump nhưng mất KMS key | Key lifecycle thiếu | Key reference, recovery procedure |
-| Restore SQL pass nhưng app fail | Thiếu uploads/config/queue/external integrations | HTTP/business tests, dependency map |
+| DB “empty” after project name change | Compose using a new named volume | `docker volume ls`, `.Mounts.Name` |
+| Uploads vanish after recreate | App wrote to writable layer instead of bind target | `.Mounts.Source`, host directory |
+| DB intact but file references broken | DB and file backups taken at different logical points | Reconciliation, object versions |
+| Volume missing from label filter | External volume, different project, or missing label | Volume list/inspect without relying on one filter |
+| Bind source path differs from expectation | Relative path, Compose merge, or different context | `docker compose config`, `.Mounts.Source` |
+| Cannot open Mountpoint on Docker Desktop | Volume resides inside Engine VM | `docker volume inspect`, Docker context |
+| Anonymous volume not reattached | No stable name | Runtime `.Mounts`; switch to named volume |
+| DB healthy but SQL auth fails | `pg_isready` did not verify credentials/schema | Authenticated `psql`, DB logs |
+| Raw tar of DB cannot be restored | Backup not application-consistent | Backup method, PostgreSQL WAL/control logs |
+| Custom dump exists but restore fails | Global roles/extensions/permissions/version or corrupt dump | `pg_restore` logs, isolated drill |
+| Local backup lost with host | Shared disk failure domain | Off-host encrypted copy |
+| External object store lacks backup | Backed up only Compose volumes | Provider owner/retention/export |
+| SaaS data missing from manifest | Did not interview app/provider owner | External dependency register |
+| Secret file changed but DB login fails | PostgreSQL role password does not auto-update from file | DB-specific role rotation |
+| CI jobs corrupt each other's data | Shared bind path, global volume, or context | Project/path mapping |
+| `down -v` caused DB loss | Deleted project named volumes | Command audit, restore artifact |
+| RPO/RTO missed | Backup interval, permissions, or restore time misaligned | Job history, timed restore drill |
+| Have data dump but lost KMS key | Missing key lifecycle | Key reference, recovery procedure |
+| SQL restore passes but app fails | Missing uploads/config/queue/external integrations | HTTP/business tests, dependency map |
 
-### Chuỗi chẩn đoán an toàn
+### Safe Diagnostic Sequence
 
 ~~~text
-1. Dataset nào bị thiếu hoặc không dùng được?
+1. Which dataset is missing or unusable?
                   │
                   ▼
-2. Named/anonymous/external volume, bind, layer, tmpfs hay SaaS?
+2. Named/anonymous/external volume, bind, layer, tmpfs, or SaaS?
                   │
                   ▼
-3. Docker context, project, -f model và actual mounts
+3. Docker context, project, -f model, and actual mounts
                   │
                   ▼
-4. Kiểm physical source, owner, writer, consistency
+4. Check physical source, owner, writers, consistency
                   │
                   ▼
-5. Kiểm backup artifact, mốc thời gian, checksum và key
+5. Check backup artifact, timestamp, checksum, and keys
                   │
                   ▼
-6. Restore vào isolated target; SQL/file/object tests
+6. Restore to isolated target; SQL/file/object tests
                   │
                   ▼
-7. RCA + cập nhật manifest và runbook
+7. RCA + update manifest and runbook
 ~~~
 
-Không cố reattach một PostgreSQL volume chưa rõ nguồn vào hai DB writers để “xem thử có data hay không”.
+Do not attempt to reattach a PostgreSQL volume of unknown origin to two DB writers to “test whether data is there.”
 
-## 24. Checklist hoàn thành kiểm kê
+## 24. Inventory Completion Checklist
 
-| Câu hỏi | Bằng chứng đạt |
+| Question | Passing Evidence |
 | --- | --- |
-| Đúng Compose context/project/file list? | Ghi rõ trong manifest |
-| Đã đọc effective Compose model? | `config` có version/metadata |
-| Đã đối chiếu runtime mounts? | `docker container inspect .Mounts` |
-| Named volume ghi actual name? | Có; không chỉ logical key |
-| Anonymous volumes/Dockerfile VOLUME được rà soát? | Có |
-| External volume có owner và driver? | Có |
-| Bind sources được resolve theo host/Engine? | Có |
-| Phân biệt bind file/dir, RO/RW? | Có |
-| Có dữ liệu nằm trong writable layer? | Nếu có phải có kế hoạch chuyển |
-| tmpfs/cache có tái tạo được? | App owner xác nhận |
-| Có dữ liệu ở managed DB/bucket/queue/SaaS? | Có external register |
-| Dữ liệu nào là source of truth? | Có ghi rõ |
-| Secrets/keys có recovery owner? | Có, không ghi raw value |
-| App config/image/schema version được quản lý? | Có |
-| Data class/retention/PII được duyệt? | Có |
-| Database backup có consistency đúng? | Có tool/phương pháp phù hợp |
-| File uploads có phối hợp DB references? | Có manifest/checkpoint/reconcile |
-| RPO/RTO đã được business owner xác nhận? | Có |
-| Bản sao quan trọng ở failure domain khác? | Có |
-| Backup encryption/ACL/retention? | Có |
-| Backup freshness/alerts được theo dõi? | Có |
-| Restore drill độc lập có log/assertions? | Có |
-| Quyền restore và key access được diễn tập? | Có |
-| Cleanup CI không đụng production volume? | Có |
-| Data inventory có version và owner ký xác nhận? | Có |
+| Correct Compose context/project/file list? | Explicitly recorded in manifest |
+| Effective Compose model reviewed? | `config` with version/metadata |
+| Cross-checked runtime mounts? | `docker container inspect .Mounts` |
+| Actual name recorded for named volumes? | Yes; not just logical key |
+| Anonymous volumes / Dockerfile `VOLUME` audited? | Yes |
+| External volumes have owner and driver? | Yes |
+| Bind sources resolved per host/Engine? | Yes |
+| Distinguished bind file/dir and RO/RW? | Yes |
+| Any data written to container writable layer? | If yes, migration plan exists |
+| `tmpfs`/cache confirmed reconstructible? | Confirmed by app owner |
+| Any data in managed DB/bucket/queue/SaaS? | External register exists |
+| Which data is the source of truth? | Explicitly recorded |
+| Secrets/keys have a recovery owner? | Yes, without raw values |
+| App config/image/schema versions managed? | Yes |
+| Data class/retention/PII approved? | Yes |
+| Database backup has proper consistency? | Appropriate tool/method used |
+| File uploads coordinated with DB references? | Manifest/checkpoint/reconciliation exists |
+| RPO/RTO confirmed by business owner? | Yes |
+| Critical copies stored in separate failure domain? | Yes |
+| Backup encryption/ACL/retention in place? | Yes |
+| Backup freshness/alerts monitored? | Yes |
+| Independent restore drill has logs/assertions? | Yes |
+| Restore permissions and key access rehearsed? | Yes |
+| CI cleanup never touches production volumes? | Yes |
+| Data inventory versioned and signed off by owner? | Yes |
 
-## 25. Câu hỏi tự kiểm tra và bài tập thực hành
+## 25. Self-Check Questions and Practical Exercises
 
-**Bài 1 — Phạm vi.** Vì sao backup mọi Docker named volumes chưa chắc đủ để khôi phục ứng dụng có uploads và object storage ngoài Compose?
+**Exercise 1 — Scope.** Why is backing up all Docker named volumes not necessarily enough to recover an application that has uploads and object storage outside Compose?
 
-**Bài 2 — Phân loại.** So sánh named, anonymous, external volume, bind, tmpfs và writable layer về persistence, ownership, reattach và xóa dữ liệu.
+**Exercise 2 — Classification.** Compare named, anonymous, external volumes, bind mounts, `tmpfs`, and writable layers in terms of persistence, ownership, reattachment, and data deletion.
 
-**Bài 3 — Tên resource.** `pg_data` trong YAML khác gì với `inventory_data_lab_pg_data` ở Docker Engine? Đổi `-p` ảnh hưởng gì?
+**Exercise 3 — Resource Names.** How does `pg_data` in YAML differ from `inventory_data_lab_pg_data` in Docker Engine? What does changing `-p` affect?
 
-**Bài 4 — Anonymous.** Một image có `VOLUME /var/lib/work` nhưng Compose không khai báo mount. Tại sao data có thể nằm ngoài writable layer và cách inspect thế nào?
+**Exercise 4 — Anonymous.** An image defines `VOLUME /var/lib/work`, but Compose declares no mount. Why can data live outside the writable layer, and how do you inspect it?
 
-**Bài 5 — Bind path.** Nếu Docker context là remote, thư mục `./uploads` thực sự ở đâu? Làm sao đối chiếu với `.Mounts.Source`?
+**Exercise 5 — Bind Paths.** If the Docker context is remote, where does `./uploads` actually reside? How do you verify it against `.Mounts.Source`?
 
-**Bài 6 — Config.** Vì sao một bind file read-only có thể được khôi phục qua Git, còn file upload người dùng thường cần backup dữ liệu riêng?
+**Exercise 6 — Configs.** Why can a read-only bind file be recovered via Git, whereas user upload files usually require separate data backups?
 
-**Bài 7 — tmpfs.** Vì sao `/tmp` sau recreate mất dữ liệu? Nêu ngoại lệ khi file tạm chứa state chưa commit, không thể bỏ được.
+**Exercise 7 — `tmpfs`.** Why does `/tmp` lose data after a recreate? Name an exception where a temp file holds uncommitted state that cannot be discarded.
 
-**Bài 8 — Secrets.** Inventory nên ghi thông tin gì về KMS key/DB password mà không làm lộ giá trị?
+**Exercise 8 — Secrets.** What information should the inventory record about KMS keys or DB passwords without exposing values?
 
-**Bài 9 — External.** Liệt kê các trường cần ghi cho bucket, managed DB và queue bên ngoài Compose.
+**Exercise 9 — External.** List the fields that should be recorded for a bucket, managed DB, and queue outside Compose.
 
-**Bài 10 — Shared responsibility.** Provider nói “backup enabled” đã đủ chưa? Hãy hỏi về quyền restore, retention, PITR, cross-region, data export và drill.
+**Exercise 10 — Shared Responsibility.** Is a provider saying “backup enabled” sufficient? Ask about restore permissions, retention, PITR, cross-region, data export, and drills.
 
-**Bài 11 — RPO/RTO.** Giải thích RPO 15 phút và RTO 2 giờ bằng kịch bản mất Docker host. Vì sao dump hàng ngày chưa đạt RPO 15 phút?
+**Exercise 11 — RPO/RTO.** Explain a 15-minute RPO and 2-hour RTO using a Docker host loss scenario. Why does a daily dump fail a 15-minute RPO?
 
-**Bài 12 — Tạo lab.** Chuẩn bị file Compose, API, config/secret, chạy `up --wait` và quan sát DB/API healthcheck.
+**Exercise 12 — Build the Lab.** Prepare the Compose file, API, config/secret, run `up --wait`, and observe the DB/API healthchecks.
 
-**Bài 13 — Upload.** Ghi `order-001.txt` qua HTTP rồi xác minh file trên host. Bằng chứng này nói gì về bind source?
+**Exercise 13 — Uploads.** Write `order-001.txt` via HTTP and verify the file on the host. What does this evidence prove about the bind source?
 
-**Bài 14 — SQL marker.** Chạy `db-client`, kiểm marker `retained` và named volume đang được gắn vào DB.
+**Exercise 14 — SQL Marker.** Run `db-client`, verify the `retained` marker, and check the named volume attached to `db`.
 
-**Bài 15 — Scratch.** Tạo scratch marker rồi recreate API. So sánh kết quả `/status` với file upload.
+**Exercise 15 — Scratch.** Create the scratch marker, then recreate `api`. Compare `/status` output with the uploaded file.
 
-**Bài 16 — DB recreate.** Recreate PostgreSQL và xác minh marker vẫn còn. Vì sao đây là persistence test, không phải backup test?
+**Exercise 16 — DB Recreate.** Recreate PostgreSQL and verify the marker remains. Why is this a persistence test and not a backup test?
 
-**Bài 17 — Runtime inspect.** Lấy `.Mounts` của API/DB, ghi Type/Name/Source/Destination/RW và đối chiếu với Compose model.
+**Exercise 17 — Runtime Inspect.** Capture `.Mounts` for API/DB, note Type/Name/Source/Destination/RW, and compare with the Compose model.
 
-**Bài 18 — Model parser.** Chạy `inventory_model.py`, liệt kê những nguồn dữ liệu mà script không phát hiện được.
+**Exercise 18 — Model Parser.** Run `inventory_model.py` and list the data sources the script cannot detect.
 
-**Bài 19 — Logical backup.** Chạy `pg-backup` tạo file custom format. So sánh với raw tar của live PGDATA.
+**Exercise 19 — Logical Backup.** Run `pg-backup` to create a custom-format file. Compare it with a raw `tar` of live PGDATA.
 
-**Bài 20 — PowerShell.** Vì sao nên tránh redirect binary stdout của `pg_dump -Fc` qua `>` trong PowerShell 5.1? Lab dùng `pg_dump -f` như thế nào?
+**Exercise 20 — PowerShell.** Why should you avoid redirecting binary stdout from `pg_dump -Fc` via `>` in PowerShell 5.1? How does the lab use `pg_dump -f` instead?
 
-**Bài 21 — Restore test.** Thiết kế isolated DB restore với `pg_restore`, SQL assertions và kiểm role/extension/schema; tại sao file size/checksum chưa đủ?
+**Exercise 21 — Restore Test.** Design an isolated DB restore with `pg_restore`, SQL assertions, and role/extension/schema checks; why are file size and checksums insufficient?
 
-**Bài 22 — Cross-system consistency.** Một DB row chứa object key của một file cloud. Thiết kế cách dùng object version, checkpoint và reconciliation sau restore.
+**Exercise 22 — Cross-System Consistency.** A DB row contains the object key of a cloud file. Design how to use object versions, checkpoints, and post-restore reconciliation.
 
-**Bài 23 — CI.** Hai jobs có project name khác nhưng cùng bind source `./uploads`. Khi nào chúng vẫn ghi đè dữ liệu nhau?
+**Exercise 23 — CI.** Two jobs have different project names but share bind source `./uploads`. When will they still overwrite each other's data?
 
-**Bài 24 — Cleanup.** Phân tích tác động `down -v` lên named, anonymous, external volumes và bind paths. Vì sao không dùng nó để chữa lỗi DNS?
+**Exercise 24 — Cleanup.** Analyze the impact of `down -v` on named, anonymous, external volumes, and bind paths. Why should it not be used to fix DNS errors?
 
-**Bài 25 — Host disaster.** DB volume, bind uploads và local dump cùng trên một ổ. Cần thêm biện pháp nào để sống sót khi ổ đó mất?
+**Exercise 25 — Host Disaster.** The DB volume, upload bind, and local dump sit on the same disk. What additional measures are needed to survive losing that disk?
 
-**Bài 26 — External register.** Viết ba dòng inventory cho managed DB, object bucket và queue với owner, resource ID, backup/export, RPO/RTO và restore proof.
+**Exercise 26 — External Register.** Write three inventory rows for a managed DB, object bucket, and queue with owner, resource ID, backup/export, RPO/RTO, and restore proof.
 
-**Bài 27 — Writable layer.** Phát hiện app đang ghi `/app/state.json` vào container layer. Hãy đề xuất migration sang persistent store và phép test recreate.
+**Exercise 27 — Writable Layer.** You discover an app writing `/app/state.json` to the container layer. Propose a migration to a persistent store and a recreate test.
 
-**Bài 28 — Runbook.** Lập checklist trước nâng PostgreSQL major version hoặc chuyển Docker Engine, bao gồm mounts, volume name, PGDATA, secrets, backup/restore và rollback.
+**Exercise 28 — Runbook.** Build a checklist before upgrading a PostgreSQL major version or moving Docker Engines, including mounts, volume names, PGDATA, secrets, backup/restore, and rollback.
 
-**Bài 29 — Security.** Vì sao không ghi raw credentials, PII hay full environment dump vào data inventory/logs của CI?
+**Exercise 29 — Security.** Why should raw credentials, PII, or full environment dumps never be written into the data inventory or CI logs?
 
-**Bài 30 — Ký xác nhận.** Ai cần review inventory trước production: app owner, DBA, storage, security, compliance, SRE? Mỗi bên xác nhận điều gì?
+**Exercise 30 — Sign-off.** Who needs to review the inventory before production: app owner, DBA, storage, security, compliance, SRE? What does each party confirm?
 
-**Tiêu chí hoàn thành:** Bạn có thể lập inventory từ **Compose model + runtime mounts + external dependency review**, phân biệt data **giữ/tái tạo**, nêu owner và RPO/RTO/consistency, thực hiện demo persistence của DB/Uploads và tính ephemeral của tmpfs, đồng thời hiểu vì sao **restore drill có business assertions** mới là bằng chứng cuối của phương án backup.
+**Completion criteria:** You can build an inventory from **Compose model + runtime mounts + external dependency review**, distinguish data to **preserve vs. reconstruct**, specify owners and RPO/RTO/consistency, demonstrate DB/upload persistence and `tmpfs` ephemerality, and understand why a **restore drill with business assertions** is the ultimate proof of a backup strategy.
 
-## Kết luận
+## Conclusion
 
-Kiểm kê dữ liệu là bước đầu tiên để sao lưu và phục hồi ứng dụng Docker Compose một cách đáng tin cậy. **Named volume** giữ PostgreSQL qua container recreate nhưng không tự tạo offsite backup; **bind mount** đưa uploads/config ra một host path phải được xác minh; **tmpfs** và writable layer có vòng đời khác; trong khi managed database, object storage, queue, SaaS và secret manager có thể chứa state quan trọng **không xuất hiện trong danh sách Docker volumes**. Bản kiểm kê phải ghép dữ liệu từ `docker compose config`, runtime `docker inspect`, host paths và xác nhận của owner, rồi ghi rõ nguồn sự thật, backup method/consistency, RPO/RTO, retention, encryption key references và restore proof. **Một tệp dump nằm cùng host không phải DR đầy đủ; một raw copy DB đang ghi không bảo đảm nhất quán; một volume còn sau recreate không chứng minh có thể phục hồi khi host chết.** Bảo vệ dữ liệu thành công khi đã biết chính xác thứ cần giữ, ai chịu trách nhiệm và có thể khôi phục/đối chiếu nghiệp vụ trong môi trường cô lập.
+Data inventorying is the first step toward reliably backing up and recovering a Docker Compose application. **Named volumes** preserve PostgreSQL across container recreation but do not automatically create offsite backups; **bind mounts** place uploads/configs on a host path that must be verified; **`tmpfs`** and writable layers have different lifecycles; meanwhile, managed databases, object storage, queues, SaaS, and secret managers may hold critical state **that never appears in the Docker volume list**. An inventory must combine data from `docker compose config`, runtime `docker inspect`, host paths, and owner confirmation, clearly recording the source of truth, backup method/consistency, RPO/RTO, retention, encryption key references, and restore proof. **A dump file on the same host is not full DR; a raw copy of a writing DB does not guarantee consistency; a volume surviving recreate does not prove recovery when the host dies.** Data protection succeeds when you know exactly what must be kept, who is accountable, and that you can restore and reconcile business state in an isolated environment.

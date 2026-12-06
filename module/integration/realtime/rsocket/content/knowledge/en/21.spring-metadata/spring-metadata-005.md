@@ -1,30 +1,30 @@
-# Phân biệt route của Spring với địa chỉ HTTP và header HTTP
+# Distinguishing Spring Routes from HTTP Addresses and HTTP Headers
 
-Khi làm việc với Spring RSocket, các khái niệm **route**, **địa chỉ HTTP** và **HTTP header** dễ bị nhầm lẫn vì chúng đều có thể xuất hiện trong lúc client kết nối tới server. Tuy nhiên, chúng thuộc những tầng khác nhau:
+When working with Spring RSocket, the concepts of **route**, **HTTP address**, and **HTTP header** are easily confused because all of them can appear when a client connects to a server. However, they belong to different layers:
 
-- **RSocket route** là metadata trong một request RSocket, dùng để chọn handler như `@MessageMapping("orders.find")`.
-- **Địa chỉ HTTP/WebSocket** xác định nơi client thực hiện HTTP handshake để mở WebSocket, ví dụ `ws://api.example.com:8080/rsocket`.
-- **HTTP header** là thông tin của HTTP request/handshake, ví dụ `Origin`, `Cookie` hoặc `Authorization` được gửi trong lúc nâng cấp kết nối.
+- **RSocket route** is metadata inside an RSocket request used to select a handler such as `@MessageMapping("orders.find")`.
+- **HTTP/WebSocket address** identifies where the client performs the HTTP handshake to open a WebSocket, such as `ws://api.example.com:8080/rsocket`.
+- **HTTP header** is information in the HTTP request/handshake, such as `Origin`, `Cookie`, or `Authorization` sent during connection upgrade.
 
-RSocket qua WebSocket sử dụng HTTP ở bước mở kết nối. Sau khi handshake hoàn tất, dữ liệu RSocket được truyền trong các frame WebSocket. Route và metadata của từng tương tác RSocket nằm trong payload/frame theo giao thức RSocket; chúng không phải URL path hay HTTP header của handshake.
+RSocket over WebSocket uses HTTP at the connection-opening step. Once the handshake completes, RSocket data is transmitted inside WebSocket frames. The route and metadata of each RSocket interaction reside inside payloads/frames according to the RSocket protocol; they are not URL paths or handshake HTTP headers.
 
-## 1. Ba khái niệm thuộc ba tầng khác nhau
+## 1. Three Concepts Belonging to Three Different Layers
 
-| Thành phần | Ví dụ | Tầng giao tiếp | Dùng để làm gì? |
+| Component | Example | Communication layer | What is it used for? |
 |---|---|---|---|
-| HTTP/WebSocket URL | `wss://api.example.com/rsocket` | HTTP và WebSocket handshake | Xác định host, port, scheme và endpoint mở WebSocket |
-| WebSocket mapping path | `/rsocket` | HTTP/WebSocket handshake phía server | Chọn endpoint WebSocket mà Spring RSocket server đăng ký |
-| RSocket route | `orders.find` | Metadata của request RSocket | Chọn method `@MessageMapping` xử lý tương tác |
-| HTTP header | `Origin`, `Cookie`, `Authorization` | HTTP handshake | Cung cấp thông tin cho proxy, web server hoặc chính sách bảo mật handshake |
-| RSocket metadata | `correlationId`, token, tenant context | SETUP hoặc payload của tương tác RSocket | Truyền ngữ cảnh cấp kết nối hoặc cấp request cho peer RSocket |
+| HTTP/WebSocket URL | `wss://api.example.com/rsocket` | HTTP and WebSocket handshake | Identifies host, port, scheme, and endpoint to open WebSocket |
+| WebSocket mapping path | `/rsocket` | Server-side HTTP/WebSocket handshake | Selects the WebSocket endpoint registered by the Spring RSocket server |
+| RSocket route | `orders.find` | RSocket request metadata | Selects the `@MessageMapping` method to handle the interaction |
+| HTTP header | `Origin`, `Cookie`, `Authorization` | HTTP handshake | Provides information for proxies, web servers, or handshake security policies |
+| RSocket metadata | `correlationId`, token, tenant context | RSocket `SETUP` or interaction payload | Carries connection-level or request-level context to the RSocket peer |
 
-Một URL có thể chứa path `/rsocket`, nhưng route của request vẫn có thể là `orders.find`. Hai chuỗi này không cần giống nhau và không thay thế cho nhau.
+A URL may contain the path `/rsocket`, yet the request's route can still be `orders.find`. These two strings do not need to match and cannot substitute for each other.
 
-## 2. RSocket route là metadata định tuyến request
+## 2. RSocket Route Is Request-Routing Metadata
 
-Trong Spring RSocket, route thường được biểu diễn bằng routing metadata. Client sử dụng `RSocketRequester.route(...)` để chỉ định route. Spring đưa route vào metadata của payload, sau đó server dùng route để tìm method có `@MessageMapping` tương ứng.
+In Spring RSocket, a route is typically represented as routing metadata. The client uses `RSocketRequester.route(...)` to specify the route. Spring places the route into the payload's metadata, and the server uses the route to find the matching `@MessageMapping` method.
 
-Ví dụ handler:
+Handler example:
 
 ```java
 @Controller
@@ -37,7 +37,7 @@ public class OrderController {
 }
 ```
 
-Client gửi request:
+Client sends a request:
 
 ```java
 Mono<OrderView> response = requester
@@ -46,18 +46,18 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ```
 
-Ở đây:
+Here:
 
-- `orders.find` là route RSocket, không phải địa chỉ mạng.
-- `@MessageMapping("orders.find")` đăng ký handler cho route đó.
-- `FindOrderRequest` được encode thành data của payload.
-- `retrieveMono(OrderView.class)` nhận một payload phản hồi và decode thành `OrderView`.
+- `orders.find` is an RSocket route, not a network address.
+- `@MessageMapping("orders.find")` registers a handler for that route.
+- `FindOrderRequest` is encoded into the payload's data.
+- `retrieveMono(OrderView.class)` receives a response payload and decodes it into `OrderView`.
 
-Route không chứa `http://`, `https://`, hostname hoặc port. Nó cũng không tự xác thực hay cấp quyền cho caller; server vẫn phải kiểm tra danh tính và quyền truy cập riêng.
+A route does not contain `http://`, `https://`, a hostname, or a port. Nor does it authenticate or authorize the caller on its own; the server must still verify identity and access permissions separately.
 
-### Route có thể có biến
+### Routes can contain variables
 
-Spring cho phép dùng route pattern để trích xuất một phần route thành biến:
+Spring supports route patterns to extract parts of a route into variables:
 
 ```java
 @MessageMapping("orders.{orderId}.cancel")
@@ -68,25 +68,25 @@ public Mono<CancelResult> cancel(
 }
 ```
 
-Client có thể xây dựng route phù hợp, ví dụ `orders.ORD-1001.cancel`. `@DestinationVariable` lấy `orderId` từ route pattern. Đây vẫn là routing metadata của RSocket, không phải path variable trong URL HTTP như `@PathVariable` của Spring MVC.
+The client can construct the corresponding route, such as `orders.ORD-1001.cancel`. `@DestinationVariable` extracts `orderId` from the route pattern. This is still RSocket routing metadata, not an HTTP URL path variable like Spring MVC's `@PathVariable`.
 
-## 3. Địa chỉ HTTP và WebSocket mapping path
+## 3. HTTP Address and WebSocket Mapping Path
 
-Khi chọn transport WebSocket, client cần mở WebSocket tới một endpoint HTTP. Ví dụ:
+When choosing the WebSocket transport, the client must open a WebSocket to an HTTP endpoint. For example:
 
 ```text
 ws://localhost:8080/rsocket
 wss://api.example.com/rsocket
 ```
 
-Các thành phần của URL:
+Components of the URL:
 
-- `ws` hoặc `wss`: WebSocket thường hoặc WebSocket được bảo vệ bằng TLS.
-- `localhost` hoặc `api.example.com`: host mà client có thể truy cập.
-- `8080` hoặc `443`: port tiếp nhận handshake.
-- `/rsocket`: HTTP path được server ánh xạ tới RSocket WebSocket endpoint.
+- `ws` or `wss`: plain WebSocket or WebSocket protected with TLS.
+- `localhost` or `api.example.com`: host reachable by the client.
+- `8080` or `443`: port accepting the handshake.
+- `/rsocket`: HTTP path mapped by the server to the RSocket WebSocket endpoint.
 
-Spring Boot có thể cấu hình WebSocket transport như sau:
+Spring Boot can configure the WebSocket transport as follows:
 
 ```yaml
 server:
@@ -100,7 +100,7 @@ spring:
       mapping-path: /rsocket
 ```
 
-Client kết nối tới đúng endpoint:
+The client connects to the matching endpoint:
 
 ```java
 URI endpoint = URI.create("ws://localhost:8080/rsocket");
@@ -109,33 +109,33 @@ Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .websocket(endpoint);
 ```
 
-Sau khi WebSocket handshake thành công và RSocket setup hoàn tất, client có thể gửi nhiều request trên kết nối đó. Mỗi request có thể dùng một route khác nhau, ví dụ `orders.find`, `orders.create` hoặc `inventory.watch`, trong khi URL kết nối vẫn giữ nguyên `/rsocket`.
+After the WebSocket handshake succeeds and RSocket setup completes, the client can send many requests over that connection. Each request can use a different route, such as `orders.find`, `orders.create`, or `inventory.watch`, while the connection URL remains `/rsocket`.
 
-### TCP không có HTTP URL hoặc WebSocket path
+### TCP has no HTTP URL or WebSocket path
 
-Với RSocket qua TCP, client kết nối trực tiếp bằng host và port:
+For RSocket over TCP, the client connects directly by host and port:
 
 ```java
 Mono<RSocketRequester> requesterMono = RSocketRequester.builder()
     .tcp("rsocket-service", 7000);
 ```
 
-TCP không thực hiện HTTP handshake, do đó không có HTTP path `/rsocket` hoặc HTTP header. RSocket route vẫn được dùng trong các request sau khi kết nối được thiết lập.
+TCP does not perform an HTTP handshake, so there is no `/rsocket` HTTP path or HTTP headers. RSocket routes are still used in requests after the connection is established.
 
-## 4. So sánh route RSocket với HTTP endpoint của Spring MVC
+## 4. Comparing RSocket Routes with Spring MVC HTTP Endpoints
 
-Một ứng dụng có thể cung cấp cả REST API và RSocket API, nhưng hai kiểu endpoint có cơ chế định tuyến riêng.
+An application can expose both a REST API and an RSocket API, but the two endpoint types have separate routing mechanisms.
 
 | Spring MVC/WebFlux | Spring RSocket |
 |---|---|
 | `@GetMapping("/orders/{id}")` | `@MessageMapping("orders.find")` |
-| Địa chỉ gồm scheme, host, port và path HTTP | Kết nối tới transport endpoint; route nằm trong metadata RSocket |
-| Path variable lấy từ URL | `@DestinationVariable` lấy từ route pattern |
-| HTTP body được bind bằng `@RequestBody` | Data của payload được bind bằng `@Payload` |
-| HTTP headers được bind bằng `@RequestHeader` | Metadata đã trích xuất được bind bằng `@Header` |
-| Response là HTTP response | Response là payload hoặc stream RSocket |
+| Address includes HTTP scheme, host, port, and path | Connects to transport endpoint; route lives in RSocket metadata |
+| Path variable extracted from URL | `@DestinationVariable` extracted from route pattern |
+| HTTP body bound with `@RequestBody` | Payload data bound with `@Payload` |
+| HTTP headers bound with `@RequestHeader` | Extracted metadata bound with `@Header` |
+| Response is an HTTP response | Response is an RSocket payload or stream |
 
-Ví dụ hai API có thể phục vụ cùng một nghiệp vụ:
+Example of two APIs serving the same business domain:
 
 ```java
 @RestController
@@ -158,37 +158,37 @@ class OrderRSocketController {
 }
 ```
 
-HTTP client gọi URL như `GET https://api.example.com/api/orders/ORD-1001`. RSocket client kết nối một lần tới endpoint transport, sau đó gửi route `orders.find` cùng data chứa `orderId`. URL HTTP và route RSocket có thể được thiết kế độc lập.
+An HTTP client calls a URL like `GET https://api.example.com/api/orders/ORD-1001`. An RSocket client connects once to the transport endpoint, then sends route `orders.find` with data containing `orderId`. The HTTP URL and RSocket route can be designed independently.
 
-## 5. HTTP header được gửi ở bước handshake
+## 5. HTTP Headers Are Sent During the Handshake
 
-Khi mở WebSocket, client bắt đầu bằng một HTTP request có các header phục vụ quá trình handshake. Một số header thường gặp:
+When opening a WebSocket, the client begins with an HTTP request carrying handshake headers. Common headers include:
 
-| HTTP header | Ý nghĩa trong handshake |
+| HTTP header | Meaning in handshake |
 |---|---|
-| `Host` | Host mà client yêu cầu kết nối |
-| `Upgrade: websocket` | Yêu cầu nâng cấp kết nối lên WebSocket |
-| `Connection: Upgrade` | Báo hiệu quá trình upgrade |
-| `Sec-WebSocket-Key` | Giá trị dùng trong WebSocket handshake |
-| `Sec-WebSocket-Version` | Phiên bản WebSocket client sử dụng |
-| `Origin` | Nguồn trang khởi tạo kết nối, thường được dùng trong chính sách kiểm tra origin |
-| `Cookie` | Cookie của domain nếu client gửi và chính sách cho phép |
-| `Authorization` | Thông tin xác thực nếu client/proxy/server hỗ trợ trong handshake |
+| `Host` | Target host the client requests to connect to |
+| `Upgrade: websocket` | Requests upgrading the connection to WebSocket |
+| `Connection: Upgrade` | Signals the upgrade process |
+| `Sec-WebSocket-Key` | Value used in the WebSocket handshake |
+| `Sec-WebSocket-Version` | WebSocket version used by the client |
+| `Origin` | Page origin initiating the connection, often used in origin validation policies |
+| `Cookie` | Domain cookies if sent by the client and permitted by policy |
+| `Authorization` | Authentication credentials if supported by client/proxy/server during handshake |
 
-Sau khi server trả về phản hồi upgrade thành công, kết nối chuyển sang WebSocket. Các message RSocket tiếp theo được gửi dưới dạng frame WebSocket chứa frame RSocket. HTTP header của handshake không tự động được gắn vào từng request RSocket.
+Once the server returns a successful upgrade response, the connection switches to WebSocket. Subsequent RSocket messages are sent as WebSocket frames containing RSocket frames. Handshake HTTP headers are not automatically attached to every RSocket request.
 
-Điều này có nghĩa là `@Header("Authorization")` trong một `@MessageMapping` không mặc nhiên đọc được HTTP header `Authorization` đã dùng để mở WebSocket. Muốn nhận metadata ở handler RSocket, client phải gửi metadata theo định dạng RSocket và server phải trích xuất nó.
+This means `@Header("Authorization")` in an `@MessageMapping` does not by default read the HTTP `Authorization` header that was used to open the WebSocket. To receive metadata in an RSocket handler, the client must send metadata in RSocket format and the server must extract it.
 
-## 6. RSocket metadata không phải HTTP header
+## 6. RSocket Metadata Is Not an HTTP Header
 
-RSocket metadata được truyền cùng frame RSocket. Có hai phạm vi thường gặp:
+RSocket metadata is carried inside RSocket frames. There are two common scopes:
 
-- **Setup metadata**: được gửi trong frame `SETUP`, dùng cho ngữ cảnh ban đầu của kết nối như thông tin xác thực hoặc capability của peer.
-- **Request metadata**: được gửi cùng một request cụ thể, dùng cho route, correlation ID, tenant context hoặc dữ liệu điều khiển của request.
+- **Setup metadata**: sent in the `SETUP` frame, used for initial connection context such as credentials or peer capabilities.
+- **Request metadata**: sent with a specific request, used for route, correlation ID, tenant context, or request control data.
 
-Một request RSocket có thể có data và metadata. Routing metadata thường nằm trong composite metadata với MIME type routing đã biết. Khi client gọi `route("orders.find")`, Spring tự tạo phần routing metadata phù hợp; không cần tự thêm route thành HTTP header.
+An RSocket request can carry both data and metadata. Routing metadata usually resides in composite metadata with the well-known routing MIME type. When the client calls `route("orders.find")`, Spring automatically creates the appropriate routing metadata; there is no need to add the route as an HTTP header.
 
-Ví dụ gửi metadata tùy chỉnh ở cấp request:
+Example sending request-level custom metadata:
 
 ```java
 Mono<OrderView> response = requester
@@ -198,7 +198,7 @@ Mono<OrderView> response = requester
     .retrieveMono(OrderView.class);
 ```
 
-Ở phía server, để tham số `@Header("correlationId")` nhận được giá trị trên, `RSocketStrategies` cần có `MetadataExtractor` ánh xạ MIME type `text/plain` thành tên header `correlationId`:
+On the server side, for `@Header("correlationId")` to receive that value, `RSocketStrategies` needs a `MetadataExtractor` mapping the `text/plain` MIME type to the `correlationId` header name:
 
 ```java
 @Bean
@@ -217,7 +217,7 @@ RSocketStrategies rSocketStrategies() {
 }
 ```
 
-Handler nhận metadata đã trích xuất:
+The handler receives the extracted metadata:
 
 ```java
 @MessageMapping("orders.find")
@@ -230,44 +230,44 @@ Mono<OrderView> find(
 }
 ```
 
-Trong ví dụ, `correlationId` là Spring message header được tạo từ RSocket metadata. Nó không phải HTTP header của WebSocket handshake. Với metadata phức hợp hoặc nhiều MIME type, cần cấu hình extractor tương ứng cho từng mục metadata.
+In this example, `correlationId` is a Spring message header created from RSocket metadata. It is not an HTTP header from the WebSocket handshake. For composite metadata or multiple MIME types, configure a matching extractor for each metadata item.
 
-## 7. Khi nào dùng HTTP header và khi nào dùng RSocket metadata?
+## 7. When to Use HTTP Headers and When to Use RSocket Metadata?
 
-| Nhu cầu | Cơ chế phù hợp | Lý do |
+| Need | Suitable mechanism | Reason |
 |---|---|---|
-| Kiểm tra `Origin` của trình duyệt | HTTP/WebSocket handshake header | Chính sách nguồn trang được kiểm tra khi mở WebSocket |
-| Định tuyến qua reverse proxy | HTTP host/path và header liên quan | Proxy chọn backend trước khi RSocket hoạt động |
-| Gửi route `orders.find` | RSocket routing metadata | Route chọn handler cho từng request RSocket |
-| Gửi correlation ID cho một request | Request metadata | Mỗi tương tác có thể có ID riêng |
-| Gửi ngữ cảnh xác thực ban đầu của kết nối | Setup metadata hoặc cơ chế bảo mật phù hợp | Ngữ cảnh được cung cấp khi thiết lập RSocket session |
-| Gửi token thay đổi theo từng request | Request metadata hoặc cơ chế xác thực được thiết kế cho từng request | Token có phạm vi request, không phụ thuộc handshake ban đầu |
-| Xác thực truy cập WebSocket endpoint trước khi upgrade | HTTP security/filter hoặc cơ chế xác thực handshake | Có thể từ chối kết nối ngay ở tầng HTTP |
+| Validate browser `Origin` | HTTP/WebSocket handshake header | Origin policy is checked when opening the WebSocket |
+| Route through a reverse proxy | HTTP host/path and related headers | Proxy selects backend before RSocket operates |
+| Send route `orders.find` | RSocket routing metadata | Route selects the handler per RSocket request |
+| Send a correlation ID for one request | Request metadata | Each interaction can have its own ID |
+| Send initial connection authentication context | Setup metadata or appropriate security mechanism | Context is supplied when establishing the RSocket session |
+| Send a token that varies per request | Request metadata or per-request authentication mechanism | Token is scoped per request, independent of initial handshake |
+| Authenticate WebSocket endpoint access before upgrade | HTTP security/filter or handshake auth mechanism | Can reject the connection immediately at the HTTP layer |
 
-Một ứng dụng có thể dùng cả HTTP header và RSocket metadata, nhưng phải xác định rõ thành phần nào đọc và kiểm tra từng loại. Không nên giả định một giá trị được gửi trong HTTP handshake sẽ tự xuất hiện ở mọi request RSocket.
+An application can use both HTTP headers and RSocket metadata, but it must clearly define which component reads and validates each one. Do not assume a value sent in the HTTP handshake automatically appears in every RSocket request.
 
-## 8. Lưu ý bảo mật khi dùng header và metadata
+## 8. Security Considerations When Using Headers and Metadata
 
-Route là tên đích xử lý, không phải bằng chứng về quyền truy cập. Client có thể tự gửi route `admin.delete`; server vẫn phải xác thực caller và kiểm tra quyền trên từng thao tác.
+A route is a target handler name, not proof of access permission. A client can send the route `admin.delete` on its own; the server must still authenticate the caller and check permissions for each operation.
 
-Đối với WebSocket:
+For WebSocket:
 
-- Kiểm tra `Origin` theo chính sách của ứng dụng, đặc biệt với client chạy trong trình duyệt.
-- Dùng `wss://` khi kết nối qua mạng không tin cậy để bảo vệ handshake và dữ liệu truyền sau đó bằng TLS.
-- Không ghi token, cookie hoặc giá trị `Authorization` vào log handshake.
-- Nếu dùng cookie, cân nhắc CSRF/cross-site WebSocket hijacking và kiểm soát origin phù hợp.
+- Validate `Origin` according to application policy, especially for browser clients.
+- Use `wss://` when connecting over untrusted networks to protect both the handshake and subsequent traffic with TLS.
+- Do not log tokens, cookies, or `Authorization` values in handshake logs.
+- If using cookies, account for CSRF/cross-site WebSocket hijacking and apply appropriate origin controls.
 
-Đối với RSocket metadata:
+For RSocket metadata:
 
-- Chỉ chấp nhận MIME type và cấu trúc metadata đã định nghĩa.
-- Xác thực token và kiểm tra audience, thời hạn, issuer cùng quyền tương ứng.
-- Không tin `tenantId`, `role` hoặc `userId` do client tự khai báo nếu chưa được xác minh.
-- Không đưa bí mật vào route vì route có thể xuất hiện trong log hoặc tracing.
-- Giới hạn kích thước metadata và không cho phép metadata tùy ý làm tăng tài nguyên parser.
+- Accept only defined metadata MIME types and structures.
+- Validate tokens and verify audience, expiration, issuer, and permissions.
+- Do not trust client-asserted `tenantId`, `role`, or `userId` without verification.
+- Do not put secrets in routes, as routes can appear in logs or traces.
+- Limit metadata size and prevent arbitrary metadata from inflating parser resource usage.
 
-Nếu Spring Security bảo vệ RSocket, hãy cấu hình cơ chế xác thực và phân quyền cho RSocket connection/request metadata theo integration RSocket của Spring Security. HTTP security của WebSocket handshake và authorization của message RSocket là hai điểm kiểm soát riêng; có thể dùng đồng thời để bảo vệ cả việc mở kết nối lẫn từng tương tác.
+If Spring Security protects RSocket, configure authentication and authorization for RSocket connection/request metadata using Spring Security's RSocket integration. HTTP security on the WebSocket handshake and RSocket message authorization are two separate control points; both can be used together to protect connection establishment as well as individual interactions.
 
-## 9. Sơ đồ luồng kết nối và định tuyến
+## 9. Connection and Routing Flow Diagram
 
 ```mermaid
 sequenceDiagram
@@ -276,39 +276,39 @@ sequenceDiagram
     participant R as Spring RSocket handler
     C->>W: HTTP GET /rsocket + Upgrade headers
     W-->>C: 101 Switching Protocols
-    Note over C,W: WebSocket đã mở
+    Note over C,W: WebSocket is open
     C->>R: RSocket SETUP
-    Note over C,R: Data/metadata MIME types và setup metadata (nếu có)
+    Note over C,R: Data/metadata MIME types and setup metadata (if any)
     C->>R: REQUEST_RESPONSE + route orders.find + data DTO
     Note over R: @MessageMapping("orders.find")
-    R-->>C: PAYLOAD phản hồi
+    R-->>C: Response PAYLOAD
 ```
 
-Sơ đồ cho thấy HTTP path `/rsocket` chỉ tham gia bước mở WebSocket. Sau đó, route `orders.find` nằm trong request RSocket và chọn method xử lý. Một WebSocket connection có thể mang nhiều request với route khác nhau.
+The diagram shows that the `/rsocket` HTTP path only participates in opening the WebSocket. Afterward, the `orders.find` route travels inside the RSocket request and selects the handler method. A single WebSocket connection can carry many requests with different routes.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Confusions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Confusion | Correct understanding |
 |---|---|
-| Route `orders.find` là URL `/orders/find` | Route là routing metadata của RSocket; URL HTTP là địa chỉ tài nguyên ở tầng HTTP |
-| `mapping-path: /rsocket` là route cho mọi message | Đây là path của WebSocket handshake; route message được chọn riêng bằng metadata |
-| `@MessageMapping` tương đương `@PostMapping` | Cả hai đều ánh xạ handler nhưng thuộc hai cơ chế transport/định tuyến khác nhau |
-| `@Header` luôn đọc HTTP header | Trong RSocket handler, `@Header` đọc Spring message header, thường được trích xuất từ RSocket metadata |
-| HTTP `Authorization` handshake tự động áp dụng cho mọi request | Header handshake không tự động trở thành request metadata; cần thiết kế xác thực và truyền ngữ cảnh rõ ràng |
-| Route quyết định quyền truy cập | Route chỉ chọn handler; authorization phải được kiểm tra riêng |
-| TCP cũng cần `/rsocket` path | TCP chỉ cần host/port; path chỉ xuất hiện với HTTP/WebSocket transport |
+| Route `orders.find` is URL `/orders/find` | A route is RSocket routing metadata; an HTTP URL is a resource address at the HTTP layer |
+| `mapping-path: /rsocket` is the route for every message | That is the WebSocket handshake path; message routes are chosen separately via metadata |
+| `@MessageMapping` is equivalent to `@PostMapping` | Both map handlers, but belong to two different transport/routing mechanisms |
+| `@Header` always reads HTTP headers | In an RSocket handler, `@Header` reads Spring message headers, typically extracted from RSocket metadata |
+| HTTP handshake `Authorization` automatically applies to every request | Handshake headers do not automatically become request metadata; design authentication and context propagation explicitly |
+| Route determines access permission | Route only selects the handler; authorization must be checked separately |
+| TCP also needs `/rsocket` path | TCP only needs host/port; paths only appear with HTTP/WebSocket transport |
 
-## 11. Checklist khi thiết kế endpoint Spring RSocket
+## 11. Checklist When Designing Spring RSocket Endpoints
 
-- [ ] Xác định transport là TCP hay WebSocket.
-- [ ] Nếu dùng WebSocket, URL client khớp `server.port` và `mapping-path` sau khi tính cả proxy rewrite.
-- [ ] Route trong `RSocketRequester.route(...)` khớp với `@MessageMapping`.
-- [ ] Không dùng HTTP URL path thay cho RSocket route.
-- [ ] Phân biệt `@PathVariable`/HTTP path variable với `@DestinationVariable`/RSocket route variable.
-- [ ] Phân biệt HTTP `@RequestHeader` với Spring RSocket `@Header`.
-- [ ] Metadata tùy chỉnh có MIME type, extractor và schema được thống nhất.
-- [ ] Không giả định HTTP handshake header được tự động chuyển thành RSocket metadata.
-- [ ] Xác thực handshake và xác thực/authorization RSocket được cấu hình theo đúng phạm vi.
-- [ ] Route không chứa bí mật và không được xem là cơ chế phân quyền.
+- [ ] Determine whether the transport is TCP or WebSocket.
+- [ ] If using WebSocket, ensure the client URL matches `server.port` and `mapping-path` after accounting for any proxy rewrites.
+- [ ] Ensure routes in `RSocketRequester.route(...)` match `@MessageMapping`.
+- [ ] Do not use an HTTP URL path in place of an RSocket route.
+- [ ] Distinguish `@PathVariable`/HTTP path variables from `@DestinationVariable`/RSocket route variables.
+- [ ] Distinguish HTTP `@RequestHeader` from Spring RSocket `@Header`.
+- [ ] Ensure custom metadata has an agreed MIME type, extractor, and schema.
+- [ ] Do not assume HTTP handshake headers are automatically converted into RSocket metadata.
+- [ ] Configure handshake authentication and RSocket authentication/authorization for their respective scopes.
+- [ ] Ensure routes contain no secrets and are not treated as an authorization mechanism.
 
-Route của Spring RSocket, địa chỉ HTTP và HTTP header có thể cùng xuất hiện trong một ứng dụng, nhưng mỗi thành phần phục vụ một tầng khác nhau. URL và HTTP header giúp mở, định tuyến hoặc bảo vệ WebSocket handshake; RSocket route metadata chọn handler cho từng request; RSocket metadata truyền ngữ cảnh cấp kết nối hoặc cấp tương tác. Phân biệt đúng các tầng này giúp cấu hình client/server rõ ràng và tránh lỗi bảo mật do giả định header hoặc route có ý nghĩa vượt quá phạm vi thực tế.
+Spring RSocket routes, HTTP addresses, and HTTP headers can coexist in one application, but each component serves a different layer. URLs and HTTP headers help open, route, or protect the WebSocket handshake; RSocket route metadata selects the handler for each request; RSocket metadata conveys connection-level or interaction-level context. Distinguishing these layers properly keeps client/server configurations clear and prevents security bugs caused by assuming headers or routes carry meaning beyond their actual scope.

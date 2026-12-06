@@ -1,75 +1,75 @@
-# Đánh giá hiện trạng quy trình, công cụ và năng lực đội ngũ
+# Assessing Current Processes, Tools, and Team Capabilities
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Xác định phạm vi đánh giá năng lực quản lý sự cố theo service, business journey, team, region, dependency và mức criticality.
-2. Xây dựng khung đánh giá bao phủ governance, detection, declaration, command, investigation, mitigation, recovery, communication, postmortem, prevention và learning.
-3. Thu thập bằng chứng từ policy, runbook, incident records, metrics, alert history, interviews, task walkthroughs, tabletop và operational reviews.
-4. Phân biệt tài liệu được công bố với cách quy trình thực sự được thực hiện trong ca trực.
-5. Đánh giá observability, incident tooling, service catalog, dependency map, ChatOps, paging, status communication và audit trail.
-6. Đánh giá năng lực theo vai trò như Incident Commander, Technical Lead, on-call engineer, Service Owner, Scribe, Communications Lead, Support và specialist.
-7. Đánh giá on-call coverage, workload, backup, handoff, training và khả năng huy động nguồn lực.
-8. Sử dụng maturity rubric để mô tả hiện trạng theo bằng chứng, tránh biến maturity score thành bảng xếp hạng hoặc đánh giá cá nhân.
-9. Phát hiện khoảng trống về policy, ownership, process, tooling, data, competency, capacity và cross-team coordination.
-10. Ưu tiên gap theo likelihood, impact, blast radius, detectability, recovery capability, service criticality và confidence.
-11. Thiết lập baseline có metric definition, denominator, time window, segmentation và data-quality limitations.
-12. Xác định target state phù hợp với risk appetite, business needs và khả năng đầu tư.
-13. Chuyển kết quả đánh giá thành roadmap theo giai đoạn, có owner, sponsor, dependencies, milestone và acceptance criteria.
-14. Thiết lập governance để theo dõi adoption, kiểm tra hiệu quả, cập nhật roadmap và quản lý residual risk.
+1. Define the scope of an incident management capability assessment by service, business journey, team, region, dependency, and criticality level.
+2. Build an assessment framework covering governance, detection, declaration, command, investigation, mitigation, recovery, communication, postmortem, prevention, and learning.
+3. Collect evidence from policies, runbooks, incident records, metrics, alert history, interviews, task walkthroughs, tabletops, and operational reviews.
+4. Distinguish between documented procedures and how processes are actually executed during on-call shifts.
+5. Evaluate observability, incident tooling, service catalogs, dependency maps, ChatOps, paging, status communication, and audit trails.
+6. Assess role-based capabilities such as Incident Commander, Technical Lead, on-call engineer, Service Owner, Scribe, Communications Lead, Support, and specialists.
+7. Evaluate on-call coverage, workload, backup, handoff, training, and resource mobilization capacity.
+8. Use a maturity rubric to describe the current state based on evidence, avoiding turning maturity scores into leaderboards or individual evaluations.
+9. Identify gaps in policy, ownership, process, tooling, data, competency, capacity, and cross-team coordination.
+10. Prioritize gaps by likelihood, impact, blast radius, detectability, recovery capability, service criticality, and confidence.
+11. Establish a baseline with metric definitions, denominators, time windows, segmentation, and data-quality limitations.
+12. Define a target state aligned with risk appetite, business needs, and investment capacity.
+13. Translate assessment results into a phased roadmap with owners, sponsors, dependencies, milestones, and acceptance criteria.
+14. Establish governance to track adoption, verify effectiveness, update the roadmap, and manage residual risk.
 
-Bài thuộc chương **Lộ trình áp dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục; đồng thời phát triển truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào **đánh giá hiện trạng quy trình, công cụ và năng lực đội ngũ** để tổ chức có cơ sở chọn thứ tự đầu tư và xây dựng lộ trình áp dụng phù hợp.
+This lesson belongs to the **Adoption Roadmap** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification, while developing emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on **assessing current processes, tools, and team capabilities** so the organization has a sound basis to prioritize investments and build an appropriate adoption roadmap.
 
-> **Nguyên tắc:** Đánh giá hiện trạng bằng evidence, trong bối cảnh service và rủi ro thực tế. Maturity score chỉ là cách tóm tắt một số quan sát; nó không thay thế phân tích rủi ro, không đo giá trị của từng cá nhân và không nên dùng để xếp hạng đội ngũ.
+> **Principle:** Assess the current state using evidence, within the context of real services and risks. A maturity score is merely a summary of observations; it does not replace risk analysis, does not measure individual worth, and should not be used to rank teams.
 
-Các service, team, metric, maturity level, thời gian và ví dụ trong bài là **giả định phục vụ đào tạo**. Không xem chúng là policy, SLA, severity model hoặc target mặc định. Tổ chức cần áp dụng business context, service criticality, incident policy, security/privacy requirements và governance hiện hành.
+The services, teams, metrics, maturity levels, timeframes, and examples in this lesson are **training assumptions**. Do not treat them as default policies, SLAs, severity models, or targets. Organizations must apply their actual business context, service criticality, incident policy, security/privacy requirements, and existing governance.
 
 ---
 
-## 1. Vì sao cần đánh giá hiện trạng trước khi xây dựng lộ trình?
+## 1. Why Assess the Current State Before Building a Roadmap?
 
-Một chương trình incident management có thể có policy, dashboard và khóa đào tạo nhưng vẫn không vận hành hiệu quả khi incident thật xảy ra. Có thể:
-- Người trực không biết ai có quyền declare hoặc nâng severity.
-- Runbook có đủ bước nhưng link trong alert đã lỗi thời.
-- Monitoring phát hiện component failure nhưng không nhận biết customer journey bị gián đoạn.
-- Incident Commander chưa được thực hành điều phối nhiều team.
-- Dependency owner không rõ hoặc không có backup.
-- Recovery được tuyên bố khi một số tenant/region vẫn lỗi.
-- Postmortem tạo action nhưng không có owner hoặc verification.
-- On-call coverage không đủ trong giờ cao điểm hoặc ngày nghỉ.
-- Tooling có nhiều hệ thống nhưng không có shared incident record.
+An incident management program may have policies, dashboards, and training courses yet still fail to operate effectively during a real incident. For example:
+- On-call engineers do not know who has the authority to declare or escalate severity.
+- Runbooks have complete steps, but links inside alerts are outdated.
+- Monitoring detects component failures but fails to recognize when a customer journey is disrupted.
+- Incident Commanders have not practiced coordinating multiple teams.
+- Dependency owners are unclear or lack backups.
+- Recovery is declared while some tenants or regions are still failing.
+- Postmortems generate actions without owners or verification.
+- On-call coverage is insufficient during peak hours or holidays.
+- Tooling spans multiple systems without a shared incident record.
 
-Đánh giá hiện trạng giúp phân biệt khoảng cách giữa thiết kế trên giấy và khả năng thực hiện trong vận hành. Kết quả là một baseline để ưu tiên đầu tư, không phải một cuộc kiểm tra nhằm tìm người có lỗi.
+A current-state assessment distinguishes the gap between paper design and operational execution capability. The output is a baseline for prioritizing investments, not an audit to find someone to blame.
 
-### 1.1. Những câu hỏi đánh giá cần trả lời
+### 1.1. Assessment Questions to Answer
 
-- Tổ chức phát hiện service impact bằng cách nào?
-- Ai có authority declare, classify và lead incident?
-- Các team có cùng hiểu severity và escalation criteria?
-- Có thể tìm service owner/dependency owner nhanh không?
-- Runbook có đúng, dễ tìm, có stop condition và recovery verification?
-- Tooling có hỗ trợ incident lifecycle end-to-end?
-- Các team có thể phối hợp và truyền thông khi root cause chưa rõ?
-- Recovery có được xác nhận theo user journey, data và customer scope?
-- Postmortem có tạo ra cải tiến được verify?
-- Đội ngũ có đủ kỹ năng, staffing và backup để duy trì response?
-- Rủi ro nào cần containment hoặc remediation ngay?
-- Những thay đổi nào tạo tác động lớn nhất với nguồn lực hiện có?
+- How does the organization detect service impact?
+- Who has the authority to declare, classify, and lead an incident?
+- Do teams share a common understanding of severity and escalation criteria?
+- Can service owners and dependency owners be found quickly?
+- Are runbooks accurate, easy to find, and equipped with stop conditions and recovery verification?
+- Does tooling support the incident lifecycle end-to-end?
+- Can teams coordinate and communicate when the root cause is not yet clear?
+- Is recovery verified by user journey, data, and customer scope?
+- Do postmortems produce verified improvements?
+- Does the team have the skills, staffing, and backup to sustain response?
+- Which risks require immediate containment or remediation?
+- Which changes deliver the greatest impact with existing resources?
 
-### 1.2. Đánh giá không phải là kiểm kê tài liệu
+### 1.2. Assessment Is Not a Document Inventory
 
-Có runbook không có nghĩa runbook dùng được. Có incident tool không có nghĩa timeline/ownership đầy đủ. Có khóa học không có nghĩa người học thực hiện được hành động. Phải quan sát workflow và kiểm tra bằng scenario.
+Having a runbook does not mean the runbook is usable. Having an incident tool does not mean timelines and ownership are complete. Having a training course does not mean learners can execute the actions. Workflows must be observed and tested through scenarios.
 
-### 1.3. Đánh giá theo risk và service context
+### 1.3. Assess by Risk and Service Context
 
-Một service thanh toán, identity hoặc data platform có thể cần tiêu chí và mức assurance khác một service nội bộ ít critical. Không áp dụng cùng một checklist hoặc maturity target cho mọi service mà không xét business impact.
+A payment, identity, or data platform service may require different criteria and assurance levels than a low-criticality internal service. Do not apply the same checklist or maturity target to every service without considering business impact.
 
-## 2. Xác định phạm vi và ranh giới đánh giá
+## 2. Defining Assessment Scope and Boundaries
 
-Phạm vi quá rộng làm kết quả chung chung; phạm vi quá hẹp có thể bỏ sót dependency và coordination gaps.
+Too broad a scope yields generic results; too narrow a scope may miss dependencies and coordination gaps.
 
-### 2.1. Các chiều scope
+### 2.1. Scope Dimensions
 
 - **Organization:** business unit, team, region, vendor/partner.
 - **Service:** critical customer-facing services, shared platforms, internal systems.
@@ -80,66 +80,66 @@ Phạm vi quá rộng làm kết quả chung chung; phạm vi quá hẹp có th�
 - **Incident class:** availability, performance, data integrity, security/privacy, dependency, change-related.
 - **Stakeholder:** engineering, operations, support, communications, leadership, customers.
 
-### 2.2. Chọn service sample
+### 2.2. Selecting the Service Sample
 
-Có thể chọn:
-- Critical services có customer impact lớn.
-- Shared dependencies có nhiều consumer.
-- Services có recurrence hoặc major incidents gần đây.
-- Services mới triển khai hoặc vừa thay đổi architecture.
-- Services có on-call/ownership chưa rõ.
-- Một vài service đại diện có maturity khác nhau.
+You can select:
+- Critical services with high customer impact.
+- Shared dependencies with many consumers.
+- Services with recent recurrences or major incidents.
+- Newly deployed services or services with recent architecture changes.
+- Services with unclear on-call or ownership.
+- Several representative services at different maturity levels.
 
-Không chỉ chọn các team tự nguyện hoặc có tài liệu đẹp. Cần mẫu đủ đa dạng để nhìn thấy rủi ro hệ thống.
+Do not select only volunteer teams or teams with polished documentation. A sufficiently diverse sample is needed to expose systemic risks.
 
-### 2.3. Đánh giá dependency xuyên ranh giới team
+### 2.3. Assessing Dependencies Across Team Boundaries
 
-Một service có thể phụ thuộc identity, database, network, queue, certificate, cloud control plane hoặc vendor. Đánh giá phải bao gồm owner và escalation của các dependency quan trọng, không chỉ team trực tiếp sở hữu service.
+A service may depend on identity, databases, networks, queues, certificates, the cloud control plane, or vendors. The assessment must include owners and escalation paths for critical dependencies, not just the team directly owning the service.
 
-### 2.4. Ghi rõ ngoài phạm vi
+### 2.4. Explicitly Documenting Out-of-Scope Items
 
-Ví dụ:
-- Kiểm toán bảo mật chuyên sâu do Security thực hiện riêng.
-- Disaster recovery certification có chương trình riêng.
-- Vendor internal process không có quyền truy cập.
-- HR performance evaluation không thuộc assessment này.
+For example:
+- Deep security audits conducted separately by Security.
+- Disaster recovery certification managed under a separate program.
+- Internal vendor processes without access rights.
+- HR performance evaluations, which are outside this assessment.
 
-Ghi giới hạn để người đọc không hiểu kết quả là chứng nhận toàn diện.
+Document boundaries so readers do not interpret the results as a comprehensive certification.
 
-## 3. Khung đánh giá end-to-end
+## 3. End-to-End Assessment Framework
 
-Nên đánh giá toàn bộ lifecycle và các năng lực hỗ trợ.
+Assess the entire lifecycle as well as supporting capabilities.
 
-| Domain | Câu hỏi trọng tâm | Bằng chứng tiêu biểu |
+| Domain | Core Question | Typical Evidence |
 | --- | --- | --- |
-| Governance & policy | Có authority, severity và escalation rõ? | Policy, RACI, approval records. |
-| Service ownership | Biết ai sở hữu service/dependency? | Service catalog, on-call registry. |
-| Detection & observability | Có phát hiện impact và scope? | SLI/SLO, alerts, synthetic, RUM. |
-| Triage & declaration | Có correlate signals và declare đúng lúc? | Incident timelines, alert history. |
-| Incident Command | Có role, bridge, cadence và decision log? | Incident records, exercise artifacts. |
-| Investigation | Có evidence, hypotheses và parallel workstreams? | Technical notes, traces, change history. |
-| Mitigation | Có guardrails, approval, stop/rollback? | Runbooks, change records. |
-| Recovery | Có end-to-end verification và partial recovery? | Recovery evidence, customer signals. |
-| Communication | Có SITREP và approved external updates? | Message history, templates. |
-| Post-incident learning | Có blameless analysis và verified actions? | Postmortems, problem records. |
-| Prevention | Có recurrence analysis và systemic remediation? | Trend reviews, action portfolio. |
-| Tooling & automation | Tool có an toàn, tích hợp và audit được? | Integration design, access logs. |
-| People & capacity | Có role competency, coverage và backup? | Training matrix, schedules, exercises. |
-| Data & metrics | Metric có định nghĩa, denominator và quality? | Metric registry, dashboards. |
+| Governance & policy | Are authority, severity, and escalation clear? | Policy, RACI, approval records. |
+| Service ownership | Is it known who owns the service/dependency? | Service catalog, on-call registry. |
+| Detection & observability | Are impact and scope detected? | SLI/SLO, alerts, synthetic, RUM. |
+| Triage & declaration | Are signals correlated and incidents declared on time? | Incident timelines, alert history. |
+| Incident Command | Are roles, bridge, cadence, and decision logs present? | Incident records, exercise artifacts. |
+| Investigation | Are evidence, hypotheses, and parallel workstreams used? | Technical notes, traces, change history. |
+| Mitigation | Are guardrails, approvals, and stop/rollback defined? | Runbooks, change records. |
+| Recovery | Are end-to-end verification and partial recovery handled? | Recovery evidence, customer signals. |
+| Communication | Are SITREPs and approved external updates issued? | Message history, templates. |
+| Post-incident learning | Are blameless analysis and verified actions in place? | Postmortems, problem records. |
+| Prevention | Are recurrence analysis and systemic remediation active? | Trend reviews, action portfolio. |
+| Tooling & automation | Are tools secure, integrated, and auditable? | Integration design, access logs. |
+| People & capacity | Are role competency, coverage, and backup sufficient? | Training matrix, schedules, exercises. |
+| Data & metrics | Do metrics have definitions, denominators, and quality checks? | Metric registry, dashboards. |
 
-### 3.1. Đánh giá domain độc lập nhưng tìm dependency giữa domain
+### 3.1. Assess Domains Independently While Identifying Cross-Domain Dependencies
 
-Ví dụ alert quality yếu có thể làm declaration trễ; service ownership yếu làm investigation chậm; recovery criteria yếu làm incident đóng sớm; postmortem action yếu khiến recurrence tăng. Không xem các domain như những silo tách rời.
+For example, poor alert quality can delay declaration; weak service ownership slows investigation; weak recovery criteria lead to premature incident closure; and weak postmortem actions increase recurrence. Do not treat domains as isolated silos.
 
-### 3.2. Không ép mọi capability vào một score tổng
+### 3.2. Do Not Force All Capabilities Into a Single Overall Score
 
-Có thể có policy tốt nhưng thiếu on-call coverage; hoặc kỹ sư rất giỏi nhưng thiếu quyền và tooling. Một điểm trung bình có thể che một gap critical. Báo cáo nên trình bày profile theo domain cùng các critical risks.
+A program may have strong policy but lack on-call coverage, or have skilled engineers who lack permissions and tooling. An average score can mask a critical gap. Reports should present a domain-level profile alongside critical risks.
 
-## 4. Lập kế hoạch thu thập evidence
+## 4. Planning Evidence Collection
 
-Một assessment đáng tin cần nhiều nguồn evidence độc lập. Phỏng vấn đơn lẻ hoặc tự đánh giá không đủ.
+A credible assessment requires multiple independent sources of evidence. Single interviews or self-assessments are insufficient.
 
-### 4.1. Nguồn evidence
+### 4.1. Evidence Sources
 
 - Incident policy, severity matrix, escalation policy.
 - Service catalog, ownership/dependency map.
@@ -149,27 +149,27 @@ Một assessment đáng tin cần nhiều nguồn evidence độc lập. Phỏng
 - Change/deployment records.
 - Postmortems, problem records, remediation status.
 - Training records, competency matrix, exercise results.
-- On-call schedule, coverage, workload and escalation.
-- Tool configuration, integration and audit logs.
+- On-call schedule, coverage, workload, and escalation.
+- Tool configuration, integration, and audit logs.
 - Support tickets/customer reports, status communication.
 - Near misses, security/audit findings, vendor incidents.
 
 ### 4.2. Triangulation
 
-So sánh ít nhất ba góc nhìn khi phù hợp:
-1. Quy trình chính thức nói gì.
-2. Người thực hiện mô tả điều họ làm.
-3. Incident/exercise/tool records cho thấy điều gì xảy ra.
+Compare at least three perspectives where appropriate:
+1. What the official process states.
+2. What practitioners describe doing.
+3. What incident, exercise, and tool records show actually happened.
 
-Nếu ba nguồn không khớp, đó là finding cần điều tra. Không mặc định tài liệu hoặc phỏng vấn là sự thật cuối cùng.
+If the three sources disagree, that discrepancy is a finding to investigate. Never assume documentation or interviews alone represent the final truth.
 
-### 4.3. Evidence register
+### 4.3. Evidence Register
 
-Ghi source, owner, thời gian, phạm vi, access classification và finding được hỗ trợ. Không sao chép raw secrets, personal data hoặc customer payload không cần thiết.
+Record source, owner, timeframe, scope, access classification, and the supported finding. Do not copy raw secrets, personal data, or unnecessary customer payloads.
 
-### 4.4. Chất lượng evidence
+### 4.4. Evidence Quality
 
-Phân biệt:
+Distinguish among:
 - Direct observation.
 - System-generated record.
 - Approved policy/document.
@@ -178,13 +178,13 @@ Phân biệt:
 - Inference.
 - Unknown/unavailable.
 
-Nêu confidence và giới hạn. Một mẫu nhỏ không đại diện cho toàn bộ tổ chức.
+State confidence levels and limitations. A small sample does not represent the entire organization.
 
-## 5. Phỏng vấn stakeholder và quan sát công việc
+## 5. Stakeholder Interviews and Work Observation
 
-Phỏng vấn giúp hiểu bối cảnh và cách người vận hành đưa ra quyết định.
+Interviews help clarify context and how operators make decisions.
 
-### 5.1. Nhóm cần tham vấn
+### 5.1. Groups to Consult
 
 - On-call engineers.
 - Incident Commanders.
@@ -196,113 +196,113 @@ Phỏng vấn giúp hiểu bối cảnh và cách người vận hành đưa ra 
 - SRE/Observability.
 - Change/release management.
 - Leadership/sponsors.
-- Vendor/partner liaison.
+- Vendor/partner liaisons.
 
-### 5.2. Câu hỏi cho on-call
+### 5.2. Questions for On-Call Engineers
 
-- Bạn nhận biết alert nào cần response?
-- Tìm runbook và owner ở đâu?
-- Khi chưa biết service gây lỗi, bạn làm gì?
-- Khi nào bạn declare hoặc escalate?
-- Bạn có quyền thực hiện mitigation nào?
-- Ai approve action có blast radius lớn?
-- Điều gì khiến bạn phải dừng?
-- Handoff cần thông tin gì?
-- Có lần nào bạn không thể làm đúng quy trình vì tooling/access/capacity?
+- How do you identify which alerts require a response?
+- Where do you find runbooks and owners?
+- When the faulting service is not yet known, what do you do?
+- When do you declare or escalate an incident?
+- Which mitigations do you have authority to execute?
+- Who approves actions with a large blast radius?
+- What triggers you to stop?
+- What information is needed for a handoff?
+- Have there been times you could not follow the process due to tooling, access, or capacity?
 
-### 5.3. Câu hỏi cho Incident Commander
+### 5.3. Questions for Incident Commanders
 
-- Làm thế nào xác lập severity?
-- Làm sao chỉ định role và backup?
-- Situation picture được cập nhật ở đâu?
-- Nhịp SITREP được quyết định thế nào?
-- Quyết định được ghi và phê duyệt ra sao?
-- Khi nào tách workstream hoặc nhiều incident?
-- Recovery criteria do ai xác nhận?
-- Khi nào chuyển IC và đóng incident?
+- How is severity established?
+- How are roles and backups assigned?
+- Where is the situation picture updated?
+- How is SITREP cadence decided?
+- How are decisions recorded and approved?
+- When do you split workstreams or separate incidents?
+- Who confirms recovery criteria?
+- When do you transfer IC and close an incident?
 
-### 5.4. Câu hỏi cho Service Owner
+### 5.4. Questions for Service Owners
 
-- Service criticality và dependency được cập nhật ở đâu?
-- Có SLI/SLO theo customer journey?
-- Có known failure modes và recovery procedure?
-- Backup owner/on-call có sẵn?
-- Action từ postmortem có được verify?
-- Residual risk được ai chấp nhận?
+- Where are service criticality and dependencies updated?
+- Are there SLIs/SLOs mapped to customer journeys?
+- Are known failure modes and recovery procedures documented?
+- Are backup owners and on-call available?
+- Are postmortem actions verified?
+- Who accepts residual risk?
 
-### 5.5. Quan sát task walkthrough
+### 5.5. Observing Task Walkthroughs
 
-Đề nghị người dùng role thực hiện:
-- Tìm owner từ alert.
-- Mở runbook.
-- Tạo incident record.
-- Declare và phân role.
-- Tạo SITREP.
-- Ghi decision.
-- Thực hiện một recovery check trong sandbox.
-- Handoff cho người khác.
+Ask role holders to perform:
+- Finding the owner from an alert.
+- Opening the runbook.
+- Creating an incident record.
+- Declaring and assigning roles.
+- Drafting a SITREP.
+- Logging a decision.
+- Running a recovery check in a sandbox.
+- Handing off to another person.
 
-Ghi thời gian, lỗi, câu hỏi và bước phụ thuộc vào trí nhớ. Không hướng dẫn trong lúc đo trừ khi safety yêu cầu; debrief sau đó.
+Record time taken, errors, questions, and steps reliant on memory. Do not coach during measurement unless safety requires it; debrief afterward.
 
-### 5.6. Psychological safety
+### 5.6. Psychological Safety
 
-Nói rõ assessment nhằm cải thiện hệ thống. Không ghi phỏng vấn thành ranking cá nhân. Cho phép người tham gia nêu unknowns và vấn đề authority/tooling mà không bị quy kết.
+Make it clear that the assessment aims to improve the system. Do not turn interviews into individual rankings. Allow participants to surface unknowns and authority or tooling issues without attribution or blame.
 
-## 6. Đánh giá governance, policy và decision rights
+## 6. Assessing Governance, Policy, and Decision Rights
 
-### 6.1. Incident policy
+### 6.1. Incident Policy
 
-Kiểm tra policy có xác định:
-- Incident definition và trigger.
+Check whether the policy defines:
+- Incident definition and triggers.
 - Severity criteria.
 - Declaration/escalation authority.
-- IC assignment và transfer.
+- IC assignment and transfer.
 - Roles/responsibilities.
 - Communication requirements.
-- Mitigation/approval boundary.
+- Mitigation/approval boundaries.
 - Recovery/closure criteria.
 - Postmortem requirements.
-- Exception/break-glass.
-- Review cadence và policy owner.
+- Exceptions/break-glass.
+- Review cadence and policy owner.
 
-### 6.2. Authority matrix
+### 6.2. Authority Matrix
 
-Xác định ai có quyền:
-- Declare incident.
-- Nâng/hạ severity.
-- Tạo bridge và page responders.
-- Pause rollout.
-- Rollback.
-- Failover.
-- Disable feature.
-- Thay đổi access/routing.
+Identify who has authority to:
+- Declare an incident.
+- Upgrade/downgrade severity.
+- Open a bridge and page responders.
+- Pause a rollout.
+- Roll back.
+- Fail over.
+- Disable a feature.
+- Change access/routing.
 - Publish external status.
 - Accept residual risk.
-- Close incident.
+- Close an incident.
 
-Quyền có thể khác theo environment, service, impact và time. Không chỉ dùng một RACI tổng quát nếu action cần authority cụ thể.
+Authority may vary by environment, service, impact, and time. Do not rely on a single generic RACI if specific actions require explicit authority.
 
-### 6.3. Escalation path
+### 6.3. Escalation Path
 
-Kiểm tra primary/backup contact, after-hours coverage, vendor escalation và leadership escalation. Kiểm tra đường đi thực tế bằng test call hoặc exercise phù hợp, không chỉ xem contact list.
+Verify primary/backup contacts, after-hours coverage, vendor escalation, and leadership escalation. Test actual paths via appropriate test calls or exercises rather than merely reading a contact list.
 
-### 6.4. Policy consistency
+### 6.4. Policy Consistency
 
-So sánh policy với:
+Compare the policy against:
 - Runbooks.
 - ChatOps permissions.
 - Incident tool states.
-- Status page approval.
+- Status page approvals.
 - On-call instructions.
 - Change management.
 
-Nếu policy yêu cầu approval nhưng bot cho phép chạy action mà không check, đó là control gap.
+If the policy requires approval but a bot allows running an action without checking, that is a control gap.
 
-## 7. Đánh giá quy trình detection và observability
+## 7. Assessing Detection and Observability Processes
 
 ### 7.1. Coverage
 
-Kiểm tra có signal cho:
+Check whether signals exist for:
 - Availability.
 - Latency.
 - Error rate.
@@ -312,64 +312,64 @@ Kiểm tra có signal cho:
 - Critical user journeys.
 - Region/tenant/client.
 - Dependency health.
-- Security/privacy signals nếu liên quan.
+- Security/privacy signals where relevant.
 
-### 7.2. Alert quality
+### 7.2. Alert Quality
 
-Xem:
-- Alert có actionable?
-- Có owner?
-- Có severity/priority mapping?
-- Có dedup/suppression hợp lý?
-- Có routing đúng?
-- Có runbook link?
-- Có false positive/false negative review?
-- Có alert fatigue?
-- Có missing signals?
+Examine:
+- Are alerts actionable?
+- Do they have an owner?
+- Is there severity/priority mapping?
+- Is deduplication/suppression reasonable?
+- Is routing accurate?
+- Is a runbook link attached?
+- Are false positives/false negatives reviewed?
+- Is there alert fatigue?
+- Are there missing signals?
 
-### 7.3. Time to detect và blind spots
+### 7.3. Time to Detect and Blind Spots
 
-Đánh giá thời gian từ impact tới detection, nhưng ghi rõ impact start có thể ước tính. Tìm các incident được customer báo trước monitoring hoặc có segment bị aggregate che.
+Evaluate the time from impact onset to detection, noting clearly when impact start is estimated. Look for incidents reported by customers before monitoring or segments masked by aggregation.
 
-### 7.4. SLO và error budget
+### 7.4. SLOs and Error Budgets
 
-Kiểm tra SLI/SLO có gắn với customer journey và criticality không. Không giả định một service có uptime tốt nghĩa mọi chức năng đều khỏe. Xem SLO burn và business impact cùng context.
+Check whether SLIs/SLOs are tied to customer journeys and criticality. Do not assume high service uptime means every function is healthy. Examine SLO burn and business impact in context.
 
-### 7.5. Service/dependency mapping
+### 7.5. Service/Dependency Mapping
 
-Đánh giá:
-- Catalog có owner và tier?
-- Dependency map có runtime evidence?
-- Shared failure domains có được ghi?
-- Critical dependencies có fallback?
-- Contact và escalation cập nhật?
-- Change mới có cập nhật map?
+Assess:
+- Does the catalog include owners and tiers?
+- Does the dependency map have runtime evidence?
+- Are shared failure domains documented?
+- Do critical dependencies have fallbacks?
+- Are contacts and escalations up to date?
+- Do recent changes update the map?
 
-## 8. Đánh giá triage, declaration và severity
+## 8. Assessing Triage, Declaration, and Severity
 
 ### 8.1. Triage
 
-Kiểm tra cách người trực:
+Examine how on-call engineers:
 - Acknowledge.
-- Validate signal.
+- Validate signals.
 - Deduplicate.
-- Correlate alert.
-- Xác định scope.
-- Gắn service owner.
-- Ghi known/unknown.
-- Chuyển từ alert sang incident.
+- Correlate alerts.
+- Determine scope.
+- Assign the service owner.
+- Record knowns/unknowns.
+- Transition from alert to incident.
 
 ### 8.2. Declaration
 
-Đánh giá có chờ root cause không, có declare theo impact/urgency không, có record first detection/impact/declaration riêng không.
+Assess whether teams wait for root cause, whether they declare based on impact and urgency, and whether first detection, impact onset, and declaration are recorded separately.
 
-### 8.3. Severity calibration
+### 8.3. Severity Calibration
 
-Lấy mẫu incident ở nhiều service/team. So sánh rationale với policy, customer impact, duration, data/security risk và blast radius. Xem lịch sử nâng/hạ severity và lý do.
+Sample incidents across services and teams. Compare rationales against policy, customer impact, duration, data/security risk, and blast radius. Review severity upgrade/downgrade history and reasons.
 
-### 8.4. Incident record quality
+### 8.4. Incident Record Quality
 
-Kiểm tra:
+Check:
 - Service/owner.
 - Impact scope.
 - Timeline.
@@ -382,15 +382,15 @@ Kiểm tra:
 - Links to changes/dependencies.
 - Postmortem/problem linkage.
 
-### 8.5. Không phạt reporting
+### 8.5. Do Not Penalize Reporting
 
-Incident count thấp hoặc severity thấp không tự chứng minh maturity cao. Xem detection coverage, near misses, customer reports và data completeness.
+Low incident counts or low severities do not automatically prove high maturity. Examine detection coverage, near misses, customer reports, and data completeness.
 
-## 9. Đánh giá Incident Command và coordination
+## 9. Assessing Incident Command and Coordination
 
-### 9.1. Role clarity
+### 9.1. Role Clarity
 
-Kiểm tra có thể chỉ định:
+Check the ability to assign:
 - Incident Commander.
 - Operations/Response Lead.
 - Technical Lead.
@@ -399,79 +399,79 @@ Kiểm tra có thể chỉ định:
 - Liaison/Support.
 - Security/Data specialist.
 
-Xem role có backup và authority rõ không.
+Verify whether roles have backups and clear authority.
 
-### 9.2. Situation management
+### 9.2. Situation Management
 
-- Có một incident record/source of truth?
-- SITREP có cadence?
-- Facts/hypotheses/unknowns được tách?
-- Workstreams có owner và question?
-- Decision log có rationale?
-- Có handoff package?
-- Có cơ chế chuyển IC?
+- Is there a single incident record/source of truth?
+- Does the SITREP have a defined cadence?
+- Are facts, hypotheses, and unknowns separated?
+- Do workstreams have owners and specific questions?
+- Does the decision log capture rationale?
+- Is there a handoff package?
+- Is there a mechanism to transfer IC?
 
-### 9.3. Bridge discipline
+### 9.3. Bridge Discipline
 
-Quan sát bridge:
-- Ai điều phối?
-- Ai phát lệnh?
-- Updates có ngắn và có evidence?
-- Technical deep dives có tách breakout?
-- Stakeholder requests có owner?
-- Có người ghi log?
-- Có quá nhiều bridge/channel không?
+Observe the bridge:
+- Who facilitates?
+- Who issues commands?
+- Are updates concise and evidence-backed?
+- Are technical deep dives moved to breakouts?
+- Do stakeholder requests have owners?
+- Is someone recording the log?
+- Are there too many bridges/channels?
 
-### 9.4. Cross-team coordination
+### 9.4. Cross-Team Coordination
 
-Kiểm tra dependency owners, partner/vendor, support, security và leadership có được huy động đúng lúc. Đánh giá khả năng xử lý nhiều incident liên quan nhưng không có cùng root cause.
+Verify whether dependency owners, partners/vendors, support, security, and leadership are mobilized on time. Assess the ability to handle multiple related incidents that do not share the same root cause.
 
-## 10. Đánh giá investigation và technical response
+## 10. Assessing Investigation and Technical Response
 
-### 10.1. Evidence-led investigation
+### 10.1. Evidence-Led Investigation
 
-Kiểm tra nhóm có:
+Check whether teams maintain:
 - Timeline.
 - Hypothesis board.
 - Evidence/counter-evidence.
 - Change/dependency context.
 - Affected/unaffected comparison.
 - Confidence labels.
-- Test owner/timebox.
+- Test owners/timeboxes.
 - Decision impact.
 
-### 10.2. Causal reasoning
+### 10.2. Causal Reasoning
 
-Xem có nhầm symptom với root cause không, có dừng ở “human error” không, có xem system conditions và control gaps không.
+Examine whether teams confuse symptoms with root causes, stop at "human error," or examine system conditions and control gaps.
 
-### 10.3. Workstream management
+### 10.3. Workstream Management
 
-Đánh giá các team có điều tra song song có điều phối, tránh trùng việc và cập nhật findings đúng cadence không.
+Assess whether teams investigate in parallel with coordination, avoiding duplicated effort and updating findings on cadence.
 
-### 10.4. Change correlation
+### 10.4. Change Correlation
 
-Kiểm tra deployment/config/vendor changes có được liên kết theo timeline nhưng không kết luận causation chỉ từ thời điểm.
+Check whether deployment/config/vendor changes are linked along the timeline without concluding causation solely from timing.
 
-### 10.5. Knowledge reuse
+### 10.5. Knowledge Reuse
 
-Kiểm tra known errors, problem records, runbooks và previous postmortems có tìm được trong lúc incident không.
+Verify whether known errors, problem records, runbooks, and previous postmortems are discoverable during an incident.
 
-## 11. Đánh giá mitigation, recovery và closure
+## 11. Assessing Mitigation, Recovery, and Closure
 
-### 11.1. Mitigation safety
+### 11.1. Mitigation Safety
 
-- Preconditions rõ?
-- Target/scope xác định?
-- Authority/approval phù hợp?
-- Blast radius giới hạn?
-- Stop conditions?
-- Rollback/fallback?
-- Verification signals?
-- Side effects được theo dõi?
+- Are preconditions clear?
+- Are target and scope defined?
+- Is authority/approval appropriate?
+- Is blast radius bounded?
+- Are stop conditions defined?
+- Is rollback/fallback ready?
+- Are verification signals defined?
+- Are side effects monitored?
 
-### 11.2. Recovery verification
+### 11.2. Recovery Verification
 
-Đánh giá có kiểm tra:
+Assess whether checks cover:
 - Critical journeys.
 - Region/tenant/client scope.
 - Error/latency/saturation.
@@ -482,45 +482,45 @@ Kiểm tra known errors, problem records, runbooks và previous postmortems có 
 - Stability window.
 - Service owner confirmation.
 
-### 11.3. Partial recovery
+### 11.3. Partial Recovery
 
-Có cách biểu diễn service/segment đã phục hồi và phần còn degraded không? Có tránh tuyên bố service restored quá sớm?
+Is there a way to represent services/segments that have recovered versus those still degraded? Does the team avoid declaring service restored prematurely?
 
 ### 11.4. Closure
 
-Phân biệt mitigation, recovery, resolved, closed và follow-up. Review reopen rate, closure evidence và incident có customer report sau khi đóng.
+Distinguish between mitigation, recovery, resolved, closed, and follow-up. Review reopen rates, closure evidence, and incidents with customer reports after closure.
 
-## 12. Đánh giá communication và stakeholder management
+## 12. Assessing Communication and Stakeholder Management
 
-### 12.1. Internal communication
+### 12.1. Internal Communication
 
-- SITREP có facts, impact, unknowns, action, owner và next update?
-- Decision/authority rõ?
-- Channel có audience phù hợp?
-- Update cadence có thực hiện?
-- Handoff giữ continuity?
+- Do SITREPs include facts, impact, unknowns, actions, owners, and next update?
+- Are decisions and authority clear?
+- Do channels have the right audience?
+- Is update cadence maintained?
+- Do handoffs preserve continuity?
 
-### 12.2. External communication
+### 12.2. External Communication
 
-- Ai có quyền publish?
-- Có template/version?
-- Có review/approval?
-- Scope và wording đã được xác minh?
-- Có next update time?
-- Có correction/history?
-- Support nhận cùng thông tin?
+- Who has authority to publish?
+- Are templates and versions maintained?
+- Is there review/approval?
+- Are scope and wording verified?
+- Is a next update time included?
+- Are corrections and history preserved?
+- Does Support receive the same information?
 
-### 12.3. Communication under uncertainty
+### 12.3. Communication Under Uncertainty
 
-Đánh giá khả năng nói rõ “đang xác minh” mà vẫn cung cấp impact, workaround và next update. Không suy đoán root cause hoặc hứa recovery time thiếu căn cứ.
+Assess the ability to state "under verification" clearly while still providing impact, workarounds, and next update times. Avoid speculating on root causes or promising unsubstantiated recovery times.
 
-### 12.4. Accessibility và language
+### 12.4. Accessibility and Language
 
-Kiểm tra nội dung có dễ hiểu, phù hợp audience, ngôn ngữ/region và kênh được sử dụng không. Không dùng technical detail nội bộ trong customer notice nếu không cần.
+Check whether content is understandable and suited to the audience, language/region, and channel used. Avoid unnecessary internal technical details in customer notices.
 
-## 13. Đánh giá post-incident learning và prevention
+## 13. Assessing Post-Incident Learning and Prevention
 
-### 13.1. Postmortem quality
+### 13.1. Postmortem Quality
 
 - Timeline evidence.
 - Impact scope.
@@ -532,38 +532,38 @@ Kiểm tra nội dung có dễ hiểu, phù hợp audience, ngôn ngữ/region v
 - Acceptance criteria.
 - Follow-up verification.
 
-### 13.2. Problem management
+### 13.2. Problem Management
 
-Kiểm tra recurring incidents có được group theo failure mode/dependency/control gap không. Có systemic problem record và cross-team owner không?
+Verify whether recurring incidents are grouped by failure mode, dependency, or control gap. Are there systemic problem records and cross-team owners?
 
-### 13.3. Action quality
+### 13.3. Action Quality
 
-Phân biệt Proposed, Planned, Implemented và Verified. Xem action có map causal factor, owner, due date, test và outcome không.
+Distinguish Proposed, Planned, Implemented, and Verified. Check whether actions map to causal factors and include owners, due dates, tests, and outcomes.
 
-### 13.4. Knowledge feedback
+### 13.4. Knowledge Feedback
 
-Postmortem có cập nhật:
-- Runbook.
-- Alert.
-- Service map.
+Do postmortems update:
+- Runbooks.
+- Alerts.
+- Service maps.
 - Architecture standards.
 - Training.
-- Dependency inventory.
-- Recovery checklist.
+- Dependency inventories.
+- Recovery checklists.
 - Customer/support guidance.
 
-### 13.5. Learning culture
+### 13.5. Learning Culture
 
-Xem người tham gia có thể báo cáo near miss, challenge assumption và nêu process gap mà không bị đổ lỗi không.
+Assess whether participants can report near misses, challenge assumptions, and surface process gaps without blame.
 
-## 14. Đánh giá tooling và integration
+## 14. Assessing Tooling and Integration
 
-### 14.1. Incident management platform
+### 14.1. Incident Management Platform
 
-Kiểm tra:
+Examine:
 - Incident creation/state lifecycle.
 - Severity/ownership.
-- Timeline/decision/action log.
+- Timeline/decision/action logs.
 - Role assignment.
 - Paging/acknowledgement.
 - Related incident/problem linkage.
@@ -572,33 +572,33 @@ Kiểm tra:
 - Search/reporting.
 - Access control.
 
-### 14.2. Observability stack
+### 14.2. Observability Stack
 
-Kiểm tra metrics, logs, traces, synthetic, RUM, dashboards, alert routing, correlation và data retention. Xem người trực có quyền truy cập đúng trong incident không.
+Examine metrics, logs, traces, synthetics, RUM, dashboards, alert routing, correlation, and data retention. Verify that on-call engineers have the right access during incidents.
 
-### 14.3. Communication tools
+### 14.3. Communication Tools
 
-Kiểm tra chat/bridge/channel creation, guest access, recording policy, retention, message templates và integration với incident record.
+Examine chat/bridge/channel creation, guest access, recording policies, retention, message templates, and integration with the incident record.
 
-### 14.4. ChatOps/webhooks/automation
+### 14.4. ChatOps/Webhooks/Automation
 
-Đánh giá:
-- Authentication/signature.
+Evaluate:
+- Authentication/signatures.
 - Authorization/least privilege.
 - Idempotency/replay.
 - Approval/guardrails.
 - Secret lifecycle.
-- Audit log.
+- Audit logs.
 - Failure handling.
-- Manual fallback.
+- Manual fallbacks.
 
-### 14.5. Tool fragmentation
+### 14.5. Tool Fragmentation
 
-Nếu timeline ở một hệ thống, actions ở hệ thống khác, communication ở chat và recovery ở dashboard, đánh giá khả năng correlation và source of truth. Không mặc định cần mua thêm tool; có thể cần tích hợp, workflow rõ hoặc ownership.
+If the timeline lives in one system, actions in another, communication in chat, and recovery in dashboards, evaluate correlation capability and source of truth. Do not assume new tools must be bought; integration, clearer workflows, or ownership may be what is needed.
 
-## 15. Đánh giá năng lực đội ngũ theo vai trò
+## 15. Assessing Team Capabilities by Role
 
-### 15.1. Competency domains
+### 15.1. Competency Domains
 
 - Incident lifecycle/policy.
 - Severity and escalation.
@@ -613,33 +613,33 @@ Nếu timeline ở một hệ thống, actions ở hệ thống khác, communica
 - Handoff and collaboration.
 - Exercise facilitation.
 
-### 15.2. Role competency matrix
+### 15.2. Role Competency Matrix
 
-| Vai trò | Năng lực cốt lõi | Cách kiểm chứng |
+| Role | Core Competencies | Verification Method |
 | --- | --- | --- |
 | Incident Commander | Declare, assign roles, priorities, decisions, SITREP, handoff | Tabletop/major incident simulation. |
-| Technical Lead | Hypothesis, evidence, workstreams, mitigation trade-offs | Technical scenario. |
+| Technical Lead | Hypotheses, evidence, workstreams, mitigation trade-offs | Technical scenario. |
 | On-call engineer | Triage, runbook, escalation, safe execution | Hands-on walkthrough. |
-| Service Owner | Impact, dependency, authority, recovery and residual risk | Case review/decision exercise. |
+| Service Owner | Impact, dependency, authority, recovery, and residual risk | Case review/decision exercise. |
 | Scribe | Timeline, decisions, actions, timestamps | Artifact review during exercise. |
 | Communications Lead | Audience, verified facts, update cadence, correction | Writing/role-play. |
 | Support Lead | Customer guidance, escalation, feedback loop | Support scenario. |
 | Security/Data specialist | Security/data impact and evidence handling | Scenario review. |
 
-### 15.3. Competency levels
+### 15.3. Competency Levels
 
-Có thể mô tả:
-- Awareness: biết policy và nơi tìm tài liệu.
-- Guided: thực hiện có hướng dẫn.
-- Independent: thực hiện độc lập trong scope.
-- Lead: điều phối/review người khác.
-- Coach: huấn luyện và cải tiến.
+These can be described as:
+- Awareness: knows the policy and where to find documentation.
+- Guided: executes with guidance.
+- Independent: executes independently within scope.
+- Lead: coordinates/reviews others.
+- Coach: trains and drives improvement.
 
-Định nghĩa hành vi cụ thể cho từng level. Không dùng self-rating đơn lẻ làm bằng chứng năng lực.
+Define concrete behaviors for each level. Do not use self-ratings alone as evidence of competency.
 
-### 15.4. Capacity và coverage
+### 15.4. Capacity and Coverage
 
-Đánh giá:
+Evaluate:
 - Primary/backup on-call.
 - After-hours coverage.
 - Concurrent incident capacity.
@@ -650,69 +650,69 @@ Có thể mô tả:
 - Handoff quality.
 - Vendor/partner response commitments.
 
-Năng lực không chỉ là kỹ năng; còn là thời gian, quyền, staffing và khả năng huy động.
+Capability is not just skill; it is also time, authority, staffing, and mobilization capacity.
 
-## 16. Maturity rubric tham khảo
+## 16. Reference Maturity Rubric
 
-Rubric giúp mô tả mức độ chuẩn hóa và lặp lại của capability. Không phải chứng nhận, ranking hoặc target đồng nhất.
+A rubric describes the level of standardization and repeatability of a capability. It is not a certification, ranking, or uniform target.
 
-| Level | Mô tả | Dấu hiệu |
+| Level | Description | Indicators |
 | --- | --- | --- |
-| **1. Ad hoc** | Phụ thuộc cá nhân, phản ứng không nhất quán | Role/records/runbooks thiếu; học chủ yếu qua truyền miệng. |
-| **2. Repeatable** | Có quy trình cơ bản cho một số service | Runbook/contacts tồn tại; áp dụng khác nhau giữa team. |
-| **3. Defined** | Quy trình và ownership được chuẩn hóa | Policy, severity, role, communication và review rõ; có exercise. |
-| **4. Measured** | Hiệu quả được đo bằng evidence | Metrics có definition; actions verified; trend review và audit. |
-| **5. Adaptive** | Học tập và cải tiến liên tục | Feedback loop, resilience testing, systemic prevention và governance vận hành đều. |
+| **1. Ad hoc** | Relies on individuals, inconsistent response | Roles/records/runbooks missing; learning mostly via word of mouth. |
+| **2. Repeatable** | Basic process exists for some services | Runbooks/contacts exist; application varies across teams. |
+| **3. Defined** | Processes and ownership are standardized | Policy, severity, roles, communication, and reviews are clear; exercises exist. |
+| **4. Measured** | Effectiveness is measured with evidence | Metrics have definitions; actions are verified; trend reviews and audits occur. |
+| **5. Adaptive** | Continuous learning and improvement | Feedback loops, resilience testing, systemic prevention, and governance operate steadily. |
 
-### 16.1. Chấm theo domain, không chỉ một điểm
+### 16.1. Score by Domain, Not Just a Single Score
 
-Một tổ chức có thể ở Level 4 về observability nhưng Level 1 về external communication. Báo cáo profile từng domain và critical gap.
+An organization may be at Level 4 in observability yet Level 1 in external communication. Report a profile per domain alongside critical gaps.
 
-### 16.2. Evidence threshold
+### 16.2. Evidence Thresholds
 
-Không nâng maturity chỉ vì tài liệu được publish. Cần evidence sử dụng:
-- Task walkthrough.
-- Incident sample.
-- Exercise.
-- Audit.
-- Metric.
+Do not raise maturity merely because a document was published. Require evidence of actual use:
+- Task walkthroughs.
+- Incident samples.
+- Exercises.
+- Audits.
+- Metrics.
 - User feedback.
 
-### 16.3. Không dùng maturity score để phạt team
+### 16.3. Do Not Use Maturity Scores to Penalize Teams
 
-Maturity thấp có thể do service mới, shared platform constraints, staffing hoặc investment history. Dùng kết quả để phân bổ hỗ trợ và cải tiến.
+Low maturity may stem from a new service, shared platform constraints, staffing, or investment history. Use results to allocate support and drive improvement.
 
-### 16.4. Maturity không đồng nghĩa risk thấp
+### 16.4. Maturity Does Not Equal Low Risk
 
-Một quy trình được chuẩn hóa có thể vẫn có single point of failure hoặc architecture risk. Risk assessment phải được thực hiện riêng.
+A standardized process may still contain a single point of failure or architectural risk. Risk assessments must be conducted separately.
 
-## 17. Phương pháp assessment kết hợp
+## 17. Combined Assessment Methods
 
-### 17.1. Document review
+### 17.1. Document Review
 
-Đọc policy, runbook, templates, service catalog, training và postmortem. Kiểm tra version, owner, link và consistency.
+Read policies, runbooks, templates, service catalogs, training materials, and postmortems. Check versions, owners, links, and consistency.
 
-### 17.2. Incident record sampling
+### 17.2. Incident Record Sampling
 
-Chọn mẫu theo:
+Sample across:
 - Severity.
 - Service/region.
 - Incident type.
 - Duration.
-- Reopened.
+- Reopened incidents.
 - Customer impact.
-- Cross-team dependency.
-- Recent and older period.
+- Cross-team dependencies.
+- Recent and older periods.
 
-Không chỉ lấy incident thành công hoặc có tài liệu tốt.
+Do not pick only successful or well-documented incidents.
 
 ### 17.3. Interviews
 
-Phỏng vấn role khác nhau theo câu hỏi chuẩn, ghi evidence và unknowns. Tránh hỏi dẫn dắt hoặc quy kết.
+Interview different roles using standardized questions, recording evidence and unknowns. Avoid leading or blame-oriented questions.
 
-### 17.4. Tabletop/walkthrough
+### 17.4. Tabletop/Walkthrough
 
-Dùng scenario để kiểm tra:
+Use scenarios to test:
 - Declaration.
 - Command roles.
 - Hypothesis handling.
@@ -721,23 +721,23 @@ Dùng scenario để kiểm tra:
 - Recovery.
 - Handoff.
 
-### 17.5. Tool configuration review
+### 17.5. Tool Configuration Review
 
-Kiểm tra permission, routing, integration, audit, retention và failure modes bằng read-only evidence phù hợp.
+Inspect permissions, routing, integrations, auditing, retention, and failure modes using appropriate read-only evidence.
 
-### 17.6. Data analysis
+### 17.6. Data Analysis
 
-Phân tích incident trends, SLO, time metrics, recurrence, closure/reopen, alert noise và action verification. Kiểm tra definition/denominator trước khi so sánh.
+Analyze incident trends, SLOs, time metrics, recurrence, closure/reopen rates, alert noise, and action verification. Verify definitions and denominators before comparing.
 
-### 17.7. Triangulation workshop
+### 17.7. Triangulation Workshop
 
-Đưa các findings khác nhau cùng một bàn, phân biệt confirmed, likely, disputed và unknown. Gán owner cho những điểm cần kiểm chứng tiếp.
+Bring different findings to the same table, distinguishing confirmed, likely, disputed, and unknown items. Assign owners to items needing further verification.
 
-## 18. Phân tích gap và root/systemic factors
+## 18. Gap Analysis and Root/Systemic Factors
 
-### 18.1. Gap statement
+### 18.1. Gap Statement
 
-Một finding cần:
+A finding needs:
 - Current condition.
 - Expected condition.
 - Evidence.
@@ -748,10 +748,10 @@ Một finding cần:
 - Owner.
 - Recommended next step.
 
-### 18.2. Phân loại nguyên nhân
+### 18.2. Categorizing Causes
 
 - Policy/decision rights.
-- Process/hand-off.
+- Process/handoff.
 - Ownership.
 - Tooling/integration.
 - Observability/data.
@@ -761,17 +761,17 @@ Một finding cần:
 - Governance/incentive.
 - Documentation/knowledge.
 
-### 18.3. Không dừng ở “cần đào tạo”
+### 18.3. Do Not Stop at "Needs Training"
 
-Nếu người trực không gọi đúng service owner, có thể service catalog không có owner. Nếu không thực hiện rollback, có thể authority hoặc rollback safety chưa rõ. Phải xác định điều kiện hệ thống trước khi đề xuất training.
+If an on-call engineer does not page the right service owner, the service catalog may lack an owner. If rollback is not executed, authority or rollback safety may be unclear. Identify systemic conditions before recommending training.
 
-### 18.4. Phân biệt issue riêng và systemic
+### 18.4. Distinguish Isolated Issues From Systemic Ones
 
-Một incident record thiếu timeline có thể là lỗi riêng. Nhiều team thiếu timeline do incident tool không hỗ trợ có thể là systemic tooling gap. Group theo pattern và evidence.
+One incident record missing a timeline may be an isolated mistake. Multiple teams missing timelines because the incident tool does not support it may be a systemic tooling gap. Group by pattern and evidence.
 
-## 19. Ưu tiên gap và xác định target state
+## 19. Prioritizing Gaps and Defining Target State
 
-### 19.1. Risk scoring dimensions
+### 19.1. Risk Scoring Dimensions
 
 - Likelihood.
 - Impact.
@@ -785,148 +785,148 @@ Một incident record thiếu timeline có thể là lỗi riêng. Nhiều team 
 - Confidence.
 - Effort/dependency.
 
-Dùng risk matrix của tổ chức. Nếu dùng score, công bố cách tính và không tạo độ chính xác giả.
+Use the organization's risk matrix. If using scores, publish the calculation method and avoid creating false precision.
 
-### 19.2. Priority bands tham khảo
+### 19.2. Reference Priority Bands
 
-- Critical: cần containment/escalation ngay.
-- High: remediation sớm với sponsor và milestone.
-- Medium: đưa vào roadmap có owner.
-- Low/Monitor: bổ sung evidence và review trigger.
+- Critical: requires immediate containment/escalation.
+- High: early remediation with sponsor and milestone.
+- Medium: placed on the roadmap with an owner.
+- Low/Monitor: gather additional evidence and define review triggers.
 
-### 19.3. Target state phải cụ thể
+### 19.3. Target States Must Be Specific
 
-Ví dụ thay vì “incident management tốt hơn”:
-- Critical services có owner/backup và dependency map được xác minh.
-- Incident được declare theo impact policy.
-- Major incident có IC và role coverage.
-- Runbook critical có preconditions, stop/rollback và verification.
-- Recovery được xác nhận theo critical journey.
-- Postmortem actions có owner và verification.
-- Exercise kiểm tra handoff và communication.
+For example, instead of "better incident management":
+- Critical services have verified owners/backups and dependency maps.
+- Incidents are declared according to impact policy.
+- Major incidents have IC and role coverage.
+- Critical runbooks include preconditions, stop/rollback criteria, and verification.
+- Recovery is verified by critical journeys.
+- Postmortem actions have owners and verification.
+- Exercises test handoffs and communication.
 
-### 19.4. Tách minimum safe baseline khỏi advanced capability
+### 19.4. Separate Minimum Safe Baseline From Advanced Capabilities
 
-Trước tiên bảo đảm:
+First secure:
 - Authority/escalation.
 - Contact/ownership.
-- Incident record/command.
+- Incident records/command.
 - Critical runbooks.
 - Recovery verification.
 - Communication.
 - Postmortem/action ownership.
 
-Sau đó mở rộng automation, predictive detection, chaos engineering và advanced analytics theo risk/ROI.
+Then expand automation, predictive detection, chaos engineering, and advanced analytics according to risk and ROI.
 
-## 20. Xây dựng roadmap theo giai đoạn
+## 20. Building a Phased Roadmap
 
-Roadmap là danh mục thay đổi có thứ tự, không phải danh sách mong muốn. Mỗi initiative cần owner, sponsor, dependency, acceptance và measurement.
+A roadmap is an ordered portfolio of changes, not a wish list. Every initiative needs an owner, sponsor, dependencies, acceptance criteria, and measurement.
 
-### 20.1. Giai đoạn 0: Contain critical gaps
+### 20.1. Phase 0: Contain Critical Gaps
 
-Mục tiêu:
-- Xử lý risk có thể gây major impact ngay.
-- Làm rõ incident declaration và escalation.
-- Xác định primary/backup owner cho critical service.
-- Bảo đảm contact/bridge access.
-- Xác minh runbook critical và recovery checks.
-- Khắc phục quyền nguy hiểm hoặc thiếu approval.
+Objectives:
+- Address risks that could cause immediate major impact.
+- Clarify incident declaration and escalation.
+- Identify primary/backup owners for critical services.
+- Ensure contact/bridge access.
+- Verify critical runbooks and recovery checks.
+- Remediate dangerous permissions or missing approvals.
 
-Kết quả:
+Outcomes:
 - Critical gap register.
 - Temporary guardrails.
 - Named owners.
 - Risk acceptance/escalation.
 - Immediate communication/training.
 
-### 20.2. Giai đoạn 1: Establish baseline
+### 20.2. Phase 1: Establish Baseline
 
-Mục tiêu:
-- Hoàn tất assessment theo domain.
-- Chuẩn hóa service inventory và severity.
-- Chọn metric definitions.
-- Lấy incident sample và exercise baseline.
-- Xác định competency gaps.
-- Chọn service pilot.
+Objectives:
+- Complete domain-level assessment.
+- Standardize service inventory and severity.
+- Select metric definitions.
+- Capture incident sample and exercise baseline.
+- Identify competency gaps.
+- Select pilot services.
 
-Kết quả:
+Outcomes:
 - Assessment report.
 - Maturity profile.
 - Evidence register.
 - Baseline scorecard.
 - Prioritized gap backlog.
 
-### 20.3. Giai đoạn 2: Standardize core process
+### 20.3. Phase 2: Standardize Core Process
 
-Mục tiêu:
-- Chuẩn hóa policy, role, severity và lifecycle.
-- Chuẩn hóa incident record, SITREP, decision log, handoff.
-- Cập nhật critical runbooks.
-- Thiết lập postmortem/problem workflow.
-- Đào tạo IC/on-call/service owners theo role.
-- Tổ chức tabletop cho pilot services.
+Objectives:
+- Standardize policy, roles, severity, and lifecycle.
+- Standardize incident records, SITREPs, decision logs, and handoffs.
+- Update critical runbooks.
+- Establish postmortem/problem workflow.
+- Train IC/on-call/service owners by role.
+- Conduct tabletops for pilot services.
 
-Kết quả:
+Outcomes:
 - Approved operating model.
 - Versioned runbooks/templates.
 - Role competency evidence.
-- Exercise findings và remediation.
+- Exercise findings and remediation.
 
-### 20.4. Giai đoạn 3: Integrate tools and expand adoption
+### 20.4. Phase 3: Integrate Tools and Expand Adoption
 
-Mục tiêu:
-- Tích hợp alert/paging/incident records/chat/status.
-- Cải thiện service/dependency mapping.
-- Bổ sung journey-level observability.
-- Thiết lập safe ChatOps/webhook controls.
-- Mở rộng pilot theo criticality.
-- Tạo dashboard/metric governance.
+Objectives:
+- Integrate alerts, paging, incident records, chat, and status.
+- Improve service/dependency mapping.
+- Add journey-level observability.
+- Establish safe ChatOps/webhook controls.
+- Expand pilot by criticality.
+- Create dashboard/metric governance.
 
-Kết quả:
+Outcomes:
 - Integrated workflows.
 - Access/audit controls.
 - Adoption coverage.
 - Alert quality improvements.
 - Cross-team coordination.
 
-### 20.5. Giai đoạn 4: Measure, exercise and optimize
+### 20.5. Phase 4: Measure, Exercise, and Optimize
 
-Mục tiêu:
-- Theo dõi verified recovery và customer outcomes.
-- Phân tích recurrence/systemic patterns.
-- Thực hiện game days và failover exercises.
+Objectives:
+- Track verified recovery and customer outcomes.
+- Analyze recurrence/systemic patterns.
+- Run game days and failover exercises.
 - Review action effectiveness.
-- Tối ưu on-call load và alert fatigue.
-- Cập nhật target state theo risk.
+- Optimize on-call load and alert fatigue.
+- Update target state based on risk.
 
-Kết quả:
+Outcomes:
 - Operational scorecard.
 - Verified remediation portfolio.
 - Exercise cadence.
 - Updated roadmap.
 - Residual risk review.
 
-### 20.6. Không áp dụng lịch cố định cho mọi tổ chức
+### 20.6. Do Not Apply a Fixed Schedule to Every Organization
 
-Các giai đoạn có thể chạy song song hoặc kéo dài khác nhau tùy size, risk, regulatory context, staffing và dependencies. Không xem “30/60/90 ngày” là SLA bắt buộc.
+Phases can run in parallel or vary in duration depending on size, risk, regulatory context, staffing, and dependencies. Do not treat "30/60/90 days" as a mandatory SLA.
 
-## 21. Lựa chọn pilot và mở rộng
+## 21. Selecting Pilots and Scaling
 
-### 21.1. Tiêu chí chọn pilot
+### 21.1. Pilot Selection Criteria
 
-- Service criticality đủ để tạo learning có giá trị.
-- Owner và sponsor sẵn sàng.
-- Có incident/exercise data.
-- Có team cross-functional tham gia.
-- Có thể đo baseline.
-- Có môi trường an toàn để thực hành.
-- Scope đủ nhỏ để hoàn tất một vòng feedback.
+- Service criticality sufficient to generate valuable learning.
+- Ready owner and sponsor.
+- Existing incident/exercise data.
+- Cross-functional team participation.
+- Measurable baseline.
+- Safe environment for practice.
+- Scope small enough to complete one feedback loop.
 
-Không chỉ chọn service dễ nhất. Có thể chọn một critical service và một shared dependency để kiểm tra cross-team coordination.
+Do not pick only the easiest service. Consider selecting one critical service and one shared dependency to test cross-team coordination.
 
-### 21.2. Pilot charter
+### 21.2. Pilot Charter
 
-Nêu:
+State:
 - Problem/risk.
 - Scope/service.
 - Target outcomes.
@@ -938,45 +938,45 @@ Nêu:
 - Acceptance criteria.
 - Decision to scale.
 
-### 21.3. Exit criteria
+### 21.3. Exit Criteria
 
-Pilot chỉ nên mở rộng khi:
-- Core workflow được dùng trong exercise hoặc incident.
-- Role/authority rõ.
-- Runbook/task walkthrough đạt.
-- Metrics có source/definition.
-- Findings được gán owner.
-- Critical issues được xử lý hoặc risk accepted.
-- Lessons được đưa vào rollout package.
+A pilot should only scale when:
+- Core workflows are used in exercises or incidents.
+- Roles/authority are clear.
+- Runbook/task walkthroughs pass.
+- Metrics have defined sources/definitions.
+- Findings are assigned owners.
+- Critical issues are resolved or risks accepted.
+- Lessons are incorporated into the rollout package.
 
-### 21.4. Scale theo pattern
+### 21.4. Scaling by Pattern
 
-Dùng service archetypes:
+Use service archetypes:
 - Customer-facing stateless service.
 - Stateful/data service.
 - Shared platform/dependency.
 - Vendor-managed service.
 - Regional/multi-tenant service.
 
-Mỗi archetype có common controls và service-specific details.
+Each archetype has common controls and service-specific details.
 
-## 22. Governance và ownership cho roadmap
+## 22. Roadmap Governance and Ownership
 
-### 22.1. Vai trò
+### 22.1. Roles
 
-- Executive sponsor: ưu tiên, nguồn lực, risk decisions.
-- Program/Adoption Owner: quản lý roadmap, dependencies và reporting.
-- Incident Management Owner: policy và operating model.
-- Service Owners: adoption tại service.
+- Executive sponsor: priorities, resources, risk decisions.
+- Program/Adoption Owner: manages roadmap, dependencies, and reporting.
+- Incident Management Owner: policy and operating model.
+- Service Owners: adoption within services.
 - Platform/Tool Owners: tooling/observability.
 - Training/Learning Owner: competency/training.
-- Security/Data/Privacy: control review.
-- Metrics/Data Owner: baseline và scorecard.
-- Independent verifier: kiểm tra acceptance theo risk.
+- Security/Data/Privacy: control reviews.
+- Metrics/Data Owner: baselines and scorecards.
+- Independent verifier: verifies acceptance by risk.
 
-### 22.2. RACI tham khảo
+### 22.2. Reference RACI
 
-| Hoạt động | Sponsor | Adoption Owner | Incident Mgmt Owner | Service/Platform Owner | Training/Metrics | Verifier |
+| Activity | Sponsor | Adoption Owner | Incident Mgmt Owner | Service/Platform Owner | Training/Metrics | Verifier |
 | --- | --- | --- | --- | --- | --- | --- |
 | Approve scope/target | A | R | C | C | C | I |
 | Conduct assessment | I | A/R | R | R | C | C |
@@ -985,90 +985,90 @@ Mỗi archetype có common controls và service-specific details.
 | Service adoption | I | C | C | A/R | C | C |
 | Training/competency | I | C | C | C | A/R | C |
 | Verify outcomes | I | C | C | C | C | A/R |
-| Accept residual risk | A theo authority | R | C | C | C | I |
+| Accept residual risk | A per authority | R | C | C | C | I |
 
-Mỗi quyết định cần một accountable owner theo authority thực tế. Bảng chỉ là ví dụ, không thay policy.
+Every decision needs one accountable owner according to actual authority. This table is an example and does not replace policy.
 
 ### 22.3. Cadence
 
-- Weekly: critical/high actions và blockers.
-- Monthly: adoption coverage, pilot outcome và dependencies.
-- Quarterly: risk, maturity profile, budget và roadmap refresh.
+- Weekly: critical/high actions and blockers.
+- Monthly: adoption coverage, pilot outcomes, and dependencies.
+- Quarterly: risk, maturity profile, budget, and roadmap refresh.
 - After major incident/exercise: targeted reassessment.
 - On architecture/policy change: impact assessment.
 
-Chọn cadence theo risk và tốc độ thay đổi.
+Select cadence based on risk and rate of change.
 
-## 23. Đo adoption và hiệu quả
+## 23. Measuring Adoption and Effectiveness
 
-### 23.1. Adoption metrics
+### 23.1. Adoption Metrics
 
-- Critical services có owner/backup.
-- Critical runbooks reviewed và walk-through tested.
-- Major incidents có IC/role coverage.
-- Incident records có timeline/impact/decision evidence.
-- Postmortem actions có owner/acceptance.
+- Critical services with owner/backup.
+- Critical runbooks reviewed and walkthrough-tested.
+- Major incidents with IC/role coverage.
+- Incident records with timeline/impact/decision evidence.
+- Postmortem actions with owners/acceptance criteria.
 - Role competency assessment coverage.
-- Exercise findings được đóng/verify.
-- Alert có owner và runbook link.
+- Exercise findings closed/verified.
+- Alerts with owners and runbook links.
 
-### 23.2. Outcome metrics
+### 23.2. Outcome Metrics
 
 - Time to detect/declare/mitigate/verified recovery.
 - Customer-impact minutes.
 - Critical journey success.
-- Recurrence theo failure family.
+- Recurrence by failure family.
 - Reopened rate.
 - Data/security impact.
 - Recovery verification quality.
 - On-call alert load/fatigue.
 - Action effectiveness.
 
-### 23.3. Metric guardrails
+### 23.3. Metric Guardrails
 
-- Không dùng incident count thấp làm thành công duy nhất.
-- Không thưởng/phạt theo MTTR đơn lẻ.
-- Không coi training attendance là competency.
-- Không coi action Done là risk reduced.
-- Không aggregate che customer segment.
-- Nêu denominator, sample size, definition và missing data.
+- Do not use low incident count as the sole measure of success.
+- Do not reward/penalize based on MTTR alone.
+- Do not treat training attendance as competency.
+- Do not treat an action marked Done as risk reduced.
+- Do not let aggregates mask customer segments.
+- State denominators, sample sizes, definitions, and missing data.
 
-### 23.4. Leading và lagging indicators
+### 23.4. Leading and Lagging Indicators
 
-Leading: owner coverage, runbook validation, alert coverage, exercise performance, action verification. Lagging: incident impact, recurrence, recovery duration, customer reports. Kết hợp hai nhóm để không chờ incident mới biết control yếu.
+Leading: owner coverage, runbook validation, alert coverage, exercise performance, action verification. Lagging: incident impact, recurrence, recovery duration, customer reports. Combine both groups so you do not have to wait for an incident to discover weak controls.
 
-## 24. Quản lý dependencies, risks và change
+## 24. Managing Dependencies, Risks, and Change
 
 ### 24.1. Dependencies
 
-Roadmap có thể phụ thuộc:
+The roadmap may depend on:
 - Service catalog.
 - Identity/access.
 - Observability platform.
 - Incident tool.
 - Chat/paging integration.
-- Security approval.
-- Vendor contract.
+- Security approvals.
+- Vendor contracts.
 - Staffing/rotation.
 - Training environment.
 - Data quality.
 
-### 24.2. Risk register
+### 24.2. Risk Register
 
-Ghi:
+Record:
 - Risk.
 - Affected scope.
 - Likelihood/impact.
-- Existing control.
+- Existing controls.
 - Mitigation.
 - Owner.
 - Due date.
 - Residual risk.
 - Escalation/acceptance authority.
 
-### 24.3. Change impact
+### 24.3. Change Impact
 
-Mỗi thay đổi policy/tool/runbook cần xác định:
+Every policy/tool/runbook change must identify:
 - Affected services/roles.
 - Training/communication.
 - Access/permissions.
@@ -1078,11 +1078,11 @@ Mỗi thay đổi policy/tool/runbook cần xác định:
 - Verification.
 - Superseded artifacts.
 
-### 24.4. Avoid change overload
+### 24.4. Avoid Change Overload
 
-Không triển khai đồng thời nhiều thay đổi lớn lên on-call mà không có sequencing, training và support. Lập lịch theo release windows và capacity.
+Do not roll out multiple major changes to on-call teams simultaneously without sequencing, training, and support. Schedule according to release windows and capacity.
 
-## 25. Mẫu assessment scorecard
+## 25. Sample Assessment Scorecard
 
 ```yaml
 assessment:
@@ -1142,9 +1142,9 @@ assessment:
   reviewed_at: "<timestamp>"
 ```
 
-Maturity values là ví dụ. Ghi evidence và confidence; không tính điểm trung bình thay cho critical risk review.
+Maturity values are examples. Record evidence and confidence; do not use average scores in place of a critical risk review.
 
-## 26. Mẫu prioritized gap register
+## 26. Sample Prioritized Gap Register
 
 ```yaml
 gap:
@@ -1186,7 +1186,7 @@ gap:
   residual_risk: "<description>"
 ```
 
-## 27. Mẫu adoption roadmap
+## 27. Sample Adoption Roadmap
 
 ```yaml
 roadmap:
@@ -1249,42 +1249,42 @@ roadmap:
     - "<risk-reference>"
 ```
 
-## 28. Tình huống xuyên suốt: tổ chức có công cụ nhưng response không nhất quán
+## 28. End-to-End Scenario: Organization Has Tools but Inconsistent Response
 
-Tình huống **mô phỏng**: Một tổ chức có paging, chat, dashboards và incident tool. Tuy nhiên, một số major incidents không có IC rõ, service owner lookup mất thời gian, SITREP thiếu scope, recovery dựa vào component health và postmortem actions thường quá hạn.
+**Simulated** scenario: An organization has paging, chat, dashboards, and an incident tool. However, some major incidents lack a clear IC, service owner lookup takes time, SITREPs lack scope, recovery relies on component health, and postmortem actions are frequently overdue.
 
-### 28.1. Thu thập evidence
+### 28.1. Collecting Evidence
 
-- Review các incident ở nhiều severity/service.
-- Walkthrough từ alert tới incident creation.
-- Phỏng vấn on-call, IC, Support và Service Owners.
-- Kiểm tra service catalog và dependency map.
-- Tabletop alert storm và partial recovery.
-- Audit action status/verification.
+- Review incidents across multiple severities and services.
+- Perform walkthroughs from alert to incident creation.
+- Interview on-call engineers, ICs, Support, and Service Owners.
+- Inspect the service catalog and dependency map.
+- Run tabletop exercises for alert storms and partial recovery.
+- Audit action status and verification.
 - Review alert routing and access.
 
-### 28.2. Findings minh họa
+### 28.2. Illustrative Findings
 
 | Domain | Finding | Confidence |
 | --- | --- | --- |
-| Ownership | Backup owner thiếu ở một số shared services | High |
-| Command | IC assignment phụ thuộc người có mặt | Medium |
-| Communication | SITREP template không yêu cầu unknowns/next update | High |
-| Recovery | Một số record dùng component health làm bằng chứng | High |
-| Learning | Action status Done không có verifier | Medium |
-| Tooling | Service map không link từ incident record | High |
+| Ownership | Backup owners missing on several shared services | High |
+| Command | IC assignment depends on whoever is present | Medium |
+| Communication | SITREP template does not require unknowns/next update | High |
+| Recovery | Some records use component health as evidence | High |
+| Learning | Actions marked Done lack a verifier | Medium |
+| Tooling | Service map is not linked from incident records | High |
 
-### 28.3. Roadmap lựa chọn
+### 28.3. Selected Roadmap
 
-- Ngay: xác nhận primary/backup owner cho critical dependency; cập nhật contact.
-- Tiếp theo: chuẩn hóa IC role/assignment và SITREP.
-- Tiếp theo: sửa recovery criteria và link service map.
-- Tiếp theo: cập nhật action workflow có verification.
-- Sau pilot: mở rộng tabletop và metrics theo service archetype.
+- Immediate: confirm primary/backup owners for critical dependencies; update contacts.
+- Next: standardize IC role/assignment and SITREPs.
+- Next: fix recovery criteria and link the service map.
+- Next: update the action workflow to include verification.
+- Post-pilot: expand tabletops and metrics by service archetype.
 
-### 28.4. Kiểm tra kết quả
+### 28.4. Verifying Results
 
-Chạy lại cùng scenario và so sánh:
+Re-run the same scenario and compare:
 - Time to identify owner.
 - Role coverage.
 - SITREP completeness.
@@ -1293,75 +1293,75 @@ Chạy lại cùng scenario và so sánh:
 - Action ownership.
 - Participant feedback.
 
-Không kết luận adoption thành công chỉ vì tool đã được cấu hình.
+Do not declare adoption successful merely because the tool has been configured.
 
-## 29. Tình huống đối trọng: maturity score cao nhưng critical risk còn tồn tại
+## 29. Counter-Scenario: High Maturity Score While Critical Risk Remains
 
-Một team đạt Level 4 về process documentation và metrics. Tuy nhiên, shared identity dependency không có tested fallback và backup owner chưa xác định.
+A team achieves Level 4 in process documentation and metrics. However, a shared identity dependency lacks a tested fallback and its backup owner is undefined.
 
-### 29.1. Vì sao score không đủ?
+### 29.1. Why Scores Are Not Enough
 
-Maturity là mô tả capability theo domain. Nó không tự cân bằng một critical risk. Một điểm yếu có blast radius lớn cần được ưu tiên dù score trung bình cao.
+Maturity describes capability per domain. It does not automatically offset a critical risk. A weakness with a large blast radius must be prioritized even when average scores are high.
 
-### 29.2. Cách xử lý
+### 29.2. How to Address It
 
-- Tạo risk/gap riêng.
-- Xác định dependency owner và sponsor.
-- Kiểm tra fallback/failover safety.
-- Xác lập temporary containment.
-- Lập exercise và acceptance criteria.
-- Ghi residual risk và authority chấp nhận.
+- Log a separate risk/gap item.
+- Identify the dependency owner and sponsor.
+- Test fallback/failover safety.
+- Establish temporary containment.
+- Define an exercise and acceptance criteria.
+- Record residual risk and the accepting authority.
 
-## 30. Tình huống đối trọng: đội ngũ tự đánh giá cao hơn evidence
+## 30. Counter-Scenario: Team Self-Assesses Higher Than Evidence Supports
 
-Self-assessment cho thấy mọi role đã sẵn sàng. Tabletop lại cho thấy người tham gia không biết ai approve rollback và không thể tìm runbook.
+Self-assessment indicates all roles are ready. A tabletop shows participants do not know who approves rollback and cannot locate the runbook.
 
-### 30.1. Xử lý chênh lệch
+### 30.1. Addressing the Discrepancy
 
-- Không bác bỏ người tham gia.
-- Xem câu hỏi self-assessment có mơ hồ?
-- Kiểm tra runbook link/access.
-- Xác minh authority matrix.
-- Thực hiện task walkthrough độc lập.
-- Phân biệt knowledge với process/tool constraints.
-- Cập nhật assessment confidence.
+- Do not dismiss participants.
+- Check whether self-assessment questions were ambiguous.
+- Verify runbook links/access.
+- Verify the authority matrix.
+- Conduct an independent task walkthrough.
+- Distinguish knowledge gaps from process/tool constraints.
+- Update assessment confidence.
 
-### 30.2. Bài học
+### 30.2. Lesson
 
-Self-assessment hữu ích để tìm perception và confidence, nhưng cần được triangulate bằng behavior và records.
+Self-assessment is useful for surfacing perceptions and confidence, but must be triangulated with observed behavior and records.
 
-## 31. Những phản mẫu cần tránh
+## 31. Anti-Patterns to Avoid
 
-| Phản mẫu | Rủi ro | Cách làm tốt hơn |
+| Anti-Pattern | Risk | Better Practice |
 | --- | --- | --- |
-| Chỉ đọc policy | Bỏ qua cách vận hành thật | Kết hợp records, interviews và exercise. |
-| Chỉ phỏng vấn lãnh đạo | Thiếu góc nhìn on-call/support | Lấy mẫu đa vai trò và ca trực. |
-| Chỉ đánh giá một service | Bỏ shared dependency/systemic gaps | Chọn service archetypes và cross-team dependencies. |
-| Một maturity score toàn tổ chức | Che critical domain weakness | Báo profile theo domain và risk. |
-| Xếp hạng team | Giảm psychological safety | Dùng assessment để phân bổ hỗ trợ. |
-| Chỉ kiểm tra attendance | Không biết năng lực thực tế | Scenario/behavior assessment. |
-| Chỉ kiểm kê tool | Không kiểm tra workflow/access | Task walkthrough và failure test. |
-| Mua tool trước khi rõ gap | Tăng fragmentation | Xác định process/data/ownership trước. |
-| Đặt target chung cho mọi service | Không phù hợp criticality | Segment theo risk và service archetype. |
-| Roadmap chỉ có dự án dài hạn | Critical hazard tiếp tục tồn tại | Có immediate containment phase. |
-| Không có sponsor | Cross-team actions bị đình trệ | Gán accountable sponsor/owner. |
-| Đóng initiative khi deploy | Chưa xác minh adoption/outcome | Acceptance, verifier và follow-up. |
-| Dùng metric count đơn lẻ | Gaming/false conclusions | Balanced metrics và denominator. |
-| Không ghi limitations | Báo cáo tạo certainty giả | Confidence, sample và unknowns. |
-| Không cập nhật roadmap | Kế hoạch lỗi thời | Review theo incidents, exercises và change. |
+| Reading policy only | Misses actual operational behavior | Combine records, interviews, and exercises. |
+| Interviewing leadership only | Lacks on-call/support perspective | Sample across roles and shifts. |
+| Assessing only one service | Misses shared dependencies/systemic gaps | Select service archetypes and cross-team dependencies. |
+| Single org-wide maturity score | Masks critical domain weaknesses | Report profiles by domain and risk. |
+| Ranking teams | Reduces psychological safety | Use assessments to allocate support. |
+| Checking attendance only | Does not show actual capability | Conduct scenario/behavior assessments. |
+| Inventorying tools only | Fails to test workflows/access | Run task walkthroughs and failure tests. |
+| Buying tools before clarifying gaps | Increases fragmentation | Define process/data/ownership first. |
+| Setting one target for all services | Misaligned with criticality | Segment by risk and service archetype. |
+| Roadmap with only long-term projects | Critical hazards persist | Include an immediate containment phase. |
+| No sponsor | Cross-team actions stall | Assign accountable sponsors/owners. |
+| Closing initiatives at deployment | Adoption/outcomes remain unverified | Require acceptance criteria, verifiers, and follow-up. |
+| Using a single count metric | Gaming/false conclusions | Use balanced metrics and denominators. |
+| Omitting limitations | Report creates false certainty | Document confidence, samples, and unknowns. |
+| Not updating the roadmap | Plan becomes stale | Review after incidents, exercises, and changes. |
 
-## 32. Checklist assessment và roadmap
+## 32. Assessment and Roadmap Checklist
 
-**Scope và evidence:**
+**Scope and evidence:**
 
-- [ ] Scope theo service, journey, region, team và dependency.
-- [ ] Criticality và risk context được ghi.
-- [ ] Có evidence từ policy, records, tools, interviews và exercises.
-- [ ] Sample incident đa dạng.
-- [ ] Findings có confidence/limitations.
-- [ ] Access/privacy được kiểm soát.
+- [ ] Scoped by service, journey, region, team, and dependency.
+- [ ] Criticality and risk context documented.
+- [ ] Evidence collected from policies, records, tools, interviews, and exercises.
+- [ ] Incident sample is diverse.
+- [ ] Findings include confidence and limitations.
+- [ ] Access/privacy are controlled.
 
-**Process và tooling:**
+**Process and tooling:**
 
 - [ ] Governance/authority/severity/escalation.
 - [ ] Detection/observability/alert quality.
@@ -1372,10 +1372,10 @@ Self-assessment hữu ích để tìm perception và confidence, nhưng cần đ
 - [ ] Incident tooling/integration/audit.
 - [ ] Service catalog/dependency ownership.
 
-**People và capacity:**
+**People and capacity:**
 
 - [ ] Role competency matrix.
-- [ ] Exercise/task walkthrough.
+- [ ] Exercises/task walkthroughs.
 - [ ] On-call primary/backup.
 - [ ] After-hours/specialist coverage.
 - [ ] Workload/fatigue.
@@ -1384,134 +1384,134 @@ Self-assessment hữu ích để tìm perception và confidence, nhưng cần đ
 
 **Roadmap:**
 
-- [ ] Gaps được ưu tiên theo risk.
-- [ ] Critical containment có owner.
-- [ ] Target state đo được.
-- [ ] Pilot có charter và exit criteria.
-- [ ] Initiatives có sponsor/owner/dependencies.
-- [ ] Acceptance criteria và verifier.
-- [ ] Baseline/adoption/outcome metrics.
-- [ ] Governance cadence và residual risk.
-- [ ] Roadmap có trigger cập nhật.
+- [ ] Gaps prioritized by risk.
+- [ ] Critical containment has owners.
+- [ ] Target state is measurable.
+- [ ] Pilot has a charter and exit criteria.
+- [ ] Initiatives have sponsors/owners/dependencies.
+- [ ] Acceptance criteria and verifiers defined.
+- [ ] Baseline/adoption/outcome metrics defined.
+- [ ] Governance cadence and residual risk defined.
+- [ ] Roadmap has update triggers.
 
-## 33. Bài tập thực hành và gợi ý đáp án
+## 33. Practice Exercises and Suggested Answers
 
-### Bài tập A — Thiết kế scope assessment
+### Exercise A — Designing Assessment Scope
 
-Một tổ chức có 20 service, 3 shared platforms và nhiều team hỗ trợ. Chỉ có thời gian đánh giá một số service trong giai đoạn đầu.
+An organization has 20 services, 3 shared platforms, and multiple support teams. There is only time to assess a subset of services in the first phase.
 
-**Yêu cầu:** Chọn mẫu và giải thích.
+**Task:** Choose a sample and justify it.
 
-*Gợi ý đáp án:* Chọn theo criticality, shared dependency, incident history, architecture archetype và owner readiness. Có thể chọn một critical customer journey, một stateful/data service và một shared platform. Ghi phần ngoài scope và limitations.
+*Suggested Answer:* Select by criticality, shared dependencies, incident history, architecture archetype, and owner readiness. For example, pick one critical customer journey, one stateful/data service, and one shared platform. Document out-of-scope items and limitations.
 
-### Bài tập B — Triangulate evidence
+### Exercise B — Triangulating Evidence
 
-Policy nói mọi major incident có IC. Incident records cho thấy thiếu IC field; phỏng vấn nói team thường điều phối qua chat.
+Policy states every major incident has an IC. Incident records show the IC field is missing; interviews indicate teams usually coordinate in chat.
 
-**Yêu cầu:** Viết finding và next evidence.
+**Task:** Write the finding and next evidence needed.
 
-*Gợi ý đáp án:* Ghi policy expectation, record sample, interview evidence và unknowns. Quan sát tabletop/bridge workflow; kiểm tra incident tool field/role assignment. Không kết luận team không tuân thủ trước khi hiểu tooling/process.
+*Suggested Answer:* Document the policy expectation, record sample, interview evidence, and unknowns. Observe a tabletop/bridge workflow; check incident tool fields/role assignment. Do not conclude teams are non-compliant before understanding tooling/process constraints.
 
-### Bài tập C — Maturity profile
+### Exercise C — Maturity Profile
 
-Detection đạt Level 4, command Level 2, recovery Level 1, postmortem Level 3.
+Detection is Level 4, command is Level 2, recovery is Level 1, and postmortem is Level 3.
 
-**Yêu cầu:** Có nên báo cáo average Level 2.5 không?
+**Task:** Should you report an average of Level 2.5?
 
-*Gợi ý đáp án:* Có thể tính descriptive average nếu cần nhưng không dùng làm kết luận. Báo profile theo domain và ưu tiên recovery gap nếu critical risk cao.
+*Suggested Answer:* A descriptive average can be calculated if needed, but should not be used as a conclusion. Report the domain-level profile and prioritize the recovery gap if critical risk is high.
 
-### Bài tập D — Competency assessment
+### Exercise D — Competency Assessment
 
-IC tự đánh giá Level 4 nhưng tabletop cho thấy role assignment và handoff chưa rõ.
+An IC self-assesses at Level 4, but a tabletop shows role assignment and handoff are unclear.
 
-**Yêu cầu:** Thiết kế đánh giá bổ sung.
+**Task:** Design a follow-up assessment.
 
-*Gợi ý đáp án:* Scenario có role rotation, inject severity escalation và shift handoff. Observer checklist đo role, authority, decision log, incoming acknowledgement và situation summary.
+*Suggested Answer:* Run a scenario with role rotation, injecting a severity escalation and shift handoff. Observer checklist measures roles, authority, decision log, incoming acknowledgement, and situation summary.
 
-### Bài tập E — Chọn giải pháp đúng
+### Exercise E — Choosing the Right Intervention
 
-On-call không rollback vì không biết lệnh và cũng không có approval.
+On-call engineers do not roll back because they neither know the command nor have approval.
 
-**Yêu cầu:** Chọn intervention.
+**Task:** Select the intervention.
 
-*Gợi ý đáp án:* Phân biệt skill và authority. Cập nhật runbook/preconditions, làm rõ approval/backup, sandbox practice, guardrails và exercise. Không chỉ tổ chức khóa học.
+*Suggested Answer:* Separate skill from authority. Update runbooks/preconditions, clarify approvals/backups, provide sandbox practice, guardrails, and exercises. Do not merely run a training course.
 
-### Bài tập F — Ưu tiên roadmap
+### Exercise F — Prioritizing the Roadmap
 
-Có ba gap: backup owner thiếu cho identity, dashboard chưa phân đoạn tenant, postmortem template thiếu trường “what went well”.
+Three gaps exist: missing backup owner for identity, dashboards not segmented by tenant, and postmortem template missing a "what went well" field.
 
-**Yêu cầu:** Xếp thứ tự.
+**Task:** Prioritize them.
 
-*Gợi ý đáp án:* Đánh giá blast radius và service criticality; backup owner cho shared identity có thể cần xử lý ngay. Tenant observability có thể high nếu ảnh hưởng recovery/customer impact. Template improvement theo risk thấp hơn nếu không che gap quan trọng.
+*Suggested Answer:* Evaluate blast radius and service criticality; the missing backup owner for shared identity may require immediate action. Tenant observability may be High if it affects recovery/customer impact. The template improvement is lower priority by risk if it does not mask critical gaps.
 
-### Bài tập G — Định nghĩa exit criteria pilot
+### Exercise G — Defining Pilot Exit Criteria
 
-Một pilot đã cấu hình incident tool và hoàn thành training.
+A pilot has configured the incident tool and completed training.
 
-**Yêu cầu:** Nêu bằng chứng cần trước khi scale.
+**Task:** List the evidence required before scaling.
 
-*Gợi ý đáp án:* End-to-end exercise, role/authority, runbook walkthrough, recovery verification, audit/access, metrics definition, findings/owners và acceptance. Tool deployment/attendance không đủ.
+*Suggested Answer:* End-to-end exercise, role/authority clarity, runbook walkthrough, recovery verification, audit/access checks, metric definitions, findings/owners, and acceptance criteria. Tool deployment and attendance alone are insufficient.
 
-### Bài tập H — Diễn tập assessment workshop
+### Exercise H — Assessment Workshop Drill
 
-Chia nhóm thành Sponsor, Assessment Lead, IC, On-call, Service Owner, Platform Owner, Support, Training Owner, Metrics Owner và Observer. Facilitator cung cấp:
-1. Policy severity có nhưng team hiểu khác nhau.
-2. Alert có nhiều duplicate.
-3. Service catalog thiếu backup owner.
-4. Incident records thiếu impact start.
-5. Recovery được xác nhận bằng component dashboard.
-6. Một team có MTTR thấp nhưng reopen cao.
-7. Runbook link cũ.
-8. ChatOps bot có quyền admin.
-9. Tabletop không có Scribe.
-10. Postmortem actions quá hạn.
-11. On-call coverage yếu cuối tuần.
-12. Maturity self-assessment cao hơn exercise result.
+Divide into Sponsor, Assessment Lead, IC, On-call, Service Owner, Platform Owner, Support, Training Owner, Metrics Owner, and Observer. The facilitator provides:
+1. Severity policy exists, but teams interpret it differently.
+2. Alerts generate many duplicates.
+3. Service catalog lacks backup owners.
+4. Incident records lack impact start times.
+5. Recovery is verified using a component dashboard.
+6. One team has low MTTR but high reopen rates.
+7. Runbook links are outdated.
+8. ChatOps bot has admin permissions.
+9. Tabletops lack a Scribe.
+10. Postmortem actions are overdue.
+11. On-call coverage is weak on weekends.
+12. Maturity self-assessment is higher than exercise results.
 
-Nhóm phải tạo scope, evidence register, maturity profile, gap register, risk priorities, target state, pilot charter và staged roadmap.
+The team must produce scope, evidence register, maturity profile, gap register, risk priorities, target state, pilot charter, and staged roadmap.
 
-**Tiêu chí đánh giá:** Scope có risk rationale; evidence được triangulate; maturity theo domain; critical risks không bị average che; interventions phù hợp gap; owner/sponsor rõ; acceptance/verification và roadmap dependencies thực tế.
+**Evaluation Criteria:** Scope has risk rationale; evidence is triangulated; maturity is domain-based; critical risks are not masked by averages; interventions match gaps; owners/sponsors are clear; acceptance/verification and roadmap dependencies are realistic.
 
-### Bài tập I — Viết executive assessment summary
+### Exercise I — Writing an Executive Assessment Summary
 
-Từ kết quả Bài tập H, viết báo cáo ngắn gồm:
-- Phạm vi và phương pháp.
-- Ba strengths có evidence.
-- Ba critical gaps.
+From Exercise H results, write a brief report covering:
+- Scope and methodology.
+- Three evidence-backed strengths.
+- Three critical gaps.
 - Risk/impact.
 - Immediate containment.
 - Roadmap priorities.
-- Decisions cần sponsor.
+- Decisions needed from the sponsor.
 - Limitations/unknowns.
 
-*Gợi ý đáp án:* Tránh ranking team và maturity score tổng duy nhất. Nêu evidence, confidence, scope và action owner.
+*Suggested Answer:* Avoid team rankings and a single overall maturity score. Include evidence, confidence, scope, and action owners.
 
-## 34. Câu hỏi ôn tập
+## 34. Review Questions
 
-1. Vì sao cần đánh giá hiện trạng trước khi xây roadmap?
-2. Những chiều scope nào cần cân nhắc?
-3. Vì sao cần đánh giá shared dependencies?
-4. Khung assessment end-to-end gồm những domain nào?
-5. Evidence triangulation là gì?
-6. Vì sao policy và phỏng vấn chưa đủ?
-7. Cách tổ chức task walkthrough an toàn?
-8. Governance assessment cần kiểm tra decision rights nào?
-9. Detection assessment xem xét alert quality và journey coverage ra sao?
-10. Làm thế nào đánh giá declaration/severity consistency?
-11. Incident Command assessment cần quan sát những gì?
-12. Recovery assessment cần evidence nào?
-13. Tooling review cần kiểm tra authentication, permission và audit ra sao?
-14. Competency matrix khác attendance record thế nào?
-15. Capacity/coverage ảnh hưởng incident response ra sao?
-16. Maturity rubric có những giới hạn nào?
-17. Vì sao không dùng maturity score để xếp hạng team?
-18. Gap statement tốt cần các trường nào?
-19. Làm sao phân biệt skill gap với authority/tooling gap?
-20. Ưu tiên gap theo risk ra sao?
-21. Target state cần đo được như thế nào?
-22. Roadmap phases nên có những loại initiative nào?
-23. Chọn pilot theo tiêu chí nào?
-24. Adoption metrics khác outcome metrics thế nào?
-25. Khi nào cần refresh assessment và roadmap?
+1. Why is a current-state assessment necessary before building a roadmap?
+2. Which scope dimensions should be considered?
+3. Why must shared dependencies be assessed?
+4. Which domains are included in an end-to-end assessment framework?
+5. What is evidence triangulation?
+6. Why are policies and interviews alone insufficient?
+7. How do you conduct a task walkthrough safely?
+8. Which decision rights should a governance assessment examine?
+9. How does a detection assessment evaluate alert quality and journey coverage?
+10. How do you evaluate declaration/severity consistency?
+11. What should an Incident Command assessment observe?
+12. What evidence is required for a recovery assessment?
+13. How should a tooling review check authentication, permissions, and auditing?
+14. How does a competency matrix differ from attendance records?
+15. How do capacity and coverage affect incident response?
+16. What are the limitations of a maturity rubric?
+17. Why should maturity scores not be used to rank teams?
+18. Which fields does a good gap statement require?
+19. How do you distinguish a skill gap from an authority or tooling gap?
+20. How are gaps prioritized by risk?
+21. How should a target state be made measurable?
+22. What types of initiatives should roadmap phases contain?
+23. What criteria are used to select a pilot?
+24. How do adoption metrics differ from outcome metrics?
+25. When should the assessment and roadmap be refreshed?
 
-**Kết quả mong đợi:** Người học có thể **đánh giá hiện trạng quy trình, công cụ và năng lực đội ngũ** bằng cách xác định scope theo risk, thu thập và triangulate evidence, đánh giá từng domain của incident lifecycle, kiểm tra competency/capacity và mô tả maturity theo bằng chứng. Kết quả được chuyển thành gap register, target state và roadmap theo giai đoạn có sponsor, owner, dependencies, acceptance criteria và outcome metrics. Tổ chức có thể bắt đầu từ critical controls, triển khai pilot, mở rộng theo service archetype và liên tục cập nhật dựa trên incident, exercise và operational evidence.
+**Expected Outcome:** Learners can **assess current processes, tools, and team capabilities** by defining risk-based scope, collecting and triangulating evidence, evaluating each domain of the incident lifecycle, checking competency/capacity, and describing maturity based on evidence. Results are translated into a gap register, target state, and phased roadmap with sponsors, owners, dependencies, acceptance criteria, and outcome metrics. Organizations can start with critical controls, run pilots, scale by service archetype, and continuously update based on incidents, exercises, and operational evidence.

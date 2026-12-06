@@ -1,166 +1,166 @@
-# RabbitMQ PerfTest và thiết kế kịch bản đo gần tải thực tế
+# RabbitMQ PerfTest and Designing Realistic Load-Test Scenarios
 
-Một nhóm phát triển chạy RabbitMQ PerfTest với **một queue, message 12 byte, không giới hạn tốc độ gửi, không bật publisher confirms và consumer auto-ack**. Công cụ báo throughput rất cao. Nhưng khi triển khai hệ thống đặt hàng thật, ứng dụng phải gửi JSON 4–32 KiB vào **quorum queue ba thành viên**, đợi publisher confirms, xử lý database 15 ms và ack message sau commit. Throughput giảm, p99 latency tăng, backlog tích tụ. Kết quả thử nghiệm đầu tiên **không sai**, nhưng nó chỉ đo một workload **khác hoàn toàn**.
+A development team ran RabbitMQ PerfTest with **one queue, 12-byte messages, an unlimited send rate, publisher confirms disabled, and consumer auto-ack**. The tool reported very high throughput. Yet when deploying the real ordering system, the application had to send 4–32 KiB JSON payloads into **three-member quorum queues**, await publisher confirms, run 15 ms database operations, and ack messages after commit. Throughput dropped, p99 latency climbed, and backlog accumulated. The initial test result was **not wrong**, it simply measured a **completely different workload**.
 
-Bài học thuộc chương **Hiệu năng và dung lượng** của module RabbitMQ. Trọng tâm là sử dụng **RabbitMQ PerfTest** để xây dựng kịch bản gần với publisher/consumer Java hoặc Spring AMQP trong hệ thống nhắn tin bất đồng bộ: exchange, queue, binding, routing, publisher confirms, consumer acknowledgements, retry/DLQ, quorum queues, giới hạn tải và vận hành cluster. Không có một con số “RabbitMQ đạt X msg/s” đúng cho mọi máy, mọi loại queue hoặc mọi SLA.
+This lesson belongs to the **Performance and Capacity** chapter of the RabbitMQ module. The focus is using **RabbitMQ PerfTest** to construct scenarios close to Java or Spring AMQP publishers/consumers in an asynchronous messaging system: exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retry/DLQ, quorum queues, load limits, and cluster operations. There is no single "RabbitMQ achieves X msg/s" number valid for every machine, queue type, or SLA.
 
-**Phạm vi phiên bản:** Các ví dụ sử dụng PerfTest **2.26.0** (tài liệu chính thức cập nhật tháng 11/2026), RabbitMQ 4.x và giao thức **AMQP 0-9-1**. PerfTest thông thường **không** phải công cụ đo RabbitMQ Streams qua stream protocol; nếu cần benchmark stream protocol, dùng **Stream PerfTest** riêng. Luôn kiểm tra flags bằng `java -jar perf-test.jar --help` trên chính bản phát hành đã pin trước khi chạy.
+**Version scope:** Examples use PerfTest **2.26.0** (official documentation updated November 2026), RabbitMQ 4.x, and **AMQP 0-9-1**. Standard PerfTest is **not** a tool for benchmarking RabbitMQ Streams over the stream protocol; to benchmark the stream protocol, use the separate **Stream PerfTest**. Always verify flags via `java -jar perf-test.jar --help` on your pinned release before running.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **baseline/saturation benchmark**, **realistic load test**, **soak/endurance test**, **burst test** và **failure-recovery test**.
-2. Cài/chạy PerfTest qua JAR hoặc container, xác minh version, tránh vô tình gây tải cho RabbitMQ production.
-3. Lựa chọn đúng flags cho publisher/consumer count, queue type, persistent messages, confirms, acknowledgements, prefetch, payload, rate và duration.
-4. Thiết kế profile có **nhiều queue**, fan-out, hỗn hợp kích thước message, consumer chậm, backlog và peak traffic.
-5. Hiểu khác biệt giữa **offered load**, **achieved publish rate**, **confirmed throughput**, **consumer ack/processed rate** và số message còn tồn.
-6. Đọc latency **p50/p95/p99**, publisher confirm latency, in-flight messages và xác định điểm bắt đầu mất ổn định.
-7. Phân biệt giới hạn từ **bộ sinh tải, network, broker node, quorum replication, disk** và **ứng dụng consumer**.
-8. Ghi lại đầy đủ điều kiện thí nghiệm, thực hiện warm-up, chạy lặp, giữ nguyên biến đối chứng và đánh giá SLO.
-9. Xây dựng ma trận thử nghiệm với các lỗi thật: mất node, leader failover, network partition, retry và redelivery.
-10. Viết báo cáo capacity có thể dùng để lựa chọn số node/replica, khoảng headroom và kế hoạch scale.
+1. Distinguish **baseline/saturation benchmarks**, **realistic load tests**, **soak/endurance tests**, **burst tests**, and **failure-recovery tests**.
+2. Install/run PerfTest via JAR or container, verify versions, and avoid accidentally overloading production RabbitMQ.
+3. Choose the right flags for publisher/consumer counts, queue types, persistent messages, confirms, acknowledgements, prefetch, payload, rate, and duration.
+4. Design profiles with **multiple queues**, fan-out, mixed message sizes, slow consumers, backlogs, and peak traffic.
+5. Understand the difference between **offered load**, **achieved publish rate**, **confirmed throughput**, **consumer ack/processed rate**, and queued backlog counts.
+6. Interpret **p50/p95/p99** latencies, publisher confirm latency, in-flight messages, and locate the onset of instability.
+7. Separate limits originating from the **load generator, network, broker nodes, quorum replication, disk**, and **consumer application**.
+8. Record full experimental conditions, run warm-ups, execute repeated runs, hold control variables steady, and evaluate SLOs.
+9. Build a test matrix covering real faults: node loss, leader failover, network partition, retries, and redeliveries.
+10. Write a capacity report usable for selecting node/replica counts, headroom margins, and scaling plans.
 
-## 2. PerfTest đo được gì và **không** đo được gì?
+## 2. What PerfTest Measures—and What It **Does Not**
 
-RabbitMQ PerfTest do nhóm RabbitMQ duy trì, sử dụng **RabbitMQ Java Client** để tạo producer/consumer và tổng hợp kết quả theo khoảng thời gian. Nó có thể cấu hình payload, topology, publisher confirms, consumer acknowledgement, prefetch, rate, số client, thậm chí xuất Prometheus metrics.
+RabbitMQ PerfTest is maintained by the RabbitMQ team and uses the **RabbitMQ Java Client** to spawn producers/consumers and aggregate interval results. It can configure payloads, topology, publisher confirms, consumer acknowledgements, prefetch, rates, client counts, and even export Prometheus metrics.
 
-| Đo được tương đối trực tiếp | Cần công cụ/dữ liệu khác để kết luận |
+| Measured Relatively Directly | Requires Other Tools / Data to Conclude |
 | --- | --- |
-Message sent/received theo giây với cấu hình PerfTest | Throughput **business transaction** thực trong Spring Boot |
-Publisher confirm rate và confirm latency khi bật confirms | Cam kết DB commit sau consumer acknowledgement |
-PerfTest message latency giữa publisher/consumer | E2E latency của HTTP → outbox → RabbitMQ → DB downstream |
-Ảnh hưởng của queue type, số queue, payload và prefetch | CPU/GC/connection pooling của ứng dụng thật nếu không chạy app |
-Backlog khi consumer chậm hoặc tạm dừng | Tác động của database, cache, REST call, business validation |
-Ảnh hưởng của việc tăng publishers/consumers | Chi phí schema conversion, Jackson, tracing, authz phức tạp |
-Khả năng chịu lỗi broker trong lab | RPO/RTO thực của cả hệ thống nếu app không được kiểm thử |
+| Messages sent/received per second under PerfTest config | Real **business transaction** throughput in Spring Boot |
+| Publisher confirm rate and confirm latency with confirms on | DB commit durability after consumer acknowledgement |
+| PerfTest message latency between publisher/consumer | E2E latency across HTTP → outbox → RabbitMQ → downstream DB |
+| Impact of queue type, queue count, payload, and prefetch | CPU/GC/connection pooling of the real app if app isn't running |
+| Backlog when consumers slow down or pause | Effects of databases, caches, REST calls, business validation |
+| Effect of scaling publishers/consumers | Cost of schema conversion, Jackson, tracing, complex authz |
+| Broker fault tolerance in lab | Actual system RPO/RTO if the app itself is not tested |
 
-**Tách hai cấp benchmark:**
+**Separate two benchmark tiers:**
 
-- **Broker capacity benchmark:** Dùng PerfTest cố ý loại bỏ nhiều chi phí ứng dụng để xác định giới hạn tương đối của RabbitMQ và hạ tầng. Đây là baseline, **không phải cam kết SLA ứng dụng**.
-- **Workload-representative benchmark:** Giữ những tính chất quan trọng của hệ thống thật (persistent, confirms, manual ack, quorum, queue count, size distribution, consumer delay, WAN/TLS). Dùng PerfTest kết hợp **ứng dụng/consumer thật** nếu cần đo giới hạn end-to-end.
+- **Broker capacity benchmark:** Uses PerfTest deliberately stripped of most application overhead to map relative limits of RabbitMQ and infrastructure. This is a baseline, **not an application SLA guarantee**.
+- **Workload-representative benchmark:** Preserves key properties of the real system (persistence, confirms, manual acks, quorum, queue count, size distribution, consumer delay, WAN/TLS). Pair PerfTest with **the real app/consumer** when end-to-end limits must be measured.
 
-Với workloads sử dụng RabbitMQ Stream native protocol, Kafka API hoặc HTTP APIs, **PerfTest AMQP 0-9-1 không phải mô hình đầy đủ** cho giao thức đích. Không chuyển kết quả giữa các giao thức mà bỏ qua sự khác nhau về batching, offset, retention và replication.
+For workloads using the RabbitMQ Stream native protocol, Kafka API, or HTTP APIs, **AMQP 0-9-1 PerfTest is not a complete model** of the target protocol. Never transfer results across protocols while ignoring differences in batching, offsets, retention, and replication.
 
-## 3. Các loại bài đo và câu hỏi cần trả lời
+## 3. Test Types and the Questions Each Answers
 
-| Loại bài đo | Câu hỏi chính | Cách chạy gợi ý |
+| Test Type | Primary Question | Suggested Execution |
 | --- | --- | --- |
-| **Smoke** | Có kết nối được, routing/ack/confirm đúng không? | Số message nhỏ, thời gian ngắn, 1 queue |
-| **Baseline** | Broker xử lý được bao nhiêu với topology tối giản? | 1–2 producers, 1 queue, cấu hình được cố định |
-| **Steady-state load** | Ở tải mục tiêu, queue có ổn định và p99 đạt SLO không? | Rate cố định, chạy đủ lâu, backlog không tăng |
-| **Step-load** | Bắt đầu từ mức nào latency/backlog tăng mạnh? | Tăng tải theo nấc, đo từng nấc |
-| **Burst** | Peak 30–120 giây tạo backlog bao nhiêu, bao lâu thì drain? | `--variable-rate` kết hợp consumer rate |
-| **Soak/endurance** | Sau vài giờ, bộ nhớ/disk/throughput có trôi, leak không? | Rate ổn định, thời gian dài, giám sát node/client |
-| **Backlog/drain** | Nếu consumer ngừng 10 phút, mất bao lâu để xử lý hết? | Producer-only → consumer-only hoặc chạy consumer chậm |
-| **Failure/recovery** | Mất leader/node/network, confirm và redelivery phản ứng thế nào? | Fault injection trên cluster lab, audit IDs |
-| **Capacity planning** | Cần bao nhiêu node/headroom để đạt peak thực tế? | Nhiều lần chạy trên topology tương đương production |
+| **Smoke** | Can we connect; do routing/ack/confirm work? | Few messages, short duration, 1 queue |
+| **Baseline** | How much can the broker handle with minimal topology? | 1–2 producers, 1 queue, fixed configuration |
+| **Steady-state load** | At target load, is the queue stable and p99 within SLO? | Fixed rate, long enough run, non-growing backlog |
+| **Step-load** | At what level do latency and backlog spike? | Step rate up in increments, measure each step |
+| **Burst** | How much backlog does a 30–120 s peak create, and how fast does it drain? | `--variable-rate` paired with consumer rate |
+| **Soak/endurance** | Over several hours, do memory/disk/throughput drift or leak? | Steady rate, long duration, monitor nodes/clients |
+| **Backlog/drain** | If consumers stop for 10 min, how long to drain? | Producer-only → consumer-only or slow consumers |
+| **Failure/recovery** | On leader/node/network loss, how do confirms and redeliveries behave? | Fault injection on lab cluster, audit IDs |
+| **Capacity planning** | How many nodes/headroom are needed for real peaks? | Multiple runs on production-equivalent topology |
 
-Đặt một mục tiêu định lượng trước khi chọn flags. Ví dụ **giả định**:
+Set a quantitative goal before picking flags. **Hypothetical** example:
 
-> Dịch vụ orders có tải mục tiêu 4.000 events/s bình thường, burst 8.000 events/s trong 60 giây; p99 publish confirm dưới 250 ms; p99 event delivery latency dưới 1 giây ở steady state; không mất message đã confirm khi một node trong quorum queue ba thành viên bị mất; sau burst, backlog phải về baseline trong 5 phút.
+> The orders service targets 4,000 events/s normal load, bursting to 8,000 events/s for 60 seconds; p99 publish confirm under 250 ms; p99 event delivery latency under 1 second in steady state; zero loss of confirmed messages when one node in a three-member quorum queue fails; post-burst, backlog must return to baseline within 5 minutes.
 
-Các giá trị này **không phải benchmark hay khuyến nghị mặc định của RabbitMQ**. Chúng minh họa cách viết yêu cầu kiểm thử; trong hệ thống thật phải lấy từ traffic, SLO và giới hạn tài nguyên đã đo.
+These numbers are **not RabbitMQ benchmarks or default recommendations**. They illustrate how to write test requirements; in real systems derive them from measured traffic, SLOs, and resource limits.
 
-## 4. Lấy workload profile từ dữ liệu production
+## 4. Extracting a Workload Profile from Production Data
 
-Trước khi chạy PerfTest, thu thập dữ liệu **đã được cho phép** từ RabbitMQ Management/Prometheus, application metrics và architecture diagram. Nếu production không cho phép xuất dữ liệu nhạy cảm, chỉ thu **thống kê phân phối và payload giả cùng đặc tính**, không sao chép message thật.
+Before running PerfTest, collect **authorized** data from RabbitMQ Management/Prometheus, application metrics, and architecture diagrams. If production restricts exporting sensitive data, collect only **statistical distributions and synthetic payloads with matching traits** rather than copying live messages.
 
-| Chiều workload | Cần thu thập | Vì sao ảnh hưởng hiệu năng |
+| Workload Dimension | What to Collect | Why It Affects Performance |
 | --- | --- | --- |
-| Offered publish rate | avg, p95 phút, peak theo 1 s/30 s/5 phút, chu kỳ ngày | Tải đều khác burst |
-| Số publishers và connections | Replica, số connection/channel/worker thật | Chi phí connection, channel, heartbeat, CPU |
-| Exchange/bindings | direct/topic/fanout, số binding và số queue nhận mỗi publish | Fan-out nhân số bản ghi queue |
-| Số queues hoạt động | Queue hot/cold, queues per tenant, DLQ/retry | Một queue hot không đại diện 100 queue |
-| Queue type | Classic, quorum (member count), streams nếu phù hợp | Disk, replication và latency khác |
-| Message durability | Persistent hay transient, durable queue | I/O và bảo đảm lưu trữ |
+| Offered publish rate | avg, minute p95, peaks at 1 s / 30 s / 5 min, daily cycles | Steady load behaves differently from bursts |
+| Publishers and connections | Replicas, actual connections/channels/workers | Connection, channel, heartbeat, and CPU costs |
+| Exchange/bindings | direct/topic/fanout, binding count and queues matched per publish | Fan-out multiplies queue writes |
+| Active queue count | Hot/cold queues, queues per tenant, DLQs/retries | One hot queue does not represent 100 queues |
+| Queue type | Classic, quorum (member count), streams if applicable | Disk, replication, and latency differ |
+| Message durability | Persistent vs. transient, durable queues | I/O and storage guarantees |
 | Payload | p50/p95/p99 bytes, JSON/binary, entropy/compression | Network, memory, disk, serialization |
-| Publisher confirms | On/off, async outstanding, timeout, mandatory returns | Độ bền, latency và backpressure |
-| Consumers | Concurrency, ack mode, prefetch, batch ack | Throughput, redelivery và in-flight |
-| Business processing | Handler CPU/DB/HTTP time distribution | Consumer bottleneck, backlog |
-| Retry/DLX/DLQ | Failure ratio, TTL/delayed retry, dead-letter rate | Tạo tải bổ sung, không phải traffic “mới” |
-| Retention/backlog | Ready/unacked, age, backlog khi outage | Disk/capacity và drain rate |
-| Cluster topology | Node count, leader/member placement, AZ, disk class | Quorum consensus, cross-AZ RTT |
-| Security/network | TLS, LB, VPC/region, bandwidth/RTT | Handshake/CPU/network jitter |
-| Operational risk | Memory/disk alarm, rolling upgrade, leader changes | Giảm capacity sẵn có lúc lỗi |
+| Publisher confirms | On/off, async outstanding, timeouts, mandatory returns | Durability, latency, and backpressure |
+| Consumers | Concurrency, ack mode, prefetch, batch ack | Throughput, redeliveries, and in-flight counts |
+| Business processing | Handler CPU/DB/HTTP time distributions | Consumer bottlenecks and backlogs |
+| Retry/DLX/DLQ | Failure ratio, TTL/delayed retries, dead-letter rate | Generates extra load, not "new" traffic |
+| Retention/backlog | Ready/unacked, age, outage backlogs | Disk/capacity and drain rates |
+| Cluster topology | Node count, leader/member placement, AZs, disk class | Quorum consensus, cross-AZ RTT |
+| Security/network | TLS, LBs, VPC/regions, bandwidth/RTT | Handshakes/CPU/network jitter |
+| Operational risk | Memory/disk alarms, rolling upgrades, leader changes | Reduces available capacity during incidents |
 
-### 4.1. Ví dụ profile giả lập: orders + billing
+### 4.1. Simulated Profile Example: Orders + Billing
 
-| Thuộc tính | Giả định dùng trong bài đo |
+| Attribute | Assumption Used in Test |
 | --- | --- |
-| Mục tiêu trung bình | 2.000 logical events/s |
-| Peak 1 phút | 6.000 events/s |
+| Average target | 2,000 logical events/s |
+| 1-minute peak | 6,000 events/s |
 | Message size | 70%: 1 KiB, 25%: 8 KiB, 5%: 64 KiB |
-| Loại queue | 24 quorum queues, mỗi queue ba members |
-| Fan-out | Trung bình 1,3 queue copies cho một publish |
-| Producer | 4 replicas, mỗi replica dùng connection/channel pool |
+| Queue layout | 24 quorum queues, three members each |
+| Fan-out | Average 1.3 queue copies per publish |
+| Producer | 4 replicas, each using a connection/channel pool |
 | Consumer | 48 consumers, manual ack, prefetch 100 |
-| Handler | Median 8 ms, tail 50–200 ms, phụ thuộc database |
-| Mục tiêu steady | Backlog không tăng dài hạn; confirms p99 dưới 250 ms |
+| Handler | Median 8 ms, tail 50–200 ms, database-dependent |
+| Steady goal | No long-term backlog growth; confirm p99 under 250 ms |
 
-Đây chỉ là **fixture giả**, không phải dữ liệu hệ thống của người dùng. PerfTest cơ bản không có một flag “70% 1 KiB, 25% 8 KiB, 5% 64 KiB” theo trọng số tùy ý. Để mô phỏng, dùng **nhiều PerfTest processes chạy đồng thời** với rate và size tương ứng, hoặc bộ sinh tải tùy biến. `--variable-size` thay kích thước **theo thời gian**, không đồng nghĩa phân phối hỗn hợp cùng thời điểm.
+This is purely a **synthetic fixture**, not data from any user system. Basic PerfTest has no single flag for "70% 1 KiB, 25% 8 KiB, 5% 64 KiB" weighted mix. To simulate that, run **multiple concurrent PerfTest processes** at proportional rates and sizes, or use a custom load generator. `--variable-size` changes sizes **over time**, not as a simultaneous mixed distribution.
 
-### 4.2. Sơ đồ điều kiện cần đúng giữa thử nghiệm và thực tế
+### 4.2. Alignment Diagram Between Test and Reality
 
 ```mermaid
 flowchart LR
-    M["Metrics workload thật<br/>rate, size, routing, ack"] --> PROFILE["Workload profile<br/>SLO + phân phối"]
+    M["Real workload metrics<br/>rate, size, routing, ack"] --> PROFILE["Workload profile<br/>SLOs + distributions"]
     PROFILE --> CFG["PerfTest scenario<br/>topology + flags"]
-    CFG --> GEN["Load generator tách biệt"]
-    GEN --> MQ["RabbitMQ cluster test<br/>node/AZ/disk gần production"]
+    CFG --> GEN["Isolated load generator"]
+    GEN --> MQ["Test RabbitMQ cluster<br/>nodes/AZs/disks near production"]
     MQ --> OBS["Prometheus/Grafana<br/>node, queue, client"]
     OBS --> RESULT["Throughput/latency/backlog<br/>capacity & headroom"]
-    RESULT -. "điều chỉnh profile<br/>khi có chênh lệch" .-> PROFILE
+    RESULT -. "refine profile<br/>on mismatch" .-> PROFILE
 ```
 
-**Đừng chọn tham số vì PerfTest mặc định như vậy.** Những mặc định rất hữu ích để tạo baseline nhưng phải được thay đổi chủ đích khi mục tiêu là **gần tải thực tế**.
+**Never accept a parameter just because it is PerfTest's default.** Defaults are convenient for quick baselines, yet must be deliberately overridden when aiming for **realistic load**.
 
-## 5. Chuẩn bị an toàn và cài RabbitMQ PerfTest
+## 5. Safe Preparation and Installing RabbitMQ PerfTest
 
-### 5.1. Tách môi trường benchmark
+### 5.1. Isolate the Benchmark Environment
 
-**Không chạy PerfTest không giới hạn rate lên broker production** nếu chưa có kế hoạch, quota, thời gian và quyền vận hành được phê duyệt. Mặc định PerfTest có thể publish nhanh hết khả năng generator, khiến broker bị resource alarm, disk đầy hoặc ảnh hưởng người dùng thật.
+**Never run rate-unlimited PerfTest against a production broker** without approved plans, quotas, schedules, and operational authorization. By default PerfTest publishes as fast as the generator can push, risking resource alarms, disk exhaustion, or production impact.
 
-Checklist trước khi thử:
+Pre-test checklist:
 
-1. Có một **RabbitMQ cluster lab/staging** riêng, hoặc vhost/queue benchmark được phê duyệt và giới hạn tài nguyên.
-2. Tạo tài khoản `perf_lab` với quyền chỉ trên vhost `perf_lab`; không dùng `guest` hoặc tài khoản admin production.
-3. Ghi version RabbitMQ/Erlang/PerfTest/JDK; pin container image và PerfTest JAR version.
-4. Chọn **queue names có prefix riêng**, không reuse queue/consumer production. Không bật `--predeclared` với queue chứa message thật.
-5. Đặt giới hạn runtime (`-z`) và publishing rate (`--rate`) cho những lần chạy đầu tiên.
-6. Kiểm monitoring, disk free, file descriptors, giới hạn kết nối, network và khả năng dừng test an toàn.
-7. Chuẩn bị phương án xóa **chỉ** queue benchmark sau test; không xóa DLQ/queue còn dữ liệu quan trọng.
+1. Use a dedicated **lab/staging RabbitMQ cluster**, or an approved, resource-bounded benchmark vhost/queue.
+2. Create a `perf_lab` account scoped solely to vhost `perf_lab`; never use `guest` or production admin accounts.
+3. Record RabbitMQ/Erlang/PerfTest/JDK versions; pin container images and PerfTest JAR versions.
+4. Use **dedicated prefixed queue names**; never reuse production queues/consumers. Never enable `--predeclared` on queues holding live messages.
+5. Set runtime (`-z`) and publishing rate (`--rate`) limits on initial runs.
+6. Verify monitoring, free disk, file descriptors, connection limits, network, and safe stop controls.
+7. Prepare cleanup that deletes **only** benchmark queues afterward; never delete DLQs or queues with important data.
 
-### 5.2. Cài dạng JAR
+### 5.2. Installing via JAR
 
-PerfTest phát hành dưới dạng **uber JAR** trên trang GitHub Releases của dự án; tài liệu khuyến nghị dùng JAR thay cho các archive `zip/tar.gz` đang bị loại dần. Tải từ nguồn phát hành chính thức, kiểm tra SHA256/checksum hoặc provenance theo quy trình tổ chức, rồi:
+PerfTest is distributed as an **uber JAR** on the project's GitHub Releases page; official docs recommend the JAR over deprecated `zip/tar.gz` archives. Download from the official source, verify SHA256/checksums or provenance per org policy, then:
 
 ```bash
-# Đường dẫn trong bài giả định file đã được tải và kiểm tra trước.
+# Paths assume the file was previously downloaded and verified.
 java -version
 java -jar perf-test.jar --help
 java -jar perf-test.jar --metrics-help
 ```
 
-Không viết script tự tải `latest` trong pipeline đánh giá so sánh: nếu công cụ thay đổi giữa lần chạy A và B, số liệu không còn cùng điều kiện.
+Never auto-fetch `latest` inside comparative pipelines: if the tool version changes between Run A and Run B, conditions are no longer comparable.
 
-### 5.3. Chạy PerfTest qua container
+### 5.3. Running PerfTest via Container
 
-Docker image chính thức được công bố theo tên `pivotalrabbitmq/perf-test`. Ví dụ chỉ in trợ giúp:
+The official Docker image is published as `pivotalrabbitmq/perf-test`. Help-only example:
 
 ```bash
 docker run --rm pivotalrabbitmq/perf-test:latest --help
 ```
 
-**Trong benchmark có đối chứng**, thay `latest` bằng tag/digest đã pin, ghi lại image digest thực tế. Container phải ở mạng **truy cập được RabbitMQ broker**; `localhost` bên trong container không phải `localhost` của host. Nếu đặt broker và PerfTest chung một máy, hãy ghi rõ CPU/memory contention; tốt hơn để load generator ở VM/node khác.
+**For controlled benchmarks**, replace `latest` with a pinned tag/digest and record the actual image digest. The container must sit on a network **able to reach the RabbitMQ broker**; `localhost` inside the container is not the host's `localhost`. If the broker and PerfTest share a machine, document CPU/memory contention; placing the load generator on a separate VM/node is better.
 
-### 5.4. URI, vhost và bảo mật
+### 5.4. URI, Vhost, and Security
 
-Ví dụ lab:
+Lab example:
 
 ```bash
-# Không đặt password thật trong một lệnh được lưu vào lịch sử shell.
-# Ví dụ giả định export từ secret store/CI và shell đang ở mạng lab.
+# Never put real passwords directly in commands saved to shell history.
+# Example assumes export from secret store/CI in a lab network.
 export PERFTEST_AMQP_URI="amqp://perf_lab@rabbitmq.lab.internal:5672/perf_lab"
 
 java -jar perf-test.jar \
@@ -171,65 +171,65 @@ java -jar perf-test.jar \
   -z 30 --id smoke-01
 ```
 
-URI trong ví dụ **không chứa password**, chỉ có tính minh họa. Tùy policy broker, client vẫn cần thông tin xác thực qua credential provider hoặc TLS/mTLS. Với sản xuất, dùng `amqps://` và truststore/hostname verification đúng, không bỏ xác minh TLS để tăng điểm benchmark. Khi buộc phải truyền credential bằng URI, tránh lưu plain text trong history, process list hoặc dashboard chia sẻ; dùng secret injection theo chuẩn tổ chức.
+The URI above **contains no password** and is illustrative only. Depending on broker policy, clients still need credentials via a credential provider or TLS/mTLS. For production-like setups, use `amqps://` with proper truststore and hostname verification—never disable TLS verification to boost benchmark scores. When credentials must pass in a URI, avoid plain text in shell history, process lists, or shared dashboards; use secret injection per organizational standards.
 
-**Giá trị mặc định quan trọng:** PerfTest bản chuẩn sử dụng message kích thước nhỏ (12 bytes), mặc định publisher gửi nhanh nhất có thể, không nhất thiết bật confirms; cơ chế ack phụ thuộc flag `-a`. Hãy chỉ định rõ các lựa chọn trong báo cáo test.
+**Crucial defaults:** Standard PerfTest sends tiny messages (12 bytes), publishes as fast as possible by default, and does not necessarily enable confirms; ack behavior depends on `-a`. Always state these choices explicitly in test reports.
 
-## 6. Bảng flags thiết yếu và những nhầm lẫn thường gặp
+## 6. Essential Flags Table and Common Confusions
 
-Tham khảo chính: <https://perftest.rabbitmq.com/> (PerfTest 2.26.0). Cú pháp trong bảng là flags của bản tài liệu này; dùng `--help` để xác nhận đúng phiên bản đang chạy.
+Primary reference: <https://perftest.rabbitmq.com/> (PerfTest 2.26.0). Flags in this table follow that documentation; run `--help` to confirm against your exact version.
 
-| Flag | Ý nghĩa | Lưu ý gần tải thực |
+| Flag | Meaning | Realistic-Load Notes |
 | --- | --- | --- |
-| `--uri` | URI AMQP 0-9-1 đến broker/vhost | Chọn node/LB/zone đúng mạng thực tế |
-| `--producers` / `-x` | Số publisher clients | Không bằng số HTTP threads hoặc tổng service instances |
-| `--consumers` / `-y` | Số consumer clients | Cân đối concurrency với downstream thật |
-| `--queue` / `-u` | Tên queue | Cố định tên, không tạo queue ngẫu nhiên nếu muốn reuse có kiểm soát |
-| `--queue-pattern`, `--queue-pattern-from/to` | Tạo dãy nhiều queue | Tránh đo chỉ một queue hot |
-| `--exchange` | Exchange đích để publish | Cần bindings phù hợp, không chỉ declare exchange |
-| `--routing-key` | Routing key cho publisher | Dùng topology gần thực tế |
-| `--predeclared` | Dùng topology có sẵn | Không ghi đè queue hoặc khai báo sai queue type |
-| `--quorum-queue` | Khai báo quorum queue | Cần tên queue rõ ràng; không so với classic mà quên replication |
-| `-f persistent` | Gửi persistent messages | Không đồng nghĩa exactly-once hoặc consumer đã xử lý |
-| `--size` / `-s` | Kích thước body, bytes | 12 B mặc định **khác xa** JSON thật |
-| `--json-body` | Tạo dữ liệu JSON ngẫu nhiên | Giá trị không có nghĩa nghiệp vụ; đo synthetic body |
-| `--body`, `--body-content-type` | Payload từ file/loại nội dung | Fixture giả an toàn, chuẩn bị trước test |
-| `--rate` / `-r` | Giới hạn tốc độ publish **mỗi producer** | Tổng offered rate xấp xỉ `producers × rate` |
-| `--variable-rate` | Các giai đoạn rate theo giây | Mô phỏng burst/step, thay vì flat tải |
-| `--variable-size` | Thay đổi size theo thời gian | **Không** phải weighted-size mix trong cùng giây |
-| `--consumer-rate` | Giới hạn tốc độ **mỗi consumer** | Tổng khả dụng ≈ `consumers × consumer-rate` |
-| `--consumer-latency` | Giả lập xử lý chậm theo **microseconds** | 1000 µs = 1 ms; không phải gọi DB thật |
-| `--variable-latency` | Đổi thời gian xử lý theo pha | Có thể mô phỏng downstream chậm đột xuất |
-| `-q` / `--qos` | Prefetch của consumer | Khi manual ack, ảnh hưởng unacked và fairness |
-| `--multi-ack-every` | Ack nhiều message mỗi lần | Khác ack từng message; phản ánh batching |
-| `-a` / `--auto-ack` | Tự động acknowledge delivery | Không dùng nếu app thật ack sau commit |
-| `-c` / `--confirm` | Bật confirms; số publish **tối đa outstanding** | `-c 200` không phải “timeout 200 ms” |
-| `--message-properties` | AMQP headers/properties | Dùng contentType/priority/expiration nếu workload có |
-| `-z` | Giới hạn thời gian chạy bằng giây | Bắt buộc hữu ích cho CI và lab an toàn |
-| `--id` | Định danh run | Dễ đối chiếu nhiều lần chạy |
-| `--metrics-prometheus` | Xuất metrics của **PerfTest process** | Khác exporter `rabbitmq_prometheus` của broker |
-| `--use-millis` | Dùng millisecond clock cho latency giữa processes/hosts | Phải đồng bộ đồng hồ, mất độ chính xác microsecond |
+| `--uri` | AMQP 0-9-1 URI to broker/vhost | Target the real node/LB/zone network path |
+| `--producers` / `-x` | Number of publisher clients | Does not equal HTTP thread count or total service instances |
+| `--consumers` / `-y` | Number of consumer clients | Match concurrency to real downstream capacity |
+| `--queue` / `-u` | Queue name | Fix the name; avoid random queues when controlled reuse is needed |
+| `--queue-pattern`, `--queue-pattern-from/to` | Create a range of queues | Avoid measuring only a single hot queue |
+| `--exchange` | Target exchange for publishing | Requires matching bindings, not just declaring the exchange |
+| `--routing-key` | Routing key for publishers | Mirror real routing topology |
+| `--predeclared` | Use pre-existing topology | Do not overwrite queues or declare the wrong queue type |
+| `--quorum-queue` | Declare quorum queues | Use explicit queue names; never compare with classic while forgetting replication |
+| `-f persistent` | Send persistent messages | Does not imply exactly-once or completed consumer work |
+| `--size` / `-s` | Body size in bytes | Default 12 B is **far smaller** than real JSON |
+| `--json-body` | Generate random JSON payloads | Values have no business semantics; measures synthetic bodies |
+| `--body`, `--body-content-type` | Payload from file(s) / content type | Safe synthetic fixtures prepared before test |
+| `--rate` / `-r` | Publish rate limit **per producer** | Total offered rate ≈ `producers × rate` |
+| `--variable-rate` | Rate phases in seconds | Simulates bursts/steps rather than flat load |
+| `--variable-size` | Vary size over time | **Not** a simultaneous weighted-size mix |
+| `--consumer-rate` | Rate limit **per consumer** | Total capacity ≈ `consumers × consumer-rate` |
+| `--consumer-latency` | Simulated processing delay in **microseconds** | 1000 µs = 1 ms; not a real DB call |
+| `--variable-latency` | Vary processing time by phase | Can simulate sudden downstream slowdowns |
+| `-q` / `--qos` | Consumer prefetch | Under manual ack, affects unacked counts and fairness |
+| `--multi-ack-every` | Ack multiple messages at once | Differs from per-message ack; reflects batching |
+| `-a` / `--auto-ack` | Auto-acknowledge deliveries | Do not use if the real app acks after DB commit |
+| `-c` / `--confirm` | Enable confirms; **max outstanding** publishes | `-c 200` is **not** a "200 ms timeout" |
+| `--message-properties` | AMQP headers/properties | Set contentType/priority/expiration if workload uses them |
+| `-z` | Run duration limit in seconds | Essential safety bound for CI and labs |
+| `--id` | Run identifier | Makes comparing multiple runs clear |
+| `--metrics-prometheus` | Export metrics for the **PerfTest process** | Different from the broker's `rabbitmq_prometheus` exporter |
+| `--use-millis` | Use millisecond clock for cross-process/host latency | Requires clock sync; loses microsecond resolution |
 
-### 6.1. Cẩn thận “per producer” và “per consumer”
+### 6.1. Watch Out for "Per Producer" and "Per Consumer"
 
-Ví dụ `--producers 4 --rate 500` nghĩa là **mỗi producer được giới hạn khoảng 500 msg/s**, nên offered rate toàn bài **xấp xỉ 2.000 msg/s**, nếu generator/broker đủ khả năng. `--consumers 4 --consumer-rate 300` đặt giới hạn khoảng **1.200 deliveries/s**. Nếu workload là một queue có một copy/message, đang gửi khoảng 2.000 nhưng chỉ tiêu thụ khoảng 1.200 thì backlog sẽ tăng gần **800 msg/s** trước khi tính sai khác do retry, startup và throttling.
+For example, `--producers 4 --rate 500` caps **each producer at ~500 msg/s**, so the combined offered rate is **~2,000 msg/s** if generator and broker keep up. `--consumers 4 --consumer-rate 300` caps **~1,200 deliveries/s**. On a single queue with one copy/message, sending ~2,000 while consuming ~1,200 grows backlog by nearly **800 msg/s** before accounting for retries, startup, and throttling.
 
-Nếu một exchange fan-out sang **3 queues**, broker có thể ghi **ba queue deliveries** cho mỗi publish; tổng queue enqueue/consumer delivery có thể cao hơn số published events. Khi tính thông lượng, phải ghi rõ đơn vị đang dùng là `publisher messages`, `routed queue copies` hay `consumer deliveries`.
+If an exchange fans out to **3 queues**, the broker records **three queue deliveries** per publish; total queue enqueues/consumer deliveries can exceed published events. Always state clearly whether throughput is reported in `publisher messages`, `routed queue copies`, or `consumer deliveries`.
 
-### 6.3. Một cạm bẫy mặc định: **có tên queue** và **không có tên queue** khác nhau
+### 6.3. A Default Trap: **Named Queue** vs. **No Queue Name**
 
-Theo tài liệu chính thức PerfTest:
+Per official PerfTest documentation:
 
-- Khi chỉ định `--queue perf.lab.orders`, tất cả producers publish vào queue đó qua routing tương ứng, và nhiều consumers cùng queue sẽ là **competing consumers**. Mỗi message thông thường chỉ được giao một consumer tại một thời điểm.
-- Khi **không chỉ định tên queue**, PerfTest có thể tạo một routing key ngẫu nhiên và **một queue tự động riêng cho mỗi consumer**, cùng bind tới exchange theo key đó. Mỗi consumer nhận **một bản copy** của message.
+- When specifying `--queue perf.lab.orders`, all producers publish to that queue via matching routing, and multiple consumers share that queue as **competing consumers**. Each message normally goes to one consumer at a time.
+- When **omitting a queue name**, PerfTest can generate a random routing key and **a separate auto-generated queue per consumer**, all bound to the exchange under that key. Each consumer receives **its own copy** of every message.
 
-Ví dụ: `--producers 1 --consumers 4` **không có `--queue`** có thể tạo bốn queue và nhận tổng khoảng bốn deliveries cho mỗi publish, còn nếu thêm `--queue perf.lab.orders` thì bốn consumers chia công việc của **một** queue. Kết quả throughput/received rate hai lần đo **không thể so trực tiếp**.
+For example, `--producers 1 --consumers 4` **without `--queue`** can create four queues and observe roughly four deliveries per publish, whereas adding `--queue perf.lab.orders` makes four consumers split the work of **one** queue. Received throughput across those two runs **cannot be compared directly**.
 
-Do đó mọi lệnh benchmark đại diện cho workload thật phải khai báo rõ `--queue`, `--queue-pattern` hoặc `--predeclared --exchange/--routing-key` với topology đã kiểm tra. Đây cũng là lý do nên chụp queue/binding definitions trước khi chốt số liệu.
+Therefore, every realistic benchmark command must explicitly specify `--queue`, `--queue-pattern`, or `--predeclared --exchange/--routing-key` with verified topology. That is also why capturing queue/binding definitions before locking numbers is good practice.
 
-### 6.2. Prefetch, manual ack và batch acknowledgements
+### 6.2. Prefetch, Manual Ack, and Batch Acknowledgements
 
-Một kết quả PerfTest auto-ack có thể rất cao nhưng không phản ánh consumer Spring AMQP cần commit database mới ack. Ví dụ:
+An auto-ack PerfTest result can look huge yet fail to reflect a Spring AMQP consumer that acks only after a DB commit. Example:
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -243,13 +243,13 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 120 --id manual-ack-01
 ```
 
-Lệnh trên **không có `--auto-ack`**: manual ack được dùng, và consumer có thể ack theo batch 50. Dùng `--multi-ack-every 1` để so với ack từng message. Batch ack giúp giảm frame/overhead nhưng **tăng số message có thể redeliver sau consumer crash** trước khi ack được gửi; cần mô hình retry/idempotency tương ứng.
+The command **omits `--auto-ack`**: manual ack is used, and consumers ack in batches of 50. Use `--multi-ack-every 1` to compare against per-message ack. Batch ack reduces frame/overhead yet **increases the window of messages redelivered if a consumer crashes** before sending the ack, requiring matching retry/idempotency handling.
 
-**Lưu ý về so sánh:** Nếu app dùng `@RabbitListener` với prefetch 250 và 12 consumer, benchmark dùng prefetch 1 và chỉ 2 consumer sẽ đo một regime khác. Khi đổi prefetch để tìm tối ưu, giữ nguyên message size, queue type, confirm policy, rate và các biến còn lại.
+**Comparison note:** If the real app runs `@RabbitListener` with prefetch 250 and 12 consumers, a benchmark with prefetch 1 and 2 consumers measures a completely different regime. When sweeping prefetch to tune performance, hold message size, queue type, confirm policy, rate, and all other variables fixed.
 
-## 7. Bài thử cơ sở: baseline rồi mới tiến tới workload thật
+## 7. Baseline Tests First, Then Realistic Workloads
 
-### 7.1. Baseline tối giản — chỉ để biết môi trường hoạt động
+### 7.1. Minimal Baseline — Only to Verify the Environment Works
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -260,9 +260,9 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 60 --id baseline-classic-01
 ```
 
-Mục tiêu là kiểm connection, đo rates và cách thu metrics. **Không dùng kết quả như số đo production**, vì chưa bật persistent messages, publisher confirms, quorum queue, consumer processing delay hay mô hình nhiều queue.
+Purpose: verify connectivity, rates, and metrics collection. **Never cite this result as production capacity**, as persistence, publisher confirms, quorum queues, consumer processing delays, and multi-queue topology are all off.
 
-### 7.2. Bật độ tin cậy giống ứng dụng
+### 7.2. Enabling Application-Like Reliability
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -277,41 +277,41 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id qq-reliable-01
 ```
 
-Giải thích:
+Explanation:
 
-- `--quorum-queue` tạo quorum queue với cấu hình group size theo broker và số node có sẵn; phải kiểm tra **số member thực tế và placement**. Nếu cluster chỉ có một node, bài đo không đại diện 3-member replication.
-- `-f persistent` dùng persistent delivery mode; trên quorum queues, dữ liệu được xử lý theo cơ chế durability của queue.
-- `--confirm 200` giới hạn **tối đa 200 publish outstanding trước khi xác nhận**, không đặt timeout 200 ms.
-- `--qos 100`/`--multi-ack-every 1` mô phỏng consumer manual ack từng message.
-- `--rate 500` với 2 producers có offered rate mục tiêu khoảng **1.000 msg/s**, không phải 500 tổng.
-- `-z 300` chạy tối đa khoảng 300 giây; dữ liệu đầu pha warm-up cần phân tích riêng.
+- `--quorum-queue` creates a quorum queue using broker group-size defaults and available nodes; verify **actual member count and placement**. On a single-node cluster, this test does not represent 3-member replication.
+- `-f persistent` sets persistent delivery mode; on quorum queues, data follows quorum queue durability semantics.
+- `--confirm 200` caps **at most 200 outstanding unconfirmed publishes**, not a 200 ms timeout.
+- `--qos 100` / `--multi-ack-every 1` simulates per-message manual consumer acks.
+- `--rate 500` with 2 producers targets ~**1,000 msg/s** offered total, not 500 total.
+- `-z 300` runs for ~300 seconds; warm-up samples at the start should be excluded or analyzed separately.
 
-Lệnh này là bài đo broker gần ứng dụng hơn baseline, **nhưng vẫn chưa có Spring container, JSON deserialization của ứng dụng, database commit, nghiệp vụ, tracing hay hệ thống downstream thật**. Nên bổ sung bước end-to-end khi cần quyết định capacity.
+This command moves closer to application reliability, **yet still lacks Spring containers, application JSON deserialization, database commits, business logic, tracing, or real downstream systems**. Add an end-to-end step before finalizing capacity decisions.
 
-### 7.3. Đọc output thô một cách tỉnh táo
+### 7.3. Reading Raw Output Critically
 
-Ví dụ **giả định** về thống kê từng khoảng:
+**Hypothetical** example of interval output:
 
 ```text
 time: 45.000s, sent: 990 msg/s, received: 985 msg/s,
 min/median/75th/95th/99th latency: 4/12/18/65/140 ms
 ```
 
-Không thể kết luận “service xử lý 985 giao dịch/giây” từ dòng này:
+You cannot conclude "the service handles 985 business transactions/s" from this line:
 
-1. `sent` là tốc độ publisher client; nếu bật confirms, phải xem **confirmed/nacked/returned** riêng.
-2. `received` là số deliveries mà PerfTest consumer nhận, **không phải số database commits**.
-3. Latency do PerfTest tính là thời gian giữa publisher/consumer theo cách đóng dấu thời gian và chế độ clock; **không bao gồm** tất cả business stages.
-4. Một dòng 1 giây/5 giây không đại diện toàn bộ run; cần percentiles theo steady-state window và nhiều lần lặp.
-5. Nếu message fan-out sang nhiều queues, `received > sent` có thể bình thường chứ không mặc nhiên duplicate.
+1. `sent` is publisher client rate; with confirms on, inspect **confirmed/nacked/returned** separately.
+2. `received` is PerfTest consumer deliveries, **not database commits**.
+3. Latency computed by PerfTest reflects publisher-to-consumer timestamps in the active clock mode; it **omits** all business stages.
+4. A single 1s/5s line does not represent the entire run; inspect percentiles across the steady-state window and across repeated runs.
+5. With multi-queue fan-out, `received > sent` can be normal rather than duplicate bugs.
 
-**Nguyên tắc:** Đọc cùng **latency, throughput, backlog, confirms và resource utilization**. Một phép đo đẹp với throughput nhưng backlog tăng không phải trạng thái ổn định.
+**Rule:** Read **latency, throughput, backlog, confirms, and resource utilization** together. High throughput accompanied by a growing backlog is not steady state.
 
-## 8. Thiết kế kịch bản **nhiều queue** và phân bố tải
+## 8. Designing **Multi-Queue** Scenarios and Load Distribution
 
-Tài liệu RabbitMQ PerfTest cảnh báo benchmark **một queue đơn lẻ** có thể tận dụng CPU của cluster kém và không mô tả workload nhiều queue/tenants thật. Một quorum queue có một leader, còn một cluster với nhiều quorum queues có thể phân bổ leaders và replica I/O qua các node. Đo throughput qua một queue rồi nhân tuyến tính với 100 queues **không đáng tin**.
+RabbitMQ PerfTest documentation warns that benchmarking a **single queue** can underutilize cluster CPUs and fails to reflect multi-queue/multi-tenant workloads. One quorum queue has one leader, whereas a cluster with many quorum queues can spread leaders and replica I/O across nodes. Measuring one queue and multiplying linearly by 100 queues is **unreliable**.
 
-### 8.1. Phân 24 queues trên cluster lab
+### 8.1. Distributing Across 24 Queues on a Lab Cluster
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -325,19 +325,19 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --rate 100 -z 300 --id qq-24-queues
 ```
 
-**Đọc đúng các con số:**
+**Reading the numbers accurately:**
 
-- 24 queue names được tạo từ `perf.lab.orders-01` đến `perf.lab.orders-24`.
-- 24 producers và 48 consumers được phân bổ round-robin lên 24 queues; mô hình gần **1 producer + 2 consumers / queue**.
-- `--rate 100` là khoảng 100 msg/s **mỗi producer**, nghĩa là offered rate tổng khoảng **2.400 msg/s** nếu cấu hình/thực tế cho phép.
-- Với mỗi queue có hai consumers và message **không fan-out sang nhiều queue**, hai consumers cạnh tranh nhận deliveries của **cùng một queue**; không phải mỗi consumer đều nhận bản copy.
-- Mỗi quorum queue cần kiểm tra **group size và leader placement**. Nếu 24 leaders đều ở một node, tài nguyên node đó có thể nóng dù tổng cluster còn headroom.
+- 24 queue names are generated from `perf.lab.orders-01` to `perf.lab.orders-24`.
+- 24 producers and 48 consumers are distributed round-robin across the 24 queues (~**1 producer + 2 consumers per queue**).
+- `--rate 100` is ~100 msg/s **per producer**, giving ~**2,400 msg/s** total offered load if config and system allow.
+- With two consumers per queue and **no fan-out across queues**, the two consumers compete for deliveries from **the same queue** rather than each getting copies.
+- Check **group size and leader placement** on every quorum queue. If all 24 leaders sit on one node, that node can overheat while cluster totals show spare headroom.
 
-Khi chỉ muốn đo 24 queues đã tồn tại với topology chính xác kiểu application, khai báo trước bằng hạ tầng ứng dụng rồi dùng `--predeclared`; kiểm tra `--queue-pattern`, queue names và policy trùng khớp. Tránh tạo queue vô tình khác kiểu/arguments dẫn đến `PRECONDITION_FAILED`.
+To measure 24 pre-existing queues with exact application topology, pre-provision via application/IaC and pass `--predeclared`; verify `--queue-pattern`, queue names, and policies match. Avoid accidentally declaring mismatched types/arguments that trigger `PRECONDITION_FAILED`.
 
-### 8.2. Nhiều queue vẫn chưa mô phỏng fan-out
+### 8.2. Multiple Queues Still Do Not Simulate Fan-Out
 
-Nếu production publish `orders.created` qua topic exchange vào **3 queues**, mỗi publish có thể khiến broker ghi ba bản logical delivery (tuỳ queue routing). Một test với 24 queues và mỗi producer đi đến **một** queue không tự thể hiện chi phí fan-out.
+If production publishes `orders.created` through a topic exchange to **3 queues**, each publish can cause three logical queue deliveries. A test with 24 queues where each producer feeds **one** queue misses fan-out amplification.
 
 ```mermaid
 flowchart LR
@@ -350,32 +350,32 @@ flowchart LR
     Q3 --> C3["Audit consumer"]
 ```
 
-Để benchmark fan-out, **khai báo exchange, bindings và queues trước**, sau đó publisher PerfTest dùng `--predeclared --exchange ... --routing-key ...`. Consumers có thể chạy ở các PerfTest processes khác nhau hoặc dùng ứng dụng thật. Kiểm tra queuing/copies và mandatory returns; publisher confirms chỉ cho biết broker xử lý publish, không cho biết mọi consumer đã hoàn tất nghiệp vụ.
+To benchmark fan-out, **declare exchanges, bindings, and queues ahead of time**, then run publisher PerfTest with `--predeclared --exchange ... --routing-key ...`. Run consumers in separate PerfTest processes or use real applications. Monitor queuing/copies and mandatory returns; publisher confirms only confirm broker handling, not that every downstream consumer completed business work.
 
-### 8.3. Kiểm tra leader balance và queue placement
+### 8.3. Verify Leader Balance and Queue Placement
 
-Một cluster ba node nhưng hầu hết quorum leaders ở cùng một node có thể có performance profile khác khi leaders trải đều. Trong cả hai trường hợp, **không dùng leader rebalancing trong lúc đo** nếu không phải kịch bản chủ đích. Ghi lại trạng thái trước run:
+A three-node cluster with most quorum leaders concentrated on one node behaves differently from one with balanced leaders. In either case, **do not run leader rebalancing mid-test** unless failover/rebalance is explicitly what you are testing. Capture pre-run state:
 
 ```bash
-# Chạy bởi quản trị viên trên cluster LAB.
+# Run by an administrator on the LAB cluster.
 rabbitmqctl cluster_status
 rabbitmqctl list_queues -p perf_lab name type state
 
-# Kiểm tra từng quorum queue quan trọng (tên ví dụ):
+# Inspect key quorum queues (example name):
 rabbitmq-queues quorum_status --vhost perf_lab perf.lab.orders-01
 ```
 
-Đừng coi kết quả nhiều queue trên 1 node là bằng chứng capacity của cluster quorum 3 node/3 AZ. Replication và network cross-AZ ảnh hưởng đến disk/network và publisher confirms.
+Never present a multi-queue test on a 1-node broker as capacity proof for a 3-node/3-AZ quorum cluster. Cross-AZ replication and networking materially affect disk, network, and publisher confirms.
 
-## 9. Mô phỏng **tải biến động** thay vì gửi max speed liên tục
+## 9. Simulating **Variable Load** Instead of Constant Max Speed
 
-### 9.1. Step/burst rate bằng `--variable-rate`
+### 9.1. Step/Burst Rates via `--variable-rate`
 
-Flag `--variable-rate` dùng cú pháp `RATE:DURATION` (đơn vị rate là msg/s **mỗi publisher**, duration là giây). Các giai đoạn sẽ **lặp vòng** sau pha cuối nếu bài đo vẫn chạy.
+`--variable-rate` uses `RATE:DURATION` syntax (rate in msg/s **per publisher**, duration in seconds). Phases **loop cyclically** after the last phase if the run continues.
 
 ```bash
-# Một producer: baseline 500/s trong 180s, burst 1500/s trong 60s,
-# rồi recovery 500/s trong 120s; chuỗi lặp nếu chạy lâu hơn.
+# One producer: baseline 500/s for 180s, burst 1500/s for 60s,
+# then recovery 500/s for 120s; cycles repeat if run longer.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --queue perf.lab.burst --quorum-queue \
   --producers 1 --consumers 2 \
@@ -386,19 +386,19 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 360 --id burst-500-1500
 ```
 
-**Thí nghiệm cần trả lời:**
+**Questions the experiment should answer:**
 
-- Broker có đáp ứng đủ 1.500/s trong 60 giây không?
-- Nếu consumer throughput thấp hơn producer rate, backlog tăng tối đa bao nhiêu?
-- Sau burst, tốc độ xử lý ròng còn lại có đủ **drain backlog** trong SLA không?
-- Confirm p99 tăng trong burst hay chỉ tăng khi disk/broker đã đầy?
-- Khi trở lại baseline, backlog giảm đều hay bị mắc kẹt do DLQ/retry?
+- Can the broker sustain 1,500/s for 60 seconds?
+- If consumer throughput is below the burst rate, what peak backlog builds up?
+- Post-burst, is remaining net processing speed enough to **drain backlog within SLA**?
+- Does confirm p99 spike during the burst, or only once disk/broker saturates?
+- Back at baseline, does backlog drop smoothly or stall due to DLQ/retries?
 
-Không chỉ so average cả 360 giây: một hệ thống có thể đạt average nhưng trong 60 giây burst, latency vượt SLO nghiêm trọng.
+Never look only at the 360-second average: a system can pass the overall average while breaching latency SLOs badly during the 60-second burst.
 
-### 9.2. Phân phối message sizes đúng cách
+### 9.2. Modeling Message Size Distributions Properly
 
-Nếu muốn thử **thay đổi size theo thời gian**, dùng:
+To vary **size over time**, use:
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -411,15 +411,15 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id size-phases
 ```
 
-**Nhưng** profile thực có 70% 1 KiB + 25% 8 KiB + 5% 64 KiB **cùng lúc**, không phải lần lượt. Để mô phỏng gần hơn, dùng **ba PerfTest processes**, mỗi process một size, rate tương ứng:
+**However**, our realistic profile has 70% 1 KiB + 25% 8 KiB + 5% 64 KiB **simultaneously**, not sequentially. To approximate that mix, run **three concurrent PerfTest processes**, one per size at weighted rates:
 
-| Process | Size | Offered rate nếu tổng mục tiêu 2.000/s |
+| Process | Size | Offered Rate for 2,000/s Total |
 | --- | ---: | ---: |
-| A | 1 KiB | 1.400 msg/s |
+| A | 1 KiB | 1,400 msg/s |
 | B | 8 KiB | 500 msg/s |
 | C | 64 KiB | 100 msg/s |
 
-Ví dụ các lệnh phải chạy **đồng thời**, với queue/exchange routing phù hợp và không tạo ra ba nhóm message ngoài ý muốn:
+Example commands run **concurrently**, using matching queue/exchange routing without accidentally creating three unwanted consumer groups:
 
 ```bash
 # Terminal A:
@@ -441,12 +441,12 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id mix-large
 ```
 
-**Độ trung thực của mô hình:** Ba queues khác nhau thay đổi leader/consumer scheduling so với **một queue chứa message hỗn hợp**. Nếu production dùng một queue trộn kích thước, tốt hơn là **ba publishers đi vào cùng một topology đã khai báo** (`--predeclared` và exchange/routing key/queue dùng chung) và một tập consumers riêng. Tắt producer/consumer mặc định không phù hợp để không làm tăng số consumers so với thực tế. Đây là điểm phải ghi rõ trong báo cáo.
+**Model fidelity:** Three separate queues alter leader/consumer scheduling compared with **one queue carrying mixed sizes**. If production uses a single mixed-size queue, route **three publisher-only processes into one predeclared topology** (`--predeclared` with shared exchange/routing key/queue) paired with a dedicated consumer group. Disable unwanted default producers/consumers so consumer counts do not inflate above reality, and document this setup clearly in your report.
 
-### 9.3. Random JSON và body từ fixture
+### 9.3. Random JSON and Fixture Bodies
 
 ```bash
-# PerfTest tự chuẩn bị JSON payloads; body ~16 KiB.
+# PerfTest pre-builds random JSON payloads; ~16 KiB body.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --queue perf.lab.json \
   --json-body --size 16000 \
@@ -455,13 +455,13 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 180 --id json-16k
 ```
 
-PerfTest tạo trước một **pool** JSON payloads và tái sử dụng chọn ngẫu nhiên để tốc độ tạo dữ liệu không làm méo benchmark. Có thể điều chỉnh `--body-count` và `--body-field-count` khi cần tăng độ đa dạng, nhưng **pool quá lớn + payload lớn** có thể làm chính **load generator** cạn memory/GC.
+PerfTest pre-generates a **pool** of JSON payloads and picks randomly from it so payload generation does not skew the benchmark. You can adjust `--body-count` and `--body-field-count` for variety, though an **oversized pool + large payloads** can exhaust memory/GC inside the **load generator** itself.
 
-Nếu dữ liệu production có cấu trúc phức tạp, dùng JSON fixture **giả đã loại PII**, chuẩn bị sẵn từ nguồn được phép:
+When production payloads have complex schemas, use **synthetic PII-free JSON fixtures** prepared from authorized templates:
 
 ```bash
-# orders-a.json/orders-b.json là fixture tự tạo từ trước, không phải file
-# worker tạo trong repository lúc soạn bài.
+# orders-a.json/orders-b.json are pre-created synthetic fixtures,
+# not files generated in this repository while authoring this guide.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --queue perf.lab.json-fixture \
   --body orders-a.json,orders-b.json \
@@ -471,14 +471,14 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 180 --id json-fixture-01
 ```
 
-Nếu tách **publisher-only** và **consumer-only** thành hai PerfTest processes, tài liệu yêu cầu cấu hình `--body` hoặc `--json-body` tương ứng ở phía consumer để PerfTest biết cách trích timestamp đo latency. Đừng tưởng consumer deserialization, Jackson validation, signature verification hay database write đã được benchmark chỉ vì payload là JSON.
+If splitting **publisher-only** and **consumer-only** across two PerfTest processes, the docs require supplying matching `--body` or `--json-body` flags on the consumer side so PerfTest knows how to extract latency timestamps. Never assume consumer deserialization, Jackson validation, signature verification, or DB writes were benchmarked merely because the payload was JSON.
 
-### 9.4. Simulate consumer chậm
+### 9.4. Simulating Slow Consumers
 
-`--consumer-latency` mô phỏng processing delay cố định theo **microseconds**, còn `--variable-latency` cho các giai đoạn chậm khác nhau:
+`--consumer-latency` simulates fixed processing delay in **microseconds**, while `--variable-latency` varies delay across phases:
 
 ```bash
-# Giả lập mỗi delivery tốn khoảng 10 ms ở consumer, không thực sự gọi DB.
+# Simulates ~10 ms processing per delivery in consumer, no real DB calls.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --queue perf.lab.slow-consumer --quorum-queue \
   --producers 1 --consumers 4 \
@@ -488,23 +488,23 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id slow-consumer-10ms
 ```
 
-Với bốn consumers, nếu mỗi consumer **xử lý tuần tự** 10 ms/message thì capacity lý thuyết sơ bộ khoảng 4 × (1/0,010) = **400 messages/s**, chưa tính network, ack và scheduler. Producer cố 500/s sẽ làm backlog tăng nếu không có scaling hoặc throttling.
+With four consumers each processing **sequentially** at 10 ms/message, rough theoretical capacity is 4 × (1/0.010) = **400 messages/s**, before network, acks, and scheduler overhead. A producer pushing 500/s will build backlog without scaling or throttling.
 
-Đây là một phép tính để dự báo hiện tượng, **không phải throughput đo được**. PerfTest consumer delay là synthetic: nó không mô phỏng connection pool DB, contention, remote API timeouts, GC, transaction rollbacks hoặc duplicate-idempotency checks. Dùng ứng dụng consumer thật cho capacity acceptance.
+This calculation predicts behavior, **not measured throughput**. PerfTest consumer delay is synthetic: it does not model DB connection pools, contention, remote API timeouts, GC, transaction rollbacks, or duplicate-idempotency checks. Use the real consumer application for capacity acceptance.
 
-### 9.5. Không dùng `--variable-size` để giả lập độ đa dạng bản ghi đồng thời
+### 9.5. Never Use `--variable-size` to Simulate Concurrent Size Diversity
 
-Một ứng dụng nhiều tenants thường có payload nhỏ/lớn xen kẽ và workload skew. Biến kích thước theo từng pha có thể làm kết quả nhảy theo thời gian, nhưng nó **không cho thấy head-of-line blocking do message lớn xen với nhỏ** trong cùng queue hoặc consumer. Muốn test điểm này phải tạo concurrent size mix và giữ đúng queue routing.
+Multi-tenant applications interleave small and large payloads concurrently with workload skew. Stepping size by phase swings metrics over time, yet **hides head-of-line blocking caused by large messages interleaved with small ones** in the same queue or consumer. To test that interaction, run concurrent mixed-size producers targeting the real routing topology.
 
-## 10. Producer-only, consumer-only và đo backlog/drain
+## 10. Producer-Only, Consumer-Only, and Measuring Backlog/Drain
 
-Một lỗi vận hành phổ biến là chỉ thử `sent ≈ received` khi queue rỗng. Khi consumer thật dừng 10 phút hoặc DB chậm, queue có thể chứa hàng triệu messages, disk index và delivery latency thay đổi.
+A common operational mistake is testing only `sent ≈ received` on empty queues. When real consumers stop for 10 minutes or DB slows down, queues hold millions of messages, changing disk index and delivery latency behavior.
 
-### 10.1. Pre-populate một queue với message persistent
+### 10.1. Pre-Populating a Queue with Persistent Messages
 
 ```bash
-# Tạo tối đa 100.000 message 4 KiB, KHÔNG khởi động consumer.
-# Dùng -C để giới hạn số messages, tránh test chạy vô hạn.
+# Publish up to 100,000 4 KiB messages with NO consumers running.
+# Use -C to cap message count so the run terminates.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --queue perf.lab.backlog --quorum-queue \
   --producers 1 --consumers 0 \
@@ -513,14 +513,14 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id backlog-fill
 ```
 
-Tài liệu PerfTest dùng `-C` cho giới hạn **số message publish**, `-z` cho **thời gian** và `-D` cho giới hạn số **message được consume**. Không đặt số published thấp hơn số consumed cần đạt mà thiếu timeout, vì consumer có thể chờ mãi lượng message không bao giờ được publish.
+PerfTest uses `-C` to cap **published messages**, `-z` for **duration**, and `-D` to cap **consumed messages**. Never set published count below desired consumed count without a timeout, or consumers hang waiting for messages that will never arrive.
 
-Trên production-like staging, kiểm tra disk free và queue length trước khi pre-populate. Với 100.000 × 4.096 bytes, payload **chưa tính metadata, quorum replication hoặc index** đã khoảng **409,6 MB** (đơn vị thập phân); ba replica có thể tiêu thụ nhiều hơn và chưa tính overhead. Không dùng kích thước body nhân số message như dự báo disk cuối cùng.
+On production-like staging, verify free disk and queue limits before pre-populating. At 100,000 × 4,096 bytes, raw body payload **before metadata, quorum replication, or indexes** is already ~**409.6 MB** (decimal); three replicas consume substantially more plus overhead. Never treat `body size × message count` as the final disk forecast.
 
-### 10.2. Chạy consumer-only để đo tốc độ drain
+### 10.2. Running Consumer-Only to Measure Drain Rate
 
 ```bash
-# Queue đã tồn tại và có backlog, không được tự khai báo lại kiểu khác.
+# Queue already exists with backlog; do not redeclare with different args.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --predeclared \
   --queue perf.lab.backlog --quorum-queue \
@@ -529,30 +529,30 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id backlog-drain
 ```
 
-**Giám sát:** `messages_ready`, `messages_unacknowledged`, consumer delivery/ack rate, queue disk usage và memory usage trước/sau. Khi một queue có quorum member lag hoặc disk pressure, drain throughput của backlog lớn có thể khác throughput lúc queue gần rỗng.
+**Monitor:** `messages_ready`, `messages_unacknowledged`, consumer delivery/ack rates, queue disk usage, and memory before/after. When a queue has lagging quorum members or disk pressure, drain throughput on a large backlog can differ from empty-queue throughput.
 
-### 10.3. Drain khi producer vẫn chạy
+### 10.3. Draining While Producers Keep Running
 
-Đặt:
+Let:
 
 ```text
-arrival_rate λ = số queue copies mới/s
-service_rate μ = tổng messages đã xử lý và ack/s
+arrival_rate λ = new queue copies/s
+service_rate μ = total messages processed and acked/s
 backlog_change ≈ λ - μ
 
-Nếu μ > λ:
+If μ > λ:
   drain_time ≈ existing_backlog / (μ - λ)
 ```
 
-Ví dụ producer đưa 2.000 deliveries/s vào queue, consumer ack 2.500/s ổn định và backlog ban đầu 150.000 messages, thời gian drain lý thuyết ≈ 150.000 / 500 = **300 giây**. Nếu consumer chỉ đạt 2.000/s, backlog **không giảm**. Nếu service rate giảm khi disk đầy, phép tính trở nên quá lạc quan.
+For example, if producers enqueue 2,000 deliveries/s, consumers steadily ack 2,500/s, and initial backlog is 150,000 messages, theoretical drain time ≈ 150,000 / 500 = **300 seconds**. If consumers only achieve 2,000/s, backlog **never shrinks**. If service rate drops as disks fill, the calculation turns overly optimistic.
 
-Đây là **ước lượng steady-state**, không thay log thực nghiệm: fan-out, retry/requeue, queue dead-letter, consumer crashes, warm-up và resource alarms làm `λ` và `μ` thay đổi. Khi báo cáo phải dùng **observed drain slope** và latency thực tế.
+This is a **steady-state estimate**, not an empirical log replacement: fan-out, retries/requeues, dead-lettering, consumer crashes, warm-up, and resource alarms shift `λ` and `μ`. Always report the **observed drain slope** and actual latency.
 
-## 11. Thu thập metrics: **PerfTest**, **broker** và **ứng dụng** là ba nguồn khác nhau
+## 11. Collecting Metrics: **PerfTest**, **Broker**, and **Application** Are Three Distinct Sources
 
-Một report tốt cần quan sát cả **tải yêu cầu**, **tải thực sự đạt**, **latency** và **resource health**. PerfTest có metrics của chính client, RabbitMQ Prometheus exporter có metrics của broker, còn Java/Spring application thật cần metrics consumer/business riêng.
+A solid report tracks **offered load**, **achieved load**, **latency**, and **resource health**. PerfTest exposes client metrics, RabbitMQ's Prometheus exporter exposes broker metrics, and the real Java/Spring app exposes consumer/business metrics.
 
-### 11.1. PerfTest Prometheus exporter
+### 11.1. PerfTest Prometheus Exporter
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -565,48 +565,48 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --metrics-prometheus-port 8090
 ```
 
-Theo tài liệu PerfTest 2.26.0, khi bật `--metrics-prometheus`, công cụ mở một HTTP exporter trên port **8080 mặc định**, path `/metrics`. Ví dụ đổi thành 8090 để tránh xung đột:
+Per PerfTest 2.26.0 documentation, `--metrics-prometheus` opens an HTTP exporter on port **8080 by default**, path `/metrics`. Here we change it to 8090 to avoid conflicts:
 
 ```bash
 curl --fail http://localhost:8090/metrics
 
-# Xem chính xác các metric options đang có:
+# Inspect exact available metric options:
 java -jar perf-test.jar --metrics-help
 ```
 
-PerfTest cung cấp metrics về **published, confirmed, nacked, returned, consumed, message latency và publisher confirm latency** khi cấu hình phù hợp, cùng tùy chọn JVM/client metrics. **Tên series cụ thể có thể thay đổi theo version/exporter**, vì thế kiểm tra `/metrics` của chính process thay vì đoán suffix hoặc dùng dashboard copy chưa xác nhận.
+PerfTest exports metrics for **published, confirmed, nacked, returned, consumed, message latency, and publisher confirm latency** when configured, alongside optional JVM/client metrics. **Exact series names can vary by version/exporter**, so inspect `/metrics` on your running process instead of guessing suffixes or copying unverified dashboards.
 
-**Không nhầm exporter này với RabbitMQ broker:** `8090/metrics` thuộc **load generator**, còn plugin `rabbitmq_prometheus` của broker thường dùng **15692/metrics** (nếu chưa đổi cấu hình). PerfTest báo “sent” không đồng nghĩa broker báo “confirmed”, cũng không chứng minh consumer đã commit database.
+**Do not confuse this exporter with the RabbitMQ broker:** `8090/metrics` belongs to the **load generator**, whereas the broker's `rabbitmq_prometheus` plugin usually uses **15692/metrics** (unless reconfigured). PerfTest reporting "sent" does not mean the broker reported "confirmed", nor that consumers committed to a database.
 
 ### 11.2. Broker Prometheus
 
 ```bash
-# Trên RabbitMQ cluster LAB, khi admin cho phép:
+# On LAB RabbitMQ cluster, with admin permission:
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Scrape mỗi broker node:
+# Scrape each broker node:
 curl --fail http://rabbit-a1.lab:15692/metrics
 ```
 
-Các nhóm nên theo dõi:
+Groups to monitor:
 
-| Tầng | Chỉ số/quan sát | Dùng để kết luận gì? |
+| Layer | Metrics / Observations | What They Tell You |
 | --- | --- | --- |
-| Node | CPU, Erlang process/scheduler, RAM, disk free, file descriptors | Tài nguyên sắp chạm trần? |
-| Network | Throughput bytes/s, RTT giữa nodes, TCP retransmit | Bandwidth/packet loss có giới hạn? |
-| Connections/channels | Count, churn, blocked/unblocked connections | Load generator/ứng dụng có tạo quá nhiều connection? |
-| Exchange | Publish/confirm/unroutable returned/dropped | Routing và broker acceptance có đúng? |
-| Queue | `messages_ready`, `messages_unacknowledged`, ingress/egress rate | Backlog có tăng, consumer có chậm? |
-| Quorum queue | Leader/member count, replication và rafts state/health | Có node lag/election ảnh hưởng confirms không? |
-| Persistence | Disk I/O, fsync latency, queue storage usage | Persistent/quorum bottleneck có ở disk không? |
-| Alarms | Memory/disk resource alarm, blocked publisher | Broker đang tự bảo vệ, throughput không còn bình thường |
+| Node | CPU, Erlang processes/schedulers, RAM, disk free, file descriptors | Are resources nearing saturation? |
+| Network | Throughput bytes/s, inter-node RTT, TCP retransmits | Are bandwidth or packet loss limiting? |
+| Connections/channels | Counts, churn, blocked/unblocked connections | Are load generators or apps opening too many connections? |
+| Exchange | Publish/confirm/unroutable returned/dropped | Are routing and broker acceptance healthy? |
+| Queue | `messages_ready`, `messages_unacknowledged`, ingress/egress rates | Is backlog growing or are consumers lagging? |
+| Quorum queue | Leader/member counts, replication and Raft state/health | Are node lag or elections slowing confirms? |
+| Persistence | Disk I/O, fsync latency, queue storage usage | Is the persistent/quorum bottleneck on disk? |
+| Alarms | Memory/disk resource alarms, blocked publishers | Broker is self-protecting; throughput is no longer normal |
 
-Không khẳng định mỗi đại lượng đều có sẵn dưới **một tên Prometheus metric cố định**. Một số cần kết hợp RabbitMQ exporter, node exporter, cloud storage metrics và `rabbitmq-diagnostics`. Đối với chi tiết per-queue/per-exchange, ưu tiên `/metrics/detailed` theo family cần thiết thay vì luôn bật `/metrics/per-object` trên cụm lớn.
+Never claim every quantity exists under a **single fixed Prometheus metric name**. Some require combining the RabbitMQ exporter, node exporter, cloud storage metrics, and `rabbitmq-diagnostics`. For per-queue/per-exchange details, prefer `/metrics/detailed` scoped to needed families instead of always enabling `/metrics/per-object` on large clusters.
 
-### 11.3. Lệnh chẩn đoán tối thiểu
+### 11.3. Minimal Diagnostic Commands
 
 ```bash
-# Tất cả lệnh sau chỉ chạy trên broker LAB được cấp quyền:
+# All commands below run only on an authorized LAB broker:
 rabbitmqctl cluster_status
 rabbitmq-diagnostics status
 rabbitmq-diagnostics alarms
@@ -615,9 +615,9 @@ rabbitmqctl list_queues -p perf_lab \
   name type messages_ready messages_unacknowledged consumers
 ```
 
-Trước và sau mỗi run, chụp trạng thái queue/cluster. Nếu `messages_ready` chưa quay về baseline và mục tiêu là steady-state-empty-queue, không thể so hai lần chạy như thể cùng điều kiện.
+Before and after each run, capture queue/cluster state. If `messages_ready` has not returned to baseline and the goal was a clean steady-state run, two runs cannot be compared as identical conditions.
 
-### 11.4. Prometheus scrape config mẫu
+### 11.4. Sample Prometheus Scrape Config
 
 ```yaml
 scrape_configs:
@@ -634,13 +634,13 @@ scrape_configs:
           - rabbit-c1.internal:15692
 ```
 
-Đây là ví dụ cấu trúc. Network/firewall/TLS cần cấu hình theo hạ tầng thật; không mở metrics công khai. Nếu chạy nhiều PerfTest processes, cho mỗi exporter một port/host khác nhau và scrape **tất cả**; tránh ghi đè hoặc lẫn series. Cần có label `scenario`/`run_id`/`environment` ở tầng scrape hoặc dashboard để không gộp số đo của các thử nghiệm khác nhau.
+This is a structural example. Configure network/firewall/TLS for your environment; never expose metrics publicly. When running multiple PerfTest processes, assign each exporter a distinct port/host and scrape **all of them** without overwriting or colliding series. Attach `scenario`/`run_id`/`environment` labels at scrape or dashboard level so distinct test runs never merge.
 
-### 11.5. PerfTest client có thể là bottleneck
+### 11.5. The PerfTest Client Itself Can Be the Bottleneck
 
-Khi số producers/consumers rất lớn, PerfTest có thể cạn **OS file descriptors**, **native threads**, heap/GC hoặc network NIC trước broker. Tài liệu chính thức mô tả mỗi producer/consumer có chi phí connection/thread đáng kể trong cấu hình mặc định. Có thể chia tải ra **nhiều PerfTest processes/hosts**, dùng `--heartbeat-sender-threads`, `--producer-scheduler-threads`, `--consumers-thread-pools` hoặc `--netty-threads` theo đúng workload và phiên bản.
+With very large producer/consumer counts, PerfTest can exhaust **OS file descriptors**, **native threads**, heap/GC, or NIC capacity before the broker. Official docs note each producer/consumer incurs significant connection/thread overhead by default. Spread load across **multiple PerfTest processes/hosts**, or tune `--heartbeat-sender-threads`, `--producer-scheduler-threads`, `--consumers-thread-pools`, or `--netty-threads` according to your workload and version.
 
-Ví dụ dành cho **rất nhiều client tốc độ thấp**, không phải cần thiết cho 1–4 producers:
+Example for **many low-rate clients** (not needed for 1–4 producers):
 
 ```bash
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
@@ -654,38 +654,38 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 300 --id iot-low-rate
 ```
 
-Trong trường hợp `--publishing-interval 5`, mỗi publisher phát một message sau khoảng 5 giây (tốc độ lý thuyết khoảng 0,2 msg/s/client), thay vì cố tối đa throughput. Nếu dùng khoảng lấy mẫu quá ngắn với publishers chậm, số msg/s có thể nhảy về 0 rồi tăng theo mỗi mẫu; điều chỉnh PerfTest `--interval` để tránh diễn giải sai.
+With `--publishing-interval 5`, each publisher sends one message roughly every 5 seconds (~0.2 msg/s/client) instead of maxing throughput. Using too short a sampling interval with slow publishers causes msg/s to swing to 0 and spike; adjust PerfTest's `--interval` to avoid misinterpretation.
 
-**Chẩn đoán client bottleneck:** Nếu `offered_rate` được cấu hình 8.000/s nhưng PerfTest chỉ gửi 3.000/s trong khi CPU broker thấp, đừng kết luận broker chỉ chịu được 3.000/s. Kiểm CPU/GC/threads/network của load generator, số connections và actual send loop trước khi tăng broker resources.
+**Diagnosing client bottlenecks:** If `offered_rate` is set to 8,000/s yet PerfTest only sends 3,000/s while broker CPU is low, do not conclude the broker caps out at 3,000/s. Inspect load-generator CPU/GC/threads/network, connection counts, and the send loop before scaling broker hardware.
 
-## 12. Đọc kết quả: **offered, achieved, confirmed, consumed và latency**
+## 12. Reading Results: **Offered, Achieved, Confirmed, Consumed, and Latency**
 
-Các thuật ngữ cần dùng chính xác trong báo cáo:
+Use precise terminology in every report:
 
-| Ký hiệu | Định nghĩa | Ví dụ |
+| Symbol | Definition | Example |
 | --- | --- | --- |
-| `λ_target` | Tốc độ **yêu cầu** theo flag `--rate` | 2.000 msg/s |
-| `λ_sent` | Tốc độ publishers thực sự gửi `basic.publish` | 1.950 msg/s |
-| `λ_confirmed` | Tốc độ broker trả publisher confirms ACK | 1.900 msg/s |
-| `λ_routed` | Tốc độ publish đã route thành công theo contract | Có thể thấp hơn ACK nếu có returns |
-| `λ_delivered` | Tốc độ broker giao tới consumers | Có thể cao hơn sent nếu fan-out/redelivery |
-| `μ_acked` | Tốc độ consumers ack deliveries | Không phải business commits nếu PerfTest chỉ ack |
-| `Q_ready` | Messages nằm chờ consumers | Có thể tăng trong overload |
-| `Q_unacked` | Messages đã giao nhưng chưa ack | Phụ thuộc prefetch/concurrency |
-| `L_confirm` | Thời gian send→publisher confirm | Liên quan publisher durability |
-| `L_delivery` | Latency PerfTest đo từ producer tới consumer | Phụ thuộc clock và cách timestamp |
-| `L_business` | Event created→business DB commit | Chỉ đo bằng app thật hoặc tracing end-to-end |
+| `λ_target` | **Requested** rate via `--rate` flag | 2,000 msg/s |
+| `λ_sent` | Rate publishers actually call `basic.publish` | 1,950 msg/s |
+| `λ_confirmed` | Rate broker returns publisher confirm ACKs | 1,900 msg/s |
+| `λ_routed` | Rate of publishes routed per contract | May be below ACK if returns occur |
+| `λ_delivered` | Rate broker delivers to consumers | May exceed sent on fan-out/redelivery |
+| `μ_acked` | Rate consumers ack deliveries | Not business commits if PerfTest just acks |
+| `Q_ready` | Messages waiting for consumers | Can grow under overload |
+| `Q_unacked` | Messages delivered, awaiting ack | Depends on prefetch/concurrency |
+| `L_confirm` | Time from send → publisher confirm | Tied to publisher durability |
+| `L_delivery` | PerfTest producer-to-consumer latency | Depends on clock and timestamping |
+| `L_business` | Event created → business DB commit | Measurable only via real app or E2E tracing |
 
-**Không cộng/trừ bừa bãi:** `λ_sent-λ_confirmed` tại một thời điểm có thể chỉ là **in-flight confirms**, không phải mất message. Returns có thể đồng thời được ACK. Consumer deliveries có thể có redelivery do crash; DLQ/retry tạo thêm traffic. Hãy lấy **message IDs/audit** khi cần kết luận toàn vẹn dữ liệu.
+**Do not add/subtract casually:** `λ_sent - λ_confirmed` at a single instant may just be **in-flight confirms**, not lost messages. Returns can still be ACKed. Consumer deliveries can include crash redeliveries; DLQ/retries generate extra traffic. Audit **message IDs** whenever verifying data integrity.
 
-### 12.1. Latency trên cùng process và nhiều process
+### 12.1. Latency Within One Process vs. Across Multiple Processes
 
-PerfTest mặc định dùng timestamp dựa trên `System.nanoTime()` trong message để đo latency. Giá trị này **chỉ có ý nghĩa khi producer và consumer chạy trong cùng JVM/process**.
+PerfTest defaults to `System.nanoTime()` timestamps inside messages for latency. Those values are **only meaningful when producer and consumer run in the same JVM/process**.
 
-Khi tách producer/consumer sang hai máy hoặc hai PerfTest processes, thêm `--use-millis` **ở cả hai bên**:
+When splitting producer and consumer onto two machines or two PerfTest processes, pass `--use-millis` **on both sides**:
 
 ```bash
-# Máy A / process publisher-only. Topology đã được khai báo từ trước.
+# Machine A / publisher-only process. Topology is pre-declared.
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --predeclared --queue perf.lab.shared \
   --producers 1 --consumers 0 \
@@ -693,7 +693,7 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --rate 300 --use-millis \
   -z 180 --id producer-a
 
-# Máy B / process consumer-only:
+# Machine B / consumer-only process:
 java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   --predeclared --queue perf.lab.shared \
   --producers 0 --consumers 1 \
@@ -701,144 +701,144 @@ java -jar perf-test.jar --uri "$PERFTEST_AMQP_URI" \
   -z 180 --id consumer-b
 ```
 
-`--use-millis` dùng millisecond precision và **cần đồng bộ đồng hồ** (NTP/chrony) giữa các máy. Nếu clock lệch 50 ms, một message thực mất 20 ms có thể bị tính thành giá trị vô nghĩa. Với workload latency thấp mức microsecond, phép đo cross-host trên `currentTimeMillis` có giới hạn phân giải; không hứa đo sub-millisecond chính xác chỉ nhờ đồng bộ NTP.
+`--use-millis` uses millisecond precision and **requires clock synchronization** (NTP/chrony) across hosts. A 50 ms clock skew turns a true 20 ms latency into nonsense. For sub-millisecond workloads, cross-host `currentTimeMillis` lacks resolution; never promise accurate sub-millisecond measurements solely via NTP.
 
-Nếu dùng `--body`/`--json-body` trong bài đo tách process, cần cung cấp tùy chọn body tương ứng cho consumer để nó biết cách trích timestamp đúng. Nếu những message do **ứng dụng ngoài PerfTest** phát, PerfTest không mặc nhiên biết timestamp format để đo message latency.
+When using `--body`/`--json-body` in split-process runs, supply matching body flags to the consumer so it extracts timestamps properly. If messages come from **an app outside PerfTest**, PerfTest does not automatically recognize its timestamp format to compute latency.
 
-### 12.2. Little's Law cho outstanding confirms
+### 12.2. Little's Law for Outstanding Confirms
 
-Ở trạng thái gần ổn định, định luật Little cho một hệ thống xác nhận publish:
+In near-steady state, Little's Law for a publisher confirmation pipeline:
 
 ```text
 L ≈ λ × W
 
-L = outstanding messages trung bình
-λ = throughput confirmed (messages/second)
+L = average outstanding messages
+λ = confirmed throughput (messages/second)
 W = mean time from publish to confirmation (seconds)
 ```
 
-Ví dụ nếu throughput ổn định `λ=2.000 msg/s`, **mean** confirm latency `W=0,08 s` thì outstanding trung bình khoảng **160 messages**. Dùng `--confirm 200` có headroom rất nhỏ nếu p95/p99 tăng. Tăng window có thể tăng throughput khi bị giới hạn do mạng, nhưng cũng làm tăng message in-flight/heap và lượng kết quả UNKNOWN khi connection rơi.
+For example, at steady `λ=2,000 msg/s` and **mean** confirm latency `W=0.08 s`, average outstanding publishes are ~**160 messages**. `--confirm 200` leaves very little headroom if p95/p99 spikes. Raising the window can lift throughput when network-bound, yet increases in-flight messages/heap and `UNKNOWN` outcomes if the connection drops.
 
-**Lưu ý:** Đây là **mean**, không được lấy p99 trực tiếp thay mean vào định luật Little. Nó mô tả workload ổn định, không thay thế mô phỏng burst và failure windows.
+**Note:** This uses the **mean**, never plug p99 directly into Little's Law. It describes steady workloads and does not replace burst and failure-window testing.
 
-### 12.3. Vì sao p95/p99 quan trọng hơn chỉ một average?
+### 12.3. Why p95/p99 Matter More Than a Single Average
 
-Ví dụ **giả định**:
+**Hypothetical** example:
 
-| Tải mục tiêu | Achieved confirmed | p50 confirm | p95 confirm | p99 confirm | Backlog sau 10 phút |
+| Target Load | Achieved Confirmed | p50 Confirm | p95 Confirm | p99 Confirm | Backlog After 10 Min |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1.000/s | 990/s | 8 ms | 20 ms | 55 ms | 0 |
-| 2.000/s | 1.980/s | 12 ms | 45 ms | 120 ms | 0 |
-| 3.000/s | 2.970/s | 25 ms | 150 ms | 360 ms | 0 |
-| 4.000/s | 3.400/s | 70 ms | 680 ms | 1.400 ms | Tăng liên tục |
+| 1,000/s | 990/s | 8 ms | 20 ms | 55 ms | 0 |
+| 2,000/s | 1,980/s | 12 ms | 45 ms | 120 ms | 0 |
+| 3,000/s | 2,970/s | 25 ms | 150 ms | 360 ms | 0 |
+| 4,000/s | 3,400/s | 70 ms | 680 ms | 1,400 ms | Growing continuously |
 
-Nếu SLO p99 xác nhận ≤ 250 ms, test 3.000/s **không đạt** dù throughput gần mục tiêu. Test 4.000/s còn cho thấy saturation vì attempted rate tăng nhưng confirmed throughput không theo kịp, latency và backlog cùng tăng. Không chọn “maximum observed throughput” làm capacity hoạt động bình thường.
+If the confirm p99 SLO is ≤ 250 ms, the 3,000/s test **fails** despite throughput nearly matching target. The 4,000/s run shows saturation: offered rate rises while confirmed throughput lags, and both latency and backlog climb. Never pick "maximum observed throughput" as normal operating capacity.
 
-Với reporting, ưu tiên histogram cho p95/p99; không lấy trung bình của các p99 theo node/interval rồi tuyên bố đó là p99 toàn workload. PerfTest output định kỳ có thể giúp quan sát sự thay đổi, còn Prometheus histogram cần tổng hợp bucket trong **steady-state window**.
+For reporting, prefer histograms for p95/p99; never average per-node or per-interval p99s and call that the overall p99. Periodic PerfTest console lines show trends, whereas Prometheus histograms should aggregate buckets across the **steady-state window**.
 
-### 12.4. SLO theo nhiều tiêu chí
+### 12.4. Multi-Criteria SLOs
 
-Một kịch bản được xem là đạt chỉ khi **cùng lúc**:
+A scenario passes only when **all of the following hold simultaneously**:
 
-1. Confirm/return/NACK/timeout outcomes đáp ứng chính sách loss/routing.
-2. Achieved throughput đạt yêu cầu tải trong giai đoạn đo.
-3. Confirm latency và delivery latency thỏa p95/p99 SLO tương ứng.
-4. Backlog không tăng kéo dài ở steady state; nếu có burst, drain trong giới hạn cam kết.
-5. Node CPU, disk I/O, memory, file descriptors, network và quorum health vẫn có headroom.
-6. Khi tắt một node theo failure model, ứng dụng vẫn recover trong mục tiêu RTO/RPO.
+1. Confirm/return/NACK/timeout outcomes satisfy the loss/routing policy.
+2. Achieved throughput meets load requirements during the measurement window.
+3. Confirm latency and delivery latency meet their respective p95/p99 SLOs.
+4. Backlog does not grow continuously in steady state; bursts drain within committed limits.
+5. Node CPU, disk I/O, memory, file descriptors, network, and quorum health retain headroom.
+6. When stopping one node per the failure model, the app recovers within RTO/RPO targets.
 
-Điểm cao nhất thỏa tất cả tiêu chí là **sustainable capacity** cho topology và cấu hình đã đo. Nếu thay queue type, disk, node count hoặc app consumer logic, phải kiểm thử lại trước khi ngoại suy.
+The highest load passing every criterion is **sustainable capacity** for that tested topology and config. If you change queue type, disks, node count, or consumer app logic, re-test before extrapolating.
 
-## 13. Phương pháp thử nghiệm có khả năng tái lập
+## 13. Reproducible Test Methodology
 
-Một kết quả capacity chỉ đáng tin khi có thể **lặp lại trên cùng điều kiện** và giải thích những biến đã thay đổi.
+A capacity result is trustworthy only when **repeatable under identical conditions** with all changed variables documented.
 
-### 13.1. Ba giai đoạn đo
+### 13.1. Three Measurement Phases
 
-| Giai đoạn | Ví dụ duration | Việc làm | Có đưa vào báo cáo steady-state? |
+| Phase | Example Duration | Purpose | Included in Steady-State Report? |
 | --- | --- | --- | --- |
-| **Warm-up** | 2–5 phút | Khởi tạo connection/channel/queue, JVM JIT/GC, disk/OS cache ổn định | Thường **không** |
-| **Steady state** | 10–30 phút hoặc theo SLO | Đo throughput, histograms, backlog slope, resource usage | **Có** |
-| **Cool-down/drain** | Đến khi queue về trạng thái mục tiêu | Giảm/dừng publish, kiểm backlog và node recover | Báo riêng |
+| **Warm-up** | 2–5 minutes | Open connections/channels/queues, settle JVM JIT/GC, disk/OS caches | Typically **no** |
+| **Steady state** | 10–30 minutes or per SLO | Measure throughput, histograms, backlog slope, resource usage | **Yes** |
+| **Cool-down/drain** | Until queue reaches target state | Reduce/stop publishing, verify backlog drain and node recovery | Reported separately |
 
-Các khoảng thời gian trên là **gợi ý thiết kế bài đo**, không phải yêu cầu bắt buộc của PerfTest. Với soak test tìm memory leak, thời gian có thể cần hàng giờ; với burst 30 giây, độ phân giải metrics phải nhỏ hơn một phút để nhìn thấy biến động.
+Durations are **design guidelines**, not PerfTest rules. Soak tests hunting memory leaks may take hours; 30-second bursts require sub-minute metric granularity to capture spikes.
 
-**Lưu ý triển khai:** Lệnh `-z 300` chỉ giới hạn **toàn bộ run**. Nó **không tự đánh dấu** phút đầu là warm-up và tự loại khỏi thống kê. Người đo cần phân tách cửa sổ trong Prometheus/Grafana hoặc công cụ phân tích, giữ nguyên nguồn timestamps.
+**Execution note:** `-z 300` caps only the **total run**. It does **not automatically mark** the first minute as warm-up and exclude it from statistics. Slice windows in Prometheus/Grafana or your analysis scripts while preserving raw timestamps.
 
-### 13.2. Kiểm soát biến và lặp lại
+### 13.2. Controlling Variables and Repeating Runs
 
-Một lần chạy A/B có thể khác nhau do node nóng, JVM JIT, page cache, disk compaction, network contention hoặc queue backlog từ lần trước. Nên:
+A/B runs can drift due to warm nodes, JVM JIT, page cache, disk compaction, network contention, or leftover backlog. Always:
 
-1. Ghi lại **versions và effective config** của broker, PerfTest, JDK/Erlang/OTP, OS/kernels/container limits.
-2. Pin **queue type, durability, quorum member count, leader placement, policies**.
-3. Giữ nguyên **host generator**, CPU/memory limits, NIC, LB routing và TLS settings.
-4. Giữ cùng **payload sizes/distribution, rate profile, confirms, acknowledgements, consumer count và prefetch** khi thử một biến mới.
-5. Chạy **ít nhất vài lần lặp độc lập** theo khả năng lab, lấy median/p95 và khoảng biến động giữa các runs.
-6. Sắp xếp thứ tự A/B luân phiên nếu cache/thermal/compaction có thể tạo thiên lệch.
-7. Kiểm tra **backlog ban đầu**: queue sạch cho test clean-state, còn test backlog phải được prepopulate đúng số lượng.
-8. Ghi cả kết quả **không đạt** và lý do (resource alarm, lỗi reconnect, generator maxed-out); không chỉ giữ lần chạy đẹp nhất.
+1. Record exact **versions and effective configs** of broker, PerfTest, JDK/Erlang/OTP, and OS/kernel/container limits.
+2. Pin **queue type, durability, quorum member count, leader placement, and policies**.
+3. Keep the same **generator host**, CPU/memory limits, NIC, LB routing, and TLS settings.
+4. Hold **payload sizes/distribution, rate profile, confirms, acknowledgements, consumer count, and prefetch** constant when testing a new variable.
+5. Run **at least several independent repetitions** as lab capacity permits, reporting median/p95 and run-to-run spread.
+6. Alternate A/B execution order if caching/thermal/compaction effects could bias results.
+7. Verify **initial backlog**: empty queues for clean-state tests, exact pre-populated depth for backlog tests.
+8. Record **failed** runs and causes (resource alarms, reconnect errors, maxed-out generator)—never cherry-pick only the cleanest run.
 
-### 13.3. Một biến tại một thời điểm
+### 13.3. One Variable at a Time
 
-**Thử prefetch:**
+**Prefetch sweep:**
 
-| Run | Prefetch | Những biến giữ nguyên |
+| Run | Prefetch | Variables Held Constant |
 | --- | ---: | --- |
 | A | 20 | 3 quorum members, 2 producers, 4 consumers, 4 KiB, confirms 200, persistent |
-| B | 100 | Như A |
-| C | 500 | Như A |
+| B | 100 | Same as A |
+| C | 500 | Same as A |
 
-Đừng đồng thời đổi prefetch, số consumer, message size và disk type rồi kết luận “prefetch 500 nhanh hơn” — thí nghiệm không cô lập được nguyên nhân. Khi tối ưu theo nhiều tham số, có thể dùng factorial design, nhưng phải ghi và phân tích từng factor/interactions.
+Never change prefetch, consumer count, message size, and disk type together and conclude "prefetch 500 is faster"—the experiment cannot isolate cause. Multi-parameter tuning may use factorial design, provided every factor and interaction is tracked and analyzed.
 
-### 13.4. Test ở mức tải thực tế, không chỉ “tối đa chịu đựng”
+### 13.4. Test at Realistic Load, Not Just "Max Until Failure"
 
-Một **open-loop load generator** đặt rate cố định giúp phát hiện queueing và backlog khi hệ thống không theo kịp. Nếu generator tự chậm theo broker/connection, achieved send rate giảm, khiến latency nhìn tương đối tốt nhưng workload không được phục vụ đúng tốc độ yêu cầu. Điều này là một dạng **coordinated omission** khi diễn giải latency dưới overload.
+An **open-loop load generator** enforcing a fixed rate reveals queueing and backlog whenever the system falls behind. If a generator throttles itself down to match a slow broker/connection, achieved send rate drops, making latency appear falsely clean while the required workload isn't actually served. That is a form of **coordinated omission** when interpreting overload latency.
 
-Để hạn chế:
+To mitigate it:
 
-- Luôn ghi **target offered rate và actual send/confirm rate** cạnh latency.
-- Xem **missed/late scheduled publishes**, queue growth và client CPU nếu có metric phù hợp.
-- Dùng rate target theo workload thực, cố định khoảng đo thay vì chỉ chạy “as fast as possible”.
-- Nếu generator không thể giữ rate, dùng nhiều máy/phân tải; không giải thích rằng broker đã đáp ứng rate đã đặt.
-- Với consumer latency cần phân biệt **synthetic sleep** và thời gian xử lý nghiệp vụ; đo thêm application end-to-end khi cần.
+- Always report **target offered rate alongside actual send/confirm rates** next to latency.
+- Inspect **missed/late scheduled publishes**, queue growth, and client CPU if available.
+- Use workload-realistic target rates over fixed intervals instead of running only "as fast as possible".
+- If the generator cannot sustain the rate, scale across multiple machines; do not claim the broker handled the target rate.
+- For consumer latency, distinguish **synthetic sleep** from real business work; add application end-to-end tests when needed.
 
-PerfTest đủ mạnh để cung cấp baseline, nhưng việc lựa chọn thống kê và acceptance criteria vẫn là trách nhiệm người thiết kế bài thử.
+PerfTest is capable of providing solid baselines, yet choosing valid statistics and acceptance criteria remains the test designer's responsibility.
 
-## 14. Quy hoạch dung lượng từ số liệu PerfTest
+## 14. Capacity Planning from PerfTest Data
 
-Để ước lượng quy mô broker, cần hiểu cả **số message**, **bytes**, **copies**, **replication**, **backlog** và **độ bền**.
+Sizing a broker requires combining **message counts**, **bytes**, **copies**, **replication**, **backlogs**, and **durability**.
 
-### 14.1. Tính traffic bytes thực tế
+### 14.1. Computing Realistic Byte Traffic
 
-Ví dụ profile ở phần 4:
+Using the profile from Section 4:
 
 ```text
-70% message: 1 KiB
-25% message: 8 KiB
- 5% message: 64 KiB
+70% messages: 1 KiB
+25% messages: 8 KiB
+ 5% messages: 64 KiB
 
 Weighted mean payload size =
     0.70 * 1 + 0.25 * 8 + 0.05 * 64
   = 5.9 KiB / logical event
 ```
 
-Nếu có `2.000 logical events/s` và trung bình `1,3 queue copies/event`:
+With `2,000 logical events/s` and an average of `1.3 queue copies/event`:
 
 ```text
 Ingest payload throughput:
   2,000 * 5.9 KiB = 11,800 KiB/s ≈ 11.52 MiB/s
 
-Queue copy payload throughput (ước lượng):
+Queue copy payload throughput (estimate):
   2,000 * 1.3 * 5.9 KiB = 15,340 KiB/s ≈ 14.98 MiB/s
 ```
 
-Các số này chỉ là **dung lượng payload**, chưa tính AMQP frame/properties, queue metadata, message store/index, Raft log, fsync, disk compaction, retransmits, headers, TLS và overhead do replication. **Không lấy 14,98 MiB/s nhân một hằng số rồi coi là disk IOPS thực.**
+These numbers cover **payload only**, excluding AMQP frames/properties, queue metadata, message store/indexes, Raft logs, fsync, disk compaction, retransmits, headers, TLS, and replication overhead. **Never multiply 14.98 MiB/s by an arbitrary constant and call it real disk IOPS.**
 
-Với quorum queue ba members, cùng dữ liệu sẽ tham gia replication qua nhiều nodes, nhưng chi phí network/disk tùy leader placement, compression, batching, queue implementation và chính sách lưu trữ. Đo **disk bytes written, IOPS, fsync latency và inter-node bytes** thực tế.
+For three-member quorum queues, data replicates across nodes, with network/disk costs varying by leader placement, compression, batching, queue implementation, and storage policy. Measure **disk bytes written, IOPS, fsync latency, and inter-node bytes** directly.
 
-### 14.2. Ước lượng backlog capacity
+### 14.2. Estimating Backlog Capacity
 
-Giả sử một hệ thống có `λ=2.000 events/s`, fan-out `1,3`, và **không consumer nào xử lý trong 15 phút**:
+Suppose `λ=2,000 events/s`, fan-out `1.3`, and **no consumers process for 15 minutes**:
 
 ```text
 queue deliveries accumulating ≈ 2,000 * 1.3 * 900
@@ -848,53 +848,53 @@ payload-only backlog ≈ 2,340,000 * 5.9 KiB
                     ≈ 13.2 GiB
 ```
 
-Đây **không** phải dung lượng disk cần provision. Với quorum 3-member replication, disk overhead, persisted indexes/metadata, retention/DLX, headroom và disk alarms, nhu cầu có thể lớn hơn đáng kể. Hãy đo các queue thật theo kịch bản backlog với **dung lượng disk giám sát liên tục** và dừng trước khi chạm alarm.
+This is **not** the disk size to provision. With 3-member quorum replication, disk overhead, persisted indexes/metadata, retention/DLX, headroom, and disk alarms, requirements can be substantially higher. Measure real queues under backlog scenarios with **continuous disk monitoring** and stop before hitting alarms.
 
-### 14.3. Headroom tính theo kịch bản mất node
+### 14.3. Sizing Headroom for Node Failures
 
-Giả sử cluster ba node, mỗi node bình thường khoảng 50–60% mức sử dụng tài nguyên chi phối. Khi một node bị mất, quorum queue còn hai members có thể dồn leadership và I/O, và client reconnect tới những node còn lại. **Không thể suy ra** ba node chạy bình thường 60% thì mất một node vẫn an toàn, vì bottleneck có thể chuyển sang disk, network, CPU, memory hoặc LB.
+Suppose a three-node cluster runs around 50–60% utilization on its limiting resource per node. When one node fails, remaining two-member quorum queues shift leadership and I/O, and clients reconnect to surviving nodes. **You cannot assume** that 60% healthy utilization leaves enough margin on node loss, as bottlenecks can shift to disk, network, CPU, memory, or LBs.
 
-Một bài capacity đúng cần:
+Proper capacity verification requires:
 
-- Chạy **normal steady state** tại peak mục tiêu.
-- Giữ load tương tự, **dừng một follower** và đo throughput/latency.
-- Khôi phục, sau đó dừng **leader** để đo election/recovery.
-- Kiểm tra **two remaining members still have quorum**, disk capacity và app reconnect.
-- Xác định khả năng **nhận traffic trong degraded mode** phù hợp RTO/RPO; phục hồi node rồi kiểm replica catch-up.
+- Running **normal steady state** at target peak.
+- Holding load steady, **stopping one follower**, and measuring throughput/latency.
+- Recovering, then stopping a **leader** to measure election/recovery.
+- Verifying **the two remaining members still hold quorum**, disk capacity, and client reconnects.
+- Confirming **degraded-mode throughput** meets RTO/RPO; bringing the node back and inspecting replica catch-up.
 
-Nếu hệ thống chỉ đạt 4.000/s khi đủ ba node nhưng giảm còn 1.800/s khi mất một node và SLO yêu cầu 3.000/s, cluster **chưa đủ headroom** dù điểm peak benchmark có vẻ cao.
+If the system handles 4,000/s on three nodes yet drops to 1,800/s on two nodes while the SLO demands 3,000/s, the cluster **lacks headroom** even if healthy peak numbers looked high.
 
-### 14.4. “Bao nhiêu queue thì cần bao nhiêu node?”
+### 14.4. "How Many Nodes for How Many Queues?"
 
-Không có quy tắc một node cho X queues chính xác cho mọi RabbitMQ deployment. Một queue ít message khác rất xa một queue hot 20 MiB/s, quorum 5-member khác 3-member, và 100 queues với 100 consumers khác 1.000.000 queues không consumer.
+There is no universal "N queues per node" rule for RabbitMQ. A nearly idle queue differs completely from a 20 MiB/s hot queue, a 5-member quorum differs from a 3-member quorum, and 100 active queues with 100 consumers differ from 1,000,000 empty queues without consumers.
 
-Nên đo:
+Measure:
 
-1. Nhu cầu message copies/s và bytes/s.
-2. Số queue hot/cold và phân bố leaders/followers.
+1. Required message copies/s and bytes/s.
+2. Hot/cold queue counts and leader/follower distributions.
 3. Concurrency/prefetch/ack batching.
-4. Disk IOPS, bandwidth, CPU, memory và file descriptors.
-5. Sự phân bố trên AZ và **nút hẹp nhất** khi một node down.
-6. Backlog tối đa trong sự cố và tốc độ drain.
+4. Disk IOPS, bandwidth, CPU, memory, and file descriptors.
+5. AZ distribution and **narrowest bottleneck** when one node goes down.
+6. Maximum incident backlog and drain rate.
 
-Đối với queue có retry/DLQ, tính thêm traffic từ **redelivery và dead-letter**. Không giả định tất cả queue đều có workload giống nhau; nên có một số “hot queues” trong thử nghiệm nếu production có skew theo tenant hoặc routing key.
+For queues with retries/DLQs, include traffic from **redeliveries and dead-lettering**. Never assume all queues carry equal load; include "hot queues" in tests if production exhibits tenant or routing-key skew.
 
-## 15. Test failover và độ tin cậy dưới tải
+## 15. Testing Failover and Reliability Under Load
 
-Capacity trong điều kiện node khỏe 100% là chưa đủ cho hệ thống yêu cầu HA. Các kịch bản sau **chỉ thực hiện trên cluster lab**, có quy trình restart/rollback, không xóa persistent volume:
+Capacity under 100% healthy nodes is insufficient for HA systems. Run the following scenarios **strictly on a lab cluster** with restart/rollback procedures and never delete persistent volumes:
 
-| Kịch bản | Cách chuẩn bị | Điều cần đo |
+| Scenario | Preparation | What to Measure |
 | --- | --- | --- |
-| Mất một follower quorum | 3-member quorum ở 3 AZ, load steady | Confirm tail latency, throughput, leader/member health |
-| Mất leader | Xác định leader trước rồi stop node | Leader election, reconnect, pending confirms, recovery time |
-| Network RTT tăng | Fault injection trên đường app↔broker hoặc inter-node lab | p99, timeout, retransmit, queue growth |
-| Consumer down 5–15 phút | Publish tiếp, giữ backlog | Disk growth, flow control, drain time |
-| Consumer DB/REST chậm | Dùng app thật hoặc `--consumer-latency` synthetic | Ready/unacked, ack throughput, retry/DLQ |
-| Cluster rolling upgrade | Thay từng node trong lab | Headroom trong degraded mode, no lost confirms |
-| Broker memory/disk alarm | Simulation an toàn, không ép production disk đầy | Blocked publisher, reconnect/backpressure, alerting |
-| Publisher mất connection trước confirm | Giữ event IDs để replay | UNKNOWN, duplicates và consumer idempotency |
+| Loss of quorum follower | 3-member quorum across 3 AZs, steady load | Confirm tail latency, throughput, leader/member health |
+| Loss of leader | Identify leader first, then stop node | Leader election, reconnect, pending confirms, recovery time |
+| Elevated network RTT | Fault injection on app↔broker or inter-node lab links | p99, timeouts, retransmits, queue growth |
+| Consumer down 5–15 min | Keep publishing, let backlog build | Disk growth, flow control, drain time |
+| Slow consumer DB/REST | Real app or synthetic `--consumer-latency` | Ready/unacked, ack throughput, retries/DLQ |
+| Cluster rolling upgrade | Cycle one node at a time in lab | Degraded headroom, zero lost confirms |
+| Broker memory/disk alarm | Safe simulation; never force production disk full | Blocked publishers, reconnect/backpressure, alerting |
+| Publisher drops before confirm | Keep event IDs for replay | UNKNOWNs, duplicates, and consumer idempotency |
 
-### 15.1. Publisher confirm mất không chứng minh message mất
+### 15.1. Lost Publisher Confirm Does Not Mean Lost Message
 
 ```mermaid
 sequenceDiagram
@@ -903,60 +903,60 @@ sequenceDiagram
     participant C as Consumer
     P->>Q: Publish E1
     Q->>Q: Replicate to majority
-    Q--xP: Confirm ACK bị mất do link lỗi
+    Q--xP: Confirm ACK lost due to link drop
     Note over P: Outcome UNKNOWN
-    P->>Q: Retry E1 sau reconnect
-    Q->>C: Delivery E1 (lần 1)
-    Q->>C: Delivery E1 (lần 2)
-    C->>C: Inbox dedupe theo eventId
+    P->>Q: Retry E1 after reconnect
+    Q->>C: Delivery E1 (attempt 1)
+    Q->>C: Delivery E1 (attempt 2)
+    C->>C: Inbox deduplication by eventId
 ```
 
-PerfTest có thể đo throughput/latency và confirm failures, nhưng **không thay thế** một bài test application với **stable event IDs, outbox, consumer inbox, transaction commit và business assertion**. Nếu mất confirm rồi publisher retry, một logical event có thể được publish hai lần. Cần chống xử lý trùng ở consumer.
+PerfTest can measure throughput/latency and confirm failures, yet **never replaces** an application test with **stable event IDs, outbox, consumer inbox, transaction commits, and business assertions**. If a confirm is lost and the publisher retries, a logical event can be published twice. Consumers must deduplicate.
 
-### 15.2. Thời gian hồi phục và RPO/RTO
+### 15.2. Recovery Time and RPO/RTO
 
-Khi leader failover, không chỉ hỏi “sau 15 giây broker lại nhận message chưa?” mà cần đo:
+On leader failover, do not ask only "did the broker accept messages again after 15 seconds?" Measure:
 
-- Từ lúc sự cố xảy ra tới lúc **app publisher nhận confirm bình thường** (client-visible recovery).
-- Các message đã confirm trước sự cố có còn ở queue theo điều kiện chịu lỗi được thiết kế không?
-- Các attempt UNKNOWN được reconcile/retry thế nào?
-- Consumer reconnect/re-ack, redeliveries và DLQ có gây business duplicate không?
-- Sau khi node quay lại, replication catch-up có làm p99 latency/throughput xuống thấp kéo dài không?
+- Time from incident start until **app publishers receive normal confirms** (client-visible recovery).
+- Whether messages confirmed pre-incident remain in the queue per designed fault tolerance.
+- How UNKNOWN attempts are reconciled/retried.
+- Whether consumer reconnects/re-acks, redeliveries, and DLQs cause duplicate business effects.
+- Once the node returns, whether replication catch-up depresses p99 latency/throughput for an extended period.
 
-Nếu kịch bản có two-node simultaneous failures trên queue chỉ ba members, có thể mất quorum; **không dùng destructive recovery chỉ để bài đo qua**. Đợi restore node/data đúng runbook.
+Simultaneous two-node failures on a three-member queue can lose quorum; **never use destructive recovery just to make a test pass**. Restore nodes/data per runbooks.
 
-### 15.3. Network topology gần production
+### 15.3. Production-Like Network Topology
 
-Một generator chạy **cùng host** với broker có RTT thấp khác với app ở AZ khác. Nếu production dùng TLS qua LB và RabbitMQ quorum replication giữa ba AZ, benchmark phải phản ánh:
+A generator on the **same host** as the broker sees tiny RTT compared with an app in another AZ. If production uses TLS through an LB and RabbitMQ quorum replication across three AZs, benchmarks must reflect:
 
-- Điểm đặt producers và consumers (same AZ, different AZ, cross-region).
-- Tên DNS/LB endpoints, idle timeout, TLS cipher/key material.
-- Inter-node network latency và availability domain.
-- Storage latency/throttling của cloud volume.
-- Số client connections, reconnect behavior và cluster leader distribution.
+- Placement of producers and consumers (same AZ, cross-AZ, cross-region).
+- DNS/LB endpoints, idle timeouts, TLS ciphers/key material.
+- Inter-node network latency and availability domains.
+- Cloud volume storage latency/throttling.
+- Client connection counts, reconnect behavior, and cluster leader distribution.
 
-Nếu vì ngân sách chỉ có một cluster single-node lab, ghi rõ kết quả chỉ là **sanity/baseline**, không hợp lệ để quyết định khả năng chịu lỗi quorum/AZ.
+If budget limits you to a single-node lab cluster, explicitly mark results as **sanity/baseline only**, invalid for signing off quorum/AZ fault tolerance.
 
-## 16. Kết hợp PerfTest với Java/Spring AMQP để đo gần hệ thống thật
+## 16. Combining PerfTest with Java/Spring AMQP for Realistic Measurement
 
-PerfTest hữu ích để tách **độ lớn broker** khỏi **độ lớn application**. Nhưng khi SLO tính theo “từ HTTP order accepted đến invoice được ghi DB”, cần ít nhất một vòng đo dùng các thành phần ứng dụng thật.
+PerfTest isolates **broker sizing** from **application sizing**. When SLOs span "HTTP order accepted to invoice written in DB", run at least one validation pass with real application components.
 
-### 16.1. Cấu hình so sánh đúng giữa PerfTest và Spring AMQP
+### 16.1. Mapping Between PerfTest and Spring AMQP
 
-| PerfTest | Spring AMQP / Java app | Điều đối chiếu |
+| PerfTest | Spring AMQP / Java App | What to Align |
 | --- | --- | --- |
-| `--producers N` | Replica × số publisher threads/channels | Concurrency thực không nhất thiết bằng HTTP request threads |
-| `--confirm N` | Correlated publisher confirms và bounded outstanding requests | Confirm latency/timeout/backpressure |
-| `--size`, `--body` | Jackson MessageConverter và DTO schema | Kích thước body/headers, CPU serialization |
-| `--quorum-queue` | `x-queue-type=quorum` + policy | Group size, leaders, member placement |
-| `--consumers N` | `@RabbitListener` concurrency | N consumer instances nhận delivery |
+| `--producers N` | Replicas × publisher threads/channels | Real concurrency is not necessarily HTTP thread count |
+| `--confirm N` | Correlated publisher confirms and bounded outstanding requests | Confirm latency/timeout/backpressure |
+| `--size`, `--body` | Jackson MessageConverter and DTO schema | Body/header sizes, serialization CPU |
+| `--quorum-queue` | `x-queue-type=quorum` + policies | Group size, leaders, member placement |
+| `--consumers N` | `@RabbitListener` concurrency | N consumer instances receiving deliveries |
 | `--qos N` | `prefetch` / container QoS | In-flight deliveries |
-| `--multi-ack-every` | Listener ack mode, batch ack nếu được cấu hình | Ack timing, redelivery window |
-| `--consumer-latency` | DB transaction, REST latency, CPU handling | Synthetic delay ≠ transaction contention |
-| `--rate` | Scheduled command/event generation | Offered load và app throughput |
+| `--multi-ack-every` | Listener ack mode, batch ack if configured | Ack timing, redelivery window |
+| `--consumer-latency` | DB transactions, REST latency, CPU handling | Synthetic delay ≠ transaction contention |
+| `--rate` | Scheduled command/event generation | Offered load and app throughput |
 | PerfTest latency | App metrics/tracing & outbox timestamps | Producer→consumer ≠ business E2E |
 
-Một Spring Boot consumer có thể dùng:
+A Spring Boot consumer might use:
 
 ```yaml
 spring:
@@ -974,63 +974,63 @@ spring:
         acknowledge-mode: auto
 ```
 
-Ở đây `acknowledge-mode: auto` của Spring AMQP **khác** RabbitMQ Java Client `autoAck=true` hoặc PerfTest `--auto-ack`: Spring listener container ACK sau khi listener xử lý thành công theo cấu hình, không phải broker coi message đã xử lý ngay lúc giao. Khi listener gọi service có transaction DB, cần xem commit/rollback và error handler của ứng dụng trước khi diễn giải “business processed”.
+Here Spring AMQP's `acknowledge-mode: auto` **differs** from RabbitMQ Java Client `autoAck=true` or PerfTest `--auto-ack`: Spring's listener container ACKs after the listener succeeds per configuration, rather than having the broker treat messages as settled upon delivery. When listeners call transactional DB services, inspect commits/rollbacks and error handlers before calling results "business processed".
 
-**Không dùng ví dụ này như một manifest production hoàn chỉnh:** credentials/TLS, retry/DLQ, concurrency thread pools, `RabbitTemplate` confirm callback và transaction boundaries cần được quản trị riêng.
+**Do not treat this snippet as a complete production manifest:** credentials/TLS, retry/DLQ, concurrency thread pools, `RabbitTemplate` confirm callbacks, and transaction boundaries must be engineered separately.
 
-### 16.2. Dùng PerfTest làm **publisher-only**, chạy real Spring consumer
+### 16.2. Using PerfTest as **Publisher-Only** with a Real Spring Consumer
 
-Đây là bài thử phù hợp khi nghi vấn **database/handler** là bottleneck:
+Appropriate when suspecting the **database/handler** is the bottleneck:
 
-1. Khởi động RabbitMQ staging với topology queue/exchange giống production.
-2. Khởi động Spring Boot consumer thật, kết nối **chỉ** vào vhost/queue benchmark, có test database riêng.
-3. Dùng PerfTest `--producers N --consumers 0 --predeclared` gửi message có schema fixture mà listener parse được.
-4. Đặt offered rate theo từng nấc và quan sát consumer DB commit latency, transaction errors, Hikari pool saturation, retry/DLQ.
-5. So `publisher confirm rate` với `consumer business commit rate`; nếu broker có headroom nhưng DB throughput trần, tăng RabbitMQ nodes sẽ không xử lý được nút nghẽn.
-6. Dọn staging data sau chạy theo quy trình dữ liệu test và bảo đảm không có side effect ra email/thanh toán/webhook production.
+1. Start staging RabbitMQ with production-like queue/exchange topology.
+2. Start the real Spring Boot consumer connected **only** to the benchmark vhost/queue with an isolated test database.
+3. Run PerfTest `--producers N --consumers 0 --predeclared` emitting fixture payloads valid for the listener's schema.
+4. Step offered rate upward while watching consumer DB commit latency, transaction errors, Hikari pool saturation, and retries/DLQ.
+5. Compare `publisher confirm rate` with `consumer business commit rate`; if the broker has headroom while DB throughput ceilings out, adding RabbitMQ nodes will not fix the bottleneck.
+6. Clean staging data per test-data policy and ensure zero side effects leak to production email/payment/webhook endpoints.
 
-**Lưu ý:** Message JSON ngẫu nhiên từ `--json-body` thường **không** khớp DTO nghiệp vụ. Dùng `--body` với payload fixture hợp lệ và `--body-content-type application/json`, hoặc custom publisher tạo schema có event ID phân biệt. Nếu fixture giống hệt và consumer có idempotency theo `eventId`, sau message đầu mọi message có thể bị dedupe, dẫn tới **benchmark giả nhanh**. Tạo **event IDs khác nhau** theo contract (mà không lộ PII), hoặc dùng một workload generator có hỗ trợ thay đổi ID.
+**Note:** Random JSON from `--json-body` usually **fails** business DTO parsing. Use `--body` with valid fixtures and `--body-content-type application/json`, or a custom publisher generating distinct event IDs. If an identical fixture is reused while the consumer deduplicates by `eventId`, every message after the first gets skipped, producing a **falsely fast benchmark**. Generate **unique event IDs** per contract (without exposing PII), or use a load generator capable of varying IDs.
 
-### 16.3. Dùng real producer và PerfTest consumer
+### 16.3. Using a Real Producer with a PerfTest Consumer
 
-Khi nghi vấn **producer Jackson/outbox/confirm callback** là bottleneck, chạy publisher thật vào queue benchmark và PerfTest consumer đọc từ đó. Một cảnh báo quan trọng: PerfTest consumer cần hiểu timestamp format trong message để tính **message latency**; message do ứng dụng khác phát không mặc nhiên chứa đúng timestamp PerfTest yêu cầu. Khi không tương thích, dùng metrics broker cho throughput, publisher confirm timer riêng và app traces để đo E2E, **không báo cáo latency PerfTest giả sai**.
+When suspecting **producer Jackson/outbox/confirm callbacks** as the bottleneck, run the real publisher into the benchmark queue with a PerfTest consumer draining it. Warning: PerfTest's consumer requires its own timestamp format in messages to compute **message latency**; messages from external apps do not automatically carry PerfTest's format. When incompatible, use broker metrics for throughput, a dedicated publisher confirm timer, and app traces for E2E—**never report bogus PerfTest latency numbers**.
 
-### 16.4. Các giới hạn không được ngoại suy
+### 16.4. Limits That Must Not Be Extrapolated
 
-- PerfTest không tự mô phỏng **retry storm** do consumer exception nếu test không được thiết kế riêng.
-- `--consumer-latency 10000` không mô tả sự tăng tail latency khi 50 threads cùng tranh 10 DB connections.
-- Thực hiện ack của PerfTest không đồng nghĩa **exactly-once business effect**.
-- Một synthetic JSON 16 KiB không tự có header/correlation/schema/decompression costs giống service thật.
-- Load generator có thể tự saturate CPU/GC khiến broker “khỏe” nhưng không đạt offered rate.
-- Publisher confirm trên broker không chứng minh consumer đã xử lý; báo cáo theo đúng ranh giới.
+- PerfTest does not simulate **retry storms** triggered by consumer exceptions unless specifically engineered.
+- `--consumer-latency 10000` does not model tail-latency spikes when 50 threads contend for 10 DB connections.
+- PerfTest ACKs do not equate to **exactly-once business side effects**.
+- Synthetic 16 KiB JSON does not automatically match header/correlation/schema/decompression costs of real services.
+- The load generator can saturate its own CPU/GC, leaving the broker "healthy" yet missing offered rate.
+- Broker publisher confirms do not prove consumer processing; always report strictly by boundary.
 
-## 17. Ma trận kịch bản khuyến nghị cho một vòng capacity review
+## 17. Recommended Scenario Matrix for a Capacity Review Cycle
 
-Thay vì tùy hứng chạy một lệnh rồi chụp ảnh throughput, thiết kế ma trận có **mục tiêu, biến giữ cố định, tín hiệu và acceptance criteria**.
+Instead of ad-hoc commands and screenshots, execute a matrix with **objectives, control variables, signals, and acceptance criteria**.
 
-| ID | Workload | Biến chính | Chứng cứ cần lưu |
+| ID | Workload | Primary Variable | Evidence to Archive |
 | --- | --- | --- | --- |
-| `PT-01` | Smoke, 1 queue classic | Connection, queue declare, basic ack | Tool version, no errors, routes đúng |
+| `PT-01` | Smoke, 1 classic queue | Connectivity, queue declare, basic ack | Tool version, zero errors, valid routing |
 | `PT-02` | 1 quorum queue, persistent, confirms, manual ack | Reliability options | Confirm p95/p99, ack rate |
-| `PT-03` | 24 quorum queues, cùng tổng offered rate | Số queue/leader spread | Throughput/node utilization |
-| `PT-04` | Size 1/8/64 KiB theo weighted mix | Payload bytes | Network/disk and p99 |
-| `PT-05` | 4 nấc rate 1k→2k→3k→4k | Offered rate | Saturation knee, backlog slope |
+| `PT-03` | 24 quorum queues, same total offered rate | Queue count / leader spread | Throughput / per-node utilization |
+| `PT-04` | Weighted 1/8/64 KiB size mix | Payload bytes | Network/disk and p99 |
+| `PT-05` | 4 rate steps 1k→2k→3k→4k | Offered rate | Saturation knee, backlog slope |
 | `PT-06` | 500/s → burst 1500/s → 500/s | Peak phase | Peak backlog, drain seconds |
 | `PT-07` | Consumers 1, 2, 4, 8 | Consumer count | Fairness, unacked, business CPU |
 | `PT-08` | Prefetch 20/100/500 | QoS | p99, throughput, unacked |
-| `PT-09` | Auto-ack vs manual vs batch ack | Ack semantics | Performance **và** redelivery risk |
-| `PT-10` | Backlog 100k events, producer off | Disk/backlog | Drain throughput, queue resource usage |
-| `PT-11` | DB consumer thật | Business handler | DB commit p95/p99, pool wait |
-| `PT-12` | Leader failover dưới tải | Failure/reconnect | RTO, confirm UNKNOWN, data integrity |
-| `PT-13` | Soak trong nhiều giờ | Time | Memory/GC/disk trend, stable rate |
+| `PT-09` | Auto-ack vs. manual vs. batch ack | Ack semantics | Performance **and** redelivery risk |
+| `PT-10` | 100k-event backlog, producer off | Disk/backlog | Drain throughput, queue resource usage |
+| `PT-11` | Real DB consumer | Business handler | DB commit p95/p99, pool wait |
+| `PT-12` | Leader failover under load | Failure/reconnect | RTO, confirm UNKNOWNs, data integrity |
+| `PT-13` | Multi-hour soak | Time | Memory/GC/disk trends, stable rate |
 
-**Chỉ nhận “đạt”** khi kịch bản tương ứng đáp ứng SLO đã công bố và không có broker/client failure bị bỏ qua. Không so `PT-01` (classic, nonpersistent, không confirms) với `PT-02` (quorum, persistent, confirms) rồi kết luận “quorum chậm hơn X%” mà bỏ qua **nhiều biến đã đổi cùng lúc**.
+**Mark "PASS" only** when the scenario meets published SLOs with zero ignored broker/client failures. Never compare `PT-01` (classic, non-persistent, no confirms) to `PT-02` (quorum, persistent, confirms) and declare "quorum is X% slower" while ignoring **multiple simultaneous variable changes**.
 
-### 17.1. Kịch bản step-load có bảng ghi dữ liệu
+### 17.1. Step-Load Scenario Record Sheet
 
 ```text
 RUN_ID: PT-05
-RabbitMQ: 4.x; PerfTest: 2.26.0; JDK: (ghi version)
+RabbitMQ: 4.x; PerfTest: 2.26.0; JDK: (record version)
 Topology: 24 quorum queues, RF=3, 3 AZ, balanced leaders
 Publishers: 4 processes, 1 producer/process
 Consumers: 48 total; manual ack; prefetch 100
@@ -1047,208 +1047,208 @@ Queue backlog slope: (fill during run)
 Pass/fail and bottleneck: (fill during run)
 ```
 
-Đây là **mẫu biên bản**, mọi con số là yêu cầu giả định chứ không phải kết quả đã đo. Đừng điền số “observed” bằng target. Đối với nhiều PerfTest processes, tổ chức thời điểm bắt đầu/kết thúc các giai đoạn theo một lịch đồng nhất và lưu logs của từng process.
+This is a **report template**; all numbers are hypothetical targets rather than measured results. Never fill "observed" fields with target values. When running multiple PerfTest processes, synchronize phase start/end schedules and archive logs from every process.
 
-## 18. Troubleshooting: khi benchmark cho kết quả bất thường
+## 18. Troubleshooting: When Benchmarks Produce Unexpected Results
 
-| Triệu chứng | Khả năng xảy ra | Cách xác nhận |
+| Symptom | Likely Cause | How to Verify |
 | --- | --- | --- |
-| Broker CPU thấp, sent rate vẫn thấp | PerfTest generator CPU/GC/NIC, rate flag quá thấp | Load generator metrics, offered vs achieved, thread/FD |
-| `messages_ready` tăng mãi | Consumer dưới tốc độ producer | Arrival vs ack rate, consumer count, DB latency |
-| `messages_unacknowledged` tăng gần prefetch | Consumer bị chậm/không ack | Consumer processing time, prefetch, error handler |
-| Confirm p99 tăng khi dùng quorum | Disk/fsync, Raft replication, inter-node RTT | Node disk latency, leader/follower, memory/disk alarm |
-| Throughput 1 queue thấp, nhiều queue cao hơn | Leader/CPU utilization một queue hot | Leader placement, node CPU, run-many-queues |
-| Broker connection bị blocked | Memory/disk alarm hoặc resource pressure | `rabbitmq-diagnostics alarms`, connection state |
-| PerfTest OOM/native thread error | Quá nhiều clients trong một load generator | FD limits, memory/threads, chia processes |
-| Confirm rate bằng 0 | Chưa bật `--confirm` hoặc kết nối/queue lỗi | CLI flags, client logs, broker confirms |
-| Latency cực lớn/âm giữa hai máy | Dùng nanoTime cross-process hoặc clock lệch | `--use-millis` cả hai bên, NTP/chrony |
-| Dung lượng disk tăng qua các lần A/B | Queue backlog chưa dọn hoặc retention/DLQ | Queue inventory, ready/unacked, disk |
-| `PRECONDITION_FAILED` khi start PerfTest | Queue đã tồn tại với loại/args khác | Existing queue, `--quorum-queue` và `--predeclared` |
-| Consumer nhận message nhưng business throughput bằng 0 | Payload synthetic bị validator reject/dedupe | Application logs, DTO/schema và event IDs |
-| `returned`/`dropped` tăng | Exchange/binding/routing sai | Mandatory returns, exchange metrics, topology |
-| Một node nóng dù cluster còn CPU | Leader/member skew hoặc connection concentration | Queue leaders, CPU per node, LB routing |
-| Kết quả lần đầu cao hơn lần sau | Cache khác, compaction, warmed disk hoặc backlog | Lặp lại A/B, steady-state window, disk trend |
+| Low broker CPU, low sent rate | PerfTest generator CPU/GC/NIC, low `--rate` flag | Generator metrics, offered vs. achieved, threads/FDs |
+| `messages_ready` climbs continuously | Consumers slower than producers | Arrival vs. ack rate, consumer count, DB latency |
+| `messages_unacknowledged` hovers near prefetch | Slow/non-acking consumers | Consumer processing time, prefetch, error handlers |
+| Confirm p99 spikes on quorum | Disk/fsync, Raft replication, inter-node RTT | Node disk latency, leader/followers, alarms |
+| 1-queue throughput low, multi-queue higher | Single hot queue leader/CPU bottleneck | Leader placement, node CPU, many-queue run |
+| Broker connections enter `blocked` | Memory/disk alarm or resource pressure | `rabbitmq-diagnostics alarms`, connection state |
+| PerfTest OOM / native thread error | Too many clients in one load generator | FD limits, memory/threads, split processes |
+| Confirm rate is 0 | `--confirm` omitted or connection/queue failed | CLI flags, client logs, broker confirms |
+| Huge or negative latency between two hosts | Cross-process nanoTime or clock skew | `--use-millis` on both sides, NTP/chrony |
+| Disk grows across A/B runs | Uncleaned backlog or retention/DLQ | Queue inventory, ready/unacked, disk |
+| `PRECONDITION_FAILED` starting PerfTest | Queue already exists with different type/args | Existing queue, `--quorum-queue` and `--predeclared` |
+| Consumer receives messages, business throughput 0 | Synthetic payload rejected/deduped by validator | App logs, DTO/schema, and event IDs |
+| Rising `returned`/`dropped` | Wrong exchange/binding/routing | Mandatory returns, exchange metrics, topology |
+| One node hot while cluster has spare CPU | Leader/member skew or connection concentration | Queue leaders, per-node CPU, LB routing |
+| First run faster than subsequent runs | Cache state, compaction, warmed disk, or backlog | Repeat A/B, steady-state window, disk trends |
 
-### 18.1. Runbook khi throughput thấp hơn target
+### 18.1. Runbook When Throughput Trails Target
 
-1. Kiểm `--rate` đang là **per producer** và số producers đang chạy thật.
-2. So target offered vs actual sent vs confirmed; nếu **sent không đạt**, kiểm PerfTest process trước.
-3. Nếu sent đạt nhưng confirmed không theo, kiểm publisher outstanding window, returns/NACK, blocked connections và broker alarms.
-4. Nếu confirmed đạt nhưng received/acked chậm, kiểm prefetch, consumer delay, DB pool hoặc routing/fan-out.
-5. Nếu backlog tăng, phân biệt peak tạm thời và trạng thái **không ổn định**; tính slope theo thời gian.
-6. Kiểm node/queue leader/disk/network để xác định bottleneck trước khi tăng số nodes.
-7. Thử đổi **một biến** và chạy lặp; không chỉnh nhiều tham số trong cùng lượt.
-8. Ghi kết quả và đối chiếu lại SLO, kể cả khi throughput tăng nhưng p99 tệ hơn.
+1. Verify `--rate` is **per producer** and confirm actual running producer count.
+2. Compare target offered vs. actual sent vs. confirmed; if **sent lags**, inspect the PerfTest process first.
+3. If sent hits target while confirmed lags, inspect publisher outstanding window, returns/NACKs, blocked connections, and broker alarms.
+4. If confirmed hits target while received/acked lags, inspect prefetch, consumer delay, DB pools, or routing/fan-out.
+5. If backlog grows, distinguish transient peaks from **unstable** regimes; compute slope over time.
+6. Inspect nodes/queue leaders/disk/network to locate the bottleneck before adding nodes.
+7. Change **one variable** and re-run; never tweak multiple knobs at once.
+8. Record results and check against SLOs, especially if throughput rose while p99 degraded.
 
-### 18.2. Runbook khi báo throughput cao nhưng business chậm
+### 18.2. Runbook When Reported Throughput Is High but Business Work Lags
 
-1. Kiểm xem PerfTest consumers có **auto-ack** hoặc chỉ delay giả lập thay vì gọi DB hay không.
-2. Xác minh message schema thực, JSON validation, tracing và downstream call có tham gia bài thử không.
-3. So RabbitMQ broker acceptance với app business commit rate, DB query latency và DLQ.
-4. Xác minh data fixtures có **logical event ID duy nhất** nếu consumer dedupe.
-5. Nếu bottleneck là DB hoặc idempotency lock, tối ưu application/DB trước khi tăng broker capacity.
+1. Check whether PerfTest consumers used **auto-ack** or synthetic delays instead of calling a DB.
+2. Verify whether real message schemas, JSON validation, tracing, and downstream calls were exercised.
+3. Compare RabbitMQ broker acceptance against app business commit rate, DB query latency, and DLQ rates.
+4. Confirm test fixtures use **unique logical event IDs** if consumers deduplicate.
+5. If the bottleneck is the DB or idempotency locking, optimize app/DB before scaling broker capacity.
 
-### 18.3. Đừng chữa benchmark bằng cách loại bỏ bảo đảm dữ liệu
+### 18.3. Never "Fix" Benchmarks by Stripping Data Safety
 
-Tắt publisher confirms, chuyển quorum sang classic, bật auto-ack hoặc bỏ persistent message thường làm số throughput tăng. Nhưng điều đó có thể làm **hệ thống không đáp ứng durability/at-least-once contract ban đầu**. Nếu thay reliability semantics, hãy **đánh dấu thành một kịch bản khác** với rủi ro khác, không công bố là tối ưu “không đổi behavior”.
+Disabling publisher confirms, switching quorum to classic, enabling auto-ack, or dropping persistent delivery usually raises raw numbers. Yet it **breaks the original durability/at-least-once contract**. Whenever reliability semantics change, **label it as a distinct scenario** with different risks—never advertise it as a behavior-preserving optimization.
 
-## 19. Bài thực hành có hướng dẫn
+## 19. Guided Lab Exercises
 
-**Chuẩn bị:** RabbitMQ lab 4.x, PerfTest JAR đã pin phiên bản, Java 17+ (hoặc runtime được PerfTest hỗ trợ), một vhost `perf_lab`, khả năng xem broker metrics và queue/cluster status. Nếu dùng cluster quorum, cần đủ nodes, disk và network để chạy **không ảnh hưởng production**. Bài tập có thể thực hiện lần lượt, không bắt buộc phải có Grafana nếu logs/CLI đủ để kiểm tra, nhưng Prometheus giúp giữ time series.
+**Preparation:** Lab RabbitMQ 4.x, version-pinned PerfTest JAR, Java 17+ (or PerfTest-supported runtime), a `perf_lab` vhost, access to broker metrics and queue/cluster status. For quorum clusters, provision enough nodes, disks, and network **isolated from production**. Exercises can run sequentially without Grafana if CLI/logs suffice, though Prometheus preserves clean time series.
 
-### Lab A — so sánh baseline và cấu hình đảm bảo dữ liệu
+### Lab A — Comparing Baseline vs. Data-Safe Configurations
 
-1. Ghi RabbitMQ version, JDK, PerfTest version, node count và loại disk.
-2. Chạy baseline một queue classic, payload 1 KiB, 1 producer/2 consumers, rate giới hạn 300/s trong 60s.
-3. Chạy kịch bản một quorum queue ba member (nếu lab có đủ nodes), payload 4 KiB persistent, publisher confirms và manual ack.
-4. Thu throughput, p95/p99, confirms, queue backlog và CPU/disk của các nodes.
-5. Viết rõ **nhiều yếu tố đã thay đổi**: queue type, message size, persistence, confirms. Kết quả chỉ minh họa chênh lệch **hai workload**, không chứng minh nguyên nhân do một flag đơn lẻ.
-6. Tạo thêm các lượt A/B chỉ đổi **một biến** để rút ra ảnh hưởng riêng của confirms và payload.
+1. Record RabbitMQ version, JDK, PerfTest version, node count, and disk class.
+2. Run a baseline on one classic queue, 1 KiB payload, 1 producer/2 consumers, rate-limited to 300/s for 60s.
+3. Run a scenario with one 3-member quorum queue (if lab nodes permit), 4 KiB persistent payload, publisher confirms, and manual ack.
+4. Collect throughput, p95/p99, confirms, queue backlog, and per-node CPU/disk.
+5. Document **all changed factors**: queue type, message size, persistence, confirms. The comparison illustrates **two distinct workloads**, not the isolated cost of one flag.
+6. Run additional A/B passes changing **one variable** at a time to isolate confirms and payload impacts.
 
-**Điều kiện đạt:** Nêu được sự khác nhau giữa “đo nhanh để kiểm tra sức tải tối đa” và “đo cấu hình reliability giống production”; không tuyên bố baseline là khả năng ứng dụng thật.
+**Pass criteria:** Explain the gap between "quick max-load check" and "production-like reliable measurement", without citing baseline numbers as real application capacity.
 
-### Lab B — nhiều queue và leader placement
+### Lab B — Multiple Queues and Leader Placement
 
-1. Dùng `--queue-pattern` tạo 24 quorum queues, 24 producers và 48 consumers.
-2. Kiểm tra mỗi queue type là quorum và membership/leader theo thực tế; không suy từ cluster node count.
-3. Giữ tổng offered rate gần bằng test một queue, so throughput và CPU/disk/node.
-4. Nếu nhiều queue hoạt động tốt hơn, kiểm leader distribution, per-node bottleneck và sự thay đổi queue contention.
-5. Chạy lại khi leader placement được cân bằng **trước khi** bài đo, ghi rõ đã thay topology, không sửa placement giữa steady-state window.
+1. Use `--queue-pattern` to create 24 quorum queues, 24 producers, and 48 consumers.
+2. Verify every queue's actual type is quorum along with real membership/leaders; do not infer from cluster node count.
+3. Hold total offered rate similar to the single-queue run; compare throughput and per-node CPU/disk.
+4. If multiple queues perform better, inspect leader distribution, per-node bottlenecks, and queue contention shifts.
+5. Re-run after balancing leader placement **before** measurement, documenting the topology change; never rebalance mid-steady-state window.
 
-**Điều kiện đạt:** Có evidence danh sách queue/leaders, hiểu vì sao benchmark một queue không mô tả tổng capacity cluster.
+**Pass criteria:** Provide evidence of queue/leader lists and explain why single-queue benchmarks do not capture cluster-wide capacity.
 
-### Lab C — tìm saturation knee với step-load
+### Lab C — Finding the Saturation Knee with Step-Load
 
-1. Chạy ít nhất bốn nấc offered rate, ví dụ `500 → 1000 → 1500 → 2000 msg/s` trên một topology cố định.
-2. Ở mỗi nấc, đo **sau warm-up**, ghi achieved sent/confirmed, confirm p99, consumer ack rate, backlog slope và tài nguyên.
-3. Tìm nấc đầu tiên xuất hiện p99 vượt SLO, backlog tăng hoặc broker alarm.
-4. Chạy lại nấc ngay dưới ngưỡng đó vài lần, đủ lâu để xác nhận ổn định.
-5. Tính headroom cho burst và một node down; không chọn nấc cao nhất chỉ vì một lần chạy chưa lỗi.
+1. Run at least four offered-rate steps, e.g., `500 → 1000 → 1500 → 2000 msg/s` on a fixed topology.
+2. At each step, measure **post-warm-up**: achieved sent/confirmed, confirm p99, consumer ack rate, backlog slope, and resources.
+3. Identify the first step where p99 breaches SLO, backlog climbs, or broker alarms fire.
+4. Re-run the step immediately below that threshold several times long enough to confirm stability.
+5. Calculate headroom for bursts and one-node failure; never pick the top rate solely because one short run did not fail.
 
-**Điều kiện đạt:** Báo được **sustainable throughput** cùng latency/backlog/resource constraints, không chỉ một số msg/s đỉnh.
+**Pass criteria:** Report **sustainable throughput** alongside latency/backlog/resource bounds rather than one peak msg/s number.
 
-### Lab D — mô phỏng burst và đo backlog drain
+### Lab D — Simulating Bursts and Measuring Backlog Drain
 
-1. Chạy `--variable-rate` với baseline 500/s, burst 1500/s và recovery 500/s trong những khoảng hữu hạn.
-2. Giới hạn consumer để burst tạo backlog dự kiến; có thể dùng `--consumer-latency 10000` hoặc app handler giả lập.
-3. Ghi peak queue ready/unacked, peak event latency và thời gian quay về baseline.
-4. Tính drain time ước lượng theo `backlog/(μ−λ)` rồi so với quan sát.
-5. Kiểm tra có retry, DLQ, redelivery hoặc node pressure khiến slope thực khác lý thuyết không.
+1. Run `--variable-rate` with 500/s baseline, 1500/s burst, and 500/s recovery over bounded windows.
+2. Constrain consumers so the burst creates a planned backlog using `--consumer-latency 10000` or a simulated app handler.
+3. Record peak ready/unacked, peak event latency, and time to return to baseline.
+4. Compute estimated drain time via `backlog/(μ−λ)` and compare with observation.
+5. Check whether retries, DLQs, redeliveries, or node pressure shifted the actual slope from theory.
 
-**Điều kiện đạt:** Có cả **độ lớn backlog** và **thời gian drain**, không chỉ tốc độ publish trung bình.
+**Pass criteria:** Report both **backlog magnitude** and **drain duration**, not average publish rate alone.
 
-### Lab E — synthetic consumer so với Spring Boot + database thật
+### Lab E — Synthetic Consumer vs. Real Spring Boot + Database
 
-1. Chạy PerfTest consumer với `--consumer-latency` để đo giới hạn synthetic.
-2. Khởi động Spring Boot consumer thật với database staging, cùng queue type/prefetch/concurrency.
-3. Dùng PerfTest publisher-only với **fixture hợp lệ có event IDs phân biệt**.
-4. So broker confirmed rate, listener delivery/ack rate và **business DB commits/s**; theo dõi Hikari pool, GC và transaction latency.
-5. Tăng concurrency rồi quan sát điểm mà DB trở thành bottleneck.
-6. Thử lỗi dữ liệu/tạm thời rồi xem DLQ/retry ảnh hưởng traffic, không gộp vào primary accepted events.
+1. Run PerfTest consumer with `--consumer-latency` to map synthetic limits.
+2. Start a real Spring Boot consumer backed by a staging database with matching queue type/prefetch/concurrency.
+3. Run publisher-only PerfTest with **valid fixtures carrying unique event IDs**.
+4. Compare broker confirmed rate, listener delivery/ack rate, and **business DB commits/s**; monitor Hikari pool, GC, and transaction latency.
+5. Increase concurrency and observe where the DB becomes the bottleneck.
+6. Inject transient/data errors to observe DLQ/retry traffic without conflating it with primary accepted events.
 
-**Điều kiện đạt:** Phát hiện được trường hợp broker còn headroom nhưng application/DB không đáp ứng SLO.
+**Pass criteria:** Demonstrate a case where the broker retains headroom while app/DB fails to meet SLO.
 
-### Lab F — fault injection với quorum queue
+### Lab F — Fault Injection on a Quorum Queue
 
-1. Đảm bảo quorum queue ba members, mỗi member ở một failure domain thực nếu lab cho phép.
-2. Publish messages persistent với confirms, lưu số lượng/IDs đã confirm.
-3. Dừng một **follower** trong lab, theo dõi p99 confirm/throughput và queue health.
-4. Khôi phục; sau khi tất cả members đồng bộ, dừng **leader** để đo election/reconnect.
-5. Đối chiếu publisher unknown attempts, messages đã confirm trước sự cố và những lần redelivery/retry.
-6. Chạy consumer idempotent với inbox/unique event ID để chứng minh không tăng side effect hai lần.
+1. Ensure a three-member quorum queue spans distinct failure domains if lab topology permits.
+2. Publish persistent messages with confirms, recording confirmed counts/IDs.
+3. Stop one **follower** in the lab; observe confirm p99/throughput and queue health.
+4. Recover; once all members sync, stop the **leader** to measure election/reconnect.
+5. Reconcile publisher `UNKNOWN` attempts, pre-incident confirmed messages, and redeliveries/retries.
+6. Run an idempotent consumer with inbox/unique event IDs to verify zero double side effects.
 
-**Điều kiện đạt:** Có thời gian phục hồi nhìn từ client, xác định đúng kết quả UNKNOWN và không làm thử nghiệm phá hủy dữ liệu.
+**Pass criteria:** Measure client-visible recovery time, handle `UNKNOWN` outcomes accurately, and avoid destructive data tests.
 
-### Lab G — long-running soak test
+### Lab G — Long-Running Soak Test
 
-1. Chạy workload ổn định quanh mức peak thường ngày, không phải tải tối đa vô hạn.
-2. Theo dõi CPU/heap/GC của PerfTest và app, disk/queue storage, memory, file descriptors, connections/channels.
-3. Kiểm rate/latency theo cửa sổ thời gian: có memory leak hoặc p99 tăng dần sau nhiều giờ không?
-4. Bảo đảm queue backlog đạt trạng thái ổn định và test không bị giới hạn bởi generator.
-5. Sau khi dừng, ghi thời gian dọn backlog và trạng thái disk/alarms.
+1. Run a steady workload around normal peak levels rather than unbounded max load.
+2. Monitor PerfTest and app CPU/heap/GC, disk/queue storage, memory, file descriptors, and connections/channels.
+3. Check windowed rates/latencies across hours for memory leaks or creeping p99.
+4. Verify queue backlog remains stable and the generator does not bottleneck the run.
+5. After stopping, record backlog drain time and disk/alarm state.
 
-**Điều kiện đạt:** Không có xu hướng tăng tài nguyên không kiểm soát; hiệu năng và tài nguyên ổn định trong thời lượng được định nghĩa bởi kế hoạch.
+**Pass criteria:** Zero uncontrolled resource growth; performance and resources remain steady across the planned duration.
 
-## 20. Checklist bàn giao báo cáo capacity
+## 20. Capacity Report Handover Checklist
 
-Một báo cáo có thể dùng cho quyết định vận hành nên trả lời tất cả câu hỏi:
+An operations-ready report must answer every item below:
 
-| Nội dung | Bằng chứng cần đính kèm |
+| Item | Required Evidence |
 | --- | --- |
-| Mục đích đo | Baseline, SLA, burst, backlog, failover hay max capacity? |
-| Phiên bản | RabbitMQ, Erlang/OTP, JDK, PerfTest, container image |
-| Hạ tầng | CPU, RAM, storage class/IOPS, NIC, AZ, node count |
-| Bảo mật | TLS/AMQP endpoint, vhost, test credentials đã che |
-| Queue topology | Classic/quorum, RF, queue count, exchange/binding, leaders |
-| Message profile | Size p50/p95/p99, persistence, headers, schema/fixture |
-| Producer profile | Connections, producers, target/actual rate, confirms, timeout |
-| Consumer profile | Consumers, prefetch, ack mode, handler time, DB hay synthetic |
+| Test objective | Baseline, SLA, burst, backlog, failover, or max capacity? |
+| Versions | RabbitMQ, Erlang/OTP, JDK, PerfTest, container image |
+| Infrastructure | CPU, RAM, storage class/IOPS, NIC, AZs, node count |
+| Security | TLS/AMQP endpoints, vhost, redacted test credentials |
+| Queue topology | Classic/quorum, RF, queue count, exchanges/bindings, leaders |
+| Message profile | Size p50/p95/p99, persistence, headers, schema/fixtures |
+| Producer profile | Connections, producers, target/actual rates, confirms, timeouts |
+| Consumer profile | Consumers, prefetch, ack mode, handler time, DB vs. synthetic |
 | Test phases | Warm-up, steady, burst, failure, recovery, soak |
-| PerfTest commands | Exact command/options đã dùng, trừ secret |
+| PerfTest commands | Exact commands/options used, excluding secrets |
 | Broker metrics | CPU/memory/disk/network, ready/unacked, alarms, quorum |
 | Client metrics | Offered, sent, confirmed, returns, nacks, in-flight |
-| Latency | p50/p95/p99 confirm, delivery, business nếu có |
-| Sự cố dữ liệu | UNKNOWN, duplicate, DLQ, retries, queue retention |
-| Bài đo lặp | Median/variation giữa runs, có giải thích outliers |
-| Tiêu chí đạt | SLO, sustainable throughput, headroom và degraded mode |
-| Hạn chế | Những điều PerfTest chưa mô phỏng, điều kiện khác production |
-| Khuyến nghị | Quy mô/bottleneck, phương án scale, kiểm thử lại khi thay đổi |
+| Latency | p50/p95/p99 confirm, delivery, business if measured |
+| Data incidents | UNKNOWNs, duplicates, DLQ, retries, queue retention |
+| Repeated runs | Median/variance across runs with outlier explanations |
+| Acceptance criteria | SLO, sustainable throughput, headroom, and degraded mode |
+| Limitations | Unmodeled factors and differences from production |
+| Recommendations | Sizing/bottlenecks, scaling plan, re-test triggers |
 
-**Mẫu kết luận có thể kiểm chứng:**
+**Verifiable conclusion template:**
 
-> Trong topology thử nghiệm `X` với 24 quorum queues, ba node/ba AZ, payload mix và config publisher/consumer `Y`, nhóm đo quan sát được sustainable offered rate `A` với confirmed rate `B`, p99 confirm latency `C` và backlog slope gần 0 suốt khoảng steady-state `T`. Khi một node down, throughput giảm còn `D`, RTO là `E`. Vì các giá trị này đến từ môi trường lab với handler synthetic, chúng **không chứng minh** DB/REST business throughput của hệ thống thật. Cần thêm integration benchmark trước khi chốt capacity.
+> In test topology `X` with 24 quorum queues, three nodes/three AZs, payload mix and publisher/consumer config `Y`, the team observed a sustainable offered rate `A` with confirmed rate `B`, p99 confirm latency `C`, and near-zero backlog slope over steady-state window `T`. On single-node loss, throughput dropped to `D` with RTO `E`. Because these values come from a lab environment with synthetic handlers, they **do not prove** DB/REST business throughput of the live system. Additional integration benchmarks are required before locking final capacity.
 
-Những ký hiệu `A`–`E` phải được điền bằng kết quả thật; **không** biến mẫu này thành một kết quả đo giả.
+Fill `A`–`E` strictly with real measurements; **never** pass this template off as an executed benchmark result.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Vì sao PerfTest với một queue, 12-byte messages, no-confirm không đại diện cho một Spring Boot service dùng quorum queue?
-2. RabbitMQ PerfTest dùng AMQP 0-9-1 hay native RabbitMQ Stream protocol?
-3. Một lệnh `--producers 4 --rate 500` yêu cầu tổng offered rate gần bao nhiêu, giả sử không có giới hạn khác?
-4. `--consumers 4 --consumer-rate 300` nghĩa là giới hạn 300 msg/s tổng hay mỗi consumer?
-5. `--confirm 200` là tối đa outstanding messages hay timeout 200 ms?
-6. Tại sao không thể coi `-a`/`--auto-ack` là tương đương listener Spring AMQP ack sau database commit?
-7. `--multi-ack-every 100` ảnh hưởng frame ACK và redelivery risk ra sao?
-8. `--quorum-queue` có bảo đảm queue có đúng ba member trên ba AZ khi cluster không đủ node không?
-9. Vì sao thêm 24 queues có thể làm cluster sử dụng CPU khác hẳn một queue hot?
-10. Khi exchange fan-out ba queues, `consumer deliveries/s` và `publisher messages/s` khác nhau thế nào?
-11. `--variable-rate` có dùng để mô phỏng burst không và các giai đoạn được lặp lại như thế nào?
-12. `--variable-size` có tạo ra 70% 1 KiB, 25% 8 KiB, 5% 64 KiB **đồng thời** không?
-13. Khi dùng random JSON, vì sao tăng `--body-count` quá cao có thể khiến load generator OOM?
-14. Vì sao `--consumer-latency 10000` không tương đương một handler làm database transaction 10 ms?
-15. Khi chỉ chạy consumer-only trên queue đã có, vì sao nên dùng `--predeclared`?
-16. Vì sao đưa nhiều PerfTest processes lên cùng máy broker có thể làm méo capacity?
-17. Hai PerfTest processes ở hai host cần `--use-millis` vì lý do gì? NTP ảnh hưởng ra sao?
-18. PerfTest exporter và RabbitMQ Prometheus exporter thuộc hai thành phần nào?
-19. Vì sao đạt target published/s nhưng backlog tăng là dấu hiệu không đạt steady-state?
-20. Nếu `published−confirmed` tăng trong một khoảng, có được kết luận số chênh lệch đã mất không?
-21. Khi consumer bị chậm, `messages_ready` và `messages_unacknowledged` phản ánh hai nhóm delivery thế nào?
-22. Hãy áp dụng Little's Law cho throughput 2.000/s và mean confirm latency 80 ms.
-23. Vì sao **p99 confirm latency** và **oldest backlog age** quan trọng hơn chỉ throughput trung bình?
-24. Nếu generator chỉ gửi được 3.000/s dù yêu cầu 8.000/s và broker CPU thấp, cần điều tra gì đầu tiên?
-25. Với backlog ban đầu 150.000, tốc độ mới 2.000/s và ack 2.500/s, ước lượng drain time là bao nhiêu?
-26. Vì sao tính disk capacity cho quorum queue không thể chỉ lấy số messages × body size?
-27. Thử mất một node đang chạy dưới tải cao cần đo thêm điều gì ngoài throughput khi cluster khỏe?
-28. Khi PerfTest consumer báo nhận đủ messages nhưng business commits thấp, bạn nên benchmark tầng nào tiếp theo?
-29. So sánh p99 của hai runs chỉ có ý nghĩa khi những biến môi trường nào được giữ ổn định?
-30. Tại sao việc tắt confirms hoặc đổi quorum sang classic để tăng throughput có thể làm báo cáo capacity đánh lừa người ra quyết định?
+1. Why does PerfTest with one queue, 12-byte messages, and no confirms fail to represent a Spring Boot service using quorum queues?
+2. Does RabbitMQ PerfTest use AMQP 0-9-1 or the native RabbitMQ Stream protocol?
+3. What total offered rate does `--producers 4 --rate 500` request assuming no other bottleneck?
+4. Does `--consumers 4 --consumer-rate 300` limit 300 msg/s total or per consumer?
+5. Is `--confirm 200` a max outstanding message limit or a 200 ms timeout?
+6. Why is `-a`/`--auto-ack` not equivalent to a Spring AMQP listener acking after database commit?
+7. How does `--multi-ack-every 100` affect ACK frames and redelivery risk?
+8. Does `--quorum-queue` guarantee three members across three AZs if the cluster lacks enough nodes?
+9. Why can adding 24 queues yield very different cluster CPU usage compared with one hot queue?
+10. When an exchange fans out to three queues, how do `consumer deliveries/s` and `publisher messages/s` differ?
+11. Is `--variable-rate` used to simulate bursts, and how do phases repeat?
+12. Does `--variable-size` produce 70% 1 KiB, 25% 8 KiB, and 5% 64 KiB **simultaneously**?
+13. When using random JSON, why can setting `--body-count` too high OOM the load generator?
+14. Why is `--consumer-latency 10000` not equivalent to a handler executing a 10 ms database transaction?
+15. When running consumer-only against an existing queue, why use `--predeclared`?
+16. Why can running PerfTest processes on the same host as the broker skew capacity results?
+17. Why do two PerfTest processes on separate hosts need `--use-millis`, and how does NTP affect it?
+18. Which components own the PerfTest exporter vs. the RabbitMQ Prometheus exporter?
+19. Why is hitting target `published/s` alongside growing backlog a sign of failing steady state?
+20. If `published−confirmed` grows over a window, can you conclude the difference is lost messages?
+21. When consumers slow down, which delivery groups do `messages_ready` and `messages_unacknowledged` reflect?
+22. Apply Little's Law to 2,000/s throughput and 80 ms mean confirm latency.
+23. Why do **p99 confirm latency** and **oldest backlog age** matter more than average throughput alone?
+24. If the generator only sends 3,000/s despite requesting 8,000/s and broker CPU is low, what should you inspect first?
+25. With initial backlog 150,000, incoming rate 2,000/s, and ack rate 2,500/s, what is the estimated drain time?
+26. Why can't quorum queue disk capacity be sized by multiplying message count × body size?
+27. What else must be measured during a single-node failure under heavy load besides healthy throughput?
+28. When PerfTest consumers report full message receipt while business commits stay low, which layer should you benchmark next?
+29. Comparing p99 between two runs is meaningful only when which environmental variables stay fixed?
+30. Why can disabling confirms or switching quorum to classic to raise throughput mislead capacity decision-makers?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ PerfTest — tài liệu chính thức](https://perftest.rabbitmq.com/): cài đặt, flags, confirms, ack, queues, variable rate/size, latency, many-clients, monitoring và hướng dẫn cách đọc kết quả.
-- [RabbitMQ PerfTest — mã nguồn và Releases](https://github.com/rabbitmq/rabbitmq-perf-test): project chính thức, phát hành JAR, CLI và versioning.
-- [RabbitMQ PerfTest — HTML tools](https://github.com/rabbitmq/rabbitmq-perf-test/tree/main/html): tự động hóa bộ benchmark và xuất biểu đồ HTML.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): durability, majority replication, sizing/placement, disk I/O và performance trade-offs.
-- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): recommendations cho broker cluster và hạ tầng.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): khác nhau giữa confirms, returns và consumer acks.
-- [RabbitMQ — Networking Guide](https://www.rabbitmq.com/docs/networking): connections, file descriptors và networking constraints.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): giới hạn RAM/disk và blocked connections.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): monitoring production, metrics, node/queue observability.
-- [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): exporter endpoints, per-object/detailed metrics và dashboards.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): message safety, failures, recovery và client retry.
-- [Spring AMQP — Rabbit Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): consumer concurrency, prefetch, acknowledgement và processing.
-- [Spring AMQP — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection/channel caching và publisher confirms.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram quantiles và cách tổng hợp p95/p99.
-- [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): limits/requests ảnh hưởng load generator và broker pods.
+- [RabbitMQ PerfTest — Official Documentation](https://perftest.rabbitmq.com/): installation, flags, confirms, acks, queues, variable rate/size, latency, many-clients, monitoring, and interpreting output.
+- [RabbitMQ PerfTest — Source Code and Releases](https://github.com/rabbitmq/rabbitmq-perf-test): official repository, JAR releases, CLI, and versioning.
+- [RabbitMQ PerfTest — HTML Tools](https://github.com/rabbitmq/rabbitmq-perf-test/tree/main/html): automating benchmark suites and plotting HTML charts.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): durability, majority replication, sizing/placement, disk I/O, and performance trade-offs.
+- [RabbitMQ — Production Deployment Guidelines](https://www.rabbitmq.com/docs/production-checklist): recommendations for broker clusters and infrastructure.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): differences across confirms, returns, and consumer acks.
+- [RabbitMQ — Networking Guide](https://www.rabbitmq.com/docs/networking): connections, file descriptors, and networking constraints.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): RAM/disk limits and blocked connections.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): production monitoring, metrics, and node/queue observability.
+- [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): exporter endpoints, per-object/detailed metrics, and dashboards.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): message safety, failures, recovery, and client retries.
+- [Spring AMQP — Rabbit Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): consumer concurrency, prefetch, acknowledgement, and processing.
+- [Spring AMQP — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): connection/channel caching and publisher confirms.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): histogram quantiles and aggregating p95/p99.
+- [Kubernetes — Resource Management](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): how limits/requests affect load generators and broker pods.
 
-**Ghi nhớ:** **PerfTest chỉ trả lời đúng bài toán mà bạn đã cấu hình.** Muốn đo RabbitMQ gần tải thực, hãy mô phỏng **đúng số queue, loại queue/replication, số publishers/consumers, size distribution, persistent messages, publisher confirms, acknowledgements, prefetch, consumer delay, burst, backlog và sự cố**. Đọc kết quả bằng **offered vs achieved vs confirmed rate, p95/p99, backlog slope và tài nguyên**, chạy lặp có kiểm soát và kiểm thử thêm ứng dụng thật trước khi quyết định capacity production.
+**Takeaway:** **PerfTest only answers the exact problem you configure.** To measure RabbitMQ near real load, model **accurate queue counts, queue types/replication, publisher/consumer counts, size distributions, persistent messages, publisher confirms, acknowledgements, prefetch, consumer delays, bursts, backlogs, and failures**. Evaluate results via **offered vs. achieved vs. confirmed rates, p95/p99, backlog slope, and resource health**, repeat runs cleanly, and test the real application before finalizing production capacity.

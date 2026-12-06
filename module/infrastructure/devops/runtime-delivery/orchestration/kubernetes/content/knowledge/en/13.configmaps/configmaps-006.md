@@ -1,60 +1,60 @@
-# Giới hạn cập nhật khi gắn bằng subPath và nhu cầu tải lại cấu hình của ứng dụng
+# Update Limitations When Mounting with subPath and Application Config Reload Needs
 
-> **Chương: ConfigMap.** Thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, bài học gắn với mục tiêu hiểu cơ chế điều phối Kubernetes từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm là phân biệt **ConfigMap đã được cập nhật trong API** với **tệp cấu hình mà container nhìn thấy** và **giá trị cấu hình ứng dụng thực sự đang sử dụng**, đặc biệt khi dùng `subPath`.
+> **Chapter: ConfigMap.** Part of module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`, this lesson connects to understanding Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling; practicing deploying, updating, monitoring, and troubleshooting workloads on clusters under **desired state** and safe operational principles. The focus is distinguishing **the ConfigMap updated in the API** from **the configuration file seen by the container** and **the configuration values the application is actually using**, especially when using `subPath`.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích ConfigMap cung cấp cấu hình cho Pod qua **volume thông thường**, **mount bằng `subPath`**, **biến môi trường**, hoặc truy vấn API, và chỉ ra cơ chế cập nhật của từng cách.
-2. Nêu lý do **container dùng ConfigMap như một `subPath` volume mount không nhận được cập nhật nội dung ConfigMap tại mount đang tồn tại**.
-3. Phân biệt ba bước: **ConfigMap trong API đổi** → **tệp mounted volume đổi** → **ứng dụng nạp lại cấu hình**; không coi chúng diễn ra đồng thời hoặc tự động.
-4. Trình bày độ trễ cập nhật ConfigMap do kubelet theo dõi/đồng bộ và giới hạn khi ứng dụng chỉ đọc file một lần hoặc giữ file descriptor cũ.
-5. So sánh các chiến lược **tải lại động**, **rollout restart**, **ConfigMap có phiên bản/immutable** và automation có kiểm soát.
-6. Thực hành với hai Deployment đọc cùng ConfigMap qua **mount thư mục** và **mount `subPath`**, quan sát khác biệt khi sửa ConfigMap và khi tạo lại Pod.
-7. Chẩn đoán ứng dụng dùng cấu hình cũ mà không làm gián đoạn workload production một cách tùy tiện.
+1. Explain how ConfigMaps supply configuration to Pods via **standard volumes**, **`subPath` mounts**, **environment variables**, or API queries, and identify the update mechanics of each.
+2. State why **a container using a ConfigMap as a `subPath` volume mount does not receive ConfigMap content updates on the existing mount**.
+3. Distinguish the three steps: **ConfigMap in API changes** → **mounted volume file changes** → **application reloads configuration**; without assuming they happen simultaneously or automatically.
+4. Describe ConfigMap update latency from kubelet watching/syncing and limitations when applications read files once or keep old file descriptors open.
+5. Compare **dynamic reload**, **rollout restart**, **versioned/immutable ConfigMap**, and controlled automation strategies.
+6. Practice with two Deployments reading the same ConfigMap via **directory mount** and **`subPath` mount**, observing differences when editing the ConfigMap and when recreating Pods.
+7. Diagnose applications using stale configuration without arbitrarily disrupting production workloads.
 
-## 1. Đừng nhầm ba loại “cấu hình hiện tại”
+## 1. Do Not Confuse Three Kinds of "Current Configuration"
 
-ConfigMap là đối tượng Kubernetes **namespaced** chứa dữ liệu cấu hình **không nhạy cảm**, chủ yếu qua `data` (chuỗi UTF-8) hoặc `binaryData` (giá trị mã hóa base64 khi mô tả trong YAML). Ứng dụng không nhất thiết đọc ConfigMap trực tiếp từ Kubernetes API: thông thường, kubelet cung cấp nội dung cho Pod ở dạng volume file hoặc inject thành biến môi trường lúc tạo container.
+A ConfigMap is a **namespaced** Kubernetes object holding **non-sensitive** configuration data, primarily via `data` (UTF-8 strings) or `binaryData` (base64-encoded values when written in YAML). Applications do not necessarily read ConfigMaps directly from the Kubernetes API: typically, kubelet supplies contents to Pods as volume files or injects them as environment variables at container creation.
 
-Một thay đổi như `MODE=blue` → `MODE=green` có **ba tầng trạng thái khác nhau**:
+A change like `MODE=blue` → `MODE=green` has **three distinct state layers**:
 
-| Tầng | Đang chứa gì? | Khi nào đổi? |
+| Layer | What Does It Hold? | When Does It Change? |
 |---|---|---|
-| **1. ConfigMap object trên API server** | `data.MODE: green` sau `kubectl apply`. | Khi request cập nhật được API chấp nhận. |
-| **2. File đang được mount vào container** | Ví dụ `/etc/myapp/app.conf`. | Với **volume ConfigMap thông thường**, kubelet cập nhật **sau một khoảng trễ**; với **`subPath` đang mount**, không nhận cập nhật live. |
-| **3. Giá trị ứng dụng thực đang dùng** | Biến cấu hình được parse/nạp vào bộ nhớ, connection pool, feature flag. | Chỉ khi **ứng dụng chủ động đọc lại**, nhận tín hiệu reload hoặc được khởi động lại với dữ liệu mới. |
+| **1. ConfigMap object on the API server** | `data.MODE: green` after `kubectl apply`. | When the update request is accepted by the API. |
+| **2. File currently mounted into container** | For example `/etc/myapp/app.conf`. | For **standard ConfigMap volumes**, kubelet updates **after a delay**; for an existing **`subPath` mount**, it receives no live updates. |
+| **3. Values the app is actually using** | Configuration variables parsed/loaded into memory, connection pools, feature flags. | Only when **the app actively re-reads**, receives a reload signal, or restarts with new data. |
 
 ```mermaid
 flowchart LR
-    U["kubectl apply / GitOps"] --> CM["ConfigMap trong Kubernetes API"]
-    CM -->|"kubelet đồng bộ bất đồng bộ"| PV["Volume ConfigMap thông thường"]
-    CM -.->|"subPath bind mount không cập nhật live"| SP["Tệp subPath đang mount"]
-    CM -->|"Inject lúc tạo container"| ENV["Biến môi trường"]
-    PV -->|"Ứng dụng tự đọc lại / reload"| APP["Cấu hình hiệu lực của tiến trình"]
-    SP -->|"Cần tạo mount mới khi muốn nội dung mới"| POD["Pod được thay thế"]
+    U["kubectl apply / GitOps"] --> CM["ConfigMap in Kubernetes API"]
+    CM -->|"kubelet syncs asynchronously"| PV["Standard ConfigMap volume"]
+    CM -.->|"subPath bind mount does not live-update"| SP["Mounted subPath file"]
+    CM -->|"Injected at container creation"| ENV["Environment variables"]
+    PV -->|"App re-reads / reloads itself"| APP["Process effective configuration"]
+    SP -->|"Needs a new mount when new content is wanted"| POD["Pod replaced"]
     POD --> APP
     ENV --> APP
 ```
 
-Sơ đồ cho thấy **lớp Kubernetes có thể đã thay đổi thành công nhưng ứng dụng chưa thay đổi**. Sự khác biệt rất quan trọng khi rollout, vận hành blue/green, đổi config proxy hoặc khắc phục lỗi sau phát hành.
+The diagram shows that **the Kubernetes layer can change successfully while the application has not changed yet**. That distinction matters during rollouts, blue/green operations, proxy config updates, or post-release incident debugging.
 
-### 1.1 Các con đường cung cấp ConfigMap
+### 1.1 Ways to Deliver a ConfigMap
 
-| Cách sử dụng | Ví dụ | Khi sửa ConfigMap cùng tên | Cần lưu ý |
+| Usage Method | Example | When Same-Named ConfigMap Is Edited | What to Keep in Mind |
 |---|---|---|---|
-| **Mount cả thư mục của ConfigMap** | `volumeMounts[].mountPath: /etc/myapp/config` | Kubelet thường cập nhật file **bất đồng bộ** trong Pod đang chạy. | Ứng dụng vẫn có thể giữ cấu hình cũ nếu không đọc lại. |
-| **Mount một file bằng `subPath`** | `mountPath: /etc/myapp/app.conf`, `subPath: app.conf` | **Không cập nhật nội dung ở mount hiện hữu**. | Tạo Pod mới/mount mới là cách đáng tin cậy để lấy nội dung mới. |
-| **Biến môi trường `env`/`envFrom`** | `configMapKeyRef`, `configMapRef` | **Không đổi trong tiến trình/container đang chạy**. | Cần tạo lại container/Pod để nhận biến môi trường mới. |
-| **Ứng dụng gọi Kubernetes API** | Client đọc `ConfigMap.data` khi được phép | Có thể thấy nội dung mới khi chủ động đọc/watch API. | Cần RBAC, xử lý retry/cache/watch và kiểm soát quyền. |
-| **Projected volume chứa ConfigMap** | `volumes[].projected.sources[].configMap` | Thông thường được cập nhật bất đồng bộ; **khi gắn qua `subPath` cũng không live update**. | Cần kiểm tra từng source, đường file và cách ứng dụng đọc. |
+| **Mount whole ConfigMap directory** | `volumeMounts[].mountPath: /etc/myapp/config` | Kubelet normally updates files **asynchronously** in running Pods. | App may still hold old config if it does not re-read. |
+| **Mount single file with `subPath`** | `mountPath: /etc/myapp/app.conf`, `subPath: app.conf` | **Does not update content on existing mount**. | Creating a new Pod/mount is the reliable way to pick up new content. |
+| **Environment variables `env`/`envFrom`** | `configMapKeyRef`, `configMapRef` | **Unchanged in running process/container**. | Container/Pod recreation is needed to receive new env vars. |
+| **App calls Kubernetes API** | Client reads `ConfigMap.data` when permitted | Can see new content when actively reading/watching API. | Requires RBAC, retry/cache/watch handling, and permission controls. |
+| **Projected volume containing ConfigMap** | `volumes[].projected.sources[].configMap` | Normally updates asynchronously; **when mounted via `subPath`, also no live update**. | Verify each source, file path, and how the app reads. |
 
-**Chú ý:** thay dữ liệu ConfigMap **không tự tạo revision mới của Deployment**, và Kubernetes **không tự gọi lệnh reload trong ứng dụng**. Cần thiết kế đường chuyển cấu hình thành trạng thái hiệu lực.
+**Note:** changing ConfigMap data **does not automatically create a new Deployment revision**, and Kubernetes **does not automatically invoke reload commands inside applications**. You must design the path that turns configuration into effective runtime state.
 
-## 2. Volume ConfigMap thông thường được cập nhật ra sao?
+## 2. How Are Standard ConfigMap Volumes Updated?
 
-Pod có thể mount toàn bộ các key của ConfigMap thành các file trong một thư mục. Ví dụ ConfigMap:
+A Pod can mount all keys of a ConfigMap as files in a directory. ConfigMap example:
 
 ```yaml
 apiVersion: v1
@@ -69,7 +69,7 @@ data:
   MODE: blue
 ```
 
-Trích đoạn PodSpec sử dụng volume thông thường:
+PodSpec snippet using a standard volume:
 
 ```yaml
 volumes:
@@ -85,42 +85,42 @@ containers:
         readOnly: true
 ```
 
-Khi Pod được tạo, container có thể đọc `/etc/demo/app.conf` và `/etc/demo/MODE`. Với ConfigMap **không immutable**, khi object trên API thay đổi, kubelet cuối cùng có thể cập nhật tệp trong volume của Pod còn sống.
+Once the Pod is created, the container can read `/etc/demo/app.conf` and `/etc/demo/MODE`. For **non-immutable** ConfigMaps, when the object on the API changes, kubelet can eventually update the files in the volume of a living Pod.
 
-### 2.1 “Tự cập nhật” không có nghĩa “ngay lập tức”
+### 2.1 "Auto-Update" Does Not Mean "Instantaneous"
 
-Kubelet đồng bộ nội dung volume theo cơ chế theo dõi và lịch sync. Thời gian lan truyền phụ thuộc cơ chế phát hiện thay đổi được cấu hình như **watch**, **cache có TTL** hoặc **poll trực tiếp**, và chu kỳ đồng bộ kubelet.
+Kubelet syncs volume contents using a watch and sync schedule. Propagation time depends on the configured change-detection mechanism—such as **watch**, **TTL cache**, or **direct polling**—and the kubelet sync period.
 
-Tài liệu Kubernetes thường mô tả độ trễ tối đa theo dạng:
+Kubernetes documentation often describes maximum delay as:
 
-> **Độ trễ đồng bộ của kubelet + độ trễ lan truyền của cơ chế cache/watch**.
+> **Kubelet sync period + cache/watch propagation delay**.
 
-Ví dụ một cấu hình kubelet có chu kỳ đồng bộ cỡ một phút; không có nghĩa mọi cluster bảo đảm đổi file trong đúng 60 giây. Cơ chế managed cluster, tải controller/node và đường API có thể ảnh hưởng thời gian thực tế. Đừng dùng việc cập nhật ConfigMap làm tín hiệu đồng bộ thời gian thực cho nghiệp vụ cần độ trễ chắc chắn.
+For example, a kubelet configuration with a sync period around one minute does not mean every cluster guarantees updating files in exactly 60 seconds. Managed cluster mechanics, controller/node load, and API paths affect real timings. Never use ConfigMap updates as a real-time synchronization signal for workloads needing strict latency bounds.
 
-**Cách đo đúng:** ghi lại thời điểm ConfigMap API đổi, thời điểm container nhìn thấy nội dung mới và thời điểm ứng dụng xác nhận đã áp dụng. Ba mốc này có thể khác nhau.
+**How to measure accurately:** record when the API ConfigMap changed, when the container saw the new content, and when the application confirmed applying it. Those three timestamps can differ.
 
-### 2.2 Cập nhật file theo kiểu thay thế nguyên tử
+### 2.2 File Updates via Atomic Replacement
 
-Kubernetes thường sử dụng cơ chế *atomic writer* cho các volume cấu hình được chiếu vào container: phiên bản file mới được chuẩn bị, sau đó liên kết tới bộ file hiện hành được chuyển đổi. Vì thế người quan sát có thể thấy các liên kết như `..data` trong thư mục mount.
+Kubernetes commonly uses an *atomic writer* mechanism for projected configuration volumes in containers: a new version of the files is prepared, then the link to the active file set is switched. That is why observers see links such as `..data` in the mount directory.
 
-Hệ quả đối với ứng dụng:
+Implications for applications:
 
-- **Mở lại đường dẫn file** khi cần đọc mới có thể thấy nội dung sau cập nhật.
-- Nếu tiến trình giữ **file descriptor đang mở** tới nội dung cũ, đọc tiếp descriptor đó có thể vẫn nhìn dữ liệu cũ do nó trỏ tới file/inode trước khi đổi.
-- Một watcher chỉ gắn `inotify` trên **inode file cũ** có thể bỏ lỡ cách Kubernetes thay liên kết; cần quan sát đường dẫn/thư mục phù hợp và **mở lại file** theo thiết kế. Không giả định mọi thư viện file watcher đều tương thích.
-- Cập nhật volume không đồng nghĩa một thay đổi nghiệp vụ đã được áp dụng an toàn; app có thể cần parse/validate đầy đủ rồi chuyển cấu hình hiệu lực theo cơ chế riêng.
+- **Reopening the file path** when a fresh read is needed shows the post-update content.
+- If a process keeps an **open file descriptor** to the old content, continued reads on that descriptor still see old data because it points to the pre-swap file/inode.
+- A watcher attached only with `inotify` on the **old file inode** can miss how Kubernetes swaps links; watch the appropriate path/directory and **reopen the file** by design. Do not assume every file-watcher library is compatible.
+- A volume update does not mean a business change has been safely applied; the app may need to parse/validate thoroughly before switching effective configuration via its own mechanism.
 
-### 2.3 Mount cả thư mục có thể che nội dung vốn có trong image
+### 2.3 Mounting an Entire Directory Can Mask Image Contents
 
-Nếu image đã chứa `/etc/myapp/conf.d/default.conf` và bạn mount cả ConfigMap lên `/etc/myapp/conf.d`, các file sẵn có ở vị trí đó có thể **bị che** bởi volume mount. Đây là một lý do phổ biến khiến người vận hành chọn `subPath` để ghi đè **một** file mà giữ nguyên file khác trong thư mục.
+If an image already contains `/etc/myapp/conf.d/default.conf` and you mount an entire ConfigMap at `/etc/myapp/conf.d`, existing files there are **obscured** by the volume mount. This is a common reason operators choose `subPath` to override **one** file while keeping other files in the directory intact.
 
-Tuy nhiên, lợi ích “chỉ mount một file” đi kèm đánh đổi: **nội dung file gắn bằng `subPath` không được làm mới tự động**. Nếu ứng dụng cần cập nhật config tại runtime, cân nhắc mount cả ConfigMap vào **một thư mục riêng** (ví dụ `/etc/myapp/dynamic-config`) rồi chỉ cho app trỏ tới file ở đó, thay vì mount đè thư mục config gốc.
+However, the benefit of "mounting just one file" comes with a trade-off: **file contents mounted via `subPath` are not automatically refreshed**. If the application needs runtime config updates, consider mounting the whole ConfigMap into **a separate directory** (e.g., `/etc/myapp/dynamic-config`) and pointing the app to the file there instead of mounting over the original config directory.
 
-## 3. `subPath` là gì và tại sao nó chặn cập nhật live?
+## 3. What Is `subPath` and Why Does It Block Live Updates?
 
-`volumeMounts[].subPath` cho phép container mount **một đường dẫn con** của volume tại một vị trí nhất định. Với ConfigMap, điều này thường dùng để mount **một key thành một file** trong thư mục cấu hình vốn đã tồn tại.
+`volumeMounts[].subPath` lets a container mount **a subpath** of a volume at a specific location. With ConfigMaps, this is often used to mount **one key as one file** inside an already populated configuration directory.
 
-Ví dụ:
+Example:
 
 ```yaml
 volumes:
@@ -137,40 +137,40 @@ containers:
         readOnly: true
 ```
 
-Cách hiểu:
+How to read this:
 
-- `volumes[].configMap.name: app-settings` xác định nguồn dữ liệu.
-- `subPath: app.conf` chọn một đường dẫn con tương ứng với key/file trong volume.
-- `mountPath: /tmp/app.conf` xác định đường dẫn container nhìn thấy.
-- Kubelet tạo một **bind mount** cho đường dẫn con khi Pod/container được thiết lập.
+- `volumes[].configMap.name: app-settings` specifies the data source.
+- `subPath: app.conf` selects a subpath matching the key/file inside the volume.
+- `mountPath: /tmp/app.conf` specifies the path visible to the container.
+- Kubelet creates a **bind mount** for that subpath when the Pod/container is set up.
 
-Khi ConfigMap đổi, cơ chế cập nhật của volume gốc có thể thay file/liên kết đích. **Bind mount của `subPath` đã gắn với đường dẫn/file ban đầu không theo liên kết mới**, nên container **tiếp tục nhìn nội dung cũ** tại `/tmp/app.conf`.
+When the ConfigMap changes, the parent volume's update mechanism can swap target files/links. **The `subPath` bind mount attached to the initial file/path does not follow the new link**, so the container **continues seeing the old content** at `/tmp/app.conf`.
 
-Đây là **giới hạn thiết kế của kiểu mount**, không phải lỗi kubelet “chưa chờ đủ lâu”. Tăng thời gian chờ nhiều phút hoặc điều chỉnh `syncFrequency` không làm file `subPath` hiện hữu chuyển sang phiên bản mới.
+This is a **design limitation of the mount type**, not a bug where kubelet "hasn't waited long enough." Waiting several minutes or tuning `syncFrequency` will not make an existing `subPath` file switch to the new version.
 
-### 3.1 Phân biệt `subPath` với `subPathExpr`
+### 3.1 Distinguishing `subPath` from `subPathExpr`
 
-`subPathExpr` cho phép tạo đường dẫn con có biểu thức mở rộng biến môi trường được hỗ trợ; nó **không** phải cơ chế theo dõi ConfigMap. Một container dùng ConfigMap qua `subPathExpr` cũng **không nhận cập nhật live** tại mount đó. Không dùng `subPathExpr` để “sửa” hạn chế của `subPath`.
+`subPathExpr` builds a subpath using supported environment-variable expansion expressions; it is **not** a ConfigMap watching mechanism. A container using a ConfigMap via `subPathExpr` also **does not receive live updates** on that mount. Do not use `subPathExpr` trying to "fix" `subPath`'s limitation.
 
-### 3.2 Một key bị đổi/xóa thì sao?
+### 3.2 What Happens When a Key Is Modified or Deleted?
 
-Với **mount thư mục**:
+With a **directory mount**:
 
-- Khi ConfigMap còn key và nội dung key thay đổi, kubelet có thể cập nhật file tương ứng sau độ trễ.
-- Khi key bị xóa, file tương ứng có thể biến mất trong tập file projected mới; ứng dụng cần xử lý thiếu file/key.
-- Nếu cấu hình dùng `items` để chọn một tập key, chỉ các đường file được chỉ định xuất hiện; sự thiếu key bắt buộc có thể khiến mount/Pod khởi động lỗi.
+- When the key remains in the ConfigMap and its content changes, kubelet updates the corresponding file after a delay.
+- When the key is deleted, the corresponding file disappears from the new projected file set; the app must handle missing files/keys.
+- If `items` selects a subset of keys, only the specified file paths appear; missing a required key can cause mount/Pod startup failures.
 
-Với **mount `subPath` đang tồn tại**, không nên kỳ vọng file đang bind tự thay đổi hoặc biến mất theo ConfigMap. Khi Pod/container được tạo lại, kubelet sẽ thiết lập mount mới dựa trên cấu hình hiện tại, và **có thể gặp lỗi nếu key/path nguồn không còn**.
+With an **existing `subPath` mount**, do not expect the bound file to change or disappear when the ConfigMap changes. When the Pod/container is recreated, kubelet sets up a fresh mount from current configuration, and **may fail if the source key/path no longer exists**.
 
-### 3.3 Trả lời câu hỏi quan trọng: “Restart container” hay “thay Pod”?
+### 3.3 Answering the Key Question: "Restart Container" or "Replace Pod"?
 
-Trong một Deployment, phương án vận hành dễ dự đoán là **rollout để thay Pod**, buộc kubelet tạo **mount mới** từ ConfigMap hiện tại. `kubectl rollout restart deployment/...` thay Pod template annotation, làm Deployment triển khai Pod mới theo chiến lược; **không đơn thuần gửi SIGHUP vào tiến trình đang chạy**.
+In a Deployment, the predictable operational choice is **rolling out to replace Pods**, forcing kubelet to create **new mounts** from the current ConfigMap. `kubectl rollout restart deployment/...` updates the Pod template annotation, making the Deployment roll out new Pods according to its strategy; it **does not merely send SIGHUP to a running process**.
 
-Nếu một container bị kubelet restart trong **cùng Pod**, đừng dựa vào điều đó như một quy trình chuẩn để bảo đảm mount `subPath` được thiết lập lại với dữ liệu mới. Muốn kết quả có thể kiểm chứng, hãy **tạo Pod mới** và quan sát dữ liệu tại mount sau khi Pod mới khởi động.
+If kubelet restarts a container inside the **same Pod**, do not rely on that as a standard procedure to guarantee `subPath` mounts are rebuilt with new data. For verifiable results, **create a new Pod** and observe the data at the mount after the new Pod starts.
 
-## 4. Biến môi trường cũng không cập nhật live
+## 4. Environment Variables Also Do Not Live-Update
 
-Trường hợp khác dễ gây nhầm:
+Another easily confused case:
 
 ```yaml
 env:
@@ -181,69 +181,69 @@ env:
         key: MODE
 ```
 
-Kubelet lấy giá trị `MODE` khi tạo container rồi cung cấp thành biến `APP_MODE` cho tiến trình. Sau khi ConfigMap đổi, **biến môi trường của tiến trình đang chạy vẫn giữ giá trị cũ**. Điều này khác với file mount thư mục có thể được kubelet cập nhật.
+Kubelet reads the `MODE` value when creating the container and supplies it as `APP_MODE` to the process. After the ConfigMap changes, **the running process's environment variable keeps the old value**. This differs from directory-mounted files that kubelet can update.
 
-`envFrom.configMapRef` cũng hoạt động theo nguyên tắc inject biến lúc container khởi động. Tên key ConfigMap không hợp lệ làm tên biến môi trường có thể bị bỏ qua khi inject qua `envFrom`; ở ví dụ trên, `MODE` là tên hợp lệ, còn tên file `app.conf` **không phải tên biến môi trường phù hợp** để dùng làm env key mà không ánh xạ rõ qua `configMapKeyRef`.
+`envFrom.configMapRef` also follows the rule of injecting variables at container startup. ConfigMap key names invalid as environment variable names can be skipped during `envFrom` injection; in the example above, `MODE` is a valid name, while filename `app.conf` is **not a suitable environment variable name** to use as an env key without explicit mapping via `configMapKeyRef`.
 
-Ngoài ra, ConfigMap có cờ `immutable: true`: khi đã bật, không thể cập nhật `data`/`binaryData` hoặc đổi ngược cờ immutable trên object đó. Muốn phát hành cấu hình mới, nên tạo **ConfigMap tên mới**, chỉnh tham chiếu trong Pod template rồi rollout; tránh xóa/tạo lại cùng tên một cách vội vàng vì Pod/mount hiện hữu và tham chiếu có thể không cư xử như mong đợi.
+Additionally, ConfigMaps have an `immutable: true` flag: once enabled, `data`/`binaryData` cannot be updated nor can the immutable flag be reversed on that object. To release new configuration, create a **new ConfigMap name**, update references in the Pod template, and roll out; avoid hastily deleting/recreating with the same name since existing Pods/mounts and references may not behave as expected.
 
-## 5. Ứng dụng có cần tải lại cấu hình hay không?
+## 5. Does the Application Need to Reload Configuration?
 
-**Có thể có**, tùy ứng dụng. Việc nhìn thấy file mới tại đường dẫn volume và việc **ứng dụng sử dụng file mới** là hai việc khác nhau.
+**Possibly yes**, depending on the application. Seeing a new file at the volume path and **the application using the new file** are two different things.
 
-| Kiểu ứng dụng | Ứng dụng làm gì với file? | Mount thư mục tự cập nhật đủ chưa? |
+| Application Pattern | What Does the App Do with the File? | Is Auto-Updating Directory Mount Enough? |
 |---|---|---|
-| Đọc file **mỗi request** hoặc trước mỗi job | Mở đường dẫn và đọc lại theo luồng xử lý. | **Có thể đủ** sau khi kubelet cập nhật; cần cache/consistency phù hợp. |
-| Đọc **một lần khi startup** | Parse file rồi giữ cấu hình trong bộ nhớ. | **Chưa đủ**; cần reload chính thức hoặc thay Pod. |
-| Tự theo dõi file/thư mục | Watch rồi parse lại cấu hình. | **Có thể đủ**, nếu watcher tương thích kiểu thay liên kết của volume và xử lý lỗi. |
-| Server hỗ trợ tín hiệu reload | Ví dụ phần mềm hỗ trợ `SIGHUP`/lệnh reload riêng. | Cần cơ chế gọi reload **sau khi nội dung file mới đã sẵn sàng**. |
-| Dùng env `configMapKeyRef` | Đọc biến môi trường đã được inject lúc startup. | **Không**; thường cần thay container/Pod. |
-| Dùng `subPath` | File ở bind mount hiện hữu giữ nội dung cũ. | **Không**; reload tiến trình vẫn đọc file cũ nếu mount chưa được tạo lại. |
+| Reads file **per request** or before each job | Opens path and reads fresh during processing. | **Can be enough** after kubelet updates; ensure proper caching/consistency. |
+| Reads **once at startup** | Parses file and keeps config in memory. | **Not enough**; needs explicit reload or Pod replacement. |
+| Watches file/directory itself | Watches then re-parses configuration. | **Can be enough**, if watcher handles volume link swaps and errors. |
+| Server supporting reload signal | E.g., software supporting `SIGHUP`/custom reload command. | Needs a mechanism invoking reload **after the new file content is ready**. |
+| Uses env `configMapKeyRef` | Reads environment variable injected at startup. | **No**; usually requires replacing container/Pod. |
+| Uses `subPath` | File at existing bind mount keeps old content. | **No**; reloading the process still reads the old file unless mount is recreated. |
 
-### 5.1 Ba chiến lược cập nhật có kiểm soát
+### 5.1 Three Controlled Update Strategies
 
-**Chiến lược A — Hot reload với mount thư mục:** Ứng dụng đọc lại file, hoặc có endpoint/tín hiệu reload; volume không dùng `subPath`. Xác minh nội dung mới đã có, parse/validate trước khi áp dụng, giữ cấu hình trước nếu parse lỗi, ghi log phiên bản đang dùng và có cơ chế rollback. Phù hợp với proxy, web server hoặc ứng dụng hỗ trợ dynamic config rõ ràng.
+**Strategy A — Hot reload with directory mount:** App re-reads files or exposes a reload endpoint/signal; volume avoids `subPath`. Verify new content is present, parse/validate before applying, retain prior config on parse error, log active version, and have a rollback mechanism. Suitable for proxies, web servers, or apps with explicit dynamic config support.
 
-**Chiến lược B — Thay Pod qua rollout:** Dùng khi cấu hình chỉ đọc lúc startup, khi ứng dụng không hỗ trợ reload hoặc khi đang gắn `subPath`. Tạo revision Pod template mới (chẳng hạn thay tham chiếu ConfigMap hoặc dùng `kubectl rollout restart`) để Deployment tạo Pod với mount/env mới. Cấu hình readiness, rolling update, capacity và thời gian drain phải phù hợp để giảm gián đoạn.
+**Strategy B — Pod replacement via rollout:** Use when config is startup-only, when the app lacks reload support, or when `subPath` is mounted. Create a new Pod template revision (e.g., changing ConfigMap reference or using `kubectl rollout restart`) so the Deployment creates Pods with fresh mounts/envs. Readiness, rolling update, capacity, and drain timings must be configured to minimize disruption.
 
-**Chiến lược C — ConfigMap có phiên bản/immutable:** Tạo ConfigMap mới với tên hoặc hậu tố hash từ nội dung (ví dụ `app-settings-v2`), cập nhật `Deployment.spec.template.volumes[].configMap.name` sang tên đó, để Deployment rollout qua revision mới. Phương án này giúp **tái lập** cùng cấu hình cho các Pod của một revision và rollback rõ ràng hơn, miễn bản cấu hình cũ vẫn còn được lưu giữ.
+**Strategy C — Versioned/immutable ConfigMaps:** Create a new ConfigMap with a version name or content-hash suffix (e.g., `app-settings-v2`), update `Deployment.spec.template.volumes[].configMap.name` to that name, and let the Deployment roll out a new revision. This makes config **reproducible** across Pods of a revision and rollback clearer, provided old config versions are retained.
 
-### 5.2 Không có reload tự động do Kubernetes gửi
+### 5.2 Kubernetes Does Not Send Automatic Reloads
 
-Kubelet chỉ có trách nhiệm cung cấp file qua volume; Kubernetes **không mặc nhiên gửi SIGHUP**, gọi API reload hay làm ứng dụng parse lại cấu hình khi ConfigMap thay đổi.
+Kubelet is only responsible for providing files via volumes; Kubernetes **does not by default send SIGHUP**, call reload APIs, or tell applications to re-parse config when a ConfigMap changes.
 
-Nếu dùng controller reloader/sidecar bên ngoài:
+If using an external reloader controller/sidecar:
 
-- Xác định nó **theo dõi đối tượng nào** và hành động cụ thể là **kích hoạt rollout**, **gửi tín hiệu** hay **gọi API của ứng dụng**.
-- Dùng RBAC tối thiểu, tránh cấp quyền sửa mọi Deployment/Secret trong cluster.
-- Kiểm soát debounce, giới hạn tốc độ rollout và thay đổi đồng thời để tránh vòng cập nhật liên tục.
-- Kiểm thử chuyện nhiều ConfigMap cùng thay đổi, đổi cấu hình sai và rollback.
-- Lưu ý một sidecar cùng Pod **không tự có quyền gửi signal cho tiến trình container khác**; phụ thuộc chia sẻ process namespace, quyền tín hiệu hoặc giao diện reload của ứng dụng.
+- Know **which objects it watches** and whether its action is **triggering a rollout**, **sending a signal**, or **calling an application API**.
+- Use least-privilege RBAC; avoid granting write access across all Deployments/Secrets in the cluster.
+- Control debouncing, rollout rate limiting, and concurrent changes to avoid continuous update loops.
+- Test multiple ConfigMaps changing together, invalid config updates, and rollbacks.
+- Remember a sidecar in the same Pod **cannot automatically signal another container's process**; that depends on shared process namespaces, signal permissions, or the app's reload interface.
 
-Một webhook/operator/reloader được cài thêm **không phải tính năng ngầm định của ConfigMap**. Khi thấy Pod tự rollout sau khi ConfigMap đổi, cần tìm controller đó hoặc automation CI/CD đang thực thi.
+An installed webhook/operator/reloader **is not a built-in default feature of ConfigMap**. When Pods roll out automatically after a ConfigMap changes, identify that controller or CI/CD automation.
 
-### 5.3 Chú ý tới thời điểm “config đã có” và “reload đã hoàn tất”
+### 5.3 Pay Attention to "Config Present" vs. "Reload Completed"
 
-Với mount thư mục, pipeline không nên chạy:
+With directory mounts, a pipeline should not run:
 
 1. Apply ConfigMap;
-2. Ngay lập tức gửi reload tới mọi Pod;
-3. Cho rằng kubelet đã cập nhật xong file trên mọi node.
+2. Immediately send reload to all Pods;
+3. Assume kubelet has already finished updating files on every node.
 
-Cách này có thể khiến vài Pod reload **file cũ** trong khi node khác đã thấy file mới. Nếu yêu cầu đồng bộ chặt, hãy dùng **ConfigMap versioned + rollout Pod template** hoặc cơ chế xác nhận rõ phiên bản cấu hình đang được mỗi ứng dụng phục vụ, thay vì phụ thuộc một khoảng sleep cố định.
+That can cause some Pods to reload the **old file** while other nodes already see the new file. If tight synchronization is required, use **versioned ConfigMaps + Pod template rollouts** or explicit confirmation of the active config version served by each app, instead of relying on a fixed sleep.
 
-## 6. Lab: so sánh mount thư mục và mount `subPath`
+## 6. Lab: Comparing Directory Mount vs. `subPath` Mount
 
-Bài thực hành sử dụng hai Deployment, cùng đọc một ConfigMap:
+This exercise uses two Deployments reading the same ConfigMap:
 
-- `cm-directory-reader` đọc file qua **volume mount cả thư mục** `/etc/demo/app.conf`.
-- `cm-subpath-reader` đọc cùng key qua **subPath mount một file** `/tmp/app.conf`.
+- `cm-directory-reader` reads the file via a **full-directory volume mount** `/etc/demo/app.conf`.
+- `cm-subpath-reader` reads the same key via a **single-file `subPath` mount** `/tmp/app.conf`.
 
-Mỗi tiến trình trong hai container **chủ động mở file bằng `cat` sau mỗi 15 giây**. Thiết kế này cố tình loại bỏ yếu tố app chỉ đọc cấu hình một lần, để người học thấy rõ **sự khác biệt ở lớp mount**. Sau bài lab sẽ phân biệt với ứng dụng thực có cache config.
+Each process inside both containers **actively opens the file with `cat` every 15 seconds**. This design intentionally removes startup-only reading so learners clearly see **the difference at the mount layer**. Afterward we distinguish this from real apps that cache configs.
 
-### 6.1 Manifest đầy đủ
+### 6.1 Full Manifest
 
-Lưu nội dung sau vào `config-lab.yaml`. Namespace `config-lab` phải tồn tại trước khi apply.
+Save the following to `config-lab.yaml`. Namespace `config-lab` must exist before applying.
 
 ```yaml
 apiVersion: v1
@@ -357,11 +357,11 @@ spec:
             name: demo-settings
 ```
 
-**Tại sao dùng BusyBox?** Chỉ để quan sát nội dung file dễ dàng. Trong hệ thống thật, image/app phải có cơ chế nạp cấu hình riêng; đọc file bằng `cat` định kỳ **không chứng minh ứng dụng nghiệp vụ biết hot reload**. Image tag và cấu hình security ở đây là minh họa, có thể cần mirror hoặc yêu cầu policy khác trên lab.
+**Why use BusyBox?** Solely to inspect file contents easily. In real systems, the image/app must have its own config-loading mechanism; reading files periodically with `cat` **does not prove a business application supports hot reload**. The image tag and security settings here are illustrative and may require mirrors or different lab policies.
 
-### 6.2 Kiểm tra cluster và namespace
+### 6.2 Check Cluster and Namespace
 
-Các lệnh đọc:
+Read-only commands:
 
 ```bash
 kubectl config current-context
@@ -369,22 +369,22 @@ kubectl get namespace config-lab
 kubectl get nodes
 ```
 
-Nếu namespace chưa có và bạn được phép tạo trong **cluster lab**, mới chạy:
+Only if the namespace does not exist yet and you have permission in a **lab cluster**, run:
 
 ```bash
 kubectl create namespace config-lab
 ```
 
-Không chạy bài thực hành trực tiếp trên production. Nếu chỉ có namespace được cấp riêng, sửa chính xác `metadata.namespace` của cả ba object cho nhất quán.
+Do not run labs directly on production. If only a pre-assigned namespace is available, update `metadata.namespace` across all three objects consistently.
 
-### 6.3 Dry-run và triển khai (lệnh ghi trong lab)
+### 6.3 Dry-Run and Deploy (Write Commands in Lab)
 
 ```bash
 kubectl apply --dry-run=client -f config-lab.yaml -o yaml
 kubectl apply --dry-run=server -f config-lab.yaml
 kubectl diff -f config-lab.yaml
 
-# Sau khi xác nhận context và quyền trên lab:
+# After confirming lab context and permissions:
 kubectl apply -f config-lab.yaml
 
 kubectl rollout status deployment/cm-directory-reader -n config-lab --timeout=120s
@@ -393,27 +393,27 @@ kubectl get pods -n config-lab -o wide
 kubectl get configmap demo-settings -n config-lab
 ```
 
-`kubectl diff` có thể trả mã thoát `1` vì có thay đổi dự kiến. Server-side dry-run cần RBAC, admission và namespace phù hợp; thành công **không xác nhận** image kéo thành công hoặc file đã được mount.
+`kubectl diff` may return exit code `1` because expected changes exist. Server-side dry-run requires appropriate RBAC, admission, and namespace; passing dry-run **does not confirm** image pull success or file mounting.
 
-### 6.4 Đọc trạng thái ban đầu
+### 6.4 Read Initial State
 
 ```bash
 kubectl logs -n config-lab deployment/cm-directory-reader --tail=10
 kubectl logs -n config-lab deployment/cm-subpath-reader --tail=10
 ```
 
-Kỳ vọng cả hai đều in:
+Expected both print:
 
 ```text
 MODE=blue
 FEATURE_LIMIT=10
 ```
 
-Nếu một Deployment không Ready, kiểm tra `kubectl describe pod`, events, image pull, securityContext, nguồn ConfigMap và đường mount trước khi kết luận về hành vi cập nhật.
+If either Deployment is not Ready, check `kubectl describe pod`, events, image pull, securityContext, ConfigMap source, and mount paths before drawing conclusions about update behavior.
 
-### 6.5 Chỉ thay ConfigMap, giữ nguyên hai Deployment
+### 6.5 Update Only the ConfigMap, Leaving Both Deployments Unchanged
 
-Lưu **một tệp riêng** tên `configmap-updated.yaml`:
+Save **a separate file** named `configmap-updated.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -428,97 +428,97 @@ data:
   MODE: green
 ```
 
-Sau đó:
+Then:
 
 ```bash
 kubectl apply --dry-run=server -f configmap-updated.yaml
 kubectl diff -f configmap-updated.yaml
 
-# Ghi: chỉ thay đúng ConfigMap trong lab:
+# Write: modify only the lab ConfigMap:
 kubectl apply -f configmap-updated.yaml
 
-# Xem nội dung object trên API:
+# Inspect object content on API:
 kubectl get configmap demo-settings -n config-lab -o yaml
 ```
 
-**Cực kỳ quan trọng:** không `kubectl apply -f config-lab.yaml` ngay sau bước này nếu tệp cũ vẫn ghi `MODE=blue`; apply manifest cũ có thể **ghi đè trở về blue**, gây nhiễu kết quả. Với GitOps, cần sửa nguồn cấu hình trong Git tương ứng, nếu không controller có thể trả ConfigMap về trạng thái cũ.
+**Extremely important:** do not run `kubectl apply -f config-lab.yaml` right after this step if the old file still says `MODE=blue`; applying the old manifest would **overwrite it back to blue**, muddying results. With GitOps, update the corresponding config source in Git, otherwise the controller may revert the ConfigMap to its old state.
 
-### 6.6 Quan sát hai mount trong Pod hiện hữu
+### 6.6 Observe Both Mounts in Existing Pods
 
-Chờ kubelet đồng bộ (có thể mất một khoảng tùy cluster), rồi đọc lại log:
+Wait for kubelet to sync (which may take a while depending on the cluster), then re-read logs:
 
 ```bash
 kubectl logs -n config-lab deployment/cm-directory-reader --since=5m
 kubectl logs -n config-lab deployment/cm-subpath-reader --since=5m
 ```
 
-**Kỳ vọng trên những Pod không bị tạo lại:**
+**Expected on Pods that were not recreated:**
 
-| Deployment | Trước cập nhật | Sau khi kubelet đồng bộ ConfigMap |
+| Deployment | Before Update | After Kubelet Syncs ConfigMap |
 |---|---|---|
-| `cm-directory-reader` | `MODE=blue`, `FEATURE_LIMIT=10` | **Chuyển sang `MODE=green`, `FEATURE_LIMIT=20`** vì vòng lặp `cat` mở lại file. |
-| `cm-subpath-reader` | `MODE=blue`, `FEATURE_LIMIT=10` | **Tiếp tục đọc blue/10** tại mount `subPath` hiện hữu. |
+| `cm-directory-reader` | `MODE=blue`, `FEATURE_LIMIT=10` | **Switches to `MODE=green`, `FEATURE_LIMIT=20`** because the `cat` loop reopens the file. |
+| `cm-subpath-reader` | `MODE=blue`, `FEATURE_LIMIT=10` | **Continues reading blue/10** at the existing `subPath` mount. |
 
-Không có nghĩa `cm-directory-reader` “đã reload ứng dụng” theo cách tự động: **vòng lặp được lập trình rõ để đọc lại**. Nếu ứng dụng chỉ đọc config khi startup, nó có thể vẫn sử dụng blue/10 dù file trên disk đã green/20.
+This does not mean `cm-directory-reader` "reloaded the application" automatically: **the loop was explicitly written to re-read**. If an app reads config only at startup, it would still use blue/10 even after the file on disk became green/20.
 
-Nếu muốn xác nhận trực tiếp file của Pod, chọn tên Pod thật từ `kubectl get pods`:
+If you want to verify the Pod file directly, pick actual Pod names from `kubectl get pods`:
 
 ```bash
 kubectl get pods -n config-lab -l app=cm-directory-reader
 kubectl get pods -n config-lab -l app=cm-subpath-reader
 
-# Thay <directory-pod> và <subpath-pod> bằng tên Pod thật:
+# Replace <directory-pod> and <subpath-pod> with actual Pod names:
 kubectl exec -n config-lab <directory-pod> -c reader -- cat /etc/demo/app.conf
 kubectl exec -n config-lab <subpath-pod> -c reader -- cat /tmp/app.conf
 ```
 
-Trước khi suy ra lỗi từ khác biệt, xác nhận Pod **chưa bị thay thế** sau lúc cập nhật. Nếu một Pod mới được tạo do crash, rollout hoặc node failure, nó có thể nhận mount mới và làm thay đổi kết quả của bài thử.
+Before inferring a bug from discrepancies, confirm the Pod **was not replaced** after the update. If a new Pod was created due to a crash, rollout, or node failure, it would get a fresh mount and alter the test result.
 
-### 6.7 Thay Pod để `subPath` nhận cấu hình mới
+### 6.7 Replace the Pod So `subPath` Receives the New Configuration
 
-Khi muốn `cm-subpath-reader` nhận nội dung hiện tại, trong lab chạy:
+To make `cm-subpath-reader` pick up current content, run in the lab:
 
 ```bash
-# Lệnh ghi: tạo revision Pod template mới và thay Pod theo Deployment strategy.
+# Write command: creates a new Pod template revision and replaces Pods per Deployment strategy.
 kubectl rollout restart deployment/cm-subpath-reader -n config-lab
 
 kubectl rollout status deployment/cm-subpath-reader -n config-lab --timeout=120s
 kubectl logs -n config-lab deployment/cm-subpath-reader --tail=12
 ```
 
-Kỳ vọng **Pod mới** của `cm-subpath-reader` đọc `MODE=green`, vì kubelet tạo mount mới dựa trên ConfigMap hiện tại. Thao tác này không phải hot reload: Pod cũ được thay, Pod mới phải được schedule, kéo image nếu cần và khởi động.
+The **new Pod** of `cm-subpath-reader` is expected to read `MODE=green`, because kubelet sets up a new mount from the current ConfigMap. This operation is not a hot reload: the old Pod is replaced, and the new Pod must be scheduled, pull its image if needed, and start.
 
-Với `replicas: 1`, quá trình thay thế có thể tạo khoảng gián đoạn tùy chiến lược rollout, readiness/capacity và ứng dụng. Với production, thiết kế số replica, startup/readiness probe, `maxSurge`, `maxUnavailable` và graceful shutdown phù hợp.
+With `replicas: 1`, replacement can cause downtime depending on rollout strategy, readiness/capacity, and the application. For production, design replica count, startup/readiness probes, `maxSurge`, `maxUnavailable`, and graceful shutdown appropriately.
 
-### 6.8 Dọn tài nguyên lab an toàn
+### 6.8 Safe Cleanup of Lab Resources
 
-Chỉ khi bạn sở hữu ba object và không còn người dùng khác phụ thuộc:
+Only when you own all three objects and no one else depends on them:
 
 ```bash
 kubectl delete deployment cm-directory-reader cm-subpath-reader -n config-lab
 kubectl delete configmap demo-settings -n config-lab
 ```
 
-Các lệnh `delete` **thay đổi cluster**; không mặc định xóa namespace `config-lab` vì namespace có thể còn tài nguyên người khác. Xóa ConfigMap khi vẫn còn Pod tham chiếu có thể gây lỗi tạo Pod mới hoặc làm thay đổi hành vi những Pod cần file config.
+The `delete` commands **modify the cluster**; do not delete namespace `config-lab` by default because it might contain other users' resources. Deleting a ConfigMap while Pods still reference it can cause new Pod creation failures or alter behavior of Pods needing config files.
 
-## 7. Giải pháp phát hành cấu hình trong môi trường production
+## 7. Production Configuration Delivery Solutions
 
-### 7.1 Phương án 1 — Cập nhật live với mount thư mục
+### 7.1 Option 1 — Live Updates with Directory Mount
 
-Chọn khi ứng dụng hỗ trợ reread hoặc reload. Quy trình gợi ý:
+Choose when the application supports re-reading or reloading. Recommended workflow:
 
-1. Đặt file cấu hình vào ConfigMap, mount **cả thư mục** tới đường riêng như `/etc/myapp/dynamic`.
-2. Thực hiện validation nội dung trước khi apply, có thể kiểm tra schema/cú pháp cấu hình bằng cơ chế riêng của ứng dụng.
-3. Apply ConfigMap qua hệ thống quản lý đã duyệt.
-4. Đợi các Pod xác nhận đã nhìn thấy **version/hash** mới của config, thay vì chờ một khoảng sleep đoán mò.
-5. Gọi reload/trigger nếu ứng dụng cần, hoặc để cơ chế watch đã kiểm thử tự xử lý.
-6. Kiểm tra metric, log, readiness và request thực, rollback config đúng cách nếu phát hiện lỗi.
+1. Put configuration files in a ConfigMap, mount the **entire directory** at a dedicated path like `/etc/myapp/dynamic`.
+2. Validate contents before applying, ideally checking config schema/syntax using the app's own mechanism.
+3. Apply the ConfigMap through the approved management system.
+4. Wait for Pods to confirm seeing the new config **version/hash**, instead of sleeping an arbitrary guessed duration.
+5. Trigger reload if the app requires it, or let a tested watcher handle it.
+6. Verify metrics, logs, readiness, and live requests; roll back config properly if errors appear.
 
-Cần biết ứng dụng có parse nhiều file cùng lúc hay không, có yêu cầu cập nhật **nguyên tử ở tầng nghiệp vụ** hay không và có giữ cache/file descriptor cũ hay không.
+You must know whether the app parses multiple files together, whether it requires **business-level atomic** updates, and whether it keeps caches/old file descriptors.
 
-### 7.2 Phương án 2 — ConfigMap có phiên bản và rollout rõ ràng
+### 7.2 Option 2 — Versioned ConfigMaps and Explicit Rollouts
 
-Ví dụ tạo một ConfigMap bất biến (minh họa):
+Example creating an immutable ConfigMap (illustrative):
 
 ```yaml
 apiVersion: v1
@@ -533,7 +533,7 @@ data:
     FEATURE_LIMIT=20
 ```
 
-Trong `Deployment.spec.template.spec.volumes`, đổi:
+In `Deployment.spec.template.spec.volumes`, change:
 
 ```yaml
 volumes:
@@ -542,20 +542,20 @@ volumes:
       name: app-settings-v2
 ```
 
-Tham chiếu nằm trong **Pod template**, vì vậy Deployment thấy template đổi và thực hiện rollout mới. Pod mới được tạo với snapshot cấu hình từ ConfigMap `app-settings-v2`. Để rollback, cần giữ ConfigMap `app-settings-v1` và khôi phục **tham chiếu trong Pod template**, không chỉ gọi undo mà đã xóa mất ConfigMap cũ.
+Because the reference sits in the **Pod template**, the Deployment sees the template change and executes a new rollout. New Pods are created with a configuration snapshot from ConfigMap `app-settings-v2`. To roll back, retain ConfigMap `app-settings-v1` and restore **the reference in the Pod template**, rather than calling undo after deleting the old ConfigMap.
 
-Ưu điểm:
+Advantages:
 
-- Mỗi revision ứng dụng tham chiếu tên cấu hình rõ ràng.
-- Dễ audit image + config hash, đo được Pod đang dùng bản nào.
-- Không phụ thuộc việc ứng dụng có hot reload hoặc mount dùng `subPath`.
-- Có thể rollback đồng bộ về tổ hợp image/config cũ **nếu cả hai artifact vẫn tồn tại**.
+- Every application revision references an explicit config name.
+- Easy to audit image + config hash and measure which version a Pod runs.
+- Does not depend on whether the app supports hot reload or avoids `subPath`.
+- Can roll back atomically to the old image/config pair **if both artifacts still exist**.
 
-Đánh đổi: cần quản lý vòng đời các ConfigMap cũ, quota/số lượng tài nguyên và cơ chế không xóa cấu hình vẫn được revision active hoặc rollback window sử dụng.
+Trade-offs: requires lifecycle management for old ConfigMaps, resource quotas/counts, and safeguards against deleting configs still used by active revisions or within the rollback window.
 
-### 7.3 Phương án 3 — Hash/checksum annotation trong Pod template
+### 7.3 Option 3 — Hash/Checksum Annotation in Pod Template
 
-Một số Helm chart/GitOps pipeline tính checksum nội dung cấu hình rồi ghi vào annotation của **Pod template**:
+Some Helm charts/GitOps pipelines compute a checksum of rendered config contents and write it to a **Pod template** annotation:
 
 ```yaml
 spec:
@@ -565,39 +565,39 @@ spec:
         checksum/config: "sha256-of-rendered-config-content"
 ```
 
-Đây là **giá trị minh họa**, không phải một checksum hợp lệ; automation phải tính từ đúng nội dung manifest đã render. Khi ConfigMap đổi, checksum đổi → Pod template đổi → Deployment rollout. Điều quan trọng là annotation phải ở **`spec.template.metadata.annotations`**, không chỉ trên `Deployment.metadata.annotations`.
+This is an **illustrative value**, not a real checksum; automation must compute it from the exact rendered manifest content. When the ConfigMap changes, the checksum changes → Pod template changes → Deployment rolls out. Crucially, the annotation must be in **`spec.template.metadata.annotations`**, not merely on `Deployment.metadata.annotations`.
 
-Phương pháp này giúp cập nhật Pod ngay cả khi tên ConfigMap không đổi và app chỉ đọc cấu hình lúc start. Nhưng rollback về template cũ **không tự phục hồi nội dung ConfigMap** nếu object cùng tên đã bị sửa; do đó checksum annotation **không tương đương** versioned/immutable ConfigMap cho mục tiêu tái lập/rollback.
+This updates Pods even when the ConfigMap name stays unchanged and the app reads config only at startup. However, rolling back to an old template **does not restore the ConfigMap content** if the same-named object was modified; thus checksum annotations are **not equivalent** to versioned/immutable ConfigMaps for reproducibility/rollback.
 
-### 7.4 Nên chọn giải pháp nào?
+### 7.4 Which Solution Should You Choose?
 
-| Yêu cầu | Cách làm thường phù hợp | Lưu ý |
+| Requirement | Typically Suitable Approach | Notes |
 |---|---|---|
-| Ứng dụng hỗ trợ reload an toàn, muốn ít restart | Mount **thư mục**, theo dõi đổi file và reload có xác nhận. | Không dùng `subPath`; xử lý atomic writer, độ trễ và lỗi parse. |
-| Ứng dụng chỉ đọc lúc startup | Rollout Pod có kiểm soát khi config đổi. | Readiness, capacity, số replica, ảnh hưởng đến request đang xử lý. |
-| Chỉ muốn thay một file trong thư mục mặc định của image | `subPath` + **chấp nhận cần thay Pod**, hoặc mount ConfigMap thư mục khác và trỏ app tới đó. | Không quảng bá `subPath` như hot reload. |
-| Cần rollback tái lập theo image + config | ConfigMap **có phiên bản/immutable** và tham chiếu trong Pod template. | Lưu retention bản cũ và kiểm tra dependency ngoài Pod. |
-| Nhiều chart/repo có cơ chế tự rollout | Checksum annotation hoặc controller reloader được quản trị. | Tránh loop update và xung đột GitOps. |
-| Cấu hình nhạy cảm/credential | **Secret** và phương án quản lý bí mật phù hợp, không dùng ConfigMap. | Secret volume qua `subPath` cũng có hạn chế cập nhật tương tự. |
+| App supports safe reload, want fewer restarts | Mount **directory**, watch file changes, and reload with verification. | Do not use `subPath`; handle atomic writer, latency, and parse errors. |
+| App reads only at startup | Controlled Pod rollout when config changes. | Readiness, capacity, replica count, impact on in-flight requests. |
+| Want to replace just one file in image's default directory | `subPath` + **accept needing Pod replacement**, or mount ConfigMap to another directory and point app there. | Do not advertise `subPath` as hot reload. |
+| Need reproducible rollback by image + config | **Versioned/immutable** ConfigMap referenced in Pod template. | Retain old versions and check external dependencies outside Pods. |
+| Many charts/repos have auto-rollout mechanisms | Checksum annotation or governed reloader controller. | Avoid update loops and GitOps conflicts. |
+| Sensitive configuration/credentials | **Secret** and proper secrets management, never ConfigMap. | Secret volumes via `subPath` have the same update limitation. |
 
-## 8. Xử lý sự cố: ConfigMap đã cập nhật nhưng ứng dụng vẫn thấy bản cũ
+## 8. Troubleshooting: ConfigMap Updated Yet Application Still Sees Old Version
 
-Đi theo đường **API object → PodSpec → filesystem → process → traffic**. Không xóa hoặc restart nhiều workload khi chưa biết lỗi ở bước nào.
+Follow the path **API object → PodSpec → filesystem → process → traffic**. Do not delete or restart multiple workloads before knowing which step failed.
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| `kubectl get cm -o yaml` vẫn hiện giá trị cũ | Apply nhầm namespace/context, GitOps ghi đè, tệp manifest cũ. | Context, namespace, `metadata.resourceVersion`, source Git/release. |
-| API có `green` nhưng file trong Pod vẫn `blue` | Dùng `subPath`, kubelet chưa sync, key/path khác, Pod chưa thay, immutable/overlay đặc biệt. | Pod `volumeMounts` và `volumes`, thời gian update, đúng Pod/container và đường file. |
-| File mount thư mục chuyển `green`, app vẫn dùng `blue` | App cache lúc startup, giữ file descriptor cũ hoặc watcher không hoạt động. | Log reload, app config version, test behavior, file watcher, lệnh reload được hỗ trợ. |
-| Pod dùng env vẫn `blue` | Env inject lúc start, không live update. | `env`/`envFrom` trong PodSpec, thời điểm tạo Pod; rollout nếu cần. |
-| Sau `rollout restart` Pod vẫn `blue` | Rollout chưa tạo Pod mới, Pod không Ready, config đã bị GitOps revert, mount sai nguồn, ứng dụng có cache ngoài. | ReplicaSet/Pod age, rollout status, content CM, đường mount và log ứng dụng. |
-| Pod mới không start sau xóa/đổi key | Key bắt buộc thiếu hoặc ConfigMap tham chiếu không tồn tại. | `kubectl describe pod`, mount errors trong events, `items` và `configMapKeyRef`. |
-| Đổi CM nhưng Deployment không có revision mới | Thay đổi đối tượng ConfigMap **không làm thay Pod template**. | `kubectl rollout history`, `Deployment.spec.template`, automation reloader. |
-| File có nội dung mới nhưng watcher không báo | Atomic writer thay symlink/inode; watcher chỉ theo dõi inode cũ. | Kiểm tra loại watcher, watch thư mục/liên kết và logic reopen. |
-| ConfigMap `immutable: true` không cho sửa `data` | Dữ liệu bất biến theo API. | Tạo ConfigMap version mới, đổi Pod template ref; không cố xóa/tạo cùng tên khi Pod đang dùng. |
-| Một số Pod thấy green, Pod khác thấy blue | Kubelet trên các node đồng bộ bất đồng bộ, app reload khác thời điểm, Pod mới/cũ trộn. | So timestamp update, hash/version file và image/Pod revision theo từng Pod. |
+| `kubectl get cm -o yaml` still shows old value | Applied to wrong namespace/context, GitOps overwrite, stale manifest file. | Context, namespace, `metadata.resourceVersion`, Git/release source. |
+| API has `green` yet file in Pod is `blue` | Using `subPath`, kubelet hasn't synced yet, different key/path, Pod unreplaced, special immutable/overlay. | Pod `volumeMounts` and `volumes`, update time, exact Pod/container and file path. |
+| Directory mount file switched to `green`, app still uses `blue` | App caches at startup, holds old FD, or watcher inactive. | Reload logs, app config version, test behavior, file watcher, supported reload command. |
+| Pod using env still shows `blue` | Env injected at start, no live update. | `env`/`envFrom` in PodSpec, Pod creation time; rollout if needed. |
+| After `rollout restart` Pod still shows `blue` | Rollout hasn't created new Pod, Pod not Ready, config reverted by GitOps, wrong mount source, external app cache. | ReplicaSet/Pod age, rollout status, CM content, mount path, and app logs. |
+| New Pod fails to start after deleting/renaming key | Required key missing or referenced ConfigMap missing. | `kubectl describe pod`, mount errors in events, `items`, and `configMapKeyRef`. |
+| Edited CM yet Deployment has no new revision | Changing ConfigMap object **does not alter Pod template**. | `kubectl rollout history`, `Deployment.spec.template`, reloader automation. |
+| File has new content yet watcher didn't fire | Atomic writer swapped symlink/inode; watcher only watches old inode. | Check watcher type, watch directory/link, and reopen logic. |
+| `immutable: true` ConfigMap rejects `data` edits | Data is immutable in API. | Create new version ConfigMap, update Pod template ref; avoid delete/recreate same name while Pods use it. |
+| Some Pods see green, others see blue | Node kubelets sync asynchronously, apps reload at different times, old/new Pods mixed. | Compare update timestamps, file hash/version, and image/Pod revision per Pod. |
 
-### 8.1 Các lệnh quan sát hữu ích
+### 8.1 Useful Observation Commands
 
 ```bash
 kubectl config current-context
@@ -609,89 +609,89 @@ kubectl get events -n config-lab --sort-by=.metadata.creationTimestamp
 kubectl rollout history deployment/cm-subpath-reader -n config-lab
 ```
 
-Chọn đúng tên Pod/container rồi xem mount được khai báo và nội dung runtime. Đừng suy luận chỉ từ `kubectl get configmap`: nó phản ánh dữ liệu trên API **tại thời điểm đọc**, không xác nhận app đã nạp.
+Select the right Pod/container and inspect declared mounts and runtime contents. Do not infer from `kubectl get configmap` alone: it reflects API data **at read time**, not whether the app loaded it.
 
-### 8.2 Khi nào dùng `kubectl rollout restart`?
+### 8.2 When to Use `kubectl rollout restart`?
 
-Nên dùng khi:
+Use when:
 
-- Tác vụ là **khởi tạo lại Pod từ cấu hình hiện tại**.
-- Đã xác nhận đúng namespace/context và biết controller sở hữu workload.
-- Ứng dụng không hot reload hoặc `subPath`/env đang giữ cấu hình cũ.
-- Có đủ capacity/replica và readiness/graceful shutdown phù hợp.
+- The task is **reinitializing Pods from current configuration**.
+- You confirmed the right namespace/context and workload-owning controller.
+- The app lacks hot reload or `subPath`/env holds stale config.
+- Sufficient capacity/replicas, readiness, and graceful shutdown are in place.
 
-Không nên lạm dụng khi:
+Avoid overusing when:
 
-- Bạn chưa xác nhận ConfigMap hiện tại có **đúng nội dung**.
-- Nguyên nhân thực là API/Service/DB/outage bên ngoài.
-- ConfigMap chứa cấu hình lỗi; restart sẽ khiến **tất cả Pod mới nhận lỗi**, có thể làm nặng sự cố.
-- Hệ thống do GitOps/Helm quản lý nhưng nguồn khai báo chưa được cập nhật.
-- Bạn chỉ muốn “reload” một app cần giữ session/kết nối lâu sống trong khi hot reload chính thức đã được hỗ trợ.
+- You have not verified the current ConfigMap holds the **right contents**.
+- The real cause is an external API/Service/DB/outage.
+- The ConfigMap holds broken configuration; restarting will make **all new Pods fail**, potentially worsening the outage.
+- The system is managed by GitOps/Helm and the declared source hasn't been updated yet.
+- You merely want to "reload" an app holding long-lived sessions/connections when official hot reload is already supported.
 
-### 8.3 Đừng nhầm với Secret, PV hay file được ứng dụng tự ghi
+### 8.3 Do Not Confuse with Secrets, PVs, or App-Written Files
 
-ConfigMap là dữ liệu cấu hình thông qua Kubernetes API. Nó **không** là filesystem dùng để ứng dụng ghi dữ liệu bền vững. Volume ConfigMap thường được mount read-only; ứng dụng không nên ghi đè trực tiếp lên file đó để lưu state. Nếu cần file runtime ghi được, dùng volume thích hợp như `emptyDir` hoặc PVC, và thiết kế cơ chế copy/reload theo yêu cầu.
+ConfigMap is configuration data served via the Kubernetes API. It is **not** a filesystem for applications to write persistent data. ConfigMap volumes are typically mounted read-only; applications should not overwrite those files directly to store state. If writable runtime files are needed, use an appropriate volume like `emptyDir` or PVC, and design copy/reload mechanics as required.
 
-Secret có cách mount/env gần giống ConfigMap nhưng có chính sách bảo mật/khả năng mã hóa tùy cluster; **Secret cũng không tự trở thành hot-reload nếu dùng `subPath`**. Không đưa mật khẩu, token, key riêng vào ConfigMap; quản lý Secret, RBAC, audit và quyền file đúng yêu cầu.
+Secrets have similar mount/env syntax to ConfigMaps yet carry security policies/encryption options depending on the cluster; **Secrets also do not magically hot-reload if mounted with `subPath`**. Never put passwords, tokens, or private keys into ConfigMaps; handle Secrets, RBAC, auditing, and file permissions properly.
 
-## 9. Tình huống thực tế và lựa chọn kỹ thuật
+## 9. Real-World Scenarios and Engineering Choices
 
-### Tình huống A — Nginx cần cấu hình mới trong lúc chạy
+### Scenario A — NGINX Needs New Configuration While Running
 
-Một proxy Nginx đọc file cấu hình lúc startup, file được mount qua **thư mục ConfigMap**. Kubelet đã cập nhật file nhưng Nginx vẫn phục vụ theo routing cũ.
+An NGINX proxy reads its configuration file at startup, mounted via a **ConfigMap directory**. Kubelet has updated the file yet NGINX continues serving old routing.
 
-**Cách xử lý:** kiểm tra nội dung file có mới, validate cú pháp Nginx, dùng cơ chế reload Nginx **được hỗ trợ và được phê duyệt** hoặc rollout Pod. Kubernetes **không tự gọi `nginx -s reload`** sau thay đổi ConfigMap. Không chỉ thay `containerPort` hoặc sửa Service nếu lỗi do process chưa reload.
+**How to handle:** verify the file content is new, validate NGINX syntax, use a **supported and approved** NGINX reload mechanism or roll out Pods. Kubernetes **does not automatically run `nginx -s reload`** after a ConfigMap change. Do not merely edit `containerPort` or modify the Service if the issue is an un-reloaded process.
 
-### Tình huống B — Gắn một file bằng `subPath`
+### Scenario B — Mounting One File with `subPath`
 
-Một ứng dụng cần giữ nhiều file mặc định trong `/etc/app` nên mount `app.conf` qua `subPath`. ConfigMap đổi từ `blue` sang `green` nhưng ngay cả lệnh reload ứng dụng cũng vẫn đọc `blue`.
+An application must keep several default files in `/etc/app`, so it mounts `app.conf` via `subPath`. The ConfigMap changes from `blue` to `green`, yet even triggering an application reload command still reads `blue`.
 
-**Giải thích:** reload tiến trình vẫn đọc **bind mount cũ**. Muốn thay mà không đổi thiết kế, cần **tạo Pod mới**. Nếu muốn hot reload, thiết kế lại mount thư mục riêng thay cho subPath, đồng thời bảo đảm ứng dụng đọc lại file thực sự.
+**Explanation:** reloading the process still reads the **old bind mount**. To pick up changes without redesigning, you must **create a new Pod**. If hot reload is desired, redesign to mount a dedicated directory instead of `subPath`, and ensure the application genuinely re-reads the file.
 
-### Tình huống C — Chạy `rollout undo` nhưng config không quay về
+### Scenario C — Running `rollout undo` Yet Config Does Not Revert
 
-Deployment đổi image và ConfigMap cùng tên cũng được sửa. Khi `kubectl rollout undo deployment/...`, Pod template trở lại nhưng các Pod mới vẫn mount **ConfigMap đã sửa**.
+A Deployment changed its image and a same-named ConfigMap was also edited. When running `kubectl rollout undo deployment/...`, the Pod template reverts yet new Pods still mount the **edited ConfigMap**.
 
-**Giải thích:** Deployment revision **không lưu phiên bản nội dung ConfigMap riêng**. Với yêu cầu rollback có thể tái lập, dùng ConfigMap có phiên bản và thay tham chiếu trong Pod template, hoặc quản lý rollback của ConfigMap bằng nguồn cấu hình riêng.
+**Explanation:** Deployment revisions **do not snapshot mutable ConfigMap contents separately**. For reproducible rollbacks, use versioned ConfigMaps and swap references in the Pod template, or manage ConfigMap rollback via a separate configuration source.
 
-### Tình huống D — Nhiều Pod có config không đồng nhất
+### Scenario D — Multiple Pods Having Inconsistent Config
 
-Ứng dụng có năm Pod trên nhiều node; một số đã thấy config mới, một số chưa. Ngay sau apply, hệ thống được yêu cầu chứng minh mọi replica đã áp dụng chính sách mới.
+An application has five Pods across multiple nodes; some see the new config, others do not yet. Immediately after apply, the system is asked to prove all replicas enforce the new policy.
 
-**Lựa chọn:** không cam kết đồng nhất tức thời bằng ConfigMap projected volume thông thường. Dùng cơ chế công bố phiên bản cấu hình, kiểm tra từng Pod đã reload và chỉ chuyển lưu lượng khi tất cả đạt yêu cầu; hoặc versioned ConfigMap + rollout có kiểm thử, cân nhắc dịch vụ cấu hình động chuyên dụng nếu cần đồng bộ mạnh hơn.
+**Choice:** do not promise instantaneous uniformity with standard ConfigMap projected volumes. Use a mechanism that publishes the loaded config version, verify every Pod has reloaded before shifting traffic, or use versioned ConfigMaps + tested rollouts; consider a dedicated dynamic configuration service if stronger synchronization is needed.
 
-### Tình huống E — Cấu hình dùng `envFrom`
+### Scenario E — Configuration Using `envFrom`
 
-Một service đọc `FEATURE_MODE` từ biến môi trường ngay khi khởi động. ConfigMap thay đổi nhưng tiến trình không nhận giá trị mới.
+A service reads `FEATURE_MODE` from environment variables at startup. The ConfigMap changes yet the process does not receive the new value.
 
-**Giải thích:** môi trường tiến trình được tạo lúc container start. Cần Pod mới hoặc thiết kế lại thành nguồn cấu hình có thể reload; cập nhật ConfigMap không tự thay môi trường tiến trình.
+**Explanation:** the process environment is created at container start. You need a new Pod or a redesign toward a reloadable configuration source; updating a ConfigMap does not mutate process environments.
 
-## 10. Bài tập thực hành và câu hỏi ôn tập
+## 10. Practice Exercises and Review Questions
 
-**Bối cảnh:** một nhóm triển khai hai workload trên cùng cluster lab. Yêu cầu phải thay `MODE=blue` thành `MODE=green` mà không đưa dữ liệu bí mật vào ConfigMap.
+**Context:** a team deploys two workloads on the same lab cluster. The requirement is to change `MODE=blue` to `MODE=green` without putting secret data in a ConfigMap.
 
-1. Tạo `config-lab` trên cluster lab nếu được phép, triển khai `config-lab.yaml`, đọc log của cả `cm-directory-reader` và `cm-subpath-reader`.
-2. Áp dụng riêng `configmap-updated.yaml`. Dự đoán đường file nào sẽ đổi sau khi kubelet đồng bộ, đường nào vẫn giữ giá trị cũ.
-3. So sánh “process đọc file mỗi 15 giây” trong ví dụ với “process chỉ nạp config lúc startup”. Vì sao kết quả sử dụng cấu hình có thể khác dù mount thư mục đã cập nhật?
-4. Rollout restart **chỉ** Deployment `cm-subpath-reader`. Xác minh Pod được thay thế và file ở mount subPath của Pod mới có thể chứa bản `green`.
-5. Mô tả thay đổi cần làm nếu muốn phiên bản cấu hình có thể rollback rõ ràng và không phụ thuộc vào thay đổi cùng tên của ConfigMap.
-6. Nếu chính sách rollout không cho phép Pod restart, bạn sẽ thiết kế lại đường mount và API reload của ứng dụng như thế nào?
-7. Nếu ConfigMap cập nhật lúc 10:00 nhưng tới 10:00:05 một Pod vẫn đọc file cũ, điều này có chứng minh kubelet lỗi không? Cần kiểm tra những mốc nào?
-8. Giải thích tại sao file watcher chỉ theo dõi inode cũ có thể không nhận thay đổi của projected volume.
-9. Vì sao `ConfigMap.immutable: true` không nên được chỉnh trực tiếp thành dữ liệu mới bằng mọi giá?
-10. Phân biệt nhu cầu cập nhật nội dung một `Secret` với cấu hình không nhạy cảm trong ConfigMap.
+1. Create `config-lab` on an authorized lab cluster, deploy `config-lab.yaml`, and read logs from both `cm-directory-reader` and `cm-subpath-reader`.
+2. Apply `configmap-updated.yaml` separately. Predict which file path will change after kubelet syncs and which will keep the old value.
+3. Compare "process reading file every 15 seconds" in the example with "process loading config only at startup." Why can effective configuration results differ even after the directory mount updates?
+4. Run `rollout restart` on **only** Deployment `cm-subpath-reader`. Verify the Pod is replaced and the file at the new Pod's `subPath` mount contains `green`.
+5. Describe the changes needed if configuration versions must be cleanly rollbackable without depending on mutating the same-named ConfigMap.
+6. If rollout policy prohibits Pod restarts, how would you redesign the mount path and the application's reload API?
+7. If a ConfigMap updates at 10:00 yet at 10:00:05 a Pod still reads the old file, does that prove kubelet is broken? Which timestamps should be inspected?
+8. Explain why a file watcher tracking only the old inode may miss projected volume changes.
+9. Why shouldn't an `immutable: true` ConfigMap be forced into holding new data in place?
+10. Distinguish updating the contents of a `Secret` from non-sensitive configuration in a ConfigMap.
 
-**Gợi ý đáp án:** (1–2) Directory mount cập nhật bất đồng bộ; subPath mount hiện hữu giữ bản cũ. (3) Kubelet đổi file không tự đổi cấu hình đã parse trong RAM. (4) Pod mới thiết lập mount mới từ dữ liệu hiện tại. (5) ConfigMap versioned/immutable + tham chiếu trong Pod template và retention bản cũ. (6) Mount thư mục riêng, app hỗ trợ reread/reload/watch và báo phiên bản hiệu lực. (7) Không, kubelet có độ trễ sync/cache; so API update, file update và app-effective time. (8) Atomic writer thay symlink/inode, watcher file cũ không nhất thiết thấy sự kiện mong muốn. (9) Cờ bất biến ngăn sửa dữ liệu, nên dùng object mới và rollout. (10) Secret cần quyền và xử lý dữ liệu nhạy cảm; cả Secret/ConfigMap dùng subPath đều không live update.
+**Suggested answers:** (1–2) Directory mount updates asynchronously; existing `subPath` mount keeps old version. (3) Kubelet changing a file does not alter parsed configuration in RAM. (4) New Pod creates a fresh mount from current data. (5) Versioned/immutable ConfigMaps + Pod template references and old-version retention. (6) Mount a dedicated directory, app supports re-read/reload/watch and reports effective version. (7) No, kubelet has sync/cache latency; compare API update, file update, and app-effective timestamps. (8) Atomic writer swaps symlinks/inodes; watchers on the old file don't necessarily receive expected events. (9) The immutable flag blocks data edits; use a new object and rollout. (10) Secrets require permissions and sensitive-data handling; both Secrets and ConfigMaps using `subPath` do not live-update.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — cách dùng ConfigMap, cập nhật ConfigMap và giới hạn `subPath`.
-- [Kubernetes: Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) — mount ConfigMap, `subPath`, env và cập nhật cấu hình.
-- [Kubernetes: Volumes](https://kubernetes.io/docs/concepts/storage/volumes/) — ngữ nghĩa projected volume, `subPath` và giới hạn khi cập nhật.
-- [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — quản lý dữ liệu nhạy cảm và cách dùng Secret volume.
-- [Kubernetes: Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — rollout/restart và Pod template revision.
-- [Kubernetes: Kubelet Configuration](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/) — các tham số đồng bộ và chiến lược phát hiện thay đổi ConfigMap/Secret.
+- [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) — ConfigMap usage, updating ConfigMaps, and `subPath` limits.
+- [Kubernetes: Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/) — Mounting ConfigMaps, `subPath`, env, and updating configuration.
+- [Kubernetes: Volumes](https://kubernetes.io/docs/concepts/storage/volumes/) — Projected volume semantics, `subPath`, and update limits.
+- [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) — Managing sensitive data and using Secret volumes.
+- [Kubernetes: Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rollout/restart and Pod template revisions.
+- [Kubernetes: Kubelet Configuration](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/) — Sync parameters and ConfigMap/Secret change detection strategies.
 
-## Kết luận
+## Conclusion
 
-Khi cập nhật ConfigMap, hãy phân biệt **API object đã đổi**, **file trong container đã đổi** và **ứng dụng đã tải lại cấu hình**. Với ConfigMap mount **cả thư mục**, kubelet có thể cập nhật file **sau độ trễ** nhưng ứng dụng vẫn cần đọc lại hoặc reload. Với **`subPath`**, bind mount hiện hữu **không nhận cập nhật live**, vì vậy một lần reload tiến trình chưa đủ; thường phải **tạo Pod mới**. Biến môi trường cũng chỉ nhận giá trị tại thời điểm tạo container. Để vận hành an toàn, hãy chọn chiến lược hot reload, rollout restart hoặc ConfigMap versioned/immutable theo khả năng ứng dụng; kiểm chứng từng bước bằng trạng thái file, phiên bản cấu hình hiệu lực, readiness và traffic thật thay vì chỉ dựa vào kết quả `kubectl apply`.
+When updating a ConfigMap, distinguish **the API object changed**, **the file inside the container changed**, and **the application reloaded configuration**. For ConfigMaps mounted **as an entire directory**, kubelet updates files **after a delay**, yet the application still needs to re-read or reload. With **`subPath`**, existing bind mounts **do not receive live updates**, so a process reload alone is insufficient; normally you must **create a new Pod**. Environment variables likewise only capture values at container creation. For safe operations, choose hot reload, rollout restart, or versioned/immutable ConfigMaps based on application capabilities; verify step by step via file state, effective config version, readiness, and real traffic rather than relying solely on `kubectl apply` output.

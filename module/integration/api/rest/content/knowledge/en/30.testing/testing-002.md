@@ -1,21 +1,21 @@
-# MockMvc cho Spring MVC và WebTestClient cho reactive API
+# MockMvc for Spring MVC and WebTestClient for Reactive APIs
 
-## 1. Kiểm thử HTTP contract, không chỉ gọi phương thức Java
+## 1. Testing the HTTP Contract, Not Just Calling Java Methods
 
-Một REST API có thể trả đúng đối tượng khi gọi service trực tiếp nhưng vẫn sai ở biên HTTP: GET sai URI, POST không kích hoạt Bean Validation, status 200 thay vì 201, thiếu Location, Content-Type không đúng, header cache bị mất, hoặc filter bảo mật để lộ đơn của tenant khác.
+A REST API can return the right object when calling a service directly and still fail at the HTTP boundary: GET on the wrong URI, POST failing to trigger Bean Validation, status 200 instead of 201, missing Location, wrong Content-Type, dropped cache headers, or security filters exposing another tenant's orders.
 
-Trong module **INTEGRATION_API_REST**, người học phải kiểm tra sự kết hợp của resource/URI, phương thức, mã trạng thái HTTP, phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền và cách xử lý lỗi. Với Java/Spring, hai công cụ quan trọng là:
+In the **INTEGRATION_API_REST** module, learners must test the combination of resources/URIs, methods, HTTP status codes, pagination, caching, idempotency, OpenAPI, authentication, authorization, and error handling. For Java/Spring, two key tools are:
 
-- **MockMvc**: mô phỏng HTTP request qua **Spring MVC DispatcherServlet** trong Servlet stack, không cần khởi động cổng mạng.
-- **WebTestClient**: HTTP-style test client, đặc biệt hữu ích cho **Spring WebFlux** và các response **Mono/Flux**, có thể bind trực tiếp vào WebFlux application hoặc gọi server thật bằng HTTP.
+- **MockMvc**: simulates HTTP requests through the **Spring MVC DispatcherServlet** in the Servlet stack without opening a network port.
+- **WebTestClient**: an HTTP-style test client, especially useful for **Spring WebFlux** and **Mono/Flux** responses, able to bind directly to a WebFlux application or call a real server over HTTP.
 
-**Đừng đồng nhất tên test client với loại ứng dụng:** WebTestClient còn có khả năng kiểm thử Spring MVC qua adapter như **MockMvcWebTestClient** trong Spring Test. Khác biệt cốt lõi của bài này là **MVC xử lý Servlet request** còn **WebFlux sử dụng reactive request-processing**, mỗi stack cần kiểm tra đúng filter, validation, error handling và asynchronous behavior của mình.
+**Do not equate the test client name with the application type:** WebTestClient can also test Spring MVC via adapters such as **MockMvcWebTestClient** in Spring Test. The core distinction in this lesson is that **MVC processes Servlet requests** while **WebFlux uses reactive request processing**; each stack must have its own filters, validation, error handling, and asynchronous behavior tested properly.
 
-> **Tiêu chí hoàn thành:** Một test HTTP phải có *request được khai báo rõ*, *kết quả HTTP quan sát được*, *negative cases* và *bất biến nghiệp vụ/bảo mật được kiểm tra tại tầng phù hợp*. Một test trả 200 chưa đủ để kết luận endpoint an toàn hay hợp đồng API đúng.
+> **Completion criterion:** An HTTP test must have an *explicitly declared request*, *observable HTTP outcomes*, *negative cases*, and *business/security invariants verified at the appropriate layer*. A test returning 200 is not enough to conclude an endpoint is safe or its API contract is valid.
 
-### 1.1. Ví dụ hợp đồng dùng xuyên suốt
+### 1.1. Running Contract Example
 
-Ứng dụng OmniOrder có hai endpoint riêng tư:
+The OmniOrder application exposes two private endpoints:
 
 ~~~http
 GET /api/orders/ord-17 HTTP/1.1
@@ -24,7 +24,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Khi người gọi được phép xem đơn:
+When the caller is permitted to view the order:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -35,7 +35,7 @@ Cache-Control: no-store
 {"id":"ord-17","status":"CONFIRMED","totalAmount":350000}
 ~~~
 
-Với POST tạo đơn:
+For POST order creation:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -46,40 +46,40 @@ Idempotency-Key: checkout-17
 {"customerId":"cus-17","items":[{"sku":"BOOK-01","quantity":2}]}
 ~~~
 
-Một kết quả thành công được thiết kế là **201 Created + Location**; body chứa ID, trạng thái và tổng tiền do server tính. Nếu DTO sai, trả **400**; ID không có hoặc bị che theo quyền, trả **404**; thiếu token **401**; thiếu scope **403**; cùng idempotency key với payload khác **409**. Những quy tắc này là **hợp đồng của API mẫu**, cần nhất quán giữa tài liệu, code và test.
+A successful outcome is designed as **201 Created + Location**; the body contains the ID, status, and server-calculated total amount. If the DTO is invalid, return **400**; if the ID is missing or hidden by authorization, return **404**; missing token **401**; missing scope **403**; same idempotency key with a different payload **409**. These rules form the **contract of the sample API**, and must stay consistent across documentation, code, and tests.
 
-## 2. Chọn tầng kiểm thử trước khi chọn annotation
+## 2. Choose the Test Layer Before Choosing Annotations
 
-| Tầng | Công cụ/cách chạy | Chứng minh được | Chưa chứng minh |
+| Layer | Tool / Runner | Proves | Does Not Prove |
 |---|---|---|---|
-| **Unit test** | JUnit, Mockito, StepVerifier | Logic domain, mapper, reactive signals | URL mapping, JSON codec, HTTP filters |
-| **MVC slice** | @WebMvcTest + MockMvc | Mapping, validation, advice, JSON, filter được nạp | Repository/DB/gateway thật |
-| **MVC application** | @SpringBootTest + @AutoConfigureMockMvc | Spring context và Servlet filter chain được cấu hình | TCP/TLS/proxy/cổng mạng thật |
-| **WebFlux slice** | @WebFluxTest + WebTestClient | Reactive controller, codecs, advice, WebFilter đã nạp | Hạ tầng/DB/downstream thật |
-| **WebFlux server** | @SpringBootTest(RANDOM_PORT) + WebTestClient.bindToServer | HTTP qua cổng server, serialization/response commit | CDN, WAF, gateway nếu không đi qua chúng |
-| **End-to-end** | Client HTTP/browser qua tuyến triển khai | Routing, gateway, security, CORS, response thực | Mọi race/failure nếu không fault inject |
+| **Unit test** | JUnit, Mockito, StepVerifier | Domain logic, mappers, reactive signals | URL mapping, JSON codecs, HTTP filters |
+| **MVC slice** | @WebMvcTest + MockMvc | Mapping, validation, advice, JSON, loaded filters | Real repository/DB/gateway |
+| **MVC application** | @SpringBootTest + @AutoConfigureMockMvc | Spring context and Servlet filter chain configuration | Real TCP/TLS/proxy/network port |
+| **WebFlux slice** | @WebFluxTest + WebTestClient | Reactive controllers, codecs, advice, loaded WebFilters | Real infrastructure/DB/downstream |
+| **WebFlux server** | @SpringBootTest(RANDOM_PORT) + WebTestClient.bindToServer | HTTP over server port, serialization/response commit | CDN, WAF, gateway if bypassed |
+| **End-to-end** | HTTP/browser client via deployment path | Routing, gateway, security, CORS, live responses | All races/failures without fault injection |
 
-**Slice test nhanh nhưng có chủ đích thiếu bean.** Chúng dễ kiểm lỗi controller nhưng không thể thay thế test transaction, uniqueness, tenant SQL predicate hoặc idempotency dưới đồng thời. Nếu cần xác thực JWT thật, phải có kiểm thử cấu hình decoder/issuer/audience, không chỉ tạo principal giả.
+**Slice tests are fast but intentionally omit beans.** They catch controller bugs easily but cannot replace tests for transactions, uniqueness, tenant SQL predicates, or idempotency under concurrency. If real JWT authentication needs verification, you must test decoder/issuer/audience configuration rather than merely creating synthetic principals.
 
-### 2.1. Những trạng thái cần assert
+### 2.1. Statuses to Assert
 
-| Kết quả | Test nên nhìn vào |
+| Outcome | What Tests Should Inspect |
 |---|---|
-| **200 OK** | JSON fields/types, Content-Type, cache/ETag khi được công bố |
-| **201 Created** | Status, Location, body, chỉ một business effect |
-| **204 No Content** | Body rỗng; không tự suy đoán body null |
-| **400 Bad Request** | DTO/JSON sai, Problem Details, không gọi service |
-| **401/403** | Authentication/scope; không lộ resource hoặc token |
-| **404 Not Found** | Không có hoặc không được phép thấy theo policy |
-| **409/412** | Xung đột/idempotency, optimistic version/If-Match |
-| **429/503** | Retry-After và retry policy khi API công bố |
-| **304 Not Modified** | ETag match sau khi đã kiểm quyền, không có body |
+| **200 OK** | JSON fields/types, Content-Type, cache/ETag when published |
+| **201 Created** | Status, Location, body, single business effect only |
+| **204 No Content** | Empty body; do not assume a null body |
+| **400 Bad Request** | Invalid DTO/JSON, Problem Details, service not invoked |
+| **401/403** | Authentication/scope; do not leak resources or tokens |
+| **404 Not Found** | Missing or hidden by policy |
+| **409/412** | Conflict/idempotency, optimistic version/If-Match |
+| **429/503** | Retry-After and retry policy when advertised by API |
+| **304 Not Modified** | ETag match after authorization check, no body |
 
-Không assert toàn bộ error detail được dịch hoặc message của thư viện làm giao diện máy đọc; ưu tiên **status, type/code ổn định và invalid field paths**.
+Do not assert full translated error details or library messages as machine-readable interfaces; prefer **status, stable type/code, and invalid field paths**.
 
-## 3. DTO và service contract dùng cho ví dụ
+## 3. DTO and Service Contract Used in Examples
 
-Để các đoạn mã dễ đối chiếu, dùng DTO Java record với Jakarta Bean Validation:
+To make code snippets easy to compare, we use Java record DTOs with Jakarta Bean Validation:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -103,13 +103,13 @@ class OrderNotVisible extends RuntimeException {}
 class OrderConflict extends RuntimeException {}
 ~~~
 
-Các đoạn mã trong bài là **fragments đặt trong những ứng dụng/test classes tách biệt**, không ghép tất cả controller có cùng URI vào một Spring context. Với mã Java thật, phải bố trí top-level classes/visibility/imports đúng và cấu hình persistence/security. **Integer + @NotNull** giúp phát hiện quantity bị bỏ trống; **@Valid trên phần tử List** kích hoạt kiểm ràng buộc lồng nhau.
+Code snippets in this lesson are **fragments placed in separate applications/test classes**—do not combine all controllers sharing the same URI into one Spring context. In real Java code, place top-level classes, visibility, and imports properly and configure persistence/security. **Integer + @NotNull** helps detect omitted quantity fields; **@Valid on List elements** activates nested constraint validation.
 
-Ở các ví dụ, tenant ID được lấy từ **principal JWT đã xác minh** của security stack, không từ request body/header tùy tiện. Repository/service phải giới hạn theo tenant/owner; MockMvc và WebTestClient chỉ chứng minh điều đó nếu fixture thực sự chứa nhiều tenant hoặc mock expectation phù hợp.
+In the examples, tenant ID is extracted from the security stack's **verified JWT principal**, never from arbitrary request bodies or headers. Repositories/services must scope by tenant/owner; MockMvc and WebTestClient only prove this if fixtures actually include multiple tenants or matching mock expectations.
 
-## 4. MockMvc: kiểm Spring MVC request tới response
+## 4. MockMvc: Testing Spring MVC Requests to Responses
 
-### 4.1. Controller MVC mẫu
+### 4.1. Sample MVC Controller
 
 ~~~java
 import java.net.URI;
@@ -142,7 +142,7 @@ class OrdersMvcController {
         OrderView view = orders.findVisible(id, requiredTenant(jwt))
             .orElseThrow(OrderNotVisible::new);
         return ResponseEntity.ok()
-            .eTag("\"order-v3\"") // Chỉ minh họa; ETag thật theo version
+            .eTag("\"order-v3\"") // Illustrative only; real ETag derives from version
             .cacheControl(CacheControl.noStore())
             .body(view);
     }
@@ -170,9 +170,9 @@ class OrdersMvcController {
 }
 ~~~
 
-Controller chỉ minh họa **HTTP boundary**: ETag phải lấy từ version/representation thật; **@Valid không bảo vệ quyền owner**; service phải triển khai idempotency bền vững. Cặp ETag + **Cache-Control: no-store** trong ví dụ chỉ để minh họa việc assert headers: no-store không phù hợp nếu muốn browser tự lưu bản thể để revalidate. Khi thiết kế cache có điều kiện thật, cân nhắc **private, no-cache** cùng ETag/If-None-Match, kiểm quyền trước khi trả 304 và bảo đảm cache không chia sẻ sai tenant. Khi chưa có JWT resource-server configuration, @AuthenticationPrincipal không tự xác minh token; lỗi thiếu tenant phải được xử lý như lỗi authorization, không leak claim details.
+The controller only illustrates the **HTTP boundary**: ETag must come from the real version/representation; **@Valid does not protect resource ownership**; the service must implement durable idempotency. The ETag + **Cache-Control: no-store** pair in the example is purely to illustrate header assertions: no-store is unsuitable if browsers are meant to store representations for revalidation. When designing real conditional caching, consider **private, no-cache** alongside ETag/If-None-Match, check authorization before returning 304, and ensure caches are never shared across tenants. Without a JWT resource-server configuration, @AuthenticationPrincipal does not verify tokens by itself; missing-tenant errors must be handled as authorization failures without leaking claim details.
 
-### 4.2. Xử lý lỗi bằng Problem Details
+### 4.2. Handling Errors with Problem Details
 
 ~~~java
 import java.net.URI;
@@ -211,31 +211,31 @@ class MvcOrdersAdvice {
 }
 ~~~
 
-**invalidParams** là extension do API mẫu định nghĩa; ví dụ lưu **đường dẫn field**, không serialise rejectedValue có thể chứa PII. Lỗi JSON không parse được có thể là **HttpMessageNotReadableException** với 400; cần handler/test riêng nếu contract đòi mã MALFORMED_JSON. Security filter có thể phát 401/403 **ngoài controller advice**; chúng cần cấu hình và kiểm tra riêng.
+**invalidParams** is an extension defined by the sample API; the example stores **field paths**, avoiding serializing rejectedValue which might contain PII. Unparseable JSON errors may throw **HttpMessageNotReadableException** with 400; add a dedicated handler/test if the contract requires a MALFORMED_JSON code. Security filters can emit 401/403 **outside controller advice**; they require separate configuration and testing.
 
-### 4.3. Cấu hình test Spring MVC
+### 4.3. Spring MVC Test Configuration
 
-Hai đường thử phổ biến:
+Two common approaches:
 
 ~~~java
-// Nhanh, tập trung controller/MVC. Nạp advice và security có chủ đích:
+// Fast, focused on controller/MVC. Intentionally loads advice and security:
 @WebMvcTest(OrdersMvcController.class)
 @Import({MvcOrdersAdvice.class, ApiSecurityConfig.class})
-class OrdersMvcSliceTest { /* @Autowired MockMvc, service mock... */ }
+class OrdersMvcSliceTest { /* @Autowired MockMvc, mocked service... */ }
 
-// Context ứng dụng rộng hơn; dùng filter chain thực của Spring:
+// Broader application context; uses Spring's real filter chain:
 @SpringBootTest
 @AutoConfigureMockMvc
 class OrdersMvcApplicationTest { /* @Autowired MockMvc... */ }
 ~~~
 
-Ví dụ **ApiSecurityConfig** là cấu hình của project, phải thực thi JWT validation và scope. Trong slice test, bean **JwtDecoder** có thể cần mock hoặc cấu hình thêm nếu SecurityFilterChain đòi nó. Với Spring Framework **6.2+ / Spring Boot 3.4+**, dùng **@MockitoBean** trong test để override dependency; dự án Boot cũ có thể dùng @MockBean với lưu ý API/khả năng hỗ trợ theo phiên bản. Không tự thêm dependencies hoặc thay đổi project vì bài học này.
+Here **ApiSecurityConfig** is the project's configuration enforcing JWT validation and scopes. In slice tests, a **JwtDecoder** bean may need mocking or explicit configuration if SecurityFilterChain requires it. With Spring Framework **6.2+ / Spring Boot 3.4+**, use **@MockitoBean** in tests to override dependencies; older Boot projects can use @MockBean depending on version capabilities/support. Do not add extra dependencies or alter the project solely for this lesson.
 
-MockMvc cũng hỗ trợ hai cách tạo thủ công: **MockMvcBuilders.standaloneSetup(controller)** và **webAppContextSetup(context)**. Standalone setup không tự có tất cả filter/advice/mapping của production: phải đăng ký chúng có chủ đích; nó phù hợp test controller nhanh, **không phù hợp để kết luận Spring Security đang bảo vệ endpoint** chỉ từ kết quả 200.
+MockMvc also supports two manual builders: **MockMvcBuilders.standaloneSetup(controller)** and **webAppContextSetup(context)**. Standalone setup does not automatically include all production filters/advice/mappings: you must register them explicitly; it suits quick controller tests, **not concluding Spring Security protects an endpoint** merely from a 200 result.
 
-### 4.4. Kiểm GET 200, JSON, header và tenant
+### 4.4. Testing GET 200, JSON, Headers, and Tenant
 
-Fragment trong test class có MockMvc và Mockito:
+Fragment inside a test class with MockMvc and Mockito:
 
 ~~~java
 @Autowired MockMvc mvc;
@@ -264,9 +264,9 @@ void readsVisibleOrder() throws Exception {
 }
 ~~~
 
-Imports cần có từ JUnit 5, MockMvcRequestBuilders/ResultMatchers, Mockito BDD/verify, Spring Security Test và Spring HTTP. **jwt() tạo principal giả cho HTTP security tests**; nó không kiểm chữ ký, issuer, audience, expiration hoặc public key của token thật. Những kiểm thử đó cần **JwtDecoder thật hoặc integration test** phù hợp.
+Required imports come from JUnit 5, MockMvcRequestBuilders/ResultMatchers, Mockito BDD/verify, Spring Security Test, and Spring HTTP. **jwt() creates a synthetic principal for HTTP security tests**; it does not check signature, issuer, audience, expiration, or public keys of a real token. Those checks require a **real JwtDecoder or integration tests**.
 
-### 4.5. Kiểm POST 201 và invalid DTO không chạy nghiệp vụ
+### 4.5. Testing POST 201 and Ensuring Invalid DTOs Bypass Business Logic
 
 ~~~java
 @Test
@@ -315,11 +315,11 @@ void rejectsInvalidNestedQuantity() throws Exception {
 }
 ~~~
 
-Trong REST API với **cookie/session authentication**, POST có thể cần **.with(csrf())** theo Spring Security Test; với API bearer-only stateless, quyết định tắt CSRF phụ thuộc cấu hình bảo mật thật. Không thêm csrf() chỉ để ép test xanh khi production đang có lỗ hổng hoặc vô hiệu CSRF vô điều kiện cho mọi ứng dụng browser.
+In REST APIs using **cookie/session authentication**, POST requests may need **.with(csrf())** per Spring Security Test; for stateless bearer-only APIs, whether CSRF is disabled depends on the real security configuration. Do not add csrf() just to force a test green while production remains vulnerable, nor disable CSRF unconditionally for browser-based apps.
 
-Lưu ý: test **201 + Location** chưa chứng minh idempotency. Phải gửi cùng key/payload hai lần qua **database-backed integration test** và assert chỉ có một order; key trùng payload khác phải trả conflict đúng hợp đồng.
+Note: a **201 + Location** test does not prove idempotency. You must send the same key/payload twice in a **database-backed integration test** and assert only one order exists; reusing the same key with a different payload must return a conflict per contract.
 
-### 4.6. Kiểm 401, 403, 404 và không lộ dữ liệu
+### 4.6. Testing 401, 403, 404, and Preventing Data Leaks
 
 ~~~java
 @Test
@@ -350,11 +350,11 @@ void hidesOrderOutsideTenant() throws Exception {
 }
 ~~~
 
-**Giới hạn của mock:** trả Optional.empty() từ Mockito chỉ chứng minh controller map empty → 404, **không chứng minh SQL truy vấn lọc tenant đúng**. Phải thêm integration test với hai tenants có bản ghi thật và kiểm phản hồi/side effect. Để kiểm 401/403, đảm bảo **Spring Security filter chain đã được nạp**; standaloneSetup đơn độc có thể không có filter.
+**Limitation of mocks:** returning Optional.empty() from Mockito only proves the controller maps empty → 404; **it does not prove the SQL query filters by tenant correctly**. Add an integration test with two tenants having real records and verify responses/side effects. To test 401/403, ensure the **Spring Security filter chain is loaded**; standaloneSetup alone may lack filters.
 
-### 4.7. Controller MVC chạy bất đồng bộ: cần asyncDispatch
+### 4.7. Async MVC Controllers: Using asyncDispatch
 
-MockMvc mô phỏng Servlet API, nên controller trả **Callable**, **DeferredResult** hoặc dạng async Servlet có thể cần hai bước:
+MockMvc simulates the Servlet API, so controllers returning **Callable**, **DeferredResult**, or Servlet async types may require a two-step flow:
 
 ~~~java
 MvcResult started = mvc.perform(get("/api/async-report")
@@ -368,46 +368,46 @@ mvc.perform(asyncDispatch(started))
     .andExpect(jsonPath("$.state").value("DONE"));
 ~~~
 
-Đây là test fragment cho một async MVC endpoint **đã được định nghĩa ở ứng dụng**. MockMvc không tự chứng minh hành vi timeout/connection disconnect của socket thật; cần test riêng. **Không nhầm async MVC với WebFlux**: một Servlet controller dùng DeferredResult không tự biến request stack thành reactive runtime.
+This is a test fragment for an async MVC endpoint **already defined in the application**. MockMvc does not automatically prove real socket timeout or connection disconnect behavior; test those separately. **Do not confuse async MVC with WebFlux**: a Servlet controller using DeferredResult does not turn the request stack into a reactive runtime.
 
-## 5. WebTestClient: HTTP assertions trên Spring WebFlux
+## 5. WebTestClient: HTTP Assertions on Spring WebFlux
 
-**WebTestClient** có API request builder và expectation tương tự MockMvc, nhưng dành cho **reactive web stack** và còn hỗ trợ kiểm các publisher trả dữ liệu theo thời gian. WebTestClient không yêu cầu client test phải dùng WebClient production; nó cung cấp một giao diện HTTP kiểm thử.
+**WebTestClient** offers a request builder and expectation API similar to MockMvc, but is built for the **reactive web stack** and also supports testing publishers that emit data over time. WebTestClient does not require production clients to use WebClient; it provides a testing HTTP interface.
 
-### 5.1. Chọn binding đúng mục tiêu
+### 5.1. Choosing the Right Binding Target
 
 ~~~java
-// Chỉ controller/handler, chủ động cấu hình collaborators:
+// Controller/handler only, explicitly wiring collaborators:
 WebTestClient client = WebTestClient
     .bindToController(controller)
     .controllerAdvice(problemAdvice)
     .build();
 
-// Bind tới reactive ApplicationContext đã có codecs/WebFilters:
+// Bind to a reactive ApplicationContext with codecs/WebFilters already present:
 WebTestClient client2 = WebTestClient
     .bindToApplicationContext(applicationContext)
     .build();
 
-// Gọi HTTP server thật (phải khởi động server ở cổng phù hợp):
+// Call a real HTTP server (server must be running on the target port):
 WebTestClient client3 = WebTestClient
     .bindToServer()
     .baseUrl("http://localhost:8080")
     .build();
 ~~~
 
-Các ví dụ **là ba cách thiết lập thay thế**, không nên dùng tất cả cùng tên client trong một test. Có thể dùng **bindToRouterFunction(routerFunction)** khi API viết theo functional endpoints. Bind-to-controller/context sử dụng **mock server exchange**, không mở socket; bind-to-server gửi HTTP thật, vì vậy phù hợp kiểm header, encoding và network behavior hơn nhưng cần test fixture/port.
+These examples **are three alternative setups**—do not reuse the same variable name across all three in a single test. You can use **bindToRouterFunction(routerFunction)** when the API uses functional endpoints. Bind-to-controller/context uses a **mock server exchange** without opening sockets; bind-to-server sends real HTTP, making it better for headers, encoding, and network behavior, though it requires test fixtures/ports.
 
-Một cách dùng phổ biến với Spring Boot:
+A common pattern with Spring Boot:
 
 ~~~java
-// Slice, chỉ nạp WebFlux controller và những bean được import.
+// Slice: loads only WebFlux controller and explicitly imported beans.
 @WebFluxTest(controllers = OrdersReactiveController.class)
 class OrdersReactiveSliceTest {
     @Autowired WebTestClient client;
     @MockitoBean ReactiveOrdersService orders;
 }
 
-// Toàn reactive server trên cổng ngẫu nhiên, kiểm qua HTTP thật.
+// Full reactive server on a random port, tested over real HTTP.
 @SpringBootTest(webEnvironment =
     SpringBootTest.WebEnvironment.RANDOM_PORT)
 class OrdersReactiveServerTest {
@@ -421,11 +421,11 @@ class OrdersReactiveServerTest {
 }
 ~~~
 
-**Điều kiện:** ứng dụng phải thật sự dùng reactive WebFlux server, không bị starter Servlet MVC chiếm ưu tiên ngoài ý định; import/advice/security và các test dependencies phải đúng phiên bản. Nếu cần test SecurityWebFilterChain bằng client mock-bound, phải nạp security config/filter tương ứng; **@WebFluxTest không tự nạp toàn bộ repository, HTTP clients hoặc các @Component tùy ý**.
+**Precondition:** the application must genuinely use the reactive WebFlux server rather than accidentally prioritizing the Servlet MVC starter; imports, advice, security, and test dependencies must match your version. If testing SecurityWebFilterChain with a mock-bound client, load the corresponding security config/filter; **@WebFluxTest does not automatically load all repositories, HTTP clients, or arbitrary @Components**.
 
-### 5.2. Reactive controller mẫu
+### 5.2. Sample Reactive Controller
 
-Đây là **ứng dụng minh họa khác** với OrdersMvcController ở mục 4, cùng JSON/HTTP contract nhưng service trả Mono:
+This is a **separate illustrative application** from OrdersMvcController in Section 4, sharing the same JSON/HTTP contract but with a service returning Mono:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -438,8 +438,8 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 
 interface ReactiveOrdersService {
-    // Mono.empty() nghĩa là không tìm thấy order được phép đọc.
-    // Lỗi database phải phát onError, KHÔNG trả empty.
+    // Mono.empty() means no readable order was found.
+    // Database errors must emit onError, NOT return empty.
     Mono<OrderView> findVisible(String id, String tenant);
     Mono<OrderView> create(
         CreateOrderRequest request, String tenant, String key);
@@ -488,9 +488,9 @@ class OrdersReactiveController {
 }
 ~~~
 
-**Không gọi block() hoặc subscribe() thủ công trong controller.** WebFlux quản lý subscription; **onError** đi qua pipeline xử lý lỗi khi response chưa commit. Nếu service trả Mono.empty() ở GET, switchIfEmpty chuyển thành 404 theo contract; nếu database lỗi, **không dùng onErrorResume(error -> Mono.empty())** để biến outage thành 404.
+**Never call block() or subscribe() manually inside a controller.** WebFlux manages subscriptions; **onError** flows through the error-handling pipeline as long as the response has not been committed. If the service returns Mono.empty() on GET, switchIfEmpty turns it into 404 per contract; if the database fails, **do not use onErrorResume(error -> Mono.empty())** to turn an outage into a 404.
 
-### 5.3. Advice WebFlux khác kiểu exception của MVC
+### 5.3. WebFlux Advice Uses Different Exception Types Than MVC
 
 ~~~java
 import java.net.URI;
@@ -526,11 +526,11 @@ class ReactiveOrdersAdvice {
 }
 ~~~
 
-Trong Spring MVC, input validation thường phát **MethodArgumentNotValidException**. Trong WebFlux, request body validation thường phát **WebExchangeBindException**; method-level validation hoặc JSON decoding có thể đi qua exception khác tùy Spring version. **Không dùng một advice bắt mọi Throwable → 400**: lỗi server, response value sai, timeout hoặc serialization phải được phân loại thành đúng 5xx/4xx.
+In Spring MVC, input validation typically raises **MethodArgumentNotValidException**. In WebFlux, request body validation typically raises **WebExchangeBindException**; method-level validation or JSON decoding may raise different exceptions depending on Spring version. **Do not write advice catching all Throwables → 400**: server bugs, bad response values, timeouts, or serialization failures must map to appropriate 5xx/4xx statuses.
 
-### 5.4. WebTestClient kiểm Mono và HTTP
+### 5.4. WebTestClient Verifying Mono and HTTP
 
-Fragment trong @WebFluxTest đã cấu hình service mock:
+Fragment inside a @WebFluxTest with a mocked service configured:
 
 ~~~java
 @Test
@@ -574,9 +574,9 @@ void reactiveEmptyBecomes404() {
 }
 ~~~
 
-**mockJwt()** ở đây là **SecurityMockServerConfigurers.mockJwt()** cho **mock-bound WebTestClient**, không phải **SecurityMockMvcRequestPostProcessors.jwt()** của MockMvc. Cần **spring-security-test** và WebFlux SecurityWebFilterChain thực sự được cài vào test exchange; một WebTestClient tạo trực tiếp từ controller mà không apply security configurer/filter không kiểm chứng được 401/403.
+**mockJwt()** here is **SecurityMockServerConfigurers.mockJwt()** for a **mock-bound WebTestClient**, not MockMvc's **SecurityMockMvcRequestPostProcessors.jwt()**. It requires **spring-security-test** and a real WebFlux SecurityWebFilterChain installed in the test exchange; a WebTestClient created directly from a controller without applying security configurers/filters cannot verify 401/403.
 
-### 5.5. POST thành công, validation và service side effects
+### 5.5. Successful POST, Validation, and Service Side Effects
 
 ~~~java
 @Test
@@ -627,15 +627,15 @@ void reactivePostReturns201AndLocation() {
 }
 ~~~
 
-**@Valid @RequestBody Mono<CreateOrderRequest>** có thể phát validation error trong publisher sau khi decode body. Test trên kiểm trọn HTTP pipeline, không chỉ gọi Validator. Kiểm thêm JSON malformed, thiếu header bắt buộc, Content-Type sai (415), item null và list quá dài nếu DTO quy định giới hạn.
+**@Valid @RequestBody Mono<CreateOrderRequest>** can emit a validation error inside the publisher after decoding the body. The tests above exercise the full HTTP pipeline rather than merely invoking Validator. Also test malformed JSON, missing required headers, wrong Content-Type (415), null items, and oversized lists if the DTO defines size limits.
 
-Khi test **security method invocation** trong reactive service, Spring Security có thể cần **@EnableReactiveMethodSecurity** và Reactor Context hợp lệ. Đừng giả định @EnableMethodSecurity của Servlet stack kiểm mọi reactive publisher giống nhau.
+When testing **method-level security** in reactive services, Spring Security may require **@EnableReactiveMethodSecurity** and a valid Reactor Context. Do not assume Servlet-stack @EnableMethodSecurity checks all reactive publishers identically.
 
-## 6. Stream Flux, SSE và StepVerifier: không chỉ kiểm một JSON body
+## 6. Flux Streams, SSE, and StepVerifier: More Than Checking One JSON Body
 
-Một Mono trả tối đa một phần tử; Flux có thể phát nhiều phần tử, bị hủy hoặc lỗi sau khi đã gửi dữ liệu. Nếu HTTP response **đã commit header/status**, server không thể thay 200 thành 500 rồi ghi một Problem Details JSON mới.
+A Mono emits at most one item; a Flux can emit multiple items, be cancelled, or error after data has already been sent. If the HTTP response **has already committed headers/status**, the server cannot change 200 to 500 and write a new Problem Details JSON body.
 
-### 6.1. Ví dụ Server-Sent Events (SSE)
+### 6.1. Server-Sent Events (SSE) Example
 
 ~~~java
 import java.time.Duration;
@@ -656,9 +656,9 @@ Flux<ServerSentEvent<String>> orderEvents() {
 }
 ~~~
 
-Fragment này cần đặt trong reactive controller. Nó tạo stream vô hạn để minh họa **cancel**, không phải mẫu nên phát vô hạn vào production: phải xét connection limits, heartbeat, authorization lifetime, backpressure/resource cleanup và client reconnect.
+This fragment belongs inside a reactive controller. It creates an infinite stream to illustrate **cancellation**, not a pattern to emit unbounded streams in production: you must consider connection limits, heartbeats, authorization lifetimes, backpressure/resource cleanup, and client reconnection.
 
-### 6.2. WebTestClient kết hợp StepVerifier
+### 6.2. Combining WebTestClient with StepVerifier
 
 ~~~java
 var result = client.get()
@@ -680,16 +680,16 @@ StepVerifier.create(result.getResponseBody())
     .verify(Duration.ofSeconds(5));
 ~~~
 
-**Quan trọng:** WebTestClient đã xác nhận **HTTP status + Content-Type**; StepVerifier kiểm **dòng dữ liệu/cancel** của response Flux. Không dùng **expectBody(String.class)** để đợi stream vô hạn hoàn thành. Test streaming nên có timeout thực thi ngắn, deterministic scheduler khi kiểm logic thời gian và fixture cleanup rõ.
+**Important:** WebTestClient verifies **HTTP status + Content-Type**; StepVerifier checks the **item stream and cancellation** of the response Flux. Do not call **expectBody(String.class)** to wait for an infinite stream to complete. Streaming tests should use short execution timeouts, deterministic schedulers when testing timing logic, and explicit fixture cleanup.
 
-Nếu service trả **Flux.error(ex)** trước khi response commit, cơ chế lỗi có thể tạo 5xx Problem Details. Nếu đã phát một SSE event rồi mới lỗi, **status/header 200 không thể đổi**; test đúng kết nối bị đóng hoặc event lỗi trong giao thức SSE đã được định nghĩa, thay vì assert body 500 như request thông thường.
+If the service returns **Flux.error(ex)** before response commit, the error-handling mechanism can produce 5xx Problem Details. If an SSE event has already been emitted before the error occurs, **the 200 status/headers cannot be changed**; test for proper stream termination or an error event in the defined SSE protocol rather than asserting a 500 body as in a normal request.
 
-### 6.3. StepVerifier còn hữu ích ở service layer
+### 6.3. StepVerifier Is Also Useful at the Service Layer
 
 ~~~java
 StepVerifier.create(
         reactiveOrders.findVisible("ord-secret", "tenant-A"))
-    .verifyComplete(); // Hợp đồng service: không thấy -> Mono.empty()
+    .verifyComplete(); // Service contract: not found -> Mono.empty()
 
 StepVerifier.create(
         Mono.error(new IllegalStateException("downstream")))
@@ -697,29 +697,29 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Ở đây Mock service chỉ minh họa tín hiệu; **không khẳng định** DB down sẽ thực sự phát đúng exception nếu chưa có repository test. Với **retryWhen/backoff/delay**, dùng **StepVerifier.withVirtualTime** và scheduler phù hợp để tránh test dùng Thread.sleep kéo dài hoặc không ổn định. Với test timeout sau khi headers đã gửi, cần HTTP server thật hoặc fault injection ở tầng network.
+Here, a mocked service only illustrates signals; **it does not prove** a DB outage will emit the exact exception without repository tests. For **retryWhen/backoff/delay**, use **StepVerifier.withVirtualTime** and an appropriate scheduler to avoid slow or flaky tests relying on Thread.sleep. Testing timeouts after headers have been sent requires a real HTTP server or network-level fault injection.
 
-## 7. Bảo mật: kiểm 401/403, tenant và CSRF ở đúng stack
+## 7. Security: Testing 401/403, Tenant Isolation, and CSRF on the Right Stack
 
-Với API dùng **OAuth2 bearer JWT**, cần kiểm ít nhất ba lớp: token có hợp lệ không, scope có cho phép thao tác không, và principal có quyền trên **order cụ thể** không.
+For APIs using **OAuth2 bearer JWT**, verify at least three layers: whether the token is valid, whether the scope permits the operation, and whether the principal is authorized on the **specific order**.
 
-| Tình huống | MockMvc Servlet | WebTestClient WebFlux |
+| Scenario | MockMvc Servlet | WebTestClient WebFlux |
 |---|---|---|
-| Test principal hợp lệ giả lập | **with(jwt())** | **mutateWith(mockJwt())** khi bind mock server |
-| Thiếu bearer | GET không gắn jwt() → **401** | GET không mutateWith() → **401** |
-| JWT có scope sai | authorities không có SCOPE_orders.read → **403** | mockJwt có authority sai → **403** |
-| Tenant khác, scope vẫn đúng | Service query/DB fixtures phải từ chối | Reactive service/repository phải từ chối |
-| JWT sai chữ ký/issuer/audience | Test decoder thực/real server | Test decoder thực/real server |
-| Cookie/session POST | Có thể cần **with(csrf())** | Có thể cần mock CSRF token/config riêng |
-| Method security | @EnableMethodSecurity + proxy phù hợp | @EnableReactiveMethodSecurity + reactive context |
+| Testing a simulated valid principal | **with(jwt())** | **mutateWith(mockJwt())** on mock-bound server |
+| Missing bearer token | GET without jwt() → **401** | GET without mutateWith() → **401** |
+| JWT with wrong scope | authorities lacking SCOPE_orders.read → **403** | mockJwt with wrong authority → **403** |
+| Different tenant, valid scope | Service query/DB fixtures must reject | Reactive service/repository must reject |
+| JWT with bad signature/issuer/audience | Real decoder / real server test | Real decoder / real server test |
+| Cookie/session POST | May need **with(csrf())** | May need mock CSRF token/dedicated config |
+| Method security | @EnableMethodSecurity + proper proxy | @EnableReactiveMethodSecurity + reactive context |
 
-Để kiểm thứ tự filter, một test HTTP nên chứng minh **401/403 không gọi service** khi user chưa đủ quyền. Chỉ assert HTTP 403 không đủ nếu implementation đã gọi database và lộ data qua log hoặc side effect trước khi từ chối.
+To verify filter ordering, an HTTP test should prove **401/403 does not invoke the service** when the user lacks authorization. Asserting HTTP 403 alone is insufficient if the implementation called the database and leaked data via logs or side effects before rejecting.
 
-**Cẩn trọng với 404 để che resource:** Controller thử ID thuộc tenant khác và nhận empty/404 là đúng biểu hiện, nhưng **chưa chứng minh** DB predicate đã bảo vệ. Dùng Testcontainers/DB với bản ghi A/B; caller A chỉ thấy A. Với danh sách có phân trang, phải lọc ACL **trước LIMIT/cursor**, không lấy trang của tất cả tenants rồi lọc tại Java.
+**Be careful with 404 resource hiding:** testing a controller with an ID from another tenant and receiving empty/404 is the expected surface symptom, but **does not prove** the DB predicate enforces isolation. Use Testcontainers/DB with A/B records; caller A must only see A. For paginated lists, apply ACL filtering **before LIMIT/cursor**—never fetch a page across all tenants and filter in Java.
 
-### 7.1. Test CORS khác với test authentication
+### 7.1. Testing CORS Differs from Testing Authentication
 
-Với frontend browser ở origin khác, REST server có thể cần xử lý preflight OPTIONS **trước** bearer authentication:
+With a browser frontend on another origin, the REST server may need to handle OPTIONS preflight **before** bearer authentication:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -728,33 +728,33 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type,idempotency-key
 ~~~
 
-Kiểm response có **Access-Control-Allow-Origin/Methods/Headers** tương ứng; response của actual POST/401/403 cũng có CORS headers cho origin allowlisted khi contract yêu cầu. **CORS không xác thực token hoặc ngăn CSRF.** MockMvc có thể kiểm server headers, nhưng để chứng minh JavaScript thực sự được đọc response cần browser integration test; native WebTestClient/curl không cưỡng chế SOP.
+Verify the response carries the corresponding **Access-Control-Allow-Origin/Methods/Headers**; the actual POST/401/403 responses should also include CORS headers for allowlisted origins when required by contract. **CORS neither authenticates tokens nor prevents CSRF.** MockMvc can inspect server headers, but proving JavaScript can actually read the response requires a browser integration test; native WebTestClient/curl do not enforce SOP.
 
-## 8. Một bộ HTTP contract tests dùng chung cho MVC và WebFlux
+## 8. A Shared HTTP Contract Test Matrix for Both MVC and WebFlux
 
-MockMvc và WebTestClient dùng cách khởi tạo khác nhau nhưng API cùng public contract nên có thể **dùng chung ma trận kiểm thử**:
+MockMvc and WebTestClient are initialized differently, yet APIs with the same public contract can **share a common test matrix**:
 
-| Request | Kết quả yêu cầu | Vì sao |
+| Request | Required Outcome | Reason |
 |---|---|---|
-| GET đơn tồn tại cùng tenant | 200 + JSON id/status/amount | Read representation |
-| GET đơn không tồn tại | 404 Problem Details | Empty ≠ server error |
-| GET đơn tenant khác | 404/403 theo policy | Chống BOLA |
-| POST đúng JSON | 201 + Location + body | Create semantics |
-| POST quantity=0 | 400 + invalid field path | Bean Validation cascade |
-| POST sai Content-Type | 415 | HTTP media type contract |
-| POST thiếu Idempotency-Key khi required | 400 | Header binding/contract |
-| Retry POST cùng key/payload | Một order/outcome | Chống side effect trùng |
-| Key cũ + payload khác | 409 | Fingerprint conflict |
-| GET với If-None-Match khớp và còn quyền | 304 không body | Conditional request |
-| PATCH với If-Match cũ | 412, không cập nhật | Optimistic concurrency |
-| GET list empty | 200, items=[] | Collection semantics |
-| GET list limit/cursor sai | 400 | Pagination contract |
-| Hết quota | 429 + Retry-After nếu được công bố | Rate-limit behavior |
-| Dependency outage | 5xx, không lộ stack trace | Resilience/error contract |
+| GET existing order in same tenant | 200 + JSON id/status/amount | Read representation |
+| GET nonexistent order | 404 Problem Details | Empty ≠ server error |
+| GET order in another tenant | 404/403 per policy | Prevents BOLA |
+| POST valid JSON | 201 + Location + body | Create semantics |
+| POST quantity=0 | 400 + invalid field path | Cascading Bean Validation |
+| POST wrong Content-Type | 415 | HTTP media type contract |
+| POST missing required Idempotency-Key | 400 | Header binding/contract |
+| Retry POST with same key/payload | Single order/outcome | Prevents duplicate side effects |
+| Existing key + different payload | 409 | Fingerprint conflict |
+| GET with matching If-None-Match while still authorized | 304 without body | Conditional request |
+| PATCH with stale If-Match | 412, no update | Optimistic concurrency |
+| GET empty list | 200, items=[] | Collection semantics |
+| GET list with invalid limit/cursor | 400 | Pagination contract |
+| Quota exhausted | 429 + Retry-After if advertised | Rate-limit behavior |
+| Dependency outage | 5xx, no stack trace leaked | Resilience/error contract |
 
-### 8.1. Chạy cùng kịch bản qua HTTP thật
+### 8.1. Running the Same Scenarios Over Real HTTP
 
-**WebTestClient.bindToServer()** có thể gọi **bất kỳ HTTP server** nào, kể cả ứng dụng Spring MVC. Nhờ đó một nhóm black-box tests có thể chạy với **base URL của MVC server** và **base URL của WebFlux server**, dù unit/slice test của từng stack khác nhau.
+**WebTestClient.bindToServer()** can call **any HTTP server**, including a Spring MVC application. Thus, a suite of black-box tests can run against both an **MVC server base URL** and a **WebFlux server base URL**, even though unit/slice tests differ per stack.
 
 ~~~java
 void verifyOrderReadable(String baseUrl, String realTestToken) {
@@ -775,17 +775,17 @@ void verifyOrderReadable(String baseUrl, String realTestToken) {
 }
 ~~~
 
-Phương thức trên cần import các Java/Spring types; **realTestToken** là token fixture hợp lệ do test identity provider phát, không phải sản phẩm của **mockJwt()**. Với **bindToServer**, không dùng mockJwt() làm cơ chế tạo authenticated request: nó chỉ hoạt động qua mock server binding/security test configurer. Test phải khởi tạo **cùng dữ liệu/expectations** độc lập ở mỗi server, nhưng không cần order ID tự nhiên trùng nếu fixture tạo khác: khi đó truyền ID thực vào test.
+The method above needs the corresponding Java/Spring type imports; **realTestToken** is a valid fixture token issued by a test identity provider, not produced by **mockJwt()**. With **bindToServer**, do not use mockJwt() as the authentication mechanism: it only works via mock server bindings/security test configurers. Tests must initialize **equivalent data/expectations** independently on each server, though natural order IDs need not match if fixtures generate them differently—in that case, pass the actual ID into the test.
 
-Test contract nên so **status, header, JSON schema, lỗi ổn định và business effects**, không ép hai implementation JSON có cùng thứ tự field, Date header hoặc server-specific error text. Việc sinh OpenAPI từ annotation không thay thế kiểm tra: gateway/proxy có thể đổi status/header mà test controller không thấy.
+Contract tests should compare **status, headers, JSON schema, stable errors, and business effects**, without forcing two JSON implementations to share identical field ordering, Date headers, or server-specific error text. Generating OpenAPI from annotations does not replace testing: gateways/proxies can alter statuses/headers unseen by controller tests.
 
-## 9. Những ca lỗi chỉ mock controller là chưa đủ
+## 9. Failure Cases Where Controller Mocks Are Not Enough
 
-### 9.1. WebClient/RestClient gọi downstream: giả lập HTTP server thật
+### 9.1. WebClient/RestClient Calling Downstream: Simulate a Real HTTP Server
 
-Khi service gọi payment/inventory API, mock thẳng Java interface không chứng minh HTTP client xử lý **timeout, 429/503, Retry-After, headers, JSON malformed** hoặc connection reset đúng.
+When a service calls a payment/inventory API, mocking the Java interface directly does not prove the HTTP client handles **timeouts, 429/503, Retry-After, headers, malformed JSON**, or connection resets properly.
 
-Có thể dùng **WireMock, OkHttp MockWebServer** hoặc một HTTP test server tương đương. Ví dụ fragment với MockWebServer:
+You can use **WireMock, OkHttp MockWebServer**, or an equivalent HTTP test server. Example fragment with MockWebServer:
 
 ~~~java
 mockServer.enqueue(new MockResponse()
@@ -796,24 +796,24 @@ mockServer.enqueue(new MockResponse()
         {"type":"about:blank","title":"Unavailable","status":503}
         """));
 
-// Gửi qua RestClient/WebClient cấu hình baseUrl tới mockServer.
-// Assert response được map thành lỗi dependency thích hợp,
-// không bị che thành 404 hoặc retry POST vô hạn.
+// Send via RestClient/WebClient with baseUrl configured to mockServer.
+// Assert the response is mapped to an appropriate dependency error,
+// not masked as 404 or retried endlessly on POST.
 RecordedRequest received = mockServer.takeRequest();
 assertEquals("/inventory/BOOK-01", received.getPath());
 ~~~
 
-Đây là **test fragment**, cần client fixture, method call, imports và đóng server sau test; lệnh **takeRequest()** nên có timeout để không treo mãi khi code không gửi request. Nếu API có side effect, mô phỏng mất response **sau commit**: retry cùng Idempotency-Key không tạo thêm order/charge.
+This is a **test fragment**, requiring client fixtures, method invocations, imports, and shutting down the server after the test; **takeRequest()** should have a timeout so it does not hang forever if code fails to send a request. If the API has side effects, simulate response loss **after commit**: retrying with the same Idempotency-Key must not create an extra order/charge.
 
-### 9.2. Transaction, repository và cạnh tranh
+### 9.2. Transactions, Repositories, and Concurrency
 
-Với GET đơn của tenant A/B, dùng DB thật hoặc Testcontainers để xác nhận query có **tenant/owner predicate**. Với POST, gửi hai request đồng thời cùng key và payload, kiểm **unique claim** và chỉ một business effect. Không kết luận an toàn idempotency chỉ vì hai lần Mockito trả cùng OrderView.
+For GET on tenant A/B orders, use a real DB or Testcontainers to confirm the query has a **tenant/owner predicate**. For POST, send two concurrent requests with the same key and payload, checking the **unique claim** and that only one business effect occurs. Do not conclude idempotency safety just because two Mockito stubs returned the same OrderView.
 
-Với PATCH và **If-Match**, chạy hai updates cạnh tranh trên cùng version; chỉ một update được chấp nhận, lần còn lại nhận **412** hoặc conflict theo contract. Khi database lỗi hoặc pool cạn, kiểm **5xx/timeout**, không để handler trả empty/404 như tài nguyên không tồn tại.
+For PATCH with **If-Match**, run two concurrent updates on the same version; only one update succeeds, and the other receives **412** or a conflict per contract. When the database fails or the pool is exhausted, verify **5xx/timeout**, never allowing a handler to return empty/404 as if the resource did not exist.
 
-### 9.3. OpenAPI contract và response errors
+### 9.3. OpenAPI Contract and Response Errors
 
-Ví dụ fragment OpenAPI 3.1 khai báo response GET, gồm Problem Details:
+Example OpenAPI 3.1 fragment declaring a GET response, including Problem Details:
 
 ~~~yaml
 paths:
@@ -856,54 +856,54 @@ components:
         code: {type: string}
 ~~~
 
-Đây là **fragment**, chưa có openapi/info/securitySchemes, POST schema, cache/ETag, pagination và các lỗi còn lại. Có thể dùng OpenAPI schema validator/contract test trên response thực, nhưng cần **phân biệt schema compatibility với business security**: JSON hợp schema không chứng minh order thuộc đúng tenant. Với lỗi 401/403 phát từ gateway, test phải đi qua chính tuyến gateway nếu muốn khẳng định OpenAPI mô tả response end-to-end.
+This is a **fragment**, omitting openapi/info/securitySchemes, POST schemas, cache/ETag, pagination, and remaining errors. You can run an OpenAPI schema validator/contract test on actual responses, but you must **distinguish schema compatibility from business security**: schema-valid JSON does not prove an order belongs to the right tenant. For 401/403 responses emitted by a gateway, tests must pass through that gateway path to claim OpenAPI describes end-to-end responses.
 
-## 10. Đọc kết quả test đúng, tránh kết luận quá mức
+## 10. Interpreting Test Results Accurately and Avoiding Overclaiming
 
-| Lỗi thiết kế test | Vì sao nguy hiểm | Cách khắc phục |
+| Test Design Mistake | Why It Is Dangerous | How to Fix |
 |---|---|---|
-| MockMvc standalone trả 200 → kết luận có security | Filter chain có thể không được cài | Dùng springSecurity()/context đầy đủ; negative tests |
-| Mock JWT → kết luận token chữ ký sai bị chặn | mockJwt/jwt bỏ qua decoder thật | Test decoder issuer/audience/signature/expiry riêng |
-| Mockito trả empty cho tenant B → kết luận DB có ACL | Không chạy SQL thực | Integration DB test với dữ liệu A/B |
-| Mock service tạo một order → kết luận POST idempotent | Không kiểm unique key/transaction | Concurrent calls + ledger/DB assertion |
-| WebTestClient.expectBody() trên SSE vô hạn | Publisher không complete | returnResult + StepVerifier + cancel |
-| Tất cả lỗi được map 400 | Che server bug, sai contract | Classify binding/domain/dependency/auth |
-| Chỉ so status 200 | Bỏ lọt JSON/ETag/Location/cache/PII | Assert headers/schema/business effects |
-| Test cố định Thread.sleep nhiều giây | Chậm, flaky, dễ race | Fake Clock, virtual time, bounded timeouts |
-| Chạy slice test → kết luận reverse proxy/CORS đúng | Không đi qua gateway/socket | Real-server/browser/E2E tests |
-| Chạy cả MVC và WebFlux controllers trên cùng route | Mapping trùng, kết quả khó dự đoán | Tách ứng dụng/test contexts và dùng chung contract |
+| Standalone MockMvc returns 200 → claim security works | Filter chain may not be installed | Use springSecurity()/full context; negative tests |
+| Mock JWT → claim bad-signature tokens are rejected | mockJwt/jwt bypasses real decoder | Test decoder issuer/audience/signature/expiry separately |
+| Mockito returns empty for tenant B → claim DB enforces ACL | No real SQL executed | Integration DB test with A/B data |
+| Mock service creates one order → claim POST is idempotent | No unique key/transaction tested | Concurrent calls + ledger/DB assertions |
+| WebTestClient.expectBody() on infinite SSE | Publisher never completes | returnResult + StepVerifier + cancel |
+| All errors mapped to 400 | Masks server bugs, violates contract | Classify binding/domain/dependency/auth errors |
+| Asserting only status 200 | Misses JSON/ETag/Location/cache/PII bugs | Assert headers/schema/business effects |
+| Multi-second fixed Thread.sleep in tests | Slow, flaky, race-prone | Fake Clock, virtual time, bounded timeouts |
+| Running slice test → claim reverse proxy/CORS works | Never crosses gateway/socket | Real-server/browser/E2E tests |
+| Running MVC and WebFlux controllers on the same route | Conflicting mappings, unpredictable results | Separate application/test contexts and share the contract |
 
-**Quy tắc dữ liệu kiểm thử:** không dùng access token hoặc thông tin khách hàng production; làm sạch DB/Redis/queue theo từng test, tạo IDs khác nhau hoặc transaction rollback thích hợp. Với test bất đồng bộ, rollback trên thread test **không nhất thiết** rollback transaction của server chạy trên thread khác qua HTTP thật; cần cleanup rõ ràng.
+**Test data rules:** never use production access tokens or customer data; clean up DB/Redis/queues per test, use distinct IDs or appropriate transaction rollbacks. For async tests, rolling back on the test thread **does not necessarily** roll back server transactions running on another thread over real HTTP; perform explicit cleanup.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Chọn công cụ.** Một API dùng Spring MVC Servlet, cần test nhanh validation và advice không mở cổng mạng. **Đáp án:** MockMvc với @WebMvcTest, import advice/security cần thiết; nếu cần toàn context/filter chain thì @SpringBootTest + @AutoConfigureMockMvc.
+**Exercise 1 — Tool Selection.** An API uses Spring MVC Servlet and needs fast validation and advice tests without opening network ports. **Answer:** MockMvc with @WebMvcTest, importing required advice/security; if the full context/filter chain is needed, use @SpringBootTest + @AutoConfigureMockMvc.
 
-**Bài 2 — Reactive stream.** Flux trả SSE vô hạn, test WebTestClient.expectBody(String.class) bị timeout. **Đáp án:** Dùng **returnResult(ParameterizedTypeReference<ServerSentEvent<...>>)**, StepVerifier kiểm vài events và thenCancel; không chờ stream hoàn thành.
+**Exercise 2 — Reactive Stream.** A Flux returns infinite SSE, and a WebTestClient.expectBody(String.class) test times out. **Answer:** Use **returnResult(ParameterizedTypeReference<ServerSentEvent<...>>)**, StepVerifier to check a few events, and thenCancel; do not wait for the stream to finish.
 
-**Bài 3 — JWT giả lập.** MockMvc với with(jwt()) có scope đúng và trả 200. Có chứng minh JWT không hợp lệ về chữ ký bị từ chối không? **Đáp án:** Chưa. Test principal giả chỉ kiểm quy tắc authorization đã nạp; cần security integration test với JwtDecoder thật.
+**Exercise 3 — Simulated JWT.** MockMvc with with(jwt()) has the right scope and returns 200. Does this prove invalid-signature JWTs are rejected? **Answer:** No. Simulated principal tests only verify loaded authorization rules; a security integration test with a real JwtDecoder is needed.
 
-**Bài 4 — Phân biệt tín hiệu Mono.** Reactive repository Mono.empty() vì không có order, và Mono.error(...) do database down. Một onErrorResume(... -> Mono.empty()) áp cho mọi lỗi có đúng không? **Đáp án:** Sai. Empty có thể map 404; outage cần 5xx, không được làm giả tài nguyên không tồn tại.
+**Exercise 4 — Distinguishing Mono Signals.** A reactive repository returns Mono.empty() when an order does not exist, and Mono.error(...) when the database is down. Is applying onErrorResume(... -> Mono.empty()) for all errors correct? **Answer:** Incorrect. Empty can map to 404; outages require 5xx and must never fake a nonexistent resource.
 
-**Bài 5 — Thiếu header HTTP.** POST tạo đơn test chỉ assert JSON trả về có id; actual response là 200, không có Location. **Đáp án:** Test phải assert **201 Created + Location**, schema và side effect; body đúng không đủ chứng minh HTTP contract.
+**Exercise 5 — Missing HTTP Headers.** A POST create-order test only asserts that returned JSON has an id; the actual response is 200 with no Location. **Answer:** The test must assert **201 Created + Location**, schema, and side effects; a valid body alone does not prove the HTTP contract.
 
-**Bài 6 — Cross-tenant.** Mock service trả empty cho order tenant B; test 404 xanh. Đã chứng minh chống IDOR/BOLA chưa? **Đáp án:** Chưa; test repository thật với A/B và scope hợp lệ, truy cập chéo không được trả dữ liệu.
+**Exercise 6 — Cross-Tenant.** A mocked service returns empty for a tenant B order; the 404 test passes. Does this prove IDOR/BOLA protection? **Answer:** No; test the real repository with A/B records and valid scopes to ensure cross-tenant access returns no data.
 
-**Bài 7 — Response đã commit.** WebFlux phát một SSE event thành công rồi upstream lỗi. Test mong nhận 500 Problem Details. **Đáp án:** Không thể thay status sau commit. Kiểm kết thúc stream hoặc event lỗi có schema riêng nếu contract đã thiết kế.
+**Exercise 7 — Committed Response.** WebFlux emits one SSE event successfully and then upstream errors. A test expects 500 Problem Details. **Answer:** Status cannot change after commit. Assert stream termination or a protocol-defined error event if specified by the contract.
 
-**Bài 8 — Retry.** Client gặp timeout sau POST; test mock service đảm bảo retry trả cùng order ID. Đủ chứng minh không tạo đơn trùng? **Đáp án:** Không. Phải kiểm **idempotency ledger + unique claim + transaction** dưới concurrency, gồm trường hợp commit trước khi mất response.
+**Exercise 8 — Retry.** A client times out after POST; a mocked service test ensures retries return the same order ID. Is that enough to prove no duplicate order is created? **Answer:** No. You must verify the **idempotency ledger + unique claim + transaction** under concurrency, including commit-before-response-loss.
 
-## 12. Checklist trước khi merge
+## 12. Pre-Merge Checklist
 
-- [ ] Chọn đúng MockMvc cho Servlet MVC hoặc WebTestClient cho WebFlux/HTTP thật theo mục tiêu?
-- [ ] Slice test nạp đủ controller, advice, security và codecs; không ngộ nhận có filter từ standalone?
-- [ ] Test GET/POST/PATCH đúng method, URI, Content-Type, status, Location, ETag và Cache-Control?
-- [ ] Validation DTO/JSON sai trả 400/415 với Problem Details/code ổn định, không gọi nghiệp vụ?
-- [ ] JWT có negative cases cho thiếu token, sai scope, sai issuer/audience và tài nguyên tenant khác?
-- [ ] Test 401/403 ở **security filter**, 404/409 ở **domain handler** đúng phạm vi?
-- [ ] WebFlux kiểm Mono.empty/onError, streaming Flux, cancellation và response sau commit?
-- [ ] Database/quota/idempotency/concurrency được test ở tầng tích hợp thay vì chỉ bằng mocks?
-- [ ] CORS, gateway, real-server connection/timeout được kiểm qua môi trường phù hợp?
-- [ ] OpenAPI contract/schema và fixtures ổn định, tests không phụ thuộc thời gian/ngủ ngẫu nhiên?
+- [ ] Chose MockMvc for Servlet MVC or WebTestClient for WebFlux/real HTTP appropriately?
+- [ ] Slice tests load all needed controllers, advice, security, and codecs; no mistaken assumptions of filters from standalone?
+- [ ] GET/POST/PATCH tests verify method, URI, Content-Type, status, Location, ETag, and Cache-Control?
+- [ ] Invalid DTO/JSON validation returns 400/415 with stable Problem Details/code and does not invoke business logic?
+- [ ] JWT tests include negative cases for missing token, wrong scope, wrong issuer/audience, and cross-tenant resources?
+- [ ] 401/403 tested at the **security filter**, and 404/409 at the **domain handler** within the right scope?
+- [ ] WebFlux tests cover Mono.empty/onError, streaming Flux, cancellation, and post-commit errors?
+- [ ] Database/quota/idempotency/concurrency tested at the integration layer rather than with mocks alone?
+- [ ] CORS, gateway, and real-server connections/timeouts tested in an appropriate environment?
+- [ ] OpenAPI contract/schema and fixtures are stable, with tests free of wall-clock/arbitrary sleep dependencies?
 
-**Kết luận:** **MockMvc** giúp kiểm thử sâu HTTP boundary của **Spring MVC** mà không cần mở socket; **WebTestClient** làm điều tương tự cho **Spring WebFlux** và còn hỗ trợ response reactive/streaming. Cả hai chỉ phát huy giá trị khi assert **HTTP contract, quyền truy cập, lỗi và side effects**, đồng thời bổ sung real-server, DB và security integration tests cho những ranh giới mà mock request không thể chứng minh.
+**Conclusion:** **MockMvc** enables thorough testing of **Spring MVC's** HTTP boundary without opening a socket; **WebTestClient** does the same for **Spring WebFlux** while also supporting reactive/streaming responses. Both deliver value only when asserting **HTTP contracts, access control, error cases, and side effects**, paired with real-server, DB, and security integration tests for boundaries that mock requests cannot prove.

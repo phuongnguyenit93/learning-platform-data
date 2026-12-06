@@ -1,19 +1,19 @@
-# Xóa dữ liệu cache qua API Cache của EntityManagerFactory trong JPA
+# Evicting Cache Data via the EntityManagerFactory Cache API in JPA
 
-Trong **Jakarta Persistence (JPA)**, việc truy vấn một entity không phải lúc nào cũng tạo SQL `SELECT`. Một entity đã có trong **persistence context** của `EntityManager` có thể được trả trực tiếp từ bộ nhớ cấp một; một entity đã được lưu trong **cache dùng chung cấp hai** có thể được nạp lại mà không cần đọc toàn bộ dữ liệu từ database.
+In **Jakarta Persistence (JPA)**, querying an entity does not always emit a SQL `SELECT`. An entity already residing in the `EntityManager`'s **persistence context** can be returned directly from first-level memory; an entity stored in the **second-level shared cache** can be reloaded without reading all data from the database.
 
-Caching giúp giảm số lần truy cập database, đặc biệt đối với dữ liệu được đọc nhiều và thay đổi ít. Tuy nhiên, cache cũng mang lại một câu hỏi quan trọng:
+Caching helps reduce database accesses, especially for read-heavy, write-light data. However, caching also raises an essential question:
 
-> **Khi một bản ghi đã thay đổi ở database, làm thế nào xóa bản cache cũ để lần đọc tiếp theo không tiếp tục nhận dữ liệu không còn phù hợp?**
+> **When a record has changed in the database, how do we remove the stale cached entry so the next read does not keep receiving outdated data?**
 
-JPA cung cấp API chuẩn:
+JPA provides a standard API:
 
 ```java
 EntityManagerFactory emf = ...;
 Cache cache = emf.getCache();
 ```
 
-Các thao tác chính gồm:
+Its core operations include:
 
 ```java
 cache.evict(Product.class, productId);
@@ -21,19 +21,19 @@ cache.evict(Product.class);
 cache.evictAll();
 ```
 
-Chúng cho phép ứng dụng yêu cầu **loại bỏ dữ liệu entity khỏi second-level cache** gắn với một `EntityManagerFactory`. Song, có một giới hạn cực kỳ quan trọng:
+They allow the application to request **evicting entity data from the second-level cache** bound to an `EntityManagerFactory`. Still, there is a critically important limitation:
 
-> **`EntityManagerFactory.getCache().evict(...)` không tự xóa các managed entities đang nằm trong persistence context của một `EntityManager` đã mở; cũng không tự ghi dữ liệu xuống database, không tự commit/rollback transaction và không phải API chuẩn để xóa mọi loại query cache hoặc collection cache riêng của provider.**
+> **`EntityManagerFactory.getCache().evict(...)` does not automatically remove managed entities sitting in the persistence context of an already-open `EntityManager`; nor does it write data to the database, commit/roll back transactions, or serve as a standard API to clear every provider-specific query cache or collection cache.**
 
-Bài học thuộc chương **Bộ nhớ đệm** trong module **Data Persistence Relational Access ORM JPA**. Ta sẽ tìm hiểu mô hình cache JPA, từng phương thức của `Cache`, cách chọn phạm vi eviction, kết hợp với `EntityManager.refresh()` và `clear()`, xử lý sau bulk JPQL/native SQL, tình huống cập nhật từ hệ thống ngoài, transaction timing, môi trường nhiều instance, những rủi ro hiệu năng và chiến lược kiểm thử thực tế.
+This lesson belongs to the **Caching** chapter of the **Data Persistence Relational Access ORM JPA** module. We will cover the JPA cache model, each method on `Cache`, selecting eviction scope, combining with `EntityManager.refresh()` and `clear()`, handling after bulk JPQL/native SQL, external system update scenarios, transaction timing, multi-instance environments, performance risks, and practical testing strategies.
 
 ---
 
-## 1. Ba lớp dữ liệu cần phân biệt
+## 1. Three Data Layers to Distinguish
 
-Trước khi xóa cache, cần biết **dữ liệu đang ở đâu**.
+Before evicting a cache, you must know **where the data resides**.
 
-Một ứng dụng JPA có thể nhìn nhận ba lớp lưu trữ:
+A JPA application can view three storage layers:
 
 ```text
               Application service
@@ -43,16 +43,16 @@ Một ứng dụng JPA có thể nhìn nhận ba lớp lưu trữ:
       | EntityManager                 |
       | Persistence Context           |
       | First-level cache (L1)        |
-      | Managed entities theo identity|
+      | Managed entities by identity  |
       +-------------------------------+
                      |
-           lookup khi L1 không có
+           lookup when L1 lacks it
                      |
                      v
       +-------------------------------+
       | EntityManagerFactory          |
       | Shared / Second-level cache   |
-      | L2 (nếu được bật/hỗ trợ)       |
+      | L2 (if enabled/supported)     |
       +-------------------------------+
                      |
         Cache miss / bypass / reload
@@ -60,21 +60,22 @@ Một ứng dụng JPA có thể nhìn nhận ba lớp lưu trữ:
                      v
       +-------------------------------+
       | Database                      |
-      | Bảng, cột, index, constraints |
+      | Tables, columns, indexes,     |
+      | constraints                   |
       +-------------------------------+
 ```
 
-Ba lớp này **không có cùng vòng đời và phạm vi tác động**.
+These three layers **do not share the same lifecycle or scope of impact**.
 
-| Lớp | Chủ sở hữu | Phạm vi thường gặp | Công cụ liên quan |
+| Layer | Owner | Typical Scope | Related Tools |
 | --- | --- | --- | --- |
-| **Persistence context / L1** | `EntityManager` | Một đơn vị công việc hoặc một EntityManager | `find()`, `contains()`, `clear()`, `detach()`, `refresh()` |
-| **Shared cache / L2** | `EntityManagerFactory` và provider | Dùng chung giữa nhiều EntityManagers của cùng factory, tùy cấu hình | `EntityManagerFactory.getCache()` |
-| **Database** | DBMS | Dữ liệu bền vững và transactions | SQL DML, constraints, commit/rollback |
+| **Persistence context / L1** | `EntityManager` | One unit of work or one EntityManager | `find()`, `contains()`, `clear()`, `detach()`, `refresh()` |
+| **Shared cache / L2** | `EntityManagerFactory` and provider | Shared across multiple EntityManagers of the same factory, per config | `EntityManagerFactory.getCache()` |
+| **Database** | DBMS | Durable data and transactions | SQL DML, constraints, commit/rollback |
 
-Trong JPA, L1 là một đặc tính cơ bản của persistence context. L2 là **tùy chọn** và phụ thuộc shared cache mode, cấu hình, provider và cơ chế cache tương ứng.
+In JPA, L1 is a fundamental property of the persistence context. L2 is **optional** and depends on shared cache mode, configuration, provider, and the corresponding cache mechanism.
 
-### 1.1. Ví dụ về L1
+### 1.1. L1 Example
 
 ```java
 Product first = em.find(Product.class, 101L);
@@ -83,55 +84,55 @@ Product second = em.find(Product.class, 101L);
 System.out.println(first == second);
 ```
 
-Trong cùng persistence context, một identity của entity được biểu diễn bởi một managed instance; với entity cùng ID, `find()` thường trả lại instance đang managed, không cần dựng một object độc lập từ database.
+Within the same persistence context, one entity identity is represented by one managed instance; for the same ID, `find()` typically returns the already-managed instance without constructing a separate object from the database.
 
-Lúc này **L1 quyết định việc trả entity**, cho dù second-level cache có entry hay không.
+At this point **L1 governs returning the entity**, regardless of whether the second-level cache holds an entry.
 
-### 1.2. Ví dụ về L2
+### 1.2. L2 Example
 
-Giả sử:
+Suppose:
 
 ```text
 EntityManager #1:
     find(Product#101)
     -> database load
-    -> provider có thể lưu vào shared cache
+    -> provider may store in shared cache
     close()
 
 EntityManager #2:
     find(Product#101)
-    -> nếu L2 có entry phù hợp
-    -> provider có thể tái sử dụng dữ liệu đã cache
+    -> if L2 has an eligible entry
+    -> provider can reuse cached data
 ```
 
-Hai EntityManagers khác nhau không chia sẻ **managed object instance** của L1. L2 thường chứa **dữ liệu đã cache** ở dạng do provider quản lý, và provider sử dụng dữ liệu đó để tái lập entity trong persistence context mới.
+Two different EntityManagers do not share L1's **managed object instance**. L2 typically stores **cached data** in a provider-managed form, and the provider uses that data to reconstitute an entity in the new persistence context.
 
-Đây là cơ chế giúp nhiều lượt đọc giảm SQL khi cache phù hợp.
+This is the mechanism that helps multiple reads cut SQL when caching is appropriate.
 
-### 1.3. L2 không nhất thiết đang bật
+### 1.3. L2 Is Not Necessarily Enabled
 
-Không được giả định rằng:
+Do not assume that:
 
 ```java
 emf.getCache()
 ```
 
-đồng nghĩa mọi entity tự động được cache.
+means every entity is automatically cached.
 
-Caching phụ thuộc:
+Caching depends on:
 
-- Shared cache mode của persistence unit.
-- `@Cacheable` và metadata mapping.
-- Cấu hình L2 của provider.
-- Cache implementation/region.
-- Loại entity/association.
-- Trạng thái cache tại thời điểm truy cập.
+- The persistence unit's shared cache mode.
+- `@Cacheable` and mapping metadata.
+- The provider's L2 configuration.
+- Cache implementation/regions.
+- Entity/association types.
+- Cache state at access time.
 
-**Nếu shared cache không sử dụng entity đó, `evict(...)` có thể không đem lại thay đổi quan sát được về số SQL.**
+**If the shared cache does not cache that entity, `evict(...)` may produce no observable change in SQL counts.**
 
-## 2. API Cache được lấy từ đâu?
+## 2. Where Does the Cache API Come From?
 
-JPA định nghĩa giao diện `jakarta.persistence.Cache`.
+JPA defines the `jakarta.persistence.Cache` interface.
 
 ```java
 import jakarta.persistence.Cache;
@@ -142,21 +143,21 @@ EntityManagerFactory emf = ...;
 Cache cache = emf.getCache();
 ```
 
-`Cache` là **giao diện dùng chung cấp factory**, không phải đối tượng thuộc riêng một `EntityManager`.
+`Cache` is a **factory-level shared interface**, not an object belonging to a single `EntityManager`.
 
-### 2.1. Những thao tác quan trọng
+### 2.1. Important Operations
 
-| API | Mục đích | Phạm vi |
+| API | Purpose | Scope |
 | --- | --- | --- |
-| `contains(Class<?> cls, Object primaryKey)` | Hỏi cache có dữ liệu của entity với type và ID tương ứng không | Một entity |
-| `evict(Class<?> cls, Object primaryKey)` | Yêu cầu loại bỏ entity cụ thể khỏi cache | Một entity |
-| `evict(Class<?> cls)` | Yêu cầu loại bỏ các entity đã cache của type tương ứng | Một entity type |
-| `evictAll()` | Yêu cầu loại bỏ các entity đã cache thuộc phạm vi cache | Toàn bộ entity cache của factory |
-| `unwrap(Class<T> cls)` | Truy cập đối tượng/provider API đặc thù khi có hỗ trợ | Phụ thuộc provider |
+| `contains(Class<?> cls, Object primaryKey)` | Asks whether the cache holds data for the entity of that type and ID | One entity |
+| `evict(Class<?> cls, Object primaryKey)` | Requests removing a specific entity from the cache | One entity |
+| `evict(Class<?> cls)` | Requests removing cached entities of the given type | One entity type |
+| `evictAll()` | Requests removing all cached entities within cache scope | Entire entity cache of the factory |
+| `unwrap(Class<T> cls)` | Accesses provider-specific object/API when supported | Provider-dependent |
 
-**Chú ý:** `unwrap(...)` làm code phụ thuộc provider nếu sử dụng extension. Chương này ưu tiên các phương thức eviction chuẩn trước.
+**Note:** `unwrap(...)` couples code to the provider when using extensions. This chapter prioritizes standard eviction methods first.
 
-### 2.2. Ví dụ trực tiếp
+### 2.2. Direct Example
 
 ```java
 Cache cache = emf.getCache();
@@ -171,19 +172,19 @@ cache.evict(Product.class);
 cache.evictAll();
 ```
 
-Đây là **ba mức độ eviction khác nhau**, không phải ba bước bắt buộc phải thực hiện liên tiếp.
+These are **three distinct eviction granularities**, not three mandatory sequential steps.
 
-Trong một ứng dụng thật, nếu chỉ cần xóa Product#101, **chỉ gọi**:
+In a real application, if only Product#101 needs removal, **only call**:
 
 ```java
 cache.evict(Product.class, 101L);
 ```
 
-Không gọi thêm `evict(Product.class)` hoặc `evictAll()` chỉ để “chắc ăn” nếu không có lý do nghiệp vụ rõ.
+Do not also call `evict(Product.class)` or `evictAll()` just "to be safe" without a clear business reason.
 
-## 3. Mô hình entity Product để minh họa
+## 3. Illustrative Product Entity Model
 
-Giả sử dịch vụ catalog quản lý sản phẩm:
+Suppose a catalog service manages products:
 
 ```java
 package com.example.catalog;
@@ -256,11 +257,11 @@ public class Product {
 }
 ```
 
-`@Cacheable` là metadata chuẩn JPA liên quan đến shared caching. Nhưng **sự có mặt của annotation không bảo đảm provider đã bật L2 hoặc cache entry chắc chắn xuất hiện**.
+`@Cacheable` is standard JPA metadata regarding shared caching. Yet **the annotation's presence does not guarantee the provider enabled L2 or that cache entries will definitely appear**.
 
-### 3.1. Schema minh họa
+### 3.1. Illustrative Schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE products (
@@ -272,18 +273,18 @@ CREATE TABLE products (
 );
 ```
 
-`@Version` cho phép provider dùng version để kiểm soát optimistic concurrency khi cập nhật entity qua đường managed-entity thông thường.
+`@Version` allows the provider to use the version for optimistic concurrency control when updating entities via the regular managed-entity path.
 
-**Cache eviction và version checking là hai cơ chế riêng**:
+**Cache eviction and version checking are two separate mechanisms**:
 
-- `@Version` bảo vệ khỏi những cập nhật dựa trên version cũ.
-- `Cache.evict(...)` yêu cầu không tái sử dụng cache entry nhất định trong các lần đọc phù hợp.
+- `@Version` protects against updates based on stale versions.
+- `Cache.evict(...)` requests not reusing a given cache entry on eligible reads.
 
-Eviction không tự tăng version và không thay thế transaction consistency.
+Eviction does not auto-increment versions and does not replace transaction consistency.
 
-## 4. Xóa cache của một entity: evict(Class, primaryKey)
+## 4. Evicting One Entity: evict(Class, primaryKey)
 
-Đây là lựa chọn có phạm vi hẹp nhất trong API chuẩn.
+This is the narrowest option in the standard API.
 
 ```java
 Cache cache = emf.getCache();
@@ -291,35 +292,35 @@ Cache cache = emf.getCache();
 cache.evict(Product.class, 101L);
 ```
 
-Ý nghĩa: yêu cầu bỏ dữ liệu shared cache của `Product` có primary key `101L`.
+Meaning: requests removing shared cache data for `Product` with primary key `101L`.
 
-### 4.1. Khi nào phù hợp?
+### 4.1. When Is It Appropriate?
 
-- Một sản phẩm cụ thể bị thay đổi ngoài JPA.
-- Một bản ghi vừa được một batch job cập nhật và ứng dụng biết ID.
-- Một hệ thống nhập dữ liệu báo thay đổi Product#101.
-- Một tác vụ quản trị cần làm mới một entity cụ thể.
-- Một thao tác native/bulk DML có thể ảnh hưởng một ID xác định.
+- One specific product was changed outside JPA.
+- A record was just updated by a batch job and the application knows the ID.
+- An ingestion system reports a change to Product#101.
+- An admin task needs to refresh one specific entity.
+- A native/bulk DML operation may have affected an identified ID.
 
-### 4.2. Class và ID phải đúng
+### 4.2. Class and ID Must Match
 
 ```java
 cache.evict(Product.class, 101L);
 ```
 
-khác:
+differs from:
 
 ```java
 cache.evict(Product.class, "101");
 ```
 
-nếu primary key Java của entity là `Long`.
+if the entity's Java primary key is `Long`.
 
-Đừng tự cho rằng provider sẽ biến mọi String thành ID số. Cần dùng đúng type và key tương ứng với JPA entity identity.
+Do not assume the provider converts arbitrary Strings into numeric IDs. Use the exact type and key matching the JPA entity identity.
 
-### 4.3. Entity có composite primary key
+### 4.3. Entities with Composite Primary Keys
 
-Ví dụ entity có `@EmbeddedId`:
+Example entity with `@EmbeddedId`:
 
 ```java
 @Embeddable
@@ -329,7 +330,7 @@ public class InventoryBalanceId
     private Long warehouseId;
     private Long productId;
 
-    // Constructors, equals và hashCode phù hợp.
+    // Appropriate constructors, equals, and hashCode.
 }
 ```
 
@@ -344,7 +345,7 @@ public class InventoryBalance {
 }
 ```
 
-Eviction dùng **đối tượng key**:
+Eviction uses the **key object**:
 
 ```java
 InventoryBalanceId id =
@@ -353,11 +354,11 @@ InventoryBalanceId id =
 emf.getCache().evict(InventoryBalance.class, id);
 ```
 
-Đoạn code trên là ví dụ cấu trúc; constructor và các phần triển khai của ID class cần được định nghĩa đúng JPA trước khi dùng. Không dùng chỉ `warehouseId` nếu identity thật gồm cả warehouse và product.
+The snippet above is a structural example; constructors and ID class implementations must be properly defined per JPA before use. Do not pass only `warehouseId` if true identity comprises both warehouse and product.
 
-### 4.4. Có cần gọi contains() trước không?
+### 4.4. Do We Need to Call contains() First?
 
-Có thể kiểm tra:
+You can check:
 
 ```java
 Cache cache = emf.getCache();
@@ -367,27 +368,27 @@ if (cache.contains(Product.class, 101L)) {
 }
 ```
 
-nhưng **thường không cần**. `evict(...)` có thể được gọi trực tiếp; không cần một bước kiểm tra trước chỉ để quyết định xóa.
+but **it is usually unnecessary**. `evict(...)` can be called directly without checking first just to decide whether to evict.
 
-Ngoài ra còn có race condition:
+Moreover, there is a race condition:
 
 ```text
 Thread A: contains(Product#101) -> false
 Thread B: populates cache Product#101
-Thread A: bỏ qua evict
+Thread A: skips evict
 ```
 
-Hoặc:
+Or:
 
 ```text
 Thread A: contains(Product#101) -> true
 Thread B: evicts Product#101
-Thread A: evict lần nữa
+Thread A: evicts again
 ```
 
-Vì vậy, `contains()` không phải khóa đồng bộ hoặc bảo đảm nguyên tử **check-and-evict**. Nếu mục tiêu thực sự là invalidation, hãy **gọi evict trực tiếp**.
+Thus, `contains()` is neither a synchronization lock nor an atomic **check-and-evict** guarantee. When the real goal is invalidation, **call evict directly**.
 
-## 5. Xóa toàn bộ entity type: evict(Class)
+## 5. Evicting an Entire Entity Type: evict(Class)
 
 ```java
 Cache cache = emf.getCache();
@@ -395,20 +396,20 @@ Cache cache = emf.getCache();
 cache.evict(Product.class);
 ```
 
-Ý nghĩa: yêu cầu loại bỏ những dữ liệu của entity type `Product` khỏi cache.
+Meaning: requests removing cached data of entity type `Product`.
 
-### 5.1. Khi nào cần xóa cả type?
+### 5.1. When Is Evicting the Whole Type Needed?
 
-- Batch update thay đổi rất nhiều Product, không giữ danh sách ID.
-- Thay đổi tính toán giá khiến nhiều sản phẩm bị ảnh hưởng.
-- Tác vụ nhập danh mục làm thay đổi tập record rộng.
-- Không thể xác định đáng tin những keys bị sửa.
+- A batch update modifies many Products without keeping the ID list.
+- A pricing calculation change affects many products.
+- A catalog import updates a broad set of records.
+- Affected keys cannot be reliably identified.
 
-### 5.2. Vì sao tốn hơn evict theo ID?
+### 5.2. Why Is It Costlier Than Evicting by ID?
 
-Một entity type có thể có hàng trăm nghìn cache entries. Sau khi loại bỏ chúng, các request sau đó cần nạp lại từ database hoặc nguồn dữ liệu tương ứng. Hậu quả có thể là **cache miss tăng mạnh**, tải database đột biến và latency tăng.
+An entity type may have hundreds of thousands of cache entries. After removing them, subsequent requests must reload from the database or corresponding source. The consequence can be **a surge in cache misses**, sudden database load spikes, and higher latency.
 
-Nếu chỉ 12 sản phẩm trong 100.000 sản phẩm thay đổi và ứng dụng biết IDs, gọi:
+If only 12 out of 100,000 products changed and the app knows the IDs, calling:
 
 ```java
 for (Long productId : changedProductIds) {
@@ -416,15 +417,15 @@ for (Long productId : changedProductIds) {
 }
 ```
 
-thường có phạm vi ảnh hưởng hẹp hơn `cache.evict(Product.class)`.
+normally has a much narrower blast radius than `cache.evict(Product.class)`.
 
-### 5.3. Có tác động đến subclasses không?
+### 5.3. Does It Affect Subclasses?
 
-Với inheritance mapping và cache regions của provider, chi tiết tổ chức cache có thể phức tạp. Không nên suy từ `evict(BaseEntity.class)` rằng **mọi cache entry thuộc mọi subtype/region** đã bị xóa theo đúng mong đợi trong mọi provider/version.
+With inheritance mappings and provider cache regions, cache organization details can be complex. Do not assume from `evict(BaseEntity.class)` that **every cache entry across all subtypes/regions** was cleared as expected in every provider/version.
 
-Khi ứng dụng có entity inheritance, cần đối chiếu entity type và provider-specific cache region mapping để lựa chọn phạm vi eviction phù hợp.
+When an application uses entity inheritance, verify entity types and provider-specific cache region mappings to pick the right eviction scope.
 
-## 6. Xóa cache rộng nhất: evictAll()
+## 6. Broadest Eviction: evictAll()
 
 ```java
 Cache cache = emf.getCache();
@@ -432,30 +433,30 @@ Cache cache = emf.getCache();
 cache.evictAll();
 ```
 
-Đây là lựa chọn mạnh nhất trong nhóm các phương thức eviction chuẩn của `jakarta.persistence.Cache` dành cho entity cache.
+This is the strongest option among standard eviction methods on `jakarta.persistence.Cache` for entity caches.
 
-### 6.1. Khi nào cân nhắc?
+### 6.1. When to Consider It?
 
-- Một đợt migration hoặc import làm thay đổi nhiều loại entity.
-- Một sự cố cache consistency không còn biết những keys nào bị ảnh hưởng.
-- Tác vụ vận hành có chủ đích để loại bỏ phần lớn entity entries.
-- Một đợt đồng bộ lớn từ hệ thống khác sau khi xác nhận đã commit.
+- A migration or import modifies multiple entity types.
+- A cache consistency incident leaves affected keys unknown.
+- An intentional operational task to flush most entity entries.
+- A major sync from another system after confirming commit.
 
-### 6.2. Tại sao không gọi thường xuyên?
+### 6.2. Why Not Call It Frequently?
 
-`evictAll()` có thể:
+`evictAll()` can:
 
-- Làm mất phần lớn tỷ lệ cache hit vừa tích lũy.
-- Khiến database phải phục vụ nhiều truy vấn lặp lại.
-- Tạo **cache stampede** khi nhiều request cùng tải các entities phổ biến.
-- Tăng CPU, network và heap churn khi cache được làm nóng lại.
-- Gây thời gian đáp ứng xấu sau sự kiện invalidation.
+- Wipe out most of the accumulated cache hit ratio.
+- Force the database to serve many repeated queries.
+- Trigger a **cache stampede** when many requests load popular entities simultaneously.
+- Increase CPU, network, and heap churn while caches warm back up.
+- Degrade response times right after invalidation events.
 
-Đây không phải thao tác “dọn rác” nên gọi ở cuối mọi HTTP request.
+It is not a "cleanup" operation to run at the end of every HTTP request.
 
-### 6.3. evictAll không phải xóa mọi loại cache trong hệ thống
+### 6.3. evictAll Does Not Clear Every Cache in the System
 
-Các thành phần khác có thể tồn tại:
+Other components may exist:
 
 ```text
 EntityManagerFactory
@@ -471,67 +472,67 @@ EntityManagerFactory
     +-- HTTP/CDN cache
 ```
 
-`Cache.evictAll()` **không phải API chuẩn để xóa tất cả những lớp cache này**. Những cache riêng của Hibernate/EclipseLink, Spring `@Cacheable`, Redis hoặc CDN có contract invalidation độc lập.
+`Cache.evictAll()` **is not a standard API to clear all of these cache layers**. Hibernate/EclipseLink-specific caches, Spring `@Cacheable`, Redis, or CDNs have independent invalidation contracts.
 
-Nếu mục tiêu là đồng bộ toàn bộ hệ thống cache, phải xác định **từng lớp** và cơ chế riêng của nó.
+If the goal is synchronizing the entire caching system, identify **each layer** and its own mechanism.
 
-## 7. Cache.contains() thực sự cho biết gì?
+## 7. What Does Cache.contains() Actually Tell Us?
 
 ```java
 boolean present =
     emf.getCache().contains(Product.class, 101L);
 ```
 
-`contains` hỏi **cache liên quan tới EntityManagerFactory** có dữ liệu của entity với type và key tương ứng hay không.
+`contains` asks whether **the cache associated with EntityManagerFactory** holds data for the entity with that type and key.
 
-### 7.1. Nó không kiểm tra L1
+### 7.1. It Does Not Check L1
 
 ```java
 boolean managed = em.contains(product);
 ```
 
-và:
+and:
 
 ```java
 boolean inL2 =
     emf.getCache().contains(Product.class, product.getId());
 ```
 
-là hai câu hỏi khác:
+are two different questions:
 
-| Kiểm tra | Ý nghĩa |
+| Check | Meaning |
 | --- | --- |
-| `em.contains(entity)` | Entity instance đó có đang managed trong persistence context của `em` không? |
-| `cache.contains(Entity.class, id)` | Shared cache có dữ liệu tương ứng theo API Cache không? |
+| `em.contains(entity)` | Is that entity instance currently managed in `em`'s persistence context? |
+| `cache.contains(Entity.class, id)` | Does the shared cache hold corresponding data per the Cache API? |
 
-Một entity có thể:
+An entity may:
 
-- Có trong L1 nhưng không có trong L2.
-- Có trong L2 nhưng chưa có trong L1 của EntityManager vừa tạo.
-- Có ở cả hai.
-- Chưa có ở cả hai, dù row vẫn tồn tại ở database.
+- Be in L1 but not in L2.
+- Be in L2 but not yet in the L1 of a newly created EntityManager.
+- Be in both.
+- Be in neither, even though the row still exists in the database.
 
-### 7.2. contains() không bảo đảm dữ liệu mới nhất
+### 7.2. contains() Does Not Guarantee Freshness
 
-Nếu `contains(Product.class, 101L) == true`, nó không nói:
+If `contains(Product.class, 101L) == true`, it does not state:
 
-- Entry chắc chắn còn mới so với database.
-- Entry vừa được tạo khi nào.
-- Version trong cache có bằng version mới nhất không.
-- Truy vấn tiếp theo chắc chắn cache hit.
-- L1 của caller đang thấy đúng giá trị.
+- The entry is definitely fresh compared to the database.
+- When the entry was created.
+- Whether the cached version equals the latest version.
+- Whether the next query is guaranteed a cache hit.
+- Whether the caller's L1 sees the same value.
 
-`contains()` chỉ là tín hiệu về **sự có mặt trong cache** theo khả năng provider, không phải phép kiểm tra consistency với database.
+`contains()` is only a signal of **cache presence** per provider capability, not a consistency check against the database.
 
-### 7.3. contains() không phải số liệu performance
+### 7.3. contains() Is Not a Performance Metric
 
-Ngay cả khi `contains()` trả true, một `find()` có thể lấy dữ liệu từ L1 và không cần tra L2. Nếu provider không cache entity đó, `contains()` có thể false dù hệ thống vẫn hoạt động chính xác.
+Even if `contains()` returns true, a `find()` might retrieve from L1 without consulting L2. If the provider does not cache that entity, `contains()` may be false while the system still runs properly.
 
-Để đo hiệu năng L2 cần statistics/logs/metrics phù hợp của provider và database, không chỉ đếm số lần gọi `contains()`.
+To measure L2 performance, use appropriate provider/database statistics/logs/metrics rather than counting `contains()` calls.
 
-## 8. Quan trọng nhất: evict L2 không làm mất managed entity trong L1
+## 8. Most Important: Evicting L2 Does Not Remove Managed Entities from L1
 
-Giả sử:
+Suppose:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -539,19 +540,19 @@ EntityManager em = emf.createEntityManager();
 Product product1 =
     em.find(Product.class, 101L);
 
-// Xóa L2 entry tương ứng.
+// Evict corresponding L2 entry.
 emf.getCache().evict(Product.class, 101L);
 
-// Cùng EntityManager:
+// Same EntityManager:
 Product product2 =
     em.find(Product.class, 101L);
 
 System.out.println(product1 == product2);
 ```
 
-Trong cùng persistence context, `product2` vẫn có thể là **chính managed instance `product1`**. EntityManager không bắt buộc truy vấn database lại chỉ vì shared cache entry bị evict.
+Within the same persistence context, `product2` can still be **the exact managed instance `product1`**. The EntityManager is not required to re-query the database merely because the shared cache entry was evicted.
 
-### 8.1. Sơ đồ
+### 8.1. Diagram
 
 ```text
 EntityManager A (L1)
@@ -564,139 +565,139 @@ Second-level cache:
           |
           | em.find(Product.class, 101)
           v
-EntityManager A vẫn có Product#101 managed
-   -> có thể trả price=100 từ L1
+EntityManager A still keeps Product#101 managed
+   -> can return price=100 from L1
 ```
 
-Đây là lý do thường gặp nhất khiến người viết code nhận xét:
+This is the most common reason developers remark:
 
-> “Tôi đã gọi evict nhưng query vẫn trả dữ liệu cũ.”
+> "I called evict yet the query still returns old data."
 
-Thực ra **evict đã tác động đến L2**, còn dữ liệu cũ đang nằm trong L1.
+In reality, **evict affected L2**, while the stale data sat in L1.
 
-### 8.2. refresh() và clear() giải quyết vấn đề khác
+### 8.2. refresh() and clear() Solve Different Problems
 
-`EntityManager.refresh(entity)` và `EntityManager.clear()` thuộc API của persistence context.
+`EntityManager.refresh(entity)` and `EntityManager.clear()` belong to the persistence context API.
 
-| Thao tác | Mục tiêu chính | Phạm vi |
+| Operation | Primary Target | Scope |
 | --- | --- | --- |
-| `emf.getCache().evict(Product.class, id)` | Loại bỏ shared entity cache entry | L2 |
-| `em.refresh(product)` | Làm mới state của managed entity từ database theo semantics JPA | Entity trong L1; tác động L2 tùy fetch/store strategy |
-| `em.clear()` | Detach toàn bộ managed entities khỏi persistence context | L1 của một EntityManager |
-| `em.detach(product)` | Detach một entity instance | L1 của EntityManager |
-| `em.close()` | Đóng EntityManager application-managed | Kết thúc scope của EM |
-| `em.flush()` | Đồng bộ pending changes với database | Transaction, **không phải cache eviction** |
+| `emf.getCache().evict(Product.class, id)` | Removes shared entity cache entry | L2 |
+| `em.refresh(product)` | Refreshes managed entity state from database per JPA semantics | Entity in L1; L2 impact depends on fetch/store strategy |
+| `em.clear()` | Detaches all managed entities from persistence context | L1 of one EntityManager |
+| `em.detach(product)` | Detaches one entity instance | L1 of EntityManager |
+| `em.close()` | Closes application-managed EntityManager | Ends EM scope |
+| `em.flush()` | Synchronizes pending changes with database | Transaction, **not cache eviction** |
 
-### 8.3. Không đánh đồng clear và cache.evictAll
+### 8.3. Do Not Equate clear and cache.evictAll
 
 ```java
 em.clear();
 ```
 
-không có nghĩa mọi EntityManager khác bị clear hoặc L2 đã bị evict.
+does not mean other EntityManagers are cleared or L2 is evicted.
 
-Ngược lại:
+Conversely:
 
 ```java
 emf.getCache().evictAll();
 ```
 
-không có nghĩa mọi EntityManager đang mở sẽ tự detach hết objects.
+does not mean every open EntityManager detaches all its objects.
 
-### 8.4. Làm mới một managed instance
+### 8.4. Refreshing a Managed Instance
 
 ```java
 Product product = em.find(Product.class, 101L);
 
-// Giả sử thay đổi ở database đã được commit bên ngoài.
+// Suppose the database change was committed externally.
 em.refresh(product);
 ```
 
-`refresh()` yêu cầu đồng bộ state entity với database theo JPA, nhưng phải cân nhắc:
+`refresh()` requests syncing entity state with the database per JPA, yet requires care:
 
-- Entity cần ở trạng thái managed.
-- Có thể cần transaction theo loại EntityManager/lock mode.
-- Những thay đổi local chưa lưu có thể bị ghi đè.
-- Provider có thể phát sinh exception nếu state/lock/version không cho phép refresh.
-- L2/query cache của các EntityManagers khác **không mặc nhiên được invalidated toàn bộ** chỉ vì refresh một entity.
+- The entity must be managed.
+- A transaction may be required depending on EntityManager type/lock mode.
+- Local unsaved changes can be overwritten.
+- The provider may throw an exception if state/lock/version forbids refreshing.
+- Other EntityManagers' L2/query caches **are not implicitly invalidated everywhere** just by refreshing one entity.
 
-Nếu đang xử lý lỗi transaction hoặc optimistic conflict, **không dùng refresh để cứu một transaction đã rollback-only**.
+When handling a transaction error or optimistic conflict, **do not use refresh to salvage a rollback-only transaction**.
 
-### 8.5. Khi nào chọn EntityManager mới?
+### 8.5. When to Choose a New EntityManager?
 
-Đối với một luồng đọc cần chắc chắn không dùng L1 cũ, tạo **EntityManager mới** sau khi cập nhật dữ liệu đã commit và chính sách L2 đã được xử lý thường rõ ràng hơn:
+For a read flow that must guarantee not reusing an old L1, opening a **fresh EntityManager** after updates commit and L2 policies are addressed is usually clearer:
 
 ```java
 emf.getCache().evict(Product.class, 101L);
 
 try (EntityManager fresh = emf.createEntityManager()) {
     Product reloaded = fresh.find(Product.class, 101L);
-    // Đọc dữ liệu trong persistence context mới.
+    // Read data inside the fresh persistence context.
 }
 ```
 
-Tùy phiên bản Jakarta Persistence, `EntityManager` là `AutoCloseable` nên cú pháp try-with-resources có thể áp dụng; với môi trường/container-managed EM, phải theo lifecycle container, không tự đóng EM inject bằng `@PersistenceContext`.
+Depending on the Jakarta Persistence version, `EntityManager` implements `AutoCloseable`, allowing try-with-resources; for container-managed EMs, follow container lifecycle and do not close an EM injected via `@PersistenceContext`.
 
-Nếu có yêu cầu **đọc ngay database thay vì L2**, có thể kết hợp cache retrieve mode như phần sau.
+When needing to **read directly from the database rather than L2**, you can combine cache retrieve modes as shown next.
 
-## 9. Ba API dễ nhầm: evict, refresh và clear
+## 9. Three Easily Confused APIs: evict, refresh, and clear
 
-Một cách nhớ nhanh:
+A quick mnemonic:
 
 ```text
 evict (Cache API) :
-    "Đừng giữ bản cached entity này ở shared L2."
+    "Stop keeping this cached entity in shared L2."
 
 refresh (EntityManager API) :
-    "Làm mới managed entity này từ database."
+    "Reload this managed entity from the database."
 
 clear (EntityManager API) :
-    "Không tiếp tục quản lý những entity instances
-     hiện có trong persistence context này."
+    "Stop managing all entity instances currently
+     held in this persistence context."
 ```
 
-### 9.1. Tình huống chỉ cần evict
+### 9.1. Scenario Needing Only evict
 
-Một external batch job đã commit thay đổi Product#101. Application biết ID và những request mới sẽ dùng EntityManager mới.
+An external batch job committed changes to Product#101. The application knows the ID and new requests will use fresh EntityManagers.
 
 ```java
 emf.getCache().evict(Product.class, 101L);
 ```
 
-Đây là hành động hợp lý để tránh tái sử dụng L2 entry cũ cho những lượt đọc sau, nếu entity đang được shared-cache.
+This is a reasonable step to prevent future reads from reusing the old L2 entry, if the entity is shared-cached.
 
-### 9.2. Tình huống phải xử lý L1
+### 9.2. Scenario Requiring L1 Handling
 
-Một service dài hạn đang giữ managed Product#101. External writer vừa cập nhật database.
+A long-lived service already holds managed Product#101. An external writer just updated the database.
 
 ```java
 cache.evict(Product.class, 101L);
 ```
 
-không đủ để state trong service đổi ngay. Cần lựa chọn có chủ đích:
+is not enough for state inside the service to update immediately. An intentional choice is needed:
 
-- `refresh(product)` nếu muốn tiếp tục dùng managed instance và có thể refresh an toàn.
-- `detach(product)` hoặc `clear()` rồi load lại phù hợp.
-- Kết thúc scope cũ, mở EntityManager mới.
+- `refresh(product)` if continuing to use the managed instance and safe refresh applies.
+- `detach(product)` or `clear()` then reload appropriately.
+- End the old scope and open a fresh EntityManager.
 
-### 9.3. Đừng clear trước khi flush nếu còn pending changes
+### 9.3. Do Not clear Before flush When Pending Changes Exist
 
-Sai:
+Incorrect:
 
 ```java
 product.changePrice(newPrice);
 em.clear();
 ```
 
-Nếu chưa flush/commit, việc detach có thể khiến thay đổi trong managed object không được ghi như mong muốn.
+If not yet flushed/committed, detaching can drop changes in the managed object instead of writing them as intended.
 
-Đối với workflow ghi, phải xác định transaction state trước khi chọn refresh/clear. Các phương thức này không thay thế việc hoàn tất hoặc rollback transaction.
+For write workflows, verify transaction state before choosing refresh/clear. These methods do not replace completing or rolling back a transaction.
 
-## 10. Mối quan hệ giữa second-level cache và shared cache mode
+## 10. Relationship Between Second-Level Cache and Shared Cache Mode
 
-Cấu hình JPA quyết định entity nào **đủ điều kiện** sử dụng shared cache.
+JPA configuration determines which entities are **eligible** for the shared cache.
 
-Trong `persistence.xml` có thể có:
+`persistence.xml` may contain:
 
 ```xml
 <persistence-unit name="catalogPU">
@@ -704,17 +705,17 @@ Trong `persistence.xml` có thể có:
 </persistence-unit>
 ```
 
-Đoạn trên minh họa phần tử bên trong persistence unit; một file `persistence.xml` hoàn chỉnh còn có phần namespace, provider/database và cấu hình khác.
+This snippet illustrates an element inside a persistence unit; a complete `persistence.xml` also includes namespaces, provider/database, and other settings.
 
-Các chế độ tiêu chuẩn gồm:
+Standard modes include:
 
-| Shared cache mode | Ngữ nghĩa tổng quát |
+| Shared Cache Mode | General Semantics |
 | --- | --- |
-| `ALL` | Cache tất cả entities, trừ các cấu hình loại trừ theo chuẩn. |
-| `NONE` | Không yêu cầu shared caching các entities. |
-| `ENABLE_SELECTIVE` | Chỉ những entities được khai báo cacheable phù hợp mới được cache. |
-| `DISABLE_SELECTIVE` | Shared cache được dùng trừ những entities được khai báo không cacheable phù hợp. |
-| `UNSPECIFIED` | Để hành vi phụ thuộc provider và cấu hình mặc định. |
+| `ALL` | Caches all entities, unless excluded per standard rules. |
+| `NONE` | Does not request shared caching of entities. |
+| `ENABLE_SELECTIVE` | Only entities explicitly declared cacheable are cached. |
+| `DISABLE_SELECTIVE` | Shared cache is used except for entities declared non-cacheable. |
+| `UNSPECIFIED` | Leaves behavior to provider and default configuration. |
 
 ### 10.1. @Cacheable
 
@@ -726,7 +727,7 @@ public class Product {
 }
 ```
 
-hoặc:
+or:
 
 ```java
 @Entity
@@ -736,25 +737,25 @@ public class AuditEvent {
 }
 ```
 
-`@Cacheable` thể hiện metadata mong muốn theo shared cache mode, không bắt buộc ứng dụng phải gọi eviction sau mọi thay đổi.
+`@Cacheable` conveys intended metadata under shared cache mode; it does not force the application to call eviction after every change.
 
-### 10.2. Nếu cache không bật?
+### 10.2. What If Cache Is Disabled?
 
-Nếu persistence unit không dùng L2, việc gọi:
+If the persistence unit does not use L2, calling:
 
 ```java
 emf.getCache().evict(Product.class, 101L);
 ```
 
-có thể không có cache entry hữu ích để loại bỏ. Không nên cố tạo “cache hit” chỉ vì mục tiêu của bài học là API eviction.
+may have no useful cache entries to evict. Do not force a "cache hit" merely because this lesson covers the eviction API.
 
-### 10.3. Không dùng Cache API để bật L2
+### 10.3. Do Not Use the Cache API to Enable L2
 
-`Cache.evict(...)` chỉ liên quan invalidation. Nó **không tự bật cache** nếu provider chưa cấu hình. Để sử dụng L2, cần thiết lập shared cache mode và cấu hình cache provider/region phù hợp với môi trường.
+`Cache.evict(...)` only handles invalidation. It **does not turn on caching** if the provider is unconfigured. To use L2, configure shared cache mode and an environment-appropriate cache provider/region.
 
-## 11. Cache retrieve/store modes cho một lần đọc
+## 11. Cache Retrieve/Store Modes for a Single Read
 
-JPA có những enum và hints chuẩn cho cache behavior của một thao tác:
+JPA provides standard enums and hints for per-operation cache behavior:
 
 - `CacheRetrieveMode.USE`.
 - `CacheRetrieveMode.BYPASS`.
@@ -762,11 +763,11 @@ JPA có những enum và hints chuẩn cho cache behavior của một thao tác:
 - `CacheStoreMode.BYPASS`.
 - `CacheStoreMode.REFRESH`.
 
-Cần phân biệt **cache hint trong một thao tác đọc** với **eviction toàn cục của shared cache entry**.
+Distinguish **a cache hint on one read operation** from **global eviction of a shared cache entry**.
 
-### 11.1. BYPASS khi đọc
+### 11.1. BYPASS on Read
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.CacheRetrieveMode;
@@ -784,26 +785,26 @@ Product product = em.find(
 );
 ```
 
-Đoạn code cần `java.util.Map`. `CacheRetrieveMode.BYPASS` yêu cầu không dùng shared cache để lấy dữ liệu trong thao tác tương ứng.
+This snippet requires `java.util.Map`. `CacheRetrieveMode.BYPASS` requests not using the shared cache to retrieve data in that operation.
 
-**Quan trọng:** Nếu Product#101 đã managed trong **chính EntityManager đó**, `find()` có thể trả instance từ L1. BYPASS của shared cache **không biến `find()` thành truy vấn luôn bỏ qua L1**.
+**Important:** If Product#101 is already managed in **that same EntityManager**, `find()` can still return the instance from L1. Bypassing the shared cache **does not turn `find()` into a query that always bypasses L1**.
 
-### 11.2. BYPASS không đồng nghĩa evict
+### 11.2. BYPASS Is Not Evict
 
 ```text
 BYPASS:
-    Lần đọc hiện tại không dùng L2 để retrieve state.
+    The current read does not use L2 to retrieve state.
 
 EVICT:
-    Loại bỏ entry L2 để các lần truy cập liên quan
-    không còn dùng chính entry đó.
+    Removes the L2 entry so subsequent related accesses
+    stop reusing that entry.
 ```
 
-Một query BYPASS không nhất thiết xóa entry cũ trong shared cache. Nếu cache entry đã stale và cần invalidation rộng hơn, hãy xem chính sách cache store/refresh và `evict` phù hợp.
+A BYPASS query does not necessarily remove the old entry from the shared cache. If the cache entry is already stale and broader invalidation is needed, consider store/refresh policies and `evict` appropriately.
 
-### 11.3. REFRESH store mode
+### 11.3. REFRESH Store Mode
 
-Ví dụ một lần đọc cố hướng tới việc cập nhật shared cache từ database:
+Example read aiming to update the shared cache from the database:
 
 ```java
 Map<String, Object> hints = Map.of(
@@ -820,27 +821,27 @@ Product product = em.find(
 );
 ```
 
-`CacheStoreMode.REFRESH` yêu cầu làm mới dữ liệu cache theo semantics của hint, nhưng không được hiểu là:
+`CacheStoreMode.REFRESH` requests refreshing cache data per the hint semantics, yet should not be misread as:
 
-- Ép mọi managed instance ở những EntityManagers khác thay đổi tức thời.
-- Làm mới tất cả query caches riêng của provider.
-- Ngăn mọi transaction khác tạo race với quá trình đọc.
-- Tự commit pending changes.
+- Forcing every managed instance in other EntityManagers to change instantaneously.
+- Refreshing all provider-specific query caches.
+- Preventing other transactions from racing with the read.
+- Auto-committing pending changes.
 
-### 11.4. Ma trận lựa chọn
+### 11.4. Selection Matrix
 
-| Mục tiêu | API phù hợp |
+| Goal | Suitable API |
 | --- | --- |
-| Xóa một entity L2 cũ | `Cache.evict(Entity.class, id)` |
-| Xóa mọi cached instances của một entity type | `Cache.evict(Entity.class)` |
-| Xóa mọi cached entity data của factory | `Cache.evictAll()` |
-| Lần đọc này không dùng L2 để retrieve | `CacheRetrieveMode.BYPASS` |
-| Có chủ đích refresh dữ liệu đã managed từ DB | `EntityManager.refresh(entity)` |
-| Bỏ trạng thái managed hiện có của một EM | `EntityManager.clear()` hoặc `detach()` |
+| Remove one stale L2 entity | `Cache.evict(Entity.class, id)` |
+| Remove all cached instances of an entity type | `Cache.evict(Entity.class)` |
+| Remove all factory cached entity data | `Cache.evictAll()` |
+| Skip L2 retrieval for this read | `CacheRetrieveMode.BYPASS` |
+| Intentionally refresh managed data from DB | `EntityManager.refresh(entity)` |
+| Drop existing managed state of an EM | `EntityManager.clear()` or `detach()` |
 
-## 12. Khi nào JPA tự quản lý cache consistency?
+## 12. When Does JPA Manage Cache Consistency Automatically?
 
-Một entity được thay đổi theo đường quản lý thông thường:
+An entity modified through normal management:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -853,11 +854,11 @@ product.changePrice(new BigDecimal("120.00"));
 tx.commit();
 ```
 
-Trong một cấu hình cache có hỗ trợ và tuân thủ hợp đồng provider, JPA/provider có trách nhiệm phối hợp dữ liệu entity đã thay đổi với cơ chế cache của nó. **Không cần thêm `evict(Product.class, 101L)` vào mọi thao tác `persist`, `merge` hay dirty checking chỉ vì ứng dụng có L2.**
+In a supported cache configuration honoring the provider contract, JPA/the provider is responsible for coordinating modified entity data with its cache mechanism. **There is no need to add `evict(Product.class, 101L)` to every `persist`, `merge`, or dirty-checked write simply because L2 is enabled.**
 
-### 12.1. Tránh invalidation thủ công dư thừa
+### 12.1. Avoid Redundant Manual Invalidation
 
-Một service:
+A service:
 
 ```java
 @Transactional
@@ -868,26 +869,26 @@ public void changePrice(long id, BigDecimal price) {
 }
 ```
 
-không nhất thiết tốt hơn phương án để provider quản lý cache cho thao tác entity thông thường. Gọi eviction trong lúc transaction còn mở còn đặt ra câu hỏi về thời điểm invalidation và khả năng cache bị nạp lại giữa transaction.
+is not necessarily better than letting the provider manage caching for normal entity operations. Calling eviction while the transaction is still open also raises invalidation-timing issues and allows the cache to be repopulated mid-transaction.
 
-Chỉ thêm eviction khi có **lý do rõ ràng**: cập nhật ngoài provider, tích hợp cache đặc biệt hoặc trường hợp provider-specific cần giải pháp nhất định.
+Add eviction only when there is a **clear reason**: updates outside the provider, special cache integrations, or provider-specific cases requiring an explicit workaround.
 
-### 12.2. Những thao tác đáng quan tâm hơn
+### 12.2. Operations Requiring Closer Attention
 
-Các tình huống dễ làm cache mất đồng bộ là:
+Situations prone to desynchronizing caches:
 
-- SQL UPDATE/DELETE thực thi ngoài đường quản lý entity thông thường.
+- SQL UPDATE/DELETE executed outside normal managed-entity paths.
 - JPQL bulk update/delete.
-- Native SQL trực tiếp.
-- Stored procedure.
+- Direct native SQL.
+- Stored procedures.
 - JDBC jobs.
-- Hệ thống khác ghi thẳng database.
-- ETL/import chạy đồng thời.
-- Migration hoặc data correction.
+- Other systems writing directly to the database.
+- Concurrent ETL/imports.
+- Migrations or data-correction scripts.
 
-Trong các trường hợp này, provider có thể không biết chính xác những entity entries nào đã thay đổi. **Không được mặc định rằng mọi cache đều tự invalidated chính xác theo từng ID.**
+In these cases, the provider may not know exactly which entity entries changed. **Do not assume every cache is automatically invalidated accurately per ID.**
 
-## 13. Sau JPQL bulk UPDATE: xử lý cả L1 và L2
+## 13. After JPQL Bulk UPDATE: Handle Both L1 and L2
 
 JPQL bulk update:
 
@@ -897,7 +898,7 @@ SET p.active = false
 WHERE p.price < :threshold
 ```
 
-được thực thi bằng:
+executed via:
 
 ```java
 int rows = em.createQuery(
@@ -912,20 +913,20 @@ int rows = em.createQuery(
     .executeUpdate();
 ```
 
-**Bulk JPQL DML không đồng bộ từng managed entity trong persistence context giống như dirty checking thông thường.**
+**Bulk JPQL DML does not synchronize each managed entity in the persistence context like ordinary dirty checking.**
 
-### 13.1. Hai vấn đề độc lập
+### 13.1. Two Independent Problems
 
-Sau bulk UPDATE có thể tồn tại:
+After a bulk UPDATE, there may exist:
 
-1. **L1 stale:** EntityManager đang giữ Product objects với state cũ.
-2. **L2 stale hoặc invalidation chưa phù hợp:** shared cache có thể còn entries không khớp dữ liệu mới nếu provider không xử lý tự động ở phạm vi cần thiết.
+1. **Stale L1:** the EntityManager still holds Product objects with old state.
+2. **Stale L2 or insufficient invalidation:** the shared cache may retain entries mismatching the new data if the provider does not auto-handle the required scope.
 
-Provider có thể có cơ chế tự invalidation cho bulk JPQL; hành vi cụ thể phụ thuộc implementation, query type và configuration. Không phải cứ thấy bulk UPDATE là kết luận chắc chắn mọi L2 entry stale, nhưng **phải thiết kế và xác minh**.
+Providers may have automatic invalidation mechanisms for bulk JPQL; exact behavior depends on implementation, query shape, and configuration. Do not automatically conclude every L2 entry is stale on seeing a bulk UPDATE, yet **you must design and verify it**.
 
-### 13.2. Quy trình minh họa
+### 13.2. Illustrative Workflow
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -933,7 +934,7 @@ EntityTransaction tx = em.getTransaction();
 try {
     tx.begin();
 
-    // Nếu có managed changes phải được ghi trước bulk DML.
+    // Any managed changes must be written before bulk DML.
     em.flush();
 
     em.createQuery(
@@ -956,31 +957,31 @@ try {
 }
 ```
 
-Sau khi commit thành công, nếu provider/architecture đòi manual invalidation và không xác định được IDs:
+After committing successfully, if the provider/architecture requires manual invalidation and IDs are unknown:
 
 ```java
 emf.getCache().evict(Product.class);
 ```
 
-Nếu ứng dụng vẫn dùng EntityManager cũ đã load Products, phải xử lý L1 riêng, hoặc kết thúc scope cũ và mở EM mới.
+If the application continues using the old EntityManager that already loaded Products, handle L1 separately, or close the old scope and open a fresh EM.
 
-### 13.3. Không gọi clear() bừa bãi
+### 13.3. Do Not Call clear() Indiscriminately
 
-Nếu transaction có các pending managed changes cần giữ, `em.clear()` trước flush có thể làm mất chúng.
+If the transaction has pending managed changes to preserve, `em.clear()` before flush can drop them.
 
-Một cách tổ chức an toàn là cho batch operation chạy trong **EntityManager riêng**, kết thúc transaction rồi đóng EM; các request mới dùng persistence context mới. Nếu thực sự cần clear trong transaction, phải hiểu trạng thái flush và tác động tới các entities khác.
+A safer organization is running batch operations in a **dedicated EntityManager**, finishing the transaction, and closing the EM; new requests use fresh persistence contexts. If clearing mid-transaction is truly needed, understand flush state and effects on other entities.
 
-### 13.4. Tại sao thời điểm invalidation quan trọng?
+### 13.4. Why Does Invalidation Timing Matter?
 
-Nếu evict trước khi transaction bulk DML commit, một request khác có thể cache-miss và nạp **dữ liệu cũ chưa bị thay đổi** từ database, sau đó lưu lại vào L2.
+If you evict before the bulk DML transaction commits, another request can cache-miss and load **the unchanged old data** from the database, storing it back into L2.
 
-Nếu evict sau commit, vẫn có race window trước lúc evict, và provider/cluster cache có thể có quy tắc consistency khác.
+If you evict after commit, there is still a race window prior to eviction, and providers/cluster caches may enforce different consistency rules.
 
-Vì vậy “evict sau commit” là một **điểm phối hợp thường hợp lý**, không phải bằng chứng có atomic consistency giữa commit database và eviction trong mọi hệ thống.
+Thus "evict after commit" is a **generally sensible coordination point**, not proof of atomic consistency between database commit and eviction in every system.
 
-## 14. Sau native SQL và stored procedure
+## 14. After Native SQL and Stored Procedures
 
-Ứng dụng có thể chạy:
+An application may execute:
 
 ```java
 em.createNativeQuery(
@@ -991,21 +992,21 @@ em.createNativeQuery(
 .executeUpdate();
 ```
 
-Nếu provider không nhận diện đầy đủ những bảng/rows bị thay đổi để làm mới cache, L2 có nguy cơ không đồng bộ. Một stored procedure còn có thể thay đổi nhiều bảng mà code JPA không biết.
+If the provider does not fully identify which tables/rows changed to refresh caches, L2 risks falling out of sync. A stored procedure can also modify multiple tables unknown to JPA code.
 
-### 14.1. Khi biết chính xác ID
+### 14.1. When the Exact ID Is Known
 
 ```java
 emf.getCache().evict(Product.class, 101L);
 ```
 
-### 14.2. Khi biết loại entity nhưng không biết IDs
+### 14.2. When Entity Type Is Known, Not IDs
 
 ```java
 emf.getCache().evict(Product.class);
 ```
 
-### 14.3. Khi thay đổi nhiều entity types
+### 14.3. When Multiple Entity Types Change
 
 ```java
 Cache cache = emf.getCache();
@@ -1015,11 +1016,11 @@ cache.evict(Category.class);
 cache.evict(InventoryBalance.class);
 ```
 
-Phạm vi này có thể tốt hơn `evictAll()` nếu biết rõ tập entity types bị ảnh hưởng.
+This scope can be preferable to `evictAll()` if the affected entity types are known.
 
-### 14.4. Nếu stored procedure cập nhật bảng liên quan
+### 14.4. If a Stored Procedure Updates Related Tables
 
-Giả sử:
+Suppose:
 
 ```text
 update_catalog_data()
@@ -1029,20 +1030,20 @@ update_catalog_data()
     +-- UPDATE prices
 ```
 
-Không thể chỉ evict Product rồi khẳng định Category cache vẫn đúng. Cần xác định **những entity types và associations** có state bị thay đổi bởi procedure.
+You cannot simply evict Product and claim Category cache remains accurate. Identify **which entity types and associations** had their state altered by the procedure.
 
-Một chiến lược có thể gồm:
+A strategy may include:
 
-- Định nghĩa contract “routine này thay đổi những bảng/entity nào”.
-- Sau commit thành công, phát sự kiện invalidation chứa entity types/IDs.
-- Xử lý entity caches và cache regions riêng nếu được sử dụng.
-- Có integration tests trên provider/driver thực tế.
+- Defining a contract: "which tables/entities does this routine mutate?"
+- After successful commit, publishing invalidation events containing entity types/IDs.
+- Handling entity caches and separate cache regions if used.
+- Writing integration tests against the real provider/driver.
 
-## 15. Hệ thống bên ngoài cập nhật database
+## 15. External Systems Updating the Database
 
-Đây là use case rõ ràng nhất của manual eviction.
+This is the clearest use case for manual eviction.
 
-Ví dụ:
+Example:
 
 ```text
 Application A:
@@ -1054,11 +1055,11 @@ External ERP:
     COMMIT
 
 Application A:
-    Nếu L2 chưa được invalidated,
-    lần đọc mới có thể thấy price=100
+    If L2 has not been invalidated,
+    new reads can see price=100
 ```
 
-### 15.1. Một quy trình phù hợp
+### 15.1. A Suitable Flow
 
 ```text
 External writer commits update
@@ -1077,31 +1078,31 @@ Future reads from a fresh EM
 can reload updated database state
 ```
 
-### 15.2. Sự kiện có thể đến muộn
+### 15.2. Events Can Arrive Late
 
-Nếu external writer commit lúc 10:00:00 nhưng event đến lúc 10:00:03, trong ba giây đó ứng dụng có thể đọc cache cũ.
+If the external writer commits at 10:00:00 yet the event arrives at 10:00:03, the application may read stale cache during those three seconds.
 
-Tùy nghiệp vụ, có thể chấp nhận **eventual consistency** hoặc cần cơ chế phối hợp chặt hơn. Manual eviction không biến distributed event delivery thành atomic database/cache transaction.
+Depending on business rules, **eventual consistency** may be acceptable or tighter coordination is required. Manual eviction does not turn distributed event delivery into an atomic database/cache transaction.
 
-### 15.3. Sự kiện có thể lặp
+### 15.3. Events Can Be Duplicated
 
-Một consumer có thể nhận cùng event nhiều lần. Gọi:
+A consumer may receive the same event multiple times. Calling:
 
 ```java
 cache.evict(Product.class, 101L);
 ```
 
-nhiều lần thường vẫn tương thích với ý định “không giữ entry này”, nhưng các workflow có thêm logic ngoài eviction cần thiết kế idempotent. Không dùng “event chỉ đến một lần” làm điều kiện correctness.
+repeatedly usually remains compatible with "do not retain this entry," though workflows with extra logic beyond eviction must be designed idempotently. Do not rely on "exactly-once delivery" as a correctness requirement.
 
-### 15.4. Thứ tự event có thể bị đảo
+### 15.4. Event Order Can Be Inverted
 
-Một sản phẩm thay đổi từ version 5 → 6 → 7. Nếu event version 7 đến trước event version 6, một cơ chế cache update trực tiếp có thể ghi dữ liệu cũ lên mới.
+A product transitions through versions 5 → 6 → 7. If version 7's event arrives before version 6's, a mechanism putting payloads directly into cache could overwrite newer data with older data.
 
-**Eviction** đơn thuần thường ít phụ thuộc payload version hơn **cache put** trực tiếp, nhưng race giữa load, event và invalidation vẫn cần được đánh giá. Với yêu cầu nhất quán cao, có thể cần version-aware cache keys/entries, transactional messaging hoặc kiến trúc chuyên dụng.
+Pure **eviction** typically depends less on payload versions than direct **cache puts**, yet races among loads, events, and invalidations still need assessment. For strict consistency, version-aware cache keys/entries, transactional messaging, or specialized architectures may be needed.
 
-## 16. Nhiều application instances và cache phân tán
+## 16. Multiple Application Instances and Distributed Caching
 
-Một hệ thống sản xuất có thể chạy:
+A production system may run:
 
 ```text
                    Load balancer
@@ -1114,49 +1115,49 @@ Một hệ thống sản xuất có thể chạy:
                     Database
 ```
 
-Gọi:
+Calling:
 
 ```java
 emf.getCache().evict(Product.class, 101L);
 ```
 
-trên App A **không tự bảo đảm** L2 ở App B và App C được invalidated nếu cache của chúng là local/không có cơ chế cluster coordination phù hợp.
+on App A **does not automatically ensure** L2 on App B and App C is invalidated if their caches are local/lack proper cluster coordination.
 
-### 16.1. Có hai kiểu triển khai
+### 16.1. Two Deployment Models
 
-**Cache cục bộ mỗi instance:**
+**Per-instance local cache:**
 
-- App A có L2 riêng.
-- App B có L2 riêng.
-- Evict ở A chỉ xử lý cache trong phạm vi provider/EMF của A.
-- Cần event invalidation/coordination để B biết thay đổi.
+- App A has its own L2.
+- App B has its own L2.
+- Evicting on A only clears the cache within A's provider/EMF.
+- Invalidation events/coordination are needed so B learns of changes.
 
 **Distributed/coherent cache provider:**
 
-- Nhiều instances có thể dùng cache cluster hỗ trợ invalidation hoặc đồng bộ.
-- Hành vi vẫn phụ thuộc cấu hình consistency mode và topology.
-- Cần xác nhận chuyện key ownership, replication và failure recovery.
+- Multiple instances share a cache cluster supporting invalidation or synchronization.
+- Behavior still depends on configured consistency mode and topology.
+- Key ownership, replication, and failure recovery must be verified.
 
-### 16.2. Không suy từ tên "second-level cache" ra tính phân tán
+### 16.2. Do Not Infer Distribution from the Name "Second-Level Cache"
 
-L2 có nghĩa là cache nằm ngoài persistence context của một EntityManager và có thể dùng chung trong phạm vi factory. Nó **không mặc nhiên là Redis, không mặc nhiên có cluster invalidation và không mặc nhiên đảm bảo linearizable reads**.
+L2 means a cache outside a single EntityManager's persistence context that can be shared within the factory scope. It **is not inherently Redis, does not inherently support cluster invalidation, and does not inherently guarantee linearizable reads**.
 
-### 16.3. Khi hệ thống cần đọc mới nhất tuyệt đối
+### 16.3. When the System Needs Strictly Latest Reads
 
-Nếu một use case yêu cầu đọc dữ liệu chính xác tại một điểm transaction, không nên chỉ dựa vào cache eviction bất đồng bộ. Cần xem:
+If a use case requires reading exact data at a transactional point, do not rely solely on asynchronous cache eviction. Consider:
 
 - Transaction isolation.
-- Cơ chế lock/version.
-- Bypass cache với một EntityManager phù hợp.
-- Đọc trực tiếp database.
-- Consistency mode của distributed cache.
-- Trình tự commit và thông báo invalidation.
+- Locking/versioning mechanisms.
+- Cache bypass with a suitable EntityManager.
+- Direct database reads.
+- Distributed cache consistency modes.
+- Commit and invalidation notification ordering.
 
-Đánh đổi correctness/availability/performance phải được xác định theo nghiệp vụ.
+Trade-offs among correctness, availability, and performance must be defined by business needs.
 
-## 17. Entity cache khác query result cache
+## 17. Entity Cache vs. Query Result Cache
 
-Một tình huống:
+A scenario:
 
 ```jpql
 SELECT p
@@ -1165,29 +1166,29 @@ WHERE p.active = true
 ORDER BY p.name
 ```
 
-Một số provider có **query result cache** riêng, lưu danh sách IDs hoặc dữ liệu tương đương của kết quả truy vấn. Đây là tính năng thường **provider-specific**, không phải mặc định được điều khiển đầy đủ bởi `jakarta.persistence.Cache`.
+Some providers have a separate **query result cache**, storing ID lists or equivalent query result data. This feature is usually **provider-specific**, not fully controlled by default via `jakarta.persistence.Cache`.
 
-### 17.1. Hai loại stale data
+### 17.1. Two Types of Stale Data
 
-Giả sử Product#101 đổi `active` từ true sang false.
+Suppose Product#101 flips `active` from true to false.
 
-**Entity L2 cache stale:** thông tin entity Product#101 có `active=true` cũ.
+**Stale entity L2 cache:** Product#101 entity data holds old `active=true`.
 
-**Query cache stale:** cache của câu truy vấn “active products” vẫn chứa ID 101 trong danh sách kết quả.
+**Stale query cache:** the cached "active products" query still includes ID 101 in its result list.
 
-Evict entity Product#101 có thể giải quyết entry entity cũ nhưng **không nhất thiết loại bỏ danh sách IDs của query cache** trong mọi provider.
+Evicting the Product#101 entity resolves the stale entity entry, yet **does not necessarily remove the ID list from the query cache** across every provider.
 
-### 17.2. Cache của Hibernate
+### 17.2. Hibernate Caches
 
-Hibernate có API/cấu hình riêng cho query cache và các entity/collection regions. Việc xóa query result cache hoặc collection cache theo region có thể cần Hibernate-specific API từ `SessionFactory`/`Cache` của Hibernate.
+Hibernate provides dedicated APIs/configs for query caches and entity/collection regions. Clearing query result caches or collection caches by region may require Hibernate-specific APIs from Hibernate's `SessionFactory`/`Cache`.
 
-Đừng đặt những lệnh gọi Hibernate-specific dưới nhãn **“API Cache chuẩn JPA”**. Khi dùng extension, cần ghi rõ sự phụ thuộc provider và version.
+Do not label Hibernate-specific calls as **"standard JPA Cache API."** When using extensions, document the provider and version dependency explicitly.
 
-### 17.3. Application cache còn là tầng khác
+### 17.3. Application Cache Is Yet Another Layer
 
-Spring `@Cacheable` dùng `CacheManager`, Caffeine/Redis có cơ chế key TTL/evict riêng; JPA `Cache.evictAll()` không tự xóa dữ liệu trong những cache application đó.
+Spring `@Cacheable` uses `CacheManager`, while Caffeine/Redis have their own key TTL/eviction rules; JPA `Cache.evictAll()` does not automatically clear data in those application caches.
 
-Ví dụ:
+Example:
 
 ```text
 Controller -> Spring service cache
@@ -1202,11 +1203,11 @@ Controller -> Spring service cache
                 Database
 ```
 
-Nếu Spring service cache chứa DTO Product#101 cũ, việc evict JPA L2 **không sửa DTO đang nằm trong Spring cache**.
+If the Spring service cache holds a stale Product#101 DTO, evicting JPA L2 **does not fix the DTO sitting in Spring cache**.
 
-## 18. Collection cache và association graph
+## 18. Collection Cache and Association Graphs
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -1220,51 +1221,51 @@ public class Category {
 }
 ```
 
-Một provider có thể cache:
+A provider may cache:
 
-- Entity data của Category.
-- Entity data của Product.
-- Collection membership của `category.products` trong một region riêng.
-- Query results của các truy vấn liên quan.
+- Category entity data.
+- Product entity data.
+- Collection membership of `category.products` in a separate region.
+- Query results for related queries.
 
-### 18.1. Xóa Product không chắc xóa collection membership
+### 18.1. Evicting Product Does Not Guarantee Evicting Collection Membership
 
-Khi một Product được chuyển sang Category khác, thông tin:
+When a Product moves to another Category, the fact that:
 
 ```text
 Category#10.products contains Product#101
 ```
 
-có thể nằm trong collection cache riêng của provider.
+may live in a separate provider collection cache.
 
-`Cache.evict(Product.class, 101L)` không phải một lời hứa portable rằng collection membership của tất cả Categories đã được invalidated phù hợp.
+`Cache.evict(Product.class, 101L)` is not a portable promise that collection memberships of all Categories were invalidated accordingly.
 
-### 18.2. Xóa Category cũng không phải cascade eviction
+### 18.2. Evicting Category Is Not Cascade Eviction Either
 
 ```java
 cache.evict(Category.class, 10L);
 ```
 
-không được hiểu là tự xóa toàn bộ `Product` entities liên quan, bất kể `CascadeType.ALL` hoặc `FetchType.EAGER`.
+must not be read as automatically evicting all related `Product` entities, regardless of `CascadeType.ALL` or `FetchType.EAGER`.
 
-**Fetch, cascade và cache eviction là các cơ chế độc lập.**
+**Fetching, cascading, and cache eviction are independent mechanisms.**
 
-### 18.3. Khi thay đổi quan hệ
+### 18.3. When Relationships Change
 
-Cần xác định:
+Identify:
 
-- Foreign key/membership thay đổi ở đâu.
-- Những entity cache entries nào chứa state liên quan.
-- Collection regions nào được cache.
-- Query cache có lưu danh sách liên quan không.
-- Provider có tự invalidation với managed changes không.
-- Nếu external writer thay đổi quan hệ, cơ chế đồng bộ nào cần bổ sung.
+- Where foreign keys/memberships changed.
+- Which entity cache entries hold related state.
+- Which collection regions are cached.
+- Whether query caches store related lists.
+- Whether the provider auto-invalidates on managed changes.
+- If an external writer modified the relationship, what synchronization mechanism must be added.
 
-Không chỉ nhìn một dòng `cache.evict(Entity.class, id)` rồi khẳng định toàn bộ graph đã được làm mới.
+Do not look at one `cache.evict(Entity.class, id)` call and claim the whole graph is refreshed.
 
-## 19. Mẫu CacheInvalidationService đơn giản
+## 19. Simple CacheInvalidationService Pattern
 
-Trong ứng dụng Java hoặc Spring, có thể bọc API chuẩn để đặt tên hành vi rõ hơn và tránh lạm dụng `evictAll()`.
+In a Java or Spring application, you can wrap the standard API to give actions clearer names and prevent `evictAll()` abuse.
 
 ```java
 package com.example.catalog;
@@ -1313,29 +1314,29 @@ public final class CatalogCacheInvalidator {
 }
 ```
 
-### 19.1. Vì sao tách service?
+### 19.1. Why Separate a Service?
 
-- Rõ mục đích “làm mất hiệu lực Product cache”.
-- Không để mọi layer tùy ý gọi `evictAll()`.
-- Có nơi để ghi metrics/audit khi invalidation xảy ra.
-- Dễ bổ sung event fan-out tới các instances nếu cần.
-- Có chỗ để thêm provider-specific behavior trong infrastructure, không rò sang domain.
+- Clear intent: "invalidate Product cache."
+- Prevents arbitrary layers from calling `evictAll()`.
+- Central place to record metrics/audits when invalidations occur.
+- Easy to add event fan-out across instances if needed.
+- Keeps provider-specific behavior inside infrastructure rather than leaking into domain code.
 
-### 19.2. Đừng che giấu tác động rộng
+### 19.2. Do Not Hide Broad Impact
 
-Tên method nên thể hiện phạm vi. `evictAllEntityCache()` là thao tác lớn hơn rất nhiều so với `evictProduct(id)`.
+Method names should reflect scope. `evictAllEntityCache()` is vastly broader than `evictProduct(id)`.
 
-Không viết một method chung tên `refreshCache()` mà bên trong gọi `evictAll()` cho tất cả yêu cầu.
+Do not write a generic `refreshCache()` method that internally calls `evictAll()` for every request.
 
-### 19.3. Service không giải quyết transaction timing
+### 19.3. The Service Does Not Solve Transaction Timing
 
-Bọc `Cache` không tự bảo đảm call được thực hiện sau commit. Caller vẫn cần điều phối thời điểm invalidation phù hợp với nguồn dữ liệu được sửa.
+Wrapping `Cache` does not guarantee calls run after commit. Callers still must coordinate invalidation timing with the modified data source.
 
-## 20. Spring: eviction sau transaction commit
+## 20. Spring: Eviction After Transaction Commit
 
-Một use case có external/native update được điều phối trong Spring transaction có thể cần **chỉ phát invalidation sau khi transaction commit thành công**.
+A use case where external/native updates are coordinated in a Spring transaction may need to **fire invalidation only after the transaction commits successfully**.
 
-Có thể triển khai:
+This can be implemented as:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -1369,95 +1370,95 @@ public void registerEvictionAfterCommit(
 }
 ```
 
-Đoạn code minh họa Spring infrastructure; nó cần được gọi ở vị trí phù hợp trong transaction đang hoạt động, nơi transaction synchronization được bật. Chỉ kiểm tra synchronization active chưa tự chứng minh transaction đang ghi database đúng mà nghiệp vụ cần.
+This snippet illustrates Spring infrastructure; it must be invoked in the proper place within an active transaction where transaction synchronization is enabled. Checking synchronization active alone does not prove the transaction is writing to the exact database required by business logic.
 
-### 20.1. Điều gì tốt hơn so với evict trước commit?
+### 20.1. What Is Better Than Evicting Before Commit?
 
-Nếu transaction rollback, callback `afterCommit()` sẽ không chạy như một commit thành công; ứng dụng tránh invalidation vô ích cho những thay đổi chưa tồn tại.
+If the transaction rolls back, the `afterCommit()` callback will not execute as a successful commit; the application avoids pointless invalidation for changes that never persisted.
 
-### 20.2. Điều gì vẫn chưa được giải quyết?
+### 20.2. What Remains Unsolved?
 
-- Có một khoảng thời gian giữa database commit và callback eviction.
-- Callback có thể lỗi khi database đã commit.
-- Event invalidation phân tán có thể đến muộn hoặc mất.
-- Những EntityManagers khác vẫn có state trong L1.
-- Query/collection caches riêng có thể cần cơ chế khác.
+- There is still a time gap between database commit and the eviction callback.
+- The callback can fail after the database already committed.
+- Distributed invalidation events can arrive late or be lost.
+- Other EntityManagers still hold state in L1.
+- Separate query/collection caches may need other mechanisms.
 
-Do đó cách này là một **mẫu tích hợp hữu ích**, không phải một transaction phân tán nguyên tử giữa database và cache.
+Hence this pattern is a **useful integration technique**, not an atomic distributed transaction spanning database and cache.
 
-### 20.3. Với managed JPA updates thông thường
+### 20.3. For Routine Managed JPA Updates
 
-Nếu thao tác chỉ thay đổi một `Product` managed và provider đã quản lý L2 consistency đúng, không cần tự đăng ký callback eviction chỉ để lặp lại cơ chế provider. Trước khi thêm manual invalidation, phải có yêu cầu cụ thể.
+If an operation only mutates a managed `Product` and the provider already maintains L2 consistency properly, there is no need to register manual eviction callbacks just to duplicate the provider's mechanism. Have a specific requirement before adding manual invalidation.
 
-## 21. Hành vi sau eviction và race conditions
+## 21. Post-Eviction Behavior and Race Conditions
 
-Eviction là một hành động vào cache tại một thời điểm. Các transaction khác vẫn có thể đang tải dữ liệu.
+Eviction is a point-in-time cache action. Other transactions may still be loading data concurrently.
 
-Ví dụ:
+Example:
 
 ```text
-T1: Reader A cache miss, bắt đầu SELECT Product#101
-T2: Writer B commit price=120
-T3: Writer B evict Product#101
-T4: Reader A nhận kết quả price=100 từ snapshot cũ
-T5: Provider/cache có thể xử lý kết quả load theo policy riêng
+T1: Reader A cache miss, starts SELECT Product#101
+T2: Writer B commits price=120
+T3: Writer B evicts Product#101
+T4: Reader A receives price=100 from an older snapshot
+T5: Provider/cache may handle the load result per its own policy
 ```
 
-Nếu cache provider không có cơ chế versioning/coordination đúng, một cache fill chậm có thể làm dữ liệu cũ xuất hiện lại sau eviction.
+If the cache provider lacks proper versioning/coordination, a slow cache fill can reintroduce stale data after eviction.
 
-**Không dùng một lần evict thủ công làm chứng minh tuyệt đối về linearizability** khi có concurrent loads và writes.
+**Do not treat a manual evict call as absolute proof of linearizability** under concurrent loads and writes.
 
-### 21.1. Cách giảm rủi ro
+### 21.1. Ways to Reduce Risk
 
-- Dùng cache provider có consistency strategy phù hợp.
-- Có version hoặc timestamp để nhận diện stale state.
-- Phát event invalidation từ nguồn update đáng tin.
-- Tạo idempotent invalidation event processing.
-- Cân nhắc bypass cache cho những luồng cần độ mới cao.
-- Kiểm thử concurrent read/write theo DBMS/provider thật.
+- Use a cache provider with an appropriate consistency strategy.
+- Include versions or timestamps to detect stale state.
+- Emit invalidation events from reliable update sources.
+- Make invalidation event processing idempotent.
+- Consider bypassing cache for flows needing high freshness.
+- Test concurrent reads/writes against the real DBMS/provider.
 
-### 21.2. Trường hợp yêu cầu mạnh hơn eventual consistency
+### 21.2. Cases Requiring Stronger Than Eventual Consistency
 
-Ví dụ chính sách giá tại thời điểm thanh toán có thể yêu cầu **xác nhận giá hiện hành trong transaction** thay vì dựa trên catalog L2 cache đã từng hiển thị ở UI.
+For example, checkout pricing rules may require **confirming the current price inside the transaction** rather than trusting an L2 catalog cache previously rendered in the UI.
 
-Cached catalog phù hợp để duyệt sản phẩm, nhưng nghiệp vụ thanh toán phải có cách xác nhận state theo invariant và consistency phù hợp.
+Cached catalogs fit product browsing, while checkout operations must verify state per appropriate invariants and consistency.
 
-## 22. Độ rộng eviction và tác động hiệu năng
+## 22. Eviction Breadth and Performance Impact
 
-Có ba lựa chọn chính:
+Three main options:
 
-| Phương án | Khả năng xóa dữ liệu liên quan | Tác động cache hit |
+| Option | Likelihood of Clearing Related Data | Cache Hit Impact |
 | --- | --- | --- |
-| `evict(Product.class, id)` | Một entry entity | Thường nhỏ nhất |
-| `evict(Product.class)` | Toàn bộ Product entity entries | Trung bình đến lớn |
-| `evictAll()` | Mọi cached entity data trong phạm vi factory | Rộng nhất |
+| `evict(Product.class, id)` | One entity entry | Usually smallest |
+| `evict(Product.class)` | All Product entity entries | Moderate to large |
+| `evictAll()` | All cached entity data within factory scope | Broadest |
 
-### 22.1. Chọn mức hẹp nhất đủ đúng
+### 22.1. Pick the Narrowest Sufficient Scope
 
-Nếu biết chính xác ID, ưu tiên eviction theo ID. Nếu thay đổi không rõ IDs nhưng có thể giới hạn entity type, dùng eviction theo class. Chỉ dùng `evictAll()` khi lý do và tác động đã được đánh giá.
+When exact IDs are known, prefer ID-based eviction. When changes have unknown IDs yet can be bounded to an entity type, use class-based eviction. Use `evictAll()` only when its rationale and impact are evaluated.
 
-### 22.2. Cache stampede
+### 22.2. Cache Stampede
 
-Sau eviction rộng, 1.000 requests có thể cùng yêu cầu một Product rất phổ biến. Tùy cache strategy, nhiều request có thể cùng truy vấn database và làm tăng tải đột ngột.
+After broad eviction, 1,000 requests may simultaneously ask for a very popular Product. Depending on cache strategy, many requests can query the database concurrently and cause a sudden load spike.
 
-Các kỹ thuật mitigation phụ thuộc provider/hạ tầng:
+Mitigation techniques depend on provider/infrastructure:
 
 - Cache warmup.
-- Rate limiting ở tầng app.
+- App-tier rate limiting.
 - Request coalescing/single-flight.
-- TTL và refresh policies.
-- Phân vùng cache.
-- Chủ động điều tiết batch invalidation.
+- TTL and refresh policies.
+- Cache partitioning.
+- Throttling batch invalidations intentionally.
 
-JPA `Cache` chuẩn không cung cấp đầy đủ API cho các chiến lược này.
+Standard JPA `Cache` does not provide full APIs for these strategies.
 
-### 22.3. Eviction không xóa dung lượng database
+### 22.3. Eviction Does Not Free Database Storage
 
-`cache.evictAll()` không phải `DELETE FROM products`. Nó không xóa rows hoặc schema và không giải phóng dung lượng bảng database. Nó chỉ tác động tới dữ liệu cached trong phạm vi API tương ứng.
+`cache.evictAll()` is not `DELETE FROM products`. It deletes no rows or schemas and reclaims no database table space. It only affects cached data within the corresponding API scope.
 
-## 23. Một ví dụ theo dòng thời gian: Product bị thay đổi ngoài JPA
+## 23. Timeline Example: Product Modified Outside JPA
 
-Giả sử:
+Suppose:
 
 ```text
 Database Product#101:
@@ -1467,7 +1468,7 @@ L2 Product#101:
     price=100, version=3
 ```
 
-Một external job chạy, **commit**:
+An external job runs and **commits**:
 
 ```sql
 UPDATE products
@@ -1476,15 +1477,15 @@ SET price = 120,
 WHERE id = 101;
 ```
 
-External writer đã cập nhật version theo contract ví dụ. Nhưng App A có thể vẫn giữ L2 entry price=100/version=3 nếu không nhận thông báo invalidation.
+The external writer updated version per the example contract. However, App A may still retain the L2 entry price=100/version=3 without an invalidation signal.
 
-### 23.1. Chỉ evict entry cụ thể
+### 23.1. Evict Only the Specific Entry
 
 ```java
 emf.getCache().evict(Product.class, 101L);
 ```
 
-### 23.2. Đọc bằng EntityManager mới
+### 23.2. Read with a Fresh EntityManager
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1504,21 +1505,21 @@ try {
 }
 ```
 
-Nếu database transaction, isolation và external update đã commit như giả định, lần đọc mới có thể lấy price=120. `BYPASS` được sử dụng để diễn đạt rõ nhu cầu không đọc state từ L2 trong lần `find`.
+If database transaction, isolation, and external update committed as assumed, the fresh read can pick up price=120. `BYPASS` explicitly expresses not reading state from L2 on this `find`.
 
-Không suy kết quả trên thành lời hứa rằng mọi transaction/session đều nhìn thấy ngay cùng snapshot bất kể isolation hay replication lag.
+Do not extrapolate this result into a promise that every transaction/session immediately sees the same snapshot regardless of isolation or replication lag.
 
-### 23.3. Một EntityManager cũ thì sao?
+### 23.3. What About an Old EntityManager?
 
-Nếu EM cũ đang managed Product#101 price=100, eviction của L2 không thay đổi object ấy.
+If an old EM already manages Product#101 at price=100, L2 eviction does not change that object.
 
-Cần kết thúc persistence context cũ hoặc chủ động refresh theo nghiệp vụ và transaction state. Đừng tiếp tục dùng giá trị cũ trong một phép tính nhạy cảm chỉ vì đã gọi `cache.evict` ở nơi khác.
+Close the old persistence context or proactively refresh per business logic and transaction state. Do not keep using the stale value in a sensitive calculation simply because `cache.evict` was called elsewhere.
 
-## 24. Composite ID, tenant và bảo mật
+## 24. Composite IDs, Tenants, and Security
 
-Cache keys phải tương ứng đúng với entity identity.
+Cache keys must correspond accurately to entity identity.
 
-### 24.1. Composite primary key
+### 24.1. Composite Primary Key
 
 ```java
 cache.evict(
@@ -1527,78 +1528,78 @@ cache.evict(
 );
 ```
 
-Đoạn này giả định `InventoryBalanceId` có constructor và `equals/hashCode` phù hợp. Không thay key bằng chuỗi `"3-101"` nếu mapping JPA dùng ID class.
+This assumes `InventoryBalanceId` has a matching constructor and `equals/hashCode`. Do not replace the key with string `"3-101"` if JPA mapping uses an ID class.
 
-### 24.2. Multi-tenancy
+### 24.2. Multi-Tenancy
 
-Trong multi-tenant system, cùng ID `101` có thể xuất hiện ở hai tenants. Cách provider xây cache key/region có thể phụ thuộc tenant configuration.
+In a multi-tenant system, the same ID `101` may exist in two tenants. How the provider constructs cache keys/regions may depend on tenant configuration.
 
-Không cho phép một request tự chọn tenant/key tùy ý để evict data của tenant khác. Đồng thời không giả định `evict(Product.class, 101L)` từ một tenant context sẽ có hiệu lực “đúng tenant” trên mọi provider; phải hiểu multi-tenant cache behavior của implementation.
+Never allow a request to supply arbitrary tenant/keys to evict another tenant's data. Also do not assume `evict(Product.class, 101L)` from one tenant context works "tenant-scoped" across every provider; understand your implementation's multi-tenant cache behavior.
 
-### 24.3. Eviction không phải authorization
+### 24.3. Eviction Is Not Authorization
 
-Một API nội bộ nhận `entityClass` và `id` rồi cho caller gọi `evictAll()` có thể tạo rủi ro denial-of-service về hiệu năng. Chỉ expose các hành động invalidation cần thiết và có quyền kiểm soát.
+An internal API taking `entityClass` and `id` that lets callers trigger `evictAll()` creates a performance denial-of-service risk. Expose only necessary invalidation actions with strict access control.
 
-Không cung cấp endpoint công khai như:
+Never expose a public endpoint like:
 
 ```text
 POST /admin/cache/evictAll
 ```
 
-mà không có xác thực, phân quyền, audit, rate limiting và kế hoạch vận hành phù hợp.
+without proper authentication, authorization, auditing, rate limiting, and an operational plan.
 
-## 25. Cache API không thay thế chiến lược transaction
+## 25. The Cache API Does Not Replace Transaction Strategy
 
-Có những hiểu nhầm:
+Common misconceptions:
 
-> “Tôi evict trước khi cập nhật, vậy lần đọc tiếp theo chắc chắn thấy dữ liệu mới.”
+> "I evicted before updating, so the next read is guaranteed to see new data."
 
-Không. Nếu transaction update chưa commit, một reader có thể đọc lại dữ liệu cũ và tái đưa nó vào cache.
+No. If the update transaction has not committed yet, a reader can re-read old data and put it back into cache.
 
-> “Tôi evict sau khi cập nhật entity, vậy không cần commit.”
+> "I evicted after updating the entity, so commit isn't needed."
 
-Không. Eviction không lưu dữ liệu hoặc kết thúc transaction.
+No. Eviction neither saves data nor finishes a transaction.
 
-> “Tôi gọi evictAll trong transaction, rollback sẽ phục hồi cache entry.”
+> "I called evictAll inside a transaction; rollback will restore the cache entries."
 
-Không có hợp đồng JPA chuẩn biến eviction và rollback database thành một transaction nguyên tử. **Không dựa vào rollback để tự khôi phục những entries đã bị evict.**
+There is no standard JPA contract making eviction and database rollback one atomic transaction. **Do not rely on rollback to restore evicted entries.**
 
-> “Đã evict, một EntityManager đang mở sẽ tự thấy version mới.”
+> "Already evicted, so an open EntityManager will automatically see the new version."
 
-Không. L1 có đời sống riêng.
+No. L1 has its own lifecycle.
 
-### 25.1. Một bảng phân biệt thao tác
+### 25.1. Operation Distinction Table
 
-| Thao tác | Có ghi database? | Có tác động L1? | Có tác động L2? |
+| Operation | Writes to Database? | Affects L1? | Affects L2? |
 | --- | --- | --- | --- |
-| `em.flush()` | Có thể thực thi DML pending | Đồng bộ managed changes | Provider có thể phối hợp theo chiến lược |
-| `tx.commit()` | Hoàn tất transaction nếu thành công | Context/lifecycle theo loại EM | Provider đồng bộ cache theo chính sách |
-| `em.refresh(entity)` | Đọc lại dữ liệu từ DB theo semantics | Làm mới managed instance | Tùy cache strategy/hints |
-| `em.clear()` | Không tự commit DML | Detach toàn bộ managed entities | Không tự evict L2 |
-| `emf.getCache().evict(Entity.class, id)` | Không | Không tự detach/refresh | Xóa entity entry tương ứng |
-| `emf.getCache().evict(Entity.class)` | Không | Không tự clear EM khác | Xóa entries của entity type |
-| `emf.getCache().evictAll()` | Không | Không tự clear mọi EM | Xóa shared cached entity data |
+| `em.flush()` | Can execute pending DML | Synchronizes managed changes | Provider may coordinate per strategy |
+| `tx.commit()` | Completes transaction if successful | Context/lifecycle per EM type | Provider syncs cache per policy |
+| `em.refresh(entity)` | Re-reads data from DB per semantics | Refreshes managed instance | Depends on cache strategy/hints |
+| `em.clear()` | Does not auto-commit DML | Detaches all managed entities | Does not auto-evict L2 |
+| `emf.getCache().evict(Entity.class, id)` | No | Does not auto-detach/refresh | Removes corresponding entity entry |
+| `emf.getCache().evict(Entity.class)` | No | Does not auto-clear other EMs | Removes entries of entity type |
+| `emf.getCache().evictAll()` | No | Does not auto-clear all EMs | Removes shared cached entity data |
 
-## 26. Kiểm thử cache eviction đúng cách
+## 26. Testing Cache Eviction Properly
 
-Caching phụ thuộc provider và cấu hình, nên cần integration tests với cùng DBMS/provider/cache strategy mục tiêu.
+Caching depends on provider and configuration, so integration tests must run against the target DBMS/provider/cache strategy.
 
-### 26.1. Những câu hỏi test quan trọng
+### 26.1. Key Test Questions
 
-1. Entity type có thực sự cacheable không?
-2. Sau một lần đọc và đóng EntityManager, provider có đưa entity vào L2 không?
-3. `cache.contains(...)` phản ánh trạng thái cache mà provider cung cấp như thế nào?
-4. Evict theo ID có làm entry tương ứng biến mất không?
-5. Evict theo class có ảnh hưởng những IDs khác của class đó không?
-6. EvictAll có ảnh hưởng các entity cache regions liên quan không?
-7. EntityManager cũ có tiếp tục giữ managed instance không?
-8. Query cache riêng có cần invalidation khác không?
-9. External/native/bulk update có làm dữ liệu đọc lại mới đúng không?
-10. Nhiều app nodes có nhận invalidation đúng không?
+1. Is the entity type actually cacheable?
+2. After reading and closing an EntityManager, did the provider put the entity into L2?
+3. How does `cache.contains(...)` reflect the cache state reported by the provider?
+4. Does evicting by ID make the corresponding entry disappear?
+5. Does evicting by class affect other IDs of that class?
+6. Does evictAll affect related entity cache regions?
+7. Does an old EntityManager continue holding its managed instance?
+8. Does a separate query cache require different invalidation?
+9. Do external/native/bulk updates yield fresh reads afterward?
+10. Do multiple app nodes receive invalidation properly?
 
-### 26.2. Test phải phân biệt hai EntityManagers
+### 26.2. Tests Must Separate Two EntityManagers
 
-Không nên:
+Do not write:
 
 ```java
 Product p1 = em.find(Product.class, 101L);
@@ -1608,9 +1609,9 @@ Product p2 = em.find(Product.class, 101L);
 assertNotSame(p1, p2);
 ```
 
-Vì cùng EntityManager có thể trả cùng một managed instance; test đó **hiểu sai phạm vi của Cache.evict**.
+Because the same EntityManager can return the same managed instance; that test **misunderstands the scope of Cache.evict**.
 
-### 26.3. Mẫu kiểm tra có tính định hướng
+### 26.3. Guiding Verification Pattern
 
 ```java
 Cache cache = emf.getCache();
@@ -1637,436 +1638,436 @@ System.out.println(
 EntityManager em2 = emf.createEntityManager();
 try {
     Product p = em2.find(Product.class, 101L);
-    // Kiểm tra nghiệp vụ/state theo DB fixture.
+    // Verify business logic/state against DB fixture.
 } finally {
     em2.close();
 }
 ```
 
-Đây là **mẫu quan sát**, không phải unit test portable yêu cầu `before` luôn true: nếu L2 không bật/không lưu Product, `before` có thể false.
+This is an **observation pattern**, not a portable unit test requiring `before` to always be true: if L2 is off/does not store Product, `before` can be false.
 
-### 26.4. Không dùng SQL count làm sự thật duy nhất
+### 26.4. Do Not Treat SQL Count as the Sole Truth
 
-Số SQL queries có thể bị tác động bởi:
+SQL query counts can be influenced by:
 
 - L1.
 - L2.
-- JDBC/database cache.
-- Query cache riêng.
+- JDBC/database caches.
+- Separate query caches.
 - EAGER associations.
 - Batching.
-- Các truy vấn phụ của provider.
+- Auxiliary provider queries.
 
-Nên đối chiếu SQL logs với metrics 2LC hit/miss/put/evict của provider nếu có, trong điều kiện test đã cô lập và dữ liệu ổn định.
+Cross-check SQL logs against the provider's 2LC hit/miss/put/evict metrics if available, in an isolated test with stable data.
 
-### 26.5. Test external writer
+### 26.5. Testing an External Writer
 
-Để kiểm tra stale L2 thực sự:
+To test genuine L2 staleness:
 
-1. Tạo dữ liệu test và đưa entity vào cache nếu config cho phép.
-2. Dùng connection/transaction **ngoài đường JPA provider đang quản lý** để cập nhật database.
-3. Commit external write.
-4. Kiểm tra behavior của một EntityManager mới trước/sau invalidation.
-5. Xác nhận giá trị version/business fields đúng.
-6. Kiểm tra case multi-node nếu sản phẩm có nhiều instances.
+1. Seed test data and populate the entity into cache if config permits.
+2. Use a connection/transaction **outside the managed JPA provider** to update the database.
+3. Commit the external write.
+4. Observe a fresh EntityManager's behavior before/after invalidation.
+5. Verify version/business field values are correct.
+6. Test multi-node cases if the product runs multiple instances.
 
-Nếu dùng `em.createNativeQuery("UPDATE ...")` qua cùng provider, provider có thể tự biết bảng bị thay đổi và invalidated cache — vì vậy test này **không hoàn toàn tương đương external writer độc lập**.
+If using `em.createNativeQuery("UPDATE ...")` through the same provider, the provider may detect the modified table and auto-invalidate caches—so that test **is not fully equivalent to an independent external writer**.
 
-## 27. Lưu ý về SQL bulk DELETE
+## 27. Notes on SQL Bulk DELETE
 
-Nếu một JPQL bulk delete hoặc external job xóa Product#101:
+If a JPQL bulk delete or external job deletes Product#101:
 
 ```sql
 DELETE FROM products WHERE id = 101;
 ```
 
-mà L2 vẫn chứa entry cũ, ứng dụng có thể gặp dữ liệu không khớp database trong lần đọc sau nếu cache strategy không bảo vệ.
+while L2 still holds the old entry, the application can encounter data mismatching the database on the next read unless the cache strategy protects against it.
 
-Một invalidation theo ID:
+An ID-based invalidation:
 
 ```java
 cache.evict(Product.class, 101L);
 ```
 
-có thể cần thiết khi writer ngoài JPA commit.
+may be required when the external writer commits.
 
-### 27.1. L1 vẫn có object cũ
+### 27.1. L1 Still Holds the Old Object
 
-EntityManager mở trước đó có thể đang managed Product#101 và vẫn trả object này. Xóa L2 không khiến JPA tự biến managed object đó thành `null`.
+An EntityManager opened beforehand may already manage Product#101 and still return it. Evicting L2 does not make JPA automatically turn that managed object into `null`.
 
-### 27.2. Quan hệ và FK
+### 27.2. Relationships and Foreign Keys
 
-Khi Product bị xóa, một association cache hoặc query cache liên quan có thể vẫn chứa membership cũ. Không nên chỉ evict Product rồi khẳng định mọi Category/Product relationship đều được cập nhật. Cần xem toàn bộ data flow và cache regions.
+When Product is deleted, a related association cache or query cache may still contain the old membership. Do not evict only Product and claim all Category/Product relationships are updated. Inspect the full data flow and cache regions.
 
-### 27.3. @Version và external DELETE
+### 27.3. @Version and External DELETE
 
-Nếu managed entity sau đó bị cập nhật theo version/ID cũ, provider có thể báo optimistic locking failure hoặc lỗi liên quan. Cache eviction không thay thế cơ chế phát hiện xung đột ở thời điểm ghi.
+If a stale managed entity is later updated by old version/ID, the provider may report an optimistic locking failure or related error. Cache eviction does not replace conflict detection at write time.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-### 28.1. Dùng EntityManager.clear() để xóa L2
+### 28.1. Using EntityManager.clear() to Clear L2
 
-Sai. `clear()` chỉ detach managed objects trong một persistence context.
+Wrong. `clear()` only detaches managed objects inside one persistence context.
 
-### 28.2. Dùng Cache.evictAll() để xóa L1 của mọi EM
+### 28.2. Using Cache.evictAll() to Clear L1 of All EMs
 
-Sai. Eviction L2 không tự xóa managed instances đang có.
+Wrong. L2 eviction does not automatically remove existing managed instances.
 
-### 28.3. Nghĩ evict() thực thi DELETE SQL
+### 28.3. Thinking evict() Executes DELETE SQL
 
-Sai. Nó không xóa database rows.
+Wrong. It does not delete database rows.
 
-### 28.4. Nghĩ evict() tự commit transaction
+### 28.4. Thinking evict() Auto-Commits Transactions
 
-Sai. Nó không thay thế `commit()`.
+Wrong. It does not replace `commit()`.
 
-### 28.5. Kiểm tra contains() rồi mới evict như một thao tác nguyên tử
+### 28.5. Checking contains() Then Calling evict() as an Atomic Operation
 
-Sai. Có race condition giữa hai calls; có thể evict trực tiếp.
+Wrong. There is a race condition between the two calls; just call evict directly.
 
-### 28.6. Nghĩ contains() = true chứng minh dữ liệu đang mới
+### 28.6. Thinking contains() == true Proves Data Is Fresh
 
-Sai. Nó không so sánh với version mới nhất tại database.
+Wrong. It does not compare against the latest version in the database.
 
-### 28.7. Evict một ID nhưng kỳ vọng mọi entities liên quan bị xóa theo cascade
+### 28.7. Evicting One ID Expecting All Related Entities to Cascade-Evict
 
-Sai. Cache eviction không phải cascade PERSIST/MERGE/REMOVE.
+Wrong. Cache eviction is not cascade PERSIST/MERGE/REMOVE.
 
-### 28.8. Evict entity nhưng quên query cache
+### 28.8. Evicting Entities While Forgetting Query Cache
 
-Sai nếu provider cache cả kết quả truy vấn và không tự invalidation đầy đủ.
+Wrong if the provider also caches query results without full automatic invalidation.
 
-### 28.9. Evict entity nhưng quên collection cache
+### 28.9. Evicting Entities While Forgetting Collection Cache
 
-Sai nếu membership của collection được cache ở region riêng.
+Wrong if collection memberships are cached in a separate region.
 
-### 28.10. EvictAll để làm mới Spring @Cacheable
+### 28.10. Calling evictAll to Refresh Spring @Cacheable
 
-Sai. Spring CacheManager có API và key space riêng.
+Wrong. Spring CacheManager has its own API and key space.
 
-### 28.11. Tự evict mọi lúc sau JPA-managed update
+### 28.11. Manually Evicting Every Time After a JPA-Managed Update
 
-Không nhất thiết. Provider thường chịu trách nhiệm cache consistency cho managed changes theo contract của nó; eviction dư thừa làm giảm cache hit và tăng race complexity.
+Unnecessary by default. The provider normally owns cache consistency for managed changes under its contract; redundant eviction lowers cache hits and adds race complexity.
 
-### 28.12. Evict trước khi writer commit rồi cho rằng đã xong
+### 28.12. Evicting Before the Writer Commits and Assuming It's Done
 
-Sai. Reader khác có thể cache miss rồi nạp dữ liệu database cũ.
+Wrong. Another reader can cache-miss and load stale database data.
 
-### 28.13. Cho rằng afterCommit eviction là atomic với database commit
+### 28.13. Assuming afterCommit Eviction Is Atomic with Database Commit
 
-Sai. Có thể có race window/callback failure.
+Wrong. There can be race windows or callback failures.
 
-### 28.14. Cho rằng eviction ở App A luôn làm App B mất cache entry
+### 28.14. Assuming Eviction on App A Removes Cache Entries on App B
 
-Sai nếu chưa có cơ chế distributed cache coherence hoặc invalidation messaging phù hợp.
+Wrong without distributed cache coherence or appropriate invalidation messaging.
 
-### 28.15. Chạy evictAll sau mỗi request
+### 28.15. Running evictAll After Every Request
 
-Không phù hợp về hiệu năng: xóa lợi ích của L2 và tạo cache misses lớn.
+Bad for performance: wipes out L2 benefits and triggers massive cache misses.
 
-### 28.16. Gọi refresh() trên detached entity
+### 28.16. Calling refresh() on a Detached Entity
 
-`refresh()` yêu cầu entity managed theo semantics JPA; không được dùng thay cho merge/find tùy tiện.
+`refresh()` requires a managed entity per JPA semantics; do not use it carelessly instead of merge/find.
 
-### 28.17. Clear persistence context đang có pending changes mà không hiểu hậu quả
+### 28.17. Clearing a Persistence Context with Pending Changes Unaware of Consequences
 
-Có thể bỏ các thay đổi chưa đồng bộ.
+Can discard unsynchronized changes.
 
-### 28.18. Dùng BYPASS và kỳ vọng bỏ qua L1
+### 28.18. Using BYPASS Expecting to Bypass L1
 
-Cache retrieve hint dành cho shared cache; managed entity có thể vẫn được trả từ persistence context.
+Cache retrieve hints target the shared cache; managed entities can still be returned from the persistence context.
 
-### 28.19. Cho rằng cache API tự bật L2
+### 28.19. Thinking the Cache API Enables L2 Automatically
 
-Không. Shared cache mode/provider configuration mới quyết định caching.
+No. Shared cache mode/provider configuration determines caching.
 
-### 28.20. Không tính composite ID/tenant vào eviction key
+### 28.20. Omitting Composite ID/Tenant in the Eviction Key
 
-Có thể xóa sai phạm vi hoặc không xóa được entry mong muốn.
+Can evict the wrong scope or fail to remove the intended entry.
 
-### 28.21. Nghĩ evictAll xóa cache của mọi EntityManagerFactory trong process
+### 28.21. Thinking evictAll Clears Caches of Every EntityManagerFactory in the Process
 
-Mỗi factory có cache scope riêng theo provider; không giả định một lời gọi tự điều phối mọi factories.
+Each factory has its own cache scope per provider; do not assume one call coordinates all factories.
 
-### 28.22. Dùng Cache để giải quyết dirty read/lost update
+### 28.22. Using Cache to Solve Dirty Reads/Lost Updates
 
-Sai mục tiêu. Các vấn đề transaction isolation và concurrency cần transaction/locking/version/invariants tương ứng.
+Wrong tool. Transaction isolation and concurrency issues require corresponding transactions/locking/versions/invariants.
 
-## 29. Bài tập thực hành
+## 29. Practice Exercises
 
-### Bài 1 — Xóa một sản phẩm
+### Exercise 1 — Evicting One Product
 
-Ứng dụng biết external job đã cập nhật Product#200.
+The application knows an external job updated Product#200.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 emf.getCache().evict(Product.class, 200L);
 ```
 
-Đây là invalidation hẹp cho một entity.
+This is a narrow invalidation for one entity.
 
-### Bài 2 — Xóa mọi sản phẩm
+### Exercise 2 — Evicting All Products
 
-Một batch job thay đổi giá toàn bộ danh mục Products, không còn danh sách ID chính xác.
+A batch job updates prices across the entire Product catalog without keeping the exact ID list.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 emf.getCache().evict(Product.class);
 ```
 
-Phải đánh giá tác động cache misses sau đó.
+Subsequent cache miss impact must be evaluated.
 
-### Bài 3 — Migration nhiều entity types
+### Exercise 3 — Migration Across Multiple Entity Types
 
-Migration thay đổi dữ liệu Products, Categories và Suppliers.
+A migration changes Products, Categories, and Suppliers.
 
-**Gợi ý:** Nếu biết các types, có thể evict từng class tương ứng; `evictAll()` chỉ khi cần phạm vi rộng hơn. Cần kiểm tra query/collection caches riêng.
+**Hint:** If the types are known, evict each corresponding class; use `evictAll()` only when broader scope is needed. Check query/collection caches separately.
 
-### Bài 4 — L1 stale sau evict
+### Exercise 4 — Stale L1 After Evict
 
-Một EntityManager đã load Product#101. Sau đó gọi `emf.getCache().evict(Product.class,101L)` và `em.find(Product.class,101L)` vẫn cho instance cũ.
+An EntityManager already loaded Product#101. Calling `emf.getCache().evict(Product.class,101L)` and then `em.find(Product.class,101L)` still yields the old instance.
 
-**Đáp án:** Hoàn toàn có thể vì L1 đang managed. Cần refresh/clear/detach hoặc EntityManager mới tùy ngữ cảnh.
+**Answer:** Completely expected because L1 holds it managed. Use refresh/clear/detach or a fresh EntityManager depending on context.
 
-### Bài 5 — Xóa L2 bằng clear()
+### Exercise 5 — Clearing L2 via clear()
 
 ```java
 em.clear();
 ```
 
-**Câu hỏi:** Mọi cached Product trong factory có bị evict?
+**Question:** Are all cached Products in the factory evicted?
 
-**Đáp án:** Không. Đây là thao tác của persistence context.
+**Answer:** No. That is a persistence-context operation.
 
-### Bài 6 — Cache chứa hay entity managed?
+### Exercise 6 — Cache Contains vs. Entity Managed?
 
 ```java
 em.contains(p);
 emf.getCache().contains(Product.class,p.getId());
 ```
 
-**Đáp án:** Dòng đầu kiểm tra managed instance trong L1; dòng sau kiểm tra shared cache entry.
+**Answer:** The first checks whether the instance is managed in L1; the second checks the shared cache entry.
 
-### Bài 7 — contains() rồi evict()
+### Exercise 7 — contains() Then evict()
 
-Hai threads có thể thêm/xóa cache entry xen kẽ.
+Two threads can interleave adding/removing a cache entry.
 
-**Đáp án:** Không dựa vào check-then-evict để tạo atomicity; gọi evict trực tiếp khi có sự kiện invalidation.
+**Answer:** Do not rely on check-then-evict for atomicity; call evict directly when an invalidation event arrives.
 
-### Bài 8 — Bulk update trong same EntityManager
+### Exercise 8 — Bulk Update in the Same EntityManager
 
-Một service load 10 Products rồi thực hiện JPQL bulk update đổi active.
+A service loads 10 Products then runs a JPQL bulk update changing `active`.
 
-**Đáp án:** Managed Products có thể stale. Cần xử lý L1 riêng, và xem chính sách L2 invalidation của provider; đừng chỉ evict L2.
+**Answer:** Managed Products can become stale. Handle L1 separately and check the provider's L2 invalidation policy; do not merely evict L2.
 
-### Bài 9 — SQL update bên ngoài
+### Exercise 9 — External SQL Update
 
-ERP commit giá mới nhưng ứng dụng không nhận event trong vài giây.
+ERP commits a new price, yet the app receives no event for a few seconds.
 
-**Đáp án:** Có cửa sổ eventual consistency. Cache API không tự biết những external writes; cần event/coordination hoặc bypass cache cho use case nhạy cảm.
+**Answer:** There is an eventual-consistency window. The Cache API cannot detect external writes on its own; use events/coordination or bypass cache for sensitive cases.
 
-### Bài 10 — Query cache stale
+### Exercise 10 — Stale Query Cache
 
-Query cache của "active products" vẫn trả ID của sản phẩm vừa inactive dù entity Product#101 đã evicted.
+The query cache for "active products" still returns the ID of a newly deactivated product even though Product#101 entity was evicted.
 
-**Đáp án:** Cần xem query cache provider-specific và invalidation tương ứng. `Cache.evict(Product.class, 101L)` không phải lời hứa xóa mọi query results.
+**Answer:** Inspect the provider-specific query cache and its invalidation. `Cache.evict(Product.class, 101L)` does not promise clearing all query results.
 
-### Bài 11 — Collection cache
+### Exercise 11 — Collection Cache
 
-Một Product chuyển Category; Category.products được provider cache ở region riêng.
+A Product switches Categories; `Category.products` is cached by the provider in a separate region.
 
-**Đáp án:** Phải xem cache invalidation cho collection membership, không chỉ Product entity data.
+**Answer:** Address cache invalidation for collection membership, not just Product entity data.
 
-### Bài 12 — Multi-node
+### Exercise 12 — Multi-Node
 
-Evict Product#101 ở App A, App B vẫn trả giá cũ.
+Evict Product#101 on App A, yet App B still returns the old price.
 
-**Đáp án:** Kiểm tra App B dùng cache local hay distributed; thiết kế invalidation event hoặc coherent cache phù hợp.
+**Answer:** Check whether App B uses a local or distributed cache; design invalidation events or an appropriate coherent cache.
 
-### Bài 13 — CacheStoreMode.REFRESH
+### Exercise 13 — CacheStoreMode.REFRESH
 
-Một lần đọc muốn bypass shared cache và làm mới cache state.
+A single read wants to bypass the shared cache and refresh cache state.
 
-**Gợi ý:** Dùng `CacheRetrieveMode.BYPASS` cùng `CacheStoreMode.REFRESH` theo query/find hints, nhưng đảm bảo EntityManager không đang giữ stale instance trong L1.
+**Hint:** Use `CacheRetrieveMode.BYPASS` with `CacheStoreMode.REFRESH` via query/find hints, ensuring the EntityManager does not already hold a stale instance in L1.
 
-### Bài 14 — EvictAll trong API hot path
+### Exercise 14 — EvictAll on an API Hot Path
 
-Mỗi request trang catalog gọi `evictAll()` rồi `find()`.
+Every catalog page request calls `evictAll()` then `find()`.
 
-**Đáp án:** Không hợp lý nếu muốn tận dụng L2. Cần invalidation theo sự kiện dữ liệu thay đổi, không theo mỗi lần đọc.
+**Answer:** Counterproductive if L2 is meant to help. Invalidate when data-change events happen, not on every read.
 
-### Bài 15 — Transaction rollback
+### Exercise 15 — Transaction Rollback
 
-Service evict Product#101 trước khi commit, sau đó update bị rollback.
+A service evicts Product#101 before commit, then the update rolls back.
 
-**Đáp án:** Eviction không tự rollback cùng database; entry có thể đã bị xóa không cần thiết, và race fill có thể xảy ra. Phải thiết kế timing phù hợp.
+**Answer:** Eviction does not roll back with the database; the entry was removed needlessly, and fill races can happen. Design timing carefully.
 
-### Bài 16 — Composite ID
+### Exercise 16 — Composite ID
 
-Entity InventoryBalance có key `(warehouseId, productId)`.
+Entity InventoryBalance has key `(warehouseId, productId)`.
 
-**Đáp án:** Evict bằng ID object tương ứng, không chỉ một thành phần của key.
+**Answer:** Evict using the corresponding ID object, not only one component of the key.
 
-### Bài 17 — Managed update bình thường
+### Exercise 17 — Normal Managed Update
 
-`Product` managed được sửa qua setter rồi transaction commit, provider L2 hoạt động đúng.
+Managed `Product` is edited via setter and the transaction commits, with provider L2 operating properly.
 
-**Đáp án:** Không mặc định phải gọi eviction thủ công; provider quản lý consistency theo contract của nó. Chỉ thêm invalidation nếu có lý do cụ thể.
+**Answer:** Manual eviction is not needed by default; the provider maintains consistency per its contract. Add invalidation only for a specific reason.
 
-### Bài 18 — Cache eviction và version
+### Exercise 18 — Cache Eviction and Version
 
-External SQL cập nhật giá mà không tăng version, sau đó ứng dụng evict entity.
+External SQL updates price without incrementing version, then the application evicts the entity.
 
-**Đáp án:** Eviction giúp loại cache entry nhưng **không tự sửa versioning contract**. Các writer JPA khác vẫn có thể gặp lost-update risk nếu version ngoài JPA không được cập nhật đúng.
+**Answer:** Eviction removes the stale cache entry, **yet does not fix the versioning contract**. Other JPA writers still face lost-update risk if external SQL fails to increment version properly.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**1. Lấy giao diện cache cấp hai của một persistence unit qua API nào?**
+**1. Through which API do you access a persistence unit's second-level cache interface?**
 
 `EntityManagerFactory.getCache()`.
 
-**2. Giao diện Cache thuộc package nào trong Jakarta Persistence?**
+**2. Which package does the Cache interface belong to in Jakarta Persistence?**
 
 `jakarta.persistence.Cache`.
 
-**3. Xóa một entity có ID cụ thể bằng phương thức nào?**
+**3. Which method evicts one entity with a specific ID?**
 
 `cache.evict(Entity.class, primaryKey)`.
 
-**4. Xóa mọi cached entities của một entity type bằng phương thức nào?**
+**4. Which method evicts all cached entities of one entity type?**
 
 `cache.evict(Entity.class)`.
 
-**5. Xóa toàn bộ cached entity data của factory bằng phương thức nào?**
+**5. Which method evicts all cached entity data of the factory?**
 
 `cache.evictAll()`.
 
-**6. Phương thức nào hỏi shared cache có entry tương ứng hay không?**
+**6. Which method checks whether the shared cache has a corresponding entry?**
 
 `cache.contains(Entity.class, primaryKey)`.
 
-**7. Cache.contains() có chứng minh dữ liệu mới nhất không?**
+**7. Does Cache.contains() prove freshness?**
 
-Không.
+No.
 
-**8. EntityManager.contains(entity) khác Cache.contains(Class,id) thế nào?**
+**8. How does EntityManager.contains(entity) differ from Cache.contains(Class,id)?**
 
-Một bên kiểm tra managed instance trong L1; bên kia kiểm tra shared L2 cache.
+One checks managed instances in L1; the other checks the shared L2 cache.
 
-**9. Cache.evict có tự clear persistence context không?**
+**9. Does Cache.evict automatically clear the persistence context?**
 
-Không.
+No.
 
-**10. em.clear() có tự evict L2 không?**
+**10. Does em.clear() automatically evict L2?**
 
-Không.
+No.
 
-**11. em.refresh(entity) phục vụ mục đích nào?**
+**11. What is the purpose of em.refresh(entity)?**
 
-Làm mới state managed entity từ database theo semantics JPA, không phải xóa toàn bộ L2.
+Reloads managed entity state from the database per JPA semantics, not clearing all of L2.
 
-**12. Có nên clear khi còn pending changes chưa flush không?**
+**12. Should you call clear when unflushed pending changes exist?**
 
-Cần hết sức thận trọng vì những changes có thể bị bỏ.
+Exercise extreme caution, as changes may be discarded.
 
-**13. Khi chỉ biết 3 changed IDs, nên dùng evictAll hay evict từng ID?**
+**13. When only 3 changed IDs are known, should you use evictAll or per-ID evict?**
 
-Ưu tiên evict từng ID nếu đủ đáp ứng consistency requirements.
+Prefer per-ID evict if it satisfies consistency requirements.
 
-**14. @Cacheable có tự bật hạ tầng L2 không?**
+**14. Does @Cacheable turn on L2 infrastructure automatically?**
 
-Không. Còn cần shared cache mode/provider configuration phù hợp.
+No. Appropriate shared cache mode and provider configuration are still needed.
 
-**15. Bulk JPQL UPDATE có tự đồng bộ mọi managed entities không?**
+**15. Does a bulk JPQL UPDATE auto-synchronize all managed entities?**
 
-Không. Bulk DML có thể khiến persistence context stale.
+No. Bulk DML can leave the persistence context stale.
 
-**16. Có cần manual eviction sau mọi managed JPA update không?**
+**16. Is manual eviction needed after every managed JPA update?**
 
-Không mặc định. Provider có trách nhiệm phối hợp cache khi cập nhật entity theo đường bình thường.
+Not by default. The provider is responsible for coordinating caches during normal entity updates.
 
-**17. Vì sao external JDBC writer là tình huống đáng quan tâm?**
+**17. Why is an external JDBC writer a noteworthy case?**
 
-Provider JPA có thể không biết những rows nào bị thay đổi để invalidation.
+The JPA provider may not know which rows changed in order to invalidate.
 
-**18. Evict trước commit có một rủi ro gì?**
+**18. What is one risk of evicting before commit?**
 
-Reader khác có thể load dữ liệu cũ rồi đưa trở lại cache trước khi writer commit.
+Another reader can load old data and put it back into cache before the writer commits.
 
-**19. Evict sau commit có bảo đảm atomic consistency không?**
+**19. Does evicting after commit guarantee atomic consistency?**
 
-Không. Có thể có race window/callback hoặc event delivery failure.
+No. Race windows, callback failures, or event delivery failures can occur.
 
-**20. Cache.evictAll có chắc xóa Hibernate query cache không?**
+**20. Is Cache.evictAll guaranteed to clear the Hibernate query cache?**
 
-Không được giả định. Query cache có API/strategy riêng của provider.
+Never assume so. Query caches have provider-specific APIs/strategies.
 
-**21. Cache.evict Product#101 có chắc xóa Category.products collection cache không?**
+**21. Is evicting Product#101 guaranteed to clear Category.products collection cache?**
 
-Không được giả định.
+Never assume so.
 
-**22. Evict ở một app node có tự xóa L2 local của node khác không?**
+**22. Does evicting on one app node auto-clear another node's local L2?**
 
-Không nếu không có cache coherence hoặc invalidation coordination.
+No, not without cache coherence or invalidation coordination.
 
-**23. CacheRetrieveMode.BYPASS có bypass L1 không?**
+**23. Does CacheRetrieveMode.BYPASS bypass L1?**
 
-Không. Nó áp dụng với shared cache retrieval; L1 vẫn có thể trả managed instance.
+No. It applies to shared cache retrieval; L1 can still return a managed instance.
 
-**24. Eviction có viết DML xuống database không?**
+**24. Does eviction send DML to the database?**
 
-Không.
+No.
 
-**25. Lợi ích của eviction theo ID so với evictAll?**
+**25. Benefit of ID-based eviction compared to evictAll?**
 
-Phạm vi nhỏ hơn, giữ được các cache entries không liên quan, giảm cache miss.
+Smaller blast radius, preserves unrelated cache entries, reduces cache misses.
 
-**26. Multi-tenant system cần lưu ý điều gì?**
+**26. What must multi-tenant systems watch out for?**
 
-Cache key/region và invalidation phải đúng tenant semantics, không lộ hoặc xóa sai phạm vi.
+Cache keys/regions and invalidation must obey tenant semantics without leaking or evicting the wrong scope.
 
-**27. Cache API chuẩn có giải quyết cache stampede không?**
+**27. Does the standard Cache API solve cache stampedes?**
 
-Không; cần chiến lược provider/hạ tầng riêng.
+No; separate provider/infrastructure strategies are needed.
 
-**28. Kiểm thử eviction bằng một EntityManager duy nhất có thể sai ở đâu?**
+**28. Where can testing eviction with a single EntityManager go wrong?**
 
-L1 giữ entity nên kết quả `find` không chứng minh hiệu quả của L2 eviction.
+L1 retains the entity, so `find` results do not prove L2 eviction worked.
 
-**29. Khi nào dùng evictAll hợp lý?**
+**29. When is evictAll reasonable?**
 
-Khi thực sự cần invalidation phạm vi toàn bộ shared entity cache, có cân nhắc tác động vận hành.
+When factory-wide shared entity cache invalidation is genuinely required, factoring in operational impact.
 
-**30. Nguyên tắc quan trọng nhất?**
+**30. Most important principle?**
 
-**Xác định đúng lớp cache đang gây dữ liệu cũ và xóa ở phạm vi hẹp nhất đủ đúng, đồng thời quản lý transaction, persistence context và các cache riêng khác.**
+**Identify the exact cache layer holding stale data and evict at the narrowest sufficient scope, while coordinating transactions, persistence contexts, and other separate caches.**
 
-## 31. Tình huống tổng hợp: đồng bộ giá từ ERP
+## 31. Comprehensive Scenario: Syncing Prices from ERP
 
-Một hệ thống bán hàng dùng JPA có:
+A sales system using JPA has:
 
-- `Product` và `Category` được L2 cache.
-- Màn hình catalog có query cache của provider.
-- Spring service có cache DTO riêng.
-- Ba app instances cùng phục vụ request.
-- ERP ghi giá mới trực tiếp vào database.
+- `Product` and `Category` L2-cached.
+- Catalog screens using the provider's query cache.
+- Spring services with a separate DTO cache.
+- Three app instances serving requests.
+- ERP writing new prices directly to the database.
 
-Một luồng đồng bộ đúng cần xem **nhiều loại cache**, không chỉ một lệnh `evict`.
+A proper sync flow must consider **multiple cache types**, not a single `evict` call.
 
-### 31.1. Mục tiêu nghiệp vụ
+### 31.1. Business Goals
 
-Khi ERP commit Product#101 đổi giá từ 100 lên 120:
+When ERP commits Product#101 changing price from 100 to 120:
 
-1. Các request catalog mới không giữ giá cũ quá giới hạn chấp nhận được.
-2. Trang checkout phải xác nhận giá theo consistency requirement chặt hơn.
-3. App B/C không dùng cache cũ mãi nếu App A đã nhận event.
-4. Không xóa toàn bộ cache của mọi entity chỉ vì một Product.
-5. Không làm mất pending JPA changes trong những transactions khác.
-6. Không đưa dữ liệu sai vào DTO cache.
+1. New catalog requests do not retain the old price past acceptable limits.
+2. Checkout pages must confirm prices under stricter consistency requirements.
+3. App B/C do not serve stale cache indefinitely if App A received the event.
+4. Avoid wiping all entity caches just for one Product.
+5. Avoid losing pending JPA changes in other transactions.
+6. Avoid putting wrong data into the DTO cache.
 
-### 31.2. Luồng đề xuất
+### 31.2. Proposed Flow
 
 ```text
 ERP changes Product#101
@@ -2102,69 +2103,69 @@ Reload current database state
 Serve catalog response
 ```
 
-### 31.3. Tại checkout
+### 31.3. At Checkout
 
-Không chỉ dựa vào cache entry từng hiển thị ở catalog. Checkout cần một transaction/domain rule xác định giá và tồn kho hiện hành, ví dụ sử dụng dữ liệu mới nhất theo isolation/lock/version policy thích hợp.
+Do not rely solely on a cache entry previously shown in the catalog. Checkout needs a transaction/domain rule establishing the current price and inventory, e.g., reading the latest data under an appropriate isolation/locking/versioning policy.
 
-### 31.4. Khi event bị mất
+### 31.4. When Events Are Lost
 
-Một hệ thống muốn chống mất event có thể sử dụng transactional outbox hoặc change-data-capture với monitoring và retry, thay vì lời gọi HTTP eviction không bền vững. Có thể dùng TTL như một lớp bảo vệ bổ sung, nhưng TTL cũng không bảo đảm update chính xác tại commit.
+A system wanting to prevent lost events can use a transactional outbox or change-data-capture with monitoring and retries, rather than fragile HTTP eviction calls. TTL can serve as an extra safety net, though TTL alone does not guarantee exact updates at commit.
 
-### 31.5. Khi cache lớn
+### 31.5. When Caches Are Large
 
-Nếu mỗi ngày có một triệu events, không nên gọi `evictAll()` cho từng event. Cần kết hợp invalidation theo ID và cơ chế batch/coalesce phù hợp.
+With one million events per day, never call `evictAll()` per event. Combine ID-based invalidation with suitable batching/coalescing.
 
-### 31.6. Hậu điều kiện cần quan sát
+### 31.6. Postconditions to Monitor
 
-- Số sự kiện invalidation nhận/xử lý.
-- Lag từ commit tới cache eviction.
-- Tỷ lệ L2 cache hit/miss.
-- Query cache hit/miss nếu bật.
-- Lượt đọc phát hiện stale version.
-- Tải database sau batch eviction.
-- Chênh lệch kết quả giữa các instances.
-- Số lần invalidation lỗi hoặc bị retry.
+- Number of invalidation events received/processed.
+- Lag from commit to cache eviction.
+- L2 cache hit/miss ratio.
+- Query cache hit/miss ratio if enabled.
+- Reads detecting stale versions.
+- Database load after batch eviction.
+- Result divergence across instances.
+- Failed or retried invalidations.
 
-Việc quan sát như vậy giúp xác định **khả năng giữ nhất quán theo mức sản phẩm yêu cầu**, thay vì chỉ khẳng định một lần gọi API đã “làm mới toàn bộ dữ liệu”.
+Observing these metrics establishes **consistency compliance against product SLAs**, rather than blindly asserting one API call "refreshed all data."
 
-## 32. Ghi nhớ cuối bài
+## 32. Final Takeaways
 
-API chuẩn để thao tác cache cấp hai của JPA được truy cập qua:
+The standard API for interacting with JPA's second-level cache is accessed via:
 
 ```java
 Cache cache = entityManagerFactory.getCache();
 ```
 
-Ba mức xóa chính:
+Three main eviction scopes:
 
 ```java
-// Một entity cụ thể:
+// One specific entity:
 cache.evict(Product.class, 101L);
 
-// Mọi entity đã cache thuộc một type:
+// All cached entities of one type:
 cache.evict(Product.class);
 
-// Tất cả cached entity data của factory:
+// All cached entity data of the factory:
 cache.evictAll();
 ```
 
-Và phương thức kiểm tra:
+And the inspection method:
 
 ```java
 boolean present =
     cache.contains(Product.class, 101L);
 ```
 
-Những điều cần hiểu sâu hơn cú pháp:
+Concepts to understand beyond syntax:
 
-1. **`Cache` chủ yếu tác động tới shared/L2 entity cache của EntityManagerFactory**; không xóa persistence context L1 của các EntityManagers đang mở.
-2. **`evict` không sửa database, không commit transaction và không đồng nghĩa `refresh` hoặc `clear`.**
-3. **Chọn phạm vi hẹp nhất đủ đúng**: theo ID trước, theo class khi cần, `evictAll` khi có chủ đích rõ.
-4. **Cache.contains không chứng minh freshness**, và kiểm tra trước eviction không tạo atomicity.
-5. **Không cần manual eviction sau mọi managed JPA write** nếu provider đang quản lý cache consistency đúng; đặc biệt chú ý bulk/native SQL và external writers.
-6. **Transaction timing quan trọng**: evict trước commit có thể cho phép nạp lại dữ liệu cũ; evict sau commit không tự tạo tính nguyên tử phân tán.
-7. **Query cache, collection cache, Spring/Redis cache và cache của app nodes khác** có thể cần những cơ chế invalidation riêng.
-8. **Entity graph, composite keys, tenancy và provider configuration** quyết định phạm vi dữ liệu thực sự liên quan.
-9. **Đo và kiểm thử với EntityManagers độc lập, DBMS/provider/cache thật**; không suy hiệu quả L2 eviction chỉ từ một lời gọi `find()` trong cùng persistence context.
+1. **`Cache` primarily affects the EntityManagerFactory's shared/L2 entity cache**; it does not clear L1 persistence contexts of open EntityManagers.
+2. **`evict` does not modify the database, commit transactions, or equal `refresh` or `clear`.**
+3. **Choose the narrowest sufficient scope**: by ID first, by class when needed, `evictAll` only with clear intent.
+4. **Cache.contains does not prove freshness**, and checking before evicting does not create atomicity.
+5. **Manual eviction is unnecessary after every managed JPA write** if the provider properly manages cache consistency; pay special attention to bulk/native SQL and external writers.
+6. **Transaction timing matters**: evicting before commit permits reloading old data; evicting after commit does not create distributed atomicity.
+7. **Query caches, collection caches, Spring/Redis caches, and caches on other app nodes** may need dedicated invalidation mechanisms.
+8. **Entity graphs, composite keys, tenancy, and provider configuration** define which data is actually affected.
+9. **Measure and test with independent EntityManagers and real DBMS/provider/caches**; never infer L2 eviction effectiveness from a `find()` inside the same persistence context.
 
-Kết luận: **xóa cache đúng nghĩa là xóa đúng bản dữ liệu ở đúng tầng, đúng thời điểm và đúng phạm vi**. `EntityManagerFactory.getCache()` cung cấp công cụ chuẩn cho invalidation entity cache cấp hai; để ứng dụng thực sự không trả dữ liệu lỗi thời, vẫn phải thiết kế nhất quán giữa transactions, L1, L2, provider-specific caches, những hệ thống ghi ngoài JPA và các ứng dụng chạy song song.
+Conclusion: **proper cache eviction means removing the right data at the right layer, right time, and right scope**. `EntityManagerFactory.getCache()` offers the standard tool for second-level entity cache invalidation; ensuring the application never serves stale data still requires cohesive design across transactions, L1, L2, provider-specific caches, external writers, and concurrent application instances.

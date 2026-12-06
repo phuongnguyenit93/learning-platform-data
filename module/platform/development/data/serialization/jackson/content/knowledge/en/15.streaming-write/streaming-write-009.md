@@ -1,20 +1,20 @@
-# Tránh công bố tài liệu JSON chưa kết thúc đầy đủ
+# Avoiding Publishing Incomplete JSON Documents
 
-Khi tạo JSON bằng Jackson, dữ liệu có thể được ghi dần ra file, HTTP response, socket hoặc message stream. Nếu ứng dụng công bố đầu ra trước khi hoàn tất root value, consumer có thể nhận một tài liệu bị cắt dở và không parse được. Nguy hiểm hơn, một số cấu hình khi đóng generator có thể tự đóng các object hoặc array còn mở, khiến phần dữ liệu đã ghi trở thành JSON hợp lệ về cú pháp nhưng vẫn thiếu nội dung nghiệp vụ.
+When producing JSON with Jackson, data can be written incrementally to files, HTTP responses, sockets, or message streams. If an application publishes output before completing the root value, consumers may receive a truncated document that cannot be parsed. More dangerously, certain generator configurations can automatically close open objects or arrays upon closing, turning written data into syntactically valid JSON that is nonetheless missing required business content.
 
-Vì vậy, cần phân biệt ba trạng thái:
+Therefore, distinguish three states:
 
-1. **Đang tạo**: generator vẫn đang ghi token và tài liệu chưa hoàn chỉnh.
-2. **Đã hoàn tất**: root value đã được kết thúc tường minh, quá trình ghi và đóng tài nguyên thành công.
-3. **Đã công bố**: dữ liệu hoàn chỉnh đã được đưa đến nơi consumer có thể đọc.
+1. **In progress**: the generator is still writing tokens and the document is incomplete.
+2. **Completed**: the root value has been explicitly terminated, and writing and closing resources succeeded.
+3. **Published**: the finished data has been made available where consumers can read it.
 
-Không nên xem flush hoặc close là bằng chứng duy nhất rằng tài liệu đã hoàn tất. Ứng dụng cần kiểm soát thời điểm công bố, xử lý lỗi ghi và chọn cách xuất phù hợp với loại đích.
+Never treat flush or close as the sole proof that a document is complete. Applications must control the moment of publication, handle write errors, and choose an output pattern suited to the target type.
 
-## 1. Một JSON document chỉ hoàn chỉnh khi root value đã kết thúc
+## 1. A JSON Document Is Complete Only When the Root Value Ends
 
-Jackson Core dùng JsonGenerator để ghi JSON theo token. Với object, ứng dụng bắt đầu bằng writeStartObject() và kết thúc bằng writeEndObject(). Với array, cặp tương ứng là writeStartArray() và writeEndArray().
+Jackson Core uses JsonGenerator to write JSON token by token. For objects, the application starts with writeStartObject() and finishes with writeEndObject(). For arrays, the corresponding pair is writeStartArray() and writeEndArray().
 
-Ví dụ:
+Example:
 
 ~~~java
 JsonGenerator generator = mapper.getFactory().createGenerator(outputStream);
@@ -31,9 +31,9 @@ generator.writeEndObject();
 generator.flush();
 ~~~
 
-Dữ liệu chỉ có root object hoàn chỉnh sau khi writeEndObject() thành công. Nếu chương trình dừng sau writeArrayFieldStart() hoặc khi đang ghi phần tử, JSON vẫn còn cấu trúc chưa đóng.
+The data has a complete root object only after writeEndObject() succeeds. If the program stops after writeArrayFieldStart() or while writing elements, the JSON still has unclosed structures.
 
-Ví dụ phần dữ liệu chưa hoàn chỉnh có thể trông như sau:
+An incomplete piece of data might look like this:
 
 ~~~json
 {
@@ -43,21 +43,21 @@ Ví dụ phần dữ liệu chưa hoàn chỉnh có thể trông như sau:
     "PEN-02"
 ~~~
 
-Parser phía nhận sẽ gặp EOF khi vẫn đang chờ kết thúc array và object.
+The receiving parser will hit EOF while still expecting the array and object to close.
 
-Một root value có thể là object, array hoặc scalar. Quy tắc chung vẫn giống nhau: phải ghi xong toàn bộ root value theo cấu trúc JSON trước khi xem tài liệu là hoàn chỉnh.
+A root value can be an object, an array, or a scalar. The general rule remains the same: the entire root value must be written according to JSON structure before considering the document complete.
 
-## 2. Phân biệt writeEnd, flush và close
+## 2. Distinguishing writeEnd, flush, and close
 
-Ba thao tác này có trách nhiệm khác nhau:
+These three operations have different responsibilities:
 
-| Thao tác | Trách nhiệm | Có chứng minh tài liệu hoàn chỉnh không? |
+| Operation | Responsibility | Does it prove the document is complete? |
 |---|---|---|
-| writeEndObject() / writeEndArray() | Ghi token đóng cấu trúc hiện tại. | Chỉ hoàn tất cấu trúc tương ứng; cần kết thúc toàn bộ root và các bước ghi còn lại. |
-| flush() | Đẩy dữ liệu đang được buffer xuống đích bên dưới. | Không. Có thể flush một tài liệu vẫn còn dang dở. |
-| close() | Kết thúc generator và giải phóng tài nguyên liên quan. | Không tự chứng minh nghiệp vụ đã ghi đủ dữ liệu. |
+| writeEndObject() / writeEndArray() | Writes the closing token for the current structure. | Only completes that structure; the entire root and remaining writes still must finish. |
+| flush() | Pushes buffered data down to the underlying target. | No. An unfinished document can still be flushed. |
+| close() | Terminates the generator and releases associated resources. | Does not by itself prove all business data was written. |
 
-Ví dụ:
+Example:
 
 ~~~java
 generator.writeStartObject();
@@ -65,33 +65,33 @@ generator.writeStringField("status", "created");
 generator.flush();
 ~~~
 
-Sau flush(), các byte hiện có có thể đã được đẩy ra OutputStream, nhưng object vẫn chưa có dấu ngoặc đóng. Nếu consumer đọc ngay, họ có thể nhận JSON chưa hoàn chỉnh.
+After flush(), the bytes written so far may have been pushed to the OutputStream, yet the object has no closing brace. If a consumer reads immediately, it may receive incomplete JSON.
 
-Thứ tự hợp lý cho một document đơn là:
+A sensible sequence for a single document is:
 
-1. Ghi toàn bộ field và node con.
-2. Ghi token kết thúc array/object ở mọi cấp.
-3. Xác nhận root đã kết thúc.
-4. Flush và đóng generator thành công.
-5. Chỉ sau đó mới công bố dữ liệu cho consumer.
+1. Write all fields and child nodes.
+2. Write array/object closing tokens at every level.
+3. Confirm the root has ended.
+4. Flush and close the generator successfully.
+5. Only then publish the data to consumers.
 
-Flush phục vụ việc chuyển dữ liệu qua buffer. Nó không phải thao tác commit. Close giải phóng generator và stream theo cấu hình, nhưng cũng không thay thế việc kiểm tra rằng ứng dụng đã ghi đủ các trường cần thiết.
+Flush serves to move data through buffers. It is not a commit operation. Close releases the generator and stream per configuration, yet likewise does not substitute for verifying that the application wrote all required fields.
 
-## 3. Lưu ý AUTO_CLOSE_JSON_CONTENT khi đóng generator
+## 3. Beware of AUTO_CLOSE_JSON_CONTENT When Closing the Generator
 
-Jackson JsonGenerator có feature AUTO_CLOSE_JSON_CONTENT. Khi feature này bật, việc đóng generator có thể tự ghi các token đóng cho object hoặc array còn mở.
+Jackson JsonGenerator has an AUTO_CLOSE_JSON_CONTENT feature. When this feature is enabled, closing the generator can automatically write closing tokens for still-open objects or arrays.
 
-Ví dụ, chương trình bắt đầu ghi:
+For example, the program starts writing:
 
 ~~~java
 generator.writeStartObject();
 generator.writeStringField("orderId", "ORD-100");
 
-// Một lỗi xảy ra trước khi ghi các field còn lại.
+// An error occurs before writing the remaining fields.
 generator.close();
 ~~~
 
-Nếu AUTO_CLOSE_JSON_CONTENT được bật, generator có thể tự đóng object đang mở. File kết quả có thể trở thành:
+If AUTO_CLOSE_JSON_CONTENT is enabled, the generator may automatically close the open object. The resulting file could become:
 
 ~~~json
 {
@@ -99,41 +99,41 @@ Nếu AUTO_CLOSE_JSON_CONTENT được bật, generator có thể tự đóng ob
 }
 ~~~
 
-JSON này hợp lệ về cú pháp, nhưng có thể thiếu customer, items, total hoặc các field mà nghiệp vụ yêu cầu. Đây là lý do không thể chỉ parse lại file thành công rồi kết luận báo cáo đã được tạo đầy đủ.
+This JSON is syntactically valid, yet it may lack customer, items, total, or other business-required fields. This is why simply re-parsing the file without error cannot prove that a report was generated completely.
 
-Với quy trình ghi staging cần phát hiện rõ trường hợp ghi dở, có thể tắt feature:
+For staging write pipelines that must explicitly detect unfinished writes, disable the feature:
 
 ~~~java
 generator.disable(JsonGenerator.Feature.AUTO_CLOSE_JSON_CONTENT);
 ~~~
 
-Khi đó, close() không tự đóng các array/object còn mở. Tuy nhiên, ứng dụng vẫn phải xử lý lỗi và xóa file tạm nếu quá trình tạo thất bại. Việc tắt feature không tự biến output thành một giao dịch nguyên tử.
+Then close() will not auto-close open arrays/objects. Still, the application must handle errors and delete temporary files if generation fails. Disabling the feature does not automatically turn output into an atomic transaction.
 
-Nếu vẫn để feature mặc định, hãy bảo đảm output chưa được công bố và chỉ publish khi luồng tạo tài liệu hoàn tất thành công. Không dùng việc close() tự sửa cấu trúc làm tín hiệu thành công.
+If keeping the default feature enabled, ensure the output is not yet published and publish only when the document-generation flow finishes successfully. Never use close() auto-fixing structure as a success signal.
 
-## 4. Không ghi trực tiếp lên file cuối cùng khi cần bảo đảm nguyên tử
+## 4. Do Not Write Directly to the Final File When Atomicity Is Needed
 
-Nếu ứng dụng ghi thẳng vào file đích, consumer khác có thể đọc file trong lúc nó đang được tạo. Khi đó, họ có thể nhìn thấy file rỗng, file mới ghi một phần hoặc file cũ đã bị ghi đè dở.
+If an application writes directly to the destination file, another consumer may read the file while it is still being produced. In that case, it might see an empty file, a partially written file, or an old file half-overwritten.
 
-Một cách phổ biến là ghi vào file tạm trong cùng thư mục, đóng thành công rồi mới đổi tên sang file cuối:
+A common approach is writing to a temporary file in the same directory, closing it cleanly, and only then renaming it to the final file:
 
 ~~~text
-Tạo file tạm
+Create temporary file
     |
     v
-Ghi JSON bằng JsonGenerator
+Write JSON using JsonGenerator
     |
     v
-Kết thúc root + flush + close thành công
+Finish root + flush + close successfully
     |
     v
-Di chuyển/đổi tên nguyên tử sang file đích
+Atomically move/rename to target file
     |
     v
-Consumer nhìn thấy tài liệu hoàn chỉnh
+Consumer sees complete document
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonEncoding;
@@ -192,59 +192,59 @@ public void writeOrderAtomically(
 }
 ~~~
 
-Ví dụ giả định thư mục đích đã tồn tại và lớp Order có các accessor id() và quantity(). Cần import IOException và các kiểu Jackson tương ứng.
+The example assumes the target directory already exists and the Order class has id() and quantity() accessors. Import IOException and the corresponding Jackson types as needed.
 
-Điểm quan trọng của quy trình:
+Key points of the workflow:
 
-- File tạm nằm cùng thư mục hoặc cùng filesystem với file đích để có cơ hội hỗ trợ atomic move.
-- Nếu ghi token, flush hoặc close ném exception, chương trình không chạy đến bước move.
-- Nếu move thất bại, file đích cũ vẫn được giữ theo hành vi của filesystem và file tạm được dọn trong finally.
-- Chỉ sau khi move thành công, tên file cuối mới trỏ đến nội dung đã ghi xong.
+- The temporary file resides in the same directory or on the same filesystem as the target file to maximize support for atomic moves.
+- If writing tokens, flushing, or closing throws an exception, the program never reaches the move step.
+- If the move fails, the previous target file remains intact per filesystem behavior, and the temporary file is cleaned up in finally.
+- Only after the move succeeds does the final filename point to the finished content.
 
-ATOMIC_MOVE yêu cầu filesystem hỗ trợ thao tác nguyên tử. Nếu filesystem không hỗ trợ, Files.move có thể ném AtomicMoveNotSupportedException. Khi tính nguyên tử là yêu cầu bắt buộc, hãy coi đó là lỗi publish và giữ file đích hiện tại; không âm thầm chuyển sang cách copy/ghi đè có thể để lộ file dở. Hành vi thay thế file đích đã tồn tại cùng ATOMIC_MOVE cũng có thể phụ thuộc filesystem, nên cần kiểm tra môi trường triển khai.
+ATOMIC_MOVE requires the filesystem to support atomic operations. If the filesystem does not support it, Files.move may throw AtomicMoveNotSupportedException. When atomicity is strictly required, treat that as a publication error and preserve the existing target file; do not silently fall back to a copy/overwrite that could expose partial files. Replacement behavior for an existing target file with ATOMIC_MOVE can also depend on the filesystem, so test in the actual deployment environment.
 
-Đổi tên nguyên tử giúp consumer không nhìn thấy trạng thái ghi dở ở file đích. Nó không tự bảo đảm dữ liệu đã được ghi bền vững qua mất điện; nếu yêu cầu durability ở mức filesystem, cần thêm chiến lược đồng bộ dữ liệu và metadata phù hợp với nền tảng.
+Atomic renaming prevents consumers from seeing half-written state in the target file. It does not automatically guarantee data is persisted durably across power loss; if filesystem-level durability is required, add platform-appropriate data and metadata synchronization strategies.
 
-## 5. Tách trạng thái tạo dữ liệu khỏi trạng thái công bố
+## 5. Separating Creation State from Publication State
 
-Một file có thể đã tồn tại nhưng chưa sẵn sàng cho consumer. Vì vậy, hệ thống nên có trạng thái rõ ràng:
+A file may already exist while not yet ready for consumers. Therefore, the system should have explicit states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| WRITING | Producer đang tạo nội dung. |
-| COMPLETE | Root JSON đã ghi xong, generator/stream đóng thành công. |
-| PUBLISHED | Consumer có thể truy cập qua tên hoặc địa chỉ chính thức. |
-| FAILED | Quá trình tạo hoặc công bố thất bại. |
+| WRITING | Producer is generating content. |
+| COMPLETE | Root JSON finished writing, generator/stream closed successfully. |
+| PUBLISHED | Consumer can access it via the official name or address. |
+| FAILED | Creation or publication failed. |
 
-Có thể biểu diễn trạng thái bằng metadata riêng hoặc quy ước tên file:
+State can be represented with separate metadata or filename conventions:
 
 ~~~text
 orders/ORD-100.json.tmp
 orders/ORD-100.json
 ~~~
 
-Producer ghi vào .tmp. Sau khi hoàn tất, producer đổi tên sang .json. Consumer chỉ quét file có đuôi .json.
+The producer writes to .tmp. Once finished, the producer renames it to .json. Consumers scan only files ending in .json.
 
-Không nên để consumer quét mọi file rồi đoán file nào đã hoàn tất dựa trên thời gian sửa đổi hoặc kích thước đang ổn định. Một file có thể tạm ngừng ghi trong thời gian dài mà vẫn chưa hoàn chỉnh.
+Do not let consumers scan all files and guess which file is finished based on modification time or stabilized file size. A file can pause writing for a long period while still incomplete.
 
-Nếu dùng manifest, chỉ cập nhật manifest sau khi file dữ liệu đã hoàn tất và được publish. Manifest có thể chứa tên file, kích thước, checksum, số bản ghi và thời điểm tạo để consumer kiểm tra tính toàn vẹn.
+If using a manifest, update the manifest only after data files are complete and published. A manifest can include filename, size, checksum, record count, and creation timestamp so consumers can verify integrity.
 
-## 6. Kiểm tra nội dung trước khi công bố
+## 6. Validating Content Before Publication
 
-Kết thúc root JSON mới chỉ bảo đảm cấu trúc cú pháp. Ứng dụng còn cần xác nhận các điều kiện nghiệp vụ đã được đáp ứng.
+Ending the JSON root only guarantees syntactic structure. The application also needs to verify that business conditions have been satisfied.
 
-Ví dụ, báo cáo đơn hàng có thể cần:
+For instance, an order report might require:
 
-- Có orderId.
-- Có danh sách items đã xử lý hết.
-- Có tổng tiền đã tính.
-- Có trạng thái báo cáo hoàn tất.
-- Có số lượng bản ghi bằng số dự kiến.
-- Có checksum hoặc metadata tương ứng nếu quy trình yêu cầu.
+- Presence of orderId.
+- Full list of processed items.
+- Computed total amount.
+- Report completion status.
+- Record count matching expected count.
+- Checksum or corresponding metadata if required by the workflow.
 
-Một object có thể hoàn toàn hợp lệ về JSON nhưng vẫn thiếu một phần dữ liệu cần thiết. Do đó, trước khi publish, nên có bước kiểm tra điều kiện hoàn thành ở tầng ứng dụng.
+An object can be completely valid JSON while still missing part of the required data. Hence, before publishing, add an application-level completion check.
 
-Có thể kiểm tra lại file tạm bằng Jackson sau khi generator đã đóng:
+You can re-validate the temporary file using Jackson after the generator has closed:
 
 ~~~java
 try (InputStream input = Files.newInputStream(temporary)) {
@@ -261,23 +261,23 @@ try (InputStream input = Files.newInputStream(temporary)) {
 }
 ~~~
 
-Đoạn code này minh họa kiểm tra cấu trúc cơ bản. Trong dự án, cần kiểm tra đúng các field và ràng buộc của tài liệu thực tế.
+This snippet illustrates basic structural verification. In a real project, check the exact fields and constraints of the actual document.
 
-FAIL_ON_TRAILING_TOKENS giúp từ chối token dư sau root. Nó không xác nhận rằng mọi field nghiệp vụ bắt buộc đều có mặt. Hãy kết hợp parse, validation và metadata hoàn tất theo yêu cầu.
+FAIL_ON_TRAILING_TOKENS rejects trailing tokens after the root. It does not confirm that every required business field is present. Combine parsing, validation, and completion metadata as needed.
 
-## 7. Ghi JSON ra HTTP response
+## 7. Writing JSON to an HTTP Response
 
-HTTP response là trường hợp khó hơn file tạm. Khi byte đã được gửi đến client hoặc response đã commit, server không thể thu hồi phần nội dung đã gửi.
+HTTP responses are trickier than temporary files. Once bytes have been sent to the client or the response has committed, the server cannot recall already-sent content.
 
-Nếu serialize trực tiếp vào response stream:
+If serializing directly to the response stream:
 
 ~~~java
 mapper.writeValue(response.getOutputStream(), report);
 ~~~
 
-Jackson có thể ghi dữ liệu dần. Nếu serializer, getter, custom serializer hoặc tầng I/O ném lỗi giữa chừng, client có thể nhận một phần JSON. Khi response đã commit, server thường không thể đổi status code hoặc thay body bằng lỗi JSON khác.
+Jackson may write data incrementally. If a serializer, getter, custom serializer, or I/O layer throws an error midway, the client can receive partial JSON. Once the response has committed, the server normally cannot change the status code or replace the body with another JSON error.
 
-Với response có kích thước vừa phải, có thể serialize hoàn chỉnh vào byte array trước, sau đó mới ghi response:
+For moderately sized responses, you can serialize completely into a byte array first, and only then write the response:
 
 ~~~java
 byte[] body = mapper.writeValueAsBytes(report);
@@ -290,17 +290,17 @@ response.setContentLength(body.length);
 response.getOutputStream().write(body);
 ~~~
 
-Nếu serialize thất bại, ứng dụng chưa ghi body vào response và vẫn có cơ hội xử lý lỗi ở tầng HTTP. Khi serialize thành công, body đã hoàn chỉnh trong bộ nhớ trước khi bắt đầu gửi.
+If serialization fails, the application has not written a body to the response yet and still has a chance to handle the error at the HTTP layer. When serialization succeeds, the body is already complete in memory before sending begins.
 
-Cách này tiêu tốn bộ nhớ tỷ lệ với kích thước output. Với báo cáo lớn, có thể ghi ra file tạm hoặc spool storage, xác nhận hoàn tất rồi mới stream file đó đến response. Dù vậy, lỗi mạng trong lúc gửi vẫn có thể khiến client nhận thiếu byte; client phải kiểm tra kết thúc response và parse đầy đủ document.
+This approach uses memory proportional to the output size. For large reports, you can write to a temporary file or spool storage, verify completion, and then stream that file to the response. Even so, a network error during transmission can still cause the client to receive fewer bytes; the client must check response completion and parse the full document.
 
-Không flush response trước khi quá trình tạo body hoàn tất nếu endpoint hứa trả một JSON document đơn. Flush có thể commit response sớm và khiến ứng dụng mất khả năng thay thế body khi gặp lỗi.
+Do not flush the response before body generation is complete if the endpoint promises a single JSON document. Flushing can commit the response prematurely and cost the application the ability to replace the body on error.
 
-## 8. Khi nào streaming trực tiếp là phù hợp?
+## 8. When Is Direct Streaming Appropriate?
 
-Streaming trực tiếp hữu ích khi output rất lớn và không thể giữ toàn bộ trong bộ nhớ. Tuy nhiên, nó thay đổi hợp đồng về khả năng phục hồi.
+Direct streaming is useful when output is very large and cannot fit entirely in memory. However, it changes the contract around recoverability.
 
-Nếu server gửi một JSON array rất lớn theo thời gian thực:
+If the server streams a huge JSON array in real time:
 
 ~~~json
 [
@@ -309,21 +309,21 @@ Nếu server gửi một JSON array rất lớn theo thời gian thực:
   {"id": 3}
 ~~~
 
-client có thể đã nhận một số phần tử trước khi server gặp lỗi. Phần array chưa có END_ARRAY, nên toàn bộ document chưa hoàn chỉnh.
+the client may already have received several elements before the server encounters an error. The array lacks END_ARRAY, so the whole document is incomplete.
 
-Có hai hướng thiết kế:
+There are two design directions:
 
-**Một document nguyên tử.** Chỉ công bố sau khi đã tạo xong toàn bộ nội dung, thường bằng file tạm, spool storage hoặc buffer. Phù hợp khi client chỉ chấp nhận toàn bộ báo cáo.
+**An atomic document.** Publish only after the entire content has been generated, typically via temporary file, spool storage, or buffer. Fits when the client accepts only the complete report.
 
-**Một stream bản ghi độc lập.** Giao thức cho phép consumer xử lý từng record đã hoàn tất và nhận biết stream có kết thúc bình thường hay không. Khi đó, record trước có thể được giữ lại dù record sau lỗi, nhưng giao thức phải quy định cách phát hiện kết thúc bất thường.
+**A stream of independent records.** The protocol lets the consumer process each completed record and detect whether the stream ended normally. Earlier records can then be retained even if a later record fails, provided the protocol specifies how to detect abnormal termination.
 
-Không nên dùng streaming trực tiếp rồi mô tả kết quả như một file JSON hoàn chỉnh nếu hệ thống không có cơ chế xác nhận stream kết thúc.
+Do not use direct streaming and describe the result as a complete JSON file if the system lacks a mechanism to verify stream completion.
 
-## 9. Công bố NDJSON theo từng bản ghi hoàn chỉnh
+## 9. Publishing NDJSON Record by Complete Record
 
-NDJSON (JSON Lines) cho phép mỗi dòng là một JSON document độc lập. Nó phù hợp với export lớn, log hoặc message stream khi consumer có thể xử lý từng record.
+NDJSON (JSON Lines) treats each line as an independent JSON document. It fits large exports, logs, or message streams where consumers can process individual records.
 
-Ví dụ:
+Example:
 
 ~~~text
 {"id":1,"event":"created"}
@@ -331,7 +331,7 @@ Ví dụ:
 {"id":3,"event":"deleted"}
 ~~~
 
-Mỗi record nên được serialize hoàn chỉnh trước khi đưa vào stream. Có thể dùng byte array làm buffer cho một record:
+Each record should be serialized completely before writing to the stream. You can use a byte array to buffer a single record:
 
 ~~~java
 byte[] record = mapper.writeValueAsBytes(event);
@@ -341,11 +341,11 @@ output.write('\n');
 output.flush();
 ~~~
 
-Việc serialize vào byte array trước giúp phát hiện lỗi mapping trước khi ghi record đó ra stream. Dấu newline được ghi sau JSON, đóng vai trò ranh giới record theo quy ước của ứng dụng.
+Serializing to a byte array beforehand catches mapping errors before writing that record to the stream. The newline written after the JSON acts as the record boundary per application convention.
 
-Tuy nhiên, ghi byte array và newline xuống socket không tạo ra một giao dịch mạng nguyên tử. Nếu kết nối đứt giữa chừng, consumer có thể nhận record thiếu byte hoặc thiếu delimiter. Consumer cần chỉ chấp nhận một dòng sau khi đã nhận đủ delimiter theo framing đã thống nhất và parse thành công.
+However, writing a byte array and newline to a socket does not create an atomic network transaction. If the connection drops midway, the consumer can receive a record missing bytes or missing its delimiter. The consumer must accept a line only after receiving the full delimiter according to agreed framing and parsing it successfully.
 
-Với yêu cầu toàn vẹn cao hơn, có thể dùng frame có độ dài và checksum:
+For stronger integrity requirements, use frames with length and checksum:
 
 ~~~text
 [length][JSON bytes][checksum]
@@ -353,25 +353,25 @@ Với yêu cầu toàn vẹn cao hơn, có thể dùng frame có độ dài và 
 ...
 ~~~
 
-Consumer đọc đủ số byte theo length, kiểm tra checksum rồi mới xử lý record. Cách này giúp phát hiện frame bị cắt hoặc hỏng rõ ràng hơn chỉ dựa vào newline.
+The consumer reads the exact byte count specified by length, verifies the checksum, and only then processes the record. This detects truncated or corrupted frames much more reliably than relying solely on newlines.
 
-Nếu giao thức cho phép stream bị kết thúc bất thường, cần có end marker, số record dự kiến hoặc manifest để phân biệt stream hoàn tất với stream dừng giữa chừng.
+If the protocol allows streams to end abnormally, include an end marker, expected record count, or manifest to distinguish a completed stream from one stopped mid-way.
 
-## 10. Xử lý lỗi trong khi serialize
+## 10. Handling Errors During Serialization
 
-Lỗi có thể xảy ra ở nhiều thời điểm:
+Errors can occur at many moments:
 
-- Trước khi bắt đầu ghi root.
-- Sau khi đã ghi một số field.
-- Trong custom serializer.
-- Khi đọc getter của object nguồn.
-- Khi ghi xuống file hoặc socket.
-- Khi flush buffer.
-- Khi close generator hoặc stream.
+- Before starting to write the root.
+- After writing some fields.
+- Inside a custom serializer.
+- While reading a getter on a source object.
+- When writing to a file or socket.
+- When flushing buffers.
+- When closing the generator or stream.
 
-Không nên bắt exception rồi tiếp tục publish phần output đã tạo dở.
+Do not catch an exception and continue publishing partially produced output.
 
-Ví dụ quy trình an toàn:
+Safe workflow example:
 
 ~~~java
 Path temporary = createTemporaryFile();
@@ -392,34 +392,34 @@ if (complete) {
 }
 ~~~
 
-Trong code thực tế, nên đặt việc publish và dọn file trong cùng một khối try/finally để tránh rò rỉ file tạm nếu move thất bại. Biến complete chỉ nên chuyển thành true sau khi mọi thao tác tạo và xác nhận hoàn tất đã thành công.
+In production code, place publication and file cleanup in the same try/finally block to avoid leaking temporary files if moving fails. The `complete` flag should become true only after all generation and completion checks succeed.
 
-Nếu close() ném exception, không publish. Đóng stream là một phần của quá trình ghi; lỗi khi flush/close có thể cho thấy byte chưa được chuyển xuống đích thành công.
+If close() throws an exception, do not publish. Closing the stream is part of the writing process; errors on flush/close can indicate bytes did not reach the destination successfully.
 
-Với HTTP, lỗi sau khi response đã commit không thể được khắc phục bằng cách ghi thêm một JSON error object vào cuối body. Client có thể nhìn thấy hai root value hoặc một document sai cú pháp. Hãy để kết nối kết thúc và client xử lý response không hoàn chỉnh theo giao thức; log lỗi bằng correlation id để điều tra.
+For HTTP, an error after the response has committed cannot be fixed by appending a JSON error object to the end of the body. The client would see two root values or a syntactically invalid document. Let the connection terminate and let the client handle the incomplete response per protocol; log the error with a correlation id for investigation.
 
-## 11. Không dùng AUTO_CLOSE_JSON_CONTENT như cơ chế hoàn thiện nghiệp vụ
+## 11. Do Not Use AUTO_CLOSE_JSON_CONTENT as a Business Completion Mechanism
 
-AUTO_CLOSE_JSON_CONTENT giúp generator đóng các cấu trúc JSON còn mở khi close. Nó có ích khi việc đóng cấu trúc là điều mong muốn, nhưng không biết ứng dụng đã ghi đủ dữ liệu nghiệp vụ hay chưa.
+AUTO_CLOSE_JSON_CONTENT helps the generator close still-open JSON structures upon close. It is useful when structural closing is desired, yet it has no idea whether the application wrote enough business data.
 
-Ví dụ một báo cáo cần 1000 bản ghi, nhưng lỗi xảy ra sau bản ghi thứ 400. Generator có thể đóng array và object để tạo một JSON document parse được với 400 bản ghi. Nếu ứng dụng công bố file đó, consumer không biết 600 bản ghi còn thiếu.
+For example, a report needs 1000 records, and an error occurs after record 400. The generator may close the array and object to produce a parseable JSON document with 400 records. If the application publishes that file, the consumer has no idea 600 records are missing.
 
-Vì vậy, hãy lưu thêm điều kiện hoàn tất ở tầng ứng dụng:
+Therefore, record additional completion conditions at the application layer:
 
-- Số bản ghi đã ghi bằng số bản ghi dự kiến.
-- Mọi bước truy vấn và chuyển đổi đã thành công.
-- Các field tổng hợp đã được tính.
-- Root đã được đóng tường minh.
-- Generator và stream đã flush/close thành công.
-- Bước publish đã hoàn thành.
+- Number of records written equals expected record count.
+- Every query and transformation step succeeded.
+- Aggregate fields have been computed.
+- Root was explicitly closed.
+- Generator and stream flushed and closed successfully.
+- Publication step completed.
 
-Nếu không biết trước số bản ghi, có thể dùng trạng thái hoàn tất hoặc manifest được ghi sau cùng. Một file JSON hợp lệ về cú pháp không thay thế metadata hoàn tất của quy trình.
+If the record count is not known in advance, use a completion status or a manifest written last. A syntactically valid JSON file does not replace workflow completion metadata.
 
-## 12. Kiểm tra root value và dữ liệu dư
+## 12. Checking the Root Value and Trailing Data
 
-Khi tạo một JSON document đơn, ứng dụng nên ghi đúng một root value. Nếu dùng JsonGenerator thủ công, hãy tổ chức code sao cho chỉ có một nhánh tạo root và nhánh đó kết thúc rõ ràng.
+When producing a single JSON document, the application should write exactly one root value. If using JsonGenerator manually, structure the code so there is only one branch creating the root and that branch closes clearly.
 
-Khi đọc lại hoặc consumer deserialize, có thể bật FAIL_ON_TRAILING_TOKENS:
+When reading back or deserializing on the consumer side, enable FAIL_ON_TRAILING_TOKENS:
 
 ~~~java
 ObjectReader reader = mapper.readerFor(Report.class)
@@ -428,22 +428,22 @@ ObjectReader reader = mapper.readerFor(Report.class)
 Report report = reader.readValue(inputStream);
 ~~~
 
-Feature này phát hiện token thứ hai sau root. Nó không phát hiện việc một root object có ít record hơn dự kiến nếu object vẫn hoàn chỉnh.
+This feature detects a second token after the root. It does not detect when a complete root object has fewer records than expected.
 
-Nếu định dạng là NDJSON hoặc root-value sequence, nhiều root value là chủ đích. Không áp dụng chính sách một root cho toàn bộ stream; hãy đọc theo từng frame hoặc từng record.
+If the format is NDJSON or a root-value sequence, multiple root values are intentional. Do not enforce a single-root policy across the whole stream; read frame by frame or record by record.
 
-## 13. Kiểm thử trường hợp ghi thành công và ghi dở
+## 13. Testing Complete Writes and Partial-Write Cases
 
-Một test nên kiểm tra:
+Tests should verify:
 
-- Output hoàn chỉnh parse được.
-- Output có đúng một root value.
-- Lỗi trong khi tạo không thay thế file đích.
-- File tạm được dọn khi publish thất bại.
-- Số record và metadata hoàn tất khớp với dữ liệu nguồn.
-- Consumer không coi record thiếu delimiter hoặc thiếu frame là hoàn chỉnh.
+- Complete output is parseable.
+- Output has exactly one root value.
+- Failures during generation do not replace the target file.
+- Temporary files are cleaned up when publication fails.
+- Record counts and completion metadata match source data.
+- Consumers do not treat records missing delimiters or frames as complete.
 
-Ví dụ kiểm tra generator tạo một document hoàn chỉnh:
+Example testing that a generator produces a complete document:
 
 ~~~java
 @Test
@@ -466,40 +466,39 @@ void writesACompleteJsonDocument() throws Exception {
 }
 ~~~
 
-Có thể kiểm tra không công bố file khi serializer thất bại bằng một serializer cố ý ném exception sau khi ghi một phần dữ liệu. Test cần xác nhận file đích cũ vẫn giữ nguyên và file tạm không còn sau khi phương thức kết thúc.
+You can test non-publication on serializer failure using a serializer that intentionally throws an exception after writing partial data. The test should verify that the old target file remains intact and no temporary file remains after the method exits.
 
-Đối với HTTP, integration test có thể kiểm tra status và body khi serialize thành công, cũng như phản hồi lỗi nếu tạo body thất bại trước khi response commit. Không nên giả định server có thể đổi status sau khi đã gửi một phần body.
+For HTTP, integration tests can check status and body when serialization succeeds, as well as error responses when body generation fails before response commit. Never assume the server can change status after sending part of the body.
 
-## 14. Chọn chiến lược công bố theo loại đầu ra
+## 14. Choosing a Publication Strategy by Output Type
 
-| Đầu ra | Chiến lược phù hợp |
+| Output | Appropriate strategy |
 |---|---|
-| File JSON đơn | Ghi file tạm, đóng thành công, rồi atomic move sang tên chính thức. |
-| HTTP response nhỏ/vừa | Serialize vào byte array trước, sau đó mới ghi response. |
-| HTTP response rất lớn | Spool vào file/object storage rồi stream sau khi hoàn tất, hoặc dùng giao thức streaming có trạng thái kết thúc rõ ràng. |
-| NDJSON | Serialize từng record vào buffer, ghi record và delimiter, consumer xác nhận frame hoàn chỉnh. |
-| Message queue | Gửi một message hoàn chỉnh; dùng broker acknowledgement sau khi publish thành công. |
-| Batch export | Ghi các file dữ liệu tạm, kiểm tra số lượng/checksum, rồi công bố manifest hoặc đổi tên batch. |
+| Single JSON file | Write temp file, close cleanly, then atomically move to official name. |
+| Small/medium HTTP response | Serialize to byte array first, then write response. |
+| Very large HTTP response | Spool to file/object storage and stream after completion, or use a streaming protocol with explicit end states. |
+| NDJSON | Serialize each record to a buffer, write record and delimiter, consumer validates complete frames. |
+| Message queue | Send one complete message; rely on broker acknowledgement after successful publish. |
+| Batch export | Write temporary data files, verify counts/checksums, then publish manifest or rename batch. |
 
-Không có một chiến lược phù hợp cho mọi đích. File và object storage có thể hỗ trợ staging/rename hoặc multipart completion; HTTP response có thể commit không thể đảo ngược; message queue có cơ chế acknowledgement riêng. Hãy thiết kế ranh giới hoàn tất theo khả năng thật của transport.
+No single strategy fits every destination. Files and object storage can support staging/renaming or multipart completion; HTTP responses can commit irreversibly; message queues have their own acknowledgement mechanisms. Design completion boundaries around the transport's real capabilities.
 
-## 15. Quy trình thực hành để tránh công bố JSON dở dang
+## 15. Practical Workflow to Avoid Publishing Incomplete JSON
 
-Khi triển khai một chức năng export hoặc streaming, hãy đi theo trình tự:
+When implementing an export or streaming feature, follow this sequence:
 
-1. Xác định output là một JSON document đơn hay một stream gồm nhiều record.
-2. Xác định ai có thể nhìn thấy dữ liệu trong lúc producer đang ghi.
-3. Chọn buffer, file tạm hoặc framing để giữ dữ liệu chưa hoàn tất ở trạng thái riêng.
-4. Ghi đầy đủ token và kết thúc root value tường minh.
-5. Flush và close; xem mọi lỗi ở các bước này là lỗi tạo tài liệu.
-6. Kiểm tra điều kiện nghiệp vụ như số record, field bắt buộc và checksum.
-7. Publish bằng thao tác phù hợp với đích: atomic move, ghi response sau khi buffer hoàn tất hoặc publish message.
-8. Nếu có lỗi, dọn dữ liệu tạm và giữ trạng thái chưa công bố.
-9. Ở consumer, parse đến hết document/frame và từ chối dữ liệu bị cắt hoặc không có dấu hiệu hoàn tất.
+1. Determine whether the output is a single JSON document or a multi-record stream.
+2. Identify who can observe the data while the producer is writing.
+3. Choose a buffer, temporary file, or framing to isolate unfinished data.
+4. Write all tokens and terminate the root value explicitly.
+5. Flush and close; treat any error in these steps as a document creation failure.
+6. Verify business conditions such as record count, required fields, and checksums.
+7. Publish with an operation suited to the destination: atomic move, buffered response write, or message publish.
+8. On error, clean up temporary data and keep the state unpublished.
+9. On the consumer side, parse through the end of the document/frame and reject truncated data or missing completion markers.
 
-## Kết luận
+## Conclusion
 
-Một JSON document chưa được công bố cho đến khi root value đã được kết thúc tường minh, dữ liệu đã flush/close thành công và các điều kiện hoàn tất của ứng dụng đã được xác nhận. writeEndObject() hoặc writeEndArray() đóng cấu trúc; flush() đẩy buffer; close() giải phóng tài nguyên và có thể tự đóng cấu trúc nếu AUTO_CLOSE_JSON_CONTENT được bật. Không thao tác nào trong số đó tự xác nhận dữ liệu nghiệp vụ đã đầy đủ.
+A JSON document must not be published until its root value has been explicitly terminated, data has flushed and closed successfully, and application-level completion conditions have been verified. writeEndObject() or writeEndArray() closes structures; flush() pushes buffers; close() releases resources and may auto-close structures if AUTO_CLOSE_JSON_CONTENT is enabled. None of those operations alone proves that business data is complete.
 
-Với file, hãy ghi staging rồi atomic move khi có hỗ trợ. Với HTTP, buffer hoặc spool trước khi commit response nếu cần một document nguyên tử. Với NDJSON hoặc message stream, định nghĩa delimiter/frame và tín hiệu kết thúc để consumer nhận diện record hoàn chỉnh. Khi có lỗi, không publish output dở dang và không dùng một JSON parse được như bằng chứng duy nhất rằng toàn bộ dữ liệu mong đợi đã được tạo.
-
+For files, write to staging and atomically move when supported. For HTTP, buffer or spool before committing the response if an atomic document is required. For NDJSON or message streams, define delimiters/frames and end signals so consumers recognize complete records. When errors occur, do not publish incomplete output and do not treat parseable JSON as the sole proof that all expected data was produced.

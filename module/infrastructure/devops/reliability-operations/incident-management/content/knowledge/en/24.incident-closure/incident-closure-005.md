@@ -1,401 +1,401 @@
-# Hoàn tất thông báo cho các nhóm và kênh liên quan
+# Completing Notifications Across Relevant Groups and Channels
 
-Một sự cố không kết thúc đối với các bên liên quan chỉ vì dashboard chuyển sang màu xanh hoặc Incident Commander (IC) chuyển ticket sang trạng thái `Resolved`. Khách hàng có thể vẫn nhìn thấy thông báo “dịch vụ đang gián đoạn”; Customer Support chưa biết phải hướng dẫn người dùng có giao dịch chưa rõ trạng thái thế nào; ca trực kế tiếp không biết feature flag nào còn OFF; lãnh đạo nhận một bản tóm tắt “đã sửa triệt để” trong khi bản sửa mới chỉ ở staging. **Thiếu thông báo hoặc thông báo mâu thuẫn có thể biến quá trình phục hồi kỹ thuật thành một sự cố trải nghiệm và điều phối mới.**
+An incident does not end for stakeholders merely because a dashboard turns green or the Incident Commander (IC) flips a ticket to `Resolved`. Customers may still see a "service disruption" banner; Customer Support may not know how to guide users whose transactions have unknown outcomes; the next on-call shift may not know which feature flag remains OFF; leadership may receive a summary claiming "permanently fixed" while the fix is only in staging. **Missing or contradictory notifications can turn technical recovery into a new experience and coordination incident.**
 
-**Hoàn tất thông báo cho các nhóm và kênh liên quan** là bước xác minh rằng thông tin kết thúc ứng cứu đã được **phê duyệt, phát hành đúng nơi, đúng nhóm, đúng trạng thái thực, có bằng chứng phân phối và có người tiếp nhận phần việc còn tồn**. Nó không có nghĩa mọi đối tượng đều phải nhận cùng một tin nhắn, hoặc tất cả vấn đề dài hạn đã được giải quyết; mục tiêu là **không ai phải ra quyết định dựa trên một trạng thái lỗi thời hoặc sai lệch**.
+**Completing notifications across relevant groups and channels** is the step of verifying that response-closing information has been **approved, published in the right places to the right audiences with the true state, backed by delivery evidence and accepted ownership for remaining items**. It does not mean every audience receives the exact same message, or that all long-term issues are solved; the goal is that **nobody makes decisions based on an outdated or misleading status**.
 
-Bài học thuộc chương **Đóng sự cố** của module `DEVOPS_INCIDENT_MANAGEMENT`. Năng lực truyền thông khi kết thúc sự cố gắn với phát hiện, phân cấp mức ảnh hưởng, tổ chức Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, chuẩn bị postmortem không đổ lỗi, cập nhật runbook và diễn tập ứng phó. Bài này tập trung vào bước **đóng vòng thông tin** sau khôi phục, thay vì lặp lại toàn bộ quy trình chẩn đoán hay chữa lỗi.
+This lesson belongs to the **Incident Closure** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module. Post-incident communication connects detection, impact severity classification, Incident Command, investigation and mitigation, recovery verification, blameless postmortem preparation, runbook updates, and response drills. This lesson focuses on **closing the communication loop** after recovery, rather than repeating the full diagnostic or repair workflow.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định đúng **đối tượng, thông điệp, kênh, người gửi/phê duyệt, mức độ bảo mật và bằng chứng hoàn tất** cho từng nhóm liên quan.
-2. Phân biệt các mốc **đã giảm thiểu, phục hồi luồng chính, khôi phục đầy đủ, đóng điều phối** và chưa có bản sửa lâu dài; diễn đạt đúng ở thông báo cuối.
-3. Xây dựng ma trận truyền thông giữa incident channel, status page, Customer Support, khách hàng chịu ảnh hưởng, on-call, Product/Business, leadership, vendor và các luồng chuyên biệt khi cần.
-4. Ghi timeline, phạm vi tác động, độ chắc chắn, phần chức năng còn suy giảm, rủi ro tồn dư và hành động khách hàng cần thực hiện mà không đưa thông tin nhạy cảm sai kênh.
-5. Xác minh **gửi thành công khác nhận được, đọc và hiểu khác xác nhận tiếp nhận trách nhiệm**, từ đó xử lý kênh thất bại hoặc thiếu người nhận.
-6. Sử dụng checklist, runbook và bằng chứng để chốt thông báo theo quyết định của IC, rồi duy trì khả năng cập nhật hoặc kích hoạt ứng cứu nếu lỗi tái phát.
+1. Identify the right **audience, message, channel, sender/approver, confidentiality level, and completion evidence** for each stakeholder group.
+2. Distinguish **mitigated, core recovered, fully restored, coordination closed**, and lacking a long-term fix; express them accurately in closing notices.
+3. Build a communication matrix spanning incident channels, status pages, Customer Support, affected customers, on-call, Product/Business, leadership, vendors, and specialized workflows when needed.
+4. State timelines, impact scope, certainty levels, degraded functionality, residual risks, and required customer actions without leaking sensitive info into the wrong channel.
+5. Verify that **sent differs from delivered, and read differs from acknowledged ownership**, handling failed channels or missing recipients.
+6. Use checklists, runbooks, and evidence to finalize notifications per the IC's decision, while maintaining the ability to amend or re-activate response if errors recur.
 
-## 1. “Thông báo cuối” không phải một nút đóng ticket
+## 1. "Closing Notification" Is Not a Single Ticket-Close Button
 
-Trong thực tế cần tách ba công việc:
+In practice, separate three activities:
 
-- **Xác minh trạng thái dịch vụ:** luồng nghiệp vụ quan trọng, dữ liệu và hệ thống phụ thuộc có đáp ứng tiêu chí phục hồi/đóng sự cố hay chưa?
-- **Quyết định điều phối:** IC hoặc vai trò được ủy quyền đã phê duyệt trạng thái thông báo nào, tại mốc nào, còn ngoại lệ gì?
-- **Hoàn tất phân phối thông tin:** đúng nhóm đã được cập nhật trên đúng kênh, bản cũ đã được chỉnh, trách nhiệm hậu sự cố đã chuyển giao chưa?
+- **Verify service state:** have critical business flows, data, and dependencies met recovery/closure criteria?
+- **Coordination decision:** which announcement state did the IC or authorized delegate approve, at what timestamp, with what exceptions?
+- **Complete information delivery:** have the right groups been updated on the right channels, outdated notices corrected, and post-incident duties handed off?
 
-Một thông báo “Resolved” trên status page có thể được phát **sau** khi hệ thống phục hồi; thời gian đăng status page **không** tự động là thời gian người dùng bắt đầu được phục vụ bình thường. Ngược lại, nếu status page chưa được cập nhật, không nên tự kéo dài mốc phục hồi kỹ thuật chỉ để số liệu trùng khớp. Cả hai mốc cần được ghi riêng.
+A "Resolved" notice on a status page may go out **after** the system recovers; status-page publish time is **not** automatically when users began receiving normal service. Conversely, if the status page has not been updated yet, do not stretch the technical recovery timestamp just to make numbers match. Both timestamps must be recorded separately.
 
-### Các trạng thái không được đánh đồng
+### States That Must Not Be Equated
 
-| Trạng thái | Bằng chứng cần có | Cách diễn đạt phù hợp | Điều không được suy ra |
+| Status | Required Evidence | Appropriate Wording | What Must Not Be Inferred |
 |---|---|---|---|
-| **Mitigated** — đã giảm thiểu | Một đường gây hại được chặn; tác động giảm, còn workaround | “Chúng tôi đã giảm ảnh hưởng và tiếp tục xác minh.” | Mọi chức năng đã phục hồi |
-| **Core recovered** — luồng chính phục hồi | Hành trình người dùng cốt lõi đạt ngưỡng trong cửa sổ phù hợp; dữ liệu an toàn | “Chức năng chính đã phục hồi; một số chức năng phụ vẫn hạn chế.” | Đã sửa triệt để nguyên nhân |
-| **Fully restored** — phục hồi đầy đủ | Những chức năng thuộc phạm vi công bố không còn suy giảm vượt cam kết | “Các chức năng được xác định đã hoạt động trở lại.” | Không còn bất kỳ công việc phòng ngừa dài hạn nào |
-| **Incident closed** — kết thúc ứng cứu chủ động | Closure gates được phê duyệt; residual risks và follow-up được giao | “Đội đã kết thúc giai đoạn ứng cứu; công việc cải tiến/đối soát tiếp tục theo owner.” | Không thể tái phát |
-| **Fix verified** — bản sửa được kiểm chứng | Thay đổi có hiệu lực trong phạm vi production và đạt tiêu chí kiểm chứng | “Bản sửa đã được xác minh đối với kịch bản và phạm vi đã kiểm tra.” | Bao phủ mọi biến thể lỗi, mọi tải tương lai |
+| **Mitigated** | One harm vector blocked; impact reduced, workaround active | "We have reduced impact and continue verifying." | All features have recovered |
+| **Core recovered** | Core user journeys meet thresholds over suitable window; data safe | "Core functionality has recovered; some secondary features remain limited." | Root cause is permanently fixed |
+| **Fully restored** | Features in announced scope no longer degrade beyond commitments | "The specified functions are operating again." | No long-term preventive work remains |
+| **Incident closed** | Closure gates approved; residual risks and follow-ups assigned | "Team concluded active response; improvement/reconciliation work continues under owners." | Cannot recur |
+| **Fix verified** | Change effective in production scope and passes verification criteria | "The fix has been verified for the tested scenarios and scope." | Covers every error variant or future load |
 
-Tên trạng thái và quyền công bố khác nhau giữa tổ chức; **ưu tiên định nghĩa trong incident policy**. Khi quy trình cho phép đóng với chức năng thứ yếu còn suy giảm, bản thông báo phải nói rõ **suy giảm ấy**. Không dùng nhãn `Resolved` của hệ thống quản trị để viết “mọi thứ đã bình thường” nếu điều đó chưa được chứng minh.
+Status names and publication authority differ across organizations; **prioritize definitions in your incident policy**. When process permits closing with secondary features still degraded, notices must explicitly state **that degradation**. Never use an admin tool's `Resolved` label to write "everything is back to normal" if unproven.
 
-## 2. Chốt một bộ sự thật được phép công bố
+## 2. Lock One Approved Set of Facts Before Publishing
 
-Trước khi gửi nhiều kênh, Communications Lead cùng IC và các owner liên quan cần có một **factsheet hoặc closure snapshot** để tránh mỗi người tự viết một phiên bản.
+Before messaging multiple channels, the Communications Lead along with the IC and relevant owners need one **factsheet or closure snapshot** to avoid each person writing a conflicting version.
 
-### Bộ dữ kiện tối thiểu
+### Minimum Fact Set
 
-| Thành phần | Câu hỏi xác minh | Bằng chứng điển hình |
+| Component | Verification Question | Typical Evidence |
 |---|---|---|
-| **Incident ID và tên dễ hiểu** | Đang nói về sự cố nào, dịch vụ nào? | Incident record, status-page incident ID |
-| **Trạng thái tại thời điểm công bố** | Core recovered, fully restored hay vẫn degraded? | Closure decision, SLI nghiệp vụ, dữ liệu |
-| **Khoảng thời gian tác động** | Onset ước tính/đã xác nhận, recovery, thời điểm công bố? | Timeline có timezone và confidence |
-| **Phạm vi người dùng/chức năng** | Region, cohort, hành trình nào bị ảnh hưởng? | Edge/client SLI, logs, business ledger, Support |
-| **Điều đã thực hiện** | Rollback/traffic shift/giảm tải, đã có hiệu lực hay mới phát lệnh? | Change audit, routing telemetry, guardrails |
-| **Phần còn suy giảm** | Feature flag, backlog, sự kiện xử lý chậm, kết nối còn tồn? | Mitigation inventory, queue age, owner |
-| **Dữ liệu và giao dịch chưa rõ** | Có giao dịch pending, đối soát, quyền lợi đang chờ không? | Payment/Data owner, ledger, reconciliation |
-| **Hành động khách hàng cần thực hiện** | Có cần làm gì? Có cần tránh retry? Kênh trợ giúp? | Domain owner/Support xác nhận |
-| **Điều chưa biết** | Có khoảng không đo được, phản ánh cần kiểm tra không? | Evidence/confidence register |
-| **Chủ sở hữu và lần cập nhật tiếp** | Ai tiếp nhận các residual? Còn thông báo theo lịch không? | Handoff, follow-up tracker, review date |
+| **Incident ID and plain name** | Which incident and which service are we discussing? | Incident record, status-page incident ID |
+| **Status at publication** | Core recovered, fully restored, or still degraded? | Closure decision, business SLIs, data |
+| **Impact time range** | Estimated/confirmed onset, recovery, publication time? | Timeline with timezone and confidence |
+| **User/feature scope** | Which regions, cohorts, journeys were affected? | Edge/client SLIs, logs, business ledger, Support |
+| **Actions taken** | Rollback/traffic shift/load shed—actually effective or just commanded? | Change audit, routing telemetry, guardrails |
+| **Remaining degradation** | Feature flags, backlog, delayed events, lingering connections? | Mitigation inventory, queue age, owner |
+| **Uncertain data and transactions** | Are there pending transactions, reconciliations, delayed entitlements? | Payment/Data owner, ledger, reconciliation |
+| **Required customer action** | Anything to do? Avoid retries? Support channels? | Confirmed by Domain owner/Support |
+| **Unknowns** | Any unmeasured gaps or reports under review? | Evidence/confidence register |
+| **Owners and next update** | Who owns residuals? Any scheduled updates? | Handoff, follow-up tracker, review date |
 
-**Factsheet không phải nguyên văn thông báo gửi cho tất cả đối tượng.** Nó chứa dữ kiện được xác minh và nhãn bảo mật; mỗi nhóm sẽ nhận một phiên bản phù hợp nhu cầu, quyền truy cập và mức độ chi tiết. Số liệu chưa chắc chắn phải được ghi là *ước tính* hoặc *đang xác minh*, không “làm tròn thành chắc chắn” cho dễ truyền đạt.
+**The factsheet is not verbatim text for every audience.** It holds verified facts and confidentiality tags; each group receives a version tailored to its needs, access rights, and detail level. Uncertain figures must be labeled *estimated* or *under verification*, never "rounded up to certainty" for easier reading.
 
-### Giữ mốc thời gian nhất quán
+### Keep Timestamps Consistent
 
-Một ví dụ về ba mốc khác nhau:
+An example of three distinct timestamps:
 
-- `09:24 UTC`: valid checkout completions bắt đầu đạt điều kiện phục hồi trong phạm vi đo.
-- `09:31 UTC`: IC chốt thông điệp “luồng chính đã phục hồi, báo cáo còn chậm”.
-- `09:35 UTC`: status page công bố bản cập nhật đã phê duyệt.
+- `09:24 UTC`: valid checkout completions begin meeting recovery criteria in measured scope.
+- `09:31 UTC`: IC locks the message "core flow recovered, reports still delayed".
+- `09:35 UTC`: status page publishes the approved update.
 
-Không được lấy `09:35` làm thời điểm dịch vụ phục hồi nếu metric chứng minh phục hồi từ `09:24`; cũng không được ghi thông báo đã gửi lúc `09:31` nếu lúc ấy mới được duyệt. Bản chốt nên lưu **event time, approval time và publish time** riêng, kèm múi giờ.
+Never use `09:35` as service recovery time if metrics prove recovery from `09:24`; nor log the notice as sent at `09:31` if it was only approved then. The finalized record should keep **event time, approval time, and publish time** separate, with timezones.
 
-### Nguyên tắc phát ngôn theo độ chắc chắn
+### Wording Rules by Confidence Level
 
-- **Đã xác minh:** “Checkout đã đạt tiêu chí phục hồi trong cửa sổ đã quan sát.”
-- **Ước tính có cơ sở:** “Sự cố bắt đầu khoảng 09:02–09:04 UTC theo dữ liệu giám sát hiện có.”
-- **Đang điều tra:** “Chúng tôi vẫn đang đối soát một nhóm kết quả thanh toán đến muộn.”
-- **Chưa thể kết luận:** “Chúng tôi chưa có bằng chứng đủ để xác định ảnh hưởng đối với các kết nối không tới edge.”
-- **Không nên nói:** “Không có dữ liệu nào bị ảnh hưởng” khi nguồn đối soát chưa bao phủ toàn bộ giao dịch.
+- **Verified:** "Checkout has met recovery criteria over the observed window."
+- **Supported estimate:** "The incident began around 09:02–09:04 UTC based on available monitoring data."
+- **Investigating:** "We are still reconciling a subset of late-arriving payment outcomes."
+- **Inconclusive:** "We do not yet have sufficient evidence to determine impact on connections that did not reach the edge."
+- **Never say:** "No data was affected" when reconciliation sources do not cover all transactions.
 
-## 3. Ma trận nhóm liên quan và kênh cần hoàn tất
+## 3. Stakeholder and Channel Completion Matrix
 
-Đối tượng của một incident không chỉ là người dùng cuối. Hãy lập **communication matrix** dựa trên blast radius và policy.
+An incident's audience is not just end users. Build a **communication matrix** grounded in blast radius and policy.
 
-| Nhóm liên quan | Mục tiêu nhận thông tin | Kênh thường dùng | Owner/phê duyệt | Bằng chứng hoàn tất |
+| Stakeholder Group | Information Goal | Typical Channels | Owner/Approver | Completion Evidence |
 |---|---|---|---|---|
-| **Incident Command và đội ứng trực** | Đồng bộ quyết định closure, rủi ro còn tồn, điểm escalation | Incident channel, incident record | IC, scribe | Quyết định có timestamp, snapshot và link |
-| **Ca trực kế tiếp / service owners** | Tiếp nhận các chế độ tạm, cảnh báo, runbook và nhiệm vụ còn mở | On-call handoff, pager notes, issue tracker | Technical Lead/Operations | Handoff acknowledgement và ticket owner |
-| **Customer Support / CS** | Có câu trả lời đúng và phương án hỗ trợ từng loại case | Support knowledge base, internal bulletin, ticket queue | Support Lead + Comms | Bản cập nhật được nhận, macro/FAQ đã cập nhật |
-| **Người dùng/khách hàng nói chung** | Biết chức năng hiện tại, phần còn hạn chế, cách nhận hỗ trợ | Status page, app notice, email theo chính sách | Communications Lead | Entry được publish/kiểm tra hiển thị |
-| **Khách hàng chịu ảnh hưởng cụ thể** | Nhận thông tin về hành trình hoặc nghĩa vụ thực sự bị ảnh hưởng | Targeted email, in-app, account manager hoặc support case | Customer Success/Comms, domain owner | Cohort/coverage được đối soát, gửi có trace |
-| **Product/Business/Leadership** | Hiểu tác động, thời điểm phục hồi, rủi ro, việc cần phê duyệt | Internal summary, business channel, review note | IC/Comms/Product | Thông điệp được gửi tới nhóm cần quyết định |
-| **Data/Payment/Security/Compliance** | Xác nhận bất biến, rủi ro dữ liệu, nghĩa vụ thông báo và ngoại lệ | Kênh hạn chế quyền, case chuyên biệt | Owner chuyên môn | Phê duyệt/ack hoặc record theo quy trình |
-| **Vendor/đối tác tích hợp** | Hủy/giảm escalation, xử lý callback, quota hoặc dependency còn lỗi | Support case, partner portal, bridge | Vendor liaison/Technical Owner | Case state hoặc phản hồi được ghi |
-| **Đội phụ thuộc cùng hệ thống** | Biết API, quota, routing và chế độ phục vụ mới | Team channel, change record, shared runbook | Service Owner | Owner xác nhận trạng thái mới |
-| **Postmortem/follow-up owners** | Có timeline, evidence và nhiệm vụ sau sự cố | Issue tracker, review invitation | IC/scribe, facilitator | Owner acknowledged, lịch/tiêu chí ghi rõ |
+| **Incident Command and responders** | Align closure decision, residual risks, escalation points | Incident channel, incident record | IC, scribe | Timestamped decision, snapshot, and links |
+| **Next shift / service owners** | Hand over temporary modes, alerts, runbooks, open tasks | On-call handoff, pager notes, issue tracker | Technical Lead/Operations | Handoff acknowledgment and ticket owners |
+| **Customer Support / CS** | Accurate answers and handling guidance per case type | Support knowledge base, internal bulletin, ticket queue | Support Lead + Comms | Bulletin received, macros/FAQs updated |
+| **General users/customers** | Current feature state, remaining limits, where to get help | Status page, in-app notice, policy-driven email | Communications Lead | Entry published/visibility verified |
+| **Specifically affected customers** | Updates on actually impacted journeys or obligations | Targeted email, in-app, account manager, or support case | Customer Success/Comms, domain owner | Cohort/coverage reconciled, traceable delivery |
+| **Product/Business/Leadership** | Understand impact, recovery time, risks, items needing approval | Internal summary, business channel, review note | IC/Comms/Product | Message delivered to decision-making groups |
+| **Data/Payment/Security/Compliance** | Confirm invariants, data risks, notification duties, exceptions | Access-restricted channels, specialized cases | Domain owner | Sign-off/ack or record per workflow |
+| **Vendors/integration partners** | Close/downgrade escalation, handle callbacks, quotas, or lingering dependency bugs | Support case, partner portal, bridge | Vendor liaison/Technical Owner | Case state or reply logged |
+| **Co-dependent teams** | Know updated APIs, quotas, routing, and service modes | Team channel, change record, shared runbook | Service Owner | Owner confirms new status |
+| **Postmortem/follow-up owners** | Receive timeline, evidence, and post-incident duties | Issue tracker, review invitation | IC/scribe, facilitator | Owner acknowledged, schedule/criteria recorded |
 
-Không phải mọi sự cố cần thông báo tới từng hàng. **Ma trận phải được điều chỉnh theo mức SEV, phạm vi và chính sách thông báo**. Ví dụ lỗi nội bộ không tác động khách hàng có thể không cần status page công khai; một sự cố dữ liệu cá nhân có thể cần luồng chuyên biệt chứ không công bố chi tiết kỹ thuật ra kênh rộng.
+Not every incident needs notices to every row. **Tailor the matrix to SEV level, scope, and notification policies.** For example, an internal-only bug with zero customer impact may skip a public status page; a personal-data event may require a specialized workflow rather than broadcasting technical details widely.
 
-### Ba nguyên tắc lựa chọn người nhận
+### Three Principles for Choosing Recipients
 
-1. **Bị tác động:** ai đã chịu ảnh hưởng hoặc có thể cần hành động?
-2. **Có trách nhiệm:** ai phải vận hành, theo dõi, hỗ trợ, phê duyệt hoặc xử lý phần còn lại?
-3. **Có quyền biết:** mức nhạy cảm và mục đích công việc cho phép chia sẻ đến đâu?
+1. **Impacted:** who suffered impact or may need to act?
+2. **Accountable:** who must operate, monitor, support, approve, or resolve remaining items?
+3. **Authorized to know:** how far do sensitivity and business need permit sharing?
 
-Không dùng danh sách “gửi cho tất cả mọi người” để thay phân tích phạm vi: điều này có thể phát tán thông tin nhạy cảm, gây quá tải thông báo và khiến nhóm cần hành động bỏ sót tin thật sự quan trọng.
+Do not use an "email everyone" list as a substitute for scope analysis: it can leak sensitive details, cause notification fatigue, and bury urgent items for teams that actually need to act.
 
-## 4. Các kênh có chức năng khác nhau
+## 4. Different Channels Serve Different Functions
 
-### 4.1. Incident channel: bằng chứng điều phối
+### 4.1. Incident Channel: Coordination Evidence
 
-Kênh ứng cứu nội bộ cần chứa:
+The internal response channel should contain:
 
-- Quyết định IC, thời điểm và mức trạng thái đã phê duyệt.
-- Link closure snapshot, user SLI, dữ liệu đã đối soát và điểm còn chưa rõ.
-- Danh sách mitigation còn active, owner, guardrail và điều kiện dừng/gỡ.
-- Những kênh đã cập nhật, những kênh còn chờ, người phụ trách và hạn.
-- Link postmortem/follow-up tracker, on-call handoff và quy tắc tái kích hoạt incident.
+- IC decision, timestamp, and approved status level.
+- Links to closure snapshot, user SLIs, reconciled data, and remaining unknowns.
+- Active mitigation list, owners, guardrails, and stop/removal preconditions.
+- Channels updated, channels pending, responsible owners, and deadlines.
+- Links to postmortem/follow-up tracker, on-call handoff, and incident reactivation rules.
 
-Không chỉ viết `Incident closed` rồi để mọi người tự tìm số liệu trong hàng trăm tin nhắn cũ. Tuy nhiên, cũng không nhúng transaction IDs hoặc bí mật vận hành vào kênh nhiều người không cần biết.
+Do not just type `Incident closed` and leave people hunting through hundreds of old messages for numbers. Equally, do not paste transaction IDs or operational secrets into channels populated by people without need-to-know.
 
-### 4.2. Status page: trạng thái dịch vụ cho đối tượng đăng ký
+### 4.2. Status Page: Service State for Subscribers
 
-Status page thường cần ngắn, có phạm vi, không đổ lỗi và phản ánh đúng khả năng sử dụng. Một update tốt cho biết:
+Status pages should usually be concise, scoped, blameless, and accurately reflect usability. A good update states:
 
-1. Thành phần hoặc hành trình bị ảnh hưởng.
-2. Trạng thái đã xác minh và thời điểm cập nhật.
-3. Có còn suy giảm, pending hoặc bước khôi phục nào không.
-4. Người dùng có cần hành động gì hay không.
-5. Kênh hỗ trợ hoặc nơi theo dõi các cập nhật tiếp theo.
+1. Affected components or journeys.
+2. Verified state and update timestamp.
+3. Whether degradation, pending work, or recovery steps remain.
+4. Whether users need to take any action.
+5. Support channel or where to watch subsequent updates.
 
-**Đừng xóa quá khứ bằng cách chỉ sửa trạng thái hiện tại.** Lịch sử incident cần phản ánh từng mốc theo chức năng của nền tảng. Nếu status page có subscription hoặc webhook, việc thay đổi trạng thái có thể gửi hàng loạt thông báo; xem lại nội dung và quyền phát hành trước khi bấm publish.
+**Do not erase history by merely editing the current status.** Incident history should reflect each milestone per platform capability. If the status page triggers subscriptions or webhooks, status changes may send bulk notifications; review wording and publish permissions before hitting publish.
 
-### 4.3. Customer Support: khả năng giải quyết câu hỏi cụ thể
+### 4.3. Customer Support: Capability to Resolve Concrete Questions
 
-CS cần nhiều hơn “dịch vụ đã tốt”:
+CS needs more than "service is good now":
 
-- Cách nhận diện trường hợp thuộc incident và nhóm không thuộc incident.
-- Các lỗi hoặc hành trình đã phục hồi, phần còn suy giảm.
-- Hướng dẫn **không retry giao dịch thanh toán chưa rõ** trước khi tra cứu trạng thái.
-- Cách tra cứu và escalation tới Payment/Data owner khi có ngoại lệ.
-- Cách xử lý báo cáo/điểm thưởng chậm, hạn và cách diễn đạt chưa có ETA.
-- Nơi xem factsheet mới nhất và cách báo case mới cho đội kỹ thuật.
+- How to distinguish incident-related cases from unrelated ones.
+- Which errors or journeys recovered vs. remain degraded.
+- Guidance **not to retry uncertain payment transactions** before checking status.
+- How to look up status and escalate exceptions to Payment/Data owners.
+- How to handle delayed reports/loyalty points, deadlines, and wording without an ETA.
+- Where to read the latest factsheet and report newly surfaced cases to engineering.
 
-Một **support macro** cũ nói “hãy thử lại ngay” có thể gây thu tiền trùng, dù trang trạng thái công khai đã được cập nhật chính xác. Vì vậy, khi có hậu quả dữ liệu hoặc retry, việc cập nhật công cụ hỗ trợ là một **điều kiện an toàn**, không chỉ vấn đề thẩm mỹ.
+An outdated **support macro** saying "please try again immediately" can cause duplicate charges even after the public status page is updated accurately. Therefore, when data or retry consequences exist, updating support tooling is a **safety condition**, not mere polish.
 
-### 4.4. Handoff cho on-call và đội kỹ thuật
+### 4.4. Handoff to On-Call and Engineering Teams
 
-Ca trực tiếp theo phải biết hệ thống đang **khác baseline** ở đâu:
+The next shift must know where the system **differs from baseline**:
 
-- Các flag còn OFF, traffic shift, rollback release, rate/concurrency limit, paused workers.
-- Các lỗi/rủi ro được giữ bằng workaround và điều kiện không được gỡ vội.
-- Data reconciliation còn mở, queue oldest age, retention/TTL, DR readiness.
-- Alert đang bị silence, chỉ số cần watch và thời hạn hết hiệu lực của cơ chế bảo vệ.
-- DRI, người dự phòng, đường escalation, bản sửa đang ở trạng thái nào.
+- Flags still OFF, traffic shifts, rolled-back releases, rate/concurrency limits, paused workers.
+- Bugs/risks held back by workarounds and preconditions against hasty removal.
+- Open data reconciliations, queue oldest age, retention/TTL, DR readiness.
+- Silenced alerts, watch metrics, and expiration deadlines of protective measures.
+- DRIs, deputies, escalation paths, and current fix statuses.
 
-Handoff phải được người nhận **acknowledge** nếu quy trình yêu cầu; một tin nhắn đã gửi vào kênh không chứng minh người trực đã tiếp nhận.
+Handoffs must be **acknowledged** by recipients where process requires; posting a message in a channel does not prove the on-call engineer absorbed it.
 
-### 4.5. Vendor và đối tác
+### 4.5. Vendors and Partners
 
-Nếu trước đó đã mở case hoặc bridge với vendor, khi dịch vụ nội bộ phục hồi cần cập nhật **tác động còn lại và trạng thái case**. Có trường hợp vendor vẫn phải cung cấp bằng chứng transaction/replication/quota để xử lý hậu quả; lúc đó **không đóng case chỉ vì app của mình đang xanh**.
+If a vendor case or bridge was opened earlier, update **remaining impact and case status** when internal service recovers. Sometimes the vendor still owes transaction/replication/quota evidence to settle after-effects; in that case **do not close the ticket just because your app is green**.
 
-Cần phân biệt:
+Distinguish three milestones:
 
-- **Ứng dụng của mình đã phục hồi.**
-- **Vendor xác nhận phần dịch vụ của họ đã phục hồi.**
-- **Các giao dịch/callback phụ thuộc vendor đã được đối soát.**
+- **Your application recovered.**
+- **Vendor confirms their side recovered.**
+- **Vendor-dependent transactions/callbacks reconciled.**
 
-Ba điều này có thể xảy ra ở những thời điểm khác nhau.
+These three can happen at completely different times.
 
-## 5. Vòng đời thông báo từ phê duyệt đến hoàn tất
+## 5. Notification Lifecycle from Approval to Completion
 
 ```mermaid
 flowchart TD
-    A["Technical/Data owners cung cấp bằng chứng phục hồi"] --> B["IC xác nhận trạng thái được phép công bố"]
-    B --> C["Communications Lead chốt factsheet + phạm vi đối tượng"]
-    C --> D["Soạn các phiên bản theo kênh và quyền truy cập"]
-    D --> E{"Thông điệp có mâu thuẫn hoặc vượt bằng chứng?"}
-    E -->|Có| F["Sửa/đối chiếu owner và duyệt lại"]
+    A["Technical/Data owners provide recovery evidence"] --> B["IC confirms publishable status"]
+    B --> C["Communications Lead locks factsheet + audience scope"]
+    C --> D["Draft versions per channel and access level"]
+    D --> E{"Messages conflict or overclaim evidence?"}
+    E -->|Yes| F["Revise/reconcile with owners and re-review"]
     F --> D
-    E -->|Không| G["Phê duyệt theo policy"]
-    G --> H["Publish theo thứ tự và cập nhật status"]
-    H --> I["Kiểm tra hiển thị, delivery và coverage"]
-    I --> J{"Kênh cần nhận/ack còn thiếu?"}
-    J -->|Có| K["Retry kênh an toàn hoặc dùng đường thay thế"]
+    E -->|No| G["Approve per policy"]
+    G --> H["Publish in order and update status"]
+    H --> I["Verify visibility, delivery, and coverage"]
+    I --> J{"Required channel receipt/ack missing?"}
+    J -->|Yes| K["Retry channel safely or use alternate path"]
     K --> I
-    J -->|Không| L["Lưu audit, time, owner và link evidence"]
-    L --> M["IC xem communication gate để quyết định closure"]
-    M --> N["Theo dõi phản hồi, sửa sai và cập nhật khi có dữ kiện muộn"]
+    J -->|No| L["Log audit, timestamps, owners, and evidence links"]
+    L --> M["IC reviews communication gate for closure decision"]
+    M --> N["Watch feedback, issue corrections, and update on late facts"]
 ```
 
-### Bước 1 — Xác nhận có đủ bằng chứng để nói đến mức nào
+### Step 1 — Confirm What Level of Claims the Evidence Supports
 
-Technical Lead xác minh SLI người dùng, độ trễ, lỗi, phụ thuộc và thời gian quan sát. Data/Domain Owner xác minh bất biến dữ liệu và giao dịch chưa rõ. Incident Commander quyết định trạng thái có thể dùng: đang giám sát, luồng chính đã phục hồi hay khôi phục đầy đủ. **Không để Communications Lead tự suy root cause hoặc tự nâng trạng thái** khi phần kỹ thuật còn thiếu bằng chứng.
+The Technical Lead verifies user SLIs, latency, errors, dependencies, and observation duration. The Data/Domain Owner verifies data invariants and unknown transactions. The Incident Commander decides the usable status: monitoring, core recovered, or fully restored. **Never let the Communications Lead guess root cause or promote status** when engineering lacks evidence.
 
-Nếu hiện chưa đủ điều kiện công bố `Resolved`, có thể gửi **update trung thực**: “tác động đã giảm, đang xác minh; chức năng X còn suy giảm”, rồi tiếp tục kiểm tra. Yêu cầu phải “gửi thông báo cuối ngay” không vượt qua điều kiện an toàn.
+If criteria for `Resolved` are not yet met, send an **honest update**: "impact reduced, verifying recovery; feature X remains degraded", and continue checking. Pressure to "send the final notice now" never overrides safety criteria.
 
-### Bước 2 — Xác định audience dựa trên phạm vi và nghĩa vụ
+### Step 2 — Identify Audience Based on Scope and Obligations
 
-Chọn các nhóm đã bị ảnh hưởng và nhóm cần thực hiện bước tiếp. Với khách hàng chịu ảnh hưởng theo tenant, cần nguồn cohort đáng tin; nếu danh sách chưa đầy đủ, ghi độ bao phủ và có kế hoạch xử lý phản ánh đến muộn. Các nghĩa vụ thông báo bảo mật/pháp lý/điều khoản hợp đồng phải đi theo **quy trình và thẩm quyền chuyên biệt**; không dùng bản mẫu public chung thay thế.
+Select impacted groups and groups needing next steps. For tenant-specific impacts, rely on trusted cohort sources; if the list is incomplete, note coverage and plan for late-arriving reports. Security/legal/contractual notifications must follow **dedicated workflows and authorities**; never substitute a generic public template.
 
-### Bước 3 — Soạn từ cùng factsheet
+### Step 3 — Draft from the Same Factsheet
 
-Thông điệp gửi khách hàng có thể bỏ chi tiết deployment digest hoặc tên database; thông điệp on-call cần những thông tin này. Nhưng các **khẳng định cốt lõi** phải nhất quán: chức năng nào hoạt động, chức năng nào còn chậm, khi nào người dùng được phục vụ và còn hành động cần làm không.
+Customer messages can drop deployment digests or database names; on-call handoffs need those details. Yet **core claims** must align: which features work, which are slow, when users were served, and whether action is needed.
 
-### Bước 4 — Phê duyệt đúng vai trò
+### Step 4 — Approve by Proper Role
 
-Theo mức SEV và quy trình tổ chức:
+Depending on SEV level and organizational process:
 
-- IC xác nhận trạng thái incident và phạm vi.
-- Communications Lead chịu trách nhiệm chất lượng ngôn ngữ, trình tự, kênh gửi.
-- Product/Support xác nhận hướng dẫn và thuật ngữ người dùng.
-- Payment/Data/Security/Legal kiểm tra nội dung cần chuyên môn hoặc nghĩa vụ thông báo.
+- IC confirms incident state and scope.
+- Communications Lead owns language quality, sequence, and publishing channels.
+- Product/Support validates user instructions and terminology.
+- Payment/Data/Security/Legal reviews specialist content or notification obligations.
 
-Không phải mọi bài đăng status page cần một chuỗi phê duyệt dài; nhưng **rủi ro tài chính, dữ liệu cá nhân và sự kiện an ninh** phải theo chính sách riêng. Nếu chưa rõ thẩm quyền, escalations thay vì tự điền “approved”.
+Not every status page post needs a long approval chain; however, **financial risks, personal data, and security events** must follow dedicated policy. If authority is unclear, escalate rather than self-marking "approved".
 
-### Bước 5 — Gửi và kiểm chứng phân phối
+### Step 5 — Send and Verify Delivery
 
-Kiểm tra trên **kênh đích thực tế**:
+Check on the **actual target channels**:
 
-- Status page đã publish, trạng thái và mô tả hiển thị đúng?
-- Email/in-app message đã được hệ thống gửi tới cohort đúng? Có lỗi bounce/suppressions?
-- Support macro/FAQ hiện là phiên bản mới và người trực hỗ trợ biết thay đổi?
-- Internal channel/leadership đã nhận summary đúng time range và người chịu trách nhiệm?
-- On-call handoff có acknowledgment và link tracker/runbook?
-- Vendor case còn mở cần follow-up hay có thể đóng sau đối soát?
+- Is the status page published with accurate component state and text?
+- Did emails/in-app messages dispatch to the right cohort? Any bounces/suppressions?
+- Are Support macros/FAQs on the new version and are support agents aware?
+- Did internal channels/leadership receive the summary with accurate time range and owners?
+- Does on-call handoff have acknowledgment and tracker/runbook links?
+- Does the vendor case stay open for follow-up or can it close post-reconciliation?
 
-Lưu bằng chứng thích hợp: message ID, published URL, time, recipient cohort, delivery report, ticket audit hoặc acknowledgement. **Không lưu danh sách email/transaction của khách hàng trong incident chat công khai.**
+Save appropriate evidence: message IDs, published URLs, timestamps, recipient cohorts, delivery reports, ticket audits, or acknowledgments. **Never paste customer email lists or transaction IDs into open incident chat.**
 
-### Bước 6 — Đánh dấu hoàn tất và tiếp tục theo dõi ngoại lệ
+### Step 6 — Mark Complete and Continue Monitoring Exceptions
 
-Một kênh có thể báo `Sent` nhưng chưa hiển thị vì cache hoặc bị hệ thống mail chặn. Nếu lỗi phân phối ảnh hưởng một nhóm có nghĩa vụ phải nhận thông báo, cần có **đường gửi lại an toàn** và người theo dõi, thay vì đánh dấu PASS cho đẹp. Nếu chỉ một số phản hồi đến muộn sau closure, ghi amendment/update theo chính sách; nếu lỗi dịch vụ hoặc nguy cơ dữ liệu đang tiếp diễn, kích hoạt ứng cứu lại.
+A channel may report `Sent` yet fail to render due to caching or mail blocks. If a delivery failure affects a group owed a mandatory notice, ensure a **safe resend path** and an owner tracking it, rather than marking PASS for appearances. If late reports arrive post-closure, issue amendments/updates per policy; if service errors or data risks continue, reactivate response.
 
-## 6. “Sent”, “Delivered”, “Read” và “Acknowledged” khác nhau
+## 6. "Sent", "Delivered", "Read", and "Acknowledged" Are Different
 
-Đây là một trong những nguồn hiểu nhầm lớn khi xác minh communication gate.
+This is one of the biggest sources of misunderstanding when verifying the communication gate.
 
-| Trạng thái | Điều nó thực sự chứng minh | Chưa chứng minh |
+| Status | What It Actually Proves | What It Does Not Prove |
 |---|---|---|
-| **Drafted** | Có bản thảo | Nội dung đã được phê duyệt |
-| **Approved** | Người có thẩm quyền cho phép phát hành bản cụ thể | Tin đã tới người nhận |
-| **Sent/submitted** | Hệ thống gửi chấp nhận yêu cầu | Kênh đã phân phối hoặc người dùng thấy |
-| **Published/visible** | Tin hiện trên trang/kênh theo kiểm tra | Người chịu ảnh hưởng đã truy cập hoặc đọc |
-| **Delivered** | Provider/kênh xác nhận phát tới đích theo nghĩa của họ | Người thật đã đọc/hiểu |
-| **Read/opened** | Có tín hiệu người nhận mở tin, nếu kênh hỗ trợ | Người nhận hiểu hoặc đồng ý; telemetry có thể không tin cậy |
-| **Acknowledged** | Người nhận xác nhận nội dung/trách nhiệm khi yêu cầu | Việc follow-up đã hoàn tất |
-| **Action completed** | Một hướng dẫn hoặc nghĩa vụ đã được thực hiện và nghiệm thu | Không còn rủi ro nào ngoài phạm vi kiểm chứng |
+| **Drafted** | A draft exists | Content is approved |
+| **Approved** | Authorized person permitted a specific version | Message reached recipients |
+| **Sent/submitted** | Sending system accepted the request | Channel distributed it or users saw it |
+| **Published/visible** | Message renders on page/channel upon inspection | Affected users visited or read it |
+| **Delivered** | Provider/channel confirmed destination delivery per their definition | Real human read/understood it |
+| **Read/opened** | Telemetry shows open signal, if supported | Recipient understood or agreed; telemetry can be unreliable |
+| **Acknowledged** | Recipient confirmed content/ownership where required | Follow-up work is completed |
+| **Action completed** | Instruction or obligation executed and passed acceptance | Zero remaining risk outside verified scope |
 
-Với **thông báo một chiều tới công chúng**, không thể buộc từng người dùng xác nhận đã đọc. Mục tiêu thường là publish đúng kênh theo chính sách, kiểm tra khả năng tiếp cận và xử lý lỗi phân phối có ý nghĩa. Với **bàn giao nhiệm vụ** hoặc **hướng dẫn quan trọng cho nhóm chuyên môn**, acknowledgment có thể là điều kiện bắt buộc. **Đừng tự đặt mọi khách hàng phải bấm “đã đọc” để được đóng incident**.
+For **one-way public broadcasts**, you cannot force every user to confirm they read it. The goal is typically publishing on the right policy-mandated channels, verifying visibility, and handling meaningful delivery failures. For **task handoffs** or **critical guidance to specialist groups**, acknowledgment may be mandatory. **Do not invent a rule requiring every customer to click "read" before closing an incident.**
 
-### Một ma trận trạng thái thực hành
+### Practical Status Matrix
 
-| Kênh | Required? | Minimum completion evidence | Nếu chưa đạt |
+| Channel | Required? | Minimum Completion Evidence | If Unmet |
 |---|---|---|---|
-| Incident record | Có trong mọi incident có hồ sơ | IC decision và timestamp, link evidence | Không chốt communication gate |
-| Public status page | Tùy phạm vi/policy | Entry published đúng component, history còn nguyên | Communications Lead sửa/publish khi được duyệt |
-| Targeted customers | Khi có nghĩa vụ/nhóm cần hành động | Cohort được xác minh, gửi thành công theo chính sách, lỗi phân phối được xử lý | Retry hoặc dùng kênh được phép khác |
-| Customer Support | Khi có thể nhận case sau incident | Macro/FAQ và hướng dẫn escalation đã cập nhật | Support Lead nhận và xác minh phiên bản |
-| On-call handoff | Khi còn workaround/rủi ro | Người nhận acknowledge, alert/runbook/ticket hoạt động | Chưa giải tán trách nhiệm giám sát |
-| Vendor case | Khi có case mở hoặc dữ liệu đang chờ | Cập nhật case và next action/owner | Giữ case với internal DRI theo dõi |
-| Leadership/Business | Theo mức SEV/policy | Summary có nguồn và residual rõ, đã gửi nhóm cần quyết định | Gửi bổ sung, không suy đoán thay quyết định |
+| Incident record | Yes in all documented incidents | IC decision, timestamp, and evidence links | Do not pass communication gate |
+| Public status page | Per scope/policy | Entry published on right component, history intact | Communications Lead fixes/publishes once approved |
+| Targeted customers | When obligation/action-needing cohort exists | Cohort verified, sent per policy, delivery errors handled | Retry or use permitted alternate channel |
+| Customer Support | When post-incident cases are expected | Macro/FAQ and escalation guidance updated | Support Lead receives and verifies version |
+| On-call handoff | When workarounds/risks remain | Recipient acknowledges; alerts/runbooks/tickets active | Do not disband monitoring accountability |
+| Vendor case | When case open or data pending | Case updated with next action/owner | Keep case open with internal DRI tracking |
+| Leadership/Business | Per SEV/policy | Sourced summary with clear residuals sent to decision-makers | Send supplement; do not guess decisions |
 
-## 7. Mức độ chi tiết và bảo mật theo đối tượng
+## 7. Detail Level and Confidentiality by Audience
 
-Thông điệp đúng về kỹ thuật nhưng **sai phạm vi chia sẻ** vẫn có thể gây hại.
+A technically accurate message shared in the **wrong scope** can still cause harm.
 
-### 7.1. Phân loại nội dung
+### 7.1. Content Classification
 
-| Loại thông tin | Kênh thích hợp | Điều cần tránh |
+| Information Type | Appropriate Channel | What to Avoid |
 |---|---|---|
-| Trạng thái phục vụ, tính năng bị ảnh hưởng, hành động người dùng | Status page/Support/public tùy policy | Từ ngữ gây hiểu nhầm như “fully normal” khi còn suy giảm |
-| Thông số nội bộ, topology, config revision, dashboard riêng | Incident channel/On-call/Engineering có phân quyền | Đăng nguyên log, token, URL nội bộ lên public |
-| Giao dịch cần đối soát, tài khoản bị tác động | Hệ thống Data/Payment/Support có phân quyền | Đưa transaction ID/email/số thẻ vào kênh rộng |
-| Dữ liệu cá nhân, sự kiện bảo mật, khả năng truy cập trái quyền | Luồng Security/Legal/Privacy được phê duyệt | Tự kết luận “không có rò rỉ” hoặc nêu chi tiết khai thác |
-| Rủi ro tài chính, SLA/contract, quyết định bù trừ | Product/Finance/Legal/Account Management | Hứa hoàn tiền/đền bù khi chưa có quyền và kế hoạch |
-| Root cause đang điều tra | Internal technical/postmortem; công bố khi được duyệt | Gán lỗi cho cá nhân hoặc vendor khi chưa có bằng chứng |
+| Service status, affected features, user actions | Status page/Support/public per policy | Misleading wording like "fully normal" while degraded |
+| Internal params, topology, config revisions, private dashboards | Access-controlled Incident/On-call/Engineering channels | Posting raw logs, tokens, internal URLs publicly |
+| Transactions needing reconciliation, impacted accounts | Access-controlled Data/Payment/Support systems | Putting transaction IDs/emails/card numbers in broad channels |
+| Personal data, security events, potential unauthorized access | Approved Security/Legal/Privacy workflows | Self-declaring "no leak" or revealing exploit details |
+| Financial risk, SLA/contracts, compensation decisions | Product/Finance/Legal/Account Management | Promising refunds/credits without authority and plan |
+| Root cause under investigation | Internal technical/postmortem; publish when approved | Blaming individuals or vendors before evidence |
 
-### 7.2. Tối thiểu hóa dữ liệu
+### 7.2. Data Minimization
 
-Không cần đưa raw request logs hay danh sách khách hàng đầy đủ vào mỗi bản tin. Thay vào đó:
+There is no need to dump raw request logs or full customer lists into every update. Instead:
 
-- Dùng tổng hợp theo **khoảng thời gian, cohort, chức năng và mức tác động**.
-- Chỉ đưa liên kết nguồn có kiểm soát quyền cho người cần xem chi tiết.
-- Dùng tên dịch vụ/chức năng mà khách hàng hiểu, không dùng codenames nội bộ.
-- Kiểm tra recipient list, cc/bcc, quyền truy cập của attachment và URL dashboard trước khi gửi.
-- Tránh sao chép stack trace, token, cookies, khóa API, dữ liệu thanh toán hoặc ID bí mật.
+- Summarize by **time range, cohort, feature, and impact level**.
+- Share access-controlled source links only with those needing detail.
+- Use customer-recognizable feature names rather than internal microservice codenames.
+- Verify recipient lists, CC/BCC, attachment permissions, and dashboard URLs before sending.
+- Strip stack traces, tokens, cookies, API keys, payment data, or confidential IDs.
 
-### 7.3. Ngôn ngữ, khả năng tiếp cận và múi giờ
+### 7.3. Language, Accessibility, and Timezones
 
-Một dịch vụ đa quốc gia có thể cần các phiên bản ngôn ngữ khác nhau, nhưng mỗi bản dịch phải giữ nguyên **trạng thái, phạm vi và điều chưa chắc chắn**. Không chuyển “đã giảm tác động” thành “đã giải quyết hoàn toàn” khi dịch. Với mốc thời gian, dùng ISO 8601 có offset, ví dụ `2026-11-20T09:24:00Z`, hoặc nêu rõ múi giờ địa phương.
+Multinational services may require multiple language versions, yet each translation must preserve the exact **status, scope, and uncertainty**. Never translate "mitigated" into "completely resolved". For timestamps, use ISO 8601 with offsets like `2026-11-20T09:24:00Z`, or explicitly specify local timezones.
 
-Thông báo nên có cấu trúc dễ đọc, tiêu đề mô tả trạng thái, không chỉ dùng màu xanh/đỏ; nếu kênh hỗ trợ, bảo đảm nội dung không phụ thuộc ảnh chụp dashboard để người dùng hiểu. Chọn những thuật ngữ rõ ràng như “đặt hàng”, “thanh toán”, “báo cáo” thay cho tên microservice ít ý nghĩa với khách hàng.
+Notices should be scannable with descriptive status headings, avoiding relying solely on red/green colors; where channels support it, ensure understanding does not depend on dashboard screenshots. Use clear terms like "order placement", "payments", and "reports" instead of microservice names meaningless to customers.
 
-## 8. Cấu trúc thông báo cuối có thể tái sử dụng
+## 8. Reusable Closing Notification Structure
 
-Một thông điệp tốt thường trả lời bảy câu hỏi trong phạm vi phù hợp:
+A strong notice typically answers seven questions within appropriate bounds:
 
-1. **Chuyện gì:** sự cố nào, chức năng nào đã bị ảnh hưởng?
-2. **Hiện ra sao:** đã giảm tác động, luồng chính phục hồi hay khôi phục đầy đủ?
-3. **Khi nào:** khoảng ảnh hưởng và mốc phục hồi, kèm múi giờ và mức chắc chắn nếu cần.
-4. **Ai:** nhóm người dùng/region/tenant nào chịu tác động, với ngôn ngữ bảo vệ quyền riêng tư.
-5. **Còn gì:** backlog, giới hạn, dữ liệu chưa rõ, tính năng chưa mở.
-6. **Người nhận cần làm gì:** không cần hành động, kiểm tra trạng thái, liên hệ hỗ trợ hay chờ xử lý theo kênh chính thức.
-7. **Tiếp theo:** nơi xem cập nhật, owner xử lý phần còn tồn, điều kiện thông báo bổ sung.
+1. **What:** which incident and which features were impacted?
+2. **Current state:** mitigated, core recovered, or fully restored?
+3. **When:** impact window and recovery timestamp, with timezone and confidence if needed.
+4. **Who:** which user groups/regions/tenants were affected, using privacy-preserving language.
+5. **What remains:** backlogs, limits, uncertain data, disabled features.
+6. **What recipients should do:** no action needed, check status, contact support, or await processing via official channels.
+7. **Next:** where to check updates, owner of remaining items, conditions for supplemental notices.
 
-Không cần nhồi cả bảy mục vào status page vài dòng; cần **một factsheet đầy đủ để các kênh chọn phần phù hợp mà vẫn nhất quán**.
+Do not cram all seven into a few-line status page entry; maintain **one complete factsheet so every channel selects the right pieces while staying consistent**.
 
-### Tránh các câu tuyên bố quá mức
+### Avoiding Overclaiming Statements
 
-| Câu dễ gây hiểu nhầm | Điều có thể sai | Cách nói chính xác hơn |
+| Misleading Statement | What Might Be False | More Accurate Wording |
 |---|---|---|
-| “Đã sửa hoàn toàn lỗi.” | Chỉ rollback, fix chưa production | “Dịch vụ đã phục hồi qua rollback; bản sửa lâu dài còn được kiểm chứng.” |
-| “Không khách hàng nào còn bị ảnh hưởng.” | Có pending, backlog, long-lived sessions | “Luồng chính đã phục hồi trong phạm vi giám sát; các trường hợp tồn đang được xử lý.” |
-| “Không có dữ liệu nào bị mất.” | Reconciliation chưa xong | “Chúng tôi đang xác minh những thao tác chưa rõ trạng thái và sẽ cập nhật khi có bằng chứng.” |
-| “Hãy thử thanh toán lại.” | Giao dịch trước có thể đã commit | “Kiểm tra trạng thái giao dịch qua kênh chính thức trước khi gửi lại yêu cầu.” |
-| “Sẽ khắc phục vào đúng 14:00.” | Chưa có dự báo đủ tin cậy | “Chúng tôi sẽ cập nhật theo mốc tiếp theo đã được xác nhận.” |
-| “Vendor gây ra toàn bộ sự cố.” | Root cause chưa kiểm chứng | “Sự cố liên quan đến đường phụ thuộc đang được điều tra; nguyên nhân sẽ được công bố khi đủ bằng chứng.” |
-| “Queue đã hết, mọi việc hoàn tất.” | Message có thể drop/TTL/DLQ | “Công việc đã được đối soát theo số lượng accepted/completed và các ngoại lệ còn lại.” |
+| "Bug completely fixed." | Only rolled back; fix not in prod | "Service recovered via rollback; long-term fix still under verification." |
+| "No customers remain affected." | Pending items, backlog, long-lived sessions exist | "Core flow recovered within monitored scope; outstanding items are being processed." |
+| "No data was lost." | Reconciliation unfinished | "We are verifying operations of uncertain status and will update as evidence arrives." |
+| "Please retry payment." | Earlier transaction may have committed | "Check transaction status via official channels before resubmitting." |
+| "Will be fixed by exactly 14:00." | Lacks reliable forecast | "We will provide an update at the next confirmed milestone." |
+| "Vendor caused the entire outage." | Root cause unproven | "Incident involves a dependency path under investigation; cause will be shared once evidenced." |
+| "Queue is empty, everything finished." | Messages may have dropped/hit TTL/DLQ | "Jobs reconciled against accepted/completed counts and remaining exceptions." |
 
-## 9. Mẫu thông báo theo từng kênh
+## 9. Sample Notices by Channel
 
-Các đoạn sau là **mẫu giả định để học cách soạn**, không xác nhận có sự cố thật. Khi dùng phải điền dữ kiện đã kiểm chứng, thời điểm và chính sách công bố của tổ chức.
+The excerpts below are **hypothetical templates for learning how to draft**, not confirmation of any real incident. When used, populate verified facts, timestamps, and organizational disclosure policies.
 
-### 9.1. Thông điệp chốt trong incident channel
+### 9.1. Closing Message in the Incident Channel
 
-> **INC-EXAMPLE-2405 — Closure communications snapshot (UTC).** IC đã xác nhận luồng đặt hàng chính phục hồi từ cửa sổ quan sát 09:24–09:26. Checkout v1 đang phục vụ; v2 tiếp tục được cô lập. Recommendation vẫn OFF và Report worker concurrency còn hạn chế. Payment owner đang đối soát các giao dịch chưa rõ, Reporting owner theo dõi backlog/deadline; thông tin chi tiết có trong các ticket được liên kết. Status page, CS macro và on-call handoff đã được cập nhật theo ma trận kênh bên dưới. Nếu phát hiện duplicate payment, queue chạm ngưỡng hoặc checkout lỗi tái diễn, kích hoạt lại ứng cứu theo policy. Quyết định đóng sẽ được ghi riêng sau khi các gate bắt buộc đạt.
+> **INC-EXAMPLE-2405 — Closure communications snapshot (UTC).** IC confirmed core ordering flow recovered from the 09:24–09:26 observation window. Checkout v1 is serving; v2 remains isolated. Recommendation stays OFF and Report worker concurrency remains throttled. Payment owner is reconciling uncertain transactions, Reporting owner monitors backlog/deadlines; details live in linked tickets. Status page, CS macros, and on-call handoff updated per channel matrix below. If duplicate payments, queue thresholds, or checkout errors recur, re-activate response per policy. Closure decision will be logged separately once mandatory gates pass.
 
-Đoạn này không nên đăng công khai vì có chi tiết điều khiển và owner nội bộ.
+This excerpt should not be posted publicly because it contains internal control details and owners.
 
-### 9.2. Bản cập nhật trên status page khi luồng chính đã phục hồi nhưng chưa đầy đủ
+### 9.2. Status Page Update When Core Recovered but Not Fully Restored
 
-> **Đặt hàng đã phục hồi; một số cập nhật còn chậm.** Chúng tôi đã xác minh chức năng đặt hàng chính hoạt động trở lại trong phạm vi giám sát hiện tại sau giai đoạn gián đoạn ảnh hưởng đến một phần yêu cầu. Một số cập nhật báo cáo hoặc điểm thưởng có thể tiếp tục đến muộn trong khi chúng tôi xử lý công việc tồn. Nếu bạn không chắc kết quả thanh toán, vui lòng kiểm tra trạng thái qua kênh hỗ trợ chính thức trước khi thử lại. Chúng tôi sẽ cập nhật khi các phần còn hạn chế được khôi phục.
+> **Ordering recovered; some updates remain delayed.** We have verified that core ordering functionality is operating again within our current monitoring scope following a disruption affecting a subset of requests. Some report or loyalty updates may continue arriving with delay while we clear outstanding work. If you are uncertain of a payment outcome, please check status via official support channels before retrying. We will update once remaining limited features are restored.
 
-Đừng dùng nút trạng thái `Resolved` nếu quy trình status page của tổ chức đòi hỏi mọi component phải khôi phục đầy đủ trong khi thực tế còn suy giảm. Có thể sử dụng `Monitoring` hoặc `Partial Outage` theo định nghĩa chính thức và phạm vi ứng dụng.
+Do not click `Resolved` if your organization's status-page policy requires every component to be fully restored while degradation persists. Use `Monitoring` or `Partial Outage` per official definitions and application scope.
 
-### 9.3. Thông báo sau khi đã khôi phục đầy đủ
+### 9.3. Notice After Full Restoration
 
-> **Dịch vụ đã khôi phục trong phạm vi sự cố được xác nhận.** Các chức năng [tên chức năng] đã đạt tiêu chí vận hành trong cửa sổ kiểm chứng từ [mốc có múi giờ]. Gián đoạn trước đó ảnh hưởng đến [nhóm/phạm vi đã được phép công bố]. Hiện không còn suy giảm đang được theo dõi thuộc sự cố này theo dữ liệu đã xác minh; chúng tôi tiếp tục các hoạt động phòng ngừa và rà soát sau sự cố. Nếu bạn còn gặp vấn đề, vui lòng liên hệ [kênh hỗ trợ chính thức].
+> **Service restored within confirmed incident scope.** Functions [feature names] met operational criteria over the verification window starting [timestamp with timezone]. The prior disruption affected [approved group/scope]. No ongoing degradation tied to this incident is currently observed in verified data; we continue post-incident prevention and review work. If you still experience issues, please contact [official support channel].
 
-Chỉ dùng thông điệp này nếu **full restoration đã có bằng chứng**. Nếu đang có những trường hợp chưa đối soát có thể tác động khách hàng, phải ghi ngoại lệ thay vì xóa khỏi lời công bố.
+Use this only when **full restoration is evidenced**. If unreconciled cases potentially affecting customers remain, state the exception instead of omitting it from the announcement.
 
-### 9.4. Bulletin cho Customer Support
+### 9.4. Bulletin for Customer Support
 
-> **Tình trạng:** Checkout đã phục hồi. Một số hóa đơn/điểm thưởng có thể cập nhật chậm; các giao dịch có kết quả chưa rõ được đối soát theo danh sách có phân quyền. **Khi khách hàng liên hệ:** xác định thời điểm và loại operation, tra cứu trạng thái bằng công cụ chính thức, không hướng dẫn retry thanh toán mù quáng. **Escalation:** chuyển Payment case có trạng thái không thống nhất tới Payment owner; report quá hạn tới Reporting owner. **Không hứa ETA** khi hệ thống chưa có thông tin đáng tin. FAQ/macro phiên bản [revision] là nguồn hướng dẫn hiện hành.
+> **Status:** Checkout recovered. Some invoices/loyalty updates may lag; transactions with uncertain outcomes are reconciled under access-controlled lists. **When customers contact us:** capture timestamp and operation type, check status with the official lookup tool, do not advise blindly retrying payment. **Escalation:** route mismatched Payment cases to Payment owner; overdue reports to Reporting owner. **Do not promise ETAs** without reliable system data. FAQ/macro version [revision] is the current guidance source.
 
-Nhóm Support không nhất thiết cần xem danh sách transaction IDs trong kênh rộng. Các case riêng cần quyền truy cập và quy trình xử lý phù hợp.
+Support teams do not necessarily need raw transaction ID lists in wide channels. Individual cases require proper permissions and handling procedures.
 
-### 9.5. Bản tóm tắt cho leadership và Product
+### 9.5. Summary for Leadership and Product
 
-> **Trạng thái:** Luồng đặt hàng chính đã được xác minh phục hồi trong [cửa sổ]. **Tác động đã biết:** [nhóm hành trình, vùng, khoảng thời gian, chỉ số với phương pháp/giới hạn]. **Điều đã thực hiện:** rollback và giảm tải nền. **Còn tồn:** [tính năng suy giảm, backlog, dữ liệu cần đối soát] với owner và thời hạn review. **Rủi ro:** [điều kiện tái phát, giới hạn an toàn, quyết định chấp thuận theo authority]. **Tiếp theo:** [kênh/tracker, kế hoạch bản sửa và postmortem]. Thông báo khách hàng đã được phát hành theo [phạm vi/kênh] và các ngoại lệ đang được quản lý.
+> **Status:** Core ordering verified recovered during [window]. **Known impact:** [journeys, regions, duration, metrics with methodology/limitations]. **Actions taken:** rollback and background load shedding. **Remaining:** [degraded features, backlog, data under reconciliation] with owners and review dates. **Risks:** [recurrence conditions, safety bounds, authorized acceptance decisions]. **Next:** [trackers, fix and postmortem plan]. Customer notices published per [scope/channels] and exceptions are actively managed.
 
-Không cần biến thông điệp leadership thành một bản postmortem hoàn chỉnh hoặc kết luận root cause chưa được kiểm chứng.
+Do not turn the leadership message into a full postmortem or unverified root-cause verdict.
 
-### 9.6. Thông báo riêng cho nhóm khách hàng bị ảnh hưởng
+### 9.6. Targeted Notice for Affected Customer Cohort
 
-> “Trong khoảng [thời gian và múi giờ], một phần thao tác [hành trình] của tài khoản/tổ chức bạn có thể bị chậm hoặc chưa rõ kết quả. Chúng tôi đã xác minh luồng mới hoạt động trở lại; những thao tác trong khoảng ảnh hưởng đang được xử lý theo quy trình [tên hướng dẫn hỗ trợ phù hợp]. Để tránh thao tác lặp, vui lòng kiểm tra trạng thái qua [kênh chính thức] trước khi gửi lại. Nếu bạn thấy một kết quả không khớp, hãy liên hệ [kênh hỗ trợ].”
+> "Between [time range and timezone], some [journey] operations for your account/organization may have experienced delays or uncertain outcomes. We have verified new requests are operating normally; operations within the impact window are being processed under [appropriate support procedure name]. To avoid duplicate actions, please check status via [official channel] before resubmitting. If you observe a mismatched outcome, contact [support channel]."
 
-Chỉ gửi khi cohort được xác định/được phép liên hệ và nội dung không tiết lộ dữ liệu của khách hàng khác. Khi không đủ thông tin để khẳng định một tài khoản cụ thể bị ảnh hưởng, dùng ngôn ngữ có điều kiện thay vì khẳng định tuyệt đối.
+Send only when the cohort is verified/permitted to contact and content leaks no data of other customers. When evidence cannot confirm a specific account was affected, use conditional wording rather than absolute assertions.
 
-### 9.7. Kết thúc bridge hoặc case với vendor
+### 9.7. Closing a Vendor Bridge or Case
 
-> “Our user-facing service has recovered within the observed scope. We are retaining this case for outstanding [callback/reconciliation/quota] evidence and will confirm closure after the agreed validation. Please keep the designated technical contact and case reference active.”
+> "Our user-facing service has recovered within the observed scope. We are retaining this case for outstanding [callback/reconciliation/quota] evidence and will confirm closure after the agreed validation. Please keep the designated technical contact and case reference active."
 
-Nếu mọi nghĩa vụ với vendor đã hoàn tất, có thể đóng case theo quy trình, nhưng phải ghi nguồn xác minh. Một case còn cần vendor đối soát không nên bị tự động đóng chỉ vì application SLI đã tốt.
+If all vendor obligations are complete, close the case per workflow while recording the verification source. A case still needing vendor reconciliation must not auto-close simply because application SLIs look healthy.
 
-## 10. Thứ tự thông báo để tránh mâu thuẫn
+## 10. Notification Sequencing to Avoid Contradictions
 
-Không phải luôn có một thứ tự cứng cho mọi incident, nhưng một nguyên tắc là **đồng bộ người phải hành động trước khi để thông báo gây ra hành động họ chưa chuẩn bị xử lý**.
+There is not always one rigid sequence for every incident, yet a sound rule is **aligning people who must act before letting announcements trigger actions they are unprepared to handle**.
 
-Ví dụ khi xử lý giao dịch thanh toán chưa rõ:
+For example, when handling uncertain payment transactions:
 
-1. IC, Technical Lead và Data/Payment Owner xác nhận trạng thái người dùng, biện pháp bảo vệ và kịch bản cần hướng dẫn.
-2. Support Lead cập nhật macro/FAQ và đường escalation để sẵn sàng tiếp nhận case.
-3. Communications Lead công bố bản cập nhật phù hợp trên status page và các kênh khách hàng, theo policy.
-4. Nhóm account/customer success gửi thông báo mục tiêu tới cohort có nghĩa vụ được liên hệ.
-5. On-call handoff, các đội phụ thuộc và leadership nhận bản tóm tắt cùng mốc, và đủ quyền xem details khi cần.
-6. Scribe kiểm tra kênh đã publish, gửi lỗi, acknowledgements bắt buộc, rồi báo IC tình trạng communication gate.
+1. IC, Technical Lead, and Data/Payment Owner confirm user state, safeguards, and guidance scenarios.
+2. Support Lead updates macros/FAQs and escalation paths so agents are ready for incoming cases.
+3. Communications Lead publishes appropriate updates on the status page and customer channels per policy.
+4. Account/Customer Success sends targeted notices to cohorts owed outreach.
+5. On-call handoff, dependent teams, and leadership receive the timestamped summary and access to details as needed.
+6. Scribe checks published channels, delivery errors, and mandatory acknowledgments, then reports communication gate status to the IC.
 
-Với sự cố nghiêm trọng đang diễn ra, **không trì hoãn cảnh báo khẩn cấp tới người dùng chỉ để chờ hoàn thiện toàn bộ tài liệu nội bộ**. Thứ tự ở trên là hướng dẫn cho **giai đoạn closure** khi đội đã có bằng chứng phục hồi và cần công bố nhất quán; trách nhiệm cảnh báo an toàn/tuân thủ có thể có quy trình ưu tiên riêng.
+During an active severe outage, **do not delay urgent customer warnings solely to finish internal paperwork**. The sequence above guides the **closure phase** once recovery evidence exists and consistent publication is needed; safety/compliance warnings may carry separate priority rules.
 
-### Dùng một phiên bản thông điệp làm điểm tham chiếu
+### Use One Message Version as a Reference Point
 
-Lưu `message_version` hoặc `closure_snapshot_id` ở các kênh. Ví dụ factsheet v3 tạo ra:
+Store `message_version` or `closure_snapshot_id` across channels. For instance, factsheet v3 yields:
 
 - Status page update v3–public.
 - Support macro v3–support.
 - On-call handoff v3–operations.
 - Leadership summary v3–leadership.
 
-Nếu Data Owner bổ sung bằng chứng rằng một nhóm payment pending đã được giải quyết, tạo factsheet v4 rồi xác định **những kênh nào cần amendment**. Đừng âm thầm sửa bản public cũ trong khi Support vẫn dùng v3.
+If the Data Owner later supplies evidence resolving a pending payment batch, create factsheet v4 and determine **which channels need amendment**. Never silently edit the old public notice while Support remains on v3.
 
-## 11. Đo độ đầy đủ truyền thông bằng ma trận coverage
+## 11. Measuring Communication Completeness with a Coverage Matrix
 
-Điều quan trọng là **đúng các nhóm bắt buộc nhận đúng nội dung**, không phải số lượng thông báo càng nhiều càng tốt.
+What matters is **the right required groups receiving the right content**, not maximizing notification count.
 
-### 11.1. Khung coverage đơn giản
+### 11.1. Simple Coverage Framework
 
-| Audience | Required? | Channel | Content version | Sent/published | Verified/ack | Owner |
+| Audience | Required? | Channel | Content Version | Sent/Published | Verified/Ack | Owner |
 |---|---|---|---|---|---|---|
 | Internal Incident Command | Yes | Incident record | v3-internal | Yes | IC approval logged | IC/scribe |
 | On-call next shift | Yes | Handoff + tracker | v3-ops | Yes | **Pending** | Operations |
@@ -405,192 +405,192 @@ Nếu Data Owner bổ sung bằng chứng rằng một nhóm payment pending đ�
 | Vendor | If open case | Vendor portal | v3-vendor | Yes | Next action case remains open | Vendor liaison |
 | Security/Legal | If separate duty triggered | Restricted workflow | Approved restricted version | Per workflow | Authority confirms | Designated owner |
 
-**Ở bảng ví dụ, communication gate chưa hoàn tất** đối với on-call handoff cần acknowledgment và nhóm targeted customer còn gửi thiếu. Không được đổi các dòng Pending thành PASS chỉ vì những kênh khác đã xong.
+**In this example table, the communication gate is not yet complete** regarding the on-call handoff requiring acknowledgment and the partially delivered targeted customer group. Never mark Pending rows as PASS just because other channels finished.
 
-### 11.2. Chỉ số hỗ trợ theo dõi
+### 11.2. Supporting Tracking Metric
 
-Với tập các kênh **bắt buộc** \(R\) đã xác nhận theo policy, có thể dùng một chỉ số vận hành nội bộ:
+Given the set of **mandatory** channels \(R\) confirmed per policy, an internal operational metric can be used:
 
 \[
-\text{Coverage} = \frac{\text{số mục bắt buộc có bằng chứng hoàn tất đạt yêu cầu}}{\text{tổng số mục bắt buộc}}\times100\%.
+\text{Coverage} = \frac{\text{mandatory items with satisfactory completion evidence}}{\text{total mandatory items}}\times100\%.
 \]
 
-Tuy nhiên, **coverage 90% không đồng nghĩa đủ an toàn để đóng** nếu 10% còn thiếu là Payment on-call chưa nhận bàn giao hoặc một thông báo khách hàng bắt buộc chưa được gửi. Sử dụng từng **gate trọng yếu**, không chỉ điểm trung bình. Không tính những kênh không cần thiết vào mẫu số để làm đẹp tỷ lệ.
+However, **90% coverage does not mean safe to close** if the missing 10% is Payment on-call lacking handoff or a mandatory customer notice unsent. Enforce each **critical gate**, not just an average score. Never pad the denominator with optional channels to inflate the percentage.
 
-### 11.3. Xử lý gửi thất bại
+### 11.3. Handling Delivery Failures
 
-- **Email bounce/suppress:** xác minh cohort, tránh gửi lại hàng loạt không kiểm soát; dùng kênh thay thế được cho phép.
-- **Status page publish lỗi:** xác minh revision, retry an toàn hoặc chọn kênh công bố dự phòng theo policy; ghi chênh thời gian.
-- **Support không nhận bulletin:** gọi/nhắn theo escalation và yêu cầu xác nhận bản macro đang dùng.
-- **On-call không acknowledge:** chưa coi rủi ro đã bàn giao; escalate tới người trực thực tế hoặc quản lý ca.
-- **Vendor case auto-closed:** mở lại hoặc tạo case liên kết nếu còn cần bằng chứng, có internal owner theo dõi.
-- **Thông báo sai cohort:** dừng phát bổ sung, đánh giá rủi ro bảo mật và sửa sai theo quy trình trước khi gửi lại.
+- **Email bounces/suppressions:** verify cohort, avoid uncontrolled mass resends; use approved alternate channels.
+- **Status page publish error:** check revision, safely retry, or use policy-approved backup notice channel; note time gap.
+- **Support missed bulletin:** call/message per escalation and confirm which macro version is live.
+- **On-call did not acknowledge:** do not treat risk as handed off; escalate to live on-call or shift manager.
+- **Vendor case auto-closed:** reopen or open linked case if evidence is still needed, tracked by internal owner.
+- **Sent to wrong cohort:** halt further sends, assess security/privacy risk, and remediate per procedure before resending.
 
-Mọi hành động gửi lại phải tránh **thông điệp trái ngược hoặc gửi lặp gây hoang mang**. Khi cần corrigendum, ghi rõ đây là **bản đính chính** và mô tả phần thay đổi, thay vì giả vờ chưa từng gửi bản đầu.
+All resends must avoid **contradictory messages or panic-inducing duplicate blasts**. When issuing a corrigendum, explicitly label it as **a correction** and describe what changed, rather than pretending the first message never went out.
 
-## 12. Truyền thông về residual risk, workaround và follow-up
+## 12. Communicating Residual Risk, Workarounds, and Follow-Ups
 
-Trong closure, một phần khó là nói chính xác về **những gì chưa xong** mà không gây báo động quá mức hoặc che giấu ảnh hưởng.
+In closure, a hard part is communicating accurately about **what is unfinished** without causing unnecessary alarm or hiding impact.
 
-### 12.1. Phân tách ba lớp
+### 12.1. Separating Three Layers
 
-- **Khách hàng cần biết:** chức năng nào còn hạn chế, thao tác có thể chậm, họ nên làm gì và nơi nhận hỗ trợ.
-- **Đội vận hành cần biết:** flag/quota/route/worker hiện tại, guardrails, điều kiện gỡ, owner và thời hạn theo dõi.
-- **Người có thẩm quyền cần quyết định:** residual risk nào cần chấp thuận, ảnh hưởng/chi phí, hạn và điều kiện tái đánh giá.
+- **Customers need to know:** which features remain limited, operations that may be slow, what they should do, and where to get help.
+- **Operations teams need to know:** current flags/quotas/routes/workers, guardrails, removal preconditions, owners, and watch deadlines.
+- **Decision-makers need to decide:** which residual risks need acceptance, impact/cost, deadlines, and reassessment triggers.
 
-Không cần đưa tên biến `recommendation_enabled=false` hoặc mức pool connection vào thông báo public. Ngược lại, một câu “một số chức năng còn bị giới hạn” **không đủ** cho on-call phải trực tiếp gỡ mitigation.
+There is no need to put variable names like `recommendation_enabled=false` or connection pool levels in public notices. Conversely, "some features remain limited" is **insufficient** for the on-call engineer responsible for removing a mitigation.
 
-### 12.2. Bảng trạng thái gắn với nội dung thông báo
+### 12.2. Mapping Remaining State to Message Content
 
-| Trạng thái còn tồn | Thông báo người dùng | Nội bộ/owner |
+| Remaining State | User-Facing Message | Internal/Owner Details |
 |---|---|---|
-| Gợi ý sản phẩm đang OFF | “Tính năng gợi ý tạm thời chưa khả dụng.” | Flag/revision, dependency health, canary ON, điều kiện dừng |
-| Report queue còn backlog | “Báo cáo có thể cập nhật chậm.” | Accepted/completed, oldest age, DLQ, retention, DRI |
-| Payment status chưa rõ | “Kiểm tra trạng thái qua kênh hỗ trợ trước khi thử lại.” | Idempotency, vendor reconciliation, case owner, giới hạn retry |
-| Traffic đang ở region dự phòng | Thường không cần nêu topology, trừ khi ảnh hưởng trải nghiệm | Writer ownership, data lag, capacity, failback runbook |
-| Fix dài hạn chưa production | Không tuyên bố đã sửa nguyên nhân triệt để | Commit/digest, validation, change owner, release gate |
-| Cảnh báo còn bị silence | Thường không liên quan trực tiếp thông báo public | Owner phải khôi phục alert/watch trước handoff |
+| Product recommendations OFF | "Product recommendations are temporarily unavailable." | Flag/revision, dependency health, canary ON, stop criteria |
+| Report queue has backlog | "Reports may update with delay." | Accepted/completed, oldest age, DLQ, retention, DRI |
+| Payment status uncertain | "Check status via support before retrying." | Idempotency, vendor reconciliation, case owner, retry cap |
+| Traffic in standby region | Usually omit topology unless user experience affected | Writer ownership, data lag, capacity, failback runbook |
+| Long-term fix not in prod | Do not claim root cause permanently fixed | Commit/digest, validation, change owner, release gate |
+| Alerts still silenced | Usually irrelevant to public notices | Owner must restore alert/watch before handoff |
 
-Mọi residual được chuyển giao cần có **mốc review và điều kiện tái thông báo**: ví dụ nếu báo cáo vẫn chậm quá cam kết, đội phải cập nhật người dùng và có người xử lý, không để một bản “đang phục hồi” cũ tồn tại vô thời hạn.
+Every handed-off residual needs **a review date and re-notification criteria**: e.g., if reports still lag past commitments, update users and assign handling rather than letting a stale "recovering" banner stay up forever.
 
-## 13. Tình huống xuyên suốt: checkout phục hồi, thanh toán cần đối soát
+## 13. End-to-End Scenario: Checkout Recovers, Payments Need Reconciliation
 
-**Bối cảnh giả định:** Trong giờ cao điểm, Checkout API phát sinh timeout do một phiên bản mới retry nhiều lần khi Inventory chậm. IC cho rollback, tắt nhánh Recommendation tùy chọn và giảm Report worker concurrency để bảo vệ database. Checkout phục hồi, nhưng một nhóm giao dịch Payment trước rollback có trạng thái chưa rõ và Report queue còn việc tồn.
+**Hypothetical scenario:** During peak hours, Checkout API hits timeouts because a new release retries excessively when Inventory slows down. IC orders a rollback, disables the optional Recommendation branch, and throttles Report worker concurrency to protect the database. Checkout recovers, yet a batch of pre-rollback Payment transactions have unknown outcomes and the Report queue holds pending work.
 
-Mốc và số liệu sau chỉ để **học quy trình**, không phải dữ liệu thực hay ngưỡng mặc định cho production.
+Timestamps and figures below are for **learning the workflow only**, not real data or default production thresholds.
 
-### 13.1. Factsheet trước khi gửi
+### 13.1. Pre-Send Factsheet
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative Value |
 |---|---|
-| Incident | INC-EXAMPLE-2405 — checkout timeout |
-| Mức trạng thái | **Core recovered**, chưa fully restored |
-| Onset | Ước tính 09:02–09:04 UTC từ edge SLI |
-| Phát hiện/tuyên bố | 09:06 alert; 09:09 IC declared |
-| Khôi phục checkout | Điều kiện valid completion đạt trong cửa sổ 09:24–09:26 UTC |
-| Phạm vi đã biết | Checkout ở region A, một phần logical operations; không đồng nghĩa mọi người dùng |
-| Mitigation active | Checkout về revision ổn định; Recommendation OFF; Report worker giảm concurrency |
-| Tác động còn tồn | Report có thể chậm; payment operations cần đối soát trong tập xác định |
-| Data safety | Không khẳng định “0 giao dịch trùng” trước khi domain owner xác minh |
-| Khách hàng nên làm | Tra cứu kết quả payment qua kênh đáng tin trước khi thử lại |
-| Next actions | Payment DRI đối soát; Reporting DRI theo dõi queue age; Checkout DRI kiểm chứng fix |
+| Incident | INC-EXAMPLE-2405 — checkout timeouts |
+| Status level | **Core recovered**, not yet fully restored |
+| Onset | Estimated 09:02–09:04 UTC from edge SLIs |
+| Detection/declare | 09:06 alert; 09:09 IC declared |
+| Checkout recovery | Valid completion criteria met in 09:24–09:26 UTC window |
+| Known scope | Checkout in region A, subset of logical operations; not every user |
+| Active mitigations | Checkout on stable revision; Recommendation OFF; Report worker throttled |
+| Remaining impact | Reports may lag; payment operations under reconciliation in defined cohort |
+| Data safety | Do not assert "0 duplicate transactions" until domain owner verifies |
+| Customer guidance | Look up payment outcome via trusted channel before retrying |
+| Next actions | Payment DRI reconciles; Reporting DRI watches queue age; Checkout DRI validates fix |
 | Message version | closure-v3, as-of 09:31 UTC |
 
-### 13.2. Timeline truyền thông
+### 13.2. Communications Timeline
 
-| Thời gian UTC | Kênh / hành động | Ai chịu trách nhiệm | Điều xác minh |
+| UTC Time | Channel / Action | Accountable Role | Verification |
 |---|---|---|---|
-| 09:26 | Technical Lead trình bày SLI phục hồi, Data Owner nêu ngoại lệ | Technical/Data | Không dùng từ fully restored |
-| 09:29 | IC phê duyệt thông điệp “core recovered, báo cáo còn chậm” | IC | Có quyết định và link bằng chứng |
-| 09:31 | Communications Lead chốt factsheet v3 | Comms | Các số liệu và timezone khớp snapshot |
-| 09:33 | Support cập nhật macro về payment pending, không retry mù | Support Lead | Macro hiện hành đã được kiểm tra |
-| 09:35 | Status page cập nhật trạng thái theo định nghĩa policy | Comms | Published URL và component đúng |
-| 09:38 | Gửi thông báo có mục tiêu tới cohort cần hỗ trợ | Customer Success | Danh sách đích/coverage và lỗi gửi |
-| 09:40 | Leadership/on-call nhận bản tóm tắt và MIT/RISK tracker | IC/Ops | Ca tiếp theo cần acknowledge |
-| 09:45 | Scribe kiểm communication matrix, nhận thấy một nhóm targeted delivery lỗi | Scribe/Comms | Chưa PASS toàn bộ; có owner xử lý |
-| 09:52 | Đường gửi thay thế được phê duyệt, Support/on-call acknowledge | Owners | Bằng chứng lưu và gate được review |
+| 09:26 | Technical Lead presents recovery SLIs, Data Owner notes exceptions | Technical/Data | Avoid "fully restored" |
+| 09:29 | IC approves message "core recovered, reports still delayed" | IC | Decision and evidence link recorded |
+| 09:31 | Communications Lead locks factsheet v3 | Comms | Numbers and timezones match snapshot |
+| 09:33 | Support updates macro for pending payments, no blind retries | Support Lead | Live macro verified |
+| 09:35 | Status page updated per policy status definitions | Comms | Published URL and component accurate |
+| 09:38 | Targeted notices dispatched to cohort needing support | Customer Success | Target list/coverage and send errors checked |
+| 09:40 | Leadership/on-call receive summary and MIT/RISK tracker | IC/Ops | Next shift must acknowledge |
+| 09:45 | Scribe checks communication matrix, spots failed targeted delivery subset | Scribe/Comms | Not full PASS yet; owner assigned |
+| 09:52 | Alternate send path approved, Support/on-call acknowledge | Owners | Evidence saved and gate reviewed |
 
-Trong ví dụ, **không được tự chuyển incident sang Closed lúc 09:35 chỉ vì status page đã cập nhật**, nếu các gate bắt buộc khác chưa đạt. Ngược lại, sự chậm vài phút khi đăng thông báo không thay đổi mốc core recovery 09:24–09:26 đã được chứng minh.
+In this example, **do not flip the incident to Closed at 09:35 simply because the status page updated**, if other mandatory gates remain unmet. Conversely, a few minutes' delay in posting notices does not alter the proven core recovery window of 09:24–09:26.
 
-### 13.3. Một mâu thuẫn cần tránh
+### 13.3. A Contradiction to Avoid
 
-Giả sử:
+Suppose:
 
-- Status page: “Dịch vụ đã phục hồi hoàn toàn.”
-- Support macro: “Thanh toán vẫn có thể chưa rõ trạng thái, không gửi lại.”
-- Leadership summary: “Chúng ta đang giữ feature flag OFF, bug retry chưa được fix.”
+- Status page: "Service completely recovered."
+- Support macro: "Payments may still have uncertain status, do not resubmit."
+- Leadership summary: "We are keeping feature flag OFF; retry bug is not fixed yet."
 
-Ba câu này **không cùng một định nghĩa phục hồi**. Trước khi phát, Comms phải đưa chúng về factsheet thống nhất: **luồng đặt hàng chính đã phục hồi; một số chức năng và giao dịch cũ vẫn được xử lý; bản sửa lâu dài chưa production**. Mỗi nhóm nhận chi tiết khác nhau nhưng không phủ định nhau.
+These three statements **do not share the same recovery definition**. Before publishing, Comms must align them to a unified factsheet: **core ordering recovered; certain features and older transactions remain under handling; long-term fix not yet in production**. Each audience receives different detail without contradicting one another.
 
-## 14. Tình huống: một tenant nhỏ vẫn bị ảnh hưởng
+## 14. Scenario: A Small Tenant Remains Impacted
 
-Toàn hệ thống có 99,9% request thành công; status page được đề xuất “Resolved”. Nhưng Support nhận bằng chứng một tenant dùng NAT chung bị rate limit trên 60% thao tác.
+Platform-wide 99.9% of requests succeed; status page is proposed for "Resolved". Yet Support receives evidence that a tenant behind a shared NAT is rate-limited on over 60% of operations.
 
-**Điều cần làm trước khi hoàn tất thông báo:**
+**What to do before closing notifications:**
 
-1. Xác minh phạm vi tenant, số logical operations, thời gian và nguyên nhân rate limit.
-2. Không lấy trung bình toàn hệ thống làm căn cứ tuyên bố “tất cả khách hàng đã phục hồi”.
-3. Gửi thông tin có mục tiêu và hướng dẫn hỗ trợ phù hợp nếu tenant đã được xác nhận chịu ảnh hưởng.
-4. Sửa trạng thái public theo chính sách: có thể một component/nhóm vẫn degraded, không bắt buộc mọi kênh dùng cùng một nhãn.
-5. Chỉ kết thúc communication gate khi **các đối tượng có nghĩa vụ nhận thông tin** đã được xử lý đúng mức.
+1. Verify tenant scope, logical operation counts, duration, and rate-limit cause.
+2. Never use the global average as grounds to declare "all customers recovered".
+3. Send targeted updates and support guidance if the tenant is confirmed impacted.
+4. Adjust public status per policy: one component/group may remain degraded; channels do not have to share identical labels.
+5. Only close the communication gate once **audiences owed outreach** have been properly handled.
 
-Một khách hàng ít traffic vẫn có thể chịu tác động nghiêm trọng. Trong thông báo, **tỷ lệ và mẫu số theo cohort** có ích hơn một trung bình làm che vùng lỗi.
+A low-traffic customer can still suffer severe impact. In notices, **cohort rates and denominators** are far more helpful than an overall average hiding failing pockets.
 
-## 15. Tình huống: failover thành công nhưng rủi ro DR chưa hết
+## 15. Scenario: Failover Succeeded While DR Risk Persists
 
-Region A ngừng phục vụ; Region B nhận traffic và trở thành writer. Người dùng đã hoạt động ổn định, nhưng A chưa được đồng bộ đủ để failback.
+Region A stopped serving; Region B takes traffic and becomes the writer. Users operate stably, yet A has not synced sufficiently for failback.
 
-- **Thông báo khách hàng:** nói rõ chức năng đã phục hồi trong phạm vi đo; chỉ nêu suy giảm trải nghiệm hoặc nghĩa vụ liên quan. Không cần công bố writer topology nếu không cần thiết.
-- **On-call/Data Platform:** phải biết B là writer hiện tại, fencing đã được xác minh ra sao, replication lag, DR readiness, điều kiện failback và người có quyền duyệt.
-- **Leadership/Business:** nhận rủi ro mất năng lực dự phòng, mức phơi nhiễm, biện pháp bù và owner.
-- **Vendor:** nếu có support case về replication/quota, giữ case mở tới khi nhận bằng chứng cần thiết.
-- **IC:** quyết định closure theo chính sách chấp nhận residual DR risk; không dùng việc public status page “Operational” thay đánh giá dữ liệu.
+- **Customer notice:** clearly state functionality recovered within measured scope; note only user-facing degradation or obligations. Omit writer topology unless needed.
+- **On-call/Data Platform:** must know B is active writer, how fencing was verified, replication lag, DR readiness, failback preconditions, and approval authority.
+- **Leadership/Business:** receive redundancy loss risk, exposure, compensating measures, and owner.
+- **Vendor:** if a support case covers replication/quotas, keep open until needed evidence arrives.
+- **IC:** decide closure under residual DR risk acceptance policy; never let a public status page reading "Operational" replace data evaluation.
 
-**Không gửi thông điệp “đã quay về trạng thái ban đầu” nếu vùng B vẫn đang primary.** Khôi phục khả năng phục vụ và khôi phục topology ban đầu là hai kết quả khác nhau.
+**Never send "returned to original state" while region B remains primary.** Recovering service capability and restoring original topology are two different outcomes.
 
-## 16. Tình huống: bảo mật, dữ liệu cá nhân và nghĩa vụ thông báo riêng
+## 16. Scenario: Security, Personal Data, and Separate Notification Duties
 
-Một sự cố authentication hoặc phân quyền có thể vừa gây gián đoạn dịch vụ vừa có nguy cơ lộ thông tin. Dù HTTP error đã hết, việc truyền thông phải tách:
+An authentication or authorization incident can both disrupt service and risk data exposure. Even after HTTP errors vanish, communications must separate:
 
-1. **Trạng thái dịch vụ:** người dùng có thể đăng nhập/truy cập lại trong điều kiện nào.
-2. **Đánh giá an ninh:** có bằng chứng truy cập trái phép không, phạm vi xác định đến đâu, còn đang điều tra gì.
-3. **Nghĩa vụ thông báo chuyên biệt:** ai có thẩm quyền quyết định, đối tượng, nội dung, thời hạn và kênh theo luật/hợp đồng/policy áp dụng.
-4. **Khắc phục cho người dùng:** nếu cần đổi phiên, mật khẩu, token hoặc hành động khác, chỉ phát hướng dẫn đã được Security/Privacy/Legal xác nhận.
+1. **Service status:** under what conditions users can log in/access again.
+2. **Security assessment:** any evidence of unauthorized access, verified scope, ongoing investigation.
+3. **Specialized notification obligations:** who holds decision authority, recipients, content, deadlines, and channels under applicable laws/contracts/policies.
+4. **User remediation:** if sessions, passwords, tokens, or other user actions are needed, publish only guidance confirmed by Security/Privacy/Legal.
 
-Không sử dụng mẫu “không có dữ liệu bị ảnh hưởng” khi đội chưa đủ bằng chứng. Cũng không suy đoán một nghĩa vụ pháp lý hoặc deadline chung cho mọi địa phương; **tham chiếu chính sách và tư vấn chuyên môn có thẩm quyền**. Không đưa hướng dẫn về lỗ hổng có thể bị khai thác vào status page nếu điều đó tạo thêm rủi ro an ninh.
+Never use a template claiming "no data affected" without sufficient evidence. Nor guess a universal legal deadline or obligation across jurisdictions; **refer to policy and authorized specialists**. Never post exploitable vulnerability details on a public status page if doing so creates further security risk.
 
-## 17. Khi có bằng chứng muộn sau thông báo cuối
+## 17. When Late Evidence Arrives After the Final Notice
 
-Thực tế có thể xuất hiện callback thanh toán, ticket khách hàng, lỗi ở client phiên bản cũ hoặc bản đối soát dữ liệu sau khi đã đăng “resolved”.
+In reality, payment callbacks, customer tickets, older-client errors, or data reconciliations may surface after posting "resolved".
 
-### Quy trình amendment
+### Amendment Workflow
 
 ```mermaid
 flowchart TD
-    A["Có bằng chứng mới sau thông báo"] --> B["Owner xác minh nguồn, phạm vi và mức độ tác động"]
-    B --> C{"Có hại đang tiếp diễn hoặc tái phát?"}
-    C -->|Có| D["Kích hoạt/tiếp tục ứng cứu theo policy"]
-    C -->|Không| E["Đánh giá có thay đổi kết luận/trách nhiệm công bố không"]
-    D --> F["IC + domain owner quyết định trạng thái mới"]
+    A["New evidence arrives post-notice"] --> B["Owner verifies source, scope, and impact severity"]
+    B --> C{"Ongoing harm or recurrence?"}
+    C -->|Yes| D["Activate/continue response per policy"]
+    C -->|No| E["Assess if conclusions or disclosure duties changed"]
+    D --> F["IC + domain owner decide new status"]
     E --> F
-    F --> G{"Cần đính chính hoặc cập nhật kênh nào?"}
-    G -->|Có| H["Soạn message v mới, nêu điều chỉnh và được duyệt"]
-    H --> I["Cập nhật kênh cần thiết, kiểm coverage"]
-    G -->|Không| J["Ghi lý do, bằng chứng và owner vào record"]
-    I --> K["Lưu version, timestamp, links và phản hồi"]
+    F --> G{"Correction or channel update needed?"}
+    G -->|Yes| H["Draft new message v, state adjustments, get approval"]
+    H --> I["Update required channels, verify coverage"]
+    G -->|No| J["Log rationale, evidence, and owner in record"]
+    I --> K["Save version, timestamps, links, and feedback"]
     J --> K
 ```
 
-**Ví dụ:** lúc 10:05 đội nghĩ mọi payment pending đã được đối soát, nhưng 12:00 vendor gửi callback bổ sung chỉ ra một transaction còn kết quả mâu thuẫn. Không âm thầm sửa factsheet v3 rồi giả vờ v3 luôn đúng. Ghi bằng chứng, phân loại mức nguy hiểm, áp dụng containment nếu cần, tạo bản đính chính tới nhóm chịu ảnh hưởng theo chính sách và giữ mốc as-of của phiên bản trước.
+**Example:** at 10:05 the team believed all pending payments were reconciled, yet at 12:00 the vendor delivers a late callback revealing a conflicting transaction outcome. Never silently edit factsheet v3 and pretend v3 was always right. Log the evidence, classify hazard level, contain if needed, issue an amendment to impacted cohorts per policy, and keep the earlier version's `as-of` timestamp.
 
-### Thế nào là sửa sai tốt?
+### What Makes a Good Correction?
 
-Một corrigendum ngắn nên:
+A brief corrigendum should state:
 
-- Nêu **thông tin trước đó cần cập nhật**.
-- Nêu **kết luận mới đã xác minh** và phạm vi thay đổi.
-- Nêu **người dùng cần làm gì** nếu khác với hướng dẫn trước.
-- Ghi mốc và nơi xem thông tin hiện hành.
-- Không đổ lỗi cá nhân hoặc đổ lỗi vendor khi chưa có bằng chứng.
+- **What earlier information is being updated.**
+- **The newly verified conclusion** and changed scope.
+- **What users should do** if guidance changed.
+- Timestamp and where current info lives.
+- No personal blame or unverified vendor blame.
 
-Nếu thông điệp trước đã khiến khách hàng thực hiện hành động sai, cần đánh giá nghĩa vụ hỗ trợ/khắc phục, không chỉ sửa câu chữ.
+If the previous notice led customers to take a harmful action, evaluate support/remediation obligations rather than merely tweaking wording.
 
-## 18. Mẫu runbook YAML: đóng vòng thông báo
+## 18. YAML Runbook Template: Closing the Notification Loop
 
-Đây là **khung ghi quyết định minh họa**, không phải cấu hình tự thực thi của một nền tảng incident management hoặc hệ thống gửi email. Các kênh bắt buộc, quyền phê duyệt, dữ liệu khách hàng và các hạn pháp lý phải theo policy thật.
+This is an **illustrative decision-logging framework**, not an executable config for an incident management or email platform. Mandatory channels, approval authorities, customer data rules, and legal deadlines must match real policies.
 
 ```yaml
 incident:
   id: "INC-EXAMPLE-2405"
   service: "checkout-platform"
   module: "DEVOPS_INCIDENT_MANAGEMENT"
-  chapter: "Đóng sự cố"
-  subject: "Hoàn tất thông báo cho các nhóm và kênh liên quan"
+  chapter: "Incident Closure"
+  subject: "Completing notifications across relevant groups and channels"
   phase: "closure-communications"
   timezone: "UTC"
   as_of: "2026-11-20T09:31:00Z"
   closure_decision: "PENDING_REQUIRED_GATES"
-  incident_commander: "IC theo policy"
+  incident_commander: "IC per policy"
   communications_owner: "Communications Lead"
 
 factsheet:
@@ -599,48 +599,48 @@ factsheet:
   core_recovery_window: "2026-11-20T09:24:00Z..09:26:00Z"
   service_state: "CORE_RECOVERED_NOT_FULLY_RESTORED"
   affected_journeys:
-    - "Checkout production trong phạm vi đã xác minh"
+    - "Production checkout within verified scope"
   remaining_impact:
-    - "Report có thể hoàn tất chậm"
-    - "Một tập payment operations đang đối soát"
+    - "Reports may complete with delay"
+    - "Subset of payment operations under reconciliation"
   active_mitigations:
     - "Recommendation path OFF"
-    - "Report worker concurrency giới hạn"
+    - "Report worker concurrency throttled"
   root_cause_status: "UNDER_INVESTIGATION_OR_FIX_NOT_YET_VERIFIED"
-  customer_action: "Kiểm tra payment status trước khi retry"
+  customer_action: "Check payment status before retrying"
   unknowns:
-    - "Ảnh hưởng từ client không tới edge chưa định lượng"
+    - "Impact from clients not reaching edge unquantified"
   evidence_links:
-    - "Link SLI người dùng, time range và region"
-    - "Link reconciliation có phân quyền"
+    - "Link user SLIs, time range, and region"
+    - "Link access-controlled reconciliation"
     - "Link MIT/RISK tracker"
 
 approval:
   technical_validation: "Technical Lead + Data Owner references"
-  ic_approval: "Cần phê duyệt state và scope"
+  ic_approval: "Required approval for state and scope"
   public_message_approval: "Communications policy"
-  restricted_notice_approval: "Security/Legal khi thuộc trường hợp phải áp dụng"
+  restricted_notice_approval: "Security/Legal when applicable"
   approved_version: "closure-v3"
-  approved_at: "Timestamp sau khi người có quyền xác nhận"
+  approved_at: "Timestamp after authorized confirmation"
 
 channel_matrix:
   - id: "CH-incident"
     audience: "Incident Command"
     required: true
     owner: "IC/Scribe"
-    channel: "Incident record và internal channel"
+    channel: "Incident record and internal channel"
     message_version: "closure-v3-internal"
-    min_evidence: "Decision link, timestamp và trạng thái residual"
+    min_evidence: "Decision link, timestamp, and residual status"
     publish_status: "PENDING"
     verification_status: "PENDING"
 
   - id: "CH-ops"
-    audience: "On-call next shift và service owners"
+    audience: "Next-shift on-call and service owners"
     required: true
     owner: "Operations Lead"
-    channel: "Handoff và issue tracker"
+    channel: "Handoff and issue tracker"
     message_version: "closure-v3-ops"
-    min_evidence: "Owner acknowledgment, alert và runbook links"
+    min_evidence: "Owner acknowledgment, alert and runbook links"
     publish_status: "PENDING"
     verification_status: "PENDING_ACKNOWLEDGMENT"
 
@@ -648,27 +648,27 @@ channel_matrix:
     audience: "Customer Support"
     required: true
     owner: "Support Lead"
-    channel: "Support bulletin và FAQ/macro"
+    channel: "Support bulletin and FAQ/macro"
     message_version: "closure-v3-support"
-    min_evidence: "Macro revision, hướng dẫn payment pending và escalation"
+    min_evidence: "Macro revision, pending-payment guidance, and escalation"
     publish_status: "PENDING"
     verification_status: "PENDING"
 
   - id: "CH-public"
-    audience: "Khách hàng theo incident status page"
-    required: "Theo incident communications policy"
+    audience: "Customers via incident status page"
+    required: "Per incident communications policy"
     owner: "Communications Lead"
     channel: "Service status page"
     message_version: "closure-v3-public"
-    min_evidence: "Published URL, đúng trạng thái và timestamp"
+    min_evidence: "Published URL, accurate status, and timestamp"
     publish_status: "PENDING"
     verification_status: "PENDING"
 
   - id: "CH-targeted"
-    audience: "Cohort khách hàng cần hành động riêng"
-    required: "Theo phân tích impact/hợp đồng/policy"
+    audience: "Customer cohort requiring targeted action"
+    required: "Per impact/contract/policy analysis"
     owner: "Customer Success"
-    channel: "Email, portal hoặc kênh được phép"
+    channel: "Email, portal, or approved channel"
     message_version: "closure-v3-targeted"
     min_evidence: "Cohort definition, send report, delivery exceptions"
     publish_status: "PENDING"
@@ -676,61 +676,61 @@ channel_matrix:
 
   - id: "CH-leadership"
     audience: "Product/Business/Leadership"
-    required: "Theo SEV và escalation policy"
+    required: "Per SEV and escalation policy"
     owner: "IC/Communications Lead"
     channel: "Internal summary"
     message_version: "closure-v3-leadership"
-    min_evidence: "Tác động, residual risks, owners, next decision"
+    min_evidence: "Impact, residual risks, owners, next decision"
     publish_status: "PENDING"
     verification_status: "PENDING"
 
   - id: "CH-vendor"
-    audience: "External provider support case nếu còn liên quan"
-    required: "Khi có case/transaction/quota đang chờ"
+    audience: "External provider support case if applicable"
+    required: "When case/transaction/quota remains pending"
     owner: "Vendor liaison"
     channel: "Provider support portal"
     message_version: "closure-v3-vendor"
-    min_evidence: "Case ID, next action, response và internal DRI"
+    min_evidence: "Case ID, next action, reply, and internal DRI"
     publish_status: "PENDING"
     verification_status: "PENDING"
 
 restricted_workflows:
   security_or_privacy:
-    evaluate: "Theo chính sách, hợp đồng và yêu cầu pháp lý liên quan"
+    evaluate: "Per applicable policy, contracts, and legal requirements"
     owner: "Authorized Security/Privacy/Legal representative"
-    public_disclosure: "Chỉ nội dung đã được thẩm quyền duyệt"
+    public_disclosure: "Only content approved by proper authority"
 
 completion_rules:
-  - "Các channel required có trạng thái và evidence phù hợp"
-  - "Thông điệp kênh khác nhau không mâu thuẫn factsheet approved"
-  - "Handoff bắt buộc đã được người nhận acknowledge"
-  - "Thông báo khách hàng bắt buộc đã được phát đúng cohort"
-  - "Ngoại lệ delivery có owner và kế hoạch xử lý"
-  - "MIT/RISK/backlog được truyền đạt đúng mức phục hồi"
-  - "Các nguồn nhạy cảm chỉ tồn tại trong hệ thống phân quyền"
-  - "IC xác nhận communication gate trước closure theo policy"
+  - "Required channels have matching status and evidence"
+  - "Messages across channels do not contradict approved factsheet"
+  - "Mandatory handoffs acknowledged by recipients"
+  - "Mandatory customer notices delivered to right cohort"
+  - "Delivery exceptions have owners and remediation plans"
+  - "MIT/RISK/backlog communicated accurately per recovery level"
+  - "Sensitive sources reside only in access-controlled systems"
+  - "IC confirms communication gate before closure per policy"
 
 failure_handling:
-  - "Nếu publish lỗi, sửa kênh hoặc dùng phương án được duyệt"
-  - "Nếu cohort sai, dừng phát và đánh giá an toàn thông tin"
-  - "Nếu có dữ kiện muộn, cập nhật version và kênh cần sửa"
-  - "Nếu tác động tái diễn, kích hoạt lại ứng cứu theo policy"
+  - "If publish fails, fix channel or use approved fallback"
+  - "If cohort wrong, halt sending and assess info security"
+  - "If late facts arrive, update version and affected channels"
+  - "If impact recurs, reactivate response per policy"
 
 audit:
-  final_snapshot_version: "Điền khi IC chốt"
-  published_message_links: "Danh sách link theo kênh"
-  sent_at: "Mốc gửi thực cho từng kênh"
-  verified_at: "Mốc xem được hoặc acknowledge"
-  remaining_delivery_exceptions: "Ghi số lượng, owner và trạng thái"
-  follow_up_owner: "Communications Lead hoặc người nhận bàn giao"
-  next_review: "Mốc theo policy/hạn residual work"
+  final_snapshot_version: "Fill when IC finalizes"
+  published_message_links: "List of links per channel"
+  sent_at: "Actual send timestamps per channel"
+  verified_at: "Visibility or acknowledgment timestamps"
+  remaining_delivery_exceptions: "Record count, owner, and status"
+  follow_up_owner: "Communications Lead or handoff recipient"
+  next_review: "Milestone per policy/residual work deadlines"
 ```
 
-Trạng thái `PENDING` trong mẫu được giữ **có chủ đích** để không tạo cảm giác thông báo đã được gửi. Khi sử dụng thật, mỗi mục phải được cập nhật bằng bằng chứng phân phối; những kênh không bắt buộc phải ghi lý do `NOT_APPLICABLE` hoặc giá trị tương đương theo chính sách, không tự xóa khỏi ma trận khi không tiện.
+`PENDING` statuses in the template are **deliberately kept** to avoid implying notices were already sent. In live use, update each row with delivery evidence; non-mandatory channels should record `NOT_APPLICABLE` or policy equivalents with rationale rather than silently deleting rows when inconvenient.
 
-## 19. Mã giả kiểm tra ma trận truyền thông
+## 19. Pseudocode to Check Communication Matrix Completeness
 
-Đoạn Python dưới đây chỉ minh họa cách **phát hiện mục bắt buộc chưa hoàn tất**, không gửi thông báo, không truy cập thông tin khách hàng và không tự đóng sự cố.
+The Python snippet below only illustrates **detecting incomplete mandatory items**; it sends no messages, accesses no customer data, and does not close incidents automatically.
 
 ```python
 def review_communications(channels, incident):
@@ -771,110 +771,110 @@ def review_communications(channels, incident):
     }
 ```
 
-**Giới hạn:** trạng thái gửi từ provider có thể không phản ánh người dùng đã nhận/đọc; một số kênh không cung cấp delivery receipt; việc phân loại `required` phải theo policy và nghĩa vụ thực. Kết quả `ready_for_human_review=true` chỉ nói hồ sơ có vẻ đủ trường, **không chứng minh nội dung đúng, an toàn, đã đến đúng đối tượng hoặc đáp ứng pháp lý**. Quyết định closure cần người có thẩm quyền xem xét.
+**Limitations:** provider send status may not reflect user receipt/reading; some channels lack delivery receipts; marking `required` must match actual policy and obligations. `ready_for_human_review=true` only means fields appear populated—**it does not prove content accuracy, safety, reaching the right audience, or legal compliance**. Closure decisions require authorized human review.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-| Sai lầm | Tác động | Cách phòng tránh |
+| Mistake | Impact | Prevention |
 |---|---|---|
-| **Đóng ticket trước khi thông báo liên quan được cập nhật** | Status page/Support tiếp tục báo lỗi, khách hàng không biết trạng thái | Communication matrix có gate và owner |
-| **Công bố “fully restored” khi chỉ core recovered** | Người dùng tin mọi chức năng đã bình thường dù queue/flag còn ảnh hưởng | Dùng factsheet và phân biệt trạng thái |
-| **Mỗi nhóm tự soạn số liệu** | Timezone, phạm vi, số tác động mâu thuẫn | Snapshot/version chung, reviewer theo chuyên môn |
-| **Lấy mốc publish làm mốc recovery** | Sai báo cáo thời gian phục hồi | Lưu hai timestamp riêng |
-| **Email sent là đủ** | Bounce hoặc cohort thiếu không được xử lý | Delivery exceptions/visibility check theo kênh |
-| **Yêu cầu mọi khách hàng xác nhận đã đọc** | Không khả thi và không cần thiết với public broadcast | Đặt minimum evidence đúng loại kênh |
-| **Không cập nhật Support macro** | CS khuyên retry payment mù quáng hoặc báo ETA sai | Support Lead review và acknowledge |
-| **Bỏ on-call handoff vì đã gửi internal summary** | Người trực không biết MIT/risk, gỡ flag nguy hiểm | Handoff cụ thể và acknowledgement |
-| **Giải tán bridge vendor quá sớm** | Callback/quota/reconciliation còn mở không ai theo dõi | Internal vendor liaison giữ case và next action |
-| **Thông báo tất cả đều “không có dữ liệu bị ảnh hưởng”** | Đối soát chưa xong, phát ngôn vượt bằng chứng | Nêu phần đang kiểm tra và phạm vi chắc chắn |
-| **Gửi thông tin nhạy cảm ra kênh rộng** | Rò rỉ transaction, topology, dữ liệu cá nhân | Phân loại thông điệp theo quyền |
-| **Ghi “Risk accepted” thiếu phê duyệt** | Nghiệp vụ/an toàn không có người chịu trách nhiệm | Authority, giới hạn, thời hạn và record chấp thuận |
-| **Không biết status page và email khác phiên bản** | Người dùng nhận thông tin trái nhau | Versioned messages, amendment policy |
-| **Đã có tin mới nhưng không sửa tin cũ gây hại** | Người dùng vẫn làm theo hướng dẫn nguy hiểm | Corrigendum có owner và đánh giá nghĩa vụ hỗ trợ |
-| **Không có đường trả lời phản hồi sau closure** | Case muộn bị bỏ sót, sự cố tái phát không kích hoạt | Support/watch/escalation và reopen criteria |
-| **Dùng closure notice thay postmortem** | Gán nguyên nhân chưa chắc hoặc bỏ qua học tập | Công bố trạng thái đã biết; review nguyên nhân riêng |
+| **Closing ticket before updating notices** | Status page/Support keeps reporting outage, users confused | Communication matrix with gate and owner |
+| **Announcing "fully restored" when only core recovered** | Users assume everything works while queues/flags still degrade | Use factsheet and distinguish statuses |
+| **Each team writes its own numbers** | Conflicting timezones, scopes, impact counts | Shared versioned snapshot, domain reviewers |
+| **Using publish time as recovery time** | Skews recovery duration reporting | Store two separate timestamps |
+| **Assuming email "Sent" is enough** | Bounces or missing cohorts go unhandled | Per-channel delivery exceptions/visibility checks |
+| **Requiring every customer to acknowledge reading** | Impossible and unnecessary for public broadcasts | Set minimum evidence suited to channel type |
+| **Skipping Support macro updates** | CS advises blind payment retries or wrong ETAs | Support Lead reviews and acknowledges |
+| **Skipping on-call handoff because internal summary went out** | Next shift misses MIT/risks, flips dangerous flags | Concrete handoff and acknowledgment |
+| **Closing vendor bridge too early** | Open callbacks/quotas/reconciliations go untracked | Internal vendor liaison holds case and next action |
+| **Saying "no data affected" prematurely** | Reconciliation unfinished, claims outpace evidence | State what is under check and verified scope |
+| **Posting sensitive info in wide channels** | Leaks transactions, topology, personal data | Classify messaging by permissions |
+| **Writing "Risk accepted" without authority** | Business/safety lacks real accountability | Authority, limits, expiry, and acceptance record |
+| **Status page and email on different versions** | Users receive conflicting facts | Versioned messages, amendment policy |
+| **Updating facts without fixing harmful old guidance** | Users still follow risky instructions | Owned corrigendum and support obligation review |
+| **No post-closure feedback loop** | Late cases dropped, recurrence fails to re-trigger | Support/watch/escalation and reopen criteria |
+| **Using closure notice as a postmortem** | Attributes unverified cause or skips learning | Announce known status; review causes separately |
 
-## 21. Bài tập tình huống
+## 21. Scenario Exercises
 
-**Tình huống A — Status page xanh nhưng Support vẫn nói đang lỗi.** Checkout đã đạt điều kiện core recovery, Comms cập nhật status page, nhưng ca trực CS dùng macro cũ “dịch vụ gián đoạn, thử lại sau”.
+**Scenario A — Green status page while Support still says broken.** Checkout met core recovery, Comms updated the status page, yet CS agents use an old macro saying "service down, try again later".
 
-*Gợi ý:* Communication gate chưa hoàn tất cho Support. Cần cập nhật macro/FAQ, xác minh người trực nhận phiên bản đúng và hướng dẫn xử lý pending. Không tự khẳng định tất cả đã được thông báo chỉ từ trạng thái status page.
+*Hint:* Communication gate incomplete for Support. Update macros/FAQs, verify agents received the new version, and include pending-transaction handling. Never claim everyone is notified based on status page state alone.
 
-**Tình huống B — Chưa rõ trạng thái thanh toán.** Đội muốn gửi “Mọi giao dịch đã hoạt động bình thường; bạn có thể thử lại mọi thanh toán thất bại” dù còn 40 payment operations chưa đối soát.
+**Scenario B — Uncertain payment states.** Team wants to send "All transactions operating normally; feel free to retry any failed payments" even though 40 payment operations await reconciliation.
 
-*Gợi ý:* Đó là hướng dẫn có thể gây duplicate. Cần Payment/Data owner xác minh giao dịch đã commit hay chưa, soạn hướng dẫn kiểm tra trạng thái trước khi retry, cập nhật Support và kênh khách hàng mục tiêu. Không tuyên bố dữ liệu an toàn khi chưa có bằng chứng.
+*Hint:* That guidance can cause duplicates. Have Payment/Data owners check whether transactions committed, draft instructions to verify status before retrying, and update Support and targeted customer channels. Never claim data safety without evidence.
 
-**Tình huống C — Một tenant bị chặn do NAT.** SLI toàn hệ thống tốt, nhưng một tenant có 60% operation bị rate limit. Status page định “Resolved”.
+**Scenario C — One tenant blocked by NAT.** Global SLIs are good, yet one tenant has 60% of operations rate-limited. Status page is set to "Resolved".
 
-*Gợi ý:* Phạm vi người dùng chưa được khôi phục đồng đều. Cần phân đoạn, xử lý tenant, thông báo có mục tiêu và trạng thái công bố phù hợp policy; không dùng trung bình toàn hệ thống để phủ nhận tác động rõ.
+*Hint:* User scope has not recovered uniformly. Segment data, address the tenant, send targeted notices, and choose a policy-accurate public status; do not use global averages to deny clear impact.
 
-**Tình huống D — Gửi email theo cohort sai.** Danh sách khách hàng bị ảnh hưởng chứa một số account không thuộc phạm vi và một số account thuộc phạm vi chưa có địa chỉ hợp lệ.
+**Scenario D — Emailing the wrong cohort.** The affected-customer list contains out-of-scope accounts and lacks valid addresses for several in-scope accounts.
 
-*Gợi ý:* Không gửi toàn bộ bằng danh sách chưa xác minh. Kiểm tra phương pháp xác định cohort, quyền liên hệ, bảo mật, lỗi bounce; phối hợp Account/Support dùng kênh thay thế hợp lệ và lưu coverage theo policy.
+*Hint:* Do not blast an unverified list. Audit cohort query, contact permissions, security, and bounces; coordinate with Account/Support on valid alternate channels and log coverage per policy.
 
-**Tình huống E — Vendor case đã được đóng nhưng callback còn thiếu.** Ứng dụng đã phục hồi, vendor tự đóng case hỗ trợ; nhóm Payment vẫn cần xác minh callback muộn.
+**Scenario E — Vendor closed case while callbacks remain missing.** App recovered, vendor auto-closed the support ticket; Payments still needs to verify late callbacks.
 
-*Gợi ý:* Vendor liaison nội bộ phải giữ việc đối soát, yêu cầu mở lại/tạo case liên kết theo quy trình và có mốc follow-up. Không coi vendor closed là mọi transaction đã ổn.
+*Hint:* Internal vendor liaison must retain reconciliation ownership, request reopening or link a new case per procedure, and set follow-up milestones. Do not treat vendor-closed as all transactions settled.
 
-**Tình huống F — On-call chưa nhận bàn giao.** Incident channel có thông báo đóng, nhưng người trực tiếp theo không biết Recommendation flag còn OFF và report queue vẫn bị giới hạn.
+**Scenario F — On-call never received handoff.** Incident channel has a closure post, yet the next shift does not know Recommendation flag is OFF and report queues are throttled.
 
-*Gợi ý:* Chưa có acknowledgement quan trọng. Gửi handoff vận hành có flag/config, guardrails, runbook, owner, mốc review và triggers; chỉ khi người nhận xác nhận mới coi ownership transferred.
+*Hint:* Missing critical acknowledgment. Send an operational handoff with flags/configs, guardrails, runbooks, owners, review dates, and triggers; only once acknowledged is ownership transferred.
 
-**Tình huống G — Phát hiện dữ liệu muộn.** Sau khi status page báo `Resolved`, Data Owner phát hiện một nhóm hóa đơn chưa được phát hành dù queue depth bằng 0.
+**Scenario G — Late data discrepancy discovered.** After status page marked `Resolved`, Data Owner finds a batch of unissued invoices despite queue depth at 0.
 
-*Gợi ý:* Kiểm tra accepted–completed–DLQ/TTL, xác định có hại đang diễn ra không để kích hoạt ứng cứu; sửa factsheet, phát đính chính trên kênh liên quan, thông báo nhóm khách hàng bị ảnh hưởng theo nghĩa vụ. Đừng âm thầm sửa lịch sử công bố.
+*Hint:* Check accepted–completed–DLQ/TTL, determine if harm is ongoing to reactivate response; amend the factsheet, issue corrections on relevant channels, and notify affected customers per obligations. Never silently rewrite public history.
 
-**Tình huống H — Lỗi bảo mật chưa được kết luận.** Cảnh báo xác thực biến mất, đội định viết “không có tài khoản nào bị truy cập trái phép”.
+**Scenario H — Security incident unproven.** Auth alerts cleared, so the team plans to write "zero accounts were accessed without authorization".
 
-*Gợi ý:* Không được suy từ hết alert sang kết luận về dữ liệu. Bảo mật/Privacy/Legal cần đánh giá evidence và nghĩa vụ thông báo riêng; công bố trạng thái dịch vụ đúng mức đã xác minh, không khẳng định quá mức.
+*Hint:* Never infer data conclusions from cleared alerts. Security/Privacy/Legal must assess evidence and separate notification duties; announce verified service availability without overclaiming.
 
-**Tình huống I — Múi giờ gây sai lệch.** Technical log báo recovery `09:24Z`, CS bulletin ghi “09:24 ICT”, status page ghi “16:24 UTC+7”.
+**Scenario I — Timezone error causes confusion.** Technical log says recovery `09:24Z`, CS bulletin says "09:24 ICT", status page says "16:24 UTC+7".
 
-*Gợi ý:* `09:24Z` tương ứng `16:24 UTC+7`, không phải `09:24 ICT`. Cần sửa bản CS, giữ audit, thông báo corrigendum nếu ảnh hưởng đến quyết định khách hàng. Sử dụng timestamp có offset.
+*Hint:* `09:24Z` equals `16:24 UTC+7`, not `09:24 ICT`. Fix the CS bulletin, keep an audit trail, and issue a corrigendum if it affected customer decisions. Use timestamps with offsets.
 
-**Tình huống J — Thông điệp nói “fix deployed”, thực tế mới merged.** PR fix retry đã qua code review nhưng traffic production vẫn đang chạy bản rollback. Leadership summary ghi “root cause fixed”.
+**Scenario J — Message says "fix deployed" when only merged.** The retry-fix PR passed code review while production traffic still runs the rollback. Leadership summary states "root cause fixed".
 
-*Gợi ý:* Phân biệt core recovered via rollback với candidate fix. Sửa factsheet và các thông báo cần thiết, gắn owner rollout, acceptance và mốc review. Không tự nâng trạng thái để tạo ấn tượng đã hoàn thành.
+*Hint:* Distinguish core recovered via rollback from candidate fix. Correct the factsheet and notices, attach rollout owner, acceptance criteria, and review date. Never inflate status to create an illusion of completion.
 
-## 22. Checklist xác nhận kênh trước khi đóng sự cố
+## 22. Pre-Closure Channel Verification Checklist
 
-**Sự thật và phê duyệt**
+**Facts and Approvals**
 
-- [ ] IC/Technical/Data owners đã xác nhận trạng thái phục hồi, phạm vi và các ngoại lệ trọng yếu.
-- [ ] Factsheet có incident ID, version, `as_of`, timezone, nguồn bằng chứng và mức chắc chắn.
-- [ ] Không trộn `mitigated`, `core recovered`, `fully restored` và `fix verified`.
-- [ ] Mỗi nội dung được phê duyệt theo role/policy; Security/Legal/Privacy được tham vấn khi cần.
-- [ ] Thông điệp không đưa thông tin nhạy cảm vượt quyền hoặc kết luận chưa đủ evidence.
+- [ ] IC/Technical/Data owners confirmed recovery status, scope, and material exceptions.
+- [ ] Factsheet includes incident ID, version, `as_of`, timezone, evidence sources, and certainty levels.
+- [ ] Did not conflate `mitigated`, `core recovered`, `fully restored`, and `fix verified`.
+- [ ] Every notice approved per role/policy; Security/Legal/Privacy consulted when needed.
+- [ ] Messages exclude restricted sensitive data or unproven conclusions.
 
-**Đối tượng và kênh**
+**Audiences and Channels**
 
-- [ ] Ma trận audience–channel–owner–required–evidence đã có và phản ánh đúng blast radius.
-- [ ] Status page/components được cập nhật với đúng trạng thái, lịch sử và thông báo hiển thị.
-- [ ] Customer Support macro/FAQ, hướng dẫn pending/retry và escalation đã được cập nhật.
-- [ ] Cohort khách hàng có nghĩa vụ nhận tin được xác minh, lỗi gửi/coverage có owner và phương án.
-- [ ] Ca trực/Service Owners đã nhận handoff MIT, RISK, alert và runbook; acknowledgment bắt buộc có bằng chứng.
-- [ ] Product/Leadership/Business và vendor nhận thông tin nếu cần theo policy và case đang mở.
-- [ ] Các thông điệp trên các kênh khác nhau **nhất quán về kết quả**, dù mức chi tiết khác.
+- [ ] Audience–channel–owner–required–evidence matrix built matching blast radius.
+- [ ] Status page/components updated with accurate status, preserved history, and visible notice.
+- [ ] Customer Support macros/FAQs, pending/retry instructions, and escalation updated.
+- [ ] Customer cohorts owed notices verified, delivery errors/coverage owned with remediation plans.
+- [ ] On-call/Service Owners received MIT, RISK, alert, and runbook handoff; mandatory acknowledgments evidenced.
+- [ ] Product/Leadership/Business and vendors notified where required by policy and open cases.
+- [ ] Messages across channels are **consistent on outcomes**, even at differing detail levels.
 
-**Phân phối và xác minh**
+**Distribution and Verification**
 
-- [ ] Phân biệt drafted/approved/sent/published/delivered/acknowledged; không tự suy người đọc đã hiểu.
-- [ ] Lưu timestamp phát hành và link/message ID phù hợp; không lấy publish time làm recovery time.
-- [ ] Kiểm tra lỗi publish, email bounce, mailing list sai, tin cũ hoặc alert kênh hỗ trợ chưa cập nhật.
-- [ ] Các kênh required có bằng chứng hoàn tất tương ứng; Pending có owner và lộ trình rõ.
-- [ ] Có quy trình đính chính/versioning khi dữ liệu hoặc phạm vi thay đổi sau closure.
+- [ ] Distinguished drafted/approved/sent/published/delivered/acknowledged; never assumed reader comprehension.
+- [ ] Saved publish timestamps and message IDs/links; did not equate publish time with recovery time.
+- [ ] Checked for publish failures, email bounces, wrong mailing lists, stale banners, or un-updated support alerts.
+- [ ] Required channels hold completion evidence; Pending items have clear owners and paths.
+- [ ] Correction/versioning workflow exists if data or scope changes post-closure.
 
-**Phần còn tồn và đóng điều phối**
+**Residuals and Closing Coordination**
 
-- [ ] Workaround, backlog, giao dịch chưa rõ và rủi ro còn lại được diễn đạt đúng theo từng audience.
-- [ ] Người dùng biết cần/không cần hành động gì và kênh hỗ trợ chính thức ở đâu.
-- [ ] Residual follow-up có DRI, review date, acceptance và ngưỡng escalation.
-- [ ] Trạng thái closure thực được IC/người được ủy quyền chấp thuận; communication gate chỉ là một phần của closure.
-- [ ] Có người theo dõi phản hồi sau thông báo và điều kiện mở lại/khởi động sự cố khi tái phát.
-- [ ] Postmortem không đổ lỗi, cập nhật runbook và diễn tập đã được giao owner theo quy trình.
+- [ ] Workarounds, backlogs, uncertain transactions, and residual risks tailored accurately per audience.
+- [ ] Users know what actions to take/avoid and where official support lives.
+- [ ] Residual follow-ups have DRI, review date, acceptance, and escalation thresholds.
+- [ ] Actual closure status approved by IC/authorized role; communication gate is only one part of closure.
+- [ ] Post-notice feedback monitoring and reopen/reactivation criteria are assigned.
+- [ ] Blameless postmortem, runbook updates, and drills assigned owners per workflow.
 
-## Ghi nhớ
+## Takeaways
 
-**Hoàn tất thông báo không phải gửi một tin cuối rồi đóng kênh ứng cứu.** Đó là xác nhận rằng **đúng sự thật đã đến đúng đối tượng, qua đúng kênh, ở đúng mức bảo mật và với bằng chứng phù hợp**; đồng thời những người phải hành động đã nhận trách nhiệm. Một status page xanh không thay việc cập nhật Customer Support; một email `Sent` không chứng minh người nhận đã được phục vụ; một câu `Resolved` không xóa backlog, giao dịch pending hoặc biện pháp tạm thời.
+**Completing notifications is not firing off one final chat message and closing the incident channel.** It is verifying that **accurate facts reached the right audiences, through the right channels, at the right confidentiality tier, backed by completion evidence**, while everyone who must act has accepted ownership. A green status page does not replace updating Customer Support; an email marked `Sent` does not prove recipients were served; a `Resolved` label does not erase backlogs, pending transactions, or active workarounds.
 
-Trong Incident Command, hãy bắt đầu từ **closure factsheet được phê duyệt**, lập **ma trận audience–channel–owner–completion evidence**, phát hành phiên bản nhất quán, kiểm tra phân phối và xử lý ngoại lệ. Khi có bằng chứng muộn, cập nhật có kiểm soát thay vì sửa lặng lẽ. Những thông báo minh bạch này giúp người dùng hành động an toàn, đội trực tiếp quản lý rủi ro còn lại và tổ chức chuyển sang postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó với một hồ sơ đáng tin cậy.
+In Incident Command, start from an **approved closure factsheet**, build an **audience–channel–owner–completion evidence matrix**, publish consistent versions, verify delivery, and handle exceptions. When late evidence arrives, issue controlled amendments rather than editing silently. Transparent communications enable users to act safely, standing teams to manage residual risks, and the organization to transition into blameless postmortems, runbook improvements, and response drills with a trustworthy record.

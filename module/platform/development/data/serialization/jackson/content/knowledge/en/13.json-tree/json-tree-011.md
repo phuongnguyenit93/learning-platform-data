@@ -1,21 +1,21 @@
-# Chuyển đổi giữa cây JSON và đối tượng Java
+# Converting Between JSON Trees and Java Objects
 
-Jackson không chỉ đọc JSON thành POJO hoặc ghi POJO thành chuỗi JSON. Nó còn cung cấp **Tree Model** để biểu diễn JSON thành một cây node trong bộ nhớ. Từ cây này, ứng dụng có thể đọc một vài thuộc tính, kiểm tra cấu trúc, thêm hoặc xóa field, biến đổi dữ liệu rồi chuyển kết quả thành đối tượng Java.
+Jackson does not only read JSON into POJOs or write POJOs to JSON strings. It also provides the **Tree Model** to represent JSON as an in-memory tree of nodes. From this tree, an application can read a few properties, inspect the structure, add or remove fields, transform data, and then convert the result into Java objects.
 
-Trong Jackson, lớp cơ sở của Tree Model là `JsonNode`. Object JSON thường được biểu diễn bằng `ObjectNode`, array bằng `ArrayNode`, còn string, number, boolean và null được biểu diễn bằng các node giá trị tương ứng. `ObjectMapper` cung cấp những API quan trọng để đi qua lại giữa cây JSON và object Java:
+In Jackson, the base class of the Tree Model is `JsonNode`. A JSON object is usually represented by `ObjectNode`, an array by `ArrayNode`, and strings, numbers, booleans, and null by their corresponding value nodes. `ObjectMapper` provides key APIs for moving back and forth between JSON trees and Java objects:
 
-- `readTree(...)`: đọc JSON thành cây `JsonNode`.
-- `valueToTree(...)`: chuyển một object Java thành cây JSON.
-- `treeToValue(...)`: chuyển một cây JSON thành kiểu Java cụ thể.
-- `convertValue(...)`: chuyển một giá trị Java hoặc node sang kiểu đích thông qua cơ chế ánh xạ của Jackson.
+- `readTree(...)`: reads JSON into a `JsonNode` tree.
+- `valueToTree(...)`: converts a Java object into a JSON tree.
+- `treeToValue(...)`: converts a JSON tree into a specific Java type.
+- `convertValue(...)`: converts a Java value or node to a target type via Jackson's mapping mechanism.
 
-Tree Model hữu ích khi cấu trúc JSON thay đổi, khi chỉ cần xử lý một phần dữ liệu hoặc khi cần biến đổi JSON trước khi tạo DTO. Nếu schema đã biết và chỉ cần chuyển toàn bộ dữ liệu, Data Binding trực tiếp thường ngắn gọn hơn.
+The Tree Model is useful when the JSON structure varies, when only part of the data needs processing, or when JSON must be transformed before creating a DTO. If the schema is known and the entire payload just needs conversion, direct Data Binding is usually more concise.
 
-## 1. Cây JSON và đối tượng Java là hai mô hình khác nhau
+## 1. JSON trees and Java objects are two different models
 
-Một đối tượng Java có kiểu cụ thể, field, method, constructor và các quy tắc truy cập. JSON chỉ mô tả cấu trúc dữ liệu gồm object, array và các giá trị scalar. Tree Model biểu diễn cấu trúc JSON thành các node có thể duyệt và thao tác trong bộ nhớ.
+A Java object has concrete types, fields, methods, constructors, and access rules. JSON only describes a data structure consisting of objects, arrays, and scalar values. The Tree Model represents JSON structure as nodes that can be traversed and manipulated in memory.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -30,7 +30,7 @@ Ví dụ JSON:
 }
 ```
 
-Cây tương ứng có thể hình dung như sau:
+The corresponding tree can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -45,11 +45,11 @@ flowchart TD
     F --> H[postalCode: NullNode]
 ```
 
-Tree Model không tự biết node `id` là `long`, `name` là thuộc tính của lớp `User` hay `roles` là `List<String>`. Nó chỉ giữ kiểu dữ liệu JSON và cấu trúc lồng nhau. Khi chuyển cây thành POJO, ứng dụng phải cung cấp kiểu Java đích để Jackson thực hiện ánh xạ.
+The Tree Model does not automatically know that node `id` is a `long`, `name` is a property of class `User`, or `roles` is `List<String>`. It only stores JSON data types and nested structure. When converting a tree to a POJO, the application must provide the target Java type so Jackson can perform the mapping.
 
-## 2. Đọc JSON thành cây bằng `readTree()`
+## 2. Reading JSON into a tree with `readTree()`
 
-Khi JSON đã có trong một `String`, có thể đọc trực tiếp:
+When JSON is already in a `String`, it can be read directly:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -69,9 +69,9 @@ String json = """
 JsonNode root = mapper.readTree(json);
 ```
 
-`root` là node gốc. Trong ví dụ này, nó là `ObjectNode` vì JSON gốc là object. `readTree()` cũng có overload đọc từ `InputStream`, `Reader`, `byte[]` và các nguồn dữ liệu khác mà Jackson hỗ trợ.
+`root` is the root node. In this example, it is an `ObjectNode` because the root JSON is an object. `readTree()` also has overloads reading from `InputStream`, `Reader`, `byte[]`, and other data sources supported by Jackson.
 
-Nếu nguồn JSON là tệp, không cần đọc toàn bộ tệp thành chuỗi trước:
+If the JSON source is a file, there is no need to read the entire file into a string first:
 
 ```java
 import java.io.InputStream;
@@ -80,17 +80,17 @@ import java.nio.file.Path;
 
 try (InputStream input = Files.newInputStream(Path.of("user.json"))) {
     JsonNode root = mapper.readTree(input);
-    // Tiếp tục xử lý root trong phạm vi này.
+    // Continue processing root within this scope.
 }
 ```
 
-`readTree()` vẫn xây dựng cây trong bộ nhớ. Với JSON rất lớn, cây có thể chiếm nhiều bộ nhớ; khi cần xử lý từng token mà không giữ toàn bộ cấu trúc, hãy cân nhắc Streaming API (`JsonParser`).
+`readTree()` still builds the tree in memory. For very large JSON, the tree can consume substantial memory; when you need to process token by token without holding the entire structure, consider the Streaming API (`JsonParser`).
 
-## 3. Truy cập thuộc tính trong `JsonNode`
+## 3. Accessing properties in `JsonNode`
 
-`JsonNode` cung cấp nhiều cách lấy node con. Hai phương thức thường dùng là `get()` và `path()`.
+`JsonNode` provides several ways to get child nodes. Two common methods are `get()` and `path()`.
 
-### 3.1. Dùng `get()`
+### 3.1. Using `get()`
 
 ```java
 JsonNode nameNode = root.get("name");
@@ -100,62 +100,62 @@ if (nameNode != null) {
 }
 ```
 
-`get("name")` trả về `null` nếu object không có field đó. Nếu field tồn tại và giá trị JSON là `null`, phương thức trả về một `NullNode`, không phải Java `null`.
+`get("name")` returns `null` if the object lacks that field. If the field exists and its JSON value is `null`, the method returns a `NullNode`, not Java `null`.
 
-### 3.2. Dùng `path()`
+### 3.2. Using `path()`
 
 ```java
 String city = root.path("address").path("city").asText("Unknown");
 ```
 
-`path()` trả về `MissingNode` khi field không tồn tại. Vì vậy, có thể nối nhiều lần `path()` mà không cần kiểm tra Java `null` sau mỗi cấp. `asText("Unknown")` dùng giá trị mặc định nếu node không thể cung cấp giá trị text phù hợp.
+`path()` returns `MissingNode` when the field does not exist. Therefore, you can chain multiple `path()` calls without checking for Java `null` after each level. `asText("Unknown")` uses the default value if the node cannot provide an appropriate text value.
 
-### 3.3. Phân biệt field thiếu và field null
+### 3.3. Distinguishing missing fields and null fields
 
-Khi xử lý dữ liệu đầu vào, cần phân biệt:
+When handling input data, distinguish:
 
-- Field không tồn tại: `get()` trả về Java `null`, còn `path()` trả về `MissingNode`.
-- Field có giá trị JSON null: node là `NullNode`.
-- Field có giá trị rỗng: ví dụ `TextNode` chứa `""`, `ArrayNode` rỗng hoặc `ObjectNode` rỗng.
+- Field does not exist: `get()` returns Java `null`, while `path()` returns `MissingNode`.
+- Field has a JSON null value: the node is `NullNode`.
+- Field has an empty value: e.g., `TextNode` containing `""`, empty `ArrayNode`, or empty `ObjectNode`.
 
-Ví dụ:
+For example:
 
 ```java
 JsonNode missing = root.path("unknownField");
 JsonNode postalCode = root.path("address").path("postalCode");
 
-System.out.println(missing.isMissingNode()); // true nếu không có field
-System.out.println(postalCode.isNull());     // true nếu JSON ghi null
+System.out.println(missing.isMissingNode()); // true if field does not exist
+System.out.println(postalCode.isNull());     // true if JSON specifies null
 ```
 
-Các phương thức `has()` và `hasNonNull()` cũng hữu ích:
+`has()` and `hasNonNull()` are also useful:
 
 ```java
 boolean fieldExists = root.has("name");
 boolean fieldHasValue = root.hasNonNull("name");
 ```
 
-`has()` trả về true khi field tồn tại kể cả khi giá trị là JSON null. `hasNonNull()` chỉ trả về true nếu field tồn tại và không phải `NullNode`.
+`has()` returns true when the field exists even if its value is JSON null. `hasNonNull()` returns true only if the field exists and is not `NullNode`.
 
-### 3.4. Đọc giá trị theo kiểu
+### 3.4. Reading values by type
 
-Một số phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `asText()` | Lấy giá trị dưới dạng text khi node hỗ trợ chuyển đổi. |
-| `asInt()` / `asInt(defaultValue)` | Lấy giá trị integer hoặc giá trị mặc định. |
-| `asLong()` | Lấy giá trị long. |
-| `asDouble()` | Lấy giá trị double. |
-| `asBoolean()` | Lấy giá trị boolean. |
-| `isTextual()` | Kiểm tra node là string. |
-| `isIntegralNumber()` | Kiểm tra node là số nguyên. |
-| `isNumber()` | Kiểm tra node là số. |
-| `isBoolean()` | Kiểm tra node là boolean. |
-| `isObject()` / `isArray()` | Kiểm tra cấu trúc object hoặc array. |
-| `isNull()` / `isMissingNode()` | Phân biệt JSON null và field không tồn tại. |
+| `asText()` | Gets value as text when the node supports conversion. |
+| `asInt()` / `asInt(defaultValue)` | Gets integer value or default value. |
+| `asLong()` | Gets long value. |
+| `asDouble()` | Gets double value. |
+| `asBoolean()` | Gets boolean value. |
+| `isTextual()` | Checks if node is a string. |
+| `isIntegralNumber()` | Checks if node is an integer number. |
+| `isNumber()` | Checks if node is a number. |
+| `isBoolean()` | Checks if node is a boolean. |
+| `isObject()` / `isArray()` | Checks object or array structure. |
+| `isNull()` / `isMissingNode()` | Distinguishes JSON null and non-existent field. |
 
-Các phương thức `asXxx()` thường cố gắng chuyển đổi và có thể trả giá trị mặc định nếu node không phù hợp. Nếu kiểu dữ liệu chính xác là điều kiện bắt buộc, hãy kiểm tra `isTextual()`, `isIntegralNumber()` hoặc loại node tương ứng trước khi đọc.
+`asXxx()` methods generally attempt conversion and may return a default value if the node is incompatible. If exact data types are strictly required, check `isTextual()`, `isIntegralNumber()`, or the corresponding node type before reading.
 
 ```java
 JsonNode ageNode = root.path("age");
@@ -165,9 +165,9 @@ if (!ageNode.isIntegralNumber()) {
 int age = ageNode.intValue();
 ```
 
-## 4. Duyệt object và array
+## 4. Traversing objects and arrays
 
-Với object, có thể duyệt từng cặp tên field và node:
+With an object, you can iterate over pairs of field name and node:
 
 ```java
 Iterator<Map.Entry<String, JsonNode>> fields = root.fields();
@@ -178,14 +178,14 @@ while (fields.hasNext()) {
 }
 ```
 
-Một số API duyệt khác:
+Other traversal APIs:
 
-- `fieldNames()` trả về iterator tên field.
-- `fields()` trả về iterator các cặp tên và node.
-- `elements()` trả về iterator các node con.
-- `size()` trả số phần tử trực tiếp của object hoặc array.
+- `fieldNames()` returns an iterator of field names.
+- `fields()` returns an iterator of name and node pairs.
+- `elements()` returns an iterator of child nodes.
+- `size()` returns the direct element count of the object or array.
 
-Với array, có thể truy cập theo index:
+With an array, you can access by index:
 
 ```java
 JsonNode roles = root.path("roles");
@@ -197,11 +197,11 @@ if (roles.isArray()) {
 }
 ```
 
-Hoặc truy cập phần tử cụ thể bằng `get(index)`/`path(index)`. Cần kiểm tra `isArray()` và giới hạn index nếu index đến từ dữ liệu bên ngoài.
+Or access a specific element with `get(index)`/`path(index)`. Check `isArray()` and index bounds if the index comes from external data.
 
-## 5. Chuyển đối tượng Java thành cây JSON bằng `valueToTree()`
+## 5. Converting a Java object to a JSON tree with `valueToTree()`
 
-Khi đã có object Java và muốn thao tác với cấu trúc JSON, có thể dùng `valueToTree()`:
+When you already have a Java object and want to work with its JSON structure, you can use `valueToTree()`:
 
 ```java
 User user = new User(42L, "An", true);
@@ -209,9 +209,9 @@ User user = new User(42L, "An", true);
 ObjectNode userNode = mapper.valueToTree(user);
 ```
 
-Jackson sử dụng quy tắc serialization hiện hành để tạo cây node. Các annotation như `@JsonProperty`, `@JsonIgnore`, naming strategy, serializer tùy chỉnh và module đã đăng ký có thể ảnh hưởng đến kết quả giống như khi ghi JSON.
+Jackson uses active serialization rules to build the node tree. Annotations such as `@JsonProperty`, `@JsonIgnore`, naming strategies, custom serializers, and registered modules can affect the result just like when writing JSON.
 
-Ví dụ lớp Java:
+Example Java class:
 
 ```java
 public class User {
@@ -242,38 +242,38 @@ public class User {
 }
 ```
 
-`valueToTree()` trả về node JSON, không phải chuỗi JSON. Nếu cần gửi nội dung ra HTTP hoặc ghi tệp, có thể tiếp tục dùng `writeValueAsString()` hoặc `writeValue()` trên node.
+`valueToTree()` returns a JSON node, not a JSON string. If you need to send the content over HTTP or write it to a file, you can subsequently use `writeValueAsString()` or `writeValue()` on the node.
 
 ```java
 JsonNode tree = mapper.valueToTree(user);
 String json = mapper.writeValueAsString(tree);
 ```
 
-Không cần tuần tự hóa object thành chuỗi rồi gọi `readTree()` chỉ để tạo cây:
+There is no need to serialize an object to a string and then call `readTree()` just to get a tree:
 
 ```java
-// Vòng chuyển đổi không cần thiết:
+// Unnecessary round-trip conversion:
 String json = mapper.writeValueAsString(user);
 JsonNode tree = mapper.readTree(json);
 
-// Trực tiếp hơn:
+// More direct:
 JsonNode tree = mapper.valueToTree(user);
 ```
 
-`valueToTree()` sử dụng cơ chế chuyển đổi nội bộ của Jackson và tránh tạo chuỗi JSON trung gian.
+`valueToTree()` uses Jackson's internal conversion mechanism and avoids creating an intermediate JSON string.
 
-## 6. Chuyển cây JSON thành POJO bằng `treeToValue()`
+## 6. Converting a JSON tree to a POJO with `treeToValue()`
 
-Khi cây JSON có cấu trúc phù hợp với một lớp Java, dùng `treeToValue()`:
+When a JSON tree has a structure matching a Java class, use `treeToValue()`:
 
 ```java
 JsonNode root = mapper.readTree(json);
 User user = mapper.treeToValue(root, User.class);
 ```
 
-Jackson sử dụng deserializer của kiểu `User` để ánh xạ các property trong cây. Các quy tắc như `@JsonProperty`, `@JsonCreator`, module và cấu hình unknown property vẫn có tác dụng theo mapper đang dùng.
+Jackson uses the deserializer for type `User` to map the properties in the tree. Rules such as `@JsonProperty`, `@JsonCreator`, modules, and unknown property settings remain active according to the mapper in use.
 
-Ví dụ, nếu `root` chứa:
+For example, if `root` contains:
 
 ```json
 {
@@ -283,13 +283,13 @@ Ví dụ, nếu `root` chứa:
 }
 ```
 
-thì `treeToValue(root, User.class)` tạo một `User` với các giá trị tương ứng. Nếu node không phù hợp với kiểu đích, chẳng hạn node gốc là array nhưng kiểu đích là POJO thông thường, Jackson có thể ném lỗi ánh xạ.
+then `treeToValue(root, User.class)` creates a `User` with the corresponding values. If the node does not fit the target type—such as a root node being an array while the target type is a regular POJO—Jackson can throw a mapping error.
 
-### 6.1. Kiểu generic khi chuyển cây
+### 6.1. Generic types when converting trees
 
-`treeToValue()` với `Class<T>` thuận tiện cho kiểu cụ thể. Với `List<User>` hoặc wrapper generic, cần giữ đầy đủ thông tin kiểu bằng `JavaType`, `TypeReference` hoặc `ObjectReader`.
+`treeToValue()` with `Class<T>` is convenient for concrete types. With `List<User>` or generic wrappers, preserve full type information using `JavaType`, `TypeReference`, or `ObjectReader`.
 
-Có thể dùng `convertValue()` với `TypeReference`:
+You can use `convertValue()` with `TypeReference`:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -300,7 +300,7 @@ List<User> users = mapper.convertValue(
 );
 ```
 
-Hoặc tạo `JavaType`:
+Or construct a `JavaType`:
 
 ```java
 JavaType userListType = mapper.getTypeFactory()
@@ -309,40 +309,40 @@ JavaType userListType = mapper.getTypeFactory()
 List<User> users = mapper.convertValue(root, userListType);
 ```
 
-Điểm quan trọng là không dùng `List.class` nếu cần Jackson tạo từng phần tử thành `User`; phải truyền kiểu generic đầy đủ.
+The key point is not to use `List.class` if you need Jackson to instantiate each element as `User`; pass the full generic type.
 
-## 7. Phân biệt `treeToValue()`, `convertValue()` và `readValue()`
+## 7. Distinguishing `treeToValue()`, `convertValue()`, and `readValue()`
 
-Ba API này có mục đích gần nhau nhưng đầu vào khác nhau:
+These three APIs have closely related goals, but take different inputs:
 
-| API | Đầu vào | Mục tiêu |
+| API | Input | Goal |
 |---|---|---|
-| `readValue(json, User.class)` | Chuỗi JSON, byte hoặc stream | Parse JSON và tạo đối tượng Java. |
-| `treeToValue(node, User.class)` | `TreeNode`/`JsonNode` đã được tạo | Chuyển cây JSON thành đối tượng Java. |
-| `convertValue(source, User.class)` | Một giá trị Java bất kỳ được Jackson hỗ trợ hoặc node | Ánh xạ giá trị nguồn sang kiểu đích qua cơ chế chuyển đổi của Jackson. |
-| `valueToTree(user)` | Đối tượng Java | Tạo cây JSON từ object. |
+| `readValue(json, User.class)` | JSON string, bytes, or stream | Parse JSON and create a Java object. |
+| `treeToValue(node, User.class)` | Already created `TreeNode`/`JsonNode` | Convert JSON tree into a Java object. |
+| `convertValue(source, User.class)` | Any Jackson-supported Java value or node | Map source value to target type via Jackson's conversion mechanism. |
+| `valueToTree(user)` | Java object | Create a JSON tree from an object. |
 
-`convertValue()` không phải parser chuỗi JSON. Ví dụ, nếu biến `source` là một `String` chứa văn bản JSON, lời gọi `convertValue(source, User.class)` coi `source` là một giá trị Java kiểu `String`, không tự phân tích nội dung string thành object JSON. Khi đầu vào là JSON text, hãy dùng `readValue()` hoặc `readTree()`.
+`convertValue()` is not a JSON string parser. For example, if variable `source` is a `String` containing JSON text, calling `convertValue(source, User.class)` treats `source` as a Java `String` value rather than parsing the string content into a JSON object. When input is JSON text, use `readValue()` or `readTree()`.
 
 ```java
-// Đúng: parse JSON text thành User.
+// Correct: parse JSON text into User.
 User user = mapper.readValue(jsonText, User.class);
 
-// Đúng: parse thành cây rồi chuyển cây thành User.
+// Correct: parse into a tree, then convert tree to User.
 JsonNode node = mapper.readTree(jsonText);
 User fromTree = mapper.treeToValue(node, User.class);
 
-// Không dùng convertValue để parse nội dung của String JSON.
+// Do not use convertValue to parse JSON String content.
 // User wrong = mapper.convertValue(jsonText, User.class);
 ```
 
-`convertValue()` dùng cơ chế ánh xạ nội bộ của Jackson và thường đi qua một biểu diễn trung gian dạng token, không cần tạo chuỗi JSON văn bản. Nó hữu ích khi chuyển giữa DTO, map, node và kiểu Java khác. Tuy nhiên, không nên xem nó là phép cast hoặc bảo đảm mọi chuyển đổi giữa hai lớp đều hợp lệ; kiểu nguồn và kiểu đích vẫn phải có quy tắc ánh xạ tương thích.
+`convertValue()` uses Jackson's internal mapping mechanism and usually goes through an intermediate token representation without generating a textual JSON string. It is useful when converting among DTOs, maps, nodes, and other Java types. However, it should not be treated as a cast or a guarantee that any conversion between two classes is valid; the source and target types must still have compatible mapping rules.
 
-## 8. Chỉnh sửa cây JSON
+## 8. Editing the JSON tree
 
-`JsonNode` là kiểu cơ sở để đọc cây. Khi cần thay đổi cấu trúc, thường thao tác qua `ObjectNode` và `ArrayNode`.
+`JsonNode` is the base type for reading trees. When structural modifications are needed, operations are usually done via `ObjectNode` and `ArrayNode`.
 
-### 8.1. Thêm hoặc cập nhật field
+### 8.1. Adding or updating fields
 
 ```java
 ObjectNode object = (ObjectNode) mapper.readTree(json);
@@ -353,23 +353,23 @@ object.putNull("temporaryCode");
 object.set("metadata", mapper.createObjectNode().put("source", "import"));
 ```
 
-Các phương thức `put()` có overload cho string, boolean và các kiểu số. `putNull()` gán JSON null. `set()` nhận một node con và gắn nó vào object.
+`put()` methods have overloads for string, boolean, and numeric types. `putNull()` assigns JSON null. `set()` takes a child node and attaches it to the object.
 
-### 8.2. Xóa field
+### 8.2. Removing fields
 
 ```java
 object.remove("temporaryCode");
 ```
 
-Nếu cần xóa nhiều field:
+If multiple fields need to be removed:
 
 ```java
 object.remove(List.of("internalNote", "debugInfo"));
 ```
 
-Xóa field khác với đặt field thành null. Sau `remove()`, property không còn tồn tại; sau `putNull()`, property vẫn tồn tại với giá trị JSON null.
+Removing a field differs from setting a field to null. After `remove()`, the property no longer exists; after `putNull()`, the property still exists with a JSON null value.
 
-### 8.3. Thao tác với array
+### 8.3. Working with arrays
 
 ```java
 JsonNode rolesNode = object.path("roles");
@@ -380,9 +380,9 @@ if (rolesNode.isArray()) {
 }
 ```
 
-Trước khi ép kiểu, cần chắc chắn node thực sự là array. Có thể tạo array mới qua `mapper.createArrayNode()` và thêm các giá trị bằng `add()`.
+Before casting, ensure the node is actually an array. You can create a new array via `mapper.createArrayNode()` and append values using `add()`.
 
-### 8.4. Tạo cây mới
+### 8.4. Creating a new tree
 
 ```java
 ObjectNode event = mapper.createObjectNode();
@@ -396,13 +396,13 @@ tags.add("account");
 event.set("tags", tags);
 ```
 
-`ObjectMapper.createObjectNode()` và `createArrayNode()` giúp tạo cây JSON mà không cần parse chuỗi JSON thủ công.
+`ObjectMapper.createObjectNode()` and `createArrayNode()` let you construct JSON trees without manually parsing JSON strings.
 
-## 9. Sao chép cây và tránh sửa dữ liệu ngoài ý muốn
+## 9. Copying trees and avoiding unintended data mutation
 
-Các node object và array có thể thay đổi. Nếu nhiều phần của chương trình cùng giữ tham chiếu đến một cây, chỉnh sửa một node có thể ảnh hưởng tới nơi khác đang dùng cùng node đó.
+Object and array nodes are mutable. If multiple parts of a program hold references to the same tree, editing a node can affect other places using the same node.
 
-Khi cần tạo bản sao độc lập trước khi chỉnh sửa, dùng `deepCopy()`:
+When an independent copy is needed before editing, use `deepCopy()`:
 
 ```java
 ObjectNode original = (ObjectNode) mapper.readTree(json);
@@ -412,13 +412,13 @@ workingCopy.put("status", "PROCESSED");
 workingCopy.remove("internalNote");
 ```
 
-`deepCopy()` sao chép cả các node con có thể thay đổi. Với scalar node bất biến, Jackson có thể tái sử dụng node tương ứng. Điều cần quan tâm là bản sao object/array không chia sẻ cấu trúc mutable theo cách khiến chỉnh sửa lan ngược vào cây gốc.
+`deepCopy()` also copies mutable child nodes. For immutable scalar nodes, Jackson can reuse the corresponding node. What matters is that the copied object/array does not share mutable structures in a way that lets edits propagate back into the original tree.
 
-Không nên ép mọi node thành `ObjectNode` hoặc `ArrayNode` nếu chưa kiểm tra kiểu. Một node gốc có thể là string, number, boolean hoặc null. Ép kiểu sai sẽ gây `ClassCastException`.
+Do not cast every node to `ObjectNode` or `ArrayNode` without checking the type first. A root node can be a string, number, boolean, or null. An invalid cast throws `ClassCastException`.
 
-## 10. Ví dụ biến đổi JSON rồi tạo DTO
+## 10. Example transforming JSON before creating a DTO
 
-Giả sử hệ thống nhận dữ liệu từ một dịch vụ cũ, trong đó tên field là `user_name`, còn DTO nội bộ dùng `username`. Ta có thể đọc thành cây, kiểm tra và chuẩn hóa tên field trước khi chuyển thành DTO.
+Suppose the system receives data from a legacy service where the field name is `user_name`, while the internal DTO uses `username`. You can read it into a tree, inspect it, and normalize field names before converting into a DTO.
 
 ```java
 String incomingJson = """
@@ -447,17 +447,17 @@ UserImportRequest request = mapper.treeToValue(
 );
 ```
 
-Quá trình gồm ba phần rõ ràng:
+The process consists of three clear steps:
 
-1. `readTree()` phân tích JSON và tạo cây.
-2. `ObjectNode` được chỉnh sửa để đổi tên field và loại dữ liệu cũ.
-3. `treeToValue()` ánh xạ cây đã chuẩn hóa vào DTO đích.
+1. `readTree()` parses JSON and creates the tree.
+2. `ObjectNode` is modified to rename the field and remove legacy data.
+3. `treeToValue()` maps the normalized tree into the target DTO.
 
-Cách làm này hữu ích khi tích hợp nhiều phiên bản schema hoặc dữ liệu đầu vào có cấu trúc thay đổi. Nếu chỉ cần đổi tên một field cố định và schema không thay đổi, `@JsonAlias`, `@JsonProperty` hoặc naming strategy có thể đơn giản hơn.
+This approach is useful when integrating multiple schema versions or variable input structures. If you only need to rename a fixed field and the schema does not vary, `@JsonAlias`, `@JsonProperty`, or a naming strategy can be simpler.
 
-## 11. Chuyển đổi cây với kiểu generic và `ObjectReader`
+## 11. Converting trees with generic types and `ObjectReader`
 
-Khi một loại cây thường xuyên được chuyển thành cùng một kiểu, có thể tạo `ObjectReader` gắn với kiểu đích:
+When one kind of tree is frequently converted into the same type, you can create an `ObjectReader` bound to the target type:
 
 ```java
 JavaType userListType = mapper.getTypeFactory()
@@ -469,51 +469,51 @@ JsonNode root = mapper.readTree(json);
 List<User> users = userListReader.readValue(root.traverse(mapper));
 ```
 
-`JsonNode.traverse(mapper)` tạo một parser duyệt qua các token của cây. `ObjectReader` đọc các token đó theo kiểu `List<User>`. Cách này hữu ích khi cần tái sử dụng reader hoặc khi muốn dùng API streaming/databinding trên cây đã có.
+`JsonNode.traverse(mapper)` creates a parser walking through the tree's tokens. `ObjectReader` reads those tokens as `List<User>`. This approach is useful when you need to reuse the reader or want to apply streaming/databinding APIs on an existing tree.
 
-Với một lần chuyển đổi đơn giản, `convertValue(root, userListType)` thường ngắn hơn. Hãy chọn API phù hợp với nhu cầu và bảo đảm kiểu generic được cung cấp đầy đủ.
+For a simple one-off conversion, `convertValue(root, userListType)` is usually shorter. Choose the API that fits your needs and make sure full generic types are supplied.
 
-## 12. Ảnh hưởng của annotation và cấu hình mapper
+## 12. Impact of annotations and mapper configuration
 
-Chuyển đổi qua Tree Model vẫn sử dụng quy tắc serialization/deserialization của mapper. Ví dụ:
+Conversions through the Tree Model still use the mapper's serialization/deserialization rules. For example:
 
-- `@JsonProperty` ảnh hưởng tên field được ghi vào cây hoặc đọc từ cây.
-- `@JsonIgnore` có thể làm property không xuất hiện khi object được chuyển thành tree.
-- `@JsonCreator` quyết định cách tạo đối tượng khi chuyển tree thành POJO.
-- `@JsonInclude` ảnh hưởng property nào được đưa vào cây khi tuần tự hóa.
-- Naming strategy, module ngày giờ và custom serializer/deserializer vẫn có tác dụng.
+- `@JsonProperty` affects field names written to the tree or read from the tree.
+- `@JsonIgnore` can exclude a property when an object is converted to a tree.
+- `@JsonCreator` determines how objects are instantiated when converting a tree to a POJO.
+- `@JsonInclude` affects which properties are included in the tree during serialization.
+- Naming strategies, date/time modules, and custom serializers/deserializers remain active.
 
-Do đó, `valueToTree(user)` không nhất thiết tạo một bản sao từng field của object Java. Nó tạo cây theo **hợp đồng JSON** mà Jackson đang áp dụng. Những field bị ignore hoặc không được nhận diện có thể không xuất hiện. Nếu cần clone object Java để giữ trạng thái nội bộ, Tree Model không phải công cụ clone tổng quát.
+Therefore, `valueToTree(user)` does not necessarily produce a field-by-field copy of the Java object. It creates a tree according to the **JSON contract** Jackson is applying. Ignored or unrecognized fields may be omitted. If you need to clone a Java object to preserve internal state, the Tree Model is not a general-purpose cloning tool.
 
-## 13. Những giới hạn cần biết của Tree Model
+## 13. Known limitations of the Tree Model
 
-Tree Model biểu diễn cấu trúc JSON về mặt dữ liệu, không giữ nguyên mọi chi tiết của văn bản gốc.
+The Tree Model represents JSON structure at the data level and does not preserve all details of the original text.
 
-- Khoảng trắng, xuống dòng và cách thụt lề không được giữ như trong JSON nguồn.
-- Cách viết số ban đầu có thể được chuẩn hóa theo kiểu node và serializer khi ghi lại.
-- Tree Model không lưu method, constructor hoặc quan hệ tham chiếu Java.
-- Việc chuyển cây sang POJO vẫn có thể thất bại nếu kiểu đích không tương thích.
-- Cây lớn có thể tiêu tốn nhiều bộ nhớ hơn xử lý token tuần tự.
-- Một số node có thể là mutable; cần `deepCopy()` nếu muốn chỉnh sửa độc lập.
+- Whitespace, line breaks, and indentation are not preserved as in the source JSON.
+- Original number formatting may be normalized according to node type and serializer when written back.
+- The Tree Model does not store Java methods, constructors, or reference relationships.
+- Converting a tree to a POJO can still fail if the target type is incompatible.
+- Large trees can consume more memory than sequential token processing.
+- Certain nodes can be mutable; `deepCopy()` is required for independent editing.
 
-Tree Model cũng không thay thế validation. Một cây có field `age` là số nguyên vẫn có thể chứa giá trị âm; sau khi ánh xạ thành DTO, ứng dụng vẫn phải kiểm tra quy tắc nghiệp vụ.
+The Tree Model also does not replace validation. A tree with an integer `age` field can still hold a negative value; after mapping to a DTO, the application must still enforce business rules.
 
-## 14. Chọn giữa Data Binding, Tree Model và Streaming API
+## 14. Choosing between Data Binding, Tree Model, and Streaming API
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Suitable approach |
 |---|---|
-| JSON có schema ổn định, muốn tạo POJO trực tiếp | Data Binding với `readValue()` |
-| Chỉ cần lấy vài field hoặc kiểm tra cấu trúc linh hoạt | Tree Model với `readTree()` |
-| Cần đổi tên, thêm, xóa hoặc biến đổi node trước khi tạo DTO | Tree Model với `ObjectNode`/`ArrayNode` |
-| Muốn chuyển POJO thành cấu trúc JSON để thao tác | `valueToTree()` |
-| Muốn chuyển cây đã có thành POJO | `treeToValue()` hoặc `convertValue()` |
-| Cần chuyển đổi giá trị Java sang kiểu khác mà không có JSON text | `convertValue()` |
-| Dữ liệu rất lớn, cần xử lý từng token và hạn chế bộ nhớ | Streaming API với `JsonParser`/`JsonGenerator` |
-| Kiểu đích là collection hoặc wrapper generic | `TypeReference`, `JavaType` hoặc `ObjectReader` |
+| JSON has a stable schema, want to create POJOs directly | Data Binding with `readValue()` |
+| Only need a few fields or flexible structure inspection | Tree Model with `readTree()` |
+| Need to rename, add, remove, or transform nodes before creating DTO | Tree Model with `ObjectNode`/`ArrayNode` |
+| Want to turn a POJO into a JSON structure for manipulation | `valueToTree()` |
+| Want to turn an existing tree into a POJO | `treeToValue()` or `convertValue()` |
+| Need to convert a Java value to another type without JSON text | `convertValue()` |
+| Very large data requiring token-by-token processing and bounded memory | Streaming API with `JsonParser`/`JsonGenerator` |
+| Target type is a collection or generic wrapper | `TypeReference`, `JavaType`, or `ObjectReader` |
 
-## 15. Ví dụ tổng hợp: đọc JSON, sửa cây và chuyển thành Java object
+## 15. Comprehensive example: reading JSON, modifying a tree, and converting to a Java object
 
-Ví dụ sau kết hợp các thao tác thường gặp:
+The following example combines commonly used operations:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -538,17 +538,17 @@ public class JsonTreeConversionExample {
             throw new IllegalArgumentException("Expected object JSON");
         }
 
-        // 2. Sao chép để không sửa cây gốc.
+        // 2. Copy to avoid mutating original tree.
         ObjectNode normalized = ((ObjectNode) parsed).deepCopy();
 
-        // 3. Đổi tên field và loại field nội bộ.
+        // 3. Rename field and remove internal field.
         JsonNode username = normalized.remove("user_name");
         if (username != null) {
             normalized.set("username", username);
         }
         normalized.remove("internal_note");
 
-        // 4. Tree -> DTO Java.
+        // 4. Tree -> Java DTO.
         UserImportRequest request = mapper.treeToValue(
                 normalized,
                 UserImportRequest.class
@@ -563,36 +563,36 @@ public class JsonTreeConversionExample {
 }
 ```
 
-Trong ví dụ, `UserImportRequest` là DTO có các property `username` và `age`. Kết quả JSON được tạo lại theo quy tắc serialization của lớp DTO và mapper. Dữ liệu `internal_note` đã bị loại trước khi ánh xạ; các field khác chỉ được giữ nếu chúng phù hợp với kiểu đích và cấu hình hiện hành.
+In the example, `UserImportRequest` is a DTO with properties `username` and `age`. The JSON output is regenerated according to the serialization rules of the DTO class and mapper. The `internal_note` data was stripped prior to mapping; other fields are kept only if they match the target type and active configuration.
 
-## 16. Các lỗi thường gặp
+## 16. Common pitfalls
 
-### 16.1. Gọi `convertValue()` để parse chuỗi JSON
+### 16.1. Calling `convertValue()` to parse a JSON string
 
-`convertValue()` coi chuỗi đầu vào là một giá trị Java `String`. Muốn phân tích nội dung JSON text, dùng `readValue()` hoặc `readTree()`.
+`convertValue()` treats the input string as a Java `String` value. To parse JSON text content, use `readValue()` or `readTree()`.
 
-### 16.2. Ép kiểu node khi chưa kiểm tra
+### 16.2. Casting nodes without checking
 
-Ép `JsonNode` thành `ObjectNode` trong khi node gốc là array hoặc scalar sẽ gây `ClassCastException`. Hãy kiểm tra `isObject()` hoặc `isArray()` trước khi ép kiểu.
+Casting `JsonNode` to `ObjectNode` when the root node is an array or scalar will throw `ClassCastException`. Check `isObject()` or `isArray()` before casting.
 
-### 16.3. Nhầm field thiếu với field null
+### 16.3. Confusing missing fields with null fields
 
-`get()` trả Java null khi thiếu field, còn giá trị JSON null là `NullNode`. `has()` và `hasNonNull()` có ý nghĩa khác nhau. Cần giữ sự phân biệt này nếu logic cập nhật phụ thuộc vào việc client có gửi field hay không.
+`get()` returns Java null when a field is missing, while a JSON null value is a `NullNode`. `has()` and `hasNonNull()` have different meanings. Preserve this distinction if update logic depends on whether the client sent the field.
 
-### 16.4. Dùng `asInt()` mà không kiểm tra kiểu
+### 16.4. Using `asInt()` without checking type
 
-`asInt()` có thể trả giá trị mặc định khi node không thể chuyển thành số nguyên. Nếu field bắt buộc phải là integer JSON, kiểm tra `isIntegralNumber()` trước khi gọi `intValue()`.
+`asInt()` can return a default value when a node cannot be converted to an integer. If a field must be a JSON integer, check `isIntegralNumber()` before calling `intValue()`.
 
-### 16.5. Dùng Tree Model cho dữ liệu quá lớn
+### 16.5. Using the Tree Model for overly large data
 
-`readTree()` xây dựng toàn bộ cây trong bộ nhớ. Với tệp rất lớn hoặc stream dài, hãy dùng Streaming API để xử lý từng token hoặc từng phần tử.
+`readTree()` constructs the entire tree in memory. For very large files or long streams, use the Streaming API to process token by token or element by element.
 
-### 16.6. Coi `valueToTree()` là clone object
+### 16.6. Treating `valueToTree()` as object cloning
 
-`valueToTree()` tạo biểu diễn JSON theo serializer và cấu hình. Những field nội bộ bị ignore hoặc không thuộc hợp đồng JSON sẽ không được giữ. Muốn clone domain object, hãy dùng constructor/copy method hoặc cơ chế chuyên biệt của mô hình dữ liệu.
+`valueToTree()` produces a JSON representation according to serializers and configuration. Ignored internal fields or fields outside the JSON contract will not be preserved. To clone a domain object, use a constructor/copy method or a mechanism dedicated to the data model.
 
-### 16.7. Bỏ qua lỗi ánh xạ sau khi đã có cây
+### 16.7. Ignoring mapping errors after building a tree
 
-Một cây JSON hợp lệ vẫn có thể không phù hợp với DTO. `treeToValue()` và `convertValue()` vẫn có thể ném lỗi nếu field sai kiểu, thiếu creator property hoặc vi phạm cấu hình. Cần xử lý lỗi ở ranh giới chuyển đổi và kiểm tra nghiệp vụ sau đó.
+A valid JSON tree can still be incompatible with a DTO. `treeToValue()` and `convertValue()` can still throw errors if a field has the wrong type, lacks a creator property, or violates configuration. Handle errors at the conversion boundary and enforce business validation afterward.
 
-Chuyển đổi giữa cây JSON và đối tượng Java giúp ứng dụng kết hợp tính linh hoạt của Tree Model với kiểu dữ liệu rõ ràng của POJO. `readTree()` tạo cây từ JSON; `valueToTree()` tạo cây từ object; `treeToValue()` hoặc `convertValue()` đưa cây trở lại kiểu Java. Khi thao tác trên cây, hãy kiểm tra loại node, phân biệt field thiếu với null, sao chép trước khi chỉnh sửa nếu cần giữ bản gốc, và cung cấp đầy đủ kiểu generic cho collection hoặc wrapper. Chọn Tree Model khi cần kiểm tra hoặc biến đổi cấu trúc; chọn Data Binding trực tiếp khi schema đã rõ; và dùng Streaming API khi dữ liệu lớn cần xử lý tuần tự.
+Converting between JSON trees and Java objects lets an application combine the flexibility of the Tree Model with the explicit typing of POJOs. `readTree()` creates a tree from JSON; `valueToTree()` creates a tree from an object; `treeToValue()` or `convertValue()` turns a tree back into a Java type. When working with trees, check node types, distinguish missing fields from null, copy before editing when the original must be preserved, and supply full generic types for collections or wrappers. Choose the Tree Model when structural inspection or transformation is needed; choose direct Data Binding when the schema is clear; and use the Streaming API when large data requires sequential processing.

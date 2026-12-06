@@ -1,8 +1,8 @@
-# Ngăn lặp vô hạn khi biểu diễn đồ thị hai hướng trong quan hệ một-nhiều JPA
+# Preventing Infinite Loops When Representing Bidirectional Graphs in JPA One-to-Many Relationships
 
-## 1. Vấn đề: đồ thị đối tượng có chu kỳ, còn JSON thường là cây
+## 1. The Problem: Object Graphs Have Cycles, Whereas JSON Is Usually a Tree
 
-Trong JPA, một quan hệ **một-nhiều hai hướng** (*bidirectional one-to-many*) cho phép entity cha giữ danh sách entity con và mỗi entity con tham chiếu ngược lại entity cha. Ví dụ, một đơn hàng có nhiều dòng hàng; mỗi dòng hàng biết nó thuộc đơn hàng nào:
+In JPA, a **bidirectional one-to-many** relationship allows a parent entity to hold a list of child entities while each child entity references back to the parent entity. For example, an order has many order lines; each order line knows which order it belongs to:
 
 ~~~text
 PurchaseOrder
@@ -12,7 +12,7 @@ PurchaseOrder
                   └── order ─────┴──> PurchaseOrder #100
 ~~~
 
-Đồ thị này **có chu kỳ tham chiếu hợp lệ** trong Java. Tuy nhiên, khi mã chương trình cố gắng biểu diễn toàn bộ đối tượng bằng cách đi theo mọi thuộc tính, nó có thể lặp:
+This graph has **completely valid reference cycles** in Java. However, when program code tries to represent the entire object by following every attribute, it can loop:
 
 ~~~text
 order
@@ -23,27 +23,27 @@ order
   -> ...
 ~~~
 
-Hiện tượng này dễ xảy ra khi:
+This phenomenon easily arises when:
 
-- Trả trực tiếp entity JPA từ REST API và để Jackson chuyển thành JSON.
-- Tự viết phương thức chuyển entity thành Map, XML hoặc JSON bằng đệ quy.
-- Sinh **toString()** tự động trên cả hai phía quan hệ, sau đó ghi log hoặc debug.
-- Sinh **equals() / hashCode()** tự động dựa trên toàn bộ thuộc tính, khiến thao tác so sánh đi qua quan hệ hai chiều.
-- Công cụ hiển thị, ghi log hoặc lập sơ đồ cố duyệt toàn bộ đồ thị mà không theo dõi đối tượng đã thăm.
+- Returning JPA entities directly from a REST API and letting Jackson serialize them to JSON.
+- Writing custom recursive methods to convert entities into Maps, XML, or JSON.
+- Auto-generating **`toString()`** on both sides of the relationship, then logging or debugging.
+- Auto-generating **`equals()` / `hashCode()`** across all attributes, causing comparisons to walk the bidirectional relationship.
+- Rendering, logging, or diagramming tools attempt to traverse the entire graph without tracking visited objects.
 
-Biểu hiện có thể là **StackOverflowError**, ngoại lệ serialization, lỗi độ sâu lồng nhau hoặc việc truy vấn tải quá nhiều dữ liệu. Thông báo chính xác phụ thuộc Jackson, provider, module và cách duyệt đối tượng.
+Symptoms can include **`StackOverflowError`**, serialization exceptions, nesting-depth errors, or queries loading excessive data. Exact messages depend on Jackson, the provider, modules, and traversal logic.
 
-> **Bản thân quan hệ JPA hai hướng không phải lỗi.** Lỗi phát sinh khi thuật toán biểu diễn cố mở rộng mọi liên kết của một **đồ thị có chu kỳ** thành một cấu trúc lồng nhau vô hạn. Cần xác định rõ dữ liệu đầu ra và điểm dừng khi duyệt.
+> **A bidirectional JPA relationship itself is not a bug.** The failure occurs when a representation algorithm tries to expand every edge of a **cyclic graph** into an infinitely nested structure. You must define the output shape and traversal stopping points explicitly.
 
-## 2. Quan hệ hai hướng trong JPA được ánh xạ như thế nào?
+## 2. How Are Bidirectional Relationships Mapped in JPA?
 
-Một quan hệ phổ biến gồm:
+A common relationship consists of:
 
-- **@OneToMany(mappedBy = "order")** ở phía cha: danh sách các dòng hàng.
-- **@ManyToOne** ở phía con: tham chiếu về đơn hàng, thường là phía sở hữu khóa ngoại.
-- **@JoinColumn(name = "order_id")** ở phía con: cột khóa ngoại thực tế trong bảng dòng hàng.
+- **@OneToMany(mappedBy = "order")** on the parent side: list of order lines.
+- **@ManyToOne** on the child side: reference back to the order, normally the side owning the foreign key.
+- **@JoinColumn(name = "order_id")** on the child side: physical foreign key column in the order lines table.
 
-Sơ đồ ở tầng cơ sở dữ liệu:
+Database-layer diagram:
 
 ~~~text
 purchase_orders                     purchase_order_lines
@@ -54,9 +54,9 @@ order_number                       id (PK)
                                    quantity
 ~~~
 
-Quan hệ trong database thường là **một khóa ngoại từ bảng con tới bảng cha**. JPA có thể cung cấp tham chiếu ở cả hai phía để mã Java điều hướng thuận tiện, nhưng điều đó không đòi hỏi hai cột khóa ngoại vật lý. **mappedBy** chỉ ra rằng tập hợp ở phía cha phản ánh quan hệ do trường **order** bên con sở hữu.
+In the database, the relationship is typically **a single foreign key from the child table to the parent table**. JPA provides references on both sides so Java code can navigate conveniently, without requiring two physical foreign key columns. **`mappedBy`** indicates that the parent-side collection mirrors the relationship owned by the **`order`** field on the child.
 
-### 2.1. Entity PurchaseOrder
+### 2.1. `PurchaseOrder` Entity
 
 ~~~java
 package com.example.orders;
@@ -91,7 +91,7 @@ public class PurchaseOrder {
     private List<OrderLine> lines = new ArrayList<>();
 
     protected PurchaseOrder() {
-        // Constructor dành cho JPA
+        // Constructor for JPA
     }
 
     public PurchaseOrder(String orderNumber) {
@@ -131,7 +131,7 @@ public class PurchaseOrder {
 }
 ~~~
 
-### 2.2. Entity OrderLine
+### 2.2. `OrderLine` Entity
 
 ~~~java
 package com.example.orders;
@@ -195,13 +195,13 @@ public class OrderLine {
 }
 ~~~
 
-Ví dụ cố ý dùng tên bảng **purchase_orders** thay vì bảng có tên **order**, vì ORDER là từ khóa có ý nghĩa trong SQL. Cấu hình sinh ID, dependencies, cách khởi tạo persistence unit và transaction được giả định đã có trong ứng dụng.
+The example intentionally uses the table name **purchase_orders** instead of **order**, because `ORDER` is a reserved keyword in SQL. ID generation setup, dependencies, persistence unit initialization, and transactions are assumed to exist in the application.
 
-**CascadeType.ALL** và **orphanRemoval = true** chỉ là lựa chọn phù hợp khi dòng hàng thuộc vòng đời của đơn hàng, không phải yêu cầu của quan hệ hai hướng. Nếu một entity con có thể thuộc nhiều aggregate hoặc sống độc lập, cần điều chỉnh cascade và orphan removal theo nghiệp vụ.
+**CascadeType.ALL** and **orphanRemoval = true** are appropriate choices only when order lines belong to the order's lifecycle, not requirements of bidirectional relationships themselves. If a child entity can belong to multiple aggregates or live independently, adjust cascade and orphan removal to match business rules.
 
-### 2.3. Hai phía cần đồng bộ trong bộ nhớ
+### 2.3. Both Sides Must Stay Synchronized in Memory
 
-Sau khi tạo:
+After creation:
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder("PO-2026-001");
@@ -213,17 +213,17 @@ System.out.println(order.getLines().contains(line)); // true
 System.out.println(line.getOrder() == order);          // true
 ~~~
 
-Phương thức **addLine()** thay đổi cả tập hợp **order.lines** và tham chiếu **line.order**. Việc làm này giữ mô hình đối tượng nhất quán trong bộ nhớ và phù hợp với việc trường **OrderLine.order** là phía sở hữu khóa ngoại.
+The **`addLine()`** method updates both the **`order.lines`** collection and the **`line.order`** reference. This keeps the object model consistent in memory and respects **`OrderLine.order`** being the side owning the foreign key.
 
-Nếu chỉ gọi **order.getLines().add(line)** trong một thiết kế cho phép sửa danh sách trực tiếp mà không đặt **line.order**, khóa ngoại có thể không được thiết lập như ý muốn. Ngược lại, nếu chỉ đặt **line.order** mà không cập nhật tập hợp cha, mô hình Java trong bộ nhớ có thể không phản ánh đúng quan hệ cho đến khi được tải lại.
+If a design allowed calling **`order.getLines().add(line)`** directly without setting **`line.order`**, the foreign key might not be persisted as intended. Conversely, setting only **`line.order`** without updating the parent collection leaves the in-memory Java model out of sync until reloaded.
 
-Điểm quan trọng: **giữ nhất quán hai phía quan hệ** và **ngăn đệ quy khi biểu diễn dữ liệu** là hai vấn đề khác nhau. Không nên xóa tham chiếu ngược trong entity chỉ để che lỗi JSON nếu nghiệp vụ thực sự cần điều hướng hai hướng.
+Key point: **keeping both sides of a relationship consistent** and **preventing recursion when representing data** are two separate concerns. Do not remove the reverse reference from entities just to hide JSON bugs if business logic truly needs bidirectional navigation.
 
-## 3. Lặp vô hạn xuất hiện khi nào?
+## 3. When Does Infinite Looping Occur?
 
-### 3.1. Trả trực tiếp entity từ REST controller
+### 3.1. Returning Entities Directly from a REST Controller
 
-Trong Spring Web, một controller có thể được viết như sau:
+In Spring Web, a controller might be written as:
 
 ~~~java
 @RestController
@@ -246,7 +246,7 @@ public class OrderController {
 }
 ~~~
 
-Đoạn mã giả định **OrderRepository** là repository JPA phù hợp, các class Spring đã được import và Jackson được dùng làm JSON serializer. Nếu JSON serializer cố biểu diễn toàn bộ đối tượng từ các getter, kết quả lý tưởng mà nó tưởng phải tạo sẽ có cấu trúc đệ quy:
+This snippet assumes **OrderRepository** is an appropriate JPA repository, Spring classes are imported, and Jackson is the JSON serializer. If the JSON serializer tries to serialize the full object from its getters, the structure it attempts to build is recursive:
 
 ~~~json
 {
@@ -263,7 +263,7 @@ public class OrderController {
         "lines": [
           {
             "id": 900,
-            "order": "tiếp tục quay lại cha và con..."
+            "order": "keeps cycling back to parent and child..."
           }
         ]
       }
@@ -272,37 +272,37 @@ public class OrderController {
 }
 ~~~
 
-Đây là **minh họa đường duyệt**, không phải một JSON thực sự được tạo đầy đủ. Nếu không có cơ chế dừng, serializer tiếp tục đi từ child về parent rồi từ parent về child. Jackson có thể báo lỗi nesting depth, direct self-reference hoặc một lỗi serialization khác tùy phiên bản và cấu hình; một số cách duyệt tự viết có thể làm tràn stack.
+This is an **illustration of the traversal path**, not a real fully generated JSON output. Without a stopping mechanism, the serializer keeps bouncing from child to parent and back to child. Jackson may throw nesting depth errors, direct self-reference errors, or another serialization exception depending on version and configuration; custom traversals can overflow the stack.
 
-### 3.2. toString() và ghi log
+### 3.2. `toString()` and Logging
 
-Ngay cả khi ứng dụng không tạo JSON, phương thức **toString()** cũng có thể đi qua đồ thị:
+Even without JSON output, **`toString()`** can traverse the graph:
 
 ~~~java
-// Ví dụ thiết kế nguy hiểm:
+// Dangerous design example:
 public String toString() {
     return "PurchaseOrder{lines=" + lines + "}";
 }
 
-// Và ở OrderLine:
+// And on OrderLine:
 public String toString() {
     return "OrderLine{order=" + order + "}";
 }
 ~~~
 
-Khi log **order.toString()**, Java có thể liên tục gọi OrderLine.toString() rồi PurchaseOrder.toString(). Logger hoặc debugger hiển thị object cũng có thể kích hoạt đường truy cập tương tự.
+When logging **`order.toString()`**, Java repeatedly invokes `OrderLine.toString()` and then `PurchaseOrder.toString()`. Loggers or debuggers inspecting objects can trigger the exact same loop.
 
-Vì vậy, lỗi StackOverflowError ở bước **log đối tượng** chưa chắc do Jackson hoặc JPA. Cần xem stack trace để biết nó đi qua serialization, toString, equals/hashCode hay một phương thức duyệt tùy chỉnh.
+Therefore, a `StackOverflowError` during **object logging** is not necessarily caused by Jackson or JPA. Check the stack trace to see if it passes through serialization, `toString`, `equals`/`hashCode`, or a custom traversal method.
 
-### 3.3. equals() và hashCode()
+### 3.3. `equals()` and `hashCode()`
 
-Một hàm equals() so sánh toàn bộ collection ở cha, trong khi equals() của con lại so sánh trường order, có thể tạo vòng gọi. Tương tự, hashCode() của cha tính hash từ lines, còn hashCode() của line tính hash từ order, có thể lặp vô hạn.
+An `equals()` comparing the full parent collection while the child's `equals()` compares the `order` field can cause mutual recursion. Similarly, parent `hashCode()` hashing `lines` while line `hashCode()` hashes `order` can loop infinitely.
 
-Đây cũng là rủi ro của việc dùng các công cụ tự sinh equals/hashCode trên toàn bộ trường entity mà không loại trừ association. Hậu quả không chỉ là StackOverflowError: việc vô tình duyệt association lazy còn có thể phát sinh truy vấn và làm thay đổi hiệu năng hoặc gây lỗi khi entity detached.
+This is also a risk of auto-generating `equals`/`hashCode` across all entity fields without excluding associations. Beyond `StackOverflowError`, accidentally traversing lazy associations can emit extra queries, degrade performance, or fail on detached entities.
 
-### 3.4. Vòng lặp trong thuật toán tự viết
+### 3.4. Loops in Custom Algorithms
 
-Một hàm duyệt object graph như sau không phù hợp với đồ thị có chu kỳ:
+An object-graph visitor like this is unsafe on cyclic graphs:
 
 ~~~java
 void visit(Object current) {
@@ -312,19 +312,19 @@ void visit(Object current) {
 }
 ~~~
 
-Ngay cả khi không dùng Jackson, thuật toán cần tập đối tượng đã thăm hoặc quy tắc giới hạn đường duyệt. Nếu mục tiêu là hiển thị dữ liệu nghiệp vụ, thường nên chọn những thuộc tính cần đưa vào đầu ra thay vì duyệt mọi quan hệ có thể tìm thấy.
+Even without Jackson, the algorithm needs a visited-object set or traversal depth/edge rules. When the goal is presenting business data, select the specific attributes to output rather than walking every reachable relationship.
 
-## 4. Cách ưu tiên: thiết kế DTO cho API
+## 4. Preferred Approach: Designing DTOs for APIs
 
-Đối với REST API có yêu cầu hợp đồng đầu ra rõ ràng, **Data Transfer Object (DTO)** thường là cách dễ kiểm soát nhất để biểu diễn một đồ thị JPA hai hướng.
+For REST APIs requiring a clear output contract, a **Data Transfer Object (DTO)** is usually the most controllable way to represent a bidirectional JPA graph.
 
-Thay vì xuất nguyên entity:
+Instead of exposing raw entities:
 
 ~~~text
 PurchaseOrder <--> OrderLine
 ~~~
 
-hãy định nghĩa một cây JSON hữu hạn:
+define a finite JSON tree:
 
 ~~~text
 OrderResponse
@@ -336,11 +336,11 @@ OrderResponse
         └── quantity
 ~~~
 
-Mỗi dòng hàng trong response không chứa một **PurchaseOrder** nữa. Đây là **chọn hình dạng dữ liệu trả về theo use case**, không phải làm mất quan hệ trong entity hay database.
+Each line in the response no longer embeds a **`PurchaseOrder`**. This **shapes returned data per use case**, without stripping relationships from entities or the database.
 
-### 4.1. Định nghĩa DTO Java
+### 4.1. Defining Java DTOs
 
-Ví dụ dùng Java record (Java 16+):
+Example using Java records (Java 16+):
 
 ~~~java
 package com.example.orders.api;
@@ -360,9 +360,9 @@ public record OrderResponse(
 ) {}
 ~~~
 
-Với dự án Java cũ, có thể dùng các class DTO với constructor và getter tương ứng. DTO không cần @Entity, @OneToMany hoặc @ManyToOne. Nó mô tả **dữ liệu API muốn trả về**, không mô tả toàn bộ ánh xạ persistence.
+On older Java versions, use regular DTO classes with constructors and getters. DTOs need no `@Entity`, `@OneToMany`, or `@ManyToOne`. They describe **the data the API wants to return**, not the entire persistence mapping.
 
-### 4.2. Ánh xạ entity sang DTO trong tầng service
+### 4.2. Mapping Entities to DTOs in the Service Layer
 
 ~~~java
 package com.example.orders;
@@ -412,13 +412,13 @@ public class OrderQueryService {
 }
 ~~~
 
-Ví dụ giả định Spring transaction manager, persistence unit, DTO và entity đã được cấu hình đúng. Phương thức **Stream.toList()** yêu cầu Java 16+; có thể dùng Collectors.toList() trên phiên bản cũ.
+This snippet assumes Spring transaction manager, persistence unit, DTOs, and entities are configured properly. **`Stream.toList()`** requires Java 16+; `Collectors.toList()` can be used on older versions.
 
-Lệnh **left join fetch** tải lines trong phạm vi truy vấn để có thể lập DTO ngay trong transaction. Đây là một ví dụ cho **một đơn hàng theo ID**, không phải gợi ý dùng fetch join collection cùng phân trang trên toàn bộ bảng: fetch join collection và pagination có thể gây kết quả hoặc hiệu năng không mong muốn tùy provider. Với danh sách lớn, cân nhắc truy vấn projection, phân trang riêng và cách tải dữ liệu phù hợp.
+**`left join fetch`** loads `lines` within the query so the DTO can be constructed inside the transaction. This example fetches **a single order by ID**, not a recommendation to combine collection fetch joins with whole-table pagination: collection fetch joins plus pagination can yield unexpected results or poor performance depending on the provider. For large lists, consider projections, separate pagination, and appropriate loading strategies.
 
-Một điểm đáng chú ý: service **không hề đọc line.getOrder()** khi ánh xạ sang DTO. Đường tham chiếu từ child ngược về parent vẫn tồn tại trong entity, nhưng không được đưa vào đầu ra JSON.
+Notice one detail: the service **never reads `line.getOrder()`** when mapping to the DTO. The child-to-parent reference still exists on the entity, yet is omitted from JSON output.
 
-### 4.3. Controller chỉ trả DTO
+### 4.3. Controller Returns Only the DTO
 
 ~~~java
 @RestController
@@ -438,7 +438,7 @@ public class OrderController {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~json
 {
@@ -459,11 +459,11 @@ Kết quả dự kiến:
 }
 ~~~
 
-JSON kết thúc tự nhiên sau các trường của dòng hàng. Không có chu kỳ vì DTO không chứa liên kết ngược tới OrderResponse.
+The JSON terminates cleanly after each line's fields. There is no cycle because the DTO has no back-link to `OrderResponse`.
 
-### 4.4. Nếu API cần đường liên kết về cha?
+### 4.4. What If the API Needs a Link Back to the Parent?
 
-Không nhất thiết phải nhúng toàn bộ parent. Một DTO của dòng hàng có thể chứa **orderId**:
+You do not have to embed the whole parent. An order line DTO can include **`orderId`**:
 
 ~~~java
 public record OrderLineDetailResponse(
@@ -474,7 +474,7 @@ public record OrderLineDetailResponse(
 ) {}
 ~~~
 
-Khi lập DTO từ entity, lấy **line.getOrder().getId()** trong một transaction phù hợp, hoặc truy vấn trực tiếp ID bằng projection. Response có thể dùng:
+When building the DTO from an entity, read **`line.getOrder().getId()`** inside an active transaction, or query the ID directly with a projection. The response looks like:
 
 ~~~json
 {
@@ -485,11 +485,11 @@ Khi lập DTO từ entity, lấy **line.getOrder().getId()** trong một transac
 }
 ~~~
 
-Một ID là giá trị scalar, không khiến serializer quay lại toàn bộ PurchaseOrder. Đây thường là hình thức biểu diễn liên kết phù hợp hơn cho API muốn mô tả quan hệ nhưng không cần mở rộng mọi entity.
+An ID is a scalar value; it does not send the serializer back into the entire `PurchaseOrder`. This is usually a better way to represent links for APIs needing relationship context without expanding every entity.
 
-## 5. Phương án Jackson: @JsonIgnore
+## 5. Jackson Option: `@JsonIgnore`
 
-Nếu ứng dụng chấp nhận dùng entity làm dữ liệu phản hồi trong tình huống đơn giản, có thể ngắt chu kỳ serialization bằng **@JsonIgnore** ở một cạnh quan hệ. Ví dụ, giữ danh sách lines trong PurchaseOrder nhưng bỏ thuộc tính order khi serialize một OrderLine:
+If an application accepts returning entities directly in simple scenarios, you can break the serialization cycle using **`@JsonIgnore`** on one edge of the relationship. For example, keep `lines` in `PurchaseOrder` while ignoring `order` when serializing `OrderLine`:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -500,7 +500,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 private PurchaseOrder order;
 ~~~
 
-Khi serialize PurchaseOrder, Jackson có thể đi vào lines, nhưng mỗi line không xuất tiếp order. Đồ thị JSON hữu hạn:
+When serializing `PurchaseOrder`, Jackson traverses `lines`, while each line skips outputting `order`. The JSON graph stays finite:
 
 ~~~json
 {
@@ -512,64 +512,64 @@ Khi serialize PurchaseOrder, Jackson có thể đi vào lines, nhưng mỗi line
 }
 ~~~
 
-**@JsonIgnore là annotation của Jackson**, không phải JPA. Nó điều khiển những thuộc tính Jackson nhìn thấy; association trong persistence context vẫn tồn tại và JPA vẫn có thể lưu khóa ngoại như bình thường.
+**`@JsonIgnore` is a Jackson annotation**, not JPA. It controls which attributes Jackson sees; the association in the persistence context remains intact and JPA still saves the foreign key normally.
 
-Điều cần cân nhắc:
+Considerations:
 
-- Thuộc tính bị ignore sẽ không xuất hiện khi serialize entity theo cấu hình này, kể cả khi một endpoint chi tiết OrderLine muốn biểu diễn parent.
-- Tùy vị trí annotation và cấu hình Jackson, @JsonIgnore có thể ảnh hưởng cả serialization lẫn deserialization.
-- Việc giấu trường trên JSON không làm field trở thành bất biến hoặc bảo vệ quyền truy cập dữ liệu trong entity.
-- Nếu cần hai response khác nhau cho hai endpoint, DTO thường linh hoạt hơn việc chỉnh annotation entity liên tục.
+- The ignored field is omitted whenever serializing the entity under this configuration, even if an `OrderLine` detail endpoint wants to show its parent.
+- Depending on annotation placement and Jackson setup, `@JsonIgnore` can affect both serialization and deserialization.
+- Hiding a field from JSON does not make the field immutable or secure entity data access.
+- If two endpoints need different shapes, DTOs are generally more flexible than constantly tweaking entity annotations.
 
-### 5.1. @JsonIgnoreProperties
+### 5.1. `@JsonIgnoreProperties`
 
-Có thể bỏ qua một hoặc nhiều thuộc tính bằng:
+You can ignore one or more attributes with:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
 @JsonIgnoreProperties({"order"})
 public class OrderLine {
-    // Phần mapping JPA như các ví dụ ở trên.
+    // JPA mappings as in earlier examples.
 }
 ~~~
 
-Hoặc áp dụng cấu hình Jackson lên tham chiếu cần giới hạn thuộc tính. Tuy nhiên, phải xác định đúng nơi áp dụng để tránh ẩn các trường ngoài ý muốn. Nếu cả hai phía được biểu diễn trong những context khác nhau, DTO hoặc cấu hình serialization theo từng view có thể phù hợp hơn.
+Or apply Jackson configuration on a reference whose fields should be restricted. Make sure it is placed accurately to avoid hiding unintended fields. If both sides must appear in different contexts, DTOs or view-based serialization setups are usually better.
 
-Không nên coi **@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})** là giải pháp cho vòng tham chiếu. Các tên này liên quan một số proxy/triển khai Hibernate; ẩn chúng không cắt đường **order -> lines -> order**, và phụ thuộc chi tiết provider.
+Do not treat **`@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})`** as a fix for reference cycles. Those names relate to certain Hibernate proxies/internals; hiding them does not cut the **`order -> lines -> order`** path, and couples you to provider internals.
 
-## 6. Phương án Jackson: @JsonManagedReference và @JsonBackReference
+## 6. Jackson Option: `@JsonManagedReference` and `@JsonBackReference`
 
-Jackson cung cấp một cặp annotation dành cho quan hệ cha–con:
+Jackson offers a pair of annotations tailored for parent–child relationships:
 
-- **@JsonManagedReference** ở cạnh đi từ parent xuống child mà ta muốn hiển thị.
-- **@JsonBackReference** ở cạnh đi ngược từ child về parent. Jackson không xuất cạnh ngược này trong JSON tương ứng.
+- **`@JsonManagedReference`** on the parent-to-child edge you want rendered.
+- **`@JsonBackReference`** on the child-to-parent back edge. Jackson omits this back edge in the corresponding JSON.
 
-Ví dụ đặt trên entity:
+Placement example on entities:
 
 ~~~java
-// Trong PurchaseOrder
+// In PurchaseOrder
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
 @JsonManagedReference("order-lines")
 private List<OrderLine> lines = new ArrayList<>();
 
-// Trong OrderLine
+// In OrderLine
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "order_id", nullable = false)
 @JsonBackReference("order-lines")
 private PurchaseOrder order;
 ~~~
 
-Cần import:
+Required imports:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import com.fasterxml.jackson.annotation.JsonBackReference;
 ~~~
 
-Khi serialize từ PurchaseOrder, lines vẫn xuất hiện; trường order trong mỗi line bị bỏ qua. Đường lặp vì vậy dừng tại line. Khi deserialization một cấu trúc được hỗ trợ, Jackson còn có cơ chế thiết lập liên kết back-reference về đối tượng chủ.
+When serializing from `PurchaseOrder`, `lines` appears while `order` inside each line is skipped. The loop stops at the line. When deserializing supported structures, Jackson can also re-establish the back-reference to the owning object.
 
-Ví dụ đầu ra thường có dạng:
+Typical output format:
 
 ~~~json
 {
@@ -581,25 +581,25 @@ Ví dụ đầu ra thường có dạng:
 }
 ~~~
 
-### 6.1. Khi nào cách này phù hợp?
+### 6.1. When Does This Fit?
 
-Cặp managed/back reference khá tự nhiên khi JSON luôn có **hướng cha → con**, chẳng hạn đơn hàng chứa dòng hàng, bài viết chứa bình luận, phòng ban chứa nhân viên.
+The managed/back reference pair feels natural when JSON always flows **parent → child**, such as order containing lines, post containing comments, or department containing employees.
 
-Những giới hạn:
+Limitations:
 
-- Với response lấy **OrderLine làm gốc**, thông tin parent thường không được hiển thị qua trường đánh dấu back-reference.
-- Một đối tượng có nhiều loại quan hệ hai hướng cần các **tên logical reference khác nhau**, chẳng hạn "order-lines" và "invoice-lines", để Jackson phân biệt cặp.
-- Back-reference thường phải là một thuộc tính object/bean thích hợp, không đơn giản áp dụng cho mọi collection hoặc cấu trúc Map ở phía ngược.
-- Không nên đặt @JsonManagedReference và @JsonBackReference tùy tiện chỉ để hết exception mà chưa xác định hướng dữ liệu API.
-- Đây là cơ chế của Jackson; XML serializer, GraphQL hoặc công cụ xuất dữ liệu khác có quy tắc riêng.
+- In responses rooted at **`OrderLine`**, parent info is omitted via the field marked back-reference.
+- An object with multiple bidirectional relationships needs distinct **logical reference names**, such as `"order-lines"` and `"invoice-lines"`, so Jackson tells the pairs apart.
+- The back-reference typically must be a compatible object/bean property, not trivially applied to arbitrary collections or Maps on the inverse side.
+- Do not slap `@JsonManagedReference` and `@JsonBackReference` everywhere just to silence exceptions without defining the API's data direction.
+- This is a Jackson mechanism; XML serializers, GraphQL, or other exporters follow their own rules.
 
-Khi API cần biểu diễn nhiều đường đi, một cách cố định managed/back reference cho mọi endpoint có thể gây khó mở rộng. DTO vẫn cho phép mô tả chính xác từng use case hơn.
+When an API needs to expose multiple traversal directions, locking entities to one managed/back reference setup can limit extensibility. DTOs still express each use case more precisely.
 
-### 6.2. Hai quan hệ hai hướng trong cùng entity
+### 6.2. Two Bidirectional Relationships on the Same Entity
 
-Ví dụ một Task có hai collection: comments và attachments. Nếu hai cặp đều dùng tên logical mặc định của Jackson, có thể xảy ra lỗi không phân biệt được back-reference khi xử lý nhiều quan hệ.
+Suppose a `Task` has two collections: `comments` and `attachments`. If both pairs use Jackson's default logical name, conflicts can occur distinguishing back-references across multiple relationships.
 
-Đặt tên rõ:
+Assign explicit names:
 
 ~~~java
 @JsonManagedReference("task-comments")
@@ -609,27 +609,27 @@ private List<Comment> comments;
 private List<Attachment> attachments;
 ~~~
 
-Ở Comment:
+On `Comment`:
 
 ~~~java
 @JsonBackReference("task-comments")
 private Task task;
 ~~~
 
-Ở Attachment:
+On `Attachment`:
 
 ~~~java
 @JsonBackReference("task-attachments")
 private Task task;
 ~~~
 
-Mỗi cặp dùng cùng một tên tương ứng. Không nên đổi tên một phía mà quên phía còn lại.
+Each pair shares the exact same name. Never rename one side and forget the other.
 
-## 7. Phương án Jackson: @JsonIdentityInfo
+## 7. Jackson Option: `@JsonIdentityInfo`
 
-Thay vì luôn cắt liên kết ngược, Jackson có thể biểu diễn các đối tượng đã xuất hiện thông qua **ID** bằng **@JsonIdentityInfo**.
+Instead of always dropping the back-link, Jackson can represent previously seen objects by **ID** using **`@JsonIdentityInfo`**.
 
-Ví dụ đặt trên cả hai loại entity:
+Example on both entity classes:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
@@ -654,7 +654,7 @@ public class OrderLine {
 }
 ~~~
 
-Với một đồ thị đã có ID ổn định, Jackson có thể biểu diễn lần xuất hiện đầu tiên của object bằng dữ liệu đầy đủ, còn những lần tham chiếu tiếp theo bằng ID. Một dạng kết quả minh họa:
+For a graph with stable IDs, Jackson can serialize the first occurrence of an object in full and subsequent references by ID. An illustrative result:
 
 ~~~json
 {
@@ -671,40 +671,40 @@ Với một đồ thị đã có ID ổn định, Jackson có thể biểu diễ
 }
 ~~~
 
-Trong ví dụ này, order bên trong line là giá trị tham chiếu **100**, nên Jackson không cần mở rộng tiếp thành PurchaseOrder đầy đủ lần nữa.
+Here, `order` inside the line is the reference value **100**, so Jackson does not expand it into a full `PurchaseOrder` again.
 
-### 7.1. Ưu điểm
+### 7.1. Advantages
 
-- Có thể giữ thông tin rằng child tham chiếu parent.
-- Biểu diễn cấu trúc giống **đồ thị có định danh** hơn là cây thuần túy.
-- Có thể giúp những trường hợp nhiều đối tượng chia sẻ cùng một entity đích.
+- Preserves the fact that the child references the parent.
+- Represents an **object-identity graph** rather than strictly a tree.
+- Can help when multiple objects share the same target entity.
 
-### 7.2. Giới hạn và rủi ro
+### 7.2. Limitations and Risks
 
-- **ID của entity mới** có thể còn null trước persist/flush hoặc trước khi provider cấp khóa. Generator dựa trên property "id" cần giá trị phù hợp để nhận diện đối tượng một cách nhất quán.
-- Kiểu ID của PurchaseOrder và OrderLine có thể trùng về giá trị số; khi dùng identity annotation, phải xác định scope và cách Jackson quản lý object ID theo cấu hình thực tế.
-- JSON có thể chứa **object đầy đủ ở lần đầu** và **ID ở lần sau**, khiến client phải hiểu hai dạng giá trị tùy vị trí và thứ tự duyệt.
-- Hibernate proxy, collection lazy, chu kỳ phức tạp và cách định danh có thể làm response khó dự đoán nếu không kiểm thử.
-- Đặt annotation trên entity khiến cấu trúc JSON phụ thuộc vào nội bộ ORM và không tự giải quyết vấn đề dữ liệu nhạy cảm, phân trang hay N+1.
+- **IDs of new entities** may still be null before persist/flush or key generation. A generator based on `"id"` requires valid values to identify objects consistently.
+- `PurchaseOrder` and `OrderLine` IDs might collide numerically; when using identity annotations, check scope and how Jackson tracks object IDs under your actual configuration.
+- JSON can emit a **full object on first visit** and a **bare ID later**, forcing clients to parse two shapes depending on traversal order.
+- Hibernate proxies, lazy collections, complex cycles, and identity handling can make outputs unpredictable unless thoroughly tested.
+- Putting annotations on entities couples JSON layout to ORM internals and does not solve sensitive fields, pagination, or N+1.
 
-Nếu JSON cần một schema ổn định và rõ kiểu dữ liệu, việc dùng DTO với trường **orderId** thường đơn giản hơn việc cho Jackson tự định danh toàn bộ đồ thị.
+If JSON requires a clean, strongly typed schema, a DTO with an **`orderId`** field is usually simpler than having Jackson manage identity across the whole graph.
 
-## 8. So sánh các cách biểu diễn
+## 8. Comparing Representation Approaches
 
-| Cách xử lý | JSON đầu ra | Điểm mạnh | Giới hạn |
+| Approach | JSON Output | Strengths | Limitations |
 |---|---|---|---|
-| **DTO/projection** | Chọn chính xác các trường | Hợp đồng API rõ, kiểm soát dữ liệu và hiệu năng | Cần lớp DTO và mã ánh xạ |
-| **@JsonIgnore** | Bỏ hẳn một thuộc tính | Dễ áp dụng cho tình huống đơn giản | Không có thuộc tính bị bỏ ở các endpoint khác nếu cùng mapping Jackson |
-| **@JsonManagedReference / @JsonBackReference** | Cây cha → con, bỏ cạnh ngược | Phù hợp cấu trúc phân cấp | Khó khi API cần hướng ngược hoặc nhiều quan hệ |
-| **@JsonIdentityInfo** | Object và tham chiếu bằng ID | Có thể biểu diễn đồ thị có chia sẻ đối tượng | Hình dạng JSON phức tạp, cần ID và kiểm thử kỹ |
-| **@JsonIgnoreProperties** | Bỏ trường chỉ định | Có thể cấu hình gọn | Phụ thuộc vị trí áp dụng, có thể ẩn thông tin nhiều hơn dự định |
-| **Tự viết serializer có visited set** | Theo quy tắc tùy chỉnh | Kiểm soát thuật toán đồ thị đặc thù | Dễ sai, tăng chi phí bảo trì, thường không cần cho REST CRUD |
+| **DTO/projection** | Exact chosen fields | Clear API contract, controls data and performance | Requires DTO classes and mapping code |
+| **`@JsonIgnore`** | Drops an attribute completely | Quick for simple scenarios | Ignored field missing on other endpoints sharing the Jackson setup |
+| **`@JsonManagedReference` / `@JsonBackReference`** | Parent → child tree, omits back edge | Fits hierarchical structures | Awkward when API needs reverse direction or many relations |
+| **`@JsonIdentityInfo`** | Full object once, then ID references | Represents graphs with shared objects | Complex JSON shapes, requires IDs and careful testing |
+| **`@JsonIgnoreProperties`** | Omits listed fields | Concise configuration | Depends on placement; may hide more than intended |
+| **Custom serializer with visited set** | Custom rules | Handles specialized graph algorithms | Error-prone, high maintenance, rarely needed for REST CRUD |
 
-**Gợi ý theo use case:** API công khai, lâu dài và có nhiều kiểu response nên ưu tiên DTO. Với ứng dụng nội bộ đơn giản, endpoint cố định cha–con, có thể dùng cặp annotation Jackson. Nếu thực sự cần xuất cấu trúc đồ thị, cân nhắc dùng ID tham chiếu có schema rõ ràng.
+**Guidance by use case:** Public, long-lived APIs with varied response shapes should favor DTOs. Simple internal apps with fixed parent–child endpoints can use Jackson annotations. If you genuinely must export graph topologies, consider explicit ID references with a clear schema.
 
-## 9. Lombok: cẩn trọng với @Data, @ToString và @EqualsAndHashCode
+## 9. Lombok: Be Careful with `@Data`, `@ToString`, and `@EqualsAndHashCode`
 
-Nhiều dự án dùng Lombok để giảm boilerplate:
+Many projects use Lombok to cut boilerplate:
 
 ~~~java
 @Data
@@ -722,11 +722,11 @@ public class OrderLine {
 }
 ~~~
 
-**@Data** có thể sinh **toString(), equals() và hashCode()** dựa trên các field của entity. Khi các phương thức đó đi qua lines và order, việc log, so sánh hoặc sử dụng entity trong collection có thể làm phát sinh vòng gọi hoặc kích hoạt lazy loading.
+**`@Data`** generates **`toString()`, `equals()`, and `hashCode()`** from entity fields. When those methods walk `lines` and `order`, logging, comparing, or storing entities in collections can trigger infinite recursion or lazy loading.
 
-### 9.1. Kiểm soát toString()
+### 9.1. Controlling `toString()`
 
-Ví dụ chỉ đưa thông tin scalar cần thiết vào toString:
+Example including only essential scalar info in `toString`:
 
 ~~~java
 import lombok.Getter;
@@ -751,9 +751,9 @@ public class PurchaseOrder {
 }
 ~~~
 
-Đoạn code chỉ minh họa Lombok trên một phiên bản entity rút gọn, không đặt đồng thời với class PurchaseOrder đầy đủ ở phần trước. Trường lines không được chọn để xuất trong toString.
+This snippet illustrates Lombok on a simplified entity version, not alongside the full `PurchaseOrder` class from earlier. The `lines` field is excluded from `toString`.
 
-Cách khác, nếu đang dùng **@ToString** bình thường, có thể đặt **@ToString.Exclude** trên association:
+Alternatively, if using regular **`@ToString`**, place **`@ToString.Exclude`** on associations:
 
 ~~~java
 @ToString.Exclude
@@ -761,11 +761,11 @@ Cách khác, nếu đang dùng **@ToString** bình thường, có thể đặt *
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Ở phía con cũng cần cân nhắc bỏ trường order khỏi toString. Nếu chỉ loại một cạnh, một đường duyệt khác vẫn có thể bị kích hoạt bởi các method được sinh còn lại.
+On the child side, also consider excluding `order` from `toString`. Excluding only one side still allows another generated method to trigger a traversal loop.
 
-### 9.2. Kiểm soát equals() và hashCode()
+### 9.2. Controlling `equals()` and `hashCode()`
 
-**@EqualsAndHashCode.Exclude** có thể giúp loại association khỏi equals/hashCode do Lombok sinh:
+**`@EqualsAndHashCode.Exclude`** excludes an association from Lombok-generated `equals`/`hashCode`:
 
 ~~~java
 @EqualsAndHashCode.Exclude
@@ -773,19 +773,19 @@ private List<OrderLine> lines = new ArrayList<>();
 private PurchaseOrder order;
 ~~~
 
-Tuy nhiên, việc thiết kế equals/hashCode cho **JPA entity** còn phải xét entity mới có ID null, ID được cấp sau persist, proxy và vòng đời entity. Không nên mặc định mọi entity đều an toàn khi sinh equals/hashCode từ tất cả scalar field hoặc chỉ từ ID chưa được cấp.
+However, designing `equals`/`hashCode` for **JPA entities** must also account for new entities with null IDs, post-persist generated IDs, proxies, and entity lifecycles. Do not assume an entity is safe if `equals`/`hashCode` is generated from all scalar fields or solely from a mutable ID.
 
-Một chiến lược phổ biến là viết equals/hashCode theo danh tính bền vững phù hợp với mô hình và provider, hoặc dùng quy tắc tham chiếu nếu nghiệp vụ cho phép. Không dùng collection quan hệ hay business key mutable làm đầu vào trực tiếp cho hashCode của entity đang được giữ trong HashSet.
+A common strategy is implementing `equals`/`hashCode` around durable identity suited to your model and provider, or using reference semantics if business logic permits. Never feed relationship collections or mutable business keys directly into `hashCode` for entities stored in a `HashSet`.
 
-### 9.3. Logging và debug
+### 9.3. Logging and Debugging
 
-Thay vì:
+Instead of:
 
 ~~~java
 log.info("Order: {}", order);
 ~~~
 
-có thể log dữ liệu scalar:
+log scalar values:
 
 ~~~java
 log.info(
@@ -796,59 +796,59 @@ log.info(
 );
 ~~~
 
-Ngay cả **getLines().size()** có thể kích hoạt lazy loading nếu collection chưa được tải; vì vậy nên cân nhắc mục đích log và trạng thái transaction. Nếu chỉ cần ID và số đơn, log hai trường đó để tránh truy cập association không cần thiết.
+Even **`getLines().size()`** can trigger lazy loading if the collection is uninitialized; weigh the logging purpose and transaction state. If you only need ID and order number, log just those two fields to avoid touching the association unnecessarily.
 
-## 10. Đệ quy, lazy loading và N+1 là những vấn đề khác nhau
+## 10. Recursion, Lazy Loading, and N+1 Are Separate Problems
 
-Khi trả entity trực tiếp, ứng dụng có thể đồng thời gặp:
+When returning entities directly, an application can encounter simultaneously:
 
-1. **Vòng tham chiếu:** cha chứa con, con chứa cha, serializer lặp.
-2. **LazyInitializationException hoặc lỗi tương đương:** serializer truy cập association chưa tải khi persistence context đã kết thúc.
-3. **N+1 query:** serializer đi qua nhiều association và kích hoạt thêm truy vấn cho từng entity.
-4. **Lộ dữ liệu ngoài ý muốn:** JSON xuất những field nội bộ, quan hệ hoặc thông tin người dùng không cần.
-5. **Payload quá lớn:** collection nhiều phần tử hoặc đồ thị sâu bị mở rộng.
+1. **Reference cycles:** parent holds child, child holds parent, serializer loops.
+2. **`LazyInitializationException` or equivalent:** serializer accesses an unloaded association after the persistence context closes.
+3. **N+1 queries:** serializer walks many associations, firing extra queries per entity.
+4. **Unintended data exposure:** JSON leaks internal fields, relationships, or sensitive user attributes.
+5. **Oversized payloads:** large collections or deep graphs expand uncontrollably.
 
-Cắt vòng bằng **@JsonIgnore** có thể giúp vấn đề thứ nhất nhưng không nhất thiết giải quyết các vấn đề còn lại.
+Breaking the cycle with **`@JsonIgnore`** may solve the first issue without fixing the rest.
 
-### 10.1. Không đổi mọi quan hệ sang EAGER
+### 10.1. Do Not Switch Every Relationship to `EAGER`
 
-Một phản ứng thường gặp là sửa:
+A common knee-jerk fix is changing to:
 
 ~~~java
 @OneToMany(fetch = FetchType.EAGER)
 private List<OrderLine> lines;
 ~~~
 
-Việc tải eager **không cắt chu kỳ** order → lines → order. Nó còn có thể làm tăng lượng dữ liệu tải, JOIN hoặc truy vấn bổ sung. Chọn fetch plan theo **use case**, không theo mong muốn tránh recursion.
+Eager loading **does not break the cycle** `order → lines → order`. It can also increase loaded data, JOINs, or extra queries. Pick fetch plans by **use case**, not to escape recursion.
 
-### 10.2. Open Session in View không phải cách sửa recursion
+### 10.2. Open Session in View Does Not Fix Recursion
 
-Một số framework có cơ chế giữ persistence context mở trong giai đoạn serialize response. Điều này có thể khiến lazy association còn truy cập được, nhưng **không tự giới hạn đồ thị**. Serializer thậm chí có thể tải thêm nhiều quan hệ khi đi sâu vào đồ thị.
+Some frameworks keep the persistence context open during response serialization. That keeps lazy associations readable, yet **does not bound the graph**. The serializer may even pull more relationships as it traverses deeper.
 
-Thiết kế DTO và tải đủ dữ liệu trong transaction thường giúp xác định điểm truy cập DB rõ ràng hơn. Nếu sử dụng Open Session in View, cần hiểu chi phí và giới hạn của kiến trúc đó; không nên bật chỉ để che lỗi lặp vô hạn.
+Using DTOs and loading needed data inside transactions makes database access boundaries explicit. If using Open Session in View, understand its costs and limits; do not enable it just to mask infinite-loop errors.
 
-### 10.3. Jackson Hibernate module cũng không thay thế thiết kế API
+### 10.3. Jackson Hibernate Modules Do Not Replace API Design
 
-Jackson có các module tích hợp với proxy/collection lazy của những phiên bản Hibernate tương ứng. Chúng có thể thay đổi cách serializer xử lý proxy chưa tải, nhưng **không mặc nhiên thiết kế một cây JSON hợp lệ cho mọi chu kỳ hai hướng**.
+Jackson provides integration modules for lazy proxies/collections of corresponding Hibernate versions. They can alter how serializers handle uninitialized proxies, yet **do not automatically design a clean JSON tree for bidirectional cycles**.
 
-Phiên bản module cần phù hợp với phiên bản Hibernate/Jakarta Persistence. Không nên dùng module để thay thế việc xác định rõ những quan hệ và dữ liệu nào được xuất từ API.
+Module versions must match Hibernate/Jakarta Persistence versions. Do not use such modules as a substitute for explicitly choosing which relationships and fields an API exports.
 
-### 10.4. Chọn fetch plan đúng mục đích
+### 10.4. Choosing a Purpose-Built Fetch Plan
 
-Với một đơn hàng có danh sách dòng hàng, một số cách là:
+For an order with order lines, options include:
 
-- JPQL **join fetch** cho một aggregate cụ thể, như ví dụ service ở trên.
-- **Entity graph** để chỉ rõ quan hệ cần tải trong một use case.
-- Truy vấn DTO/projection trực tiếp từ database.
-- Phân trang order và tải lines theo nhóm khi danh sách lớn.
+- JPQL **join fetch** for a specific aggregate, as in the service example above.
+- **Entity graphs** to declare which relationships to load for a use case.
+- Querying DTOs/projections directly from the database.
+- Paginating orders and batch-loading lines for large lists.
 
-Nếu dùng fetch join collection với pagination, cần kiểm tra cách provider xử lý việc nhân bản hàng SQL và giới hạn kết quả. Việc tránh vòng JSON không nên được đánh đổi bằng truy vấn khó kiểm soát.
+If combining collection fetch joins with pagination, verify how your provider handles SQL row duplication and result limits. Never trade away controlled queries just to dodge JSON cycles.
 
-## 11. Thuật toán duyệt đồ thị có visited set
+## 11. Graph Traversal Algorithm with a Visited Set
 
-Trong một số công cụ nội bộ, mục tiêu thực sự là **duyệt đồ thị** của entity hoặc domain object, không chỉ tạo response REST. Khi đó, cần nhận diện những node đã thăm.
+In some internal utilities, the real goal is **traversing an entity or domain object graph**, not just producing a REST response. In that case, you must track visited nodes.
 
-Ví dụ một hàm thăm Order và OrderLine có thể dùng tập theo **danh tính object trong JVM**:
+An example walker for `Order` and `OrderLine` using a set keyed by **JVM object identity**:
 
 ~~~java
 import java.util.Collections;
@@ -882,39 +882,39 @@ public final class OrderGraphWalker {
 }
 ~~~
 
-Ở ví dụ, **IdentityHashMap** dùng so sánh tham chiếu Java thay vì gọi equals/hashCode của entity, giúp tránh lặp do những phương thức equals/hashCode có thể được thiết kế phức tạp. Việc kiểm tra **visited.add()** xảy ra trước khi duyệt các cạnh tiếp theo, nên khi quay lại cùng object, thuật toán dừng.
+Here, **`IdentityHashMap`** uses Java reference comparison instead of calling entity `equals`/`hashCode`, avoiding loops from potentially complex `equals`/`hashCode` implementations. Checking **`visited.add()`** occurs before recursing over outgoing edges, so revisiting the same object terminates immediately.
 
-Các giới hạn cần hiểu:
+Limitations to keep in mind:
 
-- Hai object Java khác nhau có thể đại diện cùng một hàng DB nếu đến từ hai persistence context khác nhau; visited theo tham chiếu JVM không đồng nghĩa visited theo khóa chính DB.
-- Nếu muốn nhận diện node theo entity ID, cần xét type, composite key, ID null của entity mới và proxy.
-- Nếu quan hệ lazy chưa tải, việc duyệt có thể phát sinh SQL hoặc lỗi khi context đã đóng.
-- Với đồ thị cực sâu, thuật toán đệ quy vẫn có nguy cơ tràn stack dù không có chu kỳ; có thể cần stack/queue lặp và giới hạn số node.
-- Với API REST thông thường, tạo DTO có cấu trúc rõ là giải pháp đơn giản hơn tự viết graph walker tổng quát.
+- Two distinct Java objects can represent the same DB row if loaded from different persistence contexts; JVM-reference visited tracking differs from DB primary-key visited tracking.
+- If identifying nodes by entity ID, account for type, composite keys, null IDs on new entities, and proxies.
+- Traversing unloaded lazy relationships can emit SQL or fail if the context is closed.
+- On extremely deep graphs, recursion can still overflow the stack even without cycles; an iterative stack/queue and node limits may be needed.
+- For ordinary REST APIs, building structured DTOs is simpler than writing a general-purpose graph walker.
 
-## 12. Không cắt quan hệ JPA bằng cách gán null trước khi serialize
+## 12. Do Not Break JPA Relationships by Nulling Fields Before Serializing
 
-Một cách sửa lỗi nguy hiểm:
+A dangerous workaround:
 
 ~~~java
 PurchaseOrder order = em.find(PurchaseOrder.class, id);
 
 for (OrderLine line : order.getLines()) {
-    line.attachToOrder(null); // Tránh làm điều này chỉ để tạo JSON.
+    line.attachToOrder(null); // Avoid doing this just to produce JSON.
 }
 
 return order;
 ~~~
 
-Nếu các entity đang managed, việc đặt **line.order = null** có thể bị JPA nhận là thay đổi quan hệ sở hữu và dẫn tới UPDATE khóa ngoại, lỗi NOT NULL hoặc thay đổi dữ liệu không mong muốn khi flush. Với cascade và orphan removal, thao tác có thể gây hậu quả khác tùy cách sửa collection.
+If entities are managed, setting **`line.order = null`** can be interpreted by JPA as modifying the owning relationship, leading to FK `UPDATE`s, `NOT NULL` errors, or unintended data corruption on flush. With cascade and orphan removal, it can cause other side effects depending on collection mutations.
 
-Không nên đụng vào **trạng thái entity được quản lý** chỉ để điều chỉnh output JSON. Hãy ngắt cạnh ở **lớp biểu diễn**: DTO, Jackson annotation phù hợp hoặc serializer có quy tắc.
+Do not touch **managed entity state** just to shape JSON output. Break the cycle in the **presentation layer**: DTOs, appropriate Jackson annotations, or structured serialization rules.
 
-Tương tự, không xóa **@ManyToOne** hay **mappedBy** khỏi mapping khi ứng dụng cần quan hệ hai hướng. Điều này thay đổi cách JPA hiểu quan hệ và có thể khiến dữ liệu hoặc SQL khác với mục đích ban đầu.
+Similarly, do not drop **`@ManyToOne`** or **`mappedBy`** from mappings when the application needs bidirectional relationships. That changes how JPA interprets the association and can alter data or SQL from your original design.
 
-## 13. Kiểm thử hình dạng JSON và khả năng dừng
+## 13. Testing JSON Shape and Termination
 
-Sau khi chọn cách biểu diễn, nên có các tình huống kiểm thử tập trung vào **contract đầu ra** và **điểm dừng đồ thị**. Đây là ví dụ test cho DTO, độc lập với JPA provider:
+Once a representation strategy is chosen, write tests focused on the **output contract** and **graph termination**. Here is a DTO test independent of any JPA provider:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -946,85 +946,85 @@ class OrderResponseSerializationTest {
 }
 ~~~
 
-Ví dụ giả định dependencies Jackson databind và JUnit 5 cùng các DTO đã khai báo. Nếu dùng Java record với Jackson phiên bản phù hợp, việc serialize diễn ra bình thường. Đoạn này minh họa kiểm tra JSON shape, không yêu cầu chạy framework Spring hay kết nối database.
+This assumes Jackson databind, JUnit 5, and the DTOs are on the classpath. With Jackson versions supporting Java records, serialization works cleanly. This snippet checks JSON shape without needing Spring or a database connection.
 
-### 13.1. Tình huống cần kiểm tra với entity thật
+### 13.1. Scenarios to Verify with Real Entities
 
-Với ứng dụng thực tế, có thể kiểm tra những kịch bản:
+In real applications, test scenarios such as:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Đơn hàng có 0 dòng | JSON hợp lệ, collection rỗng theo hợp đồng |
-| Đơn hàng có 1 hoặc nhiều dòng | JSON có đúng dữ liệu, không lặp parent vô hạn |
-| Dòng hàng trả qua endpoint riêng | Có đúng orderId hoặc thông tin parent được thiết kế |
-| Entity được tải với quan hệ lazy | Không phát sinh lỗi khi serialize ngoài transaction |
-| Collection lớn | Không trả payload không giới hạn hoặc tạo N+1 không dự kiến |
-| Entity mới có ID null | Cách xử lý @JsonIdentityInfo không mơ hồ |
-| Nhiều quan hệ bidirectional cùng entity | Không nhầm các cặp managed/back reference |
-| Log entity | Không gọi toString/equals/hashCode lặp hoặc tải quá nhiều |
-| Deserialization dữ liệu đầu vào | Không sửa quan hệ hoặc ghi đè field nhạy cảm ngoài ý muốn |
-| Có người dùng khác quyền truy cập | Không lộ trường/quan hệ không được phép |
+| Order with 0 lines | Valid JSON, empty collection per contract |
+| Order with 1 or more lines | Accurate data, no infinite parent loop |
+| Line returned from dedicated endpoint | Has expected `orderId` or designed parent info |
+| Entity loaded with lazy relationships | No error when serializing outside transaction |
+| Large collection | No unbounded payload or unexpected N+1 |
+| New entity with null ID | `@JsonIdentityInfo` handling is unambiguous |
+| Multiple bidirectional relations on one entity | No collision among managed/back reference pairs |
+| Logging entities | Does not recursively call `toString`/`equals`/`hashCode` or load too much |
+| Deserializing input data | Does not accidentally alter ownership or overwrite sensitive fields |
+| Different user permissions | Does not expose unauthorized fields or relationships |
 
-Trong các phép kiểm thử thực tế, ngoài việc không xuất hiện StackOverflowError, nên xác nhận **cấu trúc JSON, số query, quyền dữ liệu và kích thước response**. Một response không lỗi nhưng chứa toàn bộ graph nhiều nghìn entity vẫn có thể là vấn đề thiết kế.
+In real tests, beyond avoiding `StackOverflowError`, verify **JSON structure, query count, data authorization, and response size**. A response that succeeds without throwing yet dumps a graph of thousands of entities is still a design defect.
 
-## 14. Phân tích lỗi theo stack trace
+## 14. Diagnosing Errors from Stack Traces
 
-Khi gặp lỗi, bước đầu tiên là xác định **điểm phát sinh vòng lặp**, không chỉ nhìn tên exception:
+When an error occurs, first pinpoint **where the loop originates** instead of looking solely at the exception name:
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| Lỗi Jackson khi writeValueAsString | Đi từ parent tới child rồi quay về parent | DTO, @JsonIgnore, managed/back reference hoặc identity reference |
-| StackOverflowError khi log entity | toString của hai phía chứa nhau | Chỉ log scalar, loại association khỏi toString |
-| StackOverflowError khi contains/hashCode | equals/hashCode đi qua quan hệ | Thiết kế identity/equality hợp lý, không đưa association vào hash |
-| LazyInitializationException | Serializer truy cập association sau khi context đóng | Lấy dữ liệu đủ trong transaction và map DTO |
-| Rất nhiều SELECT khi trả API | Serializer kích hoạt lazy loading từng entity | Projection, fetch plan hoặc truy vấn có tổ chức |
-| JSON quá lớn dù không StackOverflow | Đồ thị mở rộng quá nhiều cạnh | Định nghĩa API response hữu hạn, phân trang |
-| Back-reference bị thiếu hoặc báo conflict | Annotation Jackson đặt sai cặp/tên | Đặt đúng managed/back, tên riêng cho mỗi cặp |
-| @JsonIdentityInfo xuất ID null hoặc hình dạng khó dùng | Entity chưa có ID hoặc cấu hình identity không phù hợp | Kiểm tra lifecycle, chọn DTO hoặc ID đã cấp |
-| SQL UPDATE order_id thành NULL sau serialize | Code đã sửa quan hệ managed để tránh recursion | Không thay entity cho mục đích trình bày |
-| Lộ thông tin ngoài endpoint | Trả nguyên entity có field/association nhạy cảm | DTO với danh sách trường được phép |
+| Jackson error during `writeValueAsString` | Traversing parent → child → parent | DTO, `@JsonIgnore`, managed/back reference, or identity reference |
+| `StackOverflowError` when logging entity | Both sides' `toString` include each other | Log scalars only; exclude associations from `toString` |
+| `StackOverflowError` in `contains`/`hashCode` | `equals`/`hashCode` walks relationships | Design sensible identity/equality; omit associations from hash |
+| `LazyInitializationException` | Serializer accesses association after context closes | Fetch needed data inside transaction and map to DTO |
+| Many `SELECT`s when serving API | Serializer triggers per-entity lazy loading | Projections, fetch plans, or structured queries |
+| Huge JSON without `StackOverflowError` | Graph expands too many edges | Define finite API responses and pagination |
+| Missing or conflicting back-reference | Mismatched Jackson annotation pairs/names | Match managed/back pair and give distinct names |
+| `@JsonIdentityInfo` outputs null ID or awkward shape | Entity lacks ID or identity config is unsuitable | Check lifecycle, use DTO or assigned IDs |
+| SQL `UPDATE order_id` to `NULL` after serializing | Code mutated managed relation to dodge recursion | Never alter entities for presentation purposes |
+| Data leak from endpoint | Returning raw entity with sensitive fields/relations | DTO with explicit allowed field list |
 
-Nếu stack trace có nhiều lần gọi vào **BeanSerializer**, getter của PurchaseOrder/OrderLine hoặc những đường đi qua collection, hãy kiểm tra chu kỳ Jackson. Nếu lặp lại **toString**, **hashCode** hoặc **equals**, hướng xử lý nằm ở phương thức Java hoặc Lombok, không nhất thiết ở Jackson.
+If the stack trace repeats **`BeanSerializer`**, getters of `PurchaseOrder`/`OrderLine`, or collection traversals, inspect Jackson cycles. If it repeats **`toString`**, **`hashCode`**, or **`equals`**, the fix belongs in Java methods or Lombok annotations, not necessarily Jackson.
 
-## 15. Các phương án xử lý không phù hợp
+## 15. Inappropriate Workarounds
 
-### 15.1. Thay hết LAZY bằng EAGER
+### 15.1. Replacing All `LAZY` with `EAGER`
 
-EAGER làm quan hệ được tải sớm hơn, nhưng **không phá chu kỳ** của đồ thị. Nó có thể khiến truy vấn nặng và payload lớn hơn.
+`EAGER` loads relationships sooner, yet **does not break graph cycles**. It also inflates queries and payloads.
 
-### 15.2. Tắt mọi association trong JSON
+### 15.2. Turning Off Every Association in JSON
 
-Đặt @JsonIgnore bừa bãi lên cả lines và order có thể làm API mất dữ liệu cần thiết. Phải chọn hướng biểu diễn phù hợp từng endpoint.
+Slapping `@JsonIgnore` carelessly on both `lines` and `order` strips needed API data. Pick the right representation direction per endpoint.
 
-### 15.3. Bỏ mappedBy để “xóa vòng”
+### 15.3. Dropping `mappedBy` to "Remove the Cycle"
 
-Xóa mappedBy có thể làm thay đổi ownership/mapping DB, phát sinh join table hoặc DDL khác tùy cấu hình. Đây không phải giải pháp cho serializer đi qua các object tham chiếu nhau.
+Removing `mappedBy` alters DB ownership/mapping, potentially generating join tables or altered DDL depending on setup. That is not a fix for serializers walking cyclic object references.
 
-### 15.4. Trả DTO nhưng đưa entity vào DTO
+### 15.4. Returning a DTO That Still Embeds Entities
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderResponse(Long id, List<OrderLine> lines) {}
 ~~~
 
-Đây chưa thực sự cắt đồ thị: OrderLine vẫn có thuộc tính **order** và có thể quay về PurchaseOrder. DTO nên chứa **các DTO con hoặc trường scalar có chủ đích**, không đơn giản bao entity trong wrapper.
+This does not actually cut the graph: `OrderLine` still holds **`order`** and can walk back to `PurchaseOrder`. DTOs should contain **child DTOs or deliberate scalar fields**, not wrap raw entities.
 
-### 15.5. Để serializer quyết định kích thước response
+### 15.5. Letting the Serializer Decide Response Size
 
-Nếu JSON lặp được khống chế bằng identity reference nhưng vẫn chứa hàng nghìn association không cần thiết, API vẫn khó dùng và tốn tài nguyên. Thiết kế dữ liệu trả về và pagination cần được xác định ở tầng use case.
+Even if JSON loops are capped by identity references while still serializing thousands of unneeded associations, the API remains unwieldy and resource-heavy. Response shapes and pagination belong in the use-case layer.
 
-### 15.6. Dùng @JsonIgnore như cơ chế phân quyền
+### 15.6. Using `@JsonIgnore` as Access Control
 
-Ẩn một trường khỏi JSON không thay thế kiểm soát truy cập. Endpoint phải quyết định user được phép xem đơn hàng và những field nào. Một serializer khác hoặc đường truy cập khác vẫn có thể làm lộ field không được bảo vệ ở tầng nghiệp vụ.
+Hiding a field from JSON does not replace authorization checks. Endpoints must verify which orders and fields the user is allowed to view. Another serializer or access path can still leak unprotected fields in the business layer.
 
-### 15.7. Không kiểm tra dữ liệu đầu vào
+### 15.7. Skipping Input Validation
 
-Khi Jackson deserialize trực tiếp entity JPA, client có thể gửi cả collection và parent reference. Nếu không có quy tắc cập nhật rõ, application có thể vô tình thay ownership hoặc cascade. DTO cho request thường nên tách khỏi DTO response và entity.
+When Jackson deserializes directly into JPA entities, clients can send full collections and parent references. Without strict update rules, the application may inadvertently alter ownership or trigger cascades. Request DTOs should normally stay separate from response DTOs and entities.
 
-## 16. Thiết kế request và response riêng
+## 16. Separating Request and Response Designs
 
-Ví dụ nghiệp vụ tạo đơn hàng có thể chấp nhận dữ liệu đầu vào dạng cây:
+An order-creation business operation can accept tree-shaped input:
 
 ~~~json
 {
@@ -1036,7 +1036,7 @@ Ví dụ nghiệp vụ tạo đơn hàng có thể chấp nhận dữ liệu đ�
 }
 ~~~
 
-Định nghĩa request:
+Request definition:
 
 ~~~java
 public record CreateOrderLineRequest(
@@ -1050,7 +1050,7 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-Service tạo entity và giữ hai phía nhất quán:
+Service creates entities and keeps both sides consistent:
 
 ~~~java
 @Transactional
@@ -1067,27 +1067,27 @@ public Long create(CreateOrderRequest request) {
 }
 ~~~
 
-Ví dụ giả định EntityManager và transaction manager đã sẵn sàng. @OneToMany có cascade PERSIST (ở mẫu entity đầu bài dùng CascadeType.ALL), vì vậy persist order có thể lan truyền tới các line. **Đối tượng request không chứa tham chiếu ngược đến order**, còn entity sau khi tạo vẫn có quan hệ hai hướng đúng theo mapping.
+This snippet assumes EntityManager and a transaction manager are configured. `@OneToMany` has `PERSIST` cascade (the lesson's entity example uses `CascadeType.ALL`), so persisting `order` propagates to the lines. **Request objects carry no back-reference to the order**, while the resulting entities maintain a proper bidirectional relationship per mapping.
 
-Trong hệ thống thật, cần kiểm tra quyền tạo đơn, tính hợp lệ của SKU, số lượng, unique order number và các ràng buộc nghiệp vụ trước khi commit. Đối với một API tạo mới, có thể trả ID hoặc OrderResponse thay vì trả trực tiếp entity có đồ thị nhiều chiều.
+In a real system, validate order creation permissions, SKU validity, quantities, unique order numbers, and business constraints before committing. For a creation API, return an ID or `OrderResponse` rather than returning the multi-directional entity directly.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1: Xác định vòng lặp
+### Exercise 1: Identify the Loop
 
-Một entity Department có danh sách employees qua @OneToMany(mappedBy = "department"), Employee có @ManyToOne Department department.
+A `Department` entity has a list of `employees` via `@OneToMany(mappedBy = "department")`, and `Employee` has `@ManyToOne Department department`.
 
-**Câu hỏi:** Khi serialize Department không có annotation Jackson đặc biệt, đường nào có thể lặp?
+**Question:** When serializing `Department` without special Jackson annotations, what path can loop?
 
-**Gợi ý:** Department → employees[0] → department → employees[0] → ... Đây là vòng tham chiếu Java hợp lệ nhưng không thể mở rộng toàn bộ thành JSON lồng nhau vô hạn.
+**Hint:** `Department → employees[0] → department → employees[0] → ...` This is a valid Java reference cycle that cannot be expanded into infinitely nested JSON.
 
-### Bài 2: Thiết kế response hữu hạn
+### Exercise 2: Design a Finite Response
 
-Endpoint GET /departments/10 cần id, name và danh sách nhân viên chỉ gồm id, fullName.
+Endpoint `GET /departments/10` needs `id`, `name`, and a list of employees containing only `id` and `fullName`.
 
-**Yêu cầu:** đề xuất DTO.
+**Task:** Propose DTOs.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~java
 public record EmployeeResponse(Long id, String fullName) {}
@@ -1098,11 +1098,11 @@ public record DepartmentResponse(
 ) {}
 ~~~
 
-Không chứa Department trong EmployeeResponse. Chu kỳ đã được cắt ở tầng hợp đồng API.
+`EmployeeResponse` does not contain `Department`. The cycle is broken at the API contract layer.
 
-### Bài 3: Chọn đúng cặp Jackson annotation
+### Exercise 3: Pick the Right Jackson Annotation Pair
 
-Cho:
+Given:
 
 ~~~java
 @OneToMany(mappedBy = "post")
@@ -1112,67 +1112,67 @@ private List<Comment> comments;
 private Post post;
 ~~~
 
-**Câu hỏi:** Nếu JSON cần Post chứa comments mà không có trường post bên trong mỗi comment, dùng annotation nào?
+**Question:** If JSON needs `Post` containing `comments` without a `post` field inside each comment, which annotations apply?
 
-**Gợi ý:** @JsonManagedReference("post-comments") trên collection comments ở Post; @JsonBackReference("post-comments") trên trường post của Comment. Cần đặt tên cặp thống nhất.
+**Hint:** `@JsonManagedReference("post-comments")` on `comments` in `Post`; `@JsonBackReference("post-comments")` on `post` in `Comment`. Keep the pair name consistent.
 
-### Bài 4: Endpoint chi tiết con
+### Exercise 4: Child Detail Endpoint
 
-GET /comments/50 cần thông tin bài viết cha nhưng không muốn serialize toàn bộ danh sách comment của bài viết.
+`GET /comments/50` needs parent post information without serializing the entire list of comments on that post.
 
-**Câu hỏi:** Có nên dùng duy nhất @JsonBackReference trên Comment.post rồi trả trực tiếp Comment không?
+**Question:** Should you just put `@JsonBackReference` on `Comment.post` and return `Comment` directly?
 
-**Gợi ý:** Cách đó khiến post không xuất hiện ở JSON. Một CommentDetailResponse chứa **postId**, **postTitle** hoặc một PostSummaryResponse do API định nghĩa thường phù hợp hơn.
+**Hint:** That omits `post` from the JSON. A `CommentDetailResponse` containing **`postId`**, **`postTitle`**, or an API-defined `PostSummaryResponse` is usually more appropriate.
 
-### Bài 5: Lombok và log
+### Exercise 5: Lombok and Logging
 
-Một entity @Data chứa List<OrderLine>, entity OrderLine @Data có PurchaseOrder order.
+A `@Data` entity holds `List<OrderLine>`, and a `@Data` `OrderLine` entity holds `PurchaseOrder order`.
 
-**Câu hỏi:** Vì sao chỉ gọi log.info với entity có thể phát sinh StackOverflowError?
+**Question:** Why can simply calling `log.info` on the entity trigger `StackOverflowError`?
 
-**Gợi ý:** Lombok có thể sinh toString đi qua collection và association ngược, tạo vòng. equals/hashCode cũng cần được thiết kế an toàn. Không nên tự động dùng @Data trên toàn bộ các entity có quan hệ hai hướng.
+**Hint:** Lombok can generate a `toString` walking the collection and the reverse association, creating a cycle. `equals`/`hashCode` must also be designed safely. Do not automatically put `@Data` on bidirectional entities.
 
-### Bài 6: Phân biệt lỗi lazy với recursion
+### Exercise 6: Distinguish Lazy Errors from Recursion
 
-Controller trả PurchaseOrder sau khi transaction đã đóng. Jackson truy cập getLines() và gặp LazyInitializationException.
+A controller returns `PurchaseOrder` after the transaction closes. Jackson accesses `getLines()` and throws `LazyInitializationException`.
 
-**Câu hỏi:** Thêm @JsonManagedReference có chắc sửa được lỗi không?
+**Question:** Will adding `@JsonManagedReference` guarantee fixing this error?
 
-**Gợi ý:** Không. Annotation cặp managed/back chủ yếu xử lý vòng JSON; getLines() vẫn có thể là collection lazy chưa được tải. Dùng service transaction lấy dữ liệu cần thiết rồi map DTO, hoặc thiết kế fetch plan thích hợp.
+**Hint:** No. Managed/back annotations primarily handle JSON cycles; `getLines()` can still be an unloaded lazy collection. Use a service transaction to load needed data and map to DTOs, or design an appropriate fetch plan.
 
-### Bài 7: Không sửa entity để làm JSON
+### Exercise 7: Do Not Mutate Entities to Build JSON
 
-Một lập trình viên đặt mỗi line.order = null trước khi return order. Vì sao nguy hiểm?
+A developer sets each `line.order = null` before returning `order`. Why is that dangerous?
 
-**Gợi ý:** Nếu line đang managed, JPA có thể coi đó là thay đổi quan hệ sở hữu và thử UPDATE khóa ngoại thành NULL, gây lỗi NOT NULL hoặc thay đổi dữ liệu. Cần cắt vòng ở DTO/serialization, không thay đổi entity.
+**Hint:** If `line` is managed, JPA may interpret it as changing the owning relationship and attempt to `UPDATE` the foreign key to `NULL`, causing `NOT NULL` errors or data corruption. Break cycles in DTOs/serialization, not by altering entities.
 
-### Bài 8: Đồ thị lớn có nhiều chu kỳ
+### Exercise 8: Large Graphs with Multiple Cycles
 
-Ứng dụng có Company → Departments → Employees và Employee → Manager → Department. Muốn xuất sơ đồ tổ chức cho client.
+An application has `Company → Departments → Employees` and `Employee → Manager → Department`, and wants to export an org chart to clients.
 
-**Gợi ý:** Định nghĩa schema rõ ràng như CompanyResponse chứa departments; DepartmentResponse chứa employees; EmployeeResponse chứa managerId. Có thể cần giới hạn độ sâu và phân trang. Không serialize tự động mọi association chỉ vì @JsonIdentityInfo có thể xử lý một số chu kỳ.
+**Hint:** Define a clear schema such as `CompanyResponse` containing `departments`, `DepartmentResponse` containing `employees`, and `EmployeeResponse` containing `managerId`. Depth limits and pagination may be needed. Do not automatically serialize every association merely because `@JsonIdentityInfo` handles some cycles.
 
-## 18. Bảng ghi nhớ
+## 18. Reference Summary Table
 
-| Khi gặp | Điều cần làm |
+| When You Encounter | What to Do |
 |---|---|
-| @OneToMany và @ManyToOne cùng tham chiếu | Giữ mapping hai hướng đúng, chỉ cắt đường khi biểu diễn |
-| REST API cần JSON rõ ràng | Dùng DTO/projection với danh sách trường hữu hạn |
-| Chỉ muốn parent chứa child | Có thể dùng @JsonManagedReference và @JsonBackReference hoặc @JsonIgnore ở child |
-| Muốn thể hiện liên kết ngược | Dùng ID trong DTO hoặc cân nhắc @JsonIdentityInfo có kiểm soát |
-| Nhiều cặp quan hệ Jackson | Đặt logical reference name riêng cho từng cặp |
-| StackOverflowError khi log | Kiểm tra toString, Lombok và collection |
-| StackOverflowError khi equals/hashCode | Không đưa toàn bộ association vào equality/hash |
-| LazyInitializationException | Kiểm tra transaction, fetch plan và DTO mapping |
-| N+1 khi serialize | Không để serializer tự tải toàn bộ graph, dùng query phù hợp |
-| Cần duyệt graph tổng quát | Theo dõi node đã thăm và giới hạn phạm vi duyệt |
-| Muốn bỏ parent khỏi JSON | Cắt cạnh ở serialization, không gán null lên entity managed |
-| Trả entity trực tiếp làm lộ dữ liệu | Chuyển sang DTO và kiểm soát quyền truy cập ở tầng nghiệp vụ |
+| `@OneToMany` and `@ManyToOne` mutually referencing | Keep proper bidirectional mapping; break the path only when representing data |
+| REST API needing clean JSON | Use DTOs/projections with a finite field list |
+| Only want parent to contain children | Use `@JsonManagedReference` & `@JsonBackReference`, or `@JsonIgnore` on child |
+| Want to expose reverse link | Include ID in DTO or consider controlled `@JsonIdentityInfo` |
+| Multiple Jackson relationship pairs | Assign distinct logical reference names per pair |
+| `StackOverflowError` when logging | Inspect `toString`, Lombok, and collections |
+| `StackOverflowError` in `equals`/`hashCode` | Exclude associations from equality/hashing |
+| `LazyInitializationException` | Check transactions, fetch plans, and DTO mapping |
+| N+1 when serializing | Do not let serializers load the whole graph; use targeted queries |
+| Need general graph traversal | Track visited nodes and bound traversal scope |
+| Want parent omitted from JSON | Cut the edge at serialization, never set null on managed entities |
+| Returning entities directly exposes data | Switch to DTOs and enforce access control in business layer |
 
-## 19. Tổng kết
+## 19. Summary
 
-Đồ thị quan hệ hai hướng của JPA **có thể chứa chu kỳ một cách hoàn toàn hợp lệ**. Khó khăn xuất hiện khi Java, Jackson hoặc một công cụ khác cố biểu diễn toàn bộ graph bằng các object lồng nhau mà không có quy tắc dừng. Vòng lặp có thể nằm trong JSON serializer, phương thức toString, equals/hashCode hoặc thuật toán duyệt tùy chỉnh.
+Bidirectional JPA relationship graphs **can validly contain cycles**. Trouble arises when Java, Jackson, or another tool tries to represent the entire graph as nested objects without a stopping rule. Loops can happen in JSON serializers, `toString`, `equals`/`hashCode`, or custom traversal algorithms.
 
-Với REST API, lựa chọn có khả năng bảo trì tốt thường là **tạo DTO theo đúng use case**, chỉ đưa các trường cần thiết vào JSON và dùng ID để biểu diễn liên kết ngược khi cần. Các annotation Jackson như **@JsonIgnore**, **@JsonManagedReference/@JsonBackReference** và **@JsonIdentityInfo** vẫn hữu ích trong các ngữ cảnh thích hợp, nhưng mỗi cách có giới hạn về hợp đồng đầu ra và khả năng mở rộng.
+For REST APIs, the most maintainable option is usually **creating use-case-specific DTOs**, outputting only required fields and using IDs for reverse links when needed. Jackson annotations such as **`@JsonIgnore`**, **`@JsonManagedReference`/`@JsonBackReference`**, and **`@JsonIdentityInfo`** remain useful in fitting contexts, though each carries trade-offs for output contracts and scalability.
 
-Giữ **quan hệ JPA và phía sở hữu nhất quán trong bộ nhớ**, đồng thời thiết kế **biểu diễn dữ liệu hữu hạn, an toàn và có chủ đích**. Đó là cách ngăn lặp vô hạn mà không làm sai ý nghĩa nghiệp vụ của quan hệ một-nhiều hai hướng.
+Keep **JPA relationships and owning sides consistent in memory**, and design **finite, safe, intentional data representations**. That prevents infinite loops without distorting the business meaning of bidirectional one-to-many relationships.

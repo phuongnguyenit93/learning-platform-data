@@ -1,47 +1,47 @@
-# Quorum queue giải quyết bài toán sao chép và an toàn dữ liệu nào
+# What Replication and Data Safety Problems Do Quorum Queues Solve?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tại sao một queue chỉ nằm ở một node không đủ chống mất dữ liệu khi node/ổ đĩa gặp sự cố; phân biệt **durability**, **replication**, **availability** và **business correctness**.
-2. Mô tả **RabbitMQ quorum queue** như một queue bền vững có nhiều thành viên (replicas) sử dụng **Raft**, với **leader**, **followers**, **replicated log**, **majority commit** và **leader election**.
-3. Tính số thành viên tối thiểu cần hoạt động: với nhóm `N` thành viên, **quorum = floor(N/2) + 1**, dung sai tối đa `floor((N−1)/2)` thành viên lỗi theo mô hình thông thường.
-4. Phân biệt **số node trong RabbitMQ cluster** và **số members của một quorum queue**; giải thích vì sao cluster năm node không tự làm mọi queue có năm bản sao.
-5. Nêu chính xác ranh giới dữ liệu được bảo vệ khi **producer dùng publisher confirms**, và rủi ro với message **chưa confirm**, consumer ACK mất, redelivery, duplicate.
-6. Mô tả hành vi khi **leader down**, **mất minority**, **mất majority**, network partition, disk failure và recovery; không nhầm an toàn dữ liệu với phục vụ liên tục trong mọi tình huống.
-7. Khai báo quorum queue bằng **Java AMQP 0-9-1** và **Spring AMQP**, dùng publisher confirms, `mandatory` returns, consumer manual ACK và idempotency.
-8. Đánh giá lựa chọn quorum với classic queue và RabbitMQ Stream; nhận diện trade-off hiệu năng, chi phí lưu trữ, số queue, replication topology và ranh giới DLX/DLQ.
-9. Lập kế hoạch thực hành, giám sát, thao tác cluster an toàn, và kiểm thử bằng sự cố giả lập **không gây mất dữ liệu production**.
+1. Explain why a queue residing on only a single node is insufficient to prevent data loss when a node/disk fails; distinguish **durability**, **replication**, **availability**, and **business correctness**.
+2. Describe a **RabbitMQ quorum queue** as a durable queue with multiple members (replicas) using **Raft**, with a **leader**, **followers**, a **replicated log**, **majority commit**, and **leader election**.
+3. Calculate the minimum number of active members required: for a group of `N` members, **quorum = floor(N/2) + 1**, with a maximum tolerance of `floor((N−1)/2)` failed members under the standard failure model.
+4. Distinguish between the **number of nodes in a RabbitMQ cluster** and the **number of members of a quorum queue**; explain why a five-node cluster does not automatically give every queue five replicas.
+5. State precisely the data boundary protected when a **producer uses publisher confirms**, as well as the risks with **unconfirmed** messages, lost consumer ACKs, redeliveries, and duplicates.
+6. Describe behavior during **leader down**, **loss of minority**, **loss of majority**, network partition, disk failure, and recovery; avoid confusing data safety with continuous service availability in all situations.
+7. Declare a quorum queue using **Java AMQP 0-9-1** and **Spring AMQP**, using publisher confirms, `mandatory` returns, consumer manual ACK, and idempotency.
+8. Evaluate choosing quorum queues versus classic queues and RabbitMQ Streams; recognize trade-offs in performance, storage cost, queue count, replication topology, and DLX/DLQ boundaries.
+9. Plan hands-on practice, monitoring, safe cluster operations, and testing via fault injection **without causing production data loss**.
 
-## 1. Vấn đề xuất phát: một đơn hàng đã được nhận nhưng node lưu queue bị hỏng
+## 1. Starting Problem: An Order Was Received, but the Node Hosting the Queue Failed
 
-Order Service publish `order.created.v1`; Billing Service nhận sự kiện để phát hành hóa đơn. Khi dùng một queue đặt trên một node, ứng dụng có thể gặp:
+The Order Service publishes `order.created.v1`; the Billing Service receives the event to issue an invoice. When using a queue placed on a single node, the application may encounter:
 
 ```mermaid
 flowchart LR
     O["Order Service"] --> EX{"commerce.events<br/>exchange"}
     EX --> Q[("billing.jobs<br/>node A")]
     Q --> B["Billing Consumer"]
-    X["Ổ đĩa / node A lỗi<br/>không khôi phục được"] -.-> Q
+    X["Unrecoverable disk / node A<br/>failure"] -.-> Q
 ```
 
-Nếu message được lưu **duy nhất trên node A**, việc node A bị mất vĩnh viễn có thể khiến dữ liệu trong queue mất theo. Thậm chí khi queue được khai báo **durable** và message có `deliveryMode=2`, điều đó chỉ nói đến cơ chế lưu bền trên **những ổ đĩa đang giữ dữ liệu**; nó **không tạo bản sao ở các node khác**.
+If messages are stored **exclusively on node A**, losing node A permanently can cause the data in the queue to be lost along with it. Even when the queue is declared **durable** and messages have `deliveryMode=2`, that only applies to the durable storage mechanism on **the disks currently holding the data**; it **does not create replicas on other nodes**.
 
-Quorum queue được xây để giải quyết bài toán cụ thể: **một replicated work queue có thể tiếp tục giữ lịch sử trạng thái đã commit và thay leader khi một số members gặp lỗi**, miễn là các điều kiện quorum và durability còn thỏa.
+A quorum queue is built to solve a specific problem: **a replicated work queue that can preserve its committed state history and replace its leader when some members fail**, provided that quorum and durability conditions still hold.
 
-### 1.1. Bốn khái niệm cần tách ngay từ đầu
+### 1.1. Four Concepts to Separate from the Start
 
-| Thuật ngữ | Câu hỏi nó trả lời | Quorum queue hỗ trợ đến đâu? |
+| Term | Question It Answers | How Far Does a Quorum Queue Support It? |
 |---|---|---|
-| **Durability** | Có ghi dữ liệu vào lưu trữ bền vững để vượt restart không? | Quorum queue là loại durable; lưu trạng thái trong replicated Raft log |
-| **Replication** | Có nhiều bản sao ở các thành viên khác nhau không? | Có, theo membership của **từng queue**, không tự động trên mọi cluster node |
-| **Availability** | Khi một node lỗi, queue còn nhận/giao message không? | Thường có khi **đa số members** vẫn phục vụ và leader mới được bầu |
-| **Business correctness** | Hóa đơn có tạo đúng một lần, DB có commit không? | **Không tự giải quyết**: cần publisher confirms, manual ACK, idempotency/outbox |
+| **Durability** | Is data written to persistent storage to survive restarts? | A quorum queue is durable; state is stored in a replicated Raft log |
+| **Replication** | Are there multiple copies across different members? | Yes, according to the membership of **each queue**, not automatically across every cluster node |
+| **Availability** | When a node fails, can the queue still accept/deliver messages? | Typically yes when a **majority of members** remain available and a new leader is elected |
+| **Business correctness** | Is the invoice created exactly once and committed to the DB? | **Not solved automatically**: requires publisher confirms, manual ACK, and idempotency/outbox |
 
-**Chú ý:** quorum queue không phải giải pháp backup. Xóa queue, sai chính sách retention, credential bị lộ, lỗi ứng dụng ACK sớm hoặc sự cố phá hủy dữ liệu ở đa số replicas vẫn cần cơ chế bảo vệ khác.
+**Note:** A quorum queue is not a backup solution. Deleting a queue, misconfigured retention policies, leaked credentials, application bugs that ACK prematurely, or an incident that destroys data on a majority of replicas still require separate protection mechanisms.
 
-### 1.2. Ví dụ một sự kiện có giá trị kinh doanh
+### 1.2. Example of a Business-Critical Event
 
 ```json
 {
@@ -53,11 +53,11 @@ Quorum queue được xây để giải quyết bài toán cụ thể: **một r
 }
 ```
 
-**Khi Order nhận publisher confirm ACK**, nó có thể coi lần publish này đã được broker chấp nhận **theo semantics của các queue được route tới**, bao gồm quorum replication nếu đích là quorum queue. Điều đó **không chứng minh Billing đã xử lý event**, không thay cho hóa đơn trong Billing DB, và không loại trừ việc client gửi trùng vì confirm bị mất trước khi đến ứng dụng.
+**When Order receives a publisher confirm ACK**, it can treat this publish attempt as accepted by the broker **according to the semantics of the queues it was routed to**, including quorum replication if the destination is a quorum queue. That **does not prove Billing has processed the event**, does not replace the invoice in the Billing DB, and does not rule out duplicate sends from the client if the confirm was lost before reaching the application.
 
-## 2. Quorum queue là gì?
+## 2. What Is a Quorum Queue?
 
-**Quorum queue** là một kiểu queue RabbitMQ bền vững, được nhân bản, dựa trên thuật toán đồng thuận **Raft**. Queue có một tập hợp **members**; mỗi member nằm trên một RabbitMQ node khác nhau. Trong nhóm đó có một **leader** và các **followers**. Thay đổi trạng thái queue (nhận publish, điều phối delivery/ACK và các thao tác liên quan) được dẫn qua leader và đồng bộ tới followers theo cơ chế Raft.
+A **quorum queue** is a durable, replicated RabbitMQ queue type based on the **Raft** consensus algorithm. The queue has a set of **members**; each member resides on a different RabbitMQ node. Within that group, there is one **leader** and multiple **followers**. Queue state changes (accepting publishes, coordinating deliveries/ACKs, and related operations) are routed through the leader and synchronized to followers via Raft.
 
 ```mermaid
 flowchart TB
@@ -66,14 +66,14 @@ flowchart TB
     L <-->|"Raft log replication"| F1[("Node B<br/>Quorum member<br/>FOLLOWER")]
     L <-->|"Raft log replication"| F2[("Node C<br/>Quorum member<br/>FOLLOWER")]
     L --> C["Billing Consumer"]
-    A["Commit khi có đa số members<br/>chấp nhận theo Raft"] -.-> L
+    A["Committed when a majority of members<br/>accept under Raft"] -.-> L
 ```
 
-### 2.1. Một quorum queue không phải một RabbitMQ cluster
+### 2.1. A Quorum Queue Is Not a RabbitMQ Cluster
 
-**RabbitMQ cluster** gồm các broker nodes kết nối nhau, chia sẻ metadata/topology theo phiên bản/cấu hình. Một **quorum queue** là một queue logic có **membership riêng** (ví dụ chỉ trên node A, B, C), và các quorum queues khác có thể dùng members khác (A, C, D hoặc B, D, E).
+A **RabbitMQ cluster** consists of interconnected broker nodes sharing metadata/topology depending on the version/configuration. A **quorum queue** is a logical queue with **its own membership** (for example, only on nodes A, B, and C), and other quorum queues can use different members (A, C, D or B, D, E).
 
-Ví dụ cluster năm node:
+Example of a five-node cluster:
 
 ```text
 RabbitMQ cluster:  A  B  C  D  E   (5 nodes)
@@ -82,80 +82,80 @@ billing.jobs:     A  B  C         (3 members)
 inventory.jobs:      B  C  D      (3 members)
 shipping.jobs:    A        D  E   (3 members)
 
-Mỗi queue có leader và majority RIÊNG.
+Each queue has its OWN leader and majority.
 ```
 
-Nếu node E lỗi, `billing.jobs` **không mất một member nào**. Nếu node A lỗi, `billing.jobs` còn B,C (2/3) nên có thể tiếp tục. Nếu B và C cùng lỗi, `billing.jobs` còn A (1/3) và **mất quorum**, dù toàn cluster vẫn còn A,D,E.
+If node E fails, `billing.jobs` **does not lose any member**. If node A fails, `billing.jobs` still has B and C (2/3) so it can continue. If both B and C fail, `billing.jobs` is left with only A (1/3) and **loses quorum**, even though A, D, and E are still up in the cluster.
 
-### 2.2. Vì sao Raft quan trọng?
+### 2.2. Why Does Raft Matter?
 
-Raft là cơ chế phân tán nhằm giữ một **thứ tự log được đồng thuận**. Để coi một thay đổi là đã commit, nhóm cần có bằng chứng một **đa số members** chấp nhận thay đổi phù hợp. Các đa số của cùng một nhóm luôn giao nhau ít nhất một thành viên, giúp ngăn hai phía chia cắt mỗi bên tự xác nhận lịch sử độc lập mâu thuẫn.
+Raft is a distributed mechanism for maintaining a **consensus-agreed log order**. To consider a change committed, the group needs evidence that a **majority of members** have accepted the matching change. Any two majorities of the same group always intersect in at least one member, preventing two split sides from independently confirming conflicting histories.
 
-Trong RabbitMQ:
+In RabbitMQ:
 
-- **Leader** điều phối queue operations.
-- **Followers** tái tạo Raft log và trạng thái.
-- **Majority/quorum** là điều kiện then chốt cho commit/election và dữ liệu an toàn.
-- **Leader election** cho phép một follower đủ điều kiện trở thành leader mới sau khi leader cũ không khả dụng.
-- Một follower quay lại có thể đồng bộ trạng thái còn thiếu từ leader và tham gia nhóm bình thường.
+- **Leader** coordinates queue operations.
+- **Followers** replicate the Raft log and state.
+- **Majority/quorum** is the key condition for commits/elections and data safety.
+- **Leader election** allows an eligible follower to become the new leader after the old leader becomes unavailable.
+- A returning follower can synchronize missing state from the leader and rejoin the group normally.
 
-Không cần tự triển khai Raft trong ứng dụng Java/Spring; RabbitMQ làm việc này. Nhưng ứng dụng vẫn phải sử dụng **publisher confirms** và **manual acknowledgements** để kết nối đúng với giới hạn bảo đảm của broker.
+You do not need to implement Raft yourself in a Java/Spring application; RabbitMQ handles this. However, the application must still use **publisher confirms** and **manual acknowledgements** to connect properly with the broker's guarantee boundaries.
 
-## 3. Phép tính majority và khả năng chịu lỗi
+## 3. Majority Calculation and Fault Tolerance
 
-Với `N` members:
+With `N` members:
 
 \[
 \operatorname{quorum}(N) = \left\lfloor \frac{N}{2} \right\rfloor+1
 \]
 
-Trong điều kiện lỗi dừng (crash/không liên lạc được) và không có phá hủy dữ liệu ở các thành viên còn lại, số members có thể đồng thời không khả dụng nhưng nhóm vẫn còn quorum:
+Under crash/unreachable stop-fault conditions and without data destruction on the remaining members, the number of members that can be simultaneously unavailable while the group still maintains quorum is:
 
 \[
 \operatorname{failures\_tolerated}(N) = N-\operatorname{quorum}(N)
 \]
 
-| Members mỗi queue | Quorum tối thiểu | Member lỗi tối đa vẫn còn quorum | Nhận xét |
+| Members per Queue | Minimum Quorum | Max Failed Members While Keeping Quorum | Notes |
 |---:|---:|---:|---|
-| 1 | 1 | 0 | Không có khả năng dự phòng node |
-| 2 | 2 | 0 | Không chịu được một node lỗi |
-| 3 | 2 | 1 | Lựa chọn mặc định phổ biến, cân bằng an toàn/chi phí |
-| 4 | 3 | 1 | Không hơn nhóm 3 về số lỗi chịu được |
-| 5 | 3 | 2 | Đổi thêm tài nguyên để chịu được hai lỗi |
-| 6 | 4 | 2 | Không hơn nhóm 5 về số lỗi chịu được |
-| 7 | 4 | 3 | Chi phí/latency cao hơn; chỉ dùng khi có lý do cụ thể |
+| 1 | 1 | 0 | No node redundancy |
+| 2 | 2 | 0 | Cannot tolerate even one failed node |
+| 3 | 2 | 1 | Common default choice, balanced safety/cost |
+| 4 | 3 | 1 | No better than a 3-member group in tolerated failures |
+| 5 | 3 | 2 | Trades extra resources to tolerate two failures |
+| 6 | 4 | 2 | No better than a 5-member group in tolerated failures |
+| 7 | 4 | 3 | Higher cost/latency; use only with specific justification |
 
-### 3.1. Vì sao thường dùng số lẻ?
+### 3.1. Why Are Odd Numbers Typically Used?
 
-Một nhóm bốn members vẫn cần 3 xác nhận, nên chỉ chịu được 1 lỗi — **không hơn nhóm ba**, trong khi cần lưu thêm một replica. Vì vậy nhóm **3 hoặc 5** thường hợp lý hơn 4 hoặc 6. Đây là **quy tắc lựa chọn topology**, không phải lời hứa mọi workload sẽ chạy nhanh ở số thành viên lớn.
+A four-member group still requires 3 confirmations, so it only tolerates 1 failure — **no better than a group of three**, while requiring storage for an extra replica. Therefore, groups of **3 or 5** usually make more sense than 4 or 6. This is a **topology selection rule**, not a promise that every workload will run fast at higher member counts.
 
-### 3.2. Trong cluster ba node
+### 3.2. In a Three-Node Cluster
 
 ```text
 Queue billing.jobs = [A, B, C]
 Quorum = 2
 
-A sống, B sống, C hỏng     → 2/3, CÒN QUORUM
-A hỏng, B sống, C sống     → 2/3, CÒN QUORUM (cần election nếu A là leader)
-A sống, B hỏng, C hỏng     → 1/3, MẤT QUORUM
+A alive, B alive, C failed     → 2/3, HAS QUORUM
+A failed, B alive, C alive     → 2/3, HAS QUORUM (requires election if A was leader)
+A alive, B failed, C failed    → 1/3, LOST QUORUM
 ```
 
-**Mất quorum chủ yếu ảnh hưởng khả năng tiếp tục vận hành/commit**, không tự chứng minh những message đã được confirm trước đó đã mất. Ngược lại, còn 2/3 nodes không có nghĩa client không thấy gián đoạn: còn thời gian election/reconnect và các publish chưa xác nhận cần xử lý kết quả chưa rõ.
+**Losing quorum primarily affects the ability to continue operating/committing**; it does not automatically mean previously confirmed messages have been lost. Conversely, having 2/3 nodes alive does not mean clients see no interruption: there is still election/reconnect time, and unconfirmed publishes must handle ambiguous outcomes.
 
-### 3.3. Phân biệt lỗi node, lỗi zone và lỗi cả cụm
+### 3.3. Distinguishing Node Failure, Zone Failure, and Cluster-Wide Failure
 
-Ba members trên ba nodes cùng một rack/availability zone có thể bị hỏng cùng lúc vì mất nguồn/mạng zone. Để chống **common-mode failure**, hãy đánh giá **failure domains**:
+Three members on three nodes in the same rack/availability zone can fail simultaneously due to a zone power/network outage. To guard against **common-mode failure**, evaluate **failure domains**:
 
-- Ba members trên ba nodes thuộc **ba zones độc lập** nếu hạ tầng hỗ trợ và SLO cần.
-- Đảm bảo node disks/power/network không cùng một điểm hỏng.
-- Đánh giá network partition: majority phải có thể giao tiếp; traffic giữa zones có thể tăng latency.
-- Theo RabbitMQ version, member placement không mặc định awareness theo availability zone; tính năng placement theo zone được bổ sung ở một số phiên bản mới (ví dụ từ 4.4).
+- Three members on three nodes across **three independent zones** if infrastructure supports it and the SLO requires it.
+- Ensure node disks/power/network do not share a single point of failure.
+- Evaluate network partitions: the majority must be able to communicate; cross-zone traffic may increase latency.
+- Depending on the RabbitMQ version, member placement is not availability-zone-aware by default; zone-based placement was added in newer versions (for example, starting in 4.4).
 
-Không gọi topology “HA đa vùng” chỉ vì nhìn thấy ba containers nằm trên **một host**.
+Do not call a topology "multi-zone HA" just because you see three containers running on **a single host**.
 
-## 4. Đường đi của một publish an toàn
+## 4. Path of a Safe Publish
 
-### 4.1. Publish vào quorum queue
+### 4.1. Publishing to a Quorum Queue
 
 ```mermaid
 sequenceDiagram
@@ -165,105 +165,105 @@ sequenceDiagram
     participant F1 as Follower B
     participant F2 as Follower C
     P->>X: basic.publish(msgId=evt-9001)
-    X->>L: Route vào billing.jobs
+    X->>L: Route to billing.jobs
     L->>F1: Replicate Raft log
     L->>F2: Replicate Raft log
     F1-->>L: Replica accepted
-    Note over L,F1: Đã có majority 2/3<br/>theo điều kiện commit
+    Note over L,F1: 2/3 majority reached<br/>under commit condition
     L-->>P: Publisher confirm ACK
-    Note over P: Publish được broker xác nhận,<br/>chưa phải Billing DB commit
+    Note over P: Publish confirmed by broker,<br/>not yet Billing DB commit
 ```
 
-Trong thực tế có batching, disk operations và nhiều message in flight; sơ đồ là **mô hình khái niệm**, không phải trace chính xác từng packet của RabbitMQ.
+In practice there are batching, disk operations, and many messages in flight; the diagram is a **conceptual model**, not an exact packet-by-packet RabbitMQ trace.
 
-### 4.2. Ý nghĩa của publisher confirm ACK
+### 4.2. Meaning of a Publisher Confirm ACK
 
-Đối với **quorum queue**, RabbitMQ chỉ xác nhận publish thành công cho client theo confirm semantics khi message đã được **chấp nhận an toàn bởi quorum members** của queue. Nếu cùng một publish được route tới **nhiều queues**, confirm từ broker gắn với điều kiện các queues được route tới chấp nhận message, không phải chỉ một queue ngẫu nhiên.
+For a **quorum queue**, RabbitMQ confirms a successful publish to the client under confirm semantics only when the message has been **safely accepted by a quorum of the queue's members**. If the same publish is routed to **multiple queues**, the confirm from the broker is tied to all routed queues accepting the message, not just one arbitrary queue.
 
-Nhưng:
+However:
 
-- Producer phải **thật sự bật confirm mode** hoặc Spring correlated confirms; gọi `basicPublish` rồi return bình thường **không phải broker ACK**.
-- Confirm ACK khi message **không route vào queue nào** không có nghĩa message đã được lưu: kết hợp `mandatory=true` + `basic.return` để phát hiện đường gửi không có đích.
-- Nếu message chưa được confirm do timeout/mất kết nối, broker **có thể đã nhận hoặc chưa nhận**. Kết quả là **UNKNOWN**, có thể cần retry cùng event ID và idempotency.
-- ACK publish không xác nhận consumer đã nhận, xử lý hay commit dữ liệu nghiệp vụ.
-- Không có quorum khi cần commit ⇒ không thể khẳng định message mới được replicate an toàn.
+- The producer must **actually enable confirm mode** or Spring correlated confirms; calling `basicPublish` and returning normally **is not a broker ACK**.
+- A confirm ACK when a message **is not routed to any queue** does not mean the message was stored: combine `mandatory=true` + `basic.return` to detect unroutable publishes.
+- If a message is not confirmed due to timeout/disconnect, the broker **may or may not have received it**. The outcome is **UNKNOWN**, which may require retrying with the same event ID and idempotency.
+- A publish ACK does not confirm that a consumer has received, processed, or committed the business data.
+- Without quorum when a commit is needed ⇒ you cannot claim the new message was safely replicated.
 
-### 4.3. Sự khác biệt với consumer ACK
+### 4.3. Difference from Consumer ACK
 
-| Xác nhận | Chiều dữ liệu | Ý nghĩa |
+| Confirmation | Direction | Meaning |
 |---|---|---|
-| Publisher confirm ACK | RabbitMQ → Order Publisher | Broker đã chấp nhận lần publish theo quy tắc của các queue đích |
-| Consumer `basic.ack` | Billing Consumer → RabbitMQ | Consumer xác nhận delivery hoàn tất |
-| Consumer `basic.nack`/`basic.reject` | Billing → RabbitMQ | Consumer từ chối/requeue theo flag và policy |
-| Business DB commit | Billing DB | Đã lưu tác dụng phụ nghiệp vụ theo transaction/unique constraints |
+| Publisher confirm ACK | RabbitMQ → Order Publisher | Broker accepted the publish attempt under the destination queues' rules |
+| Consumer `basic.ack` | Billing Consumer → RabbitMQ | Consumer confirms delivery processing is complete |
+| Consumer `basic.nack`/`basic.reject` | Billing → RabbitMQ | Consumer rejects/requeues according to flags and policy |
+| Business DB commit | Billing DB | Business side effects persisted with transaction/unique constraints |
 
-**Quorum replication không thay cho consumer transaction**. Consumer ACK trước DB commit có thể làm broker xóa trách nhiệm về message ngay cả khi DB sau đó rollback.
+**Quorum replication does not replace consumer transactions**. Consumer ACK before DB commit can cause the broker to drop responsibility for the message even if the DB subsequently rolls back.
 
-### 4.4. Trường hợp publisher không nhận được confirm
+### 4.4. When the Publisher Does Not Receive a Confirm
 
 ```text
-Publisher publish E
+Publisher publishes E
     ↓
-Leader và follower commit E
+Leader and follower commit E
     ↓
-Broker phát ACK
+Broker emits ACK
     ↓
-TCP connection đứt trước khi ACK đến ứng dụng
+TCP connection drops before ACK reaches the application
     ↓
-Ứng dụng thấy TIMEOUT/UNKNOWN
+Application sees TIMEOUT/UNKNOWN
     ↓
-Retry publish E có thể tạo BẢN SAO
+Retrying publish of E may create a DUPLICATE
 ```
 
-Để bảo vệ business:
+To protect the business:
 
-- Giữ `eventId`/`messageId` ổn định khi retry cùng event.
-- Dùng transactional outbox để không mất publish intent khi process crash.
-- Consumer đặt unique key `(consumer_group, event_id)` hoặc business identity phù hợp.
-- Không tạo eventId mới chỉ vì một attempt bị timeout.
+- Keep `eventId`/`messageId` stable when retrying the same event.
+- Use a transactional outbox so publish intent is not lost when a process crashes.
+- Have consumers enforce a unique key `(consumer_group, event_id)` or appropriate business identity.
+- Do not generate a new eventId just because an attempt timed out.
 
-**Kết luận:** quorum queue giúp bảo vệ message đã được xác nhận theo điều kiện majority, nhưng **không biến delivery thành exactly-once**.
+**Conclusion:** Quorum queues help protect confirmed messages under majority conditions, but **do not turn delivery into exactly-once**.
 
-## 5. Leader failover: khi node chứa leader bị hỏng
+## 5. Leader Failover: When the Node Hosting the Leader Fails
 
-Giả sử `billing.jobs` có members A, B, C; A là leader. Một message E đã được publisher confirm ACK sau khi majority chấp nhận.
+Suppose `billing.jobs` has members A, B, and C; A is the leader. A message E has received a publisher confirm ACK after majority acceptance.
 
-### 5.1. Trước sự cố
+### 5.1. Before the Failure
 
 ```text
-Member A: LEADER    log chứa E
-Member B: FOLLOWER  log chứa E
-Member C: FOLLOWER  có thể đang bắt kịp
+Member A: LEADER    log contains E
+Member B: FOLLOWER  log contains E
+Member C: FOLLOWER  may be catching up
 
 Quorum = 2/3
-Publisher E đã được confirm ACK
+Publisher E received confirm ACK
 ```
 
-Ngay cả khi C chưa thấy E vào đúng thời điểm publisher nhận ACK, **quorum-committed history** không phụ thuộc một leader duy nhất. Một leader mới được bầu hợp lệ phải tuân thủ các điều kiện an toàn của Raft, để không tự xác nhận lịch sử mâu thuẫn với phần đã commit.
+Even if C had not seen E at the exact moment the publisher received the ACK, the **quorum-committed history** does not depend on a single leader. A legitimately elected new leader must satisfy Raft's safety conditions so it cannot confirm a history conflicting with the committed prefix.
 
-### 5.2. A mất kết nối hoặc tắt
+### 5.2. A Disconnects or Shuts Down
 
 ```mermaid
 flowchart LR
-    A[("A<br/>leader cũ<br/>DOWN")]
+    A[("A<br/>old leader<br/>DOWN")]
     B[("B<br/>follower → NEW LEADER")]
     C[("C<br/>follower")]
-    B <-->|"Raft quorum 2/3 còn"| C
+    B <-->|"Raft quorum 2/3 intact"| C
     P["Producer reconnect"] --> B
     R["Consumer recover"] --> B
 ```
 
-Khi B,C còn liên lạc (2/3), Raft có thể bầu leader mới. Tuy nhiên:
+While B and C can still communicate (2/3), Raft can elect a new leader. However:
 
-- Client có thể thấy **một khoảng gián đoạn** trong lúc failover.
-- TCP connection tới A có thể mất, channels và consumers trên connection đó phải phục hồi.
-- Publisher confirm của các publish in-flight có thể **đến trễ, NACK hoặc không tới client**.
-- Consumer deliveries chưa được ACK có thể **được giao lại** khi recovered.
-- Dữ liệu đã commit và confirmed trước đó được thiết kế để còn an toàn miễn là điều kiện bảo toàn quorum/replicas thỏa.
+- Clients may experience **a brief interruption** during failover.
+- TCP connections to A may be lost; channels and consumers on those connections must recover.
+- Publisher confirms for in-flight publishes may **arrive late, NACK, or never reach the client**.
+- Unacked consumer deliveries may be **redelivered** upon recovery.
+- Previously committed and confirmed data is designed to remain safe as long as quorum/replica preservation conditions hold.
 
-RabbitMQ không hứa `0 ms downtime` trong leader election. Ứng dụng cần **reconnect/recovery, retry backoff và idempotency**.
+RabbitMQ does not promise `0 ms downtime` during leader election. Applications need **reconnect/recovery, retry backoff, and idempotency**.
 
-### 5.3. Consumer đã xử lý nhưng ACK mất
+### 5.3. Consumer Processed the Message, but the ACK Was Lost
 
 ```mermaid
 sequenceDiagram
@@ -274,28 +274,28 @@ sequenceDiagram
     B->>DB: INSERT invoice / processed_event
     DB-->>B: COMMIT
     B->>Q: basic.ack(tag)
-    Note over Q: Leader failover / connection drop<br/>ACK outcome chưa rõ
-    Q->>B: Redeliver(E) sau recovery
+    Note over Q: Leader failover / connection drop<br/>ACK outcome unknown
+    Q->>B: Redeliver(E) after recovery
     B->>DB: INSERT processed_event (unique key)
     DB-->>B: duplicate detected
     B->>Q: basic.ack(newTag)
 ```
 
-**Consumer ACK không có một confirm packet tương đương publisher confirms**. Nếu consumer đã commit business transaction rồi mất ACK, duplicate delivery là điều phải dự phòng — kể cả với quorum queue.
+**Consumer ACK does not have a confirm packet equivalent to publisher confirms**. If a consumer commits a business transaction and then loses the ACK, duplicate delivery must be anticipated — even with quorum queues.
 
-### 5.4. Follower quay lại
+### 5.4. Returning Follower
 
-Khi A hồi phục, member có thể đồng bộ Raft log còn thiếu từ leader hiện tại, thay vì ứng dụng phải tự copy messages giữa queues. Nhưng **thời gian bắt kịp phụ thuộc backlog, disk/network, Raft log/snapshot và version**. Một node vừa join lại chưa chắc đã hoàn tất catch-up ngay lập tức.
+When A recovers, the member can synchronize missing Raft log entries from the current leader instead of the application manually copying messages between queues. However, **catch-up time depends on backlog, disk/network, Raft log/snapshots, and version**. A node that has just rejoined has not necessarily finished catching up immediately.
 
-### 5.5. Không đồng nghĩa mọi lỗi đều có failover
+### 5.5. Not Every Failure Supports Failover
 
-Quorum queue chỉ còn 1/3 members thì **không thể tự bầu một leader ghi an toàn**. Không nên ép một node minority tự phục vụ writes vì làm vậy đánh đổi tính nhất quán dữ liệu.
+A quorum queue with only 1/3 members remaining **cannot elect a safe writable leader**. Do not force a minority node to serve writes on its own, as doing so compromises data consistency.
 
-**Câu hỏi đúng:** queue còn majority của **membership riêng** không? Không phải “RabbitMQ cluster còn chạy 3/5 nodes tổng cộng không?”.
+**The right question:** Does the queue still have a majority of **its own membership**? Not "Does the RabbitMQ cluster still have 3/5 nodes running overall?"
 
-## 6. Network partition và sự đánh đổi Consistency – Availability
+## 6. Network Partitions and the Consistency–Availability Trade-Off
 
-### 6.1. Partition 2–1 của queue có ba members
+### 6.1. 2–1 Partition of a Three-Member Queue
 
 ```mermaid
 flowchart LR
@@ -305,90 +305,90 @@ flowchart LR
     subgraph MIN["Partition B: 1 member"]
        C[("C")]
     end
-    MAJ -.->|"Liên lạc gián đoạn"| MIN
+    MAJ -.->|"Interrupted communication"| MIN
 ```
 
-Phía A,B có thể giữ quorum. Phía C thiếu majority không được phép độc lập commit một lịch sử mới. Điều này giảm nguy cơ **split brain của cùng quorum queue**, nhưng nghĩa là client kết nối nhầm node/partition có thể chờ, fail hoặc cần route lại.
+Side A,B can maintain quorum. Side C lacks a majority and is not allowed to independently commit a new history. This reduces the risk of **split brain for the same quorum queue**, but means clients connected to the wrong node/partition may wait, fail, or need to reroute.
 
-### 6.2. Partition chỉ một member còn reachable
+### 6.2. Partition Where Only One Member Is Reachable
 
-Nếu client có thể liên lạc duy nhất với C và C không thể tiếp xúc A,B, queue operations cần quorum **không thể hoàn tất** dù RabbitMQ process trên C vẫn có thể trả TCP connection.
+If a client can only reach C and C cannot contact A or B, queue operations requiring quorum **cannot complete** even though the RabbitMQ process on C can still accept a TCP connection.
 
-**Lưu ý:** một broker node process “UP” không đồng nghĩa mọi quorum queues trên node đó có leader và quorum. Trạng thái ứng dụng cần đánh giá **queue-level availability và publisher confirms**.
+**Note:** A broker node process being "UP" does not mean all quorum queues on that node have a leader and quorum. Application health needs to evaluate **queue-level availability and publisher confirms**.
 
-### 6.3. Partition 2–2 trong nhóm bốn
+### 6.3. 2–2 Partition in a Four-Member Group
 
-Với 4 members, majority là 3: chia 2–2 khiến cả hai phía đều thiếu quorum. Đây là ví dụ vì sao **tăng số chẵn không tự nâng khả năng chịu lỗi**. Nhóm ba members trong partition 2–1 vẫn có phía majority.
+With 4 members, majority is 3: a 2–2 split leaves both sides without quorum. This illustrates why **increasing to an even number does not automatically improve fault tolerance**. A three-member group in a 2–1 partition still has a majority side.
 
-### 6.4. Data safety không phải bảo đảm không bao giờ mất
+### 6.4. Data Safety Is Not a Guarantee Against Ever Losing Data
 
-Nguyên tắc:
+Rule of thumb:
 
-> Một message đã được RabbitMQ publisher-confirmed trên quorum queue được thiết kế để còn an toàn nếu **đa số members của queue không bị mất vĩnh viễn**, cùng các giả định của hệ thống lưu trữ và broker.
+> A message that has been RabbitMQ publisher-confirmed on a quorum queue is designed to remain safe if a **majority of the queue's members are not permanently lost**, alongside the storage and broker system assumptions.
 
-Những trường hợp ngoài phạm vi của lời hứa đơn giản:
+Cases outside the scope of that simple promise:
 
-- Xóa queue/vhost có chủ đích hoặc automation sai.
-- Tất cả disks/replicas bị hỏng, mất dữ liệu cùng lúc.
-- Backup/restore sai, data corruption không thể phục hồi, lỗi vận hành.
-- Message chưa confirm trước network failure.
-- Consumer ACK trước khi hoàn tất business commit.
-- Message bị expired, dropped theo policy/limit, hoặc được consumer xử lý/reject có chủ ý.
+- Intentional or automated erroneous deletion of the queue/vhost.
+- Simultaneous failure and data loss across all disks/replicas.
+- Faulty backup/restore, unrecoverable data corruption, or operational errors.
+- Messages not yet confirmed before a network failure.
+- Consumer ACK before completing the business commit.
+- Messages expired, dropped by policy/limit, or intentionally processed/rejected by a consumer.
 
-**Một queue an toàn hơn trước node failure không đồng nghĩa dữ liệu có retention vô hạn, không thể bị delete, và không cần backup.**
+**A queue that is safer against node failure does not mean data has infinite retention, cannot be deleted, and needs no backups.**
 
-### 6.5. Khi chọn giữa an toàn và khả dụng
+### 6.5. Choosing Between Safety and Availability
 
-Với order event quan trọng, tạm thời **từ chối writes khi mất majority** có thể tốt hơn chấp nhận writes trên minority rồi phát sinh hai lịch sử mâu thuẫn. Với telemetry best-effort, throughput/availability có thể quan trọng hơn replication, và classic/stream cùng kiến trúc phù hợp có thể tốt hơn.
+For critical order events, temporarily **rejecting writes when majority is lost** may be better than accepting writes on a minority and creating two conflicting histories. For best-effort telemetry, throughput/availability may matter more than replication, and classic/stream queues with an appropriate architecture may be better.
 
-Hãy viết rõ **RPO/RTO/SLO theo failure model**: ví dụ “chịu được một RabbitMQ node lỗi trong nhóm ba members, có leader failover và client recovery” là một yêu cầu cụ thể hơn nhiều so với “RabbitMQ HA tuyệt đối”.
+Write out **RPO/RTO/SLO by failure model** explicitly: for example, "tolerates one RabbitMQ node failure in a three-member group, with leader failover and client recovery" is a far more concrete requirement than "absolute RabbitMQ HA."
 
-## 7. Classic queue, quorum queue và stream: giải quyết ba bài toán khác nhau
+## 7. Classic Queue, Quorum Queue, and Stream: Solving Three Different Problems
 
-| Tiêu chí | Classic queue | Quorum queue | RabbitMQ Stream |
+| Criterion | Classic Queue | Quorum Queue | RabbitMQ Stream |
 |---|---|---|---|
-| Trọng tâm | Work queue phổ thông | **Durable replicated work queue** | **Replicated append-only log/replay** |
-| Message replication | Không tự replication theo kiểu quorum | Raft replication theo members | Stream replicas/leader, stream storage |
-| Consumer semantics | ACK/xóa trách nhiệm message | ACK/xóa trách nhiệm message với replicated state | Consumer offset/checkpoint, dữ liệu tồn tại theo retention |
-| Thứ tự | Queue order chịu concurrency/requeue | Ordered queue deliveries, vẫn có redelivery/concurrency | Log offset cho repeatable reads |
-| Tính bền | Durable queue + persistent message | Queue durable, persisted Raft log | Log và retention policy |
-| Qua lỗi node giữ queue | Có thể mất availability/dữ liệu nếu node/đĩa mất | Majority cho phép leader failover | Depends stream replication/offset và quorum |
-| Chi phí | Thường thấp hơn cho use case đơn giản | Disk/network/CPU latency vì consensus | Disk/retention/replication, tối ưu cho log patterns |
-| Workload phù hợp | Short-lived/simple queues và work ít yêu cầu replication | Orders, payments, jobs cần replication an toàn | Event history, fanout nhiều người đọc, long replay |
+| Focus | General-purpose work queue | **Durable replicated work queue** | **Replicated append-only log/replay** |
+| Message replication | No automatic quorum-style replication | Raft replication across members | Stream replicas/leader, stream storage |
+| Consumer semantics | ACK removes broker responsibility for message | ACK removes broker responsibility with replicated state | Consumer offset/checkpoint; data persists per retention |
+| Ordering | Queue order subject to concurrency/requeue | Ordered queue deliveries, still subject to redelivery/concurrency | Log offset for repeatable reads |
+| Durability | Durable queue + persistent message | Durable queue, persisted Raft log | Log and retention policy |
+| Across queue-hosting node failure | May lose availability/data if node/disk is lost | Majority allows leader failover | Depends on stream replication/offset and quorum |
+| Cost | Typically lower for simple use cases | Disk/network/CPU latency due to consensus | Disk/retention/replication, optimized for log patterns |
+| Suitable workloads | Short-lived/simple queues and work with low replication needs | Orders, payments, jobs requiring safe replication | Event history, multi-reader fan-out, long replay |
 
-### 7.1. Durable classic không giống quorum
+### 7.1. Durable Classic Is Not the Same as Quorum
 
-Một classic queue có `durable=true` và persistent messages có thể tồn tại qua restart **trên node sở hữu dữ liệu**. Nhưng nếu node/ổ đĩa mất không thể phục hồi, durable không biến nó thành replicated queue.
+A classic queue with `durable=true` and persistent messages can survive a restart **on the node owning the data**. However, if that node/disk is permanently lost, durable does not turn it into a replicated queue.
 
-Với RabbitMQ phiên bản hiện đại, mô hình **classic queue mirroring cũ đã bị loại bỏ**; đừng lấy hướng dẫn policy `ha-mode` thời RabbitMQ 3.x làm cách tăng số bản sao classic queue ở 4.x. Nếu cần replicated work queue, **quorum queue** là lựa chọn chính thức để đánh giá.
+In modern RabbitMQ versions, the old **classic queue mirroring model has been removed**; do not follow old RabbitMQ 3.x `ha-mode` policy guides as a way to replicate classic queues in 4.x. If you need a replicated work queue, **quorum queue** is the official choice to evaluate.
 
-### 7.2. Vì sao quorum không thay stream?
+### 7.2. Why Quorum Does Not Replace Stream
 
-Một work queue thường có semantics **message được xử lý và ACK thì biến mất khỏi tập công việc**. Một event log/stream lại muốn **nhiều consumer groups đọc lại cùng lịch sử trong retention**, mỗi nhóm có offset riêng.
+A work queue typically has semantics where **once a message is processed and ACKed, it leaves the active work set**. An event log/stream wants **multiple consumer groups to replay the same history within retention**, each with its own offset.
 
-Nếu yêu cầu “mười consumer groups mỗi bên có thể replay dữ liệu 30 ngày”, stream có thể phù hợp hơn việc giữ 30 ngày backlog trong một quorum work queue. Nhưng stream không tự thực hiện ACK/xóa message theo từng work delivery như quorum queue.
+If the requirement is "ten consumer groups each able to replay 30 days of data," a stream may fit far better than holding a 30-day backlog in a quorum work queue. Conversely, a stream does not automatically perform per-work-delivery ACK/removal like a quorum queue.
 
-### 7.3. Khi nào quorum đáng trả giá?
+### 7.3. When Is Quorum Worth the Cost?
 
-Hợp lý khi:
+Appropriate when:
 
-- Message là công việc có giá trị cao, mất là tốn chi phí lớn hoặc không tái tạo được.
-- Queue có tuổi thọ dài, tên/topology ổn định.
-- Có 3/5 RabbitMQ nodes và disk/network đủ tốt.
-- Producer dùng publisher confirms, consumer manual ACK, business handler idempotent.
-- Team có monitoring, backup, capacity planning và runbook failover.
+- Messages represent high-value work where loss is costly or cannot be regenerated.
+- The queue is long-lived with stable name/topology.
+- There are 3 or 5 RabbitMQ nodes with adequate disk/network.
+- Producers use publisher confirms, consumers use manual ACK, and business handlers are idempotent.
+- The team has monitoring, backups, capacity planning, and failover runbooks.
 
-Không nên chọn chỉ vì “quorum nghe an toàn hơn” cho **exclusive reply queues, temporary queue churn, test queues tạo/xóa liên tục, latency cực thấp hoặc backlog nhiều triệu messages** mà không đo tài nguyên. RabbitMQ docs khuyến nghị stream cho một số trường hợp backlog rất lớn/fanout đọc lại.
+Avoid choosing it merely because "quorum sounds safer" for **exclusive reply queues, temporary queue churn, test queues created/deleted constantly, ultra-low latency, or backlogs of many millions of messages** without measuring resources. RabbitMQ docs recommend streams for very large backlogs or replay fan-out cases.
 
-### 7.4. Đừng lẫn cluster size và queue type
+### 7.4. Do Not Confuse Cluster Size with Queue Type
 
-Một RabbitMQ cluster ba node với **classic queue một member** vẫn không phải replicated queue. Ngược lại, một **quorum queue chỉ có một member** trên cluster ba node cũng không chịu được node failure. Giá trị đến từ **member group đủ lớn và phân tán qua failure domains**, không chỉ từ loại queue tên “quorum”.
+A three-node RabbitMQ cluster with a **single-member classic queue** is still not a replicated queue. Conversely, a **quorum queue with only one member** on a three-node cluster cannot tolerate a node failure either. The value comes from a **sufficiently large member group distributed across failure domains**, not merely from a queue type named "quorum."
 
-## 8. Khai báo quorum queue: chọn queue type ngay lúc tạo
+## 8. Declaring a Quorum Queue: Choosing the Queue Type at Creation Time
 
-### 8.1. Những điều kiện khởi đầu
+### 8.1. Starting Prerequisites
 
-Để minh họa data safety qua lỗi **một member**, cần một RabbitMQ cluster lab có **ít nhất ba nodes phân biệt**, ví dụ:
+To demonstrate data safety across the failure of **one member**, you need a lab RabbitMQ cluster with **at least three distinct nodes**, for example:
 
 ```text
 rabbit@rmq-a    10.10.10.11
@@ -397,10 +397,10 @@ rabbit@rmq-c    10.10.10.13
 
 Vhost: rabbitmq_lab
 Queue: lab.qq.orders
-Members mong đợi: 3
+Expected members: 3
 ```
 
-Đây là **địa chỉ minh họa nội bộ**, không phải cluster đang hoạt động. Nếu chỉ có một RabbitMQ broker local, vẫn có thể thử AMQP API với quorum queue **một member**, nhưng **không được tuyên bố đã kiểm thử failover/replication 3/3**.
+These are **illustrative internal addresses**, not a live running cluster. If you only have one local RabbitMQ broker, you can still test the AMQP API with a **single-member** quorum queue, but **you must not claim to have tested 3/3 replication/failover**.
 
 ### 8.2. AMQP 0-9-1: `x-queue-type=quorum`
 
@@ -411,16 +411,16 @@ args.put("x-quorum-initial-group-size", 3);
 
 channel.queueDeclare(
         "lab.qq.orders",
-        true,     // durable: quorum yêu cầu durable
-        false,    // exclusive: phải false
-        false,    // autoDelete: phải false
+        true,     // durable: quorum requires durable
+        false,    // exclusive: must be false
+        false,    // autoDelete: must be false
         args
 );
 ```
 
-Đây là **fragment** với `channel` đã được khởi tạo. Với nhóm ba members, RabbitMQ chọn các nodes phù hợp trong cluster tại thời điểm declare. Khi cluster thực tế chỉ có một node, `x-quorum-initial-group-size=3` **không tự sinh ba RabbitMQ nodes**; số members thực tế phải kiểm tra lại bằng CLI/Management API.
+This is a **snippet** assuming `channel` is already initialized. For a three-member group, RabbitMQ selects suitable nodes in the cluster at declare time. When the actual cluster has only one node, `x-quorum-initial-group-size=3` **does not magically create three RabbitMQ nodes**; actual members must be verified via CLI/Management API.
 
-### 8.3. RabbitMQ Java Client: chương trình khai báo độc lập
+### 8.3. RabbitMQ Java Client: Standalone Declaration Program
 
 ```java
 import com.rabbitmq.client.Address;
@@ -478,23 +478,23 @@ public class QuorumTopologyLab {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- Danh sách `Address` là **các điểm broker client có thể kết nối**, **không** phải lệnh trực tiếp tạo đúng replicas trên các IP đó. RabbitMQ tự quản lý members; phải kiểm tra membership thực tế.
-- `exchangeDeclare(...,durable=true)` + `queueBind` là routing topology; **exchange không tự replicate message queue thay Raft**.
-- `durable=true`, `exclusive=false` và `autoDelete=false` là đặc tính của một quorum work queue tồn tại lâu dài.
-- Nếu queue cùng tên đã tồn tại là classic hoặc có properties không tương đương, `queueDeclare` có thể báo `PRECONDITION_FAILED`. **Đừng xóa queue đang có dữ liệu** chỉ để chạy lab.
-- Bật automatic connection recovery **không tự làm client gửi lại mọi publish in-flight có outcome chưa rõ**. Publisher vẫn phải quản lý confirms/retry.
+- The `Address` list provides **broker endpoints the client can connect to**, **not** a command to place replicas directly on those IPs. RabbitMQ manages members itself; you must inspect actual membership.
+- `exchangeDeclare(...,durable=true)` + `queueBind` define the routing topology; **an exchange does not replicate queue messages in place of Raft**.
+- `durable=true`, `exclusive=false`, and `autoDelete=false` are properties of a long-lived quorum work queue.
+- If a queue with the same name already exists as classic or with incompatible properties, `queueDeclare` may fail with `PRECONDITION_FAILED`. **Do not delete a queue containing data** just to run a lab.
+- Enabling automatic connection recovery **does not automatically make the client resend all in-flight publishes with unknown outcomes**. The publisher must still manage confirms/retries.
 
-### 8.4. Phân biệt queue type với default queue type (DQT)
+### 8.4. Distinguishing Queue Type from Default Queue Type (DQT)
 
-`x-queue-type` là argument lúc khai báo. RabbitMQ còn có khái niệm **default queue type** ở vhost tùy phiên bản/cấu hình, nhưng để lab không mơ hồ hãy khai báo **tường minh `quorum`**.
+`x-queue-type` is an argument provided at declaration time. RabbitMQ also has a **default queue type** concept per vhost depending on version/configuration, but to avoid ambiguity in the lab, declare **`quorum` explicitly**.
 
-Không đổi type của queue đã tồn tại bằng policy hoặc bằng `queueDeclare` với type khác: cần **migration tạo queue mới, chuyển routing/backlog, đối soát và decommission** có kiểm soát.
+Do not change the type of an existing queue via policy or by calling `queueDeclare` with a different type: a controlled **migration creating a new queue, shifting routing/backlog, reconciling, and decommissioning** is required.
 
-### 8.5. Kiểm tra membership trên broker
+### 8.5. Inspecting Membership on the Broker
 
-Từ shell có công cụ RabbitMQ:
+From a shell with RabbitMQ CLI tools:
 
 ```bash
 rabbitmqctl list_queues -p rabbitmq_lab \
@@ -503,19 +503,19 @@ rabbitmqctl list_queues -p rabbitmq_lab \
 rabbitmq-queues quorum_status -p rabbitmq_lab lab.qq.orders
 ```
 
-`rabbitmq-queues quorum_status` cho biết queue members/leader/trạng thái theo phiên bản RabbitMQ; xem output thật thay vì suy từ `queueDeclare`. Với container hoặc PowerShell, chạy CLI trong môi trường có quyền tương ứng.
+`rabbitmq-queues quorum_status` reports queue members/leader/status depending on the RabbitMQ version; inspect the real output rather than assuming from `queueDeclare`. For containers or PowerShell, run the CLI in the appropriate privileged environment.
 
-## 9. Java Client: publish có confirms và kiểm tra không route
+## 9. Java Client: Publishing with Confirms and Unroutable Checks
 
-Chỉ publish bằng:
+Simply publishing with:
 
 ```java
 channel.basicPublish(EXCHANGE, ROUTING_KEY, props, payload);
 ```
 
-**không có nghĩa message đã được replication an toàn.** Cần confirm mode và xử lý returned/unconfirmed publishes.
+**does not mean the message has been safely replicated.** Confirm mode and handling returned/unconfirmed publishes are required.
 
-### 9.1. Ví dụ một publish, một confirm window
+### 9.1. Example: One Publish, One Confirm Window
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -560,12 +560,12 @@ public class QuorumConfirmedPublisher {
                         .messageId(eventId)
                         .contentType("application/json")
                         .contentEncoding("utf-8")
-                        .deliveryMode(2) // persistent; hữu ích nếu route sang classic
+                        .deliveryMode(2) // persistent; useful if routed to classic
                         .build();
 
         try (Connection conn = factory.newConnection(nodes);
              Channel channel = conn.createChannel()) {
-            // One outstanding publish trên channel này.
+            // One outstanding publish on this channel.
             AtomicBoolean wasReturned = new AtomicBoolean(false);
             channel.addReturnListener(
                     (replyCode, replyText, exchange, key, props, body) -> {
@@ -579,14 +579,14 @@ public class QuorumConfirmedPublisher {
             channel.basicPublish(
                     QuorumTopologyLab.EXCHANGE,
                     QuorumTopologyLab.ROUTING_KEY,
-                    true, // mandatory: không route -> basic.return
+                    true, // mandatory: unroutable -> basic.return
                     properties,
                     json.getBytes(StandardCharsets.UTF_8));
 
             try {
                 channel.waitForConfirmsOrDie(10_000);
             } catch (TimeoutException timeout) {
-                // Publish outcome UNKNOWN: broker có thể đã nhận.
+                // Publish outcome UNKNOWN: broker may have received it.
                 System.err.println(
                         "UNKNOWN confirm for eventId=" + eventId);
                 throw timeout;
@@ -604,27 +604,27 @@ public class QuorumConfirmedPublisher {
 }
 ```
 
-### 9.2. Vì sao tạo `eventId` một lần?
+### 9.2. Why Generate `eventId` Once?
 
-Trong code mẫu, ID được tạo một lần cho một logical event. **Nếu cần retry do publisher confirm timeout**, ứng dụng production phải **lưu event ID/payload ra durable outbox** và gửi lại cùng ID. Đừng chạy lại chương trình từ đầu rồi tạo một UUID mới cho cùng đơn hàng như thể là một business event khác.
+In the sample code, the ID is generated once for a logical event. **If a retry is needed due to a publisher confirm timeout**, a production application must **persist the event ID/payload in a durable outbox** and resend with the same ID. Do not rerun from scratch and generate a new UUID for the same order as if it were a different business event.
 
-### 9.3. Confirm ACK có loại trừ mọi lỗi routing không?
+### 9.3. Does a Confirm ACK Rule Out All Routing Errors?
 
-Không. `mandatory=true` phát hiện khi exchange **không route tới bất kỳ queue nào**. Nếu exchange route tới Analytics queue nhưng binding Billing queue thiếu, publish có thể vẫn được broker ACK và **không returned**.
+No. `mandatory=true` detects when an exchange **routes to no queue at all**. If the exchange routes to an Analytics queue while the Billing queue binding is missing, the publish can still be ACKed by the broker and **not returned**.
 
-Hãy kiểm tra topology theo **những consumer groups cần nhận sự kiện**, không chỉ xem confirm success.
+Validate topology against **all consumer groups that must receive the event**, rather than checking confirm success alone.
 
-### 9.4. Về thứ tự callback return và ACK
+### 9.4. Ordering of Return and ACK Callbacks
 
-Với publish `mandatory` không route, RabbitMQ phát `basic.return` trước publisher confirm ACK. Ví dụ synchronous **chỉ có một outstanding publish** giúp theo dõi đơn giản; trong publisher đồng thời nhiều messages, một cờ `AtomicBoolean` không đủ để gắn return/confirm vào đúng `messageId`. Cần:
+For an unroutable `mandatory` publish, RabbitMQ emits `basic.return` before the publisher confirm ACK. The synchronous example with **only one outstanding publish** keeps tracking simple; in a concurrent multi-message publisher, a single `AtomicBoolean` flag is insufficient to correlate returns/confirms to the right `messageId`. You need to:
 
-- Quản lý `channel.getNextPublishSeqNo()` trước mỗi publish.
-- Dùng confirm/return callbacks kèm correlation.
-- Giới hạn số publish in-flight.
-- Xử lý `multiple=true` trong async confirm callbacks.
-- Không share `Channel` bừa giữa nhiều publisher threads vì Channel không an toàn khi dùng đồng thời không điều phối.
+- Track `channel.getNextPublishSeqNo()` before each publish.
+- Use confirm/return callbacks with correlation.
+- Bound the number of in-flight publishes.
+- Handle `multiple=true` in async confirm callbacks.
+- Never share a `Channel` arbitrarily across multiple publisher threads because `Channel` is not thread-safe for uncoordinated concurrent publishing.
 
-### 9.5. Trường hợp một publish route tới hai quorum queues
+### 9.5. When One Publish Routes to Two Quorum Queues
 
 ```text
 Topic exchange
@@ -632,9 +632,9 @@ Topic exchange
     └─ audit.jobs    (quorum 3 members)
 ```
 
-Publisher confirms của publish đến khi broker có kết quả chấp nhận từ các queues được route tới theo semantics; **không thể coi việc Billing quorum nhận là audit quorum đã nhận** nếu Audit đang không có majority. Trong ứng dụng cần quản lý timeout/NACK và availability của **tất cả** các queue đích quan trọng.
+Publisher confirms arrive when the broker has acceptance results from the routed queues per its semantics; **you cannot assume that Billing's quorum accepting means Audit's quorum accepted** if Audit currently lacks a majority. The application must manage timeouts/NACKs and availability across **all** critical destination queues.
 
-### 9.6. Lựa chọn production: transactional outbox
+### 9.6. Production Option: Transactional Outbox
 
 ```sql
 CREATE TABLE outbox_events (
@@ -650,41 +650,41 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Thực hiện `INSERT order` và `INSERT outbox_event` trong **cùng database transaction**, sau đó relay publish với confirms và chỉ mark `SENT` khi được broker xác nhận cùng routing check hợp lệ. Nếu relay crash sau confirm nhưng trước mark SENT, có thể publish duplicate; consumer phải idempotent.
+Execute `INSERT order` and `INSERT outbox_event` in the **same database transaction**, then have a relay publish with confirms and only mark `SENT` when confirmed by the broker with valid routing checks. If the relay crashes after confirm but before marking SENT, it may publish a duplicate; consumers must be idempotent.
 
-## 10. Consumer ACK, requeue và business idempotency
+## 10. Consumer ACK, Requeue, and Business Idempotency
 
-### 10.1. “Message được sao chép” không có nghĩa “công việc đã làm”
+### 10.1. "Message Replicated" Does Not Mean "Work Completed"
 
-Kể cả khi `billing.jobs` có ba members và một event đã được publisher confirm:
+Even when `billing.jobs` has three members and an event has been publisher-confirmed:
 
 ```text
-Quorum queue: E được commit trên majority
+Quorum queue: E committed on majority
     ↓
-Billing consumer nhận E
+Billing consumer receives E
     ↓
-Billing Service bắt đầu DB transaction
+Billing Service starts DB transaction
     ↓
-Service crash hoặc DB timeout
+Service crashes or DB times out
     ↓
-Nếu chưa ACK, RabbitMQ có thể redeliver E
+If not yet ACKed, RabbitMQ may redeliver E
 ```
 
-Điều này là **mục tiêu của at-least-once consumption**: giảm nguy cơ mất cơ hội xử lý nhưng chấp nhận duplicate delivery. Business correctness phải dựa vào DB state/unique keys.
+This is **the goal of at-least-once consumption**: reducing the risk of losing processing opportunities while accepting duplicate deliveries. Business correctness must rely on DB state/unique keys.
 
-### 10.2. Sai và đúng về thứ tự ACK
+### 10.2. Right and Wrong ACK Ordering
 
-| Cách xử lý | Khi consumer crash | Kết quả |
+| Handling Approach | When Consumer Crashes | Outcome |
 |---|---|---|
-| `basicAck` trước DB commit | Queue có thể coi message đã xong dù DB rollback | Có thể mất business work |
-| DB commit rồi `basicAck` | ACK có thể mất và event redeliver | Có thể xử lý trùng nếu code không idempotent |
-| DB commit với idempotency rồi `basicAck` | Redelivery kiểm tra unique event ID và no-op | Giữ **business effect không trùng** |
-| Catch mọi lỗi rồi ACK | Error bị nuốt, không còn retry | Anti-pattern |
-| NACK requeue=true liên tục không backoff | Hot redelivery, CPU tăng, poison loop | Anti-pattern; cần retry budget |
+| `basicAck` before DB commit | Queue may consider message done even if DB rolls back | Possible loss of business work |
+| DB commit then `basicAck` | ACK may be lost and event redelivered | Duplicate processing if code is not idempotent |
+| DB commit with idempotency then `basicAck` | Redelivery checks unique event ID and no-ops | Preserves **non-duplicate business effect** |
+| Catch all errors then ACK | Errors are swallowed, no retry | Anti-pattern |
+| Repeated NACK `requeue=true` without backoff | Hot redelivery, CPU spike, poison loop | Anti-pattern; requires a retry budget |
 
 ### 10.3. Idempotent Billing DB
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE billing_processed_events (
@@ -702,7 +702,7 @@ CREATE TABLE billing_invoices (
 );
 ```
 
-Với một event `E`:
+For an event `E`:
 
 ```sql
 BEGIN;
@@ -711,41 +711,41 @@ INSERT INTO billing_processed_events (consumer_group, event_id)
 VALUES ('billing', :event_id)
 ON CONFLICT (consumer_group, event_id) DO NOTHING;
 
--- Nếu INSERT bị conflict: event này đã xử lý,
--- không INSERT invoice lần hai.
+-- If INSERT conflicted: this event was already processed,
+-- do not INSERT invoice a second time.
 
 INSERT INTO billing_invoices(order_id,event_id)
 VALUES (:order_id,:event_id);
 
 COMMIT;
--- Chỉ sau COMMIT, gửi AMQP basic.ack.
+-- Only after COMMIT, send AMQP basic.ack.
 ```
 
-Đây là **SQL mô tả flow có branch trong ứng dụng**, không copy chạy nguyên xi mà không kiểm tra affected rows. Nếu cả hai inserts không nằm trong cùng transaction, có thể tạo dấu processed nhưng chưa tạo invoice.
+This is **SQL illustrating a flow with application branching**, not to be copied verbatim without checking affected rows. If both inserts are not in the same transaction, you could record the processed marker without creating the invoice.
 
-### 10.4. Duplicate từ publisher khác với redelivery
+### 10.4. Publisher Duplicates Differ from Redelivery
 
-Quorum queue có thể redeliver cùng delivery sau mất ACK, nhưng producer cũng có thể gửi hai **bản message riêng biệt** với cùng eventId do confirm timeout. Khi đó thuộc tính `redelivered` của message **không nhất thiết là true**, vì broker chưa từng giao bản mới trước đó.
+A quorum queue can redeliver the same delivery after a lost ACK, but a producer can also send two **separate message instances** with the same eventId due to a confirm timeout. In that case, the message's `redelivered` property **is not necessarily true**, because the broker has never delivered the new copy before.
 
-Đừng dùng `redelivered=false` làm bằng chứng “event chưa xử lý bao giờ”. Chỉ business unique key/inbox mới giải quyết đúng lớp này.
+Do not use `redelivered=false` as proof that "the event has never been processed." Only a business unique key/inbox properly handles this class of duplicates.
 
-### 10.5. Khi nào reject không requeue?
+### 10.5. When to Reject Without Requeue?
 
-Payload JSON hỏng hoặc schema không hợp lệ có thể là **lỗi vĩnh viễn**: cân nhắc `basicReject(tag,false)` để dead-letter nếu source đã có DLX/parking queue, hoặc policy lỗi khác.
+Malformed JSON payloads or invalid schemas can be **permanent errors**: consider `basicReject(tag,false)` to dead-letter if the source has a DLX/parking queue, or another error policy.
 
-Lỗi DB tạm thời nên retry có **delay/backoff/giới hạn**, không NACK `requeue=true` vô hạn. Quorum queue có poison-message/delivery-limit behavior phụ thuộc RabbitMQ version và policy; vượt limit có thể bị dead-letter hoặc bị loại nếu không cấu hình DLX. **Bảo vệ data safety của quorum không tự tạo DLQ.**
+Transient DB errors should retry with **delay/backoff/limits**, not infinite NACK `requeue=true`. Quorum queues have poison-message/delivery-limit behavior depending on the RabbitMQ version and policy; exceeding the limit may dead-letter or drop the message if no DLX is configured. **Quorum data safety protection does not automatically create a DLQ.**
 
-## 11. Spring Boot + Spring AMQP: quorum topology, publisher và listener
+## 11. Spring Boot + Spring AMQP: Quorum Topology, Publisher, and Listener
 
-Ví dụ gồm ba phần độc lập: topology, reliable publish và transaction-aware consumer.
+The example has three independent parts: topology, reliable publish, and transaction-aware consumer.
 
-### 11.1. Dependencies và cấu hình
+### 11.1. Dependencies and Configuration
 
-Trong Spring Boot project dùng:
+In a Spring Boot project, use:
 
-- `spring-boot-starter-amqp` cho `RabbitTemplate`, RabbitMQ listener containers.
-- `spring-boot-starter-jdbc` và PostgreSQL JDBC driver cho business transaction.
-- Jackson JSON/`ObjectMapper` (thường qua Spring Boot JSON support).
+- `spring-boot-starter-amqp` for `RabbitTemplate` and RabbitMQ listener containers.
+- `spring-boot-starter-jdbc` and the PostgreSQL JDBC driver for business transactions.
+- Jackson JSON/`ObjectMapper` (typically via Spring Boot JSON support).
 
 ```yaml
 spring:
@@ -764,9 +764,9 @@ spring:
     password: ${BILLING_DB_PASSWORD}
 ```
 
-Địa chỉ là **ví dụ cluster lab**. Trong production, có thể dùng load balancer/Service Discovery/addresses list với TLS và topology phù hợp. Không hardcode mật khẩu. Hãy kiểm tra cú pháp `addresses`/TLS theo Spring Boot version đang dùng.
+The addresses are **lab cluster examples**. In production, use a load balancer/Service Discovery/addresses list with TLS and appropriate topology. Do not hardcode passwords. Verify `addresses`/TLS syntax for the Spring Boot version in use.
 
-### 11.2. Topology Spring AMQP
+### 11.2. Spring AMQP Topology
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -800,9 +800,9 @@ public class QuorumAmqpTopology {
 }
 ```
 
-**Quan trọng:** `QueueBuilder.quorum()` giúp chọn loại queue ngay khi declare; ví dụ còn chỉ định `x-quorum-initial-group-size=3` nhất quán với lab Java. **Không** redeclare một queue classic tồn tại cùng tên thành quorum. Dù cùng queue type, broker/version vẫn có thể kiểm tra property equivalence của các arguments; nên dùng **một chủ sở hữu topology** (IaC/Java/Spring) và giữ declarations tương thích, tránh hai ứng dụng tự tranh quyền configure queue.
+**Important:** `QueueBuilder.quorum()` selects the queue type at declaration time; the example also specifies `x-quorum-initial-group-size=3` consistent with the Java lab. **Do not** redeclare an existing classic queue with the same name as quorum. Even with the same queue type, the broker/version may still check property equivalence of arguments; use **a single topology owner** (IaC/Java/Spring) and keep declarations compatible rather than having two applications fight over queue configuration.
 
-### 11.3. Publisher với correlated confirms
+### 11.3. Publisher with Correlated Confirms
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -824,7 +824,7 @@ public class QuorumSpringPublisher {
     }
 
     public void publish(String eventId, String json) throws Exception {
-        // Giữ eventId ổn định qua các lần retry cùng logical event.
+        // Keep eventId stable across retries for the same logical event.
         MessageProperties p = new MessageProperties();
         p.setMessageId(eventId);
         p.setContentType(MessageProperties.CONTENT_TYPE_JSON);
@@ -852,14 +852,14 @@ public class QuorumSpringPublisher {
                     "Unroutable publish: " + cd.getReturned());
         }
 
-        // Publisher confirmed; business consumer có thể chưa xử lý.
+        // Publisher confirmed; business consumer may not have processed it yet.
     }
 }
 ```
 
-**Ranh giới:** ví dụ này dùng synchronous wait cho **một event**. Production cần batching/async confirm, timeouts/UNKNOWN handling và transactional outbox. Nếu `getFuture().get` timeout, không coi message chắc chắn chưa nhận; giữ eventId và đối soát trước khi retry.
+**Boundary:** This example uses synchronous waiting for **one event**. Production requires batching/async confirms, timeout/UNKNOWN handling, and a transactional outbox. If `getFuture().get` times out, do not assume the message was definitely not received; keep the eventId and reconcile before retrying.
 
-### 11.4. MANUAL ACK container
+### 11.4. MANUAL ACK Container
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -885,9 +885,9 @@ class QuorumConsumerConfig {
 }
 ```
 
-**`AcknowledgeMode.AUTO` của Spring không giống AMQP `autoAck=true`**; Spring AUTO container có thể ACK sau khi listener return. Trong ví dụ dưới đây dùng MANUAL để nhìn rõ điểm commit/ACK. Prefetch chỉ giới hạn outstanding deliveries, không phải Raft quorum size và không tạo đúng-once business effect.
+**Spring's `AcknowledgeMode.AUTO` is not the same as AMQP `autoAck=true`**; a Spring AUTO container can ACK after the listener returns. The example below uses MANUAL so the commit/ACK boundary is explicit. Prefetch only limits outstanding deliveries; it is not the Raft quorum size and does not create an exactly-once business effect.
 
-### 11.5. Billing service: commit transaction idempotently
+### 11.5. Billing Service: Idempotent Transaction Commit
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -916,7 +916,7 @@ class BillingOrderService {
                 event.eventId());
 
         if (first == 0) {
-            return false; // Duplicate event; không tạo invoice lần nữa
+            return false; // Duplicate event; do not create invoice again
         }
 
         jdbc.update(
@@ -926,15 +926,15 @@ class BillingOrderService {
                 """,
                 event.orderId(), event.eventId());
 
-        // Nếu insert invoice lỗi, transaction rollback cả dấu processed.
+        // If inserting the invoice fails, the transaction rolls back the processed marker too.
         return true;
     }
 }
 ```
 
-**Không tự gọi service method qua `this.process(...)`** nếu dựa vào Spring proxy cho `@Transactional`; tách service thành bean riêng và gọi qua dependency injection như listener bên dưới.
+**Do not self-invoke the service method via `this.process(...)`** when relying on Spring proxies for `@Transactional`; extract the service into a separate bean and invoke it through dependency injection as in the listener below.
 
-### 11.6. Listener: parse, commit rồi ACK
+### 11.6. Listener: Parse, Commit, Then ACK
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -968,7 +968,7 @@ class QuorumBillingListener {
         try {
             event = parse(m);
         } catch (IllegalArgumentException invalid) {
-            // Lỗi hợp đồng vĩnh viễn: cần DLX/parking nếu muốn giữ.
+            // Permanent contract error: requires DLX/parking to retain.
             channel.basicReject(tag, false);
             return;
         }
@@ -980,14 +980,14 @@ class QuorumBillingListener {
                     applied ? "APPLIED" : "DUPLICATE",
                     event.eventId());
         } catch (DataAccessException transientOrConflict) {
-            // Lab: không ACK; production cần phân loại DB transient
-            // vs permanent, delay/backoff và retry budget.
-            // Reject false chỉ an toàn nếu DLX/parking đã cấu hình.
+            // Lab: do not ACK; production needs transient vs permanent DB
+            // classification, delay/backoff, and a retry budget.
+            // Reject false is only safe if DLX/parking is configured.
             channel.basicReject(tag, false);
             return;
         }
 
-        // Transaction đã commit hoặc duplicate đã xác nhận:
+        // Transaction committed or duplicate verified:
         channel.basicAck(tag, false);
     }
 
@@ -1032,45 +1032,45 @@ class QuorumBillingListener {
 }
 ```
 
-**Quan trọng về lab:** ở phần 8, queue `lab.qq.orders` chưa có DLX. Nếu chạy code listener này rồi reject `requeue=false`, message có thể bị **loại khỏi queue** thay vì vào parking. Phần 13 sẽ bổ sung DLX policy/queue đích trước khi mô phỏng dữ liệu sai. Với dữ liệu có giá trị, **không chạy nhánh reject false trước khi có đường lỗi phù hợp**.
+**Important lab note:** In Section 8, the `lab.qq.orders` queue does not yet have a DLX. Running this listener code and rejecting with `requeue=false` can cause the message to be **dropped from the queue** instead of routed to parking. Section 13 adds the DLX policy/destination queue before simulating malformed data. For valuable data, **do not execute the `reject(false)` branch without an appropriate error route**.
 
-### 11.7. Một nhánh lỗi DB cần xử lý chính xác hơn trong production
+### 11.7. A DB Error Branch That Needs Finer Handling in Production
 
-`DataAccessException` có thể đại diện nhiều lỗi: mất kết nối DB, deadlock, unique constraint conflict do order đã có invoice từ event khác, schema mismatch. Không nên gọi mọi DB exception là transient rồi requeue nóng.
+`DataAccessException` can represent many errors: DB connection loss, deadlock, unique constraint conflict because an order already has an invoice from a different event, or schema mismatch. You should not treat every DB exception as transient and hot-requeue it.
 
-Production nên:
+Production should:
 
-1. Phân loại theo SQLState/error code và business invariant.
-2. Lỗi transient: retry với delay/backoff, cap và deadline.
-3. Lỗi permanent/contract: reject không requeue **nếu có DLQ an toàn**.
-4. Nếu DB commit đã hoàn tất nhưng consumer ACK mất: unique constraint/idempotency.
-5. Nếu có tác dụng phụ ngoài DB (gửi email, gọi payment): dùng outbox/side-effect idempotency, không trông đợi một `@Transactional` tự rollback HTTP.
+1. Classify errors by SQLState/error code and business invariant.
+2. Transient errors: retry with delay/backoff, cap, and deadline.
+3. Permanent/contract errors: reject without requeue **only if a safe DLQ exists**.
+4. If the DB commit succeeded but consumer ACK was lost: handle via unique constraints/idempotency.
+5. If there are external side effects outside the DB (sending emails, calling payment APIs): use outbox/side-effect idempotency rather than expecting `@Transactional` to roll back HTTP calls.
 
-## 12. Thực hành failover ba members — điều cần quan sát
+## 12. Hands-On Three-Member Failover — What to Observe
 
-**Lab chỉ chạy trên một RabbitMQ cluster test được cấp quyền**, không dùng broker production. Nếu không có cluster ba node, người học vẫn làm được phần publish/consume để hiểu API, nhưng **không thể xác minh fault tolerance của ba replicas**.
+**Run the lab only on an authorized test RabbitMQ cluster**, not on a production broker. Without a three-node cluster, learners can still practice the publish/consume APIs, but **cannot verify three-replica fault tolerance**.
 
-### 12.1. Giả định của lab
+### 12.1. Lab Assumptions
 
 ```text
-RabbitMQ version: 4.x hoặc phiên bản có quorum queues
+RabbitMQ version: 4.x or a version supporting quorum queues
 Vhost: rabbitmq_lab
 Node names: rabbit@rmq-a, rabbit@rmq-b, rabbit@rmq-c
 Queue name: lab.qq.orders
 Queue type: quorum
-Group size thực tế: 3
-Consumer: trước tiên tắt để giữ các messages đang ở ready
-Publisher: bật confirms + mandatory
+Actual group size: 3
+Consumer: stopped initially to keep messages in ready state
+Publisher: confirms + mandatory enabled
 ```
 
-**Thứ tự:** trước khi dừng node, phải **xác minh quorum status có đủ ba members** và không có data/connection của ứng dụng khác dùng chung cluster.
+**Sequence:** Before stopping a node, **verify via quorum status that all three members are present** and that no other application's data/connections share the cluster.
 
-### 12.2. Bước A — tạo queue và xác minh
+### 12.2. Step A — Create Queue and Verify
 
-1. Tạo cluster ba nodes theo hạ tầng lab (Docker Compose/Kubernetes/VM đã được chuẩn bị).
-2. Tạo vhost `rabbitmq_lab` và principal `lab_student`, cấp permission đúng queues/exchanges trong lab.
-3. Chạy `QuorumTopologyLab` (hoặc Spring topology, **không cần cả hai cùng provision**).
-4. Kiểm tra:
+1. Provision a three-node cluster per your lab infrastructure (Docker Compose/Kubernetes/VMs prepared for the lab).
+2. Create vhost `rabbitmq_lab` and principal `lab_student`, granting permissions to the lab queues/exchanges.
+3. Run `QuorumTopologyLab` (or Spring topology; **do not have both provision simultaneously**).
+4. Inspect:
 
 ```bash
 rabbitmqctl list_queues -p rabbitmq_lab \
@@ -1079,127 +1079,127 @@ rabbitmqctl list_queues -p rabbitmq_lab \
 rabbitmq-queues quorum_status -p rabbitmq_lab lab.qq.orders
 ```
 
-**PASS khi:** type là quorum, membership gồm **ba distinct RabbitMQ nodes**, có leader rõ và đủ members online. Nếu chỉ có một member, **dừng lab failover**; không coi một queue type quorum một member là 3-replica HA.
+**PASS when:** type is quorum, membership consists of **three distinct RabbitMQ nodes**, there is a clear leader, and enough members are online. If there is only one member, **stop the failover lab**; do not treat a single-member quorum-type queue as 3-replica HA.
 
-### 12.3. Bước B — publish E1 và ghi receipt
+### 12.3. Step B — Publish E1 and Record the Receipt
 
-Với consumer chưa chạy, publish một message `E1`:
+With the consumer stopped, publish a message `E1`:
 
 ```text
 Publisher:
   eventId = evt-qq-e1-001
   mandatory = true
-  confirmSelect() hoặc correlated confirms
+  confirmSelect() or correlated confirms
   wait ACK + ensure no basic.return
 
 Broker:
-  billing.jobs có message E1
-  confirmed after quorum conditions
+  billing.jobs holds message E1
+  confirmed under quorum conditions
 ```
 
-Ghi lại `eventId`, timestamp publish, publisher confirm result, queue member list và `messages_ready`.
+Record `eventId`, publish timestamp, publisher confirm result, queue member list, and `messages_ready`.
 
-**Kỳ vọng:** một event đã được xác nhận theo quorum semantics có thể được phục hồi sau leader node lỗi, miễn là phần còn lại giữ được majority và dữ liệu không bị phá hủy ngoài giả định.
+**Expected:** An event confirmed under quorum semantics can be recovered after a leader node failure, provided the remaining nodes retain a majority and data is not destroyed outside the failure assumptions.
 
-### 12.4. Bước C — dừng một member, nhất là leader
+### 12.4. Step C — Stop One Member, Specifically the Leader
 
-Xác định node đang là leader từ `rabbitmq-queues quorum_status`. Trên lab Docker nơi container name đã xác minh, một ví dụ có thể dùng:
+Identify the current leader node from `rabbitmq-queues quorum_status`. In a Docker lab where container names are verified, an example command is:
 
 ```bash
-# CHỈ TRÊN LAB; không chạy khi chưa biết container nào đang là leader.
+# LAB ONLY; do not run without knowing which container holds the leader.
 docker exec rmq-a rabbitmqctl stop_app
 ```
 
-Nếu leader không ở `rmq-a`, thay đúng container đã xác minh. Một số môi trường không dùng containers hoặc có cơ chế operator khác; phải theo runbook riêng. Dùng `stop_app` là thao tác **đưa RabbitMQ application trên node đó xuống**, không phải cách “an toàn tuyệt đối” để thử trên production.
+If the leader is not on `rmq-a`, substitute the verified container. Environments without containers or using an operator follow their own runbooks. `stop_app` **brings down the RabbitMQ application on that node**; it is not a "completely safe" command to test in production.
 
-Sau đó:
+Next:
 
-1. Kiểm tra leader mới được bầu trên B/C.
-2. Quan sát gián đoạn ngắn của publisher/consumer, recovery logs.
-3. Publish `E2` bằng **publisher mới/connection đã phục hồi**; không suy từ một `basicPublish` trả về rằng broker đã ACK.
-4. Đảm bảo publish `E2` được confirm ACK khi còn 2/3 members healthy.
-5. Khởi động Billing consumer đọc E1/E2 và đối chiếu business IDs.
+1. Verify a new leader is elected on B/C.
+2. Observe the brief publisher/consumer interruption and recovery logs.
+3. Publish `E2` using a **new publisher/recovered connection**; do not infer a broker ACK merely because `basicPublish` returned.
+4. Ensure publish `E2` receives a confirm ACK while 2/3 members remain healthy.
+5. Start the Billing consumer to read E1/E2 and reconcile business IDs.
 
-**Kỳ vọng:** 2/3 members còn quorum, queue có thể phục hồi phục vụ; event đã confirm E1 không mất chỉ vì A down. E2 cần một confirm ACK mới trước khi producer đánh dấu SENT.
+**Expected:** 2/3 members retain quorum so the queue can resume service; confirmed event E1 is not lost solely because A went down. E2 requires a fresh confirm ACK before the producer marks it SENT.
 
-### 12.5. Bước D — phục hồi node A
+### 12.5. Step D — Recover Node A
 
 ```bash
-# CHỈ TRÊN LAB đã xác minh container/node.
+# LAB ONLY on verified container/node.
 docker exec rmq-a rabbitmqctl start_app
 ```
 
-Chờ trạng thái member catching up/healthy theo broker. Không coi “container RUNNING” là “queue member đã bắt kịp”. Kiểm tra `quorum_status`, storage warnings và broker logs.
+Wait for the member status to show catching up/healthy on the broker. Do not treat "container RUNNING" as "queue member has caught up." Inspect `quorum_status`, storage warnings, and broker logs.
 
-### 12.6. Bước E — mất majority (phần nâng cao, lab cô lập)
+### 12.6. Step E — Loss of Majority (Advanced, Isolated Lab)
 
-Chỉ khi có môi trường hoàn toàn riêng biệt và có snapshot/recovery plan:
+Only in a completely isolated environment with a snapshot/recovery plan:
 
 ```text
 Quorum queue A,B,C
-A và B không khả dụng
-C còn đơn lẻ
-⇒ 1/3: KHÔNG CÒN QUORUM
+A and B unavailable
+C alone
+⇒ 1/3: NO QUORUM
 ```
 
-Trong trạng thái này, **không được ghi “publish E3 đã an toàn” chỉ vì TCP socket mở**. Publisher có thể timeout, NACK hoặc chờ không có confirm, tùy phiên bản/network/client. Kết quả E3 là **UNKNOWN**, không bảo đảm replicated commit. Sau khi phục hồi quorum, cần **đối soát publisher/outbox và consumer idempotency** trước khi retry.
+In this state, **do not record "publish E3 is safe" just because a TCP socket is open**. The publisher may time out, NACK, or hang without a confirm depending on version/network/client. E3's outcome is **UNKNOWN**, with no replicated commit guarantee. After quorum recovers, **reconcile publisher/outbox and consumer idempotency** before retrying.
 
-**Không đưa hai node production xuống để chứng minh lý thuyết.** Có thể dùng mô phỏng/ngắt mạng có kiểm soát trong lab hoặc phân tích log/kịch bản nếu không có cluster chuyên dùng.
+**Do not take down two production nodes just to prove the theory.** Use controlled network/node simulation in a lab or log/scenario analysis if no dedicated cluster is available.
 
-### 12.7. Dữ liệu quan sát mẫu
+### 12.7. Sample Observation Table
 
-| Giai đoạn | Members healthy | Quorum? | Điều quan sát kỳ vọng |
+| Phase | Healthy Members | Quorum? | Expected Observation |
 |---|---:|---|---|
-| Trước lỗi | 3/3 | Có | E1 đã confirm |
-| Leader A lỗi | 2/3 | Có | Election/recovery; E1 an toàn |
-| Publish mới sau election | 2/3 | Có | E2 có thể được confirm |
-| A hồi phục | 3/3 | Có | Member catch-up và health |
-| A,B đều lỗi | 1/3 | Không | Không thể commit an toàn publish mới |
-| Majority hồi phục | 2+/3 | Có | Queue phục vụ lại, reconcile UNKNOWN |
+| Before failure | 3/3 | Yes | E1 confirmed |
+| Leader A fails | 2/3 | Yes | Election/recovery; E1 safe |
+| New publish after election | 2/3 | Yes | E2 can be confirmed |
+| A recovers | 3/3 | Yes | Member catch-up and health |
+| Both A and B fail | 1/3 | No | Cannot safely commit new publishes |
+| Majority recovers | 2+/3 | Yes | Queue resumes service, reconcile UNKNOWN |
 
-**Đây là kết quả cần kiểm chứng trên lab, không phải số đo đã chạy.** Log thực tế có thể khác về thời gian election, client reconnect, in-flight messages, cluster version và failure mode.
+**These are results to verify in the lab, not pre-executed measurements.** Actual logs may vary in election duration, client reconnects, in-flight messages, cluster version, and failure mode.
 
-### 12.8. Lab mở rộng — consumer redelivery khi failover
+### 12.8. Extended Lab — Consumer Redelivery on Failover
 
-Một biến thể:
+A variation:
 
-1. Bật consumer manual ACK nhận E1.
-2. Trong transaction, commit một row `billing_processed_events(eventId=E1)`.
-3. Mô phỏng mất consumer connection **trước khi ACK** trong môi trường test.
-4. Quan sát E1 có thể redeliver sau recovery.
-5. Verify `billing_invoices` chỉ có **một invoice** nhờ unique keys.
+1. Start the manual-ACK consumer to receive E1.
+2. In a transaction, commit a `billing_processed_events(eventId=E1)` row.
+3. Simulate losing the consumer connection **before ACK** in the test environment.
+4. Observe that E1 can be redelivered after recovery.
+5. Verify `billing_invoices` has only **one invoice** thanks to unique keys.
 
-**Bài học:** đo business invariant thay vì chỉ đếm delivery. Dữ liệu replicated ở broker không thay thế DB transaction.
+**Takeaway:** Measure the business invariant rather than only counting deliveries. Broker-replicated data does not replace DB transactions.
 
-## 13. Quorum queues, poison messages và dead lettering
+## 13. Quorum Queues, Poison Messages, and Dead Lettering
 
-Quorum queue bảo vệ các messages đang còn là trách nhiệm của nó, nhưng **không tự chữa mọi lỗi consumer**. Một JSON sai hợp đồng có thể bị giao lại liên tục; nếu không có retry budget, hệ thống lãng phí tài nguyên hoặc starve công việc hợp lệ.
+A quorum queue protects messages that remain under its responsibility, but **does not fix consumer errors on its own**. Malformed JSON can be redelivered repeatedly; without a retry budget, the system wastes resources or starves valid work.
 
-### 13.1. Những nguyên nhân một message ra khỏi source queue
+### 13.1. Reasons a Message Leaves the Source Queue
 
-- Consumer `basicAck`: hoàn tất delivery theo application decision.
-- Consumer `basicReject(tag,false)` hoặc `basicNack(tag,false,false)`: reject không requeue, có thể dead-letter nếu cấu hình DLX.
-- Message TTL expired hoặc queue length policy loại message.
-- Quorum queue vượt delivery limit/poison handling policy.
-- Operator purge/delete queue hoặc thay đổi policy làm message bị loại.
+- Consumer `basicAck`: delivery completed by application decision.
+- Consumer `basicReject(tag,false)` or `basicNack(tag,false,false)`: rejected without requeue, potentially dead-lettered if DLX is configured.
+- Message TTL expired or queue length policy removed the message.
+- Quorum queue exceeded delivery limit/poison handling policy.
+- Operator purged/deleted the queue or changed a policy that dropped the message.
 
-**Không xem tất cả việc “message không còn ready” là mất dữ liệu Raft**. Nó có thể đã được ACK, dead-letter, expired hoặc đang unacked.
+**Do not treat every "message is no longer ready" observation as Raft data loss**. It may have been ACKed, dead-lettered, expired, or currently unacked.
 
-### 13.2. Cấu hình DLX bằng policy (khuyến nghị quản trị)
+### 13.2. Configuring DLX via Policy (Recommended Administration)
 
-Trong lab:
+In the lab:
 
 ```bash
-# Exchange DLX và target parking phải được tạo/bind riêng.
+# DLX exchange and target parking queue must be created/bound separately.
 rabbitmqctl set_policy -p rabbitmq_lab lab-qq-dlx \
   '^lab[.]qq[.]orders$' \
   '{"dead-letter-exchange":"lab.qq.dlx","dead-letter-routing-key":"dead.order"}' \
   --apply-to queues
 ```
 
-Đây là **chính sách dead-letter thông thường**, **chưa bật at-least-once dead-letter strategy**. Exchange `lab.qq.dlx` và queue đích/binding `dead.order` phải tồn tại trước khi dựa vào DLX. Không tạo policy quá rộng bằng regex `.*` trên vhost có nhiều ứng dụng.
+This is a **standard dead-letter policy**, **not yet enabling the at-least-once dead-letter strategy**. The `lab.qq.dlx` exchange and destination queue/binding `dead.order` must exist before relying on DLX. Avoid overly broad `.*` regex policies on vhosts shared by multiple applications.
 
-Ví dụ Spring topology bổ sung:
+Additional Spring topology example:
 
 ```java
 DirectExchange dlx =
@@ -1211,81 +1211,81 @@ Binding parkingBinding =
         BindingBuilder.bind(parking).to(dlx).with("dead.order");
 ```
 
-Đây là **fragment**; khi dùng, khai báo các beans/declarables cùng topology đã có và import `Binding`, `BindingBuilder`, `DirectExchange`, `Queue`, `QueueBuilder`. **Không cấu hình TTL tự động chuyển parking quay lại work** nếu chưa có retry limits/ownership.
+This is a **snippet**; when using it, declare the beans/declarables alongside your existing topology and import `Binding`, `BindingBuilder`, `DirectExchange`, `Queue`, and `QueueBuilder`. **Do not configure TTL to automatically loop parking back into work** without retry limits and ownership.
 
-### 13.3. Quorum dead-lettering mặc định vẫn at-most-once
+### 13.3. Default Quorum Dead-Lettering Is Still At-Most-Once
 
-Một điểm dễ nhầm:
+A common misconception:
 
-> Quorum source queue đã được Raft replication **không có nghĩa** publish nội bộ qua DLX tới DLQ đã được confirmed ở target.
+> A Raft-replicated quorum source queue **does not mean** internal publishing through a DLX to a DLQ is confirmed at the target.
 
-Default dead-letter strategy của quorum queue là **`at-most-once`**. Nếu DLX missing, binding sai hoặc target unavailable, message dead-letter có thể bị mất trên chặng chuyển. Quorum không tự biến DLX thành một transaction phân tán.
+A quorum queue's default dead-letter strategy is **`at-most-once`**. If the DLX is missing, the binding is wrong, or the target is unavailable, a dead-lettered message can be lost in transit. Quorum does not automatically turn DLX into a distributed transaction.
 
-### 13.4. Opt-in quorum at-least-once DLX (mở rộng)
+### 13.4. Opt-In Quorum At-Least-Once DLX (Advanced)
 
-Khi yêu cầu giữ dead letters an toàn hơn, RabbitMQ hỗ trợ một chiến lược **chỉ dành cho source quorum queue**, với những prerequisites (đối chiếu broker version):
+When dead letters must be retained more safely, RabbitMQ supports a strategy **specifically for quorum source queues**, with prerequisites (check your broker version):
 
-- Source queue type là `quorum`.
+- Source queue type is `quorum`.
 - `dead-letter-strategy=at-least-once`.
-- `overflow=reject-publish`, không phải `drop-head`.
-- Có `dead-letter-exchange`, route target phù hợp.
-- `stream_queue` feature flag có sẵn nếu phiên bản yêu cầu.
-- Đảm bảo capacity vì source **giữ pending dead letters** cho tới khi các target queues xác nhận.
+- `overflow=reject-publish`, not `drop-head`.
+- Valid `dead-letter-exchange` and target routing exist.
+- The `stream_queue` feature flag is enabled if required by the version.
+- Sufficient capacity, since the source **holds pending dead letters** until target queues confirm.
 
 ```bash
-# CHỈ TRÊN LAB; policy được thử khi DLX/binding/target đã sẵn sàng.
+# LAB ONLY; test this policy once DLX/binding/target are ready.
 rabbitmqctl set_policy -p rabbitmq_lab lab-qq-safe-dlx \
   '^lab[.]qq[.]orders$' \
   '{"dead-letter-exchange":"lab.qq.dlx","dead-letter-routing-key":"dead.order","dead-letter-strategy":"at-least-once","overflow":"reject-publish","max-length":10000}' \
   --apply-to queues
 ```
 
-**Đây là ví dụ thay thế policy ở trên**, không để hai policies trùng regex cùng priority rồi đoán cái nào thắng. Nếu queue có `x-arguments` hardcode tương ứng, policy có thể **không override**; phải kiểm tra effective config.
+**This replaces the policy above**; do not keep two policies with matching regexes at the same priority and guess which wins. If the queue has hardcoded corresponding `x-arguments`, the policy may **not override** them; verify the effective config.
 
-**Cảnh báo vận hành:** hạ chiến lược từ at-least-once về at-most-once, hoặc đổi overflow sang `drop-head` khi source còn dead letters chưa target-confirmed, có thể làm **xóa những pending dead letters đó**. Không dùng như cách “dọn đầy queue” production.
+**Operational warning:** Downgrading from at-least-once to at-most-once, or changing overflow to `drop-head` while the source still holds unconfirmed dead letters, can **delete those pending dead letters**. Never use this as a shortcut to "clear a full production queue."
 
-### 13.5. Mặc định delivery limit theo phiên bản
+### 13.5. Default Delivery Limit by Version
 
-Ở các phiên bản RabbitMQ hiện đại, quorum queues có **poison-message delivery limit**, trong đó RabbitMQ 4.0 thay đổi default thành **20**. Nếu một message chạm limit:
+In modern RabbitMQ versions, quorum queues have a **poison-message delivery limit**, with RabbitMQ 4.0 changing the default to **20**. When a message hits the limit:
 
-- Nếu DLX/target hợp lệ, có thể dead-letter với reason `delivery_limit`.
-- Nếu không có DLX, message có thể bị loại — không phải queue giữ vô hạn.
-- Chính xác thế nào được tính là failed delivery/requeue phụ thuộc RabbitMQ version và behavior; không lấy một header count làm business retry budget.
+- If a valid DLX/target exists, it can be dead-lettered with reason `delivery_limit`.
+- If no DLX exists, the message may be dropped — the queue does not keep it forever.
+- Exactly what counts as a failed delivery/requeue depends on the RabbitMQ version and behavior; do not treat a single header count as a complete business retry budget.
 
-**Luôn kiểm tra version/policy của cluster**. Đừng viết tài liệu “quorum queue retry vĩnh viễn” vì đó không còn đúng cho cấu hình mặc định từ RabbitMQ 4.0.
+**Always check the cluster's version and policies**. Do not document that "quorum queues retry forever," because that is no longer true under the default configuration from RabbitMQ 4.0 onward.
 
-### 13.6. Một DLQ rỗng có thể là tín hiệu xấu
+### 13.6. An Empty DLQ Can Be a Warning Sign
 
-DLQ rỗng không tự đồng nghĩa không có message lỗi: DLX có thể thiếu exchange/binding, target không nhận, hoặc app ACK lỗi. Monitor cả source queue, dead-letter metrics/errors, destination health và business status.
+An empty DLQ does not automatically mean zero failed messages: the DLX might lack an exchange/binding, the target might be rejecting, or the app might be ACKing errors. Monitor the source queue, dead-letter metrics/errors, destination health, and business status together.
 
-### 13.7. Message transient ở nguồn vẫn cần nghĩ tới đích
+### 13.7. Transient Messages at the Source Still Require Thought for the Destination
 
-Theo RabbitMQ quorum-queue documentation, các message publish vào **quorum source queue** được lưu trên disk theo cơ chế của quorum bất kể original delivery mode là `1` (transient) hay `2` (persistent). Tuy nhiên khi broker **dead-letter** message, **original delivery mode được giữ**.
+According to RabbitMQ quorum-queue documentation, messages published to a **quorum source queue** are persisted to disk by the quorum mechanism regardless of whether the original delivery mode was `1` (transient) or `2` (persistent). However, when the broker **dead-letters** a message, **the original delivery mode is preserved**.
 
 ```text
 Source = quorum queue
 Original deliveryMode = 1 (transient)
 DLX target = classic durable queue
 
-⇒ Raft source persistence KHÔNG tự biến message
-  đã dead-letter sang classic target thành persistent.
+⇒ Raft source persistence DOES NOT make a dead-lettered message
+  persistent in a classic target queue.
 ```
 
-Nếu yêu cầu một message ở classic DLQ sống qua restart, target phải durable và original message cần persistent delivery mode; đồng thời đánh giá **an toàn chặng dead-letter** riêng, vì source quorum **mặc định at-most-once DLX transfer**. Durable target không khắc phục được dead-letter publish chưa tới đích.
+If a message in a classic DLQ must survive a restart, the target must be durable and the original message must use persistent delivery mode; also evaluate **dead-letter hop safety** separately, because a quorum source defaults to **at-most-once DLX transfer**. A durable target cannot recover a dead-letter publish that never arrived.
 
-## 14. Member management: tăng node cluster không tự tăng replicas
+## 14. Member Management: Adding a Cluster Node Does Not Automatically Add Replicas
 
-Quorum queue có **tập members được quản lý riêng**. Khi thêm RabbitMQ node D vào một cluster đã có A,B,C, queue `billing.jobs` không tự biến từ ba thành bốn members chỉ vì node D đã join cluster.
+A quorum queue has a **separately managed set of members**. When adding RabbitMQ node D to an existing cluster of A, B, C, the `billing.jobs` queue does not automatically grow from three to four members simply because node D joined the cluster.
 
-### 14.1. Ba thao tác khác nhau
+### 14.1. Three Distinct Operations
 
-| Thao tác | Thay đổi gì? | Không thay đổi gì? |
+| Operation | What Changes? | What Does Not Change? |
 |---|---|---|
-| Thêm RabbitMQ node vào cluster | Cluster có thêm broker node | Không mặc nhiên thêm member vào mọi existing quorum queues |
-| Thêm **queue member** | Membership/replication set của queue đổi | Không tự thay business consumer semantics |
-| **Rebalance leader** | Phân bổ queue leaders sang những members khác | **Không** đổi số lượng/vị trí các queue replicas |
+| Add a RabbitMQ node to the cluster | Cluster gains a broker node | Does not automatically add a member to all existing quorum queues |
+| Add a **queue member** | Queue's membership/replication set changes | Does not automatically change business consumer semantics |
+| **Rebalance leader** | Redistributes queue leaders across existing members | **Does not** change the count or placement of queue replicas |
 
-### 14.2. Kiểm tra trước khi quản trị
+### 14.2. Check Before Managing
 
 ```bash
 rabbitmq-diagnostics cluster_status
@@ -1293,35 +1293,35 @@ rabbitmq-diagnostics cluster_status
 rabbitmq-queues quorum_status -p rabbitmq_lab lab.qq.orders
 ```
 
-Kiểm tra:
+Check:
 
-- Node nào đang online/offline?
-- Leader hiện tại nằm ở đâu?
-- Members của queue là những node nào?
-- Queue có còn majority không?
-- Node muốn remove có đang chứa member quan trọng của nhiều queues không?
-- Disk pressure/catch-up lag có nguy cơ gây mất majority khi maintenance không?
+- Which nodes are online/offline?
+- Where is the current leader located?
+- Which nodes hold the queue's members?
+- Does the queue still have a majority?
+- Does the node to be removed host critical members for many queues?
+- Could disk pressure or catch-up lag risk losing majority during maintenance?
 
-### 14.3. Các lệnh member management
+### 14.3. Member Management Commands
 
-**Đây là lệnh tham khảo, không tự chạy trên production nếu chưa có change plan**:
+**These are reference commands; do not run them in production without a change plan**:
 
 ```bash
-# Đọc trước và chọn vhost/queue/node chính xác.
+# Read first and verify exact vhost/queue/node names.
 rabbitmq-queues add_member -p rabbitmq_lab lab.qq.orders rabbit@rmq-d
 
-# Khi thật sự cần loại member cũ (đã xác minh majority còn đủ).
+# Only when removing an old member is genuinely needed (after verifying majority).
 rabbitmq-queues delete_member -p rabbitmq_lab lab.qq.orders rabbit@rmq-a
 
-# Rebalance queue LEADERS (không làm tăng/di chuyển replicas).
+# Rebalance queue LEADERS (does not increase or move replicas).
 rabbitmq-queues rebalance quorum
 ```
 
-**Điều kiện:** membership changes là các Raft state changes, cần còn quorum hoạt động. Khi thay một node cũ, an toàn hơn là **chuẩn bị node mới, thêm member/catch-up, rồi mới decommission node cũ**, theo đúng quy trình/version hỗ trợ.
+**Condition:** Membership changes are Raft state changes and require an active quorum. When replacing an old node, it is safer to **prepare the new node, add the member and wait for catch-up, and only then decommission the old node**, following the procedure supported by your version.
 
-### 14.4. Không nhầm tăng group size với tăng fault tolerance ngay lập tức
+### 14.4. Do Not Confuse Increasing Group Size with Immediate Fault Tolerance Gain
 
-Nếu đang có group A,B,C và thêm D, nhóm thành bốn members có majority **3**, vẫn chỉ chịu được một member lỗi. Thêm E để thành **5 members** nâng khả năng chịu lỗi đa số lên **2**, nhưng chỉ sau khi membership change/catch-up hoàn tất và topology thực tế được xác minh.
+If you have group A,B,C and add D, the four-member group has a majority of **3**, still tolerating only one member failure. Adding E to reach **5 members** raises majority fault tolerance to **2**, but only after the membership change and catch-up complete and actual topology is verified.
 
 ```text
 3 members: quorum=2, tolerated=1
@@ -1329,66 +1329,66 @@ Nếu đang có group A,B,C và thêm D, nhóm thành bốn members có majority
 5 members: quorum=3, tolerated=2
 ```
 
-Không tăng thành viên bừa bãi: mỗi member thêm tăng chi phí replication, storage, recovery và operational complexity.
+Do not add members indiscriminately: each extra member increases replication, storage, recovery cost, and operational complexity.
 
-### 14.5. Leader locator và leader balance
+### 14.5. Leader Locator and Leader Balance
 
-Leader có thể trở thành điểm nóng khi quá nhiều queues cùng đặt leader trên một node. RabbitMQ có `queue-leader-locator` policy/config để điều chỉnh nơi chọn initial leader và có công cụ rebalance.
+A node can become a hotspot when too many queues place their leader on that same node. RabbitMQ provides the `queue-leader-locator` policy/config to guide initial leader selection and a rebalance tool.
 
-Chú ý:
+Note:
 
-- **Leader placement** không phải **membership placement**.
-- Cân bằng leader không đảm bảo các members được phân tán đúng availability zones.
-- Một RabbitMQ node có thể là leader của queue A, follower của queue B, và không chứa member queue C.
-- Rebalance có thể gây biến động/gián đoạn ngắn, cần đo trên staging và theo change window.
+- **Leader placement** is not **membership placement**.
+- Balancing leaders does not ensure members are spread across availability zones.
+- A RabbitMQ node can be the leader for queue A, a follower for queue B, and not a member of queue C.
+- Rebalancing can cause brief fluctuations/interruptions; measure on staging and run inside a change window.
 
 ### 14.6. Continuous Membership Reconciliation (CMR)
 
-RabbitMQ có hỗ trợ **continuous membership reconciliation** ở những phiên bản/cấu hình tương ứng để các quorum queues có thể điều chỉnh membership tới group size đích.
+RabbitMQ supports **continuous membership reconciliation** in corresponding versions/configurations so quorum queues can adjust membership toward a target group size.
 
-Nhưng **không dựa vào CMR như một bản vá tức thời cho mọi lỗi node**:
+However, **do not rely on CMR as an instant patch for every node failure**:
 
-- Không phải mọi tình huống một node tạm down đều tự kích hoạt thay member.
-- Thêm/removal members còn phụ thuộc quorum và cluster membership.
-- Có các trường hợp operator vẫn phải can thiệp.
-- Phải kiểm tra cấu hình/behavior theo version và đo actual membership thay vì suy từ target group size.
+- Not every temporary node outage immediately triggers member replacement.
+- Adding/removing members still depends on quorum and cluster membership.
+- Operator intervention is still required in various scenarios.
+- You must verify version-specific config/behavior and measure actual membership rather than assuming from target group size.
 
-### 14.7. Kế hoạch maintenance ba member không phá quorum
+### 14.7. Three-Member Maintenance Plan Without Breaking Quorum
 
-Với queue members A,B,C:
+For queue members A, B, C:
 
-1. Xác minh cả ba healthy/majority đủ.
-2. Stop **một node** theo kế hoạch.
-3. Quan sát 2/3 còn và producer confirms hoạt động lại sau failover.
-4. Restart node đó và **đợi catch-up/healthy**.
-5. Chỉ sau đó mới bắt đầu maintenance node tiếp theo.
+1. Verify all three are healthy and majority is intact.
+2. Stop **one node** according to plan.
+3. Observe 2/3 remaining and producer confirms resuming after failover.
+4. Restart that node and **wait for catch-up/healthy status**.
+5. Only then begin maintenance on the next node.
 
-**Không** đồng thời restart A,B chỉ vì “cluster có ba nodes nên chắc vẫn sống”. Khi còn C 1/3, quorum queue có thể không phục vụ.
+**Do not** restart A and B simultaneously thinking "the cluster has three nodes so it will probably survive." With only C (1/3) left, the quorum queue may become unavailable.
 
-### 14.8. Đổi availability zone hoặc cluster topology
+### 14.8. Changing Availability Zones or Cluster Topology
 
-Ở các phiên bản có placement theo zones, operator có thể dùng node tags/placement policy để hạn chế **cùng một fault domain**. Nhưng việc thiết lập rule mới **không mặc nhiên di chuyển tất cả existing queue members**. Cần member management/migration cụ thể và kiểm chứng trong output.
+In versions supporting zone-based placement, operators can use node tags/placement policies to avoid **sharing a single fault domain**. However, setting a new rule **does not automatically move all existing queue members**. Explicit member management/migration and output verification are still required.
 
-## 15. Giám sát quorum health và dữ liệu đã confirm
+## 15. Monitoring Quorum Health and Confirmed Data
 
-### 15.1. Theo dõi hai lớp: broker + business
+### 15.1. Monitor Two Layers: Broker + Business
 
-Một dashboard HA đúng cần:
+A proper HA dashboard needs:
 
-| Tín hiệu | Điều nó cho biết | Tránh suy diễn |
+| Signal | What It Indicates | Inference to Avoid |
 |---|---|---|
-| Cluster node online/offline | Quá trình broker còn chạy | Không chứng minh mọi quorum queues có majority |
-| Quorum queue members online | Queue còn bao nhiêu replicas phục vụ | Không chỉ nhìn tổng số cluster nodes |
-| Queue leader status/elections | Có leader / vừa failover | Leader thay không tự có nghĩa mất confirmed data |
-| Publisher confirm latency | Chi phí commit/quorum, network/disk | Không phản ánh Billing đã xử lý |
-| Publisher NACK/timeout/returns | Publish có lỗi hoặc outcome chưa rõ | Timeout ≠ message chắc chắn mất |
-| Ready/unacked/consumers | Backlog/delivery đang in-flight | Ready=0 ≠ saga hoàn tất |
-| Consumer redeliveries | ACK/connection/failure loop | Redelivery không đồng nghĩa broker tạo thêm business event |
-| Quorum delivery-limit events | Poison messages/quá nhiều unsuccessful deliveries | Cần kiểm tra DLX/parking target |
-| Disk/memory alarms, Raft log size | Capacity, write pressure, catch-up | Restart không sửa dữ liệu đầy đĩa |
-| Business processed IDs/DB commit | Outcome nghiệp vụ thực tế | Phải có idempotency/trace |
+| Cluster node online/offline | Broker process is running | Does not prove every quorum queue has a majority |
+| Quorum queue members online | How many replicas remain serving the queue | Do not look only at total cluster node count |
+| Queue leader status/elections | Whether a leader exists / recently failed over | Leader change does not automatically mean confirmed data was lost |
+| Publisher confirm latency | Commit/quorum cost, network/disk health | Does not reflect whether Billing has processed it |
+| Publisher NACK/timeout/returns | Publish error or unknown outcome | Timeout ≠ message definitely lost |
+| Ready/unacked/consumers | Backlog/in-flight deliveries | Ready=0 ≠ saga completed |
+| Consumer redeliveries | ACK/connection/failure loop | Redelivery does not mean broker invented extra business events |
+| Quorum delivery-limit events | Poison messages/excess failed deliveries | Need to check DLX/parking target |
+| Disk/memory alarms, Raft log size | Capacity, write pressure, catch-up | Restarting does not fix a full disk |
+| Business processed IDs/DB commit | Actual business outcome | Requires idempotency/tracing |
 
-### 15.2. CLI hữu ích trong lab
+### 15.2. Useful CLI Commands in the Lab
 
 ```bash
 rabbitmqctl list_queues -p rabbitmq_lab \
@@ -1399,33 +1399,33 @@ rabbitmq-queues quorum_status -p rabbitmq_lab lab.qq.orders
 rabbitmq-diagnostics cluster_status
 ```
 
-Đối với giám sát theo thời gian, ưu tiên RabbitMQ Management API/Prometheus metrics và dashboard dựa theo actual RabbitMQ version. **Tên metrics cụ thể thay đổi theo plugin/version**; không coi ví dụ đề xuất như một metric mặc định luôn có sẵn.
+For time-series monitoring, prefer the RabbitMQ Management API/Prometheus metrics and dashboards tailored to your actual RabbitMQ version. **Exact metric names vary by plugin/version**; do not assume suggested example names are always present by default.
 
-### 15.3. Alert nên gắn với rủi ro
+### 15.3. Alerts Should Tie Directly to Risk
 
-| Alert | Lý do |
+| Alert | Reason |
 |---|---|
-| Quorum queue **không còn majority** | Có thể không nhận/giao message, SLO gián đoạn |
-| Queue chỉ còn đúng majority và một node nữa sắp maintenance | Không đủ biên an toàn cho lỗi tiếp theo |
-| Leader elections tăng liên tục | Network/disk/node instability, risk confirm timeouts |
-| Publisher confirms tăng latency/NACK/UNKNOWN | Đường gửi không còn đáp ứng yêu cầu an toàn |
-| Ready backlog/oldest message age tăng | Consumer/DB chậm hoặc không hoạt động |
-| Redeliveries/delivery-limit tăng | Poison loops, consumer crash/ACK issues |
-| Source/DLQ storage gần full | Có nguy cơ publish bị từ chối hoặc message mất do policy |
-| Business event “confirmed by broker” nhưng quá deadline chưa applied | Outbox/consumer/DB đang kẹt, cần end-to-end reconcile |
+| Quorum queue **lost majority** | May be unable to accept/deliver messages, SLO breached |
+| Queue at bare majority with another node scheduled for maintenance | Zero safety margin left for another failure |
+| Rising leader elections | Network/disk/node instability, risk of confirm timeouts |
+| Rising publisher confirm latency/NACK/UNKNOWN | Publish path no longer meets safety requirements |
+| Growing Ready backlog / oldest message age | Consumer/DB slow or down |
+| Rising redeliveries/delivery-limit hits | Poison loops, consumer crash/ACK issues |
+| Source/DLQ storage nearing full | Risk of rejected publishes or policy-driven message drops |
+| Business event "confirmed by broker" past deadline without being applied | Outbox/consumer/DB stuck, end-to-end reconciliation needed |
 
-Không nên dùng alert duy nhất “queue có message > 1000”: một order quan trọng stuck cũng có thể vi phạm SLO.
+Do not rely on a single alert like "queue has > 1000 messages": a single stuck high-value order can still violate an SLO.
 
-### 15.4. Khi incident xảy ra, tìm đúng queue
+### 15.4. Finding the Right Queue During an Incident
 
-Ví dụ báo lỗi “Billing không phát hành hóa đơn cho order-9001”. Điều tra:
+For example, an error report says "Billing did not issue an invoice for order-9001." Investigate:
 
 ```text
 1. Order outbox:
    eventId, sent/unknown, publisher confirm/return?
 
 2. Routing:
-   exchange đúng, binding billing.jobs còn khớp?
+   correct exchange, billing.jobs binding still matches?
 
 3. Quorum:
    billing.jobs members A,B,C? leader? majority online?
@@ -1440,146 +1440,146 @@ Ví dụ báo lỗi “Billing không phát hành hóa đơn cho order-9001”. 
    rejected/expired/delivery_limit, DLX target route?
 
 7. Reconcile:
-   Business outcome và owner khôi phục, không chỉ broker status.
+   Business outcome and recovery owner, not just broker status.
 ```
 
-### 15.5. Những gì không nên làm trong incident
+### 15.5. What Not to Do During an Incident
 
-- Không `purge` queue quan trọng khi chưa phân loại message.
-- Không xóa/redeclare quorum queue để “reset Raft” nếu còn dữ liệu.
-- Không ép minority tiếp tục nhận writes bằng thủ thuật không được hỗ trợ.
-- Không tắt publisher confirms để “tăng tốc” khi disk/replication chậm.
-- Không giảm dead-letter strategy về at-most-once khi còn pending critical dead letters mà không đánh giá mất dữ liệu.
-- Không chạy đồng thời rolling restart trên nhiều members chỉ vì cluster còn một vài nodes UP.
+- Do not `purge` an important queue without classifying the messages first.
+- Do not delete/redeclare a quorum queue to "reset Raft" if data remains.
+- Do not force a minority to accept writes using unsupported workarounds.
+- Do not disable publisher confirms to "speed things up" when disk/replication is slow.
+- Do not downgrade dead-letter strategy to at-most-once while critical dead letters are pending without evaluating data loss.
+- Do not run rolling restarts simultaneously across multiple members just because a few cluster nodes are UP.
 
-## 16. Chi phí và giới hạn của replication
+## 16. Cost and Limits of Replication
 
-### 16.1. Vì sao quorum có chi phí?
+### 16.1. Why Does Quorum Have Overhead?
 
-Mỗi publish/state change cần quorum log replication, còn members ghi dữ liệu/log và xử lý Raft consensus. Điều này tạo thêm:
+Every publish/state change requires quorum log replication, and members write data/logs and execute Raft consensus. This adds:
 
-- **Disk writes** trên nhiều nodes, snapshot/log compaction/recovery.
-- **Network traffic** giữa leader và followers.
-- **CPU và memory** cho Raft state, channels, queues/consumers.
-- **Latency** cho publisher confirms, chịu ảnh hưởng node chậm/đĩa/mạng.
-- Chi phí operational khi maintain membership, leader distribution, upgrades và incident.
+- **Disk writes** across multiple nodes, snapshots, log compaction, and recovery.
+- **Network traffic** between leader and followers.
+- **CPU and memory** for Raft state, channels, and queues/consumers.
+- **Latency** on publisher confirms, affected by slow nodes/disks/networks.
+- Operational overhead in maintaining membership, leader distribution, upgrades, and incidents.
 
-Vì vậy “quorum queue nhanh hơn classic mọi trường hợp” là khẳng định sai. Quorum **ưu tiên an toàn/HA theo majority**, cần benchmark dưới workload thực.
+Therefore, claiming "quorum queues are faster than classic queues in every case" is false. Quorum **prioritizes majority safety/HA** and must be benchmarked under realistic workloads.
 
-### 16.2. Ước lượng storage để hiểu chứ không sizing mù
+### 16.2. Storage Estimation for Intuition, Not Blind Sizing
 
-Giả sử:
+Suppose:
 
 ```text
-Message body trung bình:    4 KiB
-Messages backlog:          100.000
+Average message body:      4 KiB
+Backlog messages:          100,000
 Group size:                3 members
 
 Raw payload:
-  100.000 × 4 KiB ≈ 390,6 MiB / logical queue
+  100,000 × 4 KiB ≈ 390.6 MiB / logical queue
 
-Nếu tính một bản copy mỗi member:
-  ≈ 1.171,9 MiB raw payload across 3 members
+Counting one copy per member:
+  ≈ 1,171.9 MiB raw payload across 3 members
 
-CHƯA tính:
-  Raft log, metadata, index, segments, overhead, free space,
-  disk pressure, snapshots và temporary recovery copies.
+EXCLUDING:
+  Raft log, metadata, indexes, segments, overhead, free space,
+  disk pressure, snapshots, and temporary recovery copies.
 ```
 
-Đây chỉ là **ước lượng cấp thấp cho body**, không phải cam kết disk utilization của RabbitMQ. Khi cần sizing, đo trên cùng version/disk, message size distribution, producer rate, consumer ACK rate và failure-recovery profiles.
+This is only a **low-level payload estimate**, not a RabbitMQ disk-utilization guarantee. For sizing, measure on the same version/disk with realistic message size distributions, producer rates, consumer ACK rates, and failure-recovery profiles.
 
-### 16.3. Backlog dài không miễn phí
+### 16.3. Long Backlogs Are Not Free
 
-Một quorum queue chứa nhiều triệu messages có thể tiêu thụ đáng kể disk và ảnh hưởng recovery/latency. Khi cần **fanout + repeatable reading + long retention**, RabbitMQ Stream thường đáng đánh giá hơn. Quorum phù hợp **work items được xử lý và ACK**, không phải data lake lâu dài.
+A quorum queue holding many millions of messages can consume substantial disk and hurt recovery/latency. When you need **fan-out + repeatable reading + long retention**, RabbitMQ Stream is usually worth evaluating instead. Quorum suits **work items that are processed and ACKed**, not long-term data lakes.
 
-### 16.4. Nhân bản không thay cho giới hạn tải
+### 16.4. Replication Does Not Replace Load Limiting
 
-Nếu producer gửi 5000 msg/s nhưng consumer xử lý 3000 msg/s:
+If producers send 5,000 msg/s while consumers process 3,000 msg/s:
 
 \[
-\Delta backlog \approx 5000-3000 = 2000\ \text{msg/s}
+\Delta \text{backlog} \approx 5000-3000 = 2000\ \text{msg/s}
 \]
 
-Khi backlog tăng, cả ba replicas đều phải giữ thêm trạng thái. Cần:
+As the backlog grows, all three replicas must store the growing state. You need:
 
-- Backpressure/limit publish in-flight.
-- Consumer prefetch/concurrency đúng DB capacity.
-- Queue max-length/max-length-bytes, overflow policy rõ hậu quả.
-- Cảnh báo oldest message age và disk alarm.
-- Retry backoff; không cho poison messages quấy nhiễu consumer.
+- Backpressure/limits on in-flight publishes.
+- Consumer prefetch/concurrency matched to DB capacity.
+- Queue max-length/max-length-bytes with an overflow policy whose consequences are clear.
+- Alerts on oldest message age and disk alarms.
+- Retry backoff; prevent poison messages from disrupting consumers.
 
-**Không coi queue length limit là cơ chế “tự an toàn”**: `drop-head` có thể làm mất message cũ và `reject-publish` có thể từ chối message mới; producer phải xử lý NACK/timeout và outbox.
+**Do not treat a queue length limit as an automatic "safety mechanism"**: `drop-head` can drop old messages and `reject-publish` can reject new ones; producers must handle NACKs/timeouts and outbox recovery.
 
-### 16.5. 3, 5 hay 7 members?
+### 16.5. 3, 5, or 7 Members?
 
-Thông thường:
+Typically:
 
-- **3 members:** mức khởi điểm hợp lý để chịu một member lỗi.
-- **5 members:** cân nhắc khi business cần chịu hai thành viên lỗi và có tài nguyên.
-- **7 members:** chi phí/latency/catch-up lớn, ít khi cần hơn; chỉ chọn sau khi benchmark/failure analysis.
+- **3 members:** sensible baseline to tolerate one member failure.
+- **5 members:** consider when the business must tolerate two member failures and resources allow.
+- **7 members:** high cost/latency/catch-up overhead, rarely needed; choose only after benchmarking and failure analysis.
 
-RabbitMQ docs cảnh báo throughput có thể giảm khi số thành viên vượt một mức vì consensus/replication cost. Không mặc định “càng nhiều replicas càng nhanh hoặc an toàn tuyệt đối”.
+RabbitMQ docs warn that throughput can degrade beyond a certain member count due to consensus/replication overhead. Never assume "more replicas = faster or absolute safety."
 
-### 16.6. Test durability cần theo RPO/RTO thực tế
+### 16.6. Durability Tests Should Match Actual RPO/RTO
 
-Đo:
+Measure:
 
-1. ACK publish latency P50/P95/P99 khi 3/3 và 2/3 members.
-2. Số publishes có outcome UNKNOWN/NACK trong failover.
-3. Thời gian election và reconnect.
-4. Số message confirmed có thể đối chiếu lại sau sự cố.
-5. Redelivery/duplicate business effects sau reconnect.
-6. Disk/log catch-up sau node quay lại.
+1. P50/P95/P99 publish ACK latency at 3/3 and 2/3 members.
+2. Number of publishes with UNKNOWN/NACK outcomes during failover.
+3. Election and reconnect durations.
+4. Number of confirmed messages reconcilable after the failure.
+5. Redeliveries/duplicate business effects after reconnect.
+6. Disk/log catch-up after the node returns.
 
-RPO mục tiêu “không mất confirmed messages khi chịu một node crash trong group ba members” cần được **thử và định nghĩa failure assumptions**. RTO là thời gian queue/clients **thực sự** tiếp tục phục vụ, không chỉ broker báo leader UP.
+An RPO target of "zero loss of confirmed messages during one node crash in a three-member group" must be **tested with explicit failure assumptions**. RTO is the time until the queue and clients **actually** resume serving, not just when the broker reports the leader is UP.
 
-## 17. Bảo mật và chống thao tác phá dữ liệu
+## 17. Security and Protection Against Data-Destroying Operations
 
-### 17.1. Replication không bảo vệ trước thao tác admin sai
+### 17.1. Replication Does Not Protect Against Erroneous Admin Actions
 
-Nếu một người có quyền `configure`/admin xóa queue `billing.jobs` hoặc thay policy gây drop message, Raft sẽ không tự giữ một bản “ngoài lệnh delete” để rollback. Replication bảo vệ trước **lỗi node trong các giả định quorum**, không thay cho:
+If someone with `configure`/admin permissions deletes `billing.jobs` or applies a policy that drops messages, Raft will not keep an "outside delete" copy to roll back to. Replication protects against **node failures within quorum assumptions**, not against:
 
-- Role-based access control cho configure/write/read.
-- Approval/change log khi xóa/đổi queue.
-- Retention/backup và tập dượt restore.
-- Audit cho DLQ replay/compensation.
-- Quy trình incident và phân quyền hai người với dữ liệu quan trọng.
+- Role-based access control for configure/write/read.
+- Approvals/change logs when deleting or altering queues.
+- Retention/backups and practiced restore drills.
+- Auditing for DLQ replay/compensation.
+- Incident procedures and two-person authorization for critical data.
 
-### 17.2. Quyền ứng dụng
+### 17.2. Application Permissions
 
-Đề xuất:
+Recommended:
 
-| Thành phần | Quyền tối thiểu |
+| Component | Least-Privilege Permissions |
 |---|---|
-| Order publisher | Write đúng exchange; không cần admin cluster |
-| Billing consumer | Read đúng queue + write result exchange nếu cần |
-| Topology/IaC deployer | Configure queues/exchanges/bindings trong phạm vi |
-| SRE/cluster operator | Quản lý membership/policies theo change control |
-| DLQ reviewer | Read/audit theo business need, không tự purge mọi queue |
+| Order publisher | Write to the specific exchange; no cluster admin needed |
+| Billing consumer | Read from the specific queue + write to result exchange if needed |
+| Topology/IaC deployer | Configure queues/exchanges/bindings within scoped vhost/pattern |
+| SRE/cluster operator | Manage membership/policies under change control |
+| DLQ reviewer | Read/audit per business need; cannot arbitrarily purge any queue |
 
-### 17.3. Cluster security
+### 17.3. Cluster Security
 
-- TLS/client authentication khi đi qua mạng không tin cậy.
-- Bảo vệ inter-node traffic/Erlang cookie và quyền host/container.
-- Tách vhosts/staging/production.
-- Không publish credentials hoặc customer PII thẳng vào headers/logs.
-- Tránh data exfiltration từ DLQ, raw message dump và management UI.
+- TLS/client authentication over untrusted networks.
+- Protect inter-node traffic/Erlang cookies and host/container permissions.
+- Isolate vhosts and staging/production environments.
+- Never publish credentials or customer PII directly in headers/logs.
+- Prevent data exfiltration via DLQ dumps, raw message exports, and Management UI access.
 
-**Bảo mật và replication giải quyết các lớp rủi ro khác nhau**. Một cluster ba replicas vẫn có thể mất dữ liệu do quyền admin sai hoặc mã ứng dụng ACK nhầm.
+**Security and replication address different risk layers**. A three-replica cluster can still lose data due to excessive admin privileges or buggy application code that ACKs erroneously.
 
-## 18. Migrate từ classic queue sang quorum queue như thế nào?
+## 18. How to Migrate from a Classic Queue to a Quorum Queue
 
-### 18.1. Queue type không phải runtime policy
+### 18.1. Queue Type Is Not a Runtime Policy
 
-Nếu đang có:
+If you currently have:
 
 ```text
 Queue: billing.jobs
 Type: classic
-Backlog: 50.000 persistent messages
+Backlog: 50,000 persistent messages
 ```
 
-thì thay Java/Spring:
+then changing Java/Spring to:
 
 ```java
 channel.queueDeclare(
@@ -1589,24 +1589,24 @@ channel.queueDeclare(
 );
 ```
 
-**không** chuyển queue cũ sang quorum tại chỗ. RabbitMQ có thể từ chối với `PRECONDITION_FAILED` vì queue properties không tương đương. Xóa queue cũ rồi khai báo mới **là xóa backlog**, không phải migration.
+**does not** convert the old queue to quorum in place. RabbitMQ may reject it with `PRECONDITION_FAILED` because queue properties are not equivalent. Deleting the old queue and redeclaring a new one **deletes the backlog** — it is not migration.
 
-### 18.2. Kế hoạch migration có đối soát
+### 18.2. Reconciled Migration Plan
 
-Giả sử chuyển `billing.jobs` (classic) sang `billing.jobs.v2` (quorum):
+Suppose migrating `billing.jobs` (classic) to `billing.jobs.v2` (quorum):
 
-1. Lưu danh sách exchanges/bindings, consumer groups, queue arguments, queue depth và policy của nguồn.
-2. Tạo queue quorum **tên mới**, xác minh membership 3/3 và publisher/consumer config tương thích.
-3. Khai báo DLX/parking cho queue mới, xác minh overflow/delivery-limit/retention theo version.
-4. Thiết kế cách chuyển routing: canary publisher, một sự kiện thử, rồi chuyển traffic mới sang v2 có kiểm soát.
-5. Drain hoặc backfill backlog cũ theo cơ chế **confirmed republish + ACK source sau confirm**, tránh dual-write mất dữ liệu.
-6. Giữ nguyên `eventId` và bật idempotency trong Billing DB; giai đoạn chuyển có thể nhận trùng.
-7. Đối soát số lượng/IDs/DB outcomes trên cả hai queues, DLQ và outbox.
-8. Chỉ decommission classic queue khi backlog đã xử lý, không còn unacked và owner phê duyệt.
+1. Record existing exchanges/bindings, consumer groups, queue arguments, queue depth, and source policies.
+2. Create the **newly named** quorum queue, verify 3/3 membership, and confirm compatible publisher/consumer configs.
+3. Declare DLX/parking for the new queue and verify overflow/delivery-limit/retention for the broker version.
+4. Plan the routing cutover: canary publisher, single test event, then controlled shift of new traffic to v2.
+5. Drain or backfill the old backlog using **confirmed republish + ACK source after confirm**, avoiding dual-write data loss.
+6. Keep `eventId` unchanged and ensure idempotency in the Billing DB; duplicates may occur during cutover.
+7. Reconcile counts/IDs/DB outcomes across both queues, DLQ, and outbox.
+8. Decommission the classic queue only after the backlog is cleared, zero unacked remain, and the owner approves.
 
-**Không** đặt target quorum như một “điểm đến di chuyển message nguyên tử” khi làm client republish. Nếu client publish thành công rồi crash trước ACK source classic, message có thể tồn tại cả hai nơi — cần consumer idempotency.
+**Do not** treat the target quorum queue as an "atomic message move destination" during client republishing. If the client publishes successfully and crashes before ACKing the classic source, the message can exist in both places — requiring consumer idempotency.
 
-### 18.3. So sánh hai kiến trúc trong giai đoạn chuyển
+### 18.3. Comparing the Two Architectures During Cutover
 
 ```mermaid
 flowchart TD
@@ -1619,139 +1619,139 @@ flowchart TD
     NEW --> DB
 ```
 
-**Không** tự bật đồng thời old/new bindings mà không kiểm soát duplicate và business ordering. Khi exchange route một event tới hai queues, **hai consumers đều có thể xử lý cùng business event**, dẫn đến side effects trùng nếu DB không bảo vệ.
+**Do not** enable both old and new bindings simultaneously without controlling duplicates and business ordering. When an exchange routes one event to two queues, **both consumers can process the same business event**, causing duplicate side effects unless the DB guards against it.
 
-### 18.4. Migrate mirrored classic queues cũ
+### 18.4. Migrating Legacy Mirrored Classic Queues
 
-Nếu hệ cũ chạy RabbitMQ 3.x với classic mirrored queues, kiến trúc đó **không còn là cơ chế replication của classic queues trong RabbitMQ 4.x**. Lộ trình nâng cấp cần dựa vào tài liệu migration chính thức theo version (ví dụ blue–green migration) và kiểm tra feature compatibility.
+If a legacy system runs RabbitMQ 3.x with classic mirrored queues, that architecture **is no longer a classic queue replication mechanism in RabbitMQ 4.x**. Upgrade paths must follow official version-specific migration guides (such as blue–green migration) and verify feature compatibility.
 
-Không dùng snippets cấu hình `ha-mode` cũ như thể chúng tạo quorum members trên phiên bản mới.
+Do not use legacy `ha-mode` snippets as if they created quorum members in newer versions.
 
-### 18.5. Mức an toàn còn phụ thuộc publisher/consumer
+### 18.5. Safety Still Depends on Publisher and Consumer
 
-Chỉ thay queue type classic→quorum mà vẫn:
-
-```text
-Publisher: basic.publish rồi lập tức xóa outbox row
-Consumer: auto-ACK trước khi DB commit
-Business: không có unique event ID
-```
-
-thì **không** đạt end-to-end data safety. Cần sửa application semantics cùng migration.
-
-## 19. Troubleshooting: tại sao quorum không an toàn như kỳ vọng?
-
-| Triệu chứng | Nguyên nhân khả dĩ | Việc cần kiểm tra |
-|---|---|---|
-| Queue type hiện là classic | Không khai báo `x-queue-type=quorum` hoặc DQT khác kỳ vọng | Management UI, `list_queues name type` |
-| Queue type là quorum nhưng chỉ có 1 member | Cluster có quá ít nodes lúc declare hoặc group size đặt nhỏ | `quorum_status`, initial group size, member management |
-| Cluster có 5 nodes nhưng queue mất quorum khi 2 nodes down | Members tập trung ở các nodes bị lỗi; queue chỉ có 3 members | Membership riêng của queue, không lấy cluster size |
-| Publish `basicPublish` không exception nhưng message mất | Không dùng publisher confirms/mandatory | `confirmSelect`, returns, outbox |
-| Publisher confirm timeout | Leader election, network/disk chậm, partition | Ghi UNKNOWN, không coi chắc chắn failed |
-| Producer ACK nhưng Billing không có invoice | Consumer chưa chạy, DB lỗi, binding đúng nhưng chưa applied | Routing, ready/unacked, Billing processed IDs |
-| `PRECONDITION_FAILED` khi declare queue | Queue đã có khác type/arguments | Không delete; migration hoặc thống nhất declarations |
-| Producer NACK/blocked sau node loss | Mất quorum/disk alarm/queue limits | Quorum health, disk/memory, rejected publishes |
-| Consumer redeliver sau restart | Delivery chưa ACK/ACK mất | DB idempotency, manual ACK after commit |
-| Cùng order nhận hai bản với `redelivered=false` | Producer retry publish tạo two physical copies | `eventId` stable, inbox unique |
-| Queue `messages_ready=0` nhưng app stuck | Delivery unacked hoặc DLQ, DB effect chưa commit | Ready/unacked/DLQ/business state |
-| Poison message bị loại sau nhiều attempts | Delivery limit, DLX missing | Broker version/policies, `x-death` reason |
-| DLQ rỗng dù nhiều rejects | Không DLX/binding hoặc transfer default at-most-once lỗi | Source policy, target route/availability |
-| DLQ giữ message nhưng source đầy | Quorum at-least-once DLX, target không confirm | Pending dead letters, source resource limits |
-| Một member đã restart nhưng không bắt kịp | Disk/network/log catch-up; member health | `quorum_status`/logs, không maintenance node khác vội |
-| Rebalance leader xong nhưng replicas chưa dàn qua zones | Rebalance chỉ đổi leader, không đổi membership | Member placement/migration theo zones |
-| Thêm RabbitMQ node mới mà quorum queue vẫn 3 members | Membership không auto grow theo mặc định | `add_member`/`grow`/CMR config, actual members |
-| Quorum writes chậm | Disk fsync/replication, network RTT, majority health | P95/P99 confirms, disk, network, workload |
-| Queue full và publisher bị từ chối | `reject-publish`/resource alarms | Capacity/consumer throughput, outbox retry |
-| Mất message sau admin purge | Purge xóa work ready theo yêu cầu | Audit/backup/permissions, không phải failure Raft |
-
-### 19.1. Thứ tự chẩn đoán tối thiểu
+Merely changing the queue type from classic→quorum while keeping:
 
 ```text
-1. Xác định đúng vhost và queue thực tế.
-2. Xem type, members, leader và majority.
-3. Đối chiếu publish result: ACK/NACK/timeout/RETURN.
-4. Xem queue ready/unacked và consumer connection.
-5. Kiểm tra consumer ACK timing & DB processed_event.
-6. Xem DLX/parking/delivery-limit/TTL/overflow.
-7. Kiểm tra logs, disk/memory/network, election events.
-8. Đối soát eventId & business state trước khi retry/replay.
+Publisher: basic.publish then immediately delete outbox row
+Consumer: auto-ACK before DB commit
+Business: no unique event ID
 ```
 
-### 19.2. Không giả vờ rằng lag là mất confirmed data
+**will not** achieve end-to-end data safety. Fix application semantics alongside the migration.
 
-Sau node restart, queue có thể cần thời gian khôi phục/synchronize. Trong thời gian đó, một màn hình Management có thể hiển thị queue chưa sẵn sàng hoặc ready count thay đổi. **Đừng vội kết luận đã mất dữ liệu** mà chưa kiểm tra quorum, Raft catch-up, actual publisher receipts và broker logs.
+## 19. Troubleshooting: Why Is Quorum Not as Safe as Expected?
 
-### 19.3. Ngược lại: không giả vờ confirm timeout là ACK
-
-Nếu producer không nhận confirm sau 10 giây, **không thể tự đánh dấu outbox SENT** chỉ vì Management UI cho thấy queue depth tăng. Depth có thể thuộc các messages khác hoặc một bản chưa thể đối chiếu.
-
-Đúng hơn: lưu `UNKNOWN`, giữ eventId, retry/reconcile có policy và receiver idempotent.
-
-## 20. Ma trận kiểm thử quorum replication và data safety
-
-**Đây là kế hoạch kiểm thử**, không phải kết quả đã chạy. Những test chủ động dừng nodes/phân vùng mạng chỉ được phép trên cluster lab cô lập có snapshot/recovery plan.
-
-| ID | Kịch bản | Bằng chứng/kỳ vọng |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| T1 | Khai báo quorum queue trên cluster 3 nodes | Type quorum, 3 distinct members khi có đủ nodes |
-| T2 | Quorum group size 1 trên cluster 3 nodes | Không chịu được 1 member lỗi; không quảng bá HA |
-| T3 | Khai báo queue durable classic | Không tự tạo replicated members |
-| T4 | Quorum 3 members, quorum threshold | 2/3 là majority |
-| T5 | Quorum 5 members, quorum threshold | 3/5 là majority, chịu 2 member faults |
-| T6 | Quorum 4 members, quorum threshold | 3/4, chỉ chịu 1 fault |
-| T7 | Cluster 5 nodes, queue chỉ có 3 members | Node không phải member không tự góp quorum |
-| T8 | Queue ba members, follower C down | A,B đủ majority, có thể tiếp tục xác nhận writes |
-| T9 | Queue ba members, leader A down | B,C elect leader, gián đoạn/reconnect có thể xảy ra |
-| T10 | Queue ba members, A,B down | C thiếu majority; không được coi publish mới safe |
-| T11 | Partition 2–1, producer ở majority side | Có thể có leader/commit sau ổn định |
-| T12 | Partition 2–1, producer chỉ thấy minority | Không có majority; publish có thể timeout/fail |
-| T13 | Partition 2–2 của nhóm 4 | Cả hai phía thiếu majority |
-| T14 | Publish E1 và nhận broker confirm ACK rồi leader down | E1 không mất vì leader lỗi đơn lẻ khi majority/disk an toàn |
-| T15 | Publish E2 nhưng confirm ACK mất trên network | Outcome UNKNOWN, retry có thể duplicate |
-| T16 | Publish tới exchange không route queue nào, mandatory=true | Basic.return dù confirm ACK có thể đến |
-| T17 | Publish route tới Analytics nhưng không Billing | Basic.return có thể không xảy ra; phải kiểm tra binding |
-| T18 | Publish một event tới 2 target queues (quorum+classic) | Confirms không đồng nghĩa chỉ quorum target nhận |
-| T19 | Publisher retry dùng eventId mới cho same order | Có nguy cơ business duplicate; phải giữ event ID |
-| T20 | Publisher outbox crash trước publish | Row PENDING và relay tiếp tục |
-| T21 | Outbox relay crash sau confirm trước SENT | Có thể send duplicate; consumer idempotent |
-| T22 | Consumer DB commit rồi ACK mất | Redelivery; unique event ID ngăn invoice trùng |
-| T23 | Consumer ACK trước DB commit rồi crash | Có thể mất business work; test phải phát hiện lỗi thiết kế |
-| T24 | Consumer autoAck=true, handler lỗi sau delivery | Không có bảo đảm retry phù hợp |
-| T25 | Consumer reject false, DLX chưa cấu hình | Message có thể bị loại, không tự tạo DLQ |
-| T26 | Quorum source default DLX strategy | At-most-once, không tự confirmed chuyển DLQ |
-| T27 | Quorum at-least-once DLX đủ prerequisites, target unavailable | Source giữ pending và có thể bị pressure |
-| T28 | Quorum DLX at-least-once nhưng overflow=drop-head | Không có hiệu lực như mong muốn; fallback at-most-once |
-| T29 | Hạ strategy at-least-once→at-most-once khi còn pending | Có nguy cơ xóa dead letters chưa target-confirmed |
-| T30 | Quorum poison message vượt delivery limit | Dead-letter/drop theo policy/version; không retry mãi |
-| T31 | Thêm node D vào cluster 3 nodes | Queue hiện hữu không tự có 4 members |
-| T32 | Rebalance leaders | Leader distribution có thể đổi, membership không đổi |
-| T33 | Add member rồi stop một node trước catch-up | Chưa thể suy 4-member topology healthy; theo dõi Raft state |
-| T34 | Rolling restart mỗi lần một member, đợi catch-up | Không làm mất quorum trong maintenance theo kế hoạch |
-| T35 | Restart hai members đồng thời ở group 3 | Có thể mất quorum, gián đoạn queue |
-| T36 | Một zone chứa cả 3 members mất | Quorum không chống được common-mode failure |
-| T37 | Three zones, mỗi zone một member, một zone lỗi | 2/3 members còn nếu các zones khác healthy |
-| T38 | Quorum queue rất dài backlog và disk gần đầy | Cần quota/alerts/backpressure, không coi replication vô hạn |
-| T39 | Queue bị purge/delete bởi operator | Replication không phải backup/undelete |
-| T40 | Classic queue redeclare cùng tên với type quorum | Property conflict, phải migration |
-| T41 | Quorum queue declared với arguments khác giữa Java và Spring | Kiểm tra equivalence, thống nhất owner topology |
-| T42 | Có 3 online nodes nhưng queue members ở A,B,C, A,B down | Cluster nodes khác không tự cứu quorum |
-| T43 | Queue ready=0, unacked>0 | Consumer còn pending ACK, business chưa chắc hoàn tất |
-| T44 | Queue ready=0, consumer đã ACK nhưng DB rollback | Mất business effect có thể xảy ra, không phải Raft bug |
-| T45 | Message expired do TTL khi quorum vẫn healthy | Expiration là policy, không phải data loss vì replication |
-| T46 | Quorum publish nhanh nhưng consumer chậm | Backlog/disk tăng trên members |
-| T47 | 5-member quorum chịu hai node crash | Quorum 3/5 còn, xác minh election/confirm |
-| T48 | RabbitMQ node process up nhưng queue không có majority | Queue-level unavailable, không dựa cluster health tổng thể |
-| T49 | Consumer redelivered=false với duplicated business event | Publisher duplicate physical messages, check DB ID |
-| T50 | Message publisher-confirmed, Billing result chưa thấy | Chỉ broker data safety; cần delivery/DB/outcome investigation |
+| Queue type shows as classic | `x-queue-type=quorum` not declared or unexpected DQT | Management UI, `list_queues name type` |
+| Queue type is quorum but has only 1 member | Too few cluster nodes at declaration or small initial group size | `quorum_status`, initial group size, member management |
+| Cluster has 5 nodes, but queue loses quorum when 2 nodes go down | Members concentrated on the failed nodes; queue only has 3 members | Per-queue membership, not cluster size |
+| `basicPublish` throws no exception, yet message is lost | Publisher confirms/`mandatory` not enabled | `confirmSelect`, returns, outbox |
+| Publisher confirm timeout | Leader election, slow network/disk, partition | Record UNKNOWN, do not assume definitively failed |
+| Producer ACK received, but Billing has no invoice | Consumer not running, DB error, routing mismatch or unapplied | Routing, ready/unacked, Billing processed IDs |
+| `PRECONDITION_FAILED` when declaring queue | Existing queue has different type/arguments | Do not delete; migrate or unify declarations |
+| Producer NACK/blocked after node loss | Lost quorum/disk alarm/queue limits | Quorum health, disk/memory, rejected publishes |
+| Consumer redelivers after restart | Delivery not ACKed / ACK lost | DB idempotency, manual ACK after commit |
+| Same order received twice with `redelivered=false` | Producer retried publish creating two physical copies | Stable `eventId`, unique inbox |
+| Queue `messages_ready=0` while app is stuck | Delivery unacked or in DLQ, DB effect uncommitted | Ready/unacked/DLQ/business state |
+| Poison message dropped after several attempts | Delivery limit, missing DLX | Broker version/policies, `x-death` reason |
+| DLQ empty despite many rejects | Missing DLX/binding or default at-most-once transfer failed | Source policy, target route/availability |
+| DLQ holds messages while source fills up | Quorum at-least-once DLX, target not confirming | Pending dead letters, source resource limits |
+| Restarted member fails to catch up | Disk/network/log catch-up; member health | `quorum_status`/logs, avoid maintenance on other nodes |
+| Leader rebalance finished, but replicas still not spread across zones | Rebalance only moves leaders, not membership | Zone-based member placement/migration |
+| Added new RabbitMQ node, quorum queue still has 3 members | Membership does not auto-grow by default | `add_member`/`grow`/CMR config, actual members |
+| Slow quorum writes | Disk fsync/replication, network RTT, majority health | P95/P99 confirms, disk, network, workload |
+| Queue full and publishers rejected | `reject-publish`/resource alarms | Capacity/consumer throughput, outbox retry |
+| Message lost after admin purge | Purge intentionally clears ready work | Audit/backup/permissions, not a Raft failure |
 
-### 20.1. Bốn invariants cần chứng minh
+### 19.1. Minimum Diagnostic Order
 
-1. **Data safety trong failure model:** messages đã publisher-confirmed trước khi một thành viên lỗi vẫn có thể được đọc/đối chiếu khi majority còn.
-2. **Không split-brain writes:** minority không thể độc lập commit lịch sử mới của cùng quorum queue.
-3. **At-least-once handling:** consumer chưa ACK có thể redeliver; business handler không tạo tác dụng phụ trùng.
-4. **Không nhầm transport với business:** publisher ACK/queue empty không tự chứng minh Billing invoice committed.
+```text
+1. Identify the exact vhost and actual queue.
+2. Inspect type, members, leader, and majority.
+3. Check publish outcome: ACK/NACK/timeout/RETURN.
+4. Check queue ready/unacked and consumer connections.
+5. Check consumer ACK timing & DB processed_event.
+6. Check DLX/parking/delivery-limit/TTL/overflow.
+7. Check logs, disk/memory/network, election events.
+8. Reconcile eventId & business state before retrying/replaying.
+```
 
-### 20.2. Mẫu ghi nhận testcase
+### 19.2. Do Not Confuse Catch-Up Lag with Confirmed Data Loss
+
+After a node restart, a queue may need time to recover and synchronize. During that window, a Management screen may show the queue not yet ready or fluctuating ready counts. **Do not jump to the conclusion that data was lost** before inspecting quorum, Raft catch-up, actual publisher receipts, and broker logs.
+
+### 19.3. Conversely: Do Not Treat a Confirm Timeout as an ACK
+
+If a producer receives no confirm after 10 seconds, **never mark the outbox row SENT** just because the Management UI shows queue depth increasing. That depth could belong to other messages or an unreconciled copy.
+
+Instead: store `UNKNOWN`, preserve the eventId, retry/reconcile under policy, and keep receivers idempotent.
+
+## 20. Quorum Replication and Data Safety Test Matrix
+
+**This is a test plan, not executed test results.** Tests that intentionally stop nodes or partition networks are permitted only on an isolated lab cluster with a snapshot/recovery plan.
+
+| ID | Scenario | Evidence / Expectation |
+|---|---|---|
+| T1 | Declare quorum queue on 3-node cluster | Type quorum, 3 distinct members when sufficient nodes exist |
+| T2 | Quorum group size 1 on 3-node cluster | Cannot tolerate 1 member failure; do not claim HA |
+| T3 | Declare durable classic queue | Does not automatically create replicated members |
+| T4 | Quorum 3 members, quorum threshold | 2/3 is majority |
+| T5 | Quorum 5 members, quorum threshold | 3/5 is majority, tolerates 2 member faults |
+| T6 | Quorum 4 members, quorum threshold | 3/4, tolerates only 1 fault |
+| T7 | 5-node cluster, queue has only 3 members | Non-member nodes do not contribute to queue quorum |
+| T8 | Three-member queue, follower C down | A,B form majority, can continue confirming writes |
+| T9 | Three-member queue, leader A down | B,C elect leader, brief pause/reconnects may occur |
+| T10 | Three-member queue, A and B down | C lacks majority; new publishes must not be assumed safe |
+| T11 | 2–1 partition, producer on majority side | Can maintain leader/commit after stabilization |
+| T12 | 2–1 partition, producer only sees minority | No majority; publishes may timeout/fail |
+| T13 | 2–2 partition of 4-member group | Both sides lack majority |
+| T14 | Publish E1, receive confirm ACK, then leader fails | E1 not lost from single leader failure while majority/disk intact |
+| T15 | Publish E2, confirm ACK lost on network | Outcome UNKNOWN, retry may duplicate |
+| T16 | Publish to exchange matching no queue, `mandatory=true` | `basic.return` even though confirm ACK may arrive |
+| T17 | Publish routed to Analytics but not Billing | `basic.return` may not fire; must verify bindings |
+| T18 | Publish one event to 2 target queues (quorum+classic) | Confirms do not mean only the quorum target received it |
+| T19 | Publisher retries using new eventId for same order | Risk of business duplicate; must preserve event ID |
+| T20 | Publisher outbox crashes before publish | PENDING row remains and relay resumes |
+| T21 | Outbox relay crashes after confirm before SENT | May send duplicate; consumer is idempotent |
+| T22 | Consumer DB commits then ACK is lost | Redelivery; unique event ID prevents duplicate invoice |
+| T23 | Consumer ACKs before DB commit then crashes | Business work can be lost; test must catch design flaw |
+| T24 | Consumer `autoAck=true`, handler fails after delivery | No proper retry guarantee |
+| T25 | Consumer `reject(false)`, no DLX configured | Message may be dropped; no automatic DLQ |
+| T26 | Quorum source default DLX strategy | At-most-once, not automatically confirmed into DLQ |
+| T27 | Quorum at-least-once DLX with prerequisites, target unavailable | Source holds pending and may experience pressure |
+| T28 | Quorum DLX at-least-once with `overflow=drop-head` | Does not take intended effect; falls back to at-most-once |
+| T29 | Downgrade strategy at-least-once→at-most-once while pending exist | Risks deleting unconfirmed pending dead letters |
+| T30 | Quorum poison message exceeds delivery limit | Dead-lettered/dropped per policy/version; does not retry forever |
+| T31 | Add node D to 3-node cluster | Existing queue does not automatically gain 4 members |
+| T32 | Rebalance leaders | Leader distribution may change, membership does not |
+| T33 | Add member then stop a node before catch-up | Cannot assume 4-member topology healthy; monitor Raft state |
+| T34 | Rolling restart one member at a time, waiting for catch-up | Does not lose quorum during planned maintenance |
+| T35 | Restart two members simultaneously in 3-member group | Can lose quorum, interrupting the queue |
+| T36 | Zone containing all 3 members fails | Quorum cannot survive common-mode failure |
+| T37 | Three zones, one member per zone, one zone fails | 2/3 members remain if other zones are healthy |
+| T38 | Very deep quorum queue backlog and disk nearly full | Requires quotas/alerts/backpressure, do not assume infinite replication |
+| T39 | Queue purged/deleted by operator | Replication is not backup/undelete |
+| T40 | Redeclare classic queue with same name as quorum | Property conflict, requires migration |
+| T41 | Quorum queue declared with different arguments in Java vs Spring | Verify equivalence, unify topology ownership |
+| T42 | 3 nodes online, but queue members on A,B,C with A,B down | Other cluster nodes do not rescue quorum automatically |
+| T43 | Queue `ready=0`, `unacked>0` | Consumer still holds pending ACK, business may not be done |
+| T44 | Queue `ready=0`, consumer ACKed but DB rolled back | Business effect can be lost, not a Raft bug |
+| T45 | Message expired by TTL while quorum healthy | Expiration is policy, not replication data loss |
+| T46 | Fast quorum publish but slow consumer | Backlog/disk grows across members |
+| T47 | 5-member quorum survives two node crashes | 3/5 quorum remains, verify election/confirm |
+| T48 | RabbitMQ node process up, but queue lacks majority | Queue-level unavailable, do not rely on overall cluster health |
+| T49 | Consumer sees `redelivered=false` on duplicated business event | Publisher duplicated physical messages, check DB ID |
+| T50 | Message publisher-confirmed, Billing result missing | Confirm is only broker data safety; inspect delivery/DB/outcome |
+
+### 20.1. Four Invariants to Prove
+
+1. **Data safety within the failure model:** Messages publisher-confirmed before an allowed member failure remain readable/reconcilable while majority holds.
+2. **No split-brain writes:** A minority cannot independently commit a new history for the same quorum queue.
+3. **At-least-once handling:** Unacked consumer deliveries may redeliver; business handlers must not produce duplicate side effects.
+4. **Do not confuse transport with business:** Publisher ACK/empty queue does not prove Billing invoice committed.
+
+### 20.2. Test Case Recording Template
 
 ```text
 test_id
@@ -1768,388 +1768,388 @@ observed_message_ids / business_DB_rows
 PASS / FAIL / INCONCLUSIVE
 ```
 
-**Không tuyên bố “50 test PASS” chỉ vì tài liệu có 50 dòng kiểm thử**. Phải chạy, lưu output và kiểm tra invariants trên môi trường thích hợp ở bước QA/lab sau.
+**Do not claim "50 tests PASS" simply because this document lists 50 test rows**. Execute them, capture outputs, and verify invariants in an appropriate environment during QA/lab steps.
 
-## 21. Bài tập thực hành và tình huống có đáp án
+## 21. Hands-On Exercises and Worked Scenarios
 
-### Bài 1 — Phân biệt durability và replication
+### Exercise 1 — Distinguishing Durability and Replication
 
-Một ứng dụng khai báo queue classic `durable=true` và publish persistent message. Toàn bộ đĩa chứa queue ở node A bị mất vĩnh viễn.
+An application declares a classic queue with `durable=true` and publishes persistent messages. The entire disk holding the queue on node A is permanently lost.
 
-**Câu hỏi:** có thể khôi phục message từ node B chỉ vì A,B thuộc cùng RabbitMQ cluster?
+**Question:** Can the messages be recovered from node B simply because A and B belong to the same RabbitMQ cluster?
 
-**Đáp án:** Không. Classic queue durable không tự nhân bản dữ liệu của mình sang mọi cluster nodes. Đánh giá backup, upstream outbox hoặc quorum queue nếu cần node fault tolerance.
+**Answer:** No. A durable classic queue does not automatically replicate its data to all cluster nodes. Evaluate backups, upstream outbox, or quorum queues if node fault tolerance is required.
 
-### Bài 2 — Tính majority nhóm ba members
+### Exercise 2 — Calculating Majority for Three Members
 
-`orders.q` có members A,B,C. B,C còn sống; A là leader cũ đã lỗi.
+`orders.q` has members A, B, C. B and C are alive; A was the old leader and failed.
 
-**Đáp án:** Quorum cần 2, nên B,C có thể bầu leader và phục vụ sau khoảng election/recovery. Một message đã confirmed trước đó được thiết kế còn an toàn theo điều kiện data safety của quorum.
+**Answer:** Quorum requires 2, so B and C can elect a leader and serve after an election/recovery window. Previously confirmed messages are designed to remain safe under quorum data safety conditions.
 
-### Bài 3 — Nhóm năm members
+### Exercise 3 — Five-Member Group
 
-Queue có A,B,C,D,E. A,C lỗi.
+A queue has A, B, C, D, E. A and C fail.
 
-**Đáp án:** Quorum là 3, B,D,E còn 3/5 ⇒ có thể tiếp tục. Nếu thêm B lỗi ⇒ còn 2/5, mất quorum.
+**Answer:** Quorum is 3; B, D, and E provide 3/5 ⇒ can continue. If B also fails ⇒ 2/5 remain, losing quorum.
 
-### Bài 4 — Tại sao 4 members thường không hơn 3?
+### Exercise 4 — Why Are 4 Members Usually No Better Than 3?
 
-Một nhóm bốn members cần bao nhiêu xác nhận và chịu được bao nhiêu lỗi?
+How many confirmations does a four-member group require, and how many failures can it tolerate?
 
-**Đáp án:** Majority = 3, chịu tối đa 1 lỗi, ngang nhóm ba members. Tốn thêm tài nguyên mà không tăng số simultaneous member failures chịu được.
+**Answer:** Majority = 3, tolerating at most 1 failure — the same as a three-member group. It consumes extra resources without increasing simultaneous tolerated member failures.
 
-### Bài 5 — Cluster năm node nhưng queue chỉ ba members
+### Exercise 5 — Five-Node Cluster, Three-Member Queue
 
-Cluster A,B,C,D,E. `billing.jobs` có members A,B,C; A,B down nhưng D,E up.
+Cluster A, B, C, D, E. `billing.jobs` has members A, B, C; A and B are down while D and E are up.
 
-**Đáp án:** Queue còn 1/3 nên không có majority, dù cluster còn ba nodes online C,D,E. D/E không tự thay thành member của queue.
+**Answer:** The queue has only 1/3 left and lacks a majority, even though three cluster nodes (C, D, E) are online. D/E do not automatically become members of the queue.
 
-### Bài 6 — Một cluster local một node
+### Exercise 6 — Single-Node Local Cluster
 
-Bạn declare `x-queue-type=quorum` trên RabbitMQ local một node và thấy success.
+You declare `x-queue-type=quorum` on a single-node local RabbitMQ and see it succeed.
 
-**Câu hỏi:** đã có 3-replica HA chưa?
+**Question:** Do you have 3-replica HA yet?
 
-**Đáp án:** Chưa. Quorum queue một member có thể hoạt động nhưng không có fault tolerance với node đó. Phải xác minh actual membership/cluster configuration.
+**Answer:** No. A single-member quorum queue works functionally, but has zero fault tolerance if that node fails. Verify actual membership/cluster configuration.
 
-### Bài 7 — Publisher thiếu confirm mode
+### Exercise 7 — Publisher Missing Confirm Mode
 
-Order Service gọi `basicPublish` và chương trình không ném exception.
+Order Service calls `basicPublish` and the program throws no exception.
 
-**Đáp án:** Chưa biết message đã an toàn theo quorum. Bật publisher confirms, xử lý ACK/NACK/timeout/returns; lưu publish intent trong outbox nếu nghiệp vụ quan trọng.
+**Answer:** You do not yet know whether the message is safe under quorum. Enable publisher confirms, handle ACK/NACK/timeout/returns, and persist publish intent in an outbox for important workflows.
 
-### Bài 8 — Confirm ACK và Billing không có hóa đơn
+### Exercise 8 — Confirm ACK Received, but Billing Has No Invoice
 
-Order có confirm ACK từ RabbitMQ cho event E; Billing không thấy invoice.
+Order received a confirm ACK from RabbitMQ for event E; Billing shows no invoice.
 
-**Đáp án:** ACK nói broker đã chấp nhận publish, không nói Billing đã commit. Kiểm tra binding, ready/unacked, consumer logs, DLQ, Billing DB processed IDs và crash/retry windows.
+**Answer:** ACK means the broker accepted the publish, not that Billing committed. Check bindings, ready/unacked counts, consumer logs, DLQ, Billing DB processed IDs, and crash/retry windows.
 
-### Bài 9 — Mất confirm sau khi broker commit
+### Exercise 9 — Confirm Lost After Broker Commit
 
-Producer gửi E, broker đã commit và ACK nhưng TCP connection đứt trước khi producer nhận.
+A producer sends E; the broker commits and sends ACK, but the TCP connection drops before the producer receives it.
 
-**Đáp án:** Outcome producer là UNKNOWN; retry có thể tạo duplicate. Giữ `eventId` không đổi và dùng consumer idempotent.
+**Answer:** The producer's outcome is UNKNOWN; retrying may create a duplicate. Keep `eventId` unchanged and make consumers idempotent.
 
-### Bài 10 — Mất consumer ACK
+### Exercise 10 — Consumer ACK Lost
 
-Billing tạo invoice và commit DB, ACK delivery mất trong leader failover.
+Billing creates an invoice and commits the DB, then the delivery ACK is lost during leader failover.
 
-**Đáp án:** Broker có thể redeliver E. Dùng unique `eventId` và order business key để ACK bản trùng mà không tạo invoice thứ hai.
+**Answer:** The broker may redeliver E. Use unique `eventId` and order business keys to ACK the duplicate without creating a second invoice.
 
-### Bài 11 — Consumer ACK quá sớm
+### Exercise 11 — Consumer ACKs Too Early
 
-Billing gọi `basicAck` rồi mới bắt đầu DB transaction. DB rollback.
+Billing calls `basicAck` and then starts the DB transaction. The DB rolls back.
 
-**Đáp án:** Có nguy cơ mất cơ hội xử lý vì RabbitMQ đã được báo work xong. Quorum replication không cứu message đã ACK. Phải commit trước ACK.
+**Answer:** The opportunity to process the work may be lost because RabbitMQ was told the work finished. Quorum replication cannot rescue an already-ACKed message. Always commit before ACKing.
 
-### Bài 12 — Minority partition
+### Exercise 12 — Minority Partition
 
-A,B có thể liên lạc với nhau; C bị tách mạng. Client kết nối tới C.
+A and B can communicate; C is network-partitioned. A client connects to C.
 
-**Đáp án:** Quorum nằm phía A,B. C đơn lẻ không thể độc lập xác nhận writes cho cùng quorum queue. Client có thể block/timeout/fail hoặc cần kết nối lại tới node có thể phục vụ.
+**Answer:** Quorum is on the A,B side. C alone cannot independently confirm writes for the same quorum queue. The client may block/timeout/fail or need to reconnect to a serving node.
 
-### Bài 13 — Rebalance leaders
+### Exercise 13 — Rebalancing Leaders
 
-Operator chạy `rabbitmq-queues rebalance quorum` và nghĩ mọi queue được sao chép lên node mới.
+An operator runs `rabbitmq-queues rebalance quorum` and thinks every queue is now replicated onto a new node.
 
-**Đáp án:** Sai. Rebalance điều chỉnh leader placement; membership placement cần add/grow/shrink/migration hoặc CMR theo version/cấu hình.
+**Answer:** Incorrect. Rebalance adjusts leader placement; membership placement requires add/grow/shrink/migration or CMR depending on version/configuration.
 
-### Bài 14 — Thay node trong maintenance
+### Exercise 14 — Replacing a Node During Maintenance
 
-Queue A,B,C. Operator muốn thay node A bằng D.
+Queue A, B, C. An operator wants to replace node A with D.
 
-**Gợi ý đáp án:** Kiểm tra majority/health, chuẩn bị D, thực hiện member migration có kiểm soát/add/catch-up rồi remove A theo công cụ RabbitMQ/version hỗ trợ. Không remove A hoặc stop B,C khi chưa chắc còn quorum.
+**Suggested answer:** Check majority/health, prepare D, perform a controlled member migration/add/catch-up, and only then remove A using version-supported RabbitMQ tools. Do not remove A or stop B/C without confirming quorum remains intact.
 
-### Bài 15 — Ba containers trên một host
+### Exercise 15 — Three Containers on One Host
 
-RabbitMQ có A,B,C trong cùng một máy chủ vật lý. Máy bị mất nguồn.
+RabbitMQ has A, B, C on the same physical server. The server loses power.
 
-**Đáp án:** Cả ba members mất cùng lúc. Quorum replication giữa containers **không** bảo vệ trước lỗi chung của host. Muốn chịu lỗi host/zone phải đặt members trên failure domains độc lập.
+**Answer:** All three members fail simultaneously. Quorum replication across containers **does not** protect against shared host failure. To tolerate host/zone failure, place members across independent failure domains.
 
-### Bài 16 — Poison message sau retry limit
+### Exercise 16 — Poison Message After Retry Limit
 
-Một message JSON hỏng trong quorum queue bị consumer reject/requeue nhiều lần; không có DLX.
+Malformed JSON in a quorum queue is repeatedly rejected/requeued by consumers; there is no DLX.
 
-**Đáp án:** Tùy version/policy, message có thể bị loại khi vượt delivery limit (RabbitMQ 4.0 default 20). Cần DLX/parking, phân loại permanent/transient và retry budget; không tự giả định data safety giữ mãi message.
+**Answer:** Depending on version/policy, the message may be dropped once it exceeds the delivery limit (RabbitMQ 4.0 default 20). Configure DLX/parking, permanent/transient classification, and retry budgets; do not assume data safety retains poison messages forever.
 
-### Bài 17 — Quorum DLQ có làm chuyển dead-letter an toàn?
+### Exercise 17 — Does a Quorum DLQ Automatically Make Dead-Lettering Safe?
 
-Source là quorum, target DLQ cũng là quorum, nhưng source giữ default dead-letter strategy.
+The source is quorum and the target DLQ is also quorum, but the source keeps the default dead-letter strategy.
 
-**Đáp án:** Không. Native dead-letter transfer default vẫn at-most-once; at-least-once DLX cần bật ở source quorum với `reject-publish` và các prerequisites.
+**Answer:** No. Default native dead-letter transfer is still at-most-once; at-least-once DLX must be enabled on the quorum source with `reject-publish` and its prerequisites.
 
-### Bài 18 — Chọn quorum hay stream cho lịch sử sự kiện
+### Exercise 18 — Choosing Quorum vs. Stream for Event History
 
-Ứng dụng cần năm nhóm consumer có thể đọc lại `order.created` trong 30 ngày.
+An application needs five consumer groups able to replay `order.created` over 30 days.
 
-**Đáp án:** Cân nhắc RabbitMQ Stream/append-only log, vì mỗi nhóm cần repeatable reads/offset/retention. Quorum work queue phù hợp công việc cần ACK hoàn tất, không phải replay lịch sử dài hạn cho nhiều groups.
+**Answer:** Consider RabbitMQ Stream/append-only log, as each group needs repeatable reads/offsets/retention. A quorum work queue is for jobs needing completion ACKs, not long-term multi-group history replay.
 
-### Bài 19 — Quorum queue và dữ liệu pháp lý
+### Exercise 19 — Quorum Queues and Compliance Data
 
-Hệ thống dùng quorum 5 members và muốn “không bao giờ mất message”, kể cả admin xóa queue.
+A system uses 5-member quorum queues and wants to "never lose a message," even if an admin deletes the queue.
 
-**Đáp án:** Không có bảo đảm đó. Replication bảo vệ dữ liệu confirmed trong failure model, không phải backup/undelete. Cần audit permission, backup/restore và chính sách pháp lý/retention riêng.
+**Answer:** No such guarantee exists. Replication protects confirmed data within the failure model, not against deletion/undelete. Enforce permission audits, backup/restore, and dedicated compliance/retention policies.
 
-### Bài 20 — Ước lượng backlog
+### Exercise 20 — Backlog Estimation
 
-Producer 2.000 msg/s, consumer 1.500 msg/s, chạy 10 phút. Giả sử không có TTL/drop/reject và tốc độ ổn định.
+Producer 2,000 msg/s, consumer 1,500 msg/s, running for 10 minutes. Assume no TTL/drop/reject and steady rates.
 
-**Đáp án:** Backlog tăng khoảng `(2000−1500) × 600 = 300.000 messages`. Với quorum ba members, cùng backlog làm tăng disk/log replication pressure trên nhiều nodes. Cần cải thiện throughput hoặc backpressure.
+**Answer:** Backlog grows by roughly `(2000−1500) × 600 = 300,000 messages`. With a three-member quorum queue, the same backlog increases disk/log replication pressure across multiple nodes. Improve consumer throughput or apply backpressure.
 
-### Bài 21 — Publisher confirm ACK + mandatory return
+### Exercise 21 — Publisher Confirm ACK + Mandatory Return
 
-Publish vào exchange có thật nhưng không có binding. Broker phát `basic.return` rồi confirm ACK.
+Published to an existing exchange with no matching binding. The broker emits `basic.return` then confirm ACK.
 
-**Đáp án:** Không đánh dấu đã giao tới queue đích. Confirm ACK không thay cho routing; returned message là unroutable.
+**Answer:** Do not mark as delivered to the destination queue. Confirm ACK does not replace routing; a returned message is unroutable.
 
-### Bài 22 — Kết quả kiểm thử leader failover
+### Exercise 22 — Leader Failover Test Result
 
-Bạn dừng leader A, thấy publisher timeout 2 giây rồi reconnect, E1 vẫn còn nhưng E2 bị thử publish hai lần.
+You stop leader A, see a 2-second publisher timeout then reconnect; E1 is still intact, but E2 was attempted twice.
 
-**Đáp án:** Đây không tự chứng minh quorum sai. E1 confirmed còn, E2 có thể có duplicate vì outcome UNKNOWN. Kiểm tra publisher receipts/correlation và consumer idempotency.
+**Answer:** This does not indicate a quorum defect. Confirmed E1 survived, and E2 may have duplicates due to an UNKNOWN outcome. Verify publisher receipts/correlation and consumer idempotency.
 
-### Bài 23 — Lúc nào tăng group size từ 3 lên 5?
+### Exercise 23 — When to Increase Group Size from 3 to 5?
 
-Business yêu cầu chịu được hai member node failures đồng thời, đã đo disk/network và có đủ failure domains.
+The business requires tolerating two simultaneous member node failures, disk/network has been measured, and sufficient failure domains exist.
 
-**Đáp án:** Có thể đánh giá group năm members (quorum=3, chịu 2 failures). Cần migration/catch-up, benchmarking, monitoring và change plan, không chỉ tăng số RabbitMQ cluster nodes.
+**Answer:** Evaluating a five-member group (quorum=3, tolerates 2 failures) is appropriate. Plan migration/catch-up, benchmarking, monitoring, and change control — do not just add RabbitMQ cluster nodes.
 
-### Bài 24 — DLQ rỗng nhưng client thấy reject
+### Exercise 24 — Empty DLQ Despite Client Rejects
 
-Consumer reject không requeue, queue không có DLX policy.
+Consumers reject without requeue, and the queue has no DLX policy.
 
-**Đáp án:** Message có thể bị loại; broker không tự tạo DLQ. Cấu hình DLX/target/binding và kiểm tra actual dead-letter strategy/data safety trước khi dùng cho việc quan trọng.
+**Answer:** Messages may be dropped; the broker does not create a DLQ automatically. Configure DLX/target/binding and verify the actual dead-letter strategy/data safety before using it for critical workloads.
 
-## 22. Câu hỏi ôn tập nhanh
+## 22. Quick Review Questions
 
-**Câu 1.** Quorum queue khác classic queue ở điểm chính nào?
+**Q1.** What is the main difference between a quorum queue and a classic queue?
 
-**Đáp án:** Quorum queue dùng **Raft replication + majority consensus** để bảo vệ durable work queue trước một số member failures; classic queue không tự replication bằng mô hình này.
+**A:** Quorum queues use **Raft replication + majority consensus** to protect durable work queues across certain member failures; classic queues do not replicate automatically under this model.
 
-**Câu 2.** Raft leader làm gì?
+**Q2.** What does the Raft leader do?
 
-**Đáp án:** Điều phối queue state changes, replicate log tới followers và chỉ hoàn tất commits hợp lệ theo consensus.
+**A:** Coordinates queue state changes, replicates the log to followers, and completes valid commits under consensus.
 
-**Câu 3.** Mỗi RabbitMQ node trong cluster đều có một bản sao của mọi quorum queue?
+**Q3.** Does every RabbitMQ node in a cluster hold a copy of every quorum queue?
 
-**Đáp án:** Không. Mỗi quorum queue có **membership riêng**; số queue members không tự bằng số cluster nodes.
+**A:** No. Each quorum queue has **its own membership**; queue member count does not automatically equal cluster node count.
 
-**Câu 4.** Majority của nhóm ba là bao nhiêu?
+**Q4.** What is the majority of a three-member group?
 
-**Đáp án:** Hai members.
+**A:** Two members.
 
-**Câu 5.** Majority của nhóm năm là bao nhiêu?
+**Q5.** What is the majority of a five-member group?
 
-**Đáp án:** Ba members.
+**A:** Three members.
 
-**Câu 6.** Quorum group size 2 có chịu được một member lỗi không?
+**Q6.** Can a quorum group size of 2 tolerate one member failure?
 
-**Đáp án:** Không. 2/2 cần online để có majority.
+**A:** No. 2/2 must be online to achieve majority.
 
-**Câu 7.** Quorum group size 4 chịu được mấy member lỗi?
+**Q7.** How many member failures can a quorum group size of 4 tolerate?
 
-**Đáp án:** Một, vì quorum=3.
+**A:** One, because quorum=3.
 
-**Câu 8.** Vì sao số lẻ thường hợp lý?
+**Q8.** Why do odd numbers usually make more sense?
 
-**Đáp án:** Thêm member thứ tư không tăng khả năng chịu lỗi so với nhóm ba; năm members chịu được hai faults, còn bốn chỉ một.
+**A:** Adding a fourth member does not increase fault tolerance compared to three; five members tolerate two faults, whereas four tolerate only one.
 
-**Câu 9.** Nếu leader down nhưng 2/3 members còn online thì điều gì xảy ra?
+**Q9.** If the leader goes down while 2/3 members remain online, what happens?
 
-**Đáp án:** Có thể bầu leader mới và phục vụ lại sau election/recovery; client có thể gián đoạn trong ngắn hạn.
+**A:** A new leader can be elected and service resumes after election/recovery; clients may see a brief interruption.
 
-**Câu 10.** Nếu chỉ còn 1/3 members?
+**Q10.** What if only 1/3 members remain?
 
-**Đáp án:** Mất quorum; queue không thể commit/elect leader an toàn cho writes mới.
+**A:** Quorum is lost; the queue cannot safely commit or elect a leader for new writes.
 
-**Câu 11.** Publisher confirm ACK có chứng minh Billing đã commit DB không?
+**Q11.** Does a publisher confirm ACK prove Billing committed the DB?
 
-**Đáp án:** Không. ACK là broker publish outcome; business commit thuộc consumer/DB.
+**A:** No. ACK is a broker publish outcome; business commit belongs to the consumer/DB.
 
-**Câu 12.** Vì sao message chưa publisher-confirmed không có data safety guarantee tương đương?
+**Q12.** Why does an unconfirmed message lack the same data safety guarantee?
 
-**Đáp án:** Có thể còn in flight, buffer, chưa reach leader/majority hoặc ACK chưa rõ; producer phải quản lý UNKNOWN/retry.
+**A:** It may still be in flight, buffered, not yet at the leader/majority, or have an ambiguous ACK; the producer must handle UNKNOWN/retry.
 
-**Câu 13.** `basic.publish` không throw exception nghĩa đã replication?
+**Q13.** Does `basic.publish` throwing no exception mean the message is replicated?
 
-**Đáp án:** Không. Phải bật publisher confirms và đợi kết quả.
+**A:** No. You must enable publisher confirms and wait for the result.
 
-**Câu 14.** `mandatory=true` giúp gì?
+**Q14.** What does `mandatory=true` help with?
 
-**Đáp án:** Khi publish không route tới queue nào, broker trả `basic.return`; confirm ACK một publish unroutable không phải lưu thành công.
+**A:** When a publish routes to no queue, the broker returns `basic.return`; a confirm ACK on an unroutable publish does not mean successful storage.
 
-**Câu 15.** Confirm timeout có nghĩa publish chắc chắn thất bại?
+**Q15.** Does a confirm timeout mean the publish definitely failed?
 
-**Đáp án:** Không. Kết quả UNKNOWN; broker có thể đã nhận và client retry tạo duplicate.
+**A:** No. The outcome is UNKNOWN; the broker may have received it, and client retries can create duplicates.
 
-**Câu 16.** Quorum queue có đảm bảo exactly-once processing không?
+**Q16.** Does a quorum queue guarantee exactly-once processing?
 
-**Đáp án:** Không. Lost ACK, publisher retry và consumer redelivery có thể duplicate; cần idempotent business logic.
+**A:** No. Lost ACKs, publisher retries, and consumer redeliveries can duplicate; idempotent business logic is required.
 
-**Câu 17.** Consumer nên ACK trước hay sau DB commit?
+**Q17.** Should a consumer ACK before or after the DB commit?
 
-**Đáp án:** Sau commit hoặc sau khi công việc được ghi bền vững đủ để hồi phục; thường sau local transaction commit.
+**A:** After the commit or after the work is durably persisted enough to recover; typically after the local transaction commits.
 
-**Câu 18.** Duplicate physical messages có luôn `redelivered=true` không?
+**Q18.** Do duplicate physical messages always have `redelivered=true`?
 
-**Đáp án:** Không. Publisher gửi hai bản mới với cùng eventId có thể mỗi bản đều là lần delivery đầu tiên.
+**A:** No. When a publisher sends two new copies with the same eventId, each copy can be a first-time delivery.
 
-**Câu 19.** `durable=true` có tự tạo replicas không?
+**Q19.** Does `durable=true` automatically create replicas?
 
-**Đáp án:** Không. Durable là storage property, replication cần queue type/membership phù hợp.
+**A:** No. Durable is a storage property; replication requires an appropriate queue type and membership.
 
-**Câu 20.** RabbitMQ Stream khác quorum queue ra sao?
+**Q20.** How does RabbitMQ Stream differ from a quorum queue?
 
-**Đáp án:** Stream là log với retention/offset và repeatable reads; quorum queue là replicated work queue có consumer ACK để hoàn tất jobs.
+**A:** A stream is an append-only log with retention/offsets and repeatable reads; a quorum queue is a replicated work queue with consumer ACKs to complete jobs.
 
-**Câu 21.** Quorum source mặc định dead-letter at-least-once?
+**Q21.** Does a quorum source dead-letter at-least-once by default?
 
-**Đáp án:** Không. Default dead-letter strategy là at-most-once; at-least-once DLX phải bật với prerequisites.
+**A:** No. The default dead-letter strategy is at-most-once; at-least-once DLX must be enabled with its prerequisites.
 
-**Câu 22.** `overflow=drop-head` có phù hợp với at-least-once quorum DLX không?
+**Q22.** Is `overflow=drop-head` compatible with at-least-once quorum DLX?
 
-**Đáp án:** Không. Cần `reject-publish` và cấu hình đầy đủ, nếu không fallback at-most-once.
+**A:** No. `reject-publish` and full configuration are required, otherwise it falls back to at-most-once.
 
-**Câu 23.** Một message đã ACK khỏi quorum queue có được giữ để replay mãi không?
+**Q23.** Is an ACKed message kept in a quorum queue forever for replay?
 
-**Đáp án:** Không. Work queue không phải event log vô hạn; ACK hoàn tất trách nhiệm delivery theo semantics.
+**A:** No. A work queue is not an infinite event log; ACK completes delivery responsibility per queue semantics.
 
-**Câu 24.** Quorum bảo vệ trước admin `purge` không?
+**Q24.** Does quorum protect against an admin `purge`?
 
-**Đáp án:** Không. Purge/delete là các thao tác có chủ ý; cần backup, RBAC và approval.
+**A:** No. Purge/delete are intentional operations; backups, RBAC, and approvals are required.
 
-**Câu 25.** Thêm RabbitMQ node mới có thêm member cho mọi quorum queues?
+**Q25.** Does adding a new RabbitMQ node add a member to all existing quorum queues?
 
-**Đáp án:** Không mặc định. Cần member management hoặc CMR nếu hỗ trợ/cấu hình, rồi xác minh actual members.
+**A:** Not by default. Explicit member management or supported/configured CMR is required, followed by checking actual members.
 
-**Câu 26.** `rabbitmq-queues rebalance quorum` tăng replica count?
+**Q26.** Does `rabbitmq-queues rebalance quorum` increase the replica count?
 
-**Đáp án:** Không. Nó chủ yếu rebalance leader placement, không thay membership.
+**A:** No. It mainly rebalances leader placement without changing membership.
 
-**Câu 27.** Ba members ở cùng host có chịu được hỏng host không?
+**Q27.** Can three members on the same host survive a host failure?
 
-**Đáp án:** Không. Phải đánh giá failure domain và placement.
+**A:** No. Evaluate failure domains and placement.
 
-**Câu 28.** Khi nào có thể nói quorum queue còn phục vụ?
+**Q28.** When can a quorum queue be said to be available for service?
 
-**Đáp án:** Khi queue có leader và majority members có thể làm việc theo consensus; process RabbitMQ node UP riêng lẻ chưa đủ.
+**A:** When the queue has a leader and a majority of members able to operate under consensus; a RabbitMQ node process simply being UP is not enough.
 
-**Câu 29.** Làm sao biết queue thực tế có ba members?
+**Q29.** How do you know a queue actually has three members?
 
-**Đáp án:** Kiểm tra `rabbitmq-queues quorum_status`/Management API, không chỉ nhìn initial group-size argument.
+**A:** Check `rabbitmq-queues quorum_status`/Management API rather than looking only at the initial group-size argument.
 
-**Câu 30.** Thay classic queue sang quorum bằng policy có được không?
+**Q30.** Can a classic queue be converted to quorum using a policy?
 
-**Đáp án:** Không đổi queue type tại chỗ. Cần queue mới/migration/backlog reconciliation.
+**A:** Queue type cannot be changed in place. A new queue, migration, and backlog reconciliation are required.
 
-**Câu 31.** Vì sao dùng publish outbox dù đã có quorum?
+**Q31.** Why use a publish outbox even when using quorum queues?
 
-**Đáp án:** Outbox xử lý dual-write DB + RabbitMQ và publish intent qua crash; quorum chỉ bảo vệ message sau khi broker tiếp nhận/confirm.
+**A:** An outbox solves the DB + RabbitMQ dual-write problem and preserves publish intent across crashes; quorum only protects messages once accepted/confirmed by the broker.
 
-**Câu 32.** Tại sao monitor ready/unacked cùng business DB?
+**Q32.** Why monitor ready/unacked alongside the business DB?
 
-**Đáp án:** Vì queue depth/ACK không tự nói nghiệp vụ hoàn tất; phải xem business processed event/invoice state.
+**A:** Because queue depth/ACKs alone do not prove business completion; you must check business processed events/invoice states.
 
-## 23. Checklist thiết kế quorum queue trước khi triển khai
+## 23. Pre-Deployment Quorum Queue Design Checklist
 
-### 23.1. Câu hỏi về dữ liệu
+### 23.1. Data Questions
 
-- [ ] Đây là **work queue** cần ACK để hoàn tất jobs, hay **log** cần đọc lại theo offset?
-- [ ] Nếu mất một event, business consequence là gì? Có thể rebuild từ upstream event store/outbox không?
-- [ ] Đã định nghĩa failure model: node crash, disk loss, network partition, zone loss, admin delete?
-- [ ] Đã định nghĩa SLO/RPO/RTO và điều kiện “publish an toàn” là **publisher confirm ACK**?
-- [ ] Producer dùng confirms, returns, outbox/UNKNOWN retry với stable event IDs?
-- [ ] Consumer ACK sau DB commit, có unique idempotency/business keys?
-- [ ] Có policy TTL, overflow, poison delivery-limit và DLX phù hợp?
+- [ ] Is this a **work queue** needing ACKs to complete jobs, or a **log** needing offset-based replay?
+- [ ] If an event is lost, what is the business consequence? Can it be rebuilt from an upstream event store/outbox?
+- [ ] Is the failure model defined: node crash, disk loss, network partition, zone loss, admin delete?
+- [ ] Are SLO/RPO/RTO defined, with "safe publish" conditioned on **publisher confirm ACK**?
+- [ ] Do producers use confirms, returns, and outbox/UNKNOWN retries with stable event IDs?
+- [ ] Do consumers ACK after DB commit, with unique idempotency/business keys?
+- [ ] Are appropriate TTL, overflow, poison delivery-limit, and DLX policies in place?
 
-### 23.2. Câu hỏi về quorum và topology
+### 23.2. Quorum and Topology Questions
 
-- [ ] Cluster có đủ **distinct nodes**, disks và failure domains?
-- [ ] Mỗi critical quorum queue thật sự có **3/5 members** như thiết kế?
-- [ ] Membership của queue nằm trên những nodes nào? Đã kiểm tra `quorum_status`?
-- [ ] Leader placement có cân bằng không?
-- [ ] Có phân tán members qua racks/AZs khi cần chịu lỗi common-mode?
-- [ ] Rolling upgrade/decommission đảm bảo không mất majority?
-- [ ] Có runbook add/remove/grow/shrink và catch-up?
-- [ ] Có cảnh báo minority/leader election/confirm timeout/disk?
+- [ ] Does the cluster have enough **distinct nodes**, disks, and failure domains?
+- [ ] Does every critical quorum queue truly have **3/5 members** as designed?
+- [ ] Which nodes host the queue's members? Has `quorum_status` been verified?
+- [ ] Is leader placement balanced?
+- [ ] Are members spread across racks/AZs when common-mode fault tolerance is required?
+- [ ] Do rolling upgrades/decommissions preserve majority?
+- [ ] Are there runbooks for add/remove/grow/shrink and catch-up?
+- [ ] Are there alerts for minority/leader elections/confirm timeouts/disk?
 
-### 23.3. Câu hỏi về ứng dụng
+### 23.3. Application Questions
 
-- [ ] Java/Spring sử dụng queue type rõ ràng, một nguồn sở hữu topology, không redeclare mâu thuẫn?
-- [ ] Không share AMQP Channel nguy hiểm giữa publisher threads?
-- [ ] Có reconnect/recovery nhưng vẫn tự quản lý in-flight publisher outcomes?
-- [ ] Manual ACK, prefetch và concurrency phù hợp DB/API downstream?
-- [ ] Không dùng `redelivered`/delivery tag làm unique business identity?
-- [ ] Có DLQ ownership, replay có phê duyệt/idempotency khi cần?
-- [ ] Có end-to-end trace từ `eventId` tới DB business effect?
+- [ ] Do Java/Spring use an explicit queue type with a single topology owner and no conflicting redeclarations?
+- [ ] Are AMQP Channels protected from unsafe sharing across publisher threads?
+- [ ] Does reconnect/recovery exist while the app still tracks in-flight publisher outcomes?
+- [ ] Are manual ACK, prefetch, and concurrency sized for downstream DB/APIs?
+- [ ] Are `redelivered`/delivery tags avoided as unique business identities?
+- [ ] Are DLQ ownership and approved/idempotent replays in place if needed?
+- [ ] Is there end-to-end tracing from `eventId` to the DB business effect?
 
-### 23.4. Câu hỏi về vận hành
+### 23.4. Operational Questions
 
-- [ ] Storage budget tính cả queue members, logs, snapshots, catch-up và free space?
-- [ ] Có dashboard source queue health riêng, không chỉ cluster status?
-- [ ] Có tối thiểu một test dừng leader và một test publisher UNKNOWN trên staging?
-- [ ] Có alert khi lost majority hoặc khi chỉ còn majority mỏng?
-- [ ] Quyền configure/purge/delete bị giới hạn, có audit và backup?
-- [ ] Mọi thay đổi DLX/overflow/membership đã đánh giá các message còn pending?
-- [ ] Có quy trình migration thay vì xóa queue classic có backlog?
+- [ ] Does the storage budget cover queue members, logs, snapshots, catch-up, and free space?
+- [ ] Is there a dedicated dashboard for source queue health, not just cluster status?
+- [ ] Has at least one leader-stop test and one publisher UNKNOWN test been run on staging?
+- [ ] Are there alerts for lost majority or thin majority margin?
+- [ ] Are configure/purge/delete permissions restricted, audited, and backed up?
+- [ ] Have all DLX/overflow/membership changes been evaluated for pending messages?
+- [ ] Is there a migration procedure instead of deleting classic queues with backlogs?
 
-### 23.5. Tiêu chuẩn chấp nhận một event quan trọng
+### 23.5. Acceptance Standard for a Critical Event
 
-Ví dụ Order Service cần bảo đảm không bỏ qua sự kiện tạo đơn:
+Example where Order Service must ensure order-creation events are not dropped:
 
 ```text
-1. Order DB commit business state + outbox event E.
-2. Relay publish E (same eventId) với mandatory + confirms.
-3. RabbitMQ quorum queue ACK sau khi quorum chấp nhận.
-4. Outbox relay mark SENT, hoặc UNKNOWN nếu chưa nhận confirm.
-5. Billing consumer manual-ACK sau idempotent DB transaction.
-6. Nếu crash/lost ACK → retry cùng eventId, DB chống trùng.
-7. Nếu Billing không xử lý → DLQ/alert/reconciliation theo deadline.
-8. Business owner xác minh invoice state thay vì chỉ queue depth.
+1. Order DB commits business state + outbox event E.
+2. Relay publishes E (same eventId) with mandatory + confirms.
+3. RabbitMQ quorum queue ACKs after quorum acceptance.
+4. Outbox relay marks SENT, or UNKNOWN if confirm not received.
+5. Billing consumer manual-ACKs after idempotent DB transaction.
+6. On crash/lost ACK → retry same eventId, DB prevents duplicates.
+7. If Billing fails to process → DLQ/alert/reconciliation per deadline.
+8. Business owner verifies invoice state rather than queue depth alone.
 ```
 
-**Chỉ khi liên kết các ranh giới này**, quorum data safety mới có tác dụng đối với **business correctness end-to-end**.
+**Only when these boundaries are connected** does quorum data safety translate into **end-to-end business correctness**.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-Các hành vi về queue types, Raft leader/member placement, delivery limits, DLX strategy và recovery **phụ thuộc RabbitMQ version**. Tài liệu RabbitMQ tại thời điểm bài này được biên soạn dùng trang [Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) của nhánh tài liệu hiện hành (trang có thể cập nhật về sau). Khi triển khai một version cố định, hãy mở **versioned docs** tương ứng và không áp nguyên các tham số của một phiên bản khác.
+Behaviors regarding queue types, Raft leader/member placement, delivery limits, DLX strategies, and recovery **depend on the RabbitMQ version**. At the time of writing, the RabbitMQ references follow the current [Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) documentation branch (which may be updated over time). When deploying a fixed version, open the corresponding **versioned docs** and do not blindly apply parameters from another release.
 
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): kiến trúc Raft/replication, group size, fault tolerance, data safety, leader election, declaration, membership management và điều kiện dead-lettering an toàn.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm semantics với quorum queues, ACK/NACK, return ordering, consumer ACK và in-flight outcomes.
-- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): quorum failover trong network partitions, leader election, client disconnect/recovery và redelivery.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, durability, declaration/property equivalence, queue lifecycle và ordering.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): giới hạn durability/availability của classic queue, bối cảnh chuyển đổi từ classic replication cũ.
-- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): cơ chế lưu Raft log/quorum disk footprint và tác động kích thước message tới throughput.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher retries, consumer redelivery, failure handling và data safety assumptions.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): `mandatory`, `basic.return`, routing và publisher flow control.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter causes/metadata, at-most-once transfer mặc định và at-least-once cho quorum source khi đủ điều kiện.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): `max-length`, overflow `drop-head`/`reject-publish` và hậu quả cho producer.
-- [RabbitMQ — RabbitMQ Streams](https://www.rabbitmq.com/docs/streams): append-only log, retention/offset, khác biệt với work queues.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `queueDeclare`, `confirmSelect`, `basicPublish`, manual ACK, recovery và Channel usage.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft/replication architecture, group size, fault tolerance, data safety, leader election, declaration, membership management, and safe dead-lettering conditions.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): publisher confirm semantics with quorum queues, ACK/NACK, return ordering, consumer ACK, and in-flight outcomes.
+- [RabbitMQ — Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): quorum failover during network partitions, leader election, client disconnect/recovery, and redelivery.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue types, durability, declaration/property equivalence, queue lifecycle, and ordering.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): durability/availability limits of classic queues and context for migrating off legacy classic replication.
+- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): Raft log persistence/quorum disk footprint and message size impact on throughput.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): publisher retries, consumer redelivery, failure handling, and data safety assumptions.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): `mandatory`, `basic.return`, routing, and publisher flow control.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter causes/metadata, default at-most-once transfer, and at-least-once for quorum sources when prerequisites are met.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): `max-length`, overflow `drop-head`/`reject-publish`, and consequences for producers.
+- [RabbitMQ — RabbitMQ Streams](https://www.rabbitmq.com/docs/streams): append-only log, retention/offsets, and differences from work queues.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `queueDeclare`, `confirmSelect`, `basicPublish`, manual ACK, recovery, and Channel usage.
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): health/metrics, alarms, Prometheus/Management API.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, publisher confirms/returns và template behavior.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): MANUAL/AUTO/NONE ACK modes, prefetch và concurrency.
-- [Spring AMQP — Configuring Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): quản lý declarations, QueueBuilder, declarables và policies.
-- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): local transaction/commit/rollback, hỗ trợ idempotency.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, publisher confirms/returns, and template behavior.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): MANUAL/AUTO/NONE ACK modes, prefetch, and concurrency.
+- [Spring AMQP — Configuring Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): managing declarations, QueueBuilder, declarables, and policies.
+- [PostgreSQL — Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html): local transaction/commit/rollback supporting idempotency.
 
-### 24.1. Kiểm chứng version trước khi dùng code trong production
+### 24.1. Version Verification Before Using Code in Production
 
-| Vấn đề | Điều phải kiểm tra |
+| Area | What to Verify |
 |---|---|
 | RabbitMQ version/feature flags | Quorum queue support, dead-letter strategy, delivery-limit default |
-| Java Client version | API callbacks, recover behavior, confirm/return ordering |
+| Java Client version | API callbacks, recovery behavior, confirm/return ordering |
 | Spring AMQP version | `QueueBuilder.quorum()`, correlated confirms/returned message, listener container options |
-| Group size/membership | Actual member list, leader and quorum available sau declaration |
-| Queue arguments/policies | Type, default queue type, DLX/overflow/limit priority |
+| Group size/membership | Actual member list, leader, and available quorum after declaration |
+| Queue arguments/policies | Type, default queue type, DLX/overflow/limit precedence |
 | Cluster topology | Nodes/AZs/disk durability, network partition policy, upgrades |
 | Workload | Confirm latency under 3/3 vs 2/3, recovery/catch-up, disk, backlog |
 
-**Các Java/Spring snippets, lệnh CLI và kết quả lab trong bài là tài liệu minh họa/kịch bản kiểm thử, không phải bằng chứng đã biên dịch hoặc thực thi trên cluster của người học**. Chỉ sử dụng với dữ liệu mô phỏng và xác minh CLI/version trước khi chạm production.
+**The Java/Spring snippets, CLI commands, and lab results in this article are illustrative documentation/test scenarios, not proof of compilation or execution on the learner's cluster**. Use only with synthetic data and verify CLI/versions before touching production.
 
-## 25. Tổng kết
+## 25. Summary
 
-**Quorum queue giải quyết bài toán lưu trữ/sao chép một work queue trên nhiều RabbitMQ nodes bằng Raft, nhằm bảo vệ dữ liệu đã được xác nhận và duy trì khả năng phục vụ qua một số member failures.** Với ba members, đa số là hai; một member lỗi vẫn có thể bầu leader mới. Với năm members, đa số là ba; có thể chịu hai lỗi. Điều kiện cần luôn là **majority của các members thuộc chính queue đó**, không phải số nodes còn chạy trong toàn cluster.
+**Quorum queues solve the problem of storing and replicating a work queue across multiple RabbitMQ nodes using Raft to protect confirmed data and maintain availability across certain member failures.** With three members, majority is two; one member failure still allows electing a new leader. With five members, majority is three; two failures can be tolerated. The necessary condition is always a **majority of the members belonging to that specific queue**, not the total running nodes across the cluster.
 
-Với publisher confirms, RabbitMQ chỉ ACK những lần publish được broker chấp nhận theo quorum replication semantics. **Chưa confirm không có nghĩa chưa tới broker, và confirm ACK không có nghĩa consumer đã commit nghiệp vụ.** Khi leader failover, consumer ACK thất lạc hoặc publisher retry sau timeout, **redelivery/duplicate** là điều có thể xảy ra. Do vậy producer cần **outbox + stable event ID + confirms/returns**, consumer cần **manual ACK sau DB commit + idempotency**.
+With publisher confirms, RabbitMQ ACKs only publishes accepted by the broker under quorum replication semantics. **No confirm does not mean the message never reached the broker, and a confirm ACK does not mean the consumer committed the business transaction.** During leader failover, lost consumer ACKs, or publisher retries after timeout, **redeliveries/duplicates** can occur. Thus producers need **outbox + stable event ID + confirms/returns**, and consumers need **manual ACK after DB commit + idempotency**.
 
-Quorum không tự chống mất dữ liệu khi **mất majority vĩnh viễn, xóa/purge queue, sai policy/TTL, hoặc business handler ACK quá sớm**; cũng không mặc định có at-least-once dead-letter transfer tới DLQ. Giá trị thực tế của quorum chỉ phát huy khi có **member placement đúng failure domains, capacity planning, monitoring và quy trình maintenance/recovery giữ quorum**, phối hợp cùng data model và vận hành ứng dụng. Mục tiêu là **an toàn với những message đã được xác nhận trong failure model rõ ràng**, không phải lời hứa “không bao giờ mất hoặc xử lý trùng bất kỳ message nào”.
+Quorum does not automatically prevent data loss from **permanent loss of majority, queue purge/delete, misconfigured policies/TTL, or business handlers ACKing too early**; nor does it provide at-least-once dead-letter transfer to a DLQ by default. The practical value of quorum queues is realized only with **member placement across proper failure domains, capacity planning, monitoring, and quorum-preserving maintenance/recovery procedures**, combined with application data models and operations. The goal is **safety for confirmed messages within an explicit failure model**, not a promise of "never losing or duplicating any message."

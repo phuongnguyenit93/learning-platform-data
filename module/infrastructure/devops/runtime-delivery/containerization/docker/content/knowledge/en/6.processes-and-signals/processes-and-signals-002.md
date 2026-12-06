@@ -1,37 +1,37 @@
-# Dạng exec và dạng shell khi khởi chạy tiến trình
+# Exec Form and Shell Form When Launching Processes
 
-## 1. Vì sao hai dạng khởi chạy tạo ra hành vi khác nhau?
+## 1. Why Do the Two Launch Forms Produce Different Behavior?
 
-Mỗi container Linux cần một chương trình làm **tiến trình chính**. Docker Engine lấy cấu hình trong image, kết hợp các tùy chọn của `docker run` và yêu cầu runtime tạo tiến trình. Cách Dockerfile biểu diễn lệnh khởi chạy ảnh hưởng đến executable, danh sách đối số, cơ chế mở rộng biến môi trường, cây tiến trình và cách ứng dụng nhận tín hiệu khi dừng.
+Every Linux container requires a program to act as its **main process**. Docker Engine reads the image configuration, combines it with `docker run` options, and instructs the runtime to create the process. How a Dockerfile expresses the startup command affects the executable, argument list, environment variable expansion, process tree, and how the application receives signals when stopping.
 
-Dockerfile có hai dạng thường gặp cho `CMD` và `ENTRYPOINT`:
+Dockerfiles have two common forms for `CMD` and `ENTRYPOINT`:
 
-- **Exec form:** mảng JSON, ví dụ `ENTRYPOINT ["python", "-u", "/app/app.py"]`. Docker truyền các phần tử cho executable mà **không tự khởi chạy shell**.
-- **Shell form:** một chuỗi lệnh, ví dụ `ENTRYPOINT python -u /app/app.py`. Với Linux image, lệnh được xử lý qua shell mặc định, thường là `/bin/sh -c`.
+- **Exec form:** a JSON array, for example `ENTRYPOINT ["python", "-u", "/app/app.py"]`. Docker passes the elements to the executable **without automatically starting a shell**.
+- **Shell form:** a command string, for example `ENTRYPOINT python -u /app/app.py`. For Linux images, the command is processed through the default shell, typically `/bin/sh -c`.
 
-Hai cách viết có thể đều khởi chạy được Python, nhưng shell form có thể tạo thêm một shell làm PID 1; shell có thể không chuyển tiếp tín hiệu dừng cho ứng dụng con. Exec form không tự thực hiện các tính năng như `$VAR`, `&&` hoặc redirect `>`. Điều này đặc biệt quan trọng trong ứng dụng phục vụ liên tục, worker xử lý job và triển khai có yêu cầu graceful shutdown.
+Both syntaxes may launch Python, but shell form can introduce an extra shell as PID 1, and that shell may fail to forward stop signals to the child application. Exec form does not automatically evaluate shell features such as `$VAR`, `&&`, or `>` redirection. This matters especially for long-running services, job workers, and deployments requiring graceful shutdown.
 
 ```mermaid
 flowchart TD
-    A["Docker Engine đọc ENTRYPOINT và CMD"] --> B{"Cú pháp?"}
-    B -->|Exec form| C["Executable + danh sách argv"]
-    B -->|Shell form| D["Shell phân tích chuỗi lệnh"]
-    C --> E["Tiến trình chính trong container"]
-    D --> F["Shell có thể tạo tiến trình ứng dụng con"]
+    A["Docker Engine reads ENTRYPOINT and CMD"] --> B{"Syntax?"}
+    B -->|Exec form| C["Executable + argv list"]
+    B -->|Shell form| D["Shell parses command string"]
+    C --> E["Main process inside container"]
+    D --> F["Shell may spawn child application process"]
     F --> E
-    E --> G["Nhận tín hiệu, thoát, trả exit code"]
+    E --> G["Receives signals, exits, returns exit code"]
 ```
 
-**Phạm vi:** Ví dụ trong bài dùng Linux container. Trên Docker Desktop Windows/macOS, các Linux container vẫn chạy trong môi trường có kernel Linux; còn Windows container có shell, cơ chế tiến trình và xử lý tín hiệu khác.
+**Scope:** Examples in this lesson use Linux containers. On Docker Desktop for Windows/macOS, Linux containers still run inside an environment with a Linux kernel; Windows containers have different shells, process models, and signal handling.
 
-## 2. Exec form: chương trình và đối số được phân định rõ
+## 2. Exec Form: Program and Arguments Are Clearly Delimited
 
 ```dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 CMD ["--port", "8080"]
 ```
 
-Nếu không có override lúc chạy, chương trình nhận:
+If not overridden at runtime, the program receives:
 
 ```text
 argv[0] = "python"
@@ -41,33 +41,33 @@ argv[3] = "--port"
 argv[4] = "8080"
 ```
 
-Trong trường hợp này, Python được chạy trực tiếp theo yêu cầu Docker; `--port` và `8080` là hai đối số mà ứng dụng phải hiểu. Docker **không tự phân tích thêm** nội dung đối số theo cú pháp shell.
+In this case, Python is executed directly as requested by Docker; `--port` and `8080` are two arguments that the application must understand. Docker **does not perform any further parsing** of argument contents according to shell syntax.
 
-### 2.1. Exec form yêu cầu mảng JSON hợp lệ
+### 2.1. Exec Form Requires a Valid JSON Array
 
 ```dockerfile
-# Đúng: các thành phần là chuỗi JSON có dấu nháy kép.
+# Valid: elements are double-quoted JSON strings.
 CMD ["echo", "Xin chao Docker"]
 
-# Không phải dạng JSON hợp lệ:
+# Not valid JSON:
 # CMD ['echo', 'Xin chao Docker']
 
-# Sai ý định: toàn bộ chuỗi bên dưới trở thành tên executable.
+# Wrong intent: the entire string below becomes the executable name.
 # CMD ["python app.py --port 8080"]
 ```
 
-Ví dụ `["echo", "Xin chao Docker"]` truyền một đối số có khoảng trắng cho `echo`. Nếu gộp nhiều từ trong phần tử đầu, Docker không tự tách phần tử đó thành executable và các tham số.
+The example `["echo", "Xin chao Docker"]` passes a single argument containing spaces to `echo`. If you combine multiple words in the first element, Docker will not split that element into an executable and arguments.
 
-### 2.2. Exec form không tự mở rộng biến môi trường
+### 2.2. Exec Form Does Not Automatically Expand Environment Variables
 
 ```dockerfile
 ENV PORT=8080
 CMD ["echo", "$PORT"]
 ```
 
-Đối số `"$PORT"` được chuyển nguyên văn cho `echo`. Không có shell tự thực hiện mở rộng biến tại runtime, vì thế ví dụ thường in `$PORT` chứ không in `8080`.
+The argument `"$PORT"` is passed literally to `echo`. There is no shell performing variable expansion at runtime, so this example typically prints `$PORT` rather than `8080`.
 
-Cách rõ ràng nhất là để ứng dụng đọc biến:
+The cleanest approach is for the application itself to read the variable:
 
 ```python
 import os
@@ -75,58 +75,58 @@ import os
 port = int(os.environ.get("PORT", "8080"))
 ```
 
-Khi thật sự cần shell expansion, có thể **gọi shell tường minh** trong exec form:
+When shell expansion is genuinely needed, you can **explicitly invoke a shell** inside exec form:
 
 ```dockerfile
 CMD ["/bin/sh", "-c", "echo \"PORT=$PORT\"; exec python /app/app.py --port \"$PORT\""]
 ```
 
-Ví dụ giả định ứng dụng hỗ trợ `--port` và image có `/bin/sh`. Shell sẽ đọc biến `PORT`, rồi `exec` thay shell bằng Python; như vậy ứng dụng trở thành tiến trình chính sau bước mở rộng.
+This example assumes the application supports `--port` and the image includes `/bin/sh`. The shell reads the `PORT` variable, and then `exec` replaces the shell with Python; thus the application becomes the main process after the expansion step.
 
-## 3. Shell form: shell xử lý chuỗi lệnh
+## 3. Shell Form: The Shell Processes the Command String
 
 ```dockerfile
 CMD echo "hello" && date
 ```
 
-Trên Linux image, dạng này thường tương đương:
+On a Linux image, this form is typically equivalent to:
 
 ```text
 /bin/sh -c 'echo "hello" && date'
 ```
 
-Shell chịu trách nhiệm về dấu nháy, mở rộng `$VAR`, glob `*.log`, pipeline `|`, nối lệnh `&&` và chuyển hướng `>`.
+The shell handles quoting, `$VAR` expansion, `*.log` globbing, `|` pipelines, `&&` command chaining, and `>` redirection.
 
-| Đặc tính | Exec form | Shell form |
+| Characteristic | Exec form | Shell form |
 |---|---|---|
-| Khai báo | `["python", "app.py"]` | `python app.py` |
-| Shell tự động | Không | Thường dùng `/bin/sh -c` trên Linux |
-| Ranh giới đối số | Theo từng phần tử mảng JSON | Theo quy tắc parsing và quoting của shell |
-| Mở rộng biến `$PORT` | Không tự mở rộng | Có, nếu dùng cú pháp shell phù hợp |
-| Pipeline/redirect | Không tự xử lý | Shell xử lý |
-| PID 1 | Executable thường là tiến trình chính nếu không dùng init | Shell có thể là PID 1 và tạo tiến trình con |
-| Truyền tín hiệu dừng | Có thể gửi trực tiếp đến executable | Phụ thuộc cách shell chạy/chuyển tiếp tín hiệu |
-| Ghép runtime args với ENTRYPOINT | Exec-form ENTRYPOINT hỗ trợ | Shell-form ENTRYPOINT không ghép theo cách này |
+| Declaration | `["python", "app.py"]` | `python app.py` |
+| Automatic shell | No | Usually uses `/bin/sh -c` on Linux |
+| Argument boundaries | By each JSON array element | By shell parsing and quoting rules |
+| `$PORT` variable expansion | Not expanded automatically | Yes, with appropriate shell syntax |
+| Pipelines/redirection | Not handled automatically | Handled by the shell |
+| PID 1 | Executable is usually main process if no init is used | Shell may be PID 1 and spawn a child process |
+| Stop signal delivery | Can be sent directly to the executable | Depends on how the shell runs/forwards signals |
+| Appending runtime args to ENTRYPOINT | Supported by exec-form ENTRYPOINT | Shell-form ENTRYPOINT does not append args this way |
 
-Một số shell tối ưu lệnh cuối bằng cách tự thay mình bằng executable. Vì vậy **không nên giả định** mọi shell form luôn tạo thêm đúng một process; hãy kiểm tra bằng `docker top`. Nếu cần hành vi dự đoán được, chọn exec form hoặc dùng `exec` tường minh.
+Some shells optimize the final command by replacing themselves with the executable. Therefore, **do not assume** every shell form always creates one extra process; verify with `docker top`. When predictable behavior is required, choose exec form or use explicit `exec`.
 
-### 3.1. Shell trong image khác shell trên host
+### 3.1. The Shell Inside the Image Differs from the Host Shell
 
-Dù gõ `docker build` trong PowerShell, shell-form `CMD` và `ENTRYPOINT` của Linux image vẫn thường dùng `/bin/sh -c`. Shell trên host chỉ phân tích dòng lệnh Docker CLI trước khi gửi yêu cầu cho daemon.
+Even if you type `docker build` in PowerShell, shell-form `CMD` and `ENTRYPOINT` in a Linux image still typically use `/bin/sh -c`. The host shell only parses the Docker CLI command line before sending the request to the daemon.
 
-Dockerfile có chỉ thị `SHELL` để thay shell mặc định cho các chỉ thị shell form phía sau:
+A Dockerfile has the `SHELL` instruction to change the default shell for subsequent shell-form instructions:
 
 ```dockerfile
-# Chỉ áp dụng khi image thực sự cài Bash.
+# Only applies if the image actually has Bash installed.
 SHELL ["/bin/bash", "-c"]
 CMD echo "Running in Bash"
 ```
 
-Chỉ thị `SHELL` không làm một exec-form `CMD ["python", "app.py"]` tự chạy qua Bash. Windows image có mặc định khác (chẳng hạn `cmd`), nên phải xem Dockerfile theo nền tảng image.
+The `SHELL` instruction does not make an exec-form `CMD ["python", "app.py"]` run through Bash. Windows images have different defaults (such as `cmd`), so read the Dockerfile according to the image's platform.
 
-## 4. Quan hệ giữa `ENTRYPOINT`, `CMD` và đối số `docker run`
+## 4. Relationship Between `ENTRYPOINT`, `CMD`, and `docker run` Arguments
 
-`CMD` thường cung cấp lệnh mặc định hoặc đối số mặc định cho `ENTRYPOINT`. `ENTRYPOINT` xác định executable chính. Khi dùng exec form, phần sau tên image trong `docker run IMAGE [COMMAND] [ARG...]` **thay thế toàn bộ CMD**; nếu đã có exec-form ENTRYPOINT thì các đối số mới được **nối vào ENTRYPOINT**.
+`CMD` typically supplies the default command or default arguments for `ENTRYPOINT`. `ENTRYPOINT` defines the main executable. When using exec form, everything after the image name in `docker run IMAGE [COMMAND] [ARG...]` **replaces the entire CMD**; if an exec-form ENTRYPOINT is present, the new arguments are **appended to ENTRYPOINT**.
 
 ```dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
@@ -134,125 +134,125 @@ CMD ["--mode", "serve"]
 ```
 
 ```bash
-# Chạy: python -u /app/app.py --mode serve
+# Runs: python -u /app/app.py --mode serve
 docker run demo/app:1
 
-# Chạy: python -u /app/app.py --mode debug
+# Runs: python -u /app/app.py --mode debug
 docker run demo/app:1 --mode debug
 ```
 
-| ENTRYPOINT của image | CMD của image | Sau IMAGE khi run | Hành vi |
+| Image ENTRYPOINT | Image CMD | After IMAGE on run | Behavior |
 |---|---|---|---|
-| Không có | `["echo", "old"]` | Không có | `echo old` |
-| Không có | `["echo", "old"]` | `echo new` | `echo new` |
-| `["echo"]` | `["old"]` | Không có | `echo old` |
+| None | `["echo", "old"]` | None | `echo old` |
+| None | `["echo", "old"]` | `echo new` | `echo new` |
+| `["echo"]` | `["old"]` | None | `echo old` |
 | `["echo"]` | `["old"]` | `new` | `echo new` |
 | `["python", "app.py"]` | `["--mode", "serve"]` | `--mode test` | `python app.py --mode test` |
-| Shell form `echo "fixed"` | `["old"]` | `new` | Shell form không tự chuyển `new` cho executable bên trong |
+| Shell form `echo "fixed"` | `["old"]` | `new` | Shell form does not automatically pass `new` to the inner executable |
 
-Lưu ý **đối số sau IMAGE không phải Docker options**. Trong lệnh `docker run -p 8080:80 IMAGE --port 80`, `-p` là tùy chọn Docker về cổng publish, còn `--port 80` là tham số của chương trình nếu ENTRYPOINT/CMD hỗ trợ. Nếu đặt `-p` sau image, ứng dụng có thể nhận nhầm nó thành đối số.
+Note that **arguments after IMAGE are not Docker options**. In `docker run -p 8080:80 IMAGE --port 80`, `-p` is a Docker option for publishing ports, while `--port 80` is an argument to the program if ENTRYPOINT/CMD supports it. If you place `-p` after the image name, the application may mistakenly receive it as an argument.
 
-### 4.1. Shell-form ENTRYPOINT thường không nhận CMD theo cách mong đợi
+### 4.1. Shell-Form ENTRYPOINT Usually Does Not Receive CMD as Expected
 
 ```dockerfile
 ENTRYPOINT echo "Starting"; python /app/app.py
 CMD ["--mode", "serve"]
 ```
 
-Đoạn trên **không** khiến Python tự nhận `--mode serve`. Tương tự, ghi `docker run IMAGE --mode test` không tự nối đối số này vào lời gọi Python bên trong shell-form ENTRYPOINT. Nếu muốn image hỗ trợ truyền tham số linh hoạt, nên dùng:
+The snippet above **does not** cause Python to receive `--mode serve`. Similarly, running `docker run IMAGE --mode test` does not append those arguments to the Python invocation inside the shell-form ENTRYPOINT. If you want an image to support flexible runtime arguments, use:
 
 ```dockerfile
 ENTRYPOINT ["python", "/app/app.py"]
 CMD ["--mode", "serve"]
 ```
 
-### 4.2. Thay executable bằng `--entrypoint`
+### 4.2. Overriding the Executable with `--entrypoint`
 
 ```bash
 docker run --rm --entrypoint python demo/app:1 --version
 ```
 
-Docker sẽ dùng `python` làm ENTRYPOINT mới và `--version` là đối số, thay vì chạy ứng dụng mặc định. Tùy chọn `--entrypoint` nằm **trước IMAGE**, bởi đây là tùy chọn Docker. Khi ghi đè ENTRYPOINT, không nên dựa vào CMD cũ: hãy truyền các đối số cần thiết sau image.
+Docker will use `python` as the new ENTRYPOINT and `--version` as its argument, instead of running the default application. The `--entrypoint` option goes **before IMAGE**, because it is a Docker option. When overriding ENTRYPOINT, do not rely on the old CMD: pass the required arguments after the image.
 
-`--entrypoint` yêu cầu tên hoặc đường dẫn executable, không phải một chuỗi shell được tự tách. Muốn chạy shell:
+`--entrypoint` expects an executable name or path, not a shell string that gets split automatically. To run a shell:
 
 ```bash
 docker run --rm --entrypoint /bin/sh demo/app:1 -c 'echo debug'
 ```
 
-Cách này chỉ hoạt động nếu image thực sự chứa `/bin/sh`. Một số image tối giản không có shell.
+This only works if the image actually contains `/bin/sh`. Some minimal images have no shell.
 
-## 5. PID 1 và cách `docker stop` gửi tín hiệu
+## 5. PID 1 and How `docker stop` Sends Signals
 
-Trong Linux container thông thường, executable do runtime khởi động trực tiếp mang **PID 1 trong PID namespace của container**. Nếu có thêm shell wrapper, shell có thể là PID 1 và chương trình thực sự là tiến trình con. Trên Docker host, cả hai vẫn là các tiến trình Linux do kernel quản lý với số PID theo namespace của host.
+In a typical Linux container, the executable started directly by the runtime has **PID 1 inside the container's PID namespace**. If there is an additional shell wrapper, the shell may be PID 1 and the actual program is a child process. On the Docker host, both remain Linux processes managed by the kernel with PIDs in the host's namespace.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người vận hành
+    participant U as Operator
     participant D as Docker Engine
-    participant P as PID 1 trong container
-    participant C as Tiến trình ứng dụng con
+    participant P as PID 1 in container
+    participant C as Child app process
     U->>D: docker stop
-    D->>P: Gửi tín hiệu dừng (thường SIGTERM)
-    opt Shell là PID 1
-      P-->>C: Có thể không chuyển tiếp tín hiệu
+    D->>P: Send stop signal (usually SIGTERM)
+    opt Shell is PID 1
+      P-->>C: May not forward signal
     end
-    alt PID 1 thoát trong thời gian chờ
+    alt PID 1 exits within timeout
       P-->>D: Exit code
-    else Hết thời gian chờ
+    else Timeout expires
       D->>P: SIGKILL
     end
-    D-->>U: Container đã dừng
+    D-->>U: Container stopped
 ```
 
-Mặc định thông thường trên Linux, `docker stop` gửi `SIGTERM` tới tiến trình chính; Docker có thể gửi `SIGKILL` nếu hết thời gian chờ. `SIGKILL` không thể bị ứng dụng bắt để dọn tài nguyên. Tín hiệu dừng có thể thay đổi qua `STOPSIGNAL` trong Dockerfile hoặc cấu hình khi tạo/dừng container.
+By default on Linux, `docker stop` sends `SIGTERM` to the main process; Docker may send `SIGKILL` if the timeout expires. `SIGKILL` cannot be caught by the application to clean up resources. The stop signal can be changed via `STOPSIGNAL` in the Dockerfile or configuration when creating/stopping the container.
 
-**PID 1 đặc biệt trên Linux:** một số tín hiệu có hành động mặc định là kết thúc tiến trình sẽ không có tác dụng như thông thường nếu PID 1 không thiết lập handler thích hợp. Vì thế exec form làm tín hiệu **đến thẳng executable**, nhưng ứng dụng vẫn phải có cơ chế xử lý dừng hợp lệ; không thể chỉ trông chờ vào việc dùng mảng JSON.
+**PID 1 is special on Linux:** several signals whose default action is termination do not take effect normally if PID 1 has not installed an appropriate handler. Thus exec form makes signals **arrive directly at the executable**, but the application still must implement valid shutdown handling; you cannot rely solely on using a JSON array.
 
-Khi một tiến trình cha không thu gom trạng thái các tiến trình con đã kết thúc, zombie process có thể xuất hiện. Một ứng dụng tạo nhiều process/worker cần có quản lý child thích hợp. Nếu cần, tùy chọn `docker run --init` thêm init tối giản làm PID 1, giúp chuyển tiếp tín hiệu và thu gom zombie; lúc đó ứng dụng sẽ **không còn là PID 1**.
+When a parent process fails to reap the exit status of terminated child processes, zombie processes can appear. An application that spawns multiple processes/workers must manage its children properly. If needed, the `docker run --init` option adds a minimal init as PID 1 to help forward signals and reap zombies; in that case the application will **no longer be PID 1**.
 
-### 5.1. Dạng exec thường giúp ứng dụng nhận tín hiệu trực tiếp
+### 5.1. Exec Form Usually Helps the Application Receive Signals Directly
 
 ```dockerfile
 ENTRYPOINT ["python", "-u", "/app/app.py"]
 ```
 
-Nếu ứng dụng có handler `SIGTERM`, nó có thể ngừng nhận request mới, kết thúc công việc dở dang, đóng tài nguyên rồi thoát. Nếu không xử lý tín hiệu hoặc shutdown quá thời hạn, Docker vẫn có thể cưỡng bức kết thúc container.
+If the application has a `SIGTERM` handler, it can stop accepting new requests, finish in-progress work, close resources, and exit. If it does not handle the signal or shutdown exceeds the timeout, Docker may still forcibly terminate the container.
 
-### 5.2. Shell wrapper có thể giữ tín hiệu ở lại PID 1
+### 5.2. A Shell Wrapper May Trap Signals at PID 1
 
 ```dockerfile
 ENTRYPOINT echo "Booting"; python -u /app/app.py; echo "Exited"
 ```
 
-Trong trường hợp này, shell điều khiển chuỗi gồm nhiều lệnh. Nếu shell không chuyển tiếp `SIGTERM` thì Python không biết container đang dừng. Khi hết timeout, container có thể bị kill, dẫn tới mất request hoặc dữ liệu đang ghi.
+In this case, the shell controls a sequence of multiple commands. If the shell does not forward `SIGTERM`, Python does not know the container is stopping. When the timeout expires, the container may be killed, leading to dropped requests or lost in-flight writes.
 
-Không nên khởi chạy server theo kiểu:
+Do not launch a server like this:
 
 ```sh
 python /app/app.py &
 exit 0
 ```
 
-Shell đã thoát nên container có thể dừng ngay, dù tiến trình con vừa được tạo.
+Because the shell exits, the container may stop immediately, despite the newly spawned child process.
 
-### 5.3. `STOPSIGNAL` và thời hạn shutdown
+### 5.3. `STOPSIGNAL` and Shutdown Timeout
 
 ```dockerfile
 STOPSIGNAL SIGTERM
 ```
 
-`STOPSIGNAL` quy định tín hiệu dừng, không tự cài signal handler cho ứng dụng. Có thể kiểm tra với thời hạn cụ thể:
+`STOPSIGNAL` specifies the stop signal; it does not install a signal handler for the application. You can test with a specific timeout:
 
 ```bash
 docker stop --time 10 my-container
 ```
 
-Khi sử dụng Compose, có thể đặt `stop_grace_period` cho thời gian dừng. Với một orchestrator khác, cần đọc timeout và cơ chế termination của orchestrator đó. Để thử graceful shutdown, dùng `docker stop` và quan sát log, thay vì chỉ dùng `docker kill`.
+When using Compose, you can set `stop_grace_period` for the stop timeout. With another orchestrator, check that orchestrator's timeouts and termination lifecycle. To test graceful shutdown, use `docker stop` and inspect logs rather than only using `docker kill`.
 
-## 6. Entry point script: giữ cả bước chuẩn bị lẫn tín hiệu đúng
+## 6. Entrypoint Scripts: Preserving Both Preparation Steps and Proper Signals
 
-Nhiều ứng dụng cần khởi tạo file, kiểm tra cấu hình hoặc quyền thư mục trước khi chạy. Có thể dùng một script mở đầu rồi **thay shell bằng chương trình chính** thông qua `exec`.
+Many applications need to initialize files, validate configuration, or adjust directory permissions before running. You can use a startup script and then **replace the shell with the main program** via `exec`.
 
 File `entrypoint.sh`:
 
@@ -261,7 +261,7 @@ File `entrypoint.sh`:
 set -eu
 
 echo "Checking runtime configuration..."
-# Thực hiện các bước chuẩn bị ngắn và có kiểm soát.
+# Perform brief, controlled preparation steps.
 
 exec "$@"
 ```
@@ -278,18 +278,18 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["python", "-u", "/app/app.py", "--label", "wrapper"]
 ```
 
-**Vì sao mẫu này hữu ích?**
+**Why is this pattern useful?**
 
-1. `ENTRYPOINT` chỉ định script khởi chạy. Script phải có shebang, quyền thực thi và line ending phù hợp với Linux; `COPY --chmod` là tính năng của Dockerfile frontend hiện đại.
-2. `"$@"` giữ đúng từng đối số được Docker truyền vào, kể cả đối số có dấu cách. `"$*"` hoặc `$@` không được quote có thể làm sai ranh giới đối số.
-3. `exec` thay tiến trình shell bằng chương trình chính, nên khi `docker stop` gửi tín hiệu, ứng dụng trực tiếp nhận tín hiệu (trừ trường hợp có init trung gian).
-4. Nếu chỉ dùng `"$@"` mà không có `exec`, shell vẫn có thể làm tiến trình cha và cần chủ động quản lý việc chuyển tiếp tín hiệu.
+1. `ENTRYPOINT` specifies the startup script. The script must have a shebang, executable permissions, and Linux line endings; `COPY --chmod` is a modern Dockerfile frontend feature.
+2. `"$@"` preserves each argument passed by Docker, including arguments with spaces. `"$*"` or unquoted `$@` can corrupt argument boundaries.
+3. `exec` replaces the shell process with the main program, so when `docker stop` sends a signal, the application receives it directly (unless an intermediate init is present).
+4. If you only run `"$@"` without `exec`, the shell remains the parent process and must actively manage signal forwarding.
 
-Trong script phức tạp có nhiều tiến trình, chỉ thêm `exec` vào một dòng chưa giải quyết được toàn bộ bài toán quản lý child, cleanup và timeout. Khi cần supervisor, phải chọn cơ chế giám sát phù hợp với vòng đời container.
+In complex scripts with multiple processes, merely adding `exec` to one line does not solve the full problem of child management, cleanup, and timeouts. When a supervisor is needed, choose a supervision mechanism suited to the container lifecycle.
 
-## 7. Thực hành so sánh hai image chạy cùng ứng dụng
+## 7. Lab: Comparing Two Images Running the Same Application
 
-Bài thực hành này dùng Python chỉ với thư viện chuẩn và không mở cổng mạng, giúp tập trung vào **PID và tín hiệu**. Chuẩn bị Docker Engine/CLI và khả năng tải image nền. Tạo thư mục `process-forms-demo`:
+This lab uses only the Python standard library and opens no network ports, keeping the focus on **PIDs and signals**. Ensure you have Docker Engine/CLI and can pull the base image. Create a directory `process-forms-demo`:
 
 ```text
 process-forms-demo/
@@ -298,7 +298,7 @@ process-forms-demo/
 └── Dockerfile.shell
 ```
 
-### 7.1. Viết chương trình nhận `SIGTERM`
+### 7.1. Write a Program That Handles `SIGTERM`
 
 File `app.py`:
 
@@ -335,9 +335,9 @@ while not stopping.wait(args.interval):
 print("graceful shutdown complete", flush=True)
 ```
 
-Chương trình in PID và PPID, lặp lại log `tick` và dừng khi nhận `SIGTERM`/`SIGINT`. Trong một web server thật, phần shutdown cần đóng kết nối và đợi các request đang xử lý theo deadline.
+The program prints its PID and PPID, repeatedly logs `tick`, and stops when receiving `SIGTERM`/`SIGINT`. In a real web server, shutdown should close listeners and wait for in-flight requests up to a deadline.
 
-### 7.2. Dockerfile dùng exec form
+### 7.2. Dockerfile Using Exec Form
 
 File `Dockerfile.exec`:
 
@@ -349,7 +349,7 @@ ENTRYPOINT ["python", "-u", "/app/app.py"]
 CMD ["--label", "exec"]
 ```
 
-### 7.3. Dockerfile dùng shell form
+### 7.3. Dockerfile Using Shell Form
 
 File `Dockerfile.shell`:
 
@@ -360,11 +360,11 @@ COPY app.py /app/app.py
 ENTRYPOINT echo "[wrapper] pid=$$"; python -u /app/app.py --label shell; echo "[wrapper] finished"
 ```
 
-Cố ý dùng chuỗi nhiều lệnh để shell phải đứng điều khiển Python và bước `echo` tiếp theo. Cách này minh họa rủi ro shell giữ PID 1 và không chuyển tiếp tín hiệu; đây **không phải mẫu ENTRYPOINT khuyến nghị** cho production.
+This intentionally uses a multi-command string so the shell must remain to control Python and the subsequent `echo` step. It illustrates the risk of the shell holding PID 1 and not forwarding signals; this is **not a recommended ENTRYPOINT pattern** for production.
 
-### 7.4. Build, chạy và quan sát
+### 7.4. Build, Run, and Observe
 
-Tại thư mục `process-forms-demo`:
+Inside `process-forms-demo`:
 
 ```bash
 docker build -f Dockerfile.exec -t demo/process-exec:1 .
@@ -382,9 +382,9 @@ docker logs --tail 10 process-exec
 docker logs --tail 10 process-shell
 ```
 
-Kết quả quan sát thường gặp: `process-exec` có Python ở PID 1 bên trong container; `process-shell` có shell ở PID 1 và Python là tiến trình con. `docker top` có thể in PID của Docker host, không phải PID bên trong container; so sánh `pid` do ứng dụng in với `docker top` để thấy sự khác biệt về PID namespace.
+Typical observations: `process-exec` has Python at PID 1 inside the container; `process-shell` has the shell at PID 1 and Python as a child process. `docker top` may print Docker host PIDs rather than container-internal PIDs; compare the `pid` printed by the app against `docker top` to see the PID namespace difference.
 
-### 7.5. Dừng và so sánh kết quả
+### 7.5. Stop and Compare Results
 
 ```bash
 docker stop --time 3 process-exec
@@ -396,27 +396,27 @@ docker inspect --format '{{.State.ExitCode}}' process-exec
 docker inspect --format '{{.State.ExitCode}}' process-shell
 ```
 
-**Kỳ vọng, cần xác minh trên môi trường thực tế:**
+**Expected outcomes, to be verified in your actual environment:**
 
-- `process-exec` thường nhận `SIGTERM` trực tiếp và ghi `received=SIGTERM` rồi `graceful shutdown complete`.
-- `process-shell` có thể không chuyển `SIGTERM` tới Python; ứng dụng không in log nhận tín hiệu và Docker có thể phải cưỡng bức kết thúc sau timeout. Hành vi cụ thể phụ thuộc shell/runtime.
-- `State.ExitCode=137` có thể xuất hiện khi bị `SIGKILL`, nhưng cũng có thể liên quan OOM; không kết luận nguyên nhân chỉ dựa vào exit code.
+- `process-exec` normally receives `SIGTERM` directly and logs `received=SIGTERM` followed by `graceful shutdown complete`.
+- `process-shell` may not forward `SIGTERM` to Python; the app logs no signal receipt and Docker may have to forcibly terminate it after the timeout. Exact behavior depends on the shell/runtime.
+- `State.ExitCode=137` can appear when killed by `SIGKILL`, though it can also relate to OOM; do not conclude the cause from exit code alone.
 
-Hai container ví dụ **không dùng `--rm`** để có thể đọc log và trạng thái sau khi dừng. Sau khi kiểm tra, dọn chúng:
+These two example containers **omit `--rm`** so you can read their logs and status after stopping. Once verified, clean them up:
 
 ```bash
 docker rm process-exec process-shell
 ```
 
-### 7.6. Kiểm tra thay CMD bằng đối số runtime
+### 7.6. Test Overriding CMD with Runtime Arguments
 
-Trong một terminal chạy foreground:
+In a foreground terminal:
 
 ```bash
 docker run --name process-override demo/process-exec:1 --label override
 ```
 
-Mở terminal thứ hai và dùng:
+Open a second terminal and run:
 
 ```bash
 docker stop process-override
@@ -424,32 +424,32 @@ docker logs process-override
 docker rm process-override
 ```
 
-Ứng dụng vẫn chạy dưới exec-form `ENTRYPOINT` nhưng `--label override` đã thay toàn bộ CMD mặc định `["--label", "exec"]`. Shell-form ENTRYPOINT trong image còn lại không hỗ trợ tự động nối runtime args theo quy tắc này.
+The application still runs under the exec-form `ENTRYPOINT`, but `--label override` replaced the entire default CMD `["--label", "exec"]`. The shell-form ENTRYPOINT in the other image does not support automatically appending runtime arguments by this rule.
 
-## 8. Trường hợp cần shell: dùng tường minh và kiểm soát
+## 8. When a Shell Is Needed: Use It Explicitly and Under Control
 
-Shell hữu ích khi cần pipeline, chuyển hướng, kiểm tra điều kiện hoặc tạo cấu hình động:
+A shell is useful when you need pipelines, redirection, conditional checks, or dynamic configuration generation:
 
 ```dockerfile
-# Có shell tường minh trong exec form.
+# Explicit shell inside exec form.
 CMD ["/bin/sh", "-c", "cat /app/input.txt | grep ERROR > /tmp/errors.txt"]
 ```
 
-Lệnh trên kết thúc sau khi xử lý xong file; container cũng kết thúc theo vòng đời tiến trình chính. Muốn chạy một service liên tục, cần gọi ứng dụng phù hợp và thiết kế tín hiệu dừng.
+The command above exits once it finishes processing the file; the container also exits according to the main process lifecycle. To run a continuous service, invoke the appropriate application and design stop signal handling.
 
-Đặc biệt, phân biệt `RUN` với `CMD`/`ENTRYPOINT`:
+In particular, distinguish `RUN` from `CMD`/`ENTRYPOINT`:
 
 ```dockerfile
-# Chạy trong lúc build; hiệu ứng filesystem được lưu vào image.
+# Runs during build; filesystem effects are saved into the image.
 RUN mkdir -p /app/data && echo ready > /app/data/status.txt
 
-# Chỉ chạy khi tạo/chạy container.
+# Runs only when creating/starting a container.
 CMD ["cat", "/app/data/status.txt"]
 ```
 
-Đừng dùng `RUN myserver` với kỳ vọng server sẽ tiếp tục chạy sau khi hoàn thành `docker build`.
+Do not use `RUN myserver` expecting the server to remain running after `docker build` finishes.
 
-Nếu cần đọc biến môi trường trước khi exec executable, tạo script:
+If you need to read environment variables before exec-ing an executable, create a script:
 
 ```sh
 #!/bin/sh
@@ -458,11 +458,11 @@ PORT="$(printenv PORT || echo 8080)"
 exec python /app/app.py --port "$PORT"
 ```
 
-Ví dụ giả định ứng dụng nhận `--port`. Giá trị từ biến môi trường vẫn cần được ứng dụng kiểm tra hợp lệ. Tránh nối input không tin cậy vào một chuỗi `sh -c` vì có thể gây command injection; nên truyền dữ liệu thành các phần tử argv riêng.
+This example assumes the application accepts `--port`. Values from environment variables still need validation by the application. Avoid interpolating untrusted input into a `sh -c` string, as that can cause command injection; pass data as separate argv elements instead.
 
-## 9. Liên hệ Docker Compose và triển khai
+## 9. Connection to Docker Compose and Deployment
 
-Với image `demo/process-exec:1` từ phần thực hành, Compose có thể ghi đè CMD:
+With the `demo/process-exec:1` image from the lab, Compose can override CMD:
 
 ```yaml
 services:
@@ -475,32 +475,32 @@ services:
     stop_grace_period: 15s
 ```
 
-Ở đây `command` thay CMD; exec-form ENTRYPOINT vẫn gọi Python. `init: true` bổ sung một init tối giản làm PID 1, còn Python là tiến trình con của init. `stop_grace_period` cho phép ứng dụng có thời gian dọn tài nguyên khi dừng.
+Here `command` replaces CMD; the exec-form ENTRYPOINT still invokes Python. `init: true` adds a minimal init as PID 1, with Python as its child process. `stop_grace_period` gives the application time to clean up resources when stopping.
 
-Cần nhớ:
+Keep in mind:
 
-- Dạng mảng `command`/`entrypoint` của Compose giữ ranh giới từng đối số.
-- Dạng chuỗi của `command` trong Compose **không mặc nhiên chạy qua shell** như shell-form CMD của Dockerfile. Khi cần shell, hãy chỉ định `/bin/sh -c` rõ ràng.
-- Compose có thể nội suy biến trong file cấu hình **trước khi** tạo container; đây là giai đoạn khác với shell mở rộng biến **bên trong** container.
-- Thay command/entrypoint trong Compose thường yêu cầu tạo lại container để có lệnh khởi động mới. `docker exec` chỉ chạy một tiến trình bổ sung trong container đang hoạt động, không sửa tiến trình chính.
+- Compose's array form of `command`/`entrypoint` preserves each argument's boundary.
+- The string form of `command` in Compose **does not implicitly run through a shell** like a Dockerfile's shell-form CMD. When a shell is needed, specify `/bin/sh -c` explicitly.
+- Compose may interpolate variables in the configuration file **before** creating the container; that stage differs from shell variable expansion **inside** the container.
+- Changing `command`/`entrypoint` in Compose usually requires recreating the container to apply the new startup command. `docker exec` only starts an additional process inside a running container and does not change the main process.
 
-Trong quy trình CI/CD, image nên được build và kiểm tra một lần, còn lệnh/đối số runtime được quản lý bằng cấu hình triển khai. Không nên truyền mật khẩu hoặc token dưới dạng argv vì dữ liệu đó có thể xuất hiện trong thông tin tiến trình, log của công cụ hoặc lịch sử shell.
+In CI/CD pipelines, images should be built and tested once, while runtime commands/arguments are managed through deployment configuration. Do not pass passwords or tokens via argv, because that data can appear in process listings, tooling logs, or shell history.
 
-## 10. Chẩn đoán lỗi khởi chạy và tín hiệu
+## 10. Troubleshooting Startup and Signal Issues
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/xử lý |
+| Symptom | Possible cause | Check / Resolution |
 |---|---|---|
-| `executable file not found` | Exec form gộp cả câu lệnh thành một phần tử, hoặc image không chứa executable. | Kiểm tra `Config.Entrypoint`/`Config.Cmd`, đường dẫn và quyền thực thi. |
-| `$PORT` in nguyên văn | Exec form không tự shell-expand. | Cho ứng dụng đọc env hoặc gọi shell có chủ đích. |
-| Đối số sau image không tới ứng dụng | Shell-form ENTRYPOINT hoặc CMD bị thay toàn bộ. | Xem cấu hình image và lệnh thực tế; chuyển sang exec form khi cần interface argv ổn định. |
-| `docker stop` mất nhiều thời gian | Shell PID 1 không forward signal, app không handle SIGTERM hoặc cleanup bị treo. | Kiểm tra `docker top`, log, ENTRYPOINT và timeout. |
-| Container thoát ngay | Tiến trình chính chạy xong; shell script thoát sớm; tham số không hợp lệ. | `docker ps -a`, `docker logs`, `State.ExitCode`. |
-| Zombie processes xuất hiện | Tiến trình cha không thu gom con. | Sửa quản lý child hoặc xem xét `--init`. |
-| `--entrypoint "sh -c"` không chạy | Docker không tự tách chuỗi thành executable và đối số. | Dùng `--entrypoint sh IMAGE -c '...'` nếu image có shell. |
-| Mã 137 bị hiểu ngay là OOM | Tiến trình có thể bị SIGKILL bởi timeout hoặc nguyên nhân khác. | Đối chiếu `State.OOMKilled`, log, thời điểm stop và metrics. |
-| Container `running` nhưng service lỗi | Chương trình còn sống nhưng chưa ready, bind sai cổng hoặc bị treo. | Healthcheck, log, port mapping và request thử. |
+| `executable file not found` | Exec form put the whole command into a single element, or the image lacks the executable. | Inspect `Config.Entrypoint`/`Config.Cmd`, file path, and execute permissions. |
+| `$PORT` printed literally | Exec form does not perform shell expansion. | Have the app read env vars or invoke a shell deliberately. |
+| Arguments after image don't reach app | Shell-form ENTRYPOINT, or CMD was replaced entirely. | Check image config and actual command; switch to exec form for a stable argv interface. |
+| `docker stop` takes a long time | Shell PID 1 doesn't forward signal, app lacks SIGTERM handler, or cleanup hangs. | Check `docker top`, logs, ENTRYPOINT, and timeout. |
+| Container exits immediately | Main process finished; shell script exited early; invalid arguments. | `docker ps -a`, `docker logs`, `State.ExitCode`. |
+| Zombie processes appear | Parent process is not reaping children. | Fix child management or consider `--init`. |
+| `--entrypoint "sh -c"` fails to run | Docker does not split the string into executable and arguments. | Use `--entrypoint sh IMAGE -c '...'` if the image has a shell. |
+| Exit code 137 immediately assumed to be OOM | Process may have received SIGKILL due to timeout or another cause. | Cross-check `State.OOMKilled`, logs, stop timestamps, and metrics. |
+| Container `running` but service fails | Program is alive but not ready, bound to wrong port, or hung. | Healthcheck, logs, port mapping, and test requests. |
 
-Các lệnh quan sát hữu ích, với điều kiện container còn tồn tại:
+Useful inspection commands, assuming the container still exists:
 
 ```bash
 docker image inspect demo/process-exec:1 \
@@ -513,27 +513,27 @@ docker inspect process-exec \
   --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} OOM={{.State.OOMKilled}}'
 ```
 
-Nếu đang tái hiện lỗi, nên tạm **bỏ `--rm`** để container đã thoát vẫn có log/inspect phục vụ điều tra. Dòng `COMMAND` của `docker ps` có thể được rút gọn; `docker inspect` phù hợp hơn để kiểm tra chính xác.
+When reproducing errors, temporarily **omit `--rm`** so exited containers retain logs/inspect metadata for investigation. The `COMMAND` column in `docker ps` may be truncated; `docker inspect` is better suited for exact inspection.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. `ENTRYPOINT ["python", "app.py"]` khác `ENTRYPOINT python app.py` ở quá trình phân tích lệnh và cây tiến trình thế nào?
-2. Vì sao `CMD ["echo", "$PORT"]` không tự in giá trị biến `PORT` trong container?
-3. Với exec-form ENTRYPOINT và CMD mặc định, đối số sau `docker run IMAGE` thay đổi thành phần nào?
-4. Vì sao shell-form ENTRYPOINT có thể làm các tham số `--mode debug` sau IMAGE không được truyền cho ứng dụng?
-5. Khi `docker stop`, PID 1 thường nhận tín hiệu gì? Điều gì xảy ra nếu không thoát trong timeout?
-6. `exec "$@"` trong entrypoint script khác `"$@"` không có exec ở điểm nào?
-7. Bật `--init` thay đổi tiến trình PID 1 thế nào và giúp giải quyết vấn đề gì?
-8. Vì sao exit code 137 chưa đủ khẳng định container bị OOM?
-9. Khi nào hợp lý để dùng `/bin/sh -c` trong exec form?
-10. Dạng chuỗi `command` trong Compose có tự động shell-expand `$PORT` như shell-form CMD không?
+1. How does `ENTRYPOINT ["python", "app.py"]` differ from `ENTRYPOINT python app.py` in command parsing and process tree?
+2. Why does `CMD ["echo", "$PORT"]` not automatically print the value of `PORT` inside the container?
+3. With an exec-form ENTRYPOINT and default CMD, which component do arguments after `docker run IMAGE` modify?
+4. Why can a shell-form ENTRYPOINT prevent `--mode debug` arguments after IMAGE from being passed to the application?
+5. During `docker stop`, what signal does PID 1 usually receive? What happens if it does not exit before the timeout?
+6. How does `exec "$@"` in an entrypoint script differ from `"$@"` without `exec`?
+7. How does enabling `--init` change PID 1, and what problems does it help solve?
+8. Why is exit code 137 alone not enough to confirm a container was OOM-killed?
+9. When is it reasonable to use `/bin/sh -c` inside exec form?
+10. Does Compose's string-form `command` automatically shell-expand `$PORT` like shell-form CMD?
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- **Câu 1–2:** Exec form có argv trực tiếp, không tự gọi shell hoặc mở rộng biến; shell form đi qua parser của shell.
-- **Câu 3–4:** Runtime args thay toàn bộ CMD và nối vào exec-form ENTRYPOINT; shell-form ENTRYPOINT không ghép đối số vào executable theo quy tắc ấy.
-- **Câu 5–6:** Docker thường gửi SIGTERM tới PID 1, sau timeout có thể dùng SIGKILL; `exec "$@"` thay shell bằng executable và giữ ranh giới argv.
-- **Câu 7–8:** `--init` tạo init làm PID 1 để chuyển tín hiệu/thu gom zombie. Mã 137 có thể do nhiều nguồn SIGKILL, cần xem OOMKilled và sự kiện.
-- **Câu 9–10:** Chỉ gọi shell khi cần cú pháp shell và kiểm soát rõ vòng đời; Compose string command không mặc nhiên là shell form.
+- **Questions 1–2:** Exec form passes argv directly without invoking a shell or expanding variables; shell form passes through the shell parser.
+- **Questions 3–4:** Runtime args replace the entire CMD and append to an exec-form ENTRYPOINT; a shell-form ENTRYPOINT does not append arguments to the inner executable according to that rule.
+- **Questions 5–6:** Docker usually sends SIGTERM to PID 1, and may send SIGKILL after timeout; `exec "$@"` replaces the shell with the executable while preserving argv boundaries.
+- **Questions 7–8:** `--init` runs an init as PID 1 to forward signals and reap zombies. Code 137 can stem from multiple SIGKILL sources; check `OOMKilled` and events.
+- **Questions 9–10:** Invoke a shell only when shell syntax is required and lifecycle is explicitly managed; Compose string commands are not implicitly shell form.
 
-Chọn đúng exec form hay shell form giúp container nhận chính xác executable và đối số, đồng thời giảm lỗi tín hiệu, zombie và shutdown khi vận hành Docker Engine, Dockerfile và Compose.
+Choosing exec form vs. shell form properly ensures containers receive the exact executable and arguments intended, while reducing signal, zombie, and shutdown failures when operating Docker Engine, Dockerfiles, and Compose.

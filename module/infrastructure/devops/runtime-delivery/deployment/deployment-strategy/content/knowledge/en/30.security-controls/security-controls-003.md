@@ -1,86 +1,86 @@
-# Phân tách môi trường và quyền truy cập của phiên bản thử nghiệm
+# Environment Isolation and Access Control for Candidate Versions
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, phiên bản thử nghiệm (candidate) thường được chạy song song với phiên bản ổn định (stable) để kiểm tra startup, readiness, tải, hành vi nghiệp vụ và khả năng tương thích trước khi mở rộng traffic. Nhưng việc chỉ gắn nhãn `test`, tạo một namespace riêng hoặc giảm traffic xuống 5% chưa đủ để bảo vệ production. Candidate vẫn có thể đọc dữ liệu thật, gọi API nội bộ, sử dụng secret production hoặc ghi dữ liệu ngoài phạm vi nếu identity và network permission của nó quá rộng.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, a candidate version is often run alongside a stable version to verify startup, readiness, load, business behavior, and compatibility before expanding traffic. However, simply adding a `test` label, creating a separate namespace, or reducing traffic to 5% is not enough to protect production. A candidate can still read real data, call internal APIs, use production secrets, or write out-of-scope data if its identity and network permissions are too broad.
 
-Phân tách môi trường và quyền truy cập cần được thiết kế như một ranh giới bảo mật xuyên suốt: tài khoản/project/cluster, namespace và workload, service identity, RBAC/IAM, network, secret, dữ liệu, routing và quyền của người vận hành. Mức cô lập phải tương ứng với mức độ tin cậy của code thử nghiệm và hậu quả nếu code bị lỗi hoặc bị khai thác.
+Environment isolation and access control must be designed as an end-to-end security boundary: account/project/cluster, namespace and workload, service identity, RBAC/IAM, network, secrets, data, routing, and operator permissions. The level of isolation must match the trust level of the experimental code and the consequences if that code has bugs or is exploited.
 
-Bài học này hướng dẫn lựa chọn mức isolation phù hợp, cấp quyền tối thiểu cho candidate, bảo vệ dữ liệu và secret, kiểm soát truy cập vào endpoint thử nghiệm, phối hợp CI/CD và GitOps, quản lý quyền promote/rollback, ghi audit và áp dụng các kiểm soát này cho Kubernetes hoặc cloud.
+This lesson guides you through selecting the appropriate isolation level, granting least privilege to candidates, protecting data and secrets, controlling access to test endpoints, coordinating CI/CD and GitOps, managing promote/rollback permissions, logging audits, and applying these controls to Kubernetes or cloud environments.
 
-## 1. Vì sao cần tách môi trường và quyền của candidate?
+## 1. Why Isolate Candidate Environments and Permissions?
 
-Candidate có thể chứa code mới chưa được kiểm chứng đầy đủ. Khi chạy, nó có thể:
+A candidate may contain new code that has not been fully verified. When running, it can:
 
-- Đọc hoặc sửa dữ liệu production vượt quá phạm vi test.
-- Gọi nhầm payment, email, notification hoặc API đối tác thật.
-- Ghi message vào queue production hoặc tiêu thụ message của workload khác.
-- Truy cập secret, signing key, database credential hoặc cloud metadata không cần thiết.
-- Gây tải lên database, broker hoặc dịch vụ dùng chung.
-- Bị gọi trực tiếp qua endpoint preview mà không qua gateway xác thực.
-- Bị người dùng hoặc pipeline không có thẩm quyền thay đổi traffic, image hay cấu hình.
+- Read or modify production data beyond test scope.
+- Accidentally trigger real payments, emails, notifications, or partner APIs.
+- Publish messages to production queues or consume messages meant for other workloads.
+- Access unneeded secrets, signing keys, database credentials, or cloud metadata.
+- Overload shared databases, brokers, or services.
+- Be called directly via preview endpoints bypassing gateway authentication.
+- Have its traffic, image, or configuration altered by unauthorized users or pipelines.
 
-Mục tiêu của isolation là giới hạn **blast radius** khi candidate có lỗi hoặc bị xâm nhập. Một candidate chỉ nên có quyền với tài nguyên cần cho bài kiểm thử, trong thời gian cần thiết và trong phạm vi được phê duyệt.
+The goal of isolation is to limit the **blast radius** when a candidate fails or is compromised. A candidate should only have access to resources required for the test, for the duration needed, and within the approved scope.
 
-### 1.1. Phân biệt môi trường thử nghiệm và production canary
+### 1.1. Distinguishing Test Environments and Production Canaries
 
-Hai tình huống thường bị gọi chung là “test version” nhưng có rủi ro khác nhau:
+Two scenarios often loosely called "test versions" carry different risks:
 
-| Tình huống | Traffic/data | Quyền cần thiết | Mục tiêu kiểm soát |
+| Scenario | Traffic/Data | Required Permissions | Control Objective |
 |---|---|---|---|
-| Test/staging candidate | Dữ liệu synthetic hoặc đã masking; traffic nội bộ/test | Identity riêng, quyền thấp, không có quyền ghi production | Kiểm thử chức năng, tích hợp, startup, tải và bảo mật |
-| Preview trước production | Traffic từ tester/nhóm được phép; dữ liệu test hoặc subset được phê duyệt | Quyền giới hạn theo tester, route và dependency | Xác minh hành vi gần production mà không mở công khai |
-| Production canary | Một phần traffic production và có thể xử lý dữ liệu thật | Quyền production tối thiểu theo đúng nghiệp vụ của candidate | Đo hành vi thực tế với blast radius được giới hạn |
+| Test/staging candidate | Synthetic or masked data; internal/test traffic | Dedicated identity, low privileges, no production write rights | Functional, integration, startup, load, and security testing |
+| Pre-production preview | Traffic from authorized testers/groups; test data or approved subset | Permissions restricted by tester, route, and dependencies | Verify near-production behavior without public exposure |
+| Production canary | A portion of production traffic that may process real data | Minimum production permissions aligned with the candidate's business operations | Measure real-world behavior with a bounded blast radius |
 
-Production canary không phải staging. Khi candidate nhận request thật, nó đang xử lý dữ liệu và side effect production. Không thể dùng quyền staging để giả định an toàn nếu candidate cần ghi đơn hàng hoặc gọi payment provider; thay vào đó cần cấp đúng quyền production nhưng giới hạn theo service, operation, tenant/cohort và quota có thể áp dụng.
+A production canary is not staging. When a candidate receives real requests, it processes production data and causes production side effects. Staging permissions cannot be assumed safe if the candidate must record orders or call a payment provider; instead, grant appropriate production permissions constrained by service, operation, tenant/cohort, and applicable quotas.
 
-## 2. Xác định ranh giới bảo mật theo nhiều lớp
+## 2. Defining Multi-Layered Security Boundaries
 
-Không có một lớp duy nhất đảm bảo isolation. Có thể thiết kế theo các lớp sau:
+No single layer guarantees isolation. Boundaries can be designed across these layers:
 
-1. **Organization/account/project/subscription:** tách billing, IAM boundary, quota và tài nguyên cloud.
-2. **Network/VPC/VNet:** tách subnet, route, firewall, private endpoint và egress.
-3. **Cluster/node pool:** tách control plane, node, kernel và workload có mức tin cậy khác nhau.
-4. **Namespace/workload:** tách resource quota, service account, policy và lifecycle.
-5. **Identity/authorization:** mỗi workload và operator có danh tính, quyền riêng.
-6. **Data/secret:** tách database, schema, bucket, key, credential và dữ liệu test.
-7. **Ingress/routing:** giới hạn ai được gọi preview/candidate và candidate nhận loại traffic nào.
-8. **CI/CD/GitOps:** giới hạn ai được build, approve, deploy, đổi route và promote.
-9. **Audit/observability:** ghi nhận truy cập, thay đổi và hoạt động nhạy cảm.
+1. **Organization/account/project/subscription:** separates billing, IAM boundaries, quotas, and cloud resources.
+2. **Network/VPC/VNet:** separates subnets, routes, firewalls, private endpoints, and egress.
+3. **Cluster/node pool:** separates control planes, nodes, kernels, and workloads of differing trust levels.
+4. **Namespace/workload:** separates resource quotas, service accounts, policies, and lifecycles.
+5. **Identity/authorization:** each workload and operator has a distinct identity and permissions.
+6. **Data/secrets:** separates databases, schemas, buckets, keys, credentials, and test data.
+7. **Ingress/routing:** restricts who can call preview/candidate endpoints and what traffic types the candidate receives.
+8. **CI/CD/GitOps:** restricts who can build, approve, deploy, update routes, and promote.
+9. **Audit/observability:** records accesses, changes, and sensitive operations.
 
-Mức cô lập càng mạnh thì chi phí vận hành và độ phức tạp càng cao. Chọn ranh giới dựa trên threat model, compliance, độ nhạy dữ liệu, mức tin cậy của code và khả năng chịu rủi ro.
+Stronger isolation increases operational cost and complexity. Select boundaries based on your threat model, compliance needs, data sensitivity, code trust level, and risk tolerance.
 
-### 2.1. Các mức isolation thường gặp
+### 2.1. Common Isolation Levels
 
-| Mức | Cách triển khai | Ưu điểm | Giới hạn/rủi ro |
+| Level | Implementation | Advantages | Limitations/Risks |
 |---|---|---|---|
-| Cùng process/function, khác version | Nhiều version trong cùng function hoặc runtime; routing theo alias | Chi phí thấp, chuyển version nhanh | Có thể dùng chung một số cấu hình, identity, quota hoặc tài nguyên tùy nền tảng |
-| Cùng cluster, khác namespace | Namespace riêng cho staging/candidate | Tách namespaced resources, quota và một số policy | Namespace không phải ranh giới kernel/network tuyệt đối; cluster-scoped resources và node vẫn dùng chung |
-| Cùng cluster, khác node pool | Candidate chạy trên node riêng, có taint/affinity | Tách compute và giảm ảnh hưởng noisy neighbor | Vẫn dùng chung control plane, kernel nếu cùng loại node và một số network/control resources |
-| Khác cluster, cùng cloud account/project | Cluster độc lập, có network/IAM riêng | Tách control plane và cấu hình cluster | Account/project-level permission, quota hoặc network có thể vẫn dùng chung |
-| Khác account/project/subscription | Tách identity, network, quota, billing và resource ownership | Ranh giới mạnh hơn, phù hợp workload không tin cậy hoặc dữ liệu nhạy cảm | Quản trị, kết nối và đồng bộ phức tạp hơn |
+| Same process/function, different versions | Multiple versions in the same function or runtime; alias-based routing | Low cost, fast version switching | May share configurations, identities, quotas, or resources depending on the platform |
+| Same cluster, different namespaces | Separate namespaces for staging/candidate | Separates namespaced resources, quotas, and some policies | Namespaces are not absolute kernel/network boundaries; cluster-scoped resources and nodes remain shared |
+| Same cluster, different node pools | Candidate runs on dedicated nodes with taints/affinity | Separates compute and reduces noisy-neighbor impact | Still shares control plane, kernel (if same node type), and some network/control resources |
+| Separate clusters, same cloud account/project | Independent clusters with separate networks/IAM | Separates control planes and cluster configurations | Account/project-level permissions, quotas, or networks may still be shared |
+| Separate accounts/projects/subscriptions | Separates identities, networks, quotas, billing, and resource ownership | Stronger boundary, suited for untrusted workloads or sensitive data | Higher governance, connectivity, and synchronization complexity |
 
-Namespace hữu ích cho quản trị và policy nhưng không nên được xem như một sandbox chống lại mọi workload độc hại. Với code không tin cậy, workload có yêu cầu compliance cao hoặc cần cách ly tenant mạnh, cân nhắc cluster/account riêng, node isolation và runtime hardening.
+Namespaces help with governance and policy, but should not be treated as a sandbox against malicious workloads. For untrusted code, high-compliance workloads, or strong tenant isolation requirements, consider separate clusters/accounts, node isolation, and runtime hardening.
 
-## 3. Nguyên tắc cấp quyền tối thiểu
+## 3. Principles of Least Privilege
 
-Candidate cần quyền ít nhất để hoàn thành test hoặc xử lý phần traffic được phân bổ. Áp dụng các nguyên tắc:
+A candidate needs the minimum permissions required to complete tests or handle its allocated traffic share. Apply these principles:
 
-- **Deny by default:** không có quyền thì mặc định bị từ chối.
-- **Least privilege:** chỉ cấp action/resource cần thiết, tránh `*` nếu không bắt buộc.
-- **Separate identities:** stable, candidate, CI deployer và human operator có identity riêng khi kiến trúc cho phép.
-- **Short-lived access:** dùng token/credential có thời hạn ngắn và rotation tự động.
-- **Environment-scoped:** identity staging không được kế thừa quyền production.
-- **Resource-scoped:** giới hạn theo ARN/resource ID, namespace, database/schema, bucket hoặc topic cụ thể.
-- **Operation-scoped:** tách read, write, delete, publish, consume, admin và key-use.
-- **Auditable:** mọi quyền nhạy cảm và thay đổi quyền đều có owner, lý do và audit event.
-- **Revocable:** có thể thu hồi candidate identity hoặc route mà không làm ảnh hưởng stable.
+- **Deny by default:** access is denied unless explicitly granted.
+- **Least privilege:** grant only required actions/resources, avoiding `*` unless mandatory.
+- **Separate identities:** stable, candidate, CI deployer, and human operators each have distinct identities where architecture permits.
+- **Short-lived access:** use short-lived tokens/credentials with automatic rotation.
+- **Environment-scoped:** staging identities must not inherit production permissions.
+- **Resource-scoped:** restrict to specific ARNs/resource IDs, namespaces, databases/schemas, buckets, or topics.
+- **Operation-scoped:** separate read, write, delete, publish, consume, admin, and key-use actions.
+- **Auditable:** sensitive permissions and permission changes carry an owner, justification, and audit events.
+- **Revocable:** candidate identities or routes can be revoked without affecting stable.
 
-Không dùng chung một admin credential cho cả stable và candidate chỉ để cấu hình đơn giản. Nếu hai version dùng chung một role, hãy kiểm tra role đó có quyền rộng hơn nhu cầu của candidate hay không; tách workload hoặc thu hẹp policy khi có thể.
+Do not share a single admin credential between stable and candidate simply to ease configuration. If both versions share a role, verify whether that role grants more permissions than the candidate needs; split workloads or narrow policies whenever possible.
 
-## 4. Phân tách Kubernetes Namespace, ServiceAccount và RBAC
+## 4. Isolating Kubernetes Namespaces, ServiceAccounts, and RBAC
 
-### 4.1. Tạo namespace riêng
+### 4.1. Creating Dedicated Namespaces
 
-Có thể tạo namespace riêng cho preview hoặc candidate:
+You can create a dedicated namespace for preview or candidate workloads:
 
 ```yaml
 apiVersion: v1
@@ -95,11 +95,11 @@ metadata:
     pod-security.kubernetes.io/warn: restricted
 ```
 
-Namespace giúp giới hạn nhiều resource namespaced và làm cơ sở áp dụng quota, network policy, RBAC và admission policy. Pod Security Admission labels cần được cluster hỗ trợ và cấu hình đúng; nhãn namespace không tự thay thế toàn bộ security context của Pod.
+Namespaces help constrain many namespaced resources and serve as the anchor for quotas, network policies, RBAC, and admission policies. Pod Security Admission labels require cluster support and proper configuration; namespace labels alone do not replace the full Pod security context.
 
-### 4.2. ServiceAccount riêng cho candidate
+### 4.2. Dedicated ServiceAccount for the Candidate
 
-Mỗi workload nên dùng service identity phù hợp. Nếu ứng dụng không cần gọi Kubernetes API, tắt tự động mount token:
+Each workload should use an appropriate service identity. If the application does not need to call the Kubernetes API, disable automatic token mounting:
 
 ```yaml
 apiVersion: v1
@@ -110,7 +110,7 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Nếu cần gọi Kubernetes API, chỉ cấp quyền cụ thể. Ví dụ candidate chỉ được đọc ConfigMap trong namespace của nó:
+If Kubernetes API calls are needed, grant only specific permissions. For example, allowing the candidate to read only a single ConfigMap in its namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -139,25 +139,25 @@ roleRef:
   name: checkout-candidate-config-reader
 ```
 
-RoleBinding chỉ cấp quyền trong namespace tương ứng. Tránh gán `cluster-admin`, `edit` hoặc `admin` cho service account của ứng dụng. Quyền đọc Secret cũng cần được cấp riêng và chỉ cho đúng secret name nếu ứng dụng thật sự cần truy cập Kubernetes Secret API.
+RoleBindings grant permissions solely within the corresponding namespace. Avoid assigning `cluster-admin`, `edit`, or `admin` to application service accounts. Secret read access should also be granted separately and scoped to exact secret names if the app truly needs Kubernetes Secret API access.
 
-### 4.3. Tách quyền operator và deployer
+### 4.3. Separating Operator and Deployer Permissions
 
-Người phát triển có thể cần xem log của candidate nhưng không nhất thiết được đọc Secret hoặc sửa production Service. CI deployer có thể cập nhật Deployment ở namespace preview nhưng không được cấp quyền sửa ClusterRole, admission policy hoặc namespace production.
+Developers may need to view candidate logs without needing to read Secrets or modify production Services. A CI deployer may update Deployments in a preview namespace without having permission to edit ClusterRoles, admission policies, or production namespaces.
 
-| Identity | Quyền phù hợp | Không nên mặc định có |
+| Identity | Appropriate Permissions | Should Not Have by Default |
 |---|---|---|
-| Developer/tester | Xem Pod status, log và test endpoint theo quyền | Đọc Secret, exec vào Pod production, sửa traffic production |
-| Preview deployer | Tạo/cập nhật resource trong namespace preview được chỉ định | Cluster admin, quyền trên namespace production |
-| Production approver | Phê duyệt promotion theo policy | Dùng chung credential của runtime workload |
-| Runtime candidate | Truy cập dependency được cấp riêng | Quyền quản trị Kubernetes hoặc truy cập mọi namespace |
-| Auditor | Đọc audit/release record | Sửa workload, secret hoặc decision history |
+| Developer/tester | View Pod status, logs, and authorized test endpoints | Read Secrets, exec into production Pods, modify production traffic |
+| Preview deployer | Create/update resources in designated preview namespace | `cluster-admin`, permissions on production namespaces |
+| Production approver | Approve promotions per policy | Sharing credentials with runtime workloads |
+| Runtime candidate | Access specifically granted dependencies | Kubernetes administration rights or cross-namespace access |
+| Auditor | Read audit/release records | Modify workloads, secrets, or decision history |
 
-## 5. Network isolation và kiểm soát egress
+## 5. Network Isolation and Egress Control
 
-Candidate không nên được phép kết nối mọi địa chỉ nội bộ chỉ vì nó chạy trong VPC hoặc cluster. Áp dụng network policy/firewall theo hướng deny-by-default, sau đó chỉ mở các luồng cần thiết.
+A candidate must not be allowed to connect to every internal address merely because it runs in the VPC or cluster. Apply deny-by-default network policies/firewalls, then open only necessary flows.
 
-Với Kubernetes, NetworkPolicy cần CNI hỗ trợ enforcement. Ví dụ policy dưới đây chặn ingress/egress mặc định cho Pod trong namespace preview; các policy bổ sung sẽ mở các luồng cụ thể:
+In Kubernetes, `NetworkPolicy` requires a CNI that supports enforcement. The following example blocks ingress/egress by default for Pods in the `checkout-preview` namespace; additional policies then open specific flows:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -172,7 +172,7 @@ spec:
     - Egress
 ```
 
-Ví dụ chỉ cho phép traffic từ preview gateway vào port 8080 và egress đến DNS cùng một service dependency đã gắn label. Cần điều chỉnh selector, namespace và port theo cluster thực tế:
+Example allowing traffic only from the preview gateway on port 8080 and egress to DNS plus a labeled service dependency. Adjust selectors, namespaces, and ports to match your cluster:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -224,170 +224,170 @@ spec:
           port: 5432
 ```
 
-Ví dụ là cấu trúc minh họa; một số CNI xử lý DNS, namespace labels hoặc policy composition khác nhau. Cần xác minh policy được enforce bằng connectivity test. NetworkPolicy chuẩn của Kubernetes không cung cấp mọi khả năng FQDN egress hoặc kiểm soát layer 7; dùng firewall, service mesh hoặc egress gateway nếu cần kiểm soát hostname/API bên ngoài.
+This example illustrates structure; some CNIs handle DNS, namespace labels, or policy composition differently. Verify enforcement via connectivity tests. Standard Kubernetes `NetworkPolicy` does not provide full FQDN egress or Layer 7 controls; use firewalls, service meshes, or egress gateways when external hostnames/APIs must be constrained.
 
-### 5.1. Egress thường quan trọng hơn ingress
+### 5.1. Egress Is Often More Critical Than Ingress
 
-Một candidate bị lộ endpoint có thể nguy hiểm, nhưng một candidate có quyền egress rộng cũng có thể truy cập metadata endpoint, database production hoặc API đối tác. Hãy xác định:
+An exposed candidate endpoint is risky, yet a candidate with broad egress can reach metadata endpoints, production databases, or partner APIs. Explicitly define:
 
-- DNS resolver và endpoint nội bộ cần thiết.
-- Database/test broker riêng.
-- API mock hoặc sandbox của đối tác.
-- Secret manager/KMS endpoint cần dùng.
-- Telemetry collector.
-- Các destination bị cấm, đặc biệt production control plane hoặc metadata endpoint không cần thiết.
+- Required DNS resolvers and internal endpoints.
+- Dedicated test databases/brokers.
+- Partner mocks or sandboxes.
+- Required secret manager/KMS endpoints.
+- Telemetry collectors.
+- Prohibited destinations, especially production control planes or unnecessary metadata endpoints.
 
-Không cho phép `0.0.0.0/0` egress chỉ để test nhanh nếu có thể thay bằng danh sách destination rõ ràng. Nếu cần internet package download, thực hiện ở build stage hoặc qua proxy có policy; runtime candidate thường không cần tải dependency tùy ý.
+Do not allow `0.0.0.0/0` egress simply for quick testing when an explicit destination list can be used. If internet package downloads are needed, run them during the build stage or through a policy-enforcing proxy; runtime candidates rarely need arbitrary dependency downloads.
 
-## 6. Tách secret, credential và workload identity
+## 6. Separating Secrets, Credentials, and Workload Identities
 
-Candidate không nên dùng chung database password, API key, signing key hoặc cloud role với production stable nếu nó không cần quyền tương đương.
+A candidate should not share database passwords, API keys, signing keys, or cloud roles with production stable if it does not require equivalent permissions.
 
-### 6.1. Secret theo môi trường
+### 6.1. Environment-Scoped Secrets
 
-- Staging dùng database/broker/bucket riêng hoặc dữ liệu đã masking.
-- Preview dùng secret scope theo preview environment và có TTL.
-- Production canary chỉ nhận secret production tối thiểu cho nghiệp vụ mà candidate thực sự phục vụ.
-- Không bake secret vào container image, source code, ConfigMap hoặc build log.
-- Không copy production secret sang staging để “giống môi trường thật”.
+- Staging uses separate databases/brokers/buckets or masked data.
+- Preview uses secrets scoped to the preview environment with a TTL.
+- Production canary receives only the minimum production secrets needed for the business functions it serves.
+- Never bake secrets into container images, source code, ConfigMaps, or build logs.
+- Never copy production secrets to staging to "mirror reality."
 
-Secret nên được lấy từ secret manager hoặc cơ chế workload identity; hạn chế lưu giá trị bí mật trực tiếp trong Git. Nếu GitOps dùng encrypted secret, kiểm soát ai được giải mã và nơi key giải mã tồn tại.
+Retrieve secrets from a secret manager or via workload identity; avoid storing secret values directly in Git. If GitOps uses encrypted secrets, control who can decrypt them and where decryption keys reside.
 
-### 6.2. Workload identity thay cho credential tĩnh
+### 6.2. Workload Identity Over Static Credentials
 
-Trên cloud, ưu tiên federated workload identity, IAM role/service account binding hoặc managed identity thay cho access key dài hạn. Ràng buộc trust policy theo:
+In the cloud, prefer federated workload identity, IAM role/service account bindings, or managed identities over long-lived access keys. Constrain trust policies by:
 
-- Cluster/account/project và namespace.
-- Kubernetes ServiceAccount hoặc workload identity subject.
-- Environment/namespace cụ thể.
-- Audience và token issuer hợp lệ.
-- Role chỉ có action/resource cần thiết.
+- Cluster/account/project and namespace.
+- Kubernetes ServiceAccount or workload identity subject.
+- Specific environment/namespace.
+- Valid audience and token issuer.
+- Roles carrying only required actions/resources.
 
-Không cho candidate assume role chỉ dựa trên tên service dễ đoán nếu một workload khác có thể giả mạo subject. Kiểm tra chính xác trust relationship, issuer, audience và subject condition.
+Do not allow a candidate to assume a role based solely on a guessable service name if another workload could spoof the subject. Verify trust relationships, issuers, audiences, and subject conditions precisely.
 
-### 6.3. Quyền với signing/encryption key
+### 6.3. Permissions on Signing/Encryption Keys
 
-Candidate thường chỉ cần gọi một operation cụ thể qua service hoặc KMS key, không cần quyền export private key. Tách các quyền:
+Candidates usually only need to invoke specific operations through a service or KMS key, not export private keys. Separate permissions:
 
-- Verify public signature so với sign bằng private key.
-- Encrypt so với decrypt.
-- Generate data key so với administer key policy.
-- Use key so với rotate/delete key.
+- Verify public signatures vs. sign with private keys.
+- Encrypt vs. decrypt.
+- Generate data keys vs. administer key policies.
+- Use keys vs. rotate/delete keys.
 
-Không cấp quyền `kms:*`, `secretsmanager:*` hoặc quyền tương đương trên toàn account nếu chỉ cần đọc một secret hoặc gọi `Decrypt` trên một key được chỉ định.
+Do not grant `kms:*`, `secretsmanager:*`, or account-wide equivalents when only reading one secret or calling `Decrypt` on a designated key is needed.
 
-## 7. Bảo vệ dữ liệu và side effect của phiên bản thử nghiệm
+## 7. Protecting Data and Candidate Side Effects
 
-### 7.1. Ưu tiên synthetic hoặc masked data
+### 7.1. Prefer Synthetic or Masked Data
 
-Staging/preview nên dùng dữ liệu synthetic, dữ liệu đã masking hoặc dataset được phê duyệt. Khi copy dữ liệu production để kiểm thử, cần:
+Staging/preview should use synthetic data, masked data, or approved datasets. When copying production data for testing:
 
-- Loại bỏ hoặc thay thế PII, token, credential và dữ liệu nhạy cảm.
-- Giữ tính nhất quán quan hệ nếu test cần dữ liệu liên kết.
-- Giới hạn người được truy cập dataset.
-- Đặt retention/TTL và xóa bản sao sau khi test.
-- Ghi nguồn dữ liệu, thời điểm tạo snapshot và phương pháp masking.
-- Ngăn candidate ghi ngược vào hệ thống production.
+- Strip or replace PII, tokens, credentials, and sensitive data.
+- Preserve relational consistency where linked test data is needed.
+- Restrict who can access the dataset.
+- Set retention/TTLs and delete copies after testing.
+- Record data lineage, snapshot timestamps, and masking methods.
+- Prevent the candidate from writing back to production systems.
 
-Masking cần tránh giữ nguyên giá trị có thể nhận diện hoặc suy ra danh tính. Hash đơn giản trên email/số điện thoại không phải lúc nào cũng đủ bảo vệ nếu miền giá trị nhỏ và có thể dò ngược.
+Masking must avoid preserving identifiable or inferable values. Simple hashing of emails/phone numbers is not always sufficient when the value domain is small and reversible.
 
-### 7.2. Mock và sandbox cho side effect
+### 7.2. Mocks and Sandboxes for Side Effects
 
-Trong test, chuyển payment, email, SMS, shipment, webhook và notification sang sandbox/mock. Nếu phải test tích hợp production thật, giới hạn theo test account/merchant/tenant, số tiền thử nghiệm, allowlist destination và idempotency key riêng.
+During tests, point payments, emails, SMS, shipments, webhooks, and notifications to sandboxes/mocks. If real production integration must be tested, constrain it by test accounts/merchants/tenants, nominal test amounts, destination allowlists, and separate idempotency keys.
 
-Candidate cần được bảo vệ khỏi việc vô tình:
+Candidates must be protected from accidentally:
 
-- Capture khoản thanh toán thật.
-- Gửi email/SMS đến khách hàng.
-- Tạo shipment hoặc refund thật.
-- Publish message vào topic production.
-- Gọi webhook đối tác ngoài scope.
+- Capturing real payments.
+- Sending emails/SMS to real customers.
+- Creating real shipments or refunds.
+- Publishing messages to production topics.
+- Calling out-of-scope partner webhooks.
 
-### 7.3. Production canary và quyền ghi
+### 7.3. Production Canaries and Write Permissions
 
-Khi candidate nhận production traffic, không thể mặc định tất cả side effect đều mock. Cần giới hạn quyền theo nghiệp vụ, ví dụ candidate chỉ được ghi bảng/field mà release cần, publish event version tương thích hoặc gọi payment operation đã được phê duyệt. Nếu không thể tách quyền đủ an toàn, giảm phạm vi canary hoặc kiểm thử trong môi trường riêng trước.
+When a candidate receives production traffic, not all side effects can remain mocked. Restrict permissions by business operation—for example, allowing the candidate to write only to tables/fields needed for the release, publish compatible event versions, or invoke approved payment operations. If permissions cannot be safely separated, shrink the canary scope or test in an isolated environment first.
 
-## 8. Kiểm soát truy cập vào endpoint candidate
+## 8. Controlling Access to Candidate Endpoints
 
-Endpoint preview không nên trở thành một đường vòng bỏ qua authentication/authorization của production.
+Preview endpoints must not become a backdoor bypassing production authentication/authorization.
 
-Các biện pháp thường dùng:
+Common controls:
 
-- Internal ingress hoặc private load balancer cho tester nội bộ.
-- SSO/OIDC authentication và group-based authorization.
-- mTLS/service identity cho service-to-service preview.
-- Allowlist VPN/IP hoặc identity-aware proxy nếu phù hợp.
-- Short-lived test token với audience/scope riêng.
-- Rate limit, request size limit và quota để tránh abuse.
-- Không công bố URL preview trong DNS/public route nếu không cần.
-- Tách host/path hoặc route identifier rõ ràng để tránh nhầm với stable.
+- Internal ingress or private load balancers for internal testers.
+- SSO/OIDC authentication and group-based authorization.
+- mTLS/service identity for service-to-service previews.
+- VPN/IP allowlists or identity-aware proxies where appropriate.
+- Short-lived test tokens with dedicated audiences/scopes.
+- Rate limits, request size limits, and quotas to prevent abuse.
+- Avoid publishing preview URLs in public DNS/routes unless required.
+- Clearly separate host/path or route identifiers to avoid confusion with stable.
 
-Nếu dùng header như `X-Preview-Version`, gateway phải xác thực caller và ghi đè header do client tự gửi. Không để người dùng công khai tự chọn version bằng header chưa được kiểm soát.
+If using headers such as `X-Preview-Version`, the gateway must authenticate callers and overwrite client-supplied headers. Never let public users select versions via unvalidated headers.
 
-### 8.1. Canary routing không thay thế authorization
+### 8.1. Canary Routing Does Not Replace Authorization
 
-Weighted routing quyết định request đi đến version nào; nó không quyết định caller có quyền truy cập dữ liệu hay operation đó. Candidate phải kiểm tra authentication/authorization giống stable hoặc chặt hơn. Không bỏ qua auth để giảm độ trễ canary.
+Weighted routing determines which version receives a request; it does not determine whether the caller is authorized to access that data or operation. The candidate must enforce authentication/authorization at least as strictly as stable. Never disable auth to lower canary latency.
 
-Nếu muốn chỉ tester nội bộ gọi candidate, dùng route riêng có auth policy riêng và không đưa route đó vào public traffic split. Nếu candidate nhận 5% production traffic, những request đó vẫn phải qua authorization và policy dữ liệu production.
+If only internal testers should reach the candidate, use a dedicated route with its own auth policy and exclude it from public traffic splits. If the candidate receives 5% of production traffic, those requests must still pass production authorization and data policies.
 
-## 9. CI/CD và GitOps: ai được build, deploy và promote?
+## 9. CI/CD and GitOps: Who Can Build, Deploy, and Promote?
 
-Pipeline cần tách quyền theo giai đoạn:
+Pipelines must separate permissions by stage:
 
-| Vai trò | Được phép | Cần bị giới hạn |
+| Role | Permitted | Must Be Restricted |
 |---|---|---|
-| Build identity | Build artifact, ký provenance, đẩy image vào registry được phép | Không tự cấp production IAM role hoặc sửa policy runtime |
-| Preview deployer | Deploy vào preview namespace/account | Không deploy production hoặc đọc secret production |
-| Test runner | Gọi preview endpoint, chạy test và đọc telemetry | Không sửa deployment, secret hoặc route |
-| Production promoter | Cập nhật desired state/alias/traffic sau approval | Không sửa source artifact hoặc tự bỏ qua gate |
-| Security approver | Phê duyệt policy/exception theo phạm vi | Không dùng credential runtime của candidate |
-| Auditor | Đọc release record, policy và audit event | Không sửa event hoặc workload |
+| Build identity | Build artifacts, sign provenance, push images to authorized registries | Cannot self-grant production IAM roles or modify runtime policies |
+| Preview deployer | Deploy to preview namespaces/accounts | Cannot deploy to production or read production secrets |
+| Test runner | Call preview endpoints, run tests, read telemetry | Cannot modify deployments, secrets, or routes |
+| Production promoter | Update desired state/aliases/traffic after approval | Cannot modify source artifacts or bypass gates |
+| Security approver | Approve scoped policies/exceptions | Cannot use candidate runtime credentials |
+| Auditor | Read release records, policies, and audit events | Cannot modify events or workloads |
 
-### 9.1. Promote cùng artifact đã kiểm thử
+### 9.1. Promoting the Exact Tested Artifact
 
-Build một artifact có digest bất biến, kiểm thử artifact đó trong preview, sau đó promote đúng digest qua staging/canary/production. Không rebuild từ cùng tag hoặc branch rồi giả định binary giống nhau.
+Build a single artifact with an immutable digest, test that exact artifact in preview, and promote that exact digest through staging/canary/production. Never rebuild from the same tag or branch and assume the binary is identical.
 
-Release record nên liên kết:
+Release records should link:
 
-- Source commit và build ID.
-- Artifact digest và provenance/signature.
+- Source commit and build ID.
+- Artifact digest and provenance/signature.
 - Config/manifest revision.
-- Test environment và kết quả security scan.
-- Identity đã deploy và identity đã approve.
-- Candidate scope, traffic weight và thời điểm promote.
+- Test environment and security scan results.
+- Deploying identity and approving identity.
+- Candidate scope, traffic weight, and promotion timestamp.
 
-### 9.2. GitOps permission boundary
+### 9.2. GitOps Permission Boundaries
 
-GitOps controller nên có quyền đúng cluster/namespace và repository path được giao. Tách repo/path hoặc controller identity cho preview và production nếu mức rủi ro yêu cầu. Branch protection, CODEOWNERS hoặc approval policy cần ngăn một contributor tự thay đổi manifest production cùng với code candidate.
+GitOps controllers should hold permissions only for their assigned clusters/namespaces and repository paths. Separate repos/paths or controller identities between preview and production when risk warrants it. Branch protection, CODEOWNERS, or approval policies must prevent a single contributor from modifying production manifests alongside candidate code.
 
-Không cấp quyền sửa ClusterRole, NetworkPolicy production, admission policy hoặc secret store chỉ vì pipeline cần cập nhật Deployment. Dùng resource allowlist và policy-as-code để giới hạn loại resource và field có thể thay đổi.
+Do not grant permissions to edit `ClusterRole`, production `NetworkPolicy`, admission policies, or secret stores merely because a pipeline needs to update a Deployment. Use resource allowlists and policy-as-code to constrain modifiable resource types and fields.
 
-## 10. Kiểm soát theo từng chiến lược triển khai
+## 10. Controls by Deployment Strategy
 
-| Chiến lược | Rủi ro isolation chính | Kiểm soát cần có |
+| Strategy | Primary Isolation Risk | Required Controls |
 |---|---|---|
-| Recreate | Workload cũ bị dừng; candidate có thể trở thành workload duy nhất trước khi được kiểm chứng đủ | Xác minh artifact, identity, secret và network policy trước cutover; có maintenance/restore plan |
-| Rolling Update | Stable và candidate cùng chạy trong một Deployment/selector; có thể dùng chung ServiceAccount và Secret | Nếu cần quyền khác nhau, tách workload identity/Deployment; theo dõi mixed-version và compatibility |
-| Blue-Green | Hai môi trường cùng tồn tại; Green có thể truy cập dữ liệu/secret production giống Blue | Green dùng identity/config riêng; route cutover có approval; test dữ liệu và quyền trước khi mở traffic |
-| Canary | Candidate nhận một phần production traffic; có thể xử lý dữ liệu thật và tạo side effect thật | Least privilege theo operation, traffic cap, auth giống stable, guardrail theo version và kill switch |
+| Recreate | Old workload stops; candidate may become the sole workload before full validation | Verify artifacts, identities, secrets, and network policies before cutover; maintain a restore plan |
+| Rolling Update | Stable and candidate run within the same Deployment/selector; may share ServiceAccount and Secrets | If differing permissions are required, separate workload identities/Deployments; monitor mixed versions and compatibility |
+| Blue-Green | Two environments coexist; Green may share production data/secret access with Blue | Dedicated Green identity/config; approved route cutover; test data and permissions before opening traffic |
+| Canary | Candidate receives live production traffic; may process real data and cause real side effects | Operation-level least privilege, traffic caps, parity auth with stable, per-version guardrails, and kill switch |
 
-### 10.1. Rolling Update không tự tạo identity riêng cho revision
+### 10.1. Rolling Updates Do Not Automatically Isolate Revision Identities
 
-Trong một Kubernetes Deployment, các ReplicaSet revision thường kế thừa Pod template của Deployment. Nếu Pod template dùng một ServiceAccount và cùng secret reference, Pod cũ và mới thường có cùng quyền. Chỉ thay image không tự làm candidate có quyền thấp hơn.
+Within a single Kubernetes Deployment, ReplicaSet revisions normally inherit the Deployment's Pod template. If that template specifies one ServiceAccount and the same secret references, old and new Pods share identical permissions. Changing only the container image does not lower the candidate's privileges.
 
-Nếu cần candidate có quyền riêng, có thể dùng Deployment riêng với ServiceAccount, policy và config riêng; điều này cũng giúp route và metric theo version rõ hơn. Khi đó cần thiết kế Service selector/traffic split tránh vô tình gửi toàn bộ traffic đến candidate.
+If the candidate needs distinct permissions, use a separate Deployment with its own ServiceAccount, policies, and config; this also improves per-version routing and metrics. In that setup, design Service selectors and traffic splits carefully to avoid accidentally routing all traffic to the candidate.
 
-### 10.2. Blue-Green cần kiểm tra quyền của cả hai môi trường
+### 10.2. Blue-Green Requires Checking Both Environments' Permissions
 
-Blue và Green có thể dùng chung database hoặc external service. Nếu Green được cấp quyền ghi giống Blue, lỗi trong Green có thể ảnh hưởng dữ liệu production ngay cả trước khi cutover nếu có synthetic/background traffic. Nếu Green chỉ test bằng dữ liệu riêng, xác minh quyền và connection không thể ghi nhầm vào database Blue.
+Blue and Green often share a database or external services. If Green has write access equivalent to Blue, bugs in Green can corrupt production data even before cutover via synthetic or background traffic. If Green is meant to test only against isolated data, verify its permissions and connections cannot accidentally write to Blue's database.
 
-### 10.3. Canary cần giới hạn side effect theo exposure
+### 10.3. Canary Must Bound Side Effects Beyond Exposure Share
 
-Giảm traffic xuống 1% không có nghĩa chỉ 1% rủi ro. Một request candidate có thể thực hiện thao tác tài chính lớn, xóa dữ liệu hoặc publish event gây hiệu ứng dây chuyền. Cần đánh giá rủi ro theo operation, không chỉ theo tỷ lệ traffic.
+Lowering traffic to 1% does not mean 1% risk. A single candidate request can trigger a major financial transaction, delete data, or emit cascading events. Assess risk per operation, not solely by traffic percentage.
 
-## 11. Ví dụ Kubernetes: preview workload có identity và network riêng
+## 11. Kubernetes Example: Preview Workload with Dedicated Identity and Network
 
-Một cấu hình preview có thể gồm Namespace, ServiceAccount, ResourceQuota, LimitRange và NetworkPolicy. Ví dụ dưới đây minh họa một phần policy; cần điều chỉnh theo CNI, cluster và workload thực tế.
+A preview setup may include a `Namespace`, `ServiceAccount`, `ResourceQuota`, `LimitRange`, and `NetworkPolicy`. The following illustrates part of the policy; adapt it to your actual CNI, cluster, and workload.
 
 ```yaml
 apiVersion: v1
@@ -460,13 +460,13 @@ spec:
               containerPort: 8080
 ```
 
-ResourceQuota giới hạn mức tiêu thụ của preview namespace; nó không phải ranh giới bảo mật thay cho IAM/network. Pod security context giảm quyền của process trong container; nó không thay thế node isolation hoặc runtime sandbox khi chạy code không tin cậy.
+`ResourceQuota` bounds consumption in the preview namespace; it is not a security boundary replacing IAM or network controls. Pod security context lowers process privileges inside the container; it does not replace node isolation or runtime sandboxing when executing untrusted code.
 
-## 12. Ví dụ cloud: identity riêng cho candidate
+## 12. Cloud Example: Dedicated Identity for the Candidate
 
-Trong cloud, có thể dùng account/project/subscription riêng cho staging và workload identity riêng cho candidate. Một policy nên ràng buộc principal theo workload cụ thể, chỉ cho phép đọc secret preview và truy cập database test.
+In the cloud, you can use a dedicated account/project/subscription for staging and a distinct workload identity for the candidate. Policies should bind the principal to the specific workload, granting access only to preview secrets and test databases.
 
-Ví dụ policy giả lập:
+Illustrative pseudopolicy:
 
 ```yaml
 identity:
@@ -491,155 +491,155 @@ identity:
       resource: "*"
 ```
 
-Đây là pseudoconfiguration để thể hiện nguyên tắc; cú pháp IAM thật phụ thuộc cloud provider. Trong policy thực tế, dùng đúng ARN/resource ID, condition key và principal format của nền tảng. Explicit deny chỉ có hiệu lực theo semantics của IAM provider; cần kiểm tra policy evaluation end-to-end.
+This pseudoconfiguration demonstrates the principles; real IAM syntax depends on your cloud provider. In production policies, use exact ARNs/resource IDs, condition keys, and platform principal formats. Explicit denies operate according to the IAM provider's semantics; verify policy evaluation end-to-end.
 
-### 12.1. Khi candidate cần production read-only
+### 12.1. When a Candidate Needs Read-Only Production Access
 
-Một số kiểm thử cần đọc dữ liệu production đã được phê duyệt nhưng không được ghi. Có thể cấp role riêng chỉ có quyền read trên view/table/bucket cụ thể, đồng thời:
+Some tests require reading approved production data without writing. Grant a dedicated role with read-only permissions on specific views/tables/buckets, while also:
 
-- Dùng replica/read-only endpoint nếu phù hợp consistency requirement.
-- Mask hoặc tokenization field nhạy cảm trước khi candidate nhận dữ liệu.
-- Giới hạn row/tenant scope nếu database hỗ trợ.
-- Audit query/access và đặt quota/rate limit.
-- Chặn đường ghi ở cả IAM lẫn database privilege, không chỉ dựa vào code.
+- Using read-only replicas/endpoints where consistency permits.
+- Masking or tokenizing sensitive fields before the candidate receives data.
+- Enforcing row/tenant scoping if supported by the database.
+- Auditing queries/accesses and setting quotas/rate limits.
+- Blocking writes at both IAM and database privilege layers rather than relying solely on code.
 
-Nếu candidate cần ghi vào production để thực hiện canary, phải coi đây là quyền production thực sự. Dùng operation-specific permission, idempotency, audit và rollback/compensation plan; không giả định read-only vì traffic chỉ chiếm tỷ lệ nhỏ.
+If a candidate requires write access in production for a canary, treat it as true production authority. Use operation-specific permissions, idempotency, auditing, and rollback/compensation plans; never assume "effectively read-only" because traffic is small.
 
-## 13. Kiểm soát quyền theo vòng đời candidate
+## 13. Managing Permissions Across the Candidate Lifecycle
 
-Quyền candidate nên được cấp và thu hồi theo trạng thái release:
+Candidate permissions should be granted and revoked according to release stage:
 
-1. **Build:** CI build identity tạo artifact và provenance; không cần secret runtime production.
-2. **Preview deploy:** preview deployer cập nhật namespace/account preview; candidate runtime nhận identity preview.
-3. **Test:** test runner được gọi endpoint và đọc telemetry; không được đọc secret hoặc sửa workload nếu không cần.
-4. **Approval:** approver kiểm tra test, scan, scope và release record.
-5. **Production canary:** cấp identity production tối thiểu cần cho operation được phép; mở traffic theo cap.
-6. **Promote:** cập nhật routing và cấu hình qua pipeline/GitOps có approval; không thay artifact digest ngoài quy trình.
-7. **Complete:** candidate trở thành stable theo release process; thu hồi preview-only credential và route tạm.
-8. **Abort/rollback:** đưa traffic về trạng thái an toàn nếu tương thích; thu hồi candidate access nếu có sự cố.
-9. **Cleanup:** xóa namespace, ephemeral environment, test data và secret tạm theo TTL; giữ audit record theo retention.
+1. **Build:** CI build identity builds artifacts and provenance; needs no production runtime secrets.
+2. **Preview deploy:** preview deployer updates the preview namespace/account; candidate runtime receives the preview identity.
+3. **Test:** test runner calls preview endpoints and reads telemetry; cannot read secrets or modify workloads unnecessarily.
+4. **Approval:** approver verifies tests, scans, scope, and release record.
+5. **Production canary:** grant minimum production identity needed for permitted operations; open traffic within caps.
+6. **Promote:** update routing and configuration via approved pipeline/GitOps; never swap artifact digests outside the process.
+7. **Complete:** candidate becomes stable per release process; revoke preview-only credentials and temporary routes.
+8. **Abort/rollback:** shift traffic back to a safe state if compatible; revoke candidate access on incident.
+9. **Cleanup:** remove ephemeral namespaces, environments, test data, and temporary secrets per TTL; retain audit records per retention rules.
 
-### 13.1. Quyền tạm thời phải có TTL
+### 13.1. Temporary Permissions Must Have a TTL
 
-Quyền mở rộng tạm thời cần có:
+Temporary privilege escalations require:
 
-- Owner chịu trách nhiệm.
-- Lý do và ticket/release ID.
-- Resource/action cụ thể.
-- Thời điểm bắt đầu và hết hạn.
-- Approver phù hợp với mức rủi ro.
-- Audit và cảnh báo khi sắp hết hạn.
-- Cơ chế tự động thu hồi hoặc xác minh thu hồi.
+- An accountable owner.
+- A justification and ticket/release ID.
+- Specific resources/actions.
+- Start and expiration times.
+- An approver commensurate with the risk level.
+- Auditing and alerts before expiration.
+- Automatic revocation or revocation verification.
 
-Không để role preview được quyền production tồn tại vô thời hạn sau khi release kết thúc.
+Never let preview roles with production permissions linger indefinitely after a release ends.
 
-## 14. Quan sát và audit security controls
+## 14. Observing and Auditing Security Controls
 
-Theo dõi cả hành vi workload và thay đổi quyền:
+Monitor both workload behavior and permission changes:
 
-| Tín hiệu | Điều cần phát hiện |
+| Signal | What to Detect |
 |---|---|
-| Kubernetes API audit | Candidate hoặc operator gọi API ngoài quyền dự kiến |
-| IAM/Cloud audit | Assume role, secret access, key use hoặc policy change bất thường |
-| Network flow logs | Egress đến database, metadata endpoint hoặc API không nằm trong allowlist |
-| Secret access events | Candidate đọc secret production hoặc đọc secret ngoài scope |
-| Authentication/authorization failures | Caller trái phép thử truy cập preview/candidate |
-| Runtime security events | Privilege escalation, shell/process bất thường, file write ngoài policy |
-| Deployment/config drift | Workload chạy image, ServiceAccount, network policy hoặc config khác release record |
-| Data access audit | Candidate đọc/ghi dataset hoặc tenant ngoài phạm vi |
-| Temporary grant expiry | Role, token hoặc route tạm chưa bị thu hồi |
+| Kubernetes API audit | Candidate or operator calling APIs beyond expected permissions |
+| IAM/Cloud audit | Anomalous role assumptions, secret accesses, key usage, or policy changes |
+| Network flow logs | Egress to databases, metadata endpoints, or APIs outside the allowlist |
+| Secret access events | Candidate reading production secrets or out-of-scope secrets |
+| Authentication/authorization failures | Unauthorized callers attempting to reach preview/candidate |
+| Runtime security events | Privilege escalation, anomalous shells/processes, out-of-policy file writes |
+| Deployment/config drift | Workload running an image, ServiceAccount, network policy, or config diverging from the release record |
+| Data access audit | Candidate reading/writing datasets or tenants out of scope |
+| Temporary grant expiry | Temporary roles, tokens, or routes remaining unrevoked |
 
-Metric nên gắn environment, workload identity, namespace, release ID và action category với cardinality được kiểm soát. Không ghi secret value hoặc token vào log.
+Metrics should carry controlled-cardinality attributes such as environment, workload identity, namespace, release ID, and action category. Never log secret values or tokens.
 
-## 15. Quy trình kiểm tra trước khi mở traffic candidate
+## 15. Pre-Traffic Verification Procedure for Candidates
 
-Trước khi candidate nhận traffic từ tester hoặc production:
+Before a candidate receives traffic from testers or production:
 
-1. Xác minh image digest/provenance và scan kết quả theo policy.
-2. Kiểm tra namespace/account/cluster đúng môi trường.
-3. Xác minh ServiceAccount/workload identity và quyền thực tế bằng policy simulation hoặc access test.
-4. Xác minh candidate không đọc được secret production ngoài scope.
-5. Kiểm tra NetworkPolicy/firewall và thử kết nối đến destination được phép/bị cấm.
-6. Xác minh database, broker, bucket và API endpoint đang trỏ đúng môi trường.
-7. Xác minh dữ liệu test đã masking/synthetic và side effect đang dùng sandbox.
-8. Kiểm tra preview endpoint có auth, rate limit và route scope đúng.
-9. Xác minh telemetry có version, caller group, region và release ID.
-10. Chạy smoke test, negative authorization test và test egress.
-11. Chỉ mở traffic theo checkpoint sau khi approver/policy gate đạt.
+1. Verify image digest/provenance and scan results against policy.
+2. Confirm namespace/account/cluster match the intended environment.
+3. Verify ServiceAccount/workload identity and effective permissions via policy simulation or access tests.
+4. Verify the candidate cannot read out-of-scope production secrets.
+5. Inspect NetworkPolicy/firewalls and test connectivity to both allowed and forbidden destinations.
+6. Confirm databases, brokers, buckets, and API endpoints point to the right environment.
+7. Verify test data is masked/synthetic and side effects use sandboxes.
+8. Confirm preview endpoints enforce auth, rate limits, and route scoping.
+9. Verify telemetry includes version, caller group, region, and release ID.
+10. Run smoke tests, negative authorization tests, and egress tests.
+11. Open traffic incrementally at checkpoints only after approvers/policy gates pass.
 
-Negative test rất quan trọng: không chỉ xác nhận candidate đọc được tài nguyên cần thiết mà còn phải chứng minh candidate bị từ chối khi truy cập secret, database, namespace hoặc API ngoài phạm vi.
+Negative tests are crucial: prove not only that the candidate can read required resources, but also that it is denied when accessing out-of-scope secrets, databases, namespaces, or APIs.
 
-## 16. Ví dụ thực hành: candidate checkout chạy ở preview và production canary
+## 16. Practical Example: Checkout Candidate in Preview and Production Canary
 
-Giả sử `checkout-api:v2.5.0` được kiểm thử trước khi phát hành. Stable `v2.4.3` đang phục vụ production. Candidate cần đọc database, publish order event và gọi payment provider.
+Suppose `checkout-api:v2.5.0` is being verified prior to full release. Stable `v2.4.3` is serving production. The candidate needs to read the database, publish order events, and call the payment provider.
 
-**Bước 1 — Preview isolation.** Tạo namespace `checkout-preview`, ServiceAccount `checkout-candidate`, quota và NetworkPolicy riêng. Candidate dùng database/broker test, payment sandbox và secret preview. CI deployer chỉ có quyền trên namespace này.
+**Step 1 — Preview isolation.** Create namespace `checkout-preview`, ServiceAccount `checkout-candidate`, quotas, and a dedicated NetworkPolicy. The candidate connects to a test database/broker, payment sandbox, and preview secrets. The CI deployer is restricted to this namespace.
 
-**Bước 2 — Negative security tests.** Xác minh candidate đọc được secret preview nhưng bị từ chối khi yêu cầu secret production; kết nối được test database nhưng không kết nối được production database; chỉ nhận ingress từ preview gateway.
+**Step 2 — Negative security tests.** Verify the candidate can read preview secrets yet is denied production secrets; can connect to the test database yet cannot connect to the production database; and accepts ingress solely from the preview gateway.
 
-**Bước 3 — Functional/load tests.** Chạy smoke, readiness, ramp-up và sustained load. Ghi artifact digest, test report, error rate, latency, dependency calls và caller group.
+**Step 3 — Functional/load tests.** Run smoke, readiness, ramp-up, and sustained load tests. Record artifact digest, test reports, error rates, latency, dependency calls, and caller groups.
 
-**Bước 4 — Approval.** Approver kiểm tra provenance, scan, access test, data handling, network egress và release record. Nếu đạt, tạo production rollout plan.
+**Step 4 — Approval.** The approver inspects provenance, scans, access test results, data handling, network egress, and the release record. If passing, generate the production rollout plan.
 
-**Bước 5 — Production canary identity.** Candidate production dùng workload identity riêng có quyền kết nối database production và publish đúng order topic; không có quyền quản trị IAM hoặc đọc secret không liên quan. Payment operation chỉ được cấp theo quyền cần thiết và có idempotency.
+**Step 5 — Production canary identity.** The production candidate uses a dedicated workload identity authorized to connect to the production database and publish only to the designated order topic; it cannot administer IAM or read unrelated secrets. Payment operations are granted only as needed with idempotency enforced.
 
-**Bước 6 — Mở traffic nhỏ.** Router chuyển 1% traffic production đến candidate. Authentication/authorization vẫn chạy đầy đủ. Dashboard theo dõi error, latency, payment outcome, duplicate event, database access và egress theo version.
+**Step 6 — Small traffic opening.** The router sends 1% of production traffic to the candidate. Authentication/authorization remain fully enforced. Dashboards track errors, latency, payment outcomes, duplicate events, database access, and egress by version.
 
-**Bước 7 — Quyết định.** Nếu guardrail đạt, tăng traffic theo checkpoint. Nếu candidate cố truy cập secret ngoài scope hoặc ghi sai topic, dừng promote và xử lý security incident; không chỉ giảm traffic rồi bỏ qua quyền vượt phạm vi.
+**Step 7 — Decision.** If guardrails pass, increase traffic by checkpoint. If the candidate attempts to read an out-of-scope secret or write to the wrong topic, halt promotion and handle it as a security incident; do not merely reduce traffic and ignore out-of-scope access.
 
-**Bước 8 — Hoàn tất/cleanup.** Khi candidate được promote, thu hồi preview route và secret tạm; cập nhật ownership của production workload theo quy trình. Nếu abort, đưa traffic về stable khi tương thích, thu hồi identity candidate và lưu audit evidence.
+**Step 8 — Completion/cleanup.** When promoted, revoke preview routes and temporary secrets; transfer production workload ownership per procedure. If aborted, route traffic back to stable when compatible, revoke the candidate identity, and preserve audit evidence.
 
-## 17. Những anti-pattern cần tránh
+## 17. Anti-Patterns to Avoid
 
-- **Chỉ đổi namespace rồi coi là an toàn:** namespace không tự tách node, network, cloud IAM hoặc cluster-scoped resources.
-- **Dùng chung ServiceAccount:** candidate có cùng quyền với stable dù code mới chưa được tin cậy.
-- **Dùng production secret ở staging:** làm lộ credential thật qua môi trường có kiểm soát yếu hơn.
-- **Cho egress toàn mạng:** candidate có thể gọi metadata, database hoặc API ngoài scope.
-- **Dùng dữ liệu production chưa masking:** tăng rủi ro lộ PII và dữ liệu nhạy cảm.
-- **Preview endpoint công khai không auth:** tạo đường bypass cho code chưa phát hành.
-- **Dựa vào traffic percentage để giới hạn quyền:** một request nhỏ vẫn có thể tạo side effect lớn.
-- **CI deployer có cluster-admin:** pipeline bị xâm nhập có thể sửa mọi workload/policy.
-- **Candidate và stable dùng chung role quản trị key:** code thử nghiệm có thể sign/decrypt hoặc xóa key ngoài nhu cầu.
-- **Không kiểm tra quyền âm:** chỉ test quyền được phép mà không test truy cập bị cấm.
-- **Quyền tạm không hết hạn:** role/route/secret test còn tồn tại sau release.
-- **Rebuild artifact khi promote:** production chạy binary khác artifact đã được kiểm thử.
+- **Changing only the namespace and assuming safety:** namespaces do not isolate nodes, networks, cloud IAM, or cluster-scoped resources.
+- **Sharing ServiceAccounts:** gives untrusted new code the same privileges as stable.
+- **Using production secrets in staging:** exposes real credentials in weaker-controlled environments.
+- **Allowing wide-open network egress:** allows candidates to reach metadata endpoints, production databases, or external APIs.
+- **Using unmasked production data:** increases risk of exposing PII and sensitive records.
+- **Exposing unauthenticated public preview endpoints:** creates a bypass path into unreleased code.
+- **Relying on traffic percentages to limit permissions:** even a small volume of requests can cause severe side effects.
+- **Granting `cluster-admin` to CI deployers:** a compromised pipeline can alter any workload or policy.
+- **Sharing key-administration roles across candidate and stable:** test code could sign/decrypt or delete keys unnecessarily.
+- **Skipping negative permission tests:** testing only allowed access without verifying denied access.
+- **Leaving temporary permissions unexpired:** test roles/routes/secrets persisting post-release.
+- **Rebuilding artifacts on promotion:** production ends up running a binary different from what was tested.
 
-## 18. Checklist phân tách môi trường và quyền truy cập
+## 18. Environment Isolation and Access Control Checklist
 
-### Ranh giới môi trường
+### Environment Boundaries
 
-- [ ] Xác định candidate là staging/preview hay production canary.
-- [ ] Chọn account/project/cluster/namespace theo threat model.
-- [ ] Namespace có quota, policy và ownership rõ ràng.
-- [ ] Workload không tin cậy được xem xét node/runtime isolation mạnh hơn.
-- [ ] Network ingress/egress deny-by-default và có test enforcement.
+- [ ] Determine whether the candidate is staging/preview or a production canary.
+- [ ] Select account/project/cluster/namespace boundaries per threat model.
+- [ ] Namespace has explicit quotas, policies, and ownership.
+- [ ] Stronger node/runtime isolation considered for untrusted workloads.
+- [ ] Network ingress/egress are deny-by-default with tested enforcement.
 
-### Identity và quyền
+### Identity and Permissions
 
-- [ ] Stable, candidate, CI deployer, test runner và operator có identity phù hợp.
-- [ ] ServiceAccount không tự mount token nếu workload không cần Kubernetes API.
-- [ ] RBAC/IAM chỉ cấp action/resource cụ thể; không cấp quyền admin rộng.
-- [ ] Workload identity trust ràng buộc đúng issuer, subject, audience và environment.
-- [ ] Secret/key permission tách read/sign/decrypt/admin và có audit.
-- [ ] Quyền tạm có owner, approval, TTL và cơ chế thu hồi.
+- [ ] Stable, candidate, CI deployer, test runner, and operators have appropriate separate identities.
+- [ ] ServiceAccounts disable automatic token mounting when Kubernetes API access is unneeded.
+- [ ] RBAC/IAM grants specific actions/resources only; no broad admin roles.
+- [ ] Workload identity trusts bind exact issuer, subject, audience, and environment.
+- [ ] Secret/key permissions separate read/sign/decrypt/admin and are audited.
+- [ ] Temporary permissions carry an owner, approval, TTL, and revocation mechanism.
 
-### Data, secret và network
+### Data, Secrets, and Network
 
-- [ ] Staging/preview dùng synthetic hoặc masked data.
-- [ ] Secret staging/preview tách khỏi production.
-- [ ] Database, broker, bucket và API endpoint đúng môi trường.
-- [ ] Side effect dùng sandbox/mock hoặc có giới hạn nghiệp vụ rõ.
-- [ ] Candidate chỉ egress đến dependency được phê duyệt.
-- [ ] Preview endpoint có authentication, authorization, rate limit và route scope.
+- [ ] Staging/preview uses synthetic or masked data.
+- [ ] Staging/preview secrets are separated from production.
+- [ ] Databases, brokers, buckets, and API endpoints match the target environment.
+- [ ] Side effects use sandboxes/mocks or explicit business limits.
+- [ ] Candidate egress is restricted to approved dependencies.
+- [ ] Preview endpoints enforce authentication, authorization, rate limits, and route scoping.
 
-### CI/CD, promotion và audit
+### CI/CD, Promotion, and Auditing
 
-- [ ] Artifact digest/provenance bất biến và được promote cùng artifact đã test.
-- [ ] CI deployer chỉ có quyền đúng environment/resource.
-- [ ] Production promotion có approval và quality/security gates.
-- [ ] Negative authorization và egress tests đã chạy.
-- [ ] Audit ghi actor, action, resource, release ID và thời điểm.
-- [ ] Có alert cho secret access, IAM change, policy drift và egress bất thường.
-- [ ] Cleanup thu hồi preview credential/route/data theo TTL.
+- [ ] Artifact digests/provenance are immutable and promoted from the exact tested build.
+- [ ] CI deployers have permissions strictly for their target environment/resources.
+- [ ] Production promotions require approvals and quality/security gates.
+- [ ] Negative authorization and egress tests have been executed.
+- [ ] Audits log actor, action, resource, release ID, and timestamp.
+- [ ] Alerts exist for secret access, IAM changes, policy drift, and anomalous egress.
+- [ ] Cleanup revokes preview credentials/routes/data according to TTL.
 
-Phân tách môi trường và quyền truy cập của phiên bản thử nghiệm giúp giới hạn ảnh hưởng khi candidate lỗi hoặc bị xâm nhập. Hãy xác định rõ candidate đang chạy trong staging, preview hay production canary; chọn ranh giới isolation phù hợp; cấp identity và quyền tối thiểu; tách secret, dữ liệu và network; bảo vệ endpoint; rồi kiểm tra cả quyền được phép lẫn quyền bị cấm trước khi mở traffic. Với production canary, giữ nguyên authentication/authorization và giới hạn quyền theo nghiệp vụ, bởi traffic nhỏ vẫn có thể tạo side effect production thật.
+Isolating candidate environments and access rights limits the impact when experimental code fails or is compromised. Clearly identify whether a candidate runs in staging, preview, or production canary; choose matching isolation boundaries; grant dedicated least-privilege identities; separate secrets, data, and networks; protect endpoints; and verify both allowed and denied paths before opening traffic. For production canaries, preserve full authentication/authorization and scope permissions tightly by business operation, because even small traffic shares create real production side effects.

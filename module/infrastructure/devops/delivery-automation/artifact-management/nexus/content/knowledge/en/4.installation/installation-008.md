@@ -1,72 +1,72 @@
-# Chạy như dịch vụ và kiểm tra quá trình khởi động Nexus Repository
+# Running as a Service and Verifying Nexus Repository Startup
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Nexus Repository là điểm tập trung để developer và pipeline **Maven, npm, Docker** tải dependency qua proxy/group và phát hành artifact vào hosted repository. Khi máy chủ khởi động lại hoặc Nexus gặp sự cố, những luồng build, publish và deploy có thể dừng dù dữ liệu artifact vẫn còn nguyên. Vì vậy, người vận hành phải biết **đưa Nexus vào cơ chế quản lý dịch vụ**, đồng thời xác nhận rằng ứng dụng đã thực sự sẵn sàng sau khởi động.
+Nexus Repository is the central hub where developers and **Maven, npm, and Docker** pipelines pull dependencies through proxy/group repos and publish artifacts into hosted repositories. When a server reboots or Nexus hits an issue, build, publish, and deploy pipelines can halt even though artifact data remains intact. Operators must therefore know how to **place Nexus under a service manager** and verify that the application is genuinely ready after startup.
 
-Kết thúc bài này, bạn có thể:
+By the end of this lesson, you will be able to:
 
-- Phân biệt chạy thử ở foreground, chạy background và chạy dưới service manager.
-- Cấu hình service `systemd` cho Nexus Repository 3 trên Linux với tài khoản riêng, đường dẫn và giới hạn tài nguyên phù hợp.
-- Nhận biết cách cài Windows Service và nguyên tắc chạy trong Docker/Kubernetes.
-- Kiểm tra theo bốn tầng: **service → tiến trình/cổng → readiness API → thao tác repository thực tế**.
-- Đọc `journalctl`, `nexus.log`, `jvm.log` và `request.log` để chẩn đoán lỗi khởi động.
-- Phân biệt khởi động thành công với tình trạng chỉ đọc, lỗi ghi artifact, sự cố database, blob store hoặc reverse proxy.
+- Distinguish foreground test runs, background runs, and managed OS services.
+- Configure a `systemd` service for Nexus Repository 3 on Linux with a dedicated account, paths, and resource limits.
+- Understand Windows Service installation and container lifecycle management in Docker/Kubernetes.
+- Verify readiness across four layers: **service → process/port → readiness API → live repository operations**.
+- Read `journalctl`, `nexus.log`, `jvm.log`, and `request.log` to diagnose startup failures.
+- Distinguish a clean startup from read-only mode, write failures, database/blob store faults, or reverse proxy errors.
 
-> **Phạm vi:** Ví dụ áp dụng cho **Sonatype Nexus Repository 3 self-hosted**. Tên file, khả năng tích hợp, Java runtime và cú pháp quản lý service có thể thay đổi theo phiên bản. Với Sonatype Cloud, nhà cung cấp quản lý vòng đời tiến trình nên thao tác trực tiếp trên hệ điều hành không áp dụng.
+> **Scope:** Examples apply to **self-hosted Sonatype Nexus Repository 3**. Filenames, integrations, Java runtimes, and service syntax can change across releases. In Sonatype Cloud, the vendor manages process lifecycles so direct OS service actions do not apply.
 
-## 2. Tiến trình đang chạy chưa chắc dịch vụ đã sẵn sàng
+## 2. A Running Process Does Not Mean the Service Is Ready
 
-Với bản phân phối Linux từ archive, script `bin/nexus` có các lệnh thông dụng:
+In Linux archive distributions, `bin/nexus` supports standard commands:
 
-| Lệnh/cơ chế | Ý nghĩa | Trường hợp phù hợp |
+| Command / Mechanism | Meaning | When Appropriate |
 |---|---|---|
-| `bin/nexus run` | Chạy ở foreground, gắn với terminal; dùng Ctrl+C khi chạy tương tác | Kiểm thử và tìm lỗi trên môi trường phù hợp |
-| `bin/nexus start` | Gọi script khởi chạy ứng dụng ở background | Khởi động bằng tay hoặc do service manager gọi |
-| `bin/nexus stop` | Yêu cầu ứng dụng dừng | Dừng có kiểm soát |
-| `systemctl start nexus` | systemd thực hiện `ExecStart` trong unit | Vận hành Linux production |
-| Windows Services | Service Control Manager quản lý service | Vận hành Windows |
-| Docker/Kubernetes | Container runtime và orchestrator quản lý vòng đời container/pod | Triển khai container |
+| `bin/nexus run` | Runs in the foreground attached to a terminal; stop with Ctrl+C interactively | Controlled testing and troubleshooting |
+| `bin/nexus start` | Invokes launcher to start the app in the background | Manual startup or service-manager invocation |
+| `bin/nexus stop` | Requests graceful shutdown | Controlled stops |
+| `systemctl start nexus` | systemd runs `ExecStart` from the unit file | Linux production operations |
+| Windows Services | Service Control Manager manages the service | Windows operations |
+| Docker/Kubernetes | Container runtime and orchestrator manage container/Pod lifecycle | Containerized deployments |
 
-Sonatype khuyến nghị chạy Nexus Repository như **dịch vụ tự khởi động cùng hệ điều hành** cho production. Các script chạy từ terminal thuận tiện khi chẩn đoán nhưng không đủ làm cơ chế quản lý độ sẵn sàng và khả năng hồi phục.
+Sonatype recommends running Nexus Repository as a **service that starts automatically with the OS** in production. Terminal commands are handy for diagnostics but are not sufficient for availability and recovery management.
 
 ~~~mermaid
 flowchart TD
-  A["OS hoặc container runtime khởi động"] --> B["Service manager gọi Nexus"]
-  B --> C["JVM và tiến trình Nexus đang chạy"]
-  C --> D["Ứng dụng khởi tạo dịch vụ, cấu hình và storage"]
-  D --> E["HTTP listener mở"]
-  E --> F{"Status read trả 200?"}
-  F -->|Chưa| W["Tiếp tục quan sát log và timeout"]
-  F -->|Có| G{"Status writable trả 200?"}
-  G -->|Có| H["Smoke test đọc và publish nếu cần"]
-  G -->|Không| I["Chỉ cho luồng đọc nếu phù hợp, điều tra write"]
+  A["OS or container runtime boots"] --> B["Service manager starts Nexus"]
+  B --> C["JVM and Nexus process running"]
+  C --> D["Application initializes services, config, and storage"]
+  D --> E["HTTP listener opens"]
+  E --> F{"Status read returns 200?"}
+  F -->|Not yet| W["Continue watching logs and timeouts"]
+  F -->|Yes| G{"Status writable returns 200?"}
+  G -->|Yes| H["Run read and publish smoke tests as needed"]
+  G -->|No| I["Allow read-only traffic if appropriate; investigate write state"]
 ~~~
 
-Sơ đồ biểu diễn các **mốc kiểm tra**, không khẳng định trình tự vật lý cố định của mọi thành phần nội bộ. `systemctl is-active` trả `active` hoặc Windows báo `Running` chỉ xác nhận cách service manager nhìn nhận tiến trình. Nó **không phải** điều kiện đảm bảo HTTP đã phục vụ Maven/npm/Docker.
+This flowchart illustrates **verification checkpoints**, not a fixed physical sequence of all internal components. `systemctl is-active` returning `active` or Windows reporting `Running` only reflects the service manager's view of the process. It **does not** guarantee HTTP is serving Maven/npm/Docker traffic yet.
 
-### 2.1. Bốn tầng xác minh
+### 2.1. Four verification layers
 
-| Tầng | Lệnh/nguồn kiểm tra | Điều chứng minh | Giới hạn |
+| Layer | Command / Source | What It Proves | Limitation |
 |---|---|---|---|
-| Service manager | `systemctl status`, Windows `Get-Service` | Unit/service tồn tại và được quản lý | Không kiểm tra ứng dụng ready |
-| Process & listener | PID, `ss -ltnp`, Event Viewer/JVM log | Tiến trình tồn tại, cổng có thể đã mở | Không xác nhận logic repository |
-| Readiness API | `/service/rest/v1/status` và `/status/writable` | Nexus công bố sẵn sàng đọc/ghi | Không thay thế giám sát hardware, database ngoài và disk |
-| Repository smoke test | Maven resolve, npm install, Docker pull, publish vào hosted lab | Luồng nghiệp vụ được kiểm tra thực tế | Chỉ đúng cho repository/credential/route đã thử |
+| Service manager | `systemctl status`, Windows `Get-Service` | Unit/service exists and is managed | Does not verify app readiness |
+| Process & listener | PID, `ss -ltnp`, Event Viewer/JVM log | Process exists, port may be listening | Does not verify repository logic |
+| Readiness API | `/service/rest/v1/status` and `/status/writable` | Nexus reports read/write readiness | Does not replace hardware, external DB, and disk checks |
+| Repository smoke test | Maven resolve, npm install, Docker pull, publish to lab hosted repo | Business workflow works end-to-end | Proves only the tested repo/credential/route |
 
-## 3. Kiểm tra điều kiện cài đặt trước khi tạo service
+## 3. Verifying Installation Prerequisites Before Creating the Service
 
-Nexus có **installation directory** chứa chương trình và **data directory** chứa dữ liệu, cấu hình, nhật ký và thành phần bền vững. Với một mẫu cài bằng archive:
+Nexus separates the **installation directory** (program binaries) from the **data directory** (data, config, logs, and persistent state). An archive installation typically looks like:
 
 ~~~text
 /opt/sonatype/
-  nexus -> /opt/sonatype/nexus-<version>/   # symlink tới version đang chạy
+  nexus -> /opt/sonatype/nexus-<version>/   # symlink to active version
   nexus-<version>/
     bin/nexus
     bin/nexus.vmoptions
-    bin/nexus.rc                           # có thể phải tự tạo
+    bin/nexus.rc                           # may need to be created manually
 
-/opt/sonatype-work/nexus3/                 # ví dụ data directory
+/opt/sonatype-work/nexus3/                 # example data directory
   log/
     nexus.log
     jvm.log
@@ -74,26 +74,26 @@ Nexus có **installation directory** chứa chương trình và **data directory
   ...
 ~~~
 
-Trong thực tế thư mục data có thể được đặt chỗ khác hoặc dùng volume/mount riêng. Đừng nhầm **installation directory** với **data directory**: cập nhật binary không phải lý do xóa dữ liệu đã phát hành. Khi backup/restore, cần quan tâm sự nhất quán giữa database, blob store và cấu hình.
+In real setups, the data directory may live elsewhere or on a dedicated volume/mount. Never confuse the **installation directory** with the **data directory**: upgrading binaries is no reason to delete published data. For backup/restore, keep the database, blob stores, and configuration consistent.
 
-Trước khi đưa service vào production, xác minh:
+Before promoting the service to production, verify:
 
-1. **User chạy dịch vụ:** tài khoản riêng như `nexus` với quyền tối thiểu; không chạy bằng `root`.
-2. **Quyền filesystem:** user đọc/chạy được script, ghi được data/log/temp/blob store; kiểm tra mount và ACL thật.
-3. **Runtime:** đúng Java được Sonatype hỗ trợ; các gói chính thức từ **Nexus 3.87.0** có **bundled Java 21**, thường không cần cài Java hệ thống riêng. Khi dùng JVM ngoài phải xem compatibility matrix của phiên bản.
-4. **Tài nguyên:** RAM, IO, dung lượng ổ đĩa, inode và giới hạn file descriptor. Thiếu file descriptor có thể gây mất dữ liệu; cần cấu hình mức thích hợp.
-5. **Kết nối:** cổng HTTP/HTTPS, reverse proxy, DNS, cấu hình PostgreSQL ngoài, đường tới blob storage hoặc object storage nếu có.
-6. **Khôi phục:** có kế hoạch backup được kiểm chứng và quy trình rollback/restore cho hệ thống đang phục vụ CI/CD.
+1. **Service account:** dedicated user such as `nexus` with least privilege; never `root`.
+2. **Filesystem permissions:** user can read/execute scripts and write data/log/temp/blob stores; inspect mounts and actual ACLs.
+3. **Runtime:** Sonatype-supported Java; official packages from **Nexus 3.87.0** onward include **bundled Java 21**, usually needing no separate system Java. For external JVMs, verify the version compatibility matrix.
+4. **Resources:** RAM, I/O, disk space, inodes, and file descriptor limits. Low file descriptor limits can risk data loss; set appropriate limits.
+5. **Connectivity:** HTTP/HTTPS ports, reverse proxy, DNS, external PostgreSQL settings, and paths to blob/object storage if used.
+6. **Recovery:** verified backup plan and rollback/restore procedure for CI/CD workloads.
 
-**Không sử dụng** ví dụ đường dẫn chứa `<version>` như lệnh shell nguyên văn; thay bằng đường dẫn thực tế đã được cài đặt. Tham khảo [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) và [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html) khi có thay đổi Java.
+**Never execute** example paths containing literal `<version>` in shell commands; replace them with your real installed paths. Consult [System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) and [Upgrade Nexus Repository Java Version](https://help.sonatype.com/en/upgrade-nexus-repository-java-version.html) when Java changes.
 
-## 4. Linux: chạy Nexus dưới systemd
+## 4. Linux: Running Nexus Under systemd
 
-Phần này giả định bản Nexus đã được giải nén/cài trong `/opt/sonatype`, có symlink `/opt/sonatype/nexus` và data directory `/opt/sonatype-work/nexus3`. Đường dẫn chỉ là **mẫu minh họa**. Không chạy đồng thời một tiến trình Nexus cũ bằng tay và service mới trên cùng dữ liệu/cổng.
+This section assumes Nexus is extracted in `/opt/sonatype` with symlink `/opt/sonatype/nexus` and data directory `/opt/sonatype-work/nexus3`. Paths are **illustrative**. Never run a manual foreground Nexus instance alongside the service against the same data or port.
 
-### 4.1. Chuẩn bị tài khoản hệ điều hành
+### 4.1. Prepare the OS account
 
-Kiểm tra tài khoản:
+Check account and paths:
 
 ~~~bash
 id nexus
@@ -101,33 +101,33 @@ readlink -f /opt/sonatype/nexus
 ls -ld /opt/sonatype/nexus /opt/sonatype-work/nexus3
 ~~~
 
-Nếu tài khoản chưa tồn tại và đây là máy cài mới, quản trị viên có thể tạo bằng công cụ quản lý user của hệ điều hành, ví dụ:
+If the account does not exist on a fresh host, create it using OS user tools, for example:
 
 ~~~bash
 sudo useradd --system --create-home --shell /bin/bash nexus
 ~~~
 
-Chỉ chạy `useradd` **một lần khi chưa có user**, chọn cấu hình shell và home theo chuẩn của tổ chức. Cho phép user truy cập installation directory và ghi vào data directory thực tế. Với **thư mục dữ liệu mới, đã được xác nhận hoàn toàn thuộc Nexus**, ví dụ lệnh cấp owner:
+Run `useradd` **only once when the user does not yet exist**, choosing shell and home settings per organizational standards. Grant the user access to the installation directory and write access to the actual data directory. On a **new data directory confirmed to belong exclusively to Nexus**, set ownership:
 
 ~~~bash
 sudo chown -R nexus:nexus /opt/sonatype-work/nexus3
 ~~~
 
-Đối với hệ thống đã hoạt động, cần kiểm tra ownership/ACL và mount trước khi thay đổi. Không chạy `chmod -R 777`; không chown toàn bộ `/opt` hoặc một thư mục chia sẻ. Quyền trên **đích thật của symlink** cũng phải chính xác.
+On existing systems, check ownership, ACLs, and mounts before modifying anything. Never run `chmod -R 777`; never `chown` all of `/opt` or shared directories. Permissions on **symlink targets** must also be accurate.
 
-### 4.2. Cấu hình tài khoản trong nexus.rc
+### 4.2. Configure the account in `nexus.rc`
 
-Tại `/opt/sonatype/nexus/bin/nexus.rc`, khai báo:
+In `/opt/sonatype/nexus/bin/nexus.rc`, set:
 
 ~~~bash
 run_as_user="nexus"
 ~~~
 
-Từ **Nexus 3.80** file `nexus.rc` không còn được cung cấp sẵn trong distribution; cần **tạo file** nếu sử dụng cấu hình này. Với bản cũ, kiểm tra file có sẵn. User trong `run_as_user` và `User=` của systemd phải thống nhất. Không sao chép nguyên các cấu hình cũ mà không kiểm tra tương thích.
+From **Nexus 3.80**, `nexus.rc` is no longer included in distributions; **create the file** if using this setting. On older releases, inspect the existing file. `run_as_user` and systemd's `User=` must match. Never copy legacy configs blindly without checking compatibility.
 
-### 4.3. Tạo unit file
+### 4.3. Create the unit file
 
-Trong `/etc/systemd/system/nexus.service`, ví dụ gần với hướng dẫn Sonatype:
+In `/etc/systemd/system/nexus.service`, an example aligned with Sonatype guidance:
 
 ~~~ini
 [Unit]
@@ -147,19 +147,19 @@ TimeoutSec=600
 WantedBy=multi-user.target
 ~~~
 
-| Chỉ thị | Vai trò | Lưu ý |
+| Directive | Role | Notes |
 |---|---|---|
-| `Type=forking` | Phù hợp với script `nexus start` đẩy ứng dụng ra background | Không thay thế HTTP readiness |
-| `ExecStart` / `ExecStop` | Chỉ định script của đúng bản Nexus | Đường dẫn phải tồn tại và thực thi được |
-| `User=nexus` | Chạy với tài khoản riêng | Quyền data/log/blob phải chính xác |
-| `LimitNOFILE=65536` | Nâng giới hạn file descriptor trong unit | Đối chiếu cả giới hạn OS/container |
-| `Restart=on-abort` | Chính sách restart trong ví dụ của Sonatype | Không tự restart mọi loại lỗi; cần thử trong môi trường thật |
-| `TimeoutSec=600` | Thời hạn chờ cho thao tác service | Dữ liệu lớn có thể khởi động chậm |
-| `WantedBy=multi-user.target` | Cấu hình để enable lúc boot | Phải gọi `systemctl enable` |
+| `Type=forking` | Matches `nexus start` backgrounding the app | Does not replace HTTP readiness |
+| `ExecStart` / `ExecStop` | Points to scripts of the exact Nexus installation | Paths must exist and be executable |
+| `User=nexus` | Runs under dedicated account | Data/log/blob permissions must match |
+| `LimitNOFILE=65536` | Raises file descriptor limit for the unit | Verify OS/container limits too |
+| `Restart=on-abort` | Restart policy from Sonatype example | Does not restart every failure type; test in real environments |
+| `TimeoutSec=600` | Service operation timeout | Large datasets can slow startup |
+| `WantedBy=multi-user.target` | Target for boot auto-start | Requires `systemctl enable` |
 
-`After=network.target` chỉ là yêu cầu thứ tự từ systemd, **không đảm bảo** remote PostgreSQL, object storage hay mạng bên ngoài đã thực sự truy cập được. Nếu dùng mount/network/DB bên ngoài, thiết kế dependency và readiness tương ứng; không kỳ vọng unit file thay thế health check.
+`After=network.target` only orders systemd units; it **does not guarantee** remote PostgreSQL, object storage, or external networks are reachable yet. If using network mounts or remote DBs, configure explicit dependencies and readiness checks rather than expecting the unit file to act as a health check.
 
-### 4.4. Enable, start và xác minh ở mức service
+### 4.4. Enable, start, and verify at the service level
 
 ~~~bash
 sudo systemctl daemon-reload
@@ -171,46 +171,46 @@ systemctl is-active nexus.service
 systemctl status nexus.service --no-pager --full
 ~~~
 
-`enable` cấu hình service tự chạy khi boot nhưng **không tự khởi động ngay**. `start` khởi động ở lần hiện tại nhưng **không tự enable**. Hai mục đích cần kiểm tra riêng.
+`enable` configures boot-time start **without starting the service right away**. `start` launches it now **without enabling boot auto-start**. Verify both independently.
 
-Khi cần điều tra:
+When troubleshooting:
 
 ~~~bash
 sudo journalctl -u nexus.service -b -n 120 --no-pager
 sudo journalctl -u nexus.service -f
 ~~~
 
-Nếu `start` lỗi trước khi JVM và logger lên, thông tin trong `journalctl` thường hữu ích hơn `nexus.log`. Đọc exit code, lỗi `ExecStart`, danh tính user, thông báo `permission denied` hoặc `No such file`.
+If `start` fails before the JVM and application logger initialize, `journalctl` is usually more informative than `nexus.log`. Inspect exit codes, `ExecStart` failures, user identity, `permission denied`, or `No such file` messages.
 
-## 5. Kiểm tra startup qua log và HTTP
+## 5. Verifying Startup via Logs and HTTP
 
-### 5.1. Theo dõi log ứng dụng
+### 5.1. Watch application logs
 
-Trong ví dụ data directory đã chọn:
+Using the example data directory:
 
 ~~~bash
 sudo tail -n 120 -f /opt/sonatype-work/nexus3/log/nexus.log
 sudo tail -n 120 /opt/sonatype-work/nexus3/log/jvm.log
 ~~~
 
-`nexus.log` chứa các sự kiện startup/shutdown, thông báo và lỗi ứng dụng. `jvm.log` ghi thông tin stdout/stderr hoặc các chẩn đoán JVM. Không lấy một câu log cố định làm tiêu chí readiness vì thông điệp có thể khác giữa các phiên bản. Nếu file log trống, hãy xem journal, quyền tạo thư mục và điều kiện JVM trước tiên.
+`nexus.log` records startup/shutdown events, operational notices, and application errors. `jvm.log` captures JVM stdout/stderr and diagnostics. Never hardcode a single log phrase as a readiness gate, because messages can change across releases. If log files are empty, check the journal, directory creation rights, and JVM prerequisites first.
 
-Kiểm tra cổng trong Linux:
+Check listening ports on Linux:
 
 ~~~bash
 sudo ss -ltnp | grep ':8081'
 ~~~
 
-Cổng mặc định UI/API là **8081** trong nhiều cài đặt, nhưng có thể thay đổi. Một listener chỉ cho thấy socket đang mở, **không xác nhận** Nexus có thể xử lý request đọc/ghi.
+Port **8081** is the typical default UI/API port, though it can be customized. A listening socket only proves the port is open; it **does not prove** Nexus can handle read/write requests.
 
-### 5.2. Endpoint readiness chính thức
+### 5.2. Official readiness endpoints
 
-Sonatype cung cấp hai endpoint quan trọng cho Nexus Repository:
+Sonatype provides two critical endpoints for Nexus Repository:
 
-- `GET /service/rest/v1/status`: có thể phục vụ **read** hay chưa.
-- `GET /service/rest/v1/status/writable`: có thể phục vụ **read và write** (không ở read-only mode) hay chưa.
+- `GET /service/rest/v1/status`: indicates whether the instance can serve **reads**.
+- `GET /service/rest/v1/status/writable`: indicates whether it can serve **reads and writes** (not in read-only mode).
 
-Ví dụ chạy **trên chính máy chủ**:
+Example checks **run directly on the server**:
 
 ~~~bash
 curl -sS --max-time 10 -o /dev/null -w 'read=%{http_code}\n' \
@@ -220,95 +220,95 @@ curl -sS --max-time 10 -o /dev/null -w 'write=%{http_code}\n' \
   http://127.0.0.1:8081/service/rest/v1/status/writable
 ~~~
 
-| Kết quả | Cách hiểu |
+| Result | Interpretation |
 |---|---|
-| **HTTP 200** ở `/status` | Ứng dụng báo sẵn sàng cho read |
-| **HTTP 200** ở `/status/writable` | Ứng dụng báo sẵn sàng cho read và write |
-| **HTTP 503** | Ứng dụng chưa sẵn sàng cho thao tác tương ứng |
-| **`000` của curl** | Không nhận được HTTP response, thường do connection refused, timeout hoặc lỗi mạng/TLS; không phải HTTP status chuẩn |
-| **401/403/404/redirect** | Có thể đi sai proxy/base path, gặp ACL hoặc endpoint khác; cần đọc phản hồi và cấu hình |
+| **HTTP 200** on `/status` | Application reports ready for reads |
+| **HTTP 200** on `/status/writable` | Application reports ready for reads and writes |
+| **HTTP 503** | Application is not yet ready for the respective operation |
+| **`000` from curl** | No HTTP response received, typically connection refused, timeout, or network/TLS failure; not a standard HTTP code |
+| **401/403/404/redirect** | May reflect wrong proxy/base path, ACLs, or a different endpoint; inspect response body and routing config |
 
-Trong automation, kiểm tra đồng thời **exit code của curl**, HTTP status và timeout. Đừng dùng `sleep 10` cố định hoặc chờ vô hạn để kết luận khởi động xong. Một lần nhận `200` tại máy chủ cũng chưa xác nhận client bên ngoài có route và credential đúng.
+In automation, check **curl's exit code**, the HTTP status, and timeouts together. Avoid fixed `sleep 10` delays or infinite waits to judge startup completion. Getting `200` locally on the server also does not prove remote clients have working routes and credentials.
 
-### 5.3. Endpoint kiểm tra trạng thái chi tiết
+### 5.3. Detailed status check endpoint
 
-Ở **Nexus 3.81+**, dùng:
+In **Nexus 3.81+**, use:
 
 ~~~http
 GET /service/rest/v1/status/check
 ~~~
 
-Trước 3.81, endpoint tương ứng là `/service/metrics/healthcheck`. Với endpoint mới, cần quyền quản trị hoặc privilege **`nx-metrics-all`**. Kết quả là tập các check và có thể trả **HTTP 200 ngay cả khi một số check bên trong không healthy**; phải đọc từng trường `healthy` và `message`. Không đưa credential quản trị vào probe công khai.
+Before 3.81, the equivalent endpoint was `/service/metrics/healthcheck`. The newer endpoint requires admin privileges or **`nx-metrics-all`**. It returns a set of internal checks and can return **HTTP 200 even if individual checks inside are unhealthy**; inspect each `healthy` and `message` field. Never put admin credentials into unauthenticated public probes.
 
-Các trạng thái mẫu:
+Sample states:
 
-| Service | Read status | Writable status | Hành động |
+| Service | Read Status | Writable Status | Action |
 |---|---|---|---|
-| inactive/failed | Không kết nối | Không kết nối | Xem journal, script, JVM, quyền |
-| active | 503 hoặc timeout | 503 hoặc timeout | Chờ trong giới hạn hoặc điều tra lỗi bootstrap |
-| active | 200 | 503 | Có thể phục vụ read; tạm dừng publish và kiểm tra write/read-only |
-| active | 200 | 200 | Kiểm tra tiếp repository và phụ thuộc bên ngoài |
-| active | 200 | 200, smoke test OK | Có căn cứ công bố ready cho luồng đã thử |
+| inactive/failed | Unreachable | Unreachable | Inspect journal, scripts, JVM, permissions |
+| active | 503 or timeout | 503 or timeout | Wait within timeout bounds or investigate bootstrap error |
+| active | 200 | 503 | Can serve reads; pause publishing and investigate write/read-only state |
+| active | 200 | 200 | Proceed to test repositories and external dependencies |
+| active | 200 | 200, smoke test OK | Verified ready for the tested workflows |
 
-Endpoint status thể hiện trạng thái **nội bộ Nexus**; không thay thế kiểm tra disk, remote database hay external object storage. Cần kết hợp giám sát tài nguyên và smoke test.
+Status endpoints report **internal Nexus state**; they do not replace disk, remote database, or external object storage monitoring. Combine them with resource telemetry and smoke tests.
 
-### 5.4. Kiểm thử tuyến của CI/CD
+### 5.4. Testing the CI/CD access path
 
-Sau khi localhost đạt readiness, gọi endpoint qua HTTPS chính thức:
+Once localhost passes readiness checks, query the official HTTPS endpoint:
 
 ~~~bash
 curl -sS --max-time 10 -o /dev/null -w 'read=%{http_code}\n' \
   https://nexus.example.org/service/rest/v1/status
 ~~~
 
-Nếu localhost trả `200` nhưng HTTPS từ runner thất bại, kiểm tra DNS, TLS/certificate, reverse proxy, firewall, port và load balancer. Nếu endpoint status trả `200` nhưng `mvn deploy` lỗi, điều tra credential, quyền hosted, deployment policy và lưu trữ. Đối với Docker còn phải kiểm tra registry connector, token realm và endpoint theo host/port thực tế.
+If localhost returns `200` while HTTPS from a runner fails, check DNS, TLS certificates, reverse proxy, firewalls, ports, and load balancers. If the status endpoint returns `200` while `mvn deploy` fails, investigate credentials, hosted repository permissions, deployment policy, and storage. For Docker, also inspect registry connectors, token realms, and host/port endpoints.
 
-## 6. Windows: cài và quản lý Windows Service
+## 6. Windows: Installing and Managing the Windows Service
 
-Trên Windows, các bản Nexus mới có script `bin\install-nexus-service.bat`. Ví dụ (chạy từ Command Prompt có quyền phù hợp, thay đường dẫn thực tế):
+On Windows, recent Nexus releases include `bin\install-nexus-service.bat`. Example (from an elevated Command Prompt, substituting real paths):
 
 ~~~bat
 cd C:\nexus\bin
 install-nexus-service.bat
 
-REM Nếu cần tùy chỉnh data directory theo installer:
+REM If customizing the data directory per the installer:
 REM install-nexus-service.bat C:\my-sonatype-work
 ~~~
 
-Có thể theo dõi bằng Services Control Panel (`services.msc`) hoặc PowerShell:
+Monitor via Services Control Panel (`services.msc`) or PowerShell:
 
 ~~~powershell
 Get-Service -Name SonatypeNexusRepository
 Start-Service -Name SonatypeNexusRepository
 Get-Service -Name SonatypeNexusRepository
 
-# Dùng curl.exe vì "curl" trên Windows PowerShell cũ có thể là alias.
+# Use curl.exe because "curl" in older Windows PowerShell is an alias.
 curl.exe -sS --max-time 10 -o NUL -w "read=%{http_code}\n" http://127.0.0.1:8081/service/rest/v1/status
 ~~~
 
-Với Windows service hiện đại, Sonatype còn mô tả dạng lệnh của `nexus.exe`:
+For modern Windows services, Sonatype also documents `nexus.exe` service commands:
 
 ~~~bat
 nexus.exe //ES//SonatypeNexusRepository
 nexus.exe //SS//SonatypeNexusRepository
 ~~~
 
-**Lưu ý theo phiên bản:** hệ lệnh `nexus.exe /start ...`, `/stop ...` thuộc các phiên bản **trước 3.78.0**; hãy dùng installer và lệnh tương ứng của bản hiện tại. Với installer Windows mới, thay đổi `nexus.vmoptions` sau khi service đã được cài có thể **không được nhận chỉ bằng restart**: Sonatype hướng dẫn cài lại service để áp dụng cấu hình.
+**Version note:** `nexus.exe /start ...` and `/stop ...` belonged to versions **prior to 3.78.0**; use the installer and commands for your current version. With modern Windows installers, editing `nexus.vmoptions` after service installation may **not take effect on a simple restart**: Sonatype instructs reinstalling the service to apply changes.
 
-Khi Windows không start được service:
+When the Windows service fails to start:
 
-1. Kiểm tra **Event Viewer** và trạng thái trong `services.msc`.
-2. Xác nhận tài khoản Log On của service có quyền đúng trên application/data directory, Java và file log.
-3. Xem `<data-dir>\log\nexus.log`, `jvm.log` để biết JVM/ứng dụng có khởi tạo được không.
-4. Thử `curl.exe` vào local status, rồi thử HTTPS qua reverse proxy.
+1. Check **Event Viewer** and service status in `services.msc`.
+2. Confirm the service Log On account has proper rights on the application/data directories, Java, and log files.
+3. Inspect `<data-dir>\log\nexus.log` and `jvm.log` to see whether the JVM/application initialized.
+4. Test `curl.exe` against the local status endpoint, then test HTTPS through the reverse proxy.
 
-Không chạy Nexus từ một terminal khác cùng lúc dùng chung data directory để “bù” cho service đang lỗi.
+Never launch Nexus manually in another terminal sharing the same data directory to "work around" a failing service.
 
-## 7. Docker và Kubernetes: quản lý vòng đời bằng runtime
+## 7. Docker and Kubernetes: Runtime-Managed Lifecycles
 
-Với Docker/Kubernetes, runtime chịu trách nhiệm khởi động lại tiến trình; thường **không cần tạo systemd bên trong container**. Hãy gắn **persistent storage** cho data directory và cấu hình tài nguyên, quyền ghi, backup và health probe thích hợp.
+In Docker and Kubernetes, the runtime handles process restarts; you generally **do not install systemd inside containers**. Attach **persistent storage** for the data directory and configure resource limits, write permissions, backups, and health probes properly.
 
-Ví dụ khung Docker cho môi trường lab, chọn image tag/digest đã được kiểm tra trong tổ chức:
+Illustrative Docker setup for a lab using an organization-verified image tag/digest:
 
 ~~~bash
 docker run -d \
@@ -319,7 +319,7 @@ docker run -d \
   sonatype/nexus3:YOUR_APPROVED_TAG
 ~~~
 
-Các lệnh quan sát:
+Inspection commands:
 
 ~~~bash
 docker ps --filter name=nexus
@@ -330,15 +330,15 @@ curl -sS --max-time 10 -o /dev/null -w '%{http_code}\n' \
   http://127.0.0.1:8081/service/rest/v1/status
 ~~~
 
-Container ở trạng thái `running` chưa đủ làm bằng chứng sẵn sàng, tương tự `systemctl active`. Nếu volume mới không có quyền thích hợp, tiến trình có thể khởi chạy rồi chết khi cố tạo dữ liệu hoặc log. Không xóa volume khi xử lý lỗi khởi động.
+A container in `running` state is not readiness proof, just like `systemctl active`. If a new volume lacks proper permissions, the process may start and immediately exit when trying to write data or logs. Never delete the volume while troubleshooting startup failures.
 
-Trong Kubernetes, phân biệt:
+In Kubernetes, distinguish:
 
-- **startupProbe:** cho phép bootstrap đủ lâu, đặc biệt sau upgrade hoặc khi data lớn.
-- **readinessProbe:** loại pod khỏi tuyến lưu lượng khi `/service/rest/v1/status` chưa trả 200; tùy hệ thống cần thêm điều kiện write.
-- **livenessProbe:** đánh giá tình trạng tiến trình bị treo; tránh thiết kế quá gắt khiến downtime database tạm thời gây vòng lặp restart.
+- **startupProbe:** gives bootstrap enough time, especially after upgrades or with large datasets.
+- **readinessProbe:** removes the Pod from Service endpoints until `/service/rest/v1/status` returns 200; add writable checks if your architecture requires them.
+- **livenessProbe:** detects hung processes; avoid aggressive thresholds that turn temporary DB hiccups into restart loops.
 
-Mẫu probe cơ bản, giả sử HTTP trên 8081:
+Basic probe template assuming HTTP on 8081:
 
 ~~~yaml
 startupProbe:
@@ -357,81 +357,81 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Giá trị delay/timeout là **ví dụ**, cần đo thời gian khởi động thực tế và chỉnh theo phiên bản, dung lượng dữ liệu, database và profile tải. Với cụm HA, giám sát riêng từng node, database và load balancer.
+Delay and timeout figures are **examples**; measure real startup times and tune by version, data volume, database, and load profile. In HA clusters, monitor each node, database, and load balancer independently.
 
-## 8. Tìm đúng log và nguyên nhân khởi động thất bại
+## 8. Locating the Right Logs and Root Causes of Startup Failure
 
-Sonatype lưu log trong `<data-dir>/log/`:
+Sonatype stores logs in `<data-dir>/log/`:
 
-| Nguồn | Dữ liệu chính | Khi cần xem |
+| Source | Primary Contents | When to Inspect |
 |---|---|---|
-| `journalctl -u nexus.service` | Lỗi unit, exit code, lịch sử start/stop/restart | Service không start hoặc restart liên tục |
-| `nexus.log` | Startup, shutdown, lỗi và warning của ứng dụng | Tiến trình đã chạy nhưng chưa ready |
-| `jvm.log` | Stdout/stderr JVM và thông tin phục vụ chẩn đoán JVM | Nghi JVM, heap, crash hoặc lỗi runtime |
-| `request.log` | HTTP request vào Nexus, mã phản hồi, thời gian xử lý | UI/API có phản hồi nhưng client báo lỗi |
-| `outbound-request.log` | HTTP ra upstream (ở bản hỗ trợ) | Proxy Maven/npm/Docker gặp lỗi từ upstream |
-| Windows Event Viewer / `docker logs` / `kubectl logs` | Tiến trình theo nền tảng | Windows service/container thất bại |
+| `journalctl -u nexus.service` | Unit errors, exit codes, start/stop/restart history | Service fails to start or crash-loops |
+| `nexus.log` | Application startup, shutdown, errors, and warnings | Process is running but not yet ready |
+| `jvm.log` | JVM stdout/stderr and JVM diagnostic messages | Suspected JVM, heap, crash, or runtime error |
+| `request.log` | Inbound HTTP requests, response codes, timings | UI/API responds yet clients report errors |
+| `outbound-request.log` | Outbound HTTP to upstreams (where supported) | Maven/npm/Docker proxy sees upstream failures |
+| Windows Event Viewer / `docker logs` / `kubectl logs` | Platform-level process output | Windows service or container fails |
 
 ~~~mermaid
 flowchart TD
-  S{"Nexus khởi động được?"}
-  S -->|Không| J["Service journal / Event Viewer / docker logs"]
-  J --> K["Script, user, file permission, JVM, memory"]
-  S -->|Có| R{"GET /status = 200?"}
-  R -->|Không| L["nexus.log và jvm.log; kiểm tra bootstrap, DB, storage"]
-  R -->|Có| W{"GET /status/writable = 200?"}
-  W -->|Không| O["Kiểm tra read-only, database, disk/volume"]
-  W -->|Có| A["Smoke test Maven/npm/Docker"]
-  A --> B{"Luồng artifact đạt?"}
-  B -->|Không| C["request.log, repo config, auth, cache, Docker connector"]
-  B -->|Có| D["Sẵn sàng cho luồng đã xác minh"]
+  S{"Did Nexus process start?"}
+  S -->|No| J["Service journal / Event Viewer / docker logs"]
+  J --> K["Scripts, user, file permissions, JVM, memory"]
+  S -->|Yes| R{"GET /status = 200?"}
+  R -->|No| L["nexus.log and jvm.log; check bootstrap, DB, storage"]
+  R -->|Yes| W{"GET /status/writable = 200?"}
+  W -->|No| O["Check read-only mode, database, disk/volume"]
+  W -->|Yes| A["Smoke test Maven/npm/Docker"]
+  A --> B{"Artifact flows pass?"}
+  B -->|No| C["request.log, repo config, auth, cache, Docker connector"]
+  B -->|Yes| D["Ready for verified workflows"]
 ~~~
 
-### 8.1. Bảng xử lý sự cố
+### 8.1. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân cần xét | Kiểm tra phù hợp |
+| Symptom | Causes to Investigate | Appropriate Checks |
 |---|---|---|
-| `systemctl start` lỗi ngay, không có `nexus.log` mới | Sai `ExecStart`, script không có quyền, user sai, Java không chạy | `systemctl status`, `journalctl`, kiểm tra đường dẫn thực |
-| Service restart liên tục | JVM crash, thiếu RAM, lỗi storage hoặc cấu hình, restart policy | Xem exit code, `nexus.log`, `jvm.log`, kernel/container OOM log |
-| Process active nhưng status 503 | Bootstrap chưa xong hoặc dịch vụ nội bộ lỗi | Theo dõi log theo mốc thời gian, xác nhận timeout hợp lý |
-| Read 200, write 503 | Read-only mode hoặc chưa sẵn sàng phục vụ ghi | Kiểm tra application state, database và dung lượng |
-| Status `000` / connection refused | Sai host/port, chưa có listener, firewall hoặc service đã dừng | `ss -ltnp`, cấu hình HTTP, proxy log |
-| Báo `Address already in use` | Cổng bị tiến trình khác chiếm | Xác định PID/owner, xử lý xung đột có kiểm soát |
-| `Permission denied` tại data/log | Service user, ACL hoặc volume mount sai | Kiểm tra user thực tế và quyền trên đường dẫn cần ghi |
-| `Too many open files` | Giới hạn file descriptor thấp | Kiểm tra `LimitNOFILE` và OS limits |
-| Sai Java runtime | Dùng JDK ngoài không tương thích hoặc override trỏ nhầm | Kiểm tra bản phân phối/JVM và compatibility matrix |
-| PostgreSQL hoặc blob store unavailable | DNS/network/TLS/credential/mount ngoài | Kiểm tra kết nối và health dependency từ host/container |
-| UI lên nhưng Maven/npm/Docker còn lỗi | Repo không đúng, quyền, upstream, cache, connector | Đối chiếu endpoint và `request.log` |
-| Publish thất bại, read vẫn thành công | Hosted quyền ghi, immutable version, read-only hoặc disk | `/status/writable`, role, deployment policy, free space |
+| `systemctl start` fails immediately, no new `nexus.log` | Wrong `ExecStart`, non-executable script, wrong user, Java fails to launch | `systemctl status`, `journalctl`, verify actual paths |
+| Service restarts repeatedly | JVM crash, out of RAM, storage or config error, restart policy | Exit code, `nexus.log`, `jvm.log`, kernel/container OOM logs |
+| Process active yet status 503 | Bootstrap still in progress or internal service fault | Track logs over time, verify reasonable startup timeouts |
+| Read 200, write 503 | Read-only mode or not ready for writes | Inspect application state, database, and disk free space |
+| Status `000` / connection refused | Wrong host/port, no listener, firewall, or stopped service | `ss -ltnp`, HTTP settings, proxy logs |
+| `Address already in use` | Another process holds the port | Identify PID/owner and resolve conflict cleanly |
+| `Permission denied` on data/log | Wrong service user, ACL, or volume mount | Check live process user and write rights on target path |
+| `Too many open files` | Low file descriptor limit | Check `LimitNOFILE` and OS limits |
+| Wrong Java runtime | Incompatible external JDK or bad override | Check distribution/JVM and compatibility matrix |
+| PostgreSQL or blob store unavailable | External DNS/network/TLS/credentials/mount failure | Test connectivity and dependency health from host/container |
+| UI loads yet Maven/npm/Docker fail | Wrong repo, permissions, upstream, cache, or connector | Cross-check endpoint URLs and `request.log` |
+| Publish fails while reads succeed | Missing hosted write rights, immutable version, read-only, or disk full | `/status/writable`, roles, deployment policy, free space |
 
-**Lỗi dễ gặp khi theo hướng dẫn cũ:** file PID có dạng `i4jdaemon_...` thuộc hướng dẫn Sonatype cho các bản **tới 3.77.2**. Từ **3.78.0** cơ chế đã thay đổi. Không xóa “PID file cũ” theo công thức lấy từ blog cũ nếu chưa xác nhận phiên bản và chắc chắn không có tiến trình hoạt động.
+**Common trap from outdated guides:** PID files named `i4jdaemon_...` belong to Sonatype releases **up to 3.77.2**. Starting in **3.78.0**, that mechanism changed. Never delete an "old PID file" based on an old blog post without verifying your version and confirming no active process is running.
 
-### 8.2. Tình huống: status read thành công nhưng Maven deploy thất bại
+### 8.2. Scenario: read status succeeds, yet Maven deploy fails
 
-Giả sử sau reboot:
+Suppose after a reboot:
 
 - `systemctl is-active nexus` → `active`.
 - `GET /status` → 200.
 - `GET /status/writable` → 503.
-- Pipeline `mvn deploy` vào `maven-releases` lỗi.
+- `mvn deploy` to `maven-releases` fails.
 
-Cần điều tra **tình trạng writable trước khi nghi Maven sai password**. Kiểm tra read-only mode, log ứng dụng, database, blob store và dung lượng. Khi writable trả 200, thử publish vào **hosted lab** bằng account có quyền tối thiểu. Nếu lab thành công mà release thực vẫn lỗi, chuyển sang kiểm tra `distributionManagement`, quyền publisher, version đã tồn tại và chính sách cấm redeploy trên repository đích.
+Check **writable status before suspecting a bad Maven password**. Inspect read-only mode, application logs, database, blob store, and disk space. Once writable returns 200, test publishing to a **lab hosted repository** with a least-privilege account. If the lab succeeds while the real release still fails, inspect `distributionManagement`, publisher roles, existing version conflicts, and redeployment policies on the target repository.
 
-Một tình huống khác: status local 200 nhưng CI không thể tải npm package qua `https://nexus.example.org/repository/npm-all/`. Lúc này ưu tiên quan sát reverse proxy/TLS/route, registry theo scope, credential của runner, cache và kết nối upstream. Không khởi động lại Nexus chỉ vì một registry endpoint lỗi.
+Another scenario: local status returns 200, yet CI cannot download npm packages via `https://nexus.example.org/repository/npm-all/`. Here inspect reverse proxy/TLS/routing, scoped registry settings, runner credentials, cache, and upstream connectivity first. Do not restart Nexus just because one registry endpoint fails.
 
-## 9. Restart và kiểm chứng sau bảo trì
+## 9. Post-Maintenance Restarts and Verification
 
-Khi Nexus là điểm tập trung cho CI/CD, restart có thể cắt ngang upload Docker layer, triển khai Maven, tải npm tarball hoặc task nền. Quy trình bảo trì nên có:
+Because Nexus is central to CI/CD, restarts can interrupt Docker layer uploads, Maven deployments, npm tarball fetches, or background tasks. Maintenance procedures should include:
 
-1. Xác định cửa sổ bảo trì, giảm hoặc dừng job publish đang diễn ra; với HA thì drain node theo cách phù hợp.
-2. Ghi lại trạng thái trước thay đổi: phiên bản, status read/write, disk space, health database/volume và log.
-3. Xác minh backup/restore, đặc biệt sự nhất quán giữa database, blob store và cấu hình.
-4. Dừng bằng service manager: `sudo systemctl stop nexus.service` hoặc API/runtime tương ứng; theo dõi hoàn tất. Tránh `kill -9` như thao tác thường xuyên.
-5. Khởi động lại, theo dõi service journal và `nexus.log`, kiểm tra readiness.
-6. Thử tải dependency qua proxy/group và publish mẫu vào hosted riêng (khi yêu cầu). Chỉ khôi phục pipeline ghi khi điều kiện thực tế đạt.
-7. Ghi nhận nguyên nhân/khác biệt, xác nhận tự khởi động sau reboot trong môi trường thử nghiệm thích hợp.
+1. Define a maintenance window and pause/drain active publish jobs; in HA, drain nodes properly.
+2. Record pre-change baseline: version, read/write status, disk space, DB/volume health, and logs.
+3. Verify backup/restore readiness, especially consistency between database, blob stores, and config.
+4. Stop cleanly via the service manager: `sudo systemctl stop nexus.service` or runtime equivalent; wait for completion. Avoid `kill -9` as routine practice.
+5. Start back up, watch service journal and `nexus.log`, and verify readiness endpoints.
+6. Test dependency resolution via proxy/group and sample publishing to a dedicated hosted repo (if required). Re-enable write pipelines only after checks pass.
+7. Document root cause/deltas and verify auto-start across a reboot in an appropriate test environment.
 
-Ví dụ:
+Example:
 
 ~~~bash
 sudo systemctl restart nexus.service
@@ -444,61 +444,61 @@ curl -sS --max-time 10 -o /dev/null -w 'write=%{http_code}\n' \
   http://127.0.0.1:8081/service/rest/v1/status/writable
 ~~~
 
-Trong môi trường tự động hóa, dùng vòng poll **có timeout, kết quả thất bại rõ ràng và giãn cách hợp lý** để chờ readiness. Không suy rằng chỉ cần process tồn tại trong 10 giây là hệ thống đã sẵn sàng phát hành artifact.
+In automation, use a polling loop **with a clear timeout, explicit failure exit, and reasonable interval** to wait for readiness. Never assume that a process staying alive for 10 seconds means it is ready to serve artifacts.
 
-## 10. Bài thực hành: chứng minh quá trình khởi động
+## 10. Practice Lab: Proving the Startup Lifecycle
 
-**Môi trường:** máy lab với Nexus Repository 3 chạy dưới systemd hoặc Docker, có ít nhất một repository dùng để kiểm thử. Không restart máy production ngoài cửa sổ bảo trì.
+**Environment:** a lab host running Nexus Repository 3 under systemd or Docker, with at least one test repository. Never restart production outside an approved maintenance window.
 
-### Bài A — Đo các mốc startup
+### Exercise A — Measuring startup milestones
 
-1. Xác minh service và user: `systemctl cat nexus.service`, `id nexus`, đường dẫn ứng dụng/data.
-2. Sau lệnh start hoặc restart có kiểm soát, ghi lại thời điểm `systemctl is-active` thành `active`.
-3. Đọc `journalctl` và `nexus.log` để tìm diễn biến bootstrap.
-4. Quan sát cổng HTTP và gọi `/status`, `/status/writable`.
-5. Ghi các mốc vào bảng:
+1. Verify the service and user: `systemctl cat nexus.service`, `id nexus`, and application/data paths.
+2. After a controlled start or restart, record the exact timestamp when `systemctl is-active` turns `active`.
+3. Read `journalctl` and `nexus.log` to trace bootstrap phases.
+4. Watch the HTTP port and query `/status` and `/status/writable`.
+5. Record milestones in the table:
 
-| Mốc | Thời gian hoặc độ trễ | Bằng chứng |
+| Milestone | Timestamp or Elapsed Time | Evidence |
 |---|---|---|
-| Service manager nhận start | ... | journal/systemctl |
-| JVM/process hiện diện | ... | PID/status |
-| HTTP listener mở | ... | ss/netstat |
+| Service manager accepts start | ... | journal/systemctl |
+| JVM/process present | ... | PID/status |
+| HTTP listener open | ... | ss/netstat |
 | Readiness read 200 | ... | curl /status |
 | Writable 200 | ... | curl /status/writable |
-| Client tải package thành công | ... | Maven/npm/Docker + request log |
+| Client successfully pulls package | ... | Maven/npm/Docker + request log |
 
-**Câu hỏi:** Nếu service active từ giây thứ 5 nhưng HTTP ready sau giây thứ 80, health probe nào phù hợp để tránh đưa yêu cầu CI/CD vào quá sớm?
+**Question:** If the service reports `active` at second 5 while HTTP becomes ready at second 80, which health probe prevents CI/CD traffic from arriving too early?
 
-### Bài B — Mô phỏng lỗi dễ phục hồi
+### Exercise B — Simulating recoverable failures safely
 
-- Dùng **cổng giả định không lắng nghe** trong lệnh curl của lab (ví dụ 18081) để quan sát `000/Connection refused`. Không chỉnh port chính của Nexus.
-- Thử `/status/check` trên bản Nexus hỗ trợ với danh tính không đủ quyền, rồi đối chiếu với tài khoản được cấp privilege phù hợp. Không ghi credential vào script công khai.
-- Từ một tài khoản chỉ được đọc, thử ghi vào **hosted lab** để thấy lỗi phân quyền khác lỗi khởi động. Không đổi role hoặc deploy lại release production.
-- Đặt lại cấu hình bài thử rồi xác minh read/write và log lần cuối.
+- Target a **dummy closed port** in your lab curl command (e.g., 18081) to observe `000/Connection refused`. Do not alter Nexus's real port.
+- Query `/status/check` (on a supported Nexus version) with an unprivileged identity, then compare against an account holding the proper privilege. Never store credentials in public scripts.
+- From a read-only account, attempt to write to a **lab hosted repo** to distinguish authorization errors from startup failures. Do not alter production roles or redeploy production releases.
+- Clean up test state and perform a final read/write and log check.
 
-### Điều kiện hoàn thành
+### Completion criteria
 
-Bài lab **PASS** khi có bằng chứng rằng service tự khởi động theo OS/runtime, ứng dụng trả đúng trạng thái read/write, log hỗ trợ xác định điểm lỗi, và ít nhất một luồng artifact thực tế hoạt động qua repository phù hợp. Nếu chỉ có ảnh chụp `systemctl active` thì **chưa đủ**.
+The lab **PASSES** when you have evidence that the service starts automatically under the OS/runtime, the app reports accurate read/write status, logs pinpoint failures, and at least one real artifact flow succeeds through an appropriate repository. A screenshot of `systemctl active` alone is **insufficient**.
 
-## 11. Các sai lầm cần tránh
+## 11. Common Mistakes to Avoid
 
-1. **“Service active nghĩa là Nexus ready.”** Cần kiểm tra HTTP readiness và thử repository.
-2. **“Trả HTTP 200 ở trang chủ nghĩa là mọi registry đều khỏe.”** Maven, npm, Docker có credential/route/connector riêng.
-3. **“Nexus luôn cần Java hệ thống.”** Bản phân phối chính thức gần đây có bundled Java 21; kiểm tra phiên bản.
-4. **“Mọi Nexus đều có sẵn nexus.rc.”** Từ 3.80 phải tự tạo nếu muốn dùng file này.
-5. **“Status/check trả 200 là mọi check healthy.”** Phải đọc nội dung và xác thực phù hợp.
-6. **“Restart service sẽ giải quyết mọi lỗi publish.”** Nếu read/write healthy mà upload vẫn lỗi, cần kiểm tra hosted repository, quyền, policy và storage.
-7. **“Xóa cache, lock, PID hoặc data để startup nhanh hơn.”** Thao tác này có thể làm mất dữ liệu; chỉ thực hiện sau khi xác định đúng phiên bản và nguyên nhân.
-8. **“Container running là dữ liệu đã an toàn.”** Cần persistent volume, backup và khả năng restore đã được kiểm chứng.
+1. **"Service active means Nexus is ready."** Always check HTTP readiness and test repositories.
+2. **"HTTP 200 on the home page means all registries are healthy."** Maven, npm, and Docker rely on separate credentials, routes, and connectors.
+3. **"Nexus always needs system Java installed."** Recent official distributions bundle Java 21; check your release.
+4. **"Every Nexus distribution includes `nexus.rc`."** From 3.80 onward you must create it yourself if needed.
+5. **"`status/check` returning 200 means every check is healthy."** Parse the payload and authenticate appropriately.
+6. **"Restarting the service fixes every publish error."** If read/write status is healthy yet uploads fail, inspect the hosted repo, permissions, policies, and storage.
+7. **"Delete cache, lock, PID, or data files to speed up startup."** That can corrupt or destroy data; act only after verifying version and root cause.
+8. **"Container running means data is safe."** You still need persistent volumes, backups, and verified restore procedures.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype: Run as a Service](https://help.sonatype.com/en/run-as-a-service.html) — unit systemd, `nexus.rc`, Windows và thay đổi về PID.
-- [Sonatype: Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html) — script startup, Windows service và post-install.
-- [Sonatype: Status API](https://help.sonatype.com/en/status-api.html) — `status`, `status/writable` và `status/check`.
-- [Sonatype Support: System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository) — diễn giải HTTP và quyền của status checks.
+- [Sonatype: Run as a Service](https://help.sonatype.com/en/run-as-a-service.html) — systemd unit, `nexus.rc`, Windows, and PID changes.
+- [Sonatype: Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html) — startup scripts, Windows service, and post-install steps.
+- [Sonatype: Status API](https://help.sonatype.com/en/status-api.html) — `status`, `status/writable`, and `status/check`.
+- [Sonatype Support: System Status and Metrics REST API](https://support.sonatype.com/hc/en-us/articles/226254487-System-Status-and-Metrics-REST-API-for-Sonatype-Nexus-Repository) — interpreting HTTP codes and permissions for status checks.
 - [Sonatype: Logging](https://help.sonatype.com/en/logging.html) — `nexus.log`, `jvm.log`, `request.log`.
-- [Sonatype: System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) — Java runtime, tài nguyên, OS và giới hạn file.
-- [Sonatype: Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html) — thay đổi runtime, database và hướng nâng cấp.
+- [Sonatype: System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html) — Java runtime, resources, OS, and file limits.
+- [Sonatype: Upgrade Nexus Repository](https://help.sonatype.com/en/upgrade-nexus-repository.html) — runtime/database changes and upgrade guidance.
 
-*Tất cả đường dẫn, tên service, port, tag và ngưỡng probe trong ví dụ cần được đối chiếu với phiên bản, edition, hệ điều hành và cách triển khai thực tế; bài viết tập trung vào quản lý tiến trình và xác minh trạng thái khởi động của Nexus Repository.*
+*All paths, service names, ports, tags, and probe thresholds in examples must be cross-checked against your actual version, edition, OS, and deployment method; this guide focuses on process management and startup verification for Nexus Repository.*

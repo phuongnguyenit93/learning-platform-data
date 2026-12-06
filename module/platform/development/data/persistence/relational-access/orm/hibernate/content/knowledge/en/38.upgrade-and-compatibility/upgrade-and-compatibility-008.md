@@ -1,65 +1,65 @@
-# Đánh giá cấu hình cũ bị đổi nghĩa, ngừng hỗ trợ hoặc thay mặc định
+# Auditing Legacy Configuration Whose Meaning Changed, Was Deprecated, or Changed Defaults
 
-Một ứng dụng Hibernate có thể nâng version thành công, compile không lỗi và vẫn chạy sai vì **cấu hình cũ không còn mang cùng ý nghĩa**. Có property đã bị thay tên, property chỉ còn được chấp nhận để tương thích nhưng không còn tác dụng, API bị xóa, default thay đổi, hoặc cùng một giá trị cấu hình được diễn giải khác sau khi nâng Hibernate, Jakarta Persistence, Spring Boot, JDBC driver hay database.
+A Hibernate application can upgrade its version, compile without errors, and still behave incorrectly because **legacy configuration no longer carries the same meaning**. Some properties were renamed, some remain accepted for compatibility yet have no effect, APIs were removed, defaults changed, or the same setting value is interpreted differently after upgrading Hibernate, Jakarta Persistence, Spring Boot, the JDBC driver, or the database.
 
-Ví dụ, một cấu hình từng ép Hibernate dùng một Dialect cụ thể có thể trở nên dư thừa khi Hibernate mới tự nhận diện database; một mapping type cũ có thể không còn tương thích với type system mới; một query từng chấp nhận cú pháp lỏng có thể bị parser mới từ chối; một tên property vẫn nằm trong `application.yml` nhưng không còn được đọc do namespace hoặc framework version thay đổi.
+For instance, a setting that forced a specific `Dialect` may become redundant when modern Hibernate auto-detects the database; an old type mapping may become incompatible with the new type system; a query that previously accepted lenient syntax may be rejected by a stricter parser; or a property name remains in `application.yml` yet is no longer read due to a changed namespace or framework version.
 
-Vì vậy, nâng cấp không nên chỉ là tìm và thay các property có tên cũ. Cần **đánh giá từng cấu hình theo hành vi quan sát được**:
+Therefore, upgrading should not be just finding and replacing old property names. You must **audit every configuration setting by its observable behavior**:
 
-1. Cấu hình đó đang được đọc bởi thành phần nào?
-2. Giá trị cũ có còn được hỗ trợ ở version đích không?
-3. Ý nghĩa hoặc default có thay đổi không?
-4. Nếu bỏ cấu hình, hành vi mới là gì?
-5. Hành vi đó có phù hợp với yêu cầu ứng dụng không?
-6. Có test chứng minh trước và sau nâng cấp không?
-7. Có thể phát hiện lỗi và rollback an toàn không?
+1. Which component reads that setting?
+2. Is the old value still supported in the target version?
+3. Did its meaning or default change?
+4. If the setting is removed, what is the new behavior?
+5. Does that behavior match application requirements?
+6. Are there tests proving pre- and post-upgrade behavior?
+7. Can failures be detected and rolled back safely?
 
-Bài học trình bày phương pháp kiểm kê cấu hình Hibernate/JPA, phân loại cấu hình còn hiệu lực, deprecated, removed, ignored hoặc đổi default; các vùng thường bị ảnh hưởng khi chuyển Hibernate 5 sang 6/7; cách xử lý `javax` sang `jakarta`, Dialect, type system, identifier generation, schema generation, query semantics, flush, batching, cache, transaction, multi-tenancy, Envers và logging; cuối cùng là quy trình kiểm chứng và triển khai nâng cấp.
+This lesson presents a methodology for inventorying Hibernate/JPA configuration, classifying valid, deprecated, removed, ignored, or default-changed settings; areas commonly affected when migrating Hibernate 5 to 6/7; handling `javax` to `jakarta`, `Dialect`, the type system, identifier generation, schema generation, query semantics, flushing, batching, caching, transactions, multi-tenancy, Envers, and logging; and finally a verification and upgrade rollout process.
 
 ---
 
-## 1. Phân biệt đổi tên, deprecated, removed, ignored và đổi default
+## 1. Distinguishing Renamed, Deprecated, Removed, Ignored, and Default-Changed
 
-Năm trạng thái này có hậu quả khác nhau:
+These five states carry different consequences:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| State | Meaning | How to handle |
 | --- | --- | --- |
-| Renamed | Cấu hình có tên mới | Đổi tên, xác nhận giá trị và semantics |
-| Deprecated | Vẫn có thể chạy nhưng không còn được khuyến nghị | Lập kế hoạch thay thế; không mặc định sẽ tồn tại mãi |
-| Removed | API/property không còn trong version đích | Thay bằng API/cơ chế được hỗ trợ |
-| Ignored/unknown | Runtime không tiêu thụ cấu hình hoặc framework không truyền xuống | Tìm nguồn cấu hình đúng và kiểm tra startup |
-| Default changed | Không khai báo vẫn chạy, nhưng hành vi mặc định khác | Quyết định giữ default mới hay khai báo tường minh |
+| Renamed | Setting has a new name | Rename, verify value and semantics |
+| Deprecated | Still runs, no longer recommended | Plan replacement; do not assume it lasts forever |
+| Removed | API/property absent in target version | Replace with supported API/mechanism |
+| Ignored/unknown | Runtime does not consume it or framework does not pass it down | Find the right config source and verify startup |
+| Default changed | Runs without declaration, yet default behavior differs | Decide whether to keep new default or configure explicitly |
 
-Một property không báo lỗi khi startup **không chứng minh nó còn hiệu lực**. Một số framework bỏ qua property không nhận diện; một số thư viện giữ alias tương thích; một số cấu hình chỉ được đọc khi một feature cụ thể khởi chạy.
+A property producing no error at startup **does not prove it is still active**. Some frameworks ignore unrecognized properties; some libraries keep compatibility aliases; some settings are read only when a specific feature runs.
 
-### 1.1. Một giá trị vẫn tồn tại chưa chắc còn đúng nghĩa
+### 1.1. A Surviving Key Does Not Guarantee Intended Effect
 
-Giả sử file có:
+Suppose a file contains:
 
 ```properties
 hibernate.jdbc.batch_size=50
 hibernate.order_inserts=true
 ```
 
-Các key có thể vẫn hợp lệ, nhưng hiệu quả thực tế còn phụ thuộc:
-- ID generator có cho phép batching không.
-- JDBC driver hỗ trợ batching ra sao.
+The keys may still be valid, yet actual effectiveness also depends on:
+- Whether the ID generator allows batching.
+- How the JDBC driver supports batching.
 - Transaction boundaries.
-- Entity insert ordering và FK dependencies.
+- Entity insert ordering and FK dependencies.
 - Dialect/DBMS behavior.
 - Batch failure handling.
 
-Không thể chỉ thấy property trong file rồi kết luận ứng dụng đang batch 50 inserts.
+You cannot see the property in a file and conclude the application is batching 50 inserts.
 
-### 1.2. Default mới có thể làm thay đổi ứng dụng dù không sửa file
+### 1.2. New Defaults Can Alter the Application Without File Edits
 
-Nếu trước đây ứng dụng không khai báo một property, nó dùng default của version cũ. Sau khi nâng version, cùng file cấu hình có thể dùng default mới. Đây là một thay đổi cấu hình thực sự dù Git diff không có dòng nào.
+If the application previously omitted a property, it used the old version's default. After upgrading, the same config file picks up the new default. This is a real configuration change even with zero lines in a Git diff.
 
-Vì thế, cần so sánh **effective configuration** và hành vi runtime, không chỉ so sánh text files.
+Therefore, compare **effective configuration** and runtime behavior, not just text files.
 
-## 2. Phân biệt cấu hình Hibernate, JPA, Spring Boot và database
+## 2. Distinguishing Hibernate, JPA, Spring Boot, and Database Configuration
 
-Một ứng dụng Spring Boot thường có nhiều lớp property:
+A Spring Boot application typically has multiple property layers:
 
 ```text
 application.yml
@@ -85,9 +85,9 @@ Hibernate bootstrap
     +--> Dialect / JDBC driver
 ```
 
-Các namespace không thể thay thế nhau tùy ý.
+Namespaces are not arbitrarily interchangeable.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -101,13 +101,13 @@ spring:
           batch_size: 25
 ```
 
-Trong Spring Boot:
-- `spring.jpa.hibernate.ddl-auto` là property Spring Boot dùng để cấu hình schema action.
-- `spring.jpa.properties.hibernate.*` truyền property xuống Hibernate.
-- `spring.datasource.*` cấu hình datasource/pool, không phải Hibernate.
-- `spring.flyway.*` cấu hình Flyway, không phải schema generator của Hibernate.
+In Spring Boot:
+- `spring.jpa.hibernate.ddl-auto` is the Spring Boot property configuring the schema action.
+- `spring.jpa.properties.hibernate.*` passes properties down to Hibernate.
+- `spring.datasource.*` configures the datasource/pool, not Hibernate.
+- `spring.flyway.*` configures Flyway, not Hibernate's schema generator.
 
-Nếu đặt:
+If you write:
 
 ```yaml
 spring:
@@ -117,73 +117,73 @@ spring:
         ddl-auto: validate
 ```
 
-thì đó là một key Hibernate khác với `spring.jpa.hibernate.ddl-auto`; không nên tự giả định Hibernate có property `hibernate.ddl-auto` tương ứng. Kiểm tra tên setting theo đúng component tiêu thụ nó.
+that produces a Hibernate key different from `spring.jpa.hibernate.ddl-auto`; do not assume Hibernate has a matching `hibernate.ddl-auto` property. Verify setting names against the exact component consuming them.
 
-### 2.1. JPA standard property và Hibernate-specific property
+### 2.1. JPA Standard Properties vs Hibernate-Specific Properties
 
-Ví dụ:
+Example:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=validate
 ```
 
-thuộc namespace Jakarta Persistence schema generation.
+belongs to the Jakarta Persistence schema generation namespace.
 
-Còn:
+Meanwhile:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-là property Hibernate-specific được dùng trong các cấu hình Hibernate truyền thống.
+is the Hibernate-specific property used in traditional Hibernate configs.
 
-Spring Boot còn có abstraction riêng:
+Spring Boot adds its own abstraction:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Khi nâng cấp, hãy xác định property nào thực sự được framework truyền xuống, property nào được chuẩn hóa bởi JPA và property nào là extension của Hibernate.
+When upgrading, identify which properties are actually passed down by the framework, which are standardized by JPA, and which are Hibernate extensions.
 
-## 3. Bắt đầu bằng kiểm kê toàn bộ cấu hình
+## 3. Start with a Full Configuration Inventory
 
-Không chỉ tìm `hibernate.*` trong `application.yml`. Cấu hình có thể nằm trong:
+Do not search only for `hibernate.*` in `application.yml`. Configuration can reside in:
 
-- `application-*.yml` và `.properties`.
-- Environment variables và Kubernetes ConfigMaps/Secrets.
+- `application-*.yml` and `.properties`.
+- Environment variables and Kubernetes ConfigMaps/Secrets.
 - JVM system properties.
 - Command-line arguments.
 - Spring profiles.
 - `persistence.xml`.
 - `hibernate.cfg.xml`.
 - `META-INF/orm.xml`.
-- Java bootstrap code và `Map<String, Object>`.
+- Java bootstrap code and `Map<String, Object>`.
 - Custom `HibernatePropertiesCustomizer`.
 - `LocalContainerEntityManagerFactoryBean`.
-- Test configuration.
-- Build dependency constraints/BOM.
+- Test configurations.
+- Build dependency constraints/BOMs.
 - Database migration scripts.
-- Runtime flags của connection pool/JDBC driver.
+- Runtime flags of connection pools/JDBC drivers.
 
-Một kiểm kê nên ghi cả nguồn và giá trị hiệu lực:
+An inventory should record both source and effective value:
 
-| Field | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Property key | `hibernate.jdbc.batch_size` |
-| Giá trị | `25` |
-| Nguồn | `application-prod.yml` |
-| Thành phần tiêu thụ | Hibernate ORM |
-| Version nguồn | Hibernate 5.6 |
-| Version đích | Hibernate 6.6 |
-| Trạng thái | Còn hỗ trợ / deprecated / removed / đổi default |
-| Hành vi cần giữ | Batch DML trong transaction |
-| Bằng chứng | Startup log, SQL/JDBC metric, integration test |
-| Quyết định | Giữ / thay / bỏ / cấu hình rõ |
-| Owner | Team/service phụ trách |
+| Value | `25` |
+| Source | `application-prod.yml` |
+| Consuming component | Hibernate ORM |
+| Source version | Hibernate 5.6 |
+| Target version | Hibernate 6.6 |
+| Status | Supported / deprecated / removed / default changed |
+| Behavior to preserve | Batch DML inside transactions |
+| Evidence | Startup logs, SQL/JDBC metrics, integration tests |
+| Decision | Keep / replace / remove / configure explicitly |
+| Owner | Responsible team/service |
 
-### 3.1. Tìm property bằng repository search
+### 3.1. Search Properties Across the Repository
 
-Có thể dùng các truy vấn tìm kiếm trong quá trình nâng cấp:
+Useful search queries during an upgrade:
 
 ```shell
 rg -n -i "hibernate\.|javax\.persistence|jakarta\.persistence" .
@@ -192,45 +192,45 @@ rg -n "hibernate\.cache|hibernate\.jdbc|hibernate\.query" .
 rg -n "@Type|UserType|BasicType|Dialect|Integrator" .
 ```
 
-Đây là cách tìm điểm xuất hiện, không phải bằng chứng đầy đủ. Property có thể được tạo động từ environment variables hoặc Java code.
+This finds static occurrences, not complete proof. Properties can be constructed dynamically from environment variables or Java code.
 
-### 3.2. Tìm cả API cũ trong source
+### 3.2. Search for Legacy APIs in Source Too
 
-Các property đã đổi có thể chỉ là một phần của vấn đề. Hãy tìm:
+Changed properties may be only part of the picture. Search for:
 - `javax.persistence.*`.
 - `org.hibernate.Criteria`.
-- Hibernate-specific query APIs cũ.
-- `TypeDef`, `@Type` và custom `UserType`.
-- Dialect class cũ.
-- Generator classes cũ.
-- SPI interfaces đã thay đổi.
-- Integrator/event listener implementations.
-- Custom SQL functions và type registrations.
+- Legacy Hibernate-specific query APIs.
+- `TypeDef`, `@Type`, and custom `UserType`.
+- Old `Dialect` classes.
+- Old generator classes.
+- Changed SPI interfaces.
+- `Integrator`/event listener implementations.
+- Custom SQL functions and type registrations.
 
-Không xóa một API chỉ vì IDE gạch deprecated; trước tiên phải hiểu nơi gọi và contract hiện tại.
+Do not delete an API just because the IDE crosses it out as deprecated; first understand its call sites and current contract.
 
-## 4. Pin version trước khi đánh giá cấu hình
+## 4. Pin Versions Before Auditing Configuration
 
-Một cấu hình chỉ có thể được đánh giá khi biết chính xác:
-- Hibernate ORM version.
-- Hibernate Envers version.
-- Jakarta Persistence API version.
-- Spring Boot/Spring Framework/Spring Data version.
-- JDBC driver version.
+Configuration can only be evaluated once you know exact versions for:
+- Hibernate ORM.
+- Hibernate Envers.
+- Jakarta Persistence API.
+- Spring Boot/Spring Framework/Spring Data.
+- JDBC driver.
 - Database server product/version.
-- Connection pool version.
-- Migration tool version.
-- Java runtime version.
+- Connection pool.
+- Migration tool.
+- Java runtime.
 
-Không có một khái niệm “Hibernate 6” duy nhất. Minor versions có thể bổ sung setting, thay đổi behavior hoặc sửa bug. Một property có thể hợp lệ ở một minor version nhưng chưa có ở version khác.
+There is no single uniform "Hibernate 6". Minor versions can add settings, alter behavior, or fix bugs. A property may be valid in one minor version yet absent in another.
 
-### 4.1. Giữ ORM và Envers đồng bộ
+### 4.1. Keep ORM and Envers Synchronized
 
-Nếu dùng Envers, dependency `hibernate-envers` cần cùng dòng version tương thích với `hibernate-core`. Quản lý bằng BOM/dependency management thay vì nâng một module độc lập.
+If using Envers, the `hibernate-envers` dependency must match a compatible version line with `hibernate-core`. Manage via BOM/dependency management instead of upgrading one module independently.
 
-### 4.2. Phân biệt thay đổi Hibernate với thay đổi Spring Boot
+### 4.2. Distinguish Hibernate Changes from Spring Boot Changes
 
-Một lần nâng Spring Boot major có thể đồng thời thay:
+A Spring Boot major upgrade can simultaneously change:
 - Hibernate version.
 - Jakarta Persistence API.
 - Spring Data JPA.
@@ -238,13 +238,13 @@ Một lần nâng Spring Boot major có thể đồng thời thay:
 - Logging stack.
 - Transaction manager integration.
 
-Nếu behavior thay đổi, không tự quy toàn bộ nguyên nhân cho Hibernate. Hãy cô lập từng lớp bằng dependency graph và cấu hình hiệu lực.
+If behavior changes, do not automatically blame Hibernate for everything. Isolate each layer using the dependency graph and effective configuration.
 
-## 5. Hibernate 5 sang Hibernate 6: namespace `javax` thành `jakarta`
+## 5. Hibernate 5 to Hibernate 6: `javax` to `jakarta` Namespace
 
-Đây là thay đổi lớn về binary/package compatibility.
+This is a major binary/package compatibility change.
 
-Code cũ:
+Old code:
 
 ```java
 import javax.persistence.Entity;
@@ -252,7 +252,7 @@ import javax.persistence.Id;
 import javax.persistence.ManyToOne;
 ```
 
-Code mới:
+New code:
 
 ```java
 import jakarta.persistence.Entity;
@@ -260,36 +260,36 @@ import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 ```
 
-Không thể trộn annotation `javax.persistence` và `jakarta.persistence` trên cùng một persistence model rồi mong Hibernate 6 nhận diện như nhau.
+You cannot mix `javax.persistence` and `jakarta.persistence` annotations on the same persistence model expecting Hibernate 6 to treat them alike.
 
-### 5.1. Dependency cũng phải chuyển namespace
+### 5.1. Dependencies Must Migrate Namespaces Too
 
-Các thư viện tích hợp JPA, validation, transaction và persistence annotations cần tương thích Jakarta. Một dependency cũ vẫn compile trong project nhưng không có nghĩa runtime Hibernate 6 nhận annotation cũ.
+Libraries integrating JPA, validation, transactions, and persistence annotations must be Jakarta-compatible. An old dependency might compile in the project yet fail to have its annotations recognized by Hibernate 6 at runtime.
 
-Kiểm tra:
+Check:
 - Entity annotations.
 - Attribute converters.
 - Lifecycle listeners.
 - Persistence provider bootstrap.
 - `persistence.xml`.
 - Validation integration.
-- Test fixtures và mocks.
-- Các thư viện third-party có nhận `jakarta.persistence` không.
+- Test fixtures and mocks.
+- Whether third-party libraries accept `jakarta.persistence`.
 
-### 5.2. XML descriptors và service providers
+### 5.2. XML Descriptors and Service Providers
 
-Nếu dùng `persistence.xml`, `orm.xml` hoặc custom provider bootstrap, kiểm tra namespace/schema version và provider class. Đừng chỉ thay imports Java mà bỏ quên XML metadata.
+If using `persistence.xml`, `orm.xml`, or custom provider bootstrap, check XML namespaces/schema versions and provider classes. Do not migrate Java imports while forgetting XML metadata.
 
-## 6. Hibernate 6: query và Criteria API cũ cần được chuyển đổi
+## 6. Hibernate 6: Legacy Queries and Criteria API Need Migration
 
-Hibernate 5 có legacy Criteria API:
+Hibernate 5 had the legacy Criteria API:
 
 ```java
 Criteria criteria =
     session.createCriteria(PurchaseOrder.class);
 ```
 
-Legacy `org.hibernate.Criteria` API đã bị loại khỏi Hibernate 6. Với query động, dùng JPA Criteria API:
+The legacy `org.hibernate.Criteria` API was removed in Hibernate 6. For dynamic queries, use the JPA Criteria API:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -307,11 +307,11 @@ List<PurchaseOrder> result =
     em.createQuery(query).getResultList();
 ```
 
-Hoặc dùng HQL/JPQL, repository queries và query builder phù hợp.
+Or use HQL/JPQL, repository queries, and an appropriate query builder.
 
-### 6.1. Không chuyển máy móc mọi Criteria cũ thành chuỗi JPQL
+### 6.1. Do Not Mechanically Convert Every Legacy Criteria to JPQL Strings
 
-Legacy Criteria có thể dùng:
+Legacy Criteria may use:
 - Projections.
 - Result transformers.
 - Aliases.
@@ -319,32 +319,32 @@ Legacy Criteria có thể dùng:
 - Restrictions.
 - Custom SQL projections.
 
-Mỗi use case cần được ánh xạ sang JPA Criteria, HQL, DTO projection hoặc native SQL có kiểm soát. Test result shape, null handling, joins, ordering và pagination.
+Map each use case intentionally to JPA Criteria, HQL, DTO projections, or controlled native SQL. Test result shapes, null handling, joins, ordering, and pagination.
 
-### 6.2. Result transformers cũ
+### 6.2. Legacy Result Transformers
 
-Các API transformer legacy đã thay đổi qua các Hibernate versions. Nếu code dùng `setResultTransformer`, kiểm tra API thay thế như tuple/list transformers trong version đích hoặc chuyển sang DTO constructor projections.
+Legacy transformer APIs changed across Hibernate versions. If code uses `setResultTransformer`, check replacement APIs such as tuple/list transformers in the target version or switch to DTO constructor projections.
 
-Đừng chỉ suppress deprecation warning rồi để API cũ trở thành blocker khi nâng major tiếp theo.
+Do not merely suppress deprecation warnings and let legacy APIs become a blocker on the next major upgrade.
 
-## 7. Hibernate 6: HQL parser và query semantics chặt chẽ hơn
+## 7. Hibernate 6: Stricter HQL Parser and Query Semantics
 
-Hibernate 6 có query engine/HQL implementation mới so với các thế hệ trước. Một số query trước đây được chấp nhận nhờ parser hoặc behavior permissive có thể cần viết lại rõ ràng.
+Hibernate 6 has a new query engine/HQL implementation compared to previous generations. Queries previously accepted by lenient parsing or permissive behavior may need clearer rewrites.
 
-Những vùng cần kiểm tra:
+Areas to check:
 - Implicit joins.
 - Path expressions.
-- Type compatibility trong comparisons.
+- Type compatibility in comparisons.
 - Enum/string/numeric literal handling.
-- Group by và aggregate expressions.
+- `GROUP BY` and aggregate expressions.
 - Subqueries.
 - Collection functions.
 - Native query result mapping.
-- Pagination và fetch joins.
+- Pagination and fetch joins.
 - Parameter binding.
 - Function registration.
 
-Ví dụ query mơ hồ:
+Ambiguous query example:
 
 ```java
 select o
@@ -352,52 +352,52 @@ from PurchaseOrder o
 where o.customer = :customerId
 ```
 
-Nếu `customer` là association, parameter nên có đúng entity type hoặc query nên so sánh identifier một cách tường minh:
+If `customer` is an association, the parameter should have the entity type or the query should compare the identifier explicitly:
 
 ```java
 where o.customer.id = :customerId
 ```
 
-Không dựa vào implicit conversion của provider cũ.
+Do not rely on legacy provider implicit conversions.
 
-### 7.1. Test query result, không chỉ test query parse
+### 7.1. Test Query Results, Not Only Query Parsing
 
-Một query có thể chạy nhưng trả số rows khác do join cardinality, null semantics hoặc duplicate elimination. Mỗi query quan trọng cần fixtures có:
-- Không có association.
-- Một association.
-- Nhiều child rows.
+A query can run yet return a different row count due to join cardinality, null semantics, or duplicate elimination. Each critical query needs fixtures covering:
+- No association.
+- One association.
+- Multiple child rows.
 - Null values.
 - Duplicate-looking data.
 - Tenant boundaries.
-- Sorting và paging.
+- Sorting and paging.
 
-## 8. `DISTINCT` và fetch join: xem lại kỳ vọng giữa các version
+## 8. `DISTINCT` and Fetch Joins: Re-Examine Expectations Across Versions
 
-Trong Hibernate 6, entity results từ fetch joins được khử trùng lặp theo entity identity trong nhiều trường hợp; code cũ thường thêm `DISTINCT` để loại duplicate root references.
+In Hibernate 6, entity results from fetch joins are deduplicated by entity identity in many cases; legacy code often added `DISTINCT` to remove duplicate root references.
 
-Điều này không có nghĩa `DISTINCT` luôn vô dụng:
-- SQL `DISTINCT` vẫn có semantics ở query/database layer.
-- Projection/scalar results có thể khác entity results.
-- Query shape và provider version vẫn quan trọng.
-- Không nên dùng DISTINCT như một biện pháp chữa row multiplication khi phân trang collection.
+This does not mean `DISTINCT` is always useless:
+- SQL `DISTINCT` still carries semantics at the query/database layer.
+- Projection/scalar results can differ from entity results.
+- Query shape and provider version still matter.
+- `DISTINCT` should not be used to cure row multiplication when paginating collections.
 
-Khi nâng cấp, hãy kiểm tra:
-- Số root entities trả về.
-- Số SQL rows.
+When upgrading, verify:
+- Root entity count returned.
+- SQL row count.
 - Collection completeness.
-- Count query.
-- Pagination với collection fetch.
-- Query plan và in-memory pagination warnings.
+- Count queries.
+- Pagination with collection fetches.
+- Query plans and in-memory pagination warnings.
 
-### 8.1. Phân trang collection fetch
+### 8.1. Paginating Collection Fetches
 
-Cấu hình guardrail có thể dùng ở các version hỗ trợ:
+Guardrail setting available in supporting versions:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Với Spring Boot:
+With Spring Boot:
 
 ```yaml
 spring:
@@ -408,107 +408,106 @@ spring:
           fail_on_pagination_over_collection_fetch: true
 ```
 
-Setting này giúp phát hiện query kết hợp pagination và collection fetch có thể phải paginate trong memory. Kiểm tra tên property và behavior trên version đích.
+This setting helps detect queries combining pagination with collection fetches that could force in-memory pagination. Check the exact property name and behavior on your target version.
 
-## 9. Hibernate 6: type system và custom types
+## 9. Hibernate 6: Type System and Custom Types
 
-Hibernate 6 thay đổi đáng kể nội bộ type system. Code cũ có thể sử dụng:
+Hibernate 6 substantially changed type system internals. Legacy code may use:
 - `BasicType`.
 - `SqlTypeDescriptor`.
 - `JavaTypeDescriptor`.
-- `@Type(type = "...")
-`.
+- `@Type(type = "...")`.
 - `@TypeDef`.
 - Custom `UserType`.
 - `TypeContributor`.
 
-Các extension points có thể đã đổi signature hoặc cách đăng ký. Không nên copy custom type Hibernate 5 vào Hibernate 6 rồi chỉ sửa import cho compile.
+Extension points may have changed signatures or registration mechanisms. Do not copy a Hibernate 5 custom type into Hibernate 6 and merely fix imports until it compiles.
 
-### 9.1. Phân biệt Java type và JDBC type
+### 9.1. Distinguish Java Type and JDBC Type
 
-Khi debug mapping, cần xác định:
+When debugging mappings, clarify:
 - Java representation.
 - JDBC type.
-- SQL type được Dialect chọn.
-- Converter có tham gia không.
-- Column definition trong migration.
-- Cách Envers ghi và đọc cùng type đó.
+- SQL type selected by `Dialect`.
+- Whether a converter participates.
+- Column definition in migrations.
+- How Envers writes and reads that same type.
 
-Ví dụ `UUID` có thể lưu native UUID, binary hoặc character representation tùy DBMS/configuration. Cùng Java type nhưng SQL representation không nhất thiết giống giữa hai Dialects.
+For example, `UUID` can be stored as native UUID, binary, or character depending on DBMS/configuration. The same Java type does not necessarily share the same SQL representation across two Dialects.
 
-### 9.2. `AttributeConverter` hay custom Hibernate type?
+### 9.2. `AttributeConverter` or Custom Hibernate Type?
 
-Nếu chỉ cần chuyển một Java value sang một basic database value, `AttributeConverter<X,Y>` theo Jakarta Persistence thường dễ portable hơn.
+If you only need to convert a Java value to a basic database value, Jakarta Persistence `AttributeConverter<X,Y>` is usually more portable.
 
-Nếu cần JDBC type-specific behavior, multi-column mapping hoặc database-specific operations, custom Hibernate type có thể cần thiết. Chọn abstraction theo yêu cầu, không theo thói quen cũ.
+If you need JDBC-type-specific behavior, multi-column mappings, or database-specific operations, a custom Hibernate type may be required. Choose the abstraction by requirement, not old habit.
 
-### 9.3. `@Type` API thay đổi
+### 9.3. `@Type` API Changes
 
-Các version Hibernate mới có API `@Type` khác với cú pháp cũ dựa trên tên type string. Mapping cũ như:
+Newer Hibernate versions have a `@Type` API different from old string-name syntax. Legacy mappings like:
 
 ```java
 @Type(type = "json")
 private Map<String, Object> metadata;
 ```
 
-không nên được coi là portable sang version mới. Tùy version/dialect, có thể dùng `@JdbcTypeCode(SqlTypes.JSON)` hoặc custom type phù hợp.
+should not be assumed portable to newer versions. Depending on version/dialect, you may use `@JdbcTypeCode(SqlTypes.JSON)` or a suitable custom type.
 
-Test cả live persistence và Envers historical read.
+Test both live persistence and Envers historical reads.
 
-## 10. `@TypeDef` và custom type registration
+## 10. `@TypeDef` and Custom Type Registration
 
-Nếu code cũ dùng `@TypeDef`/`@TypeDefs`, kiểm tra:
-- Annotation còn tồn tại trong version đích không.
-- Type registration được thực hiện ở đâu.
-- `@Type` mới yêu cầu class hay annotation parameters nào.
-- Custom type có hỗ trợ deep copy/mutability đúng không.
-- Query parameter binding có tương thích không.
-- Envers có thể serialize/restore type đó không.
+If legacy code uses `@TypeDef`/`@TypeDefs`, check:
+- Does the annotation still exist in the target version?
+- Where is type registration performed?
+- Which class or annotation parameters does the new `@Type` require?
+- Does the custom type handle deep copy/mutability properly?
+- Is query parameter binding compatible?
+- Can Envers serialize/restore that type?
 
-Không thay mọi custom type bằng JSON chỉ để giảm code. Cần giữ schema, index/query semantics và data compatibility.
+Do not replace every custom type with JSON just to shrink code. Preserve schemas, index/query semantics, and data compatibility.
 
-## 11. Dialect: cấu hình thủ công có thể đã dư thừa hoặc không còn phù hợp
+## 11. Dialect: Manual Configuration May Be Redundant or Invalid
 
-Cấu hình cũ:
+Legacy configuration:
 
 ```properties
 hibernate.dialect=org.hibernate.dialect.PostgreSQL10Dialect
 ```
 
-Trong Hibernate hiện đại, Hibernate thường có thể suy ra Dialect từ JDBC metadata. Việc cấu hình class cụ thể có thể không cần thiết, và một số dialect class cũ đã được hợp nhất, deprecated hoặc chuyển module tùy version.
+In modern Hibernate, Hibernate can usually infer the `Dialect` from JDBC metadata. Specifying a concrete class may be unnecessary, and several legacy dialect classes were merged, deprecated, or moved to separate modules depending on version.
 
-### 11.1. Không xóa `hibernate.dialect` một cách mù quáng
+### 11.1. Do Not Delete `hibernate.dialect` Blindly
 
-Trước khi bỏ:
-- Xác nhận JDBC metadata được truy cập ở bootstrap.
-- Xác nhận DB product/version nhận diện đúng.
-- Kiểm tra custom dialect overrides.
-- Kiểm tra test environment và production dùng cùng database family.
-- Kiểm tra startup khi database proxy/driver trả metadata khác thường.
+Before removing it:
+- Verify JDBC metadata is accessible at bootstrap.
+- Verify DB product/version is detected accurately.
+- Check custom dialect overrides.
+- Verify test and production environments share the same database family.
+- Check startup when database proxies/drivers return unusual metadata.
 
-Nếu dùng custom Dialect hoặc database compatibility layer, có thể vẫn cần cấu hình cụ thể.
+If using a custom `Dialect` or database compatibility layer, explicit configuration may still be needed.
 
-### 11.2. Một số dialect-specific classes có thể nằm trong module khác
+### 11.2. Some Dialect-Specific Classes May Live in Another Module
 
-Với một số database ít phổ biến hoặc legacy, dialect không còn nằm trong core artifact ở version mới và có thể cần `hibernate-community-dialects` hoặc module tương ứng.
+For less common or legacy databases, dialects may no longer reside in the core artifact in newer versions and may require `hibernate-community-dialects` or a corresponding module.
 
-Kiểm tra dependency và classpath thực tế; không đoán tên class mới từ tên class cũ.
+Check actual dependencies and classpaths; do not guess new class names from old class names.
 
-### 11.3. Dialect không phải công tắc tương thích server
+### 11.3. A Dialect Is Not a Server Compatibility Switch
 
-Ép một Dialect class không cài thêm feature vào database. Server version, JDBC driver và extension vẫn quyết định database thực thi được SQL hay không.
+Forcing a `Dialect` class does not install features into the database. Server version, JDBC driver, and extensions still determine whether the database can execute the SQL.
 
-## 12. `hibernate.id.new_generator_mappings` và identifier migration
+## 12. `hibernate.id.new_generator_mappings` and Identifier Migration
 
-Hibernate 5 có setting lịch sử:
+Hibernate 5 had the historical setting:
 
 ```properties
 hibernate.id.new_generator_mappings=true
 ```
 
-Setting này liên quan cách Hibernate sử dụng các identifier generators mới so với legacy mappings trong những thế hệ cũ. Ở các version hiện đại, không nên coi đây là công tắc còn có thể tùy ý bật/tắt để giữ nguyên mọi behavior cũ; cần kiểm tra version đích và migration guide.
+This setting governed how Hibernate used newer identifier generators vs legacy mappings in earlier generations. In modern versions, do not treat this as a toggle you can freely flip to preserve all legacy behavior; check the target version and migration guide.
 
-### 12.1. Kiểm tra SEQUENCE allocation
+### 12.1. Checking SEQUENCE Allocation
 
 Mapping:
 
@@ -524,75 +523,75 @@ Mapping:
 )
 ```
 
-phải khớp với sequence và optimizer behavior của Hibernate/DBMS. Nếu legacy app dùng allocation size khác hoặc sequence increment không tương thích, nâng cấp có thể tạo warning, lỗi hoặc hành vi cấp ID khác.
+must match the database sequence and Hibernate/DBMS optimizer behavior. If the legacy app used a different allocation size or incompatible sequence increment, upgrading can trigger warnings, errors, or altered ID allocation.
 
 Test:
-- Nhiều inserts.
-- Restart application.
-- Nhiều instances.
-- Rollback và sequence gaps.
-- IDs không trùng.
+- Multiple inserts.
+- Application restarts.
+- Multiple instances.
+- Rollbacks and sequence gaps.
+- Non-duplicate IDs.
 - Generator schema validation.
-- Existing data có ID lớn hơn sequence hiện tại.
+- Existing data with IDs higher than the current sequence.
 
-Không assert ID liên tục; hãy xác nhận uniqueness và không va chạm dữ liệu cũ.
+Do not assert contiguous IDs; verify uniqueness and zero collisions with existing data.
 
-### 12.2. `AUTO` không phải cam kết cùng một generator giữa mọi Dialect
+### 12.2. `AUTO` Does Not Promise the Same Generator Across All Dialects
 
-`GenerationType.AUTO` cho provider quyền chọn chiến lược theo database/provider. Khi đổi DBMS hoặc Hibernate version, strategy được chọn có thể khác.
+`GenerationType.AUTO` lets the provider pick a strategy per database/provider. When changing DBMS or Hibernate version, the chosen strategy may differ.
 
-Nếu ứng dụng phụ thuộc behavior cụ thể về batching, ID availability hoặc schema, dùng strategy tường minh và test trên production DBMS.
+If the application relies on specific batching, ID availability, or schema behavior, use an explicit strategy and test on the production DBMS.
 
-## 13. Schema generation: `hbm2ddl.auto` và JPA schema-generation properties
+## 13. Schema Generation: `hbm2ddl.auto` and JPA Schema-Generation Properties
 
-Cấu hình Hibernate truyền thống:
+Traditional Hibernate setting:
 
 ```properties
 hibernate.hbm2ddl.auto=validate
 ```
 
-Các giá trị thường gặp gồm `none`, `validate`, `update`, `create`, `create-drop`. Spring Boot có property riêng:
+Common values include `none`, `validate`, `update`, `create`, `create-drop`. Spring Boot has its own property:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Jakarta Persistence có nhóm properties schema-generation:
+Jakarta Persistence has schema-generation properties:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 ```
 
-Các property thuộc các abstraction khác nhau; đừng đặt đồng thời nhiều nguồn với giá trị mâu thuẫn rồi đoán cái nào thắng.
+These properties belong to different abstractions; do not set multiple sources with conflicting values and guess which wins.
 
-### 13.1. Default phụ thuộc environment và framework
+### 13.1. Defaults Depend on Environment and Framework
 
-Spring Boot có thể chọn default DDL action khác nhau tùy embedded database, datasource và framework version. Vì vậy, bỏ `ddl-auto` khi nâng Spring Boot có thể thay đổi behavior dù Hibernate property không đổi.
+Spring Boot may pick different default DDL actions depending on embedded database, datasource, and framework version. Thus, omitting `ddl-auto` when upgrading Spring Boot can change behavior even if Hibernate properties did not change.
 
-Đối với production schema do Flyway/Liquibase quản lý, thường khai báo rõ `validate` hoặc policy phù hợp thay vì phụ thuộc default.
+For production schemas managed by Flyway/Liquibase, explicitly configure `validate` or an appropriate policy instead of relying on defaults.
 
-### 13.2. `update` không phải migration engine
+### 13.2. `update` Is Not a Migration Engine
 
-Hibernate schema update không thay thế migrations có version:
-- Không diễn đạt đầy đủ data backfill.
-- Không quản lý rollout tương thích nhiều app versions.
-- Không cung cấp rollback có kiểm soát như migration plan.
-- Có thể không xử lý mọi DDL/constraint/index theo ý định.
-- Không tự đảm bảo audit history được migrate đúng.
+Hibernate schema `update` does not replace versioned migrations:
+- Cannot fully express data backfills.
+- Cannot manage rollouts compatible with multiple app versions.
+- Does not offer controlled rollbacks like a migration plan.
+- May not handle every DDL/constraint/index as intended.
+- Does not guarantee audit history migrates accurately.
 
-## 14. Naming strategies và schema naming drift
+## 14. Naming Strategies and Schema Naming Drift
 
-Hibernate có implicit và physical naming strategies. Spring Boot cũng có thể cung cấp naming defaults.
+Hibernate has implicit and physical naming strategies. Spring Boot can also provide naming defaults.
 
-Một field:
+A field:
 
 ```java
 private String createdAt;
 ```
 
-có thể được map thành `created_at` theo naming strategy hiện tại. Khi đổi Spring Boot/Hibernate hoặc custom naming strategy, tên bảng/cột có thể thay đổi.
+may map to `created_at` under the current naming strategy. When changing Spring Boot/Hibernate or custom naming strategies, table/column names may change.
 
-Kiểm tra:
+Check:
 - `hibernate.implicit_naming_strategy`.
 - `hibernate.physical_naming_strategy`.
 - Spring Boot naming strategy defaults.
@@ -602,15 +601,15 @@ Kiểm tra:
 - Quoted identifiers.
 - Schema/catalog.
 
-### 14.1. Không đổi naming strategy mà thiếu migration
+### 14.1. Do Not Change Naming Strategies Without a Migration
 
-Nếu version mới sinh tên cột khác nhưng migration giữ tên cũ, Hibernate có thể báo thiếu column hoặc tạo query sai. Với Envers, naming drift còn ảnh hưởng `_AUD` tables và join tables.
+If the new version produces different column names while migrations keep old names, Hibernate may report missing columns or generate invalid queries. With Envers, naming drift also affects `_AUD` tables and join tables.
 
-Nếu cần giữ schema hiện tại, có thể cấu hình strategy tường minh hoặc khai báo column/table names cụ thể. Chọn một contract và test bằng schema do migrations tạo.
+To preserve an existing schema, configure the strategy explicitly or declare explicit column/table names. Pick one contract and test against migration-created schemas.
 
-## 15. SQL types và default mapping có thể đổi
+## 15. SQL Types and Default Mappings Can Change
 
-Những loại cần kiểm tra khi nâng:
+Types to check when upgrading:
 - Boolean.
 - UUID.
 - Enum.
@@ -623,47 +622,47 @@ Những loại cần kiểm tra khi nâng:
 - Binary data.
 - Custom database types.
 
-Hibernate 6 type system và Dialect có thể chọn SQL types khác so với version cũ. Điều đó ảnh hưởng DDL validation, bind parameters, indexes, query operators và Envers audit columns.
+Hibernate 6's type system and `Dialect` may pick different SQL types than older versions. This affects DDL validation, bind parameters, indexes, query operators, and Envers audit columns.
 
-### 15.1. Enum mapping
+### 15.1. Enum Mapping
 
-`@Enumerated(EnumType.ORDINAL)` lưu số thứ tự enum; thêm/reorder constants có thể đổi ý nghĩa dữ liệu. `STRING` lưu tên enum; rename constant có thể làm dữ liệu cũ không parse được.
+`@Enumerated(EnumType.ORDINAL)` stores the enum ordinal; adding/reordering constants changes the meaning of old data. `STRING` stores the enum name; renaming constants can break parsing of old data.
 
-Khi nâng version, đừng tự đổi ORDINAL thành STRING nếu không có data migration. Nếu domain cần code ổn định, cân nhắc `AttributeConverter` map enum sang value nghiệp vụ tường minh.
+When upgrading, do not switch `ORDINAL` to `STRING` without a data migration. If the domain needs stable codes, consider an `AttributeConverter` mapping enums to explicit business codes.
 
-### 15.2. Decimal precision/scale
+### 15.2. Decimal Precision/Scale
 
-So sánh `precision`/`scale` của live và audit columns. Một Dialect có thể chọn numeric type hoặc precision limits khác nhau. Test giá trị biên và round-trip historical data.
+Compare `precision`/`scale` of live and audit columns. A `Dialect` may pick different numeric types or precision limits. Test boundary values and historical data round-trips.
 
-### 15.3. Timestamp/time zone
+### 15.3. Timestamp/Timezone
 
-Xác định semantics của từng Java temporal type. Không đổi `LocalDateTime` thành `Instant` chỉ vì database có `TIMESTAMP WITH TIME ZONE`; đó là thay đổi meaning, cần migration dữ liệu và API.
+Clarify the semantics of each Java temporal type. Do not change `LocalDateTime` to `Instant` just because the database column is `TIMESTAMP WITH TIME ZONE`; that changes meaning and requires data and API migrations.
 
-## 16. JDBC timezone và temporal behavior
+## 16. JDBC Timezone and Temporal Behavior
 
-Cấu hình:
+Configuration:
 
 ```properties
 hibernate.jdbc.time_zone=UTC
 ```
 
-có thể ảnh hưởng cách Hibernate bind/extract JDBC timestamp values trong các mappings phù hợp.
+can affect how Hibernate binds/extracts JDBC timestamp values in applicable mappings.
 
-Khi nâng version:
-- Xác nhận property vẫn được hỗ trợ.
-- Kiểm tra JDBC driver.
-- Kiểm tra column type.
-- Kiểm tra JVM default timezone.
-- Kiểm tra DB session timezone.
-- Test DST boundaries và offsets.
-- So sánh instant thay vì chuỗi hiển thị nếu domain là absolute time.
+When upgrading versions:
+- Confirm the property is still supported.
+- Check the JDBC driver.
+- Check column types.
+- Check the JVM default timezone.
+- Check the DB session timezone.
+- Test DST boundaries and offsets.
+- Compare instants rather than formatted display strings when the domain represents absolute time.
 
-Đừng dùng `hibernate.jdbc.time_zone` để che một schema lưu local wall-clock time nhưng ứng dụng lại hiểu đó là UTC.
+Do not use `hibernate.jdbc.time_zone` to mask a schema storing local wall-clock time while the app assumes UTC.
 
-## 17. Query plan và default query behavior
+## 17. Query Plan and Default Query Behavior
 
-Một số query settings có thể đã đổi hoặc được bổ sung qua version:
-- IN-clause parameter padding.
+Query settings that may have changed or been added across versions:
+- `IN`-clause parameter padding.
 - Query plan cache sizing.
 - Collection fetch pagination behavior.
 - Batch fetching.
@@ -673,43 +672,43 @@ Một số query settings có thể đã đổi hoặc được bổ sung qua ve
 - Null precedence.
 - Function registration.
 
-Không sao chép một file `hibernate.properties` cũ sang version mới rồi giả định mọi key có tác dụng. Xác minh bằng query behavior, logs và API docs của version đích.
+Do not copy an old `hibernate.properties` file into a new version assuming every key still works. Verify against target-version behavior, logs, and API docs.
 
 ### 17.1. `hibernate.query.in_clause_parameter_padding`
 
-Nếu setting này được dùng, nó có thể thay đổi số placeholder JDBC bằng cách pad danh sách IN nhằm cải thiện statement plan/cache reuse trên một số DBMS. Nó không thay đổi logical membership mong muốn, nhưng có thể thay SQL shape và parameter count.
+When used, this setting can change JDBC placeholder counts by padding `IN` lists to improve statement plan/cache reuse on certain DBMSs. It does not change intended logical membership, yet alters SQL shape and parameter count.
 
 Test:
-- Danh sách rỗng.
-- Một phần tử.
-- Số phần tử gần ngưỡng pad.
-- Số phần tử lớn.
+- Empty list.
+- Single item.
+- Item counts near padding thresholds.
+- Large item counts.
 - DBMS parameter limits.
 - Query plan/cache metrics.
 
-Không bật chỉ vì một benchmark khác DBMS cho thấy có lợi.
+Do not enable it solely because a benchmark on another DBMS showed gains.
 
-## 18. Flush mode và auto-flush
+## 18. Flush Mode and Auto-Flush
 
-Các flush modes JPA/Hibernate ảnh hưởng thời điểm SQL được phát:
+JPA/Hibernate flush modes control when SQL is emitted:
 - `AUTO`.
 - `COMMIT`.
 - Hibernate-specific `ALWAYS`.
 - Hibernate-specific `MANUAL`.
 
-Nâng Hibernate hoặc thay query engine có thể làm một số query trigger flush khác trước. Hãy test:
-- Persist rồi query cùng entity type.
-- Persist rồi query entity type khác.
-- Native query.
-- Bulk update/delete.
+Upgrading Hibernate or changing the query engine can make certain queries trigger flushes differently than before. Test:
+- Persist then query the same entity type.
+- Persist then query another entity type.
+- Native queries.
+- Bulk updates/deletes.
 - `saveAndFlush`.
 - Transaction commit/rollback.
 
-Không dùng `MANUAL` như cách giảm SQL logs nếu code không quản lý flush rõ ràng. Một thay đổi flush timing có thể làm lỗi constraint xuất hiện ở method khác với trước.
+Do not use `MANUAL` to suppress SQL logs if code does not explicitly manage flushes. A shift in flush timing can cause constraint errors to surface in a different method than before.
 
-## 19. JDBC batching và defaults
+## 19. JDBC Batching and Defaults
 
-Cấu hình thường gặp:
+Common configuration:
 
 ```properties
 hibernate.jdbc.batch_size=25
@@ -717,8 +716,8 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Những settings này cần được đánh giá theo:
-- Version Hibernate.
+Evaluate these settings against:
+- Hibernate version.
 - JDBC driver batch support.
 - ID generation strategy.
 - Versioned entities.
@@ -727,43 +726,43 @@ Những settings này cần được đánh giá theo:
 - Transaction size.
 - DBMS parameter/packet limits.
 
-### 19.1. Không suy batching từ số dòng SQL log
+### 19.1. Do Not Infer Batching from SQL Log Line Counts
 
-SQL log có thể ghi nhiều statements dù JDBC driver gom thành batch. Dùng batch logger/metrics hoặc datasource instrumentation để xác nhận.
+SQL logs may print multiple statements even when the JDBC driver groups them into a batch. Use batch loggers/metrics or datasource instrumentation to confirm.
 
-### 19.2. IDENTITY và batching
+### 19.2. IDENTITY and Batching
 
-Với identity-generated IDs, Hibernate thường cần INSERT sớm để lấy generated keys; khả năng batch entity inserts có thể bị hạn chế so với sequence strategy. Đừng nâng version rồi kỳ vọng `batch_size` tự tăng throughput nếu generator không phù hợp.
+With identity-generated IDs, Hibernate usually needs early `INSERT`s to retrieve generated keys; entity insert batching can be restricted compared to sequence strategies. Do not upgrade expecting `batch_size` to boost throughput automatically if the generator prevents it.
 
-### 19.3. Batch ordering có thể đổi thứ tự SQL
+### 19.3. Batch Ordering Can Change SQL Order
 
-Bật `order_inserts`/`order_updates` có thể sắp xếp các actions để batching hiệu quả hơn. Nếu application phụ thuộc vào thứ tự side effects ở database triggers, hãy xem xét lại giả định. Referential integrity phải được bảo vệ bằng mapping/constraints, không bằng thứ tự Java setter.
+Enabling `order_inserts`/`order_updates` reorders actions for more effective batching. If the application depends on database trigger side-effect ordering, revisit that assumption. Referential integrity must be protected by mappings/constraints, not Java setter order.
 
-## 20. Connection handling và transaction defaults
+## 20. Connection Handling and Transaction Defaults
 
-Hibernate có các connection handling modes và integration với JTA/resource-local transaction. Spring Boot có thể quản lý DataSource và transaction manager thay cho Hibernate tự tạo connection provider.
+Hibernate has connection handling modes and integrations with JTA/resource-local transactions. Spring Boot can manage the `DataSource` and transaction manager instead of Hibernate creating its own connection provider.
 
-Khi nâng:
-- Kiểm tra ai sở hữu DataSource.
-- Kiểm tra auto-commit.
-- Kiểm tra isolation.
-- Kiểm tra connection release timing.
-- Kiểm tra JTA vs local transaction.
-- Kiểm tra connection pool defaults.
-- Kiểm tra transaction timeout.
-- Kiểm tra multi-datasource routing.
+When upgrading:
+- Check who owns the `DataSource`.
+- Check auto-commit.
+- Check isolation.
+- Check connection release timing.
+- Check JTA vs local transactions.
+- Check connection pool defaults.
+- Check transaction timeouts.
+- Check multi-datasource routing.
 
-Không thay connection handling property chỉ vì thấy nó trong file cũ. Trước tiên xác định property đó còn được hỗ trợ và transaction manager nào thực sự quản lý connection.
+Do not change a connection handling property just because it appeared in an old config file. First verify whether it is still supported and which transaction manager actually manages connections.
 
-### 20.1. Không gọi JDBC connection trực tiếp ngoài transaction-aware path
+### 20.1. Do Not Call JDBC Connections Directly Outside Transaction-Aware Paths
 
-Một `DataSource.getConnection()` độc lập có thể không tham gia cùng transaction với EntityManager. Khi kết hợp Hibernate và JDBC, dùng Spring transaction-aware APIs hoặc resource binding đúng cấu hình.
+A standalone `DataSource.getConnection()` may not participate in the same transaction as `EntityManager`. When combining Hibernate and JDBC, use Spring transaction-aware APIs or properly configured resource binding.
 
-Test bằng cách ghi qua ORM, ghi qua JDBC, rồi rollback một transaction để chứng minh hai writes thực sự atomic khi đó là yêu cầu.
+Test by writing via ORM, writing via JDBC, and rolling back a transaction to prove both writes are truly atomic if required.
 
-## 21. Second-level cache và query cache
+## 21. Second-Level Cache and Query Cache
 
-Các cấu hình:
+Settings:
 - `hibernate.cache.use_second_level_cache`.
 - `hibernate.cache.use_query_cache`.
 - Region factory/provider.
@@ -772,52 +771,52 @@ Các cấu hình:
 - Minimal puts.
 - Region prefixes.
 
-cần được kiểm tra cùng cache provider và Hibernate version.
+must be audited alongside the cache provider and Hibernate version.
 
-Đừng suy từ việc cache provider dependency vẫn có trong classpath rằng integration còn hoạt động. SPI/region factory có thể thay đổi; cache provider phải tương thích version mới.
+Do not assume cache integration still works just because the cache provider dependency remains on the classpath. SPIs/region factories can change; the cache provider must be compatible with the new version.
 
-### 21.1. Default cache có thể vẫn disabled
+### 21.1. Default Cache May Still Be Disabled
 
-Second-level cache và query cache thường cần cấu hình rõ; không giả định nâng version tự bật cache hoặc tự tắt cache. Kiểm tra effective settings và runtime statistics.
+Second-level and query caches typically require explicit enabling; do not assume upgrading enables or disables caching automatically. Check effective settings and runtime statistics.
 
-### 21.2. Cache invalidation sau native SQL
+### 21.2. Cache Invalidation After Native SQL
 
-Native/JDBC writes có thể không đồng bộ cache như managed entity updates. Nếu code dựa vào cache consistency, test:
+Native/JDBC writes may not synchronize caches like managed entity updates do. If code relies on cache consistency, test:
 - ORM update.
 - Bulk HQL update.
 - Native SQL.
-- External writer.
+- External writers.
 - Multi-node invalidation.
 - Query cache results.
 
-Không chỉ so sánh response trong cùng Persistence Context.
+Do not compare responses only within the same Persistence Context.
 
-## 22. Bytecode enhancement và lazy loading
+## 22. Bytecode Enhancement and Lazy Loading
 
-Hibernate bytecode enhancement có thể phục vụ:
+Hibernate bytecode enhancement can support:
 - Lazy attribute loading.
 - Dirty tracking.
 - Association management.
 - Inline dirty checking.
 
-Build plugin và enhancement options thay đổi qua Hibernate major versions. Một cấu hình Maven/Gradle cũ có thể không còn đúng plugin goal/extension hoặc enhancer option.
+Build plugins and enhancement options change across Hibernate major versions. An old Maven/Gradle configuration may no longer have the right plugin goal/extension or enhancer options.
 
-Kiểm tra:
+Check:
 - Build plugin version.
-- Entity class enhancement thực sự được áp dụng.
+- Entity class enhancement actually applied.
 - Runtime classpath.
 - Lazy basic fields.
 - Dirty tracking correctness.
-- Tests chạy trên class đã enhance.
-- Dev/test/prod build có cùng enhancement pipeline không.
+- Tests running on enhanced classes.
+- Whether dev/test/prod builds share the same enhancement pipeline.
 
-Không bật enhancement option mà không hiểu entity instrumentation và test behavior. Một test IDE chạy từ source có thể khác artifact đã được enhancer xử lý.
+Do not enable enhancement options without understanding entity instrumentation and test behavior. IDE tests running from plain sources may differ from enhancer-processed artifacts.
 
-## 23. Logging categories thay đổi qua Hibernate versions
+## 23. Logging Categories Change Across Hibernate Versions
 
-Cấu hình cũ có thể dùng logger cho binder/extractor của Hibernate 5. Hibernate 6/7 có logging categories mới cho SQL và JDBC bind/extract.
+Legacy config may use Hibernate 5 binder/extractor loggers. Hibernate 6/7 has new logging categories for SQL and JDBC bind/extract.
 
-Ví dụ thường gặp trên Hibernate 6/7:
+Common examples on Hibernate 6/7:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
@@ -825,15 +824,15 @@ logging.level.org.hibernate.orm.jdbc.bind=TRACE
 logging.level.org.hibernate.orm.jdbc.extract=TRACE
 ```
 
-Kiểm tra version đích và logging backend. Nếu không thấy bind values, có thể category cũ không còn đúng hoặc log level/filter không cho phép.
+Check your target version and logging backend. If bind values do not appear, the old category may no longer apply or the log level/filter may block them.
 
-### 23.1. Logging không phải audit
+### 23.1. Logging Is Not Auditing
 
-Bind logs có thể chứa PII, credentials hoặc dữ liệu tài chính. Không bật TRACE lâu dài chỉ để kiểm tra migration. Dùng môi trường test, redaction, access control và thời gian bật giới hạn.
+Bind logs can contain PII, credentials, or financial data. Do not leave `TRACE` enabled long-term just to inspect a migration. Use test environments, redaction, access controls, and bounded enablement windows.
 
-## 24. Envers: kiểm tra setting và schema cùng lúc
+## 24. Envers: Audit Settings and Schema Together
 
-Nếu dùng Envers, cấu hình có thể gồm:
+If using Envers, settings may include:
 - `audit_table_suffix`/prefix.
 - `revision_field_name`.
 - `revision_type_field_name`.
@@ -843,65 +842,65 @@ Nếu dùng Envers, cấu hình có thể gồm:
 - `withModifiedFlag`.
 - Custom revision entity/listener.
 
-Nâng Hibernate/Envers cần:
-1. Đồng bộ core và Envers versions.
-2. Kiểm tra property keys còn hiệu lực.
-3. Kiểm tra revision table/cột.
-4. Kiểm tra mọi `_AUD`/collection audit tables.
-5. Kiểm tra historical queries.
-6. Kiểm tra rollback và bulk DML.
-7. Kiểm tra target audit mode và behavior version-specific.
+Upgrading Hibernate/Envers requires:
+1. Aligning core and Envers versions.
+2. Checking whether property keys remain valid.
+3. Inspecting the revision table/columns.
+4. Inspecting all `_AUD`/collection audit tables.
+5. Testing historical queries.
+6. Testing rollbacks and bulk DML.
+7. Checking target audit modes and version-specific behavior.
 
-### 24.1. DefaultAuditStrategy và ValidityAuditStrategy
+### 24.1. DefaultAuditStrategy vs ValidityAuditStrategy
 
-Nếu đổi strategy, cần migration/backfill audit schema. Không chỉ đổi property:
-- Validity strategy thường cần `REVEND`.
-- Có thể cần revision-end timestamp column.
-- Historical queries và indexes khác.
-- Write path cập nhật audit row trước đó.
-- Concurrency/locking cần kiểm thử.
+Switching strategies requires audit schema migrations/backfills. Do not change only the property:
+- Validity strategy usually needs `REVEND`.
+- May require a revision-end timestamp column.
+- Historical queries and indexes differ.
+- Write paths update the previous audit row.
+- Concurrency/locking must be tested.
 
-### 24.2. Revision entity custom
+### 24.2. Custom Revision Entities
 
-Nếu custom revision entity có actor/tenant/request ID, hãy kiểm tra:
-- Generator và revision ID type.
+If a custom revision entity tracks actor/tenant/request ID, check:
+- Generator and revision ID type.
 - Column lengths/types.
-- Listener hoạt động trong background jobs.
-- Thread/request context không null.
-- Migration tương thích audit tables.
-- PII retention trong revision metadata.
+- Listener behavior in background jobs.
+- Non-null thread/request context.
+- Compatible audit table migrations.
+- PII retention in revision metadata.
 
-## 25. Soft delete là tính năng theo version
+## 25. Soft Delete Is a Version-Dependent Feature
 
-Hibernate cung cấp `@SoftDelete` từ các phiên bản hiện đại (bắt đầu ở dòng 6.4). Một ứng dụng cũ có thể dùng:
+Hibernate provides `@SoftDelete` in modern releases (starting in the 6.4 line). Legacy applications may use:
 - `@SQLDelete`.
-- `@Where` hoặc `@SQLRestriction`.
+- `@Where` or `@SQLRestriction`.
 - `@Filter`.
-- Cờ `deleted` tự quản lý.
+- Self-managed `deleted` flags.
 
-Khi nâng lên version hỗ trợ `@SoftDelete`, không nên đổi annotation chỉ vì có API mới. Đánh giá:
+When upgrading to a version supporting `@SoftDelete`, do not switch annotations merely because a new API exists. Evaluate:
 - Query visibility.
 - To-one associations.
 - Collection tables.
-- Restore path.
+- Restore paths.
 - Native SQL.
 - Envers integration.
 - Cache invalidation.
-- Missing target.
-- Unique indexes và FK.
+- Missing targets.
+- Unique indexes and FKs.
 
-### 25.1. Không trộn hai cơ chế delete cho cùng entity
+### 25.1. Do Not Mix Two Delete Mechanisms on the Same Entity
 
-Nếu `@SoftDelete` đã quản lý delete indicator, không đồng thời dùng custom `@SQLDelete`/static restriction cùng cột mà chưa xác định rõ semantics. Một entity có thể bị double predicate hoặc SQL update mâu thuẫn.
+If `@SoftDelete` manages the delete indicator, do not simultaneously apply a custom `@SQLDelete`/static restriction on the same column without clarifying exact semantics. An entity could get double predicates or conflicting SQL updates.
 
-## 26. Multi-tenancy SPI và tenant resolution
+## 26. Multi-Tenancy SPIs and Tenant Resolution
 
-Hibernate có các cách multi-tenancy:
+Hibernate supports multi-tenancy patterns:
 - Database per tenant.
 - Schema per tenant.
-- Shared tables với tenant discriminator.
+- Shared tables with tenant discriminator.
 
-Các SPI như `MultiTenantConnectionProvider` và `CurrentTenantIdentifierResolver` có thể thay đổi qua Hibernate major versions. Kiểm tra:
+SPIs such as `MultiTenantConnectionProvider` and `CurrentTenantIdentifierResolver` can change across Hibernate major versions. Check:
 - Method signatures.
 - Tenant identifier lifecycle.
 - Connection acquisition/release.
@@ -911,44 +910,44 @@ Các SPI như `MultiTenantConnectionProvider` và `CurrentTenantIdentifierResolv
 - Native SQL tenant predicates.
 - Background jobs.
 
-### 26.1. Test không chỉ tenant resolution
+### 26.1. Test More Than Tenant Resolution
 
-Tạo hai tenants có cùng logical IDs rồi kiểm tra:
-- Load entity.
-- Insert/update.
+Create two tenants sharing the same logical IDs and test:
+- Loading entities.
+- Inserts/updates.
 - Association joins.
-- Composite FK.
-- AuditReader history.
+- Composite FKs.
+- `AuditReader` history.
 - Cache keys.
 - Schema routing.
-- Transaction rollback.
+- Transaction rollbacks.
 - Native queries.
 
-Một resolver trả tenant ID đúng ở startup không chứng minh mọi query/audit path được cô lập.
+A resolver returning the right tenant ID at startup does not prove every query/audit path is isolated.
 
-## 27. Custom Dialect, SQL functions và Integrator
+## 27. Custom Dialects, SQL Functions, and Integrators
 
-Code cũ có thể extend Dialect để:
-- Đăng ký SQL functions.
-- Định nghĩa column types.
-- Chỉnh identity/sequence support.
-- Tùy chỉnh limit/offset.
-- Đăng ký JDBC types.
+Legacy code may extend `Dialect` to:
+- Register SQL functions.
+- Define column types.
+- Adjust identity/sequence support.
+- Customize limit/offset.
+- Register JDBC types.
 
-Hibernate 6 thay đổi nhiều điểm trong type system và function registration. Một custom Dialect cũ có thể không compile hoặc override method không còn đúng.
+Hibernate 6 changed many areas of the type system and function registration. An old custom `Dialect` may fail to compile or override methods inaccurately.
 
-Ưu tiên extension point được tài liệu version đích hỗ trợ:
-- Function contributor/registration APIs phù hợp.
-- Type contributor hoặc custom JDBC mapping.
-- Integrator/service registration theo SPI mới.
-- `MetadataBuilderContributor`/bootstrap customization nếu còn phù hợp version.
+Prefer extension points supported by the target version's documentation:
+- Suitable function contributor/registration APIs.
+- Type contributors or custom JDBC mappings.
+- `Integrator`/service registration per the new SPI.
+- `MetadataBuilderContributor`/bootstrap customization if still appropriate in that version.
 
-Không copy override của Dialect cũ vào version mới chỉ để compile; kiểm tra generated SQL và DDL trên database thật.
+Do not copy old `Dialect` overrides into a new version just to compile; check generated SQL and DDL on a real database.
 
-## 28. Custom SQL, `@SQLInsert`, `@SQLUpdate`, `@SQLDelete`
+## 28. Custom SQL: `@SQLInsert`, `@SQLUpdate`, `@SQLDelete`
 
-Custom SQL annotation phụ thuộc:
-- Số và thứ tự bind parameters.
+Custom SQL annotations depend on:
+- Bind parameter count and order.
 - Identifier columns.
 - Version columns.
 - Generated columns.
@@ -956,125 +955,125 @@ Custom SQL annotation phụ thuộc:
 - Dialect syntax.
 - Table/secondary table mappings.
 
-Một SQL custom vẫn compile vì annotation là string, nhưng runtime có thể lỗi bind index hoặc update count.
+Custom SQL still compiles because annotations hold strings, yet runtime can fail on bind indexes or update counts.
 
 Test:
-1. Insert entity.
-2. Update entity.
+1. Entity insert.
+2. Entity update.
 3. Optimistic locking conflict.
 4. Delete/soft delete.
-5. Composite ID.
-6. Secondary table.
-7. Envers audit row.
-8. Rollback.
+5. Composite IDs.
+6. Secondary tables.
+7. Envers audit rows.
+8. Rollbacks.
 9. DBMS-specific syntax.
 
-Không coi `@SQLDelete` cũ còn đúng chỉ vì annotation vẫn tồn tại.
+Do not assume an old `@SQLDelete` remains valid simply because the annotation still exists.
 
-## 29. Stored procedures, functions và native query result mappings
+## 29. Stored Procedures, Functions, and Native Query Result Mappings
 
-Nâng cấp query engine/JDBC driver có thể ảnh hưởng:
+Upgrading the query engine/JDBC driver can affect:
 - Procedure parameter registration.
-- REF_CURSOR support.
-- Named parameters trong native SQL.
+- `REF_CURSOR` support.
+- Named parameters in native SQL.
 - Scalar result type inference.
 - Entity result mapping.
-- Tuple/constructor mappings.
+- `Tuple`/constructor mappings.
 - SQL function registration.
-- Callable statement behavior.
+- `CallableStatement` behavior.
 
-Nếu application dùng stored procedures, tạo integration tests với đúng DBMS và driver. Một H2 stored procedure substitute không chứng minh behavior production.
+If the application uses stored procedures, write integration tests with the real DBMS and driver. An H2 stored procedure substitute does not prove production behavior.
 
-## 30. Property cũ bị bỏ qua: làm sao phát hiện?
+## 30. Ignored Legacy Properties: How to Detect Them?
 
-Các dấu hiệu:
-- Startup log có warning về unrecognized/deprecated setting.
-- Effective configuration không chứa key.
-- SQL/DDL behavior không đổi dù thay giá trị.
-- API getter hoặc metadata cho thấy default vẫn được dùng.
-- Runtime metrics không phản ánh tính năng kỳ vọng.
-- Test hành vi không phân biệt được hai giá trị.
+Signals:
+- Startup logs show warnings about unrecognized/deprecated settings.
+- Effective configuration lacks the key.
+- SQL/DDL behavior stays identical despite changing the value.
+- API getters or metadata show the default is still used.
+- Runtime metrics do not reflect the expected feature.
+- Behavioral tests fail to distinguish two opposite values.
 
-Cách xác minh:
-1. Tìm property trong documentation/Javadocs của version đích.
-2. Tìm migration guide giữa source và target versions.
-3. Kiểm tra namespace/precedence.
-4. Bật logging startup phù hợp.
-5. Tạo một test thay giá trị cấu hình theo hai hướng đối lập.
-6. Quan sát hành vi runtime/SQL/metadata.
-7. Ghi quyết định: còn hiệu lực, ignored hay không thể quan sát.
+How to verify:
+1. Search for the property in target-version documentation/Javadocs.
+2. Search the migration guide between source and target versions.
+3. Check namespace/precedence.
+4. Enable appropriate startup logging.
+5. Write a test toggling the config value in opposite directions.
+6. Observe runtime/SQL/metadata behavior.
+7. Record decision: active, ignored, or unobservable.
 
-Không kết luận property bị ignored chỉ vì không có log warning; nhiều setting không log khi unknown.
+Do not conclude a property is active just because no warning was logged; many settings log nothing when unknown.
 
-## 31. Effective configuration và precedence
+## 31. Effective Configuration and Precedence
 
-Một giá trị cuối cùng có thể đến từ:
-- Default thư viện.
+A final value can come from:
+- Library defaults.
 - `persistence.xml`.
 - `hibernate.cfg.xml`.
 - Spring Boot auto-configuration.
 - `application.yml`.
-- Profile-specific file.
-- Environment variable.
-- JVM `-D`.
-- Command-line argument.
+- Profile-specific files.
+- Environment variables.
+- JVM `-D` flags.
+- Command-line arguments.
 - Programmatic overrides.
 
-Khi nâng cấp, tạo báo cáo effective configuration cho từng môi trường (dev/test/staging/prod) và che secrets.
+When upgrading, produce an effective configuration report per environment (dev/test/staging/prod) with secrets masked.
 
-Không ghi ra log:
-- Password.
-- JDBC URL chứa credentials.
+Do not log:
+- Passwords.
+- JDBC URLs containing credentials.
 - Tokens.
 - Encryption keys.
 - Sensitive connection properties.
 
-### 31.1. Hai property cùng tên nhưng khác prefix
+### 31.1. Two Properties for the Same Setting with Different Prefixes
 
-Ví dụ:
+Example:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 spring.jpa.properties.hibernate.hbm2ddl.auto=update
 ```
 
-Có thể tạo xung đột giữa Spring Boot schema action và Hibernate property. Không để hai nguồn điều khiển cùng feature mà không hiểu precedence. Chọn một cấu hình có chủ sở hữu rõ.
+This can create a conflict between Spring Boot's schema action and the Hibernate property. Do not let two sources control the same feature without understanding precedence. Pick one configuration with a clear owner.
 
-## 32. Cấu hình đã deprecated: lập kế hoạch thay thế
+## 32. Deprecated Configuration: Plan Replacement
 
-Một property/API deprecated không nhất thiết cần xóa ngay trong cùng commit nâng cấp, nhưng cần:
-- Xác định version giới thiệu deprecation.
-- Xác định replacement.
-- Kiểm tra replacement có cùng semantics không.
-- Tạo test bảo vệ behavior.
-- Thay code/config.
-- Bỏ legacy setting.
-- Kiểm tra warning biến mất.
-- Đặt thời hạn loại bỏ trước major upgrade tiếp theo.
+A deprecated property/API does not always have to be removed in the exact upgrade commit, yet you need to:
+- Identify the version introducing the deprecation.
+- Identify the replacement.
+- Verify whether the replacement shares the same semantics.
+- Write tests guarding behavior.
+- Update code/config.
+- Remove the legacy setting.
+- Confirm the warning disappears.
+- Set a removal deadline before the next major upgrade.
 
-Không suppress warning toàn cục. Một warning có thể chỉ ra API sẽ bị xóa hoặc behavior đang chuyển sang mặc định mới.
+Do not suppress warnings globally. A warning can signal an API scheduled for removal or behavior shifting to a new default.
 
-## 33. Cấu hình đã removed: chuyển đổi theo capability
+## 33. Removed Configuration: Migrate by Capability
 
-Khi một setting bị removed:
-1. Không giữ property cũ với hy vọng runtime bỏ qua an toàn.
-2. Tìm replacement chính thức.
-3. Nếu replacement không có, xem lại feature design.
-4. Nếu cần giữ behavior, implement qua supported extension point.
-5. Viết test chứng minh behavior tương đương.
-6. Đánh giá tác động performance/security.
-7. Cập nhật runbook và configuration docs.
+When a setting is removed:
+1. Do not leave the old property expecting the runtime to ignore it safely.
+2. Find the official replacement.
+3. If no replacement exists, revisit the feature design.
+4. If the behavior must stay, implement it via a supported extension point.
+5. Write tests proving equivalent behavior.
+6. Assess performance/security impact.
+7. Update runbooks and configuration docs.
 
-Ví dụ, nếu legacy Criteria API bị removed, không tìm property để bật lại API đó. Chuyển query sang JPA Criteria/HQL/DTO/native query phù hợp.
+For example, when the legacy Criteria API is removed, do not look for a property to re-enable it. Migrate queries to JPA Criteria/HQL/DTO/native queries as appropriate.
 
-## 34. Default changed: vì sao phải khai báo tường minh có chọn lọc?
+## 34. Changed Defaults: Why Selectively Pinning Matters
 
-Một số default quan trọng thường cần xem xét:
-- Schema action của Spring Boot theo môi trường.
-- Naming strategy.
-- Identifier generator behavior.
+Key defaults commonly worth inspecting:
+- Spring Boot schema actions per environment.
+- Naming strategies.
+- Identifier generator behaviors.
 - Query parser/strictness.
-- Fetch behavior.
+- Fetch behaviors.
 - Batch/fetch sizes.
 - Cache enablement.
 - Connection handling.
@@ -1082,97 +1081,97 @@ Một số default quan trọng thường cần xem xét:
 - JDBC timezone.
 - Envers audit strategy/settings.
 
-Không nên khai báo mọi property để “khóa chặt” Hibernate; điều đó tạo configuration debt và có thể chặn cải tiến an toàn trong version mới.
+Do not declare every property just to "lock down" Hibernate; that creates configuration debt and can block safe improvements in newer versions.
 
-Chỉ pin tường minh những default ảnh hưởng contract nghiệp vụ, schema, consistency, security hoặc performance có ý nghĩa. Với các tối ưu nội bộ không phải contract, có thể chấp nhận default mới sau khi đo.
+Explicitly pin only defaults affecting business contracts, schemas, consistency, security, or meaningful performance. For internal non-contract optimizations, accept new defaults after measuring.
 
-## 35. Bảng đánh giá cấu hình thường gặp
+## 35. Audit Table for Common Legacy Configurations
 
-| Cấu hình/API cũ | Vùng cần kiểm tra khi nâng | Câu hỏi quyết định |
+| Legacy setting/API | Area to check on upgrade | Decision question |
 | --- | --- | --- |
-| `hibernate.dialect` | Dialect auto-detection/class changes | Có custom Dialect hoặc metadata bất thường không? |
-| `hibernate.id.new_generator_mappings` | Identifier generators | Version đích còn hỗ trợ không; ID allocation có đổi không? |
-| `hibernate.hbm2ddl.auto` | Schema generation | Có bị Spring Boot/JPA property khác override không? |
-| Legacy `javax.persistence.*` | Jakarta migration | Tất cả dependencies đã chuyển namespace chưa? |
-| `org.hibernate.Criteria` | Query API | Đã chuyển JPA Criteria/HQL chưa? |
-| `@Type(type="...")` | Type system | Custom type có API mới và audit support không? |
-| `@TypeDef` | Type registration | Registration point còn hợp lệ không? |
-| Custom `Dialect` overrides | Dialect SPI | Method/type/function API còn đúng không? |
-| `@Where` | Static restriction | Có thay bằng `@SQLRestriction`/`@SoftDelete` phù hợp không? |
-| `@SQLDelete` | Custom delete SQL | Parameter/version semantics còn đúng không? |
-| Legacy logging categories | Logging | Bind/extract logger category còn đúng không? |
-| Legacy cache provider | L2 cache SPI | RegionFactory/provider tương thích không? |
-| `@Fetch`/`@BatchSize` | Fetching | SQL/query count có thay đổi không? |
-| Envers strategy setting | Audit schema | Audit tables có columns/indexes tương ứng không? |
-| `hibernate.jdbc.time_zone` | Temporal binding | Instant/offset semantics có giữ không? |
-| `hibernate.jdbc.batch_size` | JDBC batching | Driver/generator có thực sự batch không? |
-| `hibernate.order_inserts` | Action ordering | Có ảnh hưởng trigger/side-effect assumptions không? |
-| `hibernate.query.*` | HQL/query engine | Parser, pagination và plan cache behavior có đổi không? |
-| Connection handling settings | Transactions/pool | Spring/JTA có đang quản lý connection không? |
-| Bytecode enhancement options | Build/runtime | Entity artifacts thực sự được enhance không? |
+| `hibernate.dialect` | Dialect auto-detection/class changes | Is there a custom Dialect or unusual metadata? |
+| `hibernate.id.new_generator_mappings` | Identifier generators | Still supported in target; did ID allocation change? |
+| `hibernate.hbm2ddl.auto` | Schema generation | Is it overridden by Spring Boot/JPA properties? |
+| Legacy `javax.persistence.*` | Jakarta migration | Have all dependencies migrated namespaces? |
+| `org.hibernate.Criteria` | Query API | Migrated to JPA Criteria/HQL? |
+| `@Type(type="...")` | Type system | Does custom type use new API and audit support? |
+| `@TypeDef` | Type registration | Is registration point still valid? |
+| Custom `Dialect` overrides | Dialect SPI | Are method/type/function APIs still valid? |
+| `@Where` | Static restriction | Should it move to `@SQLRestriction`/`@SoftDelete`? |
+| `@SQLDelete` | Custom delete SQL | Are parameter/version semantics still right? |
+| Legacy logging categories | Logging | Are bind/extract logger categories right? |
+| Legacy cache provider | L2 cache SPI | Are `RegionFactory`/provider compatible? |
+| `@Fetch`/`@BatchSize` | Fetching | Did SQL/query counts change? |
+| Envers strategy setting | Audit schema | Do audit tables have matching columns/indexes? |
+| `hibernate.jdbc.time_zone` | Temporal binding | Are instant/offset semantics preserved? |
+| `hibernate.jdbc.batch_size` | JDBC batching | Do driver/generator actually batch? |
+| `hibernate.order_inserts` | Action ordering | Does it affect trigger/side-effect assumptions? |
+| `hibernate.query.*` | HQL/query engine | Did parser, pagination, and plan cache behavior change? |
+| Connection handling settings | Transactions/pool | Are Spring/JTA managing connections? |
+| Bytecode enhancement options | Build/runtime | Are entity artifacts actually enhanced? |
 
-Bảng này là danh sách kiểm tra, không phải tuyên bố mọi property trong đó đã bị removed hoặc đổi default ở cùng một version. Trạng thái chính xác phải đối chiếu version nguồn và đích.
+This table is a checklist, not a claim that every property inside was removed or changed defaults in the same version. Exact statuses must be checked against your source and target versions.
 
-## 36. Lập compatibility matrix theo version
+## 36. Build a Version Compatibility Matrix
 
-Một bảng version matrix giúp tránh nói chung chung “Hibernate mới”:
+A version matrix prevents vague statements like "new Hibernate":
 
-| Thành phần | Version nguồn | Version đích | Điều phải xác nhận |
+| Component | Source version | Target version | Must verify |
 | --- | --- | --- | --- |
-| Java | Runtime hiện tại | Runtime mục tiêu | Bytecode/API compatibility |
-| Spring Boot | Major/minor cũ | Major/minor mới | Auto-config và property binding |
-| Hibernate ORM | Version cũ | Version mới | API, defaults, SQL behavior |
-| Envers | Version cũ | Cùng dòng tương thích | Audit schema và revision queries |
-| Jakarta Persistence | `javax`/Jakarta API cũ | Jakarta API mới | Namespace và spec behavior |
-| JDBC driver | Driver cũ | Driver mới | Type/transaction/batching |
-| DBMS | Server version cũ | Server version mới | Dialect capabilities |
-| Migration tool | Flyway/Liquibase cũ | Version mới | DDL/transaction behavior |
+| Java | Current runtime | Target runtime | Bytecode/API compatibility |
+| Spring Boot | Old major/minor | New major/minor | Auto-config and property binding |
+| Hibernate ORM | Old version | New version | APIs, defaults, SQL behavior |
+| Envers | Old version | Compatible line | Audit schemas and revision queries |
+| Jakarta Persistence | Old `javax`/Jakarta API | New Jakarta API | Namespace and spec behavior |
+| JDBC driver | Old driver | New driver | Types/transactions/batching |
+| DBMS | Old server version | New server version | Dialect capabilities |
+| Migration tool | Old Flyway/Liquibase | New version | DDL/transaction behavior |
 
-Không nâng tất cả thành phần cùng lúc nếu không thể cô lập nguyên nhân regression. Nếu bắt buộc nâng đồng thời theo Spring Boot BOM, dùng test matrix và release checkpoints để xác định thay đổi.
+Do not upgrade all components simultaneously if regression causes cannot be isolated. If a BOM forces simultaneous upgrades, use a test matrix and release checkpoints to pinpoint changes.
 
-## 37. So sánh hành vi trước và sau bằng golden tests
+## 37. Comparing Before/After Behavior with Golden Tests
 
-Chọn các use cases quan trọng:
-- Persist entity với mỗi ID strategy.
-- Update entity có `@Version`.
+Select critical use cases:
+- Persist entities for each ID strategy.
+- Update entities with `@Version`.
 - Cascade persist/remove.
 - Orphan removal.
 - Composite IDs/FKs.
 - Lazy/eager loading.
-- Pagination + collection.
+- Pagination + collections.
 - Native queries.
 - Custom types.
 - Envers add/modify/delete.
-- Soft delete/restore nếu có.
-- Transaction rollback.
+- Soft delete/restore if applicable.
+- Transaction rollbacks.
 - Batch inserts.
 - Multi-tenancy.
 
-Chạy cùng fixtures trên version cũ và version mới, so sánh:
-- Kết quả business/API.
-- Row counts và values.
+Run identical fixtures on old and new versions, comparing:
+- Business/API results.
+- Row counts and values.
 - SQL types/constraints.
 - Historical revisions.
 - Transaction outcomes.
 - Query counts/performance envelopes.
 
-Không snapshot mọi SQL string như golden file cứng vì alias/format/statement order có thể đổi mà semantics vẫn đúng. Chỉ assert SQL details khi đó là contract cần giữ.
+Do not snapshot every SQL string as a rigid golden file because aliases/formatting/statement order can change while semantics stay valid. Assert SQL details only when they are an intentional contract.
 
-## 38. Kiểm thử startup và bootstrap riêng
+## 38. Test Startup and Bootstrap Separately
 
-Một smoke test khởi tạo EntityManagerFactory/Spring context có thể bắt:
-- Missing Dialect class.
-- Removed SPI.
-- Invalid property.
+A smoke test booting `EntityManagerFactory`/Spring context can catch:
+- Missing `Dialect` classes.
+- Removed SPIs.
+- Invalid properties.
 - Type registration errors.
 - Mapping metadata errors.
 - Revision entity errors.
-- Missing audit table khi validate.
+- Missing audit tables during validation.
 - Incompatible dependencies.
 
-Nhưng startup pass chưa đủ. Nhiều lỗi chỉ xuất hiện ở query cụ thể, collection initialization, commit hoặc historical read.
+Passing startup is not enough. Many errors appear only in specific queries, collection initialization, commits, or historical reads.
 
-Tách:
+Separate:
 1. Bootstrap test.
 2. Mapping CRUD tests.
 3. Query behavior tests.
@@ -1180,9 +1179,9 @@ Tách:
 5. Envers history tests.
 6. Performance/observability tests.
 
-## 39. Kiểm tra schema bằng migrations thật
+## 39. Testing Schemas with Real Migrations
 
-Một test nâng cấp nên có hai luồng:
+An upgrade test should cover two paths:
 
 ```text
 Fresh install:
@@ -1216,26 +1215,26 @@ Upgrade:
   verify history and constraints
 ```
 
-Không để Hibernate `create-drop` tạo schema mới trong test rồi kết luận migration production đúng.
+Do not let Hibernate `create-drop` generate a fresh schema in tests and conclude production migrations are fine.
 
-### 39.1. Upgrade fixture phải có dữ liệu đại diện
+### 39.1. Upgrade Fixtures Must Contain Representative Data
 
-Bao gồm:
-- Entity chưa từng update.
-- Entity có nhiều revisions.
-- Entity đã delete.
+Include:
+- Never-updated entities.
+- Entities with many revisions.
+- Deleted entities.
 - Composite IDs.
 - Collections.
 - Null/large values.
 - Legacy enum/type values.
-- Historical rows trước khi thêm field.
-- Data có thể gây unique/FK conflicts.
+- Historical rows created before new fields were added.
+- Data capable of exposing unique/FK conflicts.
 
-## 40. Testcontainers và đúng DBMS
+## 40. Testcontainers and the Exact DBMS
 
-Nếu production dùng PostgreSQL, dùng PostgreSQL container; nếu production dùng Oracle, MySQL hoặc SQL Server, dùng container/image phù hợp với license và CI policy của DBMS đó.
+If production uses PostgreSQL, use a PostgreSQL container; if production uses Oracle, MySQL, or SQL Server, use an image complying with that DBMS's licensing and CI policy.
 
-Một skeleton PostgreSQL:
+PostgreSQL skeleton:
 
 ```java
 @Testcontainers
@@ -1259,11 +1258,11 @@ class HibernateUpgradeIT {
 }
 ```
 
-Đây là skeleton; cần dependencies/imports, migrations và cấu hình ứng dụng thực tế. Pin DB image version thay vì `latest` để kết quả reproducible.
+This is a skeleton; real dependencies/imports, migrations, and application config are required. Pin DB image versions instead of `latest` for reproducible results.
 
-### 40.1. Compatibility mode không thay thế DBMS thật
+### 40.1. Compatibility Mode Does Not Replace the Real DBMS
 
-H2 ở PostgreSQL mode vẫn là H2. Nó không chứng minh:
+H2 in PostgreSQL mode is still H2. It does not prove:
 - Partial indexes.
 - JSONB operators.
 - Deferred constraints.
@@ -1272,43 +1271,43 @@ H2 ở PostgreSQL mode vẫn là H2. Nó không chứng minh:
 - DDL transaction behavior.
 - JDBC driver binding.
 
-Dùng đúng DBMS cho những capabilities ứng dụng dựa vào.
+Use the real DBMS for capabilities the application relies on.
 
-## 41. Kiểm tra property có hiệu lực bằng hành vi
+## 41. Verify Active Properties Through Behavior
 
-Một test cấu hình tốt nên tạo khác biệt có thể quan sát.
+A good configuration test produces an observable difference.
 
-Ví dụ muốn xác nhận batch size:
-- Chạy cùng một fixture với batch size 0 và 25.
-- Dùng JDBC/datasource instrumentation ghi nhận `addBatch`/`executeBatch`.
-- So sánh round trips hoặc batch metrics.
-- Giữ transaction và generator tương đương.
+For example, to verify batch size:
+- Run the same fixture with batch size 0 and 25.
+- Use JDBC/datasource instrumentation to record `addBatch`/`executeBatch`.
+- Compare round trips or batch metrics.
+- Keep transactions and generators equivalent.
 
-Muốn xác nhận timezone:
-- Persist timestamp có offset khác UTC.
-- Đọc bằng context mới.
-- Kiểm tra instant và DB column semantics.
+To verify timezone:
+- Persist a timestamp with a non-UTC offset.
+- Read in a fresh context.
+- Check instant and DB column semantics.
 
-Muốn xác nhận query fetch behavior:
-- Đếm SELECT statements.
-- Kiểm tra collection completeness.
-- Kiểm tra memory/query rows nếu pagination.
+To verify query fetch behavior:
+- Count `SELECT` statements.
+- Check collection completeness.
+- Check memory/query rows if paginating.
 
-Không test property bằng cách assert nó tồn tại trong `Environment`; điều đó chỉ chứng minh Spring biết key, không chứng minh Hibernate đã tiêu thụ nó.
+Do not test a property by asserting its existence in Spring's `Environment`; that proves Spring knows the key, not that Hibernate consumed it.
 
-## 42. Differential testing cho defaults
+## 42. Differential Testing for Defaults
 
-Khi nghi default thay đổi:
-1. Tạo một test profile không khai báo property.
-2. Ghi lại behavior trên version nguồn.
-3. Chạy cùng test trên version đích.
-4. Tạo profile đích pin giá trị cũ (nếu property còn hỗ trợ).
-5. So sánh behavior.
-6. Quyết định chấp nhận default mới hay cấu hình tường minh.
-7. Ghi lý do vào migration notes.
+When suspecting a changed default:
+1. Create a test profile omitting the property.
+2. Record behavior on the source version.
+3. Run the same test on the target version.
+4. Create a target profile pinning the old value (if the property is still supported).
+5. Compare behaviors.
+6. Decide whether to accept the new default or configure explicitly.
+7. Document the rationale in migration notes.
 
-Ví dụ:
-- Query count trước/sau.
+Examples:
+- Before/after query counts.
 - Generated ID patterns.
 - Naming strategy output.
 - Fetch SQL.
@@ -1317,328 +1316,328 @@ Ví dụ:
 - DDL validation.
 - Envers revision reads.
 
-Đừng mặc định pin mọi default cũ là lựa chọn tốt. Một default mới có thể sửa bug hoặc cải thiện an toàn.
+Do not assume pinning every old default is best. A new default may fix a bug or improve safety.
 
-## 43. Performance regression không nhất thiết là config regression
+## 43. Performance Regressions Are Not Necessarily Config Regressions
 
-Sau nâng cấp, SQL có thể khác nhưng không nhất thiết sai. Một số thay đổi:
-- SQL alias/format.
+After upgrading, SQL may differ without being wrong. Possible changes:
+- SQL aliases/formatting.
 - Join order.
 - Batch grouping.
-- Fetch plan.
+- Fetch plans.
 - Type casts.
-- Query plan do JDBC bind type khác.
+- Query plans due to different JDBC bind types.
 - Number of prepared statements.
-- Cache hit/miss.
+- Cache hits/misses.
 
-Đánh giá theo:
+Evaluate by:
 - Result correctness.
 - Rows scanned.
-- Execution plan.
-- Latency percentile.
+- Execution plans.
+- Latency percentiles.
 - DB CPU/IO.
 - Network round trips.
 - Lock waits.
 - Heap/GC.
 - Query count.
 
-Không revert một feature chỉ vì SQL text không giống version cũ.
+Do not revert a feature simply because SQL text does not match the old version.
 
-## 44. Triển khai nâng cấp theo expand-contract
+## 44. Rolling Out Upgrades with Expand-Contract
 
-Nếu schema và application cần thay đổi cùng nhau:
-1. Thêm schema objects mới tương thích code cũ.
-2. Deploy application version mới có thể đọc schema cũ/mới theo thiết kế.
-3. Bật write path mới.
-4. Backfill dữ liệu.
-5. Xác nhận metrics và historical reads.
-6. Chuyển reads.
-7. Đợi mọi instances cũ dừng.
-8. Loại bỏ schema/API cũ ở release sau.
+When schema and application must change together:
+1. Add new schema objects compatible with legacy code.
+2. Deploy new application versions able to read old/new schemas per design.
+3. Enable the new write path.
+4. Backfill data.
+5. Verify metrics and historical reads.
+6. Switch reads.
+7. Wait for all old instances to stop.
+8. Remove old schemas/APIs in a later release.
 
-Với Envers, đừng drop audit columns/tables khi old binaries còn ghi hoặc đọc chúng.
+With Envers, do not drop audit columns/tables while old binaries still write or read them.
 
-### 44.1. Config rollout có thể cần feature flags
+### 44.1. Config Rollouts May Need Feature Flags
 
-Một behavior mới như query fetch strategy, cache provider hoặc generator có thể được bật theo profile/feature flag nếu ứng dụng thiết kế cho phép. Nhưng tránh giữ hai nguồn cấu hình mâu thuẫn lâu dài.
+New behaviors like query fetch strategies, cache providers, or generators can be toggled via profiles/feature flags if designed for it. Avoid keeping conflicting configuration sources around long-term.
 
-## 45. Rollback application không tự rollback schema
+## 45. Application Rollback Does Not Roll Back Schemas
 
-Nếu app version mới đã migrate audit tables, rollback binary về app cũ không nhất thiết an toàn:
-- App cũ có thể không hiểu schema mới.
-- Revision entity columns mới có thể bắt buộc.
-- Type mapping cũ không đọc được SQL type mới.
-- Old code có thể ghi dữ liệu không còn tương thích.
+If the new app version migrated audit tables, rolling back to the old binary is not automatically safe:
+- The old app may not understand the new schema.
+- New revision entity columns may be required.
+- Old type mappings may fail to read new SQL types.
+- Old code may write incompatible data.
 
-Phải định nghĩa:
+Define:
 - Schema backward compatibility.
 - Binary compatibility.
 - Data migration reversibility.
 - Backup/restore.
-- Forward-fix path.
-- Conditions cho phép rollback.
+- Forward-fix paths.
+- Conditions allowing rollback.
 
-Không chạy down migration xóa dữ liệu chỉ để khớp code cũ nếu đã có dữ liệu mới không thể biểu diễn trong schema cũ.
+Do not run a down migration that deletes data just to match old code if new data cannot be represented in the old schema.
 
-## 46. Logging deprecation và startup warnings
+## 46. Deprecation Logging and Startup Warnings
 
-Trong môi trường staging:
-- Bật log cho Hibernate bootstrap và deprecation warnings phù hợp.
-- Thu thập warnings từ custom code và dependency.
-- Xác định warning nào do cấu hình cũ.
-- Kiểm tra warning có được phát một lần hay chỉ khi code path chạy.
-- Không tắt logger để làm sạch output trước khi hiểu warning.
+In staging:
+- Enable logs for Hibernate bootstrap and deprecation warnings.
+- Collect warnings from custom code and dependencies.
+- Identify which warnings stem from legacy configuration.
+- Check whether warnings emit once or only on code execution.
+- Do not silence loggers just to clean output before understanding warnings.
 
-Một warning không nhất thiết là lỗi ngay lập tức, nhưng có thể là dấu hiệu API sẽ bị xóa hoặc behavior thay đổi ở major tiếp theo.
+A warning is not always an immediate error, yet it can signal an API marked for removal or behavior moving to a new default in the next major release.
 
-### 46.1. Không coi absence of warning là proof
+### 46.1. Do Not Treat Absence of Warnings as Proof
 
-Property unknown có thể bị bỏ qua mà không warning. Cần documentation lookup và behavior tests.
+Unknown properties can be ignored with zero warnings. Look up documentation and run behavioral tests.
 
-## 47. Troubleshooting: cấu hình cũ không còn tác dụng
+## 47. Troubleshooting: Legacy Configuration Has No Effect
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 | --- | --- | --- |
-| Hibernate dùng Dialect khác | Auto-detection hoặc class cũ | Kiểm tra JDBC metadata và version đích |
-| Class Dialect không tìm thấy | Class chuyển module/removed | Thêm module đúng hoặc thay Dialect |
-| `javax` annotations bị bỏ qua | Hibernate 6 dùng Jakarta namespace | Chuyển imports/dependencies/XML |
-| Legacy Criteria không compile | API đã removed | Chuyển JPA Criteria/HQL/DTO |
-| Custom type không compile | Type SPI đổi | Port theo type system mới |
-| `@Type(type=...)` lỗi | Annotation API thay đổi | Dùng supported mapping/type registration |
-| Schema validation fail | Naming/type/default mapping đổi | So sánh metadata và migration |
-| ID allocation khác | Generator mapping/default khác | Kiểm tra sequence, allocation size, optimizer |
-| Sequence collision sau deploy | Sequence state không theo dữ liệu hiện tại | Migration sequence value và test nhiều instances |
-| Query trước chạy nay lỗi | HQL parser/type checking chặt hơn | Viết query tường minh, test parameters |
-| Page query đọc quá nhiều rows | Fetch join collection + pagination | Two-phase IDs hoặc batch fetching |
-| Batch size có nhưng không batch | Generator/driver/transaction không phù hợp | JDBC instrumentation và ID strategy |
-| SQL logs không có bind values | Logger category cũ hoặc level sai | Dùng category đúng version |
-| L2 cache không hoạt động | RegionFactory/provider incompatibility | Kiểm tra provider SPI/version |
-| Timestamp lệch | JDBC timezone/column semantics | Round-trip Instant/offset trên DB thật |
-| Envers insert lỗi | `_AUD` schema không khớp | Migration audit tables và revision entity |
-| Historical query lỗi sau đổi strategy | Thiếu `REVEND`/backfill | Migrate Validity schema đúng |
-| Modified flag column thiếu | Mapping bật flags nhưng migration quên | Thêm columns và test AuditReader |
-| `ddl-auto` chạy ngoài ý muốn | Spring Boot default/profile khác | Pin schema action rõ ràng |
-| Property có trong YAML nhưng không đổi behavior | Sai namespace/unknown/overridden | Trace property precedence và test hiệu lực |
-| H2 pass, production fail | Dialect/DBMS behavior khác | Testcontainers đúng DBMS |
-| Upgrade app rollback không chạy | Schema đã thay đổi phá binary cũ | Expand-contract và compatibility plan |
-| Warning deprecation biến mất nhưng behavior sai | Logger bị tắt hoặc code path chưa chạy | Runtime tests và startup tracing |
-| Native SQL bỏ qua cache/audit semantics | Bypass ORM lifecycle | Invalidate cache/audit path riêng |
-| Boot upgrade làm tên cột đổi | Naming strategy default đổi | Pin strategy hoặc migrate schema |
+| Hibernate picks different `Dialect` | Auto-detection or old class | Check JDBC metadata and target version |
+| `Dialect` class not found | Class moved modules/removed | Add right module or change `Dialect` |
+| `javax` annotations ignored | Hibernate 6 uses Jakarta namespace | Migrate imports/dependencies/XML |
+| Legacy Criteria fails to compile | API removed | Migrate to JPA Criteria/HQL/DTO |
+| Custom type fails to compile | Type SPI changed | Port per new type system |
+| `@Type(type=...)` fails | Annotation API changed | Use supported mapping/type registration |
+| Schema validation fails | Naming/type/default mapping changed | Compare metadata and migrations |
+| Different ID allocation | Different generator mapping/default | Check sequences, allocation size, optimizer |
+| Sequence collision after deploy | Sequence state behind current data | Migrate sequence value and test multi-instance |
+| Previously working query fails | Stricter HQL parser/type checking | Write explicit queries, test parameters |
+| Page query reads too many rows | Collection fetch join + pagination | Two-phase IDs or batch fetching |
+| Batch size set yet not batching | Incompatible generator/driver/transaction | JDBC instrumentation and ID strategy |
+| SQL logs lack bind values | Old logger category or wrong level | Use version-appropriate category |
+| L2 cache inactive | `RegionFactory`/provider incompatibility | Check provider SPI/version |
+| Timestamp shifted | JDBC timezone/column semantics | Round-trip `Instant`/offset on real DB |
+| Envers insert fails | `_AUD` schema mismatch | Migrate audit tables and revision entity |
+| Historical query fails after strategy change | Missing `REVEND`/backfill | Migrate Validity schema properly |
+| Modified flag column missing | Mapping enables flags, migration forgot | Add columns and test `AuditReader` |
+| `ddl-auto` runs unexpectedly | Different Spring Boot default/profile | Pin schema action explicitly |
+| Property in YAML changes nothing | Wrong namespace/unknown/overridden | Trace property precedence and test effect |
+| H2 passes, production fails | Different `Dialect`/DBMS behavior | Testcontainers with real DBMS |
+| App rollback fails to start | Schema change broke old binary | Expand-contract and compatibility plan |
+| Deprecation warning gone yet behavior wrong | Logger silenced or path unexecuted | Runtime tests and startup tracing |
+| Native SQL skips cache/audit semantics | Bypasses ORM lifecycle | Separate cache/audit invalidation path |
+| Boot upgrade changes column names | Default naming strategy changed | Pin strategy or migrate schema |
 
-## 48. Checklist đánh giá một cấu hình cũ
+## 48. Checklist for Auditing a Legacy Setting
 
-Với mỗi property/API, trả lời:
+For every property/API, answer:
 
-1. Cấu hình được khai báo ở file, environment hay Java code nào?
-2. Thành phần nào tiêu thụ nó: Spring, JPA, Hibernate, driver, pool hay DBMS?
-3. Version nguồn có hỗ trợ không?
-4. Version đích còn hỗ trợ không?
-5. Có deprecated/removal notice không?
-6. Default của version đích là gì?
-7. Có property alias/replacement chính thức không?
-8. Namespace/prefix có đổi không?
-9. Có source cấu hình khác override không?
-10. Cấu hình có ảnh hưởng schema không?
-11. Có ảnh hưởng dữ liệu hiện hữu không?
-12. Có ảnh hưởng transaction/consistency không?
-13. Có ảnh hưởng security/tenant isolation không?
-14. Có ảnh hưởng performance/SQL shape không?
-15. Có test chứng minh behavior không?
-16. Có DBMS-specific capability không?
-17. Có Envers/audit schema liên quan không?
-18. Có thể rollout và rollback an toàn không?
-19. Có owner và deadline loại bỏ legacy setting không?
-20. Có tài liệu ghi quyết định và version áp dụng không?
+1. Which file, environment variable, or Java code declares the setting?
+2. Which component consumes it: Spring, JPA, Hibernate, driver, pool, or DBMS?
+3. Did the source version support it?
+4. Does the target version still support it?
+5. Is there a deprecation/removal notice?
+6. What is the target version's default?
+7. Is there an official property alias/replacement?
+8. Did the namespace/prefix change?
+9. Does another configuration source override it?
+10. Does the setting affect the schema?
+11. Does it affect existing data?
+12. Does it affect transactions/consistency?
+13. Does it affect security/tenant isolation?
+14. Does it affect performance/SQL shape?
+15. Is there a test proving its behavior?
+16. Is there a DBMS-specific capability involved?
+17. Are Envers/audit schemas involved?
+18. Can it roll out and roll back safely?
+19. Is there an owner and deadline to retire the legacy setting?
+20. Is the decision and applicable version documented?
 
-## 49. Mẫu bảng quyết định migration
+## 49. Migration Decision Table Template
 
-| Property/API | Version cũ | Version đích | Phân loại | Hành vi cần giữ | Hành động | Test |
+| Property/API | Old version | Target version | Classification | Behavior to preserve | Action | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| `hibernate.dialect` | Dialect class cũ | Auto-detect/custom | Review | SQL phù hợp DB | Giữ hoặc bỏ có căn cứ | Bootstrap + SQL |
-| `hibernate.id.new_generator_mappings` | Legacy setting | Version-dependent | Review/removal | ID uniqueness | Thay generator mapping | Restart/concurrency |
-| `hibernate.hbm2ddl.auto` | Hibernate schema action | Boot/JPA config | Review | Không tự sửa prod schema | Pin `validate` | Migration test |
-| `javax.persistence.*` | javax namespace | jakarta namespace | Removed compatibility | Entity metadata | Port imports/deps | Bootstrap |
-| Legacy Criteria | Hibernate Criteria | JPA Criteria/HQL | Removed | Query result | Rewrite | Query fixture |
+| `hibernate.dialect` | Old `Dialect` class | Auto-detect/custom | Review | DB-appropriate SQL | Keep or drop with justification | Bootstrap + SQL |
+| `hibernate.id.new_generator_mappings` | Legacy setting | Version-dependent | Review/removal | ID uniqueness | Update generator mapping | Restart/concurrency |
+| `hibernate.hbm2ddl.auto` | Hibernate schema action | Boot/JPA config | Review | Never auto-alter prod schema | Pin `validate` | Migration test |
+| `javax.persistence.*` | `javax` namespace | `jakarta` namespace | Removed compatibility | Entity metadata | Port imports/deps | Bootstrap |
+| Legacy Criteria | Hibernate Criteria | JPA Criteria/HQL | Removed | Query results | Rewrite | Query fixture |
 | Custom `UserType` | Old SPI | New type system | API change | Type round-trip | Port | Live + audit |
 | `hibernate.jdbc.batch_size` | Configured value | Same/new runtime | Verify | Batch writes | Keep/tune | JDBC metrics |
-| Envers strategy | Default | Default/Validity | Explicit decision | Historical reads | Schema migration if changed | AuditReader |
+| Envers strategy | Default | Default/Validity | Explicit decision | Historical reads | Schema migration if changed | `AuditReader` |
 | Naming strategy | Old default | New default/custom | Default drift | Column names | Pin or migrate | Schema validate |
-| SQL logging | Old categories | New categories | Renamed/changed | Diagnostic visibility | Update logger | Capture bind logs |
+| SQL logging | Old categories | New categories | Renamed/changed | Diagnostic visibility | Update loggers | Capture bind logs |
 
-Các nhãn `Review`/`version-dependent` có chủ ý: không có một bảng chung có thể xác định trạng thái mọi property cho mọi version. Ghi rõ version nguồn/đích trong quyết định thực tế.
+The `Review`/`version-dependent` labels are intentional: no single universal table can establish the status of every property across every version. Record exact source/target versions in real decisions.
 
-## 50. Quy trình nâng cấp theo từng vòng
+## 50. Phased Upgrade Process
 
-**Vòng 1 — Inventory.** Thu thập dependencies, property files, XML descriptors, environment variables, Java bootstrap code, custom types và Dialects.
+**Phase 1 — Inventory.** Collect dependencies, property files, XML descriptors, environment variables, Java bootstrap code, custom types, and Dialects.
 
-**Vòng 2 — Classify.** Với từng property/API, phân loại supported, renamed, deprecated, removed, ignored hoặc default-changed. Ghi nguồn tài liệu và version áp dụng.
+**Phase 2 — Classify.** For each property/API, classify as supported, renamed, deprecated, removed, ignored, or default-changed. Record documentation sources and applicable versions.
 
-**Vòng 3 — Freeze behavior baseline.** Chạy test trên version cũ và lưu kết quả nghiệp vụ, schema, query count, ID generation, transaction và Envers history.
+**Phase 3 — Freeze Behavior Baseline.** Run tests on the old version and save business outputs, schemas, query counts, ID generation, transactions, and Envers history.
 
-**Vòng 4 — Port compile-time APIs.** Chuyển Jakarta namespace, Criteria, custom types, Dialect/SPI và event/listener code.
+**Phase 4 — Port Compile-Time APIs.** Migrate Jakarta namespaces, Criteria, custom types, `Dialect`/SPIs, and event/listener code.
 
-**Vòng 5 — Migrate schema.** Cập nhật live tables, sequences, constraints, audit tables, revision entity, indexes và data backfill.
+**Phase 5 — Migrate Schema.** Update live tables, sequences, constraints, audit tables, revision entities, indexes, and data backfills.
 
-**Vòng 6 — Pin critical configuration.** Khai báo tường minh những defaults có ảnh hưởng tới schema, correctness, security hoặc performance contract.
+**Phase 6 — Pin Critical Configuration.** Explicitly declare defaults affecting schemas, correctness, security, or performance contracts.
 
-**Vòng 7 — Run DBMS-specific tests.** Dùng migrations thật, `ddl-auto=validate`, Testcontainers/DBMS tương đương production.
+**Phase 7 — Run DBMS-Specific Tests.** Use real migrations, `ddl-auto=validate`, and Testcontainers/DBMS matching production.
 
-**Vòng 8 — Differential behavior tests.** So sánh output và transaction semantics giữa version cũ/mới; không yêu cầu SQL text giống tuyệt đối.
+**Phase 8 — Differential Behavior Tests.** Compare outputs and transaction semantics between old and new versions; do not demand verbatim SQL text matches.
 
-**Vòng 9 — Observe staging.** Theo dõi warnings, SQL, JDBC batches, latency, DB load, cache và audit revision behavior.
+**Phase 9 — Observe Staging.** Monitor warnings, SQL, JDBC batches, latency, DB load, caches, and audit revision behavior.
 
-**Vòng 10 — Rollout.** Dùng expand-contract nếu schema thay đổi; xác định điều kiện rollback binary/schema.
+**Phase 10 — Rollout.** Use expand-contract when schemas change; define binary/schema rollback conditions.
 
-**Vòng 11 — Remove obsolete configuration.** Sau khi replacement được xác nhận, bỏ legacy properties, dependencies và compatibility code.
+**Phase 11 — Remove Obsolete Configuration.** Once replacements are verified, remove legacy properties, dependencies, and compatibility code.
 
-**Vòng 12 — Record support matrix.** Ghi version Hibernate, Envers, Spring, driver và DBMS được hỗ trợ để lần nâng cấp sau có baseline rõ ràng.
+**Phase 12 — Record Support Matrix.** Document supported Hibernate, Envers, Spring, driver, and DBMS versions so future upgrades have a clear baseline.
 
-## 51. Bài tập tình huống
+## 51. Scenario Exercises
 
-### Bài 1 — Property còn trong file
+### Exercise 1 — Property Still in File
 
-`hibernate.jdbc.batch_size=50` vẫn còn trong YAML sau nâng cấp. Có thể kết luận batching đang chạy không?
+`hibernate.jdbc.batch_size=50` remains in YAML after upgrading. Can you conclude batching is active?
 
-**Đáp án:** Không. Phải xác nhận property được truyền tới Hibernate, ID strategy và driver cho phép batching, rồi đo JDBC `executeBatch`.
+**Answer:** No. Confirm the property is passed to Hibernate, the ID strategy and driver permit batching, and measure JDBC `executeBatch`.
 
-### Bài 2 — Dialect cũ
+### Exercise 2 — Legacy Dialect
 
-Ứng dụng khai báo `PostgreSQL10Dialect` nhưng class không còn trong artifact mới. Làm gì?
+The application declares `PostgreSQL10Dialect`, yet the class is missing in the new artifact. What should you do?
 
-**Đáp án:** Xác nhận Hibernate version và DB server; dùng Dialect được hỗ trợ/auto-detection hoặc module tương ứng, rồi test SQL capabilities thực tế.
+**Answer:** Verify Hibernate version and DB server; use a supported/auto-detected `Dialect` or matching module, then test real SQL capabilities.
 
-### Bài 3 — `javax` và `jakarta`
+### Exercise 3 — `javax` and `jakarta`
 
-Hibernate 6 chạy nhưng entity không được nhận diện. Source vẫn import `javax.persistence.Entity`. Vì sao?
+Hibernate 6 runs, yet entities are not recognized. Source still imports `javax.persistence.Entity`. Why?
 
-**Đáp án:** Hibernate 6 dùng Jakarta Persistence namespace; phải chuyển annotation và dependency tương thích sang `jakarta.persistence`.
+**Answer:** Hibernate 6 uses the Jakarta Persistence namespace; migrate annotations and compatible dependencies to `jakarta.persistence`.
 
-### Bài 4 — Legacy Criteria
+### Exercise 4 — Legacy Criteria
 
-`Session.createCriteria()` không compile sau nâng cấp. Có property nào bật lại không?
+`Session.createCriteria()` fails to compile after upgrading. Is there a property to re-enable it?
 
-**Đáp án:** Không. Legacy Criteria API đã bị loại; chuyển sang JPA Criteria, HQL hoặc query/projection phù hợp.
+**Answer:** No. The legacy Criteria API was removed; migrate to JPA Criteria, HQL, or suitable queries/projections.
 
-### Bài 5 — Type cũ
+### Exercise 5 — Legacy Type
 
-Custom `@Type(type="json")` không còn compile. Có nên thay bằng `String` không?
+Custom `@Type(type="json")` no longer compiles. Should you replace it with `String`?
 
-**Đáp án:** Không tự động. Xác định SQL type/JSON query needs và port sang mapping được hỗ trợ, sau đó test live + Envers round-trip.
+**Answer:** Not automatically. Determine SQL type/JSON query requirements, port to a supported mapping, and test live + Envers round-trips.
 
-### Bài 6 — Default schema action
+### Exercise 6 — Default Schema Action
 
-Sau Spring Boot upgrade, app test tự tạo schema ngoài ý muốn. Nguyên nhân có thể?
+After a Spring Boot upgrade, the test app unexpectedly generates schemas. Possible cause?
 
-**Đáp án:** Spring Boot schema action default/profile khác. Pin `spring.jpa.hibernate.ddl-auto` theo môi trường và để migration tool quản lý schema production.
+**Answer:** Spring Boot schema action defaults/profiles differ. Pin `spring.jpa.hibernate.ddl-auto` per environment and let a migration tool manage production schemas.
 
-### Bài 7 — Sequence collision
+### Exercise 7 — Sequence Collision
 
-Nâng generator, hai app instances cấp ID có nguy cơ trùng. Kiểm tra gì?
+Upgrading a generator creates duplicate-ID risk across two app instances. What do you inspect?
 
-**Đáp án:** Sequence increment, allocationSize, optimizer, current sequence value, generator schema và concurrent multi-instance test.
+**Answer:** Sequence increment, `allocationSize`, optimizer, current sequence value, generator schema, and concurrent multi-instance tests.
 
-### Bài 8 — Query parser
+### Exercise 8 — Query Parser
 
-HQL cũ so association object với Long ID và giờ lỗi. Cách viết rõ?
+Legacy HQL compared an association object with a `Long` ID and now fails. Clear rewrite?
 
-**Đáp án:** So sánh `o.customer.id = :customerId` hoặc bind entity đúng type.
+**Answer:** Compare `o.customer.id = :customerId` or bind an entity of the right type.
 
-### Bài 9 — Fetch join
+### Exercise 9 — Fetch Join
 
-Page query trả ít roots và đọc rất nhiều rows. `DISTINCT` có chắc sửa không?
+A paged query returns few roots while reading huge row counts. Will `DISTINCT` surely fix it?
 
-**Đáp án:** Không. Phân trang root IDs trước, sau đó fetch collection graph riêng hoặc dùng batch/DTO.
+**Answer:** No. Paginate root IDs first, then fetch the collection graph separately or use batching/DTOs.
 
-### Bài 10 — Bind logging
+### Exercise 10 — Bind Logging
 
-Hibernate SQL category vẫn log SQL nhưng không có bind values. Có thể do đâu?
+The Hibernate SQL category still logs SQL, yet bind values are missing. Why?
 
-**Đáp án:** Logger category thay đổi theo Hibernate version; cấu hình `org.hibernate.orm.jdbc.bind` ở TRACE cho version phù hợp và bảo vệ PII.
+**Answer:** Logger categories changed across Hibernate versions; configure `org.hibernate.orm.jdbc.bind` at `TRACE` for the matching version and protect PII.
 
-### Bài 11 — Cache provider
+### Exercise 11 — Cache Provider
 
-Sau nâng Hibernate, cache dependency còn nhưng không thấy L2 hits. Kiểm tra gì?
+After upgrading Hibernate, the cache dependency remains, yet zero L2 hits appear. What do you inspect?
 
-**Đáp án:** RegionFactory/provider SPI compatibility, effective cache settings, region config và runtime statistics.
+**Answer:** `RegionFactory`/provider SPI compatibility, effective cache settings, region config, and runtime statistics.
 
-### Bài 12 — Envers Validity
+### Exercise 12 — Envers Validity
 
-Bật `ValidityAuditStrategy` nhưng commit lỗi thiếu `REVEND`. Vì sao?
+`ValidityAuditStrategy` is enabled, yet commits fail due to missing `REVEND`. Why?
 
-**Đáp án:** Audit schema chưa migrate thêm revision-end metadata và backfill phù hợp.
+**Answer:** The audit schema was not migrated with revision-end metadata and appropriate backfill.
 
-### Bài 13 — Bỏ `@NotAudited`
+### Exercise 13 — Adding `@NotAudited`
 
-Thêm `@NotAudited` hôm nay có xóa field khỏi audit rows cũ không?
+Adding `@NotAudited` today removes the field from old audit rows?
 
-**Đáp án:** Không. Historical data cũ vẫn có thể tồn tại; cần retention/remediation migration riêng.
+**Answer:** No. Historical data still exists; a separate retention/remediation migration is needed.
 
-### Bài 14 — H2 test
+### Exercise 14 — H2 Tests
 
-Test pass H2 nhưng PostgreSQL fail do deferred FK. Có thể đổi Dialect trên H2 không?
+Tests pass on H2 yet fail on PostgreSQL due to deferred FKs. Can you just change the `Dialect` on H2?
 
-**Đáp án:** Không đủ. Chạy test trên PostgreSQL thật bằng Testcontainers vì server/driver semantics khác.
+**Answer:** Not enough. Run tests on real PostgreSQL via Testcontainers because server/driver semantics differ.
 
-### Bài 15 — Default timezone
+### Exercise 15 — Default Timezone
 
-Timestamp lệch sau nâng driver. Chỉ cần ép `hibernate.jdbc.time_zone=UTC`?
+Timestamps shifted after upgrading the driver. Just force `hibernate.jdbc.time_zone=UTC`?
 
-**Đáp án:** Chưa chắc. Kiểm tra Java type, column type, JDBC driver, DB session timezone và round-trip instant semantics.
+**Answer:** Not necessarily. Inspect Java type, column type, JDBC driver, DB session timezone, and round-trip instant semantics.
 
-### Bài 16 — Deprecated API
+### Exercise 16 — Deprecated API
 
-Một method bị deprecated nhưng test vẫn pass. Có thể bỏ qua mãi không?
+A method is deprecated, yet tests still pass. Can you ignore it forever?
 
-**Đáp án:** Không. Xác định replacement, version removal risk, tạo test rồi lập kế hoạch loại bỏ trước major upgrade tiếp theo.
+**Answer:** No. Identify its replacement, version removal risk, write tests, and plan removal before the next major upgrade.
 
-### Bài 17 — Property ignored
+### Exercise 17 — Ignored Property
 
-Không có warning nhưng thay property từ true sang false không đổi behavior. Kết luận gì?
+There are no warnings, yet toggling a property from `true` to `false` does not change behavior. Conclusion?
 
-**Đáp án:** Cần kiểm tra namespace, precedence, consumer và runtime code path; absence of warning không chứng minh property có hiệu lực.
+**Answer:** Inspect namespace, precedence, consumer, and runtime code path; absence of warnings does not prove a property is active.
 
-### Bài 18 — SQL text thay đổi
+### Exercise 18 — SQL Text Changed
 
-Hibernate mới sinh SQL khác alias và join order nhưng kết quả đúng, performance tốt hơn. Có cần rollback?
+New Hibernate generates different SQL aliases and join orders, yet results are right and performance is better. Must you roll back?
 
-**Đáp án:** Không chỉ vì SQL text khác. Đánh giá result semantics, query plan, latency và DB resource usage.
+**Answer:** Not solely because SQL text differs. Evaluate result semantics, query plans, latency, and DB resource usage.
 
-### Bài 19 — Rollback binary
+### Exercise 19 — Binary Rollback
 
-App mới đã migrate audit schema rồi rollback binary cũ. Có chắc chạy được?
+The new app migrated the audit schema and then rolled back to the old binary. Guaranteed to work?
 
-**Đáp án:** Không. Schema mới có thể phá compatibility với binary cũ; cần expand-contract và rollback plan đã test.
+**Answer:** No. The new schema may break compatibility with the old binary; expand-contract and a tested rollback plan are required.
 
-### Bài 20 — Configuration freeze
+### Exercise 20 — Configuration Freeze
 
-Có nên copy toàn bộ defaults Hibernate cũ thành properties tường minh để giữ nguyên behavior?
+Should you copy all legacy Hibernate defaults into explicit properties to freeze behavior?
 
-**Đáp án:** Không mặc định. Chỉ pin defaults ảnh hưởng contract quan trọng sau khi xác minh; tránh tạo configuration debt và khóa mất cải tiến an toàn.
+**Answer:** Not by default. Pin only defaults affecting critical contracts after verification; avoid creating configuration debt and blocking safe improvements.
 
-## 52. Tài liệu tham khảo chính thức
+## 52. Official References
 
-- [Hibernate ORM Migration Guides](https://hibernate.org/orm/releases/): migration notes theo từng release, API removals, deprecations và behavioral changes.
-- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/): configuration, identifiers, types, fetching, transactions, caching và SQL behavior theo version.
-- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/current/javadocs/): API signatures, deprecation và replacement documentation.
-- [Hibernate ORM Logging](https://docs.hibernate.org/orm/current/logging/logging.html): logging categories và SQL/JDBC diagnostics.
-- [Hibernate Envers](https://hibernate.org/orm/envers/): audit module, revision model và compatibility.
-- [Jakarta Persistence Specifications](https://jakarta.ee/specifications/persistence/): namespace, entity mappings, query, transaction và schema-generation contracts.
-- [Spring Boot Reference Documentation](https://docs.spring.io/spring-boot/reference/): property binding, JPA auto-configuration, datasource và schema initialization.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/): repository, query methods, paging và persistence integration.
-- [Flyway Documentation](https://documentation.red-gate.com/flyway): versioned migrations, validation, repair và execution behavior.
-- [Liquibase Documentation](https://docs.liquibase.com/): changelogs, changesets, rollback và database support.
-- [Testcontainers Documentation](https://java.testcontainers.org/): integration tests với DBMS thật.
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/current/): SQL types, constraints, indexes, transactions và server-specific capabilities.
-- [MySQL Reference Manual](https://dev.mysql.com/doc/refman/): SQL dialect, types, indexes, transactions và server version behavior.
-- [Oracle Database Documentation](https://docs.oracle.com/en/database/): data types, sequences, constraints, transactions và SQL capabilities.
-- [Microsoft SQL Server Documentation](https://learn.microsoft.com/sql/): data types, identity, indexes, constraints và transaction semantics.
+- [Hibernate ORM Migration Guides](https://hibernate.org/orm/releases/): release-by-release migration notes, API removals, deprecations, and behavioral changes.
+- [Hibernate ORM User Guide](https://docs.hibernate.org/orm/): configuration, identifiers, types, fetching, transactions, caching, and SQL behavior by version.
+- [Hibernate ORM Javadocs](https://docs.hibernate.org/orm/current/javadocs/): API signatures, deprecations, and replacement documentation.
+- [Hibernate ORM Logging](https://docs.hibernate.org/orm/current/logging/logging.html): logging categories and SQL/JDBC diagnostics.
+- [Hibernate Envers](https://hibernate.org/orm/envers/): audit module, revision model, and compatibility.
+- [Jakarta Persistence Specifications](https://jakarta.ee/specifications/persistence/): namespaces, entity mappings, queries, transactions, and schema-generation contracts.
+- [Spring Boot Reference Documentation](https://docs.spring.io/spring-boot/reference/): property binding, JPA auto-configuration, datasources, and schema initialization.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/): repositories, query methods, paging, and persistence integration.
+- [Flyway Documentation](https://documentation.red-gate.com/flyway): versioned migrations, validation, repair, and execution behavior.
+- [Liquibase Documentation](https://docs.liquibase.com/): changelogs, changesets, rollback, and database support.
+- [Testcontainers Documentation](https://java.testcontainers.org/): integration tests with real DBMSs.
+- [PostgreSQL Documentation](https://www.postgresql.org/docs/current/): SQL types, constraints, indexes, transactions, and server-specific capabilities.
+- [MySQL Reference Manual](https://dev.mysql.com/doc/refman/): SQL dialect, types, indexes, transactions, and server version behavior.
+- [Oracle Database Documentation](https://docs.oracle.com/en/database/): data types, sequences, constraints, transactions, and SQL capabilities.
+- [Microsoft SQL Server Documentation](https://learn.microsoft.com/sql/): data types, identity, indexes, constraints, and transaction semantics.
 
-**Ghi chú phiên bản:** Không có danh sách property “cũ” áp dụng đồng nhất cho mọi ứng dụng. Trạng thái chính xác của một setting/API phụ thuộc version nguồn, version đích, Spring Boot BOM, driver, Dialect và DBMS server. Các ví dụ trong bài là điểm cần điều tra; khi ra quyết định, đối chiếu migration guide/Javadocs đúng hai version và xác nhận bằng behavior tests.
+**Version note:** There is no single "legacy" property list applicable uniformly to every application. The exact status of a setting/API depends on the source version, target version, Spring Boot BOM, driver, `Dialect`, and DBMS server. Examples in this lesson are points to investigate; when making decisions, consult the migration guide/Javadocs for your exact two versions and confirm via behavioral tests.
 
-## Kết luận
+## Conclusion
 
-Đánh giá cấu hình cũ là quá trình xác định **hành vi thực tế** của ứng dụng sau nâng cấp. Một property có thể đổi tên, deprecated, removed, bị bỏ qua hoặc vẫn hợp lệ nhưng không còn tạo ra hiệu quả như trước. Một default mới có thể làm thay đổi schema, identifier generation, query, fetch plan, timezone, cache hoặc audit behavior dù không có dòng cấu hình nào được sửa.
+Auditing legacy configuration is the process of determining the **actual behavior** of an application after upgrading. A property may be renamed, deprecated, removed, ignored, or remain valid yet no longer produce the same effect. A new default can alter schemas, identifier generation, queries, fetch plans, timezones, caching, or audit behavior even when zero config lines were edited.
 
-Hãy kiểm kê cấu hình từ mọi nguồn, pin rõ version của Hibernate/Envers/Spring/driver/DBMS, đối chiếu migration guide của version nguồn và đích, rồi phân loại từng setting theo consumer và semantics. Với những thay đổi ảnh hưởng dữ liệu, schema, transaction, security hoặc performance, hãy có migrations và integration tests trên DBMS thật; với API deprecated/removed, chuyển sang extension point được hỗ trợ thay vì giữ compatibility bằng suy đoán.
+Inventory configuration from every source, pin exact versions of Hibernate/Envers/Spring/driver/DBMS, cross-check migration guides of source and target versions, and classify each setting by consumer and semantics. For changes affecting data, schemas, transactions, security, or performance, back them with migrations and integration tests on a real DBMS; for deprecated/removed APIs, move to supported extension points rather than relying on guesswork compatibility.
 
-Một lần nâng cấp đáng tin cậy không phải là lần nâng cấp có ít compile errors nhất. Đó là lần mà các cấu hình quan trọng đã được giải thích, hành vi cần giữ đã được kiểm chứng, default mới được chấp nhận có chủ đích, và đường triển khai/rollback không làm mất dữ liệu hay lịch sử.
+A reliable upgrade is not the one with the fewest compile errors. It is the one where critical configurations are accounted for, behaviors to preserve are verified, new defaults are accepted deliberately, and rollout/rollback paths protect both data and history.

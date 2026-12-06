@@ -1,12 +1,12 @@
-# Hành động trên transition và điều kiện rời state
+# Transition Actions and State Exit Conditions
 
-Trong module **SPRING_WEB_FLOW**, ta dùng state, event, transition và subflow để mô hình hóa một hành trình web nhiều bước. Khi một state nhận được event, Spring Web Flow cần quyết định có rời state hiện tại hay không, sẽ đi tới state nào và cần thực hiện công việc gì trong quá trình chuyển. Bài này tập trung vào ba điểm thường bị trộn lẫn: hành động gắn với transition, hành động vòng đời của state và điều kiện quyết định nhánh đi tiếp.
+In the **SPRING_WEB_FLOW** module, we use states, events, transitions, and subflows to model a multi-step web journey. When a state receives an event, Spring Web Flow must decide whether to leave the current state, which state to move to next, and what work to perform during the transition. This lesson focuses on three areas that are often conflated: actions attached to transitions, state lifecycle actions, and conditions governing the next branch.
 
-## 1. Event, transition và việc rời state
+## 1. Events, Transitions, and Exiting a State
 
-Một state mô tả bước hiện tại của flow, chẳng hạn `view-state` hiển thị biểu mẫu, `action-state` chạy một thao tác, `decision-state` chọn nhánh hoặc `subflow-state` gọi một flow con. Khi người dùng gửi biểu mẫu, nhấn nút hoặc flow con kết thúc, flow nhận được một **event**. Transition xác định event nào được chấp nhận và state đích nào sẽ được kích hoạt.
+A state describes the current step of a flow—such as a `view-state` displaying a form, an `action-state` executing an operation, a `decision-state` branching, or a `subflow-state` invoking a child flow. When a user submits a form, clicks a button, or a child flow completes, the flow receives an **event**. Transitions define which events are accepted and which target state becomes active.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editBooking" view="booking/edit">
@@ -15,28 +15,28 @@ Ví dụ:
 </view-state>
 ```
 
-`on="submit"` khớp với event có mã `submit`; `to` là ID của state đích. Trong biểu mẫu Spring Web Flow, nút gửi có thể phát event tương ứng bằng tên như `name="_eventId_submit"`. Mã event phải thống nhất giữa giao diện và định nghĩa flow. Nếu không có transition phù hợp, flow không thể tự đoán state đích; cần định nghĩa đầy đủ các event mà giao diện có thể gửi và xử lý những trường hợp không hợp lệ.
+`on="submit"` matches an event with code `submit`; `to` is the target state's ID. In a Spring Web Flow form, a submit button can emit the corresponding event using a name like `name="_eventId_submit"`. Event codes must stay consistent between the UI and the flow definition. Without a matching transition, the flow cannot guess a target state; define all events the UI can submit and handle invalid cases cleanly.
 
-Một transition chỉ được thực hiện khi event khớp tiêu chí của nó và các bước binding/validation liên quan hoàn tất. Vì vậy, cần phân biệt:
+A transition is taken only when an event matches its criteria and associated binding/validation steps complete. Therefore, distinguish:
 
-- **Event matching** trả lời: người dùng hoặc flow con vừa phát event nào?
-- **Binding** đưa dữ liệu gửi lên vào model của flow.
-- **Validation** kiểm tra dữ liệu có hợp lệ để tiếp tục hay không.
-- **Transition action** thực hiện công việc gắn với nhánh chuyển đã được chọn.
-- **State exit/entry action** thực hiện công việc gắn với vòng đời của state nguồn hoặc state đích.
+- **Event matching** answers: which event did the user or subflow just signal?
+- **Binding** moves submitted data into the flow's model.
+- **Validation** verifies whether the data is valid to continue.
+- **Transition action** performs work tied to the chosen transition branch.
+- **State exit/entry action** performs work tied to the lifecycle of the source or target state.
 
-## 2. Hành động ở các điểm trong vòng đời
+## 2. Actions at Lifecycle Points
 
-Spring Web Flow cho phép khai báo action tại nhiều thời điểm. Chọn đúng điểm giúp tránh chạy một thao tác quá nhiều lần hoặc chạy nó trên nhánh không liên quan.
+Spring Web Flow lets you declare actions at multiple points. Choosing the right point prevents running an operation too many times or on an unrelated branch.
 
-| Vị trí | Thời điểm chạy | Công việc phù hợp |
+| Location | When it runs | Suitable work |
 |---|---|---|
-| `<on-entry>` | Khi state được vào | Khởi tạo dữ liệu cho bước, lấy dữ liệu cần hiển thị, chiếm một khóa chỉnh sửa ngắn hạn |
-| `<on-render>` | Mỗi lần view-state được render | Chuẩn bị dữ liệu trình bày cần làm mới theo lần render |
-| `<on-exit>` | Khi flow thực sự rời state | Giải phóng tài nguyên gắn với state, đóng phiên chỉnh sửa, ghi nhận thời điểm kết thúc bước |
-| Action nằm trong `<transition>` | Khi transition cụ thể được thực hiện | Ghi nhận thao tác gửi, lưu dấu vết của nhánh đã chọn, chuẩn bị dữ liệu cho bước kế tiếp |
+| `<on-entry>` | When the state is entered | Initialize step data, fetch display data, acquire a short-lived edit lock |
+| `<on-render>` | Each time the `view-state` renders | Prepare presentation data that must refresh on render |
+| `<on-exit>` | When the flow actually leaves the state | Release state-bound resources, close editing sessions, record step completion time |
+| Action inside `<transition>` | When that specific transition runs | Record submission, log branch trail, prepare data for the next step |
 
-Ví dụ về state action:
+Example of state actions:
 
 ```xml
 <view-state id="editBooking" view="booking/edit">
@@ -50,13 +50,13 @@ Ví dụ về state action:
 </view-state>
 ```
 
-`on-entry` chạy khi người dùng bước vào màn hình chỉnh sửa. `on-exit` chạy khi họ rời state này qua một transition được chấp nhận. Vì `on-exit` gắn với state, nó áp dụng cho mọi đường rời khỏi `editBooking`, ví dụ gửi để xem lại hoặc hủy. Đây là vị trí thích hợp cho việc dọn dẹp chung của state.
+`on-entry` runs when the user enters the edit screen. `on-exit` runs when they leave this state through an accepted transition. Because `on-exit` belongs to the state, it applies to every exit path from `editBooking`, such as submitting for review or canceling. It is the appropriate place for shared state cleanup.
 
-`on-render` có thể chạy nhiều lần khi cùng một view được hiển thị lại, chẳng hạn sau một lần validation thất bại. Không đặt thao tác thanh toán, tạo đơn, gửi thông báo hoặc ghi nhận nghiệp vụ không thể lặp an toàn ở đây. Với các side effect chỉ được phép xảy ra một lần khi người dùng chọn một nhánh, hãy đặt chúng trên transition tương ứng hoặc trong service nghiệp vụ được gọi từ transition.
+`on-render` can run multiple times when the same view re-renders, such as after a validation failure. Never place payments, order creation, notifications, or non-idempotent business writes here. For side effects that must happen only once when the user chooses a specific branch, put them on that transition or in a business service invoked from the transition.
 
-## 3. Gắn action vào transition
+## 3. Attaching Actions to Transitions
 
-Action đặt bên trong `<transition>` chỉ thuộc về transition đó. Khi event `submit` chọn nhánh gửi biểu mẫu, action ghi nhận việc gửi được thực thi; khi event `cancel` chọn nhánh hủy, action ghi nhận hủy được thực thi. Hai action không bị gọi thay nhau chỉ vì chúng cùng nằm trong một state.
+An action inside `<transition>` belongs strictly to that transition. When event `submit` takes the submission branch, the submission-recording action runs; when `cancel` takes the cancellation branch, the cancellation-recording action runs. One action does not get triggered for the other merely because both sit in the same state.
 
 ```xml
 <view-state id="editBooking" view="booking/edit">
@@ -70,11 +70,11 @@ Action đặt bên trong `<transition>` chỉ thuộc về transition đó. Khi 
 </view-state>
 ```
 
-Trong ví dụ, `bind="true"` yêu cầu binding dữ liệu của biểu mẫu cho transition gửi; `validate="true"` yêu cầu kiểm tra dữ liệu trước khi tiếp tục. Khi dữ liệu không hợp lệ, flow giữ người dùng ở view hiện tại để hiển thị lỗi. Transition chưa hoàn tất nên không nên coi action của nhánh gửi là nơi thay thế cho validation của biểu mẫu.
+In this example, `bind="true"` requires binding form data for the submit transition; `validate="true"` requires validating data before continuing. When data is invalid, the flow keeps the user on the current view to display errors. The transition has not completed, so do not treat a submit-branch action as a replacement for form validation.
 
-Action trong transition thường gọi một Spring bean thông qua biểu thức. Bean có thể phối hợp với service để thực hiện nghiệp vụ, nhưng phần kiểm tra quy tắc miền, cập nhật dữ liệu và quản lý transaction nên thuộc service. Flow định nghĩa thời điểm gọi và nhánh điều hướng; service chịu trách nhiệm bảo đảm thao tác nghiệp vụ đúng và nhất quán.
+A transition action typically calls a Spring bean via expression. The bean can coordinate with services to carry out business logic, while domain rule checks, data updates, and transaction management belong in the service. The flow defines when calls occur and where navigation goes; the service ensures business operations remain accurate and consistent.
 
-Một action có thể trả kết quả cần dùng ở state tiếp theo. Hãy gán kết quả vào scope có vòng đời phù hợp:
+An action can return a result needed in the next state. Assign the result to a scope with an appropriate lifetime:
 
 ```xml
 <transition on="submit" to="reviewBooking" bind="true" validate="true">
@@ -83,15 +83,15 @@ Một action có thể trả kết quả cần dùng ở state tiếp theo. Hãy
 </transition>
 ```
 
-Ở đây `quote` cần tồn tại sau khi rời view-state nên được lưu trong `flowScope`. Nếu dữ liệu chỉ phục vụ một view, cân nhắc `viewScope`; dữ liệu trong scope này gắn với view-state hiện tại và không nên được dùng như dữ liệu lâu dài sau khi rời state.
+Here, `quote` must survive after leaving the `view-state`, so it is stored in `flowScope`. If data serves only a single view, consider `viewScope`; data in that scope is tied to the current `view-state` and should not be treated as durable after leaving the state.
 
-## 4. Điều kiện rời state: event, validation và quyết định nghiệp vụ
+## 4. State Exit Conditions: Events, Validation, and Business Decisions
 
-Không phải mọi điều kiện đều nên được biểu diễn bằng cùng một cơ chế. Hãy chọn theo câu hỏi mà flow cần trả lời.
+Not every condition should be expressed with the same mechanism. Choose based on the question the flow needs to answer.
 
-### 4.1. Chọn transition theo event
+### 4.1. Choosing a Transition by Event
 
-Nếu người dùng có các hành động rõ ràng như `submit`, `cancel` hoặc `back`, định nghĩa các transition tương ứng bằng thuộc tính `on`. Đây là lựa chọn tự nhiên cho điều hướng do người dùng khởi phát:
+If the user has explicit actions like `submit`, `cancel`, or `back`, declare matching transitions with `on`. This is the natural choice for user-driven navigation:
 
 ```xml
 <view-state id="confirmBooking" view="booking/confirm">
@@ -101,9 +101,9 @@ Nếu người dùng có các hành động rõ ràng như `submit`, `cancel` ho
 </view-state>
 ```
 
-### 4.2. Dùng binding và validation để chặn dữ liệu không hợp lệ
+### 4.2. Using Binding and Validation to Block Invalid Data
 
-Với form, `bind` và `validate` trên transition cho phép kiểm soát việc đưa dữ liệu vào model và xác thực trước khi flow tiếp tục. Ví dụ, transition `submit` có thể yêu cầu cả hai bước:
+For forms, `bind` and `validate` on transitions control populating the model and validating before the flow advances. For example, `submit` can require both:
 
 ```xml
 <transition on="submit" to="reviewBooking" bind="true" validate="true">
@@ -111,11 +111,11 @@ Với form, `bind` và `validate` trên transition cho phép kiểm soát việc
 </transition>
 ```
 
-Khi validation có lỗi, hiển thị thông báo qua cơ chế message của Spring Web Flow và giữ nguyên state để người dùng sửa. Không dùng `on-exit` làm chốt kiểm tra hợp lệ: `on-exit` mô tả công việc khi state rời đi, không phải nơi thể hiện điều kiện cho phép rời state.
+When validation finds errors, display messages through Spring Web Flow's messaging mechanism and stay in the state for the user to fix. Never use `on-exit` as a validity gate: `on-exit` describes cleanup when a state exits, not the condition granting permission to exit.
 
-### 4.3. Dùng decision-state cho điều kiện boolean
+### 4.3. Using `decision-state` for Boolean Conditions
 
-Khi cần rẽ nhánh theo dữ liệu hoặc quy tắc nghiệp vụ, dùng `decision-state` và phần tử `<if>`. Điều kiện được đánh giá khi flow đi vào decision-state:
+When branching depends on data or business rules, use `decision-state` and `<if>`. The condition is evaluated when the flow enters the `decision-state`:
 
 ```xml
 <decision-state id="routeBooking">
@@ -125,11 +125,11 @@ Khi cần rẽ nhánh theo dữ liệu hoặc quy tắc nghiệp vụ, dùng `de
 </decision-state>
 ```
 
-Ví dụ này đưa booking có tổng tiền từ ngưỡng đã đặt trở lên tới `manualReview`; trường hợp còn lại tới `confirmBooking`. Điều kiện phải dựa trên dữ liệu đã được binding và kiểm tra hợp lệ. Nếu quy tắc phức tạp, có thể gọi một service để tính kết quả trước rồi dùng kết quả đó trong decision-state, thay vì nhồi toàn bộ quy tắc vào biểu thức EL.
+This example routes bookings whose total meets or exceeds the threshold to `manualReview`; others go to `confirmBooking`. Conditions should rely on already-bound, validated data. When rules are complex, invoke a service first to compute a result and test that result in the `decision-state`, rather than cramming full rules into EL expressions.
 
-### 4.4. Dùng action-state khi cần action trả về event
+### 4.4. Using `action-state` When an Action Returns an Event
 
-Nếu quyết định cần gọi một thao tác, chẳng hạn kiểm tra tồn kho, rồi phân nhánh theo kết quả của thao tác, dùng `action-state`. Action trả về event có ID tương ứng với các transition:
+If deciding the branch requires running an operation—such as checking inventory—and routing based on its outcome, use `action-state`. The action returns an event whose ID matches the transitions:
 
 ```xml
 <action-state id="checkAvailability">
@@ -139,7 +139,7 @@ Nếu quyết định cần gọi một thao tác, chẳng hạn kiểm tra tồ
 </action-state>
 ```
 
-Ví dụ Java rút gọn cho action:
+Simplified Java example for the action:
 
 ```java
 import org.springframework.webflow.execution.Event;
@@ -160,11 +160,11 @@ public class AvailabilityAction {
 }
 ```
 
-Tên event do action trả về phải khớp với giá trị `on` trong các transition của `action-state`. Nếu action có thể trả về thêm kết quả như `serviceUnavailable`, hãy định nghĩa cách xử lý kết quả đó hoặc xử lý exception ở tầng phù hợp; không để một kết quả không có transition khiến flow rơi vào lỗi khó hiểu.
+The event name returned by the action must match the `on` attributes of the `action-state`'s transitions. If the action can also return results like `serviceUnavailable`, define how to handle that outcome or handle exceptions at the appropriate layer; never leave an unhandled outcome to crash the flow with an obscure error.
 
-## 5. Ghép các cơ chế trong một hành trình
+## 5. Combining Mechanisms in One Journey
 
-Đoạn flow dưới đây kết hợp state action, transition action và decision-state. Giả sử `flowScope.booking` đã được khởi tạo ở bước trước và các bean được đăng ký trong Spring context.
+The flow snippet below combines state actions, transition actions, and a `decision-state`. Assume `flowScope.booking` was initialized in an earlier step and the beans are registered in the Spring context.
 
 ```xml
 <view-state id="editBooking" view="booking/edit">
@@ -196,70 +196,70 @@ Tên event do action trả về phải khớp với giá trị `on` trong các t
 <end-state id="cancelled" />
 ```
 
-Khi người dùng gửi form, Web Flow binding và validation theo cấu hình của transition. Nếu hợp lệ, nhánh `submit` được chọn; action ghi nhận việc gửi và action `on-exit` của state nguồn được thực thi trong quá trình chuyển. Sau khi rời `editBooking`, flow vào `routeBooking`, đánh giá tổng tiền và chọn state đích. Với nhánh `cancel`, action ghi nhận hủy chạy và `on-exit` vẫn giải phóng khóa vì đây cũng là một lần rời `editBooking`.
+When the user submits the form, Web Flow binds and validates per the transition configuration. If valid, the `submit` branch is chosen; the submission action runs and the source state's `on-exit` action executes during the transition. After leaving `editBooking`, the flow enters `routeBooking`, evaluates the total amount, and selects the target state. On the `cancel` branch, the cancellation action runs and `on-exit` still releases the lock because it is also an exit from `editBooking`.
 
-Điểm quan trọng là `releaseEditLock` là công việc chung của state nguồn, còn `recordSubmission` và `recordCancellation` là công việc riêng của từng nhánh. Nếu chỉ một nhánh cần thực hiện một side effect, đặt action trong transition của nhánh đó. Nếu mọi đường rời state đều cần dọn dẹp cùng một tài nguyên, đặt công việc ở `on-exit`.
+Crucially, `releaseEditLock` is shared work of the source state, whereas `recordSubmission` and `recordCancellation` are branch-specific work. If only one branch needs a side effect, place the action on that branch's transition. If every exit path from a state must clean up the same resource, place that work in `on-exit`.
 
-## 6. Chọn scope cho dữ liệu được dùng bởi action
+## 6. Choosing Scopes for Data Used by Actions
 
-Action có thể đọc hoặc ghi dữ liệu trong các scope mà Spring Web Flow cung cấp. Chọn scope theo thời gian dữ liệu cần tồn tại:
+Actions can read or write data in the scopes provided by Spring Web Flow. Choose a scope based on how long the data must live:
 
-| Scope | Vòng đời điển hình | Ví dụ |
+| Scope | Typical lifetime | Example |
 |---|---|---|
-| `requestScope` | Trong một request | Giá trị tạm chỉ dùng khi xử lý một lần gửi |
-| `viewScope` | Trong vòng đời của view-state hiện tại | Bộ lọc hoặc trạng thái giao diện của một màn hình |
-| `flowScope` | Trong suốt một flow execution | Booking đang được chỉnh sửa, dữ liệu cần qua nhiều state |
-| `conversationScope` | Trong conversation chứa flow, có thể dùng chung qua flow con | Dữ liệu cần tồn tại xuyên suốt một hành trình gồm nhiều flow |
-| `flashScope` | Dữ liệu tạm chuyển tiếp tới lần hiển thị kế tiếp | Thông báo sau khi hoàn tất một thao tác |
+| `requestScope` | Within a single request | Temporary value used only while processing one submit |
+| `viewScope` | Lifetime of the current `view-state` | Filters or UI state of one screen |
+| `flowScope` | Throughout one flow execution | Booking being edited, data needed across multiple states |
+| `conversationScope` | Within the conversation containing the flow, shareable across subflows | Data that must span a multi-flow journey |
+| `flashScope` | Temporary data carried forward to the next render | Status message after completing an operation |
 
-Ví dụ, booking cần được dùng ở cả màn hình chỉnh sửa, quyết định và xác nhận nên phù hợp với `flowScope`. Trạng thái chỉ phục vụ một màn hình nên đặt ở `viewScope`. Tránh đưa toàn bộ đối tượng lớn hoặc dữ liệu nhạy cảm vào session/conversation chỉ vì muốn giữ chúng lâu hơn; lưu khóa định danh và tải lại dữ liệu từ service khi phù hợp. Khi rời state, `viewScope` kết thúc theo vòng đời của view đó; vì vậy, action `on-exit` cần đọc dữ liệu từ scope vẫn còn hiệu lực tại thời điểm cleanup.
+For example, the booking is needed on the edit, decision, and confirmation screens, so `flowScope` fits. Screen-only UI state belongs in `viewScope`. Avoid storing large object graphs or sensitive data in session/conversation scope merely to keep them longer; store identifiers and reload data from services when appropriate. Upon leaving a state, `viewScope` ends with that view's lifecycle; therefore, an `on-exit` action should read data from scopes that remain valid during cleanup.
 
-## 7. Xử lý lỗi và side effect an toàn
+## 7. Error Handling and Safe Side Effects
 
-Các action trong flow có thể gọi database hoặc dịch vụ bên ngoài. Cần thiết kế chúng để lỗi không làm hành trình rơi vào trạng thái không thể phục hồi:
+Flow actions can call databases or external services. Design them so failures do not leave the journey in an unrecoverable state:
 
-1. **Xác thực trước side effect.** Kiểm tra dữ liệu form và quy tắc nghiệp vụ trước khi tạo giao dịch, giữ chỗ hoặc thu tiền.
-2. **Đặt transaction ở service nghiệp vụ.** Một action của flow nên gọi một thao tác service có ranh giới transaction rõ ràng, thay vì tự chia nhỏ cập nhật dữ liệu qua nhiều action XML.
-3. **Thiết kế thao tác có thể lặp an toàn.** Người dùng có thể gửi lại request, tải lại trang hoặc khôi phục flow. Các thao tác như tạo đơn, giữ chỗ và gửi thông báo cần khóa idempotency hoặc cơ chế chống xử lý trùng phù hợp.
-4. **Dọn dẹp có tính phòng thủ.** Action `on-exit` nên giải phóng đúng tài nguyên đã được cấp, chịu được trường hợp tài nguyên đã hết hạn hoặc đã được giải phóng, và không phụ thuộc vào một transition duy nhất.
-5. **Xử lý exception có chủ đích.** Ghi log đủ ngữ cảnh, ánh xạ lỗi nghiệp vụ sang state hoặc thông báo phù hợp, và giữ dữ liệu người dùng cần để thử lại. Không hiển thị stack trace hay thông tin nội bộ cho người dùng.
+1. **Validate before side effects.** Check form data and business rules before creating transactions, reserving inventory, or charging payments.
+2. **Keep transactions in business services.** A flow action should call a service operation with clear transaction boundaries instead of splitting data updates across multiple XML actions.
+3. **Design operations to be safe on replay.** Users can resend requests, refresh pages, or restore flows. Operations such as creating orders, reserving slots, and sending notifications require idempotency keys or duplicate-handling safeguards.
+4. **Clean up defensively.** `on-exit` actions should release only the acquired resource, tolerate already-expired or already-released resources, and not depend on a single transition path.
+5. **Handle exceptions intentionally.** Log sufficient context, map business errors to appropriate states or messages, and preserve user data needed to retry. Never expose stack traces or internal details to users.
 
-Đặc biệt, không coi việc một transition được khai báo là bảo đảm action của nó luôn hoàn tất. Một action có thể phát sinh exception hoặc service có thể thất bại. Với thao tác không thể đảo ngược, hãy bảo đảm tính nhất quán ở tầng nghiệp vụ và có phương án xử lý khi flow cần tiếp tục sau lỗi.
+In particular, never assume declaring a transition guarantees its action always succeeds. An action can throw an exception or a service can fail. For irreversible operations, guarantee consistency in the business layer and plan how the flow recovers after an error.
 
-## 8. Kiểm thử transition và state exit
+## 8. Testing Transitions and State Exits
 
-Kiểm thử nên xác nhận cả state đích lẫn những action đã chạy. Chỉ kiểm tra trang cuối cùng có thể bỏ sót lỗi cleanup hoặc side effect bị gọi nhầm nhánh.
+Tests should verify both the target state and which actions actually ran. Checking only the final page can miss cleanup bugs or side effects triggered on the wrong branch.
 
-- **Gửi hợp lệ:** phát event `submit`, xác nhận dữ liệu đã binding, validation thành công, action gửi được gọi và flow đi tới nhánh tiếp theo.
-- **Validation thất bại:** gửi dữ liệu sai, xác nhận flow vẫn ở view-state hiện tại, message lỗi xuất hiện và action của transition thành công chưa chạy.
-- **Hủy:** phát event `cancel`, xác nhận action ghi nhận hủy chạy, state nguồn được rời và tài nguyên được giải phóng.
-- **Hai nhánh decision:** kiểm tra dữ liệu ở dưới và trên ngưỡng để bảo đảm cả `then` lẫn `else` dẫn tới đúng state.
-- **Kết quả action-state:** giả lập action trả về từng event đã khai báo và xác nhận transition tương ứng được chọn; thử cả lỗi dịch vụ.
-- **Thứ tự vòng đời:** dùng mock hoặc bộ ghi sự kiện để xác nhận action entry, exit và transition được gọi ở đúng thời điểm; bảo đảm `on-exit` không chạy khi validation giữ người dùng ở state hiện tại.
-- **Gửi lặp:** phát lại event hoặc mô phỏng request lặp để xác nhận side effect không tạo bản ghi, đơn hàng hoặc thông báo trùng.
+- **Valid submit:** fire `submit`, verify data bound, validation passed, submission action ran, and flow reached the next branch.
+- **Validation failure:** submit invalid data, verify flow remains on the current `view-state`, error messages appear, and the success transition action did not run.
+- **Cancel:** fire `cancel`, verify cancellation action ran, source state exited, and resources were released.
+- **Both decision branches:** test values below and above the threshold to ensure both `then` and `else` route to the right state.
+- **`action-state` outcomes:** stub the action to return every declared event and verify the matching transition runs; test service failures too.
+- **Lifecycle ordering:** use mocks or event recorders to verify entry, exit, and transition actions execute in the right order; confirm `on-exit` does not run when validation keeps the user in the current state.
+- **Duplicate submits:** replay an event or simulate duplicate requests to verify side effects do not create duplicate records, orders, or notifications.
 
-Có thể dùng bộ hỗ trợ kiểm thử của Spring Web Flow để khởi chạy flow, gửi event qua `MockExternalContext`, thay thế bean nghiệp vụ bằng mock và kiểm tra state hiện tại cùng dữ liệu trong scope. Với phần tích hợp Spring MVC, bổ sung kiểm thử request thực tế để xác nhận form phát đúng event ID và flow execution được tiếp tục đúng cách.
+You can use Spring Web Flow's testing support to launch flows, send events via `MockExternalContext`, replace business beans with mocks, and inspect current state and scoped data. For Spring MVC integration, add real HTTP request tests to confirm forms emit the expected event IDs and flow executions resume properly.
 
-## 9. Lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Cách làm dễ gây lỗi | Hệ quả | Cách xử lý |
+| Error-prone practice | Consequence | Fix |
 |---|---|---|
-| Đặt mọi side effect trong `on-entry` | Mỗi lần quay lại state có thể chạy lại thao tác | Chỉ để khởi tạo hoặc chuẩn bị dữ liệu; chuyển side effect theo nhánh vào transition phù hợp |
-| Dùng `on-render` để lưu hoặc tạo giao dịch | Render lại sau validation có thể lặp thao tác | Chỉ dùng cho công việc phục vụ render; nghiệp vụ đặt trong action/ service có kiểm soát |
-| Dùng `on-exit` để quyết định người dùng có được rời state | Cleanup bị trộn với điều kiện điều hướng | Dùng validation, decision-state hoặc action-state trước khi đi tới state đích |
-| Đặt quy tắc miền dài trong EL | Khó kiểm thử và khó tái sử dụng | Đưa quy tắc vào service, để flow nhận kết quả và chọn nhánh |
-| Dùng `viewScope` cho dữ liệu cần ở state kế tiếp | Dữ liệu biến mất khi view-state kết thúc | Chuyển dữ liệu cần giữ sang `flowScope` hoặc scope phù hợp |
-| Không khai báo transition cho một event/kết quả action | Flow gặp lỗi không có nhánh xử lý | Liệt kê event có thể phát ra và kiểm thử từng kết quả |
+| Putting all side effects in `on-entry` | Re-entering the state may re-run the operation | Keep `on-entry` for setup/loading; move branch-specific side effects to matching transitions |
+| Using `on-render` to save or create transactions | Re-rendering after validation may repeat operations | Keep `on-render` display-only; put mutations in controlled actions/services |
+| Using `on-exit` to decide if the user may leave | Cleanup gets mixed with navigation guards | Use validation, `decision-state`, or `action-state` before reaching target states |
+| Putting long domain rules in EL | Hard to test and reuse | Move rules into services; let the flow branch on outcomes |
+| Using `viewScope` for data needed in the next state | Data vanishes when the `view-state` exits | Move persistent step data to `flowScope` or an appropriate scope |
+| Omitting transitions for an event/action result | Flow fails with an unhandled-event error | Enumerate possible events and test every outcome |
 
-## 10. Quy trình chọn đúng cơ chế
+## 10. Process for Choosing the Right Mechanism
 
-Khi thiết kế một state, hãy lần lượt trả lời các câu hỏi sau:
+When designing a state, answer these questions in order:
 
-1. Người dùng hoặc flow con có thể phát những event nào? Khai báo transition theo từng event bằng `on`.
-2. Dữ liệu gửi lên có cần binding và validation không? Cấu hình `bind` và `validate` trên transition tương ứng.
-3. Công việc chỉ thuộc một nhánh hay áp dụng cho mọi lần rời state? Dùng action trong transition cho nhánh cụ thể, dùng `on-exit` cho cleanup chung.
-4. Flow cần rẽ nhánh theo một biểu thức boolean hay theo kết quả của một thao tác? Dùng `decision-state` cho điều kiện, `action-state` cho action trả về event.
-5. Dữ liệu cần tồn tại tới đâu? Chọn `viewScope`, `flowScope` hoặc scope khác theo vòng đời thực tế.
-6. Nếu action thất bại hoặc request bị gửi lặp, flow có thể phục hồi an toàn không? Kiểm tra exception path, transaction và idempotency.
+1. Which events can the user or child flow emit? Declare transitions for each event with `on`.
+2. Does submitted data need binding and validation? Configure `bind` and `validate` on the respective transition.
+3. Does the work belong to a single branch or every state exit? Put branch-specific work in transition actions, and shared cleanup in `on-exit`.
+4. Should the flow branch on a boolean expression or an action's outcome? Use `decision-state` for conditions, and `action-state` for actions returning events.
+5. How long must the data survive? Pick `viewScope`, `flowScope`, or another scope matching actual lifetime.
+6. If an action fails or a request is replayed, can the flow recover safely? Check exception paths, transactions, and idempotency.
 
-Khi các câu trả lời này được thể hiện rõ trong flow definition, transition trở thành ranh giới dễ đọc giữa một bước và bước tiếp theo. State action quản lý vòng đời của bước, transition action xử lý công việc riêng của nhánh, còn decision/action-state thể hiện điều kiện nghiệp vụ để hành trình tiếp tục đúng hướng.
+When these answers are clearly reflected in the flow definition, transitions form readable boundaries between steps. State actions manage step lifecycles, transition actions handle branch-specific tasks, and decision/action states express business rules so the journey stays on track.

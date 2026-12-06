@@ -1,205 +1,205 @@
-# So sánh tải nhỏ, tải lớn và nhiều yêu cầu ngắn giữa các phiên bản HTTP
+# Comparing Small Payloads, Large Payloads, and Many Short Requests Across HTTP Versions
 
-Khi chọn HTTP/1.1, HTTP/2 hay HTTP/3, câu hỏi hữu ích không chỉ là “phiên bản nào nhanh hơn?” mà còn là **nhanh hơn với loại tải nào, trên kết nối và mạng ra sao?** Một phản hồi JSON 2 KiB, một tệp 50 MiB và 50 lệnh gọi API trả về vài trăm byte tạo áp lực rất khác nhau lên đường truyền. Bài học thuộc chương **Hiệu năng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**, giúp hiểu hành trình request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối, rồi vận dụng hiểu biết đó để đánh giá hiệu năng client–server.
+When choosing between HTTP/1.1, HTTP/2, or HTTP/3, the useful question is not merely "which version is faster?" but **faster for what kind of workload, over what connections, and on what network?** A 2 KiB JSON response, a 50 MiB file, and 50 API calls returning a few hundred bytes each put very different pressures on the wire. This lesson is part of the **Performance** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module, helping you understand the request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections, and apply that understanding to evaluate client–server performance.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt chi phí thiết lập kết nối, độ trễ mạng, thời gian xử lý, truyền header và truyền body.
-2. Giải thích vì sao HTTP/1.0, HTTP/1.1, HTTP/2 và HTTP/3 có kết quả khác nhau với **một tải nhỏ**, **một tải lớn** và **nhiều request ngắn**.
-3. Nhận diện head-of-line blocking (HOL), multiplexing, nén header, giới hạn băng thông và ảnh hưởng của mất gói.
-4. Thiết kế phép đo công bằng, đọc kết quả đo và lựa chọn hướng tối ưu phù hợp tình huống.
+1. Distinguish connection setup cost, network latency, processing time, header transmission, and body transmission.
+2. Explain why HTTP/1.0, HTTP/1.1, HTTP/2, and HTTP/3 behave differently for **a single small payload**, **a single large payload**, and **many short requests**.
+3. Identify head-of-line blocking (HOL), multiplexing, header compression, bandwidth limits, and the impact of packet loss.
+4. Design fair measurements, interpret test results, and select optimizations suited to the scenario.
 
-## 1. Đặt đúng câu hỏi hiệu năng
+## 1. Asking the Right Performance Question
 
-Một yêu cầu HTTP có thể trải qua các bước: phân giải DNS → tạo hoặc tái sử dụng kết nối → bảo mật kết nối (nếu dùng HTTPS) → gửi request → server xử lý → truyền response → client nhận đủ body. Các bước có thể trùng lặp hoặc diễn ra đồng thời khi nhiều request dùng chung kết nối.
+An HTTP request may go through these steps: DNS resolution → creating or reusing a connection → securing the connection (if HTTPS) → sending the request → server processing → transmitting the response → client receiving the full body. Steps may overlap or run concurrently when multiple requests share a connection.
 
-Các đại lượng thường gặp:
+Common metrics:
 
-| Đại lượng | Ý nghĩa | Khi nào đáng chú ý? |
+| Metric | Meaning | When It Matters Most |
 | --- | --- | --- |
-| **RTT** (round-trip time) | Thời gian tín hiệu đi đến bên kia rồi quay lại | Kết nối mới, request có body nhỏ, mạng xa |
-| **TTFB** (time to first byte) | Từ lúc bắt đầu đo đến khi nhận byte phản hồi đầu tiên; tùy công cụ có thể gồm DNS, kết nối, TLS | Tải nhỏ và độ trễ xử lý server |
-| **Thời gian tải hoàn tất** | Đến khi nhận đủ response body | Tải lớn và nhiều request đồng thời |
-| **Thông lượng** | Số byte dữ liệu hữu ích nhận được trên một đơn vị thời gian | Tải lớn |
-| **p50/p95** | Phân vị trung vị và phân vị 95 của thời gian đo | Độ ổn định, đặc biệt trên mạng di động hoặc có mất gói |
-| **Số kết nối / số request đang chờ** | Mức độ sử dụng và xếp hàng trên client–server | Nhiều request ngắn |
+| **RTT** (round-trip time) | Time for a signal to reach the other side and return | New connections, small-body requests, distant networks |
+| **TTFB** (time to first byte) | From measurement start to receiving the first response byte; depending on the tool, may include DNS, connect, and TLS | Small payloads and server processing latency |
+| **Total completion time** | Until the full response body is received | Large payloads and many concurrent requests |
+| **Throughput** | Useful bytes of data received per unit of time | Large payloads |
+| **p50/p95** | Median and 95th percentile of measured times | Stability, especially on mobile or lossy networks |
+| **Connection count / pending requests** | Utilization and queueing on client–server | Many short requests |
 
-Để suy luận nhanh, có thể dùng mô hình gần đúng:
+For quick reasoning, you can use an approximate model:
 
 ```text
-Thời gian hoàn tất ≈ thời gian thiết lập cần thiết
-                    + thời gian chờ request/response (phụ thuộc RTT)
-                    + thời gian server xử lý
-                    + kích thước dữ liệu / thông lượng hữu ích
-                    + chi phí xếp hàng, truyền lại, xử lý giao thức
+Completion time ≈ required setup time
+                + request/response wait time (depends on RTT)
+                + server processing time
+                + data size / effective throughput
+                + queueing, retransmission, and protocol overhead
 ```
 
-Đây là **mô hình tư duy**, không phải công thức cộng chính xác cho mọi request. Khi tải đồng thời, các bước truyền và xử lý có thể chồng lên nhau; khi mạng nghẽn hoặc mất gói, thông lượng hữu ích cũng thay đổi.
+This is a **mental model**, not an exact additive formula for every request. Under concurrent load, transmission and processing steps can overlap; when the network is congested or lossy, effective throughput changes too.
 
-### Tải nhỏ, tải lớn và nhiều yêu cầu ngắn khác nhau thế nào?
+### How Do Small Payloads, Large Payloads, and Many Short Requests Differ?
 
-- **Một tải nhỏ:** ví dụ `GET /api/profile` trả về JSON 2 KiB. Số byte body ít, nên RTT, handshake, thời gian chờ và xử lý server thường chi phối.
-- **Một tải lớn:** ví dụ tải một tệp 50 MiB. Thời gian truyền body, băng thông, kiểm soát tắc nghẽn và mất gói thường quan trọng hơn vài trăm byte header.
-- **Nhiều yêu cầu ngắn:** ví dụ trang web cần 40 tài nguyên hoặc 40 API response, mỗi response 1 KiB. Tổng dữ liệu không lớn nhưng cách các request được **xếp hàng hay truyền đồng thời** trở thành yếu tố quyết định.
+- **A single small payload:** e.g., `GET /api/profile` returning 2 KiB JSON. Body bytes are few, so RTT, handshakes, wait times, and server processing usually dominate.
+- **A single large payload:** e.g., downloading a 50 MiB file. Body transfer time, bandwidth, congestion control, and packet loss usually matter far more than a few hundred bytes of headers.
+- **Many short requests:** e.g., a web page needing 40 assets or 40 API responses of 1 KiB each. Total data is modest, yet how requests are **queued versus transmitted concurrently** becomes the decisive factor.
 
-Không nên gộp “40 request × 1 KiB” thành “một request 40 KiB”: tổng byte gần nhau nhưng cách HTTP tổ chức request trên kết nối khác nhau đáng kể.
+Do not lump "40 requests × 1 KiB" together as "one 40 KiB request": the total bytes are similar, but how HTTP organizes those requests over connections differs substantially.
 
-## 2. Cơ chế của từng phiên bản HTTP
+## 2. Mechanisms of Each HTTP Version
 
-| Phiên bản | Kết nối và cách xử lý request | Nén header | Giới hạn hiệu năng cần nhớ |
+| Version | Connections and Request Handling | Header Compression | Key Performance Limitation |
 | --- | --- | --- | --- |
-| **HTTP/1.0** | Thông thường tạo kết nối TCP mới cho từng request; có triển khai mở rộng `Keep-Alive` | Không có nén header ở tầng HTTP | Nhiều chi phí kết nối khi lặp nhiều request |
-| **HTTP/1.1** | Kết nối TCP được giữ lại mặc định; có thể gửi các request tiếp theo trên cùng kết nối | Không có nén header ở tầng HTTP | Thực tế thường mỗi kết nối chỉ có một response đang xử lý theo thứ tự; pipelining có trong đặc tả nhưng ít được client/browser dùng |
-| **HTTP/2** | Nhiều **stream** HTTP đồng thời trên cùng kết nối TCP; dùng frame nhị phân | **HPACK** | Mất gói TCP có thể chặn tiến độ của mọi stream trên kết nối (TCP-level HOL) |
-| **HTTP/3** | Nhiều stream HTTP trên **QUIC qua UDP**, mỗi stream có thứ tự byte riêng; QUIC tích hợp TLS 1.3 | **QPACK** | Mất gói ở một stream không buộc stream khác chờ byte bị mất, nhưng các stream vẫn chia sẻ băng thông và điều khiển tắc nghẽn |
+| **HTTP/1.0** | Typically opens a new TCP connection per request; `Keep-Alive` extensions exist | No HTTP-layer header compression | High connection overhead when repeating many requests |
+| **HTTP/1.1** | TCP connections kept open by default; subsequent requests can follow on the same connection | No HTTP-layer header compression | In practice, usually one active response in order per connection; pipelining exists in the spec but is rarely used by clients/browsers |
+| **HTTP/2** | Multiple concurrent HTTP **streams** over one TCP connection using binary frames | **HPACK** | TCP packet loss can stall progress for all streams on that connection (TCP-level HOL) |
+| **HTTP/3** | Multiple HTTP streams over **QUIC over UDP**, each stream with independent byte ordering; QUIC integrates TLS 1.3 | **QPACK** | Packet loss in one stream does not force other streams to wait for the lost bytes, though streams still share bandwidth and congestion control |
 
-**HTTP vẫn giữ chung ngữ nghĩa** như `GET`, `POST`, `200`, `404`, cache header và nội dung response. HTTP/2 và HTTP/3 chủ yếu thay cách đóng gói và truyền thông điệp. Chuyển phiên bản giao thức không tự sửa một API chậm do truy vấn cơ sở dữ liệu, cũng không tự làm body nhỏ lại.
+**HTTP preserves common semantics** such as `GET`, `POST`, `200`, `404`, cache headers, and response content. HTTP/2 and HTTP/3 mainly change how messages are framed and transported. Switching protocol versions will not automatically fix an API slowed down by database queries, nor will it shrink response bodies by itself.
 
-### HTTP/1.0 và HTTP/1.1: giảm chi phí mở kết nối
+### HTTP/1.0 and HTTP/1.1: Reducing Connection Setup Cost
 
-Ở HTTP/1.0 điển hình, client mở TCP, gửi một request, nhận response rồi đóng. Nếu thực hiện nhiều lần, client phải trả thêm chi phí handshake TCP và, với HTTPS, thêm chi phí bảo mật cho kết nối mới. Một số hệ thống HTTP/1.0 dùng tiện ích `Keep-Alive`, vì vậy không nên khẳng định mọi kết nối HTTP/1.0 đều đóng ngay.
+In typical HTTP/1.0, the client opens TCP, sends one request, receives one response, and closes. Repeating this many times forces the client to pay TCP handshake costs and, for HTTPS, TLS setup costs for every new connection. Some HTTP/1.0 systems use `Keep-Alive` extensions, so you should not claim every HTTP/1.0 connection always closes immediately.
 
-HTTP/1.1 mặc định sử dụng **persistent connection**. Nhiều request có thể nối tiếp trên một kết nối đã mở; browser còn có thể mở một nhóm kết nối song song đến cùng origin để giảm thời gian chờ. Tuy nhiên, với cách dùng HTTP/1.1 thông thường, response trên mỗi kết nối vẫn nối tiếp nhau. **Pipelining** cho phép gửi nhiều request trước khi nhận response, nhưng thứ tự response và các vấn đề tương thích khiến nó hiếm được browser triển khai trong thực tế.
+HTTP/1.1 uses **persistent connections** by default. Multiple requests can run sequentially on an open connection; browsers may also open a pool of parallel connections to the same origin to reduce waiting. Even so, in typical HTTP/1.1 usage, responses on a single connection still proceed sequentially. **Pipelining** allows sending multiple requests before receiving responses, yet response ordering and compatibility issues make it rare in real-world browsers.
 
-### HTTP/2: multiplexing trên một kết nối TCP
+### HTTP/2: Multiplexing Over One TCP Connection
 
-HTTP/2 chia request và response thành frame, gắn vào các stream khác nhau. Client có thể gửi nhiều request trước khi response đầu tiên hoàn tất; server có thể xen kẽ frame của nhiều response. Vì thế, một request chậm không nhất thiết cản việc server gửi frame của request khác ở **tầng HTTP**.
+HTTP/2 splits requests and responses into frames tagged with different stream IDs. The client can send multiple requests before the first response finishes; the server can interleave frames from multiple responses. Thus a slow request does not necessarily block the server from sending frames for another request at the **HTTP layer**.
 
 ```text
-HTTP/1.1: một kết nối (minh họa sử dụng tuần tự)
-thời gian →  [request A → response A][request B → response B][request C → response C]
+HTTP/1.1: one connection (illustrating sequential usage)
+time →       [request A → response A][request B → response B][request C → response C]
 
-HTTP/2: một kết nối TCP, nhiều stream HTTP
-thời gian →  [A1][B1][C1][A2][C2][B2][A3]...
+HTTP/2: one TCP connection, multiple HTTP streams
+time →       [A1][B1][C1][A2][C2][B2][A3]...
              └── A ──┘     └── B ──┘     └── C ──┘
 ```
 
-Điểm còn lại: **TCP phân phối một luồng byte theo thứ tự**. Khi mất một đoạn TCP, dữ liệu đến sau đoạn mất chưa được chuyển lên tầng HTTP, kể cả khi dữ liệu đó thuộc stream khác. Đây là **TCP head-of-line blocking**. HPACK giảm số byte header phải truyền, đặc biệt khi nhiều request có header lặp lại như cookie và tên trường.
+The remaining catch: **TCP delivers a single ordered byte stream**. When a TCP segment is lost, data arriving after the gap cannot yet be passed up to the HTTP layer, even if it belongs to another stream. This is **TCP head-of-line blocking**. HPACK reduces header bytes transmitted, especially when many requests repeat headers like cookies and field names.
 
-### HTTP/3: nhiều stream QUIC độc lập ở mức vận chuyển
+### HTTP/3: Independent QUIC Streams at the Transport Layer
 
-HTTP/3 giữ cơ chế stream đồng thời, nhưng chạy trên QUIC thay cho TCP. QUIC có cơ chế phát hiện mất gói, truyền lại và điều khiển tắc nghẽn của riêng nó; byte bị thiếu trong một QUIC stream không tự động chặn các stream còn lại. QPACK được thiết kế để nén header phù hợp với cách truyền nhiều stream của QUIC.
+HTTP/3 retains concurrent streams, running on QUIC instead of TCP. QUIC implements its own loss detection, retransmission, and congestion control; missing bytes in one QUIC stream do not automatically block the remaining streams. QPACK is designed to compress headers safely alongside QUIC's multi-stream delivery.
 
-QUIC kết hợp bắt tay bảo mật TLS 1.3 vào quá trình thiết lập kết nối, thường có thể hoàn tất bắt tay ban đầu trong **1 RTT**. Trong các điều kiện được hỗ trợ, kết nối **nối lại** có thể gửi dữ liệu sớm bằng 0-RTT; đây không phải tốc độ mặc định của kết nối lần đầu. Dữ liệu 0-RTT có nguy cơ bị phát lại, nên chỉ phù hợp với hoạt động mà client/server cho phép an toàn.
+QUIC integrates the TLS 1.3 security handshake into connection setup, commonly completing initial establishment in **1 RTT**. Under supported conditions, **resumed** connections can send early data via 0-RTT; this is not the default speed for first-time connections. 0-RTT data carries replay risks, so it is only appropriate for operations deemed safe by client/server policy.
 
-HTTP/3 thường hữu ích khi có nhiều stream và mạng bị mất gói, nhưng **không bảo đảm luôn nhanh hơn HTTP/2**. Một tệp đơn lẻ vẫn có thể chậm vì mất gói ngay trong stream của nó; các stream vẫn chia sẻ dung lượng đường truyền, giới hạn luồng, CPU và cơ chế tắc nghẽn. Nếu UDP/QUIC bị mạng trung gian chặn hoặc server không hỗ trợ, client cần dùng phiên bản khác.
+HTTP/3 is often helpful with many concurrent streams on lossy networks, yet **it is not guaranteed to always be faster than HTTP/2**. A single file download can still slow down from packet loss within its own stream; streams still share link capacity, stream limits, CPU, and congestion control. If UDP/QUIC is blocked by intermediate networks or unsupported by the server, clients must fall back to another version.
 
-> **Phân biệt hai kiểu HOL:** HTTP/1.1 có thể phải đợi response trước trên **một kết nối**; HTTP/2 giải quyết việc xếp hàng đó bằng multiplexing, nhưng vẫn chịu HOL ở **tầng TCP khi mất gói**. HTTP/3 giảm HOL giữa các **QUIC stream**; mất gói vẫn làm chậm dữ liệu thuộc chính stream đó.
+> **Distinguishing two kinds of HOL:** HTTP/1.1 can wait behind an earlier response on **one connection**; HTTP/2 eliminates that HTTP-level queueing via multiplexing, yet still suffers HOL at the **TCP layer on packet loss**. HTTP/3 reduces HOL across **QUIC streams**; packet loss still slows down data belonging to that specific stream.
 
-## 3. So sánh theo loại tải
+## 3. Comparing by Workload Type
 
-### 3.1. Một response nhỏ: độ trễ thường quan trọng hơn thông lượng
+### 3.1. A Single Small Response: Latency Usually Matters More Than Throughput
 
-Giả sử client cần lấy `GET /api/profile` với body 2 KiB.
+Suppose the client fetches `GET /api/profile` with a 2 KiB body.
 
-- **Kết nối mới:** bắt tay TCP/TLS hoặc QUIC có thể lớn hơn nhiều lần thời gian truyền 2 KiB. HTTP/1.0 nếu tạo kết nối mới cho từng request sẽ bất lợi khi gọi lặp lại. HTTP/1.1 và HTTP/2 dùng HTTPS đều cần thiết lập kết nối trước khi gửi dữ liệu ứng dụng; HTTP/3 có thể giảm một số vòng trao đổi trong điều kiện phù hợp.
-- **Kết nối đã ấm:** nếu HTTP/1.1, HTTP/2 và HTTP/3 đều có kết nối sẵn, một request nhỏ và đơn lẻ có thể chênh lệch rất ít. Multiplexing không đem lại nhiều lợi ích khi không có request khác đang cạnh tranh.
-- **Header lớn so với body:** nén header HPACK/QPACK có thể giảm số byte phải gửi trong nhiều request lặp lại, nhưng không nhất thiết giảm đáng kể thời gian của chỉ một request. Dynamic table cần trạng thái kết nối để phát huy hiệu quả.
+- **New connection:** TCP/TLS or QUIC handshakes can be many times larger than transmitting 2 KiB. HTTP/1.0 opening a new connection per request is disadvantaged on repeated calls. HTTP/1.1 and HTTP/2 over HTTPS both require connection setup before sending application data; HTTP/3 may eliminate some round trips under favorable conditions.
+- **Warm connection:** if HTTP/1.1, HTTP/2, and HTTP/3 all have ready connections, a single small request may show very little difference. Multiplexing brings little benefit when no other requests are competing.
+- **Large headers relative to body:** HPACK/QPACK header compression can reduce bytes sent across many repeated requests, but does not necessarily improve a single isolated request significantly. Dynamic tables require connection state to pay off.
 
-Một request 2 KiB vẫn có thể mất 600 ms nếu server xử lý 500 ms. Trước khi đổi giao thức, hãy tách thời gian server xử lý, RTT và thời gian kết nối khỏi TTFB.
+A 2 KiB request can still take 600 ms if the server spends 500 ms processing. Before changing protocols, separate server processing time, RTT, and connection time from TTFB.
 
-### 3.2. Một response lớn: băng thông và mất gói thường chi phối
+### 3.2. A Single Large Response: Bandwidth and Packet Loss Usually Dominate
 
-Giả sử client tải một tệp 50 MiB qua cùng đường truyền. Với **băng thông hữu ích lý tưởng 40 Mb/s**, chỉ riêng phần truyền body đã cần xấp xỉ:
+Suppose the client downloads a 50 MiB file over the same link. At an **ideal effective bandwidth of 40 Mb/s**, body transfer alone takes roughly:
 
 ```text
 50 MiB × 8 / 40 Mb/s
-≈ 10,5 giây, chưa gồm handshake, header, xử lý và truyền lại.
+≈ 10.5 seconds, excluding handshakes, headers, processing, and retransmissions.
 ```
 
-Tối ưu vài chục mili-giây handshake sẽ ít nổi bật hơn so với giảm dung lượng tệp, nén nội dung phù hợp, cache, dùng CDN gần người dùng hay khắc phục nghẽn băng thông. HTTP/2 và HTTP/3 không tự chia **một response** thành nhiều HTTP stream song song; một lần tải đơn lẻ vẫn có thể bị giới hạn bởi thông lượng trên đường truyền.
+Saving tens of milliseconds on a handshake is far less noticeable than shrinking file size, applying suitable content compression, caching, using a nearby CDN, or addressing bandwidth bottlenecks. HTTP/2 and HTTP/3 do not automatically split **one response** across multiple parallel HTTP streams; a single download remains bounded by path throughput.
 
-Một số khác biệt cần chú ý:
+Notable differences:
 
-- HTTP/1.1 trên kết nối bền vững đã có thể truyền tuần tự một body lớn hiệu quả.
-- HTTP/2 đặt body vào các frame trên một TCP stream; khi truyền cùng lúc với các request khác, TCP-level HOL và việc phân bổ tài nguyên có thể ảnh hưởng các response nhỏ.
-- HTTP/3 có thể duy trì tiến độ của **các stream khác** khi stream tải lớn mất gói; bản thân stream tải lớn vẫn phải chờ dữ liệu thiếu trong thứ tự byte của nó.
-- Tùy môi trường, TCP hoặc QUIC có thể đạt thông lượng khác nhau vì cấu hình congestion control, CPU, mức độ hỗ trợ từ hệ điều hành/mạng và server. Chỉ benchmark mới kết luận được trường hợp cụ thể.
+- HTTP/1.1 on a persistent connection can already stream one large body sequentially quite efficiently.
+- HTTP/2 carries the body as frames on one TCP stream; when running alongside other requests, TCP-level HOL and resource scheduling can impact smaller responses.
+- HTTP/3 can keep **other streams** progressing when a large download stream loses packets; the large download stream itself still waits for missing bytes in its own byte order.
+- Depending on the environment, TCP or QUIC may achieve different throughput due to congestion control, CPU, OS/network support, and server tuning. Only benchmarking can decide a specific case.
 
-**Lưu ý về nén:** HPACK/QPACK nén **header**, không nén body 50 MiB. `Content-Encoding: gzip` hoặc `br` (khi phù hợp với loại nội dung) là cơ chế nén body tách biệt và có thể dùng với nhiều phiên bản HTTP. File vốn đã nén như JPEG/MP4 thường không giảm đáng kể khi nén lại.
+**Note on compression:** HPACK/QPACK compress **headers**, not a 50 MiB body. `Content-Encoding: gzip` or `br` (where suitable for the content type) is a separate body-compression mechanism usable across HTTP versions. Already-compressed formats like JPEG/MP4 typically shrink little if recompressed.
 
-### 3.3. Nhiều request ngắn: xếp hàng và multiplexing thường quyết định
+### 3.3. Many Short Requests: Queueing and Multiplexing Usually Decide
 
-Giả sử một trang gửi **48 request**, mỗi response 1 KiB, với mạng có **RTT 70 ms**. Chỉ để minh họa riêng chi phí chờ mạng, giả định các response sẵn sàng ngay sau một lượt RTT, không nghẽn băng thông, không mất gói và không tính handshake:
+Suppose a page fires **48 requests**, each returning a 1 KiB response, over a network with **70 ms RTT**. Solely to illustrate network round-trip waiting, assume responses are ready right after one RTT, with no bandwidth bottleneck, no packet loss, and ignoring handshakes:
 
-- Với HTTP/1.1, nếu browser dùng 6 kết nối và mỗi kết nối xử lý một request tại một thời điểm, 48 request thành khoảng **8 lượt**. Thành phần chờ theo lượt xấp xỉ `8 × 70 = 560 ms`.
-- Với HTTP/2, nếu giới hạn đồng thời của server cho phép 48 stream và server xử lý kịp, nhiều request có thể cùng nằm trong **một lượt** trao đổi ban đầu, thay vì tuần tự qua 8 lượt. HTTP/3 có cơ hội tương tự, và có thể có thêm lợi thế khi mất gói.
+- With HTTP/1.1, if the browser uses 6 connections and each connection handles one request at a time, 48 requests take roughly **8 rounds**. Round-trip waiting is roughly `8 × 70 = 560 ms`.
+- With HTTP/2, if the server's concurrency limit allows 48 streams and the server keeps up, many requests can fit in **a single initial round** of exchange instead of sequencing across 8 rounds. HTTP/3 has a similar opportunity, plus potential resilience under packet loss.
 
-Con số trên **không phải dự báo thời gian thực tế**: server có thể xử lý lâu, browser có quy tắc ưu tiên tài nguyên, TCP/QUIC có giới hạn lưu lượng ban đầu, HTTP/2 có `SETTINGS_MAX_CONCURRENT_STREAMS`, còn mạng chia sẻ băng thông. Mục đích của ví dụ là thấy *số lượt chờ* có thể lớn hơn *tổng số byte*.
+These numbers are **not real-world predictions**: the server may take longer, browsers prioritize resources, TCP/QUIC have initial congestion window limits, HTTP/2 has `SETTINGS_MAX_CONCURRENT_STREAMS`, and streams share bandwidth. The point is to show *wait rounds* can outweigh *total byte count*.
 
-Một luồng xử lý minh họa:
+An illustrative processing flow:
 
 ```mermaid
 flowchart LR
-    A[48 request nhỏ] --> B{Phiên bản và kết nối}
-    B --> C[HTTP/1.1: phân vào các kết nối TCP]
-    B --> D[HTTP/2: nhiều stream trên TCP]
-    B --> E[HTTP/3: nhiều stream trên QUIC]
-    C --> F[Xếp hàng theo từng kết nối]
-    D --> G[Xen kẽ frame, có HOL khi TCP mất gói]
-    E --> H[Stream độc lập khi mất gói]
+    A[48 small requests] --> B{Version and connections}
+    B --> C[HTTP/1.1: distributed across TCP connections]
+    B --> D[HTTP/2: multiple streams over TCP]
+    B --> E[HTTP/3: multiple streams over QUIC]
+    C --> F[Queued per connection]
+    D --> G[Interleaved frames, HOL on TCP packet loss]
+    E --> H[Independent streams on packet loss]
 ```
 
-Trong trang web thực tế, browser có thể dùng cache, gộp hoặc trì hoãn request, thay đổi độ ưu tiên ảnh, CSS và JavaScript. Vì thế, phép so sánh cần ghi rõ có cache hay không, và đo cả tốc độ hoàn thành nhóm request lẫn các chỉ số trải nghiệm như LCP khi liên quan.
+In real web pages, browsers also use caching, coalesce or defer requests, and adjust priorities for images, CSS, and JavaScript. Comparisons must therefore document caching state and measure both batch completion speed and user-experience metrics like LCP where relevant.
 
-### Bảng dự đoán định tính
+### Qualitative Expectation Table
 
-| Tải / điều kiện | HTTP/1.0 | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Workload / Condition | HTTP/1.0 | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- | --- |
-| **Một tải nhỏ, kết nối mới** | Bất lợi nếu phải mở kết nối nhiều lần | Chi phí TCP + TLS khi dùng HTTPS | Chi phí TCP + TLS; multiplexing chưa phát huy nhiều | Có thể cải thiện kết nối, tùy QUIC, trạng thái nối lại và đường mạng |
-| **Một tải nhỏ, kết nối sẵn** | Phụ thuộc việc triển khai keep-alive | Thường cạnh tranh tốt | Thường tốt; header có thể nhỏ hơn | Thường tốt; không chắc vượt HTTP/2 |
-| **Một body lớn** | Có thể đạt băng thông tốt trên một kết nối | Có thể đạt băng thông tốt | Thường tương đương khi đường truyền quyết định | Có thể tốt hoặc kém hơn tùy QUIC, CPU, mạng |
-| **Nhiều request ngắn, mạng ổn định** | Tốn chi phí kết nối nếu đóng liên tục | Bị giới hạn bởi số kết nối và xếp hàng | Thường thuận lợi nhờ multiplexing và HPACK | Thường thuận lợi nhờ multiplexing và QPACK |
-| **Nhiều request đồng thời, có mất gói** | Tùy số kết nối và cách mở lại | Mỗi kết nối TCP có thể bị chặn riêng | Các stream chung TCP dễ bị TCP HOL | Thường giữ được tiến độ giữa các stream tốt hơn |
+| **Single small payload, new connection** | Disadvantaged if opening connections repeatedly | TCP + TLS cost on HTTPS | TCP + TLS cost; multiplexing underutilized | Can improve setup depending on QUIC, resumption state, and path |
+| **Single small payload, warm connection** | Depends on keep-alive support | Often competitive | Often good; headers may be smaller | Often good; not guaranteed to beat HTTP/2 |
+| **Single large body** | Can achieve good throughput on one connection | Can achieve good throughput | Often comparable when link speed dominates | May be better or worse depending on QUIC, CPU, network |
+| **Many short requests, stable network** | Heavy setup cost if closing repeatedly | Limited by connection count and queueing | Often advantageous via multiplexing and HPACK | Often advantageous via multiplexing and QPACK |
+| **Many concurrent requests, with packet loss** | Depends on connection count and reopening | Each TCP connection can stall independently | Streams sharing TCP suffer TCP HOL | Often preserves progress across streams better |
 
-Các ô “thường” và “có thể” là **kỳ vọng theo cơ chế**, không phải bảng xếp hạng tuyệt đối. Kết quả phụ thuộc cùng origin, hạ tầng server/CDN, mạng, kết nối mới hay tái sử dụng và cấu hình client.
+Words like "often" and "may" reflect **expected behavior from protocol mechanics**, not an absolute ranking. Results depend on the same origin, server/CDN infrastructure, network, cold vs. warm connections, and client configuration.
 
-## 4. Những biến số dễ làm so sánh sai
+## 4. Variables That Easily Skew Comparisons
 
-### 4.1. Kết nối lạnh và kết nối ấm
+### 4.1. Cold vs. Warm Connections
 
-Lần truy cập đầu có thể bao gồm DNS, bắt tay mạng, TLS, chọn HTTP qua ALPN và việc phát hiện hỗ trợ HTTP/3 (chẳng hạn thông qua `Alt-Svc`). Lần truy cập tiếp theo có thể tái sử dụng kết nối, thông tin DNS, session và trạng thái nén header. Hãy đo **hai nhóm riêng**: cold connection và warm connection. Đừng lấy một lượt HTTP/1.1 cold so với HTTP/3 warm rồi quy toàn bộ khác biệt cho phiên bản.
+The first visit may include DNS, transport handshakes, TLS, HTTP version selection via ALPN, and HTTP/3 discovery (for example via `Alt-Svc`). Subsequent visits can reuse connections, DNS records, sessions, and header compression state. Measure **two separate groups**: cold connections and warm connections. Never compare a cold HTTP/1.1 run against a warm HTTP/3 run and credit the entire difference to the protocol version.
 
-HTTP/3 hỗ trợ 0-RTT trong trường hợp nối lại thỏa điều kiện; 0-RTT không bảo đảm luôn được dùng, và cần lưu ý tính an toàn trước replay với thao tác thay đổi trạng thái.
+HTTP/3 supports 0-RTT on eligible resumed connections; 0-RTT is not guaranteed to be used, and replay safety must be evaluated for state-changing operations.
 
-### 4.2. Mất gói, RTT và giới hạn cửa sổ truyền
+### 4.2. Packet Loss, RTT, and Congestion Windows
 
-Mạng cáp quang gần server với RTT 5 ms và ít mất gói khác mạng di động RTT 100 ms có mất gói. Multiplexing tiết kiệm lượt chờ hơn khi RTT cao; sự khác biệt TCP HOL và QUIC stream rõ hơn khi nhiều stream có mất gói. Với một tệp rất lớn, congestion window, giới hạn lưu lượng và băng thông lại chi phối.
+A fiber link near the server with 5 ms RTT and minimal loss differs vastly from a mobile network with 100 ms RTT and packet loss. Multiplexing saves more waiting rounds when RTT is high; the difference between TCP HOL and QUIC streams shows up more clearly with many streams under packet loss. For a huge file, congestion windows, flow limits, and bandwidth dominate.
 
-### 4.3. Cache, nén, redirect và nội dung phản hồi
+### 4.3. Caching, Compression, Redirects, and Response Content
 
-`200 OK` với body 50 MiB khác `304 Not Modified` không có body. `301/302/307/308` có thể tạo thêm vòng request; `Content-Encoding`, `Accept-Encoding`, `Range` và `206 Partial Content` làm lượng byte khác nhau. Cache browser, reverse proxy và CDN cũng thay đổi TTFB. Cần kiểm tra **status code, Content-Length/bytes thực nhận, Content-Encoding, cache hit/miss và redirect chain** trước khi so sánh các con số.
+`200 OK` with a 50 MiB body differs from `304 Not Modified` with no body. `301/302/307/308` can add extra request round trips; `Content-Encoding`, `Accept-Encoding`, `Range`, and `206 Partial Content` change byte counts. Browser, reverse proxy, and CDN caches also alter TTFB. Verify **status code, Content-Length/actual received bytes, Content-Encoding, cache hit/miss, and redirect chain** before comparing numbers.
 
-### 4.4. Số kết nối và giới hạn phía server
+### 4.4. Connection Counts and Server-Side Limits
 
-HTTP/2 và HTTP/3 có nhiều stream đồng thời nhưng không có nghĩa là không giới hạn. Cấu hình số stream tối đa, flow control, giới hạn CPU, thread pool, database pool và mức độ ưu tiên tài nguyên đều có thể làm request đợi. HTTP/1.1 có thể sử dụng nhiều TCP connection nên không phải lúc nào cũng thua một kết nối HTTP/2 đang bị nghẽn.
+HTTP/2 and HTTP/3 allow many concurrent streams, which does not mean unlimited capacity. Max stream settings, flow control, CPU caps, thread pools, database pools, and resource prioritization can all make requests wait. HTTP/1.1 can open multiple TCP connections, so it does not automatically lose to an overloaded HTTP/2 connection.
 
-### 4.5. Phiên bản thực sự đã thương lượng
+### 4.5. The Actually Negotiated Version
 
-Yêu cầu HTTP/2 hoặc HTTP/3 từ công cụ không bảo đảm server sẽ chấp nhận. Browser thường chọn phiên bản dựa trên TLS/ALPN, thông tin hỗ trợ HTTP/3, chính sách mạng và cơ chế fallback. Luôn **xác minh protocol thực tế**, thay vì tin vào flag cấu hình. Ở triển khai web phổ biến, HTTP/2 thường chạy qua TLS; HTTP/3 sử dụng QUIC với TLS 1.3. Không nên nhầm tên `h2`, `h3` và `http/1.1` trong công cụ quan sát.
+Asking a tool for HTTP/2 or HTTP/3 does not guarantee the server will agree. Browsers typically choose the version based on TLS/ALPN, HTTP/3 support hints, network policies, and fallbacks. Always **verify the actual protocol used** rather than trusting configuration flags. In common web deployments, HTTP/2 typically runs over TLS; HTTP/3 uses QUIC with TLS 1.3. Do not confuse the labels `h2`, `h3`, and `http/1.1` in inspection tools.
 
-## 5. Thực hành đo và so sánh
+## 5. Practical Measurement and Comparison
 
-### Bước 1: Tạo ba workload kiểm soát được
+### Step 1: Create Three Controlled Workloads
 
-Trên cùng một server/origin hỗ trợ các phiên bản muốn đo, chuẩn bị:
+On the same server/origin supporting the versions you want to test, prepare:
 
-| Workload | Ví dụ endpoint thử nghiệm | Kiểm soát |
+| Workload | Example Test Endpoint | Control |
 | --- | --- | --- |
-| Một tải nhỏ | `GET /bench/small` | Body JSON cố định khoảng 2 KiB |
-| Một tải lớn | `GET /bench/large` | Tệp cố định khoảng 20–50 MiB; biết rõ có nén hay không |
-| Nhiều request ngắn | `GET /bench/item/{id}` với 40–50 `id` | Mỗi response khoảng 1 KiB; server xử lý tương đương |
+| Single small payload | `GET /bench/small` | Fixed JSON body ~2 KiB |
+| Single large payload | `GET /bench/large` | Fixed file ~20–50 MiB; explicit compression state |
+| Many short requests | `GET /bench/item/{id}` for 40–50 `id`s | Each response ~1 KiB; equivalent server work |
 
-Các URL là **ví dụ cần tự triển khai**, không phải endpoint công khai có sẵn. Tốt nhất dùng cùng máy chủ, chứng chỉ, định tuyến, vị trí địa lý và logic xử lý. Nếu dùng CDN, xác minh các phiên bản thật sự đi tới cùng điểm phục vụ và cùng trạng thái cache.
+These URLs are **illustrative endpoints you implement yourself**, not live public endpoints. Ideally use the same host, certificate, routing, geographic location, and processing logic. If using a CDN, verify all versions hit the same serving point and cache state.
 
-### Bước 2: Kiểm tra phiên bản và timing bằng curl
+### Step 2: Check Protocol Version and Timing with curl
 
-Trên Linux/macOS, thay URL bằng endpoint thử nghiệm của bạn:
+On Linux/macOS, replace the URL with your test endpoint:
 
 ```bash
-curl -V  # kiểm tra bản curl và các giao thức được hỗ trợ
+curl -V  # inspect curl version and supported protocols
 
 curl --http1.1 -sS -o /dev/null \
   -w 'protocol=%{http_version} ttfb=%{time_starttransfer}s total=%{time_total}s\n' \
@@ -214,13 +214,13 @@ curl --http3-only -sS -o /dev/null \
   'https://your-test-host.example/bench/small'
 ```
 
-Trên Windows PowerShell, gọi `curl.exe` và thay `/dev/null` bằng `NUL`. Tính năng HTTP/2, HTTP/3 tùy bản build của curl; nếu `--http3-only` lỗi, hãy kiểm tra client, server và đường UDP/QUIC. `--http2` có thể thương lượng xuống HTTP/1.1 nếu server không hỗ trợ; cột `protocol` mới là kết quả thực tế. `time_starttransfer` và `time_total` được tính từ đầu phép đo, vì vậy không được xem `time_starttransfer` là riêng thời gian xử lý server.
+On Windows PowerShell, invoke `curl.exe` and replace `/dev/null` with `NUL`. HTTP/2 and HTTP/3 support depends on the curl build; if `--http3-only` errors, check client, server, and UDP/QUIC reachability. `--http2` may negotiate down to HTTP/1.1 if the server lacks support; the `protocol` field reports the actual outcome. `time_starttransfer` and `time_total` are measured from the start of the transfer, so `time_starttransfer` must not be treated as server processing time alone.
 
-Lặp lại với tệp lớn; thử cả **kết nối mới** và **tái sử dụng kết nối**, thực hiện nhiều lần và ghi p50/p95. Mỗi lần chạy chương trình `curl` mới thường không tái sử dụng kết nối của lần chạy trước; nếu muốn đo warm connection, cần công cụ/bài test giữ client và connection pool sống xuyên suốt các request.
+Repeat with the large file; test both **new connections** and **connection reuse**, run multiple trials, and record p50/p95. Each fresh invocation of `curl` usually does not reuse the previous process's connection; to measure warm connections, use a tool or harness that keeps the client and connection pool alive across requests.
 
-### Bước 3: Quan sát 40–50 request ngắn trong browser
+### Step 3: Observe 40–50 Short Requests in the Browser
 
-Mở Developer Tools → **Network**, bật cột **Protocol**, xem Waterfall và **Timing**. Dùng cùng một origin và tắt cache khi muốn đo đường truyền thuần túy. Có thể chạy ví dụ sau trong Console với trang chứa endpoint thử nghiệm tương ứng:
+Open Developer Tools → **Network**, enable the **Protocol** column, and inspect the Waterfall and **Timing**. Use the same origin and disable cache when isolating network transfer. You can run the following snippet in the Console on a page hosting the corresponding test endpoints:
 
 ```javascript
 const urls = Array.from({ length: 40 }, (_, i) => `/bench/item/${i}`);
@@ -229,71 +229,71 @@ const started = performance.now();
 await Promise.all(urls.map(async (url) => {
   const response = await fetch(url, { cache: 'no-store' });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  await response.arrayBuffer(); // đợi nhận đủ body
+  await response.arrayBuffer(); // wait for the full body
 }));
 
-console.log(`Hoàn tất 40 request: ${(performance.now() - started).toFixed(1)} ms`);
+console.log(`Completed 40 requests: ${(performance.now() - started).toFixed(1)} ms`);
 ```
 
-Tổng thời gian trên bao gồm cả chi phí chạy JavaScript và xếp lịch của browser; dùng nó để bổ sung cho Waterfall, không thay thế phân tích Timing từng request. `Promise.all` tạo cơ hội chạy đồng thời nhưng không ép browser dùng HTTP/2 hoặc HTTP/3. Khi thực hành nhiều phiên bản, hãy cấu hình server/địa chỉ thử nghiệm tương ứng rồi **kiểm tra Protocol trên từng request**.
+The total time above includes JavaScript execution and browser scheduling overhead; use it to complement the Waterfall, not replace per-request Timing inspection. `Promise.all` creates concurrency potential but does not force the browser to use HTTP/2 or HTTP/3. When testing multiple versions, configure the test server/endpoints accordingly and **verify Protocol on every request**.
 
-### Bước 4: Lập bảng đo có kiểm soát
+### Step 4: Build a Controlled Measurement Table
 
-Ghi tối thiểu các cột sau cho mỗi workload và phiên bản:
+Record at least these columns for each workload and protocol version:
 
-| Cột ghi nhận | Ví dụ/ý nghĩa |
+| Recorded Column | Example / Meaning |
 | --- | --- |
-| `workload`, `protocol` | `40-small`, `h2` thực tế |
-| `RTT`, `loss`, `bandwidth` | Điều kiện mạng hoặc profile giới hạn mạng |
-| `cold/warm`, `connection count` | Trạng thái và số kết nối quan sát được |
-| `status`, `body bytes`, `encoding`, `cache` | Đảm bảo các response tương đương |
-| `TTFB p50/p95` | Độ trễ đến byte đầu |
-| `total p50/p95`, `throughput` | Độ trễ hoàn tất và thông lượng |
-| `server processing time` (nếu có) | Tách bottleneck của ứng dụng khỏi mạng |
+| `workload`, `protocol` | `40-small`, actual `h2` |
+| `RTT`, `loss`, `bandwidth` | Network conditions or throttling profile |
+| `cold/warm`, `connection count` | Connection state and observed count |
+| `status`, `body bytes`, `encoding`, `cache` | Ensure responses are equivalent |
+| `TTFB p50/p95` | Time-to-first-byte latency |
+| `total p50/p95`, `throughput` | Completion latency and throughput |
+| `server processing time` (if available) | Separate application bottleneck from network |
 
-Chạy nhiều lượt và giữ nhất quán: cùng thiết bị, server, payload, tải nền, điều kiện cache. Thử ít nhất hai profile mạng (RTT thấp/ít mất gói và RTT cao/có mất gói). Kết luận từ phân phối kết quả thay vì từ một lần đo nhanh nhất.
+Run multiple iterations while holding conditions constant: same device, server, payload, background load, and cache state. Test at least two network profiles (low RTT/low loss and high RTT/lossy). Draw conclusions from the distribution rather than a single fastest run.
 
-## 6. Ví dụ phân tích kết quả
+## 6. Example Results Analysis
 
-Giả sử bạn đo một ứng dụng bán hàng và thấy tình huống sau (các giá trị chỉ **minh họa**, không phải benchmark chuẩn):
+Suppose you measure an e-commerce app and see the following (values are **illustrative only**, not standard benchmarks):
 
-| Phép thử | HTTP/1.1 | HTTP/2 | HTTP/3 | Cách đọc |
+| Test | HTTP/1.1 | HTTP/2 | HTTP/3 | How to Read |
 | --- | ---: | ---: | ---: | --- |
-| JSON 2 KiB, kết nối ấm, p50 | 85 ms | 82 ms | 84 ms | Khác biệt nhỏ; xem RTT và xử lý server |
-| Tệp 50 MiB, kết nối ấm | 11,2 s | 11,0 s | 11,3 s | Băng thông chi phối; không có người thắng tuyệt đối |
-| 48 JSON 1 KiB, hoàn tất toàn nhóm | 780 ms | 230 ms | 220 ms | Multiplexing giảm xếp hàng đáng kể |
-| 48 JSON 1 KiB, mạng có mất gói, p95 | 1.400 ms | 1.000 ms | 650 ms | QUIC stream isolation có thể giúp ở mạng này |
+| 2 KiB JSON, warm connection, p50 | 85 ms | 82 ms | 84 ms | Small difference; check RTT and server work |
+| 50 MiB file, warm connection | 11.2 s | 11.0 s | 11.3 s | Bandwidth dominates; no absolute winner |
+| 48 × 1 KiB JSON, whole batch | 780 ms | 230 ms | 220 ms | Multiplexing cuts queueing substantially |
+| 48 × 1 KiB JSON, lossy network, p95 | 1,400 ms | 1,000 ms | 650 ms | QUIC stream isolation can help on this network |
 
-Trong ví dụ, việc chuyển sang HTTP/2 hoặc HTTP/3 đáng thử cho giao diện gửi nhiều request. Tuy vậy, nếu chính 48 request là do thiết kế API quá vụn, **batching hợp lý** hoặc bỏ request không cần thiết có thể hiệu quả hơn nữa. Nếu vấn đề nằm ở body lớn, ưu tiên giảm byte, cache/CDN và tối ưu ảnh/video. Nếu một request nhỏ có TTFB cao, cần kiểm tra server và độ xa mạng trước.
+In this example, moving to HTTP/2 or HTTP/3 is worth testing for screens firing many requests. Still, if those 48 requests stem from an overly chatty API design, **sensible batching** or removing unnecessary requests can help even more. If large bodies are the issue, prioritize byte reduction, caching/CDN, and image/video optimization. If a single small request has high TTFB, check the server and network distance first.
 
-## 7. Quy tắc lựa chọn trong thực tế
+## 7. Practical Selection Guidelines
 
-1. **Nhiều request ngắn cùng origin:** ưu tiên kiểm tra HTTP/2 hoặc HTTP/3 để tận dụng multiplexing và nén header; đo lại trên mạng thực tế của người dùng.
-2. **Nhiều stream trên mạng mất gói:** thử HTTP/3 vì QUIC có thể giảm ảnh hưởng mất gói giữa các stream; đồng thời xác minh UDP/QUIC không bị cản trở và cơ chế fallback hoạt động.
-3. **Một tệp rất lớn:** tập trung vào kích thước body, tốc độ đường truyền, cache, CDN, streaming/range khi phù hợp; so sánh thông lượng thực tế giữa các transport.
-4. **Một request nhỏ hoặc API server chậm:** phân tách DNS, handshake, RTT, xử lý server và phản hồi; tái sử dụng kết nối thường quan trọng hơn chạy theo phiên bản mới nhất.
-5. **Bất kỳ phép so sánh nào:** xác minh protocol thực, giữ payload/cache/đường mạng nhất quán và quan sát p95 thay vì chỉ kết quả tốt nhất.
+1. **Many short requests to the same origin:** prioritize evaluating HTTP/2 or HTTP/3 to leverage multiplexing and header compression; re-measure on real user networks.
+2. **Many streams on lossy networks:** try HTTP/3 since QUIC can reduce inter-stream packet-loss impact; also verify UDP/QUIC is unblocked and fallback works.
+3. **One very large file:** focus on body size, link speed, caching, CDN, and streaming/range where applicable; compare actual throughput across transports.
+4. **One small request or slow API server:** separate DNS, handshakes, RTT, server work, and response transfer; connection reuse often matters more than chasing the newest protocol version.
+5. **Any comparison:** verify the actual protocol, keep payload/cache/network consistent, and examine p95 instead of just the best single result.
 
-**Đừng quên ngữ nghĩa HTTP:** cache đúng qua `Cache-Control`/`ETag`, redirect hợp lý, `Content-Encoding` phù hợp, chọn đúng status code và tránh request thừa là các tối ưu bổ sung cho lựa chọn phiên bản. HTTP/3 không thay thế thiết kế request–response hiệu quả.
+**Do not forget HTTP semantics:** proper caching via `Cache-Control`/`ETag`, clean redirects, suitable `Content-Encoding`, accurate status codes, and eliminating redundant requests complement protocol choice. HTTP/3 does not substitute for efficient request–response design.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-**Câu 1.** Một client đã có kết nối HTTP/1.1 và HTTP/2 đều ấm, chỉ cần lấy một JSON 500 byte từ server đang phản hồi trong 400 ms. Có thể khẳng định HTTP/2 nhanh hơn nhiều không?
+**Question 1.** A client already has warm HTTP/1.1 and HTTP/2 connections and only needs to fetch one 500-byte JSON from a server that takes 400 ms to respond. Can we state HTTP/2 will be much faster?
 
-*Gợi ý đáp án:* Không. Khi chỉ có một request và xử lý server chiếm 400 ms, multiplexing ít phát huy tác dụng. Cần đo riêng thời gian xử lý, RTT và header mới kết luận.
+*Suggested answer:* No. With only a single request and 400 ms spent in server processing, multiplexing has little effect. You must measure processing time, RTT, and headers separately before concluding.
 
-**Câu 2.** Trên mạng có mất gói, 30 response nhỏ dùng chung kết nối HTTP/2 đột nhiên chậm ở p95; vì sao HTTP/3 có thể cải thiện?
+**Question 2.** On a lossy network, 30 small responses sharing an HTTP/2 connection suddenly spike at p95; why might HTTP/3 help?
 
-*Gợi ý đáp án:* HTTP/2 có thể chịu TCP HOL: mất đoạn byte TCP làm nhiều stream HTTP không tiến được. QUIC của HTTP/3 có stream độc lập về thứ tự byte, nên việc thiếu dữ liệu của stream này không tự động chặn stream khác. Cả hai vẫn chịu giới hạn băng thông và tài nguyên chung.
+*Suggested answer:* HTTP/2 can suffer TCP HOL: a lost TCP segment stalls multiple HTTP streams. HTTP/3's QUIC maintains independent byte ordering per stream, so missing data in one stream does not automatically block others. Both still share bandwidth and common resources.
 
-**Câu 3.** Tải một video 100 MiB chậm, nhưng thay HTTP/1.1 bằng HTTP/3 gần như không đổi. Việc gì nên kiểm tra tiếp?
+**Question 3.** Downloading a 100 MiB video is slow, yet switching HTTP/1.1 to HTTP/3 barely changes anything. What should be checked next?
 
-*Gợi ý đáp án:* Thông lượng đường truyền, vị trí CDN, kích thước/định dạng video, cache, congestion/loss, CPU client/server và khả năng phát dần hoặc HTTP Range. Header compression hay multiplexing ít tạo khác biệt với một body đơn lẻ lớn.
+*Suggested answer:* Link throughput, CDN placement, video size/encoding, caching, congestion/loss, client/server CPU, and progressive playback or HTTP Range support. Header compression and multiplexing make little difference for one single large body.
 
-**Câu 4.** Chạy `curl --http2` báo tổng thời gian 300 ms, chạy `curl --http3-only` báo 200 ms. Đủ chứng minh HTTP/3 hơn 33% chưa?
+**Question 4.** Running `curl --http2` reports 300 ms total, while `curl --http3-only` reports 200 ms. Is that enough to prove HTTP/3 is 33% faster?
 
-*Gợi ý đáp án:* Chưa. Cần kiểm tra protocol thực tế, kết nối mới/ấm, DNS, cache, status/bytes, máy chủ/CDN, biến động mạng và số lần lặp. `curl` mới mỗi lần cũng không bảo đảm điều kiện reuse giống browser.
+*Suggested answer:* Not yet. Check the actual protocol negotiated, cold vs. warm connections, DNS, cache, status/bytes, server/CDN, network variance, and sample count. Separate `curl` invocations also do not reproduce browser connection reuse.
 
 ---
 
-**Ghi nhớ:** Với *tải nhỏ*, hãy nhìn RTT và chi phí kết nối; với *tải lớn*, hãy nhìn byte và thông lượng; với *nhiều request ngắn*, hãy nhìn xếp hàng, multiplexing và mất gói. Phiên bản HTTP phù hợp là phiên bản có kết quả tốt trên **workload và môi trường được đo thực tế**.
+**Takeaway:** For *small payloads*, look at RTT and connection cost; for *large payloads*, look at bytes and throughput; for *many short requests*, look at queueing, multiplexing, and packet loss. The right HTTP version is whichever performs best on **your actual measured workload and environment**.

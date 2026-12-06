@@ -1,192 +1,192 @@
-# Đo thông lượng và phân vị độ trễ thay vì chỉ thời gian trung bình
+# Measuring Throughput and Latency Percentiles Instead of Only Average Time
 
-## Bối cảnh: một con số trung bình có thể che khuất trải nghiệm rất chậm
+## Context: A Single Average Can Hide Very Slow Experiences
 
-Một hệ thống RSocket có thể xử lý hàng nghìn request mỗi giây nhưng vẫn khiến một nhóm client phải chờ rất lâu. Phần lớn request có thể hoàn tất trong 20 ms, trong khi một số request phải chờ connection pool, event loop, database hoặc upstream service trong vài giây. Mean vẫn có thể trông tốt vì các request nhanh kéo giá trị xuống, dù người dùng vẫn gặp các lần chậm ở đuôi phân phối.
+An RSocket system can process thousands of requests per second while still forcing a subset of clients to wait a very long time. Most requests may finish in 20 ms, while some requests wait several seconds for a connection pool, event loop, database, or upstream service. The mean can still look good because fast requests pull the value down, even though users still experience slow tail outliers.
 
-Để đánh giá hiệu năng, cần đo ít nhất hai nhóm chỉ số:
+To evaluate performance, you need to measure at least two groups of metrics:
 
-- **Thông lượng (throughput):** hệ thống hoàn thành được bao nhiêu công việc trong một đơn vị thời gian.
-- **Phân vị độ trễ (latency percentile):** một tỷ lệ phần trăm request hoặc payload hoàn tất trong khoảng thời gian nào.
+- **Throughput:** how much work the system completes per unit of time.
+- **Latency percentiles:** within what time a given percentage of requests or payloads complete.
 
-Đối với RSocket, cần phân biệt request/interaction với payload. Một request-stream có thể chỉ là một interaction nhưng phát ra hàng nghìn payload; request-channel có thể gửi và nhận nhiều payload ở cả hai hướng. Vì vậy, chỉ số request mỗi giây không thể thay thế payload mỗi giây hoặc byte mỗi giây.
+For RSocket, you must distinguish requests/interactions from payloads. A single request-stream may be just one interaction yet emit thousands of payloads; a request-channel may send and receive many payloads in both directions. Therefore, requests per second cannot substitute for payloads per second or bytes per second.
 
-Bài học này trình bày cách xác định đơn vị đo, tính throughput và goodput, đọc p50/p95/p99, thiết kế benchmark tránh sai lệch, thu thập histogram bằng Micrometer/Prometheus và phân tích kết quả trong điều kiện tải thực tế.
+This lesson explains how to define measurement units, calculate throughput and goodput, read p50/p95/p99, design benchmarks that avoid bias, collect histograms using Micrometer/Prometheus, and analyze results under realistic load conditions.
 
-## 1. Xác định chính xác điều cần đo
+## 1. Define Exactly What Needs to Be Measured
 
-Trước khi chạy benchmark, hãy mô tả một operation hoàn chỉnh. Ví dụ với route lấy trạng thái thiết bị:
+Before running a benchmark, describe a complete operation. For example, on a route fetching device status:
 
-1. Client gửi request-response.
-2. Server giải mã payload và xác thực route.
-3. Handler gọi service và database.
-4. Server mã hóa response.
-5. Client nhận và giải mã response.
+1. Client sends a request-response.
+2. Server decodes payload and validates route.
+3. Handler calls service and database.
+4. Server encodes response.
+5. Client receives and decodes response.
 
-Độ trễ end-to-end nên bao phủ khoảng thời gian mà caller thực sự chờ, từ lúc gửi request đến khi response sẵn sàng cho ứng dụng nếu đó là trải nghiệm cần đánh giá. Nếu chỉ đo thời gian trong service method, số liệu sẽ bỏ qua transport, queue, codec và xử lý phía client.
+End-to-end latency should span the duration the caller actually waits, from sending the request until the response is ready to the application if that is the experience under evaluation. Measuring only inside the service method ignores transport, queues, codecs, and client-side processing.
 
-Với request-stream, một operation không có một thời điểm hoàn tất duy nhất. Nên đo riêng:
+With request-stream, an operation does not have a single completion timestamp. Measure separately:
 
-- Thời gian từ lúc gửi request đến payload đầu tiên (time to first item).
-- Khoảng cách giữa các payload (inter-arrival time).
-- Thời gian stream tồn tại đến complete/error/cancel.
-- Số payload và số byte phát ra trong một giây.
-- Độ trễ của từng event nếu nguồn có timestamp đáng tin cậy.
+- Time from sending the request to the first payload (time to first item).
+- Interval between payloads (inter-arrival time).
+- Stream lifetime until complete/error/cancel.
+- Number of payloads and bytes emitted per second.
+- Latency of each event if the source carries a trustworthy timestamp.
 
-Với request-channel, cần đo thời gian từ lúc gửi payload đầu vào đến acknowledgement tương ứng, throughput của payload đầu vào và đầu ra, cùng thời gian hoàn tất toàn channel nếu nghiệp vụ có khái niệm hoàn tất.
+With request-channel, measure time from sending an input payload to its corresponding acknowledgement, throughput of inbound and outbound payloads, and total channel duration if the business domain has a concept of completion.
 
-### Chọn đơn vị đo theo interaction
+### Choosing Measurement Units by Interaction
 
-| Interaction | Đơn vị throughput nên theo dõi | Độ trễ cần đo |
+| Interaction | Throughput units to track | Latencies to measure |
 |---|---|---|
-| Request-response | Request hoàn tất/giây | End-to-end latency mỗi request |
-| Fire-and-forget | Message được gửi/giây và message được xử lý/giây nếu có ACK nghiệp vụ | Thời gian gửi; thời gian xử lý chỉ đo được khi có xác nhận riêng |
-| Request-stream | Stream mở/giây, payload/giây, byte/giây | Time to first item, inter-arrival, stream duration |
-| Request-channel | Channel mở/giây, payload vào/giây, payload ra/giây | Input-to-ack latency, channel duration |
-| Kết nối | Connection mở/giây, active connection | Connect/SETUP latency, reconnect latency |
+| Request-response | Completed requests/second | End-to-end latency per request |
+| Fire-and-forget | Messages sent/second and messages processed/second if a business ACK exists | Send duration; processing duration can only be measured with separate confirmation |
+| Request-stream | Streams opened/second, payloads/second, bytes/second | Time to first item, inter-arrival, stream duration |
+| Request-channel | Channels opened/second, inbound payloads/second, outbound payloads/second | Input-to-ack latency, channel duration |
+| Connections | Connections opened/second, active connections | Connect/SETUP latency, reconnect latency |
 
-Không gộp tất cả các đơn vị vào một metric tên request throughput. Hãy đặt tên rõ để tránh so sánh nhầm giữa một request-response và một stream có 10.000 payload.
+Do not lump all units into a single metric named request throughput. Name them clearly to avoid mistakenly comparing a request-response against a stream with 10,000 payloads.
 
-## 2. Tính throughput và goodput
+## 2. Calculating Throughput and Goodput
 
-Throughput là số operation hoàn tất trong khoảng thời gian đo:
+Throughput is the number of completed operations within the measurement interval:
 
 \[
 \text{throughput} =
-\frac{\text{số operation hoàn tất}}{\text{thời gian đo}}
+\frac{\text{completed operations}}{\text{measurement duration}}
 \]
 
-Ví dụ, trong 60 giây có 120.000 request-response hoàn tất:
+For example, in 60 seconds, 120,000 request-response operations complete:
 
 \[
-\frac{120\,000}{60}=2\,000\ \text{request/giây}
+\frac{120\,000}{60}=2\,000\ \text{requests/second}
 \]
 
-Tuy nhiên, hệ thống có thể hoàn tất nhiều request nhưng một tỷ lệ lớn trả lỗi. Vì vậy cần đo **goodput**: số operation thành công và có giá trị nghiệp vụ trong một giây.
+However, a system can complete many requests while returning errors for a large fraction of them. Therefore you must measure **goodput**: the number of successful, business-valid operations per second.
 
 \[
 \text{goodput} =
-\frac{\text{số operation thành công}}{\text{thời gian đo}}
+\frac{\text{successful operations}}{\text{measurement duration}}
 \]
 
-Ví dụ:
+Example:
 
-| Kết quả trong 60 giây | Số lượng |
+| Result in 60 seconds | Count |
 |---|---:|
-| Request đã gửi | 126.000 |
-| Request kết thúc trong cửa sổ đo (success/error/timeout/cancel) | 120.000 |
-| Thành công | 114.000 |
-| Lỗi | 4.000 |
-| Timeout hoặc bị hủy | 2.000 |
-| Throughput hoàn tất | 2.000 request/s |
-| Goodput | 1.900 request/s |
-| Error rate trên request đã gửi | 3,17% |
-| Tỷ lệ thất bại gồm error, timeout và cancel | 4,76% |
+| Requests sent | 126,000 |
+| Requests ended within window (success/error/timeout/cancel) | 120,000 |
+| Succeeded | 114,000 |
+| Errored | 4,000 |
+| Timed out or cancelled | 2,000 |
+| Completed throughput | 2,000 requests/s |
+| Goodput | 1,900 requests/s |
+| Error rate over sent requests | 3.17% |
+| Failure rate including error, timeout, and cancel | 4.76% |
 
-Throughput hoàn tất và goodput trả lời hai câu hỏi khác nhau. Khi so sánh hai phiên bản, không nên kết luận phiên bản có throughput cao hơn là tốt hơn nếu nó cũng trả nhiều lỗi hơn.
+Completed throughput and goodput answer two different questions. When comparing two versions, do not conclude the higher-throughput version is better if it also returns more errors.
 
-### Với stream, đếm cả interaction và payload
+### For Streams, Count Both Interactions and Payloads
 
-Một request-stream mở một interaction rồi phát nhiều payload. Nếu có 100 stream mỗi giây, mỗi stream phát trung bình 500 payload, payload throughput là 50.000 payload/giây. Hai con số này mô tả tải rất khác nhau.
+A request-stream opens one interaction and then emits many payloads. With 100 streams per second, each emitting an average of 500 payloads, payload throughput is 50,000 payloads/second. These two numbers describe very different loads.
 
-Nên ghi nhận riêng:
+Record separately:
 
-- Interaction started/s và completed/s.
-- Payload emitted/s và payload received/s.
-- Bytes emitted/s và bytes received/s.
-- Stream duration và số payload trung bình mỗi stream.
-- Số stream bị cancel hoặc kết thúc do lỗi.
+- Interactions started/s and completed/s.
+- Payloads emitted/s and payloads received/s.
+- Bytes emitted/s and bytes received/s.
+- Stream duration and average payloads per stream.
+- Number of streams cancelled or ended with error.
 
-Với fire-and-forget, việc Mono<Void> hoàn tất phía client chỉ cho biết thao tác gửi ở phía client đã hoàn tất theo API. Nó không chứng minh handler server đã hoàn thành nghiệp vụ. Nếu cần goodput nghiệp vụ, phải có ACK, event log hoặc một chỉ số hoàn tất ở phía server.
+With fire-and-forget, `Mono<Void>` completing on the client only indicates that the client-side send call completed per the API. It does not prove the server handler finished the business work. If business goodput is required, you need an ACK, event log, or server-side completion metric.
 
-## 3. Hiểu p50, p95 và p99
+## 3. Understanding p50, p95, and p99
 
-Phân vị pX là giá trị mà X phần trăm mẫu có độ trễ nhỏ hơn hoặc bằng. Ví dụ:
+Percentile pX is the value below or equal to which X percent of samples fall. For example:
 
-- **p50:** một nửa request hoàn tất trong thời gian này hoặc nhanh hơn; đây là median.
-- **p95:** 95% request hoàn tất trong thời gian này hoặc nhanh hơn; 5% chậm hơn.
-- **p99:** 99% request hoàn tất trong thời gian này hoặc nhanh hơn; 1% chậm hơn.
+- **p50:** half of requests finish in this time or faster; this is the median.
+- **p95:** 95% of requests finish in this time or faster; 5% are slower.
+- **p99:** 99% of requests finish in this time or faster; 1% are slower.
 
-Giả sử một phép đo có kết quả:
+Suppose a measurement yields:
 
-| Chỉ số | Độ trễ |
+| Metric | Latency |
 |---|---:|
 | Mean | 42 ms |
 | p50 | 18 ms |
 | p95 | 95 ms |
 | p99 | 420 ms |
-| Max | 2.800 ms |
+| Max | 2,800 ms |
 
-Mean 42 ms không cho thấy 1% request chậm hơn 420 ms và request chậm nhất gần 3 giây. Với ứng dụng realtime, các đuôi phân phối này có thể làm dashboard, điều khiển thiết bị hoặc tương tác người dùng bị giật.
+A 42 ms mean hides the fact that 1% of requests are slower than 420 ms and the slowest request takes nearly 3 seconds. For realtime applications, these distribution tails can make dashboards, device control, or user interactions stutter.
 
-### Ví dụ phân phối có cùng mean nhưng tail khác nhau
+### Example of Distributions with the Same Mean but Different Tails
 
-Hai phiên bản có thể có mean gần bằng nhau nhưng p99 rất khác:
+Two versions can have nearly equal means while having vastly different p99 values:
 
-| Phiên bản | Mean | p50 | p95 | p99 |
+| Version | Mean | p50 | p95 | p99 |
 |---|---:|---:|---:|---:|
 | A | 40 ms | 35 ms | 60 ms | 90 ms |
 | B | 40 ms | 20 ms | 75 ms | 600 ms |
 
-Phiên bản B có nhiều request rất nhanh, nhưng một nhóm nhỏ phải chờ lâu. Chỉ nhìn mean sẽ bỏ lỡ khác biệt này.
+Version B has many very fast requests, but a small group must wait much longer. Looking only at the mean misses this difference.
 
-p95 và p99 đặc biệt hữu ích khi hệ thống có queue, GC pause, pool contention, network retransmission hoặc một upstream thỉnh thoảng phản hồi chậm. Không nên chỉ theo dõi p99: hãy xem cả p50 để nhận biết mức nền và p95/p99 để nhận biết tail latency.
+p95 and p99 are especially useful when a system experiences queues, GC pauses, pool contention, network retransmissions, or an occasionally slow upstream. Do not monitor only p99: check p50 as well to see the baseline, and p95/p99 to see tail latency.
 
-### Chọn phân vị theo mục tiêu dịch vụ
+### Choosing Percentiles by Service Goal
 
-| Mục tiêu | Ví dụ chỉ số |
+| Goal | Example metric |
 |---|---|
-| Trải nghiệm phổ biến | p50 |
-| Phần lớn request | p95 |
-| Tail latency quan trọng | p99 |
-| Phân tích sự cố hiếm | p99.9, max, trace mẫu |
-| Độ ổn định toàn hệ thống | Phân vị theo route, node, interaction và cửa sổ thời gian |
+| Common experience | p50 |
+| Majority of requests | p95 |
+| Critical tail latency | p99 |
+| Rare incident analysis | p99.9, max, sample traces |
+| System-wide stability | Percentiles by route, node, interaction, and time window |
 
-Không có một phân vị duy nhất phù hợp cho mọi route. Route điều khiển thiết bị có thể cần p99 thấp; route xuất báo cáo dài có thể quan tâm throughput và thời gian hoàn tất hơn.
+No single percentile fits every route. A device-control route may require low p99; a long report-export route may care more about throughput and completion time.
 
-## 4. Vì sao mean không đủ và max cũng không đủ?
+## 4. Why Neither Mean Nor Max Is Enough
 
-Mean tổng hợp tất cả mẫu thành một số. Một nhóm request rất chậm có thể bị che bởi số lượng lớn request nhanh. Max lại phản ánh đúng một mẫu chậm nhất nhưng rất nhạy với outlier, số lượng mẫu và thời gian quan sát.
+The mean aggregates all samples into one number. A group of very slow requests can be masked by a large volume of fast requests. Max captures the single slowest sample, yet is highly sensitive to outliers, sample count, and observation duration.
 
-Phân vị cung cấp thêm hình dạng của phân phối. Khi xem mean, p50, p95, p99 và max cùng nhau, có thể đặt câu hỏi chẩn đoán:
+Percentiles reveal the shape of the distribution. Looking at mean, p50, p95, p99, and max together enables diagnostic questions:
 
-- Mean và p50 cùng tăng: phần lớn request chậm hơn, có thể do năng lực xử lý giảm.
-- p50 ổn định nhưng p99 tăng: có thể xuất hiện queue, contention hoặc một dependency có tail xấu.
-- p95 tăng đồng thời error rate tăng: có thể hệ thống đang tiến gần saturation.
-- Max tăng đơn lẻ nhưng các phân vị khác ổn định: kiểm tra GC pause, retry hiếm hoặc outlier của môi trường.
-- Throughput giảm trong khi latency tăng: dấu hiệu queue tăng hoặc tài nguyên đã bão hòa.
+- Mean and p50 both increase: most requests slowed down, possibly due to reduced processing capacity.
+- p50 is stable while p99 increases: queueing, contention, or a dependency with a bad tail may be occurring.
+- p95 increases while error rate rises: the system may be approaching saturation.
+- Max spikes alone while other percentiles stay stable: check GC pauses, rare retries, or environmental outliers.
+- Throughput drops while latency climbs: sign of growing queues or an exhausted resource.
 
-Không nên xóa mọi outlier khỏi dữ liệu chỉ để biểu đồ đẹp hơn. Một request mất 5 giây vẫn là trải nghiệm thật của một caller. Nếu cần loại bỏ lỗi do test harness, phải ghi rõ quy tắc loại trừ và báo cáo riêng số mẫu bị loại.
+Do not strip all outliers from data just to make charts look cleaner. A 5-second request is still a real caller experience. If test harness bugs must be excluded, document the exclusion rule explicitly and report the excluded sample count separately.
 
-## 5. Đo đúng ranh giới thời gian
+## 5. Measuring the Right Time Boundaries
 
-Với request-response, hãy đo từ thời điểm client bắt đầu gửi request đến khi response được nhận và decode xong ở tầng ứng dụng nếu đó là trải nghiệm caller cần đánh giá.
+For request-response, measure from when the client begins sending the request until the response is received and decoded at the application layer if that is the caller experience being evaluated.
 
-Ở mỗi tầng, có thể đặt timer riêng:
+Separate timers can be placed at each layer:
 
 ~~~mermaid
 flowchart LR
-    A["Client gửi request"] --> B["Transport và frame"]
+    A["Client sends request"] --> B["Transport and framing"]
     B --> C["Decode / route"]
-    C --> D["Service và database"]
+    C --> D["Service and database"]
     D --> E["Encode response"]
-    E --> F["Client nhận response"]
+    E --> F["Client receives response"]
 ~~~
 
-Các phép đo bổ sung giúp xác định nơi phát sinh latency:
+Additional measurements help pinpoint where latency arises:
 
-- Client end-to-end latency: toàn bộ thời gian caller chờ.
-- Server handler latency: thời gian xử lý trong handler và dependency được tính vào handler.
-- Database latency: thời gian query.
-- Serialization latency: encode/decode payload.
-- Connect/SETUP latency: thời gian thiết lập connection.
-- Queue wait: thời gian chờ trước khi công việc bắt đầu chạy.
+- Client end-to-end latency: total time the caller waits.
+- Server handler latency: processing time inside the handler and dependencies included in the handler.
+- Database latency: query time.
+- Serialization latency: payload encode/decode.
+- Connect/SETUP latency: connection establishment time.
+- Queue wait: wait time before work starts executing.
 
-Không cộng các percentile của từng tầng để suy ra percentile end-to-end. p99 của database cộng p99 của service không nhất thiết bằng p99 của request vì các phân phối và sự kiện chậm không xảy ra cùng mẫu. Hãy đo trực tiếp end-to-end; timer theo tầng dùng để điều tra.
+Do not sum per-layer percentiles to derive end-to-end percentiles. Database p99 plus service p99 does not necessarily equal request p99 because distributions and slow events do not occur on the same samples. Measure end-to-end directly; use per-layer timers for investigation.
 
-### Dùng đồng hồ monotonic cho thời lượng
+### Use a Monotonic Clock for Durations
 
-Trong cùng một process, đo thời lượng bằng System.nanoTime(), không dùng System.currentTimeMillis(). Đồng hồ monotonic không bị nhảy khi đồng hồ hệ thống được đồng bộ hoặc điều chỉnh.
+Within the same process, measure durations using `System.nanoTime()`, not `System.currentTimeMillis()`. A monotonic clock does not jump when the system clock is synchronized or adjusted.
 
 ~~~java
 long started = System.nanoTime();
@@ -198,21 +198,21 @@ return service.findStatus(deviceId)
     });
 ~~~
 
-Ví dụ này đo thời gian subscription tới terminal signal. Nếu publisher được tạo trước nhưng subscribe sau, hãy đặt thời điểm bắt đầu bên trong Flux.defer hoặc Mono.defer để mỗi subscription có mốc riêng.
+This example measures the time from subscription to terminal signal. If the publisher is created ahead of time and subscribed later, place the start timestamp inside `Flux.defer` or `Mono.defer` so each subscription gets its own starting mark.
 
-Không dùng nanoTime ở hai máy khác nhau để tính one-way latency vì giá trị không cùng clock domain. Nếu cần đo thời gian từ server phát event tới client nhận event, cần đồng bộ clock đủ chính xác hoặc dùng tracing/measurement design phù hợp. Với request-response, đo round-trip tại client thường đơn giản và đáng tin cậy hơn.
+Do not use `nanoTime` across two different machines to calculate one-way latency because the values do not share a clock domain. If you need to measure time from server event emission to client receipt, you need sufficiently accurate clock synchronization or an appropriate tracing/measurement design. For request-response, measuring round-trip at the client is usually simpler and more reliable.
 
-## 6. Đo request-stream đúng cách
+## 6. Measuring Request-Stream Properly
 
-Một stream có thể sống vài mili giây hoặc vài giờ. Chỉ ghi một timer từ lúc mở stream đến lúc complete sẽ không mô tả độ trễ của từng payload.
+A stream can live for milliseconds or hours. Recording a single timer from stream open to completion does not describe the latency of individual payloads.
 
-Nên tách ít nhất ba chỉ số:
+Separate at least three metrics:
 
-1. **Time to first item:** từ lúc client gửi request đến payload đầu tiên.
-2. **Inter-arrival latency:** khoảng thời gian giữa hai payload liên tiếp hoặc độ trễ từ event source tới client.
-3. **Stream lifetime:** từ lúc bắt đầu subscription đến complete, error hoặc cancel.
+1. **Time to first item:** from when the client sends the request to the first payload.
+2. **Inter-arrival latency:** elapsed time between two consecutive payloads, or latency from event source to client.
+3. **Stream lifetime:** from subscription start to complete, error, or cancel.
 
-Ví dụ đo time to first item và stream lifetime ở client:
+Example measuring time to first item and stream lifetime on the client:
 
 ~~~java
 Flux<ReadingEvent> measuredStream(RSocketRequester requester,
@@ -245,83 +245,83 @@ Flux<ReadingEvent> measuredStream(RSocketRequester requester,
 }
 ~~~
 
-Đây là ví dụ minh họa; timer và counter cần được inject từ MeterRegistry. Nếu stream không phát phần tử nào, time-to-first-item không có mẫu; cần ghi riêng stream-empty hoặc first-item-timeout để không làm metric biến mất khỏi phân tích.
+This is an illustrative example; the timers and counter must be injected from `MeterRegistry`. If a stream emits zero items, time-to-first-item produces no sample; track `stream-empty` or `first-item-timeout` separately so the case does not disappear from analysis.
 
-Inter-arrival time có thể được đo bằng cách giữ mốc nanoTime của payload trước đó. Nhưng inter-arrival thấp không đồng nghĩa event source latency thấp: server có thể phát dồn các event cũ sau một khoảng tắc nghẽn. Nếu cần event freshness, hãy mang event timestamp hoặc sequence trong payload và đo độ trễ nguồn tới consumer bằng clock đồng bộ hoặc watermark.
+Inter-arrival time can be measured by keeping the `nanoTime` mark of the previous payload. However, low inter-arrival time does not imply low event-source latency: the server might flush a burst of stale events after a congestion stall. If event freshness matters, include an event timestamp or sequence in the payload and measure source-to-consumer latency using synchronized clocks or watermarks.
 
-## 7. Thiết kế workload: open-loop và closed-loop
+## 7. Workload Design: Open-Loop and Closed-Loop
 
-Cách tạo tải ảnh hưởng trực tiếp tới kết quả đo.
+How load is generated directly affects measurement results.
 
-### Closed-loop load
+### Closed-Loop Load
 
-Trong mô hình closed-loop, mỗi virtual user gửi request mới sau khi request trước hoàn tất. Nếu latency tăng, tốc độ gửi tự giảm.
+In a closed-loop model, each virtual user sends a new request after the previous one completes. If latency increases, the send rate drops automatically.
 
-Ví dụ: mỗi client chỉ giữ một request đang chạy. Khi server chậm từ 20 ms lên 200 ms, client gửi ít request hơn. Điều này mô tả một client chờ response rồi mới tiếp tục, nhưng có thể che giấu queueing khi hệ thống quá tải.
+Example: each client keeps only one request in flight. When the server slows from 20 ms to 200 ms, the client sends fewer requests. This models a client waiting for a response before continuing, but can mask queueing when the system is overloaded.
 
-### Open-loop load
+### Open-Loop Load
 
-Trong mô hình open-loop, load generator phát request theo lịch hoặc tốc độ mục tiêu độc lập với thời gian response trước đó. Nếu server chậm, request vẫn tiếp tục đến theo tốc độ đã định, làm lộ queue và tail latency.
+In an open-loop model, the load generator emits requests on a schedule or target rate independent of previous response times. If the server slows down, requests keep arriving at the configured rate, exposing queues and tail latency.
 
-Ví dụ: gửi 1.000 request/giây trong suốt thời gian đo. Nếu server chỉ hoàn tất 700 request/giây, backlog sẽ tăng hoặc hệ thống bắt đầu từ chối/timeout. Kết quả cho thấy năng lực không đáp ứng offered load.
+Example: sending 1,000 requests/second throughout the measurement window. If the server only completes 700 requests/second, the backlog grows or the system begins rejecting/timing out. The results show that capacity cannot meet offered load.
 
 ~~~mermaid
 flowchart TD
-    A["Load generator"] --> B{"Mô hình tải"}
+    A["Load generator"] --> B{"Load model"}
     B --> C["Closed-loop"]
     B --> D["Open-loop"]
-    C --> E["Chờ response rồi gửi tiếp"]
-    D --> F["Gửi theo lịch độc lập response"]
-    E --> G["Có thể tự giảm offered load khi server chậm"]
-    F --> H["Lộ queueing và tail latency khi quá tải"]
+    C --> E["Wait for response then send next"]
+    D --> F["Send on schedule independent of response"]
+    E --> G["May self-throttle offered load when server slows"]
+    F --> H["Exposes queueing and tail latency under overload"]
 ~~~
 
-Không có mô hình nào luôn đúng. Closed-loop phù hợp khi người dùng thực sự chờ kết quả trước hành động tiếp theo. Open-loop phù hợp để kiểm tra hệ thống có chịu được tốc độ sự kiện đến cố định hay không. Nên thử cả hai khi workload production có cả hai kiểu.
+Neither model is universally right. Closed-loop fits when users genuinely wait for a result before the next action. Open-loop fits for verifying whether the system sustains a fixed incoming event rate. Test both when production traffic mixes both behaviors.
 
-### Coordinated omission
+### Coordinated Omission
 
-Coordinated omission xảy ra khi load generator ngừng tạo mẫu trong lúc hệ thống đang chậm, rồi chỉ đo những request được gửi sau khi response trước hoàn tất. Khoảng thời gian hệ thống bị nghẽn không được phản ánh đầy đủ trong histogram.
+Coordinated omission happens when a load generator pauses creating samples while the system is slow, then only measures requests sent after the previous response returns. Intervals during which the system stalled are underrepresented in the histogram.
 
-Để hạn chế sai lệch:
+To mitigate bias:
 
-- Dùng lịch phát request độc lập với response khi mô phỏng arrival rate cố định.
-- Ghi nhận thời điểm request dự kiến được phát và thời điểm thực tế được gửi.
-- Dùng load generator có khả năng ghi latency đã hiệu chỉnh theo khoảng thời gian bị bỏ qua nếu phù hợp.
-- Báo cáo offered rate, achieved rate và số request đang chờ cùng nhau.
+- Use a request schedule independent of responses when simulating a fixed arrival rate.
+- Record both the intended send time and the actual send time.
+- Use a load generator capable of recording corrected latency accounting for skipped intervals where appropriate.
+- Report offered rate, achieved rate, and pending request count together.
 
-Nếu dùng closed-loop, hãy mô tả rõ mô hình và không so sánh trực tiếp với kết quả open-loop như thể chúng đo cùng một workload.
+If using closed-loop, explicitly state the model and do not compare directly against open-loop results as though they measured the same workload.
 
-## 8. Dùng Little's Law để hiểu concurrency và queue
+## 8. Using Little's Law to Understand Concurrency and Queues
 
-Trong một hệ thống ổn định, Little's Law liên hệ số công việc trung bình đang nằm trong hệ thống, throughput và thời gian lưu lại:
+In a stable system, Little's Law relates the average number of items in the system, throughput, and residence time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số operation trung bình đang in-flight trong hệ thống.
-- \(\lambda\): throughput trung bình, operation/giây.
-- \(W\): thời gian trung bình một operation ở trong hệ thống, tính bằng giây.
+- \(L\): average number of in-flight operations in the system.
+- \(\lambda\): average throughput, operations/second.
+- \(W\): average time an operation spends in the system, in seconds.
 
-Ví dụ hệ thống hoàn tất trung bình 2.000 request/giây và latency trung bình là 50 ms:
+For example, a system completes an average of 2,000 requests/second with an average latency of 50 ms:
 
 \[
 L = 2\,000 \times 0.05 = 100
 \]
 
-Trung bình có khoảng 100 request đang in-flight. Nếu latency trung bình tăng lên 200 ms mà throughput vẫn 2.000 request/giây, số request in-flight trung bình tăng lên khoảng 400.
+On average, roughly 100 requests are in flight. If average latency rises to 200 ms while throughput stays at 2,000 requests/second, average in-flight requests rise to roughly 400.
 
-Đây là quan hệ ở trạng thái ổn định và dùng mean, không thay p95 hoặc p99 vào W. Khi backlog tăng liên tục, hệ thống chưa ở trạng thái ổn định; hãy đo queue depth và tốc độ đến/hoàn tất để thấy sự mất cân bằng.
+This relationship holds in steady state and uses means; do not plug p95 or p99 into W. When backlog grows continuously, the system is not in steady state; measure queue depth and arrival/completion rates to see the imbalance.
 
-Little's Law giúp đặt concurrency hợp lý. Tăng số client hoặc số stream không tự làm throughput tăng nếu database, CPU hoặc network đã bão hòa. Nó có thể chỉ làm queue và tail latency lớn hơn.
+Little's Law helps set sensible concurrency. Increasing clients or streams will not increase throughput if database, CPU, or network is already saturated. It may only grow queues and tail latency.
 
-## 9. Đo bằng Micrometer Timer và histogram
+## 9. Measuring with Micrometer Timers and Histograms
 
-Micrometer Timer phù hợp để ghi nhận thời lượng và số lần hoàn tất. Timer có thể xuất count, total time, max và histogram tùy registry/cấu hình.
+Micrometer `Timer` is well-suited to record durations and completion counts. A `Timer` can export count, total time, max, and histograms depending on the registry/configuration.
 
-Ví dụ tạo timer cho route request-response:
+Example creating a timer for a request-response route:
 
 ~~~java
 Timer requestTimer = Timer.builder("rsocket.request.latency")
@@ -341,9 +341,9 @@ Timer requestTimer = Timer.builder("rsocket.request.latency")
     .register(meterRegistry);
 ~~~
 
-publishPercentileHistogram() yêu cầu Micrometer xuất bucket histogram khi registry hỗ trợ. serviceLevelObjectives(...) bổ sung các ngưỡng bucket gắn với mục tiêu dịch vụ. Các ngưỡng nên bao phủ vùng latency cần phân tích; không nên tạo quá nhiều bucket tùy tiện vì mỗi tag/bucket làm tăng cardinality và chi phí lưu trữ.
+`publishPercentileHistogram()` tells Micrometer to export histogram buckets when the registry supports them. `serviceLevelObjectives(...)` adds bucket boundaries aligned with service targets. Thresholds should span the latency range under analysis; avoid adding excessive arbitrary buckets since every tag/bucket adds cardinality and storage cost.
 
-Đo publisher theo vòng đời:
+Measuring a publisher across its lifecycle:
 
 ~~~java
 Mono<DeviceStatus> measuredStatus(String deviceId) {
@@ -372,31 +372,31 @@ private Timer timerForOutcome(SignalType signal) {
 }
 ~~~
 
-Trong ứng dụng thực tế, nên tạo và cache Timer theo tập tag hữu hạn thay vì xây builder ở mỗi request. Ví dụ này minh họa việc ghi nhận cả complete, error và cancel. Đặt Timer.Sample bên trong defer để mỗi subscription có thời điểm bắt đầu riêng.
+In production applications, create and cache `Timer` instances over a finite tag set instead of building one on every request. This example illustrates recording complete, error, and cancel outcomes. Place `Timer.Sample` inside `defer` so each subscription gets its own start timestamp.
 
-### Client latency và server latency là hai metric khác nhau
+### Client Latency and Server Latency Are Different Metrics
 
-Nếu muốn đo trải nghiệm caller, timer nên bao quanh requester ở phía client. Nếu muốn biết handler mất bao lâu, timer ở server. Không đặt tên cả hai là cùng một latency metric.
+To measure caller experience, wrap the requester on the client side with a timer. To know how long a handler takes, put a timer on the server. Do not give both the same latency metric name.
 
-Ví dụ naming:
+Naming examples:
 
-| Metric | Vị trí | Ý nghĩa |
+| Metric | Location | Meaning |
 |---|---|---|
-| rsocket.client.request.latency | Client | Thời gian caller chờ response |
-| rsocket.server.handler.latency | Server | Thời gian xử lý handler |
-| rsocket.connection.setup.latency | Client/server | Thời gian thiết lập connection |
-| rsocket.stream.time.to.first | Client | Thời gian đến payload đầu tiên |
-| rsocket.stream.lifetime | Client/server | Tuổi thọ interaction |
-| rsocket.payload.received | Client | Số payload nhận được |
-| rsocket.payload.bytes | Client/server | Số byte truyền |
+| rsocket.client.request.latency | Client | Time caller waits for response |
+| rsocket.server.handler.latency | Server | Handler processing duration |
+| rsocket.connection.setup.latency | Client/server | Connection establishment duration |
+| rsocket.stream.time.to.first | Client | Time to first payload |
+| rsocket.stream.lifetime | Client/server | Interaction lifetime |
+| rsocket.payload.received | Client | Number of payloads received |
+| rsocket.payload.bytes | Client/server | Number of bytes transferred |
 
-Đừng đặt tag là deviceId, userId, requestId hoặc eventId trên Timer histogram nếu các giá trị này có thể rất nhiều. Tag có cardinality cao có thể làm Prometheus hoặc metrics backend phình số time series. Dùng log hoặc trace để tìm từng request; metrics nên dùng tag hữu hạn như route template, interaction, outcome và region.
+Do not tag histogram timers with `deviceId`, `userId`, `requestId`, or `eventId` when those values can be numerous. High-cardinality tags can blow up Prometheus or metrics backend time-series counts. Use logs or traces to inspect individual requests; metrics should use bounded tags such as route template, interaction, outcome, and region.
 
-## 10. Đọc percentile từ Prometheus histogram
+## 10. Reading Percentiles from Prometheus Histograms
 
-Khi dùng Micrometer Prometheus registry với histogram bucket, có thể tính p99 trên nhiều instance bằng cách cộng bucket trước khi tính quantile.
+When using the Micrometer Prometheus registry with histogram buckets, you can compute p99 across multiple instances by summing buckets before computing the quantile.
 
-Ví dụ metric Timer tên rsocket.request.latency được export thành histogram:
+For example, a `Timer` named `rsocket.request.latency` exported as a histogram:
 
 ~~~promql
 histogram_quantile(
@@ -407,7 +407,7 @@ histogram_quantile(
 )
 ~~~
 
-Tương tự, p95:
+Similarly, p95:
 
 ~~~promql
 histogram_quantile(
@@ -418,7 +418,7 @@ histogram_quantile(
 )
 ~~~
 
-Throughput hoàn tất có thể ước lượng từ rate của count:
+Completed throughput can be estimated from the rate of count:
 
 ~~~promql
 sum by (route) (
@@ -426,194 +426,194 @@ sum by (route) (
 )
 ~~~
 
-Tên metric thực tế phụ thuộc tên Timer, registry và quy tắc đặt tên. Hãy kiểm tra endpoint metrics của ứng dụng trước khi dùng query trong dashboard.
+Actual metric names depend on the `Timer` name, registry, and naming conventions. Check the application's metrics endpoint before using queries in dashboards.
 
-### Không lấy trung bình p99 của từng instance
+### Do Not Average Per-Instance p99 Values
 
-Giả sử Node A có p99 là 50 ms và Node B có p99 là 500 ms. Trung bình hai p99 thành 275 ms không phải p99 của toàn cluster.
+Suppose Node A has a p99 of 50 ms and Node B has a p99 of 500 ms. Averaging the two p99 values to 275 ms is not the cluster-wide p99.
 
-Percentile không phải đại lượng cộng được. Để tính quantile tổng hợp, cần cộng histogram bucket tương ứng rồi mới áp dụng histogram_quantile. Nếu chỉ có client-side percentile đã tính riêng trên từng instance, không thể ghép chúng thành percentile toàn hệ thống một cách chính xác.
+Percentiles are not additive. To compute an aggregated quantile, sum the corresponding histogram buckets first and then apply `histogram_quantile`. If you only have client-side percentiles computed individually on each instance, they cannot be accurately combined into a system-wide percentile.
 
-### Histogram bucket ảnh hưởng độ chính xác
+### Histogram Buckets Affect Accuracy
 
-Histogram lượng tử hóa độ trễ vào các bucket. Nếu bucket quá rộng quanh vùng p99, kết quả quantile sẽ kém chính xác. Hãy đặt bucket dày hơn ở vùng quan trọng của SLO và theo dõi số mẫu trong mỗi cửa sổ.
+Histograms quantize latency into buckets. If buckets are too wide around the p99 region, quantile estimates lose accuracy. Place denser buckets in SLO-critical ranges and track sample counts per window.
 
-Client-side percentile của Micrometer có thể hữu ích cho từng process nhưng thường không thể tổng hợp chính xác giữa các instance. Histogram bucket phù hợp hơn khi cần aggregate qua Prometheus.
+Micrometer client-side percentiles can be useful per process, but generally cannot be accurately aggregated across instances. Histogram buckets are better suited when aggregating via Prometheus.
 
-## 11. Số lượng mẫu và cửa sổ thời gian
+## 11. Sample Count and Time Window
 
-Percentile ở đuôi cần đủ mẫu. Nếu chỉ có 100 request, p99 gần như phụ thuộc vào một mẫu cao nhất; nó không phải ước lượng ổn định. Với 10.000 mẫu, 1% tail tương ứng khoảng 100 mẫu, nhưng độ ổn định vẫn phụ thuộc phân phối và cách lấy mẫu.
+Tail percentiles require enough samples. With only 100 requests, p99 depends almost entirely on the single highest sample; it is not a stable estimate. With 10,000 samples, the 1% tail corresponds to roughly 100 samples, though stability still depends on the distribution and sampling method.
 
-Hãy cân nhắc:
+Consider:
 
-- Thu thập đủ request cho từng route và từng interaction.
-- Dùng cửa sổ thời gian phù hợp với traffic, ví dụ 1-5 phút cho dashboard vận hành và cửa sổ dài hơn cho benchmark.
-- Không gộp một giờ traffic thấp với một phút spike nếu mục tiêu là phân tích spike.
-- Hiển thị số mẫu cùng percentile để người đọc biết độ tin cậy.
-- Lặp benchmark nhiều lần và báo cáo độ dao động giữa các lần chạy.
+- Collect enough requests per route and per interaction.
+- Use a time window suited to traffic, such as 1–5 minutes for operational dashboards and longer windows for benchmarks.
+- Do not pool one hour of low traffic with a one-minute spike if the goal is analyzing the spike.
+- Display sample counts alongside percentiles so readers know confidence levels.
+- Repeat benchmarks multiple times and report variance across runs.
 
-Với p99.9, cần lượng mẫu lớn hơn đáng kể để có đủ quan sát ở tail. Không nên báo cáo p99.9 với vài trăm request rồi xem đó là kết quả chắc chắn.
+For p99.9, significantly larger sample counts are needed to have enough tail observations. Do not report p99.9 from a few hundred requests and treat it as a reliable figure.
 
-Percentile trên cửa sổ ngắn có thể nhảy mạnh khi traffic ít. Có thể dùng histogram dài hơn hoặc bổ sung trace mẫu để chẩn đoán, nhưng phải ghi rõ cửa sổ và số lượng request.
+Percentiles over short windows can swing wildly when traffic is light. You can use longer histograms or supplement with sample traces for diagnosis, while explicitly documenting the window and request count.
 
-## 12. Quy trình benchmark RSocket có thể lặp lại
+## 12. Repeatable RSocket Benchmark Procedure
 
-Một benchmark có ý nghĩa cần cố định các yếu tố ảnh hưởng. Quy trình gợi ý:
+A meaningful benchmark requires holding influencing factors constant. Suggested workflow:
 
-### Bước 1: định nghĩa workload
+### Step 1: Define the workload
 
-Ghi rõ:
+Specify:
 
-- Interaction model: request-response, request-stream, request-channel hay fire-and-forget.
-- Route và logic nghiệp vụ được đo.
-- Kích thước payload và metadata.
-- Tỷ lệ thành công/lỗi dự kiến.
-- Số connection, số stream đồng thời và offered rate.
-- Thời gian chạy, warm-up và thời gian nghỉ.
-- Transport TCP hay WebSocket, TLS có bật hay không.
+- Interaction model: request-response, request-stream, request-channel, or fire-and-forget.
+- Route and business logic being measured.
+- Payload and metadata sizes.
+- Expected success/error ratio.
+- Connection count, concurrent stream count, and offered rate.
+- Run duration, warm-up, and cooldown intervals.
+- Transport TCP or WebSocket, and whether TLS is enabled.
 
-### Bước 2: tách setup khỏi steady-state
+### Step 2: Separate setup from steady-state
 
-Đo riêng connection setup nếu đó là mục tiêu. Với benchmark throughput steady-state, tạo connection trước, chờ sẵn sàng rồi mới bắt đầu cửa sổ đo. Nếu mỗi operation mở một connection mới trong khi production tái sử dụng connection, kết quả sẽ không phản ánh workload thật.
+Measure connection setup separately if that is the objective. For steady-state throughput benchmarks, establish connections ahead of time, wait until ready, and then start the measurement window. Opening a new connection per operation when production reuses connections yields results unrepresentative of real workloads.
 
-### Bước 3: warm-up JVM
+### Step 3: Warm up the JVM
 
-JVM cần thời gian để class loading, JIT compilation, profile và tối ưu code. Chạy warm-up trước khi lấy số liệu. Không lấy vài giây đầu làm kết quả steady-state.
+The JVM needs time for class loading, JIT compilation, profiling, and code optimization. Run warm-up before collecting measurements. Do not use the first few seconds as steady-state results.
 
-### Bước 4: tăng tải theo từng mức
+### Step 4: Ramp load in steps
 
-Ví dụ chạy 100, 250, 500, 1.000, 1.500 và 2.000 request/giây. Ở mỗi mức, giữ đủ lâu để quan sát throughput, latency distribution, error và tài nguyên. Không nhảy thẳng tới tải cực đại nếu chưa biết điểm saturation.
+For example, run 100, 250, 500, 1,000, 1,500, and 2,000 requests/second. Hold each step long enough to observe throughput, latency distribution, errors, and resources. Do not jump straight to peak load before knowing the saturation point.
 
-### Bước 5: đo trong cửa sổ ổn định
+### Step 5: Measure during the steady window
 
-Ghi offered rate, completed rate, goodput, p50/p95/p99, error/timeout, active connection, active stream, CPU, heap, GC và queue depth. Nếu throughput vẫn tăng trong khi p99 tăng đột biến, hệ thống có thể đang tiến gần điểm bão hòa.
+Record offered rate, completed rate, goodput, p50/p95/p99, error/timeout, active connections, active streams, CPU, heap, GC, and queue depth. If throughput keeps climbing while p99 spikes sharply, the system may be nearing saturation.
 
-### Bước 6: lặp lại và ghi môi trường
+### Step 6: Repeat and document environment
 
-Ghi phiên bản JDK, Spring, Reactor, RSocket, Netty, cấu hình heap, CPU, memory, OS, kernel, transport, TLS, network path và cấu hình database/broker. Chạy nhiều lần trong điều kiện tương đương để phân biệt thay đổi thực với nhiễu môi trường.
+Record JDK, Spring, Reactor, RSocket, Netty versions, heap config, CPU, memory, OS, kernel, transport, TLS, network path, and database/broker configuration. Run multiple times under equivalent conditions to separate real changes from environmental noise.
 
-## 13. JMH và load test end-to-end dùng cho mục đích khác nhau
+## 13. JMH and End-to-End Load Tests Serve Different Purposes
 
-JMH phù hợp đo các đoạn code nhỏ trong JVM như:
+JMH is well-suited for measuring small pieces of JVM code such as:
 
-- Encode/decode DTO.
-- Chuyển đổi payload.
-- Tạo metadata hoặc route.
-- Áp dụng operator trên publisher trong phạm vi benchmark cô lập.
-- So sánh cấu trúc dữ liệu hoặc thuật toán.
+- DTO encode/decode.
+- Payload conversion.
+- Metadata or route construction.
+- Applying operators on publishers in an isolated benchmark scope.
+- Comparing data structures or algorithms.
 
-JMH không tự thay thế một load test RSocket qua mạng. Nếu benchmark cần đo TCP/WebSocket, connection multiplexing, backpressure, network latency, server queue và nhiều client đồng thời, cần một load generator end-to-end có thể mở connection và phát đúng interaction.
+JMH by itself does not replace an RSocket load test over the network. If the benchmark needs to measure TCP/WebSocket, connection multiplexing, backpressure, network latency, server queues, and multiple concurrent clients, an end-to-end load generator capable of opening connections and emitting real interactions is needed.
 
-| Công cụ/phương pháp | Dùng để đo | Không nên dùng để kết luận |
+| Tool/method | Used to measure | Should not be used to conclude |
 |---|---|---|
-| JMH | Chi phí CPU/memory của đoạn code trong JVM | Capacity của cluster RSocket qua mạng |
-| Unit benchmark | Mapping, codec, operator nhỏ | Tail latency production |
-| RSocket integration test | Độ đúng của interaction và lifecycle | Throughput cực đại |
-| End-to-end load test | Throughput, latency, saturation trên hệ thống thật | Micro-cost của một method |
-| Production metrics/tracing | Hành vi workload thực | So sánh công bằng nếu môi trường thay đổi |
+| JMH | CPU/memory cost of a JVM code snippet | RSocket cluster capacity over a network |
+| Unit benchmark | Mapping, codecs, small operators | Production tail latency |
+| RSocket integration test | Interaction correctness and lifecycle | Peak throughput |
+| End-to-end load test | Throughput, latency, saturation on a real system | Micro-cost of a single method |
+| Production metrics/tracing | Behavior under real traffic | Fair comparisons if the environment changed |
 
-Nếu codec là nút thắt, dùng JMH để cô lập chi phí encode/decode rồi dùng load test để xác nhận tác động end-to-end. Không ngoại suy tỷ lệ tăng tốc từ microbenchmark thành tỷ lệ tăng throughput của toàn hệ thống.
+If the codec is the bottleneck, use JMH to isolate encode/decode cost and then use a load test to confirm end-to-end impact. Do not extrapolate a microbenchmark speedup ratio directly into a whole-system throughput gain.
 
-## 14. Tránh để load generator trở thành nút thắt
+## 14. Avoid Making the Load Generator the Bottleneck
 
-Load generator cũng tiêu thụ CPU, heap, network và event loop. Nếu máy phát tải bão hòa trước server, throughput đo được là giới hạn của generator.
+The load generator also consumes CPU, heap, network, and event loops. If the load-generating machine saturates before the server, measured throughput is merely the generator's limit.
 
-Kiểm tra:
+Check:
 
-- CPU và GC của load generator.
-- Số connection và socket giới hạn.
-- Network interface và bandwidth.
-- Số event loop/thread.
-- Khả năng phát request đúng offered rate.
-- Queue nội bộ của generator.
-- Độ trễ từ thời điểm dự kiến phát đến thời điểm thực sự gửi.
+- Load generator CPU and GC.
+- Connection and socket limits.
+- Network interface and bandwidth.
+- Event loop/thread counts.
+- Ability to emit requests at the offered rate.
+- Internal queues inside the generator.
+- Delay between scheduled emit time and actual send time.
 
-Có thể chạy nhiều load generator trên các máy riêng để tăng offered load. Dùng cùng cấu hình và phân chia tải rõ ràng; tránh để các máy phát tải cùng tranh một CPU hoặc network interface yếu.
+You can run multiple load generators on separate machines to increase offered load. Use identical configurations and partition load cleanly; avoid placing generators on the same contended CPU or weak network interface.
 
-Nếu đo one-way latency giữa nhiều host, cần clock synchronization và biết sai số đồng hồ. Với round-trip latency, đo tại client bằng monotonic clock để tránh phụ thuộc đồng bộ đồng hồ giữa hai máy.
+If measuring one-way latency across multiple hosts, clock synchronization and knowing clock skew are required. For round-trip latency, measure on the client with a monotonic clock to avoid depending on cross-host clock synchronization.
 
-## 15. Theo dõi saturation và nguyên nhân tail latency
+## 15. Monitoring Saturation and Causes of Tail Latency
 
-Khi throughput không tăng dù offered load tăng, hệ thống có thể đã đạt saturation. Dấu hiệu thường gặp:
+When throughput stops climbing despite increasing offered load, the system may have reached saturation. Common signs:
 
-- CPU gần 100% hoặc một event loop thread bị nóng.
-- Heap tăng, GC pause dài hoặc allocation rate cao.
-- Database connection pool cạn.
-- Pending acquire hoặc queue depth tăng.
-- Netty event loop bị block.
-- Upstream WebClient hoặc broker chậm.
-- Network bandwidth hoặc packet retransmission tăng.
-- Active stream tăng nhưng payload consumption giảm.
-- Timeout, cancellation và reconnect tăng.
+- CPU near 100% or a hot event-loop thread.
+- Heap growth, long GC pauses, or high allocation rate.
+- Exhausted database connection pool.
+- Rising pending acquires or queue depth.
+- Blocked Netty event loop.
+- Slow upstream `WebClient` or broker.
+- Rising network bandwidth usage or packet retransmissions.
+- Active streams increasing while payload consumption drops.
+- Rising timeouts, cancellations, and reconnects.
 
-Cần xem latency percentile cùng metrics tài nguyên. Một p99 tăng không tự chỉ ra nguyên nhân; nó là tín hiệu để drill down theo route, node, dependency và trace.
+Latency percentiles must be examined alongside resource metrics. A rising p99 does not pinpoint the cause by itself; it is a signal to drill down by route, node, dependency, and trace.
 
-### Không tối ưu throughput bằng cách bỏ qua tail
+### Do Not Optimize Throughput by Ignoring the Tail
 
-Ví dụ tăng prefetch hoặc buffer có thể làm throughput ngắn hạn tăng, nhưng cũng có thể làm queue sâu và p99 xấu hơn. Tăng concurrency có thể giữ CPU bận hơn nhưng kéo dài thời gian chờ database. Tối ưu cần đánh giá cả throughput, goodput, latency và error.
+For example, increasing prefetch or buffers can boost short-term throughput, yet also deepen queues and worsen p99. Increasing concurrency can keep CPUs busier while lengthening database wait times. Optimization requires evaluating throughput, goodput, latency, and errors together.
 
-Một điểm vận hành tốt thường nằm trước vùng saturation: throughput đạt gần mức mục tiêu nhưng queue vẫn ổn định, p95/p99 trong giới hạn và hệ thống còn capacity cho burst.
+A healthy operating point usually sits before the saturation zone: throughput nears the target while queues stay flat, p95/p99 remain within bounds, and the system retains capacity for bursts.
 
-## 16. Xây dựng bảng báo cáo benchmark
+## 16. Building a Benchmark Report Table
 
-Một báo cáo tối thiểu nên có dạng:
+A minimal report should look like:
 
 | Offered rate | Completed/s | Goodput/s | p50 | p95 | p99 | Error rate | CPU |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 250/s | 250 | 249 | 12 ms | 20 ms | 35 ms | 0,1% | 22% |
-| 500/s | 500 | 498 | 14 ms | 28 ms | 55 ms | 0,2% | 35% |
-| 1.000/s | 998 | 990 | 18 ms | 45 ms | 110 ms | 0,8% | 58% |
-| 1.500/s | 1.420 | 1.380 | 35 ms | 180 ms | 620 ms | 2,8% | 82% |
-| 2.000/s | 1.510 | 1.420 | 90 ms | 520 ms | 1.900 ms | 6,0% | 96% |
+| 250/s | 250 | 249 | 12 ms | 20 ms | 35 ms | 0.1% | 22% |
+| 500/s | 500 | 498 | 14 ms | 28 ms | 55 ms | 0.2% | 35% |
+| 1,000/s | 998 | 990 | 18 ms | 45 ms | 110 ms | 0.8% | 58% |
+| 1,500/s | 1,420 | 1,380 | 35 ms | 180 ms | 620 ms | 2.8% | 82% |
+| 2,000/s | 1,510 | 1,420 | 90 ms | 520 ms | 1,900 ms | 6.0% | 96% |
 
-Các con số trên chỉ minh họa cách trình bày, không phải kết quả benchmark RSocket thực tế.
+The numbers above only illustrate the presentation format, not actual RSocket benchmark results.
 
-Bảng cho thấy ở 1.500-2.000 offered request/s, completed throughput không tăng tương ứng, trong khi p95/p99 và error rate tăng nhanh. Điểm này có thể là vùng saturation. Chỉ nhìn throughput tối đa sẽ dễ chọn mức tải không ổn định.
+The table shows that at 1,500–2,000 offered requests/s, completed throughput no longer scales proportionally, while p95/p99 and error rate climb sharply. This point may indicate the saturation region. Looking only at peak throughput makes it easy to pick an unstable load level.
 
-Một báo cáo tốt còn có:
+A thorough report also includes:
 
-- Số mẫu và thời lượng cửa sổ.
-- Payload size và interaction model.
+- Sample counts and window duration.
+- Payload sizes and interaction model.
 - Connection/stream concurrency.
-- Transport và TLS.
-- JVM, CPU, memory và GC.
-- Node có lỗi hoặc outlier.
-- Offered rate và achieved rate.
-- Histogram hoặc biểu đồ latency distribution.
-- Ghi chú về warm-up và lần chạy.
+- Transport and TLS.
+- JVM, CPU, memory, and GC.
+- Nodes with errors or outliers.
+- Offered rate and achieved rate.
+- Histograms or latency distribution charts.
+- Notes on warm-up and run iterations.
 
-## 17. Những lỗi đo lường thường gặp
+## 17. Common Measurement Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Chỉ báo cáo mean | Che khuất tail latency | Báo cáo p50, p95, p99 và max |
-| Chỉ đếm request/giây cho stream | Không biết số payload thực tế | Đo interaction, payload và byte riêng |
-| Chỉ đo server handler | Bỏ qua network, queue và codec phía client | Đo end-to-end ở client cùng metric theo tầng |
-| Dùng currentTimeMillis cho duration | Bị ảnh hưởng khi clock hệ thống điều chỉnh | Dùng System.nanoTime |
-| Dùng closed-loop cho arrival rate cố định | Offered load tự giảm khi server chậm | Dùng open-loop hoặc báo rõ load model |
-| Bỏ qua coordinated omission | Histogram đánh giá thấp khoảng nghẽn | Ghi lịch phát và dùng load generator phù hợp |
-| Lấy trung bình p99 của các node | Quantile tổng hợp sai | Aggregate histogram bucket rồi tính quantile |
-| Đo quá ít mẫu cho p99 | Tail estimate không ổn định | Tăng số mẫu và báo sample count |
-| Warm-up không đủ | Kết quả bị ảnh hưởng bởi JIT/class loading | Warm-up trước cửa sổ đo |
-| Mở connection cho mọi request | Benchmark không giống production reuse | Đo setup riêng và reuse connection khi phù hợp |
-| Load generator bị bão hòa | Đánh giá thấp năng lực server | Theo dõi generator và phân tán tải |
-| Bỏ request lỗi khỏi báo cáo | Goodput bị hiểu nhầm là throughput | Báo lỗi, timeout và cancel riêng |
-| Gắn tag metric bằng userId/eventId | Cardinality tăng mạnh | Dùng tag hữu hạn; trace/log cho từng request |
-| Cộng percentile từng tầng | Suy ra end-to-end sai | Đo end-to-end trực tiếp |
-| Chỉ tối ưu throughput | p99 hoặc error rate có thể xấu đi | Đánh giá throughput, goodput, latency và saturation cùng lúc |
+| Reporting only the mean | Masks tail latency | Report p50, p95, p99, and max |
+| Counting only requests/second for streams | Hides actual payload volume | Measure interactions, payloads, and bytes separately |
+| Measuring only the server handler | Misses network, queues, and client codecs | Measure end-to-end on the client plus per-layer metrics |
+| Using `currentTimeMillis` for duration | Affected by system clock adjustments | Use `System.nanoTime` |
+| Using closed-loop for a fixed arrival rate | Offered load throttles when server slows | Use open-loop or state load model explicitly |
+| Ignoring coordinated omission | Histogram underestimates stall periods | Record emit schedule and use an appropriate load generator |
+| Averaging per-node p99s | Incorrect aggregated quantile | Aggregate histogram buckets before computing quantiles |
+| Measuring too few samples for p99 | Unstable tail estimate | Increase sample count and report sample count |
+| Insufficient warm-up | Results skewed by JIT/class loading | Warm up before the measurement window |
+| Opening a connection per request | Benchmark diverges from production reuse | Measure setup separately and reuse connections when appropriate |
+| Saturated load generator | Underestimates server capacity | Monitor generator and distribute load |
+| Omitting failed requests from reports | Goodput mistaken for throughput | Report errors, timeouts, and cancellations separately |
+| Tagging metrics with `userId`/`eventId` | High cardinality explosion | Use bounded tags; use traces/logs for per-request detail |
+| Summing per-layer percentiles | Invalid end-to-end inference | Measure end-to-end directly |
+| Optimizing only throughput | p99 or error rate can degrade | Evaluate throughput, goodput, latency, and saturation together |
 
-## Kết luận
+## Conclusion
 
-Thông lượng cho biết hệ thống hoàn thành bao nhiêu công việc trong một giây; phân vị độ trễ cho biết phần lớn và nhóm request chậm nhất phải chờ bao lâu. Mean hữu ích để mô tả xu hướng tổng thể nhưng không đủ để đánh giá trải nghiệm realtime. Hãy theo dõi p50, p95, p99 cùng error rate, timeout, throughput và goodput.
+Throughput tells you how much work a system completes per second; latency percentiles tell you how long the majority and the slowest group of requests must wait. The mean helps describe overall trends, but is insufficient for evaluating realtime experience. Track p50, p95, and p99 alongside error rate, timeouts, throughput, and goodput.
 
-Với RSocket, đo riêng interaction, payload, byte và vòng đời stream. Dùng timer end-to-end ở client, timer theo tầng để điều tra, histogram để tổng hợp percentile qua nhiều node và load model phù hợp với workload. Warm-up JVM, tránh coordinated omission, kiểm tra load generator và ghi lại môi trường benchmark. Khi throughput chững lại trong khi p95/p99 tăng, hãy tìm điểm saturation thay vì chỉ tăng concurrency hoặc buffer.
+With RSocket, measure interactions, payloads, bytes, and stream lifetimes separately. Use end-to-end timers on the client, per-layer timers for investigation, histograms to aggregate percentiles across nodes, and a load model suited to the workload. Warm up the JVM, avoid coordinated omission, verify the load generator, and document the benchmark environment. When throughput plateaus while p95/p99 rise, look for the saturation point rather than merely increasing concurrency or buffers.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer — Timers và Distribution Statistics](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
-- [Micrometer — Histograms và Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
+- [Micrometer — Timers and Distribution Statistics](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html)
 - [Prometheus — Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
 - [OpenJDK JMH — Java Microbenchmark Harness](https://github.com/openjdk/jmh)
 - [HdrHistogram — High Dynamic Range Histogram](https://github.com/HdrHistogram/HdrHistogram)
-- [Project Reactor — Metrics và instrumentation](https://projectreactor.io/docs/core/release/reference/)
+- [Project Reactor — Metrics and instrumentation](https://projectreactor.io/docs/core/release/reference/)
 - [RSocket Protocol](https://rsocket.io/about/protocol/)

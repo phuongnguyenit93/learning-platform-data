@@ -1,30 +1,30 @@
-# Truyền thông tin kiểu dữ liệu cho generic và Publisher
+# Passing Data Type Information for Generics and Publishers
 
-## Bối cảnh: codec cần biết kiểu của từng giá trị được trao đổi
+## Context: Codecs Need to Know the Type of Each Exchanged Value
 
-RSocketRequester cho phép ứng dụng gửi và nhận DTO Java thay vì tự thao tác với byte buffer. Khi gọi một route, client cung cấp dữ liệu đầu vào bằng data(...) và khai báo kiểu response bằng retrieveMono(...) hoặc retrieveFlux(...). Spring dùng các codec trong RSocketStrategies để chuyển đổi giữa đối tượng Java và payload RSocket.
+RSocketRequester lets applications send and receive Java DTOs instead of manually manipulating byte buffers. When calling a route, the client supplies input data via data(...) and declares the response type via retrieveMono(...) or retrieveFlux(...). Spring uses the codecs in RSocketStrategies to convert between Java objects and RSocket payloads.
 
-Với kiểu đơn giản như String, byte[] hoặc một DTO không generic, Spring thường có thể chọn codec dựa trên kiểu cụ thể. Nhưng Java dùng type erasure: thông tin tham số generic như Reading trong Envelope<Reading> không luôn còn sẵn ở runtime nếu chỉ truyền Class<?>. Với Publisher phát nhiều phần tử, Spring cũng cần biết kiểu của từng phần tử để chọn encoder và mã hóa đúng cách.
+For simple types such as String, byte[], or a non-generic DTO, Spring can usually pick a codec based on the concrete class. However, Java uses type erasure: generic parameter info such as Reading in Envelope<Reading> is not always available at runtime if only Class<?> is passed. For a Publisher emitting multiple elements, Spring also needs to know the type of each element to select an encoder and serialize properly.
 
-RSocketRequester cung cấp hai cách truyền gợi ý kiểu:
+RSocketRequester provides two ways to pass type hints:
 
-- **Class<?>** cho kiểu phần tử cụ thể, không cần giữ tham số generic.
-- **ParameterizedTypeReference<?>** khi kiểu phần tử có chứa generic như Envelope<Reading>, List<DeviceEvent> hoặc Map<String, Reading>.
+- **Class<?>** for a concrete element type without needing to retain generic type parameters.
+- **ParameterizedTypeReference<?>** when the element type contains generics such as Envelope<Reading>, List<DeviceEvent>, or Map<String, Reading>.
 
-Các overload tương ứng có ở cả phía gửi dữ liệu Publisher và phía khai báo kiểu response. Dùng đúng gợi ý kiểu giúp codec chọn đúng cách encode/decode, tránh mất thông tin generic và giảm việc dò encoder lặp lại cho từng phần tử trong một luồng.
+Matching overloads exist on both the Publisher data-sending side and the response type declaration side. Using the right type hint helps codecs choose the proper encoding/decoding strategy, avoids losing generic information, and reduces repeated encoder lookups for every element in a stream.
 
-## 1. Vì sao generic type bị mất ở runtime?
+## 1. Why Are Generic Types Lost at Runtime?
 
-Java giữ kiểu generic chủ yếu ở thời điểm biên dịch. Ví dụ, hai biến sau có kiểu khai báo khác nhau:
+Java retains generic types primarily at compile time. For example, the following two variables have different declared types:
 
 ~~~java
 List<Reading> readings;
 List<DeviceEvent> events;
 ~~~
 
-Nhưng ở runtime, cả hai đều có class là List. Nếu chỉ truyền List.class, codec không thể suy ra phần tử bên trong là Reading hay DeviceEvent từ Class đó.
+At runtime, however, both have the class List. If only List.class is passed, codecs cannot infer from that Class whether the elements inside are Reading or DeviceEvent.
 
-Tình huống tương tự xảy ra với một DTO generic:
+The same situation occurs with a generic DTO:
 
 ~~~java
 record ApiEnvelope<T>(
@@ -40,25 +40,25 @@ record Reading(
 ) {}
 ~~~
 
-Kiểu ApiEnvelope<Reading> chứa nhiều thông tin hơn ApiEnvelope.class. Khi decode response, nếu chỉ cung cấp class raw, decoder không có đủ thông tin tĩnh để biết data phải được chuyển thành Reading. Tùy codec và cấu hình, trường này có thể được giải mã thành Map hoặc một kiểu tổng quát khác.
+The type ApiEnvelope<Reading> carries more information than ApiEnvelope.class. When decoding a response, if only the raw class is provided, the decoder lacks enough static type information to know that data must be converted to Reading. Depending on the codec and configuration, that field might be decoded as a Map or another generic container.
 
-ParameterizedTypeReference cho phép giữ lại cả kiểu generic trong một đối tượng Type mà Spring có thể truyền cho codec.
+ParameterizedTypeReference allows retaining the full generic type inside a Type object that Spring can pass to the codec.
 
-## 2. Các overload kiểu dữ liệu của RSocketRequester
+## 2. Type Overloads of RSocketRequester
 
-### Phía gửi: data(...)
+### Sending Side: data(...)
 
-RSocketRequester.RequestSpec có ba dạng chính:
+RSocketRequester.RequestSpec has three main forms:
 
-| Cách gọi | Dùng khi nào | Gợi ý kiểu |
+| Call | When to Use | Type Hint |
 |---|---|---|
-| data(Object data) | Gửi một giá trị hoặc một Publisher | Spring suy luận từ giá trị/producer và codec |
-| data(Object producer, Class<?> elementClass) | Gửi Publisher có phần tử thuộc một class cụ thể | Kiểu của mỗi phần tử |
-| data(Object producer, ParameterizedTypeReference<?> elementTypeRef) | Gửi Publisher có phần tử mang generic type | Kiểu đầy đủ của mỗi phần tử, gồm generic |
+| data(Object data) | Send a single value or a Publisher | Spring infers from value/producer and codecs |
+| data(Object producer, Class<?> elementClass) | Send a Publisher whose elements belong to a concrete class | Type of each element |
+| data(Object producer, ParameterizedTypeReference<?> elementTypeRef) | Send a Publisher whose elements carry generic types | Full type of each element, including generics |
 
-Hai overload có producer yêu cầu đầu vào là Reactive Streams Publisher hoặc một kiểu producer có thể được Spring ReactiveAdapterRegistry chuyển thành Publisher, chẳng hạn Mono hoặc Flux.
+The two overloads taking a producer require the input to be a Reactive Streams Publisher or a producer type that Spring's ReactiveAdapterRegistry can convert to a Publisher, such as Mono or Flux.
 
-Ví dụ với phần tử không generic:
+Example with non-generic elements:
 
 ~~~java
 Flux<Reading> readings = sensorService.readings("sensor-01");
@@ -69,22 +69,22 @@ Flux<IngestAck> acknowledgements = requester
     .retrieveFlux(IngestAck.class);
 ~~~
 
-Reading.class là kiểu của từng giá trị do Publisher phát ra. Không truyền Flux.class hoặc Publisher.class, vì đó là kiểu container chứ không phải kiểu phần tử cần encode.
+Reading.class is the type of each value emitted by the Publisher. Do not pass Flux.class or Publisher.class, because those are container types rather than the element type to encode.
 
-Gợi ý elementClass giúp Spring tìm encoder tương thích một lần trước khi xử lý luồng, thay vì phải kiểm tra kiểu và tìm encoder cho từng phần tử.
+The elementClass hint lets Spring look up a compatible encoder once before processing the stream, rather than checking types and looking up an encoder for every single element.
 
-### Phía nhận: retrieveMono(...) và retrieveFlux(...)
+### Receiving Side: retrieveMono(...) and retrieveFlux(...)
 
-Khi nhận response, client cũng cần khai báo kiểu đích:
+When receiving responses, the client also needs to declare the target type:
 
-| Cách gọi | Interaction response | Kiểu response |
+| Call | Response Interaction | Response Type |
 |---|---|---|
-| retrieveMono(Class<T>) | Request-response | Một giá trị T |
-| retrieveMono(ParameterizedTypeReference<T>) | Request-response | Một giá trị generic T |
-| retrieveFlux(Class<T>) | Request-stream hoặc request-channel | Nhiều giá trị T |
-| retrieveFlux(ParameterizedTypeReference<T>) | Request-stream hoặc request-channel | Nhiều giá trị generic T |
+| retrieveMono(Class<T>) | Request-response | Single value T |
+| retrieveMono(ParameterizedTypeReference<T>) | Request-response | Single generic value T |
+| retrieveFlux(Class<T>) | Request-stream or request-channel | Multiple values T |
+| retrieveFlux(ParameterizedTypeReference<T>) | Request-stream or request-channel | Multiple generic values T |
 
-Ví dụ nhận response có wrapper generic:
+Example of receiving a response with a generic wrapper:
 
 ~~~java
 Mono<ApiEnvelope<DeviceStatus>> status = requester
@@ -95,9 +95,9 @@ Mono<ApiEnvelope<DeviceStatus>> status = requester
     );
 ~~~
 
-Ở đây, ApiEnvelope<DeviceStatus> là kiểu của một response. ParameterizedTypeReference giúp decoder biết trường data phải được chuyển thành DeviceStatus.
+Here, ApiEnvelope<DeviceStatus> is the type of a single response. ParameterizedTypeReference tells the decoder that the data field should be converted into DeviceStatus.
 
-Với response stream:
+For a response stream:
 
 ~~~java
 Flux<ApiEnvelope<Reading>> readings = requester
@@ -108,18 +108,18 @@ Flux<ApiEnvelope<Reading>> readings = requester
     );
 ~~~
 
-Mỗi payload response được decode thành một ApiEnvelope<Reading>.
+Each response payload is decoded into an ApiEnvelope<Reading>.
 
-## 3. ParameterizedTypeReference giữ generic type như thế nào?
+## 3. How ParameterizedTypeReference Preserves Generic Types
 
-ParameterizedTypeReference<T> dùng kỹ thuật super type token. Ta tạo một anonymous subclass với kiểu generic cụ thể:
+ParameterizedTypeReference<T> uses the super type token technique. You create an anonymous subclass with a concrete generic type:
 
 ~~~java
 ParameterizedTypeReference<ApiEnvelope<Reading>> readingEnvelopeType =
     new ParameterizedTypeReference<ApiEnvelope<Reading>>() {};
 ~~~
 
-Spring đọc kiểu generic được khai báo trên lớp con và giữ lại thông tin ApiEnvelope<Reading> dưới dạng Type. Đối tượng type reference có thể được tái sử dụng:
+Spring reads the generic type declared on the subclass and preserves ApiEnvelope<Reading> as a Type. The type reference instance can be reused:
 
 ~~~java
 Flux<ApiEnvelope<Reading>> readings = requester
@@ -128,25 +128,25 @@ Flux<ApiEnvelope<Reading>> readings = requester
     .retrieveFlux(readingEnvelopeType);
 ~~~
 
-Một số kiểu tham chiếu thường gặp:
+Common type references include:
 
 ~~~java
-// Wrapper chứa một DTO.
+// Wrapper containing a DTO.
 new ParameterizedTypeReference<ApiEnvelope<Reading>>() {};
 
-// Một phần tử là danh sách Reading.
+// An element that is a list of Reading.
 new ParameterizedTypeReference<List<Reading>>() {};
 
-// Map có key String và value là Reading.
+// Map with String keys and Reading values.
 new ParameterizedTypeReference<Map<String, Reading>>() {};
 
-// Wrapper lồng nhiều cấp.
+// Multi-level nested wrapper.
 new ParameterizedTypeReference<ApiEnvelope<List<Reading>>>() {};
 ~~~
 
-### Vì sao không dùng ApiEnvelope.class?
+### Why Not Use ApiEnvelope.class?
 
-Đoạn sau chỉ giữ class raw:
+The following only preserves the raw class:
 
 ~~~java
 Mono<ApiEnvelope> result = requester
@@ -154,9 +154,9 @@ Mono<ApiEnvelope> result = requester
     .retrieveMono(ApiEnvelope.class);
 ~~~
 
-Khai báo này không giữ được kiểu của T. Nếu server trả ApiEnvelope<Reading>, decoder chỉ được cung cấp ApiEnvelope.class; nó không có thông tin generic cụ thể để chuyển data thành Reading một cách an toàn về kiểu.
+This declaration does not retain the type of T. If the server returns ApiEnvelope<Reading>, the decoder is only given ApiEnvelope.class; it lacks the concrete generic information to convert data to Reading in a type-safe manner.
 
-Dùng type reference:
+Use a type reference instead:
 
 ~~~java
 Mono<ApiEnvelope<Reading>> result = requester
@@ -166,9 +166,9 @@ Mono<ApiEnvelope<Reading>> result = requester
     );
 ~~~
 
-### Đừng tạo type reference từ một type variable chưa được giải quyết
+### Do Not Create a Type Reference from an Unresolved Type Variable
 
-Một phương thức generic như sau không tự động giữ được kiểu cụ thể của T:
+A generic method like the following does not automatically preserve the concrete type of T:
 
 ~~~java
 static <T> ParameterizedTypeReference<ApiEnvelope<T>> envelopeType() {
@@ -176,13 +176,13 @@ static <T> ParameterizedTypeReference<ApiEnvelope<T>> envelopeType() {
 }
 ~~~
 
-Nếu T chỉ là type variable ở thời điểm gọi, type reference có thể vẫn chứa type variable thay vì kiểu thực tế. Với các route đã biết schema, nên tạo type reference tại nơi có kiểu cụ thể, ví dụ ApiEnvelope<Reading>. Nếu phải xây dựng type động từ reflection, cần cung cấp một Type đã được resolve rồi mới tạo ParameterizedTypeReference bằng forType(Type).
+If T is still just a type variable at the call site, the type reference may still hold the type variable rather than the actual type. For routes with known schemas, create the type reference where the concrete type is known, such as ApiEnvelope<Reading>. If a type must be constructed dynamically via reflection, supply an already resolved Type and construct ParameterizedTypeReference via forType(Type).
 
-## 4. Truyền một giá trị generic
+## 4. Passing a Single Generic Value
 
-Khi gửi một DTO đơn giản không chứa generic, có thể dùng trực tiếp data(value). Với payload generic cần gợi ý kiểu rõ ràng, có thể bọc giá trị trong Mono một phần tử và truyền ParameterizedTypeReference.
+When sending a simple non-generic DTO, data(value) can be used directly. For a generic payload needing an explicit type hint, wrap the value in a single-element Mono and pass a ParameterizedTypeReference.
 
-Ví dụ client gửi một envelope chứa Reading và nhận envelope chứa DeviceStatus:
+Example of a client sending an envelope containing a Reading and receiving an envelope containing a DeviceStatus:
 
 ~~~java
 ApiEnvelope<Reading> command = new ApiEnvelope<>(
@@ -202,12 +202,12 @@ Mono<ApiEnvelope<DeviceStatus>> result = requester
     );
 ~~~
 
-Ở đây có hai kiểu độc lập:
+Here there are two independent types:
 
-- Type reference truyền vào data(...) mô tả kiểu của request value được phát bởi Mono.
-- Type reference truyền vào retrieveMono(...) mô tả kiểu response mà client mong nhận.
+- The type reference passed to data(...) describes the type of the request value emitted by Mono.
+- The type reference passed to retrieveMono(...) describes the response type the client expects to receive.
 
-Server có thể khai báo handler với kiểu cụ thể:
+The server can declare the handler with concrete types:
 
 ~~~java
 @MessageMapping("device.process-reading")
@@ -222,15 +222,15 @@ Mono<ApiEnvelope<DeviceStatus>> process(
 }
 ~~~
 
-Chữ ký handler cho Spring biết payload đầu vào là ApiEnvelope<Reading> và response là ApiEnvelope<DeviceStatus>. Tránh dùng raw ApiEnvelope nếu nghiệp vụ cần kiểu cụ thể ở trường data.
+The handler signature tells Spring the input payload is ApiEnvelope<Reading> and the response is ApiEnvelope<DeviceStatus>. Avoid raw ApiEnvelope if business logic requires a concrete type on the data field.
 
-Nếu payload đầu vào không generic, ví dụ DeviceQuery, có thể tiếp tục dùng .data(new DeviceQuery(...)) như thông thường.
+If the input payload is not generic, such as DeviceQuery, continue using .data(new DeviceQuery(...)) as usual.
 
-## 5. Truyền Publisher có phần tử generic
+## 5. Passing a Publisher with Generic Elements
 
-Một điểm quan trọng của RSocketRequester là data(...) chấp nhận Publisher. Nếu đầu vào là một Publisher nhiều phần tử, RSocketRequester có thể sử dụng request-channel khi kết hợp với response. Mỗi phần tử được phát sẽ trở thành một request payload trên channel.
+An important aspect of RSocketRequester is that data(...) accepts a Publisher. If the input is a multi-value Publisher, RSocketRequester can use request-channel when paired with a streaming response. Each emitted element becomes a request payload on the channel.
 
-Ví dụ client gửi luồng envelope chứa Reading:
+Example of a client sending a stream of envelopes containing Reading:
 
 ~~~java
 Flux<ApiEnvelope<Reading>> readings = sensorService.readings("sensor-01")
@@ -251,9 +251,9 @@ Flux<ApiEnvelope<IngestAck>> acknowledgements = requester
     );
 ~~~
 
-Type reference trong data(...) mô tả một phần tử ApiEnvelope<Reading>, không phải toàn bộ Flux. Type reference trong retrieveFlux(...) mô tả một phần tử response ApiEnvelope<IngestAck>.
+The type reference in data(...) describes a single element ApiEnvelope<Reading>, not the whole Flux. The type reference in retrieveFlux(...) describes a single response element ApiEnvelope<IngestAck>.
 
-Server có thể nhận Publisher cùng kiểu generic:
+The server can accept a Publisher with the same generic type:
 
 ~~~java
 @MessageMapping("sensor.readings.ingest")
@@ -270,18 +270,18 @@ Flux<ApiEnvelope<IngestAck>> ingest(
 }
 ~~~
 
-Spring có thể đọc generic signature của tham số Flux<ApiEnvelope<Reading>> trong method handler và dùng nó làm kiểu đích cho từng payload đầu vào. concatMap trong ví dụ xử lý tuần tự và giữ thứ tự acknowledgement theo thứ tự Reading nhận được.
+Spring can inspect the generic signature of the Flux<ApiEnvelope<Reading>> parameter in the handler method and use it as the target type for each input payload. concatMap in the example processes sequentially and preserves acknowledgement order matching the received Readings.
 
-### Khi phần tử Publisher là một collection
+### When the Publisher Element Is a Collection
 
-Cần phân biệt hai trường hợp:
+Distinguish between these two cases:
 
 ~~~java
 Flux<Reading> readings;
 Flux<List<Reading>> batches;
 ~~~
 
-Flux<Reading> phát một Reading trong mỗi payload. Flux<List<Reading>> phát một danh sách Reading trong mỗi payload. Nếu dùng Flux<List<Reading>>, hãy cung cấp kiểu phần tử đầy đủ:
+Flux<Reading> emits one Reading per payload. Flux<List<Reading>> emits a list of Readings per payload. When using Flux<List<Reading>>, supply the full element type:
 
 ~~~java
 Flux<List<Reading>> batches = batchService.readingBatches();
@@ -295,24 +295,24 @@ Flux<BatchAck> acknowledgements = requester
     .retrieveFlux(BatchAck.class);
 ~~~
 
-Không nhầm generic bên trong phần tử với generic của Publisher. Publisher là nguồn phát; type reference mô tả giá trị mà nguồn phát ra ở mỗi lần onNext.
+Do not confuse generics inside the element with the generic parameter of the Publisher itself. The Publisher is the emitter; the type reference describes the value emitted at each onNext.
 
-## 6. Chọn interaction model theo cardinality của input và output
+## 6. Choosing the Interaction Model by Input and Output Cardinality
 
-Kiểu dữ liệu và cardinality là hai vấn đề riêng:
+Data type and cardinality are two separate concerns:
 
-- Type hint xác định cách encode/decode từng giá trị.
-- Cardinality xác định interaction model RSocket phù hợp.
+- Type hints determine how each value is encoded/decoded.
+- Cardinality determines the matching RSocket interaction model.
 
-Spring RSocketRequester xác định interaction dựa trên số lượng giá trị đầu vào và đầu ra:
+Spring RSocketRequester determines the interaction based on the cardinality of inputs and outputs:
 
 | Input | Output | Interaction |
 |---|---|---|
-| Một giá trị hoặc Mono | Một giá trị hoặc Mono | Request-response |
-| Một giá trị hoặc Mono | Flux | Request-stream |
-| Flux hoặc Publisher nhiều giá trị | Không, một hoặc nhiều response | Request-channel; phía requester dùng retrieveFlux |
+| Single value or Mono | Single value or Mono | Request-response |
+| Single value or Mono | Flux | Request-stream |
+| Flux or multi-value Publisher | Zero, one, or many responses | Request-channel; requester uses retrieveFlux |
 
-Ví dụ request-stream: một query và nhiều response:
+Example of request-stream: one query and many responses:
 
 ~~~java
 Flux<Reading> readings = requester
@@ -321,7 +321,7 @@ Flux<Reading> readings = requester
     .retrieveFlux(Reading.class);
 ~~~
 
-Ví dụ request-channel: nhiều command và nhiều acknowledgement:
+Example of request-channel: many commands and many acknowledgements:
 
 ~~~java
 Flux<Command> commands = commandSource();
@@ -332,15 +332,15 @@ Flux<Ack> acknowledgements = requester
     .retrieveFlux(Ack.class);
 ~~~
 
-retrieveFlux(...) có thể thực hiện request-stream hoặc request-channel tùy cardinality của input. Với request-channel, responder có thể phát không response, một response hoặc nhiều response; requester vẫn dùng retrieveFlux để nhận kết quả của channel. Ngược lại, retrieveMono(...) dùng cho request-response và không hợp lệ nếu request input là Publisher nhiều phần tử, vì API requester không hỗ trợ kết hợp many-to-one. Nếu channel chỉ tiêu thụ input mà không phát payload response, có thể dùng kiểu response Void và để Flux hoàn tất sau khi dữ liệu được tiêu thụ.
+retrieveFlux(...) can execute either request-stream or request-channel depending on input cardinality. With request-channel, the responder can emit zero, one, or many responses; the requester still uses retrieveFlux to receive channel results. Conversely, retrieveMono(...) is for request-response and is invalid if the request input is a multi-value Publisher, because the requester API does not support many-to-one combinations. If a channel only consumes input without emitting response payloads, you can use response type Void and let the Flux complete after the data is consumed.
 
-Với fire-and-forget, dùng một request value và send(). send() xác nhận việc gửi message hoàn tất ở phía client; nó không xác nhận server đã xử lý nghiệp vụ thành công.
+For fire-and-forget, use a single request value and send(). send() confirms that message sending completed on the client side; it does not confirm that the server successfully processed the business logic.
 
-## 7. Kết hợp generic type với các overload Class và ParameterizedTypeReference
+## 7. Combining Generic Types with Class and ParameterizedTypeReference Overloads
 
-Có thể dùng quy tắc đơn giản sau để chọn overload:
+You can use this simple rule to pick an overload:
 
-| Kiểu phần tử cần gửi/nhận | Overload nên dùng |
+| Element Type to Send/Receive | Overload to Use |
 |---|---|
 | Reading | Reading.class |
 | ApiEnvelope<Reading> | new ParameterizedTypeReference<ApiEnvelope<Reading>>() {} |
@@ -348,7 +348,7 @@ Có thể dùng quy tắc đơn giản sau để chọn overload:
 | Map<String, DeviceStatus> | new ParameterizedTypeReference<Map<String, DeviceStatus>>() {} |
 | ApiEnvelope<List<Reading>> | new ParameterizedTypeReference<ApiEnvelope<List<Reading>>>() {} |
 
-Ví dụ một stream đơn giản có thể dùng Class hint:
+Example of a simple stream using a Class hint:
 
 ~~~java
 Flux<Reading> input = sensorService.readings(sensorId);
@@ -359,7 +359,7 @@ Flux<IngestAck> output = requester
     .retrieveFlux(IngestAck.class);
 ~~~
 
-Ví dụ một stream có wrapper generic dùng ParameterizedTypeReference:
+Example of a stream with a generic wrapper using ParameterizedTypeReference:
 
 ~~~java
 Flux<ApiEnvelope<Reading>> input = sensorService.readings(sensorId)
@@ -376,13 +376,13 @@ Flux<ApiEnvelope<IngestAck>> output = requester
     );
 ~~~
 
-Nếu không có generic type, không cần tạo ParameterizedTypeReference chỉ để thay cho một Class đơn giản.
+If there are no generic types, do not create a ParameterizedTypeReference just to replace a plain Class.
 
-## 8. Codec và MIME type vẫn phải khớp
+## 8. Codecs and MIME Types Must Still Match
 
-Type hint không thay thế codec. ParameterizedTypeReference cung cấp thông tin Java type cho Spring khi chọn encoder hoặc decoder. Codec thực tế vẫn phải hỗ trợ định dạng data đã thỏa thuận.
+Type hints do not replace codecs. ParameterizedTypeReference provides Java type information to Spring when selecting an encoder or decoder. Actual codecs must still support the agreed data format.
 
-Ví dụ nếu payload là JSON, ứng dụng cần có JSON encoder và decoder trong RSocketStrategies, đồng thời client và server phải thống nhất data MIME type. Nếu dùng protobuf hoặc CBOR, cần codec tương ứng.
+For example, if the payload is JSON, the application needs a JSON encoder and decoder in RSocketStrategies, and both client and server must agree on the data MIME type. If using protobuf or CBOR, the corresponding codecs are required.
 
 ~~~java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -391,31 +391,31 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ~~~
 
-Một ParameterizedTypeReference<ApiEnvelope<Reading>> không tự gửi tên class Java hoặc generic signature qua mạng. Nó là gợi ý kiểu ở phía đang encode hoặc decode. Peer bên kia phải có schema và kiểu handler tương thích của riêng nó.
+A ParameterizedTypeReference<ApiEnvelope<Reading>> does not send Java class names or generic signatures across the network. It is a local type hint on the encoding or decoding side. The remote peer must have its own compatible schema and handler types.
 
-Ví dụ, client decode ApiEnvelope<Reading> còn server encode một cấu trúc có trường khác hoặc data không phải Reading thì type reference không thể tự sửa hợp đồng. Hai phía cần thống nhất cấu trúc payload, tên field, định dạng và version schema.
+For instance, if the client decodes ApiEnvelope<Reading> while the server encodes a structure with different fields or data that is not a Reading, the type reference cannot repair the contract. Both sides must agree on payload structure, field names, formats, and schema versions.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | How to Fix |
 |---|---|---|
-| Dùng ApiEnvelope.class cho ApiEnvelope<Reading> | Mất thông tin kiểu của T | Dùng ParameterizedTypeReference |
-| Truyền Flux.class làm elementClass | Codec nhận kiểu container thay vì kiểu phần tử | Truyền Reading.class hoặc type reference của phần tử |
-| Dùng data(publisher) cho stream generic mà không có type hint | Encoder có thể phải kiểm tra kiểu và tìm encoder cho từng phần tử | Dùng overload Class hoặc ParameterizedTypeReference |
-| Dùng new ParameterizedTypeReference<T>() {} khi T chưa resolve | Type reference có thể giữ type variable thay vì kiểu cụ thể | Tạo reference với kiểu concrete tại call site |
-| Nhầm Publisher với payload đơn | Gửi nhiều giá trị nhưng mong request-response | Kiểm tra cardinality và chọn request-channel |
-| Gửi Flux rồi gọi retrieveMono | Kết hợp many-to-one không được hỗ trợ | Dùng retrieveFlux hoặc thay input bằng một giá trị/Mono |
-| Dùng Class cho collection generic | Không biết kiểu phần tử trong collection | Dùng ParameterizedTypeReference<List<...>> |
-| Type hint client và handler server không tương thích | Decode sai hoặc lỗi codec | Đồng bộ schema và generic signature |
-| Nghĩ type reference được gửi như metadata giao thức | Nhầm gợi ý local với dữ liệu trên wire | Coi type reference là thông tin cho codec cục bộ |
-| Codec không hỗ trợ MIME type đã chọn | Không encode/decode được dù type hint đúng | Cấu hình encoder, decoder và MIME type tương ứng |
-| Dùng raw Publisher hoặc Flux trong handler | Spring thiếu generic signature rõ ràng | Khai báo Flux<ConcreteGenericType> |
+| Using ApiEnvelope.class for ApiEnvelope<Reading> | Loss of T's type information | Use ParameterizedTypeReference |
+| Passing Flux.class as elementClass | Codec receives container type instead of element type | Pass Reading.class or element's type reference |
+| Using data(publisher) for a generic stream without a type hint | Encoder may have to check types and look up encoders per element | Use Class or ParameterizedTypeReference overload |
+| Using new ParameterizedTypeReference<T>() {} when T is unresolved | Type reference may hold the type variable instead of a concrete type | Create reference with concrete type at call site |
+| Confusing a Publisher with a single payload | Sends multiple values while expecting request-response | Check cardinality and choose request-channel |
+| Sending Flux and calling retrieveMono | Many-to-one combination is unsupported | Use retrieveFlux or replace input with a single value/Mono |
+| Using Class for generic collections | Element type inside collection is unknown | Use ParameterizedTypeReference<List<...>> |
+| Incompatible client type hint and server handler | Incorrect decoding or codec error | Align schemas and generic signatures |
+| Thinking type reference is sent as protocol metadata | Confuses local hint with wire data | Treat type reference as local codec metadata |
+| Codec does not support chosen MIME type | Cannot encode/decode even with right type hint | Configure matching encoders, decoders, and MIME type |
+| Using raw Publisher or Flux in handler | Spring lacks explicit generic signature | Declare Flux<ConcreteGenericType> |
 
-## 10. Kiểm thử generic payload và Publisher
+## 10. Testing Generic Payloads and Publishers
 
-Nên kiểm tra cả request và response generic. Unit test cho mapper hoặc DTO không đủ để xác nhận RSocket codec đã giải mã đúng nested type.
+Both generic requests and responses should be tested. Unit tests for mappers or DTOs are insufficient to confirm RSocket codecs properly decode nested types.
 
-### Kiểm thử request-response với wrapper generic
+### Testing Request-Response with a Generic Wrapper
 
 ~~~java
 StepVerifier.create(
@@ -432,9 +432,9 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Test này xác nhận response được decode thành kiểu cụ thể thay vì chỉ kiểm tra một JSON string.
+This test verifies that the response is decoded into the concrete type rather than checking only a JSON string.
 
-### Kiểm thử request-channel với Publisher generic
+### Testing Request-Channel with a Generic Publisher
 
 ~~~java
 Flux<ApiEnvelope<Reading>> input = Flux.just(
@@ -459,18 +459,18 @@ StepVerifier.create(
 .verifyComplete();
 ~~~
 
-Đây là integration test cần một responder route tương ứng. Ngoài kiểu generic, nên xác nhận:
+This is an integration test requiring a matching responder route. Beyond generic types, verify:
 
-- Số payload đầu vào và đầu ra.
-- Thứ tự phần tử nếu nghiệp vụ yêu cầu.
-- Lỗi khi payload không đúng schema.
-- Cancellation khi client ngừng nhận.
-- Backpressure khi consumer xử lý chậm.
-- Hành vi với stream rỗng hoặc hoàn tất sớm.
+- Input and output payload counts.
+- Element order if required by business logic.
+- Errors when payloads violate the schema.
+- Cancellation when the client stops receiving.
+- Backpressure when the consumer processes slowly.
+- Behavior with empty streams or early completion.
 
-### Kiểm tra ở server
+### Checking on the Server
 
-Handler server nên dùng generic signature cụ thể:
+Server handlers should use concrete generic signatures:
 
 ~~~java
 @MessageMapping("sensor.readings.ingest")
@@ -487,15 +487,15 @@ Flux<ApiEnvelope<IngestAck>> ingest(
 }
 ~~~
 
-Nếu server chỉ khai báo Flux raw, codec không có đầy đủ thông tin kiểu phần tử từ method signature. Giữ generic type trong chữ ký method giúp Spring xây dựng metadata kiểu cho từng payload.
+If the server declares only raw Flux, codecs lack complete element type metadata from the method signature. Keeping generic types in the method signature enables Spring to build type metadata for each payload.
 
-## Kết luận
+## Conclusion
 
-Khi dùng RSocketRequester với generic và Publisher, hãy phân biệt kiểu của một phần tử với kiểu của Publisher phát phần tử đó. data(Object) phù hợp cho giá trị thông thường hoặc producer khi Spring có thể suy luận; data(Object, Class<?>) cung cấp class hint cho phần tử; data(Object, ParameterizedTypeReference<?>) giữ đầy đủ generic type của phần tử. Ở chiều nhận, dùng retrieveMono hoặc retrieveFlux với ParameterizedTypeReference khi response có generic.
+When using RSocketRequester with generics and Publishers, distinguish the type of an element from the type of the Publisher emitting it. data(Object) fits ordinary values or producers when Spring can infer; data(Object, Class<?>) provides a class hint for the element; data(Object, ParameterizedTypeReference<?>) preserves the full generic type of the element. On the receiving side, use retrieveMono or retrieveFlux with ParameterizedTypeReference when the response has generics.
 
-Type hint chỉ quyết định cách codec encode/decode; cardinality của input và output mới quyết định request-response, request-stream hay request-channel. Hãy khai báo generic cụ thể ở cả client và handler, đồng bộ schema/MIME type, tránh raw type và kiểm thử bằng RSocket integration test để xác nhận nested object được giải mã đúng.
+Type hints only govern how codecs encode/decode; input and output cardinality determines request-response, request-stream, or request-channel. Declare concrete generics on both client and handler, align schemas/MIME types, avoid raw types, and test with RSocket integration tests to verify that nested objects decode accurately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework RSocket reference](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [RSocketRequester.RequestSpec API, Spring Framework 6.2.7](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RequestSpec.html)

@@ -1,24 +1,24 @@
-# Điều phối nhiều nơi nhận kết quả và xác định lỗi một phần
+# Coordinating Multiple Output Destinations and Detecting Partial Failures
 
-> **Chương:** Công bố đầu ra  
+> **Chapter:** Output Publication  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Công bố một kết quả xử lý tới nhiều đích độc lập mà không đánh đồng “đã gửi”, “đã nhận”, “đã xác nhận” và “tất cả đã hoàn tất”; xác định trạng thái lỗi một phần, bảo toàn phiên bản kết quả, khôi phục an toàn sau timeout/crash và đối soát từng nơi nhận.
+> **Focus:** Publishing one processing result to multiple independent destinations without conflating "sent", "received", "acknowledged", and "all completed"; representing partial failure states, preserving result versions, safely recovering from timeouts/crashes, and reconciling every destination.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **kết quả logic đã tính xong**, **đã sẵn sàng công bố**, **đã gửi đến một đích**, **đã commit tại đích** và **đã hoàn tất nghĩa vụ công bố của toàn job**.
-2. Xây dựng **publication contract** cho nhiều nơi nhận, gồm vai trò **bắt buộc/tùy chọn**, định dạng output, version, idempotency key, ACK/readback và SLA của từng đích.
-3. Biểu diễn **trạng thái độc lập theo đích** và tổng hợp thành trạng thái job mà không che mất **partial failure**.
-4. Xử lý các tình huống **đích A ghi thành công nhưng B lỗi**, **sink commit nhưng ACK thất lạc**, **timeout chưa rõ kết quả**, **retry/duplicate**, **conflict cùng version**, **crash coordinator**, **destination outage kéo dài**.
-5. Giải thích khi nào cần **transactional outbox**, **durable publication journal**, **idempotent upsert**, **Saga/compensation** hoặc **giao thức commit phân tán**; không khẳng định có atomicity xuyên nhiều sink nếu chưa có cơ chế bảo đảm.
-6. Xây dựng ví dụ **Java 17 sử dụng Collections và Stream API**: tính báo cáo có nguồn gốc và số liệu đối soát, công bố tới ba đích với lỗi một phần có kiểm soát, phục hồi theo journal và xác minh bằng readback.
-7. Lập kế hoạch kiểm thử và quan sát hoạt động công bố trong **batch, streaming và xử lý phân tán**, bảo vệ source progress/checkpoint và backpressure khi đích chậm.
+1. Distinguish **logically computed results**, **ready to publish**, **dispatched to a destination**, **committed at a destination**, and **all publication obligations fulfilled for the job**.
+2. Build a multi-destination **publication contract**, including **required/optional** roles, output formats, versions, idempotency keys, ACK/readback semantics, and per-destination SLAs.
+3. Represent **independent per-destination states** and roll them up into an overall job state without hiding **partial failures**.
+4. Handle cases where **destination A commits while B fails**, **sink commits yet ACK is lost**, **ambiguous-outcome timeouts**, **retries/duplicates**, **same-version conflicts**, **coordinator crashes**, and **prolonged destination outages**.
+5. Explain when to use **transactional outboxes**, **durable publication journals**, **idempotent upserts**, **Sagas/compensation**, or **distributed commit protocols**; never claim cross-sink atomicity without a backing guarantee.
+6. Build a **Java 17 example using Collections and the Stream API**: compute a provenance-tracked, reconciled report, publish to three destinations under controlled partial failures, recover via a journal, and verify via readback.
+7. Plan testing and observability for **batch, streaming, and distributed processing**, protecting source progress/checkpoints and backpressure when destinations slow down.
 
-## 1. Vấn đề: một báo cáo, nhiều nơi nhận
+## 1. The Problem: One Report, Multiple Destinations
 
-Giả sử pipeline DATA_PROCESSING đã chuẩn hóa, lọc, khử trùng lặp, gom nhóm và tổng hợp một batch doanh thu chính xác:
+Suppose a DATA_PROCESSING pipeline normalized, filtered, deduplicated, grouped, and aggregated a revenue batch accurately:
 
 ~~~text
 runId=sales-2026-11-29
@@ -28,52 +28,52 @@ amountBySku={BOOK:270, PEN:225}
 grandTotal=495 VND
 ~~~
 
-Do yêu cầu vận hành, kết quả phải được công bố tới ba đích:
+Operational requirements mandate publishing the result to three destinations:
 
-| Đích | Vai trò | Tác động nếu không nhận |
+| Destination | Role | Impact If Missing |
 | --- | --- | --- |
-| **WAREHOUSE** | Kho báo cáo phục vụ truy vấn — **bắt buộc** | Người dùng chưa tra được kết quả mới |
-| **AUDIT** | Nhật ký kiểm toán — **bắt buộc** | Không đủ bằng chứng để hoàn tất công bố |
-| **NOTIFY** | Hệ thống gửi thông báo — **tùy chọn** | Báo cáo đúng nhưng người nhận chưa được thông báo |
+| **WAREHOUSE** | Queryable reporting store — **required** | Users cannot query the latest results |
+| **AUDIT** | Audit log — **required** | Insufficient compliance proof to finalize publication |
+| **NOTIFY** | Notification system — **optional** | Report is accurate, yet subscribers are not yet notified |
 
-Một lần công bố xảy ra:
+During one publish attempt:
 
 ~~~text
-WAREHOUSE: ghi thành công
-AUDIT    : timeout khi ghi
-NOTIFY   : chưa thử, vì nghĩa vụ bắt buộc chưa xong
+WAREHOUSE: write succeeded
+AUDIT    : write timed out
+NOTIFY   : not attempted yet, because mandatory obligations are unfinished
 ~~~
 
-Câu hỏi: có được gắn `SUCCEEDED` cho **cả job** không? Có được xóa tiến độ và không giữ thông tin về AUDIT nữa không? Có phải gửi lại vào WAREHOUSE khi retry AUDIT? Nếu WAREHOUSE đã commit nhưng ACK không về, làm sao biết đã ghi hay chưa?
+Questions: should the **entire job** be marked `SUCCEEDED`? May we discard progress and forget about AUDIT? Must we resend to WAREHOUSE while retrying AUDIT? If WAREHOUSE committed yet its ACK never returned, how do we tell whether it wrote or not?
 
-Nếu hợp đồng đòi **cả WAREHOUSE và AUDIT được xác nhận**, câu trả lời là: **job chưa hoàn tất nghĩa vụ bắt buộc**. Đây là **lỗi một phần (partial failure)**; một số đích đã hoặc có thể đã nhận kết quả, một số đích chưa nhận hoặc chưa thể xác nhận.
+If the contract requires **both WAREHOUSE and AUDIT confirmed**, the answer is: **the job has not completed its mandatory obligations**. This is a **partial failure**: some destinations succeeded or may have succeeded, while others failed or remain unconfirmed.
 
-### 1.1. Vì sao chủ đề này khác lỗi trong phép tính?
+### 1.1. Why This Differs from Computation Bugs
 
-Lỗi xử lý dữ liệu và lỗi công bố đầu ra xuất hiện ở hai thời điểm khác nhau:
+Processing errors and output-publication errors happen at two distinct stages:
 
 ~~~mermaid
 flowchart LR
-    I["Nguồn đã chốt"] --> P["Normalize / validate / dedup"]
+    I["Pinned source"] --> P["Normalize / validate / dedup"]
     P --> A["Group / aggregate"]
-    A --> V["Đối soát + versioned report"]
+    A --> V["Reconcile + versioned report"]
     V --> O["Publication coordinator / journal"]
     O --> W["Warehouse"]
     O --> U["Audit"]
     O --> N["Notification"]
 ~~~
 
-Một pipeline có thể:
+A pipeline can:
 
-- **Tính sai** tổng doanh thu nhưng gửi tới cả ba đích thành công: đây là lỗi **đúng đắn dữ liệu**.
-- **Tính đúng** báo cáo nhưng chỉ hai trong ba đích nhận được: đây là **lỗi công bố một phần**.
-- **Tính đúng và gửi tới đủ đích** nhưng không biết ACK của một đích đã về hay chưa: đây là **trạng thái xác nhận chưa rõ**.
+- **Compute wrong totals** yet deliver them cleanly to all three destinations: a **data correctness** error.
+- **Compute an accurate report** yet reach only two of three destinations: a **partial publication failure**.
+- **Compute accurately and reach all destinations** yet lose an ACK from one destination: an **ambiguous confirmation state**.
 
-**Không được dùng `try/catch` bao cả ba lời gọi rồi trả `true` chỉ vì ít nhất một lời gọi thành công.** Phải giữ trạng thái riêng của từng nghĩa vụ đầu ra.
+**Never wrap all three calls in a `try/catch` and return `true` just because at least one succeeded.** Track each output obligation's state separately.
 
-## 2. Phân biệt kết quả logic, attempt và commit
+## 2. Distinguishing Logical Result, Attempt, and Commit
 
-Một kết quả đi qua những mốc:
+A result passes through these milestones:
 
 ~~~text
 SOURCE_FIXED
@@ -91,42 +91,42 @@ REQUIRED_DESTINATIONS_CONFIRMED
 OPTIONAL_DESTINATIONS_CONFIRMED / PENDING
 ~~~
 
-| Mốc | Ý nghĩa | Chưa thể suy ra |
+| Milestone | Meaning | What Cannot Yet Be Inferred |
 | --- | --- | --- |
-| `LOGIC_RESULT_VALIDATED` | Các bộ tổng hợp và chỉ số chất lượng đã đối soát theo hợp đồng | Đã gửi tới bất cứ sink nào |
-| `PUBLICATION_PLAN_DURABLE` | Báo cáo, version, danh sách đích và công việc phải giao đã được lưu phục hồi được | Các đích đã commit |
-| `SEND_ATTEMPTED` | Client đã thử gọi đích | Đích đã nhìn thấy request |
-| `ACK_RECEIVED` | Client nhận câu trả lời từ đích | ACK ấy có nghĩa transaction commit hay chỉ accepted vào queue? |
-| `COMMIT_CONFIRMED` | Đích đã lưu/hiển thị tác động theo mức bảo đảm định nghĩa | Các đích khác cũng thành công |
-| `COMMIT_UNKNOWN` | Timeout/mất ACK nên chưa xác định commit xảy ra không | Chắc chắn chưa ghi |
-| `REQUIRED_CONFIRMED` | Mọi đích bắt buộc đã được xác minh | Đích tùy chọn đã xong |
-| `ALL_CONFIRMED` | Tất cả nghĩa vụ được thiết kế đều xác nhận | Một consumer downstream đã đọc và hiểu bản ghi đúng ý nghĩa, nếu không thuộc hợp đồng |
+| `LOGIC_RESULT_VALIDATED` | Aggregates and quality metrics reconciled per contract | Sent to any sink |
+| `PUBLICATION_PLAN_DURABLE` | Report, version, target list, and pending deliveries persisted for recovery | Targets have committed |
+| `SEND_ATTEMPTED` | Client tried calling the destination | Destination saw the request |
+| `ACK_RECEIVED` | Client received a response from destination | Does ACK mean transaction committed or merely queued? |
+| `COMMIT_CONFIRMED` | Destination persisted/exposed effect per defined guarantee | Other destinations also succeeded |
+| `COMMIT_UNKNOWN` | Timeout/lost ACK prevents knowing whether commit occurred | Definitely not written |
+| `REQUIRED_CONFIRMED` | All mandatory destinations verified | Optional destinations finished |
+| `ALL_CONFIRMED` | All designed obligations confirmed | Downstream consumers read and correctly interpreted the record, unless in contract |
 
-Điểm quan trọng là **ACK cần được giải nghĩa theo API cụ thể**. Chẳng hạn ACK “message accepted” của một queue thường không đồng nghĩa thông báo đã được gửi tới người nhận cuối; API database trả “transaction committed” có semantics khác.
+Crucially, **interpret ACKs according to the specific API**. A queue's "message accepted" ACK rarely means end recipients saw the notification; a database's "transaction committed" carries different semantics.
 
-### 2.1. Thống nhất ranh giới hoàn tất
+### 2.1. Agreeing on the Completion Boundary
 
-Hãy định nghĩa từ đầu:
+Define upfront:
 
-> **Hoàn tất bắt buộc:** Báo cáo đúng, đủ nguồn, đã được xác minh tại WAREHOUSE và AUDIT. NOTIFY có thể còn pending nếu hợp đồng chấp nhận thông báo bất đồng bộ và có outbox/journal bền vững.
+> **Mandatory completion:** Report is accurate, source-complete, and verified at WAREHOUSE and AUDIT. NOTIFY may stay pending if the contract permits async notification backed by a durable outbox/journal.
 
-Trong hợp đồng khác, cả ba đích đều có thể bắt buộc; khi ấy **không có trạng thái hoàn tất bắt buộc** cho đến khi cả ba xác nhận. Không dùng một quy tắc cố định cho mọi dữ liệu hoặc tổ chức.
+In another contract, all three destinations might be mandatory; then **mandatory completion does not hold** until all three confirm. Never apply one rigid rule across all datasets or organizations.
 
-### 2.2. Phân biệt độ bền và tính sẵn sàng
+### 2.2. Separating Durability from Availability
 
-Một report đã lưu ở object storage dưới phiên bản V1 chưa chắc đã **được công bố** nếu bản manifest/alias `latest` chưa trỏ tới V1. Ngược lại, một HTTP endpoint trả thành công nhưng chỉ nhận task vào RAM chưa chắc report đã được **lưu bền vững**.
+A report saved in object storage as V1 is not yet **published** if the `latest` manifest/alias does not point to V1. Conversely, an HTTP endpoint returning 200 after enqueuing work in RAM has not necessarily saved the report **durably**.
 
-Vì vậy, mỗi đích cần trả lời:
+Every destination must therefore answer:
 
-1. Khi nào được xem là `COMMITTED`?
-2. Có **readback bằng khóa ổn định** không?
-3. Có thể **retry cùng yêu cầu** mà không phát sinh tác động mới không?
-4. Có bảo đảm **quy tắc version** để bản cũ không ghi đè bản mới không?
-5. Có mốc **durable/visible** khác nhau không?
+1. When is it considered `COMMITTED`?
+2. Is **readback by stable key** supported?
+3. Can **the same request be retried** without creating new side effects?
+4. Are **version ordering rules** enforced so old versions never overwrite new ones?
+5. Do **durability** and **visibility** occur at different milestones?
 
-## 3. Hợp đồng công bố nhiều đích
+## 3. Multi-Destination Publication Contract
 
-Một **publication plan** không chỉ là `List<URL>`. Nó là hợp đồng versioned ghi rõ:
+A **publication plan** is more than `List<URL>`. It is a versioned contract specifying:
 
 ~~~yaml
 runId: sales-2026-11-29
@@ -152,77 +152,77 @@ targets:
     mode: IDEMPOTENT_DELIVERY_REQUEST
 ~~~
 
-Đây là **mẫu hợp đồng minh họa**, không phải cấu hình mặc định của một framework. Định nghĩa `required` và `mode` phải được duyệt theo nghĩa vụ nghiệp vụ.
+This is an **illustrative contract template**, not a framework default. `required` and `mode` settings must be reviewed against business obligations.
 
-### 3.1. Các trường tối thiểu
+### 3.1. Minimum Required Fields
 
-| Trường | Vai trò | Nếu thiếu |
+| Field | Role | Consequence If Missing |
 | --- | --- | --- |
-| `runId` | Định danh một lần chạy logic | Khó nhận diện retry sau restart |
-| `reportVersion` | Phân biệt phiên bản công bố | Retry có thể ghi đè hoặc cộng trùng |
-| `inputSnapshot` / source ranges | Xác định nguồn đã góp vào báo cáo | Các đích có thể nhận số liệu từ những tập nguồn khác nhau |
-| `rulesVersion` / schema | Diễn giải số liệu, đơn vị và transform | Nội dung có vẻ bằng nhau nhưng semantics khác |
-| `payloadDigest` (nếu dùng) | So tính đồng nhất của payload | Khó xác minh cùng version đã giữ đúng dữ liệu |
-| `targets` | Danh sách đích bắt buộc/tùy chọn | Không biết thế nào là hoàn tất |
-| `idempotencyKey` theo target | Retry không tạo side effect lặp | ACK thất lạc có thể gây duplicate |
-| `deliveryState` theo target | Theo dõi partial failure | Không biết cần retry nơi nào |
-| `attempts`, `nextRetryAt`, `lastErrorClass` | Retry có kiểm soát | Retry storm hoặc bỏ việc |
-| `commitEvidence` | Readback/version/transaction receipt | Không chứng minh đích đã nhận |
+| `runId` | Identifies one logical execution | Hard to identify retries after restarts |
+| `reportVersion` | Distinguishes published versions | Retries risk overwriting or double-counting |
+| `inputSnapshot` / source ranges | Pins input scope behind the report | Destinations could receive numbers from different source sets |
+| `rulesVersion` / schema | Defines numeric units, interpretations, and transforms | Payloads look alike yet mean different things |
+| `payloadDigest` (if used) | Checks payload consistency | Hard to confirm the same version kept identical data |
+| `targets` | List of required/optional destinations | Cannot tell when job is complete |
+| `idempotencyKey` per target | Prevents duplicate side effects on retry | Lost ACKs can cause duplicates |
+| `deliveryState` per target | Tracks partial failures | Cannot tell which destinations need retrying |
+| `attempts`, `nextRetryAt`, `lastErrorClass` | Controlled retries | Retry storms or dropped obligations |
+| `commitEvidence` | Readback/version/transaction receipt | No proof the destination received data |
 
-### 3.2. Idempotency key và payload version
+### 3.2. Idempotency Keys and Payload Versions
 
-Một quy tắc minh họa:
+An illustrative convention:
 
 ~~~text
 publicationId = (runId, reportVersion)
 deliveryId    = (runId, reportVersion, destination)
 ~~~
 
-**`deliveryId` xác định một nghĩa vụ giao đến một đích**. Gửi lại cùng `deliveryId` và cùng nội dung phải không làm tăng tác động logic. Nếu cùng `deliveryId` nhưng nội dung khác, cần báo **version/content conflict**, không dùng chính sách “last write wins”.
+**`deliveryId` identifies one delivery obligation to one destination**. Resending the same `deliveryId` with identical content must create no additional logical effect. Sending the same `deliveryId` with differing content must trigger a **version/content conflict**, never "last write wins".
 
-Không tạo `UUID` mới trên mỗi lần retry của cùng một nghĩa vụ: đích có thể hiểu đó là **một lệnh mới**, làm idempotency mất tác dụng.
+Never mint a fresh `UUID` on each retry of the same obligation: the destination will treat it as **a brand-new command**, breaking idempotency.
 
-### 3.3. Có thể biến đổi định dạng cho từng nơi nhận không?
+### 3.3. Can Format Vary Across Destinations?
 
-Có. Cùng một báo cáo logic có thể được chuyển thành:
+Yes. The same logical report can be formatted as:
 
-- Một bảng/tệp truy vấn cho warehouse.
-- Một bản ghi audit immutable gồm hash, source coverage, actor/rules.
-- Một thông điệp ngắn chỉ chứa link tới bản report đã commit.
+- A queryable table/file for the warehouse.
+- An immutable audit record carrying hashes, source coverage, and actors/rules.
+- A concise message linking to the committed report.
 
-Nhưng phải có **transform/version riêng của mỗi target** để chứng minh các payload đều được tạo từ **cùng `publicationId` và source snapshot**. Không để notifier dùng report V2 trong khi warehouse vẫn là V1, trừ khi hợp đồng nói rõ đang thông báo một phiên bản mới.
+Include a **per-target transform/version** proving all payloads originate from the **same `publicationId` and source snapshot**. Never let the notifier announce V2 while the warehouse still holds V1 unless the contract explicitly announces new pending versions.
 
-## 4. Trạng thái phải theo từng nơi nhận
+## 4. State Must Be Tracked Per Destination
 
-Trong một thiết kế có thể retry:
+In a retry-capable design:
 
 ~~~text
 PENDING
    ↓ attempt
-COMMIT_UNKNOWN ──readback đúng──> CONFIRMED
+COMMIT_UNKNOWN ──matching readback──> CONFIRMED
    │
-   └──không có bản ghi + retry an toàn──> RETRYABLE_FAILURE
+   └──absent + safe to retry──> RETRYABLE_FAILURE
 
-PENDING ──lỗi trước commit──> RETRYABLE_FAILURE
-RETRYABLE_FAILURE ──retry thành công──> CONFIRMED
-PENDING / COMMIT_UNKNOWN ──conflict vĩnh viễn──> BLOCKED
+PENDING ──pre-commit error──> RETRYABLE_FAILURE
+RETRYABLE_FAILURE ──retry succeeds──> CONFIRMED
+PENDING / COMMIT_UNKNOWN ──permanent conflict──> BLOCKED
 ~~~
 
-### 4.1. Ý nghĩa của các trạng thái
+### 4.1. Meaning of Per-Destination States
 
-| Trạng thái theo đích | Cách hiểu đúng | Hành động tiếp theo |
+| Per-Destination State | Correct Interpretation | Next Action |
 | --- | --- | --- |
-| `PENDING` | Chưa thử hoặc đã được lên lịch | Gửi theo thứ tự/phụ thuộc |
-| `IN_FLIGHT` | Đang gửi; coordinator/worker có lease | Theo dõi timeout/heartbeat |
-| `RETRYABLE_FAILURE` | Có lỗi được phân loại là có thể thử lại | Retry có budget và backoff |
-| `COMMIT_UNKNOWN` | Không thể kết luận sink đã commit hay chưa | Readback/query theo delivery ID, hoặc quy trình đối soát |
-| `CONFIRMED` | Có bằng chứng đáp ứng mức commit đã định nghĩa | Không tự gửi lại như một delivery mới |
-| `BLOCKED` | Conflict/không tương thích/dữ liệu sai hoặc đã hết budget | Cần sửa lỗi/điều tra, không âm thầm bỏ |
-| `WAIVED` | Nghĩa vụ được miễn theo quyết định và audit hợp lệ | Chỉ dùng nếu hợp đồng cho phép |
+| `PENDING` | Not yet tried or scheduled | Dispatch per ordering/dependency rules |
+| `IN_FLIGHT` | Currently dispatching; coordinator/worker holds lease | Monitor timeout/heartbeat |
+| `RETRYABLE_FAILURE` | Error classified as transient | Retry within budget and backoff |
+| `COMMIT_UNKNOWN` | Cannot tell if sink committed | Readback/query by delivery ID, or reconciliation workflow |
+| `CONFIRMED` | Evidence meets defined commit guarantee | Never resend as a fresh delivery |
+| `BLOCKED` | Conflict, incompatibility, bad data, or budget exhausted | Fix/investigate; never silently drop |
+| `WAIVED` | Obligation waived by valid decision and audit | Use only if contract permits |
 
-**Không nên đồng nhất `COMMIT_UNKNOWN` với `RETRYABLE_FAILURE`**. Nếu kết quả đã được ghi nhưng ACK mất, retry tùy tiện lên sink không idempotent sẽ tạo tác động lần hai.
+**Never conflate `COMMIT_UNKNOWN` with `RETRYABLE_FAILURE`.** If the destination already persisted the data yet lost the ACK, blindly retrying a non-idempotent sink creates a second side effect.
 
-### 4.2. Một job có nhiều trạng thái quan sát được
+### 4.2. One Job Has Multiple Observable States
 
 ~~~text
 WAREHOUSE = CONFIRMED
@@ -231,35 +231,35 @@ NOTIFY    = PENDING
 overall   = PARTIAL_REQUIRED
 ~~~
 
-Đối với một job phải có hai đích đầu:
+For a job requiring the first two destinations:
 
-- `PARTIAL_REQUIRED`: còn đích bắt buộc chưa xác nhận.
-- `REQUIRED_CONFIRMED_OPTIONAL_PENDING`: đích bắt buộc xong, tùy chọn còn nợ.
-- `ALL_CONFIRMED`: mọi đích đã xác nhận.
-- `BLOCKED`: có lỗi cần con người/cơ chế phục hồi xử lý; chưa thể đạt nghĩa vụ bắt buộc.
+- `PARTIAL_REQUIRED`: at least one mandatory destination is still unconfirmed.
+- `REQUIRED_CONFIRMED_OPTIONAL_PENDING`: mandatory targets done; optional targets still pending.
+- `ALL_CONFIRMED`: every destination confirmed.
+- `BLOCKED`: an error needs human/recovery intervention; mandatory obligations cannot complete yet.
 
-Đây là tên trạng thái **của ví dụ**, không phải một chuẩn bắt buộc. Quan trọng là **không đánh mất vector trạng thái theo target** sau khi rút ra trạng thái tổng hợp.
+These are **illustrative state names**, not a mandatory standard. What matters is **never discarding the per-target status vector** once you derive an aggregate status.
 
-### 4.3. Không phải mọi lỗi đều giống nhau
+### 4.3. Not All Errors Are Alike
 
-Một phép phân loại:
+A classification:
 
-| Nhóm lỗi | Ví dụ | Có nên retry tự động? |
+| Error Group | Example | Auto-Retry? |
 | --- | --- | --- |
-| Lỗi tạm trước write | Kết nối bị từ chối khi chưa gửi request | Có, với backoff/quota |
-| Hết thời gian chờ không rõ commit | Response timeout sau khi request tới sink | **Chưa thể kết luận**; ưu tiên readback/idempotent retry |
-| Dịch vụ nhận nhưng trả 429 | Rate limit/quota | Theo retry policy và hướng dẫn retry-after |
-| Dữ liệu không hợp schema | 400 validation error | Không retry nguyên payload |
-| Phiên bản đã tồn tại nhưng payload khác | Version conflict | Dừng và điều tra |
-| Quyền truy cập hết hạn | Authentication/authorization | Sửa cấu hình/quyền, không retry vô hạn |
-| Sink không thể idempotent | Email/API side effect không có delivery key | Phải chấp nhận guarantee yếu hơn hoặc thêm outbox/proxy có kiểm soát |
-| Source input chưa đủ | Manifest/partition missing | Không publish report như final |
+| Transient pre-write failure | Connection refused before sending request | Yes, with backoff/quotas |
+| Timeout with uncertain commit | Response timeout after request reached sink | **Inconclusive**; prefer readback/idempotent retry |
+| Service accepts yet returns 429 | Rate limit/quota | Per retry policy and `Retry-After` header |
+| Schema validation error | 400 validation failure | Do not retry identical payload |
+| Version exists with different payload | Version conflict | Stop and investigate |
+| Expired credentials | Authentication/authorization | Fix configuration/permissions; no infinite retries |
+| Non-idempotent sink | Email/API side effect lacking delivery keys | Accept weaker guarantees or add controlled outbox/proxy |
+| Incomplete source input | Missing manifest/partition | Do not publish report as final |
 
-Một HTTP 5xx không tự chứng minh **chưa commit**. Phía server có thể đã ghi rồi lỗi khi trả response.
+An HTTP 5xx does not automatically prove **no commit occurred**. The server may have persisted data and then crashed while serializing the response.
 
-## 5. Một lỗi một phần không phải “tất cả thất bại”
+## 5. A Partial Failure Is Not "Everything Failed"
 
-Giả sử warehouse đã commit V1 còn audit chưa commit:
+Suppose warehouse committed V1 while audit did not:
 
 ~~~mermaid
 sequenceDiagram
@@ -273,20 +273,20 @@ sequenceDiagram
     A--xC: Timeout
     Note over C: Warehouse=CONFIRMED, Audit=COMMIT_UNKNOWN
     Note over C: Overall=PARTIAL_REQUIRED
-    C-->>N: Chưa gửi nếu policy chờ mandatory
+    C-->>N: Hold dispatch if policy waits for mandatory
 ~~~
 
-Đây là lỗi một phần:
+This is a partial failure:
 
-- Không được **xóa** kết quả WAREHOUSE đã commit chỉ vì AUDIT chưa xong, trừ khi có giao thức rollback/compensation đã được chấp nhận.
-- Không được gắn `SUCCEEDED` nếu AUDIT bắt buộc.
-- Không được tự công bố một báo cáo V2 không tương thích chỉ để “sửa” lỗi giao V1.
-- Không được gọi mọi API lại bằng delivery ID mới; có thể tạo duplicate.
-- Phải giữ **publication journal** và trạng thái của cả ba đích để resume.
+- Do not **delete** WAREHOUSE's committed result solely because AUDIT failed, unless an approved rollback/compensation protocol applies.
+- Do not mark `SUCCEEDED` if AUDIT is mandatory.
+- Do not mint an incompatible V2 report just to "work around" a V1 delivery failure.
+- Do not re-call all APIs with new delivery IDs, which risks duplicates.
+- Retain the **publication journal** and all three targets' states to resume cleanly.
 
-### 5.1. Bằng chứng hoàn tất một phần
+### 5.1. Partial Completion Evidence
 
-Với từng đích nên lưu:
+Track per target:
 
 ~~~text
 target=WAREHOUSE
@@ -302,11 +302,11 @@ lastError=timeout after request sent
 nextAction=readback by deliveryId
 ~~~
 
-Không thể lấy `COUNT(successfulCalls)` thay thế cho hồ sơ trên: một đích có thể nhận nhiều attempt trùng nhau, trong khi yêu cầu nghiệp vụ chỉ cần **một phiên bản kết quả**.
+You cannot substitute `COUNT(successfulCalls)` for the record above: a single destination might receive duplicate attempts while business requires **one confirmed result version**.
 
-### 5.2. Khi nào có thể coi phần bắt buộc đã xong?
+### 5.2. When Can Mandatory Completion Be Declared?
 
-Nếu `WAREHOUSE` và `AUDIT` đều confirmed, `NOTIFY` tùy chọn vẫn pending, hệ có thể chuyển:
+If `WAREHOUSE` and `AUDIT` are confirmed while optional `NOTIFY` is pending, the system may report:
 
 ~~~text
 overall=REQUIRED_CONFIRMED_OPTIONAL_PENDING
@@ -314,11 +314,11 @@ businessReportReady=true
 notificationDelivered=false
 ~~~
 
-Điều này **chỉ hợp lệ** khi hợp đồng chấp nhận thông báo bất đồng bộ. Phải lưu nghĩa vụ NOTIFY vào **outbox bền vững**, không xóa task pending khi đóng batch. Nếu NOTIFY thực tế là yêu cầu pháp lý bắt buộc, phải cấu hình lại `required=true` chứ không tùy tiện miễn.
+This is **valid only** if the contract allows asynchronous notification. Keep the NOTIFY obligation in a **durable outbox**, never deleting pending tasks when closing the batch. If NOTIFY is actually legally mandatory, reconfigure `required=true` rather than casually waiving it.
 
-## 6. Một phương án đồng bộ không tự trở thành atomic transaction
+## 6. Synchronous Sequencing Does Not Make an Atomic Transaction
 
-Đoạn mã thường gặp:
+Common anti-pattern:
 
 ~~~java
 warehouse.publish(report);
@@ -327,32 +327,32 @@ notify.publish(report);
 job.markSucceeded();
 ~~~
 
-Trình tự này không có bảo đảm atomicity xuyên ba hệ:
+This sequence gives zero cross-system atomicity:
 
-- Sau lời gọi thứ nhất, warehouse có thể đã commit trong khi audit chưa.
-- Nếu audit timeout, có thể warehouse đã commit, audit cũng đã commit nhưng response mất, hoặc audit thực sự chưa commit.
-- Nếu worker crash giữa hai lời gọi, khởi động lại phải biết nghĩa vụ nào còn thiếu.
-- Nếu notify đã gửi email, việc “rollback email” không thể thực hiện như rollback một hàng trong DB.
+- After the first call, warehouse may have committed while audit has not.
+- If audit times out, warehouse committed and audit may have committed with a lost response or never committed.
+- If the worker crashes between calls, restarts must know which obligations remain.
+- If notify already sent an email, "rolling back an email" is impossible unlike a DB row rollback.
 
-**Không có `try/catch/finally` nào tự biến ba lời gọi mạng độc lập thành một transaction nguyên tử.**
+**No `try/catch/finally` turns three independent network calls into an atomic transaction.**
 
-### 6.1. Vì sao một `boolean allSent` không đủ?
+### 6.1. Why One `boolean allSent` Is Insufficient
 
-Giả sử:
+Suppose:
 
 ~~~java
 boolean sent = warehouse.publish(report);
-sent = audit.publish(report); // Ghi đè kết quả nơi trước
+sent = audit.publish(report); // Overwrites prior outcome
 sent = notify.publish(report);
 ~~~
 
-Kết quả cuối chỉ còn phản ánh một lần gọi, không có thông tin về những đích còn lại. Ngay cả `sent &= publish(...)` cũng có thể tiếp tục gọi cả ba nhưng vẫn không cung cấp **trạng thái theo đích, ACK không rõ, idempotency, retry budget hoặc provenance**.
+The final variable reflects only the last call, erasing earlier results. Even `sent &= publish(...)` calls all three yet provides **no per-target states, ambiguous ACKs, idempotency, retry budgets, or provenance**.
 
-Giải pháp là mô hình hóa **danh sách nghĩa vụ riêng biệt có trạng thái riêng**, rồi quyết định trạng thái tổng hợp theo vai trò bắt buộc/tùy chọn của mỗi đích.
+Model **a distinct list of obligations with per-target states**, then derive overall status from each target's required/optional role.
 
-## 7. Durable outbox và publication journal
+## 7. Durable Outbox and Publication Journal
 
-Một coordinator xử lý nhiều đích cần nhớ **đã cam kết giao những gì**, kể cả khi tiến trình chết. Có thể thiết kế một **publication journal/outbox**:
+A multi-target coordinator must remember **what it committed to deliver**, even across process crashes. Use a **publication journal/outbox**:
 
 ~~~text
 Publication:
@@ -366,32 +366,32 @@ Deliveries:
   (runId, version, NOTIFY)   : PENDING
 ~~~
 
-### 7.1. Vì sao phải lưu việc cần gửi trước khi ACK nguồn?
+### 7.1. Why Persist Delivery Intent Before ACKing the Source?
 
-Giả sử source đã được ACK và worker làm xong logic trong RAM, nhưng tiến trình crash trước khi tạo bản ghi outbox:
+Suppose the source is ACKed and the worker finishes in RAM, then crashes before writing the outbox record:
 
 ~~~text
-Source ACK                 = đã tiến
-Result trong RAM           = 495 VND
-Publication journal        = không có nghĩa vụ nào
-Warehouse / Audit / Notify = chưa nhận
+Source ACK                 = advanced
+Result in RAM              = 495 VND
+Publication journal        = no obligations recorded
+Warehouse / Audit / Notify = nothing received
 CRASH
 ~~~
 
-Nếu source không phát lại được phần input tương ứng, **kết quả có thể biến mất hoàn toàn**, dù bước tính toán không sai.
+If the source can no longer replay those inputs, **results can vanish completely** even though computation succeeded.
 
-Một thiết kế an toàn phải bảo đảm **state/report + nghĩa vụ công bố** có thể khôi phục khi source progress được công nhận là an toàn. Tùy hệ:
+Safe designs ensure **state/report + publication obligations** remain recoverable whenever source progress is marked safe. Depending on architecture:
 
-- Ghi **transactional outbox** trong cùng transaction với business state và source progress quản lý bởi một store tương thích.
-- Đưa **publication state** vào checkpoint nhất quán của stream engine và điều phối sink commit qua giao thức của engine.
-- Lưu report snapshot versioned và **manifest/outbox** bền vững trước khi đánh dấu job có thể ACK hoặc hoàn tất.
-- Nếu không có giao dịch nguyên tử chung, dùng **source replay + idempotency** và đối soát để đóng những khoảng trống.
+- Write a **transactional outbox** in the same transaction as business state and source progress in a supporting store.
+- Include **publication state** inside a stream engine's consistent checkpoint and coordinate sink commits via engine protocol.
+- Persist versioned report snapshots and **manifests/outboxes** durably before marking the job ACKable/done.
+- Absent a shared atomic transaction, combine **source replay + idempotency** and reconciliation to close gaps.
 
-Không thể chỉ gọi `saveReport()` rồi `saveOutbox()` trên hai hệ độc lập và mặc nhiên coi cả hai là atomic.
+Never call `saveReport()` then `saveOutbox()` against two separate stores and assume both are atomic.
 
-### 7.2. Outbox pattern
+### 7.2. The Outbox Pattern
 
-Một transactional outbox điển hình:
+A typical transactional outbox:
 
 ~~~mermaid
 sequenceDiagram
@@ -400,10 +400,10 @@ sequenceDiagram
     participant Pub as Outbox dispatcher
     participant S1 as Warehouse
     participant S2 as Audit
-    Src->>DB: Xử lý input theo source position
+    Src->>DB: Process input at source position
     Note over DB: Transaction: state + outbox tasks
-    DB-->>Src: Commit progress theo recovery contract
-    Pub->>DB: Đọc pending outbox
+    DB-->>Src: Commit progress per recovery contract
+    Pub->>DB: Read pending outbox
     Pub->>S1: Upsert report V1
     S1-->>Pub: Commit receipt
     Pub->>DB: WAREHOUSE=CONFIRMED
@@ -412,129 +412,129 @@ sequenceDiagram
     Pub->>DB: AUDIT=CONFIRMED
 ~~~
 
-Outbox dispatcher thường có delivery **at-least-once**: nó có thể gửi lại cùng task sau crash. Vì vậy **các đích hoặc proxy của chúng vẫn cần idempotency**; outbox không tự biến API email hay HTTP thành exactly-once effect.
+Outbox dispatchers typically provide **at-least-once** delivery: they may resend tasks after crashes. Hence **destinations or their proxies still need idempotency**; an outbox does not turn email or HTTP APIs into exactly-once effects by itself.
 
-### 7.3. Journal cần lưu những gì?
+### 7.3. What Should the Journal Store?
 
-Một bản ghi có thể gồm:
+A journal record can store:
 
-| Thuộc tính | Vì sao cần |
+| Attribute | Why Needed |
 | --- | --- |
-| `publicationId`, `deliveryId` | Dùng lại cùng danh tính qua mọi retry |
-| `target`, `required`, `deliveryMode` | Quy tắc hoàn tất và cách gửi |
-| `payloadRef`, `payloadHash`, `schemaVersion` | Không gửi payload khác bằng cùng key |
-| `status`, `attemptCount` | Khôi phục từ trạng thái nào |
-| `nextAttemptAt`, `retryBudget`, `leaseUntil` | Backoff và điều phối worker |
-| `lastErrorClass`, `lastErrorTime` | Phân tích lỗi một phần |
-| `commitReceipt`, `readbackVersion`, `verifiedAt` | Bằng chứng đã nhận |
-| `ownerEpoch`, `updatedAt` | Chặn worker cũ ghi trạng thái sai |
+| `publicationId`, `deliveryId` | Reuse the exact same identity across all retries |
+| `target`, `required`, `deliveryMode` | Completion rules and dispatch mode |
+| `payloadRef`, `payloadHash`, `schemaVersion` | Prevent sending different payloads under the same key |
+| `status`, `attemptCount` | Know where recovery resumes |
+| `nextAttemptAt`, `retryBudget`, `leaseUntil` | Backoff and worker coordination |
+| `lastErrorClass`, `lastErrorTime` | Partial-failure diagnostics |
+| `commitReceipt`, `readbackVersion`, `verifiedAt` | Confirmation evidence |
+| `ownerEpoch`, `updatedAt` | Fence stale workers from regressing state |
 
-**Journal không được chỉ là một `HashMap` trong RAM của coordinator** nếu nhiệm vụ phải tồn tại qua restart. Có thể mô phỏng trong bài học bằng RAM nhưng phải ghi rõ giới hạn này.
+**The journal must not be merely an in-RAM `HashMap` in the coordinator** if obligations must survive restarts. Lessons can model it in RAM while explicitly noting that boundary.
 
-### 7.4. Cạnh tranh giữa các dispatcher
+### 7.4. Contention Among Dispatchers
 
-Hai dispatcher có thể cùng nhìn thấy một task `PENDING`. Nếu cả hai cùng gửi, việc đảm bảo không có duplicate business effect cần:
+Two dispatchers can spot the same `PENDING` task. Preventing duplicate business effects while dispatching concurrently requires:
 
-- **Claim/lease/epoch/fencing** cho task, tránh xử lý trùng không cần thiết.
-- **Idempotency tại đích** cho trường hợp task bị gửi lại do crash/lease hết hạn.
-- **Compare-and-set/version** khi cập nhật trạng thái journal để worker cũ không đổi `CONFIRMED` thành `PENDING`.
+- **Claims/leases/epochs/fencing** on tasks to curb redundant work.
+- **Destination-side idempotency** for when leases expire and tasks get re-sent.
+- **Compare-and-set/versioning** on journal updates so stale workers cannot flip `CONFIRMED` back to `PENDING`.
 
-Lock/lease giúp giảm duplicate attempts, **không thay** idempotency end-to-end khi ACK thất lạc.
+Locks/leases curb duplicate attempts; they **do not replace** end-to-end idempotency when ACKs drop.
 
-## 8. Commit unknown: trạng thái khó hơn một lỗi rõ ràng
+## 8. Commit Unknown: Harder Than a Clear Error
 
-Một đích có thể nhận request và commit nhưng response không về:
+A destination can accept and commit a request whose response never returns:
 
 ~~~mermaid
 sequenceDiagram
     participant C as Coordinator
     participant T as Target
     C->>T: PUT publication V1 / delivery ID X
-    T->>T: Commit thành công
-    T--xC: ACK mất / timeout
+    T->>T: Commit succeeds
+    T--xC: ACK lost / timeout
     Note over C: COMMIT_UNKNOWN
     C->>T: GET delivery ID X
-    T-->>C: Đã có V1, payload khớp
-    Note over C: Mark CONFIRMED, không gửi delta mới
+    T-->>C: Found V1, matching payload
+    Note over C: Mark CONFIRMED; do not send new delta
 ~~~
 
-### 8.1. Quy trình an toàn cho `COMMIT_UNKNOWN`
+### 8.1. Safe Workflow for `COMMIT_UNKNOWN`
 
-1. Giữ `deliveryId` và payload/version **bất biến**.
-2. Nếu đích có **readback/lookup**, kiểm tra đúng key đó.
-3. Nếu đọc được cùng payload/version và commit evidence phù hợp, đánh dấu `CONFIRMED`.
-4. Nếu đọc được payload **khác**, gắn `BLOCKED/CONFLICT` và điều tra.
-5. Nếu không tìm thấy, cân nhắc retry **chỉ khi** API có idempotency hoặc chứng minh chưa commit.
-6. Nếu không có readback và không có idempotency, trạng thái có thể cần **đối soát thủ công**; không giả vờ chắc chắn một request đã thất bại.
+1. Keep `deliveryId` and payload/version **immutable**.
+2. If the destination supports **readback/lookup**, query that exact key.
+3. If readback matches payload/version and commit evidence, mark `CONFIRMED`.
+4. If readback returns a **different** payload, mark `BLOCKED/CONFLICT` and investigate.
+5. If absent, retry **only if** the API is idempotent or proven uncommitted.
+6. If neither readback nor idempotency exists, state may need **manual reconciliation**—never pretend the request definitely failed.
 
-Trong hệ **eventually consistent**, readback “không thấy bản ghi” ngay sau timeout **chưa chắc** chứng minh chưa commit. Cần hiểu consistency window, transaction ID và contract API; retry vẫn phải an toàn khi bản ghi xuất hiện muộn.
+In **eventually consistent** stores, a readback returning "not found" immediately after timeout **does not prove** no commit occurred. Understand consistency windows, transaction IDs, and API contracts; retries must stay safe even if the record materializes late.
 
-### 8.2. Khi nào `retry` là an toàn?
+### 8.2. When Is `retry` Safe?
 
-| Cách ghi | Retry cùng request | Cần lưu ý |
+| Write Pattern | Retry Same Request | Caveats |
 | --- | --- | --- |
-| `PUT report/{id}/version/{v}` với content equality | Thường có thể an toàn nếu API cam kết idempotency | Cùng version khác payload phải conflict |
-| `INSERT ... ON CONFLICT` kiểm payload | Có thể an toàn trong DB transaction | Khóa unique phải đúng namespace |
-| `POST append delta +100` không token | **Không an toàn** | Retry có thể nhân đôi doanh thu |
-| `POST email` không idempotency ID | **Không thể đảm bảo không gửi lại** | Cần provider hỗ trợ hoặc chấp nhận duplicate |
-| Queue có producer dedup ID | Phụ thuộc scope/horizon | Hết dedup retention có thể xuất hiện trùng |
-| Object storage temp file + atomic manifest pointer | Có thể đạt publish versioned | Cần quy tắc đổi pointer và cleanup orphan |
+| `PUT report/{id}/version/{v}` with content equality | Usually safe if API guarantees idempotency | Same version with differing payload must conflict |
+| `INSERT ... ON CONFLICT` checking payload | Safe inside DB transaction | Unique key must cover the right namespace |
+| `POST append delta +100` without token | **Unsafe** | Retries can double revenue |
+| `POST email` without idempotency ID | **Cannot guarantee zero duplicates** | Needs provider support or accepting duplicate risk |
+| Queue with producer dedup ID | Depends on scope/horizon | Expiring dedup retention re-enables duplicates |
+| Object storage temp file + atomic manifest pointer | Achieves versioned publish | Requires pointer swap rules and orphan cleanup |
 
-**Idempotency có phạm vi và thời hạn.** Một API nhận `Idempotency-Key` trong 24 giờ không bảo đảm replay sau 7 ngày cũng được loại trùng.
+**Idempotency has scope and expiration.** An API honoring `Idempotency-Key` for 24 hours does not suppress replays 7 days later.
 
-## 9. Lựa chọn chiến lược nhất quán xuyên nhiều đích
+## 9. Choosing a Multi-Destination Consistency Strategy
 
-Không có một cách triển khai phù hợp với mọi hệ. Cần chọn theo **mức atomicity cần thiết** và khả năng của từng destination.
+No single implementation fits all systems. Choose by **required atomicity level** and each destination's capabilities.
 
-| Chiến lược | Ý tưởng | Phù hợp | Giới hạn |
+| Strategy | Core Idea | Best Fit | Limits |
 | --- | --- | --- | --- |
-| **Best effort fan-out** | Gửi song song, báo thành công từng nơi | Telemetry không quan trọng, dữ liệu mất được chấp nhận | Partial failure mặc định, không thể tuyên bố all-or-nothing |
-| **Retry + idempotent sinks** | Lưu task, retry từng target đến confirmed | Report, audit, cache, webhook có key | Có khoảng thời gian các đích nhìn thấy version khác nhau |
-| **Transactional outbox** | Lưu state + nghĩa vụ giao trong cùng transaction | Ứng dụng DB/broker cần giao đáng tin | Dispatcher vẫn phải xử lý duplicate |
-| **Checkpoint-aware sink commit** | Prepare output theo checkpoint, commit khi barrier hoàn tất | Stream engine và sink hỗ trợ | Giao thức/phạm vi phụ thuộc engine và sink |
-| **Two-phase commit (2PC)** | Participants prepare rồi commit theo coordinator | Các resource cùng hỗ trợ giao thức | Coordinator, blocking, recovery và vận hành phức tạp |
-| **Saga/compensation** | Chuỗi hành động với bước bù khi lỗi | Workflow phân tán có undo nghiệp vụ được chấp nhận | Compensation không phải rollback nguyên tử; có thể thất bại |
-| **Versioned snapshot + atomic pointer** | Ghi immutable artifacts trước, chuyển alias manifest khi đủ | File/object report được đọc qua manifest | Không atomically cập nhật độc lập nhiều hệ ngoài pointer |
+| **Best-effort fan-out** | Dispatch in parallel, report per-target success | Low-stakes telemetry where loss is tolerated | Partial failure by default; no all-or-nothing claim |
+| **Retries + idempotent sinks** | Persist tasks, retry each target to confirmed | Reports, audits, caches, keyed webhooks | Windows exist where targets show differing versions |
+| **Transactional outbox** | Save state + delivery obligations in one transaction | DB/broker apps needing reliable delivery | Dispatcher still handles duplicates |
+| **Checkpoint-aware sink commit** | Prepare output per checkpoint, commit on barrier | Supporting stream engines and sinks | Protocol/scope bound to engine and sink |
+| **Two-phase commit (2PC)** | Participants prepare then commit via coordinator | Resources supporting the protocol | Coordinator, blocking, recovery, operational complexity |
+| **Saga/compensation** | Sequence of steps with compensating undo on failure | Distributed workflows where business undo is valid | Compensation is not atomic rollback; undo can fail |
+| **Versioned snapshot + atomic pointer** | Write immutable artifacts first, flip alias manifest when ready | File/object reports read via manifests | Cannot atomically update unrelated external systems outside pointer |
 
-### 9.1. Khi yêu cầu “tất cả cùng nhìn thấy V1 hoặc không ai thấy”
+### 9.1. When Requirements Demand "All See V1 Together or None See It"
 
-Nếu nghiệp vụ đòi **atomic visibility** trên cả WAREHOUSE, AUDIT và NOTIFY, chỉ retry từng đích **không đủ**. Vì mỗi đích có thể hiện V1 tại một thời điểm khác.
+If business demands **atomic visibility** across WAREHOUSE, AUDIT, and NOTIFY, per-target retries **are insufficient**, because each target exposes V1 at different times.
 
-Lựa chọn cần xem:
+Options to evaluate:
 
-- Các resource có tham gia cùng transaction/distributed commit hay không.
-- Có thể thay kiến trúc để **một nguồn công bố duy nhất** được commit nguyên tử, còn các đích khác đọc/replicate theo version không?
-- Có thể thiết kế **consumer chỉ đọc qua một commit manifest/epoch chung**, tránh quan sát partial version không?
-- Có chấp nhận **eventual consistency** với khoảng lệch phiên bản có thể đo và cảnh báo không?
+- Can all participating resources join one distributed commit/transaction?
+- Can architecture switch to **one authoritative atomic publication store** while others replicate/read by version?
+- Can **consumers read strictly via a shared commit manifest/epoch**, preventing partial-version visibility?
+- Can the business accept **eventual consistency** with measurable and alerted version skew?
 
-Nếu cả ba API độc lập và một đích là email không thể thu hồi, **không thể tuyên bố all-or-nothing atomicity** chỉ nhờ gọi tuần tự hoặc thử lại.
+With three independent APIs where one is an unrecallable email, **all-or-nothing atomicity cannot be achieved** merely through sequential calls or retries.
 
-### 9.2. 2PC và rủi ro vận hành
+### 9.2. 2PC and Operational Risks
 
-2PC có thể hỗ trợ atomic commit khi các participant hỗ trợ prepare/commit, recovery log và transaction coordinator đúng. Nhưng:
+2PC can provide atomic commits when participants support prepare/commit, recovery logs, and a reliable transaction coordinator. However:
 
-- Không phải mọi sink hỗ trợ prepare/commit.
-- Có chi phí giữ lock/tài nguyên và tình huống block khi coordinator mất liên lạc.
-- Timeout/partition phải được giải quyết bằng giao thức recovery, không tự quyết commit hoặc abort.
-- Giao thức chỉ bảo vệ **resource tham gia**, không tự bao trùm email/API nằm ngoài transaction.
+- Not all sinks support prepare/commit.
+- Lock/resource holding and coordinator-loss blocking introduce operational fragility.
+- Timeouts/partitions must follow recovery protocols rather than guessing commit or abort.
+- The protocol protects only **participating resources**, excluding external emails/APIs.
 
-Đừng biến yêu cầu “kết quả phải tới đủ nơi” thành lời khuyên luôn dùng 2PC; nhiều hệ dùng **idempotent versioned publication + outbox** thực tế hơn.
+Never blindly advise 2PC whenever requirements say "results must reach everywhere"; **idempotent versioned publication + outbox** is far more practical in most systems.
 
-### 9.3. Saga không xóa được mọi side effect
+### 9.3. Sagas Cannot Erase Every Side Effect
 
-Nếu workflow:
+If a workflow:
 
 ~~~text
-1. Warehouse: ghi report V1
-2. Audit: ghi bằng chứng V1
-3. Notify: gửi email
+1. Warehouse: write report V1
+2. Audit: write V1 proof
+3. Notify: send email
 ~~~
 
-gặp lỗi ở bước 3, không nên tự động **xóa audit** hoặc ghi số tiền âm để “rollback báo cáo”. Một email đã gửi không thể thu hồi khỏi hộp thư người nhận. Saga chỉ phù hợp khi đã thiết kế **compensation có ý nghĩa nghiệp vụ**, có quyền, idempotency và cách xử lý thất bại của chính bước bù.
+fails at step 3, you should neither automatically **delete audit logs** nor post negative amounts to "roll back a report". A sent email cannot be pulled back from someone's inbox. Sagas fit only when **meaningful business compensations** exist with proper permissions, idempotency, and handling if compensation itself fails.
 
-### 9.4. Một nguồn sự thật và nhiều bản sao
+### 9.4. Single Source of Truth and Derived Copies
 
-Một mô hình hữu ích là:
+A helpful pattern:
 
 ~~~text
 Canonical immutable report V1 + commit manifest
@@ -544,38 +544,38 @@ Canonical immutable report V1 + commit manifest
         └── Notification with link to V1
 ~~~
 
-Nếu đích downstream dùng **version và manifest** để chỉ hiện dữ liệu đã xác nhận, tính nhất quán dễ kiểm chứng hơn việc mỗi nơi tự suy “bản mới nhất” từ wall clock. Tuy nhiên, nếu downstream cho phép đọc trực tiếp bản đang staging, vẫn có thể thấy partial output.
+When downstream uses **versions and manifests** to expose only verified data, consistency is far easier to verify than letting each sink guess "latest" from wall clocks. Still, if downstream reads staging directly, partial outputs leak.
 
-## 10. Đúng dữ liệu trước khi fan-out
+## 10. Verify Data Accuracy Before Fan-Out
 
-Không một chiến lược công bố nào cứu được dữ liệu logic đã tính sai. Trước khi tạo publication plan cần có:
+No publication protocol rescues broken business math. Before creating a publication plan, ensure:
 
-1. **Source coverage:** snapshot/range/partition manifest đã đầy đủ.
-2. **Quality classification:** accepted, filtered, invalid, duplicate, conflict, pending theo hợp đồng.
-3. **Deterministic business transform:** cùng input/rules cho cùng output logic.
-4. **Units/schema:** tiền tệ, timezone, window và aggregate semantics rõ.
-5. **Output version:** immutable report V1 và payload digest nếu dùng.
-6. **Correctness gate:** per-key/per-window totals và toàn bộ counter đã đối soát.
-7. **Publication policy:** danh sách targets, thứ tự/phụ thuộc và nghĩa vụ bắt buộc.
+1. **Source coverage:** snapshot/range/partition manifests are complete.
+2. **Quality classification:** accepted, filtered, invalid, duplicate, conflict, pending per contract.
+3. **Deterministic business transform:** same inputs/rules yield identical logical output.
+4. **Units/schema:** currency, timezone, windows, and aggregation semantics clear.
+5. **Output version:** immutable report V1 and payload digest if used.
+6. **Correctness gate:** per-key/per-window totals and all counters reconciled.
+7. **Publication policy:** target list, ordering/dependencies, and mandatory obligations.
 
-### 10.1. Dữ liệu minh họa cho ví dụ Java
+### 10.1. Sample Dataset for the Java Example
 
-Sử dụng hai partition của batch hữu hạn:
+Using two partitions of a finite batch:
 
-| Partition | Offset | `eventId` | SKU | Amount VND | Phân loại |
+| Partition | Offset | `eventId` | SKU | Amount VND | Classification |
 | --- | ---: | --- | --- | ---: | --- |
 | P0 | 0 | E-101 | PEN | 120 | ACCEPTED |
 | P0 | 1 | E-102 | BOOK | 200 | ACCEPTED |
 | P0 | 2 | E-103 | PEN | 30 | ACCEPTED |
 | P0 | 3 | E-104 | BOOK | 70 | ACCEPTED |
 | P1 | 0 | E-105 | PEN | 50 | ACCEPTED |
-| P1 | 1 | E-101 | PEN | 120 | DUPLICATE xuyên partition |
+| P1 | 1 | E-101 | PEN | 120 | Cross-partition DUPLICATE |
 | P1 | 2 | E-106 | BOOK | −5 | INVALID |
 | P1 | 3 | E-107 | PEN | 25 | ACCEPTED |
 
-Các offset liên tiếp `0..3` trong từng partition là **giả định của source mô phỏng**, không áp dụng máy móc cho một broker có compaction/holes/resume tokens.
+Contiguous offsets `0..3` per partition are an **assumption of this simulated source**—do not blindly assume contiguous integers on brokers with compaction, holes, or resume tokens.
 
-Kết quả:
+Results:
 
 \[
 8_{\mathrm{received}}=
@@ -596,45 +596,45 @@ BOOK=200+70=270\text{ VND}
 GrandTotal=225+270=495\text{ VND}
 \]
 
-Nếu báo cáo WAREHOUSE có PEN=225 còn bản AUDIT ghi PEN=230 thì dù cả hai API đều trả 200 OK, **hai đích không có cùng một nội dung được chứng minh**. Cần so `publicationId`, `rulesVersion`, `sourceCoverage` và payload hoặc digest trước khi xác nhận.
+If WAREHOUSE shows PEN=225 while AUDIT shows PEN=230, even if both APIs returned 200 OK, **the two destinations do not hold the same verified content**. Compare `publicationId`, `rulesVersion`, `sourceCoverage`, and payload/digest before confirming.
 
-### 10.2. Vì sao `P1` có cùng E-101?
+### 10.2. Why Does `P1` Also Contain E-101?
 
-Đây là replay/delivery duplicate trên **hai partition khác nhau**. Dedup theo `eventId` có phạm vi **toàn job**. Nếu mỗi partition tự tạo `HashSet` riêng, E-101 ở P1 sẽ được cộng thêm 120 làm PEN sai thành **345 VND** và grandTotal sai thành **615 VND**.
+This is a replay/duplicate delivery across **two different partitions**. Deduplicating by `eventId` is **job-wide**. If each partition kept its own isolated `HashSet`, E-101 in P1 would add another 120, inflating PEN to **345 VND** and grandTotal to **615 VND**.
 
-Đây là lỗi xử lý dữ liệu xảy ra **trước khi công bố**; không được nhầm nó với lỗi **gửi trùng cùng một báo cáo V1** tới sink. Hai tầng cần hai hợp đồng idempotency khác nhau:
+That is a data-processing error **prior to publication**; never confuse it with **re-sending the same V1 report** to a sink. Two layers need two distinct idempotency contracts:
 
-- **Input dedup key:** `eventId` trong phạm vi source/snapshot.
-- **Output delivery key:** `(runId,reportVersion,destination)` trong phạm vi nghĩa vụ giao.
+- **Input dedup key:** `eventId` within source/snapshot scope.
+- **Output delivery key:** `(runId,reportVersion,destination)` within delivery obligation scope.
 
-### 10.3. Đừng fan-out partial aggregate như final
+### 10.3. Never Fan Out Partial Aggregates as Final
 
-Giả sử P0 hoàn tất còn P1 chưa:
+Suppose P0 finishes while P1 has not:
 
 ~~~text
 P0: PEN=150, BOOK=270
-P1: PEN=75, BOOK=0 (sau dedup/quality)
+P1: PEN=75, BOOK=0 (after dedup/quality)
 ~~~
 
-Gửi P0 ra warehouse dưới `reportVersion=1` rồi dùng cùng version để ghi đè thêm P1 sẽ gây **content conflict hoặc kết quả tạm sai**. Nếu output được phép cập nhật incremental, phải có **version/revision rõ, monotonic ordering và upsert/retraction semantics**, không gọi partial bằng tên final.
+Sending P0 to warehouse as `reportVersion=1` and later overwriting with P0+P1 under the same version triggers **content conflicts or wrong provisional reads**. If incremental updates are allowed, enforce **explicit revisions, monotonic ordering, and upsert/retraction semantics**—never name partials final.
 
-## 11. Bài toán thực hành: ba nơi nhận, ba vòng xử lý
+## 11. Practice Scenario: Three Destinations, Three Processing Rounds
 
-Ví dụ Java 17 sử dụng một **báo cáo bất biến**, ba đích trong RAM và một coordinator có trạng thái delivery theo từng đích.
+The Java 17 example uses an **immutable report**, three in-RAM destinations, and a coordinator tracking per-target delivery state.
 
-### 11.1. Chính sách đích
+### 11.1. Destination Policies
 
-| Đích | Bắt buộc? | Hành vi giả lập lần đầu | Trạng thái có thể quan sát |
+| Destination | Required? | Simulated Initial Behavior | Observable States |
 | --- | --- | --- | --- |
-| `WAREHOUSE` | Có | **Commit thành công nhưng mất ACK** | `COMMIT_UNKNOWN`, sau đó readback thành `CONFIRMED` |
-| `AUDIT` | Có | **Lỗi tạm trước khi ghi** | `RETRYABLE_FAILURE`, retry sau thành công |
-| `NOTIFY` | Không | Chỉ thử sau khi hai đích bắt buộc xong; **lần thử đầu bị lỗi tạm** | `PENDING` → `RETRYABLE_FAILURE` → `CONFIRMED` |
+| `WAREHOUSE` | Yes | **Commit succeeds yet ACK lost** | `COMMIT_UNKNOWN`, then readback -> `CONFIRMED` |
+| `AUDIT` | Yes | **Transient pre-write failure** | `RETRYABLE_FAILURE`, retry succeeds |
+| `NOTIFY` | No | Attempted only after both mandatory targets finish; **first try hits transient error** | `PENDING` → `RETRYABLE_FAILURE` → `CONFIRMED` |
 
-Không có thao tác nào trong ví dụ tự động **rollback WAREHOUSE** khi AUDIT lỗi; đây là chính sách idempotent **eventual completion**. Nếu nghiệp vụ đòi all-or-nothing visibility, phải dùng kiến trúc khác như đã phân tích ở mục 9.
+Nothing in the example automatically **rolls back WAREHOUSE** when AUDIT fails; this models idempotent **eventual completion**. If business demands all-or-nothing visibility, choose a different architecture per Section 9.
 
-### 11.2. Trạng thái dự kiến
+### 11.2. Expected States
 
-Vòng thứ nhất — lỗi một phần của đích bắt buộc:
+Round 1 — partial failure of mandatory targets:
 
 ~~~text
 WAREHOUSE=COMMIT_UNKNOWN
@@ -643,7 +643,7 @@ NOTIFY=PENDING
 overall=PARTIAL_REQUIRED
 ~~~
 
-Lần thứ hai, readback xác nhận WAREHOUSE, AUDIT retry thành công. Thử NOTIFY lần đầu nhưng nó lỗi:
+Round 2: readback confirms WAREHOUSE; AUDIT retry succeeds; NOTIFY attempts for the first time and fails transiently:
 
 ~~~text
 WAREHOUSE=CONFIRMED
@@ -652,7 +652,7 @@ NOTIFY=RETRYABLE_FAILURE
 overall=REQUIRED_CONFIRMED_OPTIONAL_PENDING
 ~~~
 
-Lần thứ ba:
+Round 3:
 
 ~~~text
 WAREHOUSE=CONFIRMED
@@ -661,23 +661,23 @@ NOTIFY=CONFIRMED
 overall=ALL_CONFIRMED
 ~~~
 
-Lần thứ tư không cần gửi thêm. Đồng thời chương trình kiểm tra **chỉ một report được giữ ở mỗi đích**, replay cùng payload không tạo bản mới, còn **cùng key/version nhưng nội dung khác phải bị từ chối**.
+Round 4 dispatches nothing further. The program also verifies **only one report is stored per destination**, replaying the same payload creates no extra copy, and **same key/version with differing content is rejected**.
 
-## 12. Java 17: mô phỏng điều phối và phục hồi lỗi một phần
+## 12. Java 17: Simulating Multi-Sink Coordination and Partial-Failure Recovery
 
-Đoạn mã tự chứa sau dùng:
+The self-contained code below uses:
 
-- `record` cho event/báo cáo **bất biến ở cấp field và các map được copy**.
-- `TreeMap`, `HashMap`, `EnumMap`, `Set`, `List` cho tập dữ liệu và trạng thái.
-- Stream API và `Math.addExact` để đối soát số học.
-- `DeliveryTask` riêng theo `Target`, không dùng một biến thành công chung.
-- `COMMIT_UNKNOWN` + `readback` trước khi retry.
-- Cùng `deliveryId` cho mọi lần gửi lại một nghĩa vụ.
-- Một lần tạo coordinator mới trên các sink đã lưu để minh họa **đích idempotent vẫn giữ một report khi journal local bắt đầu rỗng**.
+- `record` for events/reports that are **immutable at field level with copied maps**.
+- `TreeMap`, `HashMap`, `EnumMap`, `Set`, and `List` for data and state.
+- Stream API and `Math.addExact` for arithmetic reconciliation.
+- Separate `DeliveryTask` per `Target`, never a single shared success boolean.
+- `COMMIT_UNKNOWN` + `readback` before retrying.
+- Identical `deliveryId` across all retries of an obligation.
+- Creating a fresh coordinator over the same stored sinks to illustrate **idempotent sinks keeping one report even when the local journal starts empty**.
 
-**Giới hạn rất quan trọng:** Coordinator journal và các sink ở đây đều nằm trong **RAM của cùng tiến trình**, không mô phỏng độ bền qua mất điện hoặc transaction thật. Việc tạo coordinator mới **không phải restart JVM thực sự**. Đây là bài học về **logic trạng thái và xử lý lỗi**, không phải thư viện công bố production.
+**Crucial limitation:** Coordinator journal and sinks live in **process RAM**, simulating neither power-loss durability nor real transactions. Creating a new coordinator object **is not a real JVM restart**. This teaches **state logic and error handling**, not a production publishing library.
 
-### 12.1. Mã hoàn chỉnh: `MultiSinkPublicationDemo.java`
+### 12.1. Complete Code: `MultiSinkPublicationDemo.java`
 
 ~~~java
 import java.util.*;
@@ -781,8 +781,8 @@ public class MultiSinkPublicationDemo {
                     "VERSION_CONTENT_CONFLICT");
             }
             if (loseAckAfterWriteOnce) {
-                // Ghi da thanh cong, nhung coordinator
-                // khong nhan duoc thong bao.
+                // Write succeeded, yet coordinator
+                // never received confirmation.
                 loseAckAfterWriteOnce = false;
                 throw new RetryableDeliveryException(
                     "ACK_LOST_AFTER_COMMIT", true);
@@ -847,7 +847,7 @@ public class MultiSinkPublicationDemo {
             String id = deliveryId(target);
 
             if (task.status == DeliveryStatus.COMMIT_UNKNOWN) {
-                // Readback neu ACK cua lan truoc bi mat.
+                // Readback if prior ACK was lost.
                 Report existing = sink.read(id);
                 if (existing != null) {
                     if (!existing.equals(report)) {
@@ -859,8 +859,8 @@ public class MultiSinkPublicationDemo {
                     task.lastError = "";
                     return;
                 }
-                // Chi retry vi target nay co contract
-                // idempotent put() trong mo phong.
+                // Retrying only because this target has an
+                // idempotent put() contract in simulation.
             }
 
             task.sendAttempts =
@@ -892,14 +892,14 @@ public class MultiSinkPublicationDemo {
         }
 
         void runOneCycle() {
-            // Co the thu cac dich required doc lap.
+            // Mandatory targets can be tried independently.
             for (Target target : Target.values()) {
                 if (target.required()) {
                     deliver(target);
                 }
             }
-            // Chinh sach minh hoa: NOTIFY chi sau khi
-            // WAREHOUSE va AUDIT deu confirmed.
+            // Illustrative policy: NOTIFY only after
+            // both WAREHOUSE and AUDIT are confirmed.
             if (requiredConfirmed()) {
                 for (Target target : Target.values()) {
                     if (!target.required()) {
@@ -1049,15 +1049,15 @@ public class MultiSinkPublicationDemo {
 
         EnumMap<Target, InMemoryTarget> targets =
             new EnumMap<>(Target.class);
-        // Warehouse COMMIT thanh cong, nhung ACK dau bi mat.
+        // Warehouse COMMIT succeeds, yet first ACK is lost.
         targets.put(
             Target.WAREHOUSE,
             new InMemoryTarget(false, true));
-        // Audit loi tam truoc khi ghi trong lan thu nhat.
+        // Audit fails transiently before write on first try.
         targets.put(
             Target.AUDIT,
             new InMemoryTarget(true, false));
-        // Notify cung loi tam trong lan thu dau cua NO.
+        // Notify also fails transiently on ITS first try.
         targets.put(
             Target.NOTIFY,
             new InMemoryTarget(true, false));
@@ -1104,7 +1104,7 @@ public class MultiSinkPublicationDemo {
             "phase3 " + coordinator.targetStatuses()
                 + " overall=" + coordinator.overall());
 
-        // Cycle thu tu khong phat attempt moi.
+        // Fourth cycle emits no new attempts.
         coordinator.runOneCycle();
         require(
             coordinator.journal.get(Target.WAREHOUSE)
@@ -1115,8 +1115,8 @@ public class MultiSinkPublicationDemo {
                 .sendAttempts == 2,
             "UNNECESSARY_RETRY_AFTER_CONFIRMATION");
 
-        // Coordinator journal moi tren CUNG sinks:
-        // cac sinks phai idempotent khi nhan lai V1.
+        // Fresh coordinator journal over the SAME sinks:
+        // sinks must be idempotent when receiving V1 again.
         Coordinator restarted =
             new Coordinator(report, targets);
         restarted.runOneCycle();
@@ -1132,8 +1132,8 @@ public class MultiSinkPublicationDemo {
                 "TARGET_READBACK_FAILED_" + target);
         }
 
-        // Test cung deliveryId nhung payload KHAC:
-        // phai bi tu choi, khong ghi de bao cao chuan.
+        // Test same deliveryId with DIFFERENT payload:
+        // must be rejected without overwriting canonical report.
         Report altered = new Report(
             report.runId(), report.reportVersion(),
             report.inputSnapshot(), report.rulesVersion(),
@@ -1176,14 +1176,14 @@ public class MultiSinkPublicationDemo {
 }
 ~~~
 
-Chạy trên Java 17 hoặc cao hơn:
+Run on Java 17 or newer:
 
 ~~~bash
 javac MultiSinkPublicationDemo.java
 java MultiSinkPublicationDemo
 ~~~
 
-### 12.2. Đầu ra kỳ vọng
+### 12.2. Expected Output
 
 ~~~text
 phase1 {WAREHOUSE=COMMIT_UNKNOWN, AUDIT=RETRYABLE_FAILURE, NOTIFY=PENDING} overall=PARTIAL_REQUIRED
@@ -1198,84 +1198,84 @@ sameVersionConflictRejected=true
 publicationReconciliation=PASS
 ~~~
 
-### 12.3. Kết quả nào được kiểm chứng?
+### 12.3. What Is Verified?
 
-| Kiểm tra | Điều được xác minh trong demo | Chưa chứng minh |
+| Check | Verified in Demo | Not Proven |
 | --- | --- | --- |
-| `received=8` và các counts | Mỗi delivery được phân loại một nhánh | Source thật luôn cung cấp đủ dữ liệu |
-| `BOOK=270,PEN=225` | Báo cáo logic đúng bộ dữ liệu cố định | Mọi business rule hoặc currency conversion |
-| Phase 1 `PARTIAL_REQUIRED` | Không coi 1 nơi có thể đã commit là job hoàn tất | Recovery state của coordinator có độ bền |
-| Phase 2 `REQUIRED_CONFIRMED_OPTIONAL_PENDING` | Phân biệt nghĩa vụ bắt buộc và tùy chọn | Outbox tùy chọn còn sau mất điện |
-| Phase 3 `ALL_CONFIRMED` | Các đích được xác minh bằng demo API | Email thực đã đến hộp thư người nhận |
-| `freshCoordinatorReplay=PASS` | Gửi lại cùng report không tăng số bản lưu tại đích | Có durability khi sink tiến trình thật bị restart |
-| `sameVersionConflictRejected=true` | Cùng delivery ID khác content không ghi đè | Kiểm tra conflict xuyên nhiều node/transaction |
-| `eachTargetStoredReports=1` | Mỗi sink mô phỏng chỉ giữ một bản V1 | Exactly-once toàn hệ thống |
+| `received=8` and counts | Every delivery classified into one branch | Real source always provides complete data |
+| `BOOK=270,PEN=225` | Logical report matches fixed dataset | Arbitrary business rules or FX conversions |
+| Phase 1 `PARTIAL_REQUIRED` | Does not treat one likely commit as job complete | Coordinator recovery state durability |
+| Phase 2 `REQUIRED_CONFIRMED_OPTIONAL_PENDING` | Separates mandatory vs. optional obligations | Optional outbox surviving power loss |
+| Phase 3 `ALL_CONFIRMED` | Destinations confirmed via demo API | Real email reaching user's inbox |
+| `freshCoordinatorReplay=PASS` | Resending same report does not multiply stored copies | Durability across real sink process restarts |
+| `sameVersionConflictRejected=true` | Same delivery ID with differing content does not overwrite | Cross-node/cross-transaction conflict handling |
+| `eachTargetStoredReports=1` | Each simulated sink stores one V1 copy | System-wide exactly-once |
 
-### 12.4. Vì sao coordinator không thử NOTIFY ngay?
+### 12.4. Why Doesn't the Coordinator Try NOTIFY Immediately?
 
-Đó là **quy tắc thứ tự minh họa**, không phải giới hạn kỹ thuật của nhiều đích. Khi yêu cầu thông báo chỉ sau khi báo cáo và audit đã commit, phụ thuộc này giúp tránh gửi thông báo trỏ đến một bản report chưa đủ điều kiện.
+That is an **illustrative ordering policy**, not a technical constraint of multi-destination delivery. Requiring notifications only after report and audit commit avoids alerting users to a report not yet eligible.
 
-Một hợp đồng khác có thể cho phép **fan-out đồng thời** tất cả các đích và trả trạng thái từng nơi. Nếu vậy:
+A different contract could allow **concurrent fan-out** to all destinations and track per-target status. In that case:
 
-- Không suy rằng thứ tự commit của các sink bằng thứ tự gọi API.
-- Mỗi task vẫn có delivery ID riêng.
-- Không được coi NOTIFY thành công là bằng chứng WAREHOUSE đã commit.
-- Phải xử lý trường hợp người dùng nhận thông báo trước khi report có thể truy cập.
+- Do not assume sink commit order matches API call order.
+- Each task still carries its own delivery ID.
+- Never treat NOTIFY success as proof WAREHOUSE committed.
+- Handle users receiving notifications before the report becomes queryable.
 
-### 12.5. Phân biệt `COMMIT_UNKNOWN` và `RETRYABLE_FAILURE` trong code
+### 12.5. Distinguishing `COMMIT_UNKNOWN` and `RETRYABLE_FAILURE` in Code
 
-Ở phase 1:
+In phase 1:
 
-- WAREHOUSE có bản đã lưu nhưng ACK mất. Coordinator ghi `COMMIT_UNKNOWN`.
-- AUDIT chưa ghi gì và mô phỏng lỗi trước khi write. Coordinator ghi `RETRYABLE_FAILURE`.
+- WAREHOUSE persisted the report yet lost the ACK. Coordinator records `COMMIT_UNKNOWN`.
+- AUDIT wrote nothing and simulated a pre-write error. Coordinator records `RETRYABLE_FAILURE`.
 
-Ở phase 2:
+In phase 2:
 
-- WAREHOUSE được **readback** từ kho; nếu nội dung khớp thì đánh dấu `CONFIRMED` **không cần gửi thêm**.
-- AUDIT gửi lại cùng delivery ID và thành công.
-- NOTIFY lần đầu bị lỗi tạm, nhưng không làm đảo ngược hai đích đã confirmed.
+- WAREHOUSE is **read back** from storage; matching content marks `CONFIRMED` **with zero extra writes**.
+- AUDIT retries the same delivery ID and succeeds.
+- NOTIFY hits its first transient error, without undoing the two confirmed targets.
 
-Hai nhánh lỗi dùng cách phục hồi khác nhau vì **mức chắc chắn về commit khác nhau**.
+The two failure branches recover differently because **commit certainty differs**.
 
-### 12.6. Giới hạn của ví dụ cần hiểu trước khi áp dụng
+### 12.6. Demo Limitations to Understand Before Applying
 
-1. `InMemoryTarget` và `Coordinator.journal` là `Map` trong RAM. Khởi động lại JVM thật sẽ **mất cả hai**; chỉ minh họa idempotency logic bằng cách tạo coordinator mới trên cùng đối tượng sink.
-2. Không có **source ACK/checkpoint/outbox transaction bền vững**. Một deployment thật cần lưu publication plan trước khi mốc nguồn được coi an toàn.
-3. `Map` và `DeliveryTask` không được đồng bộ cho nhiều thread. Khi triển khai dispatcher song song cần lease/fencing/CAS và idempotency thực.
-4. Mỗi target giữ nguyên **cả `Report`**, trong thực tế warehouse/audit/notify có thể dùng payload khác nhưng phải liên kết tới cùng publication ID và version.
-5. `read()` trong demo luôn trả kết quả đồng bộ và nhất quán; hệ phân tán có thể có **replica lag**, permission failure hoặc readback không hỗ trợ.
-6. Không có retry clock, exponential backoff, jitter, circuit breaker, retry budget hoặc DLQ; tất cả các vòng `runOneCycle()` đều do `main` gọi có chủ đích.
-7. Lỗi NOTIFY được mô phỏng **trước khi gửi**, không phải email provider đã gửi xong nhưng ACK bị mất. Với email thật, bảo đảm chống gửi trùng phụ thuộc provider hoặc mô hình thay thế.
-8. Không hỗ trợ nhiều report versions đồng thời, corrections, retractions hoặc policy supersede. Production phải quyết định V2 có được gửi khi V1 còn partial không.
-9. Mô hình không có multi-target **atomic visibility** hoặc compensation. Đây là quy trình đạt **eventual confirmation** với partial failure có thể quan sát.
-10. Chỉ xác minh dữ liệu và câu trả lời trong một batch nhỏ; **không phải benchmark concurrency/throughput**, không chứng minh end-to-end exactly-once.
+1. `InMemoryTarget` and `Coordinator.journal` are RAM `Map`s. A real JVM restart **wipes both**; idempotency logic is illustrated only by instantiating a new coordinator against the same sink objects.
+2. There is no **durable source ACK/checkpoint/outbox transaction**. Real deployments must persist the publication plan before source progress is treated as safe.
+3. `Map` and `DeliveryTask` lack multi-thread synchronization. Parallel dispatchers require leases/fencing/CAS and real idempotency.
+4. Each target holds the **entire `Report`**; in reality warehouse/audit/notify may use distinct payloads yet bind to the same publication ID and version.
+5. `read()` in the demo is always synchronous and strongly consistent; distributed systems face **replica lag**, permission errors, or unsupported readback.
+6. There are no retry clocks, exponential backoff, jitter, circuit breakers, retry budgets, or DLQs; all `runOneCycle()` calls are driven explicitly by `main`.
+7. NOTIFY's failure is simulated **before sending**, not an email provider finishing send while losing the ACK. With real email, duplicate prevention depends on provider support or alternative designs.
+8. Multiple concurrent report versions, corrections, retractions, or supersede policies are not modeled. Production must decide whether V2 can dispatch while V1 stays partial.
+9. The model lacks multi-target **atomic visibility** or compensation. It models **eventual confirmation** with observable partial failures.
+10. Verifies data and state over one tiny batch; **not a concurrency/throughput benchmark**, and does not prove end-to-end exactly-once.
 
-## 13. Source offset, checkpoint và publication state
+## 13. Source Offsets, Checkpoints, and Publication State
 
-Khi xử lý dữ liệu đến từ broker/log, **đã tính xong** không có nghĩa **đã công bố xong**. Cần xác định một mốc nguồn có thể được ACK an toàn khi nào.
+When consuming from a broker/log, **computed** does not mean **published**. Define when a source position can be ACKed safely.
 
-### 13.1. Cửa sổ lỗi nguy hiểm nhất
+### 13.1. The Most Dangerous Failure Window
 
 ~~~text
-1. Worker đọc và tổng hợp P0/P1 thành report V1
-2. Worker ACK source offsets đến P0=4,P1=4
-3. Worker chuẩn bị gửi tới WAREHOUSE/AUDIT/NOTIFY
-4. CRASH trước khi có durable publication plan
+1. Worker reads and aggregates P0/P1 into report V1
+2. Worker ACKs source offsets up to P0=4,P1=4
+3. Worker prepares to dispatch to WAREHOUSE/AUDIT/NOTIFY
+4. CRASH before any durable publication plan exists
 ~~~
 
-Nếu nguồn không còn phát lại được dữ liệu đã ACK và report chỉ ở RAM, **tất cả đầu ra có thể mất**. Điều phối đa đích chỉ có ý nghĩa khi phần **nguồn sự thật** của các nghĩa vụ publish có khả năng khôi phục.
+If the source can no longer replay ACKed records and the report sat only in RAM, **all outputs can vanish**. Multi-destination coordination works only when the **source of truth** for publish obligations survives crashes.
 
-### 13.2. Ba phương án bảo vệ công việc đang chờ
+### 13.2. Three Ways to Protect Pending Obligations
 
-| Mô hình | Bảo vệ cái gì | Điều phải kiểm chứng |
+| Pattern | What It Protects | What Must Be Verified |
 | --- | --- | --- |
-| **Transactional state + outbox** | Một transaction tạo result và các delivery tasks | Source progress/recovery không vượt transaction không thể replay |
-| **Checkpoint kèm publication state** | State, positions và các output intents cùng một consistent cut | Checkpoint được xác nhận; sink commit/retry đúng protocol |
-| **Replay nguồn + idempotent report sink** | Khi crash có thể tính lại từ safe source position | Nguồn giữ đủ input, rules/snapshot giống nhau, sink không nhân đôi |
+| **Transactional state + outbox** | One transaction creates result and delivery tasks | Source progress/recovery never skips an un-replayable transaction |
+| **Checkpoint with publication state** | State, positions, and output intents form one consistent cut | Checkpoint confirmed; sink commit/retries follow protocol |
+| **Source replay + idempotent report sink** | Crash recomputes from safe source position | Source retains input, rules/snapshots match, sinks deduplicate |
 
-Không nên chỉ lưu `lastProcessedOffset` rồi coi nó là **bằng chứng các đích đã nhận output**.
+Never store only `lastProcessedOffset` and treat it as **proof that destinations received output**.
 
-### 13.3. Source progress và outbox progress khác nhau
+### 13.3. Source Progress Differs from Outbox Progress
 
 ~~~text
 safeSourceNextOffsets = {P0:4, P1:4}
@@ -1285,56 +1285,56 @@ audit delivery         = RETRYABLE_FAILURE
 notify delivery        = PENDING
 ~~~
 
-Trạng thái trên **có thể hợp lệ** nếu publication V1 đã được lưu bền vững và sẽ tiếp tục được giao độc lập sau khi source đã ACK. Trái lại, nếu các task chỉ trong RAM, mốc ACK nguồn có thể biến lỗi công bố tạm thời thành **mất đầu ra vĩnh viễn**.
+This state **can be valid** if publication V1 is durably persisted and will continue delivering independently after source ACK. Conversely, if tasks live only in RAM, advancing source ACKs turns a transient publish glitch into **permanent output loss**.
 
-Phải tách hai câu hỏi:
+Separate two questions:
 
-- **Input prefix an toàn đến đâu?** Theo source position + checkpoint/state.
-- **Mỗi nghĩa vụ output đã hoàn thành đến đâu?** Theo outbox/journal + commit receipt từng đích.
+- **How far is the input prefix safe?** Determined by source positions + checkpoints/state.
+- **How far is each output obligation?** Determined by outbox/journal + per-target commit receipts.
 
-### 13.4. Checkpoint hoàn tất nhưng sink chưa commit
+### 13.4. Checkpoint Completed Yet Sinks Uncommitted
 
-Một checkpoint có thể chứa đủ báo cáo V1 và các task pending, nên hệ thống có thể phục hồi và tiếp tục gửi. Nhưng **checkpoint completed** không đồng nghĩa **publication completed**. Đặc biệt:
+A checkpoint may contain complete report V1 and pending tasks so recovery can resume dispatching. Yet **checkpoint completed** does not mean **publication completed**. Specifically:
 
-- Output snapshot cần có version ổn định.
-- `COMMIT_UNKNOWN` phải tiếp tục được đối soát.
-- Các task đã confirmed không được biến thành tác động mới nếu replay.
-- Job terminal status chỉ được ghi sau điều kiện công bố bắt buộc.
+- Output snapshots need stable versions.
+- `COMMIT_UNKNOWN` must keep reconciling.
+- Already-confirmed tasks must not trigger fresh effects on replay.
+- Terminal job status writes only after mandatory publication criteria pass.
 
-Nếu sink commit xảy ra **trước** khi checkpoint/cursor ghi thành công, sau restart report cũ có thể được gửi lại; đây là lý do cần idempotency ở đích.
+If a sink commits **before** the checkpoint/cursor writes, restarts may resend the old report—which is why destination idempotency matters.
 
-## 14. Batch, micro-batch và streaming: công bố nhiều đích khác nhau ra sao?
+## 14. Batch, Micro-Batch, and Streaming: How Multi-Destination Publication Differs
 
-| Khía cạnh | Batch hữu hạn | Micro-batch | Streaming liên tục |
+| Dimension | Finite Batch | Micro-Batch | Continuous Streaming |
 | --- | --- | --- | --- |
-| **Phạm vi result** | Report cuối của manifest | Result theo epoch | Update/snapshot theo key/window |
-| **Khi công bố** | Sau completion barrier và quality gate | Sau khi epoch output chuẩn bị xong | Theo event/window/transaction boundary |
-| **Version** | `(jobId,runId,reportVersion)` | `(jobId,epoch,outputVersion)` | `(key,window,revision)` hoặc transaction ID |
-| **Multi-target state** | Các delivery tasks của report | Các tasks theo epoch | Outbox/state tăng liên tục và cleanup |
-| **Lỗi một phần** | Warehouse xong, audit chưa | Sink A commit epoch 41, sink B chưa | Consumer X nhận revision 3, Y vẫn revision 2 |
-| **Khôi phục** | Retry từ report bất biến | Retry epoch theo checkpoint | Replay keyed/window state + idempotent updates |
-| **Hoàn tất** | Job terminal theo nghĩa vụ bắt buộc | Terminal theo epoch | Theo window/offset/commit, không final toàn luồng |
+| **Result scope** | Final manifest report | Per-epoch result | Per-key/window updates or snapshots |
+| **When published** | After completion barrier and quality gate | After epoch output is prepared | At event/window/transaction boundaries |
+| **Version** | `(jobId,runId,reportVersion)` | `(jobId,epoch,outputVersion)` | `(key,window,revision)` or transaction ID |
+| **Multi-target state** | Report delivery tasks | Per-epoch tasks | Continuously growing and cleaned-up outbox/state |
+| **Partial failure** | Warehouse done, audit missing | Sink A commits epoch 41, sink B does not | Consumer X sees rev 3 while Y stays at rev 2 |
+| **Recovery** | Retry from immutable report | Retry epoch from checkpoint | Replay keyed/window state + idempotent updates |
+| **Completion** | Job terminal per mandatory obligations | Per-epoch terminal | Per window/offset/commit; never global EOF |
 
-### 14.1. Batch: công bố sau khi đủ task logic
+### 14.1. Batch: Publish Only After Logical Tasks Complete
 
-Giả sử bốn partition được xử lý bởi sáu task attempts do có retry:
+Suppose four partitions ran six task attempts due to retries:
 
 ~~~text
 logical partitions = P0, P1, P2, P3
 task attempts       = P0a,P1a,P1b,P2a,P3a,P3b
 ~~~
 
-Nếu fan-in cộng cả P1a/P1b rồi mới gửi tới ba sinks, tổng bị nhân đôi **trước khi multi-sink publication**. Cần dedup hoặc chọn **một kết quả đúng của mỗi logical partition** theo attempt/epoch policy trước completion barrier.
+If fan-in sums both P1a and P1b before sending to three sinks, totals double **before multi-sink publication**. Deduplicate or pick **one valid result per logical partition** per attempt/epoch policy before the completion barrier.
 
-Chỉ tạo publication V1 sau khi:
+Create publication V1 only after:
 
-- Có đủ manifest/partition.
-- Kiểm tra quality và count/amount theo nhánh.
-- Không còn pending/gap nếu hợp đồng không cho phép.
-- Output immutable đã được chốt.
-- Các đích được nhận cùng `publicationId`/version.
+- Complete manifests/partitions.
+- Quality and per-branch count/amount checks pass.
+- No pending/gaps exist unless permitted by contract.
+- Immutable output is sealed.
+- Destinations receive the exact same `publicationId`/version.
 
-### 14.2. Micro-batch: một epoch có thể partial
+### 14.2. Micro-Batch: One Epoch Can Be Partial
 
 ~~~text
 epoch 41:
@@ -1348,18 +1348,18 @@ epoch 42:
   notify=PENDING
 ~~~
 
-Nếu downstream đòi **thứ tự epoch**, không được gửi epoch 43 vượt lên trước 42 một cách có thể khiến báo cáo cũ ghi đè mới. Cần policy về:
+If downstream demands **epoch ordering**, never let epoch 43 jump ahead of 42 in a way that lets older reports overwrite newer ones. Specify policies for:
 
-- **Per-target epoch ordering** và monotonic version.
-- Cho phép các đích khác nhau tiến độc lập tới đâu.
-- Retry/late ACK của epoch cũ có được ghi tiếp không.
-- Khi nào một epoch có thể bị supersede bởi snapshot mới thay vì bắt buộc giao mọi revision.
+- **Per-target epoch ordering** and monotonic versions.
+- How far ahead one target may advance independently.
+- Whether late retries/ACKs of old epochs still apply.
+- When a newer snapshot supersedes an older epoch instead of requiring every revision delivered.
 
-Không có một quy tắc áp dụng chung: immutable audit log có thể cần **mọi epoch**, còn cache materialized view có thể chỉ cần **snapshot mới nhất** nếu hợp đồng cho phép và có bằng chứng nguồn.
+No single rule fits all: an immutable audit log may require **every epoch**, while a materialized cache may need only the **latest snapshot** if supported by contract and source proof.
 
-### 14.3. Streaming: revisions và window outputs
+### 14.3. Streaming: Revisions and Window Outputs
 
-Một cửa sổ `[10:00,10:05)` có thể phát:
+Window `[10:00,10:05)` may emit:
 
 ~~~text
 W0 revision 1 ON_TIME at watermark 10:05
@@ -1367,36 +1367,36 @@ W0 revision 2 LATE_UPSERT at watermark 10:06
 W0 revision 3 FINAL at watermark 10:07
 ~~~
 
-Nếu warehouse nhận revision 3 nhưng notification service còn chờ revision 1:
+If warehouse receives revision 3 while notification still holds revision 1:
 
-- Không nên gửi thông báo “báo cáo đã final” dựa trên revision 1.
-- Nếu sink là snapshot/upsert, cần **monotonic revision** và từ chối bản cũ.
-- Nếu sink là delta/retraction, phải xử lý đủ thay đổi theo thứ tự/idempotency.
-- Nếu giữ lại task cho mọi revision, outbox có thể tăng mạnh; cần cleanup/supersede policy.
+- Never send "report is final" notifications based on revision 1.
+- For snapshot/upsert sinks, enforce **monotonic revisions** rejecting older versions.
+- For delta/retraction sinks, apply all changes in order/idempotently.
+- Retaining outbox tasks for every revision swells queues; enforce cleanup/supersede policies.
 
-Một notification có thể chỉ gửi khi `FINAL`, nhưng đây là **quyết định sản phẩm/nghiệp vụ**, không phải hiệu ứng mặc định của watermark.
+Sending notifications only at `FINAL` is a **product/business decision**, not an automatic side effect of watermarks.
 
-### 14.4. Phân tán: owner cũ và commit trễ
+### 14.4. Distributed: Stale Owners and Late Commits
 
-Ví dụ W1 sở hữu `publication V2`, sau failover W2 nhận epoch mới:
+Worker W1 owned `publication V2`; after failover, W2 took a new epoch:
 
 ~~~text
-W1 epoch 7: request ghi V2 đang chờ mạng
-W2 epoch 8: retry hoặc ghi V3 đã được phép
-W1 epoch 7: response/commit trễ trở lại
+W1 epoch 7: write request for V2 in flight
+W2 epoch 8: authorized retry or V3 write succeeds
+W1 epoch 7: late request/commit arrives
 ~~~
 
-Nếu sink chấp nhận “request cuối cùng đến” thì V2 có thể ghi đè V3. Cần **version guards tại sink**, cộng với lease/epoch/fencing trên coordinator và task ownership.
+If the sink accepts "last request to arrive", V2 overwrites V3. Enforce **version guards at the sink** alongside coordinator leases/epochs/fencing on task ownership.
 
-**Idempotency theo delivery ID ngăn gửi trùng một version, nhưng không tự ngăn version cũ ghi đè version mới** nếu đích không kiểm thứ tự version.
+**Idempotency by delivery ID stops duplicating one version, yet does not stop an old version from overwriting a newer version** unless the sink enforces version ordering.
 
-## 15. Fan-out đồng thời và vấn đề thứ tự
+## 15. Concurrent Fan-Out and Ordering Issues
 
-Gửi nhiều đích cùng lúc có thể giảm thời gian chờ tổng, nhưng không biến chúng thành một commit chung.
+Dispatching to all targets concurrently cuts total wait time, yet does not fuse them into a single commit.
 
-### 15.1. Mô hình futures
+### 15.1. Futures Pattern
 
-Giả sử:
+Suppose:
 
 ~~~text
 futureWarehouse = send(W, report V1)
@@ -1404,55 +1404,55 @@ futureAudit     = send(A, report V1)
 futureNotify    = send(N, report V1)
 ~~~
 
-Nếu `futureWarehouse` thành công, `futureAudit` lỗi và `futureNotify` chưa xong:
+If `futureWarehouse` succeeds, `futureAudit` fails, and `futureNotify` is still running:
 
-- Không được return `SUCCEEDED` ngay sau future đầu tiên.
-- Không được bỏ future còn lại hoặc mất exception.
-- Không hủy kết quả warehouse đã commit bằng cách **cancel local Future**.
-- Phải ghi từng outcome vào journal và có chính sách timeout/lease.
-- Cần phân biệt `future` hoàn tất tại client và transaction đã commit tại sink.
+- Never return `SUCCEEDED` after the first future finishes.
+- Never drop remaining futures or swallow exceptions.
+- Never assume **canceling the local Future** undoes warehouse's committed write.
+- Record each outcome in the journal with timeout/lease policies.
+- Distinguish client-side `future` completion from sink-side transaction commit.
 
-### 15.2. `CompletableFuture.allOf()` không phải distributed transaction
+### 15.2. `CompletableFuture.allOf()` Is Not a Distributed Transaction
 
-`allOf()` có thể giúp chờ một nhóm future trong JVM; nó **không rollback** side effects ở các dịch vụ khác khi một future thất bại. Hơn nữa, nếu task timeout nhưng remote service vẫn chạy, việc hủy future **không đảm bảo remote request bị hủy**.
+`allOf()` waits on a group of futures inside a JVM; it **does not roll back** side effects at other services when one future fails. Moreover, if a task times out while the remote service keeps running, canceling the future **does not cancel the remote work**.
 
-Điều phối đồng thời phải giữ:
+Concurrent coordination must retain:
 
-1. Danh sách tasks và idempotency keys.
-2. Kết quả/exception **riêng từng task**.
-3. Lease/fencing cho retry sau crash.
-4. Ngữ nghĩa completion của từng target.
-5. Điều kiện tổng hợp required/optional.
+1. Task list and idempotency keys.
+2. Outcomes/exceptions **per individual task**.
+3. Leases/fencing for post-crash retries.
+4. Per-target completion semantics.
+5. Rollup conditions for required/optional targets.
 
-Không dùng việc nhiều worker chạy cùng lúc như bằng chứng đã đạt atomic all-target publication.
+Never cite concurrent worker execution as proof of atomic all-target publication.
 
-### 15.3. Fan-in: một nguồn kết quả logic, nhiều nghĩa vụ giao
+### 15.3. Fan-In: One Logical Result, Multiple Delivery Obligations
 
 ~~~mermaid
 flowchart TD
-    P["Result V1 đã đối soát"] --> O["Durable publication plan"]
+    P["Reconciled Result V1"] --> O["Durable publication plan"]
     O --> W["Delivery WAREHOUSE/V1"]
     O --> A["Delivery AUDIT/V1"]
     O --> N["Delivery NOTIFY/V1"]
     W --> JW["Receipt/status W"]
     A --> JA["Receipt/status A"]
     N --> JN["Receipt/status N"]
-    JW --> G{"Cả hai REQUIRED confirmed?"}
+    JW --> G{"Both REQUIRED confirmed?"}
     JA --> G
-    G -->|Có| R["Required result ready"]
-    G -->|Chưa| X["PARTIAL_REQUIRED / retry"]
-    JN --> Z["Optional delivery state riêng"]
+    G -->|Yes| R["Required result ready"]
+    G -->|No| X["PARTIAL_REQUIRED / retry"]
+    JN --> Z["Separate optional delivery state"]
 ~~~
 
-Trạng thái **ready** là kết quả của phép đánh giá nghĩa vụ, không phải một **phép cộng số receipt**. Nếu audit bắt buộc nhưng có 2 receipt của warehouse và 0 receipt audit, tổng `successfulReceipts=2` **không đạt điều kiện**.
+**Ready** status comes from evaluating obligations, not **summing receipt counts**. If audit is mandatory and you hold 2 warehouse receipts and 0 audit receipts, `successfulReceipts=2` **fails the condition**.
 
-## 16. Bảo đảm riêng cho audit và notification
+## 16. Specific Guarantees for Audit and Notification
 
-Hai loại đích này dễ bị xử lý sai vì khác warehouse.
+These two destinations often get mishandled because they behave differently from a warehouse.
 
-### 16.1. Audit không giống một report có thể ghi đè
+### 16.1. Audit Logs Are Not Overwritable Reports
 
-Một audit log có thể cần **bản ghi immutable** gồm:
+An audit log may require **immutable records** holding:
 
 ~~~text
 publicationId
@@ -1464,120 +1464,120 @@ actor/processingRun
 createdAt
 ~~~
 
-Nếu một `auditRecordId` đã tồn tại với nội dung khác, đây là **xung đột dữ liệu**, không phải cơ hội ghi đè. Các yêu cầu tuân thủ có thể đòi append-only với duplicate key suppression và giữ mọi lần sửa được cấp phép như **event correction riêng**, không sửa âm thầm lịch sử.
+If an `auditRecordId` already exists with differing content, that is a **data conflict**, not an overwrite opportunity. Compliance often mandates append-only storage with duplicate-key suppression, logging approved amendments as **separate correction events** rather than silently editing history.
 
-Nếu AUDIT là bắt buộc, gắn `REQUIRED_CONFIRMED` trước khi audit commit sẽ vi phạm chính hợp đồng công bố.
+If AUDIT is mandatory, marking `REQUIRED_CONFIRMED` before audit commits violates the publication contract itself.
 
-### 16.2. Notification là side effect khó thu hồi
+### 16.2. Notifications Are Hard-to-Recall Side Effects
 
-Ví dụ email gửi thành công nhưng provider trả timeout. Dùng một email request ID cố định **có thể** giúp chống gửi lặp **chỉ khi provider cam kết idempotency ở phạm vi đó**. Nếu không, hệ thống phải:
+Suppose an email sends cleanly yet the provider times out. A fixed email request ID **can** prevent duplicates **only if the provider guarantees idempotency within that scope**. Otherwise, the system must:
 
-- Ghi trạng thái `COMMIT_UNKNOWN` hoặc `DELIVERY_UNKNOWN`.
-- Đối soát qua API provider nếu có.
-- Chấp nhận và công bố giới hạn bảo đảm (có thể gửi trùng hoặc có thể cần xử lý thủ công).
-- Cân nhắc gửi **link tới canonical report** thay vì đính kèm số liệu chưa chốt.
-- Tránh tự phát một notification version mới trong khi V1 chưa xác minh.
+- Record `COMMIT_UNKNOWN` or `DELIVERY_UNKNOWN`.
+- Reconcile via provider APIs if available.
+- Accept and document guarantee limits (possible duplicates or manual review).
+- Consider sending a **link to the canonical report** instead of embedding unsettled numbers.
+- Avoid minting a new notification version while V1 stays unverified.
 
-**Không khẳng định gửi email “exactly once” chỉ vì outbox dispatcher nhận task đúng một lần trong RAM.**
+**Never claim "exactly-once email delivery" merely because the outbox dispatcher picked up the task once in RAM.**
 
-### 16.3. Tùy chọn không đồng nghĩa có thể bỏ quên
+### 16.3. Optional Does Not Mean Forgettable
 
-Nếu NOTIFY là tùy chọn về **điều kiện business readiness**, nhưng vẫn có SLA giao trong 15 phút, hệ thống cần:
+If NOTIFY is optional for **business readiness** yet carries a 15-minute delivery SLA, the system needs:
 
-- Task bền vững sau khi WAREHOUSE/AUDIT confirmed.
-- Cảnh báo pending quá SLA.
-- Quy tắc retry/backoff và xử lý hết budget.
-- Một trạng thái riêng `OPTIONAL_DELIVERY_FAILED` nếu không thể hoàn tất.
-- Biên bản quyết định khi bỏ/miễn gửi (nếu được phép).
+- Durable task persistence after WAREHOUSE/AUDIT confirm.
+- Alerts when pending exceeds SLA.
+- Retry/backoff rules and budget exhaustion handling.
+- A distinct state like `OPTIONAL_DELIVERY_FAILED` if uncompletable.
+- Audit records for any waived/skipped notification (if permitted).
 
-Không xóa pending task khi job được đánh dấu `REQUIRED_CONFIRMED_OPTIONAL_PENDING`.
+Never delete pending tasks when marking a job `REQUIRED_CONFIRMED_OPTIONAL_PENDING`.
 
-## 17. Ma trận lỗi một phần và cách xử lý
+## 17. Partial-Failure Matrix and Handling
 
-Hãy coi mỗi nơi nhận là một participant có vòng đời riêng. Tại thời điểm mất kết nối hoặc crash, coordinator phải **bảo toàn thông tin nào đã chắc chắn và thông tin nào còn chưa biết**.
+Treat each destination as a participant with its own lifecycle. At disconnection or crash time, the coordinator must **preserve what is known for sure vs. what remains uncertain**.
 
-| Cửa sổ lỗi | Trạng thái có thể tồn tại | Cách xử lý an toàn |
+| Failure Window | Possible Remaining State | Safe Handling |
 | --- | --- | --- |
-| Trước khi tạo publication plan | Report đã tính nhưng không có outbox | Đừng ACK nguồn nếu chưa thể replay; tạo plan bền vững |
-| Đã lưu plan nhưng chưa gửi | Mọi target `PENDING` | Dispatcher đọc pending và bắt đầu gửi |
-| WAREHOUSE commit, AUDIT chưa thử | W confirmed, A pending | Tiếp tục audit; không gắn all complete |
-| WAREHOUSE commit nhưng ACK mất | W `COMMIT_UNKNOWN` | Readback hoặc idempotent retry theo key cũ |
-| AUDIT trả lỗi trước write | A `RETRYABLE_FAILURE` | Retry có backoff, không cần rollback W |
-| AUDIT trả timeout sau request | A `COMMIT_UNKNOWN` | Không kết luận chưa commit |
-| NOTIFY lỗi sau hai đích bắt buộc | `REQUIRED_CONFIRMED_OPTIONAL_PENDING` | Ghi giữ task tùy chọn, giám sát SLA |
-| Cùng delivery ID, payload khác | `BLOCKED/CONFLICT` | Dừng và đối soát canonical payload |
-| Coordinator crash sau W confirm trước lưu journal | Journal có thể ghi W pending | Resume bằng key cũ, sink chống trùng, readback |
-| Hai dispatcher nhận cùng task | Duplicate attempts | Lease/fencing + idempotency ở target |
-| Gửi V2 khi V1 còn pending | Hai phiên bản xen kẽ | Có policy version/retraction/supersede |
-| Sink commit V1 muộn sau V2 | Ghi đè bản mới | Sink kiểm monotonic version/epoch |
-| Sink từ chối vì schema | Lỗi permanent | Không retry nguyên payload; sửa/migrate |
-| Source hết retention trước outbox durable | Có thể mất result | BLOCK/restore từ canonical snapshot, không bịa success |
-| Journal bị hỏng hoặc mất một delivery task | Missing obligation | Phục hồi từ publication manifest + durable ledger, đối soát |
-| NOTIFY có thể đã gửi email nhưng không readback | `DELIVERY_UNKNOWN` | Quy trình manual/provider-specific, không tuyên bố exactly-once |
+| Before creating publication plan | Report computed yet no outbox | Do not ACK source unless replayable; persist plan durably |
+| Plan saved, not yet dispatched | All targets `PENDING` | Dispatcher reads pending and starts sending |
+| WAREHOUSE commits, AUDIT not tried | W confirmed, A pending | Proceed to audit; do not mark all complete |
+| WAREHOUSE commits, ACK lost | W `COMMIT_UNKNOWN` | Readback or idempotent retry under same key |
+| AUDIT fails pre-write | A `RETRYABLE_FAILURE` | Backoff retry; no need to roll back W |
+| AUDIT times out post-request | A `COMMIT_UNKNOWN` | Never conclude uncommitted |
+| NOTIFY fails after both required done | `REQUIRED_CONFIRMED_OPTIONAL_PENDING` | Keep optional task durable, monitor SLA |
+| Same delivery ID, different payload | `BLOCKED/CONFLICT` | Halt and reconcile canonical payload |
+| Coordinator crashes after W confirms before journal write | Journal still marks W pending | Resume with same key; sink deduplicates or readback confirms |
+| Two dispatchers grab same task | Duplicate attempts | Leases/fencing + target idempotency |
+| V2 dispatched while V1 still pending | Interleaved versions | Enforce version/retraction/supersede policy |
+| Sink commits stale V1 after V2 | Overwrites newer version | Sink enforces monotonic version/epoch |
+| Sink rejects due to schema | Permanent error | Do not retry identical payload; fix/migrate |
+| Source retention expires before outbox durable | Potential result loss | BLOCK/restore from canonical snapshot; never fake success |
+| Journal corrupted or missing a delivery task | Missing obligation | Recover from publication manifest + durable ledger, reconcile |
+| NOTIFY may have sent email without readback | `DELIVERY_UNKNOWN` | Manual/provider-specific workflow; never claim exactly-once |
 
-### 17.1. Khi một đích mất kết nối lâu
+### 17.1. Prolonged Destination Outage
 
-Nếu AUDIT là bắt buộc và không nhận trong 30 phút:
+If AUDIT is mandatory and unreachable for 30 minutes:
 
-- Không hạ `required=false` tự động để một report được “hoàn tất”.
-- Không giữ vô hạn mọi request trong một `ArrayList` RAM.
-- Cần bounded outbox, backpressure/quota hoặc lưu task bền vững.
-- Theo dõi **oldest pending age** và thời gian tới SLA.
-- Chặn việc source state tiến quá xa nếu recovery contract không đảm bảo outbox bền vững.
-- Nếu đủ điều kiện, cho warehouse tiếp tục truy vấn report đã commit nhưng gắn trạng thái **partial publication** rõ ở nơi cần thiết.
+- Never flip `required=false` automatically to force reports "complete".
+- Never buffer unbounded requests in an in-RAM `ArrayList`.
+- Use bounded outboxes, backpressure/quotas, or durable task queues.
+- Track **oldest pending age** and SLA headroom.
+- Stop source progress from advancing too far if recovery lacks durable outbox guarantees.
+- If eligible, let warehouse queries read the committed report while flagging **partial publication** clearly where required.
 
-Khả năng **đọc được bản báo cáo ở một đích** và trạng thái **job được xác nhận hoàn tất** là hai điều có thể khác nhau.
+Whether a report is **queryable at one destination** and whether the **job completed all obligations** can differ.
 
-### 17.2. Khi có lỗi không thể retry
+### 17.2. Non-Retryable Errors
 
-Một bản report thiếu trường bắt buộc của AUDIT là **schema error**, retry hàng triệu lần cũng không biến dữ liệu sai thành hợp lệ.
+An audit payload missing a required field is a **schema error**—retrying a million times will not turn invalid data valid.
 
-Quy trình phù hợp:
+Proper workflow:
 
-1. Giữ một bản immutable của payload lỗi và `deliveryId`.
-2. Đánh dấu `BLOCKED/PERMANENT_FAILURE`.
-3. Ghi rõ category, target, schema/rules version.
-4. Chuyển cho quy trình sửa dữ liệu/mapping được duyệt.
-5. Nếu tạo output V2 để sửa, cần version mới và quy tắc xử lý V1 tại mọi đích.
-6. Không sửa silently payload V1 nhưng giữ nguyên `deliveryId` V1; sẽ phá nguyên tắc idempotency.
+1. Preserve an immutable copy of the failing payload and `deliveryId`.
+2. Mark `BLOCKED/PERMANENT_FAILURE`.
+3. Record category, target, and schema/rules versions.
+4. Route to an approved data/mapping remediation workflow.
+5. If producing output V2 as a fix, mint a new version and handle V1 across all targets.
+6. Never silently alter V1's payload while reusing V1's `deliveryId`; that breaks idempotency.
 
-### 17.3. Khi nguồn có correction
+### 17.3. When Sources Have Corrections
 
-Giả sử báo cáo V1: BOOK=270, PEN=225. Sau đối soát phát hiện một giao dịch sai cần điều chỉnh:
+Suppose V1 reported BOOK=270, PEN=225. Reconciliation later catches an error requiring adjustment:
 
 ~~~text
 V1: BOOK=270, PEN=225, total=495
 V2: BOOK=260, PEN=225, total=485
 ~~~
 
-Công bố V2 phải là **một sự kiện version mới**, có provenance/correction reason. Cần xác định:
+Publishing V2 must be a **new versioned event** carrying provenance and correction reason. Determine:
 
-- Kho báo cáo dùng **snapshot replacement** V2 hay delta −10?
-- Audit ghi thêm bản correction hay sửa V1 (thường không nên sửa lịch sử immutable)?
-- Notification về V1 có cần một thông báo correction?
-- Nếu V1 còn partial, có phải **giao đủ V1** trước V2 hay V2 được supersede V1?
-- Làm sao ngăn request V1 trả muộn ghi đè V2?
+- Does the warehouse take V2 via **snapshot replacement** or a -10 delta?
+- Does audit append a correction record rather than editing V1 (usually never mutate immutable history)?
+- Does V1's notification require a follow-up correction notice?
+- If V1 is still partial, must **V1 finish delivering** before V2, or does V2 supersede V1?
+- How do you stop late V1 requests from overwriting V2?
 
-Không thể quyết bằng một `retry()` chung cho mọi target.
+A single generic `retry()` cannot decide this across all targets.
 
-## 18. Điều tiết tải của bộ điều phối công bố
+## 18. Backpressure and Throttling in the Publication Coordinator
 
-Khi downstream chậm, mỗi target có năng lực và giới hạn khác nhau. Nếu dùng một hàng đợi toàn cục không tách target, một đích bị nghẽn có thể làm mọi đích khác chờ theo.
+When downstream slows down, each target has different capacity and limits. A single shared queue without per-target isolation lets one stalled sink block every other sink.
 
-### 18.1. Queue theo target hay một queue chung?
+### 18.1. Per-Target Queues vs. One Shared Queue
 
-| Thiết kế | Ưu điểm | Rủi ro |
+| Design | Pros | Risks |
 | --- | --- | --- |
-| Một queue chung | Dễ triển khai, đồng bộ thứ tự | Đích chậm có thể gây head-of-line blocking |
-| Queue/worker riêng theo target | Tách năng lực, retry và quota | Cần giữ global publication plan và dependency |
-| Partition theo publicationId | Giữ thứ tự của một báo cáo | Hot publication, khó tách target throughput |
-| Partition theo `(target,reportKey)` | Tối ưu per-target ordering và scale | Cần fan-in trạng thái cuối/ledger |
+| Single shared queue | Easy to build, serialized order | Slow target causes head-of-line blocking |
+| Per-target queues/workers | Isolates capacity, retries, quotas | Must still maintain global publication plan and dependencies |
+| Partitioned by `publicationId` | Preserves single-report ordering | Hot publications; cannot isolate per-target throughput |
+| Partitioned by `(target,reportKey)` | Optimizes per-target ordering and scale | Needs fan-in to compute final ledger status |
 
-Cho nhiều nơi nhận độc lập, thường nên có **retry/backpressure theo đích**, nhưng ràng buộc `NOTIFY` chỉ chạy sau mandatory phải được thực thi bằng state machine chứ không dựa vào “message chắc đến muộn hơn” trong queue.
+For independent destinations, prefer **per-destination retries/backpressure**, while enforcing dependencies like `NOTIFY` waiting on mandatory targets via a state machine rather than hoping queue delays keep them in order.
 
-### 18.2. Bounded in-flight và backoff
+### 18.2. Bounded In-Flight and Backoff
 
-Một thiết kế điều tiết có thể đặt:
+Throttling limits might look like:
 
 ~~~text
 WAREHOUSE maxInflight=16, retryBudget=5
@@ -1585,9 +1585,9 @@ AUDIT     maxInflight=4,  retryBudget=8
 NOTIFY    maxInflight=2,  retryBudget=3
 ~~~
 
-Đây là **số ví dụ**, không phải cấu hình khuyến nghị mặc định. Giá trị thực cần dựa trên rate limit, kích thước payload, thời gian commit, SLO và khả năng backend.
+These are **illustrative numbers**, not recommended defaults. Tune real values from rate limits, payload sizes, commit latency, SLOs, and backend capacity.
 
-Lỗi tạm có thể dùng exponential backoff với jitter và tôn trọng `Retry-After` nếu provider hỗ trợ:
+Transient errors can use exponential backoff with jitter and respect `Retry-After` if supported:
 
 \[
 delay_n\approx \min(
@@ -1595,49 +1595,49 @@ delay_{\max},\; base\times2^n
 )+jitter
 \]
 
-Không dùng cùng một số giây cố định cho hàng nghìn worker retry đồng thời khi destination vừa phục hồi; có thể gây **retry storm**.
+Never let thousands of workers retry on the exact same fixed interval when a destination recovers; that causes **retry storms**.
 
-### 18.3. Không “drop để latency đẹp”
+### 18.3. Do Not "Drop to Keep Latency Pretty"
 
-Nếu NOTIFY tùy chọn vẫn có nghĩa vụ giao trong 15 phút, drop task khi queue đầy **không làm giảm công việc đã cam kết**. Nó chỉ làm biến mất bằng chứng đang nợ. Cần:
+If optional NOTIFY still carries a 15-minute SLA, dropping tasks when queues fill **does not shrink committed work**—it merely erases proof of unfulfilled obligations. Instead:
 
-- Admission có quota/overflow policy minh bạch.
-- Durable storage hoặc retry scheduling với TTL theo hợp đồng.
-- Cảnh báo khi approaching capacity.
-- Backpressure tới upstream nếu publication ledger không còn nhận an toàn.
-- Trạng thái `BLOCKED/EXPIRED/WAIVED` nếu SLA không đạt, kèm bằng chứng quyết định.
+- Enforce transparent admission quotas/overflow policies.
+- Use durable storage or TTL-governed retry scheduling per contract.
+- Alert when approaching capacity.
+- Apply backpressure upstream if the publication ledger cannot accept safely.
+- Transition to `BLOCKED/EXPIRED/WAIVED` with decision evidence if SLAs cannot be met.
 
-**Không thể tối ưu throughput bằng cách mất đi delivery tasks chưa được xác nhận.**
+**You cannot optimize throughput by dropping unconfirmed delivery tasks.**
 
-## 19. Quan sát trạng thái công bố và lỗi một phần
+## 19. Observing Publication State and Partial Failures
 
-Một dashboard cần trả lời được **đích nào**, **phiên bản nào**, **nguyên nhân nào** và **đã cam kết bao nhiêu nghĩa vụ**; không chỉ hiển thị một tỷ lệ thành công tổng.
+Dashboards must answer **which target**, **which version**, **which cause**, and **how many obligations are committed**—not merely one aggregate success rate.
 
-| Metric/thuộc tính | Loại | Ý nghĩa |
+| Metric/Attribute | Type | Meaning |
 | --- | --- | --- |
-| `publication_plans_created_total` | Counter | Số bản plan đã tạo |
-| `publication_plans_durable_total` | Counter | Số plan có thể phục hồi |
-| `publication_required_pending` | Gauge | Số nghĩa vụ bắt buộc chưa confirmed |
-| `publication_optional_pending` | Gauge | Số nghĩa vụ tùy chọn chưa confirmed |
-| `publication_partial_required_total` | Counter | Số report rơi vào trạng thái partial required |
-| `delivery_attempts_total{target,result}` | Counter | Số attempt từng đích theo outcome |
-| `delivery_commit_unknown` | Gauge | Số nghĩa vụ chưa rõ remote commit |
-| `delivery_retryable_failures` | Gauge | Số nghĩa vụ có lỗi tạm chờ retry |
-| `delivery_blocked_total{target,reason}` | Counter | Số lỗi permanent/conflict |
-| `delivery_idempotent_replay_total` | Counter | Số lần gửi trùng được sink bỏ qua |
-| `delivery_readback_verified_total` | Counter | Lần kiểm chứng remote commit thành công |
-| `delivery_oldest_pending_age_seconds` | Gauge | Tuổi nghĩa vụ còn chờ lâu nhất |
-| `delivery_commit_latency_seconds` | Histogram | Độ trễ commit/receipt theo target |
-| `delivery_end_to_end_age_seconds` | Histogram | Từ report ready tới target confirmed |
-| `outbox_queue_depth`, `outbox_queue_bytes` | Gauge | Tồn đọng và áp lực bộ nhớ/lưu trữ |
-| `outbox_dead_letter_pending` | Gauge | Các nghĩa vụ cần xử lý thủ công |
-| `publication_version_skew` | Gauge/summary | Độ lệch phiên bản đã commit giữa các đích |
-| `source_to_publication_lag_seconds` | Histogram | Độ mới dữ liệu đối với nơi nhận |
-| `publication_reconciliation_mismatch_total` | Counter | Lần phát hiện số liệu hoặc payload khác canonical |
+| `publication_plans_created_total` | Counter | Plans created |
+| `publication_plans_durable_total` | Counter | Recoverable plans |
+| `publication_required_pending` | Gauge | Unconfirmed mandatory obligations |
+| `publication_optional_pending` | Gauge | Unconfirmed optional obligations |
+| `publication_partial_required_total` | Counter | Reports entering partial-required state |
+| `delivery_attempts_total{target,result}` | Counter | Attempts per target by outcome |
+| `delivery_commit_unknown` | Gauge | Obligations with unknown remote commit |
+| `delivery_retryable_failures` | Gauge | Obligations awaiting transient retry |
+| `delivery_blocked_total{target,reason}` | Counter | Permanent/conflict errors |
+| `delivery_idempotent_replay_total` | Counter | Duplicate sends ignored by sinks |
+| `delivery_readback_verified_total` | Counter | Successful remote commit verifications |
+| `delivery_oldest_pending_age_seconds` | Gauge | Age of oldest pending obligation |
+| `delivery_commit_latency_seconds` | Histogram | Commit/receipt latency per target |
+| `delivery_end_to_end_age_seconds` | Histogram | Time from report ready to target confirmed |
+| `outbox_queue_depth`, `outbox_queue_bytes` | Gauge | Backlog and memory/storage pressure |
+| `outbox_dead_letter_pending` | Gauge | Obligations needing manual intervention |
+| `publication_version_skew` | Gauge/summary | Committed version lag between destinations |
+| `source_to_publication_lag_seconds` | Histogram | Data freshness for recipients |
+| `publication_reconciliation_mismatch_total` | Counter | Data/payload mismatches against canonical |
 
-### 19.1. Đừng trung bình mất lỗi một phần
+### 19.1. Do Not Average Away Partial Failures
 
-Giả sử 100 reports:
+Suppose 100 reports:
 
 ~~~text
 Warehouse confirmed: 100/100
@@ -1645,65 +1645,65 @@ Audit confirmed    :  96/100
 Notify confirmed   :  90/100
 ~~~
 
-Không thể nói “toàn hệ thành công 95,3%” rồi suy ra 95,3 report hoàn tất. Nếu cả WAREHOUSE và AUDIT bắt buộc, số report đủ điều kiện có thể là **96** khi toàn bộ audit-confirmed cũng warehouse-confirmed; còn nếu các sets khác nhau, phải đếm **theo từng publicationId**.
+Never say "the system is 95.3% successful" and imply 95.3 reports completed. If both WAREHOUSE and AUDIT are mandatory, eligible reports are at most **96** (if all 96 audit-confirmed reports also confirmed in warehouse); if sets differ, count **per `publicationId`**.
 
-Ngay cả trường hợp `WAREHOUSE=100/100`, `AUDIT=96/100`, `NOTIFY=90/100`, tỷ lệ của NOTIFY không quyết định mandatory readiness nếu nó được cấu hình tùy chọn, nhưng vẫn có thể vi phạm SLA thông báo.
+Even with `WAREHOUSE=100/100`, `AUDIT=96/100`, `NOTIFY=90/100`, NOTIFY's rate does not gate mandatory readiness when optional, yet can still breach notification SLAs.
 
-### 19.2. Không nhầm ACK count với confirmed deliveries
+### 19.2. Do Not Confuse ACK Counts with Confirmed Deliveries
 
-Một đích có thể trả ACK “accepted vào hàng đợi email” nhưng chưa gửi tới inbox. `delivery_attempts_total{result="2xx"}` không nhất thiết là `delivery_confirmed_total` theo hợp đồng người nhận.
+A destination returning "accepted into email queue" has not delivered to the inbox. `delivery_attempts_total{result="2xx"}` is not necessarily `delivery_confirmed_total` under the recipient contract.
 
-Trong mỗi metric, cần ghi rõ:
+For every metric, document:
 
-- ACK từ **API layer nào**?
-- Đích có guarantee bền vững gì?
-- Readback kiểm được những gì?
-- Các bản đang `COMMIT_UNKNOWN` có được tính vào success không? (**Không** nếu chưa đủ bằng chứng.)
+- ACK from **which API layer**?
+- Which durability guarantees does the destination provide?
+- What does readback verify?
+- Are `COMMIT_UNKNOWN` items counted as success? (**No**, lacking evidence.)
 
-### 19.3. Giới hạn nhãn metric
+### 19.3. Bound Metric Labels
 
-Không gắn `eventId`, email người nhận, số tài khoản hoặc `publicationId` cụ thể vào metric labels với cardinality không giới hạn. Nên dùng tập hữu hạn như `target`, `stage`, `status`, `errorClass`; lưu chi tiết từng publication vào **journal/audit có phân quyền**.
+Never attach `eventId`, recipient email, account numbers, or unbounded `publicationId` as metric labels. Keep labels bounded (`target`, `stage`, `status`, `errorClass`) and store per-publication details in an access-controlled **journal/audit**.
 
-### 19.4. Cảnh báo hữu ích
+### 19.4. Useful Alerts
 
-- **Bất kỳ** report bắt buộc nào quá deadline mà còn partial.
-- Số `COMMIT_UNKNOWN` tồn quá khoảng readback cho phép.
-- `AUDIT` 5xx/timeout kéo dài khiến backlog tăng.
-- Version skew lớn giữa warehouse/audit.
-- Tỷ lệ `content conflict` khác 0.
-- Outbox đầy hoặc oldest pending age tăng nhưng dispatcher không có progress.
-- Missing publication plan sau source checkpoint/ACK.
-- Số report `REQUIRED_CONFIRMED_OPTIONAL_PENDING` tăng lâu hơn SLA của NOTIFY.
+- **Any** mandatory report exceeding deadline while still partial.
+- `COMMIT_UNKNOWN` lingering past the readback window.
+- Sustained `AUDIT` 5xx/timeouts growing backlog.
+- Large version skew between warehouse and audit.
+- Non-zero `content conflict` rate.
+- Full outbox or rising `oldest_pending_age` while dispatchers make zero progress.
+- Missing publication plan after source checkpoint/ACK.
+- Growing `REQUIRED_CONFIRMED_OPTIONAL_PENDING` counts breaching NOTIFY SLAs.
 
-Một alert phải giúp người vận hành xác định **việc nào và đích nào cần làm tiếp**, không chỉ báo một con số retry tổng của cluster.
+Alerts must tell operators **which action and which destination** need attention, not merely a cluster-wide retry total.
 
-## 20. Ma trận kiểm thử lỗi một phần
+## 20. Partial-Failure Test Matrix
 
-Một lần chạy thành công trên ba sink đang hoạt động **không chứng minh** logic fan-out đúng. Phải kiểm các thời điểm mà hai đích đã thành công, đích thứ ba chưa xong hoặc chưa biết commit có xảy ra.
+One clean run against three healthy sinks **does not prove** fan-out logic works. Test the exact moments when two targets succeed while the third fails or becomes uncertain.
 
-| Ca kiểm thử | Sự cố gây ra | Kết quả bắt buộc |
+| Test Case | Injected Fault | Required Outcome |
 | --- | --- | --- |
-| Ba đích sẵn sàng | Mọi commit/readback thành công | `ALL_CONFIRMED`, mỗi target một bản đúng version |
-| WAREHOUSE ghi xong, AUDIT timeout | Partial required | Không `SUCCEEDED`; task AUDIT còn retry được |
-| WAREHOUSE commit nhưng mất ACK | `COMMIT_UNKNOWN` | Readback cùng key; không gửi delta mới |
-| AUDIT lỗi trước khi ghi | `RETRYABLE_FAILURE` | Retry AUDIT, không sửa warehouse |
-| NOTIFY lỗi sau khi hai required xong | Optional pending | Có thể báo required ready **nếu hợp đồng cho phép**, task NOTIFY còn bền vững |
-| NOTIFY đã gửi nhưng ACK mất | Delivery uncertain | Không mặc định gửi lại nếu provider thiếu idempotency |
-| Đồng thời hai dispatcher lấy cùng task | Duplicate attempt | Sink không nhân đôi, state journal dùng CAS/fencing |
-| Restart sau commit W nhưng trước journal ACK | Journal có thể stale | Idempotent retry hoặc readback chuyển W sang confirmed |
-| Same delivery ID, payload khác | Conflict | `BLOCKED`, bản canonical không bị overwrite |
-| Report V2 trước khi V1 xong | Version skew | Áp dụng policy supersede/ordering, không để V1 ghi đè V2 |
-| Source offset ACK trước khi plan durable | Crash | Test phải phát hiện **mất nghĩa vụ output**, chặn thiết kế |
-| Source thiếu partition | Partial input | Không tạo final report cho fan-out |
-| Retry quá nhanh sau 429 | Throttle storm | Backoff/jitter/quota, không tăng tải vô hạn |
-| Sink unavailable lâu hơn SLA | Pending age tăng | Alert/escalation, không âm thầm waive mandatory |
-| Journal mất task optional sau khi job required ready | Restart | Phát hiện task thiếu và tái lập từ durable plan |
-| Sink trả ACK accepted nhưng chưa durable | Mất dữ liệu sau restart sink | Test semantics của receipt/readback |
-| Rebalance worker khi request cũ còn trên mạng | Old attempt commit muộn | Epoch/version guards ngăn ghi đè |
+| Three targets healthy | All commits/readbacks succeed | `ALL_CONFIRMED`, each target holds one versioned copy |
+| WAREHOUSE done, AUDIT timeout | Partial required | Not `SUCCEEDED`; AUDIT task remains retryable |
+| WAREHOUSE commits, ACK lost | `COMMIT_UNKNOWN` | Readback by same key; no new delta sent |
+| AUDIT fails pre-write | `RETRYABLE_FAILURE` | Retry AUDIT without touching warehouse |
+| NOTIFY fails after required targets done | Optional pending | Can report required ready **if contract permits**, NOTIFY task stays durable |
+| NOTIFY sent yet ACK lost | Delivery uncertain | Do not blindly resend if provider lacks idempotency |
+| Two dispatchers grab same task | Duplicate attempts | Sink deduplicates; state journal uses CAS/fencing |
+| Restart after W commit before journal ACK | Journal stale | Idempotent retry or readback promotes W to confirmed |
+| Same delivery ID, different payload | Conflict | `BLOCKED`, canonical copy not overwritten |
+| Report V2 before V1 finishes | Version skew | Apply supersede/ordering policy; V1 must not overwrite V2 |
+| Source offset ACKed before durable plan | Crash | Test must catch **lost output obligation** and fail design |
+| Source missing partition | Partial input | Do not create final report for fan-out |
+| Too-fast retries after 429 | Throttle storm | Backoff/jitter/quotas; no unbounded load spike |
+| Sink down past SLA | Pending age grows | Alert/escalation; never silently waive mandatory |
+| Journal loses optional task after job ready | Restart | Detect missing task and restore from durable plan |
+| Sink ACKs accepted yet non-durable | Data lost on sink restart | Test receipt/readback semantics |
+| Worker rebalance with stale request on wire | Stale attempt commits late | Epoch/version guards block overwrite |
 
-### 20.1. Differential test của kết quả trước và sau fan-out
+### 20.1. Differential Tests Before and After Fan-Out
 
-Trước khi gọi sink:
+Before calling sinks:
 
 ~~~text
 oracle:
@@ -1713,31 +1713,31 @@ oracle:
   grandTotal=495
 ~~~
 
-Sau khi các đích confirmed, cần so:
+After destinations confirm, verify:
 
-- WAREHOUSE report V1 có cùng source snapshot, rules version và totals.
-- AUDIT record V1 ghi đúng canonical report digest/metadata.
-- NOTIFY (nếu confirmed) tham chiếu đúng report V1, không một bản nháp khác.
-- Mỗi đích chỉ ghi **một logical delivery** cho `deliveryId` V1.
-- Nếu có target `COMMIT_UNKNOWN`, **không đưa nó vào tập confirmed** khi đối soát.
+- WAREHOUSE report V1 has matching source snapshot, rules version, and totals.
+- AUDIT record V1 holds matching canonical report digest/metadata.
+- NOTIFY (if confirmed) references exact report V1, not a draft.
+- Each target recorded **one logical delivery** for V1's `deliveryId`.
+- Any `COMMIT_UNKNOWN` target is **excluded from confirmed** during reconciliation.
 
-Đừng chỉ so `grandTotal=495`. Bản `BOOK=275,PEN=220` cũng có tổng 495 nhưng **không đúng theo từng SKU**.
+Never compare only `grandTotal=495`. `BOOK=275,PEN=220` also sums to 495 yet **is wrong per SKU**.
 
-### 20.2. Metamorphic tests
+### 20.2. Metamorphic Tests
 
-Với một report bất biến:
+Given an immutable report:
 
-1. **Đổi thứ tự thử các đích độc lập:** eventual final content từng đích không đổi, nếu hợp đồng không ràng buộc thứ tự đó.
-2. **Gửi lại cùng `deliveryId`/payload:** mỗi đích giữ một logical effect.
-3. **Mất ACK sau commit:** readback/idempotent retry cuối cùng xác nhận mà không tăng effect count.
-4. **Thêm lỗi tạm trước commit:** tăng attempts/latency nhưng nội dung cuối không đổi nếu còn replay/retry hợp lệ.
-5. **Khởi động lại dispatcher:** pending obligations vẫn có thể tìm thấy qua durable outbox.
-6. **Đổi worker count/partition owner:** version/provenance và các target receipts cuối không đổi.
-7. **Tạo cùng key nhưng khác payload:** phải nhận conflict, không suy “bản mới hơn thắng”.
+1. **Permute order of trying independent destinations:** eventual final content per target stays identical when ordering is unconstrained.
+2. **Resend same `deliveryId`/payload:** each target retains one logical effect.
+3. **Drop post-commit ACK:** readback/idempotent retry eventually confirms without raising effect count.
+4. **Inject transient pre-commit failures:** raises attempts/latency yet final content stays invariant with valid retries.
+5. **Restart dispatcher:** pending obligations remain discoverable in durable outbox.
+6. **Change worker count/partition owners:** final versions/provenance and target receipts stay identical.
+7. **Reuse key with differing payload:** must raise conflict rather than picking "newer wins".
 
-Các phép biến đổi này giúp tìm bug mà một bài test chỉ chạy không lỗi có thể bỏ sót.
+These transformations uncover bugs that happy-path tests miss.
 
-### 20.3. Negative tests phải có
+### 20.3. Mandatory Negative Tests
 
 ~~~text
 sameId / samePayload -> IDEMPOTENT_SUCCESS
@@ -1750,122 +1750,122 @@ sourceIncomplete -> DO_NOT_PUBLISH_FINAL
 outboxMissingAfterAck -> RECOVERY_CONTRACT_VIOLATION
 ~~~
 
-Tùy provider, `readback` có thể thất bại hoặc eventual-consistent; khi đó cần thêm test **readback chưa thấy rồi thấy muộn**, không coi “không thấy ngay” là bằng chứng không có commit.
+Depending on the provider, `readback` may fail or be eventual-consistent; test **readback initially absent then appearing late** rather than treating "not immediately visible" as proof of non-commit.
 
-### 20.4. Kiểm thử failure injection ở đâu?
+### 20.4. Where to Inject Failures?
 
-Thử đặt crash:
+Inject crashes:
 
-1. Sau khi aggregate hoàn tất, **trước khi publication plan durable**.
-2. Sau khi plan durable, **trước lần gửi đầu tiên**.
-3. Sau WAREHOUSE commit, **trước ACK**.
-4. Sau WAREHOUSE confirmed, trước AUDIT request.
-5. Sau AUDIT commit, trước journal ghi `CONFIRMED`.
-6. Sau mandatory ready, trước khi NOTIFY được dispatch.
-7. Khi NOTIFY bị lỗi và job được ghi trạng thái required ready.
-8. Khi dispatcher lease hết hạn nhưng request cũ vẫn chạy.
-9. Khi sink đã nhận V2 và một retry V1 tới muộn.
-10. Sau khi tất cả đích confirmed, **trước khi terminal status được lưu**.
+1. After aggregate completes, **before publication plan is durable**.
+2. After durable plan, **before first dispatch**.
+3. After WAREHOUSE commit, **before ACK**.
+4. After WAREHOUSE confirmed, before AUDIT request.
+5. After AUDIT commit, before journal writes `CONFIRMED`.
+6. After mandatory ready, before NOTIFY dispatches.
+7. When NOTIFY fails and job records required-ready state.
+8. When dispatcher lease expires while old request still executes.
+9. When sink already received V2 and a stale V1 retry arrives.
+10. After all targets confirm, **before terminal status persists**.
 
-Với mọi điểm:
+At every point:
 
 \[
 EffectsAfterRecovery\quad
-\text{phải đúng với}\quad
+\text{must match}\quad
 PublicationContract
 \]
 
-Không chỉ đếm số attempt: xác minh **bản report thực ở từng đích** và lịch sử version.
+Never check only attempt counts: verify the **actual stored report at each target** and version history.
 
-## 21. Runbook xử lý khi chỉ một phần đích nhận được kết quả
+## 21. Runbook When Only Some Destinations Received Results
 
-### 21.1. Bước A — xác định phạm vi và kết quả chuẩn
+### 21.1. Step A — Establish Scope and Canonical Output
 
-1. Tìm `runId/reportVersion` từ canonical publication plan.
-2. Xác minh input snapshot, source positions, rules version, report hash/totals và quality gate.
-3. Đọc **danh sách đích bắt buộc/tùy chọn** theo bản plan đã chốt; không tự sửa để hợp thức hóa trạng thái hiện tại.
-4. Kiểm tra kết quả logic có thật sự đúng không. Nếu sai, tách thành quy trình **correction/version mới**, không chỉ retry bản sai.
+1. Locate `runId/reportVersion` in the canonical publication plan.
+2. Verify input snapshot, source positions, rules version, report hash/totals, and quality gate.
+3. Read **required/optional destination list** from the pinned plan; never edit it to whitewash current state.
+4. Confirm logical results are genuinely accurate. If wrong, initiate a **new correction/version** rather than retrying bad data.
 
-### 21.2. Bước B — lập bảng trạng thái theo đích
+### 21.2. Step B — Build a Per-Destination Status Table
 
-Ví dụ:
+Example:
 
-| Target | Status | Bằng chứng | Next action |
+| Target | Status | Evidence | Next Action |
 | --- | --- | --- | --- |
-| WAREHOUSE | `CONFIRMED` | Query report V1 khớp digest | Không phát lại như lệnh mới |
-| AUDIT | `COMMIT_UNKNOWN` | Request timeout, chưa có receipt | Readback theo delivery ID |
-| NOTIFY | `PENDING` | Chưa dispatch | Chờ mandatory confirmed |
+| WAREHOUSE | `CONFIRMED` | Report V1 query matches digest | Do not resend as fresh command |
+| AUDIT | `COMMIT_UNKNOWN` | Request timed out, no receipt | Readback by delivery ID |
+| NOTIFY | `PENDING` | Not yet dispatched | Wait for mandatory confirmed |
 
-**Không coi timeout của AUDIT là “chắc chắn lỗi trước write”.** Đầu tiên hãy kiểm cơ chế xác minh remote commit.
+**Never treat AUDIT's timeout as "definitely failed pre-write".** Check remote-commit verification first.
 
-### 21.3. Bước C — phân loại lỗi và quyết định retry
+### 21.3. Step C — Classify Failures and Decide Retries
 
-1. `RETRYABLE_FAILURE` trước commit: dùng backoff và retry **cùng delivery ID**.
-2. `COMMIT_UNKNOWN`: đọc lại state đích; nếu phải retry, cần idempotency/transaction phù hợp.
-3. `VERSION_CONTENT_CONFLICT`: dừng và điều tra canonical data, version, serialization.
-4. Schema/permission errors: sửa contract hoặc cấu hình, không retry vô hạn.
-5. Không có khả năng đọc lại/khử trùng lặp: đánh dấu uncertainty và chuyển quy trình manual nếu tác động không thể thu hồi.
+1. Pre-commit `RETRYABLE_FAILURE`: backoff and retry with the **same delivery ID**.
+2. `COMMIT_UNKNOWN`: read target state; if retrying, ensure suitable idempotency/transactions.
+3. `VERSION_CONTENT_CONFLICT`: stop and inspect canonical data, versions, and serialization.
+4. Schema/permission errors: fix contract or configuration; stop infinite retries.
+5. No readback/dedup capability: flag uncertainty and escalate to manual reconciliation for irreversible side effects.
 
-### 21.4. Bước D — tiếp tục có kiểm soát
+### 21.4. Step D — Controlled Resumption
 
-1. Kiểm lease/epoch của dispatcher hiện tại.
-2. Đọc lại durable journal trước mỗi quyết định mới.
-3. Chỉ gửi những nghĩa vụ chưa confirmed theo hợp đồng.
-4. Giới hạn in-flight và tốc độ theo từng target.
-5. Lưu outcome và receipt; nếu worker crash giữa commit và journal, retry phải idempotent.
-6. Đối soát lại **mọi required target**, không chỉ target vừa hồi phục.
+1. Verify current dispatcher's lease/epoch.
+2. Re-read durable journal before each new decision.
+3. Dispatch only unconfirmed obligations per contract.
+4. Bound per-target concurrency and rates.
+5. Persist outcomes and receipts; if a worker crashes between commit and journal, retries must stay idempotent.
+6. Reconcile **all required targets**, not solely the recovered target.
 
-### 21.5. Bước E — xác nhận và công bố trạng thái tổng
+### 21.5. Step E — Verify and Publish Overall Status
 
-1. Nếu còn required pending/unknown/blocked: **không báo hoàn tất bắt buộc**.
-2. Nếu required confirmed nhưng optional pending: dùng trạng thái **required ready, optional pending** nếu hợp đồng cho phép; task optional phải còn.
-3. Nếu tất cả confirmed: báo `ALL_CONFIRMED` với receipt và version của từng target.
-4. Ghi terminal status vào nơi bền vững/khôi phục được; nếu terminal ACK mất, đọc lại trước khi tạo trạng thái mới.
-5. Lưu dấu vết sự cố, retry, delay và correction để phục vụ audit/đo SLA.
+1. If any required target is pending/unknown/blocked: **do not report mandatory completion**.
+2. If required confirmed while optional pending: use **required ready, optional pending** if contract permits; optional task must remain persisted.
+3. Once all confirm: report `ALL_CONFIRMED` with per-target receipts and versions.
+4. Persist terminal status durably; if terminal ACK drops, re-read before minting a new state.
+5. Save incident timeline, retries, delays, and corrections for audit/SLA reporting.
 
-### 21.6. Khi nào phải BLOCK và báo con người?
+### 21.6. When to BLOCK and Escalate to Humans
 
-- Không tìm được canonical report/version.
-- `payloadDigest` khác nhau giữa required targets.
-- Cùng delivery ID nhưng remote đã có payload khác.
-- Source coverage hoặc quality gate chưa đạt.
-- Outbox và source progress không còn tái lập được.
-- Không có bảo đảm retry an toàn cho side effect không thể thu hồi.
-- Thời hạn retention/idempotency của sink đã hết.
-- Bằng chứng audit bắt buộc không thể thu thập.
-- Owner cũ có thể ghi đè phiên bản mới và chưa có fencing.
+- Canonical report/version cannot be found.
+- `payloadDigest` differs across required targets.
+- Same delivery ID yet remote already holds a different payload.
+- Source coverage or quality gate failed.
+- Outbox and source progress can no longer be reconstructed.
+- No safe retry guarantee for an irreversible side effect.
+- Sink idempotency/retention window expired.
+- Mandatory audit proof cannot be collected.
+- Stale owner could overwrite newer versions and fencing is missing.
 
-**Dừng có giải thích và giữ bằng chứng tốt hơn là tự báo thành công khi không thể xác minh.**
+**Halting with an explanation and preserved evidence beats falsely reporting success when verification is impossible.**
 
-## 22. Những ngộ nhận phổ biến
+## 22. Common Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Ít nhất một sink đã ghi là cả job thành công.” | Phải đạt **mọi nghĩa vụ bắt buộc** theo plan. |
-| “Ba HTTP 200 nghĩa atomic commit.” | Mỗi API có commit boundary riêng; không tạo transaction chung. |
-| “Warehouse thành công, audit lỗi thì cứ xóa warehouse.” | Chỉ rollback/compensate khi có contract an toàn, không xóa tùy tiện. |
-| “Timeout nghĩa chắc chắn sink chưa ghi.” | Có thể đã commit nhưng ACK mất → `COMMIT_UNKNOWN`. |
-| “Retry với UUID mới cho dễ debug.” | Đổi identity khiến sink có thể coi là tác động mới. |
-| “Outbox là exactly-once tự động.” | Outbox dispatcher thường gửi at-least-once; sink vẫn cần idempotency. |
-| “Dùng `ConcurrentHashMap` là multi-sink transaction.” | Thread safety trong JVM không bao trùm remote commits. |
-| “`CompletableFuture.allOf()` sẽ rollback task đã thành công.” | Không rollback side effects bên ngoài. |
-| “`cancel()` remote request rồi coi như chưa ghi.” | Local cancellation không chứng minh remote đã hủy. |
-| “NOTIFY là optional nên có thể làm mất task.” | Optional về readiness vẫn có thể có SLA và nghĩa vụ giao. |
-| “Audit có thể sửa bản cũ bằng cách ghi đè.” | Nhiều audit contract đòi immutable record/correction riêng. |
-| “Hai đích có cùng grand total là khớp.” | Phải so theo key/window/version và provenance. |
-| “Nếu dùng 2PC là mọi hệ đều exactly-once.” | Chỉ các participant và side effects được bao trong giao thức. |
-| “Saga có thể thu hồi mọi tác động.” | Compensation không đồng nghĩa rollback nguyên tử; email không thu hồi được. |
-| “Version V2 tới trước V1 không sao.” | Sink phải có monotonic ordering/fencing và correction policy. |
-| “Sink gửi ACK nghĩa người nhận cuối đã đọc.” | ACK semantics tùy tầng; accepted khác delivered/read. |
-| “Có thể ACK source trước khi lưu output plan.” | Có thể mất toàn bộ nghĩa vụ khi crash. |
-| “Đích A chậm thì tăng worker không giới hạn.” | Có thể làm retry storm, rate limit và lỗi nặng hơn. |
-| “Báo cáo V1 partial thì cứ đổi payload V1.” | Cùng version khác payload phải conflict; tạo correction V2. |
-| “Chỉ cần một tổng số successfulCalls.” | Cần vector statuses/receipts theo target và publication ID. |
-| “Đã confirmed một lần thì không cần lưu receipt.” | Recovery/audit cần bằng chứng, retention và provenance. |
+| "At least one sink wrote, so the job succeeded." | Must fulfill **all mandatory obligations** per plan. |
+| "Three HTTP 200s mean an atomic commit." | Each API has its own commit boundary; no shared transaction. |
+| "Warehouse succeeded, audit failed, so just delete warehouse." | Rollback/compensate only under safe contracts—never delete ad hoc. |
+| "Timeout means the sink definitely didn't write." | It may have committed with a lost ACK -> `COMMIT_UNKNOWN`. |
+| "Retry with a fresh UUID for easier debugging." | Changing identity makes the sink treat it as a new effect. |
+| "Outbox gives automatic exactly-once." | Outbox dispatchers usually run at-least-once; sinks still need idempotency. |
+| "`ConcurrentHashMap` is a multi-sink transaction." | In-JVM thread safety does not span remote commits. |
+| "`CompletableFuture.allOf()` rolls back succeeded tasks." | It never rolls back external side effects. |
+| "`cancel()` on a remote request means nothing wrote." | Local cancellation does not prove remote cancellation. |
+| "NOTIFY is optional so dropping its task is fine." | Optional for readiness can still carry delivery SLAs and obligations. |
+| "Audit records can be fixed by overwriting old ones." | Many audit contracts mandate immutable records / separate corrections. |
+| "Two targets having the same grand total match." | Compare by key/window/version and provenance. |
+| "Using 2PC makes every system exactly-once." | Covers only participating resources and in-protocol effects. |
+| "Sagas can undo every side effect." | Compensation is not atomic rollback; emails cannot be unsent. |
+| "V2 arriving before V1 doesn't matter." | Sinks need monotonic ordering/fencing and correction policies. |
+| "Sink ACK means the end recipient read it." | ACK semantics vary by layer; accepted differs from delivered/read. |
+| "Source can ACK before saving the output plan." | Crashes can lose all obligations permanently. |
+| "Destination A is slow, so add unlimited workers." | Causes retry storms, rate limits, and worse failures. |
+| "Report V1 was partial, so just mutate V1's payload." | Same version differing payload must conflict; create correction V2. |
+| "One count of successfulCalls is enough." | Need status/receipt vectors per target and publication ID. |
+| "Once confirmed, receipts don't need saving." | Recovery/auditing needs evidence, retention, and provenance. |
 
-## 23. Tình huống thực hành
+## 23. Practice Scenarios
 
-### Tình huống A — audit lỗi, warehouse đã có báo cáo
+### Scenario A — Audit Failed, Warehouse Already Has the Report
 
 ~~~text
 runId=R01, version=1
@@ -1874,147 +1874,147 @@ audit    : RETRYABLE_FAILURE
 notify   : PENDING
 ~~~
 
-**Yêu cầu:** Có được đánh dấu `SUCCEEDED` không? Cần làm gì tiếp theo?
+**Prompt:** May we mark `SUCCEEDED`? What comes next?
 
-**Gợi ý:** Nếu AUDIT là bắt buộc thì **chưa được**. Giữ `PARTIAL_REQUIRED`, retry AUDIT cùng delivery ID có backoff, xác minh commit, giữ WAREHOUSE V1 và chỉ gửi NOTIFY sau mandatory theo policy.
+**Hint:** If AUDIT is mandatory, **no**. Hold `PARTIAL_REQUIRED`, retry AUDIT with the same delivery ID and backoff, verify commit, preserve WAREHOUSE V1, and send NOTIFY only after mandatory targets confirm per policy.
 
-### Tình huống B — ACK của warehouse bị mất
+### Scenario B — Warehouse ACK Lost
 
 ~~~text
-Warehouse đã commit V1
-Client timeout
+Warehouse committed V1
+Client timed out
 Journal status=COMMIT_UNKNOWN
 ~~~
 
-**Yêu cầu:** Có nên tạo một `reportVersion=2` để gửi lại?
+**Prompt:** Should we mint `reportVersion=2` to resend?
 
-**Gợi ý:** Không, đây vẫn là **cùng nghĩa vụ V1**. Query readback bằng delivery key; nếu nội dung khớp, đánh dấu confirmed. Không thay version vì lỗi transport.
+**Hint:** No—this is still the **same V1 obligation**. Read back using the delivery key; if content matches, mark confirmed. Never change versions for a transport error.
 
-### Tình huống C — notification tùy chọn nhưng còn SLA
+### Scenario C — Notification Optional Yet SLA-Bound
 
 ~~~text
 WAREHOUSE=CONFIRMED, AUDIT=CONFIRMED
 NOTIFY=RETRYABLE_FAILURE
 ~~~
 
-**Yêu cầu:** Report có thể sẵn sàng cho truy vấn không? Có được xóa task notification không?
+**Prompt:** Can the report serve queries? Can we delete the notification task?
 
-**Gợi ý:** Có thể sẵn sàng **nếu contract chấp nhận** và đã xác minh hai đích bắt buộc. Nhưng task NOTIFY vẫn phải lưu để retry và báo SLA; không xóa âm thầm.
+**Hint:** It can serve queries **if the contract permits** once both mandatory targets are verified. Keep the NOTIFY task persisted to retry and track SLAs; never delete silently.
 
-### Tình huống D — phiên bản cũ đến sau
+### Scenario D — Old Version Arrives Late
 
 ~~~text
-Warehouse đã ghi V3
-Một network retry gửi V2 muộn tới
+Warehouse already wrote V3
+A network retry delivers stale V2 later
 ~~~
 
-**Yêu cầu:** Sink nên làm gì?
+**Prompt:** What should the sink do?
 
-**Gợi ý:** Từ chối downgrade hoặc giữ record V2 immutable tách biệt; **không** để V2 thay thế materialized V3. Hợp đồng version/epoch xác định cách xử lý.
+**Hint:** Reject downgrades or keep immutable V2 isolated; **never** let V2 replace materialized V3. Version/epoch contracts decide exact behavior.
 
-### Tình huống E — outbox bị mất sau source ACK
+### Scenario E — Outbox Lost After Source ACK
 
 ~~~text
 Source safeNext=P0:4,P1:4
-Report V1 chỉ có trong RAM
-Outbox chưa được lưu
+Report V1 exists only in RAM
+Outbox not yet saved
 CRASH
 ~~~
 
-**Yêu cầu:** Mất bảo đảm nào? Sửa kiến trúc thế nào?
+**Prompt:** Which guarantee broke? How do you fix the architecture?
 
-**Gợi ý:** Có thể mất báo cáo/nhiệm vụ giao vì nguồn không còn replay. Cần lưu report/outbox cùng state/checkpoint hoặc bảo đảm replay/idempotency trước khi ACK prefix nguồn.
+**Hint:** Reports and delivery obligations can be lost permanently since the source will not replay. Persist report/outbox alongside state/checkpoints, or guarantee replay/idempotency before ACKing source prefixes.
 
-### Tình huống F — audit có bản ghi khác cùng version
+### Scenario F — Audit Holds Different Record for Same Version
 
 ~~~text
 AUDIT key=(R01,V1), amount=496
 CANONICAL report (R01,V1), amount=495
 ~~~
 
-**Yêu cầu:** Có thể overwrite AUDIT bằng 495 rồi tiếp tục không?
+**Prompt:** Can we overwrite AUDIT with 495 and move on?
 
-**Gợi ý:** Không tự động; đây là **content/version conflict**. Giữ bằng chứng, đối soát nguồn/quy tắc và xử lý correction theo policy. Một audit immutable có thể yêu cầu bản correction mới.
+**Hint:** Not automatically; this is a **content/version conflict**. Preserve evidence, reconcile source/rules, and apply corrections per policy. Immutable audits may require a separate correction record.
 
-## 24. Tự kiểm tra
+## 24. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Phân biệt **kết quả logic đúng** với **kết quả đã được công bố** ở tất cả những nơi nhận bắt buộc.
-2. Trong hợp đồng WAREHOUSE/AUDIT bắt buộc, NOTIFY tùy chọn, nếu WAREHOUSE confirmed nhưng AUDIT timeout thì overall là gì?
-3. `COMMIT_UNKNOWN` khác `RETRYABLE_FAILURE` trước khi ghi như thế nào?
-4. Vì sao ACK mạng bị mất không đủ để kết luận sink chưa commit?
-5. Idempotency key minh họa của một delivery nên gồm những thành phần nào?
-6. Gửi lại cùng key với nội dung giống hệt và gửi lại cùng key với nội dung khác phải được xử lý khác nhau thế nào?
-7. Vì sao không tạo một UUID mới cho mỗi lần retry?
-8. Durable outbox cần giải quyết khoảng trống nào giữa source ACK và việc gửi kết quả?
-9. Transactional outbox có tự bảo đảm một email được gửi đúng một lần không?
-10. Khi hai dispatcher cùng nhận task, cần những cơ chế gì?
-11. Với ba đích độc lập, `CompletableFuture.allOf()` có cung cấp atomic multi-sink commit không?
-12. Một Saga compensation có tương đương rollback của database transaction không?
-13. Trường hợp nào cần 2PC hoặc một commit manifest chung?
-14. Vì sao không thể lấy trung bình số ACK thành công để suy ra số report đã hoàn tất bắt buộc?
-15. Trong bộ dữ liệu tám lần nhận, tính số accepted, duplicate, invalid, BOOK, PEN và tổng.
-16. E-101 xuất hiện ở P0 và P1; nếu chỉ dedup theo partition riêng, sai lệch nào xảy ra?
-17. Phân biệt **input dedup key** với **output delivery idempotency key**.
-18. Mô tả ba trạng thái overall sau ba vòng xử lý trong ví dụ Java.
-19. Vì sao NOTIFY không được thử ngay trong vòng thứ nhất của ví dụ?
-20. Nếu NOTIFY thất bại sau khi WAREHOUSE/AUDIT confirmed, có được xóa nhiệm vụ NOTIFY và đóng journal không?
-21. Nếu cùng report V1 đã confirmed ở warehouse nhưng audit chưa nhận, có nên xuất report V2 để giải quyết lỗi delivery V1 không?
-22. Nếu sink V2 đã commit rồi request V1 trở lại muộn, cần quy tắc nào?
-23. `ACK accepted to queue` khác `recipient delivered` ở đâu?
-24. Khi source offset đã ACK nhưng publication plan chỉ trong RAM, crash gây rủi ro gì?
-25. Trong streaming, khi một window phát revision ON_TIME, LATE_UPSERT và FINAL, các sink phải xử lý ra sao?
-26. Vì sao optional target vẫn cần giám sát `oldestPendingAge`?
-27. Kể năm điểm cần fault-injection test trong quá trình công bố nhiều đích.
-28. Để report được coi `ALL_CONFIRMED`, cần kiểm tra dữ liệu/bằng chứng gì ở từng đích?
-29. Tại sao tăng số worker có thể làm tình trạng của AUDIT đang quá tải trở nên xấu hơn?
-30. Nếu hệ không hỗ trợ idempotency hoặc readback cho một side effect không thể thu hồi, có được công bố bảo đảm exactly-once không?
+1. Distinguish **logically correct results** from **published results** across all mandatory destinations.
+2. Under mandatory WAREHOUSE/AUDIT and optional NOTIFY, if WAREHOUSE confirms yet AUDIT times out, what is overall status?
+3. How does `COMMIT_UNKNOWN` differ from pre-write `RETRYABLE_FAILURE`?
+4. Why is a lost network ACK insufficient to conclude a sink did not commit?
+5. What components should an illustrative delivery idempotency key contain?
+6. How must resending the same key with identical content vs. differing content be handled?
+7. Why not generate a new UUID for every retry?
+8. What gap between source ACK and output dispatch does a durable outbox close?
+9. Does a transactional outbox automatically ensure an email sends strictly once?
+10. When two dispatchers claim the same task, what mechanisms are needed?
+11. With three independent targets, does `CompletableFuture.allOf()` give atomic multi-sink commits?
+12. Is Saga compensation equivalent to a database transaction rollback?
+13. When are 2PC or a shared commit manifest needed?
+14. Why can you not average successful ACKs to determine mandatory report completion?
+15. On the eight-delivery dataset, calculate accepted, duplicate, invalid, BOOK, PEN, and grand total.
+16. E-101 appears in P0 and P1; if deduplicating per partition only, what error occurs?
+17. Distinguish **input dedup key** from **output delivery idempotency key**.
+18. Describe the three overall statuses across three rounds in the Java example.
+19. Why wasn't NOTIFY tried in round 1 of the example?
+20. If NOTIFY fails after WAREHOUSE/AUDIT confirm, may we delete the NOTIFY task and close the journal?
+21. If report V1 confirmed at warehouse yet missed audit, should you mint report V2 to solve V1's delivery failure?
+22. If sink V2 already committed and a V1 request returns late, what rule is required?
+23. How does `ACK accepted to queue` differ from `recipient delivered`?
+24. When source offsets ACK while the publication plan lives only in RAM, what crash risk arises?
+25. In streaming, when a window emits ON_TIME, LATE_UPSERT, and FINAL revisions, how must sinks handle them?
+26. Why must optional targets still monitor `oldestPendingAge`?
+27. Name five fault-injection points during multi-destination publication.
+28. For a report to be `ALL_CONFIRMED`, what data/evidence must be verified at each target?
+29. Why can adding workers worsen an already overloaded AUDIT sink?
+30. If a system lacks idempotency or readback for an irreversible side effect, may it claim exactly-once guarantees?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. Kết quả logic đúng là state/aggregate đã đối soát; công bố đúng còn yêu cầu các nghĩa vụ sink được commit/xác minh theo publication contract.
-2. **`PARTIAL_REQUIRED`**, vì AUDIT bắt buộc chưa được xác minh.
-3. `COMMIT_UNKNOWN` là chưa biết remote đã commit hay chưa; lỗi trước write được chứng minh có thể retry với backoff. Không thể gộp cả hai thành “chưa ghi”.
-4. Request có thể đã được xử lý/commit, chỉ phản hồi bị mất hoặc timeout phía client.
-5. Ví dụ `(runId,reportVersion,destination)` có phạm vi và retention rõ.
-6. Cùng nội dung → idempotent success/ignored replay; khác nội dung → **version/content conflict**, không overwrite.
-7. Vì UUID mới làm sink thấy một nghĩa vụ khác, phá khả năng khử trùng lặp theo key cũ.
-8. Bảo đảm report và từng nghĩa vụ giao vẫn tồn tại sau crash khi source progress đã được xem an toàn.
-9. **Không.** Outbox dispatcher có thể gửi at-least-once, provider phải hỗ trợ idempotency hoặc có guarantee được ghi rõ.
-10. Claim/lease/epoch/fencing, cập nhật journal có CAS và idempotency tại đích.
-11. **Không.** Chờ future trong JVM không undo các remote commits đã xảy ra.
-12. **Không.** Compensation là bước bù nghiệp vụ, có thể thất bại và không thu hồi tác động như email đã gửi.
-13. Khi thật sự yêu cầu all-or-nothing/atomic visibility và các participant/protocol hỗ trợ; hoặc thiết kế mọi consumer đọc qua một manifest committed duy nhất.
-14. ACK có thể nhiều lần cho cùng một đích/report; phải so theo publicationId và **đủ tập required targets**, không cộng receipt mù quáng.
-15. **8 = 6 accepted + 1 duplicate + 1 invalid**; BOOK=**270**, PEN=**225**, tổng=**495 VND**.
-16. E-101 bị cộng lại 120; PEN sai thành **345**, tổng sai thành **615 VND**.
-17. Input key nhận biết một event nguồn logic; output key nhận biết một nghĩa vụ giao report/version tới một target.
-18. `PARTIAL_REQUIRED` → `REQUIRED_CONFIRMED_OPTIONAL_PENDING` → `ALL_CONFIRMED`.
-19. Vì hợp đồng minh họa yêu cầu thông báo chỉ sau khi hai đích bắt buộc confirmed; một hệ khác có thể cho phép gửi đồng thời.
-20. **Không**, nếu NOTIFY vẫn có nghĩa vụ giao/SLA; task phải được giữ bền vững và có retry/escalation.
-21. **Không.** Lỗi delivery của V1 được retry với delivery ID V1. V2 chỉ dùng cho correction/phiên bản report mới hợp lệ.
-22. Sink phải kiểm monotonic version/epoch hoặc giữ immutable snapshots; không để V1 ghi đè V2.
-23. Accepted chỉ chứng minh request đã được nhận theo tầng API; delivered là trạng thái thực sự của side effect/recipient khi provider hỗ trợ xác nhận.
-24. Có thể mất báo cáo và mọi nghĩa vụ chưa gửi nếu nguồn không replay được prefix đã ACK.
-25. Dùng version/revision monotonic, idempotent upsert/delta/retraction theo từng sink; chỉ final khi watermark/lateness/commit policy cho phép.
-26. Vì optional về điều kiện business readiness vẫn có thể có deadline, retry và nghĩa vụ theo dõi.
-27. Ví dụ: trước outbox durable; sau warehouse commit trước ACK; sau audit commit trước journal; khi notify pending; khi retry V1 về sau V2.
-28. Cùng canonical publication/version/rules/source coverage, payload hoặc digest tương ứng, receipt/readback theo commitment của từng target và không có required pending.
-29. Tăng concurrency làm nhiều request/retry đổ vào sink đã đạt quota, có thể gây timeout, backpressure và retry storm.
-30. **Không.** Cần mô tả giới hạn bảo đảm và quản lý `DELIVERY_UNKNOWN` bằng đối soát/quy trình nghiệp vụ.
+1. Logically correct means state/aggregates reconciled; properly published also requires sink obligations committed/verified per publication contract.
+2. **`PARTIAL_REQUIRED`**, because mandatory AUDIT is unverified.
+3. `COMMIT_UNKNOWN` means remote commit status is uncertain; proven pre-write errors can safely retry with backoff. Never lump both into "not written".
+4. The request may have processed/committed while only the response dropped or timed out client-side.
+5. E.g., `(runId,reportVersion,destination)` with explicit scope and retention.
+6. Same content -> idempotent success/ignored replay; differing content -> **version/content conflict**, no overwrite.
+7. A fresh UUID makes the sink see a brand-new obligation, defeating deduplication on the original key.
+8. Ensures the report and every delivery obligation survive crashes once source progress is deemed safe.
+9. **No.** Outbox dispatchers can send at-least-once; providers must support idempotency or document limits.
+10. Claims/leases/epochs/fencing, CAS-guarded journal updates, and destination-side idempotency.
+11. **No.** Waiting on JVM futures cannot undo remote commits that already happened.
+12. **No.** Compensation is a business undo step that can itself fail and cannot unsend emails.
+13. When strict all-or-nothing / atomic visibility is truly required and supported by participants/protocols; or force all consumers through a single committed manifest.
+14. ACKs can repeat for the same target/report; check by `publicationId` across the **full required target set**, never summing ACKs blindly.
+15. **8 = 6 accepted + 1 duplicate + 1 invalid**; BOOK=**270**, PEN=**225**, total=**495 VND**.
+16. E-101 gets double-counted (+120); PEN becomes **345**, total becomes **615 VND**.
+17. Input keys identify logical source events; output keys identify an obligation to deliver one report/version to one target.
+18. `PARTIAL_REQUIRED` -> `REQUIRED_CONFIRMED_OPTIONAL_PENDING` -> `ALL_CONFIRMED`.
+19. Because the example contract held notifications until both mandatory targets confirmed; other contracts permit parallel dispatch.
+20. **No**, if NOTIFY still carries delivery/SLA obligations; persist the task with retries/escalation.
+21. **No.** V1 delivery failures retry under V1's delivery ID. V2 is strictly for valid new report versions/corrections.
+22. Sinks must check monotonic versions/epochs or keep immutable snapshots; never let V1 overwrite V2.
+23. Accepted only proves the API layer queued the request; delivered tracks the actual side effect/recipient if confirmed by the provider.
+24. You can lose both the report and all unsent obligations if the source cannot replay the ACKed prefix.
+25. Use monotonic versions/revisions and idempotent upserts/deltas/retractions per sink; mark final only when watermarks/lateness/commit policies allow.
+26. Optional for business readiness can still carry delivery deadlines, retries, and monitoring SLAs.
+27. E.g.: before outbox durable; after warehouse commit before ACK; after audit commit before journal; while notify pending; stale V1 retry after V2.
+28. Matching canonical publication/version/rules/source coverage, payload or digest, per-target receipts/readbacks matching guarantees, and zero pending required tasks.
+29. Higher concurrency floods an already rate-limited sink with retries and timeouts, triggering backpressure and retry storms.
+30. **No.** Document guarantee limits and manage `DELIVERY_UNKNOWN` via reconciliation/business workflows.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Một báo cáo đúng có thể công bố lỗi một phần**: một số sink đã commit, số khác chưa hoặc chưa rõ. Cần **trạng thái theo từng nơi nhận**, không chỉ một `boolean sent`.
-- **Publication contract quyết định hoàn tất**: required/optional targets, commit semantics, output version, idempotency key, deadline và recovery action.
-- **`COMMIT_UNKNOWN` không phải thất bại chắc chắn**. ACK bị mất có thể xảy ra sau commit; ưu tiên readback hoặc retry an toàn theo key cũ.
-- **Không có atomicity xuyên nhiều API độc lập** chỉ vì gọi tuần tự, chạy `allOf()` hoặc có `try/catch`. 2PC, Saga, outbox và versioned manifest giải quyết những bài toán khác nhau, với giới hạn riêng.
-- **Durable publication journal/outbox phải sống qua crash**, và mốc source ACK/checkpoint phải có đường phục hồi report cùng những delivery tasks chưa hoàn tất.
-- **Input dedup và output idempotency là hai lớp khác nhau**: một lớp ngăn cộng lại event nguồn; lớp kia ngăn gửi lại report như một tác động mới.
-- **Phiên bản và provenance phải nhất quán**: source snapshot, rules version, report hash/totals và ID công bố giúp các đích xác nhận đang nhận cùng một kết quả logic.
-- **Required confirmed không có nghĩa optional đã xong**. Nếu hợp đồng cho phép business readiness khi NOTIFY còn pending, nhiệm vụ thông báo vẫn phải được lưu, giám sát và xử lý theo SLA.
-- **Batch, micro-batch, streaming và phân tán** cần xử lý thêm completion barrier, epoch ordering, window revision, late events, fencing và version skew.
-- **Đối soát trên từng đích** phải đi cùng retry/backpressure/quan sát; không tuyên bố thành công trước khi có bằng chứng commit đúng với hợp đồng.
+- **An accurate report can still suffer partial publication failure**: some sinks committed while others did not or remain uncertain. Maintain **per-destination state**, never a single `boolean sent`.
+- **The publication contract defines completion**: required/optional targets, commit semantics, output versions, idempotency keys, deadlines, and recovery actions.
+- **`COMMIT_UNKNOWN` is not a guaranteed failure**. Lost ACKs happen post-commit; favor readback or safe same-key retries.
+- **Calling independent APIs sequentially, via `allOf()`, or inside `try/catch` does not provide cross-API atomicity.** 2PC, Sagas, outboxes, and versioned manifests solve different problems with distinct limits.
+- **Durable publication journals/outboxes must survive crashes**, and source ACKs/checkpoints must preserve recovery of both reports and unfinished delivery tasks.
+- **Input dedup and output idempotency are separate layers**: one stops double-counting source events; the other stops re-sending reports as new effects.
+- **Versions and provenance must stay consistent**: source snapshots, rules versions, report hashes/totals, and publication IDs let destinations verify they received the same logical result.
+- **Required confirmed does not mean optional is finished**. Even when business readiness allows NOTIFY pending, keep, monitor, and resolve notification obligations per SLA.
+- **Batch, micro-batch, streaming, and distributed setups** additionally demand completion barriers, epoch ordering, window revisions, late-event policies, fencing, and version-skew checks.
+- **Reconciliation per destination** must accompany retries/backpressure/observability; never declare success before commit evidence satisfies the contract.
 
-Trong **DATA_PROCESSING**, kết quả chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp chỉ thực sự hữu ích khi được công bố đúng đối tượng, đúng phiên bản và có thể phục hồi sau lỗi. Bài toán **điều phối nhiều nơi nhận** không phải “gửi ba lần và hy vọng cả ba thành công”, mà là quản lý **ba nghĩa vụ có thể tiến triển khác nhau**, giữ nguyên nguồn sự thật, xử lý retry/idempotency, nhận diện **lỗi một phần** và chỉ xác nhận mức hoàn tất mà hệ thống thật sự có bằng chứng.
+In **DATA_PROCESSING**, normalizing, filtering, transforming, joining, grouping, and aggregating only deliver real value when published accurately, versioned properly, and recoverable after faults. **Multi-destination coordination** is not "fire three calls and hope all three succeed"—it means managing **multiple obligations advancing independently**, preserving sources of truth, enforcing retries/idempotency, exposing **partial failures**, and reporting strictly the completion level backed by hard evidence.

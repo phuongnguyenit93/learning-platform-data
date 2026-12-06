@@ -1,102 +1,102 @@
-# Tạo action bằng API Scaffolder theo phiên bản đang dùng
+# Creating Actions with Version-Appropriate Scaffolder APIs
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích custom action là gì và nó tham gia vào Scaffolder task như thế nào.
-- Xác định phiên bản Backstage và backend system trước khi chọn API tạo action.
-- Dùng createTemplateAction với Zod input/output schema để định nghĩa action.
-- Viết handler nhận context, đọc input, ghi output và xử lý lỗi.
-- Đăng ký action vào Scaffolder bằng backend module và extension point.
-- Phân biệt cách đăng ký action ở backend mới với mẫu legacy đã bị loại bỏ trong các phiên bản mới.
-- Viết TemplateExample, kiểm thử handler và sử dụng action trong Software Template.
-- Áp dụng kiểm tra dữ liệu, bảo vệ workspace, quản lý credential và thiết kế action có thể chạy lặp an toàn.
+- Explain what a custom action is and how it participates in a Scaffolder task.
+- Identify your Backstage version and backend system before choosing an action creation API.
+- Use `createTemplateAction` with Zod input/output schemas to define an action.
+- Write a handler that receives context, reads inputs, writes outputs, and handles errors.
+- Register an action in Scaffolder using a backend module and extension point.
+- Distinguish how actions are registered in the New Backend System versus legacy patterns removed in newer versions.
+- Write `TemplateExample` definitions, test handlers, and use actions in Software Templates.
+- Apply input validation, workspace protection, credential management, and safe retryable action design.
 
-## 1. Custom action trong Scaffolder
+## 1. Custom Actions in Scaffolder
 
-Scaffolder cung cấp các action dựng sẵn để lấy skeleton, tạo repository, đăng ký Component, thao tác với GitHub/GitLab và thực hiện các bước phổ biến khác. Khi quy trình nội bộ cần gọi hệ thống riêng, tạo tài nguyên theo chuẩn công ty hoặc thực hiện một tác vụ chưa có action phù hợp, nhóm nền tảng có thể viết **custom action**.
+Scaffolder provides built-in actions to fetch skeletons, create repositories, register Components, interact with GitHub/GitLab, and perform other common steps. When internal workflows need to call proprietary systems, create resources adhering to company standards, or perform tasks without an existing suitable action, the platform team can write a **custom action**.
 
-Custom action là một đơn vị thực thi phía backend được gọi từ một step trong Software Template. Nó nhận input đã khai báo schema, thực hiện một công việc và có thể trả output cho những step tiếp theo.
+A custom action is a backend execution unit invoked by a step in a Software Template. It receives schema-validated inputs, performs a task, and can return outputs for subsequent steps.
 
-Ví dụ với DEVOPS_BACKSTAGE, nhóm Platform Engineering có thể tạo action để:
+For example, in DEVOPS_BACKSTAGE, Platform Engineering can create actions to:
 
-- Kiểm tra tên namespace Kubernetes theo quy ước của tổ chức.
-- Đăng ký service vào hệ thống CMDB nội bộ.
-- Tạo yêu cầu cấp môi trường từ API của nền tảng.
-- Sinh file cấu hình chuẩn vào workspace của Scaffolder.
-- Gắn metadata ownership hoặc tạo bản ghi onboarding trong một hệ thống nội bộ.
+- Validate Kubernetes namespace names against organizational naming conventions.
+- Register services in an internal CMDB system.
+- Request environment provisioning from a platform API.
+- Generate standardized configuration files in the Scaffolder workspace.
+- Attach ownership metadata or create onboarding records in an internal system.
 
-Custom action chạy trong backend Scaffolder, không chạy trực tiếp trong trình duyệt. Vì vậy, nó có thể sử dụng core services và credential phía backend; mọi input từ template vẫn phải được xem là dữ liệu cần kiểm tra.
+Custom actions run inside the Scaffolder backend, not directly in the browser. Therefore, they can use backend core services and credentials; all inputs from templates must still be treated as data requiring validation.
 
 ```mermaid
 flowchart TD
-    A[Software Template] --> B[Step khai báo action ID]
-    B --> C[Scaffolder tìm action đã đăng ký]
-    C --> D[Validate input theo schema]
-    D --> E[Handler nhận context]
-    E --> F[Thực hiện logic / gọi API / ghi workspace]
+    A[Software Template] --> B[Step declares action ID]
+    B --> C[Scaffolder looks up registered action]
+    C --> D[Validate input against schema]
+    D --> E[Handler receives context]
+    E --> F[Execute logic / call API / write workspace]
     F --> G[ctx.output]
-    G --> H[Step tiếp theo hoặc output Template]
-    E --> I[Log và lỗi của task]
+    G --> H[Next step or Template output]
+    E --> I[Task logs and errors]
 ```
 
-### 1.1. Phân biệt action, step và task
+### 1.1. Distinguishing Action, Step, and Task
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| Custom action | Định nghĩa logic tái sử dụng ở backend. | acme:namespace:validate |
-| Step | Một lần gọi action trong template, kèm input cụ thể. | Kiểm tra namespace trước khi publish. |
-| Task | Một lần thực thi toàn bộ template. | Khởi tạo service orders-api. |
-| Action ID | Tên duy nhất dùng để template tham chiếu action. | acme:file:create |
-| Action context | Dữ liệu và dịch vụ mà handler nhận khi chạy. | ctx.input, ctx.logger, ctx.workspacePath |
+| Custom action | Defines reusable backend logic. | acme:namespace:validate |
+| Step | A single invocation of an action in a template, with specific inputs. | Validate namespace before publishing. |
+| Task | A single execution of an entire template. | Scaffold the `orders-api` service. |
+| Action ID | Unique name used by templates to reference an action. | acme:file:create |
+| Action context | Data and services provided to the handler at runtime. | ctx.input, ctx.logger, ctx.workspacePath |
 
-Một action có thể được dùng bởi nhiều template và nhiều step. Step xác định input cụ thể cho một lần gọi; task theo dõi vòng đời thực thi của template.
+One action can be used by multiple templates and multiple steps. A step specifies the concrete inputs for a single invocation; a task tracks the execution lifecycle of the template.
 
-### 1.2. Custom action không phải HTTP endpoint riêng
+### 1.2. Custom Actions Are Not Separate HTTP Endpoints
 
-Khi tạo custom action, bạn không cần tự viết một REST route để template gọi trực tiếp. Scaffolder quản lý việc tìm action, validate input, gọi handler, lưu trạng thái step và công bố output. Template chỉ tham chiếu action ID trong trường action.
+When creating a custom action, you do not need to write a custom REST route for templates to call directly. Scaffolder manages looking up the action, validating inputs, invoking the handler, saving step states, and publishing outputs. A template only references the action ID in the `action` field.
 
-Backstage có endpoint và giao diện để liệt kê action đã đăng ký, nhưng đó là bề mặt quản trị/tài liệu của Scaffolder. Action handler vẫn được thực thi trong task runner của backend.
+Backstage has an endpoint and UI to list registered actions, but that is Scaffolder's administrative/documentation surface. Action handlers are still executed inside the backend task runner.
 
-## 2. Xác định API phù hợp với phiên bản Backstage
+## 2. Identifying the Right API for Your Backstage Version
 
-Backstage đã thay đổi đáng kể cách tạo và đăng ký custom action. Không nên sao chép nguyên một ví dụ cũ từ blog hoặc repository khác mà chưa kiểm tra các package trong ứng dụng.
+Backstage has significantly changed how custom actions are created and registered. Never copy an old example verbatim from a blog post or another repository without checking the packages in your application.
 
-### 2.1. Kiểm tra phiên bản package
+### 2.1. Checking Package Versions
 
-Trước khi viết code, mở packages/backend/package.json và kiểm tra dependency của:
+Before writing code, open `packages/backend/package.json` and check the dependencies for:
 
-- @backstage/plugin-scaffolder-backend
-- @backstage/plugin-scaffolder-node
-- @backstage/backend-plugin-api
+- `@backstage/plugin-scaffolder-backend`
+- `@backstage/plugin-scaffolder-node`
+- `@backstage/backend-plugin-api`
 
-Đối chiếu các phiên bản này với changelog Backstage đang dùng. Các package Backstage thường được nâng cấp theo release line; không tự ghép một package Scaffolder mới với các package node/backend cũ.
+Cross-reference these versions with the Backstage changelog you are running. Backstage packages are typically upgraded along a release line; never mix a newer Scaffolder package with older node/backend packages.
 
-Có hai câu hỏi cần trả lời:
+There are two questions to answer:
 
-1. Ứng dụng đã dùng **New Backend System** hay còn dùng backend legacy?
-2. Export của scaffolderActionsExtensionPoint trong phiên bản plugin-scaffolder-node nằm ở main entry point hay /alpha?
+1. Does the application use the **New Backend System** or the legacy backend?
+2. Is `scaffolderActionsExtensionPoint` exported from the main entry point or `/alpha` in your version of `plugin-scaffolder-node`?
 
-### 2.2. Các mốc thay đổi quan trọng
+### 2.2. Key API Milestones
 
-| Phiên bản / kiến trúc | Cách tạo action và đăng ký | Điều cần lưu ý |
+| Version / architecture | How actions are created and registered | Notes |
 | --- | --- | --- |
-| Backend legacy ở các phiên bản cũ | Action được truyền trong mảng actions khi khởi tạo Scaffolder router bằng createRouter. | Chữ ký phụ thuộc phiên bản cũ; không dùng mẫu này cho Scaffolder 1.40 trở lên. |
-| Backend mới, trước Scaffolder 2.0 | Tạo createTemplateAction và đăng ký qua backend module/extension point. | Ở một số release, extension point được import từ @backstage/plugin-scaffolder-node/alpha. |
-| Backstage 1.40 / Scaffolder 2.0 trở lên | Dùng native Zod input/output schema và New Backend System. | Các action format legacy, createRouter và createBuiltinActions đã bị loại bỏ. |
-| Backstage 1.44 trở lên | Tiếp tục dùng backend module, import extension point từ @backstage/plugin-scaffolder-node. | scaffolderActionsExtensionPoint được chuyển từ export /alpha sang main export. |
+| Legacy backend in older versions | Actions passed in an `actions` array when initializing the Scaffolder router via `createRouter`. | Signatures depend on older versions; do not use this pattern for Scaffolder 1.40+. |
+| New backend, prior to Scaffolder 2.0 | Use `createTemplateAction` and register via a backend module/extension point. | In some releases, the extension point is imported from `@backstage/plugin-scaffolder-node/alpha`. |
+| Backstage 1.40 / Scaffolder 2.0+ | Use native Zod input/output schemas and the New Backend System. | Legacy action formats, `createRouter`, and `createBuiltinActions` have been removed. |
+| Backstage 1.44+ | Continue using a backend module, importing the extension point from `@backstage/plugin-scaffolder-node`. | `scaffolderActionsExtensionPoint` moved from the `/alpha` export to the main export. |
 
-Các mốc này giúp chọn đúng import và cách đăng ký. Với ứng dụng đã dùng phiên bản mới, hãy theo API hiện hành thay vì khôi phục cách cũ chỉ vì một ví dụ legacy có vẻ ngắn hơn.
+These milestones help you choose the right imports and registration pattern. For applications already on newer versions, follow the current API rather than reviving older patterns just because a legacy example looks shorter.
 
-### 2.3. Không trộn hai thế hệ API
+### 2.3. Do Not Mix Two API Generations
 
-Scaffolder 2.0 loại bỏ các action schema cũ khai báo JSON Schema trực tiếp trong createTemplateAction. API hiện hành dùng Zod để mô tả input và output.
+Scaffolder 2.0 removed legacy action schemas that declared JSON Schema directly inside `createTemplateAction`. The current API uses Zod to describe inputs and outputs.
 
-Ví dụ định dạng cũ không còn phù hợp với Scaffolder 2.0:
+Example of an outdated format no longer compatible with Scaffolder 2.0:
 
 ```ts
-// Ví dụ legacy để nhận diện, không dùng cho Scaffolder 2.0+
+// Legacy example for recognition only; do not use for Scaffolder 2.0+
 createTemplateAction({
   id: 'legacy:example',
   schema: {
@@ -113,7 +113,7 @@ createTemplateAction({
 });
 ```
 
-Với API hiện hành, schema được định nghĩa bằng Zod:
+With the current API, schemas are defined using Zod:
 
 ```ts
 import { type z } from 'zod/v3';
@@ -127,34 +127,34 @@ createTemplateAction({
     },
   },
   async handler(ctx) {
-    // ctx.input.repoUrl đã được kiểm tra theo schema.
+    // ctx.input.repoUrl is already validated against the schema.
   },
 });
 ```
 
-Nếu ứng dụng còn ở backend legacy trước 1.40, hãy kiểm tra đúng tài liệu của release đó và lập kế hoạch migration. Không dùng đồng thời createRouter, action JSON Schema cũ và module extension point mới trong cùng một ví dụ.
+If your application is still on a legacy backend prior to 1.40, consult the documentation for that exact release and plan a migration. Never mix `createRouter`, legacy JSON Schema actions, and new module extension points in the same example.
 
-## 3. Tạo scaffolder backend module
+## 3. Creating a Scaffolder Backend Module
 
-Trong New Backend System, custom action được đóng gói và đăng ký qua một **backend module** mở rộng plugin scaffolder. Module dùng extension point của Scaffolder để thêm action vào registry.
+In the New Backend System, custom actions are packaged and registered through a **backend module** that extends the `scaffolder` plugin. The module uses Scaffolder's extension point to add actions to the registry.
 
-### 3.1. Sinh module bằng Backstage CLI
+### 3.1. Generating a Module with Backstage CLI
 
-Từ thư mục gốc Backstage repository, chạy:
+From the root of your Backstage repository, run:
 
 ```bash
 yarn backstage-cli new
 ```
 
-Trong danh sách loại package, chọn:
+From the list of package types, choose:
 
 ```text
 scaffolder-backend-module
 ```
 
-Đặt tên module theo quy ước nội bộ, ví dụ acme-actions. CLI tạo cấu trúc package và các file khởi đầu để triển khai module. Giữ nguyên cấu trúc do CLI sinh và đặt action trong thư mục src/actions.
+Name the module following internal conventions, such as `acme-actions`. The CLI generates the package structure and starter files to implement the module. Keep the generated structure and place actions inside `src/actions`.
 
-Một cấu trúc package thường gặp:
+A typical package layout:
 
 ```text
 plugins/
@@ -168,11 +168,11 @@ plugins/
             └── createFile.ts
 ```
 
-Tên package, import alias và file được sinh có thể khác tùy lựa chọn CLI. Hãy dùng đúng đường dẫn thực tế trong repository.
+Package names, import aliases, and generated files may vary depending on CLI choices. Always use the actual paths in your repository.
 
-### 3.2. Thêm module vào backend
+### 3.2. Adding the Module to the Backend
 
-Backend mới khởi tạo bằng createBackend và đăng ký plugin/module qua backend.add. Ví dụ:
+The new backend initializes with `createBackend` and registers plugins/modules via `backend.add`. For example:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -187,11 +187,11 @@ backend.add(
 backend.start();
 ```
 
-Scaffolder backend cần được cài trong cùng backend deployment với module mở rộng nó. Nếu module chưa được add, action code có thể compile nhưng Scaffolder không biết action ID đó.
+The Scaffolder backend must be installed in the same backend deployment as the modules extending it. If the module is not added, the action code may compile, but Scaffolder will not recognize that action ID.
 
-### 3.3. Import extension point theo phiên bản
+### 3.3. Importing the Extension Point by Version
 
-Với phiên bản đã đưa extension point ra main export (Backstage 1.44 trở lên):
+For versions where the extension point is in the main export (Backstage 1.44+):
 
 ```ts
 import {
@@ -199,7 +199,7 @@ import {
 } from '@backstage/plugin-scaffolder-node';
 ```
 
-Với các phiên bản trước mốc chuyển export, nếu release đang cài công bố extension point ở alpha:
+For versions prior to that export move, if your installed release exposes the extension point under alpha:
 
 ```ts
 import {
@@ -207,13 +207,13 @@ import {
 } from '@backstage/plugin-scaffolder-node/alpha';
 ```
 
-Không đoán đường dẫn import từ phiên bản Backstage tổng thể nếu package thực tế đã được override. Hãy mở TypeScript declaration hoặc kiểm tra export của đúng phiên bản package đang cài.
+Do not guess import paths from the overall Backstage version if individual packages have been overridden. Open the TypeScript declarations or inspect the exports of the exact package version installed.
 
-## 4. Viết custom action bằng createTemplateAction
+## 4. Writing a Custom Action with createTemplateAction
 
-### 4.1. Cấu trúc action
+### 4.1. Action Structure
 
-API hiện hành dùng createTemplateAction từ @backstage/plugin-scaffolder-node:
+The current API uses `createTemplateAction` from `@backstage/plugin-scaffolder-node`:
 
 ```ts
 import { createTemplateAction } from '@backstage/plugin-scaffolder-node';
@@ -222,88 +222,88 @@ import { type z } from 'zod/v3';
 export const createExampleAction = () =>
   createTemplateAction({
     id: 'acme:example:run',
-    description: 'Thực hiện một tác vụ mẫu cho DEVOPS_BACKSTAGE.',
+    description: 'Perform a sample task for DEVOPS_BACKSTAGE.',
     schema: {
       input: {
-        name: z => z.string({ description: 'Tên tài nguyên cần xử lý' }),
+        name: z => z.string({ description: 'Name of the resource to process' }),
       },
       output: {
-        resourceName: z => z.string({ description: 'Tên tài nguyên đã xử lý' }),
+        resourceName: z => z.string({ description: 'Processed resource name' }),
       },
     },
     async handler(ctx) {
-      // Logic thực thi của action.
+      // Action execution logic.
       ctx.output('resourceName', ctx.input.name);
     },
   });
 ```
 
-Các phần chính:
+Main components:
 
-- id: ID duy nhất, được dùng trong steps[].action.
-- description: giải thích action làm gì; thông tin này xuất hiện trong danh sách action.
-- schema.input: định nghĩa và kiểm tra các trường mà template truyền vào.
-- schema.output: mô tả dữ liệu mà action công bố qua ctx.output.
-- handler: hàm thực hiện tác vụ ở backend.
+- `id`: unique ID used in `steps[].action`.
+- `description`: explains what the action does; appears in the action list.
+- `schema.input`: defines and validates the fields passed in by the template.
+- `schema.output`: describes the data the action publishes via `ctx.output`.
+- `handler`: function that executes the task on the backend.
 
-### 4.2. Đặt action ID có namespace
+### 4.2. Namespacing Action IDs
 
-ID nên có namespace để tránh trùng với action dựng sẵn hoặc action của module khác. Một quy ước dễ đọc là:
+IDs should be namespaced to avoid colliding with built-in actions or actions from other modules. A readable convention is:
 
 ```text
 <organization>:<domain>:<verb>
 ```
 
-Ví dụ:
+Examples:
 
-| Action ID | Mục đích |
+| Action ID | Purpose |
 | --- | --- |
-| acme:namespace:validate | Kiểm tra namespace Kubernetes. |
-| acme:service:register | Đăng ký service vào hệ thống nội bộ. |
-| acme:file:create | Tạo file trong workspace. |
-| acme:environment:request | Gửi yêu cầu cấp môi trường. |
+| acme:namespace:validate | Validate a Kubernetes namespace. |
+| acme:service:register | Register a service in an internal system. |
+| acme:file:create | Create a file in the workspace. |
+| acme:environment:request | Submit an environment provisioning request. |
 
-Ưu tiên dùng dấu hai chấm để phân tách namespace và dùng camelCase cho từ ghép bên trong action ID. Đồng thời, đặt step ID theo camelCase khi template cần tham chiếu output bằng cú pháp chấm. Step ID có dấu gạch ngang có thể bị bộ phân tích biểu thức hiểu là phép trừ trong biểu thức như steps.my-step.output.value; với ID legacy, dùng bracket notation như steps['my-step'].output.value.
+Prefer colons to separate namespaces and use camelCase for compound words inside action IDs. Also use camelCase for step IDs when templates need to reference outputs using dot notation. Step IDs with hyphens can be parsed as subtraction in expressions like `steps.my-step.output.value`; for legacy IDs, use bracket notation such as `steps['my-step'].output.value`.
 
-### 4.3. Khai báo input schema bằng Zod
+### 4.3. Declaring Input Schemas with Zod
 
-Input schema vừa mô tả hợp đồng cho template author vừa kiểm tra dữ liệu trước khi handler chạy. Ví dụ:
+The input schema both documents the contract for template authors and validates data before the handler runs. Example:
 
 ```ts
 schema: {
   input: {
     serviceName: z =>
       z.string({
-        description: 'Tên service theo quy ước DNS label',
+        description: 'Service name following DNS label conventions',
       }).regex(
         /^[a-z][a-z0-9-]{1,38}[a-z0-9]$/,
-        'Tên service phải dùng chữ thường, số và dấu gạch ngang',
+        'Service name must use lowercase letters, digits, and hyphens',
       ),
     replicas: z =>
       z.number({
-        description: 'Số replica mong muốn',
+        description: 'Desired replica count',
       }).int().min(1).max(10).default(2),
     dryRun: z =>
       z.boolean({
-        description: 'Chỉ kiểm tra, không tạo tài nguyên thật',
+        description: 'Validate only without creating real resources',
       }).optional(),
   },
 },
 ```
 
-Các kiểm tra quan trọng:
+Important checks:
 
-- Dùng đúng kiểu string/number/boolean/object/array theo dữ liệu action cần.
-- Dùng min/max, regex, enum hoặc validation khác để giới hạn giá trị.
-- Chỉ đặt default khi giá trị mặc định có ý nghĩa an toàn.
-- Đánh dấu optional khi action thật sự hỗ trợ thiếu trường đó.
-- Viết description rõ ràng để action dễ được sử dụng từ template.
+- Use the right `string`/`number`/`boolean`/`object`/`array` types matching what the action needs.
+- Use `min`/`max`, `regex`, `enum`, or other validations to constrain values.
+- Only set `default` when the default value is safely meaningful.
+- Mark fields `optional` only when the action genuinely supports omitting them.
+- Write clear `description` fields so the action is easy to use from templates.
 
-Không dựa vào việc frontend form đã validate. Action cũng có thể được gọi từ task API hoặc một client tự tạo request; schema ở backend là ranh giới kiểm tra bắt buộc.
+Do not rely on frontend form validation alone. Actions can also be invoked via the task API or a custom client request; the backend schema is a mandatory validation boundary.
 
-### 4.4. Khai báo output schema
+### 4.4. Declaring Output Schemas
 
-Khi action trả dữ liệu để step sau dùng, khai báo schema output:
+When an action returns data for subsequent steps to use, declare an output schema:
 
 ```ts
 schema: {
@@ -312,23 +312,23 @@ schema: {
   },
   output: {
     resourceId: z => z.string({
-      description: 'ID tài nguyên được hệ thống cấp',
+      description: 'Provisioned resource ID',
     }),
     resourceUrl: z => z.string().url({
-      description: 'URL mở tài nguyên',
+      description: 'URL to open the resource',
     }),
   },
 },
 ```
 
-Trong handler, gọi ctx.output cho từng output đã khai báo:
+Inside the handler, call `ctx.output` for each declared output:
 
 ```ts
 ctx.output('resourceId', result.id);
 ctx.output('resourceUrl', result.url);
 ```
 
-Template có thể tham chiếu output qua ID của step:
+Templates can reference outputs via the step ID:
 
 ```yaml
 steps:
@@ -343,28 +343,28 @@ steps:
       message: ${{ steps.createEnvironment.output.resourceUrl }}
 ```
 
-Output cần là dữ liệu đủ để step tiếp theo dùng. Không trả secret, access token, private key hoặc thông tin nội bộ không cần thiết qua output.
+Outputs should provide just enough data for subsequent steps. Never return secrets, access tokens, private keys, or unnecessary internal details via outputs.
 
-## 5. Context trong action handler
+## 5. Context in the Action Handler
 
-Scaffolder truyền một context object vào handler. Các trường thường dùng:
+Scaffolder passes a context object to the handler. Commonly used fields:
 
-| Context | Ý nghĩa | Trường hợp sử dụng |
+| Context | Meaning | Use case |
 | --- | --- | --- |
-| ctx.input | Input đã được xác thực theo schema. | Đọc tên service, nội dung file, cấu hình. |
-| ctx.workspacePath | Đường dẫn workspace của task. | Đọc/ghi file scaffold. |
-| ctx.baseUrl | URL cơ sở của vị trí template. | Resolve tài nguyên tương đối khi cần. |
-| ctx.logger | Logger của action. | Ghi tiến trình và thông tin chẩn đoán. |
-| ctx.output | Hàm công bố output. | Trả resource ID hoặc URL. |
-| ctx.checkpoint | Hỗ trợ lưu kết quả để action có thể phục hồi an toàn. | Tránh tạo lại tài nguyên khi task recovery. |
-| ctx.createTemporaryDirectory | Tạo thư mục tạm cho action. | Lưu file tạm ngoài workspace chính. |
-| ctx.metadata | Metadata về template, bao gồm tên template. | Gắn ngữ cảnh template vào log hoặc audit. |
+| ctx.input | Input already validated against the schema. | Read service name, file contents, configuration. |
+| ctx.workspacePath | Path to the task's workspace. | Read/write scaffolded files. |
+| ctx.baseUrl | Base URL of the template location. | Resolve relative resources when needed. |
+| ctx.logger | Action logger. | Log progress and diagnostic information. |
+| ctx.output | Function to publish outputs. | Return a resource ID or URL. |
+| ctx.checkpoint | Supports saving results so the action can recover safely. | Avoid recreating resources during task recovery. |
+| ctx.createTemporaryDirectory | Creates a temporary directory for the action. | Store temporary files outside the main workspace. |
+| ctx.metadata | Metadata about the template, including template name. | Attach template context to logs or audit trails. |
 
-Không tự tạo một context giả trong production. Khi viết unit test, dùng helper test của Scaffolder để tạo mock context phù hợp.
+Do not construct a fake context manually in production. When writing unit tests, use Scaffolder's test helper to create an appropriate mock context.
 
-## 6. Ví dụ thực hành: tạo file trong workspace
+## 6. Hands-on Example: Creating a File in the Workspace
 
-Ví dụ này tạo action acme:file:create, nhận tên file và nội dung, kiểm tra tên file rồi ghi vào workspace của task. Nó minh họa cách dùng Zod, context, path safety và output.
+This example creates the `acme:file:create` action, which accepts a filename and contents, validates the filename, and writes it into the task workspace. It demonstrates Zod usage, context, path safety, and outputs.
 
 ### 6.1. File src/actions/createFile.ts
 
@@ -377,25 +377,25 @@ import { type z } from 'zod/v3';
 export const createFileAction = () =>
   createTemplateAction({
     id: 'acme:file:create',
-    description: 'Tạo một file Markdown trong workspace của Scaffolder task.',
+    description: 'Create a Markdown file inside the Scaffolder task workspace.',
     schema: {
       input: {
         fileName: z =>
           z.string({
-            description: 'Tên file Markdown cần tạo, ví dụ service-notes.md',
+            description: 'Name of the Markdown file to create, e.g. service-notes.md',
           }).regex(
             /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/,
-            'Tên file phải kết thúc bằng .md và không chứa đường dẫn',
+            'File name must end with .md and contain no path separators',
           ),
         contents: z =>
           z.string({
-            description: 'Nội dung Markdown cần ghi vào file',
+            description: 'Markdown contents to write to the file',
           }).max(100000),
       },
       output: {
         fileName: z =>
           z.string({
-            description: 'Tên file đã được tạo trong workspace',
+            description: 'Name of the file created in the workspace',
           }),
       },
     },
@@ -413,16 +413,16 @@ export const createFileAction = () =>
   });
 ```
 
-Vì sao ví dụ này dùng hai lớp kiểm soát đường dẫn?
+Why does this example use two layers of path control?
 
-1. Zod regex chỉ cho phép tên file dạng đơn giản kết thúc bằng .md, không nhận dấu phân cách thư mục.
-2. resolveSafeChildPath bảo đảm đường dẫn đích nằm trong workspace thay vì cho phép input thoát ra ngoài thư mục task.
+1. The Zod regex only permits simple filenames ending in `.md` with no directory separators.
+2. `resolveSafeChildPath` ensures the target path stays inside the workspace instead of letting inputs escape the task directory.
 
-Không dùng path.join đơn thuần với input do người dùng kiểm soát rồi ghi file tùy ý. Nếu action cần hỗ trợ thư mục con, hãy validate từng thành phần và tiếp tục resolve đường dẫn an toàn.
+Never use plain `path.join` with user-controlled input and write arbitrary files. If an action needs to support subdirectories, validate each segment and continue resolving paths safely.
 
-### 6.2. Đăng ký action trong module
+### 6.2. Registering the Action in the Module
 
-Với Backstage 1.44 trở lên, file src/module.ts có thể đăng ký action như sau:
+With Backstage 1.44+, `src/module.ts` can register the action as follows:
 
 ```ts
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -447,13 +447,13 @@ export const acmeScaffolderActionsModule = createBackendModule({
 });
 ```
 
-Đảm bảo entry point của package xuất module làm default feature để backend có thể nạp bằng dynamic import:
+Ensure the package entry point exports the module as the default feature so the backend can load it via dynamic import:
 
 ```ts
 export { acmeScaffolderActionsModule as default } from './module';
 ```
 
-Nếu ứng dụng đang ở release mà extension point còn nằm trong alpha export, thay import thành:
+If your application is on a release where the extension point still lives in the alpha export, change the import to:
 
 ```ts
 import {
@@ -461,11 +461,11 @@ import {
 } from '@backstage/plugin-scaffolder-node/alpha';
 ```
 
-Chỉ thay đường dẫn import theo release; cấu trúc module vẫn dùng createBackendModule và addActions.
+Only change the import path to match your release; the module structure still uses `createBackendModule` and `addActions`.
 
-### 6.3. Thêm module vào backend
+### 6.3. Adding the Module to the Backend
 
-Trong packages/backend/src/index.ts:
+In `packages/backend/src/index.ts`:
 
 ```ts
 backend.add(import('@backstage/plugin-scaffolder-backend'));
@@ -474,16 +474,16 @@ backend.add(
 );
 ```
 
-Backend mới đã quản lý các action dựng sẵn của Scaffolder. Module custom chỉ cần đăng ký action bổ sung; không tự gọi createBuiltinActions hoặc tự tạo router thứ hai.
+The new backend already manages Scaffolder's built-in actions. Custom modules only register additional actions; do not call `createBuiltinActions` manually or create a second router.
 
-### 6.4. Dùng action trong template
+### 6.4. Using the Action in a Template
 
-Trong template.yaml:
+In `template.yaml`:
 
 ```yaml
 steps:
   - id: createNotes
-    name: Tạo ghi chú service
+    name: Create service notes
     action: acme:file:create
     input:
       fileName: service-notes.md
@@ -495,17 +495,17 @@ steps:
 
 output:
   text:
-    - title: File được tạo
+    - title: Created file
       content: ${{ steps.createNotes.output.fileName }}
 ```
 
-Tên trong action phải trùng chính xác với id trong code. Các expression output dùng ID của step createNotes, không dùng action ID.
+The name in `action` must match `id` in code exactly. Output expressions use the step ID `createNotes`, not the action ID.
 
-## 7. Đăng ký core services cho action
+## 7. Registering Core Services for Actions
 
-Một số action cần đọc cấu hình, dùng cache hoặc gọi service dùng chung. Không nên tạo client, đọc environment variable hoặc hard-code URL/credential ở nhiều nơi. Có thể inject core service qua dependency của module rồi truyền dependency vào factory action.
+Some actions need to read configuration, use a cache, or call shared services. Do not instantiate clients, read environment variables, or hardcode URLs/credentials in multiple places. Inject core services through module dependencies and pass them into the action factory.
 
-Ví dụ action cần Config và Cache:
+Example of an action needing Config and Cache:
 
 ```ts
 import {
@@ -539,7 +539,7 @@ export const acmeScaffolderActionsModule = createBackendModule({
 });
 ```
 
-Factory action nhận dependency và đóng chúng trong closure:
+The action factory accepts dependencies and closes over them:
 
 ```ts
 import { type CacheService } from '@backstage/backend-plugin-api';
@@ -565,21 +565,21 @@ export const createServiceLookupAction = ({
     },
     async handler(ctx) {
       const registryUrl = config.getString('acme.registry.url');
-      // Dùng registryUrl và cache để tra cứu service.
+      // Use registryUrl and cache to look up the service.
       ctx.logger.info('Looking up ' + ctx.input.serviceName);
     },
   });
 ```
 
-Đoạn code chỉ minh họa cách truyền dependency; phần tra cứu thực tế cần client, timeout, kiểm tra response và xử lý lỗi phù hợp. Import kiểu Config và CacheService từ package tương ứng trong repository.
+This snippet only illustrates passing dependencies; real lookup logic requires an HTTP client, timeouts, response checks, and proper error handling. Import `Config` and `CacheService` types from their respective packages in the repository.
 
-Không đưa API key vào YAML template hoặc source code. Dùng secret/config store của backend và cấp quyền tối thiểu cho service account mà action sử dụng.
+Never place API keys in template YAML or source code. Use the backend's secret/config store and grant least-privilege permissions to the service account used by the action.
 
-## 8. TemplateExample và tài liệu action
+## 8. TemplateExample and Action Documentation
 
-Một custom action nên có ví dụ sử dụng để template author hiểu cách khai báo input. Backstage cho phép đính kèm TemplateExample vào action; các ví dụ này xuất hiện trong trang action documentation của Scaffolder, thường ở /create/actions.
+A custom action should provide usage examples so template authors understand how to declare inputs. Backstage lets you attach `TemplateExample` entries to an action; these examples appear in Scaffolder's action documentation page, typically at `/create/actions`.
 
-Ví dụ:
+Example:
 
 ```ts
 import { type TemplateExample } from '@backstage/plugin-scaffolder-node';
@@ -587,7 +587,7 @@ import yaml from 'yaml';
 
 export const examples: TemplateExample[] = [
   {
-    description: 'Tạo file Markdown chứa ghi chú service.',
+    description: 'Create a Markdown file containing service notes.',
     example: yaml.stringify({
       steps: [
         {
@@ -605,12 +605,12 @@ export const examples: TemplateExample[] = [
 ];
 ```
 
-Truyền examples vào action:
+Pass `examples` into the action:
 
 ```ts
 return createTemplateAction({
   id: 'acme:file:create',
-  description: 'Tạo một file Markdown trong workspace của task.',
+  description: 'Create a Markdown file inside the task workspace.',
   examples,
   schema: {
     input: {
@@ -619,32 +619,32 @@ return createTemplateAction({
     },
   },
   async handler(ctx) {
-    // Thực hiện tác vụ.
+    // Perform the task.
   },
 });
 ```
 
-Ví dụ nên khớp schema thực tế và có thể copy vào template. Nếu action có nhiều chế độ sử dụng, cung cấp nhiều TemplateExample với mô tả ngắn về mục đích của từng cách gọi.
+Examples should match the actual schema and be copyable into templates. If an action has multiple usage modes, provide multiple `TemplateExample` entries with short descriptions explaining each call's purpose.
 
-## 9. Thiết kế handler an toàn và đáng tin cậy
+## 9. Designing Safe and Reliable Handlers
 
-Custom action chạy ở backend và có thể có quyền gọi hệ thống ngoài. Vì vậy, chất lượng action không chỉ nằm ở việc code chạy được; nó phải kiểm soát input, side effect, credential và khả năng phục hồi.
+Custom actions execute on the backend and may have permission to call external systems. Therefore, action quality is not just about the code running; it must control inputs, side effects, credentials, and recoverability.
 
-### 9.1. Validate ở nhiều lớp
+### 9.1. Multi-layer Validation
 
-- Zod schema kiểm tra kiểu dữ liệu và ràng buộc đầu vào.
-- Handler kiểm tra các quy tắc nghiệp vụ phụ thuộc hệ thống thực tế.
-- API đích vẫn phải xác minh credential và quyền thực hiện thao tác.
-- Nếu nhận URL hoặc host, chỉ cho phép các destination đã được tin cậy để tránh SSRF.
-- Nếu nhận tên file hoặc resource name, chuẩn hóa và giới hạn ký tự trước khi sử dụng.
+- The Zod schema checks data types and input constraints.
+- The handler checks business rules that depend on real external state.
+- The target API must still verify credentials and authorization for the operation.
+- When accepting URLs or hosts, only allow trusted destinations to prevent SSRF.
+- When accepting filenames or resource names, normalize and restrict characters before use.
 
-Schema không thể xác minh mọi điều kiện bên ngoài. Ví dụ, một tên namespace đúng regex vẫn có thể đã tồn tại hoặc nằm ngoài cluster mà người dùng được phép sử dụng.
+Schemas cannot verify all external conditions. For example, a namespace name matching a regex might already exist or belong to a cluster the user is not allowed to use.
 
-### 9.2. Xử lý lỗi có ngữ cảnh
+### 9.2. Contextual Error Handling
 
-Khi action thất bại, Scaffolder ghi nhận lỗi ở step hiện tại và task có thể chuyển sang failed. Thông báo lỗi nên cho biết bước nào thất bại và người vận hành cần kiểm tra điều gì, nhưng không được chứa credential.
+When an action fails, Scaffolder records the error on the current step and the task can transition to failed. Error messages should indicate which step failed and what operators should check, without containing credentials.
 
-Ví dụ:
+Example:
 
 ```ts
 if (!response.ok) {
@@ -652,36 +652,36 @@ if (!response.ok) {
     'Registry request failed with HTTP ' + response.status,
   );
   throw new Error(
-    'Không thể đăng ký service. Kiểm tra quyền registry và thử lại.',
+    'Unable to register service. Check registry permissions and try again.',
   );
 }
 ```
 
-Không đưa response body không tin cậy, token hoặc header nhạy cảm vào exception message. Nếu lỗi có thể khắc phục, nêu nguyên nhân đủ cụ thể để người vận hành biết cần kiểm tra credential, quyền, cấu hình hay trạng thái tài nguyên.
+Do not include untrusted response bodies, tokens, or sensitive headers in exception messages. If the error is recoverable, state the cause specifically enough for operators to know whether to check credentials, permissions, configuration, or resource state.
 
-### 9.3. Không ghi secret vào log hoặc output
+### 9.3. Never Write Secrets to Logs or Outputs
 
-Không log:
+Never log:
 
-- Access token, refresh token, password hoặc private key.
-- Toàn bộ object input nếu có thể chứa secret.
-- Header Authorization hoặc cookie.
-- Response body có thông tin cá nhân hay credential.
+- Access tokens, refresh tokens, passwords, or private keys.
+- The entire input object if it might contain secrets.
+- `Authorization` headers or cookies.
+- Response bodies containing personal data or credentials.
 
-Chỉ log ID tài nguyên, trạng thái, thời lượng và thông tin chẩn đoán đã loại bỏ bí mật. Output của action chỉ nên chứa giá trị template thực sự cần dùng, ví dụ resource ID hoặc URL công khai.
+Only log resource IDs, statuses, durations, and scrubbed diagnostic info. Action outputs should only contain values templates genuinely need, such as resource IDs or non-sensitive URLs.
 
-### 9.4. Idempotency và task recovery
+### 9.4. Idempotency and Task Recovery
 
-Một task có thể được phục hồi sau khi worker/backend restart hoặc được retry theo cấu hình. Nếu action tạo repository, namespace hoặc tài nguyên cloud, chạy lại cùng thao tác có thể tạo tài nguyên trùng hoặc ghi đè dữ liệu.
+A task can be recovered after a worker/backend restart or retried per configuration. If an action creates a repository, namespace, or cloud resource, re-running the same operation can create duplicate resources or overwrite data.
 
-Thiết kế action sao cho cùng một input không tạo side effect lặp ngoài ý muốn:
+Design actions so the same input does not create unintended repeated side effects:
 
-- Kiểm tra tài nguyên đã tồn tại trước khi tạo.
-- Dùng một idempotency key nếu API đích hỗ trợ.
-- Lưu lại kết quả thành công bằng ctx.checkpoint khi phù hợp.
-- Nếu hành động không thể chạy lặp an toàn, phát hiện trạng thái đã hoàn tất và trả kết quả tương ứng.
+- Check whether the resource already exists before creating it.
+- Use an idempotency key if the target API supports it.
+- Save successful results using `ctx.checkpoint` where appropriate.
+- If the operation cannot be safely repeated, detect the completed state and return the corresponding result.
 
-Ví dụ dùng checkpoint:
+Checkpoint example:
 
 ```ts
 const createResource = async () => {
@@ -700,40 +700,40 @@ const result = ctx.checkpoint
 ctx.output('resourceId', result.id);
 ```
 
-Checkpoint có key duy nhất trong phạm vi task. Nếu thay đổi cấu trúc dữ liệu trả về của checkpoint, đổi key hoặc version của key để task recovery không đọc lại dữ liệu cũ với shape không tương thích.
+Checkpoints have a unique key within the task scope. If you change the structure of the data returned by a checkpoint, change the key or increment its version so task recovery does not read old data with an incompatible shape.
 
-### 9.5. Timeout, retry và giới hạn tài nguyên
+### 9.5. Timeouts, Retries, and Resource Limits
 
-Khi action gọi API ngoài:
+When an action calls external APIs:
 
-- Đặt timeout hữu hạn cho request.
-- Chỉ retry lỗi tạm thời như 429 hoặc một số lỗi 5xx.
-- Tôn trọng Retry-After nếu upstream cung cấp.
-- Dùng exponential backoff và giới hạn số lần thử.
-- Không retry lỗi xác thực hoặc lỗi validation như thể đó là lỗi mạng.
-- Giới hạn kích thước dữ liệu đọc/ghi và thời gian xử lý.
+- Set finite timeouts on requests.
+- Only retry transient errors such as 429 or certain 5xx statuses.
+- Respect `Retry-After` if provided by upstream.
+- Use exponential backoff and cap retry attempts.
+- Do not retry authentication or validation errors as if they were network errors.
+- Limit read/write data sizes and processing time.
 
-Một action không có timeout có thể giữ worker lâu, khiến task queue bị nghẽn và làm giảm khả năng phục vụ của Scaffolder.
+An action without a timeout can block a worker indefinitely, stalling the task queue and degrading Scaffolder availability.
 
-### 9.6. Cẩn trọng khi chạy lệnh hoặc xử lý file
+### 9.6. Caution When Running Commands or Handling Files
 
-Nếu action cần gọi chương trình bên ngoài:
+If an action needs to invoke an external program:
 
-- Không nối chuỗi input vào shell command.
-- Dùng API process có tham số tách biệt thay vì tạo câu lệnh shell động.
-- Validate executable, argument và working directory.
-- Giới hạn quyền của process và môi trường chạy.
-- Không truyền secret qua command line nếu công cụ có thể đọc từ secure environment hoặc stdin.
+- Never concatenate input strings into a shell command.
+- Use process APIs with separated arguments instead of building dynamic shell commands.
+- Validate the executable, arguments, and working directory.
+- Restrict process privileges and execution environment.
+- Never pass secrets via command-line arguments if the tool can read them from a secure environment or stdin.
 
-Với thao tác file, luôn giới hạn đường dẫn trong workspace hoặc thư mục tạm do action quản lý. Không cho template ghi vào thư mục cấu hình hoặc filesystem tùy ý của backend host.
+For file operations, always constrain paths within the workspace or an action-managed temporary directory. Never let templates write to configuration directories or arbitrary paths on the backend host filesystem.
 
-## 10. Kiểm thử custom action
+## 10. Testing Custom Actions
 
-Action cần được kiểm thử độc lập trước khi đưa vào backend dùng chung. Kiểm thử tập trung vào schema, handler, output, lỗi và side effect.
+Actions must be tested independently before being added to a shared backend. Testing focuses on schema, handler, output, errors, and side effects.
 
-### 10.1. Mock context
+### 10.1. Mock Context
 
-Backstage cung cấp createMockActionContext trong package @backstage/plugin-scaffolder-node-test-utils. Ví dụ:
+Backstage provides `createMockActionContext` in `@backstage/plugin-scaffolder-node-test-utils`. Example:
 
 ```ts
 import { createMockActionContext } from '@backstage/plugin-scaffolder-node-test-utils';
@@ -769,164 +769,164 @@ describe('acme:file:create', () => {
 });
 ```
 
-Helper tạo mock context và workspace test để handler chạy trong điều kiện gần với Scaffolder. Nếu cần workspace riêng, truyền workspacePath do test tạo vào helper.
+The helper creates a mock context and test workspace so the handler runs in conditions close to Scaffolder. If a dedicated workspace is needed, pass a test-created `workspacePath` to the helper.
 
-### 10.2. Kiểm tra trường hợp lỗi
+### 10.2. Testing Error Cases
 
-Nên có test cho:
+Include tests for:
 
-- File name không hợp lệ bị schema từ chối.
-- Nội dung vượt quá giới hạn bị từ chối.
-- Workspace không ghi được file.
-- API ngoài trả 401/403, 404, 409, 429 hoặc 5xx.
-- Timeout hoặc lỗi mạng.
-- Output được tạo đúng khi thành công.
-- Secret không xuất hiện trong logger, output hoặc exception.
+- Invalid filenames rejected by the schema.
+- Content exceeding size limits rejected.
+- Failure to write to workspace.
+- External API returning 401/403, 404, 409, 429, or 5xx.
+- Timeouts or network errors.
+- Correct outputs emitted on success.
+- Secrets absent from logger, outputs, or exceptions.
 
-Không chỉ kiểm thử happy path. Các lỗi ở action thường làm task thất bại và có thể để lại tài nguyên một phần.
+Do not test only the happy path. Action failures typically fail the entire task and can leave behind partial resources.
 
-### 10.3. Kiểm thử TemplateExample
+### 10.3. Testing TemplateExample
 
-Nếu action công bố examples, hãy xác nhận từng example:
+If the action publishes `examples`, verify each example:
 
-- Dùng action ID đúng.
-- Có đủ input bắt buộc.
-- Giá trị mẫu khớp schema.
-- Có mô tả đúng mục tiêu.
-- Không chứa token hoặc dữ liệu thật của tổ chức.
+- Uses the exact action ID.
+- Includes all required inputs.
+- Sample values satisfy the schema.
+- Has a description matching its purpose.
+- Contains no tokens or real organizational data.
 
-## 11. Đăng ký và xác minh action
+## 11. Registering and Verifying the Action
 
-Sau khi module được add vào backend và backend khởi động:
+Once the module is added to the backend and the backend starts:
 
-1. Mở trang action documentation tại /create/actions.
-2. Tìm action ID vừa đăng ký.
-3. Kiểm tra description, input/output schema và examples.
-4. Dùng một template thử nghiệm để gọi action.
-5. Chạy task trong môi trường development hoặc sandbox.
-6. Kiểm tra log, output và workspace result.
+1. Open the action documentation page at `/create/actions`.
+2. Locate the newly registered action ID.
+3. Verify the description, input/output schemas, and examples.
+4. Use a test template to invoke the action.
+5. Run a task in a development or sandbox environment.
+6. Inspect logs, outputs, and workspace results.
 
-Nếu action không xuất hiện:
+If the action does not appear:
 
-- Kiểm tra module đã được import trong backend entry point chưa.
-- Kiểm tra pluginId của module có phải scaffolder không.
-- Kiểm tra module đã đăng ký scaffolderActionsExtensionPoint chưa.
-- Kiểm tra action ID có trùng với action khác không.
-- Kiểm tra backend startup log và lỗi module initialization.
-- Kiểm tra import path của extension point đúng phiên bản.
+- Check whether the module was imported in the backend entry point.
+- Check whether the module's `pluginId` is `scaffolder`.
+- Check whether the module registered `scaffolderActionsExtensionPoint`.
+- Check whether the action ID conflicts with another action.
+- Check backend startup logs and module initialization errors.
+- Check whether the extension point import path matches your version.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Template báo action không tồn tại | Module chưa được add hoặc action chưa đăng ký. | Kiểm tra backend entry point, module ID, plugin ID và extension point. |
-| TypeScript không tìm thấy extension point ở main export | Package thuộc release chưa chuyển export khỏi alpha. | Kiểm tra version và import từ /alpha nếu release đó yêu cầu. |
-| TypeScript không tìm thấy export /alpha | Phiên bản đã chuyển extension point sang main export. | Import từ @backstage/plugin-scaffolder-node. |
-| Action code dùng JSON Schema nhưng compile lỗi | Đang dùng Scaffolder 2.0+ đã loại action schema legacy. | Chuyển schema.input và schema.output sang Zod. |
-| Không tìm thấy createRouter hoặc createBuiltinActions | Dùng ví dụ legacy trên Scaffolder 1.40+. | Chuyển sang New Backend System và đăng ký bằng backend module. |
-| Action xuất hiện nhưng template báo input invalid | Tên field hoặc kiểu dữ liệu không khớp schema. | So sánh template step input với Zod schema. |
-| Step sau không đọc được output | Chưa khai báo output schema hoặc chưa gọi ctx.output. | Khai báo output và công bố giá trị trong handler. |
-| Output expression trả undefined | Sai step ID, action ID hoặc tên output. | Dùng steps.<stepId>.output.<field> và kiểm tra log task. |
-| Action ghi file ngoài workspace | Dùng input path không an toàn hoặc chỉ dùng path.join. | Validate file name và dùng resolveSafeChildPath. |
-| Retry tạo tài nguyên trùng | Action không idempotent hoặc thiếu checkpoint. | Kiểm tra trạng thái tài nguyên, thêm idempotency key/checkpoint. |
-| Task treo ở step custom action | Request upstream không timeout hoặc action chờ vô hạn. | Đặt timeout, giới hạn retry và log thời gian gọi. |
-| Secret xuất hiện trong log | Handler log toàn bộ input hoặc response. | Loại bỏ secret khỏi log và chỉ ghi metadata đã lọc. |
-| Không thấy examples trong action documentation | Chưa truyền examples vào createTemplateAction. | Khai báo TemplateExample và gắn vào action. |
+| Template reports action does not exist | Module not added or action not registered. | Check backend entry point, module ID, plugin ID, and extension point. |
+| TypeScript cannot find extension point in main export | Package belongs to a release before it moved out of alpha. | Check version and import from `/alpha` if that release requires it. |
+| TypeScript cannot find `/alpha` export | Version has already moved the extension point to the main export. | Import from `@backstage/plugin-scaffolder-node`. |
+| Action code uses JSON Schema and fails to compile | Running Scaffolder 2.0+ which removed legacy action schemas. | Migrate `schema.input` and `schema.output` to Zod. |
+| Cannot find `createRouter` or `createBuiltinActions` | Using legacy examples on Scaffolder 1.40+. | Migrate to the New Backend System and register via a backend module. |
+| Action appears but template reports invalid input | Field names or types do not match schema. | Compare template step inputs with the Zod schema. |
+| Subsequent step cannot read output | Output schema not declared or `ctx.output` not called. | Declare outputs and emit values in the handler. |
+| Output expression returns undefined | Wrong step ID, action ID, or output name. | Use `steps.<stepId>.output.<field>` and inspect task logs. |
+| Action writes files outside workspace | Using unsafe input paths or only `path.join`. | Validate filenames and use `resolveSafeChildPath`. |
+| Retry creates duplicate resources | Action is not idempotent or lacks checkpoint. | Check resource state and add an idempotency key/checkpoint. |
+| Task hangs at custom action step | Upstream request lacks timeout or action waits indefinitely. | Set timeouts, cap retries, and log call durations. |
+| Secrets appear in logs | Handler logs entire input or response objects. | Strip secrets from logs and emit only scrubbed metadata. |
+| Examples missing from action documentation | Forgot to pass `examples` into `createTemplateAction`. | Define `TemplateExample` entries and attach them to the action. |
 
-## 13. Bài thực hành: xây dựng action tạo file chuẩn nền tảng
+## 13. Hands-on Exercise: Building a Platform-Standard File Creation Action
 
-### Đề bài
+### Problem Statement
 
-DEVOPS_BACKSTAGE muốn cung cấp action acme:file:create để các template có thể tạo file ghi chú vận hành trong workspace. Action cần nhận tên file và nội dung, từ chối tên file không hợp lệ, ghi file an toàn và trả tên file đã tạo.
+DEVOPS_BACKSTAGE wants to provide an `acme:file:create` action so templates can create operational notes files inside the workspace. The action must accept a filename and contents, reject invalid filenames, write the file safely, and return the created filename.
 
-### Bước 1. Kiểm tra phiên bản
+### Step 1. Check Versions
 
-- Đọc phiên bản Scaffolder backend và scaffolder node package.
-- Xác định backend dùng New Backend System.
-- Xác định extension point được import từ main export hay alpha export.
-- Xác nhận dự án dùng Zod action schema.
+- Read the versions of the Scaffolder backend and scaffolder-node packages.
+- Confirm the backend uses the New Backend System.
+- Determine whether the extension point is imported from the main export or the alpha export.
+- Confirm the project uses Zod action schemas.
 
-### Bước 2. Viết action
+### Step 2. Write the Action
 
-- Dùng createTemplateAction.
-- Đặt ID acme:file:create.
-- Khai báo fileName và contents trong input schema.
-- Giới hạn tên file chỉ là file Markdown, không cho phép đường dẫn tùy ý.
-- Dùng resolveSafeChildPath để tạo đường dẫn trong workspace.
-- Khai báo output fileName và gọi ctx.output.
+- Use `createTemplateAction`.
+- Set the ID to `acme:file:create`.
+- Declare `fileName` and `contents` in the input schema.
+- Restrict filenames to Markdown files only, disallowing arbitrary paths.
+- Use `resolveSafeChildPath` to build the path inside the workspace.
+- Declare `fileName` in output and call `ctx.output`.
 
-### Bước 3. Đăng ký module
+### Step 3. Register the Module
 
-- Tạo backend module mở rộng plugin scaffolder.
-- Inject scaffolderActionsExtensionPoint.
-- Gọi scaffolder.addActions(createFileAction()).
-- Add module vào backend entry point.
+- Create a backend module extending the `scaffolder` plugin.
+- Inject `scaffolderActionsExtensionPoint`.
+- Call `scaffolder.addActions(createFileAction())`.
+- Add the module to the backend entry point.
 
-### Bước 4. Gọi action từ template
+### Step 4. Invoke the Action from a Template
 
-Viết một template thử nghiệm có step gọi acme:file:create với file name và nội dung mẫu. Dùng output của action trong output text hoặc step tiếp theo để xác nhận handler trả đúng dữ liệu.
+Write a test template with a step calling `acme:file:create` using a sample filename and content. Use the action's output in `output.text` or a subsequent step to verify the handler returns the expected data.
 
-### Bước 5. Kiểm thử và xác minh
+### Step 5. Test and Verify
 
-- Unit test tạo file trong workspace.
-- Unit test tên file không hợp lệ.
-- Kiểm tra output được gọi với đúng file name.
-- Khởi động backend development và kiểm tra /create/actions.
-- Chạy template thử nghiệm và xác nhận task completed.
-- Kiểm tra file nằm trong workspace và không có file nào được ghi ra ngoài.
+- Unit test creating a file inside the workspace.
+- Unit test invalid filenames.
+- Assert `output` is called with the exact filename.
+- Start the development backend and check `/create/actions`.
+- Run the test template and verify the task completes.
+- Verify the file is inside the workspace and nothing is written outside.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Xác định đúng API theo phiên bản Backstage đang cài.
-- [ ] Action dùng Zod input/output schema phù hợp.
-- [ ] Action ID có namespace và không dùng dấu gạch ngang gây lỗi expression.
-- [ ] Handler đọc input từ context và ghi output đúng schema.
-- [ ] File được ghi trong workspace bằng đường dẫn an toàn.
-- [ ] Action được đăng ký qua backend module/extension point đúng phiên bản.
-- [ ] Template gọi đúng action ID và nhận được output.
-- [ ] Có unit test cho happy path và input lỗi.
-- [ ] Không ghi secret hoặc dữ liệu nhạy cảm vào log/output.
+- [ ] Correct API chosen for the installed Backstage version.
+- [ ] Action uses appropriate Zod input/output schemas.
+- [ ] Action ID is namespaced and avoids hyphens that break expressions.
+- [ ] Handler reads inputs from context and writes outputs matching the schema.
+- [ ] File is written inside the workspace using safe path resolution.
+- [ ] Action is registered via the version-appropriate backend module/extension point.
+- [ ] Template invokes the exact action ID and receives the outputs.
+- [ ] Unit tests exist for both happy paths and invalid inputs.
+- [ ] No secrets or sensitive data are written to logs or outputs.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Custom action chạy ở frontend hay backend?**
+**1. Do custom actions run on the frontend or backend?**
 
-Custom action chạy trong Scaffolder backend task runner. Frontend chỉ thu thập input, hiển thị trạng thái và kết quả.
+Custom actions run inside the Scaffolder backend task runner. The frontend only collects inputs and displays status and results.
 
-**2. Vì sao cần kiểm tra phiên bản trước khi import extension point?**
+**2. Why is it necessary to check the version before importing the extension point?**
 
-Vì scaffolderActionsExtensionPoint đã được chuyển từ export alpha sang main export ở các release mới. Import sai đường dẫn khiến module không compile.
+Because `scaffolderActionsExtensionPoint` was moved from the alpha export to the main export in newer releases. Importing the wrong path causes compilation failures.
 
-**3. Từ Scaffolder 2.0, schema action dùng định dạng nào?**
+**3. Starting from Scaffolder 2.0, what format do action schemas use?**
 
-Dùng Zod input/output schema. Action JSON Schema legacy và các API backend cũ đã bị loại bỏ.
+They use Zod input/output schemas. Legacy JSON Schema actions and older backend APIs have been removed.
 
-**4. Vì sao action cần namespace trong ID?**
+**4. Why do action IDs need a namespace?**
 
-Để tránh trùng tên với action dựng sẵn hoặc action của package khác, đồng thời giúp template author nhận diện nguồn cung cấp action.
+To avoid naming collisions with built-in actions or actions from other packages, while helping template authors identify the action's provider.
 
-**5. Khi nào dùng ctx.output?**
+**5. When is `ctx.output` used?**
 
-Khi action cần trả dữ liệu cho template, ví dụ resource ID, URL hoặc tên file đã tạo. Trường output phải được khai báo trong schema.output.
+When an action needs to return data to the template—for example, a resource ID, URL, or created filename. Output fields must be declared in `schema.output`.
 
-**6. resolveSafeChildPath giải quyết vấn đề gì?**
+**6. What problem does `resolveSafeChildPath` solve?**
 
-Nó bảo đảm đường dẫn đích nằm bên trong thư mục gốc được chỉ định, giúp ngăn input path thoát khỏi workspace. Vẫn cần validate tên file theo yêu cầu nghiệp vụ.
+It guarantees that the target path stays inside the specified base directory, helping prevent input paths from escaping the workspace. Filenames must still be validated against business rules.
 
-**7. Vì sao action tạo tài nguyên cần idempotency?**
+**7. Why do resource-creating actions need idempotency?**
 
-Task có thể được retry hoặc phục hồi. Nếu action không kiểm tra trạng thái hoặc không dùng checkpoint, chạy lại có thể tạo tài nguyên trùng hoặc gây side effect ngoài ý muốn.
+Tasks can be retried or recovered. If an action does not check existing state or use checkpoints, re-running it can create duplicate resources or cause unintended side effects.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): CLI scaffolder module, createTemplateAction, Zod schema, context, examples, core services và checkpoints.
-- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend plugin, module, dependency injection và extension point.
-- [Backstage — Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/): cách module sử dụng extension point của plugin.
-- [Backstage — Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): createMockActionContext và kiểm thử custom action.
-- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): cách template gọi action, step input và output.
-- [Backstage — Release 1.40.0](https://backstage.io/docs/releases/v1.40.0/): thay đổi Scaffolder 2.0, loại bỏ legacy action formats và API createRouter.
-- [Backstage — Release 1.44.0](https://backstage.io/docs/releases/v1.44.0/): chuyển scaffolderActionsExtensionPoint từ alpha export sang main export.
+- [Backstage — Writing Custom Actions](https://backstage.io/docs/features/software-templates/writing-custom-actions/): Scaffolder CLI module, `createTemplateAction`, Zod schemas, context, examples, core services, and checkpoints.
+- [Backstage — New Backend System](https://backstage.io/docs/plugins/new-backend-system/): backend plugins, modules, dependency injection, and extension points.
+- [Backstage — Backend Plugin Extension Points](https://backstage.io/docs/backend-system/architecture/extension-points/): how modules use plugin extension points.
+- [Backstage — Writing Tests for Actions](https://backstage.io/docs/features/software-templates/writing-tests-for-actions/): `createMockActionContext` and testing custom actions.
+- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): how templates invoke actions, step inputs, and outputs.
+- [Backstage — Release 1.40.0](https://backstage.io/docs/releases/v1.40.0/): Scaffolder 2.0 changes, removal of legacy action formats and `createRouter` API.
+- [Backstage — Release 1.44.0](https://backstage.io/docs/releases/v1.44.0/): moving `scaffolderActionsExtensionPoint` from alpha export to main export.
 
-## Kết luận
+## Conclusion
 
-Custom action mở rộng Scaffolder bằng logic backend có thể tái sử dụng trong nhiều template. Cách triển khai hiện hành dùng createTemplateAction với Zod schema, handler context và output schema; New Backend System đăng ký action qua backend module và Scaffolder extension point. Vì API đã thay đổi qua các release, DEVOPS_BACKSTAGE cần kiểm tra phiên bản package trước khi chọn import, đồng thời thiết kế action với validation, path safety, credential handling, idempotency và unit test để các workflow tự phục vụ vận hành ổn định.
+Custom actions extend Scaffolder with backend logic that can be reused across many templates. The current implementation uses `createTemplateAction` with Zod schemas, handler context, and output schemas; the New Backend System registers actions through a backend module and Scaffolder extension point. Because APIs have evolved across releases, DEVOPS_BACKSTAGE must check package versions before choosing imports, and design actions with validation, path safety, credential handling, idempotency, and unit tests so self-service workflows operate reliably.

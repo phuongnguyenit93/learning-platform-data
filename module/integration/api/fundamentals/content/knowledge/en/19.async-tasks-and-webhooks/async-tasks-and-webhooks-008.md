@@ -1,8 +1,8 @@
-# Xác thực nguồn webhook bằng chữ ký và kiểm tra chống phát lại
+# Authenticating Webhook Sources with Signatures and Anti-Replay Checks
 
-## 1. Webhook đi vào hệ thống: một thông báo HTTP không tự trở thành sự thật
+## 1. Webhooks Entering the System: An HTTP Notification Does Not Automatically Become Truth
 
-Một nền tảng bán hàng tích hợp với hãng vận chuyển. Khi giao một kiện thành công, hãng vận chuyển gọi webhook để báo:
+An e-commerce platform integrates with a shipping carrier. Upon delivering a parcel successfully, the carrier calls a webhook to notify:
 
 ```http
 POST /v1/webhooks/carrier-events HTTP/1.1
@@ -17,27 +17,27 @@ Content-Type: application/json
 }
 ```
 
-Nếu server chỉ nhận JSON đúng cấu trúc rồi đổi trạng thái `SHP-9027` thành `DELIVERED`, bất kỳ ai biết URL này đều có thể thử **giả webhook**. Và kể cả thông điệp là thật, server vẫn có thể nhận **cùng một thông điệp nhiều lần** khi phía gửi retry do mất HTTP response.
+If the server simply accepts structurally valid JSON and updates `SHP-9027` to `DELIVERED`, anyone who discovers this URL can try **spoofing the webhook**. And even when messages are genuine, the server can still receive **the same message multiple times** when the sender retries after lost HTTP responses.
 
-Hai câu hỏi bảo mật khác nhau xuất hiện:
+Two distinct security questions arise:
 
-1. **Nguồn và tính toàn vẹn:** Thông điệp có thực sự được ký bởi một bên gửi mà hệ thống tin cậy, và những byte quan trọng có bị thay đổi không?
-2. **Chống phát lại:** Đây có phải thông điệp mới trong giới hạn thời gian cho phép, hay một thông điệp cũ/hợp lệ được gửi lại để gây tác dụng phụ lần nữa?
+1. **Origin and integrity:** Was the message actually signed by a sender the system trusts, and were the critical bytes left unmodified?
+2. **Anti-replay:** Is this a fresh message within the allowed time window, or an old/validly captured message replayed to trigger side effects again?
 
-Bài học **“Xác thực nguồn webhook bằng chữ ký và kiểm tra chống phát lại”** thuộc chương **Tác vụ dài, bất đồng bộ và webhook** của mô-đun `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu là thiết kế **hợp đồng giao tiếp giữa các hệ thống**: quy định chính xác cách bên gửi ký, bên nhận xác minh, giới hạn replay, công bố HTTP acknowledge và xử lý trường hợp event được giao lặp. Từ đó kết hợp bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
+The lesson **"Authenticating Webhook Sources with Signatures and Anti-Replay Checks"** belongs to the chapter **Long-Running Tasks, Asynchronous Processing, and Webhooks** of module `INTEGRATION_API_FUNDAMENTALS`. The goal is designing **communication contracts between systems**: specifying precisely how senders sign, receivers verify, replay windows operate, HTTP acknowledgments behave, and duplicate event deliveries are handled—bringing together security, reliability, performance, and compatibility.
 
-> **Nguyên tắc nền:** Chữ ký đúng chỉ chứng minh thông điệp hợp lệ theo **khóa và phạm vi tin cậy đã cấu hình**. Nó **không tự chứng minh** event chưa từng được xử lý, không bảo đảm event mới nhất, cũng không tự cấp quyền thay đổi mọi tài nguyên được nhắc tới.
+> **Foundational principle:** A valid signature proves only that the message is valid under the **configured keys and trust scope**. It **does not prove** the event has never been processed, does not guarantee it is the latest event, and does not grant permission to mutate every resource mentioned inside.
 
-## 2. Mô hình đe dọa: webhook có thể bị lợi dụng như thế nào?
+## 2. Threat Model: How Can Webhooks Be Abused?
 
-### 2.1. Một webhook có nhiều thành phần do bên ngoài tác động
+### 2.1. An Inbound Webhook Crosses Externally Exposed Components
 
-Webhook inbound đi từ một hệ thống đối tác, qua Internet, CDN/API gateway và tới service nội bộ:
+Inbound webhooks travel from a partner system over the internet, through CDNs/API gateways, to internal services:
 
 ```mermaid
 flowchart LR
     P["Carrier webhook sender"] -->|"HTTPS POST"| G["Gateway / ingress"]
-    A["Tác nhân gửi request giả"] -->|"HTTPS POST"| G
+    A["Actor sending forged requests"] -->|"HTTPS POST"| G
     G --> W["Webhook receiver"]
     W --> V["Signature + freshness verification"]
     V --> I[("Inbox / event dedup")]
@@ -46,39 +46,39 @@ flowchart LR
     C --> DB[("Shipment DB")]
 ```
 
-Các ranh giới cần đánh giá:
+Boundaries to evaluate:
 
-- **Internet → ingress:** URL webhook có thể bị biết, scan hoặc gửi request từ nơi không mong đợi.
-- **Ingress → ứng dụng:** body, header, proxy metadata và byte dữ liệu có thể bị chuẩn hóa khác nhau.
-- **Credential → principal:** khóa/chứng thư dùng để ký phải ánh xạ tới **đúng bên gửi** theo cấu hình tin cậy.
-- **Verified event → nghiệp vụ:** thông điệp có chữ ký đúng vẫn chứa ID, trạng thái và hành động cần **kiểm tra quyền nghiệp vụ**.
-- **Đồng bộ → bất đồng bộ:** server có thể nhận event bền vững rồi trả `2xx` trước khi xử lý; queue có thể phát lại.
-- **Consumer → database/dịch vụ khác:** xử lý lặp hoặc sai thứ tự có thể tạo tác dụng phụ trùng.
+- **Internet → ingress:** webhook URLs may be discovered, scanned, or targeted from unexpected origins.
+- **Ingress → application:** bodies, headers, proxy metadata, and byte sequences may undergo inconsistent normalization.
+- **Credential → principal:** signing keys/certificates must map to **the exact sender** per trust configuration.
+- **Verified event → business logic:** even validly signed messages contain IDs, statuses, and actions needing **business authorization**.
+- **Synchronous → asynchronous:** servers may durably accept an event and return `2xx` before processing; queues can redeliver.
+- **Consumer → database/other services:** repeated or out-of-order processing can create duplicate side effects.
 
-### 2.2. Những kiểu tấn công hoặc lỗi thường gặp
+### 2.2. Common Attacks and Failures
 
-| Tình huống | Cách xảy ra | Kiểm soát chính |
+| Scenario | How It Happens | Primary Controls |
 | --- | --- | --- |
-| **Giả nguồn** | Kẻ khác gọi đúng endpoint với body tự tạo | Xác thực chữ ký hoặc cơ chế sender authentication theo hợp đồng |
-| **Sửa nội dung** | `shipmentId`/`status` bị đổi trên đường truyền hoặc trong chuỗi xử lý không đáng tin | Chữ ký bao phủ nội dung đã quy ước; TLS; xác minh trước xử lý |
-| **Replay ngoài cửa sổ** | Gửi lại request đã ký từ ngày trước | Timestamp được ký và kiểm tra độ lệch |
-| **Replay trong cửa sổ** | Gửi lại ngay một event hợp lệ khi timestamp còn mới | Dedup bằng event ID/message ID trong phạm vi tin cậy |
-| **Delivery lặp hợp lệ** | Provider retry vì không nhận `2xx` | Idempotent consumer và durable inbox |
-| **Event sai thứ tự** | `delivered` tới trước `in_transit` | Quy tắc version/sequence và state transition |
-| **Giả tenant hoặc đối tượng** | Carrier A ký event tham chiếu shipment của carrier B | Object-level authorization và xác minh assignment |
-| **Lộ secret** | Secret HMAC xuất hiện trong repository, log, environment leak | Secret manager, quyền tối thiểu và rotation |
-| **DoS qua body** | Request cực lớn, JSON lồng sâu, signature invalid hàng loạt | Body/header limits, concurrency/rate limit, reject sớm |
-| **Nhầm cách diễn giải** | Bên ký bytes khác với bên nhận dùng để verify | Hợp đồng signing input/canonicalization chính xác |
+| **Source spoofing** | An attacker calls the endpoint with crafted JSON | Signature verification or contracted sender authentication |
+| **Payload tampering** | `shipmentId`/`status` altered in transit or across untrusted hops | Signatures covering contracted content; TLS; verify before processing |
+| **Out-of-window replay** | Re-sending a validly signed request from yesterday | Signed timestamp and skew validation |
+| **In-window replay** | Immediately replaying a valid event while its timestamp is fresh | Deduplication by event ID / message ID within trusted scope |
+| **Legitimate duplicate delivery** | Provider retries after missing `2xx` | Idempotent consumer and durable inbox |
+| **Out-of-order events** | `delivered` arrives before `in_transit` | Version/sequence rules and state machine transitions |
+| **Tenant or object spoofing** | Carrier A signs an event referencing Carrier B's shipment | Object-level authorization and assignment checks |
+| **Secret leakage** | HMAC secret exposed in repositories, logs, or env leaks | Secret managers, least privilege, and rotation |
+| **Body-based DoS** | Huge payloads, deeply nested JSON, floods of invalid signatures | Body/header caps, concurrency/rate limits, early rejection |
+| **Byte-interpretation mismatch** | Signer signs different bytes than verifier checks | Exact signing input and canonicalization contract |
 
-**Tấn công và giao lại hợp lệ cần được phân biệt.** Một bản tin lặp có thể do hệ thống gửi bình thường theo cơ chế *at-least-once delivery*, không nhất thiết do kẻ tấn công. Nhưng bên nhận vẫn phải ngăn **tác dụng phụ trùng** trong cả hai trường hợp.
+**Attacks and legitimate redeliveries must be distinguished.** Duplicate messages often come from normal *at-least-once delivery*, not necessarily attackers. Yet receivers must prevent **duplicate side effects** in both cases.
 
-## 3. HTTPS, IP allowlist, API key và chữ ký giải quyết những gì?
+## 3. What Do HTTPS, IP Allowlists, API Keys, and Signatures Actually Solve?
 
-### 3.1. HTTPS không tự xác thực người gửi webhook ở cấp nghiệp vụ
+### 3.1. HTTPS Alone Does Not Authenticate Webhook Senders at the Business Level
 
-HTTPS bảo vệ dữ liệu **trên chặng TLS** và thông thường giúp HTTP client xác minh server đích. Đối với webhook inbound, phía gửi kết nối tới server của bạn; việc server có certificate HTTPS hợp lệ **không chứng minh người gửi là hãng vận chuyển**.
+HTTPS protects data **over the TLS hop** and normally lets HTTP clients verify the destination server. For inbound webhooks, the sender connects to your server; having a valid HTTPS certificate on your server **does not prove the caller is the shipping carrier**.
 
-Một request giả vẫn có thể sử dụng HTTPS:
+A forged request can still use HTTPS:
 
 ```http
 POST /v1/webhooks/carrier-events HTTP/1.1
@@ -88,45 +88,45 @@ Content-Type: application/json
 {"eventId":"evt-fake","eventType":"shipment.delivered","shipmentId":"SHP-9027"}
 ```
 
-Request có thể tới đúng máy chủ qua TLS mà **không được chấp nhận** vì thiếu chứng cứ bên gửi.
+The request reaches the right host over TLS yet **must not be accepted** because it lacks sender proof.
 
-### 3.2. IP allowlist là lớp bổ sung, không phải bằng chứng mật mã hoàn chỉnh
+### 3.2. IP Allowlists Are Supplemental, Not Complete Cryptographic Proof
 
-Giới hạn dải IP nguồn do provider công bố có thể giảm bề mặt tấn công. Tuy nhiên:
+Restricting source IP ranges published by a provider reduces attack surface. However:
 
-- Provider có thể thay đổi dải IP hoặc gửi qua hạ tầng dùng chung.
-- Reverse proxy có thể chuyển request làm IP tại backend không còn là IP gốc.
-- `X-Forwarded-For` do Internet client tự gán **không đáng tin** nếu gateway không chuẩn hóa.
-- Nhiều tác nhân có thể dùng cùng một mạng/proxy.
+- Providers may change IP ranges or send through shared infrastructure.
+- Reverse proxies can forward requests so the backend no longer sees the original client IP.
+- Client-supplied `X-Forwarded-For` headers **are untrustworthy** unless normalized by a trusted gateway.
+- Multiple actors may share the same network or proxy.
 
-Do đó, IP allowlist có thể **bổ trợ** chữ ký, nhưng không tự thay thế xác minh rằng **nội dung cụ thể** do một bên có quyền ký phát ra.
+Thus, IP allowlists can **complement** signatures, yet cannot replace verifying that **specific content** was signed by an authorized party.
 
-### 3.3. API key trong header khác chữ ký message
+### 3.3. Header API Keys Differ From Message Signatures
 
-Nếu webhook gửi `X-API-Key: <secret>`, bên nhận có thể xác thực credential theo một cơ chế bearer: ai giữ key có thể gửi yêu cầu. Nhưng key không trực tiếp ràng buộc **byte body, timestamp và ID event** theo một thông điệp ký. Nếu có yêu cầu message authenticity/integrity mạnh, một chữ ký HMAC hoặc chữ ký bất đối xứng được thiết kế đúng thường phù hợp hơn.
+If a webhook sends `X-API-Key: <secret>`, the receiver authenticates a bearer credential: anyone holding the key can send requests. However, a static key does not directly bind **body bytes, timestamp, and event ID** into a signed message. When strong message authenticity and integrity are required, well-designed HMAC or asymmetric signatures are usually superior.
 
-Điều đó **không có nghĩa API key luôn vô dụng**; một hợp đồng có thể kết hợp mTLS, API key, chữ ký và policy để đạt mức bảo vệ cần thiết. Cần biết **mỗi thành phần chứng minh điều gì**.
+That **does not make API keys useless**; contracts may combine mTLS, API keys, signatures, and policies to achieve required assurance. Know **what each mechanism actually proves**.
 
-### 3.4. mTLS và message signature khác nhau
+### 3.4. mTLS and Message Signatures Differ
 
-**mTLS** có thể xác thực danh tính workload ở **kênh kết nối** bằng certificate và private key của client. **Message signature** gắn tính xác thực/toàn vẹn với dữ liệu event theo signing input đã quy định.
+**mTLS** authenticates workload identity at the **transport channel** using client certificates and private keys. **Message signatures** bind authenticity and integrity directly to event data per a defined signing input.
 
-Nếu gateway kết thúc mTLS rồi đẩy event tới queue, backend có thể không tự thấy client certificate ban đầu; cần truyền ngữ cảnh đã xác minh qua ranh giới tin cậy. Một chữ ký message có thể được xác minh lại bởi thành phần nhận event nếu hợp đồng/khóa phù hợp. Không mặc định TLS hoặc một chữ ký có thể **thay thế mọi lớp**.
+If a gateway terminates mTLS and pushes events onto a queue, downstream backends might not see the original client certificate; verified context must be propagated across trust boundaries. Message signatures can be verified directly by event-receiving components when keys and contracts allow. Never assume TLS or a single signature **replaces every layer**.
 
-## 4. Chữ ký HMAC: cách đơn giản và phổ biến khi hai bên chia sẻ secret
+## 4. HMAC Signatures: Simple and Common When Two Parties Share a Secret
 
-### 4.1. HMAC hoạt động ở mức khái niệm
+### 4.1. How HMAC Works Conceptually
 
-**HMAC** là mã xác thực thông điệp dùng **khóa bí mật chung** với hàm băm như SHA-256. Bên gửi và bên nhận có cùng secret:
+**HMAC** is a message authentication code using a **shared secret key** with a hash function such as SHA-256. Sender and receiver share the secret:
 
 ```text
 signingInput = timestamp + "." + rawBodyBytes
 signature = HMAC-SHA256(sharedSecret, signingInput)
 ```
 
-`rawBodyBytes` là **dãy byte chính xác** theo hợp đồng; `timestamp` trong ví dụ được mã hóa ASCII dưới dạng giây từ Unix epoch. Dấu `"."` là byte ASCII 0x2e. Thứ tự, dấu phân cách, encoding và những field được ký **phải được xác định chính xác**, không có một công thức chung cho mọi webhook provider.
+`rawBodyBytes` is the **exact byte sequence** per contract; `timestamp` in this example is ASCII-encoded Unix epoch seconds. `"."` is ASCII byte 0x2e. Order, delimiters, encodings, and signed fields **must be specified unambiguously**; there is no single universal formula across all webhook providers.
 
-Ví dụ minh họa header:
+Illustrative headers:
 
 ```http
 POST /v1/webhooks/carrier-events HTTP/1.1
@@ -140,79 +140,79 @@ X-Webhook-Signature: v1=<hex-hmac-sha256>
 {"eventId":"evt-carrier-0192","eventType":"shipment.delivered","shipmentId":"SHP-9027"}
 ```
 
-Ở ví dụ này, `v1=<hex-hmac-sha256>` là **placeholder**, không phải chữ ký có thể dùng thật. Giá trị header và tên trường là **hợp đồng giả định của bài học**; khi tích hợp với provider thật phải theo đúng định dạng của provider, không tự đổi header hoặc signing string.
+Here `v1=<hex-hmac-sha256>` is a **placeholder**, not a usable real signature. Header names and fields are **this lesson's hypothetical contract**; when integrating real providers, follow their exact format rather than altering headers or signing strings.
 
-### 4.2. Khi nào HMAC bảo vệ được nội dung?
+### 4.2. When Does HMAC Protect Content?
 
-Nếu kẻ tấn công **không biết shared secret**, việc sửa một byte trong phần được ký sẽ khiến HMAC dự kiến đổi, và request sửa đổi sẽ bị từ chối khi bên nhận verify đúng.
+As long as attackers **do not know the shared secret**, changing one byte of the signed input changes the expected HMAC, causing properly verifying receivers to reject the altered request.
 
-Tuy nhiên:
+However:
 
-- Nếu **secret bị lộ**, người khác có thể tạo HMAC hợp lệ; cần rotation và xử lý sự cố.
-- Bên nhận biết secret cũng có thể **tạo chữ ký**, nên HMAC **không tạo tính chống chối bỏ** giữa hai bên cùng chia sẻ secret.
-- Nếu signing input **không bao phủ timestamp, ID hoặc những trường có ảnh hưởng nghiệp vụ**, kẻ khác có thể thay phần không ký mà không làm chữ ký sai.
-- HMAC **không mã hóa** payload. Nội dung vẫn có thể đọc được bởi bên có quyền nhìn request; cần TLS và data handling phù hợp để bảo mật trên đường truyền.
+- If **the secret leaks**, others can forge valid HMACs; rotation and incident response are required.
+- The receiver knowing the secret can also **compute signatures**, so HMAC provides **no non-repudiation** between two secret holders.
+- If the signing input **omits timestamps, IDs, or business-critical fields**, attackers can alter unsigned parts without invalidating the signature.
+- HMAC **does not encrypt** payloads. Anyone able to inspect the traffic could read contents; TLS and proper data handling remain necessary for confidentiality.
 
-### 4.3. Một webhook contract HMAC cần ghi chi tiết gì?
+### 4.3. What Must an HMAC Webhook Contract Specify?
 
-| Mục | Quy định cần có | Ví dụ minh họa |
+| Item | Required Specification | Illustrative Example |
 | --- | --- | --- |
-| Thuật toán | Hàm MAC, version cố định; không để client tự chọn thuật toán tùy ý | HMAC-SHA256, `v1` |
-| Key | Ai cấp, lưu, thu hồi và định danh phiên bản key | `X-Webhook-Key-Id` ánh xạ từ cấu hình provider |
-| Input được ký | Những byte cụ thể, thứ tự và delimiter | ASCII timestamp + `"."` + raw UTF-8 body bytes |
-| Timestamp | Đơn vị và dạng biểu diễn | Unix seconds, không dùng ms |
-| Header chữ ký | Encoding, chữ hoa/thường, prefix | `v1=<lowercase-hex>` |
-| Tái thử | Có ký lại mỗi lần delivery không? | Chính sách phải nêu |
-| Replay window | Thời gian chấp nhận chênh lệch với đồng hồ server | Ví dụ ±5 phút |
-| Event ID | Trường nào định danh logical event? | `eventId` trong signed JSON body |
-| Phạm vi tenant/provider | Secret nào áp dụng cho sender nào? | Key của `carrier-17` không dùng cho carrier khác |
-| Rotation | Thời gian hai khóa hợp lệ, cách ngừng tin khóa cũ | Hai phiên bản key có thời gian chồng lấp giới hạn |
-| Lỗi | Cách trả HTTP khi chữ ký sai, event cũ, event trùng | Status/code theo contract |
+| Algorithm | MAC function, fixed version; never let clients pick algorithms arbitrarily | HMAC-SHA256, `v1` |
+| Key | Who issues, stores, revokes, and identifies key versions | `X-Webhook-Key-Id` mapped from provider config |
+| Signed input | Exact bytes, ordering, and delimiters | ASCII timestamp + `"."` + raw UTF-8 body bytes |
+| Timestamp | Units and representation | Unix seconds, not milliseconds |
+| Signature header | Encoding, casing, prefix | `v1=<lowercase-hex>` |
+| Retries | Is each delivery attempt re-signed? | Policy must state |
+| Replay window | Acceptable clock skew relative to server clock | e.g., ±5 minutes |
+| Event ID | Which field identifies the logical event? | `eventId` inside signed JSON body |
+| Tenant/provider scope | Which secret applies to which sender? | `carrier-17`'s key never valid for other carriers |
+| Rotation | Overlap window for two active keys, retirement rules | Two key versions overlap for a bounded period |
+| Errors | HTTP responses for bad signatures, stale events, duplicates | Status/codes per contract |
 
-**±5 phút chỉ là giá trị học tập.** Cửa sổ thực tế phải xét clock skew, độ trễ delivery, retry policy và mức rủi ro; càng rộng càng tăng thời gian bản tin bị đánh cắp có thể bị replay, trừ khi có dedup bền vững.
+**±5 minutes is just a teaching example.** Real windows depend on clock skew, delivery delays, retry policies, and risk levels; wider windows lengthen the time captured messages can be replayed unless backed by durable deduplication.
 
-## 5. Chữ ký bất đối xứng: sender giữ private key, receiver giữ public key
+## 5. Asymmetric Signatures: Sender Holds Private Key, Receiver Holds Public Key
 
-Một số webhook provider dùng chữ ký số bất đối xứng (ví dụ cơ chế dựa trên Ed25519 hoặc RSA-PSS theo contract), thay vì secret HMAC dùng chung.
+Some webhook providers use asymmetric digital signatures (e.g., mechanisms based on Ed25519 or RSA-PSS per contract) instead of shared HMAC secrets.
 
 ```mermaid
 flowchart LR
-    S["Sender: private signing key"] -->|"Ký signing input"| E["Webhook event + signature"]
+    S["Sender: private signing key"] -->|"Sign signing input"| E["Webhook event + signature"]
     E --> R["Receiver"]
-    K["Trusted public key / JWKS theo cấu hình"] -->|"Xác minh"| R
-    R --> D{"Chữ ký + policy hợp lệ?"}
-    D -->|Có| P["Tiếp tục freshness, dedup, authorization"]
-    D -->|Không| X["Từ chối"]
+    K["Configured trusted public key / JWKS"] -->|"Verify"| R
+    R --> D{"Valid signature + policy?"}
+    D -->|Yes| P["Proceed to freshness, dedup, authorization"]
+    D -->|No| X["Reject"]
 ```
 
-### 5.1. Khác biệt với HMAC
+### 5.1. Differences From HMAC
 
-| Tiêu chí | HMAC với shared secret | Chữ ký bất đối xứng |
+| Criterion | Shared-Secret HMAC | Asymmetric Signature |
 | --- | --- | --- |
-| Bên ký | Mọi bên có shared secret | Bên giữ private key |
-| Bên kiểm tra | Cần shared secret | Cần public key được tin cậy |
-| Có phải giữ bí mật khóa tại receiver? | **Có** | Public key thường **không** bí mật |
-| Lộ khóa kiểm tra ở receiver | Có thể tạo chữ ký giả nếu HMAC secret lộ | Lộ public key không tự cho phép ký |
-| Quản lý vòng đời | Secret rotation và phân phối an toàn tới hai phía | Public key distribution/trust, private key protection, rotation |
-| Nguy cơ sai | Nhầm byte ký/secret, replay, timing, key sharing | Nhầm thuật toán/public key, chain trust, replay |
+| Signer | Any holder of the shared secret | Private key holder |
+| Verifier | Needs shared secret | Needs trusted public key |
+| Must receiver keep verification key secret? | **Yes** | Public key is usually **not** secret |
+| Verification key leak at receiver | Allows forging signatures if HMAC secret leaks | Public key leak does not enable signing |
+| Lifecycle management | Secret rotation and secure distribution to both sides | Public key trust/distribution, private key protection, rotation |
+| Failure modes | Mismatched bytes/secret, replay, timing, key sharing | Wrong algorithm/public key, trust-chain bugs, replay |
 
-Chữ ký bất đối xứng **không tự chống replay**; một chữ ký hợp lệ trên bản tin cũ vẫn là chữ ký hợp lệ. Cần timestamp, event ID, state transition và dedupe theo contract.
+Asymmetric signatures **do not automatically prevent replay**; a valid signature on an old message remains valid. Timestamps, event IDs, state transitions, and deduplication remain necessary per contract.
 
-### 5.2. Không để request tự quyết định khóa nào đáng tin
+### 5.2. Never Let Requests Dictate Which Key to Trust
 
-Một request có thể mang `keyId` để hỗ trợ rotation. Nhưng `keyId` là dữ liệu do bên ngoài cung cấp cho đến khi chữ ký được xác minh; chỉ dùng nó để **chọn từ tập khóa đã tin cậy cho provider/tenant đã cấu hình**, không biến một URL tùy ý trong header thành nguồn tải public key được tin cậy.
+A request may carry `keyId` to support rotation. Yet `keyId` is untrusted external input until the signature verifies; use it only to **select from pre-configured trusted keys for that provider/tenant**, never treating an arbitrary URL in a header as a trusted public-key source.
 
-Nếu hệ thống dùng JWKS hoặc một endpoint công bố public key, cần lấy từ **issuer/URL cố định được cấu hình**, có giới hạn cache, TTL, network policy và rotation phù hợp; không tải khóa từ bất cứ đường dẫn nào mà request chỉ tới. Đây cũng là ranh giới chống SSRF và giả mạo chuỗi tin cậy.
+When using JWKS or a public-key endpoint, fetch only from a **fixed configured issuer/URL** with cache limits, TTLs, network policies, and proper rotation; never load keys from paths supplied inside incoming requests. This is also a boundary against SSRF and trust-chain spoofing.
 
-### 5.3. Chữ ký message không thay thế authorization
+### 5.3. Message Signatures Do Not Replace Authorization
 
-Ngay cả khi chữ ký được kiểm bằng public key của `carrier-17`, event có `shipmentId` thuộc `carrier-18` vẫn phải bị từ chối ở tầng nghiệp vụ. Chữ ký chứng minh **nguồn event theo khóa**, không có nghĩa sender được sửa trạng thái của mọi shipment.
+Even when a signature verifies under `carrier-17`'s public key, an event carrying `shipmentId` belonging to `carrier-18` must still be rejected at the business layer. A signature proves **event origin by key**, not permission to alter every shipment.
 
-## 6. Ranh giới byte: ký trên raw body hay JSON đã parse?
+## 6. The Byte Boundary: Signing Raw Bodies vs. Parsed JSON
 
-### 6.1. JSON tương đương về dữ liệu có thể khác về bytes
+### 6.1. Logically Equivalent JSON Can Differ in Bytes
 
-Hai body sau có thể cho cùng object sau khi parse:
+Two bodies produce identical objects after parsing:
 
 ```json
 {"eventId":"evt-0192","status":"DELIVERED"}
@@ -225,17 +225,17 @@ Hai body sau có thể cho cùng object sau khi parse:
 }
 ```
 
-Nhưng thứ tự field, khoảng trắng, newline và biểu diễn Unicode khác nhau làm **dãy byte khác nhau**. Nếu provider ký **raw body bytes**, receiver không được:
+Yet differing key order, whitespace, newlines, and Unicode escaping yield **different byte sequences**. When providers sign **raw body bytes**, receivers must never do:
 
 ```text
 body = JSON.parse(httpRequest.body)
 canonical = JSON.stringify(body)
-verifyHmac(timestamp + "." + canonical) // Có thể khác bytes gốc
+verifyHmac(timestamp + "." + canonical) // May differ from original bytes
 ```
 
-JSON parse rồi serialize lại có thể khiến chữ ký của request hợp lệ **không khớp** dù object mang cùng ý nghĩa. Ngược lại, tự chọn một cách chuẩn hóa không thống nhất có thể tạo những trường không được ràng buộc đúng với dữ liệu cuối.
+Parsing and re-serializing JSON can cause valid requests' signatures to **fail** despite identical logical objects. Conversely, inventing an uncoordinated canonicalization can leave fields unbound to the final parsed data.
 
-### 6.2. Luồng xác minh đúng theo contract ký raw body
+### 6.2. Proper Verification Flow Under a Raw-Body Signing Contract
 
 ```mermaid
 sequenceDiagram
@@ -243,52 +243,52 @@ sequenceDiagram
     participant G as Gateway
     participant R as Webhook Receiver
     participant Q as Durable Inbox
-    P->>P: Tạo body bytes và HMAC(timestamp + "." + body)
+    P->>P: Build body bytes and HMAC(timestamp + "." + body)
     P->>G: HTTPS POST + timestamp + signature
-    G->>R: Chuyển raw body theo hợp đồng, không sửa bytes đã ký
-    R->>R: Giới hạn kích thước và kiểm tra metadata
-    R->>R: Xác minh HMAC trên raw bytes nhận được
-    R->>R: Chỉ sau verify: parse JSON, validate schema/policy
-    R->>Q: Ghi event đã xác minh + dedup
+    G->>R: Forward raw body per contract without altering signed bytes
+    R->>R: Enforce size limit and check metadata
+    R->>R: Verify HMAC on received raw bytes
+    R->>R: Only after verification: parse JSON, validate schema/policy
+    R->>Q: Write verified event + dedup
     Q-->>R: Commit
     R-->>P: 2xx acknowledgment
 ```
 
-Nếu gateway giải nén/chuyển encoding, thay newline hoặc tự sửa JSON **trước khi ứng dụng có raw bytes cần verify**, phải thiết kế lại điểm xác minh hoặc có một quy tắc signing canonicalization rõ ràng phù hợp với hạ tầng. **Không chỉ ghi “verify payload” trong tài liệu**; phải biết payload byte nào được ký và byte nào được kiểm.
+If a gateway decompresses, transcodes, normalizes newlines, or modifies JSON **before the application gets the raw bytes to verify**, redesign the verification point or adopt a clean signing canonicalization aligned with infrastructure. **Never simply write "verify payload" in docs**; specify exact signed bytes and verified bytes.
 
-### 6.3. Content-Encoding, charset và duplicate JSON keys
+### 6.3. Content-Encoding, Charsets, and Duplicate JSON Keys
 
-Những chi tiết có thể gây khác biệt giữa sender và receiver:
+Details that cause sender/receiver mismatches:
 
-- Request có `Content-Encoding: gzip`: chữ ký bao phủ dữ liệu nén hay dữ liệu sau giải nén?
-- Body UTF-8 có ký tự tiếng Việt, escape sequence hoặc Unicode normalization khác nhau.
-- JSON có field trùng khóa, ví dụ hai `eventId`; parser và canonicalizer có thể chọn giá trị khác nhau.
-- Header có nhiều giá trị signature/timestamp, giá trị bị nối hoặc ghi đè bởi proxy.
-- Form data và multipart có boundary khác dù dữ liệu logic giống nhau.
-- Giới hạn body, số header và JSON depth không nhất quán giữa gateway và service.
+- Request has `Content-Encoding: gzip`: does the signature cover compressed bytes or decompressed bytes?
+- UTF-8 bodies with diacritics, escape sequences, or different Unicode normalizations.
+- JSON with duplicate keys, e.g., two `eventId`s; parsers and canonicalizers may pick different values.
+- Multiple signature/timestamp headers, joined or overwritten by proxies.
+- Form data and multipart payloads having differing boundaries despite identical logical data.
+- Inconsistent body, header-count, and JSON-depth limits between gateway and service.
 
-**Hợp đồng phải có quy tắc dứt khoát**; implementation nên từ chối biểu diễn mơ hồ thay vì để gateway verify một dữ liệu còn backend xử lý dữ liệu khác. Nếu provider dùng **canonical JSON hoặc ký trường**, cả hai bên phải theo đúng thuật toán canonicalization; không tự thay thành raw body signing.
+**Contracts must specify unambiguous rules**; implementations should reject ambiguous encodings instead of letting gateways verify one interpretation while backends process another. If a provider uses **canonical JSON or field-based signing**, both sides must follow that exact canonicalization rather than swapping in raw-body signing.
 
-### 6.4. Raw body vẫn phải bị giới hạn kích thước
+### 6.4. Raw Bodies Must Still Be Size-Bounded
 
-Giữ raw bytes để verify **không có nghĩa đọc không giới hạn**. Một attacker có thể gửi body nhiều gigabyte với chữ ký sai. Server cần giới hạn Content-Length/body size, thời gian đọc, số connection/concurrency và cân nhắc streaming HMAC theo hợp đồng, thay vì buffer toàn bộ request không kiểm soát.
+Retaining raw bytes to verify **does not mean buffering unbounded inputs**. An attacker could send multi-gigabyte bodies with bad signatures. Servers must limit `Content-Length`/body size, read timeouts, and concurrent connections, or consider streaming HMAC where contracted rather than buffering arbitrarily in RAM.
 
-## 7. Timestamp được ký: chống replay ngoài cửa sổ thời gian
+## 7. Signed Timestamps: Blocking Replays Outside the Time Window
 
-### 7.1. Vì sao timestamp phải nằm trong phần được ký?
+### 7.1. Why Must Timestamps Be Signed?
 
-Giả sử chỉ body được ký, còn header timestamp không được đưa vào HMAC. Kẻ có bản tin cũ và chữ ký hợp lệ có thể tự đổi timestamp thành hiện tại rồi vượt qua kiểm tra thời gian. Vì vậy, trong thiết kế HMAC ví dụ, chữ ký phải gắn **timestamp cùng raw body**:
+Suppose only the body is signed while the timestamp header stays outside the HMAC. An attacker holding an old validly signed message can simply replace the timestamp with the current time and pass freshness checks. Therefore, in the HMAC example design, signatures must cover **the timestamp alongside raw body**:
 
 ```text
 signedBytes = ASCII(timestamp) || ASCII(".") || rawBodyBytes
 expectedSignature = HMAC-SHA256(secret, signedBytes)
 ```
 
-Trong một số provider thực tế, timestamp nằm trong header chữ ký với cấu trúc riêng hoặc signing string khác; điều kiện quan trọng là **giá trị dùng để kiểm tra freshness phải được bảo vệ toàn vẹn**.
+In some real providers, the timestamp sits inside the signature header itself or another signing string; the critical requirement is that **values checked for freshness must be integrity-protected**.
 
-### 7.2. Kiểm tra cửa sổ thời gian
+### 7.2. Checking the Time Window
 
-Giả sử server nhận `timestampSeconds` và đồng hồ `nowSeconds`, cùng đơn vị Unix seconds. Một chính sách minh họa:
+Suppose the server receives `timestampSeconds` and reads `nowSeconds`, both in Unix seconds. An illustrative policy:
 
 ```text
 allowedPastAgeSeconds = 300
@@ -301,114 +301,114 @@ if timestampSeconds > nowSeconds + allowedFutureSkewSeconds:
     reject("EVENT_FROM_FUTURE")
 ```
 
-Lý do:
+Reasons:
 
-- **Quá cũ:** một request có chữ ký hợp lệ bị lấy cắp không thể được tái phát tùy ý sau nhiều giờ/ngày.
-- **Quá xa tương lai:** tránh đồng hồ gửi bị sai hoặc người tấn công tạo timestamp vượt quá dự kiến.
-- **Clock synchronization:** hệ thống gửi/nhận cần đồng hồ được đồng bộ (ví dụ NTP với cấu hình phù hợp); nếu lệch quá lớn, event hợp lệ có thể bị loại.
+- **Too old:** stolen validly signed requests cannot be replayed arbitrarily hours or days later.
+- **Too far in the future:** prevents misconfigured sender clocks or attackers fabricating future timestamps.
+- **Clock synchronization:** senders and receivers need synchronized clocks (e.g., properly configured NTP); large skew can cause valid events to be rejected.
 
-Các ngưỡng **300s và 60s chỉ là ví dụ**. Chính sách có thể đối xứng hoặc bất đối xứng theo SLA, đường truyền và mức rủi ro. Nếu sender có thể hợp lệ gửi event trễ nhiều giờ, **đừng chỉ mở cửa sổ vô hạn**; cần phân biệt **thời điểm event xảy ra** với **thời điểm webhook delivery được ký**.
+Thresholds like **300s and 60s are examples only**. Policies can be symmetric or asymmetric depending on SLAs, networks, and risk. If legitimate senders may emit delayed events hours later, **do not open the window indefinitely**; separate **when the business event occurred** from **when the webhook delivery was signed**.
 
-### 7.3. `occurredAt` khác timestamp ký của lần delivery
+### 7.3. `occurredAt` Differs From Delivery Signing Timestamp
 
-Trong JSON có thể có `occurredAt` thể hiện nghiệp vụ: kiện được giao lúc 09:00. Provider có thể gửi thông báo lúc 09:05 hoặc retry lúc 10:00. Vì vậy:
+JSON may carry `occurredAt` indicating business timing: the parcel was delivered at 09:00. The provider might send the webhook at 09:05 or retry at 10:00. Thus:
 
-| Trường thời gian | Ý nghĩa | Dùng cho |
+| Time Field | Meaning | Used For |
 | --- | --- | --- |
-| `occurredAt` | Sự kiện nghiệp vụ xảy ra lúc nào | Audit, state transition và ordering theo domain |
-| `X-Webhook-Timestamp` | Thời điểm tạo chữ ký/lần delivery theo contract | Freshness của HTTP message |
-| `receivedAt` | Bên nhận ghi nhận arrival lúc nào | Theo dõi delay và vận hành |
-| `processedAt` | Business consumer xử lý xong lúc nào | Độ trễ queue, auditing |
+| `occurredAt` | When the business event happened | Auditing, state transitions, and domain ordering |
+| `X-Webhook-Timestamp` | When the signature/delivery attempt was created per contract | HTTP message freshness |
+| `receivedAt` | When the receiver observed arrival | Monitoring delays and operations |
+| `processedAt` | When the business consumer finished processing | Queue lag, auditing |
 
-Nếu bên gửi **giữ nguyên signature và timestamp của lần đầu** cho mọi lần retry, retry hợp lệ sau cửa sổ có thể bị từ chối. Hợp đồng phải nêu provider **ký lại mỗi delivery** hay yêu cầu cơ chế retry khác; phía nhận không nên vô hiệu hóa freshness chỉ để né một cấu hình chưa thống nhất.
+If a sender **reuses the initial signature and timestamp** across every retry, valid retries past the window will be rejected. Contracts must state whether providers **re-sign each delivery** or use another retry mechanism; receivers should not disable freshness checks merely to accommodate unaligned configurations.
 
-### 7.4. Một request hợp lệ vẫn có thể bị replay ngay lập tức
+### 7.4. A Valid Request Can Still Be Replayed Immediately
 
-Nếu timestamp vừa được ký và chưa quá 5 phút, attacker giữ **nguyên request bytes, timestamp và signature** có thể gửi lại ngay, không cần biết secret. Signature verification **vẫn PASS** vì dữ liệu chưa bị sửa và còn trong cửa sổ.
+While a timestamp is fresh (within 5 minutes), an attacker holding the **exact request bytes, timestamp, and signature** can replay it right away without knowing the secret. Signature verification **still PASSES** because bytes are intact and inside the window.
 
-Đây là lý do **timestamp không đủ**. Cần một **định danh event / delivery** và cơ chế dedup, cũng như xử lý nghiệp vụ lũy đẳng.
+That is why **timestamps alone are not enough**. You also need **event/delivery identifiers**, deduplication, and idempotent business handling.
 
-## 8. Event ID, delivery ID và replay protection thực sự
+## 8. Event ID, Delivery ID, and True Replay Protection
 
-### 8.1. Ba loại định danh khác nhau
+### 8.1. Three Distinct Identifiers
 
-| Định danh | Đại diện cho | Khi provider retry |
+| Identifier | Represents | Across Provider Retries |
 | --- | --- | --- |
-| **Event ID** | Một **sự kiện logic** do provider tạo | Thường giữ nguyên nếu là cùng event |
-| **Delivery ID** | Một lần gửi HTTP cụ thể | Có thể thay đổi ở mỗi attempt |
-| **Business resource ID** | Tài nguyên được nói tới, như `SHP-9027` | Nhiều event khác nhau có thể cùng resource |
+| **Event ID** | One provider-generated **logical event** | Usually stays constant for the same event |
+| **Delivery ID** | One specific HTTP send attempt | May change on each attempt |
+| **Business resource ID** | Target resource, e.g., `SHP-9027` | Many distinct events share one resource |
 
-Đừng dùng `shipmentId` làm khóa dedup cho mọi webhook: một shipment hợp lệ có thể phát các event `created`, `picked_up`, `in_transit` và `delivered`. Nếu “đã xử lý shipment này” thì các cập nhật tiếp theo bị bỏ qua.
+Never use `shipmentId` as a dedup key for all webhooks: a single shipment validly emits `created`, `picked_up`, `in_transit`, and `delivered`. Blocking on "already saw this shipment" drops subsequent updates.
 
-Tương tự, chỉ dedup theo **delivery ID** có thể không chặn việc cùng **event logic** được gửi bằng nhiều delivery ID. Hợp đồng với provider cần xác định **định danh nào ổn định qua các lần retry**.
+Similarly, deduplicating solely by **delivery ID** fails to stop the same **logical event** arriving under multiple delivery IDs. Provider contracts must clarify **which identifier remains stable across retries**.
 
-### 8.2. Event ID phải nằm trong dữ liệu được xác thực
+### 8.2. Event ID Must Be Inside Authenticated Data
 
-Nếu `eventId` nằm trong **body đã ký**, hoặc trong metadata **được đưa vào signing input**, receiver có thể tin rằng giá trị đó thuộc thông điệp đã xác minh.
+When `eventId` sits inside the **signed body**, or in metadata **included in the signing input**, receivers can trust it belongs to the verified message.
 
-Nếu `X-Webhook-Id` là header **không được ký** còn body chỉ chứa status, một bên trung gian có thể thay header ID mà không ảnh hưởng chữ ký. Vì vậy, receiver **không thể dùng header ID chưa xác thực** như khóa chống replay đáng tin cậy.
+If `X-Webhook-Id` is an **unsigned** header while the body holds only status, an intermediary can swap the header ID without breaking the signature. Thus receivers **must never rely on unauthenticated ID headers** as trustworthy anti-replay keys.
 
-Trong API mẫu của bài, `eventId` nằm trong JSON body đã ký. `X-Webhook-Id` có thể là bản sao hữu ích cho logging, nhưng sau verify phải **đối chiếu** hai giá trị hoặc chọn duy nhất body là nguồn sự thật. Đừng tin bản header vì nó “trông giống UUID”.
+In this lesson's sample API, `eventId` sits in the signed JSON body. `X-Webhook-Id` may mirror it for logging, but post-verification code must **cross-check** both values or treat the signed body alone as authoritative—never trusting a header just because it "looks like a UUID."
 
-### 8.3. Chọn phạm vi dedup: provider + event ID
+### 8.3. Choosing Dedup Scope: Provider + Event ID
 
-Ví dụ:
+Example:
 
 ```text
 dedupScope = verifiedProviderId + ":" + signedEventId
 ```
 
-Nếu `carrier-17` và `carrier-18` đều tình cờ dùng `eventId=evt-0192`, chúng không phải cùng sự kiện. Ngược lại, trong cùng provider, một event logic được retry phải ánh xạ tới **cùng dedup key**.
+If `carrier-17` and `carrier-18` both happen to use `eventId=evt-0192`, they are not the same event. Conversely, within one provider, a retried logical event must map to **the same dedup key**.
 
-Một hệ thống có thể cần thêm product/account namespace theo contract của provider. Quy tắc không được suy bừa từ một trường `tenantId` do request tự khai; **provider identity phải được xác minh bằng key/certificate/policy trước**.
+Some systems also need a product/account namespace per the provider's contract. Never guess scope from a self-declared `tenantId` in the body; **verify provider identity by key/certificate/policy first**.
 
-### 8.4. TTL replay window và TTL dedup là hai chính sách
+### 8.4. Replay Window TTL and Dedup TTL Are Two Separate Policies
 
-- **Signature timestamp window** giới hạn **tuổi của một delivery được ký**.
-- **Dedup retention** quyết định **bao lâu bên nhận nhớ rằng một event logic đã được tiếp nhận/xử lý**.
+- **Signature timestamp window** bounds the **age of a signed delivery**.
+- **Dedup retention** governs **how long the receiver remembers a logical event was accepted/processed**.
 
-Nếu mỗi lần retry được provider ký lại với timestamp mới, một event logic cũ có thể có **signature tươi**. Vì vậy retention dedup thường cần đủ dài theo **thời gian retry/delivery mà provider cam kết**, không tự đặt bằng 5 phút của cửa sổ chữ ký.
+When providers re-sign each retry with a fresh timestamp, an older logical event arrives with a **fresh signature**. Hence dedup retention must typically cover at least the **provider's promised retry/delivery window**, rather than matching the 5-minute signature window.
 
-Nếu provider cho phép replay lịch sử thủ công sau nhiều ngày, cần cơ chế event identity và reconciliation bền vững hơn; không thể hứa “chống mọi replay mãi mãi” chỉ với một cache TTL ngắn.
+If providers support manual historical replays days later, use durable event identities and reconciliation; never promise "permanent anti-replay" based on a short-TTL cache.
 
-## 9. Luồng kiểm tra nhiều lớp cho webhook inbound
+## 9. Layered Verification Pipeline for Inbound Webhooks
 
-Một trình tự phòng vệ hợp lý cho HMAC theo raw-body contract:
+A sound defensive sequence for raw-body HMAC contracts:
 
 ```mermaid
 flowchart TD
-    A["Nhận HTTP POST"] --> B{"Method/route, TLS, size và header hợp lệ?"}
-    B -->|Không| X["Từ chối + metric tối thiểu"]
-    B -->|Có| C["Lấy raw body bytes trong giới hạn"]
-    C --> D{"Key ID thuộc tập provider đã cấu hình?"}
-    D -->|Không| X
-    D -->|Có| E["Xác minh HMAC/ chữ ký đúng thuật toán"]
-    E -->|Sai| X
-    E -->|Đúng| F{"Timestamp đã ký còn trong window?"}
-    F -->|Không| Y["Từ chối replay cũ / clock skew"]
-    F -->|Có| G["Parse và validate event schema"]
-    G --> H{"Sender có quyền với resource và action?"}
-    H -->|Không| Z["Từ chối business authorization"]
-    H -->|Có| I{"Event ID đã tồn tại trong durable inbox?"}
-    I -->|Trùng| J["Không xử lý lại; ACK theo contract"]
-    I -->|Chưa| K["Ghi nhận bền vững, atomic dedup"]
-    K --> L["ACK 2xx khi đã đạt cam kết nhận"]
-    L --> M["Worker xử lý event idempotently"]
+    A["Receive HTTP POST"] --> B{"Valid method/route, TLS, size, and headers?"}
+    B -->|No| X["Reject + minimal metrics"]
+    B -->|Yes| C["Read raw body bytes within limit"]
+    C --> D{"Key ID in configured provider keyset?"}
+    D -->|No| X
+    D -->|Yes| E["Verify HMAC / signature with exact algorithm"]
+    E -->|Invalid| X
+    E -->|Valid| F{"Signed timestamp within window?"}
+    F -->|No| Y["Reject stale replay / clock skew"]
+    F -->|Yes| G["Parse and validate event schema"]
+    G --> H{"Sender authorized for resource and action?"}
+    H -->|No| Z["Reject business authorization"]
+    H -->|Yes| I{"Event ID already in durable inbox?"}
+    I -->|Duplicate| J["Skip reprocessing; ACK per contract"]
+    I -->|New| K["Persist durably, atomic dedup"]
+    K --> L["ACK 2xx once acceptance commitment met"]
+    L --> M["Worker processes event idempotently"]
 ```
 
-**Có thể điều chỉnh thứ tự cho hiệu năng và bảo mật**, nhưng một số bất biến cần giữ:
+**Order may be tuned for performance and security**, while preserving core invariants:
 
-- Không thực thi nghiệp vụ trước khi **xác minh nguồn và quyền**.
-- Không tin `eventId`/`tenantId` từ body chưa ký để đưa ra quyết định quyền.
-- Không parse thành object rồi **serialize lại** khi contract yêu cầu HMAC trên raw bytes.
-- Không trả ACK thành công khi **chưa đạt điều kiện tiếp nhận mà hợp đồng cam kết**.
-- Không xử lý cùng event logic hai lần do check dedup không nguyên tử.
+- Never run business logic before **verifying origin and permissions**.
+- Never trust `eventId`/`tenantId` from an unsigned body to make authorization decisions.
+- Never parse into objects and **re-serialize** when the contract signs raw bytes.
+- Never return a success ACK before **meeting the contract's durability commitment**.
+- Never double-process a logical event due to non-atomic dedup checks.
 
-Với request quá lớn hoặc metadata không hợp lệ, có thể từ chối sớm trước crypto để bảo vệ tài nguyên. Những kiểm tra sơ bộ đó **không có nghĩa đã xác minh danh tính**.
+Oversized payloads or malformed metadata can be rejected early before crypto operations to protect resources. Those preliminary checks **do not establish identity**.
 
-## 10. Mã giả xác minh HMAC đúng phạm vi
+## 10. Properly Scoped HMAC Verification Pseudocode
 
-### 10.1. Pseudocode nhận và xác minh
+### 10.1. Receiving and Verifying Pseudocode
 
 ```text
 function verifyWebhook(httpRequest):
@@ -453,56 +453,56 @@ function verifyWebhook(httpRequest):
     return VerifiedWebhook(verifiedProviderConfig.providerId, event, rawBody)
 ```
 
-Đây là **mã giả khái niệm**, không phải code copy-paste. Trong hệ thống thật:
+This is **conceptual pseudocode**, not copy-paste code. In real systems:
 
-- Dùng thư viện mật mã chuẩn; **không tự viết HMAC** hoặc phép so sánh byte bằng một vòng lặp dừng ngay khi gặp byte khác.
-- **Constant-time comparison** giúp giảm nguy cơ suy đoán signature qua thời gian; kiểm tra encoding và độ dài trước khi so sánh, tránh các lỗi API khi hai buffer có độ dài khác nhau.
-- Chọn **khóa từ cấu hình đáng tin**; không chấp nhận request truyền secret hoặc URL lấy secret.
-- Kiểm soát số phiên bản key thử verify và số request sai để tránh dùng crypto thành nguồn DoS.
-- Không log secret, MAC nguyên văn hoặc body chứa dữ liệu cá nhân để debug.
+- Use standard cryptographic libraries; **never hand-roll HMAC** or write short-circuiting byte-comparison loops.
+- **Constant-time comparison** reduces timing side channels; verify encoding and length beforehand to avoid API pitfalls on mismatched buffer lengths.
+- Select **keys from trusted configuration**; never accept secrets or key-fetching URLs from requests.
+- Cap key versions tried per request and invalid-request rates to prevent crypto DoS.
+- Never log secrets, raw MACs, or PII-bearing bodies for debugging.
 
-### 10.2. Vì sao không so sánh chữ ký bằng `===` trên chuỗi?
+### 10.2. Why Not Compare Signatures With String `===`?
 
 ```text
 if receivedSignature == expectedSignature:
     accept()
 ```
 
-So sánh thông thường có thể **dừng sớm tại vị trí khác đầu tiên** hoặc có hành vi thời gian khó dự đoán theo runtime. Với dữ liệu nhạy cảm như MAC/signature, nên dùng hàm so sánh **constant-time** do nền tảng cung cấp khi phù hợp. Điều đó không bảo đảm toàn bộ ứng dụng “constant-time tuyệt đối”, nhưng là một biện pháp cần thiết cùng kiểm soát lỗi và logging.
+Standard equality can **exit early at the first mismatching byte** or exhibit runtime-dependent timing variations. For sensitive values like MACs/signatures, use platform-provided **constant-time** comparison functions where available. That does not make an entire application "perfectly constant-time," yet is an essential control alongside error and logging hygiene.
 
-### 10.3. Tránh “algorithm confusion”
+### 10.3. Avoid "Algorithm Confusion"
 
-Không triển khai:
+Never implement:
 
 ```text
 algorithm = request.headers["X-Algorithm"]
 verifyWithAnyAlgorithm(algorithm, request.signature)
 ```
 
-vì request chưa được xác thực có thể chọn một thuật toán yếu hoặc kích hoạt nhánh xác minh không dự kiến. Bên nhận cần **allowlist phiên bản chữ ký và thuật toán được cấu hình cho provider**; nâng cấp thuật toán phải có chính sách và kiểm thử tương thích.
+because unauthenticated requests could pick weak algorithms or trigger unexpected verification paths. Receivers must **allowlist signature versions and algorithms configured per provider**; upgrading algorithms requires explicit policy and compatibility tests.
 
-### 10.4. Không tự gán ý nghĩa cho signature header của provider thật
+### 10.4. Never Invent Meanings for Real Providers' Signature Headers
 
-Có provider ký toàn bộ raw body, có provider ký timestamp + body, có provider ký request target hoặc dùng header với **nhiều chữ ký đồng thời** để phục vụ rotation. Một số provider dùng định dạng `t=...,v1=...`, số khác dùng prefix hoặc base64. Không lấy pseudocode trong bài làm tiêu chuẩn thay thế hướng dẫn của provider. **Chính hợp đồng ký của đối tác mới là nguồn sự thật**.
+Some providers sign raw bodies, some sign timestamp + body, some sign request targets, and some include **multiple signatures** during rotation. Some use `t=...,v1=...` formats, others use prefixes or base64. Never treat this lesson's pseudocode as overriding a real provider's specification. **The partner's exact signing contract is the source of truth.**
 
-## 11. Chống xử lý trùng bằng durable inbox và kiểm soát đồng thời
+## 11. Preventing Duplicate Processing With Durable Inboxes and Concurrency Control
 
-### 11.1. Lỗi “SELECT rồi INSERT” khi hai delivery cùng đến
+### 11.1. The "SELECT Then INSERT" Bug When Two Deliveries Arrive Simultaneously
 
-Nếu hai instance webhook receiver cùng nhận `evt-carrier-0192` trong một thời điểm:
+If two webhook receiver instances receive `evt-carrier-0192` at the same instant:
 
 ```text
-Receiver A: SELECT eventId -> chưa tồn tại
-Receiver B: SELECT eventId -> chưa tồn tại
-Receiver A: cập nhật shipment = DELIVERED
-Receiver B: cập nhật shipment = DELIVERED
-Receiver A: đánh dấu event đã xử lý
-Receiver B: đánh dấu event đã xử lý
+Receiver A: SELECT eventId -> absent
+Receiver B: SELECT eventId -> absent
+Receiver A: updates shipment = DELIVERED
+Receiver B: updates shipment = DELIVERED
+Receiver A: marks event processed
+Receiver B: marks event processed
 ```
 
-Khi cập nhật chỉ đặt cùng giá trị, dữ liệu shipment có thể trông đúng; nhưng nếu logic đồng thời gửi email, trừ phí, thưởng điểm hoặc tạo invoice, **tác dụng phụ có thể chạy hai lần**. **Kiểm tra trùng ở bộ nhớ mỗi instance** cũng không đủ vì instance khác không chia sẻ trạng thái.
+When the update simply sets the same status, the shipment record might appear fine; however, if concurrent logic sends emails, deducts fees, awards points, or creates invoices, **side effects execute twice**. **Per-instance in-memory deduplication** fails too because instances do not share memory.
 
-Cần một cơ chế có tính nguyên tử/nhất quán theo phạm vi được bảo vệ. Một ví dụ là **durable inbox** với unique constraint theo `(provider_id, event_id)`:
+You need atomicity/consistency across the protected scope. One example is a **durable inbox** with a unique constraint on `(provider_id, event_id)`:
 
 ```sql
 CREATE TABLE webhook_inbox (
@@ -515,15 +515,15 @@ CREATE TABLE webhook_inbox (
 );
 ```
 
-Schema trên chỉ để minh họa; lựa chọn kiểu dữ liệu, độ dài, timezone, transaction và index tùy DBMS. `payload_digest` có thể giúp phát hiện **cùng event ID nhưng body khác**; digest không tự là authentication và không thay thế HMAC/signature của webhook.
+This schema is illustrative; choose types, lengths, timezones, transactions, and indexes for your DBMS. `payload_digest` can detect **same event ID with a different body**; a digest alone is not authentication and never replaces webhook HMAC/signatures.
 
-### 11.2. Giữ hành vi atomic ở điểm tiếp nhận
+### 11.2. Keep Acceptance Atomic
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ```text
 function receiveWebhook(request):
-    verified = verifyWebhook(request)       // nguồn, bytes, timestamp, policy
+    verified = verifyWebhook(request)       // origin, bytes, timestamp, policy
     event = verified.event
     dedupKey = (verified.providerId, event.eventId)
 
@@ -547,13 +547,13 @@ function receiveWebhook(request):
     return durableAcceptedResponse()
 ```
 
-**Ý tưởng chính:** bản ghi inbox và ý định xử lý bất đồng bộ cần **cùng đạt trạng thái bền vững** trước ACK. Nếu ghi inbox thành công nhưng mất job vì hai thao tác không nhất quán, provider nhận `2xx` trong khi event không bao giờ được xử lý. Một transactional outbox hoặc cơ chế queue transaction/bảo đảm tương đương có thể giúp khắc phục.
+**Core idea:** the inbox record and asynchronous processing intent must **reach durability together** before ACKing. If the inbox write commits while the job drops due to separate uncoordinated steps, the provider gets `2xx` while the event never runs. A transactional outbox or equivalent transactional queue guarantees atomicity.
 
-Pseudocode cần được triển khai với **unique constraint/locking hoặc công cụ có bảo đảm tương đương**, không đơn thuần dựa vào một `SELECT` trước khi `INSERT`. Khi phát hiện bản ghi đã tồn tại, việc kết thúc transaction và trả ACK phải theo semantics của framework/DB; không giả định có thể thoát giữa transaction mà không đóng hoặc rollback đúng.
+Implement this with **unique constraints/locking or equivalent guarantees**, not a bare `SELECT` before `INSERT`. When detecting an existing record, close/roll back the transaction cleanly per framework/DB semantics before returning the ACK.
 
-### 11.3. Đã ACK không nghĩa đã áp dụng nghiệp vụ
+### 11.3. ACKed Does Not Mean Business Logic Applied
 
-Receiver có thể trả `200`, `202` hoặc `204` khi đã **tiếp nhận theo mức cam kết** và đặt event vào đường xử lý tin cậy. Nếu nghiệp vụ kéo dài, `202 Accepted` có thể phù hợp sau khi đã lưu bền vững nhưng chưa cập nhật shipment.
+Receivers can return `200`, `202`, or `204` once **accepted per their commitment** and placed on a reliable processing path. For longer work, `202 Accepted` fits well after durable persistence before updating the shipment.
 
 ```mermaid
 sequenceDiagram
@@ -562,45 +562,45 @@ sequenceDiagram
     participant I as Durable Inbox
     participant Q as Worker Queue
     participant B as Business Service
-    P->>R: Event E + chữ ký
+    P->>R: Event E + signature
     R->>R: Verify signature, timestamp, sender rights
-    R->>I: Atomic insert (provider,E) và outbox
+    R->>I: Atomic insert (provider,E) and outbox
     I-->>R: Commit
-    R-->>P: 202 Accepted / 2xx theo hợp đồng
-    I->>Q: Event E được phát từ outbox
-    Q->>B: Process E (có thể giao lặp)
+    R-->>P: 202 Accepted / 2xx per contract
+    I->>Q: Event E published from outbox
+    Q->>B: Process E (may redeliver)
     B->>B: Idempotent business transition
-    B-->>Q: Kết quả / ACK nội bộ
+    B-->>Q: Result / internal ACK
 ```
 
-Thông thường **`2xx` thông báo cho sender rằng delivery đã được chấp nhận** theo hợp đồng provider–receiver. Nó **không nhất thiết** chứng minh event đã tạo mọi side effect downstream. Nếu bên gửi yêu cầu ACK chỉ sau xử lý nghiệp vụ hoàn tất, hai bên phải mô tả chính sách khác và cân nhắc timeout/delivery retry.
+Typically **`2xx` tells the sender the delivery was accepted** under the provider–receiver contract. It **does not necessarily** prove all downstream side effects completed. If a sender requires ACKs only after business completion, both sides must document that policy and size timeouts/retries accordingly.
 
-### 11.4. Record trùng nhưng nội dung khác
+### 11.4. Duplicate ID Yet Different Content
 
-Nếu hai webhook đều có `eventId=evt-0192` trong cùng provider nhưng một thông báo `DELIVERED`, thông báo kia `CANCELLED`, receiver không nên:
+If two webhooks share `eventId=evt-0192` under the same provider yet one says `DELIVERED` and the other says `CANCELLED`, the receiver must never:
 
-- Bỏ qua sự khác biệt như trùng hoàn toàn nếu không có bảo đảm event ID là bất biến.
-- Tự chọn thông điệp mới nhất theo thời gian nhận mà không kiểm tra sự thật nghiệp vụ.
-- Thực thi cả hai như hai event độc lập với cùng ID.
+- Ignore the difference as an ordinary duplicate without guaranteed immutable event IDs.
+- Blindly pick the latest arrival without checking business truth.
+- Execute both as independent events sharing one ID.
 
-Nên đánh dấu **conflict/quarantine**, lưu chứng cứ kỹ thuật tối thiểu, kiểm tra contract với provider và đối soát nếu cần. **Nếu provider ký lại một event logic với timestamp delivery khác**, raw bytes của hai delivery có thể khác nhưng **event payload logic giống nhau**; không dùng hash nguyên HTTP body để kết luận “khác event” khi contract chỉ bảo đảm ID logic bất biến.
+Mark it **conflict/quarantine**, store minimal technical evidence, verify the provider contract, and reconcile if needed. **When a provider re-signs a logical event with a new delivery timestamp**, raw HTTP bytes differ while **the logical event payload remains identical**; never hash the entire HTTP request to flag "different event" when the contract only keeps logical event IDs immutable.
 
-### 11.5. Thời hạn lưu dedup và quá trình dọn dẹp
+### 11.5. Dedup Retention and Cleanup
 
-Một hệ thống phải cân đối:
+Systems must balance:
 
-- **Retention của provider:** provider retry tối đa bao lâu?
-- **Khả năng replay thủ công:** provider có API gửi lại event cũ theo yêu cầu không?
-- **Tính bất biến nghiệp vụ:** sự kiện có thể kích hoạt thanh toán, tạo nhãn, gửi thông báo hay chỉ cập nhật snapshot?
-- **Dung lượng:** hàng triệu event ID cần chính sách partition/archival phù hợp.
+- **Provider retention:** how long can the provider retry?
+- **Manual replay:** does the provider expose an API to resend older events on demand?
+- **Business invariance:** can the event trigger payouts, generate labels, send alerts, or just update snapshots?
+- **Storage volume:** millions of event IDs require partitioning and archival policies.
 
-Không xóa bản ghi `RECEIVED` đang chờ xử lý chỉ vì đến hạn TTL, khiến một delivery mới được coi là chưa gặp và kích hoạt tác dụng phụ song song. Cần phân biệt **chính sách lưu bằng chứng dedup** với **vòng đời công việc đang xử lý**.
+Never purge pending `RECEIVED` records merely because TTL elapsed, causing a redelivery to appear brand-new and trigger parallel side effects. Separate **dedup evidence retention** from **active job lifecycles**.
 
-## 12. Chống replay không thay thế idempotency nghiệp vụ
+## 12. Anti-Replay Does Not Replace Business Idempotency
 
-### 12.1. Sự kiện hợp lệ có thể được gửi nhiều lần với ID khác nhau
+### 12.1. Valid Events Can Arrive Multiple Times With Different IDs
 
-Ví dụ provider phát hai event logic khác nhau:
+Suppose a provider emits two distinct logical events:
 
 ```json
 {
@@ -611,7 +611,7 @@ Ví dụ provider phát hai event logic khác nhau:
 }
 ```
 
-và:
+and:
 
 ```json
 {
@@ -622,11 +622,11 @@ và:
 }
 ```
 
-Nếu provider thực sự gửi hai event khác ID nhưng cùng phản ánh **một lần giao hàng**, dedup chỉ theo event ID **không bảo đảm** tránh hai lần cộng thưởng cho khách. Cần xác định **business idempotency key** hoặc trạng thái chuyển đổi đơn hướng cho side effect có thể lặp.
+If the provider genuinely emits two distinct event IDs representing **one delivery**, event-ID deduplication **does not prevent** crediting customer rewards twice. You need a **business idempotency key** or monotonic state transition guarding repeatable side effects.
 
-### 12.2. Xử lý chuyển trạng thái lũy đẳng
+### 12.2. Idempotent State Transition Handling
 
-Một quy tắc nghiệp vụ minh họa:
+An illustrative business rule:
 
 ```text
 shipment = loadShipmentInAuthorizedScope(event.shipmentId, sender)
@@ -639,12 +639,12 @@ else:
     rejectOrQuarantineBusinessConflict(event)
 ```
 
-Nhưng **kiểm tra rồi cập nhật không nguyên tử** vẫn có race. Nếu việc chuyển sang `DELIVERED` kích hoạt một phần thưởng hoặc hóa đơn, cần bảo vệ “chỉ tạo tác dụng phụ một lần” bằng transaction, unique constraint hoặc cơ chế idempotent phù hợp với nghiệp vụ.
+Yet **non-atomic check-then-update** still races. If transitioning to `DELIVERED` triggers a reward or invoice, enforce "trigger side effect once" using transactions, unique constraints, or domain-appropriate idempotency.
 
-Ví dụ:
+Example:
 
 ```sql
--- Mô hình minh họa, cần thêm các điều kiện quyền và trạng thái.
+-- Illustrative model; add full permission and state conditions.
 UPDATE shipments
 SET status = 'DELIVERED',
     version = version + 1
@@ -653,15 +653,15 @@ WHERE id = :shipment_id
   AND status = 'IN_TRANSIT';
 ```
 
-Kiểm tra số hàng cập nhật giúp xác định có chuyển trạng thái hay không. Tuy nhiên nếu các trạng thái khác cũng cho phép chuyển, phải dùng **state machine thực của API**, không chỉ một điều kiện cố định. Với phần thưởng hoặc outbox, cần ghi hiệu ứng đó **nhất quán cùng quyết định chuyển trạng thái**.
+Checking affected rows tells whether a transition actually occurred. If other states may also transition, enforce the **real API state machine** rather than one hardcoded condition. For rewards or outbox messages, write those effects **consistently within the same transition decision**.
 
-### 12.3. Event được ký đúng vẫn có thể lỗi thời
+### 12.3. Validly Signed Events Can Still Be Stale
 
-Giả sử shipment đã `DELIVERED`, nhưng hệ thống nhận webhook `IN_TRANSIT` đến muộn. Chữ ký hoàn toàn hợp lệ; nó không chứng minh trạng thái này vẫn là mới nhất.
+Suppose a shipment is already `DELIVERED`, yet a delayed `IN_TRANSIT` webhook arrives. Its signature is completely valid; it still does not prove that status is the latest.
 
-Nếu provider cung cấp sequence/version **đáng tin cho một stream**, receiver có thể so phiên bản tại điểm ghi. Nếu provider chỉ có `occurredAt`, cần cân nhắc clock skew, quy tắc chuyển trạng thái và đối soát với nguồn có thẩm quyền. **Thời điểm nhận HTTP không phải thứ tự nghiệp vụ chắc chắn.**
+If the provider supplies a **reliable per-stream sequence/version**, compare versions at the write point. If the provider only sends `occurredAt`, account for clock skew, state-transition rules, and authoritative reconciliation. **HTTP arrival time is never guaranteed business order.**
 
-Một mô hình sequence minh họa:
+An illustrative sequence check:
 
 ```text
 if event.sequence <= stored.providerSequence:
@@ -672,24 +672,24 @@ else:
     queueForReconciliationIfGapsMatter()
 ```
 
-Chỉ dùng thuật toán này nếu **sequence liên tục và có phạm vi rõ** theo contract. Không giả mọi provider dùng version liên tục; có provider cố tình bỏ event trung gian hoặc gửi snapshot độc lập.
+Use this logic only when **sequences are contiguous and scoped per contract**. Never assume every provider uses contiguous versions; some intentionally omit intermediate events or emit independent snapshots.
 
-### 12.4. Side effect ngoài database cần bảo vệ riêng
+### 12.4. External Side Effects Outside the Database Need Dedicated Protection
 
-Receiver có thể:
+A receiver might:
 
-1. Ghi trạng thái shipment.
-2. Phát event cho Orders Service.
-3. Gửi SMS cho khách.
-4. Tạo hóa đơn vận chuyển.
+1. Write shipment status.
+2. Emit an event to Orders Service.
+3. Send an SMS to the customer.
+4. Create a shipping invoice.
 
-Một transaction ở database Shipment **không tự rollback** SMS đã gửi hay hóa đơn ở API bên ngoài. Phải dùng **transactional outbox, consumer inbox, idempotency keys và đối soát** tại các ranh giới có tác dụng phụ. Tránh tuyên bố “exactly-once end-to-end” chỉ vì đã có bảng `webhook_inbox`.
+A transaction on the shipment DB **does not automatically roll back** sent SMS messages or external API invoices. Use **transactional outboxes, consumer inboxes, idempotency keys, and reconciliation** across side-effecting boundaries. Never claim "exactly-once end-to-end" solely because a `webhook_inbox` table exists.
 
-## 13. Xác thực nguồn trước rồi phân quyền tác động lên tài nguyên
+## 13. Authenticate Origin First, Then Authorize Resource Actions
 
-### 13.1. Sender identity phải ánh xạ từ khóa đã xác minh
+### 13.1. Sender Identity Must Map From Verified Keys
 
-Nếu key `carrier17-key-2026-11` thuộc `CAR-17`, sau khi HMAC hợp lệ hệ thống có thể có identity:
+If key `carrier17-key-2026-11` belongs to `CAR-17`, after valid HMAC verification the system establishes:
 
 ```text
 VerifiedSender {
@@ -699,11 +699,11 @@ VerifiedSender {
 }
 ```
 
-Thông tin này đến từ cấu hình server sau verify, **không được lấy từ trường `carrierId` do body tự khai** rồi coi là identity.
+This identity comes from server configuration after verification—**never take a self-declared `carrierId` from the body** and treat it as identity.
 
-### 13.2. Quyền trên từng shipment
+### 13.2. Per-Shipment Authorization
 
-Giả sử event:
+Suppose an event says:
 
 ```json
 {
@@ -715,17 +715,17 @@ Giả sử event:
 }
 ```
 
-Nhưng key đã được xác minh thuộc `CAR-17`. Hệ thống phải kiểm tra quan hệ của shipment và chính sách xem `CAR-17` có được cập nhật `SHP-9027` không. Một chữ ký của carrier 17 **không cấp quyền cho carrier 91** và không cho phép tự đổi carrier trong body.
+while the verified key belongs to `CAR-17`. The system must check the shipment's assignment and policy to confirm whether `CAR-17` is allowed to update `SHP-9027`. Carrier 17's signature **does not grant Carrier 91's permissions** or permit spoofing carrier IDs inside the body.
 
-### 13.3. Event type cũng là một quyền
+### 13.3. Event Type Is Also a Permission
 
-Một sender có thể được phép báo `shipment.picked_up` và `shipment.delivered` nhưng không được phép phát `payment.refunded`, `order.cancelled` hoặc `admin.role_granted`. **Không dùng một webhook endpoint đa dụng** nhận bất kỳ `eventType` rồi dispatch sang handler quyền cao chỉ vì chữ ký hợp lệ của một đối tác bất kỳ.
+A sender may be authorized for `shipment.picked_up` and `shipment.delivered` yet barred from emitting `payment.refunded`, `order.cancelled`, or `admin.role_granted`. **Never build one catch-all webhook endpoint** dispatching arbitrary `eventType` values to privileged handlers merely because a partner's signature verified.
 
-Nên dùng allowlist event types theo sender và schema/handler rõ, từ chối loại không hỗ trợ. Các hành động ảnh hưởng tiền, quyền hoặc thông tin cá nhân cần kiểm tra policy riêng ở nghiệp vụ.
+Enforce per-sender event-type allowlists and explicit schemas/handlers, rejecting unsupported types. Actions affecting money, permissions, or personal data require dedicated business policy checks.
 
-### 13.4. Không dùng webhook như kênh cấp quyền ngầm
+### 13.4. Never Use Webhooks as an Implicit Privilege-Granting Channel
 
-Nếu body có:
+If a body contains:
 
 ```json
 {
@@ -737,70 +737,70 @@ Nếu body có:
 }
 ```
 
-server không được đổi `tenantId`/`ownerId` dựa trên input ngoài phạm vi. Những field có quyền cao phải do hệ thống sở hữu dữ liệu/ủy quyền quyết định. **Signature authentication, business authorization, schema validation và field-level protection là bốn lớp độc lập**.
+the server must never reassign `tenantId`/`ownerId` from out-of-scope input. Privileged fields belong to the data/authorization authority. **Signature authentication, business authorization, schema validation, and field-level protection are four independent layers.**
 
-## 14. Vòng đời secret và rotation không làm gián đoạn webhook
+## 14. Secret Lifecycles and Zero-Downtime Rotation
 
-### 14.1. Shared secret phải được quản lý như credential
+### 14.1. Shared Secrets Must Be Managed as Credentials
 
-Với HMAC, shared secret cho phép **tạo chữ ký hợp lệ**, nên phải:
+With HMAC, shared secrets allow **creating valid signatures**, so you must:
 
-- Sinh secret đủ entropy bằng bộ sinh số ngẫu nhiên mật mã phù hợp.
-- Lưu trong secret manager/KMS hoặc kho bí mật của hạ tầng, không trong source code, ảnh container hay frontend.
-- Cấp quyền đọc secret tối thiểu cho receiver/service cần verify.
-- Tách secret giữa production/test và giữa những provider/account khi có thể.
-- Không đưa nguyên secret vào dashboard, trace, error response, email hoặc log.
-- Có thủ tục báo lộ, vô hiệu hóa, phát hành secret mới và xác minh hiệu lực.
+- Generate secrets with sufficient entropy using a cryptographically secure random generator.
+- Store them in a secret manager/KMS or infrastructure vault—never in source code, container images, or frontends.
+- Grant least-privilege read access only to receivers/services that verify.
+- Separate secrets across production/test environments and across providers/accounts whenever possible.
+- Never print raw secrets in dashboards, traces, error responses, emails, or logs.
+- Maintain procedures to report leaks, revoke, issue new secrets, and verify rollout.
 
-Nếu secret bị lộ, attacker có thể tạo webhook được ký đúng; **timestamp và event ID không chữa được việc kẻ khác đã có khả năng ký**. Phải đổi khóa và đánh giá những event đã nhận trong thời gian nghi vấn.
+If a secret leaks, attackers can forge validly signed webhooks; **timestamps and event IDs cannot stop an attacker who can sign**. Rotate keys and audit events received during the suspected exposure window.
 
-### 14.2. Luân chuyển khóa có thời gian chồng lấp
+### 14.2. Overlapping Key Rotation
 
-Một quy trình minh họa:
+An illustrative procedure:
 
 ```mermaid
 flowchart LR
-    A["Cấp key mới"] --> B["Receiver tin key cũ + key mới có giới hạn"]
-    B --> C["Provider chuyển sang ký bằng key mới"]
-    C --> D["Quan sát request ký bằng key mới thành công"]
-    D --> E["Hết cửa sổ delivery hợp lệ của key cũ"]
-    E --> F["Thu hồi key cũ, kiểm tra bị từ chối"]
+    A["Provision new key"] --> B["Receiver trusts old + new keys boundedly"]
+    B --> C["Provider switches to signing with new key"]
+    C --> D["Observe requests signed with new key succeeding"]
+    D --> E["Valid delivery window for old key expires"]
+    E --> F["Revoke old key, verify rejection"]
 ```
 
-**Không bắt buộc thử tất cả secret** nếu đã có `keyId` định tuyến; có thể dùng keyId chọn từ tập khóa đã cấu hình rồi verify. Nếu provider gửi nhiều chữ ký trong rotation, phải áp dụng đúng cơ chế của provider. Giới hạn số khóa/thuật toán thử để không biến mỗi request thành tải crypto lớn.
+**Do not try every secret blindly** when `keyId` routes selection; use `keyId` to pick from configured keys and verify. If a provider sends multiple signatures during rotation, implement the provider's exact scheme. Limit how many keys/algorithms are attempted per request to avoid turning verification into CPU DoS.
 
-Với event gửi lại sau rotation, cần biết provider có **ký lại bằng key đang hoạt động** hay giữ chữ ký cũ. Giữ key cũ quá lâu làm tăng rủi ro; thu hồi quá sớm có thể làm event hợp lệ bị từ chối. **Đây là phần của webhook contract và quy trình vận hành**, không chỉ thao tác thay một biến môi trường.
+For events retried after rotation, clarify whether the provider **re-signs with the currently active key** or keeps old signatures. Keeping old keys too long expands exposure; revoking too early rejects valid retries. **This is part of the webhook contract and operations**, not merely flipping an environment variable.
 
-### 14.3. Sự cố lộ khóa
+### 14.3. Key-Compromise Incident Response
 
-Một quy trình phản ứng có thể gồm:
+A response workflow may include:
 
-1. Vô hiệu hóa khóa bị lộ theo mức khẩn cấp và điều phối với provider.
-2. Phát hành khóa mới và cập nhật receiver qua kênh bảo vệ.
-3. Kiểm tra log/metrics event bất thường theo provider, resource, event type và thời gian.
-4. Đối soát các trạng thái/tác dụng phụ có khả năng bị giả mạo.
-5. Giới hạn hoặc tạm dừng sự kiện nhạy cảm nếu chưa xác minh được an toàn.
-6. Bảo đảm các tài khoản khác không dùng chung secret bị lộ.
+1. Urgently revoke the compromised key in coordination with the provider.
+2. Issue a new key and update the receiver over a protected channel.
+3. Audit logs/metrics for anomalous events by provider, resource, event type, and time.
+4. Reconcile states and side effects that could have been forged.
+5. Restrict or pause sensitive events until safety is confirmed.
+6. Ensure other accounts do not share the compromised secret.
 
-Không xem việc đổi secret là hoàn tất xử lý sự cố nếu event giả **đã được nhận và áp dụng** trước đó.
+Never treat rotating the secret as finishing incident response if forged events **were already accepted and applied** earlier.
 
-## 15. HTTP acknowledgment, timeout và retry của sender
+## 15. HTTP Acknowledgments, Timeouts, and Sender Retries
 
-### 15.1. Bên gửi thường cần một câu trả lời nhanh
+### 15.1. Senders Usually Need Fast Replies
 
-Một webhook sender thường đặt timeout ngắn cho request HTTP. Nếu receiver xử lý đồng bộ một chuỗi tác vụ lâu, sender có thể không nhận `2xx` và **retry cùng event** trong khi receiver đầu tiên vẫn đang chạy.
+Webhook senders typically impose short HTTP request timeouts. If a receiver runs a long synchronous chain, the sender may miss `2xx` and **retry the same event** while the first receiver is still running.
 
-Mô hình phù hợp khi xử lý dài:
+An appropriate pattern for heavy processing:
 
-1. Kiểm tra header/body trong giới hạn.
-2. Verify signature, freshness, schema và quyền sender.
-3. Ghi nhận **bền vững** event và khóa dedup.
-4. ACK sớm theo contract.
-5. Worker xử lý nghiệp vụ độc lập, có retry/idempotency và giám sát.
+1. Validate headers/body within limits.
+2. Verify signature, freshness, schema, and sender permissions.
+3. **Durably persist** the event and dedup key.
+4. ACK quickly per contract.
+5. Independent workers run business logic with retries, idempotency, and monitoring.
 
-**ACK là cam kết tiếp nhận**, không nhất thiết là cam kết xử lý xong. Provider và consumer phải thống nhất semantic này để tránh bên gửi chờ một kết quả mà receiver không thể trả ngay.
+**ACK is an acceptance commitment**, not necessarily a processing-completion commitment. Providers and consumers must agree on these semantics so senders do not wait for outcomes receivers cannot produce synchronously.
 
-### 15.2. Ví dụ response khi đã tiếp nhận
+### 15.2. Example Acceptance Response
 
 ```http
 HTTP/1.1 202 Accepted
@@ -813,9 +813,9 @@ Cache-Control: no-store
 }
 ```
 
-Trong ví dụ, receiver đã **commit durable inbox/outbox** trước khi trả `202`; worker có thể chưa cập nhật shipment. Một provider khác có thể yêu cầu bất cứ `2xx` nào, hoặc chỉ chấp nhận `200`/`204`. **Không suy đoán chính sách retry của provider từ HTTP status chung**; phải đọc hợp đồng delivery của chính provider.
+In this example, the receiver **committed durable inbox/outbox** before returning `202`; workers might not have updated the shipment yet. Other providers may accept any `2xx`, or only `200`/`204`. **Never guess a provider's retry policy from generic HTTP status rules**; read that provider's delivery contract.
 
-### 15.3. Ví dụ response cho event trùng
+### 15.3. Example Response for Duplicate Events
 
 ```http
 HTTP/1.1 200 OK
@@ -827,38 +827,38 @@ Content-Type: application/json
 }
 ```
 
-Nếu event logic **đã được xác minh và nhận bền vững**, trả `2xx` cho delivery trùng thường hữu ích: provider biết không cần tiếp tục retry, còn receiver không chạy lại tác dụng phụ. Không có nghĩa đã bỏ kiểm tra signature: **mỗi delivery vẫn phải được xác minh** theo hợp đồng trước khi quyết định ACK an toàn.
+Once a logical event is **verified and durably accepted**, returning `2xx` for duplicate deliveries is helpful: the provider knows to stop retrying while the receiver avoids re-running side effects. This does not skip signature checks: **every delivery must still be verified** per contract before safely returning an ACK.
 
-### 15.4. Khi nào trả 4xx hay 5xx?
+### 15.4. When to Return 4xx vs. 5xx
 
-| Tình huống | Phản hồi có thể phù hợp | Lưu ý |
+| Scenario | Potentially Appropriate Response | Notes |
 | --- | --- | --- |
-| Body không đúng schema hoặc event type không hỗ trợ | `400 Bad Request` hoặc `422 Unprocessable Content` theo contract | Không xử lý event |
-| Chữ ký sai, không xác minh được sender | `400`/`403` hoặc mã xác thực phù hợp theo cơ chế đã định nghĩa | Với `401` HTTP cần challenge `WWW-Authenticate` thích hợp |
-| Timestamp quá cũ hoặc quá xa tương lai | Mã 4xx có code rõ theo contract | Có thể là replay hoặc lệch đồng hồ |
-| Sender xác thực đúng nhưng không có quyền với shipment | `403` hoặc cách từ chối an toàn theo policy | Không lộ tenant/tài nguyên nhạy cảm |
-| Event đã tiếp nhận bền vững, delivery trùng | `2xx` theo contract | Không chạy lại nghiệp vụ |
-| Inbox/queue không thể ghi bền vững | `503 Service Unavailable` hoặc lỗi tạm phù hợp | **Không ACK thành công** khi chưa đạt cam kết |
-| Hệ thống vượt quota receiver/provider | `429 Too Many Requests` nếu chính sách quota phù hợp | Provider retry theo contract và `Retry-After` nếu hỗ trợ |
-| Body quá lớn | `413 Content Too Large` | Bảo vệ parsing và memory |
-| Nội bộ xảy ra lỗi không dự đoán được | `500` hoặc `503` tùy nguyên nhân | Không tiết lộ bí mật và stack trace |
+| Malformed schema or unsupported event type | `400 Bad Request` or `422 Unprocessable Content` per contract | Do not process event |
+| Bad signature, sender unverified | `400`/`403` or auth code per defined mechanism | HTTP `401` requires an appropriate `WWW-Authenticate` challenge |
+| Timestamp too old or too far in future | 4xx with clear code per contract | Possible replay or clock skew |
+| Sender authenticated yet unauthorized for shipment | `403` or safe rejection per policy | Do not leak sensitive tenant/resource info |
+| Event durably accepted, duplicate delivery | `2xx` per contract | Do not re-run business logic |
+| Unable to durably commit inbox/queue | `503 Service Unavailable` or temporary error | **Do not ACK success** if commitment not met |
+| System exceeds receiver/provider quota | `429 Too Many Requests` if quota policy fits | Provider retries per contract and `Retry-After` if supported |
+| Body too large | `413 Content Too Large` | Protects parsing and memory |
+| Unexpected internal error | `500` or `503` depending on cause | Do not leak secrets or stack traces |
 
-`401` và `403` có semantics HTTP riêng; **không phải mọi chữ ký sai đều bắt buộc nhận `401`** khi API không định nghĩa HTTP authentication scheme/challenge tương ứng. Mục đích của contract là giúp sender biết request **không hợp lệ vĩnh viễn** hay **cần retry sau**.
+`401` and `403` have distinct HTTP semantics; **not every bad signature must return `401`** when the API defines no HTTP authentication scheme/challenge. The contract's goal is telling the sender whether the request is **permanently invalid** or **should be retried later**.
 
-### 15.5. Không coi mọi 4xx là dừng mãi hoặc mọi 5xx là retry mãi
+### 15.5. Never Assume All 4xx Stop Forever or All 5xx Retry Forever
 
-Provider có thể áp dụng chính sách cố định cho delivery:
+Providers apply varying delivery policies:
 
-- Retry tất cả non-2xx trong một khoảng thời gian.
-- Chỉ retry 5xx/429, không retry 4xx.
-- Retry với exponential backoff, giới hạn ngày và dead-letter delivery.
-- Cho operator phát lại event thủ công.
+- Retry all non-2xx within a window.
+- Retry only 5xx/429, never 4xx.
+- Retry with exponential backoff, multi-day limits, and dead-letter deliveries.
+- Allow operators to replay events manually.
 
-Receiver cần công bố và kiểm thử **kết quả quan sát được**, đồng thời biết giới hạn provider thực tế. Nếu provider retry `403` vô hạn khi key đã bị thu hồi, cần phối hợp xử lý hoặc tạm tắt subscription chứ không hy vọng thay mã HTTP sẽ tự điều phối đúng mọi trường hợp.
+Receivers should publish and test **observable outcomes** while understanding real provider limits. If a provider retries `403` forever after key revocation, coordinate remediation or disable the subscription rather than expecting status-code tweaks alone to manage everything.
 
-### 15.6. Timeout sender không rollback receiver
+### 15.6. Sender Timeout Does Not Roll Back the Receiver
 
-Nếu receiver đã ghi inbox nhưng sender không nhận `202` vì mất mạng, sender sẽ retry. Receiver phải tìm được event cũ và trả ACK mà **không tạo job thứ hai** cho cùng event logic.
+If the receiver persisted the inbox while the sender missed `202` due to network loss, the sender retries. The receiver must find the existing event and return an ACK without **creating a second job** for the same logical event.
 
 ```mermaid
 sequenceDiagram
@@ -866,100 +866,100 @@ sequenceDiagram
     participant P as Provider
     participant R as Receiver
     participant I as Durable Inbox
-    P->>R: POST event E, signature hợp lệ
-    R->>I: INSERT event E và outbox
+    P->>R: POST event E, valid signature
+    R->>I: INSERT event E and outbox
     I-->>R: COMMIT
-    R--xP: 202 response mất
-    Note over P,R: Provider chưa biết E đã được nhận
-    P->>R: Retry E (có thể ký lại)
-    R->>R: Verify lại signature/freshness
-    R->>I: Check atomic dedup (provider,E)
-    I-->>R: Đã tiếp nhận
+    R--xP: 202 response lost
+    Note over P,R: Provider does not know whether E was accepted
+    P->>R: Retry E (possibly re-signed)
+    R->>R: Re-verify signature/freshness
+    R->>I: Atomic dedup check (provider,E)
+    I-->>R: Already accepted
     R-->>P: 200 ALREADY_ACCEPTED
 ```
 
-Chữ ký mới ở lần retry **không đồng nghĩa event logic mới**. Và nếu sender giữ nguyên chữ ký/timestamp nhưng đã quá cửa sổ, cần cơ chế retry được thống nhất thay vì tắt freshness check.
+A fresh signature on retry **does not mean a new logical event**. And if a sender reuses the original signature/timestamp past the window, agree on a proper retry contract rather than turning off freshness checks.
 
-## 16. Bảo vệ receiver trước lưu lượng hoặc payload không tin cậy
+## 16. Protecting Receivers Against Untrusted Traffic and Payloads
 
-### 16.1. Bảo vệ trước khi dùng crypto nặng hoặc parse dữ liệu
+### 16.1. Defend Before Heavy Crypto or Data Parsing
 
-Một endpoint webhook public thường có thể bị gọi liên tục bởi nguồn không liên quan. Dù chữ ký sai, server vẫn tiêu thụ CPU/memory nếu:
+Public webhook endpoints can be bombarded by unrelated callers. Even with invalid signatures, servers waste CPU/memory if they:
 
-- Đọc request body quá lớn vào RAM.
-- Thử hàng trăm khóa cho mỗi request.
-- Parse JSON sâu hoặc giải nén payload có kích thước nở cực lớn.
-- Ghi toàn bộ body và header vào log.
-- Mở kết nối DB để tra cứu event trước khi xác minh nguồn.
+- Buffer huge request bodies into RAM.
+- Trial-verify hundreds of keys per request.
+- Parse deeply nested JSON or decompress zip-bomb payloads.
+- Dump entire bodies and headers into logs.
+- Open DB connections to look up events before verifying origin.
 
-Những kiểm soát cần có:
+Required protections:
 
-| Điểm bảo vệ | Ví dụ |
+| Defense Point | Example |
 | --- | --- |
-| Gateway/ingress | TLS, giới hạn body/header, connection timeout, route allowlist |
-| Chọn khóa | Giới hạn định dạng key ID, lookup trong tập key đã cấu hình |
-| Signature verification | Thư viện chuẩn, thuật toán cho phép, so sánh an toàn |
-| Parser | Chỉ hỗ trợ content type và schema được công bố, giới hạn depth/array |
-| Inbox/DB | Unique constraint, transaction ngắn, index theo provider/event |
-| Queue | Bounded backlog, retry budget, DLQ và quan sát |
-| Business worker | Concurrency limit và idempotent side effects |
-| Logging | Redact credential/signature, giới hạn PII và kích thước log |
+| Gateway/ingress | TLS, body/header limits, connection timeouts, route allowlists |
+| Key selection | Restrict key ID format, look up in configured keyset |
+| Signature verification | Standard libraries, allowlisted algorithms, constant-time comparison |
+| Parser | Support only published content types and schemas; cap depth/arrays |
+| Inbox/DB | Unique constraints, short transactions, indexes on provider/event |
+| Queue | Bounded backlog, retry budgets, DLQs, and observability |
+| Business worker | Concurrency limits and idempotent side effects |
+| Logging | Redact credentials/signatures, cap PII and log sizes |
 
-### 16.2. Rate limit không tự thay chữ ký
+### 16.2. Rate Limits Do Not Replace Signatures
 
-Giới hạn 100 request/giây có thể giảm DoS, nhưng **một request giả duy nhất** đủ gây sai trạng thái shipment nếu backend không xác minh. Ngược lại, verify HMAC đúng cho 10.000 request/giây không có nghĩa receiver đủ công suất nhận và xử lý tất cả.
+Capping at 100 requests/second mitigates DoS, yet **a single forged request** suffices to corrupt shipment state if verification is skipped. Conversely, validating HMACs at 10,000 requests/second does not mean the receiver has capacity to ingest and process all of them.
 
-**Authentication và availability** là hai mục tiêu khác nhau. Cần cả signature verification, authorization và capacity protection phù hợp.
+**Authentication and availability** are separate goals. Both signature verification, authorization, and capacity protections are needed.
 
-### 16.3. Không dùng Origin/CORS để xác thực webhook
+### 16.3. Never Use Origin/CORS to Authenticate Webhooks
 
-Webhook thường là **server-to-server HTTP**, không phải browser request có chính sách same-origin. `Origin` có thể vắng mặt hoặc bị gửi giả; CORS không phải bảo vệ cho webhook public. Nếu endpoint dùng firewall/mTLS, đó là lớp mạng/kết nối riêng và vẫn cần chính sách event.
+Webhooks are typically **server-to-server HTTP**, not browser requests subject to same-origin rules. `Origin` may be absent or forged; CORS does not protect public webhooks. Firewalls/mTLS provide network/connection layers while still requiring event-level policies.
 
-### 16.4. Chú ý response time và dead-letter queue
+### 16.4. Watch Response Times and Dead-Letter Queues
 
-Nếu event sau khi verify bị lỗi nghiệp vụ kéo dài (ví dụ shipment chưa tồn tại do thứ tự đồng bộ), không nên giữ HTTP connection chờ hàng chục phút. Có thể nhận event bền vững, lưu trạng thái `PENDING_RECONCILIATION`, đưa vào queue có giới hạn và ACK theo contract. **Chỉ ACK khi thật sự có khả năng phục hồi/đối soát và quyền xử lý**, không dùng queue như nơi quên event.
+If a verified event encounters a prolonged business snag (e.g., shipment not yet created due to sync ordering), do not hold the HTTP connection open for tens of minutes. Durably persist the event as `PENDING_RECONCILIATION`, enqueue within bounds, and ACK per contract. **ACK only when recovery/reconciliation and authorization are genuinely ensured**, never using queues as a place to lose events.
 
-DLQ không làm event an toàn hay đúng nghiệp vụ; nó là công cụ lưu trường hợp không xử lý được để operator hoặc quy trình tự động điều tra trong chính sách retention và bảo mật dữ liệu.
+A DLQ does not make an event safe or valid; it holds unprocessable items for operators or automated recovery under data-retention and security policies.
 
-## 17. Quan sát, audit và đối soát một webhook từ đầu tới cuối
+## 17. Observing, Auditing, and Reconciling Webhooks End-to-End
 
-### 17.1. Một HTTP request không nhất thiết là một business event
+### 17.1. One HTTP Request Is Not Always One Business Event
 
-Các định danh phục vụ những mục tiêu khác nhau:
+Identifiers serve distinct goals:
 
-| Trường | Phạm vi | Ví dụ mục đích |
+| Field | Scope | Example Purpose |
 | --- | --- | --- |
-| `requestId` | Một lượt HTTP delivery tới receiver | Truy dấu request trong gateway và logs |
-| `deliveryId` | Một lần provider cố gửi HTTP | Đối chiếu số lần provider retry |
-| `eventId` | Một event logic của provider | Dedup request giao lại |
-| `providerId` | Danh tính sender đã xác minh | Chọn namespace ID và quyền sender |
-| `shipmentId` | Đối tượng nghiệp vụ | Kiểm tra quyền, trạng thái và quan hệ |
-| `businessOperationId` | Một tác dụng phụ cụ thể | Chống tạo invoice/SMS/nhãn trùng khi worker retry |
+| `requestId` | One HTTP delivery hop to receiver | Trace request across gateway and logs |
+| `deliveryId` | One provider HTTP send attempt | Reconcile provider retry counts |
+| `eventId` | One provider logical event | Deduplicate redelivered requests |
+| `providerId` | Verified sender identity | Scope IDs and sender permissions |
+| `shipmentId` | Business object | Check permissions, state, and relations |
+| `businessOperationId` | One specific side effect | Prevent duplicate invoices/SMS/labels across worker retries |
 
-**Request ID** có thể khác ở mỗi lần retry; **event ID** có thể giữ nguyên. Không dùng `X-Request-Id` do ingress tạo mới làm dedup key cho event logic, và không dùng `shipmentId` để bỏ qua toàn bộ event về shipment.
+**Request ID** may differ on every retry; **event ID** stays stable. Never use an ingress-generated `X-Request-Id` as a logical-event dedup key, and never use `shipmentId` to suppress subsequent valid events about that shipment.
 
-### 17.2. Những metrics nên tách riêng
+### 17.2. Metrics to Track Separately
 
-| Tín hiệu | Điều có thể phát hiện |
+| Signal | What It Detects |
 | --- | --- |
-| `webhook_received_total` theo provider và event type | Tổng delivery đến, phân loại tải |
-| `webhook_signature_invalid_total` | Chữ ký sai, cấu hình key lệch hoặc request giả |
-| `webhook_timestamp_rejected_total` | Replay ngoài cửa sổ hoặc clock skew |
-| `webhook_unknown_key_total` | Key rotation sai hoặc keyId giả |
-| `webhook_deduplicated_total` | Delivery trùng hợp lệ |
-| `webhook_event_id_conflict_total` | Cùng event ID nhưng payload logic khác |
-| `webhook_business_denied_total` | Sender hợp lệ nhưng không có quyền trên resource/event type |
-| `webhook_inbox_commit_failed_total` | Không thể ACK an toàn |
-| `webhook_processing_lag_seconds` | Từ receivedAt tới business processedAt |
-| `webhook_queue_depth` và DLQ depth | Backlog, worker không theo kịp hoặc event bị kẹt |
-| `webhook_business_replay_skipped_total` | Side effect trùng được ngăn ở consumer |
-| `webhook_last_verified_at` theo provider | Phát hiện provider ngừng gửi hoặc chữ ký hỏng đồng loạt |
+| `webhook_received_total` by provider and event type | Total inbound deliveries and traffic mix |
+| `webhook_signature_invalid_total` | Bad signatures, key mismatch, or spoofing |
+| `webhook_timestamp_rejected_total` | Out-of-window replays or clock skew |
+| `webhook_unknown_key_total` | Broken key rotation or forged `keyId` |
+| `webhook_deduplicated_total` | Valid duplicate deliveries |
+| `webhook_event_id_conflict_total` | Same event ID with differing logical payloads |
+| `webhook_business_denied_total` | Valid sender lacking permission on resource/event type |
+| `webhook_inbox_commit_failed_total` | Failures preventing safe ACK |
+| `webhook_processing_lag_seconds` | Elapsed time from `receivedAt` to business `processedAt` |
+| `webhook_queue_depth` and DLQ depth | Backlogs, slow workers, or stuck events |
+| `webhook_business_replay_skipped_total` | Duplicate side effects blocked at consumer |
+| `webhook_last_verified_at` by provider | Provider silence or widespread signature breakage |
 
-Các tên metric là minh họa. Không đặt **raw event ID, phone, địa chỉ, token, signature hoặc body** làm label metric vì có thể gây cardinality lớn và rò rỉ dữ liệu. Nên dùng nhãn có tập giá trị giới hạn: provider đã cấu hình, nhóm event type, kết quả xác minh và nhóm lỗi.
+Metric names are illustrative. Never put **raw event IDs, phone numbers, addresses, tokens, signatures, or bodies** into metric labels, as they explode cardinality and leak data. Use bounded labels: configured provider, event type group, verification result, and error category.
 
-### 17.3. Log gì để điều tra mà vẫn bảo vệ bí mật?
+### 17.3. What to Log for Investigations While Protecting Secrets
 
-Có thể ghi:
+You can log:
 
 ```json
 {
@@ -973,82 +973,82 @@ Có thể ghi:
 }
 ```
 
-Chỉ dùng các thông tin này khi phù hợp với quy tắc phân quyền log của tổ chức. **Không ghi shared HMAC secret, private key, bearer token hay request body chứa dữ liệu cá nhân**. Với sự cố chữ ký sai, có thể ghi mã nguyên nhân cấp cao thay vì đưa toàn bộ signature và raw body vào log; việc giữ forensic evidence cần nơi lưu có kiểm soát riêng.
+Include these fields only within organizational log-access rules. **Never log shared HMAC secrets, private keys, bearer tokens, or PII-rich request bodies.** For invalid signatures, log high-level failure reason codes instead of dumping full signatures and raw bodies; forensic evidence needs a separately access-controlled store.
 
-### 17.4. Có đường đối soát khi event bị bỏ lỡ
+### 17.4. Provide a Reconciliation Path When Events Go Missing
 
-Chữ ký và dedup chỉ bảo vệ **những delivery đã tới và được xử lý theo contract**. Hệ thống vẫn có thể thiếu event vì provider không gửi, subscription bị tắt, inbox hỏng trước khi lưu hoặc quá thời gian retry.
+Signatures and dedup protect **deliveries that arrive and process under the contract**. Events can still go missing if the provider fails to send, the subscription is disabled, inbox storage fails before saving, or retries expire.
 
-Nếu trạng thái nghiệp vụ quan trọng, nên có:
+For critical business states, maintain:
 
-- API tra cứu trạng thái tài nguyên từ **nguồn có thẩm quyền**.
-- Cơ chế đối soát theo lịch hoặc theo sự kiện nghi ngờ thiếu.
-- Alert khi không có delivery từ provider trong khoảng thời gian bất thường.
-- Khả năng replay có kiểm soát theo event ID/operation ID từ provider nếu được hỗ trợ.
-- Quy tắc cập nhật trạng thái từ snapshot khi thiếu event và chống ghi đè version mới.
+- Resource lookup APIs from the **authoritative source**.
+- Scheduled or anomaly-triggered reconciliation.
+- Alerts when deliveries from a provider go silent abnormally.
+- Controlled replay by event ID / operation ID from the provider if supported.
+- Snapshot state-update rules when events are missed, guarding against overwriting newer versions.
 
-**Webhook không tự là cơ chế đồng bộ đáng tin cậy tuyệt đối.** Nó là thông báo được giao theo những bảo đảm có giới hạn; nếu cần chính xác dài hạn, phải có giải pháp đối chiếu với hệ thống nguồn.
+**Webhooks are not an unconditionally reliable synchronization bus.** They are notifications delivered under bounded guarantees; long-term accuracy requires reconciliation against the source system.
 
-## 18. Ma trận kiểm thử chữ ký, replay và nghiệp vụ
+## 18. Signature, Replay, and Business Test Matrix
 
-Các test dưới đây giả định hợp đồng mẫu: HMAC-SHA256, signing input là `ASCII(timestamp) + "." + rawBodyBytes`, body giới hạn, timestamp có cửa sổ, event ID nằm trong signed JSON, namespace dedup là `(verifiedProviderId, eventId)`. **Thay các giả định này theo hợp đồng provider thực**.
+Tests below assume the sample contract: HMAC-SHA256, signing input `ASCII(timestamp) + "." + rawBodyBytes`, bounded body, timestamp window, event ID inside signed JSON, dedup namespace `(verifiedProviderId, eventId)`. **Adapt assumptions to the real provider's contract.**
 
-| Mã test | Tình huống | Kết quả cần chứng minh |
+| Test ID | Scenario | Outcome to Prove |
 | --- | --- | --- |
-| A01 | Webhook ký bằng secret của provider đúng, raw body không đổi | Xác minh nguồn thành công và đi tới validation/policy |
-| A02 | Request không có signature | Bị từ chối, không ghi nghiệp vụ |
-| A03 | Signature sai một byte | Bị từ chối, không ghi inbox như event đã xác thực |
-| A04 | Body bị đổi `shipmentId` sau khi ký | Signature không khớp |
-| A05 | Body bị đổi `eventType` sau khi ký | Signature không khớp |
-| A06 | Timestamp header bị đổi nhưng signature cũ giữ nguyên | Signature không khớp nếu timestamp nằm trong signing input |
-| A07 | Provider dùng key/thuật toán không nằm trong allowlist | Không xác minh thành công |
-| A08 | Request tự chỉ URL khóa mới ngoài cấu hình | Không tải khóa tùy ý, không có SSRF |
-| A09 | Cùng JSON object nhưng đổi whitespace hoặc thứ tự key sau khi ký raw body | Không khớp signature; không serialize lại để “sửa” |
-| A10 | Body hợp lệ có Unicode tiếng Việt | Verify đúng **raw UTF-8 bytes** theo contract |
-| A11 | Header signature có định dạng hex lỗi/độ dài sai | Từ chối có kiểm soát, không crash |
-| A12 | Có hai header timestamp mâu thuẫn | Từ chối hoặc xử lý đúng quy tắc duy nhất của contract |
-| A13 | JSON có duplicate keys mà các parser hiểu khác | Không tạo hai cách diễn giải authority; từ chối biểu diễn mơ hồ |
-| A14 | Signature hợp lệ nhưng JSON không đúng schema | Không thực thi business handler |
-| A15 | IP nằm trong allowlist nhưng signature sai | Vẫn bị từ chối |
-| A16 | HTTPS request hợp lệ nhưng không có credential sender | Vẫn bị từ chối |
-| R01 | Timestamp nằm trong cửa sổ đã ký, signature hợp lệ | Tiếp tục đến dedup, không mặc nhiên coi event mới |
-| R02 | Timestamp quá cũ | Bị từ chối theo freshness policy |
-| R03 | Timestamp ở tương lai quá giới hạn | Bị từ chối; có metric clock skew |
-| R04 | Timestamp sai đơn vị milliseconds thay vì seconds | Không được chấp nhận nhầm như Unix seconds |
-| R05 | Replay nguyên HTTP body + signature trong cửa sổ | Không chạy lại tác dụng phụ nhờ dedup |
-| R06 | Sender ký lại delivery có timestamp mới nhưng cùng event ID | Coi là cùng event logic, không xử lý lặp |
-| R07 | Sender dùng cùng event ID cho body logic khác | Conflict/quarantine theo policy, không âm thầm đổi nội dung |
-| R08 | Hai provider khác nhau có cùng event ID | Không va namespace dedup |
-| R09 | Cùng một shipment nhận hai event ID với hai trạng thái hợp lệ | Không loại sai chỉ vì cùng shipment ID |
-| R10 | Dedup TTL hết nhưng provider replay event rất cũ | Hành vi theo retention/reconciliation; không tạo side effect trái bảo đảm |
-| R11 | Receiver restart sau khi ACK event | Inbox/outbox và kết quả vẫn tồn tại bền vững |
-| R12 | Hai delivery cùng key tới hai instance song song | Unique/transaction ngăn hai lần tiếp nhận như hai event độc lập |
-| R13 | Worker xử lý một event rồi crash trước ACK queue | Giao lại không tạo tác dụng phụ nghiệp vụ trùng |
-| B01 | Carrier A ký event cho shipment chỉ carrier B được giao | Object-level authorization từ chối |
-| B02 | Event type ngoài quyền của sender | Không gọi handler có quyền cao |
-| B03 | Body tự khai `tenantId`/`ownerId` khác cấu hình server | Không đổi quyền hoặc chủ sở hữu từ input |
-| B04 | Event `IN_TRANSIT` tới sau `DELIVERED` | Không làm lùi trạng thái trái state machine |
-| B05 | Event version 12 tới sau version 13 | Không ghi đè trạng thái mới nếu version có semantics đã công bố |
-| B06 | Hai event ID khác nhau cùng phản ánh một lần thưởng điểm | Business dedup/unique bảo vệ không cộng hai lần |
-| B07 | Event thuộc shipment bị xóa hoặc phân công đã thu hồi | Xử lý theo policy hiện tại; không mặc định cho qua |
-| O01 | Inbox/DB không thể commit | Không ACK `2xx` giả |
-| O02 | Receiver commit inbox/outbox nhưng HTTP ACK bị mất | Provider retry và receiver ACK duplicate an toàn |
-| O03 | Key cũ và mới cùng hợp lệ trong khoảng rotation | Chữ ký hợp lệ theo policy, không nhầm identity |
-| O04 | Key cũ đã thu hồi | Bị từ chối dù timestamp còn mới |
-| O05 | Provider bị lộ secret đã được thay khóa | Không tiếp tục chấp nhận chữ ký từ khóa bị lộ |
-| O06 | Body vượt giới hạn | Chặn sớm, không cấp RAM vô hạn |
-| O07 | Nhiều request signature sai | Rate/concurrency protection vẫn bảo vệ receiver |
-| O08 | Worker xử lý chậm trong khi sender timeout ngắn | ACK sau durable accept, không đợi side effect hoàn tất nếu contract async |
-| O09 | Queue full/đến giới hạn | Có backpressure và phản hồi phù hợp, không nhận rồi làm mất event |
-| O10 | Provider phát lại sau nhiều giờ | Xử lý theo hợp đồng timestamp được ký lại và dedup retention |
-| O11 | Chuyển từ HMAC sang cơ chế chữ ký mới | Chỉ chấp nhận thuật toán/version/keys đã cấu hình |
-| O12 | Event không được gửi do subscription lỗi | Cơ chế reconciliation phát hiện lệch trạng thái |
+| A01 | Webhook signed with right provider secret, unaltered raw body | Origin verified, proceeds to validation/policy |
+| A02 | Request missing signature | Rejected, no business write |
+| A03 | Signature off by one byte | Rejected, not written to inbox as verified |
+| A04 | `shipmentId` modified in body after signing | Signature mismatch |
+| A05 | `eventType` modified in body after signing | Signature mismatch |
+| A06 | Timestamp header altered while old signature kept | Signature mismatch when timestamp is in signing input |
+| A07 | Provider uses key/algorithm outside allowlist | Verification fails |
+| A08 | Request specifies new key URL outside config | Arbitrary key not fetched, no SSRF |
+| A09 | Same JSON object with altered whitespace or key order post-signing | Signature fails; never re-serialized to "fix" |
+| A10 | Valid body containing Vietnamese Unicode | Verified against exact **raw UTF-8 bytes** per contract |
+| A11 | Malformed hex or wrong-length signature header | Gracefully rejected, no crash |
+| A12 | Two conflicting timestamp headers | Rejected or handled per strict single-header rule |
+| A13 | JSON with duplicate keys parsed differently by libraries | No split authority; ambiguous representation rejected |
+| A14 | Valid signature yet JSON violates schema | Business handler not executed |
+| A15 | IP in allowlist yet invalid signature | Still rejected |
+| A16 | Valid HTTPS request without sender credentials | Still rejected |
+| R01 | Timestamp inside window, valid signature | Proceeds to dedup, not blindly treated as new |
+| R02 | Timestamp too old | Rejected per freshness policy |
+| R03 | Timestamp too far in future | Rejected; clock-skew metric recorded |
+| R04 | Timestamp in milliseconds instead of seconds | Not mistakenly accepted as Unix seconds |
+| R05 | Replay exact HTTP body + signature inside window | Side effects not re-run thanks to dedup |
+| R06 | Sender re-signs delivery with fresh timestamp and same event ID | Recognized as same logical event, not reprocessed |
+| R07 | Sender reuses event ID for different logical body | Conflict/quarantine per policy, never silently swapped |
+| R08 | Two different providers emit identical event IDs | Dedup namespaces do not collide |
+| R09 | Same shipment receives two event IDs for two valid states | Not wrongly dropped because of shared shipment ID |
+| R10 | Dedup TTL expired while provider replays very old event | Handled per retention/reconciliation; no policy-violating side effects |
+| R11 | Receiver restarts after ACKing event | Inbox/outbox and results survive durably |
+| R12 | Two deliveries with same key hit two instances concurrently | Unique constraint / transaction prevents dual acceptance |
+| R13 | Worker processes event then crashes before queue ACK | Redelivery produces no duplicate business side effects |
+| B01 | Carrier A signs event for shipment assigned to Carrier B | Object-level authorization rejects |
+| B02 | Event type outside sender's permissions | Privileged handler not invoked |
+| B03 | Body self-declares `tenantId`/`ownerId` differing from server config | Permissions or ownership not changed by input |
+| B04 | `IN_TRANSIT` event arrives after `DELIVERED` | Does not regress state against state machine |
+| B05 | Event version 12 arrives after version 13 | Does not overwrite newer state under version semantics |
+| B06 | Two distinct event IDs representing one reward grant | Business dedup/uniqueness stops double credit |
+| B07 | Event for deleted shipment or revoked assignment | Handled per current policy; not blindly allowed |
+| O01 | Inbox/DB fails to commit | No fake `2xx` ACK returned |
+| O02 | Receiver commits inbox/outbox yet HTTP ACK is lost | Provider retries and receiver safely ACKs duplicate |
+| O03 | Old and new keys both valid during rotation overlap | Valid per policy, no identity mix-up |
+| O04 | Old key already revoked | Rejected even with fresh timestamp |
+| O05 | Provider secret compromised and rotated | Signatures from compromised key rejected immediately |
+| O06 | Body exceeds size limit | Blocked early without unbounded RAM allocation |
+| O07 | Flood of invalid-signature requests | Rate/concurrency protections keep receiver healthy |
+| O08 | Slow worker while sender has short timeout | ACK after durable accept, do not wait for long side effects if async contract |
+| O09 | Queue full / at capacity | Backpressure and proper error response, never accept and drop |
+| O10 | Provider replays hours later | Handled per re-signed timestamp contract and dedup retention |
+| O11 | Migrating from HMAC to new signature scheme | Only configured algorithms/versions/keys accepted |
+| O12 | Event missed due to subscription failure | Reconciliation detects state divergence |
 
-### 18.1. Tạo test signature đúng cách
+### 18.1. Generating Test Signatures Properly
 
-Nên dùng **fixture body bytes cố định**, timestamp ở dạng test clock có thể điều khiển và secret **giả chỉ dùng trong môi trường kiểm thử**. Trong test, tính MAC bằng thư viện mật mã thực đúng quy ước ký; không hard-code một chữ ký nhìn có vẻ hợp lệ nhưng không tương ứng với input.
+Use **fixed raw-body byte fixtures**, controllable test-clock timestamps, and **fake test-only secrets**. In tests, compute MACs using real crypto libraries matching the signing recipe; never hardcode plausible-looking strings that fail real inputs.
 
-Ví dụ dữ liệu đầu vào kiểm thử:
+Example test input fixture:
 
 ```text
 providerId = "carrier-test"
@@ -1063,85 +1063,85 @@ assert verify(timestamp, rawBody + ASCII(" "), signature) == REJECTED
 assert verify(timestamp + 1, rawBody, signature) == REJECTED
 ```
 
-Trong test replay, **đừng chỉ kiểm tra status response**. Sau hai lần delivery cần xác minh số lần thay đổi trạng thái, số event outbox, số SMS, hóa đơn hoặc nhãn đã tạo bằng **một** theo hợp đồng. Với lỗi DB, cần xem response nhận/không nhận và khả năng provider retry thành công.
+In replay tests, **never assert only HTTP response statuses**. After two deliveries, assert that state transitions, outbox events, SMS messages, invoices, or labels were created **once** per contract. Under DB failures, verify both error responses and subsequent successful provider retries.
 
-### 18.2. Negative testing phải bám đúng ranh giới
+### 18.2. Negative Tests Must Target Exact Boundaries
 
-Nên thử:
+Verify:
 
-- Request chưa verify **không được tạo inbox record** được đánh dấu VERIFIED.
-- Event đã verify nhưng thiếu quyền **không được cập nhật tài nguyên**.
-- Event hợp lệ nhưng đến muộn **không được ghi đè phiên bản mới hơn**.
-- Event được ACK sau durable commit nhưng worker crash **vẫn được xử lý lại an toàn**.
-- Sender ký lại delivery **không biến event logic cũ thành event mới**.
-- Một event bị replay với ID header giả nhưng body signed ID không đổi **không vượt dedup**.
+- Unverified requests **never create inbox records** marked VERIFIED.
+- Verified yet unauthorized events **never mutate resources**.
+- Valid late events **never overwrite newer versions**.
+- Events ACKed after durable commit whose workers crash **still recover safely**.
+- Re-signed retries **never turn an old logical event into a new event**.
+- Replayed events with spoofed ID headers while signed body IDs stay unchanged **never bypass deduplication**.
 
-Những test này tách **tính xác thực thông điệp**, **chống phát lại** và **tính đúng đắn nghiệp vụ** thành các tiêu chí độc lập.
+These tests isolate **message authenticity**, **replay defense**, and **business correctness** as independent assertions.
 
-## 19. Kịch bản Gherkin: webhook thật, webhook giả và retry sau mất ACK
+## 19. Gherkin Scenarios: Genuine Webhooks, Forged Webhooks, and Lost-ACK Retries
 
 ```gherkin
-Feature: Xác thực nguồn và chống phát lại webhook hãng vận chuyển
+Feature: Carrier webhook source authentication and anti-replay
 
-  Scenario: Webhook ký đúng cập nhật shipment có quyền
-    Given carrier CAR-17 có signing secret đang hoạt động
-    And shipment SHP-9027 đang được giao cho CAR-17
-    And event evt-0192 được ký trên timestamp và raw body
-    When receiver nhận HTTP POST trong cửa sổ thời gian
-    Then receiver xác minh chữ ký thành công
-    And receiver xác minh quyền carrier với shipment
-    And event được ghi nhận bền vững trước khi ACK
+  Scenario: Properly signed webhook updates authorized shipment
+    Given carrier CAR-17 has an active signing secret
+    And shipment SHP-9027 is assigned to CAR-17
+    And event evt-0192 is signed over timestamp and raw body
+    When the receiver receives the HTTP POST within the time window
+    Then the receiver verifies the signature successfully
+    And the receiver verifies carrier permission on the shipment
+    And the event is durably persisted before ACK
 
-  Scenario: Payload bị sửa nhưng giữ chữ ký
-    Given provider đã ký event evt-0192 cho SHP-9027
-    When body bị đổi shipmentId thành SHP-OTHER
-    And signature không được ký lại
-    Then receiver từ chối chữ ký
-    And không có cập nhật shipment nào
+  Scenario: Payload altered while keeping signature
+    Given the provider signed event evt-0192 for SHP-9027
+    When the body shipmentId is changed to SHP-OTHER
+    And the signature is not recomputed
+    Then the receiver rejects the signature
+    And no shipment update occurs
 
-  Scenario: Replay trong cửa sổ timestamp
-    Given event evt-0192 đã được tiếp nhận và xử lý
-    And chữ ký và timestamp vẫn còn trong cửa sổ
-    When cùng event được gửi lại
-    Then receiver xác minh chữ ký delivery đó
-    And nhận biết eventId đã có trong inbox của provider
-    And không thực hiện lại tác dụng phụ nghiệp vụ
-    And ACK duplicate theo hợp đồng
+  Scenario: Replay within timestamp window
+    Given event evt-0192 was already accepted and processed
+    And the signature and timestamp remain within the window
+    When the same event is sent again
+    Then the receiver verifies that delivery's signature
+    And recognizes eventId already exists in the provider's inbox
+    And does not re-execute business side effects
+    And ACKs the duplicate per contract
 
-  Scenario: Server nhận event nhưng phản hồi bị mất
-    Given receiver đã commit durable inbox và outbox cho evt-0192
-    And response 202 không tới provider
-    When provider retry cùng event bằng một delivery hợp lệ
-    Then receiver không tạo job nghiệp vụ thứ hai
-    And provider nhận 2xx đã tiếp nhận theo hợp đồng
+  Scenario: Server accepts event yet response is lost
+    Given the receiver committed durable inbox and outbox for evt-0192
+    And the 202 response never reached the provider
+    When the provider retries the same event in a valid delivery
+    Then the receiver does not create a second business job
+    And the provider receives a 2xx acceptance per contract
 
-  Scenario: Webhook do carrier khác ký
-    Given key đã xác minh thuộc CAR-91
-    And shipment SHP-9027 chỉ được giao cho CAR-17
-    When CAR-91 gửi sự kiện shipment.delivered cho SHP-9027
-    Then chữ ký có thể hợp lệ cho danh tính CAR-91
-    But receiver từ chối vì sender không có quyền trên shipment
-    And shipment không bị thay trạng thái
+  Scenario: Webhook signed by another carrier
+    Given the verified key belongs to CAR-91
+    And shipment SHP-9027 is assigned only to CAR-17
+    When CAR-91 sends shipment.delivered for SHP-9027
+    Then the signature may be valid for CAR-91's identity
+    But the receiver rejects because the sender lacks permission on the shipment
+    And shipment status remains unchanged
 
-  Scenario: Signature còn đúng nhưng timestamp quá cũ
-    Given một delivery cũ có raw body và signature hợp lệ
-    When request được gửi lại sau cửa sổ được phép
-    Then receiver từ chối theo chính sách freshness
-    And không thực thi handler nghiệp vụ
+  Scenario: Signature still valid yet timestamp too old
+    Given an old delivery with valid raw body and signature
+    When the request is replayed past the allowed window
+    Then the receiver rejects per freshness policy
+    And does not invoke the business handler
 ```
 
-## 20. Tình huống thực hành: sự kiện giao hàng bị gửi lại bốn lần
+## 20. Practice Scenario: Delivery Event Sent Four Times
 
-Một sàn bán hàng kết nối hãng vận chuyển `CAR-17`. Hợp đồng giả định:
+A marketplace integrates with carrier `CAR-17`. Hypothetical contract:
 
-- Carrier dùng **HMAC-SHA256** với secret riêng từng merchant account.
-- Sender ký **ASCII Unix timestamp + dấu chấm + raw UTF-8 JSON body**.
-- Receiver chấp nhận delivery được ký không quá **300 giây** trước thời điểm nhận, và không quá **60 giây** ở tương lai.
-- Logical event ID nằm trong body đã ký, giữ nguyên khi provider retry.
-- Event được giao lại theo cơ chế **at-least-once** trong tối đa **48 giờ**, có thể ký lại mỗi lần delivery.
-- Receiver ACK `2xx` sau khi lưu bền vững và xử lý bất đồng bộ.
+- Carrier uses **HMAC-SHA256** with a per-merchant-account secret.
+- Sender signs **ASCII Unix timestamp + dot + raw UTF-8 JSON body**.
+- Receiver accepts deliveries signed no more than **300 seconds** before receipt and no more than **60 seconds** in the future.
+- Logical event ID sits in the signed body and stays constant across provider retries.
+- Events follow **at-least-once** delivery for up to **48 hours**, re-signed on each delivery attempt.
+- Receiver ACKs `2xx` after durable persistence and processes asynchronously.
 
-Giả sử event:
+Suppose the event:
 
 ```json
 {
@@ -1154,109 +1154,109 @@ Giả sử event:
 }
 ```
 
-Dòng thời gian minh họa:
+Illustrative timeline:
 
-| Lượt gửi | Điều xảy ra | Điều receiver quan sát |
+| Attempt | What Happens | What Receiver Observes |
 | --- | --- | --- |
-| **1** | Event ký đúng được gửi lúc 09:01 | Receiver đã ghi inbox/outbox, nhưng ACK bị mất |
-| **2** | Provider ký lại lúc 09:02 | Chữ ký mới hợp lệ, event ID **không đổi** |
-| **3** | Một bản HTTP delivery cũ bị phát lại lúc 10:30 | Timestamp gốc 09:01 đã quá cửa sổ |
-| **4** | Provider retry hợp lệ lúc 10:31, ký lại thời điểm mới | Timestamp hợp lệ, nhưng event ID đã tồn tại |
+| **1** | Validly signed event sent at 09:01 | Receiver commits inbox/outbox, yet ACK is lost |
+| **2** | Provider re-signs at 09:02 | New signature valid, event ID **unchanged** |
+| **3** | Old HTTP delivery replayed at 10:30 | Original 09:01 timestamp past window |
+| **4** | Valid provider retry at 10:31, re-signed at new time | Fresh timestamp valid, yet event ID already exists |
 
-### 20.1. Câu hỏi tự phân tích
+### 20.1. Self-Analysis Questions
 
-1. Lượt 1 có nên được coi là đã nhận event nếu durable inbox đã commit nhưng client/provider không thấy ACK?
-2. Vì sao lượt 2 phải kiểm tra signature **lại**, dù event ID trùng?
-3. Nếu lượt 2 có raw HTTP body giống nhưng timestamp/signature khác, dedup theo **hash toàn request** có phù hợp không?
-4. Lượt 3 có thể bị từ chối nhờ kiểm tra nào? Nếu attacker phát lại ngay trong 30 giây thì cần thêm gì?
-5. Với lượt 4, vì sao timestamp tươi vẫn không có nghĩa phải gửi SMS lần thứ hai?
-6. Nếu receiver chỉ lưu event ID trong cache 5 phút nhưng provider retry 48 giờ, rủi ro gì xảy ra?
-7. Nếu carrier khác ký event cho `SHP-9027`, chữ ký đúng có được phép thay trạng thái không?
-8. Nếu `sequence=11` tới sau khi `sequence=12` đã được áp dụng, dùng policy nào để tránh trạng thái đi lùi?
-9. Vì sao `occurredAt` lúc 09:00 không phải căn cứ duy nhất để kiểm tra freshness của delivery 10:31?
-10. Nếu job đã ghi nhưng outbox không được phát vì worker crash, làm sao recovery mà không nhận event lần hai như mới?
-11. Nếu log vô tình chứa HMAC secret của merchant, cần làm gì ngoài thay password của người dùng?
-12. Nếu event `DELIVERED` kích hoạt thanh toán COD hoặc gửi email, điều kiện nào bảo vệ side effect không bị nhân đôi?
-13. Nếu một event ID được ký hợp lệ nhưng body khác nhau ở hai lần retry, server nên xử lý khác gì so với trường hợp chỉ timestamp/signature đổi?
-14. Nếu backend trả `503` vì inbox không commit, provider nên hiểu đây là tình huống cần retry hay một event đã được tiếp nhận chắc chắn?
-15. Nếu gateway tự parse/serialize lại JSON trước khi service verify HMAC, có nguy cơ gì?
+1. Should Attempt 1 count as received if the durable inbox committed yet the client/provider missed the ACK?
+2. Why must Attempt 2 re-verify the signature even though the event ID is a duplicate?
+3. If Attempt 2 has the exact same raw HTTP body yet a new timestamp/signature, is deduplicating by **full-request hash** appropriate?
+4. Which check blocks Attempt 3? If an attacker replays within 30 seconds instead, what extra control is needed?
+5. For Attempt 4, why does a fresh timestamp not mean sending a second SMS?
+6. If the receiver caches event IDs for only 5 minutes while the provider retries for 48 hours, what risk arises?
+7. If another carrier signs an event for `SHP-9027`, should a valid signature allow updating status?
+8. If `sequence=11` arrives after `sequence=12` was already applied, what policy prevents state regression?
+9. Why is `occurredAt` at 09:00 not the sole basis for checking freshness of the 10:31 delivery?
+10. If the job was recorded yet the outbox failed to emit due to a worker crash, how should recovery run without treating the event as brand new?
+11. If logs accidentally expose a merchant's HMAC secret, what else must be done besides changing user passwords?
+12. If `DELIVERED` triggers COD payout or sends an email, what guards side effects against duplication?
+13. If the same event ID is validly signed with two different bodies on retries, how should the server treat it differently from merely updated timestamps/signatures?
+14. If the backend returns `503` because inbox commit failed, should the provider treat it as retryable or definitely accepted?
+15. If a gateway parses and re-serializes JSON before the service verifies HMAC, what is the risk?
 
-### 20.2. Gợi ý lời giải
+### 20.2. Guided Answers
 
-**Câu 1–3:** Inbound đã được tiếp nhận nếu receiver có bằng chứng **durable commit**. Lần retry cần được verify như mọi request; event ID nằm trong signed payload giúp dedup. Hash toàn request không đúng nếu provider ký lại delivery trong khi event logic giữ nguyên.
+**Questions 1–3:** Inbound is accepted if the receiver holds proof of **durable commit**. Retries must be verified like any request; the event ID inside the signed payload enables deduplication. Hashing the entire HTTP request fails when providers re-sign deliveries for the same logical event.
 
-**Câu 4–6:** Timestamp được ký chặn những delivery ngoài cửa sổ; replay trong cửa sổ cần event dedup. Retention phải phù hợp **thời gian provider có thể gửi lại**, hoặc có cơ chế lưu/đối soát bền vững hơn. Một secret bị lộ có thể ký lại bất cứ lúc nào nên cần rotation và audit.
+**Questions 4–6:** Signed timestamps block out-of-window deliveries; in-window replays require event deduplication. Retention must match **how long providers can resend**, or rely on more durable persistence/reconciliation. Compromised secrets allow forging fresh signatures at any time, requiring rotation and audits.
 
-**Câu 7–9:** Chữ ký xác thực provider, còn **authorization** xác định carrier được sửa shipment nào. Sequence/version và state machine bảo vệ thứ tự nghiệp vụ; `occurredAt` không phải thời điểm ký delivery, nên không tự chứng minh request còn mới.
+**Questions 7–9:** Signatures authenticate the provider, while **authorization** decides which carrier can modify which shipment. Sequence/version and state machines protect business ordering; `occurredAt` is not the delivery signing time, so it does not prove delivery freshness by itself.
 
-**Câu 10–12:** Durable inbox/outbox với worker có recovery; downstream consumer cần idempotency/unique business operation. Không dùng HMAC secret bị lộ nữa; thu hồi, cấp mới, đối chiếu các event có thể đã bị giả.
+**Questions 10–12:** Durable inbox/outbox with recovering workers; downstream consumers need idempotency/unique business keys. Stop trusting the leaked HMAC secret immediately; revoke, reissue, and audit potentially forged events.
 
-**Câu 13–15:** Cùng ID nhưng event logic khác cần quarantine/conflict thay vì bỏ qua hoặc áp dụng ngầm; `503` khi chưa commit không đồng nghĩa receiver đã nhận, cần retry theo contract. Raw body bị gateway sửa khiến signing bytes không khớp hoặc dẫn tới hai cách diễn giải không nhất quán.
+**Questions 13–15:** Same ID with different logical event content requires quarantine/conflict rather than ignoring or silently applying; `503` before commit does not mean accepted, so retry per contract. Gateway-modified raw bodies break signing-byte verification or cause split parsing interpretations.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Webhook URL là bí mật nên không cần xác thực.” | URL có thể bị lộ; cần xác minh nguồn theo hợp đồng |
-| “Dùng HTTPS là biết webhook do carrier gửi.” | TLS thường xác thực server đích; không tự xác thực sender nghiệp vụ |
-| “IP allowlist chứng minh payload do provider ký.” | IP chỉ là lớp mạng; signature mới ràng buộc nội dung được ký |
-| “Signature đúng chứng minh event chưa từng xuất hiện.” | Một thông điệp hợp lệ có thể bị phát lại |
-| “Timestamp được ký nên không cần dedup.” | Replay trong cửa sổ vẫn qua freshness; cần event identity |
-| “Chỉ cần event ID là chống được mọi replay.” | ID phải được xác thực, dedup phải atomic và giữ đủ lâu |
-| “Event ID trùng thì không cần verify signature nữa.” | Mỗi delivery từ bên ngoài vẫn cần xác minh |
-| “Thay whitespace trong JSON không ảnh hưởng HMAC.” | Nếu ký raw bytes, một byte khác có thể khiến signature khác |
-| “Parse rồi stringify body trước khi verify luôn an toàn.” | Có thể làm khác byte đã ký hoặc gây mơ hồ parser |
-| “HMAC secret chỉ là ID công khai.” | Secret có thể tạo chữ ký, phải bảo vệ và rotate |
-| “Public key và private key đều cần giấu.” | Public key xác minh thường công khai; private key phải bí mật |
-| “Key ID từ request muốn tải ở URL nào cũng được.” | Chỉ chọn từ bộ khóa/nguồn tin cậy đã cấu hình |
-| “Signature đúng nghĩa carrier có quyền sửa mọi shipment.” | Cần object-level authorization và policy action |
-| “Đã có inbox unique là toàn hệ thống exactly once.” | Side effect ngoài transaction cần idempotency/đối soát riêng |
-| “`2xx` luôn nghĩa SMS và DB đã cập nhật xong.” | ACK có thể chỉ xác nhận đã tiếp nhận bền vững |
-| “`202` dùng được kể cả khi queue chưa lưu job.” | Không ACK thành công khi chưa đạt cam kết tiếp nhận |
-| “Mã `403` khiến mọi provider tự dừng retry.” | Retry policy là hợp đồng riêng của sender |
-| “Một shipment chỉ nên xử lý một event.” | Một tài nguyên có thể có nhiều event hợp lệ khác nhau |
-| “Event tới sau chắc chắn mới hơn.” | Delivery có thể trễ/sai thứ tự; cần version/state machine |
-| “Đổi HMAC secret đủ để đảo ngược mọi event giả.” | Cần đối soát và xử lý những tác dụng phụ đã xảy ra |
+| "The webhook URL is secret, so no authentication is needed." | URLs can leak; verify origin per contract |
+| "Using HTTPS proves the carrier sent the webhook." | TLS usually authenticates the destination server, not the business sender |
+| "An IP allowlist proves the provider signed the payload." | IPs are only a network layer; signatures bind signed content |
+| "A valid signature proves the event was never seen before." | Validly signed messages can be replayed |
+| "Signed timestamps eliminate the need for dedup." | In-window replays still pass freshness; need event identity |
+| "Event ID alone stops every replay." | IDs must be authenticated, and dedup must be atomic and retained long enough |
+| "Duplicate event IDs can skip signature verification." | Every external delivery still needs verification |
+| "Changing JSON whitespace does not affect HMAC." | Under raw-byte signing, even one changed byte alters the signature |
+| "Parsing and stringifying before verify is always safe." | Can alter signed bytes or introduce parser ambiguity |
+| "HMAC secrets are just public IDs." | Secrets can forge signatures; protect and rotate them |
+| "Both public and private keys must be hidden." | Verification public keys are typically public; private keys must stay secret |
+| "Fetch keys from whatever URL `keyId` in the request points to." | Select only from pre-configured trusted keys/sources |
+| "A valid signature means the carrier can edit any shipment." | Enforce object-level authorization and action policies |
+| "A unique inbox makes the whole system exactly-once." | External side effects need their own idempotency and reconciliation |
+| "`2xx` always means SMS and DB finished updating." | ACK may indicate durable acceptance only |
+| "`202` works even before the queue persists the job." | Never ACK success before meeting acceptance commitments |
+| "`403` makes every provider stop retrying." | Retry policies belong to the sender's contract |
+| "A shipment should process only one event ever." | One resource can have many valid distinct events |
+| "Later-arriving events are definitely newer." | Deliveries can lag or reorder; enforce versions/state machines |
+| "Rotating the HMAC secret undoes forged events." | Reconcile and remediate side effects that already ran |
 
-## 22. Checklist thiết kế và bàn giao hợp đồng webhook
+## 22. Design and Handoff Checklist for Webhook Contracts
 
-**Bên cung cấp webhook:**
+**Webhook provider:**
 
-1. Công bố endpoint delivery và **kiểu xác thực** được hỗ trợ: HMAC, chữ ký bất đối xứng, mTLS hoặc cơ chế kết hợp.
-2. Định nghĩa **signing input chính xác theo bytes**, charset, canonicalization, algorithm, signature encoding và header.
-3. Bảo đảm timestamp freshness có đơn vị rõ và nằm trong phần được ký.
-4. Cung cấp **event ID logic ổn định** qua retry; phân biệt nếu có delivery ID riêng.
-5. Công bố retry policy, timeout, thứ tự/sự kiện trùng, thời gian tối đa và khả năng replay thủ công.
-6. Công bố schema/version và quyền các loại event; quy tắc thay đổi không làm consumer hiểu sai.
-7. Có quy trình cấp/rotate/revoke signing secret hoặc key, không làm gián đoạn delivery hợp lệ ngoài kế hoạch.
-8. Có API đối soát hoặc truy vấn trạng thái nguồn cho những trường hợp event bị bỏ lỡ khi phù hợp.
+1. Publish delivery endpoints and supported **authentication methods**: HMAC, asymmetric signatures, mTLS, or combinations.
+2. Specify **exact byte-level signing input**, charset, canonicalization, algorithm, signature encoding, and headers.
+3. Ensure freshness timestamps have explicit units and sit inside signed content.
+4. Provide a **stable logical event ID** across retries; distinguish any separate delivery ID.
+5. Publish retry policies, timeouts, ordering/duplicate behavior, max windows, and manual replay options.
+6. Publish schemas/versions, event-type permissions, and non-breaking evolution rules.
+7. Provide key/secret provisioning, rotation, and revocation without unplanned disruption to valid deliveries.
+8. Provide reconciliation or source-status lookup APIs for missed events when appropriate.
 
-**Bên nhận webhook:**
+**Webhook receiver:**
 
-1. Chỉ nhận các method, route, content type, body/header size và thuật toán đã công bố.
-2. Verify **raw bytes hoặc canonical form đúng contract**; không parse/serialize tùy tiện trước verify khi ký raw body.
-3. Lấy secret/public key từ **nguồn tin cậy**; không tin key URL/algorithm do request tự đặt.
-4. So sánh MAC bằng cơ chế an toàn, xử lý signature sai format và version lạ có kiểm soát.
-5. Kiểm tra timestamp đã được ký, clock skew và cửa sổ thời gian; phân biệt thời điểm event với thời điểm delivery.
-6. Chỉ dùng event ID/header ID **đã được bảo vệ toàn vẹn** để chống replay.
-7. Dedup **atomic, durable** theo provider và logical event ID; có chính sách retention phù hợp retries.
-8. Phát hiện cùng event ID nhưng nội dung logic mâu thuẫn, không âm thầm chọn một bản.
-9. Xác thực sender **không thay** phân quyền trên resource, tenant, field và event type.
-10. Xử lý event idempotently và có chính sách version/ordering để không ghi trạng thái cũ lên trạng thái mới.
-11. Dùng inbox/outbox/queue đáng tin khi ACK trước xử lý; chỉ trả `2xx`/`202` sau mức tiếp nhận đã cam kết.
-12. Không xem response bị mất là bằng chứng webhook chưa được ghi; nhận retry và trả ACK trùng an toàn.
-13. Giới hạn concurrency, rate, body size, depth, thời gian xử lý, retry budget và DLQ.
-14. Không log secret/private key/signature nguyên văn và payload chứa dữ liệu cá nhân ngoài chính sách.
-15. Kiểm thử giả chữ ký, đổi byte, timestamp cũ/tương lai, replay trong cửa sổ, concurrency và rotation.
-16. Kiểm thử side effect ngoài database như email, invoice, notification và payment không bị lặp.
-17. Có metrics cho verified/invalid/replayed/failed/inbox commit và độ trễ xử lý thực.
-18. Có playbook lộ secret, mất event, provider ngừng gửi, key rotation hỏng và đối soát nguồn.
-19. Quản lý tương thích khi đổi schema, signing version hoặc event ID semantics; không cập nhật một bên mà không thử hai bên.
+1. Accept only published methods, routes, content types, body/header sizes, and algorithms.
+2. Verify **raw bytes or canonical form per contract**; never parse/serialize arbitrarily before verifying raw-body signatures.
+3. Load secrets/public keys from **trusted configuration**; never trust request-supplied key URLs or algorithms.
+4. Compare MACs safely and handle malformed signatures or unknown versions cleanly.
+5. Validate signed timestamps, clock skew, and time windows; separate event time from delivery time.
+6. Use only **integrity-protected** event/header IDs for anti-replay.
+7. Deduplicate **atomically and durably** by provider and logical event ID, with retention covering retries.
+8. Detect identical event IDs carrying conflicting logical payloads instead of silently picking one.
+9. Sender authentication **does not replace** authorization over resources, tenants, fields, and event types.
+10. Process events idempotently with version/ordering policies preventing stale overwrites.
+11. Use reliable inboxes/outboxes/queues when ACKing prior to processing; return `2xx`/`202` only after committed acceptance.
+12. Never treat lost responses as meaning webhooks went unrecorded; accept retries and ACK duplicates safely.
+13. Bound concurrency, rates, body size, JSON depth, processing time, retry budgets, and DLQs.
+14. Never log raw secrets, private keys, raw signatures, or policy-prohibited PII payloads.
+15. Test forged signatures, single-byte tampering, stale/future timestamps, in-window replays, concurrency, and key rotation.
+16. Test that external side effects (emails, invoices, notifications, payouts) never duplicate.
+17. Emit metrics for verified/invalid/replayed/failed/inbox commits and real processing lag.
+18. Maintain playbooks for leaked secrets, missed events, provider silence, broken rotations, and source reconciliation.
+19. Manage compatibility when changing schemas, signing versions, or event ID semantics; test both sides before rolling out.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Xác thực nguồn webhook** bắt đầu bằng một hợp đồng chữ ký rõ ràng: khóa nào được tin, những byte nào được ký, thuật toán nào được chấp nhận và cách receiver xác minh đúng raw body hoặc canonical form. **HMAC** dùng shared secret, còn chữ ký bất đối xứng dùng private key của sender và public key đáng tin của receiver; cả hai cần bảo vệ vòng đời khóa, TLS và policy phù hợp.
+**Webhook source authentication** begins with an explicit signing contract: which keys are trusted, which bytes are signed, which algorithms are allowed, and how receivers verify exact raw bodies or canonical forms. **HMAC** relies on shared secrets, while asymmetric signatures use sender private keys and receiver-trusted public keys; both demand key-lifecycle hygiene, TLS, and strong policies.
 
-**Chống phát lại** cần nhiều lớp: timestamp được bảo vệ trong signing input để giới hạn tuổi delivery, event ID logic được xác thực để nhận biết replay trong cửa sổ hoặc retry có timestamp mới, durable inbox với uniqueness/transaction để ngăn race, và xử lý nghiệp vụ lũy đẳng để giảm tác dụng phụ khi queue/worker giao event lặp. Chữ ký hợp lệ vẫn phải qua **phân quyền sender trên từng tài nguyên** và kiểm tra state machine/version.
+**Anti-replay protection** requires multiple layers: timestamps protected inside signing inputs to cap delivery age, authenticated logical event IDs to catch in-window replays and re-signed retries, durable inboxes with uniqueness/transactions to prevent races, and idempotent business logic to prevent duplicate side effects upon redelivery. Valid signatures must still pass **per-resource sender authorization** and state-machine/version checks.
 
-Cuối cùng, việc trả HTTP `2xx` phải phản ánh **đúng mức tiếp nhận mà API cam kết**, không hứa business processing đã hoàn tất khi chưa có bằng chứng. Khi sender và receiver cùng công bố signing contract, replay window, retry/ACK semantics và khả năng đối soát, webhook trở thành một kênh tích hợp bất đồng bộ **có thể kiểm chứng, phục hồi và mở rộng mà không đánh đổi tính đúng đắn dữ liệu**.
+Finally, returning HTTP `2xx` must reflect **the exact acceptance level committed by the API**, never implying business processing finished without proof. When senders and receivers publish signing contracts, replay windows, retry/ACK semantics, and reconciliation paths, webhooks become an asynchronous integration channel that is **verifiable, resilient, and scalable without sacrificing data correctness**.

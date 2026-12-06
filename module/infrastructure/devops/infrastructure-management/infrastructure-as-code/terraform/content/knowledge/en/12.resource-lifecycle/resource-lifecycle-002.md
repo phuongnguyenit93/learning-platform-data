@@ -1,25 +1,25 @@
-# Sử dụng create_before_destroy và đánh giá điều kiện tên hoặc dung lượng
+# Using create_before_destroy and Evaluating Naming or Capacity Constraints
 
-Khi một thuộc tính của resource buộc Terraform thay thế tài nguyên, thứ tự mặc định thường là hủy đối tượng cũ rồi tạo đối tượng mới. Với dịch vụ cần duy trì tính sẵn sàng, khoảng thời gian không có tài nguyên có thể gây gián đoạn. Lifecycle rule `create_before_destroy` thay đổi thứ tự đó: Terraform tạo đối tượng thay thế trước, sau đó mới hủy đối tượng cũ.
+When a resource attribute forces Terraform to replace a resource, the default order is typically to destroy the old object and then create the new object. For services that must maintain availability, the interval with no resource present can cause disruption. The `create_before_destroy` lifecycle rule reverses that order: Terraform creates the replacement object first and then destroys the old object.
 
-Thứ tự mới chỉ khả thi khi hệ thống cho phép hai đối tượng cùng tồn tại trong một khoảng thời gian. Tên tài nguyên có thể phải duy nhất trong một phạm vi nhất định; quota, dung lượng, địa chỉ IP, license hoặc giới hạn dịch vụ có thể không đủ để chứa cả bản cũ lẫn bản mới. Vì vậy, trước khi bật `create_before_destroy`, cần đánh giá cả quy tắc đặt tên lẫn khả năng cấp phát tạm thời.
+This ordering is only feasible when the system allows two objects to coexist for a period of time. Resource names may need to be unique within a given scope; quotas, capacity, IP addresses, licenses, or service limits may be insufficient to hold both the old and new versions simultaneously. Therefore, before enabling `create_before_destroy`, you must evaluate both naming rules and temporary provisioning capacity.
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích sự khác nhau giữa thay đổi tại chỗ và thay thế resource.
-- Sử dụng `create_before_destroy` để thay đổi thứ tự tạo và hủy.
-- Xác định phạm vi duy nhất của tên tài nguyên và chọn chiến lược đặt tên cho phép hai phiên bản cùng tồn tại.
-- Ước lượng dung lượng và quota cần thiết trong giai đoạn thay thế.
-- Hiểu ảnh hưởng của lifecycle rule đến dependency graph và các resource phụ thuộc.
-- Đọc plan để đánh giá khả năng thay thế an toàn và xử lý khi bước tạo mới thất bại.
+- Explain the difference between an in-place change and resource replacement.
+- Use `create_before_destroy` to change the order of creation and destruction.
+- Determine resource name uniqueness scope and choose a naming strategy that allows two versions to coexist.
+- Estimate the capacity and quotas needed during the replacement phase.
+- Understand how lifecycle rules affect the dependency graph and dependent resources.
+- Read a plan to assess safe replacement and handle failures during creation of the new object.
 
-## 1. Terraform thay thế resource như thế nào?
+## 1. How Does Terraform Replace a Resource?
 
-Provider mô tả thuộc tính nào có thể cập nhật tại chỗ và thuộc tính nào buộc phải tạo lại resource. Khi một thay đổi rơi vào nhóm buộc thay thế, Terraform lập kế hoạch cho hai thao tác: tạo một đối tượng mới và loại bỏ đối tượng cũ.
+The provider defines which attributes can be updated in-place and which attributes force recreating the resource. When a change falls into the replacement category, Terraform plans two operations: creating a new object and removing the old object.
 
-Theo thứ tự mặc định, Terraform thường hủy đối tượng cũ trước rồi tạo đối tượng mới. Cách này phù hợp khi nền tảng không cho phép hai đối tượng cùng tồn tại, khi tên phải được giữ nguyên, hoặc khi dung lượng chỉ đủ cho một đối tượng. Tuy nhiên, trong lúc chuyển đổi có thể xuất hiện khoảng trống dịch vụ.
+Under the default order, Terraform usually destroys the old object first and then creates the new one. This suits cases where the platform does not allow two objects to coexist, where the name must stay unchanged, or where capacity is only enough for one object. However, a service gap may occur during the transition.
 
-Ví dụ, đổi AMI của một EC2 instance thường yêu cầu thay thế instance. Cấu hình sau minh họa một resource có thể được thay thế khi `ami` đổi:
+For example, changing the AMI of an EC2 instance usually requires replacing the instance. The following configuration illustrates a resource that may be replaced when `ami` changes:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -33,11 +33,11 @@ resource "aws_instance" "application" {
 }
 ```
 
-Nếu plan cho thấy `aws_instance.application` cần thay thế, hãy xem ký hiệu thay đổi và lý do thay thế trước khi apply. Không phải mọi thay đổi đều cần thay thế; nhiều thuộc tính có thể được cập nhật tại chỗ tùy schema của provider và API dịch vụ.
+If the plan shows that `aws_instance.application` needs replacement, inspect the change symbol and reason for replacement before applying. Not every change requires replacement; many attributes can be updated in-place depending on the provider schema and service API.
 
-### `create_before_destroy` thay đổi thứ tự
+### `create_before_destroy` Changes the Order
 
-Khai báo lifecycle rule trong resource:
+Declare the lifecycle rule inside the resource:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -55,65 +55,65 @@ resource "aws_instance" "application" {
 }
 ```
 
-Khi Terraform cần thay thế instance, thứ tự sẽ là:
+When Terraform needs to replace the instance, the order becomes:
 
-1. Tạo instance mới.
-2. Chờ thao tác tạo mới hoàn tất theo hợp đồng của provider.
-3. Hủy instance cũ.
+1. Create the new instance.
+2. Wait for the creation operation to complete according to the provider contract.
+3. Destroy the old instance.
 
-Địa chỉ resource trong cấu hình và state vẫn là `aws_instance.application`; Terraform chuyển địa chỉ đó sang đối tượng mới sau khi thay thế hoàn tất. Trong thời gian chuyển đổi, đối tượng cũ và mới cùng tồn tại trên nền tảng.
+The resource address in configuration and state remains `aws_instance.application`; Terraform switches that address to the new object once replacement completes. During the transition, both the old and new objects coexist on the platform.
 
 ```mermaid
 flowchart TD
-    A[Phát hiện thay đổi buộc thay thế] --> B{create_before_destroy?}
-    B -- Không --> C[Hủy đối tượng cũ]
-    C --> D[Tạo đối tượng mới]
-    B -- Có --> E[Tạo đối tượng mới]
-    E --> F[Hủy đối tượng cũ]
-    D --> G[Hoàn tất thay thế]
+    A[Detect change forcing replacement] --> B{create_before_destroy?}
+    B -- No --> C[Destroy old object]
+    C --> D[Create new object]
+    B -- Yes --> E[Create new object]
+    E --> F[Destroy old object]
+    D --> G[Complete replacement]
     F --> G
 ```
 
-`create_before_destroy` chỉ điều khiển thứ tự khi Terraform đã quyết định phải thay thế resource. Bản thân lifecycle rule không làm một thuộc tính bình thường trở thành thuộc tính buộc thay thế và cũng không tự tạo một bản triển khai mới.
+`create_before_destroy` only controls the order once Terraform has decided a resource must be replaced. The lifecycle rule itself does not turn a normal attribute into one that forces replacement, nor does it create a new deployment on its own.
 
-## 2. Khi nào nên dùng `create_before_destroy`?
+## 2. When Should `create_before_destroy` Be Used?
 
-Rule này hữu ích khi dịch vụ có thể chạy đồng thời bản cũ và bản mới, và việc giữ bản cũ trong lúc tạo bản mới giúp giảm thời gian gián đoạn.
+This rule is useful when a service can run the old and new versions concurrently, and keeping the old version running while creating the new version reduces outage duration.
 
-Một số trường hợp thường gặp:
+Common use cases include:
 
-- Thay máy ảo bằng image mới trong khi cần giữ instance cũ hoạt động cho đến khi instance mới được tạo.
-- Thay security group, launch template hoặc cấu hình hạ tầng có thể tạo đối tượng mới với định danh khác.
-- Cập nhật chứng chỉ, endpoint hoặc thành phần hạ tầng mà nền tảng cho phép hai phiên bản cùng tồn tại trong giai đoạn chuyển đổi.
-- Triển khai tài nguyên theo mô hình blue/green, khi hai nhóm tài nguyên cần hoạt động đồng thời trước khi chuyển lưu lượng.
+- Replacing a virtual machine with a new image while keeping the old instance running until the new instance is created.
+- Replacing a security group, launch template, or infrastructure component that can create a new object with a distinct identifier.
+- Updating certificates, endpoints, or infrastructure components where the platform allows two versions to coexist during transition.
+- Deploying resources in a blue/green model where two groups of resources need to run simultaneously before traffic shifts.
 
-Rule này không tự bảo đảm không downtime. Terraform chỉ biết thao tác tạo resource đã hoàn tất theo phản hồi provider; nó không nhất thiết biết ứng dụng đã khởi động, health check đã thành công, dữ liệu đã đồng bộ hay lưu lượng đã chuyển sang bản mới. Nếu cần kiểm soát các điều kiện đó, phải kết hợp cơ chế rollout, health check, load balancer hoặc quy trình blue/green phù hợp với dịch vụ.
+This rule does not automatically guarantee zero downtime. Terraform only knows that resource creation has completed according to the provider response; it does not necessarily know that the application has booted, health checks have passed, data has synchronized, or traffic has shifted to the new version. If those conditions must be enforced, combine it with rollout mechanisms, health checks, load balancers, or an appropriate blue/green workflow for the service.
 
-Không nên bật rule một cách mặc định cho mọi resource. Nếu tên bắt buộc duy nhất và không thể thay đổi, hoặc nền tảng không đủ quota để chứa hai bản cùng lúc, kế hoạch tạo trước có thể thất bại.
+Do not enable the rule by default for every resource. If the name must be unique and cannot change, or if the platform lacks quota to hold two copies at once, the create-first plan may fail.
 
-## 3. Đánh giá điều kiện tên tài nguyên
+## 3. Evaluating Resource Naming Constraints
 
-Điều kiện tên là một trong những rào cản quan trọng nhất. Một số dịch vụ cho phép nhiều tài nguyên có cùng tên hiển thị; một số dịch vụ yêu cầu tên duy nhất trong project, tài khoản, vùng hoặc trên toàn hệ thống. Phạm vi duy nhất phụ thuộc vào dịch vụ và API cụ thể.
+Naming constraints are one of the most critical barriers. Some services allow multiple resources with the same display name; other services require unique names within a project, account, region, or globally. The uniqueness scope depends on the specific service and API.
 
-Ví dụ:
+Examples:
 
-- Tên bucket của một số object storage phải duy nhất trên phạm vi rộng.
-- Tên security group phải duy nhất trong một VPC.
-- Tên một số IAM object hoặc tài nguyên cấu hình phải duy nhất trong tài khoản hay namespace.
-- Tag hiển thị như `Name` của EC2 instance thường không phải khóa duy nhất, nên có thể trùng trong lúc thay thế.
+- Bucket names in some object storage services must be globally unique.
+- Security group names must be unique within a VPC.
+- Certain IAM objects or configuration resources must be unique within an account or namespace.
+- Display tags such as `Name` on an EC2 instance are usually not unique keys, so they can overlap during replacement.
 
-Nếu bản mới phải dùng đúng tên đang được bản cũ giữ, thao tác tạo mới có thể bị API từ chối vì trùng tên. `create_before_destroy` không thể tự giải quyết xung đột này.
+If the new version must use the exact name held by the old version, creation may be rejected by the API due to a naming conflict. `create_before_destroy` cannot resolve this conflict on its own.
 
-### Dùng tên có phiên bản hoặc hậu tố duy nhất
+### Using Versioned Names or Unique Suffixes
 
-Khi dịch vụ hỗ trợ, hãy tạo tên khác nhau cho bản cũ và bản mới. Có thể dùng:
+When supported by the service, generate different names for the old and new versions. You can use:
 
-- Mã release hoặc phiên bản triển khai do pipeline cung cấp.
-- Hậu tố ngắn từ commit, build number hoặc mã định danh deployment.
-- Thuộc tính `name_prefix` nếu provider hỗ trợ và tự sinh hậu tố duy nhất.
-- Tên blue/green như `application-blue` và `application-green`.
+- A release ID or deployment version provided by the pipeline.
+- A short suffix from a commit, build number, or deployment identifier.
+- The `name_prefix` attribute if supported by the provider to auto-generate a unique suffix.
+- Blue/green names such as `application-blue` and `application-green`.
 
-Ví dụ với AWS security group, provider hỗ trợ `name_prefix` để tạo tên có phần hậu tố phân biệt:
+For example, with an AWS security group, the provider supports `name_prefix` to create a name with a distinguishing suffix:
 
 ```hcl
 variable "security_group_prefix" {
@@ -132,11 +132,11 @@ resource "aws_security_group" "application" {
 }
 ```
 
-Khi resource cần thay thế, provider có thể tạo security group mới với tên được sinh từ prefix trước khi Terraform xóa security group cũ. Cần kiểm tra schema và hành vi của phiên bản AWS provider đang dùng; không phải resource nào cũng hỗ trợ `name_prefix`.
+When the resource needs replacement, the provider can create a new security group with a prefix-generated name before Terraform deletes the old security group. Check the schema and behavior of the AWS provider version in use; not every resource supports `name_prefix`.
 
-### Dùng mã release ổn định
+### Using a Stable Release Identifier
 
-Nếu dịch vụ chỉ nhận trường `name`, có thể đưa mã phiên bản vào tên:
+If a service only accepts a `name` field, you can embed a version identifier in the name:
 
 ```hcl
 variable "service_name" {
@@ -156,65 +156,65 @@ resource "example_service" "application" {
 }
 ```
 
-`release_id` nên được cấp từ quy trình build hoặc release, có định dạng và độ dài phù hợp với quy tắc tên của dịch vụ. Mã này cần ổn định trong một lần triển khai để plan lặp lại không liên tục đề xuất thay thế.
+`release_id` should be supplied by the build or release process and follow the service's naming format and length rules. This identifier must remain stable within a single deployment so repeated plans do not continuously propose replacements.
 
-Tránh dùng `timestamp()` trực tiếp trong tên resource. Giá trị timestamp thay đổi theo lần đánh giá, dễ tạo khác biệt ở mỗi plan và dẫn đến thay thế liên tục. Nếu cần mã duy nhất, hãy tạo mã tại bước release và truyền vào như input đã kiểm soát.
+Avoid using `timestamp()` directly in resource names. The timestamp changes on every evaluation, easily producing diffs on every plan and causing continuous replacements. If a unique identifier is needed, generate it during the release step and pass it in as a controlled input.
 
-### Kiểm tra quy tắc tên trước khi bật rule
+### Checking Naming Rules Before Enabling the Rule
 
-| Câu hỏi | Ý nghĩa đối với `create_before_destroy` |
+| Question | Implication for `create_before_destroy` |
 | --- | --- |
-| Tên duy nhất trong phạm vi nào? | Xác định hai resource có thể cùng tồn tại hay không. |
-| Có thể đổi tên khi thay thế không? | Nếu tên phải giữ nguyên, cần cơ chế khác để tránh xung đột. |
-| Provider có `name_prefix` không? | Có thể cho phép tạo tên mới tự động, nhưng cần xác minh schema. |
-| Tên có giới hạn độ dài/ký tự không? | Hậu tố phiên bản có thể làm tên vượt giới hạn hoặc không hợp lệ. |
-| Tên có được tham chiếu từ hệ thống khác không? | Cần cập nhật DNS, policy, cấu hình client hoặc liên kết phụ thuộc khi chuyển phiên bản. |
+| Within what scope is the name unique? | Determines whether two resources can coexist. |
+| Can the name change during replacement? | If the name must stay fixed, another mechanism is needed to avoid collision. |
+| Does the provider have `name_prefix`? | May allow automatic creation of a new name, but schema must be verified. |
+| Does the name have length or character limits? | A version suffix could push the name past limits or violate character rules. |
+| Is the name referenced by external systems? | DNS, policies, client configs, or dependent links must be updated when switching versions. |
 
-Đổi tên có thể ảnh hưởng đến các hệ thống bên ngoài Terraform. Hãy xác định cách consumer tìm tài nguyên mới và cách chuyển tham chiếu trước khi triển khai.
+Renaming can affect systems outside Terraform. Determine how consumers discover the new resource and how references transition before deploying.
 
-## 4. Đánh giá dung lượng và quota tạm thời
+## 4. Evaluating Temporary Capacity and Quotas
 
-Với `create_before_destroy`, hệ thống cần đủ tài nguyên để giữ cả bản cũ lẫn bản mới cho đến khi thay thế hoàn tất. Hãy tính dung lượng theo giai đoạn chuyển tiếp, không chỉ theo mức sử dụng sau triển khai.
+With `create_before_destroy`, the system needs enough resources to hold both the old and new versions until replacement completes. Calculate capacity for the transition window, not just steady-state post-deployment usage.
 
-Ví dụ, một instance mới có thể cần thêm:
+For example, a new instance may temporarily require:
 
-- Một đơn vị quota instance hoặc vCPU trong vùng.
-- Một địa chỉ IP riêng trong subnet.
-- Một hoặc nhiều network interface.
-- EBS volume bổ sung nếu volume được tạo mới cùng instance.
-- Elastic IP hoặc quota liên quan nếu kiến trúc gắn địa chỉ tĩnh.
-- License hoặc giới hạn đồng thời do phần mềm bên thứ ba áp dụng.
+- One unit of instance or vCPU quota in the region.
+- One private IP address in the subnet.
+- One or more network interfaces.
+- An additional EBS volume if a new volume is created alongside the instance.
+- An Elastic IP or related quota if the architecture attaches static addresses.
+- Licenses or concurrency limits enforced by third-party software.
 
-Các loại resource khác cũng có giới hạn tương tự: số load balancer, số security group, dung lượng snapshot, số database instance, dung lượng storage, số IP khả dụng, quota API hoặc giới hạn theo tài khoản.
+Other resource types have similar limits: number of load balancers, security groups, snapshot capacity, database instances, storage capacity, available IPs, API quotas, or account-level limits.
 
-### Ước lượng mức đỉnh trong lúc thay thế
+### Estimating Peak Usage During Replacement
 
-Giả sử hiện tại có 8 instance và mỗi instance dùng 4 vCPU. Khi thay thế một instance theo kiểu tạo trước, số lượng tạm thời có thể tăng lên 9 instance, tương ứng 36 vCPU thay vì 32 vCPU. Nếu thay thế đồng thời 3 instance, mức đỉnh có thể là 11 instance và 44 vCPU.
+Suppose there are currently 8 instances and each uses 4 vCPUs. When replacing one instance using create-before-destroy, the temporary count rises to 9 instances, corresponding to 36 vCPUs instead of 32 vCPUs. If 3 instances are replaced simultaneously, the peak could reach 11 instances and 44 vCPUs.
 
-Với nhiều loại tài nguyên, cần tính riêng từng quota:
+Across multiple resource types, calculate each quota separately:
 
-| Tài nguyên | Hiện tại | Phần tăng tạm thời | Mức đỉnh cần dự trù |
+| Resource | Current | Temporary Increase | Peak to Provision For |
 | --- | ---: | ---: | ---: |
 | Instance | 8 | 3 | 11 |
-| vCPU (4 mỗi instance) | 32 | 12 | 44 |
-| IP subnet (1 mỗi instance) | 8 | 3 | 11 |
-| Volume dữ liệu (1 mỗi instance) | 8 | 3 | 11 |
+| vCPU (4 per instance) | 32 | 12 | 44 |
+| Subnet IP (1 per instance) | 8 | 3 | 11 |
+| Data volume (1 per instance) | 8 | 3 | 11 |
 
-Đây là ví dụ tính toán đơn giản. Thực tế còn có thể cần dung lượng cho interface, snapshot, load balancer target, địa chỉ công khai và tài nguyên phụ trợ. Nếu nhiều resource được thay thế song song, mức đỉnh còn phụ thuộc dependency graph, giới hạn song song và cách provider thực hiện API.
+This is a simplified calculation example. In practice, capacity may also be needed for interfaces, snapshots, load balancer targets, public addresses, and supporting resources. If multiple resources are replaced in parallel, peak usage also depends on the dependency graph, parallelism limits, and how the provider executes API calls.
 
-### Kiểm tra capacity theo nhiều lớp
+### Multi-Layer Capacity Checks
 
-1. **Quota tài khoản hoặc vùng:** số instance, vCPU, database, load balancer, volume hoặc IP được phép sử dụng.
-2. **Dung lượng trong subnet hoặc network:** IP khả dụng, ENI, địa chỉ tĩnh và giới hạn kết nối.
-3. **Giới hạn của resource cha:** storage pool, cluster capacity, node pool, số target hoặc số attachment.
-4. **Giới hạn dịch vụ bên ngoài:** license, số phiên hoạt động, API rate limit hoặc giới hạn theo tenant.
-5. **Khả năng chịu tải của ứng dụng:** tài nguyên mới có thể tăng tải lên database, queue, cache hoặc backend trong lúc cả hai phiên bản hoạt động.
+1. **Account or region quotas:** allowed number of instances, vCPUs, databases, load balancers, volumes, or IPs.
+2. **Subnet or network capacity:** available IPs, ENIs, static addresses, and connection limits.
+3. **Parent resource limits:** storage pools, cluster capacity, node pools, target counts, or attachment counts.
+4. **External service limits:** licenses, active session counts, API rate limits, or per-tenant quotas.
+5. **Application load tolerance:** new resources may add temporary load to databases, queues, caches, or backends while both versions run.
 
-Nếu quota hiện tại không đủ, hãy xin tăng quota, chia đợt thay thế, giảm số lượng triển khai song song hoặc dùng một chiến lược rollout khác. Không nên kỳ vọng Terraform sẽ tự xếp lịch để mọi giới hạn dịch vụ đều được đáp ứng.
+If current quotas are insufficient, request a quota increase, batch replacements, reduce parallel rollouts, or use a different rollout strategy. Do not expect Terraform to schedule operations around all service limits automatically.
 
-## 5. Ví dụ thay thế EC2 với tên phân biệt và capacity
+## 5. Example: EC2 Replacement with Distinguishing Names and Capacity
 
-Giả sử ứng dụng chạy trên một EC2 instance. Khi AMI thay đổi, Terraform cần thay thế instance. Ta muốn tạo instance mới trước và dùng mã release để phân biệt hai instance trong thời gian chuyển đổi.
+Suppose an application runs on an EC2 instance. When the AMI changes, Terraform must replace the instance. We want to create the new instance first and use a release identifier to distinguish the two instances during transition.
 
 ```hcl
 variable "ami_id" {
@@ -254,34 +254,34 @@ resource "aws_instance" "application" {
 }
 ```
 
-Khi `ami_id` đổi sang image mới, Terraform tạo instance mới trước khi hủy instance cũ. Tag `Name` giúp phân biệt hai phiên bản trong console và log. Tag không phải tên định danh duy nhất của EC2 nên không gây xung đột API.
+When `ami_id` changes to a new image, Terraform creates the new instance before destroying the old one. The `Name` tag helps distinguish both versions in the console and logs. Because tags are not unique EC2 identifiers, they do not cause API collisions.
 
-Trước khi apply, người vận hành cần xác nhận:
+Before applying, the operator should verify:
 
-- Quota vCPU và số instance còn đủ cho instance mới.
-- Subnet còn ít nhất một IP khả dụng cho instance mới.
-- Các volume và interface cần thiết có thể được cấp phát đồng thời.
-- Security group, IAM profile, key pair và các phụ thuộc đều sẵn sàng.
-- Hệ thống giám sát hoặc load balancer có cách nhận biết instance mới và kiểm tra trạng thái ứng dụng.
+- vCPU and instance quotas are sufficient for the new instance.
+- The subnet has at least one available IP for the new instance.
+- Required volumes and interfaces can be provisioned concurrently.
+- Security groups, IAM profiles, key pairs, and dependencies are ready.
+- Monitoring or load balancers have a way to recognize the new instance and verify application health.
 
-Trong ví dụ này, `create_before_destroy` không tự chờ ứng dụng đạt trạng thái healthy. Nếu instance mới chỉ được tạo ở mức hạ tầng nhưng ứng dụng chưa sẵn sàng, việc hủy instance cũ vẫn có thể gây gián đoạn. Cần bổ sung quy trình kiểm tra readiness và chuyển lưu lượng phù hợp, hoặc sử dụng Auto Scaling/blue-green deployment nếu yêu cầu sẵn sàng cao.
+In this example, `create_before_destroy` does not automatically wait for the application to become healthy. If the new instance is created at the infrastructure level while the application is not yet ready, destroying the old instance can still cause disruption. Add readiness checks and proper traffic-shifting procedures, or use Auto Scaling/blue-green deployments if high availability is required.
 
-## 6. Ảnh hưởng đến dependency graph
+## 6. Impact on the Dependency Graph
 
-Lifecycle rule tham gia vào quá trình Terraform xây dựng dependency graph. Khi bật `create_before_destroy` trên một resource, Terraform truyền hành vi này tới các dependency của resource đó khi cần thiết. Nói cách khác, một resource phụ thuộc vào resource khác có thể khiến Terraform phải tạo mới dependency trước khi hủy phiên bản cũ.
+Lifecycle rules participate in how Terraform builds the dependency graph. When `create_before_destroy` is enabled on a resource, Terraform propagates this behavior to that resource's dependencies when necessary. In other words, a resource depending on another resource can cause Terraform to create a new dependency before destroying its old version.
 
-Ví dụ, nếu resource ứng dụng phụ thuộc vào một resource nền tảng phải thay thế, Terraform cần xác định thứ tự để cả hai phiên bản tương ứng có thể tồn tại trong giai đoạn chuyển đổi. Việc truyền lifecycle behavior có thể ảnh hưởng đến những resource không được khai báo `create_before_destroy` trực tiếp.
+For example, if an application resource depends on a foundational resource that must be replaced, Terraform must establish an ordering so both corresponding versions can exist during transition. This propagation of lifecycle behavior can affect resources that do not explicitly declare `create_before_destroy`.
 
-Điều này giúp tránh một số chu trình phụ thuộc nhưng cũng làm phạm vi thay đổi lớn hơn dự kiến. Khi bật rule, hãy xem xét các resource upstream và dependency graph, đặc biệt nếu resource nền tảng có tên duy nhất hoặc quota hạn chế.
+This avoids certain dependency cycles, but it also expands the scope of changes beyond what might be expected. When enabling the rule, inspect upstream resources and the dependency graph, especially if foundational resources have unique names or tight quotas.
 
-Terraform không cho phép ghi đè hành vi đã được truyền xuống dependency thành `create_before_destroy = false` nếu việc đó tạo dependency cycle. Nếu thiết kế không thể tạo trước dependency, cần xem lại ranh giới resource hoặc cách biểu diễn phụ thuộc.
+Terraform does not allow overriding propagated behavior on a dependency with `create_before_destroy = false` if doing so would create a dependency cycle. If the design cannot create a dependency beforehand, reconsider resource boundaries or how dependencies are expressed.
 
-### Lifecycle meta-argument cần giá trị tĩnh
+### Lifecycle Meta-Arguments Require Static Values
 
-Lifecycle rule được Terraform xử lý sớm trong quá trình xây dựng graph. Vì vậy, các giá trị trong `lifecycle` phải được khai báo tĩnh, không thể chọn theo biến runtime như ví dụ sau:
+Lifecycle rules are evaluated early during graph construction. Therefore, values inside `lifecycle` must be statically declared and cannot depend on runtime variables as in the following invalid example:
 
 ```hcl
-# Không hợp lệ: lifecycle meta-argument không nhận điều kiện động
+# Invalid: lifecycle meta-arguments do not accept dynamic conditions
 resource "aws_instance" "application" {
   ami           = var.ami_id
   instance_type = "t3.small"
@@ -292,20 +292,20 @@ resource "aws_instance" "application" {
 }
 ```
 
-Nếu hai môi trường cần chiến lược lifecycle khác nhau, hãy thể hiện bằng các cấu hình hoặc module có thiết kế tĩnh rõ ràng, thay vì truyền biểu thức điều kiện vào lifecycle meta-argument.
+If two environments require different lifecycle strategies, express them through explicit static configurations or modules rather than passing conditional expressions into lifecycle meta-arguments.
 
-## 7. Tương tác với các lifecycle rule khác
+## 7. Interaction with Other Lifecycle Rules
 
-`create_before_destroy` thường được dùng cùng các lifecycle rule khác, nhưng mỗi rule giải quyết một vấn đề khác nhau.
+`create_before_destroy` is often used alongside other lifecycle rules, but each rule solves a different problem.
 
-| Rule | Mục đích | Điểm cần lưu ý khi kết hợp |
+| Rule | Purpose | Considerations When Combining |
 | --- | --- | --- |
-| `create_before_destroy` | Tạo resource mới trước khi hủy resource cũ khi cần thay thế. | Cần tên và dung lượng cho hai resource cùng tồn tại. |
-| `prevent_destroy` | Chặn kế hoạch hủy resource khi rule còn được khai báo. | Có thể làm plan thay thế thất bại vì thay thế vẫn cần hủy bản cũ. |
-| `ignore_changes` | Bỏ qua một số thay đổi thuộc tính khi lập kế hoạch cập nhật. | Có thể che khuất thay đổi cấu hình mà người vận hành mong muốn; không dùng để né quyết định thay thế. |
-| `replace_triggered_by` | Yêu cầu resource thay thế khi resource hoặc thuộc tính được chỉ định thay đổi. | Khi replacement được kích hoạt, thứ tự vẫn chịu ảnh hưởng của `create_before_destroy`. |
+| `create_before_destroy` | Create the new resource before destroying the old one on replacement. | Requires naming and capacity for two resources to coexist. |
+| `prevent_destroy` | Block plans that destroy the resource while the rule is declared. | Can cause replacement plans to fail because replacement still destroys the old copy. |
+| `ignore_changes` | Ignore changes to specified attributes when planning updates. | Can hide configuration changes intended by operators; do not use to evade replacement decisions. |
+| `replace_triggered_by` | Require resource replacement when a specified resource or attribute changes. | When replacement is triggered, ordering is still affected by `create_before_destroy`. |
 
-Ví dụ kết hợp `replace_triggered_by` (dùng `terraform_data`, có từ Terraform 1.4):
+Example combining `replace_triggered_by` (using `terraform_data`, available since Terraform 1.4):
 
 ```hcl
 resource "terraform_data" "application_release" {
@@ -324,104 +324,104 @@ resource "aws_instance" "application" {
 }
 ```
 
-Khi `terraform_data.application_release` thay đổi, instance được lên kế hoạch thay thế. `create_before_destroy` quy định tạo instance mới trước khi hủy instance cũ. Cấu hình này vẫn cần tên/định danh có thể cùng tồn tại và đủ quota trong giai đoạn chuyển đổi.
+When `terraform_data.application_release` changes, the instance is planned for replacement. `create_before_destroy` specifies creating the new instance before destroying the old instance. This configuration still requires coexisting names/identifiers and sufficient quota during transition.
 
-Nếu `prevent_destroy = true` được thêm vào resource, Terraform sẽ từ chối kế hoạch cần hủy resource đó, bao gồm cả bước xóa phiên bản cũ sau khi tạo bản mới. `prevent_destroy` là biện pháp bảo vệ, không phải cơ chế thay thế không gián đoạn.
+If `prevent_destroy = true` is added to the resource, Terraform will reject plans that need to destroy that resource, including the step that deletes the old version after creating the new one. `prevent_destroy` is a safeguard, not a non-disruptive replacement mechanism.
 
-## 8. Khi tạo mới thất bại thì điều gì xảy ra?
+## 8. What Happens When Creating the New Resource Fails?
 
-Một lợi ích của create-before-destroy là resource cũ vẫn còn nếu thao tác tạo resource mới thất bại trước khi Terraform có thể chuyển sang bước hủy cũ. Ví dụ API từ chối tạo instance do thiếu quota hoặc tên bị trùng; Terraform báo lỗi và instance cũ thường vẫn còn để dịch vụ tiếp tục hoạt động.
+One benefit of create-before-destroy is that the old resource remains intact if creating the new resource fails before Terraform reaches the destroy step. For example, if the API rejects creating the instance due to insufficient quota or a duplicate name, Terraform reports an error and the old instance usually remains running so the service stays available.
 
-Tuy vậy, cần phân biệt các tình huống:
+However, distinguish between scenarios:
 
-- **Lỗi trước khi tạo được đối tượng mới:** resource cũ vẫn tồn tại; sửa nguyên nhân rồi chạy plan/apply lại.
-- **Tạo mới thành công nhưng thao tác sau đó thất bại:** state có thể phản ánh một phần tiến trình; cần đọc diagnostic và state để xác định resource nào đã được tạo.
-- **Đối tượng mới tạo được nhưng ứng dụng không healthy:** Terraform có thể vẫn xem thao tác tạo resource là thành công nếu provider không kiểm tra health ứng dụng; cần cơ chế kiểm tra readiness riêng.
-- **Không thể hủy đối tượng cũ:** cả hai phiên bản có thể tiếp tục tồn tại và phát sinh chi phí; xử lý nguyên nhân xóa thất bại rồi lập kế hoạch tiếp.
+- **Failure before the new object is created:** the old resource still exists; fix the cause and re-run plan/apply.
+- **New creation succeeds but a subsequent step fails:** state may reflect partial progress; read diagnostics and state to determine which resources were created.
+- **New object is created but the application is unhealthy:** Terraform may still consider resource creation successful if the provider does not check application health; a separate readiness check is required.
+- **Cannot destroy the old object:** both versions may continue existing and incurring cost; resolve the deletion failure and plan again.
 
-Khi apply thất bại, không xóa thủ công resource cũ hoặc mới chỉ dựa trên tên hiển thị. Trước tiên hãy kiểm tra plan, diagnostic, state và định danh thực tế trên nền tảng để tránh làm lệch state hoặc xóa nhầm tài nguyên đang phục vụ.
+When apply fails, do not manually delete old or new resources based solely on display names. First inspect the plan, diagnostics, state, and actual platform identifiers to avoid drifting state or deleting a serving resource by mistake.
 
-## 9. Đọc plan để đánh giá thay thế
+## 9. Reading a Plan to Assess Replacement
 
-Plan là bước quan trọng để xác nhận Terraform có tạo trước hay hủy trước và những resource nào bị ảnh hưởng do dependency propagation.
+The plan is the critical step to confirm whether Terraform creates first or destroys first and which resources are affected via dependency propagation.
 
-Chạy:
+Run:
 
 ```bash
 terraform plan
 ```
 
-Khi review, hãy tìm:
+When reviewing, look for:
 
-- Resource nào được đánh dấu cần thay thế và thuộc tính nào kích hoạt thay thế.
-- Thứ tự `create` và `destroy` có phản ánh `create_before_destroy` không.
-- Tên resource mới có thể tồn tại song song với tên cũ không.
-- Resource dependency có bị thay thế theo lifecycle propagation không.
-- Có data source hoặc output nào trở thành unknown do thay đổi thứ tự không.
-- Mức đỉnh tài nguyên có vượt quota hoặc dung lượng của subnet/cluster không.
-- Các thao tác xóa cũ có bị chặn bởi `prevent_destroy` hoặc dependency khác không.
+- Which resources are marked for replacement and which attribute triggered replacement.
+- Whether the `create` and `destroy` order reflects `create_before_destroy`.
+- Whether the new resource name can coexist alongside the old name.
+- Whether dependency resources are being replaced due to lifecycle propagation.
+- Whether any data sources or outputs become unknown due to the changed order.
+- Whether peak resource usage exceeds quotas or subnet/cluster capacity.
+- Whether deleting the old resource is blocked by `prevent_destroy` or other dependencies.
 
-Nếu muốn kiểm tra một resource cụ thể trong môi trường thử nghiệm, có thể dùng tùy chọn `-replace` để yêu cầu Terraform lên kế hoạch thay thế:
+If you want to test a specific resource in a non-production environment, you can use `-replace` to ask Terraform to plan a replacement:
 
 ```bash
 terraform plan -replace=aws_instance.application
 ```
 
-Lệnh này chỉ tạo kế hoạch; nó không thực hiện thay thế cho đến khi apply được xác nhận. Chỉ dùng với workspace và state phù hợp, và review kỹ mọi thay đổi liên quan trước khi triển khai.
+This command only generates a plan; it does not perform replacement until apply is confirmed. Use it only against the appropriate workspace and state, and carefully review all related changes before deploying.
 
-## 10. Chiến lược khi tên không thể thay đổi hoặc quota không đủ
+## 10. Strategies When Names Cannot Change or Quotas Are Insufficient
 
-Nếu resource bắt buộc giữ nguyên tên và dịch vụ không cho phép hai resource cùng tên, hoặc quota không thể tăng, có một số hướng thiết kế khác.
+If a resource must keep the exact same name and the service does not allow two resources with that name, or quotas cannot be increased, there are several alternative designs.
 
-### Chấp nhận destroy-before-create có kiểm soát
+### Accept Controlled Destroy-Before-Create
 
-Nếu dịch vụ cho phép gián đoạn ngắn và không thể tạo hai bản cùng lúc, có thể dùng thứ tự mặc định. Hãy lên lịch bảo trì, thông báo consumer, sao lưu dữ liệu và xác nhận khả năng khôi phục trước khi apply.
+If the service tolerates a brief interruption and two copies cannot run at once, use the default ordering. Schedule a maintenance window, notify consumers, back up data, and confirm recovery readiness before applying.
 
-### Dùng blue/green với hai định danh riêng
+### Use Blue/Green with Two Separate Identifiers
 
-Tạo hai resource group hoặc hai module với tên riêng, ví dụ `blue` và `green`. Tạo và kiểm tra phiên bản mới ở nhóm đang không phục vụ, sau đó chuyển DNS, listener hoặc cấu hình định tuyến. Khi xác nhận ổn định, mới hủy nhóm cũ. Cách này cần thiết kế thêm trạng thái chuyển lưu lượng và quản lý vòng đời hai nhóm.
+Create two resource groups or modules with distinct names, such as `blue` and `green`. Provision and verify the new version in the inactive group, then switch DNS, listeners, or routing rules. Once stability is verified, destroy the old group. This approach requires designing traffic-switching state and managing the lifecycle of both groups.
 
-### Chia nhỏ đợt thay thế
+### Batch Replacements
 
-Nếu quota chỉ đủ thay từng phần, giới hạn số resource được thay thế đồng thời bằng cách chia rollout thành các nhóm hoặc các lần apply. Không nên chỉ dựa vào giới hạn song song toàn cục để thay thế rủi ro; hãy xác định rõ nhóm nào được triển khai trước và điều kiện tiếp tục.
+If quotas only cover partial capacity, limit how many resources are replaced simultaneously by splitting the rollout into groups or separate apply runs. Do not rely solely on global parallelism flags to mitigate risk; explicitly define which group deploys first and the criteria to proceed.
 
-### Tăng quota hoặc dự trữ capacity
+### Increase Quotas or Reserve Capacity
 
-Nếu thời gian tạo trước là yêu cầu bắt buộc, xin tăng quota hoặc dành sẵn capacity cho giai đoạn chuyển tiếp. Xác minh quota đã được áp dụng ở đúng tài khoản và vùng trước khi chạy apply.
+If create-before-destroy is a hard requirement, request a quota increase or reserve capacity for the transition window. Verify the quota increase has taken effect in the right account and region before running apply.
 
-## 11. Quy trình thiết kế và triển khai an toàn
+## 11. Safe Design and Deployment Workflow
 
-Khi cân nhắc `create_before_destroy`, thực hiện theo trình tự:
+When considering `create_before_destroy`, follow this sequence:
 
-1. **Xác định nguyên nhân thay thế.** Kiểm tra schema provider và plan để biết thuộc tính nào buộc resource phải tạo lại.
-2. **Đánh giá tác động dịch vụ.** Xác định thời gian gián đoạn nếu dùng thứ tự mặc định và mức sẵn sàng cần đạt.
-3. **Kiểm tra quy tắc tên.** Xác định phạm vi duy nhất, khả năng đổi tên, `name_prefix` và giới hạn độ dài/ký tự.
-4. **Chọn chiến lược định danh.** Dùng release ID, hậu tố duy nhất hoặc blue/green nếu cần hai bản cùng tồn tại.
-5. **Tính capacity đỉnh.** Cộng cả bản cũ và bản mới, bao gồm quota, IP, volume, interface, license và dịch vụ phụ trợ.
-6. **Kiểm tra dependency propagation.** Xem resource upstream nào có thể bị ảnh hưởng bởi lifecycle rule.
-7. **Khai báo lifecycle tĩnh.** Đặt `create_before_destroy = true` trong resource cần thay thế và kiểm tra các rule liên quan.
-8. **Chạy plan và review.** Xác nhận thứ tự tạo/hủy, tên mới, tài nguyên phụ thuộc và giới hạn quota.
-9. **Chuẩn bị readiness và chuyển lưu lượng.** Dùng health check, load balancer hoặc quy trình blue/green nếu chỉ tạo resource chưa đủ để chứng minh dịch vụ sẵn sàng.
-10. **Apply và quan sát.** Theo dõi trạng thái resource, ứng dụng và chi phí cho đến khi bản cũ được hủy thành công.
-11. **Đối soát sau triển khai.** Kiểm tra state, số lượng tài nguyên, tên, quota còn lại và các liên kết bên ngoài.
+1. **Identify the cause of replacement.** Check provider schema and plan output to see which attribute forces recreation.
+2. **Assess service impact.** Determine outage duration under default ordering and required availability level.
+3. **Check naming rules.** Determine uniqueness scope, renameability, `name_prefix`, and length/character limits.
+4. **Choose an identification strategy.** Use release IDs, unique suffixes, or blue/green if two copies must coexist.
+5. **Calculate peak capacity.** Sum old and new versions, including quotas, IPs, volumes, interfaces, licenses, and supporting services.
+6. **Inspect dependency propagation.** Check which upstream resources might be affected by lifecycle rules.
+7. **Declare lifecycle statically.** Set `create_before_destroy = true` on the resource needing replacement and verify related rules.
+8. **Run plan and review.** Confirm create/destroy order, new names, dependent resources, and quota limits.
+9. **Prepare readiness and traffic switching.** Use health checks, load balancers, or blue/green workflows if resource creation alone does not prove service readiness.
+10. **Apply and observe.** Monitor resource status, application health, and costs until the old version is successfully destroyed.
+11. **Reconcile post-deployment.** Verify state, resource counts, names, remaining quotas, and external integrations.
 
-## 12. Checklist review
+## 12. Review Checklist
 
-Trước khi bật `create_before_destroy`, hãy xác nhận:
+Before enabling `create_before_destroy`, confirm:
 
-- Thay đổi có thực sự yêu cầu replacement không?
-- Tạo mới trước có giải quyết được khoảng trống dịch vụ mong muốn không?
-- Tên bản mới có khác bản cũ trong phạm vi uniqueness của dịch vụ không?
-- Provider có hỗ trợ `name_prefix` hoặc cơ chế tạo định danh duy nhất không?
-- Hậu tố phiên bản có tuân thủ giới hạn tên không?
-- Có đủ quota và dung lượng để giữ cả hai phiên bản cùng lúc không?
-- Các dependency có bị truyền lifecycle behavior ngoài dự kiến không?
-- Có `prevent_destroy` nào chặn bước xóa bản cũ không?
-- Ứng dụng có health check hoặc quy trình xác nhận readiness không?
-- Consumer có cách chuyển sang tài nguyên mới và ngừng dùng tài nguyên cũ không?
-- Plan có thể hiện đúng thứ tự tạo trước, hủy sau không?
-- Có kế hoạch xử lý khi tạo mới thất bại hoặc không thể xóa bản cũ không?
+- Does the change actually require replacement?
+- Does creating first solve the desired service availability gap?
+- Does the new version's name differ from the old one within the service's uniqueness scope?
+- Does the provider support `name_prefix` or another unique identifier mechanism?
+- Does the version suffix comply with naming limits?
+- Are quotas and capacity sufficient to hold both versions simultaneously?
+- Are dependencies receiving unexpected propagated lifecycle behavior?
+- Is `prevent_destroy` blocking deletion of the old version?
+- Does the application have health checks or a readiness verification procedure?
+- Do consumers have a way to switch to the new resource and stop using the old one?
+- Does the plan show the expected create-first, destroy-second ordering?
+- Is there a contingency plan if creating the new resource fails or deleting the old one fails?
 
-## Kết luận
+## Conclusion
 
-`create_before_destroy` giúp Terraform tạo resource thay thế trước khi hủy resource cũ, giảm khoảng trống trong quá trình thay thế. Để sử dụng an toàn, cần bảo đảm hai phiên bản có thể cùng tồn tại: tên phải phân biệt được và hệ thống phải có đủ quota, IP, storage cùng các tài nguyên phụ trợ. Lifecycle rule còn ảnh hưởng đến dependency graph và không tự xác nhận ứng dụng đã healthy. Hãy kết hợp đánh giá tên, capacity, dependency, plan và readiness trước khi apply để chọn đúng chiến lược thay thế.
+`create_before_destroy` lets Terraform create a replacement resource before destroying the old one, reducing availability gaps during replacement. To use it safely, ensure both versions can coexist: names must be distinguishable and the system must have enough quota, IPs, storage, and supporting resources. Lifecycle rules also affect the dependency graph and do not verify application health on their own. Combine naming, capacity, dependency, plan, and readiness assessments before applying to select the right replacement strategy.

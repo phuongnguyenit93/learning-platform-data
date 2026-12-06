@@ -1,126 +1,126 @@
-# Theo dõi truy vấn chậm, lỗi và thời gian chờ
+# Tracking Slow Queries, Errors, and Wait Times
 
-Một cảnh báo “database chậm” chưa cho biết tác vụ đang chờ connection, chờ lock, chờ dữ liệu qua mạng hay đang tốn thời gian ánh xạ trong Java. Nếu chỉ ghi SQL ở DEBUG, nhóm vận hành thường có nhiều dòng log nhưng thiếu một bức tranh đủ rõ để quyết định bước xử lý tiếp theo.
+A "database slow" alert does not tell whether a task is waiting for a connection, waiting on a lock, waiting for data over the network, or spending time mapping in Java. If SQL is only logged at DEBUG, the operations team often gets many log lines without a clear enough picture to decide the next step.
 
-Bài học thuộc chương **Vận hành** của module **MYBATIS**. Mục tiêu là xây dựng bộ quan sát cho truy vấn chậm, lỗi truy cập dữ liệu và các thời gian chờ, nối chúng với toàn bộ yêu cầu Java/Spring Boot. Các điểm cần chú ý bao gồm Mapper, `SqlSession`, SQL động, TypeHandler, giao dịch, cursor và batch vì chúng làm thay đổi thời điểm công việc thực sự diễn ra.
+This lesson belongs to the **Operations** chapter of the **MYBATIS** module. The goal is to build observability for slow queries, data-access errors, and wait times, connecting them to the entire Java/Spring Boot request. Areas requiring attention include Mappers, `SqlSession`, dynamic SQL, TypeHandlers, transactions, cursors, and batches because they change when work actually happens.
 
-## 1. Theo dõi ba nhóm tín hiệu cùng nhau
+## 1. Tracking Three Signal Groups Together
 
-| Nhóm | Câu hỏi chính | Ví dụ tín hiệu |
+| Group | Core Question | Example Signals |
 | --- | --- | --- |
-| Chậm | Tác vụ mất bao lâu và chậm ở đâu? | Phân phối độ trễ, trace, truy vấn vượt ngưỡng |
-| Lỗi | Tác vụ thất bại vì lý do gì? | Tỷ lệ lỗi, SQLState, vendor code, giai đoạn thất bại |
-| Chờ | Tài nguyên nào đang giữ tiến độ? | Pool pending, borrow wait, lock wait, I/O wait |
+| Slow | How long did the operation take and where is it slow? | Latency distributions, traces, queries exceeding thresholds |
+| Errors | Why did the operation fail? | Error rate, SQLState, vendor code, failure phase |
+| Waits | Which resource is holding back progress? | Pool pending, borrow wait, lock wait, I/O wait |
 
-Ba nhóm có quan hệ nhưng không thay thế nhau. Một query chưa lỗi có thể đang chờ lock rất lâu. Một timeout lấy connection có thể không gửi SQL nào tới database. Một lỗi mapping có thể xảy ra sau khi database đã trả kết quả thành công.
+The three groups are related but do not replace one another. A query without errors may be waiting on a lock for a long time. A connection acquisition timeout may never send any SQL to the database. A mapping error can occur after the database has already returned results successfully.
 
-Vận hành hiệu quả cần nhận diện tác động lên người dùng trước, sau đó thu hẹp tới cơ chế cụ thể.
+Effective operations require identifying user impact first, then narrowing down to the specific mechanism.
 
-## 2. Định nghĩa rõ “thời gian truy vấn”
+## 2. Clearly Defining "Query Time"
 
-Một đường thực thi đơn giản:
+A simplified execution path:
 
 ```text
-Yêu cầu
-  -> chờ connection
-  -> tạo/chuẩn bị SQL và bind tham số
-  -> execute qua JDBC
-  -> fetch và ánh xạ kết quả
-  -> tạo DTO/serialize
-  -> hoàn tất phản hồi
+Request
+  -> wait for connection
+  -> build/prepare SQL and bind parameters
+  -> execute via JDBC
+  -> fetch and map results
+  -> build DTO/serialize
+  -> complete response
 ```
 
-Trong thực tế, tạo SQL có thể xảy ra trước bước lấy connection; fetch và xử lý server có thể xen kẽ; nested select có thể chạy ngay trong khi ánh xạ. Sơ đồ nhằm chỉ ra các điểm quan sát, không áp đặt thứ tự tuyệt đối cho mọi implementation.
+In practice, SQL generation may happen before acquiring a connection; fetch and server processing may interleave; nested selects may run during mapping. The diagram highlights observation points rather than enforcing an absolute order for every implementation.
 
-Các khoảng cần đặt tên khác nhau:
+The intervals should be named distinctly:
 
-- `request duration`: ranh giới toàn yêu cầu đã chọn.
-- `mapper/executor duration`: lời gọi ở lớp MyBatis được chặn.
-- `connection acquisition duration`: thời gian lấy connection.
-- `JDBC execute duration`: khoảng gọi thực thi JDBC theo điểm đo.
-- `result handling duration`: đọc và ánh xạ tập kết quả.
-- `transaction duration`: phạm vi giao dịch theo framework.
-- `commit/flush duration`: công việc ở giai đoạn tương ứng.
+- `request duration`: the chosen boundary for the entire request.
+- `mapper/executor duration`: calls intercepted at the MyBatis layer.
+- `connection acquisition duration`: time spent acquiring a connection.
+- `JDBC execute duration`: the JDBC execution call window per measurement point.
+- `result handling duration`: reading and mapping the result set.
+- `transaction duration`: transaction scope according to the framework.
+- `commit/flush duration`: work in the corresponding phase.
 
-Không gọi một timer bao cả pool wait và mapping là “database server execution time”. Tên metric đúng giúp người đọc không suy luận quá mức từ một con số.
+Do not label a timer that encompasses both pool wait and mapping as "database server execution time." Accurate metric names prevent readers from over-inferring from a single number.
 
-## 3. Hiểu các khoảng lồng nhau
+## 3. Understanding Nested Intervals
 
-Một trace minh họa có:
+An illustrative trace has:
 
-| Khoảng | Thời gian giả định |
+| Interval | Hypothetical Duration |
 | --- | ---: |
-| Toàn yêu cầu | 460 ms |
-| Span truy cập dữ liệu | 350 ms |
-| Chờ connection bên trong span | 120 ms |
-| Thực thi ban đầu | 70 ms |
-| Fetch và ánh xạ sau đó | 145 ms |
-| Công việc khác trong span | 15 ms |
+| Total request | 460 ms |
+| Data-access span | 350 ms |
+| Connection wait inside span | 120 ms |
+| Initial execution | 70 ms |
+| Subsequent fetch and mapping | 145 ms |
+| Other work inside span | 15 ms |
 
-Các đoạn con trong ví dụ được giả định tách rời để dễ giải thích. Chúng đã nằm trong 350 ms. Không cộng tiếp tất cả vào 460 ms.
+The sub-segments in the example are assumed disjoint for ease of explanation. They are already included within the 350 ms. Do not add them all again onto 460 ms.
 
-Chênh lệch 110 ms ngoài span chưa tự động là serialize. Cần xem các span khác và khoảng chưa được đo.
+The 110 ms difference outside the span is not automatically serialization. Inspect other spans and unmeasured intervals.
 
-Nếu timer MyBatis bao gồm result handling, hai timer này chồng lấn. Với tác vụ song song, tổng thời gian span còn có thể vượt thời gian yêu cầu. Phải đọc cây trace và đường thực thi quyết định hoàn tất, thay vì cộng mọi dòng thời gian.
+If a MyBatis timer includes result handling, those two timers overlap. With parallel tasks, the sum of span durations can even exceed the request duration. You must read the trace tree and the execution path governing completion, rather than summing every timing line.
 
-Trong JVM, dùng đồng hồ đơn điệu như `System.nanoTime()` cho khoảng thời gian. Timestamp dùng để tìm kiếm theo thời điểm và tương quan; không lấy đồng hồ hai máy chưa được kiểm soát để đo một đoạn rất ngắn.
+In the JVM, use a monotonic clock such as `System.nanoTime()` for intervals. Timestamps are for time-based lookup and correlation; do not take clocks from two uncontrolled machines to measure a very short interval.
 
-## 4. Metric tổng hợp cho xu hướng
+## 4. Aggregated Metrics for Trends
 
-Một bộ metric khởi điểm có thể gồm:
+A starting set of metrics may include:
 
-| Metric khái niệm | Cách phân nhóm hợp lý |
+| Conceptual Metric | Reasonable Grouping |
 | --- | --- |
-| Số thao tác truy cập dữ liệu | Loại thao tác, datasource, kết quả |
-| Histogram thời gian thao tác | Statement id được kiểm soát, datasource, thành công/thất bại |
-| Tỷ lệ lỗi | Nhóm lỗi, SQLState class nếu có |
-| Thời gian lấy connection | Pool/datasource |
-| Active, idle, pending connection | Pool/datasource |
-| Timeout lấy connection | Pool/datasource |
-| Thời gian giao dịch/commit/flush | Loại use case hoặc pool phù hợp |
+| Data-access operation count | Operation type, datasource, outcome |
+| Operation duration histogram | Controlled statement ID, datasource, success/failure |
+| Error rate | Error category, SQLState class if available |
+| Connection acquisition time | Pool/datasource |
+| Active, idle, pending connections | Pool/datasource |
+| Connection acquisition timeouts | Pool/datasource |
+| Transaction/commit/flush duration | Relevant use case or pool |
 
-Đây là tên khái niệm. Tên metric cụ thể phụ thuộc thư viện quan sát, pool và cấu hình project; cần kiểm tra metric thực tế được xuất thay vì giả định mọi hệ thống có cùng tên.
+These are conceptual names. Concrete metric names depend on the observability library, pool, and project configuration; inspect the actual emitted metrics instead of assuming all systems share the same names.
 
-Dùng histogram/distribution phù hợp để xem p50, p95 hoặc p99. Chỉ theo dõi trung bình dễ bỏ sót một nhóm yêu cầu chậm. Cũng cần số lượng mẫu, throughput và tỷ lệ lỗi để hiểu ý nghĩa percentile.
+Use appropriate histograms/distributions to view p50, p95, or p99. Tracking only averages easily misses a subset of slow requests. Sample counts, throughput, and error rates are also needed to interpret percentiles meaningfully.
 
-### Kiểm soát cardinality
+### Controlling Cardinality
 
-Statement id thường là tập tên ổn định từ mapper. Trace id, user id, đơn hàng id và SQL chứa literal có thể có vô số giá trị.
+Statement IDs typically form a stable set of names from mappers. Trace IDs, user IDs, order IDs, and SQL containing literals can have unbounded values.
 
-Không đặt các giá trị biến thiên lớn đó làm nhãn metric. Giữ chúng trong trace hoặc log có kiểm soát. Với SQL động, có thể dùng phân loại shape đã được thiết kế, nhưng không lấy toàn bộ chuỗi SQL tùy biến làm label.
+Do not use such high-variance values as metric labels. Keep them in traces or controlled logs. For dynamic SQL, you can use designed shape classifications, but do not use the entire customized SQL string as a label.
 
-Một metric ổn định hữu ích hơn một hệ thống metric bị tăng số chuỗi thời gian đến mức khó vận hành.
+A stable metric is more useful than a metric system whose time-series count grows until it becomes hard to operate.
 
-## 5. Trace để giải thích một lần chậm cụ thể
+## 5. Traces to Explain a Specific Slow Occurrence
 
-Trace cần nối được:
+A trace should connect:
 
 ```text
-HTTP/tác vụ
+HTTP/task
   -> service/use case
-  -> mapper hoặc thao tác MyBatis
-  -> lấy connection / JDBC khi có quan sát
-  -> fetch, mapping hoặc công việc liên quan nếu đã đo
+  -> mapper or MyBatis operation
+  -> connection acquisition / JDBC where observed
+  -> fetch, mapping, or related work if measured
 ```
 
-Các trường hữu ích:
+Useful fields:
 
-- Mã tương quan/trace id.
-- Statement id và loại SQL.
-- Datasource hoặc vai trò database.
-- Trạng thái thành công, lỗi hoặc timeout.
-- Số hàng/số phần tử khi có số đo đáng tin cậy.
-- Ngữ cảnh batch, cursor hoặc cache nếu cần diễn giải.
+- Correlation/trace ID.
+- Statement ID and SQL type.
+- Datasource or database role.
+- Success, error, or timeout status.
+- Row/element counts when reliable measurements exist.
+- Batch, cursor, or cache context when needed for interpretation.
 
-Không cần nhúng toàn bộ tham số vào span. Hình dạng đầu vào như “có bộ lọc trạng thái”, “số id trong collection” hoặc “kích thước trang” có thể đủ giải thích vì sao SQL đổi cấu trúc.
+There is no need to embed all parameters in a span. Input shapes such as "status filter present," "ID count in collection," or "page size" may suffice to explain why SQL changed structure.
 
-Nếu cơ chế trace không lấy mẫu mọi request, metric tổng hợp vẫn cần phản ánh workload tương ứng. Có thể giữ thêm trace lỗi hoặc chậm theo chính sách, nhưng phải hiểu việc lấy mẫu không làm bộ đếm trace trở thành tổng số yêu cầu.
+If the tracing mechanism does not sample every request, aggregated metrics still need to reflect the corresponding workload. You can retain extra error or slow traces per policy, while keeping in mind that sampling prevents trace counts from representing total request volume.
 
-Không thêm trace id tùy ý vào mọi chuỗi SQL như giải pháp mặc định. Việc thay đổi văn bản SQL có thể tác động statement reuse, dấu vân tay truy vấn và cách công cụ database gom thống kê. Ưu tiên cơ chế tương quan mà hệ thống/driver hỗ trợ phù hợp.
+Do not arbitrarily inject trace IDs into every SQL string as a default solution. Changing SQL text can impact statement reuse, query fingerprinting, and how database tools group statistics. Prefer correlation mechanisms appropriately supported by the system/driver.
 
-## 6. Ghi sự kiện chậm có cấu trúc
+## 6. Recording Structured Slow Events
 
-Một sự kiện minh họa:
+An illustrative event:
 
 ```json
 {
@@ -140,168 +140,168 @@ Một sự kiện minh họa:
 }
 ```
 
-Các số chỉ minh họa, không phải ngưỡng khuyến nghị chung. Trường `measurement` giúp chỉ rõ 350 ms là khoảng nào.
+The numbers are illustrative only, not general recommended thresholds. The `measurement` field clarifies which interval the 350 ms represents.
 
-Nếu các thời gian con chưa được đo, không điền số ước đoán vào các trường như `databaseTimeMs` hoặc `mappingTimeMs`. Một sự kiện trung thực về giới hạn phép đo tốt hơn một báo cáo có vẻ đầy đủ nhưng gán sai nguyên nhân.
+If sub-durations have not been measured, do not populate estimated numbers into fields like `databaseTimeMs` or `mappingTimeMs`. An event that is honest about measurement limits is better than a seemingly complete report that attributes the wrong cause.
 
-Sự kiện chậm nên liên kết tới trace hoặc thông tin chẩn đoán, không nhất thiết chứa toàn bộ SQL và tham số. Chính sách ghi dữ liệu cần áp dụng cả với thông báo exception vì driver có thể đưa giá trị hoặc SQL vào đó.
+Slow events should link to traces or diagnostic details without necessarily containing full SQL and parameters. Data-logging policies must also apply to exception messages because drivers can include values or SQL in them.
 
-Không log mỗi hàng kết quả để suy ra lượng dữ liệu. Cách này tạo overhead đáng kể và thường không cần thiết để phát hiện truy vấn chậm.
+Do not log every result row to infer data volume. This adds significant overhead and is usually unnecessary for detecting slow queries.
 
-## 7. Chọn ngưỡng theo use case và ngân sách độ trễ
+## 7. Choosing Thresholds by Use Case and Latency Budget
 
-Một truy vấn 200 ms có thể quá chậm cho endpoint cần phản hồi rất nhanh, nhưng bình thường với một tác vụ báo cáo chạy nền. Cần phân loại workload thay vì đặt một ngưỡng cho mọi statement.
+A 200 ms query may be too slow for an endpoint requiring very fast responses, yet normal for a background reporting job. Classify workloads rather than setting a single threshold for all statements.
 
-Cách xác định:
+How to determine thresholds:
 
-1. Bắt đầu từ mục tiêu độ trễ và tỷ lệ lỗi của use case.
-2. Xác định phần ngân sách dành cho truy cập dữ liệu và các phụ thuộc khác.
-3. Quan sát baseline và phân phối theo kích thước đầu vào.
-4. Đặt ngưỡng phát hiện đủ sớm để còn hành động.
-5. Điều chỉnh khi dữ liệu/workload thay đổi, không chỉ để làm biến mất cảnh báo.
+1. Start from the use case's latency and error-rate targets.
+2. Determine the portion of the budget allocated to data access and other dependencies.
+3. Observe baselines and distributions by input size.
+4. Set detection thresholds early enough to remain actionable.
+5. Adjust when data/workloads change, not merely to silence alerts.
 
-Ví dụ, một API có ngân sách tổng 500 ms không thể dành 490 ms cho mỗi trong ba query đồng bộ rồi kỳ vọng luôn đạt mục tiêu. Tuy nhiên, không cộng p95 của từng query để suy ra p95 API: các percentile có thể đến từ các request khác nhau.
+For example, an API with a 500 ms total budget cannot allocate 490 ms to each of three synchronous queries and still expect to meet its target consistently. However, do not sum the p95 of individual queries to derive the API p95: percentiles can come from different requests.
 
-Cảnh báo nên gắn với tác động, thời gian kéo dài và lượng traffic đủ để đánh giá. Một mẫu chậm đơn lẻ có thể cần lưu trace; một xu hướng p95 tăng kèm pending/timeout mới là dấu hiệu vận hành khác.
+Alerts should be tied to impact, duration, and sufficient traffic volume for evaluation. A single slow sample might warrant keeping a trace; a rising p95 trend alongside pending/timeouts is a different operational signal.
 
-Tránh cảnh báo cho từng slow log riêng lẻ gây dồn thông báo khi hệ thống đang quá tải. Có thể tổng hợp theo statement/use case và khoảng thời gian phù hợp.
+Avoid alerting on every individual slow log, which floods notifications when the system is overloaded. You can aggregate by statement/use case over an appropriate time window.
 
-## 8. Phân loại lỗi để thấy đúng vấn đề
+## 8. Classifying Errors to See the Real Problem
 
-Một lỗi có thể bị bọc qua MyBatis và Spring. Đọc cause, next exception của JDBC và thông tin batch khi liên quan.
+An error may be wrapped through MyBatis and Spring. Read the cause, JDBC next exceptions, and batch information when relevant.
 
-| Nhóm lỗi | Dấu hiệu có thể gặp | Hướng điều tra |
+| Error Group | Possible Symptoms | Investigation Direction |
 | --- | --- | --- |
-| Lấy kết nối | Timeout pool, lỗi tạo connection | Pending, active, mạng, xác thực, server |
-| Binding/SQL động | Parameter/property không tồn tại, biểu thức lỗi | Chữ ký mapper, `@Param`, nhánh động |
-| SQL/schema | Cú pháp, thiếu bảng/cột, quyền truy cập | SQL cuối, migration, role/schema |
-| Ràng buộc dữ liệu | Vi phạm unique, khóa ngoại, NOT NULL | Mã lỗi và constraint cụ thể |
-| Cạnh tranh giao dịch | Deadlock, rollback, lock wait | Giao dịch, thứ tự khóa, workload |
-| Mapping/TypeHandler | Không chuyển được giá trị, lỗi setter/constructor | ResultMap, kiểu dữ liệu và giá trị |
-| Commit/batch | Lỗi lúc flush/commit | Batch group, update counts, kết quả giao dịch |
+| Connection acquisition | Pool timeout, connection creation failure | Pending, active, network, authentication, server |
+| Binding/dynamic SQL | Missing parameter/property, expression error | Mapper signature, `@Param`, dynamic branches |
+| SQL/schema | Syntax, missing table/column, access permissions | Final SQL, migrations, role/schema |
+| Data constraints | Unique, foreign key, NOT NULL violations | Specific error code and constraint |
+| Transaction contention | Deadlock, rollback, lock wait | Transactions, lock ordering, workload |
+| Mapping/TypeHandler | Unable to convert value, setter/constructor error | ResultMap, data types, and values |
+| Commit/batch | Error during flush/commit | Batch groups, update counts, transaction outcome |
 
-Nếu có `SQLException`, lấy `SQLState`, mã lỗi nhà cung cấp và thông tin đã được xử lý phù hợp. SQLState có thể null hoặc không đủ chi tiết; không ép mọi lỗi vào một nhóm dựa trên tên wrapper ngoài cùng.
+If an `SQLException` is present, extract `SQLState`, vendor error code, and appropriately sanitized details. `SQLState` may be null or insufficiently granular; do not force every error into one group based solely on the outermost wrapper name.
 
-Theo dõi tỷ lệ lỗi theo nhóm giúp phân biệt sự cố hạ tầng với lỗi dữ liệu nghiệp vụ. Một vi phạm unique đã được ứng dụng xử lý theo hợp đồng có thể không cùng mức nghiêm trọng với mất kết nối hàng loạt, dù cả hai đều có ngoại lệ JDBC.
+Tracking error rates by group helps distinguish infrastructure incidents from business data errors. A unique violation already handled by the application per contract may not carry the same severity as widespread connection drops, even though both are JDBC exceptions.
 
-Không biến mọi lỗi ràng buộc thành cùng một thông báo “đã tồn tại”. Constraint cụ thể quyết định ý nghĩa thực tế.
+Do not turn all constraint errors into the same "already exists" message. The specific constraint determines the real meaning.
 
-## 9. Phân biệt các thời gian chờ
+## 9. Distinguishing Wait Times
 
-### 9.1. Chờ connection
+### 9.1. Waiting for a Connection
 
-Tác vụ chưa được cấp connection. Nếu timeout ở đây, SQL của thao tác đó có thể chưa hề tới database.
+The task has not been granted a connection. If it times out here, that operation's SQL may never have reached the database.
 
-Đối chiếu pool active/pending, thời gian giữ connection và trạng thái server. Tăng pool chỉ phù hợp khi có bằng chứng database còn năng lực và tổng ngân sách kết nối cho phép.
+Cross-check pool active/pending, connection hold time, and server state. Increasing the pool is appropriate only when there is evidence the database has spare capacity and the total connection budget allows it.
 
-### 9.2. Chờ lock
+### 9.2. Waiting on a Lock
 
-Tác vụ có connection nhưng bị một giao dịch khác chặn. CPU database có thể không cao trong khi độ trễ rất lớn.
+The task has a connection but is blocked by another transaction. Database CPU may be low while latency is very high.
 
-Cần tìm tác vụ bị chặn, tác vụ giữ khóa, tuổi giao dịch và SQL liên quan. Chỉ xem mức sử dụng CPU sẽ bỏ sót loại sự cố này.
+Identify the blocked task, the lock holder, transaction age, and related SQL. Checking CPU utilization alone will miss this class of incident.
 
-### 9.3. Chờ I/O hoặc mạng
+### 9.3. Waiting on I/O or Network
 
-Query có thể phải đọc nhiều dữ liệu hoặc chờ truyền kết quả. Đối chiếu kế hoạch, buffer/I/O, lượng kết quả và metric mạng/driver phù hợp.
+The query may have to read a large amount of data or wait to transfer results. Cross-check the execution plan, buffers/I/O, result volume, and relevant network/driver metrics.
 
-Thời gian trong `executeQuery()` không phải lúc nào cũng bao toàn bộ fetch. Một driver trả kết quả ban đầu nhanh rồi đọc nhiều đợt có thể làm độ trễ nằm chủ yếu ở lúc duyệt ResultSet.
+The time inside `executeQuery()` does not always cover the entire fetch. A driver that returns initial results quickly and then reads in chunks can place most latency in ResultSet iteration.
 
-### 9.4. Chờ do ứng dụng giữ tài nguyên
+### 9.4. Waiting Because the Application Holds Resources
 
-Một giao dịch đã lấy connection rồi gọi dịch vụ ngoài, chờ khóa Java hoặc xử lý từng hàng chậm sẽ giữ connection mà không nhất thiết chạy SQL liên tục.
+A transaction that acquires a connection and then calls an external service, waits on a Java lock, or processes rows slowly holds the connection without necessarily running SQL continuously.
 
-Đối chiếu trace toàn giao dịch với hoạt động database. Cần rút ngắn phạm vi giữ tài nguyên hoặc thay thiết kế theo nghiệp vụ, thay vì chỉ thay query timeout.
+Compare the full transaction trace against database activity. Shorten the resource-holding scope or adjust the design per business requirements, rather than changing only the query timeout.
 
-## 10. Đặt điểm quan sát đúng cho cursor, lazy loading và batch
+## 10. Placing Proper Observation Points for Cursors, Lazy Loading, and Batches
 
 ### Cursor
 
-Timer của method trả cursor thường không gồm toàn bộ thời gian đọc hàng. Theo dõi thêm thời gian đến hàng đầu, thời gian tiêu thụ, số hàng đã đọc và thời điểm đóng.
+The timer on a method returning a cursor typically does not include the full row-reading duration. Also track time to first row, consumption duration, rows read, and close time.
 
-Nếu ứng dụng xử lý mỗi hàng bằng thao tác chậm bên ngoài database, thời gian vòng lặp không thể được gán toàn bộ cho mapping. Cần ranh giới quan sát rõ giữa lấy hàng và xử lý hàng.
+If the application processes each row with slow operations outside the database, loop time cannot be attributed entirely to mapping. Maintain a clear observation boundary between fetching rows and processing rows.
 
-### Lazy loading
+### Lazy Loading
 
-Getter hoặc serializer có thể kích hoạt SQL sau khi service trả về. Trace yêu cầu cần đủ dài để thấy phần đó, và nên có cách nhận biết query lặp theo quan hệ.
+Getters or serializers may trigger SQL after the service returns. Request traces need to be long enough to capture that portion, and should provide a way to spot repeated queries across relations.
 
-Một truy vấn lazy thành công ngoài phạm vi ban đầu chưa chứng minh nó cùng giao dịch. Quan sát thời điểm tải còn hỗ trợ kiểm tra tính nhất quán dữ liệu, không chỉ hiệu năng.
+A lazy query succeeding outside the initial scope does not prove it ran in the same transaction. Observing load timing also helps verify data consistency, not just performance.
 
 ### Batch
 
-Các lời gọi `update` có thể chỉ đưa dữ liệu vào batch. Theo dõi flush và commit, số nhóm batch và lỗi xảy ra ở giai đoạn nào.
+`update` calls may only queue data into the batch. Track flushes and commits, number of batch groups, and which phase errors occur in.
 
-Không báo thành công toàn nghiệp vụ chỉ vì mọi mapper call trước flush đều trả về bình thường. Tương tự, một lỗi commit có thể để lại kết quả chưa xác định từ góc nhìn client trong một số sự cố kết nối; cần quy trình kiểm tra/idempotency phù hợp khi xử lý lại.
+Do not report full business success just because all mapper calls before flush returned normally. Likewise, a commit error may leave an undetermined outcome from the client's perspective in certain connection failures; proper reconciliation/idempotency procedures are needed when retrying.
 
-## 11. Timeout là tín hiệu cần giải thích
+## 11. Timeouts Are Signals That Require Explanation
 
-| Timeout | Điều nó thường giới hạn |
+| Timeout | What It Usually Limits |
 | --- | --- |
-| Borrow/connection acquisition | Chờ lấy connection từ pool |
-| Statement/query | Thực thi JDBC theo hỗ trợ driver |
-| Transaction | Phạm vi giao dịch theo framework |
-| Socket/network | Chờ I/O theo driver và cấu hình |
-| Request deadline | Toàn yêu cầu ở tầng ứng dụng/hạ tầng |
+| Borrow/connection acquisition | Waiting to borrow a connection from the pool |
+| Statement/query | JDBC execution as supported by the driver |
+| Transaction | Transaction scope per the framework |
+| Socket/network | I/O wait per driver and configuration |
+| Request deadline | Entire request at the application/infrastructure layer |
 
-Tên gọi tương tự không có nghĩa là cùng semantics. Driver và framework có thể khác về hủy truy vấn, rollback và thời điểm giải phóng tài nguyên.
+Similar names do not mean identical semantics. Drivers and frameworks can differ in query cancellation, rollback, and when resources are released.
 
-Một request hết deadline không tự bảo đảm SQL server đã dừng. Cần kiểm tra cơ chế truyền cancellation, query đang chạy sau timeout và tình trạng connection được trả về pool.
+A request hitting its deadline does not automatically guarantee the SQL server has stopped. Check cancellation propagation, queries still running after timeout, and the state of connections returned to the pool.
 
-Không retry mọi timeout tức thì. Nếu nguyên nhân là quá tải, retry có thể tăng hàng chờ; nếu thao tác ghi đã có tác dụng mà client chưa nhận kết quả, retry có thể lặp tác dụng phụ. Chính sách retry phải xét lỗi, giao dịch, idempotency và ngân sách thời gian còn lại.
+Do not retry every timeout immediately. If the cause is overload, retries can worsen queues; if a write operation took effect without the client receiving the result, retrying can duplicate side effects. Retry policies must account for error type, transactions, idempotency, and remaining time budget.
 
-## 12. Một bảng điều tra ban đầu
+## 12. An Initial Investigation Matrix
 
-| Quan sát phối hợp | Bước tiếp theo |
+| Combined Observation | Next Step |
 | --- | --- |
-| Request chậm, pool wait cao, server còn dư | Kiểm tra giới hạn pool và thời gian giữ, thử thay đổi có kiểm soát |
-| Request chậm, pool pending cao, server bận | Tìm truy vấn/workload gây quá tải, giới hạn đồng thời |
-| SQL ít CPU nhưng lock wait cao | Xác định blocker và giao dịch giữ lâu |
-| Execute ngắn, result handling dài | Xem lượng hàng/cột, fetch, TypeHandler và CPU Java |
-| Nhiều query cùng id tăng theo trang | Kiểm tra N+1 và truy vấn gom |
-| Service nhanh, HTTP chậm, SQL xuất hiện lúc serialize | Kiểm tra lazy relation và DTO |
-| Mapper ghi nhanh, flush/commit chậm | Kiểm tra batch, log giao dịch, lock và storage |
-| Lỗi schema tăng ngay sau deploy | Đối chiếu migration, SQL và cấu hình môi trường |
+| Slow request, high pool wait, spare server capacity | Inspect pool limits and hold times; test controlled adjustments |
+| Slow request, high pool pending, busy server | Find overloading queries/workloads; limit concurrency |
+| Low SQL CPU but high lock wait | Identify the blocker and long-held transactions |
+| Short execute, long result handling | Inspect row/column volume, fetch, TypeHandlers, and Java CPU |
+| Many queries with same ID scaling with page size | Check for N+1 and consolidated queries |
+| Fast service, slow HTTP, SQL appears during serialization | Check lazy relations and DTOs |
+| Fast mapper writes, slow flush/commit | Check batching, transaction logs, locks, and storage |
+| Schema errors spike right after deploy | Compare migrations, SQL, and environment configuration |
 
-Bảng dùng để đặt giả thuyết, không phải tự động chọn biện pháp. Mỗi kết luận cần bằng chứng từ cùng một giai đoạn sự cố.
+The table is for forming hypotheses, not automatically choosing remediations. Every conclusion requires evidence from the same incident window.
 
-## 13. Dashboard và cảnh báo nên phục vụ hành động
+## 13. Dashboards and Alerts Should Serve Action
 
-Một dashboard khởi điểm có thể đặt cùng màn hình:
+A starting dashboard can display together:
 
-- Traffic, độ trễ và tỷ lệ lỗi theo use case.
-- Những statement có đóng góp lớn vào độ trễ hoặc số lần thực thi.
-- Pool active/idle/pending, borrow wait và timeout.
-- Giao dịch dài, commit/flush và query đang chờ ở server.
-- Tình trạng CPU/I/O/lock của database.
-- Mốc deploy, migration hoặc thay đổi cấu hình quan trọng.
+- Traffic, latency, and error rates by use case.
+- Statements contributing heavily to latency or execution count.
+- Pool active/idle/pending, borrow wait, and timeouts.
+- Long transactions, commits/flushes, and queries waiting on the server.
+- Database CPU/I/O/lock health.
+- Deploy markers, migrations, or significant configuration changes.
 
-“Statement có nhiều slow event” và “statement có tổng đóng góp thời gian lớn” là hai cách nhìn khác nhau. Một query rất chậm nhưng hiếm và một query hơi chậm nhưng chạy hàng triệu lần có ưu tiên khác nhau theo tác động.
+"Statements with many slow events" and "statements with large total time contribution" are two different views. A very slow but rare query and a moderately slow query running millions of times carry different priorities based on impact.
 
-Cảnh báo cần có chủ sở hữu, ngữ cảnh và hướng kiểm tra. Một thông báo chỉ ghi “DB > 200 ms” mà không có khoảng thời gian, datasource, ảnh hưởng hay liên kết dashboard sẽ khó xử lý.
+Alerts need an owner, context, and investigation guidance. A notification saying only "DB > 200 ms" without a time window, datasource, impact, or dashboard link is hard to act on.
 
-Dùng cửa sổ quan sát đủ để phân biệt biến động ngắn và sự cố kéo dài; kết hợp tỷ lệ với lượng mẫu tối thiểu khi cần. Tránh điều chỉnh ngưỡng chỉ để ngừng cảnh báo mà chưa hiểu nguyên nhân.
+Use an observation window wide enough to distinguish brief spikes from sustained incidents; combine rates with minimum sample counts when needed. Avoid tuning thresholds just to stop alerts without understanding the root cause.
 
-## 14. Kiểm thử chính cơ chế quan sát
+## 14. Testing the Observability Mechanism Itself
 
-Bộ quan sát cần được kiểm tra trước khi phụ thuộc vào nó trong sự cố:
+Observability must be tested before relying on it during an incident:
 
-1. Cho một truy vấn đại diện chạy chậm có kiểm soát trong môi trường thử.
-2. Xác nhận metric, trace và sự kiện chậm dùng cùng ranh giới đã mô tả.
-3. Tạo lỗi binding, lỗi JDBC và timeout pool phù hợp để kiểm tra phân loại.
-4. Kiểm tra trace id qua lời gọi đồng bộ và tác vụ bất đồng bộ.
-5. Xác minh không ghi dữ liệu ngoài chính sách và không tạo nhãn metric vô hạn.
-6. Đo overhead khi bật/tắt mức quan sát dự kiến.
-7. Kiểm tra cursor/batch không bị báo thành công trước khi công việc cần thiết hoàn tất.
+1. Run a representative query with controlled slowness in a test environment.
+2. Confirm metrics, traces, and slow events use the exact boundaries described.
+3. Trigger binding errors, JDBC errors, and pool timeouts appropriately to verify classification.
+4. Check trace IDs across synchronous calls and asynchronous tasks.
+5. Verify no out-of-policy data is logged and no unbounded metric labels are created.
+6. Measure overhead with expected observability levels toggled on and off.
+7. Verify cursors/batches are not reported successful before required work completes.
 
-Trong mã đo, việc xuất metric/log không được che ngoại lệ gốc hoặc làm thay đổi giao dịch. Nếu collector gặp lỗi, hệ thống cần cách xử lý riêng phù hợp thay vì ném một lỗi quan sát thay cho lỗi database ban đầu.
+In instrumentation code, emitting metrics/logs must not mask the original exception or alter transactions. If the collector fails, the system needs an appropriate separate handling path rather than throwing an observability error in place of the original database error.
 
-## 15. Quy trình ứng phó ngắn
+## 15. Short Response Workflow
 
-1. Xác nhận tác động: use case, traffic, độ trễ và tỷ lệ lỗi.
-2. Xác định nơi chờ: pool, server, mạng/fetch hay ứng dụng.
-3. Chọn trace và statement đại diện, đọc cause cùng mã JDBC nếu có.
-4. Đối chiếu thay đổi gần thời điểm bắt đầu và workload thực tế.
-5. Chọn biện pháp phù hợp bằng chứng: giảm tải, sửa SQL, rút ngắn giao dịch hoặc điều chỉnh tài nguyên trong ngân sách.
-6. Theo dõi cả phục hồi lẫn tác dụng phụ, rồi xác nhận bằng cùng số đo ban đầu.
-7. Lưu kết luận và bổ sung kiểm thử/quan sát cần thiết cho lần sau.
+1. Confirm impact: use case, traffic, latency, and error rate.
+2. Identify where time is waiting: pool, server, network/fetch, or application.
+3. Pick representative traces and statements; read causes and JDBC codes if present.
+4. Correlate against recent changes around onset and actual workload.
+5. Choose an evidence-backed action: shed load, fix SQL, shorten transactions, or adjust resources within budget.
+6. Monitor both recovery and side effects, then confirm with the same baseline measurements.
+7. Record findings and add needed tests/observability for next time.
 
-Theo dõi tốt không dừng ở việc phát hiện một query vượt ngưỡng. Nó cần giải thích công việc đang chờ ở đâu, thất bại theo cơ chế nào và ảnh hưởng gì tới yêu cầu. Với MyBatis, việc giữ rõ ranh giới mapper, JDBC, ánh xạ và giao dịch là nền tảng để các số đo dẫn tới hành động đúng.
+Good monitoring does not stop at catching a query exceeding a threshold. It must explain where work is waiting, by what mechanism it failed, and how it affects the request. With MyBatis, keeping clear boundaries across mapper, JDBC, mapping, and transactions is the foundation for measurements that lead to the right action.

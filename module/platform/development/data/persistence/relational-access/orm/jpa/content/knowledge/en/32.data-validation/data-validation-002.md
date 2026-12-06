@@ -1,10 +1,10 @@
-# Tích hợp Bean Validation với vòng đời JPA
+# Integrating Bean Validation with the JPA Lifecycle
 
-Trong ứng dụng Java dùng Jakarta Persistence (JPA), entity không chỉ là một object được ánh xạ xuống bảng cơ sở dữ liệu. Nó còn mang các quy tắc về dữ liệu hợp lệ: mã sản phẩm không được rỗng, giá không được âm, tên có giới hạn độ dài, ngày kết thúc phải sau ngày bắt đầu, hoặc một đơn hàng chỉ được xác nhận khi đã có thông tin cần thiết.
+In Java applications using Jakarta Persistence (JPA), an entity is not merely an object mapped to a database table. It also carries rules for valid data: product codes must not be empty, prices must not be negative, names have length limits, end dates must follow start dates, or an order can only be confirmed once required information is present.
 
-**Jakarta Bean Validation** cung cấp cách mô tả những quy tắc này bằng annotation như `@NotNull`, `@NotBlank`, `@Size`, `@Positive`, `@DecimalMin`, `@Valid` và các constraint tùy chỉnh. Khi có Bean Validation provider và tích hợp được bật, **JPA có thể tự thực hiện validation tại các sự kiện vòng đời entity** trước những thao tác ghi dữ liệu tương ứng.
+**Jakarta Bean Validation** provides a way to express these rules via annotations such as `@NotNull`, `@NotBlank`, `@Size`, `@Positive`, `@DecimalMin`, `@Valid`, and custom constraints. When a Bean Validation provider is present and integration is enabled, **JPA can automatically run validation on entity lifecycle events** before the corresponding write operations.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -41,82 +41,82 @@ public class CatalogProduct {
     protected CatalogProduct() {
     }
 
-    // Constructor, getters và phương thức nghiệp vụ
-    // được bổ sung ở ví dụ đầy đủ phía dưới.
+    // Constructor, getters, and business methods
+    // are added in the full example below.
 }
 ```
 
-Nếu ứng dụng tạo một `CatalogProduct` có `name` chỉ chứa dấu cách hoặc `price` âm, Bean Validation có thể phát hiện vi phạm khi JPA chuẩn bị thực hiện INSERT/UPDATE. Ứng dụng nhận thông tin về các constraints vi phạm, thay vì chỉ chờ database báo lỗi cột hoặc một giá trị bất hợp lệ đi sâu vào hệ thống.
+If the application creates a `CatalogProduct` with a whitespace-only `name` or a negative `price`, Bean Validation can detect the violation when JPA prepares to execute INSERT/UPDATE. The application receives details of the violated constraints rather than merely waiting for a database column error or letting invalid values propagate deeper into the system.
 
-Tuy nhiên, cần phân biệt rõ:
+However, draw clear boundaries:
 
-- **Bean Validation không phải một transaction manager.**
-- **Annotation validation không thay database constraints.**
-- **Mỗi lần gọi setter không tự kích hoạt JPA lifecycle validation.**
-- **`persist`, `merge` hay `remove` không đồng nghĩa validation chắc chắn xảy ra ngay tại dòng code đó.**
-- **Bulk JPQL/Criteria DML và native SQL không đi qua toàn bộ entity lifecycle validation.**
-- **Một entity hợp lệ về hình dạng dữ liệu chưa chắc hợp lệ về quy tắc nghiệp vụ trong môi trường đồng thời.**
+- **Bean Validation is not a transaction manager.**
+- **Validation annotations do not replace database constraints.**
+- **Calling a setter does not automatically trigger JPA lifecycle validation.**
+- **`persist`, `merge`, or `remove` does not mean validation necessarily happens on that exact line.**
+- **Bulk JPQL/Criteria DML and native SQL do not go through full entity lifecycle validation.**
+- **An entity valid in data shape is not necessarily valid under business rules in a concurrent environment.**
 
-Bài học thuộc chương **Kiểm tra dữ liệu** của module *Data Persistence Relational Access ORM JPA*, tập trung vào cách Bean Validation gắn với **`pre-persist`, `pre-update` và `pre-remove`**, thời điểm `flush`/`commit`, validation groups, cascading, transaction rollback và kiểm thử thực tế.
+This lesson belongs to the **Data Validation** chapter of *Data Persistence Relational Access ORM JPA*, focusing on how Bean Validation integrates with **`pre-persist`, `pre-update`, and `pre-remove`**, `flush`/`commit` timing, validation groups, cascading, transaction rollback, and practical testing.
 
-> **Tư duy xuyên suốt:** Bean Validation giúp phát hiện **vi phạm constraints trên entity state** tại các ranh giới phù hợp. Nhưng tính đúng đắn của dữ liệu cuối cùng vẫn cần **domain rules, database constraints và transaction/concurrency control** phối hợp.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau khi học xong, bạn có thể:
-
-1. Phân biệt Bean Validation, JPA mapping constraints, database constraints và domain validation.
-2. Khai báo các constraints chuẩn trên persistent fields/properties của entity.
-3. Hiểu **khi nào JPA tự validate entity** tại sự kiện pre-persist, pre-update, pre-remove.
-4. Phân biệt validation ở `persist`/`merge` với thời điểm thực thi `flush`/`commit`.
-5. Cấu hình `ValidationMode.AUTO`, `CALLBACK` và `NONE`.
-6. Cấu hình **validation groups** theo pre-persist, pre-update, pre-remove và dùng groups có chủ đích.
-7. Hiểu cách `@Valid` kích hoạt cascading validation, khác với JPA cascade persist/merge/remove.
-8. Viết custom constraint/`ConstraintValidator` và biết khi nào nên dùng class-level constraint.
-9. Đọc `jakarta.validation.ConstraintViolationException` và thông tin từng violation.
-10. Xử lý rollback đúng khi validation thất bại, không tiếp tục transaction lỗi.
-11. Biết vì sao bulk JPQL/Criteria/native SQL không tự chạy entity-level validation.
-12. Thiết kế các lớp kiểm tra ở API, service/domain, entity lifecycle và database.
-13. Kiểm thử bằng Validator trực tiếp và bằng JPA thật với hai transaction/EntityManager.
-14. Tránh những anti-pattern như validation truy vấn DB bên trong callback, mặc định UNIQUE được Bean Validation bảo đảm, hoặc đặt constraint trên giá trị chỉ được database tạo ra sau INSERT.
+> **Core Mindset:** Bean Validation catches **constraint violations on entity state** at appropriate boundaries. Ultimate data correctness still requires **domain rules, database constraints, and transaction/concurrency control** working together.
 
 ---
 
-## 2. Bean Validation là gì và nằm ở đâu trong kiến trúc?
+## 1. Learning Objectives
 
-Bean Validation là một đặc tả để diễn đạt, kiểm tra và báo cáo constraints của Java objects. API chuẩn nằm trong namespace:
+After completing this lesson, you will be able to:
+
+1. Distinguish Bean Validation, JPA mapping constraints, database constraints, and domain validation.
+2. Declare standard constraints on persistent entity fields/properties.
+3. Understand **when JPA automatically validates entities** at pre-persist, pre-update, and pre-remove events.
+4. Distinguish validation at `persist`/`merge` from execution timing at `flush`/`commit`.
+5. Configure `ValidationMode.AUTO`, `CALLBACK`, and `NONE`.
+6. Configure **validation groups** for pre-persist, pre-update, and pre-remove and use groups deliberately.
+7. Understand how `@Valid` triggers cascading validation, distinct from JPA cascade persist/merge/remove.
+8. Write custom constraints/`ConstraintValidator` implementations and know when to use class-level constraints.
+9. Inspect `jakarta.validation.ConstraintViolationException` and individual violation details.
+10. Handle rollback properly when validation fails instead of continuing a failed transaction.
+11. Understand why bulk JPQL/Criteria/native SQL does not automatically run entity-level validation.
+12. Design validation layers across API, service/domain, entity lifecycle, and database.
+13. Test directly with `Validator` and with real JPA using separate transactions/`EntityManager` instances.
+14. Avoid anti-patterns such as querying the DB inside callbacks, assuming Bean Validation guarantees `UNIQUE`, or constraining values generated by the database only after INSERT.
+
+---
+
+## 2. What Is Bean Validation and Where Does It Sit in the Architecture?
+
+Bean Validation is a specification for declaring, validating, and reporting constraints on Java objects. The standard API lives in:
 
 ```java
 jakarta.validation.*
 jakarta.validation.constraints.*
 ```
 
-Một số thành phần quan trọng:
+Key components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `@NotNull` | Giá trị không được `null` |
-| `@NotBlank` | Chuỗi ký tự không được null hoặc chỉ chứa khoảng trắng |
-| `@NotEmpty` | Chuỗi, collection, map hoặc array không được rỗng |
-| `@Size` | Giới hạn độ dài/kích thước |
-| `@Positive`, `@PositiveOrZero` | Ràng buộc số dương/không âm |
-| `@DecimalMin`, `@DecimalMax` | Giới hạn số theo biểu diễn thập phân |
-| `@Digits` | Giới hạn số chữ số phần nguyên/phần lẻ |
-| `@Past`, `@Future` | Ràng buộc thời gian |
-| `@Email`, `@Pattern` | Kiểm tra định dạng chuỗi |
-| `@AssertTrue`, `@AssertFalse` | Ràng buộc boolean |
-| `@Valid` | Cascading validation vào đối tượng/thành phần chứa |
-| `Validator` | API chủ động kiểm tra Java objects |
-| `ConstraintValidator` | Logic triển khai custom constraint |
-| `ConstraintViolation` | Thông tin một vi phạm |
-| `ConstraintViolationException` | Exception mang tập violations |
-| Validation groups | Chọn bộ constraints cần kiểm tra ở ngữ cảnh cụ thể |
+| `@NotNull` | Value must not be `null` |
+| `@NotBlank` | Character sequence must not be null or whitespace-only |
+| `@NotEmpty` | String, collection, map, or array must not be empty |
+| `@Size` | Bounds length or size |
+| `@Positive`, `@PositiveOrZero` | Positive or nonnegative numeric constraint |
+| `@DecimalMin`, `@DecimalMax` | Numeric bounds in decimal representation |
+| `@Digits` | Limits integer and fractional digit counts |
+| `@Past`, `@Future` | Temporal constraints |
+| `@Email`, `@Pattern` | String format validation |
+| `@AssertTrue`, `@AssertFalse` | Boolean constraints |
+| `@Valid` | Cascading validation into contained objects/elements |
+| `Validator` | API to programmatically validate Java objects |
+| `ConstraintValidator` | Implementation logic for custom constraints |
+| `ConstraintViolation` | Details of a single violation |
+| `ConstraintViolationException` | Exception carrying a set of violations |
+| Validation groups | Select subsets of constraints for specific contexts |
 
-Khi dùng với JPA, Bean Validation có thể được **JPA provider gọi tự động** trong lifecycle events nếu tích hợp khả dụng và không bị tắt.
+When used with JPA, Bean Validation can be **invoked automatically by the JPA provider** during lifecycle events if integration is available and not disabled.
 
-### 2.1. Bốn lớp kiểm tra cần tách biệt
+### 2.1. Four Validation Layers to Keep Separate
 
 ```text
 HTTP / API Boundary
@@ -128,14 +128,14 @@ HTTP / API Boundary
 Application / Domain Layer
     |
     +-- Business invariants
-    |   Có được chuyển trạng thái?
-    |   Có đủ tồn kho? Có quyền sửa?
+    |   Is state transition allowed?
+    |   Sufficient stock? Permission to edit?
     |
     v
 JPA Entity Lifecycle
     |
-    +-- Bean Validation trước INSERT/UPDATE/DELETE
-    |   theo mode và groups đã cấu hình
+    +-- Bean Validation before INSERT/UPDATE/DELETE
+    |   per configured mode and groups
     |
     v
 Relational Database
@@ -144,35 +144,35 @@ Relational Database
     +-- Locks, isolation, transaction commit
 ```
 
-Cùng một quy tắc có thể xuất hiện ở nhiều lớp, nhưng **không phải bản sao chức năng thừa**:
+The same rule may appear across multiple layers, yet **it is not redundant duplication**:
 
-- DTO validation cho phản hồi sớm và thông báo thân thiện.
-- Domain validation bảo vệ **quyết định nghiệp vụ**.
-- JPA lifecycle validation là lớp chặn thêm trước entity-level writes.
-- Database constraints bảo vệ dữ liệu khỏi **mọi writer**, gồm cả raw SQL, batch jobs và dịch vụ ngoài JPA.
+- DTO validation gives early feedback and friendly messages.
+- Domain validation protects **business decisions**.
+- JPA lifecycle validation adds a guard before entity-level writes.
+- Database constraints protect data from **all writers**, including raw SQL, batch jobs, and non-JPA services.
 
-### 2.2. “Valid object” không đồng nghĩa “valid transaction”
+### 2.2. "Valid Object" Does Not Mean "Valid Transaction"
 
-Một entity Product có `@Positive price` và `@NotBlank name` có thể hợp lệ hoàn toàn, nhưng hai transactions đồng thời trừ tồn kho dựa trên snapshot cũ vẫn làm oversell. Bean Validation không thay `@Version`, atomic conditional UPDATE, pessimistic locking hoặc database isolation.
+A `Product` entity with `@Positive price` and `@NotBlank name` may be completely valid, yet two concurrent transactions subtracting stock from an old snapshot still cause overselling. Bean Validation does not replace `@Version`, atomic conditional UPDATEs, pessimistic locking, or database isolation.
 
-### 2.3. “Valid request” không đồng nghĩa “valid persistent entity”
+### 2.3. "Valid Request" Does Not Mean "Valid Persistent Entity"
 
-Request DTO có thể hợp lệ ở đầu HTTP request, nhưng service có thể gán thêm giá trị từ database, merge nested entities hoặc thay đổi state trước khi flush. Lifecycle validation giúp kiểm tra **entity state thực tế được đưa tới persistence pipeline**, không chỉ input ban đầu.
+A request DTO may be valid at the start of an HTTP request, yet the service assigns values from the database, merges nested entities, or alters state before flush. Lifecycle validation validates **the actual entity state entering the persistence pipeline**, not just the initial input.
 
 ---
 
-## 3. Chuẩn Jakarta Validation và provider thực thi
+## 3. The Jakarta Validation Specification and Runtime Providers
 
-Phân biệt hai phần:
+Distinguish two parts:
 
-1. **Jakarta Validation API**: annotation và interfaces chuẩn, ví dụ `jakarta.validation.Validator`.
-2. **Validation provider**: implementation thực thi constraints, ví dụ Hibernate Validator.
+1. **Jakarta Validation API**: standard annotations and interfaces, e.g., `jakarta.validation.Validator`.
+2. **Validation provider**: implementation executing constraints, e.g., Hibernate Validator.
 
-Có API jar thôi **chưa đồng nghĩa** đã có provider hoàn chỉnh được JPA tích hợp.
+Having only the API JAR **does not mean** a full provider is integrated with JPA.
 
-### 3.1. Với Spring Boot
+### 3.1. With Spring Boot
 
-Một tổ hợp điển hình:
+A typical combination:
 
 ```text
 spring-boot-starter-data-jpa
@@ -180,7 +180,7 @@ spring-boot-starter-validation
 Database JDBC driver
 ```
 
-Trong một dự án Maven dùng dependency management của Spring Boot, các dependency có thể được khai báo:
+In a Maven project using Spring Boot dependency management, dependencies can be declared as:
 
 ```xml
 <dependencies>
@@ -195,20 +195,20 @@ Trong một dự án Maven dùng dependency management của Spring Boot, các d
 </dependencies>
 ```
 
-Đây là ví dụ để hiểu thành phần cần có, **không phải hướng dẫn ép một phiên bản thư viện cụ thể**. Dự án cần khớp namespace `jakarta.*` hoặc `javax.*` với phiên bản Spring/JPA đang dùng.
+This illustrates the required components, **not a directive mandating a specific library version**. The project must align `jakarta.*` or `javax.*` namespaces with its Spring/JPA version.
 
-### 3.2. Với JPA độc lập
+### 3.2. With Standalone JPA
 
-Cần:
+You need:
 
-- Jakarta Persistence provider.
+- A Jakarta Persistence provider.
 - Jakarta Validation API.
-- Bean Validation provider.
-- Các dependency mà provider cần.
-- Persistence unit/datasource/transaction manager.
-- Configuration cho validation mode và groups nếu không dùng mặc định.
+- A Bean Validation provider.
+- Dependencies required by the provider.
+- Persistence unit, datasource, and transaction manager.
+- Configuration for validation mode and groups if non-default.
 
-Ví dụ tọa độ Maven có thể gồm:
+Example Maven coordinates might include:
 
 ```xml
 <dependency>
@@ -222,35 +222,35 @@ Ví dụ tọa độ Maven có thể gồm:
 </dependency>
 ```
 
-Trong Maven không có parent/BOM, dependency versions cần được khai báo hoặc quản lý riêng. Hibernate Validator là **Bean Validation provider**, còn Hibernate ORM là **JPA provider**; chúng là hai nhiệm vụ khác nhau, dù cùng hệ sinh thái tên Hibernate.
+Without a Maven parent/BOM, dependency versions must be declared or managed explicitly. Hibernate Validator is a **Bean Validation provider**, while Hibernate ORM is a **JPA provider**; they serve different roles despite sharing the Hibernate ecosystem name.
 
-### 3.3. Legacy javax vs Jakarta namespace
+### 3.3. Legacy `javax` vs. `jakarta` Namespace
 
-Dự án JPA cũ có thể dùng:
+Older JPA projects may use:
 
 ```java
 javax.persistence.*
 javax.validation.*
 ```
 
-Dự án Jakarta hiện đại dùng:
+Modern Jakarta projects use:
 
 ```java
 jakarta.persistence.*
 jakarta.validation.*
 ```
 
-Không trộn ngẫu nhiên `javax.validation.constraints.NotNull` với một stack JPA/Validation provider chỉ cấu hình cho `jakarta.validation.*` và kỳ vọng tích hợp đầy đủ.
+Do not mix `javax.validation.constraints.NotNull` arbitrarily with a JPA/Validation stack configured for `jakarta.validation.*` and expect full integration.
 
-### 3.4. Không nhầm Hibernate Validator với Hibernate-specific constraints
+### 3.4. Do Not Confuse Hibernate Validator with Hibernate-Specific Constraints
 
-Ví dụ `@NotNull` nằm trong chuẩn Jakarta Validation. Một constraint provider-specific có thể nằm dưới `org.hibernate.validator.constraints.*`. Muốn code portable, ưu tiên chuẩn trước; khi dùng extension phải ghi rõ dependency/provider/version.
+For instance, `@NotNull` is in standard Jakarta Validation. Provider-specific constraints live under `org.hibernate.validator.constraints.*`. For portable code, prefer standard constraints first; when using extensions, document the dependency, provider, and version.
 
 ---
 
-## 4. Annotation đặt lên entity như thế nào?
+## 4. How Are Annotations Placed on an Entity?
 
-Xét entity `CatalogProduct` tự chứa hơn:
+Consider a more self-contained `CatalogProduct` entity:
 
 ```java
 package com.example.catalog.domain;
@@ -398,29 +398,29 @@ public enum ProductStatus {
 }
 ```
 
-### 4.1. Tại sao vẫn có domain methods dù đã @NotBlank/@DecimalMin?
+### 4.1. Why Still Have Domain Methods Alongside `@NotBlank`/`@DecimalMin`?
 
-Annotation mô tả những giá trị hợp lệ. Domain methods có thể thực hiện logic chuyển trạng thái: chỉ DRAFT mới được PUBLISHED, một sản phẩm đã ARCHIVED không được sửa giá tùy ý, hoặc phải có ảnh trước khi publish.
+Annotations describe valid field values. Domain methods implement state-transition logic: only DRAFT can become PUBLISHED, an ARCHIVED product cannot have its price arbitrarily edited, or images must exist before publishing.
 
-Ví dụ `publish` kiểm tra trạng thái; `@NotBlank` không biết workflow state machine đó.
+For example, `publish` checks state; `@NotBlank` knows nothing about that workflow state machine.
 
-### 4.2. Có cần setter public cho mọi field?
+### 4.2. Are Public Setters Needed for Every Field?
 
-Không. Với field access, JPA có thể quản lý persistent fields mà không cần public setters. Hạn chế setters giúp tầng application không thay đổi entity vượt qua domain methods; Bean Validation không thay thế encapsulation.
+No. With field access, JPA manages persistent fields without public setters. Restricting setters prevents the application layer from mutating entities past domain methods; Bean Validation does not replace encapsulation.
 
-### 4.3. Tại sao createdAt có @NotNull dù constructor không gán?
+### 4.3. Why Does `createdAt` Have `@NotNull` Though the Constructor Does Not Assign It?
 
-Ví dụ dùng `@PrePersist` để điền giá trị trước INSERT. Trong tích hợp JPA–Bean Validation thông thường, entity lifecycle callbacks được xử lý trong pipeline tương ứng trước khi automatic validation kiểm tra entity state chuẩn bị ghi. Vì vậy `createdAt` được khởi tạo trước validation ở sự kiện ghi. Tuy nhiên **đừng tự suy luận tương tự cho database defaults chạy sau INSERT**.
+The example uses `@PrePersist` to populate the timestamp before INSERT. In typical JPA–Bean Validation integration, entity lifecycle callbacks run in the write pipeline before automatic validation inspects the entity state being written. Thus `createdAt` is initialized before write-event validation. However, **do not assume the same holds for database defaults applied after INSERT**.
 
-### 4.4. Cẩn thận clock và audit
+### 4.4. Be Careful with Clocks and Auditing
 
-`Instant.now()` ở application node có thể khác database clock. Nếu nghiệp vụ yêu cầu thời gian nguồn DB hoặc monotonic ordering, cần strategy audit khác. `@PreUpdate` không thay database trigger và không tự chạy trên bulk JPQL/native SQL updates.
+`Instant.now()` on an application node can drift from the database clock. If business rules require DB-sourced time or monotonic ordering, use a different audit strategy. `@PreUpdate` does not replace database triggers and does not automatically run on bulk JPQL or native SQL updates.
 
 ---
 
-## 5. JPA lifecycle và thời điểm validation
+## 5. JPA Lifecycle and Validation Timing
 
-Một entity trải qua những trạng thái chính:
+An entity passes through primary states:
 
 ```text
 Transient / New
@@ -431,18 +431,18 @@ Managed (new entity)
        |
        | flush / INSERT
        | -> pre-persist lifecycle pipeline
-       | -> Bean Validation nếu bật
+       | -> Bean Validation if enabled
        | -> INSERT
        v
 Managed + persistent
        |
-       | thay đổi fields
+       | mutate fields
        v
 Managed + dirty
        |
        | flush / UPDATE
        | -> pre-update lifecycle pipeline
-       | -> Bean Validation nếu bật
+       | -> Bean Validation if enabled
        | -> UPDATE
        v
 Managed + synchronized
@@ -453,27 +453,27 @@ Removed
        |
        | flush / DELETE
        | -> pre-remove lifecycle pipeline
-       | -> Bean Validation chỉ theo groups được cấu hình
+       | -> Bean Validation only for configured groups
        | -> DELETE
        v
 Database row deleted
 ```
 
-Sơ đồ trên mô tả **ngữ nghĩa và các điểm tích hợp**, không ấn định chính xác mọi callback chạy tại một dòng API cố định. Ví dụ `@PrePersist` có thể được provider gọi trong lúc `persist`, còn INSERT có thể diễn ra trước/sau flush tùy ID generation strategy và provider. Việc automatic validation có thể được quan sát ở `flush` hoặc `commit` thay vì ngay tại `persist`.
+The diagram describes **semantics and integration points**, not a rigid guarantee that every callback runs on one fixed API line. For example, `@PrePersist` may be invoked by the provider during `persist`, while INSERT may occur before or after flush depending on ID generation strategy and provider. Automatic validation may be observed at `flush` or `commit` rather than immediately at `persist`.
 
-### 5.1. Ba sự kiện validation liên quan
+### 5.1. Three Relevant Validation Events
 
-| Sự kiện | Entity operation | Groups mặc định khi có Bean Validation integration |
+| Event | Entity Operation | Default Groups with Bean Validation Integration |
 |---|---|---|
-| **pre-persist** | Chuẩn bị INSERT entity | `jakarta.validation.groups.Default` |
-| **pre-update** | Chuẩn bị UPDATE entity | `jakarta.validation.groups.Default` |
-| **pre-remove** | Chuẩn bị DELETE entity | **Không có groups** mặc định |
+| **pre-persist** | Preparing to INSERT entity | `jakarta.validation.groups.Default` |
+| **pre-update** | Preparing to UPDATE entity | `jakarta.validation.groups.Default` |
+| **pre-remove** | Preparing to DELETE entity | **No groups** by default |
 
-Đây là điểm quan trọng: **JPA thường không tự áp các Default constraints cho thao tác xóa**. Việc này hợp lý vì dữ liệu cũ không hợp lệ vẫn cần có thể được xóa để làm sạch hệ thống.
+This is an important point: **JPA normally does not apply `Default` constraints to delete operations**. That makes sense because invalid legacy data still needs to be deletable during system cleanup.
 
-### 5.2. Pre-persist: kiểm tra entity mới
+### 5.2. Pre-Persist: Validating New Entities
 
-Nếu gọi:
+If you call:
 
 ```java
 CatalogProduct product = new CatalogProduct(
@@ -486,14 +486,14 @@ em.persist(product);
 em.flush();
 ```
 
-automatic validation có thể phát hiện:
+automatic validation can detect:
 
-- `name` vi phạm `@NotBlank`.
-- `price` vi phạm `@DecimalMin("0.00")`.
+- `name` violates `@NotBlank`.
+- `price` violates `@DecimalMin("0.00")`.
 
-Provider không nên đưa một entity vi phạm constraints đã bật vào database qua entity-level insert như thể nó hợp lệ.
+The provider should not send an entity violating enabled constraints to the database via entity-level insert as if it were valid.
 
-### 5.3. Pre-update: kiểm tra state chuẩn bị UPDATE
+### 5.3. Pre-Update: Validating State Before UPDATE
 
 ```java
 CatalogProduct product =
@@ -503,9 +503,9 @@ product.rename("");
 em.flush();
 ```
 
-Nếu entity được nhận là dirty và provider chuẩn bị UPDATE, pre-update validation kiểm tra state có `name=""` và có thể ném violation exception trước khi UPDATE.
+If the entity is recognized as dirty and the provider prepares an UPDATE, pre-update validation checks the state with `name=""` and can throw a violation exception before executing UPDATE.
 
-### 5.4. Pre-remove: mặc định không chạy Default group
+### 5.4. Pre-Remove: Default Group Does Not Run by Default
 
 ```java
 CatalogProduct product =
@@ -515,26 +515,26 @@ em.remove(product);
 em.flush();
 ```
 
-Default constraints như `@NotBlank name` không được bật mặc định cho pre-remove. Nếu business cần ngăn xóa sản phẩm đã PUBLISHED hoặc đã có orders, không nên mặc định Bean Validation sẽ chặn; cần domain/service guard và DB FK constraints phù hợp.
+Default constraints such as `@NotBlank name` are not enabled by default for pre-remove. If the business must prevent deleting PUBLISHED products or products with existing orders, do not assume Bean Validation will block it; use domain/service guards and appropriate DB FK constraints.
 
-### 5.5. Post-persist/update/remove không phải mặc định các điểm Bean Validation
+### 5.5. Post-Persist/Update/Remove Are Not Default Bean Validation Points
 
-JPA có `@PostPersist`, `@PostUpdate`, `@PostRemove` cho entity lifecycle callbacks, nhưng automatic validation integration theo các groups cấu hình được gắn với pre-persist, pre-update, pre-remove, **không phải cứ mỗi post callback sẽ chạy lại toàn bộ constraints**.
+JPA provides `@PostPersist`, `@PostUpdate`, and `@PostRemove` for entity lifecycle callbacks, yet automatic validation integration for configured groups attaches to pre-persist, pre-update, and pre-remove—**not re-running all constraints on every post callback**.
 
-### 5.6. Không phải mọi setter đều phát sinh pre-update
+### 5.6. Not Every Setter Triggers Pre-Update
 
 ```java
 product.rename("New name");
 product.rename("Newer name");
 ```
 
-Hai lần gọi setter không có nghĩa validate hai lần. JPA validation thường gắn với provider chuẩn bị một UPDATE ở flush, chứ không phải method interceptor trên mọi setter.
+Two setter calls do not mean two validations. JPA validation typically runs when the provider prepares an UPDATE at flush, not as a method interceptor on every setter.
 
 ---
 
-## 6. Persist: validation có nhất thiết xảy ra ngay khi gọi em.persist không?
+## 6. Persist: Does Validation Necessarily Happen Immediately on `em.persist`?
 
-**Không nên phụ thuộc vào điều đó.**
+**Do not depend on that.**
 
 ```java
 CatalogProduct product = new CatalogProduct(
@@ -544,23 +544,23 @@ CatalogProduct product = new CatalogProduct(
 );
 
 em.persist(product);
-// Có provider chưa gửi INSERT và chưa ném validation exception tại đây.
+// Some providers have not sent INSERT or thrown validation exceptions yet here.
 
 em.flush();
-// Đây thường là điểm có thể quan sát validation failure.
+// This is often where validation failure can be observed.
 ```
 
-Tùy provider và ID generation strategy:
+Depending on provider and ID generation strategy:
 
-- `persist` chuyển entity sang managed state.
-- `@PrePersist` callback có thể chạy sớm.
-- INSERT có thể xảy ra theo lifecycle/ID generation timing.
-- Bean Validation được thực hiện trong pipeline ghi theo mode/groups.
-- Exception có thể được ném ở persist, flush hoặc transaction commit.
+- `persist` transitions the entity to managed state.
+- `@PrePersist` callback may run early.
+- INSERT may occur per lifecycle/ID generation timing.
+- Bean Validation executes in the write pipeline per configured mode/groups.
+- Exceptions may be thrown at persist, flush, or transaction commit.
 
-### 6.1. Vì sao test nên chủ động flush?
+### 6.1. Why Should Tests Explicitly Flush?
 
-Nếu test muốn khẳng định integration pre-persist validation hoạt động, nên **buộc một đồng bộ trước khi assert**:
+If a test wants to verify pre-persist validation integration works, **force synchronization before asserting**:
 
 ```java
 tx.begin();
@@ -573,13 +573,13 @@ assertThrows(
 );
 ```
 
-Mẫu này phù hợp khi target provider thực hiện validation ở flush; ở một stack có INSERT/validation sớm trong `persist`, test cần đặt khối kiểm tra quanh **persist + flush** hoặc theo behavior đã kiểm chứng. Không viết test cứng dựa vào một timing mà spec/provider không cam kết giống nhau trong mọi trường hợp.
+This pattern fits when the target provider validates at flush; on a stack with early INSERT/validation inside `persist`, wrap **persist + flush** in the assertion block or follow verified behavior. Do not hardcode tests to timing that neither the spec nor providers guarantee identically across all cases.
 
-### 6.2. Flush không phải commit
+### 6.2. Flush Is Not Commit
 
-`em.flush()` có thể thực hiện validation/INSERT/UPDATE trong DB transaction, nhưng transaction vẫn có thể rollback. Validation pass không đồng nghĩa business operation đã commit thành công.
+`em.flush()` can trigger validation and INSERT/UPDATE inside the DB transaction, yet the transaction can still roll back. Passing validation does not mean the business operation committed successfully.
 
-### 6.3. Nếu em.persist một entity hợp lệ rồi sửa thành không hợp lệ trước flush?
+### 6.3. What If You `em.persist` a Valid Entity and Mutate It to Invalid Before Flush?
 
 ```java
 CatalogProduct product = new CatalogProduct(
@@ -593,67 +593,67 @@ product.rename(" ");
 em.flush();
 ```
 
-Điều quan trọng là **entity state tại lifecycle validation point** và thao tác mà provider thực hiện. Không chỉ kiểm tra snapshot từ lúc constructor/persist rồi tin state sẽ giữ nguyên.
+What matters is the **entity state at the lifecycle validation point** and the operation the provider executes. Do not validate a snapshot at constructor/`persist` time and assume the state stays unchanged.
 
 ---
 
-## 7. Merge: detached entity được validate ở đâu?
+## 7. Merge: Where Are Detached Entities Validated?
 
-`EntityManager.merge` không làm detached instance tự trở thành managed. Nó copy state vào một managed instance được trả về, theo JPA semantics.
+`EntityManager.merge` does not turn the detached instance itself into a managed one. It copies state onto a managed instance returned by the call, per JPA semantics.
 
 ```java
 CatalogProduct managedCopy =
     em.merge(detachedProduct);
 ```
 
-Nếu detached product có invalid values:
+If `detachedProduct` holds invalid values:
 
-- Vi phạm có thể xuất hiện khi merge/flush/commit tùy event/implementation.
-- Automatic validation thường được áp lên **entity state được quản lý và chuẩn bị ghi**, không phải “mỗi lần gọi merge là chạy Validator.validate(detached) trước tiên”.
-- Với `@Version`, detached stale state còn có thể gây optimistic conflict độc lập với validation.
+- Violations may surface at merge, flush, or commit depending on event and implementation.
+- Automatic validation generally applies to **managed entity state being prepared for write**, rather than "every `merge` call first runs `Validator.validate(detached)`."
+- With `@Version`, stale detached state can also cause an optimistic conflict independently of validation.
 
-### 7.1. Không tiếp tục sửa detached object rồi kỳ vọng JPA theo dõi
+### 7.1. Do Not Keep Mutating the Detached Object Expecting JPA to Track It
 
 ```java
 CatalogProduct managed = em.merge(detached);
 detached.rename("Name after merge");
-// Không tự chắc chắn rằng thay đổi này đi vào managed instance.
+// There is no guarantee this change reaches the managed instance.
 ```
 
-Tiếp tục với `managed` nếu nghiệp vụ cần thêm thay đổi trong persistence context.
+Continue using `managed` if business logic needs further mutations in the persistence context.
 
-### 7.2. Merge có thể copy field bạn không muốn
+### 7.2. Merge Can Copy Fields You Did Not Intend
 
-Nếu client gửi một entity JSON thiếu các fields mà mapper biến thành `null`, merge có thể đưa null vào managed state và trigger validation, hoặc trước đó đã phá domain semantics.
+If a client sends partial entity JSON where a mapper leaves missing fields as `null`, `merge` can copy nulls into managed state and trigger validation—or worse, break domain semantics.
 
-Một cách an toàn hơn trong phần lớn APIs:
+A safer pattern for most APIs:
 
-1. Nhận request DTO.
-2. Validate request DTO.
-3. Load managed entity theo ID và quyền.
-4. Gọi domain methods chỉ áp những field được cho phép.
-5. Để JPA validate state trước ghi.
-6. Commit/rollback theo outcome.
+1. Receive a request DTO.
+2. Validate the request DTO.
+3. Load the managed entity by ID and permission.
+4. Call domain methods applying only allowed fields.
+5. Let JPA validate state before writing.
+6. Commit or roll back based on outcome.
 
-### 7.3. Merge không thay expected-version contract
+### 7.3. Merge Does Not Replace an `expectedVersion` Contract
 
-Nếu người dùng sửa bản cũ, `@Version` hoặc một explicit expectedVersion check vẫn cần để phát hiện lost update. Bean Validation chỉ trả lời “state có thỏa constraints không”, không tự biết người dùng đang dựa trên revision cũ.
+If a user edits a stale copy, `@Version` or an explicit `expectedVersion` check is still needed to catch lost updates. Bean Validation only answers "does the state satisfy constraints?", not whether the user started from an outdated revision.
 
 ---
 
-## 8. Remove: vì sao validation mặc định thường không chặn delete?
+## 8. Remove: Why Does Default Validation Usually Not Block Delete?
 
-Giả sử database còn một Product legacy có name rỗng do dữ liệu lịch sử.
+Suppose the database contains a legacy `Product` with an empty `name` from historical data.
 
-Nếu mỗi lần xóa entity đều chạy `@NotBlank` và từ chối, ứng dụng có thể **không thể dọn dữ liệu không hợp lệ**. Vì vậy default mapping thông thường là:
+If every entity deletion ran `@NotBlank` and rejected it, the application might **be unable to clean up invalid data**. Hence the typical default mapping is:
 
-- pre-persist: Default group.
-- pre-update: Default group.
+- pre-persist: `Default` group.
+- pre-update: `Default` group.
 - pre-remove: no validation groups.
 
-### 8.1. Khi thực sự cần kiểm tra trước xóa
+### 8.1. When Pre-Delete Checks Are Truly Needed
 
-Ví dụ chỉ cho phép xóa sản phẩm DRAFT chưa có Orders. Đây là **business rule**, có thể xử lý tại service:
+For example, allow deleting only DRAFT products with no Orders. This is a **business rule**, handleable in the service:
 
 ```java
 @Transactional
@@ -675,46 +675,46 @@ public void deleteDraftProduct(long productId) {
 }
 ```
 
-Nếu status có thể được cập nhật đồng thời, cần concurrency strategy như `@Version`, pessimistic lock hoặc atomic conditional DELETE theo domain contract.
+If status can change concurrently, apply a concurrency strategy such as `@Version`, pessimistic locking, or atomic conditional DELETE per the domain contract.
 
-### 8.2. Pre-remove group riêng là tùy chọn
+### 8.2. A Separate Pre-Remove Group Is Optional
 
-JPA cho phép cấu hình validation groups cho pre-remove. Nhưng một constraint như `@NotBlank` không đồng nghĩa business deletion rule. Đừng kích hoạt toàn bộ Default constraints chỉ vì muốn chặn một vài xóa không hợp lệ.
+JPA allows configuring validation groups for pre-remove. Yet a constraint like `@NotBlank` is not a business deletion rule. Do not enable all `Default` constraints merely to block a few invalid deletes.
 
-### 8.3. FK constraints vẫn là hàng rào cuối
+### 8.3. FK Constraints Remain the Final Guard
 
-Nếu Product có các OrderLines tham chiếu và FK không cho delete, database có thể từ chối dù pre-remove validation không chạy. FK và Bean Validation giải quyết hai loại ràng buộc khác nhau.
+If a Product is referenced by OrderLines and the FK disallows deletion, the database will reject the delete even when pre-remove validation does not run. FKs and Bean Validation address different kinds of constraints.
 
 ---
 
-## 9. Các nhóm annotation validation thông dụng
+## 9. Common Validation Annotation Categories
 
-### 9.1. Kiểm tra null/rỗng
+### 9.1. Null and Emptiness Checks
 
-| Constraint | Áp dụng điển hình | Điều thực sự kiểm tra |
+| Constraint | Typical Target | What It Actually Checks |
 |---|---|---|
-| `@NotNull` | Object reference, giá tiền, enum | Giá trị không phải `null` |
-| `@NotBlank` | `CharSequence` | Không null, không chỉ có whitespace |
-| `@NotEmpty` | String, collection, map, array | Không null và có kích thước/dài > 0 |
-| `@Size(min=..., max=...)` | String, collection, map, array | Độ dài/kích thước nằm trong khoảng; null thường hợp lệ |
+| `@NotNull` | Object references, monetary values, enums | Value is not `null` |
+| `@NotBlank` | `CharSequence` | Not null and not whitespace-only |
+| `@NotEmpty` | String, collection, map, array | Not null and size/length > 0 |
+| `@Size(min=..., max=...)` | String, collection, map, array | Length/size within bounds; null usually valid |
 
-Ví dụ:
+Example:
 
 ```java
 @NotNull
 private String description;
 ```
 
-cho phép `description=""`. Nếu muốn cấm rỗng/trắng, dùng `@NotBlank` theo kiểu dữ liệu phù hợp.
+allows `description=""`. To forbid empty/blank strings, use `@NotBlank` on compatible types.
 
 ```java
 @NotEmpty
 private List<String> tags;
 ```
 
-chỉ yêu cầu collection không rỗng; nó **không tự kiểm tra mỗi phần tử string không blank**.
+only requires the collection to be non-empty; it **does not automatically check that each string element is non-blank**.
 
-### 9.2. Kiểm tra số
+### 9.2. Numeric Checks
 
 ```java
 @NotNull
@@ -723,14 +723,14 @@ chỉ yêu cầu collection không rỗng; nó **không tự kiểm tra mỗi ph
 private BigDecimal price;
 ```
 
-- `@NotNull` chặn giá trị thiếu.
-- `@DecimalMin("0.00")` cho phép 0, không cho âm.
-- `@Digits` giới hạn chữ số phần nguyên và phần lẻ.
-- `BigDecimal` thích hợp hơn floating point trong nhiều use cases tiền tệ.
+- `@NotNull` blocks missing values.
+- `@DecimalMin("0.00")` allows 0 and forbids negatives.
+- `@Digits` bounds integer and fractional digits.
+- `BigDecimal` is preferable to floating-point for most monetary use cases.
 
-Không nhầm `@Digits` với một guarantee database rounding hay currency scale. Database column `precision/scale` và nghiệp vụ làm tròn vẫn cần thiết kế riêng.
+Do not confuse `@Digits` with a database rounding guarantee or currency scale policy. Database column `precision/scale` and rounding rules still require explicit design.
 
-### 9.3. Kiểm tra chuỗi định dạng
+### 9.3. String Format Checks
 
 ```java
 @NotBlank
@@ -741,9 +741,9 @@ private String email;
 private String sku;
 ```
 
-`@Email` kiểm tra một số tính chất hình thức, **không xác minh mailbox tồn tại, email đã được kiểm soát hay DNS/MX luôn hợp lệ**. Với regex `@Pattern` cần chú ý hiệu năng của regex và độ dài input.
+`@Email` checks basic syntax; **it does not verify the mailbox exists, is owned by the user, or has valid DNS/MX records**. With `@Pattern` regexes, pay attention to regex performance and input length.
 
-### 9.4. Kiểm tra ngày giờ
+### 9.4. Date and Time Checks
 
 ```java
 @NotNull
@@ -754,31 +754,31 @@ private Instant campaignStartsAt;
 private Instant createdAt;
 ```
 
-Constraints thời gian dùng nguồn thời gian của Validator provider/context. Nếu nhiều application nodes có clock drift hoặc business rule phụ thuộc DB clock, cần định nghĩa timestamp source và test đúng.
+Temporal constraints use the Validator provider/context clock. If multiple application nodes experience clock drift or business rules depend on DB time, define the timestamp source and test accordingly.
 
-### 9.5. Kiểm tra boolean
+### 9.5. Boolean Checks
 
 ```java
 @AssertTrue(message = "Terms must be accepted")
 private boolean acceptedTerms;
 ```
 
-Có thể phù hợp với request DTO. Nhưng đừng dùng một field persisted `acceptedTerms` chỉ để mô phỏng trạng thái UI nhất thời nếu không phải domain state cần lưu.
+Suitable for request DTOs. Do not persist an `acceptedTerms` field merely to model transient UI state if it is not domain state meant to be stored.
 
-### 9.6. Chỉ đặt @Valid không có nghĩa list phải có phần tử
+### 9.6. `@Valid` Alone Does Not Require a List to Have Elements
 
 ```java
 @Valid
 private List<OrderLine> lines;
 ```
 
-`@Valid` kích hoạt validation các phần tử có thể tiếp cận, nhưng không yêu cầu `lines` khác null hoặc không rỗng. Để bắt buộc có ít nhất một line, thêm `@NotEmpty` hoặc `@Size(min=1)` theo contract.
+`@Valid` triggers validation on reachable elements, but does not require `lines` to be non-null or non-empty. To require at least one line, add `@NotEmpty` or `@Size(min=1)` per contract.
 
 ---
 
-## 10. Bean Validation constraints và JPA @Column: khác nhau thế nào?
+## 10. Bean Validation Constraints vs. JPA `@Column`: How Do They Differ?
 
-Một ví dụ:
+Example:
 
 ```java
 @NotBlank
@@ -787,77 +787,77 @@ Một ví dụ:
 private String name;
 ```
 
-| Annotation | Loại | Tác dụng chính |
+| Annotation | Kind | Primary Effect |
 |---|---|---|
-| `@NotBlank` | Bean Validation | Kiểm tra blank/null trong Java validation |
-| `@Size(max=120)` | Bean Validation | Kiểm tra độ dài object value |
-| `@Column(nullable=false)` | JPA mapping/schema hint | Mô tả cột không cho null khi tạo schema, không phải validator thay thế |
-| `@Column(length=120)` | JPA mapping/schema hint | Mô tả kích thước cột kiểu chuỗi khi sinh schema |
-| `NOT NULL` trong DB | Database constraint | Chặn mọi SQL INSERT/UPDATE có null |
-| Giới hạn column length trong DB | Database schema | Có thể chặn/cắt/điều chỉnh quá dài tùy DB/dialect |
+| `@NotBlank` | Bean Validation | Checks non-blank/non-null during Java validation |
+| `@Size(max=120)` | Bean Validation | Checks Java object value length |
+| `@Column(nullable=false)` | JPA mapping/schema hint | Marks column non-nullable during schema generation; not a validator substitute |
+| `@Column(length=120)` | JPA mapping/schema hint | Specifies string column length during schema generation |
+| `NOT NULL` in DB | Database constraint | Blocks every SQL INSERT/UPDATE with null |
+| Column length limit in DB | Database schema | May reject/truncate/adjust excess length depending on DB/dialect |
 
-### 10.1. @NotNull không đồng nghĩa NOT NULL constraint luôn tồn tại
+### 10.1. `@NotNull` Does Not Imply a `NOT NULL` Constraint Always Exists
 
-Bean Validation có thể được dùng ở Java layer kể cả khi database column nullable. Nếu schema được tạo/migrate độc lập, database có thể chưa có NOT NULL dù entity có `@NotNull`.
+Bean Validation can run in Java even when a database column is nullable. If the schema is created/migrated independently, the database may lack `NOT NULL` despite `@NotNull` on the entity.
 
-### 10.2. @Column(nullable=false) không tự phát ConstraintViolation
+### 10.2. `@Column(nullable=false)` Does Not Automatically Throw `ConstraintViolation`
 
-Nếu bạn chỉ có:
+If you only have:
 
 ```java
 @Column(nullable = false)
 private String name;
 ```
 
-không nên mặc định JPA sẽ ném `jakarta.validation.ConstraintViolationException` cho `name=null`. Database có thể từ chối tại SQL INSERT với một persistence/JDBC exception khác.
+do not assume JPA will throw `jakarta.validation.ConstraintViolationException` for `name=null`. The database may reject it at SQL INSERT with a different persistence/JDBC exception.
 
-### 10.3. @Size(max=120) không tự bảo đảm varchar(120) ở DB
+### 10.3. `@Size(max=120)` Does Not Guarantee `varchar(120)` in the DB
 
-JPA provider/DDL tooling có thể dùng metadata của Bean Validation để hỗ trợ schema generation trong một số integrations, nhưng **không phải thay thế migration/DB constraint review**. Nếu schema đã tồn tại, chỉ thay annotation Java không tự alter table an toàn trong production.
+JPA providers/DDL tools can leverage Bean Validation metadata during schema generation in some integrations, yet **this does not replace migration/DB constraint review**. On an existing schema, altering Java annotations alone does not safely alter production tables.
 
-### 10.4. @Column(unique=true) không phải Bean Validation uniqueness check
+### 10.4. `@Column(unique=true)` Is Not a Bean Validation Uniqueness Check
 
-`@Column(unique = true)` hoặc `@UniqueConstraint` mô tả schema uniqueness. Không có một built-in `@Unique` portable trong Jakarta Validation tự làm database-level atomic uniqueness. Unique constraint phải có ở DB và được kiểm tra khi ghi.
+`@Column(unique = true)` or `@UniqueConstraint` describes schema uniqueness. There is no portable built-in `@Unique` in Jakarta Validation that performs atomic database-level uniqueness checks. A unique constraint must exist in the DB and be enforced on write.
 
 ---
 
-## 11. Automatic validation mode: AUTO, CALLBACK, NONE
+## 11. Automatic Validation Modes: `AUTO`, `CALLBACK`, `NONE`
 
-JPA cho phép cấu hình validation mode của persistence unit.
+JPA allows configuring the persistence unit's validation mode.
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| `AUTO` | Khi có Bean Validation provider khả dụng, JPA tích hợp tự động theo specification; nếu không có provider, có thể tiếp tục mà không tự validate |
-| `CALLBACK` | Yêu cầu automatic Bean Validation callbacks; nếu provider cần thiết không có, persistence unit setup/deployment có thể thất bại |
-| `NONE` | Tắt automatic lifecycle Bean Validation integration của JPA |
+| `AUTO` | When a Bean Validation provider is available, JPA integrates automatically per spec; if absent, continues without automatic validation |
+| `CALLBACK` | Requires automatic Bean Validation callbacks; if no provider is available, persistence unit setup/deployment can fail |
+| `NONE` | Disables JPA's automatic lifecycle Bean Validation integration |
 
-### 11.1. AUTO: chế độ thường dùng
+### 11.1. `AUTO`: Typical Default Mode
 
 ```xml
 <validation-mode>AUTO</validation-mode>
 ```
 
-Trong ứng dụng có provider, pre-persist/pre-update validation groups mặc định được kích hoạt theo contract. Nếu không có Bean Validation provider, đừng kỳ vọng lỗi validation tự phát sinh chỉ vì entity có annotations.
+When a provider is present, pre-persist/pre-update `Default` validation groups run per contract. Without a Bean Validation provider, do not expect validation errors simply because entity annotations exist.
 
-### 11.2. CALLBACK: muốn fail fast khi thiếu provider
+### 11.2. `CALLBACK`: Fail Fast When Provider Is Missing
 
 ```xml
 <validation-mode>CALLBACK</validation-mode>
 ```
 
-Hữu ích nếu team muốn bảo đảm rằng application deployment **không silently mất lớp validation tự động** do thiếu dependency.
+Useful when a team wants to guarantee deployment **cannot silently lose automatic validation** due to a missing dependency.
 
-### 11.3. NONE: khi có lý do rõ
+### 11.3. `NONE`: When There Is a Clear Reason
 
 ```xml
 <validation-mode>NONE</validation-mode>
 ```
 
-Có thể dùng khi application tự quản lý việc validate, hoặc migration/batch process cần tắt integration theo một chiến lược có kiểm soát.
+Useful when the application manages validation explicitly, or a migration/batch process needs integration disabled under a controlled strategy.
 
-**Nhưng NONE không có nghĩa annotation biến mất.** Bạn vẫn có thể chủ động gọi `Validator.validate(entity)` để kiểm tra. Nó chỉ tắt automatic JPA lifecycle validation.
+**Yet `NONE` does not erase annotations.** You can still explicitly invoke `Validator.validate(entity)`. It only disables automatic JPA lifecycle validation.
 
-### 11.4. persistence.xml minh họa
+### 11.4. Illustrative `persistence.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -882,11 +882,11 @@ Có thể dùng khi application tự quản lý việc validate, hoặc migratio
 </persistence>
 ```
 
-Đây là đoạn cấu hình minh họa ý định, không phải toàn bộ persistence unit production. Phiên bản XML schema, provider, datasource, transaction type và classpath phải khớp project.
+This snippet illustrates intent, not a full production persistence unit. XML schema version, provider, datasource, transaction type, and classpath must match the project.
 
-### 11.5. Cấu hình bằng persistence unit properties
+### 11.5. Configuring via Persistence Unit Properties
 
-Cũng có thể dùng cấu hình property tương ứng như:
+You can also use the corresponding properties:
 
 ```text
 jakarta.persistence.validation.mode
@@ -895,31 +895,31 @@ jakarta.persistence.validation.group.pre-update
 jakarta.persistence.validation.group.pre-remove
 ```
 
-Khả năng bind các properties này trong Spring Boot framework, provider settings hoặc XML phụ thuộc cách ứng dụng khởi tạo `EntityManagerFactory`. Tránh giả định một property tùy ý trong `application.properties` luôn được chuyển thành JPA persistence-unit property nếu chưa kiểm chứng.
+How these properties bind in Spring Boot, provider settings, or XML depends on how the application initializes `EntityManagerFactory`. Never assume an arbitrary property in `application.properties` reaches the JPA persistence unit without verifying.
 
 ---
 
-## 12. Cấu hình validation groups theo sự kiện vòng đời
+## 12. Configuring Validation Groups by Lifecycle Event
 
-Validation **group** là tập constraints được chọn để chạy. Khi không chỉ định groups, constraint thuộc `Default`.
+A validation **group** is a subset of constraints selected to run. Without explicit groups, a constraint belongs to `Default`.
 
-Ví dụ:
+Example:
 
 ```java
 @NotBlank
 private String name;
 ```
 
-tương đương constraint dùng `Default` group.
+belongs to the `Default` group.
 
-Nếu chỉ muốn ràng buộc một field khi publish:
+To constrain a field only on publish:
 
 ```java
 @NotNull(groups = PublishChecks.class)
 private Instant publishedAt;
 ```
 
-`PublishChecks` là marker interface:
+`PublishChecks` is a marker interface:
 
 ```java
 package com.example.catalog.validation;
@@ -928,9 +928,9 @@ public interface PublishChecks {
 }
 ```
 
-### 12.1. JPA groups configuration
+### 12.1. JPA Groups Configuration
 
-Có thể cấu hình trong persistence unit:
+Configure in the persistence unit:
 
 ```xml
 <property
@@ -946,40 +946,40 @@ Có thể cấu hình trong persistence unit:
     value="com.example.catalog.validation.BeforeDeleteChecks"/>
 ```
 
-Danh sách group class names có thể được cấu hình theo định dạng được JPA spec hỗ trợ; nhiều groups có thể được khai báo bằng danh sách class names tương ứng. Cần chắc class nằm trên classpath và nhóm có annotation hợp lệ.
+Group class names follow the JPA specification format; multiple groups can be listed as comma-separated class names. Ensure the classes are on the classpath and annotations reference valid groups.
 
-### 12.2. Cảnh báo: group config áp dụng cho persistence unit, không tự biết status
+### 12.2. Warning: Group Config Applies Unit-Wide, Not Per Status
 
-Nếu cấu hình:
+If you configure:
 
 ```text
 pre-update = Default, PublishChecks
 ```
 
-thì **mọi entity thuộc phạm vi validation pre-update** có constraints trong `PublishChecks` đều được kiểm tra khi update, không chỉ products đang PUBLISHED.
+then **every entity under pre-update validation** with constraints in `PublishChecks` is checked on any update, not only PUBLISHED products.
 
-Với sản phẩm DRAFT, `publishedAt=null` có thể hoàn toàn hợp lệ; cấu hình nhóm PublishChecks cho mọi UPDATE sẽ từ chối DRAFT một cách không mong muốn.
+For a DRAFT product, `publishedAt=null` may be completely valid; enabling `PublishChecks` for all UPDATEs will unexpectedly reject DRAFT edits.
 
-### 12.3. Nhóm theo operation, không đồng nghĩa nhóm theo state
+### 12.3. Grouping by Operation Is Not Grouping by State
 
-JPA pre-update chỉ có nghĩa **có một UPDATE**. Nó không có nghĩa **đang publish**. Muốn validate các quy tắc riêng cho transition “publish”, nên:
+JPA pre-update only means **an UPDATE is happening**, not **publishing is happening**. To validate publish-specific rules:
 
-- Dùng service/domain method `publish()`.
-- Gọi `validator.validate(product, PublishChecks.class)` trước transition/commit khi phù hợp.
-- Hoặc dùng class-level constraint đánh giá status hiện tại.
-- Vẫn để JPA Default group kiểm tra invariant chung trước write.
+- Use a service/domain method `publish()`.
+- Call `validator.validate(product, PublishChecks.class)` before transition/commit when appropriate.
+- Or use a class-level constraint that inspects the current `status`.
+- Keep JPA's `Default` group checking general invariants before writes.
 
-### 12.4. Nhóm riêng cho delete có thể hữu ích nhưng dễ lạm dụng
+### 12.4. Separate Delete Groups Can Help, Yet Are Easily Abused
 
-Nếu pre-remove groups được bật, validator có thể chặn xóa vì constraint đã định nghĩa. Nhưng business rule “có đơn hàng thì không được xóa” thường phụ thuộc DB association và FK constraints, không nên đưa mọi logic tra cứu database vào Bean Validation validator callback.
+When pre-remove groups are enabled, the validator can block deletion based on defined constraints. Yet business rules like "cannot delete if orders exist" depend on DB associations and FK constraints; avoid stuffing database lookups into Bean Validation callbacks.
 
 ---
 
-## 13. Ví dụ groups cho DRAFT và PUBLISHED
+## 13. Example Groups for `DRAFT` and `PUBLISHED`
 
-Giả sử có một Product có thể được lưu dạng draft chưa có mô tả, nhưng khi publish phải có mô tả và giá hợp lệ.
+Suppose an entity can be saved as a draft without a body, yet publishing requires a non-blank body.
 
-Định nghĩa:
+Definition:
 
 ```java
 public interface PublishChecks {
@@ -1034,9 +1034,9 @@ public class Article {
 }
 ```
 
-Đây là ví dụ **ý tưởng** để thấy group operation và validation trực tiếp. Trong thiết kế production, thường không truyền `Validator` infrastructure vào domain entity; service sẽ gọi Validator, còn entity giữ state-transition method. `ArticleStatus` là enum do dự án định nghĩa.
+This is a **conceptual example** showing group usage and direct validation. In production design, `Validator` infrastructure is normally not passed into a domain entity; the service invokes `Validator` while the entity keeps the state-transition method. `ArticleStatus` is a project-defined enum.
 
-### 13.1. Service phân tách trách nhiệm tốt hơn
+### 13.1. Better Separation of Concerns in a Service
 
 ```java
 @Transactional
@@ -1058,40 +1058,40 @@ public void publish(long articleId) {
         throw new ConstraintViolationException(violations);
     }
 
-    article.publish(); // Domain method chỉ thực hiện transition.
+    article.publish(); // Domain method performs only the transition.
 }
 ```
 
-Đoạn này giả định `Article` có `getStatus()`/`publish()` và `Validator` được inject vào service. Tình huống concurrent publication vẫn cần `@Version` hoặc locking, vì Bean Validation không tự phát hiện hai requests publish đồng thời.
+This assumes `Article` exposes `getStatus()`/`publish()` and `Validator` is injected into the service. Concurrent publication still requires `@Version` or locking, as Bean Validation does not detect two concurrent publish requests.
 
-### 13.2. Group trên getter với JPA field access?
+### 13.2. Group on Getter with JPA Field Access?
 
-Bean Validation có thể đánh giá constraints trên field hoặc getter độc lập với JPA field/property access. Tuy nhiên codebase nên chọn một conventions rõ để tránh đặt duplicate constraints trên cùng property và bị validate hai lần.
+Bean Validation can evaluate constraints on fields or getters independently of JPA's field/property access. Still, the codebase should adopt one consistent convention to avoid placing duplicate constraints on the same property and validating it twice.
 
-### 13.3. Quan trọng: @NotBlank(groups=PublishChecks.class) không chạy trong pre-update Default
+### 13.3. Important: `@NotBlank(groups=PublishChecks.class)` Does Not Run in `Default` Pre-Update
 
-Nếu pre-update chỉ validate Default group, một UPDATE chuyển Article sang PUBLISHED có thể vẫn pass mặc dù publish body không hợp lệ **nếu service bỏ qua validate PublishChecks**. Đừng giả định JPA tự đoán group theo trạng thái.
+If pre-update validates only `Default`, an UPDATE transitioning `Article` to `PUBLISHED` could still pass with an invalid body **if the service skips `PublishChecks` validation**. Never assume JPA infers groups from entity state.
 
-### 13.4. Alternative: class-level constraint phụ thuộc status
+### 13.4. Alternative: State-Dependent Class-Level Constraint
 
-Có thể viết một custom class-level constraint `@ValidPublishedArticle` kiểm tra:
+You can write a custom class-level constraint `@ValidPublishedArticle` checking:
 
 ```text
-Nếu status = PUBLISHED:
-    body phải nonblank
-Nếu status = DRAFT:
-    body có thể trống
+If status = PUBLISHED:
+    body must be nonblank
+If status = DRAFT:
+    body may be empty
 ```
 
-Vì là constraint thuộc Default group, JPA pre-update Default validation sẽ kiểm tra nó cho mọi entity updates, nhưng việc cập nhật đến PUBLISHED sẽ fail nếu body trống. Đây là cách giữ invariant phụ thuộc state ở entity-level, không phải chỉ ở API publish operation.
+Because it belongs to the `Default` group, JPA `Default` pre-update validation checks it on every entity update, yet updates to `PUBLISHED` fail if `body` is blank. This enforces state-dependent invariants at the entity level rather than only in a publish API call.
 
 ---
 
-## 14. @GroupSequence và thứ tự validation
+## 14. `@GroupSequence` and Validation Ordering
 
-Có những trường hợp chỉ muốn chạy những constraints tốn kém hơn khi basic checks đã pass.
+Sometimes more expensive constraints should run only after basic checks pass.
 
-Ví dụ marker groups:
+Marker groups:
 
 ```java
 public interface BasicChecks {
@@ -1101,7 +1101,7 @@ public interface DetailedChecks {
 }
 ```
 
-Định nghĩa sequence:
+Sequence definition:
 
 ```java
 @GroupSequence({
@@ -1112,37 +1112,37 @@ public interface FullProductChecks {
 }
 ```
 
-Khi gọi:
+Invocation:
 
 ```java
 validator.validate(product, FullProductChecks.class);
 ```
 
-provider kiểm tra nhóm theo thứ tự của sequence. Nếu nhóm trước có violations, các nhóm sau trong sequence không cần được đánh giá.
+The provider checks groups in sequence order. If an earlier group produces violations, subsequent groups in the sequence are not evaluated.
 
-### 14.1. Vì sao dùng group sequence?
+### 14.1. Why Use a Group Sequence?
 
-- Tránh kiểm tra định dạng chuyên sâu khi field cơ bản đã null/rỗng.
-- Giảm xử lý constraints đắt.
-- Tách workflow validation thành nhiều tầng có ngữ nghĩa.
+- Avoid deep format checks when basic fields are null/empty.
+- Reduce execution of costly constraints.
+- Split validation workflows into meaningful phases.
 
-### 14.2. Không nhầm sequence với transaction steps
+### 14.2. Do Not Confuse Sequences with Transaction Steps
 
-Group sequence chỉ điều phối **validation groups**, không tự flush, tạo transaction, lock row hoặc commit.
+A group sequence coordinates only **validation groups**; it does not flush, start transactions, lock rows, or commit.
 
-### 14.3. Cẩn thận khi redefine Default group sequence trên class
+### 14.3. Be Careful Redefining the `Default` Group Sequence on a Class
 
-Có những quy tắc cụ thể khi đặt `@GroupSequence` trực tiếp lên một bean class, gồm việc sequence phải bao gồm chính bean class theo contract. Nếu chỉ cần một marker group sequence độc lập, dùng interface như ví dụ trước thường đơn giản hơn.
+Specific rules apply when placing `@GroupSequence` directly on a bean class, including requiring the sequence to contain the bean class itself per spec. When you only need an independent marker sequence, an interface as shown above is simpler.
 
-### 14.4. Không dùng group sequence để truy vấn DB phục vụ uniqueness
+### 14.4. Do Not Use a Group Sequence to Query the DB for Uniqueness
 
-Nó không tự giúp tránh race condition nếu custom constraint query DB “SKU chưa tồn tại”. Unique constraint ở database vẫn cần thiết.
+It does not prevent race conditions when a custom constraint queries the DB for "SKU does not exist." A database unique constraint is still required.
 
 ---
 
-## 15. @Valid: cascading validation qua object graph
+## 15. `@Valid`: Cascading Validation Through an Object Graph
 
-Một entity Order có các OrderLines:
+An `Order` entity with `OrderLines`:
 
 ```java
 @Entity
@@ -1165,7 +1165,7 @@ public class SalesOrder {
     private List<@Valid OrderLine> lines =
         new ArrayList<>();
 
-    // Methods thêm/xóa line giữ hai phía association đồng bộ.
+    // Methods to add/remove lines keep both sides in sync.
 }
 ```
 
@@ -1195,51 +1195,51 @@ public class OrderLine {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@NotEmpty` yêu cầu Order có ít nhất một line.
-- `List<@Valid OrderLine>` khai báo cascading Bean Validation tới phần tử.
-- `cascade = CascadeType.ALL` là **JPA persistence cascade**, không phải Bean Validation cascade.
-- `@NotNull order` và `@ManyToOne(optional=false)` là hai lớp khai báo khác nhau.
+- `@NotEmpty` requires the Order to have at least one line.
+- `List<@Valid OrderLine>` declares cascading Bean Validation to elements.
+- `cascade = CascadeType.ALL` is **JPA persistence cascade**, not Bean Validation cascade.
+- `@NotNull order` and `@ManyToOne(optional=false)` are two separate layer declarations.
 
-### 15.1. @Valid khác CascadeType.PERSIST
+### 15.1. `@Valid` Differs from `CascadeType.PERSIST`
 
-| Annotation | Thuộc cơ chế | Tác động |
+| Annotation | Mechanism | Effect |
 |---|---|---|
-| `@Valid` | Bean Validation | Kiểm tra constraints của nested object/element |
-| `@OneToMany(cascade=PERSIST)` | JPA | Cho phép persist child theo parent |
-| `@OneToMany(cascade=ALL)` | JPA | Các persistence operations liên quan có thể cascade |
-| `@NotEmpty` | Bean Validation | Yêu cầu collection có phần tử |
-| `@NotNull` | Bean Validation | Yêu cầu tham chiếu không null |
+| `@Valid` | Bean Validation | Validates constraints on nested objects/elements |
+| `@OneToMany(cascade=PERSIST)` | JPA | Propagates persist from parent to child |
+| `@OneToMany(cascade=ALL)` | JPA | Cascades all persistence operations |
+| `@NotEmpty` | Bean Validation | Requires non-empty collection |
+| `@NotNull` | Bean Validation | Requires non-null reference |
 
-Bạn có thể bật JPA cascade mà không có Bean Validation cascade, hoặc ngược lại. Đừng tưởng `cascade = CascadeType.ALL` tự validate từng field của child theo mọi groups.
+You can enable JPA cascade without Bean Validation cascade, or vice versa. Never assume `cascade = CascadeType.ALL` automatically validates every child field under all groups.
 
-### 15.2. @Valid có tạo một vòng lặp vô hạn khi mapping hai chiều?
+### 15.2. Does `@Valid` Cause Infinite Loops on Bidirectional Mappings?
 
-Bean Validation providers có cơ chế quản lý graph traversal/cycles theo specification để tránh validate vô hạn một object graph lặp. Tuy nhiên graph lớn/cyclic vẫn có thể tốn CPU và làm truy cập association phức tạp hơn.
+Bean Validation providers manage graph traversal and cycles per the specification to avoid infinite validation loops on cyclic graphs. Still, large or cyclic graphs can consume CPU and complicate association traversal.
 
-### 15.3. Lazy associations và traversable resolver
+### 15.3. Lazy Associations and `TraversableResolver`
 
-JPA integration cung cấp cơ chế `TraversableResolver` để Bean Validation xác định một thuộc tính/association có thể được truy cập/cascade phù hợp hay không. Lazy associations **chưa được load** không mặc nhiên bị fetch toàn bộ chỉ để validate.
+JPA integration supplies a `TraversableResolver` so Bean Validation can determine whether a property/association is reachable/cascadeable appropriately. **Unloaded** lazy associations are not automatically fetched in full solely for validation.
 
-Vì thế:
+Therefore:
 
-- Đừng giả định `@Valid` trên `@OneToMany(fetch=LAZY)` sẽ buộc tải mọi child của một aggregate lớn trước mỗi UPDATE.
-- Đừng giả định một collection chưa load đã được validate như collection đã load.
-- Test behavior với provider/mapping/lazy state mục tiêu.
-- Khi invariant đòi kiểm tra tất cả children, service/domain query và transaction strategy phải bảo đảm đã có dữ liệu cần thiết.
+- Do not assume `@Valid` on `@OneToMany(fetch=LAZY)` forces loading every child of a large aggregate before every UPDATE.
+- Do not assume an unloaded collection has been validated like a loaded one.
+- Test behavior with the target provider, mappings, and lazy state.
+- When an invariant requires checking all children, ensure service/domain queries and transaction strategies load the necessary data.
 
-### 15.4. Không dùng @Valid để thay aggregate consistency
+### 15.4. Do Not Use `@Valid` to Replace Aggregate Consistency
 
-Một Order có thể có 10 Lines hợp lệ riêng lẻ, nhưng tổng tiền do Order lưu không bằng tổng Lines. `@Valid` chỉ validate những constraints đã khai báo; không tự suy ra tổng tiền phải khớp.
+An Order may have 10 individually valid Lines, yet the Order's stored total does not match the sum of the Lines. `@Valid` only evaluates declared constraints; it does not deduce that totals must match.
 
-Cần class-level constraint hoặc domain method kiểm tra aggregate invariant, cùng transaction/locking khi nhiều writers đồng thời.
+Use class-level constraints or domain methods for aggregate invariants, plus transactions/locking under concurrent writes.
 
 ---
 
-## 16. Cascading validation trên @Embedded
+## 16. Cascading Validation on `@Embedded`
 
-Một Address value object:
+An Address value object:
 
 ```java
 @Embeddable
@@ -1277,15 +1277,15 @@ public class Customer {
 }
 ```
 
-`@Valid` cho phép cascade Bean Validation vào Address, nếu đối tượng có mặt và traversal được phép.
+`@Valid` enables Bean Validation to cascade into `Address` when the object is present and traversal is allowed.
 
-### 16.1. @Embedded không tự là @Valid
+### 16.1. `@Embedded` Does Not Imply `@Valid`
 
-Một embedded mapping nghĩa là thành phần được persist như phần state của owner. Việc cascade Bean Validation là một khái niệm riêng. Khai báo `@Valid` khi muốn validate các constraints bên trong embedded component.
+An embedded mapping means the component is persisted as part of the owner's state. Cascading Bean Validation is a separate concept. Add `@Valid` when constraints inside the embedded component should be validated.
 
-### 16.2. @Valid không tự yêu cầu shippingAddress tồn tại
+### 16.2. `@Valid` Does Not Require `shippingAddress` to Be Present
 
-Nếu shippingAddress bắt buộc:
+If `shippingAddress` is mandatory:
 
 ```java
 @NotNull
@@ -1294,17 +1294,17 @@ Nếu shippingAddress bắt buộc:
 private PostalAddress shippingAddress;
 ```
 
-Nếu địa chỉ là optional, bỏ `@NotNull` và chỉ cascade validation khi object khác null.
+If the address is optional, omit `@NotNull` and cascade validation only when the object is non-null.
 
-### 16.3. @AttributeOverride không sửa Bean Validation rule
+### 16.3. `@AttributeOverride` Does Not Change Bean Validation Rules
 
-JPA `@AttributeOverride` thay đổi mapping cột của embedded field, không tự thay `@NotBlank`/`@Size` được định nghĩa trong `PostalAddress`.
+JPA `@AttributeOverride` changes column mappings of embedded fields; it does not alter `@NotBlank`/`@Size` defined inside `PostalAddress`.
 
 ---
 
-## 17. Container element constraints
+## 17. Container Element Constraints
 
-Các phiên bản Jakarta Validation hiện đại hỗ trợ constraints trên container element types, ví dụ:
+Modern Jakarta Validation versions support constraints on container element type arguments, for example:
 
 ```java
 @ElementCollection
@@ -1316,42 +1316,42 @@ private Map<@NotBlank String, @Positive Integer> limits =
     new HashMap<>();
 ```
 
-Ý định:
+Intent:
 
-- Mỗi tag không được blank.
-- Mỗi key của map không được blank.
-- Mỗi value trong map phải positive.
+- Each tag must not be blank.
+- Each map key must not be blank.
+- Each map value must be positive.
 
-### 17.1. @NotEmpty trên collection khác element constraint
+### 17.1. `@NotEmpty` on a Collection Differs from Element Constraints
 
 ```java
 @NotEmpty
 private List<@NotBlank String> tags;
 ```
 
-`@NotEmpty` kiểm tra collection có phần tử, còn `@NotBlank` trên type argument kiểm tra từng phần tử.
+`@NotEmpty` checks that the collection has elements, whereas `@NotBlank` on the type argument checks each element.
 
-### 17.2. Provider phải có value extractors phù hợp
+### 17.2. The Provider Must Have Matching Value Extractors
 
-Jakarta Validation có cơ chế value extraction cho nhiều container types chuẩn. Với custom generic container, có thể cần provider/value extractor hỗ trợ. Không mặc định mọi custom `Box<T>` được validate sâu mà không cấu hình.
+Jakarta Validation includes value extraction for standard container types. Custom generic containers may require provider/value-extractor support. Do not assume an arbitrary custom `Box<T>` is deeply validated without configuration.
 
-### 17.3. Entity lifecycle update có nhận ra collection-only changes?
+### 17.3. Does Entity Lifecycle Update Detect Collection-Only Changes?
 
-Một thay đổi chỉ trong collection hoặc join table có thể không tạo UPDATE trên owner entity row theo mọi mapping/provider. **Không dựa vào pre-update validation owner như cách duy nhất bảo vệ mọi thay đổi collection**.
+A change affecting only a collection or join table may not trigger an UPDATE on the owner entity row across all mappings and providers. **Do not rely on owner pre-update validation as the sole guard for collection mutations.**
 
-Nếu tags bắt buộc không rỗng ở mỗi thao tác thay đổi collection, cần kiểm soát domain methods/service validation và database constraints phù hợp.
+If `tags` must remain non-empty across mutations, enforce it via domain methods, service validation, and appropriate database constraints.
 
-### 17.4. JPA association semantics vẫn độc lập
+### 17.4. JPA Association Semantics Remain Independent
 
-Một `List<@Valid OrderLine>` có thể pass Bean Validation dù owning side của bidirectional association chưa được đồng bộ đúng, dẫn tới FK/mapping không như mong muốn. Phải giữ relationship ownership và collection state đồng bộ.
+A `List<@Valid OrderLine>` can pass Bean Validation even when the owning side of a bidirectional association is out of sync, yielding unexpected FKs or mappings. Keep relationship ownership and collection state synchronized.
 
 ---
 
-## 18. Custom constraint: khi chuẩn không diễn tả đủ yêu cầu
+## 18. Custom Constraints: When Built-In Constraints Are Insufficient
 
-Giả sử SKU phải có 3–32 ký tự, chỉ gồm A–Z, chữ số và dấu gạch ngang.
+Suppose a SKU must be 3–32 characters using only A–Z, digits, and hyphens.
 
-### 18.1. Định nghĩa annotation
+### 18.1. Defining the Annotation
 
 ```java
 package com.example.catalog.validation;
@@ -1379,7 +1379,7 @@ public @interface SkuCode {
 }
 ```
 
-### 18.2. Implement validator
+### 18.2. Implementing the Validator
 
 ```java
 package com.example.catalog.validation;
@@ -1399,14 +1399,14 @@ public class SkuCodeValidator
             String value,
             ConstraintValidatorContext context
     ) {
-        // Nullability do @NotBlank/@NotNull quyết định.
+        // Nullability is governed by @NotBlank/@NotNull.
         return value == null
             || SKU.matcher(value).matches();
     }
 }
 ```
 
-### 18.3. Sử dụng
+### 18.3. Usage
 
 ```java
 @NotBlank
@@ -1414,34 +1414,34 @@ public class SkuCodeValidator
 private String sku;
 ```
 
-### 18.4. Vì sao validator cho null pass?
+### 18.4. Why Does the Validator Pass on Null?
 
-Nhiều constraint chỉ kiểm tra một khía cạnh và để `@NotNull`/`@NotBlank` chịu trách nhiệm nullability. Điều này giúp tái sử dụng constraint cho field optional.
+Most constraints validate one aspect and leave nullability to `@NotNull`/`@NotBlank`. That allows reusing the constraint on optional fields.
 
-Tuy nhiên, **@NotBlank đã tự từ chối null**; kết hợp như trên sẽ đảm bảo cả tồn tại và đúng format.
+Since **@NotBlank already rejects null**, combining them enforces both presence and format.
 
-### 18.5. Không đặt side effects trong validator
+### 18.5. No Side Effects Inside a Validator
 
-`ConstraintValidator.isValid` nên là một phép kiểm tra ổn định, không gửi email, ghi DB hoặc thay đổi entity state. JPA có thể gọi validator ở flush/commit, và nhiều lần theo lifecycle; validator có side effect sẽ làm transaction khó dự đoán.
+`ConstraintValidator.isValid` should be a pure, deterministic check—no sending emails, writing to the DB, or mutating entity state. JPA can invoke validators at flush/commit and potentially multiple times in a lifecycle; side effects inside validators make transactions unpredictable.
 
-### 18.6. Thread-safety
+### 18.6. Thread Safety
 
-Bean Validation provider có thể tái sử dụng `ConstraintValidator` instances. Tránh mutable per-request fields và không viết logic phụ thuộc vào instance được tạo riêng cho mỗi validation call.
+Bean Validation providers may reuse `ConstraintValidator` instances. Avoid mutable per-request fields and do not rely on a fresh instance per validation call.
 
 ---
 
-## 19. Class-level constraint: kiểm tra quan hệ giữa nhiều fields
+## 19. Class-Level Constraints: Validating Relationships Across Multiple Fields
 
-Một chiến dịch có:
+A campaign has:
 
 ```text
 startAt
 endAt
 ```
 
-Quy tắc: nếu cả hai tồn tại, `endAt` phải sau `startAt`. Không field-level constraint đơn giản nào tự nhìn cả hai fields.
+Rule: if both exist, `endAt` must be after `startAt`. No single field-level constraint sees both fields.
 
-### 19.1. Định nghĩa annotation
+### 19.1. Defining the Annotation
 
 ```java
 @Target(ElementType.TYPE)
@@ -1458,7 +1458,7 @@ public @interface ValidCampaignDateRange {
 }
 ```
 
-### 19.2. Gắn trên entity
+### 19.2. Attaching to the Entity
 
 ```java
 @Entity
@@ -1487,7 +1487,7 @@ public class Campaign {
 }
 ```
 
-### 19.3. Validator thực hiện quy tắc hai field
+### 19.3. Validator Enforcing the Two-Field Rule
 
 ```java
 public class CampaignDateRangeValidator
@@ -1508,7 +1508,7 @@ public class CampaignDateRangeValidator
         Instant start = campaign.getStartAt();
         Instant end = campaign.getEndAt();
 
-        // @NotNull xử lý hai field chưa có dữ liệu.
+        // @NotNull handles missing fields.
         return start == null
             || end == null
             || end.isAfter(start);
@@ -1516,27 +1516,27 @@ public class CampaignDateRangeValidator
 }
 ```
 
-### 19.4. Violation path class-level
+### 19.4. Class-Level Violation Path
 
-Với class-level constraint, default violation path có thể là bean-level, không phải `endAt`. Nếu muốn API trả lỗi gắn với field `endAt`, có thể dùng `ConstraintValidatorContext` để vô hiệu default violation và tạo node cho property theo API tiêu chuẩn.
+For a class-level constraint, the default violation path is bean-level rather than `endAt`. To attach the error to `endAt` in API responses, use `ConstraintValidatorContext` to disable the default violation and add a property node via the standard API.
 
-### 19.5. Tại sao tránh query database trong class-level validator?
+### 19.5. Why Avoid Database Queries in Class-Level Validators?
 
-Một validator kiểm tra “campaign có trùng khoảng ngày với campaign khác trong DB không?” bằng SELECT có rủi ro:
+A validator checking "does this campaign overlap another campaign in the DB?" via SELECT introduces risks:
 
-- Gây N+1 queries khi validate hàng loạt.
-- Gây truy cập DB trong flush callback, dễ làm lifecycle phức tạp.
-- Query thấy snapshot khác với điều kiện ghi.
-- Bị race: hai transactions cùng query không thấy trùng rồi cùng INSERT.
-- Nếu cố mutate data/flush trong validator, có thể gây re-entrant persistence operations khó kiểm soát.
+- N+1 queries during bulk validation.
+- DB access inside a flush callback, complicating lifecycle behavior.
+- Seeing a different snapshot than the write condition.
+- Race conditions: two transactions query no overlap and both INSERT.
+- Mutating or flushing inside the validator causes hard-to-control re-entrant persistence operations.
 
-Đối với invariant đa row, dùng service transaction, locks/isolation hoặc database constraint thích hợp. Bean Validation vẫn hữu ích cho **quy tắc thuần dựa trên object state**.
+For multi-row invariants, use service transactions, locks/isolation, or appropriate database constraints. Bean Validation excels at **pure object-state rules**.
 
 ---
 
-## 20. Vì sao kiểm tra uniqueness bằng Bean Validation không đủ?
+## 20. Why Is Uniqueness Validation via Bean Validation Not Enough?
 
-Giả sử service có:
+Suppose a service executes:
 
 ```java
 if (!productRepository.existsBySku(sku)) {
@@ -1544,7 +1544,7 @@ if (!productRepository.existsBySku(sku)) {
 }
 ```
 
-Hai transactions đồng thời:
+Two concurrent transactions:
 
 ```text
 Tx A: SELECT exists(sku="BOOK-JPA") -> false
@@ -1553,9 +1553,9 @@ Tx A: INSERT
 Tx B: INSERT
 ```
 
-Nếu database không có UNIQUE constraint, cả hai có thể tạo duplicate SKUs. Kể cả một custom Bean Validation annotation `@UniqueSku` chạy query DB, race vẫn tồn tại.
+Without a DB `UNIQUE` constraint, both can insert duplicate SKUs. Even a custom `@UniqueSku` Bean Validation annotation querying the DB suffers from the exact same race.
 
-### 20.1. Database uniqueness là hàng rào chính
+### 20.1. Database Uniqueness Is the Primary Guard
 
 ```sql
 ALTER TABLE catalog_product
@@ -1563,37 +1563,37 @@ ADD CONSTRAINT uk_catalog_product_sku
 UNIQUE (sku);
 ```
 
-Cú pháp cụ thể tùy database và migration state. Unique constraint được database thực thi atomically theo concurrency semantics của nó.
+Exact syntax depends on database and migration state. The unique constraint is enforced atomically by the database under its concurrency semantics.
 
-### 20.2. Bean Validation có thể hỗ trợ thông báo sớm
+### 20.2. Bean Validation Can Still Support Early Feedback
 
-Một validation/query trước có thể cải thiện UX: “SKU đã tồn tại”. Nhưng kết quả đó **chỉ là precheck**, không phải bằng chứng chắc chắn INSERT sẽ thành công. Cần xử lý unique constraint violation tại database.
+A pre-query/validation can improve UX ("SKU already exists"). Yet that result **is only a pre-check**, not a guarantee the INSERT will succeed. Always handle database unique constraint violations.
 
-### 20.3. Phân biệt hai ConstraintViolationException có tên giống nhau
+### 20.3. Distinguishing the Two Same-Named `ConstraintViolationException` Classes
 
-Rất dễ nhầm:
+Easy to mix up:
 
-- `jakarta.validation.ConstraintViolationException`: **Bean Validation** vi phạm constraints, chứa `ConstraintViolation<?>`.
-- `org.hibernate.exception.ConstraintViolationException`: một **Hibernate ORM/JDBC exception** cho lỗi ràng buộc database; package và payload khác.
+- `jakarta.validation.ConstraintViolationException`: **Bean Validation** constraint violation containing `ConstraintViolation<?>`.
+- `org.hibernate.exception.ConstraintViolationException`: a **Hibernate ORM/JDBC exception** for database constraint failures; different package and payload.
 
-Tương tự, Spring có thể translate lỗi DB constraint thành `DataIntegrityViolationException`, trong khi Bean Validation exception có thể đi theo một wrapper khác. Đừng catch theo tên class ngắn “ConstraintViolationException” mà bỏ qua package/causes.
+Likewise, Spring may translate DB constraint failures into `DataIntegrityViolationException`, while Bean Validation exceptions follow another wrapper path. Never catch by the short name `ConstraintViolationException` ignoring package and causes.
 
-### 20.4. UNIQUE constraint vẫn không validate business state machine
+### 20.4. A UNIQUE Constraint Does Not Validate a Business State Machine
 
-Một SKU có thể unique nhưng Product không được publish vì thiếu ảnh. Database uniqueness và Bean Validation giải quyết hai loại invariant khác nhau.
+A SKU may be unique while the Product still cannot be published due to missing images. Database uniqueness and Bean Validation address different invariants.
 
 ---
 
-## 21. ConstraintViolationException: lấy thông tin gì?
+## 21. `ConstraintViolationException`: What Information Can You Extract?
 
-Exception chuẩn Bean Validation:
+Standard Bean Validation exception:
 
 ```java
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 ```
 
-Ví dụ xử lý:
+Handling example:
 
 ```java
 catch (ConstraintViolationException ex) {
@@ -1616,49 +1616,49 @@ catch (ConstraintViolationException ex) {
 }
 ```
 
-Mỗi `ConstraintViolation<?>` có thể chứa:
+Each `ConstraintViolation<?>` can provide:
 
-| Trường | Ví dụ |
+| Member | Example |
 |---|---|
 | `getPropertyPath()` | `name`, `price`, `lines[0].quantity` |
-| `getMessage()` | “must not be blank” |
+| `getMessage()` | `"must not be blank"` |
 | `getMessageTemplate()` | `{jakarta.validation.constraints.NotBlank.message}` |
-| `getInvalidValue()` | Giá trị không hợp lệ (cần cẩn trọng bảo mật) |
-| `getRootBean()` | Object được validate |
-| `getRootBeanClass()` | Type của object gốc |
-| `getConstraintDescriptor()` | Metadata constraint |
-| `getLeafBean()` | Object tại nơi violation xảy ra |
+| `getInvalidValue()` | Rejected value (handle carefully for security) |
+| `getRootBean()` | Validated root object |
+| `getRootBeanClass()` | Root object type |
+| `getConstraintDescriptor()` | Constraint metadata |
+| `getLeafBean()` | Object where the violation occurred |
 
-Tên path cụ thể khi nested objects/containers có thể khác tùy graph và provider, nhưng API property path có cấu trúc rõ.
+Exact path strings for nested objects/containers vary by graph and provider, though the property path API is well structured.
 
-### 21.1. Không lộ dữ liệu nhạy cảm trong log/API
+### 21.1. Do Not Expose Sensitive Data in Logs or APIs
 
-`getInvalidValue()` có thể là email, token, địa chỉ, thông tin thanh toán hoặc toàn object. Không serialize nguyên mọi violation ra HTTP/log production. Chỉ trả field/message được whitelist và mã lỗi phù hợp.
+`getInvalidValue()` may hold an email, token, address, payment details, or an entire object. Do not serialize raw violations straight into HTTP responses or production logs. Return only whitelisted fields/messages and appropriate error codes.
 
-### 21.2. Message interpolation
+### 21.2. Message Interpolation
 
-Bean Validation hỗ trợ message templates và interpolation, có thể tích hợp localization/resource bundles. Ví dụ:
+Bean Validation supports message templates and interpolation, integrating with localization/resource bundles:
 
 ```java
 @NotBlank(message = "{catalog.product.name.required}")
 private String name;
 ```
 
-Message có thể lấy từ resource bundle; cần kiểm chứng configuration của provider/i18n. Không dùng message text làm machine-readable error code cố định — message có thể đổi theo locale.
+Messages can come from resource bundles; verify provider/i18n configuration. Never use message text as a stable machine-readable error code—messages vary by locale.
 
-### 21.3. Group information có sẵn
+### 21.3. Group Information Is Available
 
-`ConstraintDescriptor` cho biết groups của constraint. Hữu ích khi điều tra một vi phạm chỉ xảy ra trong `PublishChecks` nhưng không xảy ra trong Default.
+`ConstraintDescriptor` exposes the constraint's groups, useful when investigating a violation occurring only in `PublishChecks` and not in `Default`.
 
-### 21.4. Không dựa vào thứ tự violations
+### 21.4. Do Not Rely on Violation Ordering
 
-Tập violations thường không có thứ tự business ưu tiên ổn định. Nếu API cần sắp xếp field/message, service/controller nên sort rõ trước khi trả.
+The violation set has no guaranteed stable business-priority order. If the API needs deterministic field/message ordering, sort explicitly in the service/controller before returning.
 
 ---
 
-## 22. Exception xảy ra lúc flush hay commit?
+## 22. Does the Exception Happen at Flush or Commit?
 
-Giả sử:
+Suppose:
 
 ```java
 @Transactional
@@ -1670,33 +1670,33 @@ public void updateProduct(long id) {
 }
 ```
 
-Trong một Spring method:
+In a Spring method:
 
-1. Application đổi Java field.
-2. Method body có thể chạy hết mà không exception.
-3. Transaction interceptor bắt đầu flush/commit.
-4. Bean Validation có thể phát hiện `price < 0`.
-5. Commit không thành công, lỗi được ném về caller qua transaction boundary.
+1. Application mutates a Java field.
+2. Method body finishes without throwing.
+3. Transaction interceptor begins flush/commit.
+4. Bean Validation detects `price < 0`.
+5. Commit fails and the error propagates to the caller across the transaction boundary.
 
-### 22.1. Vì sao catch bên trong method có thể bỏ sót?
+### 22.1. Why Can a `catch` Inside the Method Miss It?
 
 ```java
 @Transactional
 public void updateProduct(long id) {
     try {
         product.changePrice(new BigDecimal("-2.00"));
-        // Không có flush ở đây.
+        // No flush here.
     } catch (ConstraintViolationException ex) {
-        // Có thể không bao giờ chạy nhánh này.
+        // This branch may never execute.
     }
 }
 ```
 
-Violation thường không xuất hiện lúc setter; nó có thể xuất hiện khi transaction manager hoàn tất transaction sau khi method body return.
+Violations usually do not appear at the setter; they occur when the transaction manager completes the transaction after the method body returns.
 
-### 22.2. Muốn kiểm tra sớm?
+### 22.2. Want Earlier Detection?
 
-Có thể dùng Validator trực tiếp:
+Call `Validator` directly:
 
 ```java
 Set<ConstraintViolation<CatalogProduct>> violations =
@@ -1707,88 +1707,88 @@ if (!violations.isEmpty()) {
 }
 ```
 
-hoặc chủ động `em.flush()` khi cần đồng bộ và quan sát lỗi DB/validation sớm. Tuy nhiên:
+or explicitly call `em.flush()` to synchronize and observe validation/DB errors early. Yet remember:
 
-- `flush` vẫn chưa commit.
-- Query tiếp theo có thể tạo thêm lỗi.
-- Version/constraint conflicts khác có thể chỉ rõ ở commit.
-- Không nên flush chỉ để “chắc chắn đã commit”.
+- `flush` still does not commit.
+- Subsequent queries can produce further errors.
+- Version/other constraint conflicts may surface only at commit.
+- Do not flush simply to "make sure it committed."
 
 ### 22.3. Rollback
 
-Khi automatic Bean Validation phát hiện entity không hợp lệ trong lifecycle ghi, transaction bị đánh dấu rollback/không thể commit thành công theo contract tương ứng. Ứng dụng cần rollback transaction attempt, không catch rồi tiếp tục ghi như thể chưa có vấn đề.
+When automatic Bean Validation detects an invalid entity during the write lifecycle, the transaction is marked for rollback / cannot commit successfully under the integration contract. The application must roll back the attempt rather than catching and continuing as if nothing happened.
 
-### 22.4. Spring wrappers
+### 22.4. Spring Wrappers
 
-Tùy provider/transaction manager, nguyên nhân Bean Validation có thể được bọc trong transaction/persistence exceptions khi commit. Khi xử lý lỗi, truy nguyên **cause chain có kiểm soát**, không kết luận mọi `RollbackException` hay `TransactionSystemException` đều do Bean Validation.
+Depending on provider and transaction manager, the Bean Validation cause may be wrapped inside transaction or persistence exceptions at commit. Inspect the **cause chain in a controlled way**, rather than assuming every `RollbackException` or `TransactionSystemException` comes from Bean Validation.
 
 ---
 
-## 23. Transaction sau validation failure: không tiếp tục như bình thường
+## 23. Transactions After a Validation Failure: Do Not Continue Normally
 
-Không nên:
+Avoid:
 
 ```java
 try {
     em.flush();
 } catch (ConstraintViolationException ex) {
     product.changePrice(new BigDecimal("20.00"));
-    em.flush();  // Không có đảm bảo transaction còn sử dụng được.
+    em.flush();  // No guarantee the transaction is still usable.
 }
 ```
 
-Khi flush-time validation thất bại, transaction có thể đã rollback-only, persistence context có thể không còn trạng thái phù hợp để tiếp tục. Cách an toàn:
+Once flush-time validation fails, the transaction may be rollback-only and the persistence context may no longer be in a clean state to proceed. Safe steps:
 
-1. Ghi nhận violations ở mức phù hợp, không lộ dữ liệu nhạy cảm.
-2. Rollback transaction hiện tại.
-3. Không tiếp tục commit một phần thay đổi pending.
-4. Sửa request/state ở một attempt mới.
-5. Dùng transaction/persistence context mới khi retry.
-6. Kiểm tra lại authorization và concurrency version nếu dữ liệu có thể thay đổi.
+1. Log violations at an appropriate level without exposing sensitive data.
+2. Roll back the current transaction.
+3. Do not attempt to commit partial pending changes.
+4. Fix the request/state in a new attempt.
+5. Use a fresh transaction and persistence context on retry.
+6. Re-verify authorization and concurrency versions if data may have changed.
 
-### 23.1. Bean Validation failure thường không phải lỗi transient cần retry tự động
+### 23.1. Bean Validation Failures Are Normally Not Transient Errors to Auto-Retry
 
-Một `name=""` sẽ vẫn vi phạm sau 10 retries nếu input không đổi. Đừng retry liên tục như với deadlock/serialization failure.
+An empty `name=""` will still fail after 10 retries if the input hasn't changed. Do not blindly retry them like deadlocks or serialization failures.
 
-### 23.2. Khi nào retry có thể có lý?
+### 23.2. When Could a Retry Make Sense?
 
-Nếu vi phạm do dữ liệu phụ thuộc trạng thái ngoài, cần làm rõ source/trigger. Tuy nhiên, phần lớn annotation constraints kiểm tra state deterministic: **sửa dữ liệu** thay vì retry.
+Only if the failure stems from external state and the source/trigger is clear. Most annotation constraints check deterministic state: **fix the data**, do not retry.
 
-### 23.3. Không phát side effects trước commit
+### 23.3. Do Not Emit Side Effects Before Commit
 
-Nếu service đã gửi email “Sản phẩm đã xuất bản” trước khi JPA flush rồi Bean Validation thất bại, email đã gửi không rollback cùng DB. Dùng transactional outbox/after-commit nếu workflow yêu cầu.
+If a service sends an email "Product published" before JPA flush and Bean Validation subsequently fails, the sent email does not roll back with the DB. Use a transactional outbox or after-commit workflow when required.
 
-### 23.4. Cảnh báo về external cache
+### 23.4. Warning About External Caches
 
-Nếu code đã cập nhật Redis hoặc search index trước commit, DB rollback không tự hoàn nguyên cache/index. Cần sự kiện sau commit hoặc reconciliation riêng.
-
----
-
-## 24. Cấu hình fail-fast và thông báo lỗi
-
-Một số Bean Validation providers hỗ trợ **fail-fast**: trả lỗi ngay khi tìm thấy một violation thay vì tập hợp tất cả. Đây thường là extension/configuration của provider, **không phải điều khiển chuẩn JPA tự có ở mọi stack**.
-
-### 24.1. Lợi ích
-
-- Giảm chi phí nếu validation graph rất lớn.
-- Tránh chạy những constraints tiếp theo khi đã có lỗi.
-- Có thể phù hợp với backend bulk processing.
-
-### 24.2. Hạn chế
-
-- API có thể trả một lỗi một lần, UX kém hơn nếu người dùng cần sửa nhiều trường.
-- “Vi phạm đầu tiên” không nên được coi có thứ tự ổn định giữa providers.
-- Không thay group sequence khi muốn ordering có ý nghĩa nghiệp vụ.
-
-### 24.3. Không giải quyết vấn đề transaction timing
-
-Fail-fast thay cách duyệt constraints, không làm exception nhất thiết xuất hiện tại setter thay vì flush/commit.
+If code updates Redis or a search index before commit, a DB rollback does not revert the cache or index. Use post-commit events or separate reconciliation.
 
 ---
 
-## 25. Jakarta Validation Validator: gọi chủ động ở service
+## 24. Fail-Fast Configuration and Error Reporting
 
-Trong nhiều use cases, muốn phản hồi sớm **trước khi đưa entity vào persistence context**.
+Some Bean Validation providers support **fail-fast**: returning as soon as the first violation is found rather than collecting all violations. This is a provider extension/configuration, **not a standard JPA control guaranteed across every stack**.
+
+### 24.1. Benefits
+
+- Reduces cost on very large validation graphs.
+- Skips remaining constraints once an error is found.
+- Can suit backend bulk processing.
+
+### 24.2. Limitations
+
+- API returns one error at a time, giving poorer UX when users need to fix multiple fields.
+- "First violation" has no guaranteed portable order across providers.
+- Does not replace group sequences when ordering carries business meaning.
+
+### 24.3. Does Not Solve Transaction Timing
+
+Fail-fast alters constraint traversal, not whether exceptions surface at setters vs. flush/commit.
+
+---
+
+## 25. Jakarta Validation `Validator`: Calling Explicitly in Services
+
+Many use cases benefit from early feedback **before putting an entity into the persistence context**.
 
 ```java
 import jakarta.validation.Validator;
@@ -1815,15 +1815,15 @@ public class ProductValidationService {
 }
 ```
 
-### 25.1. Điều này có thay JPA automatic validation không?
+### 25.1. Does This Replace Automatic JPA Validation?
 
-Không nhất thiết. Manual validation giúp kiểm tra sớm, nhưng entity có thể tiếp tục bị thay đổi sau đó. Automatic pre-persist/pre-update validation (nếu bật) là một lớp bổ sung tại persistence boundary.
+Not necessarily. Manual validation validates early, yet the entity can still be mutated afterward. Automatic pre-persist/pre-update validation (when enabled) serves as an additional guard at the persistence boundary.
 
-### 25.2. Manual validation không flush
+### 25.2. Manual Validation Does Not Flush
 
-`validator.validate(product)` đánh giá constraints object graph theo group/traversal, không tự INSERT/UPDATE database row.
+`validator.validate(product)` evaluates object graph constraints per group/traversal; it does not INSERT or UPDATE database rows.
 
-### 25.3. Validate custom group
+### 25.3. Validating a Custom Group
 
 ```java
 validator.validate(
@@ -1832,15 +1832,15 @@ validator.validate(
 );
 ```
 
-Không mặc định constraints trong Default sẽ cũng được kiểm tra khi chỉ truyền `PublishChecks.class`, trừ khi groups/inheritance/sequence được định nghĩa để bao gồm chúng.
+Constraints in `Default` are not automatically checked when passing only `PublishChecks.class`, unless groups, inheritance, or sequences include them.
 
-### 25.4. Validate property và value
+### 25.4. Validating a Property or Value
 
-Validator API cũng cung cấp `validateProperty`/`validateValue` cho những nhu cầu cụ thể. Nhưng chúng không tương đương full object graph validation và không thể tự xử lý mọi class-level/cross-field invariant.
+The `Validator` API also provides `validateProperty` and `validateValue` for targeted needs. Neither equals full object graph validation nor covers class-level/cross-field invariants.
 
-### 25.5. ValidatorFactory
+### 25.5. `ValidatorFactory`
 
-Trong một ứng dụng không dùng DI container, có thể xây:
+In an application without a DI container, you can construct:
 
 ```java
 ValidatorFactory factory =
@@ -1854,13 +1854,13 @@ try {
 }
 ```
 
-ValidatorFactory có vòng đời tài nguyên riêng; không tạo/đóng factory trên từng field validation request nếu không cần. Với Spring, thường inject Validator đã được framework cấu hình.
+`ValidatorFactory` manages its own resources; do not create and close a factory on every field validation request needlessly. In Spring, inject the framework-configured `Validator`.
 
 ---
 
-## 26. @Valid trên REST request DTO khác automatic JPA validation
+## 26. `@Valid` on REST Request DTOs vs. Automatic JPA Validation
 
-Một request DTO:
+A request DTO:
 
 ```java
 public record CreateProductRequest(
@@ -1871,7 +1871,7 @@ public record CreateProductRequest(
 }
 ```
 
-Controller Spring:
+Spring controller:
 
 ```java
 @PostMapping("/products")
@@ -1883,43 +1883,43 @@ public ResponseEntity<?> create(
 }
 ```
 
-Ở đây, `@Valid` trên request argument yêu cầu tầng web/framework kiểm tra DTO trước khi gọi service theo cấu hình phù hợp. Còn JPA automatic validation kiểm tra **entity** ở persistence lifecycle.
+Here, `@Valid` on the request argument asks the web/framework layer to validate the DTO before calling the service. JPA automatic validation checks **entities** during the persistence lifecycle.
 
-### 26.1. Hai cơ chế có timing khác
+### 26.1. Two Mechanisms with Different Timing
 
-| DTO validation | JPA entity validation |
+| DTO Validation | JPA Entity Validation |
 |---|---|
-| Thường tại HTTP binding/controller boundary | Tại entity pre-persist/pre-update/pre-remove pipeline |
-| Trả lỗi sớm trước DB transaction | Có thể phát sinh ở flush/commit |
-| Validate request shape/field constraints | Validate managed entity state |
-| Không yêu cầu EntityManager | Yêu cầu JPA integration/lifecycle event |
-| Không tự bảo vệ SQL writes | Không tự validate bulk/native DML |
+| Usually at HTTP binding/controller boundary | In entity pre-persist/pre-update/pre-remove pipeline |
+| Fails early before a DB transaction | May occur at flush/commit |
+| Validates request shape/field constraints | Validates managed entity state |
+| Requires no `EntityManager` | Requires JPA integration/lifecycle event |
+| Does not protect direct SQL writes | Does not validate bulk/native DML |
 
-### 26.2. Có cần duplication?
+### 26.2. Is Some Duplication Acceptable?
 
-Có thể chấp nhận một số constraints được lặp ở DTO và entity:
+Repeating some constraints on both DTO and entity can be worthwhile:
 
-- DTO phục vụ thông báo gần người dùng.
-- Entity đảm bảo các writers không đi qua REST DTO vẫn có validation trước entity-level writes.
-- DB constraints bảo vệ tất cả nguồn ghi.
+- DTOs provide user-facing errors close to input.
+- Entities ensure writers bypassing REST DTOs still undergo entity-level write validation.
+- DB constraints protect all write paths.
 
-Không nên dùng entity trực tiếp làm API request model nếu nó chứa fields như `id`, `tenantId`, `status`, `version` mà client không được tự tùy ý sửa.
+Never expose entities directly as API request models if they contain fields like `id`, `tenantId`, `status`, or `version` that clients must not arbitrarily overwrite.
 
-### 26.3. @Validated của Spring
+### 26.3. Spring's `@Validated`
 
-Trong Spring, `@Validated` thường được dùng để kích hoạt validation groups/method validation theo framework. Nó **không phải** một JPA lifecycle annotation; JPA không cần controller/service `@Validated` mới chạy Bean Validation pre-persist/update khi integration đã bật.
+In Spring, `@Validated` enables validation groups and method validation per framework rules. It is **not** a JPA lifecycle annotation; JPA does not require `@Validated` on a controller or service to run pre-persist/pre-update Bean Validation when integration is enabled.
 
-### 26.4. Không dựa vào request validation để giữ cross-row invariant
+### 26.4. Do Not Rely on Request Validation for Cross-Row Invariants
 
-DTO `quantity > 0` là hợp lệ nhưng Inventory chỉ còn 1 trong DB. Service phải kiểm tra current state dưới transaction/concurrency strategy.
+A DTO with `quantity > 0` may be valid while Inventory only has `1` left in the DB. The service must verify current state under a transaction/concurrency strategy.
 
 ---
 
-## 27. Mapping field access và getter constraints
+## 27. Field-Access Mapping vs. Getter Constraints
 
-JPA có field access/property access. Bean Validation cũng cho phép đặt constraints trên fields hoặc properties/getters.
+JPA has field access and property access. Bean Validation likewise allows placing constraints on fields or properties/getters.
 
-### 27.1. Field-based JPA mapping
+### 27.1. Field-Based JPA Mapping
 
 ```java
 @Entity
@@ -1936,9 +1936,9 @@ public class Product {
 }
 ```
 
-Ở đây JPA identity/access được xác định từ mapping annotations trên fields, Bean Validation constraint cũng đặt trên field.
+Here, JPA identity/access is inferred from mapping annotations on fields, and Bean Validation constraints are placed on fields as well.
 
-### 27.2. Property-based JPA mapping
+### 27.2. Property-Based JPA Mapping
 
 ```java
 @Entity
@@ -1972,7 +1972,7 @@ public class PropertyProduct {
 }
 ```
 
-### 27.3. Tránh duplicate constraints trên cùng field và getter
+### 27.3. Avoid Duplicate Constraints on Both Field and Getter
 
 ```java
 @NotBlank
@@ -1984,23 +1984,23 @@ public String getName() {
 }
 ```
 
-Bean Validation có thể coi đây là hai constraint declarations và báo duplicate violations/cost không cần thiết, tùy mapping. Chọn một convention nhất quán trừ khi có lý do cụ thể.
+Bean Validation can treat these as two distinct constraint declarations and report duplicate violations or incur extra work. Pick one consistent convention unless there is a specific reason.
 
-### 27.4. JPA transient không đồng nghĩa Bean Validation bỏ qua
+### 27.4. JPA `@Transient` Does Not Mean Bean Validation Ignores It
 
-`@Transient` trong JPA nói property không được persist. Bean Validation vẫn có thể kiểm tra property được annotate constraint khi bạn validate bean, tùy placement/constraints/traversability.
+`@Transient` in JPA marks a property as non-persistent. Bean Validation can still check annotated properties during bean validation depending on placement, constraints, and traversability.
 
-Nếu chỉ muốn validate một derived property cho request chứ không muốn nó tham gia entity lifecycle, cân nhắc DTO/group tách biệt.
+If you only want to validate a derived request property without involving the entity lifecycle, use a separate DTO or group.
 
-### 27.5. Có cần setter được gọi để validation xảy ra?
+### 27.5. Must Setters Be Called for Validation to Run?
 
-Không. Bean Validation provider có thể đọc constraints trên fields/getters trực tiếp. Nó không cần tất cả mutations đi qua một setter có validation logic.
+No. Bean Validation providers read fields/getters directly and do not require mutations to pass through a validating setter.
 
 ---
 
-## 28. Lifecycle callbacks @PrePersist/@PreUpdate khác Bean Validation
+## 28. Lifecycle Callbacks (`@PrePersist`/`@PreUpdate`) vs. Bean Validation
 
-JPA định nghĩa:
+JPA defines:
 
 ```java
 @PrePersist
@@ -2012,9 +2012,9 @@ JPA định nghĩa:
 @PostLoad
 ```
 
-Đây là **entity lifecycle callbacks**, khác Bean Validation constraint callbacks.
+These are **entity lifecycle callbacks**, distinct from Bean Validation constraint callbacks.
 
-### 28.1. @PrePersist có thể chuẩn bị giá trị
+### 28.1. `@PrePersist` Can Prepare Values
 
 ```java
 @PrePersist
@@ -2029,7 +2029,7 @@ void initializeTimestamps() {
 }
 ```
 
-### 28.2. @PreUpdate có thể cập nhật audit metadata
+### 28.2. `@PreUpdate` Can Update Audit Metadata
 
 ```java
 @PreUpdate
@@ -2038,43 +2038,43 @@ void updateTimestamp() {
 }
 ```
 
-### 28.3. ConstraintValidator chỉ nên kiểm tra, không mutate
+### 28.3. `ConstraintValidator` Should Only Validate, Never Mutate
 
 ```java
 @Override
 public boolean isValid(String value, Context context) {
-    // Không nên tự gán lại entity hoặc gọi em.persist().
+    // Do not reassign entity fields or call em.persist().
     return value == null || validFormat(value);
 }
 ```
 
-### 28.4. Cẩn thận callback order
+### 28.4. Be Mindful of Callback Ordering
 
-Trong pipeline entity-level write của JPA, entity lifecycle callbacks tương ứng có thể chuẩn bị state trước automatic Bean Validation được áp ở điểm ghi. Vì vậy một giá trị `createdAt` do `@PrePersist` gán có thể vượt `@NotNull`.
+In JPA's entity-level write pipeline, the corresponding entity lifecycle callbacks can prepare state before automatic Bean Validation runs at the write point. Thus a `createdAt` assigned in `@PrePersist` can satisfy `@NotNull`.
 
-Nhưng **thời điểm cụ thể của API persist/flush/INSERT, và thứ tự với provider-specific listeners/interceptors** cần được hiểu theo spec/provider. Đừng thiết kế logic dựa vào một SQL/event order quá chi tiết không được bảo đảm.
+However, **exact timing across `persist`/`flush`/`INSERT` and ordering with provider-specific listeners/interceptors** must be understood per spec and provider. Never rely on undocumented fine-grained SQL/event ordering.
 
-### 28.5. Không truy cập EntityManager phức tạp trong lifecycle callback
+### 28.5. Avoid Complex `EntityManager` Access Inside Lifecycle Callbacks
 
-JPA lifecycle callbacks có những giới hạn và khuyến nghị portability; không nên mở query/modify relationships hoặc gọi external services từ `@PrePersist`/`@PreUpdate`. Một callback query dữ liệu trong lúc flush có thể gây reentrant actions, hiệu năng kém và behavior phụ thuộc provider.
+JPA lifecycle callbacks carry portability constraints; avoid running queries, modifying relationships, or calling external services inside `@PrePersist`/`@PreUpdate`. Querying during flush can trigger re-entrant actions, degrade performance, and yield provider-dependent behavior.
 
-### 28.6. Bean Validation không gọi @PrePersist cho một Java object chỉ vì Validator.validate
+### 28.6. `Validator.validate` Does Not Invoke `@PrePersist`
 
-`validator.validate(product)` không phải một JPA lifecycle operation; nó kiểm tra constraints mà không tự gọi `@PrePersist` để chuẩn bị audit fields. Nếu test manual validation một transient entity có createdAt null, `@NotNull createdAt` có thể fail dù JPA persist flow sẽ điền createdAt trong callback.
+`validator.validate(product)` is not a JPA lifecycle operation; it evaluates constraints without calling `@PrePersist` to populate audit fields. Manually validating a transient entity with a null `createdAt` will trigger `@NotNull createdAt` violations even though JPA's persist flow would populate it via callback.
 
-Điều này cần được thiết kế rõ để tránh nhầm lẫn giữa manual validation timing và pre-persist validation.
+Design explicitly to avoid confusion between manual validation timing and pre-persist validation.
 
 ---
 
-## 29. Database-generated values và validation timing
+## 29. Database-Generated Values and Validation Timing
 
-Giả sử database có:
+Suppose the database defines:
 
 ```sql
 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
 ```
 
-nhưng entity:
+while the entity declares:
 
 ```java
 @NotNull
@@ -2082,33 +2082,33 @@ nhưng entity:
 private Instant createdAt;
 ```
 
-Nếu giá trị `createdAt` chỉ được database tạo khi INSERT, Bean Validation chạy **trước INSERT** có thể thấy Java field null và từ chối entity trước khi DB default có cơ hội chạy.
+If `createdAt` is generated only by the database on INSERT, Bean Validation running **before INSERT** sees a null Java field and rejects the entity before the DB default ever executes.
 
-### 29.1. Đây là timing conflict, không phải database lỗi
+### 29.1. This Is a Timing Conflict, Not a Database Bug
 
-Automatic validation đang kiểm tra object state trước DML; database-generated field chưa có.
+Automatic validation inspects object state before DML; the database-generated field does not exist yet.
 
-### 29.2. Các hướng thiết kế
+### 29.2. Design Options
 
-- Cho application/JPA callback gán field trước insert.
-- Nếu trường thực sự server-generated, không đặt `@NotNull` trong lifecycle group chạy trước INSERT mà kỳ vọng nó đã tồn tại.
-- Dùng group khác hoặc loại constraint khỏi pre-persist khi có lý do phù hợp.
-- Dùng provider-supported generated value mapping rồi refresh/đọc lại sau INSERT.
-- Đảm bảo schema NOT NULL/DEFAULT vẫn bảo vệ dữ liệu trong DB.
+- Have the application or JPA callback assign the field before insert.
+- If truly server-generated, do not place `@NotNull` in a pre-persist lifecycle group expecting it to exist beforehand.
+- Use a separate group or exclude the constraint from pre-persist when justified.
+- Use provider-supported generated-value mappings and refresh/re-read after INSERT.
+- Keep schema `NOT NULL`/`DEFAULT` protecting data in the DB.
 
-### 29.3. Với generated ID
+### 29.3. With Generated IDs
 
-`@GeneratedValue` có thời điểm gán ID tùy strategy/provider. `@NotNull` trên ID generated có thể gây validation timing/mapping surprises nếu gán quá sớm trong lifecycle. Đừng buộc pre-persist bean validation của ID generated phải nonnull nếu không có yêu cầu rõ và test đúng chiến lược.
+`@GeneratedValue` assigns IDs at times depending on strategy and provider. Putting `@NotNull` on a generated ID can cause validation timing/mapping surprises. Do not require pre-persist Bean Validation of generated IDs to be non-null without a clear need and verified strategy test.
 
-### 29.4. Với @Version
+### 29.4. With `@Version`
 
-Provider quản lý version; giá trị version ban đầu có thể được chuẩn bị ở thời điểm persistence. Đừng tự gán version để qua validation. Nếu có constraints trên `version`, phải kiểm tra chúng có tương thích lifecycle initialization strategy hay không.
+The provider manages versions; initial version values may be set during persistence. Do not manually set version merely to pass validation. If constraints exist on `version`, verify compatibility with lifecycle initialization.
 
 ---
 
-## 30. Validation không bảo đảm uniqueness hoặc quan hệ hợp lệ ở cấp database
+## 30. Validation Does Not Guarantee Database Uniqueness or Referential Integrity
 
-Một entity `OrderLine` có:
+An `OrderLine` entity has:
 
 ```java
 @NotNull
@@ -2116,56 +2116,56 @@ Một entity `OrderLine` có:
 private CatalogProduct product;
 ```
 
-Nếu `product` là object không null nhưng trỏ tới ID không tồn tại trong DB, `@NotNull` vẫn pass. Foreign key constraint có thể chặn INSERT/UPDATE tại database.
+If `product` is non-null yet holds an ID nonexistent in the DB, `@NotNull` still passes. The foreign key constraint blocks INSERT/UPDATE in the database.
 
-### 30.1. @Valid trên product có giúp xác minh FK tồn tại không?
+### 30.1. Does `@Valid` on `product` Verify That the FK Exists?
 
-Không. `@Valid` kiểm tra constraints của object được cascade tới, không thay thế kiểm tra tồn tại của referenced row hoặc FK constraint.
+No. `@Valid` checks constraints on the cascaded object; it does not replace checking that the referenced row exists or having an FK constraint.
 
-### 30.2. @NotNull khác @JoinColumn(nullable=false)
+### 30.2. `@NotNull` Differs from `@JoinColumn(nullable=false)`
 
-`@JoinColumn(nullable=false)` là mapping/schema metadata. Nó không tự chạy Bean Validation constraint logic nếu không có `@NotNull` hoặc tương ứng.
+`@JoinColumn(nullable=false)` is mapping/schema metadata. It does not invoke Bean Validation constraint logic without `@NotNull` or an equivalent.
 
-### 30.3. Relationship ownership vẫn phải đúng
+### 30.3. Relationship Ownership Must Still Be Correct
 
-Nếu bidirectional `@OneToMany(mappedBy="order")` và `@ManyToOne` không được đồng bộ hai phía, Bean Validation không tự sửa owning side. Có thể pass validation nhưng persist ra FK không đúng mong đợi.
+If bidirectional `@OneToMany(mappedBy="order")` and `@ManyToOne` are out of sync, Bean Validation does not repair the owning side. Validation can pass while persisting incorrect or null FKs.
 
-### 30.4. Orphan removal và cascade remove
+### 30.4. Orphan Removal and Cascade Remove
 
-JPA `orphanRemoval=true` hoặc `CascadeType.REMOVE` điều khiển persistence operations. Việc child bị delete không mặc nhiên chạy Default validation group trên pre-remove; default pre-remove groups vẫn trống.
+JPA `orphanRemoval=true` or `CascadeType.REMOVE` drives persistence deletion operations. Deleting a child does not run the `Default` validation group on pre-remove; default pre-remove groups remain empty.
 
 ---
 
-## 31. Lazy associations: không biến validation thành N+1 vô tình
+## 31. Lazy Associations: Avoid Accidental N+1 Validation
 
-Ví dụ Product có nhiều reviews:
+Suppose `Product` has many reviews:
 
 ```java
 @OneToMany(mappedBy = "product", fetch = FetchType.LAZY)
 private List<@Valid ProductReview> reviews;
 ```
 
-Nếu validation luôn fetch toàn bộ reviews mỗi lần sửa Product name, performance sẽ rất tệ. JPA integration với Bean Validation dùng traversability/lazy awareness để tránh tự ý tải những state chưa được load trong một số trường hợp.
+If validation fetched all reviews every time Product `name` changed, performance would suffer badly. JPA's Bean Validation integration uses traversability and lazy awareness to avoid loading unloaded state in typical cases.
 
-### 31.1. Nhưng điều này tạo một giới hạn quan trọng
+### 31.1. Yet This Creates an Important Limitation
 
-Một constraint ở child không có nghĩa **mọi child trên database** đều đã được validate khi parent UPDATE nếu association chưa loaded.
+A constraint on a child does not mean **every child row in the database** is validated on a parent UPDATE when the association is unloaded.
 
-### 31.2. Khi business thực sự cần kiểm tra toàn bộ graph
+### 31.2. When Business Rules Truly Require Checking the Whole Graph
 
-Ví dụ “không publish Product nếu có Review chưa được kiểm duyệt”. Đây là database-wide business invariant. Một service query COUNT/EXISTS hoặc guarded aggregate rule có thể rõ hơn việc hy vọng `@Valid` fetch cả collection.
+For example, "do not publish Product if any Review is unmoderated." That is a database-wide business invariant. A service COUNT/EXISTS query or guarded aggregate rule is far clearer than hoping `@Valid` fetches the collection.
 
-### 31.3. Không lạm dụng eager fetch để ép validation
+### 31.3. Do Not Overuse Eager Fetching Just to Force Validation
 
-Đổi mọi `@OneToMany` thành EAGER có thể gây N+1, cartesian multiplication, memory blow-up và slow transactions. Fetch strategy cần được thiết kế theo use case đọc, không chỉ để khiến Bean Validation đi sâu.
+Switching `@OneToMany` associations to EAGER causes N+1 queries, Cartesian products, memory bloat, and slow transactions. Design fetch strategies for read use cases, not to push Bean Validation deeper.
 
-### 31.4. DTO và domain query tách khỏi entity validation
+### 31.4. Separate DTO and Domain Queries from Entity Validation
 
-API muốn xác nhận order có ít nhất một line đang hợp lệ có thể chủ động fetch và validate đúng set lines trong transaction. JPA lifecycle validation vẫn có ích cho constraints trên từng entity, nhưng không phải công cụ thay query logic chuyên biệt.
+An API verifying that an order has at least one valid line can fetch and validate those lines deliberately inside a transaction. JPA lifecycle validation remains useful for per-entity constraints, not as a substitute for targeted query logic.
 
 ---
 
-## 32. Bean Validation và optimistic locking
+## 32. Bean Validation and Optimistic Locking
 
 `@Version`:
 
@@ -2175,39 +2175,39 @@ API muốn xác nhận order có ít nhất một line đang hợp lệ có th�
 private Long version;
 ```
 
-cho phép JPA phát hiện stale updates theo entity-level optimistic locking. Nó giải quyết vấn đề khác Bean Validation.
+lets JPA detect stale updates via entity-level optimistic locking. It solves a different problem from Bean Validation.
 
-### 32.1. Một trạng thái có thể hợp lệ nhưng stale
+### 32.1. State Can Be Valid Yet Stale
 
-A và B cùng load Item version 7, available=10, cả hai muốn trừ 4. Mỗi entity state sau trừ thành available=6 — **không âm**, có thể pass `@PositiveOrZero`.
+A and B both load `Item` version 7 with `available=10`, and both subtract 4. Each resulting state has `available=6`—nonnegative, passing `@PositiveOrZero`.
 
-A commit thành version 8. B flush theo version 7 có thể nhận `OptimisticLockException`. Nếu không có version/locking thích hợp, hai updates hợp lệ riêng lẻ vẫn có thể làm mất thay đổi của nhau.
+A commits version 8. B flushes against version 7 and receives `OptimisticLockException`. Without proper versioning/locking, two individually valid updates overwrite each other's changes.
 
-### 32.2. Một trạng thái có thể current nhưng invalid
+### 32.2. State Can Be Current Yet Invalid
 
-A là transaction duy nhất, đặt price=-5. `@Version` không có contention nên không có optimistic conflict. Bean Validation có thể chặn price âm trước INSERT/UPDATE.
+A is the sole transaction and sets `price=-5`. With no contention, `@Version` sees no optimistic conflict. Bean Validation blocks the negative price before INSERT/UPDATE.
 
-### 32.3. Hai lớp bảo vệ bổ sung
+### 32.3. Two Complementary Layers of Protection
 
-| Vấn đề | Bean Validation | `@Version` |
+| Issue | Bean Validation | `@Version` |
 |---|---|---|
-| price âm | Có thể chặn bằng `@DecimalMin` | Không tự chặn |
-| name blank | Có thể chặn bằng `@NotBlank` | Không tự chặn |
-| stale write/lost update | Không tự chặn | Có thể phát hiện |
-| cross-row quota | Không tự bảo vệ | Không tự bảo vệ mọi rows |
-| unique SKU | Không tự bảo vệ race | Không tự bảo vệ concurrent inserts |
-| duplicate payment | Không | Không |
-| invalid state transition | Custom/domain validation | Cần domain rule, version giúp xử lý cạnh tranh |
+| Negative price | Blocked via `@DecimalMin` | Not blocked |
+| Blank name | Blocked via `@NotBlank` | Not blocked |
+| Stale write / lost update | Not blocked | Detected |
+| Cross-row quota | Does not protect | Does not protect across rows |
+| Unique SKU | Does not protect races | Does not protect concurrent inserts |
+| Duplicate payment | No | No |
+| Invalid state transition | Custom/domain validation | Needs domain rules; version handles contention |
 
-### 32.4. Retry phải làm lại cả business validation
+### 32.4. Retries Must Re-Run Business Validation
 
-Sau optimistic conflict, rollback và reload current state. Không replay computed values cũ rồi chỉ validate shape của chúng.
+After an optimistic conflict, roll back and reload current state. Never replay stale computed values and validate only their shape.
 
 ---
 
-## 33. Bean Validation và pessimistic locking
+## 33. Bean Validation and Pessimistic Locking
 
-Một transaction muốn giữ chỗ hàng:
+A transaction reserving inventory:
 
 ```java
 @Transactional
@@ -2226,29 +2226,29 @@ public void reserve(long itemId, int requestedQuantity) {
 }
 ```
 
-`reserve` là domain method kiểm tra số lượng hiện tại. Bean Validation có thể kiểm tra những constraints như `@PositiveOrZero availableQuantity` khi JPA UPDATE; nhưng **nó không thay kiểm tra “request này có được phép reserve bao nhiêu”**.
+`reserve` is a domain method checking current stock. Bean Validation can check constraints like `@PositiveOrZero availableQuantity` during JPA UPDATE, yet **it does not replace checking how much this request is permitted to reserve**.
 
-### 33.1. Lock trước rồi kiểm tra
+### 33.1. Lock First, Then Check
 
-Với pessimistic lock, business state mutable cần được đọc/kiểm tra sau khi lấy lock, để không dựa vào snapshot cũ.
+With pessimistic locks, mutable business state must be read and checked after acquiring the lock so decisions are not made on stale snapshots.
 
-### 33.2. Lock không thay Bean Validation
+### 33.2. Locks Do Not Replace Bean Validation
 
-Dù transaction nắm `PESSIMISTIC_WRITE`, nó vẫn có thể set `name=""`. Lock chỉ điều phối concurrency; validation bảo vệ entity constraints.
+Even while holding `PESSIMISTIC_WRITE`, code could still set `name=""`. Locks coordinate concurrency; validation enforces entity constraints.
 
-### 33.3. Bean Validation không thay lock
+### 33.3. Bean Validation Does Not Replace Locks
 
-Một constraint `@PositiveOrZero` trên availableQuantity không ngăn hai transactions cùng đọc 10 và cùng ghi 6. Cần concurrency control.
+A `@PositiveOrZero` constraint on `availableQuantity` does not stop two transactions from both reading 10 and writing 6. Concurrency control is required.
 
-### 33.4. Multi-row invariants
+### 33.4. Multi-Row Invariants
 
-Nếu quota = tổng reservations nhiều rows, lock một InventoryItem chỉ bảo vệ quota nếu mọi writers dùng InventoryItem làm guard row. Bean Validation trên collection không tự tạo predicate lock.
+If a quota equals the sum of reservations across rows, locking one `InventoryItem` protects the quota only if every writer uses that row as a guard. Bean Validation on a collection creates no predicate lock.
 
 ---
 
-## 34. Bulk JPQL UPDATE/DELETE bỏ qua lifecycle validation
+## 34. Bulk JPQL UPDATE/DELETE Bypasses Lifecycle Validation
 
-Một ví dụ:
+Example:
 
 ```java
 int changed = em.createQuery(
@@ -2263,10 +2263,10 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là **bulk JPQL UPDATE**, tác động database trực tiếp. Nó không tự thực hiện vòng lặp:
+This is a **bulk JPQL UPDATE** modifying the database directly. It does not execute a loop of:
 
 ```text
-load mỗi Product
+load each Product
 -> setName
 -> @PreUpdate
 -> Bean Validation
@@ -2274,28 +2274,28 @@ load mỗi Product
 -> SQL UPDATE
 ```
 
-Kết quả là `@NotBlank name` **không được tự áp như entity-level validation** cho từng Product qua bulk query.
+Consequently, `@NotBlank name` **is not automatically enforced as entity-level validation** per Product in bulk queries.
 
-### 34.1. Vì sao nguy hiểm?
+### 34.1. Why Is This Dangerous?
 
-Nếu DB chỉ có `NOT NULL`, một chuỗi rỗng có thể vẫn hợp lệ về database schema, dù Bean Validation xem blank là invalid. Bulk UPDATE có thể lưu state mà entity-level writes bình thường bị chặn.
+If the DB only enforces `NOT NULL`, an empty string satisfies the schema even though Bean Validation considers it blank/invalid. Bulk UPDATEs can store states that normal entity writes would reject.
 
-### 34.2. Cần kiểm soát gì với bulk DML?
+### 34.2. Safeguards for Bulk DML
 
-- Validate parameters trước.
-- Đưa điều kiện có thể biểu diễn vào SQL WHERE/SET.
-- Có DB CHECK/NOT NULL/UNIQUE/FK phù hợp.
-- Xử lý `@Version` theo manual strategy nếu entity có version.
-- Xử lý audit callbacks không chạy.
-- Xử lý stale managed entities trong persistence context.
-- Đánh giá L2/query cache invalidation.
-- Test điều kiện và transaction rollback thật.
+- Validate parameters beforehand.
+- Put expressible guards into SQL WHERE/SET clauses.
+- Enforce matching DB CHECK/NOT NULL/UNIQUE/FK constraints.
+- Update/check `@Version` manually if optimistic concurrency applies.
+- Handle missing audit callbacks.
+- Handle stale managed entities in the persistence context.
+- Evaluate L2/query cache invalidation.
+- Test conditions and real transaction rollbacks.
 
-### 34.3. CriteriaUpdate/CriteriaDelete tương tự
+### 34.3. `CriteriaUpdate`/`CriteriaDelete` Behave Similarly
 
-Criteria bulk update/delete vẫn là set-based DML, không phải entity-level lifecycle validation.
+Criteria bulk updates/deletes are set-based DML, not per-entity lifecycle validation.
 
-### 34.4. Native SQL càng không tự biết Bean Validation annotations
+### 34.4. Native SQL Is Even Further Removed from Bean Validation Annotations
 
 ```sql
 UPDATE catalog_product
@@ -2303,17 +2303,17 @@ SET product_name = ''
 WHERE id = 42;
 ```
 
-Nếu database không có ràng buộc chống blank, câu lệnh có thể thành công dù Java entity gắn `@NotBlank`.
+Without a DB check preventing blanks, this succeeds regardless of `@NotBlank` on the Java entity.
 
-### 34.5. Phải dùng managed entities khi cần callbacks và validation
+### 34.5. Use Managed Entities When Callbacks and Validation Are Required
 
-Nếu business quy định mỗi Product UPDATE phải qua domain method và Bean Validation, hãy xử lý managed entities trong transaction, có batching hợp lý. Bulk DML chỉ là lựa chọn đúng nếu bạn **chủ động chấp nhận/đền bù** khác biệt lifecycle semantics.
+If business policy dictates every Product UPDATE must pass through domain methods and Bean Validation, process managed entities inside transactions with sensible batching. Bulk DML is appropriate only when you **deliberately accept and compensate for** the lifecycle differences.
 
 ---
 
-## 35. Validation cho JPQL SELECT có tự chạy không?
+## 35. Does Validation Run Automatically on JPQL SELECT?
 
-Không. JPQL SELECT thường truy xuất dữ liệu, không phải một pre-persist/pre-update/pre-remove event.
+No. JPQL SELECT queries retrieve data; they are not pre-persist, pre-update, or pre-remove events.
 
 ```java
 List<CatalogProduct> products = em.createQuery(
@@ -2322,51 +2322,51 @@ List<CatalogProduct> products = em.createQuery(
 ).getResultList();
 ```
 
-Nếu database chứa Product legacy có name blank:
+If the database holds a legacy Product with a blank name:
 
-- Entity có thể được load vào persistence context.
-- `@NotBlank` không tự từ chối mọi SELECT.
-- Gọi getter không tự gây `ConstraintViolationException`.
-- Nếu entity được sửa và provider chuẩn bị UPDATE, pre-update validation có thể phát hiện lỗi legacy đó ngay cả khi chỉ thay field khác.
+- The entity can still load into the persistence context.
+- `@NotBlank` does not reject SELECT queries.
+- Calling getters does not throw `ConstraintViolationException`.
+- If the entity is later modified and the provider prepares an UPDATE, pre-update validation may uncover the legacy invalid field even when modifying a different field.
 
-### 35.1. Bảo trì dữ liệu legacy
+### 35.1. Maintaining Legacy Data
 
-Nếu thêm `@NotBlank` vào entity của bảng có dữ liệu cũ invalid, lần UPDATE một field không liên quan vẫn có thể thất bại. Cần migration/backfill, staged rollout hoặc group strategy phù hợp.
+If `@NotBlank` is added to an entity backed by invalid legacy rows, updating an unrelated field can still fail. Plan migrations/backfills, staged rollouts, or appropriate group strategies.
 
-### 35.2. Validation thủ công sau load
+### 35.2. Manual Validation After Loading
 
 ```java
 Set<ConstraintViolation<CatalogProduct>> violations =
     validator.validate(product);
 ```
 
-có thể kiểm tra đối tượng đã load, nhưng không tự sửa database.
+can inspect loaded objects, though it does not fix the database.
 
-### 35.3. @PostLoad không tự validate
+### 35.3. `@PostLoad` Does Not Validate Automatically
 
-JPA `@PostLoad` callback có thể chạy khi entity được load, nhưng Bean Validation auto integration **không mặc định chạy Default group mỗi khi @PostLoad**. Nếu muốn bảo vệ read models hoặc phân loại dữ liệu legacy, thiết kế read-path validation rõ riêng.
+JPA `@PostLoad` callbacks fire on load, yet Bean Validation auto-integration **does not run the `Default` group on every `@PostLoad` by default**. To protect read models or flag legacy data, design explicit read-path validation.
 
 ---
 
-## 36. Quan hệ Bean Validation với database schema generation
+## 36. Relationship Between Bean Validation and Database Schema Generation
 
-Một số provider có thể dùng Bean Validation metadata để hỗ trợ DDL/schema generation:
+Some providers can consult Bean Validation metadata during DDL/schema generation:
 
-- `@NotNull` có thể ảnh hưởng generated nullable metadata.
-- `@Size(max=...)` có thể ảnh hưởng varchar length.
-- `@Digits` có thể liên quan column precision/scale.
+- `@NotNull` may influence generated nullable metadata.
+- `@Size(max=...)` may influence varchar lengths.
+- `@Digits` may relate to column precision/scale.
 
-Nhưng:
+However:
 
-1. Đây là chi tiết phụ thuộc provider/config/version.
-2. Không phải thay database migration.
-3. Không tự thay đổi một schema production đang chạy.
-4. Không biến regex/custom class-level constraints thành một database CHECK tương đương portable.
-5. Không đảm bảo trigger/stored procedure/raw SQL tuân thủ Bean Validation.
+1. This behavior depends on provider, configuration, and version.
+2. It does not replace database migrations.
+3. It does not automatically alter a running production schema.
+4. It does not translate arbitrary regex or custom class-level constraints into portable DB CHECKs.
+5. It does not make triggers, stored procedures, or raw SQL obey Bean Validation.
 
-### 36.1. Ưu tiên migration tường minh
+### 36.1. Prefer Explicit Migrations
 
-Với Flyway/Liquibase/manual migration, hãy quản lý schema constraints riêng và review khả năng tương thích:
+With Flyway, Liquibase, or manual migrations, manage schema constraints explicitly and review compatibility:
 
 ```sql
 ALTER TABLE catalog_product
@@ -2374,28 +2374,28 @@ ADD CONSTRAINT ck_catalog_price_nonnegative
 CHECK (unit_price >= 0);
 ```
 
-DDL này phụ thuộc DB support/cú pháp và dữ liệu hiện hữu. Nếu bảng có price âm, migration phải backfill hoặc xử lý trước khi bật CHECK.
+DDL depends on DB support/syntax and existing rows. If negative prices exist, backfill or remediate before enabling CHECK.
 
-### 36.2. Hai lớp không cần giống hệt từng ký tự
+### 36.2. The Two Layers Need Not Match Character-for-Character
 
-Bean Validation `@NotBlank` có thể dùng trim/whitespace semantics theo Java; database CHECK như `LENGTH(TRIM(name)) > 0` có thể khác Unicode whitespace và collation. Cần xác định domain rule chính xác và test.
+Bean Validation `@NotBlank` follows Java whitespace semantics; a DB CHECK like `LENGTH(TRIM(name)) > 0` may treat Unicode whitespace and collations differently. Define exact domain rules and test them.
 
-### 36.3. Không đặt toàn bộ logic vào DB nếu code cần thông báo tốt
+### 36.3. Do Not Push All Logic into the DB If Code Needs Rich Errors
 
-Database constraint là lớp bảo vệ cuối. Bean Validation giúp API/transaction nhận violations có cấu trúc để giải thích sớm, miễn là không phơi bày dữ liệu nhạy cảm.
+Database constraints are the final guard. Bean Validation gives APIs and transactions structured violations early, provided sensitive values are not exposed.
 
 ---
 
-## 37. Validation nhóm pre-remove: khi nào dùng, khi nào tránh?
+## 37. Pre-Remove Validation Groups: When to Use and When to Avoid
 
-Giả sử muốn chặn xóa Product có field `lockedForDeletion=true`. Một ý tưởng:
+Suppose you want to block deleting a Product with `lockedForDeletion=true`. One idea:
 
 ```java
 public interface BeforeDeleteChecks {
 }
 ```
 
-Constraint riêng:
+Dedicated constraint:
 
 ```java
 @AssertFalse(groups = BeforeDeleteChecks.class)
@@ -2404,7 +2404,7 @@ public boolean isLockedForDeletion() {
 }
 ```
 
-Cấu hình:
+Configuration:
 
 ```xml
 <property
@@ -2412,31 +2412,31 @@ Cấu hình:
     value="com.example.catalog.validation.BeforeDeleteChecks"/>
 ```
 
-### 37.1. Lợi ích
+### 37.1. Benefits
 
-Có thể biểu đạt một rule thuần trên current entity state, không cần truy vấn DB.
+Expresses a rule purely over current entity state without DB queries.
 
-### 37.2. Hạn chế
+### 37.2. Limitations
 
-- Field `lockedForDeletion` có thể stale nếu entity đã load quá lâu.
-- Quy tắc có thể phụ thuộc child rows/foreign keys không nằm trong object state.
-- Bulk DELETE/native SQL bỏ qua.
-- Automatic validation có thể làm xóa dữ liệu legacy khó khăn.
-- Race condition vẫn có thể xảy ra nếu writer khác thay đổi state song song.
+- `lockedForDeletion` may be stale if the entity was loaded long ago.
+- Deletion rules often depend on child rows/FKs absent from object state.
+- Bulk DELETE and native SQL bypass it.
+- Automatic validation can complicate cleanup of legacy data.
+- Race conditions remain if another writer mutates state concurrently.
 
-### 37.3. Khi nào dùng service guard tốt hơn?
+### 37.3. When Is a Service Guard Better?
 
-Một quyết định “có được xóa Order đã SHIPPED không?” là state transition nghiệp vụ. Service/domain method dưới transaction và concurrency strategy phù hợp thường rõ hơn, có thể trả lỗi chính xác và kiểm soát authorization.
+Deciding "can a SHIPPED Order be deleted?" is a business state transition. A service/domain method inside a transaction with an appropriate concurrency strategy is clearer, returns precise errors, and enforces authorization.
 
-### 37.4. FK constraint vẫn cần
+### 37.4. FK Constraints Are Still Needed
 
-Dù validator cho phép, database có thể từ chối DELETE khi còn các rows tham chiếu nếu FK không cho cascade. Không coi Bean Validation là thay thế FK.
+Even if the validator permits deletion, the database will reject DELETE when referencing rows exist and the FK forbids cascading. Never treat Bean Validation as an FK substitute.
 
 ---
 
-## 38. Validation groups cho create/update: những sai lầm thiết kế hay gặp
+## 38. Create/Update Validation Groups: Common Design Mistakes
 
-Một ý tưởng:
+An idea:
 
 ```java
 public interface OnCreate {
@@ -2454,32 +2454,32 @@ private String sku;
 private Long id;
 ```
 
-### 38.1. Vấn đề với ID generated
+### 38.1. Problem with Generated IDs
 
-`id` được provider sinh; pre-persist timing khác nhau. Đặt constraint `@NotNull(groups=OnUpdate)` trên ID có thể hợp lý khi update, nhưng không tạo ra bảo đảm đó là entity tồn tại hoặc caller có quyền sửa. DB identity và authorization riêng.
+`id` is generated by the provider; pre-persist timing varies. Placing `@NotNull(groups=OnUpdate)` on ID may make sense for updates, yet it guarantees neither that the entity exists nor that the caller may edit it. DB identity and authorization are separate.
 
-### 38.2. Vấn đề với fields dùng cả create/update
+### 38.2. Problem with Fields Shared Across Create and Update
 
-Nếu `name` chỉ thuộc `OnCreate`, sửa name thành blank trong một update có thể pass `OnUpdate`. Các invariants “name luôn nonblank” nên ở Default hoặc một group bao gồm trong cả pre-persist và pre-update.
+If `name` belongs only to `OnCreate`, editing `name` to blank during an update passes `OnUpdate`. Invariants like "name is always non-blank" belong in `Default` or a group included in both pre-persist and pre-update.
 
-### 38.3. Group marker là operation semantics, không phải API route semantics
+### 38.3. Group Markers Represent Operation Semantics, Not API Routes
 
-JPA pre-persist/update liên quan **INSERT/UPDATE thực tế**. Một HTTP POST có thể cập nhật entity có sẵn, một HTTP PATCH có thể tạo child entity mới; không đồng nhất HTTP method với entity lifecycle event.
+JPA pre-persist/update maps to **actual INSERT/UPDATE operations**. An HTTP POST may update an existing entity; an HTTP PATCH may create a new child entity; never equate HTTP verbs one-to-one with entity lifecycle events.
 
-### 38.4. Một thiết kế groups thực dụng
+### 38.4. A Pragmatic Group Design
 
-- Default: các invariant luôn đúng trên entity state persisted.
-- PublishChecks: chỉ dành cho transition publish hoặc class-level predicate kiểm tra trạng thái.
-- ImportChecks: chính sách nhập dữ liệu tạm/lax khi có workflow migration rõ.
-- BeforeDeleteChecks: rất ít, chỉ khi phù hợp với semantics remove.
+- `Default`: invariants that always hold on persisted entity state.
+- `PublishChecks`: specifically for publish transitions or state-aware class-level predicates.
+- `ImportChecks`: temporary/relaxed data import policy under an explicit migration workflow.
+- `BeforeDeleteChecks`: minimal, only where aligned with remove semantics.
 
-Đừng tạo hàng chục groups trước khi có use case.
+Do not invent dozens of groups before an actual use case exists.
 
 ---
 
-## 39. Vòng đời đối với collection và associated entity
+## 39. Lifecycle of Collections and Associated Entities
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder order = em.find(SalesOrder.class, orderId);
@@ -2487,35 +2487,35 @@ order.addLine(new OrderLine(...));
 em.flush();
 ```
 
-Các sự kiện xảy ra tùy mapping/cascade/ownership:
+What happens depends on mapping, cascade, and ownership:
 
-- Một child mới có thể được persist thông qua cascade.
-- Child mới có thể chạy pre-persist validation của **chính OrderLine**.
-- Parent Order có thể hoặc không có SQL UPDATE cho row chính.
-- Collection/join table có thể được update.
-- Parent `@PreUpdate`/pre-update Bean Validation **không được bảo đảm chỉ vì collection thay đổi** trong mọi mapping/provider.
+- A new child may be persisted via cascade.
+- The new child may trigger pre-persist validation on **`OrderLine` itself**.
+- The parent `Order` may or may not receive a SQL UPDATE for its own row.
+- Collections/join tables may be updated.
+- Parent `@PreUpdate` / pre-update Bean Validation **is not guaranteed merely because a collection changed** across all mappings and providers.
 
-### 39.1. Không lệ thuộc vào parent callback để kiểm tra mọi child operations
+### 39.1. Do Not Rely on Parent Callbacks to Check All Child Operations
 
-Nếu parent không được UPDATE, parent pre-update validation có thể không chạy. Nên dùng domain methods/child constraints và validation tại service khi invariant phụ thuộc collection.
+If the parent row is not updated, parent pre-update validation might not run. Use domain methods, child constraints, and service validation when invariants depend on collections.
 
-### 39.2. @Valid trên parent collection có ý nghĩa nhưng không thay lifecycle của child
+### 39.2. `@Valid` on Parent Collections Helps, Yet Does Not Replace Child Lifecycles
 
-Cascaded Bean Validation có thể kiểm tra những child objects reachable theo traversal. Còn việc child được INSERT/UPDATE/DELETE là chuyện JPA cascade và association ownership.
+Cascaded Bean Validation checks child objects reachable via traversal. Whether children are inserted, updated, or deleted is governed by JPA cascade and association ownership.
 
-### 39.3. Delete child từ collection
+### 39.3. Deleting a Child from a Collection
 
-`orphanRemoval=true` có thể làm JPA DELETE child. Default pre-remove validation groups là trống; điều này khác với việc child được updated và pre-update Default validation chạy.
+`orphanRemoval=true` causes JPA to DELETE the child. Default pre-remove validation groups are empty, unlike when a child is updated and `Default` pre-update validation runs.
 
-### 39.4. Phân biệt collection in-memory với dữ liệu DB
+### 39.4. Distinguish In-Memory Collections from DB Data
 
-Một managed collection có thể chưa initialized. Nếu rule “Order phải có ít nhất một line” phụ thuộc database, không nên giả định kiểm tra một collection state chưa load/bị filters/soft delete là đủ cho toàn nghiệp vụ.
+A managed collection might not be initialized. If a rule like "Order must have at least one line" depends on database state, never assume checking an unloaded, filtered, or soft-deleted collection suffices.
 
 ---
 
-## 40. Tương tác với Spring Data JPA save/flush
+## 40. Interacting with Spring Data JPA `save`/`flush`
 
-Spring Data JPA có các API như:
+Spring Data JPA provides:
 
 ```java
 repository.save(entity);
@@ -2523,40 +2523,40 @@ repository.saveAndFlush(entity);
 repository.flush();
 ```
 
-### 40.1. save không đảm bảo validation ngay
+### 40.1. `save` Does Not Guarantee Immediate Validation
 
-`save` có thể gọi `persist` hoặc `merge` theo cơ chế nhận diện entity mới/cũ, nhưng SQL write và validation có thể chờ tới flush/commit.
+`save` calls `persist` or `merge` based on new-entity detection, yet SQL writes and validation can wait until flush or commit.
 
-### 40.2. saveAndFlush có thể làm lỗi xuất hiện sớm hơn
+### 40.2. `saveAndFlush` Can Surface Errors Earlier
 
-`saveAndFlush` yêu cầu đồng bộ changes, nên có thể giúp kiểm tra thời điểm persistence errors. Nhưng:
+`saveAndFlush` forces synchronization, helping surface persistence errors sooner. However:
 
-- Nó không commit transaction.
-- Nó có thể flush **các pending managed changes khác** trong cùng persistence context, không chỉ entity truyền vào.
-- Một số lỗi vẫn xuất hiện lúc commit.
-- Không dùng nó để phát external event trước khi commit.
+- It does not commit the transaction.
+- It can flush **other pending managed changes** in the same persistence context, not just the passed entity.
+- Some errors still surface only at commit.
+- Never use it to trigger external events before commit.
 
-### 40.3. @Transactional boundaries quan trọng hơn tên method
+### 40.3. `@Transactional` Boundaries Matter More Than Method Names
 
-Nếu controller gọi service `@Transactional` và service return trước khi interceptor commit, caller cần xử lý exceptions ở ranh giới transaction thực tế.
+If a controller calls a `@Transactional` service and the service returns before the interceptor commits, the caller must handle exceptions at the real transaction boundary.
 
-### 40.4. Entity validation và method validation khác nhau
+### 40.4. Entity Validation and Method Validation Differ
 
-`@Validated` trên service có thể bật method parameter/return validation theo Spring. Nó không tự thay đổi nhóm JPA pre-update hoặc khiến bulk UPDATE chạy Bean Validation.
+`@Validated` on a service enables Spring method parameter/return validation. It does not change JPA pre-update groups or make bulk UPDATEs run Bean Validation.
 
-### 40.5. Khi cần báo lỗi API thân thiện
+### 40.5. Returning Friendly API Errors
 
-Có thể chủ động validate request DTO, dùng domain exception, đồng thời catch/translate `jakarta.validation.ConstraintViolationException` tại boundary đủ rộng để bao gồm flush/commit failures. Không chỉ dựa vào validation trong repository method body.
+Validate request DTOs explicitly, throw domain exceptions, and catch/translate `jakarta.validation.ConstraintViolationException` at a boundary wide enough to include flush/commit failures—not just inside the repository call.
 
 ---
 
-## 41. Những vấn đề với @PrePersist/@PreUpdate callbacks và custom validators
+## 41. Pitfalls with `@PrePersist`/`@PreUpdate` Callbacks and Custom Validators
 
-### 41.1. Callback mutate field mà validator phụ thuộc
+### 41.1. Callback Mutating a Field That a Validator Depends On
 
-Ví dụ `@PrePersist` set `createdAt`, `@NotNull` kiểm tra field đó. Đây là một use case phù hợp nếu lifecycle order trên target stack đúng như JPA integration.
+For example, `@PrePersist` sets `createdAt` while `@NotNull` validates that field. This works when lifecycle ordering on the target stack aligns with JPA integration.
 
-### 41.2. Callback sửa price thành giá trị âm
+### 41.2. Callback Adjusting `price` to a Negative Value
 
 ```java
 @PreUpdate
@@ -2565,40 +2565,40 @@ void applyDiscount() {
 }
 ```
 
-Nếu discount lớn khiến price âm, validation tiếp theo có thể phát hiện `@DecimalMin("0.00")`. Nhưng **không nên để logic pricing phức tạp trong callback**; service/domain method dễ kiểm soát và test hơn.
+If `discount` exceeds `price`, subsequent validation can catch `@DecimalMin("0.00")`. Yet **avoid complex pricing logic inside callbacks**; service/domain methods are far easier to control and test.
 
-### 41.3. Validator gọi repository
+### 41.3. Validator Calling a Repository
 
-Một custom validator `isValid` gọi JPA repository query:
+A custom validator `isValid` executing a JPA repository query:
 
 ```java
 return !repository.existsBySku(value);
 ```
 
-có thể gây reentrant flush/query và vẫn không bảo đảm uniqueness. Đặt checks phụ thuộc DB ở application service/transaction phù hợp, database UNIQUE constraint là lớp cuối.
+can cause re-entrant flushes/queries and still fails to guarantee uniqueness. Put DB-dependent checks in application services/transactions, backed by a database `UNIQUE` constraint.
 
-### 41.4. Validator sửa dữ liệu cho “hợp lệ”
+### 41.4. Validator Mutating Data to Make It "Valid"
 
 ```java
 product.setSku(product.getSku().trim());
 return true;
 ```
 
-trong `isValid` là anti-pattern. Normalization nên chạy tường minh trước validation, chẳng hạn DTO mapper/domain constructor hoặc `@PrePersist` callback có giới hạn hợp lý.
+inside `isValid` is an anti-pattern. Normalization belongs explicitly before validation—such as in DTO mappers, domain constructors, or strictly scoped `@PrePersist` callbacks.
 
-### 41.5. Validator gửi event
+### 41.5. Validator Sending Events
 
-Không. Validation có thể chạy nhiều lần/rollback. External side effects cần được quản lý sau commit/outbox.
+Never. Validation can run repeatedly or roll back. Manage external side effects post-commit via an outbox.
 
-### 41.6. Message có thể chứa thông tin nhạy cảm
+### 41.6. Messages Containing Sensitive Information
 
-Không đưa raw `getInvalidValue()` vào message default hoặc log ở nơi không được phép.
+Never embed raw `getInvalidValue()` values in default messages or unredacted logs.
 
 ---
 
-## 42. Tránh validate toàn graph quá lớn
+## 42. Avoid Validating Overly Large Graphs
 
-Một entity aggregate có:
+An entity aggregate:
 
 ```text
 Customer
@@ -2608,45 +2608,45 @@ Customer
   └── Reviews
 ```
 
-Nếu gắn `@Valid` cascade trên mọi association và eager load tất cả, một lần update Customer.phoneNumber có thể khiến validation rất nặng.
+Putting `@Valid` cascades across every association and eagerly loading them turns updating `Customer.phoneNumber` into a massive validation bottleneck.
 
-### 42.1. Chọn graph validation theo use case
+### 42.1. Scope Graph Validation by Use Case
 
-- Constraint trên Customer fields.
-- @Valid trên embedded Address nếu cần.
-- @Valid trên children thật sự thuộc domain aggregate nhỏ.
-- Service-level checks cho cross-row relationships.
-- Database constraints cho FK/uniqueness.
+- Constraints on `Customer` fields.
+- `@Valid` on embedded `Address` if needed.
+- `@Valid` on children truly belonging to a small domain aggregate.
+- Service-level checks for cross-row relationships.
+- Database constraints for FKs and uniqueness.
 
-### 42.2. Cân nhắc group conversion
+### 42.2. Consider Group Conversion
 
-Jakarta Validation có `@ConvertGroup` để thay đổi group được áp vào nested object khi cascading validation. Đây là kỹ thuật nâng cao khi parent operation group và child group khác nhau, không phải lời giải mặc định cho graph quá lớn.
+Jakarta Validation provides `@ConvertGroup` to switch groups applied to nested objects during cascading validation. This is an advanced technique when parent operation groups and child groups differ—not a fix for oversized graphs.
 
-### 42.3. Không lạm dụng group sequence với expensive validators
+### 42.3. Do Not Overuse Group Sequences with Expensive Validators
 
-Nếu expensive validator truy vấn DB, group sequence chỉ giảm vài lần gọi, không giải quyết consistency/race. Tách logic ra application service/SQL transaction.
+If an expensive validator queries the DB, a group sequence only trims a few calls without solving consistency or races. Move that logic to application services and SQL transactions.
 
-### 42.4. Kiểm tra performance trên workload thật
+### 42.4. Measure Performance Under Realistic Workloads
 
-Đo:
+Measure:
 
-- Số entities bị validate mỗi flush.
-- Số nested objects được traverse.
-- Số DB queries phát sinh do validators/callbacks.
+- Entities validated per flush.
+- Nested objects traversed.
+- DB queries triggered by validators/callbacks.
 - Flush/commit latency.
-- Memory allocation và GC.
-- Lock wait/transaction duration.
-- Validation failure rate.
+- Memory allocation and GC pressure.
+- Lock wait and transaction duration.
+- Validation failure rates.
 
-Không tắt validation chỉ vì một benchmark một lần; trước tiên tìm graph/validator có vấn đề.
+Do not disable validation altogether over a single benchmark; isolate the problematic graph or validator first.
 
 ---
 
-## 43. Bulk import: làm thế nào giữ dữ liệu hợp lệ?
+## 43. Bulk Imports: How to Keep Data Valid?
 
-Một job import 100.000 Products có thể dùng JDBC batch hoặc JPA `persist` theo lô. Hai cách có trade-off:
+A job importing 100,000 Products can use JDBC batching or batched JPA `persist`. Both have trade-offs:
 
-### 43.1. Entity-based import
+### 43.1. Entity-Based Import
 
 ```text
 CSV -> parse -> DTO validate
@@ -2656,20 +2656,20 @@ CSV -> parse -> DTO validate
     -> commit per batch
 ```
 
-Ưu điểm:
+Pros:
 
-- Có thể dùng JPA lifecycle validation.
-- Có callbacks, mapping và cascade.
-- Dễ dùng domain methods.
+- Leverages JPA lifecycle validation.
+- Preserves callbacks, mappings, and cascades.
+- Easy reuse of domain methods.
 
-Đổi lại:
+Trade-offs:
 
-- Overhead tạo/managed entities.
-- Validator graph traversal.
-- Batch size và flush/clear cần có chủ đích.
-- Một invalid record có thể làm transaction batch rollback.
+- Overhead of instantiating/managing entities.
+- Validator graph traversal cost.
+- Batch size and flush/clear require careful tuning.
+- One invalid record can roll back the batch transaction.
 
-### 43.2. JDBC/native bulk import
+### 43.2. JDBC/Native Bulk Import
 
 ```text
 CSV -> parse -> explicit Validator/domain checks
@@ -2677,31 +2677,31 @@ CSV -> parse -> explicit Validator/domain checks
     -> DB constraints
 ```
 
-Ưu điểm: có thể nhanh và đơn giản với set-based operations.
+Pros: fast and straightforward for set-based operations.
 
-Đổi lại:
+Trade-offs:
 
-- Không có automatic JPA lifecycle validation.
-- Phải tự làm normalization/validation/audit/version.
-- Lỗi DB có thể xuất hiện theo batch và cần mapping về source row.
+- No automatic JPA lifecycle validation.
+- Must handle normalization, validation, auditing, and versioning manually.
+- DB errors arrive at batch execution and must map back to source rows.
 
-### 43.3. Không gọi Validator.validate chỉ trên một “sample row”
+### 43.3. Never Call `Validator.validate` on Only a "Sample Row"
 
-Nếu batch code bỏ qua JPA validation, phải có chiến lược kiểm tra **tất cả records cần kiểm tra**, không dựa vào sample.
+If batch code skips JPA validation, it must validate **all records requiring validation**, never a sample.
 
-### 43.4. Database constraints vẫn luôn cần
+### 43.4. Database Constraints Are Always Needed
 
-Dù nhập bằng JPA, CSV, ETL hay admin SQL, database NOT NULL/UNIQUE/CHECK/FK là những hàng rào cuối bảo vệ dữ liệu chung.
+Whether importing via JPA, CSV, ETL, or admin SQL, DB NOT NULL/UNIQUE/CHECK/FK constraints serve as the shared last line of defense.
 
-### 43.5. Import dữ liệu legacy không hợp lệ
+### 43.5. Importing Invalid Legacy Data
 
-Có thể đưa vào staging table, validate/normalize, rồi chỉ INSERT dữ liệu đã đạt điều kiện vào production tables. Đừng tắt validation global trên persistence unit production chỉ để import dữ liệu bẩn mà không có policy.
+Load into a staging table, validate/normalize, and only INSERT qualifying rows into production tables. Never disable validation globally on the production persistence unit just to import dirty data without a policy.
 
 ---
 
-## 44. Transaction và lỗi validation trong API
+## 44. Transactions and Validation Errors in APIs
 
-Một workflow create Product:
+A Product creation workflow:
 
 ```text
 HTTP POST /products
@@ -2719,47 +2719,47 @@ Service transaction:
     commit
         |
         v
-201 Created nếu commit thành công
+201 Created if commit succeeds
 ```
 
-Các lỗi có thể xuất hiện ở các tầng:
+Errors can arise at different layers:
 
-| Tầng | Ví dụ | Outcome đề xuất |
+| Layer | Example | Suggested Outcome |
 |---|---|---|
-| DTO validation | name thiếu | 400/422 tùy API contract |
-| Domain validation | trạng thái publish không hợp lệ | 409/422 tùy contract |
-| Entity lifecycle validation | price âm do service/mapper gán | 400/422 hoặc server bug tùy nguồn dữ liệu |
-| DB UNIQUE | SKU đồng thời trùng | 409 hoặc code business conflict |
-| DB FK | Product reference không tồn tại | 400/409 hoặc lỗi dữ liệu nội bộ |
-| Optimistic locking | version stale | 409/412 tùy expectedVersion/HTTP conditional request |
-| Lock timeout/deadlock | transaction contention | Retryable outcome hoặc lỗi tạm thời |
-| Commit/connection failure | database unavailable | Không trả thành công; xử lý idempotency/reconciliation |
+| DTO validation | missing name | 400/422 per API contract |
+| Domain validation | invalid publish state | 409/422 per contract |
+| Entity lifecycle validation | negative price set by service/mapper | 400/422 or server bug depending on data source |
+| DB UNIQUE | concurrent duplicate SKU | 409 or business conflict code |
+| DB FK | referenced Product does not exist | 400/409 or internal data error |
+| Optimistic locking | stale version | 409/412 per `expectedVersion`/HTTP conditional contract |
+| Lock timeout/deadlock | transaction contention | Retryable outcome or transient error |
+| Commit/connection failure | database unavailable | Never return success; handle idempotency/reconciliation |
 
-Các HTTP codes là lựa chọn thiết kế API, **không có mapping cố định do Jakarta Persistence quy định**.
+HTTP status codes are API design choices, **not fixed mappings mandated by Jakarta Persistence**.
 
-### 44.1. Violation message không phải lỗi HTTP mặc định
+### 44.1. Violation Messages Are Not Default HTTP Errors
 
-Nếu Bean Validation provider ném exception ở commit, web framework có thể coi là server error nếu chưa có exception handler phù hợp. Cần xử lý riêng cho input-caused violations và internal invariant violations, tránh lộ entity internals.
+If the Bean Validation provider throws at commit, web frameworks may treat it as a server error without a proper exception handler. Separate input-caused violations from internal invariant violations to avoid leaking entity internals.
 
-### 44.2. Không leak class/property của dữ liệu không được phép
+### 44.2. Never Leak Classes or Properties of Unauthorized Data
 
-Đối với multi-tenant, lỗi trên entity của tenant khác không nên được serialize ra client chỉ vì có property path rõ.
+In multi-tenant systems, errors on another tenant's entity must not be serialized to the client simply because a property path is available.
 
-### 44.3. Một service có thể tự tạo invalid entity do bug
+### 44.3. A Service Can Produce an Invalid Entity Due to a Bug
 
-Nếu DTO đã hợp lệ nhưng service tính price âm, đó có thể là **bug backend**, không phải lỗi người dùng. Đừng luôn trả “sửa request” cho mọi ConstraintViolationException.
+If a DTO was valid yet the service computed a negative price, that is a **backend bug**, not user error. Do not return "fix your request" for every `ConstraintViolationException`.
 
-### 44.4. Exception commit có thể được wrap
+### 44.4. Commit Exceptions Can Be Wrapped
 
-Spring/JPA transaction interceptors có thể bọc cause. Exception translation nên nhận diện nguyên nhân có kiểm soát, không catch mọi `Exception` và biến thành 400.
+Spring/JPA transaction interceptors may wrap causes. Exception translation must unwrap causes selectively rather than catching `Exception` and turning everything into a 400.
 
 ---
 
-## 45. Test Bean Validation trực tiếp
+## 45. Testing Bean Validation Directly
 
-Trước khi test JPA integration, kiểm tra annotation constraints thuần với `Validator`.
+Before JPA integration tests, verify pure annotation constraints with `Validator`.
 
-### 45.1. Test @NotBlank và price âm
+### 45.1. Testing `@NotBlank` and Negative Price
 
 ```java
 @Test
@@ -2782,36 +2782,36 @@ void rejectsBlankNameAndNegativePrice() {
 }
 ```
 
-Ở ví dụ entity có `@NotNull createdAt/updatedAt` do `@PrePersist` điền khi persist, **manual validation transient product** cũng có thể báo violations ở các fields audit. Vì vậy test không nên assert chỉ có hai violations; chỉ assert những field liên quan. Nếu muốn unit test chỉ business constraints, tách nhóm/cấu hình hoặc tạo fixture có audit fields theo strategy được chọn.
+Because the example entity has `@NotNull createdAt/updatedAt` populated by `@PrePersist` on persist, **manual validation of a transient product** may also report violations on audit fields. Therefore, do not assert there are *only* two violations; assert the relevant fields. To unit-test only business constraints, separate groups/configs or construct fixtures with audit fields initialized per your chosen strategy.
 
-### 45.2. Test group PublishChecks
+### 45.2. Testing the `PublishChecks` Group
 
 ```java
 Set<ConstraintViolation<Article>> violations =
     validator.validate(article, PublishChecks.class);
 ```
 
-Assert những publish constraints tương ứng, không tự kỳ vọng mọi Default constraints chạy nếu không khai báo group inheritance/sequence.
+Assert the publish constraints; do not assume `Default` constraints run unless group inheritance or a sequence is declared.
 
-### 45.3. Test @Valid nested
+### 45.3. Testing Nested `@Valid`
 
-Tạo một SalesOrder có OrderLine quantity=0, bảo đảm nested violation xuất hiện khi association/element thật sự được cascade. Không chỉ assert parent `@NotEmpty`.
+Create a `SalesOrder` containing an `OrderLine` with `quantity=0` and verify the nested violation surfaces when the association/element cascades—not merely parent `@NotEmpty`.
 
-### 45.4. Test custom constraint
+### 45.4. Testing Custom Constraints
 
-Một SKU `"abc_lowercase"` phải fail `@SkuCode`; `"BOOK-JPA"` pass, theo regex đã định nghĩa.
+A SKU `"abc_lowercase"` must fail `@SkuCode`; `"BOOK-JPA"` passes per the defined regex.
 
-### 45.5. Test class-level date range
+### 45.5. Testing Class-Level Date Range
 
-Campaign `endAt` trước `startAt` phải fail `@ValidCampaignDateRange`, kể cả từng Instant đều không null.
+A `Campaign` with `endAt` before `startAt` must fail `@ValidCampaignDateRange` even when both `Instant` fields are non-null.
 
 ---
 
-## 46. Test JPA pre-persist validation thật
+## 46. Testing Real JPA Pre-Persist Validation
 
-Mục tiêu: chứng minh lifecycle integration thực sự hoạt động, không chỉ Validator có trong classpath.
+Goal: prove lifecycle integration actually works, not merely that `Validator` is on the classpath.
 
-### 46.1. Test setup resource-local
+### 46.1. Resource-Local Test Setup
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2843,40 +2843,40 @@ try {
 }
 ```
 
-Đây là skeleton để test với JPA provider chạy automatic validation. Exception thực tế có thể xuất hiện ở flush hoặc persist; nếu chỉ xuất hiện khi commit hoặc bị wrap trong persistence exception, điều chỉnh assertions theo target provider/transaction manager, **không đánh giá integration chỉ từ một class exception ở một dòng API cố định**.
+This is a skeleton test against a JPA provider running automatic validation. The exception may occur at `flush` or `persist`; if it surfaces only at commit or wrapped in a persistence exception, adjust assertions for the target provider/transaction manager—**never judge integration purely from one exception class on one fixed API line**.
 
-### 46.2. Cần đúng validation mode
+### 46.2. Ensure the Right Validation Mode
 
-Nếu `ValidationMode.NONE`, test tự động sẽ không chạy dù Bean Validation annotations tồn tại. Với `AUTO` cần provider khả dụng; với `CALLBACK` thiếu provider thường setup lỗi.
+Under `ValidationMode.NONE`, automatic tests will not run despite Bean Validation annotations. `AUTO` requires a provider present; `CALLBACK` typically fails setup if a provider is missing.
 
-### 46.3. Phải rollback sau test failure
+### 46.3. Roll Back After Test Failures
 
-Sau automatic validation violation, transaction có thể rollback-only. Không tiếp tục persist thêm records rồi cố commit cùng transaction.
+After an automatic validation violation, the transaction may be rollback-only. Never persist additional records and try to commit in the same transaction.
 
-### 46.4. Kiểm tra không có row invalid trong DB
+### 46.4. Verify No Invalid Row Exists in the DB
 
-Mở EntityManager/transaction mới để xác nhận Product `BOOK-INVALID` không được commit. Không chỉ assert exception mà bỏ qua database outcome.
+Open a fresh `EntityManager`/transaction to confirm Product `BOOK-INVALID` was not committed. Do not assert only the exception and ignore the database outcome.
 
-### 46.5. Không giả định Hibernate Validator là JPA provider
+### 46.5. Do Not Assume Hibernate Validator Is the JPA Provider
 
-Test cần cả JPA provider và Bean Validation provider được kết nối đúng, không chỉ `validator.validate` hoạt động độc lập.
+Tests need both the JPA provider and Bean Validation provider wired together, not just standalone `validator.validate`.
 
 ---
 
-## 47. Test JPA pre-update validation
+## 47. Testing JPA Pre-Update Validation
 
-Kịch bản:
+Scenario:
 
-1. Persist Product hợp lệ, commit.
-2. Mở transaction mới.
-3. Load Product managed.
-4. Gán name blank hoặc price âm.
+1. Persist a valid Product and commit.
+2. Open a new transaction.
+3. Load the managed Product.
+4. Set a blank name or negative price.
 5. Flush/commit.
-6. Mong validation failure.
-7. Rollback.
-8. Load lại ở context mới, xác nhận state DB vẫn hợp lệ.
+6. Expect validation failure.
+7. Roll back.
+8. Reload in a fresh context and confirm DB state remains valid.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Tx 1:
@@ -2891,50 +2891,50 @@ Tx 2:
 
 Tx 3:
   FIND Product
-  price vẫn là giá hợp lệ đã commit ở Tx 1
+  price still holds the valid value committed in Tx 1
 ```
 
-### 47.1. Test đúng target field
+### 47.1. Test the Intended Target Field
 
-Một Product có constraints trên audit fields do `@PreUpdate` cập nhật. Nếu service chỉ đổi price, audit callback có thể chạy trước validation. Đảm bảo test không bị nhiễu bởi dữ liệu fixture thiếu createdAt.
+A Product may have constraints on audit fields updated by `@PreUpdate`. If the service updates only `price`, the audit callback can run before validation. Ensure test fixtures are not polluted by missing `createdAt`.
 
-### 47.2. Test no-op update
+### 47.2. Test No-Op Updates
 
-Nếu load entity rồi không sửa gì, provider có thể không gửi UPDATE và pre-update validation không xảy ra. Vì vậy không assert “chỉ cần find rồi commit sẽ validate toàn bộ entity”.
+If an entity is loaded and left unmodified, the provider may skip sending UPDATE and skip pre-update validation. Never assert "simply finding and committing validates the whole entity."
 
-### 47.3. Test collection-only updates
+### 47.3. Test Collection-Only Updates
 
-Thêm OrderLine vào collection có thể chỉ INSERT child và không UPDATE parent row. Test behavior của child pre-persist và parent pre-update tách biệt theo mapping thực tế.
+Adding an `OrderLine` to a collection may INSERT only the child without updating the parent row. Test child pre-persist and parent pre-update separately according to your actual mapping.
 
-### 47.4. Test legacy invalid row
+### 47.4. Test Legacy Invalid Rows
 
-Nếu table đã có Product name blank từ trước, thử update description (field khác) qua JPA. Default pre-update có thể phát hiện name invalid. Đây là case quan trọng khi rollout constraints cho dữ liệu legacy.
-
----
-
-## 48. Test pre-remove mặc định và groups
-
-### 48.1. Pre-remove không chạy Default group mặc định
-
-Chuẩn bị một row Product invalid bằng SQL setup được kiểm soát (nếu schema cho phép), rồi thử `em.remove`. Nếu default pre-remove groups trống, Bean Validation không tự chặn remove vì `@NotBlank`, dù FK/DB constraints vẫn có thể chặn.
-
-### 48.2. Khi cấu hình BeforeDeleteChecks
-
-Cấu hình `jakarta.persistence.validation.group.pre-remove` và tạo entity có deletion guard vi phạm. Thử remove/flush, kiểm tra violation theo target provider.
-
-### 48.3. Test cascade delete
-
-Nếu remove parent cascade tới children, các child remove operations có lifecycle riêng. Không suy ra mọi child Default constraints được validate khi xóa; default remove groups vẫn trống.
-
-### 48.4. Test bulk DELETE
-
-Một JPQL bulk DELETE không tự chạy entity-level pre-remove Bean Validation cho từng row. Nếu có business deletion guard, bulk SQL cần điều kiện/authorization và constraints riêng.
+If the table already holds a Product with a blank name, try updating `description` (another field) via JPA. `Default` pre-update validation can catch the invalid name. This is an important case when rolling out constraints over legacy data.
 
 ---
 
-## 49. Test bulk/native SQL bypass
+## 48. Testing Default Pre-Remove and Groups
 
-Một test quan trọng để tránh giả định sai:
+### 48.1. Pre-Remove Does Not Run the `Default` Group by Default
+
+Seed an invalid Product row via controlled SQL setup (if the schema permits), then call `em.remove`. With empty default pre-remove groups, Bean Validation will not block deletion due to `@NotBlank`, though FK/DB constraints still might.
+
+### 48.2. When `BeforeDeleteChecks` Is Configured
+
+Configure `jakarta.persistence.validation.group.pre-remove` and create an entity violating the deletion guard. Attempt remove/flush and verify the violation on the target provider.
+
+### 48.3. Test Cascade Delete
+
+When removing a parent cascades to children, child delete operations have their own lifecycle. Do not assume all child `Default` constraints are validated on deletion; default remove groups remain empty.
+
+### 48.4. Test Bulk DELETE
+
+A JPQL bulk DELETE does not automatically run entity-level pre-remove Bean Validation on every row. If a business deletion guard exists, bulk SQL needs its own predicates, authorization, and constraints.
+
+---
+
+## 49. Testing Bulk and Native SQL Bypasses
+
+An important test to prevent false assumptions:
 
 ```java
 em.createQuery(
@@ -2949,62 +2949,62 @@ em.createQuery(
 .executeUpdate();
 ```
 
-Nếu DB schema không cấm chuỗi blank, bulk UPDATE có thể thành công dù entity có `@NotBlank`. Test nên xác nhận cơ chế và sau đó xem có cần database CHECK/SQL predicate hoặc bỏ bulk approach hay không.
+If the DB schema does not forbid blank strings, bulk UPDATE can succeed despite `@NotBlank` on the entity. Tests should verify this behavior and clarify whether DB CHECKs, SQL predicates, or avoiding bulk updates are required.
 
-### 49.1. Không dùng test này để đưa dữ liệu bẩn vào production
+### 49.1. Do Not Use Such Tests to Corrupt Production Data
 
-Chỉ chạy trong disposable test DB/transaction và rollback/cleanup phù hợp.
+Run them only against disposable test DBs/transactions with proper rollback and cleanup.
 
-### 49.2. Test L1 stale sau bulk
+### 49.2. Test Stale L1 State After Bulk Operations
 
-Nếu managed Product đã được load, bulk UPDATE không tự sync field của Java object. Nên dùng context mới hoặc refresh/clear sau bulk theo policy, đồng thời hiểu version/cache implications.
+If a managed Product is already loaded, bulk UPDATE does not automatically synchronize the Java object's fields. Use a fresh context or refresh/clear per policy, accounting for version and cache implications.
 
-### 49.3. Test native writer
+### 49.3. Test Native Writers
 
-SQL script bên ngoài JPA cũng có thể bypass validation. Database constraints là lớp cuối; nếu không có, data có thể invalid.
+External SQL scripts bypass validation too. Database constraints are the final guard; without them, invalid data can be stored.
 
-### 49.4. Test schema-level CHECK
+### 49.4. Test Schema-Level CHECKs
 
-Cố chạy native UPDATE price âm; nếu DB CHECK được migrate đúng, database phải từ chối dù không có Bean Validation callback. Lỗi sẽ là DB constraint error, không nhất thiết `jakarta.validation.ConstraintViolationException`.
+Try running a native UPDATE with a negative price; if the DB CHECK was migrated properly, the database rejects it even without Bean Validation callbacks. The error will be a DB constraint error, not necessarily `jakarta.validation.ConstraintViolationException`.
 
 ---
 
-## 50. Multi-tenant, security và validation
+## 50. Multi-Tenancy, Security, and Validation
 
-Một entity có:
+An entity with:
 
 ```java
 @NotNull
 private String tenantId;
 ```
 
-chỉ bảo đảm tenantId không null. Nó **không bảo đảm tenantId thuộc user hiện tại**.
+only ensures `tenantId` is non-null. It **does not ensure `tenantId` belongs to the current user**.
 
-### 50.1. Không tin tenantId do client gửi
+### 50.1. Never Trust Client-Supplied `tenantId`
 
-Service phải xác định authorized tenant từ security context đáng tin, lọc queries theo tenant và set tenantId server-side theo policy.
+The service must derive the authorized tenant from a trusted security context, filter queries by tenant, and set `tenantId` server-side per policy.
 
-### 50.2. Validator không phải access-control engine
+### 50.2. Validators Are Not Access-Control Engines
 
-Một custom constraint `@BelongsToCurrentTenant` được triển khai bằng thread-local security context có thể khó test, khó dùng trong batch jobs và dễ sai nếu context thay đổi. Authorization thường nên thuộc application/service boundary.
+A custom `@BelongsToCurrentTenant` constraint backed by thread-local security context is hard to test, awkward in batch jobs, and error-prone if context shifts. Authorization belongs at the application/service boundary.
 
-### 50.3. Error messages không được leak dữ liệu khác tenant
+### 50.3. Error Messages Must Not Leak Cross-Tenant Data
 
-Nếu validation trên association của một entity khác tenant phát hiện field invalid, không trả raw object/property path/invalid value ra API nếu user không được xem dữ liệu đó.
+If validation on an associated entity in another tenant detects an invalid field, never return raw objects, property paths, or invalid values to an API caller unauthorized to view that data.
 
-### 50.4. Bulk DML phải lọc tenant riêng
+### 50.4. Bulk DML Must Filter by Tenant Explicitly
 
-Bulk JPQL/native SQL có thể bypass entity lifecycle validation, và cũng không tự thêm tenant predicate nếu không được cấu hình/mapping rõ. Security boundary cần kiểm soát mọi writer.
+Bulk JPQL/native SQL bypasses entity lifecycle validation and does not automatically inject tenant predicates unless explicitly mapped or written. The security boundary must control all writers.
 
-### 50.5. Chỉ @NotNull tenantId không thay database isolation
+### 50.5. `@NotNull tenantId` Alone Does Not Replace Database Isolation
 
-Hai requests từ một tenant vẫn có concurrency issues riêng về quota/stock/version. Validation không tạo row locks.
+Two requests from the same tenant still face concurrency races on quotas, stock, and versions. Validation creates no row locks.
 
 ---
 
-## 51. Kiểm tra dữ liệu trong hệ thống đa nguồn ghi
+## 51. Data Validation in Multi-Writer Systems
 
-Một bảng có thể được sửa bởi:
+A single table can be modified by:
 
 ```text
 REST API -> JPA entity updates
@@ -3015,237 +3015,237 @@ Other service -> database client
 Trigger/procedure -> database-side change
 ```
 
-Bean Validation integration **chỉ bao phủ những thao tác đi qua entity lifecycle trong môi trường JPA phù hợp**. Nó không thể tự ép mọi writer ngoài JPA gọi Validator.
+Bean Validation integration **covers only operations passing through the entity lifecycle in a properly configured JPA environment**. It cannot force external non-JPA writers to call `Validator`.
 
-### 51.1. Hợp đồng dữ liệu nên ở DB cho điều kiện thiết yếu
+### 51.1. Essential Data Contracts Belong in the DB
 
 - NOT NULL.
 - UNIQUE business keys.
-- CHECK đơn giản như price >= 0.
-- FOREIGN KEY.
-- Transaction isolation/locking thích hợp.
-- Indexes/constraints phù hợp.
+- Simple CHECKs like `price >= 0`.
+- FOREIGN KEYs.
+- Appropriate transaction isolation/locking.
+- Proper indexes and constraints.
 
-### 51.2. Bean Validation bổ sung thông báo sớm và code readability
+### 51.2. Bean Validation Adds Early Feedback and Code Readability
 
-Annotating entity giúp các developer hiểu field constraints, validate thủ công ở API/service và chặn JPA writes sai.
+Annotating entities helps developers read field constraints, validate manually in APIs/services, and block invalid JPA writes.
 
-### 51.3. Eventual consistency vẫn cần kiểm soát
+### 51.3. Eventual Consistency Still Needs Control
 
-Một service có thể tạo entity hợp lệ nhưng phát event không phù hợp với state sau commit. Bean Validation không bảo đảm message exactly once hay atomic publish; cần outbox/idempotency/reconciliation.
+A service can construct a valid entity yet emit an event inconsistent with post-commit state. Bean Validation does not guarantee exactly-once messaging or atomic publishing; use outbox, idempotency, and reconciliation.
 
-### 51.4. Data migrations phải được test riêng
+### 51.4. Data Migrations Must Be Tested Separately
 
-Nếu bổ sung constraint mới vào entity nhưng dữ liệu legacy chưa đạt chuẩn, JPA updates sau deploy có thể thất bại. Có lộ trình backfill/feature rollout, test compatibility của phiên bản ứng dụng cũ và mới.
+If new constraints are added to an entity while legacy data remains non-compliant, post-deploy JPA updates can fail. Establish a backfill and rollout path and test compatibility between old and new application versions.
 
 ---
 
-## 52. Các anti-pattern thường gặp
+## 52. Common Anti-Patterns
 
-### 52.1. Nghĩ @Column(nullable=false) là @NotNull
+### 52.1. Thinking `@Column(nullable=false)` Equals `@NotNull`
 
-`@Column` là JPA mapping/schema metadata; nó không tự chạy Bean Validation `@NotNull`.
+`@Column` is JPA mapping/schema metadata; it does not run Bean Validation `@NotNull`.
 
-### 52.2. Nghĩ @NotNull tạo database NOT NULL ngay trong production
+### 52.2. Thinking `@NotNull` Immediately Creates a Database `NOT NULL` in Production
 
-Không tự đảm bảo migration/schema đã được thay đổi.
+It does not guarantee migrations or schemas have changed.
 
-### 52.3. Dùng @NotNull cho String nhưng muốn cấm dấu cách
+### 52.3. Using `@NotNull` on a String When Intending to Forbid Spaces
 
-`@NotNull` cho phép `""` và `"   "`. Cần `@NotBlank`.
+`@NotNull` allows `""` and `"   "`. Use `@NotBlank`.
 
-### 52.4. Chỉ dùng @Size và quên nullability
+### 52.4. Using Only `@Size` and Forgetting Nullability
 
-`@Size` thường coi null là hợp lệ; thêm `@NotNull`/`@NotBlank` khi cần.
+`@Size` normally considers null valid; add `@NotNull`/`@NotBlank` when required.
 
-### 52.5. Không có validation provider nhưng nghĩ AUTO luôn chạy
+### 52.5. Having No Validation Provider Yet Assuming `AUTO` Always Runs
 
-`AUTO` có thể bỏ qua automatic integration nếu không có provider khả dụng.
+`AUTO` skips automatic integration if no provider is available.
 
-### 52.6. Dùng NONE rồi kỳ vọng JPA lifecycle vẫn validate
+### 52.6. Setting `NONE` and Expecting JPA Lifecycle Validation to Run
 
-`NONE` tắt automatic integration, dù `Validator.validate` chủ động vẫn dùng được.
+`NONE` disables automatic integration, though explicit `Validator.validate` calls still work.
 
-### 52.7. Dùng CALLBACK nhưng thiếu provider
+### 52.7. Setting `CALLBACK` Without a Provider
 
-Persistence unit setup có thể fail; cần có provider và dependency tương thích.
+Persistence unit setup can fail; compatible provider dependencies are required.
 
-### 52.8. Nhầm Default group ở pre-remove
+### 52.8. Expecting the `Default` Group on Pre-Remove
 
-Pre-remove mặc định không validate Default group.
+Pre-remove does not validate the `Default` group by default.
 
-### 52.9. Nghĩ pre-update chạy sau mọi setter
+### 52.9. Thinking Pre-Update Runs After Every Setter
 
-Pre-update gắn với lifecycle update, không phải property setter interceptor.
+Pre-update ties to the update lifecycle, not property setter interception.
 
-### 52.10. Nghĩ em.persist luôn ném lỗi ngay
+### 52.10. Thinking `em.persist` Always Throws Immediately
 
-Validation/SQL write có thể xảy ra tại flush/commit hoặc sớm hơn theo provider.
+Validation/SQL writes may wait until flush/commit or run earlier depending on provider.
 
-### 52.11. Catch ở setter rồi không xử lý exception commit
+### 52.11. Catching at the Setter Without Handling Commit Exceptions
 
-Commit-time validation có thể xảy ra sau method body.
+Commit-time validation can occur after the method body exits.
 
-### 52.12. Catch ConstraintViolationException rồi tiếp tục transaction
+### 52.12. Catching `ConstraintViolationException` and Continuing the Transaction
 
-Transaction có thể rollback-only; cần rollback/new attempt.
+The transaction may be rollback-only; roll back and start a fresh attempt.
 
-### 52.13. Dùng Bean Validation để thay UNIQUE constraint
+### 52.13. Using Bean Validation Instead of a `UNIQUE` Constraint
 
-Precheck uniqueness có race; DB UNIQUE vẫn cần.
+Uniqueness pre-checks are racy; DB `UNIQUE` is still required.
 
-### 52.14. Nhầm jakarta.validation.ConstraintViolationException với Hibernate SQL exception
+### 52.14. Confusing `jakarta.validation.ConstraintViolationException` with Hibernate's SQL Exception
 
-Khác package và ngữ nghĩa.
+Different packages and meanings.
 
-### 52.15. Viết ConstraintValidator gọi SQL để tìm unique
+### 52.15. Writing a `ConstraintValidator` That Queries SQL for Uniqueness
 
-Tốn query, có race, nguy cơ reentrant flush; không phải giải pháp concurrency.
+Adds queries, remains racy, risks re-entrant flushes; not a concurrency solution.
 
-### 52.16. Viết ConstraintValidator mutate entity cho “đúng”
+### 52.16. Writing a `ConstraintValidator` That Mutates the Entity to "Fix" It
 
-Validation nên kiểm tra, normalization nên làm tường minh trước.
+Validation should check; normalization should happen explicitly beforehand.
 
-### 52.17. Gửi email/payment trong validator
+### 52.17. Sending Emails or Payments Inside a Validator
 
-Validation có thể fail/retry/rollback; external side effects không tự rollback.
+Validation can fail, retry, or roll back; external side effects do not roll back automatically.
 
-### 52.18. Gán @NotNull cho DB-generated field chưa có tại pre-persist
+### 52.18. Putting `@NotNull` on a DB-Generated Field Absent at Pre-Persist
 
-Có thể chặn INSERT trước khi DB default/generation chạy.
+Can block INSERT before DB defaults or generation execute.
 
-### 52.19. Dùng @Valid nhưng quên @NotEmpty trên collection bắt buộc
+### 52.19. Using `@Valid` Yet Forgetting `@NotEmpty` on a Required Collection
 
-`@Valid` cascade validation, không yêu cầu có phần tử.
+`@Valid` cascades validation; it does not require elements to exist.
 
-### 52.20. Tưởng CascadeType.ALL tự validate children
+### 52.20. Assuming `CascadeType.ALL` Automatically Validates Children
 
-Persistence cascade và Bean Validation cascade khác nhau.
+Persistence cascade and Bean Validation cascade are separate.
 
-### 52.21. Nghĩ @Valid bắt buộc load mọi lazy association
+### 52.21. Thinking `@Valid` Forces Loading Every Lazy Association
 
-JPA-aware traversal có thể bỏ qua uninitialized lazy associations; test thực tế.
+JPA-aware traversal can skip uninitialized lazy associations; test real behavior.
 
-### 52.22. Nghĩ parent pre-update chạy khi collection-only changes
+### 52.22. Thinking Parent Pre-Update Fires on Collection-Only Changes
 
-Không được bảo đảm; child/entity relationship lifecycle có ngữ nghĩa riêng.
+Not guaranteed; child/relationship lifecycles have distinct semantics.
 
-### 52.23. Quên groups khi gọi validator.validate
+### 52.23. Omitting Groups When Calling `validator.validate`
 
-Nếu chỉ validate Default, constraints thuộc PublishChecks riêng có thể không được chạy.
+Validating only `Default` skips constraints belonging exclusively to `PublishChecks`.
 
-### 52.24. Bật PublishChecks cho mọi pre-update trong persistence unit
+### 52.24. Enabling `PublishChecks` for All Pre-Updates in the Persistence Unit
 
-Có thể từ chối mọi DRAFT updates không mong muốn.
+Can reject ordinary DRAFT updates unexpectedly.
 
-### 52.25. Đặt duplicate constraints lên field và getter
+### 52.25. Placing Duplicate Constraints on Both Field and Getter
 
-Có thể gây kiểm tra trùng hoặc khó bảo trì.
+Causes duplicate checks and maintenance confusion.
 
-### 52.26. Nghĩ @Valid trên REST DTO bật JPA lifecycle validation
+### 52.26. Thinking `@Valid` on a REST DTO Enables JPA Lifecycle Validation
 
-Chúng là hai tích hợp khác, với timing và cơ chế khác.
+They are two distinct integrations with different timing and mechanisms.
 
-### 52.27. Dùng @Validated của Spring để thay @Version
+### 52.27. Using Spring's `@Validated` Instead of `@Version`
 
-Method validation không phát hiện lost updates.
+Method validation does not detect lost updates.
 
-### 52.28. Bulk JPQL UPDATE nghĩ vẫn chạy @PreUpdate và Bean Validation
+### 52.28. Expecting Bulk JPQL UPDATEs to Run `@PreUpdate` and Bean Validation
 
-Không theo entity-level lifecycle; cần checks riêng.
+They bypass per-entity lifecycles; separate checks are required.
 
-### 52.29. Native SQL mong jakarta.validation constraints tự áp
+### 52.29. Expecting Native SQL to Enforce `jakarta.validation` Constraints
 
-Không. Database constraints mới bảo vệ writers này.
+It will not. Database constraints protect those writers.
 
-### 52.30. Chỉ test Validator.validate mà không test JPA integration
+### 52.30. Testing Only `Validator.validate` Without JPA Integration Tests
 
-Không chứng minh persistence unit đã bật AUTO/CALLBACK và lifecycle events đúng.
+Does not prove the persistence unit enabled `AUTO`/`CALLBACK` and lifecycle events properly.
 
-### 52.31. Chỉ test em.persist mà không flush/commit
+### 52.31. Testing Only `em.persist` Without Flushing or Committing
 
-Có thể chưa quan sát validation/SQL failure.
+Validation or SQL failures may never have executed yet.
 
-### 52.32. Test invalid entity nhưng không rollback/kiểm tra DB
+### 52.32. Testing Invalid Entities Without Rolling Back or Checking the DB
 
-Có thể để transaction lỗi hoặc data side effect còn sót trong test.
+Can leave failed transactions or stray test data behind.
 
-### 52.33. Nghĩ entity valid nên không có optimistic conflict
+### 52.33. Thinking a Valid Entity Cannot Hit Optimistic Conflicts
 
-Object constraints có thể pass nhưng snapshot stale.
+Object constraints can pass while the snapshot is stale.
 
-### 52.34. Nghĩ lock row nên entity chắc chắn hợp lệ
+### 52.34. Thinking a Row Lock Guarantees Entity Validity
 
-Lock chỉ điều phối concurrency, không kiểm tra field values.
+Locks coordinate concurrency; they do not validate field values.
 
-### 52.35. Xem @Email là xác minh email tồn tại
+### 52.35. Treating `@Email` as Email Existence Verification
 
-Nó chỉ hỗ trợ kiểm tra hình thức, không thay verification flow.
+It performs basic format checking only, not a verification workflow.
 
-### 52.36. Trả toàn bộ invalidValue trong API error
+### 52.36. Returning Raw `invalidValue` in API Errors
 
-Có thể leak token, PII hoặc object nhạy cảm.
+Can leak tokens, PII, or sensitive objects.
 
-### 52.37. Tắt validation global để batch chạy nhanh
+### 52.37. Disabling Validation Globally to Speed Up Batches
 
-Có thể làm mọi entity writes mất lớp bảo vệ; cần quyết định scoped/configuration rõ và DB constraints.
+Strips protection from all entity writes; use scoped configurations and DB constraints.
 
-### 52.38. Nhầm validation state hiện tại với business invariant nhiều rows
+### 52.38. Confusing Current-State Validation with Multi-Row Business Invariants
 
-Một Product hợp lệ không chứng minh quota, inventory hoặc payment consistency.
+A valid `Product` proves nothing about quotas, inventory, or payment consistency.
 
-### 52.39. Bỏ qua schema migration khi thêm constraints
+### 52.39. Skipping Schema Migrations When Adding Constraints
 
-Dữ liệu legacy invalid sẽ khiến UPDATE thất bại ở nơi không dự kiến.
+Invalid legacy rows will break subsequent UPDATEs unexpectedly.
 
-### 52.40. Cho rằng automatic Bean Validation chạy khi SELECT
+### 52.40. Assuming Automatic Bean Validation Runs on `SELECT`
 
-Không. SELECT không phải pre-persist/update/remove lifecycle event.
+No. `SELECT` is not a pre-persist/update/remove lifecycle event.
 
 ---
 
-## 53. Bảng lựa chọn chiến lược theo use case
+## 53. Strategy Selection Table by Use Case
 
-| Nhu cầu | Cơ chế nên cân nhắc | Lý do |
+| Need | Mechanisms to Consider | Rationale |
 |---|---|---|
-| Form tạo sản phẩm phải có tên | DTO `@NotBlank` và entity `@NotBlank` | Phản hồi sớm + bảo vệ entity writes |
-| Giá không được âm | `@DecimalMin` + DB CHECK | Java validation và DB integrity |
-| SKU duy nhất khi tạo đồng thời | DB UNIQUE constraint | Bảo vệ race ở DB |
-| Entity mới có createdAt | `@PrePersist` hoặc generator strategy phù hợp | Khởi tạo trước persistence; chú ý validation timing |
-| Chỉnh entity và cần phát hiện stale write | `@Version` | Optimistic concurrency |
-| Giữ chỗ tồn kho | Domain check + atomic UPDATE/lock | Business invariant cạnh tranh |
-| Publish bài viết chỉ khi đủ dữ liệu | PublishChecks/class-level rule + domain transition | Validation theo operation/state |
-| Xóa Product có OrderLines | Domain deletion guard + FK constraint | Không dựa vào pre-remove Default |
-| Import nhiều Products bằng JPA | Manual DTO checks + lifecycle validation + batch transaction | Tận dụng constraints ở entity lifecycle |
-| Bulk update 100.000 rows | DML predicates/DB constraints + manual version/audit | Bulk bypass entity validation |
-| Nested @Embedded Address | `@Valid` + field constraints | Validate value-object state |
-| Child OrderLines | `List<@Valid OrderLine>` + child constraints, test lazy traversal | Bean Validation cascade có chủ đích |
-| Custom SKU format | `@Constraint`/`ConstraintValidator` | Quy tắc thuần Java |
-| Ngày bắt đầu < ngày kết thúc | Class-level constraint | Cross-field rule |
-| Tồn tại email thật | Verification workflow | `@Email` chỉ kiểm tra định dạng |
-| API lỗi friendly | DTO validation + error mapping | Không phơi provider internals |
-| Nhiều app cùng ghi DB | DB constraints + shared write contract | Bean Validation JPA không bao phủ raw SQL |
-| Notification sau ghi | Outbox/after-commit | Validation pass chưa đồng nghĩa commit |
+| Product creation form requires a name | DTO `@NotBlank` and entity `@NotBlank` | Early feedback + entity-write protection |
+| Price must not be negative | `@DecimalMin` + DB CHECK | Java validation + DB integrity |
+| Unique SKU under concurrent creates | DB UNIQUE constraint | Prevents races in the DB |
+| New entity needs `createdAt` | `@PrePersist` or appropriate generator strategy | Initializes before persistence; mind validation timing |
+| Edit entity and detect stale writes | `@Version` | Optimistic concurrency |
+| Reserve inventory | Domain check + atomic UPDATE/lock | Competing business invariant |
+| Publish article only when complete | `PublishChecks`/class-level rule + domain transition | Operation/state-aware validation |
+| Delete Product that has OrderLines | Domain deletion guard + FK constraint | Do not rely on `Default` pre-remove |
+| Import many Products via JPA | Manual DTO checks + lifecycle validation + batched transactions | Reuses entity lifecycle constraints |
+| Bulk update 100,000 rows | DML predicates/DB constraints + manual version/audit | Bulk bypasses entity validation |
+| Nested `@Embedded` Address | `@Valid` + field constraints | Validates value-object state |
+| Child `OrderLines` | `List<@Valid OrderLine>` + child constraints, test lazy traversal | Intentional Bean Validation cascade |
+| Custom SKU format | `@Constraint`/`ConstraintValidator` | Pure Java rule |
+| Start date < end date | Class-level constraint | Cross-field rule |
+| Real email exists | Verification workflow | `@Email` checks syntax only |
+| Friendly API errors | DTO validation + error mapping | Avoid exposing provider internals |
+| Multiple apps writing to DB | DB constraints + shared write contract | JPA Bean Validation does not cover raw SQL |
+| Post-write notifications | Outbox/after-commit | Passing validation does not mean committed |
 
 ---
 
-## 54. Bài tập thực hành có gợi ý
+## 54. Practice Exercises with Hints
 
-### Bài 1 — NotNull và NotBlank
+### Exercise 1 — `NotNull` vs. `NotBlank`
 
-Một Product.name nhận `"   "`. Nếu chỉ có `@NotNull` thì pass hay fail?
+`Product.name` receives `"   "`. With only `@NotNull`, does it pass or fail?
 
-**Đáp án:** Pass với `@NotNull`. Muốn cấm trắng, dùng `@NotBlank`.
+**Answer:** Passes `@NotNull`. To forbid whitespace, use `@NotBlank`.
 
-### Bài 2 — Size và null
+### Exercise 2 — `Size` and Null
 
-`@Size(max=20)` trên String null có tự fail không?
+Does `@Size(max=20)` on a null String fail on its own?
 
-**Gợi ý:** Không, null thường hợp lệ cho `@Size`; thêm `@NotNull`/`@NotBlank` nếu bắt buộc.
+**Hint:** No, null is normally valid for `@Size`; add `@NotNull`/`@NotBlank` if required.
 
-### Bài 3 — Kiểm tra giá
+### Exercise 3 — Validating Price
 
-Viết annotation cho price không null, không âm, tối đa 12 chữ số phần nguyên và 2 số phần lẻ.
+Write annotations for a non-null, nonnegative price with at most 12 integer digits and 2 fractional digits.
 
 ```java
 @NotNull
@@ -3254,69 +3254,69 @@ Viết annotation cho price không null, không âm, tối đa 12 chữ số ph�
 private BigDecimal price;
 ```
 
-### Bài 4 — Pre-persist
+### Exercise 4 — Pre-Persist
 
-Một Product mới có name blank, gọi `em.persist(product)` nhưng chưa có exception.
+A new `Product` has a blank name; `em.persist(product)` completes without an exception.
 
-**Gợi ý:** Validation có thể xuất hiện ở flush/commit; test đúng lifecycle boundary.
+**Hint:** Validation may occur at flush/commit; test at the proper lifecycle boundary.
 
-### Bài 5 — Pre-update
+### Exercise 5 — Pre-Update
 
-Load Product managed, đổi price thành -1 và flush.
+Load a managed `Product`, change price to `-1`, and flush.
 
-**Gợi ý:** Với Bean Validation integration bật và Default group chứa DecimalMin, pre-update validation phải phát hiện vi phạm trong entity-level update.
+**Hint:** With Bean Validation integration enabled and `Default` containing `@DecimalMin`, pre-update validation detects the violation during the entity-level update.
 
-### Bài 6 — Pre-remove mặc định
+### Exercise 6 — Default Pre-Remove
 
-Xóa Product legacy có name blank. Default group có tự chặn remove không?
+Delete a legacy `Product` with a blank name. Does the `Default` group automatically block removal?
 
-**Đáp án:** Pre-remove mặc định không có groups được validate.
+**Answer:** Pre-remove validates no groups by default.
 
-### Bài 7 — AUTO
+### Exercise 7 — `AUTO`
 
-Một persistence unit có AUTO nhưng không có Bean Validation provider.
+A persistence unit uses `AUTO` without a Bean Validation provider.
 
-**Gợi ý:** Automatic validation có thể không được bật; cần dependencies đầy đủ nếu application yêu cầu.
+**Hint:** Automatic validation may not run; ensure full dependencies are present if required.
 
-### Bài 8 — CALLBACK
+### Exercise 8 — `CALLBACK`
 
-Muốn application fail khi thiếu Bean Validation provider.
+You want the application to fail startup if no Bean Validation provider is present.
 
-**Gợi ý:** `<validation-mode>CALLBACK</validation-mode>`.
+**Hint:** `<validation-mode>CALLBACK</validation-mode>`.
 
-### Bài 9 — NONE
+### Exercise 9 — `NONE`
 
-Muốn tắt auto JPA validation nhưng vẫn tự gọi Validator trong import service.
+You want to disable automatic JPA validation yet still call `Validator` in an import service.
 
-**Đáp án:** `NONE` tắt JPA auto integration, `validator.validate` vẫn dùng được khi provider có sẵn.
+**Answer:** `NONE` disables automatic JPA integration; `validator.validate` still works when a provider is available.
 
-### Bài 10 — Cấu hình group update
+### Exercise 10 — Configuring Update Groups
 
-Thêm `Default` vào pre-update groups trong persistence unit.
+Include `Default` in pre-update groups on the persistence unit.
 
-**Gợi ý:** Property `jakarta.persistence.validation.group.pre-update` với giá trị `jakarta.validation.groups.Default`.
+**Hint:** Property `jakarta.persistence.validation.group.pre-update` with value `jakarta.validation.groups.Default`.
 
-### Bài 11 — Group PublishChecks
+### Exercise 11 — `PublishChecks` Group
 
-Field publishedAt bắt buộc khi publish nhưng draft được null.
+`publishedAt` is required when publishing, yet nullable in draft.
 
-**Gợi ý:** Đặt `@NotNull(groups=PublishChecks.class)` và gọi validation group trong publish service; hoặc class-level rule phụ thuộc status.
+**Hint:** Place `@NotNull(groups=PublishChecks.class)` and validate that group in the publish service, or use a status-dependent class-level rule.
 
-### Bài 12 — Group bất cẩn
+### Exercise 12 — Careless Group Configuration
 
-Cấu hình `PublishChecks` cho mọi pre-update, khiến DRAFT không lưu được.
+`PublishChecks` was configured for all pre-updates, preventing DRAFT saves.
 
-**Gợi ý:** Không tự coi pre-update nghĩa là publish. Sửa group strategy theo operation/state.
+**Hint:** Never equate pre-update with publish. Align group strategy with operation/state.
 
-### Bài 13 — Domain transition
+### Exercise 13 — Domain Transitions
 
-Article từ ARCHIVED không được chuyển sang PUBLISHED.
+An `Article` cannot transition from `ARCHIVED` to `PUBLISHED`.
 
-**Gợi ý:** Domain method/service kiểm tra status; Bean Validation field constraints không tự có state machine.
+**Hint:** Domain methods/services enforce status transitions; Bean Validation field constraints do not implement state machines.
 
-### Bài 14 — ConstraintViolationException
+### Exercise 14 — `ConstraintViolationException`
 
-In property path và message của tất cả violations.
+Print the property path and message of all violations.
 
 ```java
 for (ConstraintViolation<?> v
@@ -3327,293 +3327,293 @@ for (ConstraintViolation<?> v
 }
 ```
 
-### Bài 15 — Hai exception cùng tên
+### Exercise 15 — Two Exceptions with the Same Name
 
-Bean Validation và Hibernate DB constraint có thể cùng tên `ConstraintViolationException` không?
+Can Bean Validation and Hibernate DB constraints share the name `ConstraintViolationException`?
 
-**Đáp án:** Có, nhưng package khác: `jakarta.validation` và `org.hibernate.exception`, ý nghĩa khác.
+**Answer:** Yes, in different packages (`jakarta.validation` vs. `org.hibernate.exception`) with different meanings.
 
-### Bài 16 — @Column nullable=false
+### Exercise 16 — `@Column(nullable=false)`
 
-Có tự phát `jakarta.validation.ConstraintViolationException` không?
+Does it automatically throw `jakarta.validation.ConstraintViolationException`?
 
-**Gợi ý:** Không mặc định. Nó là JPA schema/mapping hint; DB có thể từ chối null sau SQL.
+**Hint:** Not by default. It is JPA schema/mapping metadata; the DB may reject nulls at SQL execution.
 
-### Bài 17 — Unique SKU
+### Exercise 17 — Unique SKU
 
-Hai transactions cùng query “SKU chưa có” rồi INSERT.
+Two transactions both query "SKU absent" and INSERT.
 
-**Gợi ý:** DB UNIQUE constraint phải chặn concurrent duplicates; precheck/custom validator không đủ.
+**Hint:** A DB `UNIQUE` constraint must block concurrent duplicates; pre-checks or custom validators are insufficient.
 
-### Bài 18 — @Valid nested
+### Exercise 18 — Nested `@Valid`
 
-Order có Line quantity=0 và field `List<@Valid OrderLine> lines`.
+An `Order` has a `Line` with `quantity=0` and `List<@Valid OrderLine> lines`.
 
-**Gợi ý:** Khi cascading traversal tới Line, `@Positive` phải phát violation. Cần test loaded/lazy state thực tế.
+**Hint:** When cascading traversal reaches the `Line`, `@Positive` reports a violation. Test real loaded/lazy states.
 
-### Bài 19 — CascadeType.ALL
+### Exercise 19 — `CascadeType.ALL`
 
-Chỉ có `@OneToMany(cascade=ALL)` mà không có `@Valid`.
+Only `@OneToMany(cascade=ALL)` is present, without `@Valid`.
 
-**Gợi ý:** JPA cascade không tự đồng nghĩa Bean Validation cascade theo object graph.
+**Hint:** JPA cascade does not imply Bean Validation object-graph cascade.
 
-### Bài 20 — @NotEmpty lines
+### Exercise 20 — `@NotEmpty` on `lines`
 
-Order.lines là empty list và chỉ có `@Valid`.
+`Order.lines` is an empty list and only `@Valid` is present.
 
-**Đáp án:** `@Valid` không yêu cầu có line; thêm `@NotEmpty` nếu bắt buộc.
+**Answer:** `@Valid` does not require lines to exist; add `@NotEmpty` if mandatory.
 
-### Bài 21 — Embedded Address
+### Exercise 21 — Embedded `Address`
 
-ShippingAddress là `@Embedded` có street blank.
+`ShippingAddress` is `@Embedded` with a blank `street`.
 
-**Gợi ý:** Thêm `@Valid` trên embedded property để cascade Bean Validation vào Address fields.
+**Hint:** Add `@Valid` on the embedded property to cascade Bean Validation into `Address` fields.
 
-### Bài 22 — Container element
+### Exercise 22 — Container Elements
 
-List tags không được chứa blank string.
+A `tags` list must not contain blank strings.
 
 ```java
 private List<@NotBlank String> tags;
 ```
 
-**Gợi ý:** Nếu collection cũng bắt buộc có phần tử, thêm `@NotEmpty`.
+**Hint:** If the collection must also contain at least one element, add `@NotEmpty`.
 
-### Bài 23 — Lazy association
+### Exercise 23 — Lazy Associations
 
-Parent có `@Valid` lên LAZY collection chưa initialized.
+A parent has `@Valid` on an uninitialized `LAZY` collection.
 
-**Gợi ý:** Không mặc định mọi child DB row đã được fetch/validated; JPA traversability có thể bỏ qua chưa loaded graph.
+**Hint:** Do not assume every DB child row is fetched and validated; JPA traversability may skip unloaded graphs.
 
-### Bài 24 — Custom SKU
+### Exercise 24 — Custom SKU
 
-Viết constraint cho mẫu `[A-Z0-9-]{3,32}`.
+Write a constraint for pattern `[A-Z0-9-]{3,32}`.
 
-**Gợi ý:** `@Constraint` + `ConstraintValidator<SkuCode,String>`, không gọi database trong `isValid`.
+**Hint:** `@Constraint` + `ConstraintValidator<SkuCode, String>`; do not query the database inside `isValid`.
 
-### Bài 25 — Cross-field
+### Exercise 25 — Cross-Field
 
-Campaign.endAt phải sau startAt.
+`Campaign.endAt` must be after `startAt`.
 
-**Gợi ý:** Class-level constraint hoặc domain method kiểm tra cả hai fields.
+**Hint:** Class-level constraint or domain method checking both fields.
 
-### Bài 26 — Class-level property path
+### Exercise 26 — Class-Level Property Path
 
-Violation hiện gắn class, muốn gắn vào endAt.
+A violation currently targets the class, and you want it attached to `endAt`.
 
-**Gợi ý:** `ConstraintValidatorContext` có API tạo property node và custom violation.
+**Hint:** `ConstraintValidatorContext` provides APIs to add a property node and custom violation.
 
-### Bài 27 — Generated timestamp
+### Exercise 27 — Generated Timestamp
 
-createdAt chỉ được DB default set sau INSERT nhưng có `@NotNull` trong pre-persist.
+`createdAt` is populated only by a DB default on INSERT, yet carries `@NotNull` in pre-persist.
 
-**Gợi ý:** Có thể fail trước SQL; đổi initialization/validation group hoặc generated-field strategy.
+**Hint:** It can fail before SQL runs; adjust initialization, validation groups, or generated-field strategy.
 
-### Bài 28 — @PrePersist callback
+### Exercise 28 — `@PrePersist` Callback
 
-Muốn createdAt được gán trước INSERT.
+You want `createdAt` assigned before INSERT.
 
-**Gợi ý:** JPA `@PrePersist` có thể khởi tạo audit field; test timing theo provider.
+**Hint:** JPA `@PrePersist` can initialize audit fields; verify timing with your provider.
 
-### Bài 29 — Manual validation transient entity
+### Exercise 29 — Manual Validation of Transient Entity
 
-Một Product chưa persist có createdAt null nhưng sẽ được @PrePersist điền.
+An unpersisted `Product` has null `createdAt`, which `@PrePersist` would fill.
 
-**Gợi ý:** `validator.validate` trực tiếp không tự gọi JPA @PrePersist; manual result có thể khác lifecycle validation.
+**Hint:** Direct `validator.validate` does not invoke JPA `@PrePersist`; manual results can differ from lifecycle validation.
 
-### Bài 30 — @PreUpdate và no-op
+### Exercise 30 — `@PreUpdate` and No-Op
 
-Load Product rồi commit mà không sửa gì.
+Load a `Product` and commit without modifying anything.
 
-**Gợi ý:** Không mặc định pre-update validation đã chạy nếu provider không UPDATE entity.
+**Hint:** Do not assume pre-update validation runs if the provider issues no entity UPDATE.
 
-### Bài 31 — Update chỉ collection
+### Exercise 31 — Collection-Only Update
 
-Thêm Line mới nhưng không đổi parent fields.
+Add a new `Line` without changing parent fields.
 
-**Gợi ý:** Child pre-persist có thể xảy ra, parent pre-update không được bảo đảm trong mọi mapping.
+**Hint:** Child pre-persist may run, while parent pre-update is not guaranteed across all mappings.
 
-### Bài 32 — Bulk JPQL
+### Exercise 32 — Bulk JPQL
 
-Bulk UPDATE Product.name="" dù @NotBlank.
+Bulk UPDATE sets `Product.name=""` despite `@NotBlank`.
 
-**Gợi ý:** Không có entity-level Bean Validation tự động; cần SQL/DB constraints/manual checks.
+**Hint:** No automatic entity-level Bean Validation; use SQL predicates, DB constraints, or manual checks.
 
-### Bài 33 — Native SQL
+### Exercise 33 — Native SQL
 
-JDBC job INSERT price=-10.
+A JDBC job inserts `price=-10`.
 
-**Gợi ý:** Bean Validation annotations không tự bảo vệ; DB CHECK là lớp cuối.
+**Hint:** Bean Validation annotations do not protect this path; DB CHECK is the final layer.
 
-### Bài 34 — Flush và commit
+### Exercise 34 — Flush vs. Commit
 
-em.flush() pass validation nhưng commit fail UNIQUE constraint.
+`em.flush()` passes validation, yet commit fails a `UNIQUE` constraint.
 
-**Đáp án:** Flush không phải commit; business operation chưa được xác nhận hoàn tất.
+**Answer:** Flush is not commit; the business operation is not confirmed until commit succeeds.
 
-### Bài 35 — Exception timing trong Spring
+### Exercise 35 — Exception Timing in Spring
 
-Service method thay price âm rồi return, caller nhận commit failure.
+A service method sets a negative price and returns; the caller receives a commit failure.
 
-**Gợi ý:** Transaction interceptor flush/commit sau method body; catch ở setter không đủ.
+**Hint:** The transaction interceptor flushes/commits after the method body; catching at the setter is insufficient.
 
-### Bài 36 — Rollback
+### Exercise 36 — Rollback
 
-Validation fail trong flush; service sửa lại name và thử flush tiếp cùng transaction.
+Validation fails during flush; the service fixes `name` and tries to flush again in the same transaction.
 
-**Gợi ý:** Không nên tiếp tục transaction rollback-only; rollback và attempt mới.
+**Hint:** Do not continue a rollback-only transaction; roll back and start a fresh attempt.
 
-### Bài 37 — Test integration
+### Exercise 37 — Integration Testing
 
-Đã có Validator unit test pass; có chắc JPA tự validate không?
+A `Validator` unit test passes; does that prove JPA validates automatically?
 
-**Đáp án:** Không. Cần integration test với persistence unit/validation mode và em.persist/flush/commit.
+**Answer:** No. Integration tests with real persistence-unit configuration, validation mode, and `em.persist`/`flush`/`commit` are required.
 
-### Bài 38 — Test pre-remove group
+### Exercise 38 — Testing Pre-Remove Groups
 
-Muốn chặn xóa entity lockedForDeletion.
+You want to block deleting an entity with `lockedForDeletion`.
 
-**Gợi ý:** Định nghĩa BeforeDeleteChecks, cấu hình pre-remove group hoặc xử lý service/domain guard tùy use case.
+**Hint:** Define `BeforeDeleteChecks` and configure the pre-remove group, or enforce a service/domain guard depending on the use case.
 
-### Bài 39 — DTO vs Entity
+### Exercise 39 — DTO vs. Entity
 
-Controller dùng `@Valid CreateProductRequest`. Service gán price=-2 do bug sau mapping.
+A controller uses `@Valid CreateProductRequest`. The service assigns `price=-2` due to a post-mapping bug.
 
-**Gợi ý:** DTO pass không bảo vệ state biến đổi sau đó; JPA lifecycle validation có thể phát hiện, đồng thời cần sửa business bug.
+**Hint:** Passing DTO validation does not guard subsequent state mutations; JPA lifecycle validation can catch it, alongside fixing the bug.
 
-### Bài 40 — Multi-tenant
+### Exercise 40 — Multi-Tenancy
 
-TenantId có `@NotBlank` nhưng client có thể gửi bất kỳ tenant.
+`tenantId` has `@NotBlank`, yet the client can send any tenant.
 
-**Gợi ý:** Validation không thay authorization; tenant phải lấy/kiểm tra từ server-side security context.
+**Hint:** Validation does not replace authorization; obtain and verify tenant from server-side security context.
 
-### Bài 41 — @Version
+### Exercise 41 — `@Version`
 
-Hai transactions đều có entity hợp lệ, một bên commit trước.
+Two transactions both have valid entities; one commits first.
 
-**Gợi ý:** Bean Validation có thể pass cả hai; `@Version` giúp phát hiện stale write cho bên còn lại.
+**Hint:** Bean Validation can pass both; `@Version` detects the stale write on the second.
 
-### Bài 42 — DB constraint vs validation
+### Exercise 42 — DB Constraints vs. Validation
 
-Tại sao cần CHECK price>=0 dù entity có `@DecimalMin("0.00")`?
+Why keep `CHECK (price >= 0)` when the entity already has `@DecimalMin("0.00")`?
 
-**Gợi ý:** Raw SQL, native DML và external writers không chạy JPA lifecycle validation.
+**Hint:** Raw SQL, native DML, and external writers do not execute JPA lifecycle validation.
 
-### Bài 43 — Import batch
+### Exercise 43 — Batch Import
 
-Job nhập 100.000 Products bằng native batch.
+A job imports 100,000 Products via native batching.
 
-**Gợi ý:** Explicit DTO/domain validation + DB constraints; đừng giả định JPA callbacks chạy.
+**Hint:** Run explicit DTO/domain validation plus DB constraints; do not assume JPA callbacks run.
 
-### Bài 44 — PII
+### Exercise 44 — PII
 
-`getInvalidValue()` chứa email/secret và API trả raw violation JSON.
+`getInvalidValue()` contains an email/secret and the API returns raw violation JSON.
 
-**Gợi ý:** Rò rỉ dữ liệu; chỉ trả field/code/message phù hợp, mask invalid value.
+**Hint:** Data leak; return only appropriate field/code/message values and mask invalid values.
 
-### Bài 45 — Idempotency
+### Exercise 45 — Idempotency
 
-Request tạo Product commit thành công nhưng response mất; client retry.
+A Product creation request commits, yet the response drops and the client retries.
 
-**Gợi ý:** Validation không ngăn duplicate business operation; dùng idempotency key/UNIQUE/business reconciliation.
+**Hint:** Validation does not prevent duplicate business operations; use idempotency keys, `UNIQUE` constraints, and business reconciliation.
 
 ---
 
-## 55. Checklist tích hợp trong dự án
+## 55. Project Integration Checklist
 
-Khi tích hợp Bean Validation với JPA, xác nhận:
+When integrating Bean Validation with JPA, verify:
 
-- [ ] Project dùng đồng nhất namespace Jakarta hoặc legacy javax.
-- [ ] Có Jakarta Validation API và một provider thực thi.
-- [ ] JPA validation mode được xác định: AUTO, CALLBACK hoặc NONE.
-- [ ] Nếu phụ thuộc automatic validation, có test phát hiện thiếu provider.
-- [ ] Pre-persist/pre-update groups được cấu hình đúng, thường gồm Default.
-- [ ] Pre-remove groups không bị bật vô tình và chặn việc dọn dữ liệu cũ.
-- [ ] Constraints được đặt đúng field/getter theo coding convention.
-- [ ] `@NotNull`, `@NotBlank`, `@NotEmpty`, `@Size` được dùng đúng ngữ nghĩa.
-- [ ] Monetary constraints dùng `BigDecimal`/`@DecimalMin`/`@Digits` phù hợp.
-- [ ] Generated fields/audit timestamps không bị fail vì validation trước INSERT.
-- [ ] `@PrePersist`/`@PreUpdate` chỉ làm công việc lifecycle an toàn, không gọi external I/O.
-- [ ] Custom validators chủ yếu thuần, không tự mutate entity hoặc query DB tùy tiện.
-- [ ] Các invariants cục bộ được thể hiện bằng domain methods/custom constraints.
-- [ ] Rules riêng cho publish/approve dùng groups/conditional constraints có chủ đích.
-- [ ] `@Valid` được dùng khi thực sự cần cascading validation.
-- [ ] Không nhầm `@Valid` với `CascadeType.ALL`.
-- [ ] Graph/lazy associations và collection-only updates đã được test.
-- [ ] Entity-level validation không được coi là bảo vệ bulk JPQL/Criteria/native SQL.
-- [ ] DB có NOT NULL/UNIQUE/CHECK/FK constraints thiết yếu.
-- [ ] Có concurrency strategy cho stale writes, quota, stock và cross-row invariants.
-- [ ] Transaction rollback đúng khi validation failure.
-- [ ] Không phát email/payment/event trước khi commit theo cách không thể bù trừ.
-- [ ] API không lộ invalid values/PII hoặc thông tin tenant khác.
-- [ ] Có unit tests Validator trực tiếp cho constraints.
-- [ ] Có integration tests pre-persist/pre-update/pre-remove đúng persistence unit.
-- [ ] Test exception timing với flush/commit theo provider/transaction manager.
-- [ ] Test bulk/native bypass và database constraints.
-- [ ] Dữ liệu legacy đã được migration/backfill khi bổ sung constraints.
-- [ ] Có monitoring validation failure rate, flush/commit latency và lỗi database.
+- [ ] The project consistently uses either the modern Jakarta namespace or legacy javax.
+- [ ] Both the Jakarta Validation API and a runtime provider are present.
+- [ ] JPA validation mode is explicitly decided: `AUTO`, `CALLBACK`, or `NONE`.
+- [ ] If relying on automatic validation, a test catches a missing provider.
+- [ ] Pre-persist/pre-update groups are configured properly, normally including `Default`.
+- [ ] Pre-remove groups are not enabled accidentally to block legacy cleanup.
+- [ ] Constraints are placed on fields or getters consistently per convention.
+- [ ] `@NotNull`, `@NotBlank`, `@NotEmpty`, and `@Size` are used with accurate semantics.
+- [ ] Monetary constraints use `BigDecimal`/`@DecimalMin`/`@Digits` appropriately.
+- [ ] Generated fields and audit timestamps do not fail pre-INSERT validation.
+- [ ] `@PrePersist`/`@PreUpdate` perform only safe lifecycle work without external I/O.
+- [ ] Custom validators are largely pure—neither mutating entities nor querying DBs arbitrarily.
+- [ ] Local invariants are expressed via domain methods or custom constraints.
+- [ ] Publish/approve-specific rules use groups or conditional constraints deliberately.
+- [ ] `@Valid` is applied wherever cascading validation is genuinely needed.
+- [ ] `@Valid` is not confused with `CascadeType.ALL`.
+- [ ] Object graphs, lazy associations, and collection-only updates are tested.
+- [ ] Entity-level validation is not assumed to guard bulk JPQL/Criteria/native SQL.
+- [ ] The DB enforces essential NOT NULL, UNIQUE, CHECK, and FK constraints.
+- [ ] Concurrency strategies exist for stale writes, quotas, stock, and cross-row invariants.
+- [ ] Transactions roll back cleanly on validation failures.
+- [ ] Emails, payments, and events are not sent pre-commit without compensation.
+- [ ] APIs never expose raw invalid values, PII, or cross-tenant details.
+- [ ] Direct `Validator` unit tests cover constraints.
+- [ ] Integration tests cover pre-persist, pre-update, and pre-remove against the real persistence unit.
+- [ ] Tests verify exception timing across flush/commit per provider and transaction manager.
+- [ ] Tests cover bulk/native bypasses and database constraints.
+- [ ] Legacy data is migrated/backfilled when adding new constraints.
+- [ ] Validation failure rates, flush/commit latency, and DB errors are monitored.
 
-## 56. Bảng tra cứu nhanh
+## 56. Quick Reference Table
 
-| Câu hỏi | Câu trả lời |
+| Question | Answer |
 |---|---|
-| Annotation Bean Validation namespace hiện đại? | `jakarta.validation.constraints.*` |
-| JPA namespace hiện đại? | `jakarta.persistence.*` |
-| Provider Bean Validation phổ biến? | Hibernate Validator |
-| JPA provider là gì? | Hibernate ORM/EclipseLink hoặc provider khác |
-| Kiểm tra không null? | `@NotNull` |
-| Kiểm tra String không blank? | `@NotBlank` |
-| Kiểm tra collection không rỗng? | `@NotEmpty` |
-| Giới hạn độ dài? | `@Size` |
-| Giá không âm? | `@DecimalMin("0.00")` |
-| Giới hạn chữ số? | `@Digits` |
+| Modern Bean Validation annotation namespace? | `jakarta.validation.constraints.*` |
+| Modern JPA namespace? | `jakarta.persistence.*` |
+| Common Bean Validation provider? | Hibernate Validator |
+| What is a JPA provider? | Hibernate ORM, EclipseLink, or another provider |
+| Check non-null? | `@NotNull` |
+| Check non-blank String? | `@NotBlank` |
+| Check non-empty collection? | `@NotEmpty` |
+| Bound length? | `@Size` |
+| Nonnegative price? | `@DecimalMin("0.00")` |
+| Bound digits? | `@Digits` |
 | Nested object validation? | `@Valid` |
-| Validation trực tiếp? | `Validator.validate(entity, groups...)` |
+| Programmatic validation? | `Validator.validate(entity, groups...)` |
 | Custom constraint? | `@Constraint` + `ConstraintValidator` |
 | Multi-field rule? | Class-level constraint |
-| Default JPA validation nhóm INSERT? | `Default` ở pre-persist |
-| Default JPA validation nhóm UPDATE? | `Default` ở pre-update |
-| Default JPA validation nhóm DELETE? | Không có groups ở pre-remove |
-| Bật auto validation khi có provider? | `ValidationMode.AUTO` |
-| Bắt buộc phải có validation provider? | `ValidationMode.CALLBACK` |
-| Tắt auto lifecycle validation? | `ValidationMode.NONE` |
-| Cấu hình group pre-update? | `jakarta.persistence.validation.group.pre-update` |
-| Exception Bean Validation? | `jakarta.validation.ConstraintViolationException` |
-| Exception SQL constraint Hibernate? | `org.hibernate.exception.ConstraintViolationException` |
-| Có chắc exception tại persist? | Không; có thể flush/commit |
-| @PrePersist có phải @NotNull? | Không, là entity lifecycle callback |
-| saveAndFlush đã commit? | Không |
-| JPA SELECT tự validate entity? | Không theo automatic lifecycle mặc định |
-| Bulk JPQL UPDATE tự validate? | Không |
-| Native SQL tự validate? | Không |
-| @Column(unique=true) là Bean Validation? | Không, schema metadata |
-| @Valid có persist child? | Không, JPA cascade là cơ chế khác |
-| @Version có validate price? | Không, bảo vệ optimistic concurrency |
-| @NotNull ngăn lost update? | Không |
+| Default JPA group on INSERT? | `Default` at pre-persist |
+| Default JPA group on UPDATE? | `Default` at pre-update |
+| Default JPA group on DELETE? | No groups at pre-remove |
+| Auto-enable when provider present? | `ValidationMode.AUTO` |
+| Require validation provider? | `ValidationMode.CALLBACK` |
+| Disable automatic lifecycle validation? | `ValidationMode.NONE` |
+| Configure pre-update group? | `jakarta.persistence.validation.group.pre-update` |
+| Bean Validation exception? | `jakarta.validation.ConstraintViolationException` |
+| Hibernate SQL constraint exception? | `org.hibernate.exception.ConstraintViolationException` |
+| Exception guaranteed at `persist`? | No; may occur at flush/commit |
+| Is `@PrePersist` the same as `@NotNull`? | No; it is an entity lifecycle callback |
+| Does `saveAndFlush` commit? | No |
+| Does JPA `SELECT` validate entities? | Not via automatic lifecycle by default |
+| Does bulk JPQL `UPDATE` validate? | No |
+| Does native SQL validate? | No |
+| Is `@Column(unique=true)` Bean Validation? | No; schema metadata |
+| Does `@Valid` persist children? | No; JPA cascade is a separate mechanism |
+| Does `@Version` validate price? | No; it guards optimistic concurrency |
+| Does `@NotNull` stop lost updates? | No |
 | Violation property path? | `ConstraintViolation.getPropertyPath()` |
-| Kiểm tra invalid value trong log? | Không log raw nếu có dữ liệu nhạy cảm |
-| Unit test validation thuần? | `validator.validate(...)` |
-| Integration test JPA validation? | EntityManager persist/modify/remove + flush/commit |
-| Kiểm thử database constraints? | Native/bulk SQL trên test DB |
-| Khi violation ở flush? | Rollback transaction attempt, không tiếp tục ghi |
+| Log invalid values? | Do not log raw values if sensitive data may be present |
+| Pure validation unit test? | `validator.validate(...)` |
+| JPA validation integration test? | `EntityManager` persist/modify/remove + flush/commit |
+| Testing DB constraints? | Native/bulk SQL on a test DB |
+| When flush fails validation? | Roll back the transaction attempt; do not continue writes |
 
-## 57. Tổng kết
+## 57. Summary
 
-Những nguyên tắc quan trọng nhất:
+Core principles:
 
-1. **Bean Validation giúp khai báo và đánh giá constraints trên Java objects**, còn JPA cung cấp lifecycle integration để kiểm tra entities trước những thao tác ghi tương ứng.
-2. **Pre-persist và pre-update mặc định validate Default group** khi JPA–Bean Validation integration hoạt động; **pre-remove mặc định không validate group nào**.
-3. **`AUTO`, `CALLBACK` và `NONE` quyết định cách automatic validation được kích hoạt**; API annotations không đủ nếu thiếu provider hoặc configuration phù hợp.
-4. **`persist`/`merge` không đồng nghĩa “validation chắc chắn chạy ngay lập tức”**. Lỗi có thể xuất hiện ở flush/commit hoặc sớm hơn theo provider.
-5. **`flush` không phải commit**. Validation pass hoặc SQL đã được gửi không bảo đảm transaction cuối cùng thành công.
-6. **`@NotBlank`/`@Size`/`@DecimalMin` là constraints của Bean Validation**, khác với JPA `@Column` metadata và database schema constraints.
-7. **`@Valid` chỉ là Bean Validation cascading**, còn `CascadeType` điều khiển persistence lifecycle; hai cơ chế cần được cấu hình độc lập.
-8. **Groups cho phép chọn bộ constraints theo event/operation**, nhưng một UPDATE trong JPA không tự đồng nghĩa domain operation như publish/approve.
-9. **Custom `ConstraintValidator` nên chủ yếu là phép kiểm tra thuần**, không ghi DB, gọi external service hoặc thay state trong lúc flush.
-10. **Bean Validation không bảo đảm uniqueness/lost update/cross-row invariants**; những vấn đề đó cần database UNIQUE/FK/CHECK constraints, transaction isolation, `@Version`, locks hoặc atomic DML.
-11. **Bulk JPQL/Criteria DML và native SQL bỏ qua entity-level lifecycle validation**; phải có chiến lược kiểm tra/dữ liệu riêng.
-12. **Khi validation failure xuất hiện, rollback transaction**, không tiếp tục flush và commit như chưa có lỗi.
-13. **Kiểm thử phải gồm cả Validator unit tests và JPA integration tests**, với pre-persist/pre-update/pre-remove, exception timing và database outcome thực tế.
-14. **Thiết kế nhiều lớp: DTO validation → domain rules → entity lifecycle validation → DB constraints**, đồng thời chú ý bảo mật, idempotency, concurrency và các writers ngoài JPA.
+1. **Bean Validation declares and evaluates constraints on Java objects**, while JPA provides lifecycle integration to validate entities prior to matching write operations.
+2. **Pre-persist and pre-update validate the `Default` group by default** when JPA–Bean Validation integration is active; **pre-remove validates no groups by default**.
+3. **`AUTO`, `CALLBACK`, and `NONE` govern how automatic validation is activated**; annotations alone are insufficient without a provider and proper configuration.
+4. **`persist`/`merge` does not mean "validation necessarily runs immediately."** Errors may surface at flush/commit or earlier depending on provider.
+5. **`flush` is not `commit`.** Passing validation or sending SQL does not guarantee the transaction commits.
+6. **`@NotBlank`/`@Size`/`@DecimalMin` are Bean Validation constraints**, distinct from JPA `@Column` metadata and database schema constraints.
+7. **`@Valid` is Bean Validation cascading**, whereas `CascadeType` controls persistence lifecycle propagation; configure both independently.
+8. **Groups select constraint subsets by event/operation**, yet a JPA UPDATE does not automatically mean a domain operation like publish or approve.
+9. **Custom `ConstraintValidator` implementations should generally be pure checks**—no DB writes, external service calls, or state mutations during flush.
+10. **Bean Validation does not guarantee uniqueness, lost-update protection, or cross-row invariants**; those require database UNIQUE/FK/CHECK constraints, transaction isolation, `@Version`, locks, or atomic DML.
+11. **Bulk JPQL/Criteria DML and native SQL bypass entity-level lifecycle validation**; maintain separate checks and DB constraints.
+12. **On validation failure, roll back the transaction**; never keep flushing and committing as if no error occurred.
+13. **Tests must include both `Validator` unit tests and JPA integration tests**, covering pre-persist/pre-update/pre-remove, exception timing, and actual database outcomes.
+14. **Design in layers: DTO validation → domain rules → entity lifecycle validation → DB constraints**, while addressing security, idempotency, concurrency, and non-JPA writers.
 
-**Kết luận:** Tích hợp Bean Validation với vòng đời JPA là cách hiệu quả để biến các quy tắc về giá trị hợp lệ thành một lớp kiểm tra nhất quán ngay trước entity-level persistence operations. Nhưng những annotation như `@NotNull` và `@Valid` chỉ là **một phần của kiến trúc dữ liệu đáng tin cậy**. Khi hiểu chính xác thời điểm pre-persist/pre-update/pre-remove, cấu hình groups, xử lý flush/commit/rollback và giữ database constraints làm lớp bảo vệ cuối, ứng dụng vừa có thể phát hiện lỗi sớm, trả thông báo rõ ràng, vừa duy trì tính toàn vẹn dữ liệu ngay cả khi hệ thống có nhiều transaction, nhiều writers và các thao tác bulk.
+**Conclusion:** Integrating Bean Validation with the JPA lifecycle effectively turns value rules into a consistent verification layer right before entity-level persistence operations. Yet annotations like `@NotNull` and `@Valid` are only **one part of a reliable data architecture**. By understanding exact pre-persist/pre-update/pre-remove timing, group configuration, flush/commit/rollback behavior, and keeping database constraints as the final safeguard, an application catches errors early, returns clear messages, and preserves data integrity across concurrent transactions, multiple writers, and bulk operations.

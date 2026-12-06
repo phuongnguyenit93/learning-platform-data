@@ -1,33 +1,33 @@
-# Tách queue theo dịch vụ để mỗi bên nhận đủ sự kiện
+# Splitting Queues by Service So Every Party Receives All Events
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **nhiều consumer trên cùng một queue** với **nhiều queue độc lập cùng nhận sự kiện từ một exchange**.
-- Thiết kế topology RabbitMQ để Billing, Notification và Analytics nhận **đủ những loại sự kiện mà mỗi bên đăng ký**, không tranh nhau mất message.
-- Chọn binding chính xác hoặc wildcard của **topic exchange**, sử dụng **fanout exchange** khi mọi nhóm thực sự muốn nhận toàn bộ sự kiện.
-- Thực hành khai báo exchange, queue và binding bằng **RabbitMQ Java Client** và **Spring AMQP**, quan sát một lần publish đi tới nhiều queue.
-- Hiểu những giới hạn của bảo đảm phân phối: queue phải tồn tại đúng thời điểm, publisher confirm khác consumer acknowledgement, redelivery có thể tạo xử lý trùng, và queue riêng không tự tạo khả năng replay lịch sử.
-- Lập kế hoạch thêm consumer group, mở rộng số instance, triển khai schema mới và vận hành retry/dead-letter, quorum queue, bảo mật và giới hạn tải.
+- Distinguish **multiple consumers on the same queue** from **multiple independent queues receiving events from one exchange**.
+- Design a RabbitMQ topology so Billing, Notification, and Analytics receive **all the event types each party subscribes to**, without competing and losing messages to one another.
+- Choose exact or wildcard bindings on a **topic exchange**, and use a **fanout exchange** when every group truly needs all events.
+- Practice declaring exchanges, queues, and bindings using **RabbitMQ Java Client** and **Spring AMQP**, observing one publish reaching multiple queues.
+- Understand the limits of delivery guarantees: queues must exist at the right time, publisher confirms differ from consumer acknowledgements, redeliveries can cause duplicate processing, and separate queues do not automatically provide historical replay.
+- Plan adding new consumer groups, scaling instances, rolling out new schemas, and operating retry/dead-lettering, quorum queues, security, and load limits.
 
-## 1. Bài toán: một sự kiện, nhiều bên cần biết
+## 1. The Problem: One Event, Multiple Parties Need to Know
 
-Trong hệ thống thương mại điện tử, **Order Service** ghi nhận đơn hàng thành công và phát sự kiện `commerce.order.created.v1`. Có ba dịch vụ độc lập cần xử lý:
+In an e-commerce system, **Order Service** records a successful order and emits the event `commerce.order.created.v1`. Three independent services need to process it:
 
-1. **Billing Service:** tạo hóa đơn dựa trên `orderId` và số tiền.
-2. **Notification Service:** gửi email hoặc thông báo cho khách hàng.
-3. **Analytics Service:** cập nhật báo cáo tổng hợp về đơn hàng.
+1. **Billing Service:** generates an invoice based on `orderId` and amount.
+2. **Notification Service:** sends an email or notification to the customer.
+3. **Analytics Service:** updates aggregate order reports.
 
-Mỗi dịch vụ có mục đích và thời gian xử lý khác nhau. Billing có thể tạm ngừng vì database bảo trì; Notification vẫn cần hoạt động; Analytics có thể cần tiêu thụ khối lượng lớn theo lô.
+Each service has a different purpose and processing time. Billing may pause for database maintenance; Notification still needs to operate; Analytics may consume large volumes in batches.
 
-**Yêu cầu nghiệp vụ:** khi một sự kiện `order.created` được publish hợp lệ, cả ba **nhóm xử lý** phải có cơ hội nhận và xử lý bản tin đó một cách độc lập, theo hợp đồng đăng ký của mình. Không được để Billing lấy một bản tin rồi khiến Notification hoặc Analytics không còn bản tin để đọc.
+**Business requirement:** when an `order.created` event is validly published, all three **processing groups** must have the opportunity to receive and process that message independently, according to their subscription contracts. Billing taking a message must never leave Notification or Analytics without a message to read.
 
-Điểm dễ nhầm nằm ở cách RabbitMQ vận hành một queue. **Queue là nơi lưu và phân phối delivery cho các consumer của chính queue đó.** Nếu nhiều consumer cùng đọc một queue, chúng thường **chia nhau công việc**, không nhận một bản sao riêng cho từng consumer.
+The easy mistake lies in how RabbitMQ operates a queue. **A queue stores and distributes deliveries to that queue's consumers.** If multiple consumers read from the same queue, they normally **share the work**, rather than each consumer receiving its own copy.
 
-## 2. Thiết kế sai: ba dịch vụ cùng đọc một queue
+## 2. Wrong Design: Three Services Reading the Same Queue
 
-Giả sử publisher gửi message qua exchange rồi RabbitMQ đặt message vào một queue `lab.shared.order-events`. Billing, Notification và Analytics đều consume từ queue này:
+Suppose a publisher sends a message through an exchange and RabbitMQ places it into a single queue `lab.shared.order-events`. Billing, Notification, and Analytics all consume from this queue:
 
 ```mermaid
 flowchart LR
@@ -38,23 +38,23 @@ flowchart LR
     Q --> A["Analytics"]
 ```
 
-Trong mô hình này, ba dịch vụ là **competing consumers**. Với mỗi delivery, RabbitMQ thường giao message cho **một consumer** trong số các consumer đang có khả năng nhận. Ví dụ:
+In this model, the three services are **competing consumers**. For each delivery, RabbitMQ typically delivers the message to **one consumer** among those ready to receive. For example:
 
-| Event được đưa vào queue | Consumer nhận ở lần giao đầu tiên | Hệ quả |
+| Event enqueued | Consumer receiving first delivery | Consequence |
 |---|---|---|
-| `evt-101` | Billing | Notification và Analytics không tự có bản sao |
-| `evt-102` | Notification | Billing và Analytics không tự có bản sao |
-| `evt-103` | Analytics | Billing và Notification không tự có bản sao |
+| `evt-101` | Billing | Notification and Analytics do not automatically get a copy |
+| `evt-102` | Notification | Billing and Analytics do not automatically get a copy |
+| `evt-103` | Analytics | Billing and Notification do not automatically get a copy |
 
-Bảng chỉ minh họa một kết quả có thể xảy ra, **không khẳng định RabbitMQ chia chính xác luân phiên** giữa ba consumer. Thứ tự giao phụ thuộc trạng thái consumer, prefetch, acknowledgement và tải thực tế.
+The table illustrates one possible outcome and **does not claim RabbitMQ rotates strictly round-robin** among the three consumers. Delivery order depends on consumer state, prefetch, acknowledgements, and actual load.
 
-Nếu Billing nhận `evt-101` và ack sau khi lập hóa đơn, message được xem là đã xử lý đối với **queue chung**. Notification không thể quay lại queue đó để lấy một “bản sao dành riêng cho Notification” của cùng delivery.
+If Billing receives `evt-101` and ACKs after creating the invoice, the message is considered processed for the **shared queue**. Notification cannot go back to that queue to fetch a "copy reserved for Notification" of the same delivery.
 
-**Không nên chữa bằng cách cho các consumer `basicNack(requeue=true)` sau khi xử lý để “nhường cho bên khác”.** Broker có thể giao lại cho một consumer bất kỳ, tạo vòng lặp, duplicate side effect và backlog. Requeue là cơ chế xử lý thất bại/tái giao, không phải pub/sub theo nhóm.
+**Do not try to fix this by having consumers call `basicNack(requeue=true)` after processing to "pass it on to another service".** The broker can redeliver to any consumer, creating loops, duplicate side effects, and backlog. Requeue is a mechanism for handling failures/redelivery, not group-based pub/sub.
 
-### Khi nào một queue với nhiều consumer là đúng?
+### When Is One Queue with Multiple Consumers Correct?
 
-Khi nhiều instance **cùng đảm nhận một nhiệm vụ**. Ví dụ ba instance của Billing Service cùng đọc queue `lab.billing.order-created` để chia tải lập hóa đơn. Mỗi message chỉ cần **một instance** lập hóa đơn, nhưng toàn bộ nhóm Billing vẫn xử lý mọi job được đưa đến queue của nhóm theo chế độ phân phối phù hợp.
+When multiple instances **share the same responsibility**. For example, three instances of Billing Service read queue `lab.billing.order-created` to share invoice-generation load. Each message only needs **one instance** to create the invoice, while the Billing group as a whole still processes every job routed to its queue under the configured distribution mode.
 
 ```mermaid
 flowchart LR
@@ -63,17 +63,17 @@ flowchart LR
     Q --> B3["Billing instance 3"]
 ```
 
-**Một queue cho mỗi nhóm nhiệm vụ; nhiều instance có thể cùng phục vụ queue đó.** Quy tắc này khác với việc tạo một queue riêng cho **mỗi instance**: mỗi instance có queue riêng sẽ khiến một sự kiện có thể bị xử lý lặp ở toàn bộ instance nếu tất cả queue cùng được binding.
+**One queue per task group; multiple instances can serve that queue.** This rule differs from creating a separate queue for **each instance**: giving each instance its own queue causes an event to be processed repeatedly across all instances if every queue is bound.
 
-## 3. Thiết kế đúng: mỗi dịch vụ/consumer group một queue
+## 3. Right Design: One Queue Per Service/Consumer Group
 
-Ta tạo một **topic exchange** có tên `lab.topology.events` và ba queue riêng:
+We create a **topic exchange** named `lab.topology.events` and three separate queues:
 
-- `lab.billing.order-created` dành cho nhóm Billing.
-- `lab.notification.order-events` dành cho nhóm Notification.
-- `lab.analytics.commerce-events` dành cho nhóm Analytics.
+- `lab.billing.order-created` for the Billing group.
+- `lab.notification.order-events` for the Notification group.
+- `lab.analytics.commerce-events` for the Analytics group.
 
-Mỗi queue có **binding riêng** vào cùng exchange:
+Each queue has its **own binding** to the same exchange:
 
 ```mermaid
 flowchart LR
@@ -86,33 +86,33 @@ flowchart LR
     QA --> A["Analytics instances"]
 ```
 
-**Một lần publish** với routing key `commerce.order.created.v1` khớp cả ba binding. Broker định tuyến sự kiện đến **từng queue phù hợp**. Mỗi nhóm xử lý có backlog, trạng thái ack và số consumer độc lập với nhóm khác.
+**A single publish** with routing key `commerce.order.created.v1` matches all three bindings. The broker routes the event to **each matching queue**. Each processing group has its own backlog, ACK state, and consumer count independent of the others.
 
-### So sánh hai topology
+### Comparing Both Topologies
 
-| Tiêu chí | Một queue chung cho ba dịch vụ | Ba queue cho ba consumer group |
+| Criterion | One shared queue for three services | Three queues for three consumer groups |
 |---|---|---|
-| Ai được giao một message? | Thường chỉ một consumer của queue | Mỗi queue phù hợp có một bản sao |
-| Billing xử lý xong và ack | Message hoàn tất trong queue chung | Chỉ hoàn tất delivery trong queue Billing |
-| Notification tạm ngừng | Dịch vụ khác có thể nhận message mà Notification cần | Queue Notification giữ backlog riêng theo giới hạn/cấu hình |
-| Analytics muốn thêm worker | Worker mới tranh nhau đọc cùng queue chung, sai cách phân nhiệm vụ | Thêm worker vào **queue Analytics** để chia tải đúng nhóm |
-| Mỗi nhóm cần chính sách retry/DLQ riêng | Khó tách vì chỉ một queue | Dễ quản trị riêng từng queue |
-| Tài nguyên lưu trữ | Một queue | Nhiều queue có bản sao logical của message, tăng chi phí |
-| Mở rộng nhóm mới | Không tự có bản sao các event | Tạo queue/binding mới cho những event **sắp đến** |
+| Who gets a message delivered? | Typically only one consumer on the queue | Each matching queue gets a copy |
+| Billing finishes and ACKs | Message completes in the shared queue | Completes only the delivery in the Billing queue |
+| Notification pauses | Other services can pick up messages Notification needs | Notification queue keeps its own backlog per limits/config |
+| Analytics wants more workers | New workers compete on the shared queue, breaking task isolation | Add workers to the **Analytics queue** to scale the right group |
+| Each group needs custom retry/DLQ policy | Hard to separate with only one queue | Easy to manage per queue |
+| Storage resources | One queue | Multiple queues hold logical copies, increasing cost |
+| Adding a new group | Does not automatically get copies of events | Create a new queue/binding for **upcoming** events |
 
-Việc có queue riêng **không tự bảo đảm** mọi sự kiện đã được xử lý. Nó tạo **ranh giới phân phối độc lập**; độ tin cậy còn phụ thuộc việc exchange/binding đã tồn tại đúng thời điểm, tình trạng broker, queue type, publisher confirm, acknowledgement, retry và khả năng xử lý trùng.
+Having separate queues **does not by itself guarantee** every event is processed. It establishes **independent delivery boundaries**; reliability still depends on exchanges/bindings existing at the right time, broker health, queue types, publisher confirms, acknowledgements, retries, and duplicate handling.
 
-### Một message khớp hai binding của cùng queue có bị nhân đôi không?
+### Does a Message Matching Two Bindings on the Same Queue Get Duplicated?
 
-Ví dụ `lab.notification.order-events` được bind bằng cả `commerce.order.*.v1` và `commerce.order.created.v1`. Khi publisher gửi `commerce.order.created.v1` **một lần**, RabbitMQ thông thường **không đặt hai bản sao vào cùng một queue chỉ vì cả hai binding đều khớp**.
+Suppose `lab.notification.order-events` is bound with both `commerce.order.*.v1` and `commerce.order.created.v1`. When a publisher sends `commerce.order.created.v1` **once**, RabbitMQ normally **does not place two copies into the same queue just because both bindings match**.
 
-Điều đó khác với publisher publish hai lần, producer retry sau khi chưa nhận confirm, hoặc consumer bị redelivery sau mất kết nối. Các trường hợp này **vẫn có thể dẫn đến message trùng hoặc xử lý trùng**.
+This differs from a publisher publishing twice, a producer retrying after missing a confirm, or a consumer receiving redelivery after connection loss. Those scenarios **can still cause duplicate messages or duplicate processing**.
 
-## 4. Chọn exchange và binding theo nhu cầu từng dịch vụ
+## 4. Choosing Exchanges and Bindings Per Service Needs
 
-### 4.1. Topic khi các nhóm đăng ký các tập sự kiện khác nhau
+### 4.1. Topic When Groups Subscribe to Different Event Sets
 
-Đối với topology trên, quy ước routing key:
+For the topology above, routing key convention:
 
 ```text
 <domain>.<entity>.<event>.<schemaVersion>
@@ -121,13 +121,13 @@ commerce.order.cancelled.v1
 commerce.payment.failed.v1
 ```
 
-Trong **topic exchange**:
+In a **topic exchange**:
 
-- `*` khớp **đúng một thành phần** giữa các dấu chấm.
-- `#` khớp **không hoặc nhiều thành phần**.
-- Một binding không có wildcard khớp chính xác chuỗi routing key.
+- `*` matches **exactly one component** between dots.
+- `#` matches **zero or more components**.
+- A binding without wildcards matches the routing key string exactly.
 
-| Routing key được publish | Binding Billing `commerce.order.created.v1` | Binding Notification `commerce.order.*.v1` | Binding Analytics `commerce.#` |
+| Published routing key | Billing binding `commerce.order.created.v1` | Notification binding `commerce.order.*.v1` | Analytics binding `commerce.#` |
 |---|:---:|:---:|:---:|
 | `commerce.order.created.v1` | ✓ | ✓ | ✓ |
 | `commerce.order.cancelled.v1` | – | ✓ | ✓ |
@@ -136,42 +136,42 @@ Trong **topic exchange**:
 | `commerce.order.fulfillment.shipped.v1` | – | – | ✓ |
 | `warehouse.stock.low.v1` | – | – | – |
 
-Binding `commerce.order.*.v1` **không** khớp key `commerce.order.fulfillment.shipped.v1` vì key đó có thêm một thành phần. Binding `commerce.#` rộng hơn và **có thể đưa V2 đến Analytics**, ngay cả khi Analytics chưa hỗ trợ schema V2. Mỗi nhóm chỉ nên bind những loại message mà code của nhóm có khả năng đọc và xử lý đúng.
+Binding `commerce.order.*.v1` does **not** match `commerce.order.fulfillment.shipped.v1` because that key has an extra component. Binding `commerce.#` is broader and **can deliver V2 to Analytics**, even if Analytics does not yet support schema V2. Each group should only bind the message types its code knows how to read and process properly.
 
-### 4.2. Fanout khi mọi nhóm thực sự muốn tất cả sự kiện
+### 4.2. Fanout When Every Group Truly Wants All Events
 
-Nếu **mọi consumer group** phải nhận **tất cả message** publish vào exchange, dùng **fanout exchange** đơn giản hơn: fanout bỏ qua routing key và đưa mỗi lần publish vào tất cả queue được binding.
+If **every consumer group** must receive **every message** published to the exchange, using a **fanout exchange** is simpler: fanout ignores the routing key and delivers each publish to all bound queues.
 
 ```mermaid
 flowchart LR
     P["Publisher"] --> E{"Fanout exchange"}
-    E --> QB[("Queue nhóm B")]
-    E --> QN[("Queue nhóm N")]
-    E --> QA[("Queue nhóm A")]
+    E --> QB[("Group B queue")]
+    E --> QN[("Group N queue")]
+    E --> QA[("Group A queue")]
 ```
 
-Vẫn cần **một queue mỗi nhóm**. Fanout không tự chuyển một queue chung thành ba đường nhận độc lập. Nếu về sau chỉ một số nhóm cần một loại sự kiện, fanout có thể tạo lưu lượng và backlog dư thừa; khi đó **topic/direct** phù hợp hơn để lọc từ exchange.
+You still need **one queue per group**. Fanout does not magically turn one shared queue into three independent receiving streams. If later only some groups need a given event type, fanout can generate unnecessary traffic and backlog; in that case **topic/direct** is better for filtering at the exchange.
 
-### 4.3. Direct và default exchange có thay thế được không?
+### 4.3. Can Direct and Default Exchanges Substitute?
 
-**Direct exchange** so khớp chính xác routing key với binding key, nhưng **cũng có thể định tuyến đến nhiều queue** khi các queue đó bind cùng key. Vì vậy, tách queue theo nhóm không đòi hỏi bắt buộc phải dùng fanout/topic. Chọn direct nếu các loại event ít và mỗi nhóm đăng ký các key cụ thể.
+A **direct exchange** matches the routing key exactly against the binding key, yet **can still route to multiple queues** when those queues bind the same key. Thus splitting queues per group does not strictly require fanout or topic. Choose direct when event types are few and each group registers specific keys.
 
-**Default exchange** tên rỗng `""` định tuyến theo **tên queue**. Nó hữu ích để gửi trực tiếp một queue đã biết, nhưng làm producer phụ thuộc vào tên queue; không thích hợp bằng named exchange khi muốn thêm nhiều consumer group độc lập mà không sửa publisher.
+The **default exchange** with empty name `""` routes by **queue name**. It is handy for sending directly to a known queue, but couples the producer to queue names; it is less suitable than a named exchange when you want to add independent consumer groups without modifying publishers.
 
-## 5. Điều kiện để mỗi nhóm “nhận đủ” theo hợp đồng
+## 5. Conditions for Each Group to "Receive All" Per Contract
 
-Câu “mỗi dịch vụ nhận đủ sự kiện” cần được hiểu chính xác:
+The phrase "each service receives all events" must be understood accurately:
 
-1. **Đúng loại event:** binding của mỗi nhóm phải bao phủ **tất cả và chỉ những loại sự kiện mà nhóm hỗ trợ**. Billing chỉ cần `order.created.v1`, không nhất thiết nhận cả `payment.failed.v1`.
-2. **Đúng thời điểm:** queue và binding phải tồn tại **trước khi** event được publish nếu muốn nhận event đó qua queue thông thường. Tạo queue sau không làm broker tự gửi lại toàn bộ lịch sử.
-3. **Đúng trạng thái delivery:** publisher cần quan sát confirms/returns; consumer xử lý và ack có kiểm soát. Message có thể được giao lại nếu chưa ack.
-4. **Đúng hợp đồng dữ liệu:** body byte/JSON, content type, schema version và ý nghĩa nghiệp vụ phải được publisher/consumer thống nhất.
-5. **Đúng khả năng chịu lỗi:** queue type, durability, persistence và cluster phải đáp ứng yêu cầu dữ liệu.
-6. **Đúng giới hạn vận hành:** backlog, TTL, queue length, overflow, retry và dead-letter không được làm mất dữ liệu trái với cam kết nghiệp vụ.
+1. **Right event types:** each group's bindings must cover **all and only the event types that group supports**. Billing only needs `order.created.v1`, not necessarily `payment.failed.v1`.
+2. **Right timing:** queues and bindings must exist **before** events are published if those events are expected through standard queues. Creating a queue afterward does not make the broker replay full history.
+3. **Right delivery state:** publishers need to monitor confirms/returns; consumers process and ACK in a controlled manner. Messages can be redelivered if not ACKed.
+4. **Right data contract:** payload bytes/JSON, content type, schema version, and business meaning must be agreed upon by publisher and consumer.
+5. **Right fault tolerance:** queue type, durability, persistence, and cluster setup must meet data requirements.
+6. **Right operational limits:** backlog, TTL, queue length, overflow, retries, and dead-lettering must not drop data contrary to business commitments.
 
-Đặc biệt, **RabbitMQ queue thông thường không phải kho sự kiện replay vô hạn**. Khi Billing tạo queue mới sau một tuần, Billing không tự nhận các event đã publish trước đó. Nếu cần lịch sử, phải có **nguồn phát lại có chủ đích** như event store, transactional outbox lưu đủ dữ liệu, hoặc cơ chế stream có retention và offset phù hợp; đừng suy luận từ việc tạo binding mới.
+In particular, **a standard RabbitMQ queue is not an infinite replay event store**. When Billing creates a new queue a week later, Billing does not automatically receive events published earlier. If history is needed, there must be a **deliberate replay source** such as an event store, a transactional outbox retaining sufficient data, or a stream mechanism with appropriate retention and offsets; do not infer replay from creating a new binding.
 
-### Sơ đồ thời điểm
+### Timing Diagram
 
 ```mermaid
 sequenceDiagram
@@ -180,25 +180,25 @@ sequenceDiagram
     participant B as Billing queue
     participant N as Notification queue
     participant A as Analytics queue
-    Note over E,A: Các queue/binding đã tồn tại trước khi publish
+    Note over E,A: Queues/bindings already exist before publish
     O->>E: Publish evt-101 / order.created.v1
-    E->>B: Bản sao dành cho Billing
-    E->>N: Bản sao dành cho Notification
-    E->>A: Bản sao dành cho Analytics
-    Note over B,A: Mỗi queue lưu và giao message độc lập
-    Note over B: Billing tạm ngừng -> backlog ở queue Billing
-    Note over N: Notification ack không xóa message ở Billing/Analytics
+    E->>B: Copy for Billing
+    E->>N: Copy for Notification
+    E->>A: Copy for Analytics
+    Note over B,A: Each queue stores and delivers independently
+    Note over B: Billing pauses -> backlog in Billing queue
+    Note over N: Notification ACK does not delete message in Billing/Analytics
 ```
 
-**Không nhầm ack giữa các queue:** consumer Notification ack delivery trong queue Notification **không làm mất** delivery tương ứng trong queue Billing hoặc Analytics.
+**Do not confuse ACKs across queues:** the Notification consumer ACKing a delivery in the Notification queue **does not delete** the corresponding deliveries in the Billing or Analytics queues.
 
-## 6. Thực hành với RabbitMQ Java Client
+## 6. Hands-On with RabbitMQ Java Client
 
-Ví dụ sau sử dụng **RabbitMQ Java Client** (dependency `com.rabbitmq:amqp-client`) và AMQP 0-9-1. Giả sử RabbitMQ đang chạy tại `localhost:5672`, virtual host `rabbitmq_lab`, user `lab_student` đã được cấp quyền cấu hình, ghi, đọc trên các tài nguyên có tiền tố `lab.`. Mật khẩu được cấp qua biến môi trường `RABBITMQ_PASSWORD`.
+The example below uses **RabbitMQ Java Client** (dependency `com.rabbitmq:amqp-client`) and AMQP 0-9-1. Assume RabbitMQ is running at `localhost:5672`, virtual host `rabbitmq_lab`, user `lab_student` granted configure, write, and read permissions on resources prefixed with `lab.`. The password is provided via environment variable `RABBITMQ_PASSWORD`.
 
-**Mục đích:** khai báo một topic exchange, ba queue/binding, publish **một sự kiện** rồi đọc ở **từng queue** để kiểm chứng đường phân phối độc lập.
+**Purpose:** declare one topic exchange, three queues/bindings, publish **one event**, and read from **each queue** to verify independent delivery paths.
 
-### 6.1. Một lần publish, ba queue nhận
+### 6.1. One Publish, Three Receiving Queues
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -232,7 +232,7 @@ public class PerServiceQueuesLab {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Topology: một exchange và ba queue độc lập.
+            // Topology: one exchange and three independent queues.
             channel.exchangeDeclare(
                     EXCHANGE, BuiltinExchangeType.TOPIC, true);
             channel.queueDeclare(BILLING, true, false, false, null);
@@ -245,7 +245,7 @@ public class PerServiceQueuesLab {
                     NOTIFICATION, EXCHANGE, "commerce.order.*.v1");
             channel.queueBind(ANALYTICS, EXCHANGE, "commerce.#");
 
-            // Dùng mandatory để biết nếu không queue nào nhận message.
+            // Use mandatory to detect if no queue receives the message.
             channel.addReturnListener((code, text, exchange, routingKey,
                     properties, body) ->
                     System.err.println("Unroutable: " + routingKey
@@ -271,7 +271,7 @@ public class PerServiceQueuesLab {
             channel.basicPublish(EXCHANGE, KEY, true, props, body);
             channel.waitForConfirmsOrDie(5_000);
 
-            // DEMO: ba lần đọc ở ba queue khác nhau.
+            // DEMO: three reads from three different queues.
             readOneAndAck(channel, BILLING);
             readOneAndAck(channel, NOTIFICATION);
             readOneAndAck(channel, ANALYTICS);
@@ -282,36 +282,36 @@ public class PerServiceQueuesLab {
             Channel channel, String queue) throws Exception {
         GetResponse received = channel.basicGet(queue, false);
         if (received == null) {
-            System.out.println(queue + " khong co message ready");
+            System.out.println(queue + " has no ready message");
             return;
         }
 
         String text = new String(
                 received.getBody(), StandardCharsets.UTF_8);
-        System.out.println(queue + " nhan: " + text);
+        System.out.println(queue + " received: " + text);
 
-        // Chỉ ack sau khi phần xử lý minh họa đã hoàn thành.
+        // Only ack after illustrative processing completes.
         channel.basicAck(
                 received.getEnvelope().getDeliveryTag(), false);
     }
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `exchangeDeclare(..., TOPIC, true)` tạo **topic exchange** bền vững. Ba queue có tên khác nhau và được khai báo durable trong ví dụ.
-2. `queueBind` khai báo **ba quy tắc đăng ký** cho ba nhóm. Cả ba cùng khớp `commerce.order.created.v1`.
-3. `basicPublish(EXCHANGE, KEY, true, ...)` gửi **một lần** với routing key cụ thể. Cờ `mandatory=true` cho phép nhận `basic.return` nếu message không được route tới queue nào theo đường định tuyến áp dụng.
-4. `waitForConfirmsOrDie` đợi **publisher confirm**, không chứng minh consumer đã hoàn thành nghiệp vụ và cũng không thay thế xử lý returned-message.
-5. `basicGet(queue, false)` đọc ở chế độ **manual acknowledgement**. Việc ack queue Billing không xóa bản sao ở queue Notification/Analytics.
+1. `exchangeDeclare(..., TOPIC, true)` creates a durable **topic exchange**. The three queues have different names and are declared durable in the example.
+2. `queueBind` declares **three subscription rules** for the three groups. All three match `commerce.order.created.v1`.
+3. `basicPublish(EXCHANGE, KEY, true, ...)` sends **once** with the specific routing key. The `mandatory=true` flag enables `basic.return` if the message is not routed to any queue along applicable routing paths.
+4. `waitForConfirmsOrDie` waits for the **publisher confirm**; it does not prove consumers completed business processing and does not replace returned-message handling.
+5. `basicGet(queue, false)` reads in **manual acknowledgement** mode. ACKing the Billing queue does not remove copies in the Notification/Analytics queues.
 
-**Kết quả mong đợi trong lab sạch:** mỗi queue có một message mới từ lần publish này. Nếu queue đã có message từ lần thử trước, `basicGet` có thể đọc bản tin cũ trước; khi chạy code nhiều lần, tổng số message và thứ tự quan sát có thể khác. Ví dụ này **không phải giao thức đồng bộ yêu cầu-trả lời** và không khẳng định message vừa publish chính là message tiếp theo được đọc ở từng queue.
+**Expected result in a clean lab:** each queue gets one new message from this publish. If queues already held messages from earlier runs, `basicGet` may read older messages first; running the code multiple times changes total counts and observed ordering. This example is **not a synchronous request-reply protocol** and does not assert that the just-published message is the very next message read on each queue.
 
-Trong production, **không để publisher trực tiếp consume và ack thay các dịch vụ khác** như phần demo. Mỗi dịch vụ triển khai consumer riêng, xác thực bằng credential của mình và chịu trách nhiệm xử lý, ack/retry, dead-letter cho queue của nhóm đó.
+In production, **do not let the publisher directly consume and ACK on behalf of other services** as in the demo. Each service deploys its own consumer, authenticates with its own credentials, and owns processing, ACK/retry, and dead-lettering for its group's queue.
 
-### 6.2. Kiểm chứng trên broker và dừng riêng một nhóm
+### 6.2. Verifying on the Broker and Stopping One Group Independently
 
-Nếu broker lab ở container `rabbitmq-lab`, sau khi khai báo topology, có thể quan sát:
+If the lab broker runs in container `rabbitmq-lab`, after declaring topology you can observe:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_exchanges -p rabbitmq_lab name type
@@ -319,17 +319,17 @@ docker exec rabbitmq-lab rabbitmqctl list_bindings -p rabbitmq_lab source_name d
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name messages_ready messages_unacknowledged consumers
 ```
 
-Để quan sát backlog độc lập, hãy chạy **các consumer trong chương trình/dịch vụ riêng** thay vì dùng `readOneAndAck` ở đoạn demo, sau đó tắt **chỉ** consumer Notification và tiếp tục publish event phù hợp:
+To observe independent backlogs, run **consumers in separate programs/services** instead of `readOneAndAck` from the demo, then stop **only** the Notification consumer and continue publishing matching events:
 
-- Queue Notification có thể tăng số `messages_ready` vì không có consumer nhận/ack.
-- Billing và Analytics vẫn có thể nhận/ack bình thường nếu hệ thống khỏe.
-- Khi Notification hoạt động trở lại, nó xử lý backlog của **queue Notification**, không lấy lại từ queue Billing.
+- The Notification queue can grow `messages_ready` because no consumer is receiving/ACKing.
+- Billing and Analytics can continue receiving/ACKing normally if the system is healthy.
+- When Notification comes back online, it processes the backlog of the **Notification queue**, without taking messages from the Billing queue.
 
-Kết quả phụ thuộc TTL, max length, overflow, DLX, tình trạng broker và cấu hình queue. **Queue tách riêng không đồng nghĩa backlog được giữ vô hạn.**
+Actual behavior depends on TTL, max length, overflow, DLX, broker health, and queue configuration. **Separate queues do not mean backlogs are retained indefinitely.**
 
-### 6.3. Nếu muốn consumer chạy liên tục?
+### 6.3. What If You Want Consumers Running Continuously?
 
-Java Client có API `basicConsume` để đăng ký consumer thay vì gọi `basicGet` liên tục. Trên queue nhóm Billing, ví dụ khái niệm:
+Java Client provides the `basicConsume` API to register a consumer instead of polling `basicGet`. On the Billing group queue, a conceptual example:
 
 ```java
 channel.basicQos(10);
@@ -341,11 +341,11 @@ channel.basicConsume(
             try {
                 String json = new String(
                         delivery.getBody(), StandardCharsets.UTF_8);
-                // Parse JSON, validate, xử lý có idempotency, commit dữ liệu.
+                // Parse JSON, validate, process idempotently, commit data.
                 System.out.println("Billing event: " + json);
                 channel.basicAck(tag, false);
             } catch (Exception processingFailure) {
-                // Không requeue vô hạn một payload luôn sai.
+                // Do not infinitely requeue an always-invalid payload.
                 channel.basicReject(tag, false);
             }
         },
@@ -354,15 +354,15 @@ channel.basicConsume(
 );
 ```
 
-Đây là **đoạn minh họa nằm trong vòng đời một channel đang mở**, không phải chương trình độc lập hoàn chỉnh. Khi consumer đăng ký, ứng dụng phải giữ connection/channel sống, quản lý shutdown và phục hồi sau lỗi. `basicQos(10)` giới hạn delivery chưa được ack theo phạm vi QoS mà client/broker áp dụng; cần hiệu chỉnh cùng concurrency và tải xử lý.
+This is an **illustrative snippet within the lifecycle of an open channel**, not a complete standalone program. When a consumer is registered, the app must keep the connection/channel alive and manage shutdown and error recovery. `basicQos(10)` limits unacked deliveries within the QoS scope applied by client/broker; tune it alongside concurrency and processing load.
 
-Trong ví dụ, `basicReject(tag, false)` từ chối và **không requeue**; message chỉ đến DLQ khi queue có **dead-letter exchange** phù hợp. Trong ứng dụng thực tế phải phân biệt lỗi tạm thời (có thể retry/backoff) với lỗi schema vĩnh viễn (reject/dead-letter có kiểm soát), không xử lý mọi exception theo cùng một cách.
+In the example, `basicReject(tag, false)` rejects **without requeueing**; messages only reach a DLQ when the queue has an appropriate **dead-letter exchange**. Real applications must separate transient errors (which can retry/backoff) from permanent schema errors (controlled reject/dead-letter), rather than handling every exception identically.
 
-## 7. Spring AMQP: mỗi dịch vụ có queue và listener riêng
+## 7. Spring AMQP: Each Service Has Its Own Queue and Listener
 
-Spring Boot với `spring-boot-starter-amqp` có thể biểu diễn exchange/queue/binding bằng bean. Ví dụ cấu hình sau tạo **một topology dùng chung về mặt broker** nhưng giữ **queue riêng theo trách nhiệm nghiệp vụ**.
+Spring Boot with `spring-boot-starter-amqp` can express exchanges/queues/bindings as beans. The configuration below creates **one broker-shared topology** while keeping **separate queues per business responsibility**.
 
-### 7.1. Khai báo topology
+### 7.1. Declaring Topology
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -400,11 +400,11 @@ class OrderEventTopology {
 }
 ```
 
-Spring AMQP có thể dùng `RabbitAdmin` để khai báo `Declarables` khi connection được khởi tạo nếu chức năng tự động khai báo được bật/phù hợp. **Không nên nhân bản một bộ khai báo topology mâu thuẫn ở mọi dịch vụ**: hãy thống nhất chủ sở hữu topology hoặc đảm bảo mọi bên khai báo cùng thuộc tính. Một queue cùng tên được service khác khai báo với `durable`, queue type hoặc arguments không tương thích có thể khiến broker trả `PRECONDITION_FAILED` và đóng channel.
+Spring AMQP can use `RabbitAdmin` to declare `Declarables` when a connection is established if automatic declaration is enabled/appropriate. **Do not duplicate conflicting topology declarations across every service**: establish a single topology owner or ensure every party declares identical attributes. A queue with the same name declared by another service with incompatible `durable`, queue type, or arguments can cause the broker to return `PRECONDITION_FAILED` and close the channel.
 
-Trong vận hành, cấu hình này có thể thuộc một module triển khai topology riêng, hoặc được quản lý tập trung. **Từng consumer chỉ cần được cấp quyền đúng queue của nhóm**, không cần quyền khai báo/xóa mọi queue của hệ thống nếu hạ tầng đã tạo sẵn.
+In operations, this config can belong to a dedicated topology deployment module or be centrally managed. **Each consumer only needs permissions on its own group's queue**, not permissions to declare/delete every queue in the system if infrastructure pre-provisions them.
 
-### 7.2. Publisher gửi sự kiện một lần
+### 7.2. Publisher Emits the Event Once
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -422,7 +422,7 @@ class OrderCreatedPublisher {
     }
 
     void publish(String eventId, String orderId) {
-        // Demo: dữ liệu minh họa; production nên serialize từ DTO.
+        // Demo: illustrative data; production should serialize from a DTO.
         String json = """
                 {"eventId":"%s","orderId":"%s","schemaVersion":1}
                 """.formatted(eventId, orderId);
@@ -443,13 +443,13 @@ class OrderCreatedPublisher {
 }
 ```
 
-Đây là ví dụ minh họa API `RabbitTemplate.send`. **Không ghép JSON thủ công từ input chưa được kiểm soát trong production**: cần dùng serializer như Jackson để escape, validate, kiểm soát schema version và xử lý các ký tự đặc biệt đúng cách.
+This example demonstrates the `RabbitTemplate.send` API. **Do not manually concatenate JSON from untrusted input in production**: use a serializer such as Jackson to escape, validate, enforce schema versions, and handle special characters properly.
 
-Nếu publisher cần bảo đảm trạng thái gửi, hãy cấu hình publisher confirms, returned-message callback khi phù hợp, timeout và cách retry an toàn; `send` không tự bảo đảm consumer Billing/Notification/Analytics đã xử lý.
+If the publisher needs delivery-status assurance, configure publisher confirms, a returned-message callback when appropriate, timeouts, and safe retries; `send` does not guarantee that Billing/Notification/Analytics consumers have processed the message.
 
-### 7.3. Consumer Billing và Notification ở hai dịch vụ khác nhau
+### 7.3. Billing and Notification Consumers in Two Different Services
 
-Ví dụ **trong ứng dụng Billing Service**:
+Example **in the Billing Service application**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -463,13 +463,13 @@ class BillingOrderListener {
     public void onOrderCreated(Message message) {
         String json = new String(
                 message.getBody(), StandardCharsets.UTF_8);
-        // Production: parse/validate; chống trùng eventId; commit hóa đơn.
+        // Production: parse/validate; deduplicate eventId; commit invoice.
         System.out.println("Billing: " + json);
     }
 }
 ```
 
-Ví dụ **trong ứng dụng Notification Service**:
+Example **in the Notification Service application**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -483,17 +483,17 @@ class NotificationOrderListener {
     public void onOrderEvent(Message message) {
         String json = new String(
                 message.getBody(), StandardCharsets.UTF_8);
-        // Production: parse/validate loại event; gửi thông báo idempotent.
+        // Production: parse/validate event type; send notification idempotently.
         System.out.println("Notification: " + json);
     }
 }
 ```
 
-Hai class listener được đặt ở **hai ứng dụng deploy riêng** trong mô hình thật. Nếu ghép vào cùng một ứng dụng demo, mỗi listener vẫn đọc **queue được chỉ rõ**, không phải cùng chia một queue. Thêm ba instance Billing Service chỉ làm tăng số consumer của `lab.billing.order-created`, **không tạo ba bản sao sự kiện cho Billing**.
+These two listener classes reside in **two separately deployed applications** in a real model. Even if combined in a single demo app, each listener still reads its **explicitly specified queue**, rather than sharing one queue. Adding three instances of Billing Service increases the consumer count on `lab.billing.order-created`, **without creating three copies of the event for Billing**.
 
-Với acknowledgement mode mặc định **AUTO** trong Spring listener container, Spring thường ack sau khi listener hoàn tất thành công, và xử lý exception theo chính sách container/retry đã cấu hình. **AUTO của Spring không đồng nghĩa** AMQP `autoAck=true` (ack ngay khi giao). Với hệ thống có rủi ro dữ liệu, cần kiểm tra thời điểm commit DB, error handler, default requeue và DLX; nếu exception làm message bị requeue lặp vô hạn, hãy bổ sung retry có giới hạn và nhánh lỗi.
+With the default **AUTO** acknowledgement mode in Spring listener containers, Spring typically ACKs after the listener completes normally and handles exceptions per configured container/retry policy. **Spring's AUTO does not mean** AMQP `autoAck=true` (ACK immediately upon delivery). For data-sensitive systems, inspect DB commit timing, error handlers, default requeue behavior, and DLX; if an exception causes infinite requeue loops, add bounded retries and an error branch.
 
-### 7.4. Cấu hình kết nối Spring Boot
+### 7.4. Spring Boot Connection Configuration
 
 ```yaml
 spring:
@@ -505,93 +505,93 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Trong triển khai thực tế, mỗi dịch vụ nên dùng **tài khoản riêng**, được cấp quyền `read` trên queue của chính mình và những quyền cần thiết khác. Nếu Spring Boot chạy trong container khác RabbitMQ, `localhost` là container ứng dụng, nên thay bằng hostname RabbitMQ có thể định tuyến tới qua mạng nội bộ.
+In real deployments, each service should use its **own account**, granted `read` permission on its own queue and other required permissions. If Spring Boot runs in a different container from RabbitMQ, `localhost` refers to the app container, so replace it with the RabbitMQ hostname reachable over the internal network.
 
-## 8. Thêm dịch vụ mới: queue mới không nhận tự động lịch sử cũ
+## 8. Adding a New Service: New Queue Does Not Automatically Receive Old History
 
-Giả sử sau ba tháng, đội **Fraud Detection** muốn nhận mọi sự kiện tạo đơn để phát hiện giao dịch rủi ro. Thiết kế đúng cho một nhóm độc lập:
+Suppose after three months, the **Fraud Detection** team wants to receive all order-creation events to detect risky transactions. Proper design for an independent group:
 
-1. Tạo queue `lab.fraud.order-created` và binding `commerce.order.created.v1` từ `lab.topology.events`.
-2. Triển khai Fraud consumer đọc **queue Fraud**, không đọc queue Billing.
-3. Định nghĩa hợp đồng JSON/version và chính sách xử lý trùng cho Fraud.
-4. Xác minh queue và binding đã tồn tại **trước thời điểm** cần nhận event mới.
-5. Xác định có cần xử lý **sự kiện quá khứ** hay không.
+1. Create queue `lab.fraud.order-created` and binding `commerce.order.created.v1` from `lab.topology.events`.
+2. Deploy the Fraud consumer reading the **Fraud queue**, not the Billing queue.
+3. Define JSON/version contracts and duplicate-handling policies for Fraud.
+4. Verify the queue and binding exist **before** new events need to be received.
+5. Determine whether **historical events** need to be processed.
 
-**Quan trọng:** tạo queue/binding hôm nay **không làm RabbitMQ tự sao chép vào queue Fraud** các sự kiện mà exchange đã chuyển cho Billing ba tháng trước. Với classic/quorum queue đã ack và loại khỏi queue, không thể lấy lại lịch sử chỉ bằng thêm binding.
+**Important:** creating a queue/binding today **does not make RabbitMQ automatically copy into the Fraud queue** the events the exchange routed to Billing three months ago. Once classic/quorum queue deliveries are ACKed and removed from a queue, history cannot be retrieved merely by adding a binding.
 
-Nếu nghiệp vụ cần dữ liệu quá khứ:
+If the business needs past data:
 
-- Xây dựng luồng **backfill** từ event store, cơ sở dữ liệu nghiệp vụ hoặc transactional outbox vẫn còn dữ liệu cần thiết.
-- Hoặc dùng **RabbitMQ Streams**/nền tảng event log có retention và cơ chế đọc lại theo offset phù hợp, nếu bài toán yêu cầu replay lâu dài.
-- Định nghĩa event ID và chính sách deduplicate khi **backfill chồng lên luồng sự kiện mới**.
-- Xem xét thứ tự sự kiện, phân trang, checkpoint, giới hạn tốc độ và khả năng consumer nhận cùng một sự kiện hai lần.
+- Build a **backfill** pipeline from an event store, business database, or transactional outbox that still holds the required data.
+- Or use **RabbitMQ Streams**/an event log platform with retention and offset-based replay if long-term replay is required.
+- Define event IDs and deduplication policies when **backfill overlaps with live event streams**.
+- Account for event ordering, pagination, checkpoints, rate limits, and the possibility of consumers receiving the same event twice.
 
-Tách queue giải quyết **phân phối độc lập kể từ lúc queue/binding được thiết lập**, không tự giải quyết nhu cầu lịch sử.
+Splitting queues solves **independent delivery from the moment the queue/binding is established**, not historical replay requirements.
 
-## 9. Đảm bảo độ tin cậy riêng cho từng nhóm dịch vụ
+## 9. Ensuring Reliability Separately for Each Service Group
 
-### 9.1. Publisher confirm và returned message không thay thế nhau
+### 9.1. Publisher Confirms and Returned Messages Do Not Replace Each Other
 
-Publisher cần biết thao tác gửi có được broker xác nhận không. **Publisher confirms** giúp biết broker đã xác nhận publish theo cơ chế và điều kiện của queue liên quan; tuy nhiên:
+Publishers need to know whether a send operation was confirmed by the broker. **Publisher confirms** tell you the broker confirmed the publish per the relevant queue mechanisms and conditions; however:
 
-- Không chứng minh tất cả **dịch vụ nghiệp vụ đã xử lý** thông điệp.
-- Không bảo đảm queue của **mọi nhóm mong đợi** đã tồn tại và được binding đúng.
-- Không tự thay cho `mandatory`/return callback hoặc alternate exchange để xử lý thông điệp không định tuyến được.
+- They do not prove all **business services have processed** the message.
+- They do not guarantee queues for **every expected group** exist and are bound properly.
+- They do not replace `mandatory`/return callbacks or alternate exchanges for handling unroutable messages.
 
-**Tình huống quan trọng:** trong hệ thống ba nhóm, nếu binding Billing bị xóa nhầm nhưng Notification và Analytics vẫn có binding khớp, message vẫn **được route tới hai queue còn lại**. `mandatory=true` **không trả về** chỉ vì thiếu queue Billing, bởi message đã có ít nhất một đích hợp lệ. Muốn bảo đảm topology đúng, cần quản lý cấu hình và **kiểm thử/giám sát danh sách binding đích**, không chỉ dựa vào publisher confirm/return.
+**Critical scenario:** in a three-group system, if Billing's binding is deleted by mistake while Notification and Analytics still have matching bindings, the message is still **routed to the remaining two queues**. `mandatory=true` **will not return** just because Billing's queue is missing, since the message had at least one valid destination. To ensure topology correctness, manage configuration and **test/monitor the target binding list**, rather than relying solely on publisher confirms/returns.
 
-### 9.2. Mỗi queue có acknowledgement và vòng đời riêng
+### 9.2. Each Queue Has Its Own Acknowledgements and Lifecycle
 
 ```mermaid
 flowchart LR
     E{"Exchange"} --> QB[("Billing queue")]
     E --> QN[("Notification queue")]
     E --> QA[("Analytics queue")]
-    QB --> B["Billing: xử lý + ack"]
-    QN --> N["Notification: lỗi tạm thời"]
-    QA --> A["Analytics: xử lý + ack"]
-    N --> R["Retry có giới hạn<br/>hoặc DLQ Notification"]
+    QB --> B["Billing: process + ack"]
+    QN --> N["Notification: transient error"]
+    QA --> A["Analytics: process + ack"]
+    N --> R["Bounded retry<br/>or Notification DLQ"]
 ```
 
-Khi Billing và Analytics ack, bản sao trên queue tương ứng được xem là hoàn tất. Nếu Notification không ack trước khi connection/consumer bị mất, broker có thể **phân phối lại** delivery của queue Notification; hai queue kia không phải “quay lại từ đầu” chỉ vì Notification lỗi.
+When Billing and Analytics ACK, copies in their respective queues are considered done. If Notification fails to ACK before its connection/consumer drops, the broker can **redeliver** the delivery from the Notification queue; the other two queues do not have to "start over" just because Notification failed.
 
-Việc xử lý sai schema, email gateway hết hạn hoặc database tạm thời lỗi cần chính sách riêng:
+Handling bad schemas, expired email gateway credentials, or temporary database outages needs separate policies:
 
-| Consumer group | Lỗi ví dụ | Xử lý gợi ý |
+| Consumer group | Example failure | Suggested handling |
 |---|---|---|
-| Billing | Database tạm thời unavailable | Retry có backoff, giới hạn lần thử; idempotency trước khi lập hóa đơn |
-| Notification | Email provider timeout | Retry có giới hạn; tránh gửi email trùng khi chưa rõ kết quả |
-| Analytics | Schema version chưa hỗ trợ | Từ chối có kiểm soát, DLQ/luồng điều tra; không requeue ngay vô hạn |
+| Billing | Database temporarily unavailable | Retry with backoff, max attempts; idempotency before invoicing |
+| Notification | Email provider timeout | Bounded retry; avoid sending duplicate emails when outcome is uncertain |
+| Analytics | Unsupported schema version | Controlled reject, DLQ/investigation flow; avoid infinite immediate requeue |
 
-Mỗi queue có thể cấu hình **dead-letter exchange (DLX)** và nhánh lỗi riêng, ví dụ `lab.billing.dlq` và `lab.notification.dlq`. Những queue này **không tự xuất hiện** khi code ném exception. Cần khai báo exchange/queue/binding và cấu hình chính sách dead-letter phù hợp.
+Each queue can configure its own **dead-letter exchange (DLX)** and error branch, e.g., `lab.billing.dlq` and `lab.notification.dlq`. These queues **do not appear automatically** when code throws an exception. You must declare the exchanges/queues/bindings and configure appropriate dead-letter policies.
 
-### 9.3. Idempotency: nhận đủ không có nghĩa nhận đúng một lần
+### 9.3. Idempotency: Receiving All Does Not Mean Receiving Exactly Once
 
-RabbitMQ thường được sử dụng với cách xử lý **at-least-once** khi ứng dụng cấu hình confirms/ack và retry phù hợp. Một event có thể bị gửi lại nếu producer không nhận confirm, hoặc delivery bị phát lại sau khi consumer xử lý nghiệp vụ nhưng mất kết nối trước ack.
+RabbitMQ is commonly used with **at-least-once** processing when applications configure confirms/ACKs and retries properly. An event can be re-sent if the producer misses a confirm, or a delivery can be redelivered after a consumer finishes business logic yet disconnects before ACKing.
 
-Vì vậy:
+Therefore:
 
-- Publisher tạo `eventId` ổn định cho cùng một sự kiện nghiệp vụ.
-- Mỗi consumer group lưu trạng thái xử lý theo khóa phù hợp, ví dụ `(consumerGroup, eventId)` hoặc bảng riêng từng dịch vụ.
-- Đặt việc ghi dấu đã xử lý và thay đổi dữ liệu nghiệp vụ **trong cùng transaction** khi khả thi.
-- Sau đó mới ack, theo chính sách của consumer.
+- Publishers generate a stable `eventId` for the same business event.
+- Each consumer group stores processing state under an appropriate key, e.g., `(consumerGroup, eventId)` or a separate table per service.
+- Place recording the processed marker and modifying business data **in the same transaction** whenever feasible.
+- Only then ACK, per consumer policy.
 
-**Không dùng một bảng dedupe toàn hệ thống chung cho cả Billing và Notification theo `eventId` nếu nó khiến Billing xử lý trước rồi Notification bị coi là “đã xử lý”.** Mỗi nhóm độc lập phải có khả năng xác định **chính nó** đã xử lý event hay chưa.
+**Do not share one system-wide dedupe table across both Billing and Notification keyed solely by `eventId` if it causes Billing processing first to make Notification treat the event as "already processed".** Each independent group must determine whether **it itself** has processed the event.
 
-#### Ví dụ xử lý trùng theo nhóm
+#### Per-Group Deduplication Example
 
 ```text
 eventId = evt-101
-  Billing store:      (billing, evt-101)      -> đã lập hóa đơn
-  Notification store: (notification, evt-101) -> đã gửi thông báo
-  Analytics store:    (analytics, evt-101)    -> đã ghi nhận số liệu
+  Billing store:      (billing, evt-101)      -> invoice created
+  Notification store: (notification, evt-101) -> notification sent
+  Analytics store:    (analytics, evt-101)    -> metrics recorded
 ```
 
-Lưu trữ chống trùng cũng cần xét thời gian giữ dấu và chu kỳ replay để không bỏ qua event hợp lệ hoặc xử lý lại event cũ sau thời gian quá ngắn.
+Deduplication storage must also account for retention periods and replay cycles so valid events are not skipped or old events reprocessed after too short a window.
 
-### 9.4. Khi cần chịu lỗi broker
+### 9.4. When Broker Fault Tolerance Is Needed
 
-Đối với tác vụ quan trọng, cân nhắc **quorum queue** cho từng nhóm phù hợp và triển khai trên cluster có đủ replica để đạt mục tiêu chịu lỗi. Ví dụ dùng Java Client để khai báo queue mới:
+For critical workloads, consider **quorum queues** for the appropriate groups and deploy on a cluster with enough replicas to meet fault-tolerance goals. Example declaring a new queue with Java Client:
 
 ```java
 channel.queueDeclare(
@@ -600,30 +600,30 @@ channel.queueDeclare(
         java.util.Map.of("x-queue-type", "quorum"));
 ```
 
-Không thể chuyển queue classic hiện có thành quorum chỉ bằng cách khai báo lại cùng tên với `x-queue-type=quorum`; cần queue mới và kế hoạch migration. Ngay cả với quorum, producer cần publisher confirms, consumer cần acknowledgements, và ứng dụng vẫn cần idempotency.
+You cannot convert an existing classic queue to quorum simply by re-declaring the same name with `x-queue-type=quorum`; you need a new queue and a migration plan. Even with quorum queues, producers need publisher confirms, consumers need acknowledgements, and applications still need idempotency.
 
-## 10. Giới hạn tải: các queue độc lập cũng có chi phí
+## 10. Load Limits: Independent Queues Also Have Costs
 
-Tách queue giúp nhóm chậm **không chiếm mất delivery** của nhóm khác. Nhưng khi một event được route tới nhiều queue, broker phải quản lý bản sao logical ở mỗi queue. Ví dụ 1.000 event/giây cùng vào 5 queue sẽ tạo **lưu lượng nhập queue tổng cộng khoảng 5.000 lượt enqueue/giây**, dù producer chỉ publish 1.000 event/giây (không suy luận dung lượng đĩa luôn tăng đúng gấp 5 vì cơ chế lưu trữ khác nhau).
+Splitting queues prevents a slow group from **stealing deliveries** from other groups. However, when one event routes to multiple queues, the broker must manage logical copies in each queue. For example, 1,000 events/sec entering 5 queues generates **total queue ingress around 5,000 enqueues/sec**, even though the producer only publishes 1,000 events/sec (do not assume disk usage always grows exactly 5x, as storage mechanisms differ).
 
-| Rủi ro | Biểu hiện | Biện pháp |
+| Risk | Symptom | Mitigation |
 |---|---|---|
-| Notification ngừng nhiều giờ | Queue Notification tăng `messages_ready` | Theo dõi queue depth, tăng consumer khi phù hợp, đặt cảnh báo |
-| Một nhóm quá nhiều worker | DB/mail provider quá tải dù queue giảm nhanh | Giới hạn concurrency, prefetch và throughput |
-| Binding quá rộng | Consumer nhận event không hỗ trợ | Thu hẹp binding, versioning, validation |
-| Mọi queue dùng chung broker quá tải | RAM/disk alarms ảnh hưởng kết nối/nhóm khác | Capacity planning, resource monitoring, backpressure và phân vùng hạ tầng khi cần |
-| TTL/max-length quá nhỏ | Message bị hết hạn/loại bỏ trước khi nhóm kịp xử lý | Tính retention theo backlog xấu nhất, DLX và chính sách nghiệp vụ |
-| Redelivery liên tục | Queue không tiến, tốn CPU và mạng | Retry trì hoãn, delivery limit phù hợp, DLQ, phân loại lỗi |
+| Notification down for hours | Notification queue grows `messages_ready` | Monitor queue depth, scale consumers when appropriate, set alerts |
+| One group has too many workers | DB/mail provider overloaded even as queue drains fast | Cap concurrency, prefetch, and throughput |
+| Overly broad binding | Consumer receives unsupported events | Narrow bindings, versioning, validation |
+| All queues sharing an overloaded broker | RAM/disk alarms impact other connections/groups | Capacity planning, resource monitoring, backpressure, and infrastructure partitioning if needed |
+| TTL/max-length too small | Messages expire/drop before the group can process them | Size retention for worst-case backlog, DLX, and business policy |
+| Continuous redelivery | Queue stalls, burns CPU and network | Delayed retry, appropriate delivery limit, DLQ, error classification |
 
-**Độc lập ở tầng queue không đồng nghĩa cách ly tuyệt đối tài nguyên**: các queue trên cùng node/cluster vẫn chia sẻ CPU, RAM, disk, network và giới hạn broker. Một consumer group chậm kéo backlog rất lớn có thể ảnh hưởng tới những nhóm khác qua cảnh báo tài nguyên; cần giám sát và giới hạn tải tổng thể.
+**Queue-level independence does not equal absolute resource isolation**: queues on the same node/cluster still share CPU, RAM, disk, network, and broker limits. One slow consumer group building a massive backlog can impact other groups via resource alarms; monitor and bound total load.
 
-Không nên áp đặt `x-max-length` hoặc TTL tùy tiện để “chặn đầy queue” nếu nghiệp vụ yêu cầu không mất sự kiện. Khi đạt giới hạn, overflow/TTL có thể khiến message bị drop/dead-letter tùy cấu hình. Hãy xác định chính sách dữ liệu có chủ đích.
+Do not arbitrarily impose `x-max-length` or TTL just to "stop queues from filling up" if business rules require zero event loss. Once limits are reached, overflow/TTL can drop or dead-letter messages depending on settings. Define data policies intentionally.
 
-## 11. Quy ước tên, quyền truy cập và trách nhiệm sở hữu topology
+## 11. Naming Conventions, Permissions, and Topology Ownership
 
-### 11.1. Đặt tên theo consumer group, không theo pod/instance
+### 11.1. Name by Consumer Group, Not by Pod/Instance
 
-Một quy ước dễ quản lý:
+A manageable convention:
 
 ```text
 Exchange: lab.topology.events
@@ -634,123 +634,123 @@ lab.notification.order-events
 lab.analytics.commerce-events
 ```
 
-**Không** đặt tên queue `lab.billing.pod-1`, `lab.billing.pod-2` để mỗi pod nhận một bản sao, trừ khi nghiệp vụ yêu cầu **mỗi pod thật sự cần xử lý cùng sự kiện độc lập**. Khi autoscaling, kiểu thiết kế mỗi pod một queue còn dễ tạo queue thừa và backlog bị bỏ lại sau khi pod biến mất.
+**Do not** name queues `lab.billing.pod-1`, `lab.billing.pod-2` so each pod gets a copy, unless the business requires **every pod to genuinely process the same event independently**. With autoscaling, a queue-per-pod design also leaves behind orphan queues and stranded backlogs once pods terminate.
 
-### 11.2. Quản lý topology như cấu hình hệ thống
+### 11.2. Manage Topology as System Configuration
 
-Trước khi đưa vào production, cần xác định ai tạo/sửa:
+Before going to production, clarify who creates/modifies:
 
-- Exchange và các tham số như `type`, `durable`, alternate exchange.
-- Queue và các tham số `x-queue-type`, DLX, TTL, max length.
-- Binding của từng consumer group.
-- Policy về retry/dead-letter/quorum/giới hạn.
-- Quyền trên vhost, exchange, queue và routing pattern khi cần.
+- Exchanges and parameters like `type`, `durable`, alternate exchange.
+- Queues and parameters like `x-queue-type`, DLX, TTL, max length.
+- Each consumer group's bindings.
+- Policies for retry/dead-letter/quorum/limits.
+- Permissions on vhosts, exchanges, queues, and routing patterns where needed.
 
-Một thành phần triển khai topology hoặc cấu hình khai báo nhất quán trong các dịch vụ giúp tránh xung đột. Nếu cùng một queue được ứng dụng khác khai báo với thuộc tính không tương đương, RabbitMQ có thể đóng channel với `PRECONDITION_FAILED`. **Không nên xóa queue đang chứa message chỉ để “làm cho khai báo chạy lại”.**
+A dedicated topology deployment component or consistent declarations across services helps avoid conflicts. If the same queue is declared by another app with non-equivalent attributes, RabbitMQ can close the channel with `PRECONDITION_FAILED`. **Do not delete a queue holding messages just to "make declarations run cleanly again".**
 
-### 11.3. Quyền tối thiểu
+### 11.3. Least-Privilege Permissions
 
-Đối với AMQP 0-9-1, RabbitMQ phân quyền theo vhost và các quyền `configure`/`write`/`read`. Một thiết kế quyền thực tế:
+For AMQP 0-9-1, RabbitMQ authorizes by vhost and `configure`/`write`/`read` permissions. A practical permission layout:
 
-| Vai trò | Quyền chính | Không nên cấp mặc định |
+| Role | Primary permissions | Should not grant by default |
 |---|---|---|
-| Order Publisher | Publish vào exchange được phép và routing pattern cho phép | Toàn quyền xóa tất cả queue |
-| Billing Consumer | Đọc queue Billing, thao tác bổ sung nếu cần | Đọc queue Notification/Analytics |
-| Notification Consumer | Đọc queue Notification | Xóa queue Billing, quản trị broker |
-| Thành phần quản lý topology | Khai báo/binding đúng tài nguyên đã được ủy quyền | Tài khoản `guest` từ xa hoặc quyền toàn hệ thống không cần thiết |
+| Order Publisher | Publish to allowed exchange and allowed routing patterns | Full permission to delete all queues |
+| Billing Consumer | Read Billing queue, additional ops if needed | Read Notification/Analytics queues |
+| Notification Consumer | Read Notification queue | Delete Billing queue, administer broker |
+| Topology management component | Declare/bind authorized resources only | Remote `guest` account or unnecessary cluster-wide permissions |
 
-Đối với **topic exchange**, RabbitMQ có cơ chế **topic permissions** để kiểm soát thêm routing key theo user khi phù hợp. Không đặt credential mặc định trong mã nguồn; dùng TLS khi đi qua mạng không tin cậy và quản lý secret theo từng dịch vụ.
+For **topic exchanges**, RabbitMQ offers **topic permissions** to further restrict routing keys per user when appropriate. Never leave default credentials in source code; use TLS over untrusted networks and manage secrets per service.
 
-## 12. Quy trình mở rộng hoặc đổi topology an toàn
+## 12. Safe Procedures for Expanding or Changing Topology
 
-### 12.1. Thêm consumer group mới
+### 12.1. Adding a New Consumer Group
 
-Theo thứ tự đề xuất:
+Recommended order:
 
-1. Định nghĩa nhu cầu sự kiện và schema/version mà nhóm mới hỗ trợ.
-2. Tạo queue, binding và DLQ/policy liên quan theo hạ tầng.
-3. Kiểm tra quyền, loại queue, trạng thái binding và khả năng chịu tải.
-4. Chạy consumer group mới; kiểm tra với event thử nghiệm có `eventId`.
-5. Chỉ sau đó mới bật những publisher hoặc luồng sự kiện mà nhóm mới cần.
-6. Nếu cần lịch sử, chạy backfill từ nguồn phù hợp với checkpoint và deduplication.
+1. Define the event requirements and schema/version supported by the new group.
+2. Create the queue, binding, and related DLQ/policies per infrastructure workflow.
+3. Verify permissions, queue type, binding state, and load capacity.
+4. Start the new consumer group; verify with a test event carrying an `eventId`.
+5. Only then enable any new publishers or event streams needed by that group.
+6. If historical data is required, run a backfill from an appropriate source with checkpoints and deduplication.
 
-Nếu hệ thống đã publish liên tục trước khi bước 2 hoàn tất, những event quá khứ **không tự vào queue mới**. Đây là lý do cần kế hoạch snapshot/backfill trong migration.
+If the system was already publishing continuously before step 2 finished, past events **will not automatically enter the new queue**. This is why migrations require a snapshot/backfill plan.
 
-### 12.2. Chuyển cùng nhóm từ một queue sang queue khác
+### 12.2. Moving the Same Group from One Queue to Another
 
-Nếu muốn thay queue type, policy hoặc tên queue:
+When changing queue type, policy, or queue name:
 
-- Tạo queue mới và binding/consumer tương ứng.
-- Xác định thời điểm chuyển publisher/binding hoặc các giai đoạn song song.
-- Theo dõi backlog queue cũ đến khi hết hoặc dùng quy trình chuyển message được kiểm chứng.
-- Chống trùng nếu một event có thể xuất hiện ở cả queue cũ và queue mới.
-- Kiểm tra rollback, retry/DLQ và ranh giới event ID trước khi xóa queue cũ.
+- Create the new queue and matching bindings/consumers.
+- Determine when to switch publishers/bindings or run parallel phases.
+- Monitor the old queue's backlog until drained or use a verified message-transfer process.
+- Deduplicate if an event can appear in both old and new queues.
+- Verify rollback, retry/DLQ, and event ID boundaries before deleting the old queue.
 
-**Không có một lệnh `queueDeclare` hay đổi DQT nào tự di chuyển message từ queue cũ sang queue mới.**
+**No `queueDeclare` command or DQT change automatically moves messages from an old queue to a new queue.**
 
-### 12.3. Thay đổi routing key/schema
+### 12.3. Changing Routing Keys/Schemas
 
-Khi publisher chuyển từ `commerce.order.created.v1` sang `commerce.order.created.v2`:
+When a publisher moves from `commerce.order.created.v1` to `commerce.order.created.v2`:
 
-- Binding Billing chính xác V1 **không nhận V2**.
-- Binding Notification `commerce.order.*.v1` **không nhận V2**.
-- Binding Analytics `commerce.#` **có thể nhận V2** dù consumer chưa hiểu V2.
+- Billing's exact V1 binding **will not receive V2**.
+- Notification's `commerce.order.*.v1` binding **will not receive V2**.
+- Analytics's `commerce.#` binding **can receive V2** even if the consumer does not yet understand V2.
 
-Để tránh thông điệp rơi vào queue không có khả năng xử lý, hãy triển khai consumer hỗ trợ V2 trước, hoặc tạo queue/binding V2 riêng. Kiểm thử cả **consumer V2 đọc message V1 cũ** nếu cùng queue giữ backlog V1. Bảo đảm định dạng body và metadata như `contentType`, `schemaVersion`, `messageId` thống nhất với routing key.
+To prevent messages from landing in queues unable to handle them, deploy V2-capable consumers first, or create a separate V2 queue/binding. Also test **V2 consumers reading older V1 messages** if the same queue holds a V1 backlog. Ensure body format and metadata like `contentType`, `schemaVersion`, and `messageId` align with the routing key.
 
-## 13. Ma trận kiểm thử topology
+## 13. Topology Test Matrix
 
-| Kiểm thử | Thao tác | Kết quả mong đợi |
+| Test | Action | Expected result |
 |---|---|---|
-| Một event cho ba nhóm | Publish `commerce.order.created.v1` một lần | Ba queue phù hợp đều có một bản sao logical |
-| Notification ngừng xử lý | Dừng riêng listener Notification, tiếp tục publish | Backlog Notification tăng; Billing/Analytics vẫn có thể xử lý |
-| Billing mở ba instance | Ba consumer cùng đọc `lab.billing.order-created` | Các instance chia delivery; không phải mỗi instance nhận đủ mọi event |
-| Sai routing key | Publish `warehouse.stock.low.v1` | Không vào ba queue mẫu; xử lý unroutable khi đúng điều kiện |
-| Thiếu một binding | Xóa binding Billing trong lab cô lập | Billing không nhận event mới dù hai queue kia vẫn nhận; `mandatory` không đủ phát hiện thiếu riêng Billing |
-| Hai binding khớp cùng queue | Thêm binding exact cho Notification ngoài wildcard | Một lần publish không nhân đôi message vì có hai binding tới cùng queue |
-| Consumer xử lý xong nhưng mất ack | Mô phỏng lỗi kết nối sau khi commit nghiệp vụ | Có thể nhận lại; idempotency chặn tác dụng phụ trùng |
-| Thêm queue mới sau sự kiện | Publish trước rồi mới tạo queue/binding | Queue mới không tự nhận lịch sử đã publish |
-| Schema V2 | Publish `commerce.order.created.v2` | Analytics có thể nhận; các nhóm còn lại theo binding không nhận |
-| Backlog vượt ngưỡng | Giảm tốc độ consumer/giới hạn queue trong lab | Quan sát ready/unacked, alert, TTL/overflow theo cấu hình |
+| One event for three groups | Publish `commerce.order.created.v1` once | All three matching queues receive one logical copy |
+| Notification stops processing | Stop only Notification listener, keep publishing | Notification backlog grows; Billing/Analytics keep processing |
+| Billing scales to three instances | Three consumers all read `lab.billing.order-created` | Instances share deliveries; not every instance gets every event |
+| Unmatched routing key | Publish `warehouse.stock.low.v1` | Enters none of the three sample queues; unroutable handling triggers if enabled |
+| Missing one binding | Delete Billing binding in isolated lab | Billing misses new events while the other two queues receive; `mandatory` alone does not catch missing Billing |
+| Two bindings match same queue | Add exact binding for Notification alongside wildcard | One publish does not duplicate messages due to two bindings to the same queue |
+| Consumer finishes then loses ACK | Simulate disconnect after business commit | May redeliver; idempotency blocks duplicate side effects |
+| New queue added after events | Publish first, then create queue/binding | New queue does not automatically receive previously published history |
+| Schema V2 | Publish `commerce.order.created.v2` | Analytics can receive; other groups do not per bindings |
+| Backlog exceeds threshold | Slow down consumer / set queue limit in lab | Observe ready/unacked, alerts, TTL/overflow per config |
 
-Mỗi bài kiểm thử nên lưu **event ID, routing key, số queue đích kỳ vọng, số ack và trạng thái xử lý nghiệp vụ**. Đừng chỉ kiểm tra queue depth tại một thời điểm: khi consumer đang chạy, message có thể đã được nhận/ack ngay nên `messages_ready=0` là trạng thái bình thường.
+Each test should record **event ID, routing key, expected destination queue count, ACK count, and business processing status**. Do not rely solely on queue depth at a single instant: when consumers are running, messages may be picked up and ACKed immediately so `messages_ready=0` is normal.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Billing và Notification cùng đọc queue `orders.events`. Vì sao có sự kiện chỉ một dịch vụ nhìn thấy?
+**Q1.** Billing and Notification both read queue `orders.events`. Why do some events reach only one service?
 
-**Đáp án:** Hai dịch vụ là competing consumers của một queue; mỗi delivery thường được giao một consumer, không được nhân bản theo nhóm dịch vụ.
+**Answer:** The two services are competing consumers on a single queue; each delivery is normally given to one consumer, not duplicated per service group.
 
-**Câu 2.** Muốn Billing và Notification đều xử lý mọi `order.created.v1`, có bắt buộc dùng fanout không?
+**Q2.** To make both Billing and Notification process every `order.created.v1`, is a fanout exchange mandatory?
 
-**Đáp án:** Không. Có thể dùng topic/direct exchange với **hai queue riêng** và binding cùng khớp routing key. Fanout phù hợp khi mọi nhóm đã binding đều cần mọi message của exchange.
+**Answer:** No. You can use a topic/direct exchange with **two separate queues** and bindings matching the same routing key. Fanout fits when all bound groups truly need every message sent to the exchange.
 
-**Câu 3.** Có nên tạo một queue cho mỗi instance Billing để tăng throughput?
+**Q3.** Should you create one queue per Billing instance to increase throughput?
 
-**Đáp án:** Thường không. Nhiều instance của cùng một nhóm nên cùng tiêu thụ từ **một queue nhóm** để chia tải. Một queue riêng cho từng instance dễ gây xử lý sự kiện lặp ở tất cả instance.
+**Answer:** Usually no. Multiple instances of the same group should consume from **one group queue** to share load. A separate queue per instance easily causes duplicate event processing across all instances.
 
-**Câu 4.** Nếu Billing ack event, Notification có mất bản sao event của mình không?
+**Q4.** If Billing ACKs an event, does Notification lose its copy of the event?
 
-**Đáp án:** Không. Ack có tác dụng trên delivery/queue tương ứng; queue Notification độc lập.
+**Answer:** No. ACK applies to that delivery/queue; the Notification queue is independent.
 
-**Câu 5.** Publisher nhận confirm và không có `basic.return`. Điều đó có chứng minh tất cả ba nhóm đã có message không?
+**Q5.** A publisher receives a confirm and no `basic.return`. Does that prove all three groups got the message?
 
-**Đáp án:** Không. Nếu message được route tới ít nhất một queue, `mandatory` không tự báo rằng queue Billing bị thiếu binding. Cần kiểm tra topology và các queue/consumer riêng.
+**Answer:** No. As long as the message is routed to at least one queue, `mandatory` does not report that Billing's queue is missing a binding. You must inspect topology and individual queues/consumers.
 
-**Câu 6.** Fraud Service tạo queue mới hôm nay có tự nhận mọi event Order từ tháng trước không?
+**Q6.** Will a Fraud Service creating a new queue today automatically receive all Order events from last month?
 
-**Đáp án:** Không. Cần backfill hoặc hệ thống lưu lịch sử/stream có khả năng replay phù hợp.
+**Answer:** No. You need a backfill or a history/stream system supporting replay.
 
-**Câu 7.** Consumer Notification nhận cùng `eventId` hai lần do mất kết nối trước ack. Có phải RabbitMQ tạo hai bản sao vì tách queue không?
+**Q7.** Notification consumer receives the same `eventId` twice due to disconnecting before ACK. Did RabbitMQ create two copies because queues were split?
 
-**Đáp án:** Không nhất thiết. Đây có thể là redelivery của cùng queue; cần cơ chế idempotency theo nhóm.
+**Answer:** Not necessarily. This can be a redelivery from the same queue; a per-group idempotency mechanism is needed.
 
-**Câu 8.** Vì sao binding `commerce.#` có thể nguy hiểm khi publisher thêm schema V2?
+**Q8.** Why can a `commerce.#` binding be dangerous when publishers add schema V2?
 
-**Đáp án:** Consumer nhận thêm event V2 dù code chưa hỗ trợ; phải kiểm tra version, hợp đồng dữ liệu và kế hoạch nâng cấp.
+**Answer:** The consumer starts receiving V2 events before its code supports them; versions, data contracts, and upgrade plans must be coordinated.
 
-## 15. Tổng kết
+## 15. Summary
 
-Để **mỗi dịch vụ nhận đủ những sự kiện mình đăng ký**, hãy sử dụng **một queue độc lập cho mỗi consumer group** và binding của queue đó vào exchange phù hợp. Một topic exchange có thể phân phối **một lần publish** đến nhiều queue; từng nhóm có backlog, consumer, acknowledgement và chính sách lỗi riêng. Ngược lại, nhiều consumer của cùng queue **chia nhau xử lý**, không tự nhận mỗi bên một bản sao.
+To ensure **every service receives all the events it subscribes to**, use **one independent queue per consumer group** and bind that queue to the appropriate exchange. One topic exchange can distribute a **single publish** to multiple queues; each group has its own backlog, consumers, acknowledgements, and error policies. Conversely, multiple consumers on the same queue **share processing**, rather than each receiving its own copy.
 
-Trong hệ thống RabbitMQ thực tế, tách queue là điều kiện về **định tuyến và phân chia trách nhiệm**, không phải bảo đảm exactly-once hoặc replay lịch sử. Cần kết hợp quản lý topology, publisher confirms/returns, consumer acknowledgements, retry/dead-letter, idempotency, schema version, quorum queue khi cần, giới hạn tải, phân quyền và giám sát broker/cluster để dữ liệu đến đúng nhóm và được xử lý một cách đáng tin cậy.
+In real RabbitMQ systems, splitting queues provides **routing and responsibility separation**, not exactly-once delivery or historical replay. Combine topology management, publisher confirms/returns, consumer acknowledgements, retry/dead-lettering, idempotency, schema versioning, quorum queues when needed, load limits, permissions, and broker/cluster monitoring so data reaches the right groups and is processed reliably.

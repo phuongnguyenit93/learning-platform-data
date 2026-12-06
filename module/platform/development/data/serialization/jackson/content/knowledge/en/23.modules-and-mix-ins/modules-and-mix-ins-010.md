@@ -1,52 +1,52 @@
-# Thiết kế module có thể kiểm thử độc lập với ứng dụng
+# Designing Modules Testable Independently of the Application
 
-Jackson Module là một gói cấu hình có thể đăng ký vào `ObjectMapper` để bổ sung cách Jackson hiểu và xử lý các kiểu dữ liệu. Module có thể cung cấp serializer, deserializer, key serializer, mix-in, ánh xạ kiểu trừu tượng, modifier và một số thành phần mở rộng khác. Khi thiết kế module tốt, phần tích hợp Jackson có thể được kiểm thử bằng một mapper nhỏ trong unit test, không cần khởi động toàn bộ ứng dụng Spring hoặc kết nối database, HTTP hay message broker.
+A Jackson Module is a configuration bundle that can be registered on an `ObjectMapper` to extend how Jackson understands and processes data types. A module can provide serializers, deserializers, key serializers, mix-ins, abstract type mappings, modifiers, and several other extension components. When a module is well designed, the Jackson integration can be tested using a small mapper in unit tests without starting the entire Spring application or connecting to databases, HTTP, or message brokers.
 
-Mục tiêu của một module độc lập là đóng gói một quy tắc JSON có ranh giới rõ ràng. Ví dụ, module tiền tệ có thể định nghĩa cách ghi và đọc value object `Money`; module đối tác có thể gắn mix-in cho kiểu thư viện bên thứ ba; module thời gian có thể chuẩn hóa một số kiểu legacy. Ứng dụng chỉ chịu trách nhiệm đăng ký module và cấu hình những phần thuộc hợp đồng của nó.
+The goal of an independent module is to encapsulate a JSON rule with clear boundaries. For instance, a currency module can define how to write and read a `Money` value object; a partner module can attach mix-ins for third-party library types; a date module can standardize certain legacy types. The application is only responsible for registering the module and configuring the parts belonging to its contract.
 
-Để đạt được khả năng kiểm thử độc lập, module cần phụ thuộc vào API Jackson và các kiểu domain cần thiết, tránh phụ thuộc vào Spring context, repository, HTTP request, biến môi trường hoặc một mapper toàn cục. Các thành phần bên trong module nên nhận cấu hình qua constructor hoặc được tạo từ những giá trị bất biến, sau đó có thể được kiểm thử trực tiếp.
+To achieve independent testability, the module should depend only on Jackson APIs and required domain types, avoiding dependencies on the Spring context, repositories, HTTP requests, environment variables, or a global mapper. Components inside the module should accept configuration through constructors or be created from immutable values, allowing them to be tested directly.
 
-## 1. Jackson Module là gì?
+## 1. What Is a Jackson Module?
 
-Trong Jackson Databind, `Module` là cơ chế đóng gói các thành phần mở rộng và đăng ký chúng vào mapper. Một module có thể bổ sung:
+In Jackson Databind, `Module` is the mechanism for packaging extension components and registering them on a mapper. A module can add:
 
-- Serializer cho kiểu Java.
-- Deserializer cho kiểu Java.
-- Serializer/deserializer cho tên khóa của `Map`.
-- Mix-in annotation cho class mà ứng dụng không thể sửa.
-- Ánh xạ abstract type sang implementation.
-- Bean serializer/deserializer modifier.
-- Value instantiator hoặc các thành phần mở rộng khác của Databind.
+- Serializers for Java types.
+- Deserializers for Java types.
+- Serializers/deserializers for `Map` key names.
+- Mix-in annotations for classes the application cannot modify.
+- Mappings from abstract types to implementations.
+- Bean serializer/deserializer modifiers.
+- Value instantiators or other Databind extension components.
 
-`SimpleModule` là lớp tiện ích để đăng ký các thành phần phổ biến mà không cần tự triển khai toàn bộ API `Module`. Với nhiều ứng dụng, kế thừa `SimpleModule` là cách đơn giản và dễ kiểm thử.
+`SimpleModule` is a utility class for registering common components without implementing the full `Module` API manually. For many applications, extending `SimpleModule` is simple and easy to test.
 
-Cần phân biệt Jackson Module với Java Platform Module System (JPMS). Jackson Module là một đối tượng cấu hình Databind được đăng ký vào `ObjectMapper`; nó không phải file `module-info.java` và không thay thế module Java ở cấp hệ thống.
+Distinguish Jackson Modules from the Java Platform Module System (JPMS). A Jackson Module is a Databind configuration object registered on `ObjectMapper`; it is not a `module-info.java` file and does not replace Java modules at the system level.
 
-## 2. Xác định ranh giới của module
+## 2. Defining Module Boundaries
 
-Một module nên có một mục đích dễ mô tả. Ví dụ:
+A module should have an easily describable purpose. For example:
 
-- `MoneyJacksonModule`: quy tắc JSON cho `Money`.
-- `PartnerApiJacksonModule`: serializer, deserializer và mix-in dành cho hợp đồng đối tác.
-- `LegacyDateJacksonModule`: cách xử lý một số kiểu ngày giờ legacy.
-- `ThirdPartyTypesJacksonModule`: mix-in cho các kiểu thư viện bên ngoài.
+- `MoneyJacksonModule`: JSON rules for `Money`.
+- `PartnerApiJacksonModule`: serializers, deserializers, and mix-ins dedicated to the partner contract.
+- `LegacyDateJacksonModule`: handling for certain legacy date/time types.
+- `ThirdPartyTypesJacksonModule`: mix-ins for external library types.
 
-Tránh tạo một module khổng lồ chứa mọi tùy chỉnh của ứng dụng. Khi module có nhiều quy tắc không liên quan, việc đăng ký, kiểm thử, thay đổi và tái sử dụng trở nên khó khăn.
+Avoid creating a giant module containing all application customizations. When a module contains many unrelated rules, registering, testing, modifying, and reusing it becomes difficult.
 
-Một module độc lập nên có các đặc điểm:
+An independent module should have these characteristics:
 
-1. Có tên và trách nhiệm rõ ràng.
-2. Không tự tạo hoặc giữ một `ObjectMapper` toàn cục.
-3. Không truy cập Spring bean, repository, database hay HTTP request.
-4. Nhận các tùy chọn cần thiết qua constructor hoặc cấu hình bất biến.
-5. Không phụ thuộc vào thứ tự khởi tạo của toàn bộ ứng dụng.
-6. Có unit test đăng ký module vào mapper tối giản.
-7. Có thể được ứng dụng khác tái sử dụng mà không phải sao chép logic.
-8. Không âm thầm thay đổi những kiểu dữ liệu ngoài phạm vi đã công bố.
+1. Has a clear name and responsibility.
+2. Does not create or hold a global `ObjectMapper`.
+3. Does not access Spring beans, repositories, databases, or HTTP requests.
+4. Accepts required options via constructor or immutable configuration.
+5. Does not depend on the initialization order of the entire application.
+6. Has unit tests registering the module on a minimal mapper.
+7. Can be reused by other applications without copying logic.
+8. Does not silently alter data types outside its declared scope.
 
-## 3. Ví dụ: tạo Money value object
+## 3. Example: Creating the Money Value Object
 
-Ta dùng `Money` làm kiểu nghiệp vụ xuyên suốt bài học. Giá trị gồm số tiền và đơn vị tiền tệ:
+We use `Money` as the business type throughout this lesson. A value consists of an amount and a currency:
 
 ~~~java
 import java.math.BigDecimal;
@@ -61,7 +61,7 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ~~~
 
-Hợp đồng JSON của module được xác định là một object:
+The module's JSON contract is defined as an object:
 
 ~~~json
 {
@@ -70,13 +70,13 @@ Hợp đồng JSON của module được xác định là một object:
 }
 ~~~
 
-Amount được biểu diễn bằng chuỗi thập phân để tránh client phải parse giá trị tài chính qua kiểu dấu phẩy động binary64. Currency là mã ISO 4217. Đây là lựa chọn hợp đồng của ví dụ; một hệ thống khác có thể chọn JSON number nếu miền giá trị và consumer cho phép.
+`amount` is represented as a decimal string so clients avoid parsing financial values through binary64 floating-point types. `currency` is an ISO 4217 code. This is the contract choice for this example; another system may choose a JSON number if value ranges and consumers allow.
 
-Module sẽ cung cấp cả serializer và deserializer để kiểu `Money` có thể được ghi và đọc theo cùng một cấu trúc.
+The module will provide both a serializer and a deserializer so `Money` can be written and read with the same structure.
 
-## 4. Viết serializer và deserializer tách biệt
+## 4. Writing Isolated Serializers and Deserializers
 
-Serializer chịu trách nhiệm chuyển `Money` thành JSON. Nó không cần biết ứng dụng đang chạy trong Spring, đang ghi HTTP response hay đang xuất file.
+The serializer is responsible for converting `Money` to JSON. It does not need to know whether the application runs in Spring, writes HTTP responses, or exports files.
 
 ~~~java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -109,7 +109,7 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ~~~
 
-Deserializer đọc cấu trúc tương ứng và tạo lại value object:
+The deserializer reads the corresponding structure and reconstructs the value object:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonParser;
@@ -171,13 +171,13 @@ public final class MoneyDeserializer extends StdDeserializer<Money> {
 }
 ~~~
 
-Trong code thực tế, hãy quyết định rõ có cho phép field thừa hay không, có chấp nhận amount dạng JSON number hay chỉ string, có giới hạn scale hay không và lỗi nào được trả về cho client. Ví dụ trên cố ý yêu cầu amount là chuỗi và currency là chuỗi để hợp đồng không mơ hồ.
+In real code, decide explicitly whether extra fields are allowed, whether `amount` accepts JSON numbers or only strings, whether scale is restricted, and what errors are returned to clients. The example above intentionally requires `amount` as a string and `currency` as a string so the contract is unambiguous.
 
-Serializer và deserializer là hai thành phần riêng. Có thể chỉ đăng ký serializer nếu ứng dụng chỉ xuất dữ liệu; nhưng nếu `Money` được dùng trong request DTO hoặc cần round-trip, module nên cung cấp deserializer tương ứng.
+Serializers and deserializers are two separate components. You can register only a serializer if the application only outputs data; however, if `Money` is used in request DTOs or requires round-tripping, the module should provide the corresponding deserializer.
 
-## 5. Đóng gói chúng trong SimpleModule
+## 5. Packaging Them in SimpleModule
 
-Tạo một lớp module chịu trách nhiệm đăng ký các handler:
+Create a module class responsible for registering the handlers:
 
 ~~~java
 import com.fasterxml.jackson.databind.module.SimpleModule;
@@ -191,9 +191,9 @@ public final class MoneyJacksonModule extends SimpleModule {
 }
 ~~~
 
-Lớp module chỉ cần biết kiểu `Money` và các serializer/deserializer tương ứng. Nó không cần biết mapper nào sẽ sử dụng, mapper thuộc ứng dụng nào hoặc request đến từ đâu.
+The module class only needs to know `Money` and its corresponding serializer/deserializer. It does not need to know which mapper will use it, which application owns the mapper, or where requests originate.
 
-Đăng ký module vào mapper:
+Register the module on the mapper:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -201,17 +201,17 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Sau khi đăng ký, Databind tự chọn `MoneySerializer` khi ghi `Money` và `MoneyDeserializer` khi đọc `Money`.
+After registration, Databind automatically selects `MoneySerializer` when writing `Money` and `MoneyDeserializer` when reading `Money`.
 
-### 5.1. Vì sao nên tạo module riêng?
+### 5.1. Why Create a Dedicated Module?
 
-Nếu đăng ký serializer trực tiếp ở nhiều nơi và mỗi nơi tự xây dựng handler, quy tắc có thể bị phân tán. Khi gom vào `MoneyJacksonModule`, ta có một đơn vị cấu hình có tên, có thể đăng ký, kiểm thử và tái sử dụng như một thành phần.
+If serializers are registered directly in multiple places and each place constructs handlers separately, rules can become scattered. Grouping into `MoneyJacksonModule` gives you a named configuration unit that can be registered, tested, and reused as one component.
 
-Module cũng giúp ứng dụng tránh phải biết chi tiết serializer nào cần gắn cho kiểu nào. Composition root chỉ cần đăng ký module theo hợp đồng.
+Modules also prevent the application from needing to know which serializer attaches to which type. The composition root simply registers the module according to the contract.
 
-## 6. Kiểm thử module độc lập bằng ObjectMapper tối giản
+## 6. Testing the Module Independently with a Minimal ObjectMapper
 
-Đây là phần cốt lõi của yêu cầu “kiểm thử độc lập với ứng dụng”. Unit test không cần tạo Spring application context, không cần khởi tạo controller và không cần kết nối database. Chỉ cần một mapper được cấu hình với module đang kiểm thử.
+This is the core of "testing independently of the application." Unit tests do not need to create a Spring application context, instantiate controllers, or connect to a database. They only need a mapper configured with the module under test.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -279,13 +279,13 @@ class MoneyJacksonModuleTest {
 }
 ~~~
 
-Các test này chứng minh module hoạt động với Jackson Databind mà không phụ thuộc vào cấu hình của ứng dụng. Chúng cũng giúp phát hiện trường hợp module quên đăng ký serializer hoặc deserializer.
+These tests prove the module works with Jackson Databind without depending on application configuration. They also catch cases where the module forgot to register a serializer or deserializer.
 
-Một test module độc lập nên tập trung vào hợp đồng JSON của module: token, tên field, kiểu dữ liệu, null, giá trị biên và round-trip nếu được hỗ trợ. Test không cần khởi động Spring chỉ để xác nhận serializer ghi đúng object.
+An independent module test should focus on the module's JSON contract: tokens, field names, data types, nulls, boundary values, and round-trips if supported. Tests do not need to start Spring merely to confirm a serializer writes the right object.
 
-## 7. Kiểm thử dữ liệu không hợp lệ
+## 7. Testing Invalid Data
 
-Module không chỉ cần xử lý dữ liệu hợp lệ. Deserializer cần từ chối dữ liệu không phù hợp với hợp đồng.
+Modules do not only need to handle valid data. Deserializers must reject data that does not conform to the contract.
 
 ~~~java
 @Test
@@ -319,13 +319,13 @@ void rejectsUnknownCurrencyCode() {
 }
 ~~~
 
-Có thể bổ sung test cho JSON root không phải object, thiếu amount hoặc currency, amount rỗng/sai cú pháp/quá lớn, currency null hoặc mã không tồn tại, field thừa nếu hợp đồng yêu cầu strict schema, giá trị âm hoặc scale không được domain cho phép, và JSON null.
+You can add tests for non-object JSON roots, missing `amount` or `currency`, empty/malformed/oversized `amount`, null or nonexistent `currency` codes, extra fields if the contract requires a strict schema, negative values or scales disallowed by the domain, and JSON null.
 
-Nếu module có giới hạn nghiệp vụ như amount tối đa hoặc scale, hãy xác định liệu đó là invariant của `Money` hay chính sách của API. Quy tắc thuộc domain nên được bảo vệ ở constructor/factory; module tập trung chuyển đổi JSON và báo lỗi có ngữ cảnh.
+If the module enforces business limits such as maximum amount or scale, decide whether those are `Money` invariants or API policies. Domain rules should be protected in constructors/factories; the module focuses on JSON conversion and reporting contextual errors.
 
-## 8. Module có thể kiểm thử bằng nhiều mapper cấu hình khác nhau
+## 8. Modules Can Be Tested with Differently Configured Mappers
 
-Một module nên phối hợp với các cấu hình mapper thông thường mà không cần kiểm soát toàn bộ mapper. Ví dụ, cùng module có thể được dùng với naming strategy hoặc feature khác:
+A module should cooperate with common mapper configurations without needing to control the entire mapper. For example, the same module can be used with different naming strategies or features:
 
 ~~~java
 ObjectMapper snakeCaseMapper = JsonMapper.builder()
@@ -339,15 +339,15 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Serializer ghi trực tiếp tên token bằng `JsonGenerator`, nên tên `amount` và `currency` được quyết định bởi serializer. Naming strategy dành cho bean property không tự động đổi tên mà serializer ghi thủ công. Đây là điều cần tài liệu hóa trong module contract.
+Because the serializer writes token names directly via `JsonGenerator`, the names `amount` and `currency` are determined by the serializer. Naming strategies meant for bean properties do not automatically rename names written manually by a serializer. Document this in the module contract.
 
-Đối với deserializer, việc bật strict unknown properties ở mapper không nhất thiết tự động kiểm soát field thừa bên trong custom deserializer. Nếu deserializer tự đọc `JsonNode`, chính nó phải kiểm tra tập key cho phép nếu cần strict schema.
+For deserializers, enabling strict unknown properties on the mapper does not automatically enforce extra-field checks inside a custom deserializer. If the deserializer reads `JsonNode` directly, it must validate the allowed key set itself if a strict schema is required.
 
-## 9. Kiểm thử mix-in trong một module
+## 9. Testing Mix-ins Inside a Module
 
-Module không chỉ đăng ký serializer/deserializer. Nó còn có thể gắn mix-in cho class mà ứng dụng không sở hữu, ví dụ một kiểu từ thư viện bên thứ ba.
+Modules do not register only serializers/deserializers. They can also attach mix-ins to classes the application does not own, such as a type from a third-party library.
 
-Giả sử thư viện cung cấp:
+Suppose a library provides:
 
 ~~~java
 public class VendorAddress {
@@ -356,7 +356,7 @@ public class VendorAddress {
 }
 ~~~
 
-Ứng dụng muốn đổi tên JSON mà không sửa class thư viện. Tạo mix-in:
+The application wants to change JSON names without editing the library class. Create a mix-in:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -370,7 +370,7 @@ abstract class VendorAddressMixin {
 }
 ~~~
 
-Đăng ký mix-in trong module:
+Register the mix-in in the module:
 
 ~~~java
 public final class VendorApiJacksonModule extends SimpleModule {
@@ -384,13 +384,13 @@ public final class VendorApiJacksonModule extends SimpleModule {
 }
 ~~~
 
-Unit test có thể tạo mapper chỉ với module này rồi kiểm tra output của `VendorAddress`. Không cần chạy ứng dụng chính hoặc gọi vendor service.
+Unit tests can build a mapper with just this module and check the output of `VendorAddress`. There is no need to run the main application or call vendor services.
 
-Mix-in nên được đặt cùng module sở hữu hợp đồng tích hợp. Nếu mix-in chỉ có ý nghĩa với một đối tác, không nên gắn nó vào module dùng chung cho mọi API vì có thể làm thay đổi JSON ngoài phạm vi.
+Mix-ins should live with the module that owns the integration contract. If a mix-in is only meaningful for one partner, do not place it in a module shared across all APIs because it can alter JSON out of scope.
 
-## 10. Khi nào cần triển khai Module hoặc ghi đè setupModule?
+## 10. When Should You Implement Module or Override setupModule?
 
-Với các trường hợp thông thường, `SimpleModule` đủ dùng. Khi cần đăng ký một cơ chế nâng cao như `BeanSerializerModifier`, có thể ghi đè `setupModule()`:
+For common cases, `SimpleModule` is sufficient. When needing to register an advanced mechanism such as `BeanSerializerModifier`, override `setupModule()`:
 
 ~~~java
 public final class AuditJacksonModule extends SimpleModule {
@@ -409,32 +409,32 @@ public final class AuditJacksonModule extends SimpleModule {
 }
 ~~~
 
-Gọi `super.setupModule(context)` để các serializer, deserializer, mix-in hoặc cấu hình đã đăng ký qua API của `SimpleModule` được cài đặt. Sau đó mới thêm modifier hoặc extension khác.
+Call `super.setupModule(context)` so serializers, deserializers, mix-ins, or configurations registered via `SimpleModule` APIs are installed. Then add modifiers or other extensions.
 
-Nếu triển khai trực tiếp `Module`, cần cung cấp tên, version và đăng ký các thành phần qua `SetupContext`. Cách này có thể cần thiết cho module phức tạp, nhưng tạo nhiều mã nền hơn. Chỉ chọn khi API của `SimpleModule` không đáp ứng mục tiêu.
+If implementing `Module` directly, provide a name, version, and register components via `SetupContext`. This may be needed for complex modules, though it adds boilerplate. Choose it only when `SimpleModule`'s API cannot meet the goal.
 
-Mọi thành phần được thêm vào `SetupContext` nên có thể được kiểm thử riêng. Ví dụ modifier có thể có unit test kiểm tra cách nó thay đổi serializer của một bean cụ thể; module test kiểm tra modifier đã được đăng ký vào mapper.
+Every component added to `SetupContext` should be individually testable. For instance, a modifier can have unit tests verifying how it alters a specific bean's serializer; a module test verifies the modifier was registered on the mapper.
 
-## 11. Tránh để module phụ thuộc vào ứng dụng
+## 11. Avoiding Module Dependencies on the Application
 
-Một module khó kiểm thử độc lập thường chứa logic thuộc tầng ứng dụng. Ví dụ:
+A module that is hard to test independently often contains application-layer logic. For example:
 
 ~~~java
 public final class MoneyJacksonModule extends SimpleModule {
     public MoneyJacksonModule(ApplicationContext context) {
         MoneyService service = context.getBean(MoneyService.class);
-        // Đăng ký serializer sử dụng service.
+        // Register serializer using the service.
     }
 }
 ~~~
 
-Thiết kế này buộc unit test phải tạo Spring context hoặc giả lập container chỉ để kiểm tra Jackson. Nó cũng làm module khó tái sử dụng trong command-line tool, batch job hoặc ứng dụng khác.
+This design forces unit tests to create a Spring context or mock containers just to test Jackson. It also makes the module difficult to reuse in command-line tools, batch jobs, or other applications.
 
-Tương tự, tránh truy cập repository từ serializer/deserializer, gọi HTTP hoặc message broker trong quá trình serialize, đọc trực tiếp biến môi trường hoặc file cấu hình trong serializer, dùng static global mapper, lưu request/session context vào serializer dùng chung, gọi `new ObjectMapper()` bên trong serializer để xử lý object lồng nhau, hoặc thực hiện nghiệp vụ như tính giá, phân quyền hay quyết định trạng thái trong serializer.
+Similarly, avoid accessing repositories from serializers/deserializers, making HTTP or message broker calls during serialization, reading environment variables or config files directly inside serializers, using static global mappers, storing request/session context in shared serializers, calling `new ObjectMapper()` inside serializers to handle nested objects, or executing business logic such as pricing, authorization, or state transitions inside serializers.
 
-Serializer và deserializer nên là adapter chuyển đổi giữa model Java và JSON. Logic nghiệp vụ nên được xử lý trước hoặc sau ranh giới này.
+Serializers and deserializers should be adapters converting between Java models and JSON. Business logic should be handled before or after this boundary.
 
-Nếu serializer thực sự cần một tham số cấu hình, hãy truyền giá trị đó qua constructor của module hoặc serializer:
+If a serializer genuinely needs a configuration parameter, pass that value through the constructor of the module or serializer:
 
 ~~~java
 public final class MoneyJacksonModule extends SimpleModule {
@@ -445,21 +445,21 @@ public final class MoneyJacksonModule extends SimpleModule {
 }
 ~~~
 
-Tham số nên được xác thực và lưu bất biến. Module có thể được kiểm thử với nhiều cấu hình bằng cách tạo module/mapper riêng cho từng test.
+Parameters should be validated and stored immutably. The module can be tested under multiple configurations by creating separate modules/mappers per test.
 
-## 12. Tránh thay đổi ObjectMapper toàn cục từ module
+## 12. Avoiding Mutating Global ObjectMapper from a Module
 
-Module nên đăng ký các thành phần thuộc phạm vi của nó. Không nên dùng module như một cách âm thầm thay đổi mọi feature của ứng dụng mà không tài liệu hóa.
+A module should register components within its own scope. Do not use a module to silently alter application-wide features without documentation.
 
-Nếu module cần bật một feature để serializer hoạt động, hãy cân nhắc feature đó có thật sự là điều kiện của serializer không, có thể xử lý cục bộ trong serializer/deserializer không, feature có ảnh hưởng đến các kiểu khác không, và việc bật feature có phải một phần công khai của module contract không.
+If a module requires enabling a feature for its serializer to work, consider whether that feature is truly a prerequisite for the serializer, whether it can be handled locally inside the serializer/deserializer, whether the feature affects other types, and whether enabling the feature is an explicit part of the module contract.
 
-Các cấu hình ảnh hưởng rộng như timezone mặc định, unknown property handling, default typing hoặc visibility nên thường được quản lý tại composition root của ứng dụng. Nếu module yêu cầu một cấu hình toàn cục, hãy công bố rõ và có test chứng minh tác động.
+Broad settings such as default timezone, unknown property handling, default typing, or visibility should normally be managed at the application's composition root. If a module requires a global setting, publish it clearly and include tests proving its effect.
 
-Không sửa mapper sau khi mapper đã được dùng bởi nhiều thread. Cấu hình mapper/module cần hoàn tất trước khi ứng dụng bắt đầu xử lý request.
+Do not mutate a mapper after it has been used by multiple threads. Mapper/module configuration must finish before the application starts handling requests.
 
-## 13. Module có thể được đóng gói thành thư viện riêng
+## 13. Modules Can Be Packaged as Separate Libraries
 
-Khi module có thể tái sử dụng, có thể đặt nó trong một Gradle/Maven module riêng, ví dụ:
+When a module is reusable, place it in a separate Gradle/Maven module, for example:
 
 ~~~text
 money-jackson/
@@ -476,9 +476,9 @@ money-jackson/
           MoneyJacksonModuleTest.java
 ~~~
 
-Thư viện nên khai báo dependency Jackson phù hợp và tránh kéo theo framework không cần thiết. Nếu module chỉ dùng Jackson Databind, không cần thêm Spring Boot chỉ để đăng ký serializer.
+The library should declare appropriate Jackson dependencies and avoid pulling in unnecessary frameworks. If the module only uses Jackson Databind, do not add Spring Boot merely to register a serializer.
 
-Ứng dụng sử dụng thư viện:
+Consuming application:
 
 ~~~gradle
 dependencies {
@@ -486,7 +486,7 @@ dependencies {
 }
 ~~~
 
-Sau đó đăng ký module tại cấu hình mapper:
+Then register the module in mapper configuration:
 
 ~~~java
 @Bean
@@ -497,24 +497,24 @@ ObjectMapper objectMapper() {
 }
 ~~~
 
-Trong ứng dụng Spring Boot, nên tích hợp module với mapper do Boot quản lý bằng bean `Module` hoặc cơ chế customizer tương ứng. Không thay mapper mặc định nếu chỉ cần bổ sung module và framework đã cấu hình các module khác.
+In Spring Boot applications, integrate the module with the Boot-managed mapper using a `Module` bean or corresponding customizer mechanism. Do not replace the default mapper if you only need to add a module and the framework has already configured other modules.
 
-### 13.1. Quản lý phiên bản Jackson
+### 13.1. Managing Jackson Versions
 
-Jackson gồm các artifact như `jackson-core`, `jackson-annotations` và `jackson-databind`. Module nên dùng phiên bản tương thích với ứng dụng tiêu thụ nó. Tránh đóng gói một bộ Jackson khác biệt hoặc ép ứng dụng nâng/hạ version không cần thiết.
+Jackson consists of artifacts such as `jackson-core`, `jackson-annotations`, and `jackson-databind`. A module should use versions compatible with consuming applications. Avoid bundling a divergent Jackson set or forcing applications to upgrade/downgrade versions unnecessarily.
 
-Các lưu ý:
+Notes:
 
-- Dùng dependency management/BOM của dự án để giữ các artifact Jackson tương thích.
-- Không khai báo nhiều phiên bản `jackson-databind` xung đột trong cùng runtime.
-- Kiểm tra API đang dùng có tồn tại trong phiên bản tối thiểu mà thư viện hỗ trợ không.
-- Nếu module phát hành công khai, công bố dải phiên bản Jackson được hỗ trợ.
-- Kiểm thử với các phiên bản mục tiêu nếu thư viện cần hỗ trợ nhiều dòng Jackson.
-- Không giả định mã biên dịch với Jackson 2.x sẽ không cần điều chỉnh khi chuyển sang Jackson 3.x.
+- Use the project's dependency management/BOM to keep Jackson artifacts compatible.
+- Do not place multiple conflicting `jackson-databind` versions in the same runtime.
+- Verify the APIs used exist in the minimum version supported by the library.
+- If the module is published broadly, state the supported Jackson version range.
+- Test against target versions if the library must support multiple Jackson lines.
+- Do not assume code compiled against Jackson 2.x will require no adjustments when moving to Jackson 3.x.
 
-## 14. Đăng ký module tường minh và tự động
+## 14. Explicit vs. Automatic Module Registration
 
-Cách dễ kiểm soát nhất là đăng ký module rõ ràng:
+The easiest approach to control is registering the module explicitly:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -522,31 +522,31 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Jackson cũng có cơ chế tìm module qua `findAndRegisterModules()` trong những ứng dụng đóng gói module theo cơ chế service discovery. Cơ chế tự động giúp giảm cấu hình thủ công nhưng làm các module được phát hiện phụ thuộc vào classpath và metadata service loader.
+Jackson also has a mechanism to discover modules via `findAndRegisterModules()` in applications packaging modules using service discovery. Automatic discovery reduces manual configuration, yet makes discovered modules depend on the classpath and service loader metadata.
 
-Với module nghiệp vụ quan trọng, đăng ký tường minh thường giúp người đọc hiểu mapper đang dùng những quy tắc nào. Nếu dùng auto-discovery, cần kiểm tra artifact đã khai báo provider đúng cách và có test xác nhận module thực sự được phát hiện.
+For critical business modules, explicit registration helps readers see which rules the mapper uses. If using auto-discovery, verify the artifact properly declares its provider and include tests confirming the module is actually discovered.
 
-Không nên vừa đăng ký thủ công vừa tự động phát hiện cùng một module nếu chưa hiểu hành vi trùng lặp của phiên bản đang dùng. Chọn một chính sách đăng ký và ghi rõ trong cấu hình ứng dụng.
+Do not simultaneously register manually and auto-discover the same module unless you understand the duplicate-handling behavior of the active version. Choose one registration policy and document it in application configuration.
 
-## 15. Kiểm thử module theo nhiều cấp
+## 15. Testing Modules at Multiple Levels
 
-Một module độc lập có thể được kiểm thử theo các cấp sau:
+An independent module can be tested at the following levels:
 
-| Cấp test | Mục tiêu | Có cần khởi động ứng dụng? |
+| Test Level | Goal | Needs Application Startup? |
 |---|---|---|
-| Unit test serializer | Token và cấu trúc JSON do serializer ghi | Không |
-| Unit test deserializer | Kiểu đầu vào, validation và lỗi mapping | Không |
-| Module registration test | Mapper thực sự sử dụng handler của module | Không |
-| Mix-in test | Annotation từ mix-in có hiệu lực | Không |
-| Compatibility test | Module hoạt động với cấu hình Jackson mục tiêu | Không cần Spring |
-| Integration test | Spring Boot đăng ký module vào HTTP converter | Có thể cần context MVC |
-| Contract test | Response/request thực tế phù hợp schema API | Thường cần tầng ứng dụng hoặc test slice |
+| Serializer unit test | Tokens and JSON structure written by serializer | No |
+| Deserializer unit test | Input types, validation, and mapping errors | No |
+| Module registration test | Mapper actually uses the module's handlers | No |
+| Mix-in test | Annotations from mix-in take effect | No |
+| Compatibility test | Module works with target Jackson settings | Does not need Spring |
+| Integration test | Spring Boot registers module on HTTP converter | May need MVC context |
+| Contract test | Actual response/request matches API schema | Often needs application layer or test slice |
 
-Không cần dùng integration test để kiểm tra mọi trường hợp của serializer. Unit test module nên bao phủ phần lớn logic chuyển đổi. Integration test chỉ xác nhận ranh giới tích hợp: framework đã đăng ký module và endpoint sử dụng đúng mapper.
+You do not need integration tests to cover every serializer edge case. Module unit tests should cover most conversion logic. Integration tests only confirm the integration boundary: the framework registered the module and endpoints use the right mapper.
 
-## 16. Kiểm thử rằng module không làm thay đổi kiểu ngoài phạm vi
+## 16. Testing That the Module Does Not Alter Out-of-Scope Types
 
-Module tốt chỉ tác động đến các kiểu mà nó sở hữu hoặc được thiết kế để mở rộng. Nên có test xác nhận kiểu Java thông thường vẫn serialize theo mặc định:
+A well-behaved module affects only the types it owns or is designed to extend. Include a test confirming ordinary Java types still serialize with default behavior:
 
 ~~~java
 @Test
@@ -566,15 +566,15 @@ public record SimpleMessage(String value) {
 }
 ~~~
 
-Test này giúp phát hiện module vô tình cài modifier hoặc cấu hình rộng làm thay đổi bean không liên quan.
+This test catches cases where a module accidentally installs modifiers or broad configuration altering unrelated beans.
 
-Nếu module có `BeanSerializerModifier`, mix-in toàn cục hoặc default typing, phạm vi ảnh hưởng có thể rộng hơn serializer cho một class. Khi đó, cần test cả kiểu nằm trong và ngoài phạm vi.
+If a module includes a `BeanSerializerModifier`, global mix-ins, or default typing, the blast radius can be wider than a single-class serializer. In that case, test both in-scope and out-of-scope types.
 
-## 17. Kiểm thử đăng ký trùng và thứ tự module
+## 17. Testing Duplicate Registration and Module Order
 
-Một ứng dụng có thể đăng ký nhiều module. Nếu hai module cùng đăng ký serializer cho một kiểu, kết quả phụ thuộc quy tắc đăng ký và thứ tự xử lý của Jackson. Không nên để hai module cùng sở hữu một kiểu mà không có quy ước.
+An application can register multiple modules. If two modules both register a serializer for the same type, the outcome depends on Jackson's registration rules and processing order. Do not let two modules own the same type without a convention.
 
-Ví dụ cấu hình dễ gây nhầm:
+Confusing configuration example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -583,20 +583,20 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu cả hai module đều đăng ký serializer cho `Money`, người đọc khó biết hợp đồng nào có hiệu lực. Hãy có một module duy nhất sở hữu serializer cho kiểu đó, hoặc tạo mapper riêng cho hai hợp đồng khác nhau.
+If both modules register a serializer for `Money`, readers cannot easily tell which contract is active. Have a single module own the serializer for that type, or create separate mappers for two distinct contracts.
 
-Test cấu hình hoàn chỉnh có thể xác nhận output của mapper sau khi tất cả module được đăng ký. Nhưng unit test của từng module vẫn nên chạy độc lập để lỗi được định vị nhanh.
+Full configuration tests can verify the mapper's output after all modules are registered. Yet each module's unit tests should still run independently so failures are quickly localized.
 
-## 18. Thiết kế cấu hình module bằng constructor
+## 18. Designing Module Configuration with Constructors
 
-Nếu module cần tùy chọn, hãy mô hình hóa chúng thành một cấu hình nhỏ, bất biến và kiểm tra ngay khi tạo:
+If a module requires options, model them as a small, immutable configuration validated upon construction:
 
 ~~~java
 public record MoneyJsonSettings(boolean amountAsString) {
 }
 ~~~
 
-Module nhận cấu hình:
+Module accepting configuration:
 
 ~~~java
 public final class ConfigurableMoneyModule extends SimpleModule {
@@ -612,78 +612,78 @@ public final class ConfigurableMoneyModule extends SimpleModule {
 }
 ~~~
 
-Trong ứng dụng, cấu hình được tạo từ application properties rồi truyền vào module. Trong unit test, test có thể tạo trực tiếp settings mà không cần Spring configuration binding.
+In the application, configuration is built from application properties and passed into the module. In unit tests, tests can instantiate settings directly without Spring configuration binding.
 
-Nếu tùy chọn làm thay đổi kiểu token hoặc cấu trúc JSON, nó là một phần của API contract. Không nên để giá trị mặc định phụ thuộc vào môi trường máy chạy mà không được tài liệu hóa.
+If an option alters token types or JSON structure, it is part of the API contract. Do not let default values depend on the host machine environment without documentation.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-### Tạo ObjectMapper bên trong module
+### Creating an ObjectMapper Inside the Module
 
-Module không nên tự tạo mapper để xử lý dữ liệu. Mapper do ứng dụng sở hữu và module chỉ đăng ký thành phần mở rộng. Nếu module tạo mapper riêng, nó có thể bỏ qua cấu hình chung và tạo hai chính sách JSON khác nhau.
+A module should not construct a mapper to process data. The application owns the mapper and the module merely registers extension components. If a module creates its own mapper, it can bypass shared configuration and produce two different JSON policies.
 
-### Phụ thuộc vào Spring context
+### Depending on the Spring Context
 
-Serializer lấy service từ application context làm unit test trở nên nặng và khiến thư viện không thể dùng ngoài Spring. Hãy đưa logic nghiệp vụ ra khỏi serializer hoặc truyền một cấu hình bất biến.
+Serializers pulling services from the application context make unit tests heavy and prevent using the library outside Spring. Move business logic out of serializers or pass immutable configuration.
 
-### Đăng ký module nhưng test không dùng module
+### Registering a Module While Tests Bypass the Module
 
-Test chỉ gọi serializer trực tiếp không chứng minh mapper thực tế đã đăng ký đúng. Hãy tạo mapper qua builder và gọi `writeValueAsString()`/`readValue()` để kiểm tra registration.
+Tests calling a serializer directly do not prove the actual mapper registered it properly. Build the mapper via builder and call `writeValueAsString()`/`readValue()` to verify registration.
 
-### Module có quá nhiều trách nhiệm
+### Giving a Module Too Many Responsibilities
 
-Một module trộn tiền tệ, ngày giờ, security, entity và mọi API đối tác sẽ khó tái sử dụng. Tách theo hợp đồng hoặc nhóm kiểu có liên quan.
+A module mixing currency, dates, security, entities, and all partner APIs becomes hard to reuse. Split by contract or related type groups.
 
-### Không kiểm tra phiên bản Jackson
+### Not Checking Jackson Versions
 
-API của Jackson có thể thay đổi giữa các dòng major. Khai báo dependency và API hỗ trợ cần phù hợp với phiên bản ứng dụng.
+Jackson APIs can change across major release lines. Declared dependencies and supported APIs must match the application's version.
 
-### Hai module cùng đăng ký một kiểu
+### Two Modules Registering the Same Type
 
-Khi có nhiều serializer cho cùng kiểu, kết quả phụ thuộc registration/configuration. Xác định một nơi sở hữu hoặc tách mapper theo hợp đồng.
+When multiple serializers exist for the same type, results depend on registration/configuration. Designate a single owner or separate mappers by contract.
 
-### Dùng module để thay đổi chính sách toàn cục bất ngờ
+### Using a Module to Unexpectedly Alter Global Policies
 
-Các feature như default typing, visibility hoặc unknown property handling có thể ảnh hưởng toàn bộ ứng dụng. Công bố rõ tác động và kiểm thử các kiểu không liên quan.
+Features like default typing, visibility, or unknown property handling can affect the entire application. Document the impact clearly and test unrelated types.
 
-### Dùng module test thay cho integration test
+### Using Module Tests Instead of Integration Tests
 
-Unit test module chứng minh logic Jackson; nó không chứng minh Spring MVC đang dùng đúng mapper. Cần một test tích hợp nhỏ ở ranh giới framework nếu ứng dụng có yêu cầu đó.
+Module unit tests prove Jackson logic; they do not prove Spring MVC uses the right mapper. Include a small integration test at the framework boundary when required by the application.
 
-## 20. Quy trình thiết kế và kiểm thử module độc lập
+## 20. Workflow for Designing and Testing an Independent Module
 
-1. Xác định kiểu nghiệp vụ hoặc kiểu bên thứ ba mà module cần hỗ trợ.
-2. Viết JSON contract trước: tên field, kiểu token, null, format và dữ liệu không hợp lệ.
-3. Triển khai serializer/deserializer hoặc mix-in thành các class nhỏ, không phụ thuộc application service.
-4. Tạo một lớp `SimpleModule` để đăng ký các thành phần đó.
-5. Nếu cần tùy chọn, truyền cấu hình bất biến qua constructor.
-6. Tạo `ObjectMapper` tối giản trong unit test và đăng ký duy nhất module cần kiểm tra.
-7. Test serialize, deserialize, round-trip, lỗi đầu vào và các giá trị biên.
-8. Test kiểu không liên quan để xác nhận phạm vi ảnh hưởng.
-9. Kiểm tra module với phiên bản Jackson được hỗ trợ và tránh dependency conflict.
-10. Đăng ký module tại composition root hoặc qua cơ chế tích hợp framework.
-11. Bổ sung integration/contract test ở ứng dụng để xác nhận mapper thực tế đã nhận module.
-12. Tài liệu hóa thứ tự đăng ký, cấu hình toàn cục và các thay đổi JSON có thể ảnh hưởng consumer.
+1. Identify the business or third-party types the module must support.
+2. Write the JSON contract first: field names, token types, nulls, formatting, and invalid inputs.
+3. Implement serializers/deserializers or mix-ins as small classes free of application service dependencies.
+4. Create a `SimpleModule` class to register those components.
+5. If options are needed, pass immutable configuration via constructor.
+6. Create a minimal `ObjectMapper` in unit tests and register only the module under test.
+7. Test serialization, deserialization, round-trips, invalid inputs, and boundary values.
+8. Test unrelated types to confirm the blast radius.
+9. Verify the module against supported Jackson versions and avoid dependency conflicts.
+10. Register the module at the composition root or through framework integration mechanisms.
+11. Add integration/contract tests in the application to confirm the actual mapper received the module.
+12. Document registration order, global configurations, and JSON changes that may affect consumers.
 
-## 21. Bảng ghi nhớ
+## 21. Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Đóng gói serializer/deserializer | Kế thừa `SimpleModule` |
-| Đăng ký serializer | `addSerializer(Type.class, serializer)` |
-| Đăng ký deserializer | `addDeserializer(Type.class, deserializer)` |
-| Áp dụng annotation cho class bên thứ ba | `setMixInAnnotation(Target.class, Mixin.class)` |
-| Cấu hình module cho mapper test | `JsonMapper.builder().addModule(...).build()` |
-| Cần extension Databind nâng cao | Ghi đè `setupModule()` và gọi `super.setupModule(context)` |
-| Module cần tùy chọn | Constructor nhận cấu hình bất biến |
-| Tích hợp Spring Boot | Đăng ký bean `Module` hoặc customizer phù hợp |
-| Tránh phụ thuộc ứng dụng | Không gọi Spring context, repository hoặc HTTP từ serializer |
-| Kiểm thử độc lập | Unit test với mapper tối giản, không khởi động application context |
-| Kiểm thử framework | Integration test riêng cho mapper/converter thực tế |
-| Tránh xung đột | Một module sở hữu rõ serializer của từng kiểu |
+| Packaging serializers/deserializers | Extend `SimpleModule` |
+| Registering a serializer | `addSerializer(Type.class, serializer)` |
+| Registering a deserializer | `addDeserializer(Type.class, deserializer)` |
+| Applying annotations to third-party classes | `setMixInAnnotation(Target.class, Mixin.class)` |
+| Configuring module for test mapper | `JsonMapper.builder().addModule(...).build()` |
+| Advanced Databind extensions needed | Override `setupModule()` and call `super.setupModule(context)` |
+| Module needs options | Constructor accepting immutable configuration |
+| Spring Boot integration | Register `Module` bean or matching customizer |
+| Avoiding application dependencies | Do not call Spring context, repositories, or HTTP from serializers |
+| Testing independently | Unit tests with minimal mapper, no application context startup |
+| Testing framework integration | Separate integration test for actual mapper/converter |
+| Avoiding conflicts | One module clearly owns each type's serializer |
 
-## 22. Kết luận
+## 22. Conclusion
 
-Một Jackson Module có thể kiểm thử độc lập khi nó đóng gói một hợp đồng JSON có ranh giới rõ ràng và không phụ thuộc vào vòng đời của ứng dụng. `SimpleModule` thường đủ để đăng ký serializer, deserializer và mix-in. Các handler nên là thành phần nhỏ, không trạng thái, chỉ chuyển đổi dữ liệu và nhận cấu hình cần thiết qua constructor.
+A Jackson Module is independently testable when it encapsulates a clearly bounded JSON contract and does not depend on the application's lifecycle. `SimpleModule` is usually sufficient to register serializers, deserializers, and mix-ins. Handlers should be small, stateless components focused solely on converting data and accepting any required configuration via constructors.
 
-Hãy tạo `ObjectMapper` tối giản trong unit test, đăng ký module rồi kiểm tra serialize, deserialize, round-trip, dữ liệu lỗi và những kiểu không liên quan. Việc này xác nhận module hoạt động mà không cần khởi động Spring hoặc kết nối hạ tầng. Sau đó, ứng dụng chỉ cần đăng ký module tại composition root; một integration test nhỏ có thể xác nhận framework đang sử dụng đúng mapper. Tách rõ unit test của module và test tích hợp của ứng dụng giúp lỗi dễ định vị, module dễ tái sử dụng và hợp đồng JSON được kiểm soát tốt hơn.
+Create a minimal `ObjectMapper` in unit tests, register the module, and verify serialization, deserialization, round-trips, invalid inputs, and unrelated types. This confirms the module works without starting Spring or connecting infrastructure. Afterward, the application only needs to register the module at the composition root; a small integration test can confirm the framework uses the right mapper. Separating module unit tests from application integration tests localizes failures quickly, makes modules reusable, and keeps JSON contracts well controlled.

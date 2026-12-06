@@ -1,189 +1,189 @@
-# Xác minh chi phí, tài nguyên còn sót và thứ tự dọn dẹp
+# Verifying Costs, Lingering Resources, and Cleanup Order
 
-Khi kết thúc một môi trường Terraform, việc xóa resource trong cấu hình hoặc thấy lệnh destroy hoàn tất chưa đủ để kết luận hạ tầng đã được dọn sạch. Một số tài nguyên có thể vẫn tồn tại ngoài Terraform state, được giữ lại có chủ đích, được tạo thủ công, hoặc tiếp tục phát sinh chi phí sau khi workload chính đã dừng. Ngược lại, xóa quá sớm một volume, snapshot, backup hay network dependency có thể làm mất dữ liệu hoặc ảnh hưởng hệ thống khác.
+When retiring a Terraform environment, deleting resources in configuration or seeing `destroy` finish does not suffice to conclude the infrastructure is completely cleaned up. Some resources may still exist outside Terraform state, be retained intentionally, have been created manually, or continue incurring charges after the main workload stops. Conversely, deleting a volume, snapshot, backup, or network dependency too early can cause data loss or break other systems.
 
-Quy trình dọn dẹp cần trả lời ba câu hỏi: chi phí nào đang phát sinh và thuộc về ai; resource nào còn tồn tại hoặc không còn được quản lý trong state; và phải tháo gỡ theo thứ tự nào để không phá vỡ dependency hoặc mất dữ liệu. Terraform giúp quản lý vòng đời resource theo dependency graph, còn inventory cloud, billing data, audit log và kiểm tra vận hành giúp xác nhận kết quả thực tế.
+Cleanup procedures must answer three questions: which costs are still accruing and who owns them; which resources remain or are no longer tracked in state; and in what order must they be dismantled without breaking dependencies or losing data. Terraform manages resource lifecycles via its dependency graph, while cloud inventory, billing data, audit logs, and operational checks confirm the actual outcome.
 
-## 1. Vì sao cần kiểm tra sau khi workload đã dừng?
+## 1. Why Inspect After the Workload Has Stopped?
 
-Compute và storage thường tạo ra nhiều chi phí gián tiếp ngoài máy chủ chính:
+Compute and storage frequently generate indirect costs beyond the primary server:
 
-- Instance hoặc VM còn chạy, kể cả khi không còn request.
-- Disk/volume được detach nhưng vẫn được tính phí.
-- Snapshot, image và backup giữ lại sau khi xóa instance.
-- Public IP, NAT gateway, load balancer hoặc network appliance vẫn tồn tại.
-- Provisioned IOPS, throughput hoặc dung lượng storage đã cấp phát.
-- Log, metric, artifact và bản sao dữ liệu có retention dài.
-- Database, cache, file system hoặc cluster còn ở trạng thái active.
-- License, reserved capacity hoặc commitment vẫn còn hiệu lực.
+- Instances or VMs still running, even with zero requests.
+- Detached disks/volumes that continue incurring storage charges.
+- Snapshots, images, and backups retained after deleting instances.
+- Public IPs, NAT gateways, load balancers, or network appliances still provisioned.
+- Provisioned IOPS, throughput, or allocated storage capacity.
+- Logs, metrics, artifacts, and data copies with long retention periods.
+- Databases, caches, file systems, or clusters still active.
+- Licenses, reserved capacity, or commitments still in effect.
 
-Một môi trường có thể không còn instance nào nhưng vẫn phát sinh phí storage, snapshot, IP, load balancer, NAT hoặc backup. Do đó, cần kiểm tra cả resource đang chạy, resource rời rạc và cam kết chi phí theo chu kỳ.
+An environment may have zero instances left yet still incur storage, snapshot, IP, load balancer, NAT, or backup charges. Thus, inspect running resources, orphaned resources, and term-based cost commitments alike.
 
-## 2. Phân biệt ba góc nhìn: Terraform state, cloud inventory và billing
+## 2. Distinguishing Three Perspectives: Terraform State, Cloud Inventory, and Billing
 
-Không có một nguồn dữ liệu duy nhất trả lời đầy đủ câu hỏi dọn dẹp:
+No single data source fully answers cleanup verification:
 
-| Nguồn | Cho biết điều gì | Giới hạn |
+| Source | What It Shows | Limitations |
 |---|---|---|
-| Terraform state | Resource address và ID mà Terraform đang quản lý | Không bao gồm mọi resource tạo ngoài Terraform hoặc đã bị đưa khỏi state |
-| Cloud inventory/API | Resource thực tế trong account/project/subscription | Có thể cần quyền, region và dịch vụ inventory phù hợp; dữ liệu có thể cập nhật trễ |
-| Billing/cost management | Chi phí được ghi nhận theo account, service, tag, usage và thời gian | Có độ trễ, phân bổ chưa đầy đủ hoặc chi phí dùng chung khó quy về một resource |
+| Terraform state | Resource addresses and IDs currently managed by Terraform | Excludes resources created outside Terraform or removed from state |
+| Cloud inventory/API | Actual resources inside the account/project/subscription | May require scoped permissions, regions, and inventory services; data can lag |
+| Billing/cost management | Charges recorded by account, service, tag, usage, and time | Reporting latency, incomplete allocation, or shared costs hard to attribute to one resource |
 
-Đối chiếu ba góc nhìn giúp phát hiện:
+Cross-referencing all three reveals:
 
-- Resource có trong state và còn tồn tại trên cloud.
-- Resource có trong state nhưng cloud resource đã bị xóa ngoài luồng.
-- Resource còn trên cloud nhưng không có trong state.
-- Resource đã xóa nhưng billing vẫn ghi nhận usage trước đó hoặc khoản phí cam kết.
-- Chi phí dùng chung không thể quy trực tiếp cho một resource.
+- Resources in state that still exist in the cloud.
+- Resources in state whose cloud objects were deleted out-of-band.
+- Resources existing in the cloud but missing from state.
+- Deleted resources whose prior usage or commitment charges still appear in billing.
+- Shared costs that cannot be attributed directly to a single resource.
 
-Không coi `terraform state list` là inventory đầy đủ của account. Cũng không coi danh sách resource trong console cloud là bằng chứng resource thuộc module Terraform đang xử lý.
+Never treat `terraform state list` as a complete account inventory. Nor should you assume a resource listing in the cloud console proves those resources belong to the Terraform module under review.
 
-## 3. Lập phạm vi cleanup trước khi thao tác
+## 3. Scoping Cleanup Before Taking Action
 
-Trước khi dọn dẹp, xác định rõ:
+Before cleaning up, clearly establish:
 
-- Account, project hoặc subscription.
-- Region/location và environment.
-- Terraform root module, backend key và workspace.
-- Các state liên quan có thể cùng quản lý một hệ thống.
-- Owner của workload, dữ liệu và network dependency.
-- Thời điểm bắt đầu và kết thúc change window.
-- Resource được phép xóa, resource phải giữ và resource cần chuyển giao.
-- Chính sách backup, retention, legal hold và compliance.
+- Account, project, or subscription.
+- Region/location and environment.
+- Terraform root module, backend key, and workspace.
+- Related states that may co-manage a system.
+- Owners of the workload, data, and network dependencies.
+- Change window start and end times.
+- Resources permitted for deletion, resources to retain, and resources to transfer.
+- Backup, retention, legal hold, and compliance policies.
 
-Không dùng tên môi trường hoặc tag đơn lẻ để quyết định xóa. Tên có thể trùng, tag có thể thiếu hoặc đã lỗi thời. Dùng resource ID, account/region, state mapping, owner và audit history để xác nhận đúng đối tượng.
+Never rely solely on environment names or single tags when deciding what to delete. Names can collide, and tags can be missing or stale. Use resource IDs, account/region, state mappings, owners, and audit histories to verify exact targets.
 
-Tạo một cleanup record có phạm vi, người phê duyệt, danh sách resource, lý do giữ/xóa và bằng chứng xác minh. Với môi trường production hoặc dữ liệu quan trọng, cần có owner dữ liệu và owner dịch vụ tham gia quyết định.
+Create a cleanup record documenting scope, approvers, resource list, retain/delete rationale, and verification evidence. For production environments or critical data, involve both data owners and service owners in the decision.
 
-## 4. Kiểm kê resource do Terraform quản lý
+## 4. Inventorying Terraform-Managed Resources
 
-Trong đúng working directory, backend và workspace, có thể xem resource address:
+Within the proper working directory, backend, and workspace, list resource addresses:
 
 ~~~bash
 terraform workspace show
 terraform state list
 ~~~
 
-Để xem thông tin một resource:
+To inspect details of a specific resource:
 
 ~~~bash
 terraform state show aws_instance.app
 terraform state show aws_ebs_volume.data
 ~~~
 
-Các lệnh này đọc state hiện tại. Output có thể chứa địa chỉ nội bộ, ID, thuộc tính nhạy cảm hoặc dữ liệu secret; chỉ lưu phần cần thiết trong nơi được bảo vệ.
+These commands read the current state. Output may expose internal addresses, IDs, sensitive attributes, or secrets; store only necessary details in protected locations.
 
-Đối chiếu từng address với resource ID trên cloud. Nếu module dùng `for_each` hoặc `count`, kiểm tra đầy đủ instance key/index; không bỏ sót resource chỉ vì address không giống tên hiển thị trong console.
+Cross-check each address against cloud resource IDs. If modules use `for_each` or `count`, inspect all instance keys/indexes; do not overlook resources simply because their addresses differ from console display names.
 
-## 5. Kiểm kê resource thực tế trên cloud
+## 5. Inventorying Actual Cloud Resources
 
-Inventory nên bao phủ các dịch vụ compute, storage, network và managed service có thể tồn tại độc lập:
+Inventory should cover compute, storage, network, and managed services capable of existing independently:
 
-| Nhóm | Ví dụ tài nguyên cần rà soát |
+| Category | Example Resources to Review |
 |---|---|
-| Compute | VM/instance, autoscaling group, VM scale set, node pool, container task |
-| Block storage | Disk/volume, attachment, snapshot, image |
-| File/object storage | File system, bucket/container, object version, lifecycle rule |
-| Database | Instance, cluster, replica, backup, snapshot, read replica |
-| Network | Public IP, NAT gateway, load balancer, gateway, endpoint, firewall |
-| Observability | Log group, log bucket, metric workspace, trace store |
-| Recovery | Backup vault, recovery point, replication copy, archive |
-| Platform | Managed cluster, registry, cache, queue hoặc service phụ trợ |
+| Compute | VMs/instances, autoscaling groups, VM scale sets, node pools, container tasks |
+| Block storage | Disks/volumes, attachments, snapshots, images |
+| File/object storage | File systems, buckets/containers, object versions, lifecycle rules |
+| Database | Instances, clusters, replicas, backups, snapshots, read replicas |
+| Network | Public IPs, NAT gateways, load balancers, gateways, endpoints, firewalls |
+| Observability | Log groups, log buckets, metric workspaces, trace stores |
+| Recovery | Backup vaults, recovery points, replication copies, archives |
+| Platform | Managed clusters, registries, caches, queues, or supporting services |
 
-Tìm theo tag, label, resource group, project, owner và thời điểm tạo. Kết hợp truy vấn API/inventory với audit log để nhận diện resource được tạo bởi deployment cụ thể. Resource không có tag không mặc nhiên là resource bỏ quên; cần kiểm tra owner và dependency trước khi xóa.
+Search by tags, labels, resource groups, projects, owners, and creation timestamps. Combine API/inventory queries with audit logs to identify resources created by a specific deployment. An untagged resource is not automatically abandoned; verify owner and dependencies before deleting.
 
-## 6. Phát hiện orphan resource
+## 6. Detecting Orphan Resources
 
-Orphan resource là tài nguyên còn tồn tại nhưng không còn được workload hoặc cấu hình quản lý mong đợi sử dụng. Một số ví dụ:
+An orphan resource is a lingering resource no longer used by the expected workload or management configuration. Examples include:
 
-- Volume detach khỏi VM nhưng chưa xóa.
-- Snapshot còn tồn tại sau khi volume gốc đã xóa.
-- Public IP không còn gắn với interface hoặc load balancer.
-- Load balancer còn target rỗng sau khi application đã bị gỡ.
-- Disk hoặc file system không còn client mount.
-- Backup vault chứa recovery point của môi trường đã kết thúc.
-- NAT gateway hoặc endpoint còn tồn tại sau khi subnet/workload bị xóa.
-- Resource được tạo thủ công hoặc từ pipeline khác nhưng không còn owner rõ ràng.
+- Volumes detached from VMs but never deleted.
+- Snapshots remaining after the source volume was deleted.
+- Public IPs no longer associated with an interface or load balancer.
+- Load balancers with empty target groups after applications were removed.
+- Disks or file systems with no active client mounts.
+- Backup vaults holding recovery points from retired environments.
+- NAT gateways or endpoints remaining after subnets/workloads were deleted.
+- Manually created or external-pipeline resources lacking clear ownership.
 
-Để xác nhận orphan:
+To confirm an orphan:
 
-1. Xác định resource ID, account/project, region và thời điểm tạo.
-2. Kiểm tra tag, label, owner và audit log.
-3. Kiểm tra attachment, reference, route, DNS, target hoặc consumer.
-4. Tìm xem resource có được state khác hoặc stack khác quản lý không.
-5. Kiểm tra backup, retention và yêu cầu lưu dữ liệu.
-6. Hỏi owner khi chưa đủ bằng chứng.
-7. Chỉ đánh dấu orphan khi không còn dependency hoặc owner xác nhận có thể dọn.
+1. Identify resource ID, account/project, region, and creation time.
+2. Check tags, labels, owners, and audit logs.
+3. Inspect attachments, references, routes, DNS, targets, or consumers.
+4. Check whether another state or stack manages the resource.
+5. Check backups, retention, and data archival requirements.
+6. Consult potential owners when evidence is insufficient.
+7. Mark as orphan only when no dependencies remain or the owner approves cleanup.
 
-Không xóa resource chỉ vì không thấy trong một Terraform state. Có thể resource thuộc state khác, shared platform hoặc được cố ý quản lý ngoài Terraform.
+Never delete a resource just because it is absent from one Terraform state. It may belong to another state, a shared platform, or be intentionally managed outside Terraform.
 
-## 7. Phân loại resource trước khi dọn
+## 7. Classifying Resources Before Cleanup
 
-Mỗi resource nên được gán một trong các quyết định:
+Assign each resource one of the following decisions:
 
-| Quyết định | Ý nghĩa | Hành động |
+| Decision | Meaning | Action |
 |---|---|---|
-| Delete | Không còn cần và đã được xác nhận | Lập kế hoạch xóa |
-| Retain | Phải giữ do dữ liệu, compliance hoặc workload khác | Giữ nguyên và gán owner |
-| Snapshot/archive | Cần giữ dữ liệu nhưng không cần resource active | Tạo bản sao, xác minh rồi mới xóa nguồn |
-| Transfer | Resource dùng chung hoặc được chuyển cho owner khác | Chuyển quyền quản lý và cập nhật inventory |
-| Investigate | Chưa rõ owner, dependency hoặc chi phí | Tạm giữ, tiếp tục điều tra |
+| Delete | Confirmed no longer needed | Plan deletion |
+| Retain | Must remain for data, compliance, or other workloads | Keep intact and assign owner |
+| Snapshot/archive | Data must be kept without keeping active compute/storage | Capture copy, verify, then delete source |
+| Transfer | Shared resource or handed off to another owner | Transfer management and update inventory |
+| Investigate | Unclear owner, dependencies, or cost | Hold temporarily and continue investigating |
 
-Phân loại rõ giúp tránh tình huống cleanup hoàn thành về kỹ thuật nhưng làm mất tài nguyên cần lưu hoặc bỏ sót tài nguyên đang tính phí.
+Explicit classification prevents cleanup from being technically complete while losing needed resources or leaving billable resources behind.
 
-## 8. Xác minh chi phí theo resource và theo dịch vụ
+## 8. Verifying Costs by Resource and Service
 
-Cost management thường tổng hợp chi phí theo account, service, region, usage type, tag hoặc cost center. Nên kiểm tra cả chi phí chi tiết và xu hướng:
+Cost management tools typically aggregate charges by account, service, region, usage type, tag, or cost center. Examine both granular costs and trends:
 
-- Chi phí theo ngày/tháng trước và sau thời điểm cleanup.
-- Chi phí theo dịch vụ compute, storage, network, database và backup.
-- Usage type như GB-month, IOPS, data transfer, public IP-hour hoặc request.
-- Resource ID nếu billing provider hỗ trợ chi tiết theo resource.
-- Tag phân bổ chi phí như owner, environment, application và cost center.
-- Chi phí dùng chung, discount, credit và commitment.
+- Daily/monthly spend before and after cleanup.
+- Spend across compute, storage, network, database, and backup services.
+- Usage types such as GB-months, IOPS, data transfer, public IP-hours, or requests.
+- Resource IDs if the billing provider supports resource-level granularity.
+- Cost allocation tags such as owner, environment, application, and cost center.
+- Shared costs, discounts, credits, and commitments.
 
-Ví dụ, sau khi xóa VM, bill có thể vẫn tăng do volume, snapshot hoặc public IP còn tồn tại. Nếu chi phí theo service giảm nhưng chưa về 0, cần xác định khoản còn lại có phải commitment, shared service, data transfer hoặc usage đã phát sinh trước thời điểm xóa hay không.
+For example, after deleting a VM, bills may still grow due to lingering volumes, snapshots, or public IPs. If service spend drops without reaching zero, verify whether remaining charges reflect commitments, shared services, data transfer, or usage accrued prior to deletion.
 
-## 9. Hiểu độ trễ và cách tính billing
+## 9. Understanding Billing Latency and Calculation
 
-Billing data thường không cập nhật tức thời. Một số provider hiển thị usage sau vài giờ hoặc vài ngày; chi phí có thể được điều chỉnh khi nhận dữ liệu cuối kỳ. Một số khoản tính theo giờ, một số theo dung lượng trung bình, request, throughput hoặc mức sử dụng.
+Billing data rarely updates instantaneously. Providers may surface usage hours or days later; charges can be adjusted when final period data arrives. Some charges accrue hourly, while others depend on average storage size, requests, throughput, or peak usage.
 
-Khi xác minh:
+When verifying:
 
-- Ghi nhận timestamp và timezone của thao tác xóa.
-- Chờ chu kỳ cập nhật billing theo provider.
-- Phân biệt usage trước và sau cleanup.
-- Kiểm tra amortized/unblended cost hoặc phương pháp phân bổ đang dùng.
-- Xem discount, credit, reservation và committed use riêng.
-- Không kết luận cleanup thất bại chỉ vì invoice chưa giảm ngay.
+- Record the timestamp and timezone of deletions.
+- Wait through the provider's billing update cycle.
+- Separate usage before and after cleanup.
+- Inspect amortized/unblended costs or the allocation model in use.
+- Review discounts, credits, reservations, and committed use separately.
+- Do not conclude cleanup failed just because an invoice did not drop immediately.
 
-Đặt một mốc kiểm tra ban đầu sau khi resource đã xóa và một mốc đối soát billing sau khi dữ liệu chi phí hội tụ. Ghi rõ khoảng thời gian quan sát để người đọc hiểu giới hạn của kết quả.
+Schedule an initial verification right after resource deletion and a follow-up billing reconciliation once cost data settles. Document the observation window so readers understand the scope and limits of the findings.
 
-## 10. Các khoản chi phí dễ bị bỏ sót
+## 10. Commonly Overlooked Charges
 
-| Thành phần | Vì sao có thể tiếp tục phát sinh phí |
+| Component | Why Charges May Continue |
 |---|---|
-| Detached disk/volume | Dung lượng vẫn được cấp phát dù không gắn vào VM |
-| Snapshot/backup | Bản sao được lưu theo dung lượng và thời gian retention |
-| Machine image | Image và snapshot nền có thể còn tồn tại |
-| Public IP | Địa chỉ chưa release hoặc đang được giữ |
-| NAT gateway | Có thể tính theo thời gian tồn tại và dữ liệu xử lý |
-| Load balancer | Listener/target rỗng không đồng nghĩa load balancer đã bị xóa |
-| File system | Storage capacity hoặc throughput vẫn được tính |
-| Object version | Xóa object hiện tại chưa xóa version cũ hoặc delete marker |
-| Log/metric store | Retention và ingestion tiếp tục tạo chi phí |
-| Database backup | Backup tự động/manual còn lưu sau khi database bị xóa |
-| Data transfer | Egress hoặc inter-zone/inter-region transfer vẫn phát sinh |
-| Reservation/commitment | Cam kết chi phí không tự hủy khi resource bị xóa |
+| Detached disk/volume | Capacity remains provisioned even when unattached |
+| Snapshot/backup | Copies billed by size and retention duration |
+| Machine image | Image and underlying snapshots may persist |
+| Public IP | Unreleased or reserved addresses incur charges |
+| NAT gateway | Often billed by provisioned hours and processed data |
+| Load balancer | Empty listeners/targets do not stop load balancer billing |
+| File system | Provisioned storage or throughput continues billing |
+| Object versions | Deleting current objects leaves old versions or delete markers behind |
+| Log/metric store | Retention and ingestion continue generating costs |
+| Database backup | Automated/manual backups persist after database deletion |
+| Data transfer | Egress or cross-zone/cross-region transfer charges remain |
+| Reservations/commitments | Cost commitments do not cancel when resources are deleted |
 
-Cleanup checklist phải dựa trên catalog dịch vụ thực tế của cloud provider và kiến trúc đang dùng. Bảng trên là danh sách rà soát, không có nghĩa mọi dịch vụ đều tính phí theo cùng một cách.
+Cleanup checklists must reflect the actual service catalog of your cloud provider and architecture. The table above is a review guide; not all services bill identically.
 
-## 11. Xác định dependency trước khi chọn thứ tự xóa
+## 11. Identifying Dependencies Before Ordering Deletions
 
-Terraform xây dựng dependency graph từ các tham chiếu giữa resource và module. Khi destroy, Terraform thường thực hiện theo thứ tự ngược với dependency tạo resource: resource phụ thuộc được gỡ trước, resource mà chúng phụ thuộc được gỡ sau.
+Terraform builds a dependency graph from references across resources and modules. On destroy, Terraform generally executes in reverse creation order: dependent resources are removed first, and their dependencies are removed afterward.
 
-Ví dụ:
+Example:
 
 ~~~text
 Application / VM
@@ -209,111 +209,111 @@ Block volume
 Snapshot / backup retention
 ~~~
 
-Đây là mô hình khái niệm; thứ tự thực tế phụ thuộc provider và dependency trong cấu hình. Volume hoặc snapshot có thể có lifecycle riêng và cần quyết định giữ/xóa độc lập với VM.
+This is a conceptual model; actual order depends on the provider and configuration dependencies. Volumes or snapshots may have separate lifecycles requiring independent keep/delete decisions from the VM.
 
-Không chỉ dựa vào thứ tự tên resource. Kiểm tra tham chiếu, attachment, service dependency và resource dùng chung trước khi xóa.
+Never rely solely on resource naming order. Check references, attachments, service dependencies, and shared resources before deleting.
 
-## 12. Thứ tự cleanup tổng quát
+## 12. General Cleanup Sequence
 
-Một quy trình có kiểm soát thường gồm:
+A controlled cleanup workflow typically includes:
 
-1. Dừng nhận workload mới và thông báo change window.
-2. Xác nhận owner, phạm vi và yêu cầu retention.
-3. Drain traffic, gỡ consumer hoặc chuyển endpoint nếu cần.
-4. Sao lưu dữ liệu, tạo snapshot và xác minh khả năng restore.
-5. Dừng ứng dụng, worker, scheduler và compute workload.
-6. Detach volume hoặc network interface theo quy trình dịch vụ.
-7. Xóa compute resource đã được phê duyệt.
-8. Gỡ load balancer, target, public IP, NAT, gateway hoặc network attachment không còn dùng.
-9. Xóa volume, file system hoặc database chỉ sau khi xác nhận dữ liệu đã được bảo toàn.
-10. Xử lý snapshot, image, backup và log theo retention.
-11. Gỡ network resource nền sau cùng khi không còn consumer.
-12. Kiểm tra inventory, state và billing sau cleanup.
+1. Stop accepting new workloads and announce the change window.
+2. Confirm owners, scope, and retention requirements.
+3. Drain traffic, detach consumers, or switch endpoints if needed.
+4. Back up data, take snapshots, and verify restorability.
+5. Stop applications, workers, schedulers, and compute workloads.
+6. Detach volumes or network interfaces per service procedures.
+7. Delete approved compute resources.
+8. Remove unused load balancers, targets, public IPs, NATs, gateways, or network attachments.
+9. Delete volumes, file systems, or databases only after confirming data is preserved.
+10. Handle snapshots, images, backups, and logs according to retention.
+11. Remove underlying network resources last once no consumers remain.
+12. Verify inventory, state, and billing post-cleanup.
 
-Thứ tự cụ thể cần điều chỉnh theo dependency graph và loại dịch vụ. Không xóa VPC/subnet hoặc gateway khi còn resource khác đang sử dụng chúng.
+Adjust exact order to match the dependency graph and service types. Never delete a VPC/subnet or gateway while other resources still use them.
 
-## 13. Bảo vệ dữ liệu trước khi xóa compute và storage
+## 13. Protecting Data Before Deleting Compute and Storage
 
-Trước khi xóa VM, volume, database hoặc file system, xác nhận:
+Before deleting VMs, volumes, databases, or file systems, confirm:
 
-- Dữ liệu cần giữ, thời gian retention và owner.
-- Snapshot/backup đã hoàn tất và có trạng thái thành công.
-- Bản backup có thể đọc/restore trong một môi trường thử nghiệm phù hợp.
-- Encryption key cần thiết vẫn còn hiệu lực và được bảo vệ.
-- Application đã flush dữ liệu và dừng ghi.
-- Replication/replica đã đồng bộ hoặc được chuyển giao.
-- Legal hold, compliance và policy không yêu cầu lưu bản gốc.
+- Data requiring retention, retention duration, and owner.
+- Snapshots/backups are complete and report success.
+- Backups are readable/restorable in an appropriate test environment.
+- Required encryption keys remain active and protected.
+- Applications have flushed data and stopped writing.
+- Replication/replicas have synced or been handed off.
+- Legal holds, compliance, and policies do not require keeping the source.
 
-Snapshot thành công không luôn chứng minh backup có thể phục hồi. Với workload quan trọng, kiểm tra restore và tính toàn vẹn dữ liệu trước khi xóa nguồn. Không xóa encryption key khi vẫn còn snapshot hoặc backup cần key đó để decrypt.
+A completed snapshot does not always prove a backup can recover. For critical workloads, test restores and data integrity before deleting the source. Never delete encryption keys while snapshots or backups still need them for decryption.
 
-## 14. Xử lý volume, disk và attachment
+## 14. Handling Volumes, Disks, and Attachments
 
-Block storage có thể có vòng đời độc lập với compute:
+Block storage can have a lifecycle independent of compute:
 
-- Volume được giữ lại khi instance bị terminate.
-- Volume detach nhưng chưa delete.
-- Attachment còn metadata hoặc đang ở trạng thái detaching.
-- Snapshot phụ thuộc volume gốc hoặc policy backup.
-- Volume mã hóa phụ thuộc key vẫn còn tồn tại.
+- Volumes retained when instances terminate.
+- Detached volumes not yet deleted.
+- Attachments with stale metadata or stuck detaching.
+- Snapshots tied to source volumes or backup policies.
+- Encrypted volumes dependent on active keys.
 
-Trước khi xóa volume:
+Before deleting a volume:
 
-1. Xác minh không còn VM hoặc service cần volume.
-2. Dừng ghi và unmount theo hệ điều hành.
-3. Detach theo quy trình provider.
-4. Kiểm tra snapshot/backup và retention.
-5. Xác nhận owner đã chấp thuận xóa dữ liệu.
-6. Xóa volume và kiểm tra inventory/billing sau đó.
+1. Verify no VMs or services still need the volume.
+2. Stop writes and unmount at the OS level.
+3. Detach following provider procedures.
+4. Verify snapshots/backups and retention.
+5. Confirm data owner approval for deletion.
+6. Delete the volume and verify inventory/billing afterward.
 
-Không force detach chỉ để vượt qua lỗi dependency nếu chưa xác định trạng thái filesystem và workload. Có thể gây corruption hoặc mất dữ liệu chưa flush.
+Never force-detach simply to bypass a dependency error without checking filesystem and workload status. Doing so can cause corruption or loss of unflushed data.
 
-## 15. Xử lý snapshot, image và backup
+## 15. Handling Snapshots, Images, and Backups
 
-Snapshot và image thường bị bỏ quên vì không còn gắn trực tiếp với instance. Rà soát:
+Snapshots and images are often forgotten because they are no longer directly attached to instances. Review:
 
-- Snapshot thủ công và snapshot do backup policy tạo.
-- Image/AMI hoặc image version không còn được sử dụng.
-- Recovery point trong backup vault.
-- Cross-region hoặc cross-account copy.
-- Incremental snapshot có quan hệ với chuỗi snapshot.
-- Retention policy và legal hold.
-- Encryption key, vault lock và quyền restore.
+- Manual snapshots and policy-created snapshots.
+- Unused images/AMIs or obsolete image versions.
+- Recovery points in backup vaults.
+- Cross-region or cross-account copies.
+- Incremental snapshots linked in snapshot chains.
+- Retention policies and legal holds.
+- Encryption keys, vault locks, and restore permissions.
 
-Không xóa snapshot chỉ vì tên chứa môi trường đã ngừng. Snapshot có thể là bản phục hồi cuối cùng hoặc được dùng bởi image khác. Xác minh lineage, owner, retention và khả năng restore trước khi xóa.
+Do not delete a snapshot just because its name contains a retired environment. It may be the last recovery point or back another image. Verify lineage, owner, retention, and restorability before deleting.
 
-## 16. Xử lý object storage và file system
+## 16. Handling Object Storage and File Systems
 
-Object storage có thể bật versioning, replication, lifecycle, retention hoặc object lock. Xóa bucket/container có thể thất bại khi còn object/version; ngược lại, xóa version hoặc retention lock sai cách có thể làm mất dữ liệu vĩnh viễn.
+Object storage may use versioning, replication, lifecycles, retention, or object locks. Deleting buckets/containers can fail while objects/versions remain; conversely, deleting versions or retention locks improperly can cause permanent data loss.
 
 Checklist:
 
-- Kiểm tra object versions và delete markers.
-- Kiểm tra replication destination và trạng thái đồng bộ.
-- Kiểm tra lifecycle transition sang archive/cold tier.
-- Xác minh retention, legal hold và object lock.
-- Kiểm tra access log, inventory report và consumer còn hoạt động.
-- Đánh giá chi phí storage class, retrieval và request.
+- Check object versions and delete markers.
+- Check replication destinations and sync status.
+- Check lifecycle transitions to archive/cold tiers.
+- Verify retention, legal holds, and object locks.
+- Check access logs, inventory reports, and active consumers.
+- Evaluate storage class, retrieval, and request costs.
 
-Với file system, xác minh client mount, process ghi dữ liệu, backup và throughput mode. Unmount ở client và xóa file system là hai thao tác khác nhau; đảm bảo không còn consumer trước khi xóa resource.
+For file systems, verify client mounts, writing processes, backups, and throughput modes. Unmounting on clients and deleting the file system are two separate steps; confirm no consumers remain before deleting the resource.
 
-## 17. Dọn database và dịch vụ stateful
+## 17. Cleaning Up Databases and Stateful Services
 
-Database, cache và queue thường có dữ liệu hoặc trạng thái khó tái tạo. Trước cleanup:
+Databases, caches, and queues hold hard-to-recreate data or state. Before cleanup:
 
-- Xác định primary, replica, read replica và cluster member.
-- Dừng writer hoặc chuyển traffic.
-- Kiểm tra replication lag và consistency.
-- Tạo snapshot/backup cuối cùng theo chính sách.
-- Lưu endpoint, schema, migration metadata và key cần thiết.
-- Xác nhận retention và owner dữ liệu.
-- Xóa replica/cluster theo thứ tự provider yêu cầu.
-- Xóa backup riêng chỉ khi đã hết retention và được duyệt.
+- Identify primary, replicas, read replicas, and cluster members.
+- Stop writers or switch traffic.
+- Check replication lag and consistency.
+- Take a final snapshot/backup per policy.
+- Save required endpoints, schemas, migration metadata, and keys.
+- Confirm retention and data owners.
+- Delete replicas/clusters in provider-required order.
+- Delete separate backups only after retention expires and approval is granted.
 
-Không xóa database chỉ vì ứng dụng đã scale về zero. Một service có thể tạm dừng nhưng database vẫn cần được giữ cho restore, audit hoặc migration.
+Never delete a database simply because an application scaled to zero. A service might be paused while its database must still be kept for restore, audit, or migration.
 
-## 18. Terraform lifecycle và bảo vệ resource quan trọng
+## 18. Terraform Lifecycles and Protecting Critical Resources
 
-Có thể dùng lifecycle rule để bảo vệ resource khỏi bị destroy ngoài ý muốn:
+Lifecycle rules can guard critical resources from unintended destruction:
 
 ~~~hcl
 resource "aws_ebs_volume" "critical_data" {
@@ -327,139 +327,139 @@ resource "aws_ebs_volume" "critical_data" {
 }
 ~~~
 
-`prevent_destroy` chặn kế hoạch destroy khi lifecycle rule còn được áp dụng trong cấu hình. Đây không phải cơ chế backup và không thay thế quyền truy cập, retention hoặc snapshot. Nếu resource block bị xóa khỏi cấu hình, rule cũng không còn để bảo vệ resource trong lần lập kế hoạch đó; vì vậy cần review thay đổi cấu hình và policy bảo vệ dữ liệu.
+`prevent_destroy` blocks destroy plans while the lifecycle rule remains applied in configuration. It is not a backup mechanism and does not replace access controls, retention, or snapshots. If the resource block is removed from configuration, the rule is no longer there to protect the resource during that plan; therefore, review configuration changes and data protection policies carefully.
 
-`create_before_destroy` có thể giúp giảm downtime khi thay thế một số resource, nhưng có thể làm tăng chi phí tạm thời hoặc không phù hợp với resource cần tên/địa chỉ duy nhất. Không bật mặc định cho mọi resource.
+`create_before_destroy` can reduce downtime during some resource replacements, yet can increase temporary costs or fail on resources requiring unique names/addresses. Do not enable it by default on all resources.
 
-`ignore_changes` có thể che khuất drift ở thuộc tính bị bỏ qua. Không dùng nó như cách cleanup drift hoặc giấu thay đổi ngoài ý muốn.
+`ignore_changes` can mask drift on ignored attributes. Do not use it as a way to clean up drift or conceal unintended changes.
 
-## 19. Xóa resource bằng Terraform đúng phạm vi
+## 19. Deleting Resources with Terraform in Proper Scope
 
-Với resource được Terraform quản lý, thay đổi cấu hình để thể hiện trạng thái đích rồi tạo plan:
+For Terraform-managed resources, update configuration to reflect the target state and generate a plan:
 
 ~~~bash
 terraform plan
 ~~~
 
-Nếu cần xem kế hoạch destroy cho một root module:
+To preview a full destroy plan for a root module:
 
 ~~~bash
 terraform plan -destroy
 ~~~
 
-Review toàn bộ resource sẽ bị xóa, replacement, dependency và dữ liệu liên quan trước khi apply. Trong môi trường có approval, lưu saved plan và apply chính artifact đã được chấp thuận.
+Review every resource to be deleted, replaced, its dependencies, and associated data before applying. In approval-gated environments, store the saved plan and apply the exact approved artifact.
 
-Không chạy `terraform destroy` chỉ vì muốn dọn một resource lẻ mà chưa xác định phạm vi state. Lệnh destroy áp dụng cho các resource Terraform quản lý trong working directory/workspace tương ứng và có thể xóa nhiều thành phần hơn dự kiến.
+Never run `terraform destroy` simply to clean up one stray resource without verifying state scope. `destroy` acts across all resources managed in that working directory/workspace and can delete far more than intended.
 
-Không dùng `-target` như phương pháp cleanup mặc định. Targeted operation có thể bỏ qua một phần dependency và làm trạng thái cấu hình khó hiểu; chỉ dùng trong tình huống đặc biệt theo runbook, sau khi hiểu rõ graph và kiểm tra plan.
+Do not use `-target` as the default cleanup method. Targeted operations can skip parts of the dependency graph and leave configuration state confusing; use it only in exceptional runbook-guided scenarios after understanding the graph and inspecting the plan.
 
-## 20. Resource còn trên cloud nhưng không còn trong Terraform state
+## 20. Resources Existing in Cloud but Missing from Terraform State
 
-Một resource có thể bị đưa khỏi state do `terraform state rm`, thao tác import/move, state migration hoặc được tạo ngoài Terraform. State removal không xóa resource trên cloud; nó chỉ bỏ mapping quản lý.
+A resource can disappear from state due to `terraform state rm`, import/move operations, state migrations, or out-of-band creation. State removal does not delete the cloud resource; it only drops management tracking.
 
-Nếu resource cần tiếp tục được quản lý:
+If the resource should remain managed:
 
-- Xác minh resource ID và owner.
-- Xác định đúng resource address trong cấu hình.
-- Dùng import block hoặc quy trình `terraform import` phù hợp.
-- Tạo plan để xác minh mapping và thuộc tính.
-- Ghi nhận state change trong change record.
+- Verify resource ID and owner.
+- Identify the proper resource address in configuration.
+- Use an `import` block or `terraform import` procedure.
+- Generate a plan to verify mappings and attributes.
+- Record the state change in a change record.
 
-Nếu resource thực sự cần xóa, quyết định xóa phải được quản lý rõ ràng. Có thể import trước để Terraform quản lý rồi tạo plan destroy, hoặc dùng quy trình cloud deletion được phê duyệt khi resource không thuộc state. Không xóa trực tiếp bằng console mà không ghi lại owner, ID và bằng chứng.
+If the resource truly must be deleted, govern that decision explicitly. Either import it so Terraform manages a reviewed destroy plan, or use an approved cloud deletion workflow for out-of-state resources. Never delete via console without recording owner, ID, and evidence.
 
-## 21. Resource có trong state nhưng không còn trên cloud
+## 21. Resources in State but Missing from Cloud
 
-Nếu resource đã bị xóa thủ công hoặc bởi dịch vụ khác, Terraform state có thể còn mapping cũ. Chạy plan/refresh trong đúng context để provider phát hiện resource không còn tồn tại và xác định hành động tiếp theo.
+If a resource was deleted manually or by another service, Terraform state may retain stale mappings. Run plan/refresh in the proper context so the provider detects the missing resource and determines the next step.
 
-Không xóa state entry bằng tay chỉ để làm danh sách sạch. Terraform cần có cơ hội refresh và tính lại plan. Nếu resource phải được tạo lại, plan sẽ đề xuất create; nếu cấu hình đã bỏ resource, cần xác minh trạng thái mong muốn trước khi apply.
+Never manually remove state entries just to tidy the list. Terraform needs the opportunity to refresh and recalculate plans. If the resource should be recreated, the plan will propose create; if configuration has removed the resource, verify desired state before applying.
 
-Với resource quan trọng, kiểm tra audit log để biết ai xóa, thời điểm và lý do. Việc resource mất khỏi cloud có thể là sự cố hoặc thay đổi ngoài quy trình, không phải dấu hiệu cleanup hợp lệ.
+For critical resources, check audit logs to identify who deleted it, when, and why. A missing cloud resource could be an incident or out-of-process change rather than valid cleanup.
 
-## 22. Dọn network dependency sau compute
+## 22. Cleaning Up Network Dependencies After Compute
 
-Sau khi workload đã dừng và không còn consumer, rà soát:
+Once workloads have stopped and no consumers remain, review:
 
-- Network interface và secondary IP.
-- Load balancer, listener, target group/backend pool.
-- Public IP hoặc static IP allocation.
-- NAT gateway, egress gateway và route.
-- Peering, VPN attachment, transit gateway attachment.
-- Private endpoint/service endpoint.
-- DNS record, private zone association và resolver rule.
-- Firewall/security group rule và network ACL.
+- Network interfaces and secondary IPs.
+- Load balancers, listeners, and target groups/backend pools.
+- Public IPs or static IP allocations.
+- NAT gateways, egress gateways, and routes.
+- Peering, VPN attachments, and transit gateway attachments.
+- Private endpoints/service endpoints.
+- DNS records, private zone associations, and resolver rules.
+- Firewall/security group rules and network ACLs.
 
-Không xóa DNS hoặc endpoint ngay nếu client còn cache hoặc traffic đang chuyển sang đích mới. Với migration, có thể cần giữ record trong khoảng TTL và thời gian chuyển tiếp. Không xóa gateway hoặc shared network chỉ vì một workload đã kết thúc.
+Do not delete DNS records or endpoints immediately if clients still cache them or traffic is still draining to a new target. During migrations, records may need to stay active across TTLs and transition windows. Never delete shared gateways or shared networking simply because one workload retired.
 
-## 23. Đối chiếu billing sau khi cleanup
+## 23. Reconciling Billing After Cleanup
 
-Sau khi resource đã được xóa hoặc chuyển giao:
+After resources have been deleted or transferred:
 
-1. Ghi timestamp hoàn tất cleanup.
-2. Lưu danh sách resource ID đã xóa, giữ lại và chuyển giao.
-3. Kiểm tra inventory/API để xác nhận trạng thái thực tế.
-4. Đối chiếu Terraform state để phát hiện mapping còn sót.
-5. Kiểm tra billing theo service, region, usage type, tag và resource ID nếu có.
-6. Chờ dữ liệu billing cập nhật theo chu kỳ provider.
-7. Giải thích khoản phí còn lại: snapshot, backup, storage, commitment, shared service hoặc usage trước thời điểm xóa.
-8. Giao owner và deadline cho khoản phí chưa giải quyết.
+1. Record the cleanup completion timestamp.
+2. Save lists of deleted, retained, and transferred resource IDs.
+3. Check inventory/APIs to confirm actual state.
+4. Cross-check Terraform state for lingering mappings.
+5. Inspect billing by service, region, usage type, tag, and resource ID if available.
+6. Wait for billing updates per provider latency.
+7. Account for any remaining charges: snapshots, backups, storage, commitments, shared services, or pre-deletion usage.
+8. Assign owners and deadlines for unresolved charges.
 
-Một báo cáo cleanup tốt không chỉ nói “đã destroy”. Nó ghi rõ resource nào được xóa, resource nào được giữ, chi phí còn lại thuộc nhóm nào và bằng chứng nào xác nhận kết quả.
+A solid cleanup report does not merely say "destroyed." It documents exactly which resources were deleted, which were kept, which categories account for remaining spend, and what evidence confirms the outcome.
 
-## 24. Ví dụ: dọn một môi trường ứng dụng đã ngừng
+## 24. Example: Cleaning Up a Retired Application Environment
 
-Giả sử một môi trường gồm VM, volume dữ liệu, load balancer, public IP, NAT gateway, DNS record và snapshot backup.
+Consider an environment containing VMs, data volumes, load balancers, public IPs, NAT gateways, DNS records, and backup snapshots.
 
-Trước tiên, owner xác nhận ứng dụng không còn nhận traffic và dữ liệu cần giữ. Nhóm chuyển DNS hoặc traffic nếu cần, dừng ứng dụng, flush dữ liệu và tạo snapshot cuối cùng. Sau khi xác minh snapshot và thời hạn retention, detach volume rồi xóa VM. Tiếp theo, kiểm tra target group/load balancer, public IP và NAT gateway có còn được workload khác dùng không; chỉ gỡ những resource thuộc phạm vi môi trường này.
+First, the owner confirms the application no longer serves traffic and specifies which data must be retained. The team shifts DNS or traffic if needed, stops the application, flushes data, and takes a final snapshot. After verifying the snapshot and retention window, volumes are detached and VMs deleted. Next, check whether target groups/load balancers, public IPs, and NAT gateways are still used by any other workloads; remove only resources scoped to this environment.
 
-Volume có thể được giữ để archive hoặc xóa theo quyết định dữ liệu. Snapshot giữ lại theo retention và được gán owner. DNS record được xóa sau khi thời gian chuyển tiếp kết thúc. Cuối cùng, inventory được đối chiếu với Terraform state và billing để tìm volume, snapshot, IP hoặc network resource còn phát sinh phí.
+Volumes may be retained for archiving or deleted per data decisions. Snapshots are kept per retention and assigned an owner. DNS records are deleted after the transition window closes. Finally, cloud inventory is reconciled against Terraform state and billing to spot any lingering volumes, snapshots, IPs, or network resources still accruing costs.
 
-Thứ tự này chỉ là ví dụ. Nếu volume chứa database hoặc NAT gateway dùng chung, thứ tự và quyết định phải thay đổi theo dependency và owner thực tế.
+This sequence is illustrative only. If a volume holds a database or a NAT gateway is shared, order and decisions must adapt to actual dependencies and owners.
 
-## 25. Các lỗi cleanup thường gặp
+## 25. Common Cleanup Mistakes
 
-| Cách xử lý sai | Hậu quả | Cách xử lý đúng |
+| Mistake | Consequence | Correct Approach |
 |---|---|---|
-| Chỉ kiểm tra Terraform state | Bỏ sót resource tạo thủ công hoặc state khác quản lý | Đối chiếu state, cloud inventory và billing |
-| Xóa VM trước khi xác minh dữ liệu | Mất dữ liệu hoặc không thể restore | Snapshot/backup và kiểm tra restore trước |
-| Xóa volume ngay sau khi detach | Mất dữ liệu cần giữ | Xác nhận owner và retention |
-| Giữ snapshot vô thời hạn | Chi phí storage tích lũy | Gán owner, expiry và lifecycle policy |
-| Xóa NAT/LB dùng chung | Ảnh hưởng workload khác | Kiểm tra consumer và owner |
-| Xóa resource qua console nhưng không cập nhật Terraform | State drift và plan bất ngờ | Ghi change record và reconcile state |
-| Dùng state rm để “xóa resource” | Resource vẫn tồn tại trên cloud | Phân biệt state removal với cloud deletion |
-| Tin billing cập nhật tức thời | Kết luận sai về chi phí | Xét billing latency và usage window |
-| Dùng destroy cho toàn workspace không review | Xóa nhầm resource ngoài phạm vi | Review plan destroy theo đúng state |
+| Checking only Terraform state | Misses manually created resources or other states | Cross-check state, cloud inventory, and billing |
+| Deleting VMs before verifying data | Data loss or unrecoverable backups | Snapshot/back up and verify restores first |
+| Deleting volumes right after detach | Loss of data requiring retention | Confirm owner and retention |
+| Keeping snapshots indefinitely | Accumulating storage costs | Assign owners, expirations, and lifecycle policies |
+| Deleting shared NAT/LB | Disrupts other workloads | Check consumers and owners |
+| Deleting via console without updating Terraform | State drift and unexpected plans | Log change record and reconcile state |
+| Using `state rm` to "delete resources" | Resources continue existing in cloud | Distinguish state removal from cloud deletion |
+| Assuming billing updates instantaneously | Misreading cost outcomes | Account for billing latency and usage windows |
+| Running destroy on an entire workspace unreviewed | Accidentally deleting out-of-scope resources | Review destroy plan in proper state |
 
-## 26. Checklist trước khi dọn dẹp
+## 26. Pre-Cleanup Checklist
 
-- [ ] Xác định đúng account/project/subscription, region, backend và workspace.
-- [ ] Có owner xác nhận workload đã ngừng hoặc được chuyển giao.
-- [ ] Xác định resource shared và dependency còn sử dụng.
-- [ ] Có danh sách resource ID, state address và owner.
-- [ ] Xác định dữ liệu phải giữ, retention và legal hold.
-- [ ] Backup/snapshot hoàn tất và restore được kiểm chứng khi cần.
-- [ ] Review plan destroy và thứ tự dependency.
-- [ ] Xác nhận public IP, NAT, load balancer, DNS và gateway có thể gỡ.
-- [ ] Có approval/change record cho thao tác xóa.
-- [ ] Có kế hoạch đối soát inventory và billing sau cleanup.
+- [ ] Account/project/subscription, region, backend, and workspace verified.
+- [ ] Owner confirms workload is stopped or transferred.
+- [ ] Shared resources and active dependencies identified.
+- [ ] List of resource IDs, state addresses, and owners prepared.
+- [ ] Data to retain, retention windows, and legal holds identified.
+- [ ] Backups/snapshots complete and restores verified as needed.
+- [ ] Destroy plan and dependency order reviewed.
+- [ ] Verified public IPs, NATs, load balancers, DNS, and gateways are safe to remove.
+- [ ] Approvals/change records in place for deletions.
+- [ ] Post-cleanup inventory and billing reconciliation plan ready.
 
-## 27. Checklist xác nhận cleanup hoàn tất
+## 27. Cleanup Completion Verification Checklist
 
-- [ ] Compute resource trong phạm vi đã được dừng/xóa theo quyết định.
-- [ ] Volume/disk và attachment đã được xử lý đúng.
-- [ ] Snapshot, image và backup có owner, retention và expiry rõ.
-- [ ] Load balancer, public IP, NAT và endpoint không còn dùng đã được gỡ.
-- [ ] DNS và route đã được chuyển hoặc xóa sau thời gian chuyển tiếp.
-- [ ] Không còn orphan resource chưa có owner.
-- [ ] Terraform state phản ánh trạng thái quản lý mong muốn.
-- [ ] Cloud inventory xác nhận resource đã xóa hoặc được giữ có chủ đích.
-- [ ] Billing được đối soát sau độ trễ dữ liệu.
-- [ ] Khoản phí còn lại có giải thích, owner và thời hạn xử lý.
-- [ ] Bằng chứng cleanup được lưu trong change record.
+- [ ] Scoped compute resources stopped/deleted as decided.
+- [ ] Volumes/disks and attachments properly handled.
+- [ ] Snapshots, images, and backups have explicit owners, retention, and expiration.
+- [ ] Unused load balancers, public IPs, NATs, and endpoints removed.
+- [ ] DNS and routes switched or removed after transition windows.
+- [ ] No unowned orphan resources remain.
+- [ ] Terraform state reflects desired management status.
+- [ ] Cloud inventory confirms resources are deleted or intentionally retained.
+- [ ] Billing reconciled after reporting latency.
+- [ ] Remaining charges have explanations, owners, and action deadlines.
+- [ ] Cleanup evidence saved in the change record.
 
-## 28. Thực hành tốt
+## 28. Best Practices
 
-Trước cleanup, xác định phạm vi, owner, dependency và yêu cầu dữ liệu. Đối chiếu Terraform state với cloud inventory để tìm resource còn tồn tại hoặc không còn được quản lý; dùng billing để nhận diện chi phí compute, storage, snapshot, network và commitment còn lại. Phân loại từng resource thành delete, retain, snapshot/archive, transfer hoặc investigate.
+Before cleanup, establish scope, owners, dependencies, and data requirements. Cross-check Terraform state against cloud inventory to uncover lingering or unmanaged resources; use billing to expose remaining compute, storage, snapshot, network, and commitment costs. Classify every resource as delete, retain, snapshot/archive, transfer, or investigate.
 
-Dọn theo dependency graph và theo thứ tự an toàn: ngừng workload, bảo toàn dữ liệu, gỡ consumer/attachment, xóa compute, xử lý storage và backup, rồi mới gỡ network dependency không còn dùng. Review plan destroy trước khi apply, không dùng state removal như cloud deletion và không tự động xóa resource không rõ owner.
+Clean up along the dependency graph in a safe order: halt workloads, preserve data, remove consumers/attachments, delete compute, handle storage and backups, and finally remove unused network dependencies. Review destroy plans before applying, never treat state removal as cloud deletion, and never automatically delete resources with unclear ownership.
 
-Sau cleanup, xác minh bằng cả state, cloud inventory và billing. Ghi lại resource đã xóa/giữ, chi phí còn lại, độ trễ billing và owner xử lý tiếp. Như vậy, kết thúc môi trường Terraform không chỉ là hoàn tất một lệnh destroy mà là xác nhận có bằng chứng rằng hạ tầng, dữ liệu và chi phí đã được xử lý đúng phạm vi.
+After cleanup, verify across state, cloud inventory, and billing. Record deleted/retained resources, remaining charges, billing latency, and follow-up owners. Concluding a Terraform environment thus becomes not merely finishing a `destroy` command, but confirming with evidence that infrastructure, data, and costs have all been handled within scope.

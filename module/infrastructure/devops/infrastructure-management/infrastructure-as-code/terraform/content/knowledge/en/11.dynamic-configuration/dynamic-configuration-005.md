@@ -1,8 +1,8 @@
-# Thiết kế khóa for_each ổn định và tránh dùng dữ liệu chưa biết
+# Designing Stable for_each Keys and Avoiding Unknown Data
 
-## 1. Vì sao khóa for_each quan trọng?
+## 1. Why Are for_each Keys Important?
 
-Terraform có thể tạo nhiều instance của cùng một resource hoặc module bằng hai meta-argument phổ biến là `count` và `for_each`. Với `for_each`, mỗi instance được nhận diện bằng một khóa. Khóa đó trở thành một phần của địa chỉ resource trong state, ví dụ:
+Terraform can create multiple instances of the same resource or module using two common meta-arguments: `count` and `for_each`. With `for_each`, each instance is identified by a key. That key becomes part of the resource address in state, for example:
 
 ```text
 aws_instance.app["api"]
@@ -10,22 +10,22 @@ aws_instance.app["worker"]
 module.network["production"]
 ```
 
-Khóa không chỉ giúp truy cập một instance trong expression. Nó còn xác định danh tính mà Terraform dùng để đối chiếu cấu hình với state ở các lần plan tiếp theo. Nếu khóa thay đổi, Terraform có thể xem instance cũ đã bị loại bỏ và một instance mới cần được tạo.
+A key does more than help access an instance in expressions. It also defines the identity Terraform uses to match the configuration against state on subsequent plan runs. If the key changes, Terraform may treat the old instance as removed and a new instance as needing to be created.
 
-Vì vậy, khóa của `for_each` cần có hai đặc tính:
+Therefore, a `for_each` key needs two properties:
 
-- **Ổn định:** giữ nguyên khi thứ tự danh sách hoặc các thuộc tính không liên quan thay đổi.
-- **Biết được tại thời điểm plan:** Terraform phải xác định được tập khóa trước khi bắt đầu các thao tác tạo tài nguyên từ xa.
+- **Stable:** stays the same when list order or unrelated attributes change.
+- **Known at plan time:** Terraform must determine the key set before starting remote resource creation operations.
 
-Một giá trị có thể chỉ xuất hiện sau `apply`, chẳng hạn ID do cloud provider cấp. Giá trị đó có thể dùng làm argument hoặc dữ liệu của resource khác, nhưng không thể làm khóa `for_each` nếu Terraform chưa biết nó trong giai đoạn plan.
+A value that only appears after `apply`, such as a cloud provider-assigned ID, can be used as an argument or data for another resource, but it cannot serve as a `for_each` key if Terraform does not know it during the plan phase.
 
-Bài học này giải thích cách chọn khóa ổn định, cách tách khóa đã biết khỏi các giá trị có thể unknown, và cách tránh những lỗi thường gặp khi dùng `for_each` trong cấu hình Terraform.
+This lesson explains how to choose stable keys, separate known keys from potentially unknown values, and avoid common errors when using `for_each` in Terraform configurations.
 
-## 2. for_each tạo danh tính instance như thế nào?
+## 2. How Does for_each Create Instance Identities?
 
-Với resource hoặc module, `for_each` nhận một map hoặc một set gồm các chuỗi. Terraform tạo một instance cho mỗi khóa của map hoặc cho mỗi phần tử của set.
+For a resource or module, `for_each` takes a map or a set of strings. Terraform creates one instance for each map key or each set element.
 
-Ví dụ với map:
+Example with a map:
 
 ```hcl
 variable "services" {
@@ -47,19 +47,19 @@ resource "aws_instance" "service" {
 }
 ```
 
-Nếu `var.services` có hai khóa `api` và `worker`, Terraform tạo hai instance:
+If `var.services` has two keys `api` and `worker`, Terraform creates two instances:
 
 ```text
 aws_instance.service["api"]
 aws_instance.service["worker"]
 ```
 
-Trong body của resource:
+Inside the resource body:
 
-- `each.key` là khóa của instance hiện tại.
-- `each.value` là giá trị tương ứng với khóa đó.
+- `each.key` is the key of the current instance.
+- `each.value` is the value corresponding to that key.
 
-Với set chuỗi, mỗi phần tử vừa là khóa vừa là giá trị:
+With a set of strings, each element is both the key and the value:
 
 ```hcl
 variable "environments" {
@@ -73,15 +73,15 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Nếu set có các phần tử `dev`, `test`, `prod`, địa chỉ resource tương ứng dùng chính các chuỗi đó làm khóa.
+If the set contains `dev`, `test`, and `prod`, the corresponding resource addresses use those exact strings as keys.
 
-Điểm quan trọng là Terraform quản lý mỗi instance dựa trên khóa, không dựa vào vị trí của nó trong một danh sách. Đây là lý do `for_each` thường phù hợp khi mỗi đối tượng có một tên hoặc định danh ổn định.
+The key point is that Terraform manages each instance by key rather than by its position in a list. That is why `for_each` is usually appropriate when each object has a stable name or identifier.
 
-## 3. Quy tắc biết trước khóa tại thời điểm plan
+## 3. The Rule of Knowing Keys at Plan Time
 
-Terraform cần biết các khóa của `for_each` trước khi thực hiện các thao tác thay đổi hạ tầng. Với map, các khóa phải xác định được trong plan. Với set chuỗi, tất cả phần tử dùng làm khóa cũng phải biết được trong plan.
+Terraform needs to know the `for_each` keys before executing infrastructure changes. With a map, the keys must be determinable during plan. With a string set, all elements used as keys must also be known during plan.
 
-Ví dụ sau không hợp lệ nếu ID của VPC chỉ được tạo trong cùng lần apply:
+The following example is invalid if the VPC ID is only created during the same apply:
 
 ```hcl
 resource "aws_vpc" "network" {
@@ -98,9 +98,9 @@ resource "aws_subnet" "private" {
 }
 ```
 
-`aws_vpc.network.id` thường là giá trị unknown trong plan đầu tiên. Vì nó được dùng làm phần tử của set, Terraform không thể xác định địa chỉ instance của subnet trước khi apply. Terraform sẽ báo lỗi vì không biết tập khóa cần tạo.
+`aws_vpc.network.id` is typically an unknown value on the first plan. Because it is used as a set element, Terraform cannot determine the subnet instance address before apply. Terraform will report an error because it does not know the set of keys to create.
 
-Cách sửa là dùng một khóa cấu hình ổn định đã biết trước, rồi đặt ID chưa biết vào giá trị của map:
+The fix is to use a stable configuration key known beforehand, and place the unknown ID inside the map value:
 
 ```hcl
 locals {
@@ -120,15 +120,15 @@ resource "aws_subnet" "private" {
 }
 ```
 
-Khóa `private_a` đã biết từ cấu hình nên Terraform có thể xác định địa chỉ `aws_subnet.private["private_a"]`. Thuộc tính `vpc_id` bên trong giá trị map có thể unknown cho đến khi VPC được tạo. Terraform vẫn có thể lập kế hoạch vì danh tính instance đã rõ ràng.
+The `private_a` key is known from configuration, so Terraform can determine the address `aws_subnet.private["private_a"]`. The `vpc_id` attribute inside the map value can remain unknown until the VPC is created. Terraform can still plan because the instance identity is clear.
 
-Đây là nguyên tắc quan trọng: **khóa phải biết trước, còn giá trị của map có thể chứa thuộc tính chưa biết**. Hãy tách định danh khỏi kết quả được tạo trong lúc apply.
+This is a key principle: **keys must be known beforehand, whereas map values may contain unknown attributes**. Separate identity from results created during apply.
 
-## 4. Chọn khóa từ dữ liệu cấu hình ổn định
+## 4. Choosing Keys from Stable Configuration Data
 
-Một khóa tốt thường là định danh logic do nhóm kiểm soát, chẳng hạn tên dịch vụ, tên subnet, mã môi trường hoặc tên thành phần. Khóa nên phản ánh danh tính mà nhóm muốn duy trì qua các lần triển khai.
+A good key is usually a logical identifier controlled by the team, such as a service name, subnet name, environment code, or component name. The key should reflect the identity the team wants to preserve across deployments.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "subnets" {
@@ -151,7 +151,7 @@ resource "aws_subnet" "this" {
 }
 ```
 
-Giá trị đầu vào:
+Input values:
 
 ```hcl
 subnets = {
@@ -166,23 +166,23 @@ subnets = {
 }
 ```
 
-Các khóa `public_a` và `private_a` được chọn theo vai trò logic của subnet. Nếu sau này thêm một subnet khác, các instance cũ vẫn giữ nguyên địa chỉ.
+The keys `public_a` and `private_a` are chosen based on the subnet's logical role. If another subnet is added later, the existing instances retain their addresses.
 
-Nên ưu tiên khóa có các đặc điểm:
+Prefer keys with these characteristics:
 
-- Dễ hiểu với người vận hành.
-- Duy nhất trong phạm vi resource hoặc module.
-- Được biết trước khi apply.
-- Không phụ thuộc vào thuộc tính do provider tạo ra.
-- Không thay đổi chỉ vì thứ tự input hoặc một thuộc tính mô tả được cập nhật.
+- Easy for operators to understand.
+- Unique within the scope of the resource or module.
+- Known before applying.
+- Independent of provider-generated attributes.
+- Unchanged merely because input order changes or a descriptive attribute is updated.
 
-Không nhất thiết phải dùng tên hiển thị làm khóa nếu tên đó thường xuyên thay đổi. Có thể dùng mã định danh logic riêng, còn tên hiển thị được truyền trong `each.value`.
+You do not necessarily have to use a display name as the key if that name changes frequently. You can use a separate logical identifier while passing the display name in `each.value`.
 
-## 5. Tránh dùng chỉ số list làm khóa
+## 5. Avoiding List Indices as Keys
 
-List có thứ tự và có thể chứa phần tử trùng lặp. Nếu biến list thành map bằng chỉ số, danh tính instance sẽ phụ thuộc vào vị trí phần tử.
+Lists are ordered and may contain duplicate elements. Converting a list into a map using indices makes instance identity depend on element position.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "service_names" {
@@ -208,15 +208,15 @@ resource "aws_instance" "service" {
 }
 ```
 
-Với list:
+With the list:
 
 ```hcl
 service_names = ["api", "worker", "scheduler"]
 ```
 
-Terraform tạo các địa chỉ dùng khóa `"0"`, `"1"`, `"2"`. Nếu chèn một phần tử mới ở đầu list, các phần tử phía sau đổi chỉ số. Terraform có thể hiểu rằng các địa chỉ cũ nay đại diện cho nội dung khác và đề xuất thay thế hoặc cập nhật nhiều instance.
+Terraform creates addresses using keys `"0"`, `"1"`, `"2"`. If a new element is inserted at the start of the list, subsequent elements change indices. Terraform may interpret the old addresses as now representing different content and propose replacing or updating multiple instances.
 
-Với các đối tượng có danh tính riêng, nên dùng một thuộc tính định danh ổn định để tạo map:
+For objects with distinct identities, use a stable identifying attribute to construct the map:
 
 ```hcl
 locals {
@@ -227,13 +227,13 @@ locals {
 }
 ```
 
-Khi đó, thêm một phần tử vào đầu hay cuối list không làm thay đổi khóa của các dịch vụ hiện có, miễn là `service.name` giữ nguyên và duy nhất.
+Then adding an element at the beginning or end of the list does not change the keys of existing services, provided `service.name` stays unchanged and unique.
 
-Nếu thứ tự thực sự là danh tính của từng phần tử, chẳng hạn một danh sách bước xử lý có vị trí cố định, `count` có thể phù hợp hơn. Nhưng với tài nguyên hạ tầng tồn tại lâu dài, cần cân nhắc rủi ro khi chèn, xóa hoặc sắp xếp lại list.
+If order truly is the identity of each element, such as a list of processing steps with fixed positions, `count` may be more appropriate. However, for long-lived infrastructure resources, consider the risks of inserting, deleting, or reordering a list.
 
-## 6. Dùng set khi chỉ cần các giá trị duy nhất
+## 6. Using a Set When Only Unique Values Are Needed
 
-Nếu input chỉ là danh sách tên cần tạo và không cần giữ thứ tự, có thể chuyển list thành set bằng `toset`:
+If the input is only a list of names to create and preserving order is unnecessary, you can convert the list to a set using `toset`:
 
 ```hcl
 variable "environments" {
@@ -247,21 +247,21 @@ resource "aws_s3_bucket" "audit" {
 }
 ```
 
-Ví dụ đầu vào:
+Example input:
 
 ```hcl
 environments = ["dev", "test", "prod"]
 ```
 
-Set loại bỏ phần tử trùng lặp và không bảo đảm thứ tự. Các khóa là chính các chuỗi môi trường. Nếu đầu vào có hai giá trị giống nhau, set chỉ giữ một phần tử.
+Sets remove duplicates and do not guarantee order. The keys are the environment strings themselves. If the input contains two identical values, the set keeps only one element.
 
-Chỉ dùng cách này khi chuỗi đầu vào vừa là giá trị cần sử dụng vừa là định danh ổn định. Nếu mỗi phần tử còn có nhiều thuộc tính như CIDR, zone, kích thước máy hoặc tags, map thường biểu đạt dữ liệu rõ ràng hơn.
+Use this only when the input string is both the value to use and a stable identifier. If each element also has multiple attributes such as CIDR, zone, machine size, or tags, a map usually expresses the data more clearly.
 
-Không nên dùng set để giả vờ tạo khóa ổn định từ những giá trị vốn thay đổi theo môi trường. Ví dụ, tên hiển thị do người dùng tự do nhập có thể không phải định danh tốt nếu nhóm thường xuyên đổi tên.
+Do not use a set to pretend to create stable keys from values that naturally vary by environment. For example, a free-form display name entered by users may not be a good identifier if the team frequently renames it.
 
-## 7. Chuyển list object thành map bằng khóa tự nhiên
+## 7. Converting a List of Objects to a Map Using a Natural Key
 
-Nhiều module nhận dữ liệu dạng list object vì thuận tiện cho file YAML/JSON hoặc giao diện đầu vào. Có thể chuyển list đó thành map bằng một thuộc tính định danh.
+Many modules receive data as a list of objects because it is convenient for YAML/JSON files or input interfaces. You can convert that list into a map using an identifying attribute.
 
 ```hcl
 variable "applications" {
@@ -291,13 +291,13 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ở đây, `name` trở thành khóa của mỗi instance; các thuộc tính còn lại được giữ trong `each.value`. Thứ tự của list đầu vào không còn ảnh hưởng đến địa chỉ resource.
+Here, `name` becomes each instance's key; the remaining attributes stay in `each.value`. The order of the input list no longer affects resource addresses.
 
-Cách chuyển đổi này yêu cầu `name` duy nhất. Nếu có hai phần tử cùng tên, object comprehension sẽ báo lỗi do khóa trùng. Không nên dùng grouping mode `...` để che lỗi trùng khóa khi mục tiêu là tạo từng resource riêng biệt; grouping sẽ gom nhiều phần tử thành một giá trị theo khóa và làm mất tính duy nhất của danh tính mong muốn.
+This conversion requires `name` to be unique. If two elements have the same name, the object comprehension will fail due to duplicate keys. Do not use grouping mode `...` to mask duplicate key errors when the goal is to create separate resources; grouping bundles multiple elements into a single value per key and breaks the intended uniqueness of identity.
 
-### Kiểm tra khóa trùng lặp
+### Checking for Duplicate Keys
 
-Có thể kiểm tra tính duy nhất ngay tại input variable:
+You can validate uniqueness directly on the input variable:
 
 ```hcl
 variable "applications" {
@@ -311,20 +311,20 @@ variable "applications" {
     condition = length(var.applications) == length(distinct([
       for app in var.applications : app.name
     ]))
-    error_message = "Mỗi application phải có name duy nhất."
+    error_message = "Each application must have a unique name."
   }
 }
 ```
 
-Validation này so sánh số phần tử ban đầu với số tên duy nhất. Nếu có tên trùng, Terraform báo lỗi đầu vào trước khi dùng dữ liệu để tạo các instance.
+This validation compares the initial element count with the number of unique names. If there are duplicate names, Terraform reports an input error before using the data to create instances.
 
-Nếu tên có thể chứa khoảng trắng hoặc khác biệt chữ hoa/thường, hãy quyết định quy tắc chuẩn hóa và áp dụng nhất quán. Tuy nhiên, việc chuẩn hóa cũng có thể khiến hai tên khác nhau trở thành cùng một khóa; cần kiểm tra uniqueness sau khi chuẩn hóa.
+If names may contain whitespace or case differences, decide on a normalization rule and apply it consistently. However, normalization can also cause two distinct names to collapse into the same key; check uniqueness after normalization.
 
-## 8. Tách khóa đã biết khỏi giá trị unknown
+## 8. Separating Known Keys from Unknown Values
 
-Một map dùng cho `for_each` có thể chứa các giá trị chưa biết nếu khóa đã xác định. Đây là cách quan trọng để kết nối các module và resource được tạo trong cùng một lần apply.
+A map used for `for_each` may contain unknown values as long as its keys are determined. This is an important pattern for connecting modules and resources created in the same apply.
 
-Ví dụ, module mạng xuất VPC ID chưa biết trước; module ứng dụng nhận map các subnet với khóa cấu hình ổn định:
+For example, a networking module outputs an unknown VPC ID; an application module receives a map of subnets with stable configuration keys:
 
 ```hcl
 locals {
@@ -348,18 +348,18 @@ resource "aws_subnet" "application" {
 }
 ```
 
-Các khóa `api` và `worker` là literal đã biết trong cấu hình. Giá trị `module.network.vpc_id` có thể unknown trong plan, nhưng nó nằm trong value của map chứ không phải khóa.
+The keys `api` and `worker` are literals known in the configuration. `module.network.vpc_id` may be unknown during plan, but it sits in the map value rather than the key.
 
-Terraform có thể tạo địa chỉ:
+Terraform can create the addresses:
 
 ```text
 aws_subnet.application["api"]
 aws_subnet.application["worker"]
 ```
 
-và chờ VPC ID được tạo trước khi gọi provider để tạo subnet.
+and wait for the VPC ID to be created before calling the provider to create the subnets.
 
-Ngược lại, nếu dùng VPC ID làm khóa:
+Conversely, if the VPC ID is used as the key:
 
 ```hcl
 for_each = {
@@ -369,11 +369,11 @@ for_each = {
 }
 ```
 
-Terraform không thể xác định khóa nếu VPC ID chưa biết trong plan. Chuyển một giá trị unknown sang map key không làm nó trở nên known.
+Terraform cannot determine the key if the VPC ID is unknown during plan. Moving an unknown value into a map key does not make it known.
 
-## 9. Lọc phần tử mà không làm khóa trở nên unknown
+## 9. Filtering Elements Without Making Keys Unknown
 
-For expression thường được dùng để lọc map trước khi truyền vào `for_each`:
+A `for` expression is often used to filter a map before passing it to `for_each`:
 
 ```hcl
 variable "services" {
@@ -395,13 +395,13 @@ resource "aws_instance" "service" {
 }
 ```
 
-Nếu `enabled` là dữ liệu đầu vào đã biết tại thời điểm plan, Terraform xác định được những khóa nào được giữ lại. Các khóa map đầu ra vẫn là tên dịch vụ.
+If `enabled` is input data known at plan time, Terraform determines which keys are retained. The output map keys remain the service names.
 
-Nếu điều kiện lọc phụ thuộc vào một thuộc tính unknown, Terraform có thể không biết tập khóa cuối cùng:
+If the filter condition depends on an unknown attribute, Terraform may not know the final key set:
 
 ```hcl
-# Ví dụ ý tưởng: không phù hợp nếu enabled được tính từ
-# một giá trị chỉ có sau khi apply.
+# Conceptual example: unsuitable if enabled is computed from
+# a value only available after apply.
 for_each = {
   for name, service in local.services :
   name => service
@@ -409,15 +409,15 @@ for_each = {
 }
 ```
 
-Khi `created_id` chưa biết, Terraform không thể quyết định phần tử có được giữ lại hay không. Hãy dùng thuộc tính cấu hình đã biết để quyết định instance nào tồn tại; giữ các giá trị do provider tạo trong phần value.
+When `created_id` is unknown, Terraform cannot decide whether the element is retained. Use known configuration attributes to decide which instances exist; keep provider-generated values in the value portion.
 
-Một nguyên tắc hữu ích: **điều kiện lọc quyết định danh tính cũng phải được tính từ dữ liệu đã biết trong plan**.
+A helpful rule: **filter conditions that determine identity must also be computed from data known during plan**.
 
-## 10. Tránh dùng function không thuần để tạo khóa
+## 10. Avoiding Impure Functions to Generate Keys
 
-Một số function như `uuid`, `timestamp` và `bcrypt` được Terraform xem là impure trong ngữ cảnh expression và có thể được trì hoãn đánh giá. Không nên dùng chúng để tạo khóa `for_each`.
+Certain functions such as `uuid`, `timestamp`, and `bcrypt` are treated by Terraform as impure in expression contexts and may have their evaluation deferred. Do not use them to generate `for_each` keys.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -431,11 +431,11 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Khóa cần ổn định và xác định trước plan. Một giá trị được tạo mới theo lần đánh giá không phải định danh phù hợp cho instance hạ tầng.
+Keys must be stable and determined before plan. A value regenerated per evaluation is not a suitable identifier for infrastructure instances.
 
-Nếu cần ID ngẫu nhiên, hãy dùng một resource hoặc cơ chế sinh giá trị được quản lý riêng, nhưng không lấy giá trị chỉ biết sau apply làm khóa cho một resource khác trong cùng graph. Thay vào đó, tạo khóa logic cố định từ cấu hình và truyền ID ngẫu nhiên qua value hoặc argument.
+If a random ID is needed, use a separately managed resource or value-generation mechanism, but do not use a value known only after apply as a key for another resource in the same graph. Instead, create fixed logical keys from configuration and pass the random ID through values or arguments.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "workers" {
@@ -461,13 +461,13 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Khóa của cả hai resource là tên worker đã biết trong `var.workers`. Giá trị suffix ngẫu nhiên được dùng trong tag sau khi resource random tạo ra. Quan hệ giữa các resource được Terraform suy ra qua tham chiếu cùng khóa.
+The keys for both resources are the worker names known in `var.workers`. The random suffix value is used in the tag after the random resource is created. The relationship between the resources is inferred by Terraform via referencing the same key.
 
-## 11. Không dùng dữ liệu sensitive làm khóa
+## 11. Do Not Use Sensitive Data as Keys
 
-Khóa của `for_each` xuất hiện trong địa chỉ resource và có thể được hiển thị trong plan, log hoặc thông báo lỗi. Vì vậy, Terraform không cho phép dùng giá trị sensitive làm tập khóa `for_each`.
+`for_each` keys appear in resource addresses and can be displayed in plans, logs, or error messages. Therefore, Terraform does not allow sensitive values to be used as the `for_each` key set.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ```hcl
 variable "account_tokens" {
@@ -481,9 +481,9 @@ resource "example_token_consumer" "this" {
 }
 ```
 
-Trong tình huống này, map vừa chứa khóa vừa chứa dữ liệu nhạy cảm và toàn bộ giá trị được đánh dấu sensitive. Không nên để secret trở thành một phần địa chỉ instance.
+In this situation, the map holds both keys and sensitive data and the entire value is marked sensitive. Secrets must not become part of instance addresses.
 
-Nếu khóa logic không nhạy cảm nhưng object chứa secret được đánh dấu sensitive, có thể tách tập khóa bằng `keys` và dùng `nonsensitive` có chủ đích khi phù hợp với dữ liệu thực tế:
+If the logical keys are non-sensitive while the object containing secrets is marked sensitive, you can extract the key set with `keys` and intentionally apply `nonsensitive` when appropriate for the actual data:
 
 ```hcl
 variable "service_credentials" {
@@ -502,22 +502,22 @@ resource "example_service" "this" {
 }
 ```
 
-Ví dụ giả định tên dịch vụ không phải bí mật còn giá trị credential là bí mật. Việc dùng `nonsensitive` chỉ an toàn khi người thiết kế xác nhận các khóa thực sự không chứa thông tin nhạy cảm. Không được bỏ nhãn sensitive chỉ để vượt qua giới hạn của `for_each`.
+This example assumes service names are not secrets while credential values are secrets. Using `nonsensitive` is safe only when the designer confirms the keys genuinely contain no sensitive information. Never strip the sensitive label merely to bypass `for_each` restrictions.
 
-## 12. count và for_each: chọn theo danh tính
+## 12. count and for_each: Choosing by Identity
 
-`count` tạo instance được nhận diện bằng chỉ số số nguyên, còn `for_each` tạo instance được nhận diện bằng khóa map hoặc phần tử set.
+`count` creates instances identified by integer index, while `for_each` creates instances identified by map key or set element.
 
-| Tiêu chí | count | for_each |
+| Criterion | count | for_each |
 |---|---|---|
-| Đầu vào | Số nguyên đã biết trong plan | Map hoặc set chuỗi với khóa/phần tử đã biết |
-| Danh tính instance | `count.index` | `each.key` |
-| Truy cập dữ liệu instance | Thường theo vị trí | Theo khóa |
-| Phù hợp | Nhiều instance tương đương, danh tính theo số lượng | Đối tượng có tên hoặc khóa ổn định |
-| Rủi ro khi sắp xếp lại list | Có thể đổi ý nghĩa chỉ số | Không ảnh hưởng nếu khóa giữ nguyên |
-| Dữ liệu mỗi instance | Thường lấy từ list theo index | Lấy từ `each.value` |
+| Input | Integer known at plan time | Map or string set with known keys/elements |
+| Instance identity | `count.index` | `each.key` |
+| Accessing instance data | Typically by position | By key |
+| Suitable for | Multiple equivalent instances, identity by count | Objects with stable names or keys |
+| Risk when reordering list | May shift index meaning | Unaffected if keys remain unchanged |
+| Per-instance data | Typically taken from list by index | Taken from `each.value` |
 
-Ví dụ `count`:
+`count` example:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -531,7 +531,7 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Ví dụ `for_each`:
+`for_each` example:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -545,13 +545,13 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Dùng `count` khi số lượng là điều quan trọng và các instance có thể xem là tương đương theo vị trí. Dùng `for_each` khi mỗi đối tượng có định danh riêng cần giữ ổn định qua các lần thay đổi cấu hình.
+Use `count` when quantity is what matters and instances can be treated as positionally equivalent. Use `for_each` when each object has a distinct identifier that must remain stable across configuration changes.
 
-Không nên chọn `for_each` chỉ vì nó mới hơn hoặc linh hoạt hơn. Chọn theo mô hình danh tính của tài nguyên.
+Do not choose `for_each` simply because it is newer or more flexible. Choose based on the resource's identity model.
 
-## 13. Thay đổi khóa và tác động đến state
+## 13. Changing Keys and Impact on State
 
-Giả sử cấu hình ban đầu:
+Suppose the initial configuration is:
 
 ```hcl
 variable "services" {
@@ -570,16 +570,16 @@ resource "aws_instance" "service" {
 }
 ```
 
-Terraform quản lý hai địa chỉ:
+Terraform manages two addresses:
 
 ```text
 aws_instance.service["api"]
 aws_instance.service["worker"]
 ```
 
-Nếu đổi khóa `worker` thành `background-worker`, Terraform có thể xem địa chỉ cũ bị xóa và địa chỉ mới được tạo. Nếu chỉ đổi tên logic mà muốn giữ nguyên đối tượng đang tồn tại, cần thông báo cho Terraform rằng địa chỉ đã di chuyển.
+If key `worker` is renamed to `background-worker`, Terraform may treat the old address as deleted and the new address as created. If you only changed the logical name and want to preserve the existing object, you need to inform Terraform that the address moved.
 
-Với Terraform hỗ trợ `moved` block, có thể khai báo:
+With Terraform versions supporting `moved` blocks, you can declare:
 
 ```hcl
 moved {
@@ -588,28 +588,28 @@ moved {
 }
 ```
 
-Sau khi thêm `moved` block, chạy plan và xác nhận Terraform nhận diện thao tác di chuyển địa chỉ state thay vì đề xuất hủy và tạo mới tài nguyên. Chỉ giữ `moved` block theo chính sách tương thích và lịch sử migration của module.
+After adding the `moved` block, run `plan` and confirm Terraform recognizes a state address move instead of proposing to destroy and recreate the resource. Keep `moved` blocks only according to the module's compatibility policy and migration history.
 
-Nếu migration cần thực hiện bằng lệnh, `terraform state mv` cũng có thể di chuyển địa chỉ trong state. Đây là thao tác cần kiểm soát, phải xác minh workspace/backend đúng và nên sao lưu state trước khi thực hiện. Không đổi khóa tùy tiện rồi apply khi chưa hiểu tác động.
+If migration must be performed via command, `terraform state mv` can also move addresses in state. This is a controlled operation: you must verify the correct workspace/backend and should back up state beforehand. Do not arbitrarily change keys and apply without understanding the impact.
 
-## 14. Thiết kế khóa ổn định cho module dùng chung
+## 14. Designing Stable Keys for Shared Modules
 
-Khi xây dựng module tái sử dụng, nên coi khóa `for_each` là một phần của giao diện mà người dùng module cần hiểu. Một số nguyên tắc thiết kế:
+When building reusable modules, treat `for_each` keys as part of the interface that module consumers need to understand. Some design guidelines:
 
-- Dùng map làm input khi mỗi phần tử có định danh và nhiều thuộc tính.
-- Ghi rõ trong description rằng map key được dùng làm instance key.
-- Định nghĩa quy tắc tên: chữ thường, dấu gạch ngang hoặc gạch dưới, giới hạn độ dài nếu nền tảng yêu cầu.
-- Tránh dùng giá trị được sinh từ provider làm khóa.
-- Tránh dùng secret hoặc thông tin nhận dạng nhạy cảm làm khóa.
-- Giữ khóa ổn định khi đổi tags, CIDR hoặc cấu hình không làm thay đổi danh tính logic.
-- Kiểm tra khóa trùng khi chuyển list object thành map.
-- Nếu cần đổi khóa, chuẩn bị migration state bằng `moved` block hoặc quy trình state phù hợp.
+- Use a map as input when each element has an identifier and multiple attributes.
+- State clearly in the description that the map key is used as the instance key.
+- Define naming conventions: lowercase, hyphens or underscores, length limits if required by the platform.
+- Avoid using provider-generated values as keys.
+- Avoid using secrets or sensitive identifying information as keys.
+- Keep keys stable when changing tags, CIDRs, or configurations that do not alter logical identity.
+- Check for duplicate keys when converting a list of objects to a map.
+- If keys must change, prepare state migration using `moved` blocks or an appropriate state workflow.
 
-Ví dụ input variable có description rõ ràng:
+Example of an input variable with a clear description:
 
 ```hcl
 variable "instances" {
-  description = "Map instance theo khóa định danh ổn định; mỗi key trở thành instance key trong state."
+  description = "Map of instances keyed by stable identifier; each key becomes the instance key in state."
 
   type = map(object({
     ami_id        = string
@@ -619,21 +619,21 @@ variable "instances" {
 }
 ```
 
-Trong ví dụ này, map key nên là tên logic như `api`, `batch` hoặc `reporting`. Các ID do provider tạo hoặc lấy từ module khác nằm trong value.
+In this example, map keys should be logical names such as `api`, `batch`, or `reporting`. Provider-generated IDs or values from other modules reside in the value.
 
-## 15. Kiểm tra for_each trước khi apply
+## 15. Checking for_each Before Apply
 
-Khi thêm hoặc thay đổi `for_each`, nên kiểm tra:
+When adding or modifying `for_each`, verify:
 
-1. Biểu thức có trả về map hoặc set chuỗi không?
-2. Tất cả map key hoặc set member có biết được trong plan không?
-3. Khóa có duy nhất và không chứa dữ liệu sensitive không?
-4. Khóa có ổn định khi list được sắp xếp lại hoặc thêm phần tử không?
-5. Giá trị unknown có nằm trong value thay vì key không?
-6. Điều kiện lọc có phụ thuộc vào giá trị đã biết trong plan không?
-7. Việc đổi khóa có làm thay đổi địa chỉ state hiện tại không?
+1. Does the expression return a map or a set of strings?
+2. Are all map keys or set members known during plan?
+3. Are keys unique and free of sensitive data?
+4. Do keys stay stable when lists are reordered or elements are added?
+5. Are unknown values placed in values rather than keys?
+6. Do filter conditions depend only on values known during plan?
+7. Does renaming a key alter existing state addresses?
 
-Có thể dùng các lệnh:
+You can use these commands:
 
 ```bash
 terraform fmt -recursive
@@ -641,9 +641,9 @@ terraform validate
 terraform plan
 ```
 
-Đọc phần kế hoạch để xem instance nào được tạo, cập nhật, xóa hoặc thay thế. Đặc biệt kiểm tra địa chỉ dạng `resource.name["key"]`; nếu nhiều khóa cũ biến mất và nhiều khóa mới xuất hiện sau một thay đổi nhỏ, hãy kiểm tra xem danh tính có vô tình phụ thuộc vào index hoặc giá trị không ổn định hay không.
+Read the plan output to see which instances are created, updated, deleted, or replaced. In particular, inspect addresses of the form `resource.name["key"]`; if many old keys disappear and many new keys appear after a minor change, check whether identity accidentally depends on an index or unstable value.
 
-Khi cần xem biểu thức trả về gì, có thể dùng `terraform console` trong thư mục module đã khởi tạo. Ví dụ:
+When you need to check what an expression returns, you can use `terraform console` in an initialized module directory. For example:
 
 ```hcl
 {
@@ -656,22 +656,22 @@ Khi cần xem biểu thức trả về gì, có thể dùng `terraform console` 
 }
 ```
 
-Console giúp kiểm tra map kết quả và tập khóa. Nó không thay thế plan, vì plan còn đánh giá state, provider và các giá trị unknown.
+The console helps inspect the resulting map and key set. It does not replace `plan`, because `plan` also evaluates state, providers, and unknown values.
 
-## 16. Những lỗi thường gặp
+## 16. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| `for_each` không xác định được khóa | Key phụ thuộc ID chỉ có sau apply | Dùng khóa logic đã biết; chuyển ID sang value |
-| Instance bị thay thế sau khi reorder list | Khóa được tạo từ index | Dùng map key theo định danh tự nhiên |
-| Lỗi trùng khóa | Hai phần tử tạo cùng map key | Xác thực uniqueness hoặc sửa dữ liệu đầu vào |
-| Lỗi vì sensitive | Biểu thức `for_each` chứa dữ liệu sensitive | Tách khóa không nhạy cảm khỏi secret |
-| Lỗi do function impure | Khóa dùng `uuid`, `timestamp` hoặc function bị trì hoãn | Cấp khóa ổn định từ cấu hình |
-| Lọc map không xác định được tập khóa | Điều kiện `if` phụ thuộc giá trị unknown | Dùng điều kiện từ input đã biết trong plan |
-| Nhiều thay đổi state sau khi đổi key | Khóa logic bị đổi tên | Dùng `moved` block hoặc migration state có kiểm soát |
+| `for_each` cannot determine keys | Keys depend on IDs only available after apply | Use known logical keys; move IDs into values |
+| Instances replaced after reordering list | Keys were generated from indices | Use map keys based on natural identifiers |
+| Duplicate key error | Two elements produce the same map key | Validate uniqueness or fix input data |
+| Error due to sensitive value | `for_each` expression contains sensitive data | Separate non-sensitive keys from secrets |
+| Error due to impure function | Keys use `uuid`, `timestamp`, or deferred functions | Supply stable keys from configuration |
+| Filtering map leaves key set unknown | `if` condition depends on unknown value | Use a condition from inputs known during plan |
+| Many state changes after key rename | Logical key was renamed | Use `moved` blocks or controlled state migration |
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-`for_each` tạo instance theo khóa map hoặc phần tử set. Những khóa này quyết định địa chỉ resource trong state, vì vậy cần ổn định và biết được tại thời điểm plan. Với map, các giá trị bên trong có thể chứa thuộc tính unknown; hãy giữ ID do provider tạo, output từ module hoặc dữ liệu chỉ biết sau apply ở phần value.
+`for_each` creates instances based on map keys or set elements. These keys determine resource addresses in state, so they must be stable and known at plan time. With a map, values inside may contain unknown attributes; keep provider-generated IDs, module outputs, or post-apply data in the value portion.
 
-Ưu tiên map key theo tên logic hoặc định danh do cấu hình kiểm soát. Tránh lấy chỉ số list, ID được tạo trong cùng lần apply, giá trị sensitive hoặc function impure làm khóa. Nếu phải đổi khóa của instance đang tồn tại, hãy lập kế hoạch migration state và review plan trước khi apply. Cách thiết kế này giúp Terraform duy trì đúng danh tính tài nguyên khi cấu hình thay đổi và giảm các thao tác tạo/xóa ngoài dự kiến.
+Prefer map keys based on logical names or configuration-controlled identifiers. Avoid using list indices, IDs generated in the same apply, sensitive values, or impure functions as keys. If an existing instance's key must change, plan a state migration and review the plan before applying. This design helps Terraform preserve accurate resource identities as configurations evolve and reduces unintended create/delete operations.

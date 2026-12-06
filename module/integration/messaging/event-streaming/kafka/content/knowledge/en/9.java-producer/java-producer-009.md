@@ -1,48 +1,48 @@
-# ProducerInterceptor và giới hạn sử dụng
+# ProducerInterceptor and Usage Limits
 
-`ProducerInterceptor` là một extension point của Kafka Producer API cho phép ứng dụng quan sát hoặc điều chỉnh record ở hai thời điểm: ngay trước khi producer xử lý record để gửi đi và khi broker trả kết quả gửi. Interceptor hữu ích cho các tác vụ xuyên suốt như bổ sung header truy vết, gắn metadata của ứng dụng và thu thập metric gửi thành công/thất bại.
+`ProducerInterceptor` is an extension point of the Kafka Producer API that allows an application to observe or modify records at two points: right before the producer processes a record for sending, and when the broker returns the send outcome. Interceptors are useful for cross-cutting concerns such as adding tracing headers, attaching application metadata, and collecting send success/failure metrics.
 
-Trong hệ thống Java/Spring Kafka, interceptor nằm bên trong Kafka producer client. Nó không thay thế `KafkaTemplate`, serializer, partitioner, callback của từng lần gửi hay transaction. Vì interceptor chạy trên đường gửi dữ liệu, logic bên trong cần ngắn, an toàn khi chạy đồng thời và không làm thay đổi ý nghĩa nghiệp vụ của event ngoài dự kiến.
+In Java/Spring Kafka systems, an interceptor lives inside the Kafka producer client. It does not replace `KafkaTemplate`, serializers, partitioners, per-send callbacks, or transactions. Because interceptors run on the data-sending path, their logic must be short, thread-safe under concurrent execution, and must not unexpectedly alter the business meaning of events.
 
-## 1. ProducerInterceptor nằm ở đâu trong luồng gửi?
+## 1. Where does ProducerInterceptor sit in the send flow?
 
-Khi ứng dụng gọi `KafkaProducer.send()` hoặc `KafkaTemplate.send()`, producer thực hiện một chuỗi bước trước khi record được gửi đến broker. Interceptor được gọi trước serializer và quá trình chọn partition; sau khi broker phản hồi, interceptor nhận callback xác nhận.
+When an application calls `KafkaProducer.send()` or `KafkaTemplate.send()`, the producer runs a sequence of steps before sending the record to a broker. The interceptor is invoked prior to serialization and partition assignment; after the broker responds, the interceptor receives an acknowledgement callback.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo ProducerRecord] --> B[ProducerInterceptor.onSend]
-    B --> C[Serializer key/value]
-    C --> D[Partitioner chọn partition]
-    D --> E[Gom record thành batch]
-    E --> F[Gửi request đến broker leader]
-    F --> G[Broker xử lý và trả kết quả]
+    A[Application creates ProducerRecord] --> B[ProducerInterceptor.onSend]
+    B --> C[Key/value serializers]
+    C --> D[Partitioner selects partition]
+    D --> E[Batch records]
+    E --> F[Send request to leader broker]
+    F --> G[Broker processes and responds]
     G --> H[ProducerInterceptor.onAcknowledgement]
-    H --> I[Callback / CompletableFuture của ứng dụng]
+    H --> I[Application Callback / CompletableFuture]
 ```
 
-Sơ đồ thể hiện thứ tự khái quát. Các chi tiết nội bộ như metadata lookup, retry, accumulator và sender thread được Kafka client quản lý. Interceptor không phải một bộ lọc ở broker và cũng không chạy trên consumer.
+The diagram shows the high-level sequence. Internal details such as metadata lookup, retries, the accumulator, and the sender thread are managed by the Kafka client. An interceptor is neither a broker-side filter nor something that runs on consumers.
 
-Hai callback chính của `ProducerInterceptor`:
+Main callbacks of `ProducerInterceptor`:
 
-| Method | Thời điểm | Mục đích |
+| Method | Timing | Purpose |
 |---|---|---|
-| `onSend(ProducerRecord<K,V>)` | Trước serialization và partition assignment | Quan sát hoặc trả về record đã được điều chỉnh |
-| `onAcknowledgement(RecordMetadata, Exception)` | Khi lần gửi được xác nhận hoặc thất bại | Ghi nhận kết quả gửi và metric |
-| `configure(Map<String, ?>)` | Khi Kafka khởi tạo interceptor | Đọc cấu hình producer được truyền vào |
-| `close()` | Khi producer đóng interceptor | Giải phóng tài nguyên mà interceptor sở hữu |
+| `onSend(ProducerRecord<K,V>)` | Before serialization and partition assignment | Observe or return a modified record |
+| `onAcknowledgement(RecordMetadata, Exception)` | When a send is acknowledged or fails | Record send outcomes and metrics |
+| `configure(Map<String, ?>)` | When Kafka initializes the interceptor | Read producer configuration properties passed in |
+| `close()` | When the producer closes the interceptor | Release resources owned by the interceptor |
 
-## 2. `onSend`: quan sát hoặc điều chỉnh record trước khi gửi
+## 2. `onSend`: observing or modifying records before sending
 
-`onSend` nhận `ProducerRecord<K,V>` gồm topic, partition tùy chọn, timestamp, key, value và headers. Method có thể trả lại chính record ban đầu hoặc tạo một record mới với metadata đã điều chỉnh.
+`onSend` receives a `ProducerRecord<K,V>` containing the topic, optional partition, timestamp, key, value, and headers. The method can return the original record unchanged or create a new record with adjusted metadata.
 
-Các tác vụ phù hợp:
+Suitable tasks:
 
-- Bổ sung header `trace-id`, `correlation-id` hoặc tên service phát event nếu thông tin chưa có.
-- Thêm metadata kỹ thuật nhỏ để hỗ trợ tracing hoặc phân tích luồng dữ liệu.
-- Chuẩn hóa một số metadata vận chuyển đã được quy định rõ trong hợp đồng kỹ thuật.
-- Đếm số record được gửi theo topic hoặc loại event bằng metric nhẹ.
+- Adding `trace-id`, `correlation-id`, or producing service name headers if not already present.
+- Adding small technical metadata to support tracing or data-flow diagnostics.
+- Standardizing transport metadata explicitly defined in the technical contract.
+- Counting sent records by topic or event type with lightweight metrics.
 
-Ví dụ, Order Service muốn thêm header `x-producer-service=order-service` để hỗ trợ truy vết. Interceptor sao chép headers trước khi bổ sung để tránh sửa trực tiếp tập header đang được dùng bởi thành phần khác:
+For example, Order Service wants to add the header `x-producer-service=order-service` for traceability. The interceptor copies headers before adding to avoid mutating a header collection in use elsewhere:
 
 ```java
 package com.example.kafka;
@@ -88,46 +88,46 @@ public class ProducerServiceHeaderInterceptor
     public void onAcknowledgement(
             RecordMetadata metadata,
             Exception exception) {
-        // Ghi metric nhẹ; metadata có thể null khi gửi thất bại.
+        // Record lightweight metrics; metadata may be null on failure.
     }
 
     @Override
     public void configure(Map<String, ?> configs) {
-        // Đọc cấu hình bổ sung nếu interceptor cần.
+        // Read extra configuration if needed by the interceptor.
     }
 
     @Override
     public void close() {
-        // Giải phóng tài nguyên nếu có.
+        // Release resources if any.
     }
 }
 ```
 
-Ví dụ dùng `String` cho key và value để tập trung vào interceptor. Trong ứng dụng thực tế, kiểu generic phải khớp với serializer và dữ liệu mà producer gửi. Header value là byte array; với chuỗi, ví dụ dùng UTF-8. Việc kiểm tra header đã tồn tại giúp tránh thêm nhiều bản sao khi record đi qua các interceptor hoặc luồng retry ở tầng ứng dụng.
+This example uses `String` for key and value to stay focused on the interceptor. In real applications, generic types must match the serializers and data sent by the producer. Header values are byte arrays; for strings, the example uses UTF-8. Checking whether the header already exists avoids adding duplicate copies when records pass through multiple interceptors or application-level retry flows.
 
-### Những thay đổi cần cân nhắc kỹ
+### Modifications requiring careful consideration
 
-`onSend` chạy trước khi serializer và partitioner xử lý record, vì vậy thay đổi một số trường có thể tác động trực tiếp đến cách Kafka định tuyến dữ liệu:
+`onSend` runs before serializers and partitioners process the record, so altering certain fields directly affects how Kafka routes data:
 
-| Trường bị thay đổi | Tác động có thể có |
+| Modified Field | Potential Impact |
 |---|---|
-| `topic` | Record có thể được gửi sang luồng dữ liệu khác và chịu ACL/schema/retention khác |
-| `key` | Partitioner có thể chọn partition khác, ảnh hưởng ordering theo key |
-| `partition` | Có thể ép record vào partition cụ thể và làm lệch phân phối tải |
-| `timestamp` | Có thể làm sai ý nghĩa thời điểm event hoặc ảnh hưởng xử lý theo thời gian |
-| `value` | Thay đổi payload mà consumer nhận được, có thể phá vỡ event contract |
-| `headers` | Thay đổi metadata mà consumer và hệ thống tracing đọc được |
+| `topic` | Record may route to another data stream subject to different ACLs/schemas/retention |
+| `key` | Partitioner may select a different partition, affecting key-based ordering |
+| `partition` | May force records onto a specific partition and skew load distribution |
+| `timestamp` | May distort event-time semantics or affect time-based processing |
+| `value` | Changes the payload consumers receive, risking breaking event contracts |
+| `headers` | Alters metadata read by consumers and tracing systems |
 
-Nếu yêu cầu nghiệp vụ là kiểm tra payload, tạo event ID, chọn topic theo loại event hoặc bảo đảm key theo aggregate, hãy thực hiện rõ ràng ở service/factory trước khi gọi `send()`. Không nên giấu quy tắc domain quan trọng trong interceptor dùng chung.
+If business requirements involve validating payloads, generating event IDs, selecting topics by event type, or ensuring aggregate keys, perform those explicitly in services/factories before calling `send()`. Do not hide critical domain rules inside a shared interceptor.
 
-## 3. `onAcknowledgement`: quan sát kết quả gửi
+## 3. `onAcknowledgement`: observing send outcomes
 
-`onAcknowledgement` được gọi khi record đã nhận được kết quả xác nhận từ broker hoặc khi lần gửi thất bại. Method nhận hai tham số:
+`onAcknowledgement` is invoked when a record receives broker acknowledgement or when sending fails. It accepts two parameters:
 
-- `metadata`: metadata của record được broker xác nhận, gồm topic, partition, offset, timestamp và thông tin liên quan. Khi gửi thất bại, giá trị này có thể là `null`.
-- `exception`: lỗi nếu lần gửi thất bại; khi gửi thành công, giá trị thường là `null`.
+- `metadata`: metadata of the broker-acknowledged record, including topic, partition, offset, timestamp, and related fields. On failure, this may be `null`.
+- `exception`: the error if the send failed; on success, normally `null`.
 
-Ví dụ ghi nhận kết quả:
+Example recording outcomes:
 
 ```java
 @Override
@@ -142,36 +142,36 @@ public void onAcknowledgement(
 
     if (metadata != null) {
         acknowledgedSends.increment();
-        // Có thể ghi metric theo topic/partition.
-        // Không nên dùng eventId hoặc offset làm label có cardinality cao.
+        // Can record metrics by topic/partition.
+        // Avoid using eventId or offset as high-cardinality labels.
     }
 }
 ```
 
-Trong ví dụ hoàn chỉnh, `failedSends` và `acknowledgedSends` có thể là `LongAdder` hoặc metric counter thread-safe được tạo trong interceptor. Nếu dùng registry như Micrometer, cần quản lý vòng đời registry và tag có cardinality thấp; tránh tạo metric mới cho từng event ID.
+In a complete implementation, `failedSends` and `acknowledgedSends` can be `LongAdder` instances or thread-safe metric counters created in the interceptor. If using a registry like Micrometer, manage registry lifecycle and keep tags low-cardinality; avoid creating new metrics per event ID.
 
-Callback này phản ánh kết quả gửi theo cấu hình producer, ví dụ `acks=all`. Nó không chứng minh Payment Service hay consumer khác đã đọc và xử lý event. Nó cũng không thay thế kết quả của `KafkaTemplate.send()` mà code gọi gửi có thể dùng để xử lý riêng cho từng record.
+This callback reflects send outcomes per the producer configuration, such as `acks=all`. It does not prove that Payment Service or another consumer has read and processed the event. Nor does it replace per-send outcomes from `KafkaTemplate.send()` used to handle individual records.
 
-Trong Spring Kafka 3.x, nếu cần xử lý kết quả gửi gắn với một lệnh nghiệp vụ cụ thể, thường nên dùng `CompletableFuture` trả về từ `KafkaTemplate`:
+In Spring Kafka 3.x, when handling outcomes tied to a specific business command, prefer the `CompletableFuture` returned by `KafkaTemplate`:
 
 ```java
 kafkaTemplate.send("orders.events", orderId, event)
     .whenComplete((result, exception) -> {
         if (exception != null) {
-            // Ghi nhận lỗi hoặc chuyển sang cơ chế retry phù hợp.
+            // Log error or route to an appropriate retry mechanism.
             return;
         }
 
         RecordMetadata metadata = result.getRecordMetadata();
-        // Có thể ghi nhận topic, partition và offset của record.
+        // Record topic, partition, and offset for the record.
     });
 ```
 
-`ProducerInterceptor.onAcknowledgement` phù hợp với quan sát chung ở cấp producer; future của từng lần gọi phù hợp với logic ứng dụng cần biết chính xác lần gửi đó thành công hay thất bại.
+`ProducerInterceptor.onAcknowledgement` suits producer-wide observability; per-call futures suit application logic that must know whether a specific send succeeded or failed.
 
-## 4. Cấu hình ProducerInterceptor trong Kafka Java
+## 4. Configuring ProducerInterceptor in Kafka Java
 
-Kafka producer hỗ trợ cấu hình một hoặc nhiều interceptor qua thuộc tính `interceptor.classes`. Ví dụ với Java properties:
+The Kafka producer supports configuring one or more interceptors via `interceptor.classes`. Example with Java properties:
 
 ```java
 import java.util.Properties;
@@ -194,11 +194,11 @@ KafkaProducer<String, String> producer =
     new KafkaProducer<>(props);
 ```
 
-Kafka client tạo interceptor từ class được khai báo trong cấu hình và gọi `configure()` trong quá trình khởi tạo. Vì vậy, không nên mặc định rằng một interceptor được khai báo theo cách này sẽ được Spring tạo như bean `@Component` hoặc tự động nhận dependency qua `@Autowired`. Nếu interceptor cần cấu hình, có thể đọc các producer properties trong `configure(Map)`; nếu cần dependency do Spring quản lý, cần thiết kế `ProducerFactory`/producer lifecycle tương ứng và kiểm tra cách tích hợp với phiên bản Spring Kafka đang dùng.
+The Kafka client instantiates the interceptor from the configured class name and calls `configure()` during initialization. Therefore, do not assume an interceptor registered this way is instantiated by Spring as a `@Component` bean or automatically receives `@Autowired` dependencies. If the interceptor needs settings, read producer properties in `configure(Map)`; if it needs Spring-managed dependencies, design the `ProducerFactory`/producer lifecycle accordingly and verify integration with your Spring Kafka version.
 
-### Cấu hình với Spring Boot
+### Configuration with Spring Boot
 
-Có thể truyền cấu hình interceptor qua `spring.kafka.producer.properties`:
+You can pass interceptor settings via `spring.kafka.producer.properties`:
 
 ```yaml
 spring:
@@ -211,64 +211,64 @@ spring:
         interceptor.classes: com.example.kafka.ProducerServiceHeaderInterceptor
 ```
 
-Ví dụ cấu hình trên khớp với interceptor `ProducerInterceptor<String, String>` đã viết ở phần trước. Nếu ứng dụng dùng JSON serializer và value là `OrderCreated`, cần khai báo interceptor với generic `ProducerInterceptor<String, OrderCreated>` và cấu hình serializer tương ứng. Với Spring Kafka phiên bản cũ hơn 3.x, API gửi có thể trả `ListenableFuture` thay cho `CompletableFuture`; hãy dùng đúng kiểu future theo phiên bản đang triển khai.
+The configuration above matches the `ProducerInterceptor<String, String>` written earlier. If your application uses a JSON serializer with value `OrderCreated`, declare the interceptor with `ProducerInterceptor<String, OrderCreated>` and configure serializers accordingly. On Spring Kafka versions older than 3.x, the send API may return `ListenableFuture` instead of `CompletableFuture`; use the future type matching your deployed version.
 
-Khi cấu hình nhiều interceptor, truyền danh sách class theo cú pháp mà Kafka client hỗ trợ. Mỗi interceptor sẽ được khởi tạo và tham gia vào chuỗi callback của producer. Hãy giữ số lượng interceptor nhỏ và có trách nhiệm rõ ràng để tránh khó truy vết thứ tự biến đổi record.
+When configuring multiple interceptors, provide a class list in the syntax supported by the Kafka client. Each interceptor is initialized and participates in the producer callback chain. Keep the number of interceptors small with clear responsibilities so record transformations stay easy to trace.
 
-## 5. Thread safety và hiệu năng
+## 5. Thread safety and performance
 
-Một producer có thể được nhiều application thread dùng đồng thời. `onSend` có thể được gọi từ các thread đang gọi `send()`, còn `onAcknowledgement` thường chạy trên I/O thread của producer. Vì vậy, cùng một instance interceptor có thể được truy cập đồng thời từ nhiều thread.
+One producer can be shared concurrently by multiple application threads. `onSend` can be called from whichever threads invoke `send()`, while `onAcknowledgement` typically runs on the producer's I/O thread. Hence, a single interceptor instance can be accessed concurrently from multiple threads.
 
-Các nguyên tắc cần tuân thủ:
+Guidelines to follow:
 
-- Dùng cấu trúc dữ liệu thread-safe cho counter hoặc trạng thái dùng chung; không giữ biến mutable không được đồng bộ.
-- Giữ callback ngắn và không block.
-- Không gọi HTTP, database hoặc hệ thống bên ngoài trong `onSend`/`onAcknowledgement`.
-- Không gọi `KafkaProducer.send()` đệ quy từ interceptor; việc này dễ tạo vòng lặp hoặc gây nghẽn producer.
-- Không serialize/deserialize payload lần nữa nếu không thực sự cần.
-- Tránh log toàn bộ value, thông tin cá nhân, token hoặc secret.
-- Không tạo metric label có cardinality cao như event ID, customer ID hoặc offset.
+- Use thread-safe data structures for counters or shared state; never hold unsynchronized mutable variables.
+- Keep callbacks short and non-blocking.
+- Never call HTTP, databases, or external systems inside `onSend`/`onAcknowledgement`.
+- Never call `KafkaProducer.send()` recursively from inside an interceptor; doing so easily causes loops or stalls the producer.
+- Avoid re-serializing/deserializing payloads unless truly necessary.
+- Avoid logging full values, personal data, tokens, or secrets.
+- Never create high-cardinality metric labels such as event ID, customer ID, or offset.
 
-Đặc biệt, `onAcknowledgement` thường chạy trên I/O thread. Một callback ghi log đồng bộ tới hệ thống chậm hoặc gọi HTTP có thể làm chậm việc xử lý response cho các record khác, kéo theo tăng latency và backlog trong producer.
+In particular, `onAcknowledgement` normally executes on the I/O thread. Synchronous logging to a slow backend or an HTTP call inside a callback can delay response processing for other records, driving up latency and producer backlogs.
 
-## 6. Giới hạn và các trường hợp không nên dùng interceptor
+## 6. Limits and when not to use interceptors
 
-`ProducerInterceptor` là hook ở phía client, nên có một số giới hạn quan trọng:
+`ProducerInterceptor` is a client-side hook with important limitations:
 
-1. **Không phải cơ chế bảo đảm giao hàng.** Interceptor không thay thế `acks`, retry, idempotence, replication hoặc transaction.
-2. **Không bảo đảm exactly-once.** Muốn xử lý giao dịch Kafka cần cấu hình transactional producer, `transactional.id` và consumer phù hợp; interceptor không tạo transaction.
-3. **Không xác nhận xử lý downstream.** `onAcknowledgement` chỉ phản ánh kết quả gửi tới Kafka theo chính sách xác nhận, không cho biết consumer đã hoàn thành nghiệp vụ.
-4. **Không phải nơi chặn record đáng tin cậy.** Kafka client bảo vệ luồng gửi trước lỗi phát sinh trong interceptor và ghi log lỗi; không dựa vào việc ném exception trong `onSend` để từ chối nghiệp vụ. Hãy validate trước `KafkaTemplate.send()` nếu dữ liệu không hợp lệ phải bị từ chối.
-5. **Không thay thế callback/future riêng của lần gửi.** Khi một service cần cập nhật trạng thái cho đúng request hoặc event, hãy dùng kết quả gửi trả về từ API producer.
-6. **Không nên chứa logic nghiệp vụ phức tạp.** Quy tắc chọn topic, tạo event, tính key hoặc thay đổi payload nên nằm ở tầng application/domain để dễ kiểm thử và quan sát.
-7. **Có thể tác động tới ordering và routing.** Thay key, partition hoặc topic trong interceptor có thể làm thay đổi phân phối dữ liệu mà người gọi không nhìn thấy.
-8. **Phụ thuộc cấu hình của từng producer.** Chỉ producer được cấu hình interceptor mới chạy hook đó; producer khác hoặc luồng gửi khác không tự động được áp dụng.
+1. **Not a delivery guarantee mechanism.** Interceptors do not replace `acks`, retries, idempotence, replication, or transactions.
+2. **Does not guarantee exactly-once.** Kafka transactional semantics require configuring a transactional producer, `transactional.id`, and matching consumer settings; interceptors do not create transactions.
+3. **Does not confirm downstream processing.** `onAcknowledgement` only reflects send outcomes to Kafka per acknowledgement policy, not whether consumers finished business processing.
+4. **Not a reliable record gatekeeper.** The Kafka client shields the send pipeline from exceptions thrown by interceptors and logs errors; do not rely on throwing exceptions in `onSend` to reject business operations. Validate before calling `KafkaTemplate.send()` if invalid data must be rejected.
+5. **Does not replace per-send callbacks/futures.** When a service must update state for a specific request or event, use the send result returned by the producer API.
+6. **Should not contain complex domain logic.** Rules for choosing topics, building events, computing keys, or transforming payloads belong in the application/domain layer where they are easy to test and observe.
+7. **Can impact ordering and routing.** Modifying keys, partitions, or topics inside an interceptor alters data distribution invisibly to callers.
+8. **Scoped to individual producer configs.** Only producers configured with the interceptor run that hook; other producers or send paths do not inherit it automatically.
 
-### Khi nào nên chọn cơ chế khác?
+### When to choose another mechanism?
 
-| Nhu cầu | Cơ chế phù hợp hơn |
+| Need | Better Mechanism |
 |---|---|
-| Kiểm tra dữ liệu bắt buộc trước khi gửi | Validation ở service/application layer |
-| Chuyển object thành byte | Serializer |
-| Chọn partition theo key hoặc thuật toán riêng | Partitioner |
-| Xử lý thành công/thất bại cho một lần gửi | Callback hoặc future của `KafkaTemplate.send()` |
-| Đảm bảo ghi database và phát event nhất quán | Transactional Outbox hoặc CDC |
-| Đảm bảo nhiều thao tác Kafka trong một transaction | Kafka transactional producer |
-| Theo dõi trace xuyên service | OpenTelemetry hoặc tracing instrumentation tương thích Kafka |
-| Đo metric gửi chung cho producer | ProducerInterceptor hoặc instrumentation/metrics tích hợp |
+| Validate required fields before sending | Validation at the service/application layer |
+| Convert objects to bytes | Serializer |
+| Select partitions by key or custom logic | Partitioner |
+| Handle success/failure for a single send | Callback or future of `KafkaTemplate.send()` |
+| Ensure consistent DB writes and event publishing | Transactional Outbox or CDC |
+| Ensure atomicity across multiple Kafka operations | Kafka transactional producer |
+| Propagate traces across services | OpenTelemetry or Kafka-compatible tracing instrumentation |
+| Measure producer-wide send metrics | `ProducerInterceptor` or built-in instrumentation/metrics |
 
-## 7. Kiểm thử interceptor
+## 7. Testing interceptors
 
-Nên kiểm tra cả record trước khi gửi lẫn kết quả callback. Với ví dụ thêm header, các trường hợp cần có:
+Test both records before sending and callback outcomes. For the header-adding example, verify:
 
-- Header được thêm khi record chưa có `x-producer-service`.
-- Header hiện có được giữ nguyên, không bị thêm trùng ngoài ý muốn.
-- Topic, key, value, timestamp và partition được giữ nguyên.
-- Nhiều lần gọi `onSend` không làm record tăng header không kiểm soát.
-- `onAcknowledgement` xử lý đúng cả `metadata` thành công và `exception` thất bại.
-- Counter/metric vẫn an toàn khi nhiều thread gọi callback đồng thời.
+- Header is added when the record lacks `x-producer-service`.
+- Existing headers are preserved without unintended duplicates.
+- Topic, key, value, timestamp, and partition remain unchanged.
+- Multiple calls to `onSend` do not cause uncontrolled header growth.
+- `onAcknowledgement` handles both successful `metadata` and failed `exception` cases properly.
+- Counters/metrics remain safe when callbacks run concurrently across threads.
 
-Ví dụ unit test đơn giản cho việc thêm header:
+Simple unit test example for header injection:
 
 ```java
 @Test
@@ -288,18 +288,18 @@ void addsServiceHeaderAndPreservesRecordFields() {
 }
 ```
 
-Trong integration test, có thể dùng `@EmbeddedKafka` từ `spring-kafka-test` hoặc Testcontainers để gửi record thật, rồi đọc record từ topic và xác minh header, key, value, partition và offset. Cần có test cho cấu hình producer thực tế vì unit test không chứng minh class interceptor đã được Kafka client khởi tạo từ `interceptor.classes`.
+In integration tests, you can use `@EmbeddedKafka` from `spring-kafka-test` or Testcontainers to send real records, consume them from the topic, and verify headers, keys, values, partitions, and offsets. Test the actual producer configuration because unit tests do not prove the Kafka client instantiated the interceptor class from `interceptor.classes`.
 
-## 8. Checklist sử dụng trong production
+## 8. Production checklist
 
-- Interceptor chỉ làm một nhiệm vụ kỹ thuật nhỏ, có mô tả và owner rõ ràng.
-- Không thay đổi key/topic/timestamp/value nếu không có hợp đồng và kiểm thử cụ thể.
-- Header không chứa secret hoặc dữ liệu nhạy cảm; tên và encoding được thống nhất.
-- Callback không block, không gọi dịch vụ ngoài và không gửi record đệ quy.
-- Trạng thái nội bộ và metric thread-safe, có giới hạn cardinality.
-- Lỗi interceptor được log/monitor nhưng không được dùng thay validation nghiệp vụ.
-- `onAcknowledgement` không bị hiểu nhầm là xác nhận consumer đã xử lý event.
-- Producer vẫn có cấu hình `acks`, retry, idempotence và transaction theo yêu cầu nghiệp vụ.
-- Đã kiểm tra cấu hình trong Spring Boot/Kafka client và xác minh interceptor thực sự được gọi.
+- Each interceptor handles a single small technical concern with a clear description and owner.
+- Does not alter key/topic/timestamp/value without explicit contracts and targeted tests.
+- Headers contain no secrets or sensitive data; names and encodings are standardized.
+- Callbacks do not block, call external services, or recursively send records.
+- Internal state and metrics are thread-safe with bounded cardinality.
+- Interceptor errors are logged/monitored and never used as a substitute for business validation.
+- `onAcknowledgement` is never mistaken for confirmation that consumers processed the event.
+- Producer still configures `acks`, retries, idempotence, and transactions per business requirements.
+- Verified configuration in Spring Boot/Kafka client and confirmed the interceptor is actually invoked.
 
-`ProducerInterceptor` phù hợp để bổ sung metadata kỹ thuật và quan sát kết quả gửi ở cấp producer. Giữ interceptor nhỏ, không block và không chứa quy tắc nghiệp vụ giúp luồng gửi Kafka dễ kiểm soát. Với validation, xử lý kết quả từng event, ordering, retry hoặc giao dịch, hãy dùng đúng cơ chế ở tầng application, producer API, partitioner hay transaction thay vì dồn trách nhiệm vào interceptor.
+`ProducerInterceptor` is well suited for attaching technical metadata and observing producer-wide send outcomes. Keeping interceptors small, non-blocking, and free of business rules keeps the Kafka send pipeline predictable. For validation, per-event outcome handling, ordering, retries, or transactions, use the proper mechanisms in the application layer, producer API, partitioners, or transactions instead of overloading interceptors.

@@ -1,44 +1,44 @@
-# Chẩn đoán lỗi DNS, TLS handshake và kết nối bị từ chối khi dùng Spring Vault
+# Diagnosing DNS, TLS Handshake, and Connection Refused Errors in Spring Vault
 
-Khi ứng dụng Java sử dụng **Spring Vault** (thường qua `VaultTemplate`) để đọc secret, mã hóa với Transit hay xin chứng chỉ từ PKI, một lỗi kết nối đến **HashiCorp Vault** có thể xuất hiện trước cả bước xác thực. Ba nhóm dễ nhầm nhất là **phân giải tên DNS thất bại**, **không thiết lập được kết nối TCP** và **TLS handshake thất bại**. Cách xử lý phụ thuộc vào *tầng nào* bị lỗi; sửa token, policy hoặc đường dẫn KV không giải quyết được lỗi xảy ra trước HTTP.
+When a Java application uses **Spring Vault** (typically via `VaultTemplate`) to read secrets, encrypt with Transit, or request certificates from PKI, a connection error to **HashiCorp Vault** can occur even before authentication. The three most commonly confused categories are **DNS resolution failure**, **failure to establish a TCP connection**, and **TLS handshake failure**. How to fix it depends on *which layer* failed; editing tokens, policies, or KV paths cannot resolve errors occurring before HTTP.
 
-Bài này tập trung vào việc truy tìm nguyên nhân từ thông báo lỗi Java, kiểm tra từ đúng môi trường chạy workload, đối chiếu cấu hình HTTP/TLS và kiểm chứng kết nối trước khi tiếp tục kiểm tra xác thực workload, token, lease hay nghiệp vụ Vault.
+This article focuses on tracing root causes from Java error messages, testing from the actual workload runtime environment, cross-checking HTTP/TLS settings, and verifying connectivity before proceeding to workload authentication, tokens, leases, or Vault business logic.
 
-## 1. Xác định tầng hỏng trước khi sửa cấu hình
+## 1. Identify the Broken Layer Before Changing Configuration
 
-Một yêu cầu điển hình của `VaultTemplate` đến `https://vault.example.internal:8200` trải qua các bước sau:
+A typical `VaultTemplate` call to `https://vault.example.internal:8200` passes through these stages:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java / VaultTemplate"] --> B["DNS: tên máy chủ → IP"]
-    B --> C["TCP: kết nối IP:8200"]
-    C --> D["TLS: SNI, chứng chỉ, trust, phiên bản giao thức"]
-    D --> E["HTTP: /v1/... và mã trạng thái"]
+    A["Java Application / VaultTemplate"] --> B["DNS: hostname → IP"]
+    B --> C["TCP: connect IP:8200"]
+    C --> D["TLS: SNI, certificate, trust, protocol version"]
+    D --> E["HTTP: /v1/... and status code"]
     E --> F["Vault: authentication, policy, secret engine, lease"]
-    B -- "UnknownHostException" --> X["Sửa DNS / tên host"]
-    C -- "ConnectException / timeout" --> Y["Kiểm tra cổng, route, Service, firewall"]
-    D -- "SSLHandshakeException" --> Z["Kiểm tra CA, SAN, mTLS, protocol"]
-    E -- "401 / 403 / 429 / 5xx..." --> W["Đọc phản hồi HTTP và trạng thái Vault"]
+    B -- "UnknownHostException" --> X["Fix DNS / hostname"]
+    C -- "ConnectException / timeout" --> Y["Check port, route, Service, firewall"]
+    D -- "SSLHandshakeException" --> Z["Check CA, SAN, mTLS, protocol"]
+    E -- "401 / 403 / 429 / 5xx..." --> W["Read HTTP response and Vault state"]
 ~~~
 
-| Dấu hiệu trong ứng dụng | Tầng nghi vấn | Diễn giải đầu tiên |
+| Application Symptom | Suspected Layer | Initial Interpretation |
 | --- | --- | --- |
-| `java.net.UnknownHostException`, `Name or service not known` | DNS | Tên hostname không phân giải được từ môi trường đang chạy Java. |
-| `java.net.ConnectException: Connection refused` | TCP | Đích hoặc thiết bị trung gian từ chối kết nối đến IP/cổng; chưa đi đến TLS. |
-| `java.net.SocketTimeoutException: connect timed out` | TCP/mạng | Không hoàn thành kết nối đúng thời hạn; khác với từ chối tức thì. |
-| `javax.net.ssl.SSLHandshakeException`, `PKIX path building failed` | TLS | Thường không xây được chuỗi tin cậy của chứng chỉ máy chủ. |
-| `No subject alternative DNS name matching ...` | TLS | Tên truy cập không nằm trong SAN của chứng chỉ được cung cấp. |
-| `Received fatal alert: bad_certificate`, `certificate_required` | TLS/mTLS | Một phía yêu cầu hoặc từ chối chứng chỉ client; xem log hai đầu. |
-| Nhận `401` hoặc `403` từ Vault | HTTP/Vault | Kết nối mạng và TLS đã đủ để nhận phản hồi; kiểm tra xác thực hoặc policy. |
-| `200`, `429`, `472`, `473`, `501` hoặc `503` từ `/v1/sys/health` | HTTP/trạng thái Vault | Đã giao tiếp HTTP được; cần diễn giải vai trò/trạng thái Vault, không kết luận DNS/TLS lỗi. |
+| `java.net.UnknownHostException`, `Name or service not known` | DNS | Hostname cannot resolve from the environment running Java. |
+| `java.net.ConnectException: Connection refused` | TCP | Target or intermediary rejected the connection to IP/port; TLS never started. |
+| `java.net.SocketTimeoutException: connect timed out` | TCP/network | Connection did not complete within the timeout; differs from immediate refusal. |
+| `javax.net.ssl.SSLHandshakeException`, `PKIX path building failed` | TLS | Usually unable to build a trust chain for the server certificate. |
+| `No subject alternative DNS name matching ...` | TLS | Target hostname is absent from the presented certificate's SANs. |
+| `Received fatal alert: bad_certificate`, `certificate_required` | TLS/mTLS | One side requires or rejected the client certificate; inspect logs on both ends. |
+| Received `401` or `403` from Vault | HTTP/Vault | Network and TLS succeeded enough to get a response; check authentication or policy. |
+| `200`, `429`, `472`, `473`, `501`, or `503` from `/v1/sys/health` | HTTP/Vault state | HTTP communication succeeded; interpret Vault role/state rather than blaming DNS/TLS. |
 
-**Phân biệt quan trọng:** `Connection refused` thường nhận TCP RST nhanh; `connect timed out` thường do đường mạng, chính sách chặn hoặc địa chỉ không phản hồi. `read timed out` lại xảy ra sau khi đã kết nối và đang đợi dữ liệu. Một `ResourceAccessException` hoặc `VaultException` ở lớp Spring có thể chỉ là vỏ bọc; hãy tìm **root cause** sâu nhất trong chuỗi `Caused by:`.
+**Important distinction:** `Connection refused` typically receives a fast TCP RST; `connect timed out` usually indicates routing issues, firewall drops, or an unresponsive address. `read timed out` occurs later after connecting while waiting for data. A `ResourceAccessException` or `VaultException` at the Spring layer may just be a wrapper; inspect the deepest **root cause** down the `Caused by:` chain.
 
-## 2. Thu thập dữ kiện trong đúng runtime
+## 2. Gather Evidence Inside the Actual Runtime
 
-Trước khi chẩn đoán, ghi nhận **URI Vault thực sự được ứng dụng dùng**, hostname, cổng, scheme `http`/`https`, vị trí workload (máy cá nhân, VM, container, Kubernetes), tên namespace, thời điểm và kiểu lỗi. Nếu có proxy hoặc load balancer, ghi rõ đường đi qua chúng. Không thu thập hoặc đưa token, private key, nội dung secret hay tiêu đề `X-Vault-Token` vào log/chụp màn hình.
+Before diagnosing, record the **actual Vault URI used by the application**, hostname, port, `http`/`https` scheme, workload location (personal machine, VM, container, Kubernetes), namespace name, timestamp, and error type. If a proxy or load balancer sits in the path, document the route through it. Never collect or paste tokens, private keys, secret contents, or `X-Vault-Token` headers into logs or screenshots.
 
-Các lệnh dưới đây dùng một hostname và cổng ví dụ. Chạy chúng **từ nơi ứng dụng thực thi** hoặc từ một môi trường có cùng DNS, route, policy mạng và trust. Kết quả trên laptop có thể khác hẳn kết quả bên trong Pod.
+The commands below use an illustrative hostname and port. Run them **from where the application executes** or from an environment sharing the same DNS, routes, network policies, and trust. Results on a laptop can differ drastically from inside a Pod.
 
 ~~~bash
 export VAULT_HOST="vault.example.internal"
@@ -47,13 +47,13 @@ export VAULT_CA="/etc/vault/tls/ca.pem"
 
 # 1. DNS
 getent ahosts "$VAULT_HOST"
-# Có thể dùng dig hoặc nslookup nếu môi trường có sẵn:
+# You can use dig or nslookup if available in the environment:
 dig +short "$VAULT_HOST"
 
-# 2. TCP: kết nối tới cổng API Vault
+# 2. TCP: connect to the Vault API port
 nc -vz -w 3 "$VAULT_HOST" "$VAULT_PORT"
 
-# 3. TLS: gửi đúng SNI và kiểm tra hostname/chứng chỉ bằng CA đã tin cậy
+# 3. TLS: send the right SNI and verify hostname/certificate against a trusted CA
 openssl s_client \
   -connect "$VAULT_HOST:$VAULT_PORT" \
   -servername "$VAULT_HOST" \
@@ -61,29 +61,29 @@ openssl s_client \
   -CAfile "$VAULT_CA" \
   -verify_return_error < /dev/null
 
-# 4. HTTP: endpoint kiểm tra trạng thái Vault, không cần token
+# 4. HTTP: Vault status check endpoint, no token needed
 curl -sS -v --connect-timeout 5 --max-time 10 \
   --cacert "$VAULT_CA" \
   "https://$VAULT_HOST:$VAULT_PORT/v1/sys/health" \
   -o /dev/null
 ~~~
 
-Đặt `VAULT_CA` thành đường dẫn CA thực tế do tổ chức tin cậy; `-CAfile` và `--cacert` minh họa cách chỉ định trust cho **OpenSSL/curl**, **không tự động cấu hình trust của JVM**. Nếu thiếu tiện ích `getent`, `dig`, `nc` hay `openssl` trong image ứng dụng, chạy từ container debug được phép trong cùng mạng/namespace rồi so sánh với đường đi của Pod ứng dụng.
+Set `VAULT_CA` to the actual CA path trusted by your organization; `-CAfile` and `--cacert` specify trust for **OpenSSL/curl** and **do not automatically configure JVM trust**. If `getent`, `dig`, `nc`, or `openssl` is missing from the application image, run from an authorized debug container in the same network/namespace and compare against the application Pod's path.
 
-Trên Windows, kiểm tra DNS và TCP bằng PowerShell:
+On Windows, verify DNS and TCP with PowerShell:
 
 ~~~powershell
 Resolve-DnsName vault.example.internal
 Test-NetConnection vault.example.internal -Port 8200
 ~~~
 
-Với lệnh `curl -v`, các dòng như `Could not resolve host`, `Failed to connect`, `SSL certificate problem` hoặc `HTTP/1.1 403` giúp định vị tầng lỗi. Sự hiện diện của mã HTTP cho biết yêu cầu đã vượt qua DNS/TCP/TLS đến một HTTP endpoint, nhưng cần xác minh đó chính là Vault, không phải trang lỗi do proxy trả về.
+With `curl -v`, lines such as `Could not resolve host`, `Failed to connect`, `SSL certificate problem`, or `HTTP/1.1 403` help pinpoint the failing layer. Seeing an HTTP code proves the request cleared DNS/TCP/TLS to reach an HTTP endpoint, though you must verify that endpoint is actually Vault rather than a proxy error page.
 
-## 3. Lỗi DNS: `UnknownHostException`
+## 3. DNS Errors: `UnknownHostException`
 
-### Triệu chứng
+### Symptom
 
-Ví dụ phần gốc của stack trace:
+Example root of the stack trace:
 
 ~~~text
 org.springframework.web.client.ResourceAccessException:
@@ -91,34 +91,34 @@ org.springframework.web.client.ResourceAccessException:
 Caused by: java.net.UnknownHostException: vault.vault.svc.cluster.local
 ~~~
 
-JVM không nhận được địa chỉ IP khả dụng cho hostname. Nguyên nhân có thể là sai tên Service, sai namespace, thiếu bản ghi DNS, resolver không truy cập được, DNS nội bộ chỉ khả dụng trong một vùng mạng, hoặc cache DNS vẫn giữ kết quả cũ.
+The JVM did not obtain a usable IP address for the hostname. Causes include a wrong Service name, wrong namespace, missing DNS record, unreachable resolver, internal DNS scoped to another network zone, or stale DNS cache entries.
 
-### Quy trình kiểm tra
+### Verification Steps
 
-1. Đối chiếu **hostname trong cấu hình ứng dụng** với hostname nằm trong stack trace. Tên đúng phải là tên *workload nhìn thấy*, không nhất thiết là tên trên máy phát triển.
-2. Chạy `getent ahosts`, `nslookup` hoặc `dig` ngay trong Pod/VM ứng dụng. Nếu không có đáp án hoặc trả địa chỉ sai, kiểm tra resolver, search domain, bản ghi A/AAAA/CNAME và chính sách DNS.
-3. Trên Kubernetes, xác minh Service và namespace bằng tên đầy đủ theo mẫu `<service>.<namespace>.svc.cluster.local`. Tên `vault` ngắn chỉ có thể phân giải theo search domain của Pod; tên `localhost` trong container trỏ tới chính container đó.
-4. Nếu DNS trả nhiều địa chỉ, kiểm tra cả IPv4/IPv6 và tuyến mạng đến những IP được trả về. DNS *thành công* không có nghĩa TCP/TLS *thành công*.
-5. Sau khi DNS đã được sửa, thử lại từ tiến trình Java. JVM có thể cache kết quả tra cứu DNS theo cấu hình `networkaddress.cache.ttl` và `networkaddress.cache.negative.ttl`; một tiến trình đã chạy có thể chưa thấy thay đổi ngay.
+1. Compare the **hostname in application configuration** against the hostname in the stack trace. The right name is the one *visible to the workload*, not necessarily the name on a developer workstation.
+2. Run `getent ahosts`, `nslookup`, or `dig` directly inside the application Pod/VM. If there is no answer or the wrong address returns, check resolvers, search domains, A/AAAA/CNAME records, and DNS policies.
+3. On Kubernetes, verify the Service and namespace using the full `<service>.<namespace>.svc.cluster.local` pattern. A short `vault` name resolves only via the Pod's search domains; `localhost` inside a container points to that container itself.
+4. If DNS returns multiple addresses, check both IPv4/IPv6 and routing to those returned IPs. DNS *success* does not guarantee TCP/TLS *success*.
+5. After fixing DNS, retest from the Java process. The JVM may cache DNS lookups per `networkaddress.cache.ttl` and `networkaddress.cache.negative.ttl`; an already-running process may not see updates immediately.
 
-Ví dụ cho Kubernetes:
+Kubernetes example:
 
 ~~~bash
-# Kiểm tra Pod ở namespace ứng dụng (đổi tên deployment/namespace cho phù hợp)
+# Check from a Pod in the application namespace (adjust deployment/namespace names)
 kubectl -n payments exec deploy/orders-api -- \
   nslookup vault.vault.svc.cluster.local
 
-# Kiểm tra Service Vault và EndpointSlice trong namespace Vault
+# Check the Vault Service and EndpointSlice in the Vault namespace
 kubectl -n vault get svc vault -o wide
 kubectl -n vault get endpointslice \
   -l kubernetes.io/service-name=vault
 ~~~
 
-Lệnh `exec` cần tiện ích `nslookup` trong container; khi image tối giản không có công cụ, dùng Pod/container debug với quyền phù hợp. Nếu Service tồn tại mà không có endpoint sẵn sàng, DNS thường vẫn phân giải được ClusterIP nhưng kết nối có thể thất bại ở bước TCP.
+`exec` requires `nslookup` inside the container; when minimal images lack tools, use an appropriately authorized debug Pod/container. If the Service exists with no ready endpoints, DNS usually still resolves the ClusterIP, yet connections fail at the TCP step.
 
-### Khi DNS phân giải nhầm IP
+### When DNS Resolves to the Wrong IP
 
-Nếu có nhiều mạng nội bộ hoặc split-horizon DNS, so sánh IP trả về với IP mong đợi từ Service/LB. Để thử riêng một IP bằng curl **mà vẫn giữ đúng hostname/SNI**, có thể dùng:
+When multiple internal networks or split-horizon DNS exist, compare the returned IP against the expected Service/LB IP. To test one specific IP with curl **while preserving hostname/SNI**, run:
 
 ~~~bash
 curl -v --cacert "$VAULT_CA" \
@@ -127,46 +127,46 @@ curl -v --cacert "$VAULT_CA" \
   -o /dev/null
 ~~~
 
-`10.20.30.40` chỉ là địa chỉ ví dụ, phải thay bằng IP đã xác minh. `--resolve` hữu ích để chứng minh DNS trỏ sai; nó không phải bản sửa cấu hình bền vững và không nên dùng để lờ vấn đề DNS trong sản phẩm.
+`10.20.30.40` is an illustrative address only—replace it with a verified IP. `--resolve` is useful to prove DNS points to the wrong target; it is not a durable configuration fix and should never be used to ignore DNS issues in production.
 
-## 4. Lỗi TCP: `Connection refused` và `connect timed out`
+## 4. TCP Errors: `Connection refused` and `connect timed out`
 
-DNS đã hoạt động nhưng client không mở được socket TCP tới cổng API Vault (mặc định thường là **8200**). Không nhầm cổng **8201** thường dùng cho giao tiếp cluster với cổng HTTP API. Sau `ConnectException: Connection refused`, chưa có HTTP request hoặc Vault token nào được gửi đến endpoint qua kết nối đó.
+DNS works, yet the client cannot open a TCP socket to Vault's API port (commonly **8200** by default). Do not confuse port **8201**, typically used for cluster communication, with the HTTP API port. After `ConnectException: Connection refused`, no HTTP request or Vault token was sent to the endpoint over that connection.
 
-**Các nguyên nhân cần loại trừ theo thứ tự:**
+**Causes to rule out in order:**
 
-- URI trỏ sai scheme/cổng hoặc hostname trỏ đến host khác; Vault/listener chưa chạy hoặc chỉ bind `127.0.0.1` thay vì giao diện cần thiết.
-- Container/Pod Vault chưa sẵn sàng, Kubernetes Service chọn nhầm label/`targetPort`, EndpointSlice không có backend, hoặc load balancer gửi traffic đến backend/cổng không lắng nghe.
-- Firewall, Kubernetes NetworkPolicy, security group, service mesh hoặc proxy chặn đường mạng. Tùy cấu hình, kết quả có thể là *refused*, *timeout* hoặc lỗi proxy.
-- Vault đang restart, quá trình rollout, leader failover hoặc một backend riêng lẻ bị lỗi.
+- URI uses the wrong scheme/port or the hostname points to a different host; Vault/the listener is not running or bound only to `127.0.0.1` instead of the required interface.
+- Vault container/Pod is not ready, Kubernetes Service selects the wrong labels/`targetPort`, EndpointSlice has no backends, or a load balancer routes traffic to a non-listening backend/port.
+- Firewall, Kubernetes NetworkPolicy, security group, service mesh, or proxy blocks the path. Depending on configuration, this surfaces as *refused*, *timeout*, or a proxy error.
+- Vault is restarting, undergoing a rollout, failing over leaders, or an individual backend is unhealthy.
 
-Chẩn đoán bằng cách kết hợp kiểm tra từ **phía client** và **phía server**:
+Diagnose by combining **client-side** and **server-side** checks:
 
 ~~~bash
-# Phía client: xác nhận TCP có mở được không
+# Client side: confirm whether TCP can open
 nc -vz -w 3 vault.example.internal 8200
 
-# Trên máy chủ Vault (nếu có quyền): tiến trình đang lắng nghe ở đâu?
+# On the Vault host (if authorized): where is the process listening?
 ss -ltnp
 
-# Với Kubernetes: ánh xạ port, selector, endpoints
+# On Kubernetes: port mapping, selector, endpoints
 kubectl -n vault describe svc vault
 kubectl -n vault get endpointslice \
   -l kubernetes.io/service-name=vault
 kubectl -n vault get pods -o wide
 ~~~
 
-Nếu `nc` báo *succeeded* nhưng `curl https://...` thất bại, tiếp tục kiểm tra TLS/HTTP. Nếu kết nối từ bên trong namespace Vault thành công nhưng từ namespace ứng dụng thất bại, tập trung vào NetworkPolicy, route, mesh và LB giữa hai nơi. Nếu mọi client đều bị từ chối, kiểm tra listener, readiness và backend của Service.
+If `nc` reports *succeeded* while `curl https://...` fails, inspect TLS/HTTP next. If connecting from inside the Vault namespace succeeds while the application namespace fails, focus on NetworkPolicies, routes, mesh, and LBs between them. If every client is refused, inspect the listener, readiness, and Service backends.
 
-**Đừng gộp lỗi timeout:** một lần `connect timed out` cho thấy bước TCP chưa xong; `Read timed out` thường xảy ra khi socket đã thiết lập nhưng server/proxy không trả nội dung đúng thời hạn. Tăng timeout tạm thời có thể giúp đo độ trễ, nhưng không sửa được sai host, sai cổng hay Service không có backend.
+**Do not lump timeouts together:** `connect timed out` indicates the TCP handshake did not finish; `Read timed out` usually occurs after the socket is established when the server/proxy fails to return data in time. Temporarily raising timeouts helps measure latency, yet cannot fix a wrong host, wrong port, or a Service without backends.
 
-## 5. Lỗi TLS handshake: chứng chỉ, hostname, giao thức và mTLS
+## 5. TLS Handshake Errors: Certificates, Hostnames, Protocols, and mTLS
 
-Vault production nên được truy cập qua HTTPS. TLS handshake xảy ra **sau TCP** và **trước HTTP**. Client kiểm tra chuỗi chứng chỉ đến CA tin cậy, thời hạn, tên server trong SAN, thuật toán và giao thức hỗ trợ; nếu listener yêu cầu mutual TLS, phía server còn xác thực chứng chỉ client.
+Production Vault should be accessed over HTTPS. The TLS handshake happens **after TCP** and **before HTTP**. The client checks the certificate chain to a trusted CA, validity dates, server name in SANs, and supported algorithms and protocols; if the listener requires mutual TLS, the server also verifies the client certificate.
 
-### 5.1. `PKIX path building failed` hoặc `unable to find valid certification path`
+### 5.1. `PKIX path building failed` or `unable to find valid certification path`
 
-Ví dụ:
+Example:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException:
@@ -174,16 +174,16 @@ javax.net.ssl.SSLHandshakeException:
   unable to find valid certification path to requested target
 ~~~
 
-JVM không xây dựng được đường tin cậy từ chứng chỉ server đến trust anchor trong truststore nó đang dùng. Hay gặp khi Vault dùng CA nội bộ, thiếu intermediate certificate, app chạy image JRE với truststore khác, hoặc TLS được terminate tại proxy/LB cấp chứng chỉ khác.
+The JVM cannot build a trust path from the server certificate to a trust anchor in its active truststore. Common causes include Vault using an internal CA, a missing intermediate certificate, the app running on a JRE image with a different truststore, or TLS terminating at a proxy/LB serving a different certificate.
 
-Kiểm tra các điểm sau:
+Check these points:
 
-1. Dùng `openssl s_client -showcerts -servername ...` để xem **chuỗi chứng chỉ server thực sự gửi**; kiểm tra chứng chỉ leaf, intermediate và issuer.
-2. Dùng `openssl s_client ... -CAfile ... -verify_return_error` với CA được cấp hợp lệ để biết OpenSSL có xác minh được hay không.
-3. Kiểm tra **truststore mà JVM/Spring Vault HTTP client thật sự sử dụng**. Trust của hệ điều hành, curl và JVM có thể khác nhau.
-4. Bổ sung CA/intermediate theo quy trình quản trị chứng chỉ vào truststore hoặc cấu hình client; xác minh lại bằng JVM. Giữ quyền truy cập chặt chẽ với các tệp chứa khóa riêng (nếu có).
+1. Run `openssl s_client -showcerts -servername ...` to inspect the **actual certificate chain sent by the server**; check leaf, intermediate, and issuer certificates.
+2. Run `openssl s_client ... -CAfile ... -verify_return_error` with an authorized CA to see whether OpenSSL can verify it.
+3. Inspect the **truststore actually used by the JVM/Spring Vault HTTP client**. OS trust, curl trust, and JVM trust can differ.
+4. Import the CA/intermediate into the truststore or client configuration through proper certificate governance; re-verify with the JVM. Keep strict access controls on any files containing private keys (if applicable).
 
-Có thể kiểm tra danh sách alias mà không in private key:
+You can list aliases without printing private keys:
 
 ~~~bash
 keytool -list -v \
@@ -191,39 +191,39 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-Lệnh có thể yêu cầu mật khẩu. Không ghi mật khẩu trong command line hoặc commit nó vào repository.
+This command may prompt for a password. Never pass passwords on the command line or commit them to repositories.
 
-### 5.2. Hostname trong SAN không khớp
+### 5.2. Hostname Mismatch in SAN
 
-Lỗi dạng:
+An error like:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException:
   No subject alternative DNS name matching vault.example.internal found.
 ~~~
 
-Client truy cập `vault.example.internal` nhưng chứng chỉ không có tên này trong **Subject Alternative Name (SAN)**, hoặc client truy cập trực tiếp bằng IP nhưng chứng chỉ chỉ có DNS SAN. CN không phải giải pháp thay thế an toàn cho SAN.
+The client accesses `vault.example.internal` while the certificate lacks that name in **Subject Alternative Name (SAN)**, or the client connects directly by IP while the certificate only contains DNS SANs. CN is not a safe substitute for SANs.
 
-Hướng xử lý là dùng đúng tên DNS nằm trong chứng chỉ hoặc phát hành lại chứng chỉ chứa các DNS/IP SAN hợp lệ cho đường truy cập qua Vault, ingress hoặc load balancer. Với `openssl s_client`, đặt `-servername` đúng tên để kiểm tra SNI và `-verify_hostname` để kiểm tra SAN; việc handshake nối được chưa đủ chứng minh hostname hợp lệ.
+Fix this by using the DNS name present in the certificate or reissuing a certificate containing valid DNS/IP SANs for the path through Vault, ingress, or load balancer. With `openssl s_client`, pass `-servername` to test SNI and `-verify_hostname` to verify SANs; completing a handshake alone does not prove hostname validity.
 
 ### 5.3. `handshake_failure`, `protocol_version`, `bad_certificate`
 
-| Dấu hiệu | Khả năng xảy ra | Kiểm tra phù hợp |
+| Symptom | Likely Causes | Appropriate Check |
 | --- | --- | --- |
-| `handshake_failure`, `protocol_version` | JDK, Vault hoặc proxy không có bộ phiên bản TLS/cipher suite tương thích. | Kiểm tra chính sách TLS hai phía, thử TLS 1.2/1.3 theo cấu hình được hỗ trợ, xem debug JSSE. |
-| `bad_certificate`, `certificate_required` | Listener/mesh yêu cầu client certificate hoặc từ chối certificate chain, EKU, ngày hiệu lực. | Xác nhận client thực sự gửi chứng chỉ/key phù hợp và server tin cậy CA của client. |
-| `wrong version number`, `Not an SSL/TLS record` | Gọi HTTPS tới cổng chỉ nói HTTP hoặc qua proxy/route sai. | So sánh scheme/port, listener TLS termination và route của LB. |
-| `Remote host terminated the handshake`, `EOFException` | Endpoint/proxy đóng kết nối trong handshake; lỗi này chưa đủ để kết luận CA sai. | Đối chiếu log listener, ingress, service mesh và bản ghi handshake thực tế. |
+| `handshake_failure`, `protocol_version` | JDK, Vault, or proxy share no compatible TLS version/cipher suite. | Compare TLS policies on both sides, test supported TLS 1.2/1.3, inspect JSSE debug. |
+| `bad_certificate`, `certificate_required` | Listener/mesh requires a client certificate or rejected the cert chain, EKU, or validity dates. | Confirm the client actually sends an eligible cert/key and the server trusts the client's CA. |
+| `wrong version number`, `Not an SSL/TLS record` | Sending HTTPS to a plain HTTP port or through the wrong proxy/route. | Compare scheme/port, listener TLS termination, and LB routing. |
+| `Remote host terminated the handshake`, `EOFException` | Endpoint/proxy closed the connection mid-handshake; alone this does not prove the CA is wrong. | Inspect listener, ingress, service mesh logs, and actual handshake captures. |
 
-**mTLS ở tầng transport không đồng nghĩa phương thức Vault auth `cert`.** Vault listener/sidecar/LB có thể yêu cầu chứng chỉ client trong handshake, trong khi sau đó ứng dụng vẫn xác thực bằng Kubernetes, AppRole hoặc phương thức khác. Ngược lại, cấu hình auth của Vault không tự động giải quyết lỗi server certificate không tin cậy.
+**mTLS at the transport layer does not mean the Vault `cert` auth method.** A Vault listener/sidecar/LB can require a client certificate during the handshake while the application still authenticates via Kubernetes, AppRole, or another method. Conversely, Vault auth configuration does not automatically fix an untrusted server certificate error.
 
-Không dùng `curl -k`, trust-all `TrustManager`, vô hiệu hostname verification hoặc chuyển HTTP plaintext thành cách sửa lâu dài: chúng che giấu nguyên nhân và bỏ xác minh máy chủ.
+Never treat `curl -k`, a trust-all `TrustManager`, disabling hostname verification, or falling back to plaintext HTTP as permanent fixes: they mask root causes and strip away server verification.
 
-## 6. Cấu hình Java/Spring Vault: tại sao curl chạy được nhưng ứng dụng vẫn lỗi?
+## 6. Java/Spring Vault Configuration: Why Does `curl` Succeed While the App Still Fails?
 
-Một lệnh curl chạy thành công với `--cacert` chỉ xác nhận bộ công cụ curl tin tưởng CA được chỉ định. JVM có thể có truststore khác. Hơn nữa, một chương trình có thể có nhiều HTTP client với cấu hình proxy, timeout, truststore và SNI khác nhau.
+A `curl` command succeeding with `--cacert` only confirms curl trusts that specified CA. The JVM may use a different truststore. Moreover, a single program may run multiple HTTP clients with different proxy, timeout, truststore, and SNI settings.
 
-Với ứng dụng dùng **Spring Cloud Vault** để cấu hình Spring Vault, ví dụ cấu hình tham khảo:
+For applications using **Spring Cloud Vault** to configure Spring Vault, reference configuration:
 
 ~~~yaml
 spring:
@@ -239,9 +239,9 @@ spring:
         trust-store-password: ${VAULT_TRUSTSTORE_PASSWORD}
 ~~~
 
-Chỉ áp dụng các thuộc tính trên khi dự án thực sự dùng **Spring Cloud Vault** và phiên bản đang sử dụng hỗ trợ chúng. `spring-vault-core`/`VaultTemplate` thuần có thể được tạo với `VaultEndpoint`, `ClientAuthentication` và một HTTP client được cấu hình riêng; thuộc tính `spring.cloud.vault.*` không tự thiết lập mọi `VaultTemplate` tự tạo. Luôn xác minh URI và truststore của **client thật sự phát sinh yêu cầu**.
+Apply these properties only when your project actually uses **Spring Cloud Vault** and your version supports them. Standalone `spring-vault-core`/`VaultTemplate` can be built with a `VaultEndpoint`, `ClientAuthentication`, and a separately configured HTTP client; `spring.cloud.vault.*` properties do not automatically configure every manually instantiated `VaultTemplate`. Always verify the URI and truststore of the **client actually issuing the failing request**.
 
-Nếu cần kiểm tra Java TLS, có thể bật debug JSSE **tạm thời** trong môi trường được kiểm soát:
+If Java TLS inspection is required, you can enable JSSE debugging **temporarily** in a controlled environment:
 
 ~~~text
 -Djavax.net.debug=ssl,handshake,trustmanager
@@ -249,9 +249,9 @@ Nếu cần kiểm tra Java TLS, có thể bật debug JSSE **tạm thời** tro
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Các cờ truststore của JSSE áp dụng cho kết nối dựa trên trust mặc định của JVM; một HTTP client tự cấu hình `SSLContext` có thể bỏ qua chúng. Cần cung cấp mật khẩu truststore theo cơ chế bảo vệ secret của môi trường, tránh truyền trực tiếp trên command line công khai. Log JSSE có thể lớn và chứa metadata nhạy cảm về kết nối/chứng chỉ: chỉ bật khi cần, kiểm soát quyền truy cập, tắt sau khi chẩn đoán.
+JSSE truststore flags apply to connections relying on the JVM's default trust setup; an HTTP client building its own `SSLContext` may ignore them. Supply the truststore password via your environment's secret-management mechanism rather than passing it in public command-line arguments. JSSE logs can be huge and carry sensitive connection/certificate metadata: enable only when needed, restrict access, and turn off after diagnosis.
 
-Để tìm nguyên nhân gốc khi log của Spring chỉ ghi `ResourceAccessException`, có thể ghi **tên loại exception** mà không in token hay payload:
+To locate the root cause when Spring logs only `ResourceAccessException`, you can log the **exception class name** without printing tokens or payloads:
 
 ~~~java
 import org.springframework.vault.core.VaultTemplate;
@@ -274,36 +274,36 @@ public final class VaultConnectivityProbe {
             }
             System.err.println("Vault probe failed: "
                     + root.getClass().getName());
-            // Ghi stack trace có lọc vào hệ thống log nội bộ nếu thật sự cần.
+            // Log a filtered stack trace to internal logging if truly necessary.
         }
     }
 }
 ~~~
 
-Đây là probe chẩn đoán, **không phải** health endpoint công khai cho người dùng. `/v1/sys/health` có thể trả mã HTTP khác 200 nếu Vault standby, sealed hoặc chưa initialized; tùy HTTP client, mã này có thể tạo exception dù DNS/TCP/TLS đều đã hoạt động. Bởi vậy, khi probe báo lỗi cần đối chiếu *mã HTTP và response* thay vì chỉ nhìn chữ “failed”.
+This is a diagnostic probe, **not** a public user-facing health endpoint. `/v1/sys/health` can return non-200 HTTP codes when Vault is standby, sealed, or uninitialized; depending on the HTTP client, those status codes may throw an exception even though DNS/TCP/TLS all succeeded. Therefore, when the probe reports an error, check *the HTTP status and response* rather than stopping at the word “failed”.
 
-## 7. Đọc `/v1/sys/health` và phân biệt lỗi kết nối với trạng thái Vault
+## 7. Reading `/v1/sys/health` and Separating Connectivity Errors from Vault State
 
-Thử HTTP GET đến:
+Test an HTTP GET to:
 
 ~~~text
 GET https://vault.example.internal:8200/v1/sys/health
 ~~~
 
-Theo hành vi thường gặp của Vault (có thể thay đổi bằng tham số và cấu hình của endpoint):
+Under Vault's typical behavior (which can vary with endpoint query parameters and configuration):
 
-| HTTP status | Ý nghĩa thường gặp | Hành động tiếp theo |
+| HTTP Status | Typical Meaning | Next Action |
 | --- | --- | --- |
-| `200` | Instance active/unsealed | Kiểm tra bước xác thực workload và secret/policy nếu ứng dụng vẫn lỗi. |
-| `429` | Standby | Kiểm tra routing/LB và chính sách xử lý standby. |
-| `472` | DR secondary | Kiểm tra vai trò cluster/đích truy cập. |
-| `473` | Performance standby | Kiểm tra cách LB điều phối traffic và hỗ trợ của client. |
-| `501` | Vault chưa initialized | Chuyển sang kiểm tra vận hành/khởi tạo Vault. |
-| `503` | Vault sealed | Kiểm tra trạng thái seal và quy trình unseal/auto-unseal theo quyền hạn. |
+| `200` | Instance active/unsealed | Inspect workload authentication and secrets/policies if the app still fails. |
+| `429` | Standby | Check routing/LB and standby handling policy. |
+| `472` | DR secondary | Check cluster role and target endpoint. |
+| `473` | Performance standby | Check LB traffic distribution and client support. |
+| `501` | Vault uninitialized | Escalate to Vault initialization/operations checks. |
+| `503` | Vault sealed | Check seal status and authorized unseal/auto-unseal procedures. |
 
-Những status này xác nhận **đã nhận HTTP response** (nếu chúng thực sự do Vault trả về). Chúng không phải `UnknownHostException`, `Connection refused` hay `SSLHandshakeException`. Các mã mặc định còn có thể được tùy chỉnh qua query parameter của health endpoint. Khi có ingress/proxy, phân biệt mã từ Vault và mã sinh ra bởi chính proxy.
+These statuses confirm an **HTTP response was received** (assuming they actually came from Vault). They are not `UnknownHostException`, `Connection refused`, or `SSLHandshakeException`. Default status codes can also be customized via health-endpoint query parameters. When an ingress/proxy is present, distinguish codes returned by Vault from codes generated by the proxy itself.
 
-Để đo thời gian của từng giai đoạn với curl:
+To measure each phase's timing with curl:
 
 ~~~bash
 curl -sS --connect-timeout 5 --max-time 15 \
@@ -313,49 +313,49 @@ curl -sS --connect-timeout 5 --max-time 15 \
   "https://$VAULT_HOST:$VAULT_PORT/v1/sys/health"
 ~~~
 
-`time_namelookup`, `time_connect` và `time_appconnect` là các mốc **tích lũy từ đầu request**; thời lượng gần đúng của riêng TLS handshake là `time_appconnect - time_connect`. Nếu HTTP status là `000`, xem cả thông báo lỗi của curl. Các mốc này chỉ hỗ trợ định vị, không thay thế packet capture hay log phía server khi có proxy/LB phức tạp.
+`time_namelookup`, `time_connect`, and `time_appconnect` are **cumulative timestamps from the start of the request**; the approximate duration of the TLS handshake alone is `time_appconnect - time_connect`. If the HTTP status is `000`, read curl's error message as well. These timings assist localization and do not replace packet captures or server-side logs behind complex proxies/LBs.
 
-## 8. Ba tình huống thực hành
+## 8. Three Practical Scenarios
 
-### Tình huống A: Pod không phân giải được Vault
+### Scenario A: Pod Cannot Resolve Vault
 
-Ứng dụng báo `UnknownHostException: vault.svc.cluster.local`, nhưng `kubectl -n vault get svc vault` cho thấy Service tồn tại. Tên `vault.svc.cluster.local` thiếu phần namespace trong FQDN Kubernetes. Nếu Vault ở namespace `vault`, thử từ Pod ứng dụng:
+The application reports `UnknownHostException: vault.svc.cluster.local`, yet `kubectl -n vault get svc vault` shows the Service exists. The name `vault.svc.cluster.local` is missing the namespace segment in Kubernetes FQDN syntax. If Vault resides in namespace `vault`, test from the application Pod:
 
 ~~~bash
 nslookup vault.vault.svc.cluster.local
 ~~~
 
-Sau đó sửa URI thành `https://vault.vault.svc.cluster.local:8200` nếu đây đúng là địa chỉ được cấp và được chứng chỉ TLS hỗ trợ. Cuối cùng kiểm tra TCP/TLS/HTTP; DNS thành công mới là bước đầu.
+Then update the URI to `https://vault.vault.svc.cluster.local:8200` if that is the provisioned address covered by the TLS certificate. Finally verify TCP/TLS/HTTP; DNS succeeding is only step one.
 
-### Tình huống B: curl thành công, JVM báo `PKIX path building failed`
+### Scenario B: `curl` Succeeds, JVM Reports `PKIX path building failed`
 
-Lệnh `curl --cacert /etc/vault/tls/ca.pem` nhận HTTP status, nhưng `VaultTemplate` không kết nối được. Điều này chỉ ra rằng CA đã được cung cấp cho curl nhưng chưa chắc nằm trong truststore của Java. Kiểm tra truststore được Spring Vault HTTP client sử dụng, chuỗi cert của server và hostname SAN; cấu hình đúng CA/truststore rồi thử lại bằng Java. Nếu ứng dụng qua một proxy HTTPS khác, so sánh chứng chỉ thực tế ở cả hai đường đi.
+`curl --cacert /etc/vault/tls/ca.pem` receives an HTTP status, while `VaultTemplate` fails to connect. That indicates curl was given the CA, whereas Java's truststore may still lack it. Check the truststore used by the Spring Vault HTTP client, the server cert chain, and hostname SANs; configure the CA/truststore properly and retest with Java. If the app goes through a different HTTPS proxy, compare the actual certificates on both paths.
 
-### Tình huống C: DNS đúng, cổng 8200 bị từ chối
+### Scenario C: DNS Is Right, Port 8200 Is Refused
 
-Từ Pod ứng dụng, `getent ahosts` trả IP nhưng `nc -vz ... 8200` báo `Connection refused`. Tại namespace Vault, Service có selector nhưng EndpointSlice không có backend sẵn sàng, hoặc `targetPort` trỏ sai. Kiểm tra Pod readiness, Service và listener Vault rồi thử lại TCP. Chưa có cơ sở để thay token Kubernetes hoặc Vault policy, vì HTTP login còn chưa diễn ra.
+From the application Pod, `getent ahosts` returns an IP, yet `nc -vz ... 8200` reports `Connection refused`. In the Vault namespace, the Service has a selector, yet EndpointSlice shows no ready backends, or `targetPort` points to the wrong port. Inspect Pod readiness, the Service, and the Vault listener, then retest TCP. Changing Kubernetes tokens or Vault policies makes no sense yet because HTTP login has not even occurred.
 
-### Tình huống D: trả `403 permission denied`
+### Scenario D: Returns `403 permission denied`
 
-`curl` hoặc Java đã nhận được HTTP `403` thực sự từ Vault. DNS, TCP và TLS đã đủ để HTTP diễn ra. Lúc này chuyển sang kiểm tra identity của workload, đường dẫn secret engine (đặc biệt phân biệt KV v1/v2), policy capabilities hoặc token/lease; tiếp tục sửa CA hay cổng kết nối thường không giải quyết được vấn đề.
+`curl` or Java received a genuine HTTP `403` from Vault. DNS, TCP, and TLS already succeeded enough for HTTP to flow. Now shift to checking workload identity, secrets engine paths (especially KV v1 vs. v2), policy capabilities, or token/lease state; continuing to tweak CAs or ports usually will not resolve it.
 
-## 9. Vận hành, giám sát và xử lý lỗi an toàn
+## 9. Operations, Monitoring, and Safe Error Handling
 
-- **Quan sát theo tầng:** thống kê riêng DNS failure, connect refused/timeout, TLS handshake failure, HTTP 4xx/5xx và latency. Đính kèm hostname logic, môi trường, service và correlation ID; loại bỏ token, ciphertext/secret payload, private key và header nhạy cảm.
-- **Đặt timeout hữu hạn:** timeout kết nối và đọc của HTTP client phù hợp với SLO; phân biệt sự cố mạng tạm thời với sai cấu hình. Retry có backoff/jitter chỉ cho lỗi có khả năng phục hồi. Không retry mù vô hạn các lỗi `PKIX`, SAN mismatch hay `403`.
-- **Kiểm tra định kỳ:** DNS resolution, TCP reachability, thời hạn/chuỗi chứng chỉ, health của Vault, readiness của LB/Pod và xu hướng timeout. Với Vault có HA, quan sát riêng active, standby và khả năng chuyển vai.
-- **Tách vấn đề kết nối khỏi quyền Vault:** sau khi có HTTP response, mới kiểm tra Kubernetes/AppRole auth, policy tối thiểu, vòng đời token/lease, KV/Transit/PKI. Không mở rộng policy chỉ để xử lý lỗi kết nối.
-- **Giữ TLS đúng chuẩn:** không tắt xác minh hostname/certificate trong sản phẩm; dùng CA tin cậy, certificate rotation có kiểm thử và tên DNS ổn định trong SAN. Khi có service mesh/proxy, xác định chính xác điểm TLS termination.
+- **Observe by layer:** track DNS failures, connect refused/timeouts, TLS handshake failures, HTTP 4xx/5xx, and latency separately. Tag with logical hostname, environment, service, and correlation ID; strip tokens, ciphertext/secret payloads, private keys, and sensitive headers.
+- **Set bounded timeouts:** align HTTP client connect and read timeouts with SLOs; distinguish transient network glitches from misconfiguration. Retry with backoff/jitter only for recoverable errors. Never blindly retry `PKIX`, SAN mismatch, or `403` failures indefinitely.
+- **Run periodic checks:** monitor DNS resolution, TCP reachability, certificate expiry/chains, Vault health, LB/Pod readiness, and timeout trends. For HA Vault, monitor active, standby, and failover behavior separately.
+- **Separate connectivity from Vault permissions:** only after an HTTP response arrives should you debug Kubernetes/AppRole auth, least-privilege policies, token/lease lifecycles, and KV/Transit/PKI. Never broaden policies just to work around a connection error.
+- **Keep TLS strict:** never disable hostname/certificate verification in production; use trusted CAs, tested certificate rotation, and stable DNS names in SANs. Where a service mesh/proxy exists, identify the exact TLS termination point.
 
-## 10. Checklist chẩn đoán có thể lặp lại
+## 10. Repeatable Diagnostic Checklist
 
-1. **Ghi root cause:** `UnknownHostException`, `ConnectException`, timeout, `SSLHandshakeException` hay mã HTTP?
-2. **Chạy từ đúng runtime:** cùng Pod/VM, DNS search domain, network policy, proxy và trust với client Java.
-3. **Kiểm DNS:** hostname, FQDN, bản ghi A/AAAA, IP trả về, cache của JVM.
-4. **Kiểm TCP:** IP:8200, listener, Service/EndpointSlice, LB, firewall; phân biệt refused và timeout.
-5. **Kiểm TLS:** SNI, SAN, certificate chain, truststore của JVM, protocol/cipher và mTLS nếu có.
-6. **Kiểm HTTP:** GET `/v1/sys/health` với xác minh CA, xác định mã trả từ Vault hay từ proxy.
-7. **Kiểm Spring Vault:** URI thực tế, cấu hình HTTP client, timeout, proxy, nguồn xác thực workload; chỉ sau đó kiểm token, policy, KV/Transit/PKI.
-8. **Xác minh sau sửa:** lặp lại các bước từ DNS tới request Java, bảo đảm log không tiết lộ secret và ghi nhận cách tái hiện/sửa lỗi.
+1. **Capture the root cause:** `UnknownHostException`, `ConnectException`, timeout, `SSLHandshakeException`, or an HTTP status code?
+2. **Run from the real runtime:** same Pod/VM, DNS search domains, network policies, proxies, and trust as the Java client.
+3. **Check DNS:** hostname, FQDN, A/AAAA records, returned IPs, and JVM DNS caching.
+4. **Check TCP:** IP:8200, listener, Service/EndpointSlice, LB, firewall; distinguish refused from timeout.
+5. **Check TLS:** SNI, SAN, certificate chain, JVM truststore, protocol/ciphers, and mTLS if enabled.
+6. **Check HTTP:** GET `/v1/sys/health` with CA verification; distinguish responses from Vault vs. proxy.
+7. **Check Spring Vault:** actual URI, HTTP client config, timeouts, proxies, and workload auth source; only then verify tokens, policies, and KV/Transit/PKI.
+8. **Verify after fixing:** repeat checks from DNS through the Java call, confirm logs expose no secrets, and document reproduction and remediation steps.
 
-**Kết quả mong đợi:** người vận hành có thể chứng minh yêu cầu dừng ở bước DNS, TCP, TLS hay HTTP; đưa ra bản sửa trúng nguyên nhân và xác nhận `VaultTemplate` giao tiếp được với Vault bằng cấu hình tin cậy, có kiểm soát quyền truy cập.
+**Expected outcome:** operators can pinpoint whether a request stopped at DNS, TCP, TLS, or HTTP; apply a fix matching the true root cause; and confirm `VaultTemplate` communicates with Vault over a trusted configuration with proper access control.

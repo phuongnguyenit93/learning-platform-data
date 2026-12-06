@@ -1,60 +1,60 @@
-# Chọn host bằng pattern, phép hợp, giao và loại trừ
+# Selecting Hosts with Patterns, Union, Intersection, and Exclusion
 
-## 1. Mục tiêu bài học
+## 1. Learning Objectives
 
-Khi vận hành nhiều máy bằng Ansible, chọn **đúng tập host** quan trọng không kém viết playbook đúng: một pattern quá rộng có thể khiến cấu hình dành cho staging được áp dụng vào production, hoặc một đợt bảo trì tác động tới cả máy đang phục vụ lưu lượng. Trong chương **Inventory**, bài này hướng dẫn cách biến các nhóm host thành một tập đích rõ ràng và kiểm tra tập đó trước khi thực thi.
+When operating many machines with Ansible, selecting **the right set of hosts** is just as important as writing a correct playbook: an overly broad pattern can apply staging configuration to production, or a maintenance run can affect machines currently serving traffic. In the **Inventory** chapter, this lesson shows how to turn host groups into an explicit target set and verify that set before execution.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu host pattern được Ansible so khớp với **tên host và tên nhóm trong inventory**.
-2. Dùng các toán tử **hợp** (`:`, `,`), **giao** (`:&`) và **loại trừ** (`:!`) để chọn chính xác tập host.
-3. Đọc đúng **thứ tự xử lý toán tử**, kể cả khi các thành phần được đặt khác thứ tự trong chuỗi pattern.
-4. Kiểm chứng tập host bằng `ansible --list-hosts` và `ansible-playbook --list-hosts` trước một lần chạy.
-5. Sử dụng `hosts:`, `--limit` và pattern cho các tác vụ triển khai, kiểm thử, chạy roles và bảo trì hạ tầng có kiểm soát.
+1. Understand how host patterns are matched by Ansible against **inventory host names and group names**.
+2. Use the **union** (`:`, `,`), **intersection** (`:&`), and **exclusion** (`:!`) operators to select an exact host set.
+3. Read **operator evaluation order** accurately, even when components appear in a different order in the pattern string.
+4. Verify the host set using `ansible --list-hosts` and `ansible-playbook --list-hosts` before a run.
+5. Use `hosts:`, `--limit`, and patterns for deployments, testing, running roles, and controlled infrastructure maintenance.
 
-Bài này thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, nơi inventory, kết nối, playbook, module, biến Jinja2, roles, collections và Ansible Vault phối hợp để tự động hóa cấu hình hạ tầng nhất quán.
+This lesson belongs to the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** module, where inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, and Ansible Vault work together to automate infrastructure configuration consistently.
 
-## 2. Host pattern là gì?
+## 2. What Is a Host Pattern?
 
-**Inventory** ghi lại những managed node Ansible biết và các nhóm (groups) của chúng. **Host pattern** là biểu thức nói với Ansible *những host nào trong inventory cần được chọn*. Bạn có thể chọn một host, một nhóm, hợp của nhiều nhóm, giao với nhóm môi trường hoặc loại bỏ host đang bảo trì.
+The **inventory** records the managed nodes Ansible knows about and their groups. A **host pattern** is an expression telling Ansible *which hosts in the inventory should be selected*. You can select a single host, a group, a union of multiple groups, an intersection with an environment group, or exclude hosts undergoing maintenance.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible -i inventory.ini web -m ansible.builtin.ping
 ```
 
-Ở đây `web` là **pattern**; Ansible tìm những host thuộc nhóm `web` trong inventory được chỉ định bằng `-i`, sau đó mới thử kết nối và thực thi module. Các phép chọn host được xử lý **trên control node**, trước khi task chạy trên managed nodes.
+Here `web` is the **pattern**; Ansible finds hosts belonging to the `web` group in the inventory specified by `-i`, and only then attempts to connect and execute the module. Host selection is evaluated **on the control node**, before tasks run on managed nodes.
 
-Một pattern có thể xuất hiện ở hai vị trí quen thuộc:
+A pattern typically appears in two familiar places:
 
-- **Lệnh ad hoc:** đối số sau lệnh `ansible`, ví dụ `ansible web -i inventory.ini --list-hosts`.
-- **Playbook:** giá trị của khóa `hosts:`, ví dụ `hosts: "web:&prod"`.
+- **Ad hoc commands:** the argument to the `ansible` command, e.g., `ansible web -i inventory.ini --list-hosts`.
+- **Playbooks:** the value of the `hosts:` key, e.g., `hosts: "web:&prod"`.
 
-> Pattern là **bộ chọn host** dựa trên inventory. Nó không phải câu truy vấn DNS, không tự tìm kiếm máy trên mạng, không kiểm tra SSH hay quyền đăng nhập. Nếu một host có tên alias `web01` và `ansible_host=192.0.2.11`, pattern thường dùng **`web01`** hoặc nhóm chứa host đó; địa chỉ ở `ansible_host` là nơi Ansible kết nối, không tự trở thành tên inventory để pattern khớp.
+> A pattern is a **host selector** based on the inventory. It is not a DNS query, does not scan the network for machines, and does not check SSH or login privileges. If a host has alias `web01` and `ansible_host=192.0.2.11`, patterns normally use **`web01`** or a group containing that host; the address in `ansible_host` is where Ansible connects, and does not automatically become an inventory name for pattern matching.
 
-### Mô hình tập hợp
+### Set Model
 
-Ký hiệu toán học giúp hiểu ba toán tử dễ hơn:
+Set notation makes the three operators easier to understand:
 
-- `A ∪ B` (hợp): lấy host thuộc **A hoặc B**, kể cả host có mặt ở cả hai.
-- `A ∩ B` (giao): chỉ lấy host thuộc **cả A và B**.
-- `A \ B` (hiệu / loại trừ): lấy host thuộc **A nhưng không thuộc B**.
+- `A ∪ B` (union): takes hosts belonging to **A or B**, including hosts present in both.
+- `A ∩ B` (intersection): takes only hosts belonging to **both A and B**.
+- `A \ B` (difference / exclusion): takes hosts belonging to **A but not B**.
 
 ```mermaid
 flowchart TD
-    A["Tập host từ inventory"] --> B["Tạo tập ứng viên bằng phép hợp : hoặc ,"]
-    B --> C["Giữ host thỏa điều kiện giao &"]
-    C --> D["Loại host thuộc nhóm !"]
-    D --> E["Tập host đích cuối cùng"]
-    E --> F["--list-hosts để xác minh trước khi chạy"]
+    A["Host set from inventory"] --> B["Build candidate set via union : or ,"]
+    B --> C["Keep hosts matching intersection &"]
+    C --> D["Exclude hosts in ! groups"]
+    D --> E["Final target host set"]
+    E --> F["--list-hosts to verify before running"]
 ```
 
-Trong thực tế một host có thể thuộc đồng thời nhiều nhóm, ví dụ `web`, `prod` và `zone_east`. Phép hợp không khiến Ansible chạy hai lần trên cùng host chỉ vì host nằm ở hai nhóm.
+In practice, a host can belong to multiple groups at the same time, such as `web`, `prod`, and `zone_east`. A union does not cause Ansible to run twice on the same host simply because the host is in two groups.
 
-## 3. Dựng inventory mẫu để tính kết quả chính xác
+## 3. Building a Sample Inventory to Compute Exact Results
 
-Hãy tạo file `inventory.ini` sau trong thư mục lab. Những địa chỉ thuộc dải `192.0.2.0/24` dành cho ví dụ tài liệu; **không kết nối được tới các IP này chỉ bằng cách sao chép file**. Bài tập đầu tiên dùng `--list-hosts` nên không yêu cầu SSH đến các máy.
+Create the following `inventory.ini` file in your lab directory. Addresses in the `192.0.2.0/24` range are for documentation examples; **you cannot connect to these IPs just by copying the file**. The first exercises use `--list-hosts`, so SSH to the machines is not required.
 
 ```ini
 [web]
@@ -94,9 +94,9 @@ web02
 db02
 ```
 
-Mô tả các nhóm của inventory:
+Inventory group breakdown:
 
-| Nhóm | Thành viên |
+| Group | Members |
 | --- | --- |
 | `web` | `web01`, `web02`, `web03` |
 | `db` | `db01`, `db02` |
@@ -107,52 +107,52 @@ Mô tả các nhóm của inventory:
 | `zone_west` | `web02`, `db02`, `cache01` |
 | `maintenance` | `web02`, `db02` |
 
-Inventory này có **6 host riêng biệt**. Các khai báo lặp lại cùng alias trong nhiều nhóm vẫn nói về **cùng một host**; Ansible gộp quan hệ thành viên nhóm. Mỗi host cũng nằm trong nhóm `all` mặc định. Trong inventory không cần khai báo `[all]` riêng.
+This inventory has **6 distinct hosts**. Repeating the same alias across multiple groups still refers to **the same host**; Ansible merges group membership relationships. Every host also belongs to the default `all` group. You do not need to declare `[all]` separately in the inventory.
 
-Kiểm tra dữ liệu đã nạp:
+Inspect the loaded data:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
 ansible-inventory -i inventory.ini --list
 ```
 
-`--graph` giúp quan sát nhóm và host; `--list` cho thấy dữ liệu inventory đã được phân tích. Lưu ý `--list` có thể hiển thị biến nhạy cảm nếu inventory chứa thông tin xác thực, nên kiểm soát nơi ghi/chia sẻ đầu ra khi dùng với dữ liệu thực.
+`--graph` lets you observe groups and hosts; `--list` shows the parsed inventory data. Note that `--list` can display sensitive variables if the inventory contains credentials, so control where output is saved or shared when working with real data.
 
-## 4. Chọn một host, một nhóm hoặc tất cả host
+## 4. Selecting One Host, One Group, or All Hosts
 
-Host pattern đơn giản nhất là tên một host hoặc một nhóm:
+The simplest host pattern is the name of one host or one group:
 
 ```bash
-# Một host
+# A single host
 ansible -i inventory.ini web01 --list-hosts
 
-# Toàn bộ nhóm web
+# The entire web group
 ansible -i inventory.ini web --list-hosts
 
-# Tất cả các host mà inventory đã nạp
+# All hosts loaded by the inventory
 ansible -i inventory.ini all --list-hosts
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Pattern | Host được chọn | Số host |
+| Pattern | Selected hosts | Host count |
 | --- | --- | ---: |
 | `web01` | `web01` | 1 |
 | `web` | `web01`, `web02`, `web03` | 3 |
 | `db` | `db01`, `db02` | 2 |
 | `all` | `web01`, `web02`, `web03`, `db01`, `db02`, `cache01` | 6 |
-| `ungrouped` | Không có host trong inventory ví dụ | 0 |
+| `ungrouped` | No hosts in the example inventory | 0 |
 
-Một số lưu ý:
+Notes:
 
-- `all` và `*` đều có thể dùng để chọn mọi host trong inventory, nhưng `all` dễ đọc hơn trong các playbook cần kiểm soát.
-- `ungrouped` chỉ gồm host không thuộc nhóm người dùng định nghĩa ngoài `all`. Inventory ví dụ không có host như vậy.
-- Chỉ nhập `web01` sẽ không chọn `web02` chỉ vì hai máy có IP gần nhau. Ansible dựa vào alias và thành viên nhóm.
-- Một tên/nhóm không tồn tại có thể tạo cảnh báo `Could not match supplied host pattern`, khiến tập đích rỗng hoặc thiếu host.
+- Both `all` and `*` can select every host in the inventory, though `all` is more readable in playbooks requiring careful control.
+- `ungrouped` only includes hosts not belonging to any user-defined group other than `all`. The example inventory has no such host.
+- Entering `web01` alone will not select `web02` just because the two machines have nearby IPs. Ansible relies on aliases and group membership.
+- A nonexistent name/group can produce the warning `Could not match supplied host pattern`, resulting in an empty target set or missing hosts.
 
-## 5. Phép hợp: `:` hoặc `,`
+## 5. Union: `:` or `,`
 
-Phép hợp được dùng khi muốn chọn tất cả host xuất hiện trong **bất kỳ** tập nào. Đặt tên nhóm hoặc tên host cách nhau bởi dấu hai chấm (`:`) hoặc dấu phẩy (`,`).
+Union is used when you want to select all hosts appearing in **any** of the sets. Separate group names or host names with a colon (`:`) or comma (`,`).
 
 ```bash
 ansible -i inventory.ini 'web:db' --list-hosts
@@ -160,7 +160,7 @@ ansible -i inventory.ini 'web,db' --list-hosts
 ansible -i inventory.ini 'web01,db02' --list-hosts
 ```
 
-Hai pattern đầu chọn cùng một tập:
+The first two patterns select the same set:
 
 ```text
 web:db
@@ -168,34 +168,34 @@ web:db
 = {web01, web02, web03, db01, db02}
 ```
 
-| Pattern | Kết quả |
+| Pattern | Result |
 | --- | --- |
 | `web:db` | `web01`, `web02`, `web03`, `db01`, `db02` |
-| `web,db` | Tương đương `web:db` |
+| `web,db` | Equivalent to `web:db` |
 | `web01,db02` | `web01`, `db02` |
 | `web:prod` | `web01`, `web02`, `web03`, `db01`, `cache01` |
-| `prod:staging` | Cả 6 host trong inventory mẫu |
+| `prod:staging` | All 6 hosts in the sample inventory |
 
-**Vì sao `web:prod` có 5 host, không phải 7?** Hai host `web01` và `web02` xuất hiện ở cả hai tập. Phép hợp là tập hợp các host **không lặp**, nên mỗi host được chọn một lần.
+**Why does `web:prod` have 5 hosts, not 7?** Hosts `web01` and `web02` appear in both sets. Union produces a set of **unique** hosts, so each host is selected once.
 
-Tài liệu chính thức khuyến nghị dùng dấu **phẩy** khi pattern có range hoặc địa chỉ IPv6 vì dấu `:` còn xuất hiện trong cú pháp đó. Với các tên nhóm thông thường, `:` và `,` đều thể hiện hợp.
+The official documentation recommends using a **comma** when a pattern contains ranges or IPv6 addresses because `:` also appears in those syntaxes. For regular group names, both `:` and `,` represent union.
 
-## 6. Phép giao: `:&`
+## 6. Intersection: `:&`
 
-Phép giao yêu cầu host phải nằm trong **tất cả nhóm/tập được chỉ ra**. Trong cú pháp Ansible, toán tử giao là token bắt đầu bằng `&`, thường có dấu `:` trước:
+Intersection requires a host to belong to **all specified groups/sets**. In Ansible syntax, the intersection operator is a token starting with `&`, typically preceded by `:`:
 
 ```bash
-# Chỉ các máy web thuộc môi trường prod
+# Only web machines in the prod environment
 ansible -i inventory.ini 'web:&prod' --list-hosts
 
-# Các máy db thuộc staging
+# Database machines in staging
 ansible -i inventory.ini 'db:&staging' --list-hosts
 
-# Các máy prod ở vùng east
+# Prod machines in zone_east
 ansible -i inventory.ini 'prod:&zone_east' --list-hosts
 ```
 
-Diễn giải bằng phép tập hợp:
+Expressed with set operations:
 
 ```text
 web:&prod
@@ -211,34 +211,34 @@ prod:&zone_east
 = {web01, db01}
 ```
 
-Có thể giao liên tiếp với nhiều nhóm:
+You can chain intersections across multiple groups:
 
 ```bash
 ansible -i inventory.ini 'web:&prod:&zone_east' --list-hosts
 ```
 
-Kết quả chỉ có `web01`: host này thuộc đồng thời `web`, `prod` và `zone_east`.
+The result is only `web01`: this host belongs simultaneously to `web`, `prod`, and `zone_east`.
 
-**Lưu ý cú pháp:** viết `web:&prod` (giao giữa hai token) thay vì tự ghép `web&prod`. Nếu dấu `&` nằm ngoài dấu nháy trong shell, một số shell sẽ hiểu nó là toán tử chạy nền hoặc điều khiển lệnh. Đặt **toàn bộ pattern trong dấu nháy đơn** giúp truyền đúng chuỗi cho Ansible.
+**Syntax note:** write `web:&prod` (intersection between two tokens) rather than `web&prod`. If `&` is unquoted in a shell, some shells interpret it as a background or command-control operator. Putting **the entire pattern in single quotes** passes the exact string to Ansible.
 
-## 7. Loại trừ: `:!`
+## 7. Exclusion: `:!`
 
-Loại trừ hữu ích khi một đợt thay đổi cần tránh các node đang bảo trì hoặc một môi trường nhất định. Dạng phổ biến:
+Exclusion is useful when a change rollout must skip nodes under maintenance or a specific environment. Common forms:
 
 ```bash
-# Mọi máy production, trừ máy đang maintenance
+# All production machines, except those under maintenance
 ansible -i inventory.ini 'prod:!maintenance' --list-hosts
 
-# Mọi máy, trừ staging
+# All machines, except staging
 ansible -i inventory.ini 'all:!staging' --list-hosts
 
-# Web servers không thuộc staging
+# Web servers not belonging to staging
 ansible -i inventory.ini 'web:!staging' --list-hosts
 ```
 
-Kết quả:
+Results:
 
-| Pattern | Tập đích |
+| Pattern | Target set |
 | --- | --- |
 | `prod:!maintenance` | `web01`, `db01`, `cache01` |
 | `all:!staging` | `web01`, `web02`, `db01`, `cache01` |
@@ -246,7 +246,7 @@ Kết quả:
 | `staging:!maintenance` | `web03` |
 | `web:!prod` | `web03` |
 
-Cách tính một ví dụ:
+Example calculation:
 
 ```text
 prod:!maintenance
@@ -254,51 +254,51 @@ prod:!maintenance
 = {web01, db01, cache01}
 ```
 
-**Phải có tập gốc để trừ.** `!maintenance` đứng một mình không phải cách chuẩn để nói “mọi host trừ maintenance”; hãy viết rõ `all:!maintenance`. Điều này cũng giúp người duyệt dễ thấy giới hạn của lần chạy.
+**You must have a base set to subtract from.** `!maintenance` standing alone is not the standard way to say “all hosts except maintenance”; write `all:!maintenance` explicitly. This also makes the run's scope easier for reviewers to see.
 
-Khi viết trong Bash, một dấu `!` không được quote có thể bị shell diễn giải thành lịch sử lệnh. Dùng `'prod:!maintenance'` để bảo toàn pattern; trong giá trị YAML của playbook, đặt pattern trong dấu nháy.
+When typing in Bash, an unquoted `!` can be interpreted by the shell as history expansion. Use `'prod:!maintenance'` to preserve the pattern; in a playbook's YAML values, enclose the pattern in quotes.
 
-> Loại trừ bằng pattern chỉ áp dụng cho **tập đích** tại lần chạy đó. Đây không phải chính sách kiểm soát quyền truy cập. Nếu môi trường production yêu cầu chống thao tác nhầm, vẫn cần RBAC, phân quyền inventory và quy trình phê duyệt/giới hạn job phù hợp.
+> Pattern exclusion applies only to the **target set** for that run. It is not an access-control policy. If the production environment requires protection against accidental changes, you still need RBAC, inventory permissions, and appropriate approval/job-restriction workflows.
 
-## 8. Kết hợp ba phép toán: hợp, giao, loại trừ
+## 8. Combining All Three Operations: Union, Intersection, Exclusion
 
-Tình huống: bạn muốn chạy kiểm tra cấu hình trên **web và database của production**, **trừ các host đang maintenance**.
+Scenario: you want to run configuration checks on **production web and database servers**, **excluding hosts currently under maintenance**.
 
-Biểu thức tập hợp:
+Set expression:
 
 ```text
 (web ∪ db) ∩ prod \ maintenance
 ```
 
-Pattern Ansible:
+Ansible pattern:
 
 ```bash
 ansible -i inventory.ini 'web:db:&prod:!maintenance' --list-hosts
 ```
 
-Tính từng bước theo inventory mẫu:
+Step-by-step evaluation against the sample inventory:
 
-1. **Hợp** `web:db` → `{web01, web02, web03, db01, db02}`.
-2. **Giao** `&prod` → `{web01, web02, db01}`.
-3. **Loại trừ** `!maintenance` → `{web01, db01}`.
+1. **Union** `web:db` → `{web01, web02, web03, db01, db02}`.
+2. **Intersection** `&prod` → `{web01, web02, db01}`.
+3. **Exclusion** `!maintenance` → `{web01, db01}`.
 
-| Bước | Phép tính | Tập còn lại |
+| Step | Operation | Remaining set |
 | --- | --- | --- |
 | 1 | `web ∪ db` | `web01`, `web02`, `web03`, `db01`, `db02` |
-| 2 | Kết quả bước 1 `∩ prod` | `web01`, `web02`, `db01` |
-| 3 | Kết quả bước 2 `\ maintenance` | **`web01`, `db01`** |
+| 2 | Result of step 1 `∩ prod` | `web01`, `web02`, `db01` |
+| 3 | Result of step 2 `\ maintenance` | **`web01`, `db01`** |
 
-Vậy kết quả `--list-hosts` phải liệt kê **2 host**: `web01` và `db01`.
+Therefore `--list-hosts` must list **2 hosts**: `web01` and `db01`.
 
-### Thứ tự xử lý trong Ansible
+### Evaluation Order in Ansible
 
-Đừng suy luận từ vị trí trái/phải như các phép toán số học thông thường. Ansible xử lý các thành phần pattern theo thứ tự ưu tiên:
+Do not infer left-to-right precedence as in ordinary arithmetic. Ansible processes pattern components in precedence order:
 
-1. **Hợp** — các phần ngăn bởi `:` hoặc `,`.
-2. **Giao** — các token bắt đầu bằng `&`.
-3. **Loại trừ** — các token bắt đầu bằng `!`.
+1. **Union** — parts separated by `:` or `,`.
+2. **Intersection** — tokens starting with `&`.
+3. **Exclusion** — tokens starting with `!`.
 
-Vì vậy, trong trường hợp này các cách viết sau chọn **cùng một tập**:
+Therefore, in this case the following expressions select **the exact same set**:
 
 ```text
 web:db:&prod:!maintenance
@@ -306,13 +306,13 @@ web:!maintenance:db:&prod
 &prod:web:db:!maintenance
 ```
 
-Đây là hành vi **đặc trưng của trình phân tích host pattern của Ansible**. Các toán tử không được xử lý tuần tự từ trái sang phải theo ý nghĩa “gặp đâu tính đó”.
+This is a **characteristic behavior of Ansible's host pattern parser**. Operators are not evaluated sequentially from left to right on a "first-come, first-evaluated" basis.
 
-Nếu không muốn người khác phải nhớ độ ưu tiên, hãy dùng cách viết rõ ràng, nhất quán: **các nhóm hợp trước, điều kiện giao sau, loại trừ cuối**.
+So others do not have to memorize precedence, write patterns clearly and consistently: **union groups first, intersection conditions next, exclusions last**.
 
-### Những kết quả dễ bị đoán sai
+### Results Easy to Guess Wrong
 
-| Pattern | Suy luận đúng | Host được chọn |
+| Pattern | Correct evaluation | Selected hosts |
 | --- | --- | --- |
 | `web:db:&prod` | `(web ∪ db) ∩ prod` | `web01`, `web02`, `db01` |
 | `web:db:&prod:!maintenance` | `((web ∪ db) ∩ prod) \ maintenance` | `web01`, `db01` |
@@ -321,17 +321,17 @@ Nếu không muốn người khác phải nhớ độ ưu tiên, hãy dùng các
 | `web:&staging:!maintenance` | `(web ∩ staging) \ maintenance` | `web03` |
 | `all:&maintenance` | `all ∩ maintenance` | `web02`, `db02` |
 
-Một lưu ý quan trọng: `web:db:&prod` nghĩa là **(web ∪ db) ∩ prod**; nó **không** mang nghĩa `web ∪ (db ∩ prod)`. Mọi phép giao áp dụng lên tập được tạo từ các phần hợp.
+An important note: `web:db:&prod` means **(web ∪ db) ∩ prod**; it does **not** mean `web ∪ (db ∩ prod)`. Every intersection applies to the set formed by the union parts.
 
-## 9. Kiểm chứng host trước khi đụng tới máy thật
+## 9. Verifying Hosts Before Touching Real Machines
 
-Để kiểm tra pattern, ưu tiên **`--list-hosts`**. Tùy chọn này chỉ in các host phù hợp, **không thực thi module**, không SSH và không sửa máy đích. Vì vậy có thể dùng inventory tài liệu giả lập ở trên để học và tự đối chiếu.
+To test a pattern, start with **`--list-hosts`**. This option only prints matching hosts; it **does not execute modules**, does not SSH, and does not modify target machines. Thus you can use the simulated documentation inventory above to study and verify results yourself.
 
 ```bash
 ansible -i inventory.ini 'web:db:&prod:!maintenance' --list-hosts
 ```
 
-Đầu ra minh họa (thứ tự các host có thể thay đổi tùy inventory/plugin):
+Illustrative output (host order may vary depending on inventory/plugins):
 
 ```text
   hosts (2):
@@ -339,7 +339,7 @@ ansible -i inventory.ini 'web:db:&prod:!maintenance' --list-hosts
     db01
 ```
 
-Có thể kiểm tra hàng loạt pattern bằng cách gọi riêng từng lệnh:
+You can check multiple patterns by invoking each command individually:
 
 ```bash
 ansible -i inventory.ini 'web:db' --list-hosts
@@ -348,43 +348,43 @@ ansible -i inventory.ini 'prod:!maintenance' --list-hosts
 ansible -i inventory.ini 'web:db:&prod:!maintenance' --list-hosts
 ```
 
-**Ba điều cần kiểm tra trước khi chạy:**
+**Three things to verify before running:**
 
-- **Số host** có đúng dự kiến không? Dùng thêm `ansible-inventory --graph` nếu danh sách không khớp.
-- Có host **production / maintenance / staging** bị lọt vào không? Kiểm tra cả nhóm mới xuất hiện do dynamic inventory.
-- Giá trị `ansible_host` và biến kết nối của từng alias có đúng máy thực hay không? Pattern chọn **alias**, nhưng Ansible có thể kết nối tới IP khác qua `ansible_host`.
+- Does the **host count** match expectations? Also run `ansible-inventory --graph` if the list does not match.
+- Did any **production / maintenance / staging** hosts slip in? Check newly appearing groups from dynamic inventory as well.
+- Do the `ansible_host` values and connection variables of each alias point to the right real machines? Patterns select **aliases**, yet Ansible can connect to a different IP via `ansible_host`.
 
-Khi số lượng host là 0, cần điều tra tên nhóm, đường dẫn `-i`, inventory plugin hoặc token trong pattern trước khi tiếp tục. **Không** tự suy rằng số 0 là một lượt chạy an toàn theo thiết kế nếu đáng lẽ có host được chọn.
+When the host count is 0, investigate group names, the `-i` path, inventory plugins, or tokens in the pattern before continuing. **Never** assume 0 is an intentionally safe run if hosts were supposed to be selected.
 
-### Kiểm chứng trong playbook
+### Verifying in a Playbook
 
-Một playbook tối giản dùng `hosts:` và module chỉ hiển thị thông tin:
+A minimal playbook using `hosts:` and an information-only module:
 
 ```yaml
 ---
-- name: Xem tập host production đã chọn
+- name: View selected production host set
   hosts: "web:db:&prod:!maintenance"
   gather_facts: false
 
   tasks:
-    - name: In alias của host đang được chọn
+    - name: Print alias of selected host
       ansible.builtin.debug:
         msg: "Inventory host: {{ inventory_hostname }}"
 ```
 
-Lưu file này thành `show-targets.yml`, rồi chạy **chỉ để liệt kê host**:
+Save this file as `show-targets.yml`, then run **just to list hosts**:
 
 ```bash
 ansible-playbook -i inventory.ini show-targets.yml --list-hosts
 ```
 
-Kỳ vọng play `Xem tập host production đã chọn` có `hosts (2)` gồm `web01` và `db01`. Khi dùng `--list-hosts`, Ansible không thực hiện task `debug`.
+Expect the play `View selected production host set` to report `hosts (2)` consisting of `web01` and `db01`. When `--list-hosts` is used, Ansible does not execute the `debug` task.
 
-Lưu ý `inventory_hostname` là alias mà inventory nhận diện (`web01`, `db01`); `ansible_host` nếu có thường xác định địa chỉ dùng để kết nối. Đây là hai biến/khái niệm khác nhau.
+Note that `inventory_hostname` is the alias recognized by the inventory (`web01`, `db01`); `ansible_host`, if present, typically defines the address used to connect. These are two distinct variables/concepts.
 
-## 10. Thu hẹp phạm vi bằng `--limit`
+## 10. Narrowing Scope with `--limit`
 
-Khi playbook cố định `hosts: "web:db"` nhưng lần chạy này chỉ dành cho production và tránh bảo trì, bạn có thể dùng `--limit`:
+When a playbook fixes `hosts: "web:db"`, yet this specific run is only for production while avoiding maintenance, you can use `--limit`:
 
 ```bash
 ansible-playbook -i inventory.ini show-targets.yml \
@@ -392,34 +392,34 @@ ansible-playbook -i inventory.ini show-targets.yml \
   --list-hosts
 ```
 
-Với playbook `show-targets.yml` ở mục trước, bản thân `hosts:` đã chọn `{web01, db01}`, nên áp dụng `--limit 'prod:!maintenance'` vẫn cho **`web01`, `db01`**.
+With the `show-targets.yml` playbook from the previous section, `hosts:` itself already selected `{web01, db01}`, so applying `--limit 'prod:!maintenance'` still yields **`web01`, `db01`**.
 
-Để nhìn rõ phép giới hạn trong thực tế, hãy hình dung một playbook khác có `hosts: "web:db"`:
+To see the limit operation clearly in practice, imagine another playbook with `hosts: "web:db"`:
 
 ```yaml
 ---
-- name: Kiểm tra nhóm web và database
+- name: Inspect web and database groups
   hosts: "web:db"
   gather_facts: false
 
   tasks:
-    - name: Hiển thị alias để rà soát
+    - name: Display alias for review
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }}"
 ```
 
-Lưu thành `inspect-fleet.yml` và thử:
+Save as `inspect-fleet.yml` and test:
 
 ```bash
-# Ban đầu: 5 host thuộc web hoặc db
+# Initially: 5 hosts belonging to web or db
 ansible-playbook -i inventory.ini inspect-fleet.yml --list-hosts
 
-# Giới hạn lại: chỉ web/db trong prod, trừ maintenance
+# Narrowed down: only web/db in prod, excluding maintenance
 ansible-playbook -i inventory.ini inspect-fleet.yml \
   --limit 'prod:!maintenance' --list-hosts
 ```
 
-Giải thích:
+Explanation:
 
 ```text
 hosts: "web:db"
@@ -428,59 +428,59 @@ hosts: "web:db"
 --limit 'prod:!maintenance'
   => {web01, db01, cache01}
 
-Tập chạy thực tế = giao của hai tập
+Actual execution set = intersection of both sets
   => {web01, db01}
 ```
 
-**`--limit` chỉ thu hẹp tập host do `hosts:` quy định.** Nếu playbook có `hosts: web`, chạy `--limit db` không làm các máy database “được bổ sung” vào play; kết quả thường là không có host phù hợp.
+**`--limit` only narrows the host set defined by `hosts:`.** If a playbook has `hosts: web`, running `--limit db` does not "add" database machines to the play; the result is typically no matching hosts.
 
-Quy tắc thực hành: khi triển khai một thay đổi thật, ghi rõ **inventory source**, **playbook `hosts:`**, **`--limit`** và **danh sách host sau khi tính** trong thông tin thay đổi hoặc log job. Chỉ sau khi người vận hành xác nhận tập đích mới tiếp tục kiểm tra tác vụ bằng `--check`/`--diff` ở nơi các module hỗ trợ.
+Operational rule: when deploying a real change, record the **inventory source**, **playbook `hosts:`**, **`--limit`**, and **resolved host list** in the change ticket or job log. Only after the operator confirms the target set should you proceed to check tasks with `--check`/`--diff` where modules support them.
 
-## 11. Pattern nâng cao và giới hạn cần nhớ
+## 11. Advanced Patterns and Limitations to Keep in Mind
 
-### 11.1. Wildcard và regex
+### 11.1. Wildcards and Regex
 
-Ansible cho phép wildcard và pattern theo biểu thức chính quy:
+Ansible allows wildcards and regular-expression patterns:
 
 ```bash
-# Khớp các alias bắt đầu bằng web
+# Match aliases starting with web
 ansible -i inventory.ini 'web*' --list-hosts
 
-# Regex bắt đầu bằng dấu ~, chỉ khớp web theo sau là chữ số
+# Regex starting with ~, matching web followed only by digits
 ansible -i inventory.ini '~^web[0-9]+$' --list-hosts
 ```
 
-Cả hai đều chọn `web01`, `web02`, `web03` trong inventory ví dụ. Wildcard còn có thể dùng với tên FQDN/IP **được khai báo làm tên host trong inventory**, nhưng không phải cơ chế quét DNS/IP.
+Both select `web01`, `web02`, and `web03` in the example inventory. Wildcards can also be used against FQDNs/IPs **declared as host names in the inventory**, though they are not a DNS/IP scanning mechanism.
 
-### 11.2. Vị trí trong nhóm
+### 11.2. Group Position Indexing
 
-Có thể dùng chỉ số hoặc dải trong một nhóm:
+You can use an index or slice within a group:
 
 ```bash
 ansible -i inventory.ini 'web[0]' --list-hosts
 ansible -i inventory.ini 'web[0:1]' --list-hosts
 ```
 
-Chỉ số bắt đầu từ **0** và dải `[i:j]` của Ansible **bao gồm chỉ số kết thúc**. Với inventory tĩnh ví dụ, `web[0]` là `web01` và `web[0:1]` là `web01`, `web02`. Tuy nhiên thứ tự host có thể biến động theo nguồn inventory, nhất là dynamic inventory; không nên dùng vị trí làm cơ chế chọn server production dài hạn.
+Indexing starts at **0** and Ansible's `[i:j]` range **includes the ending index**. With the static example inventory, `web[0]` is `web01` and `web[0:1]` is `web01`, `web02`. However, host order can fluctuate depending on the inventory source, especially dynamic inventory; do not rely on position indexing as a long-term production server selection mechanism.
 
-### 11.3. Các điểm giới hạn
+### 11.3. Caveats and Limitations
 
-| Tình huống | Điều xảy ra | Cách xử lý |
+| Situation | What happens | How to handle |
 | --- | --- | --- |
-| Pattern dùng `192.0.2.11` nhưng inventory khai báo alias `web01` với `ansible_host=192.0.2.11` | Không tự chọn `web01` chỉ bằng IP kết nối | Dùng alias `web01` hoặc nhóm `web` |
-| Tên nhóm gõ sai | Cảnh báo unmatched pattern hoặc kết quả thiếu host | Xem `ansible-inventory --graph` và đối chiếu danh sách |
-| Nhóm mới được thêm vào inventory động | Tập host được chọn có thể thay đổi giữa các lần chạy | Xem `--list-hosts` trên snapshot inventory hiện tại của job |
-| Dùng `!maintenance` không có tập gốc | Không diễn đạt đầy đủ đích được chọn | Viết `all:!maintenance` hoặc `prod:!maintenance` |
-| Giao hai nhóm không có phần chung | Kết quả rỗng | Xác minh mục đích và thành viên nhóm trước khi chạy |
-| Tưởng `hosts: "web:db"` chạy host trùng hai lần | Host xuất hiện trong nhiều nhóm nhưng là một alias | Kiểm tra số lượng host thực tế bằng `--list-hosts` |
-| Dùng tên nhóm giống tên host | Mơ hồ và khó rà soát | Đặt quy ước tên nhất quán, tránh trùng alias/group |
-| Viết pattern có `!` hoặc `&` không quote | Shell có thể phân tích lại toán tử | Quote toàn bộ pattern, ví dụ `'web:&prod:!maintenance'` |
+| Pattern uses `192.0.2.11`, but inventory declares alias `web01` with `ansible_host=192.0.2.11` | Does not automatically select `web01` by connection IP alone | Use alias `web01` or group `web` |
+| Misspelled group name | Unmatched pattern warning or missing hosts in result | Run `ansible-inventory --graph` and cross-check lists |
+| New group added to dynamic inventory | Selected host set can change between runs | Check `--list-hosts` against the job's current inventory snapshot |
+| Using `!maintenance` with no base set | Does not fully express the target selection | Write `all:!maintenance` or `prod:!maintenance` |
+| Intersecting two disjoint groups | Empty result | Verify intent and group membership before running |
+| Thinking `hosts: "web:db"` runs a shared host twice | Host appears in multiple groups yet is one alias | Check actual host count with `--list-hosts` |
+| Group name identical to a host name | Ambiguous and hard to review | Establish consistent naming conventions, avoid alias/group collisions |
+| Pattern containing `!` or `&` left unquoted | Shell may interpret the operators | Quote the entire pattern, e.g., `'web:&prod:!maintenance'` |
 
-**Phân biệt thêm:** các nhóm `[prod]`, `[staging]` chỉ là dữ liệu phân loại. Việc gán host vào nhóm nào là trách nhiệm của nguồn inventory và quy trình quản trị. Một pattern đúng cú pháp **không thể bù cho inventory sai**.
+**Additional distinction:** groups like `[prod]` and `[staging]` are solely classification metadata. Which group a host is assigned to is the responsibility of the inventory source and governance process. A syntactically valid pattern **cannot compensate for a wrong inventory**.
 
-## 12. Tình huống vận hành: triển khai theo vùng và loại bỏ bảo trì
+## 12. Operational Scenario: Regional Deployment Excluding Maintenance
 
-Giả sử đội DevOps phải kiểm tra phiên bản cấu hình của tất cả **web và database production thuộc vùng east**, trong khi tránh máy đang bảo trì. Tập đích mong muốn:
+Suppose the DevOps team must check the configuration version of all **production web and database servers in the east region**, while avoiding machines under maintenance. Desired target set:
 
 ```text
 (web ∪ db) ∩ prod ∩ zone_east \ maintenance
@@ -492,79 +492,79 @@ Pattern:
 ansible -i inventory.ini 'web:db:&prod:&zone_east:!maintenance' --list-hosts
 ```
 
-Với inventory ví dụ, kết quả: **`web01`, `db01`**. Nếu một máy mới được thêm vào `prod`, `zone_east` và `web`, nó có thể tự động được chọn ở lượt chạy tiếp theo. Vì vậy, ở môi trường nhiều máy hoặc inventory động, **in và kiểm tra tập host ngay trước job** là bước quan trọng trong vận hành nhất quán.
+With the example inventory, the result is: **`web01`, `db01`**. If a new machine is added to `prod`, `zone_east`, and `web`, it can automatically be selected on the next run. Therefore, in multi-machine environments or with dynamic inventory, **printing and verifying the host set immediately before the job** is a key step in consistent operations.
 
-Một quy trình triển khai có kiểm soát:
+A controlled rollout workflow:
 
-1. **Lựa chọn phạm vi:** dùng nhóm ứng dụng, môi trường và vùng từ inventory.
-2. **Loại trừ máy đang bảo trì:** thêm `:!maintenance` hoặc một nhóm ngoại lệ khác đã được cập nhật.
-3. **Kiểm tra:** chạy `--list-hosts`; đối chiếu số lượng và alias với danh sách dự kiến.
-4. **Kiểm tra kết nối:** khi dùng địa chỉ thật và đã được cấp quyền, chạy `ansible -i inventory.ini '<pattern>' -m ansible.builtin.ping` đối với Linux có Python, hoặc module phù hợp loại máy đích.
-5. **Chạy thử thay đổi:** dùng `ansible-playbook ... --check --diff` cho những task hỗ trợ, rà soát kết quả và quyền `become`.
-6. **Triển khai có kiểm soát:** áp dụng giới hạn host, độ song song, chiến lược `serial`/rolling update hoặc quy trình phê duyệt phù hợp. Lưu lại tập host thực thi để audit.
+1. **Select scope:** use application, environment, and region groups from the inventory.
+2. **Exclude machines under maintenance:** add `:!maintenance` or another maintained exception group.
+3. **Verify:** run `--list-hosts`; match the count and aliases against the expected list.
+4. **Verify connectivity:** when using real addresses with proper access, run `ansible -i inventory.ini '<pattern>' -m ansible.builtin.ping` for Linux hosts with Python, or the appropriate module for the target type.
+5. **Dry-run changes:** use `ansible-playbook ... --check --diff` for supported tasks, reviewing output and `become` privileges.
+6. **Execute in a controlled rollout:** apply host limits, parallelism, `serial`/rolling update strategies, or appropriate approval workflows. Record the executed host set for auditing.
 
-**Phân biệt:** `--list-hosts` chỉ xác định **đích chạy**; `--check` ước lượng **các thay đổi dự kiến** với các module có hỗ trợ. Cả hai đều cần thiết nhưng không thay thế nhau.
+**Distinction:** `--list-hosts` only determines the **execution targets**; `--check` estimates **expected changes** on supported modules. Both are necessary and do not replace each other.
 
-## 13. Bài tập tự luyện có đáp án
+## 13. Self-Practice Exercises with Answers
 
-Dùng đúng inventory `inventory.ini` trong mục 3. Trước khi đọc đáp án, hãy tự viết pattern và kiểm tra bằng `--list-hosts`.
+Use the exact `inventory.ini` from section 3. Before reading the answers, write each pattern yourself and check it with `--list-hosts`.
 
-### Bài 1. Mọi máy web hoặc cache
+### Exercise 1. All Web or Cache Machines
 
-Yêu cầu: chọn ba web host và một cache host, không chọn database.
+Requirement: select three web hosts and one cache host, without selecting databases.
 
-**Đáp án:** `web:cache` hoặc `web,cache`. Kết quả: `web01`, `web02`, `web03`, `cache01`.
+**Answer:** `web:cache` or `web,cache`. Result: `web01`, `web02`, `web03`, `cache01`.
 
-### Bài 2. Chỉ web trong production
+### Exercise 2. Only Web in Production
 
-Yêu cầu: chọn các web host thuộc môi trường production.
+Requirement: select web hosts belonging to the production environment.
 
-**Đáp án:** `web:&prod`. Kết quả: `web01`, `web02`.
+**Answer:** `web:&prod`. Result: `web01`, `web02`.
 
-### Bài 3. Mọi host production trừ maintenance
+### Exercise 3. All Production Hosts Except Maintenance
 
-Yêu cầu: chọn tất cả host production, nhưng bỏ các host đang bảo trì.
+Requirement: select all production hosts, skipping those under maintenance.
 
-**Đáp án:** `prod:!maintenance`. Kết quả: `web01`, `db01`, `cache01`.
+**Answer:** `prod:!maintenance`. Result: `web01`, `db01`, `cache01`.
 
-### Bài 4. Web hoặc database production, nhưng không maintenance
+### Exercise 4. Production Web or Database, Excluding Maintenance
 
-Yêu cầu: chọn hai loại server, chỉ môi trường production, trừ maintenance.
+Requirement: select both server types, production environment only, excluding maintenance.
 
-**Đáp án:** `web:db:&prod:!maintenance`. Kết quả: `web01`, `db01`.
+**Answer:** `web:db:&prod:!maintenance`. Result: `web01`, `db01`.
 
-### Bài 5. Các host vùng west không maintenance
+### Exercise 5. West-Region Hosts Not Under Maintenance
 
-Yêu cầu: chọn host thuộc `zone_west`, không đang bảo trì.
+Requirement: select hosts in `zone_west` that are not under maintenance.
 
-**Đáp án:** `zone_west:!maintenance`. Kết quả: `cache01`.
+**Answer:** `zone_west:!maintenance`. Result: `cache01`.
 
-### Bài 6. So sánh hai pattern
+### Exercise 6. Comparing Two Patterns
 
-Hai pattern `web:db:&prod` và `web:&prod:db` có chọn cùng tập không?
+Do the two patterns `web:db:&prod` and `web:&prod:db` select the same set?
 
-**Đáp án:** **Có**. Cả hai đều lấy tập hợp của `web` và `db`, rồi giao với `prod`. Kết quả `web01`, `web02`, `db01`. Vị trí token trong chuỗi không thay đổi thứ tự xử lý hợp → giao → loại trừ.
+**Answer:** **Yes**. Both take the union of `web` and `db`, then intersect with `prod`. Result: `web01`, `web02`, `db01`. Token position in the string does not change the evaluation order of union → intersection → exclusion.
 
-### Bài 7. Chẩn đoán một lượt chạy rỗng
+### Exercise 7. Diagnosing an Empty Run
 
-Playbook có `hosts: "web"`, người vận hành thêm `--limit db` vì muốn chạy database. Vì sao không có host nào?
+A playbook has `hosts: "web"`, and the operator adds `--limit db` wanting to run on databases. Why are zero hosts matched?
 
-**Đáp án:** `--limit` là giới hạn bổ sung, nên tập đích là `web ∩ db`. Trong inventory ví dụ hai nhóm không có host chung. Muốn playbook có thể nhắm đến hai loại server, phải sửa `hosts: "web:db"` hoặc tổ chức play phù hợp, sau đó dùng `--list-hosts` để xác minh.
+**Answer:** `--limit` is an additional constraint, so the target set is `web ∩ db`. In the example inventory, the two groups share no common hosts. For the playbook to target both server types, update `hosts: "web:db"` or structure plays appropriately, then run `--list-hosts` to confirm.
 
-### Câu hỏi kiểm tra nhanh
+### Quick Check Questions
 
-- [ ] Tôi phân biệt được các host **có tên trong inventory** với địa chỉ kết nối `ansible_host`.
-- [ ] Tôi biết cách tạo hợp bằng `:`/`,`, giao bằng `:&` và loại trừ bằng `:!`.
-- [ ] Tôi hiểu thứ tự Ansible xử lý là **hợp → giao → loại trừ**.
-- [ ] Tôi kiểm tra pattern bằng `--list-hosts` trước khi tác động lên máy thật.
-- [ ] Tôi hiểu `--limit` thu hẹp thêm tập host được khai báo trong `hosts:`.
-- [ ] Tôi biết vì sao inventory động có thể khiến tập host thay đổi theo từng lần chạy.
+- [ ] I can distinguish **hosts named in the inventory** from `ansible_host` connection addresses.
+- [ ] I know how to form unions with `:`/`,`, intersections with `:&`, and exclusions with `:!`.
+- [ ] I understand Ansible's evaluation order is **union → intersection → exclusion**.
+- [ ] I verify patterns with `--list-hosts` before touching real machines.
+- [ ] I understand `--limit` further narrows the host set declared in `hosts:`.
+- [ ] I know why dynamic inventory can cause the selected host set to change between runs.
 
-## 14. Nguồn tham khảo
+## 14. References
 
-- [Ansible Core 2.22 — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible-core/2.22/inventory_guide/intro_patterns.html). Cú pháp host pattern, các phép hợp/giao/loại trừ, thứ tự xử lý, wildcard, regex, slice và `--limit`.
-- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html). Host, group, alias, `ansible_host`, inventory tĩnh/động và thành viên nhiều nhóm.
-- [Ansible — ansible CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible.html). Tùy chọn `--list-hosts`, `-i` và `--limit` cho lệnh ad hoc.
-- [Ansible — ansible-playbook CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html). `--list-hosts` và giới hạn chạy playbook.
+- [Ansible Core 2.22 — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible-core/2.22/inventory_guide/intro_patterns.html). Host pattern syntax, union/intersection/exclusion operators, evaluation order, wildcards, regex, slices, and `--limit`.
+- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html). Hosts, groups, aliases, `ansible_host`, static/dynamic inventory, and multi-group membership.
+- [Ansible — ansible CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible.html). `--list-hosts`, `-i`, and `--limit` options for ad hoc commands.
+- [Ansible — ansible-playbook CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html). `--list-hosts` and limiting playbook execution.
 
-**Nguyên tắc áp dụng:** hãy mô tả tập đích bằng các nhóm inventory rõ ràng, kết hợp phép hợp/giao/loại trừ theo chủ đích, và kiểm tra kết quả bằng `--list-hosts` trước mỗi đợt thay đổi hạ tầng.
+**Guiding principle:** express target sets using clear inventory groups, combine union/intersection/exclusion intentionally, and verify results with `--list-hosts` before every infrastructure change.

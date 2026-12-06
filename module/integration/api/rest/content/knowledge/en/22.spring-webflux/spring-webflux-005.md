@@ -1,15 +1,15 @@
-# Body codec, giới hạn bộ đệm và xử lý nội dung lớn
+# Body Codecs, Buffer Limits, and Handling Large Payloads
 
-> **Module:** `INTEGRATION_API_REST` — chương **Spring WebFlux**. Bài học thiết kế REST API với Java/Spring WebFlux theo resource, URI, HTTP method và status; đi sâu vào **đọc/ghi HTTP body bằng codec, giới hạn bộ nhớ, streaming/backpressure, upload/download dữ liệu lớn, bảo mật và kiểm thử**. Trọng tâm không phải biến mọi request thành reactive, mà là chọn cách biểu diễn và xử lý body không làm cạn RAM, ổ đĩa hoặc tài nguyên kết nối.
+> **Module:** `INTEGRATION_API_REST` — **Spring WebFlux** chapter. A lesson on designing REST APIs with Java/Spring WebFlux around resources, URIs, HTTP methods, and status codes, focusing on **reading/writing HTTP bodies via codecs, memory limits, streaming/backpressure, large uploads/downloads, security, and testing**. The goal is not to force every request to be reactive, but to choose representations and body-handling strategies that do not exhaust RAM, disk, or connection resources.
 
-## 1. Tình huống: API đúng URI vẫn sập khi payload lớn
+## 1. Scenario: An API with Valid URIs Still Crashes on Large Payloads
 
-Hệ thống có hai API:
+A system has two APIs:
 
-- `POST /v1/documents` nhận metadata JSON nhỏ rồi tạo resource.
-- `POST /v1/uploads` nhận file 800 MiB. Một báo cáo khác có thể trả hàng triệu bản ghi.
+- `POST /v1/documents` accepts small JSON metadata and creates a resource.
+- `POST /v1/uploads` accepts an 800 MiB file. Another report endpoint can return millions of records.
 
-Đoạn code tưởng tiện lợi:
+Deceptively convenient code:
 
 ~~~java
 @PostMapping("/v1/uploads")
@@ -18,13 +18,13 @@ Mono<String> upload(@RequestBody Mono<byte[]> data) {
 }
 ~~~
 
-`Mono<byte[]>` gom body trước khi xử lý, có thể gây `DataBufferLimitException`; tăng giới hạn lên 1 GiB khiến nhiều request đồng thời dễ hết RAM. Return type `Mono` **không tự tạo streaming**.
+`Mono<byte[]>` buffers the entire body before processing, risking a `DataBufferLimitException`; bumping the limit to 1 GiB causes concurrent requests to exhaust RAM quickly. Returning `Mono` **does not create streaming**.
 
-API phải quyết định **body được gom hay stream**, giới hạn byte thực, nơi lưu RAM/file/object storage và cách phản hồi khi client chậm hoặc vượt quota.
+The API must decide **whether bodies are buffered or streamed**, enforce real byte limits, choose where data is stored (RAM/file/object storage), and define how to respond when clients are slow or exceed quotas.
 
-**Kết quả học tập:** chọn codec, cấu hình bộ đệm và quota, streaming upload/download, xử lý HTTP lỗi và kiểm thử WebFlux.
+**Learning outcomes:** choose codecs, configure buffers and quotas, stream uploads/downloads, handle HTTP errors, and test WebFlux.
 
-## 2. WebFlux xử lý body theo những lớp nào?
+## 2. Which Layers Process Bodies in WebFlux?
 
 ~~~mermaid
 flowchart LR
@@ -37,37 +37,37 @@ flowchart LR
     W --> C
 ~~~
 
-WebFlux dựa trên Reactive Streams (`Publisher`, `Mono`/`Flux`). **Backpressure** cho consumer báo nhu cầu dữ liệu, nhưng các layer vẫn có thể buffer. Một phép gom toàn bộ phần tử làm mất ưu thế streaming.
+WebFlux is built on Reactive Streams (`Publisher`, `Mono`/`Flux`). **Backpressure** lets consumers signal demand, yet intermediate layers can still buffer. Any operation that aggregates all elements forfeits streaming benefits.
 
-| Thành phần | Nhiệm vụ | Cần chú ý |
+| Component | Responsibility | Watch Out For |
 |---|---|---|
-| `HttpMessageReader` và decoder | Chuyển body thành object/chuỗi/luồng dữ liệu | Có codec cần gom byte để giải mã |
-| `HttpMessageWriter` và encoder | Ghi object/stream thành representation HTTP | Không ép mọi stream thành JSON array lớn |
-| `DataBuffer` | Một vùng byte được chuyển qua reactive pipeline | Có thể dùng bộ nhớ pooled/direct; phải quản lý vòng đời |
-| `Mono<T>` | 0 hoặc 1 kết quả logic | `Mono<byte[]>` có thể chứa toàn bộ body trong RAM |
-| `Flux<T>` | Nhiều phần tử theo thời gian | Không đảm bảo an toàn nếu `collectList()` |
-| `DataBufferUtils` | Hỗ trợ đọc/ghi/join/giải phóng buffer | Dùng đúng overload, disposal và giới hạn |
+| `HttpMessageReader` and decoders | Converts bodies into objects/strings/data streams | Some codecs must buffer bytes to decode |
+| `HttpMessageWriter` and encoders | Writes objects/streams as HTTP representations | Do not force every stream into a huge JSON array |
+| `DataBuffer` | A byte region passed through the reactive pipeline | May use pooled/direct memory; lifecycle must be managed |
+| `Mono<T>` | 0 or 1 logical result | `Mono<byte[]>` can hold the entire body in RAM |
+| `Flux<T>` | Multiple elements over time | Unsafe if `collectList()` is called |
+| `DataBufferUtils` | Helpers to read/write/join/release buffers | Use proper overloads, disposal, and bounds |
 
-### 2.1. Streaming và aggregation khác nhau
+### 2.1. Streaming vs. Aggregation
 
 ~~~text
-BODY 800 MiB:
-  bodyToMono(byte[].class)   -> gom toàn bộ bytes      -> nguy cơ RAM
-  DataBufferUtils.join(...) -> gom buffer thành một    -> nguy cơ RAM
-  flux.collectList()        -> giữ mọi phần tử         -> nguy cơ RAM
-  Flux<DataBuffer> -> file  -> xử lý từng đoạn         -> có thể giới hạn RAM
-  Flux<DTO> qua NDJSON      -> xử lý từng bản ghi       -> có giới hạn mỗi record
+800 MiB BODY:
+  bodyToMono(byte[].class)   -> buffers all bytes       -> RAM risk
+  DataBufferUtils.join(...) -> joins buffers into one   -> RAM risk
+  flux.collectList()        -> retains every element    -> RAM risk
+  Flux<DataBuffer> -> file  -> processes chunk by chunk -> can bound RAM
+  Flux<DTO> via NDJSON      -> processes per record     -> bounded per record
 ~~~
 
-`Flux<DataBuffer>` vẫn có thể bị gom qua `buffer(100000)`, `reduce` hoặc `toIterable()`. Kiểm tra **toàn bộ pipeline**, không chỉ kiểu trả về controller.
+`Flux<DataBuffer>` can still be aggregated accidentally via `buffer(100000)`, `reduce`, or `toIterable()`. Inspect the **entire pipeline**, not just the controller return type.
 
-### 2.2. Vì sao không `block()` trong request reactive?
+### 2.2. Why Not `block()` in Reactive Requests?
 
-Event-loop có ít luồng: `block()`, `Thread.sleep()`, JDBC blocking hoặc file I/O nặng có thể làm chậm nhiều request. Cô lập tác vụ blocking bất khả tránh trên `Schedulers.boundedElastic()` có kiểm soát, hoặc dùng R2DBC/API non-blocking; scheduler không làm storage nhanh hơn.
+The event loop has very few threads: `block()`, `Thread.sleep()`, blocking JDBC, or heavy file I/O can stall many concurrent requests. Isolate unavoidable blocking tasks on `Schedulers.boundedElastic()` under strict bounds, or use R2DBC/non-blocking APIs; schedulers do not make storage faster.
 
-## 3. `Content-Type`, `Accept` và chọn body codec
+## 3. `Content-Type`, `Accept`, and Choosing Body Codecs
 
-Codec được chọn dựa trên **media type, kiểu Java và cấu hình WebFlux**. HTTP vẫn giữ nguyên ngữ nghĩa:
+Codecs are selected based on **media type, Java type, and WebFlux configuration**. HTTP semantics still apply:
 
 ~~~http
 POST /v1/documents HTTP/1.1
@@ -79,35 +79,35 @@ Accept: application/json
 {"title":"WebFlux guide"}
 ~~~
 
-`Content-Type` mô tả body gửi lên; `Accept` mô tả định dạng client chấp nhận ở phản hồi.
+`Content-Type` describes the incoming body; `Accept` specifies which representations the client accepts in the response.
 
-| Media type | Body phổ biến | Lựa chọn phù hợp |
+| Media Type | Typical Body | Appropriate Choice |
 |---|---|---|
-| `application/json` | Một JSON object nhỏ | `Mono<CreateDocumentRequest>`, Jackson decoder |
-| `application/x-ndjson` | Nhiều JSON objects phân cách newline | `Flux<EventDto>`, xử lý từng record |
-| `text/event-stream` | Server-Sent Events từ server | `Flux<ServerSentEvent<T>>` |
-| `application/octet-stream` | Byte nhị phân | `Flux<DataBuffer>`, streaming vào storage |
-| `multipart/form-data` | Metadata và file part | `FilePart`/`Part`, spool/disk tùy reader |
-| `application/problem+json` | Lỗi có cấu trúc | `ProblemDetail` hoặc DTO lỗi |
+| `application/json` | One small JSON object | `Mono<CreateDocumentRequest>`, Jackson decoder |
+| `application/x-ndjson` | Multiple newline-delimited JSON objects | `Flux<EventDto>`, processed record by record |
+| `text/event-stream` | Server-Sent Events from server | `Flux<ServerSentEvent<T>>` |
+| `application/octet-stream` | Raw binary bytes | `Flux<DataBuffer>`, streamed to storage |
+| `multipart/form-data` | Metadata and file parts | `FilePart`/`Part`, spooled to disk depending on reader |
+| `application/problem+json` | Structured errors | `ProblemDetail` or error DTO |
 
-Đúng JSON nhưng client gửi `Content-Type: text/plain` vào handler chỉ `consumes=application/json` có thể nhận **415 Unsupported Media Type**. `Accept: application/xml` khi server chỉ viết JSON có thể dẫn tới **406 Not Acceptable**. Đúng media type nhưng JSON hỏng thường là **400 Bad Request**. Body vượt chính sách kích thước nên được báo **413 Content Too Large** khi tầng xử lý xác định rõ nguồn lỗi.
+Valid JSON sent with `Content-Type: text/plain` to a handler specifying `consumes=application/json` can yield **415 Unsupported Media Type**. `Accept: application/xml` when the server only produces JSON can lead to **406 Not Acceptable**. Valid media type with malformed JSON typically yields **400 Bad Request**. Bodies exceeding size policies should return **413 Content Too Large** when the processing layer clearly identifies the cause.
 
-`Transfer-Encoding: chunked` chỉ là framing HTTP/1.1, **không** hỗ trợ resume; muốn tiếp tục sau mất mạng cần session/offset/part.
+`Transfer-Encoding: chunked` is strictly HTTP/1.1 framing—it does **not** support resume; resuming after network drops requires sessions, offsets, or parts.
 
-## 4. `maxInMemorySize` và `DataBufferLimitException`
+## 4. `maxInMemorySize` and `DataBufferLimitException`
 
-Một số codec phải gom body hoặc từng phần tử trước khi parse; `maxInMemorySize` giới hạn lượng byte chúng buffer. Giá trị mặc định ở nhiều cấu hình là **256 KiB**, nhưng cần kiểm tra phiên bản và custom codecs.
+Some codecs must buffer a body or individual element before parsing; `maxInMemorySize` caps how many bytes they buffer. In many default configurations this is **256 KiB**, though you should verify your version and custom codecs.
 
 ~~~yaml
-# application.yml: ví dụ Spring Boot WebFlux
+# application.yml: Spring Boot WebFlux example
 spring:
   codec:
     max-in-memory-size: 512KB
 ~~~
 
-Đây là **giới hạn aggregation**, **không phải quota upload 512 KB**. Streaming có thể truyền hàng GiB qua từng `DataBuffer`, nhưng một **JSON object đơn lẻ** quá lớn vẫn bị decoder từ chối.
+This is an **aggregation limit**, **not a 512 KB upload quota**. Streaming can transfer gigabytes chunk by chunk via `DataBuffer`, yet a **single oversized JSON object** will still be rejected by the decoder.
 
-### 4.1. Cấu hình WebFlux bằng Java
+### 4.1. Configuring WebFlux in Java
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -124,38 +124,38 @@ class ApiCodecConfiguration implements WebFluxConfigurer {
 }
 ~~~
 
-Đồng bộ Boot properties và custom codecs; cấu hình này không đặt giới hạn tổng request, session song song hay quota của reverse proxy.
+Keep Boot properties and custom codecs aligned; this setting does not cap total request size, concurrent sessions, or reverse-proxy quotas.
 
-### 4.2. Khi vượt giới hạn
+### 4.2. When the Limit Is Exceeded
 
 ~~~text
 org.springframework.core.io.buffer.DataBufferLimitException:
 Exceeded limit on max bytes to buffer
 ~~~
 
-Nguyên nhân thường gặp: `@RequestBody Mono<LargeDto>`, `bodyToMono(String.class)`, `bodyToMono(byte[].class)`, `DataBufferUtils.join(...)` hoặc một JSON record/part bị gom vượt giới hạn. Đừng chỉ tăng giới hạn lên mức hàng trăm MiB khi chưa đo heap và concurrency.
+Common causes: `@RequestBody Mono<LargeDto>`, `bodyToMono(String.class)`, `bodyToMono(byte[].class)`, `DataBufferUtils.join(...)`, or a single JSON record/part buffered beyond the threshold. Never blindly raise the limit to hundreds of MiB without measuring heap and concurrency.
 
-**Phân biệt lỗi:** exception từ việc đọc request body có thể được ứng dụng **ánh xạ thành 413** theo hợp đồng; nhưng exception tương tự ở WebClient khi **đọc response downstream** có thể là lỗi tích hợp 5xx/502 hoặc chính sách riêng. Không bắt mọi `DataBufferLimitException` toàn hệ thống rồi coi đó là lỗi của client. Mặc định HTTP response thực tế phụ thuộc version, exception handler và đường codec — **phải kiểm thử**.
+**Distinguish the error source:** an exception while reading a request body can be **mapped by the application to 413** per contract; a similar exception in `WebClient` while **reading a downstream response** is an integration error (5xx/502 or custom policy). Never catch all `DataBufferLimitException` instances globally and blame the client. Actual default HTTP responses depend on framework version, exception handlers, and codec paths—**always test**.
 
-### 4.3. Ba ngân sách độc lập
+### 4.3. Three Independent Budgets
 
-| Giới hạn | Áp dụng ở đâu | Nếu thiếu |
+| Limit | Where Applied | What Happens If Missing |
 |---|---|---|
-| `maxInMemorySize` | Buffer mà codec dùng khi giải mã/encode | Một object/element có thể ăn quá nhiều RAM |
-| **Max request body/part size** | Gateway, server, endpoint hoặc pipeline byte | Streaming nhận vô hạn, hết disk/băng thông |
-| **Quota tổng/concurrency/retention** | Tenant, user, số upload, disk/object storage | Nhiều request hợp lệ vẫn gây DoS hoặc chi phí lớn |
+| `maxInMemorySize` | Buffer used by codecs when decoding/encoding | A single object/element can consume too much RAM |
+| **Max request body/part size** | Gateway, server, endpoint, or byte pipeline | Streaming accepts unbounded data, exhausting disk/bandwidth |
+| **Total/concurrency/retention quotas** | Tenant, user, active uploads, disk/object storage | Many valid requests can still cause DoS or high costs |
 
-Thay vì “cấu hình 1 GiB maxInMemorySize”, hãy giữ codec limit hợp lý, dùng **streaming** và đặt upload quotas ở layer đúng.
+Instead of setting "1 GiB `maxInMemorySize`", keep codec limits modest, use **streaming**, and enforce upload quotas at the right layers.
 
-## 5. JSON lớn: chọn cách biểu diễn trước khi chỉnh cấu hình
+## 5. Large JSON: Choose Representation Before Tuning Config
 
-Với JSON array một triệu đơn, cân nhắc:
+For a JSON array of one million orders, consider:
 
-- **Pagination** (`GET /orders?limit=100&cursor=...`) cho truy vấn resource collection.
-- **NDJSON streaming** khi cần xử lý từng record trong một kết nối.
-- **Asynchronous export** (`POST /exports` → `202 Location` đến operation monitor) cho file xuất lớn, kéo dài.
+- **Pagination** (`GET /orders?limit=100&cursor=...`) for querying resource collections.
+- **NDJSON streaming** when records must be processed incrementally over a single connection.
+- **Asynchronous export** (`POST /exports` -> `202 Location` to an operation monitor) for large, long-running exports.
 
-### 5.1. Stream NDJSON với `Flux`
+### 5.1. Streaming NDJSON with `Flux`
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -188,17 +188,17 @@ interface OrderQuery {
 }
 ~~~
 
-Mỗi `OrderLine` được encoder phát dưới dạng một JSON record theo dòng. Vì vậy client có thể đọc từng phần tử mà không cần chờ tất cả record. **Nhưng** nếu một record chứa field blob dài 100 MiB, codec vẫn có thể bị giới hạn khi xử lý **record đó**. Giá trị ghi ra cũng phụ thuộc áp lực downstream, serialization, buffering ở proxy và cách client đọc.
+Each `OrderLine` is emitted by the encoder as a JSON record on its own line, allowing clients to read item by item without waiting for the entire dataset. **However**, if a single record contains a 100 MiB blob field, the codec may still hit its buffer limit on **that record**. Actual output pacing also depends on downstream pressure, serialization, proxy buffering, and how fast the client reads.
 
-Ở production, service phải biết caller/tenant đáng tin cậy, áp quota số record, timeout tổng, cancellation và pagination nếu phù hợp. Không tạo `Flux.fromIterable(repository.findAll())` nếu `findAll()` đã tải toàn bộ rows vào bộ nhớ trước.
+In production, the service must know the trusted caller/tenant, enforce record quotas, overall timeouts, cancellation, and pagination where appropriate. Never write `Flux.fromIterable(repository.findAll())` if `findAll()` loads all rows into memory upfront.
 
-### 5.2. Khi nên dùng SSE?
+### 5.2. When to Use SSE?
 
-`text/event-stream` và `Flux<ServerSentEvent<T>>` phù hợp cập nhật tiến độ/nhiều sự kiện theo thời gian. SSE không phải giao thức tải file nhị phân hoặc cách thay thế pagination. Phải quản lý kết nối lâu, heartbeat, reconnect, auth và số subscriber; một client đọc chậm cần giới hạn hàng đợi và chính sách drop/disconnect hợp lý.
+`text/event-stream` and `Flux<ServerSentEvent<T>>` fit progress updates and time-series events. SSE is not a protocol for binary file downloads or a replacement for pagination. You must manage long-lived connections, heartbeats, reconnects, auth, and subscriber counts; slow-reading clients require bounded queues and deliberate drop/disconnect policies.
 
-## 6. Raw binary upload: `Flux<DataBuffer>` và giới hạn byte thật
+## 6. Raw Binary Upload: `Flux<DataBuffer>` and Real Byte Limits
 
-Giả sử `POST /v1/uploads/raw` nhận `application/octet-stream`, tối đa **100 MiB**. Body có thể không mang `Content-Length` (ví dụ truyền streaming); do đó chỉ kiểm tra header **không đủ**. Server phải đếm **byte thực nhận**, lưu vào vùng staging riêng tư rồi mới xác minh và publish.
+Suppose `POST /v1/uploads/raw` accepts `application/octet-stream` up to **100 MiB**. A body might omit `Content-Length` (e.g., chunked streaming), so checking the header alone **is insufficient**. The server must count **actual received bytes**, write to a private staging area, and then verify and publish.
 
 ~~~http
 POST /v1/uploads/raw HTTP/1.1
@@ -210,7 +210,7 @@ Content-Length: 10485760
 <10 MiB bytes>
 ~~~
 
-### 6.1. Ví dụ controller streaming
+### 6.1. Streaming Controller Example
 
 ~~~java
 import java.nio.file.Path;
@@ -300,15 +300,15 @@ class UploadTooLargeException extends RuntimeException {}
 class UploadLengthMismatchException extends RuntimeException {}
 ~~~
 
-**Ý nghĩa:** không `collectList`/`join`; kiểm `Content-Length` sớm nếu có nhưng vẫn đếm byte thực. `DataBufferUtils.write(..., Path, ...)` ghi file mà không gom RAM; phải test release/discard pooled buffers. `tempPath` do server cấp. `verifyAndPublish` kiểm tra quyền, checksum và virus trước công bố; cô lập file I/O blocking khỏi event-loop. `discardStaging` cần idempotent; **cancellation không chạy qua `onErrorResume`**, nên bổ sung cleanup khi cancel và sweeper TTL.
+**Key points:** no `collectList`/`join`; reject declared `Content-Length` early when present, but still count actual bytes. `DataBufferUtils.write(..., Path, ...)` writes to disk without buffering in RAM; test release/discard of pooled buffers. `tempPath` is server-allocated. `verifyAndPublish` verifies permissions, checksum, and malware before publishing; isolate blocking file I/O off the event loop. `discardStaging` must be idempotent; **cancellation does not run through `onErrorResume`**, so add cancel-time cleanup and a TTL sweeper.
 
-Đây là skeleton; còn phải xử lý DB–storage commit, quota tổng, concurrent cancellation và retry. Muốn resume cần session/offset/part idempotent, không retry POST tạo file mới tùy tiện.
+This is a skeleton; you must still handle DB-storage commit consistency, total quotas, concurrent cancellations, and retries. Resumable uploads require idempotent sessions/offsets/parts rather than blindly retrying a POST that creates a new file.
 
-## 7. Multipart: `FilePart` không có nghĩa upload đã được giới hạn
+## 7. Multipart: `FilePart` Does Not Mean Uploads Are Bounded
 
-Với `POST /v1/attachments`, client gửi `Content-Type: multipart/form-data; boundary=...` và part file có `Content-Disposition: form-data; name="file"; filename="report.pdf"`.
+For `POST /v1/attachments`, the client sends `Content-Type: multipart/form-data; boundary=...` and a file part with `Content-Disposition: form-data; name="file"; filename="report.pdf"`.
 
-WebFlux có thể chuyển part lớn sang **disk tạm** theo cấu hình multipart reader. Vì vậy codec `maxInMemorySize` không thể được coi là quota tổng của mỗi file, và một ứng dụng vẫn có thể cạn **disk** dù heap ổn định.
+WebFlux may spool large parts to **temporary disk** depending on multipart reader configuration. Thus, codec `maxInMemorySize` cannot be treated as a per-file total quota, and an application can still run out of **disk** even with stable heap usage.
 
 ~~~java
 import org.springframework.http.*;
@@ -341,13 +341,13 @@ class AttachmentController {
 }
 ~~~
 
-Các abstraction service/view/slot cần hiện thực; đo byte thật và giữ file trong staging cho tới khi scan/commit. Không dùng `part.filename()` làm path lưu trữ.
+The service/view/slot abstractions must be implemented; count actual bytes and keep files in staging until scanned and committed. Never use `part.filename()` as the storage path.
 
-**Giới hạn multipart:** kiểm tra disk/part, số part, staging quota và cleanup theo phiên bản reader. `PartEvent` có thể stream trực tiếp từng part trong các phiên bản hỗ trợ, nhưng phải consume/release `DataBuffer` và phân nhóm part đúng.
+**Multipart limits:** verify disk/part limits, part counts, staging quotas, and cleanup behavior for your reader version. `PartEvent` can stream parts directly in supported versions, provided you consume/release `DataBuffer`s and group parts properly.
 
-## 8. Download lớn: stream `Resource`, không tạo `byte[]`
+## 8. Large Downloads: Stream `Resource`, Not `byte[]`
 
-Khi file đã được kiểm tra và publish, endpoint có thể trả `Resource`. Đây là ví dụ với **file trên disk** để minh họa; ứng dụng object storage có thể dùng streaming SDK/HTTP client phù hợp.
+Once a file is verified and published, an endpoint can return a `Resource`. This example uses a **file on disk** for illustration; object storage apps can use streaming SDKs/HTTP clients.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -385,13 +385,13 @@ class DownloadController {
 }
 ~~~
 
-`FileAccessService` phải kiểm tra owner/tenant, expiry và tình trạng file trước khi trả metadata/path. `FileSystemResource` cho phép WebFlux dùng resource writer để truyền nội dung, thay vì ép toàn file vào byte array. Nếu mục tiêu hỗ trợ resume download, thêm/kiểm thử chính sách HTTP **`Range`, `206 Partial Content`, `Content-Range`, `If-Range`, strong ETag và `416`**; không tự khẳng định mọi kiểu resource/proxy luôn có cùng xử lý range. Giới hạn đồng thời, tốc độ và băng thông cho từng caller.
+`FileAccessService` must verify owner/tenant, expiry, and file status before returning metadata/path. `FileSystemResource` lets WebFlux stream content via its resource writer instead of loading the file into a byte array. If resumable downloads are needed, add and test HTTP **`Range`, `206 Partial Content`, `Content-Range`, `If-Range`, strong ETag, and `416`** policies; do not assume every resource type or proxy handles ranges identically. Limit concurrency, rate, and bandwidth per caller.
 
-Không truyền đường dẫn file do client gửi vào `FileSystemResource`. Nếu dùng signed URL tải trực tiếp qua object storage, nó là **bearer capability** có TTL/permission scope riêng, không phải quyền truy cập vô hạn.
+Never pass client-supplied file paths into `FileSystemResource`. If using signed URLs to download directly from object storage, treat them as **bearer capabilities** with tight TTLs and scoped permissions, not unbounded access.
 
-## 9. WebClient cũng có giới hạn body codec độc lập
+## 9. WebClient Also Has Independent Body Codec Limits
 
-Ứng dụng có thể cấu hình server WebFlux ổn định nhưng vẫn lỗi khi gọi **downstream**:
+An application can have a well-configured WebFlux server yet still fail when calling **downstream**:
 
 ~~~java
 import org.springframework.web.reactive.function.client.WebClient;
@@ -404,7 +404,7 @@ WebClient client = WebClient.builder()
     .build();
 ~~~
 
-`client.get().retrieve().bodyToMono(String.class)` hoặc `bodyToMono(byte[].class)` có thể gom toàn bộ response. Nếu downstream trả 50 MiB, hãy chọn `bodyToFlux(DataBuffer.class)` rồi ghi từng phần vào file, hoặc `bodyToFlux(Dto.class)` với NDJSON có giới hạn mỗi record.
+`client.get().retrieve().bodyToMono(String.class)` or `bodyToMono(byte[].class)` can buffer the entire response. If downstream returns 50 MiB, use `bodyToFlux(DataBuffer.class)` to stream chunks to disk, or `bodyToFlux(Dto.class)` with per-record-bounded NDJSON.
 
 ~~~java
 import java.nio.file.Path;
@@ -418,7 +418,7 @@ Mono<Void> downloadToFile(WebClient client, Path target) {
         .accept(MediaType.APPLICATION_OCTET_STREAM)
         .exchangeToMono(response -> {
             if (!response.statusCode().is2xxSuccessful()) {
-                // Không aggregate body lỗi có kích thước tùy ý.
+                // Do not aggregate error bodies of arbitrary size.
                 return response.releaseBody()
                     .then(Mono.error(
                         new IllegalStateException(
@@ -433,24 +433,24 @@ Mono<Void> downloadToFile(WebClient client, Path target) {
 }
 ~~~
 
-`target` phải là path do ứng dụng kiểm soát, không lấy từ URL không tin cậy. Bổ sung giới hạn byte theo phép đếm, deadline, cleanup file chưa hoàn tất khi lỗi/cancel và validate checksum. Tránh gọi `bodyToMono(byte[].class)` chỉ để lấy `Content-Length`; header có thể thiếu hoặc không đáng tin. Một số `retrieve()`/`createException()` path còn có thể buffer **error body**, nên cần test cả response thành công và thất bại lớn.
+`target` must be an application-controlled path, never derived from untrusted URLs. Add byte-counting limits, deadlines, partial-file cleanup on error/cancel, and checksum verification. Avoid calling `bodyToMono(byte[].class)` just to inspect `Content-Length`; headers may be missing or untrustworthy. Some `retrieve()`/`createException()` paths can also buffer **error bodies**, so test both large success and large failure responses.
 
-**Backpressure không chặn SSRF:** URL ngoài cần allowlist host/scheme, kiểm soát DNS, redirect, timeout và credential forwarding.
+**Backpressure does not block SSRF:** external URLs require host/scheme allowlists, DNS validation, redirect control, timeouts, and credential-forwarding restrictions.
 
-## 10. HTTP lỗi và phản hồi khi payload quá lớn
+## 10. HTTP Errors and Responses When Payloads Are Too Large
 
-| Nguyên nhân | Status thường phù hợp | Điều kiện |
+| Cause | Usually Appropriate Status | Condition |
 |---|---|---|
-| Media type body không hỗ trợ | `415 Unsupported Media Type` | Ví dụ gửi `text/plain` vào handler octet-stream |
-| `Accept` không khớp output | `406 Not Acceptable` | API không thể tạo representation được chấp nhận |
-| JSON malformed / length không khớp contract | `400 Bad Request` | Body không hợp lệ |
-| Body vượt **giới hạn endpoint/request** | `413 Content Too Large` | Có thể từ chối sớm hoặc đang stream |
-| Lỗi business file type/checksum | `422 Unprocessable Content` theo contract | Đã nhận bytes nhưng nội dung không chấp nhận |
-| File ngoài quyền tenant | `403` hoặc `404` theo chính sách | Không được lộ sự tồn tại trái quyền |
-| Quá nhiều upload đồng thời | `429 Too Many Requests` | Có thể kèm `Retry-After` |
-| Disk/storage tạm không khả dụng | `503/500` tùy loại | Lỗi hạ tầng, không đổ lỗi cho client |
+| Unsupported body media type | `415 Unsupported Media Type` | E.g., sending `text/plain` to an octet-stream handler |
+| Output `Accept` mismatch | `406 Not Acceptable` | API cannot produce an acceptable representation |
+| Malformed JSON / contract length mismatch | `400 Bad Request` | Invalid request body |
+| Body exceeds **endpoint/request limit** | `413 Content Too Large` | Rejected early or mid-stream |
+| Business file type/checksum failure | `422 Unprocessable Content` per contract | Bytes received, but content rejected |
+| File outside tenant permissions | `403` or `404` per policy | Must not leak unauthorized existence |
+| Too many concurrent uploads | `429 Too Many Requests` | May include `Retry-After` |
+| Disk/storage temporarily unavailable | `503/500` depending on cause | Infrastructure fault, not client blame |
 
-Ví dụ ứng dụng đã **chủ động phát hiện** vượt `MAX_BYTES`, advice chuyển domain exception thành 413:
+Example where the application **explicitly detects** exceeding `MAX_BYTES` and advice maps the domain exception to 413:
 
 ~~~java
 import org.springframework.http.*;
@@ -473,26 +473,26 @@ class UploadProblemAdvice {
 }
 ~~~
 
-Không map vô điều kiện mọi `DataBufferLimitException` thành 413: nếu ứng dụng **đọc response từ downstream** hoặc buffer ở encoder thì lỗi không nhất thiết do request của caller. Khi request vượt giới hạn, server/gateway có thể đóng kết nối trước khi client đọc được body lỗi; client cần xử lý cả trường hợp connection reset. Đừng retry ngay cùng tệp không đổi khi đã biết giới hạn kích thước.
+Never unconditionally map every `DataBufferLimitException` to 413: if the app was **reading a downstream response** or buffering in an encoder, the fault is not necessarily the caller's request. When a request exceeds size limits, the server or gateway may close the connection before the client reads an error body; clients must handle connection resets too. Do not immediately retry the exact same oversized file when a size limit error is returned.
 
-## 11. Bảo mật và vận hành khi streaming
+## 11. Security and Operations When Streaming
 
-- **Bảo vệ trước khi tiêu thụ body lớn:** xác thực/ủy quyền, kiểm tra quota, media type và `Content-Length` khi có; sau đó tiếp tục giới hạn byte thực nhận. Phải chống slow upload và nhiều kết nối mở cùng lúc.
-- **Quyền object-level:** session/file phải thuộc đúng owner/tenant; path/key lưu trữ do server cấp, không dùng `filename` hoặc URI do client gửi.
-- **Chống payload độc hại:** kiểm tra MIME thực tế, virus/malware, archive/zip bomb, checksum và file size; giữ ở vùng quarantine đến khi được publish.
-- **Quản lý pooled buffers:** sử dụng các API `DataBufferUtils` đúng contract release của từng overload; xử lý discard, error và cancellation. Một luồng không được consume có thể gây rò bộ nhớ native.
-- **Backpressure và quota:** giới hạn tốc độ/concurrency, số kết nối, disk staging, dung lượng theo tenant; theo dõi event-loop latency, heap/direct memory và thời gian storage write.
-- **Hủy và cleanup:** request cancel có thể xảy ra giữa lúc ghi file; cần cơ chế dọn staging idempotent và sweeper TTL, không để file tạm mồ côi.
-- **Truy vết:** metric lưu byte nhận/trả, throughput, `413`, `DataBufferLimitException`, cancellation, thời gian upload và disk usage; log theo route template/tenant đã ẩn danh, không ghi body hoặc token.
+- **Protect before consuming large bodies:** authenticate/authorize and check quotas, media type, and `Content-Length` if present; then enforce real byte limits while streaming. Guard against slow uploads and excessive open connections.
+- **Object-level permissions:** sessions/files must belong to the authenticated owner/tenant; storage paths/keys are server-generated, never client `filename`s or URIs.
+- **Defend against malicious payloads:** check actual MIME type, scan for malware, guard against archive/zip bombs, verify checksums and file sizes; quarantine until published.
+- **Manage pooled buffers:** use `DataBufferUtils` APIs per each overload's release contract; handle discard, error, and cancellation. Unconsumed streams can leak native memory.
+- **Backpressure and quotas:** limit rate/concurrency, connections, staging disk, and per-tenant storage; monitor event-loop latency, heap/direct memory, and storage write times.
+- **Cancellation and cleanup:** requests can cancel mid-write; provide idempotent staging cleanup and a TTL sweeper so orphan temp files do not accumulate.
+- **Observability:** track metrics for bytes in/out, throughput, `413`, `DataBufferLimitException`, cancellations, upload duration, and disk usage; log by route template and anonymized tenant, never bodies or tokens.
 
-Thiết kế reactive không biến API thành không giới hạn tài nguyên. **Giới hạn bộ nhớ codec, giới hạn bytes, thời gian và concurrency** là bốn ranh giới riêng phải được cấu hình, quan sát và kiểm thử.
+Reactive design does not make APIs immune to resource exhaustion. **Codec memory limits, byte limits, time budgets, and concurrency limits** are four distinct boundaries that must be configured, observed, and tested.
 
-## 12. Kiểm thử `WebTestClient`, Reactor và áp lực tài nguyên
+## 12. Testing with `WebTestClient`, Reactor, and Resource Pressure
 
-`WebTestClient` phù hợp kiểm thử API WebFlux. Những assertion dưới đây giả định có app/test slice được cấu hình, test principal hợp lệ và các service dependency được mock:
+`WebTestClient` is well suited for testing WebFlux APIs. The assertions below assume a configured app/test slice, a valid test principal, and mocked service dependencies:
 
 ~~~java
-// Giả định WebTestClient client đã được inject và có identity.
+// Assumes WebTestClient client is injected and authenticated.
 client.post().uri("/v1/uploads/raw")
     .contentType(MediaType.TEXT_PLAIN)
     .bodyValue("not-binary")
@@ -506,30 +506,30 @@ client.post().uri("/v1/documents")
     .expectStatus().isBadRequest();
 ~~~
 
-Để test 413 mà **không tạo mảng 100 MiB trong test**, đưa `MAX_BYTES` thành configuration inject được và dùng ngưỡng nhỏ trong profile test. Gửi body thành nhiều `DataBuffer` nhỏ để kiểm tra **tổng byte** vượt ngưỡng dù từng buffer vẫn nhỏ. Xác nhận service **không publish file**, staging được dọn và lỗi có mã `UPLOAD_LIMIT_EXCEEDED`. Đối với decoder `maxInMemorySize`, gửi một JSON record quá ngưỡng rồi assert **status đúng theo cấu hình exception handler thực**, không mặc định framework tự trả 413.
+To test 413 without **allocating a 100 MiB array in tests**, make `MAX_BYTES` injectable via configuration and set a small threshold in the test profile. Send the body as multiple small `DataBuffer`s to verify **cumulative byte counting** rejects payloads even when each chunk is small. Assert that the service **does not publish the file**, staging is cleaned up, and the error carries code `UPLOAD_LIMIT_EXCEEDED`. For decoder `maxInMemorySize`, send a single JSON record above the threshold and assert the **status returned by your actual exception handler**, rather than assuming the framework returns 413 automatically.
 
-Ma trận kiểm thử quan trọng:
+Key test matrix:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| JSON nhỏ hợp lệ | Đọc thành DTO, response `201/200` theo contract |
-| JSON object quá codec limit | Bị chặn; không OOM, status theo policy |
-| NDJSON nhiều dòng nhỏ | Decode từng record, không gom toàn file |
-| Một NDJSON record khổng lồ | Bị giới hạn theo khả năng decoder |
-| Raw upload thiếu `Content-Length` | Vẫn giới hạn byte thật |
-| Header length nhỏ nhưng thực tế nhiều byte | Bị từ chối, không publish |
-| Multipart file lớn, disk gần đầy | Trả lỗi an toàn, cleanup staging |
-| Hai upload cùng tenant vượt quota | Admission control/throttling hoạt động |
-| Client hủy giữa chừng | Subscription dừng, buffer/file tạm được giải phóng |
-| Download có `Range` và ETag | `206/416` và byte đúng nếu API hỗ trợ |
-| WebClient downstream error body lớn | Không buffer vô hạn/không làm sập caller |
-| Caller ngoài tenant yêu cầu file | Không lộ dữ liệu hoặc đường dẫn |
+| Valid small JSON | Decoded to DTO, `201/200` per contract |
+| JSON object over codec limit | Rejected; no OOM, status per policy |
+| NDJSON with many small lines | Decoded per record, whole file not buffered |
+| Single huge NDJSON record | Bounded by decoder limit |
+| Raw upload without `Content-Length` | Real byte limit still enforced |
+| Small header length, larger actual body | Rejected, not published |
+| Large multipart file, disk nearly full | Safe error returned, staging cleaned up |
+| Two uploads from same tenant over quota | Admission control/throttling triggers |
+| Client cancels mid-upload | Subscription stops, buffers/temp files released |
+| Download with `Range` and ETag | `206/416` and exact bytes if supported |
+| WebClient large downstream error body | No unbounded buffering or caller crash |
+| Cross-tenant file request | No data or path leaked |
 
-Với Reactor `StepVerifier`, kiểm tra sequence, completion/error và cancellation; với load test, đo **heap lẫn direct memory**, thời gian event loop và số file tạm khi 100 kết nối chậm. Một unit test `Flux.just(...)` đi qua được không chứng minh gateway, object storage hoặc Netty không buffer trong production.
+With Reactor `StepVerifier`, verify sequences, completion/errors, and cancellation; in load tests, measure **both heap and direct memory**, event-loop latency, and temp file counts under 100 slow connections. Passing a `Flux.just(...)` unit test does not prove gateways, object storage, or Netty are not buffering in production.
 
-## 13. OpenAPI và bài thực hành
+## 13. OpenAPI and Practice Exercise
 
-Ví dụ mô tả binary request và các response cần thiết:
+Example documenting a binary request and expected responses:
 
 ~~~yaml
 openapi: 3.1.0
@@ -537,7 +537,7 @@ info: {title: File API, version: 1.0.0}
 paths:
   /v1/uploads/raw:
     post:
-      summary: Upload tệp nhị phân có giới hạn byte
+      summary: Upload a byte-limited binary file
       security: [{bearerAuth: []}]
       requestBody:
         required: true
@@ -546,34 +546,34 @@ paths:
             schema: {type: string, format: binary}
       responses:
         '201':
-          description: File đã được xác minh và tạo
+          description: File verified and created
           headers:
             Location: {schema: {type: string, format: uri-reference}}
-        '400': {description: Body không hợp lệ}
-        '413': {description: Vượt giới hạn byte}
-        '415': {description: Media type không hỗ trợ}
-        '429': {description: Vượt quota/concurrency}
+        '400': {description: Invalid body}
+        '413': {description: Byte limit exceeded}
+        '415': {description: Unsupported media type}
+        '429': {description: Quota/concurrency exceeded}
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer}
 ~~~
 
-### Đề bài
+### Exercise
 
-Một API WebFlux nhận file tối đa **200 MiB**, trả NDJSON cho một báo cáo có 500.000 records và gọi downstream để lưu bản export. Hãy:
+A WebFlux API accepts files up to **200 MiB**, returns NDJSON for a 500,000-record report, and calls a downstream service to save an export. Do the following:
 
-1. Chọn `maxInMemorySize` phù hợp cho JSON metadata nhỏ; giải thích tại sao không đặt 200 MiB.
-2. Thiết kế `POST /uploads` nhận `application/octet-stream` hoặc multipart, giới hạn byte thực, staging và quyền tenant.
-3. Viết pseudocode luồng `Flux<DataBuffer>` → file/object storage có backpressure, checksum, cleanup khi error/cancel.
-4. Thiết kế endpoint NDJSON dùng `Flux<DTO>` và giới hạn mỗi record; so với pagination và async export.
-5. Cấu hình `WebClient` để tải response 200 MiB không gọi `bodyToMono(byte[].class)`.
-6. Nêu HTTP status cho sai media type, JSON malformed, vượt quota byte, vượt số kết nối và lỗi disk.
-7. Viết tối thiểu tám test gồm codec limit, byte count, cross-tenant, cancellation, cleanup, backpressure và downstream error.
+1. Choose an appropriate `maxInMemorySize` for small JSON metadata; explain why not to set 200 MiB.
+2. Design `POST /uploads` accepting `application/octet-stream` or multipart, with real byte limits, staging, and tenant authorization.
+3. Write pseudocode for streaming `Flux<DataBuffer>` -> file/object storage with backpressure, checksum, and cleanup on error/cancel.
+4. Design an NDJSON endpoint using `Flux<DTO>` with per-record bounds; compare with pagination and async exports.
+5. Configure `WebClient` to download a 200 MiB response without calling `bodyToMono(byte[].class)`.
+6. Specify HTTP statuses for wrong media type, malformed JSON, byte quota exceeded, concurrency limit exceeded, and disk errors.
+7. Write at least eight tests covering codec limits, byte counting, cross-tenant access, cancellation, cleanup, backpressure, and downstream errors.
 
-**Gợi ý:** codec limit vừa phải, stream vào staging, đếm byte và scan trước publish. NDJSON cho đọc từng record; tác vụ dài cần async export + URI kết quả có quyền.
+**Hint:** keep codec limits modest, stream into staging, count bytes, and scan before publishing. NDJSON suits record-by-record reading; long-running jobs belong behind async exports + authorized result URIs.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Trong Spring WebFlux, **`Mono`/`Flux` không tự bảo đảm streaming an toàn**. Phải biết codec nào gom body, giới hạn `maxInMemorySize` cho từng phần tử được giải mã và đặt quota byte/đĩa/concurrency riêng. Với file lớn, dùng `DataBuffer` hoặc `FilePart` và đường ghi có backpressure, cleanup khi lỗi hoặc hủy; với dữ liệu nhiều record dùng NDJSON/pagination/async export theo mục đích.
+In Spring WebFlux, **`Mono`/`Flux` alone do not guarantee safe streaming**. You must know which codecs buffer bodies, limit `maxInMemorySize` per decoded element, and enforce separate byte, disk, and concurrency quotas. For large files, use `DataBuffer` or `FilePart` with backpressure-aware writes and error/cancel cleanup; for multi-record datasets, choose NDJSON, pagination, or async exports to fit the use case.
 
-Một API đáng tin còn cần **HTTP status đúng, xác thực và quyền trên resource, cách xử lý buffer đúng vòng đời, kiểm thử ở cả server và WebClient**, cùng metric cho RAM/direct memory và staging disk. Chỉ tăng codec buffer khi gặp `DataBufferLimitException` là giải pháp dễ gây sự cố nhất.
+A reliable API also requires **proper HTTP statuses, resource-level authentication and authorization, disciplined buffer lifecycle handling, server and WebClient testing**, plus metrics for RAM/direct memory and staging disk. Simply increasing codec buffers whenever `DataBufferLimitException` occurs is the fastest path to production outages.
